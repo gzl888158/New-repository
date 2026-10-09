@@ -1299,7 +1299,7 @@ capital_attrition:
   adaptive_fee_window: 100
   max_records: 10000
   budget_check_enabled: true
-  budget_auto_pause: false
+  budget_auto_pause: true  # P1修复：启用自动暂停以防止手续费侵蚀利润
   default_daily_budget_usdt: 5.0
   default_weekly_budget_usdt: 25.0
   alert_cooldown_seconds: 300
@@ -1333,6 +1333,22 @@ capital_attrition:
       daily_budget_usdt: 0.5
       weekly_budget_usdt: 2.5
       max_attrition_rate: 0.1
+    sniper:
+      daily_budget_usdt: 2.0
+      weekly_budget_usdt: 10.0
+      max_attrition_rate: 0.25
+    oscillation_harvest:
+      daily_budget_usdt: 2.5
+      weekly_budget_usdt: 12.5
+      max_attrition_rate: 0.25
+    donchian:
+      daily_budget_usdt: 3.0
+      weekly_budget_usdt: 15.0
+      max_attrition_rate: 0.25
+    momentum_rotation:
+      daily_budget_usdt: 2.0
+      weekly_budget_usdt: 10.0
+      max_attrition_rate: 0.25
 parameter_optimization:
   enabled: true
   persist_dir: ./data/parameter_optimization

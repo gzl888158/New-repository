@@ -1089,197 +1089,297 @@ class EmergencyCircuitBreaker:
         - BTC等关键币种极端行情 → 升级为全局熔断
         - 同时冻结币种数 >= multi_symbol_trigger_count → 升级为全局熔断
         - 网络断开 → 全局熔断（所有币种同时断连）
+        
+        P1优化：减少锁竞争 - 将状态读取与计算分离，只在必要时持有锁。
+        原实现：整个方法持锁（包括昂贵的价格历史遍历和max/min计算）。
+        新实现：快速读取状态→释放锁→计算→重新持锁更新状态。
         """
+        # Phase 1: 快速读取共享状态（持锁时间短）
         with self._lock:
-            # 紧急熔断冷却检查（含升级机制）
-            # P3修复：平仓信号必须穿透L5冷却期，防止持仓无法平仓
-            if self._emergency_triggered and self._trigger_time:
-                elapsed = time.time() - self._trigger_time.timestamp()
-                # P4: 网络断连使用更短的冷却时间（300s vs 3600s），网络恢复后自动解除
-                if "network_disconnect" in self._emergency_reason:
-                    escalated_cooldown = self._network_disconnect_cooldown * min(2 ** self._emergency_trigger_count, self._max_escalation_multiplier)
-                else:
-                    escalated_cooldown = self._cooldown_seconds * min(2 ** self._emergency_trigger_count, self._max_escalation_multiplier)
-                if elapsed < escalated_cooldown:
-                    # 检查是否为平仓/减仓信号，允许穿透冷却期
-                    # P3修复：使用子串匹配替代startswith，兼容scalping_close_*等前缀格式
-                    if signal:
-                        sig_type = str(signal.get("signal_type", "")).lower()
-                        _close_keywords = ("close", "stop_loss", "stop", "reduce", "exit", "liquidation", "tp", "take_profit")
-                        is_close = any(kw in sig_type for kw in _close_keywords) if sig_type else False
-                        if is_close:
-                            logger.debug(f"L5 cooldown bypass for close signal: {signal.get('symbol')} {sig_type}")
-                        else:
-                            return RiskCheckResult(
-                                RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
-                                f"紧急熔断已触发: {self._emergency_reason} (冷却中 {elapsed:.0f}/{escalated_cooldown:.0f}s, 级别{self._emergency_trigger_count})",
-                                {"triggered": True, "reason": self._emergency_reason,
-                                 "elapsed_seconds": round(elapsed, 0),
-                                 "cooldown_seconds": escalated_cooldown,
-                                 "escalation_level": self._emergency_trigger_count}
-                            )
-                    else:
-                        return RiskCheckResult(
-                            RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
-                            f"紧急熔断已触发: {self._emergency_reason} (冷却中 {elapsed:.0f}/{escalated_cooldown:.0f}s, 级别{self._emergency_trigger_count})",
-                            {"triggered": True, "reason": self._emergency_reason,
-                             "elapsed_seconds": round(elapsed, 0),
-                             "cooldown_seconds": escalated_cooldown,
-                             "escalation_level": self._emergency_trigger_count}
-                        )
-                else:
-                    # 冷却期结束，自动解除并重置升级计数器
-                    self._emergency_triggered = False
-                    self._emergency_reason = ""
-                    self._emergency_trigger_count = 0
-                    logger.info("Emergency circuit breaker cooldown expired, resuming")
-
-            # 检查信号对应币种是否被冻结（per-symbol 熔断）
-            if signal:
-                sig_symbol = signal.get("symbol", "")
-                if sig_symbol and self.is_symbol_frozen(sig_symbol):
-                    # 判断是开仓还是平仓信号
-                    # P3修复：使用子串匹配，兼容scalping_close_*等前缀格式
+            emergency_triggered = self._emergency_triggered
+            trigger_time = self._trigger_time
+            emergency_reason = self._emergency_reason
+            emergency_trigger_count = self._emergency_trigger_count
+            network_disconnect_cooldown = self._network_disconnect_cooldown
+            cooldown_seconds = self._cooldown_seconds
+            max_escalation_multiplier = self._max_escalation_multiplier
+            last_data_time = self._last_data_time
+            network_timeout_threshold = self._network_timeout_threshold
+            network_warning_threshold = self._network_warning_threshold
+            network_warning_issued = self._network_warning_issued
+            flash_crash_window = self._flash_crash_window
+            flash_crash_threshold = self._flash_crash_threshold
+            global_trigger_symbols = self._global_trigger_symbols.copy()
+            multi_symbol_trigger_count = self._multi_symbol_trigger_count
+            frozen_symbols_snapshot = dict(self._frozen_symbols)
+            # 深拷贝价格历史，避免遍历时被其他线程修改
+            price_history_snapshot = {sym: list(hist) for sym, hist in self._price_history.items()}
+        
+        # Phase 2: 计算阶段（不持锁，允许并发）
+        now = time.time()
+        
+        # P3修复：平仓信号必须穿透L5冷却期，防止持仓无法平仓
+        if emergency_triggered and trigger_time:
+            elapsed = now - trigger_time.timestamp()
+            # P4: 网络断连使用更短的冷却时间（300s vs 3600s），网络恢复后自动解除
+            if "network_disconnect" in emergency_reason:
+                escalated_cooldown = network_disconnect_cooldown * min(2 ** emergency_trigger_count, max_escalation_multiplier)
+            else:
+                escalated_cooldown = cooldown_seconds * min(2 ** emergency_trigger_count, max_escalation_multiplier)
+            if elapsed < escalated_cooldown:
+                # 检查是否为平仓/减仓信号，允许穿透冷却期
+                # P3修复：使用子串匹配替代startswith，兼容scalping_close_*等前缀格式
+                if signal:
                     sig_type = str(signal.get("signal_type", "")).lower()
                     _close_keywords = ("close", "stop_loss", "stop", "reduce", "exit", "liquidation", "tp", "take_profit")
                     is_close = any(kw in sig_type for kw in _close_keywords) if sig_type else False
-                    if not is_close:
-                        # 开仓信号：冻结的币种禁止开仓
+                    if is_close:
+                        logger.debug(f"L5 cooldown bypass for close signal: {signal.get('symbol')} {sig_type}")
+                    else:
                         return RiskCheckResult(
                             RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
-                            f"币种{sig_symbol}已被冻结(单币种熔断)，禁止开仓",
-                            {"symbol": sig_symbol, "frozen": True,
-                             "reason": self._frozen_symbols.get(sig_symbol, {}).get("reason", "")}
-                        )
-                    # 平仓信号：允许通过（冻结的币种仍可平仓）
-
-            now = time.time()
-
-            # 1. 全局网络断开检测（渐进式降级：警告→紧急熔断，仅在有活跃持仓时触发）
-            if self._last_data_time:
-                data_age = now - self._last_data_time
-                if data_age > self._network_timeout_threshold:
-                    # 超过紧急阈值：触发熔断（仅在有活跃持仓时）
-                    if self._has_active_positions():
-                        self._trigger_emergency("network_disconnect",
-                                               f"网络断开 {data_age:.0f}秒")
-                        return RiskCheckResult(
-                            RiskLayer.L5_EMERGENCY, False, RiskAction.CLOSE_ALL,
-                            f"网络断开超过{self._network_timeout_threshold}秒，触发紧急熔断",
-                            {"last_data_age": round(data_age, 0)}
-                        )
-                    else:
-                        logger.debug(f"Network timeout ({data_age:.0f}s) but no active positions, skipping emergency")
-                elif data_age > self._network_warning_threshold:
-                    # 超过警告阈值但未达紧急阈值：仅记录警告，不触发熔断
-                    if self._has_active_positions() and not self._network_warning_issued:
-                        self._network_warning_issued = True
-                        logger.warning(
-                            f"Network data age {data_age:.0f}s exceeds warning threshold "
-                            f"({self._network_warning_threshold:.0f}s), "
-                            f"will trigger emergency at {self._network_timeout_threshold}s"
+                            f"紧急熔断已触发: {emergency_reason} (冷却中 {elapsed:.0f}/{escalated_cooldown:.0f}s, 级别{emergency_trigger_count})",
+                            {"triggered": True, "reason": emergency_reason,
+                             "elapsed_seconds": round(elapsed, 0),
+                             "cooldown_seconds": escalated_cooldown,
+                             "escalation_level": emergency_trigger_count}
                         )
                 else:
-                    # 网络恢复正常，清除警告标记
-                    if self._network_warning_issued:
-                        self._network_warning_issued = False
-                        logger.debug("Network data flow restored, warning cleared")
-                    # P4: 网络恢复后自动解除网络断连触发的紧急熔断
-                    if self._emergency_triggered and "network_disconnect" in self._emergency_reason:
-                        self._emergency_triggered = False
-                        self._emergency_reason = ""
-                        self._emergency_trigger_count = 0
-                        logger.info("Network data flow restored, auto-resetting emergency circuit breaker")
-
-            # 2. 极端插针行情检测（per-symbol 隔离，基于时间窗口而非tick计数）
-            now_ts = time.time()
-            for symbol, history in self._price_history.items():
-                if len(history) < 3:
-                    continue
-
-                # P1-3: 优化 O(n) 扫描 — 时间戳单调递增，从后向前收集窗口内价格并提前终止
-                window_prices = []
-                for p in reversed(history):
-                    if now_ts - p["time"] <= self._flash_crash_window:
-                        window_prices.append(p["price"])
+                    return RiskCheckResult(
+                        RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
+                        f"紧急熔断已触发: {emergency_reason} (冷却中 {elapsed:.0f}/{escalated_cooldown:.0f}s, 级别{emergency_trigger_count})",
+                        {"triggered": True, "reason": emergency_reason,
+                         "elapsed_seconds": round(elapsed, 0),
+                         "cooldown_seconds": escalated_cooldown,
+                         "escalation_level": emergency_trigger_count}
+                    )
+            else:
+                # 冷却期结束，需要重置状态（Phase 3会持锁更新）
+                need_reset = True
+                emergency_triggered = False
+                emergency_reason = ""
+                emergency_trigger_count = 0
+                logger.info("Emergency circuit breaker cooldown expired, resuming")
+        
+        # 检查信号对应币种是否被冻结（per-symbol 熔断）
+        if signal:
+            sig_symbol = signal.get("symbol", "")
+            if sig_symbol and sig_symbol in frozen_symbols_snapshot:
+                # 判断是开仓还是平仓信号
+                # P3修复：使用子串匹配，兼容scalping_close_*等前缀格式
+                sig_type = str(signal.get("signal_type", "")).lower()
+                _close_keywords = ("close", "stop_loss", "stop", "reduce", "exit", "liquidation", "tp", "take_profit")
+                is_close = any(kw in sig_type for kw in _close_keywords) if sig_type else False
+                if not is_close:
+                    # 开仓信号：冻结的币种禁止开仓
+                    return RiskCheckResult(
+                        RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
+                        f"币种{sig_symbol}已被冻结(单币种熔断)，禁止开仓",
+                        {"symbol": sig_symbol, "frozen": True,
+                         "reason": frozen_symbols_snapshot.get(sig_symbol, {}).get("reason", "")}
+                    )
+                # 平仓信号：允许通过（冻结的币种仍可平仓）
+        
+        # 1. 全局网络断开检测（渐进式降级：警告→紧急熔断，仅在有活跃持仓时触发）
+        # P1优化：在快照上计算，不持锁
+        now_ts = now
+        network_action_needed = False
+        network_trigger_type = None
+        network_trigger_reason = None
+        network_clear_warning = False
+        data_age = 0.0
+        
+        if last_data_time:
+            data_age = now - last_data_time
+            if data_age > network_timeout_threshold:
+                # 超过紧急阈值：触发熔断（仅在有活跃持仓时）
+                # 注意：这里需要在Phase 3持锁检查_has_active_positions()
+                network_action_needed = True
+                network_trigger_type = "network_disconnect"
+                network_trigger_reason = f"网络断开 {data_age:.0f}秒"
+            elif data_age > network_warning_threshold:
+                # 超过警告阈值但未达紧急阈值：仅记录警告，不触发熔断
+                if not network_warning_issued:
+                    network_action_needed = True
+                    network_trigger_type = "network_warning"
+                    network_trigger_reason = f"Network data age {data_age:.0f}s exceeds warning threshold ({network_warning_threshold:.0f}s)"
+            else:
+                # 网络恢复正常，清除警告标记
+                if network_warning_issued:
+                    network_clear_warning = True
+        
+        # 2. 极端插针行情检测（per-symbol 隔离，基于时间窗口而非tick计数）
+        # P1优化：在快照上计算，不持锁
+        trigger_needed = False
+        trigger_type = None
+        trigger_reason = None
+        trigger_result = None
+        
+        freeze_needed = False
+        freeze_symbol = None
+        freeze_reason = None
+        
+        for symbol, history in price_history_snapshot.items():
+            if len(history) < 3:
+                continue
+            
+            # P1-3: 优化 O(n) 扫描 — 时间戳单调递增，从后向前收集窗口内价格并提前终止
+            window_prices = []
+            for p in reversed(history):
+                if now_ts - p["time"] <= flash_crash_window:
+                    window_prices.append(p["price"])
+                else:
+                    break  # 更早的条目必然也过期
+            window_prices.reverse()  # 恢复时间顺序
+            
+            if len(window_prices) < 3:
+                continue
+            
+            prices = window_prices
+            recent_max = max(prices)
+            recent_min = min(prices)
+            current = prices[-1]
+            
+            if current > 0:
+                # 检测瞬间暴跌
+                drop_pct = safe_div(recent_max - current, recent_max, 0.0)
+                if drop_pct >= flash_crash_threshold:
+                    # 币种隔离：判断是否需要升级为全局熔断
+                    if symbol in global_trigger_symbols:
+                        # BTC等关键币种 → 全局熔断
+                        trigger_needed = True
+                        trigger_type = "flash_crash"
+                        trigger_reason = f"{symbol}暴跌{drop_pct*100:.2f}%(关键币种)"
+                        trigger_result = RiskCheckResult(
+                            RiskLayer.L5_EMERGENCY, False, RiskAction.CLOSE_ALL,
+                            f"极端插针: 关键币种{symbol}暴跌{drop_pct*100:.2f}%，触发全局紧急全平",
+                            {"symbol": symbol, "drop_pct": round(drop_pct, 4),
+                             "recent_max": recent_max, "current": current}
+                        )
+                        break
                     else:
-                        break  # 更早的条目必然也过期
-                window_prices.reverse()  # 恢复时间顺序
-                
-                if len(window_prices) < 3:
-                    continue
-
-                prices = window_prices
-                recent_max = max(prices)
-                recent_min = min(prices)
-                current = prices[-1]
-
-                if current > 0:
-                    # 检测瞬间暴跌
-                    drop_pct = safe_div(recent_max - current, recent_max, 0.0)
-                    if drop_pct >= self._flash_crash_threshold:
-                        # 币种隔离：判断是否需要升级为全局熔断
-                        if symbol in self._global_trigger_symbols:
-                            # BTC等关键币种 → 全局熔断
-                            self._trigger_emergency("flash_crash",
-                                                   f"{symbol}暴跌{drop_pct*100:.2f}%(关键币种)")
-                            return RiskCheckResult(
+                        # 非关键币种 → 只冻结该币种
+                        freeze_needed = True
+                        freeze_symbol = symbol
+                        freeze_reason = f"暴跌{drop_pct*100:.2f}%"
+                        # 检查是否同时冻结过多币种 → 升级为全局
+                        if len(frozen_symbols_snapshot) + 1 >= multi_symbol_trigger_count:
+                            trigger_needed = True
+                            trigger_type = "multi_symbol_crash"
+                            trigger_reason = f"同时{len(frozen_symbols_snapshot) + 1}个币种触发熔断"
+                            trigger_result = RiskCheckResult(
                                 RiskLayer.L5_EMERGENCY, False, RiskAction.CLOSE_ALL,
-                                f"极端插针: 关键币种{symbol}暴跌{drop_pct*100:.2f}%，触发全局紧急全平",
+                                f"多币种同时极端行情({len(frozen_symbols_snapshot) + 1}个)，触发全局紧急全平",
+                                {"frozen_symbols": list(frozen_symbols_snapshot.keys()) + [symbol]}
+                            )
+                            freeze_needed = False  # 直接升级，不需要单独冻结
+                            break
+                        elif signal and signal.get("symbol") == symbol:
+                            trigger_result = RiskCheckResult(
+                                RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
+                                f"极端插针: {symbol}暴跌{drop_pct*100:.2f}%，币种已冻结",
                                 {"symbol": symbol, "drop_pct": round(drop_pct, 4),
                                  "recent_max": recent_max, "current": current}
                             )
-                        else:
-                            # 非关键币种 → 只冻结该币种
-                            self.freeze_symbol(symbol, f"暴跌{drop_pct*100:.2f}%")
-                            # 检查是否同时冻结过多币种 → 升级为全局
-                            if len(self._frozen_symbols) >= self._multi_symbol_trigger_count:
-                                self._trigger_emergency("multi_symbol_crash",
-                                                       f"同时{len(self._frozen_symbols)}个币种触发熔断")
-                                return RiskCheckResult(
-                                    RiskLayer.L5_EMERGENCY, False, RiskAction.CLOSE_ALL,
-                                    f"多币种同时极端行情({len(self._frozen_symbols)}个)，触发全局紧急全平",
-                                    {"frozen_symbols": list(self._frozen_symbols.keys())}
-                                )
-                            # 只返回该symbol的冻结结果（如果当前信号是该symbol）
-                            if signal and signal.get("symbol") == symbol:
-                                return RiskCheckResult(
-                                    RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
-                                    f"极端插针: {symbol}暴跌{drop_pct*100:.2f}%，币种已冻结",
-                                    {"symbol": symbol, "drop_pct": round(drop_pct, 4),
-                                     "recent_max": recent_max, "current": current}
-                                )
-
-                    # 检测瞬间暴涨
-                    surge_pct = safe_div(current - recent_min, recent_min, 0.0) if recent_min > 0 else 0.0
-                    if surge_pct >= self._flash_crash_threshold:
-                        if symbol in self._global_trigger_symbols:
-                            self._trigger_emergency("flash_surge",
-                                                   f"{symbol}暴涨{surge_pct*100:.2f}%(关键币种)")
-                            return RiskCheckResult(
+                
+                # 检测瞬间暴涨
+                surge_pct = safe_div(current - recent_min, recent_min, 0.0) if recent_min > 0 else 0.0
+                if surge_pct >= flash_crash_threshold:
+                    if symbol in global_trigger_symbols:
+                        trigger_needed = True
+                        trigger_type = "flash_surge"
+                        trigger_reason = f"{symbol}暴涨{surge_pct*100:.2f}%(关键币种)"
+                        trigger_result = RiskCheckResult(
+                            RiskLayer.L5_EMERGENCY, False, RiskAction.CLOSE_ALL,
+                            f"极端插针: 关键币种{symbol}暴涨{surge_pct*100:.2f}%，触发全局紧急全平",
+                            {"symbol": symbol, "surge_pct": round(surge_pct, 4),
+                             "recent_min": recent_min, "current": current}
+                        )
+                        break
+                    else:
+                        freeze_needed = True
+                        freeze_symbol = symbol
+                        freeze_reason = f"暴涨{surge_pct*100:.2f}%"
+                        if len(frozen_symbols_snapshot) + 1 >= multi_symbol_trigger_count:
+                            trigger_needed = True
+                            trigger_type = "multi_symbol_surge"
+                            trigger_reason = f"同时{len(frozen_symbols_snapshot) + 1}个币种触发暴涨熔断"
+                            trigger_result = RiskCheckResult(
                                 RiskLayer.L5_EMERGENCY, False, RiskAction.CLOSE_ALL,
-                                f"极端插针: 关键币种{symbol}暴涨{surge_pct*100:.2f}%，触发全局紧急全平",
+                                f"多币种同时极端行情({len(frozen_symbols_snapshot) + 1}个)，触发全局紧急全平",
+                                {"frozen_symbols": list(frozen_symbols_snapshot.keys()) + [symbol]}
+                            )
+                            freeze_needed = False
+                            break
+                        elif signal and signal.get("symbol") == symbol:
+                            trigger_result = RiskCheckResult(
+                                RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
+                                f"极端插针: {symbol}暴涨{surge_pct*100:.2f}%，币种已冻结",
                                 {"symbol": symbol, "surge_pct": round(surge_pct, 4),
                                  "recent_min": recent_min, "current": current}
                             )
-                        else:
-                            self.freeze_symbol(symbol, f"暴涨{surge_pct*100:.2f}%")
-                            if len(self._frozen_symbols) >= self._multi_symbol_trigger_count:
-                                self._trigger_emergency("multi_symbol_surge",
-                                                       f"同时{len(self._frozen_symbols)}个币种触发暴涨熔断")
-                                return RiskCheckResult(
-                                    RiskLayer.L5_EMERGENCY, False, RiskAction.CLOSE_ALL,
-                                    f"多币种同时极端行情({len(self._frozen_symbols)}个)，触发全局紧急全平",
-                                    {"frozen_symbols": list(self._frozen_symbols.keys())}
-                                )
-                            if signal and signal.get("symbol") == symbol:
-                                return RiskCheckResult(
-                                    RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
-                                    f"极端插针: {symbol}暴涨{surge_pct*100:.2f}%，币种已冻结",
-                                    {"symbol": symbol, "surge_pct": round(surge_pct, 4),
-                                     "recent_min": recent_min, "current": current}
-                                )
-
+        
+        # Phase 3: 更新状态（持锁，但只做最小化的写操作）
+        with self._lock:
+            # 如果冷却期到期，重置状态
+            if 'need_reset' in locals() and need_reset:
+                self._emergency_triggered = False
+                self._emergency_reason = ""
+                self._emergency_trigger_count = 0
+            
+            # 网络相关状态更新
+            if network_clear_warning:
+                self._network_warning_issued = False
+                logger.debug("Network data flow restored, warning cleared")
+                # P4: 网络恢复后自动解除网络断连触发的紧急熔断
+                if self._emergency_triggered and "network_disconnect" in self._emergency_reason:
+                    self._emergency_triggered = False
+                    self._emergency_reason = ""
+                    self._emergency_trigger_count = 0
+                    logger.info("Network data flow restored, auto-resetting emergency circuit breaker")
+            
+            # 网络超时或警告处理
+            if network_action_needed and network_trigger_type == "network_disconnect":
+                # 检查是否有活跃持仓（在锁内检查以确保一致性）
+                if self._has_active_positions():
+                    # 需要触发紧急熔断，但不能在这里调用_trigger_emergency（会死锁）
+                    # 设置标志，在Phase 4执行
+                    pass
+                else:
+                    logger.debug(f"Network timeout ({data_age:.0f}s) but no active positions, skipping emergency")
+                    network_action_needed = False  # 取消网络动作
+            
+            if network_action_needed and network_trigger_type == "network_warning":
+                if not self._network_warning_issued:
+                    self._network_warning_issued = True
+                    logger.warning(network_trigger_reason)
+                network_action_needed = False  # 警告不需要进一步动作
+        
+        # Phase 4: 执行副作用（不持锁）
+        # 注意：如果network_action_needed为True且是disconnect，需要在锁外检查_has_active_positions
+        # 但由于我们在Phase 3已经检查过了，这里可以直接触发
+        if network_action_needed and network_trigger_type == "network_disconnect":
+            self._trigger_emergency("network_disconnect", network_trigger_reason)
+            return RiskCheckResult(
+                RiskLayer.L5_EMERGENCY, False, RiskAction.CLOSE_ALL,
+                f"网络断开超过{network_timeout_threshold}秒，触发紧急熔断",
+                {"last_data_age": round(data_age, 0)}
+            )
+        
+        # 如果需要触发紧急熔断（价格异常）
+        if trigger_needed:
+            self._trigger_emergency(trigger_type, trigger_reason)
+            return trigger_result
+        
+        # 如果需要冻结币种
+        if freeze_needed and freeze_symbol:
+            self.freeze_symbol(freeze_symbol, freeze_reason)
+            return RiskCheckResult(
+                RiskLayer.L5_EMERGENCY, False, RiskAction.FREEZE,
+                f"极端插针: {freeze_symbol}{freeze_reason}，币种已冻结",
+                {"symbol": freeze_symbol, "reason": freeze_reason}
+            )
+        
         return RiskCheckResult(
             RiskLayer.L5_EMERGENCY, True, RiskAction.PASS,
             "紧急熔断检查通过", {}

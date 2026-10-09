@@ -370,7 +370,7 @@ strategies:
     max_hold_hours: 16
     hedge_leverage: 5
     min_net_profit_pct: 0.0008
-    min_signal_quality: 0.1
+    min_signal_quality: 0.45  # P1修复：0.1→0.45 提升信号质量硬下限
     arbitrage_types:
     - funding
     - basis
@@ -411,7 +411,7 @@ strategies:
     trailing_stop_pct: 0.018
     breakeven_trigger_pct: 0.012
     breakeven_stop_pct: 0.003
-    min_signal_quality: 0.109835
+    min_signal_quality: 0.45  # P1修复：0.109835→0.45 Grid策略需要更高质量以覆盖手续费
     extreme_volatility_pause_minutes: 5
     max_stop_loss_pct: 0.035  # R95: 0.02→0.035
     min_signal_interval: 3
@@ -489,7 +489,7 @@ strategies:
     volatility_adaptive_sl: true
     profit_protection_max_drawdown: 0.4
     adaptive_enabled: true
-    min_signal_quality: 0.1
+    min_signal_quality: 0.25  # P1修复：0.1→0.25 Scalping超短线需要更强信号
     market_state_lookback: 20
     max_positions: 4
     position_sizing_mode: conservative
@@ -601,7 +601,7 @@ strategies:
     reversal_confirmation_bars: 2
     reversal_adx_threshold: 25.0
     adaptive_enabled: true
-    min_signal_quality: 0.141214
+    min_signal_quality: 0.40  # P1修复：0.141214→0.40 趋势策略需要强确认
     market_state_lookback: 20
     breakeven_trigger_pct: 0.012
     breakeven_stop_pct: 0.003

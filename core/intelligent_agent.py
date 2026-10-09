@@ -256,9 +256,15 @@ class IntelligentTradingAgent:
         self._last_learning_time = datetime.min
 
         # 企业级硬约束：各策略 min_signal_quality 不可跌破的硬下限（红线）
+        # P1修复：提升硬下限以防止自适应学习系统接受低质量信号导致持续亏损
         self._signal_quality_floors: Dict[str, float] = {
-            "grid": 0.35,      # Grid 不得低于 0.35（高风时段 0.50 另由时段风控处理）
-            "scalping": 0.18,  # Scalping 不得低于 0.18
+            "grid": 0.45,      # 0.35→0.45 Grid高频交易需要更高质量以覆盖手续费
+            "scalping": 0.25,  # 0.18→0.25 Scalping超短线需要更强信号
+            "trend": 0.40,     # 新增：趋势策略需要强确认
+            "sniper": 0.35,    # 新增：狙击策略中等质量
+            "oscillation_harvest": 0.35,  # 新增：震荡收割
+            "donchian": 0.35,  # 新增：唐奇安突破
+            "momentum_rotation": 0.35,    # 新增：动量轮动
         }
 
         # 报警状态

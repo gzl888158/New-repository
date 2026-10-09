@@ -407,8 +407,8 @@ class SandboxEngine:
             indicators=indicators_dict,
         )
 
-        # 生成信号
-        signals = self._signal_generator.generate_signals(context)
+        # 生成信号（P0优化：使用异步并行版本）
+        signals = await self._signal_generator.generate_signals_async(context)
         self._signals_generated += len(signals)
 
         for signal in signals:

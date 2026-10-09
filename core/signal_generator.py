@@ -1539,26 +1539,38 @@ class SignalGenerator:
     # 生产级信号生成流水线（主入口）
     # ═══════════════════════════════════════════════════════════════
     
-    def generate_signals_pipeline(self, context: SignalContext) -> List[TradingSignal]:
+    async def generate_signals_pipeline(self, context: SignalContext) -> List[TradingSignal]:
         """
         生产级信号生成流水线
         
         完整流程：
         1. 规则评估 → 2. 频率限流 → 3. 冲突解决 → 4. 多框架确认
         → 5. 市场过滤 → 6. 质量评分 → 7. 上下文增强 → 8. 聚合 → 9. 分发
+        
+        P0优化：规则评估并行化 - 将串行for循环改为asyncio.gather并行执行，
+        减少7个规则串行评估的延迟（预期加速3-5倍）。
         """
         if not self.config.get("enabled", True):
             return []
         
-        # Step 1: 规则评估
-        raw_signals = []
-        for rule in self.rules:
+        # Step 1: 规则评估（P0优化：并行执行）
+        async def _evaluate_rule_async(rule):
+            """异步包装规则评估，在线程池中执行"""
             try:
-                signal = rule.evaluate(context)
-                if signal:
-                    raw_signals.append(signal)
+                signal = await asyncio.to_thread(rule.evaluate, context)
+                return signal
             except Exception as e:
                 logger.error(f"Error evaluating rule {rule.name}: {e}")
+                return None
+        
+        # 并行评估所有规则
+        raw_signals_results = await asyncio.gather(
+            *[_evaluate_rule_async(rule) for rule in self.rules],
+            return_exceptions=True
+        )
+        
+        # 过滤None和异常结果
+        raw_signals = [sig for sig in raw_signals_results if sig is not None and not isinstance(sig, Exception)]
         
         if not raw_signals:
             return []
@@ -1832,9 +1844,45 @@ class SignalGenerator:
         with self._lock:
             self._signal_callbacks.append(callback)
     
+    async def generate_signals_async(self, context: SignalContext) -> List[TradingSignal]:
+        """
+        异步版本：生成信号列表（P0优化：并行评估规则）
+        
+        按权重排序，高权重信号优先
+        
+        P0优化：使用asyncio.to_thread将串行for循环改为并行执行，
+        减少7个规则串行评估的延迟（预期加速3-5倍）。
+        """
+        async def _evaluate_rule_async(rule):
+            """异步包装规则评估，在线程池中执行"""
+            try:
+                signal = await asyncio.to_thread(rule.evaluate, context)
+                return signal
+            except Exception as e:
+                logger.error(f"Error evaluating rule {rule.name}: {e}")
+                return None
+        
+        # 并行评估所有规则
+        signals_results = await asyncio.gather(
+            *[_evaluate_rule_async(rule) for rule in self.rules],
+            return_exceptions=True
+        )
+        
+        # 过滤None和异常结果
+        signals = [sig for sig in signals_results if sig is not None and not isinstance(sig, Exception)]
+        
+        if signals:
+            signals.sort(key=lambda s: s.weight, reverse=True)
+            
+            self._record_signals(context.symbol, signals)
+            
+            self._dispatch_signals(signals)
+        
+        return signals
+    
     def generate_signals(self, context: SignalContext) -> List[TradingSignal]:
         """
-        生成信号列表
+        生成信号列表（同步版本，保持向后兼容）
         
         按权重排序，高权重信号优先
         """

@@ -3426,6 +3426,7 @@ class OrderExecutor:
                                 price=price,
                                 leverage=leverage,
                                 fill_px=fill_px,
+                                prefetched_ticker=prefetched_ticker,
                             ),
                             timeout=5.0
                         )
@@ -3651,6 +3652,7 @@ class OrderExecutor:
         price: float,
         leverage: int,
         fill_px: float,
+        prefetched_ticker: Optional[Dict[str, Any]] = None,
     ):
         """P0-后置操作：条件单挂单（异步） + 交易记录落盘（同步，5s 超时保护）
 
@@ -3660,7 +3662,7 @@ class OrderExecutor:
         # P0-1: TP/SL 立即异步发出，不等待结果
         if not is_close_signal:
             task = asyncio.create_task(
-                self._place_conditional_orders_async(order_data, exchange_order_id, symbol)
+                self._place_conditional_orders_async(order_data, exchange_order_id, symbol, prefetched_ticker)
             )
             # P0-2: 存储任务引用并添加完成回调，防止异常静默丢失
             self._tp_sl_background_tasks.add(task)
@@ -3695,6 +3697,7 @@ class OrderExecutor:
         order_data: Dict[str, Any],
         exchange_order_id: str,
         symbol: str,
+        prefetched_ticker: Optional[Dict[str, Any]] = None,
     ):
         """P0-1: 异步 TP/SL 挂单 — 作为后台任务立即发出，不阻塞主流程。
 
@@ -3702,7 +3705,7 @@ class OrderExecutor:
         任何异常均在此方法内消化，不影响主开仓流程。
         """
         try:
-            cond_result = await self._place_conditional_orders(order_data, exchange_order_id)
+            cond_result = await self._place_conditional_orders(order_data, exchange_order_id, prefetched_ticker)
             failed_sl = order_data.get("stop_loss") and not cond_result.get("sl_placed", False)
             failed_tp = order_data.get("take_profit") and not cond_result.get("tp_placed", False)
 
@@ -4681,7 +4684,7 @@ class OrderExecutor:
                 await self._order_queue.update_order_status(order_id, "failed")
             await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
 
-    async def _place_conditional_orders(self, order_data: Dict[str, Any], order_id: str) -> Dict[str, bool]:
+    async def _place_conditional_orders(self, order_data: Dict[str, Any], order_id: str, prefetched_ticker: Optional[Dict[str, Any]] = None) -> Dict[str, bool]:
         """放置条件单（TP/SL）。返回 {"tp_placed": bool, "sl_placed": bool, "error": str|None}"""
         result = {"tp_placed": False, "sl_placed": False, "error": None}
         stop_loss = order_data.get("stop_loss")
@@ -4710,9 +4713,9 @@ class OrderExecutor:
 
         if stop_loss and take_profit and entry_price:
             try:
-                ticker = await self.okx_client.get_ticker_async(symbol)
+                ticker = prefetched_ticker if prefetched_ticker else await self.okx_client.get_ticker_async(symbol)
             except Exception:
-                ticker = None
+                ticker = prefetched_ticker
             last = ticker.get("last") if ticker else None
             try:
                 current_price = float(last)

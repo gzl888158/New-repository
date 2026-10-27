@@ -1687,6 +1687,77 @@ class OrderExecutor(
             return True, order_type, prefetched_ticker, current_price
         return False, order_type, prefetched_ticker, current_price
 
+    async def _ensure_balance_and_diag(self, order_data: Dict[str, Any], symbol: str,
+                                       quantity: float, price: float, leverage: int,
+                                       order_id: str, is_close_signal: bool) -> bool:
+        """开仓前确保交易账户余额充足 + 账户诊断；返回 True 表示已拒绝。"""
+        if not is_close_signal:
+            required_margin = quantity * price / max(leverage, 1)
+            if not await self._ensure_trading_balance(required_margin):
+                logger.error(f"Failed to ensure trading balance for {symbol}, required_margin={required_margin:.2f}")
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "failed")
+                self._persist_order_rejected(order_data)
+                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                return True
+        if self.config.get("execution", {}).get("acct_diag_enabled", False):
+            await self._log_account_diag()
+        return False
+
+    async def _check_close_ghost_position(self, order_data: Dict[str, Any], symbol: str,
+                                          pos_side: str, side: str, strategy_name: str,
+                                          signal_type: str, order_id: str):
+        """平仓前验证交易所实际持仓（防 51169 幽灵平仓）；返回 (rejected, pos_side, side)。"""
+        exchange_positions = await asyncio.to_thread(self._get_positions_checked)
+        if exchange_positions is None:
+            if pos_side not in ("long", "short"):
+                logger.error(f"Close order rejected: position query failed and pos_side unknown for {symbol}")
+                await self._reject_order_async(order_id, order_data, status="failed")
+                return True, pos_side, side
+            logger.critical(
+                f"Position query failed for {symbol}; submitting only the explicitly "
+                f"identified reduce-only close ({pos_side}) without ghost cleanup"
+            )
+            target_pos = None
+        else:
+            target_pos = None
+            for p in exchange_positions:
+                if p.get("instId", "") == symbol:
+                    pos_qty = abs(float(p.get("pos", 0) or 0))
+                    if pos_qty > 0:
+                        target_pos = p
+                        break
+
+        sig_lower = str(signal_type).lower()
+        sl_exempt = "stop_loss" in sig_lower or sig_lower in ("stop", "sl")
+        if exchange_positions is not None and target_pos is None:
+            if sl_exempt:
+                logger.warning(f"P10 SL exemption: {symbol} stop-loss close without exchange position, submitting reduce-only")
+            else:
+                logger.warning(
+                    f"P10 ghost position skip: {symbol} close signal from {strategy_name} "
+                    f"but no exchange position found, skipping order"
+                )
+                with self._stats_lock:
+                    self._execution_stats["ghost_close_skipped"] = self._execution_stats.get("ghost_close_skipped", 0) + 1
+                try:
+                    await asyncio.to_thread(self.sqlite_storage.delete_open_record, symbol, pos_side)
+                except Exception as e:
+                    logger.debug(f"Ghost position cleanup failed: {e}")
+                await self._reject_order_async(order_id, order_data, status="failed")
+                return True, pos_side, side
+
+        if target_pos is not None:
+            exchange_pos_side = target_pos.get("posSide", "")
+            if exchange_pos_side and exchange_pos_side != pos_side:
+                logger.warning(
+                    f"P10 pos_side mismatch: {symbol} close signal pos_side={pos_side} "
+                    f"but exchange pos_side={exchange_pos_side}, correcting"
+                )
+                pos_side = exchange_pos_side
+                side = "sell" if pos_side == "long" else "buy"
+        return False, pos_side, side
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1860,18 +1931,10 @@ class OrderExecutor(
             return
 
         # 开仓前确保交易账户余额充足（从资金账户划转）
-        if not is_close_signal:
-            required_margin = quantity * price / max(leverage, 1)
-            if not await self._ensure_trading_balance(required_margin):
-                logger.error(f"Failed to ensure trading balance for {symbol}, required_margin={required_margin:.2f}")
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "failed")
-                self._persist_order_rejected(order_data)
-                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-                return
-
-        if self.config.get("execution", {}).get("acct_diag_enabled", False):
-            await self._log_account_diag()
+        if await self._ensure_balance_and_diag(
+            order_data, symbol, quantity, price, leverage, order_id, is_close_signal
+        ):
+            return
 
         clordid = ""
         if self._idempotency_enabled:
@@ -1886,57 +1949,11 @@ class OrderExecutor(
 
         # P10: 平仓前验证交易所实际持仓，防止 51169 幽灵平仓（策略视图有仓但交易所无仓则跳过）
         if is_close_signal:
-            # S-await: 同步 REST 持仓查询走 to_thread，避免阻塞事件循环
-            exchange_positions = await asyncio.to_thread(self._get_positions_checked)
-            if exchange_positions is None:
-                if pos_side not in ("long", "short"):
-                    logger.error(f"Close order rejected: position query failed and pos_side unknown for {symbol}")
-                    await self._reject_order_async(order_id, order_data, status="failed")
-                    return
-                logger.critical(
-                    f"Position query failed for {symbol}; submitting only the explicitly "
-                    f"identified reduce-only close ({pos_side}) without ghost cleanup"
-                )
-                target_pos = None
-            else:
-                target_pos = None
-                for p in exchange_positions:
-                    if p.get("instId", "") == symbol:
-                        pos_qty = abs(float(p.get("pos", 0) or 0))
-                        if pos_qty > 0:
-                            target_pos = p
-                            break
-
-            sig_lower = str(signal_type).lower()
-            sl_exempt = is_close_signal and ("stop_loss" in sig_lower or sig_lower in ("stop", "sl"))
-            if exchange_positions is not None and target_pos is None:
-                if sl_exempt:
-                    # SL 豁免 ghost 跳过：仍以 reduce_only 提交，交易所无仓时被 OKX 51169 无害拒绝（不误开反向仓）
-                    logger.warning(f"P10 SL exemption: {symbol} stop-loss close without exchange position, submitting reduce-only")
-                else:
-                    logger.warning(
-                        f"P10 ghost position skip: {symbol} close signal from {strategy_name} "
-                        f"but no exchange position found, skipping order"
-                    )
-                    with self._stats_lock:
-                        self._execution_stats["ghost_close_skipped"] = self._execution_stats.get("ghost_close_skipped", 0) + 1
-                    try:  # S-await: SQLite 同步 I/O（delete_open_record）走 to_thread，避免阻塞事件循环
-                        await asyncio.to_thread(self.sqlite_storage.delete_open_record, symbol, pos_side)
-                    except Exception as e:
-                        logger.debug(f"Ghost position cleanup failed: {e}")
-                    await self._reject_order_async(order_id, order_data, status="failed")
-                    return
-
-            # P10: 校正平仓方向；target_pos 为 None（持仓查询失败）时不校正，避免 NoneType.get 崩溃
-            if target_pos is not None:
-                exchange_pos_side = target_pos.get("posSide", "")
-                if exchange_pos_side and exchange_pos_side != pos_side:
-                    logger.warning(
-                        f"P10 pos_side mismatch: {symbol} close signal pos_side={pos_side} "
-                        f"but exchange pos_side={exchange_pos_side}, correcting"
-                    )
-                    pos_side = exchange_pos_side
-                    side = "sell" if pos_side == "long" else "buy"
+            rejected, pos_side, side = await self._check_close_ghost_position(
+                order_data, symbol, pos_side, side, strategy_name, signal_type, order_id
+            )
+            if rejected:
+                return
 
         # 等位挂单分档（文档 5.3）：post_only + pending_price>0 时，将仓位拆分为多档 maker 挂单
         # 在支撑/压力位附近逐档加深等回踩/反弹，避免单笔全量追行情。

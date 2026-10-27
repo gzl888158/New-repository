@@ -657,6 +657,37 @@ class TradingScheduler(
 
         logger.info("PortfolioOptimizer initialized for portfolio-level optimization")
 
+    def _init_compute_and_capital(self):
+        """初始化行情服务、策略计算引擎、资金与仓位管理器。"""
+        self.market_data_service = MarketDataService(self.config, self.okx_client, self.redis_cache, alert_manager=self.alert_manager)
+        logger.info("MarketDataService initialized for robust market data ingestion")
+
+        # P0: 初始化策略计算引擎（核心收益引擎，高波动捕捉、多策略并行）
+        self.strategy_engine = get_strategy_engine(self.config)
+        self.strategy_engine.initialize()
+        logger.info("StrategyEngine initialized for high-frequency strategy computation")
+
+        # P0: 注入真实仓位源到 StrategyContainer，恢复 P22 状态无漂移校验
+        if self.okx_client and hasattr(self.okx_client, "get_positions"):
+            self.strategy_engine._strategy_container.set_position_provider(self.okx_client.get_positions)
+            logger.info("PositionProvider injected into StrategyContainer (P22 drift verification restored)")
+
+        # 注册策略引擎信号回调（将策略信号传递给信号处理器）
+        self.strategy_engine.register_signal_callback(self._on_strategy_signal)
+        logger.info("StrategyEngine signal callback registered")
+
+        # P0: 初始化资金与仓位管理器（资金池分区、币种权重、杠杆分级、盈亏再分配、对冲调度）
+        self.capital_manager = get_capital_manager(self.config)
+        all_symbols = get_all_symbols(self.config)
+        trading_capital = float(self.config.get("trading", {}).get("total_capital", 100.0))
+        self.capital_manager.initialize(all_symbols, trading_capital)
+        # 连接 AdaptiveController 实现风险预算协作
+        self.capital_manager.set_adaptive_controller(self.adaptive_controller)
+        # P0-2: 注入资金管理器到订单执行器（挂单锁定/成交转用/撤单解锁）
+        self.order_executor.set_capital_manager(self.capital_manager)
+        logger.info(f"CapitalManager initialized: {len(all_symbols)} symbols, "
+                    f"capital={trading_capital:.2f} USDT")
+
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self.position_manager = None
@@ -677,37 +708,7 @@ class TradingScheduler(
 
         self._init_portfolio_and_risk_budget()
 
-        self.market_data_service = MarketDataService(config, self.okx_client, self.redis_cache, alert_manager=self.alert_manager)
-        logger.info("MarketDataService initialized for robust market data ingestion")
-
-        # P0: 初始化策略计算引擎（核心收益引擎，高波动捕捉、多策略并行）
-        self.strategy_engine = get_strategy_engine(config)
-        self.strategy_engine.initialize()
-        logger.info("StrategyEngine initialized for high-frequency strategy computation")
-
-        # P0: 注入真实仓位源到 StrategyContainer，恢复 P22 状态无漂移校验
-        # 修复：set_position_provider 此前从未被调用，_get_exchange_positions 恒返回 None，
-        # 导致 _verify_strategy_positions 不执行 → scalping 幽灵挂单 TTL 清理失效，
-        # pending_entry_exists 持续拦截新开单（账户实际空仓）。
-        if self.okx_client and hasattr(self.okx_client, "get_positions"):
-            self.strategy_engine._strategy_container.set_position_provider(self.okx_client.get_positions)
-            logger.info("PositionProvider injected into StrategyContainer (P22 drift verification restored)")
-
-        # 注册策略引擎信号回调（将策略信号传递给信号处理器）
-        self.strategy_engine.register_signal_callback(self._on_strategy_signal)
-        logger.info("StrategyEngine signal callback registered")
-
-        # P0: 初始化资金与仓位管理器（资金池分区、币种权重、杠杆分级、盈亏再分配、对冲调度）
-        self.capital_manager = get_capital_manager(config)
-        all_symbols = get_all_symbols(config)
-        trading_capital = float(config.get("trading", {}).get("total_capital", 100.0))
-        self.capital_manager.initialize(all_symbols, trading_capital)
-        # 连接 AdaptiveController 实现风险预算协作
-        self.capital_manager.set_adaptive_controller(self.adaptive_controller)
-        # P0-2: 注入资金管理器到订单执行器（挂单锁定/成交转用/撤单解锁）
-        self.order_executor.set_capital_manager(self.capital_manager)
-        logger.info(f"CapitalManager initialized: {len(all_symbols)} symbols, "
-                    f"capital={trading_capital:.2f} USDT")
+        self._init_compute_and_capital()
 
         # P0: 初始化五层风控拦截器（事前/事中/持仓实时/单日/紧急熔断）
         self.risk_gate = get_risk_gate(config, okx_client=self.okx_client)

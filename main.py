@@ -8,7 +8,6 @@ import os
 import json
 import sqlite3
 import threading
-import time
 from datetime import datetime, timedelta
 from loguru import logger
 
@@ -140,14 +139,19 @@ def backup_database():
             src.close()
         logger.info(f"Database backed up to {backup_path}")
 
-        # 3. 清理超过30天的备份
-        cutoff = datetime.now().timestamp() - 30 * 86400
-        for fname in os.listdir(backup_dir):
-            fpath = os.path.join(backup_dir, fname)
-            if os.path.isfile(fpath) and fname.startswith("trading_"):
-                if os.path.getmtime(fpath) < cutoff:
-                    os.remove(fpath)
-                    logger.debug(f"Removed old backup: {fname}")
+        # 3. 清理超过7天的备份（backups/ + data/backups/）
+        cutoff = datetime.now().timestamp() - 7 * 86400
+        for scan_dir in ["./backups", "./data/backups"]:
+            if not os.path.isdir(scan_dir):
+                continue
+            for fname in os.listdir(scan_dir):
+                fpath = os.path.join(scan_dir, fname)
+                if os.path.isfile(fpath) and (
+                    fname.startswith("trading_") or fname.startswith("order_store_")
+                ) and fname.endswith(".db"):
+                    if os.path.getmtime(fpath) < cutoff:
+                        os.remove(fpath)
+                        logger.debug(f"Removed old backup: {fname}")
     except Exception as e:
         logger.error(f"Database backup failed: {e}")
 
@@ -296,7 +300,7 @@ async def main():
             break
         if attempt == max_retries:
             sys.exit(1)
-        time.sleep(retry_delay)
+        await asyncio.sleep(retry_delay)
 
     try:
         # signal 只能在主线程中使用（嵌入模式下交易系统运行在子线程）

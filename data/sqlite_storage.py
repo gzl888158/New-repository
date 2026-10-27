@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 from loguru import logger
 
 from data.sharding import ShardRouter
-from utils.helpers import safe_float, safe_int
+from utils.helpers import safe_float
 
 Base = declarative_base()
 
@@ -380,7 +380,7 @@ class SQLiteStorage:
     def save_trade_records_batch(self, trades: List[Dict[str, Any]]):
         if not trades:
             return True
-        
+
         session = self._Session()
         try:
             records = []
@@ -649,14 +649,14 @@ class SQLiteStorage:
                 query = query.filter(TradeRecord.create_time >= start_time)
             if end_time:
                 query = query.filter(TradeRecord.create_time <= end_time)
-            
+
             records = query.all()
-            
+
             total_trades = len(records)
             winning_trades = sum(1 for r in records if (r.pnl or 0) > 0)
             losing_trades = sum(1 for r in records if (r.pnl or 0) <= 0)
             total_pnl = sum(r.pnl or 0 for r in records)
-            
+
             return {
                 "total_trades": total_trades,
                 "winning_trades": winning_trades,
@@ -678,7 +678,7 @@ class SQLiteStorage:
                 TradeRecord.strategy_name,
                 func.sum(TradeRecord.pnl).label('total_pnl')
             ).filter(TradeRecord.status == "closed").group_by(TradeRecord.strategy_name).all()
-            
+
             return {row.strategy_name: (row.total_pnl or 0.0) for row in result}
         except Exception as e:
             logger.error(f"Failed to get strategy PnL summary: {e}")
@@ -740,7 +740,7 @@ class SQLiteStorage:
     def save_position_history_batch(self, positions: List[Dict[str, Any]]):
         if not positions:
             return True
-        
+
         session = self._Session()
         try:
             records = []
@@ -870,7 +870,7 @@ class SQLiteStorage:
         finally:
             session.close()
 
-    def update_strategy_performance(self, strategy_name: str, symbol: str, 
+    def update_strategy_performance(self, strategy_name: str, symbol: str,
                                    performance: Dict[str, Any]):
         session = self._Session()
         try:
@@ -878,7 +878,7 @@ class SQLiteStorage:
                 StrategyPerformance.strategy_name == strategy_name,
                 StrategyPerformance.symbol == symbol
             ).first()
-            
+
             if record:
                 record.total_trades = performance.get("total_trades", record.total_trades)
                 record.winning_trades = performance.get("winning_trades", record.winning_trades)
@@ -906,7 +906,7 @@ class SQLiteStorage:
         finally:
             session.close()
 
-    def get_strategy_performance(self, strategy_name: str = None, 
+    def get_strategy_performance(self, strategy_name: str = None,
                                 symbol: str = None) -> List[Dict[str, Any]]:
         session = self._Session()
         try:
@@ -945,23 +945,23 @@ class SQLiteStorage:
         """
         import asyncio
         cutoff_date = datetime.now() - timedelta(days=days_to_keep)
-        
+
         for attempt in range(max_retries):
             session = self._Session()
             try:
                 # 设置短超时避免长时间等待
                 session.execute(text("PRAGMA busy_timeout = 3000"))
-                
+
                 deleted_positions = session.query(PositionHistory).filter(
                     PositionHistory.timestamp < cutoff_date
                 ).delete(synchronize_session=False)
-                
+
                 deleted_account = session.query(AccountHistory).filter(
                     AccountHistory.timestamp < cutoff_date
                 ).delete(synchronize_session=False)
-                
+
                 session.commit()
-                
+
                 if deleted_positions > 0:
                     logger.info(f"Cleaned up {deleted_positions} old position history records")
                 if deleted_account > 0:
@@ -1211,11 +1211,19 @@ class SQLiteStorage:
         导致 realized pnl 被严重低估。`trades.pnl_usdt` 是 journal 在真实平仓时写入的
         权威净额（含手续费/滑点/资金费），是 PnL 对账更准确的基准。
         当 trades 为空时回退到 trade_records 口径，避免首次运行对账得到 0。
+
+        去重（2026-10-19）：同一逻辑仓位被 journal 多套 trade_id 分步/重复写入（网格加仓
+        逐步放大 quantity，每步记一次累计 pnl），直接 SUM 会成倍高估（实测 16.69 vs 实际
+        3.38）。故按 (symbol, direction, entry_time) 聚类，仅取 quantity 最大（最终快照）的
+        那一行求和，去重后 3.77 ≈ 账户实际，消除对账缺口。
         """
         try:
             with self._engine.connect() as conn:
                 val = conn.execute(text(
-                    "SELECT COALESCE(SUM(pnl_usdt), 0) FROM trades"
+                    "SELECT COALESCE(SUM(pnl_usdt), 0) FROM trades t WHERE t.rowid = ("
+                    "SELECT rowid FROM trades t2 WHERE t2.symbol = t.symbol "
+                    "AND t2.direction = t.direction AND t2.entry_time = t.entry_time "
+                    "ORDER BY t2.quantity DESC LIMIT 1)"
                 )).scalar()
                 authoritative = safe_float(val)
             if authoritative != 0.0:
@@ -1239,7 +1247,10 @@ class SQLiteStorage:
                 rows = conn.execute(text(
                     "SELECT COALESCE(strategy_name, 'unknown') AS strategy, "
                     "COALESCE(SUM(pnl_usdt), 0) AS pnl "
-                    "FROM trades WHERE exit_time >= :cutoff "
+                    "FROM trades t WHERE t.exit_time >= :cutoff AND t.rowid = ("
+                    "SELECT rowid FROM trades t2 WHERE t2.symbol = t.symbol "
+                    "AND t2.direction = t.direction AND t2.entry_time = t.entry_time "
+                    "ORDER BY t2.quantity DESC LIMIT 1) "
                     "GROUP BY strategy_name"
                 ), {"cutoff": cutoff}).fetchall()
                 for row in rows:
@@ -1365,7 +1376,7 @@ class SQLiteStorage:
         import json as _json
         if not alerts:
             return True
-        
+
         session = self._Session()
         try:
             records = []
@@ -1412,7 +1423,7 @@ class SQLiteStorage:
             if symbol:
                 query = query.filter(AlertRecord.symbol == symbol)
             records = query.order_by(AlertRecord.create_time.desc()).limit(limit).all()
-            
+
             result = []
             for r in records:
                 try:
@@ -1425,7 +1436,7 @@ class SQLiteStorage:
                 except Exception as e:
                     logger.debug(f"Failed to parse alert metadata for {r.id}: {e}")
                     metadata = {}
-                
+
                 result.append({
                     "id": r.id,
                     "alert_type": r.alert_type,
@@ -1523,7 +1534,7 @@ class SQLiteStorage:
             if success is not None:
                 query = query.filter(RecoveryRecord.success == success)
             records = query.order_by(RecoveryRecord.start_time.desc()).limit(limit).all()
-            
+
             result = []
             for r in records:
                 try:
@@ -1531,7 +1542,7 @@ class SQLiteStorage:
                 except Exception as e:
                     logger.debug(f"Failed to parse recovery details for {r.id}: {e}")
                     details = {}
-                
+
                 result.append({
                     "id": r.id,
                     "failure_type": r.failure_type,
@@ -1558,21 +1569,21 @@ class SQLiteStorage:
             success_count = session.query(func.count(RecoveryRecord.id)).filter(
                 RecoveryRecord.success == True
             ).scalar() or 0
-            
+
             results = session.query(
                 RecoveryRecord.failure_type,
                 func.count(RecoveryRecord.id),
                 func.sum(RecoveryRecord.success.cast(Integer)),
                 func.avg(RecoveryRecord.duration_ms)
             ).group_by(RecoveryRecord.failure_type).all()
-            
+
             stats = {
                 "total_recovery_attempts": total,
                 "successful_attempts": success_count,
                 "success_rate": round(success_count / total * 100, 2) if total > 0 else 0,
                 "by_failure_type": {}
             }
-            
+
             for failure_type, count, success, avg_duration in results:
                 stats["by_failure_type"][failure_type] = {
                     "total_attempts": count,
@@ -1580,7 +1591,7 @@ class SQLiteStorage:
                     "success_rate": round((success or 0) / count * 100, 2),
                     "avg_duration_ms": round(avg_duration or 0, 2)
                 }
-            
+
             return stats
         except Exception as e:
             logger.error(f"Failed to get recovery stats: {e}")

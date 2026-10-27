@@ -16,17 +16,15 @@
 
 import asyncio
 import threading
-import time
-from typing import Dict, Any, Optional, List, Callable, Set
-from datetime import datetime, timedelta
+from typing import Dict, Any, Optional, List, Callable
+from datetime import datetime
 from dataclasses import dataclass, field
 from enum import Enum
 from loguru import logger
 
-from .virtual_account import VirtualAccount, create_virtual_account, get_virtual_account
+from .virtual_account import VirtualAccount, create_virtual_account
 from .virtual_executor import (
-    VirtualOrderExecutor, FillResult, VirtualOrder,
-    OrderType, OrderSide, OrderStatus
+    VirtualOrderExecutor, FillResult, OrderSide
 )
 
 # 延迟导入，避免循环依赖
@@ -37,7 +35,7 @@ _signal_generator = None
 def _get_indicator_engine():
     global _indicator_engine
     if _indicator_engine is None:
-        from core.indicator_engine import IndicatorEngine, get_indicator_engine
+        from core.indicator_engine import get_indicator_engine
         _indicator_engine = get_indicator_engine
     return _indicator_engine
 
@@ -45,7 +43,7 @@ def _get_indicator_engine():
 def _get_signal_generator():
     global _signal_generator
     if _signal_generator is None:
-        from core.signal_generator import SignalGenerator, get_signal_generator
+        from core.signal_generator import get_signal_generator
         _signal_generator = get_signal_generator
     return _signal_generator
 
@@ -382,7 +380,7 @@ class SandboxEngine:
     async def _generate_and_execute_signals(self, symbol: str,
                                              indicator_set) -> List[Dict[str, Any]]:
         """生成信号并模拟执行"""
-        from core.signal_generator import SignalContext, SignalType
+        from core.signal_generator import SignalContext
 
         results = []
         price = self._prices.get(symbol, 0)

@@ -5,12 +5,12 @@
 import os
 import json
 import yaml
+import copy
 import threading
 import time
 from datetime import datetime
-from typing import Dict, Any, List, Optional, Callable, Set
+from typing import Dict, Any, List, Optional, Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from loguru import logger
 import hashlib
 import re
@@ -42,36 +42,30 @@ class ConfigValidationResult:
 
 
 class ConfigValidator:
-    """配置验证器"""
-    
-    VALIDATORS = {
-        "trading.total_capital": lambda v: (True, None) if v >= 10 else (False, "total_capital must be >= 10"),
-        "trading.max_drawdown": lambda v: (True, None) if 0 < v <= 0.5 else (False, "max_drawdown must be in (0, 0.5]"),
-        "trading.daily_max_loss": lambda v: (True, None) if 0 < v <= 0.1 else (False, "daily_max_loss must be in (0, 0.1]"),
-        "trading.risk_per_trade": lambda v: (True, None) if 0.005 <= v <= 0.05 else (False, "risk_per_trade must be in [0.005, 0.05]"),
-        "trading.max_concurrent_positions": lambda v: (True, None) if 1 <= v <= 15 else (False, "max_concurrent_positions must be in [1, 15]"),
-        "trading.max_total_leverage": lambda v: (True, None) if 1 <= v <= 20 else (False, "max_total_leverage must be in [1, 20]"),
-        "trading.taker_fee_rate": lambda v: (True, None) if 0 <= v <= 0.01 else (False, "taker_fee_rate must be in [0, 0.01]"),
-        "monitoring.api_latency_warning_ms": lambda v: (True, None) if v > 0 else (False, "api_latency_warning_ms must be > 0"),
-        "monitoring.api_latency_critical_ms": lambda v: (True, None) if v > 0 else (False, "api_latency_critical_ms must be > 0"),
-        "hardware.max_cpu_usage": lambda v: (True, None) if 50 <= v <= 100 else (False, "max_cpu_usage must be in [50, 100]"),
-        "hardware.max_memory_usage_mb": lambda v: (True, None) if v >= 1024 else (False, "max_memory_usage_mb must be >= 1024"),
-        "redis.port": lambda v: (True, None) if 1 <= v <= 65535 else (False, "redis port must be in [1, 65535]"),
-    }
-    
+    """配置验证器（热重载辅助检查）。
+
+    字段级规则的单一权威是 configs/settings.py 的 Pydantic v2 模型
+    （生产启动 load_config() 强制执行，含 total_capital/max_drawdown/
+    risk_per_trade/allocations 总和 == 1.0 等全部约束）。
+    本类只保留 Pydantic 未覆盖的辅助检查，避免双轨规则漂移：
+    - 通用 _ratio/_allocation 范围提示
+    - monitoring latency / hardware memory 交叉字段约束
+    - register_validator 注册的自定义验证器
+    """
+
     def __init__(self):
         self._custom_validators: Dict[str, Callable] = {}
-    
+
     def register_validator(self, key: str, validator: Callable[[Any], tuple]):
         """注册自定义验证器"""
         self._custom_validators[key] = validator
-    
+
     def validate(self, config: Dict[str, Any]) -> ConfigValidationResult:
         """验证配置"""
         result = ConfigValidationResult(valid=True)
-        
+
         self._validate_recursive(config, "", result)
-        
+
         for key, validator in self._custom_validators.items():
             value = self._get_nested_value(config, key)
             if value is not None:
@@ -81,59 +75,36 @@ class ConfigValidator:
                         result.add_error(key, msg)
                 except Exception as e:
                     result.add_error(key, f"Validation error: {e}")
-        
+
         self._validate_cross_fields(config, result)
-        
+
         return result
-    
+
     def _validate_recursive(self, config: Dict[str, Any], prefix: str, result: ConfigValidationResult):
-        """递归验证配置"""
+        """递归检查通用范围约束（字段级规则权威在 Pydantic，此处仅启发式提示）"""
         for key, value in config.items():
             full_key = f"{prefix}.{key}" if prefix else key
-            
+
             if isinstance(value, dict):
                 self._validate_recursive(value, full_key, result)
             else:
-                if full_key in self.VALIDATORS:
-                    try:
-                        valid, msg = self.VALIDATORS[full_key](value)
-                        if not valid:
-                            result.add_error(full_key, msg)
-                    except Exception as e:
-                        result.add_error(full_key, f"Validation error: {e}")
-                
                 if key.endswith("_ratio") or key.endswith("_allocation"):
                     if not (0 <= value <= 1):
                         result.add_warning(full_key, f"Value {value} is outside typical range [0, 1]")
-    
+
     def _validate_cross_fields(self, config: Dict[str, Any], result: ConfigValidationResult):
-        """验证跨字段约束"""
+        """验证跨字段约束（allocations 总和约束由 Pydantic TradingConfig.check_allocation_sum 权威执行）"""
         try:
-            allocations = config.get("trading", {})
-            total_allocation = sum([
-                allocations.get("grid_allocation", 0),
-                allocations.get("spot_grid_allocation", 0),
-                allocations.get("spot_martingale_allocation", 0),
-                allocations.get("trend_allocation", 0),
-                allocations.get("scalping_allocation", 0),
-                allocations.get("arbitrage_allocation", 0),
-            ])
-            
-            if total_allocation > 1.0:
-                result.add_error("trading.allocations", f"Total allocation {total_allocation:.2%} exceeds 100%")
-            elif total_allocation < 0.9:
-                result.add_warning("trading.allocations", f"Total allocation {total_allocation:.2%} is below 90%, capital may be underutilized")
-            
             latency_warning = config.get("monitoring", {}).get("api_latency_warning_ms", 1500)
             latency_critical = config.get("monitoring", {}).get("api_latency_critical_ms", 5000)
             if latency_warning >= latency_critical:
                 result.add_error("monitoring.latency", "api_latency_warning_ms must be less than api_latency_critical_ms")
-            
+
             warning_threshold = config.get("hardware", {}).get("memory_warning_threshold_mb", 6144)
             max_memory = config.get("hardware", {}).get("max_memory_usage_mb", 8192)
             if warning_threshold >= max_memory:
                 result.add_warning("hardware.memory", "memory_warning_threshold_mb should be less than max_memory_usage_mb")
-                
+
         except Exception as e:
             result.add_warning("cross_field", f"Cross-field validation error: {e}")
     
@@ -162,6 +133,12 @@ class ConfigManager:
                     cls._instance = super().__new__(cls)
         return cls._instance
     
+    @classmethod
+    def _reset_for_testing(cls):
+        """重置单例（仅用于测试）"""
+        with cls._lock:
+            cls._instance = None
+    
     def __init__(
         self,
         config_path: str = "./config.yaml",
@@ -184,12 +161,21 @@ class ConfigManager:
             self._running = False
             self._config_lock = threading.RLock()
             
+            # 版本历史 + 回滚（从 core/config_manager.py 合并）
+            self._version_history: List[Dict[str, Any]] = []
+            self._config_version: int = 0
+            self._max_history: int = 50
+            
+            # 全局回调 + 键级回调（兼容 core/config_manager.py API）
+            self._callbacks: List[Callable] = []
+            self._key_callbacks: Dict[str, List[Callable]] = {}
+            
             self._initialized = True
             
             self.load()
     
     def load(self) -> bool:
-        """加载配置文件"""
+        """加载配置文件（带版本历史记录）"""
         try:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 raw_content = f.read()
@@ -211,12 +197,27 @@ class ConfigManager:
                     logger.warning(f"Config validation warning: {warning}")
             
             with self._config_lock:
+                old_config = self._deep_copy(self._config) if self._config else {}
+                
                 self._original_config = self._deep_copy(config)
                 self._config = self._deep_copy(config)
                 self._file_hash = self._compute_hash(raw_content)
                 self._last_modified = os.path.getmtime(self.config_path)
+                
+                # 版本历史追踪
+                self._config_version += 1
+                if old_config:
+                    diff = self._compute_diff(old_config, self._config)
+                    self._version_history.append({
+                        "version": self._config_version,
+                        "timestamp": datetime.now().isoformat(),
+                        "diff": diff,
+                        "snapshot": copy.deepcopy(self._config),
+                    })
+                    if len(self._version_history) > self._max_history:
+                        self._version_history = self._version_history[-self._max_history:]
             
-            logger.info(f"Config loaded from {self.config_path}")
+            logger.info(f"Config loaded from {self.config_path} (version {self._config_version})")
             return True
             
         except FileNotFoundError:
@@ -333,11 +334,12 @@ class ConfigManager:
                     logger.info(f"Config key '{key}' reset to original")
     
     def save(self, path: Optional[str] = None) -> bool:
-        """保存配置到文件"""
+        """保存配置到文件（并记录版本快照）"""
         save_path = path or self.config_path
         
         try:
             with self._config_lock:
+                old_config = copy.deepcopy(self._config)
                 content = yaml.dump(self._config, default_flow_style=False, allow_unicode=True)
             
             os.makedirs(os.path.dirname(save_path) if os.path.dirname(save_path) else ".", exist_ok=True)
@@ -345,7 +347,20 @@ class ConfigManager:
             with open(save_path, "w", encoding="utf-8") as f:
                 f.write(content)
             
-            logger.info(f"Config saved to {save_path}")
+            # 保存时也记录版本历史
+            with self._config_lock:
+                self._config_version += 1
+                diff = self._compute_diff(old_config, self._config) if old_config else []
+                self._version_history.append({
+                    "version": self._config_version,
+                    "timestamp": datetime.now().isoformat(),
+                    "diff": diff,
+                    "snapshot": copy.deepcopy(self._config),
+                })
+                if len(self._version_history) > self._max_history:
+                    self._version_history = self._version_history[-self._max_history:]
+            
+            logger.info(f"Config saved to {save_path} (version {self._config_version})")
             return True
             
         except Exception as e:
@@ -469,3 +484,163 @@ class ConfigManager:
         except Exception as e:
             logger.error(f"Failed to import config from JSON: {e}")
             return False
+    
+    def get_version_history(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """获取配置版本历史"""
+        return self._version_history[-limit:]
+    
+    def get_version_info(self) -> Dict[str, Any]:
+        """获取配置版本信息"""
+        return {
+            "version": self._config_version,
+            "last_modified": datetime.fromtimestamp(self._last_modified).isoformat() if self._last_modified else None,
+            "path": self.config_path,
+        }
+    
+    def rollback(self, target_version: Optional[int] = None) -> bool:
+        """回滚到指定版本
+        
+        Args:
+            target_version: 目标版本号，默认为上一版本
+        
+        Returns:
+            是否成功
+        """
+        if not self._version_history:
+            logger.warning("No version history available for rollback")
+            return False
+        
+        if target_version is None:
+            target_version = self._config_version - 1
+        
+        if target_version < 1:
+            logger.warning(f"Invalid target version: {target_version}")
+            return False
+        
+        target_entry = None
+        for entry in reversed(self._version_history):
+            if entry["version"] <= target_version:
+                target_entry = entry
+                break
+        
+        if target_entry is None:
+            logger.warning(f"No snapshot found for version <= {target_version}")
+            return False
+        
+        snapshot = target_entry.get("snapshot")
+        if snapshot is not None:
+            with self._config_lock:
+                self._config = copy.deepcopy(snapshot)
+        else:
+            for entry in reversed(self._version_history):
+                if entry["version"] <= target_version:
+                    break
+                for change in reversed(entry.get("diff", [])):
+                    if change["type"] == "changed":
+                        self.set(change["key"], change["old"], notify=False)
+                    elif change["type"] == "added":
+                        self._delete_key(change["key"])
+                    elif change["type"] == "removed":
+                        self.set(change["key"], change["old"], notify=False)
+        
+        self._config_version = target_version
+        try:
+            self._write_file()
+        except Exception as e:
+            logger.error(f"Failed to write rolled-back config to file: {e}")
+        logger.warning(f"Config rolled back to version {target_version}")
+        self._notify_reload()
+        return True
+    
+    def _delete_key(self, key: str) -> None:
+        """删除配置键"""
+        keys = key.split(".")
+        config = self._config
+        for k in keys[:-1]:
+            if k not in config:
+                return
+            config = config[k]
+        if keys[-1] in config:
+            del config[keys[-1]]
+    
+    def _write_file(self) -> None:
+        """将当前内存配置写回文件（不改变版本号，供回滚落盘复用）"""
+        with self._config_lock:
+            content = yaml.dump(self._config, default_flow_style=False, allow_unicode=True)
+        with open(self.config_path, "w", encoding="utf-8") as f:
+            f.write(content)
+    
+    def _compute_diff(self, old: Dict[str, Any], new: Dict[str, Any],
+                      prefix: str = "") -> List[Dict[str, Any]]:
+        """计算配置差异（递归）"""
+        diffs = []
+        all_keys = set(old.keys()) | set(new.keys())
+        
+        for key in sorted(all_keys):
+            full_key = f"{prefix}.{key}" if prefix else key
+            old_val = old.get(key)
+            new_val = new.get(key)
+            
+            if key not in old:
+                diffs.append({"key": full_key, "type": "added", "new": new_val})
+            elif key not in new:
+                diffs.append({"key": full_key, "type": "removed", "old": old_val})
+            elif isinstance(old_val, dict) and isinstance(new_val, dict):
+                diffs.extend(self._compute_diff(old_val, new_val, full_key))
+            elif old_val != new_val:
+                diffs.append({
+                    "key": full_key, "type": "changed",
+                    "old": old_val, "new": new_val,
+                })
+        
+        return diffs
+    
+    # ── 兼容 core/config_manager.py API ──
+    
+    def load_config(self) -> Dict[str, Any]:
+        """加载配置文件（兼容别名）"""
+        self.load()
+        return self._config
+    
+    def register_callback(self, callback: Callable) -> None:
+        """注册全局配置变更回调"""
+        self._callbacks.append(callback)
+    
+    def notify_callbacks(self) -> None:
+        """通知所有全局回调 + 键级回调"""
+        for callback in self._callbacks:
+            try:
+                callback(self._config)
+            except Exception as e:
+                logger.error(f"Config callback error: {e}")
+        self._notify_key_callbacks()
+    
+    def register_key_callback(self, key_prefix: str, callback: Callable) -> None:
+        """注册键级回调 —— 仅当指定键变化时触发"""
+        if key_prefix not in self._key_callbacks:
+            self._key_callbacks[key_prefix] = []
+        self._key_callbacks[key_prefix].append(callback)
+    
+    def unregister_key_callback(self, key_prefix: str, callback: Callable) -> None:
+        """注销键级回调"""
+        if key_prefix in self._key_callbacks:
+            self._key_callbacks[key_prefix] = [
+                cb for cb in self._key_callbacks[key_prefix] if cb != callback
+            ]
+    
+    def _notify_key_callbacks(self) -> None:
+        """触发键级回调"""
+        for key_prefix, callbacks in self._key_callbacks.items():
+            value = self.get(key_prefix)
+            if value is not None:
+                for callback in callbacks:
+                    try:
+                        callback(value, self._config)
+                    except Exception as e:
+                        logger.error(f"Key callback error for '{key_prefix}': {e}")
+    
+    def get_last_diff(self) -> Optional[Dict[str, Any]]:
+        """获取最后一次配置变更差异"""
+        if self._version_history:
+            return self._version_history[-1]
+        return None

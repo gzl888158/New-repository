@@ -203,17 +203,8 @@ class PersistentStrategy(EnterpriseStrategyMixin):
                 await asyncio.sleep(10)
 
 
-def safe_float(value: Any, default: float = 0.0) -> float:
-    """安全的 float 转换，处理 None/NaN/Inf/字符串"""
-    if value is None:
-        return default
-    try:
-        v = float(value)
-        if v != v or v in (float('inf'), float('-inf')):  # NaN or Inf
-            return default
-        return v
-    except (TypeError, ValueError):
-        return default
+# re-export：safe_float 唯一事实源在 utils.helpers（Phase 1-② 收敛），此处保持接口兼容
+from utils.helpers import safe_float  # noqa: F401
 
 
 def safe_int(value: Any, default: int = 0) -> int:

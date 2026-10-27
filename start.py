@@ -356,6 +356,10 @@ def main():
             sys_ver = parts[1] if len(parts) > 1 else "?"
             log(f"  配置加载成功, {n_strat} 个策略")
             log(f"  系统版本: v{sys_ver}")
+            from utils.deploy_utils import get_git_commit
+            commit = get_git_commit()
+            if commit:
+                log(f"  Git 提交: {commit}")
         else:
             log(f"  [FAIL] 配置验证失败:\n{r.stderr}")
             try: input("\n按 Enter 退出...")

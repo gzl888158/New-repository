@@ -431,6 +431,12 @@ class TradingConfig(BaseModel):
     min_balance: Optional[float] = None
     daily_max_loss_hard: Optional[float] = None
     daily_max_trades: Optional[int] = None
+    # P4: 影子配置字段 - 从 config.yaml 提升到 Pydantic schema
+    weekly_max_loss: Optional[float] = Field(default=None, ge=0, le=1, description="周度最大亏损比例")
+    min_pnl_for_loss: Optional[float] = Field(default=None, description="触发亏损统计的最小盈亏")
+    loss_batch_window_sec: Optional[int] = Field(default=None, gt=0, description="亏损批次时间窗口(秒)")
+    stop_loss_slippage_buffer: Optional[float] = Field(default=None, ge=0, description="止损滑点缓冲")
+    high_value_equity_threshold: Optional[float] = Field(default=None, gt=0, description="高净值账户阈值")
 
     @model_validator(mode="after")
     def check_allocation_sum(self) -> "TradingConfig":
@@ -524,8 +530,7 @@ class RiskConfig(BaseModel):
     correlation: CorrelationRiskConfig
     black_swan: BlackSwanConfig
 
-    # 五层风控拦截层 L1/L2/L3 配置（必须显式声明，否则 model_dump() 会丢弃）
-    # max_symbol_position_ratio 限制的是"名义价值/equity"，杠杆交易可达 2x-5x，故上限放宽到 10
+    # 五层风控拦截层必须显式声明（否则 model_dump() 丢弃）；ratio 限"名义价值/equity"，杠杆可达 2x-5x 故上限放宽到 10
     max_symbol_position_ratio: float = Field(ge=0, le=10, default=0.25)
     max_single_order_usd: float = Field(gt=0, default=2000.0)  # R72: 500→2000
     max_api_rps: int = Field(ge=1, default=20)  # R75: 10→20
@@ -621,6 +626,7 @@ class TelegramConfig(BaseModel):
 
 
 class MarketDataConfig(BaseModel):
+    model_config = {"extra": "allow"}  # 未声明键原被 model_dump() 静默丢弃（断流阈值等形同虚设）
     max_data_delay_seconds: int = 30
     max_price_change_pct: float = 0.05
     quality_monitor_interval_seconds: int = 60
@@ -1018,6 +1024,49 @@ class AppConfig(BaseModel):
     market_regime: Optional[Dict[str, Any]] = None
     meta_learner: Optional[Dict[str, Any]] = None
     strategy_evolver: Optional[Dict[str, Any]] = None
+    # ── 以下为 config.yaml 中存在但尚未建立强类型子模型的段落 ──
+    # 声明为 Optional[Dict] 使其出现在 schema 中（IDE 补全 / 文档可见），
+    # 各消费模块仍自行解析内部字段。保留 extra="allow" 以兼容未来新增段落。
+    trade_cost: Optional[Dict[str, Any]] = None
+    websocket: Optional[Dict[str, Any]] = None
+    strategy_engine: Optional[Dict[str, Any]] = None
+    position_manager: Optional[Dict[str, Any]] = None
+    equity_monitor: Optional[Dict[str, Any]] = None
+    notification: Optional[Dict[str, Any]] = None
+    order_persistence: Optional[Dict[str, Any]] = None
+    freeze_policy: Optional[Dict[str, Any]] = None
+    focused_allocation: Optional[Dict[str, Any]] = None
+    grid_adaptive_utilization: Optional[Dict[str, Any]] = None
+    enterprise_sync: Optional[Dict[str, Any]] = None
+    adaptive_position_sizing: Optional[Dict[str, Any]] = None
+    risk_budget: Optional[Dict[str, Any]] = None
+    reversal_take_profit: Optional[Dict[str, Any]] = None
+    trailing_take_profit: Optional[Dict[str, Any]] = None
+    profit_lock: Optional[Dict[str, Any]] = None
+    adaptive_tp_sl: Optional[Dict[str, Any]] = None
+    capital_management: Optional[Dict[str, Any]] = None
+    parameter_optimization: Optional[Dict[str, Any]] = None
+    auto_optimization: Optional[Dict[str, Any]] = None
+    auth: Optional[Dict[str, Any]] = None
+    trading_session: Optional[Dict[str, Any]] = None
+    risk_monitor: Optional[Dict[str, Any]] = None
+    metrics_pipeline: Optional[Dict[str, Any]] = None
+    portfolio_optimizer: Optional[Dict[str, Any]] = None
+    conditional_order: Optional[Dict[str, Any]] = None
+    compute_scheduler: Optional[Dict[str, Any]] = None
+    intelligent_agent: Optional[Dict[str, Any]] = None
+    intelligent_decision_engine: Optional[Dict[str, Any]] = None
+    scheduler_intervals: Optional[Dict[str, Any]] = None
+    regime_gate: Optional[Dict[str, Any]] = None
+    regime_arbiter: Optional[Dict[str, Any]] = None
+    anti_debounce: Optional[Dict[str, Any]] = None
+    expired_residue_cleaner: Optional[Dict[str, Any]] = None
+    agi_orchestrator: Optional[Dict[str, Any]] = None
+    ops_self_heal: Optional[Dict[str, Any]] = None
+    top_level_agi: Optional[Dict[str, Any]] = None
+    signal_pre_filter: Optional[Dict[str, Any]] = None
+    strategy_optimizer: Optional[Dict[str, Any]] = None
+    portfolio_backtest: Optional[Dict[str, Any]] = None
 
 
 def _get_resource_path(relative_path: str) -> str:

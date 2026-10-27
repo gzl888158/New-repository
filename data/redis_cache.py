@@ -63,7 +63,7 @@ class RedisCache:
                 target=self._reconnect_loop, daemon=True
             )
             self._reconnect_task.start()
-    
+
     def is_available(self) -> bool:
         """检查Redis是否可用"""
         return self._redis_available
@@ -449,7 +449,7 @@ class RedisCache:
                 return pubsub
             except Exception as e:
                 self._mark_redis_unavailable("subscribe_signals", e)
-        
+
         return None
 
     def cache_signal(self, symbol: str, signal_data: Dict[str, Any]):
@@ -581,7 +581,7 @@ class RedisCache:
         """尝试重新连接 Redis，成功返回 True。使用指数退避避免日志轰炸。"""
         if self._reconnect_suppressed:
             return False
-        
+
         if self._redis is None:
             try:
                 self._redis = redis.Redis(
@@ -640,7 +640,7 @@ class RedisCache:
         P5: 长时间抑制后自动重置，定期尝试恢复Redis连接
         """
         self._last_suppressed_reset = 0.0  # P5: 上次重置抑制的时间戳
-        
+
         while not self._stop_event.wait(self._reconnect_interval):
             try:
                 if self._reconnect_suppressed:

@@ -3,31 +3,17 @@
 """
 import os
 import sys
-import platform
-import asyncio
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from dataclasses import dataclass, field
 from enum import Enum
-from loguru import logger
+
+from utils.helpers import safe_float as _safe_float  # 唯一源：None/NaN/Inf/非法值 → default
 
 
 class DiagLevel(Enum):
     OK = "OK"
     WARN = "WARN"
     FAIL = "FAIL"
-
-
-def _safe_float(value: Any, default: float = 0.0) -> float:
-    """安全 float 转换：None/NaN/Inf/非法值回退 default。"""
-    if value is None:
-        return default
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return default
-    if v != v or v in (float("inf"), float("-inf")):
-        return default
-    return v
 
 
 @dataclass

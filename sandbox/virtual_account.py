@@ -174,7 +174,7 @@ class VirtualAccount:
         # 快照历史（资金曲线）
         self._snapshots: List[VirtualAccountSnapshot] = []
         self._max_snapshots = self.config.get("max_snapshots", 5000)
-        
+
         # 每日统计
         self._daily_pnl: Dict[str, float] = defaultdict(float)
         self._daily_start_equity = initial_capital

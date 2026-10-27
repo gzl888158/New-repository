@@ -10,7 +10,7 @@
 import math
 import numpy as np
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from loguru import logger
 
 VALID_DIRECTIONS = ("long", "short", "buy", "sell")
@@ -229,7 +229,7 @@ def get_price_precision(symbol: str) -> int:
     else:
         return 4
 
-def calculate_trading_fee(quantity: float, price: float, fee_rate: float = 0.0005, 
+def calculate_trading_fee(quantity: float, price: float, fee_rate: float = 0.0005,
                           is_taker: bool = True) -> float:
     if is_taker:
         fee_rate = fee_rate
@@ -242,13 +242,13 @@ def calculate_round_trip_cost(quantity: float, price: float, fee_rate: float = 0
     open_fee = calculate_trading_fee(quantity, price, fee_rate, is_taker)
     close_fee = calculate_trading_fee(quantity, price, fee_rate, is_taker)
     total_fees = open_fee + close_fee
-    
+
     slippage_cost = abs(quantity * price * slippage_pct * 2)
-    
+
     total_cost = total_fees + slippage_cost
     notional_value = abs(quantity * price)
     cost_ratio = total_cost / notional_value if notional_value > 0 else 0
-    
+
     return {
         "open_fee": open_fee,
         "close_fee": close_fee,
@@ -260,7 +260,7 @@ def calculate_round_trip_cost(quantity: float, price: float, fee_rate: float = 0
         "breakeven_pct": cost_ratio
     }
 
-def calculate_funding_fee(position_value: float, funding_rate: float, 
+def calculate_funding_fee(position_value: float, funding_rate: float,
                           is_long: bool = True) -> float:
     if funding_rate > 0 and is_long:
         return -abs(position_value * funding_rate)
@@ -334,26 +334,26 @@ def calculate_liquidation_price(entry_price: float, direction: str, leverage: in
     _validate_direction(direction)
     if leverage <= 0:
         return 0.0
-    
+
     mmr = maintenance_margin_rate
     if direction == "long":
         liq_price = entry_price * (1 - 1 / leverage + mmr)
     else:
         liq_price = entry_price * (1 + 1 / leverage - mmr)
-    
+
     return max(0, liq_price)
 
-def calculate_risk_reward_ratio(entry_price: float, take_profit: float, 
+def calculate_risk_reward_ratio(entry_price: float, take_profit: float,
                                  stop_loss: float, direction: str) -> float:
     _validate_direction(direction)
-    
+
     if direction == "long":
         risk = entry_price - stop_loss
         reward = take_profit - entry_price
     else:
         risk = stop_loss - entry_price
         reward = entry_price - take_profit
-    
+
     if risk <= 0:
         return 0.0
     return reward / risk
@@ -581,7 +581,7 @@ def check_profit_protection(entry_price: float, current_price: float, direction:
         min_price = entry_price * (1 - max_drawdown_pct)
         return current_price >= min_price
 
-def calculate_partial_close_quantity(total_quantity: float, profit_targets: list, 
+def calculate_partial_close_quantity(total_quantity: float, profit_targets: list,
                                     current_profit: float) -> float:
     total_quantity = safe_float(total_quantity, 0.0)
     current_profit = safe_float(current_profit, 0.0)
@@ -597,7 +597,7 @@ def calculate_partial_close_quantity(total_quantity: float, profit_targets: list
             return total_quantity * close_ratio
     return 0.0
 
-def detect_market_state(price_history: list, volume_history: list = None, 
+def detect_market_state(price_history: list, volume_history: list = None,
                        atr: float = 0, lookback_period: int = 20) -> Dict[str, Any]:
     if len(price_history) < lookback_period:
         return {
@@ -609,7 +609,7 @@ def detect_market_state(price_history: list, volume_history: list = None,
             "trend_direction": "neutral", "volatility_regime": "normal",
             "market_regime": "unknown"
         }
-    
+
     # 过滤 NaN/Inf，避免污染统计计算
     raw_prices = price_history[-lookback_period:]
     clean_prices = [safe_finite(p, None) for p in raw_prices]
@@ -639,13 +639,13 @@ def detect_market_state(price_history: list, volume_history: list = None,
     ema_mid = float(np.mean(prices[-10:])) if len(prices) >= 10 else float(np.mean(prices))
     ema_long = float(np.mean(prices[-15:])) if len(prices) >= 15 else float(np.mean(prices))
     trend_strength = safe_div(abs(ema_short - ema_long), base_price, 0.0)
-    
+
     trend_direction = "neutral"
     if ema_short > ema_mid > ema_long:
         trend_direction = "bullish"
     elif ema_short < ema_mid < ema_long:
         trend_direction = "bearish"
-    
+
     if len(prices) >= 14:
         deltas = np.diff(prices)
         gains = np.where(deltas > 0, deltas, 0)
@@ -702,7 +702,7 @@ def detect_market_state(price_history: list, volume_history: list = None,
     else:
         volume_ratio = 1.0
         volume_trend = "neutral"
-    
+
     if atr > 0:
         atr_ratio = safe_div(atr, prices[-1], 0.0)
         if volatility > atr_ratio * 1.5:
@@ -718,7 +718,7 @@ def detect_market_state(price_history: list, volume_history: list = None,
             volatility_level = "low"
         else:
             volatility_level = "normal"
-    
+
     if volatility > 0.03:
         volatility_regime = "extreme"
     elif volatility > 0.015:
@@ -729,10 +729,10 @@ def detect_market_state(price_history: list, volume_history: list = None,
         volatility_regime = "low"
     else:
         volatility_regime = "very_low"
-    
+
     state = "range"
     confidence = 0.5
-    
+
     trend_score = 0
     if trend_direction == "bullish":
         trend_score += 2
@@ -748,7 +748,7 @@ def detect_market_state(price_history: list, volume_history: list = None,
         trend_score -= 1
     if volume_trend == "increasing" and momentum != 0:
         trend_score += 1 if momentum > 0 else -1
-    
+
     if abs(trend_score) >= 3 and trend_strength > range_pct * 0.25:
         if trend_score > 0:
             state = "uptrend"
@@ -764,12 +764,12 @@ def detect_market_state(price_history: list, volume_history: list = None,
     else:
         state = "range"
         confidence = min(0.75, 0.45 + (1 - abs(trend_score) * 0.1) * 0.3)
-    
+
     if state in ["uptrend", "downtrend"] and volume_trend == "increasing":
         confidence = min(0.95, confidence + 0.05)
-    
+
     market_regime = f"{volatility_regime}_{state}"
-    
+
     return {
         "state": state,
         "confidence": confidence,
@@ -812,7 +812,7 @@ def map_market_state_to_regime(state: str) -> str:
     return _REGIME_MAP.get(state, "unknown")
 
 
-def calculate_adaptive_position_size(base_size: float, market_state: Dict[str, Any], 
+def calculate_adaptive_position_size(base_size: float, market_state: Dict[str, Any],
                                     strategy_type: str = "scalping") -> float:
     base_size = safe_float(base_size, 0.0)
     if not isinstance(market_state, dict):
@@ -1011,7 +1011,7 @@ def evaluate_signal_quality(indicators: Dict[str, float], market_state: Dict[str
         elif atr_ratio > 2.0:
             score += 0.03
         max_score += 0.05
-    
+
     state_bonus = 0.0
     if market_state.get("state") in ["uptrend", "downtrend"]:
         if (direction == "long" and market_state["state"] == "uptrend") or \
@@ -1023,7 +1023,7 @@ def evaluate_signal_quality(indicators: Dict[str, float], market_state: Dict[str
         state_bonus = 0.03
     score += state_bonus
     max_score += 0.10
-    
+
     vol_factor = 0.0
     if market_state.get("volatility") == "high":
         vol_factor = -0.03
@@ -1031,7 +1031,7 @@ def evaluate_signal_quality(indicators: Dict[str, float], market_state: Dict[str
         vol_factor = 0.02
     score += vol_factor
     max_score += 0.05
-    
+
     volume_factor = 0.0
     if market_state.get("volume_ratio", 1.0) > 1.5:
         volume_factor = 0.05
@@ -1039,6 +1039,6 @@ def evaluate_signal_quality(indicators: Dict[str, float], market_state: Dict[str
         volume_factor = 0.02
     score += volume_factor
     max_score += 0.05
-    
+
     raw_score = safe_div(score, max_score, 0.5)
     return max(0.0, min(1.0, raw_score))

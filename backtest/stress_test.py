@@ -7,9 +7,7 @@
 - 流动性枯竭测试
 - 黑天鹅事件模拟
 """
-import asyncio
-from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional, Callable
+from typing import Dict, Any, List
 from dataclasses import dataclass, field
 from loguru import logger
 import numpy as np
@@ -150,7 +148,9 @@ class StressTestEngine:
             pnl_pct = price_change * leverage
             pnl = margin * pnl_pct
 
-            total_loss += pnl
+            # 只有亏损才累加到 total_loss，盈利不增加回撤
+            if pnl < 0:
+                total_loss += pnl
 
             if pnl_pct <= -0.9:
                 liquidated += 1
@@ -214,6 +214,7 @@ class StressTestEngine:
 
             pnl = 0.0
             prev_price = 100.0
+            prev_change = 0.0
             position_side = 1 if pos_side == "long" else -1
 
             for i in range(n_periods):

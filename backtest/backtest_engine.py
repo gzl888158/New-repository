@@ -8,20 +8,20 @@
     result = engine.run(symbol="BTC-USDT-SWAP", strategy_name="trend", days=30)
     print(result.summary())
 """
-import os
-import json
-import asyncio
 import math
-from datetime import datetime, timedelta, timezone
-from typing import Dict, Any, List, Optional, Tuple, Callable
+import os
 from dataclasses import dataclass, field
-from loguru import logger
-import yaml
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+import yaml
+from loguru import logger
 
-from utils.helpers import evaluate_signal_quality
+from backtest.portfolio_weights import resolve_weights, risk_budget_weights
+from execution.cost_model import CostModel
 from strategies.grid_strategy import compute_grid_trend_direction
+from utils.helpers import evaluate_signal_quality
 
 
 @dataclass
@@ -148,13 +148,11 @@ class BacktestEngine:
         self.config = config
         self.rest_url = config.get("okx", {}).get("rest_url", "https://www.okx.com")
         self.proxy = config.get("okx", {}).get("proxy")
-        self.taker_fee = config.get("execution", {}).get("taker_fee", 0.0005)
-        self.maker_fee = config.get("execution", {}).get("maker_fee", 0.0002)
-        self.funding_rate = config.get("execution", {}).get("funding_rate", 0.0001)
-        self.funding_interval_hours = config.get("execution", {}).get("funding_interval_hours", 8)
-        # P1: 回测滑点模型 —— 平仓价格应用滑点，避免回测结果偏乐观
-        # 默认 0.05% (5bps)，可通过 config.execution.backtest_slippage_rate 配置
-        self.slippage_rate = config.get("execution", {}).get("backtest_slippage_rate", 0.0005)
+        # P0-1: 成本同源——fee/滑点/资金费率统一由 execution.cost_model 解析（execution.* 优先，trading.* 兜底）
+        cost = CostModel.from_config(config)
+        self.taker_fee, self.maker_fee = cost.taker_fee, cost.maker_fee
+        self.funding_rate, self.funding_interval_hours = cost.funding_rate, cost.funding_interval_hours
+        self.slippage_rate = cost.slippage_pct  # 平仓价应用滑点，避免回测偏乐观
 
     def fetch_historical_klines(self, symbol: str, bar: str = "1H", days: int = 30) -> List[Dict[str, Any]]:
         """从OKX获取历史K线数据
@@ -967,12 +965,7 @@ class BacktestEngine:
 
 
 class PortfolioBacktester:
-    """策略相关性组合回测 —— 多策略联合回测并评估相关性风险。
-
-    将多个策略在同一组 K 线上回测，按时间桶对齐收益序列，
-    计算策略间相关性矩阵，并输出组合级别的 Sharpe / 最大回撤 / VaR，
-    帮助识别策略同质化（高相关）和分散化收益。
-    """
+    """策略相关性组合回测 —— 多策略联合回测，输出相关性矩阵与组合级 Sharpe/回撤/VaR。"""
 
     def __init__(self, engine: BacktestEngine):
         self._engine = engine
@@ -985,18 +978,9 @@ class PortfolioBacktester:
         initial_capital_per_strategy: float = 100.0,
         leverage: int = 6,
         time_bucket_hours: int = 1,
+        weights: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        """对多个策略运行组合回测。
-
-        Args:
-            candles: 共享的 K 线数据。
-            strategies: 策略列表，每项至少含 {"name": str}，可选
-                        fast_period / slow_period 等参数。
-            symbol: 交易对。
-            initial_capital_per_strategy: 每个策略的初始资金。
-            leverage: 杠杆倍数。
-            time_bucket_hours: 收益对齐的时间桶（小时）。
-        """
+        """对多个策略运行组合回测。weights 为 {name: weight} 自定义权重，或 "erc"（P1-③ 风险预算），不传等权。"""
         if not strategies:
             return {"error": "no strategies provided"}
 
@@ -1032,7 +1016,10 @@ class PortfolioBacktester:
         )
         corr_matrix = np.corrcoef(returns_matrix)
 
-        portfolio_weights = self._equal_weights(len(strategy_names))
+        if isinstance(weights, str) and weights == "erc":
+            portfolio_weights = risk_budget_weights(np.cov(returns_matrix))
+        else:
+            portfolio_weights = resolve_weights(strategy_names, weights)
         portfolio_returns = portfolio_weights @ returns_matrix
 
         portfolio_metrics = self._compute_portfolio_metrics(
@@ -1053,6 +1040,7 @@ class PortfolioBacktester:
         return {
             "symbol": symbol,
             "strategies": strategy_names,
+            "weights": dict(zip(strategy_names, portfolio_weights.tolist())),
             "period": f"{candles[0].get('timestamp', '?')} ~ {candles[-1].get('timestamp', '?')}" if candles else "",
             "time_bucket_hours": time_bucket_hours,
             "aligned_periods": min_len,
@@ -1103,10 +1091,6 @@ class PortfolioBacktester:
             ]
 
         return returns_by_strategy
-
-    @staticmethod
-    def _equal_weights(n: int) -> np.ndarray:
-        return np.ones(n) / n
 
     @staticmethod
     def _compute_portfolio_metrics(
@@ -1252,7 +1236,6 @@ def run_backtest_cli():
 
 def _run_portfolio_cli(engine: BacktestEngine, config: Dict, args: List[str]):
     """组合回测 CLI。"""
-    import sys
     symbol = args[0] if len(args) > 0 else "BTC-USDT-SWAP"
     days = int(args[1]) if len(args) > 1 else 30
 

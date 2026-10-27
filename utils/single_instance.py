@@ -91,7 +91,6 @@ class SingleInstance:
         if sys.platform == "win32" and self._mutex_handle:
             try:
                 import ctypes
-                from ctypes import wintypes
                 ctypes.windll.kernel32.CloseHandle(self._mutex_handle)
             except Exception as e:
                 logger.warning(f"Error releasing mutex: {e}")

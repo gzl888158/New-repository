@@ -231,6 +231,25 @@ class TradingWatchdog:
         except Exception as e:
             logger.warning(f"Failed to clean lock file: {e}")
 
+    def _cleanup_old_stdout_logs(self, max_age_days: int = 30):
+        """清理超过 max_age_days 天的 main_stdout/main_stderr 日志文件"""
+        log_dir = os.path.join(self.project_dir, "logs")
+        if not os.path.isdir(log_dir):
+            return
+        cutoff = datetime.now().timestamp() - max_age_days * 86400
+        removed = 0
+        try:
+            for fname in os.listdir(log_dir):
+                if fname.startswith("main_stdout_") or fname.startswith("main_stderr_"):
+                    fpath = os.path.join(log_dir, fname)
+                    if os.path.isfile(fpath) and os.path.getmtime(fpath) < cutoff:
+                        os.remove(fpath)
+                        removed += 1
+        except Exception as e:
+            logger.warning(f"Error cleaning old stdout/stderr logs: {e}")
+        if removed:
+            logger.info(f"Cleaned up {removed} old stdout/stderr log files")
+
     def _dump_crash_diagnostics(self):
         """崩溃时输出最近的 stderr 日志，帮助诊断崩溃原因"""
         log_dir = os.path.join(self.project_dir, "logs")
@@ -316,6 +335,9 @@ class TradingWatchdog:
         logger.info(f"  Max restarts: {self.max_restarts}/hour")
         logger.info(f"  Heartbeat timeout: 60s (with 120s startup grace period)")
         logger.info("=" * 60)
+
+        # 启动时清理过期的 stdout/stderr 日志
+        self._cleanup_old_stdout_logs()
 
         # 首次启动
         self.start_trading_system()

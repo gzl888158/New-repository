@@ -989,6 +989,31 @@ class OrderExecutor(
             logger.debug(f"Pre-placement price refresh skipped for {symbol}: {e}")
         return price
 
+    def _contracts_to_coins_checked(self, symbol: str, contracts: float) -> float:
+        """合约张数→币数（同步方法，供 to_thread 卸载）。"""
+        return self.okx_client.contracts_to_coins(symbol, contracts)
+
+    async def _post_reduction_recheck(self, order_data: Dict[str, Any], symbol: str,
+                                      price: float, quantity: float, strategy_name: str,
+                                      order_id: str):
+        """缩减后复检 lot/min_notional；返回新 quantity 或 None（已拒绝）。"""
+        _reduced_contracts = await asyncio.to_thread(self._round_quantity_to_lot_checked, symbol, quantity, False)
+        _min_notional = await asyncio.to_thread(self._get_min_notional, symbol, price, strategy_name)
+        if _reduced_contracts <= 0 or (quantity * price) < _min_notional:
+            logger.warning(
+                f"Post-reduction recheck rejected {symbol}: qty={quantity:.6f} "
+                f"contracts={_reduced_contracts} notional={quantity * price:.2f} "
+                f"min_notional={_min_notional:.2f} (strategy={strategy_name})"
+            )
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            self._persist_order_rejected(order_data)
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            return None
+        new_quantity = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, _reduced_contracts)
+        order_data["quantity"] = new_quantity
+        return new_quantity
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1598,29 +1623,16 @@ class OrderExecutor(
                 order_data, symbol, direction, pos_side_for_leverage, order_type, price
             )
 
-        # P13: 缩减后复检 —— IntelligentAgent(2879)/TradeAuditor(2975)/FingerprintMasker(3158)
-        # 均在上方 lot-size(2397) 与 min-notional(2410) 校验「之后」修改 quantity，
-        # 缩减后可能跌破最小手数或最低名义价值，导致本应拒绝的微单被提交（51121/磨损单）。
+        # P13: 缩减后复检 —— IntelligentAgent/TradeAuditor/FingerprintMasker
+        # 均在上方 lot-size 与 min-notional 校验「之后」修改 quantity，
+        # 缩减后可能跌破最小手数或最低名义价值，导致本应拒绝的微单被提交。
         # 仅开仓复检；平仓/减仓必须执行，即使跌破最小名义价值也应放行。
         if not is_close_signal:
-            _reduced_contracts = self.okx_client.round_quantity_to_lot(
-                symbol, self.okx_client.coin_to_contracts(symbol, quantity)
+            quantity = await self._post_reduction_recheck(
+                order_data, symbol, price, quantity, strategy_name, order_id
             )
-            _min_notional = self._get_min_notional(symbol, price, strategy_name)
-            if _reduced_contracts <= 0 or (quantity * price) < _min_notional:
-                logger.warning(
-                    f"Post-reduction recheck rejected {symbol}: qty={quantity:.6f} "
-                    f"contracts={_reduced_contracts} notional={quantity * price:.2f} "
-                    f"min_notional={_min_notional:.2f} (strategy={strategy_name})"
-                )
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "failed")
-                self._persist_order_rejected(order_data)
-                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            if quantity is None:
                 return
-            # 回写取整后的币数，保证提交数量与 lot-size 对齐（place_order 内部再转张数）
-            order_data["quantity"] = self.okx_client.contracts_to_coins(symbol, _reduced_contracts)
-            quantity = order_data["quantity"]
 
         try:
             result = await asyncio.wait_for(

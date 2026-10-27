@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-10-27T13:47:32",
+  "generated_at": "2026-10-27T17:08:49",
   "sensitive_methods": [
     "cancel_algo_order",
     "cancel_all_orders",
@@ -81,9 +81,7 @@
     "execution/manual_intervention.py::_execute_emergency_close_all::close_position": 1,
     "execution/manual_intervention.py::emergency_close_symbol::close_position": 1,
     "execution/order_executor/_execution_stats.py::_reconcile_fill_receipts::get_order_history": 1,
-    "execution/order_executor/_executor.py::_execute_order_impl::coin_to_contracts": 1,
-    "execution/order_executor/_executor.py::_execute_order_impl::contracts_to_coins": 3,
-    "execution/order_executor/_executor.py::_execute_order_impl::round_quantity_to_lot": 1,
+    "execution/order_executor/_executor.py::_execute_order_impl::contracts_to_coins": 2,
     "execution/order_executor/_order_placement.py::_place_pending_tier_orders::coin_to_contracts": 3,
     "execution/order_executor/_order_placement.py::_place_pending_tier_orders::place_batch_orders": 1,
     "execution/order_executor/_order_placement.py::_place_pending_tier_orders::round_quantity_to_lot": 3,

@@ -1973,10 +1973,7 @@ class OrderExecutor(
         await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.EXECUTING, OrderPhase.PLACEMENT)
         return fields
 
-    async def _execute_order_impl(self, order_data: Dict[str, Any]):
-        fields = await self._prelude(order_data)
-        if fields is None:
-            return
+    async def _prepare_order(self, order_data: Dict[str, Any], fields: Dict[str, Any]):
         symbol = fields["symbol"]
         direction = fields["direction"]
         price = fields["price"]
@@ -2146,7 +2143,7 @@ class OrderExecutor(
                 pending_price=pending_price,
                 clordid=clordid,
             )
-            return
+            return "placed"
 
         # P-修复：IntelligentAgent/TradeAuditor 缩减的仅是局部 quantity，
         # 必须回写 order_data，否则 _place_conditional_orders 会读取「缩减前」的
@@ -2178,7 +2175,7 @@ class OrderExecutor(
             if quantity is None:
                 return
 
-        ctx = {
+        return {
             "symbol": symbol, "direction": direction, "price": price, "quantity": quantity,
             "leverage": leverage, "strategy_name": strategy_name, "signal_type": signal_type,
             "order_id": order_id, "is_close_signal": is_close_signal,
@@ -2186,5 +2183,13 @@ class OrderExecutor(
             "prefetched_ticker": prefetched_ticker, "clordid": clordid,
             "slippage_offset_applied": slippage_offset_applied,
         }
+
+    async def _execute_order_impl(self, order_data: Dict[str, Any]):
+        fields = await self._prelude(order_data)
+        if fields is None:
+            return
+        ctx = await self._prepare_order(order_data, fields)
+        if ctx is None or ctx == "placed":
+            return
         await self._submit_and_finalize(order_data, ctx)
 

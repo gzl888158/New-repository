@@ -92,7 +92,6 @@ from backtest.backtest_engine import BacktestEngine
 
 from services.signal_processor import SignalProcessor
 from services.signal_normalizer import SignalNormalizer
-from services.signal_monitor import SignalMonitor
 from services.market_regime_engine import MarketRegimeEngine
 from services.signal_quality_engine import SignalQualityEngine
 from services.strategy_coordinator import (
@@ -1197,9 +1196,6 @@ class TradingScheduler(
 
         self.signal_normalizer = SignalNormalizer(config)
         logger.info("SignalNormalizer initialized for signal standardization")
-
-        self.signal_monitor = SignalMonitor(config)
-        logger.info("SignalMonitor initialized for signal lifecycle tracking")
 
         self.signal_processor.set_regime_engine(self.market_regime_engine)
         self.signal_processor.set_quality_engine(self.signal_quality_engine)

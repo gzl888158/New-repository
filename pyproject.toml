@@ -60,6 +60,7 @@ test = [
     "pytest >= 7.0",
     "pytest-asyncio >= 0.21",
     "pytest-cov >= 4.0",
+    "pytest-timeout >= 2.0",
 ]
 prod = [
     "alembic >= 1.12",
@@ -71,6 +72,7 @@ prod = [
 testpaths = ["tests"]
 asyncio_mode = "auto"
 addopts = "-v --tb=short"
+timeout = 60  # 深化完善：单用例超时兜底，杜绝挂起测试无限烧 CPU（需 pytest-timeout）
 pythonpath = ["."]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",

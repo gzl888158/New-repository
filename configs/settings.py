@@ -5,7 +5,7 @@ import os
 import json
 import yaml
 from dotenv import load_dotenv
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple, Union
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -81,7 +81,7 @@ class ProfitTarget(BaseModel):
 
 class GridStrategyConfig(BaseModel):
     model_config = {"extra": "allow"}
-    enabled: bool
+    enabled: Union[bool, str] = True  # P2-fix: 支持 "auto" 模式（regime 驱动启停）
     grid_count_min: int = Field(ge=2)
     grid_count_max: int = Field(ge=2)
     martingale_layers: int = Field(ge=0)
@@ -133,7 +133,7 @@ class GridStrategyConfig(BaseModel):
 
 class TrendStrategyConfig(BaseModel):
     model_config = {"extra": "allow"}
-    enabled: bool
+    enabled: Union[bool, str] = True  # P2-fix: 支持 "auto" 模式（regime 驱动启停）
     timeframe: str
     confirmation_periods: List[str]
     max_additions: int = Field(ge=0)
@@ -175,7 +175,7 @@ class TrendStrategyConfig(BaseModel):
 
 class ScalpingStrategyConfig(BaseModel):
     model_config = {"extra": "allow"}
-    enabled: bool
+    enabled: Union[bool, str] = True  # P2-fix: 支持 "auto" 模式（regime 驱动启停）
     run_hours_start: int = Field(ge=0, le=23)
     run_hours_end: int = Field(ge=0, le=24)
     min_drop: float = Field(ge=0)
@@ -595,6 +595,10 @@ class ExecutionConfig(BaseModel):
     orphan_stop_loss_enabled: bool = True
     orphan_stop_loss_pct: float = Field(default=0.03, gt=0, le=1)
     orphan_stop_loss_failure_auto_close: bool = False
+    # P0-fix-2026-10-14: 原本未声明该字段，而 ExecutionConfig 未开启 extra="allow"，
+    # 故 config.yaml 的 execution.stale_price_max_drift 被 pydantic 静默丢弃，
+    # OrderExecutor 只能回落到硬编码 0.005，导致配置改了不生效（drift=1.12%>0.50% 拒开）。
+    stale_price_max_drift: float = Field(default=0.015, ge=0, le=1)
 
 
 class NotificationsConfig(BaseModel):

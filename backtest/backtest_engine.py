@@ -21,6 +21,7 @@ import yaml
 import numpy as np
 
 from utils.helpers import evaluate_signal_quality
+from strategies.grid_strategy import compute_grid_trend_direction
 
 
 @dataclass
@@ -779,7 +780,9 @@ class BacktestEngine:
           - sl_pct: 有效止损 = min(stop_loss_pct 0.02, max_stop_loss_pct 0.02) = 0.02
           - max_hold_hours: 72
           - min_signal_quality: 0.35（生产 5 维评分门槛，本回测用 8 指标 evaluate_signal_quality 近似）
-          - trend_filter_threshold: 0.05（对齐生产 _confirm_grid_entry：|EMA20-EMA50|/EMA50 > 0.05 时禁止逆势开仓）
+          - trend_filter_threshold: >0 启用趋势过滤（开关）；过滤口径直接调用生产
+            compute_grid_trend_direction（P32：1H EMA20 5 根斜率/ATR，strength>=0.15），
+            回测与实盘完全同构
         """
         if len(candles) < ref_period + 1:
             return BacktestResult(symbol, strategy_name, datetime.now(), datetime.now(),
@@ -895,16 +898,18 @@ class BacktestEngine:
                     if quality < min_signal_quality:
                         continue
 
-                # 趋势方向过滤（对齐生产 _confirm_grid_entry: strength>0.05 禁止逆势）
-                # strength = |EMA20-EMA50|/EMA50；direction: 1=上涨, -1=下跌, 0=震荡
+                # 趋势方向过滤（回测/实盘同构）：直接调用生产 P32 纯函数
+                # compute_grid_trend_direction（1H EMA20 斜率/ATR，strength>=0.15 才算趋势），
+                # 旧的 |EMA20-EMA50|/EMA50 > trend_filter_threshold 近似口径已废弃；
+                # trend_filter_threshold>0 仅作为该过滤的开关。
                 if trend_filter_threshold > 0:
-                    _trend_strength = abs(ema_fast[i] - ema_slow[i]) / ema_slow[i] if ema_slow[i] > 0 else 0.0
-                    _trend_dir = 0 if _trend_strength < 0.005 else (1 if ema_fast[i] > ema_slow[i] else -1)
-                    if _trend_strength > trend_filter_threshold:
-                        if _trend_dir == 1 and direction == "short":
-                            continue  # 强上涨趋势禁止逆势做空
-                        if _trend_dir == -1 and direction == "long":
-                            continue  # 强下跌趋势禁止逆势做多
+                    _prod_closes = closes[max(0, i - 24):i + 1]
+                    _prod_atr = atr_ratio_series[i] * closes[i] if closes[i] > 0 else 0.0
+                    _prod_dir, _prod_strength = compute_grid_trend_direction(_prod_closes, _prod_atr)
+                    if _prod_dir == "up" and direction == "short":
+                        continue  # 强上涨趋势禁止逆势做空（与生产 P32 同口径）
+                    if _prod_dir == "down" and direction == "long":
+                        continue  # 强下跌趋势禁止逆势做多（与生产 P32 同口径）
 
                 qty = equity * 0.9 * leverage / entry_price
                 entry_fee = qty * entry_price * self.taker_fee

@@ -7,7 +7,7 @@
 历史 bug 点（务必防止回归）：
 - P2 修复：仍在 _active_orders 中的 open 记录（限价单尚未成交）必须跳过，不能误判为幽灵仓
 - 交易所实际存在持仓的记录不得被标记关闭
-- 幽灵清理一律不写 pnl（不估算），交由 PnLReconciler 用 OKX 平仓账单精确对账，避免用 mark_price 估算出假数据
+- 幽灵清理显式置 pnl=0/fees=0（而非 NULL），防止陈旧值泄漏；精确 pnl 交由 PnLReconciler 用 OKX 平仓账单对账
 
 通过 object.__new__ 绕过 __init__，注入 okx_client / redis_cache / sqlite_storage 桩，
 用 asyncio.run 直接调用异步方法，断言 update_trade_record 的调用结果。
@@ -72,10 +72,15 @@ def _make_position(symbol="BTC-USDT-SWAP", side="long", qty=0.01):
 
 def _build_executor(okx_positions, parse_position, open_records, active_orders, mark_price=None):
     executor = OrderExecutor.__new__(OrderExecutor)
+
+    async def _noop_async():
+        return None
+
     executor.okx_client = SimpleNamespace(
         get_positions=lambda: okx_positions,
         _parse_position=parse_position,
         get_account_info=lambda: None,
+        get_account_info_async=_noop_async,
     )
     storage = FakeStorage(open_records, mark_price)
     executor.redis_cache = FakeRedis()
@@ -124,7 +129,8 @@ class TestGhostPositionCleanup:
         assert rec_id == "ord_ghost"
         assert update["status"] == "closed"
         assert update["exit_reason"] == "ghost_close"
-        assert "pnl" not in update, "幽灵清理不得估算并写入 pnl，应交由 PnLReconciler 用 OKX 平仓账单对账"
+        assert update["pnl"] == 0.0, "幽灵清理显式置 pnl=0.0（非 NULL），防止陈旧值泄漏"
+        assert update["fees"] == 0.0, "幽灵清理显式置 fees=0.0（非 NULL）"
 
     def test_existing_exchange_position_not_closed(self):
         """交易所实际存在的持仓不得被标记关闭"""
@@ -158,10 +164,11 @@ class TestGhostPositionCleanup:
         for rec_id, update in storage.updates:
             assert update["status"] == "closed"
             assert update["exit_reason"] == "ghost_close"
-            assert "pnl" not in update, "幽灵清理不得估算并写入 pnl，应交由 PnLReconciler 用 OKX 平仓账单对账"
+            assert update["pnl"] == 0.0, "幽灵清理显式置 pnl=0.0（非 NULL），防止陈旧值泄漏"
+            assert update["fees"] == 0.0, "幽灵清理显式置 fees=0.0（非 NULL）"
 
-    def test_no_pnl_history_keeps_none(self):
-        """无法取得持仓盈亏快照时 pnl 保持 None，不写 0 假数据"""
+    def test_no_pnl_history_keeps_zero(self):
+        """无法取得持仓盈亏快照时 pnl 显式置 0.0（非 NULL），防止陈旧值泄漏"""
         executor, storage = _build_executor(
             okx_positions=[],
             parse_position=lambda pd: None,
@@ -175,4 +182,5 @@ class TestGhostPositionCleanup:
         assert len(storage.updates) == 1
         rec_id, update = storage.updates[0]
         assert update["status"] == "closed"
-        assert update.get("pnl") is None
+        assert update.get("pnl") == 0.0, "幽灵清理显式置 pnl=0.0（非 NULL），防止陈旧值泄漏"
+        assert update.get("fees") == 0.0, "幽灵清理显式置 fees=0.0（非 NULL）"

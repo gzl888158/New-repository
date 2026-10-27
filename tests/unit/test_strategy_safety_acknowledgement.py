@@ -142,6 +142,8 @@ async def test_order_executor_reports_queue_admission():
     executor = OrderExecutor.__new__(OrderExecutor)
     executor._order_queue = MagicMock()
     executor._order_queue.add_order = AsyncMock(return_value="order-1")
+    executor._close_signal_guard = {}
+    executor._close_signal_guard_ttl = 3.0
 
     admitted = await executor.handle_signal({
         "symbol": "BTC-USDT",

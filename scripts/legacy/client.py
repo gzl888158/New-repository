@@ -14,7 +14,7 @@ import urllib.error
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.chdir(BASE_DIR)
 
 DASHBOARD_URL = "http://127.0.0.1:8080"

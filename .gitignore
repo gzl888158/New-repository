@@ -21,7 +21,6 @@ data/*
 redis/
 backups/
 config_versions/
-scripts/legacy/vendor_lib/
 
 logs/
 nohup.out

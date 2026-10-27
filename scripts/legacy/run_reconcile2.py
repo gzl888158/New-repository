@@ -1,7 +1,7 @@
 import sys
 import os
-# 确保使用项目根目录的模块，但不触发 core/__init__.py 的循环导入
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _PROJECT_ROOT)
 
 # 直接导入，避免 __init__.py 链式导入
 from core.okx_client import OKXClient

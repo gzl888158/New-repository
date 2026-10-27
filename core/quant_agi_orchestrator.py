@@ -817,6 +817,22 @@ class QuantAGIOrchestrator:
         self._recovery_offense_enabled = bool(oa_cfg.get("recovery_offense_enabled", False))
         self._recovery_offense_min_multiplier = max(0.0, safe_float(
             oa_cfg.get("recovery_offense_min_multiplier"), 0.1))
+        # 恢复期多档渐进曲线（recovery_offense_gears）：按 position_multiplier 分档，
+        # 每档独立 boost_scale 缩放进攻步长，实现「恢复进度→进攻力度」平滑映射。
+        self._recovery_offense_gears_enabled = bool(oa_cfg.get("recovery_offense_gears_enabled", False))
+        _gears_cfg = oa_cfg.get("recovery_offense_gears") or {}
+        _emergency = _gears_cfg.get("emergency_resume") or {}
+        _ramp = _gears_cfg.get("recovery_ramp") or {}
+        self._recovery_gear_emergency_threshold = max(0.0, min(1.0, safe_float(
+            _emergency.get("multiplier_threshold"), 0.5)))
+        self._recovery_gear_emergency_scale = max(0.0, min(1.0, safe_float(
+            _emergency.get("boost_scale"), 0.2)))
+        self._recovery_gear_ramp_threshold = max(self._recovery_gear_emergency_threshold, min(1.0, safe_float(
+            _ramp.get("multiplier_threshold"), 0.7)))
+        self._recovery_gear_ramp_scale = max(0.0, min(1.0, safe_float(
+            _ramp.get("boost_scale"), 0.6)))
+        self._recovery_gear_full_threshold = max(self._recovery_gear_ramp_threshold, min(1.0, safe_float(
+            _gears_cfg.get("full_threshold"), 0.9)))
         # 进攻火力集中：每周期最多同时对 max_offensive_strategies 个策略进攻加仓，
         # 按 health_score 降序取最优——避免资金撒网过宽（单策略加仓不足）且交易笔数过多
         # （手续费侵蚀）。集中优势火力到质量最高的策略，呼应「消除频繁交易消耗资金」。
@@ -925,6 +941,126 @@ class QuantAGIOrchestrator:
         # 才能学习，暖启动让循环从首个进攻就有方向）。映射：dq∈[0,1] → score∈[-1,1]。
         # 默认开启，可关闭回退到无历史=1.0。
         self._offensive_rl_warm_start = bool(oa_cfg.get("rl_warm_start_enabled", True))
+        # Kelly 缩放：RL 反馈从 +1/-1 binary EMA 升级为 EV-based Kelly fraction。
+        # 追踪每策略 win/loss 统计，计算 EV 和 Kelly fraction，映射到 boost 倍率。
+        # 与 rl_feedback 共存：开启时 Kelly 替代 binary EMA，关闭时回退。
+        self._offensive_kelly_enabled = bool(oa_cfg.get("kelly_scaling_enabled", False))
+        self._offensive_kelly_fraction = max(0.01, min(1.0, safe_float(
+            oa_cfg.get("kelly_fraction"), 0.5)))
+        self._offensive_kelly_min_mult = max(0.0, safe_float(
+            oa_cfg.get("kelly_min_multiplier"), 0.3))
+        self._offensive_kelly_max_mult = max(
+            self._offensive_kelly_min_mult, safe_float(
+                oa_cfg.get("kelly_max_multiplier"), 2.0))
+        self._offensive_kelly_floor_samples = max(2, int(safe_float(
+            oa_cfg.get("kelly_floor_samples"), 5)))
+        # 进攻方向自然对冲：组合净敞口偏多时优先加空策略、偏空时优先加多策略。
+        self._offensive_natural_hedging_enabled = bool(oa_cfg.get("natural_hedging_enabled", False))
+        self._offensive_natural_hedging_mult = max(0.5, safe_float(
+            oa_cfg.get("natural_hedging_mult"), 1.3))
+        self._offensive_natural_hedging_threshold = max(0.0, min(1.0, safe_float(
+            oa_cfg.get("natural_hedging_threshold"), 0.2)))
+        # 震荡市进攻分桶：不同交易模式用不同 boost_step。
+        self._offensive_range_buckets_enabled = bool(oa_cfg.get("range_bound_buckets_enabled", False))
+        rb_buckets_cfg = oa_cfg.get("range_bound_buckets") or {}
+        self._offensive_range_buckets: Dict[str, Dict[str, Any]] = {}
+        if isinstance(rb_buckets_cfg, dict):
+            for bucket_name, bucket_cfg in rb_buckets_cfg.items():
+                if not isinstance(bucket_cfg, dict):
+                    continue
+                strats = bucket_cfg.get("strategies", "")
+                if isinstance(strats, str):
+                    strats = {s.strip() for s in strats.split(",") if s.strip()}
+                elif isinstance(strats, list):
+                    strats = set(strats)
+                else:
+                    strats = set()
+                self._offensive_range_buckets[str(bucket_name)] = {
+                    "strategies": strats,
+                    "boost_step": max(0.0, safe_float(
+                        bucket_cfg.get("boost_step"), self._offensive_range_bound_boost_step)),
+                }
+        # 进攻连续盈利加速：连续盈利→缩短冷却，连续亏损→延长冷却。
+        self._offensive_streak_enabled = bool(oa_cfg.get("streak_acceleration_enabled", False))
+        self._offensive_streak_win_reduce = max(0, int(safe_float(
+            oa_cfg.get("streak_win_reduce"), 1)))
+        self._offensive_streak_loss_extend = max(0, int(safe_float(
+            oa_cfg.get("streak_loss_extend"), 2)))
+        self._offensive_streak_max_adj = max(0, int(safe_float(
+            oa_cfg.get("streak_max_adjustment"), 3)))
+        # 进攻入场价快照：止盈/止损从累计 PnL 升级为当前价 vs 入场均价。
+        self._offensive_entry_price_enabled = bool(oa_cfg.get("entry_price_snapshot_enabled", False))
+        # 进攻力度胜率自适应（win_rate_scaling）：momentum_scaling 仅按 regime strength
+        # 缩放 boost_step，但同 regime 下不同策略胜率差异巨大（A 级 80% 胜率与 B 级 35%
+        # 胜率不应同倍加仓）。开启后按策略 win_rate 线性映射到 [min_mult, max_mult]，
+        # 胜率越高进攻倍率越大、胜率越低越收敛试探——与 momentum_scaling（市场级）
+        # 乘法叠加，形成「市场级 × 策略级」双维缩放。默认关闭，向后兼容。
+        self._offensive_win_rate_scaling_enabled = bool(
+            oa_cfg.get("win_rate_scaling_enabled", False))
+        self._offensive_win_rate_min_mult = safe_float(
+            oa_cfg.get("win_rate_scaling_min_multiplier"), 0.5)
+        self._offensive_win_rate_max_mult = safe_float(
+            oa_cfg.get("win_rate_scaling_max_multiplier"), 1.5)
+        self._offensive_win_rate_floor = safe_float(
+            oa_cfg.get("win_rate_scaling_floor"), 0.5)
+        self._offensive_win_rate_min_mult = max(0.0, self._offensive_win_rate_min_mult)
+        self._offensive_win_rate_max_mult = max(
+            self._offensive_win_rate_min_mult, self._offensive_win_rate_max_mult)
+        # win_rate_floor 上限保护：>1.0 无意义（win_rate∈[0,1]，floor 应在 [0,1])
+        self._offensive_win_rate_floor = max(0.0, min(1.0, self._offensive_win_rate_floor))
+        # 进攻信号多因子加权分数（offense_quality_score）：signal_resonance 当前是
+        # binary gate（health A/B + trend!=declining + total_pnl>0），粗糙——A 级+刚止跌+
+        # 微利 与 A 级+持续上升+高夏普 都满足。升级为加权分数 [0,1]：
+        #   score = w_health*health + w_win_rate*win_rate
+        #         + w_sharpe*sigmoid(sharpe/scale) + w_capital*sigmoid(pnl_per_capital/scale)
+        # 分数 < min_quality_score 不进入进攻候选；分数可映射到 boost 倍率 quality_mult。
+        # 与 signal_resonance 共存：开启时由 quality_score 替代 binary gate；关闭回退。
+        # 默认关闭，向后兼容。
+        oqs_cfg = oa_cfg.get("offense_quality_score", {}) or {}
+        self._offensive_quality_score_enabled = bool(
+            oa_cfg.get("offense_quality_score_enabled", False))
+        self._offensive_min_quality_score = safe_float(
+            oqs_cfg.get("min_quality_score"), 0.0)
+        self._offensive_min_quality_score = max(0.0, min(1.0, self._offensive_min_quality_score))
+        self._offensive_quality_to_boost = bool(oqs_cfg.get("quality_to_boost", False))
+        self._offensive_quality_min_mult = safe_float(
+            oqs_cfg.get("quality_min_multiplier"), 0.5)
+        self._offensive_quality_max_mult = safe_float(
+            oqs_cfg.get("quality_max_multiplier"), 1.5)
+        self._offensive_quality_min_mult = max(0.0, self._offensive_quality_min_mult)
+        self._offensive_quality_max_mult = max(
+            self._offensive_quality_min_mult, self._offensive_quality_max_mult)
+        # 多因子权重：运行时归一化（总和=1），全 0 回退等权 0.25
+        self._offensive_quality_w_health = safe_float(
+            oqs_cfg.get("weight_health"), 0.4)
+        self._offensive_quality_w_win_rate = safe_float(
+            oqs_cfg.get("weight_win_rate"), 0.2)
+        self._offensive_quality_w_sharpe = safe_float(
+            oqs_cfg.get("weight_sharpe"), 0.2)
+        self._offensive_quality_w_capital = safe_float(
+            oqs_cfg.get("weight_capital_return"), 0.2)
+        # 归一化尺度：sharpe/capital 是实数，sigmoid 映射到 [0,1]，
+        # scale 越大映射越平缓（更宽容），scale 越小映射越陡（更敏感）。
+        self._offensive_quality_sharpe_scale = max(
+            0.01, safe_float(oqs_cfg.get("sharpe_scale"), 2.0))
+        self._offensive_quality_capital_scale = max(
+            0.01, safe_float(oqs_cfg.get("capital_return_scale"), 10.0))
+        # 进攻最小硬门控（hard_gate）：alert 级 min_boost_delta 过滤后，策略级再硬门控——
+        # 经 Kelly/质量/自然对冲等缩放后 strategy_boost 低于阈值则完全阻止该策略进攻
+        # （微调徒耗手续费且污染归因状态）。与 alert 级 min_boost_delta 叠加。
+        self._offensive_hard_gate_enabled = bool(oa_cfg.get("hard_gate_enabled", False))
+        self._offensive_hard_gate_min_boost = max(0.0, safe_float(
+            oa_cfg.get("hard_gate_min_boost"), 0.005))
+        # 跨周期进攻序列学习（sequence_learning）：追踪各策略连续进攻结果序列（对/错），
+        # 用 N-gram 模型预测下次进攻方向——连续 N 次对→加大 boost；连续 N 次错→缩小。
+        # 与 streak_acceleration（调冷却）互补：streak 调「何时进攻」，sequence 调「进攻多少」。
+        self._offensive_sequence_learning_enabled = bool(oa_cfg.get("sequence_learning_enabled", False))
+        self._offensive_sequence_ngram = max(2, int(safe_float(
+            oa_cfg.get("sequence_learning_ngram"), 3)))
+        self._offensive_sequence_min_samples = max(1, int(safe_float(
+            oa_cfg.get("sequence_learning_min_samples"), 5)))
+        self._offensive_sequence_boost_scale = max(0.0, min(1.0, safe_float(
+            oa_cfg.get("sequence_learning_boost_scale"), 0.3)))
 
         # ── 自主策略生命周期管理（strategy_lifecycle）──
         # 诊断到「永久冻结（试探耗尽）/ 休眠」策略时，主动生成 strategy_pause 动作，
@@ -1953,9 +2089,31 @@ class QuantAGIOrchestrator:
         # 供下次进攻时缩放 boost_step（正分→加大、负分→缩小），形成学习闭环
         self._offensive_feedback_score: Dict[str, float] = {}
 
+        # Kelly 缩放追踪：各策略 win/loss 统计（供 EV 和 Kelly fraction 计算）
+        self._offensive_rl_wins: Dict[str, int] = {}
+        self._offensive_rl_losses: Dict[str, int] = {}
+        self._offensive_rl_win_sum: Dict[str, float] = {}
+        self._offensive_rl_loss_sum: Dict[str, float] = {}
+
+        # 进攻连续盈亏追踪（streak_acceleration）：各策略连续盈利/亏损次数
+        self._offensive_streak_wins: Dict[str, int] = {}
+        self._offensive_streak_losses: Dict[str, int] = {}
+
+        # 进攻入场价快照（entry_price_snapshot）：各策略进攻时的入场均价
+        self._offensive_entry_prices: Dict[str, float] = {}
+
+        # 进攻序列学习（sequence_learning）：各策略连续进攻结果序列（1=对/0=错），
+        # 有界 deque 保留最近 N 次结果，供 N-gram 模型预测下次方向。
+        self._offensive_sequence_history: Dict[str, deque] = {}
+
         # 连续进攻次数：记录各策略「无了结」连续进攻加仓次数，
         # 达到 max_consecutive_offenses 上限后暂停（防止一路追高加仓）
         self._offensive_consecutive: Dict[str, int] = {}
+
+        # 进攻信号多因子加权分数快照：各策略最近一次进攻时的 offense_quality_score
+        # （每周期刷新，供跨周期审计与未来趋势外推扩展；跨重启续用）
+        # 注：状态字典名加 _snapshot 后缀，避免与同名方法 _offense_quality_score() 冲突。
+        self._offensive_quality_score_snapshot: Dict[str, float] = {}
 
         # 本周期策略相关性快照（average/max_pair correlation、有效 N 侵蚀），供报告审计
         self._last_correlation: Dict[str, Any] = {}
@@ -2102,6 +2260,46 @@ class QuantAGIOrchestrator:
             self._offensive_feedback_score = {
                 str(k): safe_float(v, 0.0)
                 for k, v in (ls.get("offensive_feedback_score") or {}).items()
+            }
+            self._offensive_rl_wins = {
+                str(k): int(safe_float(v, 0.0))
+                for k, v in (ls.get("offensive_rl_wins") or {}).items()
+            }
+            self._offensive_rl_losses = {
+                str(k): int(safe_float(v, 0.0))
+                for k, v in (ls.get("offensive_rl_losses") or {}).items()
+            }
+            self._offensive_rl_win_sum = {
+                str(k): safe_float(v, 0.0)
+                for k, v in (ls.get("offensive_rl_win_sum") or {}).items()
+            }
+            self._offensive_rl_loss_sum = {
+                str(k): safe_float(v, 0.0)
+                for k, v in (ls.get("offensive_rl_loss_sum") or {}).items()
+            }
+            self._offensive_streak_wins = {
+                str(k): int(safe_float(v, 0.0))
+                for k, v in (ls.get("offensive_streak_wins") or {}).items()
+            }
+            self._offensive_streak_losses = {
+                str(k): int(safe_float(v, 0.0))
+                for k, v in (ls.get("offensive_streak_losses") or {}).items()
+            }
+            self._offensive_entry_prices = {
+                str(k): safe_float(v, 0.0)
+                for k, v in (ls.get("offensive_entry_prices") or {}).items()
+            }
+            # 进攻序列学习历史恢复（sequence_learning）：跨重启续用
+            for k, v in (ls.get("offensive_sequence_history") or {}).items():
+                if isinstance(v, list):
+                    self._offensive_sequence_history[str(k)] = deque(
+                        [int(safe_float(x, 0.0)) for x in v],
+                        maxlen=self._offensive_sequence_ngram,
+                    )
+            # 进攻质量分数快照恢复（offense_quality_score）：跨重启续用
+            self._offensive_quality_score_snapshot = {
+                str(k): safe_float(v, 0.0)
+                for k, v in (ls.get("offense_quality_score") or {}).items()
             }
             # 恢复决策质量单周期增量基线（无则保持 None，首周期 cycle_pnl=0）
             _ldtp = ls.get("last_decision_total_pnl")
@@ -2403,6 +2601,38 @@ class QuantAGIOrchestrator:
             "offensive_feedback_score": {
                 str(k): safe_finite(v, 0.0)
                 for k, v in self._offensive_feedback_score.items()
+            },
+            "offensive_rl_wins": {
+                str(k): int(v) for k, v in self._offensive_rl_wins.items()
+            },
+            "offensive_rl_losses": {
+                str(k): int(v) for k, v in self._offensive_rl_losses.items()
+            },
+            "offensive_rl_win_sum": {
+                str(k): safe_finite(v, 0.0) for k, v in self._offensive_rl_win_sum.items()
+            },
+            "offensive_rl_loss_sum": {
+                str(k): safe_finite(v, 0.0) for k, v in self._offensive_rl_loss_sum.items()
+            },
+            "offensive_streak_wins": {
+                str(k): int(v) for k, v in self._offensive_streak_wins.items()
+            },
+            "offensive_streak_losses": {
+                str(k): int(v) for k, v in self._offensive_streak_losses.items()
+            },
+            "offensive_entry_prices": {
+                str(k): safe_finite(v, 0.0) for k, v in self._offensive_entry_prices.items()
+            },
+            # 进攻序列学习历史（sequence_learning）：跨重启续用，deque → list
+            "offensive_sequence_history": {
+                str(k): [int(x) for x in v]
+                for k, v in self._offensive_sequence_history.items()
+            },
+            # 进攻质量分数快照（offense_quality_score）：跨重启续用，供跨周期审计与
+            # 未来趋势外推扩展（连续下降 → 不进攻等深化方向）。每周期刷新覆盖。
+            "offense_quality_score": {
+                str(k): safe_finite(v, 0.0)
+                for k, v in self._offensive_quality_score_snapshot.items()
             },
             # 决策质量单周期增量基线：跨重启保留，避免重启后首个周期 cycle_pnl=0 丢失连续性
             "last_decision_total_pnl": (
@@ -5184,11 +5414,30 @@ class QuantAGIOrchestrator:
             # mode 未知时放行（向后兼容）。
             offense_allowed = mode not in ("decline", "recovery", "emergency")
             recovery_multiplier: Optional[float] = None
+            recovery_gear_scale: float = 1.0
             if mode == "recovery" and self._recovery_offense_enabled:
                 _pm = safe_float(equity_status.get("position_multiplier"), 0.0)
                 if _pm >= self._recovery_offense_min_multiplier:
                     offense_allowed = True
                     recovery_multiplier = _pm
+                    # 恢复期多档渐进曲线：按 position_multiplier 分档缩放 boost
+                    if self._recovery_offense_gears_enabled:
+                        if _pm < self._recovery_gear_emergency_threshold:
+                            recovery_gear_scale = self._recovery_gear_emergency_scale
+                        elif _pm < self._recovery_gear_ramp_threshold:
+                            recovery_gear_scale = self._recovery_gear_ramp_scale
+                        elif _pm < self._recovery_gear_full_threshold:
+                            # 线性插值：ramp_threshold → full_threshold 之间从 ramp_scale → 1.0
+                            _span = self._recovery_gear_full_threshold - self._recovery_gear_ramp_threshold
+                            if _span > 0:
+                                _ratio = (_pm - self._recovery_gear_ramp_threshold) / _span
+                                recovery_gear_scale = (
+                                    self._recovery_gear_ramp_scale
+                                    + (1.0 - self._recovery_gear_ramp_scale) * _ratio
+                                )
+                            else:
+                                recovery_gear_scale = 1.0
+                        # else: _pm >= full_threshold → recovery_gear_scale = 1.0 (default)
             # 趋势市进攻：趋势确认（趋势市 + 足够强度）且不极端（≤ max_regime_strength，
             # 避免趋势末端追涨杀跌）
             trend_offense = (
@@ -5223,11 +5472,20 @@ class QuantAGIOrchestrator:
                         contrib = _coerce_dict(perception.get("contribution"))
                         strat_map = _coerce_dict(contrib.get("strategies"))
                         # 信号共振过滤：进攻候选不仅健康度 A/B，还需趋势不衰退 + 累计盈利为正
+                        # 进攻质量分数（offense_quality_score）：开启后由加权分数替代 binary gate，
+                        # 分数 < min_quality_score 的策略不进入候选；关闭时回退 binary 共振过滤。
                         healthy = []
+                        quality_scores: Dict[str, float] = {}
                         for name, c in strat_map.items():
                             if c.get("health_grade") not in ("A", "B"):
                                 continue
-                            if self._signal_resonance_enabled:
+                            if self._offensive_quality_score_enabled:
+                                # 多因子加权分数门控（替代 binary signal_resonance）
+                                qs = self._offense_quality_score(c)
+                                if qs < self._offensive_min_quality_score:
+                                    continue
+                                quality_scores[str(name)] = qs
+                            elif self._signal_resonance_enabled:
                                 if c.get("trend") == "declining":
                                     continue
                                 if safe_float(c.get("total_pnl"), 0.0) <= 0:
@@ -5240,19 +5498,33 @@ class QuantAGIOrchestrator:
                                 n for n in healthy
                                 if n in self._offensive_range_bound_strategies
                             ]
-                        # 进攻火力集中：按 health_score 降序取前 N 个，集中优势火力到质量最高的策略，
-                        # 避免撒网过宽。震荡市独立火力集中上限（range_bound_max_offensive_strategies）
+                        # 进攻火力集中：按质量分数（开启）/ 健康度（关闭）降序取前 N 个，
+                        # 集中优势火力到质量最高的策略，避免撒网过宽。
+                        # 震荡市独立火力集中上限（range_bound_max_offensive_strategies）
                         # ——震荡市「快进快出、机会转瞬即逝」更应集中到更少最优策略，趋势市可略分散。
                         max_offensive = (
                             self._offensive_range_bound_max_offensive_strategies if is_range
                             else self._offensive_max_offensive_strategies
                         )
-                        healthy = sorted(
-                            healthy,
-                            key=lambda n: safe_float(
-                                (strat_map.get(n) or {}).get("health_score"), 0.0),
-                            reverse=True,
-                        )[: max_offensive]
+                        if self._offensive_quality_score_enabled:
+                            healthy = sorted(
+                                healthy,
+                                key=lambda n: quality_scores.get(str(n), 0.0),
+                                reverse=True,
+                            )[: max_offensive]
+                        else:
+                            healthy = sorted(
+                                healthy,
+                                key=lambda n: safe_float(
+                                    (strat_map.get(n) or {}).get("health_score"), 0.0),
+                                reverse=True,
+                            )[: max_offensive]
+                        # 刷新 quality_score 快照（仅保留当前周期通过门控的策略，供跨周期审计）
+                        if self._offensive_quality_score_enabled:
+                            self._offensive_quality_score_snapshot = {
+                                str(n): quality_scores.get(str(n), 0.0)
+                                for n in healthy
+                            }
                         if healthy:
                             mode_label = "震荡市高抛低吸" if is_range else "趋势确认"
                             # 进攻力度动量缩放：按 regime strength 归一化后映射到 [min_mult, max_mult]
@@ -5278,12 +5550,18 @@ class QuantAGIOrchestrator:
                             # 恢复期乘数越低（刚脱离 EMERGENCY）进攻越保守，随恢复进度逐步放大。
                             if recovery_multiplier is not None:
                                 scaled_boost *= recovery_multiplier
+                            # 恢复期多档渐进曲线：按 position_multiplier 分档缩放 boost_step
+                            # （recovery_gear_scale 默认 1.0，仅在 recovery_offense_gears 开启
+                            # 且处于恢复期时 <1.0；在此处应用，避免在 _offensive_allocation_actions
+                            # 中引用作用域外变量）。
+                            scaled_boost *= recovery_gear_scale
                             alerts.append({
                                 "level": "info",
                                 "type": "offensive_opportunity",
                                 "strategies": healthy,
                                 "mode": "range_bound" if is_range else "trend",
                                 "boost_step": scaled_boost,
+                                "quality_scores": dict(quality_scores) if healthy else {},
                                 "message": (
                                     f"{mode_label}({regime},强度{strength:.0%}) + 账户健康，"
                                     f"进攻性加仓 A/B 策略 {healthy}"
@@ -9956,6 +10234,13 @@ class QuantAGIOrchestrator:
                 pt_metrics = (decision.get("strategy_metrics") or {}).get(pt_name) or {}
                 pt_current_pnl = safe_float(pt_metrics.get("total_pnl"), 0.0)
                 pt_gain = pt_current_pnl - entry_pnl
+                # 入场价快照模式：用当前价 vs 入场均价计算收益（更精准，不受历史仓位干扰）
+                if self._offensive_entry_price_enabled and pt_name in self._offensive_entry_prices:
+                    _epx = self._offensive_entry_prices[pt_name]
+                    _cpx = safe_float(pt_metrics.get("current_price"), 0.0)
+                    if _epx > 0 and _cpx > 0:
+                        _pct = (_cpx - _epx) / _epx
+                        pt_gain = _pct * self._offensive_profit_take_pnl_threshold * 2
                 if pt_gain >= self._offensive_profit_take_pnl_threshold:
                     pt_base = self._base_weight_for(decision, pt_name)
                     # 阶梯式减仓：超出阈值越多，减仓幅度越大（多赚多减），封顶 revert_max_multiplier
@@ -9977,11 +10262,23 @@ class QuantAGIOrchestrator:
                         })
                     # 无论是否生成动作，止盈后清除该策略的进攻归因（不再追踪已了结的进攻）
                     # 强化学习正反馈：止盈=上次进攻决策正确→EMA 记 +1，下次加大 boost
-                    self._update_offensive_feedback(pt_name, 1.0)
+                    self._update_offensive_feedback(pt_name, 1.0, pnl_amount=pt_gain)
                     del self._offensive_attribution[pt_name]
                     self._offensive_attribution_cycle.pop(pt_name, None)
                     # 止盈了结 → 连续进攻计数归零（重新开始累积）
                     self._offensive_consecutive.pop(pt_name, None)
+                    # 连续盈利加速：连胜+1、连亏归零
+                    self._offensive_streak_wins[pt_name] = self._offensive_streak_wins.get(pt_name, 0) + 1
+                    self._offensive_streak_losses.pop(pt_name, None)
+                    # 序列学习：止盈=对，记录 1 到历史序列
+                    if self._offensive_sequence_learning_enabled:
+                        _seq = self._offensive_sequence_history.get(pt_name)
+                        if _seq is None:
+                            _seq = deque(maxlen=self._offensive_sequence_ngram)
+                            self._offensive_sequence_history[pt_name] = _seq
+                        _seq.append(1)
+                    # 止盈了结 → 清除入场价快照
+                    self._offensive_entry_prices.pop(pt_name, None)
                     # 记录止盈冷却周期：cooldown_cycles 内禁止重新进攻该策略
                     self._offensive_profit_take_cooldown[pt_name] = self._cycle_count
                     profit_taken.add(pt_name)
@@ -9995,6 +10292,13 @@ class QuantAGIOrchestrator:
                 sl_metrics = (decision.get("strategy_metrics") or {}).get(sl_name) or {}
                 sl_current_pnl = safe_float(sl_metrics.get("total_pnl"), 0.0)
                 sl_loss = sl_entry_pnl - sl_current_pnl  # 正数 = 亏损量
+                # 入场价快照模式：用当前价 vs 入场均价计算亏损（更精准）
+                if self._offensive_entry_price_enabled and sl_name in self._offensive_entry_prices:
+                    _epx = self._offensive_entry_prices[sl_name]
+                    _cpx = safe_float(sl_metrics.get("current_price"), 0.0)
+                    if _epx > 0 and _cpx > 0:
+                        _pct = (_epx - _cpx) / _epx
+                        sl_loss = _pct * self._offensive_stop_loss_pnl_threshold * 2
                 if sl_loss >= self._offensive_stop_loss_pnl_threshold:
                     sl_base = self._base_weight_for(decision, sl_name)
                     # 阶梯式减仓：超出阈值越多，减仓幅度越大（多亏多减、快速止血），封顶 revert_max_multiplier
@@ -10017,9 +10321,21 @@ class QuantAGIOrchestrator:
                     del self._offensive_attribution[sl_name]
                     self._offensive_attribution_cycle.pop(sl_name, None)
                     # 强化学习负反馈：止损=上次进攻决策错误→EMA 记 -1，下次缩小 boost
-                    self._update_offensive_feedback(sl_name, -1.0)
+                    self._update_offensive_feedback(sl_name, -1.0, pnl_amount=-sl_loss)
                     # 止损了结 → 连续进攻计数归零（重新开始累积）
                     self._offensive_consecutive.pop(sl_name, None)
+                    # 连续亏损加速：连亏+1、连胜归零
+                    self._offensive_streak_losses[sl_name] = self._offensive_streak_losses.get(sl_name, 0) + 1
+                    self._offensive_streak_wins.pop(sl_name, None)
+                    # 序列学习：止损=错，记录 0 到历史序列
+                    if self._offensive_sequence_learning_enabled:
+                        _seq = self._offensive_sequence_history.get(sl_name)
+                        if _seq is None:
+                            _seq = deque(maxlen=self._offensive_sequence_ngram)
+                            self._offensive_sequence_history[sl_name] = _seq
+                        _seq.append(0)
+                    # 止损了结 → 清除入场价快照
+                    self._offensive_entry_prices.pop(sl_name, None)
                     # 记录止损冷却周期：cooldown_cycles 内禁止重新进攻该策略
                     self._offensive_stop_loss_cooldown[sl_name] = self._cycle_count
                     profit_taken.add(sl_name)
@@ -10052,10 +10368,28 @@ class QuantAGIOrchestrator:
             if self._offensive_min_boost_delta > 0 and boost_step < self._offensive_min_boost_delta:
                 continue
             for name in (alert.get("strategies") or []):
+                # 震荡市进攻分桶：不同交易模式用不同 boost_step（覆盖 alert 默认值）
+                _alert_boost = safe_float(alert.get("boost_step"), self._offensive_boost_step)
+                if is_range_mode and self._offensive_range_buckets_enabled:
+                    for _bucket_name, _bucket_cfg in self._offensive_range_buckets.items():
+                        if name in _bucket_cfg.get("strategies", set()):
+                            _alert_boost = _bucket_cfg["boost_step"]
+                            break
                 # 观察期冷却：距上次进攻不足 min_interval 个周期则跳过
+                # 连续盈利加速：连胜→缩短冷却；连续亏损→延长冷却
+                _eff_min_interval = min_interval
+                if self._offensive_streak_enabled:
+                    _streak_w = self._offensive_streak_wins.get(str(name), 0)
+                    _streak_l = self._offensive_streak_losses.get(str(name), 0)
+                    _streak_adj = min(
+                        self._offensive_streak_max_adj,
+                        _streak_w * self._offensive_streak_win_reduce
+                        - _streak_l * self._offensive_streak_loss_extend,
+                    )
+                    _eff_min_interval = max(1, min_interval + _streak_adj)
                 # （首次进攻 last is None，始终放行）
                 last = self._last_offensive_cycle.get(str(name))
-                if last is not None and self._cycle_count - last < min_interval:
+                if last is not None and self._cycle_count - last < _eff_min_interval:
                     continue
                 # 本周期已止盈/止损回落 → 不在同周期重新加仓（避免「减了又加」自相矛盾）
                 if str(name) in profit_taken:
@@ -10225,13 +10559,46 @@ class QuantAGIOrchestrator:
                 # 避免多策略火力集中叠加把组合推到超配/杠杆状态（账户级总敞口守卫）。
                 # 强化学习反馈缩放：该策略历史进攻胜率→调整 boost（对的加大、错的缩小）
                 rl_mult = self._offensive_feedback_multiplier(str(name))
-                strategy_boost = boost_step * rl_mult
+                strategy_boost = _alert_boost * rl_mult
+                # 进攻方向自然对冲：组合净敞口偏多时优先加空策略、偏空时优先加多策略
+                if self._offensive_natural_hedging_enabled:
+                    _ne = _coerce_dict(perception.get("net_exposure"))
+                    _long_e = safe_float(_ne.get("long"), 0.0)
+                    _short_e = safe_float(_ne.get("short"), 0.0)
+                    _gross_e = _long_e + _short_e
+                    if _gross_e > 0:
+                        _imbalance = (_long_e - _short_e) / _gross_e
+                        _strat_dir = safe_float(metrics.get("direction_bias"), 0.0)
+                        if abs(_imbalance) > self._offensive_natural_hedging_threshold:
+                            if (_imbalance > 0 and _strat_dir < 0) or (
+                                    _imbalance < 0 and _strat_dir > 0):
+                                strategy_boost *= self._offensive_natural_hedging_mult
+                # 进攻质量分数缩放：alert 携带的 quality_scores[name] → boost 倍率，
+                # 质量越高加仓幅度越大（精准匹配信号质量，避免一刀切固定加仓）。
+                # 与 momentum_mult / rl_mult / projection_mult 乘法叠加，各管一个维度。
+                if self._offensive_quality_score_enabled:
+                    _qs = safe_float(
+                        (alert.get("quality_scores") or {}).get(str(name)), 0.5)
+                    strategy_boost *= self._offense_quality_multiplier(_qs)
+                # 进攻力度胜率自适应：按策略 win_rate 缩放 boost，
+                # 胜率越高进攻倍率越大、胜率越低越收敛试探（策略级维度）。
+                # 传原始值（保留 None 语义），缺失/NaN 在 helper 内回退中性 1.0。
+                if self._offensive_win_rate_scaling_enabled:
+                    strategy_boost *= self._offensive_win_rate_multiplier(
+                        metrics.get("win_rate"))
                 # 推算缩放：正期望高置信→加大 boost；负期望→缩小（前瞻期望维度）
                 if self._pnl_projection_enabled and projection and projection.get("available"):
                     _sp = (projection.get("per_strategy") or {}).get(str(name)) or {}
                     _proj_mult = self._projection_boost_scale(
                         _sp.get("corrected_expect"), _sp.get("confidence"))
                     strategy_boost *= _proj_mult
+                # 跨周期进攻序列学习：N-gram 预测下次进攻方向，连续对→加大、连续错→缩小
+                if self._offensive_sequence_learning_enabled:
+                    strategy_boost *= self._sequence_learning_multiplier(str(name))
+                # 进攻最小硬门控：策略级 strategy_boost 低于阈值 → 完全阻止该策略进攻
+                # （微调徒耗手续费且污染归因状态）。与 alert 级 min_boost_delta 叠加。
+                if self._offensive_hard_gate_enabled and strategy_boost < self._offensive_hard_gate_min_boost:
+                    continue
                 if total_alloc + strategy_boost > self._offensive_max_total_allocation:
                     continue
                 target = min(base + strategy_boost, max_target)
@@ -10250,39 +10617,81 @@ class QuantAGIOrchestrator:
                 # 记录归因基线写入周期号（供 TTL 过期清理），并累计连续进攻次数
                 self._offensive_attribution_cycle[str(name)] = self._cycle_count
                 self._offensive_consecutive[str(name)] = self._offensive_consecutive.get(str(name), 0) + 1
+                # 入场价快照：记录进攻时的入场均价（供 TP/SL 精准判断）
+                if self._offensive_entry_price_enabled:
+                    _entry_px = safe_float(metrics.get("entry_avg_price"), 0.0)
+                    if _entry_px > 0:
+                        self._offensive_entry_prices[str(name)] = _entry_px
                 # 累计本轮已加仓抬升的组合总权重，供后续策略的账户级总敞口封顶判断
                 total_alloc += strategy_boost
         return actions
 
-    def _update_offensive_feedback(self, strategy: str, outcome: float) -> None:
+    def _update_offensive_feedback(self, strategy: str, outcome: float,
+                                     pnl_amount: float = 0.0) -> None:
         """强化学习反馈更新：outcome=+1（止盈/正确）或 -1（止损/错误），
         用 EMA 平滑为滚动分数 [-1,1]，存入 _offensive_feedback_score。
         首次记录直接取 outcome（无历史基线时 EMA 从 0 开始会过度平滑首样本）。
+        Kelly 模式下额外追踪 win/loss 统计（供 EV 和 Kelly fraction 计算）。
         """
-        if not self._offensive_rl_feedback_enabled:
-            return
-        old = self._offensive_feedback_score.get(str(strategy), 0.0)
-        # 首次：直接置 outcome；后续：EMA 平滑
-        if str(strategy) not in self._offensive_feedback_score:
-            self._offensive_feedback_score[str(strategy)] = max(-1.0, min(1.0, outcome))
-        else:
-            new = old + self._offensive_rl_ema_alpha * (outcome - old)
-            self._offensive_feedback_score[str(strategy)] = max(-1.0, min(1.0, new))
+        key = str(strategy)
+        if self._offensive_rl_feedback_enabled:
+            old = self._offensive_feedback_score.get(key, 0.0)
+            if key not in self._offensive_feedback_score:
+                self._offensive_feedback_score[key] = max(-1.0, min(1.0, outcome))
+            else:
+                new = old + self._offensive_rl_ema_alpha * (outcome - old)
+                self._offensive_feedback_score[key] = max(-1.0, min(1.0, new))
+        if self._offensive_kelly_enabled and pnl_amount != 0.0:
+            if pnl_amount > 0:
+                self._offensive_rl_wins[key] = self._offensive_rl_wins.get(key, 0) + 1
+                self._offensive_rl_win_sum[key] = (
+                    self._offensive_rl_win_sum.get(key, 0.0) + pnl_amount)
+            else:
+                self._offensive_rl_losses[key] = self._offensive_rl_losses.get(key, 0) + 1
+                self._offensive_rl_loss_sum[key] = (
+                    self._offensive_rl_loss_sum.get(key, 0.0) + abs(pnl_amount))
+
+    def _kelly_multiplier(self, strategy: str) -> float:
+        """Kelly fraction 缩放倍率：基于策略历史 win_rate/avg_win/avg_loss 计算 EV，
+        Kelly fraction = EV / avg_win（半 Kelly 更保守），映射到 [min_mult, max_mult]。
+        样本不足（< floor_samples）→ 1.0 中性（不缩放），避免小样本噪声。
+        """
+        if not self._offensive_kelly_enabled:
+            return 1.0
+        key = str(strategy)
+        wins = self._offensive_rl_wins.get(key, 0)
+        losses = self._offensive_rl_losses.get(key, 0)
+        total = wins + losses
+        if total < self._offensive_kelly_floor_samples:
+            return 1.0
+        win_rate = wins / total
+        avg_win = self._offensive_rl_win_sum.get(key, 0.0) / max(1, wins)
+        avg_loss = self._offensive_rl_loss_sum.get(key, 0.0) / max(1, losses)
+        if avg_win <= 0:
+            return self._offensive_kelly_min_mult
+        ev = win_rate * avg_win - (1.0 - win_rate) * avg_loss
+        kelly = ev / avg_win
+        kelly *= self._offensive_kelly_fraction
+        kelly = max(0.0, min(1.0, kelly))
+        return (self._offensive_kelly_min_mult
+                + (self._offensive_kelly_max_mult - self._offensive_kelly_min_mult) * kelly)
 
     def _offensive_feedback_multiplier(self, strategy: str) -> float:
         """根据策略的强化学习反馈分数计算 boost 缩放倍率。
 
-        score∈[-1,1] → mult∈[1-span, 1+span]，再 clamp 到 [min_mult, max_mult]。
+        Kelly 模式开启时：基于 win/loss 统计计算 EV 和 Kelly fraction，映射到倍率。
+        Kelly 关闭、binary EMA 模式：score∈[-1,1] → mult∈[1-span, 1+span]，再 clamp。
         无历史分数：暖启动开启时用账户级 decision_quality 作为先验（dq∈[0,1]→score∈[-1,1]），
         让 RL 循环从首个进攻就有方向；关闭时 score=0→mult=1.0（向后兼容）。
         """
+        if self._offensive_kelly_enabled:
+            return self._kelly_multiplier(strategy)
         if not self._offensive_rl_feedback_enabled:
             return 1.0
         key = str(strategy)
         if key in self._offensive_feedback_score:
             score = self._offensive_feedback_score[key]
         elif self._offensive_rl_warm_start:
-            # 暖启动：用账户级决策质量作为先验，dq=0.5→score=0（中性）
             dq = self._decision_quality_score()
             score = (dq - 0.5) * 2.0
         else:
@@ -10290,6 +10699,100 @@ class QuantAGIOrchestrator:
         mult = 1.0 + score * self._offensive_rl_adaptation_span
         return max(self._offensive_rl_min_mult,
                    min(self._offensive_rl_max_mult, mult))
+
+    def _sequence_learning_multiplier(self, strategy: str) -> float:
+        """N-gram 序列学习缩放倍率：基于策略最近 N 次进攻结果序列（1=对/0=错），
+        计算连续正确率，映射到 boost 倍率。连续对→加大 boost（趁热打铁）；
+        连续错→缩小 boost（冷手收兵）。样本不足（< min_samples）→ 1.0 中性。
+        与 streak_acceleration（调冷却）互补：streak 调「何时进攻」，sequence 调「进攻多少」。
+        """
+        if not self._offensive_sequence_learning_enabled:
+            return 1.0
+        key = str(strategy)
+        seq = self._offensive_sequence_history.get(key)
+        if not seq or len(seq) < self._offensive_sequence_min_samples:
+            return 1.0
+        correct_count = sum(seq)
+        total_count = len(seq)
+        correct_rate = correct_count / total_count
+        # 映射：correct_rate ∈ [0,1] → mult ∈ [1-scale, 1+scale]
+        # rate=0.5 → 1.0 中性；rate>0.5 → >1.0 加大；rate<0.5 → <1.0 缩小
+        mult = 1.0 + (correct_rate - 0.5) * 2.0 * self._offensive_sequence_boost_scale
+        return max(0.1, min(2.0, mult))
+
+    def _offense_quality_score(self, c: Dict[str, Any]) -> float:
+        """进攻信号多因子加权分数 [0,1]：health/win_rate/sharpe/pnl_per_capital 四维加权。
+
+        sigmoid 把实数维度映射到 [0,1]：
+        - sharpe_norm = 1/(1+exp(-sharpe/sharpe_scale))（sharpe=0 → 0.5 中性）
+        - capital_norm = 1/(1+exp(-pnl_per_capital_pct/capital_scale))（0% → 0.5 中性）
+        缺失维度回退中性 0.5，权重运行时归一化（全 0 回退等权 0.25）。
+        """
+        if not self._offensive_quality_score_enabled:
+            return 0.5
+        # 各维度归一化到 [0,1]，缺失回退中性 0.5
+        health = max(0.0, min(1.0, safe_float(c.get("health_score"), 0.5)))
+        win_rate = max(0.0, min(1.0, safe_float(c.get("win_rate"), 0.5)))
+        # sigmoid(sharpe/scale)：缺 sharpe → 0.0 → sigmoid(0)=0.5 中性
+        sharpe = safe_float(c.get("sharpe_ratio"), 0.0)
+        sharpe_norm = 1.0 / (1.0 + pow(2.718281828459045,
+                                       -sharpe / self._offensive_quality_sharpe_scale))
+        # sigmoid(pnl_per_capital/capital_scale)：缺失 → 0.0 → 0.5 中性
+        cap = safe_float(c.get("pnl_per_capital_pct"), 0.0)
+        capital_norm = 1.0 / (1.0 + pow(2.718281828459045,
+                                        -cap / self._offensive_quality_capital_scale))
+        # 权重归一化（避免配置错误导致分数偏离 [0,1]）
+        w_sum = (self._offensive_quality_w_health
+                 + self._offensive_quality_w_win_rate
+                 + self._offensive_quality_w_sharpe
+                 + self._offensive_quality_w_capital)
+        if w_sum <= 0.0:
+            # 全 0 → 等权回退
+            w_h = w_w = w_s = w_c = 0.25
+        else:
+            w_h = self._offensive_quality_w_health / w_sum
+            w_w = self._offensive_quality_w_win_rate / w_sum
+            w_s = self._offensive_quality_w_sharpe / w_sum
+            w_c = self._offensive_quality_w_capital / w_sum
+        score = (w_h * health + w_w * win_rate
+                 + w_s * sharpe_norm + w_c * capital_norm)
+        return max(0.0, min(1.0, score))
+
+    def _offense_quality_multiplier(self, score: float) -> float:
+        """进攻质量分数 → boost 缩放倍率：score∈[0,1] → mult∈[min_mult, max_mult] 线性映射。
+        quality_to_boost 关闭时返回 1.0（不缩放）。"""
+        if not self._offensive_quality_score_enabled or not self._offensive_quality_to_boost:
+            return 1.0
+        score = max(0.0, min(1.0, score))
+        return (self._offensive_quality_min_mult
+                + (self._offensive_quality_max_mult
+                   - self._offensive_quality_min_mult) * score)
+
+    def _offensive_win_rate_multiplier(self, win_rate) -> float:
+        """进攻力度胜率缩放倍率：win_rate∈[floor,1] → mult∈[min_mult, max_mult] 线性映射；
+        win_rate < floor → min_mult（不硬门控，硬门控交给 quality_score/min_boost_delta）。
+
+        fail-closed：缺失(None)/NaN/Inf/非法值经 safe_float 回退 0.5（中性默认），
+        再走 floor 逻辑——0.5 ≤ floor(默认 0.5) → min_mult。即未知胜率时保守缩小进攻
+        （不放大未知质量的策略），而非中性放行。"""
+        if not self._offensive_win_rate_scaling_enabled:
+            return 1.0
+        # safe_float 把 None/NaN/Inf/非法统一回退 0.5（fail-closed 保守默认）
+        wr = safe_float(win_rate, 0.5)
+        if wr < 0.0:
+            wr = 0.0
+        wr = min(1.0, wr)
+        floor = self._offensive_win_rate_floor
+        if floor >= 1.0:
+            return self._offensive_win_rate_min_mult
+        if wr <= floor:
+            return self._offensive_win_rate_min_mult
+        return (self._offensive_win_rate_min_mult
+                + (self._offensive_win_rate_max_mult
+                   - self._offensive_win_rate_min_mult)
+                * (wr - floor) / (1.0 - floor))
+
+
 
     def _base_weight_for(self, decision: Dict[str, Any], name: str) -> float:
         """从分配计划/重分配建议中提取策略的当前目标权重，缺省回退 0.0。"""

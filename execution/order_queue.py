@@ -46,7 +46,7 @@ class OrderQueue:
             "grid": 3,
             "arbitrage": 4
         }
-        
+
         self._queue = []
         self._order_id_counter = 0
         self._lock = asyncio.Lock()
@@ -68,7 +68,7 @@ class OrderQueue:
             signal_type = (order_data.get("signal_type") or "")
             strategy_name = order_data.get("strategy_name", "grid")
             symbol = order_data.get("symbol", "")
-            
+
             # R31: 止损/平仓订单去重 — 同一symbol+strategy已有pending止损时，替换旧单而非拒绝新单
             is_stop_order = "stop" in signal_type.lower() or "loss" in signal_type.lower()
             if is_stop_order:
@@ -103,39 +103,39 @@ class OrderQueue:
                         ("stop" in cached_sig.lower() or "loss" in cached_sig.lower())):
                         logger.debug(f"Stop loss dedup: {symbol} {strategy_name} stop loss executing, skip")
                         return oid
-            
+
             # R32: 队列接近满载时，清理超过180秒的旧订单腾出空间（原60秒过短，grid挂单易被误清）
             if len(self._queue) >= self._max_queue_size * 0.9:
                 self._cleanup_stale_orders_locked(max_age_seconds=180)
-            
+
             if len(self._queue) >= self._max_queue_size:
                 # R32: 激进清理阈值从30秒提升到120秒
                 self._cleanup_stale_orders_locked(max_age_seconds=120)
-            
+
             if len(self._queue) >= self._max_queue_size:
                 logger.error(f"Order queue full ({self._max_queue_size}), rejecting order")
                 raise RuntimeError(f"Order queue full ({self._max_queue_size})")
-            
+
             order_id = f"ORD{self._order_id_counter:08d}"
             self._order_id_counter += 1
-            
+
             priority_key = self._priority_order.get(strategy_name, 3)
-            
+
             if is_stop_order:
                 priority_key = 0
-            
+
             heapq.heappush(self._queue, (priority_key, self._order_id_counter, order_id, order_data))
-            
+
             self._order_cache[order_id] = {
                 **order_data,
                 "status": "queued",
                 "create_time": datetime.now(),
                 "attempts": 0
             }
-            
+
             logger.info(f"Order added: {order_id}, strategy: {strategy_name}, priority: {priority_key}")
             return order_id
-    
+
     def _cleanup_stale_orders_locked(self, max_age_seconds: int = 60):
         """清理超过指定秒数的旧订单（需在锁内调用）"""
         now = datetime.now()
@@ -156,39 +156,39 @@ class OrderQueue:
             self._queue = new_queue
             heapq.heapify(self._queue)
             logger.warning(f"Cleaned up {removed_count} stale orders (> {max_age_seconds}s) from queue")
-    
+
     async def get_next_order(self) -> Optional[Dict[str, Any]]:
         async with self._lock:
             if not self._queue:
                 return None
-            
+
             priority, _, order_id, order_data = heapq.heappop(self._queue)
             order_data["order_id"] = order_id
-            
+
             if order_id in self._order_cache:
                 self._order_cache[order_id]["status"] = "executing"
-            
+
             logger.info(f"Order retrieved: {order_id}, priority: {priority}")
             return order_data
-    
+
     async def get_queue_size(self) -> int:
         async with self._lock:
             return len(self._queue)
-    
+
     async def cancel_order(self, order_id: str) -> bool:
         async with self._lock:
             for i, (priority, _, oid, order_data) in enumerate(self._queue):
                 if oid == order_id:
                     del self._queue[i]
                     heapq.heapify(self._queue)
-                    
+
                     if oid in self._order_cache:
                         self._order_cache[oid]["status"] = "cancelled"
-                    
+
                     logger.info(f"Order cancelled: {order_id}")
                     return True
             return False
-    
+
     async def update_order_status(self, order_id: str, status: str):
         moved_to_dead_letter = False
         async with self._lock:
@@ -208,26 +208,26 @@ class OrderQueue:
         # 落盘在锁外执行（同步 I/O 不阻塞其它协程；单线程事件循环内读 _dead_letter 是原子的）
         if moved_to_dead_letter:
             self._save_dead_letter()
-    
+
     async def get_order_status(self, order_id: str) -> Optional[str]:
         async with self._lock:
             return self._order_cache.get(order_id, {}).get("status")
-    
+
     async def increment_order_attempts(self, order_id: str):
         async with self._lock:
             if order_id in self._order_cache:
                 self._order_cache[order_id]["attempts"] = self._order_cache[order_id].get("attempts", 0) + 1
-    
+
     async def get_order_attempts(self, order_id: str) -> int:
         async with self._lock:
             return self._order_cache.get(order_id, {}).get("attempts", 0)
-    
+
     async def clear_queue(self):
         async with self._lock:
             self._queue.clear()
             self._order_cache.clear()
             logger.info("Order queue cleared")
-    
+
     async def get_pending_orders(self) -> List[Dict[str, Any]]:
         async with self._lock:
             return [order for order in self._order_cache.values() if order["status"] in ("queued", "executing")]

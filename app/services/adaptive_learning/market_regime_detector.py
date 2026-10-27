@@ -83,17 +83,71 @@ class HMMRegimeClassifier:
         self._n_iterations = 0
 
     def _gaussian_pdf(self, x: float, mean: float, var: float) -> float:
-        """单变量Gaussian概率密度"""
+        """单变量Gaussian概率密度
+        
+        数值稳定性增强：
+        - 输入验证：处理NaN/Inf
+        - 方差下限：1e-6防止除零
+        - 指数项截断：防止underflow返回0
+        """
+        # 输入验证
+        if math.isnan(x) or math.isnan(mean) or math.isnan(var):
+            return 0.0
+        if math.isinf(x) or math.isinf(mean):
+            return 0.0
+        
+        # 方差下限保护
         if var <= 0:
             var = 1e-6
-        exponent = -0.5 * ((x - mean) ** 2) / var
-        return (1.0 / math.sqrt(2 * math.pi * var)) * math.exp(exponent)
+        
+        try:
+            exponent = -0.5 * ((x - mean) ** 2) / var
+            # 防止极端负指数导致underflow
+            if exponent < -700:  # exp(-700) ≈ 1e-304
+                return 0.0
+            return (1.0 / math.sqrt(2 * math.pi * var)) * math.exp(exponent)
+        except (OverflowError, ValueError):
+            return 0.0
 
     def _log_gaussian_pdf(self, x: float, mean: float, var: float) -> float:
-        """单变量Gaussian对数概率密度（避免exp下溢）"""
+        """单变量Gaussian对数概率密度（避免exp下溢）
+        
+        数值稳定性增强：
+        - 输入验证：处理NaN/Inf
+        - 方差下限：1e-6防止log(0)
+        - 指数项截断：防止overflow/underflow
+        """
+        # 输入验证
+        if math.isnan(x) or math.isnan(mean) or math.isnan(var):
+            return float('-inf')
+        if math.isinf(x) or math.isinf(mean):
+            return float('-inf')
+        
+        # 方差下限保护
         if var <= 0:
             var = 1e-6
-        return -0.5 * (math.log(2 * math.pi * var) + ((x - mean) ** 2) / var)
+        elif var < 1e-10:
+            var = 1e-10  # 更保守的下限，防止log空间极端值
+        
+        # 计算对数概率密度
+        # log(N(x|mean,var)) = -0.5 * (log(2*pi*var) + (x-mean)^2/var)
+        try:
+            log_norm = math.log(2 * math.pi * var)
+            squared_diff = (x - mean) ** 2
+            
+            # 防止极端值导致overflow
+            if squared_diff > 1e10:
+                return float('-inf')
+            
+            exponent_term = squared_diff / var
+            
+            # 截断极端值，防止数值不稳定
+            if exponent_term > 700:  # exp(-700) ≈ 1e-304，接近float下限
+                return float('-inf')
+            
+            return -0.5 * (log_norm + exponent_term)
+        except (OverflowError, ValueError):
+            return float('-inf')
 
     def _emission_prob(self, obs: List[float], state: int) -> float:
         """计算给定状态下的观测发射概率（各特征独立Gaussian乘积）"""
@@ -112,13 +166,34 @@ class HMMRegimeClassifier:
 
     @staticmethod
     def _log_sum_exp(log_values: List[float]) -> float:
-        """数值稳定的log-sum-exp：log(sum(exp(log_values)))"""
+        """数值稳定的log-sum-exp：log(sum(exp(log_values)))
+        
+        增强：
+        - 空列表返回-inf
+        - 全-inf返回-inf
+        - 过滤NaN值
+        - 防止exp overflow
+        """
         if not log_values:
             return float('-inf')
-        max_log = max(log_values)
+        
+        # 过滤NaN
+        filtered = [lv for lv in log_values if not math.isnan(lv)]
+        if not filtered:
+            return float('-inf')
+        
+        max_log = max(filtered)
         if max_log == float('-inf'):
             return float('-inf')
-        return max_log + math.log(sum(math.exp(lv - max_log) for lv in log_values))
+        
+        # 计算sum(exp(lv - max_log))，防止overflow
+        try:
+            exp_sum = sum(math.exp(lv - max_log) for lv in filtered)
+            if exp_sum <= 0:
+                return float('-inf')
+            return max_log + math.log(exp_sum)
+        except (OverflowError, ValueError):
+            return max_log  # 降级返回最大值
 
     def _forward(self, observations: List[List[float]]) -> Tuple[List[List[float]], List[float]]:
         """前向算法: 计算alpha和缩放因子"""
@@ -1575,6 +1650,34 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
             return "short"
         return None
 
+    @staticmethod
+    def _normalize_ohlcv_data(ohlcv_data: List[Any]) -> List[Dict[str, Any]]:
+        """Convert OKX list-format klines to dict-format.
+
+        OKX history-candles returns each candle as [ts, open, high, low, close, vol, volCcy, volCcyQuote, confirm].
+        Feature extraction code expects dict-format with string keys.
+        """
+        if not ohlcv_data:
+            return ohlcv_data
+        first = ohlcv_data[0]
+        if isinstance(first, dict):
+            return ohlcv_data
+        if not isinstance(first, (list, tuple)):
+            return ohlcv_data
+        normalized = []
+        for candle in ohlcv_data:
+            if not isinstance(candle, (list, tuple)) or len(candle) < 6:
+                continue
+            normalized.append({
+                "timestamp": candle[0],
+                "open": candle[1],
+                "high": candle[2],
+                "low": candle[3],
+                "close": candle[4],
+                "vol": candle[5] if len(candle) > 5 else 0,
+            })
+        return normalized
+
     async def detect_regime(self, ohlcv_data: List[Dict[str, Any]],
                              symbol: str, timeframe: Optional[str] = None,
                              timeframe_data: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> Dict[str, Any]:
@@ -1589,6 +1692,12 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
         Returns:
             市场状态检测结果
         """
+        ohlcv_data = self._normalize_ohlcv_data(ohlcv_data)
+        if timeframe_data:
+            timeframe_data = {
+                k: self._normalize_ohlcv_data(v)
+                for k, v in timeframe_data.items()
+            }
         async with self._lock:
             mtf = self._get_symbol_mtf(symbol)
             feature_extractor = self._get_symbol_feature_extractor(symbol)

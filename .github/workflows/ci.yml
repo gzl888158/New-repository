@@ -1,0 +1,47 @@
+name: CI
+
+# 最小持续集成（#6）：与本地放行基线完全一致的三道门
+#   1. compileall  生产代码语法门
+#   2. complexity_freeze  #5 复杂度冻结门（净增长须显式刷新基线）
+#   3. pytest      全量单测（与本地同一命令，排除同一已知不稳定集成用例）
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio pytest-timeout
+
+      - name: Syntax gate (compileall)
+        run: >
+          python -m compileall -q
+          analysis app backtest configs core data decision eval execution
+          live market_data monitoring review risk sandbox services strategies utils
+          main.py dashboard_api.py start.py stop.py run_live.py run_local.py
+          health_check.py watchdog.py
+
+      - name: Complexity freeze gate
+        run: python scripts/complexity_freeze.py
+
+      - name: Unit tests
+        run: >
+          pytest tests/ -q
+          --ignore=tests/integration/test_capital_integration.py

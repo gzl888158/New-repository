@@ -164,6 +164,16 @@ class AlertRuleEngine:
                 await self._trigger_alert(alert)
                 
                 await self._execute_actions(alert)
+                
+                # 限制 _active_alerts 字典大小，防止无限增长
+                if len(self._active_alerts) > 500:
+                    now = datetime.now()
+                    oldest_keys = sorted(
+                        self._active_alerts.keys(),
+                        key=lambda k: self._active_alerts[k].trigger_time
+                    )[:100]
+                    for k in oldest_keys:
+                        del self._active_alerts[k]
 
             self._record_trigger(rule.name, value)
 
@@ -179,12 +189,22 @@ class AlertRuleEngine:
         if alert_key in self._cooldown_timers:
             if now < self._cooldown_timers[alert_key]:
                 return True
+            else:
+                # 清理过期的 cooldown 条目，防止无限增长
+                del self._cooldown_timers[alert_key]
         
         return False
 
     def _set_cooldown(self, rule: AlertRule):
         alert_key = f"{rule.name}:cooldown"
         self._cooldown_timers[alert_key] = datetime.now().timestamp() + rule.cooldown_seconds
+        
+        # 限制 _cooldown_timers 字典大小，防止无限增长
+        if len(self._cooldown_timers) > 1000:
+            now = datetime.now().timestamp()
+            expired_keys = [k for k, v in self._cooldown_timers.items() if now >= v]
+            for k in expired_keys:
+                del self._cooldown_timers[k]
 
     def _get_effective_threshold(self, rule: AlertRule) -> float:
         if rule.name in self._dynamic_thresholds:

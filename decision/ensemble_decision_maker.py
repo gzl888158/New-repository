@@ -1,6 +1,7 @@
-"""集成决策器：融合多信号源（加权投票/排序聚合等）生成综合交易决策。
+"""集成决策器：生产级多源信号融合组件（加权投票/排序聚合/多样性度量）。
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+集成状态: 已在 scheduler.py 初始化并注册策略信号源 (lines 872-878)
+调用点: SignalProcessor.set_decision_components() 注入 (scheduler.py lines 1205-1211)
 """
 from collections import deque
 from enum import Enum
@@ -85,17 +86,30 @@ class EnsembleDecisionMaker:
         self._method = EnsembleMethod.WEIGHTED_AVERAGE
         self._confidence_threshold = 0.6
         self._min_votes = 2
-        self._history: List[Dict[str, Any]] = []
         self._performance_history: deque = deque(maxlen=200)
+
+        # ── Correlation cache for O(n²) optimization ──
+        self._corr_cache: Optional[Dict[str, Any]] = None
+        self._corr_cache_time: float = 0.0
+        self._corr_cache_ttl = self.config.get("correlation_cache_ttl", 30)  # 30s default
+        self._corr_cache_sources_hash: str = ""  # Hash of source names to detect changes
 
     def register_source(self, name: str, weight: float = 1.0, reliability: float = 0.5):
         self._sources[name] = SignalSource(name, weight, reliability)
+        self._invalidate_corr_cache()  # Invalidate correlation cache on source change
         logger.info(f"Registered signal source: {name}, weight: {weight}, reliability: {reliability}")
 
     def unregister_source(self, name: str):
         if name in self._sources:
             del self._sources[name]
+            self._invalidate_corr_cache()  # Invalidate correlation cache on source change
             logger.info(f"Unregistered signal source: {name}")
+
+    def _invalidate_corr_cache(self):
+        """Invalidate correlation cache when sources change"""
+        self._corr_cache = None
+        self._corr_cache_time = 0.0
+        self._corr_cache_sources_hash = ""
 
     def set_ensemble_method(self, method: EnsembleMethod):
         self._method = method
@@ -341,7 +355,7 @@ class EnsembleDecisionMaker:
 
     def compute_signal_diversity(self, window: int = 20) -> Dict[str, Any]:
         """
-        信号多样性度量
+        信号多样性度量（带缓存优化）
 
         Returns:
             diversity_score: 0=完全一致, 1=完全多样（高分表示信号源独立）
@@ -357,8 +371,23 @@ class EnsembleDecisionMaker:
                 "redundant_pairs": [],
                 "entropy": 0.0,
                 "effective_sources": len(self._sources),
+                "total_sources": len(self._sources),
             }
 
+        # Check cache validity
+        current_time = time.time()
+        sources_hash = ":".join(sorted(self._sources.keys()))
+        
+        cache_valid = (
+            self._corr_cache is not None and
+            (current_time - self._corr_cache_time) < self._corr_cache_ttl and
+            sources_hash == self._corr_cache_sources_hash
+        )
+        
+        if cache_valid:
+            return self._corr_cache
+
+        # Cache miss or expired — recompute O(n²) correlations
         # 提取各信号源方向向量
         source_names = list(self._sources.keys())
         direction_vectors: Dict[str, List[float]] = {}
@@ -368,15 +397,21 @@ class EnsembleDecisionMaker:
                 direction_vectors[name] = vec
 
         if len(direction_vectors) < 2:
-            return {
+            result = {
                 "diversity_score": 0.5,
                 "pairwise_correlations": {},
                 "redundant_pairs": [],
                 "entropy": 0.0,
                 "effective_sources": len(direction_vectors),
+                "total_sources": len(self._sources),
             }
+            # Cache even the early-exit result
+            self._corr_cache = result
+            self._corr_cache_time = current_time
+            self._corr_cache_sources_hash = sources_hash
+            return result
 
-        # 两两相关系数
+        # 两两相关系数 — O(n²) bottleneck
         pairwise_correlations: Dict[str, float] = {}
         redundant_pairs: List[Dict[str, Any]] = []
         corr_values = []
@@ -433,7 +468,7 @@ class EnsembleDecisionMaker:
             effective = float(n)
         effective_sources = round(effective, 2)
 
-        return {
+        result = {
             "diversity_score": diversity_score,
             "pairwise_correlations": pairwise_correlations,
             "redundant_pairs": redundant_pairs,
@@ -441,6 +476,13 @@ class EnsembleDecisionMaker:
             "effective_sources": effective_sources,
             "total_sources": n,
         }
+
+        # Cache the result for future calls within TTL window
+        self._corr_cache = result
+        self._corr_cache_time = current_time
+        self._corr_cache_sources_hash = sources_hash
+
+        return result
 
     def apply_diversity_penalty(
         self, source_name: str, penalty_map: Optional[Dict[str, float]] = None

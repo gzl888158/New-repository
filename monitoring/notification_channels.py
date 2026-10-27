@@ -16,6 +16,8 @@ from typing import Dict, Optional, Any, List
 import requests
 from loguru import logger
 
+from .metrics_collector import get_metrics_collector
+
 
 class NotificationChannel(ABC):
     """通知渠道抽象基类（内置熔断器）"""
@@ -30,8 +32,9 @@ class NotificationChannel(ABC):
         self._consecutive_failures = 0
         self._circuit_open = False
         self._circuit_opened_at = 0.0
+        self._metrics = get_metrics_collector()
 
-    def _circuit_allows_send(self) -> bool:
+    def circuit_allows_send(self) -> bool:
         if not self._circuit_open:
             return True
         if time.monotonic() - self._circuit_opened_at > self.CIRCUIT_COOLDOWN_SECONDS:
@@ -44,12 +47,14 @@ class NotificationChannel(ABC):
             logger.info(f"{self.name} circuit breaker closed (was {self._consecutive_failures} failures)")
         self._consecutive_failures = 0
         self._circuit_open = False
+        self._metrics.record("circuit_breaker_state", 0.0, labels={"channel": self.name})
 
     def _record_failure(self) -> None:
         self._consecutive_failures += 1
         if self._consecutive_failures >= self.CIRCUIT_FAILURE_THRESHOLD:
             self._circuit_open = True
             self._circuit_opened_at = time.monotonic()
+            self._metrics.record("circuit_breaker_state", 1.0, labels={"channel": self.name})
             logger.warning(
                 f"{self.name} circuit breaker OPEN after {self._consecutive_failures} "
                 f"consecutive failures (cooldown {self.CIRCUIT_COOLDOWN_SECONDS}s)"
@@ -239,6 +244,7 @@ class NotificationManager:
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self._channels: Dict[str, NotificationChannel] = {}
+        self._metrics = get_metrics_collector()
         self._initialize_channels()
     
     def _initialize_channels(self):
@@ -277,15 +283,21 @@ class NotificationManager:
             logger.warning(f"Channel {channel_name} not found")
             return False
 
-        if not channel._circuit_allows_send():
+        if not channel.circuit_allows_send():
             logger.debug(f"{channel_name} circuit breaker open, dropping message")
             return False
 
+        start_time = time.monotonic()
         result = await channel.send(message, subject, severity, **kwargs)
+        latency_ms = (time.monotonic() - start_time) * 1000
+        self._metrics.record("channel_latency_ms", latency_ms, labels={"channel": channel_name})
+        
         if result:
             channel._record_success()
+            self._metrics.record("channel_sent_total", 1.0, labels={"channel": channel_name})
         else:
             channel._record_failure()
+            self._metrics.record("channel_failed_total", 1.0, labels={"channel": channel_name})
         return result
     
     async def broadcast(self, message: str, subject: str, severity: str = "INFO", 

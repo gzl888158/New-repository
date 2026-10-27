@@ -122,7 +122,7 @@ class DataCleaner:
         TableRetentionPolicy("profit_lock_audit", "created_at", 30, min_rows=100),
         TableRetentionPolicy("equity_curve", "timestamp", 60, min_rows=2000),
         TableRetentionPolicy("trading_signals", "created_at", 14, min_rows=200),
-        TableRetentionPolicy("fill_quality", "created_at", 30, min_rows=100),
+        TableRetentionPolicy("fill_quality", "timestamp", 30, min_rows=100),
         TableRetentionPolicy("signal_generator_history", "created_at", 14, min_rows=200),
     ]
     
@@ -392,6 +392,27 @@ class DataCleaner:
                     await self._sqlite_storage.cleanup_old_data(days_to_keep=self._db_retention_days)
                 except Exception as e:
                     logger.warning(f"SQLiteStorage.cleanup_old_data failed: {e}")
+
+            # 自适应 epoch 归档：当 trades 热表中 pre-epoch 旧数据超阈值时自动归档到冷表
+            if self._sqlite_storage and hasattr(self._sqlite_storage, 'archive_pre_epoch_trades'):
+                try:
+                    import json as _json
+                    from sqlalchemy import text as _sa_text
+                    with self._sqlite_storage.get_connection() as _conn:
+                        _row = _conn.execute(_sa_text(
+                            "SELECT value FROM learning_state WHERE key = 'analysis_epoch_baseline'"
+                        )).fetchone()
+                    if _row:
+                        _ts = _json.loads(_row[0]).get("baseline")
+                        if _ts:
+                            from datetime import datetime as _dt
+                            _baseline = _dt.fromisoformat(_ts)
+                            _pre_count = self._sqlite_storage.get_pre_epoch_trade_count(_baseline)
+                            if _pre_count > 200:
+                                _result = self._sqlite_storage.archive_pre_epoch_trades(_baseline)
+                                logger.info(f"Epoch archive trigger: {_result}")
+                except Exception as e:
+                    logger.warning(f"Epoch archive trigger failed: {e}")
             
             if tables_cleaned:
                 logger.info(f"DataCleaner T3 DB: cleaned {', '.join(tables_cleaned)}")

@@ -2,7 +2,7 @@
 import os, sys, json
 from dotenv import load_dotenv
 load_dotenv()
-sys.path.insert(0, '.')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from configs.settings import load_config
 from core.okx_client import OKXClient

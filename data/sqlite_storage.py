@@ -184,6 +184,7 @@ class PnLReconciliation(Base):
     funding_fee = Column(Float, default=0.0)
     slippage_spread = Column(Float, default=0.0)
     external_flow = Column(Float, default=0.0)  # 检测到的外部资金流动（出入金），非交易盈亏
+    gap_alert = Column(Boolean, default=False)  # E2: 对账缺口异常是否触发告警（禁止静默归因）
     timestamp = Column(DateTime, index=True)
 
     __table_args__ = (
@@ -253,6 +254,26 @@ class SQLiteStorage:
                 conn.commit()
         except Exception as e:
             logger.warning(f"active_orders table creation failed: {e}")
+        # 分析 epoch 归档冷表：与 trades 表同 schema + archived_at，
+        # 供 archive_pre_epoch_trades 将修复前旧数据迁入冷表（先插后删，同事务）。
+        try:
+            with self._engine.connect() as conn:
+                conn.execute(sa_text(
+                    "CREATE TABLE IF NOT EXISTS trades_archive ("
+                    "trade_id TEXT PRIMARY KEY, "
+                    "symbol TEXT, strategy_name TEXT, direction TEXT, "
+                    "entry_price REAL, exit_price REAL, quantity REAL, leverage INTEGER, "
+                    "entry_time TEXT, exit_time TEXT, fees REAL, "
+                    "pnl REAL, pnl_usdt REAL, win INTEGER, "
+                    "entry_signal_type TEXT, exit_reason TEXT, "
+                    "slippage_cost REAL DEFAULT 0, funding_cost REAL DEFAULT 0, "
+                    "spread_cost REAL DEFAULT 0, trace_id TEXT DEFAULT '', "
+                    "created_at TEXT, archived_at TEXT"
+                    ")"
+                ))
+                conn.commit()
+        except Exception as e:
+            logger.warning(f"trades_archive table creation failed: {e}")
         expected_columns = {
             "trade_records": ["exit_reason", "fees", "signal_type", "slippage_cost", "funding_cost", "spread_cost", "trace_id"],
             "signals": [],
@@ -786,6 +807,7 @@ class SQLiteStorage:
                 funding_fee=recon.get("funding_fee", 0.0),
                 slippage_spread=recon.get("slippage_spread", 0.0),
                 external_flow=recon.get("external_flow", 0.0),
+                gap_alert=recon.get("gap_alert", False),
                 timestamp=recon.get("timestamp", datetime.now())
             )
             session.add(record)
@@ -818,6 +840,7 @@ class SQLiteStorage:
                 "funding_fee": record.funding_fee,
                 "slippage_spread": record.slippage_spread,
                 "external_flow": record.external_flow,
+                "gap_alert": record.gap_alert,
                 "timestamp": record.timestamp,
             }
         except Exception as e:
@@ -1083,6 +1106,84 @@ class SQLiteStorage:
             logger.info(f"Order sharding: archived {archived_total} closed trades "
                         f"into months {migrated_months}")
         return {"archived": archived_total, "months": migrated_months}
+
+    # ── 分析 Epoch 归档 ─────────────────────────────────────────
+    def get_pre_epoch_trade_count(self, epoch_baseline) -> int:
+        """统计 trades 热表中 exit_time 早于 epoch 基线的交易数（待归档量）。"""
+        if epoch_baseline is None:
+            return 0
+        ts = epoch_baseline.isoformat() if hasattr(epoch_baseline, "isoformat") else str(epoch_baseline)
+        try:
+            with self._engine.connect() as conn:
+                return conn.execute(text(
+                    "SELECT COUNT(*) FROM trades WHERE exit_time IS NOT NULL AND exit_time < :ts"
+                ), {"ts": ts}).scalar() or 0
+        except Exception as e:
+            logger.warning(f"get_pre_epoch_trade_count failed: {e}")
+            return 0
+
+    def archive_pre_epoch_trades(self, epoch_baseline, batch_size: int = 500) -> Dict[str, Any]:
+        """将 trades 热表中 exit_time 早于 epoch 基线的旧交易迁入 trades_archive 冷表。
+
+        先插后删、同一事务，杜绝数据丢失。分批处理避免大事务锁库。
+        返回 {"archived": int, "remaining": int}。
+        """
+        if epoch_baseline is None:
+            return {"archived": 0, "remaining": 0}
+        ts = epoch_baseline.isoformat() if hasattr(epoch_baseline, "isoformat") else str(epoch_baseline)
+        now_iso = datetime.now().isoformat()
+        archived_total = 0
+        try:
+            while True:
+                with self._engine.begin() as conn:
+                    batch = conn.execute(text(
+                        "SELECT trade_id FROM trades "
+                        "WHERE exit_time IS NOT NULL AND exit_time < :ts "
+                        "LIMIT :batch"
+                    ), {"ts": ts, "batch": batch_size}).fetchall()
+                    if not batch:
+                        break
+                    ids = [r[0] for r in batch]
+                    id_placeholders = ", ".join(f":id{i}" for i in range(len(ids)))
+                    params = {f"id{i}": v for i, v in enumerate(ids)}
+                    params["ts"] = now_iso
+                    conn.execute(text(
+                        f"INSERT OR IGNORE INTO trades_archive "
+                        f"(trade_id, symbol, strategy_name, direction, entry_price, exit_price, "
+                        f"quantity, leverage, entry_time, exit_time, fees, pnl, pnl_usdt, win, "
+                        f"entry_signal_type, exit_reason, slippage_cost, funding_cost, "
+                        f"spread_cost, trace_id, created_at, archived_at) "
+                        f"SELECT trade_id, symbol, strategy_name, direction, entry_price, exit_price, "
+                        f"quantity, leverage, entry_time, exit_time, fees, pnl, pnl_usdt, win, "
+                        f"entry_signal_type, exit_reason, slippage_cost, funding_cost, "
+                        f"spread_cost, trace_id, created_at, :ts FROM trades "
+                        f"WHERE trade_id IN ({id_placeholders})"
+                    ), params)
+                    conn.execute(text(
+                        f"DELETE FROM trades WHERE trade_id IN ({id_placeholders})"
+                    ), {k: v for k, v in params.items() if k != "ts"})
+                    archived_total += len(batch)
+                    if len(batch) < batch_size:
+                        break
+        except Exception as e:
+            logger.error(f"archive_pre_epoch_trades failed: {e}")
+        remaining = self.get_pre_epoch_trade_count(epoch_baseline)
+        if archived_total:
+            logger.info(f"Epoch archive: moved {archived_total} pre-epoch trades to trades_archive, remaining {remaining}")
+        return {"archived": archived_total, "remaining": remaining}
+
+    def get_archived_trades_pnl(self) -> float:
+        """汇总 trades_archive 冷表的 pnl_usdt（供长期历史查询）。"""
+        try:
+            with self._engine.connect() as conn:
+                return safe_float(conn.execute(text(
+                    "SELECT COALESCE(SUM(pnl_usdt), 0) FROM trades_archive"
+                )).scalar())
+        except Exception as e:
+            logger.warning(f"get_archived_trades_pnl failed: {e}")
+            return 0.0
+
+    # ── Epoch 归档 END ──────────────────────────────────────────
 
     def _iter_trade_shards(self, conn) -> List[str]:
         return self._trade_router.iter_shards(conn)

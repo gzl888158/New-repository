@@ -1134,7 +1134,13 @@ class OKXClient:
 
         return None
 
-    def _make_request(self, method: str, path: str, body: str = "") -> Optional[dict]:
+    def _make_request(
+        self,
+        method: str,
+        path: str,
+        body: str = "",
+        require_proxy: bool = False,
+    ) -> Optional[dict]:
         """同步统一请求方法 - 兼容旧代码，新异步代码请使用 _async_make_request"""
         # 全局请求频率控制：滑动窗口限流
         now = time.time()
@@ -1166,6 +1172,8 @@ class OKXClient:
         for attempt in range(max_attempts):
             # ── 多代理源自动切换：获取当前活跃代理（自动跳过被禁用的代理）──
             current_proxy = self._get_active_proxy()
+            if require_proxy and not current_proxy:
+                raise RuntimeError(f"Proxy is required for {path}, but no proxy is configured or available")
             use_direct = current_proxy is None
             # ── 代理恢复探测：当前代理被禁用期间主动探测恢复 ──
             # 下单/撤单等延迟敏感操作跳过内联探测，避免阻塞交易核心
@@ -1252,7 +1260,7 @@ class OKXClient:
                 if current_proxy and not use_direct:
                     self._mark_proxy_failed(current_proxy, hard_fail=self._is_connection_refused(e))
                 # allow_direct_fallback=True 时直连重试一次
-                if current_proxy and not use_direct and self.allow_direct_fallback:
+                if current_proxy and not use_direct and self.allow_direct_fallback and not require_proxy:
                     logger.warning(f"Proxy {current_proxy} failed for {path}: {e}, retrying without proxy...")
                     try:
                         headers = self._get_headers(method, path, body)
@@ -1448,6 +1456,10 @@ class OKXClient:
                 cache_ttl = 60
             else:
                 cache_ttl = 120
+            # P0-1: 陈旧缓存硬上限 —— 网络长时间降级时禁止返回跨多个 bar 周期的旧K线，
+            # 否则 EMA/ATR 冻结导致策略逆势开单（2026-10-11 ARB 双止损根因）。
+            bar_secs = minutes * 60
+            max_stale_cache = bar_secs * 2 + 120
             
             # P0-118: 优先检查缓存（即使网络正常也使用缓存，减少API调用）
             cached = self._kline_cache.get(cache_key)
@@ -1480,7 +1492,16 @@ class OKXClient:
                 # P4-3: 网络降级时不再降级到同步请求，直接返回缓存或空
                 if not self._network_healthy:
                     logger.debug(f"P4-3: Skipping sync fallback for {symbol} (network degraded)")
-                    return cached["data"] if cached else []
+                    # P0-1: 原实现无条件返回 cached["data"]（无年龄上限），网络中断数小时后
+                    # 策略拿到冻结 K线做趋势判定。超过硬上限的缓存必须丢弃，返回空让消费侧 fail-closed。
+                    if cached and (time.time() - cached["ts"]) < max_stale_cache:
+                        return cached["data"]
+                    if cached:
+                        logger.warning(
+                            f"P0-1: Discarding stale kline cache for {symbol} {bar} "
+                            f"(age={time.time()-cached['ts']:.0f}s > limit={max_stale_cache:.0f}s, network degraded)"
+                        )
+                    return []
                 logger.debug(f"Async kline failed for {symbol}, falling back to sync request")
                 data = self._make_request("GET", path)
                 if data and data.get("code") == "0":
@@ -1499,7 +1520,16 @@ class OKXClient:
                         )
                         return cached["data"]
                 logger.debug(f"No valid cache for {symbol} after {data.get('code')}, returning empty")
-                return cached["data"] if cached else []
+                # P0-1: 原实现此处无条件 return cached["data"]，403 超 10 分钟后仍返回
+                # 数小时前的旧K线。加硬上限，超限丢弃让消费侧 fail-closed。
+                if cached and (time.time() - cached["ts"]) < max_stale_cache:
+                    return cached["data"]
+                if cached:
+                    logger.warning(
+                        f"P0-1: Discarding stale kline cache for {symbol} {bar} after {data.get('code')} "
+                        f"(age={time.time()-cached['ts']:.0f}s > limit={max_stale_cache:.0f}s)"
+                    )
+                return []
             logger.error(f"Failed to get kline for {symbol} (interval={interval}): {data}")
             return []
         except Exception as e:
@@ -2405,6 +2435,14 @@ class OKXClient:
         except Exception as e:
             logger.error(f"Error getting order: {e}")
             return None
+
+    def get_order_details(self, symbol: str, order_id: str) -> Optional[Dict[str, Any]]:
+        """查询单笔订单详情（别名：get_order）。
+
+        供 order_executor 的僵尸订单清理/轮询调用，修复历史缺失该方法导致的
+        AttributeError（'OKXClient' object has no attribute 'get_order_details'）。
+        """
+        return self.get_order(symbol, order_id)
 
     def get_orders(self, inst_type: str = "SWAP") -> List[Dict[str, Any]]:
         try:

@@ -18,11 +18,14 @@ L0 市场状态总门控（RegimeGate）。
 MarketRegimeEngine.get_position_adjustment() 负责，本门控只做硬过滤，不做重复调仓。
 """
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Callable, Dict, Optional, Set
 
 from loguru import logger
 
-from utils.helpers import safe_float
+from utils.helpers import safe_finite, safe_float
+
+from services.regime_freshness import apply_symbol_freshness
 
 # regime 字符串值（与 MarketRegime.value 一致）
 TREND_REGIMES = {"trend_bullish", "trend_bearish"}
@@ -62,6 +65,16 @@ class GateResult:
     reason: str
     regime: str = "unknown"
     action: str = "allow"  # allow / reject
+
+
+@dataclass(frozen=True)
+class GateAuthorization:
+    """Runtime evidence from the adaptive allocator and directional ML decision."""
+
+    adaptive_allocation: float
+    agi_direction: str
+    agi_confidence: float
+    agi_model_version: str = ""
 
 
 def _is_close_signal(signal_type: str) -> bool:
@@ -109,6 +122,12 @@ class RegimeGate:
         self._reversal_signal_confidence_threshold = safe_float(self._config.get(
             "reversal_signal_confidence_threshold", 0.70
         ), 0.70)
+        self._adaptive_agi_confidence_threshold = safe_float(self._config.get(
+            "adaptive_agi_override_confidence_threshold", 0.75
+        ), 0.75)
+        self._adaptive_agi_max_regime_age_seconds = safe_float(self._config.get(
+            "adaptive_agi_max_regime_age_seconds", 300.0
+        ), 300.0)
         # 震荡磨损事前防护：range_bound 下均值回归策略开仓前，校验币种 24h 振幅
         # 是否足以覆盖开仓成本（双边 taker 0.1% + 滑点 + 点差 ≈ 0.18%）。振幅低于
         # 成本安全倍数时，窄幅震荡开仓必然被手续费磨损，源头拒绝，而非等磨损发生后
@@ -119,6 +138,13 @@ class RegimeGate:
         self._range_bound_min_volatility = safe_float(self._config.get(
             "range_bound_min_volatility", 0.005
         ), 0.005)
+        # 币种级行情新鲜度门控：门控默认只消费基准币种（BTC）regime 的 data_stale，
+        # 目标币种采集失败时其 regime 标签仍是上一次成功采集的陈旧读数，据此放行会产生
+        # 下游必然否决的信号（零开单 + 白耗周期）。开启后按币种粒度补齐新鲜度，任一来源
+        # 判定陈旧即拒绝开仓。
+        self._per_symbol_staleness_reject_enabled = bool(
+            self._config.get("per_symbol_staleness_reject_enabled", True)
+        )
 
     def _get_whitelist(self) -> Set[str]:
         if self._whitelist_provider is None:
@@ -140,12 +166,16 @@ class RegimeGate:
         return REGIME_ALIASES.get(raw, raw)
 
     def _resolve_regime_info(self, symbol: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """优先取融合后的 regiem/arbiter 输出，再回退主引擎。"""
+        """优先取融合后的 regiem/arbiter 输出，再回退主引擎。
+
+        币种级新鲜度（D1-a）经 apply_symbol_freshness 合入：目标币种采集陈旧时置位
+        data_stale，交由 evaluate 中既有守卫拒绝开仓，避免产生下游必然否决的废信号。
+        """
         if self._regime_arbiter is not None:
             try:
                 arbiter_result = self._regime_arbiter.arbitrate(symbol) if symbol else self._regime_arbiter.arbitrate()
                 if isinstance(arbiter_result, dict) and arbiter_result.get("regime"):
-                    return arbiter_result
+                    return apply_symbol_freshness(arbiter_result, symbol, self._regime_engine, self._per_symbol_staleness_reject_enabled)
             except Exception as e:
                 logger.debug(f"RegimeGate arbiter lookup failed: {e}")
 
@@ -155,7 +185,7 @@ class RegimeGate:
                 if callable(get_regime):
                     info = get_regime(symbol) if symbol else get_regime()
                     if isinstance(info, dict) and info.get("regime"):
-                        return info
+                        return apply_symbol_freshness(info, symbol, self._regime_engine, self._per_symbol_staleness_reject_enabled)
             except Exception as e:
                 logger.debug(f"RegimeGate detector lookup failed: {e}")
 
@@ -163,7 +193,7 @@ class RegimeGate:
             try:
                 info = self._regime_engine.get_regime() or {}
                 if isinstance(info, dict) and info.get("regime"):
-                    return info
+                    return apply_symbol_freshness(info, symbol, self._regime_engine, self._per_symbol_staleness_reject_enabled)
             except Exception as e:
                 logger.debug(f"RegimeGate get_regime error: {e}")
 
@@ -221,6 +251,50 @@ class RegimeGate:
             logger.debug(f"RegimeGate get volatility error for {symbol}: {e}")
             return None
 
+    def _adaptive_agi_override_reason(
+        self,
+        regime_info: Dict[str, Any],
+        direction: str,
+        expected_direction: str,
+        authorization: Optional[GateAuthorization],
+    ) -> Optional[str]:
+        """Authorize a narrow strategy/regime exception using fresh, independent evidence."""
+        if authorization is None or regime_info.get("data_stale") is not False:
+            return None
+
+        last_update = regime_info.get("last_update") or regime_info.get("detected_at")
+        try:
+            updated_at = (
+                last_update
+                if isinstance(last_update, datetime)
+                else datetime.fromisoformat(str(last_update).replace("Z", "+00:00"))
+            )
+            now = datetime.now(updated_at.tzinfo) if updated_at.tzinfo else datetime.now()
+            age_seconds = (now - updated_at).total_seconds()
+        except (TypeError, ValueError):
+            return None
+
+        if age_seconds < 0 or age_seconds > self._adaptive_agi_max_regime_age_seconds:
+            return None
+
+        allocation = safe_finite(authorization.adaptive_allocation, 0.0)
+        agi_confidence = safe_finite(authorization.agi_confidence, 0.0)
+        if (
+            not direction
+            or direction != expected_direction
+            or authorization.agi_direction != direction
+            or agi_confidence < self._adaptive_agi_confidence_threshold
+            or allocation <= 0
+        ):
+            return None
+
+        return (
+            "adaptive+AGI override "
+            f"(direction={direction}, confidence={agi_confidence:.2f}, "
+            f"allocation={allocation:.4f}, "
+            f"model={authorization.agi_model_version or 'unknown'})"
+        )
+
     def evaluate(
         self,
         symbol: str,
@@ -228,6 +302,7 @@ class RegimeGate:
         signal_type: str = "",
         direction: str = "",
         confidence: float = 0.0,
+        authorization: Optional[GateAuthorization] = None,
     ) -> GateResult:
         """评估单个开仓信号是否放行。
 
@@ -284,6 +359,21 @@ class RegimeGate:
                     action="reject",
                 )
 
+            if strategy_key not in (TREND_FOLLOWING_STRATEGIES | MEAN_REVERSION_STRATEGIES):
+                expected_direction = "long" if regime == "trend_bullish" else "short"
+                override_reason = self._adaptive_agi_override_reason(
+                    regime_info,
+                    direction_key,
+                    expected_direction,
+                    authorization,
+                )
+                if override_reason:
+                    return GateResult(
+                        True,
+                        f"{regime} regime allows adaptive strategy {strategy_name}: {override_reason}",
+                        regime=regime,
+                    )
+
             return GateResult(False, f"trend regime blocks mean-reversion {strategy_name}", regime=regime, action="reject")
 
         if regime in BREAKOUT_REGIMES:
@@ -323,10 +413,52 @@ class RegimeGate:
                 elif reversal_direction in ("bearish", "sell"):
                     reversal_direction = "short"
 
-                if strategy_key not in TREND_FOLLOWING_STRATEGIES or direction_key != reversal_direction:
+                if not reversal_direction:
+                    # 反转方向不可判定时方向比对恒不成立（direction_key != "" 恒真），
+                    # 会把该币种全部开仓信号永久否决。方向不可判定≠方向性否决：均值回归
+                    # 类按 range_bound 语义放行，趋势跟随类需方向确认，自适应类需 AGI 确认。
+                    if strategy_key in MEAN_REVERSION_STRATEGIES:
+                        return GateResult(True, f"reversal without confirmable direction allows {strategy_name}", regime=regime)
+                    override_reason = None
+                    if strategy_key not in TREND_FOLLOWING_STRATEGIES:
+                        override_reason = self._adaptive_agi_override_reason(
+                            regime_info, direction_key, direction_key, authorization,
+                        )
+                    if override_reason:
+                        return GateResult(True, f"reversal regime allows adaptive strategy {strategy_name}: {override_reason}", regime=regime)
+                    return GateResult(False, "reversal direction unconfirmed; mean-reversion or adaptive+AGI confirmed opens allowed", regime=regime, action="reject")
+
+                if direction_key != reversal_direction:
                     return GateResult(
                         False,
                         "reversal open requires explicit matching direction confirmation",
+                        regime=regime,
+                        action="reject",
+                    )
+
+                if strategy_key in MEAN_REVERSION_STRATEGIES:
+                    return GateResult(
+                        True,
+                        f"reversal regime allows direction-confirmed {strategy_name} {direction_key}",
+                        regime=regime,
+                    )
+
+                if strategy_key not in TREND_FOLLOWING_STRATEGIES | MEAN_REVERSION_STRATEGIES:
+                    override_reason = self._adaptive_agi_override_reason(
+                        regime_info,
+                        direction_key,
+                        reversal_direction,
+                        authorization,
+                    )
+                    if override_reason:
+                        return GateResult(
+                            True,
+                            f"reversal regime allows adaptive strategy {strategy_name}: {override_reason}",
+                            regime=regime,
+                        )
+                    return GateResult(
+                        False,
+                        "reversal requires an approved strategy or adaptive+AGI direction confirmation",
                         regime=regime,
                         action="reject",
                     )
@@ -337,6 +469,19 @@ class RegimeGate:
                 if regime == "breakdown" and direction_key == "short":
                     return GateResult(True, f"breakdown regime allows trend {strategy_name} short", regime=regime)
             if strategy_key in MEAN_REVERSION_STRATEGIES:
+                expected_direction = "long" if regime == "breakout" else "short"
+                override_reason = self._adaptive_agi_override_reason(
+                    regime_info,
+                    direction_key,
+                    expected_direction,
+                    authorization,
+                )
+                if override_reason:
+                    return GateResult(
+                        True,
+                        f"{regime} regime allows adaptive strategy {strategy_name}: {override_reason}",
+                        regime=regime,
+                    )
                 return GateResult(False, f"breakout/breakdown regime blocks {strategy_name} mean-reversion", regime=regime, action="reject")
             return GateResult(True, f"breakout-like regime {regime} allows {strategy_name}", regime=regime)
 

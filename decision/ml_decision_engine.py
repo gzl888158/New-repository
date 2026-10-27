@@ -1,8 +1,8 @@
 """
-机器学习决策引擎（ML Decision Engine）— 完善强化版
+机器学习决策引擎（ML Decision Engine）— 生产级预测与漂移检测组件
 
-.. deprecated::
-    实验性模块，未接入生产交易链路。保留供架构演进参考。
+集成状态: 已在 scheduler.py 初始化并注入 SignalProcessor (line 929-936, 1254-1255)
+调用点: signal_processor.py _run_ensemble_decision() (lines 596-606) 实时置信度修正
 
 核心能力：
   1. 特征工程管道 — 自动化特征提取、标准化、滚动窗口、缺失值处理
@@ -37,6 +37,8 @@ from loguru import logger
 
 # ── ML 库可用性检测 ──
 _ML_LIBS = {}
+_CRITICAL_IMPORT_FAILED = False  # Track if critical ML libs failed
+
 try:
     from sklearn.linear_model import LogisticRegression
     from sklearn.ensemble import RandomForestClassifier
@@ -45,7 +47,8 @@ try:
     _ML_LIBS["sklearn"] = True
 except ImportError:
     _ML_LIBS["sklearn"] = False
-    logger.warning("sklearn not available — using numpy fallbacks for ML models")
+    _CRITICAL_IMPORT_FAILED = True
+    logger.error("sklearn not available — ML Decision Engine will be DISABLED (fail-closed)")
 
 try:
     import xgboost as xgb
@@ -479,6 +482,9 @@ class ModelEnsemble:
         self._n_classes = 3                       # buy / sell / hold
         self._is_fitted = False
         self._lock = threading.Lock()
+        # 在 fit 时以 y+1 平移标签训练的模型（xgboost/lightgbm），
+        # 其 classes_ 需 -1 还原为原始标签后才能映射到 [sell,hold,buy]。
+        self._shifted_models: set = set()
 
         # 集成权重配置
         self._model_weights = {
@@ -501,7 +507,10 @@ class ModelEnsemble:
             return
 
         self._feature_names = feature_names or [f"f{i}" for i in range(X.shape[1])]
-        self._n_classes = len(set(y))
+        # 固定为规范 3 类空间 (sell=-1, hold=0, buy=1)。即使本次训练窗口
+        # 缺失某个类别，也保持 num_class=3 与列映射一致，缺失类概率自然为 0，
+        # 避免下游按位置假设 [sell,hold,buy] 时发生错位。
+        self._n_classes = 3
 
         with self._lock:
             start = time.time()
@@ -532,22 +541,30 @@ class ModelEnsemble:
                 self._models["random_forest"] = self._fit_random_forest_numpy(X, y)
 
             # 3. 梯度提升
+            # XGBoost/LightGBM 的 multi:softprob 要求标签 ∈ [0, num_class)，
+            # 而 y ∈ {-1,0,1}。平移 +1 到 {0,1,2}；其 predict_proba 列顺序为
+            # 排序后的 classes_ = [0,1,2]，仍对应 [sell, hold, buy]，与下游
+            # 硬编码的列映射保持一致。
             if _ML_LIBS.get("xgboost"):
+                y_shifted = np.asarray(y) + 1
                 gb = xgb.XGBClassifier(
                     n_estimators=100, max_depth=6, learning_rate=0.1,
-                    objective="multi:softprob", num_class=self._n_classes,
+                    objective="multi:softprob", num_class=int(self._n_classes),
                     random_state=42,
                 )
-                gb.fit(X, y, sample_weight=sample_weight)
+                gb.fit(X, y_shifted, sample_weight=sample_weight)
                 self._models["gradient_boosting"] = gb
+                self._shifted_models.add("gradient_boosting")
             elif _ML_LIBS.get("lightgbm"):
+                y_shifted = np.asarray(y) + 1
                 gb = lgb.LGBMClassifier(
                     n_estimators=100, max_depth=6, learning_rate=0.1,
-                    objective="multiclass", num_class=self._n_classes,
+                    objective="multiclass", num_class=int(self._n_classes),
                     random_state=42, verbose=-1,
                 )
-                gb.fit(X, y, sample_weight=sample_weight)
+                gb.fit(X, y_shifted, sample_weight=sample_weight)
                 self._models["gradient_boosting"] = gb
+                self._shifted_models.add("gradient_boosting")
             else:
                 self._models["gradient_boosting"] = self._fit_gradient_boosting_numpy(X, y)
 
@@ -571,19 +588,36 @@ class ModelEnsemble:
             return [MLPrediction(direction="hold", hold_prob=1.0) for _ in range(len(X))]
 
         X = np.atleast_2d(X)
-        all_probs = {}  # model → proba matrix
+        # model → 规范 3 列概率矩阵 [sell, hold, buy]（按 classes_ 显式映射，
+        # 而非按位置切片，避免训练窗口缺失某类时概率被错位平铺）
+        all_probs: Dict[str, np.ndarray] = {}
         total_weight = sum(self._model_weights.values())
+
+        # 原始标签 → 规范列索引: sell(-1)→0, hold(0)→1, buy(1)→2
+        _label_to_slot = {-1: 0, 0: 1, 1: 2}
 
         with self._lock:
             for name, model in self._models.items():
                 try:
                     if hasattr(model, "predict_proba"):
-                        probs = model.predict_proba(X)
+                        probs = np.atleast_2d(model.predict_proba(X))
+                        classes = list(getattr(model, "classes_", []))
+                        # 平移模型 (xgb/lgb) 的 classes_ 是 y+1，需 -1 还原
+                        shift = 1 if name in self._shifted_models else 0
+                        canonical = np.zeros((probs.shape[0], 3))
+                        for col, cls in enumerate(classes):
+                            slot = _label_to_slot.get(int(cls) - shift)
+                            if slot is not None:
+                                canonical[:, slot] = probs[:, col]
+                        all_probs[name] = canonical
                     elif callable(model):
-                        probs = model(X)
+                        # numpy 回退模型（当前不可达）：已按 [sell,hold,buy] 排列
+                        probs = np.atleast_2d(model(X))
+                        canonical = np.zeros((probs.shape[0], 3))
+                        canonical[:, :min(3, probs.shape[1])] = probs[:, :3]
+                        all_probs[name] = canonical
                     else:
                         continue
-                    all_probs[name] = np.atleast_2d(probs)
                 except Exception as e:
                     logger.debug(f"Model {name} predict failed: {e}")
 
@@ -592,30 +626,24 @@ class ModelEnsemble:
 
         predictions = []
         for i in range(len(X)):
-            # 加权平均概率
-            weighted_probs = np.zeros(self._n_classes)
+            # 加权平均概率（规范 [sell, hold, buy]）
+            weighted_probs = np.zeros(3)
             weight_sum = 0.0
             votes = {}
 
             for name, probs in all_probs.items():
                 if i < len(probs):
                     w = self._model_weights.get(name, 0.0)
-                    weighted_probs[:len(probs[i])] += w * probs[i]
+                    weighted_probs += w * probs[i]
                     weight_sum += w
                     votes[name] = float(probs[i].max())
 
             if weight_sum > 0:
                 weighted_probs /= weight_sum
 
-            # 转换为 buy/sell/hold
-            if self._n_classes == 3 and len(weighted_probs) >= 3:
-                buy_p = float(weighted_probs[2])   # class 2 = buy
-                hold_p = float(weighted_probs[1])  # class 1 = hold
-                sell_p = float(weighted_probs[0])  # class 0 = sell
-            else:
-                buy_p = float(weighted_probs[-1]) if len(weighted_probs) > 0 else 0
-                sell_p = float(weighted_probs[0]) if len(weighted_probs) > 0 else 0
-                hold_p = 1.0 - buy_p - sell_p
+            sell_p = float(weighted_probs[0])
+            hold_p = float(weighted_probs[1])
+            buy_p = float(weighted_probs[2])
 
             # 确定方向
             probs_map = {"buy": buy_p, "sell": sell_p, "hold": hold_p}
@@ -1012,7 +1040,9 @@ class ModelRegistry:
             if shadow_meta.f1_score > active_meta.f1_score * 1.05:
                 self._active_versions[model_id] = shadow_v
                 shadow_meta.status = ModelStatus.ACTIVE
-                active_meta.status = ModelStatus.DEPRECATED if active_meta else ModelStatus.ROLLED_BACK
+                # 修复：此前 `DEPRECATED if active_meta else ROLLED_BACK` 三元无意义——
+                # active_meta 已在上方判空，恒为真；影子晋升时旧活跃版应标记 DEPRECATED。
+                active_meta.status = ModelStatus.DEPRECATED
                 logger.info(f"Model {model_id}: shadow v{shadow_v} promoted (f1: "
                            f"{shadow_meta.f1_score:.3f} > {active_meta.f1_score:.3f})")
                 return shadow_v
@@ -1428,7 +1458,13 @@ class MLDecisionEngine:
         self.health_monitor = ModelHealthMonitor(ml_cfg.get("health_monitor", {}))
 
         # ── 状态 ──
-        self._enabled = ml_cfg.get("enabled", True)
+        # Fail-closed: disable engine if critical ML libs failed to import
+        self._enabled = ml_cfg.get("enabled", True) and not _CRITICAL_IMPORT_FAILED
+        if _CRITICAL_IMPORT_FAILED:
+            logger.critical(
+                "MLDecisionEngine DISABLED due to missing sklearn — "
+                "all predict() calls will return HOLD (fail-closed safety)"
+            )
         self._model_id = ml_cfg.get("model_id", "ml_decision_v1")
         self._prediction_history: deque = deque(maxlen=ml_cfg.get("history_size", 500))
         self._prediction_counter: int = 0
@@ -1472,6 +1508,17 @@ class MLDecisionEngine:
         Returns:
             ModelMetadata
         """
+        # Fail-closed: skip training if engine is disabled due to missing ML libs
+        if not self._enabled:
+            logger.warning("MLDecisionEngine train skipped — engine disabled (missing sklearn)")
+            # 修复：ModelMetadata 无 metadata 字段，此前传 metadata= 会在"优雅降级"分支自身
+            # 抛 TypeError，反而击穿了 fail-closed 保护。改用 hyperparams 记录原因。
+            return ModelMetadata(
+                model_id=self._model_id,
+                status=ModelStatus.FAILED,
+                hyperparams={"reason": "ml_engine_disabled_missing_libs"},
+            )
+
         if len(raw_data_list) < 20:
             logger.warning(f"MLDecisionEngine train: insufficient data ({len(raw_data_list)})")
             return ModelMetadata(model_id=self._model_id, status=ModelStatus.FAILED)
@@ -1503,6 +1550,29 @@ class MLDecisionEngine:
         feature_importance = self.model_ensemble.get_feature_importance()
         elapsed = time.time() - start
 
+        # 计算训练集内 accuracy / macro-F1 并写入元数据。
+        # 修复：compare_and_rollback 完全依据 f1_score/accuracy 判据，但此前 register_model
+        # 从未收到这两个字段，所有版本恒为 dataclass 默认 0.0，回滚条件 (0.0>0.0 / 0.0<0.0)
+        # 永不成立，自动回滚这一安全机制形同虚设。此处为样本内评估（偏乐观），
+        # 但足以让降级模型在 f1 明显下滑时被回滚。
+        _dir_to_label = {"buy": 1, "sell": -1, "hold": 0}
+        _pred_labels = [_dir_to_label.get(p.direction, 0) for p in predictions]
+        _true_labels = [int(v) for v in y]
+        _n = len(_true_labels)
+        accuracy = (
+            sum(1 for a, b in zip(_pred_labels, _true_labels) if a == b) / _n
+            if _n else 0.0
+        )
+        _f1s = []
+        for _cls in (-1, 0, 1):
+            _tp = sum(1 for a, b in zip(_pred_labels, _true_labels) if a == _cls and b == _cls)
+            _fp = sum(1 for a, b in zip(_pred_labels, _true_labels) if a == _cls and b != _cls)
+            _fn = sum(1 for a, b in zip(_pred_labels, _true_labels) if a != _cls and b == _cls)
+            _prec = _tp / (_tp + _fp) if (_tp + _fp) else 0.0
+            _rec = _tp / (_tp + _fn) if (_tp + _fn) else 0.0
+            _f1s.append(2 * _prec * _rec / (_prec + _rec) if (_prec + _rec) else 0.0)
+        f1_score = sum(_f1s) / len(_f1s) if _f1s else 0.0
+
         meta = self.model_registry.register_model(
             self._model_id,
             "ensemble",
@@ -1511,6 +1581,8 @@ class MLDecisionEngine:
                 "n_samples_trained": len(raw_data_list),
                 "training_duration_seconds": elapsed,
                 "feature_importance": feature_importance,
+                "accuracy": round(accuracy, 4),
+                "f1_score": round(f1_score, 4),
                 "hyperparams": {
                     "models": list(self.model_ensemble._model_weights.keys()),
                     "weights": self.model_ensemble._model_weights,
@@ -1545,6 +1617,15 @@ class MLDecisionEngine:
         Returns:
             MLPrediction
         """
+        # Fail-closed: return HOLD if engine is disabled due to missing ML libs
+        if not self._enabled:
+            return MLPrediction(
+                symbol=symbol,
+                direction="hold",
+                hold_prob=1.0,
+                metadata={"reason": "ml_engine_disabled_missing_libs"},
+            )
+
         with self._lock:
             self._prediction_counter += 1
 
@@ -1624,6 +1705,10 @@ class MLDecisionEngine:
             actual_label: 实际标签 (-1=sell, 0=hold, 1=buy)
             symbol: 交易对
         """
+        # Skip online learning if engine is disabled
+        if not self._enabled:
+            return
+
         try:
             fv = self.feature_pipeline.transform(raw_data)
             self.online_trainer.add_sample(
@@ -1649,7 +1734,9 @@ class MLDecisionEngine:
             if self._q_learning:
                 self._update_q_value(raw_data, actual_label)
         except Exception as e:
-            logger.debug(f"MLDecisionEngine feed_result error: {e}")
+            # 修复：此前用 logger.debug 吞掉整个在线学习反馈路径的异常，生产日志级别下
+            # 样本缓冲/误差记录/质量记录的持续性失败完全不可见。提升为 warning。
+            logger.warning(f"MLDecisionEngine feed_result error: {type(e).__name__}: {e}")
 
     def check_and_retrain(self) -> Optional[ModelMetadata]:
         """
@@ -1682,12 +1769,33 @@ class MLDecisionEngine:
             raw_probs[i] = [pred.sell_prob, pred.hold_prob, pred.buy_prob]
         self.calibrator.fit(raw_probs, y)
 
+        # 样本内 accuracy / macro-F1，供 compare_and_rollback 判据使用（否则恒为 0.0）
+        _dir_to_label = {"buy": 1, "sell": -1, "hold": 0}
+        _pred_labels = [_dir_to_label.get(p.direction, 0) for p in predictions]
+        _true_labels = [int(v) for v in y]
+        _n = len(_true_labels)
+        _acc = (
+            sum(1 for a, b in zip(_pred_labels, _true_labels) if a == b) / _n
+            if _n else 0.0
+        )
+        _f1s = []
+        for _cls in (-1, 0, 1):
+            _tp = sum(1 for a, b in zip(_pred_labels, _true_labels) if a == _cls and b == _cls)
+            _fp = sum(1 for a, b in zip(_pred_labels, _true_labels) if a == _cls and b != _cls)
+            _fn = sum(1 for a, b in zip(_pred_labels, _true_labels) if a != _cls and b == _cls)
+            _prec = _tp / (_tp + _fp) if (_tp + _fp) else 0.0
+            _rec = _tp / (_tp + _fn) if (_tp + _fn) else 0.0
+            _f1s.append(2 * _prec * _rec / (_prec + _rec) if (_prec + _rec) else 0.0)
+        _f1 = sum(_f1s) / len(_f1s) if _f1s else 0.0
+
         meta = self.model_registry.register_model(
             self._model_id, "ensemble_retrained",
             {
                 "feature_names": self.feature_pipeline.get_feature_names(),
                 "n_samples_trained": len(X),
                 "feature_importance": self.model_ensemble.get_feature_importance(),
+                "accuracy": round(_acc, 4),
+                "f1_score": round(_f1, 4),
             },
         )
         self.model_registry.persist(self._model_id)

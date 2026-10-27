@@ -51,6 +51,10 @@ _MIN_PROFIT_FEE_MULTIPLIER = {
 }
 
 from core.strategy_audit import get_strategy_audit_logger
+from risk.blacklist_policy import (
+    graded_blacklist_days,
+    small_account_loss_threshold,
+)
 
 
 # ── 类型安全工具层（企业级：NaN/Inf/非法输入统一防护，JSON 序列化安全） ──
@@ -89,6 +93,9 @@ def _normalize_weights(weights: Dict[str, float]) -> Dict[str, float]:
     """权重归一化 + NaN/Inf 清洗，确保总和=1、无 NaN，JSON 安全。"""
     cleaned: Dict[str, float] = {}
     for k, v in (weights or {}).items():
+        # 过滤空字符串和无效键
+        if not k or not isinstance(k, str) or not k.strip():
+            continue
         cleaned[k] = max(0.0, _safe_finite(v, 0.0))
     total = sum(cleaned.values())
     if total <= 0:
@@ -183,6 +190,8 @@ class IntelligentTradingAgent:
     # 状态持久化版本
     STATE_VERSION = 2
     STATE_FILENAME = "intelligent_agent_state.json"
+    _EMERGENCY_REGIMES = ("extreme_volatility", "funding_crush", "liquidity_crisis")
+    _EMERGENCY_RECOVERY_WINDOW = 60  # deep5: 紧急退出后 60s 滞后恢复（防边界抖动）
 
     def __init__(self, config: Optional[Dict] = None):
         self._config = config or {}
@@ -237,6 +246,10 @@ class IntelligentTradingAgent:
         self._reinstate_grace_until: Dict[str, datetime] = {}
         self._reinstate_grace_hours = self._config.get("reinstate_grace_hours", 24)
         self._max_recovery_attempts = self._config.get("max_recovery_attempts", 3)  # 最多自动恢复3次
+        # P3-1: 已退出策略自动恢复——原设计需人工 reinstate，唯一启用策略被退出后
+        # 全系统永久零开单（deployability 归零、重启不解除）。冷却期满自动恢复+观察期。
+        self._auto_reinstate_enabled = bool(self._config.get("auto_reinstate_enabled", True))
+        self._auto_reinstate_cooldown_hours = float(self._config.get("auto_reinstate_cooldown_hours", 24))
         self._exit_cumulative_pnl_threshold = self._config.get("exit_cumulative_pnl_threshold", -50)  # 累计亏损阈值
         self._exit_min_win_rate = self._config.get("exit_min_win_rate", 0.05)  # 退出胜率阈值
         self._exit_min_trades = self._config.get("exit_min_trades", 50)  # 退出最少交易数
@@ -299,8 +312,7 @@ class IntelligentTradingAgent:
         self.max_consecutive_rejections = 5
         self._auto_pause_consecutive_losses = self._config.get("auto_pause_consecutive_losses", 5)
         self._auto_pause_hours = self._config.get("auto_pause_hours", 2)
-        self._symbol_blacklist_threshold = self._config.get("symbol_blacklist_pnl_threshold", -100)
-        self._symbol_blacklist_days = self._config.get("symbol_blacklist_days", 1)
+        self._init_symbol_blacklist_config()
 
         # P20: 动态连续亏损阈值 - 基于账户规模和策略类型
         self._consecutive_loss_base = self._config.get("consecutive_loss_base", 3)  # 基础阈值
@@ -314,11 +326,21 @@ class IntelligentTradingAgent:
         self._strategy_weights: Dict[str, float] = {
             "grid": 0.35, "trend": 0.30, "scalping": 0.20, "arbitrage": 0.15
         }
+        # P2-fix-2026-10-12: 初值全 False，强制依赖 _select_active_strategies 首跑刷新后启用。
+        # 原全 True 会导致首启无 regime 数据时 auto 模式策略全放行——fail-closed。
         self._strategy_active: Dict[str, bool] = {
-            "grid": True, "trend": True, "scalping": True, "arbitrage": True
+            "grid": False, "trend": False, "scalping": False, "arbitrage": False
         }
         self._last_strategy_switch = datetime.min
         self._strategy_switch_cooldown = 300  # 5分钟冷却
+        # P2-fix-2026-10-12-deep: per-symbol 状态隔离——多 symbol 不同 regime 互不覆盖。
+        # 全局 _strategy_active/_weights 改为"任一 symbol 启用即 True"的聚合视图，
+        # AdaptiveController._auto_strategy_active(name) 不传 symbol 时查此聚合视图，
+        # 具体某 symbol 是否真能开单仍由 audit_signal 内 _check_regime_compatibility 把关。
+        self._strategy_weights_by_symbol: Dict[str, Dict[str, float]] = {}
+        self._strategy_active_by_symbol: Dict[str, Dict[str, bool]] = {}
+        self._last_strategy_switch_by_symbol: Dict[str, datetime] = {}
+        self._emergency_exit_time_by_symbol: Dict[str, datetime] = {}  # deep5
 
         # P12: 尝试加载持久化状态
         self._load_state()
@@ -528,42 +550,75 @@ class IntelligentTradingAgent:
 
     def _select_active_strategies_impl(self, symbol: str, atr: float = 0, adx: float = 0) -> Dict[str, float]:
         now = datetime.now()
-        if (now - self._last_strategy_switch).total_seconds() < self._strategy_switch_cooldown:
-            return _normalize_weights(dict(self._strategy_weights))  # 冷却期内不切换
+        # deep2: 紧急 regime 绕过冷却——提前获取 fused 检测极端状态
+        fused = self._get_fused_regime_data(symbol)
+        is_emergency = fused is not None and fused.get("regime_str", "") in self._EMERGENCY_REGIMES
 
-        # 默认权重
+        # per-symbol 冷却，避免多 symbol 互相阻塞；紧急 regime 绕过
+        last = self._last_strategy_switch_by_symbol.get(symbol, datetime.min)
+        if not is_emergency and (now - last).total_seconds() < self._strategy_switch_cooldown:
+            if symbol not in self._strategy_active_by_symbol:
+                pass  # 冷启动强制刷新一次
+            else:
+                self._rebuild_strategy_active_global()
+                return _normalize_weights(dict(self._strategy_weights))
+
         weights = {"grid": 0.35, "trend": 0.30, "scalping": 0.20, "arbitrage": 0.15}
         active = {"grid": True, "trend": True, "scalping": True, "arbitrage": True}
 
-        # 优先：真实多因子 regime 驱动（消除 ADX proxy 近似）
-        fused = self._get_fused_regime_data(symbol)
-        if fused is not None:
+        if fused is not None:  # 多因子 regime 驱动（复用已获取的 fused）
             regime_str = fused["regime_str"]
             abs_trend = abs(fused["trend_strength"])
 
+            # #21: regime 置信度门控——低置信度不切换策略权重（防噪声跳变）
+            confidence = fused.get("confidence", 0.0)
+            if confidence < 0.5 and regime_str not in ("extreme_volatility", "funding_crush", "liquidity_crisis"):
+                logger.debug(f"P32: Strategy switch skipped for {symbol} (confidence={confidence:.2f}<0.5)")
+                return _normalize_weights(dict(self._strategy_weights))
+
             if regime_str in ("extreme_volatility", "funding_crush", "liquidity_crisis"):
                 # 极端状态：仅剥头皮快进快出，暂停网格/趋势
-                weights = {"grid": 0.10, "trend": 0.05, "scalping": 0.70, "arbitrage": 0.15}
+                target = {"grid": 0.10, "trend": 0.05, "scalping": 0.70, "arbitrage": 0.15}
                 active["grid"] = False
                 active["trend"] = False
-                logger.info(f"P32: Strategy switch -> SCALPING ONLY for {symbol} ({regime_str})")
+                self._emergency_exit_time_by_symbol.pop(symbol, None)  # deep5: 进入紧急，清除退出计时
+                self._log_emergency_switch(symbol, regime_str)  # deep3: CRITICAL 提示人工介入
             elif abs_trend > 0.35:
                 # 强趋势：趋势策略主导
-                weights = {"grid": 0.15, "trend": 0.55, "scalping": 0.15, "arbitrage": 0.15}
+                target = {"grid": 0.15, "trend": 0.55, "scalping": 0.15, "arbitrage": 0.15}
                 logger.info(f"P32: Strategy switch -> TREND mode for {symbol} (trend_strength={fused['trend_strength']:.2f})")
             elif abs_trend < 0.1:
                 # 纯震荡：网格为主
-                weights = {"grid": 0.50, "trend": 0.10, "scalping": 0.25, "arbitrage": 0.15}
+                target = {"grid": 0.50, "trend": 0.10, "scalping": 0.25, "arbitrage": 0.15}
                 logger.info(f"P32: Strategy switch -> GRID mode for {symbol} (range, |trend|={abs_trend:.2f})")
             else:
                 # 温和震荡：网格 + 剥头皮均衡
-                weights = {"grid": 0.40, "trend": 0.10, "scalping": 0.35, "arbitrage": 0.15}
+                target = {"grid": 0.40, "trend": 0.10, "scalping": 0.35, "arbitrage": 0.15}
                 logger.info(f"P32: Strategy switch -> GRID+SCALP for {symbol} (|trend|={abs_trend:.2f})")
+
+            self._apply_emergency_recovery(symbol, now, is_emergency, active)
+
+            # #22: 动态平滑 alpha（按置信度/紧急度）+ per-symbol old 隔离，消除跨币污染
+            alpha = self._compute_smoothing_alpha(confidence, is_emergency)
+            old = self._strategy_weights_by_symbol.get(symbol) or {}
+            weights = {k: old.get(k, target[k]) * alpha + target[k] * (1 - alpha) for k in target}
 
             self._strategy_weights = _normalize_weights(weights)
             self._strategy_active = active
             self._last_strategy_switch = now
-            return self._strategy_weights
+            # P2-fix-2026-10-12-deep: per-symbol 状态隔离 + 聚合全局视图
+            self._strategy_weights_by_symbol[symbol] = _normalize_weights(weights)
+            self._strategy_active_by_symbol[symbol] = dict(active)
+            self._last_strategy_switch_by_symbol[symbol] = now
+            self._rebuild_strategy_active_global()
+            # #25: regime 切换落库 order_attempts（confidence/phase 便于事后复盘）
+            try:
+                from execution.order_attempt_tracker import log_regime_switch
+                from analysis.trend_context_provider import get_last_phase
+                log_regime_switch(symbol, regime_str, confidence, get_last_phase(symbol))
+            except Exception:
+                pass  # 观测不得影响交易
+            return self._strategy_weights_by_symbol[symbol]
 
         # 回退：旧版 ADX/ATR 近似（regime_engine 未注入或无数据时）
         snapshots = self._market_snapshots.get(symbol)
@@ -601,36 +656,24 @@ class IntelligentTradingAgent:
             # 趋势市场：趋势策略主导
             weights = {"grid": 0.15, "trend": 0.55, "scalping": 0.15, "arbitrage": 0.15}
             active["grid"] = True  # 网格仍可运行但权重降低
-            logger.info(
-                f"P32: Strategy switch -> TREND mode for {symbol} "
-                f"(ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})"
-            )
+            logger.info(f"P32: Strategy switch -> TREND mode for {symbol} (ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})")
         elif adx_proxy < 20:
             # 震荡市场：网格+剥头皮主导
             if atr_ratio > 0.03:
                 # 高波动震荡：剥头皮为主
                 weights = {"grid": 0.25, "trend": 0.05, "scalping": 0.55, "arbitrage": 0.15}
                 active["trend"] = False
-                logger.info(
-                    f"P32: Strategy switch -> SCALPING mode for {symbol} "
-                    f"(high vol range, ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})"
-                )
+                logger.info(f"P32: Strategy switch -> SCALPING mode for {symbol} (high vol range, ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})")
             elif atr_ratio < 0.008:
                 # 低波动：仅剥头皮，网格暂停
                 weights = {"grid": 0.05, "trend": 0.05, "scalping": 0.75, "arbitrage": 0.15}
                 active["grid"] = False
                 active["trend"] = False
-                logger.info(
-                    f"P32: Strategy switch -> SCALPING ONLY for {symbol} "
-                    f"(low vol, ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})"
-                )
+                logger.info(f"P32: Strategy switch -> SCALPING ONLY for {symbol} (low vol, ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})")
             else:
                 # 正常震荡：网格为主
                 weights = {"grid": 0.50, "trend": 0.10, "scalping": 0.25, "arbitrage": 0.15}
-                logger.info(
-                    f"P32: Strategy switch -> GRID mode for {symbol} "
-                    f"(range, ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})"
-                )
+                logger.info(f"P32: Strategy switch -> GRID mode for {symbol} (range, ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})")
         else:
             # 过渡状态：保持当前权重
             pass
@@ -638,11 +681,44 @@ class IntelligentTradingAgent:
         self._strategy_weights = _normalize_weights(weights)
         self._strategy_active = active
         self._last_strategy_switch = now
-        return self._strategy_weights
+        # P2-fix-2026-10-12-deep: per-symbol 状态隔离 + 聚合全局视图
+        self._strategy_weights_by_symbol[symbol] = _normalize_weights(weights)
+        self._strategy_active_by_symbol[symbol] = dict(active)
+        self._last_strategy_switch_by_symbol[symbol] = now
+        self._rebuild_strategy_active_global()
+        return self._strategy_weights_by_symbol[symbol]
+
+    def _rebuild_strategy_active_global(self) -> None:
+        """聚合 per-symbol 到全局视图（任一 symbol 启用即 True；无数据 fail-closed False；per-symbol 开单由 audit_signal 把关）。"""
+        if not self._strategy_active_by_symbol:
+            # 无 per-symbol 数据时保持初值全 False（fail-closed）
+            for k in self._strategy_active:
+                self._strategy_active[k] = False
+            return
+        for s in self._strategy_active:
+            self._strategy_active[s] = any(
+                active.get(s, False)
+                for active in self._strategy_active_by_symbol.values()
+            )
+        # 全局权重取所有启用 symbol 的均值（粗略聚合，仅用于监控/日志）
+        if self._strategy_weights_by_symbol:
+            keys = ("grid", "trend", "scalping", "arbitrage")
+            n = len(self._strategy_weights_by_symbol)
+            for k in keys:
+                total = sum(sw.get(k, 0.0) for sw in self._strategy_weights_by_symbol.values())
+                self._strategy_weights[k] = total / n if n > 0 else 0.0
+            self._strategy_weights = _normalize_weights(self._strategy_weights)
 
     def get_active_strategies(self) -> Dict[str, bool]:
-        """获取当前活跃策略"""
+        """获取当前活跃策略（全局聚合视图）"""
         return dict(self._strategy_active)
+
+    def get_active_strategies_for_symbol(self, symbol: str) -> Dict[str, bool]:
+        """per-symbol 策略激活视图（symbol 未刷新时回退全局聚合）。"""
+        per_symbol = self._strategy_active_by_symbol.get(symbol)
+        if per_symbol is None:
+            return dict(self._strategy_active)
+        return dict(per_symbol)
 
     def get_strategy_weights(self) -> Dict[str, float]:
         """获取当前策略权重（归一化，JSON 安全）。"""
@@ -703,6 +779,13 @@ class IntelligentTradingAgent:
             AgentDecision with action: approve/reject/reduce/delay
         """
         decision_id = f"audit_{int(time.time()*1000)}_{symbol}"
+
+        # deep2: 持续刷新策略权重——原冷启动只在首次触发，之后 regime 变化时 per-symbol 状态永不更新，
+        # 导致资金分配基于过期 regime。改为每次 audit_signal 都调（内部 300s 冷却节流，紧急 regime 绕过）。
+        try:
+            self._select_active_strategies(symbol)
+        except Exception as e:
+            logger.debug(f"audit_signal strategy refresh failed for {symbol}: {e}")
 
         # P12: 自动健康检查
         self._maybe_health_check()
@@ -785,7 +868,7 @@ class IntelligentTradingAgent:
         # 维度2: 市场状态适配
         regime = self.get_market_regime(symbol)
         if not is_close:
-            regime_ok, regime_reason = self._check_regime_compatibility(strategy_name, regime, direction)
+            regime_ok, regime_reason = self._check_regime_compatibility(strategy_name, regime, direction, symbol)
             if not regime_ok:
                 decision = AgentDecision(
                     decision_id=decision_id,
@@ -799,10 +882,20 @@ class IntelligentTradingAgent:
                 self._record_decision(decision, symbol, strategy_name, confidence)
                 return decision
 
+            # deep5b: per-symbol 激活门控——恢复窗口拦截 trend 信号
+            active_ok, active_reason = self._check_per_symbol_active(symbol, strategy_name)
+            if not active_ok:
+                self._record_decision(AgentDecision(
+                    decision_id=decision_id, timestamp=datetime.now(),
+                    level=DecisionLevel.SYMBOL, action="reject",
+                    reason=active_reason, confidence=0.7,
+                    source="audit_strategy_active",
+                ), symbol, strategy_name, confidence)
+                return decision
+
         # 维度2.5: 趋势方向一致性（regime 方向 + 整体 strength 交叉验证）
-        # 独立于策略层方向检测，用 MarketRegimeEngine 的融合 regime 做兜底防御：
-        # 中等强度逆势（0.35 < strength < 0.6，强趋势已在 RegimeGate 硬拒）软降仓而非硬拒，避免误杀。
-        if not is_close and direction in ("long", "short"):
+        # 中等强度逆势软降仓而非硬拒；deep4: scalping 跳过（快进快出不依赖方向）。
+        if not is_close and direction in ("long", "short") and not self._is_scalping_strategy(strategy_name):
             fused = self._get_fused_regime_data(symbol)
             if fused is not None:
                 regime_str = fused["regime_str"]
@@ -846,11 +939,7 @@ class IntelligentTradingAgent:
         # P20: 中间预警阈值 = 动态阈值的60%，不低于3
         early_warning = max(3, int(dynamic_threshold * 0.6))
         if consecutive_losses >= early_warning and not is_close:
-            logger.warning(
-                f"P20 early warning: {strategy_name} consecutive_losses={consecutive_losses} "
-                f"(threshold={dynamic_threshold}, early_warning={early_warning}), "
-                f"monitoring but not blocking"
-            )
+            logger.warning(f"P20 early warning: {strategy_name} consecutive_losses={consecutive_losses} (threshold={dynamic_threshold}, early_warning={early_warning}), monitoring but not blocking")
 
         # 维度4: 交易频率检查
         symbol_perf = self._symbol_performance.get(symbol, {})
@@ -918,8 +1007,8 @@ class IntelligentTradingAgent:
                 self._record_decision(decision, symbol, strategy_name, confidence)
                 return decision
 
-        # 维度6: 高波动市场减少仓位
-        if regime == MarketRegime.HIGH_VOLATILITY and not is_close:
+        # 维度6: 高波动市场减少仓位；deep4: scalping 跳过（快进快出降仓反损手续费）。
+        if regime == MarketRegime.HIGH_VOLATILITY and not is_close and not self._is_scalping_strategy(strategy_name):
             reduced_qty = quantity * 0.5
             decision = AgentDecision(
                 decision_id=decision_id,
@@ -1000,6 +1089,8 @@ class IntelligentTradingAgent:
             confidence=confidence,
             source="audit_pass",
         )
+        if is_close:
+            self._attach_emergency_close_advisory(decision, symbol)  # debt3: 不阻断，仅附加 WARNING 建议
         self._record_decision(decision, symbol, strategy_name, confidence)
         return decision
 
@@ -1034,6 +1125,8 @@ class IntelligentTradingAgent:
             except Exception as e:
                 logger.debug(f"AntiDebounceEngine record failed: {e}")
 
+        if is_close and decision.action == "approve":
+            self._attach_emergency_close_advisory(decision, symbol)  # debt3: 不阻断，仅附加 WARNING 建议
         return decision
 
     def _build_pre_filter_state(self, symbol, strategy_name, signal_type, direction, price, quantity, is_close) -> Dict[str, Any]:
@@ -1056,7 +1149,7 @@ class IntelligentTradingAgent:
             state["regime_ok"] = True
             state["regime_reason"] = "OK"
         else:
-            ok, reason = self._check_regime_compatibility(strategy_name, regime, direction)
+            ok, reason = self._check_regime_compatibility(strategy_name, regime, direction, symbol)
             state["regime_ok"] = ok
             state["regime_reason"] = reason
 
@@ -1232,11 +1325,91 @@ class IntelligentTradingAgent:
         self._record_decision(decision, symbol, strategy_name, confidence)
         return decision
 
+    @staticmethod
+    def _is_scalping_strategy(strategy_name: str) -> bool:
+        """deep4: 剥头皮策略跳过 reduce 检查（快进快出，方向/波动降仓反损手续费覆盖）。"""
+        return "scalping" in strategy_name.lower()
+
+    @staticmethod
+    def _compute_smoothing_alpha(confidence: float, is_emergency: bool) -> float:
+        """平滑 alpha（old 占比）：紧急0.1；conf≥0.8→0.15；≥0.6→0.30；否则0.45（高置信快切、低置信抗噪、紧急去风险）。"""
+        if is_emergency:
+            return 0.1
+        return 0.15 if confidence >= 0.8 else 0.30 if confidence >= 0.6 else 0.45
+
+    def _log_emergency_switch(self, symbol: str, regime_str: str) -> None:
+        """deep3: 紧急 regime 切换 CRITICAL 日志，提示人工介入检查持仓。"""
+        logger.critical(f"EMERGENCY REGIME DETECTED symbol={symbol} regime={regime_str} -> SCALPING ONLY. 建议立即检查 {symbol} 已有持仓并评估人工减仓。")
+
+    def _attach_emergency_close_advisory(self, decision: AgentDecision, symbol: str) -> None:
+        """debt3: 紧急 regime 平仓附加 WARNING 减仓建议（in-place，不改 action、不阻断平仓链路）。"""
+        fused = self._get_fused_regime_data(symbol)
+        regime_str = fused.get("regime_str", "") if fused else ""
+        if regime_str in self._EMERGENCY_REGIMES:
+            logger.warning(f"EMERGENCY CLOSE ADVISORY symbol={symbol} regime={regime_str}: 紧急行情平仓，建议立即全平/加速减仓并暂停逆势加仓")
+            decision.details = decision.details or {}
+            decision.details["emergency_close_advisory"] = {"regime": regime_str, "action_hint": "full_exit_now"}
+
+    def _apply_emergency_recovery(
+        self, symbol: str, now: datetime, is_emergency: bool,
+        active: Dict[str, bool],
+    ) -> None:
+        """deep5: 紧急退出后 60s 恢复窗口——trend 保持 False 避免边界抖动。"""
+        if is_emergency:
+            self._emergency_exit_time_by_symbol.pop(symbol, None)
+            return
+        _pa = self._strategy_active_by_symbol.get(symbol, {})
+        was_emergency = _pa.get("grid", True) is False and _pa.get("trend", True) is False
+        exit_time = self._emergency_exit_time_by_symbol.get(symbol)
+        if exit_time is None and was_emergency:
+            self._emergency_exit_time_by_symbol[symbol] = now
+            exit_time = now
+        if exit_time is None:
+            return
+        elapsed = (now - exit_time).total_seconds()
+        if elapsed < self._EMERGENCY_RECOVERY_WINDOW:
+            if active.get("trend"):
+                active["trend"] = False
+                logger.info(
+                    f"P32: Emergency recovery {symbol}: trend suspended "
+                    f"({int(elapsed)}s/{self._EMERGENCY_RECOVERY_WINDOW}s)"
+                )
+        else:
+            self._emergency_exit_time_by_symbol.pop(symbol, None)
+
+    def _check_per_symbol_active(self, symbol: str, strategy_name: str) -> Tuple[bool, str]:
+        """deep5b: 检查 per-symbol 策略是否激活（恢复窗口拦截信号层）。"""
+        sym_active = self._strategy_active_by_symbol.get(symbol)
+        if sym_active is None:
+            return True, "无 per-symbol 状态，放行"
+        _sn = strategy_name.lower()
+        if "grid" in _sn and not sym_active.get("grid", True):
+            return False, f"{symbol} grid 策略未激活（恢复窗口）"
+        if "trend" in _sn and not sym_active.get("trend", True):
+            return False, f"{symbol} trend 策略未激活（恢复窗口）"
+        return True, "OK"
+
     def _check_regime_compatibility(
-        self, strategy_name: str, regime: MarketRegime, direction: str
+        self, strategy_name: str, regime: MarketRegime, direction: str,
+        symbol: str = "",
     ) -> Tuple[bool, str]:
-        """检查策略与市场状态的兼容性"""
+        """检查策略与市场状态的兼容性
+
+        P2-fix-2026-10-12: 对齐 RegimeGate range_bound_trend_allow_high_confidence 口径，
+        SIDEWAYS/LOW_VOLATILITY 下趋势策略高置信度（>=0.60）放行，避免一刀切禁用。
+        grid + STRONG_TREND/HIGH_VOL 硬拒不放松（SOL 18.83U 亏损安全约束）。
+        P2-fix-2026-10-12-deep: UNKNOWN regime fail-closed——不放行 grid/trend 激进敞口，
+        剥头皮/套利小仓位可放行（高风险可控）。
+        P2-fix-2026-10-12-deep3: 紧急 regime 映射到 HIGH_VOL 后 trend 硬拒（普通 HIGH_VOL 不硬拒，reduce only）。
+        """
         strategy_lower = strategy_name.lower()
+
+        # P2-fix-2026-10-12-deep: UNKNOWN regime fail-closed 兜底
+        if regime == MarketRegime.UNKNOWN:
+            if "grid" in strategy_lower or "trend" in strategy_lower:
+                return False, f"未知 regime 不放行 {strategy_name}（fail-closed）"
+            # 剥头皮/套利小仓位可放行
+            return True, "未知 regime 允许低风险策略"
 
         if "grid" in strategy_lower:
             if regime in (MarketRegime.STRONG_TREND_UP, MarketRegime.STRONG_TREND_DOWN):
@@ -1245,10 +1418,18 @@ class IntelligentTradingAgent:
                 return False, f"网格策略不适用于高波动市场"
 
         if "trend" in strategy_lower:
-            if regime == MarketRegime.SIDEWAYS:
-                return False, f"趋势策略不适用于震荡市场"
-            if regime == MarketRegime.LOW_VOLATILITY:
-                return False, f"趋势策略在低波动市场信号不可靠"
+            # deep3: 紧急 regime 硬拒 trend（极端行情不开趋势仓；普通 HIGH_VOL 不硬拒，reduce only）
+            if regime == MarketRegime.HIGH_VOLATILITY:
+                fused = self._get_fused_regime_data(symbol) if symbol else None
+                if fused and fused.get("regime_str", "") in self._EMERGENCY_REGIMES:
+                    return False, f"紧急 regime ({fused['regime_str']}) 不放行趋势策略（fail-closed）"
+            # SIDEWAYS/LOW_VOLATILITY 统一高置信度放行（conf>=0.60，对齐 RegimeGate）
+            if regime in (MarketRegime.SIDEWAYS, MarketRegime.LOW_VOLATILITY):
+                fused = self._get_fused_regime_data(symbol) if symbol else None
+                conf = fused.get("confidence", 0.0) if fused else 0.0
+                if conf >= 0.60:
+                    return True, f"趋势高置信度放行 (conf={conf:.2f})"
+                return False, f"{regime.value} 趋势需 conf>=0.60 (now {conf:.2f})"
 
         if "scalping" in strategy_lower:
             if regime == MarketRegime.LOW_VOLATILITY:
@@ -1749,6 +1930,53 @@ class IntelligentTradingAgent:
                 pairs.add((symbol, strategy))
         return pairs
 
+    def _init_symbol_blacklist_config(self) -> None:
+        """#12: 币种黑名单配置初始化（抽离自 __init__，遵守复杂度冻结）。
+
+        小账户发丝扳机修复——5 笔/-0.30U 旧规在 114U 账户上 1.3% 回撤即封唯一
+        交易币一天。最小样本提至 20，亏损阈值按权益比例（默认 2%），时长分级冷却。
+        """
+        self._symbol_blacklist_threshold = self._config.get("symbol_blacklist_pnl_threshold", -100)
+        self._symbol_blacklist_days = self._config.get("symbol_blacklist_days", 1)
+        self._symbol_blacklist_min_trades = int(self._config.get("symbol_blacklist_min_trades", 20))
+        self._symbol_blacklist_small_loss_pct = float(
+            self._config.get("symbol_blacklist_small_account_loss_pct", 0.02)
+        )
+        _tier_cfg = self._config.get("symbol_blacklist_tier_hours", [2, 6, 24])
+        try:
+            self._symbol_blacklist_tier_hours = (
+                tuple(float(x) for x in _tier_cfg)
+                if isinstance(_tier_cfg, (list, tuple)) and len(_tier_cfg) == 3
+                else (2.0, 6.0, 24.0)
+            )
+        except (TypeError, ValueError):
+            self._symbol_blacklist_tier_hours = (2.0, 6.0, 24.0)
+
+    def _resolve_blacklist_days(self, total_pnl: float, threshold: float,
+                                is_small_account: bool) -> float:
+        """#12: 拉黑时长裁决——小账户按亏损/阈值倍数分级（2h/6h/24h），大账户保留 1/2/3 天。"""
+        if is_small_account:
+            return graded_blacklist_days(
+                total_pnl, threshold, self._symbol_blacklist_tier_hours)
+        if total_pnl < -1000:
+            return 3
+        if total_pnl < -500:
+            return 2
+        return self._symbol_blacklist_days
+
+    def get_active_blacklist_symbols(self) -> set:
+        """#12: 返回当前生效黑名单涉及的全部合约 symbol（含全局键与 币×策略 键）。
+
+        供 CapitalAdaptiveAllocator 在 AUTO 聚焦时递补避开，解开「唯一聚焦币被
+        拉黑 → 其他币 symbol_not_focused → 全系统零开单」死锁。
+        """
+        now = datetime.now()
+        return {
+            str(key).split("|", 1)[0]
+            for key, info in self._symbol_blacklist.items()
+            if info.get("until", now) > now
+        }
+
     # ========== P1: 正期望符号白名单管理 ==========
 
     def _apply_p1_initial_whitelist(self):
@@ -2027,6 +2255,54 @@ class IntelligentTradingAgent:
         """检查策略是否已被永久退出"""
         return strategy_name in self._strategy_exit
 
+    def _maybe_auto_reinstate(self, strategy_name: str) -> bool:
+        """P3-1: 冷却期满后自动恢复已退出策略（带观察期）。
+
+        背景：原设计退出后必须人工 reinstate，但 deployability=exited_factor(0.0)
+        会把策略权重归零且重启不解除——唯一启用策略被退出 = 全系统永久零开单。
+
+        安全约束（防止退出/恢复振荡）：
+          - 冷却期：退出满 auto_reinstate_cooldown_hours 才允许恢复
+          - 次数上限：累计恢复次数 >= _max_recovery_attempts 后仍需人工介入
+          - 观察期：恢复后进入 reinstate_grace_hours 观察期，期间跳过退出判定
+        """
+        if not self._auto_reinstate_enabled:
+            return False
+        info = self._strategy_exit.get(strategy_name)
+        if not info:
+            return False
+        exited_at = info.get("exited_at")
+        if not isinstance(exited_at, datetime):
+            return False
+        if datetime.now() - exited_at < timedelta(hours=self._auto_reinstate_cooldown_hours):
+            return False
+        recovery_count = self._strategy_recovery_count.get(strategy_name, 0)
+        if recovery_count >= self._max_recovery_attempts:
+            return False  # 超限后仍需人工确认，防止无限振荡
+
+        exited_info = self._strategy_exit.pop(strategy_name)
+        self._strategy_recovery_count[strategy_name] = recovery_count + 1
+        self._reinstate_grace_until[strategy_name] = (
+            datetime.now() + timedelta(hours=self._reinstate_grace_hours)
+        )
+        logger.warning(
+            f"P3-1: Strategy '{strategy_name}' AUTO-REINSTATED after "
+            f"{self._auto_reinstate_cooldown_hours}h cooldown "
+            f"(was exited since {exited_info['exited_at'].isoformat()}, "
+            f"reason: {exited_info['reason']}, recovery #{recovery_count + 1}/{self._max_recovery_attempts}, "
+            f"grace {self._reinstate_grace_hours}h)"
+        )
+        self._save_state()
+        try:
+            get_strategy_audit_logger().log(
+                "auto_reinstate", strategy_name,
+                reason=exited_info.get("reason", ""),
+                recovery_count=recovery_count + 1,
+            )
+        except Exception as e:
+            logger.debug(f"Strategy audit (auto_reinstate) error: {e}")
+        return True
+
     def is_in_reinstate_grace(self, strategy_name: str) -> bool:
         """检查策略是否处于恢复观察期（grace 期），期间跳过永久退出判定。
 
@@ -2287,18 +2563,16 @@ class IntelligentTradingAgent:
         # P29: 账户规模判断——用 total_capital 精确判定（<100 微账户 / <500 小账户）
         # P0: 原 total_abs_pnl<10 启发式会被单笔大额亏损（如 AVAX|scalping -12.88）误导，改用账户权益
         equity = self._config.get("total_capital", 100.0)
-        if equity < 100.0:
+        if equity < 500.0:
             is_small_account = True
-            pnl_threshold = -0.03
-        elif equity < 500.0:
-            is_small_account = True
-            pnl_threshold = -0.30
+            # #12: 阈值改按权益比例（默认-2%，旧-0.03/-0.30U 在小账户=发丝扳机），异常回退大账户阈值
+            pnl_threshold = small_account_loss_threshold(
+                equity, self._symbol_blacklist_small_loss_pct) or self._symbol_blacklist_threshold
+            min_trade_count = self._symbol_blacklist_min_trades  # #12 样本 5→20，低胜率网格需更大样本
         else:
             is_small_account = False
             pnl_threshold = self._symbol_blacklist_threshold
-        
-        # P31: 小账户降低最低交易笔数要求，从20降到5
-        min_trade_count = 5 if is_small_account else 20
+            min_trade_count = 20
         
         for skey, stats in symbol_strategy_stats.items():
             symbol, strategy = self._parse_blacklist_key(skey)
@@ -2313,12 +2587,9 @@ class IntelligentTradingAgent:
                 # 条件1: 累计亏损超过阈值
                 if stats["total_pnl"] < effective_threshold:
                     if skey not in self._symbol_blacklist:
-                        days = self._symbol_blacklist_days
-                        # 亏损越大，黑名单时间越长
-                        if stats["total_pnl"] < -1000:
-                            days = 3
-                        elif stats["total_pnl"] < -500:
-                            days = 2
+                        # #12: 小账户分级 2h/6h/24h，避免轻微统计噪声封一天；大账户保留 1/2/3 天
+                        days = self._resolve_blacklist_days(
+                            stats["total_pnl"], effective_threshold, is_small_account)
                         self.add_symbol_to_blacklist(
                             symbol,
                             f"累计亏损 {stats['total_pnl']:.4f} USDT ({stats['count']}笔, 胜率{win_rate:.1%})",
@@ -2330,13 +2601,15 @@ class IntelligentTradingAgent:
                             "total_pnl": stats["total_pnl"],
                             "count": stats["count"], "days": days,
                         })
-                # P31: 条件1b - 小账户低胜率+亏损（5+笔，胜率<20%，PnL<-0.02）
-                elif is_small_account and win_rate < 0.20 and stats["count"] >= 5 and stats["total_pnl"] < -0.02:
+                # P31/#12: 条件1b - 小账户低胜率+亏损：样本提到 min_trade_count、金额对齐比例阈值、时长分级
+                elif (is_small_account and win_rate < 0.20
+                      and stats["count"] >= self._symbol_blacklist_min_trades
+                      and stats["total_pnl"] < pnl_threshold):
                     if skey not in self._symbol_blacklist:
                         self.add_symbol_to_blacklist(
                             symbol,
                             f"小账户低胜率+亏损 {win_rate:.1%} ({stats['count']}笔, PnL={stats['total_pnl']:.4f})",
-                            days=1,
+                            days=graded_blacklist_days(stats["total_pnl"], pnl_threshold, self._symbol_blacklist_tier_hours),
                             strategy_name=strategy,
                         )
                         blacklist_updates.append({
@@ -2357,13 +2630,16 @@ class IntelligentTradingAgent:
                             "symbol": symbol, "strategy": strategy, "action": "added_low_wr",
                             "win_rate": win_rate, "count": stats["count"],
                         })
-                # P29: 条件2.5 - 小账户低胜率多笔交易：胜率<20%且30+笔且累计亏损，自动黑名单
-                elif win_rate < 0.20 and stats["count"] >= 30 and stats["total_pnl"] < -0.01:
+                # P29/#12: 条件2.5 - 胜率<20%且30+笔且累计亏损达比例阈值（旧 -0.01U 绝对额无意义）
+                elif (win_rate < 0.20 and stats["count"] >= 30
+                      and stats["total_pnl"] < pnl_threshold):
                     if skey not in self._symbol_blacklist:
+                        _graded = graded_blacklist_days(
+                            stats["total_pnl"], pnl_threshold, self._symbol_blacklist_tier_hours)
                         self.add_symbol_to_blacklist(
                             symbol,
                             f"小账户低胜率 {win_rate:.1%} ({stats['count']}笔, PnL={stats['total_pnl']:.4f})",
-                            days=1,
+                            days=_graded if is_small_account else 1,
                             strategy_name=strategy,
                         )
                         blacklist_updates.append({
@@ -2386,6 +2662,9 @@ class IntelligentTradingAgent:
         # P11-2: 策略自动暂停
         pause_updates = []
         exit_updates = []
+        # P3-1: 先扫描已退出策略做自动恢复（独立遍历 _strategy_exit，覆盖无近期统计的策略）
+        for exited_name in list(self._strategy_exit.keys()):
+            self._maybe_auto_reinstate(exited_name)
         for strategy, stats in strategy_stats.items():
             if stats["count"] < 10:
                 continue
@@ -2884,6 +3163,42 @@ class IntelligentTradingAgent:
         t = threading.Thread(target=_bg_save, daemon=True, name="agent-deferred-save")
         t.start()
 
+    def _migrate_state(self, state: Dict[str, Any], saved_version: int) -> Dict[str, Any]:
+        """将旧版本持久化状态升级到当前 STATE_VERSION。
+
+        采用顺序增量迁移：每一步补齐该版本引入的默认键，避免旧文件缺失字段时
+        在 _load_state 中触发 KeyError。任何异常都回退为原始 state（保持向后兼容），
+        绝不因迁移失败而使加载崩溃。
+        """
+        if not isinstance(state, dict):
+            return {}
+
+        migrated = dict(state)
+        try:
+            version = int(saved_version)
+        except (TypeError, ValueError):
+            version = 0
+
+        while version < self.STATE_VERSION:
+            if version < 1:
+                # v0 -> v1: 基础容器键
+                migrated.setdefault("blacklist", {})
+                migrated.setdefault("strategy_pause", {})
+                migrated.setdefault("learned_params", {})
+                migrated.setdefault("learning_epoch", 0)
+                migrated.setdefault("high_risk_hours", [])
+                migrated.setdefault("medium_risk_hours", [])
+            if version < 2:
+                # v1 -> v2: P2-12 策略退出/恢复相关键 + 正期望白名单
+                migrated.setdefault("whitelist", {})
+                migrated.setdefault("strategy_exit", {})
+                migrated.setdefault("strategy_recovery_count", {})
+                migrated.setdefault("reinstate_grace_until", {})
+            version += 1
+
+        migrated["version"] = self.STATE_VERSION
+        return migrated
+
     def _load_state(self) -> bool:
         """从磁盘加载持久化状态"""
         try:
@@ -2896,7 +3211,10 @@ class IntelligentTradingAgent:
 
             saved_version = state.get("version", 0)
             if saved_version < self.STATE_VERSION:
-                logger.info(f"P12: State version {saved_version} < {self.STATE_VERSION}, partial migration")
+                state = self._migrate_state(state, saved_version)
+                logger.info(
+                    f"P12: State migrated from v{saved_version} to v{self.STATE_VERSION}"
+                )
 
             saved_at = state.get("saved_at", "unknown")
             logger.info(f"P12: Loading agent state saved at {saved_at}")
@@ -3582,3 +3900,17 @@ class IntelligentTradingAgent:
             "metrics_pipeline_injected": self._metrics_pipeline is not None,
             "adaptive_params": self.get_adaptive_params_snapshot(),
         }
+
+    # ── AgentProtocol 协议实现 ────────────────────────────────
+
+    def get_agent_status(self) -> Dict[str, Any]:
+        health = self.get_health_status()
+        return {
+            "agent_name": "intelligent_agent",
+            "healthy": health.get("is_healthy", False),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "metrics": health,
+        }
+
+    def is_healthy(self) -> bool:
+        return self._health == AgentHealth.HEALTHY

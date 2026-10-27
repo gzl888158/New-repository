@@ -446,10 +446,20 @@ class AdaptiveTpSlEngine:
     def _apply_smoothing(
         self, symbol: str, direction: str, sl_pct: float, tp_pct: float
     ) -> Tuple[float, float, bool]:
-        """对 sl/tp 距离做 EMA 平滑，抑制瞬时噪声。首次无历史时直接采用原始值。"""
+        """对 sl/tp 距离做 EMA 平滑，抑制瞬时噪声。首次无历史时直接采用原始值。
+
+        波动冲击旁路：当新 SL 超过前值 1.5 倍时，判定为波动冲击（flash crash / 极端行情），
+        跳过 EMA 直接采用原始值 — 此时平滑会延迟 SL 放宽，导致被洗盘止损。
+        """
         key = f"{symbol}:{direction}"
         prev = self._smoothed.get(key)
         if prev is None:
+            self._smoothed[key] = {"sl_pct": sl_pct, "tp_pct": tp_pct}
+            self._save_state()
+            return sl_pct, tp_pct, False
+
+        shock = prev["sl_pct"] > 0 and sl_pct > prev["sl_pct"] * 1.5
+        if shock:
             self._smoothed[key] = {"sl_pct": sl_pct, "tp_pct": tp_pct}
             self._save_state()
             return sl_pct, tp_pct, False

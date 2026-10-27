@@ -1,7 +1,10 @@
 """
 算法订单执行监控器 (Execution Monitor)
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成状态：
+  - algo_execution_engine.py (L229): AlgoExecutionEngine 内部持有实例
+  - algo_execution_engine.py (L272-277): 切片事件回调绑定到监控器
+  - dashboard_api.py: 提供 REST API 查询实时执行状态和切片时间线
 
 实时追踪 TWAP / VWAP / Iceberg 的执行状态：
   - 切片级事件时间线 (submitted → filled → confirmed)
@@ -13,16 +16,15 @@
 
 供 algo_execution_engine 在每次切片事件时回调，供 dashboard API 实时查询。
 """
-import time
-import uuid
-from collections import defaultdict, deque
+import asyncio
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Dict, Any, Optional, List, Tuple, Callable
+from typing import Dict, Any, Optional, List
 from loguru import logger
 
-from core.direction_unifier import DirectionUnifier
+from kernel.direction_unifier import DirectionUnifier
 
 
 class SliceEvent(Enum):
@@ -264,8 +266,6 @@ class AlgoExecutionMonitor:
         self._completed_timelines: deque = deque(maxlen=cfg.get("max_history", 100))
         # 最新切片事件（用于实时面板）
         self._recent_events: deque = deque(maxlen=cfg.get("max_events", 500))
-        # 市场基准快照
-        self._market_snapshots: Dict[str, deque] = defaultdict(lambda: deque(maxlen=1000))
         # 成本节省汇总
         self._savings_summary = CostSavingsSummary()
 
@@ -278,11 +278,14 @@ class AlgoExecutionMonitor:
             "max_rejections": cfg.get("max_rejections", 3),              # 连续拒绝>3次
         }
 
+        # 异步锁：保护共享状态修改（防止协程交错导致逻辑不一致）
+        self._lock = asyncio.Lock()
+
         logger.info(f"ExecutionMonitor initialized: max_history={cfg.get('max_history', 100)}")
 
     # ── 生命周期 ──────────────────────────────────────────────
 
-    def on_order_created(self, order_id: str, algo_type: str, symbol: str,
+    async def on_order_created(self, order_id: str, algo_type: str, symbol: str,
                           side: str, total_quantity: float, num_slices: int,
                           duration_seconds: float, arrival_price: float = 0.0):
         """订单创建时注册"""
@@ -300,7 +303,8 @@ class AlgoExecutionMonitor:
             arrival_price=arrival_price,
             status="running",
         )
-        self._active_timelines[order_id] = t
+        async with self._lock:
+            self._active_timelines[order_id] = t
         self._log_event(order_id, "order_created",
                        f"Algo {algo_type.upper()} started: {symbol} {side} qty={total_quantity} slices={num_slices}")
 
@@ -339,76 +343,80 @@ class AlgoExecutionMonitor:
         record.order_type = order_type
         record.status = "submitted"
 
-        # 捕捉市场状态
-        self._capture_market_context(record, tl.symbol)
         self._log_event(order_id, f"slice_{sequence}_submitted",
                        f"Slice #{sequence} submitted: qty={submitted_qty:.4f} @ {limit_price:.4f}")
 
-    def on_slice_filled(self, order_id: str, sequence: int,
+    async def on_slice_filled(self, order_id: str, sequence: int,
                          filled_qty: float, avg_fill_price: float):
         """切片已成交（全部或部分）"""
-        tl = self._active_timelines.get(order_id)
-        if not tl:
-            return
-        record = self._find_or_create_slice_record(tl, order_id, sequence)
-        record.filled_at = datetime.now()
-        record.filled_qty += filled_qty
-        record.status = "filled"
+        async with self._lock:
+            tl = self._active_timelines.get(order_id)
+            if not tl:
+                return
+            record = self._find_or_create_slice_record(tl, order_id, sequence)
+            record.filled_at = datetime.now()
+            record.filled_qty += filled_qty
+            record.status = "filled"
 
-        # 计算执行质量
-        if record.avg_fill_price > 0 and filled_qty > 0:
-            # 加权平均
-            total = record.avg_fill_price * (record.filled_qty - filled_qty) + \
-                    avg_fill_price * filled_qty
-            record.avg_fill_price = total / max(record.filled_qty, 1e-10)
-        else:
-            record.avg_fill_price = avg_fill_price
+            # 计算执行质量
+            if record.avg_fill_price > 0 and filled_qty > 0:
+                # 加权平均
+                total = record.avg_fill_price * (record.filled_qty - filled_qty) + \
+                        avg_fill_price * filled_qty
+                record.avg_fill_price = total / max(record.filled_qty, 1e-10)
+            else:
+                record.avg_fill_price = avg_fill_price
 
-        record.fill_rate = record.filled_qty / max(record.scheduled_qty, 1e-10)
+            record.fill_rate = record.filled_qty / max(record.scheduled_qty, 1e-10)
 
-        # 滑点计算
-        self._compute_slice_slippage(record, tl.side)
+            # 滑点计算
+            self._compute_slice_slippage(record, tl.side)
 
-        # 延迟
-        if record.submitted_at:
-            record.latency_ms = (record.filled_at - record.submitted_at).total_seconds() * 1000
+            # 延迟
+            if record.submitted_at:
+                record.latency_ms = (record.filled_at - record.submitted_at).total_seconds() * 1000
 
-        # 累计更新
-        self._update_cumulative_metrics(tl)
+            # 累计更新
+            self._update_cumulative_metrics(tl)
 
         self._log_event(order_id, f"slice_{sequence}_filled",
                        f"Slice #{sequence} filled: {filled_qty:.4f} @ {avg_fill_price:.4f}")
         self._check_alerts(tl, record)
 
-    def on_slice_failed(self, order_id: str, sequence: int, reason: str = ""):
+    async def on_slice_failed(self, order_id: str, sequence: int, reason: str = ""):
         """切片失败"""
-        tl = self._active_timelines.get(order_id)
-        if not tl:
-            return
-        record = self._find_or_create_slice_record(tl, order_id, sequence)
-        record.status = "rejected"
-        record.filled_at = datetime.now()
-        tl.rejected_slices += 1
+        async with self._lock:
+            tl = self._active_timelines.get(order_id)
+            if not tl:
+                return
+            record = self._find_or_create_slice_record(tl, order_id, sequence)
+            record.status = "rejected"
+            record.filled_at = datetime.now()
+            tl.rejected_slices += 1
         self._log_event(order_id, f"slice_{sequence}_failed",
                        f"Slice #{sequence} FAILED: {reason}")
         self._check_alerts(tl, record)
 
-    def on_order_completed(self, order_id: str):
+    async def on_order_completed(self, order_id: str):
         """订单执行完成"""
-        tl = self._active_timelines.pop(order_id, None)
+        async with self._lock:
+            tl = self._active_timelines.pop(order_id, None)
+            if tl:
+                tl.status = "completed"
+                self._completed_timelines.append(tl)
         if tl:
-            tl.status = "completed"
             self._log_event(order_id, "order_completed",
                            f"{tl.algo_type.upper()} completed: "
                            f"filled={tl.filled_quantity:.4f}/{tl.total_quantity:.4f} "
                            f"slip={tl.avg_arrival_slip_bps:.1f}bps")
-            self._completed_timelines.append(tl)
 
-    def on_order_cancelled(self, order_id: str, reason: str = ""):
+    async def on_order_cancelled(self, order_id: str, reason: str = ""):
         """订单被取消"""
-        tl = self._active_timelines.pop(order_id, None)
+        async with self._lock:
+            tl = self._active_timelines.pop(order_id, None)
+            if tl:
+                tl.status = "cancelled"
         if tl:
-            tl.status = "cancelled"
             self._log_event(order_id, "order_cancelled",
                            f"{tl.algo_type.upper()} cancelled: {reason or 'user cancelled'}")
 
@@ -448,17 +456,6 @@ class AlgoExecutionMonitor:
         )
         tl.slice_records.append(record)
         return record
-
-    def _capture_market_context(self, record: SliceExecutionRecord, symbol: str):
-        """捕获切片时的市场快照（从已缓存的行情）"""
-        snapshots = self._market_snapshots.get(symbol)
-        if snapshots:
-            latest = snapshots[-1]
-            record.mid_price_at_slice = latest.get("mid", 0)
-            record.vwap_at_slice = latest.get("vwap", 0)
-            record.bid_depth_at_slice = latest.get("bid_depth", 0)
-            record.ask_depth_at_slice = latest.get("ask_depth", 0)
-            record.spread_bps_at_slice = latest.get("spread_bps", 0)
 
     def _compute_slice_slippage(self, record: SliceExecutionRecord, side: str):
         arrival = record.mid_price_at_slice or record.submitted_price
@@ -565,19 +562,6 @@ class AlgoExecutionMonitor:
             "message": message,
         })
 
-    # ── 市场快照 ──────────────────────────────────────────────
-
-    def push_market_snapshot(self, symbol: str, mid: float, vwap: float = 0.0,
-                              bid_depth: float = 0.0, ask_depth: float = 0.0,
-                              spread_bps: float = 0.0):
-        """推送市场快照（供外部行情服务调用）"""
-        self._market_snapshots[symbol].append({
-            "ts": datetime.now().isoformat(),
-            "mid": mid, "vwap": vwap,
-            "bid_depth": bid_depth, "ask_depth": ask_depth,
-            "spread_bps": spread_bps,
-        })
-
     # ── 查询接口 ──────────────────────────────────────────────
 
     def get_active_summary(self) -> List[Dict[str, Any]]:
@@ -644,3 +628,32 @@ class AlgoExecutionMonitor:
             "cost_savings": self.get_cost_savings(),
             "recent_events": self.get_recent_events(10),
         }
+
+    def export_metrics(self):
+        """导出执行监控指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            mc = get_metrics_collector()
+
+            mc.record_metric("execution_monitor.active_orders", len(self._active_timelines))
+            mc.record_metric("execution_monitor.completed_orders", len(self._completed_timelines))
+            mc.record_metric("execution_monitor.total_events", len(self._recent_events))
+            mc.record_metric("execution_monitor.alerts_active", len(self.get_alerts()))
+
+            # 活跃订单汇总
+            active = self.get_active_summary()
+            if active:
+                mc.record_metric("execution_monitor.active_filled_qty", active.get("filled_qty", 0))
+                mc.record_metric("execution_monitor.active_avg_progress_pct", active.get("avg_progress_pct", 0))
+
+            # 成本节省
+            savings = self.get_cost_savings()
+            if savings:
+                mc.record_metric("execution_monitor.savings_actual_bps", savings.get("actual_cost_bps", 0))
+                mc.record_metric("execution_monitor.savings_saved_bps", savings.get("saved_cost_bps", 0))
+                mc.record_metric("execution_monitor.savings_total_usd", savings.get("saved_cost", 0))
+
+            logger.debug(f"Execution monitor metrics exported: "
+                        f"{len(self._active_timelines)} active, {len(self._completed_timelines)} completed")
+        except Exception as e:
+            logger.warning(f"Failed to export execution monitor metrics: {e}")

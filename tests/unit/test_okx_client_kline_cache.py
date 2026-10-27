@@ -69,8 +69,30 @@ def test_kline_async_429_uses_cache_within_ttl():
     assert result == cached_data
 
 
-def test_kline_async_403_expired_cache_returns_stale_data():
-    """403 且缓存已过期（>10 分钟）时，宽松策略仍返回过期缓存（长周期K线仍可用）。"""
+def test_kline_async_403_cache_beyond_soft_ttl_within_hard_limit_returns_cache():
+    """P0-1: 403 缓存超 10 分钟软窗口但未超 2bar+120s 硬上限时，仍返回缓存。"""
+    c = _make_kline_client()
+    symbol, bar, limit = "BTC-USDT-SWAP", "1H", 100  # 1H 硬上限 = 3600*2+120 = 7320s
+    key = f"{symbol}:{bar}:{limit}"
+    cached_data = [{"last": "60000", "ts": "1"}]
+    c._kline_cache[key] = {"data": cached_data, "ts": time.time() - 620}  # 10.3 分钟前
+
+    async def _fake_async(method, path):
+        return {"code": "403", "data": {}, "msg": "HTTP 403"}
+
+    c._async_make_request = _fake_async
+
+    result = asyncio.run(c.get_kline_async(symbol, bar, limit=limit))
+    assert result == cached_data
+
+
+def test_kline_async_403_cache_beyond_hard_limit_returns_empty():
+    """P0-1: 403 缓存超过 2bar+120s 硬上限时必须丢弃返回空，让消费侧 fail-closed。
+
+    旧实现无年龄上限地返回陈旧 K线，EMA/ATR 在网络长降级时冻结，
+    导致策略用数小时前数据逆势开单（2026-10-11 ARB 双止损根因）。
+    1m K线硬上限 = 60*2+120 = 240s，700s 旧缓存必须被丢弃。
+    """
     c = _make_kline_client()
     symbol, bar, limit = "SOL-USDT-SWAP", "1m", 120
     key = f"{symbol}:{bar}:{limit}"
@@ -83,4 +105,4 @@ def test_kline_async_403_expired_cache_returns_stale_data():
     c._async_make_request = _fake_async
 
     result = asyncio.run(c.get_kline_async(symbol, bar, limit=limit))
-    assert result == stale_data
+    assert result == []

@@ -18,6 +18,7 @@ import hashlib
 import json
 import math
 import os
+import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field, asdict
@@ -254,7 +255,10 @@ class IntelligentDecisionEngine:
     def __init__(self, config: Dict[str, Any] = None):
         self._config = config or {}
         ide_cfg = self._config.get("intelligent_decision_engine", {}) if self._config else {}
-        self._lock = asyncio.Lock()
+        # 审计链锁：所有临界区（record_decision_audit 追加、record_decision_outcome 回写）
+        # 均为同步方法且不含 await，用 threading.RLock 才能被 `with` 使用；
+        # 此前误用 asyncio.Lock（无 __enter__）导致每次回写都抛 TypeError。
+        self._lock = threading.RLock()
 
         # ── 融合配置 ──
         method_str = ide_cfg.get("fusion_method", "bayesian")
@@ -840,7 +844,7 @@ class IntelligentDecisionEngine:
         高波动 → 提高阈值（更保守）
         趋势明确 → 降低阈值（更积极）
         胜率低 → 提高阈值（更保守）
-        高回撤 → 降低阈值（更积极，需要回本）
+        高回撤 → 提高阈值（更保守，防止亏损扩大；亏损时更激进是危险反模式）
         """
         base = self._base_confidence_threshold
 
@@ -865,14 +869,14 @@ class IntelligentDecisionEngine:
         # 胜率调整
         wr_adj = (0.5 - recent_win_rate) * 0.15
 
-        # P5: 账户回撤调整 - 高回撤时降低阈值，让系统更积极地捕捉交易机会
-        # 回撤>50%: 降0.10, 回撤>30%: 降0.07, 回撤>15%: 降0.04
+        # P5: 账户回撤调整 - 高回撤时提高阈值，让系统更保守以防止进一步亏损
+        # 回撤>50%: 升0.10, 回撤>30%: 升0.07, 回撤>15%: 升0.04
         if equity_drawdown > 0.50:
-            drawdown_adj = -0.10
+            drawdown_adj = +0.10
         elif equity_drawdown > 0.30:
-            drawdown_adj = -0.07
+            drawdown_adj = +0.07
         elif equity_drawdown > 0.15:
-            drawdown_adj = -0.04
+            drawdown_adj = +0.04
         else:
             drawdown_adj = 0.0
 
@@ -1083,12 +1087,13 @@ class IntelligentDecisionEngine:
         entry.prev_hash = self._last_audit_hash
         entry.entry_hash = entry.compute_hash()
 
-        self._audit_chain.append(entry)
-        self._last_audit_hash = entry.entry_hash
+        with self._lock:
+            self._audit_chain.append(entry)
+            self._last_audit_hash = entry.entry_hash
 
-        # 限制链长度
-        if len(self._audit_chain) > self._max_audit_entries:
-            self._audit_chain = self._audit_chain[-self._max_audit_entries:]
+            # 限制链长度
+            if len(self._audit_chain) > self._max_audit_entries:
+                self._audit_chain = self._audit_chain[-self._max_audit_entries:]
 
         return entry.entry_hash
 
@@ -1288,12 +1293,14 @@ class IntelligentDecisionEngine:
 
         # 回写结果到审计链（因果闭环：决策 -> 结果可回溯）
         if decision_id:
-            for entry in reversed(self._audit_chain):
-                if entry.decision_id == decision_id:
-                    entry.outcome = "win" if was_win else "loss"
-                    entry.outcome_pnl = pnl
-                    entry.executed = True
-                    break
+            # P0-2: 加锁保护防止并发修改审计链
+            with self._lock:
+                for entry in reversed(self._audit_chain):
+                    if entry.decision_id == decision_id:
+                        entry.outcome = "win" if was_win else "loss"
+                        entry.outcome_pnl = pnl
+                        entry.executed = True
+                        break
 
     def get_average_latency(self) -> float:
         """获取平均决策延迟(ms)"""
@@ -1324,12 +1331,16 @@ class IntelligentDecisionEngine:
                 "entries": [e.to_dict() for e in self._audit_chain],
                 "updated_at": datetime.now().isoformat(),
             }
-            with open(self._audit_persist_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            self._write_audit_json(data)
             return True
         except Exception as e:
             logger.warning(f"Failed to persist audit chain: {e}")
             return False
+
+    def _write_audit_json(self, data: dict) -> None:
+        """同步辅助方法：写入审计JSON文件"""
+        with open(self._audit_persist_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
 
     def load_audit_chain(self) -> bool:
         """加载审计链"""

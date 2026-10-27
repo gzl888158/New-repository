@@ -673,7 +673,8 @@ class TestDashboardPnlProjectionPanel:
     def test_no_orchestrator_returns_unavailable(self):
         from core.dashboard_engine import DashboardEngine
         engine = DashboardEngine({})
-        # 未注入 agi_orchestrator
+        # 未注入 agi_orchestrator 且无状态文件 → unavailable
+        engine._state_file_path = "/nonexistent/path/agi_state.json"
         result = engine.get_pnl_projection_panel()
         assert result["available"] is False
 

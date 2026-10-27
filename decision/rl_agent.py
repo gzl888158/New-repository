@@ -14,7 +14,6 @@
   7. 多策略联合优化 — 协同优化多个策略的参数配置
   8. 在线vs离线模式 — 支持离线回测训练 + 在线微调
 """
-import hashlib
 import json
 import math
 import os
@@ -54,17 +53,6 @@ class AgentMode(Enum):
     ONLINE_FINETUNE = "online_finetune"  # 在线微调
     EVALUATE = "evaluate"              # 评估模式
     DISABLED = "disabled"
-
-
-class MarketState(Enum):
-    """市场状态编码"""
-    TRENDING_UP = "trending_up"
-    TRENDING_DOWN = "trending_down"
-    RANGING = "ranging"
-    HIGH_VOLATILITY = "high_volatility"
-    LOW_VOLATILITY = "low_volatility"
-    CRASH = "crash"
-    RECOVERY = "recovery"
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -111,7 +99,6 @@ class AgentStats:
     epsilon: float = 1.0
     episodes_completed: int = 0
     best_episode_reward: float = float("-inf")
-    exploration_rate: float = 1.0
     action_distribution: Dict[str, int] = field(default_factory=dict)
     last_update: str = field(default_factory=lambda: datetime.now().isoformat())
 
@@ -581,7 +568,9 @@ class TradingRLAgent:
                 if valid_actions:
                     action_idx = int(np.random.choice(valid_actions))
                 else:
-                    action_idx = 0  # 无有效动作时选NO_CHANGE
+                    # 修复：此前 action_idx=0 实为 INCREASE_LEVERAGE（enum 首位），
+                    # 与"无有效动作时选 NO_CHANGE"的注释相反，会把最激进的加杠杆当作安全兜底。
+                    action_idx = self._actions.index(RLAction.NO_CHANGE)
                 q_val = 0.0
             else:
                 q_values = self._forward(self._q_network, state)
@@ -645,11 +634,6 @@ class TradingRLAgent:
 
         return mask
 
-    def select_best_action(self, state: np.ndarray,
-                           action_context: Optional[Dict[str, float]] = None) -> Tuple[int, RLAction, float]:
-        """选择最优动作（不探索）"""
-        return self.select_action(state, explore=False, action_context=action_context)
-
     # ═══════════════════════════════════════════════════════
     # 训练
     # ═══════════════════════════════════════════════════════
@@ -668,50 +652,45 @@ class TradingRLAgent:
             )
             self._n_step_buffer.append(exp)
 
-            # N-step TD: 当缓冲区满或episode结束时，计算N-step return并存入主缓冲区
-            if len(self._n_step_buffer) == self._n_step or done:
-                # 计算N-step discounted return
+            def _flush_head():
+                """Pop the head transition and store it with its N-step return
+                (truncated at a terminal if one occurs within the window)."""
+                head = self._n_step_buffer[0]
                 n_step_return = 0.0
+                gamma_power = 1.0
                 n_step_done = False
-                n_step_next_state = self._n_step_buffer[-1].next_state
-                for i, e in enumerate(reversed(self._n_step_buffer)):
-                    n_step_return = e.reward + self._discount_factor * n_step_return
+                n_step_next_state = head.next_state
+                for e in self._n_step_buffer:
+                    # R = r0 + γ·r1 + γ²·r2 + ...（越靠后的奖励折扣越大）
+                    n_step_return += gamma_power * e.reward
+                    n_step_next_state = e.next_state
                     if e.done:
                         n_step_done = True
-                        n_step_next_state = e.next_state
-                        # 清除已使用的经验
-                        while len(self._n_step_buffer) > i + 1:
-                            self._n_step_buffer.popleft()
                         break
-
-                # 存储N-step经验到主缓冲区
-                first_exp = self._n_step_buffer[0]
+                    gamma_power *= self._discount_factor
                 n_exp = Experience(
-                    state=first_exp.state,
-                    action=first_exp.action,
+                    state=head.state,
+                    action=head.action,
                     reward=n_step_return,
                     next_state=n_step_next_state,
-                    done=n_step_done or done,
-                    priority=priority or self._min_priority,
+                    done=n_step_done,
+                    priority=head.priority,
                 )
                 if hasattr(self._replay_buffer, 'add'):  # SumTree
                     self._replay_buffer.add(n_exp.priority, n_exp)
                 else:
                     self._replay_buffer.append(n_exp)
-
-                # 清除已处理的第一个经验
                 self._n_step_buffer.popleft()
 
-                # episode结束：清空剩余缓冲区
-                if done:
-                    # 处理缓冲区剩余的每一步（作为1-step）
-                    for e in list(self._n_step_buffer):
-                        e.priority = e.priority or self._min_priority
-                        if hasattr(self._replay_buffer, 'add'):
-                            self._replay_buffer.add(e.priority, e)
-                        else:
-                            self._replay_buffer.append(e)
-                    self._n_step_buffer.clear()
+            if done:
+                # Episode end: flush every remaining buffered transition, each
+                # with its truncated N-step return, so nothing is dropped.
+                while self._n_step_buffer:
+                    _flush_head()
+            elif len(self._n_step_buffer) >= self._n_step:
+                # Sliding window: emit the head once a full N-step window exists,
+                # keeping n_step-1 transitions for bootstrap continuity.
+                _flush_head()
 
     def train_step(self) -> Optional[float]:
         """单步批量训练（支持Dueling + SumTree IS权重 + 矩阵运算 + 梯度裁剪 + N-step TD）"""
@@ -984,6 +963,7 @@ class TradingRLAgent:
 
     def end_episode(self, total_reward: float):
         """结束一个episode"""
+        should_save = False
         with self._lock:
             self._episode_rewards.append(total_reward)
             if len(self._episode_rewards) > self._drift_window_size:
@@ -996,13 +976,15 @@ class TradingRLAgent:
                 self._stats.best_episode_reward = total_reward
             was_frozen = self._training_frozen
             self._check_training_drift()
-            if new_best or (not was_frozen and self._training_frozen):
-                self._save()
+            should_save = new_best or (not was_frozen and self._training_frozen)
             self._stats.last_update = datetime.now().isoformat()
             shared_context = dict(self._last_shared_context)
             shared_trace_id = self._last_shared_trace_id
             self._last_shared_context = {}
             self._last_shared_trace_id = ""
+        # _save() 会自行获取 _lock，必须在释放锁之后调用（非重入锁）
+        if should_save:
+            self._save()
         if self._learning_memory is not None:
             try:
                 self._learning_memory.record(
@@ -1075,10 +1057,18 @@ class TradingRLAgent:
         # ── 3. 交易频率惩罚（每步小惩罚鼓励少交易） ──
         action_penalty = 0.01
 
-        # ── 4. Sharpe-like奖励（盈利时为正值增加奖励） ──
+        # ── 4. Sharpe-like奖励（盈利质量：近期风险调整后收益） ──
+        # 旧实现 pnl/abs(pnl) 恒等于 1.0，是无信息的常数。改用近期 episode
+        # 收益的均值/标准差（真正的 Sharpe 概念），并钳制到 [0, 2*weight]。
         sharpe_bonus = 0.0
         if pnl > 0 and risk_adjusted:
-            sharpe_bonus = self._reward_sharpe_weight * min(pnl / max(abs(pnl), 1e-6), 2.0)
+            recent = np.asarray(list(self._episode_rewards)[-20:], dtype=float)
+            if recent.size >= 2 and float(recent.std()) > 1e-9:
+                sharpe = float(recent.mean()) / float(recent.std())
+                sharpe_bonus = self._reward_sharpe_weight * float(np.clip(sharpe, 0.0, 2.0))
+            else:
+                # 历史不足或零波动：退化为按当前盈利幅度的有界奖励
+                sharpe_bonus = self._reward_sharpe_weight * float(np.clip(pnl / 20.0, 0.0, 2.0))
 
         # ── 5. 胜率/持续性奖励 ──
         winrate_bonus = 0.0
@@ -1180,45 +1170,6 @@ class TradingRLAgent:
                 logger.debug(f"Shared RL recommendation write failed: {exc}")
         return adjusted
 
-    def explore_parameter_space(self, state: Optional[StateEncoding] = None) -> Dict[str, float]:
-        """
-        多臂老虎机探索：在参数空间中探索最优配置
-
-        Args:
-            state: 当前市场状态编码（None则使用保守默认状态）
-
-        Returns:
-            探索的参数组合
-        """
-        # 使用实际市场状态或保守默认状态
-        if state is not None:
-            state_vec = self.encode_state(state)
-        else:
-            # 保守默认状态：低波动、无趋势、中性市场
-            default_state = StateEncoding(
-                market_regime="ranging",
-                volatility_percentile=0.5,
-                trend_strength=0.0,
-                liquidity_score=0.5,
-            )
-            state_vec = self.encode_state(default_state)
-        
-        params = {}
-        for name, (low, high) in self._param_bounds.items():
-            action_idx, _, _ = self.select_action(state_vec)
-            action_type = self.decode_action(action_idx)
-
-            mid = (low + high) / 2
-            if "increase" in action_type.value:
-                val = mid + (high - mid) * np.random.random() * 0.3
-            elif "decrease" in action_type.value:
-                val = mid - (mid - low) * np.random.random() * 0.3
-            else:
-                val = mid
-            params[name] = round(max(low, min(high, val)), 4)
-
-        return params
-
     # ═══════════════════════════════════════════════════════
     # 批量优化
     # ═══════════════════════════════════════════════════════
@@ -1237,36 +1188,24 @@ class TradingRLAgent:
         Returns:
             优化后的参数配置
         """
-        state_vec = self.encode_state(state)
         optimized = dict(current_params)
 
         for _ in range(n_iterations):
             for param_name in self._param_bounds:
-                action_idx, action, _ = self.select_action(state_vec, explore=True)
                 current = optimized.get(param_name, 0.5)
-
-                adjustment = self.get_parameter_adjustment(param_name, current)
-
-                # 根据动作微调
-                if action in (RLAction.INCREASE_LEVERAGE, RLAction.INCREASE_POSITION,
-                              RLAction.INCREASE_TP, RLAction.LOOSEN_STOP):
-                    adjustment = current * 1.02
-                elif action in (RLAction.DECREASE_LEVERAGE, RLAction.DECREASE_POSITION,
-                                RLAction.DECREASE_TP, RLAction.TIGHTEN_STOP):
-                    adjustment = current * 0.98
-
-                bounds = self._param_bounds.get(param_name, (0, float("inf")))
-                optimized[param_name] = round(max(bounds[0], min(bounds[1], adjustment)), 4)
+                # 传入 state 才会真正输出建议；get_parameter_adjustment 内部
+                # 会按 param_name 选择对应的增/减动作对并做边界钳制。
+                # 之前遗漏 state 使其恒返回 current（no-op），且用随机探索动作
+                # 跨参数族做 ±2% 微调（如为 leverage 采样到 TIGHTEN_STOP）。
+                optimized[param_name] = self.get_parameter_adjustment(
+                    param_name, current, state
+                )
 
         return optimized
 
     # ═══════════════════════════════════════════════════════
     # MAB (Multi-Armed Bandit) 策略选择
     # ═══════════════════════════════════════════════════════
-
-    def __init_mab(self):
-        """MAB内部初始化"""
-        pass  # MAB状态在__init__后通过属性设置
 
     def select_strategy_mab(self, strategy_names: List[str],
                             strategy_scores: Dict[str, float]) -> str:
@@ -1321,23 +1260,31 @@ class TradingRLAgent:
     # ═══════════════════════════════════════════════════════
 
     def _save(self):
-        """保存模型到磁盘"""
+        """保存模型到磁盘。
+
+        权重快照在锁内获取（避免与 train_step 并发修改 _q_network 造成撕裂快照），
+        磁盘 I/O 在锁外进行（避免阻塞训练）。因此本方法会自行获取 _lock，
+        调用方不得在持有 _lock 时调用。
+        """
+        with self._lock:
+            weights = {k: np.asarray(v).copy() for k, v in self._q_network.items()}
+            meta = {
+                "epsilon": self._epsilon,
+                "steps": self._stats.total_steps,
+                "episodes": self._stats.episodes_completed,
+                "avg_reward": self._stats.avg_reward,
+                "best_reward": self._stats.best_episode_reward,
+                "training_frozen": self._training_frozen,
+                "training_freeze_reason": self._training_freeze_reason,
+                "updated_at": datetime.now().isoformat(),
+            }
         path = os.path.join(self._persist_dir, f"{self.name}_model.npz")
         try:
-            np.savez(path, **self._q_network)
+            np.savez(path, **weights)
             # 保存元数据
             meta_path = os.path.join(self._persist_dir, f"{self.name}_meta.json")
             with open(meta_path, "w", encoding="utf-8") as f:
-                json.dump({
-                    "epsilon": self._epsilon,
-                    "steps": self._stats.total_steps,
-                    "episodes": self._stats.episodes_completed,
-                    "avg_reward": self._stats.avg_reward,
-                    "best_reward": self._stats.best_episode_reward,
-                    "training_frozen": self._training_frozen,
-                    "training_freeze_reason": self._training_freeze_reason,
-                    "updated_at": datetime.now().isoformat(),
-                }, f, indent=2)
+                json.dump(meta, f, indent=2)
             logger.debug(f"RL agent '{self.name}' model saved")
         except Exception as e:
             logger.warning(f"Failed to save RL model: {e}")
@@ -1430,6 +1377,21 @@ class TradingRLAgent:
             self._stats = AgentStats()
             self._episode_rewards.clear()
             logger.info(f"RL agent '{self.name}' reset")
+
+    # ── AgentProtocol 协议实现 ────────────────────────────────
+
+    def get_agent_status(self) -> Dict[str, Any]:
+        from datetime import timezone
+        stats = self.get_stats()
+        return {
+            "agent_name": self.name,
+            "healthy": self._enabled and not self._training_frozen,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "metrics": stats,
+        }
+
+    def is_healthy(self) -> bool:
+        return self._enabled and not self._training_frozen
 
 
 # ═══════════════════════════════════════════════════════════════

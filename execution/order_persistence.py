@@ -22,17 +22,29 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import os
-import shutil
 import sqlite3
 import threading
 import time
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from loguru import logger
+
+from utils.helpers import safe_float as _safe_float  # noqa: F401  唯一源（None/NaN/Inf/非法 → 0.0）
+
+
+_ORDER_PATROL_NETWORK_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+    max_workers=2,
+    thread_name_prefix="order-patrol-network",
+)
+_ORDER_PATROL_DB_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+    max_workers=1,
+    thread_name_prefix="order-patrol-db",
+)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -101,17 +113,6 @@ _OKX_STATE_MAP: Dict[str, PersistedOrderStatus] = {
 }
 
 
-def _safe_float(value: Any) -> float:
-    """安全转换价格/数量为浮点数：None→0，NaN/Inf/非法值一律置 0（fail-closed，拒绝脏数值）。"""
-    try:
-        result = float(value if value is not None else 0.0)
-    except (TypeError, ValueError):
-        return 0.0
-    if result != result or result in (float("inf"), float("-inf")):
-        return 0.0
-    return result
-
-
 def coerce_status(status: Any) -> PersistedOrderStatus:
     """容错归一化：接受 PersistedOrderStatus / str。"""
     if isinstance(status, PersistedOrderStatus):
@@ -157,21 +158,22 @@ def fetch_open_orders(okx_client) -> List[Dict[str, Any]]:
 
     注意：
     - okx_client.get_orders() 内部吞掉异常并返回 []，无法区分「无挂单」与「API 失败」。
-      这里改用底层 _make_request 直连原始响应，明确识别 code != "0" 或 None 并抛异常，
+      这里改用底层 _make_request 读取原始响应，明确识别 code != "0" 或 None 并抛异常，
       确保 API 失败会触发重试/硬锁。
+    - 巡检显式要求使用配置代理，禁止客户端的直连回退；无可用代理时失败关闭交易闸门。
     - 算法/条件单（止盈止损等）由 conditional_order_manager 独立管理并在其自身启动时
       对账，本模块只负责普通挂单（orders-pending），避免重复追踪与状态语义冲突。
     """
     make_request = getattr(okx_client, "_make_request", None)
 
-    if make_request is None:
-        # 极端回退：无底层方法时退回公开接口（无法区分空失败，仅尽力而为）
-        try:
-            return list(okx_client.get_orders(inst_type="SWAP") or [])
-        except Exception as e:
-            raise RuntimeError(f"get_orders failed: {e}")
+    if not callable(make_request):
+        raise RuntimeError("OKX client does not support proxy-enforced order-patrol requests")
 
-    resp = make_request("GET", "/api/v5/trade/orders-pending?instType=SWAP")
+    resp = make_request(
+        "GET",
+        "/api/v5/trade/orders-pending?instType=SWAP",
+        require_proxy=True,
+    )
     if resp is None or str(resp.get("code", "")) != "0":
         raise RuntimeError(f"orders-pending API failed: {resp}")
 
@@ -205,6 +207,8 @@ class OrderStore:
     def __init__(self, db_path: str):
         self._db_path = db_path
         self._lock = threading.RLock()
+        self._open_orders_diagnostics_lock = threading.Lock()
+        self._open_orders_stages: Dict[int, Dict[str, Any]] = {}
         self._conn: Optional[sqlite3.Connection] = None
         self._open()
 
@@ -419,12 +423,81 @@ class OrderStore:
     def get_open_orders(self) -> List[Dict[str, Any]]:
         """查询全部未完结订单（INIT/PENDING/PARTIAL_FILLED）。"""
         placeholders = ", ".join(f"'{s.value}'" for s in _OPEN_STATUSES)
-        with self._lock:
+        operation_started = time.monotonic()
+        lock_wait_started = operation_started
+        self._set_open_orders_stage("waiting_for_store_lock", operation_started)
+        self._lock.acquire()
+        lock_acquired = time.monotonic()
+        try:
+            self._set_open_orders_stage(
+                "sqlite_query",
+                operation_started,
+                lock_wait_seconds=lock_acquired - lock_wait_started,
+            )
+            query_started = time.monotonic()
             rows = self._conn.execute(
                 f"SELECT * FROM orders WHERE status IN ({placeholders}) "
                 f"ORDER BY create_time ASC"
             ).fetchall()
-        return [self._row_to_dict(r) for r in rows]
+            query_finished = time.monotonic()
+        except Exception as exc:
+            self._set_open_orders_stage(
+                "sqlite_error",
+                operation_started,
+                lock_wait_seconds=lock_acquired - lock_wait_started,
+                exception_type=type(exc).__name__,
+            )
+            raise
+        finally:
+            self._lock.release()
+
+        lock_wait = lock_acquired - lock_wait_started
+        query_duration = query_finished - query_started
+        self._set_open_orders_stage(
+            "completed",
+            operation_started,
+            lock_wait_seconds=lock_wait,
+            sqlite_query_seconds=query_duration,
+            row_count=len(rows),
+        )
+        if max(lock_wait, query_duration) >= 0.1:
+            logger.warning(
+                "[order_persistence] slow get_open_orders: "
+                f"lock_wait={lock_wait:.3f}s sqlite_query={query_duration:.3f}s "
+                f"rows={len(rows)}"
+            )
+        return [dict(r) for r in rows]
+
+    def _set_open_orders_stage(
+        self, stage: str, started_at: float, **details: Any
+    ) -> None:
+        thread_id = threading.get_ident()
+        with self._open_orders_diagnostics_lock:
+            self._open_orders_stages[thread_id] = {
+                "stage": stage,
+                "started_at": started_at,
+                **details,
+            }
+
+    def get_open_orders_diagnostics(
+        self, thread_id: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        now = time.monotonic()
+        with self._open_orders_diagnostics_lock:
+            return [
+                {
+                    "thread_id": worker_id,
+                    "stage": state["stage"],
+                    "elapsed_seconds": now - state["started_at"],
+                    **{
+                        key: value
+                        for key, value in state.items()
+                        if key not in ("stage", "started_at")
+                    },
+                }
+                for worker_id, state in self._open_orders_stages.items()
+                if thread_id is None or thread_id == worker_id
+            ]
 
     def get_all_orders(self) -> List[Dict[str, Any]]:
         with self._lock:
@@ -549,6 +622,8 @@ class OrderStartupSynchronizer:
         cfg = config or {}
         self._max_retries = int(cfg.get("api_retry_times", 3))
         self._retry_delay = float(cfg.get("api_retry_delay", 2.0))
+        self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0) if config else 10.0
+        self._db_io_timeout = 5.0
 
     def _pull_exchange_open_orders(self) -> List[Dict[str, Any]]:
         """拉取交易所全部活跃挂单（普通 + 算法/条件单）。失败抛异常（fail-closed）。"""
@@ -579,23 +654,35 @@ class OrderStartupSynchronizer:
         }
 
         # 0. DB 完整性校验 + 自动备份
-        ok_integrity, detail = await asyncio.to_thread(self.store.integrity_check)
+        ok_integrity, detail = await asyncio.wait_for(
+            asyncio.to_thread(self.store.integrity_check),
+            timeout=self._db_io_timeout
+        )
         if not ok_integrity:
             await self._alert("order_db_corrupt", f"订单库完整性校验失败: {detail}", "EMERGENCY")
             self.gate.close("db_integrity_failed")
             result["error"] = f"db integrity failed: {detail}"
             return result
-        backup_path = await asyncio.to_thread(self.store.backup)
+        backup_path = await asyncio.wait_for(
+            asyncio.to_thread(self.store.backup),
+            timeout=self._db_io_timeout
+        )
         if not backup_path:
             logger.warning("[order_persistence] startup backup skipped/failed")
 
         # 1. 读取本地库未完结订单
-        local_open = await asyncio.to_thread(self.store.get_open_orders)
+        local_open = await asyncio.wait_for(
+            asyncio.to_thread(self.store.get_open_orders),
+            timeout=self._db_io_timeout
+        )
         result["local_open"] = len(local_open)
 
         # 2. 拉取交易所活跃挂单（失败重试，重试耗尽硬锁）
         try:
-            exchange_orders = await asyncio.to_thread(self._pull_with_retry)
+            exchange_orders = await asyncio.wait_for(
+                asyncio.to_thread(self._pull_with_retry),
+                timeout=self._exchange_api_timeout
+            )
         except Exception as e:
             await self._alert("order_api_hardlock", f"拉取挂单API失败，硬锁交易: {e}", "EMERGENCY")
             self.gate.close("order_api_failed")
@@ -629,8 +716,11 @@ class OrderStartupSynchronizer:
             if (lo.get("status") == PersistedOrderStatus.INIT.value
                     and not lo.get("exchange_order_id")):
                 try:
-                    await asyncio.to_thread(
-                        self.store.transition_status, trace_id, PersistedOrderStatus.REJECTED
+                    await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self.store.transition_status, trace_id, PersistedOrderStatus.REJECTED
+                        ),
+                        timeout=self._db_io_timeout
                     )
                     result["aligned"] += 1
                     logger.info(
@@ -652,29 +742,41 @@ class OrderStartupSynchronizer:
                 # 直接以交易所为准对齐（状态机裁决；非法则记录 dirty）
                 try:
                     assert_transition(lo.get("status", "init"), new_status)
-                    await asyncio.to_thread(
-                        self.store.transition_status,
-                        trace_id, new_status,
-                        exchange_order_id=oid or None,
-                        filled_quantity=filled_qty,
+                    await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self.store.transition_status,
+                            trace_id, new_status,
+                            exchange_order_id=oid or None,
+                            filled_quantity=filled_qty,
+                        ),
+                        timeout=self._db_io_timeout
                     )
                     # 若无交易所 order_id 但本次拿到，补回填
                     if oid and not lo.get("exchange_order_id"):
-                        await asyncio.to_thread(self.store.set_exchange_order_id, trace_id, oid)
+                        await asyncio.wait_for(
+                            asyncio.to_thread(self.store.set_exchange_order_id, trace_id, oid),
+                            timeout=self._db_io_timeout
+                        )
                     result["aligned"] += 1
                 except InvalidPersistedOrderTransition as e:
                     result["dirty"].append({"trace_id": trace_id, "reason": str(e)})
             else:
                 # 本地有、交易所无：尝试用 get_order 单点查询其真实终态
-                resolved = await asyncio.to_thread(self._resolve_missing_local, lo)
+                resolved = await asyncio.wait_for(
+                    asyncio.to_thread(self._resolve_missing_local, lo),
+                    timeout=self._exchange_api_timeout
+                )
                 if resolved is not None:
                     new_status, filled_qty = resolved
                     try:
                         assert_transition(lo.get("status", "init"), new_status)
-                        await asyncio.to_thread(
-                            self.store.transition_status,
-                            trace_id, new_status,
-                            filled_quantity=filled_qty,
+                        await asyncio.wait_for(
+                            asyncio.to_thread(
+                                self.store.transition_status,
+                                trace_id, new_status,
+                                filled_quantity=filled_qty,
+                            ),
+                            timeout=self._db_io_timeout
                         )
                         result["aligned"] += 1
                     except InvalidPersistedOrderTransition as e:
@@ -700,7 +802,10 @@ class OrderStartupSynchronizer:
             if is_terminal_status(status):
                 continue  # 交易所已终态且本地无记录，无需补录
             order = self._exchange_to_order(od, status)
-            await asyncio.to_thread(self.store._upsert, order)
+            await asyncio.wait_for(
+                asyncio.to_thread(self.store._upsert, order),
+                timeout=self._db_io_timeout
+            )
             result["inserted"] += 1
 
         # 4. 判定
@@ -817,7 +922,11 @@ class OrderPatrolService:
         self.alert_manager = alert_manager
         cfg = config or {}
         self._interval = float(cfg.get("patrol_interval", 4.0))
+        self._reopen_successes = max(1, int(cfg.get("patrol_reopen_successes", 2)))
+        self._successful_clean_patrols = 0
         self._running = False
+        self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0) if config else 10.0
+        self._db_io_timeout = 5.0
 
     async def run_loop(self):
         self._running = True
@@ -828,24 +937,110 @@ class OrderPatrolService:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"[order_persistence] patrol error: {e}")
+                logger.exception(
+                    f"[order_persistence] patrol error ({type(e).__name__}): {e}"
+                )
+                self._successful_clean_patrols = 0
+                self.gate.close("patrol_reconciliation_failed")
 
     async def stop(self):
         self._running = False
 
+    async def _run_patrol_io(
+        self,
+        operation: str,
+        func: Callable[..., Any],
+        *args: Any,
+        executor: concurrent.futures.Executor,
+        timeout: float,
+        **kwargs: Any,
+    ) -> Any:
+        """Run blocking patrol work in its isolated network or database pool."""
+        loop = asyncio.get_running_loop()
+        submitted_at = time.monotonic()
+        started_at: List[Optional[float]] = [None]
+        worker_thread_id: List[Optional[int]] = [None]
+
+        def _timed_call():
+            worker_thread_id[0] = threading.get_ident()
+            call_started_at = time.monotonic()
+            started_at[0] = call_started_at
+            try:
+                return func(*args, **kwargs)
+            finally:
+                finished_at = time.monotonic()
+                queue_seconds = call_started_at - submitted_at
+                run_seconds = finished_at - call_started_at
+                if max(queue_seconds, run_seconds) >= 0.5:
+                    logger.warning(
+                        "[order_persistence] slow patrol I/O: "
+                        f"operation={operation} queue={queue_seconds:.3f}s "
+                        f"run={run_seconds:.3f}s"
+                    )
+
+        future = loop.run_in_executor(executor, _timed_call)
+        try:
+            return await asyncio.wait_for(future, timeout=timeout)
+        except asyncio.TimeoutError:
+            started = started_at[0]
+            wait_state = (
+                f"running_for>={time.monotonic() - started:.3f}s"
+                if started is not None
+                else f"queued_for>={time.monotonic() - submitted_at:.3f}s"
+            )
+            if operation == "order_store.get_open_orders":
+                diagnostics = getattr(self.store, "get_open_orders_diagnostics", None)
+                if callable(diagnostics):
+                    stages = diagnostics(worker_thread_id[0])
+                    if stages:
+                        stage_details = ", ".join(
+                            f"thread={item['thread_id']}:{item['stage']}"
+                            f"+{item['elapsed_seconds']:.3f}s"
+                            + "".join(
+                                f" {key}={item[key]:.3f}s"
+                                for key in ("lock_wait_seconds", "sqlite_query_seconds")
+                                if key in item
+                            )
+                            for item in stages
+                        )
+                        wait_state += f" store_stage=[{stage_details}]"
+            logger.error(
+                "[order_persistence] patrol I/O timed out: "
+                f"operation={operation} timeout={timeout:.1f}s {wait_state}"
+            )
+            raise
+
     async def _patrol_once(self):
         try:
-            exchange_orders = await asyncio.to_thread(fetch_open_orders, self.okx_client)
+            exchange_orders = await self._run_patrol_io(
+                "fetch_open_orders",
+                fetch_open_orders,
+                self.okx_client,
+                executor=_ORDER_PATROL_NETWORK_EXECUTOR,
+                timeout=self._exchange_api_timeout,
+            )
         except Exception as e:
-            logger.error(f"[order_persistence] patrol pull failed: {e}")
-            # API 失败 → 暂停新委托（fail-closed）
-            await self._alert("order_api_patrol_failed", f"巡检拉取挂单失败: {e}", "ERROR")
+            to = isinstance(e, asyncio.TimeoutError)
+            detail = f"{self._exchange_api_timeout}s" if to else str(e)
+            logger.error(f"[order_persistence] patrol pull {'timed out after' if to else 'failed:'} {detail}")
+            await self._alert("order_api_patrol_failed", f"巡检拉取挂单{'超时' if to else '失败'}: {detail}", "ERROR")
+            self._successful_clean_patrols = 0
             self.gate.close("patrol_api_failed")
             return
-
         exchange_by_ord = {od.get("ordId"): od for od in exchange_orders if od.get("ordId")}
-        local_open = await asyncio.to_thread(self.store.get_open_orders)
-
+        try:
+            local_open = await self._run_patrol_io(
+                "order_store.get_open_orders",
+                self.store.get_open_orders,
+                executor=_ORDER_PATROL_DB_EXECUTOR,
+                timeout=self._db_io_timeout,
+            )
+        except asyncio.TimeoutError:
+            logger.error(f"[order_persistence] patrol db timed out after {self._db_io_timeout}s")
+            await self._alert("order_db_patrol_failed", f"巡检读取本地订单超时: {self._db_io_timeout}s", "ERROR")
+            self._successful_clean_patrols = 0
+            self.gate.close("patrol_reconciliation_failed")
+            return
         mismatches: List[Dict[str, Any]] = []
         for lo in local_open:
             status = lo.get("status")
@@ -859,7 +1054,23 @@ class OrderPatrolService:
             od = exchange_by_ord.get(eid)
             if od is None:
                 # 本地 pending 但交易所已无此单 → 不一致
-                resolved = await asyncio.to_thread(self._resolve_missing, lo)
+                try:
+                    resolved = await self._run_patrol_io(
+                        "resolve_missing",
+                        self._resolve_missing,
+                        lo,
+                        executor=_ORDER_PATROL_NETWORK_EXECUTOR,
+                        timeout=self._exchange_api_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    logger.error(f"[order_persistence] resolve_missing timed out for {lo.get('trace_id')} after {self._exchange_api_timeout}s")
+                    mismatches.append({
+                        "trace_id": lo.get("trace_id"),
+                        "exchange_order_id": eid,
+                        "local_status": status,
+                        "exchange_status": "timeout",
+                    })
+                    continue
                 if resolved is None:
                     mismatches.append({
                         "trace_id": lo.get("trace_id"),
@@ -870,26 +1081,81 @@ class OrderPatrolService:
                 else:
                     new_status, filled_qty = resolved
                     if new_status != coerce_status(status):
-                        await asyncio.to_thread(
-                            self.store.transition_status, lo.get("trace_id"),
-                            new_status, filled_quantity=filled_qty,
+                        transitioned = await self._run_patrol_io(
+                            "order_store.transition_status",
+                            self.store.transition_status,
+                            lo.get("trace_id"),
+                            new_status,
+                            executor=_ORDER_PATROL_DB_EXECUTOR,
+                            filled_quantity=filled_qty,
+                            timeout=self._db_io_timeout,
                         )
+                        if not transitioned:
+                            mismatches.append({
+                                "trace_id": lo.get("trace_id"),
+                                "exchange_order_id": eid,
+                                "local_status": status,
+                                "exchange_status": new_status.value,
+                                "reason": "local transition refused",
+                            })
             else:
                 new_status = map_okx_state(od.get("state", ""))
                 if new_status != coerce_status(status):
-                    mismatches.append({
-                        "trace_id": lo.get("trace_id"),
-                        "exchange_order_id": eid,
-                        "local_status": status,
-                        "exchange_status": new_status.value,
-                    })
+                    try:
+                        assert_transition(status, new_status)
+                        transitioned = await self._run_patrol_io(
+                            "order_store.transition_status",
+                            self.store.transition_status,
+                            lo.get("trace_id"),
+                            new_status,
+                            executor=_ORDER_PATROL_DB_EXECUTOR,
+                            filled_quantity=_safe_float(
+                                od.get("accFillSz") or od.get("fillSz")
+                            ),
+                            timeout=self._db_io_timeout,
+                        )
+                        if not transitioned:
+                            mismatches.append({
+                                "trace_id": lo.get("trace_id"),
+                                "exchange_order_id": eid,
+                                "local_status": status,
+                                "exchange_status": new_status.value,
+                                "reason": "local transition refused",
+                            })
+                    except InvalidPersistedOrderTransition as e:
+                        mismatches.append({
+                            "trace_id": lo.get("trace_id"),
+                            "exchange_order_id": eid,
+                            "local_status": status,
+                            "exchange_status": new_status.value,
+                            "reason": str(e),
+                        })
 
         if mismatches:
+            self._successful_clean_patrols = 0
             logger.warning(f"[order_persistence] patrol mismatch: {mismatches}")
             await self._alert("order_state_mismatch",
                               f"巡检发现 {len(mismatches)} 个订单状态不一致",
                               "WARNING", metadata={"mismatches": mismatches})
             self.gate.close("patrol_mismatch")
+            return
+
+        gate_state = self.gate.get_state()
+        if gate_state["open"]:
+            self._successful_clean_patrols = 0
+            return
+        if gate_state["reason"] not in {
+            "patrol_api_failed",
+            "patrol_mismatch",
+            "patrol_reconciliation_failed",
+        }:
+            self._successful_clean_patrols = 0
+            return
+
+        self._successful_clean_patrols += 1
+        if self._successful_clean_patrols >= self._reopen_successes:
+            self._successful_clean_patrols = 0
+            self.gate.open()
 
     def _resolve_missing(self, lo: Dict[str, Any]):
         eid = lo.get("exchange_order_id")

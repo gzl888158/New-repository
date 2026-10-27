@@ -51,8 +51,15 @@ class HistoricalAnalyzer:
         return stats
 
     def _get_trades(self, since: Optional[datetime], limit: int = 1000) -> List[Dict[str, Any]]:
-        """获取交易列表：since 非 None 时按时间线过滤（仅时间线之后平仓的交易）。"""
+        """获取交易列表：since 非 None 时按时间线过滤；None 时自适应降级到 epoch 基线。"""
         try:
+            if since is None:
+                # 自适应：无显式 since 时用 epoch 基线，防止旧数据污染分析
+                epoch_fn = getattr(self.trade_journal, "get_epoch_baseline", None)
+                if callable(epoch_fn):
+                    epoch = epoch_fn()
+                    if epoch is not None:
+                        since = epoch
             if since is not None:
                 trades = self.trade_journal.get_trades_since(since, limit=limit)
             else:

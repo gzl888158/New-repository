@@ -49,9 +49,13 @@ def _candles(n: int = 400, base: float = 100.0, mode: str = "oscillate", seed: i
             # 导致 |EMA20-EMA50|/EMA50 最终跌破 0.05 使过滤器失效）
             price = base * (1.01 ** i) + rng.normal(0, base * 0.002)
         elif mode == "downtrend":
-            price = base * (0.99 ** i) + rng.normal(0, base * 0.002)
+            # 噪声必须按价格比例缩放：固定绝对噪声(base*0.002)在深跌后（价格→~1.8）
+            # 会反超 1%/根的趋势漂移，导致生产 P32 口径（EMA20 5 根斜率/ATR，>=0.15）
+            # 误判 sideways、逆势多单漏拦。起点 100 时与原绝对噪声完全等价。
+            price = base * (0.99 ** i) + rng.normal(0, price * 0.002)
         open_ = price
-        close = price + rng.normal(0, 0.05)
+        close_noise = price * 0.0005 if mode == "downtrend" else 0.05
+        close = price + rng.normal(0, close_noise)
         high = max(open_, close) * 1.002
         low = min(open_, close) * 0.998
         volume = 1000 + abs(rng.normal(0, 50))

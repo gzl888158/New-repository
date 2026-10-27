@@ -1,7 +1,10 @@
 """
 算法执行引擎 (Algorithmic Execution Engine)
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成状态：
+  - scheduler.py (L1035-1042): 初始化并注册 TWAP/VWAP/Iceberg 执行器
+  - scheduler.py (L1040-1041): 注入 order_executor 和 okx_client 依赖
+  - dashboard_api.py: 提供 REST API 查询活跃订单和执行结果
 
 统一管理所有算法订单的生命周期：
   - 订单注册与状态机管理
@@ -11,13 +14,12 @@
   - 执行结果与审计追踪
 """
 import asyncio
-import time
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Dict, Any, Optional, List, Callable, Set
+from typing import Dict, Any, Optional, List, Callable
 from loguru import logger
 
 from .execution_monitor import AlgoExecutionMonitor
@@ -272,7 +274,7 @@ class AlgoExecutionEngine:
                 self._order_statuses[config.order_id] = AlgoOrderStatus.CREATED
 
             # 通知监控器
-            self._execution_monitor.on_order_created(
+            await self._execution_monitor.on_order_created(
                 order_id=config.order_id,
                 algo_type=config.algo_type.value,
                 symbol=config.symbol,
@@ -372,7 +374,7 @@ class AlgoExecutionEngine:
             self._order_results[config.order_id] = result
 
             # 通知监控器
-            self._execution_monitor.on_order_completed(config.order_id)
+            await self._execution_monitor.on_order_completed(config.order_id)
 
             # 释放活跃订单/任务跟踪（防止内存泄漏，配合并发背压闭环）
             self._active_orders.pop(config.order_id, None)
@@ -385,14 +387,14 @@ class AlgoExecutionEngine:
 
         # 通知监控器
         if slice_data.status == "filled":
-            self._execution_monitor.on_slice_filled(
+            await self._execution_monitor.on_slice_filled(
                 order_id=order_id,
                 sequence=slice_data.sequence,
                 filled_qty=slice_data.filled_quantity,
                 avg_fill_price=slice_data.avg_fill_price,
             )
         elif slice_data.status == "rejected":
-            self._execution_monitor.on_slice_failed(
+            await self._execution_monitor.on_slice_failed(
                 order_id=order_id,
                 sequence=slice_data.sequence,
                 reason=slice_data.error_message,
@@ -428,7 +430,7 @@ class AlgoExecutionEngine:
                 pass
         if order_id in self._order_statuses:
             self._order_statuses[order_id] = AlgoOrderStatus.CANCELLED
-        self._execution_monitor.on_order_cancelled(order_id, "cancelled by user")
+        await self._execution_monitor.on_order_cancelled(order_id, "cancelled by user")
         logger.info(f"Algo order cancelled: {order_id}")
 
     async def cancel_all(self):
@@ -476,6 +478,32 @@ class AlgoExecutionEngine:
             "execution_monitor": self._execution_monitor.get_status(),
         }
 
+    def export_metrics(self):
+        """导出算法执行引擎指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            mc = get_metrics_collector()
+
+            mc.record_metric("algo_engine.active_algos", len(self._active_orders))
+            mc.record_metric("algo_engine.max_concurrent", self._max_concurrent_algos)
+            mc.record_metric("algo_engine.completed_results", len(self._order_results))
+            mc.record_metric("algo_engine.registered_executors", len(self._executors))
+
+            # 活跃订单进度
+            active_orders = self.get_active_orders()
+            if active_orders:
+                total_progress = sum(o.get("progress", 0) for o in active_orders)
+                avg_progress = total_progress / len(active_orders)
+                mc.record_metric("algo_engine.active_avg_progress_pct", avg_progress)
+
+            # 委托执行监控器导出切片级指标
+            self._execution_monitor.export_metrics()
+
+            logger.debug(f"Algo engine metrics exported: {len(self._active_orders)} active, "
+                        f"{len(self._order_results)} completed")
+        except Exception as e:
+            logger.warning(f"Failed to export algo engine metrics: {e}")
+
     def get_execution_monitor(self) -> AlgoExecutionMonitor:
         """获取执行监控器实例"""
         return self._execution_monitor
@@ -502,25 +530,3 @@ class AlgoExecutionEngine:
                 json.dump(data, f, ensure_ascii=False, indent=2)
         except Exception as e:
             logger.warning(f"Failed to persist monitor state: {e}")
-
-    def load_monitor_state(self) -> Optional[Dict[str, Any]]:
-        """从 JSON 文件加载持久化的监控状态（供重启恢复/审计读取）"""
-        import json
-        import os
-        try:
-            path = os.path.join(self._persist_dir, "algo_monitor.json")
-            if not os.path.exists(path):
-                return None
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            # 恢复 ISO 时间戳为 datetime 对象
-            ts = data.get("timestamp")
-            if isinstance(ts, str):
-                try:
-                    data["timestamp"] = datetime.fromisoformat(ts)
-                except ValueError:
-                    pass
-            return data
-        except Exception as e:
-            logger.warning(f"Failed to load monitor state: {e}")
-            return None

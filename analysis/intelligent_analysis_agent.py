@@ -902,3 +902,25 @@ class IntelligentAnalysisAgent:
 
     def _round_dict(self, d: Dict[str, Any]) -> Dict[str, Any]:
         return {k: self._round(v) for k, v in (d or {}).items()}
+
+    # ── AgentProtocol 协议实现 ────────────────────────────────
+
+    def get_agent_status(self) -> Dict[str, Any]:
+        from datetime import timezone
+        return {
+            "agent_name": "intelligent_analysis_agent",
+            "healthy": True,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "metrics": {
+                "regime_engine": self.market_regime_engine is not None,
+                "dqe": self.decision_quality_evaluator is not None,
+                "okx_client": self.okx_client is not None,
+                "historical_analyzer": self.historical_analyzer is not None,
+                "contribution_analyzer": self.contribution_analyzer is not None,
+                "strategy_optimizer": self.strategy_optimizer is not None,
+                "analysis_since": self._analysis_since.isoformat(),
+            },
+        }
+
+    def is_healthy(self) -> bool:
+        return True

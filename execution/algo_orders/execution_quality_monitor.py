@@ -1,7 +1,10 @@
 """
 执行质量监控 (Execution Quality Monitor)
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成状态：
+  - scheduler.py (L1045-1048): 初始化 EnhancedExecutionQualityMonitor
+  - scheduler.py (L1047): 注入到 order_executor，自动记录每笔执行质量
+  - dashboard_api.py: 提供 REST API 查询质量指标和生成报告
 
 多维度评估订单执行质量，对标行业最佳实践：
   - 实现缺口分析 (Implementation Shortfall): 决策价格 vs 实际成交价
@@ -12,20 +15,15 @@
   - 对标分析: P50/P75/P90/P95 执行质量分位数
   - 每日/周/月执行质量报告
 """
-import asyncio
-import json
-import math
-import statistics
-import time
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Dict, Any, Optional, List, Tuple, Callable
+from typing import Dict, Any, List
 import numpy as np
 from loguru import logger
 
-from core.direction_unifier import DirectionUnifier
+from kernel.direction_unifier import DirectionUnifier
 
 
 class QualityGrade(Enum):
@@ -315,7 +313,7 @@ class ExecutionQualityMonitor:
 
         # 实现缺口
         if decision_price > 0:
-            notional = quantity * execution_price
+            quantity * execution_price
             shortfall = ImplementationShortfall(
                 decision_price=decision_price,
                 arrival_price=arrival_price,
@@ -378,13 +376,13 @@ class ExecutionQualityMonitor:
         else:
             slips = list(self._arrival_slips)
             vwaps = list(self._vwap_slips)
-            volume = sum(q for q in [s.total_shortfall for s in self._shortfalls])
+            volume = sum(s.quantity for s in self._shortfalls)
             count = len(slips)
 
         metrics = QualityMetrics(
             total_orders=count,
             total_volume=volume,
-            total_notional=volume * 100,  # 近似
+            total_notional=sum(s.quantity * s.execution_price for s in self._shortfalls) if self._shortfalls else 0.0,
         )
 
         if not slips:
@@ -418,7 +416,7 @@ class ExecutionQualityMonitor:
             metrics.avg_total_cost_bps = float(np.mean(cost_arr))
 
         # 填充率
-        filled_count = sum(1 for s in self._shortfalls if s.execution_price > 0)
+        filled_count = sum(1 for s in self._shortfalls if s.quantity > 0)
         metrics.filled_orders = filled_count
         metrics.fill_rate_avg = filled_count / max(count, 1)
 
@@ -493,7 +491,7 @@ class ExecutionQualityMonitor:
     def get_symbol_analysis(self, symbol: str) -> Dict[str, Any]:
         """获取单个symbol的执行质量分析"""
         metrics = self.compute_quality_metrics(symbol=symbol)
-        stat = self._symbol_stats.get(symbol, {})
+        self._symbol_stats.get(symbol, {})
         return {
             "symbol": symbol,
             "total_orders": metrics.total_orders,
@@ -570,6 +568,37 @@ class ExecutionQualityMonitor:
             "report_count": len(self._reports),
             "alerts": self.check_alerts(),
         }
+
+    def export_metrics(self):
+        """导出执行质量指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            metrics_collector = get_metrics_collector()
+            metrics = self.compute_quality_metrics()
+
+            metrics_collector.record_metric("execution_quality.total_orders", metrics.total_orders)
+            metrics_collector.record_metric("execution_quality.filled_orders", metrics.filled_orders)
+            metrics_collector.record_metric("execution_quality.fill_rate", metrics.fill_rate_avg)
+            metrics_collector.record_metric("execution_quality.avg_arrival_slip_bps", metrics.avg_arrival_slippage_bps)
+            metrics_collector.record_metric("execution_quality.arrival_slip_p50_bps", metrics.arrival_slippage_p50)
+            metrics_collector.record_metric("execution_quality.arrival_slip_p75_bps", metrics.arrival_slippage_p75)
+            metrics_collector.record_metric("execution_quality.arrival_slip_p90_bps", metrics.arrival_slippage_p90)
+            metrics_collector.record_metric("execution_quality.arrival_slip_p95_bps", metrics.arrival_slippage_p95)
+            metrics_collector.record_metric("execution_quality.avg_vwap_slip_bps", metrics.avg_vwap_slippage_bps)
+            metrics_collector.record_metric("execution_quality.avg_implementation_shortfall_bps",
+                                           metrics.avg_implementation_shortfall_bps)
+            metrics_collector.record_metric("execution_quality.avg_total_cost_bps", metrics.avg_total_cost_bps)
+            metrics_collector.record_metric("execution_quality.quality_score", metrics.quality_score)
+
+            # 质量等级编码（便于聚合统计）
+            grade_map = {"excellent": 5, "good": 4, "average": 3, "below": 2, "poor": 1}
+            metrics_collector.record_metric("execution_quality.grade_code",
+                                           grade_map.get(metrics.quality_grade.value, 0))
+
+            logger.debug(f"Execution quality metrics exported: {metrics.total_orders} orders, "
+                        f"grade={metrics.quality_grade.value}")
+        except Exception as e:
+            logger.warning(f"Failed to export execution quality metrics: {e}")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -796,7 +825,7 @@ class EnhancedExecutionQualityMonitor(ExecutionQualityMonitor):
 
     def __init__(self, config: Dict[str, Any] = None):
         super().__init__(config)
-        cfg = config.get("execution_quality_monitor", {}) if config else {}
+        config.get("execution_quality_monitor", {}) if config else {}
 
         # 增强指标存储
         self._market_impacts: deque = deque(maxlen=self._rolling_window)
@@ -915,9 +944,18 @@ class EnhancedExecutionQualityMonitor(ExecutionQualityMonitor):
             drift_60 = side_mult * (price_60min_after - execution_price) / execution_price * 10000 if price_60min_after > 0 else 0
 
             # 回归：如果价格往回走（对我们有利），则是临时冲击在回归
-            total_impact = side_mult * (execution_price - max(price_before, arrival_price, 1e-10)) / max(price_before, arrival_price, 1e-10) * 10000
-            reversion_5 = max(0, -drift_5 / max(abs(total_impact), 1e-10)) if total_impact > 0 else 0
-            reversion_15 = max(0, -drift_15 / max(abs(total_impact), 1e-10)) if total_impact > 0 else 0
+            # 使用到达价格作为参考（更稳定）
+            ref_price = arrival_price if arrival_price > 0 else price_before
+            if ref_price > 0:
+                total_impact = side_mult * (execution_price - ref_price) / ref_price * 10000
+                # 回归 = 价格从执行价向参考价回归的比例
+                # 如果 total_impact > 0（我们推高了价格），drift 应该 < 0（价格回落）才是回归
+                reversion_5 = max(0, -drift_5 / max(abs(total_impact), 1e-10)) if total_impact != 0 else 0
+                reversion_15 = max(0, -drift_15 / max(abs(total_impact), 1e-10)) if total_impact != 0 else 0
+            else:
+                total_impact = 0
+                reversion_5 = 0
+                reversion_15 = 0
 
             drift = PostTradeDrift(
                 symbol=symbol,
@@ -939,17 +977,23 @@ class EnhancedExecutionQualityMonitor(ExecutionQualityMonitor):
         # ─ 5. 实现价差 ─
         if mid_at_trade > 0 and quoted_spread_bps > 0:
             eff = 2 * abs(execution_price - mid_at_trade) / mid_at_trade * 10000
-            realized = RealizedSpreadAnalysis(
+            # 实现价差使用成交后mid价格（如果有）
+            mid_after = price_5min_after if price_5min_after > 0 else mid_at_trade
+            realized = 2 * abs(execution_price - mid_after) / mid_after * 10000 if mid_after > 0 else eff
+            # 价格冲击 = 有效价差 - 实现价差
+            impact = eff - realized
+            spread_analysis = RealizedSpreadAnalysis(
                 symbol=symbol,
                 execution_price=execution_price,
                 mid_at_trade=mid_at_trade,
+                mid_after_trade=mid_after,
                 quoted_spread_bps=quoted_spread_bps,
                 effective_spread_bps=eff,
-                realized_spread_bps=eff,  # 近似
-                price_impact_bps=eff,
-                spread_capture_ratio=eff / max(quoted_spread_bps, 1e-10),
+                realized_spread_bps=realized,
+                price_impact_bps=impact,
+                spread_capture_ratio=realized / max(quoted_spread_bps, 1e-10),
             )
-            self._realized_spreads.append(realized)
+            self._realized_spreads.append(spread_analysis)
 
     # ── 分类与估算 ────────────────────────────────────────────
 

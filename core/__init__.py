@@ -10,7 +10,6 @@ from .unified_layer import (
 )
 from .state_manager import GlobalStateManager, get_global_state, StateKey, StateCategory
 from .apm_monitor import APMMonitor, get_apm_monitor, monitor_performance, trace_function
-from .dependency_injection import DependencyContainer, ServiceLocator, Lifecycle
 from .validators import OrderValidator, ConfigValidator, validate_inputs
 from .query_cache import QueryCache, CachedDatabase
 from .api_key_manager import APIKeyManager
@@ -34,8 +33,8 @@ __all__ = [
     "UnifiedExceptionHandler", "UnifiedConfigValidator", "LocalEventBus",
     "Event", "EventType", "GlobalStateManager", "get_global_state",
     "StateKey", "StateCategory", "APMMonitor", "get_apm_monitor",
-    "monitor_performance", "trace_function", "DependencyContainer",
-    "ServiceLocator", "Lifecycle", "OrderValidator", "ConfigValidator",
+    "monitor_performance", "trace_function",
+    "OrderValidator", "ConfigValidator",
     "validate_inputs", "QueryCache", "CachedDatabase",
     "APIKeyManager", "ConfigManager", "GlobalExceptionHandler", "ExceptionSeverity",
     "ExceptionCategory", "PerformanceMonitor",

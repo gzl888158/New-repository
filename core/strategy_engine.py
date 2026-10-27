@@ -31,6 +31,7 @@ import threading
 from .indicator_engine import IndicatorEngine, IndicatorSet, get_indicator_engine
 from .signal_generator import SignalGenerator, TradingSignal, SignalContext, SignalType, get_signal_generator
 from .position_planner import PositionPlanner, PositionPlan, get_position_planner
+from analysis.trend_context_provider import build_metadata  # #26+#27: 趋势阶段+MTF方向注入
 from .strategy_container import (
     StrategyContainer, StrategyInstance, StrategyType, StrategyState,
     get_strategy_container
@@ -85,6 +86,7 @@ class StrategyEngine:
         
         self._running = False
         self._backtest_task: Optional[asyncio.Task] = None
+        self._background_tasks: set = set()
         
         # ── 生产管线集成 (v2.0) ──
         self._capital_manager: Optional['CapitalManager'] = None
@@ -461,10 +463,16 @@ class StrategyEngine:
         logger.warning(f"RunMode changed: {old_mode.value} -> {mode.value} (reason: {reason})")
         
         # 发送通知
+        coro = None
         try:
-            asyncio.create_task(self._notify_mode_change(old_mode.value, mode.value, reason))
+            loop = asyncio.get_running_loop()
+            coro = self._notify_mode_change(old_mode.value, mode.value, reason)
+            task = loop.create_task(coro)
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
         except Exception:
-            pass
+            if coro is not None:
+                coro.close()
 
     def get_run_mode(self) -> RunMode:
         """获取当前运行模式"""
@@ -951,7 +959,9 @@ class StrategyEngine:
             leverage=position.get("leverage", 1),
             indicators=indicators_dict,
             market_state=self._determine_market_state(indicators),
-            volatility_level=self._determine_volatility_level(indicators)
+            volatility_level=self._determine_volatility_level(indicators),
+            # #26+#27: 趋势阶段+MTF方向注入（薄调用，逻辑在 analysis.trend_context_provider）
+            metadata=build_metadata(symbol, indicators, indicators_dict, price),
         )
     
     def _determine_market_state(self, indicators: IndicatorSet) -> str:

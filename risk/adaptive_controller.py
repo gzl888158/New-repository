@@ -86,6 +86,9 @@ class AdaptiveController:
         # 动态构建基础分配：优先 trading.{name}_allocation，兜底 strategies.{name}.capital_allocation
         self._base_allocations: Dict[str, float] = {}
         for sname in strategies_cfg.keys():
+            # 过滤空字符串和无效策略名
+            if not sname or not sname.strip():
+                continue
             # R33: 跳过禁用策略，将其分配比例重分配给启用策略
             if not strategies_cfg.get(sname, {}).get("enabled", False):
                 continue
@@ -333,6 +336,10 @@ class AdaptiveController:
 
         优先使用 StrategyManager.get_enabled_strategy_names()；
         未注入时回退到从 config 直接读取（与 StrategyManager 同口径）。
+
+        P2-fix-2026-10-12: auto 模式策略需通过 _is_strategy_enabled 运行时判定，
+        不能简单按 config truthy 过滤。auto 策略当 _strategy_active=False 时
+        不在启用列表中，避免被调度执行。
         """
         if self._strategy_manager is not None:
             try:
@@ -340,10 +347,10 @@ class AdaptiveController:
             except Exception as e:
                 logger.debug(f"StrategyManager.get_enabled_strategy_names failed: {e}")
         strategies_cfg = self.config.get("strategies", {})
-        # 与 StrategyManager 保持一致：未显式 enabled=false 的默认启用
+        # auto 模式策略通过 _is_strategy_enabled 运行时判定
         return [
             name for name, cfg in strategies_cfg.items()
-            if cfg.get("enabled", True)
+            if self._is_strategy_enabled(name)
         ]
 
     async def start(self):
@@ -1456,6 +1463,20 @@ class AdaptiveController:
         """
         performances = {}
         cutoff = datetime.now() - timedelta(days=days)
+        total_equity = self._capital_utilization.get("total_equity", 0)
+        try:
+            total_equity = float(total_equity or 0)
+        except (TypeError, ValueError):
+            total_equity = 0.0
+        if not math.isfinite(total_equity) or total_equity <= 0:
+            try:
+                total_equity = float(
+                    self.config.get("trading", {}).get("total_capital", 1.0) or 1.0
+                )
+            except (TypeError, ValueError):
+                total_equity = 1.0
+            if not math.isfinite(total_equity) or total_equity <= 0:
+                total_equity = 1.0
 
         for strategy_name in self._get_enabled_strategy_names():
             records = self.sqlite_storage.get_trade_records(
@@ -1514,7 +1535,22 @@ class AdaptiveController:
             avg_loss = abs(np.mean([r["pnl"] for r in losses])) if losses else 1
             profit_factor = avg_win / avg_loss if avg_loss > 0 else 1.0
 
-            max_drawdown = self._calculate_max_drawdown(closed)
+            strategy_weight = self._dynamic_allocations.get(strategy_name, 0.0)
+            try:
+                strategy_weight = float(strategy_weight or 0)
+            except (TypeError, ValueError):
+                strategy_weight = 0.0
+            if not math.isfinite(strategy_weight) or strategy_weight <= 0:
+                try:
+                    strategy_weight = float(
+                        self._base_allocations.get(strategy_name, 0.0) or 0.0
+                    )
+                except (TypeError, ValueError):
+                    strategy_weight = 0.0
+            capital_base = total_equity * strategy_weight
+            if capital_base <= 0:
+                capital_base = total_equity
+            max_drawdown = self._calculate_max_drawdown(closed, capital_base)
 
             # === P1: 夏普/卡尔玛/索提诺比率 ===
             pnl_list = [r.get("pnl", 0) for r in closed]
@@ -1556,10 +1592,20 @@ class AdaptiveController:
 
         return performances
 
-    def _calculate_max_drawdown(self, trades: List[Dict[str, Any]]) -> float:
-        """计算最大回撤"""
+    def _calculate_max_drawdown(
+        self, trades: List[Dict[str, Any]], capital_base: float
+    ) -> float:
+        """计算最大回撤
+
+        回撤按策略分配资本归一化。累计已实现 PnL 从零起算，不能把 PnL
+        峰值当作策略权益，否则小额盈亏会被错误放大为高回撤并冻结策略。
+        """
         if not trades:
             return 0.0
+
+        capital_base = float(capital_base)
+        if not math.isfinite(capital_base) or capital_base <= 0:
+            raise ValueError("capital_base must be a finite positive number")
 
         equity_curve = []
         running_total = 0.0
@@ -1576,24 +1622,18 @@ class AdaptiveController:
 
         for eq in equity_curve:
             max_equity = max(max_equity, eq)
-            if max_equity != 0:
-                dd = (max_equity - eq) / abs(max_equity)
-                max_dd = max(max_dd, dd)
+            dd = (max_equity - eq) / capital_base
+            max_dd = max(max_dd, dd)
 
         return max_dd
 
-    def get_allocation(self, strategy_name: str) -> float:
-        """获取策略的动态分配比例（单一权威读取入口）。
-
-        可部署性门控：即使其它资金模块（allocation_shift / dynamic_allocator / idle_cash）
-        把已退出/暂停策略的权重重新拉起，此处也按硬阻断归零，保证"开不了单"的策略
-        不占用资金权重（fail-closed 单一决策源）。
-        """
+    def get_allocation(self, strategy_name: str, symbol: str = None) -> float:
+        """获取策略动态分配比例（symbol 非空时穿透 per-symbol 可部署性判定）。"""
         base = self._dynamic_allocations.get(
             strategy_name,
             self._base_allocations.get(strategy_name, 0.25)
         )
-        if self._strategy_deployability(strategy_name) <= 0.0:
+        if self._strategy_deployability(strategy_name, symbol) <= 0.0:
             return 0.0
         return base
 
@@ -1639,25 +1679,32 @@ class AdaptiveController:
             logger.info(f"Contribution feedback applied: {old} -> {self._dynamic_allocations}")
         return dict(self._dynamic_allocations)
 
-    def _is_strategy_enabled(self, strategy_name: str) -> bool:
-        """判断策略是否启用（未显式配置 enabled 时默认启用）。
+    def _is_strategy_enabled(self, strategy_name: str, symbol: str = None) -> bool:
+        """判断策略是否启用（auto 模式时 symbol 非空查 per-symbol 视图）。"""
+        val = self.config.get("strategies", {}).get(strategy_name, {}).get("enabled", True)
+        if isinstance(val, bool):
+            return val
+        if val == "auto":
+            return self._auto_strategy_active(strategy_name, symbol)
+        return bool(val)  # fail-closed
 
-        用于资金分配链路：disabled 策略（如现货 spot_grid/spot_martingale）
-        不应占用资金权重，避免其分配被 allocation_shift / dynamic_allocator 重新拉起。
-        """
-        return bool(self.config.get("strategies", {}).get(strategy_name, {}).get("enabled", True))
+    def _auto_strategy_active(self, name: str, symbol: str = None) -> bool:
+        """auto 模式：查 IntelligentAgent 运行时策略激活状态（symbol 非空时 per-symbol）。"""
+        if self._intelligent_agent is None:
+            return False
+        try:
+            active = (self._intelligent_agent.get_active_strategies_for_symbol(symbol)
+                      if symbol else self._intelligent_agent.get_active_strategies())
+            return bool(active.get(name, False))
+        except Exception as e:
+            logger.debug(f"_auto_strategy_active({name}, {symbol}) failed: {e}")
+            return False
 
-    def _strategy_deployability(self, strategy_name: str) -> float:
-        """单一决策源：策略可部署性因子 [0, 1]。
-
-        综合「策略退出 / 策略暂停 / 币种黑名单」评估该策略当前能否真正开单，
-        把资金从"开不了单"的策略动态转移到"能开单"的策略（根治资金闲置）。
-
-        返回 1.0 = 完全可部署；0.0 = 硬阻断（无法开单）。
-        """
+    def _strategy_deployability(self, strategy_name: str, symbol: str = None) -> float:
+        """单一决策源：策略可部署性因子 [0, 1]。symbol 非空时穿透 per-symbol 判定。"""
         if not self._deployability_enabled:
             return 1.0
-        if not self._is_strategy_enabled(strategy_name):
+        if not self._is_strategy_enabled(strategy_name, symbol):
             return 0.0
         if self._intelligent_agent is None:
             return 1.0
@@ -2370,10 +2417,10 @@ class AdaptiveController:
             return {"available": False}
         return self._equity_monitor.get_equity_status()
 
-    def get_adjusted_position_size(self, strategy_name: str, base_margin: float) -> float:
+    def get_adjusted_position_size(self, strategy_name: str, base_margin: float, symbol: str = None) -> float:
         """获取调整后的仓位大小（融合动态分配+复利+凯利+增强凯利）"""
         # 动态分配比例
-        alloc_ratio = self.get_allocation(strategy_name)
+        alloc_ratio = self.get_allocation(strategy_name, symbol)
         base_ratio = self._base_allocations.get(strategy_name, 0.25)
         alloc_multiplier = alloc_ratio / base_ratio if base_ratio > 0 else 1.0
 
@@ -3117,6 +3164,9 @@ class AdaptiveController:
 
             old = dict(self._dynamic_allocations)
             for sname, shift in shifts.items():
+                # 过滤空字符串和无效策略名
+                if not sname or not sname.strip():
+                    continue
                 if sname not in self._dynamic_allocations:
                     continue
                 if not self._is_strategy_enabled(sname):

@@ -423,7 +423,11 @@ class DynamicAllocator:
         async with self._lock:
             total_capital = _safe_float(total_capital, 0.0)
             total_equity = _safe_float(total_equity, 0.0)
-            strategy_names = list(strategy_names or [])
+            # P0 防御：过滤空/空白策略名，避免空 key 写入 _freeze_state 触发无意义冻结
+            strategy_names = [
+                n for n in (strategy_names or [])
+                if isinstance(n, str) and n.strip()
+            ]
 
             # fail-closed：无法确认权益时不做任何分配，返回空方案而非崩溃/放行
             if total_equity <= 0:
@@ -700,6 +704,11 @@ class DynamicAllocator:
         """
         if not self._freeze_enabled:
             return AllocationPriority.FROZEN
+
+        # P0 防御：空策略名不允许进入冻结状态机
+        if not isinstance(name, str) or not name.strip():
+            logger.warning(f"[FreezePolicy] 收到空策略名，跳过冻结判定: {name!r}")
+            return None
 
         now = time.time()
         reason = reason or "high_drawdown"  # 兜底（调用方未传入时）

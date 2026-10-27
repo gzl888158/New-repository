@@ -164,13 +164,19 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
 
     def _adx_allows_entry(self, highs: np.ndarray, lows: np.ndarray,
                           closes: np.ndarray) -> bool:
-        """ADX 上限过滤：仅在 ADX < 阈值时允许入场。未启用或无法计算时放行。"""
+        """P2-B 修复：改为 ADX 下限过滤 — 趋势突破策略需要 ADX 足够强才入场。
+
+        原逻辑反向：`adx < threshold` 意味着震荡市放行、强趋势拦截，
+        与 donchian 趋势突破的本质矛盾，导致只交易弱突破（易假突破）。
+        修正：`adx >= threshold` 才入场（阈值含义从"上限"变为"下限"）。
+        配置键保留 `adx_max_threshold` 名以兼容旧配置，但语义已变为下限。
+        """
         if not self._adx_max_filter_enabled:
             return True
         adx = self._wilder_adx(highs, lows, closes, self._adx_period)
         if adx < 0:
             return True
-        return adx < self._adx_max_threshold
+        return adx >= self._adx_max_threshold
 
     def _pnl_cap_allows_entry(self, symbol: str) -> bool:
         """单币种收益贡献 cap：累计收益占比超阈值时暂停该币种开仓。未启用时放行。"""

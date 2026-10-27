@@ -1,6 +1,7 @@
-import sys, yaml
-sys.path.insert(0, '.')
-with open('config.yaml', 'r', encoding='utf-8') as f:
+import sys, yaml, os
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _PROJECT_ROOT)
+with open(os.path.join(_PROJECT_ROOT, 'config.yaml'), 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f)
 from core.okx_client import OKXClient
 client = OKXClient(config)

@@ -11,6 +11,7 @@ import time
 from decision.intelligent_decision_engine import DecisionUrgency, MetaDecisionVerdict
 from core.unified_layer import Event, EventType
 from core.event_id import EventIDGenerator
+from services.regime_gate import GateAuthorization
 from utils.helpers import safe_float, safe_finite, safe_div
 
 
@@ -57,6 +58,9 @@ class SignalProcessor:
 
         # P2: 独立风控裁决器（traceID 贯穿 + 裁决事件溯源），由 scheduler 注入
         self._risk_adjudicator = None
+
+        # 风控闸门超时保护 — 防止风控计算挂起阻塞信号处理
+        self._risk_gate_timeout = config.get("execution", {}).get("risk_gate_timeout", 5.0)
 
         # 相关性风控（开仓前检查同向高相关集中度），由 scheduler 注入
         self._correlation_risk = None
@@ -572,7 +576,68 @@ class SignalProcessor:
             logger.debug(f"Rule engine gate fail-open: {e}")
         return ""
 
-    def _decision_ensemble_gate(self, signal_dict: Dict[str, Any], confidence: float) -> Tuple[bool, float, str]:
+    def _build_regime_gate_authorization(self, signal_dict: Dict[str, Any]):
+        """Build non-user-controlled adaptive/AGI evidence for a narrow regime exception."""
+        if not self._adaptive_controller or not self._ml_decision_engine:
+            return None, None
+
+        strategy_name = str(signal_dict.get("strategy_name", "") or "")
+        strategy_config = self.config.get("strategies", {}).get(strategy_name)
+        if not isinstance(strategy_config, dict) or strategy_config.get("enabled") is False:
+            return None, None
+
+        symbol = str(signal_dict.get("symbol", "") or "")
+        try:
+            allocation = safe_finite(
+                self._adaptive_controller.get_allocation(strategy_name, symbol=symbol),
+                0.0,
+            )
+        except Exception as e:
+            logger.debug(f"Adaptive allocation unavailable for regime authorization: {e}")
+            return None, None
+        if allocation <= 0:
+            return None, None
+
+        try:
+            prediction = self._ml_decision_engine.predict(signal_dict, symbol=symbol)
+        except Exception as e:
+            logger.debug(f"AGI direction prediction unavailable for regime authorization: {e}")
+            return None, None
+
+        predicted_direction = str(getattr(prediction, "direction", "") or "").lower()
+        direction_map = {
+            "buy": "long",
+            "long": "long",
+            "sell": "short",
+            "short": "short",
+        }
+        authorization = GateAuthorization(
+            adaptive_allocation=allocation,
+            agi_direction=direction_map.get(predicted_direction, ""),
+            agi_confidence=safe_finite(getattr(prediction, "confidence", 0.0), 0.0),
+            agi_model_version=str(getattr(prediction, "model_version", "") or ""),
+        )
+        return authorization, prediction
+
+    def _record_regime_gate_authorization(self, signal_dict: Dict[str, Any], reason: str):
+        if "adaptive+AGI override" not in reason:
+            return
+        logger.info(
+            f"RegimeGate adaptive+AGI authorization: "
+            f"{signal_dict.get('strategy_name', '')} {signal_dict.get('symbol', '')}: {reason}"
+        )
+        self._publish_decision_event(
+            signal_dict,
+            EventType.DECISION_ENSEMBLE,
+            f"regime_gate_authorization: {reason}",
+        )
+
+    def _decision_ensemble_gate(
+        self,
+        signal_dict: Dict[str, Any],
+        confidence: float,
+        ml_prediction=None,
+    ) -> Tuple[bool, float, str]:
         """决策集成仲裁：规则引擎门控 + ML 决策置信度修正（均 fail-open）。
 
         企业级强化：把此前仅初始化+维护循环、未在 _process_signal 实时决策路径
@@ -595,7 +660,7 @@ class SignalProcessor:
         ml_confidence = 0.0
         if self._ml_decision_engine is not None:
             try:
-                pred = self._ml_decision_engine.predict(signal_dict, symbol=symbol)
+                pred = ml_prediction or self._ml_decision_engine.predict(signal_dict, symbol=symbol)
                 ml_direction = str(getattr(pred, "direction", "hold") or "hold")
                 ml_confidence = float(getattr(pred, "confidence", 0.0) or 0.0)
                 if ml_direction not in ("", "hold") and direction in ("long", "short"):
@@ -743,6 +808,8 @@ class SignalProcessor:
         strategy_name = signal_dict.get("strategy_name", "")
         direction = signal_dict.get("direction", "")
         confidence = safe_float(signal_dict.get("confidence"), 0.5)
+        regime_gate_authorization = None
+        ml_prediction = None
         
         if not symbol or not strategy_name:
             self._push_dead_letter(signal_dict, "missing_symbol_or_strategy")
@@ -807,12 +874,19 @@ class SignalProcessor:
             return
         _pipe_ctx.end_stage("dedup_check")
 
+        regime_gate_authorization, ml_prediction = self._build_regime_gate_authorization(
+            signal_dict
+        )
+
         # 感知侧闭环：Regime识别门控 + 信号质量 统一感知决策（注入时替代下方分散逻辑）
         _pipe_ctx.begin_stage("quality_assessment")
         perception_result = None
         if self._perception_loop is not None:
             try:
-                perception_result = self._perception_loop.perceive(signal_dict)
+                perception_result = self._perception_loop.perceive(
+                    signal_dict,
+                    gate_authorization=regime_gate_authorization,
+                )
                 if perception_result.decision == "reject_gate":
                     self._record_regime_gate_rejection(strategy_name, perception_result)
                     logger.info(
@@ -826,6 +900,9 @@ class SignalProcessor:
                         reason_code=perception_result.reason,
                     )
                     return
+                self._record_regime_gate_authorization(
+                    signal_dict, perception_result.gate_reason
+                )
                 if perception_result.decision == "reject_quality":
                     logger.info(
                         f"Perception quality rejected: {strategy_name} {symbol} {direction} "
@@ -859,6 +936,7 @@ class SignalProcessor:
                     signal_type=signal_dict.get("signal_type", ""),
                     direction=direction,
                     confidence=confidence,
+                    authorization=regime_gate_authorization,
                 )
                 if not gate_result.allowed:
                     self._record_regime_gate_rejection(strategy_name, gate_result)
@@ -873,6 +951,7 @@ class SignalProcessor:
                         reason_code=gate_result.reason,
                     )
                     return
+                self._record_regime_gate_authorization(signal_dict, gate_result.reason)
             except Exception as e:
                 # 门控异常：fail-open 放行但可追溯（引擎故障降级，避免误杀全部信号），
                 # 与静默 debug 不同，这里记 warning + 异常计数，便于发现 regime 引擎故障。
@@ -995,19 +1074,51 @@ class SignalProcessor:
                 # P0-A: 风控校验为同步方法，使用 to_thread 避免阻塞事件循环
                 # P0-B: 传递 is_close 使平仓信号跳过 L1 保证金/仓位上限检查（平仓释放保证金），
                 #       与 order_executor 第二次调用保持一致，避免平仓被误拦
+                # 超时保护：防止风控计算挂起阻塞信号处理
                 if self._risk_adjudicator is not None:
-                    risk_result = await asyncio.to_thread(
-                        self._risk_adjudicator.adjudicate, signal_dict, None, is_close_sig
+                    risk_result = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._risk_adjudicator.adjudicate, signal_dict, None, is_close_sig
+                        ),
+                        timeout=self._risk_gate_timeout
                     )
                 else:
-                    risk_result = await asyncio.to_thread(
-                        self._risk_gate.validate, signal_dict, None, is_close_sig
+                    risk_result = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._risk_gate.validate, signal_dict, None, is_close_sig
+                        ),
+                        timeout=self._risk_gate_timeout
                     )
                 if not risk_result.passed:
                     # 拦截路径：丢弃信号 + 记录拦截原因 + 推送风险告警 + 不下单
                     await self._handle_risk_block(signal_dict, risk_result)
                     return
                 # 通过路径：risk_result.passed == True，继续后续流程
+            except asyncio.TimeoutError:
+                symbol = signal_dict.get("symbol", "")
+                logger.error(
+                    f"RiskGate validation TIMEOUT after {self._risk_gate_timeout}s for {symbol} "
+                    f"— degraded to legacy checks"
+                )
+                if self._alert_manager:
+                    try:
+                        await self._alert_manager.send_alert(
+                            "risk_gate_timeout",
+                            f"RiskGate timeout ({self._risk_gate_timeout}s), degraded to legacy checks",
+                            severity="CRITICAL",
+                            symbol=signal_dict.get("symbol", ""),
+                        )
+                    except Exception:
+                        pass
+                # 降级到 legacy 检查
+                if not self._global_risk.can_trade():
+                    logger.warning("Legacy check: trading is paused, signal rejected")
+                    self._push_dead_letter(signal_dict, "risk_gate_timeout_trading_paused")
+                    return
+                if not self._strategy_risk.validate_signal(signal_dict):
+                    logger.warning("Legacy check: strategy risk validation failed")
+                    self._push_dead_letter(signal_dict, "risk_gate_timeout_strategy_risk")
+                    return
             except Exception as e:
                 logger.error(f"RiskGate validation error, falling back to legacy checks: {e}")
                 if self._alert_manager:
@@ -1300,7 +1411,9 @@ class SignalProcessor:
                 return
 
         # ── 决策集成仲裁：规则引擎门控 + ML 置信度修正（均 fail-open）──
-        ensemble_pass, confidence, ensemble_reason = self._decision_ensemble_gate(signal_dict, confidence)
+        ensemble_pass, confidence, ensemble_reason = self._decision_ensemble_gate(
+            signal_dict, confidence, ml_prediction
+        )
         if not ensemble_pass:
             self._push_dead_letter(signal_dict, ensemble_reason)
             return
@@ -1865,7 +1978,7 @@ class SignalProcessor:
                 self._profit_optimizer.update_equity(actual_equity)
 
         if self._adaptive_controller:
-            alloc_ratio = self._adaptive_controller.get_allocation(strategy_name)
+            alloc_ratio = self._adaptive_controller.get_allocation(strategy_name, symbol=signal_data.get("symbol") or None)
             base_alloc = self.config["trading"].get(f"{strategy_name}_allocation", 0.20)
             if base_alloc > 0:
                 alloc_multiplier = alloc_ratio / base_alloc

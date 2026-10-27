@@ -1,7 +1,9 @@
 """
 交易流水线编排器，按阶段串联信号接收、决策、下单与执行监控。
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成：
+    scheduler.py line 959 初始化，lines 3168/6201 管理生命周期。
+    注入 EventBus (line 1074) 实现流水线生命周期事件溯源。
 """
 from enum import Enum
 from datetime import datetime
@@ -389,6 +391,31 @@ class PipelineOrchestrator(EnterpriseServiceMixin):
             "avg_latency_ms": self._metrics["avg_latency_ms"],
             "stage_avg_latencies_ms": avg_stage_latencies,
         }
+
+    def export_metrics(self):
+        """导出指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            metrics_collector = get_metrics_collector()
+            
+            metrics = self.get_metrics()
+            metrics_collector.record_metric("pipeline_orchestrator.total_pipelines", metrics["total_pipelines"])
+            metrics_collector.record_metric("pipeline_orchestrator.success_rate", metrics["success_rate"])
+            metrics_collector.record_metric("pipeline_orchestrator.active_pipelines", metrics["active_pipelines"])
+            metrics_collector.record_metric("pipeline_orchestrator.total_rejected", metrics["total_rejected"])
+            metrics_collector.record_metric("pipeline_orchestrator.timeout_count", metrics["timeout_count"])
+            metrics_collector.record_metric("pipeline_orchestrator.p95_latency_ms", metrics["p95_latency_ms"])
+            metrics_collector.record_metric("pipeline_orchestrator.p99_latency_ms", metrics["p99_latency_ms"])
+            metrics_collector.record_metric("pipeline_orchestrator.priority_queue_depth", metrics["priority_queue_depth"])
+            
+            for stage, avg_latency in metrics.get("stage_avg_latencies_ms", {}).items():
+                metrics_collector.record_metric(
+                    "pipeline_orchestrator.stage_avg_latency_ms",
+                    avg_latency,
+                    {"stage": stage}
+                )
+        except Exception as e:
+            logger.debug(f"Failed to export pipeline metrics: {e}")
 
     def get_context(self, context_id: str) -> Optional[PipelineContext]:
         return self._contexts.get(context_id)

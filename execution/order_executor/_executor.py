@@ -1,0 +1,2021 @@
+"""负责订单的提交执行、限流重试、滑点控制与多策略止损管理。"""
+import asyncio
+import os
+import threading
+import time
+from collections import deque
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from loguru import logger
+
+from kernel.capital_attrition_analyzer import CapitalAttritionAnalyzer
+from kernel.direction_unifier import DirectionUnifier
+from kernel.event_id import EventContext
+from kernel.order_fingerprint_masker import OrderFingerprintMasker
+from kernel.unified_layer import EventType
+from kernel.profit_optimizer import EnhancedStopLoss, ProfitOptimizer
+from utils.helpers import get_price_precision
+
+from ..order_intent import OrderIntentGuard, build_intent_key
+from ..order_lifecycle_manager import OrderLifecycleManager, OrderPhase, OrderStatus
+from ..order_persistence import (
+    OrderStore,
+    TradingGate,
+)
+from ..order_queue import TokenBucket
+from ..pretrade_guard import requote_post_only, stale_drift_if_reject
+from ..slippage_optimizer import SlippageOptimizer
+from ._capital_checks import CapitalChecksMixin
+from ._cost_analysis import CostAnalysisMixin
+from ._deferred_tp_sl import DeferredTpSlMixin
+from ._dependency_setup import DependencySetupMixin
+from ._enums import PartialFillAction, RetryableError
+from ._execution_stats import ExecutionStatsMixin
+from ._fill_gate import FillGateMixin
+from ._idempotency import IdempotencyMixin
+from ._order_persistence_mixin import OrderPersistenceMixin
+from ._order_placement import OrderPlacementMixin
+from ._order_tracking import OrderTrackingMixin
+from ._partial_fill import PartialFillMixin
+from ._position_eviction import PositionEvictionMixin
+from ._post_order_ops import PostOrderOpsMixin
+from ._reconciliation import ReconciliationMixin
+from ._signal_handling import SignalHandlingMixin
+from ._stoploss_reconcile import StopLossReconcileMixin
+from ._tp_sl_management import TpSlManagementMixin
+
+
+class OrderExecutor(
+    DependencySetupMixin,
+    OrderPersistenceMixin,
+    IdempotencyMixin,
+    CapitalChecksMixin,
+    PartialFillMixin,
+    FillGateMixin,
+    ExecutionStatsMixin,
+    PositionEvictionMixin,
+    OrderPlacementMixin,
+    TpSlManagementMixin,
+    PostOrderOpsMixin,
+    DeferredTpSlMixin,
+    CostAnalysisMixin,
+    StopLossReconcileMixin,
+    ReconciliationMixin,
+    OrderTrackingMixin,
+    SignalHandlingMixin,
+):
+    def __init__(self, config: Dict[str, Any], okx_client, redis_cache, sqlite_storage, account_manager=None, trade_journal=None):
+        self.config = config
+        self.okx_client = okx_client
+        self.redis_cache = redis_cache
+        self.sqlite_storage = sqlite_storage
+        self._account_manager = account_manager
+        self._trade_journal = trade_journal
+
+        self._rate_limit = config["execution"]["rate_limit"]["rest_requests_per_second"]
+        self._retry_attempts = config["execution"]["retry_attempts"]
+        self._slippage_tolerance = config["execution"]["slippage_tolerance"]
+
+        self._token_bucket = TokenBucket(self._rate_limit, capacity=20)
+
+        self._last_request_time = 0
+        self._active_orders: Dict[str, Dict[str, Any]] = {}
+
+        self._order_queue = None
+        # 后台任务引用：start() 创建、stop() 负责 cancel+await，防泄漏与重复创建
+        self._tasks: List[asyncio.Task] = []
+        # P0-2: 追踪 TP/SL 后台任务，防止任务引用丢失导致异常静默
+        self._tp_sl_background_tasks: Set[asyncio.Task] = set()
+        # A2: 通用后台任务集合，_spawn_background 存入并挂 done 回调（记录异常后 discard），
+        # 防止裸 asyncio.create_task 引用被 GC 回收导致任务取消与异常静默
+        self._background_tasks: Set[asyncio.Task] = set()
+        # P0-2: 平仓信号去重 — 防止多引擎（ProfitLock/Reversal/分级止盈）同一周期重复平仓
+        self._close_signal_guard: Dict[str, float] = {}
+        self._close_signal_guard_ttl: float = 3.0
+
+        # 强化止损管理器：按策略名分别管理
+        self._stop_managers: Dict[str, EnhancedStopLoss] = {
+            "grid": EnhancedStopLoss(config, "grid"),
+            "trend": EnhancedStopLoss(config, "trend"),
+            "scalping": EnhancedStopLoss(config, "scalping"),
+            "arbitrage": EnhancedStopLoss(config, "arbitrage"),
+            "spot_grid": EnhancedStopLoss(config, "spot_grid"),
+            "spot_martingale": EnhancedStopLoss(config, "spot_martingale"),
+            "default": EnhancedStopLoss(config, "trend"),  # P1-8: 通用默认止损（使用 trend 参数）
+        }
+        self._position_strategy_map: Dict[str, str] = {}  # symbol -> strategy_name
+        self._position_entry_time: Dict[str, datetime] = {}  # symbol -> entry_time
+        self._min_hold_minutes = config.get("trading", {}).get("min_hold_minutes", 5)
+
+        # R38: 杠杆设置缓存 — 同 symbol+pos_side 已设相同杠杆时跳过 REST
+        self._leverage_cache: Dict[str, Tuple[int, float]] = {}  # {symbol_pos_side: (leverage, timestamp)}
+        self._leverage_cache_ttl = float(config.get("execution", {}).get("leverage_cache_ttl_sec", 1800.0))  # #11: 300→1800，间隔>5min必miss
+
+        # P0-5: 账户权益缓存 — 避免每笔订单都调用 REST API 获取账户信息
+        self._account_equity_cache: Optional[Tuple[float, float]] = None  # (total_eq, timestamp)
+        self._account_equity_cache_ttl = 2.0  # 2秒有效期
+
+        # 框架外持仓白名单（手动开单显式归属）：key = f"{symbol}:{side}"
+        # 对账发现手动开单（strategy=unknown/sync）且 orphan_position_auto_close=False 时登记到此处，
+        # 后续对账跳过重复告警/平仓，避免手动单被反复误判为失控仓位。
+        self._manual_override_positions: Dict[str, Dict[str, Any]] = {}
+        self._manual_override_file = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)), "data", "manual_override_positions.json"
+        )
+        self._load_manual_override_positions()
+
+        # 防重复触发：已发出止损信号但尚未成交的symbol集合
+        self._stop_pending: set = set()
+
+        # 最大并发持仓数
+        self._max_concurrent_positions = config.get("trading", {}).get("max_concurrent_positions", 12)
+        self._max_concurrent_positions_base = self._max_concurrent_positions  # P7: 保存基础值用于动态调整
+
+        self._profit_optimizer: Optional[ProfitOptimizer] = None
+
+        # 成交质量追踪器（由scheduler注入，可选）
+        self._fill_quality_tracker = None
+
+        # 执行质量监控器（由scheduler注入，可选）
+        self._execution_quality_monitor = None
+
+        # 滑点优化器（由scheduler注入，可选）
+        self._slippage_optimizer: Optional[SlippageOptimizer] = None
+
+        # P1: 订单指纹混淆器（由scheduler注入，可选；防针对量化第二层防护）
+        self._fingerprint_masker: Optional[OrderFingerprintMasker] = None
+
+        # P21: 撤单频率保护 - 防止频繁撤单触发交易所API封禁
+        self._cancel_window_seconds = config.get("execution", {}).get("cancel_window_seconds", 60)
+        self._cancel_max_per_window = config.get("execution", {}).get("cancel_max_per_window", 10)
+        self._cancel_timestamps: deque = deque(maxlen=100)  # 撤单时间戳滑动窗口
+        self._cancel_blocked_until: float = 0.0  # 撤单被封锁截止时间
+        self._cancel_block_cooldown = config.get("execution", {}).get("cancel_block_cooldown", 300)  # 封锁5分钟
+
+        # 五层风控拦截器（由scheduler注入，用于L4单日开仓次数/连续亏损跟踪）
+        self._risk_gate = None
+
+        # P0-2: 资金池锁定（由scheduler注入，挂单锁定/成交转用/撤单解锁）
+        self._capital_manager = None
+        # 跟踪每个订单的锁定金额 {exchange_order_id: {"amount": float, "symbol": str}}
+        self._order_locked_amounts: Dict[str, Dict[str, Any]] = {}
+
+        # P2: 独立风控裁决器（由scheduler注入，下单前最终裁决 + traceID 全链路串联）
+        self._risk_adjudicator = None
+
+        # S3: 风控闸门超时保护 — 防止风控计算挂起阻塞订单执行
+        self._risk_gate_timeout = config.get("execution", {}).get("risk_gate_timeout", 5.0)
+
+        # R30: 账户权益缓存 — 避免高频下单时重复 REST 查询
+        self._account_info_cache = None
+        self._account_info_cache_ts = 0
+        self._account_info_cache_ttl = config.get("execution", {}).get("account_info_cache_ttl", 5.0)
+        # 卫生层-5: 缓存最大有效年龄（秒）；REST 失败时超过此年龄则 fail-closed
+        self._account_info_cache_max_stale_sec = float(
+            config.get("execution", {}).get("account_info_cache_max_stale_sec", 60.0)
+        )
+
+        # 交易所 API 调用超时 — 防止 REST 请求挂起阻塞执行循环
+        self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0)
+
+        # S-await: 资金划转/账户查询超时保护 — 防止 _ensure_trading_balance 内
+        # get_account_info/transfer_to_trading 同步 REST 调用挂起卡死下单 worker
+        self._ensure_balance_timeout = config.get("execution", {}).get("ensure_balance_timeout", 8.0)
+
+        # 告警管理器（由scheduler注入，用于框架外持仓兜底告警）
+        self._alert_manager = None
+
+        # 事件总线（由scheduler注入，P1 埋点用；None 时埋点静默跳过）
+        self._event_bus = None
+
+        # 条件单管理器（由scheduler注入，可选）
+        self._conditional_manager = None
+
+        # PositionManager（由scheduler注入，可选；对账用）
+        self._position_manager = None
+
+        # 统一自适应止损止盈引擎（由scheduler注入，可选；下单兜底重算时优先使用）
+        self._adaptive_tp_sl_engine = None
+        # S3: AdaptiveTpSlEngine 升级为开仓 TP/SL 主计算路径的开关（默认关闭）。
+        # 开启后，_place_conditional_orders 会以引擎计算值覆盖策略传入的 TP/SL，
+        # 而非仅在 validate_tp_sl_prices 校验失败时兜底重算。
+        self._adaptive_tp_sl_enabled = bool(
+            config.get("adaptive_tp_sl", {}).get("enabled", False)
+        )
+
+        # 首次资金划转标记（确保下单前资金从资金账户划到交易账户）
+        self._funds_transferred = False
+
+        # 订单生命周期管理器
+        self._lifecycle_manager = OrderLifecycleManager(config)
+        self._lifecycle_manager.set_timeout_order_handler(
+            self._confirm_lifecycle_timeout
+        )
+
+        # 订单持久化存储 + 下单闸门（重启挂单丢失修复，由 scheduler 注入）
+        self._order_store: Optional[OrderStore] = None
+        self._trading_gate: Optional[TradingGate] = None
+
+        # 策略状态清理回调：symbol -> list of callables
+        # 当订单失败（如51169无持仓）时，通知策略清理内部状态
+        self._position_cleanup_callbacks: list = []
+
+        # 成交回执回调列表：订单完全成交时通知策略（ghost_close 专项 Phase 1 打通成交回执桥）
+        self._fill_callbacks: list = []
+
+        # 策略主动管理持仓 symbol 提供器（由 scheduler 注入，惰性求值）
+        # 返回 set[str]：当前被策略（如 grid）主动管理的 symbol 集合。
+        # 用于重启对账时区分「框架外 orphan」与「策略管理但 DB 记录被 sync 污染」的持仓。
+        self._managed_position_symbols_provider = None
+
+        # 方案A（fill 回执丢失根因修复）：活跃订单落盘 + 重启恢复 + 全量对账补回执。
+        # persist_active_orders 配置开关：关闭即回退到纯内存态 + P22 兜底的现状。
+        self._persist_active_orders = bool(
+            config.get("execution", {}).get("persist_active_orders", False)
+        )
+        self._fill_receipt_recovered = 0   # 观测指标：全量对账补发的回执数
+
+        # P0-9: 持仓查询短期缓存 — 同一执行路径内多次调用复用结果，避免重复 REST API
+        self._positions_cache: Optional[List[Dict[str, Any]]] = None
+        self._positions_cache_time: float = 0.0
+        self._positions_cache_ttl: float = config.get("execution", {}).get("positions_cache_ttl", 2.0)  # 默认2秒
+        self._last_fill_reconcile_ts = 0.0  # 全量对账低频节流时间戳
+        self._fill_reconcile_interval = float(
+            config.get("execution", {}).get("fill_reconcile_interval_sec", 30.0)
+        )
+
+        # 策略平仓盈亏回调列表：平仓 PnL 计算完成后通知策略（P1 日内亏损熔断等）
+        self._strategy_pnl_callbacks: list = []
+
+        # 同symbol连续失败退避：避免短期内反复尝试同一symbol造成API浪费
+        # symbol -> {"fail_count": int, "last_fail_time": float, "blocked_until": float}
+        self._symbol_fail_state: Dict[str, Dict[str, Any]] = {}
+        self._max_fail_before_block = 3  # 连续失败3次后进入退避
+        self._block_duration = 60  # 退避60秒
+        self._fail_window = 300  # 失败计数窗口5分钟
+
+        # P25: entry_price缓存，避免重复查询数据库中不存在的open记录
+        # 格式: {symbol: {"entry_price": float, "cached_at": float, "source": str}}
+        self._entry_price_cache: Dict[str, Dict[str, Any]] = {}
+        self._entry_price_cache_ttl = 300  # 缓存5分钟，避免持仓期间反复查询
+        self._entry_price_cache_ttl_degraded = 1800  # P26: 网络降级时延长到30分钟
+        self._entry_price_cache_ttl_position = 3600  # P27: 从持仓获取的entry_price缓存1小时（avgPx不会变）
+        self._entry_price_cache_file = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)), "data", "entry_price_cache.json"
+        )
+        # P26: 启动时加载持久化缓存
+        self._load_entry_price_cache()
+
+        # 方案A：启动时恢复落盘的活跃订单（fill 回执丢失根因修复）
+        self._restore_active_orders()
+
+        # P2: 动态波动过滤替代固定时段禁交易：24h振幅超阈禁开仓（避免高波动磨损）
+        self._no_trade_volatility_threshold = config.get("execution", {}).get(
+            "no_trade_volatility_threshold", 0.10)
+        # #11: 信号陈旧重验（默认0.5%）——执行延迟致信号价漂移超此比例即拒，不追价
+        self._stale_price_max_drift = float(
+            config.get("execution", {}).get("stale_price_max_drift", 0.005))
+        # 保留旧兼容字段，但默认不再启用
+        self._no_trade_hours: set = set(
+            config.get("execution", {}).get("no_trade_hours", [])
+        )
+
+        # 资金磨损分析器（由scheduler注入，可选）
+        self._attrition_analyzer: Optional[CapitalAttritionAnalyzer] = None
+
+        # ═══════════════════════════════════════════════════════════════
+        # 生产级执行引擎增强配置
+        # ═══════════════════════════════════════════════════════════════
+
+        self._idempotency_prefix = config.get("execution", {}).get(
+            "idempotency_prefix", "okxqt"
+        )
+        self._idempotency_enabled = config.get("execution", {}).get(
+            "idempotency_enabled", True
+        )
+        self._order_intent_guard = OrderIntentGuard(getattr(sqlite_storage, "_db_path", None))
+
+        # ── 指数退避重试 ──
+        exec_cfg = config.get("execution", {})
+        self._retry_base_delay = exec_cfg.get("retry_base_delay_sec", 1.0)
+        self._retry_max_delay = exec_cfg.get("retry_max_delay_sec", 60.0)
+        self._retry_jitter_pct = exec_cfg.get("retry_jitter_pct", 0.3)
+        self._retry_multiplier = exec_cfg.get("retry_multiplier", 2.0)
+        self._max_retry_attempts = exec_cfg.get("retry_attempts", 3)
+        # 可重试错误码映射
+        self._retryable_error_codes: Dict[str, RetryableError] = {
+            "429": RetryableError.RATE_LIMIT,
+            "500": RetryableError.SERVER_ERROR,
+            "502": RetryableError.SERVER_ERROR,
+            "503": RetryableError.SERVER_ERROR,
+            "504": RetryableError.SERVER_ERROR,
+            "51000": RetryableError.RATE_LIMIT,  # OKX 请求频率限制
+            "51001": RetryableError.RATE_LIMIT,  # OKX 请求次数超限
+            "51006": RetryableError.RATE_LIMIT,  # OKX 接口限频
+        }
+
+        # ── 重试全局限频保护 ──
+        self._retry_rate_window = exec_cfg.get("retry_rate_window_sec", 60.0)
+        self._retry_rate_max = exec_cfg.get("retry_rate_max_per_window", 10)
+        self._retry_rate_timestamps: list = []
+        self._retry_rate_lock = asyncio.Lock()
+        self._lifecycle_lock = asyncio.Lock()  # P2: protect start()/stop() against double-start
+
+        # ── 熔断器（Circuit Breaker）──
+        cb_cfg = exec_cfg.get("circuit_breaker", {})
+        self._circuit_breaker_enabled = cb_cfg.get("enabled", True)
+        self._cb_failure_threshold = cb_cfg.get("failure_threshold", 5)
+        self._cb_window_sec = cb_cfg.get("window_sec", 300)
+        self._cb_cooldown_sec = cb_cfg.get("cooldown_sec", 600)
+        self._cb_failure_timestamps: list = []
+        self._cb_trip_time: float = 0.0
+        self._cb_lock = asyncio.Lock()
+
+        # ── 部分成交处理 ──
+        self._partial_fill_enabled = exec_cfg.get("partial_fill_enabled", True)
+        self._partial_fill_action = PartialFillAction(
+            exec_cfg.get("partial_fill_action", "cancel_remaining")
+        )
+        self._partial_fill_min_fill_ratio = exec_cfg.get("partial_fill_min_fill_ratio", 0.5)
+        self._partial_fill_max_wait_sec = exec_cfg.get("partial_fill_max_wait_sec", 10.0)
+        # 追踪部分成交订单: clOrdId -> {remaining_qty, filled_qty, action, start_time}
+        self._partial_fill_tracker: Dict[str, Dict[str, Any]] = {}
+        self._partial_fill_tracker_lock = threading.Lock()  # P3: 保护部分成交跟踪器跨 worker 并发访问
+        # 部分成交跟踪记录的过期清理阈值（秒）：避免长期挂单/孤儿跟踪记录内存泄漏
+        self._partial_fill_tracker_ttl = exec_cfg.get("partial_fill_tracker_ttl_sec", 300.0)
+
+        # ── 执行统计 ──
+        self._execution_stats = {
+            "total_orders": 0,
+            "duplicate_prevented": 0,
+            "retry_count": 0,
+            "partial_fills": 0,
+            "partial_fill_resolved": 0,
+            "idempotency_hits": 0,
+            # S5: 驱逐统计
+            "eviction_attempts": 0,
+            "eviction_success": 0,
+            "eviction_failed": 0,
+            "priority_override_count": 0,
+        }
+        self._stats_lock = threading.Lock()  # P3: 保护 _execution_stats 跨 worker 并发访问
+        # 已发送的 clOrdId 缓存（用于幂等检测）: clOrdId -> (timestamp, exchange_order_id)
+        self._sent_clordids: Dict[str, Tuple[float, str]] = {}
+        self._sent_clordids_lock = threading.Lock()  # P3: 保护幂等键缓存跨 worker 并发访问
+        self._clordid_cache_max = exec_cfg.get("clordid_cache_size", 1000)
+        self._clordid_cache_ttl = exec_cfg.get("clordid_cache_ttl_sec", 3600)
+
+
+    async def start(self):
+        # 幂等启动：避免重复调用创建多套后台任务
+        async with self._lifecycle_lock:
+            if self._tasks:
+                return
+            # P2-1: 多消费者并行执行 — 提升高并发场景吞吐量
+            # R28: execution_workers 与 concurrent_strategies 对齐，避免执行层成为瓶颈
+            num_workers = max(1, int(self.config.get("execution", {}).get("execution_workers", 8)))
+            self._tasks = [
+                *(asyncio.create_task(self._execution_loop(worker_id=i), name=f"exec_loop_{i}")
+                  for i in range(num_workers)),
+                asyncio.create_task(self._reconciliation_loop(), name="recon_loop"),
+                asyncio.create_task(self._order_tracking_loop(), name="track_loop"),
+                asyncio.create_task(self._dynamic_stop_loss_loop(), name="sl_loop"),
+            ]
+            await self._lifecycle_manager.start()
+            logger.info(f"OrderExecutor started with {num_workers} execution workers")
+
+    async def stop(self):
+        """取消并等待所有后台任务退出，防止任务泄漏与重复创建。"""
+        tasks = self._tasks
+        self._tasks = []
+        for t in tasks:
+            if t is not None and not t.done():
+                t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        # P1: 一并取消 TP/SL 与通用后台任务集合，防止 stop() 泄漏仍在运行的 fire-and-forget 任务
+        for task_set in (self._tp_sl_background_tasks, self._background_tasks):
+            pending = list(task_set)
+            for t in pending:
+                if t is not None and not t.done():
+                    t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            task_set.clear()
+
+    async def execute_order(self, order_data: Dict[str, Any]):
+        """公开下单接口 - 供调度器/策略直接调用
+
+        将订单数据封装并加入执行队列，由 _execution_loop 异步处理。
+        返回 True 表示已加入队列，False 表示失败。
+        """
+        try:
+            if self._order_queue is None:
+                logger.error("OrderQueue not initialized, cannot execute order")
+                return False
+
+            # 下单闸门：同步未完成 / 巡检发现不一致 / API 硬锁时阻止新委托。
+            # fail-closed：平仓/减仓/止损/止盈（reduce_only）放行，仅阻止新增敞口。
+            if self._trading_gate is not None and self._trading_gate.is_blocked():
+                is_close_signal = bool(order_data.get("reduce_only", False))
+                if not is_close_signal:
+                    sig = str(order_data.get("signal_type", "")).lower()
+                    is_close_signal = any(
+                        kw in sig for kw in
+                        ("stop_loss", "stop", "take_profit", "close", "reduce",
+                         "liquidation", "margin_call", "exit", "trailing", "tp")
+                    )
+                if not is_close_signal:
+                    state = self._trading_gate.get_state()
+                    logger.warning(
+                        f"[order_persistence] order blocked by gate: "
+                        f"{order_data.get('symbol')} {order_data.get('signal_type')} "
+                        f"(reason={state.get('reason')})"
+                    )
+                    return False
+
+            order_id = await self._order_queue.add_order(order_data)
+            return bool(order_id)
+        except Exception as e:
+            logger.error(f"Failed to queue order: {e}")
+            return False
+
+    async def _execution_loop(self, worker_id: int = 0):
+        """执行主循环 — P2-1: 支持多 worker 并行消费"""
+        while True:
+            try:
+                if self._order_queue is None:
+                    await asyncio.sleep(0.5)
+                    continue
+
+                order_data = await self._order_queue.get_next_order()
+                if order_data:
+                    logger.debug(f"[worker_{worker_id}] Processing order for {order_data.get('symbol')}")
+                    await self._execute_order(order_data)
+                    await asyncio.sleep(0.05)  # 处理完订单后短暂休息
+                else:
+                    await asyncio.sleep(0.2)   # 队列空闲时降低轮询频率，减少CPU占用
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Loop error in _execution_loop[worker_{worker_id}]: {e}")
+                if self._alert_manager:
+                    try:
+                        await self._alert_manager.send_alert(
+                            alert_type="system_error",
+                            message=f"执行主循环异常（订单处理可能中断）: {e}",
+                            severity="CRITICAL",
+                            symbol="SYSTEM",
+                            metadata={"loop": f"_execution_loop[{worker_id}]", "error": str(e)},
+                        )
+                    except Exception as e:
+                        logger.error(f"Execution loop critical alert failed: {e}")
+                await asyncio.sleep(5)
+
+    async def _execute_order(self, order_data: Dict[str, Any]):
+        upstream_trace = order_data.get("trace_id") or None
+        async with EventContext(f"execute_order {order_data.get('symbol', '')}", event_id=upstream_trace) as evt:
+            order_data["trace_id"] = evt.id
+            await self._execute_order_impl(order_data)
+
+    async def _execute_order_impl(self, order_data: Dict[str, Any]):
+        await self._token_bucket.acquire()
+
+        # P0-熔断器检查：熔断期间阻止所有新开仓（平仓允许通过）
+        is_close = bool(order_data.get("reduce_only", False))
+        if not is_close:
+            sig_type = str(order_data.get("signal_type", "") or "").lower()
+            is_close = any(st in sig_type for st in (
+                "stop_loss", "stop", "take_profit", "close", "reduce",
+                "liquidation", "margin_call", "exit", "trailing", "tp"
+            ))
+        if not is_close and not await self._circuit_breaker_is_open():
+            symbol = order_data.get("symbol", "")
+            logger.error(
+                f"Circuit breaker BLOCKS order for {symbol}: trading halted after "
+                f"consecutive failures. Order rejected."
+            )
+            order_id = order_data.get("order_id", "")
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            return
+
+        symbol = order_data["symbol"]
+        direction = order_data["direction"]
+        price = order_data["price"]
+        quantity = order_data["quantity"]
+        leverage = order_data["leverage"]
+        strategy_name = order_data["strategy_name"]
+        signal_type = order_data["signal_type"]
+        order_id = order_data.get("order_id", "")
+
+        await self._lifecycle_manager.create_order(order_data)
+        await self._lifecycle_manager.update_status(order_id, OrderStatus.VALIDATION, OrderPhase.VALIDATION)
+
+        self._persist_order_init(order_data)
+
+        is_close_signal = order_data.get("reduce_only", False)
+        if not is_close_signal:
+            close_signal_types = ["stop_loss", "stop", "take_profit", "close", "reduce", "liquidation", "margin_call", "exit", "trailing", "tp"]
+            sig_type_lower = str(signal_type).lower()
+            is_close_signal = any(st in sig_type_lower for st in close_signal_types)
+
+        # 平仓信号跳过退避检查（风控减仓必须执行）；开仓信号检查 symbol+strategy 是否在退避期
+        if not is_close_signal and self._is_symbol_blocked(symbol, strategy_name):
+            logger.debug(f"Symbol {symbol} strategy {strategy_name} in backoff period, skipping open order ({signal_type})")
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            return
+
+        if order_id:
+            await self._order_queue.increment_order_attempts(order_id)
+
+        await self._lifecycle_manager.update_status(order_id, OrderStatus.EXECUTING, OrderPhase.PLACEMENT)
+
+        # P8: 提前处理 'close' 方向 - 兼容策略直接传递的 direction='close'
+        # 'close' 是上下文相关的方向，需要根据 explicit_pos_side 或现有持仓确定实际方向
+        # 必须在所有 DirectionUnifier 调用之前处理
+        explicit_pos_side = order_data.get("pos_side", "")
+        if direction == "close":
+            if explicit_pos_side and explicit_pos_side in ("long", "short"):
+                # 从显式 pos_side 推导实际方向
+                direction = explicit_pos_side
+                logger.debug(f"Converted direction 'close' -> '{direction}' via explicit pos_side")
+            else:
+                # 从现有持仓推导方向
+                # P0-C: 使用异步持仓查询避免阻塞事件循环
+                positions = await self.okx_client.get_positions_async()
+                existing_pos = next((p for p in positions if p.get("instId", "") == symbol
+                                    and abs(float(p.get("pos", 0) or 0)) > 0), None)
+                if existing_pos:
+                    direction = existing_pos.get("posSide", "long")
+                    logger.debug(f"Converted direction 'close' -> '{direction}' via existing position")
+                else:
+                    logger.error(f"Cannot resolve 'close' direction for {symbol}: no position found")
+                    if order_id:
+                        await self._order_queue.update_order_status(order_id, "failed")
+                    await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                    return
+
+        # direction 可能是 long/short 或 buy/sell，转换为 pos_side（long/short）
+        # P8: direction 此时已确保不是 'close'
+        # 平仓信号无需设置杠杆（reduce-only 平仓不改变仓位保证金结构），
+        # 且平仓 direction=buy/sell 映射 posSide 时会得到反向错误结果，跳过以消除无效 set-leverage 调用
+        if not is_close_signal:
+            pos_side_for_leverage = DirectionUnifier.to_pos_side(direction)
+            leverage_ok = await self._set_leverage(symbol, leverage, pos_side=pos_side_for_leverage)
+            if not leverage_ok:
+                logger.error(
+                    f"Leverage setup FAILED for {symbol} ({leverage}x), aborting order to prevent "
+                    f"incorrect margin calculation"
+                )
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "failed")
+                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                await self._lifecycle_manager.record_error(
+                    order_id, "LEVERAGE_SETUP_FAILED", f"Failed to set leverage {leverage}x for {symbol}"
+                )
+                if self._alert_manager:
+                    try:
+                        await self._alert_manager.send_alert(
+                            alert_type="leverage_error",
+                            message=f"杠杆设置失败，订单已中止: {symbol} {leverage}x",
+                            severity="CRITICAL",
+                            symbol=symbol,
+                            metadata={"leverage": leverage, "pos_side": pos_side_for_leverage},
+                        )
+                    except Exception as e:
+                        logger.error(f"Lverage error critical alert failed: {e}")
+                return
+
+        order_type = await self._determine_order_type(order_data)
+
+        # P2: 单次 ticker 获取，全订单复用 —— 避免 4-5 次串行 get_ticker 阻塞热路径
+        # 网络降级时每次 get_ticker 可能耗时数百 ms，合并为 1 次可节省 1-2s 下单延迟
+        prefetched_ticker = None
+        try:
+            prefetched_ticker = await self.okx_client.get_ticker_async(symbol)
+        except Exception as e:
+            logger.debug(f"Prefetch ticker failed for {symbol}, will fallback per-call: {e}")
+
+        current_price = await self._get_current_price(symbol, ticker=prefetched_ticker)
+
+        # 下单前价格新鲜度校验：代理半死/网络降级时 get_ticker 返回过期缓存（ttl 30s），
+        # 用陈旧价格开仓会被交易所以「价格偏离盘口」拒绝，治理海量拒单。
+        # 仅约束开仓；平仓（reduce_only）放行，保证止损/减仓不被陈旧行情阻塞（fail-open）。
+        if not is_close_signal and not await self._check_price_freshness(symbol, ticker=prefetched_ticker):
+            logger.warning(
+                f"Price stale for {symbol} ({signal_type}), rejecting open order"
+            )
+            self._reject_attempt(order_data, "price_freshness",
+                                 "stale_market_data", "ticker data too stale to open")
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            return
+
+        # #11: 信号陈旧最后一刻重验（开仓专属）。信号价 price 生成于排队前，执行链
+        # p90 可达 13s，漂移超阈说明入场价位已失效；在后续波动率/成本/智能体门禁之前
+        # 拒绝，避免追价磨损。平仓/止损 fail-open（见 pretrade_guard）。
+        stale_drift = stale_drift_if_reject(
+            price, current_price,
+            is_close_signal=is_close_signal, max_drift=self._stale_price_max_drift,
+        )
+        if stale_drift is not None:
+            logger.info(
+                f"Stale signal price rejected for {symbol}: signal={price:.4f} "
+                f"now={current_price:.4f} drift={stale_drift:.2%} > "
+                f"{self._stale_price_max_drift:.2%} ({strategy_name} {signal_type})"
+            )
+            self._reject_attempt(
+                order_data, "stale_price_revalidate", "stale_price_drift",
+                f"price moved {stale_drift:.2%} since signal "
+                f"(max {self._stale_price_max_drift:.2%})")
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            return
+
+        # ── 滑点优化：使用 SlippageOptimizer 动态计算最优限价偏移 ──
+        slippage_offset_applied = 0.0
+        if self._slippage_optimizer and order_type == "limit":
+            try:
+                # 复用预取 ticker 更新市场数据（不再重复调用 get_ticker）
+                try:
+                    if prefetched_ticker:
+                        current_price_raw = float(prefetched_ticker.get("last", current_price) or current_price)
+                        # enrich optimizer with spread and volatility proxy from ticker
+                        _bid = float(prefetched_ticker.get("bidPx", 0) or 0)
+                        _ask = float(prefetched_ticker.get("askPx", 0) or 0)
+                        _spread = (_ask - _bid) if (_bid > 0 and _ask > 0) else None
+                        _vol_proxy = None
+                        _h24 = float(prefetched_ticker.get("high24h", 0) or 0)
+                        _l24 = float(prefetched_ticker.get("low24h", 0) or 0)
+                        if _h24 > 0 and _l24 > 0 and current_price_raw > 0:
+                            # daily range ratio as volatility proxy (scaled to ~5m equivalent)
+                            _vol_proxy = (_h24 - _l24) / current_price_raw / 17.0
+                        self._slippage_optimizer.update_market_data(
+                            symbol, current_price_raw,
+                            volatility=_vol_proxy,
+                            spread=_spread,
+                        )
+                except Exception as e:
+                    logger.debug(f"Slippage optimizer market data update failed: {e}")
+
+                # 根据当前波动率确定紧急程度
+                regime = self._slippage_optimizer.get_market_regime(symbol)
+                if regime:
+                    urgency_map = {"calm": 0.2, "normal": 0.4, "active": 0.6, "volatile": 0.85, "extreme": 1.0}
+                    urgency = urgency_map.get(regime.value if hasattr(regime, 'value') else str(regime), 0.5)
+                else:
+                    urgency = 0.5
+
+                # 从 direction 稳健推导交易方向（pos_side_for_leverage 仅在开仓路径定义，
+                # 平仓限价单会 NameError）；long/buy→buy，short/sell→sell，与 post_only 分档一致
+                _dir_optim = str(direction).lower()
+                side_for_optim = "sell" if _dir_optim in ("short", "sell") else "buy"
+                opt_price, opt_info = self._slippage_optimizer.calculate_optimal_price(
+                    symbol, side_for_optim, current_price, order_type,
+                    strategy=self._slippage_optimizer._default_strategy,
+                    urgency=urgency
+                )
+                if opt_info.get("applied"):
+                    slippage_offset_applied = opt_info.get("offset_ratio", 0.0)
+                    logger.debug(
+                        f"SlippageOptimizer: {symbol} {side_for_optim} "
+                        f"offset={slippage_offset_applied:.4%} regime={opt_info.get('regime')} "
+                        f"ref={current_price:.4f} -> opt={opt_price:.4f}"
+                    )
+                    price = opt_price  # 使用优化后的价格
+            except Exception as e:
+                logger.debug(f"SlippageOptimizer skipped for {symbol}: {e}")
+
+        #  legacy slippage tolerance check: skip when optimizer already applied a regime-aware offset
+        # (optimizer's offset is bounded [0.01%, 0.5%] and adapts to volatility; legacy 0.1% flat threshold
+        # would override it in volatile regimes where larger offsets are intentional)
+        if slippage_offset_applied <= 0:
+            slippage = abs(current_price - price) / price if price > 0 else 0
+            if slippage > self._slippage_tolerance:
+                logger.warning(f"Slippage {slippage:.2%} exceeds tolerance {self._slippage_tolerance:.2%} for {symbol}")
+                if "stop" not in signal_type.lower() and "loss" not in signal_type.lower():
+                    logger.info(f"Updating order price from {price:.4f} to {current_price:.4f}")
+                    price = current_price
+
+        # 等位挂单：post_only 单必须挂在盘口 maker 侧（买一/卖一），否则会被 OKX 拒绝或立即吃单。
+        # 开多挂买一(bid)、开空挂卖一(ask)，保证只做 maker，等待对手盘成交。
+        if order_type == "post_only":
+            try:
+                # 复用预取 ticker（不再重复调用 get_ticker）
+                if prefetched_ticker:
+                    bid = float(prefetched_ticker.get("bidPx", 0) or 0)
+                    ask = float(prefetched_ticker.get("askPx", 0) or 0)
+                    if bid > 0 and ask > 0:
+                        d = str(direction).lower()
+                        if d in ("long", "buy"):
+                            price = bid
+                        elif d in ("short", "sell"):
+                            price = ask
+                        logger.debug(f"post_only maker-side price: {symbol} {direction} -> {price}")
+            except Exception as e:
+                logger.debug(f"post_only price adjustment skipped for {symbol}: {e}")
+
+        # 按合约lot size向下取整，避免51121错误
+        original_qty = quantity
+        # 账本一致性（修复4）：round_quantity_to_lot 期望张数，quantity 为币数；仅用「币数→张数」取整结果
+        # 做最小手数判断，quantity 本身保持币数（place_order 内部再统一转换，且后续 notional 计算需币数）
+        contracts_check = self.okx_client.round_quantity_to_lot(
+            symbol, self.okx_client.coin_to_contracts(symbol, quantity), round_up=is_close_signal
+        )
+        if contracts_check <= 0:
+            logger.warning(f"Quantity {original_qty} too small for {symbol} lot size, skipping order")
+            self._reject_attempt(order_data, "lot_size", "below_min_lot",
+                                 f"quantity {original_qty} rounds to zero contracts",
+                                 is_close=is_close_signal)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            return
+
+        # P0: 最低名义价值检查 - 拒绝微利交易（开仓），确保每笔交易有实际意义
+        # 手续费来回0.1%，盈利必须 > 手续费*3，且绝对收益要够覆盖成本
+        if not is_close_signal:
+            notional = quantity * price
+            min_notional = await asyncio.to_thread(self._get_min_notional, symbol, price, strategy_name)
+            if notional < min_notional:
+                logger.warning(
+                    f"Rejected micro-trade: {symbol} notional={notional:.2f} < min={min_notional:.2f} "
+                    f"(strategy={strategy_name}, signal={signal_type})"
+                )
+                self._reject_attempt(order_data, "min_notional", "micro_trade",
+                                     f"notional {notional:.2f} < min {min_notional:.2f}")
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "failed")
+                return
+
+        # 兼容策略传递的 direction 格式：可能是 long/short（持仓方向）或 buy/sell（下单方向）。
+        # 注意：handle_signal 已将 direction 归一化为 long/short；但平仓信号的 direction
+        # 语义是「平仓 side 的归一化值」（buy→long、sell→short），与持仓方向相反，
+        # 因此平仓时需反推持仓方向，不能直接把它当 pos_side 使用。
+        # 优先使用 order_data 中显式传入的 pos_side（如 _handle_take_profit_action 传入）。
+        explicit_pos_side = order_data.get("pos_side", "")
+        if explicit_pos_side and explicit_pos_side in ("long", "short"):
+            pos_side = explicit_pos_side
+            if is_close_signal:
+                # 平仓：订单方向 side 是持仓方向 pos_side 的反向（平多=sell，平空=buy）
+                side = "sell" if pos_side == "long" else "buy"
+            else:
+                side = DirectionUnifier.to_side(pos_side)
+        elif direction in ["long", "short"]:
+            if is_close_signal:
+                # 平仓：direction 是「平仓 side 归一化值」（buy→long、sell→short），
+                # 与持仓方向相反。side 即平仓下单方向，pos_side 反推为持仓方向。
+                side = DirectionUnifier.to_side(direction)     # long→buy（平空）、short→sell（平多）
+                pos_side = DirectionUnifier.opposite(direction)
+            else:
+                # 开仓：direction 即持仓方向，side 与持仓方向同向。
+                side = DirectionUnifier.to_side(direction)
+                pos_side = direction
+        else:
+            # 策略直接传递 buy/sell（未归一化的原始下单方向）
+            side = direction
+            pos_side = DirectionUnifier.to_pos_side(direction)
+
+        # 兜底：平仓信号的 pos_side 应等于被平仓持仓的方向（由 side 反推，保证一致性）
+        # side=sell -> 平多 -> pos_side=long
+        # side=buy -> 平空 -> pos_side=short
+        if is_close_signal:
+            pos_side = "long" if side == "sell" else "short"
+
+        # 回写归一化后的方向字段、订单类型与最终价格，供后续落盘（_persist_order_pending）
+        # 与条件单（_place_conditional_orders）使用。避免 order_data 残留策略原始的脏 direction /
+        # 空 order_type / 过时 price，污染历史委托记录（orders 表）与 TP/SL 计算基准。
+        # 关键：price 已含滑点守卫/滑点优化/post_only 调整后的真实下单价，必须回写，
+        # 否则 _place_conditional_orders 会用信号原始 price 计算 TP/SL（滑点导致挂错侧）。
+        order_data["side"] = side
+        order_data["pos_side"] = pos_side
+        order_data["order_type"] = order_type
+        order_data["price"] = price
+
+        # P2-3: 开仓前预检并行化 — 保证金检查 + 持仓查询并行执行，减少端到端延迟
+        # 两个独立检查：保证金（需 account_info API）和持仓状态（需 positions API）
+        if not is_close_signal:
+            # 并行执行：保证金预检 + 持仓状态查询
+            async def check_margin_async():
+                return await asyncio.to_thread(
+                    self._check_margin_sufficient, symbol, quantity, price, leverage
+                )
+
+            async def get_positions_async():
+                return await asyncio.to_thread(self._get_positions_checked)
+
+            margin_ok, exchange_positions = await asyncio.gather(
+                check_margin_async(),
+                get_positions_async(),
+                return_exceptions=True
+            )
+
+            # 处理异常结果
+            if isinstance(margin_ok, Exception):
+                logger.error(f"Margin check exception for {symbol}: {margin_ok}")
+                margin_ok = False  # fail-closed
+            if isinstance(exchange_positions, Exception):
+                logger.error(f"Position query exception for {symbol}: {exchange_positions}")
+                exchange_positions = None
+
+            # 保证金检查
+            if not margin_ok:
+                logger.warning(f"Insufficient margin for {symbol} open order, skipping (pre-check)")
+                self._reject_attempt(order_data, "margin_pre_check",
+                                     "insufficient_margin", "margin pre-check failed")
+                self._record_symbol_fail(symbol, "margin_pre_check_failed", strategy_name)
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "failed")
+                return
+
+            # P2: 开仓前动态波动过滤 - 复用预取 ticker
+            if self._no_trade_volatility_threshold > 0:
+                try:
+                    vol_ticker = prefetched_ticker
+                    if vol_ticker is None:
+                        vol_ticker = await self.okx_client.get_ticker_async(symbol)
+                    if vol_ticker:
+                        high_24h = float(vol_ticker.get("high24h", 0) or 0)
+                        low_24h = float(vol_ticker.get("low24h", 0) or 0)
+                        if low_24h > 0:
+                            volatility = (high_24h - low_24h) / low_24h
+                            if volatility > self._no_trade_volatility_threshold:
+                                logger.info(
+                                    f"Order blocked: {symbol} 24h volatility {volatility:.1%} "
+                                    f"> threshold {self._no_trade_volatility_threshold:.0%}, "
+                                    f"skipping {strategy_name} {signal_type}"
+                                )
+                                self._reject_attempt(order_data, "volatility_24h", "volatility_block",
+                                                     f"24h volatility {volatility:.1%} > {self._no_trade_volatility_threshold:.0%}")
+                                await self._reject_order_async(order_id, order_data, status="failed")
+                                return
+                except Exception as e:
+                    logger.debug(f"Volatility check failed for {symbol}, allowing trade: {e}")
+
+            # 开仓前重复持仓检查：使用并行查询结果
+            if "grid" not in strategy_name.lower():
+                if exchange_positions is None:
+                    # 交易所查询失败时降级到 SQLite
+                    logger.warning(
+                        f"Exchange position query failed for {symbol}, falling back to SQLite for duplicate check"
+                    )
+                    existing_open = self.sqlite_storage.get_all_open_records(symbol)
+                    duplicate = False
+                    opposite_conflict = False
+                    for rec in existing_open:
+                        rec_side = str(rec.get("side", "")).lower()
+                        rec_dir = DirectionUnifier.normalize(rec_side) if rec_side in ("long", "short", "buy", "sell") else ""
+                        if rec_dir and rec_dir == pos_side:
+                            duplicate = True
+                            break
+                        if rec_dir and rec_dir != pos_side and rec_dir in ("long", "short"):
+                            opposite_conflict = True
+                else:
+                    # 使用交易所持仓状态检查
+                    duplicate = False
+                    opposite_conflict = False
+                    for p in exchange_positions:
+                        if p.get("instId", "") != symbol:
+                            continue
+                        pos_qty = abs(float(p.get("pos", 0) or 0))
+                        if pos_qty <= 0:
+                            continue
+                        exchange_pos_side = p.get("posSide", "").lower()
+                        if exchange_pos_side == pos_side:
+                            duplicate = True
+                            break
+                        elif exchange_pos_side in ("long", "short"):
+                            opposite_conflict = True
+
+                if duplicate:
+                    logger.info(
+                        f"Duplicate open position blocked: {symbol} {pos_side} already exists on exchange, "
+                        f"skipping new {strategy_name} {signal_type} order"
+                    )
+                    if order_id:
+                        await self._order_queue.update_order_status(order_id, "failed")
+                    return
+                if opposite_conflict:
+                    opp_dir = DirectionUnifier.opposite(pos_side)
+                    logger.warning(
+                        f"Opposite position conflict blocked: {symbol} already has {opp_dir} position on exchange, "
+                        f"rejecting new {pos_side} {strategy_name} {signal_type} order"
+                    )
+                    if order_id:
+                        await self._order_queue.update_order_status(order_id, "failed")
+                    return
+
+            # 开仓前最大并发持仓数检查：复用并行查询结果
+            current_positions = exchange_positions
+            if current_positions is None:
+                logger.error(
+                    f"Open order rejected: exchange position state unavailable for {symbol}"
+                )
+                await self._reject_order_async(order_id, order_data, status="failed")
+                return
+
+            # S1: 简化持仓计数逻辑，统一字段名处理
+            active_count = 0
+            for p in current_positions:
+                pos_qty = float(p.get("pos") or p.get("position") or 0)
+                if abs(pos_qty) > 0:
+                    active_count += 1
+
+            # P7: 动态调整最大并发持仓数（基于账户权益）
+            # S-await: 同步函数内部调用 get_account_info（REST 阻塞），在 async 链路中
+            # 直接调用会阻塞事件循环，通过 to_thread 卸载到默认线程池
+            dynamic_max = await asyncio.to_thread(self._get_dynamic_max_positions, current_positions)
+            if active_count >= dynamic_max:
+                # P4-2: 智能优先级驱逐 - 降低置信度阈值，更积极驱逐低质量持仓
+                # S2: 类型安全访问 - 处理缺失/None/非数值类型
+                raw_priority = order_data.get("priority")
+                raw_confidence = order_data.get("confidence")
+
+                try:
+                    signal_priority = int(raw_priority) if raw_priority is not None else 2
+                except (TypeError, ValueError):
+                    signal_priority = 2
+
+                try:
+                    signal_confidence = float(raw_confidence) if raw_confidence is not None else 0.5
+                except (TypeError, ValueError):
+                    signal_confidence = 0.5
+
+                if signal_priority <= 1 and signal_confidence >= 0.70:
+                    # 高优先级+高置信度：允许超限开仓
+                    # S5: 统计优先级覆盖次数
+                    with self._stats_lock:
+                        self._execution_stats["priority_override_count"] += 1
+                    logger.info(
+                        f"Priority override: allowing {symbol} {signal_type} despite "
+                        f"full positions ({active_count}/{dynamic_max}), "
+                        f"priority={signal_priority}, confidence={signal_confidence:.2f}"
+                    )
+                elif signal_confidence >= 0.50:
+                    # P4-2: 降低置信度阈值从0.6到0.5，更积极驱逐
+                    # S5: 统计驱逐尝试
+                    with self._stats_lock:
+                        self._execution_stats["eviction_attempts"] += 1
+                    evicted = await self._try_evict_low_quality_position(
+                        current_positions, symbol, strategy_name, signal_confidence
+                    )
+                    if evicted:
+                        # S5: 统计驱逐成功
+                        with self._stats_lock:
+                            self._execution_stats["eviction_success"] += 1
+                        logger.info(
+                            f"P4-2: Position evicted to make room for {symbol} "
+                            f"({active_count}/{dynamic_max}), confidence={signal_confidence:.2f}"
+                        )
+                    else:
+                        # P4-2: 驱逐失败时，尝试强制驱逐最差持仓
+                        force_evicted = await self._try_force_evict(
+                            current_positions, symbol, strategy_name
+                        )
+                        if force_evicted:
+                            # S5: 强制驱逐也计入成功
+                            with self._stats_lock:
+                                self._execution_stats["eviction_success"] += 1
+                            logger.info(
+                                f"P4-2: Force evicted to make room for {symbol} "
+                                f"({active_count}/{dynamic_max})"
+                            )
+                        else:
+                            # S5: 统计驱逐失败
+                            with self._stats_lock:
+                                self._execution_stats["eviction_failed"] += 1
+                            logger.warning(
+                                f"Max concurrent positions reached ({active_count}/{dynamic_max}), "
+                                f"rejecting {symbol} {signal_type} from {strategy_name}"
+                            )
+                            if order_id:
+                                await self._order_queue.update_order_status(order_id, "failed")
+                            return
+                else:
+                    # S5: 低置信度直接拒绝也计入驱逐失败
+                    with self._stats_lock:
+                        self._execution_stats["eviction_failed"] += 1
+                    logger.warning(
+                        f"Max concurrent positions reached ({active_count}/{dynamic_max}), "
+                        f"rejecting {symbol} {signal_type} from {strategy_name}"
+                    )
+                    if order_id:
+                        await self._order_queue.update_order_status(order_id, "failed")
+                    return
+
+        # ============ 风控前置串行闸门（下单前最后一道校验，不可绕过）============
+        # 所有下单动作（含止损/减仓/平仓/条件单）在调用 place_order 前必须过 RiskGate
+        # 平仓/减仓信号走 is_close=True 跳过 L1 保证金检查，但保留 L4/L5 全局风控
+        # S-await: close 信号在风控超时/异常/误拒时 fail-open，止损不可被风控挂起阻塞
+        if self._risk_adjudicator is not None or self._risk_gate is not None:
+            risk_signal = {
+                "symbol": symbol,
+                "strategy_name": strategy_name,
+                "signal_type": signal_type,
+                "direction": direction,
+                "price": price,
+                "quantity": quantity,
+                "leverage": leverage,
+                "trace_id": order_data.get("trace_id", ""),  # P2: 全链路 traceID 串联
+            }
+            # P2: 优先独立风控裁决器（traceID 贯穿 + 裁决事件溯源），未注入回退 RiskGate
+            # P0-A: 风控校验为同步方法，使用 to_thread 避免阻塞事件循环
+            # S-await: 显式创建 task，超时后取消，防止 to_thread 任务泄漏
+            if self._risk_adjudicator is not None:
+                risk_task = asyncio.create_task(asyncio.to_thread(
+                    self._risk_adjudicator.adjudicate, risk_signal, is_close=is_close_signal
+                ))
+            else:
+                risk_task = asyncio.create_task(asyncio.to_thread(
+                    self._risk_gate.validate, risk_signal, is_close=is_close_signal
+                ))
+            try:
+                # S3: 添加超时保护，防止风控计算挂起
+                risk_result = await asyncio.wait_for(risk_task, timeout=self._risk_gate_timeout)
+            except asyncio.TimeoutError:
+                # 显式取消底层 to_thread 任务，防止 task 泄漏
+                # 注：阻塞 C 调用无法立即响应取消，但 asyncio 层标记为已取消，
+                # 线程跑完后结果被丢弃，不再占用事件循环资源
+                risk_task.cancel()
+                logger.error(
+                    f"RiskGate validation TIMEOUT after {self._risk_gate_timeout}s for {symbol} "
+                    f"{signal_type} from {strategy_name}"
+                )
+                self._publish_event(EventType.RISK_ALERT, {
+                    "alert_type": "risk_gate_timeout",
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "timeout_seconds": self._risk_gate_timeout,
+                    "signal_type": signal_type,
+                    "severity": "high",
+                })
+                if is_close_signal:
+                    # S-await: close 信号超时强制放行，止损不可被风控挂起阻塞
+                    logger.critical(
+                        f"RiskGate TIMEOUT for CLOSE signal {symbol} {signal_type} — "
+                        f"fail-open to allow position exit (loss > risk gate stall)"
+                    )
+                    # 不 return，继续后续下单流程
+                else:
+                    # 开仓信号：保守拒绝
+                    await self._reject_order_async(order_id, order_data, status="rejected_by_risk_gate")
+                    return
+            except Exception as e:
+                # S4: 风控异常告警 — close 信号 fail-open，开仓信号保守拒绝
+                # 异常时也取消 task（防御性）
+                risk_task.cancel()
+                logger.error(f"RiskGate validate error in _execute_order: {e}")
+                self._publish_event(EventType.RISK_ALERT, {
+                    "alert_type": "risk_gate_exception",
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "signal_type": signal_type,
+                    "severity": "high",
+                })
+                if is_close_signal:
+                    # S-await: close 信号异常强制放行，止损不可被风控异常阻塞
+                    logger.critical(
+                        f"RiskGate EXCEPTION for CLOSE signal {symbol} {signal_type} "
+                        f"({type(e).__name__}: {e}) — fail-open to allow position exit"
+                    )
+                    # 不 return，继续后续下单流程
+                else:
+                    # 开仓信号：保守拒绝（安全第一）
+                    await self._reject_order_async(order_id, order_data, status="rejected_by_risk_gate")
+                    return
+            else:
+                # 风控正常返回结果，检查是否通过
+                if not risk_result.passed:
+                    blocked_layer = risk_result.blocked_layer
+                    blocked_layer_val = blocked_layer.value if blocked_layer else "unknown"
+                    logger.warning(
+                        f"⛔ OrderExecutor risk gate BLOCKED | "
+                        f"layer={blocked_layer_val} | "
+                        f"strategy={strategy_name} | symbol={symbol} | "
+                        f"signal_type={signal_type} | is_close={is_close_signal} | "
+                        f"reason={risk_result.summary}"
+                    )
+                    if is_close_signal:
+                        # S-await: close 信号被风控误拒时强制放行 —— 风控 L4/L5 在
+                        # close 路径误判（如把平仓当开仓计日交易次数），无法平仓的
+                        # 损失通常远大于继续持有
+                        logger.critical(
+                            f"RiskGate BLOCKED CLOSE signal {symbol} {signal_type} "
+                            f"(layer={blocked_layer_val}) — fail-open to allow position exit"
+                        )
+                        self._publish_event(EventType.RISK_ALERT, {
+                            "alert_type": "risk_gate_close_fail_open",
+                            "trace_id": order_data.get("trace_id", ""),
+                            "symbol": symbol,
+                            "strategy": strategy_name,
+                            "signal_type": signal_type,
+                            "blocked_layer": blocked_layer_val,
+                            "reason": risk_result.summary,
+                            "severity": "high",
+                        })
+                        # 不 return，继续后续下单流程
+                    else:
+                        # 开仓信号：保守拒绝
+                        self._publish_event(EventType.ORDER_REJECTED, {
+                            "trace_id": order_data.get("trace_id", ""),
+                            "symbol": symbol,
+                            "strategy": strategy_name,
+                            "signal_type": signal_type,
+                            "direction": direction,
+                            "layer": "risk_gate",
+                            "reason_code": blocked_layer_val,
+                            "reason": risk_result.summary,
+                            "is_close": is_close_signal,
+                        })
+                        await self._reject_order_async(order_id, order_data, status="rejected_by_risk_gate")
+                        return
+
+        # P0: 开仓前成本分析 - 杜绝磨损型交易
+        cost_breakdown = None  # P0修复: 提前声明，后续TradeAuditor复用
+        if not is_close_signal and hasattr(self, '_trade_cost_analyzer') and self._trade_cost_analyzer:
+            try:
+                # 企业级：从策略止盈价推导真实预期盈利（而非固定默认 1%），并传入
+                # 币种真实 24h 振幅做「震荡磨损」事前校验（窄幅震荡中止盈不可达则拒绝）。
+                expected_profit_pct = self._derive_expected_profit_pct(order_data, price)
+                expected_hold_hours = self._derive_expected_hold_hours(order_data)
+                market_volatility = self._get_market_volatility(symbol)
+                should_open, cost_reason, cost_breakdown = self._trade_cost_analyzer.should_open_position(
+                    symbol=symbol, side=side, price=price, quantity=quantity,
+                    leverage=leverage, pos_side=pos_side,
+                    expected_profit_pct=expected_profit_pct,
+                    expected_hold_hours=expected_hold_hours,
+                    market_volatility=market_volatility,
+                )
+                if not should_open:
+                    logger.warning(f"TradeCostAnalyzer BLOCKED {symbol}: {cost_reason}")
+                    self._publish_event(EventType.ORDER_REJECTED, {
+                        "trace_id": order_data.get("trace_id", ""),
+                        "symbol": symbol,
+                        "strategy": strategy_name,
+                        "signal_type": signal_type,
+                        "direction": direction,
+                        "layer": "trade_cost",
+                        "reason_code": self._classify_cost_reason(cost_reason),
+                        "reason": cost_reason,
+                        "is_close": is_close_signal,
+                    })
+                    await self._reject_order_async(order_id, order_data, status="rejected_by_cost")
+                    return
+                logger.debug(f"TradeCostAnalyzer PASSED {symbol}: cost={cost_breakdown.total_cost_pct:.4%}, "
+                           f"breakeven={cost_breakdown.breakeven_price_long or cost_breakdown.breakeven_price_short:.4f}")
+            except Exception as e:
+                # P1-1: fail-closed —— 成本分析器异常时保守拒绝，杜绝磨损型交易逃逸
+                logger.error(f"TradeCostAnalyzer error for {symbol}: {e}")
+                self._publish_event(EventType.ORDER_REJECTED, {
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "signal_type": signal_type,
+                    "direction": direction,
+                    "layer": "trade_cost",
+                    "reason_code": "cost_analyzer_error",
+                    "reason": f"TradeCostAnalyzer exception: {e}",
+                    "is_close": is_close_signal,
+                })
+                await self._reject_order_async(order_id, order_data, status="rejected_by_cost")
+                return
+
+        # P0: 开仓前智能体审核 - 多维度判断
+        if not is_close_signal and hasattr(self, '_intelligent_agent') and self._intelligent_agent:
+            # P0-fast: 黑名单/策略暂停快速阻断（O(1) 字典查找，避免完整审核链超时）
+            try:
+                blocked, block_reason = self._intelligent_agent.is_signal_blocked(symbol, strategy_name)
+                if blocked:
+                    logger.warning(f"IntelligentAgent FAST-BLOCK {symbol}: {block_reason}")
+                    self._publish_event(EventType.ORDER_REJECTED, {
+                        "trace_id": order_data.get("trace_id", ""),
+                        "symbol": symbol,
+                        "strategy": strategy_name,
+                        "signal_type": signal_type,
+                        "direction": direction,
+                        "layer": "intelligent_agent_fast_path",
+                        "reason_code": "agent_blacklist_or_pause",
+                        "reason": block_reason,
+                        "is_close": is_close_signal,
+                    })
+                    await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
+                    return
+            except Exception as e:
+                logger.warning(f"Fast-path blacklist check failed, falling through to full audit: {e}")
+
+            try:
+                # P2a: 超时保护 - 智能体审核限制在 2 秒内，避免阻塞下单链路
+                # S-await: 与风控一致，显式 task + wait_for + 超时取消，防 task 泄漏
+                agent_task = asyncio.create_task(asyncio.to_thread(
+                    self._intelligent_agent.audit_signal,
+                    symbol=symbol, strategy_name=strategy_name, signal_type=signal_type,
+                    direction=direction, price=price, quantity=quantity,
+                    confidence=order_data.get("confidence", 0.5),
+                ))
+                try:
+                    agent_decision = await asyncio.wait_for(agent_task, timeout=2.0)
+                except asyncio.TimeoutError:
+                    agent_task.cancel()
+                    raise
+                if agent_decision.action == "reject":
+                    logger.warning(f"IntelligentAgent REJECTED {symbol}: {agent_decision.reason}")
+                    self._publish_event(EventType.ORDER_REJECTED, {
+                        "trace_id": order_data.get("trace_id", ""),
+                        "symbol": symbol,
+                        "strategy": strategy_name,
+                        "signal_type": signal_type,
+                        "direction": direction,
+                        "layer": "intelligent_agent",
+                        "reason_code": "agent_rejected",
+                        "reason": agent_decision.reason,
+                        "is_close": is_close_signal,
+                    })
+                    await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
+                    return
+                elif agent_decision.action == "reduce":
+                    new_qty = agent_decision.details.get("reduced_quantity", quantity * 0.5)
+                    logger.info(f"IntelligentAgent REDUCED {symbol}: {quantity:.4f} -> {new_qty:.4f} ({agent_decision.reason})")
+                    quantity = new_qty
+                elif agent_decision.action == "delay":
+                    logger.info(f"IntelligentAgent DELAYED {symbol}: {agent_decision.reason}")
+                    await self._reject_order_async(order_id, order_data, status="delayed_by_agent")
+                    return
+            except asyncio.TimeoutError:
+                # P2a: fail-closed —— 智能体审核超时，保守拒绝避免无审核开仓
+                logger.error(f"IntelligentAgent audit_signal TIMEOUT for {symbol} (>2s)")
+                self._publish_event(EventType.ORDER_REJECTED, {
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "signal_type": signal_type,
+                    "direction": direction,
+                    "layer": "intelligent_agent",
+                    "reason_code": "agent_timeout",
+                        "reason": "IntelligentAgent audit_signal exceeded 2s timeout",
+                        "is_close": is_close_signal,
+                    })
+                await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
+                return
+            except Exception as e:
+                # P1-1: fail-closed —— 智能体审核异常时保守拒绝，避免异常逃逸导致无审核开仓
+                logger.error(f"IntelligentAgent error for {symbol}: {e}")
+                self._publish_event(EventType.ORDER_REJECTED, {
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "signal_type": signal_type,
+                    "direction": direction,
+                    "layer": "intelligent_agent",
+                    "reason_code": "agent_error",
+                    "reason": f"IntelligentAgent exception: {e}",
+                    "is_close": is_close_signal,
+                })
+                await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
+                return
+
+        # P0: 开仓前交易审核 - 全链路成本/风险/信号质量审核
+        if not is_close_signal and hasattr(self, '_trade_auditor') and self._trade_auditor:
+            try:
+                # P0修复: 复用上方TradeCostAnalyzer已缓存的结果，避免重复调用
+                cost_analysis = cost_breakdown
+
+                # 获取市场状态
+                market_regime = None
+                if hasattr(self, '_intelligent_agent') and self._intelligent_agent:
+                    try:
+                        regime = self._intelligent_agent.get_market_regime(symbol)
+                        market_regime = regime.value if hasattr(regime, 'value') else str(regime)
+                    except Exception as e:
+                        logger.debug(f"Market regime query failed for {symbol}: {e}")
+
+                audit_result, audit_reason, audit_details = self._trade_auditor.pre_open_audit(
+                    symbol=symbol,
+                    strategy_name=strategy_name,
+                    signal_type=signal_type,
+                    direction=direction,
+                    price=price,
+                    quantity=quantity,
+                    leverage=leverage,
+                    confidence=order_data.get("confidence", 0.5),
+                    cost_analysis=cost_analysis,
+                    market_regime=market_regime,
+                )
+
+                if audit_result.value == "block":
+                    logger.warning(f"TradeAuditor BLOCKED {symbol} [{strategy_name}]: {audit_reason}")
+                    self._publish_event(EventType.ORDER_REJECTED, {
+                        "trace_id": order_data.get("trace_id", ""),
+                        "symbol": symbol,
+                        "strategy": strategy_name,
+                        "signal_type": signal_type,
+                        "direction": direction,
+                        "layer": "trade_auditor",
+                        "reason_code": "audit_blocked",
+                        "reason": audit_reason,
+                        "is_close": is_close_signal,
+                    })
+                    await self._reject_order_async(order_id, order_data, status="rejected_by_auditor")
+                    return
+                elif audit_result.value == "reduce":
+                    new_qty = quantity * 0.5
+                    logger.info(f"TradeAuditor REDUCED {symbol}: {quantity:.4f} -> {new_qty:.4f} ({audit_reason})")
+                    quantity = new_qty
+                elif audit_result.value == "warn":
+                    logger.warning(f"TradeAuditor WARN {symbol}: {audit_reason}")
+            except Exception as e:
+                # P1-1: fail-closed —— 交易审计异常时保守拒绝，避免无审计开仓
+                logger.error(f"TradeAuditor error for {symbol}: {e}")
+                self._publish_event(EventType.ORDER_REJECTED, {
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "signal_type": signal_type,
+                    "direction": direction,
+                    "layer": "trade_auditor",
+                    "reason_code": "auditor_error",
+                    "reason": f"TradeAuditor exception: {e}",
+                    "is_close": is_close_signal,
+                })
+                await self._reject_order_async(order_id, order_data, status="rejected_by_auditor")
+                return
+
+        # 开仓前确保交易账户余额充足（从资金账户划转）
+        if not is_close_signal:
+            required_margin = quantity * price / max(leverage, 1)
+            if not await self._ensure_trading_balance(required_margin):
+                logger.error(f"Failed to ensure trading balance for {symbol}, required_margin={required_margin:.2f}")
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "failed")
+                self._persist_order_rejected(order_data)
+                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                return
+
+        if self.config.get("execution", {}).get("acct_diag_enabled", False):
+            await self._log_account_diag()
+
+        clordid = ""
+        if self._idempotency_enabled:
+            clordid = order_data.get("clOrdId", "")
+            if not clordid:
+                _ik = build_intent_key(strategy_name, symbol, side, signal_type, f"{quantity:.4f}", time.time())
+                if self._order_intent_guard.is_duplicate(_ik):
+                    logger.info(f"Duplicate order intent skipped: {_ik}")
+                    await self._reject_order_async(order_id, order_data, status="duplicate_intent")
+                    return
+                self._order_intent_guard.mark(_ik)
+                clordid = self._generate_idempotency_key(
+                    symbol, strategy_name, signal_type
+                )
+                order_data["clOrdId"] = clordid
+
+            existing_ord_id = self._check_idempotency(clordid)
+            if existing_ord_id:
+                with self._stats_lock:
+                    self._execution_stats["duplicate_prevented"] += 1
+                logger.info(
+                    f"Duplicate order prevented: {clordid} -> {existing_ord_id}"
+                )
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "executed")
+                await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING)
+                return
+
+        with self._stats_lock:
+            self._execution_stats["total_orders"] += 1
+
+        # P10: 平仓前验证交易所实际持仓，防止 51169 幽灵平仓（策略视图有仓但交易所无仓则跳过）
+        if is_close_signal:
+            # S-await: 同步 REST 持仓查询走 to_thread，避免阻塞事件循环
+            exchange_positions = await asyncio.to_thread(self._get_positions_checked)
+            if exchange_positions is None:
+                if pos_side not in ("long", "short"):
+                    logger.error(f"Close order rejected: position query failed and pos_side unknown for {symbol}")
+                    await self._reject_order_async(order_id, order_data, status="failed")
+                    return
+                logger.critical(
+                    f"Position query failed for {symbol}; submitting only the explicitly "
+                    f"identified reduce-only close ({pos_side}) without ghost cleanup"
+                )
+                target_pos = None
+            else:
+                target_pos = None
+                for p in exchange_positions:
+                    if p.get("instId", "") == symbol:
+                        pos_qty = abs(float(p.get("pos", 0) or 0))
+                        if pos_qty > 0:
+                            target_pos = p
+                            break
+
+            sig_lower = str(signal_type).lower()
+            sl_exempt = is_close_signal and ("stop_loss" in sig_lower or sig_lower in ("stop", "sl"))
+            if exchange_positions is not None and target_pos is None:
+                if sl_exempt:
+                    # SL 豁免 ghost 跳过：仍以 reduce_only 提交，交易所无仓时被 OKX 51169 无害拒绝（不误开反向仓）
+                    logger.warning(f"P10 SL exemption: {symbol} stop-loss close without exchange position, submitting reduce-only")
+                else:
+                    logger.warning(
+                        f"P10 ghost position skip: {symbol} close signal from {strategy_name} "
+                        f"but no exchange position found, skipping order"
+                    )
+                    with self._stats_lock:
+                        self._execution_stats["ghost_close_skipped"] = self._execution_stats.get("ghost_close_skipped", 0) + 1
+                    try:  # S-await: SQLite 同步 I/O（delete_open_record）走 to_thread，避免阻塞事件循环
+                        await asyncio.to_thread(self.sqlite_storage.delete_open_record, symbol, pos_side)
+                    except Exception as e:
+                        logger.debug(f"Ghost position cleanup failed: {e}")
+                    await self._reject_order_async(order_id, order_data, status="failed")
+                    return
+
+            # P10: 校正平仓方向；target_pos 为 None（持仓查询失败）时不校正，避免 NoneType.get 崩溃
+            if target_pos is not None:
+                exchange_pos_side = target_pos.get("posSide", "")
+                if exchange_pos_side and exchange_pos_side != pos_side:
+                    logger.warning(
+                        f"P10 pos_side mismatch: {symbol} close signal pos_side={pos_side} "
+                        f"but exchange pos_side={exchange_pos_side}, correcting"
+                    )
+                    pos_side = exchange_pos_side
+                    side = "sell" if pos_side == "long" else "buy"
+
+        # 等位挂单分档（文档 5.3）：post_only + pending_price>0 时，将仓位拆分为多档 maker 挂单
+        # 在支撑/压力位附近逐档加深等回踩/反弹，避免单笔全量追行情。
+        pending_price = float(order_data.get("pending_price", 0.0) or 0.0)
+        if order_type == "post_only" and pending_price > 0 and not is_close_signal:
+            await self._place_pending_tier_orders(
+                order_data=order_data,
+                symbol=symbol,
+                side=side,
+                pos_side=pos_side,
+                quantity=quantity,
+                leverage=leverage,
+                order_type=order_type,
+                strategy_name=strategy_name,
+                signal_type=signal_type,
+                order_id=order_id,
+                pending_price=pending_price,
+                clordid=clordid,
+            )
+            return
+
+        # P-修复：IntelligentAgent/TradeAuditor 缩减的仅是局部 quantity，
+        # 必须回写 order_data，否则 _place_conditional_orders 会读取「缩减前」的
+        # order_data["quantity"]，为真实持仓挂出数量过大的止损/止盈算法单
+        # （曾导致 0.02 SOL 空头被挂合计 1.51 SOL 的 SL/TP）。
+        order_data["quantity"] = quantity
+
+        # P1: 订单指纹混淆 —— 仅开仓信号参与（平仓/止损/减仓不混淆，保证执行速度）
+        # 混淆后更新 quantity 和 price，保证下单参数与混淆结果一致
+        if (
+            not is_close_signal
+            and self._fingerprint_masker is not None
+            and self._fingerprint_masker.enabled
+        ):
+            try:
+                masked_orders = self._fingerprint_masker.mask_order(
+                    symbol=symbol,
+                    side=side,
+                    order_type=order_type,
+                    price=price,
+                    quantity=quantity,
+                )
+                if masked_orders:
+                    # 取第一个混淆后订单（拆分场景下后续订单由 masker 内部管理）
+                    masked = masked_orders[0]
+                    original_qty, original_price = quantity, price
+                    quantity = masked.quantity
+                    price = masked.price
+                    logger.debug(
+                        f"FingerprintMasker: {symbol} qty {original_qty:.6f}->{quantity:.6f}, "
+                        f"price {original_price:.4f}->{price:.4f}"
+                    )
+            except Exception as e:
+                logger.debug(f"FingerprintMasker skipped for {symbol} (fail-open): {e}")
+
+        # P0-二次价格新鲜度校验：验证链过长（风控/成本/智能体/审计等8+层）可能导致价格过期
+        # 在place_order前再次校验，避免用过期价格下单（尤其是限价单）
+        if not is_close_signal and order_type in ("limit", "post_only"):
+            try:
+                fresh_ticker = await self.okx_client.get_ticker_async(symbol)
+                if fresh_ticker:
+                    # #16: post_only 报单前穿越重挂——执行链约 10s，原挂价常已被对穿
+                    # （生产实据：SOL post_only 报出 3.5s 即被 OKX 秒撤，0 成交）。
+                    _rq = requote_post_only(price, direction,
+                                            fresh_ticker.get("bidPx", 0), fresh_ticker.get("askPx", 0)) \
+                        if order_type == "post_only" else None
+                    if _rq is not None:
+                        logger.info(f"post_only crossed, requote: {symbol} {price:.4f} -> {_rq:.4f}")
+                        price = order_data["price"] = _rq
+                    ts = fresh_ticker.get("ts")
+                    if ts:
+                        age = abs(time.time() - int(ts) / 1000.0)
+                        if age > 3.0:  # 3秒阈值（比首次校验更严格）
+                            logger.warning(
+                                f"Pre-placement price stale for {symbol}: ticker age {age:.1f}s > 3s, "
+                                f"refreshing price and slippage optimizer"
+                            )
+                            # 更新价格
+                            fresh_price = float(fresh_ticker.get("last", 0) or 0)
+                            if fresh_price > 0:
+                                # 重新计算滑点（使用最新价格）
+                                if self._slippage_optimizer and order_type == "limit":
+                                    try:
+                                        self._slippage_optimizer.update_market_data(symbol, fresh_price)
+                                        side_for_optim = "buy" if pos_side_for_leverage == "long" else "sell"
+                                        opt_price, opt_info = self._slippage_optimizer.calculate_optimal_price(
+                                            symbol, side_for_optim, fresh_price, order_type,
+                                            strategy=self._slippage_optimizer._default_strategy,
+                                            urgency=0.5
+                                        )
+                                        if opt_info.get("applied"):
+                                            price = opt_price
+                                            order_data["price"] = price
+                                            logger.debug(f"Pre-placement price refresh: {symbol} -> {price:.4f}")
+                                    except Exception:
+                                        price = fresh_price
+                                        order_data["price"] = price
+                                else:
+                                    price = fresh_price
+                                    order_data["price"] = price
+            except Exception as e:
+                logger.debug(f"Pre-placement price refresh skipped for {symbol}: {e}")
+
+        # P13: 缩减后复检 —— IntelligentAgent(2879)/TradeAuditor(2975)/FingerprintMasker(3158)
+        # 均在上方 lot-size(2397) 与 min-notional(2410) 校验「之后」修改 quantity，
+        # 缩减后可能跌破最小手数或最低名义价值，导致本应拒绝的微单被提交（51121/磨损单）。
+        # 仅开仓复检；平仓/减仓必须执行，即使跌破最小名义价值也应放行。
+        if not is_close_signal:
+            _reduced_contracts = self.okx_client.round_quantity_to_lot(
+                symbol, self.okx_client.coin_to_contracts(symbol, quantity)
+            )
+            _min_notional = self._get_min_notional(symbol, price, strategy_name)
+            if _reduced_contracts <= 0 or (quantity * price) < _min_notional:
+                logger.warning(
+                    f"Post-reduction recheck rejected {symbol}: qty={quantity:.6f} "
+                    f"contracts={_reduced_contracts} notional={quantity * price:.2f} "
+                    f"min_notional={_min_notional:.2f} (strategy={strategy_name})"
+                )
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "failed")
+                self._persist_order_rejected(order_data)
+                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                return
+            # 回写取整后的币数，保证提交数量与 lot-size 对齐（place_order 内部再转张数）
+            order_data["quantity"] = self.okx_client.contracts_to_coins(symbol, _reduced_contracts)
+            quantity = order_data["quantity"]
+
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self.okx_client.place_order,
+                    symbol=symbol,
+                    side=side,
+                    order_type=order_type,
+                    quantity=quantity,
+                    price=price,
+                    leverage=leverage,
+                    pos_side=pos_side,
+                    reduce_only=is_close_signal,
+                    clOrdId=clordid if self._idempotency_enabled else "",
+                ),
+                timeout=15.0,
+            )
+
+            # place_order 现在失败时返回 {"_failed": True, "sCode": "..."}，成功返回带 ordId 的 dict
+            is_failed = isinstance(result, dict) and result.get("_failed", False)
+            exchange_order_id = result.get("ordId", "") if isinstance(result, dict) and not is_failed else ""
+
+            if not is_failed and exchange_order_id:
+                logger.info(f"Order executed: {exchange_order_id}, {direction} {symbol} @ {price:.4f}")
+                self._reset_symbol_fail(symbol, strategy_name)  # 成功后重置失败计数
+                if not is_close_signal:
+                    self._record_open_accepted(strategy_name)
+
+                # P1 埋点：下单成功 → 发布 ORDER_PLACED 事件（事件溯源落盘）
+                self._publish_event(EventType.ORDER_PLACED, {
+                    "symbol": symbol,
+                    "exchange_order_id": exchange_order_id,
+                    "direction": direction,
+                    "pos_side": pos_side,
+                    "side": side,
+                    "order_type": order_type,
+                    "signal_type": signal_type,
+                    "strategy_name": strategy_name,
+                    "quantity": quantity,
+                    "price": price,
+                    "leverage": leverage,
+                    "reduce_only": is_close_signal,
+                    "trace_id": order_data.get("trace_id", ""),
+                })
+
+                # 记录幂等键
+                if self._idempotency_enabled and clordid:
+                    self._record_idempotency_key(clordid, exchange_order_id)
+
+                self._active_orders[exchange_order_id] = {
+                    **order_data,
+                    "status": "pending",
+                    "exchange_order_id": exchange_order_id,
+                    "filled_price": 0,
+                    "create_time": datetime.now(),
+                    "slippage_offset_applied": slippage_offset_applied,  # 滑点优化记录
+                    "clOrdId": clordid,  # 幂等键
+                    "reduce_only": is_close_signal,  # P1 埋点修正：持久化正确平仓标记，供成交埋点发布平仓事件
+                }
+
+                # 方案A：活跃订单落盘（fill 回执丢失根因修复）
+                self._persist_active_order(exchange_order_id, self._active_orders[exchange_order_id])
+
+                # 订单受理（INIT → PENDING）落盘 + 回填交易所 order_id（重启挂单丢失修复）
+                self._persist_order_pending(order_data, exchange_order_id)
+
+                try:
+                    await self._lifecycle_manager.set_exchange_order_id(order_id, exchange_order_id)
+                    await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING, OrderPhase.TRACKING)
+
+                    # margin_used 需在两个分支外定义：capital_manager 锁定资金时也依赖它
+                    margin_used = quantity * price / leverage if leverage else quantity * price
+
+                    if self._account_manager:
+                        self._account_manager.notify_order_placed(strategy_name, margin_used)
+
+                    # P0-2: 挂单锁定资金（防止可用资金高估导致超额下单）
+                    if self._capital_manager is not None and margin_used > 0:
+                        try:
+                            locked = self._capital_manager.lock_funds(symbol, margin_used)
+                            if locked:
+                                self._order_locked_amounts[exchange_order_id] = {
+                                    "amount": margin_used,
+                                    "symbol": symbol,
+                                }
+                        except Exception as _lock_err:
+                            logger.debug(f"lock_funds error for {exchange_order_id}: {_lock_err}")
+
+                    # 通过路径：记录交易到五层风控（L4单日开仓次数跟踪）
+                    if self._risk_gate is not None:
+                        try:
+                            self._risk_gate.record_trade()
+                        except Exception as _rg_err:
+                            logger.debug(f"RiskGate record_trade error: {_rg_err}")
+
+                    if order_id:
+                        await self._order_queue.update_order_status(order_id, "executed")
+
+                    # 修复2：优先用成交回报价（avgPx/fillPx）作为 TP/SL 计算基准，
+                    # 而非信号/限价 price（滑点会使限价偏离真实成交价，导致 TP/SL 挂错侧）。
+                    fill_px = 0.0
+                    fill_sz = 0.0
+                    order_state = ""
+                    if isinstance(result, dict):
+                        try:
+                            fill_px = float(result.get("avgPx") or result.get("fillPx") or 0.0)
+                            fill_sz = float(result.get("fillSz") or result.get("accFillSz") or 0.0)
+                        except (TypeError, ValueError):
+                            fill_px = 0.0
+                            fill_sz = 0.0
+
+                    # P0-部分成交跟踪：限价单初始回报可能无成交信息，延迟查询订单详情
+                    # 避免用下单数量而非实际成交数量挂TP/SL，导致超挂或挂错侧
+                    if order_type in ("limit", "post_only") and fill_px <= 0 and fill_sz <= 0:
+                        try:
+                            # P0: 自适应轮询替代固定1s等待 — 指数退避 50/100/200ms(最长350ms)，成交即退出
+                            _poll_delays = (0.05, 0.1, 0.2)
+                            for _poll_i, _poll_delay in enumerate(_poll_delays):
+                                await asyncio.sleep(_poll_delay)
+                                order_details = await asyncio.wait_for(
+                                    asyncio.to_thread(
+                                        self.okx_client.get_order_details,
+                                        symbol, exchange_order_id
+                                    ),
+                                    timeout=self._exchange_api_timeout
+                                )
+                                if order_details:
+                                    fill_px = float(order_details.get("avgPx") or order_details.get("fillPx") or 0.0)
+                                    fill_sz = float(order_details.get("fillSz") or order_details.get("accFillSz") or 0.0)
+                                    order_state = order_details.get("state", "")
+                                    if fill_px > 0 or fill_sz > 0:
+                                        logger.info(
+                                            f"Partial fill detected for {symbol}: "
+                                            f"fill_px={fill_px:.4f}, fill_sz={fill_sz}, state={order_state} "
+                                            f"(poll={_poll_i+1})"
+                                        )
+                                        break
+                                    elif order_state == "canceled":
+                                        logger.warning(f"Order {exchange_order_id} for {symbol} was canceled")
+                                        break
+                                    elif order_state in ("live", "partially_filled"):
+                                        continue
+                                    else:
+                                        break
+                        except Exception as query_err:
+                            logger.debug(f"Order details query failed for {symbol}: {query_err}")
+                    if fill_px > 0:
+                        order_data["entry_price"] = fill_px
+
+                    # 用实际成交张数（fillSz）校准 order_data["quantity"]（币数），避免市价单部分成交超挂 TP/SL
+                    if fill_sz > 0:
+                        actual_coins = self.okx_client.contracts_to_coins(symbol, fill_sz)
+                        order_qty = float(order_data.get("quantity", 0) or 0)
+                        if 0 < actual_coins <= order_qty:
+                            order_data["quantity"] = actual_coins
+
+                    # 限价单下单回报常缺 fillSz/avgPx：仅当市价单或已有成交时才用持仓查询回填，
+                    # 未成交限价单（fill_sz=fill_px=0）跳过，避免旧持仓数据覆盖订单参数（P0-竞态修复）。
+                    is_limit_unfilled = (
+                        order_type in ("limit", "post_only")
+                        and fill_sz <= 0
+                        and fill_px <= 0
+                    )
+                    if not is_close_signal and (fill_sz <= 0 or fill_px <= 0) and not is_limit_unfilled:
+                        try:
+                            positions = self._get_positions_checked()
+                            if positions is None:
+                                logger.warning(
+                                    f"Position backfill unavailable for {symbol}; "
+                                    "keeping order fill values"
+                                )
+                                positions = []
+                            for p in positions:
+                                if p.get("instId") != symbol:
+                                    continue
+                                p_side = p.get("posSide", "")
+                                if pos_side and p_side and p_side != pos_side:
+                                    continue
+                                pos_qty = float(p.get("pos", 0) or 0)
+                                if abs(pos_qty) <= 0:
+                                    continue
+                                order_qty = float(order_data.get("quantity", 0) or 0)
+                                if fill_sz <= 0:
+                                    backfill_coins = self.okx_client.contracts_to_coins(symbol, abs(pos_qty))
+                                    if 0 < backfill_coins <= order_qty:
+                                        order_data["quantity"] = backfill_coins
+                                if fill_px <= 0:
+                                    avg_px = float(p.get("avgPx", 0) or 0)
+                                    if avg_px > 0:
+                                        order_data["entry_price"] = avg_px
+                                break
+                        except Exception as e:
+                            logger.warning(f"Position-based fill backfill failed for {symbol}: {e}")
+                    elif is_limit_unfilled:
+                        logger.debug(
+                            f"Skipping fill backfill for unfilled limit order {symbol} "
+                            f"(order_type={order_type}, fill_sz={fill_sz}, fill_px={fill_px})"
+                        )
+
+                    defer_conditional = is_limit_unfilled
+                    if defer_conditional and str(order_state).lower() not in ("canceled", "cancelled"):
+                        self._defer_conditional(exchange_order_id, order_data, symbol, prefetched_ticker)
+
+                    # P0-后置操作超时保护：条件单+落盘必须 5s 内完成，避免订单已成交而本地状态不一致
+                    try:
+                        await asyncio.wait_for(
+                            self._post_order_operations(
+                                order_data=order_data,
+                                exchange_order_id=exchange_order_id,
+                                is_close_signal=is_close_signal,
+                                symbol=symbol,
+                                strategy_name=strategy_name,
+                                direction=direction,
+                                order_type=order_type,
+                                signal_type=signal_type,
+                                quantity=quantity,
+                                price=price,
+                                leverage=leverage,
+                                fill_px=fill_px,
+                                prefetched_ticker=prefetched_ticker,
+                                defer_conditional=defer_conditional,
+                            ),
+                            timeout=5.0
+                        )
+                    except asyncio.TimeoutError:
+                        logger.error(
+                            f"Post-order operations TIMEOUT for {symbol} (order {exchange_order_id} already placed). "
+                            f"Conditional orders may not be placed. Manual intervention may be required."
+                        )
+                        # 订单已成交，不能回滚，只能记录异常
+                        self._publish_event(EventType.ORDER_PLACED, {
+                            "symbol": symbol,
+                            "exchange_order_id": exchange_order_id,
+                            "warning": "post_order_timeout",
+                            "trace_id": order_data.get("trace_id", ""),
+                        })
+                    except Exception as post_ord_err:
+                        logger.error(f"Post-order update failed (order already placed): {post_ord_err}")
+                except Exception as post_block_err:
+                    logger.error(f"Post-execution block failed for {symbol}: {post_block_err}")
+            else:
+                # place_order 返回 None 的唯一场景：数量低于 lot size（round_quantity_to_lot 返回 <=0）
+                # 该情况不可重试（重试数量不变），直接标记失败避免反复无效重试
+                if result is None:
+                    logger.warning(
+                        f"Order rejected: {direction} {symbol} quantity below minimum lot size, "
+                        f"skipping retry (insufficient position sizing)"
+                    )
+                    self._record_symbol_fail(symbol, "quantity_below_lot", strategy_name)
+                    await self._lifecycle_manager.record_error(
+                        order_id, "QUANTITY_BELOW_LOT", "quantity below minimum lot size"
+                    )
+                    await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                    if order_id:
+                        await self._order_queue.update_order_status(order_id, "failed")
+                    self._persist_order_rejected(order_data)
+                    return
+
+                # 解析错误码（place_order 现在返回包含 sCode 的 dict）
+                error_code = ""
+                error_msg = ""
+                if isinstance(result, dict):
+                    error_code = result.get("sCode", "") or result.get("code", "")
+                    error_msg = result.get("sMsg", "")
+
+                logger.error(f"Order execution failed: {direction} {symbol} (sCode={error_code}, msg={error_msg})")
+
+                # P0-熔断器：记录失败，累计到阈值时触发熔断
+                await self._circuit_breaker_record_failure(symbol, f"{error_code}: {error_msg}")
+
+                # P0-Post-only拒绝降级：post_only单被拒（会立即成交）时，自动降级为limit单重试
+                # OKX错误码：51008(余额不足)或51279(价格会立即成交)时触发降级
+                if order_type == "post_only" and error_code in ("51008", "51279", "51121"):
+                    # 强制 maker 纪律：grid entry_post_only 的单子穿价/被拒时放弃本次入场，
+                    # 不调价、不降级 limit/market 追单，等待下一信号周期重新挂单
+                    if order_data.get("_maker_only"):
+                        logger.info(
+                            f"MakerOnly: {symbol} {side} post_only 被拒(error={error_code})，"
+                            f"按强制 maker 纪律放弃本次入场（不追单），等待下一信号周期"
+                        )
+                        if order_id:
+                            try:
+                                await self._order_queue.update_order_status(order_id, "failed")
+                            except Exception:
+                                pass
+                        self._persist_order_rejected(order_data)
+                        return
+                    logger.info(
+                        f"Post-only rejected for {symbol} (error={error_code}), "
+                        f"falling back to limit order with adjusted price"
+                    )
+                    # 调整价格：买入提高0.1%，卖出降低0.1%，确保能成交
+                    adjusted_price = price
+                    if side == "buy":
+                        adjusted_price = round(price * 1.001, get_price_precision(symbol))
+                    elif side == "sell":
+                        adjusted_price = round(price * 0.999, get_price_precision(symbol))
+
+                    # 更新order_data并重新执行
+                    order_data["order_type"] = "limit"
+                    order_data["price"] = adjusted_price
+                    logger.info(f"Retrying {symbol} as limit order: {price:.4f} -> {adjusted_price:.4f}")
+
+                    # 直接递归调用_execute_order，不增加重试次数（这是降级而非重试）
+                    await self._execute_order(order_data)
+                    return
+
+                # ── 增强错误分类：区分可重试/不可重试 ──
+                retryable = self._classify_error(error_code, error_msg)
+
+                # 平仓订单失败时，检查是否因为无持仓（51169），自动清理策略状态
+                if is_close_signal:
+                    # 51169明确表示交易所无对应持仓，无论本地验证结果如何，必须清理
+                    if error_code == "51169":
+                        logger.warning(f"Close signal 51169 for {symbol} pos_side={pos_side}: exchange has no position, cleaning up strategy state")
+                        await self._cleanup_orphaned_position(symbol, strategy_name)
+                        # 同时清除该symbol的防重复触发标记
+                        self._stop_pending.discard(f"{symbol}:long")
+                        self._stop_pending.discard(f"{symbol}:short")
+                        await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
+                        await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                        if order_id:
+                            await self._order_queue.update_order_status(order_id, "failed")
+                        self._persist_order_rejected(order_data)
+                        return
+                    # 其他平仓错误：检查持仓是否存在
+                    has_position = await self._verify_position_exists(symbol, direction, pos_side)
+                    if not has_position:
+                        logger.warning(f"No position found for {symbol} pos_side={pos_side} dir={direction}, cleaning up strategy state")
+                        await self._cleanup_orphaned_position(symbol, strategy_name)
+                        if order_id:
+                            await self._order_queue.update_order_status(order_id, "failed")
+                        self._persist_order_rejected(order_data)
+                        return  # 不重试无效平仓订单
+
+                # 资金不足（51008）/ 数量不符合lot size（51121）/ 仓位限制（51100+）/ 无效平仓（51169）等不可重试错误
+                non_retryable_codes = {"51008", "51121", "51100", "51101", "51102", "51103", "51104", "51105", "51106", "51169"}
+                if error_code in non_retryable_codes:
+                    logger.warning(f"Non-retryable error {error_code} for {symbol}, skipping retry")
+                    self._record_symbol_fail(symbol, f"error_{error_code}", strategy_name)
+                    await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
+                    await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                    if order_id:
+                        await self._order_queue.update_order_status(order_id, "failed")
+                    self._persist_order_rejected(order_data)
+                    return
+
+                # ── 增强：可重试错误使用指数退避 ──
+                if retryable:
+                    with self._stats_lock:
+                        self._execution_stats["retry_count"] += 1
+                    self._record_symbol_fail(symbol, f"retryable_{error_code}", strategy_name)
+                    await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
+                    if order_id:
+                        await self._order_queue.update_order_status(order_id, "failed")
+                    attempt = await self._order_queue.get_order_attempts(order_id)
+                    await self._retry_order(order_data, attempt + 1, retryable)
+                    return
+
+                # 其他错误：记录失败但允许重试（使用默认退避）
+                self._record_symbol_fail(symbol, f"error_{error_code}", strategy_name)
+                await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "failed")
+                attempt = await self._order_queue.get_order_attempts(order_id)
+                await self._retry_order(order_data, attempt + 1)
+
+        except asyncio.TimeoutError:
+            logger.error(f"Order execution timeout for {symbol} (>15s)")
+            self._record_symbol_fail(symbol, "timeout", strategy_name)
+
+            # P0-熔断器：超时也计入失败
+            await self._circuit_breaker_record_failure(symbol, "order_execution_timeout")
+
+            # P0-超时订单状态验证：查询交易所确认订单是否已成交，避免重复下单
+            # 超时可能发生在：1)订单已成交但响应丢失 2)订单已挂单但未成交 3)订单未到达交易所
+            timeout_filled = False
+            try:
+                # 使用幂等键直接查交易所（get_order 支持 clOrdId 入参；历史 bug：本地
+                # trade_records.id 与 clOrdId 不同源，比对恒为假，消歧从未生效）
+                clordid = order_data.get("clOrdId", "")
+                if clordid and self._idempotency_enabled:
+                    detail = await asyncio.to_thread(self.okx_client.get_order, symbol, "", clordid)
+                    state = str((detail or {}).get("state", "")).lower()
+                    if state and state != "canceled":
+                        # 交易所确认该 clOrdId 存在且未撤销（filled/partially/live）：重试会重复下单
+                        timeout_filled = True
+                        logger.warning(
+                            f"Timeout order {symbol} clOrdId={clordid} exchange state={state}, "
+                            f"skipping retry to prevent duplicate"
+                        )
+
+                # 如果DB未找到，查询交易所持仓变化（保守策略）
+                if not timeout_filled:
+                    exchange_positions = self._get_positions_checked()
+                    if exchange_positions is not None:
+                        for p in exchange_positions:
+                            if p.get("instId", "") != symbol:
+                                continue
+                            pos_qty = abs(float(p.get("pos", 0) or 0))
+                            if pos_qty > 0:
+                                # 持仓存在，可能是超时订单成交了
+                                # 但不确定是新订单还是旧订单，保守处理：记录警告但不重试
+                                logger.warning(
+                                    f"Timeout order {symbol} position exists (qty={pos_qty}), "
+                                    f"uncertain if from this order. Skipping retry to prevent duplicate."
+                                )
+                                timeout_filled = True
+                                break
+            except Exception as query_err:
+                logger.debug(f"Timeout order status query failed for {symbol}: {query_err}")
+
+            if timeout_filled:
+                # 订单已成交，不重试，标记为成功
+                await self._lifecycle_manager.record_error(
+                    order_id, "TIMEOUT_BUT_FILLED",
+                    "Order timed out but appears to have filled"
+                )
+                await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING)
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "executed")
+                return
+
+            # 确认未成交，正常重试
+            await self._lifecycle_manager.record_error(order_id, "TIMEOUT", "API call exceeded 15s limit")
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            attempt = await self._order_queue.get_order_attempts(order_id)
+            await self._retry_order(order_data, attempt + 1)
+
+        except Exception as e:
+            logger.error(f"Error executing order: {e}")
+            self._record_symbol_fail(symbol, "exception", strategy_name)
+
+            # P0-熔断器：异常也计入失败
+            await self._circuit_breaker_record_failure(symbol, f"exception: {e}")
+
+            await self._lifecycle_manager.record_error(order_id, "EXCEPTION", str(e))
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            attempt = await self._order_queue.get_order_attempts(order_id)
+            err_type = self._classify_error("", str(e))
+            await self._retry_order(order_data, attempt + 1, err_type)
+

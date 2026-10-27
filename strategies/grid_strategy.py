@@ -4,7 +4,7 @@ import math
 import time
 import numpy as np
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
@@ -13,6 +13,61 @@ from configs.settings import get_symbol_config
 from utils.helpers import calculate_take_profit, calculate_stop_loss, validate_tp_sl_prices, calculate_tp_sl_from_atr, get_price_precision, map_market_state_to_regime
 from utils.state_persistence import PersistentStrategy
 from risk.dynamic_allocator import AdaptiveKelly
+
+
+def compute_grid_trend_direction(closes: List[float], atr: float = 0.0) -> tuple:
+    """P32 网格趋势判定（纯计算，回测/实盘同构）。
+
+    生产 GridStrategy._detect_grid_trend 与回测 BacktestEngine.run_grid_with_candles
+    必须共用同一口径，杜绝"回测一套趋势过滤、实盘另一套"导致的参数验证失效
+    （2026-10 回测 +153U vs 实盘 -14U 背离的根因之一）。
+
+    输入：
+        closes: 最近至少 20 根 1H K线收盘价（函数取末 25 根）
+        atr:    ATR 绝对值（0 表示无 ATR 数据，退化为斜率百分比判定）
+    返回：
+        (direction, strength)：direction ∈ {"up","down","sideways"}，strength ∈ [0,1]
+    规则（与生产历史实现逐行对齐）：
+        - EMA20 最近 5 根斜率
+        - 有 ATR：strength = |slope| / (atr/price * 5)，无 ATR：|slope| * 100
+        - strength < 0.15 → sideways 且 strength 归零
+    """
+    try:
+        if not closes:
+            return "sideways", 0.0
+        prices = [float(c) for c in closes[-25:] if math.isfinite(float(c))]
+        if len(prices) < 20:
+            return "sideways", 0.0
+
+        ema_period = 20
+        multiplier = 2 / (ema_period + 1)
+        ema = prices[0]
+        ema_values = [ema]
+        for price in prices[1:]:
+            ema = (price - ema) * multiplier + ema
+            ema_values.append(ema)
+
+        if len(ema_values) >= 5:
+            slope = (ema_values[-1] - ema_values[-5]) / ema_values[-5] if ema_values[-5] else 0.0
+        else:
+            slope = 0.0
+        if not math.isfinite(slope):
+            return "sideways", 0.0
+
+        atr_val = float(atr) if math.isfinite(float(atr)) else 0.0
+        current_price = prices[-1]
+        if atr_val > 0 and current_price > 0:
+            atr_pct = atr_val / current_price
+            normalized_strength = min(1.0, abs(slope) / (atr_pct * 5)) if atr_pct > 0 else 0.0
+        else:
+            normalized_strength = min(1.0, abs(slope) * 100)
+
+        if normalized_strength < 0.15:
+            return "sideways", 0.0
+        return ("up" if slope > 0 else "down"), normalized_strength
+    except Exception:
+        return "sideways", 0.0
+
 
 class GridStrategy(PersistentStrategy):
     def __init__(self, config: Dict[str, Any], okx_client, redis_cache):
@@ -50,6 +105,10 @@ class GridStrategy(PersistentStrategy):
         self._atr_cache: Dict[str, float] = {}
         self._volume_profile_cache: Dict[str, Dict[str, float]] = {}
         self._trend_bias_cache: Dict[str, Dict[str, Any]] = {}
+        # P0-1: 市场数据新鲜度 {symbol: {"latest_bar_ts": ms, "bar_seconds": int, "updated": float}}
+        # 网络长时间降级时 K线客户端会返回陈旧缓存，EMA/ATR 冻结导致逆势开单（2026-10-11 ARB 双止损根因）
+        self._market_data_freshness: Dict[str, Dict[str, float]] = {}
+        self._stale_data_warned_at: Dict[str, float] = {}
         self._dx_history: Dict[str, List[float]] = {}
         # P33: 退出后冷却追踪 {symbol: exit_timestamp}
         self._last_exit_time: Dict[str, float] = {}
@@ -61,7 +120,55 @@ class GridStrategy(PersistentStrategy):
             self._post_exit_cooldown = 30.0
         if not math.isfinite(self._post_exit_cooldown) or self._post_exit_cooldown < 0:
             self._post_exit_cooldown = 30.0
-        
+
+        # StoplossGuard（对标 Freqtrade）：时间窗口内同 symbol 连续止损达 N 次 → 锁定更久。
+        # post_exit_cooldown 只有"时间"维度（单次 30s），缺"次数"维度 —— 2026-10-11 ARB
+        # 1 小时内连续 2 笔止损（-1.15U），第二次止损后仍按固定 30s 冷却快速重开。
+        self._stoploss_streak: Dict[str, List[float]] = {}   # {symbol: [窗口内亏损退出时间戳]}
+        self._stoploss_guard_until: Dict[str, float] = {}    # {symbol: 锁定截止时间戳}
+        _slg_window = grid_cfg.get("stoploss_guard_window", 3600)
+        _slg_max_stops = grid_cfg.get("stoploss_guard_max_stops", 2)
+        _slg_lock_sec = grid_cfg.get("stoploss_guard_lock_sec", 1800)
+        try:
+            self._stoploss_guard_window = max(float(_slg_window), 60.0)
+        except (TypeError, ValueError):
+            self._stoploss_guard_window = 3600.0
+        try:
+            self._stoploss_guard_max_stops = max(int(_slg_max_stops), 1)
+        except (TypeError, ValueError):
+            self._stoploss_guard_max_stops = 2
+        try:
+            self._stoploss_guard_lock_sec = max(float(_slg_lock_sec), 60.0)
+        except (TypeError, ValueError):
+            self._stoploss_guard_lock_sec = 1800.0
+
+        # LowProfitPairs（对标 Freqtrade）：逐币滚动期望值熔断。
+        # 实测 grid 全量 1155 笔均值 -0.0124 USDT/笔、胜率 35%、盈亏比 0.95，属结构性
+        # 负期望；单个 symbol 在窗口内样本足够且平均每笔失血超过阈值 → 暂停该币种开新仓，
+        # 锁定期满后用最新窗口重评（转正自动解锁），避免把"参数失效的币"无限交易下去。
+        self._symbol_exit_pnl: Dict[str, List[tuple]] = {}  # {symbol: [(exit_ts, pnl_usdt), ...]}
+        self._low_profit_locked_until: Dict[str, float] = {}
+        self._low_profit_history_loaded = False
+        _lp_cfg = grid_cfg
+        self._low_profit_enabled = bool(_lp_cfg.get("low_profit_enabled", True))
+        try:
+            self._low_profit_min_trades = max(int(_lp_cfg.get("low_profit_min_trades", 20)), 5)
+        except (TypeError, ValueError):
+            self._low_profit_min_trades = 20
+        try:
+            self._low_profit_window_hours = max(float(_lp_cfg.get("low_profit_window_hours", 168)), 1.0)
+        except (TypeError, ValueError):
+            self._low_profit_window_hours = 168.0
+        # 平均每笔期望（USDT）低于该值才锁定；-0.003 给噪声留容差，结构性失血(实测-0.0124)必触发
+        try:
+            self._low_profit_exp_threshold = float(_lp_cfg.get("low_profit_exp_threshold", -0.003))
+        except (TypeError, ValueError):
+            self._low_profit_exp_threshold = -0.003
+        try:
+            self._low_profit_relock_sec = max(float(_lp_cfg.get("low_profit_relock_sec", 3600)), 60.0)
+        except (TypeError, ValueError):
+            self._low_profit_relock_sec = 3600.0
+
         self._grid_pending_at: Dict[str, Dict[int, float]] = {}  # {symbol: {grid_index: pending_timestamp}}
 
         # ghost_close 专项 Phase 4: 成交回执驱动仓位写入开关（false=回退到旧的乐观 pending 标记）
@@ -184,6 +291,10 @@ class GridStrategy(PersistentStrategy):
         # P13: 网格重建冷却 {symbol: last_rebuild_timestamp}
         self._grid_rebuild_cooldown: Dict[str, float] = {}
         self._grid_rebuild_cooldown_seconds = config["strategies"]["grid"].get("grid_rebuild_cooldown_seconds", 120)  # R78: 300→120
+        # 重建频率限制：{symbol: [timestamps]} — 防止 rebuild→timeout→rollback→rebuild 无限循环
+        self._grid_rebuild_history: Dict[str, list] = {}
+        self._grid_rebuild_max_per_window = 3
+        self._grid_rebuild_window_seconds = 600
 
         # 多级止盈配置
         self._tp1_ratio = config["strategies"]["grid"].get("tp1_ratio", 0.4)
@@ -424,6 +535,47 @@ class GridStrategy(PersistentStrategy):
             logger.warning(f"Grid: failed to query existing margin for {symbol}; refusing new exposure: {e}")
             return None
 
+    def _get_symbol_net_position(self, symbol: str) -> Optional[Dict[str, Any]]:
+        """P0-3: 查询交易所端该 symbol 的净持仓（多空分别汇总后取数量占优方）。
+
+        返回 {"side": "long"/"short", "avg_px": float, "qty": float}；
+        无持仓或查询失败返回 None（调用方按 fail-open 处理，margin 查询另有 fail-closed 兜底）。
+        """
+        try:
+            positions = self.okx_client.get_positions()
+            if not positions:
+                return None
+            long_qty = 0.0
+            short_qty = 0.0
+            long_cost = 0.0  # qty * avgPx 累加，用于反推加权均价
+            short_cost = 0.0
+            for p in positions:
+                if p.get("instId", "") != symbol:
+                    continue
+                raw_pos = float(p.get("pos", 0) or 0)
+                qty = abs(raw_pos)
+                if qty <= 0:
+                    continue
+                avg_px = float(p.get("avgPx", 0) or 0)
+                if avg_px <= 0:
+                    continue
+                pos_side = str(p.get("posSide", "") or "").lower()
+                is_long = pos_side == "long" if pos_side in ("long", "short") else raw_pos > 0
+                if is_long:
+                    long_qty += qty
+                    long_cost += qty * avg_px
+                else:
+                    short_qty += qty
+                    short_cost += qty * avg_px
+            if long_qty <= 0 and short_qty <= 0:
+                return None
+            if long_qty >= short_qty:
+                return {"side": "long", "avg_px": long_cost / long_qty, "qty": long_qty}
+            return {"side": "short", "avg_px": short_cost / short_qty, "qty": short_qty}
+        except Exception as e:
+            logger.warning(f"Grid: net position query failed for {symbol}: {e}")
+            return None
+
     def apply_param_update(self, params: Dict[str, Any]):
         """热更新策略参数（由StrategyOptimizer调用，无需重启）
         params: 参数字典，键为参数名，值为新值
@@ -454,6 +606,15 @@ class GridStrategy(PersistentStrategy):
             "min_signal_quality": "_min_signal_quality",
             "trend_mode_cooldown": "_trend_mode_cooldown",
             "post_exit_cooldown": "_post_exit_cooldown",
+            # StoplossGuard: 连续止损保护参数热更新
+            "stoploss_guard_window": "_stoploss_guard_window",
+            "stoploss_guard_max_stops": "_stoploss_guard_max_stops",
+            "stoploss_guard_lock_sec": "_stoploss_guard_lock_sec",
+            # LowProfitPairs: 逐币期望值熔断参数热更新
+            "low_profit_min_trades": "_low_profit_min_trades",
+            "low_profit_window_hours": "_low_profit_window_hours",
+            "low_profit_exp_threshold": "_low_profit_exp_threshold",
+            "low_profit_relock_sec": "_low_profit_relock_sec",
             # 生产级各币种网格状态管理
             "coin_health_check_interval": "_coin_health_check_interval",
             "coin_health_max_errors": "_coin_health_max_errors",
@@ -516,6 +677,9 @@ class GridStrategy(PersistentStrategy):
             "_coin_paused": self._coin_paused,
             "_coin_lifecycle": self._coin_lifecycle,
             "_grid_performance": self._grid_performance,
+            # P1-32: 日亏熔断状态必须持久化——否则亏损日重启后熔断静默失效继续开仓
+            "_daily_pnl": self._daily_pnl,
+            "_daily_pnl_date": str(self._daily_pnl_date) if self._daily_pnl_date else None,
         }
 
     @staticmethod
@@ -560,6 +724,24 @@ class GridStrategy(PersistentStrategy):
         self._coin_paused = state.get("_coin_paused", {}) or {}
         self._coin_lifecycle = state.get("_coin_lifecycle", {}) or {}
         self._grid_performance = state.get("_grid_performance", {}) or {}
+        # P1-32: 恢复日亏熔断状态；日期已跨天则重置（与 _track_daily_pnl 同口径）
+        try:
+            restored_date_raw = state.get("_daily_pnl_date")
+            restored_date = date.fromisoformat(restored_date_raw) if restored_date_raw else None
+            if restored_date and restored_date == date.today():
+                self._daily_pnl = float(state.get("_daily_pnl", 0.0) or 0.0)
+                self._daily_pnl_date = restored_date
+                if self._daily_pnl < 0:
+                    logger.warning(
+                        f"Grid daily loss state restored: _daily_pnl={self._daily_pnl:.2f} "
+                        f"(熔断状态跨重启保留)"
+                    )
+            else:
+                self._daily_pnl = 0.0
+                self._daily_pnl_date = date.today()
+        except Exception:
+            self._daily_pnl = 0.0
+            self._daily_pnl_date = date.today()
         logger.info(
             f"Grid state restored: {len(self._grids)} symbols, "
             f"{len(self._pending_orders)} pending, {len(self._stop_loss_orders)} SL orders, "
@@ -590,9 +772,13 @@ class GridStrategy(PersistentStrategy):
             await asyncio.sleep(300)
 
     async def _update_atr(self, symbol: str):
-        klines = await self.okx_client.get_kline_async(symbol, "1H", limit=self._atr_period + 10)
+        # P0-24: limit 必须>=60，否则 len(closes)<50 时 EMA50 退化为最新收盘价，
+        # trend_strength 变成 |EMA20-现价|/现价（非趋势强度），方向感知网格被误导
+        klines = await self.okx_client.get_kline_async(symbol, "1H", limit=max(60, self._atr_period + 10))
         if len(klines) < self._atr_period + 1:
             return
+        # P0-1: 记录K线新鲜度（1H bar=3600s），供开仓门控 fail-closed
+        self._mark_market_data(symbol, klines, 3600)
         
         try:
             highs = np.array([float(kline[2]) for kline in klines])
@@ -606,53 +792,58 @@ class GridStrategy(PersistentStrategy):
             
             tr_values = []
             for i in range(1, len(highs)):
-                tr = max(highs[i] - lows[i], 
-                         abs(highs[i] - closes[i-1]), 
+                tr = max(highs[i] - lows[i],
+                         abs(highs[i] - closes[i-1]),
                          abs(lows[i] - closes[i-1]))
                 tr_values.append(tr)
-            
+
             if not tr_values:
                 return
-            
-            atr = np.mean(tr_values[-self._atr_period:])
-            
+
+            # P1-25: 改用 Wilder 平滑（与 donchian_breakout_strategy._wilder_adx 同口径）。
+            # 原简单均值 SMA-ATR 与 Wilder-ATR 差 10-15%，导致 _get_effective_martingale_layers
+            # 的 atr_ratio 阈值(0.02/0.03)与各模块 ATR 判断口径不一致。
+            atr = tr_values[0]
+            wilder_n = max(1, self._atr_period)
+            for tr in tr_values[1:]:
+                atr = (atr * (wilder_n - 1) + tr) / wilder_n
+
             if np.isnan(atr) or np.isinf(atr) or atr <= 0:
                 return
-            
+
             self._atr_cache[symbol] = atr
 
             # 顺便计算EMA20/EMA50用于趋势方向过滤
+            # P0-24 修复：原实现三重错误——(1) seed 用 closes[-1]（最新价）而非序列起点；
+            # (2) limit=24 根K线导致 len(closes)>=50 永不成立，ema50 直接退化为最新收盘价；
+            # (3) trend_strength 实际度量的是 |EMA20-现价|/现价 而非 EMA20-EMA50 趋势强度，
+            #     阈值 0.005 极易误触发，方向感知网格(P32)与信号质量趋势分被系统性误导。
+            # 修正：seed=closes[0]，从旧到新标准 EMA 递推；limit 已提升至 60 根保证 warmup。
             try:
-                ema20 = closes[-1]
-                ema50 = closes[-1]
                 if len(closes) >= 50:
                     alpha20 = 2.0 / (20 + 1)
                     alpha50 = 2.0 / (50 + 1)
-                    for c in closes[-50:]:
+                    ema20 = float(closes[0])
+                    ema50 = float(closes[0])
+                    for c in closes:
+                        ema20 = alpha20 * c + (1 - alpha20) * ema20
                         ema50 = alpha50 * c + (1 - alpha50) * ema50
-                    for c in closes[-20:]:
-                        ema20 = alpha20 * c + (1 - alpha20) * ema20
-                elif len(closes) >= 20:
-                    alpha20 = 2.0 / (20 + 1)
-                    for c in closes[-20:]:
-                        ema20 = alpha20 * c + (1 - alpha20) * ema20
-                    ema50 = float(np.mean(closes))
-                # 趋势强度：|EMA20-EMA50|/EMA50
-                if ema50 > 0:
-                    trend_strength = abs(ema20 - ema50) / ema50
-                    # 趋势方向: 1=上涨, -1=下跌, 0=震荡
-                    if trend_strength < 0.005:
-                        trend_dir = 0
-                    elif ema20 > ema50:
-                        trend_dir = 1
-                    else:
-                        trend_dir = -1
-                    self._trend_bias_cache[symbol] = {
-                        "direction": trend_dir,
-                        "strength": trend_strength,
-                        "ema20": ema20,
-                        "ema50": ema50,
-                    }
+                    # 趋势强度：|EMA20-EMA50|/EMA50
+                    if ema50 > 0:
+                        trend_strength = abs(ema20 - ema50) / ema50
+                        # 趋势方向: 1=上涨, -1=下跌, 0=震荡
+                        if trend_strength < 0.005:
+                            trend_dir = 0
+                        elif ema20 > ema50:
+                            trend_dir = 1
+                        else:
+                            trend_dir = -1
+                        self._trend_bias_cache[symbol] = {
+                            "direction": trend_dir,
+                            "strength": trend_strength,
+                            "ema20": ema20,
+                            "ema50": ema50,
+                        }
             except Exception:
                 pass
         except (ValueError, IndexError):
@@ -937,6 +1128,30 @@ class GridStrategy(PersistentStrategy):
             "position_side": self._position_side[symbol],
         })
 
+    def _check_rebuild_rate_limit(self, symbol: str) -> bool:
+        """检查 symbol 是否超过重建频率上限（窗口内最多 N 次）。
+
+        防止 rebuild→timeout→rollback→rebuild 无限循环：如果 10 分钟内已重建 3 次，
+        说明市场条件不适合当前网格参数，继续重建只会浪费 API 调用和产生手续费。
+        """
+        now = time.time()
+        history = self._grid_rebuild_history.get(symbol, [])
+        cutoff = now - self._grid_rebuild_window_seconds
+        recent = [t for t in history if t > cutoff]
+        self._grid_rebuild_history[symbol] = recent
+        if len(recent) >= self._grid_rebuild_max_per_window:
+            logger.warning(
+                f"Grid rebuild rate limit hit for {symbol}: "
+                f"{len(recent)} rebuilds in {self._grid_rebuild_window_seconds}s window, "
+                f"suppressing further rebuilds (check grid params or market conditions)"
+            )
+            return False
+        return True
+
+    def _record_rebuild(self, symbol: str):
+        """记录一次重建时间戳。"""
+        self._grid_rebuild_history.setdefault(symbol, []).append(time.time())
+
     async def _rebuild_stale_grid(self, symbol: str, current_price: float = None):
         """P10: 重建失效网格 - 当网格价格持续偏离当前价格超过阈值时触发
         
@@ -992,6 +1207,46 @@ class GridStrategy(PersistentStrategy):
         
         return 1.25
 
+    def _mark_market_data(self, symbol: str, klines: list, bar_seconds: int) -> None:
+        """P0-1: 记录最新K线时间戳，供开仓前陈旧数据 fail-closed 门控使用。
+
+        OKX K线元素 [ts_ms(str), o, h, l, c, ...]；取最大 ts（最新一根 bar 的开盘时间）。
+        """
+        try:
+            latest_ts = 0
+            for k in klines:
+                try:
+                    ts = int(k[0])
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if ts > latest_ts:
+                    latest_ts = ts
+            if latest_ts > 0:
+                self._market_data_freshness[symbol] = {
+                    "latest_bar_ts": float(latest_ts),
+                    "bar_seconds": float(bar_seconds),
+                    "updated": time.time(),
+                }
+        except Exception:
+            pass
+
+    def _is_market_data_fresh(self, symbol: str) -> bool:
+        """P0-1: 校验该 symbol 的 K线是否新鲜。
+
+        判据：最新一根 bar 的开盘时间距现在不超过 2 个 bar 周期 + 5 分钟缓冲
+        （容忍当前未收盘 bar + 一根已收盘 bar 的 API 延迟）。
+        无记录时 fail-open（启动宽限，避免初始化阶段永久停摆）。
+        """
+        info = self._market_data_freshness.get(symbol)
+        if not info:
+            return True
+        latest_bar_ts = info.get("latest_bar_ts", 0.0) / 1000.0
+        bar_seconds = info.get("bar_seconds", 3600.0)
+        if latest_bar_ts <= 0:
+            return True
+        max_age = bar_seconds * 2 + 300
+        return (time.time() - latest_bar_ts) <= max_age
+
     async def _detect_grid_trend(self, symbol: str) -> tuple:
         """P32: 检测EMA趋势方向，用于非对称网格分配
         
@@ -1009,46 +1264,27 @@ class GridStrategy(PersistentStrategy):
             klines = await self.okx_client.get_kline_async(symbol, "1H", limit=30)
             if not klines or len(klines) < 20:
                 return "sideways", 0.0
+            # P0-1: 记录K线新鲜度；陈旧数据直接判 sideways 不做趋势倾斜
+            self._mark_market_data(symbol, klines, 3600)
+            if not self._is_market_data_fresh(symbol):
+                _info = self._market_data_freshness.get(symbol, {})
+                _age_min = (time.time() - _info.get("latest_bar_ts", 0.0) / 1000.0) / 60.0
+                logger.warning(
+                    f"P0-1: Grid trend {symbol} 1H K线陈旧（最新 bar {_age_min:.0f} 分钟前），"
+                    f"趋势判定降级 sideways，禁止方向倾斜"
+                )
+                return "sideways", 0.0
             
             closes = [float(k[4]) for k in klines[-25:]]  # 最近25根K线收盘价
-            
-            # 计算 EMA(20)
-            ema_period = 20
-            multiplier = 2 / (ema_period + 1)
-            ema = closes[0]
-            ema_values = [ema]
-            for price in closes[1:]:
-                ema = (price - ema) * multiplier + ema
-                ema_values.append(ema)
-            
-            # 计算EMA斜率（最近5根的变化率）
-            if len(ema_values) >= 5:
-                slope = (ema_values[-1] - ema_values[-5]) / ema_values[-5]
-            else:
-                slope = 0.0
-            
-            # 使用ATR归一化趋势强度
+
+            # P32: 趋势纯计算已抽为模块级 compute_grid_trend_direction，
+            # 回测引擎共用同一口径（回测/实盘同构），此处仅负责取数与新鲜度门控
             atr = self._atr_cache.get(symbol, 0)
-            current_price = closes[-1]
-            if atr > 0 and current_price > 0:
-                atr_pct = atr / current_price
-                normalized_strength = min(1.0, abs(slope) / (atr_pct * 5)) if atr_pct > 0 else 0
-            else:
-                normalized_strength = min(1.0, abs(slope) * 100)
-            
-            # 判断方向
-            if normalized_strength < 0.15:
-                direction = "sideways"
-                normalized_strength = 0.0
-            elif slope > 0:
-                direction = "up"
-            else:
-                direction = "down"
-            
+            direction, normalized_strength = compute_grid_trend_direction(closes, atr)
+
             logger.debug(
                 f"P32: Grid trend {symbol}: direction={direction} "
-                f"strength={normalized_strength:.2f} slope={slope:.6f} "
-                f"ema[-1]={ema_values[-1]:.4f} ema[-5]={ema_values[-5]:.4f}"
+                f"strength={normalized_strength:.2f} atr={atr:.6f}"
             )
             self._record_metric(
                 "grid_trend_direction",
@@ -1140,7 +1376,10 @@ class GridStrategy(PersistentStrategy):
             self._high_risk_quality_margin = 0.0
             self._medium_risk_reduce = False
 
-        tick = self.redis_cache.get_tick(symbol)
+        # P1-26: 网格按价差触发，价格时效必须收紧。get_tick 默认 max_age 120s——
+        # 2 分钟前的陈旧价在高波动时会触发错误的网格层（挂错价位）。
+        # 网格触发价时效收紧到 15s；无新鲜数据时走 REST 降级。
+        tick = self.redis_cache.get_tick(symbol, max_age_seconds=15.0)
         from_ws = True
 
         # REST API降级：当redis_cache无tick数据时，使用OKX REST API
@@ -1164,6 +1403,21 @@ class GridStrategy(PersistentStrategy):
         # P1: 日内亏损熔断 —— 当日亏损超过阈值则停摆，不再开新网格
         if not self._check_daily_loss_limit():
             return
+
+        # P0-1: 市场数据陈旧 fail-closed —— K线缓存过期（API 长时间超时/代理断连降级）
+        # 时 EMA/ATR 冻结，会在趋势行情中逆势开单（2026-10-11 ARB 用 6 小时前 EMA 连空被拉爆双止损）。
+        # 数据恢复新鲜前，该 symbol 只管理存量持仓，不开新网格。告警 5 分钟限频。
+        if not self._is_market_data_fresh(symbol):
+            _last_warn = self._stale_data_warned_at.get(symbol, 0.0)
+            if time.time() - _last_warn > 300:
+                _info = self._market_data_freshness.get(symbol, {})
+                _age_min = (time.time() - _info.get("latest_bar_ts", 0.0) / 1000.0) / 60.0
+                logger.warning(
+                    f"P0-1: Grid {symbol} 市场数据陈旧（最新 1H K线为 {_age_min:.0f} 分钟前），"
+                    f"暂停开新仓等待数据恢复"
+                )
+                self._stale_data_warned_at[symbol] = time.time()
+            return False
 
         # P0: 最大同时pending层数限制 —— 防止快速行情下多个网格同时触发
         pending_count = len(self._grid_pending_at.get(symbol, {}))
@@ -1668,6 +1922,19 @@ class GridStrategy(PersistentStrategy):
         except Exception as e:
             logger.debug(f"P28: Grid price re-validation failed for {symbol}: {e}, proceeding")
 
+        # StoplossGuard: 连续止损锁定检查 —— 窗口内多次止损后的长冷却，优先级高于单次退出冷却
+        _guard_until = self._stoploss_guard_until.get(symbol, 0)
+        if math.isfinite(_guard_until) and _guard_until > 0 and time.time() < _guard_until:
+            logger.info(
+                f"StoplossGuard: Grid {symbol} {side} 连续止损锁定拒绝开仓 — "
+                f"{_guard_until - time.time():.0f}s remaining"
+            )
+            return
+
+        # LowProfitPairs: 逐币滚动期望值熔断 —— 样本足够且每笔期望为负的币种暂停开新仓
+        if self._is_symbol_low_profit_locked(symbol, side):
+            return
+
         # P33: 退出后冷却检查 — 防止止损/手动平仓后立即追入
         _last_exit = self._last_exit_time.get(symbol, 0)
         # 数据层：NaN/Inf 防护
@@ -1684,8 +1951,9 @@ class GridStrategy(PersistentStrategy):
                 _effective_cooldown = self._post_exit_cooldown * 0.5
         _cooldown_remaining = _effective_cooldown - (time.time() - _last_exit)
         if _cooldown_remaining > 0:
-            logger.debug(
-                f"P33: Grid {symbol} {side} rejected — post-exit cooldown "
+            # P0-2: 提级到 info —— 止损后硬冷却必须在日志中可审计（此前 debug 级无法验证冷却是否生效）
+            logger.info(
+                f"P0-2: Grid {symbol} {side} 被止损后冷却拒绝 — "
                 f"{_cooldown_remaining:.0f}s remaining (base={self._post_exit_cooldown:.0f}s effective={_effective_cooldown:.0f}s)"
             )
             return
@@ -1693,6 +1961,33 @@ class GridStrategy(PersistentStrategy):
         # P33: 趋势确认门禁 — ADX > 20 且 DI 方向对齐才允许开仓
         if not await self._check_trend_ready_for_entry(symbol, side, price):
             return
+
+        # P0-3: 浮亏中禁止同向逆势补仓 —— 价格朝持仓不利方向持续运动（趋势行情）时，
+        # 网格在更差价位的层继续同向成交会逐层放大裸露（2026-10-11 ARB 上涨 +6% 过程中
+        # 空单 296.6→310.4 连续加码，最终止损放大亏损）。已有同向持仓且新信号价格相对
+        # 持仓加权均价劣化超过阈值时拒绝新开，存量仓位交给既有止损/止盈管理；
+        # 浮盈方向的加仓不受影响。阈值可由 grid.floating_loss_add_block_pct 配置。
+        try:
+            _net_pos = self._get_symbol_net_position(symbol)
+            if _net_pos:
+                _new_pos_side = "short" if side == "sell" else "long"
+                if _net_pos["side"] == _new_pos_side:
+                    _avg_px = _net_pos["avg_px"]
+                    if _new_pos_side == "short":
+                        _adverse_move = (price - _avg_px) / _avg_px
+                    else:
+                        _adverse_move = (_avg_px - price) / _avg_px
+                    _block_pct = float(self.config.get("strategies", {}).get("grid", {}).get(
+                        "floating_loss_add_block_pct", 0.005))
+                    if math.isfinite(_adverse_move) and _adverse_move > _block_pct:
+                        logger.info(
+                            f"P0-3: Grid {symbol} {side} 浮亏同向加仓被拒绝 — "
+                            f"持仓 {_new_pos_side} 均价 {_avg_px:.4f}，新价 {price:.4f} "
+                            f"劣化 {_adverse_move:.2%} > 阈值 {_block_pct:.2%}（存量仓交止损管理）"
+                        )
+                        return
+        except Exception as e:
+            logger.debug(f"P0-3 floating-loss add-on check failed for {symbol}: {e}, proceeding")
 
         tier_settings = get_symbol_config(symbol, self.config)
         leverage = tier_settings["leverage_default"]
@@ -2551,8 +2846,11 @@ class GridStrategy(PersistentStrategy):
         # P13: 空网格不收缩，直接重建到当前价格
         filled_count = sum(1 for g in current_grid if g.get("filled") in (True, "pending"))
         if filled_count == 0:
+            if not self._check_rebuild_rate_limit(symbol):
+                return
             logger.debug(f"P13: Grid {symbol} empty (0 filled), rebuilding at current price {current_price:.4f}")
             self._grid_rebuild_cooldown[symbol] = time.time()
+            self._record_rebuild(symbol)
             # P14: 传入当前价格避免使用过期缓存ticker
             await self._rebuild_stale_grid(symbol, current_price=current_price)
             return
@@ -2562,11 +2860,14 @@ class GridStrategy(PersistentStrategy):
         # P16: 网格价格全部相同时(零间距)，avg_spacing_pct=0导致范围塌缩
         # 收缩零间距网格无意义，直接重建
         if avg_spacing_pct < 0.001:
+            if not self._check_rebuild_rate_limit(symbol):
+                return
             logger.warning(
                 f"P16: Grid {symbol} has zero spacing, "
                 f"rebuilding instead of contracting (price={current_price:.4f})"
             )
             self._grid_rebuild_cooldown[symbol] = time.time()
+            self._record_rebuild(symbol)
             await self._build_grid(symbol, current_price=current_price)
             return
         
@@ -2680,7 +2981,11 @@ class GridStrategy(PersistentStrategy):
     
 
     def _get_effective_martingale_layers(self, symbol: str) -> int:
-        """R11: 按 ATR 自适应马丁格尔层数上限 — 高波动(单边行情)允许多层加仓，低波动用基础值。"""
+        """P0-3 修复：高 ATR（单边行情）应减少加仓层数而非增加。
+
+        原逻辑反向：ATR 高 → +2 层，正是马丁格尔在单边行情爆仓的经典路径。
+        修正：ATR 高 → 1 层（不加仓）；ATR 中 → 基础层；ATR 低（震荡）→ 允许多层。
+        """
         atr = self._atr_cache.get(symbol, 0)
         if atr <= 0:
             return self._martingale_layers
@@ -2688,11 +2993,13 @@ class GridStrategy(PersistentStrategy):
         if last_price <= 0:
             return self._martingale_layers
         atr_ratio = atr / last_price
-        # atr_ratio > 0.03 (高波动): +2 层; > 0.02 (中波动): +1 层; 其余: 基础值
+        # P0-3 反转：atr_ratio > 0.03 (单边/高波动) → 1 层停加仓
+        # atr_ratio > 0.02 (中波动) → 基础层 -1（至少1层）
+        # 其他 (低波动/震荡) → 基础层（grid 主场）
         if atr_ratio > 0.03:
-            return self._martingale_layers + 2
+            return 1  # 单边行情禁止加仓
         elif atr_ratio > 0.02:
-            return self._martingale_layers + 1
+            return max(1, self._martingale_layers - 1)
         return self._martingale_layers
 
     def handle_trade_completion(self, symbol: str, is_profitable: bool):
@@ -2938,6 +3245,8 @@ class GridStrategy(PersistentStrategy):
             self._position_side.pop(symbol, None)
             # P33: 记录退出时间，用于冷却追踪
             self._last_exit_time[symbol] = time.time()
+            # StoplossGuard: 51169 幽灵清理属于被动退出，同样计入连击
+            self._record_stoploss_and_guard(symbol)
             
             # 清除调整时间
             self._last_adjust_time.pop(symbol, None)
@@ -3196,6 +3505,11 @@ class GridStrategy(PersistentStrategy):
         
         # P34: 记录单方向止损事件，供熔断判定（position_direction = 持仓方向）
         self._record_side_stop_loss(symbol, sl_order.get("direction", ""))
+        # P0-2: 软件止损路径同步写退出冷却（与执行层 on_close_pnl 回调互为双保险，
+        # 防止平仓成交回调因网络/重启丢失导致 post_exit_cooldown 失效）
+        self._last_exit_time[symbol] = time.time()
+        # StoplossGuard: 软件止损同样计入连击（双保险对齐）
+        self._record_stoploss_and_guard(symbol)
         
         # 清理移动止损追踪和入场时间
         self._trailing_state.pop(symbol, None)
@@ -3552,15 +3866,152 @@ class GridStrategy(PersistentStrategy):
             except Exception as e:
                 logger.debug(f"Grid adaptive update_trade error: {e}")
 
+    def _load_pnl_history_from_journal(self):
+        """LowProfitPairs 冷启动：从 TradeJournal 灌入窗口内 grid 平仓 pnl。
+
+        仅执行一次；journal 未注入/查询失败 → 保持空序列（fail-open，随实盘重新积累）。
+        """
+        if self._low_profit_history_loaded:
+            return
+        self._low_profit_history_loaded = True
+        try:
+            journal = getattr(self, "_trade_journal", None)
+            get_since = getattr(journal, "get_trades_since", None) if journal else None
+            if not get_since:
+                return
+            since = datetime.now() - timedelta(hours=self._low_profit_window_hours)
+            rows = get_since(since, limit=1000) or []
+            loaded = 0
+            for t in rows:
+                if t.get("strategy_name") != "grid":
+                    continue
+                sym = t.get("symbol", "")
+                try:
+                    pnl_val = float(t.get("pnl_usdt", 0) or 0)
+                except (TypeError, ValueError):
+                    continue
+                exit_raw = t.get("exit_time", "")
+                try:
+                    ts = datetime.fromisoformat(str(exit_raw)).timestamp() if exit_raw else 0.0
+                except (ValueError, TypeError):
+                    ts = 0.0
+                if sym and math.isfinite(pnl_val) and ts > 0:
+                    self._symbol_exit_pnl.setdefault(sym, []).append((ts, pnl_val))
+                    loaded += 1
+            if loaded:
+                logger.info(f"LowProfitPairs: 冷启动载入 {loaded} 笔 grid 历史平仓 pnl")
+        except Exception as e:
+            logger.debug(f"LowProfitPairs history load error: {e}")
+
+    def _evaluate_symbol_expectancy(self, symbol: str) -> Optional[float]:
+        """修剪窗口并返回该 symbol 每笔平均 pnl（USDT）；样本不足返回 None。"""
+        window = self._symbol_exit_pnl.get(symbol)
+        if not window:
+            return None
+        now = time.time()
+        cutoff = now - self._low_profit_window_hours * 3600
+        window[:] = [
+            (ts, pnl_val) for ts, pnl_val in window
+            if math.isfinite(ts) and math.isfinite(pnl_val) and cutoff <= ts <= now
+        ]
+        if len(window) < self._low_profit_min_trades:
+            return None
+        return sum(pnl_val for _, pnl_val in window) / len(window)
+
+    def _is_symbol_low_profit_locked(self, symbol: str, side: str) -> bool:
+        """LowProfitPairs 门控：窗口内样本足够且每笔期望低于阈值 → 锁定该 symbol。
+
+        锁定期内直接拒绝；锁定期满用最新窗口重评：仍低于阈值续锁，恢复则自动解锁。
+        """
+        if not self._low_profit_enabled:
+            return False
+        self._load_pnl_history_from_journal()
+        now = time.time()
+        locked_until = self._low_profit_locked_until.get(symbol, 0)
+        if locked_until > now:
+            logger.info(
+                f"LowProfitPairs: Grid {symbol} {side} 低/负期望熔断中 — "
+                f"{locked_until - now:.0f}s remaining"
+            )
+            return True
+        # 锁定期满（或从未锁定）：用最新窗口重评
+        expectancy = self._evaluate_symbol_expectancy(symbol)
+        if expectancy is None:
+            return False
+        if expectancy < self._low_profit_exp_threshold:
+            self._low_profit_locked_until[symbol] = now + self._low_profit_relock_sec
+            logger.warning(
+                f"LowProfitPairs: Grid {symbol} 近 {self._low_profit_window_hours:.0f}h "
+                f"{len(self._symbol_exit_pnl.get(symbol, []))} 笔平均期望 {expectancy:.4f}U "
+                f"< 阈值 {self._low_profit_exp_threshold:.4f}U，熔断锁定 "
+                f"{self._low_profit_relock_sec:.0f}s 禁止开新仓"
+            )
+            return True
+        # 期望恢复：清理历史锁
+        self._low_profit_locked_until.pop(symbol, None)
+        return False
+
+    def _record_stoploss_and_guard(self, symbol: str):
+        """StoplossGuard: 记录一次亏损退出，窗口内连续止损达阈值则锁定该 symbol。
+
+        - 连击计数：保留 stoploss_guard_window 窗口内的亏损退出时间戳
+        - 触发锁定：次数 >= stoploss_guard_max_stops 时锁定 stoploss_guard_lock_sec，
+          超出阈值每多一次锁定期翻倍（指数退避，上限 4 倍），触发后连击清零重新计数
+        - 所有计算做 NaN/Inf 防护，异常不影响调用方主流程
+        """
+        try:
+            now = time.time()
+            if not math.isfinite(now):
+                return
+            streak = self._stoploss_streak.setdefault(symbol, [])
+            streak.append(now)
+            window = self._stoploss_guard_window
+            streak[:] = [
+                ts for ts in streak
+                if math.isfinite(ts) and 0 < ts <= now and (now - ts) <= window
+            ]
+            max_stops = self._stoploss_guard_max_stops
+            if len(streak) < max_stops:
+                return
+            extra = len(streak) - max_stops
+            lock_mult = min(2.0 ** extra, 4.0)
+            lock_sec = self._stoploss_guard_lock_sec * lock_mult
+            self._stoploss_guard_until[symbol] = now + lock_sec
+            streak.clear()
+            logger.warning(
+                f"StoplossGuard: {symbol} 在 {window:.0f}s 窗口内连续止损 "
+                f"{max_stops + extra} 次，锁定 {lock_sec:.0f}s（{lock_mult:.0f}x 退避）禁止开新仓"
+            )
+        except Exception as e:
+            logger.debug(f"StoplossGuard record error for {symbol}: {e}")
+
     def on_close_pnl(self, strategy_name: str, symbol: str, pnl: float):
         """P1: 执行层平仓盈亏回调（由 OrderExecutor 平仓成交后触发）。
 
         用于日内亏损熔断：仅处理 grid 策略的平仓 PnL，累计到当日盈亏。
+        P0-2: 同时写入退出冷却时间戳。此前 _last_exit_time 仅在 51169 幽灵清理
+        （cleanup_position）中写入，交易所端止损/止盈正常成交路径从不写入，
+        post_exit_cooldown=300 形同虚设（实测止损后 99s 即同方向重开）。
+        symbol 级冷却同时禁止反方向立即追入，符合"不追涨杀跌"纪律。
         """
         if strategy_name != "grid":
             return
         try:
-            self._track_daily_pnl(float(pnl))
+            pnl_val = float(pnl)
+            # LowProfitPairs: 全口径（含止盈）记录逐币平仓期望，供滚动熔断判定
+            _pnl_window = self._symbol_exit_pnl.setdefault(symbol, [])
+            _pnl_window.append((time.time(), pnl_val))
+            if len(_pnl_window) > 500:
+                _pnl_window[:] = _pnl_window[-500:]
+            # P0-2: 亏损退出（止损类）才写硬冷却；止盈/部分止盈不写，保持网格高频再部署。
+            # 此前 _last_exit_time 仅在 51169 幽灵清理（cleanup_position）中写入，
+            # 交易所端止损正常成交路径从不写入，post_exit_cooldown=300 形同虚设
+            # （实测止损后 99s 即同方向重开）。symbol 级冷却同时禁止反方向立即追入。
+            if pnl_val < 0:
+                self._last_exit_time[symbol] = time.time()
+                # StoplossGuard: 交易所端止损/止盈平仓也计入连击（主路径，执行层回调必经）
+                self._record_stoploss_and_guard(symbol)
+            self._track_daily_pnl(pnl_val)
         except Exception as e:
             logger.debug(f"Grid on_close_pnl error: {e}")
 
@@ -4193,6 +4644,7 @@ class GridStrategy(PersistentStrategy):
                 pass
 
             # 1. 成交量确认 (0-0.25)
+            # P1-1 修复：缺数据兜底分从 0.125 降到 0.05（20%），防止"数据不全就放行"
             if hasattr(self, '_trade_history') and symbol in self._trade_history:
                 vol_history = self._trade_history.get(symbol, [])
                 if len(vol_history) >= 5:
@@ -4204,14 +4656,16 @@ class GridStrategy(PersistentStrategy):
                             if vol_24h > avg_vol * 0.5:
                                 vol_ratio = min(1.0, vol_24h / (avg_vol * 2))
                                 score += 0.25 * vol_ratio
+                            else:
+                                score += 0.05  # P1-1: 0.125→0.05 量不足降权
                         else:
-                            score += 0.125
+                            score += 0.05  # P1-1: 0.125→0.05 缺数据降权
                     else:
-                        score += 0.125
+                        score += 0.05  # P1-1: 0.125→0.05
                 else:
-                    score += 0.125  # 历史数据不足，给中等分数
+                    score += 0.05  # P1-1: 0.125→0.05 历史不足降权
             else:
-                score += 0.125
+                score += 0.05  # P1-1: 0.125→0.05
 
             # 2. 价格动量对齐 (0-0.25)
             last_price = self._last_tick_price.get(symbol, 0)
@@ -4230,9 +4684,10 @@ class GridStrategy(PersistentStrategy):
                 else:
                     score += 0.05  # 价格逆向，低分
             else:
-                score += 0.125
+                score += 0.05  # P1-1: 0.125→0.05 缺价格数据降权
 
             # 3. 价差检查 (0-0.25) — 复用预取 ticker
+            # P1-1: 缺数据兜底分从 0.125 降到 0.05
             if ticker:
                 bid = float(ticker.get("bidPx", 0))
                 ask = float(ticker.get("askPx", 0))
@@ -4247,11 +4702,12 @@ class GridStrategy(PersistentStrategy):
                     else:
                         score += 0.02
                 else:
-                    score += 0.125
+                    score += 0.05  # P1-1: 0.125→0.05
             else:
-                score += 0.125
+                score += 0.05  # P1-1: 0.125→0.05
 
             # 4. 市场状态兼容 (0-0.15)
+            # P1-1: 无状态信息时给中性偏低分而非满分
             if hasattr(self, '_extreme_vol_until'):
                 until = self._extreme_vol_until.get(symbol)
                 if until and time.time() < until:
@@ -4259,7 +4715,7 @@ class GridStrategy(PersistentStrategy):
                 else:
                     score += 0.15
             else:
-                score += 0.15
+                score += 0.08  # P1-1: 0.15→0.08 无状态信息降权
 
             # 5. 近期成交率 (0-0.10)
             grids = self._grids.get(symbol, [])
@@ -4269,7 +4725,7 @@ class GridStrategy(PersistentStrategy):
                 fill_rate = filled / total if total > 0 else 0
                 score += 0.10 * fill_rate
             else:
-                score += 0.05
+                score += 0.02  # P1-1: 0.05→0.02 无网格数据降权
 
             # 6. 趋势确认（统一 ADX/DI 方向对齐，0 上下浮动 ±0.10）
             # 复用 MarketRegimeEngine.get_symbol_trend_detail 的统一口径（与框架层
@@ -4333,23 +4789,25 @@ class GridStrategy(PersistentStrategy):
                                     f"cooldown={self._grid_rebuild_cooldown_seconds}s)"
                                 )
                             else:
+                                if self._check_rebuild_rate_limit(symbol):
+                                    logger.warning(
+                                        f"P19 grid extreme deviation: {symbol} grid_price={grid_price:.4f} "
+                                        f"vs current={price:.4f} (distance={distance:.4%}), "
+                                        f"triggering immediate rebuild"
+                                    )
+                                    self._grid_stale_count[symbol] = 0
+                                    self._record_rebuild(symbol)
+                                    asyncio.create_task(self._rebuild_stale_grid(symbol, current_price=price))
+                        elif stale_count >= 5:
+                            if self._check_rebuild_rate_limit(symbol):
                                 logger.warning(
-                                    f"P19 grid extreme deviation: {symbol} grid_price={grid_price:.4f} "
-                                    f"vs current={price:.4f} (distance={distance:.4%}), "
-                                    f"triggering immediate rebuild"
+                                    f"P28 grid auto-reset: {symbol} grid stale {stale_count} times "
+                                    f"(grid_price={grid_price:.4f}, current={price:.4f}, distance={distance:.4%}), "
+                                    f"rebuilding grids..."
                                 )
                                 self._grid_stale_count[symbol] = 0
+                                self._record_rebuild(symbol)
                                 asyncio.create_task(self._rebuild_stale_grid(symbol, current_price=price))
-                        elif stale_count >= 5:
-                            logger.warning(
-                                f"P28 grid auto-reset: {symbol} grid stale {stale_count} times "
-                                f"(grid_price={grid_price:.4f}, current={price:.4f}, distance={distance:.4%}), "
-                                f"rebuilding grids..."
-                            )
-                            self._grid_stale_count[symbol] = 0
-                            # 异步重建网格（不阻塞当前tick处理）
-                            # P14: 传入当前价格避免使用过期缓存ticker
-                            asyncio.create_task(self._rebuild_stale_grid(symbol, current_price=price))
                         return False, f"grid price {grid_price:.4f} too far from current {price:.4f} (distance={distance:.4%} > max={max_reasonable:.4%})"
                     else:
                         # 网格价格在合理范围内，重置stale计数

@@ -1,6 +1,7 @@
-import sqlite3
+import sqlite3, os
 
-conn = sqlite3.connect('data/trading.db')
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+conn = sqlite3.connect(os.path.join(_PROJECT_ROOT, 'data', 'trading.db'))
 c = conn.cursor()
 
 print("=== 表结构 ===")

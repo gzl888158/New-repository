@@ -554,5 +554,19 @@ class TopLevelAGICoordinator:
             "stats": copy.deepcopy(self._stats),
         }
 
+    # ── AgentProtocol 协议实现 ────────────────────────────────
+
+    def get_agent_status(self) -> Dict[str, Any]:
+        from datetime import timezone
+        return {
+            "agent_name": "top_level_agi",
+            "healthy": True,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "metrics": self.get_status(),
+        }
+
+    def is_healthy(self) -> bool:
+        return True
+
 
 __all__ = ["TopLevelAGICoordinator"]

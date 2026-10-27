@@ -248,7 +248,7 @@ class AllocationAgent:
         return {}
 
     async def _performance_monitor_loop(self):
-        """监控策略表现，每10分钟记录一次"""
+        """监控策略表现，每10分钟记录一次并导出到 MetricsCollector"""
         while self._running:
             try:
                 await asyncio.sleep(600)
@@ -259,8 +259,12 @@ class AllocationAgent:
                 logger.error(f"Performance monitor loop error: {e}")
 
     async def _record_performance(self):
-        """记录当前策略表现"""
+        """记录当前策略表现并导出指标"""
+        from monitoring.metrics_collector import get_metrics_collector
+        
         now = datetime.now()
+        metrics_collector = get_metrics_collector()
+        
         for strategy in self._strategy_names:
             metrics = self._get_strategy_metrics(strategy)
             if strategy not in self._performance_history:
@@ -279,6 +283,16 @@ class AllocationAgent:
             # 保留最近100条记录
             if len(self._performance_history[strategy]) > 100:
                 self._performance_history[strategy] = self._performance_history[strategy][-100:]
+            
+            # Export to metrics pipeline
+            labels = {"strategy": strategy}
+            metrics_collector.record("allocation_agent.strategy_win_rate", metrics["win_rate"], labels)
+            metrics_collector.record("allocation_agent.strategy_sharpe", metrics["sharpe_ratio"], labels)
+            metrics_collector.record("allocation_agent.strategy_max_dd", metrics["max_drawdown"], labels)
+            metrics_collector.record("allocation_agent.strategy_profit_factor", metrics["profit_factor"], labels)
+            metrics_collector.record("allocation_agent.strategy_trade_count", metrics["trade_count"], labels)
+            metrics_collector.record("allocation_agent.strategy_total_pnl", metrics["total_pnl"], labels)
+            
             if self._learning_memory is not None:
                 try:
                     self._learning_memory.record(
@@ -296,6 +310,81 @@ class AllocationAgent:
                     )
                 except Exception as e:
                     logger.debug(f"Shared strategy memory write failed: {e}")
+        
+        # Record aggregate metrics
+        metrics_collector.record("allocation_agent.total_strategies_tracked", len(self._strategy_names))
+
+    async def _allocate_dynamic(self) -> Dict[str, float]:
+        """使用 DynamicAllocator 计算动态资金分配。
+
+        Returns:
+            归一化策略权重字典 {strategy_name: weight}，权重总和为 1.0。
+
+        行为：
+        1. 有 DynamicAllocator 时：调用 compute_allocation_plan() 计算完整方案，
+           提取 strategy_allocations 中的 target_weight，归一化后返回。
+        2. 无 DynamicAllocator 时：回退到当前 _strategy_weights（risk_adjusted 口径）。
+        """
+        # 无 DynamicAllocator 时回退
+        if self._dynamic_allocator is None:
+            logger.debug("DynamicAllocator not injected, falling back to current weights")
+            return dict(self._strategy_weights)
+
+        try:
+            # 收集必要输入
+            total_capital = 0.0
+            total_equity = 0.0
+            if self.account_manager is not None:
+                try:
+                    total_capital = float(self.account_manager.get_total_capital())
+                    total_equity = float(self.account_manager.get_total_equity())
+                except Exception as e:
+                    logger.warning(f"Failed to get account equity/capital: {e}")
+
+            # 收集策略绩效指标
+            strategy_metrics = {}
+            for name in self._strategy_names:
+                strategy_metrics[name] = self._get_strategy_metrics(name)
+
+            # 调用 DynamicAllocator 计算分配方案
+            plan = await self._dynamic_allocator.compute_allocation_plan(
+                total_capital=total_capital,
+                total_equity=total_equity,
+                strategy_names=self._strategy_names,
+                strategy_metrics=strategy_metrics,
+                market_regime=self._market_regime,
+                current_weights=self._get_live_weights(),
+                persist_last_plan=True,
+            )
+
+            self._last_allocation_plan = plan
+
+            # 提取并归一化权重
+            weights = {}
+            for name, alloc in plan.strategy_allocations.items():
+                weights[name] = max(0.0, _finite(alloc.target_weight, 0.0))
+
+            # 归一化
+            total = sum(weights.values())
+            if total > 0:
+                weights = {k: v / total for k, v in weights.items()}
+            else:
+                # 全部为零时回退到等权
+                enabled = self._enabled_strategy_names()
+                if enabled:
+                    equal_w = 1.0 / len(enabled)
+                    weights = {name: equal_w for name in enabled}
+
+            logger.info(
+                f"Dynamic allocation computed: {len(weights)} strategies, "
+                f"efficiency={plan.capital_efficiency:.2%}, idle={plan.idle_cash:.2f}"
+            )
+            return weights
+
+        except Exception as e:
+            logger.error(f"Dynamic allocation failed: {e}", exc_info=True)
+            # fail-closed：异常时返回当前权重，不返回空导致无信号
+            return dict(self._strategy_weights)
 
     async def _rebalance(self):
         """Observer-mode no-op.
@@ -310,147 +399,44 @@ class AllocationAgent:
         )
         self._last_rebalance_time = datetime.now()
 
-    async def _calculate_optimal_allocation(self) -> Dict[str, float]:
-        """计算最优资金分配"""
-        if self._allocation_method == "equal":
-            return self.get_optimized_weights()
-        elif self._allocation_method == "performance":
-            return self.get_optimized_weights()
-        elif self._allocation_method == "risk_adjusted":
-            return self.get_optimized_weights()
-        elif self._allocation_method == "dynamic":
-            return await self._allocate_dynamic()
-        else:
-            return await self._allocate_dynamic()
+    def get_current_allocation(self) -> Dict[str, float]:
+        """获取当前资金分配（实时权威口径）。
 
-    async def _allocate_dynamic(self) -> Dict[str, float]:
+        优先返回 AdaptiveController 的实时可部署权重；未注入时回退到本地快照。
         """
-        动态分配算法（增强版）
+        return self._get_live_weights()
 
-        使用 DynamicAllocator 执行以下步骤：
-          1. 三级资金池划分（底仓/加仓/风控）
-          2. Kelly 公式计算最优仓位
-          3. 策略优先级评估（综合Sharpe/胜率/盈亏比/交易数）
-          4. 分配优先级瀑布（HIGH→MEDIUM→LOW→FROZEN）
-          5. 市场状态感知权重调整
-          6. 闲置资金检测与效率评估
+    def get_allocation_report(self) -> Dict[str, Any]:
+        """生成资金分配报告（增强版：含 DynamicAllocator 数据）。
+
+        current_weights 字段使用实时权威权重，避免与真实分配口径脱节。
         """
-        # 确保 DynamicAllocator 已初始化
-        if self._dynamic_allocator is None:
-            logger.warning("DynamicAllocator unavailable; returning empty recommendation (fail-closed)")
-            return {}
+        report = {
+            "last_rebalance_time": self._last_rebalance_time.isoformat() if self._last_rebalance_time else None,
+            "allocation_method": self._allocation_method,
+            "current_weights": self._get_live_weights(),
+            "strategy_metrics": {}
+        }
 
-        # 收集所有策略的绩效指标
-        strategy_metrics = {}
-        for name in self._strategy_names:
-            m = self._get_strategy_metrics(name)
-            # 追加连续盈亏信息
-            m["consecutive_wins"] = self._get_consecutive_count(name, "win")
-            m["consecutive_losses"] = self._get_consecutive_count(name, "loss")
-            m["volatility_30d"] = self._compute_30d_volatility(name)
-            strategy_metrics[name] = m
+        for strategy in self._strategy_names:
+            report["strategy_metrics"][strategy] = self._get_strategy_metrics(strategy)
 
-        # 收集各策略已用保证金（修复资金效率数据断链）
-        used_margin_by_strategy = {}
-        if self.account_manager is not None and hasattr(self.account_manager, "get_strategy_margin"):
-            for name in self._strategy_names:
-                try:
-                    used_margin_by_strategy[name] = self.account_manager.get_strategy_margin(name)
-                except Exception:
-                    used_margin_by_strategy[name] = 0.0
+        # DynamicAllocator 数据
+        if self._last_allocation_plan:
+            plan_dict = self._last_allocation_plan.to_dict()
+            report["dynamic_allocation"] = {
+                "pools": plan_dict.get("pools", {}),
+                "capital_efficiency": plan_dict.get("capital_efficiency", 0),
+                "idle_cash": plan_dict.get("idle_cash", 0),
+                "concentration_ratio": plan_dict.get("concentration_ratio", 0),
+                "warnings": plan_dict.get("warnings", []),
+                "recommendations": plan_dict.get("recommendations", []),
+                "pool_flows": plan_dict.get("pool_flows", {}),
+                "strategy_allocations": plan_dict.get("strategy_allocations", {}),
+            }
+            report["market_regime"] = self._market_regime.value
 
-        # 获取总权益
-        try:
-            total_equity = self.account_manager.get_total_equity()
-            total_capital = self.account_manager.get_total_capital()
-        except Exception:
-            total_equity = self.config.get("trading", {}).get("total_capital", 5000)
-            total_capital = total_equity
-
-        total_equity = _finite(total_equity, 0.0)
-        total_capital = _finite(total_capital, total_equity)
-        if total_equity <= 0:
-            logger.warning("Allocation skipped: equity unavailable; returning empty recommendation (fail-closed)")
-            return {}
-
-        # 调用 DynamicAllocator 计算分配方案
-        try:
-            plan = await self._dynamic_allocator.compute_allocation_plan(
-                total_capital=total_capital,
-                total_equity=total_equity,
-                strategy_names=self._enabled_strategy_names(),
-                strategy_metrics=strategy_metrics,
-                market_regime=self._market_regime,
-                current_weights=dict(self._strategy_weights),
-                used_margin_by_strategy=used_margin_by_strategy,
-            )
-            self._last_allocation_plan = plan
-
-            # 更新 DynamicAllocator 绩效缓存
-            for name in self._strategy_names:
-                m = strategy_metrics[name]
-                self._dynamic_allocator.update_strategy_pnl(name, m.get("total_pnl", 0))
-
-            # 从分配方案提取权重
-            new_weights = {}
-            for name, alloc in plan.strategy_allocations.items():
-                new_weights[name] = alloc.target_weight
-
-            # 日志输出关键信息
-            logger.info(
-                f"DynamicAllocator plan: efficiency={plan.capital_efficiency:.1%}, "
-                f"idle={plan.idle_cash:.0f}, frozen={len([a for a in plan.strategy_allocations.values() if a.is_frozen])}"
-            )
-            if plan.warnings:
-                logger.warning(f"Allocation warnings: {plan.warnings}")
-            if plan.recommendations:
-                logger.info(f"Allocation recommendations: {plan.recommendations}")
-
-            return new_weights
-
-        except Exception as e:
-            logger.error(f"DynamicAllocator failed: {e}; returning empty recommendation (fail-closed)")
-            return {}
-
-    def _get_consecutive_count(self, strategy: str, streak_type: str) -> int:
-        """获取连续盈利/亏损天数"""
-        if strategy not in self._performance_history:
-            return 0
-
-        history = self._performance_history[strategy]
-        count = 0
-        for entry in reversed(history):
-            pnl = entry.get("total_pnl", 0)
-            if streak_type == "win" and pnl > 0:
-                count += 1
-            elif streak_type == "loss" and pnl < 0:
-                count += 1
-            else:
-                break
-        return count
-
-    def _compute_30d_volatility(self, strategy: str) -> float:
-        """计算策略30日年化波动率"""
-        if strategy not in self._performance_history:
-            return 0.02  # 默认2%
-
-        history = self._performance_history[strategy][-30:]
-        if len(history) < 5:
-            return 0.02
-
-        pnl_values = []
-        for h in history:
-            v = _finite(h.get("total_pnl"), None)
-            if v is None:
-                continue
-            pnl_values.append(v)
-        if len(pnl_values) < 5:
-            return 0.02
-
-        std = float(np.std(pnl_values))
-        if std > 0:
-            return float(std * np.sqrt(365))  # 日波动率年化
-        return 0.02
+        return report
 
     def _get_strategy_metrics(self, strategy_name: str) -> Dict[str, float]:
         """获取策略性能指标（企业级：USDT 净额口径 + 已实现/未实现拆账）"""
@@ -504,19 +490,32 @@ class AllocationAgent:
         profit_factor = avg_win / avg_loss if avg_loss > 0 else 1.0
 
         realized_pnl = sum(pnl_values)
-        trade_count = len(trades)
+        trade_count = len(pnl_values)  # Fix: count only valid trades
 
-        # 计算夏普比率（简化版：假设无风险利率为0）
-        if len(pnl_values) >= 2:
-            returns = np.array(pnl_values)
+        # 账户权益作为归一化基准（Sharpe / 回撤计算）
+        total_capital = 0.0
+        if self.account_manager is not None and hasattr(self.account_manager, "get_total_equity"):
+            try:
+                total_capital = _finite(self.account_manager.get_total_equity(), 0.0)
+            except Exception:
+                total_capital = 0.0
+
+        # 计算夏普比率：使用百分比收益率而非绝对值
+        if len(pnl_values) >= 2 and total_capital > 0:
+            returns = np.array(pnl_values) / total_capital  # Normalize by capital
             mean_return = np.mean(returns)
             std_return = np.std(returns)
             sharpe_ratio = mean_return / std_return if std_return > 0 else 0.0
+            # Annualize Sharpe ratio (assuming daily sampling)
+            sharpe_ratio *= np.sqrt(365 / max(len(returns), 1))
         else:
             sharpe_ratio = 0.5
 
-        # 计算最大回撤
-        max_drawdown = self._calculate_max_drawdown(pnl_values)
+        # 计算最大回撤：使用权益曲线（初始资本 + 累计盈亏）
+        max_drawdown = self._calculate_max_drawdown_equity(pnl_values, total_capital)
+
+        # Profit factor: (win_rate * avg_win) / ((1 - win_rate) * avg_loss)
+        profit_factor = (win_rate * avg_win) / ((1 - win_rate) * avg_loss) if (avg_loss > 0 and win_rate < 1) else 1.0
 
         return {
             "win_rate": win_rate,
@@ -529,19 +528,21 @@ class AllocationAgent:
             "unrealized_pnl": unrealized_pnl,
         }
 
-    def _calculate_max_drawdown(self, pnl_values: List[float]) -> float:
-        """计算最大回撤"""
-        if not pnl_values:
+    def _calculate_max_drawdown_equity(self, pnl_values: List[float], initial_capital: float) -> float:
+        """计算最大回撤（基于权益曲线）"""
+        if not pnl_values or initial_capital <= 0:
             return 0.0
 
-        cumulative = np.cumsum(pnl_values)
-        peak = cumulative[0]
+        cumulative_pnl = np.cumsum(pnl_values)
+        equity_curve = initial_capital + cumulative_pnl
+        
+        peak = equity_curve[0]
         max_dd = 0.0
 
-        for val in cumulative:
+        for val in equity_curve:
             if val > peak:
                 peak = val
-            dd = (peak - val) / peak if peak != 0 else 0
+            dd = (peak - val) / peak if peak > 0 else 0
             if dd > max_dd:
                 max_dd = dd
 
@@ -570,69 +571,6 @@ class AllocationAgent:
             "AdaptiveController is the sole live allocation authority"
         )
 
-    def get_current_allocation(self) -> Dict[str, float]:
-        """获取当前资金分配（实时权威口径）。
-
-        优先返回 AdaptiveController 的实时可部署权重；未注入时回退到本地快照。
-        """
-        return self._get_live_weights()
-
-    def get_allocation_report(self) -> Dict[str, Any]:
-        """生成资金分配报告（增强版：含 DynamicAllocator 数据）。
-
-        current_weights 字段使用实时权威权重，避免与真实分配口径脱节。
-        """
-        report = {
-            "last_rebalance_time": self._last_rebalance_time.isoformat() if self._last_rebalance_time else None,
-            "allocation_method": self._allocation_method,
-            "current_weights": self._get_live_weights(),
-            "strategy_metrics": {}
-        }
-
-        for strategy in self._strategy_names:
-            report["strategy_metrics"][strategy] = self._get_strategy_metrics(strategy)
-
-        # DynamicAllocator 数据
-        if self._last_allocation_plan:
-            plan_dict = self._last_allocation_plan.to_dict()
-            report["dynamic_allocation"] = {
-                "pools": plan_dict.get("pools", {}),
-                "capital_efficiency": plan_dict.get("capital_efficiency", 0),
-                "idle_cash": plan_dict.get("idle_cash", 0),
-                "concentration_ratio": plan_dict.get("concentration_ratio", 0),
-                "warnings": plan_dict.get("warnings", []),
-                "recommendations": plan_dict.get("recommendations", []),
-                "pool_flows": plan_dict.get("pool_flows", {}),
-                "strategy_allocations": plan_dict.get("strategy_allocations", {}),
-            }
-            report["market_regime"] = self._market_regime.value
-
-        return report
-
-    async def get_recommendations(self) -> Dict[str, Any]:
-        """获取资金分配建议（advisory only，仅供参考，不直接执行）。
-
-        以 AdaptiveController 的实时可部署权重为 current 基准，计算与
-        优化器建议权重的差异，避免使用陈旧 config 快照产生误导性 diff。
-        真实再平衡由 AdaptiveController 权威执行。
-        """
-        optimal = await self._calculate_optimal_allocation()
-        live_weights = self._get_live_weights()
-        recommendations = {}
-
-        for strategy, optimal_weight in optimal.items():
-            current_weight = live_weights.get(strategy, 0)
-            diff = optimal_weight - current_weight
-
-            recommendations[strategy] = {
-                "current": round(current_weight, 4),
-                "optimal": round(optimal_weight, 4),
-                "change": round(diff, 4),
-                "action": "increase" if diff > 0.01 else "decrease" if diff < -0.01 else "hold"
-            }
-
-        return recommendations
-
     async def manual_rebalance(self):
         """Observer-mode no-op.
 
@@ -643,3 +581,26 @@ class AllocationAgent:
             "AllocationAgent.manual_rebalance is disabled in observer mode; "
             "use AdaptiveController for live allocation changes"
         )
+
+    # ── AgentProtocol 协议实现 ────────────────────────────────
+
+    def get_agent_status(self) -> Dict[str, Any]:
+        from datetime import timezone
+        return {
+            "agent_name": "allocation_agent",
+            "healthy": self._running and self._enabled,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "metrics": {
+                "enabled": self._enabled,
+                "running": self._running,
+                "observer_mode": True,
+                "strategies_tracked": len(self._strategy_names),
+                "allocation_method": self._allocation_method,
+                "performance_history_entries": sum(
+                    len(v) for v in self._performance_history.values()
+                ),
+            },
+        }
+
+    def is_healthy(self) -> bool:
+        return self._running and self._enabled

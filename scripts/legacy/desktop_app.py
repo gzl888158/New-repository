@@ -10,8 +10,8 @@ import subprocess
 import signal
 import atexit
 
-# 确保工作目录正确
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# 确保工作目录正确（项目根目录）
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.chdir(BASE_DIR)
 
 # 全局进程句柄

@@ -1,7 +1,9 @@
 """
 暗池路由器 (Dark Pool Router)
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成状态：
+  - scheduler.py (L1031): 初始化 DarkPoolRouter 实例
+  - algo_execution_engine.py: 可作为大单执行的隐蔽路由选项
 
 将大订单路由到隐蔽执行场所，避免市场冲击：
   - 暗池搜索：通过OKX的隐藏订单、大宗交易等方式模拟暗池
@@ -11,7 +13,6 @@
   - 成本优化：暗池免手续费的优势
 """
 import asyncio
-import math
 import random
 import time
 import uuid
@@ -19,11 +20,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Dict, Any, Optional, List, Callable, Set
+from typing import Dict, Any, Optional, List
 import numpy as np
 from loguru import logger
 
-from core.direction_unifier import DirectionUnifier
+from kernel.direction_unifier import DirectionUnifier
 
 
 class DarkPoolVenue(Enum):
@@ -439,3 +440,26 @@ class DarkPoolRouter:
             "venue_weights": {k.value: round(v, 2) for k, v in self._venue_weights.items()},
             **self.get_stats(),
         }
+
+    def export_metrics(self):
+        """导出暗池路由指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            mc = get_metrics_collector()
+
+            stats = self.get_stats()
+            mc.record_metric("dark_pool.total_fills", stats.get("total_fills", 0))
+            mc.record_metric("dark_pool.internal_cross_orders", stats.get("internal_cross_orders", 0))
+            mc.record_metric("dark_pool.total_saved_usdt", stats.get("total_saved_usdt", 0))
+
+            # 按场所统计
+            venue_stats = stats.get("venue_stats", {})
+            for venue_name, venue_data in venue_stats.items():
+                mc.record_metric(f"dark_pool.venue_{venue_name}_orders", venue_data.get("orders", 0))
+                mc.record_metric(f"dark_pool.venue_{venue_name}_savings_bps",
+                               venue_data.get("avg_savings_bps", 0))
+
+            logger.debug(f"Dark pool metrics exported: {stats.get('total_fills', 0)} fills, "
+                        f"{stats.get('total_saved_usdt', 0):.2f} USDT saved")
+        except Exception as e:
+            logger.warning(f"Failed to export dark pool metrics: {e}")

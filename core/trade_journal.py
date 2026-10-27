@@ -116,7 +116,12 @@ class TradeJournal:
         )
         self._min_hold_minutes = config.get("trading", {}).get("min_hold_minutes", 5)
 
+        # 分析 Epoch 基线：自适应标记"修复/重置时间点"，让分析查询只反映修复后表现。
+        # 首次部署本特性时从 heartbeat.json start_time 自适应读取；跨重启稳定不覆盖。
+        self._epoch_baseline: Optional[datetime] = None
+
         self._initialize_tables()
+        self._load_epoch_baseline()
         self._load_history()
         self._initialize_strategy_allocations()
     
@@ -256,6 +261,130 @@ class TradeJournal:
         conn.commit()
         conn.close()
 
+    # ── 分析 Epoch 基线 ──────────────────────────────────────────
+    # 自适应标记"修复/重置时间点"，让 _realized_pnl/_wins/_losses 等分析口径
+    # 只累计 epoch 后的交易，防止修复前旧数据污染修复后复盘分析。
+    # 旧数据不删除（保留在 _trades dict 供历史查询），可自适应归档到冷表。
+
+    _EPOCH_KEY = "analysis_epoch_baseline"
+
+    def _load_epoch_baseline(self):
+        """同步加载/初始化 epoch 基线（__init__ 阶段调用，不能用 async 版）。
+
+        自适应逻辑：
+        1. learning_state 有 → 沿用（跨重启稳定）
+        2. learning_state 无 → 读 heartbeat.json start_time → 持久化
+        """
+        import json
+        conn = self.sqlite_storage.get_connection()
+        try:
+            row = conn.execute(
+                text("SELECT value FROM learning_state WHERE key = :key"),
+                {"key": self._EPOCH_KEY},
+            ).fetchone()
+            if row:
+                data = json.loads(row[0])
+                ts = data.get("baseline")
+                if ts:
+                    self._epoch_baseline = datetime.fromisoformat(ts)
+                    return
+            # 首次部署：从 heartbeat.json 自适应读取
+            baseline = self._read_heartbeat_start_time()
+            if baseline is None:
+                baseline = datetime.now()
+            self._epoch_baseline = baseline
+            conn.execute(
+                text(
+                    "INSERT OR REPLACE INTO learning_state (key, value, updated_at) "
+                    "VALUES (:key, :value, :updated_at)"
+                ),
+                {
+                    "key": self._EPOCH_KEY,
+                    "value": json.dumps({"baseline": baseline.isoformat()}),
+                    "updated_at": datetime.now().isoformat(),
+                },
+            )
+            conn.commit()
+            logger.info(f"分析 Epoch 基线首次初始化: {baseline.isoformat()}")
+        except Exception as e:
+            logger.warning(f"_load_epoch_baseline 失败，降级为无过滤: {e}")
+            self._epoch_baseline = None
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _read_heartbeat_start_time() -> Optional[datetime]:
+        """读 data/heartbeat.json 的 start_time（系统启动时刻）。"""
+        import os
+        for path in ("data/heartbeat.json", "heartbeat.json"):
+            try:
+                full = os.path.join(os.getcwd(), path)
+                if not os.path.exists(full):
+                    continue
+                with open(full, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                ts = data.get("start_time")
+                if ts:
+                    return datetime.fromisoformat(ts)
+            except Exception:
+                continue
+        return None
+
+    def get_epoch_baseline(self) -> Optional[datetime]:
+        """返回当前分析 epoch 基线（None 表示不过滤）。"""
+        return self._epoch_baseline
+
+    def reset_epoch_baseline(self):
+        """重置 epoch 基线为当前时刻并持久化（用于未来修复点）。
+
+        重置后重算内存累计器，使 _realized_pnl/_wins/_losses 反映新 epoch。
+        """
+        import json
+        now = datetime.now()
+        self._epoch_baseline = now
+        conn = self.sqlite_storage.get_connection()
+        try:
+            conn.execute(
+                text(
+                    "INSERT OR REPLACE INTO learning_state (key, value, updated_at) "
+                    "VALUES (:key, :value, :updated_at)"
+                ),
+                {
+                    "key": self._EPOCH_KEY,
+                    "value": json.dumps({"baseline": now.isoformat()}),
+                    "updated_at": now.isoformat(),
+                },
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        # 重算累计器：只累计 epoch 后交易
+        self._realized_pnl = 0.0
+        self._wins = 0
+        self._losses = 0
+        for trade in self._trades.values():
+            if self._is_post_epoch(trade):
+                self._realized_pnl += trade.pnl_usdt
+                if trade.win:
+                    self._wins += 1
+                else:
+                    self._losses += 1
+        logger.info(f"分析 Epoch 基线已重置为 {now.isoformat()}，重算累计器: pnl={self._realized_pnl:.4f} wins={self._wins} losses={self._losses}")
+
+    def _is_post_epoch(self, trade: "TradeRecord") -> bool:
+        """判断交易是否在 epoch 基线之后（含等于），无基线时全过。"""
+        if self._epoch_baseline is None:
+            return True
+        return trade.exit_time >= self._epoch_baseline
+
+    def _iter_epoch_trades(self):
+        """yield epoch 后的交易（供 stats 计算用，避免遍历全量 _trades）。"""
+        for trade in self._trades.values():
+            if self._is_post_epoch(trade):
+                yield trade
+
+    # ── Epoch 基线 END ────────────────────────────────────────────
+
     def _load_history(self):
         conn = self.sqlite_storage.get_connection()
         
@@ -288,11 +417,13 @@ class TradeJournal:
                 trace_id=m.get("trace_id", "") or "",
             )
             self._trades[trade.trade_id] = trade
-            if trade.win:
-                self._wins += 1
-            else:
-                self._losses += 1
-            self._realized_pnl += trade.pnl_usdt
+            # 累计器只算 epoch 后交易，防止修复前旧数据污染分析口径
+            if self._is_post_epoch(trade):
+                if trade.win:
+                    self._wins += 1
+                else:
+                    self._losses += 1
+                self._realized_pnl += trade.pnl_usdt
         
         result = conn.execute(text('SELECT * FROM equity_curve ORDER BY timestamp'))
         rows = result.fetchall()
@@ -441,8 +572,8 @@ class TradeJournal:
 
     def get_strategy_performance(self) -> Dict[str, Any]:
         strategy_stats = {}
-        
-        for trade in self._trades.values():
+
+        for trade in self._iter_epoch_trades():
             if trade.strategy_name not in strategy_stats:
                 strategy_stats[trade.strategy_name] = {
                     "total_trades": 0,
@@ -545,7 +676,8 @@ class TradeJournal:
         """从 signal_type 推断标准化退出原因（exit_reason 全链路补全）。
 
         优先级：止损 > 止盈 > 反转 > 利润锁定 > 移动止损 > 强平 > 退出。
-        无任何线索时返回 "close"（仅在 truly unknown 平仓时兜底）。
+        无任何线索时返回 "unknown"：未知归因必须在统计中显式可见，
+        不再静默伪装成正常 "close" 平仓（2026-08 曾积累 439 条空/伪 close 归因）。
         """
         sig = (signal_type or "").lower()
         if "stop_loss" in sig or "stop" in sig:
@@ -562,7 +694,7 @@ class TradeJournal:
             return "liquidation"
         if "exit" in sig:
             return "exit_signal"
-        return "close"
+        return "unknown"
 
     def record_signal(self, signal_record: Dict[str, Any]):
         """记录策略信号（用于信号审计与去重）。
@@ -709,8 +841,9 @@ class TradeJournal:
         # 企业级修复：不再过滤 manual/空 exit_reason。
         # 方向相反本身就是平仓的强信号，manual 平仓（如 AVAX 巨亏单）也必须进入 trades 表，
         # 否则平仓记录不完整，导致 trade_records 与 trades 数量严重背离。
+        # 归因缺失统一记 "unknown"（显式可见），禁止空串或伪装成 "close"。
         if not exit_reason:
-            exit_reason = "close"
+            exit_reason = "unknown"
 
         try:
             open_records = self.sqlite_storage.get_all_open_records()
@@ -822,8 +955,9 @@ class TradeJournal:
             trace_id = snapshot.trace_id or ""
 
         # A3: exit_reason 兜底，禁止空字符串写入（历史事故：ETH 平仓 reason 为空）
+        # 归因缺失记 "unknown" 而非 "close"，让未知归因在统计中显式可见
         if not exit_reason:
-            exit_reason = "close"
+            exit_reason = "unknown"
 
         # 最小持仓周期检查（除非是止损/强平信号）
         allow_early_close = any(kw in exit_reason.lower() for kw in ["stop_loss", "take_profit", "liquidation", "margin_call", "trailing", "breakeven", "dynamic"])
@@ -1239,9 +1373,11 @@ class TradeJournal:
         total_trades = self._wins + self._losses
         win_rate = self._wins / total_trades if total_trades > 0 else 0
 
-        all_pnl = [t.pnl_usdt for t in self._trades.values()]
-        avg_win = np.mean([t.pnl_usdt for t in self._trades.values() if t.win]) if self._wins > 0 else 0
-        avg_loss = np.mean([t.pnl_usdt for t in self._trades.values() if not t.win]) if self._losses > 0 else 0
+        # 只用 epoch 后交易计算 avg_win/avg_loss/profit_factor，防止旧数据污染
+        epoch_trades = list(self._iter_epoch_trades())
+        all_pnl = [t.pnl_usdt for t in epoch_trades]
+        avg_win = np.mean([t.pnl_usdt for t in epoch_trades if t.win]) if self._wins > 0 else 0
+        avg_loss = np.mean([t.pnl_usdt for t in epoch_trades if not t.win]) if self._losses > 0 else 0
         profit_factor = abs(avg_win / avg_loss) if avg_loss != 0 else float('inf')
 
         max_drawdown = self._calculate_max_drawdown()
@@ -1303,11 +1439,13 @@ class TradeJournal:
         return annualized_return / annualized_volatility
 
     def get_trades_by_strategy(self, strategy_name: str) -> List[TradeRecord]:
-        """返回指定策略的 TradeRecord 列表，供 AllocationAgent 读取真实绩效。"""
-        return [t for t in self._trades.values() if t.strategy_name == strategy_name]
+        """返回指定策略的 TradeRecord 列表（仅 epoch 后），供 AllocationAgent 读取真实绩效。"""
+        return [t for t in self._trades.values()
+                if t.strategy_name == strategy_name and self._is_post_epoch(t)]
 
     def get_strategy_stats(self, strategy_name: str) -> Dict[str, Any]:
-        strategy_trades = [t for t in self._trades.values() if t.strategy_name == strategy_name]
+        strategy_trades = [t for t in self._trades.values()
+                           if t.strategy_name == strategy_name and self._is_post_epoch(t)]
         
         if not strategy_trades:
             return {

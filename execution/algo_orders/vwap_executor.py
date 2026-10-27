@@ -1,7 +1,9 @@
 """
 VWAP 执行器 (Volume-Weighted Average Price)
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成状态：
+  - scheduler.py (L1028-1029): 初始化并注入 okx_client 用于拉K线构建成交量分布
+  - scheduler.py (L1037): 注册到 AlgoExecutionEngine
 
 基于历史成交量分布执行订单，最小化与VWAP基准的偏差：
   - 成交量预测：基于历史日内成交量分布建模
@@ -14,14 +16,13 @@ import asyncio
 import math
 import random
 import uuid
-from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, List, Callable, Tuple
 import numpy as np
 from loguru import logger
 
-from core.direction_unifier import DirectionUnifier
+from kernel.direction_unifier import DirectionUnifier
 from execution.algo_orders.algo_execution_engine import (
     AlgoOrderConfig, AlgoExecutionResult, ExecutionSlice,
     AlgoOrderStatus,
@@ -86,8 +87,6 @@ class VWAPExecutor:
         # 历史成交量缓存
         self._volume_profiles: Dict[str, List[VolumeProfile]] = {}
         self._profile_cache_size = cfg.get("profile_cache_days", 30)
-        # 实时成交量跟踪
-        self._real_time_volume: Dict[str, deque] = {}
 
         logger.info(f"VWAPExecutor initialized: buckets={self._num_buckets}, "
                     f"slice_range=[{self._min_slice_pct*100:.0f}%-{self._max_slice_pct*100:.0f}%]")
@@ -203,7 +202,6 @@ class VWAPExecutor:
         start_hour = start_time.hour + start_time.minute / 60.0
 
         allocations = []
-        used_frac = 0.0
 
         # 筛选覆盖执行时段内的成交量桶
         relevant_buckets = []
@@ -299,7 +297,6 @@ class VWAPExecutor:
 
         total_filled = 0.0
         total_cost = 0.0
-        vwap_target = 0.0
 
         for seq, (qty, _, _) in enumerate(allocations):
             if qty <= 0:
@@ -445,40 +442,6 @@ class VWAPExecutor:
         return None
 
     # ── 成交量偏差检测 ────────────────────────────────────────
-
-    def detect_volume_deviation(self, symbol: str) -> Dict[str, Any]:
-        """检测实时成交量与历史分布的偏差"""
-        profile = self.get_volume_profile(symbol)
-        if profile.is_synthetic:
-            return {"deviation": 0.0, "is_anomaly": False, "use_default": True}
-
-        now_hour = datetime.now().hour + datetime.now().minute / 60.0
-        expected_buckets = [b for b in profile.buckets
-                          if b.start_hour <= now_hour <= b.end_hour]
-        expected_frac = sum(b.volume_fraction for b in expected_buckets)
-
-        # 检查实时成交量
-        rt_vol = self._real_time_volume.get(symbol, deque(maxlen=100))
-        if len(rt_vol) > 5:
-            recent_avg = np.mean(list(rt_vol)[-5:])
-            historical_avg = profile.total_volume * expected_frac if profile.total_volume > 0 else 1000
-            if historical_avg > 0:
-                deviation = abs(recent_avg - historical_avg) / historical_avg
-                return {
-                    "deviation": round(deviation, 3),
-                    "is_anomaly": deviation > 0.3,
-                    "recent_volume": recent_avg,
-                    "expected_volume": historical_avg,
-                    "use_default": False,
-                }
-
-        return {"deviation": 0.0, "is_anomaly": False, "use_default": True}
-
-    def update_real_time_volume(self, symbol: str, volume: float):
-        """更新实时成交量"""
-        if symbol not in self._real_time_volume:
-            self._real_time_volume[symbol] = deque(maxlen=100)
-        self._real_time_volume[symbol].append(volume)
 
     def get_status(self) -> Dict[str, Any]:
         return {

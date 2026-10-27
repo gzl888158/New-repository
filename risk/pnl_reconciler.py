@@ -233,6 +233,14 @@ class PnLReconciler:
                         updates = {"pnl": net_pnl}
                         if px > 0:
                             updates["filled_price"] = px
+                        else:
+                            # 可疑账单：有 pnl 但 fillPx=0，可能是 OKX API 数据缺失或账单匹配错位。
+                            # 记录警告但不阻断回填（pnl 仍以账单为准），便于后续排查。
+                            logger.warning(
+                                f"Suspicious bill for {rec['symbol']} {rec['id'][:16]}...: "
+                                f"matched {len(matched)} bill(s) with fillPx=0 but pnl={total_pnl:.4f}, "
+                                f"fee={total_fee:.4f}. Verify OKX bill data or matching logic."
+                            )
                         if abs(total_fee) > 0:
                             updates["fees"] = abs(total_fee)
                         # 回填真实平仓时间：幽灵仓 close_time 原为清理时刻（now），
@@ -399,7 +407,18 @@ class PnLReconciler:
                 external_flow = equity_delta - realized_delta - unrealized_delta
                 # 阈值：超过 1 USDT 且占权益 0.5% 以上才视为出入金（过滤噪声/费率残差）
                 threshold = max(1.0, okx_equity * 0.005)
-                if abs(external_flow) > threshold:
+                # E2：db 记账失真护栏——若本周期 db 记录的已实现盈亏与账户权益变化方向相悖
+                # 且量级显著，说明 db 记账失真（幻影单/重复计数污染），反推的 external_flow
+                # 实为失真残差，不得当作出入金调整 baseline。fail-closed：拒绝调整并告警。
+                if (abs(realized_delta) > threshold and abs(equity_delta) > threshold
+                        and (realized_delta * equity_delta) < 0):
+                    logger.warning(
+                        f"db realized 变化({realized_delta:+.4f})与账户权益变化({equity_delta:+.4f})"
+                        f"方向相悖，判定 db 记账失真。拒绝将 external_flow={external_flow:+.4f} "
+                        f"归为出入金，baseline 保持 {baseline:.4f} 不动，需人工核对后处理。"
+                    )
+                    external_flow = 0.0
+                elif abs(external_flow) > threshold:
                     # 单次出入金上限：真实出入金（充值/提现）应有明确操作，单次不会超过
                     # 权益的 50%（或 100 USDT 兜底）。超过则大概率是 db 失真误判，告警不调整。
                     max_single_flow = max(okx_equity * 0.5, 100.0)
@@ -426,6 +445,21 @@ class PnLReconciler:
             funding_fee = self._fetch_funding_fee()
             slippage_spread = unattributed - funding_fee
 
+            # E2：缺口告警——持续/超阈值残差不得静默吞入 slippage_spread。
+            # 残差超权益 2%(且≥1U) 即视为异常缺口（db 失真或未入账成本），显式告警，
+            # 不再当作"已解释成本"静默入账，避免对账引擎掩盖 P&L 失真。
+            gap_alert = False
+            alert_threshold = max(1.0, okx_equity * 0.02)
+            if abs(slippage_spread) > alert_threshold:
+                gap_alert = True
+                logger.warning(
+                    f"PnL 对账缺口异常: slippage_spread={slippage_spread:+.4f} 超过阈值"
+                    f"{alert_threshold:.2f} (DB realized={db_total_pnl:+.4f} vs "
+                    f"OKX total={okx_total_pnl:+.4f}, funding_fee={funding_fee:+.4f}, "
+                    f"unrealized={unrealized_pnl:+.4f})。缺口疑为 db 记账失真或未入账成本，"
+                    f"禁止静默归因，需人工核对 trades/trade_records 与 OKX 账单。"
+                )
+
             recon = {
                 "initial_capital": baseline,
                 "okx_equity": okx_equity,
@@ -437,6 +471,7 @@ class PnLReconciler:
                 "funding_fee": funding_fee,
                 "slippage_spread": slippage_spread,
                 "external_flow": external_flow,
+                "gap_alert": gap_alert,
             }
             # 回写：持久化对账快照
             self.sqlite_storage.save_pnl_reconciliation(recon)

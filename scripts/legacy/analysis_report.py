@@ -7,8 +7,8 @@ OKX 量化交易系统 - 历史数据分析报告
 import sys
 import os
 
-# 将项目根目录加入路径
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _PROJECT_ROOT)
 
 import json
 import math
@@ -18,8 +18,8 @@ from datetime import datetime
 # ============================================================
 # 配置
 # ============================================================
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "trading.db")
-STRATEGY_STATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "strategy_state")
+DB_PATH = os.path.join(_PROJECT_ROOT, "data", "trading.db")
+STRATEGY_STATE_DIR = os.path.join(_PROJECT_ROOT, "data", "strategy_state")
 
 # ============================================================
 # 1. 数据库查询

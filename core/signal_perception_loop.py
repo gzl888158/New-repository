@@ -84,7 +84,9 @@ class SignalPerceptionCoordinator:
     # 感知闭环入口
     # ─────────────────────────────────────────────────────────────
 
-    def perceive(self, signal_dict: Dict[str, Any]) -> PerceptionResult:
+    def perceive(
+        self, signal_dict: Dict[str, Any], gate_authorization=None
+    ) -> PerceptionResult:
         """对单个信号执行一次感知闭环，返回统一决策结果。
 
         流程：感知 regime → 门控 → 质量 → 决策 → 反馈（统计）。
@@ -102,7 +104,7 @@ class SignalPerceptionCoordinator:
 
         # 2. 门控 Gate：RegimeGate 硬过滤（未注入放行；异常 fail-closed 拒绝）
         gate_allowed, gate_reason, gate_error = self._evaluate_gate(
-            symbol, strategy, signal_type, direction, confidence
+            symbol, strategy, signal_type, direction, confidence, gate_authorization
         )
 
         # 3. 质量 Quality：SignalQualityEngine 软评分（未注入/异常降级）
@@ -146,7 +148,9 @@ class SignalPerceptionCoordinator:
     # 2. 门控 Gate
     # ─────────────────────────────────────────────────────────────
 
-    def _evaluate_gate(self, symbol, strategy, signal_type, direction, confidence):
+    def _evaluate_gate(
+        self, symbol, strategy, signal_type, direction, confidence, authorization=None
+    ):
         """调用 RegimeGate.evaluate，返回 (allowed, reason, error)。
 
         未注入或异常时均 fail-closed 拒绝。
@@ -160,6 +164,7 @@ class SignalPerceptionCoordinator:
                 signal_type=signal_type,
                 direction=direction,
                 confidence=confidence,
+                authorization=authorization,
             )
             allowed = bool(getattr(result, "allowed", True))
             reason = str(getattr(result, "reason", ""))

@@ -1,7 +1,9 @@
 """
 智能订单路由器 (Smart Order Router) v2
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成状态：
+  - scheduler.py (L1022-1024): 初始化并注入 okx_client 依赖
+  - dashboard_api.py: 提供 REST API 查询路由决策和提交智能订单
 
 多维度智能路由决策：
   - 多场所路由：限价单/市价单/冰山单/算法单
@@ -12,7 +14,6 @@
   - 市场状态感知：波动率、趋势、流动性周期
   - 审计跟踪：记录每次路由决策的完整上下文
 """
-import asyncio
 import math
 import random
 import time
@@ -20,10 +21,10 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Dict, Any, Optional, List, Tuple, Callable
+from typing import Dict, Any, Optional, List
 from loguru import logger
 
-from core.direction_unifier import DirectionUnifier
+from kernel.direction_unifier import DirectionUnifier
 
 
 class VenueType(Enum):
@@ -765,6 +766,29 @@ class SmartOrderRouter:
             "route_stats": dict(self._route_stats),
             "anti_gaming": self._anti_gaming,
         }
+
+    def export_metrics(self):
+        """导出智能路由指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            mc = get_metrics_collector()
+
+            mc.record_metric("smart_router.venue_count", len(self._venues))
+            mc.record_metric("smart_router.route_decisions", sum(self._route_stats.values()))
+
+            # 场所可用性
+            available_count = sum(1 for v in self._venues.values() if v.is_available)
+            mc.record_metric("smart_router.venues_available", available_count)
+
+            # 反博弈检测
+            if self._anti_gaming:
+                mc.record_metric("smart_router.anti_gaming_detections",
+                               self._anti_gaming.get("detection_count", 0))
+
+            logger.debug(f"Smart router metrics exported: {len(self._venues)} venues, "
+                        f"{sum(self._route_stats.values())} decisions")
+        except Exception as e:
+            logger.warning(f"Failed to export smart router metrics: {e}")
 
     # ═══════════════════════════════════════════════════════════
     # v2 增强：市场状态感知与订单簿不平衡

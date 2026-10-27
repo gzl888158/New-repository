@@ -1,6 +1,8 @@
-"""决策校验器：基于风控限额、合约规格与凯利准则校验交易决策的合法性。
+"""决策校验器：生产级风控限额、合约规格与凯利准则校验组件。
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+集成状态: 已在 scheduler.py 初始化并注入 SignalProcessor (line 880, 1209)
+调用点: signal_processor.py _process_signal() 风险门控层 (line 1133-1139)
+能力: 硬风控限额检查、OKX合约规格验证、凯利仓位 sizing、熔断器自动触发/重置
 """
 import time
 from collections import deque
@@ -42,7 +44,7 @@ class DecisionValidator:
             "max_exposure": 1.0,
             "min_confidence": 0.15,
             "max_daily_loss": 0.05,
-            "kelly_fraction_cap": 0.25,       # Kelly仓位上限（资本占比）
+            "kelly_fraction_cap": 0.15,       # P1-12: 0.25→0.15 Kelly仓位上限收紧，小账户避免过度集中
             "max_streak_count": 8,            # R129: 4→8 连续同向信号限制放宽
             "max_churn_per_hour": 30,         # P7: 每小时最大换手次数（10→30，网格策略19个币种10次太低）
         }
@@ -69,6 +71,11 @@ class DecisionValidator:
         # Circuit breaker state
         self.circuit_breaker_triggered = False
         self._circuit_breaker_reason = ""
+        self._circuit_breaker_trigger_time: Optional[float] = None  # When circuit breaker was triggered
+        self._circuit_breaker_cooldown = config.get("circuit_breaker_cooldown", 300) if config else 300  # 5 min default
+        self._consecutive_losses = 0
+        self._max_consecutive_losses = config.get("max_consecutive_losses", 5) if config else 5
+        self._daily_loss_threshold = config.get("daily_loss_threshold", 0.05) if config else 0.05  # 5% daily loss
         # Pre-validation hooks
         self._pre_validation_hooks: List[Callable] = []
         # Validation latency tracking
@@ -319,7 +326,14 @@ class DecisionValidator:
             base_symbol = symbol.replace("-USDT-SWAP", "").replace("-USDT", "")
             
             # 尝试从OKX API动态获取（异步非阻塞，失败时使用缓存或回退）
-            if self._okx_client and base_symbol not in self._dynamic_specs:
+            # 修复：此前仅当 base_symbol 不在缓存中才拉取，TTL 过期后 _resolve_contract_spec
+            # 回退到硬编码值却永不刷新。改为缓存缺失或已过期时都重新拉取。
+            _now_ts = time.time()
+            _spec_expired = (
+                base_symbol not in self._dynamic_specs
+                or _now_ts - self._dynamic_specs_ts.get(base_symbol, 0) >= self._dynamic_specs_ttl
+            )
+            if self._okx_client and _spec_expired:
                 try:
                     await self._fetch_contract_specs_dynamic(symbol)
                 except Exception:
@@ -380,9 +394,40 @@ class DecisionValidator:
     # ═══════════════════════════════════════════════════════
 
     def record_trade_outcome(self, was_win: bool, pnl: float = 0.0):
-        """记录交易结果，用于Kelly准则计算"""
+        """记录交易结果，用于Kelly准则计算和熔断器触发"""
         self._win_history.append(was_win)
         self._pnl_history.append(pnl)
+
+        # Auto-trigger circuit breaker on consecutive losses
+        if not was_win:
+            self._consecutive_losses += 1
+            if self._consecutive_losses >= self._max_consecutive_losses and not self.circuit_breaker_triggered:
+                self.set_circuit_breaker_state(
+                    triggered=True,
+                    reason=f"Consecutive losses reached {self._consecutive_losses}/{self._max_consecutive_losses}"
+                )
+        else:
+            self._consecutive_losses = 0  # Reset on win
+
+        # Check daily loss threshold for circuit breaker
+        # 修复：此前 avg_capital 由 PnL 自身推导（abs(total_pnl)/n），使阈值
+        # -threshold*avg_capital*n 恒等于 -threshold*abs(total_pnl)，任何净亏损都触发熔断。
+        # 正确做法：与账户资本比较，累计亏损超过 daily_loss_threshold×capital 才触发。
+        if self._pnl_history:
+            recent_pnl = list(self._pnl_history)[-20:]  # Last 20 trades as proxy for "daily"
+            total_pnl = sum(recent_pnl)
+            capital = self._get_available_capital_simple()
+            if capital > 0 and total_pnl < -self._daily_loss_threshold * capital:
+                if not self.circuit_breaker_triggered:
+                    self.set_circuit_breaker_state(
+                        triggered=True,
+                        reason=f"Daily loss threshold breached: cumulative PnL={total_pnl:.4f} "
+                               f"(< -{self._daily_loss_threshold:.0%} of capital {capital:.2f})"
+                    )
+
+        # Auto-reset circuit breaker after cooldown period
+        if self.circuit_breaker_triggered:
+            self._check_auto_reset()
 
     def _compute_kelly_fraction(self) -> Optional[float]:
         """
@@ -467,12 +512,12 @@ class DecisionValidator:
 
         kelly_cap = self._risk_limits.get("kelly_fraction_cap", 0.25)
 
-        if actual_fraction > kelly_fraction * 1.5:
+        if actual_fraction > kelly_fraction * 1.2:  # P1-12: 1.5→1.2 超Kelly 20%即警告，原1.5x过松
             errors.append(ValidationError(
                 code="KELLY_OVERSIZE",
                 message=(
-                    f"Position fraction {actual_fraction:.2%} exceeds {kelly_fraction*1.5:.2%} "
-                    f"(1.5x Kelly={kelly_fraction:.2%}); consider reducing size"
+                    f"Position fraction {actual_fraction:.2%} exceeds {kelly_fraction*1.2:.2%} "
+                    f"(1.2x Kelly={kelly_fraction:.2%}); consider reducing size"
                 ),
                 severity="warning",
                 field="data.quantity",
@@ -580,12 +625,7 @@ class DecisionValidator:
         }
 
     def _get_available_capital_simple(self) -> float:
-        """简单获取可用资金（用于Kelly计算）"""
-        if self._okx_client:
-            try:
-                return float(self.config.get("trading", {}).get("total_capital", 1000.0))
-            except Exception:
-                pass
+        """简单获取可用资金（用于Kelly计算与日内亏损熔断阈值）。"""
         return float(self.config.get("trading", {}).get("total_capital", 1000.0))
 
     async def prefetch_contract_specs(self, symbols: List[str]) -> Dict[str, Dict[str, float]]:
@@ -621,9 +661,25 @@ class DecisionValidator:
         self.circuit_breaker_triggered = triggered
         self._circuit_breaker_reason = reason
         if triggered:
+            self._circuit_breaker_trigger_time = time.time()
             logger.warning(f"Circuit breaker TRIGGERED: {reason}")
         else:
+            self._circuit_breaker_trigger_time = None
+            self._consecutive_losses = 0  # Reset loss counter on manual reset
             logger.info("Circuit breaker RESET")
+
+    def _check_auto_reset(self):
+        """Check if circuit breaker should auto-reset after cooldown period"""
+        if not self.circuit_breaker_triggered or not self._circuit_breaker_trigger_time:
+            return
+
+        elapsed = time.time() - self._circuit_breaker_trigger_time
+        if elapsed >= self._circuit_breaker_cooldown:
+            logger.info(
+                f"Circuit breaker auto-resetting after {elapsed:.0f}s cooldown "
+                f"(configured: {self._circuit_breaker_cooldown}s)"
+            )
+            self.set_circuit_breaker_state(triggered=False)
 
     def add_pre_validation_hook(self, hook: Callable):
         """Add a pre-validation hook that can modify decision data before validation.

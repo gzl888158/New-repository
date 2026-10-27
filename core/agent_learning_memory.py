@@ -17,18 +17,46 @@ class AgentLearningMemory:
     """Store compact agent decisions and outcomes in the shared EventStore."""
 
     EVENT_TYPE = "AGENT_LEARNING_MEMORY"
-    _CONTEXT_KEYS = frozenset({
+    SCHEMA_VERSION = 2
+
+    _DEFAULT_CONTEXT_KEYS = frozenset({
         "symbol", "strategy", "regime", "direction", "signal_type",
         "confidence", "factor_score", "regime_confidence",
         "utilization_rate", "avg_correlation", "health_grade",
     })
 
-    def __init__(self, event_store=None, max_entries: int = 5000, enabled: bool = True):
+    _REGIME_NORMALIZATION = {
+        "trend_bullish": "trending_up",
+        "trend_up": "trending_up",
+        "strong_trend_up": "trending_up",
+        "weak_trend_up": "trending_up",
+        "breakout": "trending_up",
+        "trend_bearish": "trending_down",
+        "trend_down": "trending_down",
+        "strong_trend_down": "trending_down",
+        "weak_trend_down": "trending_down",
+        "breakdown": "trending_down",
+        "range_bound": "ranging",
+        "range": "ranging",
+        "sideways": "ranging",
+        "reversal": "ranging",
+    }
+
+    def __init__(
+        self,
+        event_store=None,
+        max_entries: int = 5000,
+        enabled: bool = True,
+        extra_context_keys: Optional[Dict[str, Any]] = None,
+    ):
         self._event_store = event_store
         self._enabled = bool(enabled)
         self._entries = deque(maxlen=max(1, int(max_entries)))
         self._seen_memory_ids = set()
         self._lock = threading.RLock()
+        self._context_keys = self._DEFAULT_CONTEXT_KEYS
+        if extra_context_keys:
+            self._context_keys = self._DEFAULT_CONTEXT_KEYS | frozenset(extra_context_keys)
         if self._enabled and event_store is not None:
             self._restore()
 
@@ -49,27 +77,19 @@ class AgentLearningMemory:
             return [AgentLearningMemory._clean_value(item, depth + 1) for item in value[:50]]
         return str(value)[:200]
 
-    @classmethod
-    def _clean_context(cls, context: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def _clean_context(self, context: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         if not isinstance(context, dict):
             return {}
         clean = {}
         for key, value in context.items():
-            if key not in cls._CONTEXT_KEYS:
+            if key not in self._context_keys:
                 continue
-            item = cls._clean_value(value)
+            item = self._clean_value(value)
             if item is not None:
                 if isinstance(item, str):
                     item = item.strip().lower()
                     if key == "regime":
-                        item = {
-                            "trend_bullish": "trending_up",
-                            "trend_up": "trending_up",
-                            "trend_bearish": "trending_down",
-                            "trend_down": "trending_down",
-                            "range_bound": "ranging",
-                            "range": "ranging",
-                        }.get(item, item)
+                        item = self._REGIME_NORMALIZATION.get(item, item)
                 clean[key] = item
         return clean
 
@@ -115,6 +135,7 @@ class AgentLearningMemory:
         memory_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
         entry = {
             "memory_id": memory_id,
+            "schema_version": self.SCHEMA_VERSION,
             "agent": agent_name,
             "kind": memory_kind,
             "timestamp": datetime.now().isoformat(),
@@ -209,8 +230,10 @@ class AgentLearningMemory:
         by_agent = Counter(str(entry.get("agent", "unknown")) for entry in entries)
         return {
             "enabled": self._enabled,
+            "schema_version": self.SCHEMA_VERSION,
             "entries": len(entries),
             "vetoes": sum(bool(entry.get("veto")) for entry in entries),
             "by_agent": dict(by_agent),
+            "context_keys_count": len(self._context_keys),
             "last_update": entries[-1].get("timestamp") if entries else None,
         }

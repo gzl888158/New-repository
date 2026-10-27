@@ -1,8 +1,15 @@
-"""决策模块包：汇总并导出决策协调、规则、集成、校验与质量评估等组件。
+"""决策模块包：生产级多源信号融合与风控校验组件。
 
-.. deprecated::
-    本包所有模块均为实验性代码，未接入生产交易链路。
-    实际交易决策流: signal_processor.py → order_executor.py（直接执行）。
+本模块集成到 signal_processor.py 的信号处理流水线中，提供：
+- MLDecisionEngine: 基于机器学习的预测与漂移检测
+- EnsembleDecisionMaker: 多策略信号加权融合与多样性度量
+- DecisionValidator: 硬风控限额、合约规格与凯利准则校验
+- ConfidenceCalibrator: 历史准确度驱动的置信度校准
+- IntelligentDecisionEngine: 多时间框架贝叶斯融合与成本收益分析
+
+初始化入口: scheduler.py __init__() (lines 859-936)
+注入点: SignalProcessor.set_decision_components() / set_ml_decision_engine() / set_intelligent_decision_engine()
+调用点: signal_processor.py _process_signal() 流水线 (lines 1133-1158, 596-606)
 """
 from .decision_coordinator import DecisionCoordinator
 from .rule_based_engine import RuleBasedEngine
@@ -21,7 +28,7 @@ from .ml_decision_engine import (
 
 from .rl_agent import (
     TradingRLAgent, get_rl_agent,
-    RLAction, AgentMode, MarketState,
+    RLAction, AgentMode,
     StateEncoding, Experience, AgentStats,
 )
 
@@ -62,7 +69,6 @@ __all__ = [
     "get_rl_agent",
     "RLAction",
     "AgentMode",
-    "MarketState",
     "StateEncoding",
     "Experience",
     "AgentStats",

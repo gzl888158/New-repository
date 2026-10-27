@@ -1,7 +1,10 @@
 """
 信号处理流水线，对交易信号进行去重、冷却与质量/市场状态过滤。
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成：
+    scheduler.py lines 962-968 初始化，注入到 SignalProcessor 信号处理链路。
+    6个过滤器串联：SignalValidator → SignalCooldownFilter → SignalQualityFilter
+    → MarketRegimeFilter → RiskFilter → ConflictFilter。
 """
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -108,6 +111,28 @@ class SignalProcessingPipeline(EnterpriseServiceMixin):
             )[:10]),
         }
 
+    def export_metrics(self):
+        """导出指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            metrics_collector = get_metrics_collector()
+            
+            stats = self.get_pipeline_stats()
+            metrics_collector.record_metric("signal_pipeline.total_received", stats["total_received"])
+            metrics_collector.record_metric("signal_pipeline.total_passed", stats["total_passed"])
+            metrics_collector.record_metric("signal_pipeline.total_rejected", stats["total_rejected"])
+            metrics_collector.record_metric("signal_pipeline.pass_rate", stats["pass_rate"])
+            metrics_collector.record_metric("signal_pipeline.avg_processing_ms", stats["avg_processing_ms"])
+            
+            for reason, count in stats.get("rejection_reasons", {}).items():
+                metrics_collector.record_metric(
+                    "signal_pipeline.rejection_count",
+                    count,
+                    {"reason": reason}
+                )
+        except Exception as e:
+            logger.debug(f"Failed to export signal pipeline metrics: {e}")
+
 
 class SignalValidator:
     def __init__(self, config: Dict[str, Any]):
@@ -138,6 +163,7 @@ class SignalCooldownFilter:
         self._last_signal_time: Dict[str, datetime] = {}
         self._dedup_times: Dict[str, datetime] = {}
         self._dedup_window = config.get("dedup_window_seconds", 5)
+        self._lock = asyncio.Lock()
 
     async def process(self, signal_data: Dict[str, Any], context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         symbol = signal_data.get("symbol", "")
@@ -156,23 +182,20 @@ class SignalCooldownFilter:
         dedup_key = f"{symbol}:{strategy_name}:{direction}"
         now = datetime.now()
         
-        if hasattr(self, '_dedup_times'):
+        async with self._lock:
             last_dedup = self._dedup_times.get(dedup_key)
-            if last_dedup and (now - last_dedup).total_seconds() < getattr(self, '_dedup_window', 5):
+            if last_dedup and (now - last_dedup).total_seconds() < self._dedup_window:
                 return {"valid": False, "errors": [f"Duplicate signal for {symbol} {strategy_name}"]}
-            if not hasattr(self, '_dedup_times'):
-                self._dedup_times = {}
-            if not hasattr(self, '_dedup_window'):
-                self._dedup_window = 5
             self._dedup_times[dedup_key] = now
+            
+            signal_key = f"{symbol}:{strategy_name}:{direction}"
+            last_time = self._last_signal_time.get(signal_key)
+            
+            if last_time and (now - last_time).total_seconds() < cooldown:
+                return {"valid": False, "errors": [f"Signal cooldown active for {strategy_name} {symbol} ({cooldown}s)"]}
+            
+            self._last_signal_time[signal_key] = now
         
-        signal_key = f"{symbol}:{strategy_name}:{direction}"
-        last_time = self._last_signal_time.get(signal_key)
-        
-        if last_time and (now - last_time).total_seconds() < cooldown:
-            return {"valid": False, "errors": [f"Signal cooldown active for {strategy_name} {symbol} ({cooldown}s)"]}
-        
-        self._last_signal_time[signal_key] = now
         return None
 
 

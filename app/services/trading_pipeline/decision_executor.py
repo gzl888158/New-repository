@@ -1,7 +1,10 @@
 """
 决策执行器，按优先级与批量模式执行交易决策并记录审计日志。
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成：
+    scheduler.py lines 970-976 初始化，注入 DecisionValidator 和 ConfidenceCalibrator。
+    支持批量模式、优先级排序（stop_loss > scalping > trend > grid > arbitrage）、
+    预/后执行钩子、审计日志（deque maxlen=200）。
 """
 from collections import deque
 from datetime import datetime
@@ -99,6 +102,14 @@ class DecisionExecutor:
                     self._record_decision(decision, result)
                     self._audit_decision(decision, "executed", elapsed, result)
                     self._record_latency("decision_execute", elapsed * 1000, {"status": "success"})
+                    
+                    # 后执行钩子
+                    for hook in self._post_execution_hooks:
+                        try:
+                            hook(decision, result)
+                        except Exception as e:
+                            logger.warning(f"Post-execution hook failed: {e}")
+                    
                     return {"status": "success", "decision_id": decision_id, "order_result": result, "elapsed_ms": elapsed * 1000}
                 
                 return {"status": "success", "decision_id": decision_id, "reason": "No order executor configured"}
@@ -159,6 +170,23 @@ class DecisionExecutor:
             stats["success_rate"] = stats["success"] / stats["total"]
         stats["batch_queue_size"] = len(self._batch_queue)
         return stats
+
+    def export_metrics(self):
+        """导出指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            metrics_collector = get_metrics_collector()
+            
+            stats = self.get_execution_stats()
+            metrics_collector.record_metric("decision_executor.total", stats["total"])
+            metrics_collector.record_metric("decision_executor.success", stats["success"])
+            metrics_collector.record_metric("decision_executor.failed", stats["failed"])
+            metrics_collector.record_metric("decision_executor.batched", stats["batched"])
+            if "success_rate" in stats:
+                metrics_collector.record_metric("decision_executor.success_rate", stats["success_rate"])
+            metrics_collector.record_metric("decision_executor.batch_queue_size", stats["batch_queue_size"])
+        except Exception as e:
+            logger.debug(f"Failed to export decision executor metrics: {e}")
 
     def get_audit_log(self, limit: int = 50) -> list:
         """获取审计日志"""

@@ -1230,6 +1230,60 @@ class DashboardEngine:
     # 一站式全量获取
     # ═══════════════════════════════════════════════════════════════
 
+    def _load_agi_snapshot_from_state_file(self) -> Optional[Dict[str, Any]]:
+        """跨进程降级：从 AGI 持久化状态文件构建 dashboard snapshot。
+
+        Dashboard 独立进程无法被主交易进程注入 agi_orchestrator，
+        但主进程每周期将 projection/attribution/learning_state 落盘到
+        data/agi_orchestrator_state.json。读取该文件还原为与
+        get_dashboard_snapshot 同构的字典。异常静默返回 None（fail-closed）。
+        """
+        try:
+            state_path = getattr(self, "_state_file_path", None) or os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "data", "agi_orchestrator_state.json",
+            )
+            if not os.path.exists(state_path):
+                return None
+            with open(state_path, "r", encoding="utf-8") as f:
+                state = json.load(f)
+            if not isinstance(state, dict):
+                return None
+
+            learning = state.get("learning_state")
+            learning = learning if isinstance(learning, dict) else {}
+            pa = learning.get("projection_accuracy")
+            pa = pa if isinstance(pa, list) else []
+
+            return {
+                "projection": state.get("projection") if isinstance(state.get("projection"), dict) else {},
+                "attribution": state.get("attribution") if isinstance(state.get("attribution"), dict) else {},
+                "projection_accuracy": [
+                    {
+                        "cycle": int(item.get("cycle", 0)),
+                        "projected": float(item.get("projected", 0.0)),
+                        "actual": float(item.get("actual", 0.0)),
+                        "bias_ratio": float(item.get("bias_ratio", 1.0)),
+                        "regime": str(item.get("regime", "unknown")),
+                    }
+                    for item in pa
+                    if isinstance(item, dict)
+                ],
+                "correction_factor_by_regime": {
+                    str(k): float(v)
+                    for k, v in (learning.get("correction_factor_by_regime") or {}).items()
+                    if isinstance(v, (int, float))
+                },
+                "correction_factor_by_regime_updated_cycle": {
+                    str(k): int(v)
+                    for k, v in (learning.get("correction_factor_by_regime_updated_cycle") or {}).items()
+                    if isinstance(v, (int, float))
+                },
+            }
+        except Exception as e:
+            logger.debug(f"DashboardEngine: AGI state file fallback failed: {e}")
+            return None
+
     def get_pnl_projection_panel(self) -> Dict[str, Any]:
         """AGI 前瞻推算与四维归因面板（V5.0 新增）。
 
@@ -1239,16 +1293,19 @@ class DashboardEngine:
         """
         orch = self._agi_orchestrator
         if orch is None:
-            return {"available": False, "reason": "agi_orchestrator not injected"}
-
-        snapshot_getter = getattr(orch, "get_dashboard_snapshot", None)
-        if not callable(snapshot_getter):
-            logger.error("DashboardEngine: injected AGI orchestrator lacks get_dashboard_snapshot")
-            return {"available": False, "reason": "incompatible agi_orchestrator interface"}
-        snapshot = snapshot_getter()
-        if not isinstance(snapshot, dict):
-            logger.error("DashboardEngine: AGI dashboard snapshot is not a dictionary")
-            return {"available": False, "reason": "invalid agi_orchestrator snapshot"}
+            # 跨进程降级：dashboard 独立进程无法被主进程注入，改从 AGI 持久化状态文件读取
+            snapshot = self._load_agi_snapshot_from_state_file()
+            if snapshot is None:
+                return {"available": False, "reason": "agi_orchestrator not injected"}
+        else:
+            snapshot_getter = getattr(orch, "get_dashboard_snapshot", None)
+            if not callable(snapshot_getter):
+                logger.error("DashboardEngine: injected AGI orchestrator lacks get_dashboard_snapshot")
+                return {"available": False, "reason": "incompatible agi_orchestrator interface"}
+            snapshot = snapshot_getter()
+            if not isinstance(snapshot, dict):
+                logger.error("DashboardEngine: AGI dashboard snapshot is not a dictionary")
+                return {"available": False, "reason": "invalid agi_orchestrator snapshot"}
 
         last_proj = snapshot.get("projection")
         last_proj = last_proj if isinstance(last_proj, dict) else {}

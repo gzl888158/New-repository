@@ -11,6 +11,7 @@
 
 import asyncio
 import json
+import math
 import os
 import threading
 import time
@@ -152,6 +153,28 @@ class ConditionalOrderManager:
         self._rate_limit_window_sec = int(cond_cfg.get("rate_limit_window_sec", 60))  # 默认 60 秒窗口
         self._rate_limit_max_per_window = int(cond_cfg.get("rate_limit_max_per_window", 10))  # 每窗口最多 10 次
         self._placement_timestamps: Dict[str, List[float]] = {}  # symbol -> [timestamp, ...]
+
+        # P1-5: 止损单挂出后多轮确认（累计约 30s），始终无法在交易所查到 live 单、
+        # 且持仓仍在（裸仓）→ 补挂一次原止损；补挂仍失败则市价主动撤仓。
+        # 网络查询失败（None）绝不算否定证据，杜绝弱网环境误平仓。
+        self._sl_confirm_delays = [2.0, 8.0, 15.0]
+        self._sl_force_close_enabled = bool(cond_cfg.get("stop_loss_unconfirmed_force_close", True))
+
+        # 优化3（对标 Hummingbot PositionExecutor time_limit）：持仓超时监控。
+        # 持仓时长 >= position_age_alert_hours（默认 24h，0=禁用）→ 告警（同 symbol 1 小时限频），
+        # 防止 SL/TP 双失的僵尸仓无限占用小账户资金；自动强平需显式开启
+        # position_age_force_close_hours > 0（默认 0=禁用），网格持仓可能长时间等待
+        # 网格价位退出，默认不强平避免误杀正常持仓。
+        try:
+            self._position_age_alert_hours = float(cond_cfg.get("position_age_alert_hours", 24))
+        except (TypeError, ValueError):
+            self._position_age_alert_hours = 24.0
+        try:
+            self._position_age_force_close_hours = float(cond_cfg.get("position_age_force_close_hours", 0))
+        except (TypeError, ValueError):
+            self._position_age_force_close_hours = 0.0
+        self._position_age_warned_at: Dict[str, float] = {}   # {"symbol:posSide": 上次告警时间}
+        self._position_age_force_closed_count = 0
 
         self._load_active_orders()
 
@@ -711,7 +734,9 @@ class ConditionalOrderManager:
                         "quantity": quantity,
                         "leverage": leverage,
                         "is_algo": True,
-                        "is_new_position": is_new_position
+                        "is_new_position": is_new_position,
+                        "placed_ts": time.time(),       # P1-5: 挂单时刻，供确认超时审计
+                        "validation_state": "pending",  # P1-5: pending → confirmed / missing
                     }
                     self._save_active_orders()
                     self._placed_count += 1
@@ -1493,34 +1518,250 @@ class ConditionalOrderManager:
             self._circuit_open[symbol] = False
             logger.info(f"Conditional order circuit breaker closed for {symbol} after successful placement")
 
-    async def _validate_placement_async(self, symbol: str, order_id: str, order_type: str):
-        """P1-6: 异步验证条件单是否真的在交易所激活（不阻塞主流程）"""
+    def _query_algo_state(self, symbol: str, order_id: str) -> str:
+        """P1-5: 查询条件单在交易所的权威状态（同步接口，供异步任务调用）。
+
+        返回：
+          "live"    — 挂单中（保护有效）
+          "settled" — 已触发/已撤销等有定论状态（历史可查，非裸仓）
+          "absent"  — pending 与 history 均成功查询但无此单（疑似挂单丢失）
+          "unknown" — API 查询失败（弱网），禁止作为否定证据
+        """
         try:
-            # 延迟1秒检查，给交易所时间处理
-            await asyncio.sleep(1.0)
-            
-            # 查询交易所algo订单
-            exchange_orders = self._okx_client.get_algo_orders()
-            if not exchange_orders:
-                logger.warning(f"P1-6: Cannot validate {order_type} {order_id} for {symbol} — no exchange orders returned")
-                return
-            
-            # 检查我们的订单是否在活跃列表中
-            found = False
-            for order in exchange_orders:
-                if order.get("algoId") == order_id:
-                    state = order.get("state", "")
-                    if state == "live":
-                        found = True
-                        logger.debug(f"P1-6: Validated {order_type} {order_id} for {symbol} is active on exchange")
-                    else:
-                        logger.warning(f"P1-6: {order_type} {order_id} for {symbol} has unexpected state: {state}")
-                    break
-            
-            if not found:
-                logger.warning(f"P1-6: {order_type} {order_id} for {symbol} not found in exchange active orders — may have been rejected")
+            pending = self._okx_client.get_algo_orders(symbol)
         except Exception as e:
-            logger.error(f"P1-6: Failed to validate {order_type} {order_id} for {symbol}: {e}")
+            logger.debug(f"P1-5: get_algo_orders exception for {symbol}: {e}")
+            return "unknown"
+        if pending is None:
+            return "unknown"
+        for order in pending:
+            if order.get("algoId") == order_id:
+                # 交易所认这张单：live 即有效；其余状态（处理中等）也说明单未丢失
+                return "live" if order.get("state") == "live" else "settled"
+        try:
+            history = self._okx_client.get_algo_order_history(symbol, limit=100)
+        except Exception as e:
+            logger.debug(f"P1-5: get_algo_order_history exception for {symbol}: {e}")
+            return "unknown"
+        if history is None:
+            return "unknown"
+        for order in history:
+            if order.get("algoId") == order_id:
+                return "settled"
+        return "absent"
+
+    def _find_exchange_position_qty(self, symbol: str, side: str) -> Optional[float]:
+        """P1-5: 查交易所端指定方向持仓张数。
+
+        返回 >0 持仓张数；0.0 表示确认无仓；None 表示查询失败（不得据此刻仓）。
+        兼容双向持仓（posSide=long/short）与单向持仓（posSide=net，按 pos 正负）。
+        """
+        try:
+            positions = self._okx_client.get_positions()
+        except Exception as e:
+            logger.debug(f"P1-5: get_positions exception for {symbol}: {e}")
+            return None
+        if positions is None:
+            return None
+        for p in positions:
+            if p.get("instId") != symbol:
+                continue
+            raw_pos = float(p.get("pos", 0) or 0)
+            qty = abs(raw_pos)
+            if qty <= 0:
+                continue
+            pos_side = str(p.get("posSide", "") or "").lower()
+            if pos_side in ("long", "short"):
+                if pos_side == side:
+                    return qty
+            else:  # net / 空：多头 pos>0，空头 pos<0
+                if (side == "long" and raw_pos > 0) or (side == "short" and raw_pos < 0):
+                    return qty
+        return 0.0
+
+    async def _handle_unconfirmed_stop_loss(self, symbol: str, order_id: str):
+        """P1-5: 止损单多轮确认失败后的裸仓处置。
+
+        顺序（每一步都先取证再动作，严防弱网误平仓）：
+        1. 最终复查交易所状态 —— live/settled 即终止；unknown 放弃等下周期
+        2. 查实际持仓 —— 无仓说明仓位已不在（疑似已平），仅清理幻影记录
+        3. 补挂一次原止损价，3s 后复验 live —— 成功则恢复保护
+        4. 补挂失败：撤残留幻影单 → close-position 市价撤仓 → 复查持仓，仍不平则 CRITICAL 告警
+        """
+        order_info = self._active_orders.get(order_id)
+        if not order_info or order_info.get("type") != "stop_loss":
+            return
+        side = str(order_info.get("side", "") or "").lower()
+        if side not in ("long", "short"):
+            logger.error(f"P1-5: unconfirmed SL {order_id} side invalid ({side}), abort force-close")
+            return
+
+        # 1. 最终状态复查
+        final_state = self._query_algo_state(symbol, order_id)
+        if final_state == "live":
+            order_info["validation_state"] = "confirmed"
+            self._save_active_orders()
+            logger.info(f"P1-5: SL {order_id} for {symbol} re-appeared as live, abort handling")
+            return
+        if final_state == "settled":
+            logger.info(f"P1-5: SL {order_id} for {symbol} settled on exchange, not naked")
+            return
+        if final_state == "unknown":
+            logger.error(
+                f"P1-5: SL {order_id} for {symbol} 无法确认且交易所 API 不可用，"
+                f"放弃自动撤仓等待下一周期（严禁弱网误平仓）"
+            )
+            return
+
+        # 2. 持仓取证
+        qty = self._find_exchange_position_qty(symbol, side)
+        if qty is None:
+            logger.error(f"P1-5: SL {order_id} for {symbol} 持仓查询失败，放弃自动撤仓")
+            return
+        if qty <= 0:
+            logger.warning(
+                f"P1-5: SL {order_id} for {symbol} 交易所无 {side} 持仓（仓位已平），"
+                f"清理本地幻影止损记录"
+            )
+            self._active_orders.pop(order_id, None)
+            self._save_active_orders()
+            return
+
+        logger.error(
+            f"P1-5: 裸仓确认 {symbol} {side} qty={qty}（止损单 {order_id} "
+            f"{sum(self._sl_confirm_delays):.0f}s 内未在交易所确认 active）"
+        )
+        order_info["validation_state"] = "missing"
+        self._save_active_orders()
+
+        if not self._sl_force_close_enabled:
+            logger.critical(
+                f"P1-5: {symbol} 裸仓但 stop_loss_unconfirmed_force_close=False，仅告警不平仓，请人工处理！"
+            )
+            return
+
+        # 3. 补挂一次原止损价（先移除幻影记录，否则防重检查会拒绝补挂）
+        trigger_price = float(order_info.get("price", 0) or 0)
+        orig_qty = float(order_info.get("quantity", 0) or 0)
+        leverage = int(order_info.get("leverage", 10) or 10)
+        re_sl_id = None
+        if trigger_price > 0 and orig_qty > 0:
+            self._active_orders.pop(order_id, None)
+            try:
+                re_sl_id = await self.place_stop_loss(
+                    symbol, side, orig_qty, trigger_price, leverage, is_new_position=False
+                )
+            except Exception as e:
+                logger.error(f"P1-5: re-place stop loss exception for {symbol}: {e}")
+            if re_sl_id:
+                await asyncio.sleep(3.0)
+                if self._query_algo_state(symbol, re_sl_id) == "live":
+                    logger.warning(
+                        f"P1-5: {symbol} 裸仓已通过补挂止损 {re_sl_id} 恢复保护，无需撤仓"
+                    )
+                    return
+                logger.error(f"P1-5: {symbol} 补挂止损 {re_sl_id} 后仍未 live，进入市价撤仓")
+        else:
+            self._active_orders.pop(order_id, None)
+
+        # 4. 四段式撤仓：撤残留单 → 市价平仓 → 复查 → 兜底
+        try:
+            self._okx_client.cancel_algo_order(symbol, order_id)
+        except Exception as e:
+            logger.debug(f"P1-5: cancel phantom algo {order_id} exception: {e}")
+        if re_sl_id:
+            try:
+                self._okx_client.cancel_algo_order(symbol, re_sl_id)
+            except Exception as e:
+                logger.debug(f"P1-5: cancel re-placed algo {re_sl_id} exception: {e}")
+
+        closed_ok = False
+        for attempt in (1, 2):
+            try:
+                result = self._okx_client.close_position(symbol, side)
+            except Exception as e:
+                result = {"success": False, "error": str(e)}
+            if result and result.get("success"):
+                closed_ok = True
+                logger.error(
+                    f"P1-5: 裸仓 {symbol} {side} qty={qty} 已主动市价撤仓 "
+                    f"(attempt={attempt}, order={result.get('order', {}).get('ordId', '')})"
+                )
+                break
+            logger.error(
+                f"P1-5: 裸仓 {symbol} 市价撤仓失败 attempt={attempt}: "
+                f"{result.get('error') if isinstance(result, dict) else result}"
+            )
+            await asyncio.sleep(2.0)
+
+        await asyncio.sleep(2.0)
+        remaining = self._find_exchange_position_qty(symbol, side)
+        if remaining and remaining > 0:
+            logger.critical(
+                f"P1-5: 裸仓 {symbol} {side} 撤仓后仍有 qty={remaining}，自动处置失败，需立即人工介入！"
+            )
+        elif remaining is None:
+            logger.critical(
+                f"P1-5: 裸仓 {symbol} 撤仓后持仓复查失败（API 不可用），需人工确认！"
+            )
+        else:
+            logger.info(f"P1-5: 裸仓 {symbol} 撤仓后持仓已清零 (closed_ok={closed_ok})")
+        if re_sl_id:
+            self._active_orders.pop(re_sl_id, None)
+        self._active_orders.pop(order_id, None)
+        self._save_active_orders()
+
+    async def _validate_placement_async(self, symbol: str, order_id: str, order_type: str):
+        """P1-6/P1-5: 异步验证条件单是否真的在交易所激活（不阻塞主流程）。
+
+        止盈单：一次性验证（无 TP 不致命，仓位仍有止损保护）。
+        止损单：多轮确认（约 30s），始终查无此单且持仓仍在时走裸仓补挂/撤仓处置；
+        API 返回 None（弱网）一律跳过，绝不作为否定证据。
+        """
+        if order_type != "stop_loss":
+            try:
+                await asyncio.sleep(1.0)
+                exchange_orders = self._okx_client.get_algo_orders()
+                if not exchange_orders:
+                    logger.warning(f"P1-6: Cannot validate {order_type} {order_id} for {symbol} — no exchange orders returned")
+                    return
+                for order in exchange_orders:
+                    if order.get("algoId") == order_id:
+                        state = order.get("state", "")
+                        if state == "live":
+                            logger.debug(f"P1-6: Validated {order_type} {order_id} for {symbol} is active on exchange")
+                        else:
+                            logger.warning(f"P1-6: {order_type} {order_id} for {symbol} has unexpected state: {state}")
+                        break
+                else:
+                    logger.warning(f"P1-6: {order_type} {order_id} for {symbol} not found in exchange active orders — may have been rejected")
+            except Exception as e:
+                logger.error(f"P1-6: Failed to validate {order_type} {order_id} for {symbol}: {e}")
+            return
+
+        # P1-5: 止损单多轮确认
+        for delay in self._sl_confirm_delays:
+            await asyncio.sleep(delay)
+            # 已被心跳/同步/补挂流程移除则无需继续
+            if order_id not in self._active_orders:
+                return
+            try:
+                state = self._query_algo_state(symbol, order_id)
+            except Exception as e:
+                logger.debug(f"P1-5: SL state query error {symbol} {order_id}: {e}")
+                continue
+            if state == "live":
+                self._active_orders[order_id]["validation_state"] = "confirmed"
+                logger.debug(f"P1-5: SL {order_id} for {symbol} confirmed live after {delay:.0f}s")
+                return
+            if state == "settled":
+                logger.info(f"P1-5: SL {order_id} for {symbol} settled on exchange during confirmation")
+                return
+            # absent / unknown 都进入下一轮；unknown 不产生否定计数
+
+        # 多轮结束仍未证实 live —— 裸仓判定与处置
+        if order_id in self._active_orders:
+            await self._handle_unconfirmed_stop_loss(symbol, order_id)
 
     async def place_move_stop(self, symbol: str, side: str, quantity: float,
                               trigger_price: float, callback_rate: float,
@@ -1838,6 +2079,9 @@ class ConditionalOrderManager:
                 except Exception as inner_e:
                     logger.error(f"Heartbeat check error for position: {inner_e}")
 
+            # 优化3: 持仓超时扫描（告警为主；强平仅在显式配置开启时执行）
+            self._scan_position_age(positions)
+
             if restored_count > 0:
                 logger.info(f"Heartbeat check: restored {restored_count} missing conditional orders (SL/TP)")
             self._heartbeat_restored_count += restored_count
@@ -1857,6 +2101,69 @@ class ConditionalOrderManager:
             # P2-2: 即使失败也记录耗时
             self._last_heartbeat_duration = time.time() - heartbeat_start
             return 0
+
+    def _scan_position_age(self, positions) -> None:
+        """优化3（对标 Hummingbot PositionExecutor time_limit）：持仓超时监控。
+
+        - 告警：持仓时长 >= position_age_alert_hours（默认 24h，0=禁用），
+          同 "symbol:posSide" 1 小时限频，提示疑似僵尸仓（SL/TP 双失或逻辑卡死）
+        - 强平：仅当 position_age_force_close_hours > 0 且持仓时长超过该值时，
+          市价 reduce_only 撤仓（默认 0=禁用）；失败仅记错误，下轮心跳重试
+        - cTime 缺失/非法/在未来 → 跳过该 symbol，不做否定推断（弱网安全）
+        """
+        alert_hours = self._position_age_alert_hours
+        force_hours = self._position_age_force_close_hours
+        if alert_hours <= 0 and force_hours <= 0:
+            return
+        now_ms = time.time() * 1000.0
+        if not math.isfinite(now_ms):
+            return
+        for pos_data in positions or []:
+            try:
+                inst_id = str(pos_data.get("instId", "") or "")
+                pos_raw = pos_data.get("pos", 0)
+                try:
+                    pos_val = float(pos_raw)
+                except (TypeError, ValueError):
+                    continue
+                if not inst_id or not math.isfinite(pos_val) or abs(pos_val) <= 0:
+                    continue
+                try:
+                    c_time = float(pos_data.get("cTime", 0) or 0)
+                except (TypeError, ValueError):
+                    continue
+                # cTime 缺失/非法/在未来：跳过，不告警不强平
+                if not math.isfinite(c_time) or c_time <= 0 or c_time > now_ms:
+                    continue
+                age_hours = (now_ms - c_time) / 3_600_000.0
+                pos_side = str(pos_data.get("posSide", "net") or "net")
+                key = f"{inst_id}:{pos_side}"
+
+                if alert_hours > 0 and age_hours >= alert_hours:
+                    last_warned = self._position_age_warned_at.get(key, 0)
+                    if time.time() - last_warned >= 3600:
+                        self._position_age_warned_at[key] = time.time()
+                        logger.warning(
+                            f"PositionAge: {key} 持仓已 {age_hours:.1f}h（阈值 {alert_hours:.0f}h），"
+                            f"疑似僵尸仓，请人工核查 SL/TP 是否丢失或策略逻辑卡死"
+                        )
+
+                if force_hours > 0 and age_hours >= force_hours:
+                    logger.warning(
+                        f"PositionAge: {key} 持仓 {age_hours:.1f}h 超过强平阈值 "
+                        f"{force_hours:.0f}h，执行市价撤仓"
+                    )
+                    try:
+                        res = self._okx_client.close_position(inst_id, pos_side)
+                        if res and not res.get("_failed"):
+                            self._position_age_force_closed_count += 1
+                            logger.warning(f"PositionAge: {key} 超时强平已提交")
+                        else:
+                            logger.error(f"PositionAge: {key} 超时强平失败: {res}")
+                    except Exception as e:
+                        logger.error(f"PositionAge: {key} 超时强平异常: {e}")
+            except Exception as e:
+                logger.debug(f"PositionAge scan error for {pos_data}: {e}")
 
     async def _save_flush_loop(self):
         """P2-3: 定期刷新脏状态到磁盘（每 5 秒检查一次）"""

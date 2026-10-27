@@ -1,8 +1,8 @@
 """
 机器学习决策引擎功能测试
 """
-import sys
-sys.path.insert(0, '.')
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import random
 random.seed(42)
 import numpy as np

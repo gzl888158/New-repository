@@ -127,6 +127,7 @@ class PreTradeRiskChecker:
         self._current_equity: float = 0.0
         self._available_margin: float = 0.0
         self._position_manager = None
+        self._correlation_risk_control = None
         self._lock = threading.Lock()
 
     def update_account(self, equity: float, available_margin: float,
@@ -140,6 +141,10 @@ class PreTradeRiskChecker:
 
     def set_position_manager(self, position_manager) -> None:
         self._position_manager = position_manager
+
+    def set_correlation_risk_control(self, correlation_risk_control) -> None:
+        """注入相关性风控模块，用于开仓前相关性检查。"""
+        self._correlation_risk_control = correlation_risk_control
 
     def update_symbol_position(self, symbol: str, position_value: float) -> None:
         """更新币种持仓价值"""
@@ -265,6 +270,31 @@ class PreTradeRiskChecker:
                         )
                 except Exception:
                     pass
+
+        # 4c. 跨策略相关性检查：防止新开仓导致同向高相关集中度过高
+        if not is_close_signal and self._correlation_risk_control is not None:
+            sig_side_raw = str(signal.get("side", "") or signal.get("direction", "") or "").lower()
+            # 归一化方向为 long/short
+            try:
+                from core.direction_unifier import DirectionUnifier
+                sig_side_norm = DirectionUnifier.normalize(sig_side_raw)
+            except (ValueError, TypeError):
+                sig_side_norm = sig_side_raw
+            
+            if sig_side_norm in ("long", "short"):
+                try:
+                    corr_allowed, corr_reason = self._correlation_risk_control.can_open_position(
+                        symbol, sig_side_norm, margin_required
+                    )
+                    if not corr_allowed:
+                        return RiskCheckResult(
+                            RiskLayer.L1_PRE_TRADE, False, RiskAction.REJECT,
+                            f"相关性集中度超限: {corr_reason}",
+                            {"symbol": symbol, "side": sig_side_norm,
+                             "margin": round(margin_required, 2)}
+                        )
+                except Exception as e:
+                    logger.debug(f"Correlation risk check failed (non-blocking): {e}")
 
         # 5. 全局总杠杆上限（仅对开仓信号检查，平仓信号跳过）
         if not is_close_signal:
@@ -1523,6 +1553,10 @@ class RiskGate:
         """注入仓位管理器，以便同步持续失败时冻结新开仓。"""
         self._position_manager = position_manager
         self._l1.set_position_manager(position_manager)
+
+    def set_correlation_risk_control(self, correlation_risk_control) -> None:
+        """注入相关性风控模块，用于开仓前相关性集中度检查。"""
+        self._l1.set_correlation_risk_control(correlation_risk_control)
 
     def shutdown(self):
         """关闭复用线程池，在系统停机时调用。"""

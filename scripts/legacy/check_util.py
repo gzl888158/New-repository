@@ -1,6 +1,7 @@
 """验证修复后的资金利用率计算"""
 import os
-os.environ['DASHBOARD_TOKEN'] = 'AGLuB4FdRbMT7DMSaEHhAGLSXsCsgDWe'
+if not os.environ.get('DASHBOARD_TOKEN'):
+    os.environ['DASHBOARD_TOKEN'] = input("DASHBOARD_TOKEN: ").strip()
 from dashboard_api import fetch_okx_account, fetch_okx_positions, calculate_used_margin, load_config
 load_config()
 

@@ -1,7 +1,11 @@
 """
 交易系统异常检测模块，识别价格、成交量、延迟与信号频率等异常。
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成：
+    scheduler.py lines 978-985 初始化 6 个检测器：
+    PriceSpikeDetector, VolumeSurgeDetector, OrderFailureRateDetector,
+    LatencySpikeDetector, SignalFrequencyDetector, PNLDropDetector。
+    scheduler.py line 3730 运维自愈闭环循环周期性拉取异常。
 """
 from enum import Enum
 from datetime import datetime, timedelta
@@ -199,6 +203,33 @@ class AnomalyDetector(EnterpriseServiceMixin):
         score += correlated * 10
         
         return min(100.0, score)
+
+    def export_metrics(self):
+        """导出指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            metrics_collector = get_metrics_collector()
+            
+            summary = self.get_anomaly_summary()
+            metrics_collector.record_metric("anomaly_detector.total_anomalies", summary["total_anomalies"])
+            metrics_collector.record_metric("anomaly_detector.recent_24h", summary["recent_24h"])
+            metrics_collector.record_metric("anomaly_detector.anomaly_score", self.get_anomaly_score())
+            
+            for severity, count in summary.get("severity_distribution", {}).items():
+                metrics_collector.record_metric(
+                    "anomaly_detector.severity_count",
+                    count,
+                    {"severity": severity}
+                )
+            
+            for anomaly_type, count in summary.get("type_distribution", {}).items():
+                metrics_collector.record_metric(
+                    "anomaly_detector.type_count",
+                    count,
+                    {"type": anomaly_type}
+                )
+        except Exception as e:
+            logger.debug(f"Failed to export anomaly detector metrics: {e}")
 
 
 class BaseDetector:

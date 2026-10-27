@@ -13,7 +13,7 @@ from core.okx_client import OKXClient
 from core.account_manager import AccountManager
 from core.equity_monitor import EquityMonitor
 from core.trade_journal import TradeJournal
-from core.unified_layer import UnifiedAbstractionLayer, get_unified_layer
+from core.unified_layer import EventType, UnifiedAbstractionLayer, get_unified_layer
 from core.event_id import EventIDGenerator
 from core.state_manager import GlobalStateManager, get_global_state, StateKey
 from core.apm_monitor import APMMonitor, get_apm_monitor, monitor_performance, trace_function
@@ -34,6 +34,7 @@ from review.review_engine import ReviewEngine
 from verification.verification_runner import VerificationRunner
 from execution.order_queue import OrderQueue
 from execution.order_executor import OrderExecutor
+from execution.order_attempt_tracker import OrderAttemptTracker
 from execution.slippage_optimizer import SlippageOptimizer
 from execution.fill_quality_tracker import FillQualityTracker
 from execution.stale_order_manager import StaleOrderManager
@@ -182,13 +183,12 @@ class TradingScheduler:
         self.unified_layer = get_unified_layer(config)
         logger.info("UnifiedAbstractionLayer initialized")
 
-        # P1: 事件溯源接线——创建 EventStore 并注入事件总线（所有 publish 自动落盘）
-        # 失败不阻断启动：无 EventStore 时事件总线照常工作（仅不持久化）。
         self.event_store = None
         try:
             from core.event_store import EventStore
             self.event_store = EventStore()
             self.unified_layer.event_bus.set_event_store(self.event_store)
+            self.order_attempt_tracker = OrderAttemptTracker(self.unified_layer.event_bus, db_path=config.get("sqlite", {}).get("db_path"))  # #15 开单漏斗→order_attempts
             logger.info("EventStore wired into event bus (event sourcing enabled)")
         except Exception as e:
             logger.warning(f"EventStore wiring failed (event sourcing disabled): {e}")
@@ -293,6 +293,10 @@ class TradingScheduler:
         
         self.account_manager = AccountManager(config, self.okx_client, self.redis_cache, equity_monitor=self.equity_monitor)
         self.capital_adaptive_allocator = CapitalAdaptiveAllocator(config, account_manager=self.account_manager)
+        self.unified_layer.event_bus.subscribe(
+            EventType.ORDER_REJECTED,
+            self.capital_adaptive_allocator.record_execution_rejection,
+        )
         self.trade_journal = TradeJournal(config, self.sqlite_storage, self.redis_cache, self.okx_client)
         # P0-2 记账事件化：注入事件总线到 TradeJournal（开仓/平仓落账发布 POSITION_OPENED/TRADE_RECORDED）
         self.trade_journal.set_event_bus(self.unified_layer.event_bus)
@@ -461,6 +465,7 @@ class TradingScheduler:
             self.intelligent_agent.set_learning_memory(self.agent_learning_memory)
         self.intelligent_agent.set_alert_manager(self.alert_manager)
         self.order_executor.set_intelligent_agent(self.intelligent_agent)
+        self.capital_adaptive_allocator.set_blacklist_provider(self.intelligent_agent.get_active_blacklist_symbols)  # #12 黑名单→聚焦池递补
         # 企业级资金管理：注入智能体到 AdaptiveController，驱动可部署性感知分配
         self.adaptive_controller.set_intelligent_agent(self.intelligent_agent)
         logger.info("IntelligentTradingAgent initialized and injected into OrderExecutor")
@@ -611,6 +616,12 @@ class TradingScheduler:
         # P0: 初始化动态资金分配引擎（三级资金池、Kelly公式、优先级瀑布）
         self.dynamic_allocator = get_dynamic_allocator(config)
         self.allocation_agent.set_dynamic_allocator(self.dynamic_allocator)
+        self.capital_adaptive_allocator.set_strategy_allocation_provider(
+            self.dynamic_allocator.get_strategy_allocations
+        )
+        self.capital_adaptive_allocator.set_strategy_risk_budget_provider(
+            self.adaptive_controller.get_risk_budget_status
+        )
         logger.info("DynamicAllocator initialized and injected into AllocationAgent")
 
         # ── 策略协同系统：相关性分析、分散化优化、组合再平衡（需在 RiskBudgetEngine 之前初始化）──
@@ -704,6 +715,10 @@ class TradingScheduler:
         # P1: 注入SQLite存储，持久化风控拦截事件到 risk_events 表（修复审计缺口）
         self.risk_gate.set_sqlite_storage(self.sqlite_storage)
         logger.info("RiskGate SQLite storage injected for risk event persistence")
+
+        # R283: 注入相关性风控模块到 RiskGate，实现开仓前相关性集中度检查
+        self.risk_gate.set_correlation_risk_control(self.correlation_risk)
+        logger.info("CorrelationRiskControl injected into RiskGate for pre-trade correlation check")
 
         # P2: 独立风控裁决器——复用六层 RiskGate + traceID 贯穿 + 裁决事件溯源（发布到 EventStore）
         self.risk_adjudicator = RiskAdjudicator(
@@ -1717,7 +1732,7 @@ class TradingScheduler:
             try:
                 ac = getattr(self, "adaptive_controller", None)
                 if ac is not None and hasattr(ac, "get_allocation"):
-                    dynamic_allocation = ac.get_allocation(strategy_name)
+                    dynamic_allocation = ac.get_allocation(strategy_name, symbol=symbol)
             except Exception:
                 dynamic_allocation = None
 
@@ -3838,6 +3853,15 @@ class TradingScheduler:
                                         )
                                     except Exception:
                                         pass
+                                # 刷新 per-symbol 策略激活状态（驱动 auto 策略启用判定）
+                                try:
+                                    atr_val = float(regime.get("atr_norm", 0.02))
+                                    adx_val = float(regime.get("trend_strength", 0.0))
+                                    self.intelligent_agent.refresh_strategy_weights(
+                                        symbol, atr=atr_val, adx=adx_val
+                                    )
+                                except Exception:
+                                    pass
                 except Exception as e:
                     logger.debug(f"MarketRegime波动率反馈失败: {e}")
 
@@ -4851,9 +4875,14 @@ class TradingScheduler:
         """
         def fitness(params: Dict[str, float], data=None) -> float:
             try:
+                # WF 门禁通道：data 传入蜡烛切片(list[dict])时按切片重估，
+                # 实现时序样本外验证；其余调用沿用闭包绑定的全量蜡烛
+                eff_candles = candles
+                if isinstance(data, list) and data and isinstance(data[0], dict):
+                    eff_candles = data
                 if strategy_name == "scalping":
                     res = self.backtest_engine.run_scalping_with_candles(
-                        candles, symbol, strategy_name,
+                        eff_candles, symbol, strategy_name,
                         initial_capital=100.0, leverage=6,
                         rsi_period=int(round(params.get("rsi_period", 4))),
                         rsi_oversold=float(params.get("rsi_oversold", 30.0)),
@@ -4865,7 +4894,7 @@ class TradingScheduler:
                 else:
                     fast, slow = self._map_params_to_backtest(strategy_name, params)
                     res = self.backtest_engine.run_with_candles(
-                        candles, symbol, strategy_name,
+                        eff_candles, symbol, strategy_name,
                         initial_capital=100.0, leverage=6,
                         fast_period=fast, slow_period=slow,
                     )
@@ -4948,11 +4977,13 @@ class TradingScheduler:
                 param_defs = self.param_optimizer.define_strategy_params(strategy_name)
 
                 # 自动寻优闭环：优化 → 回测 → 上线 → 反馈（协调器 fail-closed 门控上线）
+                # candles 传入协调器供 #4 WF/MC 稳健性门禁做样本外切片重估
                 report = await self.auto_optimization.run_cycle(
                     strategy_name,
                     fitness_fn=fitness_fn,
                     param_defs=param_defs,
                     price_data=close_prices,
+                    candles=candles,
                 )
                 logger.info(
                     f"Auto optimization [{strategy_name}] status={report.status} "
@@ -5348,6 +5379,18 @@ class TradingScheduler:
                         f"StrategyManager health: {summary.get('healthy', 0)}H/"
                         f"{summary.get('warning', 0)}W/{summary.get('critical', 0)}C"
                     )
+
+                # 自动启动新启用的 auto 策略（IntelligentAgent 刷新后可能新激活）
+                try:
+                    for name in self.strategy_manager.get_enabled_strategy_names():
+                        state = self.strategy_manager.get_lifecycle_state(name)
+                        if state != StrategyLifecycle.RUNNING:
+                            await self.strategy_manager.init_strategy(name)
+                            started = await self.strategy_manager.start_strategy(name)
+                            if started:
+                                logger.info(f"StrategyManager: auto-started {name}")
+                except Exception as e:
+                    logger.debug(f"Auto-start check failed: {e}")
 
                 # 心跳超时检测
                 now = datetime.now()

@@ -634,6 +634,7 @@ class ScalpingStrategy(PersistentStrategy):
             return {"drifted": False, "corrections": [], "exchange_positions": []}
     
     async def _monitor_loop(self):
+        _metrics_export_counter = 0
         try:
             while True:
                 if not self._is_active:
@@ -665,6 +666,12 @@ class ScalpingStrategy(PersistentStrategy):
 
                 await self._scan_for_signals()
                 await self._manage_positions()
+
+                _metrics_export_counter += 1
+                if _metrics_export_counter >= 60:
+                    _metrics_export_counter = 0
+                    self.export_metrics()
+
                 await asyncio.sleep(0.5)
         except asyncio.CancelledError:
             logger.info("Scalping _monitor_loop cancelled")
@@ -2041,7 +2048,7 @@ class ScalpingStrategy(PersistentStrategy):
                 if vol_spike_2x and (at_resistance or at_p90) and long_wick:
                     return True
         except (ValueError, IndexError) as e:
-            pass
+            logger.debug(f"Stop hunt check failed for {symbol}: {e}")
         
         return False
 
@@ -2890,6 +2897,8 @@ class ScalpingStrategy(PersistentStrategy):
         - _signal_cooldown: 超过10分钟的冷却记录
         - _position_verify_cache: 超过30秒的验证缓存
         - _ticker_cache / _ticker_cache_time: 超过60秒的ticker缓存
+        - _volatility_lockout_until: 已过期的波动率锁仓记录
+        - _positions: closed 状态超过30分钟的持仓记录
         """
         now = time.time()
         
@@ -2919,11 +2928,28 @@ class ScalpingStrategy(PersistentStrategy):
         for symbol in stale_tickers:
             self._ticker_cache.pop(symbol, None)
             self._ticker_cache_time.pop(symbol, None)
-        
-        total_cleaned = len(stale_cooldowns) + len(stale_verifies) + len(stale_tickers)
+
+        # 清理过期波动率锁仓记录
+        now_dt = datetime.now()
+        stale_lockouts = [sym for sym, dt in self._volatility_lockout_until.items() if dt <= now_dt]
+        for sym in stale_lockouts:
+            self._volatility_lockout_until.pop(sym, None)
+
+        # 清理已平仓记录（closed 状态超过30分钟的从 _positions 中移除，防止内存累积）
+        stale_closed = []
+        for sym, pos in self._positions.items():
+            if pos.get("status") == "closed":
+                close_time = pos.get("close_time")
+                if isinstance(close_time, datetime) and (now_dt - close_time).total_seconds() > 1800:
+                    stale_closed.append(sym)
+        for sym in stale_closed:
+            self._positions.pop(sym, None)
+
+        total_cleaned = len(stale_cooldowns) + len(stale_verifies) + len(stale_tickers) + len(stale_lockouts) + len(stale_closed)
         if total_cleaned > 0:
             logger.debug(f"Scalping cache cleanup: {total_cleaned} stale entries removed "
-                        f"(cooldowns={len(stale_cooldowns)}, verifies={len(stale_verifies)}, tickers={len(stale_tickers)})")
+                        f"(cooldowns={len(stale_cooldowns)}, verifies={len(stale_verifies)}, tickers={len(stale_tickers)}, "
+                        f"lockouts={len(stale_lockouts)}, closed={len(stale_closed)})")
         
         self._last_cache_cleanup = now
 
@@ -3303,12 +3329,6 @@ class ScalpingStrategy(PersistentStrategy):
         if elapsed_hours >= self._max_hold_hours:
             await self._close_position(symbol, "time_exit_full")
             logger.info(f"Time exit full: {symbol}, force closed after {elapsed_hours:.1f}h")
-
-        # 回退：如果 max_hold_hours 未配置，使用旧版 max_hold_minutes
-        if self._max_hold_hours <= 0:
-            elapsed_min = elapsed_hours * 60
-            if elapsed_min >= self._max_hold_minutes:
-                await self._close_position(symbol, "timeout")
     
     async def _check_momentum_decay(self, symbol: str, current_price: float):
         state = self._positions[symbol]
@@ -3421,6 +3441,9 @@ class ScalpingStrategy(PersistentStrategy):
         if state.get("_breakeven_set"):
             return
 
+        if self._breakeven_trigger_pct <= 0:
+            return
+
         if current_profit >= self._breakeven_trigger_pct:
             precision = get_price_precision(symbol)
             if direction == "long":
@@ -3484,7 +3507,7 @@ class ScalpingStrategy(PersistentStrategy):
                     f"closed {self._vol_stop_partial_pct*100:.0f}%, lockout {self._volatility_lockout_minutes}min"
                 )
         except (ValueError, IndexError) as e:
-            pass
+            logger.debug(f"Volatility spike exit check failed for {symbol}: {e}")
 
     async def _close_partial(self, symbol: str, quantity: float, reason: str):
         state = self._positions.get(symbol)
@@ -3749,7 +3772,7 @@ class ScalpingStrategy(PersistentStrategy):
                 f"{self._max_daily_trades if self._max_daily_trades > 0 else '∞'})"
             )
         except Exception as e:
-            logger.debug(f"on_order_filled error: {e}")
+            logger.warning(f"on_order_filled error for scalping: {e}")
 
     def get_health(self) -> Dict[str, Any]:
         """企业级健康状态：暴露自适应参数与过滤埋点统计。"""
@@ -3766,6 +3789,21 @@ class ScalpingStrategy(PersistentStrategy):
             "daily_pnl": self._daily_pnl,
             "current_drawdown": self._current_drawdown,
         }
+
+    def export_metrics(self):
+        """周期性导出聚合指标到 MetricsPipeline（每30秒由 _monitor_loop 调用）。"""
+        try:
+            open_positions = sum(1 for p in self._positions.values() if p["status"] == "open")
+            pending_count = len(self._pending_entries)
+
+            self._record_metric("scalping_open_positions", float(open_positions))
+            self._record_metric("scalping_daily_pnl", self._daily_pnl)
+            self._record_metric("scalping_current_drawdown", self._current_drawdown)
+            self._record_metric("scalping_pending_entries", float(pending_count))
+            self._record_metric("scalping_fill_callback_hits", float(self._fill_callback_hits))
+            self._record_metric("scalping_dynamic_min_quality", self._dynamic_min_quality())
+        except Exception as e:
+            logger.debug(f"Scalping export_metrics failed: {e}")
 
     def get_stats(self) -> Dict[str, Any]:
         open_positions = sum(1 for p in self._positions.values() if p["status"] == "open")

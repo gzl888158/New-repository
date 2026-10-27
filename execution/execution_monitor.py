@@ -10,11 +10,10 @@
 """
 import asyncio
 import time
-import statistics
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from loguru import logger
 
 
@@ -159,11 +158,17 @@ class ExecutionMonitor:
         logger.info("ExecutionMonitor initialized: windows=1m/5m/15m/1h")
 
     async def start(self):
-        self._running = True
+        async with self._lock:
+            if self._running:
+                return
+            self._running = True
         logger.info("ExecutionMonitor started")
 
     async def stop(self):
-        self._running = False
+        async with self._lock:
+            if not self._running:
+                return
+            self._running = False
         logger.info("ExecutionMonitor stopped")
 
     # ===================== 事件记录 =====================

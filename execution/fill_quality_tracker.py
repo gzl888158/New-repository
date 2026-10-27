@@ -5,12 +5,9 @@
 - 按策略、按 symbol 聚合
 - 通过 dashboard 暴露API
 """
-import asyncio
-import json
-import os
 import sqlite3
 from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from loguru import logger
 
 

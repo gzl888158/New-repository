@@ -1,7 +1,11 @@
 """
 故障恢复处理模块，创建并执行重试、降级、回滚等恢复任务。
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成：
+    scheduler.py lines 987-988 初始化，lines 3174/6208 管理生命周期。
+    scheduler.py line 5265 订单执行失败/超时时触发 RecoveryHandler。
+    支持 9 种恢复动作：RETRY, CANCEL, ADJUST, PAUSE, REBOOT,
+    SWITCH_INSTANCE, ROLLBACK, ESCALATE, DEGRADE。
 """
 from enum import Enum
 from datetime import datetime, timedelta
@@ -322,3 +326,36 @@ class RecoveryHandler(EnterpriseServiceMixin):
             "status_distribution": status_counts,
             "action_distribution": action_counts,
         }
+
+    def export_metrics(self):
+        """导出指标到 MetricsCollector"""
+        try:
+            from monitoring.metrics_collector import get_metrics_collector
+            metrics_collector = get_metrics_collector()
+            
+            stats = self.get_recovery_stats()
+            summary = self.get_recovery_summary()
+            
+            metrics_collector.record_metric("recovery_handler.total_tasks", stats["total"])
+            metrics_collector.record_metric("recovery_handler.success", stats["success"])
+            metrics_collector.record_metric("recovery_handler.escalated", stats["escalated"])
+            metrics_collector.record_metric("recovery_handler.rolled_back", stats["rolled_back"])
+            metrics_collector.record_metric("recovery_handler.current_level", stats["current_level"])
+            metrics_collector.record_metric("recovery_handler.backup_count", stats["backup_count"])
+            metrics_collector.record_metric("recovery_handler.success_rate_24h", summary["success_rate"])
+            
+            for status, count in summary.get("status_distribution", {}).items():
+                metrics_collector.record_metric(
+                    "recovery_handler.status_count",
+                    count,
+                    {"status": status}
+                )
+            
+            for action, count in summary.get("action_distribution", {}).items():
+                metrics_collector.record_metric(
+                    "recovery_handler.action_count",
+                    count,
+                    {"action": action}
+                )
+        except Exception as e:
+            logger.debug(f"Failed to export recovery handler metrics: {e}")

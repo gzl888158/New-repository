@@ -30,24 +30,28 @@ def run_ps(script, timeout=15):
 def get_project_pids():
     """获取本项目所有 Python 进程 PID（含 venv launcher 与 base python 子进程）。
 
-    按父子关系识别，避免漏杀 watchdog/dashboard 的 base python（脚本参数为相对路径，
-    不含项目路径）。
+    识别双通道（2026-10 事故加固：旧 watchdog/dashboard 曾因镜像路径启动漏杀，
+    导致新实例抢 app.lock 循环）：
+      1. 命令行含项目目录名 okx_quant_trading（原有路径通道）；
+      2. 命令行含本系统特异入口脚本名（watchdog.py/run_live.py/dashboard_api.py），
+         即使从镜像/副本目录以相对路径启动也能命中。
+    再按父子关系把 launcher 的 base python 子进程纳入。
     """
     script = (
-        """$all = @(Get-WmiObject Win32_Process -Filter "Name='python.exe'" """
-        """-ErrorAction SilentlyContinue); """
-        """$roots = @($all | Where-Object { $_.CommandLine -like '*okx_quant_trading*' """
-        """-and $_.CommandLine -notlike '*Get-WmiObject*' """
-        """-and $_.CommandLine -notlike '*stop.py*' """
-        """-and $_.CommandLine -notlike '*health_check*' }); """
-        """$rootIds = @($roots | ForEach-Object { [int]$_.ProcessId }); """
-        """$proj = @($all | Where-Object { """
-        """($_.CommandLine -like '*okx_quant_trading*' """
-        """-and $_.CommandLine -notlike '*Get-WmiObject*' """
-        """-and $_.CommandLine -notlike '*stop.py*' """
-        """-and $_.CommandLine -notlike '*health_check*') """
-        """-or ($rootIds -contains [int]$_.ParentProcessId) }); """
-        """$proj | ForEach-Object { Write-Host $_.ProcessId }"""
+        "$all = @(Get-WmiObject Win32_Process -Filter \"Name='python.exe'\" "
+        "-ErrorAction SilentlyContinue); "
+        "$entryPat = '[\\\\/ ]?(watchdog|run_live|dashboard_api)\\.py([\\s'']|$)'; "
+        "$roots = @($all | Where-Object { "
+        "(($_.CommandLine -like '*okx_quant_trading*' "
+        "-or $_.CommandLine -match $entryPat) "
+        "-and $_.CommandLine -notlike '*Get-WmiObject*' "
+        "-and $_.CommandLine -notlike '*stop.py*' "
+        "-and $_.CommandLine -notlike '*health_check*') }); "
+        "$rootIds = @($roots | ForEach-Object { [int]$_.ProcessId }); "
+        "$proj = @($all | Where-Object { "
+        "($rootIds -contains [int]$_.ProcessId) "
+        "-or ($rootIds -contains [int]$_.ParentProcessId) }); "
+        "$proj | ForEach-Object { Write-Host $_.ProcessId }"
     )
     _, stdout, _ = run_ps(script)
     if not stdout:
@@ -64,6 +68,33 @@ def check_port(port=8080):
         return False
     finally:
         sock.close()
+
+def kill_python_port_owner(port=8080):
+    """强杀占用指定端口的 python.exe 监听者（残留 dashboard 兜底）。
+
+    仅终止进程名为 python 的占用者；非 python 进程（其他程序）只返回告警信息，
+    绝不误杀。返回 (action, detail)：action ∈ killed/foreign/none。
+    """
+    script = (
+        f"$c = Get-NetTCPConnection -LocalPort {port} -State Listen "
+        "-ErrorAction SilentlyContinue | Select-Object -First 1; "
+        "if ($c) { "
+        "$proc = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; "
+        "if ($proc -and $proc.ProcessName -eq 'python') { "
+        "Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue; "
+        "Write-Host ('KILLED:' + $c.OwningProcess) "
+        "} elseif ($proc) { "
+        "Write-Host ('FOREIGN:' + $proc.ProcessName + ':' + $c.OwningProcess) "
+        "} else { Write-Host 'NONE' } "
+        "} else { Write-Host 'NONE' }"
+    )
+    _, stdout, _ = run_ps(script)
+    out = (stdout or "").strip().splitlines()[-1] if stdout else ""
+    if out.startswith("KILLED:"):
+        return "killed", out.split(":", 1)[1]
+    if out.startswith("FOREIGN:"):
+        return "foreign", out.split(":", 1)[1]
+    return "none", ""
 
 # ── 主流程 ──
 
@@ -159,16 +190,24 @@ def main():
     # ── [4/4] 验证端口释放 ──
     print("[4/4] 验证端口释放...")
     if check_port(8080):
-        # 端口仍被占用，尝试查出占用者
-        port_script = (
-            "$conn = Get-NetTCPConnection -LocalPort 8080 -ErrorAction SilentlyContinue"
-            " | Where-Object { $_.State -eq 'Listen' };"
-            "if ($conn) {"
-            "  $p = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue;"
-            "  Write-Host ('[WARN] 端口 8080 仍被占用: ' + $p.ProcessName + ' (PID=' + $conn.OwningProcess + ')')"
-            "} else { Write-Host '端口 8080: 已释放' }"
-        )
-        run_ps(port_script)
+        # 端口仍被占用：残留 dashboard 会让新实例抢锁/抢端口循环（2026-10 事故），
+        # 对 python 占用者直接强杀；非 python 程序只告警不误杀。
+        action, detail = kill_python_port_owner(8080)
+        if action == "killed":
+            print(f"      端口 8080 被残留 python 进程 (PID={detail}) 占用，已强制终止")
+            # 等待 OS 释放端口并复核
+            port_freed = False
+            for _ in range(5):
+                time.sleep(1)
+                if not check_port(8080):
+                    port_freed = True
+                    break
+            print("      端口 8080: 已释放" if port_freed
+                  else "      [WARN] 端口 8080 强杀后仍未释放，请手工核查")
+        elif action == "foreign":
+            print(f"      [WARN] 端口 8080 被非 Python 程序占用: {detail}（未终止，请手工处理）")
+        else:
+            print("      [WARN] 端口 8080 仍被占用但未能定位占用进程")
     else:
         print("      端口 8080: 已释放")
     print()
@@ -180,11 +219,16 @@ def main():
     print()
 
     final_pids = get_project_pids()
-    if not final_pids:
-        print("  [OK] 无本项目残留进程")
+    port_ok = not check_port(8080)
+    if not final_pids and port_ok:
+        print("  [OK] 无本项目残留进程，8080 端口已释放")
         print("  [OK] 可以安全启动")
     else:
-        print(f"  [!!] 仍有 {len(final_pids)} 个残留进程，建议重启电脑后再启动")
+        if final_pids:
+            print(f"  [!!] 仍有 {len(final_pids)} 个残留进程 (PID: {', '.join(map(str, final_pids))})")
+        if not port_ok:
+            print("  [!!] 8080 端口仍被占用，新实例启动会抢锁/抢端口")
+        print("  [!!] 建议处理上述残留后再启动（必要时重启电脑）")
     print()
 
 

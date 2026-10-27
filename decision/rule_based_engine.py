@@ -18,7 +18,6 @@
   11. 优先级继承 — 父规则触发子规则时继承优先级
   12. 执行耗时追踪 — 每条规则评估/执行的延迟统计
 """
-import copy
 import hashlib
 import json
 import re
@@ -26,7 +25,7 @@ import time
 import threading
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 from loguru import logger
@@ -182,7 +181,7 @@ class Rule:
         "weight", "min_confidence", "activation_window",
         "cascade_rules", "cooldown_seconds", "perf",
         "version", "created_at", "updated_at", "tags",
-        "_last_triggered_at",
+        "_last_triggered_at", "_cached_fields",
         "matched_count", "executed_count",
     )
 
@@ -453,74 +452,6 @@ class Rule:
             return True
         return True
 
-    # ── 动作执行 ──
-
-    def execute_action(self, decision: Any) -> Dict[str, Any]:
-        """执行规则动作"""
-        self.executed_count += 1
-        self.matched_count += 1
-        self._mark_triggered()
-
-        result = {"rule_id": self.rule_id, "action": self.action.value, "success": True}
-
-        start = time.perf_counter_ns()
-        try:
-            if self.action == RuleActionType.APPROVE:
-                decision.status = "approved"
-            elif self.action == RuleActionType.REJECT:
-                decision.status = "rejected"
-                decision.rejection_reason = self.action_params.get(
-                    "reason", f"Rule {self.name} triggered"
-                )
-            elif self.action == RuleActionType.MODIFY:
-                for key, val in self.action_params.get("modifications", {}).items():
-                    self._set_field_value(decision.data, key, val)
-                result["modifications"] = self.action_params.get("modifications")
-            elif self.action == RuleActionType.DELAY:
-                result["delay_seconds"] = self.action_params.get("seconds", 60)
-            elif self.action == RuleActionType.ESCALATE:
-                new_priority = self.action_params.get("priority", 0)
-                if hasattr(decision, 'priority'):
-                    decision.priority = min(decision.priority, new_priority)
-            elif self.action == RuleActionType.SCORE:
-                result["score"] = self.weight
-                result["reason"] = self.description
-            elif self.action == RuleActionType.CASCADE:
-                result["cascade_to"] = self.cascade_rules
-            elif self.action == RuleActionType.FLAG:
-                flags = getattr(decision, '_flags', [])
-                flags.append({
-                    "rule_id": self.rule_id,
-                    "reason": self.action_params.get("reason", self.description),
-                    "severity": self.action_params.get("severity", "info"),
-                })
-                if hasattr(decision, '_flags'):
-                    decision._flags = flags
-                else:
-                    setattr(decision, '_flags', flags)
-                result["flags"] = flags
-
-            return result
-        except Exception as e:
-            logger.error(f"Rule {self.rule_id} action execution failed: {e}")
-            result["success"] = False
-            result["error"] = str(e)
-            return result
-        finally:
-            latency_us = (time.perf_counter_ns() - start) / 1000
-            self.perf.avg_exec_latency_us = (
-                self.perf.avg_exec_latency_us * 0.9 + latency_us * 0.1
-            )
-
-    def _set_field_value(self, data: Dict[str, Any], field: str, value: Any):
-        keys = field.split(".")
-        current = data
-        for key in keys[:-1]:
-            if key not in current:
-                current[key] = {}
-            current = current[key]
-        current[keys[-1]] = value
-
     # ── 序列化 ──
 
     def to_dict(self) -> Dict[str, Any]:
@@ -643,7 +574,6 @@ class RuleBasedEngine:
         self._pre_eval_hooks: List[Callable] = []
         self._post_eval_hooks: List[Callable] = []
         self._on_rule_match_hooks: List[Callable] = []
-        self._on_reject_hooks: List[Callable] = []
 
         # ── 冲突检测 ──
         self._conflict_pairs: List[Tuple[str, str, str]] = []  # (rule_a, rule_b, reason)
@@ -693,6 +623,8 @@ class RuleBasedEngine:
             self._rules_by_type[rule.action.value] = [
                 r for r in self._rules_by_type[rule.action.value] if r.rule_id != rule_id
             ]
+        # 修复：此前移除规则不清理版本历史，仪表盘频繁增删规则会使 _rule_versions 无界增长。
+        self._rule_versions.pop(rule_id, None)
         return True
 
     def update_rule(self, rule_id: str, updates: Dict[str, Any]) -> bool:
@@ -801,26 +733,36 @@ class RuleBasedEngine:
                     continue
 
                 # 条件缓存
-                cache_key = f"{rule.rule_id}:{self._data_fingerprint(data)}"
+                # 修复：指纹改为覆盖该规则条件引用的全部字段（+confidence），
+                # 避免风控字段变化时命中陈旧缓存而绕过 REJECT。
+                rule_fields = self._get_rule_fields(rule)
+                cache_key = f"{rule.rule_id}:{self._data_fingerprint(data, rule_fields)}"
                 if self._cache_enabled:
                     cached = self._get_cached(cache_key)
                     if cached is not None:
                         if cached:
-                            results.append(self._build_result(rule))
+                            # 缓存的是"过门控后"的有效匹配，重放需带正确 score 并计数，
+                            # 使缓存命中与首次评估行为一致（此前 score=0.0 且不计数）。
+                            rule.matched_count += 1
+                            results.append(self._build_result(rule, rule.weight))
                         continue
 
                 matched, score = rule.evaluate_condition(data, prev_data)
 
+                # P0: min_confidence 门控——数据置信度低于规则要求的跳过。
+                # 修复：门控必须在写缓存之前，缓存"过门控后"的有效结果，
+                # 否则首次被门控抑制的匹配会写入 True，命中时绕过门控被返回。
+                effective_matched = matched
+                if matched and rule.min_confidence > 0:
+                    data_confidence = float(data.get("confidence", 0) or 0)
+                    if data_confidence < rule.min_confidence:
+                        effective_matched = False
+
                 # 写缓存
                 if self._cache_enabled:
-                    self._set_cache(cache_key, matched)
+                    self._set_cache(cache_key, effective_matched)
 
-                if matched:
-                    # P0: min_confidence检查——数据置信度低于规则要求的跳过
-                    if rule.min_confidence > 0:
-                        data_confidence = float(data.get("confidence", 0) or 0)
-                        if data_confidence < rule.min_confidence:
-                            continue
+                if effective_matched:
                     rule.matched_count += 1
                     results.append(self._build_result(rule, score))
 
@@ -873,99 +815,6 @@ class RuleBasedEngine:
             "tags": rule.tags,
             "cascade_rules": rule.cascade_rules,
         }
-
-    # ═══════════════════════════════════════════════════════
-    # 核心：规则执行（含级联）
-    # ═══════════════════════════════════════════════════════
-
-    def execute_rules(
-        self,
-        decision: Any,
-        context: Dict[str, Any] = None,
-        max_cascade_depth: int = 5,
-    ) -> List[Dict[str, Any]]:
-        """
-        执行匹配的规则
-
-        增强点：
-          - 级联规则链式触发
-          - 激活窗口检查
-          - 深度限制防无限循环
-          - 正向兼容：按优先级终止
-        """
-        ctx = context or self._eval_context
-        results = []
-        executed_rule_ids: Set[str] = set()
-
-        priorities = sorted(self._rules_by_priority.keys(), reverse=True)
-
-        for priority in priorities:
-            for rule in self._rules_by_priority[priority]:
-                if rule.rule_id in executed_rule_ids:
-                    continue
-                if not rule.is_active(ctx):
-                    continue
-
-                matched, _ = rule.evaluate_condition(decision.data)
-                if not matched:
-                    continue
-
-                rule.matched_count += 1
-                executed_rule_ids.add(rule.rule_id)
-
-                action_result = rule.execute_action(decision)
-                results.append(action_result)
-
-                # 级联触发
-                if rule.cascade_rules and max_cascade_depth > 0:
-                    cascade_results = self._execute_cascade(
-                        rule.cascade_rules, decision, ctx,
-                        executed_rule_ids, max_cascade_depth - 1,
-                    )
-                    results.extend(cascade_results)
-
-                # 正向兼容：APPROVE/REJECT 终止
-                if rule.action in (RuleActionType.APPROVE, RuleActionType.REJECT):
-                    return results
-
-        return results
-
-    def _execute_cascade(
-        self,
-        cascade_ids: List[str],
-        decision: Any,
-        ctx: Dict[str, Any],
-        executed: Set[str],
-        depth: int,
-    ) -> List[Dict[str, Any]]:
-        """递归执行级联规则"""
-        results = []
-        for cid in cascade_ids:
-            if cid in executed:
-                continue
-            child_rule = self._rules_by_id.get(cid)
-            if not child_rule or not child_rule.enabled:
-                continue
-            if not child_rule.is_active(ctx):
-                continue
-
-            matched, _ = child_rule.evaluate_condition(decision.data)
-            if not matched:
-                continue
-
-            executed.add(cid)
-            child_rule.matched_count += 1
-            cr = child_rule.execute_action(decision)
-            results.append(cr)
-
-            # 递归级联
-            if child_rule.cascade_rules and depth > 0:
-                sub = self._execute_cascade(
-                    child_rule.cascade_rules, decision, ctx, executed, depth - 1,
-                )
-                results.extend(sub)
-
-        return results
 
     # ═══════════════════════════════════════════════════════
     # 冲突检测
@@ -1097,11 +946,13 @@ class RuleBasedEngine:
         if max_lo < min_hi:
             return True  # 有重叠区间
         if max_lo == min_hi:
-            # 边界相等时需要检查是否都包含边界
-            lo_match = (max_lo == effective_lo_a and lo_inc_a) or (max_lo == effective_lo_b and lo_inc_b)
-            hi_match = (min_hi == effective_hi_a and hi_inc_a) or (min_hi == effective_hi_b and hi_inc_b)
-            return lo_match or hi_match
-        
+            # 边界相接于单点：仅当该点同时属于两个区间时才算重叠。
+            # 例如 x<0.15 与 x>=0.15 是互补的，不应判为冲突。
+            point = max_lo
+            in_a = (point == effective_lo_a and lo_inc_a) or (point == effective_hi_a and hi_inc_a)
+            in_b = (point == effective_lo_b and lo_inc_b) or (point == effective_hi_b and hi_inc_b)
+            return in_a and in_b
+
         return False  # 无重叠
 
     # ═══════════════════════════════════════════════════════
@@ -1131,11 +982,49 @@ class RuleBasedEngine:
         for k in expired:
             del self._condition_cache[k]
 
-    def _data_fingerprint(self, data: Dict[str, Any]) -> str:
-        """数据指纹（用于缓存键）"""
-        relevant_keys = ["symbol", "direction", "price", "quantity", "confidence"]
-        subset = {k: data.get(k) for k in relevant_keys if k in data}
+    def _data_fingerprint(self, data: Dict[str, Any], fields: List[str] = None) -> str:
+        """数据指纹（用于缓存键）。
+
+        修复：此前仅对 symbol/direction/price/quantity/confidence 五个字段取指纹，
+        但风控规则实际读取 exposure/leverage/margin_after/daily_loss_pct/
+        consecutive_losses/current_position_count/volatility_pct/allocation_used_pct/
+        reduce_only 等字段。这些字段变化时指纹不变，5s TTL 内会命中陈旧缓存，
+        导致风险 REJECT 规则被静默跳过（风控门被绕过）。改为对"该规则条件引用到的
+        全部字段"取指纹，字段集由调用方按规则传入。
+        """
+        if fields is None:
+            fields = ["symbol", "direction", "price", "quantity", "confidence"]
+        subset = {k: data.get(k) for k in fields}
         return hashlib.md5(json.dumps(subset, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+    def _collect_condition_fields(self, node: Any, acc: set = None) -> set:
+        """递归收集条件树中引用到的所有 field 名（支持 and/or/not 复合节点）。"""
+        if acc is None:
+            acc = set()
+        if not isinstance(node, dict):
+            return acc
+        if "field" in node:
+            acc.add(node["field"])
+        for key in ("and", "or"):
+            children = node.get(key)
+            if isinstance(children, list):
+                for sub in children:
+                    self._collect_condition_fields(sub, acc)
+        if "not" in node:
+            self._collect_condition_fields(node["not"], acc)
+        return acc
+
+    def _get_rule_fields(self, rule: Rule) -> List[str]:
+        """返回规则条件引用的字段（含始终参与门控的 confidence），按条件对象身份缓存。"""
+        cond = rule.condition
+        cached = getattr(rule, "_cached_fields", None)
+        if cached is None or cached[0] is not cond:
+            fields = self._collect_condition_fields(cond)
+            # confidence 始终纳入：min_confidence 门控读取它，与规则条件是否引用无关
+            fields.add("confidence")
+            cached = (cond, sorted(fields))
+            rule._cached_fields = cached
+        return cached[1]
 
     def invalidate_cache(self):
         """清空条件缓存"""
@@ -1154,9 +1043,6 @@ class RuleBasedEngine:
 
     def register_on_match_hook(self, hook: Callable):
         self._on_rule_match_hooks.append(hook)
-
-    def register_on_reject_hook(self, hook: Callable):
-        self._on_reject_hooks.append(hook)
 
     # ═══════════════════════════════════════════════════════
     # 预置规则模板
@@ -1437,14 +1323,16 @@ class RuleBasedEngine:
             self._rules_by_priority.clear()
             self._rules_by_type.clear()
 
-        for rd in data.get("rules", data if isinstance(data, list) else []):
+        # 支持两种格式：顶层为 {"rules": [...]} 的字典，或直接为规则列表。
+        rules = data["rules"] if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        for rd in rules:
             if rd["rule_id"] in self._rules_by_id and not replace_existing:
                 logger.debug(f"Rule {rd['rule_id']} already exists, skipping")
                 continue
             rule = Rule.from_dict(rd)
             self.add_rule(rule)
 
-        logger.info(f"Rules imported from {filepath} ({len(data.get('rules', []))} rules)")
+        logger.info(f"Rules imported from {filepath} ({len(rules)} rules)")
 
     # ═══════════════════════════════════════════════════════
     # 统计与监控
@@ -1522,7 +1410,6 @@ class RuleBasedEngine:
                 "pre_eval": len(self._pre_eval_hooks),
                 "post_eval": len(self._post_eval_hooks),
                 "on_match": len(self._on_rule_match_hooks),
-                "on_reject": len(self._on_reject_hooks),
             },
             "version": "2.0",
         }

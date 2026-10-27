@@ -1,7 +1,10 @@
 """
 TWAP 执行器 (Time-Weighted Average Price)
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成状态：
+  - scheduler.py (L1027): 初始化 TWAPExecutor 实例
+  - scheduler.py (L1036): 注册到 AlgoExecutionEngine
+  - arbitrage_strategy.py (L148): 策略内部直接使用
 
 将父订单拆分为等时等量的子订单，最小化市场冲击：
   - 线性调度：总时间/切片数 = 每切片间隔
@@ -13,18 +16,15 @@ TWAP 执行器 (Time-Weighted Average Price)
 import asyncio
 import math
 import random
-import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, List, Callable
-import numpy as np
 from loguru import logger
 
-from core.direction_unifier import DirectionUnifier
+from kernel.direction_unifier import DirectionUnifier
 from execution.algo_orders.algo_execution_engine import (
     AlgoOrderConfig, AlgoExecutionResult, ExecutionSlice,
-    AlgoOrderStatus,
 )
 
 
@@ -117,9 +117,9 @@ class TWAPExecutor:
             # 随机化间隔
             if jitter:
                 jitter_factor = 1 + random.uniform(-0.2, 0.2)
-                interval = base_interval * jitter_factor
+                base_interval * jitter_factor
             else:
-                interval = base_interval
+                pass
 
             # 随机化大小
             if jitter:

@@ -1,7 +1,9 @@
 """
 冰山订单执行器 (Iceberg Order Executor)
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+生产集成状态：
+  - scheduler.py (L1030): 初始化 IcebergOrderExecutor 实例
+  - scheduler.py (L1038): 注册到 AlgoExecutionEngine
 
 将大订单隐藏在显示的小订单之后，避免暴露真实意图：
   - 显示量控制：仅展示总订单的冰山一角 (tip)
@@ -15,13 +17,12 @@ import math
 import random
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Any, Optional, List, Callable
-import numpy as np
+from typing import Dict, Any, List, Callable
 from loguru import logger
 
-from core.direction_unifier import DirectionUnifier
+from kernel.direction_unifier import DirectionUnifier
 from execution.algo_orders.algo_execution_engine import (
     AlgoOrderConfig, AlgoExecutionResult, ExecutionSlice,
     AlgoOrderStatus,

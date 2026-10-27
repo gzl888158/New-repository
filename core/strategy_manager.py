@@ -266,12 +266,30 @@ class StrategyManager:
         return dict(self._descriptor_registry)
 
     def get_enabled_strategy_names(self) -> List[str]:
-        """获取当前启用的策略名称列表"""
+        """获取当前启用的策略名称列表。
+
+        P2-fix-2026-10-12: 支持 `enabled: auto` 模式。
+        auto 策略需通过 AdaptiveController._is_strategy_enabled 运行时判定，
+        无 AdaptiveController 时 fail-closed 不启用（避免无 regime 数据时全放行）。
+        """
         strategies_cfg = self.config.get("strategies", {})
-        return [
-            name for name, desc in self._descriptor_registry.items()
-            if strategies_cfg.get(name, {}).get("enabled", desc.enabled_by_default)
-        ]
+        enabled = []
+        for name, desc in self._descriptor_registry.items():
+            val = strategies_cfg.get(name, {}).get("enabled", desc.enabled_by_default)
+            if isinstance(val, bool):
+                if val:
+                    enabled.append(name)
+            elif val == "auto":
+                # auto 模式：委托 AdaptiveController 运行时判定
+                if self._adaptive_controller is not None:
+                    try:
+                        if self._adaptive_controller._is_strategy_enabled(name):
+                            enabled.append(name)
+                    except Exception:
+                        pass  # fail-closed
+                # 无 AdaptiveController 时 auto 策略不启用
+            # 其他值 fail-closed
+        return enabled
 
     # ============================================================
     # 外部服务注入

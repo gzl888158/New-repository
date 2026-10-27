@@ -23,6 +23,7 @@
 """
 
 from typing import Dict, Any, Optional, Tuple
+import time
 
 from loguru import logger
 
@@ -67,8 +68,26 @@ class CapitalAdaptiveAllocator:
 
         self._account_manager = account_manager
 
-        # 缓存：聚焦标的/策略按需懒计算，权益变化时自然刷新
+        # #12: 黑名单符号提供器（scheduler 注入 IntelligentTradingAgent 的查询方法），
+        # AUTO 聚焦时避开在黑币种，防止「唯一聚焦币被封 → 其他币 not_focused → 零开单」
+        self._blacklist_provider = None
+        self._strategy_allocation_provider = None
+        self._strategy_risk_budget_provider = None
+
+        # P1-fix-2026-10-14: 聚焦标的跟随「实际有可开信号」的候选。生产实据：聚焦标的
+        # ARB 在强趋势下 grid sell 全被策略层拒（sell grid incompatible），从不进入
+        # evaluate_open；而有信号的 XRP/SUI/ETH 反被 symbol_not_focused 全量拦截 → 零开单。
+        # unproductive<=0 保持旧行为（已跑偏候选恒为优先序首位）。
+        self._focus_switch_unproductive_sec = _f(cfg.get("focus_switch_unproductive_sec"), 0.0)
+        self._signal_seen_at: Dict[str, float] = {}   # 裸币名 → 最近一次有效开仓信号(monotonic)
+        self._sticky_symbol: Optional[str] = None
+        self._agent_rejections: Dict[Tuple[str, str], Tuple[int, float]] = {}
+        self._unproductive_focus_until: Dict[Tuple[str, str], float] = {}
+
+        # 缓存：聚焦标的/策略按需懒计算；黑名单有 2h/6h/24h 到期，TTL 后必须重算
+        self._focus_cache_ttl = float(cfg.get("focus_cache_ttl_sec", 60.0))
         self._cached_focus: Optional[Tuple[str, str]] = None
+        self._cached_focus_at: float = 0.0
 
         logger.info(
             f"CapitalAdaptiveAllocator initialized: enabled={self._enabled}, "
@@ -127,25 +146,198 @@ class CapitalAdaptiveAllocator:
         return [str(s).strip().upper() for s in symbols if s]
 
     def get_focused_strategy(self) -> str:
-        if self._focus_strategy and self._focus_strategy != "auto":
+        explicitly_focused = self._focus_strategy and self._focus_strategy != "auto"
+        enabled = [self._focus_strategy] if explicitly_focused else self._enabled_strategies()
+        eligible = enabled
+        provider = self._strategy_allocation_provider
+        if provider is not None:
+            try:
+                allocations = provider() or {}
+            except Exception as e:
+                logger.error(f"Strategy allocation provider failed; blocking focused entries: {e}")
+                return ""
+            if allocations:
+                if not isinstance(allocations, dict):
+                    logger.error("Strategy allocation provider returned an invalid snapshot; blocking focused entries")
+                    return ""
+                normalized = {
+                    str(name).strip().lower(): state
+                    for name, state in allocations.items()
+                    if isinstance(state, dict)
+                }
+                known = [strategy for strategy in enabled if strategy in normalized]
+                dynamic_eligible = []
+                for strategy in known:
+                    state = normalized[strategy]
+                    probing = bool(state.get("is_probing", False))
+                    weight = _f(state.get("target_weight"), 0.0)
+                    if state.get("is_frozen") and not (probing and weight > 0):
+                        continue
+                    if weight <= 0:
+                        continue
+                    dynamic_eligible.append(strategy)
+                if known:
+                    eligible = dynamic_eligible
+                    if not eligible:
+                        return ""
+
+        risk_budget_provider = self._strategy_risk_budget_provider
+        if risk_budget_provider is not None:
+            try:
+                risk_status = risk_budget_provider()
+            except Exception as e:
+                logger.error(f"Strategy risk budget provider failed; blocking focused entries: {e}")
+                return ""
+            if not isinstance(risk_status, dict):
+                logger.error("Strategy risk budget provider returned an invalid snapshot; blocking focused entries")
+                return ""
+            if risk_status.get("enabled", False):
+                if risk_status.get("streak_lock_active"):
+                    return ""
+                strategy_status = risk_status.get("strategy_status")
+                if not isinstance(strategy_status, dict):
+                    logger.error("Strategy risk budget snapshot has no strategy status; blocking focused entries")
+                    return ""
+                eligible = [
+                    strategy for strategy in eligible
+                    if isinstance(strategy_status.get(strategy), dict)
+                    and _f(strategy_status[strategy].get("budget_ratio"), 0.0) > 0
+                    and _f(strategy_status[strategy].get("remaining_usdt"), 0.0) > 0
+                    and bool(strategy_status[strategy].get("healthy", False))
+                ]
+                if not eligible:
+                    return ""
+        if eligible:
+            return eligible[0]
+        if explicitly_focused:
             return self._focus_strategy
-        enabled = self._enabled_strategies()
-        return enabled[0] if enabled else "grid"
+        return "grid" if not risk_budget_provider else ""
+
+    def set_blacklist_provider(self, provider) -> None:
+        """#12: 注入黑名单提供器 callable[[], Iterable[str]]（返回生效中的合约 symbol）。"""
+        self._blacklist_provider = provider
+
+    def set_strategy_allocation_provider(self, provider) -> None:
+        """注入动态资金分配快照，避免冻结或零权重策略长期占据专一模式焦点。"""
+        self._strategy_allocation_provider = provider
+        self._cached_focus = None
+
+    def set_strategy_risk_budget_provider(self, provider) -> None:
+        """注入实时风险预算，避免预算为零或已耗尽的策略抢占专一模式焦点。"""
+        self._strategy_risk_budget_provider = provider
+        self._cached_focus = None
+
+    def record_execution_rejection(self, event) -> None:
+        """连续的智能体策略拒绝会暂时移出 AUTO 聚焦池，不绕过智能体风控。"""
+        data = getattr(event, "data", event)
+        if not isinstance(data, dict):
+            return
+        if (
+            self._focus_symbol != "AUTO"
+            or self._focus_switch_unproductive_sec <= 0
+            or data.get("is_close")
+            or data.get("layer") != "intelligent_agent"
+            or data.get("reason_code") != "agent_rejected"
+        ):
+            return
+        base = _base_symbol(str(data.get("symbol", "")))
+        strategy = str(data.get("strategy", "")).strip().lower()
+        if not base or not strategy:
+            return
+
+        now = time.monotonic()
+        key = (strategy, base)
+        count, last_at = self._agent_rejections.get(key, (0, 0.0))
+        count = count + 1 if now - last_at <= 300.0 else 1
+        self._agent_rejections[key] = (count, now)
+        if count < 2:
+            return
+
+        self._unproductive_focus_until[key] = now + self._focus_switch_unproductive_sec
+        if self._sticky_symbol and _base_symbol(self._sticky_symbol) == base:
+            self._sticky_symbol = None
+        self._cached_focus = None
+
+    def _active_blacklist_base(self) -> set:
+        """安全读取黑名单并归一为裸币名集合；无 provider/异常时返回空集（不阻塞聚焦）。"""
+        provider = self._blacklist_provider
+        if provider is None:
+            return set()
+        try:
+            symbols = provider() or set()
+        except Exception as e:
+            logger.debug(f"Blacklist provider failed, focus fallback unfiltered: {e}")
+            return set()
+        return {_base_symbol(str(s)) for s in symbols}
+
+    def _held_symbol_bases(self) -> set:
+        """返回当前已持仓的裸币名集合（用于死锁防御）。
+
+        通过 account_manager.get_symbol_unrealized_pnl() 的键推导，
+        归一为 base symbol（如 SOL-USDT-SWAP → SOL）。无 account_manager
+        或异常时返回空集（fail-open，退化为原 symbol_not_focused 行为）。
+        """
+        if self._account_manager is None:
+            return set()
+        try:
+            pnl_dict = self._account_manager.get_symbol_unrealized_pnl() or {}
+        except Exception as e:
+            logger.debug(f"held_symbol_bases lookup failed, fallback to empty: {e}")
+            return set()
+        return {_base_symbol(str(s)) for s in pnl_dict.keys()}
 
     def get_focused_symbol(self) -> str:
         if self._focus_symbol and self._focus_symbol != "AUTO":
             return self._focus_symbol
         configured = self._configured_symbols()
-        # 按优先级取第一个已配置的标的（确定性，默认 tier1 优先）
-        for s in self._symbol_priority:
-            if s in configured or not configured:
-                return s
-        return configured[0] if configured else "ETH"
+        if configured:
+            # 优先级内的配置币在先，其余配置币作为递补候选（#12 死锁解锁关键）
+            candidates = [s for s in self._symbol_priority if s in configured]
+            candidates += [s for s in configured if s not in self._symbol_priority]
+        else:
+            candidates = list(self._symbol_priority)
+        if not candidates:
+            return "ETH"
+        # #12: AUTO 模式跳过当前黑名单币，递补到下一个可交易标的
+        blocked = self._active_blacklist_base()
+        tradable = [s for s in candidates if _base_symbol(s) not in blocked]
+        if not tradable:
+            # 候选全部在黑：回退首选（开仓仍会被 FAST-BLOCK 拦截，行为不劣于旧逻辑）
+            return candidates[0]
+        focused_strategy = self.get_focused_strategy()
+        now = time.monotonic()
+        unproductive = {
+            base
+            for (strategy, base), until in self._unproductive_focus_until.items()
+            if strategy == focused_strategy and until > now
+        }
+        eligible = [s for s in tradable if _base_symbol(s) not in unproductive]
+        if not eligible:
+            return ""
+        tradable = eligible
+        ttl = self._focus_switch_unproductive_sec
+        if ttl <= 0 or len(tradable) == 1:
+            return tradable[0]   # 未启用跟随（默认）：恒取优先序首位，保持旧行为
+
+        def _fresh(symbol: str) -> bool:
+            seen = self._signal_seen_at.get(_base_symbol(symbol), 0.0)
+            return seen > 0 and (now - seen) <= ttl
+
+        # 粘住当前聚焦标的：只要它仍在产出有效信号，就不因优先序/他币信号而频繁切换
+        if self._sticky_symbol in tradable and _fresh(self._sticky_symbol):
+            return self._sticky_symbol
+        fresh = [s for s in tradable if _fresh(s)]
+        picked = (max(fresh, key=lambda s: self._signal_seen_at.get(_base_symbol(s), 0.0))
+                  if fresh else tradable[0])
+        self._sticky_symbol = picked
+        return picked
 
     def get_focus(self) -> Tuple[str, str]:
-        """返回 (focused_strategy, focused_symbol)。"""
-        if self._cached_focus is None:
+        """返回 (focused_strategy, focused_symbol)，TTL 内缓存（黑名单到期后可自动恢复）。"""
+        now = time.monotonic()
+        if self._cached_focus is None or (now - self._cached_focus_at) > self._focus_cache_ttl:
             self._cached_focus = (self.get_focused_strategy(), self.get_focused_symbol())
+            self._cached_focus_at = now
         return self._cached_focus
 
     # ─────────────────────────────────────────────────────────────
@@ -172,10 +364,21 @@ class CapitalAdaptiveAllocator:
 
         base = _base_symbol(symbol)
         strategy_name = (strategy_name or "").strip().lower()
-        focused_symbol = self.get_focused_symbol()
         focused_strategy = self.get_focused_strategy()
+        if not focused_strategy:
+            return False, "no_eligible_strategy"
+        if base and strategy_name == focused_strategy:
+            # 仅当前可分配策略的信号可影响币种焦点，避免冻结策略的信号抢占焦点。
+            self._signal_seen_at[base] = time.monotonic()
+        focused_symbol = self.get_focused_symbol()
 
-        if base and focused_symbol and base != focused_symbol:
+        # 死锁防御：该币种已持仓时放行 symbol 检查（允许补仓 / 同币种策略切换），
+        # 避免 focused_symbol 漂移后已有仓位被锁死无法操作（如持仓 SOL 但
+        # focused_symbol 变为 ARB，SOL 的补仓信号被 symbol_not_focused 拒绝）。
+        held_bases = self._held_symbol_bases()
+        if base not in held_bases and base and not focused_symbol:
+            return False, "no_eligible_symbol"
+        if base not in held_bases and base and base != focused_symbol:
             return False, "symbol_not_focused"
         if strategy_name and focused_strategy and strategy_name != focused_strategy:
             return False, "strategy_not_focused"

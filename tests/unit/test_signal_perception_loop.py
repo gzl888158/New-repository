@@ -26,7 +26,9 @@ class FakeRegimeGate:
         self._reason = reason
         self._regime = regime
 
-    def evaluate(self, symbol, strategy, signal_type="", direction="", confidence=0.0):
+    def evaluate(
+        self, symbol, strategy, signal_type="", direction="", confidence=0.0, **kwargs
+    ):
         return SimpleNamespace(allowed=self._allowed, reason=self._reason, regime=self._regime)
 
 

@@ -18,10 +18,9 @@ currencies:
     grid_spacing_max: 0.018
     slippage: 0.0015
   tier2_symbols:
-  - SOL
   - XRP
-  - DOGE
   - ARB
+  # P1-fix-2026-10-12: 移除 SOL/DOGE —— SOL 161 笔累计亏 18.83U（头号陷阱）、DOGE 146 笔亏 8.07U（高波动+宽点差）
   tier3_settings:
     leverage_min: 2
     leverage_max: 5
@@ -52,6 +51,7 @@ execution:
   concurrent_strategies: 8
   execution_workers: 8
   max_parallel_tasks: 16
+  account_info_cache_ttl: 5.0
   order_priority:
   - reduce_order
   - conditional_order
@@ -61,13 +61,15 @@ execution:
     websocket_requests_per_second: 10
   reconciliation_interval: 10
   retry_attempts: 3
-  slippage_tolerance: 0.001
+  slippage_tolerance: 0.003  # P0-10: 0.001→0.003 山寨币实际滑点0.2-0.5%，原假设过乐观
   orphan_position_auto_close: true
   orphan_stop_loss_enabled: true
-  orphan_stop_loss_pct: 0.015
-  orphan_take_profit_pct: 0.0225
+  orphan_stop_loss_pct: 0.02  # P2-1: 0.015→0.02 给orphan仓位更多缓冲
+  orphan_take_profit_pct: 0.04  # P2-1: 0.0225→0.04 盈亏比从1:1.5提到1:2
   orphan_stop_loss_failure_auto_close: true
   no_trade_volatility_threshold: 0.1
+  stale_price_max_drift: 0.015  # P0-fix-2026-10-14: 0.005→0.015。实测信号价→执行时盘口漂移0.58%-1.34%，原 0.5% 阈值低于漂移常态区间，使 grid 信号在订单执行器被拒开（drift=1.12% > 0.50%）。放宽至 1.5% 覆盖实测上界，仍拒绝追价式大幅偏离。
+  leverage_cache_ttl_sec: 1800  # #11: 同币同侧杠杆缓存30分钟，免去开仓尝试间重复REST往返
   thread_pool_size: 8
   idempotency_enabled: true
   idempotency_prefix: okxqt
@@ -128,19 +130,24 @@ strategy_engine:
   daily_loss_to_emergency_pct: 0.08
 position_manager:
   enabled: true
-  sync_interval_sec: 3
+  sync_interval_sec: 10  # P2-15: 3→10 释放API配额给交易请求
   sync_failure_threshold: 3
-  risk_check_interval_sec: 5
+  risk_check_interval_sec: 15  # P2-15: 5→15 释放API配额
   max_total_positions: 12
   max_positions_per_symbol: 6
   max_positions_per_strategy: 8
-  max_co_hold_strategies: 3
+  max_co_hold_strategies: 1  # P2-E: 3→1 同symbol单策略独占，避免方向冲突+手续费叠加
   risk_linkage:
-    drawdown_trigger: 0.15
-    drawdown_reduce_pct: 0.3
+    drawdown_trigger: 0.08  # P1-13: 0.15→0.08 8%回撤即触发，原15%太晚
+    drawdown_reduce_pct: 0.5  # P1-13: 0.3→0.5 触发后减半仓位，原30%减仓过轻
     margin_ratio_warning: 0.5
     margin_ratio_critical: 0.3
     position_loss_limit: 0.1
+    # 空仓回撤峰值重置：空仓时回撤减仓无从谈起，连续 confirm_cycles 个周期
+    # 确认空仓后重置峰值权益（承认新资金基准），修复空仓时 emergency
+    # 减仓每周期 ERROR 刷屏且永不自愈的循环（2026-10-11 实盘 5.5h 1111 次）
+    flat_peak_reset_enabled: true
+    flat_peak_reset_confirm_cycles: 3
   dynamic_adjust:
     enabled: true
     rebalance_interval: 300
@@ -160,15 +167,15 @@ equity_monitor:
   tiered_drawdown_guard:
     enabled: true
     levels:
-    - drawdown_pct: 0.08  # R104: 0.03→0.08 3%在小账户=正常噪声
+    - drawdown_pct: 0.05  # R104:  mild — reduce position sizing early
       position_multiplier: 0.85  # R104: 0.7→0.85
       risk_budget_ratio: 0.85  # R104: 0.7→0.85
       max_positions: 7
-    - drawdown_pct: 0.05
+    - drawdown_pct: 0.08
       position_multiplier: 0.5
       risk_budget_ratio: 0.5
       max_positions: 5
-    - drawdown_pct: 0.08
+    - drawdown_pct: 0.12  # R107: 0.08→0.12 消除重复阈值，0.85档被同阈值0.25档覆盖成死代码
       position_multiplier: 0.25
       risk_budget_ratio: 0.3
       max_positions: 3
@@ -310,7 +317,7 @@ redis:
   password: ${REDIS_PASSWORD}
   port: 6379
 risk:
-  max_single_order_usd: 2000
+  max_single_order_usd: 100  # P2-16: 2000→100 125USDT账户单笔上限保护（80%资金）
   max_api_rps: 20
   max_spread_pct: 0.005
   max_latency_ms: 5000
@@ -395,10 +402,10 @@ strategies:
     correlation_kline_bar: 1H
     risk_lock_quality_boost: 0.1
   grid:
-    enabled: true
+    enabled: auto  # P2-fix-2026-10-12: false→auto 震荡市自适应启用；强趋势由 _check_regime_compatibility 硬拒（SOL 18.83U 亏损安全约束）
     grid_count_min: 2
     grid_count_max: 3
-    martingale_layers: 3
+    martingale_layers: 0  # P1-fix-2026-10-12: 3→0 关停马丁格尔加仓（亏损时翻倍加仓在趋势反转中放大单笔亏损）
     martingale_coefficient: 1.0
     dynamic_adjust_interval: 120
     volatility_threshold: 0.04  # R93: 0.015→0.04 对齐代码默认值
@@ -408,14 +415,14 @@ strategies:
     price_update_interval_ms: 20
     stop_loss_pct: 0.02
     trailing_stop_enabled: true
-    trailing_stop_pct: 0.018
-    breakeven_trigger_pct: 0.012
-    breakeven_stop_pct: 0.003
-    min_signal_quality: 0.45  # P1修复：0.109835→0.45 Grid策略需要更高质量以覆盖手续费
+    trailing_stop_pct: 0.025  # P0-1: 0.018→0.025 给利润奔跑空间
+    breakeven_trigger_pct: 0.025  # P0-1: 0.012→0.025 至少覆盖25%才锁定
+    breakeven_stop_pct: 0.005  # P0-1: 0.003→0.005 高于taker双边费0.1%
+    min_signal_quality: 0.45  # P1-1: 0.6→0.45 回退——0.6 导致所有 grid 信号被拒（实际质量 0.48-0.51），系统 20+ 分钟零开单
     extreme_volatility_pause_minutes: 5
     max_stop_loss_pct: 0.035  # R95: 0.02→0.035
-    min_signal_interval: 3
-    signal_cooldown: 2.0
+    min_signal_interval: 30  # P1-2: 3→30 秒级冷却过短导致高频磨损
+    signal_cooldown: 10.0  # P1-2: 2.0→10.0
     take_profit_enabled: true
     take_profit_pct: 0.03
     tp1_ratio: 0.4
@@ -441,9 +448,9 @@ strategies:
     coin_auto_pause_on_error: true
     trend_confirmation_mode: regime_aware
     trend_mode_cooldown: 120
-    post_exit_cooldown: 30
+    post_exit_cooldown: 300  # P1-2: 30→300 出场后5分钟冷却，避免连续亏损
     minute_rebound_window: 15
-    minute_rebound_threshold: 0.005
+    minute_rebound_threshold: 0.012  # P2-27: 0.005→0.012 1分钟0.5%在山寨币上是噪音级别，1.2%才算有效反转
     locked_params:
     - min_signal_quality
     - stop_loss_pct
@@ -458,7 +465,7 @@ strategies:
     max_daily_loss_usdt: 1.0  # R96: 0.5→1.0
     leverage: 3.0  # R125: 1.0→3.0 小账户零杠杆无意义
   scalping:
-    enabled: false
+    enabled: auto  # P2-fix-2026-10-12: false→auto 温和震荡自适应启用；低波动由 _check_regime_compatibility 硬拒
     run_hours_start: 0
     run_hours_end: 24
     min_drop: 0.008
@@ -470,13 +477,13 @@ strategies:
     stop_loss: 0.009
     momentum_periods: 5
     reversal_threshold: 0.002
+    tick_processing_interval_ms: 50
     rsi_period: 9
     rsi_oversold: 32.0
     rsi_overbought: 72.0
     stoch_period: 10
     volume_delta_threshold: 0.2
     trailing_stop_activation: 0.3
-    tick_processing_interval_ms: 50
     profit_taking_levels:
     - threshold: 0.003
       close_ratio: 0.4
@@ -527,8 +534,12 @@ strategies:
     use_fill_driven_position: true
     pending_ttl_seconds: 15
     min_order_book_depth_usdt: 100.0
-    locked_params:
-    - min_signal_quality
+    macd_fast: 12
+    macd_slow: 26
+    macd_signal: 9
+    bb_period: 20
+    bb_std: 2.0
+    atr_period: 14
   spot_grid:
     enabled: false
     grid_count_min: 5
@@ -580,7 +591,7 @@ strategies:
     max_daily_trades_per_symbol: 5
     same_symbol_cooldown_minutes: 10
   trend:
-    enabled: false
+    enabled: auto  # P2-fix-2026-10-12: true→auto 趋势市启用，震荡市高置信度放行（对齐 RegimeGate 0.60 阈值）
     timeframe: 15m
     confirmation_periods:
     - 4h
@@ -605,7 +616,7 @@ strategies:
     market_state_lookback: 20
     breakeven_trigger_pct: 0.012
     breakeven_stop_pct: 0.003
-    max_stop_loss_pct: 0.02
+    max_stop_loss_pct: 0.03  # P1-fix-2026-10-12: 0.02→0.03 放宽止损覆盖 5x 杠杆下滑点放大（原 2% 名义 = 价格 0.4% 即触发，加 0.3% 滑点 = 实际 0.7% 必触）
     take_profit_enabled: true
     tp1_ratio: 0.4
     tp1_pct: 0.02
@@ -687,7 +698,7 @@ strategies:
     take_profit_pct: 0.04
     loop_interval_seconds: 60
   donchian_breakout:
-    enabled: true
+    enabled: false  # P0-31: 兜底权重漏洞——trading.donchian_breakout_allocation缺失时AdaptiveController兜底capital_allocation=0.25，归一化后仍占15.2%资金；125U小账户聚焦grid
     timeframe: 1D
     donchian_period: 70
     atr_sl_multiplier: 3.0
@@ -699,7 +710,7 @@ strategies:
     capital_allocation: 0.25
     max_stop_loss_pct: 0.02
     take_profit_pct: 0.04
-    loop_interval_seconds: 15
+    loop_interval_seconds: 3600  # P2-2: 15→3600 日线策略无需秒级轮询
     adaptive_enabled: true
     risk_lock_quality_boost: 0.1
     adx_max_filter_enabled: true
@@ -708,7 +719,7 @@ strategies:
     symbol_pnl_cap_enabled: true
     symbol_pnl_cap_ratio: 0.15
   sniper:
-    enabled: true
+    enabled: false  # P0-31: 同donchian——兜底权重漏洞占15.2%资金；5m狙击策略高频磨损与聚焦grid相悖
     timeframe: 5m
     min_signal_quality: 0.35
     leverage: 5
@@ -759,7 +770,7 @@ strategies:
     take_profit_pct: 0.02
     loop_interval_seconds: 15
   oscillation_harvest:
-    enabled: true
+    enabled: false  # P0-31: 同donchian——兜底权重漏洞占9.1%资金；RR修复后仍与grid聚焦冲突，125U单策略最优化
     timeframe: 1H
     lookback_bars: 96
     support_band_pct: 0.01
@@ -769,9 +780,9 @@ strategies:
     rsi_oversold: 30.0
     rsi_overbought: 70.0
     atr_sl_mult: 1.5
-    min_regime_confidence: 0.25  # R120: 0.4→0.25
+    min_regime_confidence: 0.4  # P2-A: 0.25→0.4 regime识别不清不放行
     symbol_cooldown_seconds: 300
-    min_signal_quality: 0.25  # R119: 0.35→0.25
+    min_signal_quality: 0.5  # P2-A: 0.25→0.5 提升信号门槛
     confirm_trend_threshold: 0.02
     min_band_touch_count: 2
     touch_proximity_pct: 0.0015
@@ -780,20 +791,20 @@ strategies:
     boll_std_mult: 2.0
     adaptive_enabled: true
     risk_lock_quality_boost: 0.15
-    leverage: 5
+    leverage: 3  # P2-A: 5→3 降杠杆配合RR修复
     max_concurrent_positions: 2
     capital_allocation: 0.15
     max_stop_loss_pct: 0.02
-    take_profit_pct: 0.02
+    take_profit_pct: 0.04  # P2-A: 0.02→0.04 盈亏比1:1→1:2
     loop_interval_seconds: 60
   funding_rate_enhancer:
     enabled: true
-    long_penalty_threshold: 0.0003
-    long_penalty_high: 0.0008
-    long_favor_threshold: -0.0002
-    short_penalty_threshold: -0.0003
-    short_penalty_high: -0.0008
-    short_favor_threshold: 0.0002
+    long_penalty_threshold: 0.001  # P2-14: 0.0003→0.001 0.1%才算负费率，原0.03%过敏感
+    long_penalty_high: 0.003  # P2-14: 0.0008→0.003
+    long_favor_threshold: -0.001  # P2-14: -0.0002→-0.001
+    short_penalty_threshold: -0.001  # P2-14: -0.0003→-0.001
+    short_penalty_high: -0.003  # P2-14: -0.0008→-0.003
+    short_favor_threshold: 0.001  # P2-14: 0.0002→0.001
     max_confidence_adjust: 0.15
     min_hold_multiplier: 0.5
     max_hold_multiplier: 1.3
@@ -859,9 +870,9 @@ signal_generation:
       atr_multiplier: 2.0
     grid_rebound:
       enabled: true
-      weight: 0.7
+      weight: 0.5  # P2-C: 0.7→0.5 降低反弹信号权重
       grid_spacing: 0.01
-      rebound_threshold: 0.005
+      rebound_threshold: 0.02  # P2-C: 0.005→0.02 0.5%反弹太浅，熊市接飞刀；2%才算反转
     risk_control:
       enabled: true
       weight: 1.0
@@ -1000,22 +1011,30 @@ freeze_policy:
   positive_return_min_trade_count: 10
 focused_allocation:
   enabled: true
-  nano_equity_threshold: 50.0
+  nano_equity_threshold: 500.0  # P2-G: 50→500 125USDT仍是小账户，需触发单持仓聚焦
   focus_strategy: auto
   focus_symbol: auto
   strategy_priority:
-  - trend
+  # P0-fix-2026-10-14: trend 置于首位导致 nano 聚焦死锁——trend['enabled']=auto 被
+  # _enabled_strategies 视为启用，故 focus_strategy 恒为 trend，而 trend 在 range_bound
+  # 下不扫描（开单漏斗 扫描=0、进入下单=0）永不产生信号；同时真正产信号的 grid 被
+  # symbol_not_focused / allocation=0 全量拦截 → 零开单。改为 grid 优先，对齐本文件多处
+  # “125U 小账户聚焦 grid”的既有设计意图。
   - grid
-  - arbitrage
   - scalping
+  - trend
+  - arbitrage
   symbol_priority:
   - ARB
-  - SOL
-  - DOGE
   - XRP
   - SUI
   - ETH
-  single_position: true
+  # P1-fix-2026-10-12: 移除 SOL/DOGE —— 与 tier2_symbols 拉黑一致，避免 capital_focus 选中已拉黑币种
+  single_position: false  # P0-fix-2026-10-12: true→false 解锁 capital_focus 死锁（持仓≠聚焦币时所有信号被拒）
+  focus_cache_ttl_sec: 60  # #12: 聚焦结果缓存60s，黑名单到期/递补变化最迟60s生效
+  # P1-fix-2026-10-14: 聚焦标的跟随「实际有可开信号」的候选。实据见
+  # core/capital_adaptive_allocator.py 同名开关注释。>0 启用，<=0 保持旧行为。
+  focus_switch_unproductive_sec: 900.0
 symbol_allocation:
   max_symbol_weight: 0.15
   min_symbol_weight: 0.02
@@ -1151,14 +1170,14 @@ adaptive_position_sizing:
 risk_budget:
   enabled: true
   daily_risk_budget_pct: 0.03
-  hourly_max_loss_pct: 0.015
+  hourly_max_loss_pct: 0.01  # P0-9: 0.015→0.01 与trading.hourly_max_loss梯度对齐 1%/3%/8%
   max_per_trade_risk_pct: 0.02  # R117: 0.008→0.02 放宽单笔风险
   max_position_boost: 2.0
   strategy_budgets:
-    scalping: 0.4
-    trend: 0.25
-    grid: 0.2
-    arbitrage: 0.15
+    scalping: 0.0  # P1-20: 已disabled，预算清零
+    trend: 0.0  # P1-20: 已disabled，预算清零
+    grid: 1.0  # P1-20: 0.2→1.0 唯一启用策略独占风控预算
+    arbitrage: 0.0  # P1-20: 已disabled，预算清零
   reallocation:
     enabled: true
     interval_minutes: 5
@@ -1195,20 +1214,20 @@ reversal_take_profit:
   price_precision: 4
 trailing_take_profit:
   enabled: true
-  activation_pct: 0.012
-  trailing_distance_pct: 0.008
+  activation_pct: 0.02  # P0-1: 0.012→0.02 2%激活才启动跟踪
+  trailing_distance_pct: 0.012  # P0-1: 0.008→0.012 跟踪距离放宽
   check_interval: 5
   cooldown_seconds: 120
   min_notional_usd: 1.0
 profit_lock:
   enabled: true
-  breakeven_pct: 0.005  # R124: 0.0015→0.005 太早锁定利润
+  breakeven_pct: 0.025  # P0-1: 0.005→0.025 至少2.5%利润才锁定，否则手续费吃掉
   breakeven_exit_pct: 0.0
-  partial_pct: 0.004
+  partial_pct: 0.015  # P0-1: 0.004→0.015 至少1.5%利润才部分止盈
   partial_ratio: 0.5
-  trailing_distance_pct: 0.0025
+  trailing_distance_pct: 0.008  # P0-1: 0.0025→0.008 跟踪距离放宽
   cooldown_seconds: 120
-  breakeven_retrace_partial_enabled: true
+  breakeven_retrace_partial_enabled: false  # P0-1: true→false 关闭早期砍仓
   breakeven_retrace_partial_ratio: 0.4
 adaptive_tp_sl:
   enabled: true
@@ -1222,8 +1241,8 @@ adaptive_tp_sl:
   max_tp_pct: 0.3
   breakeven_safety_mult: 1.5
   breakeven_min_buffer: 0.001
-  trailing_activation_pct: 0.008
-  trailing_distance_pct: 0.003
+  trailing_activation_pct: 0.015  # P0-1: 0.008→0.015 至少1.5%激活跟踪
+  trailing_distance_pct: 0.008  # P0-1: 0.003→0.008 跟踪距离放宽
   smoothing_alpha: 0.5
   protection_hysteresis_margin: 0.002
   slippage_pct: 0.001
@@ -1239,16 +1258,16 @@ adaptive_tp_sl:
 trading:
   arbitrage_allocation: 0.0
   compound_enabled: true
-  compound_reinvest_ratio: 0.8
+  compound_reinvest_ratio: 0.5  # P1-11: 0.8→0.5 胜率<50%时复利变复亏，降比例控制回撤
   daily_max_loss: 0.03
   daily_max_loss_hard: null
-  daily_max_trades: 500
+  daily_max_trades: 100  # P2-22: 500→100 冷却抬高后500无实际约束意义，100已远超正常频率
   daily_risk_limit: 0.03
   funding_rate_check: true
   funding_rate_min_hold: 0.0008
-  grid_allocation: 0.2
-  hourly_max_loss: 0.025
-  weekly_max_loss: 0.06
+  grid_allocation: 1.0  # P2-D: 0.2→1.0 仅grid启用，其他disabled策略置0（pydantic校验总和=1.0）
+  hourly_max_loss: 0.01  # P0-9: 0.025→0.01 统一梯度 1%/3%/8%
+  weekly_max_loss: 0.08  # P0-9: 0.06→0.08 给daily 3%留梯度空间
   idle_cash_allocation: true
   maker_fee_rate: 0.0002
   max_concurrent_positions: 12
@@ -1256,31 +1275,31 @@ trading:
   min_pnl_for_loss: 0.005
   loss_batch_window_sec: 5
   max_daily_trades_per_symbol: 4
-  max_drawdown: 0.25
+  max_drawdown: 0.12  # P1-21: 0.25→0.12 125USDT账户25%回撤=31USDT才触发恢复模式太晚，12%即进入恢复
   max_queue_size: 500
-  max_slippage_pct: 0.001
-  stop_loss_slippage_buffer: 0.001
+  max_slippage_pct: 0.003  # P0-17: 0.001→0.003 与 risk.slippage_tolerance 对齐，原0.1%会拒掉P0-10已放行的单
+  stop_loss_slippage_buffer: 0.004  # P0-18: 0.001→0.004 SL挂单缓冲须>实际滑点0.3%，否则波动中SL不成交
   max_total_leverage: 5.0
   min_balance: 5.0
-  min_hold_minutes: 5
+  min_hold_minutes: 10  # P2-23: 5→10 降低换手（P0-19已解除min_hold对止损的限制，此值仅防过早平仓）
   min_margin_per_trade: 0.3
   min_notional_usd: 1.0
-  min_profit_cost_ratio: 1.5
+  min_profit_cost_ratio: 2.5  # P0-10: 1.5→2.5 需覆盖手续费0.1%+滑点0.3%=0.4% × 2.5 = 1% 最低利润
   min_utilization: 0.75
   profit_reserve_ratio: 0.0
-  risk_per_trade: 0.05
+  risk_per_trade: 0.02  # P1-3: 0.05→0.02 与 risk_budget.max_per_trade_risk_pct 对齐
   risk_reserve_ratio: 0.05
-  scalping_allocation: 0.3
-  spot_grid_allocation: 0.2
+  scalping_allocation: 0.0  # P2-D: 0.3→0.0 scalping已disabled
+  spot_grid_allocation: 0.0  # P2-D: 0.2→0.0 spot_grid已disabled
   spot_martingale_allocation: 0.0
   taker_fee_rate: 0.0005
   target_return: 1.5
   target_utilization: 0.85
-  total_capital: 125.081874
+  total_capital: 125.081874  # P2-F: 此为快照值；运行时仓位计算应以OKX账户实时equity为准，勿长期依赖此硬编码
   high_value_equity_threshold: 2000.0
   trading_capital_ratio: 0.95
   trailing_profit_lock: 0.04
-  trend_allocation: 0.3
+  trend_allocation: 0.0  # P2-D: 0.3→0.0 trend已disabled；剩余0.5留给donchian/sniper/oscillation的capital_allocation
 capital_management:
   rebalance_interval: 600
   smoothing_new_weight: 0.7
@@ -1354,6 +1373,22 @@ parameter_optimization:
   persist_dir: ./data/parameter_optimization
   max_history: 100
   max_persist_files: 50
+
+# 自动寻优闭环（core/auto_optimization_loop.py，每周参数优化的编排器）
+auto_optimization:
+  # WF/MC 稳健性门禁（#4）：单次样本内回测正收益不足以自动上线参数，
+  # 须通过 Walk-Forward 样本外折 + Monte-Carlo 参数邻域双重检验
+  robustness_gate:
+    enabled: true
+    min_candles: 150          # 蜡烛少于此数跳过门禁（数据不足不拒绝，仅计数）
+    wf_folds: 3               # Walk-Forward 等长不重叠折数
+    wf_min_positive_ratio: 0.67   # 正 fitness 折占比门槛（3 折至少 2 折为正）
+    wf_oos_min_ratio: 0.4     # OOS 折均分 / 样本内最优分 最低比例
+    mc_perturb_pct: 0.08      # MC 参数邻域扰动幅度 ±8%
+    mc_max_params: 6          # 最多扰动的数值参数个数（每参数 2 点）
+    mc_min_positive_ratio: 0.6    # 邻域正 fitness 占比门槛
+    mc_median_min_ratio: 0.5  # 邻域中位数 / 最优点 fitness 最低比例
+
 data_cleanup:
   enabled: true
   t1_memory_interval_min: 15
@@ -1790,6 +1825,8 @@ paper_trading:
   compliance_check_enabled: true
   compliance_check_interval_sec: 3600
 intelligent_agent:
+  auto_reinstate_enabled: true  # P3-1: 已退出策略冷却期满自动恢复，防唯一策略退出=全系统零开单
+  auto_reinstate_cooldown_hours: 24  # P3-1: 退出后24h冷却才允许自动恢复，防振荡
   whitelist_min_trades: 5
   whitelist_min_win_rate: 0.4
   whitelist_min_profit_factor: 1.2
@@ -1799,6 +1836,10 @@ intelligent_agent:
   min_audits_for_health_check: 20
   min_confidence_threshold: 0.35
   adaptive_confidence_cap: 0.5
+  # #12: 小账户黑名单发丝扳机修复（旧 5笔/-0.30U/封1天 → 20笔/权益2%/分级冷却）
+  symbol_blacklist_min_trades: 20
+  symbol_blacklist_small_account_loss_pct: 0.02
+  symbol_blacklist_tier_hours: [2, 6, 24]
 intelligent_decision_engine:
   enabled: true
   fusion_method: bayesian
@@ -1842,10 +1883,24 @@ regime_gate:
   range_bound_trend_confidence_threshold: 0.6
   trend_regime_mean_reversion_allow_with_trend: true
   trend_counter_direction_strength: 0.6
-  reversal_probability_threshold: 0.65
-  reversal_signal_confidence_threshold: 0.7
+  reversal_probability_threshold: 0.50
+  reversal_signal_confidence_threshold: 0.60
+  adaptive_agi_override_confidence_threshold: 0.75
+  adaptive_agi_max_regime_age_seconds: 300
   range_bound_volatility_check_enabled: true
   range_bound_min_volatility: 0.005
+  # 币种级行情新鲜度门控：门控默认只消费基准币种（BTC）regime 的 data_stale，
+  # 目标币种采集失败时其 regime 标签仍是上一次成功采集的陈旧读数，据此放行的信号
+  # 必被下游（ADX/单边行情判定）否决，形成「看似有信号、实际零成交」的假象。
+  # 开启后按币种粒度补齐新鲜度（任一来源判定陈旧即拒绝开仓），代价是数据陈旧期间
+  # 该币种零开单（fail-closed，语义正确）。
+  per_symbol_staleness_reject_enabled: true
+regime_arbiter:
+  # 检测器 reversal 抢占主引擎 regime 的概率阈值。代码默认 0.45 过于宽松：
+  # 检测器低置信度反转读数（实测 confidence≈0.37，概率≈0.47）即可全局接管
+  # market regime，随后 RegimeGate 以 reversal 语义否决全部开仓信号，导致零开单。
+  # 提高至 0.55，仅在高置信反转时才允许接管（另由 regime_gate 的 0.50 门槛校验）。
+  reversal_threshold: 0.55
 market_regime:
   watched_symbols:
   - BTC-USDT-SWAP
@@ -2053,7 +2108,7 @@ anti_debounce:
   signal_dedup_window_seconds: 10.0
   strategy_cooldown_seconds: 5.0
   global_cooldown_seconds: 2.0
-  loss_cooldown_seconds: 30.0  # R114: 120→30 亏损冷却缩短
+  loss_cooldown_seconds: 120.0  # P1-2: 30→120 亏损冷却2分钟，避免情绪性连续开仓
   churn_window_seconds: 60.0
   churn_max_flips: 3
   churn_block_seconds: 300.0
@@ -2306,12 +2361,105 @@ agi_orchestrator:
     min_boost_delta: 0.01
     recovery_offense_enabled: true
     recovery_offense_min_multiplier: 0.3
+    # 恢复期多档渐进曲线（recovery_offense_gears）：单一 multiplier 门控升级为分档渐进。
+    # 按 position_multiplier 分档：emergency_resume（极低乘数，极保守试探）→
+    # recovery_ramp（中等乘数，逐步放大）→ full_offense（乘数达标，正常进攻）。
+    # 每档独立 boost_scale 缩放进攻步长，实现「恢复进度→进攻力度」平滑映射，
+    # 而非「恢复期零进攻→NORMAL 满额进攻」的跳变。
+    recovery_offense_gears_enabled: true
+    recovery_offense_gears:
+      emergency_resume:
+        # 乘数 < ramp_threshold：极保守试探，boost 缩放到 20%
+        multiplier_threshold: 0.5
+        boost_scale: 0.2
+      recovery_ramp:
+        # 乘数 >= ramp_threshold 且 < full_threshold：渐进恢复，boost 缩放到 60%
+        multiplier_threshold: 0.7
+        boost_scale: 0.6
+      # 乘数 >= full_threshold：恢复正常进攻（boost_scale=1.0）
+      full_threshold: 0.9
     rl_feedback_enabled: true
     rl_adaptation_span: 0.1
     rl_min_multiplier: 0.5
     rl_max_multiplier: 1.5
     rl_ema_alpha: 0.3
     rl_warm_start_enabled: true
+    # Kelly 缩放（kelly_scaling）：RL 反馈从 +1/-1 binary EMA 升级为 EV-based Kelly fraction。
+    # 追踪每策略 win_rate/avg_win/avg_loss，计算 EV=wr×avg_win-(1-wr)×avg_loss，
+    # Kelly fraction=EV/avg_win（半 Kelly 更保守），映射到 boost 倍率。
+    # 与 rl_feedback 共存：开启时 Kelly 替代 binary EMA，关闭时回退 +1/-1 EMA。
+    kelly_scaling_enabled: true
+    kelly_fraction: 0.5
+    kelly_min_multiplier: 0.3
+    kelly_max_multiplier: 2.0
+    kelly_floor_samples: 5
+    # 进攻方向自然对冲（natural_hedging）：组合净敞口偏多时优先加空策略、偏空时优先加多策略，
+    # 降低方向性风险。hedging_mult：对冲方向策略 boost 放大倍率；对冲优先级阈值：
+    # imbalance > threshold 才触发对冲优先（避免微弱失衡就过度干预）。
+    natural_hedging_enabled: true
+    natural_hedging_mult: 1.3
+    natural_hedging_threshold: 0.2
+    # 震荡市进攻分桶（range_bound_buckets）：震荡策略按交易模式分桶，不同桶用不同 boost_step。
+    # grid 桶：高抛低吸、密集挂单，适合小步快跑；sniper 桶：关键位反转，适合大步精准。
+    range_bound_buckets_enabled: true
+    range_bound_buckets:
+      grid:
+        strategies: oscillation_harvest
+        boost_step: 0.02
+      sniper:
+        strategies: grid
+        boost_step: 0.04
+    # 进攻连续盈利加速（streak_acceleration）：连续 N 次进攻都盈利→缩短冷却；都亏损→延长冷却。
+    # 让系统「趁热打铁、冷手收兵」，与 Kelly 互补（Kelly 调 boost，streak 调冷却）。
+    streak_acceleration_enabled: true
+    streak_win_reduce: 1
+    streak_loss_extend: 2
+    streak_max_adjustment: 3
+    # 进攻入场价快照（entry_price_snapshot）：止盈/止损判断从累计 PnL 升级为「当前价 vs 入场均价」。
+    # 更精准——累计 PnL 受历史仓位干扰，入场价快照只看本次进攻以来的价格变动。
+    entry_price_snapshot_enabled: true
+    # 进攻力度胜率自适应（win_rate_scaling）：当前 momentum_scaling 仅按 regime strength
+    # 缩放 boost_step，所有策略同一 regime 下用同一倍率——但同 regime 下 A 级 80% 胜率
+    # 与 B 级 35% 胜率的进攻价值差异巨大，不应同倍加仓。开启后按策略 win_rate 线性
+    # 映射到 [min_mult, max_mult]，胜率越高进攻倍率越大、胜率越低越收敛试探，
+    # 与 momentum_scaling（市场级）乘法叠加，形成「市场级 × 策略级」双维缩放。
+    win_rate_scaling_enabled: true
+    win_rate_scaling_min_multiplier: 0.5
+    win_rate_scaling_max_multiplier: 1.5
+    win_rate_scaling_floor: 0.5
+    # 进攻信号多因子加权分数（offense_quality_score）：当前 signal_resonance 是 binary
+    # gate（health A/B + trend!=declining + total_pnl>0），粗糙——A 级+刚止跌+微利 与
+    # A 级+持续上升+高夏普 都满足。升级为加权分数 [0,1]：
+    #   score = w_health*health + w_win_rate*win_rate + w_sharpe*sigmoid(sharpe/scale)
+    #         + w_capital*sigmoid(pnl_per_capital/scale)
+    # 分数 < min_quality_score 不进入进攻候选；分数映射到 boost 倍率（quality_mult）。
+    # 与 signal_resonance 共存：开启时由 quality_score 替代 binary gate，关闭时回退。
+    offense_quality_score_enabled: true
+    offense_quality_score:
+      min_quality_score: 0.6
+      quality_to_boost: true
+      quality_min_multiplier: 0.7
+      quality_max_multiplier: 1.3
+      weight_health: 0.4
+      weight_win_rate: 0.2
+      weight_sharpe: 0.2
+      weight_capital_return: 0.2
+      sharpe_scale: 2.0
+      capital_return_scale: 10.0
+    # 进攻最小硬门控（hard_gate）：当前 min_boost_delta 仅跳过整个 alert（alert 级），
+    # 但同一 alert 内各策略经 Kelly/质量/自然对冲等缩放后 strategy_boost 可能低于
+    # 硬门控阈值——此时应完全阻止该策略进攻（微调徒耗手续费且污染归因状态）。
+    # 与 alert 级 min_boost_delta 叠加：alert 级先过滤，策略级再硬门控。
+    hard_gate_enabled: true
+    hard_gate_min_boost: 0.005
+    # 跨周期进攻序列学习（sequence_learning）：追踪各策略连续进攻结果序列（对/错），
+    # 用 N-gram 模型预测下次进攻方向——连续 N 次对→加大 boost（趁热打铁）；
+    # 连续 N 次错→缩小 boost（冷手收兵）。与 streak_acceleration（调冷却）互补：
+    # streak 调「何时进攻」，sequence 调「进攻多少」。
+    sequence_learning_enabled: true
+    sequence_learning_ngram: 3
+    sequence_learning_min_samples: 5
+    sequence_learning_boost_scale: 0.3
   strategy_lifecycle:
     enabled: true
     pause_permanently_frozen: true

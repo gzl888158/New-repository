@@ -7,6 +7,7 @@ RegimeArbiter 单元测试 — 两套 regime 引擎输出融合-统一仲裁
 import asyncio
 import os
 import tempfile
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -197,6 +198,12 @@ class TestRegimeIntegration:
         strong_signal = gate.evaluate("BTC-USDT-SWAP", "trend", "open", direction="long", confidence=0.70)
         wrong_direction = gate.evaluate("BTC-USDT-SWAP", "trend", "open", direction="short", confidence=0.9)
         mean_reversion = gate.evaluate("BTC-USDT-SWAP", "grid", "open", direction="long", confidence=0.9)
+        mean_reversion_wrong_direction = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "open", direction="short", confidence=0.9
+        )
+        unsupported_strategy = gate.evaluate(
+            "BTC-USDT-SWAP", "custom", "open", direction="long", confidence=0.9
+        )
         engine.get_regime.return_value = {
             "regime": "reversal",
             "probabilities": {"reversal": 0.64},
@@ -208,9 +215,254 @@ class TestRegimeIntegration:
         assert weak_signal.allowed is False
         assert strong_signal.allowed is True
         assert wrong_direction.allowed is False
-        assert mean_reversion.allowed is False
+        assert mean_reversion.allowed is True
+        assert mean_reversion.regime == "reversal"
+        assert mean_reversion_wrong_direction.allowed is False
+        assert unsupported_strategy.allowed is False
         assert weak_regime.allowed is False
         assert close_signal.allowed is True
+
+    def test_grid_reversal_uses_configured_probability_and_confidence_thresholds(self):
+        from services.regime_gate import RegimeGate
+
+        engine = MagicMock()
+        engine.get_regime.return_value = {
+            "regime": "reversal",
+            "probabilities": {"reversal": 0.53},
+            "reversal_direction": "short",
+        }
+        gate = RegimeGate(
+            engine,
+            config={
+                "reversal_probability_threshold": 0.50,
+                "reversal_signal_confidence_threshold": 0.60,
+            },
+        )
+
+        result = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "grid_trade", direction="short", confidence=0.70
+        )
+
+        assert result.allowed is True
+        assert result.regime == "reversal"
+
+    def test_grid_reversal_still_rejects_stale_or_unconfirmed_state(self):
+        from services.regime_gate import RegimeGate
+
+        engine = MagicMock()
+        engine.get_regime.return_value = {
+            "regime": "reversal",
+            "probabilities": {"reversal": 0.53},
+            "reversal_direction": "short",
+            "data_stale": True,
+        }
+        gate = RegimeGate(
+            engine,
+            config={
+                "reversal_probability_threshold": 0.50,
+                "reversal_signal_confidence_threshold": 0.60,
+            },
+        )
+        stale = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "grid_trade", direction="short", confidence=0.70
+        )
+
+        engine.get_regime.return_value["data_stale"] = False
+        weak_confidence = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "grid_trade", direction="short", confidence=0.59
+        )
+        missing_direction = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "grid_trade", direction="long", confidence=0.70
+        )
+
+        assert stale.allowed is False
+        assert "stale" in stale.reason
+        assert weak_confidence.allowed is False
+        assert "confirmation insufficient" in weak_confidence.reason
+        assert missing_direction.allowed is False
+        assert "matching direction confirmation" in missing_direction.reason
+
+    def test_adaptive_strategy_passes_reversal_gate_only_with_fresh_agi_confirmation(self):
+        from services.regime_gate import GateAuthorization, RegimeGate
+
+        engine = MagicMock()
+        engine.get_regime.return_value = {
+            "regime": "reversal",
+            "probabilities": {"reversal": 0.8},
+            "reversal_direction": "long",
+            "data_stale": False,
+            "last_update": datetime.now().isoformat(),
+        }
+        gate = RegimeGate(
+            engine,
+            config={
+                "reversal_probability_threshold": 0.50,
+                "reversal_signal_confidence_threshold": 0.60,
+                "adaptive_agi_override_confidence_threshold": 0.75,
+                "adaptive_agi_max_regime_age_seconds": 300,
+            },
+        )
+        authorization = GateAuthorization(
+            adaptive_allocation=0.10,
+            agi_direction="long",
+            agi_confidence=0.82,
+            agi_model_version="test-model",
+        )
+
+        allowed = gate.evaluate(
+            "BTC-USDT-SWAP",
+            "sniper",
+            "entry",
+            direction="long",
+            confidence=0.80,
+            authorization=authorization,
+        )
+        no_authority = gate.evaluate(
+            "BTC-USDT-SWAP", "sniper", "entry", direction="long", confidence=0.80
+        )
+        wrong_agi_direction = gate.evaluate(
+            "BTC-USDT-SWAP",
+            "sniper",
+            "entry",
+            direction="long",
+            confidence=0.80,
+            authorization=GateAuthorization(0.10, "short", 0.90),
+        )
+        low_agi_confidence = gate.evaluate(
+            "BTC-USDT-SWAP",
+            "sniper",
+            "entry",
+            direction="long",
+            confidence=0.80,
+            authorization=GateAuthorization(0.10, "long", 0.74),
+        )
+
+        assert allowed.allowed is True
+        assert "adaptive+AGI override" in allowed.reason
+        assert "test-model" in allowed.reason
+        assert no_authority.allowed is False
+        assert wrong_agi_direction.allowed is False
+        assert low_agi_confidence.allowed is False
+
+    def test_adaptive_strategy_can_follow_fresh_confirmed_trend(self):
+        from services.regime_gate import GateAuthorization, RegimeGate
+
+        engine = MagicMock()
+        engine.get_regime.return_value = {
+            "regime": "trend_bullish",
+            "data_stale": False,
+            "last_update": datetime.now().isoformat(),
+        }
+        gate = RegimeGate(engine)
+
+        allowed = gate.evaluate(
+            "BTC-USDT-SWAP",
+            "sniper",
+            "entry",
+            direction="long",
+            confidence=0.80,
+            authorization=GateAuthorization(0.10, "long", 0.82, "test-model"),
+        )
+        no_authority = gate.evaluate(
+            "BTC-USDT-SWAP",
+            "sniper",
+            "entry",
+            direction="long",
+            confidence=0.80,
+        )
+        counter_trend = gate.evaluate(
+            "BTC-USDT-SWAP",
+            "sniper",
+            "entry",
+            direction="short",
+            confidence=0.80,
+            authorization=GateAuthorization(0.10, "short", 0.90, "test-model"),
+        )
+
+        assert allowed.allowed is True
+        assert "adaptive+AGI override" in allowed.reason
+        assert no_authority.allowed is False
+        assert counter_trend.allowed is False
+
+    def test_signal_processor_builds_authorization_from_runtime_components_only(self):
+        from services.signal_processor import SignalProcessor
+
+        processor = object.__new__(SignalProcessor)
+        processor.config = {"strategies": {"sniper": {"enabled": "auto"}}}
+        processor._adaptive_controller = MagicMock()
+        processor._adaptive_controller.get_allocation.return_value = 0.12
+        processor._ml_decision_engine = MagicMock()
+        processor._publish_decision_event = MagicMock()
+        prediction = SimpleNamespace(
+            direction="buy",
+            confidence=0.81,
+            model_version="runtime-model",
+        )
+        processor._ml_decision_engine.predict.return_value = prediction
+
+        authorization, reused_prediction = processor._build_regime_gate_authorization(
+            {"symbol": "BTC-USDT-SWAP", "strategy_name": "sniper"}
+        )
+
+        assert authorization.adaptive_allocation == pytest.approx(0.12)
+        assert authorization.agi_direction == "long"
+        assert authorization.agi_confidence == pytest.approx(0.81)
+        assert authorization.agi_model_version == "runtime-model"
+        assert reused_prediction is prediction
+        processor._adaptive_controller.get_allocation.assert_called_once_with(
+            "sniper", symbol="BTC-USDT-SWAP"
+        )
+        processor._ml_decision_engine.predict.assert_called_once()
+        processor._record_regime_gate_authorization(
+            {"strategy_name": "sniper", "symbol": "BTC-USDT-SWAP"},
+            "reversal regime allows adaptive strategy sniper: adaptive+AGI override",
+        )
+        processor._publish_decision_event.assert_called_once()
+
+        processor._adaptive_controller.get_allocation.return_value = 0.0
+        no_allocation, no_prediction = processor._build_regime_gate_authorization(
+            {"symbol": "BTC-USDT-SWAP", "strategy_name": "sniper"}
+        )
+        assert no_allocation is None
+        assert no_prediction is None
+        assert processor._ml_decision_engine.predict.call_count == 1
+
+    def test_adaptive_agi_override_rejects_stale_data_and_high_risk_regimes(self):
+        from services.regime_gate import GateAuthorization, RegimeGate
+
+        engine = MagicMock()
+        engine.get_regime.return_value = {
+            "regime": "breakout",
+            "probabilities": {"breakout": 0.9},
+            "data_stale": False,
+            "last_update": datetime.now().isoformat(),
+        }
+        gate = RegimeGate(engine, config={"adaptive_agi_override_confidence_threshold": 0.75})
+        authorization = GateAuthorization(0.10, "long", 0.90, "test-model")
+
+        allowed_breakout = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "grid_trade", direction="long",
+            confidence=0.90, authorization=authorization,
+        )
+        engine.get_regime.return_value["last_update"] = "2020-01-01T00:00:00"
+        stale = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "grid_trade", direction="long",
+            confidence=0.90, authorization=authorization,
+        )
+        engine.get_regime.return_value = {
+            "regime": "liquidity_crisis",
+            "data_stale": False,
+            "last_update": datetime.now().isoformat(),
+        }
+        high_risk = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "grid_trade", direction="long",
+            confidence=0.90, authorization=authorization,
+        )
+
+        assert allowed_breakout.allowed is True
+        assert "adaptive+AGI override" in allowed_breakout.reason
+        assert stale.allowed is False
+        assert high_risk.allowed is False
 
     def test_detector_reversal_direction_survives_arbiter_into_gate(self):
         from services.regime_gate import RegimeGate
@@ -227,9 +479,11 @@ class TestRegimeIntegration:
         gate = RegimeGate(_main_engine(_main_out("trend_bullish")), regime_arbiter=arbiter)
 
         aligned = gate.evaluate("ETH-USDT-SWAP", "trend", "open", direction="long", confidence=0.8)
+        aligned_grid = gate.evaluate("ETH-USDT-SWAP", "grid", "open", direction="long", confidence=0.8)
         opposed = gate.evaluate("ETH-USDT-SWAP", "trend", "open", direction="short", confidence=0.8)
 
         assert aligned.allowed is True
+        assert aligned_grid.allowed is True
         assert opposed.allowed is False
 
     def test_stale_regime_rejects_open_but_allows_close(self):

@@ -695,6 +695,7 @@ class NotificationDispatcher:
         self._worker_task: Optional[asyncio.Task] = None
         self._batch_task: Optional[asyncio.Task] = None
         self._stats_task: Optional[asyncio.Task] = None
+        self._background_tasks: set = set()
 
         # ── 持久化 ──
         self._persist_dir = config.get("system", {}).get("data_dir", "data")
@@ -1086,7 +1087,14 @@ class NotificationDispatcher:
             while not self._queue.empty():
                 try:
                     notification = self._queue.get_nowait()
-                    asyncio.create_task(self._deliver(notification))
+                    coro = self._deliver(notification)
+                    try:
+                        loop = asyncio.get_running_loop()
+                        task = loop.create_task(coro)
+                        self._background_tasks.add(task)
+                        task.add_done_callback(self._background_tasks.discard)
+                    except Exception:
+                        coro.close()
                 except asyncio.QueueEmpty:
                     break
 

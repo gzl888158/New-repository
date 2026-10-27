@@ -3051,6 +3051,77 @@ def get_rejections_stats():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@app.route('/api/funnel/stats', methods=['GET'])
+def get_funnel_stats():
+    """#19 开单漏斗面板：直接从 order_attempts 表 SQL 聚合（含撤单/成交全链路）。
+
+    比 /api/rejections/stats（EventStore JSONL 重放）更快且覆盖 placed/filled/cancelled。
+    查询参数：hours（回看小时数，默认 24）、symbol（可选过滤）。
+    """
+    try:
+        hours = request.args.get("hours", 24, type=int)
+        hours = max(1, min(hours, 24 * 30))
+        symbol_filter = request.args.get("symbol", "") or None
+
+        conn = get_db_connection()
+        try:
+            cur = conn.cursor()
+            since = f"-{hours} hours"
+            where = "WHERE ts >= datetime('now', ?)"
+            params: list = [since]
+            if symbol_filter:
+                where += " AND symbol = ?"
+                params.append(symbol_filter)
+
+            cur.execute(
+                f"SELECT event_type, COUNT(*) FROM order_attempts {where} GROUP BY event_type",
+                params,
+            )
+            by_event = {r[0]: r[1] for r in cur.fetchall()}
+
+            cur.execute(
+                f"SELECT event_type, layer, reason_code, COUNT(*) FROM order_attempts {where} "
+                "AND event_type IN ('signal_rejected', 'order_rejected') "
+                "GROUP BY event_type, layer, reason_code ORDER BY 4 DESC LIMIT 20",
+                params,
+            )
+            top_rejections = [
+                {"event_type": r[0], "layer": r[1], "reason_code": r[2], "count": r[3]}
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                f"SELECT symbol, event_type, COUNT(*) FROM order_attempts {where} "
+                "GROUP BY symbol, event_type ORDER BY symbol",
+                params,
+            )
+            by_symbol: Dict[str, Dict[str, int]] = {}
+            for sym, et, cnt in cur.fetchall():
+                by_symbol.setdefault(sym, {})[et] = cnt
+        finally:
+            conn.close()
+
+        attempted = sum(by_event.values())
+        placed = by_event.get("order_placed", 0)
+        filled = by_event.get("order_filled", 0)
+        return jsonify({
+            "success": True,
+            "window_hours": hours,
+            "symbol": symbol_filter,
+            "total_events": attempted,
+            "by_event": by_event,
+            "conversion": {
+                "placed_rate": round(placed / attempted, 4) if attempted else 0,
+                "fill_rate_of_placed": round(filled / placed, 4) if placed else 0,
+            },
+            "top_rejections": top_rejections,
+            "by_symbol": by_symbol,
+        })
+    except Exception as e:
+        logger.error(f"Error getting funnel stats: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 def _load_observability_stats() -> Dict[str, Any]:
     """读取主进程导出的可观测统计（跨进程），文件不存在/过期/损坏返回空 dict。
 
@@ -9244,8 +9315,92 @@ def trigger_cleanup():
 
 
 # ============================================================
-# 策略贡献度分析 API
+# 分析 Epoch 基线 API
 # ============================================================
+
+@app.route('/api/epoch-baseline', methods=['GET'])
+def get_epoch_baseline_info():
+    """获取分析 epoch 基线信息：基线时间 + pre-epoch 交易数 + 归档表 pnl。"""
+    try:
+        storage = _get_sqlite_storage()
+        if not storage:
+            return jsonify({"error": "storage not available"}), 503
+        import json as _json
+        from sqlalchemy import text as _sa_text
+        with storage.get_connection() as conn:
+            row = conn.execute(_sa_text(
+                "SELECT value FROM learning_state WHERE key = 'analysis_epoch_baseline'"
+            )).fetchone()
+        baseline = None
+        if row:
+            baseline = _json.loads(row[0]).get("baseline")
+        pre_count = 0
+        if baseline:
+            from datetime import datetime as _dt
+            pre_count = storage.get_pre_epoch_trade_count(_dt.fromisoformat(baseline))
+        archived_pnl = storage.get_archived_trades_pnl() if hasattr(storage, 'get_archived_trades_pnl') else 0.0
+        return jsonify({
+            "baseline": baseline,
+            "pre_epoch_count": pre_count,
+            "archived_pnl": round(archived_pnl, 4),
+        })
+    except Exception as e:
+        logger.error(f"Error getting epoch baseline: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/epoch-baseline/reset', methods=['POST'])
+def reset_epoch_baseline():
+    """重置分析 epoch 基线为当前时刻（用于标记新修复点）。"""
+    try:
+        storage = _get_sqlite_storage()
+        if not storage:
+            return jsonify({"error": "storage not available"}), 503
+        import json as _json
+        from sqlalchemy import text as _sa_text
+        from datetime import datetime as _dt
+        now = _dt.now()
+        with storage.get_connection() as conn:
+            conn.execute(_sa_text(
+                "INSERT OR REPLACE INTO learning_state (key, value, updated_at) "
+                "VALUES (:key, :value, :updated_at)"
+            ), {
+                "key": "analysis_epoch_baseline",
+                "value": _json.dumps({"baseline": now.isoformat()}),
+                "updated_at": now.isoformat(),
+            })
+            conn.commit()
+        logger.info(f"Epoch baseline reset to {now.isoformat()} via API")
+        return jsonify({"success": True, "baseline": now.isoformat()})
+    except Exception as e:
+        logger.error(f"Error resetting epoch baseline: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/epoch-baseline/archive', methods=['POST'])
+def trigger_epoch_archive():
+    """手动触发 pre-epoch 旧数据归档到 trades_archive 冷表。"""
+    try:
+        storage = _get_sqlite_storage()
+        if not storage:
+            return jsonify({"error": "storage not available"}), 503
+        import json as _json
+        from sqlalchemy import text as _sa_text
+        with storage.get_connection() as conn:
+            row = conn.execute(_sa_text(
+                "SELECT value FROM learning_state WHERE key = 'analysis_epoch_baseline'"
+            )).fetchone()
+        if not row:
+            return jsonify({"error": "epoch baseline not set"}), 400
+        baseline_str = _json.loads(row[0]).get("baseline")
+        if not baseline_str:
+            return jsonify({"error": "epoch baseline invalid"}), 400
+        from datetime import datetime as _dt
+        result = storage.archive_pre_epoch_trades(_dt.fromisoformat(baseline_str))
+        return jsonify({"success": True, "result": result})
+    except Exception as e:
+        logger.error(f"Error triggering epoch archive: {e}")
+        return jsonify({"error": str(e)}), 500
 
 _standalone_contribution_analyzer = None
 
@@ -9265,7 +9420,16 @@ def _get_contribution_analyzer():
         try:
             from analysis.contribution_analyzer import get_contribution_analyzer
             config = load_config()
+            # 跨进程降级：dashboard 独立进程无 scheduler 注入，自建只读 SQLiteStorage
+            # 作为数据源（WAL 模式读安全），否则报 no data source configured
+            sqlite_storage = None
+            try:
+                from data.sqlite_storage import SQLiteStorage
+                sqlite_storage = SQLiteStorage(config)
+            except Exception as e:
+                logger.warning(f"Dashboard standalone SQLiteStorage init failed (degraded): {e}")
             _standalone_contribution_analyzer = get_contribution_analyzer(
+                sqlite_storage=sqlite_storage,
                 config=config
             )
             logger.info("Standalone ContributionAnalyzer initialized for dashboard")
@@ -13398,7 +13562,10 @@ def dashboard_stream():
     """
     token = request.args.get('token', '')
     expected = get_auth_token() or ''
-    if not expected or not hmac.compare_digest(token, expected):
+    # 双通道认证（与 require_auth 同模式）：静态 DASHBOARD_TOKEN 或会话 Token 任一即可
+    static_ok = bool(expected) and hmac.compare_digest(token, expected)
+    session_ok = bool(token) and session_manager.validate(token)
+    if not (static_ok or session_ok):
         return jsonify({"error": "Invalid or missing token"}), 401
 
     try:
@@ -13450,6 +13617,24 @@ def utilization_heatmap_report():
 
 
 if __name__ == '__main__':
+    # ── 单例互斥（P0-2 深化完善：杜绝多进程残留空转烧资源）──
+    # 此前无互斥：重复启动的 dashboard 抢不到 8080 也不退出，持续轮询占用 CPU/内存
+    # （实测曾出现 3 个 dashboard 同时运行、2 个空转）。启动前检测端口已被占用则退出。
+    import socket as _socket_probe
+    def _port_in_use(host: str, port: int) -> bool:
+        _s = _socket_probe.socket(_socket_probe.AF_INET, _socket_probe.SOCK_STREAM)
+        try:
+            _s.settimeout(0.5)
+            _s.bind((host, port))
+            return False
+        except OSError:
+            return True
+        finally:
+            _s.close()
+    if _port_in_use('0.0.0.0', 8080):
+        logger.warning("Port 8080 already in use by another dashboard process. "
+                       "Exiting to enforce single-instance (prevent orphan process burn).")
+        sys.exit(0)
     # 启用 SO_REUSEADDR 避免 TIME_WAIT 延迟绑定
     import socket
     _original_socket = socket.socket

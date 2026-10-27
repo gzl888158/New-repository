@@ -4,7 +4,7 @@ import sqlite3, os, json
 from datetime import datetime, timedelta
 from collections import defaultdict
 
-BASE = r'e:\新建文件夹\okx_quant_trading'
+BASE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 db = os.path.join(BASE, 'data', 'trading.db')
 conn = sqlite3.connect(db)
 c = conn.cursor()

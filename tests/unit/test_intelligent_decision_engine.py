@@ -310,11 +310,12 @@ class TestAdaptThreshold:
         low_wr = eng.adapt_threshold("ranging", 0.0, 0.5, 0.0)
         assert low_wr > base
 
-    def test_high_drawdown_lowers_threshold(self):
+    def test_high_drawdown_raises_threshold(self):
+        # 高回撤应提高阈值（更保守），防止亏损时更激进——与 P5 实现及全局风控一致
         eng = _make_engine()
         base = eng.adapt_threshold("ranging", 0.5, 0.5, 0.0)
         high_dd = eng.adapt_threshold("ranging", 0.5, 0.5, 0.6)
-        assert high_dd < base
+        assert high_dd > base
 
 
 # ═══════════════════════════════════════════════════════════════

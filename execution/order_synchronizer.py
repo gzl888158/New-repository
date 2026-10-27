@@ -12,8 +12,7 @@
 """
 import asyncio
 import time
-from datetime import datetime, timedelta
-from typing import Dict, Any, Optional, List, Set, Tuple
+from typing import Dict, Any, Optional, List, Set
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
@@ -104,7 +103,7 @@ class OrderStateSynchronizer:
         self.okx_client = okx_client
         self.alert_manager = alert_manager
         self._position_manager = None  # 用于检查 WS 同步健康度
-        
+
         sync_config = config.get("execution", {}).get("order_synchronizer") or {}
         if not isinstance(sync_config, dict):
             sync_config = {}
@@ -114,29 +113,32 @@ class OrderStateSynchronizer:
         self._max_order_age = sync_config.get("max_order_age_days", 7) * 86400     # 订单历史保留7天
         self._auto_repair = sync_config.get("auto_repair", True)                   # 对账差异自动修复（以交易所为准）
         self._sync_grace_period = sync_config.get("sync_grace_period", 5.0)        # WS 同步宽限期（秒）
-        
+
+        # 超时保护
+        self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0)
+
         # 本地订单缓存 {order_id: OrderInfo}
         self._orders: Dict[str, OrderInfo] = {}
-        
+
         # 本地持仓缓存 {symbol: {pos_side: PositionInfo}}
         self._positions: Dict[str, Dict[str, PositionInfo]] = {}
-        
+
         # 挂单订单ID集合（加速查询）
         self._live_orders: Set[str] = set()
-        
+
         # 订单更新回调列表
         self._order_callbacks: List[callable] = []
-        
+
         # 持仓更新回调列表
         self._position_callbacks: List[callable] = []
-        
+
         # 对账历史（最近100次）
         self._reconciliation_history: deque = deque(maxlen=100)
-        
+
         # 运行状态
         self._running = False
         self._tasks: List[asyncio.Task] = []
-        
+
         # 统计信息
         self._stats = {
             "total_order_updates": 0,
@@ -148,7 +150,7 @@ class OrderStateSynchronizer:
             "ws_order_updates": 0,
             "rest_order_updates": 0,
         }
-        
+
         # 锁
         self._order_lock = asyncio.Lock()
         self._position_lock = asyncio.Lock()
@@ -156,7 +158,7 @@ class OrderStateSynchronizer:
         # ── 企业级同步引擎 ──
         self._sync_engine = None
         try:
-            from core.enterprise_sync import get_sync_engine
+            from kernel.enterprise_sync import get_sync_engine
             self._sync_engine = get_sync_engine(config)
             self._sync_engine.register_channel(
                 "order_rest", self,
@@ -179,30 +181,30 @@ class OrderStateSynchronizer:
         """启动同步器"""
         if self._running:
             return
-        
+
         self._running = True
-        
+
         # 启动全量同步任务
         self._tasks.append(asyncio.create_task(self._full_sync_loop()))
-        
+
         # 启动对账任务
         self._tasks.append(asyncio.create_task(self._reconciliation_loop()))
-        
+
         # 启动旧数据清理任务
         self._tasks.append(asyncio.create_task(self._cleanup_loop()))
-        
+
         logger.info("OrderStateSynchronizer started")
 
     async def stop(self):
         """停止同步器"""
         self._running = False
-        
+
         for task in self._tasks:
             task.cancel()
-        
+
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
-        
+
         logger.info("OrderStateSynchronizer stopped")
 
     def register_order_callback(self, callback: callable):
@@ -222,30 +224,30 @@ class OrderStateSynchronizer:
         """
         if not self._enabled:
             return
-        
+
         try:
             order_id = order_data.get("ordId")
             if not order_id:
                 return
-            
+
             async with self._order_lock:
                 order = self._parse_order_data(order_data)
                 self._orders[order_id] = order
-                
+
                 # 更新挂单集合
                 if order.state in (OrderState.LIVE, OrderState.PARTIALLY_FILLED):
                     self._live_orders.add(order_id)
                 else:
                     self._live_orders.discard(order_id)
-            
+
             self._stats["total_order_updates"] += 1
             self._stats["ws_order_updates"] += 1
-            
+
             # 触发回调
             await self._notify_order_callbacks(order)
-            
+
             logger.debug(f"WS order update: {order_id} {order.state.value}")
-            
+
         except Exception as e:
             logger.error(f"Error handling WS order update: {e}")
 
@@ -258,29 +260,29 @@ class OrderStateSynchronizer:
         """
         if not self._enabled:
             return
-        
+
         try:
             symbol = position_data.get("instId")
             pos_side = position_data.get("posSide", "net")
-            
+
             if not symbol:
                 return
-            
+
             async with self._position_lock:
                 pos = self._parse_position_data(position_data)
-                
+
                 if symbol not in self._positions:
                     self._positions[symbol] = {}
-                
+
                 self._positions[symbol][pos_side] = pos
-            
+
             self._stats["total_position_updates"] += 1
-            
+
             # 触发回调
             await self._notify_position_callbacks(symbol, pos_side)
-            
+
             logger.debug(f"WS position update: {symbol} {pos_side} qty={pos.quantity}")
-            
+
         except Exception as e:
             logger.error(f"Error handling WS position update: {e}")
 
@@ -289,15 +291,15 @@ class OrderStateSynchronizer:
         while self._running:
             try:
                 await asyncio.sleep(self._full_sync_interval)
-                
+
                 if not self.okx_client:
                     continue
-                
+
                 await self._full_sync_orders()
                 await self._full_sync_positions()
-                
+
                 self._stats["last_full_sync"] = time.time()
-                
+
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -308,10 +310,11 @@ class OrderStateSynchronizer:
         """全量同步订单（挂单+最近成交）"""
         try:
             # 同步挂单
-            pending_orders = await asyncio.to_thread(
-                self.okx_client.get_orders
+            pending_orders = await asyncio.wait_for(
+                asyncio.to_thread(self.okx_client.get_orders),
+                timeout=self._exchange_api_timeout
             )
-            
+
             if pending_orders and isinstance(pending_orders, list):
                 async with self._order_lock:
                     new_live = set()
@@ -321,19 +324,22 @@ class OrderStateSynchronizer:
                             order = self._parse_order_data(od)
                             self._orders[order_id] = order
                             new_live.add(order_id)
-                    
+
                     # 更新挂单集合
                     self._live_orders = new_live
-                
+
                 self._stats["rest_order_updates"] += len(pending_orders)
                 logger.info(f"Full sync: {len(pending_orders)} pending orders")
-            
+
             # 同步最近成交订单（最近100条）
-            recent_orders = await asyncio.to_thread(
-                self.okx_client.get_order_history,
-                100
+            recent_orders = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self.okx_client.get_order_history,
+                    100
+                ),
+                timeout=self._exchange_api_timeout
             )
-            
+
             if recent_orders and isinstance(recent_orders, list):
                 async with self._order_lock:
                     for od in recent_orders:
@@ -341,13 +347,13 @@ class OrderStateSynchronizer:
                         if order_id and order_id not in self._orders:
                             order = self._parse_order_data(od)
                             self._orders[order_id] = order
-                
+
                 logger.info(f"Full sync: {len(recent_orders)} recent orders")
 
             # ── 企业级同步：记录订单 REST 同步事件 ──
             self._record_sync_event("order_rest", success=True,
                                     entities=list(self._orders.keys()))
-                
+
         except Exception as e:
             logger.error(f"Error in full sync orders: {e}")
             self._record_sync_event("order_rest", success=False, error=str(e))
@@ -355,34 +361,35 @@ class OrderStateSynchronizer:
     async def _full_sync_positions(self):
         """全量同步持仓"""
         try:
-            positions = await asyncio.to_thread(
-                self.okx_client.get_positions
+            positions = await asyncio.wait_for(
+                asyncio.to_thread(self.okx_client.get_positions),
+                timeout=self._exchange_api_timeout
             )
-            
+
             if positions and isinstance(positions, list):
                 async with self._position_lock:
                     new_positions = {}
                     for pd in positions:
                         symbol = pd.get("instId")
                         pos_side = pd.get("posSide", "net")
-                        
+
                         if not symbol:
                             continue
-                        
+
                         if symbol not in new_positions:
                             new_positions[symbol] = {}
-                        
+
                         pos = self._parse_position_data(pd)
                         new_positions[symbol][pos_side] = pos
-                    
+
                     self._positions = new_positions
-                
+
                 logger.info(f"Full sync: {len(positions)} positions")
 
             # ── 企业级同步：记录持仓 REST 同步事件 ──
             entity_keys = [f"{s}:{ps}" for s, psd in self._positions.items() for ps in psd]
             self._record_sync_event("order_rest", success=True, entities=entity_keys)
-                
+
         except Exception as e:
             logger.error(f"Error in full sync positions: {e}")
             self._record_sync_event("order_rest", success=False, error=str(e))
@@ -408,21 +415,21 @@ class OrderStateSynchronizer:
         while self._running:
             try:
                 await asyncio.sleep(self._reconcile_interval)
-                
+
                 if not self.okx_client:
                     continue
-                
+
                 result = await self._perform_reconciliation()
                 self._reconciliation_history.append(result)
                 self._stats["total_reconciliations"] += 1
                 self._stats["last_reconcile"] = time.time()
-                
+
                 if not result.is_consistent:
                     self._stats["total_mismatches"] += 1
                     logger.warning(f"Reconciliation mismatch found: "
                                   f"orders={len(result.order_mismatches)}, "
                                   f"positions={len(result.position_mismatches)}")
-                    
+
                     # 发送告警（但检查 WS 同步健康度，避免误报）
                     if self.alert_manager:
                         # 如果持仓有差异但 position_ws 通道最近成功同步，可能是 REST 轮询时序差异，降级为 DEBUG
@@ -441,7 +448,7 @@ class OrderStateSynchronizer:
                                         )
                             except Exception as e:
                                 logger.debug(f"Failed to check position_ws health: {e}")
-                        
+
                         if should_alert:
                             await self.alert_manager.send_alert(
                                 "reconciliation_mismatch",
@@ -453,7 +460,7 @@ class OrderStateSynchronizer:
                                     "position_mismatches": len(result.position_mismatches),
                                 }
                             )
-                
+
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -469,8 +476,9 @@ class OrderStateSynchronizer:
         try:
             # 获取交易所挂单（fail-closed：查询失败显式标记不一致，绝不当作一致）
             try:
-                exchange_orders = await asyncio.to_thread(
-                    self.okx_client.get_orders
+                exchange_orders = await asyncio.wait_for(
+                    asyncio.to_thread(self.okx_client.get_orders),
+                    timeout=self._exchange_api_timeout
                 )
             except Exception as e:
                 logger.error(f"Reconciliation: failed to fetch exchange orders: {e}")
@@ -546,8 +554,9 @@ class OrderStateSynchronizer:
 
             # 持仓对账（fail-closed：查询失败显式标记不一致）
             try:
-                exchange_positions = await asyncio.to_thread(
-                    self.okx_client.get_positions
+                exchange_positions = await asyncio.wait_for(
+                    asyncio.to_thread(self.okx_client.get_positions),
+                    timeout=self._exchange_api_timeout
                 )
             except Exception as e:
                 logger.error(f"Reconciliation: failed to fetch exchange positions: {e}")
@@ -629,23 +638,23 @@ class OrderStateSynchronizer:
             try:
                 # 每小时清理一次
                 await asyncio.sleep(3600)
-                
+
                 cutoff = time.time() - self._max_order_age
-                
+
                 async with self._order_lock:
                     old_ids = [
                         oid for oid, order in self._orders.items()
                         if order.update_time > 0 and order.update_time < cutoff
                         and order.state not in (OrderState.LIVE, OrderState.PARTIALLY_FILLED)
                     ]
-                    
+
                     for oid in old_ids:
                         del self._orders[oid]
                         self._live_orders.discard(oid)
-                    
+
                     if old_ids:
                         logger.info(f"Cleaned up {len(old_ids)} old orders")
-                        
+
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -654,7 +663,7 @@ class OrderStateSynchronizer:
     def _parse_order_data(self, data: Dict[str, Any]) -> OrderInfo:
         """解析订单数据"""
         state = self._map_order_state(data.get("state", ""))
-        
+
         return OrderInfo(
             order_id=data.get("ordId", ""),
             symbol=data.get("instId", ""),
@@ -679,7 +688,7 @@ class OrderStateSynchronizer:
         """解析持仓数据"""
         pos_str = data.get("pos", "0")
         pos = float(pos_str) if pos_str else 0.0
-        
+
         return PositionInfo(
             symbol=data.get("instId", ""),
             pos_side=data.get("posSide", "net"),
@@ -723,7 +732,7 @@ class OrderStateSynchronizer:
         pos = None
         if symbol in self._positions and pos_side in self._positions[symbol]:
             pos = self._positions[symbol][pos_side]
-        
+
         for callback in self._position_callbacks:
             try:
                 if asyncio.iscoroutinefunction(callback):
@@ -740,10 +749,10 @@ class OrderStateSynchronizer:
     def get_live_orders(self, symbol: str = None) -> List[OrderInfo]:
         """获取挂单列表"""
         orders = [self._orders[oid] for oid in self._live_orders if oid in self._orders]
-        
+
         if symbol:
             orders = [o for o in orders if o.symbol == symbol]
-        
+
         return orders
 
     def get_position(self, symbol: str, pos_side: str = "net") -> Optional[PositionInfo]:

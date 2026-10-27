@@ -73,6 +73,10 @@ class GlobalRiskControl:
         self._breaker_linker = None  # P1-⑥：熔断联动器（通过 set_breaker_linker 注入）
         self._monitor_task = None  # 监控循环 task 引用（幂等启停 + 优雅取消）
 
+        # 超时保护
+        self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0)
+        self._file_io_timeout = 5.0
+
     def set_order_executor(self, order_executor):
         """注入订单执行器（风控前置：平仓/减仓信号走 order_executor 经五层风控校验）"""
         self._order_executor = order_executor
@@ -177,11 +181,20 @@ class GlobalRiskControl:
             except Exception as e:
                 logger.error(f"Error in _check_circuit_breakers: {e}")
             # 检查是否有手动重置指令
-            await asyncio.to_thread(self._check_manual_controls)
+            await asyncio.wait_for(
+                asyncio.to_thread(self._check_manual_controls),
+                timeout=self._file_io_timeout
+            )
             # 消费告警引擎/dashboard 下发的干预信号（告警 → 交易动作闭环）
-            await asyncio.to_thread(self._check_alert_intervention)
+            await asyncio.wait_for(
+                asyncio.to_thread(self._check_alert_intervention),
+                timeout=self._file_io_timeout
+            )
             # 导出风控状态到JSON文件，供dashboard读取真实状态（放到线程池避免阻塞事件循环）
-            await asyncio.to_thread(self._export_risk_status)
+            await asyncio.wait_for(
+                asyncio.to_thread(self._export_risk_status),
+                timeout=self._file_io_timeout
+            )
             await asyncio.sleep(5)
 
     def _check_manual_controls(self):
@@ -1342,7 +1355,10 @@ class CircuitBreakers:
         try:
             # 用线程池包裹同步调用，避免阻塞事件循环；复用 okx_client 的代理
             # 直连降级逻辑，避免裸 requests.get 走系统代理（trust_env）导致 ProxyError
-            ticker = await asyncio.to_thread(self.okx_client.get_ticker, "BTC-USDT")
+            ticker = await asyncio.wait_for(
+                asyncio.to_thread(self.okx_client.get_ticker, "BTC-USDT"),
+                timeout=self._api_timeout
+            )
             if not ticker or "last" not in ticker:
                 return {"triggered": False}
 
@@ -1387,8 +1403,11 @@ class CircuitBreakers:
             # 使用 asyncio.to_thread 避免阻塞事件循环；复用 okx_client 的代理
             # 直连降级逻辑，避免裸 requests.get 走系统代理（trust_env）导致 ProxyError
             # 注意：get_liquidation_orders 首参为 uly（标的指数），非 instId
-            liquidation_data = await asyncio.to_thread(
-                self.okx_client.get_liquidation_orders, "BTC-USDT"
+            liquidation_data = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self.okx_client.get_liquidation_orders, "BTC-USDT"
+                ),
+                timeout=self._api_timeout
             )
 
             if not liquidation_data or liquidation_data.get("code") != "0":

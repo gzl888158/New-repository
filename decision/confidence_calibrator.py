@@ -1,6 +1,8 @@
-"""置信度校准器：通过 Platt 缩放与保序回归校准模型预测置信度。
+"""置信度校准器：生产级模型置信度校准组件（Platt 缩放 / 保序回归）。
 
-.. deprecated:: 实验性模块，未接入生产交易链路。
+集成状态: 已在 scheduler.py 初始化并注入 SignalProcessor (line 887, 1210)
+调用点: signal_processor.py _process_signal() 置信度校准层 (lines 1146-1151)
+能力: Platt 缩放、保序回归、Brier score 跟踪、时间衰减样本加权
 """
 from collections import deque
 from datetime import datetime
@@ -18,6 +20,7 @@ class ConfidenceCalibrator:
         self._is_calibrated = False
         self._min_samples = 50
         self._decay_factor = 0.95
+        self._max_calibration_samples = (config or {}).get("confidence_calibrator", {}).get("max_samples", 2000)
 
         # Brier score tracking
         self._brier_scores: deque = deque(maxlen=100)
@@ -38,11 +41,14 @@ class ConfidenceCalibrator:
             "predicted": predicted_confidence,
             "actual": 1.0 if actual_outcome else 0.0,
             "timestamp": datetime.now(),
-            "_weight": 1.0,
         }
         self._calibration_data.append(sample)
 
-        self._apply_decay()
+        # 样本缓冲上限：本组件挂在实时信号路径上（signal_processor），进程长期运行，
+        # 不设上限会无限增长导致内存泄漏（_brier_scores 已用 deque(maxlen) 限长）。
+        # 拟合消费方最多只用最近 500 条，保留 2000 条足够分桶且封顶内存。
+        if len(self._calibration_data) > self._max_calibration_samples:
+            del self._calibration_data[:-self._max_calibration_samples]
 
         # Track Brier score for calibration quality monitoring
         brier = (predicted_confidence - sample["actual"]) ** 2
@@ -58,14 +64,32 @@ class ConfidenceCalibrator:
 
         logger.debug(f"Added calibration sample: predicted={predicted_confidence:.2f}, actual={actual_outcome}")
 
-    def _apply_decay(self):
-        # Apply multiplicative decay to all existing sample weights
-        for sample in self._calibration_data:
-            sample["_weight"] = sample.get("_weight", 1.0) * self._decay_factor
+    def _compute_sample_weight(self, sample: Dict[str, Any]) -> float:
+        """Compute time-decayed weight for a sample based on its age.
+        
+        This replaces the O(n) _apply_decay() with lazy O(1) per-sample computation.
+        Weight = initial_weight * decay_factor^(age_in_seconds / half_life_seconds)
+        
+        For practical purposes, we use a simpler exponential decay:
+        weight = initial_weight * exp(-lambda * age_in_hours)
+        where lambda controls the decay rate.
+        """
+        age = datetime.now() - sample["timestamp"]
+        age_hours = age.total_seconds() / 3600.0
+        
+        # Convert decay_factor (per-sample) to continuous decay rate
+        # Original: weight *= 0.95 on each addition
+        # New: weight = exp(-lambda * age_hours)
+        # Assuming ~1 sample per minute: lambda ≈ -ln(0.95) / (1/60) ≈ 3.08 per hour
+        decay_rate = -math.log(self._decay_factor) * 60  # Scale to hourly
+        weight = math.exp(-decay_rate * age_hours)
+        
+        return max(weight, 0.01)  # Floor at 1% to avoid zero-weight samples
 
-        # Trim excessively old / low-weight samples to bound memory
-        if len(self._calibration_data) > 500:
-            self._calibration_data = self._calibration_data[-500:]
+    def _apply_decay(self):
+        # DEPRECATED: weights are computed lazily via _compute_sample_weight() at read time.
+        # Retained as a no-op because scheduler.py calls it defensively via hasattr().
+        pass
 
     def _recalibrate(self):
         n_samples = len(self._calibration_data)
@@ -83,7 +107,9 @@ class ConfidenceCalibrator:
             bucket_key = round(sample["predicted"] * n_buckets) / n_buckets
             if bucket_key not in buckets:
                 buckets[bucket_key] = {"sum": 0.0, "count": 0.0}
-            weight = sample.get("_weight", 1.0)
+            # 时间衰减权重：此前读 sample.get("_weight", 1.0) 恒为初始 1.0，
+            # _compute_sample_weight 从未被调用，衰减特性形同虚设。此处按样本年龄实时计算。
+            weight = self._compute_sample_weight(sample)
             buckets[bucket_key]["sum"] += sample["actual"] * weight
             buckets[bucket_key]["count"] += weight
 
@@ -192,7 +218,7 @@ class ConfidenceCalibrator:
         for s in samples:
             fs.append(s["predicted"])
             ts.append(s["actual"])
-            ws.append(s.get("_weight", 1.0))
+            ws.append(self._compute_sample_weight(s))
 
         A = self._platt_params["A"]
         B = self._platt_params["B"]
@@ -247,7 +273,7 @@ class ConfidenceCalibrator:
         n = len(sorted_samples)
         predictions = [s["predicted"] for s in sorted_samples]
         actuals = [s["actual"] for s in sorted_samples]
-        weights = [s.get("_weight", 1.0) for s in sorted_samples]
+        weights = [self._compute_sample_weight(s) for s in sorted_samples]
 
         # PAVA: 将违反单调性的相邻桶合并
         bucket_predictions: List[float] = []
@@ -349,7 +375,7 @@ class ConfidenceCalibrator:
             key = min(n_buckets - 1, int(sample["predicted"] * n_buckets))
             if key not in buckets:
                 buckets[key] = {"predicted_sum": 0.0, "actual_sum": 0.0, "count": 0.0}
-            w = sample.get("_weight", 1.0)
+            w = self._compute_sample_weight(sample)
             buckets[key]["predicted_sum"] += sample["predicted"] * w
             buckets[key]["actual_sum"] += sample["actual"] * w
             buckets[key]["count"] += w

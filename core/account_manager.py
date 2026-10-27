@@ -38,6 +38,9 @@ class AccountManager:
         self._open_position_count = 0
         
         self._pending_orders: Dict[str, Dict[str, Any]] = {}
+        
+        # 交易所 API 超时保护
+        self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0)
         self._pending_orders_margin = 0.0
 
         # symbol -> strategy 精确映射（由策略实例注册，优先于 tier 启发式）
@@ -221,7 +224,10 @@ class AccountManager:
     
     async def _update_pending_orders(self):
         try:
-            orders = await asyncio.to_thread(self.okx_client.get_orders)
+            orders = await asyncio.wait_for(
+                asyncio.to_thread(self.okx_client.get_orders),
+                timeout=self._exchange_api_timeout
+            )
             if not orders:
                 self._pending_orders = {}
                 self._pending_orders_margin = 0.0
@@ -340,13 +346,16 @@ class AccountManager:
             reduce_quantity = abs(float(position.quantity)) * 0.3
             
             try:
-                await asyncio.to_thread(
-                    self.okx_client.place_order,
-                    symbol=position.symbol,
-                    side=side,
-                    order_type="market",
-                    quantity=reduce_quantity,
-                    leverage=position.leverage
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self.okx_client.place_order,
+                        symbol=position.symbol,
+                        side=side,
+                        order_type="market",
+                        quantity=reduce_quantity,
+                        leverage=position.leverage
+                    ),
+                    timeout=self._exchange_api_timeout
                 )
                 logger.info(f"Reduced exposure: {position.symbol}, reduced {reduce_quantity:.4f}")
             except Exception as e:
@@ -526,16 +535,21 @@ class AccountManager:
             side = "sell" if position.side == "long" else "buy"
             
             try:
-                await asyncio.to_thread(
-                    self.okx_client.place_order,
-                    symbol=position.symbol,
-                    side=side,
-                    order_type="market",
-                    quantity=reduce_quantity,
-                    leverage=position.leverage
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self.okx_client.place_order,
+                        symbol=position.symbol,
+                        side=side,
+                        order_type="market",
+                        quantity=reduce_quantity,
+                        leverage=position.leverage
+                    ),
+                    timeout=self._exchange_api_timeout
                 )
                 reduced_amount += position.margin * reduce_ratio
                 logger.info(f"Rebalance: reduced {strategy_name} {position.symbol} by {reduce_quantity:.4f}")
+            except asyncio.TimeoutError:
+                logger.error(f"Timeout reducing {strategy_name} margin on {position.symbol} after {self._exchange_api_timeout}s")
             except Exception as e:
                 logger.error(f"Failed to reduce {strategy_name} margin: {e}")
     

@@ -279,13 +279,25 @@ class TrendBreakoutRule(SignalRule):
                     signal_type = SignalType.ADD_POSITION
         
         if weight > 0:
+            # #23+#24: 趋势阶段过滤 + MTF 对齐（薄调用，逻辑在 analysis.trend_filter）
+            from analysis.trend_filter import adjust_signal_by_phase_and_mtf
+            is_new = signal_type in (SignalType.OPEN_LONG, SignalType.OPEN_SHORT)
+            trend_phase = context.metadata.get("trend_phase")
+            mtf_trend = context.metadata.get("mtf_trend")
+            adjusted = adjust_signal_by_phase_and_mtf(weight, reason, trend_phase, mtf_trend, is_new)
+            if adjusted is None:
+                logger.info(f"TrendBreakout signal rejected (trend exhausting) for {context.symbol}")
+                return None
+            weight = adjusted["weight"]
+            reason = adjusted["reason"]
+
             return self._create_signal(
                 context, signal_type, SignalSource.TREND_BREAKOUT,
                 weight, reason,
                 adx=adx, plus_di=plus_di, minus_di=minus_di,
                 rsi=rsi, macd_hist=macd_hist, dynamic_adx=dynamic_adx
             )
-        
+
         return None
 
 
@@ -343,6 +355,19 @@ class MeanReversionRule(SignalRule):
                 signal_type = SignalType.TAKE_PROFIT
         
         if weight > 0:
+            # #23+#24: 趋势阶段过滤 + MTF 对齐（与 TrendBreakoutRule 一致接入）
+            # 防止均值回归在衰竭期逆势开新仓（用户核心诉求：不追涨杀跌）。
+            from analysis.trend_filter import adjust_signal_by_phase_and_mtf
+            is_new = signal_type in (SignalType.OPEN_LONG, SignalType.OPEN_SHORT)
+            trend_phase = context.metadata.get("trend_phase")
+            mtf_trend = context.metadata.get("mtf_trend")
+            adjusted = adjust_signal_by_phase_and_mtf(weight, reason, trend_phase, mtf_trend, is_new)
+            if adjusted is None:
+                logger.info(f"MeanReversion signal rejected (trend exhausting) for {context.symbol}")
+                return None
+            weight = adjusted["weight"]
+            reason = adjusted["reason"]
+
             return self._create_signal(
                 context, signal_type, SignalSource.MEAN_REVERSION,
                 weight, reason,
@@ -661,6 +686,18 @@ class MarketStructureRule(SignalRule):
                     signal_type = SignalType.ADD_POSITION
         
         if weight > 0:
+            # #23+#24: 趋势阶段过滤 + MTF 对齐（与 TrendBreakoutRule 一致接入）
+            from analysis.trend_filter import adjust_signal_by_phase_and_mtf
+            is_new = signal_type in (SignalType.OPEN_LONG, SignalType.OPEN_SHORT)
+            trend_phase = context.metadata.get("trend_phase")
+            mtf_trend = context.metadata.get("mtf_trend")
+            adjusted = adjust_signal_by_phase_and_mtf(weight, reason, trend_phase, mtf_trend, is_new)
+            if adjusted is None:
+                logger.info(f"MarketStructure signal rejected (trend exhausting) for {context.symbol}")
+                return None
+            weight = adjusted["weight"]
+            reason = adjusted["reason"]
+
             return self._create_signal(
                 context, signal_type, SignalSource.TREND_BREAKOUT,
                 weight, reason,

@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from loguru import logger
 
 # P3: 订单状态流转规则收敛到独立状态机（OrderStateMachine），本模块仅负责状态存储与副作用执行
-from core.order_state_machine import (
+from kernel.order_state_machine import (
     OrderEvent,
     OrderPhase,
     OrderStateMachine,
@@ -33,7 +33,7 @@ class OrderLifecycleManager:
 
         # 订单状态存储 {order_id: lifecycle_info}
         self._orders: Dict[str, Dict[str, Any]] = {}
-        
+
         # 执行统计
         self._stats: Dict[str, Any] = {
             "total_created": 0,
@@ -47,7 +47,7 @@ class OrderLifecycleManager:
             "error_counts": {},
             "illegal_transitions": 0,
         }
-        
+
         # 执行监控
         self._monitor: Dict[str, Any] = {
             "active_orders": 0,
@@ -57,7 +57,7 @@ class OrderLifecycleManager:
             "recent_errors": [],
             "throughput": [],
         }
-        
+
         # 超时配置
         self._timeout_settings = config.get("execution", {}).get("timeout", {})
         self._order_timeout = self._timeout_settings.get("order_timeout", 60)  # P5: 30s->60s，匹配WS重连窗口
@@ -80,15 +80,15 @@ class OrderLifecycleManager:
             float(self._timeout_settings.get("alert_cooldown_seconds", 300)), 30.0
         )
         self._last_timeout_alert_at: Dict[str, float] = {}
-        
+
         # 自动恢复配置
         self._recovery_enabled = config.get("execution", {}).get("auto_recovery", True)
         self._max_retries = config.get("execution", {}).get("max_retries", 3)
-        
+
         # 监控周期
         self._monitor_interval = 5
         self._stats_interval = 60
-        
+
         # 运行状态
         self._event_hooks: Dict[str, list] = {
             "on_create": [],
@@ -100,10 +100,10 @@ class OrderLifecycleManager:
         self._state_history: Dict[str, list] = {}  # 每个订单的状态变更历史
         self._running = False
         self._tasks: List[asyncio.Task] = []  # 后台任务引用：start() 创建、stop() cancel+await
-        
+
         # 锁
         self._lock = asyncio.Lock()
-        
+
         logger.info("OrderLifecycleManager initialized")
 
     def set_ws_status_checker(self, checker: callable):
@@ -216,7 +216,7 @@ class OrderLifecycleManager:
         """创建订单记录"""
         async with self._lock:
             order_id = order_data.get("order_id", f"ORD{int(time.time()*1000)}")
-            
+
             self._orders[order_id] = {
                 **order_data,
                 "status": OrderStatus.QUEUED.value,
@@ -232,10 +232,10 @@ class OrderLifecycleManager:
                 "filled_price": None,
                 "filled_quantity": 0,
             }
-            
+
             self._stats["total_created"] += 1
             self._monitor["active_orders"] += 1
-            
+
             logger.info(f"Order created: {order_id}")
             self._trigger_hooks("on_create", order_id, self._orders[order_id])
             return order_id
@@ -382,19 +382,19 @@ class OrderLifecycleManager:
         async with self._lock:
             if order_id not in self._orders:
                 return
-            
+
             error_info = {
                 "error_code": error_code,
                 "error_message": error_message,
                 "timestamp": datetime.now(),
                 "attempt": self._orders[order_id].get("attempts", 0),
             }
-            
+
             self._orders[order_id]["errors"].append(error_info)
             self._orders[order_id]["attempts"] = self._orders[order_id].get("attempts", 0) + 1
-            
+
             self._stats["error_counts"][error_code] = self._stats["error_counts"].get(error_code, 0) + 1
-            
+
             if len(self._monitor["recent_errors"]) >= 50:
                 self._monitor["recent_errors"].pop(0)
             self._monitor["recent_errors"].append({
@@ -430,27 +430,27 @@ class OrderLifecycleManager:
         async with self._lock:
             if order_id not in self._orders:
                 return False, {}
-            
+
             order = self._orders[order_id]
             attempts = order.get("attempts", 0)
             errors = order.get("errors", [])
-            
+
             if not self._recovery_enabled:
                 return False, {}
-            
+
             if attempts >= self._max_retries:
                 return False, {}
-            
+
             # 检查最后一个错误是否可重试
             if errors:
                 last_error = errors[-1]
                 error_code = last_error.get("error_code", "")
-                
+
                 non_retryable = {"51008", "51121", "51100", "51101", "51102", "51103", "51104", "51105", "51106", "51169"}
-                
+
                 if error_code in non_retryable:
                     return False, {}
-            
+
             return True, {
                 "order_id": order_id,
                 "attempts": attempts,
@@ -465,7 +465,7 @@ class OrderLifecycleManager:
         """超时检查循环"""
         while self._running:
             await asyncio.sleep(self._monitor_interval)
-            
+
             try:
                 await self._check_timeouts()
             except Exception as e:
@@ -666,7 +666,7 @@ class OrderLifecycleManager:
                 "pending": self._monitor["pending_orders"],
                 "executing": self._monitor["executing_orders"],
             })
-            
+
             if len(self._monitor["throughput"]) > 60:
                 self._monitor["throughput"] = self._monitor["throughput"][-60:]
 
@@ -687,7 +687,7 @@ class OrderLifecycleManager:
             latencies = self._stats["latency_history"]
             if latencies:
                 self._stats["avg_latency_ms"] = sum(latencies) / len(latencies)
-                
+
                 if len(latencies) > 100:
                     self._stats["latency_history"] = latencies[-100:]
 
@@ -704,7 +704,7 @@ class OrderLifecycleManager:
     def get_execution_stats(self) -> Dict[str, Any]:
         """获取执行统计"""
         latencies = self._stats.get("latency_history", [])
-        
+
         return {
             "total_created": self._stats["total_created"],
             "total_filled": self._stats["total_filled"],

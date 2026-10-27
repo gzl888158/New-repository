@@ -544,7 +544,7 @@ def test_pattern_detector_alert_callback():
 # Test 4: SignalGenerator 流水线集成
 # ═══════════════════════════════════════════════════════════════
 
-def test_signal_generator_anti_targeting_integration():
+async def test_signal_generator_anti_targeting_integration():
     """SignalGenerator 集成防针对模块"""
     config = _make_config()
     config["rules"]["trend_breakout"]["enabled"] = True
@@ -563,7 +563,7 @@ def test_signal_generator_anti_targeting_integration():
         "rsi": 55, "macd_histogram": 200,
     })
     
-    signals = gen.generate_signals_pipeline(ctx)
+    signals = await gen.generate_signals_pipeline(ctx)
     
     # 信号可能被混淆
     stats = gen.get_stats()
@@ -576,7 +576,7 @@ def test_signal_generator_anti_targeting_integration():
     print(f"  PASS: test_signal_generator_anti_targeting_integration ({len(signals)} signals generated)")
 
 
-def test_signal_generator_dummy_filtering():
+async def test_signal_generator_dummy_filtering():
     """虚拟信号不过滤"""
     config = _make_config()
     config["anti_targeting"]["signal_obfuscator"]["dummy_probability"] = 1.0
@@ -589,7 +589,7 @@ def test_signal_generator_dummy_filtering():
         "rsi": 55, "macd_histogram": 200,
     })
     
-    signals = gen.generate_signals_pipeline(ctx)
+    signals = await gen.generate_signals_pipeline(ctx)
     
     # 检查虚拟信号不应该被分发
     for s in signals:
@@ -687,7 +687,7 @@ def test_signal_generator_stats():
 # Test 5: 端到端场景
 # ═══════════════════════════════════════════════════════════════
 
-def test_e2e_full_pipeline():
+async def test_e2e_full_pipeline():
     """端到端：信号生成 → 混淆 → 检测 → 分发"""
     config = _make_config()
     config["rules"]["trend_breakout"]["enabled"] = True
@@ -714,7 +714,7 @@ def test_e2e_full_pipeline():
             }
         )
         
-        signals = gen.generate_signals_pipeline(ctx)
+        signals = await gen.generate_signals_pipeline(ctx)
         total_signals += len(signals)
     
     # 获取完整统计
@@ -774,7 +774,7 @@ def test_e2e_risk_feedback_loop():
     print(f"  PASS: test_e2e_risk_feedback_loop (risk={reported_risk:.3f}, intensity={obf_stats['current_intensity']:.2f})")
 
 
-def test_e2e_disabled_anti_targeting():
+async def test_e2e_disabled_anti_targeting():
     """端到端：关闭防针对模块"""
     config = _make_config()
     config["anti_targeting"]["enabled"] = False
@@ -790,7 +790,7 @@ def test_e2e_disabled_anti_targeting():
         "rsi": 55, "macd_histogram": 200,
     })
     
-    signals = gen.generate_signals_pipeline(ctx)
+    signals = await gen.generate_signals_pipeline(ctx)
     
     # 信号应正常生成，无混淆
     for s in signals:

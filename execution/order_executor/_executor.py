@@ -1058,6 +1058,38 @@ class OrderExecutor(
         self._persist_active_order(exchange_order_id, self._active_orders[exchange_order_id])
         self._persist_order_pending(order_data, exchange_order_id)
 
+    async def _record_post_submit_bookkeeping(self, symbol: str, strategy_name: str,
+                                              quantity: float, price: float, leverage: int,
+                                              order_id: str, exchange_order_id: str):
+        """下单成功后的生命周期/资金锁定/风控记账 + 队列状态。"""
+        await self._lifecycle_manager.set_exchange_order_id(order_id, exchange_order_id)
+        await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING, OrderPhase.TRACKING)
+
+        margin_used = quantity * price / leverage if leverage else quantity * price
+
+        if self._account_manager:
+            self._account_manager.notify_order_placed(strategy_name, margin_used)
+
+        if self._capital_manager is not None and margin_used > 0:
+            try:
+                locked = self._capital_manager.lock_funds(symbol, margin_used)
+                if locked:
+                    self._order_locked_amounts[exchange_order_id] = {
+                        "amount": margin_used,
+                        "symbol": symbol,
+                    }
+            except Exception as _lock_err:
+                logger.debug(f"lock_funds error for {exchange_order_id}: {_lock_err}")
+
+        if self._risk_gate is not None:
+            try:
+                self._risk_gate.record_trade()
+            except Exception as _rg_err:
+                logger.debug(f"RiskGate record_trade error: {_rg_err}")
+
+        if order_id:
+            await self._order_queue.update_order_status(order_id, "executed")
+
     async def _resolve_fill_info(self, order_data: Dict[str, Any], result, order_type: str,
                                  symbol: str, exchange_order_id: str) -> Tuple[float, float, str]:
         """从回报/订单详情解析成交价/量；返回 (fill_px, fill_sz, order_state)。"""
@@ -2055,36 +2087,9 @@ class OrderExecutor(
                 )
 
                 try:
-                    await self._lifecycle_manager.set_exchange_order_id(order_id, exchange_order_id)
-                    await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING, OrderPhase.TRACKING)
-
-                    # margin_used 需在两个分支外定义：capital_manager 锁定资金时也依赖它
-                    margin_used = quantity * price / leverage if leverage else quantity * price
-
-                    if self._account_manager:
-                        self._account_manager.notify_order_placed(strategy_name, margin_used)
-
-                    # P0-2: 挂单锁定资金（防止可用资金高估导致超额下单）
-                    if self._capital_manager is not None and margin_used > 0:
-                        try:
-                            locked = self._capital_manager.lock_funds(symbol, margin_used)
-                            if locked:
-                                self._order_locked_amounts[exchange_order_id] = {
-                                    "amount": margin_used,
-                                    "symbol": symbol,
-                                }
-                        except Exception as _lock_err:
-                            logger.debug(f"lock_funds error for {exchange_order_id}: {_lock_err}")
-
-                    # 通过路径：记录交易到五层风控（L4单日开仓次数跟踪）
-                    if self._risk_gate is not None:
-                        try:
-                            self._risk_gate.record_trade()
-                        except Exception as _rg_err:
-                            logger.debug(f"RiskGate record_trade error: {_rg_err}")
-
-                    if order_id:
-                        await self._order_queue.update_order_status(order_id, "executed")
+                    await self._record_post_submit_bookkeeping(
+                        symbol, strategy_name, quantity, price, leverage, order_id, exchange_order_id
+                    )
 
                     # 修复2：优先用成交回报价（avgPx/fillPx）作为 TP/SL 计算基准，
                     # 而非信号/限价 price（滑点会使限价偏离真实成交价，导致 TP/SL 挂错侧）。

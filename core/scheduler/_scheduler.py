@@ -688,30 +688,10 @@ class TradingScheduler(
         logger.info(f"CapitalManager initialized: {len(all_symbols)} symbols, "
                     f"capital={trading_capital:.2f} USDT")
 
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
-        self._init_infrastructure()
-
-        self._init_accounting_and_alerting()
-
-        self._init_risk_controls()
-
-        self._init_order_execution()
-
-        self._init_order_safety_components()
-
-        self._init_analysis_components()
-
-        self._init_strategy_manager()
-
-        self._init_portfolio_and_risk_budget()
-
-        self._init_compute_and_capital()
-
+    def _init_risk_gate_and_positions(self):
+        """初始化五层风控闸门、持仓管理器、独立风控裁决器、实时风险监控。"""
         # P0: 初始化五层风控拦截器（事前/事中/持仓实时/单日/紧急熔断）
-        self.risk_gate = get_risk_gate(config, okx_client=self.okx_client)
+        self.risk_gate = get_risk_gate(self.config, okx_client=self.okx_client)
         logger.info("RiskGate initialized: 5-layer serial risk control")
 
         # P0: KillSwitch 状态变更告警回调——运营者能感知全局开仓暂停开关被开启/关闭
@@ -721,7 +701,7 @@ class TradingScheduler(
 
         # 持仓同步失败达到阈值时由 RiskGate 冻结新开仓。
         self.position_manager = PositionManager(
-            config,
+            self.config,
             self.okx_client,
             self.sqlite_storage,
             self.redis_cache,
@@ -731,7 +711,6 @@ class TradingScheduler(
         # P0-手动平仓清理链：注册持仓移除回调，触发 OrderExecutor 清理止损/策略/状态
         self.position_manager.on_position_removal(self.order_executor.handle_position_removal)
         # P1: position_ws 通道集成——WS 持仓数据直接驱动 PositionManager 增量更新
-        # 消除 REST 轮询间隔内的状态盲区，降低对账误报告警
         self.okx_client.position_callback = self.position_manager.update_position_from_ws
         # P1: 注入 PositionManager 到 OrderStateSynchronizer，用于对账时检查 WS 同步健康度
         self.order_state_synchronizer.set_position_manager(self.position_manager)
@@ -763,7 +742,7 @@ class TradingScheduler(
         logger.info("RiskAdjudicator initialized (independent risk adjudication choke point)")
 
         # P2: 实时风险监控引擎（保证金率/回撤 fail-closed，R1/R2 线上生效）
-        self.risk_monitor = RealTimeRiskMonitor(config)
+        self.risk_monitor = RealTimeRiskMonitor(self.config)
         self.risk_monitor.inject_dependencies(
             okx_client=self.okx_client,
             account_manager=self.account_manager,
@@ -802,6 +781,30 @@ class TradingScheduler(
         # P2: 注入独立风控裁决器到订单执行器（下单前最终裁决 + traceID 全链路串联）
         self.order_executor.set_risk_adjudicator(self.risk_adjudicator)
         logger.info("RiskAdjudicator injected into OrderExecutor for final adjudication")
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
+
+        self._init_accounting_and_alerting()
+
+        self._init_risk_controls()
+
+        self._init_order_execution()
+
+        self._init_order_safety_components()
+
+        self._init_analysis_components()
+
+        self._init_strategy_manager()
+
+        self._init_portfolio_and_risk_budget()
+
+        self._init_compute_and_capital()
+
+        self._init_risk_gate_and_positions()
 
         # P0: 注入风控埋点到OKX客户端（L2事中风控：API频率限流+网络延迟监控）
         self.okx_client.set_risk_callbacks(

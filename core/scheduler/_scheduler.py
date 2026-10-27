@@ -782,6 +782,126 @@ class TradingScheduler(
         self.order_executor.set_risk_adjudicator(self.risk_adjudicator)
         logger.info("RiskAdjudicator injected into OrderExecutor for final adjudication")
 
+    def _init_decision_engines(self):
+        """初始化决策/分析引擎：复盘/合约风险/贡献度/信号质量/协同增强/决策编排/规则/集成/验证。"""
+        # P0: 注入风控埋点到OKX客户端（L2事中风控：API频率限流+网络延迟监控）
+        self.okx_client.set_risk_callbacks(
+            on_api_call=self.risk_gate.record_api_call,
+            on_latency=self.risk_gate.record_latency
+        )
+        logger.info("RiskGate L2 callbacks injected into OKXClient for API rate/latency monitoring")
+
+        # 复盘迭代指导框架引擎（每日复盘+月度迭代）— 必须在 risk_gate 赋值之后
+        self.review_engine = ReviewEngine(
+            self.config, okx_client=self.okx_client, risk_gate=self.risk_gate,
+            trade_journal=self.trade_journal
+        )
+        self.review_engine.set_callbacks(
+            on_daily_review=self._on_daily_review_completed,
+            on_monthly_plan=self._on_monthly_plan_generated,
+        )
+        logger.info("ReviewEngine initialized: daily review + monthly iteration")
+
+        # 激进合约专属风险分析引擎（市场行情+程序技术+策略逻辑三维扫描）
+        self.contract_risk_analyzer = ContractRiskAnalyzer(self.config, self.okx_client, self.risk_gate)
+        self.contract_risk_analyzer.set_callbacks(
+            on_pause_new=self._on_risk_pause_new,
+            on_pause_strategy=self._on_risk_pause_strategy,
+            on_emergency_close=self._on_risk_emergency_close,
+            on_reduce_size=self._on_risk_reduce_size,
+            on_adjust_leverage=self._on_risk_adjust_leverage,
+        )
+        logger.info("ContractRiskAnalyzer initialized: 3-dimension risk scan (market/technical/strategy)")
+
+        # 策略贡献度分析引擎（多窗口PnL拆解+健康度+生命周期+资金重分配）
+        contrib_cfg = self.config.get("contribution", {})
+        if contrib_cfg.get("enabled", True):
+            self.contribution_analyzer = get_contribution_analyzer(
+                sqlite_storage=self.sqlite_storage,
+                trade_journal=self.trade_journal,
+                config=self.config,
+                okx_client=self.okx_client,
+                account_manager=self.account_manager,
+            )
+            allocations = self.adaptive_controller.get_allocations() if hasattr(self.adaptive_controller, 'get_allocations') else {}
+            self.contribution_analyzer.set_dynamic_allocations(allocations)
+            logger.info("ContributionAnalyzer initialized: multi-window PnL + lifecycle + health scoring")
+            self._contribution_task = None
+        else:
+            self.contribution_analyzer = None
+            logger.info("ContributionAnalyzer disabled")
+
+        # 验证运行器（周度策略验证）
+        self.verification_runner = VerificationRunner(self.config)
+        logger.info("VerificationRunner initialized")
+
+        self.signal_quality_engine = SignalQualityEngine(self.config, self.market_regime_engine, self.trade_journal)
+        logger.info("SignalQualityEngine initialized for multi-factor signal scoring")
+
+        # 注册所有策略到协调器（动态方式，替代硬编码）
+        if self.strategy_manager:
+            for name, instance in self.strategy_manager.get_all_instances().items():
+                if instance is not None:
+                    self.strategy_coordinator.register_strategy(name, instance)
+            logger.info(f"All strategies registered to StrategyCoordinator from StrategyManager")
+        else:
+            self.strategy_coordinator.register_strategy("grid", self.grid_strategy)
+            self.strategy_coordinator.register_strategy("trend", self.trend_strategy)
+            self.strategy_coordinator.register_strategy("scalping", self.scalping_strategy)
+            self.strategy_coordinator.register_strategy("arbitrage", self.arbitrage_strategy)
+            self.strategy_coordinator.register_strategy("spot_grid", self.spot_grid_strategy)
+            self.strategy_coordinator.register_strategy("spot_martingale", self.spot_martingale_strategy)
+            logger.info("All strategies registered to StrategyCoordinator (fallback)")
+
+        # ── 策略协同增强组件 ──
+        self.signal_hub = SignalAggregationHub(self.config, self.strategy_coordinator)
+        logger.info("SignalAggregationHub initialized for multi-strategy signal consolidation")
+
+        self.breaker_linker = CircuitBreakerLinker(self.config, self.strategy_coordinator)
+        logger.info("CircuitBreakerLinker initialized for strategy-circuit-breaker coordination")
+
+        self.health_monitor = StrategyHealthMonitor(self.config)
+        logger.info("StrategyHealthMonitor initialized for real-time strategy health tracking")
+
+        self.strategy_coordinator.link_signal_hub(self.signal_hub)
+        self.strategy_coordinator.link_breaker(self.breaker_linker)
+        self.strategy_coordinator.link_health_monitor(self.health_monitor)
+        logger.info("Strategy coordinator enhanced components linked successfully")
+
+        # P1-⑥：熔断统一 —— 将策略协调层 CircuitBreakerLinker 注入 GlobalRiskControl
+        self.global_risk.set_breaker_linker(self.breaker_linker)
+
+        self.decision_coordinator = DecisionCoordinator(self.config)
+        self.decision_coordinator.set_account_manager(self.account_manager)
+        logger.info("DecisionCoordinator initialized for decision orchestration")
+
+        self.rule_engine = RuleBasedEngine(self.config)
+        rule_cfg = self.config.get("rule_engine", {})
+        if rule_cfg.get("load_default_templates", True):
+            templates = self.rule_engine.load_default_templates()
+            logger.info(f"RuleBasedEngine loaded {len(templates)} default rule templates")
+        logger.info("RuleBasedEngine initialized for rule-based decision making")
+
+        self.ensemble_maker = EnsembleDecisionMaker()
+        enabled_names = self.strategy_manager.get_enabled_strategy_names() if self.strategy_manager else [
+            "grid", "trend", "scalping", "arbitrage", "spot_grid", "spot_martingale"
+        ]
+        for name in enabled_names:
+            self.ensemble_maker.register_source(name, weight=1.0, reliability=0.5)
+        logger.info(f"EnsembleDecisionMaker initialized with {len(enabled_names)} signal sources")
+
+        self.decision_validator = DecisionValidator(okx_client=self.okx_client)
+        self.decision_validator.set_risk_limits({
+            "max_position_size": float(self.config.get("risk", {}).get("max_position_size", 1000)),
+            "max_leverage": int(self.config.get("risk", {}).get("max_leverage", 20)),
+            "max_exposure": float(self.config.get("risk", {}).get("max_exposure", 1.0)),
+            "min_confidence": float(self.config.get("risk", {}).get("min_confidence", 0.15)),
+        })
+        logger.info("DecisionValidator initialized with risk limits")
+
+        self.decision_evaluator = DecisionQualityEvaluator()
+        logger.info("DecisionQualityEvaluator initialized for performance tracking")
+
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self.position_manager = None
@@ -806,132 +926,7 @@ class TradingScheduler(
 
         self._init_risk_gate_and_positions()
 
-        # P0: 注入风控埋点到OKX客户端（L2事中风控：API频率限流+网络延迟监控）
-        self.okx_client.set_risk_callbacks(
-            on_api_call=self.risk_gate.record_api_call,
-            on_latency=self.risk_gate.record_latency
-        )
-        logger.info("RiskGate L2 callbacks injected into OKXClient for API rate/latency monitoring")
-
-        # 复盘迭代指导框架引擎（每日复盘+月度迭代）— 必须在 risk_gate 赋值之后
-        self.review_engine = ReviewEngine(
-            config, okx_client=self.okx_client, risk_gate=self.risk_gate,
-            trade_journal=self.trade_journal
-        )
-        self.review_engine.set_callbacks(
-            on_daily_review=self._on_daily_review_completed,
-            on_monthly_plan=self._on_monthly_plan_generated,
-        )
-        logger.info("ReviewEngine initialized: daily review + monthly iteration")
-
-        # 激进合约专属风险分析引擎（市场行情+程序技术+策略逻辑三维扫描）
-        self.contract_risk_analyzer = ContractRiskAnalyzer(config, self.okx_client, self.risk_gate)
-        self.contract_risk_analyzer.set_callbacks(
-            on_pause_new=self._on_risk_pause_new,
-            on_pause_strategy=self._on_risk_pause_strategy,
-            on_emergency_close=self._on_risk_emergency_close,
-            on_reduce_size=self._on_risk_reduce_size,
-            on_adjust_leverage=self._on_risk_adjust_leverage,
-        )
-        logger.info("ContractRiskAnalyzer initialized: 3-dimension risk scan (market/technical/strategy)")
-
-        # 策略贡献度分析引擎（多窗口PnL拆解+健康度+生命周期+资金重分配）
-        contrib_cfg = config.get("contribution", {})
-        if contrib_cfg.get("enabled", True):
-            self.contribution_analyzer = get_contribution_analyzer(
-                sqlite_storage=self.sqlite_storage,
-                trade_journal=self.trade_journal,
-                config=config,
-                okx_client=self.okx_client,
-                account_manager=self.account_manager,
-            )
-            # 注入动态分配权重
-            allocations = self.adaptive_controller.get_allocations() if hasattr(self.adaptive_controller, 'get_allocations') else {}
-            self.contribution_analyzer.set_dynamic_allocations(allocations)
-            logger.info("ContributionAnalyzer initialized: multi-window PnL + lifecycle + health scoring")
-            self._contribution_task = None
-        else:
-            self.contribution_analyzer = None
-            logger.info("ContributionAnalyzer disabled")
-
-        # 验证运行器（周度策略验证）
-        self.verification_runner = VerificationRunner(config)
-        logger.info("VerificationRunner initialized")
-
-        self.signal_quality_engine = SignalQualityEngine(config, self.market_regime_engine, self.trade_journal)
-        logger.info("SignalQualityEngine initialized for multi-factor signal scoring")
-
-        # 注册所有策略到协调器（动态方式，替代硬编码）
-        if self.strategy_manager:
-            for name, instance in self.strategy_manager.get_all_instances().items():
-                if instance is not None:
-                    self.strategy_coordinator.register_strategy(name, instance)
-            logger.info(f"All strategies registered to StrategyCoordinator from StrategyManager")
-        else:
-            # 兜底：直接使用调度器属性
-            self.strategy_coordinator.register_strategy("grid", self.grid_strategy)
-            self.strategy_coordinator.register_strategy("trend", self.trend_strategy)
-            self.strategy_coordinator.register_strategy("scalping", self.scalping_strategy)
-            self.strategy_coordinator.register_strategy("arbitrage", self.arbitrage_strategy)
-            self.strategy_coordinator.register_strategy("spot_grid", self.spot_grid_strategy)
-            self.strategy_coordinator.register_strategy("spot_martingale", self.spot_martingale_strategy)
-            logger.info("All strategies registered to StrategyCoordinator (fallback)")
-
-        # ── 策略协同增强组件 ──
-        # 信号聚合中心
-        self.signal_hub = SignalAggregationHub(config, self.strategy_coordinator)
-        logger.info("SignalAggregationHub initialized for multi-strategy signal consolidation")
-
-        # 熔断联动器
-        self.breaker_linker = CircuitBreakerLinker(config, self.strategy_coordinator)
-        logger.info("CircuitBreakerLinker initialized for strategy-circuit-breaker coordination")
-
-        # 策略健康监控器
-        self.health_monitor = StrategyHealthMonitor(config)
-        logger.info("StrategyHealthMonitor initialized for real-time strategy health tracking")
-
-        # 链接到协调器
-        self.strategy_coordinator.link_signal_hub(self.signal_hub)
-        self.strategy_coordinator.link_breaker(self.breaker_linker)
-        self.strategy_coordinator.link_health_monitor(self.health_monitor)
-        logger.info("Strategy coordinator enhanced components linked successfully")
-
-        # P1-⑥：熔断统一 —— 将策略协调层 CircuitBreakerLinker 注入 GlobalRiskControl，
-        # 使风控熔断触发/恢复能同步驱动策略级阻断（消除两套熔断写路径不统一）。
-        self.global_risk.set_breaker_linker(self.breaker_linker)
-
-        self.decision_coordinator = DecisionCoordinator(config)
-        self.decision_coordinator.set_account_manager(self.account_manager)
-        logger.info("DecisionCoordinator initialized for decision orchestration")
-
-        self.rule_engine = RuleBasedEngine(config)
-        # 加载预置规则模板
-        rule_cfg = config.get("rule_engine", {})
-        if rule_cfg.get("load_default_templates", True):
-            templates = self.rule_engine.load_default_templates()
-            logger.info(f"RuleBasedEngine loaded {len(templates)} default rule templates")
-        logger.info("RuleBasedEngine initialized for rule-based decision making")
-
-        # 动态注册集成决策源（替代硬编码6行）
-        self.ensemble_maker = EnsembleDecisionMaker()
-        enabled_names = self.strategy_manager.get_enabled_strategy_names() if self.strategy_manager else [
-            "grid", "trend", "scalping", "arbitrage", "spot_grid", "spot_martingale"
-        ]
-        for name in enabled_names:
-            self.ensemble_maker.register_source(name, weight=1.0, reliability=0.5)
-        logger.info(f"EnsembleDecisionMaker initialized with {len(enabled_names)} signal sources")
-
-        self.decision_validator = DecisionValidator(okx_client=self.okx_client)
-        self.decision_validator.set_risk_limits({
-            "max_position_size": float(config.get("risk", {}).get("max_position_size", 1000)),
-            "max_leverage": int(config.get("risk", {}).get("max_leverage", 20)),
-            "max_exposure": float(config.get("risk", {}).get("max_exposure", 1.0)),
-            "min_confidence": float(config.get("risk", {}).get("min_confidence", 0.15)),
-        })
-        logger.info("DecisionValidator initialized with risk limits")
-
-        self.decision_evaluator = DecisionQualityEvaluator()
-        logger.info("DecisionQualityEvaluator initialized for performance tracking")
+        self._init_decision_engines()
 
         # 企业级智能交易记录分析智能体（市场状态/策略方向/信号质量/ADX确认/分析与优化方向报告）
         self.analysis_agent = IntelligentAnalysisAgent(

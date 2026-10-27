@@ -1376,6 +1376,116 @@ class OrderExecutor(
         err_type = self._classify_error("", str(e))
         await self._retry_order(order_data, attempt + 1, err_type)
 
+    async def _run_risk_gate(self, order_data: Dict[str, Any], symbol: str,
+                             strategy_name: str, signal_type: str, direction: str,
+                             price: float, quantity: float, leverage: int,
+                             is_close_signal: bool, order_id: str) -> bool:
+        """风控前置串行闸门；返回 True 表示已拒绝（调用方应 return）。
+
+        close 信号在超时/异常/误拒时 fail-open（不阻塞止损），开仓信号 fail-closed。
+        """
+        if self._risk_adjudicator is None and self._risk_gate is None:
+            return False
+        risk_signal = self._build_risk_signal(
+            symbol, strategy_name, signal_type, direction, price, quantity, leverage,
+            order_data.get("trace_id", ""),
+        )
+        if self._risk_adjudicator is not None:
+            risk_task = asyncio.create_task(asyncio.to_thread(
+                self._risk_adjudicator.adjudicate, risk_signal, is_close=is_close_signal
+            ))
+        else:
+            risk_task = asyncio.create_task(asyncio.to_thread(
+                self._risk_gate.validate, risk_signal, is_close=is_close_signal
+            ))
+        try:
+            risk_result = await asyncio.wait_for(risk_task, timeout=self._risk_gate_timeout)
+        except asyncio.TimeoutError:
+            risk_task.cancel()
+            logger.error(
+                f"RiskGate validation TIMEOUT after {self._risk_gate_timeout}s for {symbol} "
+                f"{signal_type} from {strategy_name}"
+            )
+            self._publish_event(EventType.RISK_ALERT, {
+                "alert_type": "risk_gate_timeout",
+                "trace_id": order_data.get("trace_id", ""),
+                "symbol": symbol,
+                "strategy": strategy_name,
+                "timeout_seconds": self._risk_gate_timeout,
+                "signal_type": signal_type,
+                "severity": "high",
+            })
+            if is_close_signal:
+                logger.critical(
+                    f"RiskGate TIMEOUT for CLOSE signal {symbol} {signal_type} — "
+                    f"fail-open to allow position exit (loss > risk gate stall)"
+                )
+                return False
+            await self._reject_order_async(order_id, order_data, status="rejected_by_risk_gate")
+            return True
+        except Exception as e:
+            risk_task.cancel()
+            logger.error(f"RiskGate validate error in _execute_order: {e}")
+            self._publish_event(EventType.RISK_ALERT, {
+                "alert_type": "risk_gate_exception",
+                "trace_id": order_data.get("trace_id", ""),
+                "symbol": symbol,
+                "strategy": strategy_name,
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "signal_type": signal_type,
+                "severity": "high",
+            })
+            if is_close_signal:
+                logger.critical(
+                    f"RiskGate EXCEPTION for CLOSE signal {symbol} {signal_type} "
+                    f"({type(e).__name__}: {e}) — fail-open to allow position exit"
+                )
+                return False
+            await self._reject_order_async(order_id, order_data, status="rejected_by_risk_gate")
+            return True
+
+        if not risk_result.passed:
+            blocked_layer = risk_result.blocked_layer
+            blocked_layer_val = blocked_layer.value if blocked_layer else "unknown"
+            logger.warning(
+                f"⛔ OrderExecutor risk gate BLOCKED | "
+                f"layer={blocked_layer_val} | "
+                f"strategy={strategy_name} | symbol={symbol} | "
+                f"signal_type={signal_type} | is_close={is_close_signal} | "
+                f"reason={risk_result.summary}"
+            )
+            if is_close_signal:
+                logger.critical(
+                    f"RiskGate BLOCKED CLOSE signal {symbol} {signal_type} "
+                    f"(layer={blocked_layer_val}) — fail-open to allow position exit"
+                )
+                self._publish_event(EventType.RISK_ALERT, {
+                    "alert_type": "risk_gate_close_fail_open",
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "signal_type": signal_type,
+                    "blocked_layer": blocked_layer_val,
+                    "reason": risk_result.summary,
+                    "severity": "high",
+                })
+                return False
+            self._publish_event(EventType.ORDER_REJECTED, {
+                "trace_id": order_data.get("trace_id", ""),
+                "symbol": symbol,
+                "strategy": strategy_name,
+                "signal_type": signal_type,
+                "direction": direction,
+                "layer": "risk_gate",
+                "reason_code": blocked_layer_val,
+                "reason": risk_result.summary,
+                "is_close": is_close_signal,
+            })
+            await self._reject_order_async(order_id, order_data, status="rejected_by_risk_gate")
+            return True
+        return False
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1722,126 +1832,11 @@ class OrderExecutor(
         # 所有下单动作（含止损/减仓/平仓/条件单）在调用 place_order 前必须过 RiskGate
         # 平仓/减仓信号走 is_close=True 跳过 L1 保证金检查，但保留 L4/L5 全局风控
         # S-await: close 信号在风控超时/异常/误拒时 fail-open，止损不可被风控挂起阻塞
-        if self._risk_adjudicator is not None or self._risk_gate is not None:
-            risk_signal = self._build_risk_signal(
-                symbol, strategy_name, signal_type, direction, price, quantity, leverage,
-                order_data.get("trace_id", ""),
-            )
-            # P2: 优先独立风控裁决器（traceID 贯穿 + 裁决事件溯源），未注入回退 RiskGate
-            # P0-A: 风控校验为同步方法，使用 to_thread 避免阻塞事件循环
-            # S-await: 显式创建 task，超时后取消，防止 to_thread 任务泄漏
-            if self._risk_adjudicator is not None:
-                risk_task = asyncio.create_task(asyncio.to_thread(
-                    self._risk_adjudicator.adjudicate, risk_signal, is_close=is_close_signal
-                ))
-            else:
-                risk_task = asyncio.create_task(asyncio.to_thread(
-                    self._risk_gate.validate, risk_signal, is_close=is_close_signal
-                ))
-            try:
-                # S3: 添加超时保护，防止风控计算挂起
-                risk_result = await asyncio.wait_for(risk_task, timeout=self._risk_gate_timeout)
-            except asyncio.TimeoutError:
-                # 显式取消底层 to_thread 任务，防止 task 泄漏
-                # 注：阻塞 C 调用无法立即响应取消，但 asyncio 层标记为已取消，
-                # 线程跑完后结果被丢弃，不再占用事件循环资源
-                risk_task.cancel()
-                logger.error(
-                    f"RiskGate validation TIMEOUT after {self._risk_gate_timeout}s for {symbol} "
-                    f"{signal_type} from {strategy_name}"
-                )
-                self._publish_event(EventType.RISK_ALERT, {
-                    "alert_type": "risk_gate_timeout",
-                    "trace_id": order_data.get("trace_id", ""),
-                    "symbol": symbol,
-                    "strategy": strategy_name,
-                    "timeout_seconds": self._risk_gate_timeout,
-                    "signal_type": signal_type,
-                    "severity": "high",
-                })
-                if is_close_signal:
-                    # S-await: close 信号超时强制放行，止损不可被风控挂起阻塞
-                    logger.critical(
-                        f"RiskGate TIMEOUT for CLOSE signal {symbol} {signal_type} — "
-                        f"fail-open to allow position exit (loss > risk gate stall)"
-                    )
-                    # 不 return，继续后续下单流程
-                else:
-                    # 开仓信号：保守拒绝
-                    await self._reject_order_async(order_id, order_data, status="rejected_by_risk_gate")
-                    return
-            except Exception as e:
-                # S4: 风控异常告警 — close 信号 fail-open，开仓信号保守拒绝
-                # 异常时也取消 task（防御性）
-                risk_task.cancel()
-                logger.error(f"RiskGate validate error in _execute_order: {e}")
-                self._publish_event(EventType.RISK_ALERT, {
-                    "alert_type": "risk_gate_exception",
-                    "trace_id": order_data.get("trace_id", ""),
-                    "symbol": symbol,
-                    "strategy": strategy_name,
-                    "error": str(e),
-                    "error_type": type(e).__name__,
-                    "signal_type": signal_type,
-                    "severity": "high",
-                })
-                if is_close_signal:
-                    # S-await: close 信号异常强制放行，止损不可被风控异常阻塞
-                    logger.critical(
-                        f"RiskGate EXCEPTION for CLOSE signal {symbol} {signal_type} "
-                        f"({type(e).__name__}: {e}) — fail-open to allow position exit"
-                    )
-                    # 不 return，继续后续下单流程
-                else:
-                    # 开仓信号：保守拒绝（安全第一）
-                    await self._reject_order_async(order_id, order_data, status="rejected_by_risk_gate")
-                    return
-            else:
-                # 风控正常返回结果，检查是否通过
-                if not risk_result.passed:
-                    blocked_layer = risk_result.blocked_layer
-                    blocked_layer_val = blocked_layer.value if blocked_layer else "unknown"
-                    logger.warning(
-                        f"⛔ OrderExecutor risk gate BLOCKED | "
-                        f"layer={blocked_layer_val} | "
-                        f"strategy={strategy_name} | symbol={symbol} | "
-                        f"signal_type={signal_type} | is_close={is_close_signal} | "
-                        f"reason={risk_result.summary}"
-                    )
-                    if is_close_signal:
-                        # S-await: close 信号被风控误拒时强制放行 —— 风控 L4/L5 在
-                        # close 路径误判（如把平仓当开仓计日交易次数），无法平仓的
-                        # 损失通常远大于继续持有
-                        logger.critical(
-                            f"RiskGate BLOCKED CLOSE signal {symbol} {signal_type} "
-                            f"(layer={blocked_layer_val}) — fail-open to allow position exit"
-                        )
-                        self._publish_event(EventType.RISK_ALERT, {
-                            "alert_type": "risk_gate_close_fail_open",
-                            "trace_id": order_data.get("trace_id", ""),
-                            "symbol": symbol,
-                            "strategy": strategy_name,
-                            "signal_type": signal_type,
-                            "blocked_layer": blocked_layer_val,
-                            "reason": risk_result.summary,
-                            "severity": "high",
-                        })
-                        # 不 return，继续后续下单流程
-                    else:
-                        # 开仓信号：保守拒绝
-                        self._publish_event(EventType.ORDER_REJECTED, {
-                            "trace_id": order_data.get("trace_id", ""),
-                            "symbol": symbol,
-                            "strategy": strategy_name,
-                            "signal_type": signal_type,
-                            "direction": direction,
-                            "layer": "risk_gate",
-                            "reason_code": blocked_layer_val,
-                            "reason": risk_result.summary,
-                            "is_close": is_close_signal,
-                        })
-                        await self._reject_order_async(order_id, order_data, status="rejected_by_risk_gate")
-                        return
+        if await self._run_risk_gate(
+            order_data, symbol, strategy_name, signal_type, direction, price, quantity,
+            leverage, is_close_signal, order_id
+        ):
+            return
 
         # P0: 开仓前成本分析 - 杜绝磨损型交易
         cost_rejected, cost_breakdown = await self._check_trade_cost(

@@ -179,16 +179,14 @@ class TradingScheduler(
     DecisionLoopsMixin,
     AGIOrchestratorMixin,
 ):
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
+    def _init_infrastructure(self):
+        """初始化基础设施：任务注册表、统一抽象层、事件存储、状态/APM、OKX/Redis/SQLite。"""
         # P0: 后台任务注册表，支持优雅关闭和崩溃检测
         self._tasks: Dict[str, asyncio.Task] = {}
 
         logger.info("Initializing TradingScheduler - step 1: UnifiedAbstractionLayer")
         # P2: 初始化统一抽象层
-        self.unified_layer = get_unified_layer(config)
+        self.unified_layer = get_unified_layer(self.config)
         logger.info("UnifiedAbstractionLayer initialized")
 
         self.event_store = None
@@ -196,7 +194,7 @@ class TradingScheduler(
             from core.event_store import EventStore
             self.event_store = EventStore()
             self.unified_layer.event_bus.set_event_store(self.event_store)
-            self.order_attempt_tracker = OrderAttemptTracker(self.unified_layer.event_bus, db_path=config.get("sqlite", {}).get("db_path"))  # #15 开单漏斗→order_attempts
+            self.order_attempt_tracker = OrderAttemptTracker(self.unified_layer.event_bus, db_path=self.config.get("sqlite", {}).get("db_path"))  # #15 开单漏斗→order_attempts
             logger.info("EventStore wired into event bus (event sourcing enabled)")
         except Exception as e:
             logger.warning(f"EventStore wiring failed (event sourcing disabled): {e}")
@@ -204,7 +202,7 @@ class TradingScheduler(
         self.agent_learning_memory = None
         try:
             from core.agent_learning_memory import AgentLearningMemory
-            memory_cfg = config.get("agent_learning_memory", {})
+            memory_cfg = self.config.get("agent_learning_memory", {})
             self.agent_learning_memory = AgentLearningMemory(
                 event_store=self.event_store,
                 max_entries=memory_cfg.get("max_entries", 5000),
@@ -225,26 +223,32 @@ class TradingScheduler(
 
         logger.info("Initializing TradingScheduler - step 2: GlobalStateManager")
         # P2: 初始化全局状态管理器
-        self.state_manager = get_global_state(config)
+        self.state_manager = get_global_state(self.config)
         self.state_manager.load_state()
         logger.info("GlobalStateManager initialized and loaded")
 
         logger.info("Initializing TradingScheduler - step 3: APMMonitor")
         # P2: 初始化APM监控器
-        self.apm_monitor = get_apm_monitor(config)
+        self.apm_monitor = get_apm_monitor(self.config)
         logger.info("APMMonitor initialized")
 
         logger.info("Initializing TradingScheduler - step 4: OKXClient")
-        self.okx_client = OKXClient(config)
+        self.okx_client = OKXClient(self.config)
         logger.info("OKXClient initialized")
 
         logger.info("Initializing TradingScheduler - step 5: RedisCache")
-        self.redis_cache = RedisCache(config)
+        self.redis_cache = RedisCache(self.config)
         logger.info("RedisCache initialized")
 
         logger.info("Initializing TradingScheduler - step 6: SQLiteStorage")
-        self.sqlite_storage = SQLiteStorage(config)
+        self.sqlite_storage = SQLiteStorage(self.config)
         logger.info("SQLiteStorage initialized")
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
 
         # 健康检查失败抑制：连续失败 N 次后不再重复 ERROR 日志
         self._health_fail_count: Dict[str, int] = {}

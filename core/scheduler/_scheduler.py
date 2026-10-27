@@ -334,18 +334,10 @@ class TradingScheduler(
         except Exception as e:
             logger.warning(f"Failed to initialize ProfitOptimizer equity: {e}")
 
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
-        self._init_infrastructure()
-
-        self._init_accounting_and_alerting()
-
-        self._init_risk_controls()
-
-        self.order_queue = OrderQueue(config)
-        self.order_executor = OrderExecutor(config, self.okx_client, self.redis_cache, self.sqlite_storage, self.account_manager, self.trade_journal)
+    def _init_order_execution(self):
+        """初始化订单执行链：队列/执行器、黑天鹅、订单同步、持久化、成交质量、滑点/指纹、风控注入。"""
+        self.order_queue = OrderQueue(self.config)
+        self.order_executor = OrderExecutor(self.config, self.okx_client, self.redis_cache, self.sqlite_storage, self.account_manager, self.trade_journal)
         self.order_executor.set_order_queue(self.order_queue)
         self.order_executor.set_profit_optimizer(self.profit_optimizer)
         self.order_executor.set_alert_manager(self.alert_manager)
@@ -354,19 +346,19 @@ class TradingScheduler(
 
         # 黑天鹅保护：必须在 self.order_executor 创建之后构造（依赖 self.order_executor）
         self.black_swan_protection = BlackSwanProtection(
-            config, self.okx_client,
+            self.config, self.okx_client,
             global_risk=self.global_risk,
             order_executor=self.order_executor,
         )
 
         # 订单状态同步器（实时同步挂单/成交 + 定期全量对账 + 差异主动修复）
         self.order_state_synchronizer = OrderStateSynchronizer(
-            config, self.okx_client, self.alert_manager
+            self.config, self.okx_client, self.alert_manager
         )
         logger.info("OrderStateSynchronizer initialized")
 
         # ── 重启挂单丢失修复：订单持久化 + 下单闸门 + 启动同步 + 后台巡检 ──
-        order_persistence_cfg = config.get("order_persistence", {})
+        order_persistence_cfg = self.config.get("order_persistence", {})
         if order_persistence_cfg.get("enabled", True):
             order_db_path = order_persistence_cfg.get("db_path", "data/orders.db")
             self.order_store = OrderStore(order_db_path)
@@ -393,17 +385,16 @@ class TradingScheduler(
             logger.info("OrderPersistence disabled, skip init")
 
         # 注入成交质量追踪器
-        self.fill_quality_tracker = FillQualityTracker(config, self.sqlite_storage)
+        self.fill_quality_tracker = FillQualityTracker(self.config, self.sqlite_storage)
         self.order_executor.set_fill_quality_tracker(self.fill_quality_tracker)
 
         # 注入滑点优化器（动态限价偏移+自适应学习）
-        self.slippage_optimizer = SlippageOptimizer(config)
+        self.slippage_optimizer = SlippageOptimizer(self.config)
         self.order_executor.set_slippage_optimizer(self.slippage_optimizer)
         logger.info("SlippageOptimizer injected into OrderExecutor")
 
         # P1: 注入订单指纹混淆器（防针对量化第二层防护，默认关闭）
-        # 通过 config.execution.fingerprint_masking_enabled 控制开关
-        self.fingerprint_masker = OrderFingerprintMasker(config)
+        self.fingerprint_masker = OrderFingerprintMasker(self.config)
         self.order_executor.set_fingerprint_masker(self.fingerprint_masker)
         logger.info(f"OrderFingerprintMasker injected into OrderExecutor (enabled={self.fingerprint_masker.enabled})")
 
@@ -412,6 +403,18 @@ class TradingScheduler(
         # 注入 order_executor 到 correlation_risk（相关性减仓也走五层风控）
         self.correlation_risk.order_executor = self.order_executor
         self.correlation_risk.set_alert_manager(self.alert_manager)
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
+
+        self._init_accounting_and_alerting()
+
+        self._init_risk_controls()
+
+        self._init_order_execution()
 
         # P0: 统一止损管理器（确保止损信号直达OrderExecutor）
         self.stop_loss_manager = StopLossManager(config, self.okx_client, self.redis_cache, self.trade_journal, self.order_executor)

@@ -118,9 +118,6 @@ class SignalProcessor:
         self._signal_history: Dict[str, Any] = {}
         self._signal_queue: List[Dict[str, Any]] = []
         self._max_queue_size = 100
-        self._signal_aggregation_window = 5
-        self._pending_signals: Dict[str, List[Dict[str, Any]]] = {}
-        self._processing_lock = asyncio.Lock()
 
         # 死信队列：保存被拒绝的信号，支持后续排查和重放
         self._dead_letters: List[Dict[str, Any]] = []
@@ -1687,45 +1684,6 @@ class SignalProcessor:
             base_priority = max(1, base_priority - 1)
 
         return min(5, max(1, base_priority))
-
-    async def _aggregate_signals(self):
-        """信号聚合：在时间窗口内聚合相同方向的信号"""
-        while True:
-            await asyncio.sleep(self._signal_aggregation_window)
-
-            async with self._processing_lock:
-                if not self._pending_signals:
-                    continue
-
-                for agg_key, signals in list(self._pending_signals.items()):
-                    if len(signals) >= 2:
-                        aggregated = self._merge_signals(signals)
-                        logger.info(f"Aggregated {len(signals)} signals for {agg_key}")
-                        await self._process_signal(aggregated)
-
-                self._pending_signals.clear()
-
-    def _merge_signals(self, signals: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """合并多个信号为一个综合信号"""
-        if len(signals) == 1:
-            return signals[0]
-
-        merged = signals[0].copy()
-
-        quantities = [safe_float(s.get("quantity"), 0.0) for s in signals]
-        merged["quantity"] = sum(quantities)
-
-        confidences = [safe_float(s.get("confidence"), 0.5) for s in signals]
-        merged["confidence"] = safe_finite(sum(confidences) / max(len(confidences), 1), 0.5)
-
-        prices = [safe_float(s.get("price"), 0.0) for s in signals if safe_float(s.get("price"), 0.0) > 0]
-        if prices:
-            merged["price"] = safe_finite(sum(prices) / len(prices), 0.0)
-
-        merged["source"] = "+".join(set(s.get("source", s.get("strategy_name", "")) for s in signals))
-        merged["signal_count"] = len(signals)
-
-        return merged
 
     def _evaluate_signal_quality(self, signal_data: Dict[str, Any]) -> tuple:
         """评估信号质量

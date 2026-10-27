@@ -480,6 +480,32 @@ class OrderExecutor(
             order_data["trace_id"] = evt.id
             await self._execute_order_impl(order_data)
 
+    @staticmethod
+    def _normalize_direction_and_side(order_data: Dict[str, Any], direction: str, is_close_signal: bool):
+        """归一化下单方向，返回 (side, pos_side)。
+
+        兼容 direction 为 long/short（持仓方向）或 buy/sell（下单方向）；平仓信号的
+        direction 语义是「平仓 side 的归一化值」（与持仓方向相反），据此反推 pos_side。
+        优先使用 order_data 显式传入的 pos_side。
+        """
+        explicit_pos_side = order_data.get("pos_side", "")
+        if explicit_pos_side and explicit_pos_side in ("long", "short"):
+            pos_side = explicit_pos_side
+            side = ("sell" if pos_side == "long" else "buy") if is_close_signal else DirectionUnifier.to_side(pos_side)
+        elif direction in ["long", "short"]:
+            if is_close_signal:
+                side = DirectionUnifier.to_side(direction)
+                pos_side = DirectionUnifier.opposite(direction)
+            else:
+                side = DirectionUnifier.to_side(direction)
+                pos_side = direction
+        else:
+            side = direction
+            pos_side = DirectionUnifier.to_pos_side(direction)
+        if is_close_signal:
+            pos_side = "long" if side == "sell" else "short"
+        return side, pos_side
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -755,39 +781,8 @@ class OrderExecutor(
                     await self._order_queue.update_order_status(order_id, "failed")
                 return
 
-        # 兼容策略传递的 direction 格式：可能是 long/short（持仓方向）或 buy/sell（下单方向）。
-        # 注意：handle_signal 已将 direction 归一化为 long/short；但平仓信号的 direction
-        # 语义是「平仓 side 的归一化值」（buy→long、sell→short），与持仓方向相反，
-        # 因此平仓时需反推持仓方向，不能直接把它当 pos_side 使用。
-        # 优先使用 order_data 中显式传入的 pos_side（如 _handle_take_profit_action 传入）。
-        explicit_pos_side = order_data.get("pos_side", "")
-        if explicit_pos_side and explicit_pos_side in ("long", "short"):
-            pos_side = explicit_pos_side
-            if is_close_signal:
-                # 平仓：订单方向 side 是持仓方向 pos_side 的反向（平多=sell，平空=buy）
-                side = "sell" if pos_side == "long" else "buy"
-            else:
-                side = DirectionUnifier.to_side(pos_side)
-        elif direction in ["long", "short"]:
-            if is_close_signal:
-                # 平仓：direction 是「平仓 side 归一化值」（buy→long、sell→short），
-                # 与持仓方向相反。side 即平仓下单方向，pos_side 反推为持仓方向。
-                side = DirectionUnifier.to_side(direction)     # long→buy（平空）、short→sell（平多）
-                pos_side = DirectionUnifier.opposite(direction)
-            else:
-                # 开仓：direction 即持仓方向，side 与持仓方向同向。
-                side = DirectionUnifier.to_side(direction)
-                pos_side = direction
-        else:
-            # 策略直接传递 buy/sell（未归一化的原始下单方向）
-            side = direction
-            pos_side = DirectionUnifier.to_pos_side(direction)
-
-        # 兜底：平仓信号的 pos_side 应等于被平仓持仓的方向（由 side 反推，保证一致性）
-        # side=sell -> 平多 -> pos_side=long
-        # side=buy -> 平空 -> pos_side=short
-        if is_close_signal:
-            pos_side = "long" if side == "sell" else "short"
+        # 归一化下单方向/持仓方向（兼容 long/short 与 buy/sell，平仓反推 pos_side）
+        side, pos_side = self._normalize_direction_and_side(order_data, direction, is_close_signal)
 
         # 回写归一化后的方向字段、订单类型与最终价格，供后续落盘（_persist_order_pending）
         # 与条件单（_place_conditional_orders）使用。避免 order_data 残留策略原始的脏 direction /

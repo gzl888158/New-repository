@@ -3,7 +3,7 @@ import signal
 import sys
 import os
 import json
-import shutil
+import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
@@ -52,21 +52,44 @@ def backup_database():
             logger.warning(f"Database not found: {db_path}")
             return
 
+        check_conn = sqlite3.connect(db_path)
+        try:
+            check_result = check_conn.execute("PRAGMA quick_check").fetchone()
+        finally:
+            check_conn.close()
+        if not check_result or check_result[0] != "ok":
+            logger.error(f"Database integrity check failed, skip backup: {check_result}")
+            return
+
         backup_dir = "./backups"
         os.makedirs(backup_dir, exist_ok=True)
 
         date_str = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_path = f"{backup_dir}/trading_{date_str}.db"
-        shutil.copy2(db_path, backup_path)
+
+        src = sqlite3.connect(db_path)
+        try:
+            dest = sqlite3.connect(backup_path)
+            try:
+                src.backup(dest)
+            finally:
+                dest.close()
+        finally:
+            src.close()
         logger.info(f"Database backed up to {backup_path}")
 
-        cutoff = datetime.now().timestamp() - 30 * 86400
-        for fname in os.listdir(backup_dir):
-            fpath = os.path.join(backup_dir, fname)
-            if os.path.isfile(fpath) and fname.startswith("trading_"):
-                if os.path.getmtime(fpath) < cutoff:
-                    os.remove(fpath)
-                    logger.debug(f"Removed old backup: {fname}")
+        cutoff = datetime.now().timestamp() - 7 * 86400
+        for scan_dir in ["./backups", "./data/backups"]:
+            if not os.path.isdir(scan_dir):
+                continue
+            for fname in os.listdir(scan_dir):
+                fpath = os.path.join(scan_dir, fname)
+                if os.path.isfile(fpath) and (
+                    fname.startswith("trading_") or fname.startswith("order_store_")
+                ) and fname.endswith(".db"):
+                    if os.path.getmtime(fpath) < cutoff:
+                        os.remove(fpath)
+                        logger.debug(f"Removed old backup: {fname}")
     except Exception as e:
         logger.error(f"Database backup failed: {e}")
 

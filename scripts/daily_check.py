@@ -1,0 +1,266 @@
+"""每日自动化检查脚本
+
+每天 09:00 由 Windows 任务计划程序触发，产出 data/reports/daily_check_YYYY-MM-DD.md。
+检查范围：引擎健康 / 日志错误 / PnL 与持仓 / 策略信号与拒绝原因。
+设计原则：fail-soft（每个区块独立 try），最终产出可读报告；引擎宕机时退出码非 0。
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.request
+from collections import Counter
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+HEALTH_URL = "http://127.0.0.1:8080/api/health"
+HTTP_TIMEOUT = 8
+
+TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
+
+
+def _load_token() -> str:
+    """与 dashboard.context.get_auth_token 同源：env DASHBOARD_TOKEN 优先，否则 config.dashboard.token。"""
+    import os
+    tok = os.getenv("DASHBOARD_TOKEN")
+    if tok:
+        return tok
+    try:
+        import yaml  # type: ignore
+        cfg = yaml.safe_load((REPO_ROOT / "config.yaml").read_text(encoding="utf-8")) or {}
+        return (cfg.get("dashboard", {}) or {}).get("token", "") or ""
+    except Exception:
+        return ""
+
+
+def _http_get(url: str) -> Optional[Dict[str, Any]]:
+    req = urllib.request.Request(url)
+    if _AUTH_TOKEN:
+        req.add_header("Authorization", f"Bearer {_AUTH_TOKEN}")
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _read_json(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+_AUTH_TOKEN = _load_token()
+
+
+def section_health() -> Dict[str, Any]:
+    """引擎健康：health 接口 + 心跳文件。"""
+    out: Dict[str, Any] = {"ok": False, "lines": []}
+    health = _http_get(HEALTH_URL)
+    if health is None:
+        out["lines"].append("❌ /api/health 不可达（引擎可能宕机）")
+        return out
+    out["lines"].append(f"status={health.get('status')}  trading_engine={health.get('trading_engine')}  "
+                        f"watchdog_phase={health.get('watchdog_phase')}  "
+                        f"heartbeat_age={health.get('heartbeat_age_seconds')}s  "
+                        f"restart_count={health.get('restart_count')}")
+    hb = _read_json(REPO_ROOT / "data" / "heartbeat.json")
+    if hb:
+        out["lines"].append(f"心跳 PID={hb.get('pid')}  uptime={hb.get('uptime_seconds')}s  "
+                            f"threads={hb.get('thread_count')}  status={hb.get('status')}")
+    out["ok"] = health.get("status") == "ok" and health.get("trading_engine") == "healthy"
+    return out
+
+
+def section_logs(since: datetime) -> Dict[str, Any]:
+    """扫描最近 24h 日志，聚合 ERROR/CRITICAL 与 Traceback。"""
+    out: Dict[str, Any] = {"ok": True, "lines": [], "error_groups": Counter(), "tracebacks": 0}
+    since_str = since.strftime("%Y-%m-%d %H:%M:%S")
+    log_dir = REPO_ROOT / "logs"
+    files = sorted(log_dir.glob("trading_*.log"))[-2:]  # 今天+昨天，防跨日
+    cur_ts = ""
+    for fp in files:
+        try:
+            with fp.open(encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    m = TS_RE.match(line)
+                    if m:
+                        cur_ts = m.group(1)
+                    if cur_ts < since_str:
+                        continue
+                    if "Traceback (most recent call last)" in line:
+                        out["tracebacks"] += 1
+                    if " | ERROR" in line or " | CRITICAL" in line:
+                        parts = line.split("|")
+                        key = parts[3].strip()[:75] if len(parts) > 3 else line[:75]
+                        out["error_groups"][key] += 1
+        except Exception:
+            continue
+    total = sum(out["error_groups"].values())
+    out["lines"].append(f"最近 24h：ERROR/CRITICAL 共 {total} 条，Traceback {out['tracebacks']} 个区块")
+    for key, cnt in out["error_groups"].most_common(8):
+        out["lines"].append(f"  {cnt:4d}  {key}")
+    out["ok"] = out["tracebacks"] == 0
+    return out
+
+
+def section_pnl(since: datetime) -> Dict[str, Any]:
+    """最近 24h 已实现 PnL + 最新权益 + 当前持仓。"""
+    out: Dict[str, Any] = {"ok": True, "lines": []}
+    db = REPO_ROOT / "data" / "trading.db"
+    try:
+        conn = sqlite3.connect(str(db))
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT strategy_name, COUNT(*) as n, "
+            "SUM(COALESCE(pnl,0)) AS pnl, SUM(COALESCE(fees,0)) AS fees "
+            "FROM trade_records WHERE close_time >= ? AND status='closed' "
+            "GROUP BY strategy_name ORDER BY pnl DESC",
+            (since.strftime("%Y-%m-%d %H:%M:%S"),),
+        )
+        rows = cur.fetchall()
+        total_pnl = sum((r["pnl"] or 0) for r in rows)
+        total_fees = sum((r["fees"] or 0) for r in rows)
+        total_trades = sum((r["n"] or 0) for r in rows)
+        out["lines"].append(f"最近 24h 成交 {total_trades} 笔，已实现 PnL {total_pnl:+.4f} U，手续费 {total_fees:.4f} U")
+        for r in rows:
+            out["lines"].append(f"  {r['strategy_name'] or '-':24s}  笔数={r['n']:3d}  "
+                                f"PnL={r['pnl'] or 0:+.4f} U  手续费={r['fees'] or 0:.4f} U")
+        cur.execute("SELECT total_equity, available_balance, used_margin, unrealized_pnl, margin_rate "
+                    "FROM account_history ORDER BY timestamp DESC LIMIT 1")
+        eq = cur.fetchone()
+        if eq:
+            out["lines"].append(f"最新权益 {eq['total_equity']:.4f} U  可用 {eq['available_balance']:.4f} U  "
+                                f"保证金 {eq['used_margin']:.4f} U  未实现 PnL {eq['unrealized_pnl']:+.4f} U  "
+                                f"保证金率 {eq['margin_rate']}")
+        conn.close()
+    except Exception as e:
+        out["lines"].append(f"❌ 交易库查询失败：{e}")
+        out["ok"] = False
+
+    # 持仓从 position_history 取各 symbol+side 最新快照（避免依赖需鉴权的 /api/positions）
+    try:
+        conn = sqlite3.connect(str(db))
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT ph.symbol, ph.side, ph.quantity, ph.avg_cost, ph.mark_price, "
+            "ph.unrealized_pnl, ph.margin, ph.leverage, ph.timestamp "
+            "FROM position_history ph "
+            "INNER JOIN (SELECT symbol, side, MAX(timestamp) AS mt FROM position_history GROUP BY symbol, side) m "
+            "ON ph.symbol=m.symbol AND ph.side=m.side AND ph.timestamp=m.mt "
+            "WHERE ABS(COALESCE(ph.quantity,0)) > 0 "
+            "AND ph.timestamp > datetime('now', 'localtime', '-5 minutes')"
+        )
+        pos_rows = cur.fetchall()
+        conn.close()
+        out["lines"].append(f"当前持仓 {len(pos_rows)} 个（来源：position_history 最新快照）")
+        for p in pos_rows:
+            out["lines"].append(f"  {p['symbol']:20s} {p['side']:5s}  "
+                                f"数量={p['quantity']}  未实现PnL={p['unrealized_pnl'] or 0:+.4f} U  "
+                                f"杠杆={p['leverage']}x  快照={p['timestamp']}")
+    except Exception as e:
+        out["lines"].append(f"⚠ position_history 查询失败：{e}")
+    return out
+
+
+def section_strategies(since: datetime) -> Dict[str, Any]:
+    """策略状态 + 各策略 filter_stats（拒绝原因）+ 24h 成交笔数。"""
+    out: Dict[str, Any] = {"ok": True, "lines": []}
+    state_dir = REPO_ROOT / "data" / "strategy_state"
+    state_files = sorted(state_dir.glob("*.json")) if state_dir.is_dir() else []
+    out["lines"].append(f"策略状态文件 {len(state_files)} 个（来源：data/strategy_state/*.json）")
+    for fp in state_files:
+        st = _read_json(fp)
+        if not st:
+            continue
+        fs = st.get("_filter_stats") or {}
+        if not fs:
+            continue
+        name = fp.stem
+        top = sorted(fs.items(), key=lambda kv: kv[1], reverse=True)[:5]
+        out["lines"].append(f"[{name}] filter_stats 共 {sum(fs.values())} 次拒绝")
+        for reason, cnt in top:
+            out["lines"].append(f"    {cnt:4d}  {reason}")
+
+    db = REPO_ROOT / "data" / "trading.db"
+    try:
+        conn = sqlite3.connect(str(db))
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT strategy_name, COUNT(*) AS n FROM trade_records "
+            "WHERE close_time >= ? GROUP BY strategy_name ORDER BY n DESC",
+            (since.strftime("%Y-%m-%d %H:%M:%S"),),
+        )
+        rows = cur.fetchall()
+        conn.close()
+        out["lines"].append("最近 24h 各策略成交笔数：" + "，".join(
+            f"{r['strategy_name'] or '-'}={r['n']}" for r in rows) or "（无）")
+    except Exception:
+        pass
+    return out
+
+
+def build_report() -> str:
+    now = datetime.now()
+    since = now - timedelta(hours=24)
+    lines: List[str] = []
+    lines.append(f"# OKX 量化交易系统 每日检查报告")
+    lines.append(f"")
+    lines.append(f"- 生成时间：{now.strftime('%Y-%m-%d %H:%M:%S')}")
+    lines.append(f"- 检查窗口：最近 24 小时（自 {since.strftime('%Y-%m-%d %H:%M:%S')}）")
+    lines.append("")
+
+    health = section_health()
+    lines.append("## 1. 引擎健康")
+    lines.extend(health["lines"])
+    lines.append("")
+
+    logs = section_logs(since)
+    lines.append("## 2. 日志错误统计（24h）")
+    lines.extend(logs["lines"])
+    lines.append("")
+
+    pnl = section_pnl(since)
+    lines.append("## 3. PnL 与持仓（24h）")
+    lines.extend(pnl["lines"])
+    lines.append("")
+
+    strat = section_strategies(since)
+    lines.append("## 4. 策略信号与拒绝原因（24h）")
+    lines.extend(strat["lines"])
+    lines.append("")
+
+    sections = {"引擎健康": health["ok"], "日志错误": logs["ok"],
+                "PnL持仓": pnl["ok"], "策略信号": strat["ok"]}
+    failed = [k for k, v in sections.items() if not v]
+    lines.append("## 5. 结论")
+    if failed:
+        lines.append(f"⚠ 异常区块：{', '.join(failed)}")
+    else:
+        lines.append("✅ 全部检查项正常")
+    lines.append("")
+    return "\n".join(lines), failed
+
+
+def main() -> int:
+    report, failed = build_report()
+    out_dir = REPO_ROOT / "data" / "reports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"daily_check_{datetime.now().strftime('%Y-%m-%d')}.md"
+    out_path.write_text(report, encoding="utf-8")
+    print(f"[daily_check] report -> {out_path}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

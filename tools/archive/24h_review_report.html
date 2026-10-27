@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OKX 量化交易 24 小时复盘报告</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&display=swap');
+  :root {
+    --bg: #0f1419;
+    --bg2: #1a2128;
+    --ink: #e1e6ea;
+    --muted: #8b96a3;
+    --rule: #2a3441;
+    --accent: #00d4aa;
+    --accent2: #ff4d6d;
+    --warn: #ffb84d;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 15px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+  .container { max-width: 960px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+  .report-header {
+    text-align: center;
+    padding: 3rem 0 2rem;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 2.5rem;
+  }
+  .report-header h1 {
+    font-size: 1.8rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    margin-bottom: 0.5rem;
+  }
+  .report-header .subtitle {
+    color: var(--muted);
+    font-size: 0.9rem;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .report-header .meta-row {
+    display: flex;
+    justify-content: center;
+    gap: 2rem;
+    margin-top: 1.5rem;
+    flex-wrap: wrap;
+  }
+  .report-header .meta-item {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .report-header .meta-item strong {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  section { margin-bottom: 3rem; }
+  h2 {
+    font-size: 1.25rem;
+    font-weight: 700;
+    margin-bottom: 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 2px solid var(--accent);
+    display: inline-block;
+  }
+  h3 {
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--accent);
+    margin: 1.5rem 0 0.75rem;
+  }
+  p { margin-bottom: 0.75rem; }
+  .muted { color: var(--muted); }
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 1rem;
+    margin: 1rem 0;
+  }
+  .stat-card {
+    background: var(--bg2);
+    border-radius: 6px;
+    padding: 1rem;
+    border-left: 3px solid var(--accent);
+  }
+  .stat-card.neg { border-left-color: var(--accent2); }
+  .stat-card.warn { border-left-color: var(--warn); }
+  .stat-card .label {
+    font-size: 0.75rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .stat-card .value {
+    font-size: 1.5rem;
+    font-weight: 700;
+    font-family: 'JetBrains Mono', monospace;
+    margin-top: 0.25rem;
+  }
+  .stat-card .value.pos { color: var(--accent); }
+  .stat-card .value.neg { color: var(--accent2); }
+  .stat-card .value.warn { color: var(--warn); }
+  .stat-card .source {
+    font-size: 0.65rem;
+    color: var(--muted);
+    font-family: 'JetBrains Mono', monospace;
+    margin-top: 0.25rem;
+  }
+  .table-wrap {
+    overflow-x: auto;
+    overflow-y: auto;
+    max-height: 500px;
+    border-radius: 6px;
+    margin: 1rem 0;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+  }
+  thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  th {
+    background: var(--bg2);
+    color: var(--muted);
+    font-weight: 600;
+    text-align: left;
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--rule);
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  td {
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--rule);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8rem;
+  }
+  tr:hover td { background: var(--bg2); }
+  td.pos { color: var(--accent); }
+  td.neg { color: var(--accent2); }
+  .callout {
+    background: var(--bg2);
+    border-left: 3px solid var(--accent);
+    border-radius: 0 4px 4px 0;
+    padding: 1rem 1.25rem;
+    margin: 1rem 0;
+  }
+  .callout.warn { border-left-color: var(--warn); }
+  .callout.crit { border-left-color: var(--accent2); }
+  .callout .title {
+    font-weight: 600;
+    font-size: 0.9rem;
+    margin-bottom: 0.5rem;
+  }
+  .chart-figure { margin: 1.5rem 0; }
+  .chart-figure figcaption {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--ink);
+    margin-bottom: 0.75rem;
+  }
+  .baseline {
+    font-size: 0.75rem;
+    color: var(--muted);
+    font-family: 'JetBrains Mono', monospace;
+    background: var(--bg2);
+    padding: 0.5rem 0.75rem;
+    border-radius: 4px;
+    margin-top: 0.5rem;
+  }
+  .baseline strong { color: var(--ink); }
+  .tag {
+    display: inline-block;
+    padding: 0.15rem 0.5rem;
+    border-radius: 3px;
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+  .tag.pos { background: rgba(0,212,170,0.15); color: var(--accent); }
+  .tag.neg { background: rgba(255,77,109,0.15); color: var(--accent2); }
+  .tag.warn { background: rgba(255,184,77,0.15); color: var(--warn); }
+  ul.action-list {
+    list-style: none;
+    padding: 0;
+  }
+  ul.action-list li {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--rule);
+    padding-left: 1.5rem;
+    position: relative;
+  }
+  ul.action-list li::before {
+    content: "▸";
+    position: absolute;
+    left: 0;
+    color: var(--accent);
+  }
+  @media print {
+    .table-wrap { max-height: none; overflow: visible; }
+  }
+  @media (max-width: 600px) {
+    .stat-grid { grid-template-columns: 1fr 1fr; }
+    .stat-card .value { font-size: 1.2rem; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header class="report-header">
+    <h1>OKX 量化交易 24 小时复盘报告</h1>
+    <p class="subtitle">24-Hour Trading Review &mdash; Grid Strategy Daily Recap</p>
+    <div class="meta-row">
+      <span class="meta-item">报告时段: <strong>2026-10-19 08:53 ~ 2026-10-20 08:53</strong></span>
+      <span class="meta-item">生成时间: <strong>2026-10-20 08:53:46</strong></span>
+    </div>
+  </header>
+
+  <!-- 1. 账户概况 -->
+  <section>
+    <h2>1. 账户概况</h2>
+    <p class="muted">最近 24 小时账户权益变化与资金使用情况。</p>
+
+    <div class="stat-grid">
+      <div class="stat-card">
+        <div class="label">期初权益 (USDT)</div>
+        <div class="value">536.21</div>
+        <div class="source">equity_curve 起始快照</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">期末权益 (USDT)</div>
+        <div class="value pos">538.52</div>
+        <div class="source">equity_curve 最新快照</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">24h 盈亏 (USDT)</div>
+        <div class="value pos">+2.31</div>
+        <div class="source">期末 - 期初</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">24h 收益率</div>
+        <div class="value pos">+0.43%</div>
+        <div class="source">盈亏 / 期初权益</div>
+      </div>
+      <div class="stat-card warn">
+        <div class="label">最大回撤率</div>
+        <div class="value warn">0.73%</div>
+        <div class="source">峰值 539.96 → 谷值 534.04 (3.96U)</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">保证金使用率</div>
+        <div class="value">14.88%</div>
+        <div class="source">avg(used_margin) / end_equity</div>
+      </div>
+    </div>
+
+    <h3>权益曲线</h3>
+    <figure class="chart-figure">
+      <figcaption>图 1: 24 小时权益变化曲线（含未实现盈亏）</figcaption>
+      <div id="chart-equity" style="width:100%;min-height:350px"></div>
+    </figure>
+
+    <div class="baseline">
+      <strong>判读</strong>: 24h 整体微盈 +2.31U (+0.43%)，最大回撤 0.73% 控制良好。权益在 10-19 22:00 达到峰值 ~539.96U，随后回落后在 10-20 08:22 再次触及高点。整体波动平稳，风控有效。
+    </div>
+  </section>
+
+  <!-- 2. 交易统计 -->
+  <section>
+    <h2>2. 交易统计</h2>
+    <p class="muted">本时段所有已平仓交易的汇总统计（trade_records WHERE status='closed'）。</p>
+
+    <div class="stat-grid">
+      <div class="stat-card">
+        <div class="label">总平仓笔数</div>
+        <div class="value">72</div>
+        <div class="source">trade_records closed</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">非零盈亏笔数</div>
+        <div class="value">30</div>
+        <div class="source">pnl != 0</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">实际胜率</div>
+        <div class="value pos">46.67%</div>
+        <div class="source">14胜 / 30笔(非零)</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">盈亏比</div>
+        <div class="value pos">1.60</div>
+        <div class="source">avg_win(0.49) / avg_loss(0.31)</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">总盈亏 (USDT)</div>
+        <div class="value pos">+1.96</div>
+        <div class="source">SUM(pnl)</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">平均每笔盈亏</div>
+        <div class="value pos">+0.027</div>
+        <div class="source">total_pnl / 72</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">最大单笔盈利</div>
+        <div class="value pos">+2.73</div>
+        <div class="source">MAX(pnl)</div>
+      </div>
+      <div class="stat-card neg">
+        <div class="label">最大单笔亏损</div>
+        <div class="value neg">-1.12</div>
+        <div class="source">MIN(pnl)</div>
+      </div>
+      <div class="stat-card neg">
+        <div class="label">最大连续亏损</div>
+        <div class="value neg">12 笔</div>
+        <div class="source">连续 pnl < 0 最长序列</div>
+      </div>
+      <div class="stat-card warn">
+        <div class="label">总手续费</div>
+        <div class="value warn">3.28 U</div>
+        <div class="source">SUM(fees)</div>
+      </div>
+    </div>
+
+    <div class="callout warn">
+      <div class="title">关键观察</div>
+      <p>72 笔平仓中仅 30 笔有非零盈亏（42 笔为 0），大量交易通过 ghost_close / orphaned_cleanup / recovered_close 等框架修复机制平仓。实际胜率 46.67%、盈亏比 1.60 表现尚可，但手续费 3.28U 几乎吞噬了全部净利润（1.96U），需关注交易频率与手续费占比。</p>
+    </div>
+  </section>
+
+  <!-- 3. 策略分层表现 -->
+  <section>
+    <h2>3. 策略分层表现</h2>
+    <p class="muted">本时段各策略盈亏对比。</p>
+
+    <figure class="chart-figure">
+      <figcaption>图 2: 各策略 24h 盈亏对比</figcaption>
+      <div id="chart-strategy" style="width:100%;min-height:280px"></div>
+    </figure>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>策略</th><th>笔数</th><th>胜率</th><th>总盈亏(U)</th><th>平均盈亏(U)</th><th>手续费(U)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>grid</td><td>70</td><td>18.57%</td>
+            <td class="pos">+2.1604</td><td class="pos">+0.0309</td><td>3.1104</td>
+          </tr>
+          <tr>
+            <td>sync</td><td>2</td><td>50.00%</td>
+            <td class="neg">-0.1976</td><td class="neg">-0.0988</td><td>0.1674</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="baseline">
+      <strong>分析</strong>: grid 策略贡献全部正收益（+2.16U），但胜率仅 18.57%（含零盈亏笔数）。考虑到 70 笔中大量为 ghost_close 修复平仓，实际有效交易的胜率应更高。手续费 3.11U 占 grid 毛利润的 144%，严重侵蚀利润。
+    </div>
+  </section>
+
+  <!-- 4. 币种表现 -->
+  <section>
+    <h2>4. 币种表现</h2>
+    <p class="muted">各交易币种盈亏分布。</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>币种</th><th>笔数</th><th>胜率</th><th>总盈亏(U)</th><th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>SUI-USDT-SWAP</td><td>34</td><td>26.47%</td>
+            <td class="pos">+2.2947</td><td><span class="tag pos">盈利</span></td>
+          </tr>
+          <tr>
+            <td>ETH-USDT-SWAP</td><td>17</td><td>23.53%</td>
+            <td class="pos">+1.8320</td><td><span class="tag pos">盈利</span></td>
+          </tr>
+          <tr>
+            <td>ARB-USDT-SWAP</td><td>5</td><td>0.00%</td>
+            <td>0.0000</td><td><span class="tag warn">持平</span></td>
+          </tr>
+          <tr>
+            <td>XRP-USDT-SWAP</td><td>16</td><td>6.25%</td>
+            <td class="neg">-2.1639</td><td><span class="tag neg">亏损</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout crit">
+      <div class="title">⚠ XRP 币种风险预警</div>
+      <p>XRP-USDT-SWAP 本时段 16 笔交易亏损 2.16U，胜率仅 6.25%（11 负 1 胜），是本时段最大亏损源。当前仍持有 <strong>10 个 XRP 空仓</strong>（合计约 290 张，保证金 ~110U），存在持续亏损风险。建议评估是否降低 XRP 仓位权重或暂停该币种交易。</p>
+    </div>
+  </section>
+
+  <!-- 5. 止损止盈分析 -->
+  <section>
+    <h2>5. 止损止盈与平仓原因分析</h2>
+    <p class="muted">分析平仓原因分布，评估止盈止损机制运行情况。</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>平仓原因</th><th>笔数</th><th>占比</th><th>总盈亏(U)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>ghost_close</td><td>30</td><td>41.7%</td>
+            <td class="pos">+2.7267</td>
+          </tr>
+          <tr>
+            <td>orphaned_cleanup</td><td>22</td><td>30.6%</td>
+            <td class="pos">+0.8529</td>
+          </tr>
+          <tr>
+            <td>recovered_close</td><td>18</td><td>25.0%</td>
+            <td class="neg">-1.6497</td>
+          </tr>
+          <tr>
+            <td>tp_tp1</td><td>1</td><td>1.4%</td>
+            <td class="pos">+0.3454</td>
+          </tr>
+          <tr>
+            <td>superseded_sync</td><td>1</td><td>1.4%</td>
+            <td class="neg">-0.3126</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout warn">
+      <div class="title">平仓机制异常</div>
+      <p>本时段 <strong>无任何止损触发</strong>（sl_count=0），仅 1 笔止盈（tp_tp1）。72 笔平仓中 70 笔（97%）通过框架修复机制（ghost_close / orphaned_cleanup / recovered_close）完成，而非正常止盈止损。这表明大量交易可能是历史遗留仓位被清理，或止盈止损规则未正常触发。recovered_close 的 18 笔累计亏损 1.65U，是主要亏损来源。</p>
+    </div>
+  </section>
+
+  <!-- 6. 风控指标 -->
+  <section>
+    <h2>6. 风控指标</h2>
+    <p class="muted">24 小时风控事件与系统健康度。</p>
+
+    <div class="stat-grid">
+      <div class="stat-card neg">
+        <div class="label">risk_events 总数</div>
+        <div class="value neg">1</div>
+        <div class="source">risk_events 表</div>
+      </div>
+      <div class="stat-card neg">
+        <div class="label">CRITICAL 级别</div>
+        <div class="value neg">1</div>
+        <div class="source">orphan_position</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">滑点超限率</div>
+        <div class="value pos">0.00%</div>
+        <div class="source">fill_quality exceeds_tolerance</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">平均绝对滑点</div>
+        <div class="value">0.027%</div>
+        <div class="source">fill_quality avg(abs_slippage)</div>
+      </div>
+    </div>
+
+    <div class="callout crit">
+      <div class="title">CRITICAL 风控事件详情</div>
+      <p><strong>时间</strong>: 2026-10-19 13:17:24</p>
+      <p><strong>类型</strong>: orphan_position（框架外持仓）</p>
+      <p><strong>详情</strong>: 检测到 SUI-USDT-SWAP short qty=250.0，不属于任何已注册策略(strategy=unknown)，存在失控风险。</p>
+      <p><strong>状态</strong>: 已处理（后续 ghost_close 清理）</p>
+    </div>
+
+    <div class="callout">
+      <div class="title">滑点分析</div>
+      <p>52 笔成交记录，平均绝对滑点 0.027%，最大 0.28%，超限率 0%。各币种滑点：</p>
+      <ul style="margin-left: 1.2rem; margin-top: 0.5rem;">
+        <li>ETH-USDT-SWAP: 0.053% (14笔) — 最高</li>
+        <li>SUI-USDT-SWAP: 0.028% (23笔)</li>
+        <li>XRP-USDT-SWAP: 0.002% (14笔) — 最低</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 7. 交易时段分布 -->
+  <section>
+    <h2>7. 交易时段分布</h2>
+    <p class="muted">按小时统计交易笔数与盈亏，识别最佳/最差交易时段。</p>
+
+    <figure class="chart-figure">
+      <figcaption>图 3: 24 小时各时段盈亏分布</figcaption>
+      <div id="chart-hourly" style="width:100%;min-height:350px"></div>
+    </figure>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>时段</th><th>笔数</th><th>盈亏(U)</th><th>胜率</th><th>评价</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>22时</td><td>4</td><td class="pos">+4.2556</td><td>75.0%</td><td><span class="tag pos">最佳</span></td></tr>
+          <tr><td>02时</td><td>4</td><td class="pos">+1.1923</td><td>75.0%</td><td><span class="tag pos">优秀</span></td></tr>
+          <tr><td>13时</td><td>7</td><td class="pos">+0.2224</td><td>42.9%</td><td><span class="tag pos">良好</span></td></tr>
+          <tr><td>04时</td><td>3</td><td class="pos">+0.2792</td><td>66.7%</td><td><span class="tag pos">良好</span></td></tr>
+          <tr><td>07时</td><td>14</td><td class="pos">+0.2034</td><td>7.1%</td><td><span class="tag warn">低胜率</span></td></tr>
+          <tr><td>08时</td><td>1</td><td class="pos">+0.0549</td><td>100%</td><td><span class="tag pos">良好</span></td></tr>
+          <tr><td>17时</td><td>19</td><td class="neg">-2.4310</td><td>0.0%</td><td><span class="tag neg">最差</span></td></tr>
+          <tr><td>15时</td><td>3</td><td class="neg">-0.8556</td><td>0.0%</td><td><span class="tag neg">亏损</span></td></tr>
+          <tr><td>14时</td><td>2</td><td class="neg">-0.9584</td><td>50.0%</td><td><span class="tag neg">亏损</span></td></tr>
+          <tr><td>其他</td><td>15</td><td>0.0000</td><td>—</td><td><span class="tag warn">持平</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout warn">
+      <div class="title">时段分析</div>
+      <p><strong>最佳时段</strong>: 22时（+4.26U，胜率75%）和 02时（+1.19U，胜率75%）— 欧美盘叠加时段表现最佳。</p>
+      <p><strong>最差时段</strong>: 17时（19笔，-2.43U，胜率0%）— 亚盘尾盘/欧盘开盘前，19笔全部亏损或持平，建议评估该时段是否应降低交易频率或暂停。</p>
+    </div>
+  </section>
+
+  <!-- 8. 当前持仓 -->
+  <section>
+    <h2>8. 当前持仓</h2>
+    <p class="muted">截至报告生成时的未平仓头寸。</p>
+
+    <div class="stat-grid">
+      <div class="stat-card">
+        <div class="label">持仓总数</div>
+        <div class="value">17</div>
+        <div class="source">trade_records status=open</div>
+      </div>
+      <div class="stat-card warn">
+        <div class="label">XRP 持仓数</div>
+        <div class="value warn">11</div>
+        <div class="source">占比 64.7%</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">总保证金</div>
+        <div class="value">~177 U</div>
+        <div class="source">SUM(margin)</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">主要方向</div>
+        <div class="value">SHORT</div>
+        <div class="source">16 short / 1 long</div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>币种</th><th>方向</th><th>数量</th><th>价格</th><th>杠杆</th><th>开仓时间</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>59</td><td>1.3008</td><td>5x</td><td>10-20 02:38</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>65</td><td>1.2968</td><td>5x</td><td>10-20 02:28</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>45</td><td>1.3013</td><td>5x</td><td>10-20 00:11</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>46</td><td>1.3009</td><td>5x</td><td>10-20 00:03</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>47</td><td>1.3034</td><td>5x</td><td>10-19 23:42</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>41</td><td>1.3053</td><td>5x</td><td>10-19 22:53</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>46</td><td>1.3010</td><td>5x</td><td>10-19 21:56</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>long</td><td>24</td><td>1.3009</td><td>5x</td><td>10-19 21:54</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>23</td><td>1.3013</td><td>5x</td><td>10-19 21:53</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>41</td><td>1.3130</td><td>5x</td><td>10-19 21:07</td></tr>
+          <tr><td>XRP-USDT-SWAP</td><td>short</td><td>45</td><td>1.3088</td><td>5x</td><td>10-19 20:14</td></tr>
+          <tr><td>SUI-USDT-SWAP</td><td>short</td><td>75</td><td>0.9947</td><td>3x</td><td>10-20 07:28</td></tr>
+          <tr><td>SUI-USDT-SWAP</td><td>short</td><td>29</td><td>0.9936</td><td>3x</td><td>10-20 08:20</td></tr>
+          <tr><td>ARB-USDT-SWAP</td><td>short</td><td>171</td><td>0.1974</td><td>4x</td><td>10-20 08:02</td></tr>
+          <tr><td>ARB-USDT-SWAP</td><td>short</td><td>176</td><td>0.1954</td><td>4x</td><td>10-20 08:24</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout crit">
+      <div class="title">⚠ 持仓集中度风险</div>
+      <p>XRP 占 17 个持仓中的 11 个（64.7%），且全部为 5x 杠杆空单，保证金约 110U。鉴于 XRP 本时段已亏损 2.16U，需警惕 XRP 反弹导致的集中爆仓风险。建议：(1) 降低 XRP 单币种仓位上限；(2) 考虑部分止损或对冲；(3) 增加币种分散度。</p>
+    </div>
+  </section>
+
+  <!-- 9. 改进建议 -->
+  <section>
+    <h2>9. 改进建议</h2>
+    <p class="muted">基于 24 小时数据得出的下一步优化方向。</p>
+
+    <div class="callout">
+      <div class="title">高优先级行动项</div>
+      <ul class="action-list">
+        <li><strong>XRP 持仓集中度过高</strong>：11 个 XRP 空仓（5x 杠杆）占总持仓 64.7%，且本时段 XRP 已亏 2.16U。建议立即降低 XRP 仓位上限至总持仓 30% 以内，或对部分 XRP 空仓设置止损。</li>
+        <li><strong>止盈止损机制未正常触发</strong>：72 笔平仓中仅 1 笔止盈、0 笔止损，97% 通过 ghost_close/orphaned_cleanup/recovered_close 修复机制平仓。需排查止盈止损规则为何未生效，recovered_close 的 18 笔亏损 1.65U 是主要亏损源。</li>
+        <li><strong>17 时段连续亏损</strong>：17 时 19 笔交易全部亏损（胜率 0%），建议在配置中对该时段设置交易冷却或降低开仓频率。</li>
+      </ul>
+    </div>
+
+    <div class="callout warn">
+      <div class="title">中优先级优化项</div>
+      <ul class="action-list">
+        <li><strong>手续费占比过高</strong>：手续费 3.28U 超过净利润 1.96U，手续费占毛利润 167%。建议优化交易频率，减少无意义的 ghost_close 修复平仓产生的手续费。</li>
+        <li><strong>orphan_position 风控事件</strong>：出现 1 次 SUI 框架外持仓（qty=250），虽已处理但需排查来源，防止类似失控持仓再次发生。</li>
+        <li><strong>最大连续亏损 12 笔</strong>：连续亏损序列较长，建议增加连续亏损熔断机制，达到 N 笔连续亏损后暂停该策略/币种交易。</li>
+      </ul>
+    </div>
+
+    <div class="callout">
+      <div class="title">低优先级观察项</div>
+      <ul class="action-list">
+        <li>ETH 滑点最高（0.053%），可考虑优化 ETH 的下单执行策略或降低单笔规模。</li>
+        <li>22 时和 02 时表现最佳，可考虑在这些时段适当增加仓位权重。</li>
+        <li>整体收益率 +0.43%、最大回撤 0.73%，风险收益比尚可，可在解决上述问题后逐步放大仓位。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 附录 -->
+  <section>
+    <h2>附录：数据来源与说明</h2>
+    <div class="baseline">
+      <strong>数据源</strong>: data/trading.db (SQLite)<br>
+      <strong>交易表</strong>: trade_records (status='closed', close_time 在 24h 内)<br>
+      <strong>权益表</strong>: equity_curve (1894 条采样记录)<br>
+      <strong>风控表</strong>: risk_events, fill_quality<br>
+      <strong>胜率说明</strong>: 表格中"胜率"为 pnl>0 笔数 / 总笔数（含零盈亏），实际有效胜率 46.67% = 14胜 / 30笔(非零盈亏)。
+    </div>
+  </section>
+
+</div>
+
+<script src="./24h-review-template/_shared/js/echarts.min.js"></script>
+<script>
+// 权益曲线数据
+const equityData = [{"ts": "2026-10-19T08:54:00.022454", "equity": 536.21, "unrealized": -0.63}, {"ts": "2026-10-19T09:00:08.924426", "equity": 536.23, "unrealized": -0.6}, {"ts": "2026-10-19T09:06:24.568198", "equity": 536.13, "unrealized": -0.72}, {"ts": "2026-10-19T09:12:37.019508", "equity": 536.02, "unrealized": -0.82}, {"ts": "2026-10-19T09:19:12.247861", "equity": 536.04, "unrealized": -0.79}, {"ts": "2026-10-19T09:26:17.373594", "equity": 535.98, "unrealized": -0.86}, {"ts": "2026-10-19T09:32:26.637415", "equity": 535.93, "unrealized": -0.93}, {"ts": "2026-10-19T09:38:39.161301", "equity": 536.02, "unrealized": -0.86}, {"ts": "2026-10-19T09:44:49.981969", "equity": 535.86, "unrealized": -1.01}, {"ts": "2026-10-19T09:51:01.984427", "equity": 535.96, "unrealized": -0.91}, {"ts": "2026-10-19T09:57:17.193782", "equity": 535.97, "unrealized": -0.9}, {"ts": "2026-10-19T10:03:28.382805", "equity": 535.9, "unrealized": -0.95}, {"ts": "2026-10-19T10:09:46.029531", "equity": 535.83, "unrealized": -1.02}, {"ts": "2026-10-19T10:16:02.351277", "equity": 537.39, "unrealized": 0.54}, {"ts": "2026-10-19T10:22:13.627304", "equity": 536.07, "unrealized": -0.79}, {"ts": "2026-10-19T10:28:49.714512", "equity": 536.15, "unrealized": -0.7}, {"ts": "2026-10-19T10:36:18.279780", "equity": 536.14, "unrealized": -0.71}, {"ts": "2026-10-19T10:42:30.681906", "equity": 535.94, "unrealized": -0.91}, {"ts": "2026-10-19T10:49:31.134167", "equity": 535.65, "unrealized": -1.2}, {"ts": "2026-10-19T10:55:37.552759", "equity": 535.83, "unrealized": -1.02}, {"ts": "2026-10-19T11:01:49.186423", "equity": 535.92, "unrealized": -0.93}, {"ts": "2026-10-19T11:07:00.942905", "equity": 535.87, "unrealized": -0.94}, {"ts": "2026-10-19T11:14:21.970015", "equity": 535.81, "unrealized": -1.01}, {"ts": "2026-10-19T11:19:48.995178", "equity": 536.21, "unrealized": -0.6}, {"ts": "2026-10-19T11:25:43.669222", "equity": 536.36, "unrealized": -0.43}, {"ts": "2026-10-19T11:33:58.758188", "equity": 536.23, "unrealized": -0.56}, {"ts": "2026-10-19T11:40:10.614457", "equity": 536.33, "unrealized": -0.46}, {"ts": "2026-10-19T11:46:21.967673", "equity": 536.57, "unrealized": -0.24}, {"ts": "2026-10-19T11:52:30.973753", "equity": 536.37, "unrealized": -0.42}, {"ts": "2026-10-19T11:59:06.432664", "equity": 536.48, "unrealized": -0.31}, {"ts": "2026-10-19T12:04:19.001837", "equity": 536.75, "unrealized": -0.03}, {"ts": "2026-10-19T12:10:27.439727", "equity": 536.25, "unrealized": -0.53}, {"ts": "2026-10-19T12:16:39.819162", "equity": 536.58, "unrealized": -0.21}, {"ts": "2026-10-19T12:22:52.278641", "equity": 536.41, "unrealized": -0.38}, {"ts": "2026-10-19T12:29:06.446842", "equity": 536.83, "unrealized": 0.04}, {"ts": "2026-10-19T12:41:15.052935", "equity": 536.1, "unrealized": -0.7}, {"ts": "2026-10-19T12:47:30.055699", "equity": 535.48, "unrealized": -1.32}, {"ts": "2026-10-19T12:55:23.926489", "equity": 535.65, "unrealized": -1.15}, {"ts": "2026-10-19T13:01:57.747002", "equity": 536.21, "unrealized": -0.52}, {"ts": "2026-10-19T13:07:07.599392", "equity": 536.18, "unrealized": -0.6}, {"ts": "2026-10-19T13:12:59.795784", "equity": 536.05, "unrealized": -0.71}, {"ts": "2026-10-19T13:19:19.405064", "equity": 536.02, "unrealized": -0.91}, {"ts": "2026-10-19T13:24:49.146923", "equity": 536.03, "unrealized": -0.88}, {"ts": "2026-10-19T13:30:53.847246", "equity": 535.8, "unrealized": -1.11}, {"ts": "2026-10-19T13:37:03.097314", "equity": 535.8, "unrealized": -1.11}, {"ts": "2026-10-19T13:43:13.727098", "equity": 535.78, "unrealized": -1.13}, {"ts": "2026-10-19T13:49:21.524660", "equity": 535.76, "unrealized": -1.15}, {"ts": "2026-10-19T13:55:36.015050", "equity": 535.64, "unrealized": -1.27}, {"ts": "2026-10-19T14:01:47.457984", "equity": 535.47, "unrealized": -1.45}, {"ts": "2026-10-19T14:57:07.946411", "equity": 535.92, "unrealized": -0.73}, {"ts": "2026-10-19T15:02:39.939361", "equity": 535.98, "unrealized": -0.57}, {"ts": "2026-10-19T15:08:51.142270", "equity": 535.55, "unrealized": -0.88}, {"ts": "2026-10-19T15:15:03.531331", "equity": 535.66, "unrealized": -0.7}, {"ts": "2026-10-19T15:21:29.047990", "equity": 535.53, "unrealized": -0.71}, {"ts": "2026-10-19T15:27:49.154341", "equity": 535.45, "unrealized": -0.65}, {"ts": "2026-10-19T15:33:57.044456", "equity": 535.1, "unrealized": -0.89}, {"ts": "2026-10-19T15:40:05.304740", "equity": 534.7, "unrealized": -0.28}, {"ts": "2026-10-19T15:45:50.941940", "equity": 534.52, "unrealized": -0.38}, {"ts": "2026-10-19T15:51:22.514020", "equity": 534.77, "unrealized": -0.09}, {"ts": "2026-10-19T15:57:29.349992", "equity": 535.04, "unrealized": 0.2}, {"ts": "2026-10-19T16:03:39.437290", "equity": 535.25, "unrealized": 0.38}, {"ts": "2026-10-19T16:08:46.907537", "equity": 535.58, "unrealized": 0.69}, {"ts": "2026-10-19T16:14:53.007575", "equity": 535.25, "unrealized": 0.33}, {"ts": "2026-10-19T16:20:07.518500", "equity": 534.44, "unrealized": -0.41}, {"ts": "2026-10-19T16:26:14.192903", "equity": 534.53, "unrealized": -0.28}, {"ts": "2026-10-19T16:32:22.204710", "equity": 534.82, "unrealized": 0.03}, {"ts": "2026-10-19T16:38:29.621670", "equity": 534.56, "unrealized": -0.22}, {"ts": "2026-10-19T16:44:37.038536", "equity": 534.55, "unrealized": -0.18}, {"ts": "2026-10-19T16:52:23.527425", "equity": 534.72, "unrealized": 0.0}, {"ts": "2026-10-19T16:57:53.536395", "equity": 534.73, "unrealized": 0.04}, {"ts": "2026-10-19T17:04:04.100775", "equity": 534.74, "unrealized": 0.06}, {"ts": "2026-10-19T17:09:11.962918", "equity": 534.51, "unrealized": 0.05}, {"ts": "2026-10-19T17:15:23.009728", "equity": 534.54, "unrealized": 0.1}, {"ts": "2026-10-19T17:21:30.374086", "equity": 534.34, "unrealized": -0.09}, {"ts": "2026-10-19T17:27:41.863035", "equity": 534.31, "unrealized": -0.08}, {"ts": "2026-10-19T17:33:52.121301", "equity": 534.27, "unrealized": -0.08}, {"ts": "2026-10-19T17:40:02.054519", "equity": 534.25, "unrealized": -0.05}, {"ts": "2026-10-19T17:45:10.523767", "equity": 534.1, "unrealized": -0.01}, {"ts": "2026-10-19T17:55:20.725942", "equity": 534.1, "unrealized": 0}, {"ts": "2026-10-19T18:04:27.621661", "equity": 534.09, "unrealized": 0}, {"ts": "2026-10-19T18:09:37.305212", "equity": 534.21, "unrealized": 0.15}, {"ts": "2026-10-19T18:16:55.196118", "equity": 534.31, "unrealized": 0.26}, {"ts": "2026-10-19T18:24:25.637215", "equity": 534.66, "unrealized": 0.59}, {"ts": "2026-10-19T18:31:51.546318", "equity": 535.38, "unrealized": 1.31}, {"ts": "2026-10-19T18:37:54.429314", "equity": 535.4, "unrealized": 1.33}, {"ts": "2026-10-19T18:44:01.809522", "equity": 534.74, "unrealized": 0.67}, {"ts": "2026-10-19T18:50:09.319577", "equity": 534.96, "unrealized": 0.9}, {"ts": "2026-10-19T18:56:14.131434", "equity": 534.79, "unrealized": 0.72}, {"ts": "2026-10-19T19:02:21.500486", "equity": 535.04, "unrealized": 0.97}, {"ts": "2026-10-19T19:08:28.640656", "equity": 535.36, "unrealized": 1.3}, {"ts": "2026-10-19T19:15:40.336216", "equity": 535.63, "unrealized": 1.55}, {"ts": "2026-10-19T19:22:21.081800", "equity": 535.49, "unrealized": 1.42}, {"ts": "2026-10-19T19:28:27.811504", "equity": 535.38, "unrealized": 1.31}, {"ts": "2026-10-19T19:35:37.339507", "equity": 535.77, "unrealized": 1.72}, {"ts": "2026-10-19T19:42:08.411902", "equity": 535.49, "unrealized": 1.44}, {"ts": "2026-10-19T19:48:21.320636", "equity": 535.4, "unrealized": 1.34}, {"ts": "2026-10-19T19:54:27.946116", "equity": 535.14, "unrealized": 1.08}, {"ts": "2026-10-19T20:00:35.954757", "equity": 535.21, "unrealized": 1.16}, {"ts": "2026-10-19T20:06:47.833692", "equity": 535.03, "unrealized": 0.98}, {"ts": "2026-10-19T20:12:58.288637", "equity": 535.17, "unrealized": 1.13}, {"ts": "2026-10-19T20:18:12.153204", "equity": 534.88, "unrealized": 0.85}, {"ts": "2026-10-19T20:24:19.659550", "equity": 534.94, "unrealized": 0.91}, {"ts": "2026-10-19T20:30:27.126544", "equity": 534.89, "unrealized": 0.85}, {"ts": "2026-10-19T20:37:06.889535", "equity": 534.63, "unrealized": 0.59}, {"ts": "2026-10-19T20:48:48.333320", "equity": 534.98, "unrealized": 0.94}, {"ts": "2026-10-19T20:55:01.773999", "equity": 535.02, "unrealized": 0.98}, {"ts": "2026-10-19T21:01:18.807959", "equity": 534.87, "unrealized": 0.83}, {"ts": "2026-10-19T21:06:32.421100", "equity": 534.45, "unrealized": 0.39}, {"ts": "2026-10-19T21:12:40.731316", "equity": 535.02, "unrealized": 0.99}, {"ts": "2026-10-19T21:17:47.227146", "equity": 535.24, "unrealized": 1.21}, {"ts": "2026-10-19T21:24:05.592594", "equity": 534.71, "unrealized": 0.68}, {"ts": "2026-10-19T21:30:22.252950", "equity": 535.52, "unrealized": 1.47}, {"ts": "2026-10-19T21:36:31.523921", "equity": 536.04, "unrealized": 2.03}, {"ts": "2026-10-19T21:42:51.569385", "equity": 536.82, "unrealized": 2.79}, {"ts": "2026-10-19T21:49:01.773058", "equity": 536.2, "unrealized": 2.19}, {"ts": "2026-10-19T21:54:40.599768", "equity": 537.45, "unrealized": 3.43}, {"ts": "2026-10-19T21:59:26.135722", "equity": 537.63, "unrealized": 2.62}, {"ts": "2026-10-19T22:01:36.796919", "equity": 538.0, "unrealized": 1.37}, {"ts": "2026-10-19T22:02:57.202307", "equity": 538.25, "unrealized": 0.87}, {"ts": "2026-10-19T22:04:27.654935", "equity": 538.34, "unrealized": 0.53}, {"ts": "2026-10-19T22:08:45.663621", "equity": 538.29, "unrealized": 0.48}, {"ts": "2026-10-19T22:14:58.067888", "equity": 538.16, "unrealized": 0.38}, {"ts": "2026-10-19T22:20:06.136845", "equity": 537.97, "unrealized": 0.2}, {"ts": "2026-10-19T22:26:17.393392", "equity": 538.41, "unrealized": 0.68}, {"ts": "2026-10-19T22:32:38.355497", "equity": 538.62, "unrealized": 0.9}, {"ts": "2026-10-19T22:38:53.232629", "equity": 538.34, "unrealized": 0.61}, {"ts": "2026-10-19T22:45:04.770509", "equity": 538.04, "unrealized": 0.3}, {"ts": "2026-10-19T22:50:17.565032", "equity": 538.11, "unrealized": 0.37}, {"ts": "2026-10-19T22:56:32.810251", "equity": 537.88, "unrealized": 0.16}, {"ts": "2026-10-19T23:02:42.691511", "equity": 537.81, "unrealized": 0.07}, {"ts": "2026-10-19T23:08:55.187358", "equity": 537.81, "unrealized": 0.06}, {"ts": "2026-10-19T23:15:10.263823", "equity": 537.86, "unrealized": 0.09}, {"ts": "2026-10-19T23:21:23.744146", "equity": 537.34, "unrealized": -0.48}, {"ts": "2026-10-19T23:27:41.761568", "equity": 536.95, "unrealized": -0.8}, {"ts": "2026-10-19T23:33:54.175646", "equity": 538.12, "unrealized": 0.38}, {"ts": "2026-10-19T23:40:11.580589", "equity": 538.5, "unrealized": 0.79}, {"ts": "2026-10-19T23:46:27.488077", "equity": 538.81, "unrealized": 1.07}, {"ts": "2026-10-19T23:52:47.167197", "equity": 539.03, "unrealized": 1.29}, {"ts": "2026-10-19T23:59:02.807283", "equity": 539.34, "unrealized": 1.6}, {"ts": "2026-10-20T00:04:14.019333", "equity": 539.57, "unrealized": 1.83}, {"ts": "2026-10-20T00:10:26.177486", "equity": 538.58, "unrealized": 0.85}, {"ts": "2026-10-20T00:16:45.801332", "equity": 537.93, "unrealized": 0.18}, {"ts": "2026-10-20T00:23:04.094159", "equity": 538.68, "unrealized": 0.93}, {"ts": "2026-10-20T00:29:19.095380", "equity": 537.98, "unrealized": 0.22}, {"ts": "2026-10-20T00:35:38.543889", "equity": 538.22, "unrealized": 0.46}, {"ts": "2026-10-20T00:41:55.148029", "equity": 538.09, "unrealized": 0.32}, {"ts": "2026-10-20T00:48:09.323331", "equity": 538.61, "unrealized": 0.82}, {"ts": "2026-10-20T00:54:23.177107", "equity": 538.03, "unrealized": 0.23}, {"ts": "2026-10-20T01:00:31.281816", "equity": 538.37, "unrealized": 0.55}, {"ts": "2026-10-20T01:05:43.199588", "equity": 538.15, "unrealized": 0.33}, {"ts": "2026-10-20T01:11:54.856885", "equity": 538.63, "unrealized": 0.82}, {"ts": "2026-10-20T01:18:22.606763", "equity": 538.12, "unrealized": 0.3}, {"ts": "2026-10-20T01:24:37.288816", "equity": 538.52, "unrealized": 0.7}, {"ts": "2026-10-20T01:31:04.309631", "equity": 538.84, "unrealized": 1.03}, {"ts": "2026-10-20T01:37:18.312976", "equity": 538.79, "unrealized": 1.01}, {"ts": "2026-10-20T01:43:33.749214", "equity": 538.5, "unrealized": 0.71}, {"ts": "2026-10-20T01:49:51.143138", "equity": 539.42, "unrealized": 1.64}, {"ts": "2026-10-20T01:56:05.899388", "equity": 539.42, "unrealized": 1.67}, {"ts": "2026-10-20T02:02:22.859995", "equity": 538.18, "unrealized": 0.42}, {"ts": "2026-10-20T02:08:35.510080", "equity": 537.94, "unrealized": 0.19}, {"ts": "2026-10-20T02:14:54.100880", "equity": 538.5, "unrealized": 0.74}, {"ts": "2026-10-20T02:19:03.041376", "equity": 538.66, "unrealized": 0.3}, {"ts": "2026-10-20T02:25:21.243719", "equity": 539.11, "unrealized": 0.75}, {"ts": "2026-10-20T02:31:32.028963", "equity": 538.95, "unrealized": 0.6}, {"ts": "2026-10-20T02:37:42.665847", "equity": 538.88, "unrealized": 0.53}, {"ts": "2026-10-20T02:43:56.404388", "equity": 538.28, "unrealized": -0.05}, {"ts": "2026-10-20T02:50:09.506216", "equity": 538.01, "unrealized": -0.32}, {"ts": "2026-10-20T02:56:27.719084", "equity": 537.86, "unrealized": -0.48}, {"ts": "2026-10-20T03:02:38.051761", "equity": 538.4, "unrealized": 0.1}, {"ts": "2026-10-20T03:07:46.784705", "equity": 538.55, "unrealized": 0.23}, {"ts": "2026-10-20T03:14:00.626630", "equity": 538.55, "unrealized": 0.25}, {"ts": "2026-10-20T03:20:10.572231", "equity": 538.38, "unrealized": 0.06}, {"ts": "2026-10-20T03:26:22.417267", "equity": 538.24, "unrealized": -0.09}, {"ts": "2026-10-20T03:32:33.495029", "equity": 538.59, "unrealized": 0.28}, {"ts": "2026-10-20T03:38:42.047516", "equity": 538.42, "unrealized": 0.1}, {"ts": "2026-10-20T03:44:54.755790", "equity": 538.27, "unrealized": -0.06}, {"ts": "2026-10-20T03:51:07.015264", "equity": 538.92, "unrealized": 0.58}, {"ts": "2026-10-20T03:57:24.789016", "equity": 538.85, "unrealized": 0.53}, {"ts": "2026-10-20T04:03:41.227117", "equity": 538.19, "unrealized": -0.11}, {"ts": "2026-10-20T04:09:58.350335", "equity": 538.47, "unrealized": 0.16}, {"ts": "2026-10-20T04:16:14.587092", "equity": 538.23, "unrealized": -0.08}, {"ts": "2026-10-20T04:22:26.042209", "equity": 538.21, "unrealized": -0.08}, {"ts": "2026-10-20T04:28:33.761274", "equity": 538.28, "unrealized": 0.0}, {"ts": "2026-10-20T04:34:48.547917", "equity": 538.28, "unrealized": 0.0}, {"ts": "2026-10-20T04:41:04.275030", "equity": 538.38, "unrealized": 0.12}, {"ts": "2026-10-20T04:48:33.687329", "equity": 538.42, "unrealized": 0.17}, {"ts": "2026-10-20T04:54:46.081638", "equity": 538.55, "unrealized": 0.27}, {"ts": "2026-10-20T05:00:55.209985", "equity": 538.28, "unrealized": -0.0}, {"ts": "2026-10-20T05:07:04.403869", "equity": 538.34, "unrealized": 0.06}, {"ts": "2026-10-20T05:13:12.984458", "equity": 538.14, "unrealized": -0.14}, {"ts": "2026-10-20T05:19:20.635885", "equity": 538.19, "unrealized": -0.08}, {"ts": "2026-10-20T05:25:32.528241", "equity": 537.84, "unrealized": -0.42}, {"ts": "2026-10-20T05:30:40.018860", "equity": 538.06, "unrealized": -0.2}, {"ts": "2026-10-20T05:35:48.922591", "equity": 538.43, "unrealized": 0.17}, {"ts": "2026-10-20T05:42:00.916757", "equity": 538.28, "unrealized": 0.0}, {"ts": "2026-10-20T05:48:14.097407", "equity": 538.39, "unrealized": 0.1}, {"ts": "2026-10-20T05:54:27.379009", "equity": 538.55, "unrealized": 0.27}, {"ts": "2026-10-20T06:00:39.455402", "equity": 538.09, "unrealized": -0.18}, {"ts": "2026-10-20T06:06:48.710089", "equity": 537.44, "unrealized": -0.84}, {"ts": "2026-10-20T06:12:51.983528", "equity": 537.29, "unrealized": -0.98}, {"ts": "2026-10-20T06:18:14.453085", "equity": 536.26, "unrealized": -2.0}, {"ts": "2026-10-20T06:24:27.182572", "equity": 537.06, "unrealized": -1.21}, {"ts": "2026-10-20T06:30:45.678814", "equity": 537.26, "unrealized": -0.99}, {"ts": "2026-10-20T06:37:13.557207", "equity": 537.21, "unrealized": -1.05}, {"ts": "2026-10-20T06:43:32.570839", "equity": 537.43, "unrealized": -0.84}, {"ts": "2026-10-20T06:50:25.560088", "equity": 537.41, "unrealized": -0.86}, {"ts": "2026-10-20T06:56:40.340479", "equity": 537.43, "unrealized": -0.86}, {"ts": "2026-10-20T07:02:55.405212", "equity": 537.34, "unrealized": -0.93}, {"ts": "2026-10-20T07:09:07.549332", "equity": 537.71, "unrealized": -0.58}, {"ts": "2026-10-20T07:15:18.828780", "equity": 537.69, "unrealized": -0.6}, {"ts": "2026-10-20T07:20:29.509820", "equity": 537.28, "unrealized": -1.0}, {"ts": "2026-10-20T07:25:41.312195", "equity": 537.01, "unrealized": -1.77}, {"ts": "2026-10-20T07:30:02.708436", "equity": 537.38, "unrealized": -1.09}, {"ts": "2026-10-20T07:35:00.579538", "equity": 536.99, "unrealized": -1.48}, {"ts": "2026-10-20T07:41:13.732410", "equity": 537.04, "unrealized": -1.43}, {"ts": "2026-10-20T07:48:42.869563", "equity": 537.16, "unrealized": -1.31}, {"ts": "2026-10-20T07:54:53.019946", "equity": 537.48, "unrealized": -1.01}, {"ts": "2026-10-20T08:01:06.646470", "equity": 537.65, "unrealized": -0.88}, {"ts": "2026-10-20T08:04:38.670727", "equity": 537.66, "unrealized": -0.65}, {"ts": "2026-10-20T08:08:30.683829", "equity": 538.4, "unrealized": 0.16}, {"ts": "2026-10-20T08:12:37.951325", "equity": 538.73, "unrealized": 0.46}, {"ts": "2026-10-20T08:17:41.325866", "equity": 539.45, "unrealized": 1.14}, {"ts": "2026-10-20T08:22:56.725084", "equity": 539.96, "unrealized": 1.65}, {"ts": "2026-10-20T08:29:06.747604", "equity": 539.15, "unrealized": 0.86}, {"ts": "2026-10-20T08:35:19.479198", "equity": 538.97, "unrealized": 0.68}, {"ts": "2026-10-20T08:41:31.728914", "equity": 538.72, "unrealized": 0.42}, {"ts": "2026-10-20T08:47:41.287126", "equity": 539.22, "unrealized": 0.93}];
+
+// 权益曲线图
+const equityChart = echarts.init(document.getElementById('chart-equity'));
+equityChart.setOption({
+  backgroundColor: 'transparent',
+  tooltip: {
+    trigger: 'axis',
+    backgroundColor: '#1a2128',
+    borderColor: '#2a3441',
+    textStyle: { color: '#e1e6ea' }
+  },
+  grid: { left: 60, right: 30, top: 30, bottom: 40 },
+  xAxis: {
+    type: 'category',
+    data: equityData.map(d => d.ts.slice(11, 16)),
+    axisLine: { lineStyle: { color: '#2a3441' } },
+    axisLabel: { color: '#8b96a3', fontSize: 10 }
+  },
+  yAxis: {
+    type: 'value',
+    min: 533,
+    max: 541,
+    axisLine: { lineStyle: { color: '#2a3441' } },
+    axisLabel: { color: '#8b96a3' },
+    splitLine: { lineStyle: { color: '#2a3441', type: 'dashed' } }
+  },
+  series: [{
+    name: '账户权益',
+    type: 'line',
+    data: equityData.map(d => d.equity),
+    smooth: true,
+    symbol: 'none',
+    lineStyle: { color: '#00d4aa', width: 2 },
+    areaStyle: {
+      color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+        { offset: 0, color: 'rgba(0,212,170,0.3)' },
+        { offset: 1, color: 'rgba(0,212,170,0)' }
+      ])
+    }
+  }]
+});
+
+// 策略盈亏图
+const stratChart = echarts.init(document.getElementById('chart-strategy'));
+stratChart.setOption({
+  backgroundColor: 'transparent',
+  tooltip: {
+    trigger: 'axis',
+    backgroundColor: '#1a2128',
+    borderColor: '#2a3441',
+    textStyle: { color: '#e1e6ea' }
+  },
+  grid: { left: 60, right: 30, top: 30, bottom: 40 },
+  xAxis: {
+    type: 'category',
+    data: ['grid', 'sync'],
+    axisLine: { lineStyle: { color: '#2a3441' } },
+    axisLabel: { color: '#8b96a3' }
+  },
+  yAxis: {
+    type: 'value',
+    axisLine: { lineStyle: { color: '#2a3441' } },
+    axisLabel: { color: '#8b96a3' },
+    splitLine: { lineStyle: { color: '#2a3441', type: 'dashed' } }
+  },
+  series: [{
+    name: '总盈亏 (U)',
+    type: 'bar',
+    data: [
+      { value: 2.1604, itemStyle: { color: '#00d4aa' } },
+      { value: -0.1976, itemStyle: { color: '#ff4d6d' } }
+    ],
+    barWidth: '40%',
+    label: {
+      show: true,
+      position: 'top',
+      color: '#e1e6ea',
+      formatter: '{c} U'
+    }
+  }]
+});
+
+// 时段分布图
+const hourlyData = [{"hour": 2, "count": 4, "pnl": 1.1923, "wins": 3, "win_rate": 75.0}, {"hour": 3, "count": 1, "pnl": 0, "wins": 0, "win_rate": 0.0}, {"hour": 4, "count": 3, "pnl": 0.2792, "wins": 2, "win_rate": 66.67}, {"hour": 5, "count": 2, "pnl": 0, "wins": 0, "win_rate": 0.0}, {"hour": 7, "count": 14, "pnl": 0.2034, "wins": 1, "win_rate": 7.14}, {"hour": 8, "count": 1, "pnl": 0.0549, "wins": 1, "win_rate": 100.0}, {"hour": 11, "count": 1, "pnl": 0, "wins": 0, "win_rate": 0.0}, {"hour": 13, "count": 7, "pnl": 0.2224, "wins": 3, "win_rate": 42.86}, {"hour": 14, "count": 2, "pnl": -0.9584, "wins": 1, "win_rate": 50.0}, {"hour": 15, "count": 3, "pnl": -0.8556, "wins": 0, "win_rate": 0.0}, {"hour": 16, "count": 4, "pnl": 0, "wins": 0, "win_rate": 0.0}, {"hour": 17, "count": 19, "pnl": -2.431, "wins": 0, "win_rate": 0.0}, {"hour": 19, "count": 2, "pnl": 0, "wins": 0, "win_rate": 0.0}, {"hour": 20, "count": 5, "pnl": 0, "wins": 0, "win_rate": 0.0}, {"hour": 22, "count": 4, "pnl": 4.2556, "wins": 3, "win_rate": 75.0}];
+const hourlyChart = echarts.init(document.getElementById('chart-hourly'));
+hourlyChart.setOption({
+  backgroundColor: 'transparent',
+  tooltip: {
+    trigger: 'axis',
+    backgroundColor: '#1a2128',
+    borderColor: '#2a3441',
+    textStyle: { color: '#e1e6ea' }
+  },
+  legend: {
+    data: ['盈亏(U)', '交易笔数'],
+    textStyle: { color: '#8b96a3' },
+    top: 0
+  },
+  grid: { left: 60, right: 60, top: 40, bottom: 40 },
+  xAxis: {
+    type: 'category',
+    data: hourlyData.map(d => d.hour + '时'),
+    axisLine: { lineStyle: { color: '#2a3441' } },
+    axisLabel: { color: '#8b96a3', fontSize: 10 }
+  },
+  yAxis: [
+    {
+      type: 'value',
+      name: '盈亏(U)',
+      axisLine: { lineStyle: { color: '#2a3441' } },
+      axisLabel: { color: '#8b96a3' },
+      splitLine: { lineStyle: { color: '#2a3441', type: 'dashed' } }
+    },
+    {
+      type: 'value',
+      name: '笔数',
+      axisLine: { lineStyle: { color: '#2a3441' } },
+      axisLabel: { color: '#8b96a3' },
+      splitLine: { show: false }
+    }
+  ],
+  series: [
+    {
+      name: '盈亏(U)',
+      type: 'bar',
+      data: hourlyData.map(d => ({
+        value: d.pnl,
+        itemStyle: { color: d.pnl >= 0 ? '#00d4aa' : '#ff4d6d' }
+      })),
+      barWidth: '50%'
+    },
+    {
+      name: '交易笔数',
+      type: 'line',
+      yAxisIndex: 1,
+      data: hourlyData.map(d => d.count),
+      smooth: true,
+      symbol: 'circle',
+      symbolSize: 6,
+      lineStyle: { color: '#ffb84d', width: 2 },
+      itemStyle: { color: '#ffb84d' }
+    }
+  ]
+});
+
+window.addEventListener('resize', () => {
+  equityChart.resize();
+  stratChart.resize();
+  hourlyChart.resize();
+});
+</script>
+</body>
+</html>

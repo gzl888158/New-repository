@@ -31,14 +31,14 @@ from typing import Dict, List, Tuple
 # 生产包目录（tests/scripts/examples/alembic/backups 不计入生产口径）
 PRODUCTION_DIRS = [
     "analysis", "app", "backtest", "configs", "core", "data", "decision", "eval",
-    "execution", "live", "market_data", "monitoring", "review", "risk", "sandbox",
-    "services", "strategies", "utils",
+    "execution", "kernel", "live", "market_data", "monitoring", "review", "risk",
+    "sandbox", "services", "strategies", "utils",
 ]
 # 根目录生产入口（下划线前缀的临时探查脚本自动排除）
 ROOT_ENTRY_GLOB = "*.py"
 ROOT_ENTRY_EXCLUDE_PREFIX = "_"
-# 根目录一次性验证脚本（非生产，不带下划线前缀，显式排除）
-ROOT_ENTRY_EXCLUDE_FILES = {"verify_three_layer_fix.py"}
+# 根目录一次性验证脚本已归档至 tools/archive/
+ROOT_ENTRY_EXCLUDE_FILES: set[str] = set()
 
 FUNC_SOFT_LIMIT = 150       # 新函数达到此行数即违规；存量仅冻结
 BASELINE_NAME = "complexity_baseline.json"

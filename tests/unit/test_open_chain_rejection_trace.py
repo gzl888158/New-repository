@@ -1,7 +1,7 @@
 """开仓全链路企业级优化 — 拒单可溯源 单元测试。
 
 覆盖：
-1. EventType 新增 SIGNAL_REJECTED / ORDER_REJECTED
+1. EventType 新增 SIGNAL_REJECTED / ORDER_REJECTED / RISK_ALERT
 2. SignalProcessor._classify_reject_reason 原因归一化
 3. SignalProcessor._push_dead_letter 发布 SIGNAL_REJECTED（trace_id 复用 + 缺失生成回写）
 4. LocalEventBus + EventStore 端到端持久化与重放
@@ -51,6 +51,7 @@ def _make_order_executor(bus):
 def test_new_event_types_exist():
     assert EventType.SIGNAL_REJECTED.value == "signal_rejected"
     assert EventType.ORDER_REJECTED.value == "order_rejected"
+    assert EventType.RISK_ALERT.value == "risk_alert"
 
 
 # ── 原因归一化 ─────────────────────────────────────────
@@ -171,6 +172,20 @@ def test_order_executor_publishes_order_rejected():
     assert bus.events[0].event_type == EventType.ORDER_REJECTED
     assert bus.events[0].data["layer"] == "trade_auditor"
     assert bus.events[0].data["trace_id"] == "evt-exec-002"
+
+
+def test_order_executor_publishes_risk_alert():
+    bus = RecordingBus()
+    oe = _make_order_executor(bus)
+    oe._publish_event(EventType.RISK_ALERT, {
+        "alert_type": "risk_gate_timeout",
+        "symbol": "ETH-USDT-SWAP",
+        "severity": "high",
+    })
+
+    assert len(bus.events) == 1
+    assert bus.events[0].event_type == EventType.RISK_ALERT
+    assert bus.events[0].data["alert_type"] == "risk_gate_timeout"
 
 
 def test_order_executor_publish_skips_when_no_bus():

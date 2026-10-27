@@ -53,6 +53,10 @@ class TestSignalToExecutionFlow:
 
         account_manager = MagicMock()
         account_manager.get_account_info.return_value = {"totalEq": "1000"}
+        # 敞口硬限制 fail-closed 后必须显式提供权益，否则零权益拒绝开仓
+        account_manager.get_total_equity.return_value = 1000.0
+        # 保证金门禁读缓存账户；None=无缓存 → 跳过利用率上限（MagicMock 默认 float=1.0 会误判 100%）
+        account_manager.redis_cache.get_account_info.return_value = None
 
         processor = SignalProcessor(
             basic_config, global_risk, strategy_risk, order_executor,
@@ -118,6 +122,9 @@ class TestSignalToExecutionFlow:
 
         account_manager = MagicMock()
         account_manager.get_account_info.return_value = {"totalEq": "1000"}
+        # 同上单测：显式提供权益（fail-closed 敞口）+ 空缓存（跳过保证金利用率门禁）
+        account_manager.get_total_equity.return_value = 1000.0
+        account_manager.redis_cache.get_account_info.return_value = None
 
         processor = SignalProcessor(
             basic_config, global_risk, strategy_risk, order_executor,

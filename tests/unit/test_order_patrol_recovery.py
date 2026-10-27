@@ -1,6 +1,12 @@
+import asyncio
+import concurrent.futures
+import threading
+import time
+
 import pytest
 
-from execution.order_persistence import OrderPatrolService, TradingGate
+import execution.order_persistence as order_persistence
+from execution.order_persistence import OrderPatrolService, OrderStore, TradingGate
 
 
 class _Store:
@@ -24,6 +30,20 @@ async def test_patrol_reopens_gate_after_consecutive_clean_reconciliations(monke
     monkeypatch.setattr("execution.order_persistence.fetch_open_orders", lambda _: [])
     gate = TradingGate()
     gate.close("patrol_api_failed")
+    service = OrderPatrolService(_Store(), gate, object())
+
+    await service._patrol_once()
+    assert gate.is_blocked()
+
+    await service._patrol_once()
+    assert gate.is_open()
+
+
+@pytest.mark.asyncio
+async def test_patrol_reopens_after_reconciliation_exception_only_after_clean_patrols(monkeypatch):
+    monkeypatch.setattr("execution.order_persistence.fetch_open_orders", lambda _: [])
+    gate = TradingGate()
+    gate.close("patrol_reconciliation_failed")
     service = OrderPatrolService(_Store(), gate, object())
 
     await service._patrol_once()
@@ -115,3 +135,85 @@ async def test_patrol_keeps_gate_closed_for_unresolved_orders(monkeypatch):
 
     assert gate.is_blocked()
     assert gate.get_state()["reason"] == "patrol_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_patrol_io_isolated_from_saturated_default_executor(monkeypatch):
+    monkeypatch.setattr("execution.order_persistence.fetch_open_orders", lambda _: [])
+    loop = asyncio.get_running_loop()
+    previous_executor = loop._default_executor or concurrent.futures.ThreadPoolExecutor(
+        max_workers=1
+    )
+    loop.set_default_executor(previous_executor)
+    blocked_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    started = threading.Event()
+    release = threading.Event()
+    blocked_executor.submit(lambda: (started.set(), release.wait()))
+    assert started.wait(timeout=1)
+    loop.set_default_executor(blocked_executor)
+
+    gate = TradingGate()
+    gate.close("patrol_api_failed")
+    service = OrderPatrolService(_Store(), gate, object())
+    service._exchange_api_timeout = 0.2
+    service._db_io_timeout = 0.2
+
+    try:
+        await service._patrol_once()
+        await service._patrol_once()
+        assert gate.is_open()
+    finally:
+        release.set()
+        loop.set_default_executor(previous_executor)
+        blocked_executor.shutdown(wait=True)
+
+
+@pytest.mark.asyncio
+async def test_patrol_database_io_isolated_from_blocked_network_workers():
+    release = threading.Event()
+    started = [threading.Event(), threading.Event()]
+    network_futures = [
+        order_persistence._ORDER_PATROL_NETWORK_EXECUTOR.submit(
+            lambda event=event: (event.set(), release.wait())
+        )
+        for event in started
+    ]
+    assert all(event.wait(timeout=1) for event in started)
+
+    service = OrderPatrolService(_Store(), TradingGate(), object())
+    try:
+        result = await service._run_patrol_io(
+            "order_store.get_open_orders",
+            lambda: [],
+            executor=order_persistence._ORDER_PATROL_DB_EXECUTOR,
+            timeout=0.2,
+        )
+        assert result == []
+    finally:
+        release.set()
+        for future in network_futures:
+            future.result(timeout=1)
+
+
+def test_order_store_reports_when_open_order_query_waits_on_its_lock(tmp_path):
+    store = OrderStore(str(tmp_path / "orders.db"))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        store._lock.acquire()
+        future = executor.submit(store.get_open_orders)
+        try:
+            deadline = time.monotonic() + 1
+            diagnostics = store.get_open_orders_diagnostics()
+            while not diagnostics and time.monotonic() < deadline:
+                time.sleep(0.001)
+                diagnostics = store.get_open_orders_diagnostics()
+            assert diagnostics
+            assert diagnostics[0]["stage"] == "waiting_for_store_lock"
+            time.sleep(0.02)
+        finally:
+            store._lock.release()
+        assert future.result(timeout=1) == []
+        diagnostics = store.get_open_orders_diagnostics()
+        assert diagnostics[0]["stage"] == "completed"
+        assert diagnostics[0]["lock_wait_seconds"] >= 0.01
+        assert diagnostics[0]["sqlite_query_seconds"] >= 0
+    store.close()

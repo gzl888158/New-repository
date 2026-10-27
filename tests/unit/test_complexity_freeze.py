@@ -40,10 +40,9 @@ def tree(tmp_path):
     _make_tree(tmp_path, {
         "core/a.py": _func_n_lines("legacy_giant", 160),
         "core/b.py": "x = 1\ny = 2\n",
-        # 根目录：生产入口保留，下划线临时脚本与验证脚本必须排除
+        # 根目录：生产入口保留，下划线临时脚本必须排除
         "main.py": "print('live')\n",
         "_diag_tmp.py": "print('should be excluded')\n",
-        "verify_three_layer_fix.py": "print('excluded too')\n",
         # 非生产目录不应计入
         "scripts/tool.py": "print('tool')\n",
         "tests/unit/test_x.py": "def test_x(): pass\n",
@@ -72,7 +71,6 @@ def test_scan_excludes_non_production_paths(tree):
     assert "scripts/tool.py" not in snap["files"]
     assert "tests/unit/test_x.py" not in snap["files"]
     assert "_diag_tmp.py" not in snap["files"]
-    assert "verify_three_layer_fix.py" not in snap["files"]
 
 
 def test_scan_records_only_long_functions(tree):

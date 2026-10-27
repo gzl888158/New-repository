@@ -36,6 +36,8 @@ def test_proxy_required_request_never_falls_back_to_direct():
     client._rest_request_times = []
     client._rest_max_requests_per_window = 10
     client._rest_rate_limit_window = 1.0
+    import threading
+    client._rest_rate_limit_lock = threading.Lock()
     client._api_pool = None
     client._network_healthy = True
     client._is_rate_limited = MagicMock(return_value=False)
@@ -68,6 +70,8 @@ def test_proxy_required_request_fails_before_direct_when_unconfigured():
     client._rest_request_times = []
     client._rest_max_requests_per_window = 10
     client._rest_rate_limit_window = 1.0
+    import threading
+    client._rest_rate_limit_lock = threading.Lock()
     client._api_pool = None
     client._network_healthy = True
     client._is_rate_limited = MagicMock(return_value=False)

@@ -38,3 +38,26 @@ def test_recent_drawdown_is_normalized_by_allocated_strategy_capital():
     expected_drawdown = 0.46435 / allocated_capital
     assert result["max_drawdown"] == pytest.approx(expected_drawdown)
     assert result["max_drawdown"] < 0.15
+
+
+def test_strategy_manager_prunes_non_strategy_allocation_entries():
+    controller = AdaptiveController.__new__(AdaptiveController)
+    controller._base_allocations = {
+        "grid": 0.6,
+        "trend": 0.4,
+        "funding_rate_enhancer": 0.2,
+        "volatility_breakout_filter": 0.2,
+    }
+    controller._dynamic_allocations = dict(controller._base_allocations)
+
+    class StrategyManager:
+        def get_all_descriptors(self):
+            return {"grid": object(), "trend": object()}
+
+        def get_enabled_strategy_names(self):
+            return ["grid", "trend"]
+
+    controller.set_strategy_manager(StrategyManager())
+
+    assert controller._base_allocations == {"grid": 0.6, "trend": 0.4}
+    assert controller._dynamic_allocations == {"grid": 0.6, "trend": 0.4}

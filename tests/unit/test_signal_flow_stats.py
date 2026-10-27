@@ -25,6 +25,7 @@ def test_signal_flow_stats_tracks_stages_and_rejections_by_dimension():
     assert snapshot["rejections"]["by_layer"]["regime_gate"] == 1
     assert snapshot["rejections"]["by_reason"]["range_regime"] == 1
     assert snapshot["rejections"]["by_strategy"]["trend"]["regime_gate"] == 1
+    assert snapshot["rejections"]["by_strategy_reason"]["trend"]["range_regime"] == 1
 
 
 def test_redis_publish_records_candidate_and_published():

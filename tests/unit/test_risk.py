@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 from datetime import datetime
 from unittest.mock import MagicMock
@@ -28,7 +29,35 @@ class TestGlobalRiskControl:
         mock_redis = MagicMock()
         mock_okx = MagicMock()
         risk = GlobalRiskControl(basic_config, mock_redis, mock_okx)
+        assert risk.can_trade() is False
+        risk._equity_initialized = True
+        risk._effective_peak = 1.0
         assert risk.can_trade() is True
+
+    def test_start_fails_closed_when_equity_is_unavailable(self, basic_config):
+        risk = GlobalRiskControl(basic_config, MagicMock(), MagicMock())
+        risk.okx_client.get_account_info.return_value = None
+
+        async def start_and_stop():
+            await risk.start()
+            assert risk.can_trade() is False
+            assert "Equity baseline unavailable" in risk._pause_reason
+            await risk.stop()
+
+        asyncio.run(start_and_stop())
+
+    def test_new_historical_high_advances_effective_peak(self, basic_config):
+        risk = GlobalRiskControl(basic_config, MagicMock(), MagicMock())
+        risk._equity_initialized = True
+        risk._peak_equity = 100.0
+        risk._effective_peak = 100.0
+        risk._account_manager = MagicMock()
+        risk._account_manager.get_total_equity.return_value = 110.0
+
+        asyncio.run(risk._check_account_risk())
+
+        assert risk._peak_equity == 110.0
+        assert risk._effective_peak == 110.0
 
 
 class TestStrategyRiskControl:

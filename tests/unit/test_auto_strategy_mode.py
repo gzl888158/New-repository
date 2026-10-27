@@ -8,13 +8,13 @@
 5. _auto_strategy_active 无 IntelligentAgent 时 fail-closed
 """
 from datetime import datetime
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from core.intelligent_agent import (
     IntelligentTradingAgent as IntelligentAgent,
-    MarketRegime, AgentDecision, DecisionLevel,
+    MarketRegime, AgentDecision, DecisionLevel, logger as agent_logger,
 )
 
 
@@ -229,6 +229,57 @@ class TestPerSymbolIsolation:
         # 全局聚合：仅 SOL 启用，故 grid/trend 全局也 False
         assert agent._strategy_active["grid"] is False
         assert agent._strategy_active["trend"] is False
+
+    def test_breakdown_disables_grid_scalping_trend_led(self):
+        """breakdown regime → grid/scalping 停用、trend 主导（对齐 RegimeGate BREAKOUT_REGIMES）。
+
+        ARB 线上即为此形态：trend 因子分 0.00 但 momentum 主导判 breakdown，
+        原实现落 UNKNOWN→abs_trend 分支，宣告 grid 激活，与 RegimeGate 拦截口径矛盾。
+        """
+        agent = self._make_agent_with_fused({
+            "ARB-USDT-SWAP": {"regime_str": "breakdown", "trend_strength": 0.0,
+                              "confidence": 0.7, "strength": 0.8, "volatility": 0.05},
+        })
+        agent._select_active_strategies("ARB-USDT-SWAP")
+        act = agent._strategy_active_by_symbol["ARB-USDT-SWAP"]
+        assert act["grid"] is False, f"breakdown 下 grid 应停用，实际: {act}"
+        assert act["scalping"] is False, f"breakdown 下 scalping 应停用，实际: {act}"
+        assert act["trend"] is True, f"breakdown 下 trend 应启用，实际: {act}"
+        w = agent._strategy_weights_by_symbol["ARB-USDT-SWAP"]
+        assert w["trend"] > w["grid"], f"trend 权重应高于 grid，实际: {w}"
+
+    def test_breakout_and_reversal_same_alignment(self):
+        """breakout / reversal 与 breakdown 同口径停用均值回归，且日志留痕含真实 regime。"""
+        agent = self._make_agent_with_fused({
+            "ETH-USDT-SWAP": {"regime_str": "breakout", "trend_strength": 0.0,
+                              "confidence": 0.7, "strength": 0.8, "volatility": 0.05},
+            "SUI-USDT-SWAP": {"regime_str": "reversal", "trend_strength": 0.0,
+                              "confidence": 0.7, "strength": 0.8, "volatility": 0.05},
+        })
+        with patch.object(agent_logger, "info") as mock_info:
+            agent._select_active_strategies("ETH-USDT-SWAP")
+            agent._select_active_strategies("SUI-USDT-SWAP")
+        msgs = [c.args[0] for c in mock_info.call_args_list if c.args]
+        for sym, rg in (("ETH-USDT-SWAP", "breakout"), ("SUI-USDT-SWAP", "reversal")):
+            act = agent._strategy_active_by_symbol[sym]
+            assert act["grid"] is False and act["scalping"] is False, \
+                f"{rg} 应停用均值回归，实际: {act}"
+            assert any(f"-> {rg} for {sym}" in m for m in msgs), \
+                f"{rg} 分支应留痕，实际日志: {msgs}"
+
+    def test_range_bound_keeps_grid_active_and_logs_real_regime(self):
+        """回归保护：range_bound + 低 trend 仍走 GRID mode（grid 启用），日志打印真实 regime。"""
+        agent = self._make_agent_with_fused({
+            "XRP-USDT-SWAP": {"regime_str": "range_bound", "trend_strength": 0.02,
+                              "confidence": 0.8, "strength": 0.02, "volatility": 0.02},
+        })
+        with patch.object(agent_logger, "info") as mock_info:
+            agent._select_active_strategies("XRP-USDT-SWAP")
+        msgs = [c.args[0] for c in mock_info.call_args_list if c.args]
+        act = agent._strategy_active_by_symbol["XRP-USDT-SWAP"]
+        assert act["grid"] is True, f"range_bound 下 grid 应保持启用（防过度收紧），实际: {act}"
+        assert any("GRID mode for XRP-USDT-SWAP (range_bound," in m for m in msgs), \
+            f"日志应含真实 regime 而非硬编码 range，实际: {msgs}"
 
     def test_global_aggregate_any_symbol_enabled(self):
         """全局 _strategy_active 聚合视图——任一 symbol 启用即 True。"""
@@ -665,13 +716,15 @@ class TestPerSymbolPenetrationAgent:
         glb = agent.get_active_strategies()
         assert glb["grid"] is True and glb["trend"] is True
 
-    def test_symbol_not_found_fallback_global(self):
-        """symbol 未刷新过 → 回退全局聚合视图。"""
+    def test_symbol_not_found_fail_closed(self):
+        """symbol 未刷新过（无 regime 证据）→ fail-closed 全 False，不回退全局聚合。"""
         agent = object.__new__(IntelligentAgent)
         agent._strategy_active = {"grid": True, "trend": False, "scalping": False, "arbitrage": False}
         agent._strategy_active_by_symbol = {"BTC-USDT-SWAP": {"grid": False, "trend": True}}
         unknown = agent.get_active_strategies_for_symbol("DOGE-USDT-SWAP")
-        assert unknown == agent.get_active_strategies()
+        assert unknown == {"grid": False, "trend": False, "scalping": False, "arbitrage": False}
+        # 关键回归：不得继承其他 symbol 的聚合激活结果（否则分配侧判开/策略侧判关分裂）
+        assert unknown["grid"] is False
 
 
 class TestPerSymbolPenetrationController:
@@ -1012,3 +1065,131 @@ class TestEmergencyCloseAuditEndToEnd:
         )
         assert decision.action == "approve"
         assert "emergency_close_advisory" not in decision.details
+
+
+# P32-fix-2026-10-19: regime=unknown 走真实 ADX/DI 合成，使 auto 判定接地
+
+class _StubRegimeEngine:
+    """最小 MarketRegimeEngine 替身：可控 regime 与 per-symbol ADX/DI 明细。"""
+
+    def __init__(self, regime, detail):
+        self._regime = regime
+        self._detail = detail
+
+    def get_symbol_regime(self, symbol):
+        return self._regime
+
+    def get_symbol_trend_detail(self, symbol):
+        return self._detail
+
+
+class TestP32RegimeSynthesisAutoActivation:
+    """断链修复：unknown regime + 真实 ADX 明细 → 合成 regime → per-symbol 视图 → auto 生效。"""
+
+    def _make_agent(self, engine):
+        agent = object.__new__(IntelligentAgent)
+        agent._regime_engine = engine
+        agent._strategy_weights = {"grid": 0.35, "trend": 0.30, "scalping": 0.20, "arbitrage": 0.15}
+        agent._strategy_active = {"grid": False, "trend": False, "scalping": False, "arbitrage": False}
+        agent._last_strategy_switch = datetime.min
+        agent._strategy_switch_cooldown = 0
+        agent._strategy_weights_by_symbol = {}
+        agent._strategy_active_by_symbol = {}
+        agent._last_strategy_switch_by_symbol = {}
+        agent._emergency_exit_time_by_symbol = {}
+        agent._market_snapshots = {}
+        return agent
+
+    def _unknown_engine(self, adx, direction=1.0):
+        return _StubRegimeEngine(
+            {"regime": "unknown", "confidence": 0.0, "trend_strength": 0.0,
+             "volatility": 0.02, "strength": 0.0},
+            {"adx": adx, "direction": direction, "adx_strength": 0.4, "di_dir": direction},
+        )
+
+    def test_unknown_regime_with_adx_synthesizes_trend(self):
+        """unknown + ADX 31.5/DI 多头 → 合成 trend_bullish（不再直接 return None）。"""
+        agent = self._make_agent(self._unknown_engine(31.5))
+        fused = agent._get_fused_regime_data("BTC-USDT-SWAP")
+        assert fused is not None, "有真实 ADX 明细时不得 fail-closed"
+        assert fused["regime_str"] == "trend_bullish"
+        assert fused["adx"] == 31.5
+        assert fused["local_regime"] is MarketRegime.STRONG_TREND_UP
+        assert fused["confidence"] >= 0.5, "ADX 派生证据需达置信度门控下限，否则被噪声门跳过"
+
+    def test_unknown_regime_without_adx_fail_closed(self):
+        """unknown 且无 ADX 明细 → 仍返回 None（fail-closed）。"""
+        agent = self._make_agent(_StubRegimeEngine({"regime": "unknown"}, None))
+        assert agent._get_fused_regime_data("BTC-USDT-SWAP") is None
+
+    def test_low_adx_range_strength_clamped_no_trend_mode(self):
+        """回归：低 ADX（如 9）→ range_bound 且 |trend_strength|<=0.30，不得误入 TREND 分支。
+
+        旧公式 (9-20)/30 = -0.367 取绝对值后 > 0.35，会把死弱势震荡当强趋势。
+        """
+        agent = self._make_agent(self._unknown_engine(9.0))
+        fused = agent._get_fused_regime_data("BTC-USDT-SWAP")
+        assert fused["regime_str"] == "range_bound"
+        assert abs(fused["trend_strength"]) <= 0.30
+        agent._select_active_strategies("BTC-USDT-SWAP")
+        w = agent._strategy_weights_by_symbol["BTC-USDT-SWAP"]
+        assert w["trend"] < 0.20, f"低 ADX 不得触发趋势主导权重: {w}"
+        assert w["grid"] > 0.30, f"低 ADX 应以网格为主: {w}"
+
+    def test_module_logger_is_loguru(self):
+        """钉住路由修复：本模块必须用 loguru（stdlib logging 在本仓无 handler，INFO 全被丢弃）。"""
+        import core.intelligent_agent as ia_mod
+        assert hasattr(ia_mod.logger, "add"), \
+            "core.intelligent_agent 必须使用 loguru logger，否则 P32 观测永远落不了盘"
+
+    def test_unknown_regime_activates_per_symbol_view(self):
+        """unknown + 真实 ADX → per-symbol 视图被写入，且 auto 门在 symbol 上下文下判开。"""
+        from risk.adaptive_controller import AdaptiveController
+        agent = self._make_agent(self._unknown_engine(31.5))
+        agent._select_active_strategies("BTC-USDT-SWAP")
+        per_symbol = agent._strategy_active_by_symbol.get("BTC-USDT-SWAP")
+        assert per_symbol is not None, "有证据时必须写入 per-symbol 视图"
+        assert per_symbol["trend"] is True
+        assert agent._strategy_active["trend"] is True, "全局聚合应随 per-symbol 刷新"
+
+        ctrl = object.__new__(AdaptiveController)
+        ctrl.config = {"strategies": {"trend": {"enabled": "auto"}}}
+        ctrl._intelligent_agent = agent
+        ctrl._deployability_enabled = True
+        assert ctrl._is_strategy_enabled("trend", symbol="BTC-USDT-SWAP") is True
+
+    def test_no_evidence_path_logs_instead_of_silent_noop(self):
+        """回退分支无证据（adx/atr 均 0）→ fail-closed 且必须留痕，不得静默 no-op。"""
+        agent = self._make_agent(_StubRegimeEngine(None, None))
+        agent._regime_engine = None
+        mock_logger = MagicMock()
+        import core._agent_market as ia_mod  # 日志调用已随 AgentMarketMixin 迁移
+        original = ia_mod.logger
+        ia_mod.logger = mock_logger
+        try:
+            agent._select_active_strategies("BTC-USDT-SWAP")
+        finally:
+            ia_mod.logger = original
+        assert mock_logger.info.called, "无 regime 证据时必须输出 INFO 留痕（原实现为静默 return）"
+        assert "BTC-USDT-SWAP" in str(mock_logger.info.call_args)
+        # fail-closed：不写入 per-symbol 视图
+        assert "BTC-USDT-SWAP" not in agent._strategy_active_by_symbol
+
+    def test_adx_dimension_regression(self):
+        """量纲回归：真实 ADX>25 触发趋势；trend_strength(0~1) 不再被当作 ADX 误触发。"""
+        agent = self._make_agent(_StubRegimeEngine(None, None))
+        agent._regime_engine = None
+        mock_logger = MagicMock()
+        import core.intelligent_agent as ia_mod
+        original = ia_mod.logger
+        ia_mod.logger = mock_logger
+        try:
+            agent._select_active_strategies("BTC-USDT-SWAP", adx=31.5)
+            assert agent._strategy_active_by_symbol["BTC-USDT-SWAP"]["trend"] is True
+            # 旧口径：把 0~1 的 trend_strength 当 ADX 传入 → 不得被判为趋势（ADX<20 → 震荡/低波动）
+            agent._strategy_active_by_symbol = {}
+            agent._select_active_strategies("SOL-USDT-SWAP", adx=0.42)
+            sol = agent._strategy_active_by_symbol.get("SOL-USDT-SWAP") or {}
+            assert sol.get("trend") is False, "0~1 量纲不得被当作 ADX 触发趋势激活"
+        finally:
+            ia_mod.logger = original

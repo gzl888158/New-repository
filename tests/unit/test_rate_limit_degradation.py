@@ -2,7 +2,7 @@
 429 降级 / 限流重试回归测试（模块 6 高风险用例）
 ==============================================
 
-补充现有 test_execution_core.py 未覆盖的精确行为：
+补充现有 test_execution_position.py 未覆盖的精确行为：
 
 _classify_error：
 - OKX 业务限频码 51000 / 51001 / 51006 → RATE_LIMIT（真实限流码，比 HTTP 429 更重要）

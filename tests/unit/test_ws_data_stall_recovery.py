@@ -87,6 +87,35 @@ def test_public_data_flowing_no_reconnect():
     assert c._ws_public_connected is True
 
 
+def test_stall_reconnect_threshold_configurable_and_earlier_than_legacy_120s():
+    """断流重连阈值配置化（2026-10-19）：配置 20s 时 25s 停滞即重连，不再等满旧值 120s。"""
+    config = {
+        "okx": {
+            "api_key": "", "secret_key": "", "passphrase": "", "is_testnet": False,
+            "rest_url": "https://www.okx.com",
+            "websocket_url": "wss://ws.okx.com:8443/ws/v5/public",
+            "websocket_private_url": "wss://ws.okx.com:8443/ws/v5/private",
+        },
+        "market_data": {"ws_data_stall_reconnect_seconds": 20},
+    }
+    threshold = OKXClient(config)._ws_data_timeout
+    assert threshold == 20, "公共 books 断流阈值应来自配置"
+
+    c = _make_ws_client(last_data_age=25, last_pong_age=10)
+    c._ws_data_timeout = threshold
+    connect_called = {"n": 0}
+
+    async def fake_connect():
+        connect_called["n"] += 1
+        c._ws_running = False
+
+    c._connect_public_ws = fake_connect
+
+    asyncio.run(c._monitor_public_connection())
+
+    assert connect_called["n"] == 1, "25s 停滞（旧阈值 120s 下不会重连）必须触发重连"
+
+
 def test_rest_fallback_triggers_on_data_stale():
     """WS 连接正常但数据断流时，REST fallback 应兜底轮询（不再死等 TCP 断开）。"""
     from services.market_data_service import MarketDataService

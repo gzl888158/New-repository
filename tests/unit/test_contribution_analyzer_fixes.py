@@ -4,7 +4,7 @@ ContributionAnalyzer P0/P1 计算 bug 修复回归测试
 覆盖：
   P0-1 集中度 HHI 改用资金配置权重（不再用 PnL 份额，避免无界/负值）
   P0-2 健康度 ra_score/ce_score clamp 下限，composite clamp [0,100]
-  P1-3 max_drawdown clamp 到 [0,1]，防权益曲线负值导致量纲越界
+  P1-3 max_drawdown 按策略资本基准计算并 clamp 到 [0,1]
   P1-4 重分配建议复用快照，避免重复 analyze 口径不一致
   P1-5 权重归一化 + 排除 manual_override 等非资金池标签
 """
@@ -109,18 +109,42 @@ def test_health_score_na_below_sample():
 # ── P1-3 max_drawdown 量纲 ──────────────────────────────────
 
 def test_max_drawdown_clamped_when_curve_goes_negative():
-    """权益曲线（累计 PnL）先正后深负时，回撤不再越界为 11948%。"""
+    """累计盈亏以正资本为基准；深度亏损后回撤仍限制在 100%。"""
     curve = [0.0, 0.5, -1.19]
-    dd = ContributionAnalyzer._calc_max_drawdown(curve)
+    dd = ContributionAnalyzer._calc_max_drawdown(curve, initial_capital=1.0)
     assert dd == 1.0
     assert 0.0 <= dd <= 1.0
 
 
 def test_max_drawdown_normal_curve():
-    """正常非负曲线回撤计算不变。"""
+    """回撤比例以起始资本加累计盈亏的权益曲线计算。"""
     curve = [0.0, 1.0, 0.8, 0.9]
-    dd = ContributionAnalyzer._calc_max_drawdown(curve)
-    assert abs(dd - 0.2) < 1e-9
+    dd = ContributionAnalyzer._calc_max_drawdown(curve, initial_capital=10.0)
+    assert abs(dd - (0.2 / 11.0)) < 1e-9
+
+
+def test_aggregate_drawdown_uses_capital_when_dynamic_allocation_is_zero():
+    """冻结时动态权重为零，仍用实时权益和静态策略预算计算历史回撤。"""
+    class AccountManager:
+        def get_total_equity(self):
+            return 200.0
+
+    analyzer = ContributionAnalyzer(
+        config={"trading": {
+            "total_capital": 100.0,
+            "trading_capital_ratio": 0.8,
+            "grid_allocation": 0.25,
+        }},
+        account_manager=AccountManager(),
+    )
+    analyzer.set_dynamic_allocations({"grid": 0.0})
+    result = analyzer._aggregate_by_strategy([
+        {"id": "1", "strategy_name": "grid", "pnl": 0.1, "status": "closed"},
+        {"id": "2", "strategy_name": "grid", "pnl": -0.2, "status": "closed"},
+    ])["grid"]
+
+    assert result["avg_capital_used"] == 40.0
+    assert abs(result["max_drawdown"] - (0.2 / 40.1)) < 1e-9
 
 
 # ── P1-4 重分配建议复用快照 ────────────────────────────────
@@ -202,6 +226,3 @@ def test_calc_consecutive_losses():
     assert ContributionAnalyzer._calc_consecutive_losses([-1, -2, -3, -4, -5, 1]) == 5
     assert ContributionAnalyzer._calc_consecutive_losses([-1, 1, -2, -3, -4, 1]) == 3
     assert ContributionAnalyzer._calc_consecutive_losses([0, -1, -2, 0, -3]) == 2
-
-
-

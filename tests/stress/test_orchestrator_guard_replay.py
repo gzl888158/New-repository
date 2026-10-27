@@ -11,6 +11,9 @@
 验证方式：A/B 对比——守卫参数开 vs 关/严 vs 宽，回放同一 perception 序列，
 对比 alerts 触发情况与进攻机会差异。
 """
+import os
+import tempfile
+
 import pytest
 
 from tests.stress.replay_harness import (
@@ -42,6 +45,17 @@ HEALTH_ALERT_TYPES = {
     "health_deteriorating",
     "health_crash",
     "strategy_health_critical",
+}
+
+# 健康度守卫显式配置：orchestrator 侧 portfolio_health_guard / portfolio_health_trend_guard
+# 已改为 enabled 默认关、策略级 min_health_sample=5 样本门（fixture 策略无 trades 字段会被判
+# 观察态），且构造时默认加载生产 data/agi_orchestrator_state.json 导致回放结果随生产状态漂移。
+# 测试显式开启守卫、样本门归零、state_path 指向临时隔离文件，恢复确定性与原断言语义。
+HEALTH_GUARD_CFG = {
+    "state_path": os.path.join(tempfile.gettempdir(), "pytest_agi_state_isolation.json"),
+    "min_health_sample": 0,
+    "portfolio_health_guard": {"enabled": True, "health_threshold": 45.0, "min_sample": 10},
+    "portfolio_health_trend_guard": {"enabled": True, "window": 3, "min_sample": 10},
 }
 
 
@@ -317,14 +331,14 @@ class TestTailRiskReplay:
 class TestHealthDegradationReplay:
     """策略健康度劣化：A→F 序列触发组合健康度告警。
 
-    编排层健康度守卫默认启用（无 enabled 开关），按 overall_health_score
-    和 health_grade 自动触发 portfolio_health_low / deteriorating 等告警。
+    编排层健康度守卫经 HEALTH_GUARD_CFG 显式启用（orchestrator 默认关 + 样本门），
+    按 overall_health_score 和 health_grade 触发 portfolio_health_low / deteriorating 等告警。
     """
 
     def test_degradation_triggers_health_alerts(self):
         """A→B→C→D→F 序列应在 D/F 阶段触发健康度告警。"""
         seq = health_degradation_sequence(["A", "B", "C", "D", "F"])
-        result = PerceptionReplayHarness(agi_cfg={}).replay(seq)
+        result = PerceptionReplayHarness(agi_cfg=HEALTH_GUARD_CFG).replay(seq)
 
         triggered = set(result["alerts_by_type"].keys()) & HEALTH_ALERT_TYPES
         assert len(triggered) > 0, (
@@ -334,7 +348,7 @@ class TestHealthDegradationReplay:
     def test_healthy_no_trigger(self):
         """全 A 级时不触发健康度告警。"""
         seq = health_degradation_sequence(["A", "A", "A", "A", "A"])
-        result = PerceptionReplayHarness(agi_cfg={}).replay(seq)
+        result = PerceptionReplayHarness(agi_cfg=HEALTH_GUARD_CFG).replay(seq)
 
         triggered = set(result["alerts_by_type"].keys()) & HEALTH_ALERT_TYPES
         assert len(triggered) == 0, f"健康度 A 级不应触发告警，实际: {triggered}"
@@ -343,8 +357,8 @@ class TestHealthDegradationReplay:
         """A/B：F 级劣化 vs 全 A 级健康。"""
         seq_degraded = health_degradation_sequence(["A", "B", "C", "D", "F"])
         seq_healthy = health_degradation_sequence(["A", "A", "A", "A", "A"])
-        result_degraded = PerceptionReplayHarness(agi_cfg={}).replay(seq_degraded)
-        result_healthy = PerceptionReplayHarness(agi_cfg={}).replay(seq_healthy)
+        result_degraded = PerceptionReplayHarness(agi_cfg=HEALTH_GUARD_CFG).replay(seq_degraded)
+        result_healthy = PerceptionReplayHarness(agi_cfg=HEALTH_GUARD_CFG).replay(seq_healthy)
 
         degraded_health = set(result_degraded["alerts_by_type"].keys()) & HEALTH_ALERT_TYPES
         healthy_health = set(result_healthy["alerts_by_type"].keys()) & HEALTH_ALERT_TYPES

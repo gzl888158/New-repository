@@ -6,6 +6,7 @@
   2. pnl_reconciler：external_flow（出入金残差）持久化回写闭环
   3. order_executor：_partial_fill_tracker 超时清理，防内存泄漏
 """
+import threading
 import time
 from datetime import datetime, timedelta
 
@@ -103,6 +104,7 @@ class TestPartialFillTrackerCleanup:
     def _executor(self, ttl=300.0):
         executor = object.__new__(OrderExecutor)
         executor._partial_fill_tracker_ttl = ttl
+        executor._partial_fill_tracker_lock = threading.Lock()
         executor._partial_fill_tracker = {
             "stale": {"start_time": time.time() - 1000.0},
             "fresh": {"start_time": time.time()},

@@ -377,3 +377,141 @@ async def test_ghost_close_updates_include_explicit_zero_pnl_and_fees():
     assert updates["fees"] == 0.0
     assert updates["pnl"] is not None
     assert updates["fees"] is not None
+
+
+# ═══════════════════════════════════════════════════════
+# _reconcile_account_pnl：E3 口径修正护栏
+# ═══════════════════════════════════════════════════════
+
+def _make_account_reconciler(*, db_pnl, prev, equity, config_total_capital,
+                             upl=0.0, funding_bills=None):
+    """构造账户级对账场景：mock storage/okx，聚焦 baseline 与其护栏。"""
+    storage = Mock()
+    storage.get_authoritative_realized_pnl = Mock(return_value=db_pnl)
+    storage.get_latest_pnl_reconciliation = Mock(return_value=prev)
+    storage.save_pnl_reconciliation = Mock(return_value=True)
+
+    okx = Mock()
+    okx.get_account_info = Mock(return_value={"totalEq": str(equity), "upl": str(upl)})
+    okx.get_all_bills_paginated = Mock(return_value=funding_bills or [])
+
+    reconciler = PnLReconciler(
+        config={"trading": {"total_capital": config_total_capital}},
+        okx_client=okx,
+        sqlite_storage=storage,
+    )
+    return reconciler, storage
+
+
+@pytest.mark.asyncio
+async def test_account_guard_rejects_schema_correction_as_flow():
+    """db 已实现盈亏口径被修正（realized_delta 巨大、权益几乎不动）→ 不得当作出入金。
+
+    复现真实事故：去重修复使 db 口径由 16.689 降到 3.766（realized_delta≈-12.9），
+    而权益仅动 -0.30；旧逻辑反推出 external_flow=+12.6 把 baseline 顶到 545.4，
+    制造永久假缺口。E3 护栏须拒绝并保持 baseline 不动。
+    """
+    prev = {"initial_capital": 532.729, "okx_equity": 536.0198,
+            "db_realized_pnl": 16.6891, "unrealized_pnl": 0.0}
+    reconciler, _ = _make_account_reconciler(
+        db_pnl=3.7655, prev=prev, equity=535.7215, config_total_capital=532.729)
+    result = await reconciler._reconcile_account_pnl()
+    assert result["external_flow"] == pytest.approx(0.0)
+    assert result["initial_capital"] == pytest.approx(532.729)
+    # 缺口收敛到记账噪声量级（≈ -0.77），不再虚高到 -13.4
+    assert result["discrepancy"] == pytest.approx(535.7215 - 532.729 - 3.7655, abs=1e-3)
+
+
+@pytest.mark.asyncio
+async def test_account_guard_accepts_genuine_deposit():
+    """真实充值：权益跳升幅度与 external_flow 同阶 → E3 不误杀，baseline 正常上调。
+
+    金额取 ≤ 既有「单次出入金上限(权益50%)」以内，以隔离 E3 护栏本身的行为。
+    """
+    prev = {"initial_capital": 157.729, "okx_equity": 157.729,
+            "db_realized_pnl": 0.0, "unrealized_pnl": 0.0}
+    recon, _ = _make_account_reconciler(
+        db_pnl=0.0, prev=prev, equity=248.0, config_total_capital=157.729)
+    result = await recon._reconcile_account_pnl()
+    assert result["external_flow"] == pytest.approx(90.271, abs=0.01)
+    assert result["initial_capital"] == pytest.approx(248.0, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_account_gap_alert_cleared_after_convergence():
+    """口径修正生效后，权益与 db 口径吻合 → 缺口落入噪声内，gap_alert 清除。"""
+    prev = {"initial_capital": 532.729, "okx_equity": 536.0198,
+            "db_realized_pnl": 3.7655, "unrealized_pnl": 0.0}
+    reconciler, _ = _make_account_reconciler(
+        db_pnl=3.7655, prev=prev, equity=535.90, config_total_capital=532.729)
+    result = await reconciler._reconcile_account_pnl()
+    assert result["gap_alert"] is False
+    assert abs(result["discrepancy"]) < 1.0
+    assert result["initial_capital"] == pytest.approx(532.729)
+
+
+# ═══════════════════════════════════════════════════════
+# 资金费 / 未实现盈亏 字段口径
+# ═══════════════════════════════════════════════════════
+
+def test_funding_fee_sums_pnl_field():
+    """type=8 资金费账单金额记在 pnl 字段（fee 恒为 "0"）→ 必须求和 pnl。
+
+    实测 OKX /account/bills?type=8 返回 {"pnl": "0.00619...", "fee": "0"}，
+    原实现求和 fee 恒得 0，使 funding_fee 长期失真、残差被系统性高估。
+    """
+    bills = [
+        {"type": "8", "subType": "174", "pnl": "0.0061959", "fee": "0"},
+        {"type": "8", "subType": "173", "pnl": "-0.0000241", "fee": "0"},
+        {"type": "8", "subType": "174", "pnl": "0.0046741", "fee": "0"},
+    ]
+    reconciler = PnLReconciler(config={}, okx_client=Mock(), sqlite_storage=Mock())
+    reconciler.okx_client.get_all_bills_paginated = Mock(return_value=bills)
+    assert reconciler._fetch_funding_fee() == pytest.approx(0.0108459, abs=1e-9)
+
+
+def test_funding_fee_empty_bills_returns_zero():
+    """无资金费账单时 fail-open 返回 0.0。"""
+    reconciler = PnLReconciler(config={}, okx_client=Mock(), sqlite_storage=Mock())
+    reconciler.okx_client.get_all_bills_paginated = Mock(return_value=[])
+    assert reconciler._fetch_funding_fee() == 0.0
+
+
+@pytest.mark.asyncio
+async def test_account_unrealized_pnl_falls_back_to_details():
+    """顶层 upl 为空串时，未实现盈亏须回退到 details[*].upl 求和。"""
+    prev = {"initial_capital": 532.729, "okx_equity": 536.0198,
+            "db_realized_pnl": 3.7655, "unrealized_pnl": 0.0}
+    storage = Mock()
+    storage.get_authoritative_realized_pnl = Mock(return_value=3.7655)
+    storage.get_latest_pnl_reconciliation = Mock(return_value=prev)
+    storage.save_pnl_reconciliation = Mock(return_value=True)
+    okx = Mock()
+    okx.get_account_info = Mock(return_value={
+        "totalEq": "535.854", "upl": "",  # 实测：顶层 upl 为空串
+        "details": [{"ccy": "USDT", "upl": "-0.9632999"}],
+    })
+    okx.get_all_bills_paginated = Mock(return_value=[])
+    reconciler = PnLReconciler(
+        {"trading": {"total_capital": 532.729}}, okx, storage)
+    result = await reconciler._reconcile_account_pnl()
+    assert result["unrealized_pnl"] == pytest.approx(-0.9633, abs=1e-3)
+
+
+@pytest.mark.asyncio
+async def test_account_unrealized_pnl_prefers_valid_top_level():
+    """顶层 upl 有有效数值时直接采用，不回退 details。"""
+    storage = Mock()
+    storage.get_authoritative_realized_pnl = Mock(return_value=0.0)
+    storage.get_latest_pnl_reconciliation = Mock(return_value=None)
+    storage.save_pnl_reconciliation = Mock(return_value=True)
+    okx = Mock()
+    okx.get_account_info = Mock(return_value={
+        "totalEq": "1000", "upl": "12.5",
+        "details": [{"ccy": "USDT", "upl": "99"}],
+    })
+    okx.get_all_bills_paginated = Mock(return_value=[])
+    reconciler = PnLReconciler(
+        {"trading": {"total_capital": 532.729}}, okx, storage)
+    result = await reconciler._reconcile_account_pnl()
+    assert result["unrealized_pnl"] == pytest.approx(12.5)

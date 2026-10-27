@@ -34,7 +34,30 @@ def test_begin_validation_stores_rollback_target_version():
         baseline_metrics={"pnl": 0.0, "win_rate": 0.5},
         rollback_target_version=7,
     )
-    assert guard.get_pending()["grid"]["rollback_target_version"] == 7
+    # 回滚 key 带 version：pending 键为 name@vN，防止后续写入覆盖验证上下文
+    assert guard.get_pending()["grid@v7"]["rollback_target_version"] == 7
+
+
+def test_versioned_validations_coexist_and_resolve_fifo():
+    guard = _guard()
+    guard.begin_validation("grid", baseline_metrics={"pnl": 1.0, "win_rate": 0.5},
+                           rollback_target_version=1)
+    guard.begin_validation("grid", baseline_metrics={"pnl": 2.0, "win_rate": 0.6},
+                           rollback_target_version=2)
+    assert guard.pending_count() == 2
+    # 按策略名 check 时解析到最早开启的验证（v1），消费后 v2 仍在
+    decision = guard.check("grid", current_metrics={"trades": 1, "pnl": 1.0, "win_rate": 0.5})
+    assert decision.reason != "no_pending_validation"
+    assert guard.pending_count() == 1
+    assert "grid@v2" in guard.get_pending()
+
+
+def test_cancel_validation_resolves_versioned_key():
+    guard = _guard()
+    guard.begin_validation("grid", rollback_target_version=3)
+    assert guard.cancel_validation("grid") is True
+    assert guard.pending_count() == 0
+    assert guard.cancel_validation("grid") is False
 
 
 def test_cancel_validation():

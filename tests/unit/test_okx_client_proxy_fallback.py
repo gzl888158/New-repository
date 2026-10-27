@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 
 import aiohttp
 import pytest
+import requests
 
 from core.okx_client import OKXClient
 
@@ -78,16 +79,70 @@ class _DirectSession:
         return self._resp
 
 
+class _ProxyRoutingSession:
+    """Route requests to a failing proxy or a successful proxy response."""
+
+    closed = False
+
+    def __init__(self, failing_proxy, requests):
+        self.failing_proxy = failing_proxy
+        self.requests = requests
+
+    def get(self, *a, **kwargs):
+        proxy = kwargs.get("proxy")
+        self.requests.append(proxy)
+        if proxy == self.failing_proxy:
+            return _FailingCtx()
+        return _FakeResp(200, {"code": "0", "data": [{"last": "60000"}]})
+
+    def post(self, *a, **kwargs):
+        return self.get(*a, **kwargs)
+
+
+class _SyncProxyRoutingSession:
+    """Route sync requests to a refused proxy or a successful proxy response."""
+
+    def __init__(self, failing_proxy, requests_seen):
+        self.failing_proxy = failing_proxy
+        self.requests_seen = requests_seen
+
+    def get(self, *a, **kwargs):
+        proxy = kwargs["proxies"]["https"]
+        self.requests_seen.append(proxy)
+        if proxy == self.failing_proxy:
+            raise requests.ConnectionError("connection refused")
+        return _SyncResp()
+
+    def post(self, *a, **kwargs):
+        return self.get(*a, **kwargs)
+
+
+class _SyncResp:
+    status_code = 200
+
+    @staticmethod
+    def json():
+        return {"code": "0", "data": []}
+
+
 def _make_client(proxy="http://127.0.0.1:7897"):
     c = object.__new__(OKXClient)
     c.proxy = proxy
     c.rest_url = "https://www.okx.com"
+    c._timeout = 15
     c._connect_timeout = 5
 
     # 请求限流 / 熔断 / 网络健康等最小依赖
     c._rest_request_times = []
     c._rest_max_requests_per_window = 10
     c._rest_rate_limit_window = 1.0
+    import threading
+    c._rest_rate_limit_lock = threading.Lock()
+    c._instrument_cache = {}
+    c._instrument_cache_ts = {}
+    c._instrument_cache_ttl = 3600
+    c._instrument_cache_lock = threading.Lock()
+    c._network_health_lock = threading.Lock()
     c._api_pool = MagicMock()
     c._api_pool.count = 3
     c._network_healthy = True
@@ -212,6 +267,78 @@ def test_multi_proxy_auto_switch_on_failure():
     assert c._proxy_states[proxy_b]["disabled_until"] == 0.0
 
 
+def test_hard_proxy_failure_immediately_disables_proxy():
+    """A refused proxy is unavailable without waiting for the soft-failure threshold."""
+    proxy_a = "http://127.0.0.1:7897"
+    proxy_b = "http://127.0.0.1:7898"
+    c = _make_client(proxy_a)
+    c._proxy_list = [proxy_a, proxy_b]
+    c._proxy_states[proxy_b] = {
+        "fail_count": 0,
+        "disabled_until": 0.0,
+        "disable_cycle": 0,
+    }
+
+    c._mark_proxy_failed(proxy_a, hard_fail=True)
+
+    assert c._proxy_states[proxy_a]["fail_count"] == 1
+    assert c._proxy_states[proxy_a]["disabled_until"] > 0.0
+    assert c._get_active_proxy() == proxy_b
+
+
+def test_async_hard_proxy_failure_fails_over_with_single_api_key():
+    """Hard failures try another configured proxy with one key and degraded network."""
+    proxy_a = "http://127.0.0.1:7898"
+    proxy_b = "http://127.0.0.1:7897"
+    c = _make_client(proxy_a)
+    c._api_pool.count = 1
+    c._network_healthy = False
+    c._proxy_list = [proxy_a, proxy_b]
+    c._proxy_states = {
+        proxy: {"fail_count": 0, "disabled_until": 0.0, "disable_cycle": 0}
+        for proxy in c._proxy_list
+    }
+    c.allow_direct_fallback = False
+    c._is_connection_refused = MagicMock(return_value=True)
+    attempted_proxies = []
+    c._async_session = _ProxyRoutingSession(proxy_a, attempted_proxies)
+
+    result = asyncio.run(
+        c._async_make_request_inner("GET", "/api/v5/account/positions")
+    )
+
+    assert result is not None
+    assert result.get("code") == "0"
+    assert attempted_proxies == [proxy_a, proxy_b]
+    assert c._proxy_states[proxy_a]["disabled_until"] > 0.0
+    assert c._proxy_states[proxy_b]["fail_count"] == 0
+
+
+def test_sync_hard_proxy_failure_fails_over_with_single_api_key():
+    """Sync account/position queries also fail over when the network is degraded."""
+    proxy_a = "http://127.0.0.1:7898"
+    proxy_b = "http://127.0.0.1:7897"
+    c = _make_client(proxy_a)
+    c._api_pool.count = 1
+    c._network_healthy = False
+    c._proxy_list = [proxy_a, proxy_b]
+    c._proxy_states = {
+        proxy: {"fail_count": 0, "disabled_until": 0.0, "disable_cycle": 0}
+        for proxy in c._proxy_list
+    }
+    c.allow_direct_fallback = False
+    attempted_proxies = []
+    c._session = _SyncProxyRoutingSession(proxy_a, attempted_proxies)
+    c._session_direct = _DirectSession(_SyncResp())
+    c._is_connection_refused = MagicMock(return_value=True)
+
+    result = c._make_request("GET", "/api/v5/account/positions")
+
+    assert result == {"code": "0", "data": []}
+    assert attempted_proxies == [proxy_a, proxy_b]
+    assert c._proxy_states[proxy_a]["disabled_until"] > 0.0
+
+
 def test_proxy_list_empty_means_direct():
     """proxy_list 为空时，_get_active_proxy 返回 None（直连）。"""
     c = _make_client()
@@ -267,4 +394,3 @@ def test_mark_proxy_failed_soft_fail_exponential_backoff():
     remaining = c._proxy_states[proxy]["disabled_until"] - time.time()
     # 首个 disable_cycle=1 → backoff = _proxy_disable_duration * 2^0 = 60s
     assert 0 < remaining <= c._proxy_disable_duration + 1.0
-

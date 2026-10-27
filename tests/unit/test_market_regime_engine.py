@@ -11,6 +11,7 @@
   P2  边界（空因子、未知状态、自定义迟滞幅度）
 """
 
+import asyncio
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -413,6 +414,27 @@ class TestGetRegimeAge:
 # ═══════════════════════════════════════════════════════════════
 
 class TestUpdateRegimeIntegration:
+    async def test_symbol_collection_timeout_includes_request_queue_budget(self, monkeypatch):
+        eng = _make_engine()
+        eng.okx_client = SimpleNamespace(
+            get_ticker_async=AsyncMock(return_value={"last": "100", "bidPx": "99", "askPx": "101"}),
+            get_funding_rate_async=AsyncMock(return_value={"fundingRate": "0"}),
+            get_kline_async=AsyncMock(return_value=[{"timestamp": 1, "close": "100"}]),
+        )
+        observed_timeouts = []
+        original_wait_for = asyncio.wait_for
+
+        async def record_timeout(awaitable, timeout):
+            observed_timeouts.append(timeout)
+            return await original_wait_for(awaitable, timeout=timeout)
+
+        monkeypatch.setattr(asyncio, "wait_for", record_timeout)
+
+        collected = await eng._collect_symbol_data("BTC-USDT-SWAP")
+
+        assert collected is True
+        assert observed_timeouts == [30.0]
+
     async def test_fresh_funding_cache_allows_temporary_empty_response(self):
         eng = _make_engine()
         detector_calls = []

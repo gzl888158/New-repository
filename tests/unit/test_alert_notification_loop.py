@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from unittest.mock import MagicMock, AsyncMock
 
-from core.alert_evaluator import (
+from eval.alert_evaluator import (
     notify_triggered_alerts,
     _format_alert_message,
     _SEVERITY_MAP,

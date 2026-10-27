@@ -776,3 +776,121 @@ class TestConflictLog:
             assert stats["total_arbitrations"] == 1
             assert stats["conflicts"] == 1
             assert stats["conflict_rate"] == 1.0
+
+
+# ── 阶段3（AGI 穿透开放）────────────────────────────────
+
+def _scope_engine(regime, **extra):
+    """单 regime 引擎 stub：data_stale=False + 新鲜 last_update。"""
+    engine = MagicMock()
+    engine.get_regime.return_value = {
+        "regime": regime,
+        "data_stale": False,
+        "last_update": datetime.now().isoformat(),
+        **extra,
+    }
+    engine.get_symbol_regime.return_value = {"regime": regime, "strength": 0.0}
+    return engine
+
+
+def _scope_gate(regime, enabled, **extra):
+    from services.regime_gate import RegimeGate
+
+    return RegimeGate(
+        _scope_engine(regime, **extra),
+        config={
+            "adaptive_agi_override_confidence_threshold": 0.75,
+            "adaptive_agi_max_regime_age_seconds": 300,
+            "adaptive_agi_override_strategy_scope_enabled": enabled,
+        },
+    )
+
+
+def _agi_auth(direction="long", confidence=0.90, allocation=0.10):
+    from services.regime_gate import GateAuthorization
+
+    return GateAuthorization(allocation, direction, confidence, "scope-model")
+
+
+class TestAgiOverrideStrategyScope:
+    """阶段3：主体策略在 trend/range/reversal 三档可凭同一份 AGI 证据穿透；crisis 恒不开放。"""
+
+    def test_switch_off_keeps_main_strategy_blocked(self):
+        gate = _scope_gate("trend_bullish", enabled=False)
+        r = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "open",
+            direction="short", confidence=0.9, authorization=_agi_auth("short"),
+        )
+        assert r.allowed is False
+        assert "counter-trend mean-reversion" in r.reason
+
+    def test_trend_scope_opens_counter_trend_mean_reversion(self):
+        gate = _scope_gate("trend_bullish", enabled=True)
+        r = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "open",
+            direction="short", confidence=0.9, authorization=_agi_auth("short"),
+        )
+        assert r.allowed is True
+        assert "adaptive+AGI override" in r.reason
+        assert "scope-model" in r.reason
+
+    def test_range_scope_opens_trend_strategy(self):
+        gate = _scope_gate("range_bound", enabled=True)
+        r = gate.evaluate(
+            "BTC-USDT-SWAP", "trend", "open",
+            direction="long", confidence=0.30, authorization=_agi_auth("long"),
+        )
+        assert r.allowed is True
+        assert "adaptive+AGI override" in r.reason
+
+    def test_range_scope_keeps_trend_blocked_without_evidence(self):
+        gate = _scope_gate("range_bound", enabled=True)
+        r = gate.evaluate("BTC-USDT-SWAP", "trend", "open", direction="long", confidence=0.30)
+        assert r.allowed is False
+        assert "range regime blocks" in r.reason
+
+    def test_reversal_scope_opens_direction_mismatch(self):
+        gate = _scope_gate(
+            "reversal", enabled=True, detector_reversal_prob=0.8, reversal_direction="short"
+        )
+        r = gate.evaluate(
+            "BTC-USDT-SWAP", "trend", "open",
+            direction="long", confidence=0.9, authorization=_agi_auth("long"),
+        )
+        assert r.allowed is True
+        assert "adaptive+AGI override" in r.reason
+
+    def test_scope_requires_full_evidence(self):
+        gate = _scope_gate("trend_bullish", enabled=True)
+        kwargs = dict(direction="short", confidence=0.9)
+        assert gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "open", **kwargs, authorization=_agi_auth("long")
+        ).allowed is False
+        assert gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "open", **kwargs,
+            authorization=_agi_auth("short", confidence=0.74),
+        ).allowed is False
+        assert gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "open", **kwargs,
+            authorization=_agi_auth("short", allocation=0.0),
+        ).allowed is False
+        assert gate.evaluate("BTC-USDT-SWAP", "grid", "open", **kwargs).allowed is False
+
+    def test_scope_rejects_stale_regime_even_when_enabled(self):
+        gate = _scope_gate("trend_bullish", enabled=True)
+        gate._regime_engine.get_regime.return_value["last_update"] = "2020-01-01T00:00:00"
+        r = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "open",
+            direction="short", confidence=0.9, authorization=_agi_auth("short"),
+        )
+        assert r.allowed is False
+
+    @pytest.mark.parametrize("regime", ["extreme_volatility", "funding_crush", "liquidity_crisis"])
+    def test_crisis_regime_never_penetrated(self, regime):
+        gate = _scope_gate(regime, enabled=True)
+        r = gate.evaluate(
+            "BTC-USDT-SWAP", "grid", "open",
+            direction="long", confidence=0.9, authorization=_agi_auth("long"),
+        )
+        assert r.allowed is False
+        assert regime in r.reason

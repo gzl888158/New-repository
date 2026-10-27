@@ -541,6 +541,88 @@ def test_24_data_model_to_dict():
     print("  [PASS] test_24: 数据模型序列化成功")
 
 
+def test_25_dashboard_context_delegation():
+    """测试25: DashboardContext 状态提取后 dashboard_api 委托向后兼容 (Phase 3-1)"""
+    import dashboard_api
+    from dashboard.context import get_dashboard_context, DashboardContext
+    ctx = get_dashboard_context()
+    # 单例语义 + import 时已完成 config/auth 初始化（时序等价原模块级）
+    assert ctx is get_dashboard_context()
+    assert isinstance(ctx, DashboardContext)
+    assert ctx.config is not None
+    assert ctx.sms_sender is not None and ctx.session_manager is not None
+    assert ctx.verification_store is not None
+    # 模块属性访问委托（import dashboard_api 模式）
+    assert dashboard_api.config is ctx.config
+    assert dashboard_api.sms_sender is ctx.sms_sender
+    assert dashboard_api.session_manager is ctx.session_manager
+    assert dashboard_api._okx_cache is ctx.okx_cache
+    assert dashboard_api._rate_limit_store is ctx.rate_limit_store
+    assert dashboard_api._account_hashes is ctx.account_hashes
+    # from dashboard_api import X 模式（路由文件全部为此形态）
+    from dashboard_api import (
+        config, check_rate_limit, get_db_connection, load_config,
+        get_cached_okx, set_cached_okx, set_cached_okx_fail,
+        _okx_circuit_open, _open_okx_circuit, _get_okx_session,
+        _get_sqlite_storage, _get_redis_cache, get_auth_token,
+        get_data_analysis_engine, get_report_generator,
+        get_intelligent_analysis_agent, get_market_data_manager,
+        get_system_health_summary, session_manager,
+    )
+    assert config is ctx.config
+    assert session_manager is ctx.session_manager
+    assert check_rate_limit == ctx.check_rate_limit
+    assert get_market_data_manager() is None  # market_data 包已移除的降级语义
+    conn = get_db_connection()  # db_path 委托后仍可连接
+    conn.close()
+    print("  [PASS] test_25: DashboardContext 委托兼容成功")
+
+
+def test_26_dashboard_context_state_semantics():
+    """测试26: DashboardContext 限流/缓存/熔断语义与提取前一致"""
+    from dashboard.context import DashboardContext
+    ctx = DashboardContext()  # 独立实例，不污染全局单例
+    # 限流：窗口内达到上限即拒绝
+    assert ctx.check_rate_limit("1.2.3.4", per_minute=2, window=60) is True
+    assert ctx.check_rate_limit("1.2.3.4", per_minute=2, window=60) is True
+    assert ctx.check_rate_limit("1.2.3.4", per_minute=2, window=60) is False
+    assert ctx.check_rate_limit("5.6.7.8", per_minute=2, window=60) is True  # 其他IP不受影响
+    # OKX 缓存：命中/失败缓存语义
+    assert ctx.get_cached_okx("k") is None
+    ctx.set_cached_okx("k", {"a": 1})
+    assert ctx.get_cached_okx("k") == {"a": 1}
+    ctx.set_cached_okx_fail("f")
+    assert ctx.get_cached_okx("f") is None  # 失败缓存返回 None 且不重试
+    # 熔断：open 后 circuit_open=True
+    assert ctx.okx_circuit_open() is False
+    ctx.open_okx_circuit()
+    assert ctx.okx_circuit_open() is True
+    print("  [PASS] test_26: 限流/缓存/熔断语义一致")
+
+
+def test_27_dashboard_context_patch_compat():
+    """测试27: patch(\"dashboard_api._okx_circuit_open\") 旧测试形态兼容"""
+    import dashboard_api
+    from dashboard.context import get_dashboard_context
+    ctx = get_dashboard_context()
+    # 隔离：前置测试的真实 OKX 请求失败会打开全局单例熔断 60s，本测试只验证 patch 语义
+    ctx.okx_circuit_open_until = 0.0
+    with patch("dashboard_api._okx_circuit_open", return_value=True):
+        from dashboard_api import _okx_circuit_open  # 延迟 import 命中 mock
+        assert _okx_circuit_open() is True
+    # patch 恢复后委托仍正常（delattr 回到 __getattr__ 路径）
+    assert ctx.okx_circuit_open() is False
+    from dashboard_api import _okx_circuit_open as restored
+    assert restored == ctx.okx_circuit_open
+    # 未定义属性仍抛 AttributeError（不吞 typo）
+    try:
+        dashboard_api.__getattr__("__nonexistent_state__")
+        assert False, "should raise AttributeError"
+    except AttributeError:
+        pass
+    print("  [PASS] test_27: patch 兼容与 AttributeError 语义正确")
+
+
 # ═══════════════════════════════════════════════════════════════
 # 主入口
 # ═══════════════════════════════════════════════════════════════

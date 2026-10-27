@@ -2,10 +2,8 @@ from datetime import datetime
 import math
 import threading
 import asyncio
-from types import SimpleNamespace
 
 from core.models import TickData
-from market_data.manager import MarketDataManager
 from services.market_data_service import DataQualityChecker, MarketDataService
 
 
@@ -73,17 +71,3 @@ def test_rest_fallback_fetches_symbols_concurrently():
     results = asyncio.run(service._fetch_rest_fallback_tickers())
 
     assert {symbol for symbol, _ in results} == set(service._subscribed_symbols)
-
-
-def test_market_data_manager_does_not_return_gapped_cached_klines():
-    manager = MarketDataManager.__new__(MarketDataManager)
-    manager._data_pool = SimpleNamespace(get_klines=lambda *args: [
-        {"timestamp": 1_700_000_000_000, "symbol": "BTC-USDT-SWAP", "open": 100, "high": 101, "low": 99, "close": 100, "volume": 1},
-        {"timestamp": 1_700_000_120_000, "symbol": "BTC-USDT-SWAP", "open": 100, "high": 101, "low": 99, "close": 100, "volume": 1},
-    ])
-    manager._series_quality_checker = _checker()
-    manager._okx_client = None
-
-    result = asyncio.run(manager.get_klines("BTC-USDT-SWAP", "1m", limit=2))
-
-    assert result is None

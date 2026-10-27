@@ -96,6 +96,29 @@ class FakeDynamicAllocator:
         return {"grid": {"action": "hold", "consecutive_losses": 0}}
 
 
+def test_decide_uses_runtime_deployable_strategy_universe():
+    orch = QuantAGIOrchestrator(
+        config={"strategies": {
+            "grid": {"enabled": True},
+            "funding_rate_enhancer": {"enabled": True},
+            "volatility_breakout_filter": {"enabled": True},
+        }},
+        capital_allocator=FakeCapitalAllocator(),
+        dynamic_allocator=FakeDynamicAllocator(),
+    )
+    orch.set_deployable_strategy_names_provider(lambda: ["grid", "trend"])
+
+    decision = asyncio.run(orch._decide({
+        "equity": 1000.0,
+        "total_capital": 1000.0,
+        "contribution": {"available": True, "strategies": {}},
+        "market_regime": {"regime": "range_bound"},
+    }))
+
+    assert decision["strategy_names"] == ["grid", "trend"]
+    assert set(decision["allocation_plan"]["strategy_allocations"]) == {"grid", "trend"}
+
+
 def _assert_json_safe(report):
     # allow_nan=False：若存在 NaN/Inf 会抛 ValueError
     text = json.dumps(report, allow_nan=False)
@@ -453,6 +476,59 @@ def test_risk_reduce_actions_disabled():
     assert orch._risk_reduce_actions(alerts) == []
 
 
+def _strategy_health_perception(grade, trend, total_trades):
+    return {
+        "equity": 1000.0,
+        "used_margin": 0.0,
+        "market_regime": {"regime": "range_bound", "strength": 0.4, "confidence": 0.6},
+        "contribution": {
+            "total_trades": total_trades,
+            "strategies": {
+                "grid": {
+                    "health_grade": grade,
+                    "trend": trend,
+                    "total_trades": total_trades,
+                    "total_pnl": -1.0,
+                }
+            },
+        },
+        "freeze_state": {},
+    }
+
+
+def test_strategy_health_low_sample_observes_without_auto_deallocation():
+    orch = QuantAGIOrchestrator(
+        config={"agi_orchestrator": {"min_health_sample": 10}}
+    )
+
+    alerts = orch._diagnose(_strategy_health_perception("F", "declining", 8))
+
+    observing = [a for a in alerts if a["type"] == "strategy_health_observing"]
+    assert len(observing) == 1
+    assert observing[0]["total_trades"] == 8
+    assert not [a for a in alerts if a["type"] == "strategy_health_critical"]
+    assert not [a for a in alerts if a["type"] == "strategy_declining"]
+    assert orch._risk_reduce_actions(alerts) == []
+
+
+def test_strategy_health_sufficient_sample_can_reduce_critical_strategy():
+    orch = QuantAGIOrchestrator(
+        config={
+            "agi_orchestrator": {
+                "min_health_sample": 10,
+                "risk_response": {"enabled": True, "reduce_target": 0.1},
+            }
+        }
+    )
+
+    alerts = orch._diagnose(_strategy_health_perception("F", "declining", 10))
+
+    assert [a for a in alerts if a["type"] == "strategy_health_critical"]
+    actions = orch._risk_reduce_actions(alerts)
+    assert actions[0]["strategy"] == "grid"
+    assert actions[0]["target_allocation"] == 0.0
+
+
 # ── 市场状态自适应（regime_adaptive）───────────────────────
 
 def test_effective_profit_take_activation_regime():
@@ -780,7 +856,7 @@ async def test_unhandled_decision_failure_returns_fail_closed_report(tmp_path, m
     def raise_on_regime(_regime):
         raise RuntimeError("regime mapping unavailable")
 
-    monkeypatch.setattr("core.quant_agi_orchestrator._map_regime", raise_on_regime)
+    monkeypatch.setattr("core.quant_agi_orchestrator._decision_core._map_regime", raise_on_regime)
 
     report = await orch.run_cycle()
 
@@ -3635,6 +3711,28 @@ def test_utilization_disabled():
     assert not [a for a in alerts if a["type"] == "high_capital_utilization"]
 
 
+def test_reconciliation_failure_suppresses_offensive_capital_actions():
+    orch = _utilization_offensive_orch()
+    perception = _utilization_perception(utilization=0.1)
+    perception["capital_reconciliation"] = {
+        "margin_reconciliation_ok": False,
+        "account_used_margin": 10.0,
+        "strategy_used_margin": 12.0,
+        "margin_reconciliation_delta": 2.0,
+    }
+
+    alerts = orch._diagnose(perception)
+    assert any(a["type"] == "capital_reconciliation_failed" for a in alerts)
+    decision = _decision(50.0, 100.0, [
+        {"strategy": "grid", "health_grade": "B", "target_allocation": 0.3},
+    ])
+    assert orch._idle_cash_deploy_actions(decision, alerts) == []
+    assert orch._offensive_allocation_actions(
+        {"allocation_plan": {"strategy_allocations": {"grid": {"target_weight": 0.2}}}},
+        alerts + [{"type": "offensive_opportunity", "strategies": ["grid"], "boost_step": 0.05}],
+    ) == []
+
+
 def test_offensive_suppressed_by_high_utilization():
     orch = _utilization_offensive_orch()
     alerts = [
@@ -5350,11 +5448,13 @@ def test_offensive_not_suppressed_for_healthy_strategy_resonance():
 
 # ── 恢复纯度门控（recovery_purity_guard）──────────────────
 
-def _recovery_purity_orch(**overrides):
+def _recovery_purity_orch(state_path=None, **overrides):
     cfg = {"agi_orchestrator": {
         "health_trend_guard": {"enabled": True, "window": 3, "deterioration_leverage": 1.0},
         "recovery_purity_guard": {"enabled": True},
     }}
+    if state_path:
+        cfg["agi_orchestrator"]["state_path"] = state_path
     for k, v in overrides.items():
         cfg["agi_orchestrator"]["recovery_purity_guard"][k] = v
     return QuantAGIOrchestrator(config=cfg)
@@ -5387,9 +5487,11 @@ def test_recovery_purity_blocks_when_decaying():
     assert not [a for a in alerts if a["type"] == "strategy_recovered"]
 
 
-def test_recovery_purity_allows_when_clean():
+def test_recovery_purity_allows_when_clean(tmp_path):
     # 无趋势衰退告警时，strategy_recovered 正常生成
-    orch = _recovery_purity_orch()
+    # 隔离 state_path：防止生产 data/agi_orchestrator_state.json 的
+    # strategy_health_history 被恢复，污染「干净历史」前置条件
+    orch = _recovery_purity_orch(state_path=str(tmp_path / "state.json"))
     alerts = orch._diagnose(_recovery_purity_perception(health_score=70.0))
     assert not [a for a in alerts if a["type"] == "health_deteriorating"]
     assert [a for a in alerts if a["type"] == "strategy_recovered"]

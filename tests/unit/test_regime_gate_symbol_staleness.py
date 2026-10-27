@@ -13,7 +13,8 @@ regime 标签仍是上一次成功采集的陈旧读数，据此放行的开仓�
 import time
 from datetime import datetime
 
-from services.market_regime_engine import MarketRegimeEngine
+from services.market_regime_engine import MarketRegime, MarketRegimeEngine
+from services.regime_arbiter import RegimeArbiter
 from services.regime_gate import RegimeGate
 
 
@@ -76,6 +77,35 @@ class TestSymbolDataFreshness:
         assert eng._data_collection_ok == {"BTC-USDT-SWAP": True, "XRP-USDT-SWAP": False}
         assert "BTC-USDT-SWAP" in eng._symbol_last_ok_time
         assert "XRP-USDT-SWAP" not in eng._symbol_last_ok_time
+
+
+def test_symbol_regime_respects_failure_grace_in_regime_gate():
+    eng = _engine()
+    eng._current_regime = MarketRegime.RANGE_BOUND
+    eng._data_collection_ok = {"BTC-USDT-SWAP": True, "XRP-USDT-SWAP": False}
+    eng._symbol_last_ok_time = {"XRP-USDT-SWAP": time.time() - 30.0}
+    arbiter = RegimeArbiter(main_engine=eng, detector=None)
+    gate = RegimeGate(eng, regime_arbiter=arbiter)
+
+    result = gate.evaluate("XRP-USDT-SWAP", "grid", "open", "long", 0.70)
+
+    assert result.allowed is True
+    assert eng.get_symbol_regime("XRP-USDT-SWAP", include_fusion=False)["data_stale"] is False
+
+
+def test_symbol_regime_fails_closed_after_failure_grace_in_regime_gate():
+    eng = _engine()
+    eng._current_regime = MarketRegime.RANGE_BOUND
+    eng._data_collection_ok = {"BTC-USDT-SWAP": True, "XRP-USDT-SWAP": False}
+    eng._symbol_last_ok_time = {"XRP-USDT-SWAP": time.time() - 300.0}
+    arbiter = RegimeArbiter(main_engine=eng, detector=None)
+    gate = RegimeGate(eng, regime_arbiter=arbiter)
+
+    result = gate.evaluate("XRP-USDT-SWAP", "grid", "open", "long", 0.70)
+
+    assert result.allowed is False
+    assert "data stale" in result.reason
+    assert eng.get_symbol_regime("XRP-USDT-SWAP", include_fusion=False)["data_stale"] is True
 
 
 # ═══════════════════════════════════════════════════════════════

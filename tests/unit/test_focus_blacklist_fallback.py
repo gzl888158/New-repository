@@ -250,10 +250,11 @@ class TestFocusFollowsActualSignal:
         assert alloc.get_focused_symbol() == "ARB"
 
     def test_production_config_enables_following(self):
-        """生产配置漂移守卫：focused_allocation 必须显式启用跟随开关。"""
+        """生产配置必须允许可部署策略驱动小账户聚焦。"""
         from configs.settings import load_config
         fa = load_config()["focused_allocation"]
         assert float(fa["focus_switch_unproductive_sec"]) > 0
+        assert str(fa["focus_strategy"]).lower() == "auto"
 
 
 class TestAdaptiveFocusRecovery:
@@ -388,6 +389,29 @@ class TestAdaptiveFocusRecovery:
         bus.publish_sync(Event(EventType.ORDER_REJECTED, data))
         bus.publish_sync(Event(EventType.ORDER_REJECTED, data))
 
+        assert alloc.get_focused_symbol() == "SOL"
+
+    def test_volatility_block_releases_focus_to_next_signal(self):
+        alloc, _ = _make_allocator_with_positions(
+            113.0,
+            set(),
+            focus_switch_unproductive_sec=900.0,
+            focus_strategy="grid",
+        )
+
+        allowed, reason = alloc.evaluate_open("ARB-USDT-SWAP", "grid", 0)
+        assert allowed, f"initial focused signal unexpectedly blocked ({reason})"
+
+        alloc.record_execution_rejection({
+            "symbol": "ARB-USDT-SWAP",
+            "strategy": "grid",
+            "layer": "volatility_24h",
+            "reason_code": "volatility_block",
+            "is_close": False,
+        })
+
+        allowed, reason = alloc.evaluate_open("SOL-USDT-SWAP", "grid", 0)
+        assert allowed, f"next eligible symbol remained blocked ({reason})"
         assert alloc.get_focused_symbol() == "SOL"
 
     def test_non_agent_rejections_do_not_change_focus(self):

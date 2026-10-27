@@ -26,7 +26,7 @@ from core.strategy_engine import (
     StrategyEngine, RunMode, get_strategy_engine,
     SignalType, TradingSignal, SignalContext,
 )
-from core.config_manager import ConfigManager
+from configs.config_manager import ConfigManager
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -535,6 +535,7 @@ class TestConfigManagerV2(unittest.TestCase):
             tmp_path = f.name
         
         try:
+            ConfigManager._reset_for_testing()
             mgr = ConfigManager(tmp_path)
             callback_results = []
             
@@ -564,6 +565,7 @@ class TestConfigManagerV2(unittest.TestCase):
             tmp_path = f.name
         
         try:
+            ConfigManager._reset_for_testing()
             mgr = ConfigManager(tmp_path)
             callback_results = []
             
@@ -588,6 +590,7 @@ class TestConfigManagerV2(unittest.TestCase):
             tmp_path = f.name
         
         try:
+            ConfigManager._reset_for_testing()
             mgr = ConfigManager(tmp_path)
             info = mgr.get_version_info()
             self.assertIn("version", info)
@@ -606,6 +609,7 @@ class TestConfigManagerV2(unittest.TestCase):
             tmp_path = f.name
         
         try:
+            ConfigManager._reset_for_testing()
             mgr = ConfigManager(tmp_path)
             # 修改配置触发版本记录
             mgr.set("trading.total_capital", 1000)
@@ -626,6 +630,7 @@ class TestConfigManagerV2(unittest.TestCase):
             tmp_path = f.name
         
         try:
+            ConfigManager._reset_for_testing()
             mgr = ConfigManager(tmp_path)
             mgr.set("trading.total_capital", 1000)
             mgr.load_config()
@@ -648,6 +653,7 @@ class TestConfigManagerV2(unittest.TestCase):
             tmp_path = f.name
         
         try:
+            ConfigManager._reset_for_testing()
             mgr = ConfigManager(tmp_path)
             self.assertEqual(mgr.get("test_key"), "test_value")
             mgr._delete_key("test_key")
@@ -806,6 +812,47 @@ class TestE2EStrategyEngine(unittest.TestCase):
         history = engine._mode_transition_history
         self.assertEqual(len(history), 2)
         print(f"  [PASS] test_33: risk escalation: {history[0]['from']}->{history[0]['to']}->{history[1]['to']}")
+
+
+class TestConfigValidatorConvergence(unittest.TestCase):
+    """ConfigValidator 与 Pydantic 双轨收敛：字段规则权威在 Pydantic，ConfigValidator 仅保留辅助检查"""
+
+    def setUp(self):
+        from configs.config_manager import ConfigValidator
+        self.validator = ConfigValidator()
+
+    def test_no_duplicate_pydantic_rules(self):
+        """收敛后不再重复 Pydantic 字段规则（total_capital<10 不再由本类拦截）"""
+        result = self.validator.validate({"trading": {"total_capital": 5}})
+        self.assertTrue(result.valid)
+        self.assertEqual(result.errors, [])
+
+    def test_latency_cross_field_retained(self):
+        """Pydantic 未覆盖的 latency 交叉检查保留且 fail-closed"""
+        result = self.validator.validate({
+            "monitoring": {"api_latency_warning_ms": 6000, "api_latency_critical_ms": 5000}
+        })
+        self.assertFalse(result.valid)
+        self.assertTrue(any("latency" in e for e in result.errors))
+
+    def test_allocation_sum_check_removed(self):
+        """allocations 总和检查已移交 Pydantic 权威，本类不再重复"""
+        result = self.validator.validate({"trading": {"grid_allocation": 0.6, "trend_allocation": 0.6}})
+        self.assertFalse(any("allocations" in e for e in result.errors))
+
+    def test_ratio_warning_retained(self):
+        """通用 _ratio 范围启发式提示保留"""
+        result = self.validator.validate({"custom": {"my_ratio": 1.5}})
+        self.assertTrue(result.valid)
+        self.assertTrue(any("my_ratio" in w for w in result.warnings))
+
+    def test_custom_validator_still_works(self):
+        """向后兼容：register_validator 扩展机制不变"""
+        self.validator.register_validator("trading.total_capital", lambda v: (v >= 100, "too small"))
+        result = self.validator.validate({"trading": {"total_capital": 50}})
+        self.assertFalse(result.valid)
+        result2 = self.validator.validate({"trading": {"total_capital": 500}})
+        self.assertTrue(result2.valid)
 
 
 if __name__ == "__main__":

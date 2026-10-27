@@ -1,0 +1,85 @@
+"""P1-fix 回归：journal 必须登记已成交订单。
+
+根因链（2026-10-20 复盘，trend 交易 trades 表 0 记录）：
+trend_allocation=0 -> _strategy_allocations 无 "trend" 键 -> reserve_capital_for_strategy 恒失败
+-> _open_position 拒绝登记已成交订单 -> 平仓守卫（symbol in _open_positions）失败
+-> trades 表永不落库 + release_capital 永不执行（资金被幽灵占用，后续开仓继续被拒）。
+
+修复语义：记账层只在成交后记账，限额约束由信号/风控层事前执行；
+此处告警 + 登记（透支记账），平仓侧 journal 未登记时回退匹配 ORM open 记录兜底写表。
+"""
+import os
+import sys
+from datetime import datetime
+from unittest.mock import MagicMock
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+
+from core.trade_journal import TradeJournal
+
+
+def _make_journal(trend_allocation: float = 0.0):
+    storage = MagicMock()
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = []
+    storage.get_connection.return_value = conn
+    storage.get_all_open_records.return_value = []
+    storage.get_latest_open_record.return_value = None
+
+    config = {
+        "trading": {
+            "total_capital": 1000.0,
+            "trading_capital_ratio": 0.95,
+            "grid_allocation": 1.0 - trend_allocation,
+            "trend_allocation": trend_allocation,
+            "min_hold_minutes": 0,
+        },
+    }
+    return TradeJournal(config, storage, MagicMock()), storage
+
+
+@pytest.mark.asyncio
+async def test_open_registers_despite_zero_allocation():
+    """事故配置复现（trend_allocation=0）：已成交的 trend 仓必须登记（旧代码拒绝登记）。"""
+    journal, _ = _make_journal(trend_allocation=0.0)
+    await journal.record_fill({
+        "trade_id": "t1", "symbol": "XRP-USDT-SWAP", "strategy_name": "trend",
+        "direction": "short", "price": 1.26, "quantity": 14.4, "leverage": 5,
+        "fees": 0.01, "signal_type": "trend_entry",
+    })
+    assert "XRP-USDT-SWAP" in journal._open_positions
+    snap = journal._open_positions["XRP-USDT-SWAP"]
+    assert snap.direction == "short"
+    # 透支登记：used_capital 与持仓保证金一致，保证平仓时 release 能对冲
+    assert journal._strategy_used_capital["trend"] == pytest.approx(snap.margin)
+
+
+@pytest.mark.asyncio
+async def test_close_of_unregistered_position_falls_back_to_orm_records():
+    """journal 未登记的仓（历史遗留）平仓时经 _try_close_from_trade_records 兜底写 trades 表。"""
+    journal, storage = _make_journal(trend_allocation=0.0)
+    storage.get_all_open_records.return_value = [{
+        "id": "orm-1", "symbol": "XRP-USDT-SWAP", "strategy_name": "trend", "side": "short",
+        "signal_type": "trend_entry", "quantity": 14.4, "price": 1.26, "filled_price": 1.26,
+        "leverage": 5, "create_time": datetime.now().isoformat(),
+    }]
+    await journal.record_fill({
+        "trade_id": "t2", "symbol": "XRP-USDT-SWAP", "strategy_name": "trend",
+        "direction": "buy", "price": 1.20, "quantity": 14.4, "leverage": 5,
+        "fees": 0.01, "signal_type": "stop_loss", "exit_reason": "stop_loss",
+    })
+    assert "t2" in journal._trades
+    rec = journal._trades["t2"]
+    assert rec.direction == "short"
+    assert rec.strategy_name == "trend"
+    # short 平多仓方向盈亏：(entry - exit) * qty - fees（无成本分析器注入，额外成本为 0）
+    assert rec.pnl_usdt == pytest.approx((1.26 - 1.20) * 14.4 - 0.01, rel=1e-6)
+    # 账本闭环：ORM open 记录标 closed 并回写 pnl/filled_price
+    storage.update_trade_record.assert_called_once()
+    args = storage.update_trade_record.call_args[0]
+    assert args[0] == "orm-1"
+    assert args[1]["status"] == "closed"
+    assert args[1]["pnl"] == pytest.approx(rec.pnl_usdt, rel=1e-6)
+    assert args[1]["filled_price"] == pytest.approx(1.20)

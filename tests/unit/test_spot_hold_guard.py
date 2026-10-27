@@ -133,6 +133,46 @@ def test_spot_hold_actions_generate_decrease():
     assert {a["strategy"] for a in actions} == {"spot_grid", "spot_martingale"}
 
 
+def test_spot_hold_actions_skip_strategies_outside_active_allocation_plan():
+    orch = _orch()
+    alerts = [{"type": "spot_overweight", "spot_count": 4}]
+
+    actions = orch._spot_hold_actions(alerts, executable_strategies={"grid", "trend"})
+
+    assert actions == []
+
+
+def test_spot_hold_actions_filter_to_active_spot_strategy():
+    orch = _orch()
+    alerts = [{"type": "spot_overweight", "spot_count": 4}]
+
+    actions = orch._spot_hold_actions(alerts, executable_strategies={"spot_grid", "grid"})
+
+    assert len(actions) == 1
+    assert actions[0]["strategy"] == "spot_grid"
+
+
+def test_act_does_not_emit_spot_reallocation_outside_allocation_plan():
+    orch = _orch()
+    decision = {
+        "allocation_plan": {
+            "strategy_allocations": {
+                "grid": {"target_weight": 1.0},
+            },
+        },
+        "strategy_names": ["grid"],
+    }
+    alerts = [{"type": "spot_overweight", "spot_count": 4}]
+
+    actions = orch._act(decision, alerts)
+
+    assert not [
+        action for action in actions
+        if action.get("type") == "reallocate"
+        and action.get("strategy") in {"spot_grid", "spot_martingale"}
+    ]
+
+
 def test_spot_hold_actions_no_alert():
     orch = _orch()
     assert orch._spot_hold_actions([{"type": "strategy_health_critical"}]) == []

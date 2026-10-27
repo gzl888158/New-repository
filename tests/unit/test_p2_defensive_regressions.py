@@ -157,9 +157,10 @@ class TestAccountPnlReconciliation:
     async def test_unattributed_decomposed_into_funding_fee(self):
         reconciler, storage = _make_reconciler(db_total_pnl=150.0)
         # 资金费账单：两笔净额 -2.5 + 0.5 = -2.0（负=支付成本，正=收取收益）
+        # 口径：type=8 资金费账单金额记在 pnl 字段（fee 恒为 "0"，实测确认）
         reconciler.okx_client.get_all_bills_paginated.return_value = [
-            {"fee": "-2.5"},
-            {"fee": "0.5"},
+            {"pnl": "-2.5"},
+            {"pnl": "0.5"},
         ]
         result = await reconciler._reconcile_account_pnl()
 
@@ -338,7 +339,7 @@ class TestAddToPositionReservesCapital:
         assert snapshot.avg_cost == pytest.approx(60500.0)
         assert journal._strategy_used_capital["trend"] > 50.0
 
-    async def test_insufficient_capital_skips_add(self):
+    async def test_insufficient_capital_merges_add_with_overdraft(self):
         snapshot = self._snapshot(margin=100.0)
         journal = self._journal(snapshot, allocated=150.0, used=149.0)
 
@@ -351,9 +352,10 @@ class TestAddToPositionReservesCapital:
             signal_type="add",
         )
 
-        # 加仓所需保证金(≈101.667)超过可用(1.0) → 加仓被拒绝，持仓不变
-        assert snapshot.quantity == pytest.approx(0.01)
-        assert journal._strategy_used_capital["trend"] == pytest.approx(149.0)
+        # P1-fix 语义变更：加仓已成交，拒绝合并只会造成账实脱节（加仓数量凭空丢失、
+        # 平仓时尾差不齐）。资金不足时仍合并持仓并透支登记 used_capital（201.667-100≈101.667）。
+        assert snapshot.quantity == pytest.approx(0.02)
+        assert journal._strategy_used_capital["trend"] == pytest.approx(149.0 + 0.02 * 60500.0 / 6 - 100.0)
 
 
 # ═══════════════════════════════════════════════════════════════

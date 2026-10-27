@@ -90,6 +90,49 @@ async def test_existing_sync_position_rechecks_protective_stop():
 
 
 @pytest.mark.asyncio
+async def test_managed_record_supersedes_sync_placeholder_without_replacing_protection():
+    controller = _controller()
+    position = SimpleNamespace(
+        symbol="BTC-USDT-SWAP",
+        side="long",
+        quantity=1.0,
+        avg_cost=100.0,
+        mark_price=101.0,
+        unrealized_pnl=1.0,
+        margin=20.0,
+        leverage=5,
+        liquidation_price=50.0,
+    )
+    controller.sqlite_storage.get_trade_records_by_status.return_value = [
+        {
+            "id": "managed-order",
+            "symbol": position.symbol,
+            "side": "long",
+            "strategy_name": "grid",
+        },
+        {
+            "id": "sync-placeholder",
+            "symbol": position.symbol,
+            "side": "long",
+            "strategy_name": "sync",
+        },
+    ]
+    controller.okx_client.get_positions_checked.return_value = [
+        {"instId": position.symbol, "posSide": "long", "pos": "1"}
+    ]
+    controller.okx_client._parse_position.return_value = position
+
+    await controller._check_position_consistency()
+
+    controller.sqlite_storage.update_trade_record.assert_called_once()
+    record_id, updates = controller.sqlite_storage.update_trade_record.call_args.args
+    assert record_id == "sync-placeholder"
+    assert updates["status"] == "closed"
+    assert updates["exit_reason"] == "superseded_sync_placeholder"
+    controller.okx_client.place_order.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_triggered_orphan_stop_with_remaining_position_market_closes_reduce_only():
     controller = _controller()
     position = _position()

@@ -303,6 +303,51 @@ class TestTrackProjectionAccuracy:
         # bias = -80 / 4 = -20
         assert a["last_bias_ratio"] == pytest.approx(-20.0)
 
+    def test_pending_forecast_does_not_calibrate_before_horizon(self):
+        orch = _orch(horizon_cycles=3, min_accuracy_samples=1)
+        projection = {
+            "available": True,
+            "projection_cycle": 10,
+            "horizon_cycles": 3,
+            "regime": "trend_up",
+            "total": {"base_case": {"per_cycle": 4.0}},
+        }
+        orch._cycle_count = 10
+        orch._queue_projection_settlement(projection, baseline_total_pnl=100.0)
+        orch._last_projection = None
+
+        accuracy = orch._track_projection_accuracy(
+            _perception({"grid": _strat(total_pnl=110.0)})
+        )
+
+        assert accuracy["sample_count"] == 0
+        assert accuracy["pending_count"] == 1
+        assert orch._correction_factor == pytest.approx(1.0)
+
+    def test_due_forecast_calibrates_from_creation_pnl_baseline(self):
+        orch = _orch(horizon_cycles=3, min_accuracy_samples=1)
+        projection = {
+            "available": True,
+            "projection_cycle": 10,
+            "horizon_cycles": 3,
+            "regime": "trend_up",
+            "total": {"base_case": {"per_cycle": 4.0}},
+        }
+        orch._cycle_count = 10
+        orch._queue_projection_settlement(projection, baseline_total_pnl=100.0)
+        orch._last_projection = None
+        orch._cycle_count = 13
+
+        accuracy = orch._track_projection_accuracy(
+            _perception({"grid": _strat(total_pnl=112.0)})
+        )
+
+        assert accuracy["settled_count"] == 1
+        assert accuracy["pending_count"] == 0
+        assert orch._projection_accuracy[-1]["actual"] == pytest.approx(12.0)
+        assert orch._projection_accuracy[-1]["bias_ratio"] == pytest.approx(3.0)
+        assert orch._correction_factor == pytest.approx(2.0)
+
     def test_median_correction_factor(self):
         orch = _orch()
         orch._last_projection = {
@@ -531,6 +576,27 @@ class TestRegimeConditionedCorrection:
         assert "correction_factor_by_regime" in state
         assert state["correction_factor_by_regime"]["trend_up"] == pytest.approx(0.8)
         assert state["correction_factor_by_regime_updated_cycle"] == {}
+
+    def test_persistence_includes_pending_projection_settlements(self):
+        orch = _orch()
+        orch._queue_projection_settlement({
+            "available": True,
+            "projection_cycle": 7,
+            "horizon_cycles": 5,
+            "regime": "range_bound",
+            "total": {"base_case": {"per_cycle": 1.0}},
+        }, baseline_total_pnl=42.0)
+
+        state = orch._serialize_learning_state()
+
+        assert state["projection_settlement_version"] == 2
+        assert state["pending_projection_settlements"] == [{
+            "forecast_cycle": 7,
+            "due_cycle": 12,
+            "projected_per_cycle": 1.0,
+            "baseline_total_pnl": 42.0,
+            "regime": "range_bound",
+        }]
 
 
 class TestDynamicAllocatorProjectionIntegration:
@@ -899,14 +965,14 @@ class TestProjectionInputBoundaries:
         )
         invalid_value = object()
         perception["contribution"]["strategies"]["grid"]["total_pnl"] = invalid_value
-        original_safe_float = orchestrator_module.safe_float
+        original_safe_float = orchestrator_module._pnl_attribution.safe_float
 
         def fail_on_invalid_value(value, default=0.0):
             if value is invalid_value:
                 raise ValueError("invalid strategy PnL")
             return original_safe_float(value, default)
 
-        monkeypatch.setattr(orchestrator_module, "safe_float", fail_on_invalid_value)
+        monkeypatch.setattr(orchestrator_module._pnl_attribution, "safe_float", fail_on_invalid_value)
 
         attribution = orch._attribute_pnl(perception)
 

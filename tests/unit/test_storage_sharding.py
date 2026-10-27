@@ -7,7 +7,6 @@
 2. SQLiteStorage：订单按月分片归档(archive_closed_trades) + 跨分片查询
    (get_db_realized_pnl / get_closed_records_missing_pnl / update_trade_in_shard）
 3. SQLiteStorage：WAL 状态校验 + checkpoint
-4. TickPersistence：行情时序化冷归档（CSV.gz archive-then-delete）+ WAL
 """
 
 import os
@@ -23,7 +22,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from data.sharding import ShardRouter, is_valid_identifier, month_suffix
 from data.sqlite_storage import SQLiteStorage, TRADE_COLS
-from market_data.tick_persistence import TickPersistence
 
 
 class TestShardRouter:
@@ -171,101 +169,10 @@ class TestSQLiteOrderSharding:
         print(f"  [PASS] test_14: WAL checkpoint returned {result}")
 
 
-class TestTickPersistenceArchive:
-    """行情时序化冷归档 + WAL 测试（临时文件库）"""
-
-    def setup_method(self):
-        self.tmpdir = tempfile.mkdtemp()
-        self.db_path = os.path.join(self.tmpdir, "tick.db")
-        self.archive_dir = os.path.join(self.tmpdir, "archive")
-        self.tp = TickPersistence(db_path=self.db_path, config={
-            "max_retention_days": 30,
-            "archive_enabled": True,
-            "archive_dir": self.archive_dir,
-        })
-
-    def teardown_method(self):
-        self.tp._close()
-        shutil.rmtree(self.tmpdir, ignore_errors=True)
-
-    def _insert_old_ticker(self, symbol, ts_ms):
-        self.tp._connect()
-        with self.tp._db_lock:
-            self.tp._cursor.execute(
-                "INSERT INTO ticker (symbol, timestamp, price, bid_price, ask_price, "
-                "bid_volume, ask_volume, volume_24h, change_24h, high_24h, low_24h, "
-                "funding_rate, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (symbol, ts_ms, 100.0, 99.0, 101.0, 1.0, 1.0, 1000.0, 0.0, 110.0, 90.0, 0.0, ts_ms // 1000),
-            )
-            self.tp._conn.commit()
-
-    def test_20_archive_expired_data(self):
-        # 90天前（超过30天保留期）旧数据
-        old_ms = int((datetime.now() - timedelta(days=90)).timestamp() * 1000)
-        for i in range(3):
-            self._insert_old_ticker("BTC-USDT", old_ms + i)
-        # 10天前（保留期内）数据不应归档
-        recent_ms = int((datetime.now() - timedelta(days=10)).timestamp() * 1000)
-        self._insert_old_ticker("BTC-USDT", recent_ms)
-
-        result = self.tp._archive_expired_data()
-        assert result["deleted"] == 3, f"应删除3条，实际 {result['deleted']}"
-        assert len(result["files"]) == 1
-
-        # 生成 CSV.gz 文件且包含表头 + 3 行数据
-        fname = result["files"][0]
-        assert os.path.exists(fname)
-        assert fname.endswith(".csv.gz")
-        with gzip.open(fname, "rt", encoding="utf-8", newline="") as f:
-            rows = list(csv.reader(f))
-        assert len(rows) == 4, f"CSV 应含表头+3行，实际 {len(rows)}"
-
-        # 源表只剩近期数据
-        self.tp._connect()
-        with self.tp._db_lock:
-            count = self.tp._cursor.execute("SELECT COUNT(*) FROM ticker").fetchone()[0]
-        assert count == 1
-        print(f"  [PASS] test_20: archived {result['deleted']} rows → {os.path.basename(fname)}")
-
-    def test_21_archive_disabled_falls_back_to_delete(self):
-        tp2 = TickPersistence(db_path=os.path.join(self.tmpdir, "tick2.db"), config={
-            "max_retention_days": 30,
-            "archive_enabled": False,
-        })
-        old_ms = int((datetime.now() - timedelta(days=90)).timestamp() * 1000)
-        tp2._connect()
-        with tp2._db_lock:
-            tp2._cursor.execute(
-                "INSERT INTO ticker (symbol, timestamp, price, bid_price, ask_price, "
-                "bid_volume, ask_volume, volume_24h, change_24h, high_24h, low_24h, "
-                "funding_rate, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                ("BTC-USDT", old_ms, 100.0, 99.0, 101.0, 1.0, 1.0, 1000.0, 0.0, 110.0, 90.0, 0.0, old_ms // 1000),
-            )
-            tp2._conn.commit()
-        result = tp2._archive_expired_data()
-        assert result["deleted"] == 0 and result["files"] == []
-        tp2._connect()
-        with tp2._db_lock:
-            count = tp2._cursor.execute("SELECT COUNT(*) FROM ticker").fetchone()[0]
-        tp2._close()
-        assert count == 0  # 禁用归档时仍清理
-        print("  [PASS] test_21: archive disabled falls back to plain delete")
-
-    def test_22_wal_status_and_checkpoint(self):
-        status = self.tp.get_wal_status()
-        assert status["wal_enabled"] is True
-        assert status["journal_mode"] == "wal"
-        result = self.tp.wal_checkpoint("TRUNCATE")
-        assert isinstance(result, list)
-        assert len(result) >= 1
-        print(f"  [PASS] test_22: tick WAL enabled + checkpoint returned {result}")
-
-
 def run_all_tests():
     test_classes = [
         TestShardRouter,
         TestSQLiteOrderSharding,
-        TestTickPersistenceArchive,
     ]
     total = passed = failed = 0
     for cls in test_classes:

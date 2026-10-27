@@ -37,7 +37,7 @@ def test_append_decision_lineage_enriched(tmp_path):
             "value": 1.0, "target_allocation": None, "reason": "health_crash_guard: 骤降",
             "confidence": 0.9, "priority": 5, "rationale": "降杠杆",
         }],
-        "alerts": [{"type": "x"}],
+        "diagnosis": {"alerts": [{"type": "x"}]},
     }
     orch._append_decision_lineage(report)
     entry = orch._decision_lineage[-1]

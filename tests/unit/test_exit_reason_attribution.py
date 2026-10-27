@@ -17,6 +17,11 @@ def test_infer_known_reasons():
     assert TradeJournal._infer_exit_reason("liquidation") == "liquidation"
     assert TradeJournal._infer_exit_reason("margin_call_alert") == "liquidation"
     assert TradeJournal._infer_exit_reason("strategy_exit") == "exit_signal"
+    assert TradeJournal._infer_exit_reason("grid_trade") == "grid_layer_exit"
+    assert TradeJournal._infer_exit_reason("reduce_position") == "risk_reduce"
+    assert TradeJournal._infer_exit_reason("orphaned_cleanup") == "orphan_cleanup"
+    assert TradeJournal._infer_exit_reason("ghost_close") == "ghost_close"
+    assert TradeJournal._infer_exit_reason("rebalance") == "rebalance"
 
 
 def test_infer_unknown_is_explicit():

@@ -197,8 +197,8 @@ def test_positive_return_strategy_relaxed_drawdown_freeze(allocator):
     assert "sync" not in allocator._freeze_state
 
 
-def test_negative_return_strategy_drawdown_freeze(allocator):
-    """负收益策略：回撤 48% 仍触发冻结（不放宽）。"""
+def test_grid_drawdown_does_not_freeze_by_default(allocator):
+    """grid 属于真实交易策略，单纯高回撤不应被直接冻结。"""
     metrics = {"grid": _metrics(
         consecutive_losses=4, max_drawdown=0.48, trade_count=14,
         win_rate=0.0, profit_factor=0.5, total_pnl=-1.13,
@@ -206,5 +206,18 @@ def test_negative_return_strategy_drawdown_freeze(allocator):
     priorities = allocator._evaluate_strategy_priorities(
         ["grid"], metrics, MarketRegime.RANGING
     )
-    assert priorities["grid"] == AllocationPriority.FROZEN
-    assert allocator._freeze_state["grid"]["reason"] == "high_drawdown"
+    assert priorities["grid"] != AllocationPriority.FROZEN
+    assert "grid" not in allocator._freeze_state
+
+
+def test_negative_return_strategy_drawdown_freeze(allocator):
+    """负收益策略：回撤 48% 仍触发冻结（不放宽）。"""
+    metrics = {"scalping": _metrics(
+        consecutive_losses=4, max_drawdown=0.48, trade_count=14,
+        win_rate=0.0, profit_factor=0.5, total_pnl=-1.13,
+    )}
+    priorities = allocator._evaluate_strategy_priorities(
+        ["scalping"], metrics, MarketRegime.RANGING
+    )
+    assert priorities["scalping"] == AllocationPriority.FROZEN
+    assert allocator._freeze_state["scalping"]["reason"] == "high_drawdown"

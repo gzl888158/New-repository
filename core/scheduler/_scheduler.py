@@ -308,25 +308,19 @@ class TradingScheduler(
         # P0-2 记账事件化：注入事件总线到 TradeJournal（开仓/平仓落账发布 POSITION_OPENED/TRADE_RECORDED）
         self.trade_journal.set_event_bus(self.unified_layer.event_bus)
 
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
-        self._init_infrastructure()
-
-        self._init_accounting_and_alerting()
-
-        self.strategy_risk = StrategyRiskControl(config, self.account_manager)
-        self.global_risk = GlobalRiskControl(config, self.redis_cache, self.okx_client, alert_manager=self.alert_manager)
+    def _init_risk_controls(self):
+        """初始化风控拦截器、利润优化器、自适应控制器、PnL对账、相关性风控 + 权益同步。"""
+        self.strategy_risk = StrategyRiskControl(self.config, self.account_manager)
+        self.global_risk = GlobalRiskControl(self.config, self.redis_cache, self.okx_client, alert_manager=self.alert_manager)
         self.global_risk.set_account_manager(self.account_manager)  # P1-⑤：单一权益基准源
         self.strategy_risk.set_global_risk(self.global_risk)
-        self.notebook_fallback = NotebookFallbackControl(config, self.okx_client, self.redis_cache)
-        self.profit_optimizer = ProfitOptimizer(config)
-        self.adaptive_controller = AdaptiveController(config, self.okx_client, self.sqlite_storage, self.trade_journal, self.profit_optimizer, self.account_manager, equity_monitor=self.equity_monitor)
+        self.notebook_fallback = NotebookFallbackControl(self.config, self.okx_client, self.redis_cache)
+        self.profit_optimizer = ProfitOptimizer(self.config)
+        self.adaptive_controller = AdaptiveController(self.config, self.okx_client, self.sqlite_storage, self.trade_journal, self.profit_optimizer, self.account_manager, equity_monitor=self.equity_monitor)
         from core.signal_flow_stats import get_signal_flow_stats
         self.adaptive_controller.set_signal_rejection_snapshot_provider(get_signal_flow_stats)
-        self.pnl_reconciler = PnLReconciler(config, self.okx_client, self.sqlite_storage)
-        self.correlation_risk = CorrelationRiskControl(config, self.okx_client, self.redis_cache)
+        self.pnl_reconciler = PnLReconciler(self.config, self.okx_client, self.sqlite_storage)
+        self.correlation_risk = CorrelationRiskControl(self.config, self.okx_client, self.redis_cache)
 
         # 初始化权益同步
         try:
@@ -339,6 +333,16 @@ class TradingScheduler(
                     logger.info(f"ProfitOptimizer initialized with equity: {equity:.2f}")
         except Exception as e:
             logger.warning(f"Failed to initialize ProfitOptimizer equity: {e}")
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
+
+        self._init_accounting_and_alerting()
+
+        self._init_risk_controls()
 
         self.order_queue = OrderQueue(config)
         self.order_executor = OrderExecutor(config, self.okx_client, self.redis_cache, self.sqlite_storage, self.account_manager, self.trade_journal)

@@ -5,7 +5,7 @@
 OKX 量化交易系统是一个多策略并行运行的自动化加密货币交易平台，通过 OKX 交易所 REST/WebSocket API 执行永续合约（USDT-SWAP）与现货交易。系统具备完整的风控体系、动态资金管理、参数自学习和监控告警能力。
 
 ### 1.1 设计理念
-- **多策略协同**：6 种策略（网格/趋势/剥头皮/套利/现货网格/现货马丁格尔）并行运行，优先级仲裁 + 冷却时间避免冲突
+- **多策略协同**：15 种策略并行运行（网格/趋势/剥头皮/套利/现货网格/现货马丁格尔 + 唐奇安突破/布林均值回归/EMA 趋势/动量轮动/资金费率增强/波动率突破等），优先级仲裁 + 冷却时间避免冲突
 - **阶梯式风控**：从预警到减仓到强制全平的渐进式风险控制
 - **自适应资金管理**：Kelly 公式 + 复利因子 + 回撤保护 + 动态仓位调整
 - **参数自学习**：6 小时周期学习，基于历史交易数据自动优化策略参数，30 分钟验证回滚
@@ -27,9 +27,10 @@ OKX 量化交易系统是一个多策略并行运行的自动化加密货币交�
                         └───┬──────────┬───┘
                             │          │
                ┌────────────▼──┐   ┌───▼──────────────┐
-               │  query_cache  │   │  market_data/    │
-               │  (信号/缓存)   │   │  (行情/持久化)    │
-               └───────┬───────┘   └──────────┬───────┘
+               │  query_cache  │   │  services/       │
+               │  (信号/缓存)   │   │  market_data_    │
+               └───────┬───────┘   │  service         │
+                       │           └──────────┬───────┘
                        │                      │
            ┌───────────▼──────────────────────▼─────────────┐
            │           core/scheduler (核心调度器)            │
@@ -77,18 +78,20 @@ OKX 量化交易系统是一个多策略并行运行的自动化加密货币交�
 | 模块 | 职责 | 关键文件 |
 |------|------|----------|
 | OKXClient | OKX REST/WebSocket 客户端，行情订阅、订单管理、账户查询 | `core/okx_client.py` |
-| TradingScheduler | 系统核心调度器，策略生命周期管理、信号路由、优先级仲裁 | `core/scheduler.py` |
+| TradingScheduler | 系统核心调度器，策略生命周期管理、信号路由、优先级仲裁（9 个 mixin 模块） | `core/scheduler/` |
 | AccountManager | 账户资金管理，保证金追踪、仓位分配 | `core/account_manager.py` |
 | TradeJournal | 交易日志，记录所有交易并提供统计分析 | `core/trade_journal.py` |
 | IntelligentAgent | 智能代理，6 小时学习周期、策略自动暂停、参数热更新 | `core/intelligent_agent.py` |
 | RiskGate | 风控门禁，信号审计、黑名单检查、仓位限制 | `core/risk_gate.py` |
 | EventID | 全链路事件 ID 体系，日志脱敏 | `core/event_id.py` |
 | APIKeyManager | API 密钥加密存储、轮换、失效自检 | `core/api_key_manager.py` |
-| ConfigManager | 配置版本化、快照回滚、热更新 | `core/config_manager.py` |
+| ConfigManager | 配置版本化、快照回滚、热更新 | `configs/config_manager.py` |
 | LocalOKXClient | 本地模拟 OKX 客户端，用于回测和测试 | `core/local_client.py` |
 | MiniBacktester | 策略上线前快速回测门禁 | `core/mini_backtester.py` |
 
-### 3.2 策略层 (6 种策略)
+### 3.2 策略层 (strategies/，15 个策略文件)
+
+**核心策略（6 种）：**
 
 | 策略 | 原理 | 冷却时间 | 优先级 |
 |------|------|----------|--------|
@@ -98,6 +101,9 @@ OKX 量化交易系统是一个多策略并行运行的自动化加密货币交�
 | Arbitrage (套利) | 跨币种相关性套利、资金费率套利 | 60s | 4 (最高) |
 | Spot Grid (现货网格) | 现货市场的网格套利策略 | 20s | 1 |
 | Spot Martingale (现货马丁) | 现货市场的马丁格尔策略 | 30s | 2 |
+
+**增强策略（9 种）：**
+唐奇安突破、布林均值回归、EMA 趋势、动量轮动、资金费率增强、波动率突破过滤、趋势基底 (_trend_base.py)、以及策略容器/引擎等辅助模块。
 
 ### 3.3 风控层 (risk/)
 
@@ -109,7 +115,7 @@ OKX 量化交易系统是一个多策略并行运行的自动化加密货币交�
 | ProfitOptimizer | 利润优化：Kelly 公式、复利因子、回撤保护曲线 | 动态 |
 | CorrelationRiskControl | 相关性风控：同向高相关性仓位集中度限制 | 180s |
 | PnLReconciler | PnL 对账：从 OKX 账单校正数据库 PnL | 6h |
-| CircuitBreakerV2 | 熔断器 V2：急速回撤、回撤加速、BTC 波动、强平潮检测 | 实时 |
+| CircuitBreaker (熔断) | 多级熔断：急速回撤、回撤加速、BTC 波动、强平潮检测、周度/日度亏损上限 | 实时 |
 
 ### 3.4 执行层 (execution/)
 
@@ -147,28 +153,25 @@ OKX 量化交易系统是一个多策略并行运行的自动化加密货币交�
 
 | 模块 | 职责 |
 |------|------|
-| AlertEngine | 告警规则引擎，阈值评估 |
-| MetricsCollector | 指标采集（CPU/内存/API 延迟/胜率/Sharpe） |
+| AlertManager | 告警通知分发（Webhook/Telegram/Email/DingTalk/Feishu），含限流、去重、熔断 |
+| MetricsCollector | 指标采集（CPU/内存/API 延迟/胜率/Sharpe），支持 Prometheus/JSON 导出 |
 | HealthScorer | 健康评分，综合多维度系统状态 |
-| NotificationChannels | 通知渠道（Webhook + Telegram） |
+| NotificationChannels | 通知渠道管理（多 provider 电路断路器） |
 | AutoRecovery | 自动恢复，策略降级后自动恢复 |
+| LogPersistence | 结构化日志持久化（8 种日志类型，JSONL 按日归档） |
 
-### 3.8 数据层 (market_data/)
+### 3.8 数据层 (services/market_data_service.py)
 
 | 模块 | 职责 |
 |------|------|
-| Manager | 行情数据管理器 |
-| WebSocketFeed | WebSocket 实时行情推送 |
-| Cache | 行情缓存（TTL 120s） |
-| TickPersistence | Tick 数据持久化 |
-| HistoricalLoader | 历史数据加载器 |
+| MarketDataService | 行情数据管理，WebSocket 实时推送，TTL 缓存，Tick 持久化 |
 
 ### 3.9 配置文件 (configs/)
 
 | 模块 | 职责 |
 |------|------|
-| settings.py | Pydantic 配置校验，环境变量解析，多密钥池 |
-| config_validator.py | 配置合法性校验 |
+| settings.py | Pydantic 配置校验，环境变量解析，多密钥池，跨字段一致性守卫 |
+| config_manager.py | 配置版本化、快照回滚、热更新（基础设施，生产路径使用 load_config()） |
 
 ### 3.10 自治协调器 (core/)
 
@@ -307,7 +310,7 @@ config.yaml
 ├── okx:                  # API 密钥 (从 .env 注入)、代理设置
 ├── trading:              # 总资本、资金分配、风控参数
 ├── risk:                 # 熔断器、相关性、保证金阈值
-├── strategies:           # 6 种策略参数
+├── strategies:           # 策略参数（核心 6 种 + 增强策略）
 │   ├── grid
 │   ├── trend
 │   ├── scalping
@@ -315,8 +318,8 @@ config.yaml
 │   ├── spot_grid
 │   └── spot_martingale
 ├── currencies:           # 币种分档 (tier1/2/3)
-│   ├── tier1_symbols:    # BTC, ETH, SOL
-│   ├── tier2_symbols:    # ADA, AVAX, BNB, DOGE, DOT, LINK, LTC, NEAR, UNI, XRP
+│   ├── tier1_symbols:    # BTC, ETH
+│   ├── tier2_symbols:    # ADA, AVAX, BNB, DOGE, DOT, LINK, LTC, NEAR, SOL, UNI, XRP
 │   └── tier3_symbols:    # 其他
 ├── monitoring:           # 监控端口、延迟阈值
 ├── anti_targeting:       # 反指纹/反识别
@@ -339,7 +342,8 @@ SQLite 数据库：`./data/trading.db`（WAL 模式，每日自动备份）
 | account_history | 账户权益历史（用于权益曲线） |
 | learning_states | 策略学习状态持久化 |
 | fill_quality | 订单成交质量（滑点统计） |
-| config_versions | 配置版本备份 |
+
+配置版本备份：`config_versions/` 目录（文件级 YAML 快照，由策略优化器自动创建）
 
 ---
 

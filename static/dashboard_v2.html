@@ -590,6 +590,7 @@
             <button class="top-btn" onclick="exportData('csv')" title="导出CSV">导出CSV</button>
             <button class="top-btn" onclick="exportData('json')" title="导出JSON">导出JSON</button>
             <button class="top-btn" onclick="resetRiskPause(this)" title="清除风控暂停状态，恢复开仓">重置风控暂停</button>
+            <button class="top-btn" onclick="resetCoinGrid(this)" title="重置单个币种的网格状态，并撤销其残留止损/止盈条件单">重置单币网格</button>
             <button class="top-btn kill-switch-btn" id="killSwitchBtn" onclick="toggleKillSwitch(this)" title="全局 Kill Switch：一键禁止新开仓（平仓照常）">✅ 禁止开仓：关</button>
             <span class="badge-count" id="alertBadge" style="display:none;cursor:pointer;" onclick="switchTab('risk')" title="活跃告警">0</span>
         </div>
@@ -2550,6 +2551,41 @@ async function resetRiskPause(btn) {
         showToast('重置请求失败：' + e.message, 'warning');
     } finally {
         if (btn) { btn.disabled = false; btn.textContent = '重置风控暂停'; }
+    }
+}
+
+// ─── 重置单币网格状态 ───
+async function resetCoinGrid(btn) {
+    const input = prompt('输入要重置的合约代码（例如 ETH-USDT-SWAP）：');
+    if (!input) return;
+    const symbol = input.trim().toUpperCase();
+    if (!confirm(`确认重置 ${symbol} 的网格状态？\n\n将清空该币种的网格/马丁/趋势模式等本地状态，并撤销其残留 SL/TP 条件单。\n不影响其他币种。`)) return;
+
+    if (btn) { btn.disabled = true; btn.textContent = '重置中…'; }
+
+    try {
+        const resp = await fetch(`${API_BASE}/api/grid/reset_coin`, {
+            method: 'POST',
+            headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ symbol: symbol })
+        });
+        if (resp.status === 401) {
+            showToast('未授权，请先设置访问 Token', 'warning');
+            openTokenModal();
+            return;
+        }
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.success) {
+            const how = data.mode === 'in_process' ? '进程内即时' : '信号通道，最长 60s 生效';
+            showToast(`已重置 ${symbol}（${how}）`, 'success');
+            setTimeout(() => refresh(), 800);
+        } else {
+            showToast('重置失败：' + (data.error || data.message || ('HTTP ' + resp.status)), 'warning');
+        }
+    } catch (e) {
+        showToast('重置请求失败：' + e.message, 'warning');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '重置单币网格'; }
     }
 }
 

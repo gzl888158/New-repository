@@ -12,7 +12,7 @@ import asyncio
 import traceback
 import sys
 from datetime import datetime
-from typing import Dict, Any, Optional, Callable
+from typing import Dict, Any, Callable
 from loguru import logger
 from functools import wraps
 import sqlite3
@@ -38,22 +38,22 @@ class ExceptionCategory:
 
 class GlobalExceptionHandler:
     """全局异常处理器"""
-    
+
     def __init__(self, config: Dict[str, Any], alert_manager=None):
         self.config = config
         self._alert_manager = alert_manager
         self._db_path = config.get("sqlite", {}).get("db_path", "./data/trading.db")
         self._init_exception_table()
-        
+
         # 异常统计
         self._exception_stats: Dict[str, int] = {}
-        
+
         # 自动恢复配置
         self._auto_recovery_enabled = config.get("monitoring", {}).get("auto_recovery", True)
         self._recovery_handlers: Dict[str, Callable] = {}
-        
+
         logger.info("GlobalExceptionHandler initialized")
-    
+
     def _init_exception_table(self):
         """初始化异常记录表"""
         conn = None
@@ -82,12 +82,12 @@ class GlobalExceptionHandler:
         finally:
             if conn:
                 conn.close()
-    
+
     def register_recovery_handler(self, exception_type: str, handler: Callable):
         """注册异常恢复处理器"""
         self._recovery_handlers[exception_type] = handler
         logger.info(f"Registered recovery handler for {exception_type}")
-    
+
     def handle_exception(
         self,
         exception: Exception,
@@ -112,34 +112,34 @@ class GlobalExceptionHandler:
         """
         # 记录异常
         self._record_exception(exception, context, module, function, severity, category)
-        
+
         # 更新统计
         exception_key = f"{category}:{type(exception).__name__}"
         self._exception_stats[exception_key] = self._exception_stats.get(exception_key, 0) + 1
-        
+
         # 发送告警（HIGH和CRITICAL级别）
         if severity in [ExceptionSeverity.HIGH, ExceptionSeverity.CRITICAL]:
             self._send_alert(exception, context, module, function, severity, category)
-        
+
         # 尝试自动恢复
         recovery_attempted = False
         if self._auto_recovery_enabled:
             recovery_attempted = self._attempt_recovery(exception, category)
-        
+
         # 记录到数据库
         self._save_exception(exception, context, module, function, severity, category, recovery_attempted)
-        
+
         # 根据严重程度决定是否重新抛出
         if reraise or severity == ExceptionSeverity.CRITICAL:
             raise exception
-    
+
     def _record_exception(self, exception: Exception, context: Dict[str, Any], module: str, function: str, severity: str, category: str):
         """记录异常到日志"""
         log_message = f"[{severity.upper()}] [{category.upper()}] {module}.{function}: {type(exception).__name__}: {str(exception)}"
-        
+
         if context:
             log_message += f" | Context: {context}"
-        
+
         if severity == ExceptionSeverity.CRITICAL:
             logger.critical(log_message)
         elif severity == ExceptionSeverity.HIGH:
@@ -148,7 +148,7 @@ class GlobalExceptionHandler:
             logger.warning(log_message)
         else:
             logger.info(log_message)
-    
+
     def _send_alert(self, exception: Exception, context: Dict[str, Any], module: str, function: str, severity: str, category: str):
         """发送告警"""
         try:
@@ -175,12 +175,12 @@ class GlobalExceptionHandler:
                 loop.create_task(coro)
         except Exception as e:
             logger.error(f"Failed to send alert: {e}")
-    
+
     def _attempt_recovery(self, exception: Exception, category: str) -> bool:
         """尝试自动恢复"""
         exception_type = type(exception).__name__
         handler = self._recovery_handlers.get(exception_type)
-        
+
         if handler:
             try:
                 logger.info(f"Attempting recovery for {exception_type}")
@@ -189,9 +189,9 @@ class GlobalExceptionHandler:
                 return True
             except Exception as e:
                 logger.error(f"Recovery failed for {exception_type}: {e}")
-        
+
         return False
-    
+
     def _save_exception(self, exception: Exception, context: Dict[str, Any], module: str, function: str, severity: str, category: str, recovery_attempted: bool):
         """保存异常到数据库"""
         conn = None
@@ -221,7 +221,7 @@ class GlobalExceptionHandler:
         finally:
             if conn:
                 conn.close()
-    
+
     def get_exception_stats(self) -> Dict[str, int]:
         """获取异常统计"""
         return dict(self._exception_stats)
@@ -253,7 +253,7 @@ def handle_exceptions(
                 logger.error(f"[{severity.upper()}] [{category.upper()}] {module}.{func.__name__}: {type(e).__name__}: {str(e)}")
                 if reraise or severity == ExceptionSeverity.CRITICAL:
                     raise
-        
+
         @wraps(func)
         def sync_wrapper(*args, **kwargs):
             try:
@@ -262,12 +262,12 @@ def handle_exceptions(
                 logger.error(f"[{severity.upper()}] [{category.upper()}] {module}.{func.__name__}: {type(e).__name__}: {str(e)}")
                 if reraise or severity == ExceptionSeverity.CRITICAL:
                     raise
-        
+
         if asyncio.iscoroutinefunction(func):
             return async_wrapper
         else:
             return sync_wrapper
-    
+
     return decorator
 
 
@@ -276,7 +276,7 @@ def global_exception_handler(exc_type, exc_value, exc_traceback):
     """全局未捕获异常处理器"""
     logger.critical(f"Uncaught exception: {exc_type.__name__}: {exc_value}")
     logger.critical("".join(traceback.format_exception(exc_type, exc_value, exc_traceback)))
-    
+
     # 保存到文件
     try:
         with open("data/crash_log.txt", "a", encoding="utf-8") as f:
@@ -287,7 +287,7 @@ def global_exception_handler(exc_type, exc_value, exc_traceback):
             f.write("".join(traceback.format_exception(exc_type, exc_value, exc_traceback)))
     except Exception:
         pass
-    
+
     # 调用原始钩子
     sys.__excepthook__(exc_type, exc_value, exc_traceback)
 

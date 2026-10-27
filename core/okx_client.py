@@ -25,7 +25,7 @@ try:
 except ImportError:
     _WS_OPEN_STATE = None  # 旧版使用 .open 属性
 
-from core.models import TickData, BarData, Order, Position, AccountInfo, FundingRate
+from core.models import TickData, BarData, Position, AccountInfo, FundingRate
 
 class APIKeyPool:
     """API密钥池 - 轮询多个密钥解决限流问题"""
@@ -78,7 +78,7 @@ class OKXClient:
     def __init__(self, config: Dict[str, Any]):
         # 支持多API密钥配置
         api_keys_config = config["okx"].get("api_keys", [])
-        
+
         if api_keys_config and len(api_keys_config) > 0:
             # 使用API密钥池
             self._api_pool = APIKeyPool(api_keys_config)
@@ -174,7 +174,7 @@ class OKXClient:
         self._ws_private_last_data = 0.0
         self._ws_heartbeat_interval = 30  # OKX要求30秒内发送ping
         self._ws_pong_timeout = 30  # P2: 30s (API延迟4000-7000ms，15s太激进)
-        self._ws_data_timeout = 120  # P2: 120s (API延迟高时60s太短)
+        self._ws_data_timeout = max(10.0, float(config.get("market_data", {}).get("ws_data_stall_reconnect_seconds", 120)))
         self._ws_reconnect_lock_public = asyncio.Lock()
         self._ws_reconnect_lock_private = asyncio.Lock()
         self._ws_public_tasks: List[asyncio.Task] = []
@@ -195,23 +195,27 @@ class OKXClient:
         self._instrument_cache: Dict[str, Dict[str, Any]] = {}
         self._instrument_cache_ts: Dict[str, float] = {}
         self._instrument_cache_ttl = 3600  # 缓存1小时
+        self._instrument_cache_lock = threading.Lock()  # P3: 保护缓存跨线程访问
 
         # 全局REST请求频率控制：每个窗口最多N次请求，避免触发429限流
         self._rest_request_times: deque = deque(maxlen=50)
         self._rest_rate_limit_window = 2.0  # 2秒窗口
         self._rest_max_requests_per_window = 10  # 最多10次/2秒 = 5次/秒
-        
+        self._rest_rate_limit_lock = threading.Lock()  # P3: 保护 deque 跨线程访问
+
         # P23: 异步请求并发信号量，防止同时发出过多请求触发429
         self._async_request_semaphore = asyncio.Semaphore(5)  # 最多5个并发请求
-        
+
         # P26: 网络健康追踪 - 自适应降级
         self._network_fail_count = 0  # 连续网络失败计数
         self._network_healthy = True  # 网络健康状态
+        self._network_health_lock = threading.Lock()  # P3: 保护网络健康状态跨线程访问
         self._kline_cache = {}  # P4-3: K线数据缓存 {key: {"data": [...], "ts": timestamp}}
         self._network_fail_threshold = 3  # 连续3次失败判定为网络降级
         self._network_recovery_threshold = 2  # 连续2次成功恢复网络
         self._network_success_count = 0  # 连续成功计数（用于恢复判定）
         self._positions_cache = None  # 持仓缓存
+        self._pos_mode = None  # v5: 账户持仓模式缓存（net_mode/long_short_mode，惰性查询）
         self._positions_cache_ts = 0.0  # 持仓缓存时间戳
         # 网络降级时延长缓存TTL
         self._positions_cache_ttl_normal = 15  # 正常15秒
@@ -223,19 +227,19 @@ class OKXClient:
         self._net_alert_emitted = False  # 是否已发出断连告警（避免刷屏，恢复后重置）
         self._disconnect_cancel_needed = False  # 断连后需在恢复时撤掉挂单（等位挂单暴露保护）
         self._disconnect_cancel_in_progress = False  # 撤单进行中标志，避免撤单请求失败再次触发断连告警
-        
+
         # P5-1: 429限流追踪 - 防止限流风暴
         self._rate_limited_until = 0.0  # 限流恢复时间戳
         self._rate_limit_429_count = 0  # 429计数
         self._rate_limit_429_reset_ts = 0.0  # 429计数重置时间
-        
+
         # P27: 网络降级冷却 - 防止重试风暴导致CPU 100%
         self._network_degraded_since = 0.0  # 网络开始降级的时间戳
         self._network_degraded_cooldown = 60.0  # 降级后60秒内减少非关键请求
         self._last_retry_storm_warning = 0.0  # 上次重试风暴警告时间
         self._retry_storm_count = 0  # 重试风暴计数
         self._retry_storm_threshold = 5  # P30: 5秒内超过此数触发风暴保护(原10)
-        
+
         # P28: Ticker缓存 - 减少网络不稳定时的重复API调用
         self._ticker_cache: Dict[str, Dict[str, Any]] = {}  # {symbol: {"data": ticker, "ts": timestamp}}
         self._ticker_cache_ttl_normal = 2.0  # 正常2秒
@@ -259,10 +263,7 @@ class OKXClient:
             self._funding_rate_cache_ttl,
             float(market_data_config.get("funding_rate_stale_fallback_ttl_seconds", 300.0)),
         )
-        self._orderbook_min_depth = max(
-            1,
-            int(config.get("market_data", {}).get("orderbook_min_depth", 1)),
-        )
+        self._orderbook_min_depth = max(1, int(config.get("market_data", {}).get("orderbook_min_depth", 1)))
 
     def _get_current_keys(self) -> Dict[str, str]:
         """获取当前使用的API密钥（支持密钥池）"""
@@ -291,7 +292,7 @@ class OKXClient:
     def is_network_healthy(self) -> bool:
         """P26: 网络健康状态 - 供其他模块查询"""
         return self._network_healthy
-    
+
     @property
     def is_network_degraded(self) -> bool:
         """P27: 网络是否处于降级状态（含冷却期和429限流）"""
@@ -322,14 +323,15 @@ class OKXClient:
           * allow_direct_fallback=True → 返回 None（直连兜底）
           * allow_direct_fallback=False → 返回列表第一个代理（强制走代理，让上层重试）
         """
-        if not self._proxy_list:
+        proxy_list = getattr(self, "_proxy_list", []) or []
+        if not proxy_list:
             return None
-        n = len(self._proxy_list)
+        n = len(proxy_list)
         now = time.time()
         for offset in range(n):
             idx = (self._current_proxy_idx + offset) % n
-            proxy_url = self._proxy_list[idx]
-            state = self._proxy_states.get(proxy_url, {})
+            proxy_url = proxy_list[idx]
+            state = getattr(self, "_proxy_states", {}).get(proxy_url, {})
             disabled_until = state.get("disabled_until", 0.0)
             if now >= disabled_until:
                 # 冷却期已过（且之前确实被冷却过）：重置失败计数和冷却时间，给代理重新评估的机会
@@ -351,6 +353,20 @@ class OKXClient:
         self._current_proxy_idx = 0
         self.proxy = first
         return first
+
+    def _get_request_attempt_limits(self) -> tuple[int, int]:
+        """Return bounded total attempts and API-key retry attempts."""
+        api_pool_count = getattr(self, "_api_pool", None)
+        api_attempts = min(api_pool_count.count if api_pool_count else 1, 3)
+        network_healthy = getattr(self, "_network_healthy", True)
+        if not network_healthy:
+            api_attempts = 1
+        if getattr(self, "_is_rate_limited", lambda: False)():
+            return 1, 1
+
+        proxy_list = getattr(self, "_proxy_list", []) or []
+        proxy_attempts = min(len(proxy_list), 3)
+        return max(api_attempts, proxy_attempts, 1), api_attempts
 
     @staticmethod
     def _is_connection_refused(exc) -> bool:
@@ -382,7 +398,7 @@ class OKXClient:
         return False
 
     def _mark_proxy_failed(self, proxy_url: Optional[str], hard_fail: bool = False) -> None:
-        """标记某个代理失败。连续失败达阈值后禁用该代理并自动切换到下一个。
+        """标记某个代理失败，达到阈值或确认连接被拒后禁用并切换。
 
         仅禁用单个代理，不影响其他代理；不会触发全局代理禁用（消除死亡螺旋）。
         若该代理已处于禁用冷却期，则不再累加失败计数和退避周期（避免 allow_direct_fallback=False
@@ -399,7 +415,7 @@ class OKXClient:
         if now < state.get("disabled_until", 0.0):
             return
         state["fail_count"] = state.get("fail_count", 0) + 1
-        if state["fail_count"] >= self._proxy_fail_threshold:
+        if hard_fail or state["fail_count"] >= self._proxy_fail_threshold:
             state["disable_cycle"] = state.get("disable_cycle", 0) + 1
             if hard_fail:
                 backoff = self._proxy_max_disable
@@ -409,11 +425,7 @@ class OKXClient:
                     self._proxy_disable_duration * (2 ** (state["disable_cycle"] - 1)),
                 )
             state["disabled_until"] = now + backoff
-            logger.warning(
-                f"Proxy {proxy_url} disabled for {backoff}s "
-                f"(cycle={state['disable_cycle']}, fail_count={state['fail_count']}, "
-                f"hard_fail={hard_fail}), switching to next proxy"
-            )
+            logger.warning(f"Proxy {proxy_url} disabled for {backoff}s (cycle={state['disable_cycle']}, fail_count={state['fail_count']}, hard_fail={hard_fail}), switching to next proxy")
             # 切换到下一个代理索引
             n = len(self._proxy_list)
             if n > 1:
@@ -448,11 +460,7 @@ class OKXClient:
             self._disconnect_cancel_needed = True
             if not self._net_alert_emitted:
                 self._net_alert_emitted = True
-                logger.error(
-                    f"[NETWORK-DOWN] 连续 {self._consecutive_net_fail} 次网络断连，"
-                    f"交易系统已无法访问 OKX，将无法开单/平仓。"
-                    f"请检查网络连接与代理 (proxy={self.proxy})。"
-                )
+                logger.error(f"[NETWORK-DOWN] 连续 {self._consecutive_net_fail} 次网络断连，无法访问 OKX，无法开单/平仓，请检查网络与代理 (proxy={self.proxy})。")
 
     def _on_network_success(self):
         """网络恢复：重置失败计数，并在断连告警已发出时写恢复告警。"""
@@ -499,11 +507,8 @@ class OKXClient:
             except Exception as e:
                 errors.append(f"撤销普通挂单异常: {e}")
 
-            logger.warning(
-                f"[DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 {cancelled_orders} 单"
-                f"（algo 条件单已跳过，保护持仓 TP/SL 不受影响）"
-                + (f"，错误: {errors}" if errors else "")
-            )
+            logger.warning(f"[DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 {cancelled_orders} 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响）"
+                           + (f"，错误: {errors}" if errors else ""))
         except Exception as e:
             logger.error(f"[DISCONNECT-CANCEL] 撤单异常: {e}")
         finally:
@@ -591,9 +596,9 @@ class OKXClient:
         if now - self._rate_limit_429_reset_ts > 60:
             self._rate_limit_429_count = 0
             self._rate_limit_429_reset_ts = now
-        
+
         self._rate_limit_429_count += 1
-        
+
         # 根据429频率动态设置恢复时间
         if self._rate_limit_429_count <= 2:
             backoff = 10
@@ -608,16 +613,16 @@ class OKXClient:
             self._network_healthy = False
             self._network_degraded_since = now
             logger.warning(f"P5-1: Network degraded due to {self._rate_limit_429_count} 429s in 60s")
-        
+
         self._rate_limited_until = now + backoff
         logger.debug(f"P5-1: 429 rate limited, backoff={backoff}s, count={self._rate_limit_429_count}")
-    
+
     def _is_rate_limited(self) -> bool:
         """P5-1: 检查是否处于429限流恢复期"""
         if self._rate_limited_until > 0 and time.time() < self._rate_limited_until:
             return True
         return False
-    
+
     def _should_skip_non_critical_request(self) -> bool:
         """P27: 网络降级时是否应跳过非关键请求"""
         if self.is_network_degraded:
@@ -669,14 +674,14 @@ class OKXClient:
         if not hasattr(self, '_rate_limit_count'):
             self._rate_limit_count = 0
             self._last_rate_limit_time = 0
-        
+
         now = time.time()
         if now - self._last_rate_limit_time > 300:
             self._rate_limit_count = 0
-        
+
         self._rate_limit_count += 1
         self._last_rate_limit_time = now
-        
+
         base = 10
         backoff = min(60, base * (2 ** (self._rate_limit_count - 1)))
         return int(backoff)
@@ -692,32 +697,27 @@ class OKXClient:
         """追踪API延迟，维护EMA和采样窗口"""
         if latency_ms <= 0:
             return
-        
+
         self._latency_samples.append(latency_ms)
-        
+
         # EMA平滑
         if self._latency_ema == 0.0:
             self._latency_ema = latency_ms
         else:
             self._latency_ema = (self._latency_ema_alpha * latency_ms +
                                  (1 - self._latency_ema_alpha) * self._latency_ema)
-        
+
         # 延迟熔断检查
         if latency_ms > self._latency_critical_threshold:
             self._latency_critical_count += 1
             if self._latency_critical_count >= self._latency_critical_count_max:
                 self._latency_circuit_open = True
                 self._latency_circuit_opened_at = time.time()
-                logger.error(
-                    f"API latency circuit breaker OPEN: "
-                    f"EMA={self._latency_ema:.0f}ms, "
-                    f"last={latency_ms:.0f}ms, "
-                    f"consecutive_critical={self._latency_critical_count}"
-                )
+                logger.error(f"API latency circuit breaker OPEN: EMA={self._latency_ema:.0f}ms, last={latency_ms:.0f}ms, consecutive_critical={self._latency_critical_count}")
         else:
             # 延迟正常，递减计数
             self._latency_critical_count = max(0, self._latency_critical_count - 1)
-    
+
     def _get_adaptive_timeout(self) -> float:
         """P5: 基于EMA延迟计算自适应超时
         
@@ -726,12 +726,12 @@ class OKXClient:
         """
         if self._latency_ema <= 0:
             return float(self._timeout)
-        
+
         # 基于EMA的2倍作为超时，确保有足够余量
         adaptive = max(self._adaptive_timeout_min,
                        min(self._latency_ema * 2 / 1000, self._adaptive_timeout_max))
         return adaptive
-    
+
     def _is_latency_circuit_open(self) -> bool:
         """P5: 检查延迟熔断是否开启
         
@@ -741,9 +741,9 @@ class OKXClient:
         """
         if not self._latency_circuit_open:
             return False
-        
+
         elapsed = time.time() - self._latency_circuit_opened_at
-        
+
         # 冷却时间到期后自动恢复
         if elapsed >= self._latency_circuit_cooldown:
             # 检查最近延迟是否已恢复
@@ -758,7 +758,7 @@ class OKXClient:
                         f"recent_avg={avg_recent:.0f}ms, EMA={self._latency_ema:.0f}ms"
                     )
                     return False
-            
+
             # 如果冷却时间超过2倍，即使延迟仍高也强制恢复（避免永久熔断）
             if elapsed >= self._latency_circuit_cooldown * 2:
                 self._latency_circuit_open = False
@@ -768,9 +768,9 @@ class OKXClient:
                     f"(2x cooldown), EMA={self._latency_ema:.0f}ms"
                 )
                 return False
-        
+
         return self._latency_circuit_open
-    
+
     def get_latency_stats(self) -> Dict[str, Any]:
         """P5: 获取延迟统计信息"""
         return {
@@ -866,18 +866,18 @@ class OKXClient:
         # P23: 并发请求信号量控制，防止同时发出过多请求触发429
         async with self._async_request_semaphore:
             return await self._async_make_request_inner(method, path, body, bypass_circuit)
-    
+
     async def _async_make_request_inner(self, method: str, path: str, body: str = "",
                                    bypass_circuit: bool = False) -> Optional[dict]:
         """内部实际HTTP请求执行（信号量已获取）"""
         # P6: 检查是否为关键API路径，自动绕过熔断
         is_critical = bypass_circuit or any(path.startswith(prefix) for prefix in self._CRITICAL_API_PREFIXES)
-        
+
         # P5: 延迟熔断检查（非关键API才受熔断影响）
         if not is_critical and self._is_latency_circuit_open():
             logger.debug(f"Latency circuit breaker open, skipping non-critical request to {path}")
             return {"code": "circuit_open", "data": {}, "msg": "Latency circuit breaker open"}
-        
+
         # P14: WS断开期间降低非关键REST调用频率
         # 当公/私WS都断开时，网络可能不稳定，非关键API调用应降级
         if not is_critical and not self._ws_public_connected and not self._ws_private_connected:
@@ -889,15 +889,15 @@ class OKXClient:
                 logger.debug(f"P14: WS disconnected, throttling non-critical request to {path}")
                 return None
             self._ws_down_degrade_ts = now
-        
+
         # P5-1: 429限流恢复期间跳过非关键请求
         if not is_critical and self._is_rate_limited():
             logger.debug(f"P5-1: 429 rate limited, skipping non-critical request to {path}")
             return None
-        
+
         # P5: 自适应超时
         adaptive_timeout = self._get_adaptive_timeout()
-        
+
         # 确保 async session 已初始化
         if self._async_session is None or self._async_session.closed:
             # P7: 优化连接池 - 增加连接数上限，添加keep-alive
@@ -938,23 +938,22 @@ class OKXClient:
             )
 
         # 全局请求频率控制：滑动窗口限流（异步版）
-        now = time.time()
-        while len(self._rest_request_times) >= self._rest_max_requests_per_window:
-            oldest = self._rest_request_times[0]
-            if now - oldest < self._rest_rate_limit_window:
-                wait_s = min(0.5, self._rest_rate_limit_window - (now - oldest) + 0.05)
-                await asyncio.sleep(wait_s)
+        while True:
+            wait_s = 0
+            with self._rest_rate_limit_lock:
                 now = time.time()
                 while self._rest_request_times and now - self._rest_request_times[0] >= self._rest_rate_limit_window:
                     self._rest_request_times.popleft()
-            else:
-                self._rest_request_times.popleft()
-        self._rest_request_times.append(now)
+                if len(self._rest_request_times) < self._rest_max_requests_per_window:
+                    self._rest_request_times.append(now)
+                    break
+                oldest = self._rest_request_times[0]
+                wait_s = min(0.5, self._rest_rate_limit_window - (now - oldest) + 0.05)
+            if wait_s > 0:
+                await asyncio.sleep(wait_s)
 
-        max_attempts = min(self._api_pool.count if self._api_pool else 1, 3)
+        max_attempts, api_attempts = self._get_request_attempt_limits()
         # P29: 网络降级时减少重试次数，避免CPU浪费
-        if not self._network_healthy:
-            max_attempts = 1  # 网络降级时不做重试，快速失败让缓存兜底
         # P7: 连接重试指数退避
         _consecutive_conn_failures = 0
 
@@ -985,7 +984,7 @@ class OKXClient:
                             logger.warning(f"HTTP 429 rate limited on {path}, backing off")
                             self._handle_rate_limit()
                             self._handle_429_rate_limit()  # P5-1: 追踪429用于全局降级
-                            if attempt < max_attempts - 1:
+                            if attempt < api_attempts - 1:
                                 await self._async_rate_limit_backoff()
                                 continue
                             return {"code": "429", "data": {}, "msg": "HTTP 429"}
@@ -996,10 +995,7 @@ class OKXClient:
                                 _now = time.time()
                                 if _now - getattr(self, "_last_proxy_403_warn_ts", 0.0) > 300:
                                     self._last_proxy_403_warn_ts = _now
-                                    logger.warning(
-                                        f"HTTP 403 from {path}: 代理节点 {current_proxy} 可能被 OKX 屏蔽，"
-                                        f"建议更换节点或检查代理配置"
-                                    )
+                                    logger.warning(f"HTTP 403 from {path}: 代理节点 {current_proxy} 可能被 OKX 屏蔽，建议更换节点或检查代理配置")
                             logger.debug(f"HTTP {resp.status} from {path}: {error_body[:200]}")
                             return {"code": str(resp.status), "data": {}, "msg": f"HTTP {resp.status}"}
                         data = await resp.json()
@@ -1010,7 +1006,7 @@ class OKXClient:
                             logger.warning(f"HTTP 429 rate limited on {path}, backing off")
                             self._handle_rate_limit()
                             self._handle_429_rate_limit()  # P5-1: 追踪429用于全局降级
-                            if attempt < max_attempts - 1:
+                            if attempt < api_attempts - 1:
                                 await self._async_rate_limit_backoff()
                                 continue
                             return {"code": "429", "data": {}, "msg": "HTTP 429"}
@@ -1021,10 +1017,7 @@ class OKXClient:
                                 _now = time.time()
                                 if _now - getattr(self, "_last_proxy_403_warn_ts", 0.0) > 300:
                                     self._last_proxy_403_warn_ts = _now
-                                    logger.warning(
-                                        f"HTTP 403 from {path}: 代理节点 {current_proxy} 可能被 OKX 屏蔽，"
-                                        f"建议更换节点或检查代理配置"
-                                    )
+                                    logger.warning(f"HTTP 403 from {path}: 代理节点 {current_proxy} 可能被 OKX 屏蔽，建议更换节点或检查代理配置")
                             logger.debug(f"HTTP {resp.status} from {path}: {error_body[:200]}")
                             return {"code": str(resp.status), "data": {}, "msg": f"HTTP {resp.status}"}
                         data = await resp.json()
@@ -1046,7 +1039,7 @@ class OKXClient:
 
                 # 检查限流
                 if data.get("code") == "50011":
-                    if attempt < max_attempts - 1:
+                    if attempt < api_attempts - 1:
                         await self._async_rate_limit_backoff()
                         continue
                     else:
@@ -1061,8 +1054,11 @@ class OKXClient:
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 self._on_network_failure()
                 # ── 代理故障：标记当前代理失败（达阈值后禁用该代理并自动切换下一个）──
+                hard_fail = bool(
+                    current_proxy and not use_direct and self._is_connection_refused(e)
+                )
                 if current_proxy and not use_direct:
-                    self._mark_proxy_failed(current_proxy, hard_fail=self._is_connection_refused(e))
+                    self._mark_proxy_failed(current_proxy, hard_fail=hard_fail)
                 # allow_direct_fallback=True 时立即直连重试一次
                 if current_proxy and not use_direct and self.allow_direct_fallback:
                     logger.warning(f"Proxy {current_proxy} failed for {path}: {e}, retrying direct...")
@@ -1112,12 +1108,18 @@ class OKXClient:
                 elif self._retry_storm_count > self._retry_storm_threshold:
                     self._retry_storm_count = 0
                     self._async_request_semaphore = asyncio.Semaphore(5)  # 风暴过去后恢复
-                
+
                 logger.debug(f"Async request failed for {path}: {type(e).__name__}: {e}")
                 # P5: 超时也计入延迟追踪（视为极端延迟）
                 if isinstance(e, asyncio.TimeoutError):
                     self._track_latency(adaptive_timeout * 1000)
-                if attempt < max_attempts - 1:
+                if (
+                    hard_fail
+                    and len(self._proxy_list) > 1
+                    and attempt < max_attempts - 1
+                ):
+                    continue
+                if not hard_fail and attempt < api_attempts - 1:
                     # P7: 指数退避重试，P27: 添加随机抖动防止惊群
                     backoff = 0.5 * (2 ** attempt) + random.uniform(0, 0.5)
                     await asyncio.sleep(backoff)
@@ -1126,7 +1128,7 @@ class OKXClient:
                 return None
             except Exception as e:
                 logger.error(f"Async request error for {path}: {e}")
-                if attempt < max_attempts - 1:
+                if attempt < api_attempts - 1:
                     await asyncio.sleep(0.5)
                     self._rotate_key()
                     continue
@@ -1143,32 +1145,21 @@ class OKXClient:
     ) -> Optional[dict]:
         """同步统一请求方法 - 兼容旧代码，新异步代码请使用 _async_make_request"""
         # 全局请求频率控制：滑动窗口限流
-        now = time.time()
-        while len(self._rest_request_times) >= self._rest_max_requests_per_window:
-            oldest = self._rest_request_times[0]
-            if now - oldest < self._rest_rate_limit_window:
-                # 尝试异步sleep，失败则同步sleep
-                try:
-                    loop = asyncio.get_running_loop()
-                    if loop.is_running():
-                        pass  # 在异步上下文中调用了同步方法，已降级为同步sleep（频繁日志已抑制）
-                except RuntimeError:
-                    pass
-                time.sleep(min(0.5, self._rest_rate_limit_window - (now - oldest) + 0.05))
+        while True:
+            wait_s = 0
+            with self._rest_rate_limit_lock:
                 now = time.time()
                 while self._rest_request_times and now - self._rest_request_times[0] >= self._rest_rate_limit_window:
                     self._rest_request_times.popleft()
-            else:
-                self._rest_request_times.popleft()
-        self._rest_request_times.append(now)
+                if len(self._rest_request_times) < self._rest_max_requests_per_window:
+                    self._rest_request_times.append(now)
+                    break
+                oldest = self._rest_request_times[0]
+                wait_s = min(0.5, self._rest_rate_limit_window - (now - oldest) + 0.05)
+            if wait_s > 0:
+                time.sleep(wait_s)
 
-        max_attempts = min(self._api_pool.count if self._api_pool else 1, 3)
-        # P29: 网络降级时减少重试次数，避免CPU浪费
-        if not self._network_healthy:
-            max_attempts = 1
-        # P5-1: 429限流期间强制max_attempts=1
-        if self._is_rate_limited():
-            max_attempts = 1
+        max_attempts, api_attempts = self._get_request_attempt_limits()
         for attempt in range(max_attempts):
             # ── 多代理源自动切换：获取当前活跃代理（自动跳过被禁用的代理）──
             current_proxy = self._get_active_proxy()
@@ -1226,7 +1217,7 @@ class OKXClient:
                         logger.warning(f"HTTP 429 rate limited on {path} (sync)")
                         self._handle_rate_limit()
                         self._handle_429_rate_limit()
-                        if attempt < max_attempts - 1:
+                        if attempt < api_attempts - 1:
                             time.sleep(self._get_rate_limit_backoff())
                             continue
                         return {"code": "429", "data": {}, "msg": "HTTP 429"}
@@ -1237,7 +1228,7 @@ class OKXClient:
 
                 # 检查限流
                 if data.get("code") == "50011":
-                    if attempt < max_attempts - 1:
+                    if attempt < api_attempts - 1:
                         try:
                             loop = asyncio.get_running_loop()
                             if loop.is_running():
@@ -1257,8 +1248,11 @@ class OKXClient:
                     requests.exceptions.ConnectionError) as e:
                 self._on_network_failure()
                 # ── 代理故障：标记当前代理失败（达阈值后禁用该代理并自动切换下一个）──
+                hard_fail = bool(
+                    current_proxy and not use_direct and self._is_connection_refused(e)
+                )
                 if current_proxy and not use_direct:
-                    self._mark_proxy_failed(current_proxy, hard_fail=self._is_connection_refused(e))
+                    self._mark_proxy_failed(current_proxy, hard_fail=hard_fail)
                 # allow_direct_fallback=True 时直连重试一次
                 if current_proxy and not use_direct and self.allow_direct_fallback and not require_proxy:
                     logger.warning(f"Proxy {current_proxy} failed for {path}: {e}, retrying without proxy...")
@@ -1276,12 +1270,18 @@ class OKXClient:
                         logger.warning(f"Direct connection also failed for {path}")
                     except Exception as direct_e:
                         logger.warning(f"Direct connection failed for {path}: {direct_e}")
-                if attempt < max_attempts - 1:
+                if (
+                    hard_fail
+                    and len(self._proxy_list) > 1
+                    and attempt < max_attempts - 1
+                ):
+                    continue
+                if not hard_fail and attempt < api_attempts - 1:
                     # 代理/连接错误不切换密钥，避免无意义轮换
                     continue
                 raise e
             except Exception as e:
-                if attempt < max_attempts - 1:
+                if attempt < api_attempts - 1:
                     self._rotate_key()
                     continue
                 raise e
@@ -1315,7 +1315,7 @@ class OKXClient:
             and self._is_ticker_server_fresh(cache_entry.get("data"))
         ):
             return cache_entry["data"]
-        
+
         try:
             path = f"/api/v5/market/ticker?instId={symbol}"
             data = self._make_request("GET", path)
@@ -1347,7 +1347,7 @@ class OKXClient:
             and self._is_ticker_server_fresh(cache_entry.get("data"))
         ):
             return cache_entry["data"]
-        
+
         try:
             path = f"/api/v5/market/ticker?instId={symbol}"
             data = await self._async_make_request("GET", path)
@@ -1391,7 +1391,7 @@ class OKXClient:
         klines = self.get_kline(symbol, interval, limit=period + 2)
         if not klines or len(klines) < period:
             return 0.0
-        
+
         tr_values = []
         for i in range(1, len(klines)):
             high = float(klines[i][2])
@@ -1399,7 +1399,7 @@ class OKXClient:
             prev_close = float(klines[i - 1][4])
             tr = max(high - low, abs(high - prev_close), abs(low - prev_close))
             tr_values.append(tr)
-        
+
         if not tr_values:
             return 0.0
         return sum(tr_values[-period:]) / period
@@ -1413,7 +1413,7 @@ class OKXClient:
                 "1M": "1M", "1h": "1H", "4h": "4H", "1d": "1D", "5h": "5H", "15h": "15H"
             }
             bar = bar_map.get(interval, interval)
-            
+
             path = f"/api/v5/market/history-candles?instId={symbol}&bar={bar}&limit={limit}"
             data = self._make_request("GET", path)
             if data and data["code"] == "0":
@@ -1439,7 +1439,7 @@ class OKXClient:
             }
             bar = bar_map.get(interval, interval)
             cache_key = f"{symbol}:{bar}:{limit}"
-            
+
             # P0-118: 根据K线周期动态调整缓存TTL
             # 短周期（1m-15m）：30秒 — 数据变化快，缓存窗口短
             # 中周期（30m-2H）：60秒 — 平衡新鲜度与API负载
@@ -1460,19 +1460,19 @@ class OKXClient:
             # 否则 EMA/ATR 冻结导致策略逆势开单（2026-10-11 ARB 双止损根因）。
             bar_secs = minutes * 60
             max_stale_cache = bar_secs * 2 + 120
-            
+
             # P0-118: 优先检查缓存（即使网络正常也使用缓存，减少API调用）
             cached = self._kline_cache.get(cache_key)
             if cached and (time.time() - cached["ts"]) < cache_ttl:
                 logger.debug(f"P0-118: Using cached kline for {symbol} {bar} (age={time.time()-cached['ts']:.0f}s, ttl={cache_ttl}s)")
                 return cached["data"]
-            
+
             # P4-3: 网络降级时优先使用缓存（更长TTL）
             if not self._network_healthy:
                 if cached and (time.time() - cached["ts"]) < 300:  # 5分钟缓存
                     logger.debug(f"P4-3: Using cached kline for {symbol} (network degraded, age={time.time()-cached['ts']:.0f}s)")
                     return cached["data"]
-            
+
             path = f"/api/v5/market/history-candles?instId={symbol}&bar={bar}&limit={limit}"
             data = await self._async_make_request("GET", path)
             if data and data["code"] == "0":
@@ -1497,10 +1497,7 @@ class OKXClient:
                     if cached and (time.time() - cached["ts"]) < max_stale_cache:
                         return cached["data"]
                     if cached:
-                        logger.warning(
-                            f"P0-1: Discarding stale kline cache for {symbol} {bar} "
-                            f"(age={time.time()-cached['ts']:.0f}s > limit={max_stale_cache:.0f}s, network degraded)"
-                        )
+                        logger.warning(f"P0-1: Discarding stale kline cache for {symbol} {bar} (age={time.time()-cached['ts']:.0f}s > limit={max_stale_cache:.0f}s, network degraded)")
                     return []
                 logger.debug(f"Async kline failed for {symbol}, falling back to sync request")
                 data = self._make_request("GET", path)
@@ -1525,10 +1522,7 @@ class OKXClient:
                 if cached and (time.time() - cached["ts"]) < max_stale_cache:
                     return cached["data"]
                 if cached:
-                    logger.warning(
-                        f"P0-1: Discarding stale kline cache for {symbol} {bar} after {data.get('code')} "
-                        f"(age={time.time()-cached['ts']:.0f}s > limit={max_stale_cache:.0f}s)"
-                    )
+                    logger.warning(f"P0-1: Discarding stale kline cache for {symbol} {bar} after {data.get('code')} (age={time.time()-cached['ts']:.0f}s > limit={max_stale_cache:.0f}s)")
                 return []
             logger.error(f"Failed to get kline for {symbol} (interval={interval}): {data}")
             return []
@@ -1655,17 +1649,19 @@ class OKXClient:
     def get_instrument_info(self, symbol: str, use_cache: bool = True) -> Optional[Dict[str, Any]]:
         # 使用缓存避免每次下单都发HTTP请求（加剧API延迟）
         now = time.time()
-        if use_cache and symbol in self._instrument_cache:
-            if now - self._instrument_cache_ts.get(symbol, 0) < self._instrument_cache_ttl:
-                return self._instrument_cache[symbol]
+        with self._instrument_cache_lock:
+            if use_cache and symbol in self._instrument_cache:
+                if now - self._instrument_cache_ts.get(symbol, 0) < self._instrument_cache_ttl:
+                    return self._instrument_cache[symbol]
         try:
             inst_type = "SPOT" if "-" in symbol and "SWAP" not in symbol else "SWAP"
             path = f"/api/v5/public/instruments?instType={inst_type}&instId={symbol}"
             data = self._make_request("GET", path)
             if data and data["code"] == "0" and data["data"]:
                 info = data["data"][0]
-                self._instrument_cache[symbol] = info
-                self._instrument_cache_ts[symbol] = now
+                with self._instrument_cache_lock:
+                    self._instrument_cache[symbol] = info
+                    self._instrument_cache_ts[symbol] = now
                 return info
             logger.error(f"Failed to get instrument info for {symbol}: {data}")
             return None
@@ -1676,17 +1672,19 @@ class OKXClient:
     async def get_instrument_info_async(self, symbol: str, use_cache: bool = True) -> Optional[Dict[str, Any]]:
         """异步获取合约信息"""
         now = time.time()
-        if use_cache and symbol in self._instrument_cache:
-            if now - self._instrument_cache_ts.get(symbol, 0) < self._instrument_cache_ttl:
-                return self._instrument_cache[symbol]
+        with self._instrument_cache_lock:
+            if use_cache and symbol in self._instrument_cache:
+                if now - self._instrument_cache_ts.get(symbol, 0) < self._instrument_cache_ttl:
+                    return self._instrument_cache[symbol]
         try:
             inst_type = "SPOT" if "-" in symbol and "SWAP" not in symbol else "SWAP"
             path = f"/api/v5/public/instruments?instType={inst_type}&instId={symbol}"
             data = await self._async_make_request("GET", path)
             if data and data["code"] == "0" and data["data"]:
                 info = data["data"][0]
-                self._instrument_cache[symbol] = info
-                self._instrument_cache_ts[symbol] = now
+                with self._instrument_cache_lock:
+                    self._instrument_cache[symbol] = info
+                    self._instrument_cache_ts[symbol] = now
                 return info
             logger.error(f"Failed to get instrument info for {symbol}: {data}")
             return None
@@ -1765,7 +1763,7 @@ class OKXClient:
             tick_sz = float(info.get("tickSz", "0.01"))
             if tick_sz <= 0:
                 return price
-            
+
             from decimal import Decimal, ROUND_HALF_UP
             d_price = Decimal(str(price))
             d_tick = Decimal(str(tick_sz))
@@ -1775,6 +1773,34 @@ class OKXClient:
             logger.debug(f"round_price_to_tick failed for {symbol}: {e}")
             return price
 
+    def _is_net_mode(self) -> bool:
+        """v5: 账户净仓模式判定（/account/config posMode，结果缓存）。"""
+        mode = getattr(self, "_pos_mode", None)
+        if mode is None:
+            try:
+                # callable 防御：测试中 _make_request 可能被 mock 为 None
+                data = self._make_request("GET", "/api/v5/account/config") if callable(getattr(self, "_make_request", None)) else None
+                mode = (((data or {}).get("data") or [{}])[0].get("posMode") or "long_short_mode")
+            except Exception:
+                mode = "long_short_mode"  # 查询失败回退双向语义（历史行为）
+            self._pos_mode = mode
+        return mode == "net_mode"
+
+    @staticmethod
+    def _normalize_net_positions(positions):
+        """v5: net_mode 持仓归一化——posSide='net' 按 pos 符号重写为 long/short。
+
+        下游全链路（P10 ghost 检查/dashboard/止损匹配）均按 long/short 过滤，
+        在 client 层归一化让净仓模式零改动兼容下游。
+        """
+        for p in positions or []:
+            if str(p.get("posSide", "")) == "net":
+                try:
+                    p["posSide"] = "long" if float(p.get("pos", 0) or 0) >= 0 else "short"
+                except (TypeError, ValueError):
+                    pass
+        return positions
+
     def get_positions_checked(self) -> Optional[List[Dict[str, Any]]]:
         """查询持仓并保留请求失败与合法空仓之间的区别。"""
         try:
@@ -1783,7 +1809,7 @@ class OKXClient:
             if data and data["code"] == "0":
                 positions = data.get("data")
                 if isinstance(positions, list):
-                    return positions
+                    return self._normalize_net_positions(positions) if self._is_net_mode() else positions
                 logger.error(f"Invalid positions response: {data}")
                 return None
             logger.error(f"Failed to get positions: {data}")
@@ -1828,16 +1854,17 @@ class OKXClient:
                 path = "/api/v5/account/positions"
                 data = await self._async_make_request("GET", path)
                 if data and data["code"] == "0":
-                    # P25: 缓存成功结果，用于网络异常时回退
-                    self._positions_cache = data["data"]
+                    # P25: 缓存成功结果，用于网络异常时回退；net_mode 持仓归一化（v5）
+                    self._positions_cache = self._normalize_net_positions(data["data"]) if self._is_net_mode() else data["data"]
                     self._positions_cache_ts = time.time()
                     # P26: 网络健康追踪 - 成功时恢复计数
-                    self._network_success_count += 1
-                    if self._network_success_count >= self._network_recovery_threshold and not self._network_healthy:
-                        self._network_healthy = True
-                        self._network_fail_count = 0
-                        logger.info("P26: Network recovered, health restored")
-                    return data["data"]
+                    with self._network_health_lock:
+                        self._network_success_count += 1
+                        if self._network_success_count >= self._network_recovery_threshold and not self._network_healthy:
+                            self._network_healthy = True
+                            self._network_fail_count = 0
+                            logger.info("P26: Network recovered, health restored")
+                    return self._positions_cache
                 logger.error(f"Failed to get positions: {data}")
                 # 非业务错误才重试
                 if attempt < max_retries - 1:
@@ -1848,15 +1875,16 @@ class OKXClient:
                 if attempt < max_retries - 1:
                     delay = base_delay * (2 ** attempt)
                     await asyncio.sleep(delay)
-        
+
         # P26: 网络健康追踪 - 失败时更新降级状态
-        self._network_fail_count += 1
-        self._network_success_count = 0
-        if self._network_fail_count >= self._network_fail_threshold and self._network_healthy:
-            self._network_healthy = False
-            self._network_degraded_since = time.time()  # P27: 记录降级开始时间
-            logger.warning(f"P26: Network degraded after {self._network_fail_count} consecutive failures")
-        
+        with self._network_health_lock:
+            self._network_fail_count += 1
+            self._network_success_count = 0
+            if self._network_fail_count >= self._network_fail_threshold and self._network_healthy:
+                self._network_healthy = False
+                self._network_degraded_since = time.time()  # P27: 记录降级开始时间
+                logger.warning(f"P26: Network degraded after {self._network_fail_count} consecutive failures")
+
         # P25/P26: 所有重试失败，使用缓存回退
         # 正常状态：15秒TTL；降级状态：300秒TTL
         cache_ttl = self._positions_cache_ttl_degraded if not self._network_healthy else self._positions_cache_ttl_normal
@@ -1868,7 +1896,7 @@ class OKXClient:
                     f"network={'degraded' if not self._network_healthy else 'healthy'})"
                 )
                 return self._positions_cache
-        
+
         return []
 
     def get_account_info(self) -> Optional[Dict[str, Any]]:
@@ -1895,6 +1923,18 @@ class OKXClient:
         except Exception as e:
             logger.error(f"Error getting account info: {e}")
             return None
+
+    async def get_order_book_async(self, symbol: str, depth: int = 5) -> Optional[Dict[str, Any]]:
+        """异步获取盘口深度（线程池执行同步实现，保留限流/代理降级逻辑）"""
+        return await asyncio.to_thread(self.get_order_book, symbol, depth)
+
+    async def get_order_async(self, symbol: str, order_id: str) -> Optional[Dict[str, Any]]:
+        """异步查询单个订单（线程池执行同步实现）"""
+        return await asyncio.to_thread(self.get_order, symbol, order_id)
+
+    async def get_algo_orders_async(self, symbol: str = None, ord_type: str = "conditional") -> Optional[List[Dict[str, Any]]]:
+        """异步获取条件单列表（线程池执行同步实现，保留分页逻辑）"""
+        return await asyncio.to_thread(self.get_algo_orders, symbol, ord_type)
 
     def get_account_trade_fee(self, inst_type: str = "SWAP") -> Optional[Dict[str, Any]]:
         """查询账户当前交易费率等级与 maker/taker 费率（企业级资费）。
@@ -2074,15 +2114,12 @@ class OKXClient:
                 body["px"] = str(price)
             if reduce_only:
                 body["reduceOnly"] = True
-            if pos_side and not is_spot:
+            if pos_side and not is_spot and not self._is_net_mode():
                 body["posSide"] = pos_side
-            elif not is_spot:
-                # 合约交易必须指定 posSide（包括 reduce_only 平仓单）
+            elif not is_spot and not self._is_net_mode():
+                # 合约交易必须指定 posSide（包括 reduce_only 平仓单）；net_mode 禁传（v5）
                 # reduce_only=True 时：sell=平多→posSide=long, buy=平空→posSide=short
-                if reduce_only:
-                    body["posSide"] = "long" if side == "sell" else "short"
-                else:
-                    body["posSide"] = "long" if side == "buy" else "short"
+                body["posSide"] = ("long" if side == "sell" else "short") if reduce_only else ("long" if side == "buy" else "short")
 
             # P-fix: 平仓/减仓单必须匹配持仓实际保证金模式（cross/isolated）。
             # 用户手动开的仓可能是 cross 模式，而系统默认 isolated；模式不一致会导致
@@ -2329,7 +2366,7 @@ class OKXClient:
 
             if reduce_only:
                 body["reduceOnly"] = True
-            if pos_side:
+            if pos_side and not self._is_net_mode():
                 body["posSide"] = pos_side
             # P-fix: 平仓/减仓条件单同样匹配持仓实际保证金模式，避免 51169
             if reduce_only:
@@ -2424,9 +2461,9 @@ class OKXClient:
             "errors": errors,
         }
 
-    def get_order(self, symbol: str, order_id: str) -> Optional[Dict[str, Any]]:
+    def get_order(self, symbol: str, order_id: str = "", cl_ord_id: str = "") -> Optional[Dict[str, Any]]:
         try:
-            path = f"/api/v5/trade/order?instId={symbol}&ordId={order_id}"
+            path = f"/api/v5/trade/order?instId={symbol}&" + (f"ordId={order_id}" if order_id else f"clOrdId={cl_ord_id}")
             data = self._make_request("GET", path)
             if data and data["code"] == "0":
                 return data["data"][0]
@@ -2503,26 +2540,25 @@ class OKXClient:
 
     def get_all_bills_paginated(self, symbol: str = None, bill_type: str = "2",
                                 earliest_ts_ms: str = None, max_pages: int = 10) -> List[Dict[str, Any]]:
-        """分页拉取所有账单（向前翻页直到没有更早的数据）
-        earliest_ts_ms: 拉取到这个时间戳为止（毫秒），None表示拉取所有可访问的
-        max_pages: 最大翻页次数，防止无限循环
-        """
+        """分页拉取所有账单；billId(缺失用 ts/instId/subType/tradeId) 去重，本页零新增立即停止。"""
         all_bills = []
+        seen = set()
         before = None
-        for page in range(max_pages):
+        for _ in range(max_pages):
             bills = self.get_bills(symbol=symbol, bill_type=bill_type, limit=100, before=before)
             if not bills:
                 break
-            all_bills.extend(bills)
-            # 获取本页最早的时间戳作为下一次查询的before
-            oldest_ts = min(b.get("ts", "0") for b in bills)
-            # 检查是否到达指定的最早时间
-            if earliest_ts_ms and oldest_ts <= earliest_ts_ms:
+            new_count = 0
+            for b in bills:
+                key = b.get("billId") or (b.get("ts"), b.get("instId"), b.get("subType"), b.get("tradeId"))
+                if key not in seen:
+                    seen.add(key)
+                    all_bills.append(b)
+                    new_count += 1
+            oldest_ts = min((b.get("ts", "0") for b in bills), default="0")
+            # before=最老 ts 时 OKX 会重复返回同一页；零新增即到边界，立即停止防重复入账
+            if new_count == 0 or (earliest_ts_ms and oldest_ts <= earliest_ts_ms) or len(bills) < 100:
                 break
-            # 如果返回不足100条，说明没有更多数据
-            if len(bills) < 100:
-                break
-            # 下一页从最早时间戳之前开始
             before = oldest_ts
         return all_bills
 
@@ -2571,34 +2607,34 @@ class OKXClient:
             return False
 
     def get_algo_orders(self, symbol: str = None, ord_type: str = "conditional") -> Optional[List[Dict[str, Any]]]:
-        """获取条件单列表"""
+        """获取条件单列表（分页拉全；OKX 单页上限 100，不翻页会漏看 >100 的残留单）"""
         try:
             path = "/api/v5/trade/orders-algo-pending"
-            params = {"ordType": ord_type}
-            if symbol:
-                params["instId"] = symbol
-            
-            params_str = "&".join([f"{k}={v}" for k, v in params.items()])
-            data = self._make_request("GET", f"{path}?{params_str}")
-            
-            if data and data["code"] == "0":
-                return data.get("data", [])
-            logger.error(f"Failed to get algo orders: {data}")
-            return None
+            out, after = [], None
+            while len(out) < 10000:
+                params = {"ordType": ord_type}
+                if symbol:
+                    params["instId"] = symbol
+                if after:
+                    params["after"] = after
+                data = self._make_request("GET", f"{path}?" + "&".join(f"{k}={v}" for k, v in params.items()))
+                if not data or data.get("code") != "0":
+                    logger.error(f"Failed to get algo orders: {data}")
+                    return None
+                page = data.get("data", [])
+                out.extend(page)
+                if len(page) < 100 or not page[-1].get("algoId"):
+                    break
+                after = page[-1]["algoId"]
+            return out
         except Exception as e:
             logger.error(f"Error getting algo orders: {e}")
             return None
 
     def get_algo_order_history(self, symbol: str = None, ord_type: str = "conditional",
                                state: str = None, limit: int = 100) -> Optional[List[Dict[str, Any]]]:
-        """获取算法/条件单历史（含已触发 effective / 已取消 canceled）。
-
-        与 get_algo_orders（orders-algo-pending）互补：条件单从 pending 消失后，需查
-        orders-algo-history 判断是「已触发成交」还是「已取消」。state=effective 表示
-        已触发（其 ordId/ordIdList 指向服务端自动生成的平仓单）。
-
-        注意：该端点必须携带 ordType 参数，否则返回 51000。返回 None 表示查询失败
-        （网络/API 错误），[] 表示成功但无记录，与 get_algo_orders 语义一致。
+        """获取条件单历史（与 pending 互补；判断消失的单是「已触发」还是「已取消」）。
+        必须携带 ordType 否则返回 51000。None=查询失败，[]=成功但无记录，语义同 get_algo_orders。
         """
         try:
             path = "/api/v5/trade/orders-algo-history"
@@ -2629,8 +2665,8 @@ class OKXClient:
                 "lever": str(leverage),
                 "mgnMode": "isolated"
             }
-            # long_short_mode 下 set-leverage 必须指定 posSide
-            if pos_side:
+            # 双向模式下 set-leverage 必须指定 posSide；net_mode 禁传（v5）
+            if pos_side and not self._is_net_mode():
                 body["posSide"] = pos_side
             body_str = json.dumps(body)
             data = self._make_request("POST", path, body_str)
@@ -2747,7 +2783,7 @@ class OKXClient:
 
                 self._ws_public_retry_count += 1
                 self._ws_public_last_retry = time.time()
-                
+
                 # P6: 重试超过20次后重置计数（避免退避一直停留在300秒）
                 if self._ws_public_retry_count > 20:
                     self._ws_public_retry_count = 0
@@ -2937,7 +2973,7 @@ class OKXClient:
         # P14: 添加±30%的随机jitter，防止公/私WS同时重连
         jitter = random.uniform(0.7, 1.3)
         return int(backoff * jitter)
-    
+
     def _reset_latency_state(self):
         """P14: WebSocket重连成功后重置延迟状态
         
@@ -2991,7 +3027,7 @@ class OKXClient:
             method = "GET"
             path = "/users/self/verify"
             signature = self._generate_signature(timestamp, method, path)
-            
+
             login_msg = {
                 "op": "login",
                 "args": [{
@@ -3001,7 +3037,7 @@ class OKXClient:
                     "sign": signature
                 }]
             }
-            
+
             await self._ws_private.send(json.dumps(login_msg))
             logger.info("Sent WebSocket login message")
         except Exception as e:
@@ -3228,9 +3264,8 @@ class OKXClient:
                 else:
                     now = time.time()
                     data_age = now - self._ws_public_last_data if self._ws_public_last_data else None
-                    # 数据断流检测（独立于 pong）：books 是高频推送，一旦断流即视为半死连接。
-                    # 关键修复：旧逻辑用 max(pong, data) 合并判断，pong 正常时会掩盖数据断流，
-                    # 导致「TCP 仍 OPEN 但服务器不再推送 books」的半死连接永不重连 → 交易停滞。
+                    # 数据断流检测（独立于 pong）：books 是高频推送，一旦断流即视为半死连接。旧逻辑用
+                    # max(pong, data) 合并判断，pong 正常会掩盖断流，导致半死连接永不重连 → 交易停滞。
                     if data_age is not None and data_age > self._ws_data_timeout:
                         logger.warning(f"Public WebSocket data stall ({data_age:.0f}s no books data), closing and reconnecting")
                         try:
@@ -3266,7 +3301,7 @@ class OKXClient:
                     now = time.time()
                     last_heartbeat = max(self._ws_private_last_pong, self._ws_private_last_data)
                     if now - last_heartbeat > self._ws_heartbeat_interval + self._ws_pong_timeout:
-                        if now - self._ws_private_last_data <= self._ws_data_timeout:
+                        if now - self._ws_private_last_data <= 120:  # 私有推送稀疏，保持原宽阈值
                             logger.debug("Private WebSocket pong missed but data flowing, keeping connection")
                         else:
                             logger.warning("Private WebSocket heartbeat timeout, closing and reconnecting")
@@ -3339,7 +3374,7 @@ class OKXClient:
     def _parse_tick_data(self, raw_data: Dict[str, Any], symbol: str) -> Optional[TickData]:
         try:
             data = raw_data.get("data", [{}])[0]
-            
+
             if "asks" in data and "bids" in data:
                 asks = data.get("asks", [])
                 bids = data.get("bids", [])
@@ -3402,7 +3437,7 @@ class OKXClient:
             mmr = raw_data.get("mmr", "0")
             notional_usd = raw_data.get("notionalUsd", "0")
             liq_px = raw_data.get("liqPx", "0")
-            
+
             pos_qty = float(pos) if pos else 0.0
             avg_cost_val = float(avg_px) if avg_px else 0.0
             mark_price_val = float(mark_px) if mark_px else 0.0
@@ -3410,7 +3445,7 @@ class OKXClient:
             leverage_val = int(lever) if lever else 1
             notional_val = float(notional_usd) if notional_usd else 0.0
             liq_px_val = float(liq_px) if liq_px else 0.0
-            
+
             # 降级方案：如果API返回的margin为0，用名义价值/杠杆估算
             if margin_val == 0 and pos_qty != 0 and leverage_val > 0:
                 if notional_val > 0:
@@ -3420,7 +3455,7 @@ class OKXClient:
                     notional_val = abs(pos_qty) * avg_cost_val
                     margin_val = notional_val / leverage_val
                 logger.debug(f"Position margin estimated for {raw_data.get('instId', '')}: {margin_val:.2f} (notional={notional_val:.2f}, leverage={leverage_val})")
-            
+
             return Position(
                 symbol=raw_data.get("instId", ""),
                 side=raw_data.get("posSide", ""),

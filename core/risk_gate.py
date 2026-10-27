@@ -11,11 +11,9 @@
   L5 紧急熔断风控 — 交易所异常、网络断开、程序崩溃、极端插针，一键全平+停止策略
 """
 
-import asyncio
 import threading
 import time
-import json
-from typing import Dict, Any, Optional, List, Tuple, Callable
+from typing import Dict, Any, Optional, List, Callable
 from datetime import datetime, date, timedelta
 from dataclasses import dataclass, field
 from enum import Enum
@@ -114,13 +112,13 @@ class PreTradeRiskChecker:
         self.config = config or {}
         trading = self.config.get("trading", {})
         risk = self.config.get("risk", {})
-        
+
         self._max_single_order_usd = risk.get("max_single_order_usd") or trading.get("max_single_order_usd") or 2000.0
         self._max_symbol_position_ratio = risk.get("max_symbol_position_ratio") or 0.25
         self._max_total_leverage = trading.get("max_total_leverage") or 20
         self._daily_max_loss = trading.get("daily_max_loss") or 0.04
         self._min_balance = trading.get("min_balance") or 5.0
-        
+
         self._symbol_positions: Dict[str, float] = {}
         self._daily_pnl: float = 0.0
         self._daily_start_equity: float = 0.0
@@ -164,7 +162,7 @@ class PreTradeRiskChecker:
     def check(self, signal: Dict[str, Any]) -> RiskCheckResult:
         """执行事前风控检查"""
         details = {}
-        
+
         with self._lock:
             equity = self._current_equity
             available_margin = self._available_margin
@@ -213,7 +211,7 @@ class PreTradeRiskChecker:
                 {"leverage": raw_leverage}
             )
         margin_required = safe_div(order_value, leverage, order_value)
-        
+
         if margin_required > available_margin:
             return RiskCheckResult(
                 RiskLayer.L1_PRE_TRADE, False, RiskAction.REJECT,
@@ -223,14 +221,11 @@ class PreTradeRiskChecker:
             )
         details["margin_required"] = round(margin_required, 2)
 
-        # 3. 单笔最大下单金额
-        if order_value > self._max_single_order_usd:
-            return RiskCheckResult(
-                RiskLayer.L1_PRE_TRADE, False, RiskAction.REJECT,
-                f"单笔下单金额超限: {order_value:.2f} > {self._max_single_order_usd}",
-                {"order_value": round(order_value, 2),
-                 "max_single_order": self._max_single_order_usd}
-            )
+        # 3. 单笔最大下单金额（按权益比例缩放：原 config 注释"80%资金"，账户增长后固定值会误拦；
+        #    权益未知时回退到 config 的固定上限，保持启动期行为不变）
+        cap = max(self._max_single_order_usd, self._current_equity * float(self.config.get("risk", {}).get("max_single_order_ratio", 0.8)))
+        if order_value > cap:
+            return RiskCheckResult(RiskLayer.L1_PRE_TRADE, False, RiskAction.REJECT, f"单笔下单金额超限: {order_value:.2f} > {cap:.2f}", {"order_value": round(order_value, 2), "max_single_order": round(cap, 2)})
         details["order_value"] = round(order_value, 2)
 
         # 4. 单币种总仓位上限（仅对开仓信号检查，平仓信号跳过）
@@ -239,7 +234,7 @@ class PreTradeRiskChecker:
         if not is_close_signal:
             new_total = current_pos + margin_required
             max_symbol_value = equity * self._max_symbol_position_ratio
-            
+
             if new_total > max_symbol_value:
                 return RiskCheckResult(
                     RiskLayer.L1_PRE_TRADE, False, RiskAction.REJECT,
@@ -280,7 +275,7 @@ class PreTradeRiskChecker:
                 sig_side_norm = DirectionUnifier.normalize(sig_side_raw)
             except (ValueError, TypeError):
                 sig_side_norm = sig_side_raw
-            
+
             if sig_side_norm in ("long", "short"):
                 try:
                     corr_allowed, corr_reason = self._correlation_risk_control.can_open_position(
@@ -365,12 +360,12 @@ class InTradeRiskChecker:
     def __init__(self, config: Dict[str, Any] = None):
         self.config = config or {}
         risk = self.config.get("risk", {})
-        
+
         self._max_api_rps = risk.get("max_api_rps") or 20
         self._max_slippage_pct = risk.get("max_slippage_pct") or 0.003
         self._max_spread_pct = risk.get("max_spread_pct") or 0.005
         self._max_latency_ms = risk.get("max_latency_ms") or 5000
-        
+
         self._api_call_times: deque = deque(maxlen=100)
         self._latency_history: deque = deque(maxlen=20)
         self._lock = threading.Lock()
@@ -400,7 +395,7 @@ class InTradeRiskChecker:
                 else:
                     break  # 更早的条目必然也过期
             current_rps = recent_count
-        
+
         if current_rps >= self._max_api_rps:
             return RiskCheckResult(
                 RiskLayer.L2_IN_TRADE, False, RiskAction.REJECT,
@@ -415,7 +410,7 @@ class InTradeRiskChecker:
                 avg_latency = safe_finite(sum(self._latency_history) / len(self._latency_history), 0.0)
             else:
                 avg_latency = 0.0
-        
+
         if avg_latency > self._max_latency_ms:
             return RiskCheckResult(
                 RiskLayer.L2_IN_TRADE, False, RiskAction.REJECT,
@@ -430,7 +425,7 @@ class InTradeRiskChecker:
             expected_price = safe_float(signal.get("price"), 0.0)
             best_bid = safe_float(market_data.get("bid_price"), 0.0)
             best_ask = safe_float(market_data.get("ask_price"), 0.0)
-            
+
             if expected_price > 0 and best_ask > 0:
                 slippage = safe_div(abs(expected_price - best_ask), best_ask, 0.0)
                 if slippage > self._max_slippage_pct:
@@ -478,20 +473,20 @@ class PositionRiskChecker:
     def __init__(self, config: Dict[str, Any] = None):
         self.config = config or {}
         risk = self.config.get("risk", {})
-        
+
         self._liquidation_warning_pct = risk.get("liquidation_warning_pct") or 0.10
         self._liquidation_critical_pct = risk.get("liquidation_critical_pct") or 0.05
-        
+
         self._loss_tier1_pct = risk.get("position_loss_tier1_pct") or 0.05
         self._loss_tier2_pct = risk.get("position_loss_tier2_pct") or 0.10
         self._loss_tier3_pct = risk.get("position_loss_tier3_pct") or 0.15
-        
+
         self._loss_tier1_reduce = risk.get("loss_tier1_reduce_ratio") or 0.30
         self._loss_tier2_reduce = risk.get("loss_tier2_reduce_ratio") or 0.50
         self._loss_tier3_reduce = risk.get("loss_tier3_reduce_ratio") or 1.00
-        
+
         self._max_funding_loss_pct = risk.get("max_funding_loss_pct") or 0.005
-        
+
         self._position_states: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.Lock()
         # 手动开单白名单（symbol 集合）：这些持仓由用户手动管理，L3 不自动减仓/平仓
@@ -510,10 +505,10 @@ class PositionRiskChecker:
             if size == 0:
                 self._position_states.pop(symbol, None)
                 return
-            
+
             unrealized_pnl = (current_price - entry_price) * size * (1 if DirectionUnifier.is_long(side) else -1)
             pnl_pct = safe_div(unrealized_pnl, entry_price * size, 0.0) if entry_price > 0 else 0.0
-            
+
             # 计算到强平距离
             if liquidation_price > 0 and current_price > 0:
                 liq_distance = safe_div(abs(current_price - liquidation_price), current_price, 0.0)
@@ -524,7 +519,7 @@ class PositionRiskChecker:
                 maintenance_margin = 0.01
                 liq_distance = (1.0 / leverage - maintenance_margin) if leverage > 0 else 1.0
                 liq_distance = max(liq_distance, 0.005)  # 兜底最低0.5%
-            
+
             self._position_states[symbol] = {
                 "entry_price": entry_price,
                 "current_price": current_price,
@@ -546,7 +541,7 @@ class PositionRiskChecker:
         返回列表：每个持仓的检查结果
         """
         results = []
-        
+
         with self._lock:
             positions = dict(self._position_states)
 
@@ -557,7 +552,7 @@ class PositionRiskChecker:
                 continue
 
             details = {"symbol": symbol}
-            
+
             # 1. 爆仓价格预警
             liq_dist = pos["liq_distance"]
             if liq_dist < self._liquidation_critical_pct:
@@ -575,7 +570,7 @@ class PositionRiskChecker:
                     {**details, "liq_distance": round(liq_dist, 4),
                      "action": "reduce_50"}
                 ))
-            
+
             # 2. 浮动亏损阶梯减仓
             pnl_pct = pos["pnl_pct"]
             if pnl_pct < -self._loss_tier3_pct:
@@ -599,7 +594,7 @@ class PositionRiskChecker:
                     {**details, "pnl_pct": round(pnl_pct, 4),
                      "action": f"reduce_{int(self._loss_tier1_reduce*100)}"}
                 ))
-            
+
             # 3. 资金费率大额亏损 —— P0: 仅当正在支付（方向不利）时触发
             funding = pos.get("funding_rate", 0)
             side = DirectionUnifier.normalize(pos.get("side", "long"))
@@ -654,7 +649,7 @@ class DailyRiskChecker:
     def __init__(self, config: Dict[str, Any] = None):
         self.config = config or {}
         trading = self.config.get("trading", {})
-        
+
         self._daily_max_loss = trading.get("daily_max_loss") or 0.04
         self._daily_max_loss_hard = trading.get("daily_max_loss_hard") or 0.06
         self._daily_max_trades = trading.get("daily_max_trades") or 100
@@ -666,19 +661,19 @@ class DailyRiskChecker:
         # P0: 连亏暂停自动超时恢复（秒），避免"暂停→无法开仓→无法盈利→无法恢复"死锁
         # 默认30分钟：超时后自动解除连亏暂停，重新允许开仓（硬亏损暂停不自动恢复）
         self._consecutive_pause_timeout = trading.get("consecutive_pause_timeout_sec", 1800)
-        
+
         self._daily_trade_count: Dict[str, int] = {}
         self._daily_pnl: Dict[str, float] = {}
         self._daily_start_equity: Dict[str, float] = {}
         self._consecutive_losses: int = 0
         self._consecutive_loss_history: deque = deque(maxlen=50)
         self._last_loss_record_time: float = 0  # 上次记录亏损的时间戳（秒），用于批次合并
-        
+
         self._leverage_reduction_active = False
         self._trading_paused = False
         self._pause_reason = ""
         self._pause_started_at = 0.0  # P5: 暂停开始时间戳，用于自动恢复
-        
+
         self._lock = threading.Lock()
 
     def record_trade(self) -> None:
@@ -699,7 +694,7 @@ class DailyRiskChecker:
         with self._lock:
             self._daily_pnl[today] = self._daily_pnl.get(today, 0) + pnl
             self._consecutive_loss_history.append({"date": today, "pnl": pnl})
-            
+
             # 极小亏损（手续费级别）不计入连续亏损
             if pnl < 0 and abs(pnl) >= self._min_pnl_for_loss:
                 # 批次合并：与上次亏损间隔 < loss_batch_window_sec 则不计为新一次连亏
@@ -720,12 +715,12 @@ class DailyRiskChecker:
                 elif self._leverage_reduction_active:
                     self._leverage_reduction_active = False
                     logger.info("Leverage reduction deactivated: profitable trade recorded")
-            
+
             # 连续亏损触发降杠杆
             if self._consecutive_losses >= self._max_consecutive_losses:
                 self._leverage_reduction_active = True
                 logger.warning(f"连续亏损{self._consecutive_losses}次，激活降杠杆模式")
-            
+
             # 连续亏损超过2倍阈值，暂停交易
             if self._consecutive_losses >= self._max_consecutive_losses * 2:
                 self._trading_paused = True
@@ -785,7 +780,7 @@ class DailyRiskChecker:
         """
         today = date.today().isoformat()
         details = {}
-        
+
         with self._lock:
             # 检查交易暂停状态
             if self._trading_paused:
@@ -860,7 +855,7 @@ class DailyRiskChecker:
         if daily_start > 0:
             daily_loss_pct = safe_div(-daily_pnl, daily_start, 0.0) if daily_pnl < 0 else 0.0
             abs_loss = abs(daily_pnl) if daily_pnl < 0 else 0
-            
+
             # P18-2增强: 动态最小绝对亏损阈值
             # 小账户（<100 USDT）使用 daily_start * 5% 作为阈值
             # 大账户（>=100 USDT）使用固定 0.5 USDT
@@ -868,7 +863,7 @@ class DailyRiskChecker:
                 MIN_ABSOLUTE_LOSS = max(0.5, daily_start * 0.05)  # 至少5%日初权益或0.5 USDT
             else:
                 MIN_ABSOLUTE_LOSS = 0.5  # 大账户使用固定阈值
-            
+
             if daily_loss_pct >= self._daily_max_loss_hard:
                 # P18: 绝对亏损过小不触发硬限制
                 if abs_loss < MIN_ABSOLUTE_LOSS:
@@ -881,7 +876,7 @@ class DailyRiskChecker:
                         self._trading_paused = True
                         self._pause_started_at = time.time()  # P5: 记录暂停开始时间
                         self._pause_reason = f"单日亏损{daily_loss_pct*100:.2f}%超过硬限制"
-                    
+
                     return RiskCheckResult(
                         RiskLayer.L4_DAILY, False, RiskAction.PAUSE,
                         f"单日亏损超过硬限制: {daily_loss_pct*100:.2f}% >= {self._daily_max_loss_hard*100:.2f}%",
@@ -889,7 +884,7 @@ class DailyRiskChecker:
                          "daily_pnl": round(daily_pnl, 2),
                          "hard_limit": self._daily_max_loss_hard}
                     )
-            
+
             if daily_loss_pct >= self._daily_max_loss:
                 # P18: 绝对亏损过小不触发日亏损限制
                 if abs_loss < MIN_ABSOLUTE_LOSS:
@@ -950,10 +945,10 @@ class DailyRiskChecker:
         """
         if not signal or not isinstance(signal, dict):
             return False
-        
+
         if signal.get("reduce_only", False):
             return True
-        
+
         sig_type = str(signal.get("signal_type", "")).lower()
         close_keywords = ["close", "exit", "reduce", "stop_loss", "take_profit",
                           "trailing", "tp", "sl", "liquidation"]
@@ -978,17 +973,8 @@ class DailyRiskChecker:
 # ============================================================================
 
 class EmergencyCircuitBreaker:
-    """
-    紧急熔断风控：终极兜底
-    
-    触发条件：
-    1. 交易所行情异常（价格瞬间暴涨暴跌）
-    2. 服务器网络断开
-    3. 程序崩溃恢复
-    4. 极端插针行情
-    
-    动作：一键全仓平仓 + 停止所有策略
-    """
+    """紧急熔断风控（终极兜底）：行情暴涨暴跌 / 网络断开 / 崩溃恢复 / 极端插针
+    → 一键全仓平仓 + 停止所有策略。"""
 
     def __init__(self, config: Dict[str, Any] = None):
         self.config = config or {}
@@ -1017,6 +1003,7 @@ class EmergencyCircuitBreaker:
 
         self._close_all_callback: Optional[Callable] = None
         self._stop_strategies_callback: Optional[Callable] = None
+        self._position_count_provider: Optional[Callable] = None  # 真实持仓计数（facade 注入）
 
         # 币种隔离：per-symbol 熔断（单币种极端行情只冻结该币种，不全盘停盘）
         self._frozen_symbols: Dict[str, Dict] = {}  # symbol -> {reason, trigger_time, cooldown_until}
@@ -1103,13 +1090,26 @@ class EmergencyCircuitBreaker:
         with self._lock:
             self._last_data_time = time.time()
 
+    def set_position_count_provider(self, provider: Callable) -> None:
+        """注入真实持仓计数查询（网络断开熔断的持仓判断由价格流代理改为真实持仓）"""
+        self._position_count_provider = provider
+
     def _has_active_positions(self) -> bool:
-        """检查是否有活跃持仓（价格历史中有最近60秒内的数据点）"""
-        now = time.time()
-        for history in self._price_history.values():
-            if history and (now - history[-1]["time"]) < 60:
-                return True
-        return False
+        """检查是否有活跃持仓：优先查真实持仓（provider 未接线时回退价格流活性代理）；
+        查询失败 fail-closed 视为有持仓（无持仓时 CLOSE_ALL 为空操作，熔断在网络恢复后自动解除）。"""
+        provider = self._position_count_provider
+        if provider is None:
+            now = time.time()
+            return any(h and now - h[-1]["time"] < 60 for h in self._price_history.values())
+        try:
+            count = provider()
+        except Exception as e:
+            logger.error(f"L5 position query failed (fail-closed: treat as holding): {e}")
+            return True
+        if count is None:
+            logger.error("L5 position query returned None (fail-closed: treat as holding)")
+            return True
+        return count > 0
 
     def check(self, signal: Dict[str, Any] = None) -> RiskCheckResult:
         """执行紧急熔断检查
@@ -1144,10 +1144,10 @@ class EmergencyCircuitBreaker:
             frozen_symbols_snapshot = dict(self._frozen_symbols)
             # 深拷贝价格历史，避免遍历时被其他线程修改
             price_history_snapshot = {sym: list(hist) for sym, hist in self._price_history.items()}
-        
+
         # Phase 2: 计算阶段（不持锁，允许并发）
         now = time.time()
-        
+
         # P3修复：平仓信号必须穿透L5冷却期，防止持仓无法平仓
         if emergency_triggered and trigger_time:
             elapsed = now - trigger_time.timestamp()
@@ -1190,7 +1190,7 @@ class EmergencyCircuitBreaker:
                 emergency_reason = ""
                 emergency_trigger_count = 0
                 logger.info("Emergency circuit breaker cooldown expired, resuming")
-        
+
         # 检查信号对应币种是否被冻结（per-symbol 熔断）
         if signal:
             sig_symbol = signal.get("symbol", "")
@@ -1209,7 +1209,7 @@ class EmergencyCircuitBreaker:
                          "reason": frozen_symbols_snapshot.get(sig_symbol, {}).get("reason", "")}
                     )
                 # 平仓信号：允许通过（冻结的币种仍可平仓）
-        
+
         # 1. 全局网络断开检测（渐进式降级：警告→紧急熔断，仅在有活跃持仓时触发）
         # P1优化：在快照上计算，不持锁
         now_ts = now
@@ -1218,7 +1218,7 @@ class EmergencyCircuitBreaker:
         network_trigger_reason = None
         network_clear_warning = False
         data_age = 0.0
-        
+
         if last_data_time:
             data_age = now - last_data_time
             if data_age > network_timeout_threshold:
@@ -1237,22 +1237,22 @@ class EmergencyCircuitBreaker:
                 # 网络恢复正常，清除警告标记
                 if network_warning_issued:
                     network_clear_warning = True
-        
+
         # 2. 极端插针行情检测（per-symbol 隔离，基于时间窗口而非tick计数）
         # P1优化：在快照上计算，不持锁
         trigger_needed = False
         trigger_type = None
         trigger_reason = None
         trigger_result = None
-        
+
         freeze_needed = False
         freeze_symbol = None
         freeze_reason = None
-        
+
         for symbol, history in price_history_snapshot.items():
             if len(history) < 3:
                 continue
-            
+
             # P1-3: 优化 O(n) 扫描 — 时间戳单调递增，从后向前收集窗口内价格并提前终止
             window_prices = []
             for p in reversed(history):
@@ -1261,15 +1261,15 @@ class EmergencyCircuitBreaker:
                 else:
                     break  # 更早的条目必然也过期
             window_prices.reverse()  # 恢复时间顺序
-            
+
             if len(window_prices) < 3:
                 continue
-            
+
             prices = window_prices
             recent_max = max(prices)
             recent_min = min(prices)
             current = prices[-1]
-            
+
             if current > 0:
                 # 检测瞬间暴跌
                 drop_pct = safe_div(recent_max - current, recent_max, 0.0)
@@ -1311,7 +1311,7 @@ class EmergencyCircuitBreaker:
                                 {"symbol": symbol, "drop_pct": round(drop_pct, 4),
                                  "recent_max": recent_max, "current": current}
                             )
-                
+
                 # 检测瞬间暴涨
                 surge_pct = safe_div(current - recent_min, recent_min, 0.0) if recent_min > 0 else 0.0
                 if surge_pct >= flash_crash_threshold:
@@ -1348,7 +1348,7 @@ class EmergencyCircuitBreaker:
                                 {"symbol": symbol, "surge_pct": round(surge_pct, 4),
                                  "recent_min": recent_min, "current": current}
                             )
-        
+
         # Phase 3: 更新状态（持锁，但只做最小化的写操作）
         with self._lock:
             # 如果冷却期到期，重置状态
@@ -1356,7 +1356,7 @@ class EmergencyCircuitBreaker:
                 self._emergency_triggered = False
                 self._emergency_reason = ""
                 self._emergency_trigger_count = 0
-            
+
             # 网络相关状态更新
             if network_clear_warning:
                 self._network_warning_issued = False
@@ -1367,7 +1367,7 @@ class EmergencyCircuitBreaker:
                     self._emergency_reason = ""
                     self._emergency_trigger_count = 0
                     logger.info("Network data flow restored, auto-resetting emergency circuit breaker")
-            
+
             # 网络超时或警告处理
             if network_action_needed and network_trigger_type == "network_disconnect":
                 # 检查是否有活跃持仓（在锁内检查以确保一致性）
@@ -1378,13 +1378,13 @@ class EmergencyCircuitBreaker:
                 else:
                     logger.debug(f"Network timeout ({data_age:.0f}s) but no active positions, skipping emergency")
                     network_action_needed = False  # 取消网络动作
-            
+
             if network_action_needed and network_trigger_type == "network_warning":
                 if not self._network_warning_issued:
                     self._network_warning_issued = True
                     logger.warning(network_trigger_reason)
                 network_action_needed = False  # 警告不需要进一步动作
-        
+
         # Phase 4: 执行副作用（不持锁）
         # 注意：如果network_action_needed为True且是disconnect，需要在锁外检查_has_active_positions
         # 但由于我们在Phase 3已经检查过了，这里可以直接触发
@@ -1395,12 +1395,12 @@ class EmergencyCircuitBreaker:
                 f"网络断开超过{network_timeout_threshold}秒，触发紧急熔断",
                 {"last_data_age": round(data_age, 0)}
             )
-        
+
         # 如果需要触发紧急熔断（价格异常）
         if trigger_needed:
             self._trigger_emergency(trigger_type, trigger_reason)
             return trigger_result
-        
+
         # 如果需要冻结币种
         if freeze_needed and freeze_symbol:
             self.freeze_symbol(freeze_symbol, freeze_reason)
@@ -1409,7 +1409,7 @@ class EmergencyCircuitBreaker:
                 f"极端插针: {freeze_symbol}{freeze_reason}，币种已冻结",
                 {"symbol": freeze_symbol, "reason": freeze_reason}
             )
-        
+
         return RiskCheckResult(
             RiskLayer.L5_EMERGENCY, True, RiskAction.PASS,
             "紧急熔断检查通过", {}
@@ -1427,13 +1427,13 @@ class EmergencyCircuitBreaker:
                     escalated_cooldown = self._cooldown_seconds * min(2 ** self._emergency_trigger_count, self._max_escalation_multiplier)
                     logger.warning(f"Emergency re-triggered within cooldown! Escalation level: {self._emergency_trigger_count}, "
                                  f"cooldown: {escalated_cooldown}s")
-            
+
             self._emergency_triggered = True
             self._emergency_reason = f"[{event_type}] {reason}"
             self._trigger_time = datetime.now()
-        
+
         logger.critical(f"!!! 紧急熔断触发 !!! 原因: {self._emergency_reason}")
-        
+
         # 执行一键全平
         if self._close_all_callback:
             try:
@@ -1441,7 +1441,7 @@ class EmergencyCircuitBreaker:
                 logger.critical("Emergency close_all executed")
             except Exception as e:
                 logger.error(f"Error in close_all callback: {e}")
-        
+
         # 执行停止策略
         if self._stop_strategies_callback:
             try:
@@ -1498,27 +1498,29 @@ class RiskGate:
 
     def __init__(self, config: Dict[str, Any] = None, okx_client=None):
         self.config = config or {}
-        
+
         self._l1 = PreTradeRiskChecker(config)
         self._l2 = InTradeRiskChecker(config)
         self._l3 = PositionRiskChecker(config)
         self._l4 = DailyRiskChecker(config)
         self._l5 = EmergencyCircuitBreaker(config)
+        # L5 网络断开熔断的持仓判断接线真实持仓计数（L1 缓存优先，仅断开路径调用）
+        self._l5.set_position_count_provider(self.get_active_position_count)
 
         # P0: 全局 Kill Switch（L0 检查，先于 L5，仅禁开仓、平仓穿透，重启保持）
         self._kill_switch = KillSwitch()
-        
+
         # P5: 注入 OKX 客户端用于仓位容量查询；缺失时 get_active_position_count 会
         # 因两通道均失败而 fail-closed 拒绝所有开仓信号（历史上「一直没开单」根因）
         self._okx_client = okx_client
         self._position_manager = None
-        
+
         self._lock = threading.Lock()
-        
+
         self._total_checks = 0
         self._total_rejections = 0
         self._rejections_by_layer: Dict[str, int] = defaultdict(int)
-        
+
         self._interception_stats: Dict[str, Dict] = {
             "L0_kill_switch": {"total": 0, "blocks": 0, "reduces": 0, "close_alls": 0, "reasons": {}},
             "L1_pre_trade": {"total": 0, "blocks": 0, "reduces": 0, "close_alls": 0, "reasons": {}},
@@ -1527,7 +1529,7 @@ class RiskGate:
             "L4_daily": {"total": 0, "blocks": 0, "reduces": 0, "close_alls": 0, "reasons": {}},
             "L5_emergency": {"total": 0, "blocks": 0, "reduces": 0, "close_alls": 0, "reasons": {}},
         }
-        
+
         # P1: 风控事件持久化存储（修复 risk_events 表长期 0 行的审计缺口）
         self._sqlite_storage = None
 
@@ -1542,11 +1544,7 @@ class RiskGate:
         self._sqlite_storage = storage
 
     def set_okx_client(self, okx_client) -> None:
-        """注入 OKX 客户端（用于 get_active_position_count 仓位容量查询）。
-
-        get_risk_gate 在单例已存在但未注入客户端时补注入，避免两通道查询
-        均失败导致 fail-closed 拒绝所有开仓。此方法此前缺失导致运行时 AttributeError。
-        """
+        """注入 OKX 客户端（供 get_active_position_count 仓位容量查询；单例补注入用）。"""
         self._okx_client = okx_client
 
     def set_position_manager(self, position_manager) -> None:
@@ -1569,17 +1567,17 @@ class RiskGate:
         """记录风控拦截到统计，并持久化到 risk_events 表"""
         if layer not in self._interception_stats:
             self._interception_stats[layer] = {"total": 0, "blocks": 0, "reduces": 0, "close_alls": 0, "reasons": {}}
-        
+
         stat = self._interception_stats[layer]
         stat["total"] += 1
-        
+
         if action == RiskAction.REJECT:
             stat["blocks"] += 1
         elif action == RiskAction.REDUCE:
             stat["reduces"] += 1
         elif action in (RiskAction.CLOSE_ALL, RiskAction.FREEZE):
             stat["close_alls"] += 1
-        
+
         stat["reasons"][reason] = stat["reasons"].get(reason, 0) + 1
 
         # P1: 持久化拦截事件，修复风控审计缺口（此前 risk_events 表长期 0 行）
@@ -1941,14 +1939,8 @@ class RiskGate:
         return self._l5.is_symbol_frozen(symbol)
 
     def get_active_position_count(self) -> Optional[int]:
-        """P5: 获取当前活跃持仓数量
-        
-        用于信号处理器的仓位容量预检查，避免在满载时生成无效信号。
-        优先使用 L1 层缓存的持仓数据，回退到 OKX 客户端直接查询。
-        
-        返回 None 表示两个通道均查询失败（容量未知），调用方应按保守满载处理，
-        而非当作 0 持仓（避免满载时误判为未满载继续生成信号）。
-        """
+        """P5: 当前活跃持仓数量（信号处理器容量预检查 + L5 网络断开熔断的真实持仓判断）。
+        优先 L1 缓存持仓，回退 OKX 直查；None=两通道均失败（容量未知），调用方按保守处理。"""
         try:
             # 优先从 L1 层获取（已缓存）
             if hasattr(self._l1, 'get_cached_positions'):
@@ -1958,7 +1950,7 @@ class RiskGate:
                              if abs(safe_float(p.get("pos") or p.get("position"), 0.0)) > 0)
         except Exception as e:
             logger.warning(f"L1 cached positions query failed: {e}")
-        
+
         # 回退：从 OKX 客户端获取
         try:
             if hasattr(self, '_okx_client') and self._okx_client:
@@ -1973,7 +1965,7 @@ class RiskGate:
                              if abs(safe_float(p.get("pos") or p.get("position"), 0.0)) > 0)
         except Exception as e:
             logger.warning(f"OKX positions query failed: {e}")
-        
+
         # fail-closed：两个通道均失败，返回 None（未知容量），由调用方保守处理
         return None
 
@@ -2020,7 +2012,7 @@ class RiskGate:
                 },
                 "L0_kill_switch": self._kill_switch.to_dict(),
                 "L2_in_trade": {
-                    "current_rps": len([t for t in self._l2._api_call_times 
+                    "current_rps": len([t for t in self._l2._api_call_times
                                        if time.time() - t < 1.0]),
                     "max_rps": self._l2._max_api_rps
                 },

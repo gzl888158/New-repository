@@ -21,7 +21,7 @@ import threading
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set
 from datetime import datetime
 
 from loguru import logger
@@ -331,7 +331,7 @@ class HealthChecker:
                     },
                     suggestions=suggestions,
                 )
-            
+
             # 非关键依赖失败：降级但允许运行
             if unhealthy_deps:
                 logger.info(f"Readiness degraded: {len(unhealthy_deps)} non-critical dependencies unhealthy")

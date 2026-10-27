@@ -31,9 +31,8 @@ import os
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
 
 
@@ -320,7 +319,7 @@ class RealTimeRiskMonitor:
         scores[RiskDimension.LEVERAGE] = self._check_leverage_risk()
 
         # 3. 波动率风险
-        scores[RiskDimension.VOLATILITY] = self._check_volatility_risk()
+        scores[RiskDimension.VOLATILITY] = await asyncio.to_thread(self._check_volatility_risk)
 
         # 4. 集中度风险
         scores[RiskDimension.CONCENTRATION] = self._check_concentration_risk()
@@ -329,7 +328,7 @@ class RealTimeRiskMonitor:
         scores[RiskDimension.DRAWDOWN] = self._check_drawdown_risk()
 
         # 6. 保证金风险
-        scores[RiskDimension.MARGIN] = self._check_margin_risk()
+        scores[RiskDimension.MARGIN] = await asyncio.to_thread(self._check_margin_risk)
 
         # 7. 相关性风险
         scores[RiskDimension.CORRELATION] = self._check_correlation_risk()
@@ -350,7 +349,7 @@ class RealTimeRiskMonitor:
             dimension_scores={k.value: v for k, v in scores.items()},
             total_exposure=self._calculate_total_exposure(),
             total_margin=self._calculate_total_margin(),
-            margin_ratio=self._get_margin_ratio(),
+            margin_ratio=scores[RiskDimension.MARGIN].details.get("margin_ratio"),
             drawdown_pct=self._get_drawdown_pct(),
             position_count=self._get_position_count(),
             active_strategies=self._get_active_strategy_count(),
@@ -384,6 +383,32 @@ class RealTimeRiskMonitor:
                     short_exposure += exposure
 
         total_exposure = long_exposure + short_exposure
+
+        # 小仓位防护：总暴露 < 权益 15% 时，方向失衡不构成实质风险（避免单仓位误触发 emergency）
+        equity = 0.0
+        if self._equity_monitor:
+            try:
+                status = self._equity_monitor.get_equity_status()
+                equity = float(status.get("current_equity", 0) or 0)
+            except Exception:
+                pass
+        if equity > 0 and total_exposure < equity * 0.15:
+            return RiskScore(
+                dimension=RiskDimension.DIRECTION,
+                score=0.0,
+                level=RiskAlertLevel.INFO,
+                value=0.0,
+                threshold=self._thresholds[RiskDimension.DIRECTION].get("critical", 0.6),
+                details={
+                    "long_exposure": long_exposure,
+                    "short_exposure": short_exposure,
+                    "imbalance_pct": 0.0,
+                    "skipped": True,
+                    "reason": "exposure_below_threshold",
+                },
+                timestamp=time.time(),
+            )
+
         if total_exposure > 0:
             direction_imbalance = abs(long_exposure - short_exposure) / total_exposure
         else:

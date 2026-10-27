@@ -23,9 +23,7 @@
 
 import asyncio
 import os
-import glob
 import gzip
-import shutil
 import time
 import sqlite3
 from datetime import datetime, timedelta
@@ -70,23 +68,23 @@ class CleanupStats:
     errors: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     db_size_history: List[Tuple[str, int]] = field(default_factory=list)  # (timestamp, bytes)
-    
+
     def record(self, category: str, sub: str, count: int, freed_bytes: int = 0):
         if category not in self.per_category:
             self.per_category[category] = {}
         self.per_category[category][sub] = self.per_category[category].get(sub, 0) + count
         self.total_deleted_rows += count
         self.total_freed_bytes += freed_bytes
-    
+
     def record_files(self, category: str, count: int):
         if category not in self.per_category:
             self.per_category[category] = {}
         self.per_category[category]["files"] = self.per_category[category].get("files", 0) + count
         self.total_deleted_files += count
-    
+
     def record_archived(self, count: int):
         self.total_archived_rows += count
-    
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "last_run": self.last_run.isoformat() if self.last_run else None,
@@ -105,7 +103,7 @@ class CleanupStats:
 
 class DataCleaner:
     """生产级统一数据清理引擎 v2.0"""
-    
+
     # 默认表级保留策略
     DEFAULT_RETENTION_POLICIES = [
         TableRetentionPolicy("position_history", "timestamp", 30, min_rows=5000),
@@ -125,12 +123,12 @@ class DataCleaner:
         TableRetentionPolicy("fill_quality", "timestamp", 30, min_rows=100),
         TableRetentionPolicy("signal_generator_history", "created_at", 14, min_rows=200),
     ]
-    
+
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self.stats = CleanupStats()
         self._stop_event = asyncio.Event()
-        
+
         # 清理配置
         cleanup_cfg = config.get("data_cleanup", {})
         self._tier_intervals = {
@@ -156,7 +154,7 @@ class DataCleaner:
         self._param_opt_keep_count = cleanup_cfg.get("param_opt_keep_count", 50)
         self._param_opt_retention_days = cleanup_cfg.get("param_opt_retention_days", 30)
         self._param_opt_max_size_mb = cleanup_cfg.get("param_opt_max_size_mb", 200)
-        
+
         # 表级保留策略（可从配置覆盖）
         self._retention_policies = list(self.DEFAULT_RETENTION_POLICIES)
         custom_policies = cleanup_cfg.get("table_policies", {})
@@ -167,7 +165,7 @@ class DataCleaner:
                 policy.min_rows = cp.get("min_rows", policy.min_rows)
                 policy.keep_profitable = cp.get("keep_profitable", policy.keep_profitable)
                 policy.archive_before_delete = cp.get("archive_before_delete", policy.archive_before_delete)
-        
+
         # 外部依赖注入
         self._sqlite_storage = None
         self._log_persistence = None
@@ -176,44 +174,44 @@ class DataCleaner:
         self._stop_loss_manager = None
         self._order_lifecycle_manager = None
         self._order_queue = None
-        
+
         self._last_vacuum_time = 0.0
         self._last_tier_times = {t: 0.0 for t in CleanupTier}
         self._alert_callback: Optional[Callable] = None
-        
+
         logger.info(f"DataCleaner v2.0 initialized: T1={self._tier_intervals[CleanupTier.T1_MEMORY]}min, "
                    f"T2={self._tier_intervals[CleanupTier.T2_DB_LIGHT]}min, "
                    f"T3={self._tier_intervals[CleanupTier.T3_DB_FULL]}min, "
                    f"T4={self._tier_intervals[CleanupTier.T4_DEEP]}h, "
                    f"budget={self._cleanup_budget_sec}s, archive={self._archive_enabled}")
-    
+
     # ==================== 依赖注入 ====================
-    
+
     def set_sqlite_storage(self, storage):
         self._sqlite_storage = storage
-    
+
     def set_log_persistence(self, persistence):
         self._log_persistence = persistence
-    
+
     def set_redis_cache(self, cache):
         self._redis_cache = cache
-    
+
     def set_trade_journal(self, journal):
         self._trade_journal = journal
-    
+
     def set_stop_loss_manager(self, mgr):
         self._stop_loss_manager = mgr
-    
+
     def set_order_lifecycle_manager(self, mgr):
         self._order_lifecycle_manager = mgr
-    
+
     def set_order_queue(self, queue):
         self._order_queue = queue
-    
+
     def set_alert_callback(self, callback: Callable):
         """设置告警回调（用于通知管理器）"""
         self._alert_callback = callback
-    
+
     def update_config(self, config: Dict[str, Any]):
         """热更新配置"""
         cleanup_cfg = config.get("data_cleanup", {})
@@ -235,9 +233,9 @@ class DataCleaner:
         self._param_opt_retention_days = cleanup_cfg.get("param_opt_retention_days", self._param_opt_retention_days)
         self._param_opt_max_size_mb = cleanup_cfg.get("param_opt_max_size_mb", self._param_opt_max_size_mb)
         logger.info("DataCleaner config hot-updated")
-    
+
     # ==================== 主循环（四级） ====================
-    
+
     async def start(self):
         """启动四级清理循环"""
         asyncio.create_task(self._tier_loop(CleanupTier.T1_MEMORY))
@@ -245,10 +243,10 @@ class DataCleaner:
         asyncio.create_task(self._tier_loop(CleanupTier.T3_DB_FULL))
         asyncio.create_task(self._tier_loop(CleanupTier.T4_DEEP))
         logger.info("DataCleaner v2.0: 4-tier cleanup loops started")
-    
+
     async def stop(self):
         self._stop_event.set()
-    
+
     async def _tier_loop(self, tier: CleanupTier):
         """通用分级清理循环"""
         interval = self._tier_intervals[tier]
@@ -256,26 +254,26 @@ class DataCleaner:
             sleep_sec = interval * 3600
         else:
             sleep_sec = interval * 60
-        
+
         logger.info(f"DataCleaner Tier{tier.value} loop started (interval={interval}{'h' if tier == CleanupTier.T4_DEEP else 'min'})")
-        
+
         while not self._stop_event.is_set():
             try:
                 await self._run_tier(tier)
             except Exception as e:
                 logger.error(f"DataCleaner Tier{tier.value} error: {e}")
                 self.stats.errors.append(f"{datetime.now().isoformat()}: {e}")
-            
+
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_sec)
             except asyncio.TimeoutError:
                 pass
-    
+
     async def _run_tier(self, tier: CleanupTier):
         """执行指定级别的清理"""
         budget_end = time.time() + self._cleanup_budget_sec
         tier_start = time.time()
-        
+
         if tier == CleanupTier.T1_MEMORY:
             await self._run_memory_cleanup()
         elif tier == CleanupTier.T2_DB_LIGHT:
@@ -295,42 +293,42 @@ class DataCleaner:
             self._run_order_sharding()
             self._run_wal_checkpoint()
             self._record_db_size()
-        
+
         elapsed = time.time() - tier_start
         self.stats.last_tier_runs[tier.value] = datetime.now()
         self.stats.last_run = datetime.now()
         self.stats.total_runs += 1
-        
+
         # 记录分级统计
         if tier.value not in self.stats.tier_stats:
             self.stats.tier_stats[tier.value] = {"runs": 0, "total_elapsed": 0}
         self.stats.tier_stats[tier.value]["runs"] += 1
         self.stats.tier_stats[tier.value]["total_elapsed"] += elapsed
-        
+
         if elapsed > self._cleanup_budget_sec * 0.8:
             logger.warning(f"DataCleaner Tier{tier.value}: cleanup took {elapsed:.1f}s (budget={self._cleanup_budget_sec}s)")
-    
+
     # ==================== T2: DB 轻量清理 ====================
-    
+
     async def _cleanup_db_light(self, budget_end: float):
         """轻量DB清理：只清理高频累积的大表"""
         db_path = self._get_db_path()
         if not os.path.exists(db_path):
             return
-        
+
         # 自适应间隔：DB超过阈值时缩短清理间隔
         if self._adaptive_interval:
             db_size_mb = os.path.getsize(db_path) / (1024 * 1024)
             if db_size_mb > self._db_size_threshold_mb:
                 logger.info(f"DataCleaner: DB size {db_size_mb:.1f}MB > threshold {self._db_size_threshold_mb}MB, "
                            f"intensifying cleanup")
-        
+
         conn = None
         try:
             conn = sqlite3.connect(db_path)
             conn.execute("PRAGMA journal_mode=WAL")
             cursor = conn.cursor()
-            
+
             # 轻量策略：只清理 position_history 和 account_history（数据量最大）
             light_tables = ["position_history", "account_history"]
             for policy in self._retention_policies:
@@ -340,7 +338,7 @@ class DataCleaner:
                     logger.warning("DataCleaner T2: budget exceeded, deferring remaining tables to next cycle")
                     break
                 await self._cleanup_table_with_policy(cursor, policy, conn)
-            
+
             conn.commit()
         except Exception as e:
             logger.error(f"DataCleaner T2 DB light error: {e}")
@@ -348,23 +346,23 @@ class DataCleaner:
         finally:
             if conn:
                 conn.close()
-    
+
     # ==================== T3: DB 全量清理 ====================
-    
+
     async def _cleanup_db_full(self, budget_end: float):
         """全量DB清理：按表级策略清理所有表"""
         db_path = self._get_db_path()
         if not os.path.exists(db_path):
             return
-        
+
         conn = None
         tables_cleaned = []
-        
+
         try:
             conn = sqlite3.connect(db_path)
             conn.execute("PRAGMA journal_mode=WAL")
             cursor = conn.cursor()
-            
+
             for policy in self._retention_policies:
                 if policy.table_name == "trade_records":
                     continue  # 订单数据生命周期由 archive_closed_trades 分表归档管理
@@ -372,21 +370,21 @@ class DataCleaner:
                     logger.warning("DataCleaner T3: budget exceeded, deferring remaining tables to next cycle")
                     self.stats.warnings.append(f"budget_exceeded_at_{policy.table_name}")
                     break
-                
+
                 try:
                     deleted = await self._cleanup_table_with_policy(cursor, policy, conn)
                     if deleted > 0:
                         tables_cleaned.append(f"{policy.table_name}({deleted})")
                 except Exception as e:
                     logger.debug(f"DataCleaner T3: skip table {policy.table_name}: {e}")
-            
+
             # 调用 SQLiteStorage 原有清理方法
             # 先提交当前连接的事务，释放锁，避免与 cleanup_old_data 的 SQLAlchemy session 死锁
             conn.commit()
             cursor.close()
             conn.close()
             conn = None
-            
+
             if self._sqlite_storage and hasattr(self._sqlite_storage, 'cleanup_old_data'):
                 try:
                     await self._sqlite_storage.cleanup_old_data(days_to_keep=self._db_retention_days)
@@ -413,17 +411,17 @@ class DataCleaner:
                                 logger.info(f"Epoch archive trigger: {_result}")
                 except Exception as e:
                     logger.warning(f"Epoch archive trigger failed: {e}")
-            
+
             if tables_cleaned:
                 logger.info(f"DataCleaner T3 DB: cleaned {', '.join(tables_cleaned)}")
-                
+
         except Exception as e:
             logger.error(f"DataCleaner T3 DB full error: {e}")
             self.stats.errors.append(str(e))
         finally:
             if conn:
                 conn.close()
-    
+
     async def _cleanup_table_with_policy(self, cursor, policy: TableRetentionPolicy, conn) -> int:
         """按保留策略清理单表"""
         # 1. 检查表是否存在
@@ -431,28 +429,28 @@ class DataCleaner:
             cursor.execute(f"SELECT COUNT(*) FROM {policy.table_name} LIMIT 1")
         except sqlite3.OperationalError:
             return 0
-        
+
         cutoff = (datetime.now() - timedelta(days=policy.retention_days)).isoformat()
-        
+
         # 2. 构建清理条件
         conditions = [f"{policy.time_column} < ?"]
         params = [cutoff]
         if policy.extra_condition:
             conditions.append(policy.extra_condition)
-        
+
         # 3. 智能保留：盈利记录
         if policy.keep_profitable:
             conditions.append("(pnl_usdt IS NULL OR pnl_usdt <= 0)")
-        
+
         where_clause = " AND ".join(conditions)
-        
+
         # 4. 检查最少保留行数
         cursor.execute(f"SELECT COUNT(*) FROM {policy.table_name}")
         total_rows = cursor.fetchone()[0]
-        
+
         cursor.execute(f"SELECT COUNT(*) FROM {policy.table_name} WHERE {where_clause}", params)
         to_delete = cursor.fetchone()[0]
-        
+
         if total_rows - to_delete < policy.min_rows:
             # 保留最少行数，只删除超出部分
             actual_delete = max(0, total_rows - policy.min_rows)
@@ -473,42 +471,42 @@ class DataCleaner:
                 archived = await self._archive_table_rows(cursor, policy.table_name, where_clause, params)
                 if archived > 0:
                     self.stats.record_archived(archived)
-            
+
             if to_delete > 0:
                 cursor.execute(f"DELETE FROM {policy.table_name} WHERE {where_clause}", params)
-        
+
         actual_deleted = cursor.rowcount if cursor.rowcount >= 0 else to_delete
         if actual_deleted > 0:
             self.stats.record("sqlite", policy.table_name, actual_deleted)
-        
+
         return actual_deleted
-    
+
     # ==================== 自动归档 ====================
-    
+
     async def _archive_old_data(self):
         """归档旧数据（T4深度清理时执行）"""
         if not self._archive_enabled:
             return
-        
+
         db_path = self._get_db_path()
         if not os.path.exists(db_path):
             return
-        
+
         archive_root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                    self._archive_dir.lstrip("./"))
         os.makedirs(archive_root, exist_ok=True)
-        
+
         conn = None
         try:
             conn = sqlite3.connect(db_path)
             cursor = conn.cursor()
-            
+
             for policy in self._retention_policies:
                 if not policy.archive_before_delete:
                     continue
                 if policy.table_name == "trade_records":
                     continue  # 订单冷数据走 archive_closed_trades 分表归档
-                
+
                 # 归档超过保留期2倍的数据
                 cutoff = (datetime.now() - timedelta(days=policy.retention_days * 2)).isoformat()
                 try:
@@ -519,15 +517,15 @@ class DataCleaner:
                     count = cursor.fetchone()[0]
                 except sqlite3.OperationalError:
                     continue
-                
+
                 if count == 0:
                     continue
-                
+
                 archive_file = os.path.join(
                     archive_root,
                     f"{policy.table_name}_{datetime.now().strftime('%Y%m%d')}.json.gz"
                 )
-                
+
                 try:
                     cursor.execute(
                         f"SELECT * FROM {policy.table_name} WHERE {policy.time_column} < ? LIMIT 10000",
@@ -535,7 +533,7 @@ class DataCleaner:
                     )
                     rows = cursor.fetchall()
                     columns = [desc[0] for desc in cursor.description]
-                    
+
                     data = {
                         "table": policy.table_name,
                         "archived_at": datetime.now().isoformat(),
@@ -543,44 +541,44 @@ class DataCleaner:
                         "row_count": len(rows),
                         "rows": [dict(zip(columns, row)) for row in rows],
                     }
-                    
+
                     import json
                     with gzip.open(archive_file, "wt", encoding="utf-8") as f:
                         json.dump(data, f, ensure_ascii=False, default=str)
-                    
+
                     self.stats.record_archived(len(rows))
                     logger.info(f"DataCleaner: archived {len(rows)} rows from {policy.table_name} → {archive_file}")
-                    
+
                 except Exception as e:
                     logger.warning(f"DataCleaner archive {policy.table_name} error: {e}")
-        
+
         except Exception as e:
             logger.error(f"DataCleaner archive error: {e}")
         finally:
             if conn:
                 conn.close()
-    
+
     async def _archive_table_rows(self, cursor, table_name: str, where_clause: str, params: list) -> int:
         """归档指定条件的行（同步版本，在删除前调用）"""
         if not self._archive_enabled:
             return 0
-        
+
         archive_root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                    self._archive_dir.lstrip("./"))
         os.makedirs(archive_root, exist_ok=True)
-        
+
         try:
             cursor.execute(f"SELECT * FROM {table_name} WHERE {where_clause} LIMIT 5000", params)
             rows = cursor.fetchall()
             if not rows:
                 return 0
-            
+
             columns = [desc[0] for desc in cursor.description]
             archive_file = os.path.join(
                 archive_root,
                 f"{table_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json.gz"
             )
-            
+
             data = {
                 "table": table_name,
                 "archived_at": datetime.now().isoformat(),
@@ -588,16 +586,16 @@ class DataCleaner:
                 "row_count": len(rows),
                 "rows": [dict(zip(columns, row)) for row in rows],
             }
-            
+
             import json
             with gzip.open(archive_file, "wt", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, default=str)
-            
+
             return len(rows)
         except Exception as e:
             logger.debug(f"DataCleaner archive rows error: {e}")
             return 0
-    
+
     # ==================== 订单分表归档 & WAL 合并 ====================
 
     def _run_order_sharding(self) -> None:
@@ -685,23 +683,23 @@ class DataCleaner:
             logger.warning(f"DataCleaner strategy_performance refresh failed: {e}")
 
     # ==================== DB完整性检查 ====================
-    
+
     async def _run_integrity_check(self):
         """执行数据库完整性检查"""
         if not self._integrity_check_enabled:
             return
-        
+
         db_path = self._get_db_path()
         if not os.path.exists(db_path):
             return
-        
+
         try:
             conn = sqlite3.connect(db_path)
             cursor = conn.cursor()
             cursor.execute("PRAGMA integrity_check")
             result = cursor.fetchone()
             conn.close()
-            
+
             if result and result[0] == "ok":
                 logger.debug("DataCleaner: DB integrity check passed")
             else:
@@ -712,7 +710,7 @@ class DataCleaner:
         except Exception as e:
             logger.error(f"DataCleaner integrity check error: {e}")
             self.stats.errors.append(str(e))
-    
+
     def _record_db_size(self):
         """记录DB大小历史"""
         db_path = self._get_db_path()
@@ -726,14 +724,14 @@ class DataCleaner:
                 self.stats.db_size_history = self.stats.db_size_history[-30:]
         except Exception:
             pass
-    
+
     # ==================== 日志数据库清理 ====================
-    
+
     async def _cleanup_log_db(self):
         """清理日志数据库"""
         if not self._log_persistence:
             return
-        
+
         try:
             if hasattr(self._log_persistence, 'cleanup_old_logs'):
                 result = self._log_persistence.cleanup_old_logs(retention_days=self._log_retention_days)
@@ -742,26 +740,26 @@ class DataCleaner:
                     logger.info(f"DataCleaner: log DB cleaned, deleted {result.get('total_deleted', 0)} rows")
         except Exception as e:
             logger.error(f"DataCleaner log DB error: {e}")
-    
+
     # ==================== 文件系统清理 ====================
-    
+
     async def _cleanup_filesystem(self):
         """清理文件系统中的过期数据"""
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        
+
         await self._cleanup_alert_files(base_dir)
         await self._cleanup_review_files(base_dir)
         await self._cleanup_log_backup_files(base_dir)
         await self._cleanup_old_backups(base_dir)
         await self._cleanup_old_archives(base_dir)
         await self._cleanup_param_optimization_files(base_dir)
-    
+
     async def _cleanup_alert_files(self, base_dir: str):
         """清理过期的告警 JSON 文件"""
         alerts_dir = os.path.join(base_dir, "data", "alerts")
         if not os.path.exists(alerts_dir):
             return
-        
+
         cutoff = time.time() - self._alert_retention_days * 86400
         deleted = 0
         try:
@@ -779,7 +777,7 @@ class DataCleaner:
                 logger.info(f"DataCleaner: deleted {deleted} old alert files")
         except Exception as e:
             logger.warning(f"DataCleaner alert files error: {e}")
-    
+
     async def _cleanup_review_files(self, base_dir: str):
         """清理过期的复盘报告文件"""
         review_dir = self.config.get("review", {}).get("data_dir", "./data/reviews")
@@ -787,12 +785,12 @@ class DataCleaner:
             review_dir = os.path.join(base_dir, review_dir.lstrip("./"))
         if not os.path.exists(review_dir):
             return
-        
+
         deleted = 0
         try:
             daily_files = []
             monthly_files = []
-            
+
             for fname in os.listdir(review_dir):
                 fpath = os.path.join(review_dir, fname)
                 if not os.path.isfile(fpath):
@@ -801,7 +799,7 @@ class DataCleaner:
                     daily_files.append((fpath, os.path.getmtime(fpath)))
                 elif fname.startswith("monthly_plan_"):
                     monthly_files.append((fpath, os.path.getmtime(fpath)))
-            
+
             daily_files.sort(key=lambda x: x[1], reverse=True)
             for fpath, _ in daily_files[self._review_keep_count:]:
                 try:
@@ -809,7 +807,7 @@ class DataCleaner:
                     deleted += 1
                 except OSError:
                     pass
-            
+
             monthly_files.sort(key=lambda x: x[1], reverse=True)
             for fpath, _ in monthly_files[self._review_monthly_keep:]:
                 try:
@@ -817,24 +815,24 @@ class DataCleaner:
                     deleted += 1
                 except OSError:
                     pass
-            
+
             if deleted > 0:
                 self.stats.record_files("reviews", deleted)
                 logger.info(f"DataCleaner: deleted {deleted} old review files")
         except Exception as e:
             logger.warning(f"DataCleaner review files error: {e}")
-    
+
     async def _cleanup_log_backup_files(self, base_dir: str):
         """清理 log_persistence 产生的日志备份文件"""
         logs_dir = os.path.join(base_dir, "logs")
         if not os.path.exists(logs_dir):
             return
-        
+
         cutoff = time.time() - self._log_retention_days * 86400
         deleted = 0
         log_types = ["market", "signal", "order", "risk", "error", "system", "position", "pnl",
                      "main_stdout", "main_stderr", "watchdog"]
-        
+
         try:
             for fname in os.listdir(logs_dir):
                 fpath = os.path.join(logs_dir, fname)
@@ -854,7 +852,7 @@ class DataCleaner:
                 logger.info(f"DataCleaner: deleted {deleted} old log backup files")
         except Exception as e:
             logger.warning(f"DataCleaner log backup files error: {e}")
-    
+
     async def _cleanup_old_backups(self, base_dir: str):
         """清理过期备份文件，防止 backups/.bak 堆积导致磁盘涨满。
 
@@ -868,6 +866,7 @@ class DataCleaner:
 
         target_dirs = [
             os.path.join(base_dir, "backups"),
+            os.path.join(base_dir, "data", "backups"),
             os.path.join(base_dir, "data", "strategy_state"),
         ]
 
@@ -880,7 +879,7 @@ class DataCleaner:
                     if not os.path.isfile(fpath):
                         continue
                     is_backup = (
-                        (fname.startswith("trading_") and fname.endswith(".db"))
+                        fname.endswith(".db")
                         or fname.startswith("config.yaml.backup_")
                         or fname.endswith(".bak")
                     )
@@ -896,13 +895,13 @@ class DataCleaner:
         if deleted > 0:
             self.stats.record_files("backups", deleted)
             logger.info(f"DataCleaner: deleted {deleted} old backup files")
-    
+
     async def _cleanup_old_archives(self, base_dir: str):
         """清理过期归档文件（保留90天）"""
         archive_dir = os.path.join(base_dir, self._archive_dir.lstrip("./"))
         if not os.path.exists(archive_dir):
             return
-        
+
         cutoff = time.time() - 90 * 86400
         deleted = 0
         try:
@@ -920,7 +919,7 @@ class DataCleaner:
                 logger.info(f"DataCleaner: deleted {deleted} old archive files")
         except Exception as e:
             logger.warning(f"DataCleaner archive files error: {e}")
-    
+
     async def _cleanup_param_optimization_files(self, base_dir: str):
         """清理参数优化历史文件，智能判断规模趋势，防止沉淤拖垮系统。
 
@@ -989,19 +988,19 @@ class DataCleaner:
                             f"(kept {len(files) - deleted})")
         except Exception as e:
             logger.warning(f"DataCleaner parameter optimization files error: {e}")
-    
+
     # ==================== Redis 清理 ====================
-    
+
     async def _cleanup_redis(self):
         """清理 Redis 过期计数器"""
         if not self._redis_cache:
             return
-        
+
         try:
             client = getattr(self._redis_cache, '_redis', None)
             if not client:
                 return
-            
+
             deleted = 0
             try:
                 cursor = 0
@@ -1014,16 +1013,16 @@ class DataCleaner:
                         break
             except Exception as e:
                 logger.debug(f"Redis counter cleanup: {e}")
-            
+
             if deleted > 0:
                 self.stats.record("redis", "counter_keys_ttl_set", deleted)
                 logger.info(f"DataCleaner Redis: set TTL on {deleted} counter keys")
-                
+
         except Exception as e:
             logger.warning(f"DataCleaner Redis error: {e}")
-    
+
     # ==================== 内存清理 ====================
-    
+
     async def _run_memory_cleanup(self):
         """清理内存中的累积数据结构"""
         if self._trade_journal:
@@ -1034,13 +1033,13 @@ class DataCleaner:
             await self._cleanup_order_lifecycle()
         if self._order_queue:
             await self._cleanup_order_queue_cache()
-    
+
     async def _cleanup_trade_journal(self):
         """清理 TradeJournal 内存结构"""
         try:
             tj = self._trade_journal
             cleaned = 0
-            
+
             if hasattr(tj, '_equity_curve') and len(tj._equity_curve) > 10080:
                 cutoff = datetime.now() - timedelta(days=7)
                 old_len = len(tj._equity_curve)
@@ -1049,7 +1048,7 @@ class DataCleaner:
                     if hasattr(p, 'timestamp') and p.timestamp > cutoff
                 ]
                 cleaned += old_len - len(tj._equity_curve)
-            
+
             if hasattr(tj, '_trades') and len(tj._trades) > 5000:
                 cutoff = datetime.now() - timedelta(days=30)
                 old_len = len(tj._trades)
@@ -1059,24 +1058,24 @@ class DataCleaner:
                        (hasattr(v, 'close_time') and v.close_time and v.close_time > cutoff)
                 }
                 cleaned += old_len - len(tj._trades)
-            
+
             if cleaned > 0:
                 self.stats.record("memory", "trade_journal", cleaned)
                 logger.info(f"DataCleaner Memory: trade_journal cleaned {cleaned} entries")
         except Exception as e:
             logger.warning(f"DataCleaner trade_journal error: {e}")
-    
+
     async def _cleanup_stop_loss_manager(self):
         """清理 StopLossManager 内存结构"""
         try:
             slm = self._stop_loss_manager
             cleaned = 0
-            
+
             if hasattr(slm, '_stop_loss_events') and len(slm._stop_loss_events) > 1000:
                 old_len = len(slm._stop_loss_events)
                 slm._stop_loss_events = slm._stop_loss_events[-1000:]
                 cleaned += old_len - len(slm._stop_loss_events)
-            
+
             if hasattr(slm, '_triggered_recently'):
                 now = datetime.now().timestamp()
                 old_len = len(slm._triggered_recently)
@@ -1085,19 +1084,19 @@ class DataCleaner:
                     if now - v < 600
                 }
                 cleaned += old_len - len(slm._triggered_recently)
-            
+
             if cleaned > 0:
                 self.stats.record("memory", "stop_loss_manager", cleaned)
                 logger.debug(f"DataCleaner Memory: stop_loss_manager cleaned {cleaned} entries")
         except Exception as e:
             logger.warning(f"DataCleaner stop_loss_manager error: {e}")
-    
+
     async def _cleanup_order_lifecycle(self):
         """清理 OrderLifecycleManager 内存结构"""
         try:
             olm = self._order_lifecycle_manager
             cleaned = 0
-            
+
             if hasattr(olm, '_orders') and len(olm._orders) > 1000:
                 cutoff = datetime.now() - timedelta(hours=24)
                 old_len = len(olm._orders)
@@ -1106,20 +1105,20 @@ class DataCleaner:
                     if v.get('create_time', datetime.min) > cutoff
                 }
                 cleaned += old_len - len(olm._orders)
-            
+
             if hasattr(olm, '_stats') and 'latency_history' in olm._stats:
                 lh = olm._stats['latency_history']
                 if len(lh) > 1000:
                     old_len = len(lh)
                     olm._stats['latency_history'] = lh[-1000:]
                     cleaned += old_len - len(lh)
-            
+
             if cleaned > 0:
                 self.stats.record("memory", "order_lifecycle", cleaned)
                 logger.debug(f"DataCleaner Memory: order_lifecycle cleaned {cleaned} entries")
         except Exception as e:
             logger.warning(f"DataCleaner order_lifecycle error: {e}")
-    
+
     async def _cleanup_order_queue_cache(self):
         """清理 OrderQueue 已完成订单缓存"""
         try:
@@ -1134,76 +1133,76 @@ class DataCleaner:
                     if status in ('failed', 'stale_removed', 'executed', 'rejected_by_risk_gate'):
                         if create_time and (now - create_time).total_seconds() > 300:
                             to_remove.append(oid)
-                
+
                 for oid in to_remove:
                     del oq._order_cache[oid]
                     cleaned += 1
-                
+
                 if cleaned > 0:
                     self.stats.record("memory", "order_queue_cache", cleaned)
                     logger.debug(f"DataCleaner Memory: order_queue cache cleaned {cleaned} entries")
         except Exception as e:
             logger.warning(f"DataCleaner order_queue error: {e}")
-    
+
     # ==================== VACUUM ====================
-    
+
     async def _maybe_vacuum(self):
         """按间隔执行 SQLite VACUUM（T4深度清理）"""
         now = time.time()
         if now - self._last_vacuum_time < self._tier_intervals[CleanupTier.T4_DEEP] * 3600:
             return
-        
+
         db_path = self._get_db_path()
         if not os.path.exists(db_path):
             return
-        
+
         try:
             file_size = os.path.getsize(db_path)
             if file_size < 10 * 1024 * 1024:
                 self._last_vacuum_time = now
                 return
-            
+
             logger.info(f"DataCleaner: starting VACUUM (db size: {file_size / 1024 / 1024:.1f} MB)...")
-            
+
             conn = sqlite3.connect(db_path)
             conn.execute("PRAGMA journal_mode=WAL")
             cursor = conn.cursor()
             cursor.execute("VACUUM")
             conn.close()
-            
+
             new_size = os.path.getsize(db_path)
             freed = file_size - new_size
             self.stats.total_freed_bytes += freed
             self._last_vacuum_time = now
-            
+
             logger.info(f"DataCleaner: VACUUM completed, {file_size / 1024 / 1024:.1f}MB → "
                        f"{new_size / 1024 / 1024:.1f}MB (freed {freed / 1024:.1f} KB)")
         except Exception as e:
             logger.error(f"DataCleaner VACUUM error: {e}")
             self.stats.errors.append(str(e))
-    
+
     # ==================== 清理建议 ====================
-    
+
     def generate_recommendations(self) -> List[Dict[str, Any]]:
         """生成清理优化建议"""
         recommendations = []
         db_path = self._get_db_path()
-        
+
         if os.path.exists(db_path):
             try:
                 db_size_mb = os.path.getsize(db_path) / (1024 * 1024)
                 conn = sqlite3.connect(db_path)
                 cursor = conn.cursor()
-                
+
                 # 检查各表行数
                 cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
                 tables = [r[0] for r in cursor.fetchall()]
-                
+
                 for table in tables:
                     try:
                         cursor.execute(f"SELECT COUNT(*) FROM {table}")
                         count = cursor.fetchone()[0]
-                        
+
                         # 找到对应策略
                         policy = next((p for p in self._retention_policies if p.table_name == table), None)
                         if policy and count > 50000:
@@ -1218,9 +1217,9 @@ class DataCleaner:
                             })
                     except sqlite3.OperationalError:
                         pass
-                
+
                 conn.close()
-                
+
                 # DB大小建议
                 if db_size_mb > 100:
                     recommendations.append({
@@ -1236,10 +1235,10 @@ class DataCleaner:
                         "db_size_mb": round(db_size_mb, 1),
                         "action": f"数据库 {db_size_mb:.1f}MB，建议关注增长趋势",
                     })
-                
+
             except Exception as e:
                 logger.debug(f"DataCleaner recommendations error: {e}")
-        
+
         # 清理统计建议
         if self.stats.errors:
             recommendations.append({
@@ -1248,18 +1247,18 @@ class DataCleaner:
                 "error_count": len(self.stats.errors),
                 "action": f"最近有 {len(self.stats.errors)} 个清理错误，请检查日志",
             })
-        
+
         return recommendations
-    
+
     # ==================== 健康状态 ====================
-    
+
     def get_health_status(self) -> Dict[str, Any]:
         """获取清理引擎健康状态"""
         db_path = self._get_db_path()
         db_size_mb = 0
         if os.path.exists(db_path):
             db_size_mb = os.path.getsize(db_path) / (1024 * 1024)
-        
+
         last_tier_runs = {}
         for tier in CleanupTier:
             last = self.stats.last_tier_runs.get(tier.value)
@@ -1274,7 +1273,7 @@ class DataCleaner:
                     "last_run": last.isoformat(),
                     "overdue": overdue,
                 }
-        
+
         return {
             "status": "degraded" if self.stats.errors else "healthy",
             "db_size_mb": round(db_size_mb, 1),
@@ -1286,31 +1285,31 @@ class DataCleaner:
             "error_count": len(self.stats.errors),
             "warning_count": len(self.stats.warnings),
         }
-    
+
     # ==================== 辅助方法 ====================
-    
+
     def _get_db_path(self) -> str:
         return self.config.get("sqlite", {}).get("db_path", "./data/trading.db")
-    
+
     # ==================== 手动触发 ====================
-    
+
     async def trigger_tier(self, tier: CleanupTier) -> Dict[str, Any]:
         """手动触发指定级别清理"""
         await self._run_tier(tier)
         return self.stats.to_dict()
-    
+
     async def trigger_full_cleanup(self) -> Dict[str, Any]:
         """手动触发全量清理（T2+T3+T4）"""
         await self._run_tier(CleanupTier.T2_DB_LIGHT)
         await self._run_tier(CleanupTier.T3_DB_FULL)
         await self._run_tier(CleanupTier.T4_DEEP)
         return self.stats.to_dict()
-    
+
     async def trigger_memory_cleanup(self) -> Dict[str, Any]:
         """手动触发内存清理"""
         await self._run_tier(CleanupTier.T1_MEMORY)
         return self.stats.to_dict()
-    
+
     def get_stats(self) -> Dict[str, Any]:
         """获取清理统计"""
         result = self.stats.to_dict()

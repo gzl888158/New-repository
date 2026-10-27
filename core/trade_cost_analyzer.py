@@ -20,7 +20,7 @@ import logging
 import math
 import time
 from typing import Dict, Any, Optional, Tuple
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 

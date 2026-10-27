@@ -1027,7 +1027,7 @@ class DashboardEngine:
             cache = {}
             self._daily_series_cache = cache
         entry = cache.get(days)
-        if entry and time.time() - entry[0] < 30.0:
+        if entry and time.time() - entry[0] < self.EQUITY_CACHE_TTL:
             return entry[1]
 
         conn = self._get_db()

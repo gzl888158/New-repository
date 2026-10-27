@@ -7,8 +7,6 @@ Centralized Alert Rule Registry
 """
 from __future__ import annotations
 
-import json
-import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -437,7 +435,7 @@ class AlertRegistry:
                 comparison="lt",
                 description="策略期望值为负（平均每笔净亏损），负期望策略在空转",
                 cooldown_seconds=1800,
-                auto_recover=True,
+                auto_recover=False,
                 actions=["notify_admin"],
                 metric_aliases=["trading.expectancy_usdt", "strategy.expectancy_usdt"],
                 suggest_actions=["评估策略是否长期负期望", "暂停该策略开新仓", "重新回测或下调信号质量阈值"],

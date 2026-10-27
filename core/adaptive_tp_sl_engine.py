@@ -129,7 +129,7 @@ class AdaptiveTpSlEngine:
         self._protection_state: Dict[str, str] = {}
         # 平滑状态（key: f"{symbol}:{direction}" → {"sl_pct", "tp_pct"}）
         self._smoothed: Dict[str, Dict[str, float]] = {}
-        
+
         # P0-3: 状态持久化路径
         self._state_file = os.path.join(
             os.path.dirname(os.path.dirname(__file__)), "data", "adaptive_tp_sl_state.json"

@@ -1,13 +1,12 @@
 """本地模拟的 OKX 客户端，用于离线回测与开发调试时生成模拟行情、订单和账户数据。"""
 import asyncio
-import json
 import random
 import time
 from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional, Callable
 from loguru import logger
 
-from core.models import TickData, BarData, Order, Position, AccountInfo, FundingRate
+from core.models import TickData, Order, Position
 
 
 class LocalOKXClient:
@@ -26,24 +25,24 @@ class LocalOKXClient:
             "ETH-USDT-SWAP": 0.003,
             "SOL-USDT-SWAP": 0.005
         }
-        
+
         self._account_balance = config.get("initial_balance", 100000.0)
         self._available_balance = self._account_balance
         self._used_margin = 0.0
         self._unrealized_pnl = 0.0
-        
+
         self._positions: Dict[str, Position] = {}
         self._orders: Dict[str, Order] = {}
         self._order_id_counter = 1
-        
+
         self._tick_callback = None
         self._order_callback = None
         self._position_callback = None
-        
+
         self._running = False
         self._tick_interval = config.get("tick_interval_ms", 100) / 1000.0
         self._tick_task = None
-        
+
         logger.info("Local OKX Client initialized")
 
     def _generate_order_id(self) -> str:
@@ -60,7 +59,7 @@ class LocalOKXClient:
     def get_ticker(self, symbol: str) -> Optional[Dict[str, Any]]:
         if symbol not in self._current_prices:
             return None
-        
+
         price = self._current_prices[symbol]
         spread = price * 0.0001
         return {
@@ -77,21 +76,21 @@ class LocalOKXClient:
     def get_kline(self, symbol: str, interval: str, limit: int = 100) -> List[Dict[str, Any]]:
         if symbol not in self._current_prices:
             return []
-        
+
         now = int(time.time() * 1000)
         interval_ms = self._parse_interval(interval)
         bars = []
-        
+
         base_price = self._current_prices[symbol]
         volatility = self._price_volatility[symbol]
-        
+
         for i in range(limit):
             timestamp = now - i * interval_ms
             open_price = base_price * (1 + (self._rng.random() - 0.5) * volatility)
             close_price = open_price * (1 + (self._rng.random() - 0.5) * volatility * 2)
             high_price = max(open_price, close_price) * (1 + self._rng.random() * volatility * 0.5)
             low_price = min(open_price, close_price) * (1 - self._rng.random() * volatility * 0.5)
-            
+
             bars.append([
                 str(timestamp),
                 str(open_price),
@@ -102,7 +101,7 @@ class LocalOKXClient:
                 str(self._rng.uniform(50, 500)),
                 "0"
             ])
-        
+
         return bars[::-1]
 
     def _parse_interval(self, interval: str) -> int:
@@ -124,7 +123,7 @@ class LocalOKXClient:
     def get_funding_rate(self, symbol: str) -> Optional[Dict[str, Any]]:
         if symbol not in self._current_prices:
             return None
-        
+
         return {
             "instId": symbol,
             "fundingRate": str(self._rng.uniform(-0.003, 0.003)),
@@ -135,19 +134,19 @@ class LocalOKXClient:
     def get_order_book(self, symbol: str, depth: int = 5) -> Optional[Dict[str, Any]]:
         if symbol not in self._current_prices:
             return None
-        
+
         price = self._current_prices[symbol]
         spread = price * 0.0001
-        
+
         asks = []
         bids = []
-        
+
         for i in range(depth):
             ask_price = price + spread * (i + 1)
             bid_price = price - spread * (i + 1)
             asks.append([str(ask_price), str(self._rng.uniform(0.1, 0.5)), "0"])
             bids.append([str(bid_price), str(self._rng.uniform(0.1, 0.5)), "0"])
-        
+
         return {
             "asks": asks,
             "bids": bids,
@@ -197,9 +196,9 @@ class LocalOKXClient:
                    price: float = None, leverage: int = 1, stop_price: float = None) -> Optional[Dict[str, Any]]:
         if symbol not in self._current_prices:
             return None
-        
+
         current_price = self._current_prices[symbol]
-        
+
         if order_type == "market":
             fill_price = current_price
             status = "filled"
@@ -217,18 +216,18 @@ class LocalOKXClient:
         else:
             fill_price = current_price
             status = "filled"
-        
+
         order_id = self._generate_order_id()
         margin = (fill_price * quantity) / leverage
-        
+
         if status == "filled":
             if margin > self._available_balance:
                 logger.warning(f"Insufficient balance for order: {symbol}")
                 return None
-            
+
             self._available_balance -= margin
             self._used_margin += margin
-            
+
             if symbol in self._positions:
                 pos = self._positions[symbol]
                 total_qty = pos.quantity + quantity
@@ -250,7 +249,7 @@ class LocalOKXClient:
                     timestamp=datetime.now()
                 )
                 self._positions[symbol] = position
-            
+
             order = Order(
                 order_id=order_id,
                 symbol=symbol,
@@ -278,18 +277,18 @@ class LocalOKXClient:
                 leverage=leverage
             )
             self._orders[order_id] = order
-        
+
         logger.info(f"Order placed: {order_id} {side} {symbol} @ {fill_price:.4f}, qty: {quantity:.4f}, status: {status}")
         return {"ordId": order_id, "sCode": "0", "sMsg": "success"}
 
     def cancel_order(self, symbol: str, order_id: str) -> Optional[Dict[str, Any]]:
         if order_id not in self._orders:
             return None
-        
+
         order = self._orders[order_id]
         if order.status == "filled":
             return None
-        
+
         order.status = "cancelled"
         logger.info(f"Order cancelled: {order_id}")
         return {"ordId": order_id, "sCode": "0", "sMsg": "success"}
@@ -297,7 +296,7 @@ class LocalOKXClient:
     def get_order(self, symbol: str, order_id: str) -> Optional[Dict[str, Any]]:
         if order_id not in self._orders:
             return None
-        
+
         order = self._orders[order_id]
         return {
             "ordId": order.order_id,
@@ -355,7 +354,7 @@ class LocalOKXClient:
     def reduce_position(self, symbol: str, quantity: float) -> Optional[Dict[str, Any]]:
         if symbol not in self._positions:
             return None
-        
+
         pos = self._positions[symbol]
         if quantity >= pos.quantity:
             self._available_balance += pos.margin + pos.unrealized_pnl
@@ -371,7 +370,7 @@ class LocalOKXClient:
             self._used_margin -= margin_released
             filled_qty = quantity
             pnl = pos.unrealized_pnl * (filled_qty / (pos.quantity + filled_qty))
-        
+
         logger.info(f"Position reduced: {symbol}, qty: {filled_qty:.4f}, PnL: {pnl:.2f}")
         return {"instId": symbol, "sz": str(filled_qty), "pnl": str(pnl), "sCode": "0", "sMsg": "success"}
 
@@ -408,7 +407,7 @@ class LocalOKXClient:
     async def start_tick_stream(self):
         if self._running:
             return
-        
+
         self._running = True
         logger.info("Starting local tick stream...")
         self._tick_task = asyncio.create_task(self._tick_loop())
@@ -417,24 +416,24 @@ class LocalOKXClient:
         while self._running:
             self._update_prices()
             self._update_unrealized_pnl()
-            
+
             for symbol in self._symbols:
                 tick_data = self._create_tick_data(symbol)
                 if self._tick_callback and tick_data:
                     await self._tick_callback(tick_data)
-            
+
             for order_id in list(self._orders.keys()):
                 order = self._orders[order_id]
                 if order.status == "pending":
                     await self._check_pending_order(order)
-            
+
             await asyncio.sleep(self._tick_interval)
 
     def _create_tick_data(self, symbol: str) -> Optional[TickData]:
         price = self._current_prices.get(symbol)
         if price is None:
             return None
-        
+
         spread = price * 0.0001
         return TickData(
             symbol=symbol,
@@ -468,17 +467,17 @@ class LocalOKXClient:
     async def _fill_order(self, order: Order, fill_price: float):
         leverage = order.leverage if order.leverage else 10
         margin = (fill_price * order.quantity) / leverage
-        
+
         if margin > self._available_balance:
             return
-        
+
         self._available_balance -= margin
         self._used_margin += margin
-        
+
         order.status = "filled"
         order.filled_quantity = order.quantity
         order.price = fill_price
-        
+
         if order.symbol in self._positions:
             pos = self._positions[order.symbol]
             total_qty = pos.quantity + order.quantity
@@ -500,9 +499,9 @@ class LocalOKXClient:
                 timestamp=datetime.now()
             )
             self._positions[order.symbol] = position
-        
+
         logger.info(f"Order filled: {order.order_id} {order.side} {order.symbol} @ {fill_price:.4f}")
-        
+
         if self._order_callback:
             await self._order_callback({
                 "ordId": order.order_id,

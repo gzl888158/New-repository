@@ -483,8 +483,8 @@ class StrategyDiscovery:
             package_dir = package.__path__[0]
 
             for _, module_name, is_pkg in pkgutil.iter_modules([package_dir]):
-                if is_pkg or module_name.startswith('_'):
-                    continue
+                if module_name.startswith('_'):
+                    continue  # 包内子包（如 strategies/grid_strategy）也需扫描，其 __init__ 会再导出策略类
 
                 full_module_name = f"{package_path}.{module_name}"
 
@@ -512,8 +512,8 @@ class StrategyDiscovery:
             obj = getattr(module, attr_name, None)
             if not inspect.isclass(obj):
                 continue
-            if obj.__module__ != module.__name__:
-                continue  # 跳过导入的类
+            if obj.__module__ != module.__name__ and not obj.__module__.startswith(f"{module.__name__}."):
+                continue  # 跳过别处导入的类；包 __init__ 再导出的子模块策略类需保留
 
             # 检查是否为策略类
             if not cls._is_strategy_class(obj):
@@ -521,6 +521,12 @@ class StrategyDiscovery:
 
             # 提取信息
             name = cls._infer_strategy_name(attr_name, obj)
+            if not name:
+                logger.debug(
+                    f"Ignoring strategy base class without an inferred name: "
+                    f"{module.__name__}.{attr_name}"
+                )
+                continue
             info = cls._build_discovery_info(
                 name, obj, attr_name, module_path, package_dir
             )

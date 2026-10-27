@@ -38,7 +38,7 @@ import time
 
 from loguru import logger
 
-from utils.helpers import safe_float, safe_finite
+from utils.helpers import safe_float
 
 if TYPE_CHECKING:
     from core.anti_debounce_engine import AntiDebounceEngine

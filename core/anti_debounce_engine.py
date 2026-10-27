@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import time
 import threading
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from collections import deque
 from enum import Enum

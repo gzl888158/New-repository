@@ -303,7 +303,7 @@ class TradeAuditor:
                     )
             except Exception as e:
                 logger.warning(f"P14: Failed to read trades from SQLite: {e}, falling back to memory ledger")
-        
+
         # Fallback: 从内存_trade_ledger读取
         if not today_trades:
             today_trades = [
@@ -394,7 +394,7 @@ class TradeAuditor:
                         })
             except Exception as e:
                 logger.warning(f"P14: Failed to read history from SQLite: {e}")
-        
+
         # Fallback: 从内存_trade_ledger读取
         if not recent_trades:
             cutoff = datetime.now() - timedelta(days=days)

@@ -17,15 +17,15 @@ import time
 import json
 import os
 import numpy as np
-from typing import Dict, Any, Optional, List, Tuple, Callable
-from datetime import datetime, timedelta, date
+from typing import Dict, Any, Optional, List, Tuple, Callable, Deque
+from datetime import datetime, date
 from dataclasses import dataclass, field
 from enum import Enum
 from collections import defaultdict, deque
 from loguru import logger
 
 from core.capital_attrition_analyzer import (
-    CapitalAttritionAnalyzer, AttritionType, AttritionBudget
+    CapitalAttritionAnalyzer
 )
 from core.capital_attribution_analyzer import CapitalAttributionAnalyzer
 from core.capital_scenario_simulator import CapitalScenarioSimulator
@@ -89,34 +89,34 @@ class CapitalPoolController:
 
     def __init__(self, config: Dict[str, Any] = None):
         self.config = config or {}
-        
+
         trading_config = self.config.get("trading", {})
         self._total_capital = trading_config.get("total_capital", 100.0)
-        
+
         pool_config = self.config.get("capital_pool", {})
         self._base_ratio = pool_config.get("base_ratio", 0.60)
         self._add_reserve_ratio = pool_config.get("add_reserve_ratio", 0.25)
         self._risk_isolation_ratio = pool_config.get("risk_isolation_ratio", 0.15)
-        
+
         # 确保比例之和为1
         total_ratio = self._base_ratio + self._add_reserve_ratio + self._risk_isolation_ratio
         if abs(total_ratio - 1.0) > 0.01:
             self._base_ratio = 0.60
             self._add_reserve_ratio = 0.25
             self._risk_isolation_ratio = 0.15
-        
+
         self._pools: Dict[CapitalPoolType, CapitalPool] = {}
         self._lock = threading.RLock()
-        
+
         # 每日盈亏记录
         self._daily_pnl: Dict[str, float] = {}  # date_str -> pnl
         self._daily_start_equity: Dict[str, float] = {}
-        
+
         # 币种资金占用映射
         self._symbol_pool_usage: Dict[str, Dict[CapitalPoolType, float]] = defaultdict(
             lambda: {CapitalPoolType.BASE: 0.0, CapitalPoolType.ADD_POSITION_RESERVE: 0.0}
         )
-        
+
         self._initialize_pools()
 
         self._rebalance_callback: Optional[Callable] = None
@@ -153,7 +153,7 @@ class CapitalPoolController:
             base_amount = self._total_capital * self._base_ratio
             add_amount = self._total_capital * self._add_reserve_ratio
             risk_amount = self._total_capital * self._risk_isolation_ratio
-            
+
             self._pools[CapitalPoolType.BASE] = CapitalPool(
                 CapitalPoolType.BASE, base_amount
             )
@@ -169,7 +169,7 @@ class CapitalPoolController:
         with self._lock:
             old_capital = self._total_capital
             self._total_capital = total_capital
-            
+
             # 按当前使用比例缩放
             for pool in self._pools.values():
                 if old_capital > 0:
@@ -179,11 +179,11 @@ class CapitalPoolController:
                 else:
                     pool.total_amount = total_capital * self._get_pool_ratio(pool.pool_type)
                 pool.last_updated = datetime.now()
-            
+
             today = date.today().isoformat()
             if today not in self._daily_start_equity:
                 self._daily_start_equity[today] = total_capital
-            
+
             logger.info(f"Capital updated: {old_capital:.2f} -> {total_capital:.2f}, "
                         f"pools rebalanced")
 
@@ -285,14 +285,14 @@ class CapitalPoolController:
             pool = self._pools.get(pool_type)
             if not pool:
                 return
-            
+
             if amount <= 0:
                 return
 
             release_amount = min(amount, pool.used_amount)
             pool.used_amount -= release_amount
             pool.last_updated = datetime.now()
-            
+
             current = self._symbol_pool_usage[symbol].get(pool_type, 0)
             self._symbol_pool_usage[symbol][pool_type] = max(0, current - amount)
 
@@ -303,7 +303,7 @@ class CapitalPoolController:
             pool = self._pools.get(pool_type)
             if not pool or pool.available < amount:
                 return False
-            
+
             if amount <= 0:
                 return False
 
@@ -318,7 +318,7 @@ class CapitalPoolController:
             pool = self._pools.get(pool_type)
             if not pool:
                 return
-            
+
             if amount <= 0:
                 return
 
@@ -332,14 +332,14 @@ class CapitalPoolController:
             pool = self._pools.get(pool_type)
             if not pool:
                 return
-            
+
             if amount <= 0:
                 return
 
             pool.locked_amount = max(0, pool.locked_amount - amount)
             pool.used_amount += amount
             pool.last_updated = datetime.now()
-            
+
             self._symbol_pool_usage[symbol][pool_type] += amount
 
     def get_pool(self, pool_type: CapitalPoolType) -> CapitalPool:
@@ -686,29 +686,29 @@ class SymbolWeightAllocator:
     - 单币种上限：防止单一币种重仓
     """
 
-    def __init__(self, config: Dict[str, Any] = None, 
+    def __init__(self, config: Dict[str, Any] = None,
                  capital_pool: CapitalPoolController = None):
         self.config = config or {}
         self._capital_pool = capital_pool
-        
+
         alloc_config = self.config.get("symbol_allocation", {})
         self._max_symbol_weight = alloc_config.get("max_symbol_weight", 0.15)  # 单币种最大15%
         self._min_symbol_weight = alloc_config.get("min_symbol_weight", 0.02)  # 单币种最小2%
         self._rebalance_interval = alloc_config.get("rebalance_interval", 300)  # 5分钟
         self._max_weight_change = alloc_config.get("max_weight_change", 0.03)   # 单次最大变更3%
-        
+
         # 因子权重
         self._volatility_weight = alloc_config.get("volatility_weight", 0.35)
         self._momentum_weight = alloc_config.get("momentum_weight", 0.25)
         self._liquidity_weight = alloc_config.get("liquidity_weight", 0.20)
         self._performance_weight = alloc_config.get("performance_weight", 0.20)
-        
+
         self._symbol_weights: Dict[str, float] = {}
         self._symbol_metrics: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.RLock()
-        
+
         self._symbols: List[str] = []
-        
+
         self._adjustment_count = 0
         self._last_rebalance = datetime.min
 
@@ -726,7 +726,7 @@ class SymbolWeightAllocator:
                     "pnl": 0.0,
                     "win_rate": 0.5,
                 }
-            
+
             logger.info(f"SymbolWeightAllocator initialized for {len(symbols)} symbols, "
                         f"equal weight={equal_weight:.4f}")
 
@@ -737,7 +737,7 @@ class SymbolWeightAllocator:
         with self._lock:
             if symbol not in self._symbol_metrics:
                 self._symbol_metrics[symbol] = {}
-            
+
             self._symbol_metrics[symbol].update({
                 "volatility": max(volatility, 0.001),
                 "momentum": momentum,
@@ -757,29 +757,29 @@ class SymbolWeightAllocator:
         with self._lock:
             if not self._symbols:
                 return {}
-            
+
             scores = {}
             total_score = 0.0
-            
+
             for symbol in self._symbols:
                 metrics = self._symbol_metrics.get(symbol, {})
-                
+
                 # 波动率因子：波动率越高，分数越低（风险控制：高波动币种分配更小仓位）
                 vol = metrics.get("volatility", 0.02)
                 vol_score = max(0.2, 2.0 - min(vol / 0.025, 1.8))  # 波动率0→2.0, 波动率5%→0.2
-                
+
                 # 动量因子：正动量加分，负动量减分
                 momentum = metrics.get("momentum", 0.0)
                 momentum_score = 1.0 + np.tanh(momentum * 10)  # tanh归一化到0-2
-                
+
                 # 流动性因子：高流动性基础权重更高
                 liquidity = metrics.get("liquidity", 0.5)
                 liq_score = min(liquidity * 2, 2.0)
-                
+
                 # 表现因子：盈利和胜率
                 win_rate = metrics.get("win_rate", 0.5)
                 perf_score = win_rate * 2.0
-                
+
                 # 综合得分
                 composite_score = (
                     vol_score * self._volatility_weight +
@@ -787,10 +787,10 @@ class SymbolWeightAllocator:
                     liq_score * self._liquidity_weight +
                     perf_score * self._performance_weight
                 )
-                
+
                 scores[symbol] = composite_score
                 total_score += composite_score
-            
+
             # 归一化为权重
             new_weights = {}
             if total_score > 0:
@@ -799,17 +799,17 @@ class SymbolWeightAllocator:
             else:
                 equal = 1.0 / len(self._symbols)
                 new_weights = {s: equal for s in self._symbols}
-            
+
             # 限制单币种权重范围
             for symbol in new_weights:
                 new_weights[symbol] = max(self._min_symbol_weight,
                                          min(self._max_symbol_weight, new_weights[symbol]))
-            
+
             # 再次归一化
             total = sum(new_weights.values())
             if total > 0:
                 new_weights = {s: w / total for s, w in new_weights.items()}
-            
+
             return new_weights
 
     def rebalance(self, current_positions: Dict[str, float] = None) -> Dict[str, float]:
@@ -889,15 +889,15 @@ class SymbolWeightAllocator:
         """
         with self._lock:
             weight = self._symbol_weights.get(symbol, 0.0)
-            
+
             if self._capital_pool and pool_type:
                 pool = self._capital_pool.get_pool(pool_type)
                 if pool:
                     return weight * pool.available
-            
+
             if self._capital_pool:
                 return weight * self._capital_pool.get_total_available()
-            
+
             return 0.0
 
     def should_rebalance(self) -> bool:
@@ -936,7 +936,7 @@ class SymbolWeightAllocator:
             return {
                 "weights": {s: round(w, 4) for s, w in self._symbol_weights.items()},
                 "metrics": {
-                    s: {k: round(v, 4) if isinstance(v, float) else v 
+                    s: {k: round(v, 4) if isinstance(v, float) else v
                         for k, v in m.items()}
                     for s, m in self._symbol_metrics.items()
                 },
@@ -982,18 +982,18 @@ class LeverageTierManager:
 
     def __init__(self, config: Dict[str, Any] = None):
         self.config = config or {}
-        
+
         lev_config = self.config.get("leverage_tiers", {})
         self._light_min = lev_config.get("light_min", 1)
         self._light_max = lev_config.get("light_max", 5)
         self._main_min = lev_config.get("main_min", 5)
         self._main_max = lev_config.get("main_max", 15)
         self._absolute_max = lev_config.get("absolute_max", 15)  # 绝对上限
-        
+
         # 币种杠杆配置（来自config.yaml currencies段）
         currencies = self.config.get("currencies", {})
         self._symbol_leverage_config: Dict[str, Dict[str, float]] = {}
-        
+
         for tier_name in ["tier1_symbols", "tier2_symbols", "tier3_symbols"]:
             for base in currencies.get(tier_name, []):
                 symbol = f"{base}-USDT-SWAP"
@@ -1003,7 +1003,7 @@ class LeverageTierManager:
                     "max": tier_config.get("leverage_max", 10),
                     "default": tier_config.get("leverage_default", 5),
                 }
-        
+
         # 当前持仓杠杆
         self._current_leverages: Dict[str, float] = {}
 
@@ -1041,28 +1041,23 @@ class LeverageTierManager:
             sym_config = self._symbol_leverage_config.get(symbol, {
                 "min": 1, "max": 10, "default": 5
             })
-            
+
             # 根据仓位类型确定基础杠杆等级
             if position_type == "initial":
                 # 初始建仓：轻仓起步
-                base_tier = LeverageTier.LIGHT
                 base_leverage = min(sym_config["default"], self._light_max)
             elif position_type == "add":
                 # 加仓：信号强且回撤小可用主仓
                 if signal_strength > 0.7 and account_drawdown < 0.05:
-                    base_tier = LeverageTier.MAIN
                     base_leverage = min(self._main_max, sym_config["max"])
                 else:
-                    base_tier = LeverageTier.LIGHT
                     base_leverage = min(self._light_max, sym_config["default"])
             elif position_type == "hedge":
                 # 对冲仓：固定轻仓
-                base_tier = LeverageTier.LIGHT
                 base_leverage = min(3, self._light_max)
             else:
-                base_tier = LeverageTier.LIGHT
                 base_leverage = sym_config["default"]
-            
+
             # 波动率调整：高波动降杠杆
             if volatility > 0.05:
                 leverage_adjustment = 0.7  # 降30%
@@ -1072,7 +1067,7 @@ class LeverageTierManager:
                 leverage_adjustment = 1.15  # 低波动可适当提高
             else:
                 leverage_adjustment = 1.0
-            
+
             # 回撤调整：有回撤时降杠杆
             if account_drawdown > 0.10:
                 leverage_adjustment *= 0.5
@@ -1080,13 +1075,13 @@ class LeverageTierManager:
                 leverage_adjustment *= 0.7
             elif account_drawdown > 0.02:
                 leverage_adjustment *= 0.85
-            
+
             final_leverage = base_leverage * leverage_adjustment
-            
+
             # 确保在范围内
             final_leverage = max(self._light_min, min(self._absolute_max, final_leverage))
             final_leverage = max(sym_config["min"], min(sym_config["max"], final_leverage))
-            
+
             # 确定最终等级
             if final_leverage <= self._light_max:
                 tier = LeverageTier.LIGHT
@@ -1096,7 +1091,7 @@ class LeverageTierManager:
                 # 不应到达此处，但作为安全措施
                 final_leverage = self._main_max
                 tier = LeverageTier.MAIN
-            
+
             # 计算该杠杆下最大可承受亏损（到强平距离的50%）
             max_losing_pct = 1.0 / (final_leverage * 2)  # 保守估计
 
@@ -1158,13 +1153,13 @@ class LeverageTierManager:
         with self._lock:
             if requested_leverage > self._absolute_max:
                 return False, self._absolute_max, f"杠杆{requested_leverage}超过绝对上限{self._absolute_max}"
-            
+
             sym_config = self._symbol_leverage_config.get(symbol, {})
             sym_max = sym_config.get("max", self._absolute_max)
-            
+
             if requested_leverage > sym_max:
                 return False, sym_max, f"杠杆{requested_leverage}超过{symbol}最大杠杆{sym_max}"
-            
+
             return True, requested_leverage, "合规"
 
     def get_current_leverage(self, symbol: str) -> float:
@@ -1183,7 +1178,7 @@ class LeverageTierManager:
                     tier_counts[LeverageTier.MAIN.value] += 1
                 else:
                     tier_counts[LeverageTier.HEAVY.value] += 1
-            
+
             return {
                 "tier_distribution": tier_counts,
                 "current_leverages": {s: round(l, 1) for s, l in self._current_leverages.items()},
@@ -1214,7 +1209,7 @@ class PnLReallocationUnit:
                  capital_pool: CapitalPoolController = None):
         self.config = config or {}
         self._capital_pool = capital_pool
-        
+
         realloc_config = self.config.get("pnl_reallocation", {})
         self._profit_to_add_ratio = realloc_config.get("profit_to_add_ratio", 0.50)
         self._loss_shrink_ratio = realloc_config.get("loss_shrink_ratio", 0.30)
@@ -1222,18 +1217,18 @@ class PnLReallocationUnit:
         self._consecutive_loss_threshold = realloc_config.get("consecutive_loss_days", 2)
         self._max_add_pool_ratio = realloc_config.get("max_add_pool_ratio", 0.40)
         self._min_base_pool_ratio = realloc_config.get("min_base_pool_ratio", 0.50)
-        
+
         self._daily_pnl_history: deque = deque(maxlen=30)
         self._consecutive_profit_days = 0
         self._consecutive_loss_days = 0
-        
+
         self._last_reallocation_date: Optional[str] = None
         self._reallocation_count = 0
         self._total_profit_allocated = 0.0
         self._total_loss_absorbed = 0.0
-        
+
         self._lock = threading.RLock()
-        
+
         logger.info(f"PnLReallocationUnit initialized: profit_to_add={self._profit_to_add_ratio:.0%}, "
                     f"loss_shrink={self._loss_shrink_ratio:.0%}")
 
@@ -1246,10 +1241,10 @@ class PnLReallocationUnit:
         """
         with self._lock:
             today = date.today().isoformat()
-            
+
             if self._last_reallocation_date == today:
                 return {"status": "already_processed", "action": "already_processed", "date": today}
-            
+
             result = {
                 "date": today,
                 "daily_pnl": round(pnl, 4),
@@ -1257,23 +1252,23 @@ class PnLReallocationUnit:
                 "details": {},
                 "timestamp": datetime.now().isoformat()
             }
-            
+
             self._daily_pnl_history.append({"date": today, "pnl": pnl})
-            
+
             if pnl > 0:
                 # 当日盈利
                 self._consecutive_profit_days += 1
                 self._consecutive_loss_days = 0
-                
+
                 # 连续盈利提升加仓池比例
                 add_ratio = self._profit_to_add_ratio
                 if self._consecutive_profit_days >= self._consecutive_profit_threshold:
                     add_ratio = min(add_ratio + 0.1 * (self._consecutive_profit_days - self._consecutive_profit_threshold + 1),
                                    self._max_add_pool_ratio)
-                
+
                 profit_to_add = pnl * add_ratio
                 profit_to_base = pnl - profit_to_add
-                
+
                 result["action"] = "profit_reallocation"
                 result["details"] = {
                     "profit_to_add_pool": round(profit_to_add, 4),
@@ -1281,34 +1276,34 @@ class PnLReallocationUnit:
                     "add_ratio": round(add_ratio, 4),
                     "consecutive_profit_days": self._consecutive_profit_days
                 }
-                
+
                 self._total_profit_allocated += profit_to_add
-                
+
                 if self._capital_pool:
                     # 实际调整资金池
                     self._capital_pool.get_pool(CapitalPoolType.ADD_POSITION_RESERVE).total_amount += profit_to_add
                     self._capital_pool.get_pool(CapitalPoolType.BASE).total_amount += profit_to_base
                     self._capital_pool.sync_total_capital_from_pools()
-                
+
                 logger.info(f"Daily profit reallocation: +{pnl:.4f} USDT, "
                            f"add_pool +={profit_to_add:.4f}, base_pool +={profit_to_base:.4f}")
-            
+
             elif pnl < 0:
                 # 当日亏损
                 self._consecutive_loss_days += 1
                 self._consecutive_profit_days = 0
-                
+
                 # 连续亏损加速收缩
                 shrink_ratio = self._loss_shrink_ratio
                 if self._consecutive_loss_days >= self._consecutive_loss_threshold:
                     shrink_ratio = min(shrink_ratio + 0.1 * self._consecutive_loss_days, 0.6)
-                
+
                 # 从加仓池回补底仓
                 add_pool = self._capital_pool.get_pool(CapitalPoolType.ADD_POSITION_RESERVE) if self._capital_pool else None
                 add_pool_available = add_pool.available if add_pool else 0
-                
+
                 transfer_amount = min(abs(pnl) * shrink_ratio, add_pool_available)
-                
+
                 result["action"] = "loss_shrinkage"
                 result["details"] = {
                     "loss_amount": round(abs(pnl), 4),
@@ -1316,9 +1311,9 @@ class PnLReallocationUnit:
                     "transfer_from_add_pool": round(transfer_amount, 4),
                     "consecutive_loss_days": self._consecutive_loss_days
                 }
-                
+
                 self._total_loss_absorbed += transfer_amount
-                
+
                 if self._capital_pool:
                     # P0-9 关键修复：亏损必须扣减资金池总额。原实现仅在 add→base 回补时
                     # 调整 total_amount（且是中性转移），账户亏损 |pnl| 从未入账，
@@ -1329,21 +1324,21 @@ class PnLReallocationUnit:
                         add_pool.total_amount -= transfer_amount
                         base_pool.total_amount += transfer_amount
                     self._capital_pool.sync_total_capital_from_pools()
-                
+
                 logger.warning(f"Daily loss shrinkage: {pnl:.4f} USDT, "
                               f"add_pool -> base_pool: {transfer_amount:.4f}, "
                               f"shrink_ratio={shrink_ratio:.2f}")
-            
+
             self._last_reallocation_date = today
             self._reallocation_count += 1
-            
+
             return result
 
     def get_reallocation_stats(self) -> Dict[str, Any]:
         """获取再分配统计"""
         with self._lock:
             recent_pnl = list(self._daily_pnl_history)[-7:]
-            
+
             return {
                 "consecutive_profit_days": self._consecutive_profit_days,
                 "consecutive_loss_days": self._consecutive_loss_days,
@@ -1380,17 +1375,17 @@ class HedgePosition:
     primary_size: float
     primary_leverage: float
     primary_entry: float
-    
+
     hedge_symbol: str
     hedge_side: str
     hedge_size: float
     hedge_leverage: float
     hedge_entry: float
-    
+
     hedge_ratio: float  # 对冲比例
     created_at: datetime = field(default_factory=datetime.now)
     status: str = "active"  # active, closed, expired
-    
+
     def net_exposure(self, primary_price: float, hedge_price: float) -> float:
         """计算净敞口"""
         primary_value = self.primary_size * primary_price * (1 if self.primary_side == "long" else -1)
@@ -1413,7 +1408,7 @@ class HedgeScheduler:
                  leverage_manager: LeverageTierManager = None):
         self.config = config or {}
         self._leverage_manager = leverage_manager
-        
+
         hedge_config = self.config.get("hedge_scheduler", {})
         self._max_hedge_ratio = hedge_config.get("max_hedge_ratio", 0.7)
         self._min_hedge_ratio = hedge_config.get("min_hedge_ratio", 0.3)
@@ -1421,7 +1416,7 @@ class HedgeScheduler:
         self._hedge_trigger_drawdown = hedge_config.get("hedge_trigger_drawdown", 0.05)
         self._max_hedge_positions = hedge_config.get("max_hedge_positions", 10)
         self._hedge_check_interval = hedge_config.get("hedge_check_interval", 60)
-        
+
         self._active_hedges: Dict[str, HedgePosition] = {}
         self._hedge_history: List[Dict[str, Any]] = []
         self._lock = threading.RLock()
@@ -1433,7 +1428,7 @@ class HedgeScheduler:
         self._hedge_execution_status: Dict[str, str] = {}  # {hedge_id: "pending"|"confirmed"|"failed"}
         self._hedge_failed_count = 0
         self._hedge_last_failure_time: Optional[datetime] = None
-        
+
         logger.info("HedgeScheduler initialized for multi-position hedging")
 
     def evaluate_hedge_need(self, symbol: str, position_side: str,
@@ -1449,40 +1444,40 @@ class HedgeScheduler:
         # 高波动率触发对冲
         if volatility < self._hedge_trigger_volatility:
             return None
-        
+
         # 亏损达到阈值触发对冲
         if unrealized_pnl_pct > -self._hedge_trigger_drawdown:
             return None
-        
+
         with self._lock:
             # 检查是否已有该币种的对冲
-            existing = [h for h in self._active_hedges.values() 
+            existing = [h for h in self._active_hedges.values()
                        if h.primary_symbol == symbol and h.status == "active"]
-            
+
             if len(existing) >= 2:  # 单币种最多2个对冲
                 return None
-            
+
             if len(self._active_hedges) >= self._max_hedge_positions:
                 return None
-            
+
             # 计算对冲比例
             # 波动率越高，对冲比例越大
             vol_factor = min(volatility / self._hedge_trigger_volatility, 2.0)
             hedge_ratio = min(self._min_hedge_ratio + 0.2 * (vol_factor - 1),
                             self._max_hedge_ratio)
-            
+
             # 亏损越大，对冲比例越大
             loss_factor = abs(unrealized_pnl_pct) / self._hedge_trigger_drawdown
             hedge_ratio = min(hedge_ratio + 0.1 * (loss_factor - 1),
                             self._max_hedge_ratio)
-            
-            hedge_ratio = max(self._min_hedge_ratio, 
+
+            hedge_ratio = max(self._min_hedge_ratio,
                             min(self._max_hedge_ratio, hedge_ratio))
-            
+
             # 对冲方向
             hedge_side = "short" if position_side == "long" else "long"
             hedge_size = position_size * hedge_ratio
-            
+
             # 对冲杠杆（轻仓）
             if self._leverage_manager:
                 lev_assignment = self._leverage_manager.assign_leverage(
@@ -1491,7 +1486,7 @@ class HedgeScheduler:
                 hedge_leverage = lev_assignment.leverage
             else:
                 hedge_leverage = 3.0
-            
+
             suggestion = {
                 "symbol": symbol,
                 "hedge_type": HedgeType.SAME_SYMBOL_DIFF_DIRECTION.value,
@@ -1505,7 +1500,7 @@ class HedgeScheduler:
                 "current_price": current_price,
                 "reason": f"波动率{volatility*100:.2f}%超过阈值，亏损{unrealized_pnl_pct*100:.2f}%，启动对冲"
             }
-            
+
             return suggestion
 
     def create_hedge(self, suggestion: Dict[str, Any]) -> Optional[HedgePosition]:
@@ -1590,10 +1585,10 @@ class HedgeScheduler:
         with self._lock:
             if hedge_id not in self._active_hedges:
                 return False
-            
+
             hedge = self._active_hedges[hedge_id]
             hedge.status = "closed"
-            
+
             self._hedge_history.append({
                 "hedge_id": hedge_id,
                 "symbol": hedge.primary_symbol,
@@ -1602,10 +1597,10 @@ class HedgeScheduler:
                 "closed_at": datetime.now().isoformat(),
                 "reason": reason
             })
-            
+
             del self._active_hedges[hedge_id]
             self._hedge_closed_count += 1
-            
+
             logger.info(f"Hedge closed: {hedge_id}, reason: {reason}")
             return True
 
@@ -1670,14 +1665,14 @@ class CapitalManager:
     def __init__(self, config: Dict[str, Any] = None, adaptive_controller=None):
         self.config = config or {}
         self._adaptive_controller = adaptive_controller
-        
+
         # 初始化五大模块
         self.capital_pool = CapitalPoolController(config)
         self.symbol_allocator = SymbolWeightAllocator(config, self.capital_pool)
         self.leverage_manager = LeverageTierManager(config)
         self.pnl_reallocation = PnLReallocationUnit(config, self.capital_pool)
         self.hedge_scheduler = HedgeScheduler(config, self.leverage_manager)
-        
+
         # 初始化资金磨损分析器（第六模块）
         self.attrition_analyzer = CapitalAttritionAnalyzer(config)
         self._init_attrition_budgets()
@@ -1705,7 +1700,7 @@ class CapitalManager:
         # P1-6: 资金效率追踪（策略级 ROI）
         self._strategy_capital_roi: Dict[str, Dict[str, float]] = {}  # {strategy: {allocated, pnl, roi}}
         self._strategy_capital_history: Dict[str, Deque[Dict[str, Any]]] = {}  # 历史快照
-        
+
         logger.info("CapitalManager initialized with 6 modules (incl. attrition analyzer)")
 
     def initialize(self, symbols: List[str], total_capital: float = None) -> None:
@@ -1738,7 +1733,7 @@ class CapitalManager:
     def get_symbol_capital(self, symbol: str) -> float:
         """获取币种可分配资金（含风险预算约束）"""
         base_capital = self.symbol_allocator.get_capital_allocation(symbol, CapitalPoolType.BASE)
-        
+
         # 如果有 AdaptiveController，施加风险预算约束
         if self._adaptive_controller:
             try:
@@ -1753,7 +1748,7 @@ class CapitalManager:
                     base_capital *= scale
             except Exception as e:
                 logger.warning(f"Risk budget scale check failed: {e}")
-        
+
         return base_capital
 
     def get_symbol_weight(self, symbol: str) -> float:
@@ -2290,17 +2285,17 @@ class CapitalManager:
         """从 AdaptiveController 同步风险预算分配到资金池"""
         if not self._adaptive_controller:
             return
-        
+
         try:
             risk_status = self._adaptive_controller.get_risk_budget_status()
             strategy_status = risk_status.get("strategy_status", {})
-            
+
             # 将风险预算映射到资金池分配
             for sname, sstatus in strategy_status.items():
                 budget_ratio = sstatus.get("budget_ratio", 0)
                 if budget_ratio > 0:
                     self._risk_budget_allocation[sname] = budget_ratio
-            
+
             self._last_risk_budget_sync = datetime.now()
         except Exception as e:
             logger.warning(f"Risk budget sync error: {e}")
@@ -2370,14 +2365,14 @@ class CapitalManager:
             "hedge_scheduler": self.hedge_scheduler.to_dict(),
             "capital_attrition": self.attrition_analyzer.get_stats(),
         }
-        
+
         # 附加风险预算状态
         if self._adaptive_controller:
             try:
                 report["risk_budget"] = self._adaptive_controller.get_risk_budget_status()
             except Exception:
                 report["risk_budget"] = {"error": "unavailable"}
-        
+
         return report
 
     def shutdown(self) -> None:

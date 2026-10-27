@@ -15,7 +15,6 @@
   HIGH（需人工确认）: reallocate / allocation_auto_action / allocation_recommendation
   INFO（仅记录+通知）: alert_action / 其他
 """
-import asyncio
 import copy
 import hashlib
 import json

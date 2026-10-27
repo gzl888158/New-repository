@@ -1033,13 +1033,24 @@ class StopLossManager:
             cursor.execute("""
                 INSERT INTO stop_loss_audit
                 (symbol, strategy_name, trigger_type, entry_price, trigger_price, exit_price,
-                 quantity, pnl, pnl_percent, exit_reason, timestamp, execution_latency_ms, slippage_pct)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 quantity, pnl, pnl_percent, exit_reason, timestamp, execution_latency_ms, slippage_pct,
+                 created_at)
+                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM stop_loss_audit
+                    WHERE symbol = ? AND strategy_name = ? AND trigger_type = ?
+                      AND entry_price = ? AND exit_price = ? AND quantity = ? AND pnl = ?
+                )
             """, (
                 event.symbol, event.strategy_name, event.trigger_type, event.entry_price,
                 event.trigger_price, event.exit_price, event.quantity, event.pnl,
                 event.pnl_percent, event.exit_reason, event.timestamp.isoformat(),
-                event.execution_latency_ms, event.slippage_pct
+                event.execution_latency_ms, event.slippage_pct,
+                # created_at 表默认 CURRENT_TIMESTAMP 是 UTC，与 timestamp（本地 ISO）差 8h，
+                # 导致按 created_at 的保留期/排序查询口径错乱；显式写入本地时间对齐。
+                event.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
+                event.symbol, event.strategy_name, event.trigger_type,
+                event.entry_price, event.exit_price, event.quantity, event.pnl,
             ))
             conn.commit()
         except Exception as e:

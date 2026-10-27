@@ -1,0 +1,462 @@
+"""
+AgentMarketMixin（从 core/intelligent_agent.py 提取）
+仅依赖 self.* 状态（主类 __init__ 初始化），不单独实例化。
+"""
+import time
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+from collections import deque
+from loguru import logger
+from core._agent_shared import (
+    AgentDecision,
+    DecisionLevel,
+    MarketRegime,
+    MarketSnapshot,
+    _safe_float,
+    _safe_finite,
+    _normalize_weights,
+)
+
+
+class AgentMarketMixin:
+
+    # ========== 市场状态感知 ==========
+
+    def update_market_state(self, symbol: str, price: float, volume_24h: float,
+                           change_24h: float, volatility_24h: float) -> MarketSnapshot:
+        """更新市场状态"""
+        # 判断市场状态（优先融合引擎，回退旧版 change_24h/volatility 分类）
+        fused = self._get_fused_regime_data(symbol)
+        if fused is not None:
+            regime = fused["local_regime"]
+        else:
+            regime = self._classify_market_regime(change_24h, volatility_24h)
+
+        # 趋势强度
+        if fused is not None:
+            trend_strength = min(1.0, abs(fused["trend_strength"]))
+        else:
+            trend_strength = min(1.0, abs(change_24h) / 0.1)  # 10%变化=满强度
+
+        # 流动性评分
+        liquidity_score = min(1.0, volume_24h / 10000000)  # 10M USDT=满流动性
+
+        snapshot = MarketSnapshot(
+            symbol=symbol,
+            price=price,
+            volume_24h=volume_24h,
+            change_24h=change_24h,
+            volatility_24h=volatility_24h,
+            regime=regime,
+            trend_strength=trend_strength,
+            liquidity_score=liquidity_score,
+            timestamp=datetime.now(),
+        )
+
+        if symbol not in self._market_snapshots:
+            self._market_snapshots[symbol] = deque(maxlen=self.max_snapshots_per_symbol)
+        self._market_snapshots[symbol].append(snapshot)
+        self._market_regimes[symbol] = regime
+        self._last_market_update = datetime.now()
+
+        return snapshot
+
+    def _classify_market_regime(self, change_24h: float, volatility_24h: float) -> MarketRegime:
+        """分类市场状态"""
+        if volatility_24h > 0.15:
+            return MarketRegime.HIGH_VOLATILITY
+        if volatility_24h < 0.02:
+            return MarketRegime.LOW_VOLATILITY
+
+        if change_24h > 0.05:
+            return MarketRegime.STRONG_TREND_UP
+        if change_24h > 0.02:
+            return MarketRegime.WEAK_TREND_UP
+        if change_24h < -0.05:
+            return MarketRegime.STRONG_TREND_DOWN
+        if change_24h < -0.02:
+            return MarketRegime.WEAK_TREND_DOWN
+
+        return MarketRegime.SIDEWAYS
+
+    @staticmethod
+    def _map_engine_regime_to_local(regime_str: str, trend_strength: float = 0.0) -> MarketRegime:
+        """将 MarketRegimeEngine 的 regime 字符串映射到本地 MarketRegime 枚举。
+
+        引擎 trend_strength 范围 -1..1（|值|>0.35 视为强趋势），据此区分强弱，
+        避免把温和趋势一律判为 STRONG 而误杀网格策略。
+        """
+        if not regime_str:
+            return MarketRegime.UNKNOWN
+        if regime_str == "trend_bullish":
+            return MarketRegime.STRONG_TREND_UP if abs(trend_strength) > 0.35 else MarketRegime.WEAK_TREND_UP
+        if regime_str == "trend_bearish":
+            return MarketRegime.STRONG_TREND_DOWN if abs(trend_strength) > 0.35 else MarketRegime.WEAK_TREND_DOWN
+        if regime_str == "range_bound":
+            return MarketRegime.SIDEWAYS
+        if regime_str in ("extreme_volatility", "funding_crush", "liquidity_crisis"):
+            return MarketRegime.HIGH_VOLATILITY
+        return MarketRegime.UNKNOWN
+
+    def _get_fused_regime_data(self, symbol: str) -> Optional[Dict[str, Any]]:
+        """获取融合后的市场状态数据。断链修复: arbiter 恒返回 regime="unknown" 时原实现直接
+        return None，使 regime→策略激活闭环失效；改为用真实 ADX/DI 明细合成，无明细才 fail-closed。
+        """
+        engine = self._regime_engine
+        if engine is None:
+            return None
+        try:
+            data = engine.get_symbol_regime(symbol)
+        except Exception as e:
+            logger.debug(f"Fused regime data unavailable for {symbol}: {e}")
+            return None
+        if not data:
+            return None
+        # 卫生层-1: data_stale 门控 — regime engine 标记数据过期时拒绝使用，防止陈旧 regime 驱动策略切换
+        # engine 在 K线更新失败时设置 data_stale=True 并保留上一轮 regime，但消费者此前从不检查此标志
+        if data.get("data_stale", False):
+            last_update = data.get("last_update_ts", 0)
+            age_sec = time.time() - last_update if last_update else -1
+            logger.info(
+                f"Hygiene-1: Regime data STALE for {symbol} "
+                f"(age={age_sec:.0f}s), rejecting fused regime to prevent stale-data pollution"
+            )
+            return None
+        # ADX/DI 趋势明细（单边检测/背离/逆势确认的统一数据源）
+        detail: Dict[str, Any] = {}
+        if hasattr(engine, "get_symbol_trend_detail"):
+            try:
+                detail = engine.get_symbol_trend_detail(symbol) or {}
+            except Exception as e:
+                logger.debug(f"Trend detail unavailable for {symbol}: {e}")
+        regime_str = data.get("regime")
+        confidence = _safe_float(data.get("confidence"), 0.0)
+        trend_strength = _safe_float(data.get("trend_strength"), 0.0)
+        adx = _safe_float(detail.get("adx"), 0.0)
+        adx_strength = _safe_float(detail.get("adx_strength"), 0.0)
+        if not regime_str or regime_str == "unknown":
+            if adx <= 0:
+                logger.debug(f"P32: no regime evidence for {symbol} (unknown regime, no ADX) -> fail-closed")
+                return None
+            # 真实 ADX/DI 合成：ADX>=25 判趋势（DI 定向）；ADX<25 一律震荡且强度封顶 0.30（防低 ADX 误越 0.35 阈值）
+            direction = _safe_float(detail.get("direction"), 0.0)
+            sign = 1.0 if direction >= 0 else -1.0
+            if adx >= 25:
+                regime_str = "trend_bullish" if sign > 0 else "trend_bearish"
+                trend_strength = sign * min(1.0, 0.35 + (adx - 25.0) / 25.0 * 0.65)
+            else:
+                regime_str = "range_bound"
+                trend_strength = sign * max(-0.30, min(0.30, (adx - 20.0) / 30.0))
+            confidence = max(confidence, 0.5)  # ADX 派生证据可用，取置信度门控下限避免被噪声门误杀
+        return {
+            "regime_str": regime_str,
+            "local_regime": self._map_engine_regime_to_local(regime_str, trend_strength),
+            "trend_strength": trend_strength,
+            "volatility": _safe_float(data.get("volatility"), 0.0),
+            "strength": _safe_float(data.get("strength"), 0.0),
+            "confidence": confidence,
+            "adx": adx,
+            "adx_strength": adx_strength,
+            "trend_direction": _safe_float(detail.get("direction"), 0.0),
+            "di_dir": _safe_float(detail.get("di_dir"), 0.0),
+        }
+
+    def get_market_regime(self, symbol: str) -> MarketRegime:
+        """获取市场状态（优先融合引擎，回退旧版 change_24h/volatility 分类）"""
+        fused = self._get_fused_regime_data(symbol)
+        if fused is not None:
+            return fused["local_regime"]
+        return self._market_regimes.get(symbol, MarketRegime.UNKNOWN)
+
+    def get_symbol_volatility_amplitude(self, symbol: str) -> Optional[float]:
+        """返回币种真实 24h 振幅（(high24-low24)/last），不可靠时返回 None。
+
+        区别于 _get_volatility_for_symbol（返回波动率得分 -1~1，用于防抖动冷却），
+        本方法返回量纲为振幅百分比（0~0.5）的真实值，用于开仓前震荡磨损可行性校验。
+        币种未被监控或缓存缺失时融合数据会回退为波动率得分，故此处只信任合理振幅区间。
+        """
+        fused = self._get_fused_regime_data(symbol)
+        if fused is None:
+            return None
+        try:
+            vol = _safe_float(fused.get("volatility"), 0.0)
+            if 0.0 < vol <= 0.5:
+                return vol
+        except (TypeError, ValueError):
+            pass
+        return None
+
+    def _select_active_strategies(self, symbol: str, atr: float = 0, adx: float = 0) -> Dict[str, float]:
+        """基于市场状态动态选择策略权重（fail-closed 包装）。优先使用 MarketRegimeEngine 的
+        多因子融合（regime + trend_strength），回退旧版 ADX/ATR；返回归一化权重，异常时保守回退。
+        """
+        try:
+            return self._select_active_strategies_impl(symbol, atr=atr, adx=adx)
+        except Exception as e:
+            logger.exception(f"Strategy selection failed (fail-closed): {e}")
+            return _normalize_weights(dict(self._strategy_weights))
+
+    def _select_active_strategies_impl(self, symbol: str, atr: float = 0, adx: float = 0) -> Dict[str, float]:
+        now = datetime.now()
+        # deep2: 紧急 regime 绕过冷却——提前获取 fused 检测极端状态
+        fused = self._get_fused_regime_data(symbol)
+        is_emergency = fused is not None and fused.get("regime_str", "") in self._EMERGENCY_REGIMES
+
+        # per-symbol 冷却，避免多 symbol 互相阻塞；紧急 regime 绕过
+        last = self._last_strategy_switch_by_symbol.get(symbol, datetime.min)
+        if not is_emergency and (now - last).total_seconds() < self._strategy_switch_cooldown:
+            if symbol not in self._strategy_active_by_symbol:
+                pass  # 冷启动强制刷新一次
+            else:
+                self._rebuild_strategy_active_global()
+                return _normalize_weights(dict(self._strategy_weights))
+
+        weights = {"grid": 0.35, "trend": 0.30, "scalping": 0.20, "arbitrage": 0.15}
+        active = {"grid": True, "trend": True, "scalping": True, "arbitrage": True}
+
+        if fused is not None:  # 多因子 regime 驱动（复用已获取的 fused）
+            regime_str = fused["regime_str"]
+            abs_trend = abs(fused["trend_strength"])
+
+            # #21: regime 置信度门控——低置信度不切换策略权重（防噪声跳变）
+            confidence = fused.get("confidence", 0.0)
+            if confidence < getattr(self, "_confidence_gate", 0.5) and regime_str not in ("extreme_volatility", "funding_crush", "liquidity_crisis"):
+                logger.debug(f"P32: Strategy switch skipped for {symbol} (confidence={confidence:.2f}<{getattr(self, '_confidence_gate', 0.5):.2f})")
+                return _normalize_weights(dict(self._strategy_weights))
+
+            regime_str = self._apply_regime_hysteresis(symbol, regime_str, is_emergency)
+            target = self._select_regime_target_weights(symbol, regime_str, abs_trend, fused, active)
+
+            self._apply_emergency_recovery(symbol, now, is_emergency, active)
+
+            # #22: 动态平滑 alpha（按置信度/紧急度）+ per-symbol old 隔离，消除跨币污染
+            alpha = self._compute_smoothing_alpha(confidence, is_emergency)
+            old = self._strategy_weights_by_symbol.get(symbol) or {}
+            weights = {k: old.get(k, target[k]) * alpha + target[k] * (1 - alpha) for k in target}
+
+            self._commit_strategy_weights(symbol, now, weights, active)
+            # #25: regime 切换落库 order_attempts（confidence/phase 便于事后复盘）
+            try:
+                from execution.order_attempt_tracker import log_regime_switch
+                from analysis.trend_context_provider import get_last_phase
+                log_regime_switch(symbol, regime_str, confidence, get_last_phase(symbol))
+            except Exception:
+                pass  # 观测不得影响交易
+            return self._strategy_weights_by_symbol[symbol]
+
+        # 回退：用调度侧传入的实值 ADX(0~100)/ATR(比例)；_market_snapshots 无生产写入方，不再作兜底
+        adx_proxy = _safe_finite(adx, 0.0)
+        atr_ratio = _safe_finite(atr, 0.0)
+
+        if adx_proxy <= 0 and atr_ratio <= 0:
+            # 无任何 regime 证据 → fail-closed：保持既有激活视图，且必须留痕（禁止静默 no-op）
+            logger.info(f"P32: auto hold, no regime evidence for {symbol} (fail-closed, keep previous view)")
+            self._rebuild_strategy_active_global()
+            return _normalize_weights(weights)
+
+        # 策略切换逻辑
+        if adx_proxy > 25:
+            # 趋势市场：趋势策略主导
+            weights = {"grid": 0.15, "trend": 0.55, "scalping": 0.15, "arbitrage": 0.15}
+            logger.info(f"P32: Strategy switch -> TREND mode for {symbol} (ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})")
+        elif adx_proxy < 20:
+            # 震荡市场：网格+剥头皮主导
+            if atr_ratio > 0.03:
+                # 高波动震荡：剥头皮为主
+                weights = {"grid": 0.25, "trend": 0.05, "scalping": 0.55, "arbitrage": 0.15}
+                active["trend"] = False
+                logger.info(f"P32: Strategy switch -> SCALPING mode for {symbol} (high vol range, ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})")
+            elif atr_ratio < 0.008:
+                # 低波动：仅剥头皮，网格暂停
+                weights = {"grid": 0.05, "trend": 0.05, "scalping": 0.75, "arbitrage": 0.15}
+                active["grid"] = False
+                active["trend"] = False
+                logger.info(f"P32: Strategy switch -> SCALPING ONLY for {symbol} (low vol, ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})")
+            else:
+                # 正常震荡：网格为主
+                weights = {"grid": 0.50, "trend": 0.10, "scalping": 0.25, "arbitrage": 0.15}
+                logger.info(f"P32: Strategy switch -> GRID mode for {symbol} (range, ADX={adx_proxy:.1f}, ATR_ratio={atr_ratio:.4f})")
+        else:
+            # 过渡状态（ADX 20~25）：保持当前权重，但显式留痕
+            logger.info(f"P32: Strategy switch -> HOLD for {symbol} (transition, ADX={adx_proxy:.1f})")
+
+        self._commit_strategy_weights(symbol, now, weights, active)
+        return self._strategy_weights_by_symbol[symbol]
+
+    def _apply_regime_hysteresis(self, symbol: str, regime_str: str, is_emergency: bool) -> str:
+        # AGI-Enh3: Regime 滞后稳定器——新 regime 需持续 3 分钟才确认切换，紧急 regime 绕过
+        if not is_emergency:
+            _regime_confirmed = getattr(self, '_regime_confirmed', None) or {}
+            _regime_proposed = getattr(self, '_regime_proposed', None) or {}
+            _regime_proposed_since = getattr(self, '_regime_proposed_since', None) or {}
+            _hysteresis_sec = getattr(self, '_regime_hysteresis_sec', 180)
+            prev_regime = _regime_confirmed.get(symbol, regime_str)
+            if regime_str != prev_regime:
+                # 新 regime 不同于已确认的——记录提议时间
+                if _regime_proposed.get(symbol) != regime_str:
+                    _regime_proposed[symbol] = regime_str
+                    _regime_proposed_since[symbol] = time.time()
+                    if hasattr(self, '_regime_proposed'):
+                        self._regime_proposed = _regime_proposed
+                        self._regime_proposed_since = _regime_proposed_since
+                # 检查是否已持续足够长时间
+                proposed_since = _regime_proposed_since.get(symbol, 0)
+                if time.time() - proposed_since < _hysteresis_sec:
+                    logger.debug(
+                        f"AGI-Enh3: Regime hysteresis for {symbol}: proposed={regime_str} "
+                        f"confirmed={prev_regime} wait={_hysteresis_sec - (time.time() - proposed_since):.0f}s"
+                    )
+                    # 使用已确认的 regime 而非新的——保持策略权重稳定
+                    regime_str = prev_regime
+                else:
+                    # 新 regime 已持续足够久——确认切换
+                    _regime_confirmed[symbol] = regime_str
+                    if hasattr(self, '_regime_confirmed'):
+                        self._regime_confirmed = _regime_confirmed
+                    logger.info(f"AGI-Enh3: Regime confirmed for {symbol}: {prev_regime} -> {regime_str}")
+            else:
+                # regime 与已确认的一致——清理提议状态
+                _regime_proposed.pop(symbol, None)
+                _regime_proposed_since.pop(symbol, None)
+                if hasattr(self, '_regime_proposed'):
+                    self._regime_proposed = _regime_proposed
+                    self._regime_proposed_since = _regime_proposed_since
+        return regime_str
+
+    def _select_regime_target_weights(self, symbol: str, regime_str: str, abs_trend: float, fused, active) -> Dict[str, float]:
+        if regime_str in ("extreme_volatility", "funding_crush", "liquidity_crisis"):
+            # 极端状态：仅剥头皮快进快出，暂停网格/趋势
+            target = {"grid": 0.10, "trend": 0.05, "scalping": 0.70, "arbitrage": 0.15}
+            active["grid"] = False
+            active["trend"] = False
+            self._emergency_exit_time_by_symbol.pop(symbol, None)  # deep5: 进入紧急，清除退出计时
+            self._log_emergency_switch(symbol, regime_str)  # deep3: CRITICAL 提示人工介入
+        elif regime_str in ("breakout", "breakdown", "reversal"):
+            # 突破/破位/反转：均值回归（网格/剥头皮）显式停用（对齐 RegimeGate BREAKOUT_REGIMES）
+            target = {"grid": 0.10, "trend": 0.55, "scalping": 0.10, "arbitrage": 0.25}
+            active["grid"] = False
+            active["scalping"] = False
+            logger.info(f"P32: Strategy switch -> {regime_str} for {symbol} (grid/scalping off, trend-led)")
+        elif abs_trend > 0.35:
+            # 强趋势：趋势策略主导
+            target = {"grid": 0.15, "trend": 0.55, "scalping": 0.15, "arbitrage": 0.15}
+            logger.info(f"P32: Strategy switch -> TREND mode for {symbol} (trend_strength={fused['trend_strength']:.2f})")
+        elif abs_trend < 0.1:
+            # 纯震荡：网格为主
+            target = {"grid": 0.50, "trend": 0.10, "scalping": 0.25, "arbitrage": 0.15}
+            logger.info(f"P32: Strategy switch -> GRID mode for {symbol} ({regime_str}, |trend|={abs_trend:.2f})")
+        else:
+            # 温和震荡：网格 + 剥头皮均衡
+            target = {"grid": 0.40, "trend": 0.10, "scalping": 0.35, "arbitrage": 0.15}
+            logger.info(f"P32: Strategy switch -> GRID+SCALP for {symbol} (|trend|={abs_trend:.2f})")
+        return target
+
+    def _commit_strategy_weights(self, symbol: str, now, weights, active) -> None:
+        self._strategy_weights = _normalize_weights(weights)
+        self._strategy_active = active
+        self._last_strategy_switch = now
+        # P2-fix-2026-10-12-deep: per-symbol 状态隔离 + 聚合全局视图
+        self._strategy_weights_by_symbol[symbol] = _normalize_weights(weights)
+        self._strategy_active_by_symbol[symbol] = dict(active)
+        self._last_strategy_switch_by_symbol[symbol] = now
+        self._rebuild_strategy_active_global()
+
+    def _rebuild_strategy_active_global(self) -> None:
+        """聚合 per-symbol 到全局视图（任一 symbol 启用即 True；无数据 fail-closed False；per-symbol 开单由 audit_signal 把关）。"""
+        if not self._strategy_active_by_symbol:
+            # 无 per-symbol 数据时保持初值全 False（fail-closed）
+            for k in self._strategy_active:
+                self._strategy_active[k] = False
+            return
+        for s in self._strategy_active:
+            self._strategy_active[s] = any(
+                active.get(s, False)
+                for active in self._strategy_active_by_symbol.values()
+            )
+        # 全局权重取所有启用 symbol 的均值（粗略聚合，仅用于监控/日志）
+        if self._strategy_weights_by_symbol:
+            keys = ("grid", "trend", "scalping", "arbitrage")
+            n = len(self._strategy_weights_by_symbol)
+            for k in keys:
+                total = sum(sw.get(k, 0.0) for sw in self._strategy_weights_by_symbol.values())
+                self._strategy_weights[k] = total / n if n > 0 else 0.0
+            self._strategy_weights = _normalize_weights(self._strategy_weights)
+
+    def get_active_strategies(self) -> Dict[str, bool]:
+        """获取当前活跃策略（全局聚合视图）"""
+        return dict(self._strategy_active)
+
+    def get_active_strategies_for_symbol(self, symbol: str) -> Dict[str, bool]:
+        """per-symbol 策略激活视图；symbol 未刷新（无 regime 证据）时 fail-closed，不回退全局聚合。
+
+        回退全局会让未取证 symbol 继承其他 symbol 的激活结果（分配侧判开/策略侧判关分裂）。
+        """
+        per_symbol = self._strategy_active_by_symbol.get(symbol)
+        if per_symbol is None:
+            return {k: False for k in self._strategy_active}
+        return dict(per_symbol)
+
+    def get_strategy_weights(self) -> Dict[str, float]:
+        """获取当前策略权重（归一化，JSON 安全）。"""
+        return _normalize_weights(dict(self._strategy_weights))
+
+    def refresh_strategy_weights(self, symbol: str, atr: float = 0, adx: float = 0) -> Dict[str, float]:
+        """供调度器周期性调用，驱动策略切换引擎（优先融合真实多因子 regime）。"""
+        return self._select_active_strategies(symbol, atr=atr, adx=adx)
+
+    def get_trend_strength(self, symbol: str) -> float:
+        """获取趋势强度（卫生层-2: 过期快照不参与，返回 0.0 防止陈旧数据污染）"""
+        snapshots = self._market_snapshots.get(symbol)
+        if not snapshots:
+            return 0.0
+        latest = snapshots[-1]
+        ttl = getattr(self, "_snapshot_ttl_sec", 300)
+        age_sec = (datetime.now() - latest.timestamp).total_seconds()
+        if age_sec > ttl:
+            logger.debug(
+                f"Hygiene-2: get_trend_strength({symbol}) rejected — "
+                f"snapshot age={age_sec:.0f}s > ttl={ttl:.0f}s"
+            )
+            return 0.0
+        return latest.trend_strength
+
+    # ========== 分层协调 ==========
+
+    def coordinate_strategies(
+        self, active_signals: List[Dict]
+    ) -> List[AgentDecision]:
+        """协调多个策略的信号，避免冲突"""
+        decisions = []
+
+        # 按symbol分组
+        by_symbol: Dict[str, List[Dict]] = {}
+        for signal in active_signals:
+            symbol = signal.get("symbol", "")
+            if symbol not in by_symbol:
+                by_symbol[symbol] = []
+            by_symbol[symbol].append(signal)
+
+        for symbol, signals in by_symbol.items():
+            if len(signals) <= 1:
+                continue
+
+            # 检查是否有冲突方向
+            directions = set(s.get("direction", "") for s in signals)
+            if len(directions) > 1:
+                # 同一symbol有冲突信号，按优先级选
+                {s.get("strategy_name", ""): s.get("priority", 0) for s in signals}
+                best = max(signals, key=lambda s: s.get("priority", 0))
+
+                for s in signals:
+                    if s != best:
+                        decisions.append(AgentDecision(
+                            decision_id=f"coord_{int(time.time()*1000)}_{symbol}",
+                            timestamp=datetime.now(),
+                            level=DecisionLevel.SYMBOL,
+                            action="reject",
+                            reason=f"方向冲突：{best['strategy_name']}优先",
+                            confidence=0.9,
+                            source="coordination",
+                        ))
+
+        return decisions

@@ -21,7 +21,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from loguru import logger
 
 
 # 资金分配字段（策略级分配，总和应 ≈ 1.0）

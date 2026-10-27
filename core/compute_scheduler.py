@@ -16,7 +16,7 @@ import time
 import threading
 from typing import Dict, Any, Optional, List
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from loguru import logger
 

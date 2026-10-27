@@ -20,12 +20,10 @@
 
 import os
 import json
-import math
-import time
 import asyncio
 import threading
-from datetime import datetime, timedelta
-from typing import Dict, Any, Optional, List, Tuple, Set, Callable
+from datetime import datetime
+from typing import Dict, Any, Optional, List, Tuple, Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from collections import defaultdict, deque
@@ -984,7 +982,7 @@ class PortfolioOptimizer:
                                      bounds: List) -> List[Dict[str, float]]:
         """计算有效前沿"""
         frontier = []
-        n = len(mean_returns)
+        len(mean_returns)
         min_ret = float(np.min(mean_returns))
         max_ret = float(np.max(mean_returns))
 
@@ -1219,10 +1217,9 @@ class PortfolioOptimizer:
                     continue
 
                 # 估计策略在压力场景下的损失
-                base_vol = perf.annualized_volatility
                 vol_mult = scenario.get("volatility_multiplier", 1.0)
                 market_chg = scenario.get("market_change_pct", 0.0)
-                corr_spike = scenario.get("correlation_spike", 0.0)
+                scenario.get("correlation_spike", 0.0)
                 duration = scenario.get("duration_days", 1)
 
                 # 简化估计：损失 = 市场变动 * 波动率放大 * 持续时间

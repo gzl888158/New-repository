@@ -16,7 +16,6 @@
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from loguru import logger
 
 from core.event_store import EventStore
 

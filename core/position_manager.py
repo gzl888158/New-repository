@@ -39,9 +39,9 @@ import os
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
 
 
@@ -181,13 +181,23 @@ class PositionManager:
         rl_cfg = pm_cfg.get("risk_linkage", {})
         self._drawdown_trigger = rl_cfg.get("drawdown_trigger", 0.15)
         self._drawdown_reduce_pct = rl_cfg.get("drawdown_reduce_pct", 0.3)
+        # P1: 残仓门槛（USD 名义）——当局位名义或减后剩余名义低于该值时一次性整平，
+        # 杜绝末段 0.005 步长、每 20s 一单的碎减市价单（实测 13h 352 次）。
+        self._drawdown_residual_floor_usd = float(rl_cfg.get("drawdown_residual_floor_usd", 5.0))
         self._margin_ratio_warning = rl_cfg.get("margin_ratio_warning", 0.5)
         self._margin_ratio_critical = rl_cfg.get("margin_ratio_critical", 0.3)
         self._position_loss_limit = rl_cfg.get("position_loss_limit", 0.1)
-        # 峰值权益衰减：当回撤持续超过阈值达指定时长后，重置峰值到当前权益，
-        # 避免历史高位永久卡死回撤计算导致持续 emergency 减仓死循环。
+        # 峰值权益衰减：回撤持续超阈值达时长后重置峰值，避免历史高位永久卡死回撤计算
         self._peak_decay_drawdown_threshold = rl_cfg.get("peak_decay_drawdown_threshold", 0.50)
         self._peak_decay_after_hours = rl_cfg.get("peak_decay_after_hours", 24.0)
+        # 空仓回撤峰值重置：连续 N 周期确认空仓后承认新资金基准（与峰值衰减同一哲学）
+        self._flat_peak_reset_enabled = bool(rl_cfg.get("flat_peak_reset_enabled", True))
+        try:
+            self._flat_peak_reset_confirm_cycles = max(
+                1, int(rl_cfg.get("flat_peak_reset_confirm_cycles", 3)))
+        except (TypeError, ValueError):
+            self._flat_peak_reset_confirm_cycles = 3
+        self._drawdown_flat_streak = 0
 
         # 动态调整配置
         da_cfg = pm_cfg.get("dynamic_adjust", {})
@@ -201,6 +211,10 @@ class PositionManager:
         self._persistence_enabled = p_cfg.get("enabled", True)
         self._save_interval = p_cfg.get("save_interval", 60)
         self._max_snapshots = p_cfg.get("max_snapshots", 100)
+
+        # 超时保护
+        self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0)
+        self._file_io_timeout = 5.0
 
         # ── 持仓缓存 ──
         self._positions: Dict[str, PositionSnapshot] = {}  # symbol:side -> snapshot
@@ -242,6 +256,9 @@ class PositionManager:
         try:
             from core.enterprise_sync import get_sync_engine
             self._sync_engine = get_sync_engine(config)
+            # P3-fix: 注入 okx_client 用于查询交易所实际持仓/订单以清理幽灵实体
+            if self._okx_client:
+                self._sync_engine.inject_okx_client(self._okx_client)
             self._sync_engine.register_channel(
                 "position_rest", self,
                 expected_interval=self._sync_interval,
@@ -318,7 +335,13 @@ class PositionManager:
 
         # 恢复持久化状态（P1-7: 文件I/O隔离到线程池）
         if self._persistence_enabled:
-            await asyncio.to_thread(self._restore_state)
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(self._restore_state),
+                    timeout=self._file_io_timeout
+                )
+            except asyncio.TimeoutError:
+                logger.error(f"State restore timed out after {self._file_io_timeout}s, starting with clean state")
 
         # 初始同步
         await self._sync_positions()
@@ -427,9 +450,15 @@ class PositionManager:
         try:
             checked_query = getattr(self._okx_client, "get_positions_checked", None)
             if callable(checked_query):
-                positions = await asyncio.to_thread(checked_query)
+                positions = await asyncio.wait_for(
+                    asyncio.to_thread(checked_query),
+                    timeout=self._exchange_api_timeout
+                )
             else:
-                positions = await asyncio.to_thread(self._okx_client.get_positions)
+                positions = await asyncio.wait_for(
+                    asyncio.to_thread(self._okx_client.get_positions),
+                    timeout=self._exchange_api_timeout
+                )
             if positions is None:
                 error = "exchange position query failed; keeping local snapshot"
                 logger.error(f"Position sync aborted: {error}")
@@ -587,6 +616,10 @@ class PositionManager:
         failed_count = 0
         for data in ws_data:
             try:
+                if not isinstance(data, dict):
+                    # WS 偶发推送非持仓对象(字符串/原始帧)，跳过并计入失败，避免每秒报错
+                    failed_count += 1
+                    continue
                 symbol = data.get("instId", "")
                 pos_side = data.get("posSide", "")
                 side = PositionSide.LONG if pos_side == "long" else PositionSide.SHORT
@@ -674,7 +707,10 @@ class PositionManager:
             return
 
         try:
-            account_info = await asyncio.to_thread(self._okx_client.get_account_info)
+            account_info = await asyncio.wait_for(
+                asyncio.to_thread(self._okx_client.get_account_info),
+                timeout=self._exchange_api_timeout
+            )
             if not account_info:
                 return
 
@@ -744,15 +780,21 @@ class PositionManager:
                 if drawdown >= self._peak_decay_drawdown_threshold:
                     if self._drawdown_high_since <= 0:
                         self._drawdown_high_since = now_ts
-                    elif (now_ts - self._drawdown_high_since) >= self._peak_decay_after_hours * 3600:
+                    # 极端回撤(>=70%)：峰值明显失真(资金基准变更/陈旧峰值)，立即衰减，
+                    # 避免在衰减窗口到期前持续误触发 emergency 减仓死循环放血。
+                    decay_now = (drawdown >= 0.70) or (
+                        now_ts - self._drawdown_high_since) >= self._peak_decay_after_hours * 3600
+                    if decay_now:
                         old_peak = self._peak_equity
+                        old_drawdown = self._account_risk.drawdown_pct
                         self._peak_equity = total_eq
                         self._drawdown_high_since = 0.0
                         self._account_risk.drawdown_pct = 0.0
                         drawdown = 0.0
                         logger.warning(
                             f"Peak equity decayed: {old_peak:.2f} -> {total_eq:.2f} "
-                            f"(drawdown sustained >{self._peak_decay_drawdown_threshold:.0%} "
+                            f"(drawdown {old_drawdown:.2%} extreme or sustained "
+                            f">{self._peak_decay_drawdown_threshold:.0%} "
                             f"for >{self._peak_decay_after_hours:.0f}h)"
                         )
                 else:
@@ -768,8 +810,15 @@ class PositionManager:
                         threshold=self._drawdown_trigger,
                     )
                     self._notify_risk_event(event)
-                    # 触发减仓
-                    await self._trigger_drawdown_reduce(drawdown)
+                    # 触发减仓；空仓时走"确认后峰值重置"分支（旧路径空仓必然
+                    # FAILED 并无限重试）
+                    if (not self._positions and self._flat_peak_reset_enabled
+                            and total_eq > 0):
+                        self._check_flat_drawdown_peak_reset(total_eq, drawdown)
+                    else:
+                        if self._positions:
+                            self._drawdown_flat_streak = 0
+                        await self._trigger_drawdown_reduce(drawdown)
 
             # 保证金率检查
             if mgn_ratio > 0:
@@ -886,6 +935,25 @@ class PositionManager:
                 await self._dynamic_rebalance()
                 self._last_rebalance_time = now
 
+    def _check_flat_drawdown_peak_reset(self, total_eq: float, drawdown: float):
+        """空仓回撤的峰值重置（确认制）：连续 confirm_cycles 周期确认"回撤超限且空仓"
+        后才重置峰值——确认期内不做减仓调用，避免每周期 EMERGENCY + ERROR 刷屏。
+        """
+        self._drawdown_flat_streak += 1
+        if self._drawdown_flat_streak < self._flat_peak_reset_confirm_cycles:
+            logger.warning(
+                f"Drawdown {drawdown:.2%} while flat (no positions); "
+                f"peak reset confirmation {self._drawdown_flat_streak}/"
+                f"{self._flat_peak_reset_confirm_cycles}")
+            return
+        old_peak = self._peak_equity
+        self._peak_equity = total_eq
+        self._drawdown_flat_streak = 0
+        self._account_risk.drawdown_pct = 0.0
+        logger.warning(
+            f"Peak equity reset while flat: {old_peak:.2f} -> {total_eq:.2f} "
+            f"(drawdown {drawdown:.2%} unactionable — no positions to reduce)")
+
     async def _trigger_drawdown_reduce(self, drawdown: float):
         """回撤触发减仓 — 实际通过 API 平掉亏损最大的持仓"""
         if self._emergency_reduce:
@@ -899,9 +967,9 @@ class PositionManager:
             f"({self._drawdown_reduce_pct:.0%})"
         )
 
-        # 按亏损程度排序持仓（亏损最大的在前）
+        # 按亏损程度排序持仓（亏损最大的在前）；管辖权隔离(复盘): grid 仓由网格自身 SL/TP 管理, 不参与回撤逐档砍仓(24h XRP 被逐档砍光之源)
         sorted_positions = sorted(
-            self._positions.items(),
+            [(k, p) for k, p in self._positions.items() if p.strategy_name != "grid"],
             key=lambda x: x[1].unrealized_pnl,
         )
 
@@ -911,7 +979,11 @@ class PositionManager:
 
         for key, pos in sorted_positions[:reduce_count]:
             close_side = "sell" if pos.side == PositionSide.LONG else "buy"
-            reduce_qty = abs(pos.quantity) * self._drawdown_reduce_pct
+            qty = abs(pos.quantity)
+            # P1: 残仓整平——局位或减后剩余名义低于门槛即整仓平掉，杜绝末段碎减市价单死循环
+            px = pos.mark_price or 0.0
+            floor_usd = self._drawdown_residual_floor_usd
+            reduce_qty = qty if px > 0 and (qty * px <= floor_usd or qty * px * (1 - self._drawdown_reduce_pct) < floor_usd) else qty * self._drawdown_reduce_pct
             if reduce_qty <= 0 or not self._okx_client:
                 continue
             orders_to_place.append((pos, close_side, reduce_qty))
@@ -924,14 +996,17 @@ class PositionManager:
         # 并行执行所有减仓订单
         async def place_reduce_order(pos, close_side, reduce_qty):
             try:
-                await asyncio.to_thread(
-                    self._okx_client.place_order,
-                    symbol=pos.symbol,
-                    side=close_side,
-                    order_type="market",
-                    quantity=reduce_qty,
-                    leverage=pos.leverage,
-                    reduce_only=True
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._okx_client.place_order,
+                        symbol=pos.symbol,
+                        side=close_side,
+                        order_type="market",
+                        quantity=reduce_qty,
+                        leverage=pos.leverage,
+                        reduce_only=True
+                    ),
+                    timeout=self._exchange_api_timeout
                 )
                 logger.warning(
                     f"Drawdown reduce: closed {pos.symbol} {close_side} "
@@ -966,8 +1041,6 @@ class PositionManager:
 
     # ═══════════════════════════════════════════════════════════════
     # 动态调整
-    # ═══════════════════════════════════════════════════════════════
-
     async def _dynamic_rebalance(self):
         """动态仓位再平衡"""
         if not self._dynamic_adjust_enabled:
@@ -1013,7 +1086,10 @@ class PositionManager:
             try:
                 await asyncio.sleep(self._save_interval)
                 if time.time() - self._last_save_time > self._save_interval:
-                    await asyncio.to_thread(self._save_state)
+                    await asyncio.wait_for(
+                        asyncio.to_thread(self._save_state),
+                        timeout=self._file_io_timeout
+                    )
                     self._last_save_time = time.time()
             except asyncio.CancelledError:
                 break
@@ -1172,7 +1248,7 @@ class PositionManager:
 
     def get_strategy_used_margin(self, strategy_name: str) -> float:
         """R16: 获取指定策略已使用的保证金总额"""
-        return sum(p.used_margin for p in self.get_positions_by_strategy(strategy_name))
+        return sum(p.margin for p in self.get_positions_by_strategy(strategy_name))
 
     def get_account_risk(self) -> AccountRiskSnapshot:
         """获取账户风险快照"""
@@ -1278,20 +1354,20 @@ class PositionManager:
         - 单策略持仓超限
         """
         conflicts = []
-        
+
         # 检查同币种多策略持仓
         for symbol, keys in self._positions_by_symbol.items():
             if len(keys) <= 1:
                 continue
-            
+
             positions = [self._positions[k] for k in keys if k in self._positions]
             if len(positions) <= 1:
                 continue
-            
+
             # 按方向分组
             long_positions = [p for p in positions if p.side == PositionSide.LONG]
             short_positions = [p for p in positions if p.side == PositionSide.SHORT]
-            
+
             # 同方向多策略持仓 —— 保证金效率低
             if len(long_positions) > 1:
                 strategies = list(set(p.strategy_name for p in long_positions))
@@ -1307,7 +1383,7 @@ class PositionManager:
                     "total_margin": round(sum(p.margin for p in long_positions), 2),
                     "suggestion": "Consider consolidating into single strategy or reducing total exposure",
                 })
-            
+
             if len(short_positions) > 1:
                 strategies = list(set(p.strategy_name for p in short_positions))
                 total_exposure = sum(p.quantity * p.mark_price for p in short_positions)
@@ -1322,7 +1398,7 @@ class PositionManager:
                     "total_margin": round(sum(p.margin for p in short_positions), 2),
                     "suggestion": "Consider consolidating into single strategy or reducing total exposure",
                 })
-            
+
             # 反向持仓 —— 对冲浪费
             if long_positions and short_positions:
                 long_strategies = list(set(p.strategy_name for p in long_positions))
@@ -1344,7 +1420,7 @@ class PositionManager:
                     ),
                     "suggestion": f"Net exposure {net_exposure:.2f} USDT — close offsetting positions to free margin",
                 })
-        
+
         # 检查单策略持仓超限
         for strategy, keys in self._positions_by_strategy.items():
             if len(keys) > self._max_positions_per_strategy:
@@ -1361,7 +1437,7 @@ class PositionManager:
                     "total_exposure": round(total_exposure, 2),
                     "suggestion": f"Reduce positions from {len(positions)} to {self._max_positions_per_strategy}",
                 })
-        
+
         return conflicts
 
     def would_create_cross_strategy_duplicate(
@@ -1392,6 +1468,8 @@ class PositionManager:
                 continue
             if pos.strategy_name == strategy_name:
                 continue
+            if not pos.strategy_name:
+                continue
             co_holding_strategies.add(pos.strategy_name)
 
         if len(co_holding_strategies) >= self._max_co_hold_strategies:
@@ -1417,7 +1495,7 @@ class PositionManager:
                 "top_symbols": [],
                 "risk_level": "normal",
             }
-        
+
         total_exposure = sum(
             p.quantity * p.mark_price for p in self._positions.values()
         )
@@ -1428,7 +1506,7 @@ class PositionManager:
                 "top_symbols": [],
                 "risk_level": "normal",
             }
-        
+
         # 按币种计算集中度
         symbol_exposure = {}
         for symbol, keys in self._positions_by_symbol.items():
@@ -1437,13 +1515,13 @@ class PositionManager:
                 for k in keys if k in self._positions
             )
             symbol_exposure[symbol] = exposure
-        
+
         # HHI (Herfindahl-Hirschman Index) 集中度指数
         hhi = sum(
             (exp / total_exposure) ** 2
             for exp in symbol_exposure.values()
         )
-        
+
         # 按策略计算集中度
         strategy_exposure = {}
         for strategy, keys in self._positions_by_strategy.items():
@@ -1452,12 +1530,12 @@ class PositionManager:
                 for k in keys if k in self._positions
             )
             strategy_exposure[strategy] = exposure
-        
+
         # 排序
         top_symbols = sorted(
             symbol_exposure.items(), key=lambda x: x[1], reverse=True
         )[:3]
-        
+
         # 风险判断
         if hhi > 0.5:
             risk_level = "critical"
@@ -1467,7 +1545,7 @@ class PositionManager:
             risk_level = "elevated"
         else:
             risk_level = "normal"
-        
+
         return {
             "concentration": {
                 "by_symbol": {
@@ -1501,41 +1579,41 @@ class PositionManager:
         """
         if not self._positions:
             return []
-        
+
         # 计算每个持仓的优先级评分
         scored_positions = []
         for key, pos in self._positions.items():
             exposure = pos.quantity * pos.mark_price
             if exposure <= 0:
                 continue
-            
+
             # 评分因素：
             # 1. 亏损越大越优先减仓（权重 0.4）
             # 2. 健康评分越低越优先（权重 0.3）
             # 3. 保证金占用越高越优先（权重 0.2）
             # 4. 清算距离越近越优先（权重 0.1）
-            
+
             loss_score = 0.0
             if pos.avg_cost > 0 and pos.quantity > 0:
                 loss_pct = abs(pos.unrealized_pnl) / (pos.avg_cost * pos.quantity)
                 loss_score = min(loss_pct * 10, 1.0)  # 10%亏损 = 满分
-            
+
             health_score = 1.0 - pos.health_score
-            
+
             margin_score = pos.margin / max(self._account_risk.total_equity, 1.0)
-            
+
             liq_score = 0.0
             if pos.liquidation_price > 0 and pos.mark_price > 0:
                 liq_dist = abs(pos.mark_price - pos.liquidation_price) / pos.mark_price
                 liq_score = max(0, 1.0 - liq_dist * 20)  # 5%距离 = 满分
-            
+
             priority = (
                 loss_score * 0.4
                 + health_score * 0.3
                 + margin_score * 0.2
                 + liq_score * 0.1
             )
-            
+
             scored_positions.append({
                 "symbol": pos.symbol,
                 "side": pos.side.value,
@@ -1547,10 +1625,10 @@ class PositionManager:
                 "liquidation_price": pos.liquidation_price,
                 "priority": round(priority, 4),
             })
-        
+
         # 按优先级降序排序
         scored_positions.sort(key=lambda x: x["priority"], reverse=True)
-        
+
         # 选择足够的持仓来达到目标减仓量
         result = []
         cumulative = 0.0
@@ -1559,5 +1637,5 @@ class PositionManager:
             cumulative += pos["exposure"]
             if cumulative >= target_exposure_reduction:
                 break
-        
+
         return result

@@ -1,30 +1,26 @@
 """
 统一策略管理器 (StrategyManager)
 =================================
-策略注册、生命周期、配置热重载、版本控制、健康监控、依赖管理的中央枢纽。
-
-核心职责:
-1. 策略注册与发现 — 集中管理所有策略实例
-2. 生命周期管理 — 统一的 init/prepare/start/pause/resume/stop/restart 流程
-3. 配置热重载 — 运行时动态更新策略参数，不重启交易系统
-4. 版本控制 — 配置变更自动快照，支持回滚
-5. 健康监控 — 心跳检测、状态诊断、自动告警
-6. 依赖管理 — 策略间启动顺序依赖 (如套利依赖趋势活跃)
-7. 调度集成 — 统一注入 AdaptiveController/StopLossManager/Coordinator
+策略注册、生命周期、配置热重载、版本控制（快照/回滚）、健康监控、依赖管理、
+调度集成（注入 AdaptiveController/StopLossManager/Coordinator）的中央枢纽。
 """
 
 import os
 import json
 import copy
+import time
 import asyncio
 from datetime import datetime
 from enum import Enum
-from typing import Dict, Any, Optional, List, Tuple, Type, Callable
+from typing import Dict, Any, Optional, List, Tuple, Callable, TYPE_CHECKING
 from dataclasses import dataclass, field
 from loguru import logger
 
 from core.parameter_rollback_guard import ParameterRollbackGuard
 from core.strategy_audit import get_strategy_audit_logger
+
+if TYPE_CHECKING:
+    from core.strategy_loader import LoadReport
 
 
 # ============================================================
@@ -135,6 +131,12 @@ class StrategyDescriptor:
 # 核心管理器
 # ============================================================
 
+def _param_value_equal(old: Any, new: Any) -> bool:
+    """参数值等价：数值按浮点相对容差比较，其余按 ==（供"值未变不写"短路）。"""
+    try: return abs(float(old) - float(new)) <= 1e-9 * max(1.0, abs(float(old)))
+    except (TypeError, ValueError): return old == new
+
+
 class StrategyManager:
     """统一策略管理器"""
 
@@ -172,6 +174,9 @@ class StrategyManager:
             win_rate_drop_threshold=pv_cfg.get("win_rate_drop_threshold", 0.20),
             min_trades=pv_cfg.get("min_trades", 5),
         )
+        # 参数写入止血：(strategy,param) 冷却时间戳 + 窗口（秒），配合值未变不写双闸门
+        self._param_write_ts: Dict[Tuple[str, str], float] = {}
+        self._param_cooldown_seconds = pv_cfg.get("param_cooldown_seconds", 300.0)
 
         # 策略加载器（动态加载，替代硬编码）
         self._loader = None               # StrategyLoader
@@ -220,7 +225,7 @@ class StrategyManager:
         """初始化策略描述符注册表（优先从 Loader 自动发现，失败时使用硬编码兜底）"""
         # 尝试从 StrategyLoader 自动发现
         try:
-            from core.strategy_loader import StrategyDiscovery, StrategyDiscoveryInfo
+            from core.strategy_loader import StrategyDiscovery
             discoveries = StrategyDiscovery.discover_from_package("strategies")
             if discoveries:
                 for info in discoveries:
@@ -573,8 +578,7 @@ class StrategyManager:
         Returns:
             LoadReport: 加载结果报告
         """
-        from core.strategy_loader import get_strategy_loader, LoadReport
-        from core.strategy_loader import LoadStatus
+        from core.strategy_loader import get_strategy_loader
 
         # 获取或创建加载器
         if self._loader is None:
@@ -952,6 +956,13 @@ class StrategyManager:
                                self._intelligent_agent.is_strategy_exited(name):
                                 logger.info(f"P2-12: Skipping auto-recovery for '{name}' — strategy is permanently exited")
                                 continue
+                        # P2-12: 负期望策略不允许自动恢复，需人工确认
+                        if self._mini_backtester and self._mini_backtester.has_negative_expectancy(name):
+                            logger.info(
+                                f"P2-12: Skipping auto-recovery for '{name}' "
+                                f"— negative expectancy (requires human review)"
+                            )
+                            continue
                         logger.info(f"Auto-recovering degraded strategy '{name}'...")
                         await self.recover_degraded(name)
             except asyncio.CancelledError:
@@ -1190,17 +1201,9 @@ class StrategyManager:
                                  reason: str = "manual_update",
                                  baseline_metrics: Optional[Dict[str, Any]] = None,
                                  trigger_validation: bool = True) -> bool:
-        """运行时热重载策略配置
+        """运行时热重载策略配置（不重启策略实例），变更后默认开启验证（ParameterRollbackGuard）。
 
-        不重启策略，直接动态更新运行中策略的参数。参数变更后默认开启 30 分钟
-        验证（由 ParameterRollbackGuard 决策是否回滚）。
-
-        Args:
-            name: 策略名称
-            updates: 要更新的配置键值对
-            reason: 变更原因
-            baseline_metrics: 变更前基线指标（含 pnl / win_rate），用于验证回滚
-            trigger_validation: 是否开启参数验证（回滚动作本身不应再触发验证）
+        baseline_metrics 含 pnl/win_rate 供回滚判定；trigger_validation=False 用于回滚动作自身。
         """
         instance = self._strategy_instances.get(name)
         if not instance:
@@ -1210,6 +1213,21 @@ class StrategyManager:
         async with self._lock:
             try:
                 old_config = copy.deepcopy(self.get_strategy_config(name))
+
+                # 双闸门：值未变不写（不产快照/不开验证，避免空写重置验证窗）；
+                # (strategy,param) 冷却限速（回滚 trigger_validation=False 不受限，保证能立即回滚）
+                if all(_param_value_equal(old_config.get(k), v) for k, v in updates.items()):
+                    logger.debug(f"Strategy '{name}' hot-reload skipped (unchanged): {list(updates.keys())}")
+                    return True
+                now = time.time()
+                cooled = [k for k in updates if trigger_validation
+                          and now - self._param_write_ts.get((name, k), 0.0) < self._param_cooldown_seconds]
+                if cooled:
+                    logger.info(f"Strategy '{name}' hot-reload rejected by cooldown: {cooled} (reason={reason})")
+                    return False
+                if trigger_validation:
+                    for k in updates:
+                        self._param_write_ts[(name, k)] = now
 
                 # 先捕获快照（记录变更前配置，供回滚使用）
                 snapshot = self._capture_config_snapshot(name, reason)
@@ -1301,18 +1319,8 @@ class StrategyManager:
     ) -> Dict[str, Any]:
         """处理到期的参数变更验证并执行自动回滚（P2-12 策略工程化）。
 
-        遍历 ``ParameterRollbackGuard`` 中所有进行中的验证，对已到期者调用
-        ``check`` 产出决策；当 ``should_rollback`` 为真时，自动回滚到变更前
-        的配置快照版本。
-
-        Args:
-            current_metrics_by_strategy: 策略名 -> 当前指标（含 ``trades`` /
-                ``pnl`` / ``win_rate``）。缺省时仅消费到期验证但不判定退化，
-                由调用方（scheduler 健康循环）传入实盘指标。
-
-        Returns:
-            每个已到期策略的决策字典（含 ``should_rollback``、``reason``、
-            ``rollback_applied`` 等），未到期/无验证的策略不会出现。
+        current_metrics_by_strategy: 策略名 -> 当前指标（trades/pnl/win_rate）；
+        返回每个已到期策略的决策字典（含 should_rollback/rollback_applied）。
         """
         results: Dict[str, Any] = {}
         pending = self._param_guard.get_pending()
@@ -1320,9 +1328,10 @@ class StrategyManager:
             return results
 
         metrics_map = current_metrics_by_strategy or {}
-        for name in list(pending.keys()):
-            ctx = pending.get(name, {})
-            decision = self._param_guard.check(name, current_metrics=metrics_map.get(name))
+        for key in list(pending.keys()):
+            ctx = pending.get(key, {})
+            name = ctx.get("strategy_name") or key  # pending 键带版本（name@vN），策略名取上下文
+            decision = self._param_guard.check(key, current_metrics=metrics_map.get(name))
 
             # 未到期 / 已被其他调用消费，跳过
             if decision.reason in ("validation_in_progress", "no_pending_validation"):

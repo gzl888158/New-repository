@@ -84,6 +84,14 @@ class CapitalAdaptiveAllocator:
         self._agent_rejections: Dict[Tuple[str, str], Tuple[int, float]] = {}
         self._unproductive_focus_until: Dict[Tuple[str, str], float] = {}
 
+        # 自适应剔除窗口（2026-10-19）：原为固定 focus_switch_unproductive_sec，结构性与
+        # 噪声性拒绝一视同仁。注入 regime provider 后按币种 regime 置信度缩放——高置信
+        # regime 下拒绝多为结构性，保持基础窗口让焦点稳定；低置信时缩短窗口，尽快把候选
+        # 放回池中（候选全被剔除时 get_focused_symbol() 返回空串 → AUTO 聚焦零开单）。
+        self._regime_provider = None
+        self._unproductive_regime_conf_threshold = _f(cfg.get("focus_unproductive_regime_conf_threshold"), 0.6)
+        self._unproductive_low_conf_ratio = _f(cfg.get("focus_unproductive_low_conf_ratio"), 0.4)
+
         # 缓存：聚焦标的/策略按需懒计算；黑名单有 2h/6h/24h 到期，TTL 后必须重算
         self._focus_cache_ttl = float(cfg.get("focus_cache_ttl_sec", 60.0))
         self._cached_focus: Optional[Tuple[str, str]] = None
@@ -227,17 +235,54 @@ class CapitalAdaptiveAllocator:
         self._strategy_risk_budget_provider = provider
         self._cached_focus = None
 
+    def set_regime_provider(self, provider) -> None:
+        """注入币种 regime 查询（用于剔除窗口的置信度缩放）；未注入保持固定 TTL。"""
+        self._regime_provider = provider
+
+    def _symbol_regime_confidence(self, symbol: str) -> Optional[float]:
+        """查询币种 regime 置信度；provider 缺失/异常/无币种级数据时返回 None（fail-safe）。"""
+        provider = self._regime_provider
+        if provider is None or not symbol:
+            return None
+        base = _base_symbol(symbol)
+        for candidate in (symbol, f"{base}-USDT-SWAP"):
+            try:
+                data = provider(candidate)
+            except Exception as e:
+                logger.debug(f"Regime provider failed for {candidate}: {e}")
+                return None
+            if isinstance(data, dict) and data.get("symbol_specific", True) is not False:
+                conf = _f(data.get("confidence"), -1.0)
+                return conf if conf >= 0.0 else None
+        return None
+
+    def _unproductive_window_sec(self, symbol: str) -> float:
+        """自适应剔除窗口：基础 TTL 按 regime 置信度缩放，无数据时原样返回。
+
+        高置信 regime（≥阈值）下的 agent 拒绝多为结构性（策略与行情不匹配），保持
+        基础窗口让焦点稳定停在真正有信号的标的；低置信时按 low_conf_ratio 缩短窗口，
+        尽快把候选放回池中，避免候选全被剔除导致 AUTO 聚焦零开单。
+        """
+        ttl = self._focus_switch_unproductive_sec
+        conf = self._symbol_regime_confidence(symbol)
+        if conf is None or conf >= self._unproductive_regime_conf_threshold:
+            return ttl
+        return max(1.0, ttl * self._unproductive_low_conf_ratio)
+
     def record_execution_rejection(self, event) -> None:
-        """连续的智能体策略拒绝会暂时移出 AUTO 聚焦池，不绕过智能体风控。"""
+        """将连续 agent 拒绝或确定性波动率拦截的标的暂时移出 AUTO 聚焦池。"""
         data = getattr(event, "data", event)
         if not isinstance(data, dict):
             return
+        layer = data.get("layer")
+        reason_code = data.get("reason_code")
+        agent_rejection = layer == "intelligent_agent" and reason_code == "agent_rejected"
+        volatility_block = layer == "volatility_24h" and reason_code == "volatility_block"
         if (
             self._focus_symbol != "AUTO"
             or self._focus_switch_unproductive_sec <= 0
             or data.get("is_close")
-            or data.get("layer") != "intelligent_agent"
-            or data.get("reason_code") != "agent_rejected"
+            or not (agent_rejection or volatility_block)
         ):
             return
         base = _base_symbol(str(data.get("symbol", "")))
@@ -247,13 +292,16 @@ class CapitalAdaptiveAllocator:
 
         now = time.monotonic()
         key = (strategy, base)
-        count, last_at = self._agent_rejections.get(key, (0, 0.0))
-        count = count + 1 if now - last_at <= 300.0 else 1
-        self._agent_rejections[key] = (count, now)
-        if count < 2:
-            return
+        if agent_rejection:
+            count, last_at = self._agent_rejections.get(key, (0, 0.0))
+            count = count + 1 if now - last_at <= 300.0 else 1
+            self._agent_rejections[key] = (count, now)
+            if count < 2:
+                return
 
-        self._unproductive_focus_until[key] = now + self._focus_switch_unproductive_sec
+        self._unproductive_focus_until[key] = now + self._unproductive_window_sec(
+            str(data.get("symbol") or f"{base}-USDT-SWAP")
+        )
         if self._sticky_symbol and _base_symbol(self._sticky_symbol) == base:
             self._sticky_symbol = None
         self._cached_focus = None

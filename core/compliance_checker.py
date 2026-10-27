@@ -11,9 +11,8 @@ Usage:
 import asyncio
 import json
 import time
-import traceback
-from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional, Tuple
+from datetime import datetime
+from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
 from loguru import logger
 
@@ -42,15 +41,15 @@ class ComplianceChecker:
     4. 数据完整性 - 行情延迟、数据缺失、WebSocket状态
     5. 策略健康 - 策略运行状态、信号质量、胜率监控
     """
-    
+
     # ── 合规红线阈值 ──────────────────────────────────────────────
-    
+
     # 资金与杠杆
     MAX_CAPITAL_UTILIZATION = 0.80       # 最大资金利用率
     MIN_CAPITAL_UTILIZATION = 0.05       # 最低资金利用率（低于此值表示闲置）
     MAX_LEVERAGE_COMPLIANCE = 5          # 最大杠杆倍数合规上限
     MIN_MARGIN_RATIO = 0.05              # 最低保证金率
-    
+
     # 风险控制
     MAX_DRAWDOWN_CRITICAL = 0.25         # 最大回撤 - 严重
     MAX_DRAWDOWN_WARNING = 0.15          # 最大回撤 - 警告
@@ -61,24 +60,24 @@ class ComplianceChecker:
     MIN_WIN_RATE_CRITICAL = 0.05         # 最低胜率 - 严重（>50笔交易）
     MIN_WIN_RATE_WARNING = 0.20          # 最低胜率 - 警告（>20笔交易）
     MIN_PROFIT_FACTOR = 0.50             # 最低盈亏比
-    
+
     # 订单执行
     MAX_CANCEL_RATE_PER_MINUTE = 10      # 每分钟最大撤单次数
     MAX_ORDER_TIMEOUT_SECONDS = 300      # 最大订单超时时间
     MIN_FILL_RATE = 0.50                 # 最低成交率
     MAX_SLIPPAGE_PCT = 0.01              # 最大滑点百分比
-    
+
     # 数据完整性
     MAX_LATENCY_CRITICAL_MS = 5000       # 最大延迟 - 严重
     MAX_LATENCY_WARNING_MS = 2000        # 最大延迟 - 警告
     MAX_DATA_GAP_SECONDS = 120           # 最大数据中断时间
     MIN_WS_CONNECTION_HEALTH = 0.50      # 最低WebSocket连接健康度
-    
+
     # 策略健康
     MAX_STRATEGY_DOWNTIME_SECONDS = 600  # 策略最大停机时间
     MIN_SIGNAL_QUALITY = 0.35            # 最低信号质量
     MAX_STRATEGY_PAUSE_DURATION = 86400  # 策略最大暂停时间（24h）
-    
+
     def __init__(
         self,
         config: Dict[str, Any],
@@ -94,27 +93,27 @@ class ComplianceChecker:
         self.account_manager = account_manager
         self.redis_cache = redis_cache
         self.scheduler = scheduler
-        
+
         # 合规配置
         pt_config = config.get("paper_trading", {})
         self.enabled = pt_config.get("compliance_check_enabled", True)
         self.check_interval = pt_config.get("compliance_check_interval_sec", 3600)
-        
+
         # 检查历史（用于趋势分析）
         self._check_history: List[Dict[str, Any]] = []
         self._last_check_ts: float = 0.0
         self._consecutive_failures = 0
         self._max_history = 100
-        
+
         # 自动修复功能
         self._auto_fix_enabled = config.get("trading", {}).get("auto_fix_enabled", True)
-        
+
         logger.info(
             f"P22-8: ComplianceChecker initialized - "
             f"enabled={self.enabled}, interval={self.check_interval}s, "
             f"auto_fix={self._auto_fix_enabled}"
         )
-    
+
     @staticmethod
     def _safe_float(value: Any, default: float = 0.0) -> float:
         """安全地将值转换为float，处理空字符串和None
@@ -128,7 +127,7 @@ class ComplianceChecker:
             return float(value)
         except (ValueError, TypeError):
             return default
-    
+
     async def run_full_check(self) -> Dict[str, Any]:
         """运行全量合规检查
         
@@ -149,27 +148,27 @@ class ComplianceChecker:
         warnings = []
         suggestions = []
         auto_fix_actions = []
-        
+
         # 1. 资金与杠杆检查
         capital_checks = await self._check_capital_and_leverage()
         checks.extend(capital_checks)
-        
+
         # 2. 风险控制检查
         risk_checks = await self._check_risk_controls()
         checks.extend(risk_checks)
-        
+
         # 3. 订单执行检查
         execution_checks = await self._check_order_execution()
         checks.extend(execution_checks)
-        
+
         # 4. 数据完整性检查
         data_checks = await self._check_data_integrity()
         checks.extend(data_checks)
-        
+
         # 5. 策略健康检查
         strategy_checks = await self._check_strategy_health()
         checks.extend(strategy_checks)
-        
+
         # 汇总结果
         for check in checks:
             if not check.passed:
@@ -181,15 +180,15 @@ class ComplianceChecker:
                     warnings.append(check)
                 if check.suggestion:
                     suggestions.append(check.suggestion)
-        
+
         # 自动修复
         if self._auto_fix_enabled and issues:
             auto_fix_actions = await self._attempt_auto_fix(issues)
-        
+
         # 计算通过状态
         critical_failures = [c for c in checks if not c.passed and c.severity == "critical"]
         errors = [c for c in checks if not c.passed and c.severity == "error"]
-        
+
         if critical_failures:
             status = "FAIL"
             passed = False
@@ -202,10 +201,10 @@ class ComplianceChecker:
         else:
             status = "PASS"
             passed = True
-        
+
         # 更新历史
         self._consecutive_failures = self._consecutive_failures + 1 if not passed else 0
-        
+
         result = {
             "status": status,
             "passed": passed,
@@ -220,7 +219,7 @@ class ComplianceChecker:
             "passed_checks": sum(1 for c in checks if c.passed),
             "failed_checks": sum(1 for c in checks if not c.passed),
         }
-        
+
         # 记录历史
         self._check_history.append({
             "status": status,
@@ -231,9 +230,9 @@ class ComplianceChecker:
         })
         if len(self._check_history) > self._max_history:
             self._check_history = self._check_history[-self._max_history:]
-        
+
         self._last_check_ts = time.time()
-        
+
         # 日志
         if not passed:
             issue_msgs = [f"{i.name}: {i.message}" for i in issues]
@@ -245,15 +244,15 @@ class ComplianceChecker:
             logger.warning(f"P22-8: Compliance check WARN - {len(warnings)} warnings")
         else:
             logger.debug(f"P22-8: Compliance check PASS - all {len(checks)} checks passed")
-        
+
         return result
-    
+
     # ── 1. 资金与杠杆检查 ────────────────────────────────────────
-    
+
     async def _check_capital_and_leverage(self) -> List[ComplianceCheck]:
         """检查资金利用率、杠杆合规、保证金安全"""
         checks = []
-        
+
         try:
             # 获取账户信息
             account_info = None
@@ -265,17 +264,17 @@ class ComplianceChecker:
                     )
                 except (asyncio.TimeoutError, Exception):
                     pass
-            
+
             if account_info:
                 equity = self._safe_float(account_info.get("totalEq", 0))
                 margin = self._safe_float(account_info.get("imr", 0))
-                mmr = self._safe_float(account_info.get("mmr", 0))
+                self._safe_float(account_info.get("mmr", 0))
                 margin_ratio = self._safe_float(account_info.get("mgnRatio", 0))
-                
+
                 # 资金利用率
                 if equity > 0:
                     utilization = margin / equity if margin > 0 else 0
-                    
+
                     if utilization > self.MAX_CAPITAL_UTILIZATION:
                         checks.append(ComplianceCheck(
                             name="资本利用率过高",
@@ -308,7 +307,7 @@ class ComplianceChecker:
                             threshold=self.MAX_CAPITAL_UTILIZATION,
                             message=f"资金利用率 {utilization:.1%} (正常范围)",
                         ))
-                
+
                 # 保证金率
                 if margin_ratio > 0:
                     if margin_ratio < self.MIN_MARGIN_RATIO:
@@ -332,7 +331,7 @@ class ComplianceChecker:
                             threshold=self.MIN_MARGIN_RATIO,
                             message=f"保证金率 {margin_ratio:.1%} (安全)",
                         ))
-                
+
                 # 杠杆合规
                 if margin > 0 and equity > 0:
                     effective_leverage = margin / equity
@@ -358,7 +357,7 @@ class ComplianceChecker:
                     message="无法获取账户信息，可能API连接异常",
                     suggestion="检查OKX API连接和认证配置",
                 ))
-        
+
         except Exception as e:
             logger.exception(f"P24: Capital check exception: {e}")
             checks.append(ComplianceCheck(
@@ -370,15 +369,15 @@ class ComplianceChecker:
                 threshold="正常",
                 message=f"资本检查执行异常: {e}",
             ))
-        
+
         return checks
-    
+
     # ── 2. 风险控制检查 ──────────────────────────────────────────
-    
+
     async def _check_risk_controls(self) -> List[ComplianceCheck]:
         """检查回撤、单日亏损、集中度、连续亏损"""
         checks = []
-        
+
         try:
             # 获取交易统计
             trades = []
@@ -387,7 +386,7 @@ class ComplianceChecker:
                     trades = await self.trade_journal.get_recent_trades(limit=200)
                 except Exception:
                     pass
-            
+
             # 获取持仓信息
             positions = []
             if self.okx_client:
@@ -398,7 +397,7 @@ class ComplianceChecker:
                     )
                 except (asyncio.TimeoutError, Exception):
                     pass
-            
+
             # 获取账户信息
             account_info = None
             if self.okx_client:
@@ -409,10 +408,10 @@ class ComplianceChecker:
                     )
                 except (asyncio.TimeoutError, Exception):
                     pass
-            
+
             equity = self._safe_float(account_info.get("totalEq", 0)) if account_info else 0
-            unrealized_pnl = self._safe_float(account_info.get("upl", 0)) if account_info else 0
-            
+            self._safe_float(account_info.get("upl", 0)) if account_info else 0
+
             # 回撤检查
             if self.trade_journal and equity > 0:
                 try:
@@ -452,7 +451,7 @@ class ComplianceChecker:
                             ))
                 except Exception:
                     pass
-            
+
             # 单日亏损检查
             if self.trade_journal:
                 try:
@@ -483,7 +482,7 @@ class ComplianceChecker:
                             ))
                 except Exception:
                     pass
-            
+
             # 持仓集中度检查
             # P30: 使用保证金(margin)而非名义价值(notionalUsd)衡量集中度。
             # 名义价值含杠杆放大（5x 杠杆下名义 = 5x 保证金），会高估小账户的
@@ -519,7 +518,7 @@ class ComplianceChecker:
                                 message=f"{symbol} 持仓集中度 {concentration:.1%} 超过上限 {self.MAX_POSITION_CONCENTRATION:.0%}",
                                 suggestion=f"降低 {symbol} 仓位，分散风险",
                             ))
-            
+
             # 连续亏损检查
             if trades:
                 consecutive_losses = 0
@@ -529,7 +528,7 @@ class ComplianceChecker:
                         consecutive_losses += 1
                     else:
                         break
-                
+
                 if consecutive_losses >= self.MAX_CONSECUTIVE_LOSSES:
                     checks.append(ComplianceCheck(
                         name="连续亏损超限",
@@ -552,13 +551,13 @@ class ComplianceChecker:
                         message=f"连续亏损 {consecutive_losses} 次，接近上限 {self.MAX_CONSECUTIVE_LOSSES}",
                         suggestion="缩减仓位，降低风险敞口",
                     ))
-            
+
             # 胜率检查
             if len(trades) >= 20:
                 wins = sum(1 for t in trades if self._safe_float(t.get("pnl_usdt", 0)) > 0)
                 total = len(trades)
                 win_rate = wins / total if total > 0 else 0
-                
+
                 if win_rate < self.MIN_WIN_RATE_CRITICAL and total >= 50:
                     checks.append(ComplianceCheck(
                         name="胜率极低",
@@ -581,13 +580,13 @@ class ComplianceChecker:
                         message=f"胜率 {win_rate:.1%} ({wins}/{total}) 低于警告线 {self.MIN_WIN_RATE_WARNING:.0%}",
                         suggestion="提高信号质量阈值，减少低质量交易",
                     ))
-            
+
             # 盈亏比检查
             if len(trades) >= 10:
                 gross_profit = sum(self._safe_float(t.get("pnl_usdt", 0)) for t in trades if self._safe_float(t.get("pnl_usdt", 0)) > 0)
                 gross_loss = abs(sum(self._safe_float(t.get("pnl_usdt", 0)) for t in trades if self._safe_float(t.get("pnl_usdt", 0)) < 0))
                 profit_factor = gross_profit / gross_loss if gross_loss > 0 else float("inf")
-                
+
                 if profit_factor < self.MIN_PROFIT_FACTOR:
                     checks.append(ComplianceCheck(
                         name="盈亏比过低",
@@ -599,7 +598,7 @@ class ComplianceChecker:
                         message=f"盈亏比 {profit_factor:.2f} 低于下限 {self.MIN_PROFIT_FACTOR}",
                         suggestion="调整止盈止损比例，确保盈亏比 >= 1.5",
                     ))
-        
+
         except Exception as e:
             logger.exception(f"P24: Risk check exception: {e}")
             checks.append(ComplianceCheck(
@@ -611,15 +610,15 @@ class ComplianceChecker:
                 threshold="正常",
                 message=f"风险检查执行异常: {e}",
             ))
-        
+
         return checks
-    
+
     # ── 3. 订单执行检查 ──────────────────────────────────────────
-    
+
     async def _check_order_execution(self) -> List[ComplianceCheck]:
         """检查撤单频率、订单超时、成交率、滑点"""
         checks = []
-        
+
         try:
             # 获取最近的订单
             recent_orders = []
@@ -628,13 +627,13 @@ class ComplianceChecker:
                     recent_orders = await self.trade_journal.get_recent_orders(limit=100)
                 except Exception:
                     pass
-            
+
             if not recent_orders:
                 return checks
-            
+
             now = time.time()
             one_minute_ago = now - 60
-            
+
             # 撤单频率检查
             canceled_orders = [
                 o for o in recent_orders
@@ -653,7 +652,7 @@ class ComplianceChecker:
                     message=f"近1分钟撤单 {cancel_rate} 次，超过上限 {self.MAX_CANCEL_RATE_PER_MINUTE} 次",
                     suggestion="检查策略逻辑，减少不必要的撤单，可能触发API封禁",
                 ))
-            
+
             # 订单超时检查
             timed_out = [
                 o for o in recent_orders
@@ -672,7 +671,7 @@ class ComplianceChecker:
                     message=f"有 {len(timed_out)} 个订单超时未成交: {', '.join(symbols)}",
                     suggestion="检查超时订单，考虑撤销并以更优价格重新挂单",
                 ))
-            
+
             # 成交率检查
             completed = [o for o in recent_orders if o.get("status") == "filled"]
             non_canceled = [o for o in recent_orders if o.get("status") != "canceled"]
@@ -689,7 +688,7 @@ class ComplianceChecker:
                         message=f"订单成交率 {fill_rate:.1%} 低于下限 {self.MIN_FILL_RATE:.0%}",
                         suggestion="检查限价单定价是否合理，考虑使用市价单或调整限价偏移",
                     ))
-            
+
             # 滑点检查
             filled_orders = [o for o in recent_orders if o.get("status") == "filled"]
             slippage_violations = []
@@ -700,7 +699,7 @@ class ComplianceChecker:
                     slippage = abs(fill_price - limit_price) / limit_price
                     if slippage > self.MAX_SLIPPAGE_PCT:
                         slippage_violations.append((o.get("symbol", "?"), slippage))
-            
+
             if len(slippage_violations) > 3:
                 worst = max(slippage_violations, key=lambda x: x[1])
                 checks.append(ComplianceCheck(
@@ -713,7 +712,7 @@ class ComplianceChecker:
                     message=f"有 {len(slippage_violations)} 笔订单滑点超标，最严重: {worst[0]} {worst[1]:.2%}",
                     suggestion="增大限价偏移，或在流动性差时使用市价单",
                 ))
-        
+
         except Exception as e:
             checks.append(ComplianceCheck(
                 name="执行检查异常",
@@ -724,15 +723,15 @@ class ComplianceChecker:
                 threshold="正常",
                 message=f"执行检查异常: {e}",
             ))
-        
+
         return checks
-    
+
     # ── 4. 数据完整性检查 ────────────────────────────────────────
-    
+
     async def _check_data_integrity(self) -> List[ComplianceCheck]:
         """检查行情延迟、数据缺失、WebSocket状态"""
         checks = []
-        
+
         try:
             # WebSocket状态检查
             if self.scheduler:
@@ -748,7 +747,7 @@ class ComplianceChecker:
                         message="WebSocket连接已断开，行情数据中断",
                         suggestion="触发自动重连，检查网络连接",
                     ))
-            
+
             # 延迟检查
             if self.redis_cache:
                 latency = await self._get_latency_stats()
@@ -776,7 +775,7 @@ class ComplianceChecker:
                             message=f"平均行情延迟 {avg_lat:.0f}ms，超过警告线 {self.MAX_LATENCY_WARNING_MS}ms",
                             suggestion="暂停高风险策略开仓，关注网络状态",
                         ))
-            
+
             # 数据中断检查
             if self.scheduler:
                 last_bar_time = getattr(self.scheduler, "last_bar_timestamp", None)
@@ -793,7 +792,7 @@ class ComplianceChecker:
                             message=f"数据中断 {gap:.0f}s，超过上限 {self.MAX_DATA_GAP_SECONDS}s",
                             suggestion="检查WebSocket连接和行情数据源",
                         ))
-        
+
         except Exception as e:
             checks.append(ComplianceCheck(
                 name="数据检查异常",
@@ -804,19 +803,19 @@ class ComplianceChecker:
                 threshold="正常",
                 message=f"数据检查异常: {e}",
             ))
-        
+
         return checks
-    
+
     # ── 5. 策略健康检查 ──────────────────────────────────────────
-    
+
     async def _check_strategy_health(self) -> List[ComplianceCheck]:
         """检查策略运行状态、信号质量、胜率监控"""
         checks = []
-        
+
         try:
             if not self.scheduler:
                 return checks
-            
+
             # 策略状态检查
             strategies = self._get_active_strategies()
             for strategy_name in strategies:
@@ -835,7 +834,7 @@ class ComplianceChecker:
                             message=f"策略 {strategy_name} 已停止运行",
                             suggestion=f"检查 {strategy_name} 日志，重启策略",
                         ))
-                    
+
                     # 检查策略暂停时间
                     paused_at = getattr(strategy, "paused_at", None)
                     if paused_at:
@@ -851,7 +850,7 @@ class ComplianceChecker:
                                 message=f"策略 {strategy_name} 已暂停 {pause_duration/3600:.1f}h",
                                 suggestion="检查暂停原因，考虑手动恢复或调整参数",
                             ))
-                    
+
                     # 检查信号质量
                     signal_quality = getattr(strategy, "signal_quality", None)
                     if signal_quality is not None and signal_quality < self.MIN_SIGNAL_QUALITY:
@@ -865,7 +864,7 @@ class ComplianceChecker:
                             message=f"策略 {strategy_name} 信号质量 {signal_quality:.2f} 低于阈值 {self.MIN_SIGNAL_QUALITY}",
                             suggestion="调整策略参数，提高信号过滤标准",
                         ))
-            
+
             # 策略最后活跃时间检查
             now = time.time()
             for strategy_name in strategies:
@@ -883,7 +882,7 @@ class ComplianceChecker:
                             message=f"策略 {strategy_name} {(now - last_active)/60:.0f}分钟无信号输出",
                             suggestion="检查市场条件是否满足策略触发条件",
                         ))
-        
+
         except Exception as e:
             checks.append(ComplianceCheck(
                 name="策略检查异常",
@@ -894,15 +893,15 @@ class ComplianceChecker:
                 threshold="正常",
                 message=f"策略检查异常: {e}",
             ))
-        
+
         return checks
-    
+
     # ── 自动修复 ──────────────────────────────────────────────────
-    
+
     async def _attempt_auto_fix(self, issues: List[ComplianceCheck]) -> List[str]:
         """尝试自动修复合规问题"""
         actions = []
-        
+
         for issue in issues:
             try:
                 if "资金利用率过高" in issue.name:
@@ -913,13 +912,13 @@ class ComplianceChecker:
                             if strategy and hasattr(strategy, "pause_opening"):
                                 strategy.pause_opening = True
                         actions.append(f"自动暂停所有策略新开仓 (触发: {issue.name})")
-                
+
                 elif "保证金率过低" in issue.name:
                     # 触发紧急熔断
                     if self.scheduler and hasattr(self.scheduler, "global_risk"):
                         self.scheduler.global_risk.emergency_stop = True
                         actions.append(f"触发紧急熔断 (触发: {issue.name})")
-                
+
                 elif "策略已停止" in issue.name:
                     # 尝试重启策略
                     strategy_name = issue.name.split(":")[-1].strip()
@@ -929,14 +928,14 @@ class ComplianceChecker:
                         actions.append(f"自动重启策略: {strategy_name}")
             except Exception as e:
                 logger.warning(f"Auto-fix for {issue.name} failed: {e}")
-        
+
         if actions:
             logger.info(f"P22-8: Auto-fix actions: {actions}")
-        
+
         return actions
-    
+
     # ── 辅助方法 ──────────────────────────────────────────────────
-    
+
     def _get_active_strategies(self) -> List[str]:
         """获取活跃策略列表"""
         strategies = []
@@ -951,7 +950,7 @@ class ComplianceChecker:
             # 从配置读取
             strategies = self.config.get("trading", {}).get("strategies", [])
         return strategies
-    
+
     async def _get_latency_stats(self) -> Dict[str, float]:
         """获取延迟统计"""
         stats = {"avg": 0, "max": 0, "min": 0, "count": 0}
@@ -963,7 +962,7 @@ class ComplianceChecker:
             except Exception:
                 pass
         return stats
-    
+
     def _serialize_check(self, check: ComplianceCheck) -> Dict[str, Any]:
         """序列化检查结果"""
         return {
@@ -977,11 +976,11 @@ class ComplianceChecker:
             "suggestion": check.suggestion,
             "checked_at": check.checked_at,
         }
-    
+
     def get_history(self) -> List[Dict[str, Any]]:
         """获取检查历史"""
         return self._check_history
-    
+
     def get_latest_result(self) -> Optional[Dict[str, Any]]:
         """获取最近一次检查结果"""
         if self._check_history:

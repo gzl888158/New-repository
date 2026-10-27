@@ -17,7 +17,7 @@ IntelligentAnalysisAgent / TopLevelAGICoordinator）通过结构化协议
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Dict, Protocol, runtime_checkable
 
 from loguru import logger
 

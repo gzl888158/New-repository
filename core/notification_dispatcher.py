@@ -31,12 +31,11 @@ import asyncio
 import json
 import os
 import time
-import re
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from loguru import logger
 
 
@@ -537,7 +536,6 @@ class EmailChannel(BaseChannel):
             # 邮件发送通常需要完整SMTP配置，这里做简化处理
             # 实际使用时需配置SMTP服务器
             if self.config.endpoint:
-                import smtplib
                 from email.mime.text import MIMEText
                 from email.mime.multipart import MIMEMultipart
 

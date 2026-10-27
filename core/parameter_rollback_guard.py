@@ -1,16 +1,6 @@
-"""
-参数变更验证 + 自动回滚守卫
-============================
-策略参数热更新后，记录基线指标（PnL / 胜率），在验证窗口结束后对比当前指标，
-若出现显著退化（PnL 下降超阈值 或 胜率下降超阈值）则给出回滚建议，供
-StrategyManager 执行 `rollback_config` 恢复上一版本配置。
-
-设计原则：
-- 纯内存状态 + 线程安全（RLock），不依赖数据库，便于独立单元测试。
-- 与 StrategyManager 的配置快照/回滚解耦：本守卫只做"是否回滚"的决策，
-  实际的配置回滚动作由调用方（StrategyManager）基于决策执行。
-- 样本不足时不判定退化（避免小样本噪声误回滚）。
-"""
+"""参数变更验证 + 自动回滚守卫：热更新后记录基线指标（PnL/胜率），验证窗口结束后对比，
+显著退化则建议回滚（由 StrategyManager 执行 rollback_config）。纯内存 + RLock 线程安全；
+样本不足不判定退化；pending 键带版本号（name@vN），防止新写入覆盖进行中的验证。"""
 from __future__ import annotations
 
 import threading
@@ -81,19 +71,17 @@ class ParameterRollbackGuard:
         new_config: Optional[Dict[str, Any]] = None,
         rollback_target_version: Optional[int] = None,
     ) -> None:
-        """参数变更后开启一次验证，记录基线指标。
+        """参数变更后开启一次验证。baseline_metrics 至少含 pnl/win_rate；
+        rollback_target_version 为变更前快照版本号（透明存储，不做语义解释）。
 
-        Args:
-            strategy_name: 策略名称
-            baseline_metrics: 变更前基线指标，至少应含 ``pnl`` 与 ``win_rate``
-            reason: 变更原因
-            new_config: 变更后的配置（用于审计留痕）
-            rollback_target_version: 变更前的配置快照版本号（供回滚定位），
-                由 StrategyManager 传入，本守卫只做透明存储不做语义解释。
+        回滚 key 带 version：同一策略的多次验证按 name@vN 共存，避免新写入
+        覆盖进行中的验证上下文（历史 bug：单键存储，每次热重载重置验证窗）。
         """
+        key = f"{strategy_name}@v{rollback_target_version}" if rollback_target_version is not None else strategy_name
         with self._lock:
-            self._pending[strategy_name] = {
+            self._pending[key] = {
                 "started_at": time.time(),
+                "strategy_name": strategy_name,
                 "reason": reason,
                 "new_config": dict(new_config or {}),
                 "baseline": dict(baseline_metrics or {}),
@@ -104,14 +92,24 @@ class ParameterRollbackGuard:
             f"(window={self._validation_window_seconds:.0f}s, reason={reason})"
         )
 
+    def _resolve_key(self, strategy_name: str) -> Optional[str]:
+        """把调用方给的策略名/复合键解析为实际 pending 键：精确命中优先，
+        否则取该策略最早开启的 version 键（FIFO，先到期先消费）。不含锁。"""
+        if strategy_name in self._pending:
+            return strategy_name
+        prefix = f"{strategy_name}@v"
+        matches = [k for k, v in self._pending.items() if k.startswith(prefix)]
+        return min(matches, key=lambda k: self._pending[k]["started_at"]) if matches else None
+
     def cancel_validation(self, strategy_name: str) -> bool:
         """取消未完成的验证（如策略被停止/退出）。"""
         with self._lock:
-            existed = strategy_name in self._pending
-            self._pending.pop(strategy_name, None)
-        if existed:
+            key = self._resolve_key(strategy_name)
+            if key is not None:
+                self._pending.pop(key, None)
+        if key is not None:
             logger.info(f"ParameterRollbackGuard: 取消 '{strategy_name}' 的验证")
-        return existed
+        return key is not None
 
     # ============================================================
     # 决策
@@ -122,19 +120,12 @@ class ParameterRollbackGuard:
         strategy_name: str,
         current_metrics: Optional[Dict[str, Any]] = None,
     ) -> RollbackDecision:
-        """检查某策略的验证是否到期并应回滚。
-
-        Args:
-            strategy_name: 策略名称
-            current_metrics: 当前指标，至少应含 ``pnl`` 与 ``win_rate``
-
-        Returns:
-            RollbackDecision：若验证未到期返回 ``reason="validation_in_progress"``；
-            若样本不足返回 ``reason="insufficient_sample"``；否则返回明确回滚/保留决策。
-        """
+        """检查某策略（或 name@vN 复合键）的验证是否到期并应回滚。
+        未到期返回 validation_in_progress；样本不足返回 insufficient_sample。"""
         current = dict(current_metrics or {})
         with self._lock:
-            ctx = self._pending.get(strategy_name)
+            key = self._resolve_key(strategy_name)
+            ctx = self._pending.get(key) if key is not None else None
             if ctx is None:
                 return RollbackDecision(strategy_name, False, reason="no_pending_validation")
 
@@ -144,7 +135,7 @@ class ParameterRollbackGuard:
 
             baseline = ctx["baseline"]
             # 到期后即消费该验证（无论结论如何都移除 pending）
-            self._pending.pop(strategy_name, None)
+            self._pending.pop(key, None)
 
         decision = self._evaluate(strategy_name, baseline, current)
         if decision.should_rollback:

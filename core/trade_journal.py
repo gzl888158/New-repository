@@ -124,7 +124,7 @@ class TradeJournal:
         self._load_epoch_baseline()
         self._load_history()
         self._initialize_strategy_allocations()
-    
+
     async def start(self):
         asyncio.create_task(self._mark_price_update_loop())
         # 定期同步权益曲线（即使无交易也更新，确保 equity_curve 反映 OKX 真实权益）
@@ -192,7 +192,7 @@ class TradeJournal:
 
     def _initialize_tables(self):
         conn = self.sqlite_storage.get_connection()
-        
+
         # 注意口径：trades 表与 trade_records 表（data/sqlite_storage.py）的 pnl 列语义不同。
         #   trades.pnl       = 收益率百分比（本模块 dataclass TradeRecord.pnl_pct），
         #   trades.pnl_usdt  = USDT 净额（本模块 dataclass TradeRecord.pnl_usdt）；
@@ -223,7 +223,7 @@ class TradeJournal:
                 created_at TEXT
             )
         '''))
-        
+
         # 轻量迁移：为已存在的 trades 表补充成本列（资金费率/滑点/点差入账）
         for col, col_type in (
             ("slippage_cost", "REAL DEFAULT 0"),
@@ -236,7 +236,7 @@ class TradeJournal:
                 conn.execute(text(f"ALTER TABLE trades ADD COLUMN {col} {col_type}"))
             except Exception:
                 pass  # 列已存在
-        
+
         conn.execute(text('''
             CREATE TABLE IF NOT EXISTS equity_curve (
                 timestamp TEXT PRIMARY KEY,
@@ -249,7 +249,7 @@ class TradeJournal:
                 total_trades INTEGER
             )
         '''))
-        
+
         conn.execute(text('''
             CREATE TABLE IF NOT EXISTS learning_state (
                 key TEXT PRIMARY KEY,
@@ -257,7 +257,7 @@ class TradeJournal:
                 updated_at TEXT
             )
         '''))
-        
+
         conn.commit()
         conn.close()
 
@@ -316,6 +316,7 @@ class TradeJournal:
     def _read_heartbeat_start_time() -> Optional[datetime]:
         """读 data/heartbeat.json 的 start_time（系统启动时刻）。"""
         import os
+        import json
         for path in ("data/heartbeat.json", "heartbeat.json"):
             try:
                 full = os.path.join(os.getcwd(), path)
@@ -387,10 +388,10 @@ class TradeJournal:
 
     def _load_history(self):
         conn = self.sqlite_storage.get_connection()
-        
+
         result = conn.execute(text('SELECT * FROM trades ORDER BY entry_time'))
         rows = result.fetchall()
-        
+
         for row in rows:
             m = row._mapping
             trade = TradeRecord(
@@ -424,10 +425,10 @@ class TradeJournal:
                 else:
                     self._losses += 1
                 self._realized_pnl += trade.pnl_usdt
-        
+
         result = conn.execute(text('SELECT * FROM equity_curve ORDER BY timestamp'))
         rows = result.fetchall()
-        
+
         for row in rows:
             point = EquityPoint(
                 timestamp=datetime.fromisoformat(row[0]),
@@ -440,7 +441,7 @@ class TradeJournal:
                 total_trades=row[7]
             )
             self._equity_curve.append(point)
-        
+
         if self._equity_curve:
             last_point = self._equity_curve[-1]
             self._current_equity = last_point.total_equity
@@ -523,7 +524,7 @@ class TradeJournal:
         if now - self._daily_risk_reset_time >= timedelta(days=1):
             self._daily_risk_used = 0.0
             self._daily_risk_reset_time = now
-        
+
         return (self._daily_risk_used + risk_amount) <= self._daily_risk_limit
 
     def record_daily_risk(self, risk_amount: float):
@@ -531,7 +532,7 @@ class TradeJournal:
         if now - self._daily_risk_reset_time >= timedelta(days=1):
             self._daily_risk_used = 0.0
             self._daily_risk_reset_time = now
-        
+
         self._daily_risk_used += risk_amount
 
     def check_max_positions(self) -> bool:
@@ -542,13 +543,13 @@ class TradeJournal:
         unrealized_pnl = sum(self._calculate_unrealized_pnl(p) for p in self._open_positions.values())
         available_balance = self._current_equity - used_margin + unrealized_pnl
         total_equity = self._current_equity + unrealized_pnl
-        
+
         total_trades = self._wins + self._losses
         win_rate = self._wins / total_trades if total_trades > 0 else 0
-        
+
         now = datetime.now()
         daily_risk_remaining = max(0, self._daily_risk_limit - self._daily_risk_used)
-        
+
         return {
             "total_equity": total_equity,
             "available_balance": available_balance,
@@ -585,21 +586,21 @@ class TradeJournal:
                     "max_win": 0.0,
                     "max_loss": 0.0
                 }
-            
+
             stats = strategy_stats[trade.strategy_name]
             stats["total_trades"] += 1
             stats["total_pnl"] += trade.pnl_usdt
-            
+
             if trade.win:
                 stats["wins"] += 1
                 stats["max_win"] = max(stats["max_win"], trade.pnl_usdt)
             else:
                 stats["losses"] += 1
                 stats["max_loss"] = min(stats["max_loss"], trade.pnl_usdt)
-            
+
             stats["win_rate"] = stats["wins"] / stats["total_trades"]
             stats["avg_pnl"] = stats["total_pnl"] / stats["total_trades"]
-        
+
         return strategy_stats
 
     def get_confidence_bucketed_win_rate(self, n_buckets: int = 5) -> Dict[str, Any]:
@@ -640,22 +641,22 @@ class TradeJournal:
     def check_sl_reset_allowed(self, symbol: str) -> bool:
         if symbol not in self._open_positions:
             return True
-        
+
         snapshot = self._open_positions[symbol]
-        
+
         if not snapshot.allow_sl_reset:
             return False
-        
+
         # P0: margin可能为0（刚恢复的持仓），防止除零
         if not snapshot.margin or snapshot.margin <= 0:
             return False
-        
+
         unrealized_pnl_pct = snapshot.unrealized_pnl / snapshot.margin
-        
+
         if unrealized_pnl_pct < -0.5:
             logger.warning(f"SL reset blocked: {symbol} has deep unrealized loss ({unrealized_pnl_pct:.2%})")
             return False
-        
+
         return True
 
     def set_sl_reset_allowed(self, symbol: str, allowed: bool):
@@ -692,6 +693,18 @@ class TradeJournal:
             return "trailing_stop"
         if "liquidation" in sig or "margin_call" in sig:
             return "liquidation"
+        # 网格层平仓：signal_type 只带 grid_trade，未细分止盈层级；
+        # 归为 grid_layer_exit（可统计，又不伪装成具体止盈原因）。
+        if "grid" in sig:
+            return "grid_layer_exit"
+        if "reduce_position" in sig or "risk_reduce" in sig:
+            return "risk_reduce"
+        if "orphan" in sig:
+            return "orphan_cleanup"
+        if "ghost" in sig:
+            return "ghost_close"
+        if "rebalance" in sig or "reclaim" in sig:
+            return "rebalance"
         if "exit" in sig:
             return "exit_signal"
         return "unknown"
@@ -728,11 +741,11 @@ class TradeJournal:
             exit_reason = self._infer_exit_reason(signal_type)
         trace_id = fill_data.get("trace_id", "")
         confidence = fill_data.get("confidence", 0.0)
-        
+
         if symbol in self._open_positions:
             existing_position = self._open_positions[symbol]
             existing_direction = self._normalize_direction(existing_position.direction)
-            
+
             if existing_direction == direction:
                 await self._add_to_position(symbol, price, quantity, leverage, fees, signal_type, trace_id)
             else:
@@ -744,27 +757,27 @@ class TradeJournal:
             )
             if not close_detected:
                 await self._open_position(trade_id, symbol, strategy_name, direction, price, quantity, leverage, fees, signal_type, trace_id, confidence=confidence)
-        
+
         await self._update_equity_curve()
 
     async def _open_position(self, trade_id: str, symbol: str, strategy_name: str, direction: str,
                             price: float, quantity: float, leverage: int, fees: float, signal_type: str,
                             trace_id: str = "", confidence: float = 0.0):
         margin = quantity * price / leverage
-        position_value = quantity * price
+        quantity * price
 
+        # P1-fix: 本方法只在成交后记账（唯一调用方 record_fill），拒绝登记无法撤回成交只会账实脱节
+        # （该仓平仓永不落 trades 表、资金占用永不释放——trend 0 记录根因）。限额在信号/风控层事前执行。
         if not self.check_max_positions():
-            logger.warning(f"Cannot open position: max open positions reached ({self._max_open_positions})")
-            return
+            logger.warning(f"Open position beyond max positions limit ({self._max_open_positions})")
 
         risk_amount = margin * self._risk_per_trade
         if not self.check_daily_risk_limit(risk_amount):
-            logger.warning(f"Cannot open position: daily risk limit exceeded")
-            return
+            logger.warning("Open position beyond daily risk limit")
 
         if not self.reserve_capital_for_strategy(strategy_name, margin):
-            logger.warning(f"Cannot open position: insufficient capital for {strategy_name}")
-            return
+            logger.warning(f"Open position with overdrawn capital for {strategy_name}")
+            self._strategy_used_capital[strategy_name] = self._strategy_used_capital.get(strategy_name, 0.0) + margin
 
         snapshot = PositionSnapshot(
             timestamp=datetime.now(),
@@ -808,7 +821,7 @@ class TradeJournal:
 
     async def _add_to_position(self, symbol: str, price: float, quantity: float, leverage: int, fees: float, signal_type: str, trace_id: str = ""):
         snapshot = self._open_positions[symbol]
-        
+
         # traceID 贯穿：加仓若携带新 traceID 则更新快照（平仓落账时聚合到最新链路）
         if trace_id:
             snapshot.trace_id = trace_id
@@ -821,16 +834,16 @@ class TradeJournal:
         # 否则 strategy_used_capital 与实际持仓保证金脱节
         added_margin = new_margin - snapshot.margin
         if added_margin > 0 and not self.reserve_capital_for_strategy(snapshot.strategy_name, added_margin):
-            logger.warning(f"Cannot add position: insufficient capital for {snapshot.strategy_name} "
-                           f"(need {added_margin:.4f})")
-            return
-        
+            # P1-fix: 加仓已成交，透支登记保持账实一致（拒绝更新会让加仓数量凭空丢失）
+            logger.warning(f"Add position with overdrawn capital for {snapshot.strategy_name} (need {added_margin:.4f})")
+            self._strategy_used_capital[snapshot.strategy_name] = self._strategy_used_capital.get(snapshot.strategy_name, 0.0) + added_margin
+
         snapshot.quantity = new_total_qty
         snapshot.avg_cost = new_avg_cost
         snapshot.margin = new_margin
-        
+
         self._current_equity -= fees
-        
+
         logger.info(f"Position added: {snapshot.direction} {symbol} @ {price:.4f}, qty: {quantity:.4f}, new avg_cost: {new_avg_cost:.4f}, total qty: {new_total_qty:.4f}")
 
     async def _try_close_from_trade_records(self, trade_id: str, symbol: str, direction: str,
@@ -1138,7 +1151,7 @@ class TradeJournal:
                 conn.commit()
             finally:
                 conn.close()
-        
+
         await asyncio.to_thread(_do_save)
 
         # P0-2 记账事件化：平仓落账发布 TRADE_RECORDED（带 traceID 贯穿）
@@ -1242,13 +1255,13 @@ class TradeJournal:
 
     def _update_compound_growth(self, total_equity: float):
         self._compound_growth = total_equity / self._total_starting_capital
-        
+
         self._compound_history.append({
             "timestamp": datetime.now(),
             "growth": self._compound_growth,
             "equity": total_equity
         })
-        
+
         if len(self._compound_history) > 365:
             self._compound_history = self._compound_history[-365:]
 
@@ -1256,7 +1269,7 @@ class TradeJournal:
         if total_equity > self._max_equity:
             self._max_equity = total_equity
             self._drawdown_start = datetime.now()
-        
+
         drawdown = (self._max_equity - total_equity) / self._max_equity
         if drawdown > self._max_drawdown:
             self._max_drawdown = drawdown
@@ -1314,9 +1327,9 @@ class TradeJournal:
                 "position_sizing_factor": 1.0,
                 "distance_to_target": 0
             }
-        
+
         growth_values = [h["growth"] for h in self._compound_history]
-        
+
         return {
             "compound_growth": self._compound_growth,
             "total_return": (self._current_equity - self._total_starting_capital) / self._total_starting_capital,
@@ -1345,12 +1358,12 @@ class TradeJournal:
                             snapshot.unrealized_pnl = self._calculate_unrealized_pnl(snapshot)
             except Exception as e:
                 logger.error(f"Error updating mark prices: {e}")
-            
+
             await asyncio.sleep(5)
 
     async def _save_equity_point(self, point: EquityPoint):
         conn = self.sqlite_storage.get_connection()
-        
+
         conn.execute(text('''
             INSERT OR REPLACE INTO equity_curve 
             (timestamp, total_equity, available_balance, used_margin, unrealized_pnl, realized_pnl, win_rate, total_trades)
@@ -1365,7 +1378,7 @@ class TradeJournal:
             "win_rate": point.win_rate,
             "total_trades": point.total_trades
         })
-        
+
         conn.commit()
         conn.close()
 
@@ -1375,7 +1388,7 @@ class TradeJournal:
 
         # 只用 epoch 后交易计算 avg_win/avg_loss/profit_factor，防止旧数据污染
         epoch_trades = list(self._iter_epoch_trades())
-        all_pnl = [t.pnl_usdt for t in epoch_trades]
+        [t.pnl_usdt for t in epoch_trades]
         avg_win = np.mean([t.pnl_usdt for t in epoch_trades if t.win]) if self._wins > 0 else 0
         avg_loss = np.mean([t.pnl_usdt for t in epoch_trades if not t.win]) if self._losses > 0 else 0
         profit_factor = abs(avg_win / avg_loss) if avg_loss != 0 else float('inf')
@@ -1406,36 +1419,36 @@ class TradeJournal:
     def _calculate_max_drawdown(self) -> float:
         if not self._equity_curve:
             return 0
-        
+
         equity_values = np.array([p.total_equity for p in self._equity_curve])
         running_max = np.maximum.accumulate(equity_values)
         drawdowns = (running_max - equity_values) / running_max
-        
+
         return np.max(drawdowns)
 
     def _calculate_sharpe_ratio(self) -> float:
         if len(self._equity_curve) < 2:
             return 0
-        
+
         equity_values = np.array([p.total_equity for p in self._equity_curve])
         returns = np.diff(equity_values) / equity_values[:-1]
-        
+
         if len(returns) < 2:
             return 0
-        
-        mean_return = np.mean(returns)
+
+        np.mean(returns)
         std_return = np.std(returns)
-        
+
         if std_return == 0:
             return 0
-        
+
         daily_returns = returns * (24 * 60 / 5)
         annualized_return = np.mean(daily_returns) * 365
         annualized_volatility = np.std(daily_returns) * np.sqrt(365)
-        
+
         if annualized_volatility == 0:
             return 0
-        
+
         return annualized_return / annualized_volatility
 
     def get_trades_by_strategy(self, strategy_name: str) -> List[TradeRecord]:
@@ -1446,7 +1459,7 @@ class TradeJournal:
     def get_strategy_stats(self, strategy_name: str) -> Dict[str, Any]:
         strategy_trades = [t for t in self._trades.values()
                            if t.strategy_name == strategy_name and self._is_post_epoch(t)]
-        
+
         if not strategy_trades:
             return {
                 "strategy_name": strategy_name,
@@ -1458,15 +1471,15 @@ class TradeJournal:
                 "avg_win": 0,
                 "avg_loss": 0
             }
-        
+
         wins = sum(1 for t in strategy_trades if t.win)
         losses = len(strategy_trades) - wins
         win_rate = wins / len(strategy_trades)
-        
+
         total_pnl = sum(t.pnl_usdt for t in strategy_trades)
         avg_win = np.mean([t.pnl_usdt for t in strategy_trades if t.win]) if wins > 0 else 0
         avg_loss = np.mean([t.pnl_usdt for t in strategy_trades if not t.win]) if losses > 0 else 0
-        
+
         return {
             "strategy_name": strategy_name,
             "total_trades": len(strategy_trades),
@@ -1481,18 +1494,18 @@ class TradeJournal:
     def get_daily_stats(self, date: Optional[datetime] = None) -> Dict[str, Any]:
         if date is None:
             date = datetime.now()
-        
+
         date_str = date.strftime("%Y-%m-%d")
-        
+
         if date_str in self._daily_stats:
             return self._daily_stats[date_str]
-        
+
         start_time = datetime(date.year, date.month, date.day)
         end_time = start_time + timedelta(days=1)
-        
-        daily_trades = [t for t in self._trades.values() 
+
+        daily_trades = [t for t in self._trades.values()
                        if start_time <= t.exit_time < end_time]
-        
+
         if not daily_trades:
             return {
                 "date": date_str,
@@ -1503,12 +1516,12 @@ class TradeJournal:
                 "total_pnl": 0,
                 "equity_change": 0
             }
-        
+
         wins = sum(1 for t in daily_trades if t.win)
         losses = len(daily_trades) - wins
         win_rate = wins / len(daily_trades)
         total_pnl = sum(t.pnl_usdt for t in daily_trades)
-        
+
         return {
             "date": date_str,
             "total_trades": len(daily_trades),
@@ -1743,36 +1756,36 @@ class TradeJournal:
 
     async def persist_learning_state(self, key: str, value: Dict[str, Any]):
         import json
-        
+
         conn = self.sqlite_storage.get_connection()
-        
+
         try:
             value_str = json.dumps(value)
         except Exception as e:
             logger.error(f"Failed to serialize learning state: {e}")
             return
-        
+
         conn.execute(text('''
             INSERT OR REPLACE INTO learning_state (key, value, updated_at)
             VALUES (:key, :value, :updated_at)
         '''), {"key": key, "value": value_str, "updated_at": datetime.now().isoformat()})
-        
+
         conn.commit()
         conn.close()
 
     async def load_learning_state(self, key: str) -> Optional[Dict[str, Any]]:
         import json
-        
+
         conn = self.sqlite_storage.get_connection()
-        
+
         result = conn.execute(text('SELECT value FROM learning_state WHERE key = :key'), {"key": key})
         row = result.fetchone()
-        
+
         conn.close()
-        
+
         if not row:
             return None
-        
+
         try:
             return json.loads(row[0])
         except json.JSONDecodeError:

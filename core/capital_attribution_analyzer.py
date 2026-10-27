@@ -15,7 +15,7 @@ import os
 import json
 from collections import deque, defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from loguru import logger
 
@@ -263,7 +263,7 @@ class CapitalAttributionAnalyzer:
         if not self._history:
             return []
 
-        latest = self._history[-1]
+        self._history[-1]
         # 需要重新计算最近一期的归因
         # 简化：直接从 period_data 取最后一期
         if not self._period_data:

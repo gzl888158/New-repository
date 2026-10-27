@@ -253,9 +253,26 @@ class LocalOKXClient:
             self._unrealized_pnl += pnl
 
     def place_order(self, symbol: str, side: str, order_type: str, quantity: float,
-                   price: float = None, leverage: int = 1, stop_price: float = None) -> Optional[Dict[str, Any]]:
+                    price: float = None, leverage: int = 1, stop_price: float = None,
+                    reduce_only: bool = False, pos_side: str = None,
+                    conditional_type: str = "stop_loss",
+                    clOrdId: str = "",
+                    extra_params: Dict[str, Any] = None) -> Optional[Dict[str, Any]]:
         if symbol not in self._current_prices:
             return None
+
+        # reduce_only 平仓/减仓：委托 reduce_position，避免误开反向仓（契约测试后续覆盖）
+        if reduce_only:
+            if symbol not in self._positions:
+                return None
+            self.reduce_position(symbol, quantity)
+            order_id = self._generate_order_id()
+            self._orders[order_id] = Order(
+                order_id=order_id, symbol=symbol, side=side, type=order_type,
+                quantity=quantity, price=price or self._current_prices[symbol],
+                filled_quantity=quantity, status="filled", create_time=datetime.now(),
+            )
+            return {"ordId": order_id, "sCode": "0", "sMsg": "success"}
 
         current_price = self._current_prices[symbol]
 

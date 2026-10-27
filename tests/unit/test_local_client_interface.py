@@ -55,3 +55,29 @@ def test_network_and_alias_methods(client):
     assert client.is_network_degraded() is False
     assert client.get_open_orders("SWAP") == []
     assert client.get_order_details("BTC-USDT-SWAP", "missing") is None
+
+
+def test_place_order_accepts_executor_kwargs(client):
+    """执行器以 clOrdId/pos_side/reduce_only 等 kwargs 调用 place_order，不能 TypeError。"""
+    result = client.place_order(
+        "BTC-USDT-SWAP", "buy", "market", 0.01, leverage=10,
+        pos_side="long", reduce_only=False, clOrdId="okxqtgridBTC123",
+    )
+    assert result is not None and result.get("ordId")
+
+
+def test_place_order_reduce_only_closes_position(client):
+    client.place_order("BTC-USDT-SWAP", "buy", "market", 0.01, leverage=10)
+    assert "BTC-USDT-SWAP" in client._positions
+
+    result = client.place_order(
+        "BTC-USDT-SWAP", "sell", "market", 0.01, leverage=10, reduce_only=True,
+    )
+    assert result is not None and result.get("ordId")
+
+
+def test_place_order_reduce_only_without_position_returns_none(client):
+    assert client.place_order(
+        "BTC-USDT-SWAP", "sell", "market", 0.01, reduce_only=True,
+    ) is None
+

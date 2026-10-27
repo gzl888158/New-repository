@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-10-27T16:54:18",
+  "generated_at": "2026-10-27T16:58:04",
   "func_soft_limit": 150,
   "file_count": 361,
   "total_loc": 220030,
@@ -415,7 +415,7 @@
     "execution/algo_orders/twap_executor.py::execute": 193,
     "execution/algo_orders/vwap_executor.py::execute": 171,
     "execution/order_executor/_executor.py::__init__": 300,
-    "execution/order_executor/_executor.py::_execute_order_impl": 1140,
+    "execution/order_executor/_executor.py::_execute_order_impl": 1118,
     "execution/order_executor/_order_placement.py::_place_conditional_orders": 175,
     "execution/order_executor/_order_placement.py::_place_pending_tier_orders": 155,
     "execution/order_executor/_order_tracking.py::_track_active_orders": 805,

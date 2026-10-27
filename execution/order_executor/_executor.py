@@ -919,6 +919,28 @@ class OrderExecutor(
             return True, clordid
         return False, clordid
 
+    def _apply_fingerprint_masking(self, symbol: str, side: str, order_type: str,
+                                   price: float, quantity: float, is_close_signal: bool) -> Tuple[float, float]:
+        """订单指纹混淆（仅开仓，fail-open）；返回 (quantity, price)。"""
+        if is_close_signal or self._fingerprint_masker is None or not self._fingerprint_masker.enabled:
+            return quantity, price
+        try:
+            masked_orders = self._fingerprint_masker.mask_order(
+                symbol=symbol, side=side, order_type=order_type, price=price, quantity=quantity,
+            )
+            if masked_orders:
+                masked = masked_orders[0]
+                original_qty, original_price = quantity, price
+                quantity = masked.quantity
+                price = masked.price
+                logger.debug(
+                    f"FingerprintMasker: {symbol} qty {original_qty:.6f}->{quantity:.6f}, "
+                    f"price {original_price:.4f}->{price:.4f}"
+                )
+        except Exception as e:
+            logger.debug(f"FingerprintMasker skipped for {symbol} (fail-open): {e}")
+        return quantity, price
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1517,31 +1539,9 @@ class OrderExecutor(
 
         # P1: 订单指纹混淆 —— 仅开仓信号参与（平仓/止损/减仓不混淆，保证执行速度）
         # 混淆后更新 quantity 和 price，保证下单参数与混淆结果一致
-        if (
-            not is_close_signal
-            and self._fingerprint_masker is not None
-            and self._fingerprint_masker.enabled
-        ):
-            try:
-                masked_orders = self._fingerprint_masker.mask_order(
-                    symbol=symbol,
-                    side=side,
-                    order_type=order_type,
-                    price=price,
-                    quantity=quantity,
-                )
-                if masked_orders:
-                    # 取第一个混淆后订单（拆分场景下后续订单由 masker 内部管理）
-                    masked = masked_orders[0]
-                    original_qty, original_price = quantity, price
-                    quantity = masked.quantity
-                    price = masked.price
-                    logger.debug(
-                        f"FingerprintMasker: {symbol} qty {original_qty:.6f}->{quantity:.6f}, "
-                        f"price {original_price:.4f}->{price:.4f}"
-                    )
-            except Exception as e:
-                logger.debug(f"FingerprintMasker skipped for {symbol} (fail-open): {e}")
+        quantity, price = self._apply_fingerprint_masking(
+            symbol, side, order_type, price, quantity, is_close_signal
+        )
 
         # P0-二次价格新鲜度校验：验证链过长（风控/成本/智能体/审计等8+层）可能导致价格过期
         # 在place_order前再次校验，避免用过期价格下单（尤其是限价单）

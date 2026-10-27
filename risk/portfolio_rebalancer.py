@@ -16,7 +16,7 @@ import json
 import math
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -24,7 +24,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 from loguru import logger
 
-from core.direction_unifier import DirectionUnifier
+from kernel.direction_unifier import DirectionUnifier
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -900,7 +900,7 @@ class ExecutionScheduler:
         results = []
 
         # 决定执行模式
-        total_usdt = sum(c.get("amount_usdt", 0.0) for c in chunks)
+        sum(c.get("amount_usdt", 0.0) for c in chunks)
         total_trades = len(set(c.get("asset", "?") for c in chunks))
         mode = ExecutionMode.SEQUENTIAL if total_trades <= 2 else ExecutionMode.PARALLEL
 
@@ -1380,22 +1380,26 @@ class PortfolioRebalancer:
         self._current_gross_exposure: float = 0.0
 
     async def start(self) -> None:
-        if self._running:
-            return
-        logger.info("PortfolioRebalancer starting")
-        self._running = True
-        if self._auto_interval > 0 and (self._loop_task is None or self._loop_task.done()):
-            self._loop_task = asyncio.create_task(self._auto_loop())
+        async with self._lock:
+            if self._running:
+                return
+            logger.info("PortfolioRebalancer starting")
+            self._running = True
+            if self._auto_interval > 0 and (self._loop_task is None or self._loop_task.done()):
+                self._loop_task = asyncio.create_task(self._auto_loop())
 
     async def stop(self) -> None:
-        if not self._running and (self._loop_task is None or self._loop_task.done()):
-            return
-        logger.info("PortfolioRebalancer stopping")
-        self._running = False
-        if self._loop_task is not None and not self._loop_task.done():
-            self._loop_task.cancel()
-        if self._loop_task is not None:
-            await asyncio.gather(self._loop_task, return_exceptions=True)
+        async with self._lock:
+            if not self._running and (self._loop_task is None or self._loop_task.done()):
+                return
+            logger.info("PortfolioRebalancer stopping")
+            self._running = False
+            if self._loop_task is not None and not self._loop_task.done():
+                self._loop_task.cancel()
+            task = self._loop_task
+        # await outside lock to avoid holding it during suspension
+        if task is not None:
+            await asyncio.gather(task, return_exceptions=True)
         self._loop_task = None
 
     async def _auto_loop(self) -> None:
@@ -1702,12 +1706,8 @@ class PortfolioRebalancer:
     def check_exposure_limit(
         self, additional_notional: float, equity: float = 0.0,
     ) -> Dict[str, Any]:
-        """检查新增敞口是否会突破组合总敞口硬限制。
-
-        Returns:
-            {"allowed": bool, "current_exposure": float, "max_exposure": float,
-             "projected_exposure": float, "headroom": float, "reason": str}
-        """
+        """检查新增敞口是否会突破组合总敞口硬限制（equity<=0 时 fail-closed 拒绝）。
+        Returns: {"allowed","current_exposure","max_exposure","projected_exposure","headroom","reason"}"""
         eq = _safe_float(equity, self._total_equity)
         max_exposure = eq * self._max_total_exposure_pct
         current = self._current_gross_exposure
@@ -1716,13 +1716,14 @@ class PortfolioRebalancer:
         headroom = max_exposure - current
 
         if max_exposure <= 0:
+            # fail-closed：权益缺失/为 0 时拒绝新增敞口（历史 bug：no_equity_no_limit 恒放行）
             return {
-                "allowed": True,
+                "allowed": False,
                 "current_exposure": current,
                 "max_exposure": max_exposure,
                 "projected_exposure": projected,
                 "headroom": headroom,
-                "reason": "no_equity_no_limit",
+                "reason": "no_equity_reject_open_blocked",
             }
 
         if projected > max_exposure:

@@ -4,10 +4,8 @@ import math
 import psutil
 import platform
 import subprocess
-import os
-import signal
 from datetime import datetime
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, List
 from loguru import logger
 
 
@@ -45,22 +43,22 @@ class NotebookFallbackControl:
         self.config = config
         self.okx_client = okx_client
         self.redis_cache = redis_cache
-        
+
         self._temp_threshold = config["hardware"]["temperature_threshold"]
         self._temp_critical = 95
         self._battery_critical = 10
         self._battery_warning = 30
         self._battery_normal = 50
-        
+
         self._is_battery_mode = False
         self._battery_level = 100
-        
+
         self._overheating = False
         self._last_temp_check = datetime.now()
-        
+
         self._last_wake_time = datetime.now()
         self._sleep_prevention_active = True
-        
+
         self._process_crashes = {}
         self._max_crashes = 5
         self._crash_window = 300
@@ -102,25 +100,25 @@ class NotebookFallbackControl:
     async def _check_battery(self):
         if not self._is_laptop():
             return
-        
+
         battery = psutil.sensors_battery()
         if battery is None:
             return
-        
+
         self._battery_level = battery.percent
         self._is_battery_mode = not battery.power_plugged
-        
+
         if self._is_battery_mode:
             logger.warning(f"Battery mode active: {self._battery_level}%")
-            
+
             if self._battery_level <= self._battery_critical:
                 logger.critical(f"Battery critically low ({self._battery_level}%), initiating emergency shutdown")
                 await self._emergency_shutdown()
-            
+
             elif self._battery_level <= self._battery_warning:
                 logger.warning(f"Battery low ({self._battery_level}%), closing aggressive positions")
                 await self._close_aggressive_positions()
-            
+
             elif self._battery_level <= self._battery_normal:
                 logger.info(f"Battery below {self._battery_normal}%, sending alert")
                 await self._send_battery_alert()
@@ -130,7 +128,7 @@ class NotebookFallbackControl:
             temps = psutil.sensors_temperatures()
         except AttributeError:
             return
-        
+
         cpu_temp = 0.0
         for key in ("coretemp", "cpu_thermal", "acpitz"):
             entries = temps.get(key) or []
@@ -139,7 +137,7 @@ class NotebookFallbackControl:
             if valid:
                 cpu_temp = max(valid)
                 break
-        
+
         if cpu_temp >= self._temp_critical:
             logger.critical(f"CPU temperature {cpu_temp}°C critically high, initiating emergency shutdown")
             await self._emergency_shutdown()
@@ -327,31 +325,31 @@ class NotebookFallbackControl:
 
     async def _check_process_crashes(self):
         current_time = datetime.now().timestamp()
-        
+
         for process_name, crashes in list(self._process_crashes.items()):
             self._process_crashes[process_name] = [
-                crash_time for crash_time in crashes 
+                crash_time for crash_time in crashes
                 if current_time - crash_time < self._crash_window
             ]
-            
+
             if not self._process_crashes[process_name]:
                 del self._process_crashes[process_name]
 
     def report_crash(self, process_name: str):
         current_time = datetime.now().timestamp()
-        
+
         if process_name not in self._process_crashes:
             self._process_crashes[process_name] = []
-        
+
         self._process_crashes[process_name].append(current_time)
-        
+
         crash_count = len(self._process_crashes[process_name])
         logger.warning(f"Process {process_name} crashed {crash_count} times in last {self._crash_window}s")
-        
+
         if crash_count >= self._max_crashes:
             logger.error(f"Process {process_name} exceeded max crashes ({self._max_crashes}), stopping strategy")
             return False
-        
+
         return True
 
     def _is_laptop(self) -> bool:
@@ -388,7 +386,7 @@ class NotebookFallbackControl:
     def get_system_status(self) -> Dict[str, Any]:
         cpu_usage = psutil.cpu_percent()
         memory_usage = psutil.virtual_memory().percent
-        
+
         return {
             "cpu_usage": cpu_usage,
             "memory_usage": memory_usage,

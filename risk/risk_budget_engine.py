@@ -19,11 +19,13 @@ import os
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
-from typing import Dict, Any, Optional, List, Tuple, Set
+from typing import Dict, Any, Optional, List, Tuple
 import numpy as np
 from loguru import logger
+
+from utils.helpers import safe_float
 
 
 def _is_finite(x) -> bool:
@@ -38,16 +40,8 @@ def _is_finite(x) -> bool:
 
 
 def _safe_float(x, default: float = 0.0) -> float:
-    """将输入安全转换为有限 float，None/NaN/Inf/非法值返回 default。"""
-    if x is None or isinstance(x, bool):
-        return default
-    try:
-        v = float(x)
-    except (TypeError, ValueError):
-        return default
-    if math.isnan(v) or math.isinf(v):
-        return default
-    return v
+    """委托 utils.helpers.safe_float；额外把 bool 视为非法（fail-closed，不当作 1/0 放大预算）。"""
+    return default if x is None or isinstance(x, bool) else safe_float(x, default)
 
 
 # ═══════════════════════════════════════════════════════════════

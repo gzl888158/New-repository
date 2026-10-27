@@ -20,8 +20,6 @@ AllocationAgent 的职责边界：
   - 盈亏驱动池间资金流动
 """
 import asyncio
-import json
-import time
 import math
 from datetime import datetime
 from typing import Dict, Any, Optional, List
@@ -29,19 +27,9 @@ from loguru import logger
 import numpy as np
 
 from risk.dynamic_allocator import (
-    DynamicAllocator, MarketRegime, AllocationPlan, get_dynamic_allocator,
+    DynamicAllocator, MarketRegime, AllocationPlan,
 )
-
-
-def _finite(value: Any, default: float = 0.0) -> float:
-    """安全数值转换：None/非法字符串/NaN/Inf 统一回退到 default。"""
-    try:
-        f = float(value)
-    except (TypeError, ValueError):
-        return default
-    if math.isnan(f) or math.isinf(f):
-        return default
-    return f
+from utils.helpers import safe_float as _finite  # noqa: F401  唯一源
 
 
 class AllocationAgent:
@@ -261,10 +249,10 @@ class AllocationAgent:
     async def _record_performance(self):
         """记录当前策略表现并导出指标"""
         from monitoring.metrics_collector import get_metrics_collector
-        
+
         now = datetime.now()
         metrics_collector = get_metrics_collector()
-        
+
         for strategy in self._strategy_names:
             metrics = self._get_strategy_metrics(strategy)
             if strategy not in self._performance_history:
@@ -283,7 +271,7 @@ class AllocationAgent:
             # 保留最近100条记录
             if len(self._performance_history[strategy]) > 100:
                 self._performance_history[strategy] = self._performance_history[strategy][-100:]
-            
+
             # Export to metrics pipeline
             labels = {"strategy": strategy}
             metrics_collector.record("allocation_agent.strategy_win_rate", metrics["win_rate"], labels)
@@ -292,7 +280,7 @@ class AllocationAgent:
             metrics_collector.record("allocation_agent.strategy_profit_factor", metrics["profit_factor"], labels)
             metrics_collector.record("allocation_agent.strategy_trade_count", metrics["trade_count"], labels)
             metrics_collector.record("allocation_agent.strategy_total_pnl", metrics["total_pnl"], labels)
-            
+
             if self._learning_memory is not None:
                 try:
                     self._learning_memory.record(
@@ -310,7 +298,7 @@ class AllocationAgent:
                     )
                 except Exception as e:
                     logger.debug(f"Shared strategy memory write failed: {e}")
-        
+
         # Record aggregate metrics
         metrics_collector.record("allocation_agent.total_strategies_tracked", len(self._strategy_names))
 
@@ -535,7 +523,7 @@ class AllocationAgent:
 
         cumulative_pnl = np.cumsum(pnl_values)
         equity_curve = initial_capital + cumulative_pnl
-        
+
         peak = equity_curve[0]
         max_dd = 0.0
 

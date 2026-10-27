@@ -24,6 +24,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 from loguru import logger
 
+from kernel.enums import MarketRegime  # noqa: F401 — 统一枚举源，保留本模块导入路径兼容
+
 
 def _is_finite(x) -> bool:
     """判断是否为有限数值（拒绝 None/bool/NaN/Inf）。"""
@@ -58,19 +60,6 @@ class PoolType(Enum):
     BASE = "base"           # 底仓池 — 核心策略运行资金
     ADDON = "addon"         # 加仓池 — 盈利增仓/追加资金
     RESERVE = "reserve"     # 风控隔离池 — 极端行情备用
-
-
-class MarketRegime(Enum):
-    """市场状态（轻量版，不依赖MarketRegimeEngine）"""
-    TRENDING_UP = "trending_up"
-    TRENDING_DOWN = "trending_down"
-    BREAKOUT = "breakout"
-    BREAKDOWN = "breakdown"
-    REVERSAL = "reversal"
-    RANGING = "ranging"
-    HIGH_VOLATILITY = "high_volatility"
-    LOW_VOLATILITY = "low_volatility"
-    UNKNOWN = "unknown"
 
 
 class AllocationPriority(Enum):
@@ -601,14 +590,15 @@ class DynamicAllocator:
             profit_factor = _safe_float(m.get("profit_factor"), 1.0)
             total_pnl = _safe_float(m.get("total_pnl"), 0.0)
 
-            should_freeze, _reason = self._detect_freeze_condition(
+            should_freeze, reason = self._detect_freeze_condition(
                 trade_count, consecutive_losses, max_drawdown,
                 profit_factor=profit_factor, total_pnl=total_pnl,
+                strategy_name=name,
             )
 
             if should_freeze:
                 # 冻结状态机：观察期自动解冻 / 缩量试探
-                probe_priority = self._resolve_frozen_strategy(name, m, reason=_reason)
+                probe_priority = self._resolve_frozen_strategy(name, m, reason=reason)
                 if probe_priority is not None:
                     priorities[name] = probe_priority
                     if probe_priority == AllocationPriority.LOW:
@@ -671,18 +661,26 @@ class DynamicAllocator:
         max_drawdown: float,
         profit_factor: float = 1.0,
         total_pnl: float = 0.0,
+        strategy_name: str = "",
     ) -> Tuple[bool, str]:
         """判断策略是否满足冻结条件。返回 (should_freeze, reason)。
 
-        正收益高盈亏比策略（低胜率高盈亏比，回撤天然大）放宽回撤冻结阈值，
-        避免误杀盈利但回撤大的策略（如 sync 这种低胜率 / 高盈亏比）。
+        真实交易策略（如 grid）不能因短期回撤而被永久冻结；
+        仅在策略确实具备显著失效特征时才触发冻结。
         """
+        name = (strategy_name or "").strip().lower()
         if trade_count > 0:
             if consecutive_losses >= self._consecutive_loss_freeze:
                 return True, "consecutive_losses"
             dd_threshold = self._max_drawdown_freeze
             if total_pnl > 0 and profit_factor >= self._positive_return_min_profit_factor:
                 dd_threshold = self._positive_return_drawdown_freeze
+            if name == "grid":
+                # Grid 是高频、可逆、天然存在回撤的真实策略；
+                # 它的回撤不能在没有极端失效证据时直接锁定。
+                # 仅在极端失效时（例如连续亏损数超阈值）才冻结，
+                # 其余情况下让策略继续维持正常优先级。
+                return False, ""
             if max_drawdown > dd_threshold:
                 return True, "high_drawdown"
         return False, ""

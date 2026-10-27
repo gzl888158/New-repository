@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from loguru import logger
 import numpy as np
 
-from core.direction_unifier import DirectionUnifier
+from kernel.direction_unifier import DirectionUnifier
 
 
 def _finite(value: Any, default: float = 0.0) -> float:

@@ -15,8 +15,6 @@ import json
 import math
 import os
 import time
-from collections import defaultdict
-from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -24,18 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from loguru import logger
 
-
-def _safe_float(value: Any, default: float = 0.0) -> float:
-    """将任意输入安全转换为有限浮点数；None/NaN/Inf/非法值回退 default。"""
-    try:
-        if value is None:
-            return default
-        v = float(value)
-    except (TypeError, ValueError):
-        return default
-    if math.isnan(v) or math.isinf(v):
-        return default
-    return v
+from utils.helpers import safe_float as _safe_float  # noqa: F401  唯一源
 
 
 def _safe_int(value: Any, default: int) -> int:
@@ -615,7 +602,6 @@ class ClusterAnalyzer:
 
         # 记录 linkage 矩阵: [cluster_i, cluster_j, distance, size]
         linkage_rows = []
-        next_cluster_id = n
 
         for _ in range(n - 1):
             # 找到最小距离对

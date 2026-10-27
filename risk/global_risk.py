@@ -1,12 +1,12 @@
 """负责全局风控：回撤、亏损限额、保证金预警与阶梯式减仓。"""
 import asyncio
+import math
 import time
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, List
 from loguru import logger
 
-from core.models import Position, AccountInfo, Signal
-from configs.settings import get_currency_tier
+from kernel.models import Position, Signal
 
 
 class GlobalRiskControl:
@@ -17,21 +17,23 @@ class GlobalRiskControl:
         self._alert_manager = alert_manager  # 可选，通过 set_alert_manager 注入
         self._order_executor = None  # 风控前置：平仓/减仓信号走 order_executor 而非直接 place_order
         self._account_manager = None  # P1-⑤：单一权益基准源（通过 set_account_manager 注入）
-        
+
         self._max_drawdown = config["trading"]["max_drawdown"]
         self._daily_max_loss = config["trading"]["daily_max_loss"]
         self._hourly_max_loss = config["trading"]["hourly_max_loss"]
         self._weekly_max_loss = config["trading"].get("weekly_max_loss", 0.06)
-        
+
         self._margin_call_threshold = config["risk"]["margin_call_threshold"]
         self._margin_warning_threshold = config["risk"]["margin_warning_threshold"]
         self._position_loss_threshold = config["risk"]["position_loss_threshold"]
         self._full_close_threshold = config["risk"]["full_close_threshold"]
-        
+
         self._max_consecutive_losses = config["trading"]["max_consecutive_losses"]
         self._consecutive_loss_window = timedelta(hours=4)
-        
+
         self._initial_equity = None
+        self._equity_initialized = False
+        self._equity_init_retry_at = 0.0
         self._peak_equity = 0  # 历史峰值权益（跨重启持久化）
         self._effective_peak = 0  # 阶梯风控有效峰值（取max(历史峰值, 当前权益)）
         self._current_equity = 0.0  # 当前权益（每次检查时更新，供导出使用）
@@ -41,11 +43,11 @@ class GlobalRiskControl:
         self._last_daily_reset_date = None
         self._last_hourly_reset = None
         self._last_weekly_reset_isoweek = None
-        
+
         self._daily_pnl = 0.0
         self._hourly_pnl = 0.0
         self._weekly_pnl = 0.0
-        
+
         self._consecutive_losses = 0
         self._last_loss_time = None
         self._is_paused = False
@@ -68,7 +70,7 @@ class GlobalRiskControl:
         # TIER 冷却期：恢复后 30 分钟内不允许重新触发，给仓位重建时间
         self._tier_cooldown_seconds = 1800
         self._tier_last_recovered = {1: 0, 2: 0, 3: 0}
-        
+
         self._circuit_breakers = CircuitBreakers(config, okx_client)
         self._breaker_linker = None  # P1-⑥：熔断联动器（通过 set_breaker_linker 注入）
         self._monitor_task = None  # 监控循环 task 引用（幂等启停 + 优雅取消）
@@ -103,7 +105,22 @@ class GlobalRiskControl:
         # 幂等启动：避免重复调用创建多套监控循环
         if self._monitor_task is not None and not self._monitor_task.done():
             return
-        await self._initialize_equity()
+        self._equity_initialized = False
+        try:
+            initialized = await self._initialize_equity()
+        except Exception as e:
+            initialized = False
+            logger.error(f"Failed to initialize global risk equity baseline: {e}")
+        if initialized:
+            if self._pause_reason == "Equity baseline unavailable; trading remains paused":
+                self._is_paused = False
+                self._pause_reason = None
+        else:
+            self._is_paused = True
+            if not self._pause_reason:
+                self._pause_reason = "Equity baseline unavailable; trading remains paused"
+            self._equity_init_retry_at = time.monotonic() + 30
+            logger.critical("Global risk equity baseline unavailable; trading is fail-closed")
         self._monitor_task = asyncio.create_task(self._monitor_loop())
 
     async def stop(self):
@@ -115,47 +132,67 @@ class GlobalRiskControl:
 
     async def _initialize_equity(self):
         account_info = self.okx_client.get_account_info()
-        if account_info:
-            account = self.okx_client._parse_account_info(account_info)
-            self._initial_equity = account.total_equity
-            self._daily_start_equity = account.total_equity
-            self._hourly_start_equity = account.total_equity
-            self._weekly_start_equity = account.total_equity
+        if not account_info:
+            logger.error("Cannot initialize global risk: exchange account info is unavailable")
+            return False
 
-            # 从数据库加载历史峰值权益
-            self._peak_equity = account.total_equity
-            try:
-                import sqlite3
-                conn = sqlite3.connect(self.config["sqlite"]["db_path"])
-                c = conn.cursor()
-                c.execute("SELECT MAX(total_equity) FROM account_history")
-                row = c.fetchone()
-                if row and row[0] and row[0] > self._peak_equity:
-                    self._peak_equity = row[0]
-                conn.close()
-            except Exception as e:
-                logger.warning(f"Failed to load peak equity from DB: {e}")
+        account = self.okx_client._parse_account_info(account_info)
+        equity = float(account.total_equity)
+        if not math.isfinite(equity) or equity <= 0:
+            logger.error(f"Cannot initialize global risk: invalid account equity {equity!r}")
+            return False
 
-            # 历史峰值保留用于审计，effective_peak 用于阶梯风控
-            # 如果启动时回撤已超过 tier2 阈值（15%），将 effective_peak 重置为当前权益
-            # 避免历史峰值过高导致 TIER3 死亡螺旋（反复触发-恢复-再触发）
-            current_drawdown = (self._peak_equity - account.total_equity) / self._peak_equity if self._peak_equity > 0 else 0
-            if current_drawdown >= self._tier2_threshold:
-                self._effective_peak = account.total_equity
-                logger.warning(
-                    f"Startup drawdown {current_drawdown:.2%} >= tier2 {self._tier2_threshold:.2%} "
-                    f"(peak={self._peak_equity:.2f}, current={account.total_equity:.2f}). "
-                    f"Effective peak reset to current equity to break drawdown death spiral. "
-                    f"Historical peak preserved for audit."
-                )
-            else:
-                self._effective_peak = self._peak_equity
+        self._initial_equity = equity
+        self._daily_start_equity = equity
+        self._hourly_start_equity = equity
+        self._weekly_start_equity = equity
 
-            logger.info(f"Initial equity: {self._initial_equity:.2f}, Peak equity: {self._peak_equity:.2f}, Effective: {self._effective_peak:.2f}")
+        # 从数据库加载历史峰值权益
+        self._peak_equity = equity
+        try:
+            import sqlite3
+            conn = sqlite3.connect(self.config["sqlite"]["db_path"])
+            c = conn.cursor()
+            c.execute("SELECT MAX(total_equity) FROM account_history")
+            row = c.fetchone()
+            if row and row[0] and row[0] > self._peak_equity:
+                self._peak_equity = row[0]
+            conn.close()
+        except Exception as e:
+            logger.warning(f"Failed to load peak equity from DB: {e}")
+
+        # 历史峰值保留用于审计，effective_peak 用于阶梯风控
+        # 如果启动时回撤已超过 tier2 阈值（15%），将 effective_peak 重置为当前权益
+        # 避免历史峰值过高导致 TIER3 死亡螺旋（反复触发-恢复-再触发）
+        current_drawdown = (self._peak_equity - equity) / self._peak_equity if self._peak_equity > 0 else 0
+        if current_drawdown >= self._tier2_threshold:
+            self._effective_peak = equity
+            logger.warning(
+                f"Startup drawdown {current_drawdown:.2%} >= tier2 {self._tier2_threshold:.2%} "
+                f"(peak={self._peak_equity:.2f}, current={equity:.2f}). "
+                f"Effective peak reset to current equity to break drawdown death spiral. "
+                f"Historical peak preserved for audit."
+            )
+        else:
+            self._effective_peak = self._peak_equity
+
+        self._equity_initialized = True
+        logger.info(f"Initial equity: {self._initial_equity:.2f}, Peak equity: {self._peak_equity:.2f}, Effective: {self._effective_peak:.2f}")
+        return True
 
     async def _monitor_loop(self):
         # 每个检查独立兜底：单个检查异常不能杀死整个风控监控循环（fail-safe）
         while True:
+            if not self._equity_initialized and time.monotonic() >= self._equity_init_retry_at:
+                self._equity_init_retry_at = time.monotonic() + 30
+                try:
+                    if await self._initialize_equity():
+                        if self._pause_reason == "Equity baseline unavailable; trading remains paused":
+                            self._is_paused = False
+                            self._pause_reason = None
+                        logger.info("Global risk equity baseline initialized; normal risk monitoring enabled")
+                except Exception as e:
+                    logger.error(f"Failed to retry global risk equity initialization: {e}")
             try:
                 await self._check_account_risk()
             except asyncio.CancelledError:
@@ -311,7 +348,7 @@ class GlobalRiskControl:
                 cb_status = self._circuit_breakers.get_drawdown_status()
             except Exception:
                 pass
-            
+
             status = {
                 "current_equity": self._current_equity,
                 "peak_equity": self._peak_equity,
@@ -348,6 +385,14 @@ class GlobalRiskControl:
             logger.debug(f"Failed to export risk status: {e}")
 
     async def _check_account_risk(self):
+        if not self._equity_initialized or self._effective_peak <= 0:
+            if not self._is_paused:
+                logger.critical("Skipping account risk calculation because the equity baseline is unavailable")
+            self._is_paused = True
+            if not self._pause_reason:
+                self._pause_reason = "Equity baseline unavailable; trading remains paused"
+            return
+
         # 单一权益基准源（P1-⑤）：优先从 AccountManager 读取当前权益，消除多源分歧。
         if self._account_manager is not None:
             equity = self._account_manager.get_total_equity()
@@ -370,10 +415,10 @@ class GlobalRiskControl:
             account = self.okx_client._parse_account_info(account_info)
             self.redis_cache.set_account_info(account)
             equity = account.total_equity
-        
+
         if self._initial_equity is None:
             self._initial_equity = equity
-        
+
         current_time = datetime.now()
 
         # 用日期比较判断日切换，避免5秒循环错过00:00
@@ -391,7 +436,7 @@ class GlobalRiskControl:
         if self._last_weekly_reset_isoweek != current_isoweek:
             self._weekly_start_equity = equity
             self._last_weekly_reset_isoweek = current_isoweek
-        
+
         self._daily_pnl = equity - self._daily_start_equity
         self._hourly_pnl = equity - self._hourly_start_equity
         self._weekly_pnl = equity - self._weekly_start_equity
@@ -401,16 +446,11 @@ class GlobalRiskControl:
 
         if equity > self._peak_equity:
             self._peak_equity = equity
-        
-        # 更新effective_peak：用于阶梯风控，取max(历史峰值, 当前权益)
-        # 当前权益>历史峰值时：真实新高，两者同步
-        # 当前权益<历史峰值时：effective_peak保持不变（阶梯风控基于历史峰值）
-        if equity > self._effective_peak and equity > self._peak_equity:
             self._effective_peak = equity
-        
+
         # 回撤计算：从effective_peak计算（注入资金后不会误触发，亏损时正确反应）
         drawdown = (self._effective_peak - equity) / self._effective_peak if self._effective_peak > 0 else 0
-        
+
         # ============ 阶梯式风控：分级减仓 + 分级恢复 ============
         # 分级恢复阈值：回撤回落时逐步恢复仓位（每次恢复一级）
         # tier1减20%，恢复阈值=8%；tier2减40%，恢复阈值=12%；tier3减60%，恢复阈值=17%
@@ -419,7 +459,7 @@ class GlobalRiskControl:
             2: self._tier2_threshold * 0.8,  # 12%
             3: self._tier3_threshold * 0.85, # 17%
         }
-        
+
         # 分级恢复：从最高级开始检查，回撤恢复后逐级恢复
         if any(self._tier_triggered.values()):
             for tier in sorted(self._tier_triggered.keys(), reverse=True):
@@ -459,12 +499,12 @@ class GlobalRiskControl:
         # ============ 原有阈值风控 ============
         # 紧急回撤保护：超过阈值的2倍立即停止所有交易
         emergency_drawdown = drawdown >= self._max_drawdown * 2
-        
+
         daily_loss_ratio = (self._daily_pnl / self._daily_start_equity) if self._daily_start_equity else 0.0
         hourly_loss_ratio = (self._hourly_pnl / self._hourly_start_equity) if self._hourly_start_equity else 0.0
         weekly_loss_ratio = (self._weekly_pnl / self._weekly_start_equity) if self._weekly_start_equity else 0.0
         checks = [
-            ("max_drawdown", drawdown >= self._max_drawdown, 
+            ("max_drawdown", drawdown >= self._max_drawdown,
              f"Max drawdown {drawdown:.2%} exceeded threshold {self._max_drawdown:.2%} (peak={self._peak_equity:.2f}, current={equity:.2f})", self._handle_max_drawdown),
             ("daily_loss", daily_loss_ratio <= -self._daily_max_loss,
              f"Daily loss {self._daily_pnl:.2f} exceeded threshold {self._daily_max_loss:.2%}", self._handle_daily_loss),
@@ -473,7 +513,7 @@ class GlobalRiskControl:
             ("weekly_loss", weekly_loss_ratio <= -self._weekly_max_loss,
              f"Weekly loss {self._weekly_pnl:.2f} exceeded threshold {self._weekly_max_loss:.2%}", self._handle_weekly_loss),
         ]
-        
+
         for check_name, condition, message, handler in checks:
             if condition and not self._is_paused:
                 logger.error(message)
@@ -487,12 +527,12 @@ class GlobalRiskControl:
             self._pause_reason = f"Emergency drawdown protection ({drawdown:.2%})"
 
     async def _check_position_risk(self):
-        positions = self.okx_client.get_positions()
+        positions = await asyncio.to_thread(self.okx_client.get_positions)
         if not positions:
             return
 
         # 获取账户总权益用于计算分品种仓位占比
-        account_info = self.okx_client.get_account_info()
+        account_info = await asyncio.to_thread(self.okx_client.get_account_info)
         try:
             total_equity = float(account_info.get("totalEq") or 0) if account_info else 0.0
         except (TypeError, ValueError):
@@ -606,7 +646,7 @@ class GlobalRiskControl:
             return
         if not orders:
             return
-        
+
         now = datetime.now()
         recent_orders = []
         for o in orders:
@@ -619,7 +659,7 @@ class GlobalRiskControl:
                 continue
             if (now - ts) <= self._consecutive_loss_window:
                 recent_orders.append(o)
-        
+
         closed_loss_orders = []
         for o in recent_orders:
             if o.get("state") != "filled":
@@ -630,9 +670,9 @@ class GlobalRiskControl:
                 continue
             if pnl < 0:
                 closed_loss_orders.append(o)
-        
+
         self._consecutive_losses = len(closed_loss_orders)
-        
+
         if self._consecutive_losses >= self._max_consecutive_losses:
             logger.error(f"Consecutive losses {self._consecutive_losses} exceeded threshold {self._max_consecutive_losses}")
             await self._handle_consecutive_losses()
@@ -724,7 +764,7 @@ class GlobalRiskControl:
             logger.critical(f"EMERGENCY LIQUIDATION: closing {len(parsed_positions)} positions in batches")
 
             for i, position in enumerate(parsed_positions):
-                pos_qty = abs(float(position.quantity))
+                abs(float(position.quantity))
                 pos_value = position.margin * position.leverage
 
                 # 大仓位（保证金>5 USDT 或 价值>30 USDT）分批次平仓，避免滑点
@@ -909,7 +949,7 @@ class GlobalRiskControl:
         if triggered:
             # 重置恢复计数器
             self._recovery_confirmed_count = 0
-            
+
             if not self._is_paused:
                 self._is_paused = True
                 self._pause_reason = f"Circuit breaker: {cb_name} ({severity})"
@@ -939,7 +979,7 @@ class GlobalRiskControl:
                 # minor: 60秒恢复，major: 300秒恢复
                 is_major = "major" in (self._pause_reason or "")
                 recover_threshold = 300 if is_major else 60
-                
+
                 if pause_duration > recover_threshold:
                     # 恢复确认：连续3次（约15秒）未触发才恢复，避免震荡市反复熔断
                     self._recovery_confirmed_count = getattr(self, '_recovery_confirmed_count', 0) + 1
@@ -985,13 +1025,13 @@ class GlobalRiskControl:
             logger.error(f"Failed to reset CircuitBreakerLinker: {e}")
 
     def can_trade(self) -> bool:
-        return not self._is_paused
+        return self._equity_initialized and self._effective_peak > 0 and not self._is_paused
 
     def validate_signal(self, signal: Signal) -> bool:
         if not self.can_trade():
             logger.warning(f"Trading paused: {self._pause_reason}")
             return False
-        
+
         return True
 
     def pause_trading(self, reason: str):
@@ -1019,11 +1059,11 @@ class CircuitBreakers:
         self._liquidation_window = config["risk"]["circuit_breakers"]["liquidation_window"]
         self._api_timeout = config["risk"]["circuit_breakers"]["api_timeout"]
         self._network_timeout = config["risk"]["circuit_breakers"]["network_timeout"]
-        
+
         self._rapid_drawdown_threshold = config["risk"]["circuit_breakers"].get("rapid_drawdown_threshold", 0.05)
         self._rapid_drawdown_window = config["risk"]["circuit_breakers"].get("rapid_drawdown_window", 3600)
         self._drawdown_acceleration_threshold = config["risk"]["circuit_breakers"].get("drawdown_acceleration_threshold", 0.02)
-        
+
         # 多时间窗口快速回撤检测（秒: 阈值倍率）
         # 5分钟窗口更敏感（1.5x阈值），15分钟（1.2x），1小时（1.0x），4小时（0.8x）
         self._drawdown_windows = [
@@ -1032,19 +1072,19 @@ class CircuitBreakers:
             (3600, 1.0, "1hour"),
             (14400, 0.8, "4hour"),
         ]
-        
+
         # 波动率动态阈值：高波动时放宽阈值，低波动时收紧阈值
         self._volatility_adjust_enabled = config["risk"]["circuit_breakers"].get("volatility_adjust_enabled", True)
         self._volatility_lookback = 3600  # 1小时波动率回看
         self._volatility_high = 0.03  # 高波动率阈值（3%）
         self._volatility_low = 0.01  # 低波动率阈值（1%）
-        
+
         # V形反弹检测：快速反弹后取消前一次熔断触发
         self._v_shape_recovery_enabled = True
         self._v_shape_recovery_pct = 0.015  # 反弹1.5%以上视为V形
         self._last_drawdown_level = 0.0  # 上次检测到的最大回撤
         self._last_drawdown_time = None
-        
+
         # 熔断冷却期：触发后一段时间内不重复触发同级别
         self._cooldown_periods = {
             "minor": 600,   # minor冷却10分钟
@@ -1052,7 +1092,7 @@ class CircuitBreakers:
             "extreme": 3600,  # extreme冷却1小时
         }
         self._last_trigger_history: Dict[str, datetime] = {}  # 各级别上次触发时间
-        
+
         self._btc_prices: List[float] = []
         self._btc_timestamps: List[datetime] = []
         self._liquidation_counts: List[int] = []
@@ -1117,7 +1157,7 @@ class CircuitBreakers:
         if worst_severity:
             return {"triggered": True, "severity": worst_severity, "name": worst_name}
         return {"triggered": False, "severity": None, "name": None}
-    
+
     async def _check_rapid_drawdown(self) -> Dict[str, Any]:
         try:
             now = datetime.now()
@@ -1171,7 +1211,6 @@ class CircuitBreakers:
             # 多时间窗口检测：取最严重的结果
             worst_severity = None
             worst_detail = ""
-            worst_window = ""
 
             for window_sec, threshold_mult, window_name in self._drawdown_windows:
                 # 该窗口内的数据
@@ -1206,7 +1245,6 @@ class CircuitBreakers:
                     if worst_severity is None or severity_rank[severity] > severity_rank.get(worst_severity, 0):
                         worst_severity = severity
                         worst_detail = f"drawdown={window_drawdown:.2%} window={window_name} vol_mult={vol_multiplier:.2f}"
-                        worst_window = window_name
 
                     # 记录最大回撤用于V形反弹检测
                     if window_drawdown > self._last_drawdown_level:
@@ -1223,7 +1261,7 @@ class CircuitBreakers:
         except Exception as e:
             logger.error(f"Failed to check rapid drawdown: {e}")
             return {"triggered": False}
-    
+
     def _calculate_equity_volatility(self) -> float:
         """计算权益波动率（基于1小时内的收益率标准差）"""
         try:
@@ -1234,7 +1272,7 @@ class CircuitBreakers:
             vol_data = [e for e in self._equity_history if e["timestamp"] >= vol_cutoff]
             if len(vol_data) < 5:
                 return 0.0
-            
+
             # 计算相邻收益率
             returns = []
             for i in range(1, len(vol_data)):
@@ -1242,10 +1280,10 @@ class CircuitBreakers:
                 curr = vol_data[i]["equity"]
                 if prev > 0:
                     returns.append(abs(curr - prev) / prev)
-            
+
             if not returns:
                 return 0.0
-            
+
             avg_return = sum(returns) / len(returns)
             variance = sum((r - avg_return) ** 2 for r in returns) / len(returns)
             return variance ** 0.5
@@ -1265,9 +1303,9 @@ class CircuitBreakers:
         now = datetime.now()
         if not self._equity_history:
             return {"has_data": False}
-        
+
         current_equity = self._equity_history[-1]["equity"]
-        
+
         # 各时间窗口回撤
         window_dd = {}
         for window_sec, _, window_name in self._drawdown_windows:
@@ -1277,10 +1315,10 @@ class CircuitBreakers:
                 peak = max(e["equity"] for e in window_data)
                 dd = (peak - current_equity) / peak if peak > 0 else 0
                 window_dd[window_name] = round(dd * 100, 2)
-        
+
         # 波动率
         volatility = self._calculate_equity_volatility()
-        
+
         # 冷却期状态
         cooldown_status = {}
         for sev in ["minor", "major", "extreme"]:
@@ -1293,7 +1331,7 @@ class CircuitBreakers:
                 }
             else:
                 cooldown_status[sev] = {"active": False, "remaining_seconds": 0}
-        
+
         return {
             "has_data": True,
             "current_equity": current_equity,
@@ -1309,41 +1347,41 @@ class CircuitBreakers:
         try:
             if len(self._equity_history) < 12:
                 return {"triggered": False}
-            
+
             # 多时间尺度加速检测
             # 短期：最近3个点 vs 前3个点（15秒级）
             # 中期：最近6个点 vs 前6个点（30秒级）
             accelerations = []
-            
+
             for short_n, med_n, label in [(3, 6, "short"), (6, 12, "medium")]:
                 if len(self._equity_history) < med_n * 2:
                     continue
                 recent = self._equity_history[-short_n:]
                 previous = self._equity_history[-med_n - short_n:-med_n]
-                
+
                 if not recent or not previous:
                     continue
-                
+
                 recent_avg = sum(e["equity"] for e in recent) / len(recent)
                 previous_avg = sum(e["equity"] for e in previous) / len(previous)
-                
+
                 if previous_avg > 0:
                     accel = (previous_avg - recent_avg) / previous_avg
                     accelerations.append((label, accel))
-            
+
             if not accelerations:
                 return {"triggered": False}
-            
+
             # 取最严重的加速
             max_accel = max(a for _, a in accelerations)
-            
+
             if max_accel >= self._drawdown_acceleration_threshold * 2:
                 severity = "major"
             elif max_accel >= self._drawdown_acceleration_threshold:
                 severity = "minor"
             else:
                 return {"triggered": False}
-            
+
             detail = f"acceleration={max_accel:.2%} levels={', '.join(f'{l}={a:.2%}' for l, a in accelerations)}"
             logger.warning(f"Drawdown acceleration detected ({severity}): {detail}")
             return {"triggered": True, "severity": severity, "detail": detail}

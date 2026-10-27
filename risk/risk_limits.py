@@ -1,6 +1,7 @@
 """负责持仓保证金、杠杆、开仓数与交易频次等风控限额监控。"""
 import asyncio
-from datetime import datetime, timedelta
+import threading
+from datetime import datetime
 from typing import Dict, Any, List
 from loguru import logger
 
@@ -10,7 +11,7 @@ class RiskLimits:
         self.config = config
         self._okx_client = okx_client
         self._alert_manager = alert_manager
-        
+
         self._limits = {
             "single_symbol_max_margin": config["risk"].get("single_symbol_max_margin", 0.25),
             "single_strategy_max_margin": config["risk"].get("single_strategy_max_margin", 0.30),
@@ -19,17 +20,18 @@ class RiskLimits:
             "daily_max_trades": config["risk"].get("daily_max_trades", 200),  # R130: 100→200
             "hourly_max_trades": config["risk"].get("hourly_max_trades", 40),  # R131: 20→40
         }
-        
+
         self._daily_trade_count = 0
         self._hourly_trade_count = 0
         self._last_daily_reset = datetime.now().date()
         self._last_hourly_reset = datetime.now().replace(minute=0, second=0, microsecond=0)
-        
+
         self._strategy_margins: Dict[str, float] = {}
         self._symbol_margins: Dict[str, float] = {}
-        
+
         self._violations: List[Dict[str, Any]] = []
         self._monitor_task = None
+        self._trade_count_lock = threading.Lock()
 
     async def start(self):
         # 幂等启动：避免重复调用创建多套监控循环
@@ -71,14 +73,14 @@ class RiskLimits:
                 return
             self._strategy_margins = {}
             self._symbol_margins = {}
-            
+
             for pos_data in positions:
                 position = self._okx_client._parse_position(pos_data)
                 if position and position.margin > 0:
                     if position.symbol not in self._symbol_margins:
                         self._symbol_margins[position.symbol] = 0
                     self._symbol_margins[position.symbol] += position.margin
-                    
+
                     strategy_name = pos_data.get("strategy_name", "unknown")
                     if strategy_name not in self._strategy_margins:
                         self._strategy_margins[strategy_name] = 0
@@ -88,12 +90,12 @@ class RiskLimits:
 
     async def _check_daily_hourly_limits(self):
         now = datetime.now()
-        
+
         if now.date() != self._last_daily_reset:
             self._daily_trade_count = 0
             self._last_daily_reset = now.date()
             logger.info(f"Daily trade count reset, date: {now.date()}")
-        
+
         if now.replace(minute=0, second=0, microsecond=0) != self._last_hourly_reset:
             self._hourly_trade_count = 0
             self._last_hourly_reset = now.replace(minute=0, second=0, microsecond=0)
@@ -110,65 +112,66 @@ class RiskLimits:
             logger.error(f"Invalid numeric fields in signal: {signal_data}")
             self._record_violation("invalid_signal_fields", symbol, "non-numeric quantity/price/leverage")
             return False
-        
+
         if leverage <= 0:
             logger.warning(f"Invalid leverage {leverage} in signal, rejecting (fail-closed)")
             self._record_violation("invalid_leverage", symbol, f"leverage={leverage}")
             return False
-        
+
         margin_needed = (quantity * price) / leverage
-        
+
         try:
             account_info = self._okx_client.get_account_info()
         except Exception as e:
             logger.error(f"Failed to fetch account info during signal check (fail-closed): {e}")
             self._record_violation("account_unavailable", symbol, str(e))
             return False
-        
+
         try:
             total_equity = float(account_info.get("totalEq") or 0) if account_info else 0.0
         except (TypeError, ValueError):
             total_equity = 0.0
-        
+
         # fail-closed：无法确认账户权益时拒绝，避免保证金限额检查被静默跳过
         if not account_info or total_equity <= 0:
             logger.warning(f"Account equity unavailable (equity={total_equity}), rejecting signal (fail-closed)")
             self._record_violation("account_equity_unavailable", symbol, f"equity={total_equity}")
             return False
-        
+
         if total_equity > 0:
             new_symbol_margin = self._symbol_margins.get(symbol, 0) + margin_needed
             if new_symbol_margin / total_equity > self._limits["single_symbol_max_margin"]:
                 logger.warning(f"Symbol margin limit exceeded: {symbol} would be {new_symbol_margin/total_equity:.2%} > {self._limits['single_symbol_max_margin']:.2%}")
                 self._record_violation("symbol_margin_limit", symbol, f"margin={new_symbol_margin/total_equity:.2%}")
                 return False
-            
+
             new_strategy_margin = self._strategy_margins.get(strategy_name, 0) + margin_needed
             if new_strategy_margin / total_equity > self._limits["single_strategy_max_margin"]:
                 logger.warning(f"Strategy margin limit exceeded: {strategy_name} would be {new_strategy_margin/total_equity:.2%} > {self._limits['single_strategy_max_margin']:.2%}")
                 self._record_violation("strategy_margin_limit", symbol, f"strategy={strategy_name}, margin={new_strategy_margin/total_equity:.2%}")
                 return False
-        
+
         if leverage > self._limits["max_leverage"]:
             logger.warning(f"Leverage limit exceeded: {leverage} > {self._limits['max_leverage']}")
             self._record_violation("leverage_limit", symbol, f"leverage={leverage}")
             return False
-        
+
         if self._hourly_trade_count >= self._limits["hourly_max_trades"]:
             logger.warning(f"Hourly trade limit exceeded: {self._hourly_trade_count} >= {self._limits['hourly_max_trades']}")
             self._record_violation("hourly_trade_limit", symbol, f"count={self._hourly_trade_count}")
             return False
-        
+
         if self._daily_trade_count >= self._limits["daily_max_trades"]:
             logger.warning(f"Daily trade limit exceeded: {self._daily_trade_count} >= {self._limits['daily_max_trades']}")
             self._record_violation("daily_trade_limit", symbol, f"count={self._daily_trade_count}")
             return False
-        
+
         return True
 
     def increment_trade_count(self):
-        self._daily_trade_count += 1
-        self._hourly_trade_count += 1
+        with self._trade_count_lock:
+            self._daily_trade_count += 1
+            self._hourly_trade_count += 1
 
     def _record_violation(self, violation_type: str, symbol: str, detail: str):
         violation = {
@@ -178,10 +181,10 @@ class RiskLimits:
             "timestamp": datetime.now()
         }
         self._violations.append(violation)
-        
+
         if len(self._violations) > 100:
             self._violations = self._violations[-100:]
-        
+
         if self._alert_manager:
             try:
                 asyncio.create_task(
@@ -202,7 +205,7 @@ class RiskLimits:
             total_equity = float(account_info.get("totalEq") or 0) if account_info else 0.0
         except (TypeError, ValueError):
             total_equity = 0.0
-        
+
         return {
             "limits": self._limits,
             "current": {

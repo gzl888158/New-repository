@@ -11,7 +11,7 @@ import asyncio
 import math
 from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from loguru import logger
 import numpy as np
 
@@ -152,7 +152,7 @@ class BlackSwanProtection:
         """检查黑天鹅事件"""
         for symbol in self._monitor_symbols:
             try:
-                ticker = self.okx_client.get_ticker(symbol)
+                ticker = await asyncio.to_thread(self.okx_client.get_ticker, symbol)
                 if not ticker:
                     continue
 
@@ -236,7 +236,7 @@ class BlackSwanProtection:
             return
 
         current_vol = np.std(returns) * np.sqrt(len(returns))
-        avg_abs_return = np.mean([abs(r) for r in returns])
+        np.mean([abs(r) for r in returns])
 
         btc_vol_threshold = self._btc_volatility_spike_pct
 

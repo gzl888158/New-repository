@@ -410,7 +410,7 @@ class EfficientFrontier:
             expected_returns, cov_matrix, "min_variance", constraints
         )
 
-        max_ret = float(np.max(expected_returns))
+        float(np.max(expected_returns))
         # 最大收益组合就是全仓最高收益策略（受约束限制）
         constraints = constraints or {}
         max_single = constraints.get("max_single_weight", 0.30)
@@ -1058,7 +1058,7 @@ class DiversificationOptimizer:
         """核心优化入口"""
         async with self._lock:
             result = self._optimize_impl(returns, method, constraints)
-            elapsed = time.perf_counter() - time.perf_counter()  # 由调用方决定
+            time.perf_counter() - time.perf_counter()  # 由调用方决定
             self._last_result = result
             self._optimization_count += 1
             self._save_state()

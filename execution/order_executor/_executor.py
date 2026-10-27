@@ -1014,6 +1014,50 @@ class OrderExecutor(
         order_data["quantity"] = new_quantity
         return new_quantity
 
+    def _record_successful_submit(self, order_data: Dict[str, Any], symbol: str, direction: str,
+                                  pos_side: str, side: str, order_type: str, signal_type: str,
+                                  strategy_name: str, quantity: float, price: float, leverage: int,
+                                  is_close_signal: bool, clordid: str, exchange_order_id: str,
+                                  slippage_offset_applied: float):
+        """下单成功后的记录/落盘：事件、幂等键、活跃订单、pending 落盘。"""
+        logger.info(f"Order executed: {exchange_order_id}, {direction} {symbol} @ {price:.4f}")
+        self._reset_symbol_fail(symbol, strategy_name)
+        if not is_close_signal:
+            self._record_open_accepted(strategy_name)
+
+        self._publish_event(EventType.ORDER_PLACED, {
+            "symbol": symbol,
+            "exchange_order_id": exchange_order_id,
+            "direction": direction,
+            "pos_side": pos_side,
+            "side": side,
+            "order_type": order_type,
+            "signal_type": signal_type,
+            "strategy_name": strategy_name,
+            "quantity": quantity,
+            "price": price,
+            "leverage": leverage,
+            "reduce_only": is_close_signal,
+            "trace_id": order_data.get("trace_id", ""),
+        })
+
+        if self._idempotency_enabled and clordid:
+            self._record_idempotency_key(clordid, exchange_order_id)
+
+        self._active_orders[exchange_order_id] = {
+            **order_data,
+            "status": "pending",
+            "exchange_order_id": exchange_order_id,
+            "filled_price": 0,
+            "create_time": datetime.now(),
+            "slippage_offset_applied": slippage_offset_applied,
+            "clOrdId": clordid,
+            "reduce_only": is_close_signal,
+        }
+
+        self._persist_active_order(exchange_order_id, self._active_orders[exchange_order_id])
+        self._persist_order_pending(order_data, exchange_order_id)
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1656,48 +1700,11 @@ class OrderExecutor(
             exchange_order_id = result.get("ordId", "") if isinstance(result, dict) and not is_failed else ""
 
             if not is_failed and exchange_order_id:
-                logger.info(f"Order executed: {exchange_order_id}, {direction} {symbol} @ {price:.4f}")
-                self._reset_symbol_fail(symbol, strategy_name)  # 成功后重置失败计数
-                if not is_close_signal:
-                    self._record_open_accepted(strategy_name)
-
-                # P1 埋点：下单成功 → 发布 ORDER_PLACED 事件（事件溯源落盘）
-                self._publish_event(EventType.ORDER_PLACED, {
-                    "symbol": symbol,
-                    "exchange_order_id": exchange_order_id,
-                    "direction": direction,
-                    "pos_side": pos_side,
-                    "side": side,
-                    "order_type": order_type,
-                    "signal_type": signal_type,
-                    "strategy_name": strategy_name,
-                    "quantity": quantity,
-                    "price": price,
-                    "leverage": leverage,
-                    "reduce_only": is_close_signal,
-                    "trace_id": order_data.get("trace_id", ""),
-                })
-
-                # 记录幂等键
-                if self._idempotency_enabled and clordid:
-                    self._record_idempotency_key(clordid, exchange_order_id)
-
-                self._active_orders[exchange_order_id] = {
-                    **order_data,
-                    "status": "pending",
-                    "exchange_order_id": exchange_order_id,
-                    "filled_price": 0,
-                    "create_time": datetime.now(),
-                    "slippage_offset_applied": slippage_offset_applied,  # 滑点优化记录
-                    "clOrdId": clordid,  # 幂等键
-                    "reduce_only": is_close_signal,  # P1 埋点修正：持久化正确平仓标记，供成交埋点发布平仓事件
-                }
-
-                # 方案A：活跃订单落盘（fill 回执丢失根因修复）
-                self._persist_active_order(exchange_order_id, self._active_orders[exchange_order_id])
-
-                # 订单受理（INIT → PENDING）落盘 + 回填交易所 order_id（重启挂单丢失修复）
-                self._persist_order_pending(order_data, exchange_order_id)
+                self._record_successful_submit(
+                    order_data, symbol, direction, pos_side, side, order_type, signal_type,
+                    strategy_name, quantity, price, leverage, is_close_signal, clordid,
+                    exchange_order_id, slippage_offset_applied,
+                )
 
                 try:
                     await self._lifecycle_manager.set_exchange_order_id(order_id, exchange_order_id)

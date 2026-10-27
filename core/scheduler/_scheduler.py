@@ -612,6 +612,51 @@ class TradingScheduler(
         if self.scalping_strategy and hasattr(self.scalping_strategy, 'set_sqlite_storage'):
             self.scalping_strategy.set_sqlite_storage(self.sqlite_storage)
 
+    def _init_portfolio_and_risk_budget(self):
+        """初始化资金分配代理、组合优化、动态分配、相关性/分散化/再平衡、风险预算引擎。"""
+        self.allocation_agent = AllocationAgent(self.config, self.trade_journal, self.profit_optimizer, self.account_manager)
+        if self.agent_learning_memory is not None:
+            self.allocation_agent.set_learning_memory(self.agent_learning_memory)
+        if self.strategy_manager is not None:
+            self.allocation_agent.set_strategy_manager(self.strategy_manager)
+        self.allocation_agent.set_adaptive_controller(self.adaptive_controller)
+        logger.info("AllocationAgent initialized for dynamic capital allocation")
+
+        # P0: 初始化策略组合优化引擎（MPT优化、相关性矩阵、VaR、绩效归因、策略组合模板）
+        self.portfolio_optimizer = get_portfolio_optimizer(self.config)
+        # 将 PortfolioOptimizer 与 AllocationAgent 关联
+        self.allocation_agent.set_portfolio_optimizer(self.portfolio_optimizer)
+
+        # P0: 初始化动态资金分配引擎（三级资金池、Kelly公式、优先级瀑布）
+        self.dynamic_allocator = get_dynamic_allocator(self.config)
+        self.allocation_agent.set_dynamic_allocator(self.dynamic_allocator)
+        self.capital_adaptive_allocator.set_strategy_allocation_provider(
+            self.dynamic_allocator.get_strategy_allocations
+        )
+        self.capital_adaptive_allocator.set_strategy_risk_budget_provider(
+            self.adaptive_controller.get_risk_budget_status
+        )
+        logger.info("DynamicAllocator initialized and injected into AllocationAgent")
+
+        # ── 策略协同系统：相关性分析、分散化优化、组合再平衡（需在 RiskBudgetEngine 之前初始化）──
+        self.strategy_correlation = StrategyCorrelationAnalyzer(self.config)
+        logger.info("StrategyCorrelationAnalyzer initialized for strategy correlation analysis")
+
+        self.diversification_optimizer = DiversificationOptimizer(self.config)
+        logger.info("DiversificationOptimizer initialized for portfolio diversification optimization")
+
+        self.portfolio_rebalancer = PortfolioRebalancer(self.config)
+        logger.info("PortfolioRebalancer initialized for portfolio rebalancing management")
+
+        # P0: 初始化风险预算引擎（风险分解、风险平价、RAPM、动态预算调整）
+        self.risk_budget_engine = get_risk_budget_engine(self.config)
+        self.risk_budget_engine.set_portfolio_optimizer(self.portfolio_optimizer)
+        self.risk_budget_engine.set_correlation_analyzer(self.strategy_correlation)
+        self.risk_budget_engine.set_diversification_optimizer(self.diversification_optimizer)
+        logger.info("RiskBudgetEngine initialized for risk budget allocation")
+
+        logger.info("PortfolioOptimizer initialized for portfolio-level optimization")
+
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self.position_manager = None
@@ -630,48 +675,7 @@ class TradingScheduler(
 
         self._init_strategy_manager()
 
-        self.allocation_agent = AllocationAgent(config, self.trade_journal, self.profit_optimizer, self.account_manager)
-        if self.agent_learning_memory is not None:
-            self.allocation_agent.set_learning_memory(self.agent_learning_memory)
-        if self.strategy_manager is not None:
-            self.allocation_agent.set_strategy_manager(self.strategy_manager)
-        self.allocation_agent.set_adaptive_controller(self.adaptive_controller)
-        logger.info("AllocationAgent initialized for dynamic capital allocation")
-
-        # P0: 初始化策略组合优化引擎（MPT优化、相关性矩阵、VaR、绩效归因、策略组合模板）
-        self.portfolio_optimizer = get_portfolio_optimizer(config)
-        # 将 PortfolioOptimizer 与 AllocationAgent 关联
-        self.allocation_agent.set_portfolio_optimizer(self.portfolio_optimizer)
-
-        # P0: 初始化动态资金分配引擎（三级资金池、Kelly公式、优先级瀑布）
-        self.dynamic_allocator = get_dynamic_allocator(config)
-        self.allocation_agent.set_dynamic_allocator(self.dynamic_allocator)
-        self.capital_adaptive_allocator.set_strategy_allocation_provider(
-            self.dynamic_allocator.get_strategy_allocations
-        )
-        self.capital_adaptive_allocator.set_strategy_risk_budget_provider(
-            self.adaptive_controller.get_risk_budget_status
-        )
-        logger.info("DynamicAllocator initialized and injected into AllocationAgent")
-
-        # ── 策略协同系统：相关性分析、分散化优化、组合再平衡（需在 RiskBudgetEngine 之前初始化）──
-        self.strategy_correlation = StrategyCorrelationAnalyzer(config)
-        logger.info("StrategyCorrelationAnalyzer initialized for strategy correlation analysis")
-
-        self.diversification_optimizer = DiversificationOptimizer(config)
-        logger.info("DiversificationOptimizer initialized for portfolio diversification optimization")
-
-        self.portfolio_rebalancer = PortfolioRebalancer(config)
-        logger.info("PortfolioRebalancer initialized for portfolio rebalancing management")
-
-        # P0: 初始化风险预算引擎（风险分解、风险平价、RAPM、动态预算调整）
-        self.risk_budget_engine = get_risk_budget_engine(config)
-        self.risk_budget_engine.set_portfolio_optimizer(self.portfolio_optimizer)
-        self.risk_budget_engine.set_correlation_analyzer(self.strategy_correlation)
-        self.risk_budget_engine.set_diversification_optimizer(self.diversification_optimizer)
-        logger.info("RiskBudgetEngine initialized for risk budget allocation")
-
-        logger.info("PortfolioOptimizer initialized for portfolio-level optimization")
+        self._init_portfolio_and_risk_budget()
 
         self.market_data_service = MarketDataService(config, self.okx_client, self.redis_cache, alert_manager=self.alert_manager)
         logger.info("MarketDataService initialized for robust market data ingestion")

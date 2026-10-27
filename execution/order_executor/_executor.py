@@ -1346,6 +1346,36 @@ class OrderExecutor(
         attempt = await self._order_queue.get_order_attempts(order_id)
         await self._retry_order(order_data, attempt + 1)
 
+    async def _handle_quantity_below_lot(self, order_data: Dict[str, Any], symbol: str,
+                                        direction: str, strategy_name: str, order_id: str):
+        """place_order 返回 None（数量低于最小手数）：不可重试，直接标记失败。"""
+        logger.warning(
+            f"Order rejected: {direction} {symbol} quantity below minimum lot size, "
+            f"skipping retry (insufficient position sizing)"
+        )
+        self._record_symbol_fail(symbol, "quantity_below_lot", strategy_name)
+        await self._lifecycle_manager.record_error(
+            order_id, "QUANTITY_BELOW_LOT", "quantity below minimum lot size"
+        )
+        await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+        if order_id:
+            await self._order_queue.update_order_status(order_id, "failed")
+        self._persist_order_rejected(order_data)
+
+    async def _handle_execution_exception(self, order_data: Dict[str, Any], symbol: str,
+                                          strategy_name: str, order_id: str, e: Exception):
+        """下单执行异常兜底：熔断计数 + 失败落盘 + 按错误类型重试。"""
+        logger.error(f"Error executing order: {e}")
+        self._record_symbol_fail(symbol, "exception", strategy_name)
+        await self._circuit_breaker_record_failure(symbol, f"exception: {e}")
+        await self._lifecycle_manager.record_error(order_id, "EXCEPTION", str(e))
+        await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+        if order_id:
+            await self._order_queue.update_order_status(order_id, "failed")
+        attempt = await self._order_queue.get_order_attempts(order_id)
+        err_type = self._classify_error("", str(e))
+        await self._retry_order(order_data, attempt + 1, err_type)
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -2054,18 +2084,9 @@ class OrderExecutor(
                 # place_order 返回 None 的唯一场景：数量低于 lot size（round_quantity_to_lot 返回 <=0）
                 # 该情况不可重试（重试数量不变），直接标记失败避免反复无效重试
                 if result is None:
-                    logger.warning(
-                        f"Order rejected: {direction} {symbol} quantity below minimum lot size, "
-                        f"skipping retry (insufficient position sizing)"
+                    await self._handle_quantity_below_lot(
+                        order_data, symbol, direction, strategy_name, order_id
                     )
-                    self._record_symbol_fail(symbol, "quantity_below_lot", strategy_name)
-                    await self._lifecycle_manager.record_error(
-                        order_id, "QUANTITY_BELOW_LOT", "quantity below minimum lot size"
-                    )
-                    await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-                    if order_id:
-                        await self._order_queue.update_order_status(order_id, "failed")
-                    self._persist_order_rejected(order_data)
                     return
 
                 # 解析错误码（place_order 现在返回包含 sCode 的 dict）
@@ -2108,17 +2129,5 @@ class OrderExecutor(
             await self._handle_order_timeout(order_data, symbol, strategy_name, order_id)
 
         except Exception as e:
-            logger.error(f"Error executing order: {e}")
-            self._record_symbol_fail(symbol, "exception", strategy_name)
-
-            # P0-熔断器：异常也计入失败
-            await self._circuit_breaker_record_failure(symbol, f"exception: {e}")
-
-            await self._lifecycle_manager.record_error(order_id, "EXCEPTION", str(e))
-            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
-            attempt = await self._order_queue.get_order_attempts(order_id)
-            err_type = self._classify_error("", str(e))
-            await self._retry_order(order_data, attempt + 1, err_type)
+            await self._handle_execution_exception(order_data, symbol, strategy_name, order_id, e)
 

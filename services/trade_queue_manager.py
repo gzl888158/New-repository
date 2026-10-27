@@ -5,7 +5,7 @@
 import asyncio
 import heapq
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, Any, Optional, List, Tuple
 from collections import deque
 from loguru import logger
@@ -28,14 +28,14 @@ class SignalQueue:
         async with self._lock:
             key = self._make_dedup_key(signal)
             now = time.time()
-            
+
             if key in self._dedup_cache and now - self._dedup_cache[key] < self._dedup_window:
                 self._rejected += 1
                 return False
-            
+
             self._dedup_cache[key] = now
             self._cleanup_dedup_cache(now)
-            
+
             self._queue.append(signal)
             self._processed += 1
             return True
@@ -91,16 +91,16 @@ class EnhancedOrderQueue:
             "grid": 4,
             "arbitrage": 5,
         }
-        
+
         self._main_queue: List[Tuple] = []
         self._urgent_queue: List[Tuple] = []
         self._order_cache: Dict[str, Dict[str, Any]] = {}
         self._lock = asyncio.Lock()
         self._order_id_counter = 0
-        
+
         self._max_queue_size = config.get("trading", {}).get("max_queue_size", 1000)
         self._max_urgent_size = config.get("trading", {}).get("max_urgent_size", 100)
-        
+
         self._total_added = 0
         self._total_executed = 0
         self._total_cancelled = 0
@@ -110,16 +110,16 @@ class EnhancedOrderQueue:
         """计算动态优先级"""
         strategy = order_data.get("strategy_name", "grid")
         signal_type = order_data.get("signal_type", "").lower()
-        
+
         if "stop" in signal_type or "loss" in signal_type or "liquidation" in signal_type:
             return self._base_priorities["stop_loss"]
-        
+
         base = self._base_priorities.get(strategy, 4)
-        
+
         confidence = order_data.get("confidence", 0.5)
         if confidence > 0.8:
             base = max(0, base - 1)
-        
+
         return base
 
     def _is_urgent(self, order_data: Dict[str, Any]) -> bool:
@@ -139,22 +139,22 @@ class EnhancedOrderQueue:
             if len(self._main_queue) + len(self._urgent_queue) >= self._max_queue_size + self._max_urgent_size:
                 logger.error("Order queue full, rejecting order")
                 raise RuntimeError("Order queue full")
-            
+
             order_id = f"ORD{int(time.time() * 1000)}{self._order_id_counter:04d}"
             self._order_id_counter += 1
             self._total_added += 1
-            
+
             priority = self._compute_priority(order_data)
             is_urgent = self._is_urgent(order_data)
             seq = self._total_added
-            
+
             entry = (priority, seq, order_id, order_data)
-            
+
             if is_urgent:
                 heapq.heappush(self._urgent_queue, entry)
             else:
                 heapq.heappush(self._main_queue, entry)
-            
+
             self._order_cache[order_id] = {
                 **order_data,
                 "order_id": order_id,
@@ -164,7 +164,7 @@ class EnhancedOrderQueue:
                 "create_time": datetime.now().isoformat(),
                 "attempts": 0,
             }
-            
+
             logger.info(f"Order {order_id} added, strategy={order_data.get('strategy_name')}, priority={priority}, urgent={is_urgent}")
             return order_id
 
@@ -177,13 +177,13 @@ class EnhancedOrderQueue:
                 priority, _, order_id, order_data = heapq.heappop(self._main_queue)
             else:
                 return None
-            
+
             if order_id in self._order_cache:
                 self._order_cache[order_id]["status"] = "executing"
                 self._order_cache[order_id]["start_time"] = datetime.now().isoformat()
                 self._order_cache[order_id]["attempts"] += 1
                 self._total_executed += 1
-            
+
             order_data["order_id"] = order_id
             order_data["priority"] = priority
             return order_data
@@ -199,10 +199,10 @@ class EnhancedOrderQueue:
                     priority, _, order_id, order_data = heapq.heappop(self._main_queue)
                 else:
                     break
-                
+
                 if order_id in self._order_cache:
                     self._order_cache[order_id]["status"] = "executing"
-                
+
                 order_data["order_id"] = order_id
                 batch.append(order_data)
             return batch
@@ -214,7 +214,7 @@ class EnhancedOrderQueue:
             self._urgent_queue = [(p, s, oid, od) for p, s, oid, od in self._urgent_queue if oid != order_id]
             heapq.heapify(self._main_queue)
             heapq.heapify(self._urgent_queue)
-            
+
             if order_id in self._order_cache:
                 self._order_cache[order_id]["status"] = "cancelled"
                 self._order_cache[order_id]["cancel_time"] = datetime.now().isoformat()
@@ -246,11 +246,11 @@ class EnhancedOrderQueue:
                         expired_ids.append(order_id)
                 except Exception:
                     continue
-            
+
             for order_id in expired_ids:
                 await self.cancel_order(order_id)
                 self._total_expired += 1
-            
+
             return len(expired_ids)
 
     def get_order(self, order_id: str) -> Optional[Dict[str, Any]]:

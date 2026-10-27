@@ -99,45 +99,26 @@ class RegimeGate:
         self._whitelist_provider = whitelist_provider
         self._config = config or {}
         # 放开 L0：range_bound 下 trend 跟随类凭高置信度突破信号放行（可配置开关）
-        self._range_trend_allow_high_confidence = self._config.get(
-            "range_bound_trend_allow_high_confidence", True
-        )
-        self._range_trend_confidence_threshold = self._config.get(
-            "range_bound_trend_confidence_threshold", 0.60
-        )
+        self._range_trend_allow_high_confidence = self._config.get("range_bound_trend_allow_high_confidence", True)
+        self._range_trend_confidence_threshold = self._config.get("range_bound_trend_confidence_threshold", 0.60)
         # 趋势行情下均值回归策略（grid/scalping/spot_*）顺趋势方向放行开关：
         # 小账户资金利用率优化——趋势 regime 不再一刀切禁用均值回归，仅拦截逆势方向。
-        self._trend_mr_allow_with_trend = self._config.get(
-            "trend_regime_mean_reversion_allow_with_trend", True
-        )
-        # trend 策略逆势开仓拒绝的币种级趋势强度阈值：仅当 |strength| >= 该阈值时，
-        # 逆势开仓（bearish 做多 / bullish 做空）才硬拒；弱趋势下不拦截（交给后续
-        # 置信度/风控裁决），避免误杀反转初期信号。原为硬编码 0.6。
-        self._trend_counter_direction_strength = safe_float(self._config.get(
-            "trend_counter_direction_strength", 0.6
-        ), 0.6)
-        self._reversal_probability_threshold = safe_float(self._config.get(
-            "reversal_probability_threshold", 0.65
-        ), 0.65)
-        self._reversal_signal_confidence_threshold = safe_float(self._config.get(
-            "reversal_signal_confidence_threshold", 0.70
-        ), 0.70)
-        self._adaptive_agi_confidence_threshold = safe_float(self._config.get(
-            "adaptive_agi_override_confidence_threshold", 0.75
-        ), 0.75)
-        self._adaptive_agi_max_regime_age_seconds = safe_float(self._config.get(
-            "adaptive_agi_max_regime_age_seconds", 300.0
-        ), 300.0)
-        # 震荡磨损事前防护：range_bound 下均值回归策略开仓前，校验币种 24h 振幅
-        # 是否足以覆盖开仓成本（双边 taker 0.1% + 滑点 + 点差 ≈ 0.18%）。振幅低于
-        # 成本安全倍数时，窄幅震荡开仓必然被手续费磨损，源头拒绝，而非等磨损发生后
-        # 由事后 WTI 统计兜底。
-        self._range_bound_vol_check_enabled = self._config.get(
-            "range_bound_volatility_check_enabled", True
-        )
-        self._range_bound_min_volatility = safe_float(self._config.get(
-            "range_bound_min_volatility", 0.005
-        ), 0.005)
+        self._trend_mr_allow_with_trend = self._config.get("trend_regime_mean_reversion_allow_with_trend", True)
+        # trend 策略逆势开仓拒绝的币种级趋势强度阈值：仅当 |strength| >= 该阈值时，逆势开仓
+        # （bearish 做多 / bullish 做空）才硬拒；弱趋势下不拦截（交给后续置信度/风控裁决）。
+        self._trend_counter_direction_strength = safe_float(self._config.get("trend_counter_direction_strength", 0.6), 0.6)
+        self._reversal_probability_threshold = safe_float(self._config.get("reversal_probability_threshold", 0.65), 0.65)
+        self._reversal_signal_confidence_threshold = safe_float(self._config.get("reversal_signal_confidence_threshold", 0.70), 0.70)
+        self._adaptive_agi_confidence_threshold = safe_float(self._config.get("adaptive_agi_override_confidence_threshold", 0.75), 0.75)
+        self._adaptive_agi_max_regime_age_seconds = safe_float(self._config.get("adaptive_agi_max_regime_age_seconds", 300.0), 300.0)
+        # 阶段3 AGI 穿透开放：显式启用后，主力策略（trend/grid/scalping/spot_*/arbitrage）在
+        # trend/range/reversal 三档可凭同一份新鲜 AGI 证据穿透确定性否决；crisis 档不开放（只平不开）。
+        self._agi_override_scope_enabled = bool(self._config.get("adaptive_agi_override_strategy_scope_enabled", False))
+        # 震荡磨损事前防护：range_bound 下均值回归策略开仓前，校验币种 24h 振幅是否足以覆盖开仓
+        # 成本（双边 taker 0.1% + 滑点 + 点差 ≈ 0.18%）；振幅低于安全倍数时窄幅震荡开仓必然被
+        # 手续费磨损，源头拒绝，而非等磨损发生后由事后 WTI 统计兜底。
+        self._range_bound_vol_check_enabled = self._config.get("range_bound_volatility_check_enabled", True)
+        self._range_bound_min_volatility = safe_float(self._config.get("range_bound_min_volatility", 0.005), 0.005)
         # 币种级行情新鲜度门控：门控默认只消费基准币种（BTC）regime 的 data_stale，
         # 目标币种采集失败时其 regime 标签仍是上一次成功采集的陈旧读数，据此放行会产生
         # 下游必然否决的信号（零开单 + 白耗周期）。开启后按币种粒度补齐新鲜度，任一来源
@@ -295,6 +276,14 @@ class RegimeGate:
             f"model={authorization.agi_model_version or 'unknown'})"
         )
 
+    def _agi_scope_pass(self, regime: str, strategy_name: str, regime_info: Dict[str, Any], direction: str, authorization: Optional[GateAuthorization]) -> Optional[GateResult]:
+        """阶段3 AGI 穿透：开关开启时，主力策略凭同一份新鲜 AGI 证据穿透本档确定性否决。"""
+        if self._agi_override_scope_enabled:
+            reason = self._adaptive_agi_override_reason(regime_info, direction, direction, authorization)
+            if reason:
+                return GateResult(True, f"{regime} regime allows {strategy_name} via {reason}", regime=regime)
+        return None
+
     def evaluate(
         self,
         symbol: str,
@@ -352,12 +341,10 @@ class RegimeGate:
                     return GateResult(True, f"trend_bullish allows mean-reversion {strategy_name} long", regime=regime)
                 if regime == "trend_bearish" and direction_key == "short":
                     return GateResult(True, f"trend_bearish allows mean-reversion {strategy_name} short", regime=regime)
-                return GateResult(
-                    False,
-                    f"trend regime blocks counter-trend mean-reversion {strategy_name} {direction}",
-                    regime=regime,
-                    action="reject",
-                )
+                scope = self._agi_scope_pass(regime, strategy_name, regime_info, direction_key, authorization)
+                if scope:
+                    return scope
+                return GateResult(False, f"trend regime blocks counter-trend mean-reversion {strategy_name} {direction}", regime=regime, action="reject")
 
             if strategy_key not in (TREND_FOLLOWING_STRATEGIES | MEAN_REVERSION_STRATEGIES):
                 expected_direction = "long" if regime == "trend_bullish" else "short"
@@ -429,12 +416,10 @@ class RegimeGate:
                     return GateResult(False, "reversal direction unconfirmed; mean-reversion or adaptive+AGI confirmed opens allowed", regime=regime, action="reject")
 
                 if direction_key != reversal_direction:
-                    return GateResult(
-                        False,
-                        "reversal open requires explicit matching direction confirmation",
-                        regime=regime,
-                        action="reject",
-                    )
+                    scope = self._agi_scope_pass(regime, strategy_name, regime_info, direction_key, authorization)
+                    if scope:
+                        return scope
+                    return GateResult(False, "reversal open requires explicit matching direction confirmation", regime=regime, action="reject")
 
                 if strategy_key in MEAN_REVERSION_STRATEGIES:
                     return GateResult(
@@ -482,19 +467,21 @@ class RegimeGate:
                         f"{regime} regime allows adaptive strategy {strategy_name}: {override_reason}",
                         regime=regime,
                     )
-                return GateResult(False, f"breakout/breakdown regime blocks {strategy_name} mean-reversion", regime=regime, action="reject")
+                return GateResult(False, f"{regime} regime blocks {strategy_name} mean-reversion", regime=regime, action="reject")
             return GateResult(True, f"breakout-like regime {regime} allows {strategy_name}", regime=regime)
 
         if regime in RANGE_REGIMES:
             if strategy_key in TREND_FOLLOWING_STRATEGIES:
-                if self._range_trend_allow_high_confidence and confidence >= self._range_trend_confidence_threshold:
-                    return GateResult(
-                        True,
-                        f"range regime: {strategy_name} high-confidence breakout allowed "
-                        f"(confidence={confidence:.2f} >= {self._range_trend_confidence_threshold:.2f})",
-                        regime=regime,
-                    )
-                return GateResult(False, f"range regime blocks {strategy_name}", regime=regime, action="reject")
+                try: sd = (self._regime_engine.get_symbol_regime(symbol) if self._regime_engine else {}) or {}
+                except Exception: sd = {}
+                sym_regime, sym_strength = self._normalize_regime(sd.get("regime")), safe_float(sd.get("strength"), 0.0)
+                aligned = sym_strength >= self._trend_counter_direction_strength and ((sym_regime == "trend_bearish" and direction_key == "short") or (sym_regime == "trend_bullish" and direction_key == "long"))
+                if aligned or (self._range_trend_allow_high_confidence and confidence >= self._range_trend_confidence_threshold):
+                    return GateResult(True, f"range regime: {strategy_name} allowed (sym={sym_regime}@{sym_strength:.2f}, conf={confidence:.2f})", regime=regime)
+                scope = self._agi_scope_pass(regime, strategy_name, regime_info, direction_key, authorization)
+                if scope:
+                    return scope
+                return GateResult(False, f"range regime blocks {strategy_name} (sym={sym_regime}@{sym_strength:.2f})", regime=regime, action="reject")
 
             if strategy_key in MEAN_REVERSION_STRATEGIES:
                 if self._range_bound_vol_check_enabled:
@@ -513,6 +500,6 @@ class RegimeGate:
         if regime in HIGH_RISK_REGIMES:
             if strategy_key in TREND_FOLLOWING_STRATEGIES:
                 return GateResult(True, f"high-risk regime: {strategy_name} allowed (sizing reduced elsewhere)", regime=regime)
-            return GateResult(False, f"high-risk regime blocks {strategy_name} opens", regime=regime, action="reject")
+            return GateResult(False, f"high-risk regime {regime} blocks {strategy_name} {direction} ({symbol})", regime=regime, action="reject")
 
         return GateResult(True, f"regime {regime} not gated", regime=regime)

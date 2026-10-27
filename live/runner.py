@@ -13,14 +13,13 @@ import copy
 import json
 import os
 import signal
-import sys
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
 from live._base import (
-    safe_float, safe_int, safe_div, safe_finite,
+    safe_float, safe_finite,
     _sanitize_for_json, safe_json_dumps,
 )
 

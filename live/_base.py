@@ -1,6 +1,7 @@
-"""live 包内部共享工具：类型安全 + 数值清洗 + JSON 安全（与 eval/visualize/utils 保持一致）。
+"""live 包内部共享工具：类型安全 + 数值清洗 + JSON 安全。
 
-不依赖 eval/visualize，避免循环导入。
+safe_float / safe_finite 统一来自 utils.helpers（唯一源）；safe_int / safe_div 因
+live 侧语义（bool 直通、坏分子降级）不同而保留本地实现，避免改变既有行为。
 """
 from __future__ import annotations
 
@@ -8,18 +9,7 @@ import json
 import math
 from typing import Any
 
-
-def safe_float(value: Any, default: float = 0.0) -> float:
-    """安全转换为 float，None / 非法字符串 / NaN / Inf 一律回退 default。"""
-    try:
-        if value is None:
-            return float(default)
-        v = float(value)
-        if math.isnan(v) or math.isinf(v):
-            return float(default)
-        return v
-    except (TypeError, ValueError):
-        return float(default)
+from utils.helpers import safe_finite, safe_float  # noqa: F401  唯一源，live.__init__ 仍可 re-export
 
 
 def safe_int(value: Any, default: int = 0) -> int:
@@ -47,17 +37,6 @@ def safe_div(numerator: Any, denominator: Any, default: float = 0.0) -> float:
     if math.isnan(result) or math.isinf(result):
         return float(default)
     return result
-
-
-def safe_finite(value: float, default: float = 0.0) -> float:
-    """返回有限值，否则 default。"""
-    try:
-        v = float(value)
-        if math.isnan(v) or math.isinf(v):
-            return float(default)
-        return v
-    except (TypeError, ValueError):
-        return float(default)
 
 
 def _to_finite(value: Any, default: float = 0.0) -> float:

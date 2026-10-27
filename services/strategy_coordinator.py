@@ -3,10 +3,9 @@
 统一管理中心：策略间通信、状态同步、冲突检测、资金协调、组合风险评估。
 """
 import asyncio
-import time
 from datetime import datetime
 from enum import Enum
-from typing import Dict, Any, Optional, List, Set, Tuple
+from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
 from utils.helpers import safe_float, safe_finite, safe_div
@@ -40,33 +39,33 @@ class StrategyCoordinator:
         self._trade_journal = trade_journal
         self._regime_engine = regime_engine
         self._adaptive_controller = adaptive_controller
-        
+
         # 注册的策略实例
         self._strategies: Dict[str, Any] = {}
-        
+
         # 策略状态
         self._strategy_states: Dict[str, StrategyState] = {}
         self._strategy_last_heartbeat: Dict[str, datetime] = {}
-        
+
         # 策略持仓快照 {strategy_name: {symbol: position_info}}
         self._strategy_positions: Dict[str, Dict[str, Dict[str, Any]]] = {}
-        
+
         # 策略信号历史 {strategy_name: [signal_records]}
         self._strategy_signals: Dict[str, List[Dict[str, Any]]] = {}
-        
+
         # 冲突规则配置
         self._conflict_rules = config.get("coordination", {}).get("conflict_rules", {})
         self._opposite_direction_timeout = self._conflict_rules.get("opposite_direction_timeout", 120)
         self._same_symbol_max_strategies = self._conflict_rules.get("same_symbol_max_strategies", 3)
         self._min_signal_interval = self._conflict_rules.get("min_signal_interval", 30)
-        
+
         # 协同触发规则
         self._trigger_rules = config.get("coordination", {}).get("trigger_rules", {})
-        
+
         # 资金池
         self._capital_pool: Dict[str, float] = {}
         self._capital_locks: Dict[str, asyncio.Lock] = {}
-        
+
         # 组合风险
         self._portfolio_risk: Dict[str, Any] = {
             "total_exposure": 0.0,
@@ -76,15 +75,15 @@ class StrategyCoordinator:
             "correlation_risk": 0.0,
             "last_update": None,
         }
-        
+
         # 消息总线
         self._message_bus: asyncio.Queue = asyncio.Queue(maxsize=1000)
         self._subscribers: Dict[str, List[callable]] = {}
-        
+
         # 监控循环
         self._running = False
         self._heartbeat_interval = 30
-        
+
         logger.info("StrategyCoordinator initialized")
 
     # ===================== 策略注册与管理 =====================
@@ -93,17 +92,17 @@ class StrategyCoordinator:
         """注册策略实例"""
         if name in self._strategies:
             logger.warning(f"Strategy {name} already registered, replacing")
-        
+
         self._strategies[name] = strategy_instance
         self._strategy_states[name] = StrategyState.IDLE
         self._strategy_positions[name] = {}
         self._strategy_signals[name] = []
         self._capital_locks[name] = asyncio.Lock()
-        
+
         # 注入协调器到策略实例
         if hasattr(strategy_instance, "set_coordinator"):
             strategy_instance.set_coordinator(self)
-        
+
         logger.info(f"Strategy registered: {name}")
         return True
 
@@ -111,13 +110,13 @@ class StrategyCoordinator:
         """注销策略实例"""
         if name not in self._strategies:
             return False
-        
+
         del self._strategies[name]
         del self._strategy_states[name]
         del self._strategy_positions[name]
         del self._strategy_signals[name]
         del self._capital_locks[name]
-        
+
         logger.info(f"Strategy unregistered: {name}")
         return True
 
@@ -126,7 +125,7 @@ class StrategyCoordinator:
         old_state = self._strategy_states.get(name)
         self._strategy_states[name] = state
         self._strategy_last_heartbeat[name] = datetime.now()
-        
+
         if old_state != state:
             logger.info(f"Strategy {name} state: {old_state.value if old_state else 'none'} -> {state.value}")
             self._broadcast_message("state_change", {
@@ -162,12 +161,12 @@ class StrategyCoordinator:
             "confidence": signal_data.get("confidence", 0.5),
             "signal_type": signal_data.get("signal_type", ""),
         }
-        
+
         self._strategy_signals[strategy_name].append(record)
-        
+
         if len(self._strategy_signals[strategy_name]) > 200:
             self._strategy_signals[strategy_name] = self._strategy_signals[strategy_name][-200:]
-        
+
         self._broadcast_message("signal", {
             "strategy": strategy_name,
             "signal": record,
@@ -176,7 +175,7 @@ class StrategyCoordinator:
     def get_unified_position_view(self) -> Dict[str, Dict[str, Any]]:
         """获取统一持仓视图：按标的聚合所有策略持仓"""
         unified = {}
-        
+
         for strategy_name, positions in self._strategy_positions.items():
             for symbol, pos in positions.items():
                 if symbol not in unified:
@@ -187,24 +186,24 @@ class StrategyCoordinator:
                         "strategies": [],
                         "last_update": datetime.now().isoformat(),
                     }
-                
+
                 side = pos.get("side", "long")
                 quantity = abs(safe_float(pos.get("quantity"), 0.0))
-                
+
                 if side == "long":
                     unified[symbol]["total_long"] += quantity
                     unified[symbol]["net_exposure"] += quantity
                 else:
                     unified[symbol]["total_short"] += quantity
                     unified[symbol]["net_exposure"] -= quantity
-                
+
                 unified[symbol]["strategies"].append({
                     "strategy": strategy_name,
                     "side": side,
                     "quantity": quantity,
                     "entry_price": pos.get("entry_price", 0),
                 })
-        
+
         return unified
 
     # ===================== 冲突检测与解决 =====================
@@ -214,17 +213,17 @@ class StrategyCoordinator:
         conflicts = []
         symbol = signal_data.get("symbol", "")
         direction = signal_data.get("direction", "").lower()
-        
+
         if not symbol or not direction:
             # P0: 空信号不应通过，返回冲突阻止执行
             return False, [{"type": "invalid_signal", "severity": "high", "message": "Signal missing symbol or direction"}]
-        
+
         unified = self.get_unified_position_view()
-        
+
         # 冲突1：同标的反方向持仓
         if symbol in unified:
             pos_info = unified[symbol]
-            
+
             if direction in ("buy", "long") and pos_info["total_short"] > 0:
                 # 检查是否由其他策略持有空仓
                 for strat_info in pos_info["strategies"]:
@@ -236,7 +235,7 @@ class StrategyCoordinator:
                             "related_strategy": strat_info["strategy"],
                             "symbol": symbol,
                         })
-            
+
             elif direction in ("sell", "short") and pos_info["total_long"] > 0:
                 for strat_info in pos_info["strategies"]:
                     if strat_info["side"] == "long" and strat_info["strategy"] != strategy_name:
@@ -247,7 +246,7 @@ class StrategyCoordinator:
                             "related_strategy": strat_info["strategy"],
                             "symbol": symbol,
                         })
-        
+
         # 冲突1.5：同标的同方向重叠——两个不同策略在同一币种已有同向持仓时，拒绝新信号
         if symbol in unified:
             pos_info = unified[symbol]
@@ -263,7 +262,7 @@ class StrategyCoordinator:
                             "related_strategy": strat_info["strategy"],
                             "symbol": symbol,
                         })
-        
+
         # 冲突2：同一标的策略数量过多
         if symbol in unified:
             active_strategies = {s["strategy"] for s in unified[symbol]["strategies"]}
@@ -275,7 +274,7 @@ class StrategyCoordinator:
                         "message": f"{symbol} already managed by {len(active_strategies)} strategies, max={self._same_symbol_max_strategies}",
                         "symbol": symbol,
                     })
-        
+
         # 冲突3：短时间内同一标的多信号
         recent_signals = self._get_recent_signals_for_symbol(symbol, seconds=self._min_signal_interval)
         if recent_signals:
@@ -288,7 +287,7 @@ class StrategyCoordinator:
                         "related_strategy": sig["strategy"],
                         "symbol": symbol,
                     })
-        
+
         # 冲突4：市场状态不兼容
         # P0: get_regime可能返回None，需要防御性检查
         if self._regime_engine:
@@ -296,7 +295,7 @@ class StrategyCoordinator:
             if regime is None:
                 regime = {}
             regime_type = regime.get("regime", "unknown")
-            
+
             if regime_type in ("extreme_volatility", "liquidity_crisis"):
                 # 极端市场状态下，限制网格和马丁格尔策略
                 if strategy_name in ("grid", "spot_grid", "spot_martingale"):
@@ -306,7 +305,7 @@ class StrategyCoordinator:
                         "message": f"{strategy_name} paused due to {regime_type}",
                         "symbol": symbol,
                     })
-        
+
         has_high = any(c["severity"] == "high" for c in conflicts)
         return not has_high, conflicts
 
@@ -314,52 +313,52 @@ class StrategyCoordinator:
         """获取某标的最近信号"""
         now = datetime.now()
         recent = []
-        
+
         for strategy_name, signals in self._strategy_signals.items():
             for sig in reversed(signals):
                 sig_time = datetime.fromisoformat(sig["timestamp"]) if isinstance(sig["timestamp"], str) else sig["timestamp"]
                 if (now - sig_time).total_seconds() <= seconds and sig.get("symbol") == symbol:
                     recent.append({**sig, "strategy": strategy_name})
-        
+
         return recent
 
-    def resolve_conflict(self, strategy_name: str, signal_data: Dict[str, Any], 
+    def resolve_conflict(self, strategy_name: str, signal_data: Dict[str, Any],
                          conflicts: List[Dict[str, Any]]) -> Tuple[bool, Dict[str, Any]]:
         """尝试解决冲突，返回是否允许执行和调整后的信号"""
         resolved_signal = dict(signal_data)
-        
+
         for conflict in conflicts:
             ctype = conflict.get("type", "")
             severity = conflict.get("severity", "low")
-            
+
             if ctype == ConflictType.OPPOSITE_DIRECTION.value and severity == "high":
                 # 高严重度反方向冲突：拒绝
                 logger.warning(f"Conflict rejected: {conflict.get('message', '')}")
                 return False, resolved_signal
-            
+
             elif ctype == ConflictType.SAME_DIRECTION_OVERLAP.value and severity == "high":
                 # 同向重叠冲突：拒绝，防止同一币种同一方向双重暴露
                 logger.warning(f"Same-direction overlap rejected: {conflict.get('message', '')}")
                 return False, resolved_signal
-            
+
             elif ctype == ConflictType.EXCESSIVE_EXPOSURE.value:
                 # 过度暴露：降低仓位
                 current_qty = safe_float(resolved_signal.get("quantity"), 0.0)
                 if current_qty > 0:
                     resolved_signal["quantity"] = current_qty * 0.5
                     logger.info(f"Conflict resolved: reduced quantity by 50% for {strategy_name} {resolved_signal.get('symbol')}")
-            
+
             elif ctype == ConflictType.TIMING_COLLISION.value:
                 # 时间碰撞：轻微降低仓位
                 current_qty = safe_float(resolved_signal.get("quantity"), 0.0)
                 if current_qty > 0:
                     resolved_signal["quantity"] = current_qty * 0.8
-            
+
             elif ctype == ConflictType.REGIME_INCOMPATIBLE.value:
                 # 状态不兼容：拒绝
                 logger.warning(f"Regime conflict rejected: {conflict.get('message', '')}")
                 return False, resolved_signal
-        
+
         return True, resolved_signal
 
     # ===================== 协同触发机制 =====================
@@ -371,25 +370,25 @@ class StrategyCoordinator:
         仅生成信号但未执行（被拒绝）的趋势信号不应阻挡网格。
         """
         symbol = signal_data.get("symbol", "")
-        
+
         # 规则1：趋势策略确认后，网格/马丁策略才能在该标的上开新仓
         if strategy_name in ("grid", "spot_grid", "spot_martingale"):
             # P4-1: 先检查趋势策略是否实际持有该币种仓位
             trend_positions = self._strategy_positions.get("trend", {})
             trend_has_position = symbol in trend_positions and trend_positions[symbol].get("quantity", 0) > 0
-            
+
             if not trend_has_position:
                 # 趋势策略无实际持仓，不阻挡网格信号
                 return True, "Trend strategy has no position, grid allowed"
-            
+
             trend_signals = self._get_strategy_recent_signals("trend", symbol, minutes=60)
-            
+
             if trend_signals:
                 # 趋势策略近期在该标的上有信号且有实际持仓
                 latest_trend = trend_signals[-1]
                 trend_direction = latest_trend.get("direction", "").lower()
                 signal_direction = signal_data.get("direction", "").lower()
-                
+
                 # 如果趋势方向与信号方向一致，允许
                 if trend_direction and signal_direction:
                     if (trend_direction in ("buy", "long") and signal_direction in ("buy", "long")) or \
@@ -397,26 +396,26 @@ class StrategyCoordinator:
                         return True, f"Aligned with trend strategy ({trend_direction})"
                     else:
                         return False, f"Opposes trend strategy ({trend_direction})"
-        
+
         # 规则2：套利策略需要多个策略都活跃时才启动
         if strategy_name == "arbitrage":
             active_count = sum(1 for s in self._strategy_states.values() if s == StrategyState.RUNNING)
             if active_count < 2:
                 return False, f"Arbitrage requires at least 2 active strategies, found {active_count}"
-        
+
         return True, "No collaborative restrictions"
 
     def _get_strategy_recent_signals(self, strategy_name: str, symbol: str, minutes: int = 60) -> List[Dict[str, Any]]:
         """获取策略在某标的上的近期信号"""
         now = datetime.now()
         recent = []
-        
+
         signals = self._strategy_signals.get(strategy_name, [])
         for sig in reversed(signals):
             sig_time = datetime.fromisoformat(sig["timestamp"]) if isinstance(sig["timestamp"], str) else sig["timestamp"]
             if (now - sig_time).total_seconds() <= minutes * 60 and sig.get("symbol") == symbol:
                 recent.append(sig)
-        
+
         return recent
 
     # ===================== 组合风险评估 =====================
@@ -424,18 +423,18 @@ class StrategyCoordinator:
     def _recalculate_portfolio_risk(self):
         """重新计算组合风险（输出全部 finite，JSON 安全）。"""
         unified = self.get_unified_position_view()
-        
+
         total_long = 0.0
         total_short = 0.0
         symbol_exposure = {}
-        
+
         for symbol, info in unified.items():
             long_qty = safe_float(info.get("total_long"), 0.0)
             short_qty = safe_float(info.get("total_short"), 0.0)
             net_exp = safe_float(info.get("net_exposure"), 0.0)
             total_long += long_qty
             total_short += short_qty
-            
+
             exposure = abs(net_exp)
             symbol_exposure[symbol] = {
                 "net": safe_finite(net_exp, 0.0),
@@ -443,19 +442,19 @@ class StrategyCoordinator:
                 "short": safe_finite(short_qty, 0.0),
                 "gross": safe_finite(long_qty + short_qty, 0.0),
             }
-        
+
         total_exposure = safe_finite(total_long + total_short, 0.0)
         net_exposure = safe_finite(total_long - total_short, 0.0)
-        
+
         # 计算方向集中度
         direction_exposure = {"long": safe_finite(total_long, 0.0), "short": safe_finite(total_short, 0.0)}
-        
+
         # 简单估算最大回撤（基于净暴露）
         max_dd_estimate = safe_div(abs(net_exposure), total_exposure, 0.0) if total_exposure > 0 else 0.0
-        
+
         # 相关性风险：标的相关性高的组合风险更大
         correlation_risk = safe_finite(self._estimate_correlation_risk(unified), 0.0)
-        
+
         self._portfolio_risk = {
             "total_exposure": safe_finite(total_exposure, 0.0),
             "net_exposure": safe_finite(net_exposure, 0.0),
@@ -469,19 +468,19 @@ class StrategyCoordinator:
     def _estimate_correlation_risk(self, unified: Dict[str, Dict[str, Any]]) -> float:
         """估算相关性风险（简化版：基于标的后缀分组）"""
         groups = {}
-        
+
         for symbol in unified.keys():
             base = symbol.split("-")[0] if "-" in symbol else symbol
             if base not in groups:
                 groups[base] = []
             groups[base].append(symbol)
-        
+
         # 同一基础资产有多个合约 = 高相关性风险
         risk = 0.0
         for base, symbols in groups.items():
             if len(symbols) > 1:
                 risk += (len(symbols) - 1) * 0.1
-        
+
         return min(1.0, risk)
 
     def get_portfolio_risk(self) -> Dict[str, Any]:
@@ -491,17 +490,17 @@ class StrategyCoordinator:
     def is_portfolio_risk_acceptable(self) -> Tuple[bool, str]:
         """检查组合风险是否在可接受范围内"""
         risk = self._portfolio_risk
-        
+
         max_dd_threshold = self.config.get("trading", {}).get("max_drawdown", 0.12)
         current_dd_estimate = risk.get("max_drawdown_estimate", 0)
-        
+
         if current_dd_estimate > max_dd_threshold * 0.8:
             return False, f"Portfolio drawdown estimate {current_dd_estimate:.1%}接近阈值 {max_dd_threshold:.1%}"
-        
+
         correlation_risk = risk.get("correlation_risk", 0)
         if correlation_risk > 0.5:
             return False, f"Correlation risk {correlation_risk:.1%}过高"
-        
+
         return True, "Portfolio risk acceptable"
 
     # ===================== 消息总线 =====================
@@ -513,12 +512,12 @@ class StrategyCoordinator:
             "payload": payload,
             "timestamp": datetime.now().isoformat(),
         }
-        
+
         try:
             self._message_bus.put_nowait(message)
         except asyncio.QueueFull:
             logger.warning("Message bus full, dropping message")
-        
+
         # 直接调用订阅者回调
         callbacks = self._subscribers.get(message_type, [])
         for callback in callbacks:
@@ -577,13 +576,13 @@ class StrategyCoordinator:
         """心跳监控循环"""
         while self._running:
             now = datetime.now()
-            
+
             for name, last_beat in list(self._strategy_last_heartbeat.items()):
                 if (now - last_beat).total_seconds() > self._heartbeat_interval * 2:
                     if self._strategy_states.get(name) == StrategyState.RUNNING:
                         logger.warning(f"Strategy {name} heartbeat timeout, marking as error")
                         self.set_strategy_state(name, StrategyState.ERROR)
-            
+
             await asyncio.sleep(self._heartbeat_interval)
 
     async def _message_dispatch_loop(self):
@@ -992,7 +991,7 @@ class StrategyCoordinator:
         """获取策略摘要"""
         if strategy_name not in self._strategies:
             return None
-        
+
         return {
             "name": strategy_name,
             "state": self._strategy_states.get(strategy_name, StrategyState.STOPPED).value,
@@ -1145,7 +1144,7 @@ class StrategyCoordinator:
 
 class SignalAggregationHub:
     """信号聚合中心：汇总所有策略信号，统一评估与路由"""
-    
+
     def __init__(self, config: Dict[str, Any], coordinator: Optional[StrategyCoordinator] = None):
         self._config = config
         self._coordinator = coordinator
@@ -1276,7 +1275,7 @@ class SignalAggregationHub:
 
 class PriorityScheduler:
     """优先级调度器：按策略重要性排序执行"""
-    
+
     def __init__(self, config: Dict[str, Any]):
         self._config = config
         self._priorities: Dict[str, int] = {}
@@ -1306,7 +1305,7 @@ class PriorityScheduler:
 
 class CircuitBreakerLinker:
     """熔断联动器：策略协调与全局熔断的桥梁"""
-    
+
     def __init__(self, config: Dict[str, Any], coordinator: Optional[StrategyCoordinator] = None):
         self._config = config
         self._coordinator = coordinator
@@ -1385,7 +1384,7 @@ class CircuitBreakerLinker:
 
 class StrategyHealthMonitor:
     """策略健康监控器"""
-    
+
     def __init__(self, config: Dict[str, Any]):
         self._config = config
         self._lock = asyncio.Lock()

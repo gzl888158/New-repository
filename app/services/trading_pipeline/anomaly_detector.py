@@ -35,7 +35,7 @@ class AnomalySeverity(Enum):
 
 
 class Anomaly:
-    def __init__(self, anomaly_type: AnomalyType, severity: AnomalySeverity, 
+    def __init__(self, anomaly_type: AnomalyType, severity: AnomalySeverity,
                  message: str, details: Dict[str, Any] = None):
         self.type = anomaly_type
         self.severity = severity
@@ -79,7 +79,7 @@ class AnomalyDetector(EnterpriseServiceMixin):
         for a in recent:
             key = a.type.value
             types[key] = types.get(key, 0) + 1
-        
+
         # 价格尖刺 + 成交量激增 = 极端行情警告
         if types.get("price_spike", 0) >= 2 and types.get("volume_surge", 0) >= 2:
             correlated.append(Anomaly(
@@ -88,7 +88,7 @@ class AnomalyDetector(EnterpriseServiceMixin):
                 f"Correlated anomaly: price spike + volume surge detected together",
                 {"correlated_types": ["price_spike", "volume_surge"], "counts": types}
             ))
-        
+
         # 延迟尖刺 + 订单失败率 = 系统故障警告
         if types.get("latency_spike", 0) >= 2 and types.get("order_failure", 0) >= 2:
             correlated.append(Anomaly(
@@ -97,7 +97,7 @@ class AnomalyDetector(EnterpriseServiceMixin):
                 f"Correlated anomaly: latency spike + order failure detected together",
                 {"correlated_types": ["latency_spike", "order_failure"], "counts": types}
             ))
-        
+
         return correlated
 
     def add_detector(self, name: str, detector):
@@ -169,7 +169,7 @@ class AnomalyDetector(EnterpriseServiceMixin):
     def get_anomaly_summary(self) -> Dict[str, Any]:
         severity_counts = {}
         type_counts = {}
-        
+
         for anomaly in self._anomalies:
             severity_counts[anomaly.severity.value] = severity_counts.get(anomaly.severity.value, 0) + 1
             type_counts[anomaly.type.value] = type_counts.get(anomaly.type.value, 0) + 1
@@ -189,19 +189,19 @@ class AnomalyDetector(EnterpriseServiceMixin):
         recent_5m = [a for a in self._anomalies if now - a.timestamp < timedelta(minutes=5)]
         if not recent_5m:
             return 0.0
-        
+
         severity_weights = {
             AnomalySeverity.LOW.value: 1,
             AnomalySeverity.MEDIUM.value: 5,
             AnomalySeverity.HIGH.value: 15,
             AnomalySeverity.CRITICAL.value: 30,
         }
-        
+
         score = sum(severity_weights.get(a.severity.value, 1) for a in recent_5m)
         # 关联异常加分
         correlated = sum(1 for a in recent_5m if "correlated" in a.message.lower())
         score += correlated * 10
-        
+
         return min(100.0, score)
 
     def export_metrics(self):
@@ -209,19 +209,19 @@ class AnomalyDetector(EnterpriseServiceMixin):
         try:
             from monitoring.metrics_collector import get_metrics_collector
             metrics_collector = get_metrics_collector()
-            
+
             summary = self.get_anomaly_summary()
             metrics_collector.record_metric("anomaly_detector.total_anomalies", summary["total_anomalies"])
             metrics_collector.record_metric("anomaly_detector.recent_24h", summary["recent_24h"])
             metrics_collector.record_metric("anomaly_detector.anomaly_score", self.get_anomaly_score())
-            
+
             for severity, count in summary.get("severity_distribution", {}).items():
                 metrics_collector.record_metric(
                     "anomaly_detector.severity_count",
                     count,
                     {"severity": severity}
                 )
-            
+
             for anomaly_type, count in summary.get("type_distribution", {}).items():
                 metrics_collector.record_metric(
                     "anomaly_detector.type_count",
@@ -296,16 +296,16 @@ class PriceSpikeDetector(BaseDetector):
         if len(recent_prices) >= 10:
             mean_price = statistics.mean(recent_prices)
             std_price = statistics.stdev(recent_prices)
-            
+
             if std_price > 0:
                 z_score = abs(price - mean_price) / std_price
                 spike_threshold = self._get_adaptive_threshold("price_spike", self._config.get("price_spike_threshold", 3.0))
-                
+
                 if z_score > spike_threshold:
                     severity = AnomalySeverity.CRITICAL if z_score > 5.0 else \
                                AnomalySeverity.HIGH if z_score > 4.0 else \
                                AnomalySeverity.MEDIUM
-                    
+
                     anomalies.append(Anomaly(
                         AnomalyType.PRICE_SPIKE,
                         severity,
@@ -347,7 +347,7 @@ class VolumeSurgeDetector(BaseDetector):
                 severity = AnomalySeverity.HIGH if surge_ratio > 5.0 else \
                            AnomalySeverity.MEDIUM if surge_ratio > 4.0 else \
                            AnomalySeverity.LOW
-                
+
                 anomalies.append(Anomaly(
                     AnomalyType.VOLUME_SURGE,
                     severity,
@@ -386,7 +386,7 @@ class OrderFailureRateDetector(BaseDetector):
                 severity = AnomalySeverity.CRITICAL if failure_rate > 0.5 else \
                            AnomalySeverity.HIGH if failure_rate > 0.4 else \
                            AnomalySeverity.MEDIUM
-                
+
                 anomalies.append(Anomaly(
                     AnomalyType.ORDER_FAILURE_RATE,
                     severity,
@@ -427,7 +427,7 @@ class LatencySpikeDetector(BaseDetector):
                     severity = AnomalySeverity.HIGH if z_score > 5.0 else \
                                AnomalySeverity.MEDIUM if z_score > 4.0 else \
                                AnomalySeverity.LOW
-                    
+
                     anomalies.append(Anomaly(
                         AnomalyType.LATENCY_SPIKE,
                         severity,
@@ -452,7 +452,7 @@ class SignalFrequencyDetector(BaseDetector):
     async def detect(self, data: Dict[str, Any]) -> List[Anomaly]:
         anomalies = []
         now = datetime.now()
-        
+
         self._add_to_history({"timestamp": now})
 
         recent_signals = [h for h in self._history if now - h["timestamp"] < timedelta(minutes=5)]
@@ -499,7 +499,7 @@ class PNLDropDetector(BaseDetector):
                 severity = AnomalySeverity.CRITICAL if drawdown > 0.2 else \
                            AnomalySeverity.HIGH if drawdown > 0.15 else \
                            AnomalySeverity.MEDIUM
-                
+
                 anomalies.append(Anomaly(
                     AnomalyType.PNL_DROP,
                     severity,

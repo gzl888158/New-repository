@@ -6,7 +6,7 @@
 import asyncio
 import time
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
 from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
@@ -63,7 +63,7 @@ class MarketRegimeEngine:
         self.config = config
         self.okx_client = okx_client
         self._alert_manager = None
-        
+
         self._current_regime: Optional[MarketRegime] = None
         self._current_subtype: Optional[MarketSubtype] = None
         self._current_strength: float = 0.0
@@ -74,7 +74,7 @@ class MarketRegimeEngine:
         # 被旧 trend/range 口径吞并。
         self._detector = None
         self._regime_arbiter = None
-        
+
         self._factor_scores: Dict[str, float] = {}
         self._factor_weights: Dict[str, float] = {
             "trend": 0.30,
@@ -104,7 +104,7 @@ class MarketRegimeEngine:
                 "momentum": 0.10,
                 "sentiment": 0.05,
             }
-        
+
         self._kline_cache: Dict[str, List[Dict]] = {}
         self._funding_cache: Dict[str, Dict] = {}
         self._funding_cache_time: Dict[str, datetime] = {}  # 资金费率缓存时间戳
@@ -112,6 +112,8 @@ class MarketRegimeEngine:
         self._orderbook_cache: Dict[str, Dict] = {}
         self._data_collection_ok: Dict[str, bool] = {}
         self._data_stale: bool = False
+        # 各币种最近一次成功采集时间戳：per-symbol 新鲜度判定，与基准币种共用宽限期口径
+        self._symbol_last_ok_time: Dict[str, float] = {}
         # 数据过期宽限期：单次数据采集失败（如网络抖动）不立即标记过期，
         # 仅当连续超过宽限期仍无成功采集才判定 stale，避免临时网络问题阻断全部信号。
         self._last_successful_collection_time: float = 0.0
@@ -130,6 +132,15 @@ class MarketRegimeEngine:
         self._funding_crush_threshold = float(config.get("market_regime", {}).get("funding_crush_threshold", 0.5))
         self._liquidity_crisis_threshold = float(config.get("market_regime", {}).get("liquidity_crisis_threshold", -0.5))
 
+        # 因子分绝对刻度（2026-10-19 修正：原阈值脱离真实量级致 vol/funding 因子常年恒 0）
+        self._funding_score_deadzone = float(config.get("market_regime", {}).get("funding_score_deadzone", 0.0002))
+        self._funding_score_saturation = float(config.get("market_regime", {}).get("funding_score_saturation", 0.001))
+        self._vol_score_low_threshold = float(config.get("market_regime", {}).get("vol_score_low_threshold", 0.001))
+        self._vol_score_high_threshold = float(config.get("market_regime", {}).get("vol_score_high_threshold", 0.004))
+        self._vol_score_high_threshold_overrides = {
+            str(k).upper(): float(v) for k, v in (config.get("market_regime", {}).get("vol_score_high_threshold_overrides") or {}).items()
+        }
+
         # 多币种支持
         self._watched_symbols: List[str] = config.get("market_regime", {}).get(
             "watched_symbols", ["BTC-USDT-SWAP"]
@@ -140,17 +151,20 @@ class MarketRegimeEngine:
         self._symbol_factor_scores: Dict[str, Dict[str, float]] = {}
         # 各币种的 ADX/DI 趋势明细（单边检测/逆势确认的统一数据源，随趋势评分更新）
         self._symbol_trend_detail: Dict[str, Dict[str, Any]] = {}
-        
+
         self._update_interval = 60
+        # Leave room for requests queued behind OKXClient's global semaphore
+        # and its 20s minimum per-request timeout.
+        self._symbol_data_collection_timeout_seconds = 30.0
         self._running = False
-        
+
         # 企业级状态稳定性参数（可从 config market_regime 覆盖）
         self._smoothing_alpha = max(0.0, min(1.0, config.get("market_regime", {}).get("smoothing_alpha", 0.5)))
         self._regime_hysteresis_margin = max(0.0, config.get("market_regime", {}).get("regime_hysteresis_margin", 0.08))
         self._min_stable_updates = max(1, int(config.get("market_regime", {}).get("min_stable_updates", 3)))
         self._stability_confidence_discount = max(0.0, min(1.0, config.get("market_regime", {}).get("stability_confidence_discount", 0.7)))
         self._history_max_len = max(1, int(config.get("market_regime", {}).get("history_max_len", 100)))
-        
+
         # 因子得分 EMA 平滑状态（跨更新周期持久，抑制瞬时噪声）
         self._smoothed_scores: Dict[str, float] = {}
         self._smoothed_symbol_scores: Dict[str, Dict[str, float]] = {}
@@ -160,14 +174,14 @@ class MarketRegimeEngine:
         self._regime_accuracy_window = int(config.get("market_regime", {}).get("regime_accuracy_window", 20))  # 验证窗口（预测后N个周期）
         self._regime_accuracy_enabled = config.get("market_regime", {}).get("regime_accuracy_validation", True)
         self._last_accuracy_check: Optional[datetime] = None
-        
+
         # 状态稳定性追踪（持续时间 / 连续周期 / 切换历史）
         self._regime_history: List[Dict[str, Any]] = []
         self._regime_switch_count: int = 0
         self._regime_consecutive_updates: int = 0
         self._regime_started_at: Optional[datetime] = None
         self._stable: bool = False
-        
+
         logger.info(f"MarketRegimeEngine initialized, watching {len(self._watched_symbols)} symbols: {self._watched_symbols}")
 
     async def start(self):
@@ -449,6 +463,8 @@ class MarketRegimeEngine:
                     logger.debug(f"Failed to collect data for {symbol}: {result}")
                 else:
                     self._data_collection_ok[symbol] = result
+                    if result:
+                        self._symbol_last_ok_time[symbol] = time.time()
         except Exception as e:
             logger.debug(f"Failed to collect factor data: {e}")
 
@@ -460,22 +476,22 @@ class MarketRegimeEngine:
                 if hasattr(self.okx_client, 'get_ticker_async'):
                     return await self.okx_client.get_ticker_async(symbol)
                 return await self.okx_client.get_ticker_async(symbol)
-            
+
             async def _get_funding():
                 if hasattr(self.okx_client, 'get_funding_rate_async'):
                     return await self.okx_client.get_funding_rate_async(symbol)
                 return await self.okx_client.get_funding_rate_async(symbol)
-            
+
             async def _get_kline_1h():
                 if hasattr(self.okx_client, 'get_kline_async'):
                     return await self.okx_client.get_kline_async(symbol, "1H", limit=60)
                 return await self.okx_client.get_kline_async(symbol, "1H", limit=60)
-            
+
             async def _get_kline_4h():
                 if hasattr(self.okx_client, 'get_kline_async'):
                     return await self.okx_client.get_kline_async(symbol, "4H", limit=60)
                 return await self.okx_client.get_kline_async(symbol, "4H", limit=60)
-            
+
             ticker, funding_info, klines_1h, klines_4h = await asyncio.wait_for(
                 asyncio.gather(
                     _get_ticker(),
@@ -483,9 +499,9 @@ class MarketRegimeEngine:
                     _get_kline_1h(),
                     _get_kline_4h(),
                 ),
-                timeout=10.0,
+                timeout=self._symbol_data_collection_timeout_seconds,
             )
-            
+
             if ticker:
                 self._orderbook_cache[symbol] = {
                     "last_price": float(ticker.get("last", 0)),
@@ -496,7 +512,7 @@ class MarketRegimeEngine:
                     "high_24h": float(ticker.get("high24h", 0)),
                     "low_24h": float(ticker.get("low24h", 0)),
                 }
-            
+
             if funding_info:
                 funding_rate_val = float(funding_info.get("fundingRate", 0))
                 self._funding_cache[symbol] = {
@@ -516,13 +532,13 @@ class MarketRegimeEngine:
                 )
                 if not funding_available:
                     logger.warning(f"{symbol} funding rate data stale ({self._funding_cache_ttl}s+), using fallback")
-            
+
             if klines_1h:
                 # OKX history-candles 倒序返回（最新在前），按时间戳正序排序，
                 # 否则 compute_trend_vote 的 EMA/斜率/结构判断会整体反转（牛市判熊市）
                 klines_1h = self._sort_klines_ascending(klines_1h)
                 self._kline_cache[f"{symbol}_1H"] = klines_1h
-            
+
             if klines_4h:
                 klines_4h = self._sort_klines_ascending(klines_4h)
                 self._kline_cache[f"{symbol}_4H"] = klines_4h
@@ -543,7 +559,10 @@ class MarketRegimeEngine:
 
             return bool(ticker and funding_available and klines_1h and klines_4h)
         except asyncio.TimeoutError:
-            logger.warning(f"API timeout collecting data for {symbol} (>10s), skipping this cycle")
+            logger.warning(
+                f"API timeout collecting data for {symbol} "
+                f"(>{self._symbol_data_collection_timeout_seconds:g}s), skipping this cycle"
+            )
             return False
         except Exception as e:
             logger.debug(f"Failed to collect data for {symbol}: {e}")
@@ -553,7 +572,7 @@ class MarketRegimeEngine:
         """计算各因子得分（-1 到 +1），支持指定币种"""
         if symbol is None:
             symbol = self._base_symbol
-        
+
         scores = {}
 
         trend, vol, funding, liq, mom, sent = await asyncio.gather(
@@ -692,35 +711,36 @@ class MarketRegimeEngine:
             return 0.5
 
     async def _calculate_volatility_score(self, symbol: str = None) -> float:
-        """波动率得分：+1 高波动，-1 低波动"""
+        """波动率得分：+1 高波动，-1 低波动
+
+        刻度修正（2026-10-19）：原为「近10根 std / 全窗口 std」自比值，稳态恒≈1 到不了触发带。
+        改为全窗口 1H 实现波动率（close-to-close 收益 std）绝对刻度：≤low(0.001) 负向爬升；
+        <high → 0（正常带）；≥high → 正向爬升，+1 饱和于 high×2.5。原刻度按 BTC 量级校准，
+        但山寨常态波动高 2~3 倍（实据 ARB 1H std≈1.0%、SUI≈0.9% → 得分 +0.7~+1.0 被判
+        extreme_volatility 误拦 grid 开仓），故支持按品种覆盖 high 阈值（默认沿用全局刻度）。
+        """
         if symbol is None:
             symbol = self._base_symbol
         klines = self._kline_cache.get(f"{symbol}_1H", [])
         if len(klines) < 20:
             return 0.0
-        
+
         try:
             # K线数据兼容 list 和 dict 格式
             if isinstance(klines[0], dict):
                 prices = [float(k.get("close", 0)) for k in klines]
             else:
                 prices = [float(k[4]) for k in klines]
-            
+
             returns = np.diff(prices) / prices[:-1]
-            
-            current_std = np.std(returns[-10:])
-            avg_std = np.std(returns)
-            
-            if avg_std == 0:
-                return 0.0
-            
-            ratio = current_std / avg_std
-            
-            if ratio > 2.0:
-                return min(1.0, (ratio - 1) * 0.5)
-            elif ratio < 0.5:
-                return max(-1.0, -(1 - ratio) * 0.5)
-            
+            realized = float(np.std(returns))
+
+            low = self._vol_score_low_threshold
+            high = self._vol_score_high_threshold_overrides.get(symbol, self._vol_score_high_threshold)
+            if realized >= high:
+                return min(1.0, (realized - high) / max(1e-8, high * 1.5))
+            if realized <= low:
+                return -min(1.0, (low - realized) / max(1e-8, low))
             return 0.0
         except Exception as e:
             logger.debug(f"Volatility score calc failed: {e}")
@@ -731,6 +751,12 @@ class MarketRegimeEngine:
 
         强化：瞬时费率与 24h 均值加权（0.6 瞬时 + 0.4 均值），抑制单次快照噪声，
         避免资金费率单点抖动导致 FUNDING_CRUSH 状态误触发。
+
+        刻度修正（2026-10-19）：OKX 永续常规资金费率约 ±0.01%（0.0001），原触发
+        阈值 ±0.001（0.1%）是常规值的 10 倍 → 因子常年恒 0、FUNDING_CRUSH 从未
+        触发。改为 |blended| ≤ deadzone（默认 0.0002，即 2 倍常规）→ 0；超出后线性
+        爬升，saturation（默认 0.001，0.1% 极端区）处饱和 ±1。触发 FUNDING_CRUSH
+        （|score|>0.58 含迟滞）约需 |blended| ≥ 0.07%，即 7 倍常规费率——真极端。
         """
         if symbol is None:
             symbol = self._base_symbol
@@ -741,12 +767,13 @@ class MarketRegimeEngine:
         # 无均值数据（首次/降级）时退化为纯瞬时
         blended = rate if avg == 0.0 else rate * 0.6 + avg * 0.4
 
-        if blended > 0.001:
-            return min(1.0, blended * 500)
-        elif blended < -0.001:
-            return max(-1.0, blended * 500)
-
-        return 0.0
+        deadzone = self._funding_score_deadzone
+        magnitude = abs(blended)
+        if magnitude <= deadzone:
+            return 0.0
+        span = max(1e-8, self._funding_score_saturation - deadzone)
+        score = min(1.0, (magnitude - deadzone) / span)
+        return score if blended > 0 else -score
 
     async def _calculate_liquidity_score(self, symbol: str = None) -> float:
         """流动性得分：+1 高流动性，-1 低流动性
@@ -864,14 +891,14 @@ class MarketRegimeEngine:
         """计算 EMA"""
         if len(prices) < period:
             return prices
-        
+
         ema = []
         multiplier = 2 / (period + 1)
         ema.append(prices[0])
-        
+
         for i in range(1, len(prices)):
             ema.append(prices[i] * multiplier + ema[-1] * (1 - multiplier))
-        
+
         return ema
 
     def _resolve_regime(
@@ -899,10 +926,9 @@ class MarketRegimeEngine:
         raw_liquidity = float(factor_scores.get("liquidity", 0.0))
         raw_momentum = float(factor_scores.get("momentum", 0.0))
         directional_factors = ("trend", "momentum", "sentiment")
-        active_directional_factors = [
-            factor for factor in directional_factors
-            if self._factor_weights[factor] > 0.0 and float(factor_scores.get(factor, 0.0)) != 0.0
-        ]
+        # 死因子剔除：浮点残值（如 sentiment=1e-37）计入分母却不贡献分子，改用 eps 阈值
+        active_directional_factors = [f for f in directional_factors
+            if self._factor_weights[f] > 0.0 and abs(float(factor_scores.get(f, 0.0))) >= 0.01]
         directional_weight = sum(self._factor_weights[factor] for factor in active_directional_factors)
         directional_score = (
             sum(
@@ -1202,12 +1228,31 @@ class MarketRegimeEngine:
             "data_stale": self._data_stale,
         }
 
+    def is_symbol_data_fresh(self, symbol: str) -> bool:
+        """判断指定币种的行情采集是否新鲜（供上游门控做 fail-closed 判定）。
+
+        与基准币种同口径：单次采集失败不算 stale，仅在超过宽限期仍无成功采集时才判定
+        陈旧，避免临时网络抖动直接否决该币种全部开仓信号。未监控币种视为未知 → 新鲜，
+        保持与「门控只看基准币种」的历史行为一致。
+        """
+        if not symbol:
+            return True
+        if symbol not in self._data_collection_ok:
+            return True
+        if self._data_collection_ok.get(symbol, False):
+            return True
+        last_ok = self._symbol_last_ok_time.get(symbol, 0.0)
+        if last_ok <= 0.0:
+            # 监控范围内但从未成功采集过：无任何可依据的行情，判定为陈旧
+            return False
+        return (time.time() - last_ok) <= self._stale_grace_seconds
+
     def get_symbol_regime(self, symbol: str, include_fusion: bool = True) -> Dict[str, Any]:
         """获取指定币种的独立市场状态数据。优先消费细粒度状态。"""
         fused = self._get_fused_regime(symbol) if include_fusion else None
         if fused is not None:
             fused["symbol_specific"] = True
-            fused["data_stale"] = fused.get("data_stale", False) or self._data_collection_ok.get(symbol) is False
+            fused["data_stale"] = fused.get("data_stale", False) or not self.is_symbol_data_fresh(symbol)
             return fused
 
         # 优先返回独立计算的币种状态
@@ -1225,7 +1270,7 @@ class MarketRegimeEngine:
                 "trend_strength": sym_data.get("factor_scores", {}).get("trend", 0.0),
                 "liquidity_score": sym_data.get("factor_scores", {}).get("liquidity", 0.0),
                 "funding_score": sym_data.get("factor_scores", {}).get("funding_rate", 0.0),
-                "data_stale": self._data_collection_ok.get(symbol) is False,
+                "data_stale": not self.is_symbol_data_fresh(symbol),
                 "symbol_specific": True,
             }
             # 补充币种特定的波动率数据
@@ -1239,7 +1284,7 @@ class MarketRegimeEngine:
                     result["volatility"] = vol_24h
                     result["volatility_percentile"] = min(vol_24h / 0.05, 1.0)
             return result
-        
+
         # 回退：基于BTC基准 + 币种特定缓存数据
         regime = self._current_regime.value if self._current_regime else "unknown"
         result = {
@@ -1253,7 +1298,7 @@ class MarketRegimeEngine:
             "momentum": self._factor_scores.get("momentum", 0.0),
             "trend_strength": self._factor_scores.get("trend", 0.0),
             "liquidity_score": self._factor_scores.get("liquidity", 0.0),
-            "data_stale": self._data_collection_ok.get(symbol) is False,
+            "data_stale": not self.is_symbol_data_fresh(symbol),
             "symbol_specific": False,
         }
         # 如果缓存中有该币种的ticker数据，使用币种特定波动率
@@ -1324,9 +1369,9 @@ class MarketRegimeEngine:
                 "grid": 1.0, "arbitrage": 1.0, "spot_grid": 1.0,
                 "spot_martingale": 1.0,
             }
-        
+
         adjustment = {"overall": 1.0}
-        
+
         if regime_name == MarketRegime.EXTREME_VOLATILITY.value:
             adjustment["overall"] = max(0.3, 1.0 - current_strength * 0.5)
             adjustment["trend"] = adjustment["overall"] * 0.5
@@ -1381,7 +1426,7 @@ class MarketRegimeEngine:
                 "grid": 0.5, "arbitrage": 0.7, "spot_grid": 0.5,
                 "spot_martingale": 0.3,
             })
-        
+
         return adjustment
 
     def get_strategy_recommendation(self, strategy_name: str) -> Dict[str, Any]:
@@ -1393,7 +1438,7 @@ class MarketRegimeEngine:
             "regime",
             self._current_regime.value if self._current_regime else "unknown",
         )
-        
+
         recommendation = {
             "strategy": strategy_name,
             "adjustment_factor": strat_adjust,
@@ -1407,7 +1452,7 @@ class MarketRegimeEngine:
                 subtype=regime_info.get("subtype"),
             ),
         }
-        
+
         return recommendation
 
     def _get_recommendation_reason(
@@ -1420,14 +1465,14 @@ class MarketRegimeEngine:
         """生成建议理由"""
         if regime is None and not self._current_regime:
             return "Unknown market regime"
-        
+
         regime = regime or self._current_regime.value
         subtype = subtype or (self._current_subtype.value if self._current_subtype else "unknown")
         if isinstance(regime, Enum):
             regime = regime.value
         if isinstance(subtype, Enum):
             subtype = subtype.value
-        
+
         reasons = {
             ("trend_bullish", "strong", "trend"): "Strong bullish trend favors trend following",
             ("trend_bullish", "strong", "grid"): "Trend may break grid bounds, reduce exposure",
@@ -1443,5 +1488,5 @@ class MarketRegimeEngine:
             ("funding_crush", "strong", "grid"): "Extreme funding rates increase holding costs",
             ("liquidity_crisis", "weak", "scalping"): "Low liquidity increases slippage risk",
         }
-        
+
         return reasons.get((regime, subtype, strategy_name), f"{regime} market affects {strategy_name}")

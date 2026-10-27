@@ -2,10 +2,9 @@
 import asyncio
 import psutil
 import time
-import requests as http_requests
 from collections import deque
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from loguru import logger
 from core.atomic_writer import atomic_write_json
 
@@ -79,8 +78,6 @@ class PerformanceMonitor:
 
     def _export_monitor_status(self):
         """导出监控状态到JSON文件，供dashboard读取"""
-        import json
-        import os
         try:
             export_data = {
                 "timestamp": self._metrics.get("timestamp"),

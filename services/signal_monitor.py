@@ -228,7 +228,7 @@ class SignalMonitor:
             "max_per_window": self._dedup_max_per_window,
             "first_ts": recent[0]["ts"].isoformat() if recent else None,
         }
-    
+
     def get_lifecycle(self, signal_id: str) -> Optional[SignalLifecycle]:
         """获取信号生命周期"""
         return self._signal_lifecycles.get(signal_id)
@@ -668,21 +668,21 @@ class SignalMonitor:
             return {"signals": [], "total": 0, "error": str(e)}
         finally:
             self._safe_close_db(conn)
-    
+
     def get_signal_stats(self, strategy_name: str = "", symbol: str = "", limit: int = 100) -> Dict[str, Any]:
         """获取信号统计"""
         now = datetime.now()
         if self._stats_cache and (now - self._stats_cache_time).total_seconds() < 60:
             return self._stats_cache
-        
+
         filtered = self._signal_history
         if strategy_name:
             filtered = [s for s in filtered if s["strategy_name"] == strategy_name]
         if symbol:
             filtered = [s for s in filtered if s["symbol"] == symbol]
-        
+
         recent = filtered[-limit:]
-        
+
         total = len(recent)
         if total == 0:
             return {
@@ -697,27 +697,27 @@ class SignalMonitor:
                 "avg_duration_ms": 0.0,
                 "win_rate": 0.0,
             }
-        
+
         outcomes = {}
         for s in recent:
             outcome = s.get("outcome", "")
             outcomes[outcome] = outcomes.get(outcome, 0) + 1
-        
+
         pnls = [s["actual_pnl"] for s in recent if s["outcome"] == "filled"]
         avg_pnl = np.mean(pnls) if pnls else 0.0
-        
+
         confidences = [s["confidence"] for s in recent]
         avg_confidence = np.mean(confidences) if confidences else 0.0
-        
+
         qualities = [s["quality_score"] for s in recent]
         avg_quality = np.mean(qualities) if qualities else 0.0
-        
+
         durations = [s["duration_ms"] for s in recent if s["duration_ms"] > 0]
         avg_duration = np.mean(durations) if durations else 0.0
-        
+
         wins = sum(1 for p in pnls if p > 0)
         win_rate = wins / len(pnls) if pnls else 0.0
-        
+
         stats = {
             "total_signals": total,
             "outcomes": outcomes,
@@ -732,45 +732,45 @@ class SignalMonitor:
             "win_rate": round(win_rate, 4),
             "sample_size": len(pnls),
         }
-        
+
         self._stats_cache = stats
         self._stats_cache_time = now
-        
+
         return stats
-    
+
     def get_signal_history(self, limit: int = 50) -> List[Dict[str, Any]]:
         """获取信号历史"""
         return self._signal_history[-limit:]
-    
+
     def get_strategy_performance(self, strategy_name: str) -> Dict[str, Any]:
         """获取策略的信号表现"""
         strategy_signals = [s for s in self._signal_history if s["strategy_name"] == strategy_name]
-        
+
         if not strategy_signals:
             return {
                 "strategy_name": strategy_name,
                 "total_signals": 0,
                 "performance": {},
             }
-        
+
         filled_signals = [s for s in strategy_signals if s["outcome"] == "filled"]
-        
+
         pnls = [s["actual_pnl"] for s in filled_signals]
         total_pnl = sum(pnls)
         avg_pnl = np.mean(pnls) if pnls else 0.0
-        
+
         qualities = [s["quality_score"] for s in strategy_signals]
         avg_quality = np.mean(qualities) if qualities else 0.0
-        
+
         confidences = [s["confidence"] for s in strategy_signals]
         avg_confidence = np.mean(confidences) if confidences else 0.0
-        
+
         high_quality_signals = [s for s in filled_signals if s["quality_score"] >= 0.7]
         low_quality_signals = [s for s in filled_signals if s["quality_score"] < 0.5]
-        
+
         high_q_pnl = [s["actual_pnl"] for s in high_quality_signals]
         low_q_pnl = [s["actual_pnl"] for s in low_quality_signals]
-        
+
         return {
             "strategy_name": strategy_name,
             "total_signals": len(strategy_signals),
@@ -788,21 +788,21 @@ class SignalMonitor:
                 "avg_pnl": round(np.mean(low_q_pnl), 4) if low_q_pnl else 0.0,
             },
         }
-    
+
     def get_quality_threshold_analysis(self) -> Dict[str, Any]:
         """分析不同质量阈值下的信号表现"""
         thresholds = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
         results = {}
-        
+
         filled_signals = [s for s in self._signal_history if s["outcome"] == "filled"]
-        
+
         for threshold in thresholds:
             above = [s for s in filled_signals if s["quality_score"] >= threshold]
             below = [s for s in filled_signals if s["quality_score"] < threshold]
-            
+
             above_pnls = [s["actual_pnl"] for s in above]
             below_pnls = [s["actual_pnl"] for s in below]
-            
+
             results[threshold] = {
                 "above_threshold": {
                     "count": len(above),
@@ -815,36 +815,36 @@ class SignalMonitor:
                     "win_rate": round(sum(1 for p in below_pnls if p > 0) / len(below_pnls), 4) if below_pnls else 0.0,
                 },
             }
-        
+
         return results
-    
+
     def get_feedback_for_strategy(self, strategy_name: str) -> Dict[str, Any]:
         """为策略提供优化反馈"""
         performance = self.get_strategy_performance(strategy_name)
-        
+
         feedback = {
             "strategy_name": strategy_name,
             "suggestions": [],
             "warnings": [],
             "opportunities": [],
         }
-        
+
         avg_pnl = performance["avg_pnl"]
         avg_quality = performance["avg_quality"]
         filled_count = performance["filled_signals"]
-        
+
         if filled_count < 5:
             feedback["warnings"].append("样本量不足，建议收集更多交易数据")
-        
+
         if avg_pnl < -0.1:
             feedback["suggestions"].append("平均盈亏为负，建议检查策略参数")
-        
+
         if avg_quality < 0.5:
             feedback["suggestions"].append("信号质量偏低，建议优化信号生成逻辑")
-        
+
         high_q_pnl = performance["high_quality"]["avg_pnl"]
         low_q_pnl = performance["low_quality"]["avg_pnl"]
-        
+
         if high_q_pnl > 0 and low_q_pnl < 0:
             feedback["opportunities"].append("高信号质量表现优于低质量，建议提高质量阈值")
 

@@ -6,7 +6,7 @@ import requests
 import json
 from collections import deque
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from loguru import logger
 
 from .metrics_collector import get_metrics_collector
@@ -19,11 +19,12 @@ class AlertManager:
         self._enabled = config["notifications"]["enabled"]
         self._alert_level = config["notifications"]["level"]
         self._providers = config["notifications"].get("providers", ["webhook"])
-        
+
         self._telegram_token = config.get("telegram", {}).get("bot_token", "")
         self._telegram_chat_id = config.get("telegram", {}).get("chat_id", "")
-        
+
         self._alert_history = deque(maxlen=1000)
+        self._no_provider_warned = False
         self._rate_limit: Dict[str, deque] = {}
         # 按严重级别配置速率限制窗口（秒）和每窗口最大条数
         notif = config.get("notifications", {})
@@ -46,17 +47,17 @@ class AlertManager:
         }
         self._circuit_threshold = notif.get("circuit_breaker_threshold", 5)
         self._circuit_cooldown = notif.get("circuit_breaker_cooldown", 60.0)
-        
+
         self._metrics = get_metrics_collector()
-    
-    async def send_alert(self, alert_type: str, message: str, severity: str = "INFO", 
+
+    async def send_alert(self, alert_type: str, message: str, severity: str = "INFO",
                          symbol: str = "", metadata: Dict[str, Any] = None):
         if not self._enabled:
             return
-        
+
         if self._should_filter(severity):
             return
-        
+
         # 去重 key = alert_type + symbol，确保不同品种的同类告警互不阻塞
         dedup_key = f"{alert_type}:{symbol}" if symbol else alert_type
         if self._is_rate_limited(dedup_key, severity=severity):
@@ -70,9 +71,9 @@ class AlertManager:
             logger.debug(f"Alert content dedup: {content_key}")
             self._metrics.record("alerts_deduped", 1.0)
             return
-        
+
         alert_id = f"{alert_type}:{datetime.now().isoformat()}"
-        
+
         alert_data = {
             "alert_id": alert_id,
             "alert_type": alert_type,
@@ -82,7 +83,7 @@ class AlertManager:
             "timestamp": datetime.now().isoformat(),
             "metadata": metadata or {}
         }
-        
+
         self._alert_history.append(alert_data)
 
         log_severity = "CRITICAL" if severity == "EMERGENCY" else severity
@@ -94,9 +95,9 @@ class AlertManager:
                 dispatch_tasks.append(self._send_with_retry("webhook", alert_data))
             elif provider == "telegram" and self._telegram_token and self._telegram_chat_id:
                 dispatch_tasks.append(self._send_with_retry("telegram", alert_data))
-            elif provider in ("email", "dingtalk", "feishu"):
+            elif provider in ("email", "dingtalk", "feishu") and (self.config.get("notification", {}).get("channels", {}).get(provider) or {}).get("enabled", True):
                 dispatch_tasks.append(self._send_with_retry(provider, alert_data))
-        
+
         if dispatch_tasks:
             results = await asyncio.gather(*dispatch_tasks, return_exceptions=True)
             if all(r is not True for r in results):
@@ -105,16 +106,18 @@ class AlertManager:
             else:
                 self._metrics.record("alerts_sent_total", 1.0)
         else:
-            logger.warning("No alert providers configured with credentials")
-    
+            if not self._no_provider_warned:
+                self._no_provider_warned = True
+                logger.warning("No alert providers configured with credentials")
+
     def _should_filter(self, severity: str) -> bool:
         levels = {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3, "CRITICAL": 4, "EMERGENCY": 5}
         alert_level_num = levels.get(self._alert_level, 1)
         # 兜底：未知/更高级别（如 EMERGENCY）默认按 CRITICAL 处理，宁可误报不可漏报
         severity_num = levels.get(severity, 4)
-        
+
         return severity_num < alert_level_num
-    
+
     def _is_rate_limited(self, alert_type: str, severity: str = "INFO",
                          window: int = None, max_count: int = None) -> bool:
         # EMERGENCY 告警永不限速
@@ -139,13 +142,13 @@ class AlertManager:
         if len(timestamps) >= max_per:
             return True
         timestamps.append(now)
-        
+
         # 清理空条目，防止 _rate_limit 字典无限增长
         if not timestamps:
             del self._rate_limit[alert_type]
-        
+
         return False
-    
+
     def _circuit_allows(self, provider: str) -> bool:
         cb = self._provider_circuit.get(provider)
         if cb is None:
@@ -282,65 +285,65 @@ class AlertManager:
         except Exception as e:
             logger.error(f"Error sending Telegram alert: {e}")
             return False
-    
+
     async def _send_email(self, alert_data: Dict[str, Any]) -> bool:
         if "email" not in self._providers:
             return False
-        
+
         email_config = self.config.get("email", {})
         if not email_config.get("smtp_server") or not email_config.get("username"):
             return False
-        
+
         try:
             import smtplib
             import ssl
             from email.mime.text import MIMEText
             from email.mime.multipart import MIMEMultipart
-            
+
             msg = MIMEMultipart()
             msg['From'] = email_config["username"]
             recipients = email_config.get("recipients", [])
             msg['To'] = ", ".join(recipients)
-            
+
             severity = alert_data.get("severity", "INFO")
             alert_type = alert_data.get("alert_type", "ALERT")
             msg['Subject'] = f"[{severity}] {alert_type}"
-            
+
             body = f"[{severity}] {alert_type}\n\n{alert_data.get('message', '')}"
             msg.attach(MIMEText(body, 'plain'))
-            
+
             def _send():
                 context = ssl.create_default_context()
                 with smtplib.SMTP(email_config["smtp_server"], email_config.get("smtp_port", 587)) as server:
                     server.starttls(context=context)
                     server.login(email_config["username"], email_config["password"])
                     server.sendmail(email_config["username"], recipients, msg.as_string())
-            
+
             start_time = time.monotonic()
             await asyncio.to_thread(_send)
             latency_ms = (time.monotonic() - start_time) * 1000
             self._metrics.record("provider_latency_ms", latency_ms, labels={"provider": "email"})
-            
+
             logger.info("Email alert sent successfully")
             return True
         except Exception as e:
             logger.error(f"Error sending email alert: {e}")
             return False
-    
+
     async def _send_dingtalk(self, alert_data: Dict[str, Any]) -> bool:
         if "dingtalk" not in self._providers:
             return False
-        
+
         dingtalk_config = self.config.get("dingtalk", {})
         webhook_url = dingtalk_config.get("webhook_url")
         if not webhook_url:
             return False
-        
+
         try:
             severity = alert_data.get("severity", "INFO")
             alert_type = alert_data.get("alert_type", "ALERT")
             message = alert_data.get("message", "")
-            
+
             body = {
                 "msgtype": "markdown",
                 "markdown": {
@@ -351,16 +354,16 @@ class AlertManager:
                     "isAtAll": severity == "CRITICAL"
                 }
             }
-            
+
             start_time = time.monotonic()
             response = await asyncio.to_thread(
                 lambda: requests.post(webhook_url, json=body, timeout=5)
             )
             latency_ms = (time.monotonic() - start_time) * 1000
             self._metrics.record("provider_latency_ms", latency_ms, labels={"provider": "dingtalk"})
-            
+
             response.raise_for_status()
-            
+
             result = response.json()
             if result.get("errcode") == 0:
                 logger.info("DingTalk alert sent successfully")
@@ -371,37 +374,37 @@ class AlertManager:
         except Exception as e:
             logger.error(f"Error sending DingTalk alert: {e}")
             return False
-    
+
     async def _send_feishu(self, alert_data: Dict[str, Any]) -> bool:
         if "feishu" not in self._providers:
             return False
-        
+
         feishu_config = self.config.get("feishu", {})
         webhook_url = feishu_config.get("webhook_url")
         if not webhook_url:
             return False
-        
+
         try:
             severity = alert_data.get("severity", "INFO")
             alert_type = alert_data.get("alert_type", "ALERT")
             message = alert_data.get("message", "")
-            
+
             body = {
                 "msg_type": "text",
                 "content": {
                     "text": f"[{severity}] {alert_type}\n\n{message}"
                 }
             }
-            
+
             start_time = time.monotonic()
             response = await asyncio.to_thread(
                 lambda: requests.post(webhook_url, json=body, timeout=5)
             )
             latency_ms = (time.monotonic() - start_time) * 1000
             self._metrics.record("provider_latency_ms", latency_ms, labels={"provider": "feishu"})
-            
+
             response.raise_for_status()
-            
+
             result = response.json()
             if result.get("code") == 0:
                 logger.info("Feishu alert sent successfully")
@@ -412,7 +415,7 @@ class AlertManager:
         except Exception as e:
             logger.error(f"Error sending Feishu alert: {e}")
             return False
-    
+
     async def send_trade_signal_alert(self, signal_data: Dict[str, Any]):
         direction = signal_data.get('direction', 'UNKNOWN')
         symbol = signal_data.get('symbol', 'UNKNOWN')
@@ -420,7 +423,7 @@ class AlertManager:
         quantity = signal_data.get('quantity', 0.0)
         leverage = signal_data.get('leverage', 1)
         strategy_name = signal_data.get('strategy_name', 'UNKNOWN')
-        
+
         message = f"📊 **Trade Signal**\n" \
                   f"Direction: {direction.upper()}\n" \
                   f"Symbol: {symbol}\n" \
@@ -428,7 +431,7 @@ class AlertManager:
                   f"Quantity: {quantity}\n" \
                   f"Leverage: {leverage}x\n" \
                   f"Strategy: {strategy_name}"
-        
+
         await self.send_alert(
             alert_type="TRADE_SIGNAL",
             message=message,
@@ -436,8 +439,8 @@ class AlertManager:
             symbol=symbol,
             metadata=signal_data
         )
-    
-    async def send_risk_alert(self, risk_type: str, message: str, symbol: str = "", 
+
+    async def send_risk_alert(self, risk_type: str, message: str, symbol: str = "",
                               metadata: Dict[str, Any] = None):
         await self.send_alert(
             alert_type=f"RISK_{risk_type.upper()}",
@@ -446,8 +449,8 @@ class AlertManager:
             symbol=symbol,
             metadata=metadata
         )
-    
-    async def send_system_alert(self, system_type: str, message: str, 
+
+    async def send_system_alert(self, system_type: str, message: str,
                                 metadata: Dict[str, Any] = None):
         # 系统告警使用类型级去重，send_alert 的内容去重会自动处理动态数值
         await self.send_alert(
@@ -456,8 +459,8 @@ class AlertManager:
             severity="ERROR",
             metadata=metadata
         )
-    
-    async def send_critical_alert(self, message: str, symbol: str = "", 
+
+    async def send_critical_alert(self, message: str, symbol: str = "",
                                   metadata: Dict[str, Any] = None):
         await self.send_alert(
             alert_type="CRITICAL",
@@ -466,7 +469,7 @@ class AlertManager:
             symbol=symbol,
             metadata=metadata
         )
-    
+
     async def send_daily_summary(self, summary_data: Dict[str, Any]):
         message = f"📈 **Daily Trading Summary**\n" \
                   f"Total Trades: {summary_data.get('total_trades', 0)}\n" \
@@ -474,14 +477,14 @@ class AlertManager:
                   f"Total PnL: ${summary_data.get('total_pnl', 0):.2f}\n" \
                   f"Max Win: ${summary_data.get('max_win', 0):.2f}\n" \
                   f"Max Loss: ${summary_data.get('max_loss', 0):.2f}"
-        
+
         await self.send_alert(
             alert_type="DAILY_SUMMARY",
             message=message,
             severity="INFO",
             metadata=summary_data
         )
-    
+
     def get_alert_history(self, limit: int = 50) -> list:
         # deque 已是 append 顺序（最新在末尾），直接反转取最新 limit 条
         return list(reversed(self._alert_history))[:limit]

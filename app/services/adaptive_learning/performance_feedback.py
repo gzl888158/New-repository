@@ -9,8 +9,8 @@ import asyncio
 import copy
 import math
 import random
-from collections import defaultdict, deque
-from dataclasses import dataclass, field, asdict
+from collections import defaultdict
+from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
@@ -232,7 +232,7 @@ def compute_metrics(
     trade_count = len(trade_pnls)
     if trade_count > 0:
         win_count = len(trade_wins)
-        loss_count = len(trade_losses)
+        len(trade_losses)
         win_rate = win_count / trade_count if trade_count > 0 else 0.0
 
         total_profit = sum(trade_wins)
@@ -334,7 +334,6 @@ def _compute_consistency(daily_returns: List[float], trade_pnls: List[float]) ->
 
     # 因子2: 连续盈亏模式
     if len(trade_pnls) >= 10:
-        streaks: List[int] = []
         current_streak = 0
         for pnl in trade_pnls:
             if pnl >= 0:
@@ -1017,7 +1016,7 @@ class FeedbackController:
             skipped = []
 
             for rec in recommendations:
-                rec_id = rec.get("id", "")
+                rec.get("id", "")
                 if oscillation_warning and oscillation_warning.get("risk") == "high":
                     skipped.append({**rec, "skip_reason": "oscillation_risk"})
                     continue
@@ -1142,7 +1141,7 @@ class FeedbackController:
             return None
 
         # 检查最近的建议是否有方向反转
-        recent = history[-self._oscillation_threshold * 2:]
+        history[-self._oscillation_threshold * 2:]
 
         # 简化检测：查最近 N 条是否有交替方向
         # 检查 applied feedback 的方向模式

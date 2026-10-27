@@ -1,15 +1,17 @@
 """策略进化器：通过遗传/进化算法在多策略群体中演化并迁移最优策略。"""
 from enum import Enum
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Callable, Awaitable, Tuple
+from typing import Any, Dict, List, Optional, Callable
 from loguru import logger
 
 from app.services.enterprise import EnterpriseServiceMixin
+from core.atomic_writer import atomic_write_json
 import statistics
 import random
 import math
 import asyncio
 import copy
+import os
 
 
 class EvolutionStrategy(Enum):
@@ -56,6 +58,13 @@ class StrategyEvolver(EnterpriseServiceMixin):
         self._temperature = se.get("initial_temperature", 1.0)
         self._cooling_rate = se.get("cooling_rate", 0.99)
         self._generations = se.get("generations", 50)
+        # Evolution only produces candidates. Deployment must flow through
+        # replay/shadow validation and the guarded strategy hot-reload path.
+        self._candidate_only = bool(se.get("candidate_only", True))
+        self._candidate_path = str(
+            se.get("candidate_path") or "data/strategy_evolution_candidates.json"
+        )
+        self._max_candidates = max(1, int(se.get("max_candidates", 200)))
 
         # Elitism
         self._elite_count = se.get("elite_count", 2)
@@ -153,9 +162,22 @@ class StrategyEvolver(EnterpriseServiceMixin):
                 return {"status": "paused"}
             if strategy_name not in self._strategies:
                 return {"error": f"Strategy {strategy_name} not registered"}
+            if not callable(self._strategies[strategy_name].get("fitness_function")):
+                logger.warning(
+                    "Evolution rejected for {}: no registered fitness function",
+                    strategy_name,
+                )
+                return {
+                    "status": "validation_unavailable",
+                    "strategy": strategy_name,
+                    "error": (
+                        "A registered historical replay fitness function is required "
+                        "before generating an evolution candidate"
+                    ),
+                }
             self._status = EvolutionStatus.EVOLVING
 
-        strategy_data = self._strategies[strategy_name]
+        self._strategies[strategy_name]
         # Reset per-run diversity & convergence tracking
         self._diversity_history = []
         self._convergence_info = {}
@@ -183,6 +205,17 @@ class StrategyEvolver(EnterpriseServiceMixin):
                     "result": result,
                 }
             )
+            result["deployment_mode"] = (
+                "candidate_only" if self._candidate_only else "external_approval_required"
+            )
+            candidate = self._build_candidate(strategy_name, result)
+            if candidate is None:
+                result["candidate_status"] = "rejected"
+            elif self._persist_candidate(candidate):
+                result["candidate_status"] = "pending_validation"
+                result["candidate_id"] = candidate["candidate_id"]
+            else:
+                result["candidate_status"] = "persistence_failed"
             async with self._lock:
                 self._status = EvolutionStatus.IDLE
             return result
@@ -524,7 +557,7 @@ class StrategyEvolver(EnterpriseServiceMixin):
         best_fitness_all = float("-inf")
         best_params_all = {}
         patience_counter = 0
-        last_best = float("-inf")
+        float("-inf")
 
         # Cholesky decomposition helper
         def cholesky(A: List[List[float]]) -> List[List[float]]:
@@ -607,7 +640,7 @@ class StrategyEvolver(EnterpriseServiceMixin):
 
             # ── Update evolution paths ──
             # z_w = (mean_old - mean) / sigma  (approximation)
-            y_w = [
+            [
                 (mean[i] - (sum(weights[k] * sorted_candidates[k][param_names[i]] for k in range(mu))))
                 for i in range(n)
             ]
@@ -1040,7 +1073,94 @@ class StrategyEvolver(EnterpriseServiceMixin):
                 )
                 return float("-inf")
 
-        return sum(params.values())
+        raise RuntimeError(
+            "Evolution requires a registered fitness function; "
+            "parameter sums are not valid trading fitness evidence"
+        )
+
+    def _build_candidate(
+        self, strategy_name: str, result: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """Build a bounded candidate artifact without changing runtime strategy state."""
+        if result.get("status") != "success":
+            return None
+        params = result.get("best_parameters")
+        fitness = result.get("best_fitness")
+        strategy_data = self._strategies.get(strategy_name) or {}
+        parameter_spec = strategy_data.get("parameters")
+        if not isinstance(params, dict) or not isinstance(parameter_spec, dict):
+            return None
+        try:
+            fitness_value = float(fitness)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(fitness_value):
+            return None
+
+        normalized_params: Dict[str, float] = {}
+        for name, spec in parameter_spec.items():
+            if not isinstance(spec, dict) or name not in params:
+                return None
+            try:
+                value = float(params[name])
+                lower = float(spec["min"])
+                upper = float(spec["max"])
+            except (KeyError, TypeError, ValueError):
+                return None
+            if not (math.isfinite(value) and math.isfinite(lower)
+                    and math.isfinite(upper) and lower <= value <= upper):
+                return None
+            normalized_params[str(name)] = value
+
+        created_at = datetime.now().isoformat()
+        return {
+            "candidate_id": (
+                f"evo-{strategy_name}-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+            ),
+            "strategy": strategy_name,
+            "parameters": normalized_params,
+            "fitness": fitness_value,
+            "fitness_evidence": "registered_fitness_function",
+            "search_method": str(result.get("strategy") or self._strategy.value),
+            "evaluations": int(result.get("evaluations") or 0),
+            "created_at": created_at,
+            "status": "pending_validation",
+            "deployment_mode": "candidate_only",
+            "required_validations": [
+                "historical_replay",
+                "shadow_window",
+                "risk_cost_drawdown_gate",
+                "human_approval",
+            ],
+        }
+
+    def _persist_candidate(self, candidate: Dict[str, Any]) -> bool:
+        """Append a candidate artifact atomically; failure never permits deployment."""
+        candidates: List[Dict[str, Any]] = []
+        try:
+            if os.path.exists(self._candidate_path):
+                import json
+                with open(self._candidate_path, "r", encoding="utf-8") as handle:
+                    stored = json.load(handle)
+                if isinstance(stored, dict):
+                    candidates = [
+                        item for item in stored.get("candidates", [])
+                        if isinstance(item, dict)
+                    ]
+        except (OSError, ValueError, TypeError) as exc:
+            logger.warning("Strategy evolution candidate load failed: {}", exc)
+            return False
+
+        candidates.append(copy.deepcopy(candidate))
+        payload = {
+            "schema_version": 1,
+            "updated_at": datetime.now().isoformat(),
+            "candidates": candidates[-self._max_candidates:],
+        }
+        if not atomic_write_json(self._candidate_path, payload):
+            logger.warning("Strategy evolution candidate persist failed: {}", self._candidate_path)
+            return False
+        return True
 
     # ── Public API ─────────────────────────────────
 

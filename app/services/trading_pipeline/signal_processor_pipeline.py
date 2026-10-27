@@ -10,7 +10,6 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from loguru import logger
 import asyncio
-import time
 
 from app.services.enterprise import EnterpriseServiceMixin
 
@@ -116,14 +115,14 @@ class SignalProcessingPipeline(EnterpriseServiceMixin):
         try:
             from monitoring.metrics_collector import get_metrics_collector
             metrics_collector = get_metrics_collector()
-            
+
             stats = self.get_pipeline_stats()
             metrics_collector.record_metric("signal_pipeline.total_received", stats["total_received"])
             metrics_collector.record_metric("signal_pipeline.total_passed", stats["total_passed"])
             metrics_collector.record_metric("signal_pipeline.total_rejected", stats["total_rejected"])
             metrics_collector.record_metric("signal_pipeline.pass_rate", stats["pass_rate"])
             metrics_collector.record_metric("signal_pipeline.avg_processing_ms", stats["avg_processing_ms"])
-            
+
             for reason, count in stats.get("rejection_reasons", {}).items():
                 metrics_collector.record_metric(
                     "signal_pipeline.rejection_count",
@@ -141,18 +140,18 @@ class SignalValidator:
 
     async def process(self, signal_data: Dict[str, Any], context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         errors = []
-        
+
         for field in self._required_fields:
             if field not in signal_data:
                 errors.append(f"Missing required field: {field}")
-        
+
         direction = signal_data.get("direction", "").lower()
         if direction and direction not in self._valid_directions:
             errors.append(f"Invalid direction: {direction}")
-        
+
         if errors:
             return {"valid": False, "errors": errors}
-        
+
         return {"valid": True}
 
 
@@ -170,32 +169,32 @@ class SignalCooldownFilter:
         strategy_name = signal_data.get("strategy_name", "")
         direction = signal_data.get("direction", "")
         volatility = signal_data.get("volatility", 0)
-        
+
         # 自适应冷却：高波动缩短冷却，低波动延长冷却
         cooldown = self._cooldown_map.get(strategy_name, self._default_cooldown)
         if volatility > 0.05:
             cooldown = int(cooldown * 0.5)  # 高波动缩短50%
         elif volatility < 0.01:
             cooldown = int(cooldown * 1.5)  # 低波动延长50%
-        
+
         # 去重检查（同一symbol+strategy+direction在dedup窗口内）
         dedup_key = f"{symbol}:{strategy_name}:{direction}"
         now = datetime.now()
-        
+
         async with self._lock:
             last_dedup = self._dedup_times.get(dedup_key)
             if last_dedup and (now - last_dedup).total_seconds() < self._dedup_window:
                 return {"valid": False, "errors": [f"Duplicate signal for {symbol} {strategy_name}"]}
             self._dedup_times[dedup_key] = now
-            
+
             signal_key = f"{symbol}:{strategy_name}:{direction}"
             last_time = self._last_signal_time.get(signal_key)
-            
+
             if last_time and (now - last_time).total_seconds() < cooldown:
                 return {"valid": False, "errors": [f"Signal cooldown active for {strategy_name} {symbol} ({cooldown}s)"]}
-            
+
             self._last_signal_time[signal_key] = now
-        
+
         return None
 
 
@@ -209,16 +208,16 @@ class SignalQualityFilter:
 
     async def process(self, signal_data: Dict[str, Any], context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         confidence = signal_data.get("confidence", 0.5)
-        
+
         if confidence < self._min_confidence:
             return {"valid": False, "errors": [f"Confidence {confidence:.2f} below minimum {self._min_confidence}"]}
-        
+
         if self._quality_engine:
             is_acceptable, breakdown = self._quality_engine.is_signal_acceptable(signal_data)
             if not is_acceptable:
                 return {"valid": False, "errors": [f"Signal quality rejected"], "quality_breakdown": breakdown}
             return {"quality_breakdown": breakdown}
-        
+
         return None
 
 
@@ -233,14 +232,14 @@ class MarketRegimeFilter:
     async def process(self, signal_data: Dict[str, Any], context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if not self._regime_engine:
             return None
-        
+
         strategy_name = signal_data.get("strategy_name", "")
         recommendation = self._regime_engine.get_strategy_recommendation(strategy_name)
         adjustment_factor = recommendation.get("adjustment_factor", 1.0)
-        
+
         if adjustment_factor < self._min_adjustment_factor:
             return {"valid": False, "errors": [f"Strategy {strategy_name} incompatible with current market regime"]}
-        
+
         return {"regime_adjustment": adjustment_factor}
 
 
@@ -252,10 +251,10 @@ class RiskFilter:
     async def process(self, signal_data: Dict[str, Any], context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if self._global_risk and not self._global_risk.can_trade():
             return {"valid": False, "errors": ["Global trading is paused"]}
-        
+
         if self._strategy_risk and not self._strategy_risk.validate_signal(signal_data):
             return {"valid": False, "errors": ["Strategy risk validation failed"]}
-        
+
         return None
 
 

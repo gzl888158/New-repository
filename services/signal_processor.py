@@ -16,8 +16,8 @@ from utils.helpers import safe_float, safe_finite, safe_div
 
 
 class SignalProcessor:
-    def __init__(self, config: Dict[str, Any], global_risk, strategy_risk, 
-                 order_executor, alert_manager, trade_journal, 
+    def __init__(self, config: Dict[str, Any], global_risk, strategy_risk,
+                 order_executor, alert_manager, trade_journal,
                  adaptive_controller, profit_optimizer, account_manager):
         self.config = config
         self._global_risk = global_risk
@@ -28,21 +28,19 @@ class SignalProcessor:
         self._adaptive_controller = adaptive_controller
         self._profit_optimizer = profit_optimizer
         self._account_manager = account_manager
-        
+
         self._regime_engine = None
         self._quality_engine = None
         self._coordinator = None
         self._normalizer = None
-        
+
         self._decision_coordinator = None
         self._rule_engine = None
         self._ensemble_maker = None
         self._decision_validator = None
         self._decision_evaluator = None
         self._confidence_calibrator = None
-        
-        self._pipeline_orchestrator = None
-        self._signal_pipeline = None
+
         self._anomaly_detector = None
         self._recovery_handler = None
         self._execution_monitor = None
@@ -92,7 +90,7 @@ class SignalProcessor:
         self._processed_signal_ids: set = set()
         self._max_signal_id_cache = 10000  # 防止内存无限增长
         self._signal_id_order: List[str] = []  # 有序队列辅助FIFO清理
-        
+
         # P2: 重新平衡策略优先级 - 防止高频策略(如scalping)过度阻塞网格策略
         # 网格策略从1提升到2，剥头皮从3降低到2，使各策略在同一竞争层级
         self._priority_map = {
@@ -103,11 +101,11 @@ class SignalProcessor:
             "spot_grid": 2,
             "spot_martingale": 2,
         }
-        
+
         # P2: 防饥饿计数器 - 记录每个策略被连续阻塞的次数
         self._consecutive_blocks: Dict[str, int] = {}
         self._max_consecutive_blocks = 5  # 连续阻塞5次后强制放行
-        
+
         self._cooldown_map = {
             "scalping": 10,
             "grid": 20,
@@ -116,7 +114,7 @@ class SignalProcessor:
             "arbitrage": 60,
             "trend": 30,
         }
-        
+
         self._signal_history: Dict[str, Any] = {}
         self._signal_queue: List[Dict[str, Any]] = []
         self._max_queue_size = 100
@@ -127,7 +125,7 @@ class SignalProcessor:
         # 死信队列：保存被拒绝的信号，支持后续排查和重放
         self._dead_letters: List[Dict[str, Any]] = []
         self._max_dead_letters = 100
-        
+
         self._high_value_symbols = {"BTC-USDT-SWAP", "BTC-USDT"}
         # 资金分级 BTC 阈值显式化：从 trading.high_value_equity_threshold 读取（默认 2000.0）
         self._high_value_equity_threshold = float(
@@ -216,7 +214,7 @@ class SignalProcessor:
         """注入SignalNormalizer"""
         self._normalizer = normalizer
 
-    def set_decision_components(self, decision_coordinator, rule_engine, ensemble_maker, 
+    def set_decision_components(self, decision_coordinator, rule_engine, ensemble_maker,
                                 decision_validator, decision_evaluator, confidence_calibrator):
         """注入智能决策系统组件"""
         self._decision_coordinator = decision_coordinator
@@ -227,10 +225,8 @@ class SignalProcessor:
         self._confidence_calibrator = confidence_calibrator
         logger.info("Smart decision system components injected into SignalProcessor")
 
-    def set_pipeline_components(self, pipeline_orchestrator, signal_pipeline, anomaly_detector, recovery_handler):
-        """注入交易流水线系统组件"""
-        self._pipeline_orchestrator = pipeline_orchestrator
-        self._signal_pipeline = signal_pipeline
+    def set_pipeline_components(self, anomaly_detector, recovery_handler):
+        """注入交易流水线系统组件（仅保留真实消费的异常检测器与故障恢复处理器）"""
         self._anomaly_detector = anomaly_detector
         self._recovery_handler = recovery_handler
         logger.info("Trading pipeline components injected into SignalProcessor")
@@ -337,25 +333,25 @@ class SignalProcessor:
             else:
                 logger.warning(f"Signal handler received unsupported type: {type(signal_data)}")
                 return False
-        
+
         self._signal_callback = direct_signal_handler
-        
+
         for strategy in strategies:
             if hasattr(strategy, 'set_signal_callback'):
                 strategy.set_signal_callback(direct_signal_handler)
-        
+
         if redis_cache:
             redis_cache.set_signal_callback(direct_signal_handler)
-        
+
         logger.info("Direct signal routing setup completed")
-    
+
     def _check_high_value_symbol(self, symbol: str, signal_type: str = "") -> bool:
         if symbol not in self._high_value_symbols:
             return True
         signal_type_lower = signal_type.lower() if signal_type else ""
-        is_close_signal = ("close" in signal_type_lower or 
-                          "take_profit" in signal_type_lower or 
-                          "stop_loss" in signal_type_lower or 
+        is_close_signal = ("close" in signal_type_lower or
+                          "take_profit" in signal_type_lower or
+                          "stop_loss" in signal_type_lower or
                           "liquidation" in signal_type_lower or
                           "exit" in signal_type_lower)
         if is_close_signal:
@@ -394,6 +390,21 @@ class SignalProcessor:
             return True
         return False
 
+    def _log_funnel(self, signal_dict: Dict[str, Any], result: str,
+                    gate: str = "", reason: str = "") -> None:
+        """统一决策漏斗结构化日志：每个信号一行，symbol/strategy/direction/pass-or-reject@gate:reason。"""
+        try:
+            line = (f"[FUNNEL] {result} symbol={signal_dict.get('symbol', '')} "
+                    f"strategy={signal_dict.get('strategy_name', signal_dict.get('strategy', ''))} "
+                    f"direction={signal_dict.get('direction', '')}")
+            if gate:
+                line += f" gate={gate}"
+            if reason:
+                line += f" reason={reason}"
+            logger.info(line)
+        except Exception:
+            pass
+
     def _push_dead_letter(self, signal_dict: Dict[str, Any], reject_reason: str,
                           layer: Optional[str] = None, reason_code: Optional[str] = None):
         """将拒绝的信号推入死信队列，并发布 SIGNAL_REJECTED 事件到 EventStore（可溯源）。
@@ -430,6 +441,8 @@ class SignalProcessor:
             _layer, _reason_code = self._classify_reject_reason(reject_reason)
             layer = layer or _layer
             reason_code = reason_code or _reason_code
+        self._log_funnel(signal_dict, "reject", gate=layer or "signal_processor",
+                         reason=reason_code or reject_reason)
         try:
             from core.signal_flow_stats import record_signal_flow_event
             record_signal_flow_event(
@@ -695,13 +708,13 @@ class SignalProcessor:
 
     async def start_signal_listener(self, redis_cache):
         self._redis_cache = redis_cache  # P0: 保存引用用于重连
-        
+
         async def listen():
             pubsub = redis_cache.subscribe_signals()
             if pubsub is None:
                 logger.warning("Signal listener skipped: Redis not available")
                 return
-            
+
             reconnect_count = 0
             _MAX_RECONNECT_ATTEMPTS = 50
             while True:
@@ -774,7 +787,7 @@ class SignalProcessor:
                 # pubsub.get_message(timeout=1) 已经阻塞等待了1秒，无需额外sleep
                 if not message:
                     await asyncio.sleep(0)  # yield事件循环，避免CPU空转
-        
+
         asyncio.create_task(listen())
 
     async def _process_signal(self, signal_data: Dict[str, Any]):
@@ -810,7 +823,7 @@ class SignalProcessor:
         confidence = safe_float(signal_dict.get("confidence"), 0.5)
         regime_gate_authorization = None
         ml_prediction = None
-        
+
         if not symbol or not strategy_name:
             self._push_dead_letter(signal_dict, "missing_symbol_or_strategy")
             return
@@ -864,12 +877,10 @@ class SignalProcessor:
             return
 
         if not self._check_high_value_symbol(symbol, signal_dict.get("signal_type", "")):
-            logger.info(f"Signal rejected: {symbol} is high-value symbol, current equity below threshold")
             self._push_dead_letter(signal_dict, "high_value_symbol_low_equity")
             return
 
         if not self._check_blacklist_symbol(symbol, signal_dict.get("signal_type", "")):
-            logger.info(f"Signal rejected: {symbol} is in blacklist (low win-rate symbol)")
             self._push_dead_letter(signal_dict, "blacklist_symbol")
             return
         _pipe_ctx.end_stage("dedup_check")
@@ -889,10 +900,6 @@ class SignalProcessor:
                 )
                 if perception_result.decision == "reject_gate":
                     self._record_regime_gate_rejection(strategy_name, perception_result)
-                    logger.info(
-                        f"Perception RegimeGate rejected: {symbol} {strategy_name} "
-                        f"[{perception_result.regime}] {perception_result.reason}"
-                    )
                     self._push_dead_letter(
                         signal_dict,
                         f"regime_gate:{perception_result.reason}",
@@ -904,11 +911,10 @@ class SignalProcessor:
                     signal_dict, perception_result.gate_reason
                 )
                 if perception_result.decision == "reject_quality":
-                    logger.info(
-                        f"Perception quality rejected: {strategy_name} {symbol} {direction} "
-                        f"(score={perception_result.quality_score:.2f})"
+                    self._push_dead_letter(
+                        signal_dict,
+                        f"signal_quality_rejected:score={perception_result.quality_score:.2f}",
                     )
-                    self._push_dead_letter(signal_dict, "signal_quality_rejected")
                     return
             except Exception as e:
                 # 感知闭环异常：fail-open 回退到原有分散逻辑（记录告警，避免误杀全部信号）
@@ -940,10 +946,6 @@ class SignalProcessor:
                 )
                 if not gate_result.allowed:
                     self._record_regime_gate_rejection(strategy_name, gate_result)
-                    logger.info(
-                        f"P1 RegimeGate rejected: {symbol} {strategy_name} "
-                        f"[{gate_result.regime}] {gate_result.reason}"
-                    )
                     self._push_dead_letter(
                         signal_dict,
                         f"regime_gate:{gate_result.reason}",
@@ -984,12 +986,11 @@ class SignalProcessor:
         if not is_close_sig and self._risk_gate is not None:
             try:
                 if self._risk_gate.is_symbol_frozen(symbol):
-                    logger.info(f"Signal rejected: {symbol} is frozen (per-symbol circuit breaker)")
                     self._push_dead_letter(signal_dict, "symbol_frozen")
                     return
             except Exception as e:
                 logger.debug(f"Symbol freeze check error: {e}")
-        
+
         # P5: 仓位容量预检查 - 开仓信号在满载时前置拦截，避免执行层拒绝
         if not is_close_sig and self._risk_gate is not None:
             try:
@@ -1005,12 +1006,10 @@ class SignalProcessor:
                 # P29: 小账户提升默认并发上限至12，与order_executor保持一致
                 max_positions = self.config.get("trading", {}).get("max_concurrent_positions", 12)
                 if current_positions >= max_positions:
-                    logger.info(
-                        f"Signal rejected: position capacity full "
-                        f"({current_positions}/{max_positions}), "
-                        f"skipping {symbol} {strategy_name} open signal"
+                    self._push_dead_letter(
+                        signal_dict,
+                        f"position_capacity_full:{current_positions}/{max_positions}",
                     )
-                    self._push_dead_letter(signal_dict, "position_capacity_full")
                     return
             except Exception as e:
                 logger.debug(f"Position capacity check error: {e}")
@@ -1028,7 +1027,6 @@ class SignalProcessor:
                         symbol, side, estimated_margin
                     )
                     if not allowed:
-                        logger.info(f"Signal rejected: correlation risk - {reason}")
                         self._push_dead_letter(signal_dict, f"correlation_risk:{reason}")
                         return
             except Exception as e:
@@ -1036,13 +1034,13 @@ class SignalProcessor:
 
         signal_key = f"{symbol}:{strategy_name}:{direction}"
         now = datetime.now()
-        
+
         cooldown = self._cooldown_map.get(strategy_name, 30)
         last_time = self._last_signal_time.get(signal_key)
         if last_time and (now - last_time).total_seconds() < cooldown:
             self._push_dead_letter(signal_dict, "cooldown")
             return
-        
+
         # ── 统一自适应仓位计算（开仓信号，收敛仓位口径）──
         # 必须在 RiskGate 之前执行：让风控基于收敛后的仓位判断，
         # 否则 trend 等原始大 qty 信号会被「单币种仓位超限/可用保证金不足」误拦。
@@ -1155,7 +1153,7 @@ class SignalProcessor:
         if not await self._check_signal_conflict(signal_dict):
             self._push_dead_letter(signal_dict, "signal_conflict")
             return
-        
+
         # 策略协同协调器：冲突检测
         if self._coordinator:
             conflict_pass, conflicts = self._coordinator.check_signal_conflicts(strategy_name, signal_dict)
@@ -1164,34 +1162,33 @@ class SignalProcessor:
                 # 尝试解决冲突
                 resolved, adjusted = self._coordinator.resolve_conflict(strategy_name, signal_dict, conflicts)
                 if not resolved:
-                    logger.info(f"Signal rejected after conflict resolution: {strategy_name} {symbol}")
                     self._push_dead_letter(signal_dict, "conflict_resolution_failed")
                     return
                 signal_dict = adjusted
-            
+
             # 协同触发检查
             trigger_ok, trigger_reason = self._coordinator.check_collaborative_trigger(strategy_name, signal_dict)
             if not trigger_ok:
-                logger.info(f"Collaborative trigger blocked: {strategy_name} {symbol} - {trigger_reason}")
-                self._push_dead_letter(signal_dict, "collaborative_trigger_blocked")
+                self._push_dead_letter(signal_dict, f"collaborative_trigger:{trigger_reason}")
                 return
-        
+
         if perception_result is not None:
             quality_pass = perception_result.quality_acceptable
             quality_breakdown = perception_result.quality_breakdown
         else:
             quality_pass, quality_breakdown = self._evaluate_signal_quality(signal_dict)
-        
+
         if not quality_pass:
-            logger.info(f"Signal quality rejected: {strategy_name} {symbol} {direction} "
-                       f"(score={quality_breakdown.get('overall_score', 0):.2f})")
-            self._push_dead_letter(signal_dict, "signal_quality_rejected")
+            self._push_dead_letter(
+                signal_dict,
+                f"signal_quality_rejected:score={quality_breakdown.get('overall_score', 0):.2f}",
+            )
             return
-        
+
         if not self._check_strategy_priority(symbol, strategy_name, direction, confidence, quality_breakdown):
             self._push_dead_letter(signal_dict, "strategy_priority_blocked")
             return
-        
+
         # ── 资金自适应分配引擎硬门控（专一分配：单一标的+单一策略+单持仓）──
         # 仅拦截开仓；平仓/减仓/止损止盈不受限。
         if not is_close_sig and self._capital_allocator is not None:
@@ -1205,27 +1202,27 @@ class SignalProcessor:
                 self._push_dead_letter(signal_dict, f"capital_focus_{reason}")
                 return
 
-        # ── P1: 组合总敞口硬限制（开仓前检查）──
+        # ── P1: 组合总敞口硬限制（开仓前检查；查询失败/零权益 fail-closed 拒开仓）──
         if not is_close_sig and self._portfolio_rebalancer is not None:
             try:
                 qty = abs(float(signal_dict.get("quantity", 0) or 0))
                 price = abs(float(signal_dict.get("price", 0) or 0))
                 additional_notional = qty * price if price > 0 else 0.0
-                eq_result = self._portfolio_rebalancer.check_exposure_limit(additional_notional)
+                equity = float(self._account_manager.get_total_equity()) if self._account_manager else 0.0
+                eq_result = self._portfolio_rebalancer.check_exposure_limit(additional_notional, equity=equity)
                 if not eq_result.get("allowed", True):
-                    logger.warning(
-                        f"Exposure limit blocked: {strategy_name} {symbol} "
-                        f"({eq_result.get('reason', '')})"
-                    )
+                    logger.warning(f"Exposure limit blocked: {strategy_name} {symbol} ({eq_result.get('reason', '')})")
                     self._push_dead_letter(signal_dict, "exposure_limit_exceeded")
                     return
             except Exception as e:
-                logger.warning(f"Exposure limit check failed (fail-open): {e}")
-        
+                logger.error(f"Exposure limit check failed (fail-closed, open rejected): {e}")
+                self._push_dead_letter(signal_dict, "exposure_check_error")
+                return
+
         self._last_signal_time[signal_key] = now
-        
+
         self._record_signal(signal_dict, quality_breakdown)
-        
+
         # 记录到策略协同协调器
         if self._coordinator:
             self._coordinator.record_strategy_signal(strategy_name, signal_dict)
@@ -1242,7 +1239,7 @@ class SignalProcessor:
                 trace_id=signal_dict.get("trace_id", ""),
             )
             validation_result, validation_errors = await self._decision_validator.validate(decision)
-            
+
             if validation_result.value == "invalid":
                 logger.warning(f"Decision validation failed for {strategy_name} {symbol}: {[e.code for e in validation_errors]}")
                 self._publish_decision_event(signal_dict, EventType.DECISION_REJECTED, "decision_validation_invalid")
@@ -1260,6 +1257,45 @@ class SignalProcessor:
                 logger.debug(f"Confidence calibrated: {confidence:.2f} -> {calibrated_confidence:.2f}")
                 signal_dict["confidence"] = calibrated_confidence
                 confidence = calibrated_confidence
+
+        # 保证金占用硬门禁：新开仓前检查账户保证金使用率，防同向持仓持续累积放大亏损。
+        # 读 AccountManager 缓存（30s 刷新，无同步 REST），默认上限 35%，可用
+        # trading.max_margin_utilization 覆盖；平仓信号不受限。
+        if not is_close_sig:
+            try:
+                cached_acc = (
+                    self._account_manager.redis_cache.get_account_info()
+                    if self._account_manager is not None else None
+                )
+                _eq = float(getattr(cached_acc, "total_equity", 0.0) or 0.0)
+                _used = float(getattr(cached_acc, "used_margin", 0.0) or 0.0)
+                _cap = float(self.config.get("trading", {}).get("max_margin_utilization", 0.30))
+                if _eq > 0 and _used / _eq >= _cap:
+                    logger.warning(
+                        f"Margin utilization cap hit for {symbol}: "
+                        f"{_used / _eq:.0%} >= {_cap:.0%}, reject open signal"
+                    )
+                    self._push_dead_letter(signal_dict, "margin_utilization_cap")
+                    return
+                # 单币保证金集中度上限：防单一品种占用过高（如 XRP 曾占 65%）。
+                _open = getattr(self._trade_journal, "_open_positions", None) or {}
+                _pos = _open.get(symbol) if isinstance(_open, dict) else None
+                _sym_margin = (
+                    float((_pos or {}).get("margin", 0.0) or 0.0)
+                    if isinstance(_pos, dict) else 0.0
+                )
+                _sym_cap = float(
+                    self.config.get("trading", {}).get("max_symbol_margin_ratio", 0.40)
+                )
+                if _eq > 0 and _sym_margin / _eq >= _sym_cap:
+                    logger.warning(
+                        f"Symbol margin cap hit for {symbol}: "
+                        f"{_sym_margin / _eq:.0%} >= {_sym_cap:.0%}, reject add-on"
+                    )
+                    self._push_dead_letter(signal_dict, "symbol_margin_cap")
+                    return
+            except Exception as e:
+                logger.debug(f"Margin utilization gate skipped: {e}")
 
         # ── P0: 智能决策引擎增强 ──
         _pipe_ctx.end_stage("risk_check")
@@ -1478,6 +1514,7 @@ class SignalProcessor:
             )
 
         routed = await self._route_signal(adjusted_signal)
+        self._log_funnel(adjusted_signal, "pass" if routed else "route_failed")
 
         if self._alert_manager:
             try:
@@ -1512,10 +1549,6 @@ class SignalProcessor:
         if not block_reason:
             return False
 
-        logger.warning(
-            f"Bear-case projection rejected open signal: "
-            f"strategy={strategy_name} symbol={symbol} reason={block_reason}"
-        )
         self._push_dead_letter(
             signal_dict,
             f"bear_case_projection:{block_reason}",
@@ -1601,9 +1634,9 @@ class SignalProcessor:
         signal_type = signal_data.get("signal_type", "")
         symbol = signal_data.get("symbol", "")
         confidence = signal_data.get("confidence", 0.5)
-        
+
         priority = self._get_signal_priority(signal_data)
-        
+
         # P0: 统一路由所有信号到order_executor（之前三个分支执行相同代码，已简化）
         logger.debug(f"Routing signal: {signal_type} {symbol} priority={priority}")
         try:
@@ -1637,61 +1670,61 @@ class SignalProcessor:
         signal_type = signal_data.get("signal_type", "")
         confidence = signal_data.get("confidence", 0.5)
         quality_score = signal_data.get("signal_quality", {}).get("overall_score", 0.5)
-        
+
         base_priority = self._priority_map.get(strategy_name, 1)
-        
+
         if signal_type in ("stop_loss", "take_profit", "close", "liquidation"):
             return 5
-        
+
         if confidence > 0.8:
             base_priority += 1
         elif confidence < 0.4:
             base_priority = max(1, base_priority - 1)
-        
+
         if quality_score > 0.8:
             base_priority += 1
         elif quality_score < 0.4:
             base_priority = max(1, base_priority - 1)
-        
+
         return min(5, max(1, base_priority))
 
     async def _aggregate_signals(self):
         """信号聚合：在时间窗口内聚合相同方向的信号"""
         while True:
             await asyncio.sleep(self._signal_aggregation_window)
-            
+
             async with self._processing_lock:
                 if not self._pending_signals:
                     continue
-                
+
                 for agg_key, signals in list(self._pending_signals.items()):
                     if len(signals) >= 2:
                         aggregated = self._merge_signals(signals)
                         logger.info(f"Aggregated {len(signals)} signals for {agg_key}")
                         await self._process_signal(aggregated)
-                
+
                 self._pending_signals.clear()
 
     def _merge_signals(self, signals: List[Dict[str, Any]]) -> Dict[str, Any]:
         """合并多个信号为一个综合信号"""
         if len(signals) == 1:
             return signals[0]
-        
+
         merged = signals[0].copy()
-        
+
         quantities = [safe_float(s.get("quantity"), 0.0) for s in signals]
         merged["quantity"] = sum(quantities)
-        
+
         confidences = [safe_float(s.get("confidence"), 0.5) for s in signals]
         merged["confidence"] = safe_finite(sum(confidences) / max(len(confidences), 1), 0.5)
-        
+
         prices = [safe_float(s.get("price"), 0.0) for s in signals if safe_float(s.get("price"), 0.0) > 0]
         if prices:
             merged["price"] = safe_finite(sum(prices) / len(prices), 0.0)
-        
+
         merged["source"] = "+".join(set(s.get("source", s.get("strategy_name", "")) for s in signals))
         merged["signal_count"] = len(signals)
-        
+
         return merged
 
     def _evaluate_signal_quality(self, signal_data: Dict[str, Any]) -> tuple:
@@ -1702,7 +1735,7 @@ class SignalProcessor:
         if self._quality_engine:
             is_acceptable, breakdown = self._quality_engine.is_signal_acceptable(signal_data)
             return is_acceptable, breakdown
-        
+
         # 轻量级内置校验：无 QualityEngine 时的降级评估
         conf = signal_data.get("confidence", 0.5)
         symbol = signal_data.get("symbol", "")
@@ -1710,15 +1743,15 @@ class SignalProcessor:
         price = signal_data.get("price", 0)
         quantity = signal_data.get("quantity", 0)
         strategy = signal_data.get("strategy_name", "")
-        
+
         issues = []
         quality_score = 0.70  # 基础分
-        
+
         # 基本字段校验
         if not symbol or not direction or price <= 0 or quantity <= 0:
             issues.append("missing_fields")
             quality_score = 0.0
-        
+
         # 置信度评估
         if conf >= 0.9:
             quality_score += 0.15
@@ -1726,7 +1759,7 @@ class SignalProcessor:
             quality_score += 0.10
         elif conf < 0.5:
             quality_score -= 0.20
-        
+
         # 币种白名单检查
         supported = self.config.get("currencies", {})
         tier_symbols = set()
@@ -1736,13 +1769,13 @@ class SignalProcessor:
         if symbol not in tier_symbols:
             quality_score -= 0.15
             issues.append("unsupported_symbol")
-        
+
         # 策略启用检查
         strategy_cfg = self.config.get("strategies", {}).get(strategy, {})
         if isinstance(strategy_cfg, dict) and not strategy_cfg.get("enabled", True):
             quality_score -= 0.3
             issues.append("strategy_disabled")
-        
+
         # 市场状态匹配检查
         if self._regime_engine:
             try:
@@ -1752,7 +1785,7 @@ class SignalProcessor:
                 direction_key = str(direction).lower()
                 is_long = direction_key in ("long", "buy")
                 is_short = direction_key in ("short", "sell")
-                
+
                 # range_bound 市场 + 网格策略 = 良好
                 # trend 市场 + 网格策略 = 降分
                 if strategy == "grid" and regime in ("trend_bullish", "trend_bearish"):
@@ -1802,7 +1835,7 @@ class SignalProcessor:
                         issues.append("unconfirmed_reversal")
             except Exception:
                 pass
-        
+
         # 止损比例合理性检查：止损过近（<0.3%）或过远（>10%）降分
         sl_price = signal_data.get("stop_loss", signal_data.get("stop_loss_price"))
         if sl_price and price > 0 and direction:
@@ -1816,7 +1849,7 @@ class SignalProcessor:
                     issues.append("stop_loss_too_wide")
             except (TypeError, ValueError):
                 pass
-        
+
         # 当前时间是否在交易窗口内
         trade_hours = self.config.get("trading", {}).get("trading_hours", {})
         if trade_hours:
@@ -1829,15 +1862,15 @@ class SignalProcessor:
                     issues.append("outside_trading_hours")
             except Exception:
                 pass
-        
+
         quality_score = max(0.0, min(1.0, quality_score))
-        
+
         quality_label = "excellent" if quality_score >= 0.8 else \
                        "good" if quality_score >= 0.6 else \
                        "poor" if quality_score >= 0.3 else "rejected"
-        
+
         is_acceptable = quality_score >= 0.35  # 降低门槛到 0.35
-        
+
         breakdown = {
             "overall_score": round(quality_score, 3),
             "quality": quality_label,
@@ -1845,7 +1878,7 @@ class SignalProcessor:
             "confidence": conf,
             "source": "fallback_evaluator",
         }
-        
+
         return is_acceptable, breakdown
 
     def _record_signal(self, signal_data: Dict[str, Any], quality_breakdown: Dict[str, Any]):
@@ -1853,7 +1886,7 @@ class SignalProcessor:
         strategy = signal_data.get("strategy_name", "")
         if strategy not in self._signal_history:
             self._signal_history[strategy] = []
-        
+
         entry = {
             "timestamp": datetime.now().isoformat(),
             "symbol": signal_data.get("symbol", ""),
@@ -1862,20 +1895,20 @@ class SignalProcessor:
             "quality_score": quality_breakdown.get("overall_score", 0),
             "quality": quality_breakdown.get("quality", "unknown"),
         }
-        
+
         self._signal_history[strategy].append(entry)
-        
+
         if len(self._signal_history[strategy]) > 100:
             self._signal_history[strategy] = self._signal_history[strategy][-100:]
 
-    def _check_strategy_priority(self, symbol: str, strategy_name: str, 
-                                  direction: str, confidence: float, 
+    def _check_strategy_priority(self, symbol: str, strategy_name: str,
+                                  direction: str, confidence: float,
                                   quality_breakdown: Dict[str, Any] = None) -> bool:
         current_priority = self._priority_map.get(strategy_name, 0)
         quality_score = quality_breakdown.get("overall_score", 0.5) if quality_breakdown else 0.5
-        
+
         adjusted_priority = current_priority * (0.7 + quality_score * 0.3)
-        
+
         # P2: 防饥饿 - 连续阻塞超过阈值时强制放行
         block_key = f"{symbol}:{strategy_name}"
         consecutive = self._consecutive_blocks.get(block_key, 0)
@@ -1884,46 +1917,46 @@ class SignalProcessor:
             self._consecutive_blocks[block_key] = 0
             self._last_signal_time[f"{symbol}:{strategy_name}:{direction}"] = datetime.now()
             return True
-        
+
         # P2: 提高阻塞阈值从1.1到1.5，减少不必要的信号延迟
         priority_threshold = 1.5
-        
+
         for s_name, s_priority in self._priority_map.items():
             if s_name == strategy_name:
                 continue
-            
+
             other_key = f"{symbol}:{s_name}:{direction}"
             other_time = self._last_signal_time.get(other_key)
-            
+
             if other_time:
                 age_seconds = (datetime.now() - other_time).total_seconds()
-                
+
                 if age_seconds < 60:
                     other_adjusted = s_priority * 1.1
                 elif age_seconds < 120:
                     other_adjusted = s_priority * 0.9
                 else:
                     continue
-                
+
                 if other_adjusted > adjusted_priority * priority_threshold:
                     self._consecutive_blocks[block_key] = consecutive + 1
                     logger.info(f"Signal deferred: {strategy_name} {symbol} "
                                f"(priority={adjusted_priority:.2f}) blocked by {s_name} "
                                f"(priority={other_adjusted:.2f}) [block #{consecutive + 1}]")
                     return False
-        
+
         # 放行：重置阻塞计数
         self._consecutive_blocks[block_key] = 0
-        
+
         if self._regime_engine:
             recommendation = self._regime_engine.get_strategy_recommendation(strategy_name)
             adjustment_factor = recommendation.get("adjustment_factor", 1.0)
-            
+
             if adjustment_factor < 0.7:
                 logger.info(f"Signal deferred: {strategy_name} incompatible with current market regime "
                            f"(adjustment={adjustment_factor:.2f})")
                 return False
-        
+
         return True
 
     def _apply_dynamic_sizing(self, signal_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -2030,6 +2063,10 @@ class SignalProcessor:
 
     def _get_actual_equity(self) -> float:
         try:
+            # 优先读账户缓存（AccountManager 每 30s 刷新），避免信号热路径同步 REST
+            cached = self._account_manager.redis_cache.get_account_info()
+            if cached and cached.total_equity > 0:
+                return float(cached.total_equity)
             account_info = self._account_manager.get_account_info()
             if account_info:
                 return safe_float(account_info.get("totalEq"), 0.0)
@@ -2052,26 +2089,26 @@ class SignalProcessor:
         strategy_name = signal_data.get("strategy_name", "")
         signal_type = signal_data.get("signal_type", "").lower()
         is_close_signal = "close" in signal_type or "take_profit" in signal_type or "stop_loss" in signal_type
-        
+
         if not symbol or not direction:
             return True
 
         if is_close_signal:
             return True
-        
+
         # 网格策略豁免方向冲突检查：网格策略天然需要双向持仓（buy层+ sell层）
         if "grid" in strategy_name.lower():
             return True
-        
+
         open_positions = self._trade_journal._open_positions
-        
+
         if symbol in open_positions:
             existing_position = open_positions[symbol]
             existing_direction = self._normalize_direction(existing_position.direction)
             opposite_direction = "short" if direction == "long" else "long"
-            
+
             if existing_direction == opposite_direction:
                 logger.warning(f"Signal conflict: {strategy_name} {direction} {symbol} conflicts with existing {existing_direction} position")
                 return False
-        
+
         return True

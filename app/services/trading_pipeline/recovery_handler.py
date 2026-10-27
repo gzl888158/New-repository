@@ -154,7 +154,7 @@ class RecoveryHandler(EnterpriseServiceMixin):
 
     def _determine_action(self, failure_type: str, context: Dict[str, Any]) -> RecoveryAction:
         retry_count = context.get("retry_count", 0)
-        
+
         action_map = {
             "order_failed": RecoveryAction.RETRY,
             "connection_lost": RecoveryAction.RETRY,
@@ -167,11 +167,11 @@ class RecoveryHandler(EnterpriseServiceMixin):
             "performance_degradation": RecoveryAction.DEGRADE,
         }
         action = action_map.get(failure_type, RecoveryAction.RETRY)
-        
+
         # 根据重试次数升级
         if action == RecoveryAction.RETRY and retry_count >= self._max_retries:
             action = RecoveryAction.ESCALATE
-        
+
         return action
 
     async def _execute_action(self, task: RecoveryTask) -> Dict[str, Any]:
@@ -260,18 +260,18 @@ class RecoveryHandler(EnterpriseServiceMixin):
         """升级恢复级别"""
         self._recovery_level = min(self._max_recovery_level, self._recovery_level + 1)
         self._recovery_stats["escalated"] += 1
-        
+
         level_actions = {
             1: {"action": "retry_with_backoff", "delay": 10},
             2: {"action": "pause_strategy", "duration": 300},
             3: {"action": "trigger_circuit_breaker", "reason": f"Recovery escalated to L{self._recovery_level}"},
         }
-        
+
         level_action = level_actions.get(self._recovery_level, level_actions[3])
-        
+
         if self._circuit_breaker and self._recovery_level >= 3:
             self._circuit_breaker.trigger(f"Recovery escalation L{self._recovery_level}: {target}")
-        
+
         return {"status": "success", "level": self._recovery_level, **level_action}
 
     async def _degrade_action(self, target: str, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -332,10 +332,10 @@ class RecoveryHandler(EnterpriseServiceMixin):
         try:
             from monitoring.metrics_collector import get_metrics_collector
             metrics_collector = get_metrics_collector()
-            
+
             stats = self.get_recovery_stats()
             summary = self.get_recovery_summary()
-            
+
             metrics_collector.record_metric("recovery_handler.total_tasks", stats["total"])
             metrics_collector.record_metric("recovery_handler.success", stats["success"])
             metrics_collector.record_metric("recovery_handler.escalated", stats["escalated"])
@@ -343,14 +343,14 @@ class RecoveryHandler(EnterpriseServiceMixin):
             metrics_collector.record_metric("recovery_handler.current_level", stats["current_level"])
             metrics_collector.record_metric("recovery_handler.backup_count", stats["backup_count"])
             metrics_collector.record_metric("recovery_handler.success_rate_24h", summary["success_rate"])
-            
+
             for status, count in summary.get("status_distribution", {}).items():
                 metrics_collector.record_metric(
                     "recovery_handler.status_count",
                     count,
                     {"status": status}
                 )
-            
+
             for action, count in summary.get("action_distribution", {}).items():
                 metrics_collector.record_metric(
                     "recovery_handler.action_count",

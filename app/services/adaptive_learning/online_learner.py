@@ -13,9 +13,9 @@ import math
 import statistics
 import time
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple, Callable
+from typing import Any, Dict, List, Optional, Tuple
 from loguru import logger
 
 from app.services.enterprise import EnterpriseServiceMixin

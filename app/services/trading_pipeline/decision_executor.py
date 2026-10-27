@@ -8,7 +8,7 @@
 """
 from collections import deque
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from loguru import logger
 import asyncio
 import time
@@ -37,20 +37,20 @@ class DecisionExecutor:
     async def execute(self, decision: Dict[str, Any]) -> Dict[str, Any]:
         """执行决策（支持批量和优先级）"""
         start_time = time.time()
-        
+
         # 批处理模式
         if self._batch_mode:
             self._batch_queue.append(decision)
             if len(self._batch_queue) >= self._batch_max_size:
                 return await self._flush_batch()
             return {"status": "batched", "batch_size": len(self._batch_queue)}
-        
+
         return await self._execute_single(decision, start_time)
 
     async def _execute_single(self, decision: Dict[str, Any], start_time: float) -> Dict[str, Any]:
         """单个决策执行"""
         decision_id = decision.get("data", {}).get("order_id", str(int(time.time()*1000)))
-        
+
         async with self._execution_semaphore:
             try:
                 # 预执行钩子
@@ -61,7 +61,7 @@ class DecisionExecutor:
                             decision = modified
                     except Exception as e:
                         logger.warning(f"Pre-execution hook failed: {e}")
-                
+
                 # 验证
                 if self._decision_validator:
                     from decision.decision_coordinator import Decision, DecisionType
@@ -77,19 +77,19 @@ class DecisionExecutor:
                         self._decision_validator.validate(decision_obj),
                         timeout=self._execution_timeout
                     )
-                    
+
                     if validation_result.value == "invalid":
                         self._record_decision(decision, {"status": "failed", "reason": "validation"})
                         self._audit_decision(decision, "rejected", time.time() - start_time)
                         return {"status": "failed", "decision_id": decision_id, "reason": "Validation failed"}
                     elif validation_result.value == "warning":
                         logger.info(f"Decision validation warnings: {[e.code for e in validation_errors]}")
-                
+
                 # 置信度校准
                 if self._confidence_calibrator:
                     calibrated_confidence, _ = self._confidence_calibrator.calibrate(decision.get("confidence", 0.5))
                     decision["confidence"] = calibrated_confidence
-                
+
                 # 执行订单
                 if self._order_executor:
                     result = await asyncio.wait_for(
@@ -102,18 +102,18 @@ class DecisionExecutor:
                     self._record_decision(decision, result)
                     self._audit_decision(decision, "executed", elapsed, result)
                     self._record_latency("decision_execute", elapsed * 1000, {"status": "success"})
-                    
+
                     # 后执行钩子
                     for hook in self._post_execution_hooks:
                         try:
                             hook(decision, result)
                         except Exception as e:
                             logger.warning(f"Post-execution hook failed: {e}")
-                    
+
                     return {"status": "success", "decision_id": decision_id, "order_result": result, "elapsed_ms": elapsed * 1000}
-                
+
                 return {"status": "success", "decision_id": decision_id, "reason": "No order executor configured"}
-                
+
             except asyncio.TimeoutError:
                 self._execution_stats["total"] += 1
                 self._execution_stats["failed"] += 1
@@ -176,7 +176,7 @@ class DecisionExecutor:
         try:
             from monitoring.metrics_collector import get_metrics_collector
             metrics_collector = get_metrics_collector()
-            
+
             stats = self.get_execution_stats()
             metrics_collector.record_metric("decision_executor.total", stats["total"])
             metrics_collector.record_metric("decision_executor.success", stats["success"])

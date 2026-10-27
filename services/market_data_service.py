@@ -3,6 +3,7 @@
 """
 import asyncio
 import math
+import threading
 import time
 from datetime import datetime
 from typing import Dict, Any, List, Callable, Optional
@@ -240,6 +241,7 @@ class MarketDataService:
             int(config.get("market_data", {}).get("rest_fallback_max_concurrency", 5)),
         )
         self._tick_callbacks: List[Callable] = []
+        self._tick_callbacks_lock = threading.Lock()  # P3: 保护回调列表跨线程并发访问
         self._subscribed_symbols = []
         self._quality_checker = DataQualityChecker(config)
         self._fallback_task = None
@@ -247,7 +249,8 @@ class MarketDataService:
         self._running = False
 
     def register_tick_callback(self, callback: Callable):
-        self._tick_callbacks.append(callback)
+        with self._tick_callbacks_lock:
+            self._tick_callbacks.append(callback)
 
     async def subscribe_market_data(self, symbols: List[str]):
         self._subscribed_symbols = symbols
@@ -260,7 +263,9 @@ class MarketDataService:
                 return
 
             self._redis_cache.set_tick(tick)
-            for callback in self._tick_callbacks:
+            with self._tick_callbacks_lock:
+                callbacks = list(self._tick_callbacks)
+            for callback in callbacks:
                 try:
                     result = callback(tick)
                     if asyncio.iscoroutine(result):

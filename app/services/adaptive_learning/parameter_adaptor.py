@@ -4,7 +4,7 @@ import math
 import random
 import statistics
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple, Callable
+from typing import Any, Dict, List, Optional, Tuple
 from loguru import logger
 
 from app.services.enterprise import EnterpriseServiceMixin
@@ -627,7 +627,6 @@ class ResponseSurface:
             y_min, y_max = defaults[dim2] - 1.0, defaults[dim2] + 1.0
 
             for i in range(n_points):
-                row = []
                 xi = x_min + (x_max - x_min) * i / (n_points - 1)
                 grid_x.append(xi)
                 y_row = []

@@ -1,12 +1,12 @@
 """
 决策相关的 REST API 路由。
 """
-from typing import Any, Dict, List
+from typing import Any, Dict
 from loguru import logger
 
 
 class DecisionsAPI:
-    def __init__(self, decision_coordinator=None, rule_engine=None, ensemble_maker=None, 
+    def __init__(self, decision_coordinator=None, rule_engine=None, ensemble_maker=None,
                  decision_validator=None, decision_evaluator=None, confidence_calibrator=None):
         self._decision_coordinator = decision_coordinator
         self._rule_engine = rule_engine
@@ -65,7 +65,7 @@ class DecisionsAPI:
         @app.post("/api/v1/decisions/rules")
         async def add_rule(data: Dict[str, Any]):
             if self._rule_engine:
-                from decision.rule_based_engine import Rule, RuleOperator, RuleActionType
+                from decision.rule_based_engine import Rule, RuleActionType
                 rule = Rule(
                     name=data.get("name"),
                     conditions=data.get("conditions", []),

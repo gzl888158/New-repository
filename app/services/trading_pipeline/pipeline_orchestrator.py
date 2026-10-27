@@ -59,7 +59,7 @@ class PipelineContext:
         if stage.value in self.stage_times:
             self.stage_times[stage.value]["end"] = datetime.now()
             self.stage_times[stage.value]["duration_ms"] = (
-                self.stage_times[stage.value]["end"] - 
+                self.stage_times[stage.value]["end"] -
                 self.stage_times[stage.value]["start"]
             ).total_seconds() * 1000
 
@@ -168,13 +168,13 @@ class PipelineOrchestrator(EnterpriseServiceMixin):
         """优先级管道执行"""
         if self._status != PipelineStatus.RUNNING:
             return {"status": "rejected", "reason": f"Pipeline is {self._status.value}"}
-        
+
         if self._active_contexts >= self._max_concurrent:
             # 加入优先级队列
             heapq.heappush(self._priority_queue, (priority, time.time(), id(signal_data), signal_data))
             self._metrics["priority_queue_depth"] = len(self._priority_queue)
             return {"status": "queued", "priority": priority, "queue_position": len(self._priority_queue)}
-        
+
         return await self.execute_pipeline(signal_data, priority=priority)
 
     async def execute_pipeline(self, signal_data: Dict[str, Any], priority: int = 5) -> Dict[str, Any]:
@@ -258,7 +258,7 @@ class PipelineOrchestrator(EnterpriseServiceMixin):
                 if stage == PipelineStage.TIMEOUT_HANDLING:
                     continue
                 context.set_stage_start(stage)
-                
+
                 if not self._stages.get(stage.value):
                     logger.debug(f"No handlers for stage: {stage.value}")
                     context.set_stage_end(stage)
@@ -397,7 +397,7 @@ class PipelineOrchestrator(EnterpriseServiceMixin):
         try:
             from monitoring.metrics_collector import get_metrics_collector
             metrics_collector = get_metrics_collector()
-            
+
             metrics = self.get_metrics()
             metrics_collector.record_metric("pipeline_orchestrator.total_pipelines", metrics["total_pipelines"])
             metrics_collector.record_metric("pipeline_orchestrator.success_rate", metrics["success_rate"])
@@ -407,7 +407,7 @@ class PipelineOrchestrator(EnterpriseServiceMixin):
             metrics_collector.record_metric("pipeline_orchestrator.p95_latency_ms", metrics["p95_latency_ms"])
             metrics_collector.record_metric("pipeline_orchestrator.p99_latency_ms", metrics["p99_latency_ms"])
             metrics_collector.record_metric("pipeline_orchestrator.priority_queue_depth", metrics["priority_queue_depth"])
-            
+
             for stage, avg_latency in metrics.get("stage_avg_latencies_ms", {}).items():
                 metrics_collector.record_metric(
                     "pipeline_orchestrator.stage_avg_latency_ms",

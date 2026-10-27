@@ -13,7 +13,7 @@ import json
 import math
 import os
 import time
-from collections import OrderedDict, deque
+from collections import deque
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
@@ -62,21 +62,21 @@ class HMMRegimeClassifier:
     def __init__(self, n_states: int = _NUM_REGIMES, n_features: int = 10):
         self.n_states = n_states
         self.n_features = n_features
-        
+
         # 初始状态概率 π
         self.pi = [1.0 / n_states] * n_states
-        
+
         # 状态转移矩阵 A (n_states x n_states)
         self.A = [[1.0 / n_states] * n_states for _ in range(n_states)]
-        
+
         # Gaussian发射参数: mean (n_states x n_features), var (n_states x n_features)
         self.means = [[0.0] * n_features for _ in range(n_states)]
         self.vars = [[1.0] * n_features for _ in range(n_states)]
-        
+
         # 状态到regime映射
         self._state_to_regime: Dict[int, MarketRegime] = {}
         self._regime_to_state: Dict[MarketRegime, int] = {}
-        
+
         # 训练统计
         self._log_likelihood_history: List[float] = []
         self._trained = False
@@ -95,11 +95,11 @@ class HMMRegimeClassifier:
             return 0.0
         if math.isinf(x) or math.isinf(mean):
             return 0.0
-        
+
         # 方差下限保护
         if var <= 0:
             var = 1e-6
-        
+
         try:
             exponent = -0.5 * ((x - mean) ** 2) / var
             # 防止极端负指数导致underflow
@@ -122,29 +122,29 @@ class HMMRegimeClassifier:
             return float('-inf')
         if math.isinf(x) or math.isinf(mean):
             return float('-inf')
-        
+
         # 方差下限保护
         if var <= 0:
             var = 1e-6
         elif var < 1e-10:
             var = 1e-10  # 更保守的下限，防止log空间极端值
-        
+
         # 计算对数概率密度
         # log(N(x|mean,var)) = -0.5 * (log(2*pi*var) + (x-mean)^2/var)
         try:
             log_norm = math.log(2 * math.pi * var)
             squared_diff = (x - mean) ** 2
-            
+
             # 防止极端值导致overflow
             if squared_diff > 1e10:
                 return float('-inf')
-            
+
             exponent_term = squared_diff / var
-            
+
             # 截断极端值，防止数值不稳定
             if exponent_term > 700:  # exp(-700) ≈ 1e-304，接近float下限
                 return float('-inf')
-            
+
             return -0.5 * (log_norm + exponent_term)
         except (OverflowError, ValueError):
             return float('-inf')
@@ -176,16 +176,16 @@ class HMMRegimeClassifier:
         """
         if not log_values:
             return float('-inf')
-        
+
         # 过滤NaN
         filtered = [lv for lv in log_values if not math.isnan(lv)]
         if not filtered:
             return float('-inf')
-        
+
         max_log = max(filtered)
         if max_log == float('-inf'):
             return float('-inf')
-        
+
         # 计算sum(exp(lv - max_log))，防止overflow
         try:
             exp_sum = sum(math.exp(lv - max_log) for lv in filtered)
@@ -200,7 +200,7 @@ class HMMRegimeClassifier:
         T = len(observations)
         alpha = [[0.0] * self.n_states for _ in range(T)]
         scale = [0.0] * T
-        
+
         # 初始化
         for i in range(self.n_states):
             alpha[0][i] = self.pi[i] * self._emission_prob(observations[0], i)
@@ -208,7 +208,7 @@ class HMMRegimeClassifier:
         if scale[0] > 0:
             for i in range(self.n_states):
                 alpha[0][i] /= scale[0]
-        
+
         # 递推
         for t in range(1, T):
             for j in range(self.n_states):
@@ -220,7 +220,7 @@ class HMMRegimeClassifier:
             if scale[t] > 0:
                 for j in range(self.n_states):
                     alpha[t][j] /= scale[t]
-        
+
         return alpha, scale
 
     def _log_forward(self, observations: List[List[float]]) -> Tuple[List[List[float]], float]:
@@ -229,17 +229,17 @@ class HMMRegimeClassifier:
         log_alpha = [[float('-inf')] * self.n_states for _ in range(T)]
         log_pi = [math.log(max(p, 1e-300)) for p in self.pi]
         log_A = [[math.log(max(self.A[i][j], 1e-300)) for j in range(self.n_states)] for i in range(self.n_states)]
-        
+
         # 初始化
         for i in range(self.n_states):
             log_alpha[0][i] = log_pi[i] + self._log_emission_prob(observations[0], i)
-        
+
         # 递推
         for t in range(1, T):
             for j in range(self.n_states):
                 log_terms = [log_alpha[t-1][i] + log_A[i][j] for i in range(self.n_states)]
                 log_alpha[t][j] = self._log_sum_exp(log_terms) + self._log_emission_prob(observations[t], j)
-        
+
         # 对数似然 = log(sum(alpha[T-1]))
         log_likelihood = self._log_sum_exp(log_alpha[T-1])
         return log_alpha, log_likelihood
@@ -249,11 +249,11 @@ class HMMRegimeClassifier:
         T = len(observations)
         log_beta = [[float('-inf')] * self.n_states for _ in range(T)]
         log_A = [[math.log(max(self.A[i][j], 1e-300)) for j in range(self.n_states)] for i in range(self.n_states)]
-        
+
         # 初始化
         for i in range(self.n_states):
             log_beta[T-1][i] = 0.0  # log(1) = 0
-        
+
         # 递推
         for t in range(T - 2, -1, -1):
             for i in range(self.n_states):
@@ -262,7 +262,7 @@ class HMMRegimeClassifier:
                     for j in range(self.n_states)
                 ]
                 log_beta[t][i] = self._log_sum_exp(log_terms)
-        
+
         return log_beta
 
     def _baum_welch_step(self, observations: List[List[float]]) -> float:
@@ -270,43 +270,43 @@ class HMMRegimeClassifier:
         T = len(observations)
         if T < 2:
             return 0.0
-        
+
         log_alpha, log_likelihood = self._log_forward(observations)
         log_beta = self._log_backward(observations)
-        
+
         # 计算log_gamma和log_xi（对数空间）
         log_gamma = [[float('-inf')] * self.n_states for _ in range(T)]
         log_xi = [[[float('-inf')] * self.n_states for _ in range(self.n_states)] for _ in range(T - 1)]
-        
+
         log_A = [[math.log(max(self.A[i][j], 1e-300)) for j in range(self.n_states)] for i in range(self.n_states)]
-        
+
         # 计算gamma
         for t in range(T):
             log_terms = [log_alpha[t][i] + log_beta[t][i] for i in range(self.n_states)]
             log_norm = self._log_sum_exp(log_terms)
             for i in range(self.n_states):
                 log_gamma[t][i] = log_alpha[t][i] + log_beta[t][i] - log_norm
-        
+
         # 计算xi
         for t in range(T - 1):
             log_terms_flat = []
             for i in range(self.n_states):
                 for j in range(self.n_states):
-                    log_val = (log_alpha[t][i] + log_A[i][j] + 
+                    log_val = (log_alpha[t][i] + log_A[i][j] +
                               self._log_emission_prob(observations[t+1], j) + log_beta[t+1][j])
                     log_terms_flat.append(log_val)
             log_norm = self._log_sum_exp(log_terms_flat)
             idx = 0
             for i in range(self.n_states):
                 for j in range(self.n_states):
-                    log_xi[t][i][j] = (log_alpha[t][i] + log_A[i][j] + 
+                    log_xi[t][i][j] = (log_alpha[t][i] + log_A[i][j] +
                                        self._log_emission_prob(observations[t+1], j) + log_beta[t+1][j] - log_norm)
                     idx += 1
-        
+
         # 更新pi
         for i in range(self.n_states):
             self.pi[i] = math.exp(log_gamma[0][i])
-        
+
         # 更新A
         for i in range(self.n_states):
             log_sum_gamma = self._log_sum_exp([log_gamma[t][i] for t in range(T - 1)])
@@ -316,7 +316,7 @@ class HMMRegimeClassifier:
                     self.A[i][j] = math.exp(log_xi_sum - log_sum_gamma)
                 else:
                     self.A[i][j] = 1.0 / self.n_states
-        
+
         # 更新Gaussian参数
         for i in range(self.n_states):
             log_sum_gamma_i = self._log_sum_exp([log_gamma[t][i] for t in range(T)])
@@ -334,7 +334,7 @@ class HMMRegimeClassifier:
                             for t in range(T)
                         ) / sum_gamma_i
                         self.vars[i][k] = max(self.vars[i][k], 1e-6)
-        
+
         # 对数似然（已从log_forward返回）
         return log_likelihood
 
@@ -353,7 +353,7 @@ class HMMRegimeClassifier:
         if len(observations) < self.n_states:
             logger.warning(f"Insufficient data for HMM training: {len(observations)} < {self.n_states}")
             return {"log_likelihood": 0, "iterations": 0, "converged": False}
-        
+
         # 初始化Gaussian参数 (KMeans-like initialization)
         n_samples = len(observations)
         segment_size = max(1, n_samples // self.n_states)
@@ -367,21 +367,21 @@ class HMMRegimeClassifier:
                     self.means[i][k] = sum(vals) / len(vals)
                     var = sum((v - self.means[i][k]) ** 2 for v in vals) / len(vals)
                     self.vars[i][k] = max(var, 1e-6)
-        
+
         prev_ll = float('-inf')
         self._log_likelihood_history = []
-        
+
         for it in range(n_iterations):
             ll = self._baum_welch_step(observations)
             self._log_likelihood_history.append(ll)
             self._n_iterations = it + 1
-            
+
             if abs(ll - prev_ll) < convergence_threshold:
                 self._trained = True
                 self._map_states_to_regimes()
                 return {"log_likelihood": ll, "iterations": it + 1, "converged": True}
             prev_ll = ll
-        
+
         self._trained = True
         self._map_states_to_regimes()
         return {"log_likelihood": prev_ll, "iterations": n_iterations, "converged": False}
@@ -390,7 +390,7 @@ class HMMRegimeClassifier:
         """自动将HMM隐藏状态映射到市场状态"""
         self._state_to_regime = {}
         self._regime_to_state = {}
-        
+
         mean_trend = [0.0] * self.n_states
         mean_vol = [0.0] * self.n_states
         for i in range(self.n_states):
@@ -398,7 +398,7 @@ class HMMRegimeClassifier:
             mean_trend[i] = self.means[i][0] if self.n_features > 0 else 0.0
             # 波动 = 平均波动率特征 (index 1)
             mean_vol[i] = self.means[i][1] if self.n_features > 1 else 1.0
-        
+
         n = self.n_states
         if n >= 7:
             available = set(range(n))
@@ -432,7 +432,7 @@ class HMMRegimeClassifier:
             for i in range(n):
                 if i not in self._state_to_regime:
                     self._state_to_regime[i] = _REGIME_ORDER[i % len(_REGIME_ORDER)]
-        
+
         for state, regime in self._state_to_regime.items():
             self._regime_to_state[regime] = state
 
@@ -440,11 +440,11 @@ class HMMRegimeClassifier:
         """预测当前观测所属市场状态"""
         if not self._trained:
             return MarketRegime.UNKNOWN
-        
+
         probs = self.predict_proba(features)
         if not probs:
             return MarketRegime.UNKNOWN
-        
+
         best_regime = max(probs, key=lambda k: probs[k])
         return best_regime if probs[best_regime] > 0 else MarketRegime.UNKNOWN
 
@@ -535,7 +535,7 @@ class RegimeFeatureExtractor:
 
     def __init__(self, config: Dict[str, Any] = None):
         self._config = config or {}
-        
+
         # 特征维度
         self._feature_names = [
             "log_return",           # 对数收益率
@@ -550,7 +550,7 @@ class RegimeFeatureExtractor:
             "price_acceleration",   # 价格加速度
         ]
         self.n_features = len(self._feature_names)
-        
+
         # 滚动统计缓存
         self._feature_cache: Dict[str, List[float]] = {name: [] for name in self._feature_names}
         self._cache_size = self._config.get("feature_cache_size", 1000)
@@ -568,37 +568,37 @@ class RegimeFeatureExtractor:
         """
         if len(ohlcv_data) < 30:
             return []
-        
+
         closes = [float(c["close"]) for c in ohlcv_data]
-        opens = [float(c["open"]) for c in ohlcv_data]
+        [float(c["open"]) for c in ohlcv_data]
         highs = [float(c["high"]) for c in ohlcv_data]
         lows = [float(c["low"]) for c in ohlcv_data]
         volumes = [float(c.get("vol", 0)) for c in ohlcv_data]
-        
+
         n = len(ohlcv_data)
         features = []
-        
+
         for i in range(20, n):
-            window_closes = closes[max(0, i-20):i+1]
-            window_highs = highs[max(0, i-20):i+1]
-            window_lows = lows[max(0, i-20):i+1]
-            window_volumes = volumes[max(0, i-20):i+1]
-            
+            closes[max(0, i-20):i+1]
+            highs[max(0, i-20):i+1]
+            lows[max(0, i-20):i+1]
+            volumes[max(0, i-20):i+1]
+
             feat = self._extract_single(closes, highs, lows, volumes, i, cache_features=cache_features)
             features.append(feat)
-        
+
         return features
 
     def extract_latest(self, ohlcv_data: List[Dict[str, Any]]) -> List[float]:
         """提取最新一根K线的特征向量"""
         if len(ohlcv_data) < 30:
             return [0.0] * self.n_features
-        
+
         closes = [float(c["close"]) for c in ohlcv_data]
         highs = [float(c["high"]) for c in ohlcv_data]
         lows = [float(c["low"]) for c in ohlcv_data]
         volumes = [float(c.get("vol", 0)) for c in ohlcv_data]
-        
+
         return self._extract_single(closes, highs, lows, volumes, len(closes) - 1)
 
     def _extract_single(
@@ -610,16 +610,16 @@ class RegimeFeatureExtractor:
         window_20 = max(2, min(20, n))
         window_14 = max(2, min(14, n))
         window_50 = max(2, min(50, n))
-        
+
         close = closes[idx]
         prev_close = closes[idx - 1] if idx > 0 else close
-        
+
         # 1. 对数收益率
         if prev_close > 0:
             log_return = math.log(close / prev_close)
         else:
             log_return = 0.0
-        
+
         # 2. 已实现波动率 (20周期年化)
         returns_20 = []
         for j in range(max(1, idx-window_20+1), idx+1):
@@ -630,20 +630,20 @@ class RegimeFeatureExtractor:
             realized_vol = math.sqrt(sum((r - mean_r) ** 2 for r in returns_20) / len(returns_20))
         else:
             realized_vol = 0.0
-        
+
         # 3. 成交量比率 (当前成交量 / 20周期平均成交量)
         vol_20 = volumes[max(0, idx-window_20):idx+1]
         avg_vol = sum(vol_20) / len(vol_20) if vol_20 else 1.0
         volume_ratio = volumes[idx] / avg_vol if avg_vol > 0 else 1.0
-        
+
         # 4. 价格-MA距离 (标准化)
-        ma_20 = sum(closes[max(0, idx-window_20+1):idx+1]) / window_20
+        sum(closes[max(0, idx-window_20+1):idx+1]) / window_20
         ma_50 = sum(closes[max(0, idx-window_50+1):idx+1]) / window_50
         if ma_50 > 0:
             price_ma_distance = (close - ma_50) / ma_50
         else:
             price_ma_distance = 0.0
-        
+
         # 5. 布林带位置
         if len(closes[max(0, idx-window_20+1):idx+1]) > 1:
             band_closes = closes[max(0, idx-window_20+1):idx+1]
@@ -653,24 +653,24 @@ class RegimeFeatureExtractor:
             bollinger_position = (close - ma) / (2 * std) if std > 0 else 0.0
         else:
             bollinger_position = 0.0
-        
+
         # 6. RSI
         rsi = self._compute_rsi(closes, idx, 14)
-        
+
         # 7. ATR比率
         atr = self._compute_atr(highs, lows, closes, idx, window_14)
         atr_ratio = atr / close if close > 0 else 0.0
-        
+
         # 8. 买卖价差代理 (用 high-low / close)
         spread_proxy = (highs[idx] - lows[idx]) / close if close > 0 else 0.0
-        
+
         # 9. 订单簿不平衡代理 (用价格在高低区间的相对位置)
         h_l_range = highs[idx] - lows[idx]
         if h_l_range > 0:
             imbalance_proxy = (close - lows[idx]) / h_l_range - 0.5
         else:
             imbalance_proxy = 0.0
-        
+
         # 10. 价格加速度 (收益率的一阶差分)
         if idx >= 2 and closes[idx-1] > 0 and closes[idx-2] > 0:
             r1 = math.log(closes[idx-1] / closes[idx-2])
@@ -678,7 +678,7 @@ class RegimeFeatureExtractor:
             price_acceleration = r2 - r1
         else:
             price_acceleration = 0.0
-        
+
         return self._normalize_features([
             log_return, realized_vol, volume_ratio, price_ma_distance,
             bollinger_position, rsi, atr_ratio, spread_proxy, imbalance_proxy,
@@ -689,7 +689,7 @@ class RegimeFeatureExtractor:
         """计算RSI"""
         if idx < period + 1:
             return 50.0
-        
+
         gains = 0.0
         losses = 0.0
         for j in range(idx - period + 1, idx + 1):
@@ -698,10 +698,10 @@ class RegimeFeatureExtractor:
                 gains += change
             else:
                 losses -= change
-        
+
         avg_gain = gains / period
         avg_loss = losses / period
-        
+
         if avg_loss == 0:
             return 100.0
         rs = avg_gain / avg_loss
@@ -712,7 +712,7 @@ class RegimeFeatureExtractor:
         """计算ATR"""
         if idx < 1:
             return highs[idx] - lows[idx]
-        
+
         tr_list = []
         start = max(1, idx - period + 1)
         for j in range(start, idx + 1):
@@ -722,7 +722,7 @@ class RegimeFeatureExtractor:
                 abs(lows[j] - closes[j-1])
             )
             tr_list.append(tr)
-        
+
         return sum(tr_list) / len(tr_list) if tr_list else 0.0
 
     def _normalize_features(self, features: List[float], cache_features: bool = True) -> List[float]:
@@ -753,7 +753,7 @@ class RegimeFeatureExtractor:
             else:
                 # 通用tanh归一化
                 normalized.append((math.tanh(val) + 1) / 2)
-        
+
         if cache_features:
             self._update_cache(normalized)
         return normalized
@@ -773,7 +773,7 @@ class RegimeFeatureExtractor:
             if not values:
                 stats[name] = {"mean": 0, "std": 0, "skewness": 0, "kurtosis": 0}
                 continue
-            
+
             n = len(values)
             mean = sum(values) / n
             if n > 1:
@@ -785,9 +785,9 @@ class RegimeFeatureExtractor:
                 std = 0
                 skewness = 0
                 kurtosis = 0
-            
+
             stats[name] = {"mean": mean, "std": std, "skewness": skewness, "kurtosis": kurtosis}
-        
+
         return stats
 
     def get_correlation_matrix(self) -> Dict[str, Dict[str, float]]:
@@ -795,7 +795,7 @@ class RegimeFeatureExtractor:
         names = self._feature_names
         n_features = len(names)
         matrix = {}
-        
+
         for i in range(n_features):
             vals_i = self._feature_cache[names[i]]
             if not vals_i:
@@ -822,7 +822,7 @@ class RegimeFeatureExtractor:
                     matrix[names[i]][names[j]] = cov / (std_x * std_y)
                 else:
                     matrix[names[i]][names[j]] = 0.0
-        
+
         return matrix
 
     def get_feature_names(self) -> List[str]:
@@ -840,17 +840,17 @@ class MultiTimeframeRegime:
 
     def __init__(self, config: Dict[str, Any] = None):
         self._config = config or {}
-        
+
         # 时间周期定义
         self._timeframes = ["short", "medium", "long"]
-        
+
         # 各周期的HMM分类器
         self._classifiers: Dict[str, HMMRegimeClassifier] = {
             "short": HMMRegimeClassifier(n_features=10),
             "medium": HMMRegimeClassifier(n_features=10),
             "long": HMMRegimeClassifier(n_features=10),
         }
-        
+
         # 集成权重
         self._trend_weights = {
             "short": 0.15, "medium": 0.35, "long": 0.50
@@ -861,14 +861,14 @@ class MultiTimeframeRegime:
         self._default_weights = {
             "short": 0.25, "medium": 0.35, "long": 0.40
         }
-        
+
         # 初始化特征提取器
         self._extractors: Dict[str, RegimeFeatureExtractor] = {
             "short": RegimeFeatureExtractor(config),
             "medium": RegimeFeatureExtractor(config),
             "long": RegimeFeatureExtractor(config),
         }
-        
+
         self._trained = {"short": False, "medium": False, "long": False}
 
     def train(self, timeframe: str, ohlcv_data: List[Dict[str, Any]],
@@ -876,11 +876,11 @@ class MultiTimeframeRegime:
         """训练某时间周期的HMM"""
         if timeframe not in self._timeframes:
             return {"error": f"Invalid timeframe: {timeframe}"}
-        
+
         features = self._extractors[timeframe].extract_features(ohlcv_data)
         if len(features) < self._classifiers[timeframe].n_states:
             return {"error": f"Insufficient features: {len(features)}"}
-        
+
         result = self._classifiers[timeframe].fit(features, n_iterations=n_iterations)
         self._trained[timeframe] = True
         logger.info(f"HMM trained for {timeframe}: ll={result.get('log_likelihood', 0):.2f}, "
@@ -892,7 +892,7 @@ class MultiTimeframeRegime:
         """预测某时间周期的市场状态"""
         if timeframe not in self._timeframes or not self._trained.get(timeframe, False):
             return {"regime": MarketRegime.UNKNOWN, "probabilities": {}, "timeframe": timeframe}
-        
+
         feature_sequence = self._extractors[timeframe].extract_features(
             ohlcv_data, cache_features=False
         )
@@ -902,7 +902,7 @@ class MultiTimeframeRegime:
         classifier = self._classifiers[timeframe]
         probs = classifier.predict_proba_sequence(feature_sequence[-100:])
         regime = max(probs, key=probs.get) if probs else MarketRegime.UNKNOWN
-        
+
         return {
             "regime": regime,
             "probabilities": {r.value: p for r, p in probs.items()},
@@ -912,7 +912,7 @@ class MultiTimeframeRegime:
     def predict_ensemble(self, ohlcv_data: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
         """加权集成多时间周期预测"""
         timeframe_results = {}
-        
+
         for tf in self._timeframes:
             if tf in ohlcv_data and self._trained.get(tf, False):
                 timeframe_results[tf] = self.predict(tf, ohlcv_data[tf])
@@ -922,17 +922,17 @@ class MultiTimeframeRegime:
                     "probabilities": {r.value: 0.0 for r in _REGIME_ORDER},
                     "timeframe": tf,
                 }
-        
+
         # 加权投票
         weighted_scores = {r: 0.0 for r in _REGIME_ORDER}
         total_weight = 0.0
-        
+
         for tf, result in timeframe_results.items():
             regime = result["regime"]
             probs = result["probabilities"]
             if regime == MarketRegime.UNKNOWN:
                 continue
-            
+
             # 根据检测到的regime类型选择权重
             if regime in (MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN):
                 weights = self._trend_weights
@@ -940,23 +940,23 @@ class MultiTimeframeRegime:
                 weights = self._breakout_weights
             else:
                 weights = self._default_weights
-            
+
             w = weights.get(tf, 0.25)
             total_weight += w
-            
+
             for r in _REGIME_ORDER:
                 p = probs.get(r.value, 0.0)
                 weighted_scores[r] += w * p
-        
+
         # 归一化
         if total_weight > 0:
             final_probs = {r: s / total_weight for r, s in weighted_scores.items()}
         else:
             final_probs = {r: 0.0 for r in _REGIME_ORDER}
             final_probs[MarketRegime.UNKNOWN] = 1.0
-        
+
         best_regime = max(final_probs, key=lambda k: final_probs[k])
-        
+
         # 一致性检测：所有时间周期是否一致
         regimes_set = set()
         for tf in self._timeframes:
@@ -964,7 +964,7 @@ class MultiTimeframeRegime:
             if r != MarketRegime.UNKNOWN:
                 regimes_set.add(r)
         confluence = len(regimes_set) == 1 and len(regimes_set) > 0
-        
+
         return {
             "regime": best_regime,
             "probabilities": {r.value: p for r, p in final_probs.items()},
@@ -1011,20 +1011,20 @@ class RegimeTransitionPredictor:
 
     def __init__(self, config: Dict[str, Any] = None):
         self._config = config or {}
-        
+
         # 历史状态序列
         self._state_history: deque = deque(maxlen=self._config.get("history_size", 500))
-        
+
         # 每个状态的持续统计: {regime: [durations]}
         self._duration_stats: Dict[MarketRegime, List[int]] = {
             r: [] for r in _REGIME_ORDER
         }
-        
+
         # 转移计数矩阵 (for empirical transition probabilities)
         self._transition_counts: Dict[MarketRegime, Dict[MarketRegime, int]] = {
             r1: {r2: 0 for r2 in _REGIME_ORDER} for r1 in _REGIME_ORDER
         }
-        
+
         # 早期预警信号阈值
         self._warning_thresholds = {
             "vol_expansion_ratio": self._config.get("vol_expansion_ratio", 2.0),
@@ -1039,20 +1039,20 @@ class RegimeTransitionPredictor:
         """更新状态历史"""
         if regime == MarketRegime.UNKNOWN:
             return
-        
+
         self._state_history.append({
             "regime": regime,
             "features": features or {},
             "timestamp": datetime.now(),
         })
-        
+
         # 更新转移计数
         if len(self._state_history) >= 2:
             prev = self._state_history[-2]["regime"]
             curr = self._state_history[-1]["regime"]
             if prev != curr:
                 self._transition_counts[prev][curr] += 1
-        
+
         # 更新持续统计
         durations = self._compute_durations()
         for r, d in durations.items():
@@ -1066,10 +1066,10 @@ class RegimeTransitionPredictor:
         """从历史序列计算各状态的当前持续长度"""
         if not self._state_history:
             return {r: 0 for r in _REGIME_ORDER}
-        
+
         durations = {r: 0 for r in _REGIME_ORDER}
         current_regime = self._state_history[-1]["regime"]
-        
+
         count = 0
         for entry in reversed(self._state_history):
             if entry["regime"] == current_regime:
@@ -1077,7 +1077,7 @@ class RegimeTransitionPredictor:
             else:
                 break
         durations[current_regime] = count
-        
+
         return durations
 
     def predict_next_regime(self, transition_matrix: List[List[float]] = None) -> Dict[str, Any]:
@@ -1088,11 +1088,11 @@ class RegimeTransitionPredictor:
         """
         if not self._state_history:
             return {"status": "insufficient_data"}
-        
+
         current = self._state_history[-1]["regime"]
         durations = self._compute_durations()
         current_duration = durations.get(current, 0)
-        
+
         # 1. 从 HMM 转移矩阵预测：映射到各状态的概率分布
         hmm_probs: Dict[MarketRegime, float] = {}
         if transition_matrix and current in _REGIME_TO_IDX:
@@ -1126,10 +1126,10 @@ class RegimeTransitionPredictor:
             next_regime_probs.update(hmm_probs)
         elif norm_empirical:
             next_regime_probs.update(norm_empirical)
-        
+
         most_likely = max(next_regime_probs, key=lambda k: next_regime_probs[k]) \
             if any(v > 0 for v in next_regime_probs.values()) else current
-        
+
         return {
             "current_regime": current.value,
             "most_likely_next": most_likely.value,
@@ -1152,15 +1152,15 @@ class RegimeTransitionPredictor:
         durations = self._duration_stats.get(regime, [])
         if not durations:
             return {"expected_duration": current_duration, "confidence": 0.0}
-        
+
         avg_duration = sum(durations) / len(durations)
         max_duration = max(durations)
 
         # 使用历史平均持续 vs 当前持续
         remaining_expected = max(0, avg_duration - current_duration)
-        
+
         confidence = min(1.0, len(durations) / 30.0) if durations else 0.0
-        
+
         return {
             "expected_duration": avg_duration,
             "current_duration": current_duration,
@@ -1178,13 +1178,13 @@ class RegimeTransitionPredictor:
             MarketRegime.HIGH_VOLATILITY,
             MarketRegime.REVERSAL,
         }
-        
+
         # 如果当前已经是不利状态，重新定义"不利"为更差
         if current in adverse_regimes:
             adverse_regimes = {MarketRegime.HIGH_VOLATILITY, MarketRegime.UNKNOWN}
-        
+
         adverse_prob = sum(next_probs.get(r, 0) for r in adverse_regimes if r != current)
-        
+
         return {
             "adverse_transition_probability": adverse_prob,
             "risk_level": "high" if adverse_prob > 0.4 else ("medium" if adverse_prob > 0.2 else "low"),
@@ -1201,19 +1201,19 @@ class RegimeTransitionPredictor:
         - 价格压缩 (布林带收窄)
         """
         warnings = []
-        
+
         if len(features_history) < window:
             return warnings
-        
+
         recent = features_history[-window:]
         older = features_history[-window*2:-window] if len(features_history) >= window * 2 else recent
-        
+
         # 1. 波动率扩张检测
         recent_vol = [f.get("realized_volatility", 0) for f in recent]
         older_vol = [f.get("realized_volatility", 0) for f in older]
         avg_recent_vol = sum(recent_vol) / len(recent_vol) if recent_vol else 0
         avg_older_vol = sum(older_vol) / len(older_vol) if older_vol else 1e-6
-        
+
         if avg_older_vol > 0 and avg_recent_vol / avg_older_vol > self._warning_thresholds["vol_expansion_ratio"]:
             warnings.append({
                 "type": "volatility_expansion",
@@ -1221,7 +1221,7 @@ class RegimeTransitionPredictor:
                 "ratio": avg_recent_vol / avg_older_vol,
                 "message": f"波动率急剧扩张: {avg_recent_vol/avg_older_vol:.1f}x",
             })
-        
+
         # 2. 成交量异常放大
         recent_vol_ratio = [f.get("volume_ratio", 1.0) for f in recent]
         max_vol_ratio = max(recent_vol_ratio) if recent_vol_ratio else 1.0
@@ -1232,7 +1232,7 @@ class RegimeTransitionPredictor:
                 "ratio": max_vol_ratio,
                 "message": f"成交量异常放大: {max_vol_ratio:.1f}x",
             })
-        
+
         # 3. 价格压缩检测 (布林带位置范围窄)
         boll_positions = [f.get("bollinger_position", 0.5) for f in recent]
         if boll_positions:
@@ -1244,7 +1244,7 @@ class RegimeTransitionPredictor:
                     "range": boll_range,
                     "message": f"价格压缩信号 (布林带收窄): range={boll_range:.3f}",
                 })
-        
+
         # 4. RSI极端
         recent_rsi = [f.get("rsi", 50) for f in recent[-5:]]
         avg_rsi = sum(recent_rsi) / len(recent_rsi) if recent_rsi else 50
@@ -1262,7 +1262,7 @@ class RegimeTransitionPredictor:
                 "rsi": avg_rsi,
                 "message": f"RSI超卖: {avg_rsi:.1f}",
             })
-        
+
         return warnings
 
     def to_dict(self) -> Dict[str, Any]:
@@ -1345,10 +1345,10 @@ class RegimeStrategyMapper:
     def __init__(self, config: Dict[str, Any] = None):
         self._config = config or {}
         self._strategy_map = dict(self.DEFAULT_REGIME_STRATEGY_MAP)
-        
+
         # 策略在各状态下的历史表现: {strategy: {regime: {win_rate, avg_pnl, count}}}
         self._performance: Dict[str, Dict[str, Dict[str, Any]]] = {}
-        
+
         # 置信度衰减因子
         self._confidence_base = self._config.get("confidence_base", 0.5)
 
@@ -1367,30 +1367,30 @@ class RegimeStrategyMapper:
         """
         if regime_probs is None:
             regime_probs = {regime: 1.0}
-        
+
         strategy_scores: Dict[str, float] = {}
         strategy_types: Dict[str, str] = {}
-        
+
         for r, prob in regime_probs.items():
             if prob <= 0:
                 continue
-            
+
             mapping = self._strategy_map.get(r, self._strategy_map[MarketRegime.UNKNOWN])
-            
+
             for s in mapping.get("primary", []):
                 strategy_scores[s] = strategy_scores.get(s, 0) + prob * 1.0
                 strategy_types[s] = "primary"
-            
+
             for s in mapping.get("secondary", []):
                 strategy_scores[s] = strategy_scores.get(s, 0) + prob * 0.6
                 if s not in strategy_types:
                     strategy_types[s] = "secondary"
-            
+
             for s in mapping.get("avoid", []):
                 strategy_scores[s] = strategy_scores.get(s, 0) - prob * 0.5
                 if s not in strategy_types:
                     strategy_types[s] = "avoid"
-        
+
         # 根据历史表现调整分数
         for strategy, scores in self._performance.items():
             regime_perf = scores.get(regime.value, {})
@@ -1398,28 +1398,28 @@ class RegimeStrategyMapper:
                 win_rate = regime_perf.get("win_rate", 0)
                 avg_pnl = regime_perf.get("avg_pnl", 0)
                 count = regime_perf.get("count", 0)
-                
+
                 perf_bonus = (win_rate - 0.5) * 0.3 + (avg_pnl / max(abs(avg_pnl), 1)) * 0.1
                 if count >= 5:
                     strategy_scores[strategy] = strategy_scores.get(strategy, 0) + perf_bonus
-        
+
         # 排序
         sorted_strategies = sorted(strategy_scores.items(), key=lambda x: x[1], reverse=True)
-        
+
         results = []
         for strategy, score in sorted_strategies[:top_k]:
             if score <= 0:
                 continue
-            
+
             # 置信度: 基于得分和历史数据
             conf = self._confidence_base + (score - 0.5) * 0.4
             conf = min(1.0, max(0.0, conf))
-            
+
             # 历史表现
             perf = {}
             if strategy in self._performance and regime.value in self._performance[strategy]:
                 perf = self._performance[strategy][regime.value]
-            
+
             results.append({
                 "strategy": strategy,
                 "type": strategy_types.get(strategy, "unknown"),
@@ -1427,7 +1427,7 @@ class RegimeStrategyMapper:
                 "confidence": round(conf, 4),
                 "historical_performance": perf,
             })
-        
+
         return results
 
     def update_performance(self, strategy: str, regime: MarketRegime,
@@ -1435,14 +1435,14 @@ class RegimeStrategyMapper:
         """更新策略在某状态下的历史表现"""
         if strategy not in self._performance:
             self._performance[strategy] = {}
-        
+
         regime_key = regime.value
         if regime_key not in self._performance[strategy]:
             self._performance[strategy][regime_key] = {
                 "wins": 0, "losses": 0, "total_pnl": 0.0,
                 "count": 0, "win_rate": 0.0, "avg_pnl": 0.0,
             }
-        
+
         perf = self._performance[strategy][regime_key]
         if win:
             perf["wins"] += 1
@@ -1504,33 +1504,33 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
     def __init__(self, config: Dict[str, Any]):
         self._config = config
         detector_cfg = config.get("market_regime_detector", {})
-        
+
         # ── 多时间周期分析 ──
         self._mtf = MultiTimeframeRegime(detector_cfg)
         self._symbol_mtfs: Dict[str, MultiTimeframeRegime] = {}
-        
+
         # ── 特征提取器 ──
         self._feature_extractor = RegimeFeatureExtractor(detector_cfg)
         self._symbol_feature_extractors: Dict[str, RegimeFeatureExtractor] = {}
-        
+
         # ── 状态转移预测器 ──
         self._transition_predictor = RegimeTransitionPredictor(detector_cfg)
         self._symbol_transition_predictors: Dict[str, RegimeTransitionPredictor] = {}
-        
+
         # ── 策略映射器 ──
         self._strategy_mapper = RegimeStrategyMapper(detector_cfg)
-        
+
         # ── 当前状态缓存 ──
         self._current_regimes: Dict[str, Dict[str, Any]] = {}
         self._regime_history: Dict[str, deque] = {}
         self._last_observation_keys: Dict[str, Any] = {}
         self._max_history = detector_cfg.get("max_history_per_symbol", 200)
-        
+
         # ── 持久化 ──
         self._persist_dir = detector_cfg.get("persist_dir", "./data/regime_detector")
         self._persist_interval = detector_cfg.get("persist_interval_seconds", 600)
         self._last_persist = 0
-        
+
         # ── 配置参数 ──
         self._train_min_samples = detector_cfg.get("train_min_samples", 50)
         self._auto_train = detector_cfg.get("auto_train", True)
@@ -1542,11 +1542,11 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
         self._stability_confidence_discount = max(
             0.0, min(1.0, float(detector_cfg.get("stability_confidence_discount", 0.7)))
         )
-        
+
         # ── 线程安全 ──
         self._lock = asyncio.Lock()
         self._running = False
-        
+
         os.makedirs(self._persist_dir, exist_ok=True)
         self._load()
         logger.info(f"MarketRegimeDetector initialized: timeframes={self._default_timeframes}, "
@@ -1772,13 +1772,13 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
                 regime = candidate_regime
                 pending_regime_name = None
                 pending_regime_updates = 0
-            
+
             # 提取最新特征
             latest_features = feature_extractor.extract_latest(ohlcv_data)
-            
+
             # 更新转移预测器
             transition_predictor.update_history(regime)
-            
+
             # 检测早期预警信号
             features_history = []
             for feat_list in feature_extractor._feature_cache.values():
@@ -1794,11 +1794,11 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
                             entry[name] = cache[i]
                     if entry:
                         features_history.append(entry)
-            
+
             warnings = transition_predictor.detect_early_warnings(
                 features_history[-40:] if features_history else []
             )
-            
+
             # 获取最优策略
             probs = prediction.get("probabilities", {})
             regime_probs = {}
@@ -1822,7 +1822,7 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
             confidence = float(probs.get(regime.value, 0.0))
             if not stable:
                 confidence *= self._stability_confidence_discount
-            
+
             # 缓存结果
             result = {
                 "symbol": symbol,
@@ -1849,19 +1849,19 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
                 "candidate_regime": prediction.get("candidate_regime", regime.value),
                 "transition_pending": pending_regime_name is not None,
             }
-            
+
             self._current_regimes[symbol] = result
-            
+
             # 更新历史
             if symbol not in self._regime_history:
                 self._regime_history[symbol] = deque(maxlen=self._max_history)
             self._regime_history[symbol].append(result)
-            
+
             # 自动持久化
             if time.time() - self._last_persist > self._persist_interval:
                 asyncio.create_task(self._persist())
                 self._last_persist = time.time()
-            
+
             return result
 
     def _estimate_timeframe(self, ohlcv_data: List[Dict[str, Any]]) -> str:
@@ -1898,14 +1898,14 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
     async def detect_all_symbols(self, symbols_data: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
         """批量检测所有币种的市场状态"""
         results = {}
-        
+
         tasks = [
             self.detect_regime(data, symbol)
             for symbol, data in symbols_data.items()
         ]
-        
+
         detected = await asyncio.gather(*tasks, return_exceptions=True)
-        
+
         for symbol, result in zip(symbols_data.keys(), detected):
             if isinstance(result, Exception):
                 self._handle_exception(
@@ -1919,7 +1919,7 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
                 }
             else:
                 results[symbol] = result
-        
+
         return {
             "timestamp": datetime.now().isoformat(),
             "symbols": results,
@@ -1930,16 +1930,16 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
         """汇总整体市场状态"""
         regime_counts = {r.value: 0 for r in _REGIME_ORDER}
         symbols_with_warnings = []
-        
+
         for symbol, data in results.items():
             regime = data.get("regime", "unknown")
             regime_counts[regime] = regime_counts.get(regime, 0) + 1
             if data.get("early_warnings"):
                 symbols_with_warnings.append(symbol)
-        
+
         dominant_regime = max(regime_counts, key=lambda k: regime_counts[k]) \
             if any(regime_counts.values()) else MarketRegime.UNKNOWN.value
-        
+
         return {
             "total_symbols": len(results),
             "regime_distribution": regime_counts,
@@ -1955,7 +1955,7 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
         async with self._lock:
             if symbol not in self._current_regimes:
                 return {"status": "no_data", "symbol": symbol}
-            
+
             # 获取HMM转移矩阵
             tf = self._current_regimes[symbol].get("timeframe", "short")
             transition_matrix = None
@@ -1963,10 +1963,10 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
             transition_predictor = self._symbol_transition_predictors.get(symbol, self._transition_predictor)
             if mtf and mtf.is_trained(tf):
                 transition_matrix = mtf._classifiers[tf].get_regime_transition_matrix()
-            
+
             prediction = transition_predictor.predict_next_regime(transition_matrix)
             prediction["symbol"] = symbol
-            
+
             return prediction
 
     async def get_optimal_strategies(self, symbol: str) -> List[Dict[str, Any]]:
@@ -1974,10 +1974,10 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
         async with self._lock:
             if symbol not in self._current_regimes:
                 return []
-            
+
             regime_data = self._current_regimes[symbol]
             regime = MarketRegime(regime_data["regime"])
-            
+
             probs = regime_data.get("probabilities", {})
             regime_probs = {}
             for r_str, p in probs.items():
@@ -1985,7 +1985,7 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
                     regime_probs[MarketRegime(r_str)] = p
                 except ValueError:
                     pass
-            
+
             return self._strategy_mapper.get_optimal_strategies(regime, regime_probs)
 
     def get_regime(self, symbol: str = None) -> Dict[str, Any]:
@@ -1999,7 +1999,7 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
         """
         if symbol:
             return self._current_regimes.get(symbol, {"symbol": symbol, "regime": MarketRegime.UNKNOWN.value})
-        
+
         return {
             "timestamp": datetime.now().isoformat(),
             "symbols": dict(self._current_regimes),
@@ -2010,7 +2010,7 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
         """获取某币种的市场状态历史"""
         if symbol not in self._regime_history:
             return []
-        
+
         history = list(self._regime_history[symbol])
         return history[-limit:]
 
@@ -2018,12 +2018,12 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
         """获取检测器整体概览"""
         regime_counts = {r.value: 0 for r in _REGIME_ORDER}
         symbol_regimes = {}
-        
+
         for symbol, data in self._current_regimes.items():
             regime = data.get("regime", "unknown")
             regime_counts[regime] = regime_counts.get(regime, 0) + 1
             symbol_regimes[symbol] = regime
-        
+
         # 训练状态汇总所有币种模型，同时保留旧的无币种手动训练模型。
         trained_tfs = sorted({
             tf for tf in self._default_timeframes
@@ -2038,7 +2038,7 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
             all(mtf.is_trained(tf) for tf in self._default_timeframes)
             for mtf in self._symbol_mtfs.values()
         )
-        
+
         # 转移统计
         transition_stats = {}
         if self._transition_predictor._state_history:
@@ -2057,7 +2057,7 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
                 "current_regime": current.value,
                 "current_duration": predictor._compute_durations().get(current, 0),
             }
-        
+
         return {
             "timestamp": datetime.now().isoformat(),
             "tracked_symbols": len(self._current_regimes),
@@ -2115,7 +2115,7 @@ class MarketRegimeDetector(EnterpriseServiceMixin):
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            
+
             if "mtf" in data:
                 self._mtf = MultiTimeframeRegime.from_dict(data["mtf"], self._config)
             self._symbol_mtfs = {

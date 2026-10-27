@@ -1,7 +1,7 @@
 """
 交易流水线相关的 REST API 路由。
 """
-from typing import Any, Dict, List
+from typing import Any, Dict
 from loguru import logger
 
 

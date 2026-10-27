@@ -66,6 +66,9 @@ async def test_market_open_order_reaches_fake_exchange():
     await ex._execute_order(dequeued)
 
     assert len(client._orders) >= 1, "order should be recorded on the fake exchange"
+    # 成功路径必须走完：place_order 之后仍要记录活跃订单/回填 exchange_order_id。
+    # 若 _execute_order_impl 在 place_order 之后抛异常（如 NameError），此处会失败。
+    assert len(ex._active_orders) >= 1, "success path must record the active order"
 
 
 async def _submit_and_execute(ex, order_data):

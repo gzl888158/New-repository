@@ -508,8 +508,8 @@ class OrderExecutor(
 
     def _adjust_order_price(self, symbol: str, direction: str, signal_type: str,
                             order_type: str, price: float, current_price: float,
-                            prefetched_ticker) -> float:
-        """滑点优化 + 遗留滑点容差 + post_only maker 侧定价，返回最终下单价。"""
+                            prefetched_ticker) -> Tuple[float, float]:
+        """滑点优化 + 遗留滑点容差 + post_only maker 侧定价，返回 (price, slippage_offset_applied)。"""
         slippage_offset_applied = 0.0
         if self._slippage_optimizer and order_type == "limit":
             try:
@@ -578,7 +578,7 @@ class OrderExecutor(
             except Exception as e:
                 logger.debug(f"post_only price adjustment skipped for {symbol}: {e}")
 
-        return price
+        return price, slippage_offset_applied
 
     def _round_quantity_to_lot_checked(self, symbol: str, quantity: float, round_up: bool) -> float:
         """币数→张数→lot 取整（同步方法，供 to_thread 卸载，避免阻塞事件循环）。"""
@@ -1174,7 +1174,7 @@ class OrderExecutor(
             await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
             return
 
-        price = self._adjust_order_price(
+        price, slippage_offset_applied = self._adjust_order_price(
             symbol, direction, signal_type, order_type, price, current_price, prefetched_ticker
         )
 

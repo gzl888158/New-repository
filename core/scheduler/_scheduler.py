@@ -514,36 +514,22 @@ class TradingScheduler(
         self.intelligent_agent.set_debounce_engine(self.debounce_engine)
         logger.info("AntiDebounceEngine initialized and injected into IntelligentTradingAgent")
 
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
-        self._init_infrastructure()
-
-        self._init_accounting_and_alerting()
-
-        self._init_risk_controls()
-
-        self._init_order_execution()
-
-        self._init_order_safety_components()
-
-        self._init_analysis_components()
-
+    def _init_strategy_manager(self):
+        """初始化策略协调器/策略管理器、动态加载策略、优化器注册、网格/剥头皮注入。"""
         # 强化自适应智能体：注入 MetricsPipeline，把决策动作/拒绝率/学习质量/自愈动作外发到统一指标流水线
         from core.metrics_pipeline import get_metrics_pipeline
-        self.metrics_pipeline = get_metrics_pipeline(config)
+        self.metrics_pipeline = get_metrics_pipeline(self.config)
         self.intelligent_agent.set_metrics_pipeline(self.metrics_pipeline)
         logger.info("MetricsPipeline initialized and injected into IntelligentTradingAgent")
 
         # 提前初始化 strategy_coordinator（供 StrategyManager.inject_services 使用）
-        self.strategy_coordinator = StrategyCoordinator(config, self.trade_journal, self.market_regime_engine, self.adaptive_controller)
+        self.strategy_coordinator = StrategyCoordinator(self.config, self.trade_journal, self.market_regime_engine, self.adaptive_controller)
         logger.info("StrategyCoordinator initialized for strategy collaboration")
 
         # P0: 初始化统一策略管理器（生命周期/热重载/健康监控）
-        mgr_cfg = config.get("strategy_manager", {})
+        mgr_cfg = self.config.get("strategy_manager", {})
         if mgr_cfg.get("enabled", True):
-            self.strategy_manager = get_strategy_manager(config)
+            self.strategy_manager = get_strategy_manager(self.config)
             self.strategy_manager.inject_services(
                 coordinator=self.strategy_coordinator,
                 adaptive_controller=self.adaptive_controller,
@@ -552,19 +538,13 @@ class TradingScheduler(
                 okx_client=self.okx_client,
                 market_regime_engine=self.market_regime_engine,
                 intelligent_agent=self.intelligent_agent,
-                mini_backtester=get_mini_backtester(config),
-                stress_test_engine=self._build_stress_test_engine(config),
+                mini_backtester=get_mini_backtester(self.config),
+                stress_test_engine=self._build_stress_test_engine(self.config),
                 account_manager=getattr(self, "account_manager", None),
                 conditional_order_manager=self.conditional_order_manager,
             )
 
             # P0: 使用 StrategyLoader 动态加载所有策略（替代硬编码）
-            # load_and_register_all 会：
-            #   1. 自动发现 strategies/ 包中的所有策略类
-            #   2. 验证策略类和配置
-            #   3. 解析依赖关系确定启动顺序
-            #   4. 动态创建策略实例并注入所有依赖
-            #   5. 自动注册到 StrategyManager 和 StrategyCoordinator
             load_report = self.strategy_manager.load_and_register_all(
                 redis_cache=self.redis_cache,
             )
@@ -581,7 +561,6 @@ class TradingScheduler(
             self.spot_martingale_strategy = all_instances.get("spot_martingale")
 
             # 注册 symbol -> strategy 精确映射，修正 _infer_strategy_from_symbol 误判
-            # 现货策略使用 {base}-USDT 现货符号，与合约 -USDT-SWAP 可精确区分
             if self.account_manager is not None:
                 if self.spot_grid_strategy is not None and hasattr(self.spot_grid_strategy, "_all_symbols"):
                     for sym in self.spot_grid_strategy._all_symbols:
@@ -589,8 +568,6 @@ class TradingScheduler(
                 if self.spot_martingale_strategy is not None and hasattr(self.spot_martingale_strategy, "_all_symbols"):
                     for sym in self.spot_martingale_strategy._all_symbols:
                         self.account_manager.register_symbol_strategy(sym, "spot_martingale")
-                # 注意：arbitrage 与 grid/trend/scalping 共用 -USDT-SWAP 合约符号，
-                # 符号级推断无法区分，故不注册 arbitrage，其仓位由策略自身追踪。
 
             # 注册生命周期回调
             self.strategy_manager.on("on_error", self._on_strategy_error)
@@ -609,8 +586,7 @@ class TradingScheduler(
             self.optimizer.register_all_strategies(**{
                 k: v for k, v in all_instances.items() if v is not None
             })
-            # 注入 StrategyManager 和 MiniBacktester 到优化器，
-            # 使参数变更经过 30 分钟验证守卫 + 健康门禁
+            # 注入 StrategyManager 和 MiniBacktester 到优化器
             self.optimizer.set_strategy_manager(self.strategy_manager)
             if self.strategy_manager._mini_backtester:
                 self.optimizer.set_mini_backtester(self.strategy_manager._mini_backtester)
@@ -626,8 +602,7 @@ class TradingScheduler(
         if self.grid_strategy and hasattr(self.grid_strategy, 'set_trade_journal'):
             self.grid_strategy.set_trade_journal(self.trade_journal)
 
-        # 注入 grid 主动管理持仓 symbol 提供器到 OrderExecutor：
-        # 重启对账时避免把 grid 自身持仓（DB open 记录被 P7-4 sync 污染）误判为框架外 orphan。
+        # 注入 grid 主动管理持仓 symbol 提供器到 OrderExecutor
         if self.grid_strategy and hasattr(self.grid_strategy, 'get_active_position_symbols'):
             self.order_executor.set_managed_position_symbols_provider(
                 self.grid_strategy.get_active_position_symbols
@@ -636,6 +611,24 @@ class TradingScheduler(
         # P0: 注入sqlite_storage到scalping_strategy，用于孤儿持仓恢复与对账
         if self.scalping_strategy and hasattr(self.scalping_strategy, 'set_sqlite_storage'):
             self.scalping_strategy.set_sqlite_storage(self.sqlite_storage)
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
+
+        self._init_accounting_and_alerting()
+
+        self._init_risk_controls()
+
+        self._init_order_execution()
+
+        self._init_order_safety_components()
+
+        self._init_analysis_components()
+
+        self._init_strategy_manager()
 
         self.allocation_agent = AllocationAgent(config, self.trade_journal, self.profit_optimizer, self.account_manager)
         if self.agent_learning_memory is not None:

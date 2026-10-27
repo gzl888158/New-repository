@@ -1090,6 +1090,26 @@ class OrderExecutor(
         if order_id:
             await self._order_queue.update_order_status(order_id, "executed")
 
+    async def _submit_order(self, symbol: str, side: str, order_type: str, quantity: float,
+                            price: float, leverage: int, pos_side: str, is_close_signal: bool,
+                            clordid: str):
+        """提交订单到交易所（15s 超时）；返回 place_order 结果。"""
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                self.okx_client.place_order,
+                symbol=symbol,
+                side=side,
+                order_type=order_type,
+                quantity=quantity,
+                price=price,
+                leverage=leverage,
+                pos_side=pos_side,
+                reduce_only=is_close_signal,
+                clOrdId=clordid if self._idempotency_enabled else "",
+            ),
+            timeout=15.0,
+        )
+
     async def _resolve_fill_info(self, order_data: Dict[str, Any], result, order_type: str,
                                  symbol: str, exchange_order_id: str) -> Tuple[float, float, str]:
         """从回报/订单详情解析成交价/量；返回 (fill_px, fill_sz, order_state)。"""
@@ -2059,20 +2079,9 @@ class OrderExecutor(
                 return
 
         try:
-            result = await asyncio.wait_for(
-                asyncio.to_thread(
-                    self.okx_client.place_order,
-                    symbol=symbol,
-                    side=side,
-                    order_type=order_type,
-                    quantity=quantity,
-                    price=price,
-                    leverage=leverage,
-                    pos_side=pos_side,
-                    reduce_only=is_close_signal,
-                    clOrdId=clordid if self._idempotency_enabled else "",
-                ),
-                timeout=15.0,
+            result = await self._submit_order(
+                symbol, side, order_type, quantity, price, leverage, pos_side,
+                is_close_signal, clordid
             )
 
             # place_order 现在失败时返回 {"_failed": True, "sCode": "..."}，成功返回带 ordId 的 dict

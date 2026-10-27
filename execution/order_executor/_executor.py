@@ -1293,6 +1293,59 @@ class OrderExecutor(
         attempt = await self._order_queue.get_order_attempts(order_id)
         await self._retry_order(order_data, attempt + 1)
 
+    async def _handle_order_timeout(self, order_data: Dict[str, Any], symbol: str,
+                                    strategy_name: str, order_id: str):
+        """place_order 超时：查交易所确认是否已成交（防重复下单），否则重试。"""
+        logger.error(f"Order execution timeout for {symbol} (>15s)")
+        self._record_symbol_fail(symbol, "timeout", strategy_name)
+        await self._circuit_breaker_record_failure(symbol, "order_execution_timeout")
+
+        timeout_filled = False
+        try:
+            clordid = order_data.get("clOrdId", "")
+            if clordid and self._idempotency_enabled:
+                detail = await asyncio.to_thread(self.okx_client.get_order, symbol, "", clordid)
+                state = str((detail or {}).get("state", "")).lower()
+                if state and state != "canceled":
+                    timeout_filled = True
+                    logger.warning(
+                        f"Timeout order {symbol} clOrdId={clordid} exchange state={state}, "
+                        f"skipping retry to prevent duplicate"
+                    )
+
+            if not timeout_filled:
+                exchange_positions = await asyncio.to_thread(self._get_positions_checked)
+                if exchange_positions is not None:
+                    for p in exchange_positions:
+                        if p.get("instId", "") != symbol:
+                            continue
+                        pos_qty = abs(float(p.get("pos", 0) or 0))
+                        if pos_qty > 0:
+                            logger.warning(
+                                f"Timeout order {symbol} position exists (qty={pos_qty}), "
+                                f"uncertain if from this order. Skipping retry to prevent duplicate."
+                            )
+                            timeout_filled = True
+                            break
+        except Exception as query_err:
+            logger.debug(f"Timeout order status query failed for {symbol}: {query_err}")
+
+        if timeout_filled:
+            await self._lifecycle_manager.record_error(
+                order_id, "TIMEOUT_BUT_FILLED", "Order timed out but appears to have filled"
+            )
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "executed")
+            return
+
+        await self._lifecycle_manager.record_error(order_id, "TIMEOUT", "API call exceeded 15s limit")
+        await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+        if order_id:
+            await self._order_queue.update_order_status(order_id, "failed")
+        attempt = await self._order_queue.get_order_attempts(order_id)
+        await self._retry_order(order_data, attempt + 1)
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -2052,68 +2105,7 @@ class OrderExecutor(
                 return
 
         except asyncio.TimeoutError:
-            logger.error(f"Order execution timeout for {symbol} (>15s)")
-            self._record_symbol_fail(symbol, "timeout", strategy_name)
-
-            # P0-熔断器：超时也计入失败
-            await self._circuit_breaker_record_failure(symbol, "order_execution_timeout")
-
-            # P0-超时订单状态验证：查询交易所确认订单是否已成交，避免重复下单
-            # 超时可能发生在：1)订单已成交但响应丢失 2)订单已挂单但未成交 3)订单未到达交易所
-            timeout_filled = False
-            try:
-                # 使用幂等键直接查交易所（get_order 支持 clOrdId 入参；历史 bug：本地
-                # trade_records.id 与 clOrdId 不同源，比对恒为假，消歧从未生效）
-                clordid = order_data.get("clOrdId", "")
-                if clordid and self._idempotency_enabled:
-                    detail = await asyncio.to_thread(self.okx_client.get_order, symbol, "", clordid)
-                    state = str((detail or {}).get("state", "")).lower()
-                    if state and state != "canceled":
-                        # 交易所确认该 clOrdId 存在且未撤销（filled/partially/live）：重试会重复下单
-                        timeout_filled = True
-                        logger.warning(
-                            f"Timeout order {symbol} clOrdId={clordid} exchange state={state}, "
-                            f"skipping retry to prevent duplicate"
-                        )
-
-                # 如果DB未找到，查询交易所持仓变化（保守策略）
-                if not timeout_filled:
-                    exchange_positions = self._get_positions_checked()
-                    if exchange_positions is not None:
-                        for p in exchange_positions:
-                            if p.get("instId", "") != symbol:
-                                continue
-                            pos_qty = abs(float(p.get("pos", 0) or 0))
-                            if pos_qty > 0:
-                                # 持仓存在，可能是超时订单成交了
-                                # 但不确定是新订单还是旧订单，保守处理：记录警告但不重试
-                                logger.warning(
-                                    f"Timeout order {symbol} position exists (qty={pos_qty}), "
-                                    f"uncertain if from this order. Skipping retry to prevent duplicate."
-                                )
-                                timeout_filled = True
-                                break
-            except Exception as query_err:
-                logger.debug(f"Timeout order status query failed for {symbol}: {query_err}")
-
-            if timeout_filled:
-                # 订单已成交，不重试，标记为成功
-                await self._lifecycle_manager.record_error(
-                    order_id, "TIMEOUT_BUT_FILLED",
-                    "Order timed out but appears to have filled"
-                )
-                await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING)
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "executed")
-                return
-
-            # 确认未成交，正常重试
-            await self._lifecycle_manager.record_error(order_id, "TIMEOUT", "API call exceeded 15s limit")
-            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
-            attempt = await self._order_queue.get_order_attempts(order_id)
-            await self._retry_order(order_data, attempt + 1)
+            await self._handle_order_timeout(order_data, symbol, strategy_name, order_id)
 
         except Exception as e:
             logger.error(f"Error executing order: {e}")

@@ -653,6 +653,35 @@ class OrderExecutor(
                 opposite_conflict = True
         return duplicate, opposite_conflict
 
+    async def _check_no_trade_volatility(self, order_data: Dict[str, Any], symbol: str,
+                                         strategy_name: str, signal_type: str,
+                                         prefetched_ticker, order_id: str) -> bool:
+        """开仓前 24h 波动率过滤；返回 True 表示已拒绝（已调用 reject + reject_order_async）。"""
+        if self._no_trade_volatility_threshold <= 0:
+            return False
+        try:
+            vol_ticker = prefetched_ticker
+            if vol_ticker is None:
+                vol_ticker = await self.okx_client.get_ticker_async(symbol)
+            if vol_ticker:
+                high_24h = float(vol_ticker.get("high24h", 0) or 0)
+                low_24h = float(vol_ticker.get("low24h", 0) or 0)
+                if low_24h > 0:
+                    volatility = (high_24h - low_24h) / low_24h
+                    if volatility > self._no_trade_volatility_threshold:
+                        logger.info(
+                            f"Order blocked: {symbol} 24h volatility {volatility:.1%} "
+                            f"> threshold {self._no_trade_volatility_threshold:.0%}, "
+                            f"skipping {strategy_name} {signal_type}"
+                        )
+                        self._reject_attempt(order_data, "volatility_24h", "volatility_block",
+                                             f"24h volatility {volatility:.1%} > {self._no_trade_volatility_threshold:.0%}")
+                        await self._reject_order_async(order_id, order_data, status="failed")
+                        return True
+        except Exception as e:
+            logger.debug(f"Volatility check failed for {symbol}, allowing trade: {e}")
+        return False
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -874,28 +903,8 @@ class OrderExecutor(
                 return
 
             # P2: 开仓前动态波动过滤 - 复用预取 ticker
-            if self._no_trade_volatility_threshold > 0:
-                try:
-                    vol_ticker = prefetched_ticker
-                    if vol_ticker is None:
-                        vol_ticker = await self.okx_client.get_ticker_async(symbol)
-                    if vol_ticker:
-                        high_24h = float(vol_ticker.get("high24h", 0) or 0)
-                        low_24h = float(vol_ticker.get("low24h", 0) or 0)
-                        if low_24h > 0:
-                            volatility = (high_24h - low_24h) / low_24h
-                            if volatility > self._no_trade_volatility_threshold:
-                                logger.info(
-                                    f"Order blocked: {symbol} 24h volatility {volatility:.1%} "
-                                    f"> threshold {self._no_trade_volatility_threshold:.0%}, "
-                                    f"skipping {strategy_name} {signal_type}"
-                                )
-                                self._reject_attempt(order_data, "volatility_24h", "volatility_block",
-                                                     f"24h volatility {volatility:.1%} > {self._no_trade_volatility_threshold:.0%}")
-                                await self._reject_order_async(order_id, order_data, status="failed")
-                                return
-                except Exception as e:
-                    logger.debug(f"Volatility check failed for {symbol}, allowing trade: {e}")
+            if await self._check_no_trade_volatility(order_data, symbol, strategy_name, signal_type, prefetched_ticker, order_id):
+                return
 
             # 开仓前重复持仓检查：使用并行查询结果
             if "grid" not in strategy_name.lower():

@@ -38,6 +38,12 @@ Thumbs.db
 .coverage
 htmlcov/
 
+# 运行时状态与临时产物（不入库）
+core/data/
+execution/data/
+_tmp_*.py
+.trae-html-share-packages/
+
 .idea/
 .vscode/
 *.swp

@@ -1589,6 +1589,58 @@ class OrderExecutor(
             return True, None
         return False, exchange_positions
 
+    async def _resolve_direction_and_leverage(self, order_data: Dict[str, Any], symbol: str,
+                                              direction: str, leverage: int, order_id: str,
+                                              is_close_signal: bool):
+        """解析 direction='close' 并设置杠杆；返回 (rejected, direction, pos_side_for_leverage)。"""
+        explicit_pos_side = order_data.get("pos_side", "")
+        if direction == "close":
+            if explicit_pos_side and explicit_pos_side in ("long", "short"):
+                direction = explicit_pos_side
+                logger.debug(f"Converted direction 'close' -> '{direction}' via explicit pos_side")
+            else:
+                positions = await self.okx_client.get_positions_async()
+                existing_pos = next((p for p in positions if p.get("instId", "") == symbol
+                                    and abs(float(p.get("pos", 0) or 0)) > 0), None)
+                if existing_pos:
+                    direction = existing_pos.get("posSide", "long")
+                    logger.debug(f"Converted direction 'close' -> '{direction}' via existing position")
+                else:
+                    logger.error(f"Cannot resolve 'close' direction for {symbol}: no position found")
+                    if order_id:
+                        await self._order_queue.update_order_status(order_id, "failed")
+                    await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                    return True, direction, None
+
+        pos_side_for_leverage = None
+        if not is_close_signal:
+            pos_side_for_leverage = DirectionUnifier.to_pos_side(direction)
+            leverage_ok = await self._set_leverage(symbol, leverage, pos_side=pos_side_for_leverage)
+            if not leverage_ok:
+                logger.error(
+                    f"Leverage setup FAILED for {symbol} ({leverage}x), aborting order to prevent "
+                    f"incorrect margin calculation"
+                )
+                if order_id:
+                    await self._order_queue.update_order_status(order_id, "failed")
+                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                await self._lifecycle_manager.record_error(
+                    order_id, "LEVERAGE_SETUP_FAILED", f"Failed to set leverage {leverage}x for {symbol}"
+                )
+                if self._alert_manager:
+                    try:
+                        await self._alert_manager.send_alert(
+                            alert_type="leverage_error",
+                            message=f"杠杆设置失败，订单已中止: {symbol} {leverage}x",
+                            severity="CRITICAL",
+                            symbol=symbol,
+                            metadata={"leverage": leverage, "pos_side": pos_side_for_leverage},
+                        )
+                    except Exception as e:
+                        logger.error(f"Lverage error critical alert failed: {e}")
+                return True, direction, pos_side_for_leverage
+        return False, direction, pos_side_for_leverage
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1648,58 +1700,11 @@ class OrderExecutor(
         # P8: 提前处理 'close' 方向 - 兼容策略直接传递的 direction='close'
         # 'close' 是上下文相关的方向，需要根据 explicit_pos_side 或现有持仓确定实际方向
         # 必须在所有 DirectionUnifier 调用之前处理
-        explicit_pos_side = order_data.get("pos_side", "")
-        if direction == "close":
-            if explicit_pos_side and explicit_pos_side in ("long", "short"):
-                # 从显式 pos_side 推导实际方向
-                direction = explicit_pos_side
-                logger.debug(f"Converted direction 'close' -> '{direction}' via explicit pos_side")
-            else:
-                # 从现有持仓推导方向
-                # P0-C: 使用异步持仓查询避免阻塞事件循环
-                positions = await self.okx_client.get_positions_async()
-                existing_pos = next((p for p in positions if p.get("instId", "") == symbol
-                                    and abs(float(p.get("pos", 0) or 0)) > 0), None)
-                if existing_pos:
-                    direction = existing_pos.get("posSide", "long")
-                    logger.debug(f"Converted direction 'close' -> '{direction}' via existing position")
-                else:
-                    logger.error(f"Cannot resolve 'close' direction for {symbol}: no position found")
-                    if order_id:
-                        await self._order_queue.update_order_status(order_id, "failed")
-                    await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-                    return
-
-        # direction 可能是 long/short 或 buy/sell，转换为 pos_side（long/short）
-        # P8: direction 此时已确保不是 'close'
-        # 平仓信号无需设置杠杆（reduce-only 平仓不改变仓位保证金结构），
-        # 且平仓 direction=buy/sell 映射 posSide 时会得到反向错误结果，跳过以消除无效 set-leverage 调用
-        if not is_close_signal:
-            pos_side_for_leverage = DirectionUnifier.to_pos_side(direction)
-            leverage_ok = await self._set_leverage(symbol, leverage, pos_side=pos_side_for_leverage)
-            if not leverage_ok:
-                logger.error(
-                    f"Leverage setup FAILED for {symbol} ({leverage}x), aborting order to prevent "
-                    f"incorrect margin calculation"
-                )
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "failed")
-                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-                await self._lifecycle_manager.record_error(
-                    order_id, "LEVERAGE_SETUP_FAILED", f"Failed to set leverage {leverage}x for {symbol}"
-                )
-                if self._alert_manager:
-                    try:
-                        await self._alert_manager.send_alert(
-                            alert_type="leverage_error",
-                            message=f"杠杆设置失败，订单已中止: {symbol} {leverage}x",
-                            severity="CRITICAL",
-                            symbol=symbol,
-                            metadata={"leverage": leverage, "pos_side": pos_side_for_leverage},
-                        )
-                    except Exception as e:
-                        logger.error(f"Lverage error critical alert failed: {e}")
-                return
+        rejected, direction, pos_side_for_leverage = await self._resolve_direction_and_leverage(
+            order_data, symbol, direction, leverage, order_id, is_close_signal
+        )
+        if rejected:
+            return
 
         order_type = await self._determine_order_type(order_data)
 

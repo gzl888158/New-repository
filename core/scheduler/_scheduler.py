@@ -244,12 +244,8 @@ class TradingScheduler(
         self.sqlite_storage = SQLiteStorage(self.config)
         logger.info("SQLiteStorage initialized")
 
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
-        self._init_infrastructure()
-
+    def _init_accounting_and_alerting(self):
+        """初始化健康计数/冷却、利润锁定引擎、账户权益同步、告警/账户/资金/记账组件。"""
         # 健康检查失败抑制：连续失败 N 次后不再重复 ERROR 日志
         self._health_fail_count: Dict[str, int] = {}
         self._health_suppressed: Dict[str, bool] = {}
@@ -261,7 +257,6 @@ class TradingScheduler(
         self._blacklist_close_cooldown: int = 60  # 60秒冷却
 
         # 统一利润锁定梯度引擎（手工仓 + 策略仓）：保本位移 → 部分落袋 → 紧追踪 → 反转落袋。
-        # 替换原「浮盈 3% 才激活」的移动止盈，解决盈利不落袋、回落被平仓导致的资金磨损。
         self._tp_lock_cfg = self.config.get("trailing_take_profit", {})
         self._tp_lock_check_interval = int(self._tp_lock_cfg.get("check_interval", 5))
         self._tp_lock_min_notional = float(self._tp_lock_cfg.get("min_notional_usd", 1.0))
@@ -273,7 +268,7 @@ class TradingScheduler(
         # 利润锁定审计表（落库锁利动作，供复盘「是否盈利时落袋」）
         self._profit_lock_db_path = self.config.get("sqlite", {}).get("db_path", "./data/trading.db")
         self._init_profit_lock_audit_table()
-        # 利润锁定状态持久化：watchdog 重启后恢复梯度进度（保本/部分落袋/紧追踪），避免锁利进度回退
+        # 利润锁定状态持久化：watchdog 重启后恢复梯度进度
         self._init_profit_lock_state_table()
         self._load_profit_lock_states()
 
@@ -288,30 +283,38 @@ class TradingScheduler(
                 parsed = self.okx_client._parse_account_info(account_info)
                 equity = float(parsed.total_equity) if parsed else 0.0
                 if equity > 0:
-                    config["trading"]["total_capital"] = equity
+                    self.config["trading"]["total_capital"] = equity
                     logger.info(f"Updated trading.total_capital to actual USDT equity: {equity:.2f} USDT")
         except concurrent.futures.TimeoutError:
             logger.warning("Timeout fetching account equity for capital config, using configured value")
         except Exception as e:
             logger.warning(f"Could not fetch account equity for capital config: {e}")
 
-        self.alert_manager = AlertManager(config)
-        self.performance_monitor = PerformanceMonitor(config, self.alert_manager)
+        self.alert_manager = AlertManager(self.config)
+        self.performance_monitor = PerformanceMonitor(self.config, self.alert_manager)
         # 注入redis和okx_client引用，用于监控其状态
         self.performance_monitor.set_dependencies(redis_cache=self.redis_cache, okx_client=self.okx_client)
 
         # ── 企业级资金变动自适应检测器 ──
-        self.equity_monitor = EquityMonitor(config)
+        self.equity_monitor = EquityMonitor(self.config)
 
-        self.account_manager = AccountManager(config, self.okx_client, self.redis_cache, equity_monitor=self.equity_monitor)
-        self.capital_adaptive_allocator = CapitalAdaptiveAllocator(config, account_manager=self.account_manager)
+        self.account_manager = AccountManager(self.config, self.okx_client, self.redis_cache, equity_monitor=self.equity_monitor)
+        self.capital_adaptive_allocator = CapitalAdaptiveAllocator(self.config, account_manager=self.account_manager)
         self.unified_layer.event_bus.subscribe(
             EventType.ORDER_REJECTED,
             self.capital_adaptive_allocator.record_execution_rejection,
         )
-        self.trade_journal = TradeJournal(config, self.sqlite_storage, self.redis_cache, self.okx_client)
+        self.trade_journal = TradeJournal(self.config, self.sqlite_storage, self.redis_cache, self.okx_client)
         # P0-2 记账事件化：注入事件总线到 TradeJournal（开仓/平仓落账发布 POSITION_OPENED/TRADE_RECORDED）
         self.trade_journal.set_event_bus(self.unified_layer.event_bus)
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
+
+        self._init_accounting_and_alerting()
 
         self.strategy_risk = StrategyRiskControl(config, self.account_manager)
         self.global_risk = GlobalRiskControl(config, self.redis_cache, self.okx_client, alert_manager=self.alert_manager)

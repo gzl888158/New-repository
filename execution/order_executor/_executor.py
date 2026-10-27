@@ -1758,10 +1758,13 @@ class OrderExecutor(
                 side = "sell" if pos_side == "long" else "buy"
         return False, pos_side, side
 
-    async def _execute_order_impl(self, order_data: Dict[str, Any]):
+    async def _prelude(self, order_data: Dict[str, Any]):
+        """下单前奏：令牌桶、熔断检查、字段提取、生命周期/退避校验。
+
+        返回字段 dict 或 None（已拒绝）。
+        """
         await self._token_bucket.acquire()
 
-        # P0-熔断器检查：熔断期间阻止所有新开仓（平仓允许通过）
         is_close = bool(order_data.get("reduce_only", False))
         if not is_close:
             sig_type = str(order_data.get("signal_type", "") or "").lower()
@@ -1779,40 +1782,58 @@ class OrderExecutor(
             if order_id:
                 await self._order_queue.update_order_status(order_id, "failed")
             await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-            return
+            return None
 
-        symbol = order_data["symbol"]
-        direction = order_data["direction"]
-        price = order_data["price"]
-        quantity = order_data["quantity"]
-        leverage = order_data["leverage"]
-        strategy_name = order_data["strategy_name"]
-        signal_type = order_data["signal_type"]
-        order_id = order_data.get("order_id", "")
+        fields = {
+            "symbol": order_data["symbol"],
+            "direction": order_data["direction"],
+            "price": order_data["price"],
+            "quantity": order_data["quantity"],
+            "leverage": order_data["leverage"],
+            "strategy_name": order_data["strategy_name"],
+            "signal_type": order_data["signal_type"],
+            "order_id": order_data.get("order_id", ""),
+        }
 
         await self._lifecycle_manager.create_order(order_data)
-        await self._lifecycle_manager.update_status(order_id, OrderStatus.VALIDATION, OrderPhase.VALIDATION)
-
+        await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.VALIDATION, OrderPhase.VALIDATION)
         self._persist_order_init(order_data)
 
         is_close_signal = order_data.get("reduce_only", False)
         if not is_close_signal:
             close_signal_types = ["stop_loss", "stop", "take_profit", "close", "reduce", "liquidation", "margin_call", "exit", "trailing", "tp"]
-            sig_type_lower = str(signal_type).lower()
+            sig_type_lower = str(fields["signal_type"]).lower()
             is_close_signal = any(st in sig_type_lower for st in close_signal_types)
+        fields["is_close_signal"] = is_close_signal
 
-        # 平仓信号跳过退避检查（风控减仓必须执行）；开仓信号检查 symbol+strategy 是否在退避期
-        if not is_close_signal and self._is_symbol_blocked(symbol, strategy_name):
-            logger.debug(f"Symbol {symbol} strategy {strategy_name} in backoff period, skipping open order ({signal_type})")
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
-            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+        if not is_close_signal and self._is_symbol_blocked(fields["symbol"], fields["strategy_name"]):
+            logger.debug(
+                f"Symbol {fields['symbol']} strategy {fields['strategy_name']} in backoff period, "
+                f"skipping open order ({fields['signal_type']})"
+            )
+            if fields["order_id"]:
+                await self._order_queue.update_order_status(fields["order_id"], "failed")
+            await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.FAILED)
+            return None
+
+        if fields["order_id"]:
+            await self._order_queue.increment_order_attempts(fields["order_id"])
+        await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.EXECUTING, OrderPhase.PLACEMENT)
+        return fields
+
+    async def _execute_order_impl(self, order_data: Dict[str, Any]):
+        fields = await self._prelude(order_data)
+        if fields is None:
             return
-
-        if order_id:
-            await self._order_queue.increment_order_attempts(order_id)
-
-        await self._lifecycle_manager.update_status(order_id, OrderStatus.EXECUTING, OrderPhase.PLACEMENT)
+        symbol = fields["symbol"]
+        direction = fields["direction"]
+        price = fields["price"]
+        quantity = fields["quantity"]
+        leverage = fields["leverage"]
+        strategy_name = fields["strategy_name"]
+        signal_type = fields["signal_type"]
+        order_id = fields["order_id"]
+        is_close_signal = fields["is_close_signal"]
 
         # P8: 提前处理 'close' 方向 - 兼容策略直接传递的 direction='close'
         # 'close' 是上下文相关的方向，需要根据 explicit_pos_side 或现有持仓确定实际方向

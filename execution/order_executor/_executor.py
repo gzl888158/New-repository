@@ -840,6 +840,59 @@ class OrderExecutor(
             return True, quantity
         return False, quantity
 
+    async def _run_trade_auditor(self, order_data: Dict[str, Any], symbol: str,
+                                 strategy_name: str, signal_type: str, direction: str,
+                                 price: float, quantity: float, leverage: int,
+                                 is_close_signal: bool, order_id: str, cost_breakdown) -> Tuple[bool, float]:
+        """开仓前交易审核（全链路成本/风险/信号质量）；返回 (rejected, quantity)。"""
+        if is_close_signal or not getattr(self, '_trade_auditor', None):
+            return False, quantity
+        try:
+            market_regime = None
+            if getattr(self, '_intelligent_agent', None):
+                try:
+                    regime = self._intelligent_agent.get_market_regime(symbol)
+                    market_regime = regime.value if hasattr(regime, 'value') else str(regime)
+                except Exception as e:
+                    logger.debug(f"Market regime query failed for {symbol}: {e}")
+
+            audit_result, audit_reason, audit_details = self._trade_auditor.pre_open_audit(
+                symbol=symbol, strategy_name=strategy_name, signal_type=signal_type,
+                direction=direction, price=price, quantity=quantity, leverage=leverage,
+                confidence=order_data.get("confidence", 0.5),
+                cost_analysis=cost_breakdown, market_regime=market_regime,
+            )
+
+            if audit_result.value == "block":
+                logger.warning(f"TradeAuditor BLOCKED {symbol} [{strategy_name}]: {audit_reason}")
+                self._publish_event(EventType.ORDER_REJECTED, {
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
+                    "direction": direction, "layer": "trade_auditor",
+                    "reason_code": "audit_blocked", "reason": audit_reason,
+                    "is_close": is_close_signal,
+                })
+                await self._reject_order_async(order_id, order_data, status="rejected_by_auditor")
+                return True, quantity
+            elif audit_result.value == "reduce":
+                new_qty = quantity * 0.5
+                logger.info(f"TradeAuditor REDUCED {symbol}: {quantity:.4f} -> {new_qty:.4f} ({audit_reason})")
+                quantity = new_qty
+            elif audit_result.value == "warn":
+                logger.warning(f"TradeAuditor WARN {symbol}: {audit_reason}")
+        except Exception as e:
+            logger.error(f"TradeAuditor error for {symbol}: {e}")
+            self._publish_event(EventType.ORDER_REJECTED, {
+                "trace_id": order_data.get("trace_id", ""),
+                "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
+                "direction": direction, "layer": "trade_auditor",
+                "reason_code": "auditor_error", "reason": f"TradeAuditor exception: {e}",
+                "is_close": is_close_signal,
+            })
+            await self._reject_order_async(order_id, order_data, status="rejected_by_auditor")
+            return True, quantity
+        return False, quantity
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1324,70 +1377,12 @@ class OrderExecutor(
             return
 
         # P0: 开仓前交易审核 - 全链路成本/风险/信号质量审核
-        if not is_close_signal and hasattr(self, '_trade_auditor') and self._trade_auditor:
-            try:
-                # P0修复: 复用上方TradeCostAnalyzer已缓存的结果，避免重复调用
-                cost_analysis = cost_breakdown
-
-                # 获取市场状态
-                market_regime = None
-                if hasattr(self, '_intelligent_agent') and self._intelligent_agent:
-                    try:
-                        regime = self._intelligent_agent.get_market_regime(symbol)
-                        market_regime = regime.value if hasattr(regime, 'value') else str(regime)
-                    except Exception as e:
-                        logger.debug(f"Market regime query failed for {symbol}: {e}")
-
-                audit_result, audit_reason, audit_details = self._trade_auditor.pre_open_audit(
-                    symbol=symbol,
-                    strategy_name=strategy_name,
-                    signal_type=signal_type,
-                    direction=direction,
-                    price=price,
-                    quantity=quantity,
-                    leverage=leverage,
-                    confidence=order_data.get("confidence", 0.5),
-                    cost_analysis=cost_analysis,
-                    market_regime=market_regime,
-                )
-
-                if audit_result.value == "block":
-                    logger.warning(f"TradeAuditor BLOCKED {symbol} [{strategy_name}]: {audit_reason}")
-                    self._publish_event(EventType.ORDER_REJECTED, {
-                        "trace_id": order_data.get("trace_id", ""),
-                        "symbol": symbol,
-                        "strategy": strategy_name,
-                        "signal_type": signal_type,
-                        "direction": direction,
-                        "layer": "trade_auditor",
-                        "reason_code": "audit_blocked",
-                        "reason": audit_reason,
-                        "is_close": is_close_signal,
-                    })
-                    await self._reject_order_async(order_id, order_data, status="rejected_by_auditor")
-                    return
-                elif audit_result.value == "reduce":
-                    new_qty = quantity * 0.5
-                    logger.info(f"TradeAuditor REDUCED {symbol}: {quantity:.4f} -> {new_qty:.4f} ({audit_reason})")
-                    quantity = new_qty
-                elif audit_result.value == "warn":
-                    logger.warning(f"TradeAuditor WARN {symbol}: {audit_reason}")
-            except Exception as e:
-                # P1-1: fail-closed —— 交易审计异常时保守拒绝，避免无审计开仓
-                logger.error(f"TradeAuditor error for {symbol}: {e}")
-                self._publish_event(EventType.ORDER_REJECTED, {
-                    "trace_id": order_data.get("trace_id", ""),
-                    "symbol": symbol,
-                    "strategy": strategy_name,
-                    "signal_type": signal_type,
-                    "direction": direction,
-                    "layer": "trade_auditor",
-                    "reason_code": "auditor_error",
-                    "reason": f"TradeAuditor exception: {e}",
-                    "is_close": is_close_signal,
-                })
-                await self._reject_order_async(order_id, order_data, status="rejected_by_auditor")
-                return
+        auditor_rejected, quantity = await self._run_trade_auditor(
+            order_data, symbol, strategy_name, signal_type, direction, price, quantity,
+            leverage, is_close_signal, order_id, cost_breakdown,
+        )
+        if auditor_rejected:
+            return
 
         # 开仓前确保交易账户余额充足（从资金账户划转）
         if not is_close_signal:

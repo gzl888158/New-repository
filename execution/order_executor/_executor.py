@@ -1156,6 +1156,46 @@ class OrderExecutor(
             )
         return is_limit_unfilled
 
+    async def _run_post_order_operations(self, order_data: Dict[str, Any], exchange_order_id: str,
+                                         is_close_signal: bool, symbol: str, strategy_name: str,
+                                         direction: str, order_type: str, signal_type: str,
+                                         quantity: float, price: float, leverage: int,
+                                         fill_px: float, prefetched_ticker, defer_conditional: bool):
+        """后置操作（条件单+落盘）5s 超时保护；订单已成交，超时/异常只记录不回滚。"""
+        try:
+            await asyncio.wait_for(
+                self._post_order_operations(
+                    order_data=order_data,
+                    exchange_order_id=exchange_order_id,
+                    is_close_signal=is_close_signal,
+                    symbol=symbol,
+                    strategy_name=strategy_name,
+                    direction=direction,
+                    order_type=order_type,
+                    signal_type=signal_type,
+                    quantity=quantity,
+                    price=price,
+                    leverage=leverage,
+                    fill_px=fill_px,
+                    prefetched_ticker=prefetched_ticker,
+                    defer_conditional=defer_conditional,
+                ),
+                timeout=5.0,
+            )
+        except asyncio.TimeoutError:
+            logger.error(
+                f"Post-order operations TIMEOUT for {symbol} (order {exchange_order_id} already placed). "
+                f"Conditional orders may not be placed. Manual intervention may be required."
+            )
+            self._publish_event(EventType.ORDER_PLACED, {
+                "symbol": symbol,
+                "exchange_order_id": exchange_order_id,
+                "warning": "post_order_timeout",
+                "trace_id": order_data.get("trace_id", ""),
+            })
+        except Exception as post_ord_err:
+            logger.error(f"Post-order update failed (order already placed): {post_ord_err}")
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1853,40 +1893,11 @@ class OrderExecutor(
                         self._defer_conditional(exchange_order_id, order_data, symbol, prefetched_ticker)
 
                     # P0-后置操作超时保护：条件单+落盘必须 5s 内完成，避免订单已成交而本地状态不一致
-                    try:
-                        await asyncio.wait_for(
-                            self._post_order_operations(
-                                order_data=order_data,
-                                exchange_order_id=exchange_order_id,
-                                is_close_signal=is_close_signal,
-                                symbol=symbol,
-                                strategy_name=strategy_name,
-                                direction=direction,
-                                order_type=order_type,
-                                signal_type=signal_type,
-                                quantity=quantity,
-                                price=price,
-                                leverage=leverage,
-                                fill_px=fill_px,
-                                prefetched_ticker=prefetched_ticker,
-                                defer_conditional=defer_conditional,
-                            ),
-                            timeout=5.0
-                        )
-                    except asyncio.TimeoutError:
-                        logger.error(
-                            f"Post-order operations TIMEOUT for {symbol} (order {exchange_order_id} already placed). "
-                            f"Conditional orders may not be placed. Manual intervention may be required."
-                        )
-                        # 订单已成交，不能回滚，只能记录异常
-                        self._publish_event(EventType.ORDER_PLACED, {
-                            "symbol": symbol,
-                            "exchange_order_id": exchange_order_id,
-                            "warning": "post_order_timeout",
-                            "trace_id": order_data.get("trace_id", ""),
-                        })
-                    except Exception as post_ord_err:
-                        logger.error(f"Post-order update failed (order already placed): {post_ord_err}")
+                    await self._run_post_order_operations(
+                        order_data, exchange_order_id, is_close_signal, symbol, strategy_name,
+                        direction, order_type, signal_type, quantity, price, leverage,
+                        fill_px, prefetched_ticker, defer_conditional,
+                    )
                 except Exception as post_block_err:
                     logger.error(f"Post-execution block failed for {symbol}: {post_block_err}")
             else:

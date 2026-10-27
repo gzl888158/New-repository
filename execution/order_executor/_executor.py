@@ -682,6 +682,31 @@ class OrderExecutor(
             logger.debug(f"Volatility check failed for {symbol}, allowing trade: {e}")
         return False
 
+    @staticmethod
+    def _count_active_positions(current_positions) -> int:
+        """统计非零持仓数量（统一 pos/position 字段）。"""
+        active_count = 0
+        for p in current_positions:
+            pos_qty = float(p.get("pos") or p.get("position") or 0)
+            if abs(pos_qty) > 0:
+                active_count += 1
+        return active_count
+
+    @staticmethod
+    def _build_risk_signal(symbol: str, strategy_name: str, signal_type: str, direction: str,
+                           price: float, quantity: float, leverage: int, trace_id: str) -> Dict[str, Any]:
+        """构建传给 RiskGate/RiskAdjudicator 的只读风控信号。"""
+        return {
+            "symbol": symbol,
+            "strategy_name": strategy_name,
+            "signal_type": signal_type,
+            "direction": direction,
+            "price": price,
+            "quantity": quantity,
+            "leverage": leverage,
+            "trace_id": trace_id,
+        }
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -940,11 +965,7 @@ class OrderExecutor(
                 return
 
             # S1: 简化持仓计数逻辑，统一字段名处理
-            active_count = 0
-            for p in current_positions:
-                pos_qty = float(p.get("pos") or p.get("position") or 0)
-                if abs(pos_qty) > 0:
-                    active_count += 1
+            active_count = self._count_active_positions(current_positions)
 
             # P7: 动态调整最大并发持仓数（基于账户权益）
             # S-await: 同步函数内部调用 get_account_info（REST 阻塞），在 async 链路中
@@ -1033,16 +1054,10 @@ class OrderExecutor(
         # 平仓/减仓信号走 is_close=True 跳过 L1 保证金检查，但保留 L4/L5 全局风控
         # S-await: close 信号在风控超时/异常/误拒时 fail-open，止损不可被风控挂起阻塞
         if self._risk_adjudicator is not None or self._risk_gate is not None:
-            risk_signal = {
-                "symbol": symbol,
-                "strategy_name": strategy_name,
-                "signal_type": signal_type,
-                "direction": direction,
-                "price": price,
-                "quantity": quantity,
-                "leverage": leverage,
-                "trace_id": order_data.get("trace_id", ""),  # P2: 全链路 traceID 串联
-            }
+            risk_signal = self._build_risk_signal(
+                symbol, strategy_name, signal_type, direction, price, quantity, leverage,
+                order_data.get("trace_id", ""),
+            )
             # P2: 优先独立风控裁决器（traceID 贯穿 + 裁决事件溯源），未注入回退 RiskGate
             # P0-A: 风控校验为同步方法，使用 to_thread 避免阻塞事件循环
             # S-await: 显式创建 task，超时后取消，防止 to_thread 任务泄漏

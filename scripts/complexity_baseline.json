@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-10-27T13:29:48",
+  "generated_at": "2026-10-27T13:33:48",
   "func_soft_limit": 150,
   "file_count": 361,
-  "total_loc": 219980,
+  "total_loc": 219989,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/ab_testing.py": 656,
@@ -114,7 +114,7 @@
     "core/indicator_engine.py": 1085,
     "core/intelligent_agent.py": 289,
     "core/kill_switch.py": 185,
-    "core/local_client.py": 619,
+    "core/local_client.py": 628,
     "core/log_redactor.py": 6,
     "core/metrics_pipeline.py": 1302,
     "core/mini_backtester.py": 6,

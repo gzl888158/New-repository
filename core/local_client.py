@@ -422,11 +422,20 @@ class LocalOKXClient:
             })
         return filled_orders[-limit:]
 
-    def set_leverage(self, symbol: str, leverage: int) -> Optional[Dict[str, Any]]:
+    def set_leverage(self, symbol: str, leverage: int, pos_side: str = None) -> Optional[Dict[str, Any]]:
         if symbol in self._positions:
             self._positions[symbol].leverage = leverage
         logger.info(f"Leverage set: {symbol} x{leverage}")
         return {"instId": symbol, "lever": str(leverage), "sCode": "0", "sMsg": "success"}
+
+    def transfer_to_trading(self, currency: str, amount: float) -> bool:
+        """统一资金账户，无需划转；返回成功以兼容 OKXClient 接口。"""
+        return True
+
+    def get_positions_checked(self) -> Optional[List[Dict[str, Any]]]:
+        """fail-closed 变体：本地模拟不会失败，等价于 get_positions。"""
+        return self.get_positions()
+
 
     def reduce_position(self, symbol: str, quantity: float) -> Optional[Dict[str, Any]]:
         if symbol not in self._positions:

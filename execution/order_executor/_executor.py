@@ -1196,6 +1196,36 @@ class OrderExecutor(
         except Exception as post_ord_err:
             logger.error(f"Post-order update failed (order already placed): {post_ord_err}")
 
+    async def _handle_close_failure(self, order_data: Dict[str, Any], symbol: str, direction: str,
+                                    pos_side: str, strategy_name: str, error_code: str,
+                                    error_msg: str, order_id: str) -> bool:
+        """平仓失败时清理孤儿持仓；返回 True 表示已处理（调用方应 return）。"""
+        if error_code == "51169":
+            logger.warning(
+                f"Close signal 51169 for {symbol} pos_side={pos_side}: exchange has no position, cleaning up strategy state"
+            )
+            await self._cleanup_orphaned_position(symbol, strategy_name)
+            self._stop_pending.discard(f"{symbol}:long")
+            self._stop_pending.discard(f"{symbol}:short")
+            await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            self._persist_order_rejected(order_data)
+            return True
+
+        has_position = await self._verify_position_exists(symbol, direction, pos_side)
+        if not has_position:
+            logger.warning(
+                f"No position found for {symbol} pos_side={pos_side} dir={direction}, cleaning up strategy state"
+            )
+            await self._cleanup_orphaned_position(symbol, strategy_name)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            self._persist_order_rejected(order_data)
+            return True
+        return False
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1972,28 +2002,11 @@ class OrderExecutor(
 
                 # 平仓订单失败时，检查是否因为无持仓（51169），自动清理策略状态
                 if is_close_signal:
-                    # 51169明确表示交易所无对应持仓，无论本地验证结果如何，必须清理
-                    if error_code == "51169":
-                        logger.warning(f"Close signal 51169 for {symbol} pos_side={pos_side}: exchange has no position, cleaning up strategy state")
-                        await self._cleanup_orphaned_position(symbol, strategy_name)
-                        # 同时清除该symbol的防重复触发标记
-                        self._stop_pending.discard(f"{symbol}:long")
-                        self._stop_pending.discard(f"{symbol}:short")
-                        await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
-                        await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-                        if order_id:
-                            await self._order_queue.update_order_status(order_id, "failed")
-                        self._persist_order_rejected(order_data)
+                    if await self._handle_close_failure(
+                        order_data, symbol, direction, pos_side, strategy_name,
+                        error_code, error_msg, order_id
+                    ):
                         return
-                    # 其他平仓错误：检查持仓是否存在
-                    has_position = await self._verify_position_exists(symbol, direction, pos_side)
-                    if not has_position:
-                        logger.warning(f"No position found for {symbol} pos_side={pos_side} dir={direction}, cleaning up strategy state")
-                        await self._cleanup_orphaned_position(symbol, strategy_name)
-                        if order_id:
-                            await self._order_queue.update_order_status(order_id, "failed")
-                        self._persist_order_rejected(order_data)
-                        return  # 不重试无效平仓订单
 
                 # 资金不足（51008）/ 数量不符合lot size（51121）/ 仓位限制（51100+）/ 无效平仓（51169）等不可重试错误
                 non_retryable_codes = {"51008", "51121", "51100", "51101", "51102", "51103", "51104", "51105", "51106", "51169"}

@@ -1110,6 +1110,106 @@ class OrderExecutor(
             timeout=15.0,
         )
 
+    async def _submit_and_finalize(self, order_data: Dict[str, Any], ctx: Dict[str, Any]):
+        """提交订单并完成成功/失败/超时/异常的全部后续处理。"""
+        symbol = ctx["symbol"]
+        direction = ctx["direction"]
+        price = ctx["price"]
+        quantity = ctx["quantity"]
+        leverage = ctx["leverage"]
+        strategy_name = ctx["strategy_name"]
+        signal_type = ctx["signal_type"]
+        order_id = ctx["order_id"]
+        is_close_signal = ctx["is_close_signal"]
+        pos_side = ctx["pos_side"]
+        side = ctx["side"]
+        order_type = ctx["order_type"]
+        prefetched_ticker = ctx["prefetched_ticker"]
+        clordid = ctx["clordid"]
+        slippage_offset_applied = ctx["slippage_offset_applied"]
+
+        try:
+            result = await self._submit_order(
+                symbol, side, order_type, quantity, price, leverage, pos_side,
+                is_close_signal, clordid
+            )
+
+            is_failed = isinstance(result, dict) and result.get("_failed", False)
+            exchange_order_id = result.get("ordId", "") if isinstance(result, dict) and not is_failed else ""
+
+            if not is_failed and exchange_order_id:
+                self._record_successful_submit(
+                    order_data, symbol, direction, pos_side, side, order_type, signal_type,
+                    strategy_name, quantity, price, leverage, is_close_signal, clordid,
+                    exchange_order_id, slippage_offset_applied,
+                )
+
+                try:
+                    await self._record_post_submit_bookkeeping(
+                        symbol, strategy_name, quantity, price, leverage, order_id, exchange_order_id
+                    )
+
+                    fill_px, fill_sz, order_state = await self._resolve_fill_info(
+                        order_data, result, order_type, symbol, exchange_order_id
+                    )
+
+                    is_limit_unfilled = await self._backfill_fill_from_positions(
+                        order_data, symbol, pos_side, order_type, fill_sz, fill_px, is_close_signal
+                    )
+
+                    defer_conditional = is_limit_unfilled
+                    if defer_conditional and str(order_state).lower() not in ("canceled", "cancelled"):
+                        self._defer_conditional(exchange_order_id, order_data, symbol, prefetched_ticker)
+
+                    await self._run_post_order_operations(
+                        order_data, exchange_order_id, is_close_signal, symbol, strategy_name,
+                        direction, order_type, signal_type, quantity, price, leverage,
+                        fill_px, prefetched_ticker, defer_conditional,
+                    )
+                except Exception as post_block_err:
+                    logger.error(f"Post-execution block failed for {symbol}: {post_block_err}")
+            else:
+                if result is None:
+                    await self._handle_quantity_below_lot(
+                        order_data, symbol, direction, strategy_name, order_id
+                    )
+                    return
+
+                error_code = ""
+                error_msg = ""
+                if isinstance(result, dict):
+                    error_code = result.get("sCode", "") or result.get("code", "")
+                    error_msg = result.get("sMsg", "")
+
+                logger.error(f"Order execution failed: {direction} {symbol} (sCode={error_code}, msg={error_msg})")
+
+                await self._circuit_breaker_record_failure(symbol, f"{error_code}: {error_msg}")
+
+                if await self._handle_post_only_degradation(
+                    order_data, symbol, side, order_type, error_code, price, order_id
+                ):
+                    return
+
+                retryable = self._classify_error(error_code, error_msg)
+
+                if is_close_signal:
+                    if await self._handle_close_failure(
+                        order_data, symbol, direction, pos_side, strategy_name,
+                        error_code, error_msg, order_id
+                    ):
+                        return
+
+                await self._handle_submit_failure(
+                    order_data, symbol, strategy_name, error_code, error_msg, order_id, retryable
+                )
+                return
+
+        except asyncio.TimeoutError:
+            await self._handle_order_timeout(order_data, symbol, strategy_name, order_id)
+
+        except Exception as e:
+            await self._handle_execution_exception(order_data, symbol, strategy_name, order_id, e)
+
     async def _resolve_fill_info(self, order_data: Dict[str, Any], result, order_type: str,
                                  symbol: str, exchange_order_id: str) -> Tuple[float, float, str]:
         """从回报/订单详情解析成交价/量；返回 (fill_px, fill_sz, order_state)。"""
@@ -2078,100 +2178,13 @@ class OrderExecutor(
             if quantity is None:
                 return
 
-        try:
-            result = await self._submit_order(
-                symbol, side, order_type, quantity, price, leverage, pos_side,
-                is_close_signal, clordid
-            )
-
-            # place_order 现在失败时返回 {"_failed": True, "sCode": "..."}，成功返回带 ordId 的 dict
-            is_failed = isinstance(result, dict) and result.get("_failed", False)
-            exchange_order_id = result.get("ordId", "") if isinstance(result, dict) and not is_failed else ""
-
-            if not is_failed and exchange_order_id:
-                self._record_successful_submit(
-                    order_data, symbol, direction, pos_side, side, order_type, signal_type,
-                    strategy_name, quantity, price, leverage, is_close_signal, clordid,
-                    exchange_order_id, slippage_offset_applied,
-                )
-
-                try:
-                    await self._record_post_submit_bookkeeping(
-                        symbol, strategy_name, quantity, price, leverage, order_id, exchange_order_id
-                    )
-
-                    # 修复2：优先用成交回报价（avgPx/fillPx）作为 TP/SL 计算基准，
-                    # 而非信号/限价 price（滑点会使限价偏离真实成交价，导致 TP/SL 挂错侧）。
-                    fill_px, fill_sz, order_state = await self._resolve_fill_info(
-                        order_data, result, order_type, symbol, exchange_order_id
-                    )
-
-                    # 限价单下单回报常缺 fillSz/avgPx：仅当市价单或已有成交时才用持仓查询回填，
-                    # 未成交限价单（fill_sz=fill_px=0）跳过，避免旧持仓数据覆盖订单参数（P0-竞态修复）。
-                    is_limit_unfilled = await self._backfill_fill_from_positions(
-                        order_data, symbol, pos_side, order_type, fill_sz, fill_px, is_close_signal
-                    )
-
-                    defer_conditional = is_limit_unfilled
-                    if defer_conditional and str(order_state).lower() not in ("canceled", "cancelled"):
-                        self._defer_conditional(exchange_order_id, order_data, symbol, prefetched_ticker)
-
-                    # P0-后置操作超时保护：条件单+落盘必须 5s 内完成，避免订单已成交而本地状态不一致
-                    await self._run_post_order_operations(
-                        order_data, exchange_order_id, is_close_signal, symbol, strategy_name,
-                        direction, order_type, signal_type, quantity, price, leverage,
-                        fill_px, prefetched_ticker, defer_conditional,
-                    )
-                except Exception as post_block_err:
-                    logger.error(f"Post-execution block failed for {symbol}: {post_block_err}")
-            else:
-                # place_order 返回 None 的唯一场景：数量低于 lot size（round_quantity_to_lot 返回 <=0）
-                # 该情况不可重试（重试数量不变），直接标记失败避免反复无效重试
-                if result is None:
-                    await self._handle_quantity_below_lot(
-                        order_data, symbol, direction, strategy_name, order_id
-                    )
-                    return
-
-                # 解析错误码（place_order 现在返回包含 sCode 的 dict）
-                error_code = ""
-                error_msg = ""
-                if isinstance(result, dict):
-                    error_code = result.get("sCode", "") or result.get("code", "")
-                    error_msg = result.get("sMsg", "")
-
-                logger.error(f"Order execution failed: {direction} {symbol} (sCode={error_code}, msg={error_msg})")
-
-                # P0-熔断器：记录失败，累计到阈值时触发熔断
-                await self._circuit_breaker_record_failure(symbol, f"{error_code}: {error_msg}")
-
-                # P0-Post-only拒绝降级：post_only单被拒（会立即成交）时，自动降级为limit单重试
-                # OKX错误码：51008(余额不足)或51279(价格会立即成交)时触发降级
-                if await self._handle_post_only_degradation(
-                    order_data, symbol, side, order_type, error_code, price, order_id
-                ):
-                    return
-
-                # ── 增强错误分类：区分可重试/不可重试 ──
-                retryable = self._classify_error(error_code, error_msg)
-
-                # 平仓订单失败时，检查是否因为无持仓（51169），自动清理策略状态
-                if is_close_signal:
-                    if await self._handle_close_failure(
-                        order_data, symbol, direction, pos_side, strategy_name,
-                        error_code, error_msg, order_id
-                    ):
-                        return
-
-                # 不可重试/可重试退避/默认退避的失败处理
-                await self._handle_submit_failure(
-                    order_data, symbol, strategy_name, error_code, error_msg, order_id, retryable
-                )
-                return
-
-        except asyncio.TimeoutError:
-            await self._handle_order_timeout(order_data, symbol, strategy_name, order_id)
-
-        except Exception as e:
-            await self._handle_execution_exception(order_data, symbol, strategy_name, order_id, e)
+        ctx = {
+            "symbol": symbol, "direction": direction, "price": price, "quantity": quantity,
+            "leverage": leverage, "strategy_name": strategy_name, "signal_type": signal_type,
+            "order_id": order_id, "is_close_signal": is_close_signal,
+            "pos_side": pos_side, "side": side, "order_type": order_type,
+            "prefetched_ticker": prefetched_ticker, "clordid": clordid,
+            "slippage_offset_applied": slippage_offset_applied,
+        }
+        await self._submit_and_finalize(order_data, ctx)
 

@@ -707,6 +707,60 @@ class OrderExecutor(
             "trace_id": trace_id,
         }
 
+    async def _check_trade_cost(self, order_data: Dict[str, Any], symbol: str, side: str,
+                                price: float, quantity: float, leverage: int, pos_side: str,
+                                strategy_name: str, signal_type: str, direction: str,
+                                is_close_signal: bool, order_id: str):
+        """开仓前成本分析（杜绝磨损型交易）；返回 (rejected, cost_breakdown)。"""
+        if is_close_signal or not getattr(self, '_trade_cost_analyzer', None):
+            return False, None
+        try:
+            expected_profit_pct = self._derive_expected_profit_pct(order_data, price)
+            expected_hold_hours = self._derive_expected_hold_hours(order_data)
+            market_volatility = self._get_market_volatility(symbol)
+            should_open, cost_reason, cost_breakdown = self._trade_cost_analyzer.should_open_position(
+                symbol=symbol, side=side, price=price, quantity=quantity,
+                leverage=leverage, pos_side=pos_side,
+                expected_profit_pct=expected_profit_pct,
+                expected_hold_hours=expected_hold_hours,
+                market_volatility=market_volatility,
+            )
+            if not should_open:
+                logger.warning(f"TradeCostAnalyzer BLOCKED {symbol}: {cost_reason}")
+                self._publish_event(EventType.ORDER_REJECTED, {
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "signal_type": signal_type,
+                    "direction": direction,
+                    "layer": "trade_cost",
+                    "reason_code": self._classify_cost_reason(cost_reason),
+                    "reason": cost_reason,
+                    "is_close": is_close_signal,
+                })
+                await self._reject_order_async(order_id, order_data, status="rejected_by_cost")
+                return True, cost_breakdown
+            logger.debug(
+                f"TradeCostAnalyzer PASSED {symbol}: cost={cost_breakdown.total_cost_pct:.4%}, "
+                f"breakeven={cost_breakdown.breakeven_price_long or cost_breakdown.breakeven_price_short:.4f}"
+            )
+            return False, cost_breakdown
+        except Exception as e:
+            logger.error(f"TradeCostAnalyzer error for {symbol}: {e}")
+            self._publish_event(EventType.ORDER_REJECTED, {
+                "trace_id": order_data.get("trace_id", ""),
+                "symbol": symbol,
+                "strategy": strategy_name,
+                "signal_type": signal_type,
+                "direction": direction,
+                "layer": "trade_cost",
+                "reason_code": "cost_analyzer_error",
+                "reason": f"TradeCostAnalyzer exception: {e}",
+                "is_close": is_close_signal,
+            })
+            await self._reject_order_async(order_id, order_data, status="rejected_by_cost")
+            return True, None
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1175,54 +1229,12 @@ class OrderExecutor(
                         return
 
         # P0: 开仓前成本分析 - 杜绝磨损型交易
-        cost_breakdown = None  # P0修复: 提前声明，后续TradeAuditor复用
-        if not is_close_signal and hasattr(self, '_trade_cost_analyzer') and self._trade_cost_analyzer:
-            try:
-                # 企业级：从策略止盈价推导真实预期盈利（而非固定默认 1%），并传入
-                # 币种真实 24h 振幅做「震荡磨损」事前校验（窄幅震荡中止盈不可达则拒绝）。
-                expected_profit_pct = self._derive_expected_profit_pct(order_data, price)
-                expected_hold_hours = self._derive_expected_hold_hours(order_data)
-                market_volatility = self._get_market_volatility(symbol)
-                should_open, cost_reason, cost_breakdown = self._trade_cost_analyzer.should_open_position(
-                    symbol=symbol, side=side, price=price, quantity=quantity,
-                    leverage=leverage, pos_side=pos_side,
-                    expected_profit_pct=expected_profit_pct,
-                    expected_hold_hours=expected_hold_hours,
-                    market_volatility=market_volatility,
-                )
-                if not should_open:
-                    logger.warning(f"TradeCostAnalyzer BLOCKED {symbol}: {cost_reason}")
-                    self._publish_event(EventType.ORDER_REJECTED, {
-                        "trace_id": order_data.get("trace_id", ""),
-                        "symbol": symbol,
-                        "strategy": strategy_name,
-                        "signal_type": signal_type,
-                        "direction": direction,
-                        "layer": "trade_cost",
-                        "reason_code": self._classify_cost_reason(cost_reason),
-                        "reason": cost_reason,
-                        "is_close": is_close_signal,
-                    })
-                    await self._reject_order_async(order_id, order_data, status="rejected_by_cost")
-                    return
-                logger.debug(f"TradeCostAnalyzer PASSED {symbol}: cost={cost_breakdown.total_cost_pct:.4%}, "
-                           f"breakeven={cost_breakdown.breakeven_price_long or cost_breakdown.breakeven_price_short:.4f}")
-            except Exception as e:
-                # P1-1: fail-closed —— 成本分析器异常时保守拒绝，杜绝磨损型交易逃逸
-                logger.error(f"TradeCostAnalyzer error for {symbol}: {e}")
-                self._publish_event(EventType.ORDER_REJECTED, {
-                    "trace_id": order_data.get("trace_id", ""),
-                    "symbol": symbol,
-                    "strategy": strategy_name,
-                    "signal_type": signal_type,
-                    "direction": direction,
-                    "layer": "trade_cost",
-                    "reason_code": "cost_analyzer_error",
-                    "reason": f"TradeCostAnalyzer exception: {e}",
-                    "is_close": is_close_signal,
-                })
-                await self._reject_order_async(order_id, order_data, status="rejected_by_cost")
-                return
+        cost_rejected, cost_breakdown = await self._check_trade_cost(
+            order_data, symbol, side, price, quantity, leverage, pos_side,
+            strategy_name, signal_type, direction, is_close_signal, order_id,
+        )
+        if cost_rejected:
+            return
 
         # P0: 开仓前智能体审核 - 多维度判断
         if not is_close_signal and hasattr(self, '_intelligent_agent') and self._intelligent_agent:

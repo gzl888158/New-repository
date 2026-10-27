@@ -1058,6 +1058,59 @@ class OrderExecutor(
         self._persist_active_order(exchange_order_id, self._active_orders[exchange_order_id])
         self._persist_order_pending(order_data, exchange_order_id)
 
+    async def _resolve_fill_info(self, order_data: Dict[str, Any], result, order_type: str,
+                                 symbol: str, exchange_order_id: str) -> Tuple[float, float, str]:
+        """从回报/订单详情解析成交价/量；返回 (fill_px, fill_sz, order_state)。"""
+        fill_px = 0.0
+        fill_sz = 0.0
+        order_state = ""
+        if isinstance(result, dict):
+            try:
+                fill_px = float(result.get("avgPx") or result.get("fillPx") or 0.0)
+                fill_sz = float(result.get("fillSz") or result.get("accFillSz") or 0.0)
+            except (TypeError, ValueError):
+                fill_px = 0.0
+                fill_sz = 0.0
+
+        if order_type in ("limit", "post_only") and fill_px <= 0 and fill_sz <= 0:
+            try:
+                _poll_delays = (0.05, 0.1, 0.2)
+                for _poll_i, _poll_delay in enumerate(_poll_delays):
+                    await asyncio.sleep(_poll_delay)
+                    order_details = await asyncio.wait_for(
+                        asyncio.to_thread(self.okx_client.get_order_details, symbol, exchange_order_id),
+                        timeout=self._exchange_api_timeout,
+                    )
+                    if order_details:
+                        fill_px = float(order_details.get("avgPx") or order_details.get("fillPx") or 0.0)
+                        fill_sz = float(order_details.get("fillSz") or order_details.get("accFillSz") or 0.0)
+                        order_state = order_details.get("state", "")
+                        if fill_px > 0 or fill_sz > 0:
+                            logger.info(
+                                f"Partial fill detected for {symbol}: "
+                                f"fill_px={fill_px:.4f}, fill_sz={fill_sz}, state={order_state} "
+                                f"(poll={_poll_i+1})"
+                            )
+                            break
+                        elif order_state == "canceled":
+                            logger.warning(f"Order {exchange_order_id} for {symbol} was canceled")
+                            break
+                        elif order_state in ("live", "partially_filled"):
+                            continue
+                        else:
+                            break
+            except Exception as query_err:
+                logger.debug(f"Order details query failed for {symbol}: {query_err}")
+
+        if fill_px > 0:
+            order_data["entry_price"] = fill_px
+        if fill_sz > 0:
+            actual_coins = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, fill_sz)
+            order_qty = float(order_data.get("quantity", 0) or 0)
+            if 0 < actual_coins <= order_qty:
+                order_data["quantity"] = actual_coins
+        return fill_px, fill_sz, order_state
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1740,61 +1793,9 @@ class OrderExecutor(
 
                     # 修复2：优先用成交回报价（avgPx/fillPx）作为 TP/SL 计算基准，
                     # 而非信号/限价 price（滑点会使限价偏离真实成交价，导致 TP/SL 挂错侧）。
-                    fill_px = 0.0
-                    fill_sz = 0.0
-                    order_state = ""
-                    if isinstance(result, dict):
-                        try:
-                            fill_px = float(result.get("avgPx") or result.get("fillPx") or 0.0)
-                            fill_sz = float(result.get("fillSz") or result.get("accFillSz") or 0.0)
-                        except (TypeError, ValueError):
-                            fill_px = 0.0
-                            fill_sz = 0.0
-
-                    # P0-部分成交跟踪：限价单初始回报可能无成交信息，延迟查询订单详情
-                    # 避免用下单数量而非实际成交数量挂TP/SL，导致超挂或挂错侧
-                    if order_type in ("limit", "post_only") and fill_px <= 0 and fill_sz <= 0:
-                        try:
-                            # P0: 自适应轮询替代固定1s等待 — 指数退避 50/100/200ms(最长350ms)，成交即退出
-                            _poll_delays = (0.05, 0.1, 0.2)
-                            for _poll_i, _poll_delay in enumerate(_poll_delays):
-                                await asyncio.sleep(_poll_delay)
-                                order_details = await asyncio.wait_for(
-                                    asyncio.to_thread(
-                                        self.okx_client.get_order_details,
-                                        symbol, exchange_order_id
-                                    ),
-                                    timeout=self._exchange_api_timeout
-                                )
-                                if order_details:
-                                    fill_px = float(order_details.get("avgPx") or order_details.get("fillPx") or 0.0)
-                                    fill_sz = float(order_details.get("fillSz") or order_details.get("accFillSz") or 0.0)
-                                    order_state = order_details.get("state", "")
-                                    if fill_px > 0 or fill_sz > 0:
-                                        logger.info(
-                                            f"Partial fill detected for {symbol}: "
-                                            f"fill_px={fill_px:.4f}, fill_sz={fill_sz}, state={order_state} "
-                                            f"(poll={_poll_i+1})"
-                                        )
-                                        break
-                                    elif order_state == "canceled":
-                                        logger.warning(f"Order {exchange_order_id} for {symbol} was canceled")
-                                        break
-                                    elif order_state in ("live", "partially_filled"):
-                                        continue
-                                    else:
-                                        break
-                        except Exception as query_err:
-                            logger.debug(f"Order details query failed for {symbol}: {query_err}")
-                    if fill_px > 0:
-                        order_data["entry_price"] = fill_px
-
-                    # 用实际成交张数（fillSz）校准 order_data["quantity"]（币数），避免市价单部分成交超挂 TP/SL
-                    if fill_sz > 0:
-                        actual_coins = self.okx_client.contracts_to_coins(symbol, fill_sz)
-                        order_qty = float(order_data.get("quantity", 0) or 0)
-                        if 0 < actual_coins <= order_qty:
-                            order_data["quantity"] = actual_coins
+                    fill_px, fill_sz, order_state = await self._resolve_fill_info(
+                        order_data, result, order_type, symbol, exchange_order_id
+                    )
 
                     # 限价单下单回报常缺 fillSz/avgPx：仅当市价单或已有成交时才用持仓查询回填，
                     # 未成交限价单（fill_sz=fill_px=0）跳过，避免旧持仓数据覆盖订单参数（P0-竞态修复）。

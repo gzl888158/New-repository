@@ -1260,6 +1260,39 @@ class OrderExecutor(
         await self._execute_order(order_data)
         return True
 
+    async def _handle_submit_failure(self, order_data: Dict[str, Any], symbol: str,
+                                    strategy_name: str, error_code: str, error_msg: str,
+                                    order_id: str, retryable: bool):
+        """下单失败后的不可重试/可重试退避/默认退避处理；总是已处理（调用方应 return）。"""
+        non_retryable_codes = {"51008", "51121", "51100", "51101", "51102", "51103", "51104", "51105", "51106", "51169"}
+        if error_code in non_retryable_codes:
+            logger.warning(f"Non-retryable error {error_code} for {symbol}, skipping retry")
+            self._record_symbol_fail(symbol, f"error_{error_code}", strategy_name)
+            await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            self._persist_order_rejected(order_data)
+            return
+
+        if retryable:
+            with self._stats_lock:
+                self._execution_stats["retry_count"] += 1
+            self._record_symbol_fail(symbol, f"retryable_{error_code}", strategy_name)
+            await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            attempt = await self._order_queue.get_order_attempts(order_id)
+            await self._retry_order(order_data, attempt + 1, retryable)
+            return
+
+        self._record_symbol_fail(symbol, f"error_{error_code}", strategy_name)
+        await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
+        if order_id:
+            await self._order_queue.update_order_status(order_id, "failed")
+        attempt = await self._order_queue.get_order_attempts(order_id)
+        await self._retry_order(order_data, attempt + 1)
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -2012,37 +2045,11 @@ class OrderExecutor(
                     ):
                         return
 
-                # 资金不足（51008）/ 数量不符合lot size（51121）/ 仓位限制（51100+）/ 无效平仓（51169）等不可重试错误
-                non_retryable_codes = {"51008", "51121", "51100", "51101", "51102", "51103", "51104", "51105", "51106", "51169"}
-                if error_code in non_retryable_codes:
-                    logger.warning(f"Non-retryable error {error_code} for {symbol}, skipping retry")
-                    self._record_symbol_fail(symbol, f"error_{error_code}", strategy_name)
-                    await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
-                    await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-                    if order_id:
-                        await self._order_queue.update_order_status(order_id, "failed")
-                    self._persist_order_rejected(order_data)
-                    return
-
-                # ── 增强：可重试错误使用指数退避 ──
-                if retryable:
-                    with self._stats_lock:
-                        self._execution_stats["retry_count"] += 1
-                    self._record_symbol_fail(symbol, f"retryable_{error_code}", strategy_name)
-                    await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
-                    if order_id:
-                        await self._order_queue.update_order_status(order_id, "failed")
-                    attempt = await self._order_queue.get_order_attempts(order_id)
-                    await self._retry_order(order_data, attempt + 1, retryable)
-                    return
-
-                # 其他错误：记录失败但允许重试（使用默认退避）
-                self._record_symbol_fail(symbol, f"error_{error_code}", strategy_name)
-                await self._lifecycle_manager.record_error(order_id, error_code, error_msg)
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "failed")
-                attempt = await self._order_queue.get_order_attempts(order_id)
-                await self._retry_order(order_data, attempt + 1)
+                # 不可重试/可重试退避/默认退避的失败处理
+                await self._handle_submit_failure(
+                    order_data, symbol, strategy_name, error_code, error_msg, order_id, retryable
+                )
+                return
 
         except asyncio.TimeoutError:
             logger.error(f"Order execution timeout for {symbol} (>15s)")

@@ -761,6 +761,85 @@ class OrderExecutor(
             await self._reject_order_async(order_id, order_data, status="rejected_by_cost")
             return True, None
 
+    async def _run_intelligent_agent_audit(self, order_data: Dict[str, Any], symbol: str,
+                                           strategy_name: str, signal_type: str, direction: str,
+                                           price: float, quantity: float, is_close_signal: bool,
+                                           order_id: str) -> Tuple[bool, float]:
+        """开仓前智能体多维度审核；返回 (rejected, quantity)，quantity 可能被 reduce 调低。"""
+        if is_close_signal or not getattr(self, '_intelligent_agent', None):
+            return False, quantity
+        try:
+            blocked, block_reason = self._intelligent_agent.is_signal_blocked(symbol, strategy_name)
+            if blocked:
+                logger.warning(f"IntelligentAgent FAST-BLOCK {symbol}: {block_reason}")
+                self._publish_event(EventType.ORDER_REJECTED, {
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
+                    "direction": direction, "layer": "intelligent_agent_fast_path",
+                    "reason_code": "agent_blacklist_or_pause", "reason": block_reason,
+                    "is_close": is_close_signal,
+                })
+                await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
+                return True, quantity
+        except Exception as e:
+            logger.warning(f"Fast-path blacklist check failed, falling through to full audit: {e}")
+
+        try:
+            agent_task = asyncio.create_task(asyncio.to_thread(
+                self._intelligent_agent.audit_signal,
+                symbol=symbol, strategy_name=strategy_name, signal_type=signal_type,
+                direction=direction, price=price, quantity=quantity,
+                confidence=order_data.get("confidence", 0.5),
+            ))
+            try:
+                agent_decision = await asyncio.wait_for(agent_task, timeout=2.0)
+            except asyncio.TimeoutError:
+                agent_task.cancel()
+                raise
+            if agent_decision.action == "reject":
+                logger.warning(f"IntelligentAgent REJECTED {symbol}: {agent_decision.reason}")
+                self._publish_event(EventType.ORDER_REJECTED, {
+                    "trace_id": order_data.get("trace_id", ""),
+                    "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
+                    "direction": direction, "layer": "intelligent_agent",
+                    "reason_code": "agent_rejected", "reason": agent_decision.reason,
+                    "is_close": is_close_signal,
+                })
+                await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
+                return True, quantity
+            elif agent_decision.action == "reduce":
+                new_qty = agent_decision.details.get("reduced_quantity", quantity * 0.5)
+                logger.info(f"IntelligentAgent REDUCED {symbol}: {quantity:.4f} -> {new_qty:.4f} ({agent_decision.reason})")
+                quantity = new_qty
+            elif agent_decision.action == "delay":
+                logger.info(f"IntelligentAgent DELAYED {symbol}: {agent_decision.reason}")
+                await self._reject_order_async(order_id, order_data, status="delayed_by_agent")
+                return True, quantity
+        except asyncio.TimeoutError:
+            logger.error(f"IntelligentAgent audit_signal TIMEOUT for {symbol} (>2s)")
+            self._publish_event(EventType.ORDER_REJECTED, {
+                "trace_id": order_data.get("trace_id", ""),
+                "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
+                "direction": direction, "layer": "intelligent_agent",
+                "reason_code": "agent_timeout",
+                "reason": "IntelligentAgent audit_signal exceeded 2s timeout",
+                "is_close": is_close_signal,
+            })
+            await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
+            return True, quantity
+        except Exception as e:
+            logger.error(f"IntelligentAgent error for {symbol}: {e}")
+            self._publish_event(EventType.ORDER_REJECTED, {
+                "trace_id": order_data.get("trace_id", ""),
+                "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
+                "direction": direction, "layer": "intelligent_agent",
+                "reason_code": "agent_error", "reason": f"IntelligentAgent exception: {e}",
+                "is_close": is_close_signal,
+            })
+            await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
+            return True, quantity
+        return False, quantity
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1237,97 +1316,12 @@ class OrderExecutor(
             return
 
         # P0: 开仓前智能体审核 - 多维度判断
-        if not is_close_signal and hasattr(self, '_intelligent_agent') and self._intelligent_agent:
-            # P0-fast: 黑名单/策略暂停快速阻断（O(1) 字典查找，避免完整审核链超时）
-            try:
-                blocked, block_reason = self._intelligent_agent.is_signal_blocked(symbol, strategy_name)
-                if blocked:
-                    logger.warning(f"IntelligentAgent FAST-BLOCK {symbol}: {block_reason}")
-                    self._publish_event(EventType.ORDER_REJECTED, {
-                        "trace_id": order_data.get("trace_id", ""),
-                        "symbol": symbol,
-                        "strategy": strategy_name,
-                        "signal_type": signal_type,
-                        "direction": direction,
-                        "layer": "intelligent_agent_fast_path",
-                        "reason_code": "agent_blacklist_or_pause",
-                        "reason": block_reason,
-                        "is_close": is_close_signal,
-                    })
-                    await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
-                    return
-            except Exception as e:
-                logger.warning(f"Fast-path blacklist check failed, falling through to full audit: {e}")
-
-            try:
-                # P2a: 超时保护 - 智能体审核限制在 2 秒内，避免阻塞下单链路
-                # S-await: 与风控一致，显式 task + wait_for + 超时取消，防 task 泄漏
-                agent_task = asyncio.create_task(asyncio.to_thread(
-                    self._intelligent_agent.audit_signal,
-                    symbol=symbol, strategy_name=strategy_name, signal_type=signal_type,
-                    direction=direction, price=price, quantity=quantity,
-                    confidence=order_data.get("confidence", 0.5),
-                ))
-                try:
-                    agent_decision = await asyncio.wait_for(agent_task, timeout=2.0)
-                except asyncio.TimeoutError:
-                    agent_task.cancel()
-                    raise
-                if agent_decision.action == "reject":
-                    logger.warning(f"IntelligentAgent REJECTED {symbol}: {agent_decision.reason}")
-                    self._publish_event(EventType.ORDER_REJECTED, {
-                        "trace_id": order_data.get("trace_id", ""),
-                        "symbol": symbol,
-                        "strategy": strategy_name,
-                        "signal_type": signal_type,
-                        "direction": direction,
-                        "layer": "intelligent_agent",
-                        "reason_code": "agent_rejected",
-                        "reason": agent_decision.reason,
-                        "is_close": is_close_signal,
-                    })
-                    await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
-                    return
-                elif agent_decision.action == "reduce":
-                    new_qty = agent_decision.details.get("reduced_quantity", quantity * 0.5)
-                    logger.info(f"IntelligentAgent REDUCED {symbol}: {quantity:.4f} -> {new_qty:.4f} ({agent_decision.reason})")
-                    quantity = new_qty
-                elif agent_decision.action == "delay":
-                    logger.info(f"IntelligentAgent DELAYED {symbol}: {agent_decision.reason}")
-                    await self._reject_order_async(order_id, order_data, status="delayed_by_agent")
-                    return
-            except asyncio.TimeoutError:
-                # P2a: fail-closed —— 智能体审核超时，保守拒绝避免无审核开仓
-                logger.error(f"IntelligentAgent audit_signal TIMEOUT for {symbol} (>2s)")
-                self._publish_event(EventType.ORDER_REJECTED, {
-                    "trace_id": order_data.get("trace_id", ""),
-                    "symbol": symbol,
-                    "strategy": strategy_name,
-                    "signal_type": signal_type,
-                    "direction": direction,
-                    "layer": "intelligent_agent",
-                    "reason_code": "agent_timeout",
-                        "reason": "IntelligentAgent audit_signal exceeded 2s timeout",
-                        "is_close": is_close_signal,
-                    })
-                await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
-                return
-            except Exception as e:
-                # P1-1: fail-closed —— 智能体审核异常时保守拒绝，避免异常逃逸导致无审核开仓
-                logger.error(f"IntelligentAgent error for {symbol}: {e}")
-                self._publish_event(EventType.ORDER_REJECTED, {
-                    "trace_id": order_data.get("trace_id", ""),
-                    "symbol": symbol,
-                    "strategy": strategy_name,
-                    "signal_type": signal_type,
-                    "direction": direction,
-                    "layer": "intelligent_agent",
-                    "reason_code": "agent_error",
-                    "reason": f"IntelligentAgent exception: {e}",
-                    "is_close": is_close_signal,
-                })
-                await self._reject_order_async(order_id, order_data, status="rejected_by_agent")
-                return
+        agent_rejected, quantity = await self._run_intelligent_agent_audit(
+            order_data, symbol, strategy_name, signal_type, direction, price, quantity,
+            is_close_signal, order_id,
+        )
+        if agent_rejected:
+            return
 
         # P0: 开仓前交易审核 - 全链路成本/风险/信号质量审核
         if not is_close_signal and hasattr(self, '_trade_auditor') and self._trade_auditor:

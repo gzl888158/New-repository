@@ -893,6 +893,32 @@ class OrderExecutor(
             return True, quantity
         return False, quantity
 
+    async def _resolve_clordid(self, order_data: Dict[str, Any], strategy_name: str,
+                              symbol: str, side: str, signal_type: str, quantity: float,
+                              order_id: str) -> Tuple[bool, str]:
+        """生成/复用 clOrdId 并做幂等去重；返回 (should_return, clordid)。"""
+        clordid = order_data.get("clOrdId", "")
+        if not clordid:
+            _ik = build_intent_key(strategy_name, symbol, side, signal_type, f"{quantity:.4f}", time.time())
+            if self._order_intent_guard.is_duplicate(_ik):
+                logger.info(f"Duplicate order intent skipped: {_ik}")
+                await self._reject_order_async(order_id, order_data, status="duplicate_intent")
+                return True, ""
+            self._order_intent_guard.mark(_ik)
+            clordid = self._generate_idempotency_key(symbol, strategy_name, signal_type)
+            order_data["clOrdId"] = clordid
+
+        existing_ord_id = self._check_idempotency(clordid)
+        if existing_ord_id:
+            with self._stats_lock:
+                self._execution_stats["duplicate_prevented"] += 1
+            logger.info(f"Duplicate order prevented: {clordid} -> {existing_ord_id}")
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "executed")
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING)
+            return True, clordid
+        return False, clordid
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1400,29 +1426,10 @@ class OrderExecutor(
 
         clordid = ""
         if self._idempotency_enabled:
-            clordid = order_data.get("clOrdId", "")
-            if not clordid:
-                _ik = build_intent_key(strategy_name, symbol, side, signal_type, f"{quantity:.4f}", time.time())
-                if self._order_intent_guard.is_duplicate(_ik):
-                    logger.info(f"Duplicate order intent skipped: {_ik}")
-                    await self._reject_order_async(order_id, order_data, status="duplicate_intent")
-                    return
-                self._order_intent_guard.mark(_ik)
-                clordid = self._generate_idempotency_key(
-                    symbol, strategy_name, signal_type
-                )
-                order_data["clOrdId"] = clordid
-
-            existing_ord_id = self._check_idempotency(clordid)
-            if existing_ord_id:
-                with self._stats_lock:
-                    self._execution_stats["duplicate_prevented"] += 1
-                logger.info(
-                    f"Duplicate order prevented: {clordid} -> {existing_ord_id}"
-                )
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "executed")
-                await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING)
+            should_return, clordid = await self._resolve_clordid(
+                order_data, strategy_name, symbol, side, signal_type, quantity, order_id
+            )
+            if should_return:
                 return
 
         with self._stats_lock:

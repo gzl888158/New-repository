@@ -614,6 +614,45 @@ class OrderExecutor(
                 return True
         return False
 
+    def _check_duplicate_position(self, symbol: str, pos_side: str, strategy_name: str,
+                                  exchange_positions) -> Tuple[bool, bool]:
+        """检查是否已存在同向/反向持仓；返回 (duplicate, opposite_conflict)。
+
+        交易所持仓查询失败（None）时降级到 SQLite open 记录。
+        """
+        if exchange_positions is None:
+            logger.warning(
+                f"Exchange position query failed for {symbol}, falling back to SQLite for duplicate check"
+            )
+            existing_open = self.sqlite_storage.get_all_open_records(symbol)
+            duplicate = False
+            opposite_conflict = False
+            for rec in existing_open:
+                rec_side = str(rec.get("side", "")).lower()
+                rec_dir = DirectionUnifier.normalize(rec_side) if rec_side in ("long", "short", "buy", "sell") else ""
+                if rec_dir and rec_dir == pos_side:
+                    duplicate = True
+                    break
+                if rec_dir and rec_dir != pos_side and rec_dir in ("long", "short"):
+                    opposite_conflict = True
+            return duplicate, opposite_conflict
+
+        duplicate = False
+        opposite_conflict = False
+        for p in exchange_positions:
+            if p.get("instId", "") != symbol:
+                continue
+            pos_qty = abs(float(p.get("pos", 0) or 0))
+            if pos_qty <= 0:
+                continue
+            exchange_pos_side = p.get("posSide", "").lower()
+            if exchange_pos_side == pos_side:
+                duplicate = True
+                break
+            elif exchange_pos_side in ("long", "short"):
+                opposite_conflict = True
+        return duplicate, opposite_conflict
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -860,38 +899,9 @@ class OrderExecutor(
 
             # 开仓前重复持仓检查：使用并行查询结果
             if "grid" not in strategy_name.lower():
-                if exchange_positions is None:
-                    # 交易所查询失败时降级到 SQLite
-                    logger.warning(
-                        f"Exchange position query failed for {symbol}, falling back to SQLite for duplicate check"
-                    )
-                    existing_open = self.sqlite_storage.get_all_open_records(symbol)
-                    duplicate = False
-                    opposite_conflict = False
-                    for rec in existing_open:
-                        rec_side = str(rec.get("side", "")).lower()
-                        rec_dir = DirectionUnifier.normalize(rec_side) if rec_side in ("long", "short", "buy", "sell") else ""
-                        if rec_dir and rec_dir == pos_side:
-                            duplicate = True
-                            break
-                        if rec_dir and rec_dir != pos_side and rec_dir in ("long", "short"):
-                            opposite_conflict = True
-                else:
-                    # 使用交易所持仓状态检查
-                    duplicate = False
-                    opposite_conflict = False
-                    for p in exchange_positions:
-                        if p.get("instId", "") != symbol:
-                            continue
-                        pos_qty = abs(float(p.get("pos", 0) or 0))
-                        if pos_qty <= 0:
-                            continue
-                        exchange_pos_side = p.get("posSide", "").lower()
-                        if exchange_pos_side == pos_side:
-                            duplicate = True
-                            break
-                        elif exchange_pos_side in ("long", "short"):
-                            opposite_conflict = True
+                duplicate, opposite_conflict = self._check_duplicate_position(
+                    symbol, pos_side, strategy_name, exchange_positions
+                )
 
                 if duplicate:
                     logger.info(

@@ -941,6 +941,54 @@ class OrderExecutor(
             logger.debug(f"FingerprintMasker skipped for {symbol} (fail-open): {e}")
         return quantity, price
 
+    async def _refresh_pre_placement_price(self, order_data: Dict[str, Any], symbol: str,
+                                           direction: str, pos_side_for_leverage: str,
+                                           order_type: str, price: float) -> float:
+        """下单前二次价格新鲜度校验（限价/post_only，fail-open）；返回最终价格。"""
+        if order_type not in ("limit", "post_only"):
+            return price
+        try:
+            fresh_ticker = await self.okx_client.get_ticker_async(symbol)
+            if fresh_ticker:
+                _rq = requote_post_only(price, direction,
+                                        fresh_ticker.get("bidPx", 0), fresh_ticker.get("askPx", 0)) \
+                    if order_type == "post_only" else None
+                if _rq is not None:
+                    logger.info(f"post_only crossed, requote: {symbol} {price:.4f} -> {_rq:.4f}")
+                    price = order_data["price"] = _rq
+                ts = fresh_ticker.get("ts")
+                if ts:
+                    age = abs(time.time() - int(ts) / 1000.0)
+                    if age > 3.0:
+                        logger.warning(
+                            f"Pre-placement price stale for {symbol}: ticker age {age:.1f}s > 3s, "
+                            f"refreshing price and slippage optimizer"
+                        )
+                        fresh_price = float(fresh_ticker.get("last", 0) or 0)
+                        if fresh_price > 0:
+                            if self._slippage_optimizer and order_type == "limit":
+                                try:
+                                    self._slippage_optimizer.update_market_data(symbol, fresh_price)
+                                    side_for_optim = "buy" if pos_side_for_leverage == "long" else "sell"
+                                    opt_price, opt_info = self._slippage_optimizer.calculate_optimal_price(
+                                        symbol, side_for_optim, fresh_price, order_type,
+                                        strategy=self._slippage_optimizer._default_strategy,
+                                        urgency=0.5,
+                                    )
+                                    if opt_info.get("applied"):
+                                        price = opt_price
+                                        order_data["price"] = price
+                                        logger.debug(f"Pre-placement price refresh: {symbol} -> {price:.4f}")
+                                except Exception:
+                                    price = fresh_price
+                                    order_data["price"] = price
+                            else:
+                                price = fresh_price
+                                order_data["price"] = price
+        except Exception as e:
+            logger.debug(f"Pre-placement price refresh skipped for {symbol}: {e}")
+        return price
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1545,51 +1593,10 @@ class OrderExecutor(
 
         # P0-二次价格新鲜度校验：验证链过长（风控/成本/智能体/审计等8+层）可能导致价格过期
         # 在place_order前再次校验，避免用过期价格下单（尤其是限价单）
-        if not is_close_signal and order_type in ("limit", "post_only"):
-            try:
-                fresh_ticker = await self.okx_client.get_ticker_async(symbol)
-                if fresh_ticker:
-                    # #16: post_only 报单前穿越重挂——执行链约 10s，原挂价常已被对穿
-                    # （生产实据：SOL post_only 报出 3.5s 即被 OKX 秒撤，0 成交）。
-                    _rq = requote_post_only(price, direction,
-                                            fresh_ticker.get("bidPx", 0), fresh_ticker.get("askPx", 0)) \
-                        if order_type == "post_only" else None
-                    if _rq is not None:
-                        logger.info(f"post_only crossed, requote: {symbol} {price:.4f} -> {_rq:.4f}")
-                        price = order_data["price"] = _rq
-                    ts = fresh_ticker.get("ts")
-                    if ts:
-                        age = abs(time.time() - int(ts) / 1000.0)
-                        if age > 3.0:  # 3秒阈值（比首次校验更严格）
-                            logger.warning(
-                                f"Pre-placement price stale for {symbol}: ticker age {age:.1f}s > 3s, "
-                                f"refreshing price and slippage optimizer"
-                            )
-                            # 更新价格
-                            fresh_price = float(fresh_ticker.get("last", 0) or 0)
-                            if fresh_price > 0:
-                                # 重新计算滑点（使用最新价格）
-                                if self._slippage_optimizer and order_type == "limit":
-                                    try:
-                                        self._slippage_optimizer.update_market_data(symbol, fresh_price)
-                                        side_for_optim = "buy" if pos_side_for_leverage == "long" else "sell"
-                                        opt_price, opt_info = self._slippage_optimizer.calculate_optimal_price(
-                                            symbol, side_for_optim, fresh_price, order_type,
-                                            strategy=self._slippage_optimizer._default_strategy,
-                                            urgency=0.5
-                                        )
-                                        if opt_info.get("applied"):
-                                            price = opt_price
-                                            order_data["price"] = price
-                                            logger.debug(f"Pre-placement price refresh: {symbol} -> {price:.4f}")
-                                    except Exception:
-                                        price = fresh_price
-                                        order_data["price"] = price
-                                else:
-                                    price = fresh_price
-                                    order_data["price"] = price
-            except Exception as e:
-                logger.debug(f"Pre-placement price refresh skipped for {symbol}: {e}")
+        if not is_close_signal:
+            price = await self._refresh_pre_placement_price(
+                order_data, symbol, direction, pos_side_for_leverage, order_type, price
+            )
 
         # P13: 缩减后复检 —— IntelligentAgent(2879)/TradeAuditor(2975)/FingerprintMasker(3158)
         # 均在上方 lot-size(2397) 与 min-notional(2410) 校验「之后」修改 quantity，

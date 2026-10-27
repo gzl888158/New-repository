@@ -1,5 +1,6 @@
 """本地模拟的 OKX 客户端，用于离线回测与开发调试时生成模拟行情、订单和账户数据。"""
 import asyncio
+import math
 import random
 import time
 from datetime import datetime, timedelta
@@ -180,6 +181,65 @@ class LocalOKXClient:
             "marginRate": str(self._used_margin / (self._account_balance + self._unrealized_pnl) if self._account_balance > 0 else 0),
             "ts": str(int(time.time() * 1000))
         }
+
+    # ── OKXClient 接口对齐（供 order_executor 契约测试离线驱动） ──────────
+
+    def get_instrument_info(self, symbol: str) -> Optional[Dict[str, Any]]:
+        """返回合约面值/最小下单单位等元数据（与 OKXClient 同构）。
+
+        统一按 USDT-SWAP 常见参数：ctVal=0.01、lotSz=0.01、minSz=0.01、tickSz=0.1。
+        """
+        if symbol not in self._current_prices:
+            return None
+        return {
+            "instId": symbol,
+            "ctVal": "0.01",
+            "lotSz": "0.01",
+            "minSz": "0.01",
+            "tickSz": "0.1",
+            "state": "live",
+        }
+
+    def coin_to_contracts(self, symbol: str, coin_qty: float) -> float:
+        info = self.get_instrument_info(symbol)
+        if not info:
+            return coin_qty
+        ct_val = float(info.get("ctVal", "1"))
+        return coin_qty / ct_val if ct_val > 0 else coin_qty
+
+    def contracts_to_coins(self, symbol: str, contract_qty: float) -> float:
+        info = self.get_instrument_info(symbol)
+        if not info:
+            return contract_qty
+        ct_val = float(info.get("ctVal", "1"))
+        return contract_qty * ct_val if ct_val > 0 else contract_qty
+
+    def round_quantity_to_lot(self, symbol: str, quantity: float, round_up: bool = False) -> float:
+        info = self.get_instrument_info(symbol)
+        lot_sz = float(info.get("lotSz", "0.01")) if info else 0.01
+        if lot_sz <= 0:
+            return quantity
+        if round_up:
+            return math.ceil(quantity / lot_sz - 1e-12) * lot_sz
+        return round(math.floor(quantity / lot_sz + 1e-12) * lot_sz, 10)
+
+    async def get_ticker_async(self, symbol: str) -> Optional[Dict[str, Any]]:
+        return self.get_ticker(symbol)
+
+    async def get_positions_async(self) -> List[Dict[str, Any]]:
+        return self.get_positions()
+
+    async def get_account_info_async(self) -> Optional[Dict[str, Any]]:
+        return self.get_account_info()
+
+    def is_network_degraded(self) -> bool:
+        return False
+
+    def get_open_orders(self, inst_type: str = "SWAP") -> List[Dict[str, Any]]:
+        return self.get_orders(inst_type)
+
+    def get_order_details(self, symbol: str, order_id: str) -> Optional[Dict[str, Any]]:
+        return self.get_order(symbol, order_id)
 
     def _update_unrealized_pnl(self):
         self._unrealized_pnl = 0.0

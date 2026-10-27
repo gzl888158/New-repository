@@ -1563,6 +1563,32 @@ class OrderExecutor(
                 await self._order_queue.update_order_status(order_id, "failed")
             return True
 
+    async def _precheck_margin_and_positions(self, order_data: Dict[str, Any], symbol: str,
+                                             quantity: float, price: float, leverage: int,
+                                             strategy_name: str, order_id: str):
+        """开仓前保证金 + 持仓并行预检；返回 (rejected, exchange_positions)。"""
+        margin_ok, exchange_positions = await asyncio.gather(
+            asyncio.to_thread(self._check_margin_sufficient, symbol, quantity, price, leverage),
+            asyncio.to_thread(self._get_positions_checked),
+            return_exceptions=True,
+        )
+        if isinstance(margin_ok, Exception):
+            logger.error(f"Margin check exception for {symbol}: {margin_ok}")
+            margin_ok = False
+        if isinstance(exchange_positions, Exception):
+            logger.error(f"Position query exception for {symbol}: {exchange_positions}")
+            exchange_positions = None
+
+        if not margin_ok:
+            logger.warning(f"Insufficient margin for {symbol} open order, skipping (pre-check)")
+            self._reject_attempt(order_data, "margin_pre_check",
+                                 "insufficient_margin", "margin pre-check failed")
+            self._record_symbol_fail(symbol, "margin_pre_check_failed", strategy_name)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            return True, None
+        return False, exchange_positions
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1750,37 +1776,10 @@ class OrderExecutor(
         # P2-3: 开仓前预检并行化 — 保证金检查 + 持仓查询并行执行，减少端到端延迟
         # 两个独立检查：保证金（需 account_info API）和持仓状态（需 positions API）
         if not is_close_signal:
-            # 并行执行：保证金预检 + 持仓状态查询
-            async def check_margin_async():
-                return await asyncio.to_thread(
-                    self._check_margin_sufficient, symbol, quantity, price, leverage
-                )
-
-            async def get_positions_async():
-                return await asyncio.to_thread(self._get_positions_checked)
-
-            margin_ok, exchange_positions = await asyncio.gather(
-                check_margin_async(),
-                get_positions_async(),
-                return_exceptions=True
+            rejected, exchange_positions = await self._precheck_margin_and_positions(
+                order_data, symbol, quantity, price, leverage, strategy_name, order_id
             )
-
-            # 处理异常结果
-            if isinstance(margin_ok, Exception):
-                logger.error(f"Margin check exception for {symbol}: {margin_ok}")
-                margin_ok = False  # fail-closed
-            if isinstance(exchange_positions, Exception):
-                logger.error(f"Position query exception for {symbol}: {exchange_positions}")
-                exchange_positions = None
-
-            # 保证金检查
-            if not margin_ok:
-                logger.warning(f"Insufficient margin for {symbol} open order, skipping (pre-check)")
-                self._reject_attempt(order_data, "margin_pre_check",
-                                     "insufficient_margin", "margin pre-check failed")
-                self._record_symbol_fail(symbol, "margin_pre_check_failed", strategy_name)
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "failed")
+            if rejected:
                 return
 
             # P2: 开仓前动态波动过滤 - 复用预取 ticker

@@ -902,6 +902,116 @@ class TradingScheduler(
         self.decision_evaluator = DecisionQualityEvaluator()
         logger.info("DecisionQualityEvaluator initialized for performance tracking")
 
+    def _init_smart_decision_engines(self):
+        """初始化分析智能体、置信度校准、智能/ML/RL决策引擎、流水线、决策执行、异常/自愈。"""
+        # 企业级智能交易记录分析智能体（市场状态/策略方向/信号质量/ADX确认/分析与优化方向报告）
+        self.analysis_agent = IntelligentAnalysisAgent(
+            config=self.config,
+            trade_journal=self.trade_journal,
+            sqlite_storage=self.sqlite_storage,
+            market_regime_engine=self.market_regime_engine,
+            decision_quality_evaluator=self.decision_evaluator,
+            okx_client=self.okx_client,
+            historical_analyzer=self.analyzer,
+            contribution_analyzer=self.contribution_analyzer,
+            strategy_optimizer=self.optimizer,
+        )
+        logger.info("IntelligentAnalysisAgent initialized for trading record analysis")
+
+        self.confidence_calibrator = ConfidenceCalibrator()
+        self.trade_journal.set_confidence_calibrator(self.confidence_calibrator)
+        logger.info("ConfidenceCalibrator initialized for probability calibration")
+
+        # ── P0: 智能决策核心引擎 ──
+        self.intelligent_decision_engine = get_intelligent_decision_engine(self.config)
+        self.intelligent_decision_engine.set_ensemble_maker(self.ensemble_maker)
+        if self.risk_gate:
+            self.intelligent_decision_engine.set_risk_gate(self.risk_gate)
+        if self.portfolio_optimizer:
+            self.intelligent_decision_engine.set_portfolio_optimizer(self.portfolio_optimizer)
+        audit_path = os.path.join(
+            self.config.get("data_dir", "./data"),
+            self.config.get("decision", {}).get("audit_file", "decision_audit_chain.json")
+        )
+        self.intelligent_decision_engine.set_audit_persist_path(audit_path)
+        self.intelligent_decision_engine.load_audit_chain()
+        logger.info("IntelligentDecisionEngine initialized with audit chain support")
+
+        # ── P0: 机器学习决策引擎 ──
+        ml_cfg = self.config.get("ml_decision", {})
+        self.ml_decision_engine = MLDecisionEngine(self.config) if ml_cfg.get("enabled", True) else None
+        if self.ml_decision_engine:
+            logger.info(
+                f"MLDecisionEngine initialized: model={self.ml_decision_engine._model_id}, "
+                f"enabled={self.ml_decision_engine._enabled}"
+            )
+        else:
+            logger.info("MLDecisionEngine disabled per config")
+
+        # ── P0: 强化学习智能体 ──
+        rl_cfg = self.config.get("rl_agent", {})
+        self.rl_agent = get_rl_agent(self.config) if rl_cfg.get("enabled", True) else None
+        if self.rl_agent:
+            if self.agent_learning_memory is not None:
+                self.rl_agent.set_learning_memory(self.agent_learning_memory)
+            logger.info(
+                f"TradingRLAgent '{self.rl_agent.name}' initialized: "
+                f"mode={self.rl_agent.mode.value}, epsilon={self.rl_agent._epsilon:.3f}"
+            )
+            if hasattr(self, 'market_regime_engine') and self.market_regime_engine:
+                self.rl_agent.set_regime_engine(self.market_regime_engine)
+                logger.info("MarketRegimeEngine injected into TradingRLAgent")
+            if hasattr(self, 'order_executor') and self.order_executor:
+                self.order_executor.set_rl_agent(self.rl_agent)
+        else:
+            logger.info("TradingRLAgent disabled per config")
+
+        self.pipeline_orchestrator = PipelineOrchestrator(self.config)
+        logger.info("PipelineOrchestrator initialized for trading pipeline management")
+
+        self.signal_pipeline = SignalProcessingPipeline(
+            self.config,
+            quality_engine=self.signal_quality_engine,
+            regime_engine=self.market_regime_engine,
+            strategy_coordinator=self.strategy_coordinator,
+        )
+        logger.info("SignalProcessingPipeline initialized for signal processing")
+
+        self.decision_executor = DecisionExecutor(
+            self.config,
+            order_executor=self.order_executor,
+            decision_validator=self.decision_validator,
+            confidence_calibrator=self.confidence_calibrator,
+        )
+        logger.info("DecisionExecutor initialized for decision execution")
+
+        self.anomaly_detector = AnomalyDetector(self.config)
+        self.anomaly_detector.register_detector(PriceSpikeDetector(self.config))
+        self.anomaly_detector.register_detector(VolumeSurgeDetector(self.config))
+        self.anomaly_detector.register_detector(OrderFailureRateDetector(self.config))
+        self.anomaly_detector.register_detector(LatencySpikeDetector(self.config))
+        self.anomaly_detector.register_detector(SignalFrequencyDetector(self.config))
+        self.anomaly_detector.register_detector(PNLDropDetector(self.config))
+        logger.info("AnomalyDetector initialized with 6 anomaly detectors")
+
+        self.recovery_handler = RecoveryHandler(self.config)
+        logger.info("RecoveryHandler initialized for automated recovery")
+
+        # ── 运维自愈闭环协调器（监控告警 → 根因分析 → 自动恢复 → 反馈）──
+        ops_self_heal_cfg = self.config.get("ops_self_heal") or {}
+        self.ops_self_heal = None
+        if ops_self_heal_cfg.get("enabled", False):
+            from core.ops_self_heal import OpsSelfHealCoordinator
+            self.ops_self_heal = OpsSelfHealCoordinator(
+                anomaly_detector=self.anomaly_detector,
+                recovery_handler=self.recovery_handler,
+                alert_manager=self.alert_manager,
+                config=ops_self_heal_cfg,
+            )
+            logger.info("OpsSelfHealCoordinator initialized (ops_self_heal.enabled=true)")
+        else:
+            logger.debug("OpsSelfHealCoordinator disabled (ops_self_heal.enabled=false)")
+
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self.position_manager = None
@@ -928,119 +1038,7 @@ class TradingScheduler(
 
         self._init_decision_engines()
 
-        # 企业级智能交易记录分析智能体（市场状态/策略方向/信号质量/ADX确认/分析与优化方向报告）
-        self.analysis_agent = IntelligentAnalysisAgent(
-            config=config,
-            trade_journal=self.trade_journal,
-            sqlite_storage=self.sqlite_storage,
-            market_regime_engine=self.market_regime_engine,
-            decision_quality_evaluator=self.decision_evaluator,
-            okx_client=self.okx_client,
-            historical_analyzer=self.analyzer,
-            contribution_analyzer=self.contribution_analyzer,
-            strategy_optimizer=self.optimizer,
-        )
-        logger.info("IntelligentAnalysisAgent initialized for trading record analysis")
-
-        self.confidence_calibrator = ConfidenceCalibrator()
-        self.trade_journal.set_confidence_calibrator(self.confidence_calibrator)
-        logger.info("ConfidenceCalibrator initialized for probability calibration")
-
-        # ── P0: 智能决策核心引擎 ──
-        self.intelligent_decision_engine = get_intelligent_decision_engine(config)
-        self.intelligent_decision_engine.set_ensemble_maker(self.ensemble_maker)
-        if self.risk_gate:
-            self.intelligent_decision_engine.set_risk_gate(self.risk_gate)
-        if self.portfolio_optimizer:
-            self.intelligent_decision_engine.set_portfolio_optimizer(self.portfolio_optimizer)
-        # 设置审计持久化路径
-        audit_path = os.path.join(
-            config.get("data_dir", "./data"),
-            config.get("decision", {}).get("audit_file", "decision_audit_chain.json")
-        )
-        self.intelligent_decision_engine.set_audit_persist_path(audit_path)
-        # 加载历史审计链
-        self.intelligent_decision_engine.load_audit_chain()
-        logger.info("IntelligentDecisionEngine initialized with audit chain support")
-
-        # ── P0: 机器学习决策引擎 ──
-        ml_cfg = config.get("ml_decision", {})
-        self.ml_decision_engine = MLDecisionEngine(config) if ml_cfg.get("enabled", True) else None
-        if self.ml_decision_engine:
-            logger.info(
-                f"MLDecisionEngine initialized: model={self.ml_decision_engine._model_id}, "
-                f"enabled={self.ml_decision_engine._enabled}"
-            )
-        else:
-            logger.info("MLDecisionEngine disabled per config")
-
-        # ── P0: 强化学习智能体 ──
-        rl_cfg = config.get("rl_agent", {})
-        self.rl_agent = get_rl_agent(config) if rl_cfg.get("enabled", True) else None
-        if self.rl_agent:
-            if self.agent_learning_memory is not None:
-                self.rl_agent.set_learning_memory(self.agent_learning_memory)
-            logger.info(
-                f"TradingRLAgent '{self.rl_agent.name}' initialized: "
-                f"mode={self.rl_agent.mode.value}, epsilon={self.rl_agent._epsilon:.3f}"
-            )
-            # P0: 注入 MarketRegimeEngine 到 RL 智能体，让 StateEncoding 状态编码
-            # 融合真实多因子市场状态，消除调用方 naive 状态导致的状态漂移。
-            if hasattr(self, 'market_regime_engine') and self.market_regime_engine:
-                self.rl_agent.set_regime_engine(self.market_regime_engine)
-                logger.info("MarketRegimeEngine injected into TradingRLAgent")
-            # 注入 RL Agent 到 OrderExecutor，平仓时回写 reward + MAB 评分
-            if hasattr(self, 'order_executor') and self.order_executor:
-                self.order_executor.set_rl_agent(self.rl_agent)
-        else:
-            logger.info("TradingRLAgent disabled per config")
-
-        self.pipeline_orchestrator = PipelineOrchestrator(config)
-        logger.info("PipelineOrchestrator initialized for trading pipeline management")
-
-        self.signal_pipeline = SignalProcessingPipeline(
-            config,
-            quality_engine=self.signal_quality_engine,
-            regime_engine=self.market_regime_engine,
-            strategy_coordinator=self.strategy_coordinator,
-        )
-        logger.info("SignalProcessingPipeline initialized for signal processing")
-
-        self.decision_executor = DecisionExecutor(
-            config,
-            order_executor=self.order_executor,
-            decision_validator=self.decision_validator,
-            confidence_calibrator=self.confidence_calibrator,
-        )
-        logger.info("DecisionExecutor initialized for decision execution")
-
-        self.anomaly_detector = AnomalyDetector(config)
-        self.anomaly_detector.register_detector(PriceSpikeDetector(config))
-        self.anomaly_detector.register_detector(VolumeSurgeDetector(config))
-        self.anomaly_detector.register_detector(OrderFailureRateDetector(config))
-        self.anomaly_detector.register_detector(LatencySpikeDetector(config))
-        self.anomaly_detector.register_detector(SignalFrequencyDetector(config))
-        self.anomaly_detector.register_detector(PNLDropDetector(config))
-        logger.info("AnomalyDetector initialized with 6 anomaly detectors")
-
-        self.recovery_handler = RecoveryHandler(config)
-        logger.info("RecoveryHandler initialized for automated recovery")
-
-        # ── 运维自愈闭环协调器（监控告警 → 根因分析 → 自动恢复 → 反馈）──
-        # 新增自动恢复行为，通过 config["ops_self_heal"]["enabled"]=true 显式开启（默认关闭）。
-        ops_self_heal_cfg = config.get("ops_self_heal") or {}
-        self.ops_self_heal = None
-        if ops_self_heal_cfg.get("enabled", False):
-            from core.ops_self_heal import OpsSelfHealCoordinator
-            self.ops_self_heal = OpsSelfHealCoordinator(
-                anomaly_detector=self.anomaly_detector,
-                recovery_handler=self.recovery_handler,
-                alert_manager=self.alert_manager,
-                config=ops_self_heal_cfg,
-            )
-            logger.info("OpsSelfHealCoordinator initialized (ops_self_heal.enabled=true)")
-        else:
-            logger.debug("OpsSelfHealCoordinator disabled (ops_self_heal.enabled=false)")
+        self._init_smart_decision_engines()
 
         # ── P0: 订单生命周期管理器 ──
         self.order_lifecycle = OrderLifecycleManager(config)

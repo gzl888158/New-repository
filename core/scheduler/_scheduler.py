@@ -404,36 +404,26 @@ class TradingScheduler(
         self.correlation_risk.order_executor = self.order_executor
         self.correlation_risk.set_alert_manager(self.alert_manager)
 
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
-        self._init_infrastructure()
-
-        self._init_accounting_and_alerting()
-
-        self._init_risk_controls()
-
-        self._init_order_execution()
-
+    def _init_order_safety_components(self):
+        """初始化止损/条件单管理器、反转止盈、挂单时效、WS检查、数据清理、残留清理。"""
         # P0: 统一止损管理器（确保止损信号直达OrderExecutor）
-        self.stop_loss_manager = StopLossManager(config, self.okx_client, self.redis_cache, self.trade_journal, self.order_executor)
+        self.stop_loss_manager = StopLossManager(self.config, self.okx_client, self.redis_cache, self.trade_journal, self.order_executor)
         self.stop_loss_manager.set_alert_callback(self.alert_manager.send_alert)
 
         # P0: 条件单管理器（补挂失败处理、存量仓位风险控制、交易所同步）
-        self.conditional_order_manager = ConditionalOrderManager(config, self.okx_client, self.redis_cache)
+        self.conditional_order_manager = ConditionalOrderManager(self.config, self.okx_client, self.redis_cache)
         self.conditional_order_manager.set_fill_quality_tracker(self.fill_quality_tracker)
         self.conditional_order_manager.set_trade_journal(self.trade_journal)
         self.order_executor.set_conditional_manager(self.conditional_order_manager)
         self.stop_loss_manager.set_conditional_manager(self.conditional_order_manager)
 
         # 行情反转智能计算落袋自适应引擎（HMM 为主 + 指标兜底，动态止盈 + 反转落袋）
-        self.reversal_take_profit_engine = ReversalTakeProfitEngine(config)
+        self.reversal_take_profit_engine = ReversalTakeProfitEngine(self.config)
         self.stop_loss_manager.set_reversal_take_profit_engine(self.reversal_take_profit_engine)
         logger.info("ReversalTakeProfitEngine initialized and injected into StopLossManager")
 
         # 挂单时效管理器（检测长时间未成交挂单、智能重定价/撤销）
-        self.stale_order_manager = StaleOrderManager(config)
+        self.stale_order_manager = StaleOrderManager(self.config)
         self.stale_order_manager.set_dependencies(self.okx_client, self.order_executor)
         logger.info("StaleOrderManager initialized and injected into OrderExecutor")
 
@@ -446,7 +436,7 @@ class TradingScheduler(
 
         # 统一数据清理引擎（定期清理DB/文件/内存/Redis）
         from core.data_cleaner import DataCleaner
-        self.data_cleaner = DataCleaner(config)
+        self.data_cleaner = DataCleaner(self.config)
         self.data_cleaner.set_sqlite_storage(self.sqlite_storage)
         self.data_cleaner.set_redis_cache(self.redis_cache)
         self.data_cleaner.set_trade_journal(self.trade_journal)
@@ -456,9 +446,23 @@ class TradingScheduler(
 
         # 过期残留自动清理器（定时+阈值触发清理过期临时残留；白名单审计数据只归档绝不删除）
         from core.expired_residue_cleaner import ExpiredResidueCleaner
-        self.residue_cleaner = ExpiredResidueCleaner(config)
+        self.residue_cleaner = ExpiredResidueCleaner(self.config)
         self.residue_cleaner.set_live_probe(self._has_live_strategy)
         logger.info("ExpiredResidueCleaner initialized")
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
+
+        self._init_accounting_and_alerting()
+
+        self._init_risk_controls()
+
+        self._init_order_execution()
+
+        self._init_order_safety_components()
 
         # P0: 精准交易成本分析器 - 杜绝磨损型交易
         from core.trade_cost_analyzer import TradeCostAnalyzer

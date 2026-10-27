@@ -1641,6 +1641,52 @@ class OrderExecutor(
                 return True, direction, pos_side_for_leverage
         return False, direction, pos_side_for_leverage
 
+    async def _determine_market_data(self, order_data: Dict[str, Any], symbol: str, price: float,
+                                     signal_type: str, strategy_name: str, order_id: str,
+                                     is_close_signal: bool):
+        """确定 order_type + 预取 ticker + 现价 + 价格新鲜度/漂移校验。
+
+        返回 (rejected, order_type, prefetched_ticker, current_price)。
+        """
+        order_type = await self._determine_order_type(order_data)
+
+        prefetched_ticker = None
+        try:
+            prefetched_ticker = await self.okx_client.get_ticker_async(symbol)
+        except Exception as e:
+            logger.debug(f"Prefetch ticker failed for {symbol}, will fallback per-call: {e}")
+
+        current_price = await self._get_current_price(symbol, ticker=prefetched_ticker)
+
+        if not is_close_signal and not await self._check_price_freshness(symbol, ticker=prefetched_ticker):
+            logger.warning(f"Price stale for {symbol} ({signal_type}), rejecting open order")
+            self._reject_attempt(order_data, "price_freshness",
+                                 "stale_market_data", "ticker data too stale to open")
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            return True, order_type, prefetched_ticker, current_price
+
+        stale_drift = stale_drift_if_reject(
+            price, current_price,
+            is_close_signal=is_close_signal, max_drift=self._stale_price_max_drift,
+        )
+        if stale_drift is not None:
+            logger.info(
+                f"Stale signal price rejected for {symbol}: signal={price:.4f} "
+                f"now={current_price:.4f} drift={stale_drift:.2%} > "
+                f"{self._stale_price_max_drift:.2%} ({strategy_name} {signal_type})"
+            )
+            self._reject_attempt(
+                order_data, "stale_price_revalidate", "stale_price_drift",
+                f"price moved {stale_drift:.2%} since signal "
+                f"(max {self._stale_price_max_drift:.2%})")
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            return True, order_type, prefetched_ticker, current_price
+        return False, order_type, prefetched_ticker, current_price
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1706,52 +1752,10 @@ class OrderExecutor(
         if rejected:
             return
 
-        order_type = await self._determine_order_type(order_data)
-
-        # P2: 单次 ticker 获取，全订单复用 —— 避免 4-5 次串行 get_ticker 阻塞热路径
-        # 网络降级时每次 get_ticker 可能耗时数百 ms，合并为 1 次可节省 1-2s 下单延迟
-        prefetched_ticker = None
-        try:
-            prefetched_ticker = await self.okx_client.get_ticker_async(symbol)
-        except Exception as e:
-            logger.debug(f"Prefetch ticker failed for {symbol}, will fallback per-call: {e}")
-
-        current_price = await self._get_current_price(symbol, ticker=prefetched_ticker)
-
-        # 下单前价格新鲜度校验：代理半死/网络降级时 get_ticker 返回过期缓存（ttl 30s），
-        # 用陈旧价格开仓会被交易所以「价格偏离盘口」拒绝，治理海量拒单。
-        # 仅约束开仓；平仓（reduce_only）放行，保证止损/减仓不被陈旧行情阻塞（fail-open）。
-        if not is_close_signal and not await self._check_price_freshness(symbol, ticker=prefetched_ticker):
-            logger.warning(
-                f"Price stale for {symbol} ({signal_type}), rejecting open order"
-            )
-            self._reject_attempt(order_data, "price_freshness",
-                                 "stale_market_data", "ticker data too stale to open")
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
-            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
-            return
-
-        # #11: 信号陈旧最后一刻重验（开仓专属）。信号价 price 生成于排队前，执行链
-        # p90 可达 13s，漂移超阈说明入场价位已失效；在后续波动率/成本/智能体门禁之前
-        # 拒绝，避免追价磨损。平仓/止损 fail-open（见 pretrade_guard）。
-        stale_drift = stale_drift_if_reject(
-            price, current_price,
-            is_close_signal=is_close_signal, max_drift=self._stale_price_max_drift,
+        rejected, order_type, prefetched_ticker, current_price = await self._determine_market_data(
+            order_data, symbol, price, signal_type, strategy_name, order_id, is_close_signal
         )
-        if stale_drift is not None:
-            logger.info(
-                f"Stale signal price rejected for {symbol}: signal={price:.4f} "
-                f"now={current_price:.4f} drift={stale_drift:.2%} > "
-                f"{self._stale_price_max_drift:.2%} ({strategy_name} {signal_type})"
-            )
-            self._reject_attempt(
-                order_data, "stale_price_revalidate", "stale_price_drift",
-                f"price moved {stale_drift:.2%} since signal "
-                f"(max {self._stale_price_max_drift:.2%})")
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
-            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+        if rejected:
             return
 
         price, slippage_offset_applied = self._adjust_order_price(

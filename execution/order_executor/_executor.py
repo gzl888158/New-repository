@@ -1226,6 +1226,40 @@ class OrderExecutor(
             return True
         return False
 
+    async def _handle_post_only_degradation(self, order_data: Dict[str, Any], symbol: str,
+                                            side: str, order_type: str, error_code: str,
+                                            price: float, order_id: str) -> bool:
+        """post_only 被拒时按 maker 纪律放弃或降级 limit 重试；返回 True 已处理。"""
+        if order_type != "post_only" or error_code not in ("51008", "51279", "51121"):
+            return False
+        if order_data.get("_maker_only"):
+            logger.info(
+                f"MakerOnly: {symbol} {side} post_only 被拒(error={error_code})，"
+                f"按强制 maker 纪律放弃本次入场（不追单），等待下一信号周期"
+            )
+            if order_id:
+                try:
+                    await self._order_queue.update_order_status(order_id, "failed")
+                except Exception:
+                    pass
+            self._persist_order_rejected(order_data)
+            return True
+        logger.info(
+            f"Post-only rejected for {symbol} (error={error_code}), "
+            f"falling back to limit order with adjusted price"
+        )
+        adjusted_price = price
+        if side == "buy":
+            adjusted_price = round(price * 1.001, get_price_precision(symbol))
+        elif side == "sell":
+            adjusted_price = round(price * 0.999, get_price_precision(symbol))
+
+        order_data["order_type"] = "limit"
+        order_data["price"] = adjusted_price
+        logger.info(f"Retrying {symbol} as limit order: {price:.4f} -> {adjusted_price:.4f}")
+        await self._execute_order(order_data)
+        return True
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1962,39 +1996,9 @@ class OrderExecutor(
 
                 # P0-Post-only拒绝降级：post_only单被拒（会立即成交）时，自动降级为limit单重试
                 # OKX错误码：51008(余额不足)或51279(价格会立即成交)时触发降级
-                if order_type == "post_only" and error_code in ("51008", "51279", "51121"):
-                    # 强制 maker 纪律：grid entry_post_only 的单子穿价/被拒时放弃本次入场，
-                    # 不调价、不降级 limit/market 追单，等待下一信号周期重新挂单
-                    if order_data.get("_maker_only"):
-                        logger.info(
-                            f"MakerOnly: {symbol} {side} post_only 被拒(error={error_code})，"
-                            f"按强制 maker 纪律放弃本次入场（不追单），等待下一信号周期"
-                        )
-                        if order_id:
-                            try:
-                                await self._order_queue.update_order_status(order_id, "failed")
-                            except Exception:
-                                pass
-                        self._persist_order_rejected(order_data)
-                        return
-                    logger.info(
-                        f"Post-only rejected for {symbol} (error={error_code}), "
-                        f"falling back to limit order with adjusted price"
-                    )
-                    # 调整价格：买入提高0.1%，卖出降低0.1%，确保能成交
-                    adjusted_price = price
-                    if side == "buy":
-                        adjusted_price = round(price * 1.001, get_price_precision(symbol))
-                    elif side == "sell":
-                        adjusted_price = round(price * 0.999, get_price_precision(symbol))
-
-                    # 更新order_data并重新执行
-                    order_data["order_type"] = "limit"
-                    order_data["price"] = adjusted_price
-                    logger.info(f"Retrying {symbol} as limit order: {price:.4f} -> {adjusted_price:.4f}")
-
-                    # 直接递归调用_execute_order，不增加重试次数（这是降级而非重试）
-                    await self._execute_order(order_data)
+                if await self._handle_post_only_degradation(
+                    order_data, symbol, side, order_type, error_code, price, order_id
+                ):
                     return
 
                 # ── 增强错误分类：区分可重试/不可重试 ──

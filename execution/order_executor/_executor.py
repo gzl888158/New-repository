@@ -1486,6 +1486,83 @@ class OrderExecutor(
             return True
         return False
 
+    async def _enforce_concurrent_limit(self, order_data: Dict[str, Any], current_positions,
+                                        symbol: str, strategy_name: str, signal_type: str,
+                                        order_id: str) -> bool:
+        """开仓前最大并发持仓数检查 + 优先级驱逐；返回 True 表示已拒绝。"""
+        if current_positions is None:
+            logger.error(f"Open order rejected: exchange position state unavailable for {symbol}")
+            await self._reject_order_async(order_id, order_data, status="failed")
+            return True
+
+        active_count = self._count_active_positions(current_positions)
+        dynamic_max = await asyncio.to_thread(self._get_dynamic_max_positions, current_positions)
+        if active_count < dynamic_max:
+            return False
+
+        raw_priority = order_data.get("priority")
+        raw_confidence = order_data.get("confidence")
+        try:
+            signal_priority = int(raw_priority) if raw_priority is not None else 2
+        except (TypeError, ValueError):
+            signal_priority = 2
+        try:
+            signal_confidence = float(raw_confidence) if raw_confidence is not None else 0.5
+        except (TypeError, ValueError):
+            signal_confidence = 0.5
+
+        if signal_priority <= 1 and signal_confidence >= 0.70:
+            with self._stats_lock:
+                self._execution_stats["priority_override_count"] += 1
+            logger.info(
+                f"Priority override: allowing {symbol} {signal_type} despite "
+                f"full positions ({active_count}/{dynamic_max}), "
+                f"priority={signal_priority}, confidence={signal_confidence:.2f}"
+            )
+            return False
+        elif signal_confidence >= 0.50:
+            with self._stats_lock:
+                self._execution_stats["eviction_attempts"] += 1
+            evicted = await self._try_evict_low_quality_position(
+                current_positions, symbol, strategy_name, signal_confidence
+            )
+            if evicted:
+                with self._stats_lock:
+                    self._execution_stats["eviction_success"] += 1
+                logger.info(
+                    f"P4-2: Position evicted to make room for {symbol} "
+                    f"({active_count}/{dynamic_max}), confidence={signal_confidence:.2f}"
+                )
+                return False
+            force_evicted = await self._try_force_evict(current_positions, symbol, strategy_name)
+            if force_evicted:
+                with self._stats_lock:
+                    self._execution_stats["eviction_success"] += 1
+                logger.info(
+                    f"P4-2: Force evicted to make room for {symbol} "
+                    f"({active_count}/{dynamic_max})"
+                )
+                return False
+            with self._stats_lock:
+                self._execution_stats["eviction_failed"] += 1
+            logger.warning(
+                f"Max concurrent positions reached ({active_count}/{dynamic_max}), "
+                f"rejecting {symbol} {signal_type} from {strategy_name}"
+            )
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            return True
+        else:
+            with self._stats_lock:
+                self._execution_stats["eviction_failed"] += 1
+            logger.warning(
+                f"Max concurrent positions reached ({active_count}/{dynamic_max}), "
+                f"rejecting {symbol} {signal_type} from {strategy_name}"
+            )
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "failed")
+            return True
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1735,98 +1812,10 @@ class OrderExecutor(
                     return
 
             # 开仓前最大并发持仓数检查：复用并行查询结果
-            current_positions = exchange_positions
-            if current_positions is None:
-                logger.error(
-                    f"Open order rejected: exchange position state unavailable for {symbol}"
-                )
-                await self._reject_order_async(order_id, order_data, status="failed")
+            if await self._enforce_concurrent_limit(
+                order_data, exchange_positions, symbol, strategy_name, signal_type, order_id
+            ):
                 return
-
-            # S1: 简化持仓计数逻辑，统一字段名处理
-            active_count = self._count_active_positions(current_positions)
-
-            # P7: 动态调整最大并发持仓数（基于账户权益）
-            # S-await: 同步函数内部调用 get_account_info（REST 阻塞），在 async 链路中
-            # 直接调用会阻塞事件循环，通过 to_thread 卸载到默认线程池
-            dynamic_max = await asyncio.to_thread(self._get_dynamic_max_positions, current_positions)
-            if active_count >= dynamic_max:
-                # P4-2: 智能优先级驱逐 - 降低置信度阈值，更积极驱逐低质量持仓
-                # S2: 类型安全访问 - 处理缺失/None/非数值类型
-                raw_priority = order_data.get("priority")
-                raw_confidence = order_data.get("confidence")
-
-                try:
-                    signal_priority = int(raw_priority) if raw_priority is not None else 2
-                except (TypeError, ValueError):
-                    signal_priority = 2
-
-                try:
-                    signal_confidence = float(raw_confidence) if raw_confidence is not None else 0.5
-                except (TypeError, ValueError):
-                    signal_confidence = 0.5
-
-                if signal_priority <= 1 and signal_confidence >= 0.70:
-                    # 高优先级+高置信度：允许超限开仓
-                    # S5: 统计优先级覆盖次数
-                    with self._stats_lock:
-                        self._execution_stats["priority_override_count"] += 1
-                    logger.info(
-                        f"Priority override: allowing {symbol} {signal_type} despite "
-                        f"full positions ({active_count}/{dynamic_max}), "
-                        f"priority={signal_priority}, confidence={signal_confidence:.2f}"
-                    )
-                elif signal_confidence >= 0.50:
-                    # P4-2: 降低置信度阈值从0.6到0.5，更积极驱逐
-                    # S5: 统计驱逐尝试
-                    with self._stats_lock:
-                        self._execution_stats["eviction_attempts"] += 1
-                    evicted = await self._try_evict_low_quality_position(
-                        current_positions, symbol, strategy_name, signal_confidence
-                    )
-                    if evicted:
-                        # S5: 统计驱逐成功
-                        with self._stats_lock:
-                            self._execution_stats["eviction_success"] += 1
-                        logger.info(
-                            f"P4-2: Position evicted to make room for {symbol} "
-                            f"({active_count}/{dynamic_max}), confidence={signal_confidence:.2f}"
-                        )
-                    else:
-                        # P4-2: 驱逐失败时，尝试强制驱逐最差持仓
-                        force_evicted = await self._try_force_evict(
-                            current_positions, symbol, strategy_name
-                        )
-                        if force_evicted:
-                            # S5: 强制驱逐也计入成功
-                            with self._stats_lock:
-                                self._execution_stats["eviction_success"] += 1
-                            logger.info(
-                                f"P4-2: Force evicted to make room for {symbol} "
-                                f"({active_count}/{dynamic_max})"
-                            )
-                        else:
-                            # S5: 统计驱逐失败
-                            with self._stats_lock:
-                                self._execution_stats["eviction_failed"] += 1
-                            logger.warning(
-                                f"Max concurrent positions reached ({active_count}/{dynamic_max}), "
-                                f"rejecting {symbol} {signal_type} from {strategy_name}"
-                            )
-                            if order_id:
-                                await self._order_queue.update_order_status(order_id, "failed")
-                            return
-                else:
-                    # S5: 低置信度直接拒绝也计入驱逐失败
-                    with self._stats_lock:
-                        self._execution_stats["eviction_failed"] += 1
-                    logger.warning(
-                        f"Max concurrent positions reached ({active_count}/{dynamic_max}), "
-                        f"rejecting {symbol} {signal_type} from {strategy_name}"
-                    )
-                    if order_id:
-                        await self._order_queue.update_order_status(order_id, "failed")
-                    return
 
         # ============ 风控前置串行闸门（下单前最后一道校验，不可绕过）============
         # 所有下单动作（含止损/减仓/平仓/条件单）在调用 place_order 前必须过 RiskGate

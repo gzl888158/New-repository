@@ -1270,36 +1270,6 @@ class SignalAggregationHub:
 
 
 # ═══════════════════════════════════════════════════════════════
-# 优先级调度器
-# ═══════════════════════════════════════════════════════════════
-
-class PriorityScheduler:
-    """优先级调度器：按策略重要性排序执行"""
-
-    def __init__(self, config: Dict[str, Any]):
-        self._config = config
-        self._priorities: Dict[str, int] = {}
-        self._default_priority = config.get("coordination", {}).get("default_priority", 3)
-        self._quota_per_strategy = config.get("coordination", {}).get("api_quota_per_strategy", 10)
-        self._lock = asyncio.Lock()
-
-    def set_priority(self, strategy_name: str, priority: int):
-        self._priorities[strategy_name] = max(1, min(5, priority))
-
-    def get_execution_order(self, strategy_names: List[str]) -> List[str]:
-        return sorted(strategy_names, key=lambda n: self._priorities.get(n, self._default_priority))
-
-    def allocate_quota(self, strategy_count: int, total_quota: int) -> Dict[str, int]:
-        return {f"strategy_{i}": max(1, total_quota // max(strategy_count, 1)) for i in range(strategy_count)}
-
-    def check_preempt(self, new_priority: int, current_priority: int) -> bool:
-        return new_priority < current_priority
-
-    def get_priority_summary(self) -> Dict[str, Any]:
-        return {"priorities": dict(self._priorities), "default_priority": self._default_priority}
-
-
-# ═══════════════════════════════════════════════════════════════
 # 熔断联动器
 # ═══════════════════════════════════════════════════════════════
 
@@ -1487,9 +1457,6 @@ def _extend_coordinator():
     def link_signal_hub(self, hub: SignalAggregationHub):
         self._signal_hub = hub
 
-    def link_priority_scheduler(self, scheduler: PriorityScheduler):
-        self._priority_scheduler = scheduler
-
     def link_breaker(self, linker: CircuitBreakerLinker):
         self._breaker_linker = linker
 
@@ -1512,7 +1479,6 @@ def _extend_coordinator():
         return {"status": "no_monitor"}
 
     StrategyCoordinator.link_signal_hub = link_signal_hub
-    StrategyCoordinator.link_priority_scheduler = link_priority_scheduler
     StrategyCoordinator.link_breaker = link_breaker
     StrategyCoordinator.link_health_monitor = link_health_monitor
     StrategyCoordinator.get_coordinated_signal = get_coordinated_signal

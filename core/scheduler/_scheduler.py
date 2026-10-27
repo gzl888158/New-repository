@@ -95,7 +95,7 @@ from services.signal_normalizer import SignalNormalizer
 from services.market_regime_engine import MarketRegimeEngine
 from services.signal_quality_engine import SignalQualityEngine
 from services.strategy_coordinator import (
-    StrategyCoordinator, SignalAggregationHub, PriorityScheduler,
+    StrategyCoordinator, SignalAggregationHub,
     CircuitBreakerLinker, StrategyHealthMonitor,
 )
 from services.trading_recovery import TradingRecoveryService
@@ -862,10 +862,6 @@ class TradingScheduler(
         self.signal_hub = SignalAggregationHub(config, self.strategy_coordinator)
         logger.info("SignalAggregationHub initialized for multi-strategy signal consolidation")
 
-        # 优先级调度器
-        self.priority_scheduler = PriorityScheduler(config)
-        logger.info("PriorityScheduler initialized for strategy execution ordering")
-
         # 熔断联动器
         self.breaker_linker = CircuitBreakerLinker(config, self.strategy_coordinator)
         logger.info("CircuitBreakerLinker initialized for strategy-circuit-breaker coordination")
@@ -876,7 +872,6 @@ class TradingScheduler(
 
         # 链接到协调器
         self.strategy_coordinator.link_signal_hub(self.signal_hub)
-        self.strategy_coordinator.link_priority_scheduler(self.priority_scheduler)
         self.strategy_coordinator.link_breaker(self.breaker_linker)
         self.strategy_coordinator.link_health_monitor(self.health_monitor)
         logger.info("Strategy coordinator enhanced components linked successfully")

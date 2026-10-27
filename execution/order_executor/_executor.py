@@ -506,6 +506,80 @@ class OrderExecutor(
             pos_side = "long" if side == "sell" else "short"
         return side, pos_side
 
+    def _adjust_order_price(self, symbol: str, direction: str, signal_type: str,
+                            order_type: str, price: float, current_price: float,
+                            prefetched_ticker) -> float:
+        """滑点优化 + 遗留滑点容差 + post_only maker 侧定价，返回最终下单价。"""
+        slippage_offset_applied = 0.0
+        if self._slippage_optimizer and order_type == "limit":
+            try:
+                try:
+                    if prefetched_ticker:
+                        current_price_raw = float(prefetched_ticker.get("last", current_price) or current_price)
+                        _bid = float(prefetched_ticker.get("bidPx", 0) or 0)
+                        _ask = float(prefetched_ticker.get("askPx", 0) or 0)
+                        _spread = (_ask - _bid) if (_bid > 0 and _ask > 0) else None
+                        _vol_proxy = None
+                        _h24 = float(prefetched_ticker.get("high24h", 0) or 0)
+                        _l24 = float(prefetched_ticker.get("low24h", 0) or 0)
+                        if _h24 > 0 and _l24 > 0 and current_price_raw > 0:
+                            _vol_proxy = (_h24 - _l24) / current_price_raw / 17.0
+                        self._slippage_optimizer.update_market_data(
+                            symbol, current_price_raw, volatility=_vol_proxy, spread=_spread,
+                        )
+                except Exception as e:
+                    logger.debug(f"Slippage optimizer market data update failed: {e}")
+
+                regime = self._slippage_optimizer.get_market_regime(symbol)
+                if regime:
+                    urgency_map = {"calm": 0.2, "normal": 0.4, "active": 0.6, "volatile": 0.85, "extreme": 1.0}
+                    urgency = urgency_map.get(regime.value if hasattr(regime, 'value') else str(regime), 0.5)
+                else:
+                    urgency = 0.5
+
+                _dir_optim = str(direction).lower()
+                side_for_optim = "sell" if _dir_optim in ("short", "sell") else "buy"
+                opt_price, opt_info = self._slippage_optimizer.calculate_optimal_price(
+                    symbol, side_for_optim, current_price, order_type,
+                    strategy=self._slippage_optimizer._default_strategy,
+                    urgency=urgency,
+                )
+                if opt_info.get("applied"):
+                    slippage_offset_applied = opt_info.get("offset_ratio", 0.0)
+                    logger.debug(
+                        f"SlippageOptimizer: {symbol} {side_for_optim} "
+                        f"offset={slippage_offset_applied:.4%} regime={opt_info.get('regime')} "
+                        f"ref={current_price:.4f} -> opt={opt_price:.4f}"
+                    )
+                    price = opt_price
+            except Exception as e:
+                logger.debug(f"SlippageOptimizer skipped for {symbol}: {e}")
+
+        if slippage_offset_applied <= 0:
+            slippage = abs(current_price - price) / price if price > 0 else 0
+            if slippage > self._slippage_tolerance:
+                logger.warning(f"Slippage {slippage:.2%} exceeds tolerance {self._slippage_tolerance:.2%} for {symbol}")
+                if "stop" not in signal_type.lower() and "loss" not in signal_type.lower():
+                    logger.info(f"Updating order price from {price:.4f} to {current_price:.4f}")
+                    price = current_price
+
+        if order_type == "post_only":
+            try:
+                if prefetched_ticker:
+                    bid = float(prefetched_ticker.get("bidPx", 0) or 0)
+                    ask = float(prefetched_ticker.get("askPx", 0) or 0)
+                    if bid > 0 and ask > 0:
+                        d = str(direction).lower()
+                        if d in ("long", "buy"):
+                            price = bid
+                        elif d in ("short", "sell"):
+                            price = ask
+                        logger.debug(f"post_only maker-side price: {symbol} {direction} -> {price}")
+            except Exception as e:
+                logger.debug(f"post_only price adjustment skipped for {symbol}: {e}")
+
+        return price
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -666,88 +740,9 @@ class OrderExecutor(
             await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
             return
 
-        # ── 滑点优化：使用 SlippageOptimizer 动态计算最优限价偏移 ──
-        slippage_offset_applied = 0.0
-        if self._slippage_optimizer and order_type == "limit":
-            try:
-                # 复用预取 ticker 更新市场数据（不再重复调用 get_ticker）
-                try:
-                    if prefetched_ticker:
-                        current_price_raw = float(prefetched_ticker.get("last", current_price) or current_price)
-                        # enrich optimizer with spread and volatility proxy from ticker
-                        _bid = float(prefetched_ticker.get("bidPx", 0) or 0)
-                        _ask = float(prefetched_ticker.get("askPx", 0) or 0)
-                        _spread = (_ask - _bid) if (_bid > 0 and _ask > 0) else None
-                        _vol_proxy = None
-                        _h24 = float(prefetched_ticker.get("high24h", 0) or 0)
-                        _l24 = float(prefetched_ticker.get("low24h", 0) or 0)
-                        if _h24 > 0 and _l24 > 0 and current_price_raw > 0:
-                            # daily range ratio as volatility proxy (scaled to ~5m equivalent)
-                            _vol_proxy = (_h24 - _l24) / current_price_raw / 17.0
-                        self._slippage_optimizer.update_market_data(
-                            symbol, current_price_raw,
-                            volatility=_vol_proxy,
-                            spread=_spread,
-                        )
-                except Exception as e:
-                    logger.debug(f"Slippage optimizer market data update failed: {e}")
-
-                # 根据当前波动率确定紧急程度
-                regime = self._slippage_optimizer.get_market_regime(symbol)
-                if regime:
-                    urgency_map = {"calm": 0.2, "normal": 0.4, "active": 0.6, "volatile": 0.85, "extreme": 1.0}
-                    urgency = urgency_map.get(regime.value if hasattr(regime, 'value') else str(regime), 0.5)
-                else:
-                    urgency = 0.5
-
-                # 从 direction 稳健推导交易方向（pos_side_for_leverage 仅在开仓路径定义，
-                # 平仓限价单会 NameError）；long/buy→buy，short/sell→sell，与 post_only 分档一致
-                _dir_optim = str(direction).lower()
-                side_for_optim = "sell" if _dir_optim in ("short", "sell") else "buy"
-                opt_price, opt_info = self._slippage_optimizer.calculate_optimal_price(
-                    symbol, side_for_optim, current_price, order_type,
-                    strategy=self._slippage_optimizer._default_strategy,
-                    urgency=urgency
-                )
-                if opt_info.get("applied"):
-                    slippage_offset_applied = opt_info.get("offset_ratio", 0.0)
-                    logger.debug(
-                        f"SlippageOptimizer: {symbol} {side_for_optim} "
-                        f"offset={slippage_offset_applied:.4%} regime={opt_info.get('regime')} "
-                        f"ref={current_price:.4f} -> opt={opt_price:.4f}"
-                    )
-                    price = opt_price  # 使用优化后的价格
-            except Exception as e:
-                logger.debug(f"SlippageOptimizer skipped for {symbol}: {e}")
-
-        #  legacy slippage tolerance check: skip when optimizer already applied a regime-aware offset
-        # (optimizer's offset is bounded [0.01%, 0.5%] and adapts to volatility; legacy 0.1% flat threshold
-        # would override it in volatile regimes where larger offsets are intentional)
-        if slippage_offset_applied <= 0:
-            slippage = abs(current_price - price) / price if price > 0 else 0
-            if slippage > self._slippage_tolerance:
-                logger.warning(f"Slippage {slippage:.2%} exceeds tolerance {self._slippage_tolerance:.2%} for {symbol}")
-                if "stop" not in signal_type.lower() and "loss" not in signal_type.lower():
-                    logger.info(f"Updating order price from {price:.4f} to {current_price:.4f}")
-                    price = current_price
-
-        # 等位挂单：post_only 单必须挂在盘口 maker 侧（买一/卖一），否则会被 OKX 拒绝或立即吃单。
-        # 开多挂买一(bid)、开空挂卖一(ask)，保证只做 maker，等待对手盘成交。
-        if order_type == "post_only":
-            try:
-                # 复用预取 ticker（不再重复调用 get_ticker）
-                if prefetched_ticker:
-                    bid = float(prefetched_ticker.get("bidPx", 0) or 0)
-                    ask = float(prefetched_ticker.get("askPx", 0) or 0)
-                    if bid > 0 and ask > 0:
-                        d = str(direction).lower()
-                        if d in ("long", "buy"):
-                            price = bid
-                        elif d in ("short", "sell"):
-                            price = ask
-                        logger.debug(f"post_only maker-side price: {symbol} {direction} -> {price}")
-            except Exception as e:
-                logger.debug(f"post_only price adjustment skipped for {symbol}: {e}")
+        price = self._adjust_order_price(
+            symbol, direction, signal_type, order_type, price, current_price, prefetched_ticker
+        )
 
         # 按合约lot size向下取整，避免51121错误
         original_qty = quantity

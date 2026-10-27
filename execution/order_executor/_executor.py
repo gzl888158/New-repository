@@ -1111,6 +1111,51 @@ class OrderExecutor(
                 order_data["quantity"] = actual_coins
         return fill_px, fill_sz, order_state
 
+    async def _backfill_fill_from_positions(self, order_data: Dict[str, Any], symbol: str,
+                                            pos_side: str, order_type: str, fill_sz: float,
+                                            fill_px: float, is_close_signal: bool) -> bool:
+        """限价单缺失成交信息时从持仓回填；返回 is_limit_unfilled。"""
+        is_limit_unfilled = (
+            order_type in ("limit", "post_only") and fill_sz <= 0 and fill_px <= 0
+        )
+        if not is_close_signal and (fill_sz <= 0 or fill_px <= 0) and not is_limit_unfilled:
+            try:
+                positions = await asyncio.to_thread(self._get_positions_checked)
+                if positions is None:
+                    logger.warning(
+                        f"Position backfill unavailable for {symbol}; keeping order fill values"
+                    )
+                    positions = []
+                for p in positions:
+                    if p.get("instId") != symbol:
+                        continue
+                    p_side = p.get("posSide", "")
+                    if pos_side and p_side and p_side != pos_side:
+                        continue
+                    pos_qty = float(p.get("pos", 0) or 0)
+                    if abs(pos_qty) <= 0:
+                        continue
+                    order_qty = float(order_data.get("quantity", 0) or 0)
+                    if fill_sz <= 0:
+                        backfill_coins = await asyncio.to_thread(
+                            self._contracts_to_coins_checked, symbol, abs(pos_qty)
+                        )
+                        if 0 < backfill_coins <= order_qty:
+                            order_data["quantity"] = backfill_coins
+                    if fill_px <= 0:
+                        avg_px = float(p.get("avgPx", 0) or 0)
+                        if avg_px > 0:
+                            order_data["entry_price"] = avg_px
+                    break
+            except Exception as e:
+                logger.warning(f"Position-based fill backfill failed for {symbol}: {e}")
+        elif is_limit_unfilled:
+            logger.debug(
+                f"Skipping fill backfill for unfilled limit order {symbol} "
+                f"(order_type={order_type}, fill_sz={fill_sz}, fill_px={fill_px})"
+            )
+        return is_limit_unfilled
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -1799,46 +1844,9 @@ class OrderExecutor(
 
                     # 限价单下单回报常缺 fillSz/avgPx：仅当市价单或已有成交时才用持仓查询回填，
                     # 未成交限价单（fill_sz=fill_px=0）跳过，避免旧持仓数据覆盖订单参数（P0-竞态修复）。
-                    is_limit_unfilled = (
-                        order_type in ("limit", "post_only")
-                        and fill_sz <= 0
-                        and fill_px <= 0
+                    is_limit_unfilled = await self._backfill_fill_from_positions(
+                        order_data, symbol, pos_side, order_type, fill_sz, fill_px, is_close_signal
                     )
-                    if not is_close_signal and (fill_sz <= 0 or fill_px <= 0) and not is_limit_unfilled:
-                        try:
-                            positions = self._get_positions_checked()
-                            if positions is None:
-                                logger.warning(
-                                    f"Position backfill unavailable for {symbol}; "
-                                    "keeping order fill values"
-                                )
-                                positions = []
-                            for p in positions:
-                                if p.get("instId") != symbol:
-                                    continue
-                                p_side = p.get("posSide", "")
-                                if pos_side and p_side and p_side != pos_side:
-                                    continue
-                                pos_qty = float(p.get("pos", 0) or 0)
-                                if abs(pos_qty) <= 0:
-                                    continue
-                                order_qty = float(order_data.get("quantity", 0) or 0)
-                                if fill_sz <= 0:
-                                    backfill_coins = self.okx_client.contracts_to_coins(symbol, abs(pos_qty))
-                                    if 0 < backfill_coins <= order_qty:
-                                        order_data["quantity"] = backfill_coins
-                                if fill_px <= 0:
-                                    avg_px = float(p.get("avgPx", 0) or 0)
-                                    if avg_px > 0:
-                                        order_data["entry_price"] = avg_px
-                                break
-                        except Exception as e:
-                            logger.warning(f"Position-based fill backfill failed for {symbol}: {e}")
-                    elif is_limit_unfilled:
-                        logger.debug(
-                            f"Skipping fill backfill for unfilled limit order {symbol} "
-                            f"(order_type={order_type}, fill_sz={fill_sz}, fill_px={fill_px})"
-                        )
 
                     defer_conditional = is_limit_unfilled
                     if defer_conditional and str(order_state).lower() not in ("canceled", "cancelled"):

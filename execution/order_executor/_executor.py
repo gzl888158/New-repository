@@ -580,6 +580,40 @@ class OrderExecutor(
 
         return price
 
+    def _round_quantity_to_lot_checked(self, symbol: str, quantity: float, round_up: bool) -> float:
+        """币数→张数→lot 取整（同步方法，供 to_thread 卸载，避免阻塞事件循环）。"""
+        return self.okx_client.round_quantity_to_lot(
+            symbol, self.okx_client.coin_to_contracts(symbol, quantity), round_up=round_up
+        )
+
+    async def _validate_quantity_and_notional(self, order_data: Dict[str, Any], symbol: str,
+                                              price: float, quantity: float, strategy_name: str,
+                                              signal_type: str, is_close_signal: bool) -> bool:
+        """lot 取整 + 最低名义价值校验；返回 True 表示已拒绝（已调用 _reject_attempt）。"""
+        original_qty = quantity
+        contracts_check = await asyncio.to_thread(
+            self._round_quantity_to_lot_checked, symbol, quantity, is_close_signal
+        )
+        if contracts_check <= 0:
+            logger.warning(f"Quantity {original_qty} too small for {symbol} lot size, skipping order")
+            self._reject_attempt(order_data, "lot_size", "below_min_lot",
+                                 f"quantity {original_qty} rounds to zero contracts",
+                                 is_close=is_close_signal)
+            return True
+
+        if not is_close_signal:
+            notional = quantity * price
+            min_notional = await asyncio.to_thread(self._get_min_notional, symbol, price, strategy_name)
+            if notional < min_notional:
+                logger.warning(
+                    f"Rejected micro-trade: {symbol} notional={notional:.2f} < min={min_notional:.2f} "
+                    f"(strategy={strategy_name}, signal={signal_type})"
+                )
+                self._reject_attempt(order_data, "min_notional", "micro_trade",
+                                     f"notional {notional:.2f} < min {min_notional:.2f}")
+                return True
+        return False
+
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
         await self._token_bucket.acquire()
 
@@ -744,37 +778,12 @@ class OrderExecutor(
             symbol, direction, signal_type, order_type, price, current_price, prefetched_ticker
         )
 
-        # 按合约lot size向下取整，避免51121错误
-        original_qty = quantity
-        # 账本一致性（修复4）：round_quantity_to_lot 期望张数，quantity 为币数；仅用「币数→张数」取整结果
-        # 做最小手数判断，quantity 本身保持币数（place_order 内部再统一转换，且后续 notional 计算需币数）
-        contracts_check = self.okx_client.round_quantity_to_lot(
-            symbol, self.okx_client.coin_to_contracts(symbol, quantity), round_up=is_close_signal
-        )
-        if contracts_check <= 0:
-            logger.warning(f"Quantity {original_qty} too small for {symbol} lot size, skipping order")
-            self._reject_attempt(order_data, "lot_size", "below_min_lot",
-                                 f"quantity {original_qty} rounds to zero contracts",
-                                 is_close=is_close_signal)
+        if await self._validate_quantity_and_notional(
+            order_data, symbol, price, quantity, strategy_name, signal_type, is_close_signal
+        ):
             if order_id:
                 await self._order_queue.update_order_status(order_id, "failed")
             return
-
-        # P0: 最低名义价值检查 - 拒绝微利交易（开仓），确保每笔交易有实际意义
-        # 手续费来回0.1%，盈利必须 > 手续费*3，且绝对收益要够覆盖成本
-        if not is_close_signal:
-            notional = quantity * price
-            min_notional = await asyncio.to_thread(self._get_min_notional, symbol, price, strategy_name)
-            if notional < min_notional:
-                logger.warning(
-                    f"Rejected micro-trade: {symbol} notional={notional:.2f} < min={min_notional:.2f} "
-                    f"(strategy={strategy_name}, signal={signal_type})"
-                )
-                self._reject_attempt(order_data, "min_notional", "micro_trade",
-                                     f"notional {notional:.2f} < min {min_notional:.2f}")
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "failed")
-                return
 
         # 归一化下单方向/持仓方向（兼容 long/short 与 buy/sell，平仓反推 pos_side）
         side, pos_side = self._normalize_direction_and_side(order_data, direction, is_close_signal)

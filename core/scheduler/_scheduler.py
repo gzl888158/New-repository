@@ -1012,6 +1012,115 @@ class TradingScheduler(
         else:
             logger.debug("OpsSelfHealCoordinator disabled (ops_self_heal.enabled=false)")
 
+    def _init_order_lifecycle_and_learning(self):
+        """初始化订单生命周期/执行监控/算法订单、恢复链接、流水线、学习/参数/状态/知识组件。"""
+        # ── P0: 订单生命周期管理器 ──
+        self.order_lifecycle = OrderLifecycleManager(self.config)
+        self.order_lifecycle.set_timeout_order_handler(
+            self.order_executor._confirm_lifecycle_timeout
+        )
+        self.order_lifecycle.set_alert_manager(self.alert_manager)
+        logger.info("OrderLifecycleManager initialized for order lifecycle tracking")
+
+        # ── P0: 执行监控器 ──
+        self.execution_monitor = ExecutionMonitor(self.config)
+        logger.info("ExecutionMonitor initialized for real-time latency/throughput/SLA tracking")
+
+        # ── P0: 算法订单执行系统 ──
+        algo_cfg = self.config.get("algo_orders", {})
+        if algo_cfg.get("enabled", True):
+            # 智能订单路由器（注册默认场所 + 注入OKX客户端用于实时行情）
+            self.smart_order_router = SmartOrderRouter(self.config)
+            self.smart_order_router.setup_default_venues(okx_client=self.okx_client)
+            logger.info("SmartOrderRouter initialized with default venues and real-time market data capability")
+
+            # 算法执行器
+            self.twap_executor = TWAPExecutor(self.config)
+            self.vwap_executor = VWAPExecutor(self.config)
+            self.vwap_executor.set_okx_client(self.okx_client)
+            self.iceberg_executor = IcebergOrderExecutor(self.config)
+            self.dark_pool_router = DarkPoolRouter(self.config)
+            logger.info("Algo executors initialized: TWAP, VWAP, Iceberg, DarkPool")
+
+            # 算法执行引擎（注册执行器）
+            self.algo_execution_engine = AlgoExecutionEngine(self.config)
+            self.algo_execution_engine.register_executor(AlgoOrderType.TWAP, self.twap_executor)
+            self.algo_execution_engine.register_executor(AlgoOrderType.VWAP, self.vwap_executor)
+            self.algo_execution_engine.register_executor(AlgoOrderType.ICEBERG, self.iceberg_executor)
+            # 注入外部依赖
+            self.algo_execution_engine.set_order_executor(self.order_executor)
+            self.algo_execution_engine.set_okx_client(self.okx_client)
+            logger.info("AlgoExecutionEngine initialized with 3 executors registered")
+
+            # 执行质量监控器
+            self.execution_quality_monitor = EnhancedExecutionQualityMonitor(self.config)
+            # 注入到订单执行器，实现自动化执行质量记录
+            self.order_executor.set_execution_quality_monitor(self.execution_quality_monitor)
+            logger.info("ExecutionQualityMonitor initialized and hooked into OrderExecutor")
+        else:
+            self.smart_order_router = None
+            self.algo_execution_engine = None
+            self.execution_quality_monitor = None
+            logger.info("Algo orders system disabled")
+
+        # ── 关联恢复处理器与熔断器 ──
+        self.recovery_handler.set_circuit_breaker(self.emergency_cb if hasattr(self, 'emergency_cb') else None)
+        self.recovery_handler.set_alert_manager(self.alert_manager)
+        self.recovery_handler.set_okx_client(self.okx_client)
+
+        self.pipeline_orchestrator.register_stage_handlers({
+            PipelineStage.SIGNAL_RECEIVE: [self._handle_signal_receive],
+            PipelineStage.SIGNAL_VALIDATION: [self._handle_signal_validation],
+            PipelineStage.DECISION_MAKING: [self._handle_decision_making],
+            PipelineStage.ORDER_GENERATION: [self._handle_order_generation],
+            PipelineStage.ORDER_PLACEMENT: [self._handle_order_placement],
+            PipelineStage.EXECUTION_MONITORING: [self._handle_execution_monitoring],
+            PipelineStage.SETTLEMENT: [self._handle_settlement],
+        })
+        logger.info("Pipeline stage handlers registered")
+
+        self.pipeline_orchestrator.set_event_bus(self.unified_layer.event_bus)
+        logger.info("EventBus injected into PipelineOrchestrator for lifecycle event sourcing")
+
+        self.online_learner = OnlineLearner(self.config)
+        logger.info("OnlineLearner initialized for real-time learning")
+
+        self.parameter_adaptor = ParameterAdaptor(self.config)
+        logger.info("ParameterAdaptor initialized for adaptive parameter adjustment")
+
+        self.strategy_evolver = StrategyEvolver(self.config)
+        logger.info("StrategyEvolver initialized for strategy evolution")
+
+        self.market_regime_detector = MarketRegimeDetector(self.config)
+        logger.info("MarketRegimeDetector initialized for adaptive market state detection")
+        self.stop_loss_manager.set_market_regime_detector(self.market_regime_detector)
+
+        # RegimeArbiter：融合主引擎+检测器输出，统一注入所有下游（含止损）
+        try:
+            from services.regime_arbiter import RegimeArbiter
+            self.regime_arbiter = RegimeArbiter(
+                main_engine=self.market_regime_engine,
+                detector=self.market_regime_detector,
+                config=self.config.get("regime_arbiter", {}),
+            )
+            self.market_regime_engine.set_regime_arbiter(self.regime_arbiter)
+            self.market_regime_engine.set_detector(self.market_regime_detector)
+            self.stop_loss_manager.set_regime_arbiter(self.regime_arbiter)
+            logger.info("RegimeArbiter initialized and injected into main engine and StopLossManager")
+        except Exception as e:
+            self.regime_arbiter = None
+            self.market_regime_engine.set_detector(self.market_regime_detector)
+            logger.warning(f"RegimeArbiter assembly failed (degraded): {e}")
+
+        self.knowledge_base = KnowledgeBase(self.config)
+        logger.info("KnowledgeBase initialized for trading experience storage")
+
+        self.meta_learner = MetaLearner(self.config)
+        logger.info("MetaLearner initialized for cross-strategy learning transfer")
+
+        self.performance_feedback = PerformanceFeedback(self.config)
+        logger.info("PerformanceFeedback initialized for strategy performance evaluation")
+
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self.position_manager = None
@@ -1040,114 +1149,7 @@ class TradingScheduler(
 
         self._init_smart_decision_engines()
 
-        # ── P0: 订单生命周期管理器 ──
-        self.order_lifecycle = OrderLifecycleManager(config)
-        self.order_lifecycle.set_timeout_order_handler(
-            self.order_executor._confirm_lifecycle_timeout
-        )
-        self.order_lifecycle.set_alert_manager(self.alert_manager)
-        logger.info("OrderLifecycleManager initialized for order lifecycle tracking")
-
-        # ── P0: 执行监控器 ──
-        self.execution_monitor = ExecutionMonitor(config)
-        logger.info("ExecutionMonitor initialized for real-time latency/throughput/SLA tracking")
-
-        # ── P0: 算法订单执行系统 ──
-        algo_cfg = config.get("algo_orders", {})
-        if algo_cfg.get("enabled", True):
-            # 智能订单路由器（注册默认场所 + 注入OKX客户端用于实时行情）
-            self.smart_order_router = SmartOrderRouter(config)
-            self.smart_order_router.setup_default_venues(okx_client=self.okx_client)
-            logger.info("SmartOrderRouter initialized with default venues and real-time market data capability")
-
-            # 算法执行器
-            self.twap_executor = TWAPExecutor(config)
-            self.vwap_executor = VWAPExecutor(config)
-            self.vwap_executor.set_okx_client(self.okx_client)  # 注入OKX客户端用于拉K线构建成交量分布
-            self.iceberg_executor = IcebergOrderExecutor(config)
-            self.dark_pool_router = DarkPoolRouter(config)
-            logger.info("Algo executors initialized: TWAP, VWAP, Iceberg, DarkPool")
-
-            # 算法执行引擎（注册执行器）
-            self.algo_execution_engine = AlgoExecutionEngine(config)
-            self.algo_execution_engine.register_executor(AlgoOrderType.TWAP, self.twap_executor)
-            self.algo_execution_engine.register_executor(AlgoOrderType.VWAP, self.vwap_executor)
-            self.algo_execution_engine.register_executor(AlgoOrderType.ICEBERG, self.iceberg_executor)
-            # 注入外部依赖
-            self.algo_execution_engine.set_order_executor(self.order_executor)
-            self.algo_execution_engine.set_okx_client(self.okx_client)
-            logger.info("AlgoExecutionEngine initialized with 3 executors registered")
-
-            # 执行质量监控器
-            self.execution_quality_monitor = EnhancedExecutionQualityMonitor(config)
-            # 注入到订单执行器，实现自动化执行质量记录
-            self.order_executor.set_execution_quality_monitor(self.execution_quality_monitor)
-            logger.info("ExecutionQualityMonitor initialized and hooked into OrderExecutor")
-        else:
-            self.smart_order_router = None
-            self.algo_execution_engine = None
-            self.execution_quality_monitor = None
-            logger.info("Algo orders system disabled")
-
-        # ── 关联恢复处理器与熔断器 ──
-        self.recovery_handler.set_circuit_breaker(self.emergency_cb if hasattr(self, 'emergency_cb') else None)
-        # 注入告警管理与 OKX 客户端依赖，使自愈动作（重连/重试/熔断）可真实执行
-        self.recovery_handler.set_alert_manager(self.alert_manager)
-        self.recovery_handler.set_okx_client(self.okx_client)
-
-        self.pipeline_orchestrator.register_stage_handlers({
-            PipelineStage.SIGNAL_RECEIVE: [self._handle_signal_receive],
-            PipelineStage.SIGNAL_VALIDATION: [self._handle_signal_validation],
-            PipelineStage.DECISION_MAKING: [self._handle_decision_making],
-            PipelineStage.ORDER_GENERATION: [self._handle_order_generation],
-            PipelineStage.ORDER_PLACEMENT: [self._handle_order_placement],
-            PipelineStage.EXECUTION_MONITORING: [self._handle_execution_monitoring],
-            PipelineStage.SETTLEMENT: [self._handle_settlement],
-        })
-        logger.info("Pipeline stage handlers registered")
-
-        # 注入事件总线到流水线编排器，实现生命周期事件溯源（started/completed/failed/timeout）
-        self.pipeline_orchestrator.set_event_bus(self.unified_layer.event_bus)
-        logger.info("EventBus injected into PipelineOrchestrator for lifecycle event sourcing")
-
-        self.online_learner = OnlineLearner(config)
-        logger.info("OnlineLearner initialized for real-time learning")
-
-        self.parameter_adaptor = ParameterAdaptor(config)
-        logger.info("ParameterAdaptor initialized for adaptive parameter adjustment")
-
-        self.strategy_evolver = StrategyEvolver(config)
-        logger.info("StrategyEvolver initialized for strategy evolution")
-
-        self.market_regime_detector = MarketRegimeDetector(config)
-        logger.info("MarketRegimeDetector initialized for adaptive market state detection")
-        self.stop_loss_manager.set_market_regime_detector(self.market_regime_detector)
-
-        # RegimeArbiter：融合主引擎+检测器输出，统一注入所有下游（含止损）
-        try:
-            from services.regime_arbiter import RegimeArbiter
-            self.regime_arbiter = RegimeArbiter(
-                main_engine=self.market_regime_engine,
-                detector=self.market_regime_detector,
-                config=config.get("regime_arbiter", {}),
-            )
-            self.market_regime_engine.set_regime_arbiter(self.regime_arbiter)
-            self.market_regime_engine.set_detector(self.market_regime_detector)
-            self.stop_loss_manager.set_regime_arbiter(self.regime_arbiter)
-            logger.info("RegimeArbiter initialized and injected into main engine and StopLossManager")
-        except Exception as e:
-            self.regime_arbiter = None
-            self.market_regime_engine.set_detector(self.market_regime_detector)
-            logger.warning(f"RegimeArbiter assembly failed (degraded): {e}")
-
-        self.knowledge_base = KnowledgeBase(config)
-        logger.info("KnowledgeBase initialized for trading experience storage")
-
-        self.meta_learner = MetaLearner(config)
-        logger.info("MetaLearner initialized for cross-strategy learning transfer")
-
-        self.performance_feedback = PerformanceFeedback(config)
-        logger.info("PerformanceFeedback initialized for strategy performance evaluation")
+        self._init_order_lifecycle_and_learning()
 
         # ── P0: 统一参数优化编排器 ──
         param_opt_cfg = config.get("parameter_optimization", {})

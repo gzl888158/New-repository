@@ -2,11 +2,11 @@
 import asyncio
 import time
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
-from core.models import Signal, TickData, Position
+from core.models import Signal, TickData
 from configs.settings import get_currency_tier
 from utils.helpers import get_price_precision
 from utils.state_persistence import PersistentStrategy

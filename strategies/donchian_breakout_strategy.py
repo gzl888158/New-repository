@@ -37,8 +37,7 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
         # 方向模式：breakout=原始突破逻辑, reversal=反转(低多高空对齐), long_only, short_only
         self._direction_mode = str(self._cfg.get("direction_mode", "reversal")).lower()
 
-        # ADX 入场上限过滤（回测验证：ADX>=25 追高是 2025 亏损主因）
-        # 默认关闭，避免改变现有策略行为；启用后仅允许 ADX < 阈值的突破入场。
+        # ADX 入场过滤：仅当 ADX >= 阈值才允许入场（键名沿用 adx_max_threshold，语义为下限）
         self._adx_max_filter_enabled = bool(self._cfg.get("adx_max_filter_enabled", False))
         self._adx_max_threshold = self._safe_float(self._cfg.get("adx_max_threshold", 25.0), 25.0)
         self._adx_period = self._safe_int(self._cfg.get("adx_period", 14), 14)
@@ -256,10 +255,10 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
                         result["stop_loss"] = price_cur + atr_val * self._atr_sl_mult
                         result["take_profit"] = price_cur - atr_val * self._atr_tp_mult
 
-            # ADX 入场上限过滤：仅在 ADX < 阈值时允许突破入场（默认关闭）
+            # ADX 入场过滤：仅当 ADX >= 阈值（趋势强度足够）才允许突破入场
             if not self._adx_allows_entry(highs, lows, closes):
-                logger.debug(f"[{self._strategy_name}] {symbol} ADX 过高，跳过入场")
-                self._record_filter(symbol, "adx_too_high")
+                logger.debug(f"[{self._strategy_name}] {symbol} ADX 低于阈值，跳过入场")
+                self._record_filter(symbol, "adx_below_threshold")
                 continue
 
             # 趋势判定：震荡区间暂停（ATR% 过低）
@@ -461,10 +460,11 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
         state = super().collect_persistent_state()
         state["_symbol_pnl"] = dict(self._symbol_pnl)
         state["_total_pnl"] = self._total_pnl
+        state["_filter_stats"] = dict(self._filter_stats)  # 拒绝原因随状态落盘，重启后可查
         return state
 
     def restore_persistent_state(self, state: Dict[str, Any]):
         super().restore_persistent_state(state)
-        raw = state.get("_symbol_pnl", {}) or {}
-        self._symbol_pnl = {str(k): self._safe_float(v, 0.0) for k, v in raw.items()}
+        self._symbol_pnl = {str(k): self._safe_float(v, 0.0) for k, v in (state.get("_symbol_pnl") or {}).items()}
         self._total_pnl = self._safe_float(state.get("_total_pnl"), 0.0)
+        self._filter_stats = {str(k): self._safe_int(v, 0) for k, v in (state.get("_filter_stats") or {}).items()}

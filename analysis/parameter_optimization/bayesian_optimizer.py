@@ -9,11 +9,9 @@
   - 超参数自适应（核参数自动调整）
   - 收敛检测与早期停止
 """
-import asyncio
 import math
 import random
 import time
-from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum

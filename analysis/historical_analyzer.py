@@ -3,7 +3,7 @@
 """
 import math
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
@@ -36,7 +36,7 @@ class HistoricalAnalyzer:
         self.trade_journal = trade_journal
         self._analysis_cache: Dict[str, Any] = {}
         self._data_load_failed = False
-    
+
     def analyze_all_strategies(self, since: Optional[datetime] = None) -> Dict[str, Any]:
         self._data_load_failed = False
         stats = {
@@ -79,12 +79,12 @@ class HistoricalAnalyzer:
             logger.error(f"Failed to analyze overview: {e}")
             self._data_load_failed = True
             return {}
-    
+
     def _analyze_strategies(self, since: Optional[datetime] = None) -> List[Dict[str, Any]]:
         # P0: 包含所有策略类型，spot_grid和spot_martingale之前被遗漏
         strategies = ["grid", "trend", "scalping", "arbitrage", "spot_grid", "spot_martingale"]
         results = []
-        
+
         for strategy in strategies:
             try:
                 if since is not None:
@@ -114,12 +114,12 @@ class HistoricalAnalyzer:
             stats["profit_factor"] = abs(avg_win / avg_loss) if avg_loss > 0 else None
             stats["risk_reward"] = abs(avg_win / avg_loss) if avg_loss > 0 else None
             results.append(stats)
-        
+
         return results
-    
+
     def _analyze_symbols(self, since: Optional[datetime] = None) -> List[Dict[str, Any]]:
         all_trades = self._get_trades(since)
-        
+
         symbol_stats = {}
         for trade in all_trades:
             symbol = trade.get("symbol")
@@ -138,37 +138,37 @@ class HistoricalAnalyzer:
                     "avg_loss": 0,
                     "strategies": set()
                 }
-            
+
             symbol_stats[symbol]["total_trades"] += 1
             symbol_stats[symbol]["total_pnl"] += pnl_usdt
             symbol_stats[symbol]["strategies"].add(trade.get("strategy_name") or "unknown")
-            
+
             if is_win:
                 symbol_stats[symbol]["wins"] += 1
             else:
                 symbol_stats[symbol]["losses"] += 1
-        
+
         results = []
         for symbol, stats in symbol_stats.items():
             stats["win_rate"] = stats["wins"] / stats["total_trades"] if stats["total_trades"] > 0 else 0
             stats["strategies"] = list(stats["strategies"])
-            
+
             wins = [_safe_float(t.get("pnl_usdt")) for t in all_trades if t.get("symbol") == symbol and t.get("win")]
             losses = [_safe_float(t.get("pnl_usdt")) for t in all_trades if t.get("symbol") == symbol and not t.get("win")]
-            
+
             avg_win = _safe_float(np.mean(wins)) if wins else 0
             avg_loss = _safe_float(np.mean(losses)) if losses else 0
             stats["avg_win"] = avg_win
             stats["avg_loss"] = avg_loss
             stats["profit_factor"] = abs(avg_win / avg_loss) if avg_loss > 0 else None
-            
+
             results.append(stats)
-        
+
         return sorted(results, key=lambda x: x["total_pnl"], reverse=True)
-    
+
     def _analyze_time_patterns(self, since: Optional[datetime] = None) -> Dict[str, Any]:
         all_trades = self._get_trades(since)
-        
+
         hourly_stats = {}
         for trade in all_trades:
             entry_time = _safe_datetime(trade.get("entry_time"))
@@ -177,7 +177,7 @@ class HistoricalAnalyzer:
             hour = entry_time.hour
             pnl_usdt = _safe_float(trade.get("pnl_usdt"))
             is_win = bool(trade.get("win"))
-            
+
             if hour not in hourly_stats:
                 hourly_stats[hour] = {
                     "hour": hour,
@@ -187,19 +187,19 @@ class HistoricalAnalyzer:
                     "total_pnl": 0,
                     "avg_pnl": 0
                 }
-            
+
             hourly_stats[hour]["total_trades"] += 1
             hourly_stats[hour]["total_pnl"] += pnl_usdt
-            
+
             if is_win:
                 hourly_stats[hour]["wins"] += 1
             else:
                 hourly_stats[hour]["losses"] += 1
-        
+
         for hour, stats in hourly_stats.items():
             stats["win_rate"] = stats["wins"] / stats["total_trades"] if stats["total_trades"] > 0 else 0
             stats["avg_pnl"] = stats["total_pnl"] / stats["total_trades"] if stats["total_trades"] > 0 else 0
-        
+
         weekday_stats = {}
         for trade in all_trades:
             entry_time = _safe_datetime(trade.get("entry_time"))
@@ -208,7 +208,7 @@ class HistoricalAnalyzer:
             weekday = entry_time.weekday()
             pnl_usdt = _safe_float(trade.get("pnl_usdt"))
             is_win = bool(trade.get("win"))
-            
+
             if weekday not in weekday_stats:
                 weekday_stats[weekday] = {
                     "weekday": weekday,
@@ -218,37 +218,37 @@ class HistoricalAnalyzer:
                     "losses": 0,
                     "total_pnl": 0
                 }
-            
+
             weekday_stats[weekday]["total_trades"] += 1
             weekday_stats[weekday]["total_pnl"] += pnl_usdt
-            
+
             if is_win:
                 weekday_stats[weekday]["wins"] += 1
             else:
                 weekday_stats[weekday]["losses"] += 1
-        
+
         for weekday, stats in weekday_stats.items():
             stats["win_rate"] = stats["wins"] / stats["total_trades"] if stats["total_trades"] > 0 else 0
-        
+
         return {
             "hourly": sorted(hourly_stats.values(), key=lambda x: x["hour"]),
             "weekday": sorted(weekday_stats.values(), key=lambda x: x["weekday"]),
             "best_hours": sorted(hourly_stats.values(), key=lambda x: x["avg_pnl"], reverse=True)[:5],
             "worst_hours": sorted(hourly_stats.values(), key=lambda x: x["avg_pnl"])[:5]
         }
-    
+
     def _identify_shortcomings(self, since: Optional[datetime] = None) -> Dict[str, Any]:
         all_trades = self._get_trades(since)
         strategies_stats = self._analyze_strategies(since)
-        
+
         shortcomings = []
-        
+
         for strategy in strategies_stats:
             strategy_name = strategy.get("strategy_name") or "unknown"
             total_trades = _safe_float(strategy.get("total_trades"))
             if total_trades < 10:
                 continue
-            
+
             win_rate = _safe_float(strategy.get("win_rate"))
             if win_rate < 0.45:
                 shortcomings.append({
@@ -260,7 +260,7 @@ class HistoricalAnalyzer:
                     "description": f"{strategy_name}策略胜率低于45%，需要优化入场条件",
                     "suggestion": "增加信号确认条件，优化指标参数，考虑多时间框架确认"
                 })
-            
+
             profit_factor = strategy.get("profit_factor")
             # None 表示无亏损（全胜/无数据），盈亏比不适用，不应误报为「盈亏比低于1.0」
             if profit_factor is not None and profit_factor < 1.0:
@@ -273,7 +273,7 @@ class HistoricalAnalyzer:
                     "description": f"{strategy_name}策略盈亏比低于1.0，亏损交易平均金额大于盈利交易",
                     "suggestion": "调整止盈止损比例，优化出场策略，考虑追踪止损"
                 })
-            
+
             total_pnl = _safe_float(strategy.get("total_pnl"))
             if total_pnl < 0:
                 shortcomings.append({
@@ -285,7 +285,7 @@ class HistoricalAnalyzer:
                     "description": f"{strategy_name}策略总盈亏为负",
                     "suggestion": "全面审查策略逻辑，检查手续费影响，考虑暂时关闭或大幅调整参数"
                 })
-        
+
         exit_reasons = {}
         for trade in all_trades:
             reason = trade.get("exit_reason") or "unknown"
@@ -295,7 +295,7 @@ class HistoricalAnalyzer:
             exit_reasons[reason]["total_pnl"] += _safe_float(trade.get("pnl_usdt"))
             if trade.get("win"):
                 exit_reasons[reason]["wins"] += 1
-        
+
         for reason, stats in exit_reasons.items():
             if stats["count"] > 10:
                 win_rate = stats["wins"] / stats["count"]
@@ -309,7 +309,7 @@ class HistoricalAnalyzer:
                         "description": f"因{reason}退出的交易胜率仅为{win_rate:.1%}",
                         "suggestion": f"优化{reason}相关的退出逻辑，调整触发条件"
                     })
-        
+
         symbol_stats = self._analyze_symbols(since)
         for symbol in symbol_stats:
             symbol_name = symbol.get("symbol")
@@ -325,7 +325,7 @@ class HistoricalAnalyzer:
                     "description": f"{symbol_name}标的交易胜率低于40%",
                     "suggestion": "减少该标的交易权重，或调整针对该标的的策略参数"
                 })
-        
+
         time_patterns = self._analyze_time_patterns(since)
         for hour in time_patterns.get("worst_hours") or []:
             total_trades = _safe_float(hour.get("total_trades"))
@@ -340,7 +340,7 @@ class HistoricalAnalyzer:
                     "description": f"{hour.get('hour')}:00时段平均每笔亏损{abs(avg_pnl):.2f} USDT",
                     "suggestion": "考虑在该时段减少交易频率，或调整策略参数"
                 })
-        
+
         return {
             "available": not self._data_load_failed,
             "total_shortcomings": len(shortcomings),
@@ -350,12 +350,12 @@ class HistoricalAnalyzer:
             "low": [s for s in shortcomings if s["severity"] == "low"],
             "all": shortcomings
         }
-    
+
     def _extract_success_patterns(self, since: Optional[datetime] = None) -> Dict[str, Any]:
         all_trades = self._get_trades(since)
-        
+
         profitable_trades = [t for t in all_trades if t.get("win") and _safe_float(t.get("pnl_usdt")) > 0]
-        
+
         if len(profitable_trades) < 10:
             return {
                 "available": not self._data_load_failed,
@@ -363,20 +363,20 @@ class HistoricalAnalyzer:
                 "patterns": [],
                 "key_factors": []
             }
-        
+
         strategy_success = {}
         for trade in profitable_trades:
             strategy = trade.get("strategy_name") or "unknown"
             if strategy not in strategy_success:
                 strategy_success[strategy] = []
             strategy_success[strategy].append(_safe_float(trade.get("pnl_usdt")))
-        
+
         success_patterns = []
         for strategy, pnls in strategy_success.items():
             avg_pnl = _safe_float(np.mean(pnls))
             max_pnl = max(pnls)
             count = len(pnls)
-            
+
             success_patterns.append({
                 "strategy": strategy,
                 "count": count,
@@ -384,7 +384,7 @@ class HistoricalAnalyzer:
                 "max_pnl": max_pnl,
                 "description": f"{strategy}策略盈利交易平均盈利{avg_pnl:.2f} USDT，最高{max_pnl:.2f} USDT"
             })
-        
+
         time_success = {}
         for trade in profitable_trades:
             entry_time = _safe_datetime(trade.get("entry_time"))
@@ -394,7 +394,7 @@ class HistoricalAnalyzer:
             if hour not in time_success:
                 time_success[hour] = []
             time_success[hour].append(_safe_float(trade.get("pnl_usdt")))
-        
+
         top_hours = sorted(time_success.items(), key=lambda x: np.mean(x[1]), reverse=True)[:3]
         hour_patterns = []
         for hour, pnls in top_hours:
@@ -405,7 +405,7 @@ class HistoricalAnalyzer:
                 "avg_pnl": avg_pnl,
                 "description": f"{hour}:00时段盈利交易平均盈利{avg_pnl:.2f} USDT"
             })
-        
+
         symbol_success = {}
         for trade in profitable_trades:
             symbol = trade.get("symbol")
@@ -414,7 +414,7 @@ class HistoricalAnalyzer:
             if symbol not in symbol_success:
                 symbol_success[symbol] = []
             symbol_success[symbol].append(_safe_float(trade.get("pnl_usdt")))
-        
+
         top_symbols = sorted(symbol_success.items(), key=lambda x: np.mean(x[1]), reverse=True)[:5]
         symbol_patterns = []
         for symbol, pnls in top_symbols:
@@ -425,14 +425,14 @@ class HistoricalAnalyzer:
                 "avg_pnl": avg_pnl,
                 "description": f"{symbol}标的盈利交易平均盈利{avg_pnl:.2f} USDT"
             })
-        
+
         exit_reason_success = {}
         for trade in profitable_trades:
             reason = trade.get("exit_reason") or "unknown"
             if reason not in exit_reason_success:
                 exit_reason_success[reason] = []
             exit_reason_success[reason].append(_safe_float(trade.get("pnl_usdt")))
-        
+
         top_reasons = sorted(exit_reason_success.items(), key=lambda x: np.mean(x[1]), reverse=True)[:3]
         reason_patterns = []
         for reason, pnls in top_reasons:
@@ -443,10 +443,10 @@ class HistoricalAnalyzer:
                 "avg_pnl": avg_pnl,
                 "description": f"因{reason}退出的盈利交易平均盈利{avg_pnl:.2f} USDT"
             })
-        
+
         key_factors = []
         overview = self._analyze_overview(since) or {}
-        
+
         win_rate = _safe_float(overview.get("win_rate"))
         if win_rate > 0.55:
             key_factors.append({
@@ -455,7 +455,7 @@ class HistoricalAnalyzer:
                 "description": "整体胜率高于55%，表明入场信号质量较好",
                 "action": "保持现有入场条件，优化出场策略以扩大盈利"
             })
-        
+
         profit_factor = overview.get("profit_factor")
         if profit_factor is not None and profit_factor > 1.5:
             key_factors.append({
@@ -464,7 +464,7 @@ class HistoricalAnalyzer:
                 "description": "盈亏比高于1.5，表明盈利交易平均金额显著大于亏损交易",
                 "action": "继续优化止损策略，控制亏损规模"
             })
-        
+
         for pattern in success_patterns:
             if pattern["avg_pnl"] > 50:
                 key_factors.append({
@@ -474,7 +474,7 @@ class HistoricalAnalyzer:
                     "description": f"{pattern['strategy']}策略表现优秀",
                     "action": "增加该策略资金分配比例"
                 })
-        
+
         return {
             "available": not self._data_load_failed,
             "success_trades_count": len(profitable_trades),
@@ -484,25 +484,25 @@ class HistoricalAnalyzer:
             "exit_reason_patterns": reason_patterns,
             "key_factors": key_factors
         }
-    
+
     def generate_analysis_report(self) -> Dict[str, Any]:
         analysis = self.analyze_all_strategies()
-        
+
         report = {
             "report_time": datetime.now().isoformat(),
             "summary": self._generate_summary(analysis),
             "detailed_analysis": analysis
         }
-        
+
         return report
-    
+
     def _generate_summary(self, analysis: Dict[str, Any]) -> Dict[str, Any]:
         overview = analysis.get("overview") or {}
         total_return = _safe_float(overview.get("total_return"))
         profit_factor = overview.get("profit_factor")
         if profit_factor is None:
             profit_factor = 0
-        
+
         summary = {
             "total_trades": overview.get("total_trades") or 0,
             "win_rate": _safe_float(overview.get("win_rate")),
@@ -517,7 +517,7 @@ class HistoricalAnalyzer:
             "critical_shortcomings": len((analysis.get("shortcomings") or {}).get("critical", [])),
             "success_patterns_count": len((analysis.get("success_patterns") or {}).get("patterns", []))
         }
-        
+
         if total_return > 0.1:
             summary["performance_rating"] = "优秀"
             summary["performance_comment"] = "资金增长超过10%，策略表现良好"
@@ -530,5 +530,5 @@ class HistoricalAnalyzer:
         else:
             summary["performance_rating"] = "差"
             summary["performance_comment"] = "亏损超过5%，需要全面审查策略"
-        
+
         return summary

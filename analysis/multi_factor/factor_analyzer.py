@@ -9,7 +9,7 @@
 """
 
 import warnings
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
@@ -138,8 +138,8 @@ class FactorAnalyzer:
         rolling_ic = []
         for i in range(window, len(dates)):
             window_dates = dates[i - window:i]
-            window_factors = factors_ts.loc[window_days]
-            window_returns = returns_ts.loc[window_days]
+            window_factors = factors_ts.loc[window_dates]
+            window_returns = returns_ts.loc[window_dates]
 
             # 计算该窗口内的IC
             ic_values = {}

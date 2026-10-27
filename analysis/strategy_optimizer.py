@@ -1,10 +1,8 @@
 """
 基于历史交易分析优化各策略参数，支持参数热更新与优化记录。
 """
-import asyncio
 import math
-import numpy as np
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
@@ -80,6 +78,16 @@ class StrategyOptimizer:
 
         # 策略实例引用（由scheduler注入，用于热更新参数）
         self._strategy_instances: Dict[str, Any] = {}
+        self._strategy_manager = None
+        self._mini_backtester = None
+
+    def set_strategy_manager(self, strategy_manager):
+        """注入 StrategyManager，用于参数变更的30分钟验证守卫"""
+        self._strategy_manager = strategy_manager
+
+    def set_mini_backtester(self, mini_backtester):
+        """注入 MiniBacktester，用于参数变更前的健康门禁"""
+        self._mini_backtester = mini_backtester
 
     def register_strategy_instance(self, name: str, instance):
         """注册策略实例，用于参数热更新"""
@@ -91,7 +99,7 @@ class StrategyOptimizer:
         for name, instance in kwargs.items():
             if instance is not None:
                 self.register_strategy_instance(name, instance)
-    
+
     async def start(self):
         await self._load_learning_state()
 
@@ -227,7 +235,7 @@ class StrategyOptimizer:
             "train_size": len(train_trades),
             "test_size": len(test_trades),
         }
-    
+
     async def _load_learning_state(self):
         state = await self.trade_journal.load_learning_state("strategy_optimizer_state")
         if state:
@@ -235,7 +243,7 @@ class StrategyOptimizer:
             self._optimization_history = state.get("optimization_history", [])
             self._parameter_tuning = state.get("parameter_tuning", {})
             logger.info(f"Loaded learning state with {len(self._optimization_history)} optimization records")
-    
+
     async def _save_learning_state(self):
         state = {
             "optimization_history": self._optimization_history,
@@ -243,10 +251,10 @@ class StrategyOptimizer:
             "last_optimization_time": datetime.now().isoformat()
         }
         await self.trade_journal.persist_learning_state("strategy_optimizer_state", state)
-    
+
     async def optimize_all_strategies(self, since: Optional[datetime] = None) -> Dict[str, Any]:
         analysis = self.analyzer.analyze_all_strategies(since)
-        
+
         recommendations = {
             "grid": await self._optimize_grid(analysis),
             "spot_grid": await self._optimize_spot_grid(analysis),
@@ -289,19 +297,19 @@ class StrategyOptimizer:
         overall_recommendations = self._generate_overall_recommendations(analysis)
         recommendations["overall"] = overall_recommendations
         recommendations["oos_validation"] = oos_results
-        
+
         await self._record_optimization(recommendations)
         await self._save_learning_state()
-        
+
         return recommendations
-    
+
     async def _optimize_grid(self, analysis: Dict[str, Any]) -> Dict[str, Any]:
         strategy_stats = None
         for s in analysis["strategies"]:
             if s["strategy_name"] == "grid":
                 strategy_stats = s
                 break
-        
+
         if not strategy_stats or _safe_float(strategy_stats.get("total_trades", 0)) < self._min_trades_for_optimization:
             return {
                 "strategy": "grid",
@@ -309,10 +317,10 @@ class StrategyOptimizer:
                 "reason": "Not enough trades for optimization",
                 "recommendations": []
             }
-        
+
         recommendations = []
         changes = {}
-        
+
         if _safe_float(strategy_stats.get("win_rate", 0)) < 0.45:
             tier1 = self.config["currencies"]["tier1_settings"]
             new_spacing = round(tier1["grid_spacing_min"] * 1.2, 6)
@@ -328,7 +336,7 @@ class StrategyOptimizer:
                     "confidence": 0.75
                 })
                 changes["grid_spacing_min"] = new_spacing
-        
+
         if _safe_float(strategy_stats.get("profit_factor", 0)) < 1.0:
             new_coef = max(1.0, min(1.15, self.config["strategies"]["grid"]["martingale_coefficient"] * 0.95))
             recommendations.append({
@@ -339,7 +347,7 @@ class StrategyOptimizer:
                 "confidence": 0.7
             })
             changes["martingale_coefficient"] = new_coef
-        
+
         if _safe_float(strategy_stats.get("total_pnl", 0)) < 0:
             recommendations.append({
                 "parameter": "grid_count",
@@ -350,7 +358,7 @@ class StrategyOptimizer:
             })
             changes["grid_count_min"] = max(2, int(self.config["strategies"]["grid"]["grid_count_min"] * 0.8))
             changes["grid_count_max"] = max(changes.get("grid_count_min", 2) + 1, int(self.config["strategies"]["grid"]["grid_count_max"] * 0.8))
-        
+
         time_patterns = analysis["time_patterns"]
         worst_hours = [h for h in time_patterns["worst_hours"] if _safe_float(h.get("avg_pnl", 0)) < -10]
         if worst_hours:
@@ -361,7 +369,7 @@ class StrategyOptimizer:
                 "reason": f"Significant losses during hours {[h['hour'] for h in worst_hours]}",
                 "confidence": 0.6
             })
-        
+
         return {
             "strategy": "grid",
             "optimized": len(recommendations) > 0,
@@ -369,14 +377,14 @@ class StrategyOptimizer:
             "recommendations": recommendations,
             "changes": changes
         }
-    
+
     async def _optimize_trend(self, analysis: Dict[str, Any]) -> Dict[str, Any]:
         strategy_stats = None
         for s in analysis["strategies"]:
             if s["strategy_name"] == "trend":
                 strategy_stats = s
                 break
-        
+
         if not strategy_stats or _safe_float(strategy_stats.get("total_trades", 0)) < self._min_trades_for_optimization:
             return {
                 "strategy": "trend",
@@ -384,7 +392,7 @@ class StrategyOptimizer:
                 "reason": "Not enough trades for optimization",
                 "recommendations": []
             }
-        
+
         recommendations = []
         changes = {}
         locked = self._locked_params.get("trend", set())
@@ -400,7 +408,7 @@ class StrategyOptimizer:
             changes["confirmation_periods"] = ["1d", "4h", "1h", "30m"]
         elif _safe_float(strategy_stats.get("win_rate", 0)) < 0.45:
             logger.info("Trend confirmation_periods is locked, skipping auto-tighten (low win rate)")
-        
+
         if _safe_float(strategy_stats.get("profit_factor", 0)) < 1.0:
             # 约束 trailing_stop 下限，避免 ×0.8 无界下调趋近 0
             _cur_ts1 = self.config["strategies"]["trend"]["trailing_stop_tier1"]
@@ -419,7 +427,7 @@ class StrategyOptimizer:
             changes["trailing_stop_tier1"] = _new_ts1
             changes["trailing_stop_tier2"] = _new_ts2
             changes["trailing_stop_tier3"] = _new_ts3
-        
+
         if _safe_float(strategy_stats.get("total_pnl", 0)) < 0:
             # 约束 initial_position_ratio 下限（0,1]，避免 ×0.7 无界下调趋近 0
             _cur_ratio = self.config["strategies"]["trend"]["initial_position_ratio"]
@@ -432,7 +440,7 @@ class StrategyOptimizer:
                 "confidence": 0.65
             })
             changes["initial_position_ratio"] = _new_ratio
-        
+
         success_patterns = analysis["success_patterns"]
         top_strategies = [p for p in success_patterns["patterns"] if p["strategy"] == "trend"]
         if top_strategies and _safe_float(top_strategies[0].get("avg_pnl", 0)) > 100:
@@ -446,7 +454,7 @@ class StrategyOptimizer:
                 "confidence": 0.8
             })
             changes["trend_allocation"] = min(0.4, current_alloc * 1.1)
-        
+
         return {
             "strategy": "trend",
             "optimized": len(recommendations) > 0,
@@ -454,14 +462,14 @@ class StrategyOptimizer:
             "recommendations": recommendations,
             "changes": changes
         }
-    
+
     async def _optimize_scalping(self, analysis: Dict[str, Any]) -> Dict[str, Any]:
         strategy_stats = None
         for s in analysis["strategies"]:
             if s["strategy_name"] == "scalping":
                 strategy_stats = s
                 break
-        
+
         if not strategy_stats or _safe_float(strategy_stats.get("total_trades", 0)) < self._min_trades_for_optimization:
             return {
                 "strategy": "scalping",
@@ -469,10 +477,10 @@ class StrategyOptimizer:
                 "reason": "Not enough trades for optimization",
                 "recommendations": []
             }
-        
+
         recommendations = []
         changes = {}
-        
+
         if _safe_float(strategy_stats.get("win_rate", 0)) < 0.45:
             cur_oversold = self.config["strategies"]["scalping"].get("rsi_oversold", 30)
             cur_overbought = self.config["strategies"]["scalping"].get("rsi_overbought", 70)
@@ -499,7 +507,7 @@ class StrategyOptimizer:
                 "confidence": 0.75
             })
             changes["rsi_overbought"] = new_overbought
-        
+
         if _safe_float(strategy_stats.get("profit_factor", 0)) < 1.0:
             # 约束 profit_target_min 上限为 profit_target_max，避免 ×1.2 上调越界（min > max 触发配置校验失败）
             _cur_min = self.config["strategies"]["scalping"]["profit_target_min"]
@@ -513,7 +521,7 @@ class StrategyOptimizer:
                 "confidence": 0.7
             })
             changes["profit_target_min"] = _new_min
-            
+
             # 约束 stop_loss 下限，避免 ×0.9 无界下调趋近 0 导致止损失效
             _cur_stop = self.config["strategies"]["scalping"]["stop_loss"]
             _new_stop = max(0.0005, _cur_stop * 0.9)
@@ -525,7 +533,7 @@ class StrategyOptimizer:
                 "confidence": 0.7
             })
             changes["stop_loss"] = _new_stop
-        
+
         time_patterns = analysis["time_patterns"]
         best_hours = [h for h in time_patterns["best_hours"] if _safe_float(h.get("avg_pnl", 0)) > 20]
         if best_hours:
@@ -536,7 +544,7 @@ class StrategyOptimizer:
                 "reason": f"Best performance during hours {[h['hour'] for h in best_hours]}",
                 "confidence": 0.75
             })
-        
+
         return {
             "strategy": "scalping",
             "optimized": len(recommendations) > 0,
@@ -544,14 +552,14 @@ class StrategyOptimizer:
             "recommendations": recommendations,
             "changes": changes
         }
-    
+
     async def _optimize_arbitrage(self, analysis: Dict[str, Any]) -> Dict[str, Any]:
         strategy_stats = None
         for s in analysis["strategies"]:
             if s["strategy_name"] == "arbitrage":
                 strategy_stats = s
                 break
-        
+
         if not strategy_stats or _safe_float(strategy_stats.get("total_trades", 0)) < self._min_trades_for_optimization:
             return {
                 "strategy": "arbitrage",
@@ -559,10 +567,10 @@ class StrategyOptimizer:
                 "reason": "Not enough trades for optimization",
                 "recommendations": []
             }
-        
+
         recommendations = []
         changes = {}
-        
+
         if _safe_float(strategy_stats.get("win_rate", 0)) < 0.45:
             # 约束 funding_rate_threshold 上限，避免 ×1.2 无界上调
             _cur_frt = self.config["strategies"]["arbitrage"]["funding_rate_threshold"]
@@ -575,7 +583,7 @@ class StrategyOptimizer:
                 "confidence": 0.7
             })
             changes["funding_rate_threshold"] = _new_frt
-        
+
         if _safe_float(strategy_stats.get("total_pnl", 0)) < 0:
             recommendations.append({
                 "parameter": "leverage",
@@ -585,7 +593,7 @@ class StrategyOptimizer:
                 "confidence": 0.65
             })
             changes["leverage"] = max(1, self.config["strategies"]["arbitrage"]["leverage"] - 1)
-        
+
         success_patterns = analysis["success_patterns"]
         top_strategies = [p for p in success_patterns["patterns"] if p["strategy"] == "arbitrage"]
         if top_strategies and _safe_float(top_strategies[0].get("avg_pnl", 0)) > 100:
@@ -599,7 +607,7 @@ class StrategyOptimizer:
                 "confidence": 0.75
             })
             changes["arbitrage_allocation"] = min(0.1, current_alloc * 1.2)
-        
+
         return {
             "strategy": "arbitrage",
             "optimized": len(recommendations) > 0,
@@ -627,8 +635,8 @@ class StrategyOptimizer:
         changes = {}
         # P0: 安全访问配置，spot_grid配置节可能不存在
         spot_grid_cfg = self.config.get("strategies", {}).get("spot_grid", {})
-        spot_martingale_cfg = self.config.get("strategies", {}).get("spot_martingale", {})
-        
+        self.config.get("strategies", {}).get("spot_martingale", {})
+
         if _safe_float(strategy_stats.get("win_rate", 0)) < 0.45 and spot_grid_cfg:
             cur_min = spot_grid_cfg.get("min_grid_spacing", 0.01)
             cur_max = spot_grid_cfg.get("max_grid_spacing", 0.03)
@@ -728,16 +736,16 @@ class StrategyOptimizer:
             "recommendations": recommendations,
             "changes": changes
         }
-    
+
     def _generate_overall_recommendations(self, analysis: Dict[str, Any]) -> Dict[str, Any]:
         overview = analysis["overview"] or {}
         shortcomings = analysis["shortcomings"] or {}
         success_patterns = analysis["success_patterns"] or {}
         _max_drawdown = _safe_float(overview.get("max_drawdown", 0))
         _sharpe_ratio = _safe_float(overview.get("sharpe_ratio", 0))
-        
+
         recommendations = []
-        
+
         if _max_drawdown > 0.15:
             recommendations.append({
                 "category": "risk_management",
@@ -746,7 +754,7 @@ class StrategyOptimizer:
                 "suggestion": "Reduce overall leverage by 20% and increase margin requirements",
                 "priority": "high"
             })
-        
+
         if _sharpe_ratio < 1.0:
             recommendations.append({
                 "category": "risk_adjusted_return",
@@ -755,7 +763,7 @@ class StrategyOptimizer:
                 "suggestion": "Increase average win/loss ratio, reduce trade frequency",
                 "priority": "medium"
             })
-        
+
         if len(shortcomings.get("critical", [])) > 0:
             recommendations.append({
                 "category": "emergency",
@@ -764,7 +772,7 @@ class StrategyOptimizer:
                 "suggestion": "Immediately address critical issues before continuing trading",
                 "priority": "critical"
             })
-        
+
         if len(success_patterns.get("key_factors", [])) > 0:
             recommendations.append({
                 "category": "capital_allocation",
@@ -773,11 +781,11 @@ class StrategyOptimizer:
                 "suggestion": "Increase allocation to strategies/symbols showing strong performance",
                 "priority": "medium"
             })
-        
+
         symbol_stats = analysis.get("symbols", []) or []
-        top_symbols = [s for s in symbol_stats if _safe_float(s.get("total_pnl", 0)) > 0][:3]
+        [s for s in symbol_stats if _safe_float(s.get("total_pnl", 0)) > 0][:3]
         bottom_symbols = [s for s in symbol_stats if _safe_float(s.get("total_pnl", 0)) < 0][:3]
-        
+
         if bottom_symbols:
             recommendations.append({
                 "category": "symbol_filter",
@@ -786,26 +794,26 @@ class StrategyOptimizer:
                 "suggestion": f"Reduce trading on {[s['symbol'] for s in bottom_symbols]} or remove from watchlist",
                 "priority": "medium"
             })
-        
+
         return {
             "total_recommendations": len(recommendations),
             "recommendations": recommendations,
             "current_overview": overview,
             "suggested_actions": [r["action"] for r in recommendations]
         }
-    
+
     async def _record_optimization(self, recommendations: Dict[str, Any]):
         optimization_record = {
             "timestamp": datetime.now().isoformat(),
             "recommendations": recommendations,
             "analysis_summary": self.analyzer.generate_analysis_report()["summary"]
         }
-        
+
         self._optimization_history.append(optimization_record)
-        
+
         if len(self._optimization_history) > 100:
             self._optimization_history = self._optimization_history[-100:]
-    
+
     def get_learning_progress(self) -> Dict[str, Any]:
         if not self._optimization_history:
             return {
@@ -813,18 +821,18 @@ class StrategyOptimizer:
                 "current_state": "No optimization history",
                 "progress": 0
             }
-        
+
         recent_optimizations = self._optimization_history[-10:]
-        
+
         improvement_count = 0
         for i in range(1, len(recent_optimizations)):
             prev_pnl = _safe_float(recent_optimizations[i-1].get("analysis_summary", {}).get("total_pnl", 0))
             curr_pnl = _safe_float(recent_optimizations[i].get("analysis_summary", {}).get("total_pnl", 0))
             if curr_pnl > prev_pnl:
                 improvement_count += 1
-        
+
         improvement_rate = improvement_count / max(1, len(recent_optimizations) - 1)
-        
+
         return {
             "total_optimizations": len(self._optimization_history),
             "improvement_rate": improvement_rate,
@@ -832,15 +840,15 @@ class StrategyOptimizer:
             "current_state": self._learning_state.get("current_state", "learning"),
             "progress": min(100, len(self._optimization_history) * 5)
         }
-    
+
     async def apply_optimizations(self, recommendations: Dict[str, Any]) -> Dict[str, Any]:
         applied = []
         failed = []
-        
+
         for strategy, rec in recommendations.items():
             if strategy == "overall":
                 continue
-            
+
             if rec["optimized"] and rec.get("changes"):
                 try:
                     await self._apply_strategy_changes(strategy, rec["changes"])
@@ -853,20 +861,22 @@ class StrategyOptimizer:
                         "strategy": strategy,
                         "error": str(e)
                     })
-        
+
         return {
             "applied": applied,
             "failed": failed,
             "total_applied": len(applied),
             "total_failed": len(failed)
         }
-    
+
     async def _apply_strategy_changes(self, strategy: str, changes: Dict[str, Any]):
         locked = self._locked_params.get(strategy, set())
+        effective_changes = {}
         for key, value in changes.items():
             if key in locked:
                 logger.info(f"Skip locked param {strategy}.{key} (value {value} ignored)")
                 continue
+            effective_changes[key] = value
             if key in self.config["strategies"][strategy]:
                 self.config["strategies"][strategy][key] = value
                 logger.info(f"Updated {strategy}.{key} to {value}")
@@ -879,15 +889,42 @@ class StrategyOptimizer:
                         self.config["currencies"][f"{tier}_settings"][key] = value
                         logger.info(f"Updated {tier}_settings.{key} to {value}")
 
-        # 热更新：通知运行中的策略实例应用新参数
-        strategy_instance = self._strategy_instances.get(strategy)
-        if strategy_instance and hasattr(strategy_instance, "apply_param_update"):
+        if not effective_changes:
+            return
+
+        # 健康门禁：CRITICAL/FROZEN 策略拒绝参数变更，防止恶化
+        if self._mini_backtester is not None:
+            from core.mini_backtester import StrategyHealth
+            result = self._mini_backtester.get_backtest_result(strategy)
+            if result and result.health in (StrategyHealth.CRITICAL, StrategyHealth.FROZEN):
+                logger.warning(
+                    f"Blocked param update for {strategy}: health={result.health.value}, "
+                    f"changes={list(effective_changes.keys())}"
+                )
+                return
+
+        # 通过 StrategyManager 热更新，触发 30 分钟 ParameterRollbackGuard 验证
+        if self._strategy_manager is not None:
             try:
-                applied = strategy_instance.apply_param_update(changes)
-                if applied:
-                    logger.info(f"Hot-updated {strategy} strategy params: {applied}")
+                ok = await self._strategy_manager.hot_reload_config(
+                    strategy, effective_changes, reason="optimizer_auto",
+                )
+                if ok:
+                    logger.info(f"Hot-reloaded {strategy} via StrategyManager: {list(effective_changes.keys())}")
+                else:
+                    logger.warning(f"StrategyManager hot-reload returned False for {strategy}")
             except Exception as e:
-                logger.error(f"Failed to hot-update {strategy} strategy: {e}")
+                logger.error(f"Failed to hot-reload {strategy} via StrategyManager: {e}")
+        else:
+            # 降级路径：无 StrategyManager 时直接通知策略实例
+            strategy_instance = self._strategy_instances.get(strategy)
+            if strategy_instance and hasattr(strategy_instance, "apply_param_update"):
+                try:
+                    applied = strategy_instance.apply_param_update(effective_changes)
+                    if applied:
+                        logger.info(f"Hot-updated {strategy} strategy params (no guard): {applied}")
+                except Exception as e:
+                    logger.error(f"Failed to hot-update {strategy} strategy: {e}")
 
     def _validate_tier_constraints(self, config: dict):
         """持久化前验证 tier_settings 的 min/max 约束，防止写坏配置导致启动崩溃"""

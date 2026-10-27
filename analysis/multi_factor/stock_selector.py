@@ -8,15 +8,13 @@
 4. 行业中性化 (可选)
 """
 
-import warnings
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
-import numpy as np
 import pandas as pd
 
 from loguru import logger
 
-from .factor_engine import FactorEngine, FactorCategory
+from .factor_engine import FactorEngine
 
 
 class StockSelector:

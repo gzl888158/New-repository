@@ -4,11 +4,10 @@ import math
 import time
 import numpy as np
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional, List
 from loguru import logger
 
 from core.models import Signal, TickData
-from configs.settings import get_currency_tier
 from utils.helpers import get_price_precision
 from utils.state_persistence import PersistentStrategy
 
@@ -561,7 +560,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
     async def _monitor_ticks(self):
         while True:
             try:
-                results = await asyncio.gather(
+                await asyncio.gather(
                     *[self._process_tick(sym) for sym in self._all_symbols],
                     return_exceptions=True,
                 )
@@ -574,11 +573,9 @@ class SpotMartingaleStrategy(PersistentStrategy):
 
     async def _process_tick(self, symbol: str):
         tick = self.redis_cache.get_tick(symbol)
-        from_ws = True
 
         if not tick:
             tick = await self._get_tick_rest(symbol)
-            from_ws = False
             if not tick:
                 return
 

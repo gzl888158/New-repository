@@ -9,8 +9,7 @@
 5. 行业中性组合
 """
 
-import warnings
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -282,7 +281,7 @@ class PortfolioBuilder:
         cov_arr = cov_matrix.loc[common_stocks, common_stocks].values
 
         # 组合方差
-        portfolio_var = weights_arr @ cov_arr @ weights_arr
+        weights_arr @ cov_arr @ weights_arr
 
         # 边际风险贡献
         marginal_risk = cov_arr @ weights_arr

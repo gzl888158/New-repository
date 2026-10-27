@@ -3,12 +3,10 @@
 对同一策略用多组参数并行回测，对比统计指标，自动选出最优变体。
 基于历史K线数据离线运行，不影响实盘。
 """
-import asyncio
 import json
 import math
 import os
-import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, Any, List, Optional, Callable
 from dataclasses import dataclass, field
 from loguru import logger
@@ -508,7 +506,6 @@ class ABTestingFramework:
                 se_b = float(np.std(pnls_b, ddof=1)) / (len(pnls_b) ** 0.5) if len(pnls_b) > 1 else 0
                 se_diff = (se_a ** 2 + se_b ** 2) ** 0.5
 
-                from math import sqrt
                 ci_lower = diff - 1.96 * se_diff
                 ci_upper = diff + 1.96 * se_diff
 

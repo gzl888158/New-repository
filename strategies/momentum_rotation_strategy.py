@@ -9,7 +9,9 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+import asyncio
+
+from typing import Dict
 
 from loguru import logger
 
@@ -50,7 +52,7 @@ class MomentumRotationStrategy(TrendStrategyBase):
         # P1-119: 使用缓存避免同一周期内重复计算（_check_signals和_manage_positions各调用一次）
         if self._returns_cache and self._returns_cache_cycle == self._cycle_count:
             return self._returns_cache
-        
+
         returns: Dict[str, float] = {}
         for symbol in self._symbols:
             klines = await self._fetch_klines(symbol, limit=self._lookback + 2)
@@ -58,12 +60,12 @@ class MomentumRotationStrategy(TrendStrategyBase):
                 continue
             _, _, _, closes, _ = self._klines_to_arrays(klines)
             returns[symbol] = rolling_return(closes, self._lookback)
-        
+
         # 缓存结果
         self._returns_cache = returns
         self._returns_cache_cycle = self._cycle_count
         return returns
-    
+
     async def _monitor_loop(self):
         """重写主循环，在每周期开始时清空returns缓存。"""
         while self._running:
@@ -74,7 +76,7 @@ class MomentumRotationStrategy(TrendStrategyBase):
                 if not hasattr(self, '_cycle_count'):
                     self._cycle_count = 0
                 self._cycle_count += 1
-                
+
                 await self._sync_positions_with_exchange()
                 await self._check_signals()
                 await self._manage_positions()

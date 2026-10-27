@@ -6,9 +6,9 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
-from core.models import Signal, BarData, Position
+from core.models import Signal
 from configs.settings import get_currency_tier
-from utils.helpers import calculate_take_profit, calculate_stop_loss, validate_tp_sl_prices, calculate_tp_sl_from_atr, calculate_trailing_stop, calculate_scaled_take_profit, adjust_stop_loss_for_volatility, check_profit_protection, detect_market_state, calculate_adaptive_position_size, evaluate_signal_quality, get_price_precision, map_market_state_to_regime
+from utils.helpers import calculate_take_profit, calculate_stop_loss, validate_tp_sl_prices, calculate_trailing_stop, adjust_stop_loss_for_volatility, check_profit_protection, detect_market_state, calculate_adaptive_position_size, evaluate_signal_quality, get_price_precision, map_market_state_to_regime
 from utils.state_persistence import PersistentStrategy
 from risk.dynamic_allocator import AdaptiveKelly
 from strategies.trend_sub_strategies import (
@@ -16,7 +16,6 @@ from strategies.trend_sub_strategies import (
     evaluate_donchian,
     macd_zero_axis,
     rolling_return,
-    rank_momentum,
 )
 from strategies.funding_rate_enhancer import FundingRateEnhancer
 from services.trend_vote import compute_trend_vote
@@ -30,7 +29,7 @@ class TrendStrategy(PersistentStrategy):
         self.redis_cache = redis_cache
         # P-资金费率: 统一挂载资金费率增强模块，替换旧的内联费率逻辑
         self._funding_enhancer = FundingRateEnhancer(config, okx_client)
-        
+
         self._enabled = config["strategies"]["trend"]["enabled"]
         self._confirmation_periods = config["strategies"]["trend"]["confirmation_periods"]
         self._max_additions = config["strategies"]["trend"]["max_additions"]
@@ -43,7 +42,7 @@ class TrendStrategy(PersistentStrategy):
         self._trailing_stop_tier2 = config["strategies"]["trend"]["trailing_stop_tier2"]
         self._trailing_stop_tier3 = config["strategies"]["trend"]["trailing_stop_tier3"]
         self._false_break_threshold = config["strategies"]["trend"]["false_break_threshold"]
-        
+
         self._trailing_stop_initial = config["strategies"]["trend"].get("trailing_stop_initial", 0.02)
         self._trailing_stop_min = config["strategies"]["trend"].get("trailing_stop_min", 0.005)
         self._volatility_adaptive_sl = config["strategies"]["trend"].get("volatility_adaptive_sl", True)
@@ -53,16 +52,16 @@ class TrendStrategy(PersistentStrategy):
         self._reversal_adx_threshold = config["strategies"]["trend"].get("reversal_adx_threshold", 30)
         # 最小持仓时长（分钟）：避免闪开闪平吃手续费
         self._min_hold_minutes = config.get("trading", {}).get("min_hold_minutes", 5)
-        
+
         self._adaptive_enabled = config["strategies"]["trend"].get("adaptive_enabled", True)
         # P32: 降低信号质量门槛，从0.5降至0.35，激活趋势策略信号产出
         self._min_signal_quality = config["strategies"]["trend"].get("min_signal_quality", 0.35)
         self._market_state_lookback = config["strategies"]["trend"].get("market_state_lookback", 20)
-        
+
         self._breakout_confirmation = config["strategies"]["trend"].get("breakout_confirmation", True)
         self._multi_timeframe_confirmation = config["strategies"]["trend"].get("multi_timeframe_confirmation", True)
         self._trend_strength_filter = config["strategies"]["trend"].get("trend_strength_filter", True)
-        
+
         # P32: 降低趋势强度阈值，从0.3降至0.2，允许弱趋势入场
         self._min_trend_strength = config["strategies"]["trend"].get("min_trend_strength", 0.2)
         self._breakout_volume_factor = config["strategies"]["trend"].get("breakout_volume_factor", 1.5)
@@ -85,7 +84,7 @@ class TrendStrategy(PersistentStrategy):
         self._shared_vote_adx_saturation = config["strategies"]["trend"].get("shared_vote_adx_saturation", 40.0)
         # 等位挂单：post_only 开启后，开仓用 post_only 限价单（maker 单）挂在盘口 maker 侧，避免 taker 手续费与追单
         self._post_only = config["strategies"]["trend"].get("post_only", False)
-        
+
         self._trend_performance: Dict[str, Any] = {
             "wins": 0, "losses": 0, "total_pnl": 0, "count": 0,
             "pnl_list": [], "total_profit": 0, "total_loss": 0,
@@ -95,7 +94,7 @@ class TrendStrategy(PersistentStrategy):
         # P33: 企业级凯利引擎（贝叶斯胜率收缩 + 赔率收缩 + 半方差 + 负偏度惩罚）
         self._adaptive_kelly = AdaptiveKelly(config.get("adaptive_kelly", {}))
         self._consecutive_periods_required = config["strategies"]["trend"].get("consecutive_periods", 2)
-        
+
         # === 生产级 v2.0 参数 ===
         # 多级止盈
         self._take_profit_enabled = config["strategies"]["trend"].get("take_profit_enabled", True)
@@ -133,9 +132,9 @@ class TrendStrategy(PersistentStrategy):
         self._market_structure_enabled = config["strategies"]["trend"].get("market_structure_enabled", True)
         self._min_swing_points = config["strategies"]["trend"].get("min_swing_points", 3)
         self._swing_window = config["strategies"]["trend"].get("swing_window", 5)
-        
+
         self._market_state: Dict[str, Dict[str, Any]] = {}
-        
+
         self._rsi_period = 14
         self._rsi_overbought = 70
         self._rsi_oversold = 30
@@ -143,7 +142,7 @@ class TrendStrategy(PersistentStrategy):
         self._adx_threshold = 25
         self._atr_period = 14
         self._atr_multiplier = 2.0
-        
+
         self._position_state: Dict[str, Dict[str, Any]] = {}
         # ghost_close 专项 Phase 4: 待确认开仓意图（成交回执驱动仓位写入）
         self._pending_entries: Dict[str, Dict[str, Any]] = {}
@@ -180,7 +179,7 @@ class TrendStrategy(PersistentStrategy):
         self._sub_donchian_atr_tp = config["strategies"]["trend"].get("sub_donchian_atr_tp", 3.0)
         self._sub_momentum_top_n = config["strategies"]["trend"].get("sub_momentum_top_n", 3)
         self._sub_momentum_bottom_n = config["strategies"]["trend"].get("sub_momentum_bottom_n", 3)
-        
+
         self._all_symbols = []
         # 小账户(<2000 USDT)下 tier1(BTC/ETH) 最小下单保证金过高(约154 USDT)远超单仓额度，
         # 趋势类频繁小单策略跳过 tier1，聚焦 tier2/tier3 低价币（阈值与 signal_processor 一致）
@@ -527,7 +526,7 @@ class TrendStrategy(PersistentStrategy):
                     await self._update_market_state()
                 await self._check_trend_signals()
                 await self._manage_positions()
-                
+
                 # 每小时清理一次 _last_signal_time 中已不在监控范围内的symbol
                 now = datetime.now()
                 if (now - self._last_cleanup_time).total_seconds() >= 3600:
@@ -537,7 +536,7 @@ class TrendStrategy(PersistentStrategy):
                     if stale:
                         logger.debug(f"Cleaned up {len(stale)} stale entries from _last_signal_time")
                     self._last_cleanup_time = now
-                
+
                 # P7-1: 定期同步交易所持仓，清理幽灵仓位
                 # ghost_close 专项 Phase 4: 存在待确认开仓意图时缩短对账周期，
                 # 以便及时反向物化（回执丢失）或超时清理（未成交）
@@ -555,7 +554,7 @@ class TrendStrategy(PersistentStrategy):
                                 f"({self._max_concurrent_positions}) after sync - "
                                 f"positions exist on exchange but exceed limit"
                             )
-                
+
                 await asyncio.sleep(60)
             except asyncio.CancelledError:
                 logger.info("Trend _monitor_loop cancelled")
@@ -573,7 +572,7 @@ class TrendStrategy(PersistentStrategy):
                 try:
                     klines = await self.okx_client.get_kline_async(symbol, period, limit=120)
                     if len(klines) >= 50:
-                        self._indicator_cache[symbol][period] = self._calculate_all_indicators(klines, symbol)
+                        self._indicator_cache[symbol][period.upper()] = self._calculate_all_indicators(klines, symbol)  # 键大写规范化：读取方用"1H"/"4H"，小写写入会令 ADX 读空恒 0
                 except Exception as e:
                     logger.debug(f"Trend _update_indicators failed for {symbol} {period}: {e}")
 
@@ -601,7 +600,7 @@ class TrendStrategy(PersistentStrategy):
         highs = np.array([d["high"] for d in data])
         lows = np.array([d["low"] for d in data])
         volumes = np.array([d["volume"] for d in data])
-        
+
         ma20 = np.mean(closes[-20:])
         ma50 = np.mean(closes[-50:])
         ma5 = np.mean(closes[-5:]) if len(closes) >= 5 else (np.mean(closes) if len(closes) > 0 else 0)
@@ -609,31 +608,31 @@ class TrendStrategy(PersistentStrategy):
         ema20 = self._calculate_ema(closes, 20)
         vwma20 = self._calculate_vwma(closes, volumes, 20)
         vwma50 = self._calculate_vwma(closes, volumes, 50)
-        
+
         rsi = self._calculate_rsi(closes)
         macd, signal_line, histogram = self._calculate_macd(closes)
         adx, plus_di, minus_di = self._calculate_adx(highs, lows, closes, symbol)
         atr = self._calculate_atr(highs, lows, closes)
-        
+
         recent_close = closes[-1]
         recent_high = np.max(highs[-20:])
         recent_low = np.min(lows[-20:])
-        
+
         # 唐奇安通道（20周期高低点）与 ATR 波动率占比
         donchian_upper = recent_high
         donchian_lower = recent_low
         donchian_mid = (recent_high + recent_low) / 2 if recent_high and recent_low else 0
         atr_pct = atr / recent_close if recent_close > 0 else 0
-        
+
         volume_ma20 = np.mean(volumes[-20:])
         recent_volume = volumes[-1]
-        
+
         # 布林带 (20周期, 2标准差)
         bb_middle = ma20
         bb_std = np.std(closes[-20:]) if len(closes) >= 20 else np.std(closes[-10:]) if len(closes) >= 10 else 0
         bb_upper = bb_middle + bb_std * 2
         bb_lower = bb_middle - bb_std * 2
-        
+
         # 随机指标近似 (14周期, 3周期平滑)
         stoch_k = 50
         stoch_d = 50
@@ -646,7 +645,7 @@ class TrendStrategy(PersistentStrategy):
                 stoch_d = float(np.clip((np.mean([raw_k] + list(np.clip(
                     [(closes[-i] - l14) / (h14 - l14) * 100 for i in range(2, min(5, len(closes)+1))], 0, 100
                 )))), 0, 100))
-        
+
         return {
             "ma20": ma20,
             "ma50": ma50,
@@ -696,93 +695,93 @@ class TrendStrategy(PersistentStrategy):
         if len(prices) < period:
             safe_prices = prices[~np.isnan(prices)]
             return np.mean(safe_prices) if len(safe_prices) > 0 else 0
-        
+
         recent_prices = prices[-period:]
         recent_volumes = volumes[-period:]
-        
+
         if np.any(np.isnan(recent_prices)) or np.any(np.isinf(recent_prices)) or \
            np.any(np.isnan(recent_volumes)) or np.any(np.isinf(recent_volumes)) or \
            np.any(recent_volumes < 0):
             safe_prices = recent_prices[~np.isnan(recent_prices)]
             return np.mean(safe_prices) if len(safe_prices) > 0 else 0
-        
+
         total_pv = np.sum(recent_prices * recent_volumes)
         total_volume = np.sum(recent_volumes)
-        
+
         if total_volume <= 0:
             return np.mean(recent_prices)
-        
+
         vwma = total_pv / total_volume
-        
+
         if np.isnan(vwma) or np.isinf(vwma):
             return np.mean(recent_prices)
-        
+
         return vwma
 
     def _calculate_rsi(self, prices: np.ndarray) -> float:
         if len(prices) < self._rsi_period + 1:
             return 50
-        
+
         deltas = np.diff(prices)
         gains = deltas.copy()
         losses = deltas.copy()
-        
+
         gains[gains < 0] = 0
         losses[losses > 0] = 0
         losses = abs(losses)
-        
+
         avg_gain = np.mean(gains[-self._rsi_period:])
         avg_loss = np.mean(losses[-self._rsi_period:])
-        
+
         if avg_loss == 0:
             return 100
         if avg_gain == 0:
             return 0
-        
+
         rs = avg_gain / avg_loss
         rsi = 100 - (100 / (1 + rs))
-        
+
         return rsi
 
     def _calculate_macd(self, prices: np.ndarray) -> tuple:
         if len(prices) < 35:
             return 0, 0, 0
-        
+
         if np.any(np.isnan(prices)) or np.any(np.isinf(prices)):
             return 0, 0, 0
-        
+
         ema12 = self._calculate_ema_array(prices, 12)
         ema26 = self._calculate_ema_array(prices, 26)
-        
+
         if len(ema12) == 0 or len(ema26) == 0:
             return 0, 0, 0
-        
+
         if np.any(np.isnan(ema12)) or np.any(np.isinf(ema12)) or \
            np.any(np.isnan(ema26)) or np.any(np.isinf(ema26)):
             return 0, 0, 0
-        
+
         min_len = min(len(ema12), len(ema26))
         ema12 = ema12[-min_len:]
         ema26 = ema26[-min_len:]
-        
+
         macd_line = ema12 - ema26
-        
+
         if len(macd_line) < 9:
             return 0, 0, 0
-        
+
         if np.any(np.isnan(macd_line)) or np.any(np.isinf(macd_line)):
             return 0, 0, 0
-        
+
         signal_line = self._calculate_ema_array(macd_line, 9)
-        
+
         if len(signal_line) == 0 or np.any(np.isnan(signal_line)) or np.any(np.isinf(signal_line)):
             return 0, 0, 0
-        
+
         histogram = macd_line[-len(signal_line):] - signal_line
-        
+
         if np.any(np.isnan(histogram)) or np.any(np.isinf(histogram)):
             return 0, 0, 0
-        
+
         if len(macd_line) > 0 and len(signal_line) > 0:
             return macd_line[-1], signal_line[-1], histogram[-1]
         return 0, 0, 0
@@ -790,67 +789,67 @@ class TrendStrategy(PersistentStrategy):
     def _calculate_adx(self, highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, symbol: str = "") -> tuple:
         if len(highs) < self._adx_period + 1:
             return 20, 25, 25
-        
+
         if np.any(np.isnan(highs)) or np.any(np.isinf(highs)) or \
            np.any(np.isnan(lows)) or np.any(np.isinf(lows)) or \
            np.any(np.isnan(closes)) or np.any(np.isinf(closes)):
             return 20, 25, 25
-        
+
         tr_values = []
         plus_di_values = []
         minus_di_values = []
-        
+
         for i in range(1, len(highs)):
             try:
-                tr = max(highs[i] - lows[i], 
-                         abs(highs[i] - closes[i-1]), 
+                tr = max(highs[i] - lows[i],
+                         abs(highs[i] - closes[i-1]),
                          abs(lows[i] - closes[i-1]))
                 tr_values.append(tr)
-                
+
                 plus_dm = highs[i] - highs[i-1]
                 minus_dm = lows[i-1] - lows[i]
-                
+
                 if plus_dm > minus_dm and plus_dm > 0:
                     plus_dm_val = plus_dm
                 else:
                     plus_dm_val = 0
-                    
+
                 if minus_dm > plus_dm and minus_dm > 0:
                     minus_dm_val = minus_dm
                 else:
                     minus_dm_val = 0
-                    
+
                 plus_di_values.append(plus_dm_val)
                 minus_di_values.append(minus_dm_val)
             except (ValueError, TypeError):
                 continue
-        
+
         if len(tr_values) < self._adx_period:
             return 20, 25, 25
-        
+
         tr_smooth = np.mean(tr_values[-self._adx_period:])
         plus_di_smooth = np.mean(plus_di_values[-self._adx_period:])
         minus_di_smooth = np.mean(minus_di_values[-self._adx_period:])
-        
+
         if np.isnan(tr_smooth) or np.isinf(tr_smooth) or tr_smooth == 0:
             return 20, 0, 0
-        
+
         plus_di = (plus_di_smooth / tr_smooth) * 100
         minus_di = (minus_di_smooth / tr_smooth) * 100
-        
+
         if np.isnan(plus_di) or np.isinf(plus_di):
             plus_di = 0
         if np.isnan(minus_di) or np.isinf(minus_di):
             minus_di = 0
-        
+
         if plus_di + minus_di == 0:
             dx = 0
         else:
             dx = (abs(plus_di - minus_di) / (plus_di + minus_di)) * 100
-        
+
         if np.isnan(dx) or np.isinf(dx):
             dx = 0
-        
+
         # 修复：缓存dx历史序列，计算正确的 _adx_period 均值
         if symbol:
             if symbol not in self._dx_cache:
@@ -859,7 +858,7 @@ class TrendStrategy(PersistentStrategy):
             # 只保留最近 adx_period*2 个值，防止内存增长
             if len(self._dx_cache[symbol]) > self._adx_period * 3:
                 self._dx_cache[symbol] = self._dx_cache[symbol][-self._adx_period * 2:]
-            
+
             if len(self._dx_cache[symbol]) >= self._adx_period:
                 adx = np.mean(self._dx_cache[symbol][-self._adx_period:])
             else:
@@ -867,10 +866,10 @@ class TrendStrategy(PersistentStrategy):
         else:
             # 无symbol上下文时（如_reversal检测），用退避方案
             adx = np.mean([dx] * min(3, self._adx_period))
-        
+
         if np.isnan(adx) or np.isinf(adx):
             adx = 20
-        
+
         return max(0, min(100, adx)), max(0, min(100, plus_di)), max(0, min(100, minus_di))
 
     def _calculate_atr(self, highs: np.ndarray, lows: np.ndarray, closes: np.ndarray) -> float:
@@ -883,56 +882,56 @@ class TrendStrategy(PersistentStrategy):
                     return 0.01
                 return np.mean(safe_highs - safe_lows)
             return 0.01
-        
+
         if np.any(np.isnan(highs)) or np.any(np.isinf(highs)) or \
            np.any(np.isnan(lows)) or np.any(np.isinf(lows)) or \
            np.any(np.isnan(closes)) or np.any(np.isinf(closes)):
             return 0.01
-        
+
         tr_values = []
         for i in range(1, len(highs)):
             try:
-                tr = max(highs[i] - lows[i], 
-                         abs(highs[i] - closes[i-1]), 
+                tr = max(highs[i] - lows[i],
+                         abs(highs[i] - closes[i-1]),
                          abs(lows[i] - closes[i-1]))
                 tr_values.append(tr)
             except (ValueError, TypeError):
                 continue
-        
+
         if len(tr_values) < self._atr_period:
             return 0.01
-        
+
         atr = np.mean(tr_values[-self._atr_period:])
-        
+
         if np.isnan(atr) or np.isinf(atr) or atr <= 0:
             return 0.01
-        
+
         return atr
 
     def _calculate_ema_array(self, prices: np.ndarray, period: int) -> np.ndarray:
         if len(prices) < period:
             return np.array([np.mean(prices)])
-        
+
         multiplier = 2 / (period + 1)
         ema = np.zeros(len(prices))
         ema[period - 1] = np.mean(prices[:period])
-        
+
         for i in range(period, len(prices)):
             ema[i] = prices[i] * multiplier + ema[i - 1] * (1 - multiplier)
-        
+
         return ema[period - 1:]
-    
+
     def _calculate_ema(self, prices: np.ndarray, period: int) -> float:
         if len(prices) < period:
             return np.mean(prices)
-        
+
         multiplier = 2 / (period + 1)
         ema = np.zeros(len(prices))
         ema[period - 1] = np.mean(prices[:period])
-        
+
         for i in range(period, len(prices)):
             ema[i] = prices[i] * multiplier + ema[i - 1] * (1 - multiplier)
-        
+
         return ema[-1]
 
     async def _check_trend_signals(self):
@@ -945,7 +944,7 @@ class TrendStrategy(PersistentStrategy):
                     f"max={self._max_concurrent_positions}, skipping signal generation"
                 )
             return
-        
+
         async def _check_one(symbol):
             now = datetime.now()
             last_signal = self._last_signal_time.get(symbol)
@@ -1104,7 +1103,7 @@ class TrendStrategy(PersistentStrategy):
             )
 
             # 3. MACD 零轴（优先复用指标缓存，避免重复计算）
-            ind = self._indicator_cache.get(symbol, {}).get(self._sub_trend_bar)
+            ind = self._indicator_cache.get(symbol, {}).get(self._sub_trend_bar.upper())
             if ind:
                 macd_val = float(ind.get("macd", 0.0))
                 signal_val = float(ind.get("signal_line", 0.0))
@@ -1186,9 +1185,9 @@ class TrendStrategy(PersistentStrategy):
             signals = []
             trend_confidence = []
             period_scores = []
-            
+
             for period in self._confirmation_periods:
-                indicators = self._indicator_cache.get(symbol, {}).get(period)
+                indicators = self._indicator_cache.get(symbol, {}).get(period.upper())
                 if not indicators:
                     try:
                         klines = await self.okx_client.get_kline_async(symbol, period, limit=120)
@@ -1198,7 +1197,7 @@ class TrendStrategy(PersistentStrategy):
                     except Exception as e:
                         logger.debug(f"Trend _detect_trend kline failed for {symbol} {period}: {e}")
                         continue
-                
+
                 # 提取原始K线数据用于背离检测和市场结构分析
                 try:
                     klines_raw = await self.okx_client.get_kline_async(symbol, period, limit=100)
@@ -1212,7 +1211,7 @@ class TrendStrategy(PersistentStrategy):
                     closes_arr = np.array([float(k[4]) for k in klines_raw[-80:]])
                     highs_arr = np.array([float(k[2]) for k in klines_raw[-80:]])
                     lows_arr = np.array([float(k[3]) for k in klines_raw[-80:]])
-                
+
                 signal, confidence = self._analyze_period_with_indicators(
                     indicators, closes_arr, highs_arr, lows_arr
                 )
@@ -1227,19 +1226,19 @@ class TrendStrategy(PersistentStrategy):
                     "highs": highs_arr,
                     "lows": lows_arr,
                 })
-            
+
             if not signals:
                 return None, 0
-            
+
             bull_periods = sum(1 for s in signals if s == "long")
             bear_periods = sum(1 for s in signals if s == "short")
             total_periods = len(signals)
-            
+
             if self._multi_timeframe_confirmation:
                 # P32: 降低多时间框架确认比例从60%到50%，允许更多信号通过
                 bull_ratio = bull_periods / total_periods
                 bear_ratio = bear_periods / total_periods
-                
+
                 if bull_ratio >= 0.5:
                     direction = "long"
                     base_confidence = sum(c for s, c in zip(signals, trend_confidence) if s == "long") / bull_periods if bull_periods > 0 else 0
@@ -1257,7 +1256,7 @@ class TrendStrategy(PersistentStrategy):
                     base_confidence = sum(trend_confidence) / total_periods
                 else:
                     return None, 0
-            
+
             if self._trend_strength_filter:
                 adx_values = [ps["indicators"].get("adx", 0) for ps in period_scores if ps["signal"] == direction]
                 if adx_values:
@@ -1271,12 +1270,12 @@ class TrendStrategy(PersistentStrategy):
                         return None, 0
                     trend_strength_bonus = min(0.1, (avg_adx - dynamic_adx_threshold * 0.8) / 100)
                     base_confidence += trend_strength_bonus
-            
+
             if self._breakout_confirmation:
                 breakout_confirmed = self._check_breakout_confirmation(symbol, direction, period_scores)
                 if breakout_confirmed:
                     base_confidence += 0.05
-            
+
             if self._pullback_entry:
                 pullback_score = self._check_pullback_entry(symbol, direction, period_scores)
                 if pullback_score > 0:
@@ -1288,7 +1287,7 @@ class TrendStrategy(PersistentStrategy):
                 vote_alignment = self._compute_shared_trend_vote_alignment(period_scores, direction)
                 if vote_alignment is not None:
                     base_confidence += vote_alignment * self._shared_trend_vote_weight
-            
+
             final_confidence = min(0.95, max(0.4, base_confidence))
 
             self._record_metric(
@@ -1350,19 +1349,19 @@ class TrendStrategy(PersistentStrategy):
     def _check_breakout_confirmation(self, symbol: str, direction: str, period_scores: List[Dict[str, Any]]) -> bool:
         if not period_scores:
             return False
-        
+
         latest = period_scores[-1]["indicators"]
         recent_close = latest.get("recent_close", 0)
         recent_high = latest.get("recent_high", 0)
         recent_low = latest.get("recent_low", 0)
         recent_volume = latest.get("recent_volume", 0)
         volume_ma20 = latest.get("volume_ma20", 0)
-        
+
         if volume_ma20 <= 0:
             return False
-        
+
         volume_ratio = recent_volume / volume_ma20
-        
+
         if direction == "long":
             price_near_high = recent_close >= recent_high * 0.98
             volume_surge = volume_ratio >= self._breakout_volume_factor
@@ -1375,18 +1374,18 @@ class TrendStrategy(PersistentStrategy):
     def _check_pullback_entry(self, symbol: str, direction: str, period_scores: List[Dict[str, Any]]) -> float:
         if len(period_scores) < 2:
             return 0
-        
+
         latest = period_scores[-1]["indicators"]
-        previous = period_scores[-2]["indicators"] if len(period_scores) >= 2 else latest
-        
+        period_scores[-2]["indicators"] if len(period_scores) >= 2 else latest
+
         recent_close = latest.get("recent_close", 0)
         ma20 = latest.get("ma20", 0)
-        
+
         if ma20 <= 0 or recent_close <= 0:
             return 0
-        
+
         pullback_score = 0
-        
+
         if direction == "long":
             if ma20 < recent_close:
                 distance_to_ma = (recent_close - ma20) / ma20
@@ -1397,10 +1396,10 @@ class TrendStrategy(PersistentStrategy):
                 distance_to_ma = (ma20 - recent_close) / ma20
                 if 0 < distance_to_ma < self._pullback_depth:
                     pullback_score = 1.0 - distance_to_ma / self._pullback_depth
-        
+
         return pullback_score
 
-    def _analyze_period_with_indicators(self, indicators: Dict[str, float], 
+    def _analyze_period_with_indicators(self, indicators: Dict[str, float],
                                          closes: np.ndarray = None,
                                          highs: np.ndarray = None,
                                          lows: np.ndarray = None) -> tuple:
@@ -1437,7 +1436,7 @@ class TrendStrategy(PersistentStrategy):
         bull_score = 0.0
         bear_score = 0.0
         max_score = 13.0
-        
+
         # 1. 均线排列 (+2)
         if ma20 > ma50 and recent_close > ma20:
             bull_score += 2
@@ -1447,13 +1446,13 @@ class TrendStrategy(PersistentStrategy):
             bull_score += 0.5
         elif recent_close < ma20:
             bear_score += 0.5
-        
+
         # 2. VWMA确认 (+1)
         if recent_close > vwma20 and vwma20 > vwma50:
             bull_score += 1
         elif recent_close < vwma20 and vwma20 < vwma50:
             bear_score += 1
-        
+
         # 3. 突破确认 (+2)
         if recent_high > 0 and recent_close >= recent_high * 0.98:
             bull_score += 2
@@ -1463,7 +1462,7 @@ class TrendStrategy(PersistentStrategy):
             bull_score += 1
         elif recent_low > 0 and recent_close <= recent_low * 1.01:
             bear_score += 1
-        
+
         # 4. 成交量确认 (+1)
         if volume_ma20 > 0:
             if recent_volume >= volume_ma20 * 1.5:
@@ -1476,13 +1475,13 @@ class TrendStrategy(PersistentStrategy):
                     bull_score += 0.5
                 else:
                     bear_score += 0.5
-        
+
         # 5. MACD方向 (+1)
         if macd > signal_line and histogram > 0:
             bull_score += 1
         elif macd < signal_line and histogram < 0:
             bear_score += 1
-        
+
         # 6. ADX趋势强度 (+1)
         if adx > self._adx_threshold:
             if plus_di > minus_di:
@@ -1494,7 +1493,7 @@ class TrendStrategy(PersistentStrategy):
                 bull_score += 0.5
             else:
                 bear_score += 0.5
-        
+
         # 7. RSI状态 (+1)
         if self._rsi_oversold < rsi < self._rsi_overbought:
             if rsi > 50:
@@ -1505,39 +1504,39 @@ class TrendStrategy(PersistentStrategy):
             bull_score += 0.5
         elif rsi >= self._rsi_overbought:
             bear_score += 0.5
-        
+
         # 8. MACD柱状图动量 (+1)
         hist_threshold = recent_close * 0.0003
         if histogram > hist_threshold:
             bull_score += 1
         elif histogram < -hist_threshold:
             bear_score += 1
-        
+
         # 9. DI差值 (+1)
         di_diff = abs(plus_di - minus_di)
         if plus_di > minus_di and di_diff > 5:
             bull_score += 1
         elif minus_di > plus_di and di_diff > 5:
             bear_score += 1
-        
+
         # 10. 背离检测 (+1) — 顶背离=做空加分，底背离=做多加分
         if self._divergence_detection and closes is not None and highs is not None and lows is not None:
             rsi_seq = None
             if len(closes) >= 14:
                 rsi_seq = np.array([self._calculate_rsi(closes[:i+1]) for i in range(14, len(closes))])
-            
+
             divergence = self._detect_divergence(closes, highs, lows, rsi_seq)
-            
+
             if divergence.get("rsi") == "bearish":
                 bear_score += 1  # 顶背离，做空信号增强
             elif divergence.get("rsi") == "bullish":
                 bull_score += 1  # 底背离，做多信号增强
-            
+
             if divergence.get("macd") == "bearish":
                 bear_score += 0.5
             elif divergence.get("macd") == "bullish":
                 bull_score += 0.5
-        
+
         # 11. 市场结构分析 (+1) — HH/HL=多头加分，LH/LL=空头加分
         if self._market_structure_enabled and highs is not None and lows is not None and closes is not None:
             structure = self._analyze_market_structure(highs, lows, closes)
@@ -1549,16 +1548,16 @@ class TrendStrategy(PersistentStrategy):
                 bear_score += 1
             elif structure == "downtrend":
                 bear_score += 0.7
-        
+
         threshold = max_score * 0.30  # P6-2: 从0.40降至0.30，激活更多趋势信号
-        
+
         if bull_score >= threshold and bull_score > bear_score:
             confidence = min(0.95, 0.40 + bull_score / max_score * 0.55)
             return "long", confidence
         elif bear_score >= threshold and bear_score > bull_score:
             confidence = min(0.95, 0.40 + bear_score / max_score * 0.55)
             return "short", confidence
-        
+
         return None, 0
 
     def _generate_clordid(self, symbol: str, direction: str, signal_type: str) -> str:
@@ -1586,13 +1585,13 @@ class TrendStrategy(PersistentStrategy):
 
         if self._adaptive_enabled:
             market_state = self._market_state.get(symbol, {"state": "unknown", "volatility": "normal"})
-            
+
             if market_state["state"] == "range" and market_state.get("confidence", 0) > 0.75:
                 logger.debug(f"Strong range market state, skipping trend signal for {symbol}")
                 return
-            
+
             timeframe = self.config["strategies"]["trend"]["timeframe"]
-            ind = self._indicator_cache.get(symbol, {}).get(timeframe, {})
+            ind = self._indicator_cache.get(symbol, {}).get(timeframe.upper(), {})
             # 修复：补充 evaluate_signal_quality 期望的所有字段（之前仅5个，缺失6个导致评分系统性偏低）
             relevant_close = ind.get("recent_close", 0)
             relevant_atr = ind.get("atr", 0)
@@ -1608,9 +1607,9 @@ class TrendStrategy(PersistentStrategy):
                 "stoch_d": ind.get("stoch_d", 50),
                 "atr_ratio": relevant_atr / max(relevant_close, 1) if relevant_close > 0 else 0,
             }
-            
+
             signal_quality = evaluate_signal_quality(indicators, market_state, direction)
-            
+
             adaptive_threshold = self._min_signal_quality
             # P1: 低波动/震荡市应提高门槛（趋势难形成），而非降低门槛
             if market_state.get("volatility") == "low":
@@ -1619,28 +1618,28 @@ class TrendStrategy(PersistentStrategy):
                 adaptive_threshold = min(0.32, self._min_signal_quality + 0.08)
             elif market_state.get("volatility") == "high":
                 adaptive_threshold = max(0.15, self._min_signal_quality - 0.05)  # 高波动更易形成趋势
-            
+
             if signal_quality < adaptive_threshold:
                 logger.debug(f"Signal quality {signal_quality:.2f} below threshold {adaptive_threshold:.2f} for {symbol}")
                 return
-            
+
             confidence = confidence * (0.8 + signal_quality * 0.2)
-        
+
         tier = get_currency_tier(symbol, self.config)
         tier_settings = self.config["currencies"][f"{tier}_settings"]
         leverage = tier_settings["leverage_max"]
-        
+
         # P0: 首仓杠杆上限检查——防止小账户使用过高杠杆（与加仓逻辑一致）
         abs_max_leverage = self.config.get("leverage_tiers", {}).get("absolute_max", 5)
         if leverage > abs_max_leverage:
             logger.warning(f"Trend {symbol}: leverage {leverage}x capped to absolute max {abs_max_leverage}x")
             leverage = abs_max_leverage
-        
+
         total_capital = self._get_effective_capital()
         trading_capital = total_capital * self.config["trading"]["trading_capital_ratio"]
         allocation = self._get_allocation()
         position_limit = tier_settings["position_limit"]
-        
+
         base_position = trading_capital * min(allocation, position_limit)
 
         # 注入空闲资金放大乘数（来自 AdaptiveController）
@@ -1657,28 +1656,28 @@ class TrendStrategy(PersistentStrategy):
             price_factor = 1.2
         elif tier == "tier3":
             price_factor = 1.4
-        
+
         base_position *= price_factor
-        
+
         if total_capital < 500:
             small_cap_multiplier = self._get_small_cap_multiplier(total_capital)
             base_position *= small_cap_multiplier
-        
+
         if self._adaptive_enabled:
             market_state = self._market_state.get(symbol, {"state": "range", "volatility": "normal", "volume_ratio": 1.0})
             base_position = calculate_adaptive_position_size(base_position, market_state, "trend")
-        
+
         # P33: 企业级凯利仓位调整（在静态自适应之上叠加数据驱动的凯利）
         base_position = self._calculate_kelly_position(base_position, symbol)
-        
+
         ticker = await self.okx_client.get_ticker_async(symbol)
         if not ticker:
             return
-        
+
         price = float(ticker["last"])
         atr = self._get_atr(symbol)
         init_ratio = self._initial_position_ratio if total_capital >= 1500 else min(1.0, self._initial_position_ratio * 1.5)
-        
+
         # P1-Fix: 波动率目标仓位 - 使用日ATR归一化仓位，控制目标日波动率1%
         daily_atr_pct = (atr * np.sqrt(24)) / price if price > 0 else 0  # 1H ATR转日ATR
         target_vol = 0.01  # 目标日波动1%
@@ -1692,7 +1691,7 @@ class TrendStrategy(PersistentStrategy):
             base_position = max_position_usdt
 
         quantity = base_position * init_ratio * leverage / price
-        
+
         # P0: 入场价格合理性检查 - 验证价格在近期K线范围内
         try:
             klines_1h = await self.okx_client.get_kline_async(symbol, "1H", limit=4)
@@ -1710,15 +1709,15 @@ class TrendStrategy(PersistentStrategy):
                     return
         except Exception:
             pass  # 数据获取失败时不阻塞，正常流程继续
-        
+
         # P0: quantity 有效性检查
         if quantity <= 0 or np.isnan(quantity) or np.isinf(quantity):
             logger.warning(f"Trend {symbol}: invalid quantity={quantity}, skipping")
             return
-        
+
         min_lot_size = self._safe_float((await self.okx_client.get_instrument_info_async(symbol) or {}).get("lotSz", "1"), 1.0)
         margin_needed_for_min_lot = price * min_lot_size / leverage
-        
+
         if base_position < margin_needed_for_min_lot:
             # 小账户适配：若 base_position 不足最小手数保证金，提升至最小手数所需金额
             # 但不超过策略可用资金的 80%，避免单仓占用全部资金
@@ -1735,7 +1734,7 @@ class TrendStrategy(PersistentStrategy):
             else:
                 logger.warning(f"Insufficient capital for trend {symbol}: need {margin_needed_for_min_lot:.2f} USDT, have {base_position:.2f} USDT. Skipping.")
                 return
-        
+
         # 追单铁则硬拦截（文档 5.2.3）：1.5×ATR 偏离 + 单根K线涨跌幅超限 → 拒绝追单，等待回踩/反弹
         pending_price = 0.0
         try:
@@ -1770,14 +1769,14 @@ class TrendStrategy(PersistentStrategy):
 
         stop_loss = self._calculate_stop_loss(symbol, price, direction, atr)
         take_profit = self._calculate_take_profit(symbol, price, direction, atr)
-        
+
         # P0: 验证止盈止损价格有效性（方向正确 + 不立即触发 + 符合最小距离）
         tp_sl_valid = validate_tp_sl_prices(price, direction, take_profit, stop_loss, price)
         if not tp_sl_valid.get("valid", False):
             logger.warning(f"Trend {symbol}: TP/SL validation failed for {direction} - "
                           f"errors={tp_sl_valid.get('errors', [])}")
             return
-        
+
         # 止盈覆盖手续费检查：预期收益必须 > 3倍手续费（从config读取，避免硬编码）
         taker_fee = self.config.get("trading", {}).get("taker_fee_rate", 0.0005)
         round_trip_fee = taker_fee * 2  # 开仓+平仓各一次
@@ -1790,7 +1789,7 @@ class TrendStrategy(PersistentStrategy):
         if expected_profit <= total_fee_cost * 1.5:
             logger.debug(f"Trend {symbol}: expected profit {expected_profit:.4f} <= 1.5x fee cost {total_fee_cost*1.5:.4f}, skipping")
             return
-        
+
         signal = Signal(
             symbol=symbol,
             strategy_name="trend",
@@ -1835,12 +1834,12 @@ class TrendStrategy(PersistentStrategy):
                 "timestamp": signal.timestamp.isoformat()
             }
         })
-        
+
         # 防止覆盖已有开仓
         if symbol in self._position_state and self._position_state[symbol].get("status") == "open":
             logger.warning(f"Skipping signal: {symbol} already has an open position")
             return
-        
+
         entry_time = datetime.now()
         position_record = {
             "direction": direction,
@@ -1873,7 +1872,7 @@ class TrendStrategy(PersistentStrategy):
         else:
             self._position_state[symbol] = position_record
             self._position_entry_times[symbol] = entry_time
-        
+
         self._last_signal_time[symbol] = datetime.now()
         self._record_metric("trend_signal_generated_total", 1.0, {"symbol": symbol, "direction": direction})
         self._record_metric("trend_signal_confidence", confidence, {"symbol": symbol, "direction": direction})
@@ -2047,7 +2046,7 @@ class TrendStrategy(PersistentStrategy):
 
     def _get_atr(self, symbol: str) -> float:
         for period in self._confirmation_periods:
-            indicators = self._indicator_cache.get(symbol, {}).get(period)
+            indicators = self._indicator_cache.get(symbol, {}).get(period.upper())
             if indicators:
                 return indicators.get("atr", 0.01)
         return 0.01
@@ -2055,38 +2054,38 @@ class TrendStrategy(PersistentStrategy):
     def _calculate_stop_loss(self, symbol: str, price: float, direction: str, atr: float) -> float:
         tier = get_currency_tier(symbol, self.config)
         precision = get_price_precision(symbol)
-        
+
         if atr > 0:
             sl_pct = (atr * self._atr_multiplier) / price
         else:
             sl_pct = self._false_break_threshold
-        
+
         sl_pct = max(self._false_break_threshold, sl_pct)
-        
+
         tier_settings = self.config["currencies"][f"{tier}_settings"]
         slippage = tier_settings.get("slippage", 0.001)
-        
+
         return calculate_stop_loss(price, direction, sl_pct, slippage, precision)
 
     def _calculate_take_profit(self, symbol: str, price: float, direction: str, atr: float) -> float:
         tier = get_currency_tier(symbol, self.config)
         precision = get_price_precision(symbol)
-        
+
         if tier == "tier1":
             trailing = self._trailing_stop_tier1
         elif tier == "tier2":
             trailing = self._trailing_stop_tier2
         else:
             trailing = self._trailing_stop_tier3
-        
+
         if atr > 0:
             tp_pct = (atr * 3) / price
         else:
             tp_pct = trailing * 5
-        
+
         tier_settings = self.config["currencies"][f"{tier}_settings"]
         slippage = tier_settings.get("slippage", 0.001)
-        
+
         return calculate_take_profit(price, direction, tp_pct, slippage, precision)
 
     async def _manage_positions(self):
@@ -2094,18 +2093,18 @@ class TrendStrategy(PersistentStrategy):
             state = self._position_state[symbol]
             if state["status"] != "open":
                 continue
-            
+
             ticker = await self.okx_client.get_ticker_async(symbol)
             if not ticker:
                 continue
-            
+
             current_price = float(ticker["last"])
             entry_price = state["entry_price"]
             direction = state["direction"]
-            
+
             profit = (current_price - entry_price) / entry_price if direction == "long" else (entry_price - current_price) / entry_price
             state["current_profit"] = profit
-            
+
             # P1-Fix: 统一止损比较 - 比较 adjusted_stop_loss 和 dynamic_stop_loss，取更严格的值
             adj_sl = state.get("adjusted_stop_loss")
             dyn_sl = state.get("dynamic_stop_loss")
@@ -2116,17 +2115,17 @@ class TrendStrategy(PersistentStrategy):
                     effective_stop = min(adj_sl, dyn_sl)
                 state["adjusted_stop_loss"] = effective_stop
                 state["dynamic_stop_loss"] = effective_stop
-            
+
             if not check_profit_protection(entry_price, current_price, direction, self._profit_protection_max_drawdown):
                 await self._close_position(symbol, force=True)
                 state["status"] = "closed"
                 logger.info(f"Trend profit protection triggered: {symbol}")
                 continue
-            
+
             await self._check_addition(symbol, current_price)
             await self._check_multiple_take_profit(symbol, current_price)
             await self._check_take_profit(symbol, current_price)
-            
+
             # P0-4: 双重触发协调 — 如果交易所侧已有活跃的条件止损单，跳过策略级止损检查
             # 防止策略级轮询和交易所条件单同时触发导致双重平仓
             if hasattr(self, "_conditional_order_manager") and self._conditional_order_manager:
@@ -2136,7 +2135,7 @@ class TrendStrategy(PersistentStrategy):
                     await self._check_stop_loss(symbol, current_price)
             else:
                 await self._check_stop_loss(symbol, current_price)
-            
+
             await self._check_trailing_stop(symbol, current_price)
             await self._check_trend_reversal(symbol, current_price)
             await self._check_time_exit(symbol, current_price)
@@ -2157,18 +2156,18 @@ class TrendStrategy(PersistentStrategy):
             return
         if state["additions"] >= self._max_additions:
             return
-        
+
         direction = state["direction"]
         entry_price = state["entry_price"]
         atr = state["atr"]
-        
+
         profit = (current_price - entry_price) / entry_price if direction == "long" else (entry_price - current_price) / entry_price
-        
+
         if profit < 0.01:
             return
-        
+
         atr_distance = atr / entry_price
-        
+
         if direction == "long" and current_price > entry_price * (1 + atr_distance * (state["additions"] + 1)):
             await self._add_position(symbol)
         elif direction == "short" and current_price < entry_price * (1 - atr_distance * (state["additions"] + 1)):
@@ -2224,7 +2223,7 @@ class TrendStrategy(PersistentStrategy):
                 f"{expected_total_value/total_capital:.2f}x > {leverage*0.8:.2f}x (80% of max {leverage}x)"
             )
             return
-        
+
         signal = Signal(
             symbol=symbol,
             strategy_name="trend",
@@ -2236,7 +2235,7 @@ class TrendStrategy(PersistentStrategy):
             confidence=0.6 + state["additions"] * 0.05,
             timestamp=datetime.now()
         )
-        
+
         self.redis_cache.publish_signal({
             "type": "signal",
             "data": {
@@ -2253,7 +2252,7 @@ class TrendStrategy(PersistentStrategy):
                 "timestamp": signal.timestamp.isoformat()
             }
         })
-        
+
         # Bug fix: 加仓后更新 entry_price 为加权平均成本
         old_entry = state["entry_price"]
         old_qty = state["current_quantity"]
@@ -2271,7 +2270,7 @@ class TrendStrategy(PersistentStrategy):
         new_stop_loss = self._calculate_stop_loss(symbol, state["entry_price"], direction, state["atr"])
         state["dynamic_stop_loss"] = new_stop_loss
         state["adjusted_stop_loss"] = new_stop_loss
-        
+
         logger.info(f"Trend addition: {direction} {symbol} @ {price:.4f}, qty: {add_quantity:.4f}, "
                     f"new_entry: {state['entry_price']:.4f}, additions: {state['additions']}, pyramid: {pyramid_factor:.2f}")
 
@@ -2279,24 +2278,24 @@ class TrendStrategy(PersistentStrategy):
         state = self._position_state[symbol]
         direction = state["direction"]
         entry_price = state["entry_price"]
-        
+
         if direction == "long":
             state["peak_price"] = max(state["peak_price"], current_price)
         else:
             state["trough_price"] = min(state["trough_price"], current_price)
-        
+
         profit = (current_price - entry_price) / entry_price if direction == "long" else (entry_price - current_price) / entry_price
-        
+
         for target in self._profit_targets:
             if profit >= target["threshold"] and state["profit_taken"] < target["threshold"]:
                 close_qty = state["current_quantity"] * target["close_ratio"]
-                
+
                 if close_qty > 0:
                     state["exit_reason"] = "take_profit"
                     await self._close_partial(symbol, close_qty, record_pnl=True)
                     state["current_quantity"] -= close_qty
                     state["profit_taken"] = target["threshold"]
-                    
+
                     if state["current_quantity"] <= 0:
                         state["status"] = "closed"
                         logger.info(f"Trend position fully closed via take profit: {symbol}")
@@ -2308,9 +2307,9 @@ class TrendStrategy(PersistentStrategy):
             return
         direction = state["direction"]
         entry_price = state["entry_price"]
-        
+
         profit = (current_price - entry_price) / entry_price if direction == "long" else (entry_price - current_price) / entry_price
-        
+
         if profit > 0:
             tier = get_currency_tier(symbol, self.config)
             if tier == "tier1":
@@ -2319,15 +2318,15 @@ class TrendStrategy(PersistentStrategy):
                 trailing = self._trailing_stop_tier2
             else:
                 trailing = self._trailing_stop_tier3
-            
+
             # P2: Chandelier Exit - 盈利>2%后启用更智能的追踪止损
             chandelier_stop = 0.0
             if self._chandelier_exit_enabled:
                 chandelier_stop = await self._calculate_chandelier_exit(symbol, direction, current_price)
-            
-            new_trailing_stop = calculate_trailing_stop(entry_price, current_price, direction, 
+
+            new_trailing_stop = calculate_trailing_stop(entry_price, current_price, direction,
                                                        trailing, self._trailing_stop_min)
-            
+
             # 使用Chandelier Exit和传统追踪止损中更优的（更能保护利润的）
             if chandelier_stop > 0:
                 if direction == "long":
@@ -2336,7 +2335,7 @@ class TrendStrategy(PersistentStrategy):
                     effective_stop = min(new_trailing_stop, chandelier_stop)
             else:
                 effective_stop = new_trailing_stop
-            
+
             if direction == "long":
                 if effective_stop > state.get("dynamic_stop_loss", entry_price * (1 - trailing)):
                     state["dynamic_stop_loss"] = effective_stop
@@ -2643,7 +2642,7 @@ class TrendStrategy(PersistentStrategy):
         if lockout and datetime.now() < lockout:
             return
 
-        direction = state["direction"]
+        state["direction"]
         atr = state.get("atr", 0)
         entry_price = state["entry_price"]
         if atr <= 0 or entry_price <= 0:
@@ -2779,14 +2778,14 @@ class TrendStrategy(PersistentStrategy):
         tier = get_currency_tier(symbol, self.config)
         tier_settings = self.config["currencies"][f"{tier}_settings"]
         leverage = tier_settings["leverage_max"]
-        
+
         ticker = await self.okx_client.get_ticker_async(symbol)
         if not ticker:
             return
-        
+
         price = float(ticker["last"])
         direction = self._position_state[symbol]["direction"]
-        
+
         close_direction = "sell" if direction == "long" else "buy"
 
         state = self._position_state[symbol]
@@ -2826,7 +2825,7 @@ class TrendStrategy(PersistentStrategy):
             confidence=0.9,
             timestamp=datetime.now()
         )
-        
+
         self.redis_cache.publish_signal({
             "type": "signal",
             "data": {
@@ -2870,18 +2869,18 @@ class TrendStrategy(PersistentStrategy):
         # P0: 保留 "reversed" 状态，不覆盖为 "closed"，以便 get_stats 区分正常平仓和反转平仓
         if state.get("status") != "reversed":
             state["status"] = "closed"
-        
+
         pnl = state.get("current_profit", 0) * state.get("current_quantity", 0) * state.get("entry_price", 0)
         self._update_trend_performance(pnl)
-        
+
         # 清理状态：移除入场时间记录
         if symbol in self._position_entry_times:
             del self._position_entry_times[symbol]
-    
+
     def get_stats(self) -> Dict[str, Any]:
         open_positions = sum(1 for p in self._position_state.values() if p["status"] == "open")
         total_additions = sum(p.get("additions", 0) for p in self._position_state.values())
-        
+
         return {
             "strategy": "trend",
             "is_enabled": self._enabled,
@@ -2924,7 +2923,7 @@ class TrendStrategy(PersistentStrategy):
             confidences = []
 
             for period in periods:
-                indicators = self._indicator_cache.get(symbol, {}).get(period)
+                indicators = self._indicator_cache.get(symbol, {}).get(period.upper())
                 if not indicators:
                     continue
 
@@ -3087,7 +3086,7 @@ class TrendStrategy(PersistentStrategy):
                 return 0.0
 
             profit = state.get("current_profit", 0)
-            
+
             # 盈利 > 阈值才启用Chandelier Exit（避免过早触发）
             if profit < self._chandelier_profit_threshold:
                 return 0.0
@@ -3238,7 +3237,7 @@ class TrendStrategy(PersistentStrategy):
 
             scores = []
             for period in self._confirmation_periods:
-                ind = indicators.get(period)
+                ind = indicators.get(period.upper())
                 if not ind:
                     continue
 
@@ -3420,7 +3419,7 @@ class TrendStrategy(PersistentStrategy):
 
             indicators = {}
             for period in self._confirmation_periods:
-                ind = self._indicator_cache.get(symbol, {}).get(period)
+                ind = self._indicator_cache.get(symbol, {}).get(period.upper())
                 if ind:
                     indicators = ind
                     break
@@ -3559,7 +3558,7 @@ class TrendStrategy(PersistentStrategy):
             max_adx = 0.0
             has_cache = False
             for period in self._confirmation_periods:
-                indicators = self._indicator_cache.get(symbol, {}).get(period)
+                indicators = self._indicator_cache.get(symbol, {}).get(period.upper())
                 if indicators:
                     has_cache = True
                     adx = indicators.get("adx", 0)
@@ -3668,7 +3667,7 @@ class TrendStrategy(PersistentStrategy):
                 try:
                     adx = 0
                     for period in self._confirmation_periods:
-                        indicators = self._indicator_cache.get(symbol, {}).get(period)
+                        indicators = self._indicator_cache.get(symbol, {}).get(period.upper())
                         if indicators:
                             adx = indicators.get("adx", 0)
                             break

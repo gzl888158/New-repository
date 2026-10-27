@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from utils.helpers import safe_float, safe_finite  # noqa: F401  唯一源（eval.__init__ 仍可 re-export）
+
 
 def safe_int(value: Any, default: int = 0) -> int:
     """安全 int 转换：None/非法值回退到 default（含 bool 与 float 降级）。"""
@@ -21,30 +23,6 @@ def safe_int(value: Any, default: int = 0) -> int:
             return int(float(value))
         except (TypeError, ValueError):
             return default
-
-
-def safe_float(value: Any, default: float = 0.0) -> float:
-    """安全 float 转换：None/NaN/Inf/非法值回退到 default。"""
-    try:
-        if value is None:
-            return default
-        v = float(value)
-    except (TypeError, ValueError):
-        return default
-    if v != v or v in (float("inf"), float("-inf")):
-        return default
-    return v
-
-
-def safe_finite(value: Any, default: float = 0.0) -> float:
-    """安全有限浮点数：NaN/Inf 回退到 default，确保 JSON 可序列化。"""
-    try:
-        v = float(value) if value is not None else default
-    except (TypeError, ValueError):
-        return default
-    if v != v or v in (float("inf"), float("-inf")):  # NaN check: v != v
-        return default
-    return v
 
 
 def safe_div(numerator: float, denominator: float, default: float = 0.0) -> float:

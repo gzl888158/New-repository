@@ -77,6 +77,7 @@ class TrendStrategyBase(StrategyBase):
         self._vol_breakout_filter = VolatilityBreakoutFilter(config)
 
         self._running = False
+        self._lifecycle_lock = asyncio.Lock()
         self._monitor_task: Optional[asyncio.Task] = None
         self._save_task: Optional[asyncio.Task] = None
 
@@ -428,45 +429,56 @@ class TrendStrategyBase(StrategyBase):
         if not self._enabled:
             logger.info(f"[{self._strategy_name}] 策略已禁用，跳过启动")
             return
-        logger.info(f"[{self._strategy_name}] 启动中...")
-        try:
-            await self.load_state_async()
-        except Exception as e:
-            logger.warning(f"[{self._strategy_name}] 状态加载失败，使用默认状态: {e}")
+        async with self._lifecycle_lock:
+            if self._running:
+                return
+            logger.info(f"[{self._strategy_name}] 启动中...")
+            try:
+                await self.load_state_async()
+            except Exception as e:
+                logger.warning(f"[{self._strategy_name}] 状态加载失败，使用默认状态: {e}")
 
-        self._running = True
-        self._monitor_task = asyncio.create_task(self._monitor_loop())
-        self._save_task = asyncio.create_task(self.periodic_save_loop())
+            self._running = True
+            self._monitor_task = asyncio.create_task(self._monitor_loop())
+            self._save_task = asyncio.create_task(self.periodic_save_loop())
 
     async def stop(self):
-        self._running = False
-        for task in (self._monitor_task, self._save_task):
-            if task and not task.done():
-                task.cancel()
-        # 取消后等待任务退出，确保最终状态被保存
-        for task in (self._monitor_task, self._save_task):
+        async with self._lifecycle_lock:
+            if not self._running and self._monitor_task is None and self._save_task is None:
+                return
+            self._running = False
+            monitor_task = self._monitor_task
+            save_task = self._save_task
+            for task in (monitor_task, save_task):
+                if task and not task.done():
+                    task.cancel()
+            self._monitor_task = None
+            self._save_task = None
+        # await tasks outside lock to avoid holding it during suspension
+        for task in (monitor_task, save_task):
             if task:
                 try:
                     await task
                 except (asyncio.CancelledError, Exception):
                     pass
-        self._monitor_task = None
-        self._save_task = None
         await self.save_state_async()
         logger.info(f"[{self._strategy_name}] 已停止")
 
     async def pause(self):
-        self._running = False
-        if self._monitor_task and not self._monitor_task.done():
-            self._monitor_task.cancel()
-        self._monitor_task = None
+        async with self._lifecycle_lock:
+            self._running = False
+            if self._monitor_task and not self._monitor_task.done():
+                self._monitor_task.cancel()
+            self._monitor_task = None
         logger.info(f"[{self._strategy_name}] 已暂停")
 
     async def resume(self):
         if self._enabled:
-            self._running = True
-            if not self._monitor_task or self._monitor_task.done():
-                self._monitor_task = asyncio.create_task(self._monitor_loop())
+            async with self._lifecycle_lock:
+                if not self._running:
+                    self._running = True
+                    if not self._monitor_task or self._monitor_task.done():
+                        self._monitor_task = asyncio.create_task(self._monitor_loop())
         logger.info(f"[{self._strategy_name}] 已恢复")
 
     def get_health(self) -> Dict[str, Any]:

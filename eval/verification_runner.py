@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
-from eval._base import safe_float, safe_int, safe_div, safe_finite
+from eval._base import safe_float, safe_div, safe_finite
 from core.trade_journal import TradeJournal
 from analysis.historical_analyzer import HistoricalAnalyzer
 from analysis.strategy_optimizer import StrategyOptimizer
@@ -810,7 +810,6 @@ class VerificationRunner:
         return all(checks)
 
 if __name__ == "__main__":
-    import json
 
     config = {}
     runner = VerificationRunner(config)

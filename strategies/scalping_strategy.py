@@ -1,6 +1,7 @@
 """超短线剥头皮策略：基于 RSI/随机指标/MACD 等指标捕捉短期价格波动，快进快出并带移动止损。"""
 import asyncio
 import math
+import threading
 import time
 import numpy as np
 from collections import deque
@@ -8,11 +9,38 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
-from core.models import Signal, TickData, Position
+from core.models import Signal
 from configs.settings import get_currency_tier
-from utils.helpers import calculate_take_profit, calculate_stop_loss, validate_tp_sl_prices, calculate_risk_reward_ratio, calculate_trailing_stop, calculate_scaled_take_profit, adjust_stop_loss_for_volatility, check_profit_protection, calculate_partial_close_quantity, detect_market_state, calculate_adaptive_position_size, adjust_signal_thresholds, evaluate_signal_quality, get_price_precision, map_market_state_to_regime
+from utils.helpers import calculate_take_profit, calculate_stop_loss, validate_tp_sl_prices, calculate_risk_reward_ratio, calculate_trailing_stop, calculate_scaled_take_profit, adjust_stop_loss_for_volatility, check_profit_protection, detect_market_state, calculate_adaptive_position_size, adjust_signal_thresholds, evaluate_signal_quality, get_price_precision, map_market_state_to_regime
 from utils.state_persistence import PersistentStrategy
 from risk.dynamic_allocator import AdaptiveKelly
+
+def _build_scalping_symbols(config: Dict[str, Any]) -> List[str]:
+    """构建剥头皮交易池（tier 过滤 + 剔除清单）。
+
+    - 小账户(<2000 USDT)跳过 tier1：BTC/ETH 最小下单保证金约 154 USDT，远超单仓额度，
+      剥头皮这类频繁小单策略聚焦 tier2/tier3 低价币（阈值与 signal_processor 一致）；
+    - scalping_exclude_symbols：盘口深度贴近阈值的薄币（如 ARB ~164U bid5）会结构性
+      触发流动性/强度门槛拦截，从剥头皮池剔除（不影响 grid/trend）。
+    """
+    total_capital = float(config.get("trading", {}).get("total_capital", 0) or 0)
+    btc_min_equity = float(config.get("trading", {}).get("high_value_equity_threshold", 2000.0) or 2000.0)
+    skip_high_value = 0 < total_capital < btc_min_equity
+    excl = {
+        str(s).strip().upper().replace("-USDT-SWAP", "")
+        for s in (config.get("currencies", {}).get("scalping_exclude_symbols") or [])
+    }
+    symbols: List[str] = []
+    for tier in ("tier1", "tier2", "tier3"):
+        if skip_high_value and tier == "tier1":
+            continue
+        for base in config["currencies"][f"{tier}_symbols"]:
+            if base.upper() in excl:
+                continue
+            # 剥头皮策略使用合约格式
+            symbols.append(f"{base}-USDT-SWAP")
+    return symbols
+
 
 class ScalpingStrategy(PersistentStrategy):
     def __init__(self, config: Dict[str, Any], okx_client, redis_cache):
@@ -20,7 +48,7 @@ class ScalpingStrategy(PersistentStrategy):
         self.config = config
         self.okx_client = okx_client
         self.redis_cache = redis_cache
-        
+
         self._enabled = config["strategies"]["scalping"]["enabled"]
         self._run_hours_start = config["strategies"]["scalping"]["run_hours_start"]
         self._run_hours_end = config["strategies"]["scalping"]["run_hours_end"]
@@ -33,7 +61,7 @@ class ScalpingStrategy(PersistentStrategy):
         self._profit_target_min = config["strategies"]["scalping"]["profit_target_min"]
         self._profit_target_max = config["strategies"]["scalping"]["profit_target_max"]
         self._stop_loss = config["strategies"]["scalping"]["stop_loss"]
-        
+
         self._rsi_period = config["strategies"]["scalping"].get("rsi_period", 14)
         self._rsi_overbought = config["strategies"]["scalping"].get("rsi_overbought", 70)
         self._rsi_oversold = config["strategies"]["scalping"].get("rsi_oversold", 30)
@@ -41,23 +69,23 @@ class ScalpingStrategy(PersistentStrategy):
         self._stoch_smooth = 3
         self._vwap_period = 60
         self._trailing_stop_activation = config["strategies"]["scalping"].get("trailing_stop_activation", 0.5)
-        
+
         self._macd_fast = config["strategies"]["scalping"].get("macd_fast", 12)
         self._macd_slow = config["strategies"]["scalping"].get("macd_slow", 26)
         self._macd_signal = config["strategies"]["scalping"].get("macd_signal", 9)
         self._bb_period = config["strategies"]["scalping"].get("bb_period", 20)
         self._bb_std = config["strategies"]["scalping"].get("bb_std", 2.0)
         self._atr_period = config["strategies"]["scalping"].get("atr_period", 14)
-        
+
         self._min_quantity_threshold = 0.0001
         self._volume_spike_factor = 3.0
         self._order_book_depth_check = 5
         self._volume_delta_threshold = config["strategies"]["scalping"].get("volume_delta_threshold", 0.3)
-        
+
         self._aggressive_mode = config["strategies"]["scalping"].get("aggressive_mode", False)
         self._max_positions = config["strategies"]["scalping"].get("max_positions", 3)
         self._position_sizing_mode = config["strategies"]["scalping"].get("position_sizing_mode", "fixed")
-        
+
         self._profit_taking_levels = config["strategies"]["scalping"].get("profit_taking_levels", [
             {"threshold": 0.003, "close_ratio": 0.3},
             {"threshold": 0.006, "close_ratio": 0.3},
@@ -67,7 +95,7 @@ class ScalpingStrategy(PersistentStrategy):
         self._trailing_stop_min = config["strategies"]["scalping"].get("trailing_stop_min", 0.003)
         self._volatility_adaptive_sl = config["strategies"]["scalping"].get("volatility_adaptive_sl", True)
         self._profit_protection_max_drawdown = config["strategies"]["scalping"].get("profit_protection_max_drawdown", 0.5)
-        
+
         # P0: 硬性最大止损比例 - 防止ATR扩大时止损反向变宽导致巨亏（如AVAX单笔-12.7USDT）
         self._max_stop_loss_pct = config["strategies"]["scalping"].get("max_stop_loss_pct", 0.025)
         # P0: 单笔最大亏损USDT硬限制 - 基于总资金动态计算，保护账户安全
@@ -76,6 +104,7 @@ class ScalpingStrategy(PersistentStrategy):
         self._max_daily_trades = config["strategies"]["scalping"].get("max_daily_trades", 20)
         self._daily_trade_count = 0
         self._daily_trade_reset_date = None
+        self._daily_trade_lock = threading.Lock()  # P3: 保护日内交易计数跨回调并发访问
 
         # === 生产级 v2.0 参数 ===
         # 移动止损
@@ -104,7 +133,7 @@ class ScalpingStrategy(PersistentStrategy):
         self._tp3_trailing_pct = config["strategies"]["scalping"].get("tp3_trailing_pct", 0.02)
         # 波动率尖峰后锁仓
         self._volatility_lockout_until: Dict[str, datetime] = {}
-        
+
         self._adaptive_enabled = config["strategies"]["scalping"].get("adaptive_enabled", True)
         self._min_signal_quality = config["strategies"]["scalping"].get("min_signal_quality", 0.35)  # R84: 0.50→0.35
         self._market_state_lookback = config["strategies"]["scalping"].get("market_state_lookback", 20)
@@ -120,7 +149,7 @@ class ScalpingStrategy(PersistentStrategy):
         self._risk_lock_quality_boost = config["strategies"]["scalping"].get("risk_lock_quality_boost", 0.10)
         # 企业级增强：过滤理由本地计数（get_health 暴露 + MetricsPipeline 埋点）
         self._filter_stats: Dict[str, int] = {}
-        
+
         self._signal_types_enabled = config["strategies"]["scalping"].get("signal_types", ["momentum", "mean_reversion", "breakout", "range"])
         self._auto_select_signal_type = config["strategies"]["scalping"].get("auto_select_signal_type", True)
         self._signal_type_performance: Dict[str, Dict[str, Any]] = {
@@ -133,12 +162,12 @@ class ScalpingStrategy(PersistentStrategy):
         self._position_signal_type: Dict[str, str] = {}
         # ADX 趋势确认：每 symbol 的 DX 历史缓存，用于 Wilder 平滑（修复原 adx=dx 单根K线噪声）
         self._dx_history: Dict[str, List[float]] = {}
-        
+
         self._mean_reversion_rsi_oversold = config["strategies"]["scalping"].get("mr_rsi_oversold", 30)
         self._mean_reversion_rsi_overbought = config["strategies"]["scalping"].get("mr_rsi_overbought", 70)
         self._mean_reversion_bb_threshold = config["strategies"]["scalping"].get("mr_bb_threshold", 0.15)
         self._range_scalp_threshold = config["strategies"]["scalping"].get("range_scalp_threshold", 0.7)
-        
+
         self._base_thresholds = {
             "rsi_overbought": self._rsi_overbought,
             "rsi_oversold": self._rsi_oversold,
@@ -147,10 +176,10 @@ class ScalpingStrategy(PersistentStrategy):
             "profit_target_min": self._profit_target_min,
             "stop_loss": self._stop_loss
         }
-        
+
         self._market_state: Dict[str, Dict[str, Any]] = {}
         self._adjusted_thresholds: Dict[str, Dict[str, float]] = {}
-        
+
         self._is_active = False
         self._positions: Dict[str, Dict[str, Any]] = {}
         # ghost_close 专项 Phase 2: 待确认开仓意图（成交回执驱动仓位写入）
@@ -162,7 +191,7 @@ class ScalpingStrategy(PersistentStrategy):
         self._last_klines: Dict[str, Dict[str, List[Dict[str, float]]]] = {}
         self._vwap_cache: Dict[str, float] = {}
         self._momentum_cache: Dict[str, Dict[str, float]] = {}
-        
+
         self._signal_cooldown: Dict[str, datetime] = {}
         self._breakout_levels: Dict[str, Dict[str, float]] = {}
 
@@ -172,27 +201,16 @@ class ScalpingStrategy(PersistentStrategy):
         # 缓存清理周期（秒）
         self._cache_cleanup_interval = 300  # 每5分钟清理一次过期缓存
         self._last_cache_cleanup = 0.0
-        
-        self._scalping_symbols = []
-        # 小账户(<2000 USDT)下 tier1(BTC/ETH) 最小下单保证金过高(约154 USDT)远超单仓额度，
-        # 剥头皮这类频繁小单策略跳过 tier1，聚焦 tier2/tier3 低价币（阈值与 signal_processor 一致）
-        _total_capital = float(config.get("trading", {}).get("total_capital", 0) or 0)
-        _btc_min_equity = float(config.get("trading", {}).get("high_value_equity_threshold", 2000.0) or 2000.0)
-        _skip_high_value = _total_capital > 0 and _total_capital < _btc_min_equity
-        for tier in ["tier1", "tier2", "tier3"]:
-            if _skip_high_value and tier == "tier1":
-                continue
-            for base in config["currencies"][f"{tier}_symbols"]:
-                # 剥头皮策略使用合约格式
-                self._scalping_symbols.append(f"{base}-USDT-SWAP")
-        
+
+        self._scalping_symbols = _build_scalping_symbols(config)
+
         self._ticker_cache: Dict[str, Dict[str, float]] = {}
         self._ticker_cache_time: Dict[str, datetime] = {}
         self._position_verify_cache: Dict[str, tuple] = {}  # {symbol:direction: (timestamp, result)}
         self._kline_update_interval = 60
         self._last_kline_update = datetime.now() - timedelta(seconds=60)
         self._indicators_dirty = True  # 标记指标是否需要重新计算（K线更新后置True）
-        
+
         self._daily_pnl = 0.0
         self._daily_start_equity = 0.0
         self._max_daily_equity = 0.0
@@ -390,13 +408,22 @@ class ScalpingStrategy(PersistentStrategy):
         applied = []
         for key, value in params.items():
             # 更新config
-            if key in self.config["strategies"].get("scalping", {}):
-                self.config["strategies"]["scalping"][key] = value
-                # 同名属性（前缀_）
-                attr_name = f"_{key}"
-                if hasattr(self, attr_name):
-                    setattr(self, attr_name, value)
-                applied.append(key)
+            strategy_config = self.config["strategies"].get("scalping", {})
+            if key not in strategy_config:
+                continue
+
+            attr_name = f"_{key}"
+            config_changed = strategy_config[key] != value
+            attribute_changed = (
+                hasattr(self, attr_name) and getattr(self, attr_name) != value
+            )
+            if not config_changed and not attribute_changed:
+                continue
+
+            strategy_config[key] = value
+            if hasattr(self, attr_name):
+                setattr(self, attr_name, value)
+            applied.append(key)
         if applied:
             logger.info(f"Scalping strategy params hot-updated: {applied}")
         return applied
@@ -454,14 +481,14 @@ class ScalpingStrategy(PersistentStrategy):
         now = datetime.now()
         if symbol in self._ticker_cache and (now - self._ticker_cache_time[symbol]).total_seconds() < 2:
             return self._ticker_cache[symbol]
-        
+
         ticker = await self.okx_client.get_ticker_async(symbol)
         if ticker:
             self._ticker_cache[symbol] = ticker
             self._ticker_cache_time[symbol] = now
-        
+
         return ticker
-    
+
     async def _verify_exchange_position(self, symbol: str, direction: str) -> bool:
         """验证交易所是否实际持有该方向的持仓，用于防止幽灵仓位
         
@@ -473,7 +500,7 @@ class ScalpingStrategy(PersistentStrategy):
             cached_time, cached_result = self._position_verify_cache[cache_key]
             if now - cached_time < 1.5:  # 1.5秒缓存（缩短TTL防止幽灵仓位竞态）
                 return cached_result
-        
+
         try:
             positions = await self.okx_client.get_positions_async()
             found = False
@@ -488,7 +515,7 @@ class ScalpingStrategy(PersistentStrategy):
             logger.error(f"Failed to verify exchange position for {symbol}: {e}")
             # 查询失败时保守处理：返回False，不冒51169风险
             return False
-    
+
     def _invalidate_position_cache(self, symbol: str, direction: str = None):
         """平仓后立即失效缓存，防止幽灵仓位"""
         if direction:
@@ -498,7 +525,7 @@ class ScalpingStrategy(PersistentStrategy):
             keys_to_remove = [k for k in self._position_verify_cache if k.startswith(f"{symbol}:")]
             for k in keys_to_remove:
                 self._position_verify_cache.pop(k, None)
-    
+
     async def verify_exchange_positions(self) -> Dict[str, Any]:
         """P22: 状态无漂移 - 校验本地self._positions与交易所真实仓位一致性
         
@@ -514,10 +541,10 @@ class ScalpingStrategy(PersistentStrategy):
                 positions = position_provider()
             if not positions:
                 positions = await self.okx_client.get_positions_async()
-            
+
             if not positions:
                 positions = []
-            
+
             # 构建交易所仓位映射 {symbol: {direction: quantity}}
             exchange_positions: Dict[str, Dict[str, float]] = {}
             for pos_data in positions:
@@ -527,15 +554,15 @@ class ScalpingStrategy(PersistentStrategy):
                         exchange_positions.setdefault(pos.symbol, {})[pos.side] = abs(pos.quantity)
                 except Exception:
                     continue
-            
+
             # 校验本地self._positions中标记为"open"的仓位
             for symbol, local_pos in list(self._positions.items()):
                 if local_pos.get("status") != "open":
                     continue
-                
+
                 direction = local_pos.get("direction", "")
                 exchange_qty = exchange_positions.get(symbol, {}).get(direction, 0)
-                
+
                 if exchange_qty <= 0:
                     # 交易所不存在该仓位 → 幽灵仓位，清理
                     logger.warning(
@@ -552,7 +579,7 @@ class ScalpingStrategy(PersistentStrategy):
                         "direction": direction,
                         "local_qty": local_pos.get("quantity", 0),
                     })
-            
+
             # 清理超时未更新的"open"仓位（超过24小时无活动的视为幽灵）
             stale_threshold = time.time() - 86400
             for symbol, local_pos in list(self._positions.items()):
@@ -632,7 +659,7 @@ class ScalpingStrategy(PersistentStrategy):
         except Exception as e:
             logger.debug(f"P22: Scalping position verification error: {e}")
             return {"drifted": False, "corrections": [], "exchange_positions": []}
-    
+
     async def _monitor_loop(self):
         _metrics_export_counter = 0
         try:
@@ -696,13 +723,13 @@ class ScalpingStrategy(PersistentStrategy):
             klines_1m = self._last_klines.get(symbol, {}).get("1m", [])
             klines_5m = self._last_klines.get(symbol, {}).get("5m", [])
             klines_15m = self._last_klines.get(symbol, {}).get("15m", [])
-            
+
             if len(klines_1m) >= max(self._rsi_period, self._macd_slow, self._bb_period, self._atr_period) + 1:
                 closes_1m = np.array([float(k[4]) for k in klines_1m])
                 highs_1m = np.array([float(k[2]) for k in klines_1m])
                 lows_1m = np.array([float(k[3]) for k in klines_1m])
                 volumes_1m = np.array([float(k[5]) for k in klines_1m])
-                
+
                 rsi_1m = self._calculate_rsi(closes_1m)
                 stoch_1m = self._calculate_stochastic(closes_1m)
                 vwap_1m = self._calculate_vwap(klines_1m)
@@ -712,13 +739,13 @@ class ScalpingStrategy(PersistentStrategy):
                 atr_1m = self._calculate_atr(highs_1m, lows_1m, closes_1m)
                 volume_spike = self._detect_volume_spike(volumes_1m)
                 price_action_patterns = self._detect_price_action_patterns(klines_1m[:5])
-                
+
                 rsi_values = [self._calculate_rsi(closes_1m[i:i+self._rsi_period]) for i in range(len(closes_1m) - self._rsi_period + 1)]
                 divergence = self._detect_rsi_divergence(klines_1m, rsi_values)
                 trendline_break_long = self._detect_trendline_break(klines_1m, "long")
                 trendline_break_short = self._detect_trendline_break(klines_1m, "short")
                 volume_profile = self._check_volume_profile(klines_1m)
-                
+
                 self._momentum_cache[symbol] = {
                     "rsi_1m": rsi_1m,
                     "stoch_1m": stoch_1m,
@@ -740,17 +767,17 @@ class ScalpingStrategy(PersistentStrategy):
                     "support_zones": volume_profile["support_zones"],
                     "resistance_zones": volume_profile["resistance_zones"]
                 }
-            
+
             if len(klines_5m) >= max(self._rsi_period, self._macd_slow, self._bb_period) + 1:
                 closes_5m = np.array([float(k[4]) for k in klines_5m])
                 highs_5m = np.array([float(k[2]) for k in klines_5m])
                 lows_5m = np.array([float(k[3]) for k in klines_5m])
-                
+
                 rsi_5m = self._calculate_rsi(closes_5m)
                 macd_5m, macd_signal_5m, _ = self._calculate_macd(closes_5m)
                 bb_upper_5m, bb_middle_5m, bb_lower_5m = self._calculate_bollinger_bands(closes_5m)
                 atr_5m = self._calculate_atr(highs_5m, lows_5m, closes_5m)
-                
+
                 if symbol in self._momentum_cache:
                     self._momentum_cache[symbol]["rsi_5m"] = rsi_5m
                     self._momentum_cache[symbol]["macd_5m"] = macd_5m
@@ -759,97 +786,97 @@ class ScalpingStrategy(PersistentStrategy):
                     self._momentum_cache[symbol]["bb_middle_5m"] = bb_middle_5m
                     self._momentum_cache[symbol]["bb_lower_5m"] = bb_lower_5m
                     self._momentum_cache[symbol]["atr_5m"] = atr_5m
-            
+
             if len(klines_15m) >= self._rsi_period + 1:
                 closes_15m = np.array([float(k[4]) for k in klines_15m])
                 rsi_15m = self._calculate_rsi(closes_15m)
-                
+
                 if symbol in self._momentum_cache:
                     self._momentum_cache[symbol]["rsi_15m"] = rsi_15m
 
     async def _update_market_state(self):
         for symbol in self._scalping_symbols:
             klines_1m = self._last_klines.get(symbol, {}).get("1m", [])
-            
+
             if len(klines_1m) >= self._market_state_lookback:
                 prices = [float(k[4]) for k in klines_1m[-self._market_state_lookback:]]
                 volumes = [float(k[5]) for k in klines_1m[-self._market_state_lookback:]]
-                
+
                 atr = self._get_atr(symbol)
-                
+
                 market_state = detect_market_state(prices, volumes, atr, self._market_state_lookback)
                 self._market_state[symbol] = market_state
-                
+
                 adjusted_thresholds = adjust_signal_thresholds(self._base_thresholds, market_state)
                 self._adjusted_thresholds[symbol] = adjusted_thresholds
 
     def _calculate_rsi(self, prices: np.ndarray) -> float:
         if len(prices) < self._rsi_period + 1:
             return 50
-        
+
         if np.any(np.isnan(prices)) or np.any(np.isinf(prices)):
             return 50
-        
+
         deltas = np.diff(prices)
         gains = deltas.copy()
         losses = deltas.copy()
-        
+
         gains[gains < 0] = 0
         losses[losses > 0] = 0
         losses = abs(losses)
-        
+
         avg_gain = np.mean(gains[-self._rsi_period:])
         avg_loss = np.mean(losses[-self._rsi_period:])
-        
+
         if np.isnan(avg_gain) or np.isinf(avg_gain):
             avg_gain = 0
         if np.isnan(avg_loss) or np.isinf(avg_loss):
             avg_loss = 0
-        
+
         if avg_loss == 0:
             return 100
         if avg_gain == 0:
             return 0
-        
+
         rs = avg_gain / avg_loss
         if np.isnan(rs) or np.isinf(rs):
             return 50
-        
+
         rsi = 100 - (100 / (1 + rs))
-        
+
         return max(0, min(100, rsi))
 
     def _calculate_stochastic(self, prices: np.ndarray) -> float:
         if len(prices) < self._stoch_period:
             return 50
-        
+
         if np.any(np.isnan(prices)) or np.any(np.isinf(prices)):
             return 50
-        
+
         recent_prices = prices[-self._stoch_period:]
         lowest_low = np.min(recent_prices)
         highest_high = np.max(recent_prices)
-        
+
         if np.isnan(lowest_low) or np.isinf(lowest_low) or np.isnan(highest_high) or np.isinf(highest_high):
             return 50
-        
+
         if highest_high == lowest_low:
             return 50
-        
+
         k = ((prices[-1] - lowest_low) / (highest_high - lowest_low)) * 100
-        
+
         if np.isnan(k) or np.isinf(k):
             return 50
-        
+
         return max(0, min(100, k))
 
     def _calculate_macd(self, prices: np.ndarray):
         if len(prices) < self._macd_slow:
             return 0, 0, 0
-        
+
         if np.any(np.isnan(prices)) or np.any(np.isinf(prices)):
             return 0, 0, 0
-        
+
         ema_fast = self._calculate_ema(prices, self._macd_fast)
         ema_slow = self._calculate_ema(prices, self._macd_slow)
 
@@ -869,68 +896,68 @@ class ScalpingStrategy(PersistentStrategy):
         buf.append(macd_value)
         if len(buf) > self._macd_signal * 3:
             buf.pop(0)
-        
+
         macd = macd_value
         if len(buf) >= self._macd_signal:
             recent = buf[-self._macd_signal:]
             macd_signal = self._calculate_ema(recent, self._macd_signal)
         else:
             macd_signal = macd_value  # 数据不足时信号线=MACD线，柱状图为0
-        
+
         macd_hist = macd - macd_signal
-        
+
         if np.isnan(macd) or np.isinf(macd):
             macd = 0
         if np.isnan(macd_signal) or np.isinf(macd_signal):
             macd_signal = 0
         if np.isnan(macd_hist) or np.isinf(macd_hist):
             macd_hist = 0
-        
+
         return macd, macd_signal, macd_hist
 
     def _calculate_ema(self, prices, period: int) -> float:
         if np.isscalar(prices):
             return float(prices)
-        
+
         if not isinstance(prices, np.ndarray):
             prices = np.array(prices)
-        
+
         if len(prices) < period:
             # 不足period时返回NaN，让上层降级处理，避免ema_fast-ema_slow始终为0
             return float('nan')
-        
+
         if np.any(np.isnan(prices)) or np.any(np.isinf(prices)):
             return float(np.nanmean(prices))
-        
+
         alpha = 2.0 / (period + 1)
         ema = prices[-period]
-        
+
         for price in prices[-period + 1:]:
             ema = alpha * price + (1 - alpha) * ema
-        
+
         if np.isnan(ema) or np.isinf(ema):
             return float(np.mean(prices[-period:]))
-        
+
         return float(ema)
 
     def _calculate_bollinger_bands(self, prices: np.ndarray):
         if len(prices) < self._bb_period:
             return 0, 0, 0
-        
+
         if np.any(np.isnan(prices)) or np.any(np.isinf(prices)):
             return 0, 0, 0
-        
+
         middle = np.mean(prices[-self._bb_period:])
         std_dev = np.std(prices[-self._bb_period:])
-        
+
         if np.isnan(middle) or np.isinf(middle):
             middle = 0
         if np.isnan(std_dev) or np.isinf(std_dev):
             std_dev = 0
-        
+
         upper = middle + self._bb_std * std_dev
         lower = middle - self._bb_std * std_dev
-        
+
         return upper, middle, lower
 
     def _get_atr(self, symbol: str) -> float:
@@ -943,43 +970,43 @@ class ScalpingStrategy(PersistentStrategy):
     def _calculate_atr(self, highs: np.ndarray, lows: np.ndarray, closes: np.ndarray) -> float:
         if len(highs) < self._atr_period or len(lows) < self._atr_period or len(closes) < self._atr_period:
             return 0
-        
+
         if np.any(np.isnan(highs)) or np.any(np.isinf(highs)) or np.any(np.isnan(lows)) or np.any(np.isinf(lows)) or np.any(np.isnan(closes)) or np.any(np.isinf(closes)):
             return 0
-        
+
         tr1 = highs[-self._atr_period:] - lows[-self._atr_period:]
         tr2 = np.abs(highs[-self._atr_period:] - np.roll(closes[-self._atr_period:], 1))
         tr3 = np.abs(lows[-self._atr_period:] - np.roll(closes[-self._atr_period:], 1))
-        
+
         tr = np.maximum(np.maximum(tr1, tr2), tr3)
         atr = np.mean(tr)
-        
+
         if np.isnan(atr) or np.isinf(atr):
             return 0
-        
+
         return atr
 
     def _detect_volume_spike(self, volumes: np.ndarray) -> bool:
         if len(volumes) < 20:
             return False
-        
+
         if np.any(np.isnan(volumes)) or np.any(np.isinf(volumes)):
             return False
-        
+
         recent_volume = volumes[-1]
         avg_volume = np.mean(volumes[-20:-1])
-        
+
         if avg_volume == 0:
             return False
-        
+
         return recent_volume > avg_volume * self._volume_spike_factor
 
     def _detect_price_action_patterns(self, klines: List) -> List[str]:
         patterns = []
-        
+
         if len(klines) < 3:
             return patterns
-        
+
         try:
             recent = [
                 {
@@ -992,28 +1019,28 @@ class ScalpingStrategy(PersistentStrategy):
                 }
                 for k in klines[:3]
             ]
-            
+
             if len(recent) >= 3:
                 prev_prev, prev, curr = recent
-                
+
                 if curr["body"] > prev["body"] * 1.5 and curr["body"] > prev_prev["body"] * 1.5:
                     if curr["close"] > curr["open"] and prev["close"] < prev["open"]:
                         patterns.append("bullish_engulfing")
                     elif curr["close"] < curr["open"] and prev["close"] > prev["open"]:
                         patterns.append("bearish_engulfing")
-                
+
                 if prev_prev["body"] > prev["body"] * 2 and curr["body"] > prev["body"] * 2:
                     if curr["close"] > curr["open"] and prev["close"] < prev["open"]:
                         patterns.append("morning_star")
                     elif curr["close"] < curr["open"] and prev["close"] > prev["open"]:
                         patterns.append("evening_star")
-                
+
                 if curr["range"] < prev["range"] * 0.5:
                     if curr["close"] > curr["open"]:
                         patterns.append("bullish_hammer")
                     else:
                         patterns.append("bearish_hanging_man")
-                
+
                 if curr["body"] < prev["body"] * 0.3:
                     if curr["close"] > curr["open"]:
                         patterns.append("bullish_doji")
@@ -1021,112 +1048,112 @@ class ScalpingStrategy(PersistentStrategy):
                         patterns.append("bearish_doji")
         except (ValueError, IndexError):
             pass
-        
+
         return patterns
 
     def _detect_rsi_divergence(self, klines: List, rsi_values: List[float]) -> str:
         if len(klines) < 10 or len(rsi_values) < 10:
             return ""
-        
+
         try:
             closes = np.array([float(k[4]) for k in klines[:10]])
-            
+
             recent_low = np.min(closes[-5:])
             earlier_low = np.min(closes[-10:-5])
-            
+
             recent_rsi = np.min(rsi_values[-5:])
             earlier_rsi = np.min(rsi_values[-10:-5])
-            
+
             if recent_low < earlier_low and recent_rsi > earlier_rsi and recent_rsi < 40:
                 return "bullish_divergence"
-            
+
             recent_high = np.max(closes[-5:])
             earlier_high = np.max(closes[-10:-5])
-            
+
             recent_rsi_high = np.max(rsi_values[-5:])
             earlier_rsi_high = np.max(rsi_values[-10:-5])
-            
+
             if recent_high > earlier_high and recent_rsi_high < earlier_rsi_high and recent_rsi_high > 60:
                 return "bearish_divergence"
         except (ValueError, IndexError):
             pass
-        
+
         return ""
 
     def _detect_trendline_break(self, klines: List, direction: str) -> bool:
         if len(klines) < 15:
             return False
-        
+
         try:
-            closes = np.array([float(k[4]) for k in klines[:15]])
-            
+            np.array([float(k[4]) for k in klines[:15]])
+
             if direction == "long":
                 lows = np.array([float(k[3]) for k in klines[:15]])
                 x = np.arange(len(lows))
-                
+
                 coef = np.polyfit(x, lows, 1)
                 trendline = np.polyval(coef, x)
-                
+
                 recent_low = lows[-1]
                 prev_low = lows[-2]
-                
+
                 if prev_low <= trendline[-2] * 0.999 and recent_low > trendline[-1] * 1.001:
                     return True
             else:
                 highs = np.array([float(k[2]) for k in klines[:15]])
                 x = np.arange(len(highs))
-                
+
                 coef = np.polyfit(x, highs, 1)
                 trendline = np.polyval(coef, x)
-                
+
                 recent_high = highs[-1]
                 prev_high = highs[-2]
-                
+
                 if prev_high >= trendline[-2] * 1.001 and recent_high < trendline[-1] * 0.999:
                     return True
         except (ValueError, IndexError):
             pass
-        
+
         return False
 
     def _check_volume_profile(self, klines: List) -> Dict[str, Any]:
         if len(klines) < 30:
             return {"support_zones": [], "resistance_zones": []}
-        
+
         try:
             volume_profile = {}
-            
+
             for k in klines[:30]:
                 close = round(float(k[4]), 2)
                 volume = float(k[5])
-                
+
                 if close not in volume_profile:
                     volume_profile[close] = 0
                 volume_profile[close] += volume
-            
+
             sorted_prices = sorted(volume_profile.keys())
             total_volume = sum(volume_profile.values())
             # 零成交量时无法计算量价分布，直接返回空（避免除零）
             if total_volume <= 0:
                 return {"support_zones": [], "resistance_zones": []}
-            
+
             support_zones = []
             resistance_zones = []
-            
+
             for i in range(1, len(sorted_prices) - 1):
                 current_price = sorted_prices[i]
                 current_volume = volume_profile[current_price]
                 prev_volume = volume_profile[sorted_prices[i-1]]
                 next_volume = volume_profile[sorted_prices[i+1]]
-                
+
                 if current_volume > prev_volume * 1.5 and current_volume > next_volume * 1.5:
                     if current_volume / total_volume > 0.02:
                         support_zones.append(current_price)
-            
+
             for i in range(len(sorted_prices) - 1, 1, -1):
                 current_price = sorted_prices[i]
                 current_volume = volume_profile[current_price]
-                
+
                 if i > 0:
                     prev_volume = volume_profile[sorted_prices[i-1]]
                 else:
@@ -1135,11 +1162,11 @@ class ScalpingStrategy(PersistentStrategy):
                     next_volume = volume_profile[sorted_prices[i+1]]
                 else:
                     next_volume = 0
-                
+
                 if current_volume > prev_volume * 1.5 and current_volume > next_volume * 1.5:
                     if current_volume / total_volume > 0.02:
                         resistance_zones.append(current_price)
-            
+
             return {
                 "support_zones": sorted(support_zones),
                 "resistance_zones": sorted(resistance_zones, reverse=True)
@@ -1150,53 +1177,53 @@ class ScalpingStrategy(PersistentStrategy):
     def _calculate_vwap(self, klines: List) -> float:
         if len(klines) < self._vwap_period:
             return float(klines[0][4]) if klines else 0
-        
+
         total_pv = 0
         total_volume = 0
-        
+
         for k in klines[:self._vwap_period]:
             try:
                 close = float(k[4])
                 volume = float(k[5])
-                
+
                 if np.isnan(close) or np.isinf(close) or np.isnan(volume) or np.isinf(volume) or volume < 0:
                     continue
-                
+
                 total_pv += close * volume
                 total_volume += volume
             except (ValueError, IndexError):
                 continue
-        
+
         if total_volume <= 0:
             return float(klines[0][4]) if klines else 0
-        
+
         vwap = total_pv / total_volume
-        
+
         if np.isnan(vwap) or np.isinf(vwap):
             return float(klines[0][4]) if klines else 0
-        
+
         return vwap
 
     def _calculate_volume_delta(self, klines: List) -> float:
         if len(klines) < 10:
             return 0
-        
+
         recent_up = 0
         recent_down = 0
-        
+
         for i in range(1, min(10, len(klines))):
             current_close = float(klines[i-1][4])
             prev_close = float(klines[i][4])
             volume = float(klines[i-1][5])
-            
+
             if current_close > prev_close:
                 recent_up += volume
             else:
                 recent_down += volume
-        
+
         if recent_up + recent_down == 0:
             return 0
-        
+
         return (recent_up - recent_down) / (recent_up + recent_down)
 
     async def _scan_for_signals(self):
@@ -1204,11 +1231,11 @@ class ScalpingStrategy(PersistentStrategy):
         if open_positions_count >= self._max_positions:
             self._record_filter("global", "max_positions_reached")
             return
-        
+
         if not self._check_drawdown_limit():
             self._record_filter("global", "drawdown_limit")
             return
-        
+
         if not self._check_daily_loss_limit():
             self._record_filter("global", "daily_loss_limit")
             return
@@ -1221,7 +1248,7 @@ class ScalpingStrategy(PersistentStrategy):
         if recent_count >= max_per_minute:
             self._record_filter("global", "signal_density")
             return
-        
+
         async def _scan_symbol(symbol):
             if symbol in self._positions and self._positions[symbol]["status"] == "open":
                 return
@@ -1264,12 +1291,12 @@ class ScalpingStrategy(PersistentStrategy):
     def _get_active_signal_types(self, market_state: Dict[str, Any]) -> List[str]:
         if not self._auto_select_signal_type:
             return self._signal_types_enabled
-        
+
         state = market_state.get("state", "range")
         volatility = market_state.get("volatility", "normal")
-        
+
         active_types = []
-        
+
         if state in ["uptrend", "downtrend"]:
             active_types.append("momentum")
             if volatility == "high":
@@ -1287,13 +1314,13 @@ class ScalpingStrategy(PersistentStrategy):
             active_types.append("range")
         else:
             active_types = ["momentum", "mean_reversion"]
-        
+
         return [t for t in active_types if t in self._signal_types_enabled]
 
     def _get_best_signal_type(self) -> str:
         best_type = "momentum"
         best_score = -1
-        
+
         for sig_type, perf in self._signal_type_performance.items():
             total = perf["wins"] + perf["losses"]
             if total < 3:
@@ -1306,81 +1333,81 @@ class ScalpingStrategy(PersistentStrategy):
             if score > best_score:
                 best_score = score
                 best_type = sig_type
-        
+
         return best_type
 
     async def _check_mean_reversion_long(self, symbol: str, momentum: Dict[str, float]):
         rsi_1m = momentum.get("rsi_1m", 50)
-        rsi_5m = momentum.get("rsi_5m", 50)
+        momentum.get("rsi_5m", 50)
         bb_upper = momentum.get("bb_upper", 0)
         bb_middle = momentum.get("bb_middle", 0)
         bb_lower = momentum.get("bb_lower", 0)
         vwap_1m = momentum.get("vwap_1m", 0)
         stoch_1m = momentum.get("stoch_1m", 50)
         atr_1m = momentum.get("atr_1m", 0)
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         current_price = float(ticker["last"])
-        
+
         if bb_lower == 0 or bb_middle == 0:
             return
-        
+
         bb_position = (current_price - bb_lower) / (bb_upper - bb_lower) if bb_upper > bb_lower else 0.5
         vwap_distance = (current_price - vwap_1m) / vwap_1m if vwap_1m > 0 else 0
-        
+
         conditions = []
-        
+
         if rsi_1m <= self._mean_reversion_rsi_oversold:
             conditions.append(("rsi_oversold", 20))
         elif rsi_1m <= self._mean_reversion_rsi_oversold + 10:
             conditions.append(("rsi_low", 10))
-        
+
         if bb_position <= self._mean_reversion_bb_threshold:
             conditions.append(("bb_lower", 20))
         elif bb_position <= 0.3:
             conditions.append(("bb_low", 10))
-        
+
         if vwap_distance < -0.005:
             conditions.append(("below_vwap", 10))
         elif vwap_distance < -0.002:
             conditions.append(("slightly_below_vwap", 5))
-        
+
         if stoch_1m < 20:
             conditions.append(("stoch_oversold", 15))
         elif stoch_1m < 30:
             conditions.append(("stoch_low", 8))
-        
+
         if atr_1m > 0 and current_price < bb_lower + atr_1m * 0.5:
             conditions.append(("extreme_low", 15))
-        
+
         rsi_divergence = momentum.get("divergence", "")
         if rsi_divergence == "bullish_divergence":
             conditions.append(("bullish_divergence", 20))
-        
+
         support_zones = momentum.get("support_zones", [])
         for zone in support_zones:
             if zone * 0.99 <= current_price <= zone * 1.01:
                 conditions.append(("support_zone", 15))
                 break
-        
+
         weighted_score = sum(c[1] for c in conditions)
         max_score = 100.0
-        
+
         if max_score == 0:
             return
-        
+
         raw_confidence = min(0.9, weighted_score / max_score)
-        
+
         threshold = 0.45
         market_state = self._market_state.get(symbol, {"state": "range"})
         if market_state.get("state") == "range":
             threshold = 0.40
         if market_state.get("volatility") == "low":
             threshold = 0.38
-        
+
         if weighted_score >= max_score * threshold:
             # 归一化 confidence：mean_reversion 的「加权评分/100」天然偏低（典型 0.38~0.6），
             # 与智能决策引擎全局 0.43 阈值系统性错配。将「刚过 threshold」映射到 ~0.5、
@@ -1393,76 +1420,76 @@ class ScalpingStrategy(PersistentStrategy):
 
     async def _check_mean_reversion_short(self, symbol: str, momentum: Dict[str, float]):
         rsi_1m = momentum.get("rsi_1m", 50)
-        rsi_5m = momentum.get("rsi_5m", 50)
+        momentum.get("rsi_5m", 50)
         bb_upper = momentum.get("bb_upper", 0)
         bb_middle = momentum.get("bb_middle", 0)
         bb_lower = momentum.get("bb_lower", 0)
         vwap_1m = momentum.get("vwap_1m", 0)
         stoch_1m = momentum.get("stoch_1m", 50)
         atr_1m = momentum.get("atr_1m", 0)
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         current_price = float(ticker["last"])
-        
+
         if bb_upper == 0 or bb_middle == 0:
             return
-        
+
         bb_position = (current_price - bb_lower) / (bb_upper - bb_lower) if bb_upper > bb_lower else 0.5
         vwap_distance = (current_price - vwap_1m) / vwap_1m if vwap_1m > 0 else 0
-        
+
         conditions = []
-        
+
         if rsi_1m >= self._mean_reversion_rsi_overbought:
             conditions.append(("rsi_overbought", 20))
         elif rsi_1m >= self._mean_reversion_rsi_overbought - 10:
             conditions.append(("rsi_high", 10))
-        
+
         if bb_position >= 1 - self._mean_reversion_bb_threshold:
             conditions.append(("bb_upper", 20))
         elif bb_position >= 0.7:
             conditions.append(("bb_high", 10))
-        
+
         if vwap_distance > 0.005:
             conditions.append(("above_vwap", 10))
         elif vwap_distance > 0.002:
             conditions.append(("slightly_above_vwap", 5))
-        
+
         if stoch_1m > 80:
             conditions.append(("stoch_overbought", 15))
         elif stoch_1m > 70:
             conditions.append(("stoch_high", 8))
-        
+
         if atr_1m > 0 and current_price > bb_upper - atr_1m * 0.5:
             conditions.append(("extreme_high", 15))
-        
+
         rsi_divergence = momentum.get("divergence", "")
         if rsi_divergence == "bearish_divergence":
             conditions.append(("bearish_divergence", 20))
-        
+
         resistance_zones = momentum.get("resistance_zones", [])
         for zone in resistance_zones:
             if zone * 0.99 <= current_price <= zone * 1.01:
                 conditions.append(("resistance_zone", 15))
                 break
-        
+
         weighted_score = sum(c[1] for c in conditions)
         max_score = 100.0
-        
+
         if max_score == 0:
             return
-        
+
         raw_confidence = min(0.9, weighted_score / max_score)
-        
+
         threshold = 0.45
         market_state = self._market_state.get(symbol, {"state": "range"})
         if market_state.get("state") == "range":
             threshold = 0.40
         if market_state.get("volatility") == "low":
             threshold = 0.38
-        
+
         if weighted_score >= max_score * threshold:
             # 归一化 confidence：mean_reversion 的「加权评分/100」天然偏低（典型 0.38~0.6），
             # 与智能决策引擎全局 0.43 阈值系统性错配。将「刚过 threshold」映射到 ~0.5、
@@ -1479,73 +1506,73 @@ class ScalpingStrategy(PersistentStrategy):
         bb_middle = momentum.get("bb_middle", 0)
         rsi_1m = momentum.get("rsi_1m", 50)
         stoch_1m = momentum.get("stoch_1m", 50)
-        vwap_1m = momentum.get("vwap_1m", 0)
+        momentum.get("vwap_1m", 0)
         volume_delta = momentum.get("volume_delta", 0)
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         current_price = float(ticker["last"])
         breakout_levels = self._breakout_levels.get(symbol)
-        
+
         if not breakout_levels or bb_lower == 0 or bb_upper == 0:
             return
-        
+
         support = breakout_levels["support"]
         resistance = breakout_levels["resistance"]
         range_size = breakout_levels["range"]
-        
+
         if range_size == 0:
             return
-        
+
         price_in_range = support <= current_price <= resistance
         range_width = range_size / current_price if current_price > 0 else 0
-        
+
         if not price_in_range or range_width > 0.03:
             return
-        
+
         position_in_range = (current_price - support) / range_size if range_size > 0 else 0.5
-        
+
         conditions = []
-        
+
         if position_in_range < 0.25:
             conditions.append(("near_support", 25))
         elif position_in_range < 0.35:
             conditions.append(("lower_range", 15))
-        
+
         if rsi_1m < 40:
             conditions.append(("rsi_low", 15))
         elif rsi_1m < 50:
             conditions.append(("rsi_neutral_low", 8))
-        
+
         if stoch_1m < 30:
             conditions.append(("stoch_low", 15))
         elif stoch_1m < 50:
             conditions.append(("stoch_neutral_low", 8))
-        
+
         if current_price > bb_middle and current_price < bb_middle * 1.002:
             conditions.append(("below_middle", 10))
-        
+
         if volume_delta > 0.2:
             conditions.append(("volume_support", 10))
-        
+
         support_zones = momentum.get("support_zones", [])
         for zone in support_zones:
             if zone * 0.995 <= current_price <= zone * 1.005:
                 conditions.append(("volume_support_zone", 15))
                 break
-        
+
         weighted_score = sum([c[1] for c in conditions])
         max_score = 80.0
-        
+
         if max_score == 0:
             return
-        
+
         confidence = min(0.85, weighted_score / max_score)
         confidence += self._trend_alignment_adjust(symbol, "buy")
         confidence = min(0.95, max(0.0, confidence))
-        
+
         threshold = self._range_scalp_threshold
         if weighted_score >= max_score * threshold:
             await self._generate_signal_with_type(symbol, "long", current_price, confidence, "range")
@@ -1556,73 +1583,73 @@ class ScalpingStrategy(PersistentStrategy):
         bb_middle = momentum.get("bb_middle", 0)
         rsi_1m = momentum.get("rsi_1m", 50)
         stoch_1m = momentum.get("stoch_1m", 50)
-        vwap_1m = momentum.get("vwap_1m", 0)
+        momentum.get("vwap_1m", 0)
         volume_delta = momentum.get("volume_delta", 0)
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         current_price = float(ticker["last"])
         breakout_levels = self._breakout_levels.get(symbol)
-        
+
         if not breakout_levels or bb_lower == 0 or bb_upper == 0:
             return
-        
+
         support = breakout_levels["support"]
         resistance = breakout_levels["resistance"]
         range_size = breakout_levels["range"]
-        
+
         if range_size == 0:
             return
-        
+
         price_in_range = support <= current_price <= resistance
         range_width = range_size / current_price if current_price > 0 else 0
-        
+
         if not price_in_range or range_width > 0.03:
             return
-        
+
         position_in_range = (current_price - support) / range_size if range_size > 0 else 0.5
-        
+
         conditions = []
-        
+
         if position_in_range > 0.75:
             conditions.append(("near_resistance", 25))
         elif position_in_range > 0.65:
             conditions.append(("upper_range", 15))
-        
+
         if rsi_1m > 60:
             conditions.append(("rsi_high", 15))
         elif rsi_1m > 50:
             conditions.append(("rsi_neutral_high", 8))
-        
+
         if stoch_1m > 70:
             conditions.append(("stoch_high", 15))
         elif stoch_1m > 50:
             conditions.append(("stoch_neutral_high", 8))
-        
+
         if current_price > bb_middle and current_price < bb_middle * 1.002:
             conditions.append(("above_middle", 10))
-        
+
         if volume_delta < -0.2:
             conditions.append(("volume_resistance", 10))
-        
+
         resistance_zones = momentum.get("resistance_zones", [])
         for zone in resistance_zones:
             if zone * 0.995 <= current_price <= zone * 1.005:
                 conditions.append(("volume_resistance_zone", 15))
                 break
-        
+
         weighted_score = sum([c[1] for c in conditions])
         max_score = 80.0
-        
+
         if max_score == 0:
             return
-        
+
         confidence = min(0.85, weighted_score / max_score)
         confidence += self._trend_alignment_adjust(symbol, "sell")
         confidence = min(0.95, max(0.0, confidence))
-        
+
         threshold = self._range_scalp_threshold
         if weighted_score >= max_score * threshold:
             await self._generate_signal_with_type(symbol, "short", current_price, confidence, "range")
@@ -1635,10 +1662,10 @@ class ScalpingStrategy(PersistentStrategy):
         klines_1m = self._last_klines.get(symbol, {}).get("1m", [])
         if len(klines_1m) < 20:
             return
-        
+
         highs = np.array([float(k[2]) for k in klines_1m[:20]])
         lows = np.array([float(k[3]) for k in klines_1m[:20]])
-        
+
         self._breakout_levels[symbol] = {
             "resistance": np.max(highs),
             "support": np.min(lows),
@@ -1652,7 +1679,7 @@ class ScalpingStrategy(PersistentStrategy):
         stoch_1m = momentum.get("stoch_1m", 50)
         vwap_1m = momentum.get("vwap_1m", 0)
         volume_delta = momentum.get("volume_delta", 0)
-        price_above_vwap = momentum.get("price_above_vwap", False)
+        momentum.get("price_above_vwap", False)
         macd = momentum.get("macd", 0)
         macd_signal = momentum.get("macd_signal", 0)
         macd_hist = momentum.get("macd_hist", 0)
@@ -1660,67 +1687,67 @@ class ScalpingStrategy(PersistentStrategy):
         macd_signal_5m = momentum.get("macd_signal_5m", 0)
         bb_lower = momentum.get("bb_lower", 0)
         bb_middle = momentum.get("bb_middle", 0)
-        atr_1m = momentum.get("atr_1m", 0)
+        momentum.get("atr_1m", 0)
         volume_spike = momentum.get("volume_spike", False)
         price_action_patterns = momentum.get("price_action_patterns", [])
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         current_price = float(ticker["last"])
-        
+
         weighted_score = 0.0
         max_score = 0.0
-        
+
         if rsi_1m < self._rsi_oversold + 15:
             weighted_score += 15.0
             if rsi_1m < self._rsi_oversold + 5:
                 weighted_score += 10.0
         max_score += 25.0
-        
+
         if rsi_5m < 45:
             weighted_score += 10.0
         elif rsi_5m < 55:
             weighted_score += 5.0
         max_score += 10.0
-        
+
         if rsi_15m < 50:
             weighted_score += 5.0
         max_score += 5.0
-        
+
         if stoch_1m < 25:
             weighted_score += 10.0
             if stoch_1m < 15:
                 weighted_score += 5.0
         max_score += 15.0
-        
+
         if volume_delta > self._volume_delta_threshold:
             weighted_score += 10.0
             if volume_delta > 0.5:
                 weighted_score += 5.0
         max_score += 15.0
-        
+
         if volume_spike:
             weighted_score += 10.0
         max_score += 10.0
-        
+
         if current_price > vwap_1m * 1.001:
             weighted_score += 10.0
         max_score += 10.0
-        
+
         if macd > macd_signal and macd_hist > 0:
             weighted_score += 10.0
             if macd_5m > macd_signal_5m:
                 weighted_score += 5.0
         max_score += 15.0
-        
+
         if current_price >= bb_lower and current_price <= bb_middle:
             weighted_score += 10.0
         elif current_price < bb_lower:
             weighted_score += 5.0
         max_score += 10.0
-        
+
         if "bullish_engulfing" in price_action_patterns:
             weighted_score += 15.0
         elif "morning_star" in price_action_patterns:
@@ -1728,35 +1755,35 @@ class ScalpingStrategy(PersistentStrategy):
         elif "bullish_hammer" in price_action_patterns:
             weighted_score += 8.0
         max_score += 15.0
-        
+
         if await self._check_momentum_reversal(symbol, "long"):
             weighted_score += 10.0
         max_score += 10.0
-        
+
         if await self._check_order_book_strength(symbol, "long"):
             weighted_score += 10.0
         max_score += 10.0
-        
+
         divergence = momentum.get("divergence", "")
         trendline_break_long = momentum.get("trendline_break_long", False)
         support_zones = momentum.get("support_zones", [])
-        
+
         if divergence == "bullish_divergence":
             weighted_score += 20.0
         max_score += 20.0
-        
+
         if trendline_break_long:
             weighted_score += 15.0
         max_score += 15.0
-        
+
         for zone in support_zones:
             if zone * 0.995 <= current_price <= zone * 1.005:
                 weighted_score += 10.0
                 break
         max_score += 10.0
-        
+
         confidence = min(0.95, weighted_score / max(max_score, 1e-9))
-        
+
         threshold_ratio = 0.40
         if self._adaptive_enabled:
             market_state = self._market_state.get(symbol, {"state": "range", "volatility": "normal"})
@@ -1766,7 +1793,7 @@ class ScalpingStrategy(PersistentStrategy):
                 threshold_ratio = 0.45
             if market_state.get("state") == "range":
                 threshold_ratio -= 0.03
-        
+
         if weighted_score >= max_score * threshold_ratio:
             await self._generate_signal(symbol, "long", current_price, confidence)
 
@@ -1777,7 +1804,7 @@ class ScalpingStrategy(PersistentStrategy):
         stoch_1m = momentum.get("stoch_1m", 50)
         vwap_1m = momentum.get("vwap_1m", 0)
         volume_delta = momentum.get("volume_delta", 0)
-        price_above_vwap = momentum.get("price_above_vwap", False)
+        momentum.get("price_above_vwap", False)
         macd = momentum.get("macd", 0)
         macd_signal = momentum.get("macd_signal", 0)
         macd_hist = momentum.get("macd_hist", 0)
@@ -1785,67 +1812,67 @@ class ScalpingStrategy(PersistentStrategy):
         macd_signal_5m = momentum.get("macd_signal_5m", 0)
         bb_upper = momentum.get("bb_upper", 0)
         bb_middle = momentum.get("bb_middle", 0)
-        atr_1m = momentum.get("atr_1m", 0)
+        momentum.get("atr_1m", 0)
         volume_spike = momentum.get("volume_spike", False)
         price_action_patterns = momentum.get("price_action_patterns", [])
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         current_price = float(ticker["last"])
-        
+
         weighted_score = 0.0
         max_score = 0.0
-        
+
         if rsi_1m > self._rsi_overbought - 15:
             weighted_score += 15.0
             if rsi_1m > self._rsi_overbought - 5:
                 weighted_score += 10.0
         max_score += 25.0
-        
+
         if rsi_5m > 55:
             weighted_score += 10.0
         elif rsi_5m > 45:
             weighted_score += 5.0
         max_score += 10.0
-        
+
         if rsi_15m > 50:
             weighted_score += 5.0
         max_score += 5.0
-        
+
         if stoch_1m > 75:
             weighted_score += 10.0
             if stoch_1m > 85:
                 weighted_score += 5.0
         max_score += 15.0
-        
+
         if volume_delta < -self._volume_delta_threshold:
             weighted_score += 10.0
             if volume_delta < -0.5:
                 weighted_score += 5.0
         max_score += 15.0
-        
+
         if volume_spike:
             weighted_score += 10.0
         max_score += 10.0
-        
+
         if current_price < vwap_1m * 0.999:
             weighted_score += 10.0
         max_score += 10.0
-        
+
         if macd < macd_signal and macd_hist < 0:
             weighted_score += 10.0
             if macd_5m < macd_signal_5m:
                 weighted_score += 5.0
         max_score += 15.0
-        
+
         if current_price <= bb_upper and current_price >= bb_middle:
             weighted_score += 10.0
         elif current_price > bb_upper:
             weighted_score += 5.0
         max_score += 10.0
-        
+
         if "bearish_engulfing" in price_action_patterns:
             weighted_score += 15.0
         elif "evening_star" in price_action_patterns:
@@ -1853,35 +1880,35 @@ class ScalpingStrategy(PersistentStrategy):
         elif "bearish_hanging_man" in price_action_patterns:
             weighted_score += 8.0
         max_score += 15.0
-        
+
         if await self._check_momentum_reversal(symbol, "short"):
             weighted_score += 10.0
         max_score += 10.0
-        
+
         if await self._check_order_book_strength(symbol, "short"):
             weighted_score += 10.0
         max_score += 10.0
-        
+
         divergence = momentum.get("divergence", "")
         trendline_break_short = momentum.get("trendline_break_short", False)
         resistance_zones = momentum.get("resistance_zones", [])
-        
+
         if divergence == "bearish_divergence":
             weighted_score += 20.0
         max_score += 20.0
-        
+
         if trendline_break_short:
             weighted_score += 15.0
         max_score += 15.0
-        
+
         for zone in resistance_zones:
             if zone * 0.995 <= current_price <= zone * 1.005:
                 weighted_score += 10.0
                 break
         max_score += 10.0
-        
+
         confidence = min(0.95, weighted_score / max_score)
-        
+
         threshold_ratio = 0.40
         if self._adaptive_enabled:
             market_state = self._market_state.get(symbol, {"state": "range", "volatility": "normal"})
@@ -1891,7 +1918,7 @@ class ScalpingStrategy(PersistentStrategy):
                 threshold_ratio = 0.45
             if market_state.get("state") == "range":
                 threshold_ratio -= 0.03
-        
+
         if weighted_score >= max_score * threshold_ratio:
             await self._generate_signal(symbol, "short", current_price, confidence)
 
@@ -1902,35 +1929,35 @@ class ScalpingStrategy(PersistentStrategy):
         volume_delta = momentum.get("volume_delta", 0)
         price_above_vwap = momentum.get("price_above_vwap", False)
         stoch_1m = momentum.get("stoch_1m", 50)
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         current_price = float(ticker["last"])
         breakout_levels = self._breakout_levels.get(symbol)
-        
+
         if not breakout_levels:
             return
-        
+
         base_conditions = [
             current_price > breakout_levels["resistance"] * 1.001,
             volume_delta > 0.5,
             current_price > vwap_1m * 1.002,
             rsi_1m < 75
         ]
-        
+
         quality_conditions = [
             rsi_5m > 50,
             stoch_1m < 80,
             price_above_vwap,
             breakout_levels["range"] > vwap_1m * 0.005
         ]
-        
+
         signal_strength = sum(base_conditions) * 0.2
         signal_strength += sum(quality_conditions) * 0.05
         signal_strength += min(volume_delta, 1.0) * 0.1
-        
+
         if all(base_conditions) and signal_strength >= 0.7:
             confidence = 0.6 + signal_strength * 0.3
             await self._generate_signal(symbol, "long", current_price, min(0.95, confidence))
@@ -1944,35 +1971,35 @@ class ScalpingStrategy(PersistentStrategy):
         volume_delta = momentum.get("volume_delta", 0)
         price_above_vwap = momentum.get("price_above_vwap", False)
         stoch_1m = momentum.get("stoch_1m", 50)
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         current_price = float(ticker["last"])
         breakout_levels = self._breakout_levels.get(symbol)
-        
+
         if not breakout_levels:
             return
-        
+
         base_conditions = [
             current_price < breakout_levels["support"] * 0.999,
             volume_delta < -0.5,
             current_price < vwap_1m * 0.998,
             rsi_1m > 25
         ]
-        
+
         quality_conditions = [
             rsi_5m < 50,
             stoch_1m > 20,
             not price_above_vwap,
             breakout_levels["range"] > vwap_1m * 0.005
         ]
-        
+
         signal_strength = sum(base_conditions) * 0.2
         signal_strength += sum(quality_conditions) * 0.05
         signal_strength += min(abs(volume_delta), 1.0) * 0.1
-        
+
         if all(base_conditions) and signal_strength >= 0.7:
             confidence = 0.6 + signal_strength * 0.3
             await self._generate_signal(symbol, "short", current_price, min(0.95, confidence))
@@ -1984,48 +2011,48 @@ class ScalpingStrategy(PersistentStrategy):
         klines_1m = self._last_klines.get(symbol, {}).get("1m", [])
         if len(klines_1m) < 15:
             return False
-        
+
         try:
             recent_volumes = np.array([float(k[5]) for k in klines_1m[:15]])
             recent_lows = np.array([float(k[3]) for k in klines_1m[:15]])
             recent_highs = np.array([float(k[2]) for k in klines_1m[:15]])
-            recent_closes = np.array([float(k[4]) for k in klines_1m[:15]])
-            
+            np.array([float(k[4]) for k in klines_1m[:15]])
+
             # 计算 ATR（14周期）
             trs = []
             for i in range(1, min(15, len(klines_1m))):
                 h = float(klines_1m[i][2]); l = float(klines_1m[i][3]); pc = float(klines_1m[i-1][4])
                 trs.append(max(h - l, abs(h - pc), abs(l - pc)))
             atr = np.mean(trs[-14:]) if trs else price * 0.005
-            
+
             # ATR 动态阈值：ATR/价格的 3 倍作为容忍度
             tol = min(max((atr / price) * 3, 0.002), 0.015)
-            
+
             # 1. 成交量异常检测（核心条件）
             avg_volume = np.mean(recent_volumes[1:])  # 排除最新K线算均值
             latest_volume = recent_volumes[0]
             vol_spike_2x = avg_volume > 0 and latest_volume > avg_volume * 2.0
             vol_spike_3x = avg_volume > 0 and latest_volume > avg_volume * 3.0
-            
+
             if not vol_spike_2x:
                 return False  # 无异常放量，不过滤
-            
+
             # 2. 价格位置检测（只在放量时检查）
             if direction == "long":
                 # 支撑位：近期低点、10分位低点
                 support = float(np.min(recent_lows))
                 p10_low = float(np.percentile(recent_lows, 10))
-                
+
                 # 价格是否在支撑位附近
                 at_support = abs(price - support) / price < tol
                 at_p10 = abs(price - p10_low) / price < tol
-                
+
                 # 下影线检测（停猎常见特征）
                 candle_low = float(klines_1m[0][3])
                 candle_close = float(klines_1m[0][4])
                 lower_wick = (min(candle_close, float(klines_1m[0][1])) - candle_low) / price
                 long_wick = lower_wick > tol * 1.5
-                
+
                 # 3x 放量直接判定；2x 放量需要支撑位+影线同时确认
                 if vol_spike_3x and at_support:
                     return True
@@ -2034,63 +2061,63 @@ class ScalpingStrategy(PersistentStrategy):
             else:
                 resistance = float(np.max(recent_highs))
                 p90_high = float(np.percentile(recent_highs, 90))
-                
+
                 at_resistance = abs(price - resistance) / price < tol
                 at_p90 = abs(price - p90_high) / price < tol
-                
+
                 candle_high = float(klines_1m[0][2])
                 candle_close = float(klines_1m[0][4])
                 upper_wick = (candle_high - max(candle_close, float(klines_1m[0][1]))) / price
                 long_wick = upper_wick > tol * 1.5
-                
+
                 if vol_spike_3x and at_resistance:
                     return True
                 if vol_spike_2x and (at_resistance or at_p90) and long_wick:
                     return True
         except (ValueError, IndexError) as e:
             logger.debug(f"Stop hunt check failed for {symbol}: {e}")
-        
+
         return False
 
     def _check_low_liquidity(self, symbol: str) -> bool:
         data = self.okx_client.get_order_book(symbol, 5)
         if not data:
             return False
-        
+
         bids = data.get("bids", [])
         asks = data.get("asks", [])
-        
+
         if len(bids) < 3 or len(asks) < 3:
             return True
-        
+
         try:
             bid_depth = sum(float(b[1]) for b in bids[:3])
             ask_depth = sum(float(a[1]) for a in asks[:3])
-            
+
             avg_depth = (bid_depth + ask_depth) / 2
-            
+
             if avg_depth < 100:
                 return True
-            
+
             spread = float(asks[0][0]) - float(bids[0][0])
             price = float(bids[0][0])
-            
+
             if spread / price > 0.002:
                 return True
         except (ValueError, IndexError):
             pass
-        
+
         return False
 
     async def _check_entry_filter(self, symbol: str, price: float, direction: str) -> bool:
         if self._check_stop_hunt(symbol, price, direction):
             logger.debug(f"Stop hunt detected for {symbol}, filtering signal")
             return False
-        
-        if self._check_low_liquidity(symbol):
+
+        if await asyncio.to_thread(self._check_low_liquidity, symbol):
             logger.debug(f"Low liquidity detected for {symbol}, filtering signal")
             return False
-        
+
         return True
 
     async def _check_trend_ready_for_entry(self, symbol: str, direction: str, price: float) -> bool:
@@ -2204,27 +2231,27 @@ class ScalpingStrategy(PersistentStrategy):
 
     def _check_position_correlation(self, symbol: str, direction: str) -> bool:
         open_positions = [p for p in self._positions.values() if p["status"] == "open"]
-        
+
         if len(open_positions) == 0:
             return True
-        
+
         same_direction_count = sum(1 for p in open_positions if p["direction"] == direction)
         # 剥头皮策略独立运行，放宽方向集中度限制（避免被趋势策略空单连累）
         max_same_direction = max(5, self._max_positions * 2)
-        
+
         if same_direction_count >= max_same_direction:
             logger.debug(f"Too many {direction} positions, filtering signal for {symbol}")
             return False
-        
+
         return True
 
     def _check_drawdown_limit(self) -> bool:
         max_drawdown = self.config["trading"].get("max_drawdown", 0.15)
-        
+
         if self._current_drawdown >= max_drawdown:
             logger.warning(f"Maximum drawdown reached ({self._current_drawdown:.2%}), no new signals")
             return False
-        
+
         return True
 
     def _check_daily_loss_limit(self) -> bool:
@@ -2241,7 +2268,7 @@ class ScalpingStrategy(PersistentStrategy):
         self._daily_pnl += pnl_usdt
 
         current_equity = self._daily_start_equity + self._daily_pnl
-        
+
         if current_equity < 0:
             current_equity = 0
 
@@ -2249,7 +2276,7 @@ class ScalpingStrategy(PersistentStrategy):
 
         if self._max_daily_equity > 0:
             self._current_drawdown = (self._max_daily_equity - current_equity) / self._max_daily_equity
-            
+
             if self._current_drawdown > 1.0:
                 self._current_drawdown = 1.0
 
@@ -2358,20 +2385,20 @@ class ScalpingStrategy(PersistentStrategy):
         # P0-1: 数据不足不应获得"动量反转"加分，返回 False
         if len(klines_1m) < 5:
             return False
-        
+
         recent_closes = [float(k[4]) for k in klines_1m[:5]]
-        
+
         if direction == "long":
             if recent_closes[-1] > recent_closes[-2] and recent_closes[-2] < recent_closes[-3]:
                 return True
         else:
             if recent_closes[-1] < recent_closes[-2] and recent_closes[-2] > recent_closes[-3]:
                 return True
-        
+
         return False
 
     async def _check_order_book_strength(self, symbol: str, direction: str) -> bool:
-        data = self.okx_client.get_order_book(symbol, 10)
+        data = await self.okx_client.get_order_book_async(symbol, 10)
         # P0-1: 数据不足不应获得"盘口强度"加分，返回 False
         if not data:
             return False
@@ -2381,19 +2408,19 @@ class ScalpingStrategy(PersistentStrategy):
 
         if len(bids) < 5 or len(asks) < 5:
             return False
-        
+
         bid_0_3 = sum(float(b[1]) for b in bids[:3])
         ask_0_3 = sum(float(a[1]) for a in asks[:3])
         bid_0_5 = sum(float(b[1]) for b in bids[:5])
         ask_0_5 = sum(float(a[1]) for a in asks[:5])
-        
+
         bid_spread = float(bids[0][0]) - float(bids[4][0]) if len(bids) >= 5 else 0
         ask_spread = float(asks[4][0]) - float(asks[0][0]) if len(asks) >= 5 else 0
         current_price = float(bids[0][0]) if bids else 0
-        
+
         depth_ratio = bid_0_5 / ask_0_5 if ask_0_5 > 0 else 1.0
         tightness_ratio = bid_spread / ask_spread if ask_spread > 0 else 1.0
-        
+
         if direction == "long":
             if bid_0_3 > ask_0_3 * 1.15:
                 return True
@@ -2416,7 +2443,7 @@ class ScalpingStrategy(PersistentStrategy):
 
         用于均值回归等依赖价格偏离（RSI/布林带/VWAP）、不依赖盘口方向偏斜的信号类型。
         """
-        data = self.okx_client.get_order_book(symbol, 5)
+        data = await self.okx_client.get_order_book_async(symbol, 5)
         if not data:
             return False
         bids = data.get("bids", [])
@@ -2433,50 +2460,50 @@ class ScalpingStrategy(PersistentStrategy):
         for condition in conditions:
             if condition:
                 base_confidence += 0.07
-        
+
         return min(0.95, base_confidence)
 
     def _map_indicators_for_quality(self, raw: Dict[str, Any], price: float) -> Dict[str, float]:
         """将 _momentum_cache 的键名映射为 evaluate_signal_quality 期望的格式"""
         mapped = {}
-        
+
         # rsi: 使用 rsi_1m（最敏感的周期）
         if "rsi_1m" in raw:
             mapped["rsi"] = float(raw["rsi_1m"])
-        
+
         # volume_delta: 键名一致，直接传递
         if "volume_delta" in raw:
             mapped["volume_delta"] = float(raw["volume_delta"])
-        
+
         # vwap_distance: (price - vwap) / vwap
         vwap = raw.get("vwap_1m", price)
         if vwap > 0 and "vwap_1m" in raw:
             mapped["vwap_distance"] = (price - float(vwap)) / float(vwap)
-        
+
         # momentum: 从 macd_hist 近似（macd柱状图本身就是动量指标）
         if "macd_hist" in raw:
             mapped["momentum"] = float(raw["macd_hist"])
-        
+
         # macd_histogram: macd_hist → macd_histogram
         if "macd_hist" in raw:
             mapped["macd_histogram"] = float(raw["macd_hist"])
-        
+
         # bb_position: (price - bb_lower) / (bb_upper - bb_lower)
         bb_upper = raw.get("bb_upper")
         bb_lower = raw.get("bb_lower")
         if bb_upper is not None and bb_lower is not None and float(bb_upper) > float(bb_lower):
             mapped["bb_position"] = (price - float(bb_lower)) / (float(bb_upper) - float(bb_lower))
-        
+
         # stoch_k / stoch_d: 用 stoch_1m 近似（两者相同，简化处理）
         if "stoch_1m" in raw:
             mapped["stoch_k"] = float(raw["stoch_1m"])
             mapped["stoch_d"] = float(raw["stoch_1m"])
-        
+
         # atr_ratio: atr_1m / price
         atr = raw.get("atr_1m")
         if atr is not None and price > 0:
             mapped["atr_ratio"] = float(atr) / price
-        
+
         return mapped
 
     def _generate_clordid(self, symbol: str, direction: str, signal_type: str) -> str:
@@ -2545,13 +2572,14 @@ class ScalpingStrategy(PersistentStrategy):
 
         # P32: 日内交易次数限制（max_daily_trades<=0 表示不限制）
         today = datetime.now().date()
-        if self._daily_trade_reset_date != today:
-            self._daily_trade_count = 0
-            self._daily_trade_reset_date = today
-        if self._max_daily_trades > 0 and self._daily_trade_count >= self._max_daily_trades:
-            logger.debug(f"P32: Scalping daily trade limit reached ({self._max_daily_trades}), skipping {symbol}")
-            self._record_filter(symbol, "daily_trade_limit")
-            return
+        with self._daily_trade_lock:
+            if self._daily_trade_reset_date != today:
+                self._daily_trade_count = 0
+                self._daily_trade_reset_date = today
+            if self._max_daily_trades > 0 and self._daily_trade_count >= self._max_daily_trades:
+                logger.debug(f"P32: Scalping daily trade limit reached ({self._max_daily_trades}), skipping {symbol}")
+                self._record_filter(symbol, "daily_trade_limit")
+                return
 
         # P1-Fix: 信号TTL过期机制 - ticker缓存超过3秒则丢弃信号
         now = datetime.now()
@@ -2563,7 +2591,7 @@ class ScalpingStrategy(PersistentStrategy):
 
         # P1-Fix: 盘口价差检查 - spread > 0.2% 则跳过
         try:
-            order_book = self.okx_client.get_order_book(symbol, 3)
+            order_book = await self.okx_client.get_order_book_async(symbol, 3)
             if order_book:
                 bids = order_book.get("bids", [])
                 asks = order_book.get("asks", [])
@@ -2624,41 +2652,41 @@ class ScalpingStrategy(PersistentStrategy):
             if not await self._check_trend_ready_for_entry(symbol, direction, price):
                 self._record_filter(symbol, "trend_not_ready")
                 return
-        
+
         if self._adaptive_enabled:
             market_state = self._market_state.get(symbol, {"state": "unknown", "volatility": "normal"})
             adjusted_thresholds = self._adjusted_thresholds.get(symbol, self._base_thresholds)
-            
+
             # 修复：键名映射 - _momentum_cache 的键名与 evaluate_signal_quality 期望不一致
             # momentum_cache 用 rsi_1m/macd_hist/bb_upper 等，evaluate_signal_quality 期望 rsi/macd_histogram/bb_position
             raw = self._momentum_cache.get(symbol, {})
             indicators = self._map_indicators_for_quality(raw, price)
             signal_quality = evaluate_signal_quality(indicators, market_state, direction)
-            
+
             if signal_quality < self._dynamic_min_quality():
                 logger.debug(f"Signal quality {signal_quality:.2f} below threshold {self._dynamic_min_quality()} for {symbol}")
                 self._record_filter(symbol, "signal_quality_low")
                 return
-            
+
             confidence = confidence * (0.8 + signal_quality * 0.2)
-        
+
         tier = get_currency_tier(symbol, self.config)
         tier_settings = self.config["currencies"][f"{tier}_settings"]
         leverage = min(tier_settings["leverage_max"], 8)
-        
+
         total_capital = self._get_effective_capital()
         trading_capital = total_capital * self.config["trading"]["trading_capital_ratio"]
         allocation = self._get_allocation()
         position_limit = tier_settings["position_limit"]
 
-        tier_count = len(self._scalping_symbols)
+        len(self._scalping_symbols)
         if tier == "tier1":
-            tier_count = len(self.config["currencies"]["tier1_symbols"])
+            len(self.config["currencies"]["tier1_symbols"])
         elif tier == "tier2":
-            tier_count = len(self.config["currencies"]["tier2_symbols"])
+            len(self.config["currencies"]["tier2_symbols"])
         elif tier == "tier3":
-            tier_count = len(self.config["currencies"]["tier3_symbols"])
-        
+            len(self.config["currencies"]["tier3_symbols"])
+
         if self._position_sizing_mode == "confidence":
             base_position = trading_capital * min(allocation, position_limit) * confidence
         elif self._position_sizing_mode == "aggressive":
@@ -2722,27 +2750,27 @@ class ScalpingStrategy(PersistentStrategy):
                     )
 
         quantity = base_position * leverage / price
-        
+
         min_lot_size = self._safe_float((await self.okx_client.get_instrument_info_async(symbol) or {}).get("lotSz", "1"), 1.0)
         margin_needed_for_min_lot = price * min_lot_size / leverage
-        
+
         if base_position < margin_needed_for_min_lot:
             logger.warning(f"Insufficient capital for scalping {symbol}: need {margin_needed_for_min_lot:.2f} USDT, have {base_position:.2f} USDT. Skipping.")
             self._record_filter(symbol, "insufficient_capital_min_lot")
             return
-        
+
         if quantity < self._min_quantity_threshold:
             logger.debug(f"Quantity {quantity} below threshold for {symbol}")
             self._record_filter(symbol, "quantity_below_threshold")
             return
-        
+
         vwap = self._momentum_cache.get(symbol, {}).get("vwap_1m", price)
         precision = get_price_precision(symbol)
-        
+
         tier = get_currency_tier(symbol, self.config)
         tier_settings = self.config["currencies"][f"{tier}_settings"]
         slippage = tier_settings.get("slippage", 0.001)
-        
+
         if self._adaptive_enabled:
             adjusted_thresholds = self._adjusted_thresholds.get(symbol, self._base_thresholds)
             profit_target = adjusted_thresholds.get("profit_target_min", self._profit_target_min) + \
@@ -2751,9 +2779,9 @@ class ScalpingStrategy(PersistentStrategy):
         else:
             profit_target = self._profit_target_min + (self._profit_target_max - self._profit_target_min) * confidence
             stop_loss_pct = self._stop_loss
-        
+
         take_profit = calculate_take_profit(price, direction, profit_target, slippage, precision)
-        
+
         if direction == "long":
             sl_calculated = calculate_stop_loss(price, direction, stop_loss_pct, slippage, precision)
             vwap_distance = (price - vwap) / vwap if vwap > 0 else 0
@@ -2772,16 +2800,16 @@ class ScalpingStrategy(PersistentStrategy):
                 stop_loss = min(sl_calculated, max(vwap_bound, price + price * max(slippage, 0.0005)))
             else:
                 stop_loss = sl_calculated
-        
+
         validation = validate_tp_sl_prices(price, direction, take_profit, stop_loss, price)
         if not validation["valid"]:
             logger.error(f"TP/SL validation failed for {symbol}: {validation['errors']}")
             self._record_filter(symbol, "tp_sl_validation_failed")
             return
-        
+
         for warning in validation["warnings"]:
             logger.warning(f"TP/SL warning for {symbol}: {warning}")
-        
+
         risk_reward = calculate_risk_reward_ratio(price, take_profit, stop_loss, direction)
         if risk_reward < 1.0:
             logger.warning(f"Low risk-reward ratio ({risk_reward:.2f}) for {symbol}, skipping signal")
@@ -2791,7 +2819,7 @@ class ScalpingStrategy(PersistentStrategy):
         # P1-Fix: 限价单内侧挂单 - 使用bid价(买单)或ask价(卖单)减少滑点
         limit_price = price
         try:
-            ob = self.okx_client.get_order_book(symbol, 3)
+            ob = await self.okx_client.get_order_book_async(symbol, 3)
             if ob:
                 ob_bids = ob.get("bids", [])
                 ob_asks = ob.get("asks", [])
@@ -2884,7 +2912,7 @@ class ScalpingStrategy(PersistentStrategy):
 
         # P2: 记录信号时间戳用于全局频率控制
         self._recent_signals_list.append({"timestamp": datetime.now(), "symbol": symbol, "direction": direction})
-        
+
         self._record_metric("scalping_signal_generated_total", 1.0, {"symbol": symbol, "direction": direction})
         self._record_metric("scalping_signal_confidence", confidence, {"symbol": symbol, "direction": direction})
 
@@ -2901,7 +2929,7 @@ class ScalpingStrategy(PersistentStrategy):
         - _positions: closed 状态超过30分钟的持仓记录
         """
         now = time.time()
-        
+
         # 清理过期冷却记录（10分钟阈值）
         stale_cooldowns = []
         for symbol, cooldown_time in self._signal_cooldown.items():
@@ -2911,7 +2939,7 @@ class ScalpingStrategy(PersistentStrategy):
             self._signal_cooldown.pop(symbol, None)
         if stale_cooldowns:
             logger.debug(f"Scalping cache cleanup: removed {len(stale_cooldowns)} stale cooldowns")
-        
+
         # 清理过期持仓验证缓存（30秒阈值）
         stale_verifies = []
         for cache_key, (cached_time, _) in self._position_verify_cache.items():
@@ -2919,7 +2947,7 @@ class ScalpingStrategy(PersistentStrategy):
                 stale_verifies.append(cache_key)
         for key in stale_verifies:
             self._position_verify_cache.pop(key, None)
-        
+
         # 清理过期ticker缓存（60秒阈值）
         stale_tickers = []
         for symbol, ticker_time in self._ticker_cache_time.items():
@@ -2950,7 +2978,7 @@ class ScalpingStrategy(PersistentStrategy):
             logger.debug(f"Scalping cache cleanup: {total_cleaned} stale entries removed "
                         f"(cooldowns={len(stale_cooldowns)}, verifies={len(stale_verifies)}, tickers={len(stale_tickers)}, "
                         f"lockouts={len(stale_lockouts)}, closed={len(stale_closed)})")
-        
+
         self._last_cache_cleanup = now
 
     def _recover_orphan_positions(self):
@@ -3066,7 +3094,7 @@ class ScalpingStrategy(PersistentStrategy):
             state = self._positions[symbol]
             if state["status"] != "open":
                 continue
-            
+
             # 定期验证交易所实际持仓（每30秒检查一次），防止幽灵仓位
             now_ts = time.time()
             last_verify = state.get("_last_verify_ts", 0)
@@ -3084,34 +3112,34 @@ class ScalpingStrategy(PersistentStrategy):
                 else:
                     state["_verify_fail_count"] = 0  # 验证通过，重置计数
                 state["_last_verify_ts"] = now_ts
-            
+
             ticker = await self._get_ticker_cached(symbol)
             if not ticker:
                 continue
-            
+
             current_price = float(ticker["last"])
             entry_price = state["entry_price"]
             direction = state["direction"]
-            
+
             if direction == "long":
                 state["peak_price"] = max(state["peak_price"], current_price)
             else:
                 state["trough_price"] = min(state["trough_price"], current_price)
-            
+
             profit = (current_price - entry_price) / entry_price if direction == "long" else (entry_price - current_price) / entry_price
             state["current_profit"] = profit
-            
+
             if self._volatility_adaptive_sl:
                 atr = self._get_atr(symbol)
                 old_sl = state["stop_loss"]
                 new_sl = adjust_stop_loss_for_volatility(entry_price, direction, atr, self._stop_loss)
-                
+
                 # P0: 止损只能收紧不能放宽 - 防止ATR变大时止损反向扩大
                 if direction == "long":
                     state["stop_loss"] = max(old_sl, new_sl)  # 多头止损只能上移
                 else:
                     state["stop_loss"] = min(old_sl, new_sl)  # 空头止损只能下移
-                
+
                 # P0: 硬性最大止损限制 - 无论ATR多大，止损不超过max_stop_loss_pct
                 if direction == "long":
                     max_sl = entry_price * (1 - self._max_stop_loss_pct)
@@ -3123,7 +3151,7 @@ class ScalpingStrategy(PersistentStrategy):
                     if state["stop_loss"] > max_sl:
                         state["stop_loss"] = max_sl
                         logger.warning(f"Scalping {symbol}: stop_loss capped at max {self._max_stop_loss_pct*100:.1f}% (was being pushed above)")
-                
+
                 # P0: 单笔最大亏损USDT硬限制 - 基于实际资金检查
                 if self._max_single_trade_loss_usdt > 0:
                     max_loss_price = self._calculate_max_loss_price(entry_price, direction, state["quantity"], self._max_single_trade_loss_usdt)
@@ -3135,7 +3163,7 @@ class ScalpingStrategy(PersistentStrategy):
                         else:
                             if state["stop_loss"] > max_loss_price:
                                 state["stop_loss"] = max_loss_price
-            
+
             await self._run_position_check(symbol, self._check_momentum_decay, current_price)
             await self._run_position_check(symbol, self._check_scaled_take_profit, current_price)
             await self._run_position_check(symbol, self._check_multiple_take_profit, current_price)
@@ -3167,9 +3195,9 @@ class ScalpingStrategy(PersistentStrategy):
         direction = state["direction"]
         entry_price = state["entry_price"]
         current_profit = state["current_profit"]
-        
+
         profit_info = calculate_scaled_take_profit(entry_price, direction, self._profit_taking_levels, current_profit)
-        
+
         if profit_info["next_level"]:
             next_level = profit_info["next_level"]
             if direction == "long" and current_price >= next_level["price"]:
@@ -3186,11 +3214,11 @@ class ScalpingStrategy(PersistentStrategy):
         direction = state["direction"]
         entry_price = state["entry_price"]
         current_profit = state["current_profit"]
-        
+
         if current_profit >= self._profit_target_min * self._trailing_stop_activation:
-            new_trailing_stop = calculate_trailing_stop(entry_price, current_price, direction, 
+            new_trailing_stop = calculate_trailing_stop(entry_price, current_price, direction,
                                                        self._trailing_stop_initial, self._trailing_stop_min)
-            
+
             if direction == "long":
                 if new_trailing_stop > state["stop_loss"]:
                     state["stop_loss"] = new_trailing_stop
@@ -3201,16 +3229,16 @@ class ScalpingStrategy(PersistentStrategy):
     async def _check_atr_trailing_stop(self, symbol: str, current_price: float):
         state = self._positions[symbol]
         direction = state["direction"]
-        entry_price = state["entry_price"]
+        state["entry_price"]
         current_profit = state["current_profit"]
-        
+
         atr = self._get_atr(symbol)
         if atr == 0:
             return
-        
+
         if current_profit >= self._profit_target_min:
             atr_trailing_distance = atr * 1.5
-            
+
             if direction == "long":
                 atr_stop = current_price - atr_trailing_distance
                 if atr_stop > state["stop_loss"]:
@@ -3223,23 +3251,23 @@ class ScalpingStrategy(PersistentStrategy):
     async def _check_structural_level_exit(self, symbol: str, current_price: float):
         state = self._positions[symbol]
         direction = state["direction"]
-        entry_price = state["entry_price"]
-        
+        state["entry_price"]
+
         # P4: 级联平仓保护 - 同symbol 30秒内不重复触发结构性退出
         now_ts = time.time()
         last_structural_exit = state.get("_last_structural_exit_ts", 0)
         if now_ts - last_structural_exit < 30:
             return
-        
+
         # P4: 最小数量保护 - 防止无限递归平仓（剩余数量过小不触发部分平仓）
         min_close_qty = max(self._min_quantity_threshold * 3, state.get("_initial_quantity", state["quantity"]) * 0.05)
         if state["quantity"] <= min_close_qty:
             return
-        
+
         momentum = self._momentum_cache.get(symbol)
         if not momentum:
             return
-        
+
         if direction == "long":
             resistance_zones = momentum.get("resistance_zones", [])
             for zone in resistance_zones:
@@ -3264,7 +3292,7 @@ class ScalpingStrategy(PersistentStrategy):
         direction = state["direction"]
         stop_loss = state["stop_loss"]
         entry_price = state["entry_price"]
-        
+
         # P0: 硬性最大止损检查 - 双保险：价格止损+百分比止损，取更严格的
         if direction == "long":
             max_sl_price = entry_price * (1 - self._max_stop_loss_pct)
@@ -3272,13 +3300,13 @@ class ScalpingStrategy(PersistentStrategy):
         else:
             max_sl_price = entry_price * (1 + self._max_stop_loss_pct)
             effective_sl = min(stop_loss, max_sl_price)  # 取更低值（更严格的止损）
-        
+
         triggered = False
         if direction == "long" and current_price <= effective_sl:
             triggered = True
         elif direction == "short" and current_price >= effective_sl:
             triggered = True
-        
+
         if triggered:
             state["exit_reason"] = "stop_loss"
             # P0: 使用StopLossManager统一执行止损
@@ -3299,7 +3327,7 @@ class ScalpingStrategy(PersistentStrategy):
         state = self._positions[symbol]
         direction = state["direction"]
         entry_price = state["entry_price"]
-        
+
         if not check_profit_protection(entry_price, current_price, direction, self._profit_protection_max_drawdown):
             await self._close_position(symbol, "profit_protection")
             logger.info(f"Profit protection triggered: {symbol}, current_price: {current_price:.4f}")
@@ -3329,30 +3357,30 @@ class ScalpingStrategy(PersistentStrategy):
         if elapsed_hours >= self._max_hold_hours:
             await self._close_position(symbol, "time_exit_full")
             logger.info(f"Time exit full: {symbol}, force closed after {elapsed_hours:.1f}h")
-    
+
     async def _check_momentum_decay(self, symbol: str, current_price: float):
         state = self._positions[symbol]
         direction = state["direction"]
-        
+
         # P4: 动量衰减退出冷却 - 同symbol 30秒内不重复触发
         now_ts = time.time()
         last_momentum_exit = state.get("_last_momentum_exit_ts", 0)
         if now_ts - last_momentum_exit < 30:
             return
-        
+
         # P4: 最小数量保护 - 防止无限递归平仓
         min_close_qty = max(self._min_quantity_threshold * 3, state.get("_initial_quantity", state["quantity"]) * 0.05)
         if state["quantity"] <= min_close_qty:
             return
-        
+
         momentum = self._momentum_cache.get(symbol)
         if not momentum:
             return
-        
+
         rsi_1m = momentum.get("rsi_1m", 50)
         macd = momentum.get("macd", 0)
         macd_signal = momentum.get("macd_signal", 0)
-        
+
         if direction == "long":
             if rsi_1m > 75 or (macd < macd_signal and macd_signal > 0):
                 if state["current_profit"] > 0:
@@ -3365,18 +3393,18 @@ class ScalpingStrategy(PersistentStrategy):
                     state["_last_momentum_exit_ts"] = now_ts
                     await self._close_partial(symbol, state["quantity"] * 0.5, "momentum_decay")
                     logger.info(f"Momentum decay exit: {symbol}, closed 50% at {current_price:.4f}")
-    
+
     async def _check_volatility_based_exit(self, symbol: str, current_price: float):
         state = self._positions[symbol]
         direction = state["direction"]
-        
+
         atr = self._get_atr(symbol)
         if atr == 0:
             return
-        
+
         entry_price = state["entry_price"]
         price_range = atr * 3
-        
+
         if direction == "long":
             if current_price > entry_price + price_range * 0.5 and state["current_profit"] > 0:
                 if state["peak_price"] - current_price > atr * 0.8:
@@ -3395,7 +3423,7 @@ class ScalpingStrategy(PersistentStrategy):
 
         state = self._positions[symbol]
         direction = state["direction"]
-        entry_price = state["entry_price"]
+        state["entry_price"]
         current_profit = state["current_profit"]
 
         # 防止重复触发
@@ -3475,7 +3503,7 @@ class ScalpingStrategy(PersistentStrategy):
             return
 
         # 计算当前波动率 vs 历史波动率
-        entry_price = state["entry_price"]
+        state["entry_price"]
         current_atr_pct = atr / current_price
 
         # 历史ATR基准（用入场时的ATR近似）
@@ -3513,21 +3541,21 @@ class ScalpingStrategy(PersistentStrategy):
         state = self._positions.get(symbol)
         if not state:
             return
-        
+
         # 验证交易所实际持仓，防止幽灵仓位
         if not await self._verify_exchange_position(symbol, state["direction"]):
             logger.warning(f"Scalping ghost position detected for {symbol}, cleaning up internal state")
             self.cleanup_position(symbol, "scalping")
             return
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         price = float(ticker["last"])
         direction = state["direction"]
         close_direction = "sell" if direction == "long" else "buy"
-        
+
         signal = Signal(
             symbol=symbol,
             strategy_name="scalping",
@@ -3539,7 +3567,7 @@ class ScalpingStrategy(PersistentStrategy):
             confidence=0.9,
             timestamp=datetime.now()
         )
-        
+
         self.redis_cache.publish_signal({
             "type": "signal",
             "data": {
@@ -3557,7 +3585,7 @@ class ScalpingStrategy(PersistentStrategy):
                 "timestamp": signal.timestamp.isoformat()
             }
         })
-        
+
         state["quantity"] -= quantity
         state["partial_closes"].append({
             "price": price,
@@ -3565,12 +3593,12 @@ class ScalpingStrategy(PersistentStrategy):
             "reason": reason,
             "timestamp": datetime.now()
         })
-        
+
         if state["quantity"] <= self._min_quantity_threshold:
             state["status"] = "closed"
             state["close_price"] = price
             state["close_time"] = datetime.now()
-        
+
         pnl = (price - state["entry_price"]) / state["entry_price"] if direction == "long" else (state["entry_price"] - price) / state["entry_price"]
         pnl_usdt = pnl * quantity * state["entry_price"]
         self._update_daily_pnl(pnl_usdt)
@@ -3598,24 +3626,24 @@ class ScalpingStrategy(PersistentStrategy):
         state = self._positions.get(symbol)
         if not state:
             return
-        
+
         # 验证交易所实际持仓，防止幽灵仓位
         if not await self._verify_exchange_position(symbol, state["direction"]):
             logger.warning(f"Scalping ghost position detected for {symbol}, cleaning up internal state")
             self.cleanup_position(symbol, "scalping")
             return
-        
+
         ticker = await self._get_ticker_cached(symbol)
         if not ticker:
             return
-        
+
         price = float(ticker["last"])
         direction = state["direction"]
         close_direction = "sell" if direction == "long" else "buy"
-        
+
         pnl = (price - state["entry_price"]) / state["entry_price"] if direction == "long" else (state["entry_price"] - price) / state["entry_price"]
         pnl_usdt = pnl * state["quantity"] * state["entry_price"]
-        
+
         signal = Signal(
             symbol=symbol,
             strategy_name="scalping",
@@ -3627,7 +3655,7 @@ class ScalpingStrategy(PersistentStrategy):
             confidence=0.9,
             timestamp=datetime.now()
         )
-        
+
         self.redis_cache.publish_signal({
             "type": "signal",
             "data": {
@@ -3645,25 +3673,25 @@ class ScalpingStrategy(PersistentStrategy):
                 "timestamp": signal.timestamp.isoformat()
             }
         })
-        
+
         state["status"] = "closed"
         state["close_price"] = price
         state["close_time"] = datetime.now()
         state["pnl"] = pnl
         state["pnl_usdt"] = pnl_usdt
-        
+
         self._update_daily_pnl(pnl_usdt)
         self._update_signal_performance(self._position_signal_type.get(symbol, "momentum"), pnl_usdt)
-        
+
         # 企业级增强：出场埋点（按出场原因分类统计 + PnL 指标）
         self._record_metric("scalping_position_closed_total", 1.0,
                             {"reason": reason, "symbol": symbol, "direction": direction})
         self._record_metric("scalping_position_pnl", pnl_usdt,
                             {"reason": reason, "symbol": symbol})
-        
+
         # 平仓后立即失效缓存，防止后续操作误判为幽灵仓位
         self._invalidate_position_cache(symbol, direction)
-        
+
         logger.info(f"Scalping closed: {symbol}, reason: {reason}, price: {price:.4f}, PnL: {pnl_usdt:.2f} USDT ({pnl:.2%})")
 
     async def _close_all_positions(self):
@@ -3682,7 +3710,7 @@ class ScalpingStrategy(PersistentStrategy):
             direction = self._positions[symbol].get("direction", "")
             del self._positions[symbol]
             logger.info(f"Scalping cleaned up ghost position for {symbol}")
-            
+
             # P5: 同步清理数据库中的开仓记录
             try:
                 if hasattr(self, 'sqlite_storage') and self.sqlite_storage:
@@ -3690,14 +3718,14 @@ class ScalpingStrategy(PersistentStrategy):
                     self.sqlite_storage.close_open_record(symbol, "scalping")
             except Exception as e:
                 logger.debug(f"Failed to close DB record for ghost position {symbol}: {e}")
-            
+
             # P5: 同步清理trade_journal
             try:
                 if hasattr(self, 'trade_journal') and self.trade_journal:
                     self.trade_journal.mark_position_closed(symbol, "scalping", reason="ghost_close")
             except Exception as e:
                 logger.debug(f"Failed to sync trade_journal for ghost position {symbol}: {e}")
-            
+
             # P5: 失效缓存
             if direction:
                 self._invalidate_position_cache(symbol, direction)
@@ -3765,10 +3793,12 @@ class ScalpingStrategy(PersistentStrategy):
             if self._daily_trade_reset_date != today:
                 self._daily_trade_count = 0
                 self._daily_trade_reset_date = today
-            self._daily_trade_count += 1
+            with self._daily_trade_lock:
+                self._daily_trade_count += 1
+                current_count = self._daily_trade_count
             logger.info(
                 f"P32: Scalping fill counted {symbol} {direction} "
-                f"(daily: {self._daily_trade_count}/"
+                f"(daily: {current_count}/"
                 f"{self._max_daily_trades if self._max_daily_trades > 0 else '∞'})"
             )
         except Exception as e:
@@ -3808,23 +3838,23 @@ class ScalpingStrategy(PersistentStrategy):
     def get_stats(self) -> Dict[str, Any]:
         open_positions = sum(1 for p in self._positions.values() if p["status"] == "open")
         closed_positions = sum(1 for p in self._positions.values() if p["status"] == "closed")
-        
+
         total_pnl = sum(p.get("pnl_usdt", 0) for p in self._positions.values() if p["status"] == "closed")
         win_count = sum(1 for p in self._positions.values() if p["status"] == "closed" and p.get("pnl", 0) > 0)
         loss_count = sum(1 for p in self._positions.values() if p["status"] == "closed" and p.get("pnl", 0) <= 0)
-        
+
         win_rate = win_count / (win_count + loss_count) if (win_count + loss_count) > 0 else 0
-        
+
         winning_pnl = sum(p.get("pnl_usdt", 0) for p in self._positions.values() if p["status"] == "closed" and p.get("pnl", 0) > 0)
         losing_pnl = sum(p.get("pnl_usdt", 0) for p in self._positions.values() if p["status"] == "closed" and p.get("pnl", 0) <= 0)
-        
+
         avg_win = winning_pnl / win_count if win_count > 0 else 0
         avg_loss = abs(losing_pnl) / loss_count if loss_count > 0 else 0
         # 无亏损时盈亏比无数学意义，用 None 表示「不适用」，避免 float('inf') 污染 JSON 输出
         profit_factor = avg_win / avg_loss if avg_loss > 0 else None
-        
+
         active_symbols = [s for s in self._scalping_symbols if s in self._momentum_cache]
-        
+
         return {
             "strategy": "scalping",
             "is_active": self._is_active,
@@ -3890,7 +3920,7 @@ class ScalpingStrategy(PersistentStrategy):
             self._daily_start_equity = float(state.get("daily_start_equity", 0.0))
             self._max_daily_equity = float(state.get("max_daily_equity", 0.0))
             self._current_drawdown = float(state.get("current_drawdown", 0.0))
-            
+
             if self._current_drawdown < 0 or self._current_drawdown > 1.0:
                 self._current_drawdown = 0.0
 
@@ -3923,7 +3953,7 @@ class ScalpingStrategy(PersistentStrategy):
                         pass
                 if self._volatility_lockout_until:
                     logger.info(f"Scalping restored {len(self._volatility_lockout_until)} volatility lockouts")
-            
+
             self._equity_initialized = False
         except Exception as e:
             logger.error(f"Scalping restore_persistent_state failed: {e}")

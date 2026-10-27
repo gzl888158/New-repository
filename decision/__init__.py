@@ -5,14 +5,11 @@
 - EnsembleDecisionMaker: 多策略信号加权融合与多样性度量
 - DecisionValidator: 硬风控限额、合约规格与凯利准则校验
 - ConfidenceCalibrator: 历史准确度驱动的置信度校准
-- IntelligentDecisionEngine: 多时间框架贝叶斯融合与成本收益分析
 
-初始化入口: scheduler.py __init__() (lines 859-936)
-注入点: SignalProcessor.set_decision_components() / set_ml_decision_engine() / set_intelligent_decision_engine()
-调用点: signal_processor.py _process_signal() 流水线 (lines 1133-1158, 596-606)
+已废弃（deprecated）且不再从本包导出：DecisionCoordinator / RuleBasedEngine /
+IntelligentDecisionEngine / TradingRLAgent。生产链路不再使用它们，对应 dashboard
+路由已返回 410 Gone；如需诊断请直接导入其子模块，但这不受兼容性保证。
 """
-from .decision_coordinator import DecisionCoordinator
-from .rule_based_engine import RuleBasedEngine
 from .ensemble_decision_maker import EnsembleDecisionMaker
 from .decision_validator import DecisionValidator
 from .decision_quality_evaluator import DecisionQualityEvaluator
@@ -27,23 +24,17 @@ from .ml_decision_engine import (
 )
 
 from .rl_agent import (
-    TradingRLAgent, get_rl_agent,
     RLAction, AgentMode,
     StateEncoding, Experience, AgentStats,
 )
 
 from .intelligent_decision_engine import (
-    IntelligentDecisionEngine,
-    get_intelligent_decision_engine,
-    reset_intelligent_decision_engine,
     DecisionAction, DecisionUrgency, MetaDecisionVerdict, FusionMethod,
     TimeFrameSignal, MTFFusionResult, CostBenefitAnalysis,
     DecisionContext, DecisionAuditEntry,
 )
 
 __all__ = [
-    "DecisionCoordinator",
-    "RuleBasedEngine",
     "EnsembleDecisionMaker",
     "DecisionValidator",
     "DecisionQualityEvaluator",
@@ -65,16 +56,11 @@ __all__ = [
     "PredictionDirection",
     "ModelStatus",
     "DriftLevel",
-    "TradingRLAgent",
-    "get_rl_agent",
     "RLAction",
     "AgentMode",
     "StateEncoding",
     "Experience",
     "AgentStats",
-    "IntelligentDecisionEngine",
-    "get_intelligent_decision_engine",
-    "reset_intelligent_decision_engine",
     "DecisionAction",
     "DecisionUrgency",
     "MetaDecisionVerdict",

@@ -9,11 +9,9 @@
   - 最优窗口大小建议
   - 优化器集成：支持 GA、贝叶斯或网格搜索
 """
-import asyncio
 import math
 import random
 import time
-from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum

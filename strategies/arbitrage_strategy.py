@@ -29,7 +29,8 @@ from typing import Dict, Any, Optional, List, Tuple
 from collections import deque
 from loguru import logger
 
-from core.models import Signal, FundingRate
+from core.models import Signal
+from core.enums import MarketRegime
 from configs.settings import get_currency_tier
 from utils.state_persistence import PersistentStrategy
 from risk.dynamic_allocator import AdaptiveKelly
@@ -42,20 +43,6 @@ try:
 except ImportError:
     _TWAP_AVAILABLE = False
     logger.warning("TWAP executor not available, batch execution disabled")
-
-
-# ============================================================
-# 市场状态枚举
-# ============================================================
-
-class MarketRegime:
-    """市场状态分类"""
-    TRENDING_UP = "trending_up"
-    TRENDING_DOWN = "trending_down"
-    RANGING = "ranging"
-    HIGH_VOLATILITY = "high_volatility"
-    LOW_VOLATILITY = "low_volatility"
-    UNKNOWN = "unknown"
 
 
 # ============================================================
@@ -604,7 +591,7 @@ class ArbitrageStrategy(PersistentStrategy):
         # ---- 5. 成交量确认 (10%) ----
         if volume_data:
             try:
-                vol_24h = float(volume_data.get("vol24h", 0))
+                float(volume_data.get("vol24h", 0))
                 vol_usd_24h = float(volume_data.get("volCcy24h", 0))
                 if vol_usd_24h > 500000:  # 24h成交额 > 50万USDT
                     score += 0.05
@@ -872,7 +859,7 @@ class ArbitrageStrategy(PersistentStrategy):
                 return {"drifted": False, "corrections": [], "exchange_positions": []}
             if not positions:
                 positions = []
-            
+
             # 构建交易所仓位映射
             exchange_positions: Dict[str, Dict[str, float]] = {}
             for pos_data in positions:
@@ -882,7 +869,7 @@ class ArbitrageStrategy(PersistentStrategy):
                         exchange_positions.setdefault(pos.symbol, {})[pos.side] = abs(pos.quantity)
                 except Exception:
                     continue
-            
+
             # 校验本地self._positions中标记为"open"的仓位
             for symbol, local_pos in list(self._positions.items()):
                 if local_pos.get("status") != "open":
@@ -905,7 +892,7 @@ class ArbitrageStrategy(PersistentStrategy):
                         "action": "ghost_cleaned",
                         "direction": direction,
                     })
-            
+
             # 清理超时未更新的"open"仓位（超过24小时无活动视为幽灵）
             stale_threshold = time.time() - 86400
             for symbol, local_pos in list(self._positions.items()):
@@ -923,7 +910,7 @@ class ArbitrageStrategy(PersistentStrategy):
                             "action": "stale_cleaned",
                             "age_seconds": time.time() - last_update,
                         })
-            
+
             return {
                 "drifted": len(corrections) > 0,
                 "corrections": corrections,
@@ -2079,7 +2066,7 @@ class ArbitrageStrategy(PersistentStrategy):
                 settled_periods = 0
                 if next_funding_ms:
                     try:
-                        next_funding_ts = int(next_funding_ms) / 1000.0
+                        int(next_funding_ms) / 1000.0
                         total_secs = (datetime.now().timestamp() - state["entry_time"].timestamp())
                         settled_periods = max(0, int(total_secs / (8 * 3600)))
                     except (ValueError, TypeError):

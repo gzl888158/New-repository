@@ -19,7 +19,6 @@
   10. 增强冲突检测 — 时间碰撞、策略不兼容、反方向对冲
 """
 import asyncio
-import copy
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field

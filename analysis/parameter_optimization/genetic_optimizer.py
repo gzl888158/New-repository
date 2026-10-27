@@ -18,7 +18,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Dict, Any, Optional, List, Tuple, Callable, Set
+from typing import Dict, Any, Optional, List, Tuple, Callable
 import numpy as np
 from loguru import logger
 
@@ -247,7 +247,7 @@ class GeneticOptimizer:
     def _initialize_population(self) -> List[Individual]:
         """初始化随机种群（含拉丁超立方采样）"""
         population = []
-        n = len(self._param_defs)
+        len(self._param_defs)
         # 使用拉丁超立方采样提高初始覆盖
         lhs_segments = min(self._population_size, 20)
         for i in range(lhs_segments):

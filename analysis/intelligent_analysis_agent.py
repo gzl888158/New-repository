@@ -332,7 +332,7 @@ class IntelligentAnalysisAgent:
         try:
             sym_regime = self.market_regime_engine.get_symbol_regime(symbol)
             trend = float(sym_regime.get("trend_strength", 0.0) or 0.0)
-            regime = sym_regime.get("regime", "unknown")
+            sym_regime.get("regime", "unknown")
             abs_trend = abs(trend)
             if abs_trend > 0.5:
                 confirmation, regime_hint = "strong_trend", "trend"

@@ -5,7 +5,7 @@
 import math
 import os
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, List
 from loguru import logger
 import json
 
@@ -24,7 +24,7 @@ class ReportGenerator:
     """智能报表生成器"""
 
     REPORT_TYPES = ["daily", "weekly", "custom"]
-    
+
     def __init__(self, analysis_engine):
         self._analysis_engine = analysis_engine
         logger.info("ReportGenerator initialized")
@@ -33,10 +33,10 @@ class ReportGenerator:
         """生成日报"""
         if date is None:
             date = datetime.now().strftime("%Y-%m-%d")
-        
+
         start_date = date
         end_date = date
-        
+
         return self._generate_report(
             report_type="daily",
             start_date=start_date,
@@ -48,13 +48,13 @@ class ReportGenerator:
         """生成周报"""
         today = datetime.now()
         current_week_start = today - timedelta(days=today.weekday())
-        
+
         if week_offset != 0:
             current_week_start -= timedelta(weeks=week_offset)
-        
+
         start_date = current_week_start.strftime("%Y-%m-%d")
         end_date = (current_week_start + timedelta(days=6)).strftime("%Y-%m-%d")
-        
+
         return self._generate_report(
             report_type="weekly",
             start_date=start_date,
@@ -62,7 +62,7 @@ class ReportGenerator:
             title=f"交易周报 - {start_date} 至 {end_date}"
         )
 
-    def generate_custom_report(self, start_date: str, end_date: str, 
+    def generate_custom_report(self, start_date: str, end_date: str,
                                title: str = "自定义报表") -> Dict[str, Any]:
         """生成自定义报表"""
         return self._generate_report(
@@ -72,7 +72,7 @@ class ReportGenerator:
             title=title
         )
 
-    def _generate_report(self, report_type: str, start_date: str, 
+    def _generate_report(self, report_type: str, start_date: str,
                          end_date: str, title: str) -> Dict[str, Any]:
         """生成报表核心逻辑"""
         engine_error = None
@@ -85,7 +85,7 @@ class ReportGenerator:
             logger.error(f"Failed to analyze strategy performance: {e}")
             engine_error = e
             strategy_performance = {}
-        
+
         try:
             trading_stats = self._analysis_engine.analyze_trading_statistics(
                 start_date=start_date,
@@ -95,7 +95,7 @@ class ReportGenerator:
             logger.error(f"Failed to analyze trading statistics: {e}")
             engine_error = engine_error or e
             trading_stats = {}
-        
+
         insights = self._generate_insights(strategy_performance, trading_stats)
         if engine_error is not None:
             insights.append({
@@ -104,7 +104,7 @@ class ReportGenerator:
                 "message": f"分析引擎调用失败: {engine_error}",
                 "metric": 0,
             })
-        
+
         report = {
             "title": title,
             "report_type": report_type,
@@ -117,24 +117,24 @@ class ReportGenerator:
             "insights": insights,
             "summary": self._generate_summary(strategy_performance, trading_stats, insights),
         }
-        
+
         return report
 
-    def _generate_insights(self, strategy_performance: Dict[str, Any], 
+    def _generate_insights(self, strategy_performance: Dict[str, Any],
                            trading_stats: Dict[str, Any]) -> List[Dict[str, Any]]:
         """生成洞察分析"""
         insights = []
-        
+
         overview = (trading_stats or {}).get("overview") or {}
         daily_stats = (trading_stats or {}).get("daily_stats") or {}
         hourly_stats = (trading_stats or {}).get("hourly_stats") or {}
         symbol_stats = (trading_stats or {}).get("symbol_stats") or {}
-        
+
         total_pnl = _safe_float(overview.get("total_pnl"))
         win_rate = _safe_float(overview.get("win_rate"))
         total_fees = _safe_float(overview.get("total_fees"))
         net_pnl = _safe_float(overview.get("net_pnl"))
-        
+
         if total_pnl > 0:
             insights.append({
                 "type": "positive",
@@ -149,7 +149,7 @@ class ReportGenerator:
                 "message": f"期间总亏损 {abs(total_pnl):.2f} USDT，需要关注策略表现",
                 "metric": total_pnl,
             })
-        
+
         if win_rate > 0.6:
             insights.append({
                 "type": "positive",
@@ -164,7 +164,7 @@ class ReportGenerator:
                 "message": f"胜率 {win_rate:.1%}，建议优化策略",
                 "metric": win_rate,
             })
-        
+
         if total_fees > abs(total_pnl) * 0.3:
             fee_ratio = total_fees / max(abs(total_pnl), 0.01)
             insights.append({
@@ -173,20 +173,20 @@ class ReportGenerator:
                 "message": f"手续费 {total_fees:.2f} USDT，占盈亏比 {fee_ratio:.1%}",
                 "metric": fee_ratio,
             })
-        
+
         if "comparison" in (strategy_performance or {}):
             comparison = (strategy_performance or {}).get("comparison") or {}
             best_pnl = comparison.get("best_pnl") or {}
             best_strategy = best_pnl.get("strategy") or ""
             best_value = _safe_float(best_pnl.get("value"))
-            
+
             insights.append({
                 "type": "positive",
                 "title": "最佳策略",
                 "message": f"{best_strategy} 表现最佳，盈利 {best_value:.2f} USDT",
                 "metric": best_value,
             })
-        
+
         if daily_stats.get("best_day"):
             best_day, best_day_data = daily_stats["best_day"]
             if best_day:
@@ -197,7 +197,7 @@ class ReportGenerator:
                     "message": f"{best_day} 盈利 {best_pnl:.2f} USDT",
                     "metric": best_pnl,
                 })
-        
+
         if daily_stats.get("worst_day"):
             worst_day, worst_day_data = daily_stats["worst_day"]
             worst_pnl = _safe_float((worst_day_data or {}).get("pnl"))
@@ -208,7 +208,7 @@ class ReportGenerator:
                     "message": f"{worst_day} 亏损 {abs(worst_pnl):.2f} USDT",
                     "metric": worst_pnl,
                 })
-        
+
         if hourly_stats.get("best_hour"):
             best_hour, best_hour_data = hourly_stats["best_hour"]
             if best_hour is not None:
@@ -219,7 +219,7 @@ class ReportGenerator:
                     "message": f"UTC {best_hour}:00 时段表现最佳，盈利 {best_hour_pnl:.2f} USDT",
                     "metric": best_hour_pnl,
                 })
-        
+
         if symbol_stats.get("top_performer"):
             top_symbol, top_data = symbol_stats["top_performer"]
             if top_symbol:
@@ -230,7 +230,7 @@ class ReportGenerator:
                     "message": f"{top_symbol} 盈利 {top_pnl:.2f} USDT",
                     "metric": top_pnl,
                 })
-        
+
         if symbol_stats.get("worst_performer"):
             worst_symbol, worst_data = symbol_stats["worst_performer"]
             worst_pnl = _safe_float((worst_data or {}).get("pnl"))
@@ -241,7 +241,7 @@ class ReportGenerator:
                     "message": f"{worst_symbol} 亏损 {abs(worst_pnl):.2f} USDT",
                     "metric": worst_pnl,
                 })
-        
+
         strategies = {k: v for k, v in (strategy_performance or {}).items() if k != "comparison"}
         for strategy, perf in strategies.items():
             perf = perf or {}
@@ -253,7 +253,7 @@ class ReportGenerator:
                     "message": f"{strategy} 最大回撤 {max_dd:.1%}，超过预警阈值",
                     "metric": max_dd,
                 })
-            
+
             sharpe = _safe_float(perf.get("sharpe_ratio"))
             if sharpe > 1.0:
                 insights.append({
@@ -262,19 +262,19 @@ class ReportGenerator:
                     "message": f"{strategy} 夏普比率 {sharpe:.2f}，风险调整收益良好",
                     "metric": sharpe,
                 })
-        
+
         return insights
 
-    def _generate_summary(self, strategy_performance: Dict[str, Any], 
-                          trading_stats: Dict[str, Any], 
+    def _generate_summary(self, strategy_performance: Dict[str, Any],
+                          trading_stats: Dict[str, Any],
                           insights: List[Dict[str, Any]]) -> Dict[str, Any]:
         """生成报表摘要"""
         overview = (trading_stats or {}).get("overview") or {}
-        
+
         positive_insights = [i for i in insights if i["type"] == "positive"]
         warning_insights = [i for i in insights if i["type"] == "warning"]
         info_insights = [i for i in insights if i["type"] == "info"]
-        
+
         return {
             "total_trades": overview.get("total_trades") or 0,
             "total_pnl": round(_safe_float(overview.get("total_pnl")), 2),
@@ -287,13 +287,13 @@ class ReportGenerator:
             "strategy_count": len([k for k in (strategy_performance or {}).keys() if k != "comparison"]),
         }
 
-    def export_report(self, report: Dict[str, Any], format: str = "json", 
+    def export_report(self, report: Dict[str, Any], format: str = "json",
                       file_path: str = None) -> str:
         """导出报表"""
         if file_path is None:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             file_path = f"reports/{report['report_type']}_{timestamp}.{format}"
-        
+
         try:
             if format == "json":
                 parent_dir = os.path.dirname(file_path)
@@ -310,7 +310,7 @@ class ReportGenerator:
             else:
                 logger.error(f"Unsupported report format: {format}")
                 return ""
-            
+
             logger.info(f"Report exported to {file_path}")
             return file_path
         except Exception as e:
@@ -326,7 +326,7 @@ class ReportGenerator:
         lines.append(f"生成时间: {report['generated_at']}")
         lines.append(f"统计周期: {report['start_date']} 至 {report['end_date']}")
         lines.append("")
-        
+
         summary = report.get("summary") or {}
         lines.append("【摘要】")
         lines.append(f"  总交易数: {summary.get('total_trades') or 0}")
@@ -335,7 +335,7 @@ class ReportGenerator:
         lines.append(f"  胜率: {_safe_float(summary.get('win_rate')):.1%}")
         lines.append(f"  手续费: {_safe_float(summary.get('total_fees')):.2f} USDT")
         lines.append("")
-        
+
         lines.append("【策略表现】")
         strategies = {k: v for k, v in (report.get("strategy_performance") or {}).items() if k != "comparison"}
         for strategy, perf in strategies.items():
@@ -347,13 +347,13 @@ class ReportGenerator:
             lines.append(f"    最大回撤: {_safe_float(perf.get('max_drawdown')):.1%}")
             lines.append(f"    夏普比率: {_safe_float(perf.get('sharpe_ratio')):.2f}")
         lines.append("")
-        
+
         lines.append("【洞察分析】")
         for insight in report.get("insights", []):
             prefix = {"positive": "+", "warning": "!", "info": "*"}.get(insight["type"], "?")
             lines.append(f"  {prefix} {insight['title']}: {insight['message']}")
-        
+
         lines.append("")
         lines.append("=" * 60)
-        
+
         return "\n".join(lines)

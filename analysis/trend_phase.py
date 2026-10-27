@@ -11,7 +11,7 @@
 所有数值输入非法时 fail-open 返回 UNKNOWN（不阻塞信号链）。
 """
 from enum import Enum
-from typing import Optional, Dict, Any
+from typing import Dict, Any
 
 
 class TrendPhase(Enum):

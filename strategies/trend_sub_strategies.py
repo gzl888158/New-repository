@@ -9,7 +9,7 @@
 
 所有函数均为纯函数：输入 numpy 数组与参数，输出信号字典，无 I/O、无状态，便于单测与复用。
 """
-from typing import Dict, List, Optional, Any
+from typing import Dict, Optional, Any
 
 import numpy as np
 

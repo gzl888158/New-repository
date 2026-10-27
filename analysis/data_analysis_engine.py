@@ -2,12 +2,10 @@
 多维数据分析引擎
 提供策略绩效、交易统计、市场分析、组合风险等维度的综合分析能力。
 """
-import asyncio
 import time
 import math
 import numpy as np
-import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
@@ -30,12 +28,12 @@ class DataAnalysisEngine:
         self.config = config
         self._sqlite_storage = sqlite_storage
         self._trade_journal = trade_journal
-        
+
         self._cache: Dict[str, Dict[str, Any]] = {}
         self._cache_ttl = 60
         # 交易数据查询状态（fail-closed）：区分「查询失败」与「空数据」
         self._trade_query_error: Optional[str] = None
-        
+
         logger.info("DataAnalysisEngine initialized")
 
     def _get_cached_value(self, key: str) -> Any:
@@ -54,8 +52,8 @@ class DataAnalysisEngine:
 
     # ===================== 策略绩效分析 =====================
 
-    def analyze_strategy_performance(self, strategy_name: str = None, 
-                                     start_date: str = None, 
+    def analyze_strategy_performance(self, strategy_name: str = None,
+                                     start_date: str = None,
                                      end_date: str = None) -> Dict[str, Any]:
         """分析策略绩效（支持多策略对比）"""
         cache_key = f"perf:{strategy_name}:{start_date}:{end_date}"
@@ -64,21 +62,21 @@ class DataAnalysisEngine:
             return cached
 
         strategies = [strategy_name] if strategy_name else ["grid", "trend", "scalping", "arbitrage", "spot_grid", "spot_martingale"]
-        
+
         results = {}
-        
+
         for strategy in strategies:
             records = self._get_trade_records(strategy, start_date, end_date)
-            
+
             if not records:
                 results[strategy] = self._empty_performance(strategy)
                 continue
-            
+
             results[strategy] = self._compute_strategy_metrics(records, strategy)
-        
+
         if len(results) > 1:
             results["comparison"] = self._compare_strategies(results)
-        
+
         self._set_cached_value(cache_key, results)
         return results
 
@@ -143,34 +141,34 @@ class DataAnalysisEngine:
         """计算策略绩效指标"""
         if not records:
             return self._empty_performance(strategy_name)
-        
+
         closed = [r for r in records if r.get("status") == "closed"]
         wins = [r for r in closed if _safe_float(r.get("pnl", 0)) > 0]
         losses = [r for r in closed if _safe_float(r.get("pnl", 0)) < 0]
-        
+
         total_trades = len(closed)
         win_rate = len(wins) / total_trades if total_trades > 0 else 0.5
-        
+
         total_pnl = sum(_safe_float(r.get("pnl", 0)) for r in closed)
         avg_pnl = total_pnl / total_trades if total_trades > 0 else 0
-        
+
         avg_win = np.mean([_safe_float(r.get("pnl", 0)) for r in wins]) if wins else 0
         avg_loss = abs(np.mean([_safe_float(r.get("pnl", 0)) for r in losses])) if losses else 1
         profit_factor = avg_win / avg_loss if avg_loss > 0 else 1.0
-        
+
         equity_curve = self._compute_equity_curve(closed)
         max_drawdown = self._calculate_max_drawdown(equity_curve)
-        
+
         returns = self._compute_returns(equity_curve)
         sharpe_ratio = self._calculate_sharpe_ratio(returns)
-        
+
         avg_holding_period = self._calculate_avg_holding_period(closed)
-        
+
         largest_win = max([_safe_float(r.get("pnl", 0)) for r in wins], default=0)
         largest_loss = min([_safe_float(r.get("pnl", 0)) for r in losses], default=0)
-        
+
         consecutive_wins, consecutive_losses = self._calculate_consecutive_streaks(closed)
-        
+
         return {
             "strategy": strategy_name,
             "total_trades": total_trades,
@@ -218,15 +216,15 @@ class DataAnalysisEngine:
     def _compare_strategies(self, results: Dict[str, Any]) -> Dict[str, Any]:
         """多策略对比"""
         strategies = {k: v for k, v in results.items() if k != "comparison"}
-        
+
         best_pnl = max(strategies.values(), key=lambda x: x["total_pnl"])
         best_win_rate = max(strategies.values(), key=lambda x: x["win_rate"])
         best_profit_factor = max(strategies.values(), key=lambda x: x["profit_factor"])
         best_sharpe = max(strategies.values(), key=lambda x: x["sharpe_ratio"])
-        
+
         total_pnl = sum(s["total_pnl"] for s in strategies.values())
         total_trades = sum(s["total_trades"] for s in strategies.values())
-        
+
         return {
             "best_pnl": {"strategy": best_pnl["strategy"], "value": best_pnl["total_pnl"]},
             "best_win_rate": {"strategy": best_win_rate["strategy"], "value": best_win_rate["win_rate"]},
@@ -247,7 +245,7 @@ class DataAnalysisEngine:
             return cached
 
         records = self._get_all_trade_records(start_date, end_date)
-        
+
         if not records:
             result = self._empty_trading_stats()
         else:
@@ -321,7 +319,7 @@ class DataAnalysisEngine:
         closed = [r for r in records if r.get("status") == "closed"]
         wins = [r for r in closed if _safe_float(r.get("pnl", 0)) > 0]
         losses = [r for r in closed if _safe_float(r.get("pnl", 0)) < 0]
-        
+
         return {
             "total_trades": len(closed),
             "winning_trades": len(wins),
@@ -335,7 +333,7 @@ class DataAnalysisEngine:
     def _compute_daily_stats(self, records: List[Dict[str, Any]]) -> Dict[str, Any]:
         """每日统计"""
         daily = {}
-        
+
         for r in records:
             close_time = r.get("close_time", "")
             try:
@@ -343,9 +341,9 @@ class DataAnalysisEngine:
                     ct = datetime.fromisoformat(close_time.replace('Z', '+00:00'))
                 else:
                     ct = close_time
-                
+
                 date_key = ct.strftime("%Y-%m-%d")
-                
+
                 if date_key not in daily:
                     daily[date_key] = {
                         "trades": 0,
@@ -354,20 +352,20 @@ class DataAnalysisEngine:
                         "pnl": 0,
                         "fees": 0,
                     }
-                
+
                 daily[date_key]["trades"] += 1
                 daily[date_key]["pnl"] += _safe_float(r.get("pnl", 0))
                 daily[date_key]["fees"] += _safe_float(r.get("fees", 0))
-                
+
                 if _safe_float(r.get("pnl", 0)) > 0:
                     daily[date_key]["wins"] += 1
                 else:
                     daily[date_key]["losses"] += 1
             except Exception:
                 continue
-        
+
         sorted_dates = sorted(daily.keys())
-        
+
         return {
             "daily": [
                 {
@@ -388,7 +386,7 @@ class DataAnalysisEngine:
     def _compute_hourly_stats(self, records: List[Dict[str, Any]]) -> Dict[str, Any]:
         """小时统计"""
         hourly = {}
-        
+
         for r in records:
             close_time = r.get("close_time", "")
             try:
@@ -396,9 +394,9 @@ class DataAnalysisEngine:
                     ct = datetime.fromisoformat(close_time.replace('Z', '+00:00'))
                 else:
                     ct = close_time
-                
+
                 hour_key = ct.hour
-                
+
                 if hour_key not in hourly:
                     hourly[hour_key] = {
                         "trades": 0,
@@ -406,17 +404,17 @@ class DataAnalysisEngine:
                         "losses": 0,
                         "pnl": 0,
                     }
-                
+
                 hourly[hour_key]["trades"] += 1
                 hourly[hour_key]["pnl"] += _safe_float(r.get("pnl", 0))
-                
+
                 if _safe_float(r.get("pnl", 0)) > 0:
                     hourly[hour_key]["wins"] += 1
                 else:
                     hourly[hour_key]["losses"] += 1
             except Exception:
                 continue
-        
+
         return {
             "hourly": [
                 {
@@ -436,10 +434,10 @@ class DataAnalysisEngine:
     def _compute_symbol_stats(self, records: List[Dict[str, Any]]) -> Dict[str, Any]:
         """标的统计"""
         symbols = {}
-        
+
         for r in records:
             symbol = r.get("symbol", "")
-            
+
             if symbol not in symbols:
                 symbols[symbol] = {
                     "trades": 0,
@@ -447,17 +445,17 @@ class DataAnalysisEngine:
                     "losses": 0,
                     "pnl": 0,
                 }
-            
+
             symbols[symbol]["trades"] += 1
             symbols[symbol]["pnl"] += _safe_float(r.get("pnl", 0))
-            
+
             if _safe_float(r.get("pnl", 0)) > 0:
                 symbols[symbol]["wins"] += 1
             else:
                 symbols[symbol]["losses"] += 1
-        
+
         sorted_symbols = sorted(symbols.items(), key=lambda x: x[1]["trades"], reverse=True)
-        
+
         return {
             "symbols": [
                 {
@@ -478,14 +476,14 @@ class DataAnalysisEngine:
         """手续费分析"""
         total_fees = 0
         total_pnl = 0
-        
+
         for r in records:
             total_fees += _safe_float(r.get("fees", 0))
             total_pnl += _safe_float(r.get("pnl", 0))
-        
+
         net_pnl = total_pnl - total_fees
         fee_ratio = total_fees / max(abs(total_pnl), 0.01) if total_pnl != 0 else 0
-        
+
         return {
             "total_fees": round(total_fees, 4),
             "total_pnl": round(total_pnl, 4),
@@ -517,90 +515,90 @@ class DataAnalysisEngine:
     def _compute_equity_curve(self, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """计算权益曲线"""
         sorted_records = sorted(records, key=lambda x: x.get("close_time", ""))
-        
+
         equity = 0
         curve = []
-        
+
         for r in sorted_records:
             equity += _safe_float(r.get("pnl", 0))
             curve.append({
                 "time": r.get("close_time", ""),
                 "equity": round(equity, 4),
             })
-        
+
         return curve
 
     def _compute_returns(self, equity_curve: List[Dict[str, Any]]) -> List[float]:
         """计算收益率序列"""
         returns = []
-        
+
         for i in range(1, len(equity_curve)):
             prev_eq = equity_curve[i-1]["equity"]
             curr_eq = equity_curve[i]["equity"]
-            
+
             if prev_eq != 0:
                 returns.append((curr_eq - prev_eq) / abs(prev_eq))
-        
+
         return returns
 
     def _calculate_max_drawdown(self, equity_curve: List[Dict[str, Any]]) -> float:
         """计算最大回撤"""
         if not equity_curve:
             return 0.0
-        
+
         equities = [e["equity"] for e in equity_curve]
         max_equity = equities[0]
         max_dd = 0.0
-        
+
         for eq in equities[1:]:
             max_equity = max(max_equity, eq)
             if max_equity > 0:
                 dd = (max_equity - eq) / max_equity
                 max_dd = max(max_dd, dd)
-        
+
         return max_dd
 
     def _calculate_sharpe_ratio(self, returns: List[float], risk_free_rate: float = 0.0) -> float:
         """计算夏普比率"""
         if len(returns) < 2:
             return 0.0
-        
+
         excess_returns = [r - risk_free_rate for r in returns]
         mean_return = np.mean(excess_returns)
         std_dev = np.std(excess_returns)
-        
+
         if std_dev == 0:
             return 0.0
-        
+
         return mean_return / std_dev
 
     def _calculate_avg_holding_period(self, records: List[Dict[str, Any]]) -> float:
         """计算平均持仓时间"""
         total_minutes = 0
         count = 0
-        
+
         for r in records:
             create_time = r.get("create_time", "")
             close_time = r.get("close_time", "")
-            
+
             try:
                 if isinstance(create_time, str):
                     ct = datetime.fromisoformat(create_time.replace('Z', '+00:00'))
                 else:
                     ct = create_time
-                
+
                 if isinstance(close_time, str):
                     lt = datetime.fromisoformat(close_time.replace('Z', '+00:00'))
                 else:
                     lt = close_time
-                
+
                 diff = (lt - ct).total_seconds() / 60
                 if diff > 0:
                     total_minutes += diff
                     count += 1
             except Exception:
                 continue
-        
+
         return total_minutes / max(count, 1) if count > 0 else 0
 
     def _calculate_consecutive_streaks(self, records: List[Dict[str, Any]]) -> Tuple[int, int]:

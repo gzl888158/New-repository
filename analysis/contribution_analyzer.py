@@ -580,7 +580,10 @@ class ContributionAnalyzer:
                 d["sharpe_ratio"] = 0.0
 
             # 最大回撤
-            d["max_drawdown"] = self._calc_max_drawdown(d["equity_curve"])
+            strategy_capital = self._get_strategy_capital(sname)
+            d["max_drawdown"] = self._calc_max_drawdown(
+                d["equity_curve"], strategy_capital
+            )
 
             # 最大回撤持续时长（小时）：独立于回撤深度（max_drawdown）的「资金时间价值」维度——
             # 策略可能回撤不深但长时间无法收复前高，资金被套牢、恢复能力差。
@@ -591,11 +594,9 @@ class ContributionAnalyzer:
             # 最大连续亏损（负期望早期熔断信号）
             d["consecutive_losses"] = self._calc_consecutive_losses(d["pnl_list"])
 
-            # 平均占用资金
-            alloc = _safe_float(self._dynamic_allocations.get(sname), 0.2)
-            trading_cfg = self.config.get("trading") or {}
-            total_capital = _safe_float(trading_cfg.get("total_capital", 559), 559.0)
-            d["avg_capital_used"] = total_capital * alloc
+            # 使用同一资本基准计算回撤和资本效率；动态分配为零时回退到配置预算，
+            # 避免策略被冻结后历史交易指标也失去分母。
+            d["avg_capital_used"] = strategy_capital
 
             d["pnl_per_capital_pct"] = (d["total_pnl"] / d["avg_capital_used"] * 100
                                          if d["avg_capital_used"] > 0 else 0)
@@ -626,22 +627,55 @@ class ContributionAnalyzer:
     # 辅助计算
     # ============================================================
 
-    @staticmethod
-    def _calc_max_drawdown(equity_curve: List[float]) -> float:
-        """计算最大回撤（结果 clamp 到 [0,1]）。
+    def _get_strategy_capital(self, strategy_name: str) -> float:
+        """获取策略回撤/资本效率的基准资金，优先实时账户权益。"""
+        trading_cfg = self.config.get("trading") or {}
+        total_equity = 0.0
+        get_equity = getattr(self._account_manager, "get_total_equity", None)
+        if callable(get_equity):
+            try:
+                total_equity = _safe_float(get_equity(), 0.0)
+            except Exception as exc:
+                logger.warning(
+                    f"Could not read live account equity for contribution metrics: {exc}"
+                )
+        if total_equity <= 0:
+            total_equity = _safe_float(trading_cfg.get("total_capital"), 559.0)
+        if total_equity <= 0:
+            total_equity = 559.0
 
-        权益曲线为累计 PnL（从 0 起），可为负；当曲线先正后深负时
-        (peak-val)/peak 会 >1（曾产出 119.48 = 11948%），污染 stability_score
-        与 risk_adjusted_contribution。此处 clamp 到 [0,1]。
-        """
+        allocation = _safe_float(self._dynamic_allocations.get(strategy_name), 0.0)
+        if allocation <= 0:
+            allocation = _safe_float(
+                trading_cfg.get(f"{strategy_name}_allocation"), 0.0
+            )
+        if allocation <= 0:
+            strategy_cfg = (self.config.get("strategies") or {}).get(strategy_name) or {}
+            allocation = _safe_float(strategy_cfg.get("capital_allocation"), 0.2)
+        if allocation <= 0:
+            allocation = 0.2
+
+        trading_ratio = _safe_float(trading_cfg.get("trading_capital_ratio"), 1.0)
+        if trading_ratio <= 0:
+            trading_ratio = 1.0
+        return total_equity * trading_ratio * allocation
+
+    @staticmethod
+    def _calc_max_drawdown(
+        equity_curve: List[float], initial_capital: float
+    ) -> float:
+        """按分配给策略的起始资本计算累计盈亏曲线最大回撤，结果在 [0,1]。"""
         if not equity_curve or len(equity_curve) < 2:
             return 0.0
-        peak = equity_curve[0]
+        if initial_capital <= 0:
+            raise ValueError("initial_capital must be positive")
+        peak = initial_capital
         max_dd = 0.0
-        for val in equity_curve:
-            peak = max(peak, val)
+        for cumulative_pnl in equity_curve:
+            equity = initial_capital + cumulative_pnl
+            peak = max(peak, equity)
             if peak > 0:
-                dd = max(0.0, min(1.0, (peak - val) / peak))
+                dd = max(0.0, min(1.0, (peak - equity) / peak))
                 max_dd = max(max_dd, dd)
         return max_dd
 

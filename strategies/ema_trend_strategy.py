@@ -52,7 +52,6 @@ class EmaTrendStrategy(TrendStrategyBase):
                 continue
             if symbol in self._last_signal_time:
                 # 简单冷却，避免同一周期重复开仓
-                from datetime import timedelta
                 if (__import__("datetime").datetime.now() - self._last_signal_time[symbol]).total_seconds() < self._loop_interval:
                     continue
 

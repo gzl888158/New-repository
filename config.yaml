@@ -462,7 +462,6 @@ strategies:
     dynamic_grid_count: true
     multi_symbol_scheduling: true
     grid_rebuild_cooldown_seconds: 120
-    use_fill_driven_position: true
     max_daily_loss_usdt: 1.0
     leverage: 1.0
   scalping:

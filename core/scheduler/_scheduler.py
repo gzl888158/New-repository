@@ -450,23 +450,11 @@ class TradingScheduler(
         self.residue_cleaner.set_live_probe(self._has_live_strategy)
         logger.info("ExpiredResidueCleaner initialized")
 
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
-        self._init_infrastructure()
-
-        self._init_accounting_and_alerting()
-
-        self._init_risk_controls()
-
-        self._init_order_execution()
-
-        self._init_order_safety_components()
-
+    def _init_analysis_components(self):
+        """初始化成本分析器、交易审核器、智能体、分析/优化器、市场状态引擎、前置过滤链、防抖引擎。"""
         # P0: 精准交易成本分析器 - 杜绝磨损型交易
         from core.trade_cost_analyzer import TradeCostAnalyzer
-        self.trade_cost_analyzer = TradeCostAnalyzer(config.get("trade_cost", {}))
+        self.trade_cost_analyzer = TradeCostAnalyzer(self.config.get("trade_cost", {}))
         self.trade_cost_analyzer.set_okx_client(self.okx_client)
         self.trade_cost_analyzer.prefetch_fee()
         self.order_executor.set_trade_cost_analyzer(self.trade_cost_analyzer)
@@ -475,20 +463,17 @@ class TradingScheduler(
 
         # P0: 交易审核器 - 全链路审核
         from core.trade_auditor import TradeAuditor
-        self.trade_auditor = TradeAuditor(config.get("trade_auditor", {}), data_dir=config.get("data_dir", "./data"), sqlite_storage=self.sqlite_storage)
+        self.trade_auditor = TradeAuditor(self.config.get("trade_auditor", {}), data_dir=self.config.get("data_dir", "./data"), sqlite_storage=self.sqlite_storage)
         self.trade_auditor.load_state()
         self.order_executor.set_trade_auditor(self.trade_auditor)
         logger.info("TradeAuditor initialized and injected into OrderExecutor")
 
         # P0: 智能交易体 - 自适应判断 + 成长性学习 + 分层协调
         from core.intelligent_agent import IntelligentTradingAgent
-        agent_cfg = dict(config.get("intelligent_agent", {}))
+        agent_cfg = dict(self.config.get("intelligent_agent", {}))
         # P0: 注入真实账户权益，供智能体黑名单小账户判定使用。
-        # config.yaml 无 intelligent_agent 顶层键，真实 total_capital 位于 trading.total_capital
-        # （若仍用默认 100.0，会导致小账户判定 is_small_account 恒为 False，
-        #   从而漏掉 AVAX|scalping 等大额亏损币种的拉黑）
         if "total_capital" not in agent_cfg:
-            agent_cfg["total_capital"] = config.get("trading", {}).get("total_capital", 100.0)
+            agent_cfg["total_capital"] = self.config.get("trading", {}).get("total_capital", 100.0)
         self.intelligent_agent = IntelligentTradingAgent(agent_cfg)
         if self.agent_learning_memory is not None:
             self.intelligent_agent.set_learning_memory(self.agent_learning_memory)
@@ -501,10 +486,10 @@ class TradingScheduler(
 
         # 提前初始化analyzer和optimizer，供后续策略注册使用
         self.analyzer = HistoricalAnalyzer(self.trade_journal)
-        self.optimizer = StrategyOptimizer(self.trade_journal, config)
+        self.optimizer = StrategyOptimizer(self.trade_journal, self.config)
 
         # 提前初始化 market_regime_engine（供 StrategyCoordinator 和 StrategyManager 使用）
-        self.market_regime_engine = MarketRegimeEngine(config, self.okx_client)
+        self.market_regime_engine = MarketRegimeEngine(self.config, self.okx_client)
         self.market_regime_engine.set_alert_manager(self.alert_manager)
         logger.info("MarketRegimeEngine initialized for unified market state fusion")
 
@@ -519,15 +504,31 @@ class TradingScheduler(
         # 企业级：多层信号前置过滤链（收敛 audit_signal 9 维度 + RegimeGate 为统一口径，
         # 黑名单最高优先短路 + 可解释 breakdown；未注入时智能体回退 legacy 手写串行维度）
         from core.signal_pre_filter import SignalPreFilterChain
-        self.signal_pre_filter_chain = SignalPreFilterChain(config=config)
+        self.signal_pre_filter_chain = SignalPreFilterChain(config=self.config)
         self.intelligent_agent.set_signal_pre_filter_chain(self.signal_pre_filter_chain)
         logger.info("SignalPreFilterChain initialized and injected into IntelligentTradingAgent")
 
         # 企业级：统一防抖动/防频繁交易引擎（收敛品种冷却+信号去重+策略冷却+全局冷却+亏损冷却+刷单检测+自适应冷却）
         from core.anti_debounce_engine import AntiDebounceEngine
-        self.debounce_engine = AntiDebounceEngine(config=config)
+        self.debounce_engine = AntiDebounceEngine(config=self.config)
         self.intelligent_agent.set_debounce_engine(self.debounce_engine)
         logger.info("AntiDebounceEngine initialized and injected into IntelligentTradingAgent")
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
+
+        self._init_accounting_and_alerting()
+
+        self._init_risk_controls()
+
+        self._init_order_execution()
+
+        self._init_order_safety_components()
+
+        self._init_analysis_components()
 
         # 强化自适应智能体：注入 MetricsPipeline，把决策动作/拒绝率/学习质量/自愈动作外发到统一指标流水线
         from core.metrics_pipeline import get_metrics_pipeline

@@ -59,6 +59,26 @@ class TestGlobalRiskControl:
         assert risk._peak_equity == 110.0
         assert risk._effective_peak == 110.0
 
+    def test_external_transfer_reanchors_daily_baseline(self, basic_config):
+        # 1-1：外部充值/提现（非盈亏权益变化）不应计入日亏，须重建起始权益基准
+        risk = GlobalRiskControl(basic_config, MagicMock(), MagicMock())
+        risk._equity_initialized = True
+        risk._effective_peak = 100.0
+        risk._account_manager = MagicMock()
+        risk._account_manager.get_total_equity.return_value = 100.0
+        risk._account_manager.get_total_unrealized_pnl.return_value = 0.0
+
+        asyncio.run(risk._check_account_risk())
+        assert risk._daily_start_equity == 100.0
+
+        # 外部充值 +50 USDT（权益 150，未实现盈亏仍 0 → 非盈亏变化 +50，>5% 阈值）
+        risk._account_manager.get_total_equity.return_value = 150.0
+        asyncio.run(risk._check_account_risk())
+
+        # 起始权益被重新锚定到 150，划转不体现为日亏
+        assert risk._daily_start_equity == 150.0
+        assert risk._daily_pnl == 0.0
+
 
 class TestStrategyRiskControl:
     def test_check_daily_trade_limit_within(self, basic_config):

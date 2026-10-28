@@ -48,6 +48,11 @@ class GlobalRiskControl:
         self._hourly_pnl = 0.0
         self._weekly_pnl = 0.0
 
+        # 1-1 单一 RiskPolicy：外部划转（充值/提现）追踪，避免划转误触发日亏/回撤
+        self._last_known_equity = 0.0
+        self._last_known_upl = 0.0
+        self._transfer_detect_threshold = float(config.get("risk", {}).get("transfer_detect_pct", 0.05))
+
         self._consecutive_losses = 0
         self._last_loss_time = None
         self._is_paused = False
@@ -396,6 +401,7 @@ class GlobalRiskControl:
         # 单一权益基准源（P1-⑤）：优先从 AccountManager 读取当前权益，消除多源分歧。
         if self._account_manager is not None:
             equity = self._account_manager.get_total_equity()
+            upl = self._account_manager.get_total_unrealized_pnl()
             if equity <= 0:
                 # 权益归零/爆仓：触发紧急平仓 + 暂停，而非静默短路放行
                 logger.critical(f"Account equity {equity} <= 0, triggering emergency liquidation")
@@ -415,6 +421,25 @@ class GlobalRiskControl:
             account = self.okx_client._parse_account_info(account_info)
             self.redis_cache.set_account_info(account)
             equity = account.total_equity
+            upl = account.unrealized_pnl
+
+        # 1-1: 外部划转（充值/提现）检测 → 重建日/时/周起始权益，避免划转误触发日亏/回撤。
+        # 判据与 EquityMonitor 一致：权益变化中排除未实现盈亏（upl）后的「非盈亏变化」超阈值。
+        if self._last_known_equity > 0:
+            equity_change = equity - self._last_known_equity
+            upl_change = upl - self._last_known_upl
+            non_pnl_change = equity_change - upl_change
+            if abs(non_pnl_change) / self._last_known_equity >= self._transfer_detect_threshold:
+                logger.warning(
+                    f"External transfer detected: equity {self._last_known_equity:.2f} -> {equity:.2f} "
+                    f"(non-pnl {non_pnl_change:+.2f} USDT), re-anchoring daily/hourly/weekly baseline"
+                )
+                for _attr in ("_daily_start_equity", "_hourly_start_equity", "_weekly_start_equity"):
+                    _cur = getattr(self, _attr)
+                    if _cur is not None:
+                        setattr(self, _attr, _cur + non_pnl_change)
+        self._last_known_equity = equity
+        self._last_known_upl = upl
 
         if self._initial_equity is None:
             self._initial_equity = equity

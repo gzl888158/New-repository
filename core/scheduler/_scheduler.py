@@ -1339,45 +1339,11 @@ class TradingScheduler(
         }
         logger.info(f"Scheduler loop intervals configured: {self._loop_intervals}")
 
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
-        self._init_infrastructure()
-
-        self._init_accounting_and_alerting()
-
-        self._init_risk_controls()
-
-        self._init_order_execution()
-
-        self._init_order_safety_components()
-
-        self._init_analysis_components()
-
-        self._init_strategy_manager()
-
-        self._init_portfolio_and_risk_budget()
-
-        self._init_compute_and_capital()
-
-        self._init_risk_gate_and_positions()
-
-        self._init_decision_engines()
-
-        self._init_smart_decision_engines()
-
-        self._init_order_lifecycle_and_learning()
-
-        self._init_parameter_optimization()
-
-        self._init_signal_chain()
-
-        self._init_monitoring_and_compute()
-
+    def _init_compliance_and_agi(self):
+        """初始化合规检查器、CPU 绑定、统一自治协调器与顶层 AGI 编排器。"""
         # P22-8: 初始化生产级红线合规检查器
         self.compliance_checker = ComplianceChecker(
-            config,
+            self.config,
             okx_client=self.okx_client,
             trade_journal=self.trade_journal,
             account_manager=self.account_manager,
@@ -1392,9 +1358,7 @@ class TradingScheduler(
         self._bind_cpu_cores()
 
         # ── 统一自治协调器（可选装配，默认关闭）──
-        # 编排已有的 regime/contribution/capital/dynamic 组件形成资金侧自治闭环。
-        # 通过 config["agi_orchestrator"]["enabled"]=true 显式开启，不影响现有稳定运行。
-        agi_cfg = config.get("agi_orchestrator") or {}
+        agi_cfg = self.config.get("agi_orchestrator") or {}
         self.agi_orchestrator = None
         self.restricted_execution_channel = None
         if agi_cfg.get("enabled", False):
@@ -1402,7 +1366,7 @@ class TradingScheduler(
                 from core.quant_agi_orchestrator import QuantAGIOrchestrator
                 from core.restricted_execution_channel import RestrictedExecutionChannel
                 self.agi_orchestrator = QuantAGIOrchestrator(
-                    config=config,
+                    config=self.config,
                     regime_engine=getattr(self, "market_regime_engine", None),
                     contribution_analyzer=getattr(self, "contribution_analyzer", None),
                     capital_allocator=getattr(self, "capital_adaptive_allocator", None),
@@ -1464,8 +1428,7 @@ class TradingScheduler(
                 logger.warning(f"DashboardEngine dependency injection failed (degraded): {e}")
 
         # ── 顶层 AGI 编排器（跨闭环联动：聚合四闭环状态 → 联动诊断）──
-        # 通过 config["top_level_agi"]["enabled"]=true 显式开启（默认关闭）。
-        top_agi_cfg = config.get("top_level_agi") or {}
+        top_agi_cfg = self.config.get("top_level_agi") or {}
         self.top_level_agi = None
         if top_agi_cfg.get("enabled", False):
             try:
@@ -1484,6 +1447,44 @@ class TradingScheduler(
                 logger.warning(f"TopLevelAGICoordinator assembly failed (degraded): {e}")
         else:
             logger.debug("TopLevelAGICoordinator disabled (top_level_agi.enabled=false)")
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
+
+        self._init_accounting_and_alerting()
+
+        self._init_risk_controls()
+
+        self._init_order_execution()
+
+        self._init_order_safety_components()
+
+        self._init_analysis_components()
+
+        self._init_strategy_manager()
+
+        self._init_portfolio_and_risk_budget()
+
+        self._init_compute_and_capital()
+
+        self._init_risk_gate_and_positions()
+
+        self._init_decision_engines()
+
+        self._init_smart_decision_engines()
+
+        self._init_order_lifecycle_and_learning()
+
+        self._init_parameter_optimization()
+
+        self._init_signal_chain()
+
+        self._init_monitoring_and_compute()
+
+        self._init_compliance_and_agi()
 
 
     async def start(self):

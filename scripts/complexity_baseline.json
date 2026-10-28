@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-10-28T08:44:28",
+  "generated_at": "2026-10-28T08:47:04",
   "func_soft_limit": 150,
   "file_count": 361,
-  "total_loc": 220190,
+  "total_loc": 220191,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/ab_testing.py": 656,
@@ -159,7 +159,7 @@
     "core/scheduler/_monitoring.py": 833,
     "core/scheduler/_risk_gate_sync.py": 246,
     "core/scheduler/_risk_monitor.py": 752,
-    "core/scheduler/_scheduler.py": 2036,
+    "core/scheduler/_scheduler.py": 2037,
     "core/scheduler/_signal_pipeline.py": 498,
     "core/scheduler/_task_infra.py": 150,
     "core/signal_flow_stats.py": 6,

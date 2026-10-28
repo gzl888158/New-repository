@@ -1121,6 +1121,46 @@ class TradingScheduler(
         self.performance_feedback = PerformanceFeedback(self.config)
         logger.info("PerformanceFeedback initialized for strategy performance evaluation")
 
+    def _init_parameter_optimization(self):
+        """初始化参数优化编排器、回测引擎、自动寻优闭环、知识库链接。"""
+        # ── P0: 统一参数优化编排器 ──
+        param_opt_cfg = self.config.get("parameter_optimization", {})
+        if param_opt_cfg.get("enabled", True):
+            self.param_optimizer = ParameterOptimizationOrchestrator(self.config)
+            # 默认占位适应度函数，实际优化时由 _run_param_optimization 注入真实回测评估函数
+            self.param_optimizer.set_fitness_fn(
+                lambda params: 0.0  # placeholder, replaced at runtime
+            )
+            self.backtest_engine = BacktestEngine(self.config)
+            logger.info(
+                f"ParameterOptimizationOrchestrator initialized: "
+                f"strategy={self.param_optimizer._default_strategy.value}"
+            )
+        else:
+            self.param_optimizer = None
+            self.backtest_engine = None
+            logger.info("ParameterOptimizationOrchestrator disabled per config")
+
+        # ── 自动寻优闭环协调器（参数优化 → 回测 → 上线 → 反馈调参）──
+        self.auto_optimization = None
+        try:
+            from core.auto_optimization_loop import AutoOptimizationCoordinator
+            self.auto_optimization = AutoOptimizationCoordinator(
+                param_optimizer=self.param_optimizer,
+                optimizer=self.optimizer,
+                performance_feedback=self.performance_feedback,
+                recommendation_builder=self._build_param_opt_recommendation,
+                config=self.config.get("auto_optimization", {}),
+            )
+            logger.info("AutoOptimizationCoordinator initialized for auto optimization closed loop")
+        except Exception as e:
+            self.auto_optimization = None
+            logger.warning(f"AutoOptimizationCoordinator assembly failed (degraded): {e}")
+
+        # P0: 将知识库链接到在线学习器，实现经验闭环
+        self.online_learner.set_knowledge_base(self.knowledge_base)
+        logger.info("KnowledgeBase linked to OnlineLearner")
+
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self.position_manager = None
@@ -1151,43 +1191,7 @@ class TradingScheduler(
 
         self._init_order_lifecycle_and_learning()
 
-        # ── P0: 统一参数优化编排器 ──
-        param_opt_cfg = config.get("parameter_optimization", {})
-        if param_opt_cfg.get("enabled", True):
-            self.param_optimizer = ParameterOptimizationOrchestrator(config)
-            # 默认占位适应度函数，实际优化时由 _run_param_optimization 注入真实回测评估函数
-            self.param_optimizer.set_fitness_fn(
-                lambda params: 0.0  # placeholder, replaced at runtime
-            )
-            self.backtest_engine = BacktestEngine(config)
-            logger.info(
-                f"ParameterOptimizationOrchestrator initialized: "
-                f"strategy={self.param_optimizer._default_strategy.value}"
-            )
-        else:
-            self.param_optimizer = None
-            self.backtest_engine = None
-            logger.info("ParameterOptimizationOrchestrator disabled per config")
-
-        # ── 自动寻优闭环协调器（参数优化 → 回测 → 上线 → 反馈调参）──
-        self.auto_optimization = None
-        try:
-            from core.auto_optimization_loop import AutoOptimizationCoordinator
-            self.auto_optimization = AutoOptimizationCoordinator(
-                param_optimizer=self.param_optimizer,
-                optimizer=self.optimizer,
-                performance_feedback=self.performance_feedback,
-                recommendation_builder=self._build_param_opt_recommendation,
-                config=config.get("auto_optimization", {}),
-            )
-            logger.info("AutoOptimizationCoordinator initialized for auto optimization closed loop")
-        except Exception as e:
-            self.auto_optimization = None
-            logger.warning(f"AutoOptimizationCoordinator assembly failed (degraded): {e}")
-
-        # P0: 将知识库链接到在线学习器，实现经验闭环
-        self.online_learner.set_knowledge_base(self.knowledge_base)
-        logger.info("KnowledgeBase linked to OnlineLearner")
+        self._init_parameter_optimization()
 
         self.signal_processor = SignalProcessor(
             config,

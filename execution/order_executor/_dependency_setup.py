@@ -190,12 +190,12 @@ class DependencySetupMixin:
             if total_eq > 0:
                 # 每笔交易占用不超过总资金的 25%（小资金场景放宽）
                 max_per_trade = total_eq * 0.25
-                # 但不低于 1 USDT（适配小资金场景，OKX最低名义价值约2-3U）
-                return max(min(min_notional, max_per_trade), 1.0)
+                # 但不低于 5 USDT（全链路统一开仓下限）
+                return max(min(min_notional, max_per_trade), 5.0)
 
-            return max(min_notional, 1.0)  # R67: 2.0→1.0
+            return max(min_notional, 5.0)  # 统一 5.0 下限
         except Exception:
-            return 1.0  # R67: 2.0→1.0
+            return 5.0  # 统一 5.0 下限
 
     def set_profit_optimizer(self, profit_optimizer: ProfitOptimizer):
         self._profit_optimizer = profit_optimizer

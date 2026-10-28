@@ -1152,7 +1152,7 @@ adaptive_position_sizing:
   default_risk_fraction: 0.15
   min_risk_fraction: 0.15
   max_risk_fraction: 0.3
-  min_notional_usd: 1.0
+  min_notional_usd: 5.0
   signal_strength_neutral: 0.5
   volatility_max: 0.05
   atr_sl_multiplier: 2.0
@@ -1276,7 +1276,7 @@ trading:
   min_balance: 5.0
   min_hold_minutes: 10
   min_margin_per_trade: 0.3
-  min_notional_usd: 1.0
+  min_notional_usd: 5.0
   min_profit_cost_ratio: 2.5
   min_utilization: 0.75
   profit_reserve_ratio: 0.0

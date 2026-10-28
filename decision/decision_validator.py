@@ -52,17 +52,17 @@ class DecisionValidator:
         self._contract_specs = {
             "BTC": {"min_qty": 0.001, "tick_size": 0.1, "lot_size": 0.001, "min_notional": 5.0},  # R66: 10→5
             "ETH": {"min_qty": 0.01, "tick_size": 0.01, "lot_size": 0.01, "min_notional": 5.0},  # R66: 10→5
-            "SOL": {"min_qty": 0.1, "tick_size": 0.01, "lot_size": 0.1, "min_notional": 2.0},  # R66: 5→2
+            "SOL": {"min_qty": 0.1, "tick_size": 0.01, "lot_size": 0.1, "min_notional": 5.0},  # R66: 统一5.0
             "BNB": {"min_qty": 0.01, "tick_size": 0.1, "lot_size": 0.01, "min_notional": 5.0},  # R66: 10→5
-            "XRP": {"min_qty": 1.0, "tick_size": 0.0001, "lot_size": 1.0, "min_notional": 2.0},
-            "ADA": {"min_qty": 1.0, "tick_size": 0.0001, "lot_size": 1.0, "min_notional": 2.0},
-            "DOGE": {"min_qty": 10.0, "tick_size": 0.00001, "lot_size": 10.0, "min_notional": 2.0},
-            "LTC": {"min_qty": 0.1, "tick_size": 0.01, "lot_size": 0.1, "min_notional": 2.0},  # R66: 5→2
-            "DOT": {"min_qty": 0.1, "tick_size": 0.001, "lot_size": 0.1, "min_notional": 2.0},  # R66: 5→2
-            "LINK": {"min_qty": 0.1, "tick_size": 0.001, "lot_size": 0.1, "min_notional": 2.0},  # R66: 5→2
-            "UNI": {"min_qty": 0.1, "tick_size": 0.001, "lot_size": 0.1, "min_notional": 2.0},  # R66: 5→2
-            "AVAX": {"min_qty": 0.1, "tick_size": 0.01, "lot_size": 0.1, "min_notional": 2.0},  # R66: 5→2
-            "ARB": {"min_qty": 1.0, "tick_size": 0.0001, "lot_size": 1.0, "min_notional": 2.0},
+            "XRP": {"min_qty": 1.0, "tick_size": 0.0001, "lot_size": 1.0, "min_notional": 5.0},
+            "ADA": {"min_qty": 1.0, "tick_size": 0.0001, "lot_size": 1.0, "min_notional": 5.0},
+            "DOGE": {"min_qty": 10.0, "tick_size": 0.00001, "lot_size": 10.0, "min_notional": 5.0},
+            "LTC": {"min_qty": 0.1, "tick_size": 0.01, "lot_size": 0.1, "min_notional": 5.0},  # R66: 统一5.0
+            "DOT": {"min_qty": 0.1, "tick_size": 0.001, "lot_size": 0.1, "min_notional": 5.0},  # R66: 统一5.0
+            "LINK": {"min_qty": 0.1, "tick_size": 0.001, "lot_size": 0.1, "min_notional": 5.0},  # R66: 统一5.0
+            "UNI": {"min_qty": 0.1, "tick_size": 0.001, "lot_size": 0.1, "min_notional": 5.0},  # R66: 统一5.0
+            "AVAX": {"min_qty": 0.1, "tick_size": 0.01, "lot_size": 0.1, "min_notional": 5.0},  # R66: 统一5.0
+            "ARB": {"min_qty": 1.0, "tick_size": 0.0001, "lot_size": 1.0, "min_notional": 5.0},
         }
         # 动态合约规格缓存（从OKX API获取，优先于硬编码值）
         self._dynamic_specs: Dict[str, Dict[str, float]] = {}
@@ -281,7 +281,7 @@ class DecisionValidator:
             min_sz = float(info.get("minSz", "0.001"))
             tick_sz = float(info.get("tickSz", "0.1"))
             lot_sz = float(info.get("lotSz", "0.001"))
-            min_notional = max(min_sz * ct_val, 1.0)
+            min_notional = max(min_sz * ct_val, 5.0)
 
             specs = {
                 "min_qty": min_sz,
@@ -370,16 +370,10 @@ class DecisionValidator:
                         price = aligned_price  # 更新局部变量供后续检查使用
 
                 notional = qty * price
-                min_notional = spec.get("min_notional", 1.0)
-                # P4-4: 小账户动态降低最低名义价值要求
-                # 所有策略在小账户中需要更灵活的名义价值
-                strategy_name = data.get("strategy_name", "")
-                # 趋势/剥头皮允许到0.5 USDT，网格允许到0.8 USDT
-                if strategy_name in ("trend", "scalping"):
-                    min_notional = min(min_notional, 0.5)
-                elif strategy_name == "grid":
-                    min_notional = min(min_notional, 0.8)
-                if notional < min_notional:
+                # 开仓统一 5.0 下限；平仓(direction=="close")豁免 notional 检查，灰尘仓须可退出
+                is_close = str(data.get("direction", "")).lower() == "close"
+                min_notional = spec.get("min_notional", 5.0)
+                if not is_close and notional < min_notional:
                     errors.append(ValidationError(
                         code="NOTIONAL_TOO_SMALL",
                         message=f"Notional value {notional:.4f} below minimum {min_notional} for {symbol}",

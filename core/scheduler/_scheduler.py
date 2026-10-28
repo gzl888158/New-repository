@@ -1279,6 +1279,66 @@ class TradingScheduler(
         self.signal_processor.set_portfolio_rebalancer(self.portfolio_rebalancer)
         logger.info("PortfolioRebalancer injected into SignalProcessor for exposure limit check")
 
+    def _init_monitoring_and_compute(self):
+        """初始化交易恢复、P2 监控告警组件、算力调度器、循环周期配置。"""
+        self.trading_recovery = TradingRecoveryService(self.config, okx_client=self.okx_client)
+        logger.info("TradingRecoveryService initialized for automatic trading recovery")
+
+        # 初始化P2级监控告警组件
+        self.notification_manager = NotificationManager(self.config.get("notifications", {}))
+        self.alert_registry = get_alert_registry()
+        self.health_scorer = HealthScorer(self.config)
+        self.auto_recovery = AutoRecovery(self.config, self.alert_manager)
+        # 注入依赖：strategy_coordinator 使 RESET_STATE 动作能真正恢复策略状态，
+        # okx_client 供持仓一致性检查使用；缺失会导致这些恢复动作静默失效
+        self.auto_recovery.set_dependencies(
+            strategy_coordinator=self.strategy_coordinator,
+            okx_client=self.okx_client,
+            redis_cache=self.redis_cache,
+        )
+        self.metrics_collector = get_metrics_collector()
+        logger.info("P2 monitoring components initialized: AlertRegistry, HealthScorer, AutoRecovery, MetricsCollector")
+
+        # P0: 算力动态调度器（高波动提升优先级，低波动/CPU过载降频，适配本地7×24小时运行）
+        self.compute_scheduler = get_compute_scheduler(self.config)
+        # 注入到 StrategyEngine（统一分发到 IndicatorEngine + StrategyContainer）
+        try:
+            self.strategy_engine.set_compute_scheduler(self.compute_scheduler)
+        except Exception as e:
+            logger.warning(f"Failed to inject ComputeScheduler into StrategyEngine: {e}")
+        # 为所有交易对注册到调度器
+        try:
+            for sym in get_all_symbols(self.config):
+                self.compute_scheduler.register_symbol(sym)
+        except Exception as e:
+            logger.debug(f"ComputeScheduler symbol registration error: {e}")
+        logger.info("ComputeScheduler initialized and injected into StrategyEngine")
+
+        # P0: 循环周期可调（CPU过载降频时通过 set_loop_intervals 动态延长，保护本地设备）
+        loop_cfg = self.config.get("scheduler_intervals", {})
+        self._loop_intervals = {
+            "position_risk_monitor": loop_cfg.get("position_risk_monitor", 5),       # 持仓风控（实时性要求高）
+            "health_scoring": loop_cfg.get("health_scoring", 30),
+            "auto_recovery": loop_cfg.get("auto_recovery", 60),
+            "monitoring": loop_cfg.get("monitoring", 300),
+            "analysis": loop_cfg.get("analysis", 3600),
+            "optimization": loop_cfg.get("optimization", 86400),
+            "verification": loop_cfg.get("verification", 86400 * 7),
+            "learning": loop_cfg.get("learning", 300),
+            "compute_feedback": loop_cfg.get("compute_feedback", 10),  # CPU/算力反馈循环
+            "contract_risk_scan": loop_cfg.get("contract_risk_scan", 30),  # 合约风险扫描循环
+            "decision_coordinator": loop_cfg.get("decision_coordinator", 5),  # 决策协调器处理循环（5秒足够，降低CPU）
+            "algo_orders_maintenance": loop_cfg.get("algo_orders_maintenance", 60),  # 算法订单维护循环
+            "compliance_check": loop_cfg.get("compliance_check", 3600),  # P22-8: 合规红线检查循环
+            "intelligent_analysis": loop_cfg.get("intelligent_analysis", 21600),  # 智能交易记录分析（6小时）
+            "param_optimization": loop_cfg.get("param_optimization", 86400 * 7),  # 参数优化循环（周）
+            "param_optimization_first_delay": loop_cfg.get("param_optimization_first_delay", 3600),  # 参数优化首跑延迟
+            "agi_orchestrator": loop_cfg.get("agi_orchestrator", 300),  # 量化AGI自治协调器循环
+            "ops_self_heal": loop_cfg.get("ops_self_heal", 60),  # 运维自愈闭环循环
+            "top_level_agi": loop_cfg.get("top_level_agi", 60),  # 顶层AGI跨闭环联动循环
+        }
+        logger.info(f"Scheduler loop intervals configured: {self._loop_intervals}")
+
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self.position_manager = None
@@ -1313,63 +1373,7 @@ class TradingScheduler(
 
         self._init_signal_chain()
 
-        self.trading_recovery = TradingRecoveryService(config, okx_client=self.okx_client)
-        logger.info("TradingRecoveryService initialized for automatic trading recovery")
-
-        # 初始化P2级监控告警组件
-        self.notification_manager = NotificationManager(config.get("notifications", {}))
-        self.alert_registry = get_alert_registry()
-        self.health_scorer = HealthScorer(config)
-        self.auto_recovery = AutoRecovery(config, self.alert_manager)
-        # 注入依赖：strategy_coordinator 使 RESET_STATE 动作能真正恢复策略状态，
-        # okx_client 供持仓一致性检查使用；缺失会导致这些恢复动作静默失效
-        self.auto_recovery.set_dependencies(
-            strategy_coordinator=self.strategy_coordinator,
-            okx_client=self.okx_client,
-            redis_cache=self.redis_cache,
-        )
-        self.metrics_collector = get_metrics_collector()
-        logger.info("P2 monitoring components initialized: AlertRegistry, HealthScorer, AutoRecovery, MetricsCollector")
-
-        # P0: 算力动态调度器（高波动提升优先级，低波动/CPU过载降频，适配本地7×24小时运行）
-        self.compute_scheduler = get_compute_scheduler(config)
-        # 注入到 StrategyEngine（统一分发到 IndicatorEngine + StrategyContainer）
-        try:
-            self.strategy_engine.set_compute_scheduler(self.compute_scheduler)
-        except Exception as e:
-            logger.warning(f"Failed to inject ComputeScheduler into StrategyEngine: {e}")
-        # 为所有交易对注册到调度器
-        try:
-            for sym in get_all_symbols(config):
-                self.compute_scheduler.register_symbol(sym)
-        except Exception as e:
-            logger.debug(f"ComputeScheduler symbol registration error: {e}")
-        logger.info("ComputeScheduler initialized and injected into StrategyEngine")
-
-        # P0: 循环周期可调（CPU过载降频时通过 set_loop_intervals 动态延长，保护本地设备）
-        loop_cfg = config.get("scheduler_intervals", {})
-        self._loop_intervals = {
-            "position_risk_monitor": loop_cfg.get("position_risk_monitor", 5),       # 持仓风控（实时性要求高）
-            "health_scoring": loop_cfg.get("health_scoring", 30),
-            "auto_recovery": loop_cfg.get("auto_recovery", 60),
-            "monitoring": loop_cfg.get("monitoring", 300),
-            "analysis": loop_cfg.get("analysis", 3600),
-            "optimization": loop_cfg.get("optimization", 86400),
-            "verification": loop_cfg.get("verification", 86400 * 7),
-            "learning": loop_cfg.get("learning", 300),
-            "compute_feedback": loop_cfg.get("compute_feedback", 10),  # CPU/算力反馈循环
-            "contract_risk_scan": loop_cfg.get("contract_risk_scan", 30),  # 合约风险扫描循环
-            "decision_coordinator": loop_cfg.get("decision_coordinator", 5),  # 决策协调器处理循环（5秒足够，降低CPU）
-            "algo_orders_maintenance": loop_cfg.get("algo_orders_maintenance", 60),  # 算法订单维护循环（场所行情刷新/成交量分布更新）
-            "compliance_check": loop_cfg.get("compliance_check", 3600),  # P22-8: 合规红线检查循环
-            "intelligent_analysis": loop_cfg.get("intelligent_analysis", 21600),  # 智能交易记录分析（6小时）
-            "param_optimization": loop_cfg.get("param_optimization", 86400 * 7),  # 参数优化循环（周）
-            "param_optimization_first_delay": loop_cfg.get("param_optimization_first_delay", 3600),  # 参数优化首跑延迟（重启后1小时）
-            "agi_orchestrator": loop_cfg.get("agi_orchestrator", 300),  # 量化AGI自治协调器循环
-            "ops_self_heal": loop_cfg.get("ops_self_heal", 60),  # 运维自愈闭环循环
-            "top_level_agi": loop_cfg.get("top_level_agi", 60),  # 顶层AGI跨闭环联动循环
-        }
-        logger.info(f"Scheduler loop intervals configured: {self._loop_intervals}")
+        self._init_monitoring_and_compute()
 
         # P22-8: 初始化生产级红线合规检查器
         self.compliance_checker = ComplianceChecker(

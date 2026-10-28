@@ -605,20 +605,6 @@ class DecisionValidator:
 
         return errors
 
-    def get_kelly_stats(self) -> Dict[str, Any]:
-        """获取Kelly准则统计"""
-        kelly = self._compute_kelly_fraction()
-        win_count = sum(1 for w in self._win_history if w)
-        total = len(self._win_history)
-        return {
-            "kelly_fraction": round(kelly, 4) if kelly is not None else None,
-            "win_rate": round(win_count / total, 4) if total > 0 else 0,
-            "total_trades": total,
-            "streak_direction": self._streak_direction,
-            "streak_count": self._streak_count,
-            "churn_1h": sum(1 for t in self._position_changes if t >= time.time() - 3600),
-        }
-
     def _get_available_capital_simple(self) -> float:
         """简单获取可用资金（用于Kelly计算与日内亏损熔断阈值）。"""
         return float(self.config.get("trading", {}).get("total_capital", 1000.0))
@@ -684,18 +670,6 @@ class DecisionValidator:
         """
         self._pre_validation_hooks.append(hook)
         logger.info(f"Pre-validation hook registered: {getattr(hook, '__name__', str(hook))}")
-
-    def get_validation_stats(self) -> Dict[str, Optional[float]]:
-        """Return validation latency statistics: avg, p95, max (in seconds)."""
-        if not self._validation_latency_history:
-            return {"avg": None, "p95": None, "max": None}
-        latencies = sorted(self._validation_latency_history)
-        n = len(latencies)
-        avg = sum(latencies) / n
-        p95_idx = max(0, int(n * 0.95) - 1)
-        p95 = latencies[p95_idx]
-        max_val = latencies[-1]
-        return {"avg": round(avg, 6), "p95": round(p95, 6), "max": round(max_val, 6)}
 
     async def _validate_circuit_breaker(self, decision: Any) -> List[ValidationError]:
         """Reject non-close decisions when the circuit breaker is triggered."""

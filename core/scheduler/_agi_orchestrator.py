@@ -397,13 +397,12 @@ class AGIOrchestratorMixin:
             if mgr is None or not hasattr(mgr, "hot_reload_config"):
                 return {"deployed": False, "reason": "no_strategy_manager"}
             try:
-                ok = await mgr.hot_reload_config(
-                    strategy, {param: value_f}, reason="agi_param_adaptation"
-                )
-                if ok:
+                # 经 ParameterWriteGateway 单一入口：白名单 + 幂等 + 冷却 + 审计
+                res = await mgr.param_gateway.write(strategy, param, value_f, source="agi_param_adaptation")
+                if res["status"] == "applied":
                     logger.info(f"[AGI] param adjust deploy: {strategy}.{param} -> {value_f}")
                     return {"deployed": True, "strategy": strategy, "param": param, "value": value_f}
-                return {"deployed": False, "reason": f"hot_reload_rejected:{strategy}"}
+                return {"deployed": False, "reason": f"gateway_{res['status']}:{res.get('reason','')}"}
             except Exception as e:
                 logger.warning(f"[AGI] param adjust deploy failed (fail-closed): {e}")
                 return {"deployed": False, "reason": str(e)[:200]}

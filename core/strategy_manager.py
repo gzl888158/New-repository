@@ -17,15 +17,12 @@ from dataclasses import dataclass, field
 from loguru import logger
 
 from core.parameter_rollback_guard import ParameterRollbackGuard
+from core.parameter_write_gateway import ParameterWriteGateway
 from core.strategy_audit import get_strategy_audit_logger
 
 if TYPE_CHECKING:
     from core.strategy_loader import LoadReport
 
-
-# ============================================================
-# 枚举与数据模型
-# ============================================================
 
 class StrategyLifecycle(Enum):
     """策略生命周期状态"""
@@ -127,10 +124,6 @@ class StrategyDescriptor:
     config_schema_keys: List[str] = field(default_factory=list)  # 关键配置键
 
 
-# ============================================================
-# 核心管理器
-# ============================================================
-
 def _param_value_equal(old: Any, new: Any) -> bool:
     """参数值等价：数值按浮点相对容差比较，其余按 ==（供"值未变不写"短路）。"""
     try: return abs(float(old) - float(new)) <= 1e-9 * max(1.0, abs(float(old)))
@@ -177,10 +170,10 @@ class StrategyManager:
         # 参数写入止血：(strategy,param) 冷却时间戳 + 窗口（秒），配合值未变不写双闸门
         self._param_write_ts: Dict[Tuple[str, str], float] = {}
         self._param_cooldown_seconds = pv_cfg.get("param_cooldown_seconds", 300.0)
+        self._param_gateway = ParameterWriteGateway(self, cooldown_seconds=self._param_cooldown_seconds)
 
         # 策略加载器（动态加载，替代硬编码）
-        self._loader = None               # StrategyLoader
-        self._loader_initialized = False
+        self._loader = None; self._loader_initialized = False
 
         # 外部服务引用（由 scheduler 注入）
         self._coordinator = None          # StrategyCoordinator
@@ -217,9 +210,6 @@ class StrategyManager:
         self._init_descriptor_registry()
         logger.info(f"StrategyManager initialized: {len(self._descriptor_registry)} strategies registered")
 
-    # ============================================================
-    # 策略描述符注册
-    # ============================================================
 
     def _init_descriptor_registry(self):
         """初始化策略描述符注册表（优先从 Loader 自动发现，失败时使用硬编码兜底）"""
@@ -262,10 +252,6 @@ class StrategyManager:
         logger.info(f"Descriptor registry populated from known mapping: "
                    f"{list(self._descriptor_registry.keys())}")
 
-    def get_descriptor(self, name: str) -> Optional[StrategyDescriptor]:
-        """获取策略描述符"""
-        return self._descriptor_registry.get(name)
-
     def get_all_descriptors(self) -> Dict[str, StrategyDescriptor]:
         """获取所有策略描述符"""
         return dict(self._descriptor_registry)
@@ -296,9 +282,6 @@ class StrategyManager:
             # 其他值 fail-closed
         return enabled
 
-    # ============================================================
-    # 外部服务注入
-    # ============================================================
 
     def inject_services(self, **services):
         """注入外部服务引用"""
@@ -317,9 +300,6 @@ class StrategyManager:
                      f"adaptive={self._adaptive_controller is not None}, "
                      f"stoploss={self._stop_loss_manager is not None})")
 
-    # ============================================================
-    # 上线前门禁（P2-12 策略工程化）
-    # ============================================================
 
     def check_prelaunch_gate(self, name: str) -> Dict[str, Any]:
         """策略上线/恢复前的三重门禁检查。
@@ -551,9 +531,6 @@ class StrategyManager:
         except Exception as e:
             logger.debug(f"StrategyManager: audit deny log error: {e}")
 
-    # ============================================================
-    # 策略加载器集成 — 动态创建策略实例
-    # ============================================================
 
     def set_loader(self, loader) -> None:
         """注入 StrategyLoader（用于动态创建策略实例）"""
@@ -642,16 +619,6 @@ class StrategyManager:
         logger.error(f"Deferred load failed for '{strategy_name}': {result.error}")
         return False
 
-    def get_loader_stats(self) -> Dict[str, Any]:
-        """获取加载器统计信息"""
-        if self._loader:
-            return self._loader.get_load_stats()
-        return {"error": "Loader not initialized"}
-
-    # ============================================================
-    # 策略注册
-    # ============================================================
-
     def register_instance(self, name: str, strategy_instance: Any) -> bool:
         """注册策略实例"""
         if name not in self._descriptor_registry:
@@ -697,9 +664,6 @@ class StrategyManager:
         """获取所有策略实例"""
         return dict(self._strategy_instances)
 
-    # ============================================================
-    # 生命周期管理
-    # ============================================================
 
     async def init_strategy(self, name: str) -> bool:
         """初始化策略"""
@@ -970,9 +934,6 @@ class StrategyManager:
             except Exception as e:
                 logger.error(f"Auto-recover-degraded loop error: {e}")
 
-    # ============================================================
-    # 运行模式管控
-    # ============================================================
 
     def get_run_mode(self) -> RunMode:
         """获取当前运行模式"""
@@ -1047,9 +1008,6 @@ class StrategyManager:
 
         return changes
 
-    # ============================================================
-    # 批量操作安全锁
-    # ============================================================
 
     async def _acquire_batch_lock(self, operation: str) -> bool:
         """获取批量操作锁（防并发冲突）"""
@@ -1185,9 +1143,6 @@ class StrategyManager:
         except Exception as e:
             logger.error(f"Strategy '{name}' drain positions error: {e}")
 
-    # ============================================================
-    # 配置管理
-    # ============================================================
 
     def get_strategy_config(self, name: str) -> Dict[str, Any]:
         """获取策略当前生效配置"""
@@ -1196,6 +1151,11 @@ class StrategyManager:
     def get_all_strategy_configs(self) -> Dict[str, Dict[str, Any]]:
         """获取所有策略配置"""
         return self.config.get("strategies", {})
+
+    @property
+    def param_gateway(self) -> "ParameterWriteGateway":
+        """单参数写入网关（参数写入单一入口）。"""
+        return self._param_gateway
 
     async def hot_reload_config(self, name: str, updates: Dict[str, Any],
                                  reason: str = "manual_update",
@@ -1408,9 +1368,6 @@ class StrategyManager:
             logger.error(f"Persist config YAML error: {e}")
             return False
 
-    # ============================================================
-    # 健康监控
-    # ============================================================
 
     async def check_health(self, name: str) -> Tuple[StrategyHealth, Dict[str, Any]]:
         """检查单策略健康状态"""
@@ -1495,9 +1452,6 @@ class StrategyManager:
             },
         }
 
-    # ============================================================
-    # 运行时指标采集
-    # ============================================================
 
     def collect_metrics(self, name: str) -> StrategyMetrics:
         """采集策略运行时指标"""
@@ -1530,9 +1484,6 @@ class StrategyManager:
         """采集所有策略运行时指标"""
         return {name: self.collect_metrics(name) for name in self._strategy_instances}
 
-    # ============================================================
-    # 事件回调
-    # ============================================================
 
     def on(self, event: str, callback: Callable):
         """注册事件回调"""
@@ -1552,9 +1503,6 @@ class StrategyManager:
             except Exception as e:
                 logger.debug(f"Callback error ({event}): {e}")
 
-    # ============================================================
-    # 状态查询
-    # ============================================================
 
     def get_lifecycle_state(self, name: str) -> StrategyLifecycle:
         """获取策略生命周期状态"""
@@ -1596,9 +1544,6 @@ class StrategyManager:
             "timestamp": datetime.now().isoformat(),
         }
 
-    # ============================================================
-    # 压测门禁状态（P2-12 供 dashboard 展示）
-    # ============================================================
 
     def get_stress_gate_status(self, refresh: bool = False) -> Dict[str, Any]:
         """获取压测门禁状态（含最新压测结果与门禁配置）。
@@ -1634,9 +1579,6 @@ class StrategyManager:
             "timestamp": datetime.now().isoformat(),
         }
 
-    # ============================================================
-    # 持久化
-    # ============================================================
 
     def persist_state(self) -> bool:
         """持久化管理器状态到文件"""
@@ -1670,10 +1612,6 @@ class StrategyManager:
             logger.error(f"StrategyManager persist state error: {e}")
             return False
 
-
-# ============================================================
-# 单例
-# ============================================================
 
 _manager_instance: Optional[StrategyManager] = None
 

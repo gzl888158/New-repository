@@ -63,3 +63,72 @@ def is_duplicate_request(
     if last_ts is None:
         return False
     return (time.time() - last_ts) < expiry_seconds
+
+
+class ControlCommandGate:
+    """控制命令幂等闸门（2-4 第二步：请求 ID 去重 + 审计落盘）。
+
+    在审计日志之上维护 request_id → 时间戳 的已处理集合；进程重启时从
+    审计日志回放，跨重启仍能去重。无 request_id 的命令照常执行（向后兼容）。
+    """
+
+    def __init__(self, audit_path: str = DEFAULT_AUDIT_PATH, expiry_seconds: float = 300.0):
+        self._audit_path = audit_path
+        self._expiry_seconds = expiry_seconds
+        self._seen: Dict[str, float] = {}
+        self._lock = threading.Lock()
+        self._replay()
+
+    def _replay(self):
+        """启动时从审计日志回放已处理的 request_id。"""
+        try:
+            if not os.path.exists(self._audit_path):
+                return
+            with open(self._audit_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    rid = rec.get("request_id")
+                    ts = rec.get("ts")
+                    if rid and isinstance(ts, (int, float)):
+                        self._seen[rid] = float(ts)
+        except OSError:
+            pass
+
+    def should_process(self, request_id: Optional[str]) -> bool:
+        """返回 True 表示命令应执行（无 request_id 或未重复/已过期）。"""
+        if not request_id:
+            return True
+        with self._lock:
+            last = self._seen.get(request_id)
+        if last is None:
+            return True
+        return (time.time() - last) >= self._expiry_seconds
+
+    def record(self, action: str, payload: Dict[str, Any], result: str,
+               request_id: Optional[str] = None, source: str = "file_bus") -> Dict[str, Any]:
+        """记录审计并标记 request_id 已处理（幂等 + 审计一步完成）。"""
+        ts = time.time()
+        record: Dict[str, Any] = {
+            "ts": ts,
+            "action": action,
+            "request_id": request_id,
+            "source": source,
+            "result": result,
+            "payload": payload,
+        }
+        with self._lock:
+            if request_id:
+                self._seen[request_id] = ts
+            try:
+                with open(self._audit_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+        return record
+

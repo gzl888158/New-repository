@@ -3,7 +3,7 @@ import json
 import os
 import time
 
-from core.control_audit import append_control_audit, is_duplicate_request
+from core.control_audit import append_control_audit, is_duplicate_request, ControlCommandGate
 
 
 def test_append_control_audit_writes_jsonl(tmp_path):
@@ -39,3 +39,29 @@ def test_is_duplicate_request_semantics():
     # 过期（>300s）后不再视为重复
     seen_expired = {"req-2": time.time() - 400.0}
     assert is_duplicate_request("req-2", seen_expired) is False
+
+
+def test_control_command_gate_idempotency(tmp_path):
+    path = str(tmp_path / "control_audit.jsonl")
+    gate = ControlCommandGate(audit_path=path)
+
+    # 无 request_id：始终放行（向后兼容）
+    assert gate.should_process(None) is True
+
+    # 首次 request_id：放行
+    assert gate.should_process("req-1") is True
+    gate.record("risk_gate_reset", {"request_id": "req-1"}, "applied", request_id="req-1")
+
+    # 重复 request_id：拦截
+    assert gate.should_process("req-1") is False
+
+
+def test_control_command_gate_replay_from_audit(tmp_path):
+    path = str(tmp_path / "control_audit.jsonl")
+    gate1 = ControlCommandGate(audit_path=path)
+    gate1.record("kill_switch_toggle", {"request_id": "req-9"}, "enabled", request_id="req-9")
+
+    # 新实例从审计日志回放 → 跨重启仍能去重
+    gate2 = ControlCommandGate(audit_path=path)
+    assert gate2.should_process("req-9") is False
+

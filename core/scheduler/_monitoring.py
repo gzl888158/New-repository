@@ -394,6 +394,15 @@ class MonitoringMixin:
             except Exception as e:
                 logger.debug(f"Event replay reconcile error: {e}")
 
+        def _control_gate(self):
+            """惰性获取控制命令幂等闸门（单例，跨重启从审计日志回放去重集合）。"""
+            gate = getattr(self, "_control_command_gate", None)
+            if gate is None:
+                from core.control_audit import ControlCommandGate
+                self._control_command_gate = ControlCommandGate()
+                gate = self._control_command_gate
+            return gate
+
         def _consume_risk_gate_reset_signal(self) -> None:
             """消费跨进程风控重置信号（由 dashboard /api/risk/reset_pause 写入）。
 
@@ -415,6 +424,17 @@ class MonitoringMixin:
                 except Exception:
                     payload = {}
                     pass
+                # 2-4 第二步：请求 ID 幂等去重（无 request_id 命令向后兼容照常执行）
+                gate = self._control_gate()
+                request_id = payload.get("request_id")
+                if not gate.should_process(request_id):
+                    gate.record("risk_gate_reset", payload, "duplicate_skipped", request_id=request_id)
+                    logger.warning(f"Risk gate reset signal skipped (duplicate request_id={request_id})")
+                    try:
+                        _os.remove(path)
+                    except OSError:
+                        pass
+                    return
                 if self.risk_gate is not None:
                     if hasattr(self.risk_gate, "reset_daily"):
                         self.risk_gate.reset_daily()
@@ -422,11 +442,7 @@ class MonitoringMixin:
                         self.risk_gate.reset_emergency()
                     logger.warning(f"Risk gate reset applied via cross-process signal: {reason}")
                 # 2-4 止血：控制命令审计（纯追加，不影响执行语义）
-                from core.control_audit import append_control_audit
-                append_control_audit(
-                    "risk_gate_reset", payload, "applied",
-                    request_id=payload.get("request_id"),
-                )
+                gate.record("risk_gate_reset", payload, "applied", request_id=request_id)
                 try:
                     _os.remove(path)
                 except OSError:
@@ -449,15 +465,18 @@ class MonitoringMixin:
                 with open(path, "r", encoding="utf-8") as f:
                     payload = (_json.load(f) or {})
                     symbol = payload.get("symbol", "")
+                gate = self._control_gate()
+                request_id = payload.get("request_id")
+                if not gate.should_process(request_id):
+                    gate.record("grid_reset", payload, "duplicate_skipped", request_id=request_id)
+                    logger.warning(f"Grid reset signal skipped (duplicate request_id={request_id})")
+                    _os.remove(path)
+                    return
                 if symbol and self.grid_strategy is not None:
                     result = self.grid_strategy.reset_coin_grid_state(symbol)
                     logger.warning(f"Grid state reset via cross-process signal: {result}")
                     # 2-4 止血：控制命令审计
-                    from core.control_audit import append_control_audit
-                    append_control_audit(
-                        "grid_reset", payload, f"applied:{result}",
-                        request_id=payload.get("request_id"),
-                    )
+                    gate.record("grid_reset", payload, f"applied:{result}", request_id=request_id)
                 _os.remove(path)
             except Exception as e:
                 logger.debug(f"Grid reset signal error: {e}")
@@ -483,6 +502,16 @@ class MonitoringMixin:
                 enable = bool(payload.get("enable", False))
                 reason = payload.get("reason", "dashboard_manual")
                 by = payload.get("by", "dashboard")
+                gate = self._control_gate()
+                request_id = payload.get("request_id")
+                if not gate.should_process(request_id):
+                    gate.record("kill_switch_toggle", payload, "duplicate_skipped", request_id=request_id)
+                    logger.warning(f"Kill switch signal skipped (duplicate request_id={request_id})")
+                    try:
+                        _os.remove(path)
+                    except OSError:
+                        pass
+                    return
                 if self.risk_gate is not None:
                     if enable:
                         self.risk_gate.enable_kill_switch(reason=reason, by=by)
@@ -492,11 +521,10 @@ class MonitoringMixin:
                         f"Kill Switch {'ENABLED' if enable else 'DISABLED'} via cross-process signal: {reason}"
                     )
                     # 2-4 止血：控制命令审计
-                    from core.control_audit import append_control_audit
-                    append_control_audit(
+                    gate.record(
                         "kill_switch_toggle", payload,
                         "enabled" if enable else "disabled",
-                        request_id=payload.get("request_id"),
+                        request_id=request_id,
                     )
                 try:
                     _os.remove(path)

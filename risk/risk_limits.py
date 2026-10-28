@@ -1,4 +1,4 @@
-"""负责持仓保证金、杠杆、开仓数与交易频次等风控限额监控。"""
+"""Deprecated: 生产零实例化死模块，仅测试导入。待 ParameterWriteGateway 收口。"""
 import asyncio
 import threading
 from datetime import datetime

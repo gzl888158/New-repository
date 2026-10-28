@@ -16,7 +16,6 @@ from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
 from loguru import logger
 
-
 @dataclass
 class ComplianceCheck:
     """单条合规检查项"""
@@ -30,7 +29,6 @@ class ComplianceCheck:
     suggestion: str = ""
     checked_at: str = field(default_factory=lambda: datetime.now().isoformat())
 
-
 class ComplianceChecker:
     """P22-8: 生产级红线合规检查器
     
@@ -42,21 +40,16 @@ class ComplianceChecker:
     5. 策略健康 - 策略运行状态、信号质量、胜率监控
     """
 
-    # ── 合规红线阈值 ──────────────────────────────────────────────
+    # 合规红线阈值（RiskPolicy：MAX_LEVERAGE/MAX_DAILY_LOSS 已从 config SSOT 覆盖）
 
-    # 资金与杠杆
-    MAX_CAPITAL_UTILIZATION = 0.80       # 最大资金利用率
-    MIN_CAPITAL_UTILIZATION = 0.05       # 最低资金利用率（低于此值表示闲置）
-    MAX_LEVERAGE_COMPLIANCE = 5          # 最大杠杆倍数合规上限
-    MIN_MARGIN_RATIO = 0.05              # 最低保证金率
+    MAX_CAPITAL_UTILIZATION = 0.80
+    MIN_CAPITAL_UTILIZATION = 0.05
+    MIN_MARGIN_RATIO = 0.05
 
-    # 风险控制
-    MAX_DRAWDOWN_CRITICAL = 0.25         # 最大回撤 - 严重
-    MAX_DRAWDOWN_WARNING = 0.15          # 最大回撤 - 警告
-    MAX_DAILY_LOSS_CRITICAL = 0.10       # 单日最大亏损 - 严重
-    MAX_DAILY_LOSS_WARNING = 0.05        # 单日最大亏损 - 警告
-    MAX_POSITION_CONCENTRATION = 0.25    # 单币种最大持仓集中度（1-1 单一 RiskPolicy：统一阈值 0.25）
-    MAX_CONSECUTIVE_LOSSES = 10          # 最大连续亏损次数
+    MAX_DRAWDOWN_CRITICAL = 0.25
+    MAX_DRAWDOWN_WARNING = 0.15
+    MAX_POSITION_CONCENTRATION = 0.25
+    MAX_CONSECUTIVE_LOSSES = 10
     MIN_WIN_RATE_CRITICAL = 0.05         # 最低胜率 - 严重（>50笔交易）
     MIN_WIN_RATE_WARNING = 0.20          # 最低胜率 - 警告（>20笔交易）
     MIN_PROFIT_FACTOR = 0.50             # 最低盈亏比
@@ -93,6 +86,14 @@ class ComplianceChecker:
         self.account_manager = account_manager
         self.redis_cache = redis_cache
         self.scheduler = scheduler
+
+        # 1-1 RiskPolicy：阈值从 SSOT config 读，日权益追踪含划转重锚
+        _trading = config.get("trading", {}) if config else {}
+        self.MAX_LEVERAGE_COMPLIANCE = float(_trading.get("max_total_leverage", 5.0))
+        _ds = float(_trading.get("daily_max_loss", 0.03))
+        self.MAX_DAILY_LOSS_CRITICAL = _ds; self.MAX_DAILY_LOSS_WARNING = _ds * 0.7
+        self._daily_start_equity = None; self._last_daily_reset_date = None
+        self._last_known_equity = 0.0; self._last_known_upl = 0.0
 
         # 合规配置
         pt_config = config.get("paper_trading", {})
@@ -410,7 +411,7 @@ class ComplianceChecker:
                     pass
 
             equity = self._safe_float(account_info.get("totalEq", 0)) if account_info else 0
-            self._safe_float(account_info.get("upl", 0)) if account_info else 0
+            upl = self._safe_float(account_info.get("upl", 0)) if account_info else 0
 
             # 回撤检查
             if self.trade_journal and equity > 0:
@@ -452,36 +453,35 @@ class ComplianceChecker:
                 except Exception:
                     pass
 
-            # 单日亏损检查
-            if self.trade_journal:
-                try:
-                    daily_pnl = await self.trade_journal.get_daily_pnl()
-                    if daily_pnl is not None and equity > 0:
-                        daily_loss_pct = abs(daily_pnl) / equity if daily_pnl < 0 else 0
-                        if daily_loss_pct > self.MAX_DAILY_LOSS_CRITICAL:
-                            checks.append(ComplianceCheck(
-                                name="单日亏损超限",
-                                category="risk",
-                                severity="critical",
-                                passed=False,
-                                value=daily_loss_pct,
-                                threshold=self.MAX_DAILY_LOSS_CRITICAL,
-                                message=f"单日亏损 {daily_loss_pct:.1%} 超过严重线 {self.MAX_DAILY_LOSS_CRITICAL:.0%}",
-                                suggestion="立即停止所有交易，等待次日评估",
-                            ))
-                        elif daily_loss_pct > self.MAX_DAILY_LOSS_WARNING:
-                            checks.append(ComplianceCheck(
-                                name="单日亏损偏高",
-                                category="risk",
-                                severity="warning",
-                                passed=False,
-                                value=daily_loss_pct,
-                                threshold=self.MAX_DAILY_LOSS_WARNING,
-                                message=f"单日亏损 {daily_loss_pct:.1%} 超过警告线 {self.MAX_DAILY_LOSS_WARNING:.0%}",
-                                suggestion="缩减仓位，仅运行低风险策略",
-                            ))
-                except Exception:
-                    pass
+            # 单日亏损检查（1-1 RiskPolicy：权益差 SSOT + 划转重锚）
+            if equity > 0:
+                today = datetime.now().date()
+                if self._daily_start_equity is None or self._last_daily_reset_date != today:
+                    self._daily_start_equity = equity
+                    self._last_daily_reset_date = today
+                if self._last_known_equity > 0 and abs((equity - self._last_known_equity) - (upl - self._last_known_upl)) / max(self._last_known_equity, 0.01) > 0.05:
+                    self._daily_start_equity = equity
+                self._last_known_equity = equity
+                self._last_known_upl = upl
+                if self._daily_start_equity > 0:
+                    daily_pnl = equity - self._daily_start_equity
+                    daily_loss_pct = abs(daily_pnl) / self._daily_start_equity if daily_pnl < 0 else 0
+                    if daily_loss_pct > self.MAX_DAILY_LOSS_CRITICAL:
+                        checks.append(ComplianceCheck(
+                            name="单日亏损超限", category="risk", severity="critical",
+                            passed=False, value=daily_loss_pct,
+                            threshold=self.MAX_DAILY_LOSS_CRITICAL,
+                            message=f"单日亏损 {daily_loss_pct:.1%} 超过严重线 {self.MAX_DAILY_LOSS_CRITICAL:.0%}",
+                            suggestion="立即停止所有交易，等待次日评估",
+                        ))
+                    elif daily_loss_pct > self.MAX_DAILY_LOSS_WARNING:
+                        checks.append(ComplianceCheck(
+                            name="单日亏损偏高", category="risk", severity="warning",
+                            passed=False, value=daily_loss_pct,
+                            threshold=self.MAX_DAILY_LOSS_WARNING,
+                            message=f"单日亏损 {daily_loss_pct:.1%} 超过警告线 {self.MAX_DAILY_LOSS_WARNING:.0%}",
+                            suggestion="缩减仓位，仅运行低风险策略",
+                        ))
 
             # 持仓集中度检查
             # P30: 使用保证金(margin)而非名义价值(notionalUsd)衡量集中度。
@@ -987,11 +987,9 @@ class ComplianceChecker:
             return self._check_history[-1]
         return None
 
-
 # ── 全局单例 ────────────────────────────────────────────────────
 
 _compliance_checker: Optional[ComplianceChecker] = None
-
 
 def get_compliance_checker(
     config: Dict[str, Any] = None,
@@ -1002,7 +1000,6 @@ def get_compliance_checker(
     if _compliance_checker is None and config:
         _compliance_checker = ComplianceChecker(config, **kwargs)
     return _compliance_checker
-
 
 def reset_compliance_checker() -> None:
     """重置合规检查器（测试用）"""

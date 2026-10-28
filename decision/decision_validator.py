@@ -37,10 +37,11 @@ class DecisionValidator:
     def __init__(self, config=None, okx_client=None):
         self.config = config or {}
         self._okx_client = okx_client
+        _leverage_cap = (self.config.get("trading", {}).get("max_total_leverage") or 5.0)
         self._validators = []
         self._risk_limits = {
             "max_position_size": 1000.0,
-            "max_leverage": 20,
+            "max_leverage": float(_leverage_cap),
             "max_exposure": 1.0,
             "min_confidence": 0.15,
             "max_daily_loss": 0.05,

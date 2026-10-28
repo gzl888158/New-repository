@@ -259,10 +259,10 @@ class CapitalPoolController:
         if pool.available < amount:
             return False
 
-        # P1-4: 单币种集中度硬限制
+        # P1-4: 单币种集中度硬限制（1-1 单一 RiskPolicy：统一单币集中度阈值 0.25）
         current_usage = self._symbol_pool_usage[symbol][pool_type]
         new_usage = current_usage + amount
-        max_concentration = pool.total_amount * 0.30
+        max_concentration = pool.total_amount * 0.25
         if new_usage > max_concentration:
             return False
 

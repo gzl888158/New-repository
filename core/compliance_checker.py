@@ -55,7 +55,7 @@ class ComplianceChecker:
     MAX_DRAWDOWN_WARNING = 0.15          # 最大回撤 - 警告
     MAX_DAILY_LOSS_CRITICAL = 0.10       # 单日最大亏损 - 严重
     MAX_DAILY_LOSS_WARNING = 0.05        # 单日最大亏损 - 警告
-    MAX_POSITION_CONCENTRATION = 0.40    # 单币种最大持仓集中度
+    MAX_POSITION_CONCENTRATION = 0.25    # 单币种最大持仓集中度（1-1 单一 RiskPolicy：统一阈值 0.25）
     MAX_CONSECUTIVE_LOSSES = 10          # 最大连续亏损次数
     MIN_WIN_RATE_CRITICAL = 0.05         # 最低胜率 - 严重（>50笔交易）
     MIN_WIN_RATE_WARNING = 0.20          # 最低胜率 - 警告（>20笔交易）

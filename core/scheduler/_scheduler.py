@@ -1161,40 +1161,10 @@ class TradingScheduler(
         self.online_learner.set_knowledge_base(self.knowledge_base)
         logger.info("KnowledgeBase linked to OnlineLearner")
 
-    def __init__(self, config: Dict[str, Any]):
-        self.config = config
-        self.position_manager = None
-
-        self._init_infrastructure()
-
-        self._init_accounting_and_alerting()
-
-        self._init_risk_controls()
-
-        self._init_order_execution()
-
-        self._init_order_safety_components()
-
-        self._init_analysis_components()
-
-        self._init_strategy_manager()
-
-        self._init_portfolio_and_risk_budget()
-
-        self._init_compute_and_capital()
-
-        self._init_risk_gate_and_positions()
-
-        self._init_decision_engines()
-
-        self._init_smart_decision_engines()
-
-        self._init_order_lifecycle_and_learning()
-
-        self._init_parameter_optimization()
-
+    def _init_signal_chain(self):
+        """初始化信号处理链：SignalProcessor、RegimeGate、感知闭环、自适应 TP/SL 与仓位、各类注入。"""
         self.signal_processor = SignalProcessor(
-            config,
+            self.config,
             global_risk=self.global_risk,
             strategy_risk=self.strategy_risk,
             order_executor=self.order_executor,
@@ -1208,7 +1178,7 @@ class TradingScheduler(
         self.signal_processor.set_event_bus(self.unified_layer.event_bus)
         logger.info("SignalProcessor initialized with service layer")
 
-        self.signal_normalizer = SignalNormalizer(config)
+        self.signal_normalizer = SignalNormalizer(self.config)
         logger.info("SignalNormalizer initialized for signal standardization")
 
         self.signal_processor.set_regime_engine(self.market_regime_engine)
@@ -1221,7 +1191,7 @@ class TradingScheduler(
         self.regime_gate = RegimeGate(
             self.market_regime_engine,
             whitelist_provider=lambda: self.intelligent_agent.get_whitelisted_symbols(),
-            config=config.get("regime_gate", {}),
+            config=self.config.get("regime_gate", {}),
             regime_arbiter=getattr(self, "regime_arbiter", None),
         )
         self.signal_processor.set_regime_gate(self.regime_gate)
@@ -1235,7 +1205,7 @@ class TradingScheduler(
                 regime_engine=self.market_regime_engine,
                 regime_gate=self.regime_gate,
                 quality_engine=self.signal_quality_engine,
-                config=config,
+                config=self.config,
             )
             self.signal_processor.set_perception_loop(self.signal_perception_loop)
             logger.info("SignalPerceptionCoordinator (perception loop) initialized and injected into SignalProcessor")
@@ -1254,7 +1224,7 @@ class TradingScheduler(
         self.adaptive_controller.set_regime_engine(self.market_regime_engine)
 
         # P0: 统一自适应止损止盈引擎（融合波动率+市场状态+策略表现+盈亏，收敛分散 TP/SL 逻辑）
-        self.adaptive_tp_sl_engine = AdaptiveTpSlEngine(config, regime_engine=self.market_regime_engine)
+        self.adaptive_tp_sl_engine = AdaptiveTpSlEngine(self.config, regime_engine=self.market_regime_engine)
         self.adaptive_controller.set_adaptive_tp_sl_engine(self.adaptive_tp_sl_engine)
         self.order_executor.set_adaptive_tp_sl_engine(self.adaptive_tp_sl_engine)
         # P1-5: 注入自适应TP/SL引擎到条件单管理器，用于心跳恢复时使用当前自适应TP水平
@@ -1262,7 +1232,7 @@ class TradingScheduler(
         logger.info("AdaptiveTpSlEngine initialized and injected into AdaptiveController + OrderExecutor")
 
         # P0: 统一自适应仓位引擎（融合 Kelly + 权益模式 + 信号 + 波动率 + 策略资金占比 + tier + 杠杆）
-        self.adaptive_position_sizer = AdaptivePositionSizer(config)
+        self.adaptive_position_sizer = AdaptivePositionSizer(self.config)
         self.adaptive_controller.set_adaptive_position_sizer(self.adaptive_position_sizer)
         logger.info("AdaptivePositionSizer initialized and injected into AdaptiveController")
 
@@ -1308,6 +1278,40 @@ class TradingScheduler(
         # P1: 注入组合再平衡器到信号链路（总敞口硬限制门控）
         self.signal_processor.set_portfolio_rebalancer(self.portfolio_rebalancer)
         logger.info("PortfolioRebalancer injected into SignalProcessor for exposure limit check")
+
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.position_manager = None
+
+        self._init_infrastructure()
+
+        self._init_accounting_and_alerting()
+
+        self._init_risk_controls()
+
+        self._init_order_execution()
+
+        self._init_order_safety_components()
+
+        self._init_analysis_components()
+
+        self._init_strategy_manager()
+
+        self._init_portfolio_and_risk_budget()
+
+        self._init_compute_and_capital()
+
+        self._init_risk_gate_and_positions()
+
+        self._init_decision_engines()
+
+        self._init_smart_decision_engines()
+
+        self._init_order_lifecycle_and_learning()
+
+        self._init_parameter_optimization()
+
+        self._init_signal_chain()
 
         self.trading_recovery = TradingRecoveryService(config, okx_client=self.okx_client)
         logger.info("TradingRecoveryService initialized for automatic trading recovery")

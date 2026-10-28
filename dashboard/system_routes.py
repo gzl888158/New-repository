@@ -89,27 +89,17 @@ def register_routes(app):
     @app.route('/api/system/restart', methods=['POST'])
     def restart_system():
         """重启整个交易系统（Dashboard + 交易引擎）
-        
-        1. 写入重启信号文件 data/system_restart.json
-        2. 使用 subprocess 启动守护进程，等待2秒后重新启动 dashboard_api.py
-        3. 当前进程退出
+
+        1. 使用 subprocess 启动守护进程，等待2秒后重新启动 dashboard_api.py
+        2. 当前进程退出
+        （2-4 第三步：删除无人消费的 data/system_restart.json 死写）
         """
         try:
             import subprocess
             import sys
             import threading
-            
-            # 写入重启信号
-            signal_path = "./data/system_restart.json"
-            os.makedirs(os.path.dirname(signal_path), exist_ok=True)
-            with open(signal_path, "w", encoding="utf-8") as f:
-                json.dump({
-                    "action": "restart",
-                    "timestamp": datetime.now().isoformat(),
-                    "source": "dashboard_ui",
-                }, f, ensure_ascii=False)
-            
-            logger.info("System restart signal written, preparing restart...")
+
+            logger.info("System restart requested, preparing restart...")
             
             # 启动重启守护进程：等2秒后重新启动dashboard_api.py
             restart_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard_api.py")

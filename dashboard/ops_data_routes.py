@@ -359,8 +359,8 @@ def register_routes(app):
 
         双通道执行（同 reset_capital_utilization 范式）：
         1. 进程内即时重置：若 app._scheduler 已注入，直接调用 grid_strategy.reset_coin_grid_state。
-        2. 跨进程信号：写 data/grid_reset_request.json，由主进程 TradingScheduler
-           _auto_recovery_loop → _consume_grid_reset_signal 消费（最长 60s 生效）。
+        2. 控制命令通道：send_command 写 data/control_commands.jsonl，由主进程
+           CommandDispatcher 消费（≤60s 生效，带请求 ID 幂等 + 审计）。
         """
         try:
             api = _api()
@@ -374,14 +374,11 @@ def register_routes(app):
                 result = grid.reset_coin_grid_state(symbol)
                 logger.warning(f"Grid state reset in-process via dashboard: {symbol}")
                 return jsonify({"success": True, "mode": "in_process", "symbol": symbol, "result": result})
-            path = "./data/grid_reset_request.json"
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"symbol": symbol, "timestamp": datetime.now().isoformat(),
-                           "source": "dashboard_api"}, f, ensure_ascii=False)
-            logger.info(f"Grid reset signal written for {symbol}")
-            return jsonify({"success": True, "mode": "signal", "symbol": symbol,
-                            "message": "Reset signal written; consumed by trading process (<=60s)"})
+            from core.control_channel import send_command
+            rid = send_command("grid_reset", {"symbol": symbol}, source="dashboard_api")
+            logger.info(f"Grid reset command sent for {symbol} (request_id={rid})")
+            return jsonify({"success": True, "mode": "channel", "symbol": symbol, "request_id": rid,
+                            "message": "Reset command sent; consumed by trading process (<=60s)"})
         except Exception as e:
             logger.error(f"Error resetting coin grid state: {e}")
             return jsonify({"error": str(e)}), 500

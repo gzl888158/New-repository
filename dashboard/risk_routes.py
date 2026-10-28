@@ -16,7 +16,6 @@ from loguru import logger
 
 
 KILL_SWITCH_STATE_PATH = "./data/kill_switch_state.json"
-KILL_SWITCH_TOGGLE_PATH = "./data/kill_switch_toggle.json"
 
 
 def _read_kill_switch_state() -> dict:
@@ -244,13 +243,8 @@ def register_routes(app):
         """获取全局 Kill Switch 状态"""
         try:
             state = _read_kill_switch_state()
+            # 2-4 第三步：切换命令改走控制通道（control_commands.jsonl），不再有待消费信号文件
             pending = None
-            if os.path.exists(KILL_SWITCH_TOGGLE_PATH):
-                try:
-                    with open(KILL_SWITCH_TOGGLE_PATH, "r", encoding="utf-8") as f:
-                        pending = json.load(f)
-                except Exception:
-                    pending = None
             return jsonify({
                 "success": True,
                 "enabled": state["enabled"],
@@ -298,10 +292,10 @@ def register_routes(app):
             except Exception as ie:
                 logger.debug(f"In-process kill switch toggle skipped: {ie}")
 
-            # Cross-process signal file
-            os.makedirs(os.path.dirname(KILL_SWITCH_TOGGLE_PATH), exist_ok=True)
-            with open(KILL_SWITCH_TOGGLE_PATH, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False)
+            # 单一控制命令通道（2-4 第三步：替换信号文件总线，带请求 ID 幂等 + 审计）
+            from core.control_channel import send_command
+            rid = send_command("kill_switch_toggle", payload,
+                               request_id=data.get("request_id"), source="dashboard")
 
             logger.warning(
                 f"Kill switch toggle requested: enable={enable}, reason={reason}, immediate={immediate}"
@@ -311,10 +305,11 @@ def register_routes(app):
                 "immediate": immediate,
                 "enabled": enable,
                 "reason": reason,
+                "request_id": rid,
                 "message": (
                     "已在进程内立即切换"
                     if immediate
-                    else "切换信号已写入，主进程将在下个轮询周期（≤60s）执行"
+                    else "切换命令已下发，主进程将在下个轮询周期（≤60s）执行"
                 ),
             })
         except Exception as e:

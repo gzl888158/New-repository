@@ -21,13 +21,9 @@ class AdaptiveCapitalUtilizationMixin:
     # ===================== 资金利用率优化 =====================
 
     async def _capital_utilization_loop(self):
-        """资金利用率监控循环"""
-        # 记录上次处理的重置信号时间戳，避免重复处理
-        self._last_reset_signal_ts: float = 0.0
+        """资金利用率监控循环（重置命令由主进程控制通道分发，见 _monitoring._consume_control_commands）"""
         while True:
             try:
-                # 检测重置信号文件（由 dashboard_api 写入）
-                await self._check_reset_signal()
                 await self._check_capital_utilization()
                 await self._optimize_idle_cash_allocation()
                 await self._sync_dynamic_allocator()
@@ -36,30 +32,6 @@ class AdaptiveCapitalUtilizationMixin:
             except Exception as e:
                 logger.error(f"Capital utilization check error: {e}")
             await asyncio.sleep(self._utilization_check_interval)
-
-    async def _check_reset_signal(self):
-        """检测资金利用率重置信号文件"""
-        try:
-            reset_path = os.path.join("data", "capital_utilization_reset.json")
-            if not os.path.exists(reset_path):
-                return
-            with open(reset_path, "r", encoding="utf-8") as f:
-                signal = json.load(f)
-            signal_ts = float(signal.get("timestamp", 0) or 0)
-            # 仅处理比上次更新的信号
-            if signal_ts <= self._last_reset_signal_ts:
-                return
-            self._last_reset_signal_ts = signal_ts
-            source = signal.get("source", "unknown")
-            logger.info(f"Capital utilization reset signal received (source={source}, ts={signal_ts})")
-            self.reset_capital_utilization(source=source)
-            # 处理完成后删除信号文件
-            try:
-                os.remove(reset_path)
-            except OSError:
-                pass
-        except Exception as e:
-            logger.debug(f"Reset signal check error: {e}")
 
     def reset_capital_utilization(self, source: str = "manual") -> Dict[str, Any]:
         """重置资金利用率状态：

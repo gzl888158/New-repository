@@ -403,135 +403,67 @@ class MonitoringMixin:
                 gate = self._control_command_gate
             return gate
 
-        def _consume_risk_gate_reset_signal(self) -> None:
-            """消费跨进程风控重置信号（由 dashboard /api/risk/reset_pause 写入）。
+        def _control_dispatcher(self):
+            """惰性获取单一控制命令通道分发器（2-4 第三步：JSONL 通道替换文件信号总线）。"""
+            d = getattr(self, "_control_cmd_dispatcher", None)
+            if d is None:
+                from core.control_channel import CommandDispatcher
+                d = CommandDispatcher(gate=self._control_gate())
+                d.register("risk_gate_reset", self._handle_risk_gate_reset)
+                d.register("grid_reset", self._handle_grid_reset)
+                d.register("kill_switch_toggle", self._handle_kill_switch_toggle)
+                d.register("capital_utilization_reset", self._handle_capital_utilization_reset)
+                self._control_cmd_dispatcher = d
+            return d
 
-            dashboard 与主进程分离，无法直接调用内存中的 risk_gate.reset_daily()；
-            通过 data/risk_gate_reset.json 信号文件触发 L4/L5 重置，恢复开仓能力。
-            解决「手动平仓后连续亏损暂停导致长时间无交易且重置按钮无效」的问题。
-            """
-            try:
-                import os as _os
-                import json as _json
-                path = "./data/risk_gate_reset.json"
-                if not _os.path.exists(path):
-                    return
-                reason = "manual reset"
-                try:
-                    with open(path, "r", encoding="utf-8") as f:
-                        payload = _json.load(f) or {}
-                    reason = payload.get("reason", reason)
-                except Exception:
-                    payload = {}
-                    pass
-                # 2-4 第二步：请求 ID 幂等去重（无 request_id 命令向后兼容照常执行）
-                gate = self._control_gate()
-                request_id = payload.get("request_id")
-                if not gate.should_process(request_id):
-                    gate.record("risk_gate_reset", payload, "duplicate_skipped", request_id=request_id)
-                    logger.warning(f"Risk gate reset signal skipped (duplicate request_id={request_id})")
-                    try:
-                        _os.remove(path)
-                    except OSError:
-                        pass
-                    return
-                if self.risk_gate is not None:
-                    if hasattr(self.risk_gate, "reset_daily"):
-                        self.risk_gate.reset_daily()
-                    if hasattr(self.risk_gate, "reset_emergency"):
-                        self.risk_gate.reset_emergency()
-                    logger.warning(f"Risk gate reset applied via cross-process signal: {reason}")
-                # 2-4 止血：控制命令审计（纯追加，不影响执行语义）
-                gate.record("risk_gate_reset", payload, "applied", request_id=request_id)
-                try:
-                    _os.remove(path)
-                except OSError:
-                    pass
-            except Exception as e:
-                logger.debug(f"Risk gate reset signal error: {e}")
+        def _consume_control_commands(self) -> None:
+            """消费单一控制通道命令（dashboard 经 data/control_commands.jsonl 下发）。"""
+            self._control_dispatcher().poll()
 
-        def _consume_grid_reset_signal(self) -> None:
-            """消费跨进程网格重置信号（由 dashboard /api/grid/reset_coin 写入）。
+        def _handle_risk_gate_reset(self, payload) -> str:
+            """L4/L5 风控重置（解决手动平仓后连亏暂停导致长时间无交易且重置无效）。"""
+            if self.risk_gate is None:
+                return "no_risk_gate"
+            if hasattr(self.risk_gate, "reset_daily"):
+                self.risk_gate.reset_daily()
+            if hasattr(self.risk_gate, "reset_emergency"):
+                self.risk_gate.reset_emergency()
+            logger.warning(f"Risk gate reset applied via control channel: {payload.get('reason', 'manual reset')}")
+            return "applied"
 
-            与 _consume_risk_gate_reset_signal 同理：dashboard 与主交易进程分离，
-            无法直接调用内存中的 grid_strategy.reset_coin_grid_state()。
-            """
-            try:
-                import os as _os
-                import json as _json
-                path = "./data/grid_reset_request.json"
-                if not _os.path.exists(path):
-                    return
-                with open(path, "r", encoding="utf-8") as f:
-                    payload = (_json.load(f) or {})
-                    symbol = payload.get("symbol", "")
-                gate = self._control_gate()
-                request_id = payload.get("request_id")
-                if not gate.should_process(request_id):
-                    gate.record("grid_reset", payload, "duplicate_skipped", request_id=request_id)
-                    logger.warning(f"Grid reset signal skipped (duplicate request_id={request_id})")
-                    _os.remove(path)
-                    return
-                if symbol and self.grid_strategy is not None:
-                    result = self.grid_strategy.reset_coin_grid_state(symbol)
-                    logger.warning(f"Grid state reset via cross-process signal: {result}")
-                    # 2-4 止血：控制命令审计
-                    gate.record("grid_reset", payload, f"applied:{result}", request_id=request_id)
-                _os.remove(path)
-            except Exception as e:
-                logger.debug(f"Grid reset signal error: {e}")
+        def _handle_grid_reset(self, payload) -> str:
+            """单币种网格状态重置（dashboard /api/grid/reset_coin 下发）。"""
+            symbol = payload.get("symbol", "")
+            if not symbol or self.grid_strategy is None:
+                return "no_symbol_or_strategy"
+            result = self.grid_strategy.reset_coin_grid_state(symbol)
+            logger.warning(f"Grid state reset via control channel: {result}")
+            return f"applied:{result}"
 
-        def _consume_kill_switch_signal(self) -> None:
-            """消费跨进程 Kill Switch 信号（由 dashboard /api/kill_switch/toggle 写入）。
+        def _handle_kill_switch_toggle(self, payload) -> str:
+            """全局 Kill Switch 一键开关（dashboard /api/kill_switch/toggle 下发）。"""
+            if self.risk_gate is None:
+                return "no_risk_gate"
+            enable = bool(payload.get("enable", False))
+            reason = payload.get("reason", "dashboard_manual")
+            by = payload.get("by", "dashboard")
+            if enable:
+                self.risk_gate.enable_kill_switch(reason=reason, by=by)
+            else:
+                self.risk_gate.disable_kill_switch(reason=reason, by=by)
+            logger.warning(
+                f"Kill Switch {'ENABLED' if enable else 'DISABLED'} via control channel: {reason}"
+            )
+            return "enabled" if enable else "disabled"
 
-            dashboard 与主进程分离，无法直接调用内存中的 risk_gate.enable/disable_kill_switch()；
-            通过 data/kill_switch_toggle.json 信号文件触发，实现 Dashboard 一键开关。
-            """
-            try:
-                import os as _os
-                import json as _json
-                path = "./data/kill_switch_toggle.json"
-                if not _os.path.exists(path):
-                    return
-                payload = {}
-                try:
-                    with open(path, "r", encoding="utf-8") as f:
-                        payload = _json.load(f) or {}
-                except Exception:
-                    pass
-                enable = bool(payload.get("enable", False))
-                reason = payload.get("reason", "dashboard_manual")
-                by = payload.get("by", "dashboard")
-                gate = self._control_gate()
-                request_id = payload.get("request_id")
-                if not gate.should_process(request_id):
-                    gate.record("kill_switch_toggle", payload, "duplicate_skipped", request_id=request_id)
-                    logger.warning(f"Kill switch signal skipped (duplicate request_id={request_id})")
-                    try:
-                        _os.remove(path)
-                    except OSError:
-                        pass
-                    return
-                if self.risk_gate is not None:
-                    if enable:
-                        self.risk_gate.enable_kill_switch(reason=reason, by=by)
-                    else:
-                        self.risk_gate.disable_kill_switch(reason=reason, by=by)
-                    logger.warning(
-                        f"Kill Switch {'ENABLED' if enable else 'DISABLED'} via cross-process signal: {reason}"
-                    )
-                    # 2-4 止血：控制命令审计
-                    gate.record(
-                        "kill_switch_toggle", payload,
-                        "enabled" if enable else "disabled",
-                        request_id=request_id,
-                    )
-                try:
-                    _os.remove(path)
-                except OSError:
-                    pass
-            except Exception as e:
-                logger.debug(f"Kill switch signal error: {e}")
+        def _handle_capital_utilization_reset(self, payload) -> str:
+            """资金利用率完整重置（dashboard /api/capital_utilization/reset 下发）。"""
+            adaptive = getattr(self, "adaptive_controller", None)
+            if adaptive is None or not hasattr(adaptive, "reset_capital_utilization"):
+                return "no_adaptive_controller"
+            adaptive.reset_capital_utilization(source=payload.get("source", "control_channel"))
+            logger.warning("Capital utilization reset applied via control channel")
+            return "applied"
 
         def _kill_switch_auto_trip_check(self) -> None:
             """企业级自适应：严重风险信号自动 fail-closed Kill Switch（人工解除，不自动解禁）。
@@ -578,18 +510,18 @@ class MonitoringMixin:
                 try:
                     await asyncio.sleep(self._get_loop_interval("auto_recovery", 60))
 
-                    # P5: 跨进程风控重置 + L4/L5 状态导出（手动平仓后连续亏损暂停的恢复入口）
+                    # 2-4 第三步：单一控制命令通道（risk_gate_reset / grid_reset /
+                    # kill_switch_toggle / capital_utilization_reset 统一经 JSONL 通道消费）
                     try:
-                        self._consume_risk_gate_reset_signal()
+                        self._consume_control_commands()
+                    except Exception as e:
+                        logger.debug(f"Control command sync error: {e}")
+
+                    # P5: L4/L5 风控状态跨进程导出（手动平仓后连续亏损暂停的恢复入口）
+                    try:
                         self._export_risk_gate_status()
                     except Exception as e:
-                        logger.debug(f"Risk gate reset/status sync error: {e}")
-
-                    # 跨进程网格重置信号（dashboard /api/grid/reset_coin 手动重置单币网格状态）
-                    try:
-                        self._consume_grid_reset_signal()
-                    except Exception as e:
-                        logger.debug(f"Grid reset signal sync error: {e}")
+                        logger.debug(f"Risk gate status sync error: {e}")
 
                     # P5: 可观测统计跨进程导出（拒单分析子面板：regime_gate/perception/
                     # ops_self_heal/auto_optimization/top_level_agi）
@@ -597,12 +529,6 @@ class MonitoringMixin:
                         self._export_observability_stats()
                     except Exception as e:
                         logger.debug(f"Observability stats sync error: {e}")
-
-                    # P0: 跨进程 Kill Switch 信号（Dashboard 一键开关）
-                    try:
-                        self._consume_kill_switch_signal()
-                    except Exception as e:
-                        logger.debug(f"Kill switch signal sync error: {e}")
 
                     # P0: 自适应风控联动自动触发（L5 熔断 / 权益 EMERGENCY → auto fail-closed）
                     try:

@@ -698,8 +698,8 @@ def register_routes(app):
         双通道执行：
         1. 进程内即时重置：若 dashboard 与主交易进程同进程（app._scheduler 已注入），
            直接调用 AdaptiveController.reset_capital_utilization 完成完整重置（含引擎）。
-        2. 跨进程信号：写入 data/capital_utilization_reset.json，由主进程
-           AdaptiveController._capital_utilization_loop 检测并执行。
+        2. 控制命令通道：send_command 写 data/control_commands.jsonl，由主进程
+           CommandDispatcher 消费执行（带请求 ID 幂等 + 审计）。
 
         重置范围（含企业级引擎）：
         - 清空利用率历史 / 引擎快照 / 报告 / 策略级历史
@@ -715,7 +715,6 @@ def register_routes(app):
 
             data = request.get_json(silent=True) or {}
             source = data.get("source", "dashboard_api")
-            reset_path = "./data/capital_utilization_reset.json"
             ts = time.time()
             requested_at = datetime.now().isoformat()
             payload = {
@@ -740,10 +739,11 @@ def register_routes(app):
             except Exception as ie:
                 logger.debug(f"In-process capital utilization reset skipped: {ie}")
 
-            # 2. 写入跨进程信号文件（主进程检测后执行；同进程时也会被幂等消费）
-            os.makedirs(os.path.dirname(reset_path), exist_ok=True)
-            with open(reset_path, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False)
+            # 2. 单一控制命令通道下发（主进程轮询消费；幂等门去重 + 审计）
+            from core.control_channel import send_command
+            rid = send_command("capital_utilization_reset", payload,
+                               request_id=data.get("request_id"), source=source)
+            payload["request_id"] = rid
 
             # 3. 记录重置历史（审计）
             _record_capital_utilization_reset_history(payload, immediate=immediate)
@@ -756,7 +756,7 @@ def register_routes(app):
             message = (
                 "已在进程内完成完整重置（含企业级引擎）"
                 if immediate
-                else "重置信号已写入，主进程将在下个检测周期（≤120s）执行完整重置"
+                else "重置命令已下发，主进程将在下个轮询周期（≤60s）执行完整重置"
             )
             return jsonify({
                 "success": True,
@@ -779,16 +779,16 @@ def register_routes(app):
         """查询资金利用率重置的执行状态（供前端重置后校验生效）。
 
         返回：
-            pending:      True 表示重置信号文件仍存在，主进程尚未消费
-            signal_exists: 信号文件是否存在
+            pending:      恒 False（2-4 第三步起重置改走控制通道，无信号文件可观测）
+            signal_exists: 恒 False（同上；执行结果见 data/control_audit.jsonl）
             reset_at:     最近一次实际完成重置的时间（来自主进程持久化状态）
             reset_source: 最近一次重置来源
             status:       主进程当前资金利用率状态（重置后为 warming_up）
             history:      最近重置历史（倒序）
         """
         try:
-            signal_path = "./data/capital_utilization_reset.json"
-            signal_exists = os.path.exists(signal_path)
+            # 2-4 第三步：重置命令改走控制通道（control_commands.jsonl），无信号文件
+            signal_exists = False
 
             state = _read_capital_utilization_state()
             history = _load_capital_utilization_reset_history()

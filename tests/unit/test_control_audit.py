@@ -3,7 +3,7 @@ import json
 import os
 import time
 
-from core.control_audit import append_control_audit, is_duplicate_request, ControlCommandGate
+from core.control_audit import append_control_audit, ControlCommandGate
 
 
 def test_append_control_audit_writes_jsonl(tmp_path):
@@ -27,18 +27,6 @@ def test_append_control_audit_is_silent_on_unwritable_path(tmp_path):
     # 指向一个目录而非文件，open 会失败 → 静默返回（绝不影响主流程）
     append_control_audit("kill_switch_toggle", {}, "applied", audit_path=str(tmp_path))
     # 不抛异常即通过
-
-
-def test_is_duplicate_request_semantics():
-    assert is_duplicate_request(None, {}) is False
-    assert is_duplicate_request("new-id", {}) is False
-
-    seen = {"req-1": time.time()}
-    assert is_duplicate_request("req-1", seen) is True
-
-    # 过期（>300s）后不再视为重复
-    seen_expired = {"req-2": time.time() - 400.0}
-    assert is_duplicate_request("req-2", seen_expired) is False
 
 
 def test_control_command_gate_idempotency(tmp_path):

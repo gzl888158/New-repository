@@ -413,6 +413,7 @@ class MonitoringMixin:
                         payload = _json.load(f) or {}
                     reason = payload.get("reason", reason)
                 except Exception:
+                    payload = {}
                     pass
                 if self.risk_gate is not None:
                     if hasattr(self.risk_gate, "reset_daily"):
@@ -420,6 +421,12 @@ class MonitoringMixin:
                     if hasattr(self.risk_gate, "reset_emergency"):
                         self.risk_gate.reset_emergency()
                     logger.warning(f"Risk gate reset applied via cross-process signal: {reason}")
+                # 2-4 止血：控制命令审计（纯追加，不影响执行语义）
+                from core.control_audit import append_control_audit
+                append_control_audit(
+                    "risk_gate_reset", payload, "applied",
+                    request_id=payload.get("request_id"),
+                )
                 try:
                     _os.remove(path)
                 except OSError:
@@ -440,10 +447,17 @@ class MonitoringMixin:
                 if not _os.path.exists(path):
                     return
                 with open(path, "r", encoding="utf-8") as f:
-                    symbol = (_json.load(f) or {}).get("symbol", "")
+                    payload = (_json.load(f) or {})
+                    symbol = payload.get("symbol", "")
                 if symbol and self.grid_strategy is not None:
                     result = self.grid_strategy.reset_coin_grid_state(symbol)
                     logger.warning(f"Grid state reset via cross-process signal: {result}")
+                    # 2-4 止血：控制命令审计
+                    from core.control_audit import append_control_audit
+                    append_control_audit(
+                        "grid_reset", payload, f"applied:{result}",
+                        request_id=payload.get("request_id"),
+                    )
                 _os.remove(path)
             except Exception as e:
                 logger.debug(f"Grid reset signal error: {e}")
@@ -476,6 +490,13 @@ class MonitoringMixin:
                         self.risk_gate.disable_kill_switch(reason=reason, by=by)
                     logger.warning(
                         f"Kill Switch {'ENABLED' if enable else 'DISABLED'} via cross-process signal: {reason}"
+                    )
+                    # 2-4 止血：控制命令审计
+                    from core.control_audit import append_control_audit
+                    append_control_audit(
+                        "kill_switch_toggle", payload,
+                        "enabled" if enable else "disabled",
+                        request_id=payload.get("request_id"),
                     )
                 try:
                     _os.remove(path)

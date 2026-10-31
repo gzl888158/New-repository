@@ -1,59 +1,60 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
+:: Switch to project root (this script lives in scripts\)
+cd /d "%~dp0.."
 
 echo ============================================================
-echo   OKX 量化交易系统 - 统一启动脚本
+echo   OKX Quant Trading System - Unified Launcher
 echo ============================================================
 echo.
 
-:: 检查 Python 环境
+:: Check Python environment
 if not exist ".venv\Scripts\python.exe" (
-    echo [ERROR] 虚拟环境不存在，请先运行: python -m venv .venv
+    echo [ERROR] Virtual env not found. Run first: python -m venv .venv
     pause
     exit /b 1
 )
 
-:: 仅关闭本项目相关的 Python 进程（watchdog.py / main.py / dashboard_api.py）
-echo [1/3] 清理已有进程...
+:: Kill only this project's Python processes (watchdog.py / main.py / dashboard_api.py)
+echo [1/3] Cleaning up existing processes...
 for /f "tokens=2" %%p in ('tasklist /FI "IMAGENAME eq python.exe" /FO CSV ^| findstr /C:"watchdog.py" /C:"main.py" /C:"dashboard_api.py" 2^>nul') do (
     set "pid=%%~p"
     if defined pid taskkill /F /PID %%~p /T 2>nul
 )
-echo       清理完成
+echo       Cleanup done
 
-:: 创建日志目录
+:: Create log/data directories
 if not exist "logs" mkdir logs
 if not exist "data" mkdir data
 
-:: 启动 watchdog（负责监控和重启 main.py）
-echo [2/3] 启动 Watchdog + 交易主程序...
+:: Start watchdog (monitors and restarts main.py)
+echo [2/3] Starting Watchdog + trading engine...
 start "OKX-Watchdog" .venv\Scripts\python.exe watchdog.py
-:: 获取刚启动的进程 PID
+:: Get the just-started process PID
 timeout /t 1 /nobreak >nul
 for /f "tokens=2" %%p in ('tasklist /FI "WINDOWTITLE eq OKX-Watchdog*" /FO CSV 2^>nul') do set "WPID=%%~p"
-if defined WPID (echo       Watchdog PID: %WPID%) else (echo       Watchdog PID: 已启动（PID无法通过窗口标题获取）)
+if defined WPID (echo       Watchdog PID: %WPID%) else (echo       Watchdog: started - PID not resolvable via window title)
 
-:: 等待 main.py 初始化
+:: Wait for main.py initialization
 timeout /t 3 /nobreak >nul
 
-:: 启动 Dashboard API 服务器
-echo [3/3] 启动 Dashboard 服务器...
+:: Start Dashboard API server
+echo [3/3] Starting Dashboard server...
 start "OKX-Dashboard" .venv\Scripts\python.exe dashboard_api.py
 timeout /t 1 /nobreak >nul
 for /f "tokens=2" %%p in ('tasklist /FI "WINDOWTITLE eq OKX-Dashboard*" /FO CSV 2^>nul') do set "DPID=%%~p"
-if defined DPID (echo       Dashboard PID: %DPID%) else (echo       Dashboard PID: 已启动)
+if defined DPID (echo       Dashboard PID: %DPID%) else (echo       Dashboard PID: started)
 
 echo.
 echo ============================================================
-echo   启动完成！
+echo   Startup complete!
 echo.
-echo   Dashboard:  http://localhost:8080
-echo   交易主程序: 由 Watchdog 管理（崩溃自动重启）
-echo   DASHBOARD_TOKEN: 已配置（见 .env）
+echo   Dashboard:      http://localhost:8080
+echo   Trading engine: managed by Watchdog (auto-restart on crash)
+echo   DASHBOARD_TOKEN: configured (see .env)
 echo ============================================================
 echo.
-echo   关闭方式: 双击 stop.bat 或关闭命令行窗口
+echo   To stop: double-click stop.bat or close this window
 echo.
 
 timeout /t 5 /nobreak >nul

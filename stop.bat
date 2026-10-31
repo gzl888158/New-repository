@@ -3,7 +3,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" (
-    echo [错误] 虚拟环境不存在
+    echo [ERROR] Virtual env not found: .venv\Scripts\python.exe
     pause
     exit /b 1
 )

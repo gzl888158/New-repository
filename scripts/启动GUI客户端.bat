@@ -1,3 +1,4 @@
 @echo off
-cd /d "e:\新建文件夹\okx_quant_trading"
-python client.py
+rem Switch to project root (this script lives in scripts\)
+cd /d "%~dp0.."
+python scripts\client.py

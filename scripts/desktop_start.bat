@@ -1,21 +1,21 @@
 @echo off
-chcp 65001 >nul
-cd /d "%~dp0"
+rem Switch to project root (this script lives in scripts\)
+cd /d "%~dp0.."
 
 echo ============================================================
-echo   OKX 量化交易系统 - 桌面客户端
+echo   OKX Quant Trading System - Desktop Client
 echo ============================================================
 echo.
 
 if not exist ".venv\Scripts\pythonw.exe" (
-    echo [ERROR] 虚拟环境不存在
+    echo [ERROR] Virtual env not found: .venv\Scripts\pythonw.exe
     pause
     exit /b 1
 )
 
-echo 启动中，请稍候...
-:: 用 pythonw.exe 无控制台窗口启动
-start "" ".venv\Scripts\pythonw.exe" desktop_app.py
-echo 桌面窗口已启动！
+echo Starting, please wait...
+:: Launch without console window via pythonw.exe
+start "" ".venv\Scripts\pythonw.exe" scripts\desktop_app.py
+echo Desktop window started!
 echo.
 pause

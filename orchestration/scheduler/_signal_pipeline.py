@@ -116,9 +116,7 @@ class SignalPipelineMixin:
                                 atomic_write_json(report_path, daily_report)
 
                                 summary = daily_report.get("summary", {})
-                                logger.info(
-                                    f"Daily report generated: {report_date} | "
-                                    f"trades={summary.get('total_trades', 0)} | "
+                                logger.info( f"Daily report generated: {report_date} | " f"trades={summary.get('total_trades', 0)} | "
                                     f"win_rate={summary.get('win_rate', 0):.1%} | "
                                     f"net_pnl={summary.get('net_pnl', 0):.4f} | "
                                     f"fee={summary.get('total_fee', 0):.4f} | "
@@ -151,9 +149,7 @@ class SignalPipelineMixin:
 
                                     summary = history.get("summary", {})
                                     suggestions = history.get("suggestions", [])
-                                    logger.info(
-                                        f"Weekly analysis generated: {week_str} | "
-                                        f"trades={summary.get('total_trades', 0)} | "
+                                    logger.info( f"Weekly analysis generated: {week_str} | " f"trades={summary.get('total_trades', 0)} | "
                                         f"win_rate={summary.get('win_rate', 0):.1%} | "
                                         f"total_pnl={summary.get('total_pnl', 0):.4f} | "
                                         f"max_dd={summary.get('max_drawdown', 0):.4f} | "

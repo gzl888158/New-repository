@@ -132,9 +132,7 @@ class SignalHandlingMixin:
                 # ─ 第2层：最低名义价值 ─
                 min_notional = self.config.get("trading", {}).get("min_notional_usd", 1.0)
                 if position_value < min_notional:
-                    logger.debug(
-                        f"Signal rejected: {symbol} notional={position_value:.2f} USD < min={min_notional} USD"
-                    )
+                    logger.debug( f"Signal rejected: {symbol} notional={position_value:.2f} USD < min={min_notional} USD" )
                     self._record_open_rejection(strategy_name, "execution_sizing", "minimum_notional")
                     return False
 

@@ -124,9 +124,7 @@ def collect_agent_health(
             if elapsed > timeout_per_agent:
                 status["slow_response"] = True
                 status["response_seconds"] = round(elapsed, 3)
-                logger.warning(
-                    f"Agent '{name}' status collection took {elapsed:.2f}s "
-                    f"(threshold {timeout_per_agent}s)"
+                logger.warning( f"Agent '{name}' status collection took {elapsed:.2f}s " f"(threshold {timeout_per_agent}s)"
                 )
 
             if status.get("healthy"):

@@ -330,9 +330,7 @@ class AdaptiveHealthMonitorMixin:
                         "close_time": datetime.now().isoformat(),
                         "exit_reason": "superseded_sync_placeholder",
                     })
-                    logger.info(
-                        "Closed sync placeholder {} after managed record took ownership of {}",
-                        rec.get("id"),
+                    logger.info( "Closed sync placeholder {} after managed record took ownership of {}", rec.get("id"),
                         key,
                     )
                     continue

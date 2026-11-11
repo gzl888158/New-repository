@@ -359,9 +359,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
             raise RuntimeError("No positive allocation remains for registered strategies")
 
         if removed:
-            logger.warning(
-                "Excluded non-strategy config entries from capital allocation: "
-                f"{sorted(removed)}"
+            logger.warning( "Excluded non-strategy config entries from capital allocation: " f"{sorted(removed)}"
             )
         self._base_allocations = {
             name: weight / total for name, weight in eligible.items()
@@ -1590,10 +1588,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                 }
                 base_total = sum(base_weights.values())
                 if base_total <= 0:
-                    logger.warning(
-                        "DynamicAllocator produced no enabled allocation; "
-                        "preserving the last valid allocation"
-                    )
+                    logger.warning( "DynamicAllocator produced no enabled allocation; " "preserving the last valid allocation" )
                     return
                 new_weights = {
                     s: w / base_total for s, w in base_weights.items()

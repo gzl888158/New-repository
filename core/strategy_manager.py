@@ -922,9 +922,7 @@ class StrategyManager:
                                 continue
                         # P2-12: 负期望策略不允许自动恢复，需人工确认
                         if self._mini_backtester and self._mini_backtester.has_negative_expectancy(name):
-                            logger.info(
-                                f"P2-12: Skipping auto-recovery for '{name}' "
-                                f"— negative expectancy (requires human review)"
+                            logger.info( f"P2-12: Skipping auto-recovery for '{name}' " f"— negative expectancy (requires human review)"
                             )
                             continue
                         logger.info(f"Auto-recovering degraded strategy '{name}'...")
@@ -1321,9 +1319,7 @@ class StrategyManager:
             entry["rollback_applied"] = bool(ok)
             entry["rollback_target_version"] = int(target_version)
             if ok:
-                logger.warning(
-                    f"StrategyManager: '{name}' 参数验证失败，已自动回滚到 v{target_version} "
-                    f"(reason={decision.reason})"
+                logger.warning( f"StrategyManager: '{name}' 参数验证失败，已自动回滚到 v{target_version} " f"(reason={decision.reason})"
                 )
                 # P2-12: 回滚审计留痕
                 try:

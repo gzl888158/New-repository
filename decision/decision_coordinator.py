@@ -506,9 +506,7 @@ class DecisionCoordinator:
                 )
                 self._store_decision(decision)
                 await self._notify_reject(decision)
-                logger.warning(
-                    f"Decision rejected: {decision.decision_id}, conflicts={conflicts}"
-                )
+                logger.warning( f"Decision rejected: {decision.decision_id}, conflicts={conflicts}" )
                 return False, conflicts
 
         # ── 7. 入队 ──

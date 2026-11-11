@@ -46,9 +46,7 @@ class PositionEvictionMixin:
                     return False
             age = abs(time.time() - int(ts) / 1000.0)
             if age > max_age:
-                logger.warning(
-                    f"Price stale for {symbol}: ticker age {age:.1f}s > {max_age:.1f}s"
-                )
+                logger.warning( f"Price stale for {symbol}: ticker age {age:.1f}s > {max_age:.1f}s" )
                 return False
             return True
         except Exception as e:
@@ -179,9 +177,7 @@ class PositionEvictionMixin:
                 if position_snapshot is None:
                     position_snapshot = self._get_positions_checked()
                 if position_snapshot is None:
-                    logger.warning(
-                        "Unable to confirm active positions in fallback; tightening limit"
-                    )
+                    logger.warning( "Unable to confirm active positions in fallback; tightening limit" )
                     return max(1, int(base * 0.55))
                 active_count = sum(1 for p in position_snapshot
                                    if abs(float(p.get("pos", 0) or p.get("position", 0) or 0)) > 0)
@@ -550,9 +546,7 @@ class PositionEvictionMixin:
             # 验证返回的杠杆值是否符合预期
             actual_lever = result.get("lever")
             if actual_lever and str(actual_lever) != str(leverage):
-                logger.warning(
-                    f"Leverage mismatch for {symbol}: requested={leverage}, actual={actual_lever}"
-                )
+                logger.warning( f"Leverage mismatch for {symbol}: requested={leverage}, actual={actual_lever}" )
             # R38: 写入缓存
             self._leverage_cache[cache_key] = (leverage, time.time())
             logger.debug(f"Leverage verified for {symbol}: {leverage}x (posSide={pos_side})")
@@ -611,10 +605,7 @@ class PositionEvictionMixin:
         quantity = float(order_data.get("quantity", 0) or 0)
         depth_ok = await self._check_orderbook_depth(symbol, quantity, order_data.get("side", "buy"))
         if not depth_ok and quantity > 0:
-            logger.info(
-                f"P2-depth: {symbol} insufficient depth for qty={quantity:.4f}, "
-                f"switching to market order"
-            )
+            logger.info( f"P2-depth: {symbol} insufficient depth for qty={quantity:.4f}, " f"switching to market order" )
             return "market"
 
         # 获取限价优先配置

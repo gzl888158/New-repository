@@ -46,9 +46,7 @@ class IdempotencyMixin:
                 ts, existing_ord_id = self._sent_clordids[clordid]
                 with self._stats_lock:
                     self._execution_stats["idempotency_hits"] += 1
-                logger.info(
-                    f"Idempotency key hit: {clordid} -> existing order {existing_ord_id}"
-                )
+                logger.info( f"Idempotency key hit: {clordid} -> existing order {existing_ord_id}" )
                 return existing_ord_id
         return None
 
@@ -182,9 +180,7 @@ class IdempotencyMixin:
                 self._cb_failure_timestamps.clear()
                 return True
             remaining = self._cb_cooldown_sec - elapsed
-            logger.warning(
-                f"Circuit breaker OPEN: trading blocked, {remaining:.0f}s remaining"
-            )
+            logger.warning( f"Circuit breaker OPEN: trading blocked, {remaining:.0f}s remaining" )
             return False
 
     def _calculate_backoff_delay(self, attempt: int, error_type: RetryableError = None) -> float:

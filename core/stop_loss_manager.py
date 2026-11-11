@@ -244,10 +244,7 @@ class StopLossManager:
                         asyncio.get_running_loop().create_task(coro)
                     except RuntimeError:
                         # 无运行中的事件循环（如单元测试同步调用），记录并丢弃
-                        logger.warning(
-                            f"[ALERT_DROPPED] {alert['alert_type']}: "
-                            f"no running event loop for async alert callback"
-                        )
+                        logger.warning( f"[ALERT_DROPPED] {alert['alert_type']}: " f"no running event loop for async alert callback" )
             except Exception as e:
                 logger.error(f"Failed to flush buffered alert {alert['alert_type']}: {e}")
         self._buffered_alerts.clear()
@@ -284,9 +281,7 @@ class StopLossManager:
                 try:
                     asyncio.get_running_loop().create_task(coro)
                 except RuntimeError:
-                    logger.warning(
-                        f"[ALERT_DROPPED] {alert_type}: no running event loop"
-                    )
+                    logger.warning( f"[ALERT_DROPPED] {alert_type}: no running event loop" )
         except Exception as e:
             logger.error(f"Failed to emit risk alert {alert_type}: {e}")
 
@@ -587,10 +582,7 @@ class StopLossManager:
             except Exception as e:
                 # 止损平仓后 open 记录未关闭，会导致 reconcile 误判为幽灵仓位，
                 # 需提升至 warning 以便复盘定位（不告警，因止损本身已成功执行）
-                logger.warning(
-                    f"Failed to close open record after stop loss "
-                    f"{symbol}/{strategy_name}: {e}"
-                )
+                logger.warning( f"Failed to close open record after stop loss " f"{symbol}/{strategy_name}: {e}" )
         else:
             # P0 修复：止损失败，明确告警并挂起待重试，且不设冷却（下一个 tick 会再次进入本方法重试）
             previous_failure = self._pending_stop_losses.get(sl_key, {})

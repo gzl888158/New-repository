@@ -1081,9 +1081,7 @@ class StrategyCoordinator:
                     # 检查是否有策略风险预算耗尽
                     for sname, sstatus in risk_status.get("strategy_status", {}).items():
                         if not sstatus.get("healthy", True):
-                            logger.warning(
-                                f"[RISK_BUDGET] {sname} risk budget low: "
-                                f"used={sstatus.get('usage_pct', 0):.0f}%, "
+                            logger.warning( f"[RISK_BUDGET] {sname} risk budget low: " f"used={sstatus.get('usage_pct', 0):.0f}%, "
                                 f"remaining={sstatus.get('remaining_usdt', 0):.4f}"
                             )
                             # 策略风险预算不足时，暂停其开仓

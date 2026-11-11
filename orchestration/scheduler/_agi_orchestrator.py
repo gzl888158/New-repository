@@ -259,9 +259,7 @@ class AGIOrchestratorMixin:
                 if shift > 0 and self._capital_reconciliation_failed():
                     return {"deployed": False, "reason": "capital_reconciliation_failed"}
                 ac._apply_allocation_shift({strategy: shift})
-                logger.info(
-                    f"[AGI] reallocate deploy: {strategy} -> target {target_f:.4f} "
-                    f"(shift {shift:+.4f})"
+                logger.info( f"[AGI] reallocate deploy: {strategy} -> target {target_f:.4f} " f"(shift {shift:+.4f})"
                 )
                 return {"deployed": True, "strategy": strategy, "target_allocation": target_f}
             except Exception as e:
@@ -589,9 +587,7 @@ class AGIOrchestratorMixin:
                     if decision_plan.get("auto_execute") and not report.get("cooldown"):
                         channel = getattr(self, "restricted_execution_channel", None)
                         if channel is None:
-                            logger.warning(
-                                "[TopAGI] auto-executable action withheld: RestrictedExecutionChannel unavailable"
-                            )
+                            logger.warning( "[TopAGI] auto-executable action withheld: RestrictedExecutionChannel unavailable" )
                         else:
                             report["decision_id"] = f"top-agi-{report.get('cycle', 0)}"
                             route_result = await channel.route(report)

@@ -1513,9 +1513,7 @@ class OKXClient:
                     # 403（代理被屏蔽）恢复较慢，用更长缓存窗口（10分钟）
                     ttl = 600 if data.get("code") == "403" else 300
                     if age < ttl:
-                        logger.debug(
-                            f"Using cached kline for {symbol} after {data['code']} "
-                            f"(age={age:.0f}s, ttl={ttl}s)"
+                        logger.debug( f"Using cached kline for {symbol} after {data['code']} " f"(age={age:.0f}s, ttl={ttl}s)"
                         )
                         return cached["data"]
                 logger.debug(f"No valid cache for {symbol} after {data.get('code')}, returning empty")
@@ -2003,9 +2001,7 @@ class OKXClient:
             if funding is not None:
                 avail = funding.get("available", 0)
                 if avail <= 0:
-                    logger.debug(
-                        f"Skip transfer {amount} {currency}: funding account has no available balance"
-                    )
+                    logger.debug( f"Skip transfer {amount} {currency}: funding account has no available balance" )
                     return False
                 # 可用余额不足时，仅划转实际可用部分，避免 58350
                 if avail < amount:
@@ -2294,9 +2290,7 @@ class OKXClient:
             # 开仓成交 0.75 张而 SL 挂 0.76 张，超挂 0.01 张。统一向下取整与开仓一致，避免超挂。
             rounded_qty = self.round_quantity_to_lot(symbol, quantity, round_up=False)
             if rounded_qty <= 0:
-                logger.warning(
-                    f"Skipping conditional order for {symbol}: quantity {quantity} below lot size"
-                )
+                logger.warning( f"Skipping conditional order for {symbol}: quantity {quantity} below lot size" )
                 return None
             quantity = rounded_qty
 

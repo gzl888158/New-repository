@@ -363,10 +363,7 @@ class AdaptiveOrphanPositionMixin:
         if outcome == "abort":
             return
         if outcome == "none":
-            logger.info(
-                f"Protective stop closed orphan position {position_key}; "
-                "no market-close remainder"
-            )
+            logger.info( f"Protective stop closed orphan position {position_key}; " "no market-close remainder" )
             return
 
         quantity = abs(float(current_position.quantity))

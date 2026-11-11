@@ -1644,10 +1644,7 @@ class ConditionalOrderManager:
             logger.error(f"P1-5: SL {order_id} for {symbol} 持仓查询失败，放弃自动撤仓")
             return
         if qty <= 0:
-            logger.warning(
-                f"P1-5: SL {order_id} for {symbol} 交易所无 {side} 持仓（仓位已平），"
-                f"清理本地幻影止损记录"
-            )
+            logger.warning( f"P1-5: SL {order_id} for {symbol} 交易所无 {side} 持仓（仓位已平），" f"清理本地幻影止损记录" )
             self._active_orders.pop(order_id, None)
             self._save_active_orders()
             return
@@ -1681,9 +1678,7 @@ class ConditionalOrderManager:
             if re_sl_id:
                 await asyncio.sleep(3.0)
                 if self._query_algo_state(symbol, re_sl_id) == "live":
-                    logger.warning(
-                        f"P1-5: {symbol} 裸仓已通过补挂止损 {re_sl_id} 恢复保护，无需撤仓"
-                    )
+                    logger.warning( f"P1-5: {symbol} 裸仓已通过补挂止损 {re_sl_id} 恢复保护，无需撤仓" )
                     return
                 logger.error(f"P1-5: {symbol} 补挂止损 {re_sl_id} 后仍未 live，进入市价撤仓")
         else:
@@ -2201,10 +2196,7 @@ class ConditionalOrderManager:
                         )
 
                 if force_hours > 0 and age_hours >= force_hours:
-                    logger.warning(
-                        f"PositionAge: {key} 持仓 {age_hours:.1f}h 超过强平阈值 "
-                        f"{force_hours:.0f}h，执行市价撤仓"
-                    )
+                    logger.warning( f"PositionAge: {key} 持仓 {age_hours:.1f}h 超过强平阈值 " f"{force_hours:.0f}h，执行市价撤仓" )
                     try:
                         res = self._okx_client.close_position(inst_id, pos_side)
                         if res and not res.get("_failed"):

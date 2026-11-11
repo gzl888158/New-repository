@@ -1236,9 +1236,7 @@ class SignalProcessor:
             await asyncio.gather(*tasks)
         # SLA：>500ms 记录告警（非关键校验降级提示）
         if total_latency_ms > 500:
-            logger.warning(
-                f"E2E latency {total_latency_ms:.0f}ms exceeds 500ms SLA for {symbol} {strategy_name}"
-            )
+            logger.warning( f"E2E latency {total_latency_ms:.0f}ms exceeds 500ms SLA for {symbol} {strategy_name}" )
 
         routed = await self._route_signal(adjusted_signal)
         self._log_funnel(adjusted_signal, "pass" if routed else "route_failed")

@@ -840,10 +840,7 @@ class RealTimeRiskMonitor:
             positions.sort(key=lambda p: p.unrealized_pnl)
             worst_pos = positions[0] if positions else None
             if worst_pos:
-                logger.info(
-                    f"Reducing worst position: {worst_pos.symbol} "
-                    f"PnL={worst_pos.unrealized_pnl:.2f}"
-                )
+                logger.info( f"Reducing worst position: {worst_pos.symbol} " f"PnL={worst_pos.unrealized_pnl:.2f}" )
 
     async def _mitigate_pause_strategy(self, event: RiskEvent):
         """暂停策略缓解"""

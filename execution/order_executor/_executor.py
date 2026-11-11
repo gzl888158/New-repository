@@ -631,9 +631,7 @@ class OrderExecutor(
         交易所持仓查询失败（None）时降级到 SQLite open 记录。
         """
         if exchange_positions is None:
-            logger.warning(
-                f"Exchange position query failed for {symbol}, falling back to SQLite for duplicate check"
-            )
+            logger.warning( f"Exchange position query failed for {symbol}, falling back to SQLite for duplicate check" )
             existing_open = self.sqlite_storage.get_all_open_records(symbol)
             duplicate = False
             opposite_conflict = False
@@ -1306,9 +1304,7 @@ class OrderExecutor(
             try:
                 positions = await asyncio.to_thread(self._get_positions_checked)
                 if positions is None:
-                    logger.warning(
-                        f"Position backfill unavailable for {symbol}; keeping order fill values"
-                    )
+                    logger.warning( f"Position backfill unavailable for {symbol}; keeping order fill values" )
                     positions = []
                 for p in positions:
                     if p.get("instId") != symbol:
@@ -1724,9 +1720,7 @@ class OrderExecutor(
             if force_evicted:
                 with self._stats_lock:
                     self._execution_stats["eviction_success"] += 1
-                logger.info(
-                    f"P4-2: Force evicted to make room for {symbol} "
-                    f"({active_count}/{dynamic_max})"
+                logger.info( f"P4-2: Force evicted to make room for {symbol} " f"({active_count}/{dynamic_max})"
                 )
                 return False
             with self._stats_lock:
@@ -1998,9 +1992,7 @@ class OrderExecutor(
                 fields["symbol"], order_data.get("pos_side", ""), fields["quantity"]
             )
             if fields["quantity"] <= 0:
-                logger.info(
-                    f"Close signal skipped: no exchange position {fields['symbol']} "
-                    f"({fields['signal_type']})"
+                logger.info( f"Close signal skipped: no exchange position {fields['symbol']} " f"({fields['signal_type']})"
                 )
                 if fields["order_id"]:
                     await self._order_queue.update_order_status(fields["order_id"], "filled")

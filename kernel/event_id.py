@@ -159,10 +159,7 @@ class EventContext:
                     f"failed after {elapsed_ms:.0f}ms: {exc_val}"
                 )
             elif self.description:
-                logger.debug(
-                    f"EVENT_END: [{self.id}] {self.description} "
-                    f"completed in {elapsed_ms:.0f}ms"
-                )
+                logger.debug( f"EVENT_END: [{self.id}] {self.description} " f"completed in {elapsed_ms:.0f}ms" )
         finally:
             # 始终恢复上下文，避免日志 sink 异常导致 ContextVar 泄漏、污染后续日志
             _current_event_id.set(self._previous_id)

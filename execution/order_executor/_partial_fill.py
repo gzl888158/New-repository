@@ -313,10 +313,7 @@ class PartialFillMixin:
 
             state = str(status.get("state", "")).lower()
             if state == "filled":
-                logger.info(
-                    f"Order {exchange_order_id} filled while cancel was unresolved; "
-                    "no market-close remainder"
-                )
+                logger.info( f"Order {exchange_order_id} filled while cancel was unresolved; " "no market-close remainder" )
                 return True
             if state not in {"canceled", "cancelled", "mmp_canceled"}:
                 logger.warning(
@@ -349,10 +346,7 @@ class PartialFillMixin:
 
             remaining_qty = confirmed_total - confirmed_filled
             if remaining_qty <= max(confirmed_total * 1e-9, 1e-12):
-                logger.info(
-                    f"Order {exchange_order_id} was cancelled after full fill; "
-                    "no market-close remainder"
-                )
+                logger.info( f"Order {exchange_order_id} was cancelled after full fill; " "no market-close remainder" )
                 return True
 
             try:
@@ -455,9 +449,7 @@ class PartialFillMixin:
                     })
                     # P0-2: 撤单解锁資金
                     self._unlock_order_locked_funds(exchange_order_id, symbol)
-                    logger.info(
-                        f"Remaining order cancelled: {symbol} ordId={exchange_order_id}"
-                    )
+                    logger.info( f"Remaining order cancelled: {symbol} ordId={exchange_order_id}" )
                     return True
                 else:
                     logger.warning(

@@ -89,9 +89,7 @@ class LatencyMonitor:
                     self._pause_reason = f"Sustained high latency: avg={avg_latency:.0f}ms > {self.warning_ms}ms"
                     result["action"] = "pause"
                     result["reason"] = self._pause_reason
-                    logger.warning(
-                        f"P22-6: Opening positions PAUSED - {self._pause_reason}"
-                    )
+                    logger.warning( f"P22-6: Opening positions PAUSED - {self._pause_reason}" )
 
             # 自动恢复检查
             if self._opening_paused and avg_latency < self.warning_ms * 0.7:
@@ -101,9 +99,7 @@ class LatencyMonitor:
                     self._pause_reason = ""
                     result["action"] = "resume"
                     result["reason"] = f"Latency recovered: avg={avg_latency:.0f}ms"
-                    logger.info(
-                        f"P22-6: Opening positions RESUMED - avg latency={avg_latency:.0f}ms"
-                    )
+                    logger.info( f"P22-6: Opening positions RESUMED - avg latency={avg_latency:.0f}ms" )
 
             return result
 

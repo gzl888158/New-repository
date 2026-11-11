@@ -653,10 +653,7 @@ class TrendAnalysisMixin:
 
             passed = recent_volume > avg_volume_20
             if not passed:
-                logger.debug(
-                    f"Volume check {symbol}: recent_vol={recent_volume:.2f} <= "
-                    f"avg_20={avg_volume_20:.2f}"
-                )
+                logger.debug( f"Volume check {symbol}: recent_vol={recent_volume:.2f} <= " f"avg_20={avg_volume_20:.2f}" )
             return passed
         except Exception as e:
             logger.debug(f"Volume confirmation error for {symbol}: {e}")

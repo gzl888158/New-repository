@@ -262,10 +262,7 @@ class OrderLifecycleManager:
             # 状态机裁决：非法跳转直接拒绝（fail-closed）
             if not self._state_machine.can_reach(old_status, new_status):
                 self._stats["illegal_transitions"] = self._stats.get("illegal_transitions", 0) + 1
-                logger.warning(
-                    f"Illegal order state transition rejected: {order_id} "
-                    f"{old_status} -> {new_status}"
-                )
+                logger.warning( f"Illegal order state transition rejected: {order_id} " f"{old_status} -> {new_status}" )
                 return
 
             order["status"] = new_status
@@ -298,9 +295,7 @@ class OrderLifecycleManager:
             target = self._state_machine.next_state(old_status, event)
             if target is None:
                 self._stats["illegal_transitions"] = self._stats.get("illegal_transitions", 0) + 1
-                logger.warning(
-                    f"Illegal order event rejected: {order_id} "
-                    f"{old_status} -({event.value})-> (rejected)"
+                logger.warning( f"Illegal order event rejected: {order_id} " f"{old_status} -({event.value})-> (rejected)"
                 )
                 return
 

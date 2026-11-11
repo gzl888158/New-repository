@@ -184,9 +184,7 @@ class AgentStateMixin:
             saved_version = state.get("version", 0)
             if saved_version < self.STATE_VERSION:
                 state = self._migrate_state(state, saved_version)
-                logger.info(
-                    f"P12: State migrated from v{saved_version} to v{self.STATE_VERSION}"
-                )
+                logger.info( f"P12: State migrated from v{saved_version} to v{self.STATE_VERSION}" )
 
             saved_at = state.get("saved_at", "unknown")
             logger.info(f"P12: Loading agent state saved at {saved_at}")

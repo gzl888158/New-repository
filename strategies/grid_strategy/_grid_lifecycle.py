@@ -98,9 +98,7 @@ class GridLifecycleMixin:
                 self._daily_pnl = float(state.get("_daily_pnl", 0.0) or 0.0)
                 self._daily_pnl_date = restored_date
                 if self._daily_pnl < 0:
-                    logger.warning(
-                        f"Grid daily loss state restored: _daily_pnl={self._daily_pnl:.2f} "
-                        f"(熔断状态跨重启保留)"
+                    logger.warning( f"Grid daily loss state restored: _daily_pnl={self._daily_pnl:.2f} " f"(熔断状态跨重启保留)"
                     )
             else:
                 self._daily_pnl = 0.0

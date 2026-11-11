@@ -326,9 +326,7 @@ class GlobalRiskControl:
                     self._pause_reason = None
                     logger.info("[告警闭环] 已消费干预信号 global_resume，恢复交易")
                 else:
-                    logger.warning(
-                        f"[告警闭环] global_resume 被拒绝：当前暂停原因非干预信号 "
-                        f"(reason={self._pause_reason})"
+                    logger.warning( f"[告警闭环] global_resume 被拒绝：当前暂停原因非干预信号 " f"(reason={self._pause_reason})"
                     )
             else:
                 # emergency_close_all / cancel_all_orders 已由 dashboard 直接执行，不重复执行

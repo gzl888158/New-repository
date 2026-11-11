@@ -87,9 +87,7 @@ class AllocationAgent:
         self._last_rebalance_time = datetime.now()
         await self._load_initial_weights()
 
-        logger.info(
-            "AllocationAgent running in observer mode; AdaptiveController owns live strategy weights"
-        )
+        logger.info( "AllocationAgent running in observer mode; AdaptiveController owns live strategy weights" )
         self._tasks.append(asyncio.create_task(self._performance_monitor_loop()))
 
     async def stop(self):
@@ -185,9 +183,7 @@ class AllocationAgent:
         避免使用启动时加载的陈旧 config 快照产生误导性 diff。
         """
         self._adaptive_controller = adaptive_controller
-        logger.info(
-            "AllocationAgent: AdaptiveController injected as live-weight authority"
-        )
+        logger.info( "AllocationAgent: AdaptiveController injected as live-weight authority" )
 
     def _get_live_weights(self) -> Dict[str, float]:
         """获取实时权威权重（供建议计算使用）。

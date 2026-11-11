@@ -20,10 +20,7 @@ class GridOrderMixin:
     async def _trigger_grid_order(self, symbol: str, side: str, price: float, layer: int, grid_index: int = None, quality_score: float = None):
         # 企业级：参数前置校验，非法输入直接拒绝并埋点
         if not self._validate_symbol(symbol) or not self._validate_direction(side) or not self._validate_price(price):
-            logger.warning(
-                f"Grid order rejected: invalid params "
-                f"symbol={symbol!r} side={side!r} price={price!r}"
-            )
+            logger.warning( f"Grid order rejected: invalid params " f"symbol={symbol!r} side={side!r} price={price!r}" )
             self._increment_metric("grid_signal_rejected_total", 1.0, {"reason": "invalid_params", "symbol": symbol})
             return
 
@@ -377,9 +374,7 @@ class GridOrderMixin:
                             next_funding_ts = int(next_funding_str) / 1000.0  # OKX 返回毫秒
                             seconds_to_funding = next_funding_ts - time.time()
                             if 0 < seconds_to_funding < 300:
-                                logger.info(
-                                    f"Grid skip {symbol}: funding in {seconds_to_funding:.0f}s < 5min, skip entry"
-                                )
+                                logger.info( f"Grid skip {symbol}: funding in {seconds_to_funding:.0f}s < 5min, skip entry" )
                                 return
                         except (ValueError, TypeError):
                             pass
@@ -606,9 +601,7 @@ class GridOrderMixin:
                             # P6: 添加冷却期检查，防止频繁重建
                             last_rebuild = self._grid_rebuild_cooldown.get(symbol, 0)
                             if time.time() - last_rebuild < self._grid_rebuild_cooldown_seconds:
-                                logger.debug(
-                                    f"P6 grid rebuild cooldown: {symbol} "
-                                    f"(last_rebuild={time.time() - last_rebuild:.0f}s ago, "
+                                logger.debug( f"P6 grid rebuild cooldown: {symbol} " f"(last_rebuild={time.time() - last_rebuild:.0f}s ago, "
                                     f"cooldown={self._grid_rebuild_cooldown_seconds}s)"
                                 )
                             else:

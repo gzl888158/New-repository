@@ -368,9 +368,7 @@ class TradingSessionManager:
                 "timestamp": datetime.now().isoformat(),
             })
 
-            logger.info(
-                f"Session state: {self._previous_state.value} -> {new_state.value} "
-                f"(event: {event.value})"
+            logger.info( f"Session state: {self._previous_state.value} -> {new_state.value} " f"(event: {event.value})"
             )
 
             # 通知回调

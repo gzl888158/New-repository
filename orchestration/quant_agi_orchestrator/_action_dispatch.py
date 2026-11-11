@@ -969,10 +969,7 @@ class ActionDispatchMixin:
                     )
                     value = min(value, recommended)
                 except Exception as exc:
-                    logger.warning(
-                        f"[AGI] RL leverage recommendation failed for {strategy}; "
-                        f"keeping risk target: {exc}"
-                    )
+                    logger.warning( f"[AGI] RL leverage recommendation failed for {strategy}; " f"keeping risk target: {exc}" )
 
             seen.add(strategy)
             self._param_adapt_last_cycle[str(strategy)] = self._cycle_count

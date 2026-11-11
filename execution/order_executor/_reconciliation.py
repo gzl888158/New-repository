@@ -285,9 +285,7 @@ class ReconciliationMixin:
                         "note": "框架外持仓，自动平仓已关闭，登记待人工确认",
                     }
                     await asyncio.to_thread(self._save_manual_override_positions)
-                    logger.warning(
-                        f"框架外持仓 {symbol} {side} 未自动平仓，已登记为手动开单白名单（manual_override），待人工确认"
-                    )
+                    logger.warning( f"框架外持仓 {symbol} {side} 未自动平仓，已登记为手动开单白名单（manual_override），待人工确认" )
 
     async def _recover_stop_losses_after_restart(self, okx_pos_map: Dict[str, Any]):
             """P2: 重启后为已有持仓恢复止损单

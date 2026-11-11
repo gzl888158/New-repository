@@ -61,9 +61,7 @@ class AgentLearningMixin:
                 if val is None or val < floor:
                     self._learned_params[key] = floor
                     corrected += 1
-                    logger.warning(
-                        f"P0: 修正学习参数 {key} 跌破硬约束 {val} -> {floor}"
-                    )
+                    logger.warning( f"P0: 修正学习参数 {key} 跌破硬约束 {val} -> {floor}" )
         if corrected:
             self._record_metric("agent_param_clamp_total", float(corrected))
         return corrected

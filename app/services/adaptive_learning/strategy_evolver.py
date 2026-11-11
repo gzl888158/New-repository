@@ -163,10 +163,7 @@ class StrategyEvolver(EnterpriseServiceMixin):
             if strategy_name not in self._strategies:
                 return {"error": f"Strategy {strategy_name} not registered"}
             if not callable(self._strategies[strategy_name].get("fitness_function")):
-                logger.warning(
-                    "Evolution rejected for {}: no registered fitness function",
-                    strategy_name,
-                )
+                logger.warning( "Evolution rejected for {}: no registered fitness function", strategy_name, )
                 return {
                     "status": "validation_unavailable",
                     "strategy": strategy_name,
@@ -379,10 +376,7 @@ class StrategyEvolver(EnterpriseServiceMixin):
                 diversity = self._compute_diversity(population, parameters)
                 self._diversity_history.append(diversity)
                 current_mutation_rate = self._adjust_mutation_rate(diversity)
-                logger.debug(
-                    f"Gen {gen}: diversity={diversity:.4f}, "
-                    f"mutation_rate={current_mutation_rate:.4f}"
-                )
+                logger.debug( f"Gen {gen}: diversity={diversity:.4f}, " f"mutation_rate={current_mutation_rate:.4f}" )
 
             # ── Elitism ──
             new_population: List[Dict[str, float]] = []
@@ -416,9 +410,7 @@ class StrategyEvolver(EnterpriseServiceMixin):
                         "reason": "low_variance",
                         "generation": gen + 1,
                     }
-                    logger.info(
-                        f"GA converged at gen {gen + 1}: population variance low"
-                    )
+                    logger.info( f"GA converged at gen {gen + 1}: population variance low" )
                     break
 
         strategy_data["best_fitness"] = best_fitness
@@ -1492,9 +1484,7 @@ class MultiPopulationEvolver:
                 j = random.choice([x for x in range(n) if x != i])
                 await self._send_migrants(bests[i], self._evolvers[j], emigrant_count)
 
-        logger.debug(
-            f"Migration completed: {n} populations, topology={self._migration_topology.value}"
-        )
+        logger.debug( f"Migration completed: {n} populations, topology={self._migration_topology.value}" )
 
     async def _send_migrants(
         self,

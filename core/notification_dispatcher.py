@@ -350,9 +350,7 @@ class ConsoleChannel(BaseChannel):
             self._rate_limiter.record()
 
             prefix = {0: "🔴", 1: "🟠", 2: "🟡", 3: "🔵"}.get(notification.priority, "")
-            logger.info(
-                f"{prefix} [{notification.category}] {notification.title}: {notification.message}"
-            )
+            logger.info( f"{prefix} [{notification.category}] {notification.title}: {notification.message}" )
 
             record.status = DeliveryStatus.DELIVERED
             record.sent_at = time.time()
@@ -705,9 +703,7 @@ class NotificationDispatcher:
             ChannelConfig(channel=NotificationChannel.CONSOLE, enabled=True)
         )
 
-        logger.info(
-            f"NotificationDispatcher initialized: "
-            f"channels={list(self._channel_configs.keys())}, "
+        logger.info( f"NotificationDispatcher initialized: " f"channels={list(self._channel_configs.keys())}, "
             f"silent_hours={self._silent_hours}"
         )
 

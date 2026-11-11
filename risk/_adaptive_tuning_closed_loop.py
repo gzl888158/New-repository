@@ -255,17 +255,13 @@ class AdaptiveTuningClosedLoopMixin:
         self._ensure_tuning_state()
         cooldown_until = self._tuning_cooldown.get(strategy)
         if cooldown_until and datetime.now() < cooldown_until:
-            logger.debug(
-                f"Auto-tune {strategy}: cooldown until {cooldown_until:%H:%M}, skipping"
-            )
+            logger.debug( f"Auto-tune {strategy}: cooldown until {cooldown_until:%H:%M}, skipping" )
             return True
         if any(
             e.get("status") == "observing" and e.get("strategy") == strategy
             for e in self._tuning_ledger
         ):
-            logger.debug(
-                f"Auto-tune {strategy}: pending observation window, skipping new adjustment"
-            )
+            logger.debug( f"Auto-tune {strategy}: pending observation window, skipping new adjustment" )
             return True
         return False
 

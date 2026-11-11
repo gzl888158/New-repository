@@ -325,9 +325,7 @@ class StressTestEngine:
         duration_hours: int,
     ) -> StressTestResult:
         """模拟流动性枯竭（买卖价差扩大、滑点剧增）"""
-        logger.info(
-            f"Running liquidity crisis test: spread x{spread_multiplier}, slippage x{slippage_multiplier}"
-        )
+        logger.info( f"Running liquidity crisis test: spread x{spread_multiplier}, slippage x{slippage_multiplier}" )
 
         base_slippage = float(self.config.get("execution", {}).get("slippage", 0.0005))
         total_cost = 0.0

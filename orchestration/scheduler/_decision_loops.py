@@ -704,9 +704,7 @@ class DecisionLoopsMixin:
                         avg_latency = ide.get_average_latency()
                         p95_latency = ide.get_latency_percentile(95)
                         if p95_latency > 1000:
-                            logger.warning(
-                                f"Decision latency high: avg={avg_latency:.0f}ms, p95={p95_latency:.0f}ms"
-                            )
+                            logger.warning( f"Decision latency high: avg={avg_latency:.0f}ms, p95={p95_latency:.0f}ms" )
                     except Exception:
                         pass
 
@@ -781,10 +779,7 @@ class DecisionLoopsMixin:
                                 alert_cooldown = 60
 
                             if conflict_rate > 0.3:
-                                logger.warning(
-                                    f"DecisionCoordinator conflict rate high: "
-                                    f"{conflict_rate:.1%}"
-                                )
+                                logger.warning( f"DecisionCoordinator conflict rate high: " f"{conflict_rate:.1%}" )
                                 alert_cooldown = 60
 
                         if alert_cooldown > 0:
@@ -837,9 +832,7 @@ class DecisionLoopsMixin:
                         conflicts = re.detect_conflicts()
                         if conflicts:
                             conflict_report = re.get_conflict_report()
-                            logger.warning(
-                                f"RuleEngine: {conflict_report['conflict_count']} rule conflicts detected"
-                            )
+                            logger.warning( f"RuleEngine: {conflict_report['conflict_count']} rule conflicts detected" )
                             for c in conflicts[:5]:
                                 logger.debug(f"  Conflict: {c[0]} ↔ {c[1]} ({c[2]})")
                     except Exception as e:
@@ -864,10 +857,7 @@ class DecisionLoopsMixin:
                                 low_precision_rules.append((rid, s["precision"], s["matches"]))
                             # 高延迟告警：评估延迟>5000us
                             if s["avg_eval_latency_us"] > 5000:
-                                logger.debug(
-                                    f"RuleEngine: rule '{rid}' high eval latency: "
-                                    f"{s['avg_eval_latency_us']:.0f}us"
-                                )
+                                logger.debug( f"RuleEngine: rule '{rid}' high eval latency: " f"{s['avg_eval_latency_us']:.0f}us" )
 
                         if low_precision_rules and alert_cooldown <= 0:
                             logger.warning(
@@ -956,9 +946,7 @@ class DecisionLoopsMixin:
                     try:
                         degraded, degradation = ml.health_monitor.check_quality_degradation()
                         if degraded:
-                            logger.warning(
-                                f"MLDecisionEngine: prediction quality degraded "
-                                f"({degradation:.1%}), consider retrain"
+                            logger.warning( f"MLDecisionEngine: prediction quality degraded " f"({degradation:.1%}), consider retrain"
                             )
                     except Exception as e:
                         logger.debug(f"MLDecisionEngine quality check error: {e}")
@@ -967,9 +955,7 @@ class DecisionLoopsMixin:
                     try:
                         rolled_back = ml.model_registry.compare_and_rollback(ml._model_id)
                         if rolled_back:
-                            logger.warning(
-                                f"MLDecisionEngine: auto-rolled back to version {rolled_back}"
-                            )
+                            logger.warning( f"MLDecisionEngine: auto-rolled back to version {rolled_back}" )
                     except Exception as e:
                         logger.debug(f"MLDecisionEngine rollback check error: {e}")
 

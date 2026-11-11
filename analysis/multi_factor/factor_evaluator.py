@@ -108,9 +108,7 @@ class FactorEvaluator:
         # 6. 综合评分
         report["composite_score"] = self._compute_composite_score(report)
 
-        logger.info(
-            f"[FactorEval] {factor_name}: composite_score={report['composite_score']:.3f}"
-        )
+        logger.info( f"[FactorEval] {factor_name}: composite_score={report['composite_score']:.3f}" )
         return report
 
     def _assess_statistical_significance(

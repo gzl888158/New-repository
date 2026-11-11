@@ -720,10 +720,7 @@ class DynamicAllocator:
                 "probing": False,
                 "probe_attempts": 0,
             }
-            logger.warning(
-                f"[FreezePolicy] {name} 触发冻结（{reason}），"
-                f"进入观察期 {self._freeze_observe_seconds / 60:.0f}min"
-            )
+            logger.warning( f"[FreezePolicy] {name} 触发冻结（{reason}），" f"进入观察期 {self._freeze_observe_seconds / 60:.0f}min" )
             return AllocationPriority.FROZEN
 
         # 冻结原因随指标变化时更新（如 high_drawdown → consecutive_losses）
@@ -762,10 +759,7 @@ class DynamicAllocator:
                         self._freeze_state.pop(name, None)
                         # 递归调用重新进入首次冻结逻辑
                         return self._resolve_frozen_strategy(name, m, reason)
-                logger.warning(
-                    f"[FreezePolicy] {name} 试探 {self._probe_max_attempts} 次仍未恢复，"
-                    f"永久冻结（需人工确认）"
-                )
+                logger.warning( f"[FreezePolicy] {name} 试探 {self._probe_max_attempts} 次仍未恢复，" f"永久冻结（需人工确认）" )
                 return AllocationPriority.FROZEN
             # 重新进入观察期，等待下一轮试探
             state["probing"] = False

@@ -762,9 +762,7 @@ class TradeListGenerator:
             else:
                 rejected.append(t)
                 t["cost_benefit_passed"] = False
-                logger.debug(
-                    f"Reject {t['asset']}: benefit {benefit:.4f} <= cost {cost:.4f} * {multiplier}"
-                )
+                logger.debug( f"Reject {t['asset']}: benefit {benefit:.4f} <= cost {cost:.4f} * {multiplier}" )
         return accepted, rejected
 
     def _create_batches(self, trades: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:

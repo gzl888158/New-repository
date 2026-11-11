@@ -101,9 +101,7 @@ class AnalysisMixin:
                     # 协同效应告警
                     synergy_low = contrib_cfg.get("alerts", {}).get("synergy_low_threshold", 0.3)
                     if snapshot.synergy_score < synergy_low and len(snapshot.strategies) >= 2:
-                        logger.warning(
-                            f"[CONTRIBUTION] Strategy synergy LOW: {snapshot.synergy_score:.2f}"
-                        )
+                        logger.warning( f"[CONTRIBUTION] Strategy synergy LOW: {snapshot.synergy_score:.2f}" )
 
                     # 持久化快照（按独立间隔）
                     now = datetime.now()
@@ -157,10 +155,7 @@ class AnalysisMixin:
                         for strategy_name in list(snapshot.strategies.keys()):
                             if hasattr(self.intelligent_agent, 'is_strategy_exited') and \
                                self.intelligent_agent.is_strategy_exited(strategy_name):
-                                logger.info(
-                                    f"P2-12: Skipping auto-recovery for '{strategy_name}' "
-                                    f"— strategy is permanently exited"
-                                )
+                                logger.info( f"P2-12: Skipping auto-recovery for '{strategy_name}' " f"— strategy is permanently exited" )
                                 recovery_actions.append(f"{strategy_name} skipped (exited)")
 
                         if hasattr(self.intelligent_agent, '_auto_reset'):

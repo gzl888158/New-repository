@@ -108,9 +108,7 @@ class OptimizerLedgerBridgeMixin:
         """账本门禁 + 旧值捕获 + 统一登记（包裹原实现，零侵入）。"""
         allowed, blocked = self._ledger_gate(strategy, changes)
         for key, reason in blocked.items():
-            logger.info(
-                f"[LEDGER-BRIDGE] skip {strategy}.{key} "
-                f"(value={changes.get(key)}, reason={reason})"
+            logger.info( f"[LEDGER-BRIDGE] skip {strategy}.{key} " f"(value={changes.get(key)}, reason={reason})"
             )
         if not allowed:
             return

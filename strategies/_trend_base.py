@@ -121,9 +121,7 @@ class TrendStrategyBase(StrategyBase):
                 symbol, side, self._strategy_name
             )
             if not allowed:
-                logger.debug(
-                    f"[{self._strategy_name}] 跨策略持仓冲突: {symbol} {side} — {reason}"
-                )
+                logger.debug( f"[{self._strategy_name}] 跨策略持仓冲突: {symbol} {side} — {reason}" )
                 return True
         except Exception:
             pass

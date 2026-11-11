@@ -278,9 +278,7 @@ class PerceptionMixin:
                         "hard_block_reason": "invalid_opening_readiness",
                     }
             except Exception as exc:
-                logger.warning(
-                    "[AGI-Perceive] opening readiness perception failed: {}", exc
-                )
+                logger.warning( "[AGI-Perceive] opening readiness perception failed: {}", exc )
                 perception["opening_readiness"] = {
                     "available": False,
                     "hard_block_reason": "opening_readiness_unavailable",

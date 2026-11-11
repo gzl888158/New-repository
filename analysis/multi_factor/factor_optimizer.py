@@ -324,9 +324,7 @@ class FactorOptimizer:
         cumulative_var = np.cumsum(eigenvalues) / total_var
         n_components = np.searchsorted(cumulative_var, variance_explained) + 1
 
-        logger.info(
-            f"[FactorOptim] PCA: {n_components} components explain {variance_explained*100:.1f}% variance"
-        )
+        logger.info( f"[FactorOptim] PCA: {n_components} components explain {variance_explained*100:.1f}% variance" )
 
         # 投影
         components = eigenvectors[:, :n_components]

@@ -636,9 +636,7 @@ class ContributionAnalyzer:
             try:
                 total_equity = _safe_float(get_equity(), 0.0)
             except Exception as exc:
-                logger.warning(
-                    f"Could not read live account equity for contribution metrics: {exc}"
-                )
+                logger.warning( f"Could not read live account equity for contribution metrics: {exc}" )
         if total_equity <= 0:
             total_equity = _safe_float(trading_cfg.get("total_capital"), 559.0)
         if total_equity <= 0:

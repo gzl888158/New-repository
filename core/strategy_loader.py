@@ -522,10 +522,7 @@ class StrategyDiscovery:
             # 提取信息
             name = cls._infer_strategy_name(attr_name, obj)
             if not name:
-                logger.debug(
-                    f"Ignoring strategy base class without an inferred name: "
-                    f"{module.__name__}.{attr_name}"
-                )
+                logger.debug( f"Ignoring strategy base class without an inferred name: " f"{module.__name__}.{attr_name}" )
                 continue
             info = cls._build_discovery_info(
                 name, obj, attr_name, module_path, package_dir

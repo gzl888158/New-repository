@@ -907,9 +907,7 @@ class EnterpriseSyncEngine:
                 )
                 if gap:
                     self._stats["total_gaps_detected"] += 1
-                    logger.debug(
-                        f"EnterpriseSync gap: {name} {gap.gap_duration_seconds:.1f}s "
-                        f"(~{gap.missed_updates} missed)"
+                    logger.debug( f"EnterpriseSync gap: {name} {gap.gap_duration_seconds:.1f}s " f"(~{gap.missed_updates} missed)"
                     )
 
     def _auto_recover(self):

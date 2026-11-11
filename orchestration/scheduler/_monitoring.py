@@ -363,29 +363,21 @@ class MonitoringMixin:
                                 cancel_result = self.okx_client.cancel_order(order_id, symbol)
                                 if cancel_result and cancel_result.get("success"):
                                     cancelled += 1
-                                    logger.info(
-                                        f"✓ orphan order cancelled: {symbol} order={order_id} "
-                                        f"placed_at={o.get('placed_at')}"
+                                    logger.info( f"✓ orphan order cancelled: {symbol} order={order_id} " f"placed_at={o.get('placed_at')}"
                                     )
                                 else:
                                     err = (cancel_result or {}).get("error", "unknown")
-                                    logger.warning(
-                                        f"✗ orphan order cancel failed: {symbol} order={order_id}: {err}"
-                                    )
+                                    logger.warning( f"✗ orphan order cancel failed: {symbol} order={order_id}: {err}" )
                             else:
                                 # 订单已不在交易所（已撤销/过期/成交），无需处理
                                 already_gone += 1
-                                logger.debug(
-                                    f"orphan order already resolved: {symbol} order={order_id} "
-                                    f"placed_at={o.get('placed_at')}"
+                                logger.debug( f"orphan order already resolved: {symbol} order={order_id} " f"placed_at={o.get('placed_at')}"
                                 )
                         except Exception as e:
                             logger.warning(f"orphan order cleanup error: {symbol} order={order_id}: {e}")
 
                     if cancelled > 0 or already_gone > 0:
-                        logger.info(
-                            f"orphan cleanup: {cancelled} cancelled, {already_gone} already resolved"
-                        )
+                        logger.info( f"orphan cleanup: {cancelled} cancelled, {already_gone} already resolved" )
                 else:
                     logger.debug(
                         f"Event replay reconcile OK: {s.get('placed', 0)} placed / "
@@ -451,9 +443,7 @@ class MonitoringMixin:
                 self.risk_gate.enable_kill_switch(reason=reason, by=by)
             else:
                 self.risk_gate.disable_kill_switch(reason=reason, by=by)
-            logger.warning(
-                f"Kill Switch {'ENABLED' if enable else 'DISABLED'} via control channel: {reason}"
-            )
+            logger.warning( f"Kill Switch {'ENABLED' if enable else 'DISABLED'} via control channel: {reason}" )
             return "enabled" if enable else "disabled"
 
         def _handle_capital_utilization_reset(self, payload) -> str:

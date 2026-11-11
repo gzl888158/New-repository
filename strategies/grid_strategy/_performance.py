@@ -196,10 +196,7 @@ class PerformanceMixin:
         now = time.time()
         locked_until = self._low_profit_locked_until.get(symbol, 0)
         if locked_until > now:
-            logger.info(
-                f"LowProfitPairs: Grid {symbol} {side} 低/负期望熔断中 — "
-                f"{locked_until - now:.0f}s remaining"
-            )
+            logger.info( f"LowProfitPairs: Grid {symbol} {side} 低/负期望熔断中 — " f"{locked_until - now:.0f}s remaining" )
             return True
         # 锁定期满（或从未锁定）：用最新窗口重评
         expectancy = self._evaluate_symbol_expectancy(symbol)

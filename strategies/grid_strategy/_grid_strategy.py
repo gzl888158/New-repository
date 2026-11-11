@@ -864,10 +864,7 @@ class GridStrategy(
             if not self._is_market_data_fresh(symbol):
                 _info = self._market_data_freshness.get(symbol, {})
                 _age_min = (time.time() - _info.get("latest_bar_ts", 0.0) / 1000.0) / 60.0
-                logger.warning(
-                    f"P0-1: Grid trend {symbol} 1H K线陈旧（最新 bar {_age_min:.0f} 分钟前），"
-                    f"趋势判定降级 sideways，禁止方向倾斜"
-                )
+                logger.warning( f"P0-1: Grid trend {symbol} 1H K线陈旧（最新 bar {_age_min:.0f} 分钟前），" f"趋势判定降级 sideways，禁止方向倾斜" )
                 return "sideways", 0.0
 
             closes = [float(k[4]) for k in klines[-25:]]  # 最近25根K线收盘价
@@ -1048,10 +1045,7 @@ class GridStrategy(
             if time.time() - _last_warn > 300:
                 _info = self._market_data_freshness.get(symbol, {})
                 _age_min = (time.time() - _info.get("latest_bar_ts", 0.0) / 1000.0) / 60.0
-                logger.warning(
-                    f"P0-1: Grid {symbol} 市场数据陈旧（最新 1H K线为 {_age_min:.0f} 分钟前），"
-                    f"暂停开新仓等待数据恢复"
-                )
+                logger.warning( f"P0-1: Grid {symbol} 市场数据陈旧（最新 1H K线为 {_age_min:.0f} 分钟前），" f"暂停开新仓等待数据恢复" )
                 self._stale_data_warned_at[symbol] = time.time()
             return False
 

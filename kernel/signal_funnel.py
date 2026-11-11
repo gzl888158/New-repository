@@ -11,6 +11,7 @@ from datetime import datetime
 import atexit
 import json
 import os
+import sys
 import threading
 import time
 from typing import Any, Dict, Optional
@@ -173,7 +174,10 @@ class SignalFlowStats:
         }
 
 
-def _default_persist_path() -> str:
+def _default_persist_path() -> Optional[str]:
+    """生产单例落盘到 data/；pytest 下返回 None，避免测试计数污染生产基线。"""
+    if "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(repo, "data", "signal_flow_stats.json")
 

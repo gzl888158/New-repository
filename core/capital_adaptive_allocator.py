@@ -17,15 +17,16 @@
   · 专一模式：全资金收敛到 单一策略 + 单一标的 + 单一持仓
   · 非专一模式（资金充足）：回退到 config 的原多策略分配，不影响既有行为
 
-风控强度遵循「跟随现有配置」：本引擎不额外收紧杠杆/风险比例，
-复用 EquityMonitor 的 nano tier 1.5x boost 与 tier 5x 杠杆上限，
-仅新增「专一」结构收敛，防止资金碎片化带来的被动爆仓。
+风控强度遵循「跟随现有配置」：不额外收紧杠杆/风险比例，复用 EquityMonitor 的
+nano tier 1.5x boost 与 tier 5x 杠杆上限，仅做「专一」结构收敛防碎片化爆仓。
 """
 
 from typing import Dict, Any, List, Optional, Tuple
 import time
 
 from loguru import logger
+
+from kernel.focus_starvation import FocusStarvationBreaker
 
 
 def _f(v, default: float = 0.0) -> float:
@@ -118,6 +119,7 @@ class CapitalAdaptiveAllocator:
         self._focus_cache_ttl = float(cfg.get("focus_cache_ttl_sec", 60.0))
         self._cached_focus: Optional[Tuple[str, str]] = None
         self._cached_focus_at: float = 0.0
+        self._focus_breaker = FocusStarvationBreaker(cfg)
 
         logger.info(
             f"CapitalAdaptiveAllocator initialized: enabled={self._enabled}, "
@@ -278,12 +280,9 @@ class CapitalAdaptiveAllocator:
     def _rotate_slippage_blocked_strategy(self, eligible: List[str]) -> List[str]:
         """聚焦策略因滑点成本反转结构性无法成交 → 轮换到下一可用策略。
 
-        从进程内信号流统计读取每策略 slippage_cost_reversal 累计拒绝数，与上一次
-        采样做差分；增量达 ``_slippage_rotate_min`` 即将该策略移出焦点
-        ``_slippage_rotate_window`` 秒，避免 AUTO 聚焦死锁在「滑点吃掉止盈目标」的
-        策略上（生产实据：focus=scalping 全量被 slippage_cost_reversal 拦截，
-        trend 有信号却被 strategy_not_focused 挡下 → 零成交）。全部暂不可用时
-        原样返回，避免无策略可选。
+        按 slippage_cost_reversal 累计拒绝对上一次采样做差分，增量达阈值即移出焦点
+        ``_slippage_rotate_window`` 秒（生产实据：scalping 全量被滑点拦截，trend
+        有信号却被 strategy_not_focused 挡下 → 零成交）；全部暂不可用则原样返回。
         """
         if not eligible:
             return eligible
@@ -321,12 +320,9 @@ class CapitalAdaptiveAllocator:
     def _rotate_regime_blocked_strategy(self, eligible: List[str]) -> List[str]:
         """聚焦策略持续被 regime_gate 否决 → 轮换到与当前 regime 兼容的策略。
 
-        生产实据：trend_bearish 下 focus=scalping 持续生成 XRP long，全部被
-        regime_gate 以「counter-trend mean-reversion」拒绝；而 grid 顺势 short
-        信号却被 strategy_not_focused 拦截 → 零成交。本方法按策略统计
-        by_strategy[layer=regime_gate] 拒绝累计数，自上次轮换基线起增量达阈值即
-        将该策略移出焦点 ``_regime_rotate_window`` 秒，让 AUTO 聚焦递补到能产生
-        可成交信号的策略。基线仅在轮换时重置，确保持续被拒的策略会被轮换。
+        按 by_strategy[layer=regime_gate] 拒绝累计差分，增量达阈值即移出焦点
+        ``_regime_rotate_window`` 秒（生产实据：trend_bearish 下在焦 scalping 的
+        逆势 long 全被拒，顺势 grid 却被 strategy_not_focused 拦截 → 零成交）。
         """
         if not eligible:
             return eligible
@@ -465,9 +461,8 @@ class CapitalAdaptiveAllocator:
     def _held_symbol_bases(self) -> set:
         """返回当前已持仓的裸币名集合（用于死锁防御）。
 
-        通过 account_manager.get_symbol_unrealized_pnl() 的键推导，
-        归一为 base symbol（如 SOL-USDT-SWAP → SOL）。无 account_manager
-        或异常时返回空集（fail-open，退化为原 symbol_not_focused 行为）。
+        从 account_manager.get_symbol_unrealized_pnl() 的键归一推导；无
+        account_manager 或异常时返回空集（fail-open，退化为旧拦截行为）。
         """
         if self._account_manager is None:
             return set()
@@ -554,6 +549,10 @@ class CapitalAdaptiveAllocator:
         if not self.is_focused_mode():
             return True, ""
 
+        # 饥饿旁路：聚焦门长期零放行 → 周期性放行，交由下游闸门裁决（避免零开单死锁）。
+        if self._focus_breaker.try_bypass():
+            return True, ""
+
         base = _base_symbol(symbol)
         strategy_name = (strategy_name or "").strip().lower()
         focused_strategy = self.get_focused_strategy()
@@ -579,6 +578,7 @@ class CapitalAdaptiveAllocator:
         if self._single_position and open_position_count >= 1:
             return False, "single_position_limit"
 
+        self._focus_breaker.note_allow()
         return True, ""
 
     # ─────────────────────────────────────────────────────────────

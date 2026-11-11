@@ -100,6 +100,61 @@ class TestFocusedSymbolBlacklistFallback:
         assert alloc.get_focus()[1] == "ARB"
 
 
+class TestFocusStarvationBypass:
+    """聚焦门饥饿旁路：长期零放行时周期性放行，避免专一分配锁死交易。"""
+
+    @staticmethod
+    def _alloc(**overrides):
+        alloc = _make_allocator(**overrides)
+        alloc.config["trading"] = {"total_capital": 100.0}  # nano 权益 → 专一模式
+        return alloc
+
+    def test_non_focused_mode_always_allowed(self):
+        """非专一模式（权益充足）恒放行，旁路逻辑不介入。"""
+        alloc = self._alloc()
+        alloc.config["trading"] = {"total_capital": 10000.0}
+        assert alloc.evaluate_open("SUI-USDT-SWAP", "scalping", 0) == (True, "")
+
+    def test_fresh_instance_keeps_symbol_gate(self):
+        """idle 未超阈值：聚焦门照常拦截非聚焦标的。"""
+        alloc = self._alloc()
+        allowed, reason = alloc.evaluate_open("SUI-USDT-SWAP", "scalping", 0)
+        assert allowed is False
+        assert reason == "symbol_not_focused"
+
+    def test_idle_over_threshold_bypasses_focus_gate(self):
+        """idle 超阈值：旁路聚焦门，放行信号交由下游闸门裁决。"""
+        alloc = self._alloc(focus_starve_sec=60.0, focus_starve_bypass_sec=30.0)
+        alloc._focus_breaker._last_allow_at = time.monotonic() - 3600
+        assert alloc.evaluate_open("SUI-USDT-SWAP", "scalping", 0) == (True, "")
+        assert alloc._focus_breaker.snapshot()["bypass_windows"] == 1
+
+    def test_bypass_window_expires_back_to_gating(self):
+        """旁路窗口到期后恢复聚焦门拦截（限流而非永久关闭）。"""
+        alloc = self._alloc(focus_starve_sec=60.0, focus_starve_bypass_sec=30.0)
+        alloc._focus_breaker._last_allow_at = time.monotonic() - 3600
+        assert alloc.evaluate_open("SUI-USDT-SWAP", "scalping", 0)[0] is True
+        alloc._focus_breaker._bypass_until = time.monotonic() - 1
+        allowed, reason = alloc.evaluate_open("SUI-USDT-SWAP", "scalping", 0)
+        assert allowed is False
+        assert reason == "symbol_not_focused"
+
+    def test_disabled_by_zero_config(self):
+        """配置关闭（0 秒）时完全保持旧行为。"""
+        alloc = self._alloc(focus_starve_sec=0, focus_starve_bypass_sec=0)
+        alloc._focus_breaker._last_allow_at = time.monotonic() - 3600
+        assert alloc.evaluate_open("SUI-USDT-SWAP", "scalping", 0)[1] == "symbol_not_focused"
+
+    def test_normal_allow_resets_idle_timer(self):
+        """正常放行会重置 idle 计时，不触发旁路。"""
+        alloc = self._alloc(focus_starve_sec=60.0, focus_starve_bypass_sec=30.0)
+        alloc._focus_breaker._last_allow_at = time.monotonic() - 30
+        before = time.monotonic()
+        assert alloc.evaluate_open("ARB-USDT-SWAP", "scalping", 0) == (True, "")
+        assert alloc._focus_breaker._last_allow_at >= before
+        assert alloc._focus_breaker.snapshot()["bypass_windows"] == 0
+
+
 class _FakeAccountManager:
     """轻量 mock：控制 equity（触发 focused_mode）和持仓 symbol 集合。"""
 

@@ -458,8 +458,13 @@ class TestExport:
 # ═══════════════════════════════════════════════════════════════
 
 class TestFactoryFunctions:
-    def test_file_system_check_healthy(self):
-        check = create_file_system_check(os.getcwd())
+    def test_file_system_check_healthy(self, tmp_path):
+        # 原实现依赖 os.getcwd()，而工作目录是否含 data/ 与 logs/ 完全取决于
+        # pytest 从哪里启动——工作区根目录 E:\新建文件夹 就没有 logs/，会被判 DEGRADED。
+        # 改成 tmp_path fixture 显式 mkdir，测试自洽且与调用 CWD 解耦。
+        (tmp_path / "data").mkdir()
+        (tmp_path / "logs").mkdir()
+        check = create_file_system_check(str(tmp_path))
         result = check()
         assert result.name == "file_system"
         assert result.status == HealthStatus.HEALTHY

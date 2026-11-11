@@ -10,7 +10,7 @@
 - 边界：score == min_quality_score 触发
 - 缺失维度回退中性、权重全 0 回退等权
 """
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 # offense_quality_score 子节内的键名集合（用于路由 override 到嵌套子节）

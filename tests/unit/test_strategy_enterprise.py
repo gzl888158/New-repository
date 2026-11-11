@@ -9,7 +9,7 @@ import math
 import pytest
 from unittest.mock import MagicMock
 
-from core.strategy_enterprise import EnterpriseStrategyMixin
+from strategies.strategy_enterprise import EnterpriseStrategyMixin
 from strategies.trend_strategy import TrendStrategy
 
 

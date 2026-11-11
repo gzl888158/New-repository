@@ -2,7 +2,7 @@
 
 覆盖：
 - ghost_close 创建时显式置 pnl=0/fees=0（非 NULL），防止陈旧值泄漏
-- 可疑账单（fillPx=0 但 pnl≠0）触发 warning 而非静默跳过
+- 可疑账单（px=0 但 pnl≠0）触发 warning 而非静默跳过
 - ghost→recovered 标签重命名逻辑
 - 多笔部分平仓账单聚合（pnl/fee 求和，fill_px 按 sz 加权）
 """
@@ -129,7 +129,7 @@ async def test_reconcile_matches_close_bill_and_corrects():
         "instId": "ARB-USDT-SWAP",
         "pnl": "-1.23",
         "fee": "-0.05",
-        "fillPx": "0.51",
+        "px": "0.51",
         "sz": "100",
         "ts": str(int(close_ts.timestamp() * 1000)),
     }]
@@ -172,9 +172,9 @@ async def test_reconcile_aggregates_partial_fill_bills():
     ts_ms = str(int(close_ts.timestamp() * 1000))
     bills = [
         {"subType": "6", "instId": "BTC-USDT-SWAP",
-         "pnl": "-0.5", "fee": "-0.01", "fillPx": "60100", "sz": "1", "ts": ts_ms},
+         "pnl": "-0.5", "fee": "-0.01", "px": "60100", "sz": "1", "ts": ts_ms},
         {"subType": "6", "instId": "BTC-USDT-SWAP",
-         "pnl": "-0.3", "fee": "-0.02", "fillPx": "60200", "sz": "1", "ts": ts_ms},
+         "pnl": "-0.3", "fee": "-0.02", "px": "60200", "sz": "1", "ts": ts_ms},
     ]
     reconciler, storage, okx = _make_reconciler(records=records, bills=bills)
     result = await reconciler._reconcile_closed_records()
@@ -191,7 +191,7 @@ async def test_reconcile_aggregates_partial_fill_bills():
 
 @pytest.mark.asyncio
 async def test_reconcile_suspicious_bill_fillpx_zero():
-    """fillPx=0 但 pnl≠0 → 触发 warning 但不阻断回填。"""
+    """px=0 但 pnl≠0 → 触发 warning 但不阻断回填。"""
     now = datetime.now()
     close_ts = now - timedelta(minutes=2)
     records = [{
@@ -212,7 +212,7 @@ async def test_reconcile_suspicious_bill_fillpx_zero():
         "instId": "ETH-USDT-SWAP",
         "pnl": "-2.5",
         "fee": "-0.01",
-        "fillPx": "0",  # 可疑：有 pnl 但 fillPx=0
+        "px": "0",  # 可疑：有 pnl 但 px=0
         "sz": "0",
         "ts": str(int(close_ts.timestamp() * 1000)),
     }]
@@ -222,7 +222,7 @@ async def test_reconcile_suspicious_bill_fillpx_zero():
     assert result["corrected"] == 1
     updates = storage.update_trade_in_shard.call_args[0][2]
     assert updates["pnl"] == pytest.approx(-2.51)  # -2.5 + (-0.01)
-    # fillPx=0 不写入 filled_price
+    # px=0 不写入 filled_price
     assert "filled_price" not in updates
 
 
@@ -268,7 +268,7 @@ async def test_reconcile_manual_close_not_relabelled():
         "instId": "ARB-USDT-SWAP",
         "pnl": "-1.0",
         "fee": "-0.05",
-        "fillPx": "0.51",
+        "px": "0.51",
         "sz": "100",
         "ts": str(int(close_ts.timestamp() * 1000)),
     }]
@@ -305,7 +305,7 @@ async def test_reconcile_pnl_zero_fee_nonzero_not_skipped():
         "instId": "ARB-USDT-SWAP",
         "pnl": "0",
         "fee": "-0.05",
-        "fillPx": "0.50",
+        "px": "0.50",
         "sz": "100",
         "ts": str(int(close_ts.timestamp() * 1000)),
     }]
@@ -341,7 +341,7 @@ async def test_reconcile_margin_backfill():
         "instId": "ARB-USDT-SWAP",
         "pnl": "-1.0",
         "fee": "-0.05",
-        "fillPx": "0.51",
+        "px": "0.51",
         "sz": "100",
         "ts": str(int(close_ts.timestamp() * 1000)),
     }]

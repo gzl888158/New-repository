@@ -7,7 +7,7 @@
 import pytest
 
 from core.account_manager import AccountManager
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 # ── account_manager 现货持币余额提取 ─────────────────────

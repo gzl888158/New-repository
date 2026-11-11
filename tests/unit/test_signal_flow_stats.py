@@ -87,7 +87,7 @@ def test_signal_processor_dead_letter_records_layer_and_reason():
 
 
 def test_strategy_filter_metric_records_source_rejection():
-    from core.strategy_enterprise import EnterpriseStrategyMixin
+    from strategies.strategy_enterprise import EnterpriseStrategyMixin
 
     before = get_signal_flow_stats()["totals"].get("source_rejected", 0)
 

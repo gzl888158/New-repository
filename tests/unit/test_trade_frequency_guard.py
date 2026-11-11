@@ -6,7 +6,7 @@
 """
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 # ── 工具 ─────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 ========================================================
 覆盖：进攻开单需市场状态置信度达标（够确定才开单）、置信度不足阻断、阈值=0 向后兼容。
 """
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _orch(min_regime_confidence=0.5):

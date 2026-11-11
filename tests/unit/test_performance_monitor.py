@@ -138,7 +138,7 @@ class TestPerformanceMonitorAPILatency:
         okx_client.get_account_info = Mock(return_value={})
         monitor.set_dependencies(okx_client=okx_client)
         latency = await monitor._measure_api_latency()
-        assert latency > 0
+        assert latency >= 0  # 成功路径返回非负值（Mock 瞬间返回时可能为 0.0）
         assert len(monitor._api_latency_history) == 1
 
     @pytest.mark.asyncio

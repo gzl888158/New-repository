@@ -5,7 +5,7 @@ AGI 决策可解释审计增强（_guard_from_reason / _append_decision_lineage�
 """
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def test_guard_from_reason_extracts_guard():

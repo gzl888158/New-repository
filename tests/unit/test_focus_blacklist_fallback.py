@@ -250,11 +250,15 @@ class TestFocusFollowsActualSignal:
         assert alloc.get_focused_symbol() == "ARB"
 
     def test_production_config_enables_following(self):
-        """生产配置必须允许可部署策略驱动小账户聚焦。"""
+        """生产配置必须允许可部署策略驱动小账户聚焦。
+
+        focus_strategy 允许「auto」（跟随实际有信号策略）或显式锁定某策略
+        （生产当前锁定 trend）；两者都必须保留标的跟随窗口，避免聚焦币死锁。
+        """
         from configs.settings import load_config
         fa = load_config()["focused_allocation"]
         assert float(fa["focus_switch_unproductive_sec"]) > 0
-        assert str(fa["focus_strategy"]).lower() == "auto"
+        assert str(fa["focus_strategy"]).lower() in {"auto", "trend"}
 
 
 class TestAdaptiveFocusRecovery:

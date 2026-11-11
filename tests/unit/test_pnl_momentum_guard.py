@@ -6,7 +6,7 @@ PnL 动量绝对阈值守卫（pnl_momentum_guard）单元测试
 """
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator, snapshot_to_dict
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator, snapshot_to_dict
 
 
 # ── 工具 ─────────────────────────────────────────────────

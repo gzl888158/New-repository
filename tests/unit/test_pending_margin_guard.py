@@ -6,7 +6,7 @@ _pending_margin_actions 收敛最高权重策略、阈值边界与禁用。
 """
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 # ── 工具 ─────────────────────────────────────────────────

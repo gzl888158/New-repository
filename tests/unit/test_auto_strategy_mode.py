@@ -199,11 +199,14 @@ class TestPerSymbolIsolation:
             "BTC-USDT-SWAP": {"regime_str": "trend", "trend_strength": 0.6,
                               "confidence": 0.9, "strength": 0.6, "volatility": 0.03},
         })
-        # SOL 震荡 → trend 权重低
+        # SOL 震荡 → GRID-BUZZY 给 trend=0.25（非纯 GRID 0.10），但仍远低于强趋势模式
         agent._select_active_strategies("SOL-USDT-SWAP")
         sol_weights = agent._strategy_weights_by_symbol["SOL-USDT-SWAP"]
         sol_trend_w = sol_weights["trend"]
-        assert sol_trend_w < 0.20, f"SOL 震荡 trend 权重应低，实际: {sol_trend_w}"
+        assert 0.20 <= sol_trend_w <= 0.30, \
+            f"SOL 震荡 trend 应落在 GRID-BUZZY 区间 [0.20, 0.30]，实际: {sol_trend_w}"
+        assert sol_weights["grid"] > sol_trend_w, \
+            f"SOL 震荡 grid 应主导（高于 trend），实际: {sol_weights}"
 
         # BTC 强趋势 → trend 权重高，不应影响 SOL 权重
         agent._select_active_strategies("BTC-USDT-SWAP")
@@ -211,9 +214,9 @@ class TestPerSymbolIsolation:
         btc_trend_w = btc_weights["trend"]
         assert btc_trend_w > 0.40, f"BTC 强趋势 trend 权重应高，实际: {btc_trend_w}"
 
-        # SOL 权重仍保持低 trend（未被 BTC 覆盖）
+        # SOL 权重仍保持震荡区间（未被 BTC 覆盖）
         sol_weights_after = agent._strategy_weights_by_symbol["SOL-USDT-SWAP"]
-        assert sol_weights_after["trend"] < 0.20, \
+        assert 0.20 <= sol_weights_after["trend"] <= 0.30, \
             f"SOL trend 权重被 BTC 覆盖！per-symbol 隔离失效: {sol_weights_after}"
 
     def test_extreme_volatility_disables_grid_trend_active(self):
@@ -268,7 +271,11 @@ class TestPerSymbolIsolation:
                 f"{rg} 分支应留痕，实际日志: {msgs}"
 
     def test_range_bound_keeps_grid_active_and_logs_real_regime(self):
-        """回归保护：range_bound + 低 trend 仍走 GRID mode（grid 启用），日志打印真实 regime。"""
+        """回归保护：range_bound + 低 trend_strength（>0）→ GRID-BUZZY 给 trend 提权但 grid 仍主导。
+
+        当 trend_strength=0.02（非零）时命中 GRID-BUZZY（trend_factor > -0.05），
+        日志含 GRID-BUZZY 分支标识；grid 仍保持启用（active=True）。
+        """
         agent = self._make_agent_with_fused({
             "XRP-USDT-SWAP": {"regime_str": "range_bound", "trend_strength": 0.02,
                               "confidence": 0.8, "strength": 0.02, "volatility": 0.02},
@@ -277,9 +284,12 @@ class TestPerSymbolIsolation:
             agent._select_active_strategies("XRP-USDT-SWAP")
         msgs = [c.args[0] for c in mock_info.call_args_list if c.args]
         act = agent._strategy_active_by_symbol["XRP-USDT-SWAP"]
+        w = agent._strategy_weights_by_symbol["XRP-USDT-SWAP"]
         assert act["grid"] is True, f"range_bound 下 grid 应保持启用（防过度收紧），实际: {act}"
-        assert any("GRID mode for XRP-USDT-SWAP (range_bound," in m for m in msgs), \
-            f"日志应含真实 regime 而非硬编码 range，实际: {msgs}"
+        # GRID-BUZZY：trend_strength>0 即使 regime=range_bound 也给 trend=0.25 避免死锁
+        assert any("GRID-BUZZY for XRP-USDT-SWAP (range_bound," in m for m in msgs), \
+            f"GRID-BUZZY 分支应留痕（trend 提权防死锁），实际日志: {msgs}"
+        assert w["grid"] > w["trend"], f"grid 权重仍应高于 trend（震荡市网格主导），实际: {w}"
 
     def test_global_aggregate_any_symbol_enabled(self):
         """全局 _strategy_active 聚合视图——任一 symbol 启用即 True。"""
@@ -432,15 +442,21 @@ class TestContinuousRefresh:
         assert result["grid"] < 0.25, f"冷却期内 grid 不应升高，实际: {result}"
 
     def test_post_cooldown_regime_switch_refreshes(self):
-        """冷却过期后 + regime 变化 → 刷新权重（trend→grid）。"""
+        """冷却过期后 + regime 变化 → 刷新权重（trend→GRID-BUZZY）。
+
+        trend_strength=0.05 命中 GRID-BUZZY，target trend=0.25（非纯 GRID 的 0.10）。
+        冷却过期后应切换到 grid 主导，trend 虽非最低但明显低于纯趋势模式。
+        """
         fused = {"regime_str": "range_bound", "trend_strength": 0.05,
                  "confidence": 0.8, "strength": 0.05, "volatility": 0.02}
         agent = self._make_warm_agent(fused, last_switch=datetime.min, cooldown=300)
 
         result = agent._select_active_strategies_impl("BTC-USDT-SWAP")
-        # 冷却过期，应切换到 grid 模式（权重平滑混合，grid 应显著升高）
+        # 冷却过期，应切换到 GRID-BUZZY（grid 主导，trend 有实际权重但低于纯趋势）
         assert result["grid"] > 0.35, f"冷却过期后 grid 应升高，实际: {result}"
-        assert result["trend"] < 0.25, f"冷却过期后 trend 应降低，实际: {result}"
+        # GRID-BUZZY: trend=0.25 target + 平滑 → 混合值 > 0.15 但 < 纯趋势的 0.40
+        assert 0.15 < result["trend"] < 0.40, \
+            f"冷却过期后 trend 应在 GRID-BUZZY 平滑区间，实际: {result}"
 
     def test_emergency_regime_bypasses_cooldown(self):
         """极端 regime（extreme_volatility）绕过冷却立即切换到 scalping only。"""
@@ -944,7 +960,11 @@ class TestSmoothingTransitionAndIsolation:
         assert r_emer["scalping"] > 0.60
 
     def test_cold_symbol_uses_target_not_global_old(self):
-        """SOL 冷启动：old 取 per-symbol（空→目标直给），不被全局 BTC trend 权重污染。"""
+        """SOL 冷启动：old 取 per-symbol（空→目标直给），不被全局 BTC trend 权重污染。
+
+        _RANGE_FUSED_TPL trend_strength=0.05 命中 GRID-BUZZY，target grid=0.40, trend=0.25。
+        冷启动无 old 平滑，直接等于 GRID-BUZZY 目标。
+        """
         fused = dict(self._RANGE_FUSED_TPL, confidence=0.70)
         # 全局是 BTC trend 状态（grid=0.15），SOL 首次刷新无 per-symbol old
         agent = self._make_agent(
@@ -953,18 +973,24 @@ class TestSmoothingTransitionAndIsolation:
             global_weights=self._TREND_WEIGHTS,
         )
         result = agent._select_active_strategies_impl("SOL-USDT-SWAP")
-        # range target grid=0.50, trend=0.10；冷启动无 old 平滑，直接等于目标
-        assert result["grid"] == pytest.approx(0.50), f"SOL 冷启动应直给目标，被全局污染: {result}"
-        assert result["trend"] == pytest.approx(0.10), f"SOL 冷启动 trend 应为 0.10，实际: {result}"
+        # GRID-BUZZY target: grid=0.40, trend=0.25；冷启动直给，不被全局污染
+        assert result["grid"] == pytest.approx(0.40), \
+            f"SOL 冷启动应直给 GRID-BUZZY target=0.40，被全局污染: {result}"
+        assert result["trend"] == pytest.approx(0.25), \
+            f"SOL 冷启动 trend 应为 GRID-BUZZY target=0.25，实际: {result}"
 
     def test_second_switch_uses_per_symbol_old(self):
-        """同 symbol 第二次切换：old 取自身 per-symbol 旧权重，产生平滑（非直给）。"""
+        """同 symbol 第二次切换：old 取自身 per-symbol 旧权重，产生平滑（非直给）。
+
+        _RANGE_FUSED_TPL trend_strength=0.05 命中 GRID-BUZZY，target grid=0.40。
+        old grid=0.15 (TREND_WEIGHTS)，alpha=0.30 → 0.15*0.30 + 0.40*0.70 = 0.325。
+        """
         fused = dict(self._RANGE_FUSED_TPL, confidence=0.70)  # alpha=0.30
         warm = {"BTC-USDT-SWAP": self._TREND_WEIGHTS}  # per-symbol old grid=0.15
         agent = self._make_agent(fused, warm)
         result = agent._select_active_strategies_impl("BTC-USDT-SWAP")
-        # 0.15*0.3 + 0.50*0.7 = 0.395，介于 old 与 target 之间
-        assert result["grid"] == pytest.approx(0.395, abs=0.01)
+        # old(0.15)*alpha(0.30) + target(0.40)*(1-alpha=0.70) = 0.325
+        assert result["grid"] == pytest.approx(0.325, abs=0.01)
 
 
 # P2-fix-2026-10-12-debt3: 紧急行情平仓 WARNING 建议（不阻断平仓链路）

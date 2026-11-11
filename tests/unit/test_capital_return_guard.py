@@ -4,7 +4,7 @@
 覆盖：单位资本产出低于绝对阈值触发 capital_return_low、动作降杠杆、
 未达阈值不触发、交易笔数不足不触发（与趋势型 capital_return_trend_guard 互补）。
 """
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _orch(enabled=True, threshold=-10.0, min_trades=10):

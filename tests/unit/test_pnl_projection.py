@@ -9,8 +9,8 @@ from collections import deque
 
 import pytest
 
-import core.quant_agi_orchestrator as orchestrator_module
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+import orchestration.quant_agi_orchestrator as orchestrator_module
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 _TEST_STATE_PATH = None
 
@@ -483,7 +483,7 @@ class TestBearCaseFailClosed:
 
 class TestRegimeConditionedCorrection:
     def test_production_regime_names_map_to_allocator_regimes(self):
-        from core.quant_agi_orchestrator import _map_regime
+        from orchestration.quant_agi_orchestrator import _map_regime
         from risk.dynamic_allocator import MarketRegime
 
         assert _map_regime("trend_bullish") == MarketRegime.TRENDING_UP

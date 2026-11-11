@@ -297,3 +297,59 @@ class TestSymbolExpectancy:
         result = s._evaluate_symbol_expectancy("ETH-USDT")
         assert result is not None
         assert result < 0
+
+
+# ══════════════════════════════════════════════════════════════
+# 外部落袋联动：利润锁定 partial 后立即把网格止损上移到保本位
+# ══════════════════════════════════════════════════════════════
+class TestUpliftStopLossToBreakeven:
+    """外部落袋只兑现部分利润；剩余仓位止损需立即上移到保本防反噬。"""
+
+    def _strategy(self, direction, sl_price, entry_price, ticker_last):
+        s = _make_grid_strategy(
+            _stop_loss_orders={
+                "BTC-USDT-SWAP": {
+                    "type": "stop_loss", "direction": direction,
+                    "close_direction": "sell" if direction == "long" else "buy",
+                    "price": sl_price, "quantity": 1.0, "status": "active",
+                    "created_at": datetime.now(), "entry_price": entry_price,
+                }
+            },
+            _trailing_state={},
+            _breakeven_stop_pct=0.003,
+            okx_client=MagicMock(),
+        )
+        s.okx_client.get_ticker_async = AsyncMock(return_value={"last": str(ticker_last), "markPx": ""})
+        return s
+
+    async def test_long_uplifts_to_breakeven(self):
+        s = self._strategy("long", sl_price=97.5, entry_price=100.0, ticker_last=101.0)
+        ok = await s.uplift_stop_loss_to_breakeven("BTC-USDT-SWAP", entry_price=100.0)
+        assert ok is True
+        assert s._stop_loss_orders["BTC-USDT-SWAP"]["price"] == pytest.approx(100.0 * 1.003)
+        assert s._trailing_state["BTC-USDT-SWAP"]["trailing_activated"] is True
+
+    async def test_short_uplifts_to_breakeven(self):
+        s = self._strategy("short", sl_price=102.5, entry_price=100.0, ticker_last=99.0)
+        ok = await s.uplift_stop_loss_to_breakeven("BTC-USDT-SWAP", entry_price=100.0)
+        assert ok is True
+        assert s._stop_loss_orders["BTC-USDT-SWAP"]["price"] == pytest.approx(100.0 * 0.997)
+        assert s._trailing_state["BTC-USDT-SWAP"]["trailing_activated"] is True
+
+    async def test_no_uplift_when_already_tighter(self):
+        s = self._strategy("long", sl_price=100.5, entry_price=100.0, ticker_last=101.0)
+        ok = await s.uplift_stop_loss_to_breakeven("BTC-USDT-SWAP", entry_price=100.0)
+        assert ok is False
+        assert s._stop_loss_orders["BTC-USDT-SWAP"]["price"] == pytest.approx(100.5)
+
+    async def test_no_active_sl_returns_false(self):
+        s = _make_grid_strategy(_stop_loss_orders={}, _trailing_state={}, _breakeven_stop_pct=0.003)
+        ok = await s.uplift_stop_loss_to_breakeven("BTC-USDT-SWAP", entry_price=100.0)
+        assert ok is False
+
+    async def test_uplift_blocked_when_would_immediately_trigger(self):
+        """新保本价已穿现价时 _update_stop_loss_order 拒绝，本地记录不变。"""
+        s = self._strategy("long", sl_price=97.5, entry_price=100.0, ticker_last=99.0)
+        ok = await s.uplift_stop_loss_to_breakeven("BTC-USDT-SWAP", entry_price=100.0)
+        # 100.3 >= 99.0 会被 _update_stop_loss_order 拦截，但 trailing_activated 已标记
+        assert s._stop_loss_orders["BTC-USDT-SWAP"]["price"] == pytest.approx(97.5)

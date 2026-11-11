@@ -3,7 +3,7 @@
 =================================================
 覆盖：进攻候选不仅健康度 A/B，还需趋势不衰退 + 累计盈利为正（多信号共振）。
 """
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _orch(signal_resonance=True):

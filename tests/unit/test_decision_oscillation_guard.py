@@ -6,7 +6,7 @@ AGI 决策震荡抑制（decision_oscillation_guard）单元测试
 """
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _config(**overrides):

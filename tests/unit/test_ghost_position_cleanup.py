@@ -16,6 +16,7 @@
 import asyncio
 import sys
 import os
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -70,7 +71,8 @@ def _make_position(symbol="BTC-USDT-SWAP", side="long", qty=0.01):
     )
 
 
-def _build_executor(okx_positions, parse_position, open_records, active_orders, mark_price=None):
+def _build_executor(okx_positions, parse_position, open_records, active_orders, mark_price=None,
+                    live_orders=None, bills=None):
     executor = OrderExecutor.__new__(OrderExecutor)
 
     async def _noop_async():
@@ -78,6 +80,8 @@ def _build_executor(okx_positions, parse_position, open_records, active_orders, 
 
     executor.okx_client = SimpleNamespace(
         get_positions=lambda: okx_positions,
+        get_orders=lambda: list(live_orders or []),
+        get_all_bills_paginated=lambda **kw: list(bills or []),
         _parse_position=parse_position,
         get_account_info=lambda: None,
         get_account_info_async=_noop_async,
@@ -111,6 +115,48 @@ class TestGhostPositionCleanup:
         )
         _run_reconcile(executor)
         assert storage.updates == [], "挂单中的 open 记录不应被标记 ghost_close"
+
+    def test_live_exchange_order_is_skipped_not_ghost_closed(self):
+        """O2：本地追踪丢失但交易所仍有未完结挂单的 open 记录，不得判 ghost_close"""
+        executor, storage = _build_executor(
+            okx_positions=[],
+            parse_position=lambda pd: None,
+            open_records=[
+                {"id": "ord_live", "symbol": "BTC-USDT-SWAP", "side": "buy", "quantity": "0.01"},
+            ],
+            active_orders=set(),
+            live_orders=[{"ordId": "ord_live", "clOrdId": "cli_1", "state": "live"}],
+            mark_price=100.0,
+        )
+        _run_reconcile(executor)
+        assert storage.updates == [], "交易所仍挂单的 open 记录不应被标记 ghost_close"
+
+    def test_ghost_close_backfilled_from_close_bill(self):
+        """O3：判 ghost_close 前匹配到真实平仓账单 → 直接写真实 pnl，不再落 pnl=0 假数据"""
+        now = datetime.now()
+        executor, storage = _build_executor(
+            okx_positions=[],
+            parse_position=lambda pd: None,
+            open_records=[
+                {"id": "ord_real", "symbol": "BTC-USDT-SWAP", "side": "buy", "quantity": "0.01",
+                 "create_time": now - timedelta(hours=1)},
+            ],
+            active_orders=set(),
+            mark_price=100.0,
+            bills=[{
+                "instId": "BTC-USDT-SWAP", "side": "sell", "posSide": "long", "subType": "5",
+                "pnl": "-10.0", "fee": "-2.0", "sz": "0.01", "px": "55000",
+                "ts": str(int((now - timedelta(minutes=5)).timestamp() * 1000)),
+            }],
+        )
+        _run_reconcile(executor)
+        assert len(storage.updates) == 1
+        rec_id, update = storage.updates[0]
+        assert rec_id == "ord_real"
+        assert update["status"] == "closed"
+        assert update["exit_reason"] == "recovered_close", "命中账单应按真实平仓归因"
+        assert update["pnl"] == pytest.approx(-12.0), "pnl = bill.pnl + bill.fee（净额口径）"
+        assert update["fees"] == pytest.approx(2.0)
 
     def test_ghost_position_is_closed(self):
         """交易所已无持仓的 open 记录应被标记 ghost_close"""

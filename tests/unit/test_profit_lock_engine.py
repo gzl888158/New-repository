@@ -195,6 +195,131 @@ class TestBreakevenRetracePartial:
 
 
 # ═══════════════════════════════════════════════════════════════
+# P0: 盈利深化（部分落袋后让利润奔跑，追踪距离按有利推进放宽）
+# ═══════════════════════════════════════════════════════════════
+
+class TestProfitDeepen:
+    """默认阈值：partial=1.0%, trail=0.6%, deepen thr=0.5%, step=0.5%, max=2.0x。
+
+    深化基准价 = 部分落袋价（trailing_entry_price），推进幅度以 peak 计，
+    对「已实现趋势幅度」奖励，回调不丢失深化空间。
+    """
+
+    def test_deepen_widens_trailing_after_favorable_advance(self):
+        eng = _make_engine(cooldown_seconds=0)
+        d = eng.compute("BTC", "long", 100, 101.1)    # +1.1% → partial（tep=101.1）
+        assert d.action == "partial"
+        eng.compute("BTC", "long", 100, 102.2)        # 推进 1.088% → factor 封顶 2.0（trail=1.2%）
+        # 回撤 1.076% < 1.2%：未深化时（0.6%）应已全平，深化让利润奔跑
+        d2 = eng.compute("BTC", "long", 100, 101.1)
+        assert d2.action == "none"
+
+    def test_deepen_capped_then_trailing_closes(self):
+        eng = _make_engine(cooldown_seconds=0)
+        eng.compute("BTC", "long", 100, 101.1)        # partial
+        eng.compute("BTC", "long", 100, 102.2)        # factor 封顶 2.0（trail=1.2%）
+        d = eng.compute("BTC", "long", 100, 100.9)    # 回撤 1.272% ≥ 1.2% → 全平
+        assert d.action == "full"
+        assert d.exit_reason == "profit_lock_trailing"
+
+    def test_no_deepen_below_threshold(self):
+        eng = _make_engine(cooldown_seconds=0)
+        eng.compute("BTC", "long", 100, 101.1)        # partial（tep=101.1）
+        eng.compute("BTC", "long", 100, 101.3)        # 推进 0.198% < 0.5% → 不放宽
+        d = eng.compute("BTC", "long", 100, 100.65)   # 回撤 0.642% ≥ 0.6% 基础追踪 → 全平
+        assert d.action == "full"
+
+    def test_deepen_disabled_keeps_base_trail(self):
+        eng = _make_engine(cooldown_seconds=0, deepen_enabled=False)
+        eng.compute("BTC", "long", 100, 101.1)
+        eng.compute("BTC", "long", 100, 102.2)
+        d = eng.compute("BTC", "long", 100, 101.1)    # 回撤 1.076% ≥ 0.6% → 全平
+        assert d.action == "full"
+
+    def test_short_deepen_widens_trailing(self):
+        eng = _make_engine(cooldown_seconds=0)
+        d = eng.compute("BTC", "short", 100, 98.9)    # +1.1% → partial（tep=98.9）
+        assert d.action == "partial"
+        eng.compute("BTC", "short", 100, 97.9)        # 有利推进 1.011% → factor 2.0（trail=1.2%）
+        d2 = eng.compute("BTC", "short", 100, 98.9)   # 反弹 1.021% < 1.2% → 不平
+        assert d2.action == "none"
+        d3 = eng.compute("BTC", "short", 100, 99.2)   # 反弹 1.328% ≥ 1.2% → 全平
+        assert d3.action == "full"
+
+    def test_deepen_config_clamped(self):
+        assert _make_engine(deepen_max_factor=10.0)._deepen_max_factor == 3.0
+        assert _make_engine(deepen_max_factor=0.5)._deepen_max_factor == 1.0
+        assert _make_engine(deepen_threshold_pct=0.0001)._deepen_threshold_pct == 0.001
+
+    def test_breakeven_retrace_partial_sets_deepen_base(self):
+        """保本阶段快速部分落袋同样以落袋价为深化基准。"""
+        eng = _make_engine(
+            breakeven_pct=0.0015, partial_pct=0.004, partial_ratio=0.5,
+            trailing_distance_pct=0.0015, cooldown_seconds=0,
+        )
+        eng.compute("BTC", "long", 100, 100.0)
+        eng.compute("BTC", "long", 100, 100.3)
+        d = eng.compute("BTC", "long", 100, 100.14)   # 快速部分落袋 → phase=trailing, tep=100.14
+        assert d.action == "partial"
+        st = eng.get_state("BTC", "long")
+        assert st["trailing_entry_price"] == pytest.approx(100.14)
+        # 峰值同步重置到落袋价，本次回撤不计为有利推进
+        assert st["peak"] == pytest.approx(100.14)
+
+    def test_breakeven_retrace_partial_does_not_widen_trailing(self):
+        """回撤落袋后不得立刻放宽追踪距离（否则剩余仓位继续回吐）。"""
+        eng = _make_engine(
+            breakeven_pct=0.005, partial_pct=0.03, trailing_distance_pct=0.006,
+            deepen_threshold_pct=0.005, cooldown_seconds=0,
+        )
+        eng.compute("BTC", "long", 100, 101.5)        # +1.5% 保本，未到 3% partial
+        d1 = eng.compute("BTC", "long", 100, 100.89)  # 回撤 0.601% ≥ 0.6% → 快速部分落袋
+        assert d1.action == "partial"
+        d2 = eng.compute("BTC", "long", 100, 100.23)  # 回撤 0.654% ≥ 0.6% → 紧追踪全平
+        assert d2.action == "full"
+        assert d2.exit_reason == "profit_lock_trailing"
+
+    def test_deepen_requires_breaking_partial_peak(self):
+        """深化前置门槛：未突破落袋时刻峰值不放宽追踪，突破后才允许深化。"""
+        eng = _make_engine(
+            breakeven_pct=0.005, partial_pct=0.03, trailing_distance_pct=0.006,
+            deepen_threshold_pct=0.005, deepen_step_pct=0.005, cooldown_seconds=0,
+        )
+        eng.compute("BTC", "long", 100, 101.5)        # 峰值 101.5
+        d1 = eng.compute("BTC", "long", 100, 100.89)  # 回撤落袋，partial_peak=101.5, tep=100.89
+        assert d1.action == "partial"
+        # 反弹至 101.49（未破 101.5）：deepen_pct=0.594%≥0.5% 但被门槛拦截，trail 仍 0.6%
+        eng.compute("BTC", "long", 100, 101.49)
+        d2 = eng.compute("BTC", "long", 100, 100.83)  # 回撤 0.650% ≥ 0.6% → 全平（无门槛时 trail 已放宽至 0.713% 不会平）
+        assert d2.action == "full"
+
+        eng2 = _make_engine(
+            breakeven_pct=0.005, partial_pct=0.03, trailing_distance_pct=0.006,
+            deepen_threshold_pct=0.005, deepen_step_pct=0.005, cooldown_seconds=0,
+        )
+        eng2.compute("BTC", "long", 100, 101.5)
+        assert eng2.compute("BTC", "long", 100, 100.89).action == "partial"
+        eng2.compute("BTC", "long", 100, 101.6)       # 突破 partial_peak → 深化生效
+        # deepen_pct=0.704% → factor=1.41 → trail=0.844%；回撤 0.7% ∈(0.6%,0.844%) 不平
+        d3 = eng2.compute("BTC", "long", 100, 100.89)
+        assert d3.action == "none"
+
+    def test_deepen_gate_short_direction(self):
+        """short 方向镜像：必须下破落袋时刻低点才允许深化。"""
+        eng = _make_engine(
+            breakeven_pct=0.005, partial_pct=0.03, trailing_distance_pct=0.006,
+            deepen_threshold_pct=0.005, deepen_step_pct=0.005, cooldown_seconds=0,
+        )
+        eng.compute("BTC", "short", 100, 98.5)        # 低点 98.5
+        d1 = eng.compute("BTC", "short", 100, 99.11)  # 反弹 0.619% ≥ 0.6% → 回撤落袋
+        assert d1.action == "partial"
+        assert eng.get_state("BTC", "short")["partial_peak"] == pytest.approx(98.5)
+        eng.compute("BTC", "short", 100, 98.6)        # 未破 98.5，深化被拦截（trail 0.6%）
+        d2 = eng.compute("BTC", "short", 100, 99.2)   # 反弹 0.608% ≥ 0.6% → 全平
+        assert d2.action == "full"
+
+
+# ═══════════════════════════════════════════════════════════════
 # P0: 冷却去重
 # ═══════════════════════════════════════════════════════════════
 
@@ -288,6 +413,65 @@ class TestGuardrails:
     def test_trailing_distance_floor(self):
         assert _make_engine(trailing_distance_pct=0.0)._trailing_distance_pct == 0.0015
         assert _make_engine(trailing_distance_pct=-1.0)._trailing_distance_pct == 0.0015
+
+
+# ═══════════════════════════════════════════════════════════════
+# P0: 波动自适应阈值缩放（落袋深化）
+# ═══════════════════════════════════════════════════════════════
+
+class TestVolatilityAdaptiveThresholds:
+    def test_unknown_vol_falls_back_to_base(self):
+        eng = _make_engine()
+        be, partial, trail = eng._effective_thresholds(0.0)
+        assert be == eng._breakeven_pct
+        assert partial == eng._partial_pct
+        assert trail == eng._trailing_distance_pct
+
+    def test_high_vol_widens_thresholds(self):
+        eng = _make_engine()
+        be, partial, trail = eng._effective_thresholds(0.012)  # 2x 基准波动
+        assert abs(be - 0.010) < 1e-9
+        assert abs(partial - 0.020) < 1e-9
+        assert abs(trail - 0.012) < 1e-9
+
+    def test_low_vol_tightens_but_respects_floor(self):
+        eng = _make_engine()
+        be, partial, trail = eng._effective_thresholds(0.002)  # 0.33x → 钳制 0.6x
+        assert abs(be - 0.003) < 1e-9
+        assert abs(partial - 0.006) < 1e-9
+        assert abs(trail - 0.0036) < 1e-9
+
+    def test_extreme_vol_capped(self):
+        eng = _make_engine(breakeven_pct=0.02, partial_pct=0.02, trailing_distance_pct=0.02)
+        be, partial, trail = eng._effective_thresholds(0.5)  # 83x → 钳制 2.0x + 上限
+        assert be <= 0.02
+        assert partial <= 0.03
+        assert trail <= 0.02
+
+    def test_high_vol_delays_partial_in_compute(self):
+        """高波动标的：1.0% 浮盈不再直接部分落袋，避免噪声误触。"""
+        eng = _make_engine(cooldown_seconds=0)
+        d = eng.compute("BTC-USDT-SWAP", "long", 100, 101.0, volatility_pct=0.012)
+        assert d.action == "none"
+        assert d.phase == "breakeven"
+
+    def test_low_vol_arms_breakeven_earlier(self):
+        """低波动标的：0.3% 浮盈即可激活保本（基准需 0.5%）。"""
+        eng = _make_engine(cooldown_seconds=0)
+        d = eng.compute("BTC-USDT-SWAP", "long", 100, 100.32, volatility_pct=0.002)
+        assert d.phase == "breakeven"
+
+    def test_details_report_effective_thresholds(self):
+        eng = _make_engine(cooldown_seconds=0)
+        d = eng.compute("BTC-USDT-SWAP", "long", 100, 101.0, volatility_pct=0.012)
+        assert d.details["partial_pct"] == 0.02
+        assert d.details["breakeven_pct"] == 0.01
+
+    def test_invalid_vol_sanitized(self):
+        eng = _make_engine()
+        d = eng.compute("BTC-USDT-SWAP", "long", 100, 100.6, volatility_pct=float("nan"))
+        assert d.action == "none"
+        assert d.phase == "breakeven"
 
 
 # ═══════════════════════════════════════════════════════════════

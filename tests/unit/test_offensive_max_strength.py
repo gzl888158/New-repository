@@ -4,7 +4,7 @@
 覆盖：趋势强度上限抑制追涨杀跌、默认 1.0 不设上限（向后兼容）、
 强度落在 [min, max] 区间才进攻、震荡市不受影响。
 """
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _orch(max_regime_strength=1.0):

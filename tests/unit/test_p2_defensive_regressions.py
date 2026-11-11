@@ -704,7 +704,7 @@ class TestCloseSubtypeFilter:
             "ts": str(int((now - timedelta(minutes=5)).timestamp() * 1000)),
             "pnl": "-10.5",
             "fee": "-0.3",
-            "fillPx": "50000",
+            "px": "50000",
             "sz": "0.1",
         }]
 
@@ -726,7 +726,7 @@ class TestCloseSubtypeFilter:
             "ts": str(int((now - timedelta(minutes=5)).timestamp() * 1000)),
             "pnl": "-10.5",
             "fee": "-0.3",
-            "fillPx": "50000",
+            "px": "50000",
             "sz": "0.1",
         }]
 

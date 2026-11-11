@@ -4,7 +4,7 @@
 覆盖：现货策略累计亏损达阈值触发 spot_loss、动作收敛现货、未达阈值不触发、
 spot_profit（盈利止盈）不受影响。
 """
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _orch(loss_take_pct=0.02, profit_take_pct=0.02):

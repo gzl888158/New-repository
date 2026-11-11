@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 
 def _build_orchestrator(extra_cfg=None):
-    from core.quant_agi_orchestrator import QuantAGIOrchestrator
+    from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
     cfg = {
         "agi": {
             "offensive_allocation": {

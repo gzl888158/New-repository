@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 from services.signal_processor import SignalProcessor
 
 

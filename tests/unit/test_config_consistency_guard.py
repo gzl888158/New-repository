@@ -1,7 +1,7 @@
 """ConfigConsistencyGuard 配置一致性 + 防回归校验单元测试。"""
 import pytest
 
-from core.config_consistency_guard import ConfigConsistencyGuard, ConfigGuardReport
+from configs.config_consistency_guard import ConfigConsistencyGuard, ConfigGuardReport
 
 
 def _valid_config() -> dict:

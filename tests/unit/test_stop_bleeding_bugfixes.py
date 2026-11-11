@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 from core.okx_client import OKXClient
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 # ── bug①：get_order 的 clOrdId 消歧 ─────────────────────────────

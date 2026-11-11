@@ -9,7 +9,7 @@
 - 中间值线性映射
 - 与 momentum_scaling / rl_feedback 乘法叠加（不互相覆盖）
 """
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _orch(**overrides):

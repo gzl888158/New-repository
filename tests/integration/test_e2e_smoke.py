@@ -17,7 +17,7 @@ class TestImportSmoke:
     """验证所有核心模块可导入，捕获语法错误和循环依赖。"""
 
     @pytest.mark.parametrize("module_path", [
-        "core.scheduler",
+        "orchestration.scheduler",
         "core.strategy_manager",
         "core.strategy_engine",
         "core.signal_generator",
@@ -39,7 +39,6 @@ class TestImportSmoke:
         "core.state_manager",
         "core.api_key_manager",
         "configs.settings",
-        "configs.config_manager",
         "services.signal_processor",
         "services.market_data_service",
         "services.strategy_coordinator",

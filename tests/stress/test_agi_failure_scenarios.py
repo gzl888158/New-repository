@@ -21,7 +21,7 @@ tests/perf/test_stress_local_client.py（高频回放/内存泄漏）区分：
 import asyncio
 import json
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _orch(**agi_cfg) -> QuantAGIOrchestrator:

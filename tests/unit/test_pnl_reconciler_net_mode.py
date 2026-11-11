@@ -52,7 +52,7 @@ def _bill(bill_id, symbol, side, ts, pnl="0", fee="0", subtype="1", fill_px="0",
         "subType": subtype,
         "pnl": pnl,
         "fee": fee,
-        "fillPx": fill_px,
+        "px": fill_px,
         "sz": sz,
         "ts": str(int(ts.timestamp() * 1000)),
     }
@@ -281,3 +281,46 @@ def test_paginated_bills_fallback_key_when_bill_id_missing():
     out = client.get_all_bills_paginated(max_pages=3)
 
     assert len(out) == 1
+
+
+def _bare_bill(bill_id, symbol, subtype, ts, pnl="0", fee="0", px="0", sz="0"):
+    """线上实测账单形状：type=2 账单不下发 side/posSide，只有 subType(=下单方向) + px + pnl。"""
+    return {
+        "billId": bill_id, "instId": symbol, "instType": "SWAP", "type": "2",
+        "subType": subtype, "pnl": pnl, "fee": fee, "px": px, "sz": sz,
+        "ts": str(int(ts.timestamp() * 1000)),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("subtype,rec_side", [("2", "long"), ("1", "short")])
+async def test_side_less_bill_uses_subtype_for_direction(subtype, rec_side):
+    """无 side/posSide 时：pnl≠0 判定平仓，subType 是下单方向（sell=2 平多、buy=1 平空）。"""
+    close_dt = datetime.now() - timedelta(minutes=6)
+    rec = _record(f"rec-{rec_side}", "XRP-USDT-SWAP", rec_side, close_dt)
+    bills = [_bare_bill("b-bare", "XRP-USDT-SWAP", subtype, close_dt,
+                        pnl="-0.3758", fee="-0.0115", px="1.2828", sz="0.19")]
+    reconciler, storage = _make_reconciler([rec], bills)
+
+    result = await reconciler._reconcile_closed_records()
+
+    assert result["corrected"] == 1, result
+    updates = storage.update_trade_in_shard.call_args[0][2]
+    assert updates["pnl"] == pytest.approx(-0.3873)
+    assert updates["filled_price"] == pytest.approx(1.2828)
+    assert updates["exit_reason"] == "recovered_close"
+
+
+@pytest.mark.asyncio
+async def test_side_less_opening_bill_is_not_recovered():
+    """开仓账单同为 subType 1/2 但 pnl=0：方向无从判定，必须丢弃而不是当成平仓回填。"""
+    close_dt = datetime.now() - timedelta(minutes=6)
+    rec = _record("rec-open", "XRP-USDT-SWAP", "short", close_dt)
+    bills = [_bare_bill("b-open", "XRP-USDT-SWAP", "2", close_dt,
+                        pnl="0", fee="-0.0051", px="1.2828", sz="0.19")]
+    reconciler, storage = _make_reconciler([rec], bills)
+
+    result = await reconciler._reconcile_closed_records()
+
+    assert result["corrected"] == 0
+    storage.update_trade_in_shard.assert_not_called()

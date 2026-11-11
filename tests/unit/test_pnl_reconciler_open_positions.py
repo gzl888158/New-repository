@@ -206,3 +206,98 @@ async def test_drift_counter_resets_when_quantity_converges():
 
     assert result["ghost_positions_cleaned"] == 0
     assert ("SUI-USDT-SWAP", "short") not in reconciler._qty_drift_cycles
+
+
+# ═══════════════════════════════════════════════════════════════
+# Task #30：ghost_close 就地账单回填（避免 pnl 漂到下一轮 unattributed 残差）
+# ═══════════════════════════════════════════════════════════════
+
+
+def _close_bill(inst_id, pos_side, minutes_ago, pnl, fee, fill_px, sz):
+    """构造 OKX 平仓账单（type=2）：subType 平多=5/平空=6。
+
+    价格字段用 `px`：实测 /api/v5/account/bills 只返回 px，okx_client.get_bills 原样透传
+    data["data"]（无任何归一化），build_bill_candidates 也必须读 px 才拿得到成交价。
+    """
+    from datetime import datetime as _dt, timedelta as _td
+    subtype = "5" if pos_side == "long" else "6"
+    ts = int((_dt.now() - _td(minutes=minutes_ago)).timestamp() * 1000)
+    return {
+        "instId": inst_id, "type": "2", "subType": subtype, "ts": str(ts),
+        "pnl": str(pnl), "fee": str(fee), "px": str(fill_px), "sz": str(sz),
+        "posSide": pos_side,
+    }
+
+
+@pytest.mark.asyncio
+async def test_ghost_close_with_matching_bill_becomes_recovered_close():
+    """判幽灵前若已能匹配到 OKX 平仓账单，直接写 recovered_close + 真实 pnl，
+    不再留 pnl=0 等待下一轮 _reconcile_closed_records（历史事故：77 笔 grid ghost 漂了
+    1 小时才被回填，其间 unattributed 残差被放大 -9.23 USDT）。"""
+    records = [
+        _rec("r1", "SUI-USDT-SWAP", "short", 10, 60),
+        _rec("r2", "SUI-USDT-SWAP", "short", 10, 90),
+    ]
+    # 交易所净持仓 = 10 张 → r1 或 r2 之一被视为超额（create_time FIFO 排在前 → r1 被关）
+    reconciler, storage, okx = _make(records, [_pos("SUI-USDT-SWAP", "short", 10)])
+    # 首轮只记录漂移；第二轮才动手
+    await reconciler._reconcile_open_positions()
+    storage.update_trade_record.reset_mock()
+
+    # 账单命中：pnl=+2.50，fee=-0.05，px=0.72，sz=10
+    okx.get_all_bills_paginated = Mock(return_value=[
+        _close_bill("SUI-USDT-SWAP", "short", 30, 2.50, -0.05, 0.72, 10),
+    ])
+    result = await reconciler._reconcile_open_positions()
+
+    assert result["ghost_positions_cleaned"] == 1
+    assert result["bill_recovered"] == 1
+    # 关键：exit_reason=recovered_close + pnl 非零
+    called_updates = storage.update_trade_record.call_args_list[0].args[1]
+    assert called_updates["status"] == "closed"
+    assert called_updates["exit_reason"] == "recovered_close"
+    assert called_updates["pnl"] != 0
+
+
+@pytest.mark.asyncio
+async def test_ghost_close_without_matching_bill_falls_back_to_zero_pnl():
+    """无账单命中（早期 ghost_close 或超出 7 天窗）→ 保留原 pnl=0 的 ghost_close 语义，
+    继续交由下一轮 _reconcile_closed_records 兜底。"""
+    records = [
+        _rec("r1", "XRP-USDT-SWAP", "long", 100, 60),
+        _rec("r2", "XRP-USDT-SWAP", "long", 100, 90),
+    ]
+    reconciler, storage, okx = _make(records, [_pos("XRP-USDT-SWAP", "long", 100)])
+    await reconciler._reconcile_open_positions()  # 首轮漂移计数
+    storage.update_trade_record.reset_mock()
+
+    # 无匹配账单（返回空）
+    okx.get_all_bills_paginated = Mock(return_value=[])
+    result = await reconciler._reconcile_open_positions()
+
+    assert result["ghost_positions_cleaned"] == 1
+    assert result["bill_recovered"] == 0
+    updates = storage.update_trade_record.call_args_list[0].args[1]
+    assert updates["exit_reason"] == "ghost_close"
+    # 关键：pnl 未被写（保持 NULL），避免用 mark_price 估算出假数据
+    assert "pnl" not in updates
+
+
+@pytest.mark.asyncio
+async def test_ghost_bill_fetch_failure_degrades_gracefully():
+    """OKX bills API 抛异常不应阻断 ghost_close 主流程，回落 pnl=0 兜底路径。"""
+    records = [
+        _rec("r1", "SUI-USDT-SWAP", "short", 10, 60),
+        _rec("r2", "SUI-USDT-SWAP", "short", 10, 90),
+    ]
+    reconciler, storage, okx = _make(records, [_pos("SUI-USDT-SWAP", "short", 10)])
+    await reconciler._reconcile_open_positions()
+    storage.update_trade_record.reset_mock()
+
+    okx.get_all_bills_paginated = Mock(side_effect=RuntimeError("api down"))
+    result = await reconciler._reconcile_open_positions()
+
+    assert result["ghost_positions_cleaned"] == 1
+    assert result["bill_recovered"] == 0
+    updates = storage.update_trade_record.call_args_list[0].args[1]
+    assert updates["exit_reason"] == "ghost_close"

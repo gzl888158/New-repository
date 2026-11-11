@@ -7,7 +7,7 @@ from collections import deque
 
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _config(**overrides):
@@ -73,7 +73,9 @@ def test_decision_quality_lock_count_increments():
     orch._diagnose({})
     assert orch._decision_quality_lock_count == 1
     alerts = orch._diagnose({})
-    assert alerts[0]["recovery_mode"] is False if alerts else True
+    dq = next((a for a in alerts if a["type"] == "decision_quality_low"), None)
+    assert dq is not None
+    assert dq["recovery_mode"] is False
 
 
 def test_decision_quality_recovery_mode_after_threshold():

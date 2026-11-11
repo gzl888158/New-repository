@@ -22,7 +22,7 @@ import copy
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 # ---------------------------------------------------------------------------

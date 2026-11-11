@@ -6,7 +6,7 @@ param_adjust、冷却、杠杆下限、禁用、scheduler 逐币种部署器。
 """
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _tier(lev_min=3, lev_max=5, lev_def=5):
@@ -137,7 +137,7 @@ def test_perceive_symbol_pnl_no_account_manager():
 # ── scheduler 逐币种部署器 ───────────────────────────────
 
 import asyncio
-from core.scheduler import TradingScheduler
+from orchestration.scheduler import TradingScheduler
 
 
 def _run(coro):

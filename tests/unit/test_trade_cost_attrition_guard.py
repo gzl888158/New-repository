@@ -208,3 +208,24 @@ class TestClassifyCostReason:
     def test_fallback(self, executor):
         assert executor._classify_cost_reason("未知成本拦截原因") == "cost_blocked"
         assert executor._classify_cost_reason("") == "cost_blocked"
+
+
+class TestMakerCostModel:
+    """O1: post_only 挂单按 maker 费率 + 半额滑点估算，盈利门槛 1.5→1.2。"""
+
+    def test_maker_uses_maker_fee_and_half_slippage(self, cost_analyzer):
+        common = dict(symbol="SOL-USDT-SWAP", side="buy", price=100.0,
+                      quantity=10.0, pos_side="long")
+        taker = cost_analyzer.calculate_full_cost(**common, is_taker=True)
+        maker = cost_analyzer.calculate_full_cost(**common, is_taker=False)
+        assert maker.total_fee < taker.total_fee
+        assert maker.slippage_cost == pytest.approx(taker.slippage_cost / 2)
+
+    def test_maker_lowers_profit_barrier(self, cost_analyzer):
+        # 0.13% 止盈：taker 口径（成本≈0.19%/边）不足以覆盖 1.5x 门槛 → 拒；
+        # maker 口径（成本≈0.105%/边、门槛 1.2x）可覆盖 → 放行。
+        kw = dict(symbol="SOL-USDT-SWAP", side="buy", price=100.0, quantity=10.0,
+                  leverage=1.0, pos_side="long", expected_profit_pct=0.0013,
+                  expected_hold_hours=1.0, market_volatility=None)
+        assert cost_analyzer.should_open_position(**kw)[0] is False
+        assert cost_analyzer.should_open_position(**kw, is_maker=True)[0] is True

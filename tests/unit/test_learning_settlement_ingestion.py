@@ -3,7 +3,7 @@ import json
 from unittest.mock import AsyncMock, Mock
 
 from app.services.adaptive_learning.strategy_evolver import StrategyEvolver
-from core.scheduler._decision_loops import DecisionLoopsMixin
+from orchestration.scheduler._decision_loops import DecisionLoopsMixin
 
 
 def _run(coro):

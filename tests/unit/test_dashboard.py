@@ -366,8 +366,10 @@ def test_13_config_hot_update():
 
 def test_14_snapshot_persistence():
     """测试14: 快照持久化"""
-    db_path = "data/test_dashboard_v3.db"
-    engine = DashboardEngine({"dashboard": {"db_path": db_path}})
+    engine = DashboardEngine({"dashboard": {"db_path": "data/test_dashboard_v3.db"}})
+    # engine 内部把相对路径解析为项目绝对路径，测试必须读同一份 DB，
+    # 否则 CWD 下的同名旧文件（缺 account_history 表）会误报"表不存在"。
+    db_path = engine._db_path
     mock_client = MockOKXClient()
     engine.set_dependencies(okx_client=mock_client)
 

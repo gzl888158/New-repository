@@ -4,7 +4,7 @@
 覆盖：默认 RECOVERY 禁进攻（向后兼容）、启用后渐进进攻、恢复期乘数过低仍禁、
 DECLINE/EMERGENCY 冻结不受影响、NORMAL 模式 boost_step 不缩放。
 """
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _orch(recovery_offense_enabled=False, recovery_offense_min_multiplier=0.3):

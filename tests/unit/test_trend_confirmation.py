@@ -3,7 +3,7 @@
 ================================================
 覆盖：趋势未确认阻断进攻、趋势确认放行、阈值=0 向后兼容。
 """
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _orch(trend_confirmation_cycles=2):

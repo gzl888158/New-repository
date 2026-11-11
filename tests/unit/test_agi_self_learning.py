@@ -16,7 +16,7 @@ from collections import deque
 
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 _TEST_STATE_PATH = None

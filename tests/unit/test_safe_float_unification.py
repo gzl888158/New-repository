@@ -11,8 +11,8 @@ import pytest
 def test_all_modules_reexport_single_source():
     """10 个原重复实现点必须指向 utils.helpers 的同一函数对象。"""
     from utils.helpers import safe_float as base_float, safe_finite as base_finite
-    from utils.state_persistence import safe_float as sp_float
-    from utils.system_diagnostics import _safe_float as diag_float
+    from strategies.state_persistence import safe_float as sp_float
+    from core.system_diagnostics import _safe_float as diag_float
     from eval._base import safe_float as eval_float, safe_finite as eval_finite
     from visualize._base import safe_float as viz_float, safe_finite as viz_finite
     from live._base import safe_float as live_float, safe_finite as live_finite

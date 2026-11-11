@@ -10,7 +10,7 @@ import asyncio
 
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator, build_strategy_metrics
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator, build_strategy_metrics
 
 
 def _make_snapshot():
@@ -856,7 +856,7 @@ async def test_unhandled_decision_failure_returns_fail_closed_report(tmp_path, m
     def raise_on_regime(_regime):
         raise RuntimeError("regime mapping unavailable")
 
-    monkeypatch.setattr("core.quant_agi_orchestrator._decision_core._map_regime", raise_on_regime)
+    monkeypatch.setattr("orchestration.quant_agi_orchestrator._decision_core._map_regime", raise_on_regime)
 
     report = await orch.run_cycle()
 

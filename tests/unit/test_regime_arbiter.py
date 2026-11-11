@@ -727,7 +727,7 @@ class TestStopLossIntegration:
 class TestOrchestratorPerceive:
     def test_orchestrator_perceive_uses_arbiter(self):
         """arbiter 存在时 perception["market_regime"] 来自 arbiter"""
-        from core.quant_agi_orchestrator import QuantAGIOrchestrator
+        from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
         arb = MagicMock()
         arb.arbitrate = MagicMock(return_value={
             "regime": "reversal", "confidence": 0.8, "arbiter_strategy": "detector_reversal_override"
@@ -740,7 +740,7 @@ class TestOrchestratorPerceive:
 
     def test_orchestrator_perceive_fallback_no_arbiter(self):
         """arbiter=None 时回退 regime_engine"""
-        from core.quant_agi_orchestrator import QuantAGIOrchestrator
+        from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
         eng = MagicMock()
         eng.get_regime = MagicMock(return_value={"regime": "trend_bullish", "confidence": 0.7})
         # MagicMock 会自动创建 arbitrate 属性，需显式置 None 强制走 get_regime

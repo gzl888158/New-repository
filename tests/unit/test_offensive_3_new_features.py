@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 def _make_orchestrator(oa_overrides=None):
     """Create a minimal orchestrator with offensive config for testing."""
-    from core.quant_agi_orchestrator import QuantAGIOrchestrator
+    from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
     oa_cfg = {
         "enabled": True,
         "boost_step": 0.03,

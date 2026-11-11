@@ -14,7 +14,7 @@ import pytest
 
 
 def _orch_with_win_rate_scaling(floor=0.5, min_mult=0.5, max_mult=1.5):
-    from core.quant_agi_orchestrator import QuantAGIOrchestrator
+    from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
     orch = QuantAGIOrchestrator.__new__(QuantAGIOrchestrator)
     orch._offensive_win_rate_scaling_enabled = True
     orch._offensive_win_rate_floor = floor
@@ -29,7 +29,7 @@ def _orch_with_quality_score(
     w_health=0.4, w_win_rate=0.2, w_sharpe=0.2, w_capital=0.2,
     sharpe_scale=2.0, capital_scale=10.0,
 ):
-    from core.quant_agi_orchestrator import QuantAGIOrchestrator
+    from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
     orch = QuantAGIOrchestrator.__new__(QuantAGIOrchestrator)
     orch._offensive_quality_score_enabled = True
     orch._offensive_min_quality_score = min_score

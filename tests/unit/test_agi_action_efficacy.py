@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from core.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 
 
 def _make_orch(tmp_path, **efficacy_cfg):

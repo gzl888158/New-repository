@@ -132,9 +132,8 @@ class TpSlManagementMixin:
         leverage = order_data["leverage"]
 
         # 账本一致性（修复4）：仅用「币数→张数」取整结果做最小手数判断，quantity 保持币数
-        contracts_check = self.okx_client.round_quantity_to_lot(
-            symbol, self.okx_client.coin_to_contracts(symbol, quantity)
-        )
+        _sl_contracts = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, quantity)
+        contracts_check = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, _sl_contracts)
         if contracts_check <= 0:
             logger.warning(f"Stop loss quantity too small for {symbol}, skipping")
             return False
@@ -351,9 +350,8 @@ class TpSlManagementMixin:
         for (tp_price, ratio, stage_name), stage_qty in zip(stages, stage_qtys):
             # 账本一致性（单位残留修复）：total_quantity 为币数，阶段仓位按币数计算，
             # 交由 place_order 内部统一 coin→contracts 转换；最小手数判断单独用张数取整结果。
-            contracts_check = self.okx_client.round_quantity_to_lot(
-                symbol, self.okx_client.coin_to_contracts(symbol, stage_qty), round_up=False
-            )
+            _stage_contracts = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, stage_qty)
+            contracts_check = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, _stage_contracts, round_up=False)
             if contracts_check <= 0:
                 logger.warning(f"Staged TP {stage_name} qty too small for {symbol}, skipping")
                 continue

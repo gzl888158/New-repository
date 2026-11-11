@@ -114,7 +114,7 @@ class SignalHandlingMixin:
                 # 一次 REST 查询，供第1层（最低保证金）和第3层（收益成本比）共用
                 _shared_account_info = None
                 try:
-                    _shared_account_info = self.okx_client.get_account_info()
+                    _shared_account_info = await asyncio.to_thread(self.okx_client.get_account_info)
                 except Exception as e:
                     logger.debug(f"Shared account info query failed in sizing check: {e}")
                     _shared_account_info = None
@@ -216,9 +216,8 @@ class SignalHandlingMixin:
                         ratio = adjusted_margin / base_margin
                         new_qty = quantity * ratio
                         # 最小手数检查用张数取整结果，quantity 仍为币数，避免张数被当币数二次转换
-                        contracts_check = self.okx_client.round_quantity_to_lot(
-                            symbol, self.okx_client.coin_to_contracts(symbol, new_qty)
-                        )
+                        _new_qty_contracts = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, new_qty)
+                        contracts_check = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, _new_qty_contracts)
                         if contracts_check > 0:
                             signal_data = dict(signal_data)
                             signal_data["quantity"] = new_qty
@@ -407,10 +406,9 @@ class SignalHandlingMixin:
                 # 获取 ATR（带缓存，5分钟刷新一次）
                 atr = await self._get_cached_atr(symbol)
 
-                # 更新止损（带 ATR 动态调整）
-                new_stop, stop_type = sm.update_stop(symbol, current_price, atr)
-
-                # ==================== 分级止盈检查 ====================
+                # 分级止盈（必须在 update_stop 前！）：check_take_profit 设 tp1_filled/tp2_filled，
+                # update_stop 的 tp1_breakeven/tp2_sl_uplift 依赖这些标记——先 TP 后 SL 才能让本轮
+                # 循环内 TP 触发 → 联动 SL 上移（否则要等 5s 下一轮才生效）。
                 if hasattr(sm, 'check_take_profit'):
                     tp_actions = sm.check_take_profit(symbol, current_price)
                     for tp_action in tp_actions:
@@ -434,6 +432,10 @@ class SignalHandlingMixin:
                             symbol, strategy_name, position, vol_action
                         )
 
+                # 更新止损（在 check_take_profit 之后，此时 tp1_filled/tp2_filled 已更新，
+                # update_stop 能立即触发 tp1_breakeven / tp2_sl_uplift 联动）。
+                new_stop, stop_type = sm.update_stop(symbol, current_price, atr)
+
                 # ==================== 止损检查（不受最小持仓周期限制） ====================
                 # P0-19 修复：原逻辑 min_hold_ok=False 时连止损检查也跳过，导致开仓后
                 # 前 min_hold 分钟内止损失效——恰是入场波动最大、最需要保护的窗口。
@@ -450,7 +452,7 @@ class SignalHandlingMixin:
 
                     # position.quantity 是合约张数，需转换为币数（place_order 会统一做 coin→contracts 转换）
                     pos_qty_contracts = abs(float(position.quantity))
-                    pos_qty_coins = self.okx_client.contracts_to_coins(symbol, pos_qty_contracts)
+                    pos_qty_coins = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, pos_qty_contracts)
 
                     close_signal = {
                         "type": "signal",
@@ -493,7 +495,7 @@ class SignalHandlingMixin:
 
             # position.quantity 是合约张数，转换为币数后与止盈量（币数）比较
             pos_qty_contracts = abs(float(position.quantity))
-            pos_qty_coins = self.okx_client.contracts_to_coins(symbol, pos_qty_contracts)
+            pos_qty_coins = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, pos_qty_contracts)
             quantity = min(quantity, pos_qty_coins)
 
             logger.info(f"Take-profit action: {symbol} {action_type} qty={quantity:.4f} price={price:.4f} reason={reason}")

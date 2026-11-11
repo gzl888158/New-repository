@@ -163,7 +163,8 @@ class OrderTrackingMixin:
                                     self._deferred_store().pop(exchange_order_id, None)
                                     orders_to_remove.append(exchange_order_id)
                                     continue
-                                # 取消失败：下一轮跟踪继续尝试
+                            elif state == "live":  # O4b: 未超时则尝试贴触价 amend（入场 post_only）
+                                await self._try_amend_post_only_to_touch(exchange_order_id, order_info)
 
                         # ── 生产级：部分成交检测与处理 ──
                         if state == "partially_filled":
@@ -175,9 +176,9 @@ class OrderTrackingMixin:
                             if _sz_raw:
                                 total_qty = float(_sz_raw)
                             else:
-                                total_qty = self.okx_client.coin_to_contracts(symbol, quantity)
+                                total_qty = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, quantity)
                             if total_qty <= 0:
-                                total_qty = self.okx_client.coin_to_contracts(symbol, quantity)
+                                total_qty = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, quantity)
 
                             logger.info(
                                 f"Order partially filled: {exchange_order_id} "
@@ -211,7 +212,7 @@ class OrderTrackingMixin:
                             _fill_reduce = bool(order_info.get("reduce_only", False))
                             _fill_sig = str(order_info.get("signal_type", "")).lower()
                             _acc_fill = float(order_status.get("accFillSz", "0") or 0)
-                            _fill_filled_qty = self.okx_client.contracts_to_coins(symbol, _acc_fill) if _acc_fill > 0 else 0.0
+                            _fill_filled_qty = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, _acc_fill) if _acc_fill > 0 else 0.0
                             # 成交确认：补挂延后的 TP/SL（按实际成交张数校准），并转正 pending_fill 记录
                             self._flush_deferred_conditional(exchange_order_id, _acc_fill)
                             _fill_payload = {
@@ -239,7 +240,7 @@ class OrderTrackingMixin:
 
                             # Phase 1: 成交回执桥 — 通知策略（ghost_close 专项，仅观察不改仓）
                             _acc_fill_full = float(order_status.get("accFillSz", "0") or 0)
-                            filled_qty = self.okx_client.contracts_to_coins(symbol, _acc_fill_full) if _acc_fill_full > 0 else 0.0
+                            filled_qty = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, _acc_fill_full) if _acc_fill_full > 0 else 0.0
                             if filled_qty <= 0:
                                 filled_qty = quantity
                             self._notify_fill_callbacks({
@@ -402,10 +403,14 @@ class OrderTrackingMixin:
                                     pos = self._trade_journal._open_positions[symbol_order]
                                     entry_price = pos.avg_cost
 
-                                # 路径2: 从数据库精确查询该symbol+strategy的最近open记录。
+                                # 路径2: 从数据库精确查询该symbol+strategy的open记录。
                                 # open_trade_id 始终查询（用于平仓回写关联），entry_price 仅在缺失时才从 open 记录回填。
+                                # P0-3: 网格策略使用 FIFO（最早优先）匹配，避免多层网格误关最新记录导致旧记录沦为 ghost_close
                                 try:
-                                    open_rec = self.sqlite_storage.get_latest_open_record(symbol_order, strategy_name)
+                                    if "grid" in strategy_name.lower():
+                                        open_rec = self.sqlite_storage.get_oldest_open_record(symbol_order, strategy_name)
+                                    else:
+                                        open_rec = self.sqlite_storage.get_latest_open_record(symbol_order, strategy_name)
                                     if open_rec:
                                         open_trade_id = open_rec["id"]
                                         if not entry_price:
@@ -414,7 +419,7 @@ class OrderTrackingMixin:
                                             if entry_price and entry_price > 0:
                                                 logger.debug(f"Recovered entry_price={entry_price:.4f} from DB open record {open_trade_id[:16]}...")
                                 except Exception as e:
-                                    logger.warning(f"Failed to query open record for {symbol_order}/{strategy_name}: {e}")
+                                    logger.warning(f"Failed to to query open record for {symbol_order}/{strategy_name}: {e}")
 
                                 # 路径3: 兜底从order_info获取（但区分开仓价和平仓价）
                                 if not entry_price:
@@ -437,12 +442,12 @@ class OrderTrackingMixin:
                                         logger.warning(f"No entry_price found for {symbol_order}/{strategy_name}, querying OKX bills for actual entry")
                                         # 尝试从OKX账单获取最近的开仓成交记录
                                         try:
-                                            bills = self.okx_client.get_bills(symbol_order, bill_type="2", limit=5)  # type=2是开仓
+                                            bills = await asyncio.to_thread(self.okx_client.get_bills, symbol_order, bill_type="2", limit=5)  # type=2是开仓
                                             if bills:
                                                 for bill in bills:
                                                     bill_pnl = float(bill.get("pnl", "0"))
                                                     if bill_pnl == 0:  # 开仓记录pnl=0
-                                                        entry_price = float(bill.get("fillPx", "0"))
+                                                        entry_price = float(bill.get("px", "0") or 0)
                                                         if entry_price > 0:
                                                             logger.info(f"Recovered entry_price={entry_price:.4f} from OKX bills")
                                                             break
@@ -499,11 +504,15 @@ class OrderTrackingMixin:
                                         sm.remove_position(symbol_order)
                                     self._position_strategy_map.pop(symbol_order, None)
                                     self._position_entry_time.pop(symbol_order, None)
+                                    # P0-2: 即使无 entry_price 仍可算滑点（信号价 vs 成交价）
+                                    _fb_exp = float(order_info.get("price", 0) or 0)
+                                    _fb_slip = abs(_fb_exp - filled_price) * quantity if _fb_exp > 0 else 0.0
                                     # 标记订单为closed但pnl=None（数据库会存null而非0）
                                     self.sqlite_storage.update_trade_record(
                                         exchange_order_id,
                                         {"filled_price": filled_price, "status": "closed", "close_time": datetime.now().isoformat(),
-                                         "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close"}
+                                         "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close",
+                                         "slippage_cost": _fb_slip}
                                     )
                                     orders_to_remove.append(exchange_order_id)
                                     continue
@@ -602,6 +611,15 @@ class OrderTrackingMixin:
                                     except Exception as e:
                                         logger.debug(f"RL agent feedback skipped: {e}")
 
+                                # P0-2: 计算滑点/点差成本，回写到 trade_records（修复 slippage_cost/spread_cost 恒为 0）
+                                # 两项参考价不同因而互不重叠：slippage 相对「我们实际挂出的价」，spread 相对
+                                # 「SlippageOptimizer 主动让出的比例」。post_only/market 不走优化器，offset 恒 0，
+                                # 吃穿价差的成本已落在 slippage_cost（参考价≈last≈中间价，成交在买/卖一）里。
+                                _exp_px = float(order_info.get("price", 0) or 0)
+                                _slip_cost = abs(_exp_px - filled_price) * quantity if _exp_px > 0 else 0.0
+                                _spread_offset = float(order_info.get("slippage_offset_applied", 0) or 0)
+                                _spread_cost = _spread_offset * _exp_px * quantity if _exp_px > 0 else 0.0
+
                                 # 更新数据库中的开仓记录（区分全平 vs 部分平仓，避免部分平仓误关开仓记录）
                                 if open_trade_id:
                                     # 计算平仓后剩余持仓量：open 记录原始数量 - 本次平仓数量
@@ -636,12 +654,23 @@ class OrderTrackingMixin:
                                             existing_fees = 0.0
                                         accumulated_fees = existing_fees + float(actual_fee)
 
+                                        # 累加滑点/点差成本
+                                        existing_slip = 0.0
+                                        existing_spread = 0.0
+                                        try:
+                                            existing_slip = float(open_rec.get("slippage_cost", 0) or 0)
+                                            existing_spread = float(open_rec.get("spread_cost", 0) or 0)
+                                        except Exception:
+                                            pass
+
                                         self.sqlite_storage.update_trade_record(
                                             open_trade_id,
                                             {
                                                 "quantity": remaining_qty,
                                                 "pnl": accumulated_pnl,
                                                 "fees": accumulated_fees,
+                                                "slippage_cost": existing_slip + _slip_cost,
+                                                "spread_cost": existing_spread + _spread_cost,
                                             }
                                         )
                                         logger.info(f"Position partially closed: {symbol_order} closed {close_qty:.4f}, remaining {remaining_qty:.4f}, PnL: {pnl:.4f} (accumulated: {accumulated_pnl:.4f})")
@@ -656,7 +685,9 @@ class OrderTrackingMixin:
                                                 "pnl_percent": pnl_percent,
                                                 "fees": actual_fee,
                                                 "close_time": datetime.now().isoformat(),
-                                                "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close"
+                                                "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close",
+                                                "slippage_cost": _slip_cost,
+                                                "spread_cost": _spread_cost,
                                             }
                                         )
                                         logger.info(f"Position closed: {symbol_order} entry={entry_price:.4f} exit={filled_price:.4f}, PnL: {pnl:.4f}, fee: {actual_fee:.4f} (updated open record {open_trade_id[:16]}...)")
@@ -698,7 +729,9 @@ class OrderTrackingMixin:
                                             "pnl_percent": pnl_percent,
                                             "fees": actual_fee,
                                             "close_time": datetime.now().isoformat(),
-                                            "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close"
+                                            "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close",
+                                            "slippage_cost": _slip_cost,
+                                            "spread_cost": _spread_cost,
                                         }
                                     )
                                     logger.warning(f"Position closed (no open record): {symbol_order} entry={entry_price:.4f} exit={filled_price:.4f}, PnL: {pnl:.4f}")
@@ -822,7 +855,7 @@ class OrderTrackingMixin:
                                     # actual_pos_qty 是 OKX API 返回的合约张数，需转为币数存入止损管理器
                                     # 止损管理器后续生成的止盈/止损信号量会经 place_order 统一做 coin→contracts 转换
                                     if actual_pos_qty and actual_pos_qty > 0:
-                                        pos_quantity = self.okx_client.contracts_to_coins(symbol_order, actual_pos_qty)
+                                        pos_quantity = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol_order, actual_pos_qty)
                                     else:
                                         # fallback：order_info["quantity"] 本身即币数（place_order 不回写合约张数），
                                         # 与上面的 contracts_to_coins 结果同单位，直接兜底，无需再乘 ctVal
@@ -844,6 +877,14 @@ class OrderTrackingMixin:
                             logger.info(f"Order filled: {exchange_order_id} @ {filled_price:.4f}")
 
                         elif state in ("cancelled", "canceled", "mmp_canceled", "failed"):
+                            # O4a: post_only 入场单被交易所秒撤（穿价）时按 fresh touch 重挂一次
+                            if state != "failed" and await self._try_replace_post_only_on_instant_cancel(
+                                    exchange_order_id, order_info, state):
+                                if self._account_manager:
+                                    self._account_manager.notify_order_canceled(strategy_name, margin_used)
+                                await self._lifecycle_manager.update_status(order_info.get("order_id"), OrderStatus.CANCELLED)
+                                orders_to_remove.append(exchange_order_id)
+                                continue
                             if self._account_manager:
                                 self._account_manager.notify_order_canceled(strategy_name, margin_used)
 
@@ -860,9 +901,7 @@ class OrderTrackingMixin:
                                     "trace_id": order_info.get("trace_id", ""),
                                 })
 
-                            # P2: 开仓订单取消/失败时，关闭下单时预写的 open 记录，
-                            # 避免遗留为幽灵仓被 _reconcile_positions 误标为 reconciled/ghost_close。
-                            # 平仓订单不会预写 open 记录（且持仓仍真实存在），跳过。
+                            # 开仓订单取消/失败时关闭预写 open 记录，避免遗留为幽灵仓；平仓单跳过（持仓仍在）
                             is_close_order = order_info.get("reduce_only", False) or any(
                                 kw in str(order_info.get("signal_type", "")).lower()
                                 for kw in ["stop_loss", "take_profit", "close", "reduce", "exit", "tp", "liquidation", "margin_call"]

@@ -466,13 +466,7 @@ class VWAPExecutor:
             return None
 
         try:
-            import concurrent.futures
-            loop = asyncio.get_event_loop()
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                raw_klines = await loop.run_in_executor(
-                    executor,
-                    lambda: self._okx_client.get_kline(symbol, bar, lookback_bars)
-                )
+            raw_klines = await asyncio.to_thread(self._okx_client.get_kline, symbol, bar, lookback_bars)
             if raw_klines:
                 profile = self.update_volume_profile(symbol, raw_klines)
                 logger.info(f"VWAP volume profile updated for {symbol}: "

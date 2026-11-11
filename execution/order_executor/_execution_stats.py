@@ -1,4 +1,5 @@
 """Execution statistics, callbacks, active order tracking, fill receipts, quality reports."""
+import asyncio
 from datetime import datetime
 from typing import Dict, Any
 from loguru import logger
@@ -119,7 +120,7 @@ class ExecutionStatsMixin:
             # 修复4：state="" 不过滤状态，拉取全部历史订单，覆盖部分平仓场景——
             # 部分成交后撤剩余（state=canceled 且 accFillSz>0）或仍部分成交（state=partially_filled）
             # 的平仓单，其部分成交回执此前因仅取 state=filled 而永久丢失。
-            orders = self.okx_client.get_order_history(limit=100, state="")
+            orders = await asyncio.to_thread(self.okx_client.get_order_history, limit=100, state="")
             if not orders:
                 return
             for order in orders:

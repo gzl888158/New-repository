@@ -151,100 +151,8 @@ class ReconciliationMixin:
                     for position in orphan_positions:
                         okx_pos_map.pop(f"{position.symbol}:{position.side}", None)
 
-                try:
-                    db_open = self.sqlite_storage.get_trade_records_by_status("open")
-                    ghost_closed = 0
-                    # P-复盘修复：按 symbol:side 分组，避免同一 symbol 多条 open 记录被写入同一个 pnl（均摊/同值 bug）
-                    ghost_groups = {}
-                    for rec in db_open:
-                        # P2: 跳过仍处于挂单中(active order)的 open 记录，避免把尚未成交的限价单误判为幽灵仓。
-                        rec_id = rec.get("id", "")
-                        if rec_id and rec_id in self._active_orders:
-                            continue
-                        symbol = rec.get("symbol", "")
-                        side = (rec.get("side", "") or "").lower()
-                        if side in ("buy", "long"):
-                            norm_side = "long"
-                        elif side in ("sell", "short"):
-                            norm_side = "short"
-                        else:
-                            norm_side = side
-                        key = f"{symbol}:{norm_side}"
-                        if key not in okx_pos_keys:
-                            ghost_groups.setdefault(key, []).append(rec)
-
-                    # 修复3：ghost_close 加固——OKX 首次返回非空但缺某 symbol 时，做二次确认（重试 get_positions），
-                    # 避免瞬时数据缺失/单点误判把真实持仓误标为 ghost_close（历史事故：持仓被误关导致孤儿仓）。
-                    if ghost_groups:
-                        retry_positions = self._get_positions_checked()
-                        if retry_positions is None:
-                            logger.error(
-                                f"Ghost close check deferred: retry position query failed "
-                                f"(candidates={list(ghost_groups.keys())})"
-                            )
-                            ghost_groups = {}
-                        elif positions and not retry_positions:
-                            # 首次非空但重试为空：判定为瞬时异常（fail-closed），本轮不判 ghost_close，
-                            # 保留 open 记录待下一轮对账重试，避免误关。
-                            logger.warning(
-                                f"Ghost close check deferred: first get_positions non-empty but retry empty "
-                                f"(candidates={list(ghost_groups.keys())})"
-                            )
-                            ghost_groups = {}
-                        else:
-                            retry_pos_keys = set()
-                            for pos_data in retry_positions:
-                                position = self.okx_client._parse_position(pos_data)
-                                if position is None:
-                                    logger.error(
-                                        "Ghost close check deferred: retry position record "
-                                        "could not be parsed"
-                                    )
-                                    retry_pos_keys = None
-                                    break
-                                if abs(position.quantity) > 0:
-                                    retry_pos_keys.add(f"{position.symbol}:{position.side}")
-                            if retry_pos_keys is None:
-                                ghost_groups = {}
-                            else:
-                                confirmed = {k: v for k, v in ghost_groups.items() if k not in retry_pos_keys}
-                                recovered = len(ghost_groups) - len(confirmed)
-                                if recovered > 0:
-                                    logger.info(
-                                        f"Ghost close retry recovered {recovered} position(s), skipping ghost_close for them"
-                                    )
-                                ghost_groups = confirmed
-
-                    for _key, recs in ghost_groups.items():
-                        for rec in recs:
-                            # 幽灵持仓的 pnl 无法从本地数据准确核算（entry/quantity 可能陈旧、量纲也可能不一致），
-                            # 显式置 pnl=0/fees=0（而非 NULL），交由 PnLReconciler 用 OKX 平仓账单的权威 pnl 精确对账，
-                            # 避免用 mark_price 估算出假数据（历史事故：单笔被算成 +71% 或真实亏损 3.7 倍）。
-                            updates = {
-                                "status": "closed",
-                                "close_time": datetime.now().isoformat(),
-                                "exit_reason": "ghost_close",
-                                "pnl": 0.0,
-                                "fees": 0.0,
-                            }
-                            self.sqlite_storage.update_trade_record(rec.get("id"), updates)
-                            ghost_closed += 1
-                    if ghost_closed > 0:
-                        logger.info(f"Reconciliation: cleaned {ghost_closed} ghost positions")
-                        # P1-11: 对账漂移事件化——幽灵持仓清理必须可观测（告警+可追溯），不能只写日志
-                        if self._alert_manager is not None:
-                            try:
-                                await self._alert_manager.send_alert(
-                                    "ghost_close",
-                                    f"对账清理幽灵持仓 {ghost_closed} 个"
-                                    f"（本地 open 记录在交易所无对应持仓）",
-                                    severity="WARNING",
-                                    symbol="SYSTEM",
-                                )
-                            except Exception as alert_err:
-                                logger.debug(f"ghost_close alert failed: {alert_err}")
-                except Exception as e:
-                    logger.debug(f"DB position sync failed: {e}")
+                # 幽灵持仓清理（含 O2 挂单在途过滤）已拆至 _ghost_cleanup.py，避免本函数继续膨胀
+                await self._cleanup_ghost_positions(positions, okx_pos_keys)
 
                 # P0-C: 使用异步账户查询避免阻塞事件循环
                 account_info = await self.okx_client.get_account_info_async()
@@ -358,7 +266,7 @@ class ReconciliationMixin:
                 # 可选自动平仓
                 if auto_close:
                     try:
-                        result = self.okx_client.close_position(symbol, side)
+                        result = await asyncio.to_thread(self.okx_client.close_position, symbol, side)
                         if result and result.get("success"):
                             logger.info(f"框架外持仓 {symbol} {side} 已自动平仓")
                         else:
@@ -418,7 +326,7 @@ class ReconciliationMixin:
                     pos_side = position.side  # 'long' or 'short'
                     entry_price = float(position.avg_cost) if position.avg_cost > 0 else float(position.mark_price)
                     pos_qty_contracts = abs(float(position.quantity))
-                    pos_qty_coins = self.okx_client.contracts_to_coins(symbol, pos_qty_contracts)
+                    pos_qty_coins = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, pos_qty_contracts)
                     sm.init_position_stop(symbol, entry_price, pos_side, pos_qty_coins)
                     self._position_strategy_map[symbol] = strategy_name
                     self._position_entry_time[symbol] = datetime.now()

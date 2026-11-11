@@ -204,7 +204,7 @@ class ManualInterventionManager:
 
                 try:
                     # 市价平仓（复用 close_position：统一 posSide/张数→币数/reduce_only/保证金模式）
-                    result = self._okx_client.close_position(symbol, pos_side)
+                    result = await asyncio.to_thread(self._okx_client.close_position, symbol, pos_side)
 
                     if result and result.get("success"):
                         success_count += 1
@@ -324,7 +324,7 @@ class ManualInterventionManager:
                     continue
 
                 try:
-                    result = self._okx_client.close_position(symbol, pos_side)
+                    result = await asyncio.to_thread(self._okx_client.close_position, symbol, pos_side)
 
                     if result and result.get("success"):
                         success_count += 1
@@ -560,7 +560,7 @@ class ManualInterventionManager:
             return {"success": False, "error": "OKX client not available"}
 
         try:
-            result = self._okx_client.cancel_all_orders()
+            result = await asyncio.to_thread(self._okx_client.cancel_all_orders)
             if result and result.get("code") == "0":
                 return {"success": True, "cancelled": True}
             else:
@@ -584,7 +584,7 @@ class ManualInterventionManager:
             errors = []
 
             # 普通挂单：按 instId 过滤后逐个撤单；reduceOnly=True 的平仓保护单跳过
-            for order in (self._okx_client.get_orders(inst_type=inst_type) or []):
+            for order in (await asyncio.to_thread(self._okx_client.get_orders, inst_type=inst_type) or []):
                 if order.get("instId") != symbol:
                     continue
                 ord_id = order.get("ordId", "")
@@ -594,7 +594,7 @@ class ManualInterventionManager:
                 if str(order.get("reduceOnly", "")).lower() == "true":
                     logger.info(f"跳过平仓保护单，不撤销: {symbol} {ord_id}")
                     continue
-                if self._okx_client.cancel_order(symbol, ord_id) is not None:
+                if await asyncio.to_thread(self._okx_client.cancel_order, symbol, ord_id) is not None:
                     cancelled += 1
                 else:
                     errors.append(f"撤单失败: {symbol} {ord_id}")
@@ -664,7 +664,7 @@ class ManualInterventionManager:
                 side = "sell" if pos_qty > 0 else "buy"
 
                 try:
-                    result = self._okx_client.close_position(symbol, pos_side)
+                    result = await asyncio.to_thread(self._okx_client.close_position, symbol, pos_side)
 
                     if result and result.get("success"):
                         results.append({

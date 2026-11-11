@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 from loguru import logger
 from kernel.direction_unifier import DirectionUnifier
+from kernel.domain_events import EventType
 
 
 class PositionEvictionMixin:
@@ -300,8 +301,8 @@ class PositionEvictionMixin:
                     break
 
             # 发送平仓信号（quantity 为币数，由 contracts_to_coins 从张数转换）
-            close_qty_coins = self.okx_client.contracts_to_coins(
-                worst["symbol"], worst.get("qty", 0)
+            close_qty_coins = await asyncio.to_thread(
+                self.okx_client.contracts_to_coins, worst["symbol"], worst.get("qty", 0)
             )
             close_data = {
                 "symbol": worst["symbol"],
@@ -408,8 +409,8 @@ class PositionEvictionMixin:
                     leverage = int(p.get("lever", 0) or 1)
                     break
 
-            close_qty_coins = self.okx_client.contracts_to_coins(
-                worst["symbol"], worst.get("qty", 0)
+            close_qty_coins = await asyncio.to_thread(
+                self.okx_client.contracts_to_coins, worst["symbol"], worst.get("qty", 0)
             )
             close_data = {
                 "symbol": worst["symbol"],
@@ -448,6 +449,7 @@ class PositionEvictionMixin:
                     logger.error(f"Position cleanup callback error: {e}")
 
             # 2. 清理数据库中的open记录（标记为closed，pnl 交由对账器校正，避免写 0 假数据）
+            cleaned_record_ids: List[str] = []
             open_records = self.sqlite_storage.get_trade_records_by_status("open", limit=100)
             for rec in open_records:
                 if rec.get("symbol") == symbol and rec.get("strategy_name") == strategy_name:
@@ -459,6 +461,7 @@ class PositionEvictionMixin:
                             "exit_reason": "orphaned_cleanup",
                         }
                     )
+                    cleaned_record_ids.append(rec["id"])
                     logger.info(f"Cleaned orphaned DB record: {symbol} {strategy_name} (id={rec['id'][:16]}...)")
 
             # 3. 清理内部止损状态
@@ -468,9 +471,25 @@ class PositionEvictionMixin:
             self._position_entry_time.pop(symbol, None)
 
             # 4. 清理trade_journal中的open持仓
+            journal_cleaned = False
             if self._trade_journal and symbol in self._trade_journal._open_positions:
                 del self._trade_journal._open_positions[symbol]
+                journal_cleaned = True
                 logger.info(f"Cleaned trade_journal position: {symbol}")
+
+            # 5. P1-6: 对账漂移事件化（账本 open 记录 vs 交易所持仓不一致），供事件溯源与漂移统计
+            if cleaned_record_ids or journal_cleaned:
+                self._publish_event(EventType.RISK_EVENT, {
+                    "risk_type": "reconciliation_drift",
+                    "severity": "warning",
+                    "source": "position_orphan_cleanup",
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "cleaned_record_ids": cleaned_record_ids,
+                    "trade_journal_cleaned": journal_cleaned,
+                    "exit_reason": "orphaned_cleanup",
+                    "timestamp": datetime.now().isoformat(),
+                })
 
         except Exception as e:
             logger.error(f"Failed to cleanup orphaned position for {symbol}: {e}")

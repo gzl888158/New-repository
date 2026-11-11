@@ -1,0 +1,92 @@
+"""幽灵持仓清理：本地 open 记录在交易所无对应持仓时按 ghost_close 关闭。
+
+O2 根因修复：判定前先拉取交易所未完结挂单（orders-pending），
+仍有活动挂单的 open 记录不得判 ghost_close——post_only 挂单在途、
+重启后本地追踪丢失，是 ghost_close 假数据的主要来源。
+二次确认（重试 get_positions）避免瞬时缺数误关真实持仓。
+"""
+import asyncio
+from typing import Any, Dict, List, Set
+
+from loguru import logger
+
+
+class GhostCleanupMixin:
+    """幽灵持仓清理（从 _reconciliation 拆出，避免超长函数继续膨胀）。"""
+
+    async def _cleanup_ghost_positions(self, positions: List[Any], okx_pos_keys: Set[str]) -> None:
+        try:
+            # O2: 交易所未完结挂单 → 对应 open 记录不得判幽灵
+            live_order_ids = {
+                str(o.get(k))
+                for o in (await asyncio.to_thread(self.okx_client.get_orders) or [])
+                for k in ("ordId", "orderId", "clOrdId") if o.get(k)
+            }
+            db_open = self.sqlite_storage.get_trade_records_by_status("open")
+            # P-复盘修复：按 symbol:side 分组，避免同一 symbol 多条 open 记录被写入同一个 pnl（均摊/同值 bug）
+            ghost_groups: Dict[str, List[Dict[str, Any]]] = {}
+            for rec in db_open:
+                # P2: 跳过仍处于挂单中(active order)的 open 记录，避免把尚未成交的限价单误判为幽灵仓。
+                rec_id = rec.get("id", "")
+                if rec_id and rec_id in self._active_orders:
+                    continue
+                if rec_id and rec_id in live_order_ids:
+                    continue
+                symbol = rec.get("symbol", "")
+                side = (rec.get("side", "") or "").lower()
+                if side in ("buy", "long"):
+                    norm_side = "long"
+                elif side in ("sell", "short"):
+                    norm_side = "short"
+                else:
+                    norm_side = side
+                key = f"{symbol}:{norm_side}"
+                if key not in okx_pos_keys:
+                    ghost_groups.setdefault(key, []).append(rec)
+
+            # 修复3：ghost_close 加固——OKX 首次返回非空但缺某 symbol 时，做二次确认（重试 get_positions），
+            # 避免瞬时数据缺失/单点误判把真实持仓误标为 ghost_close（历史事故：持仓被误关导致孤儿仓）。
+            if ghost_groups:
+                retry_positions = self._get_positions_checked()
+                if retry_positions is None:
+                    logger.error(
+                        f"Ghost close check deferred: retry position query failed "
+                        f"(candidates={list(ghost_groups.keys())})"
+                    )
+                    ghost_groups = {}
+                elif positions and not retry_positions:
+                    # 首次非空但重试为空：判定为瞬时异常（fail-closed），本轮不判 ghost_close，
+                    # 保留 open 记录待下一轮对账重试，避免误关。
+                    logger.warning(
+                        f"Ghost close check deferred: first get_positions non-empty but retry empty "
+                        f"(candidates={list(ghost_groups.keys())})"
+                    )
+                    ghost_groups = {}
+                else:
+                    retry_pos_keys: Set[str] | None = set()
+                    for pos_data in retry_positions:
+                        position = self.okx_client._parse_position(pos_data)
+                        if position is None:
+                            logger.error(
+                                "Ghost close check deferred: retry position record "
+                                "could not be parsed"
+                            )
+                            retry_pos_keys = None
+                            break
+                        if abs(position.quantity) > 0:
+                            retry_pos_keys.add(f"{position.symbol}:{position.side}")
+                    if retry_pos_keys is None:
+                        ghost_groups = {}
+                    else:
+                        confirmed = {k: v for k, v in ghost_groups.items() if k not in retry_pos_keys}
+                        recovered = len(ghost_groups) - len(confirmed)
+                        if recovered > 0:
+                            logger.info(
+                                f"Ghost close retry recovered {recovered} position(s), skipping ghost_close for them"
+                            )
+                        ghost_groups = confirmed
+
+            # 写入 ghost_close（O3: 先尝试用近期平仓账单回填真实 pnl，命中则不落假 pnl=0）
+            await self._close_ghosts_with_bill_backfill(ghost_groups)
+        except Exception as e:
+            logger.debug(f"DB position sync failed: {e}")

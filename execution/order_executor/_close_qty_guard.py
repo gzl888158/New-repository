@@ -1,0 +1,182 @@
+"""平仓数量守卫：止损/平仓前按交易所真实剩余裁剪，成交后复核残仓并清尾。
+
+根因：止损/平仓数量取策略层记账仓位（可能与交易所实际不同），出现两类事故：
+1. 传入量 > 实际剩余 → reduce_only 超量被拒/部分成交，仓位继续裸奔；
+2. 传入量 < 实际剩余 → 只平一部分，剩余仓位变成无策略归属的 orphan（如 ARB 止损失败后残 56.7 张）。
+另：止损触发后若仅部分成交，无人复核残仓，残仓长期无止损保护。
+
+闭环：
+- 下单前：`_cap_close_qty_to_exchange` 用交易所持仓校正数量（查询失败 fail-open，止损优先保平仓）；
+- 成交后：`_notify_fill_callbacks` 检测止损类 reduce-only 成交 → 延迟复核残仓，
+  仍有余量则 reduce-only 市价清尾（每 symbol 30s 冷却，最多一次）。
+"""
+import asyncio
+from datetime import datetime
+from typing import Any, Dict
+
+from loguru import logger
+
+# 成交回执后等待交易所仓位落库的时间
+SWEEP_SETTLE_SEC = 2.0
+# 同一 symbol 的清尾冷却，防止与策略层自身的平仓/对账重复下单
+SWEEP_COOLDOWN_SEC = 30.0
+
+
+class CloseQtyGuardMixin:
+    """平仓数量守卫（裁剪 + 残仓清尾）。"""
+
+    @staticmethod
+    def _match_side_contracts(positions: list, symbol: str, pos_side: str) -> float:
+        """取 symbol+方向在交易所的合约张数。
+
+        - 持仓带明确 long/short：按方向取，不跨方向混用（对冲模式下多空并存）；
+        - 持仓为 net/空（单向模式）：直接取该 symbol 总量；
+        - pos_side 未知：不按方向过滤，取总量（避免误跳过平仓）。
+        """
+        side = str(pos_side or "").lower()
+        matched = 0.0
+        net_total = 0.0
+        side_known = False
+        for pos_data in positions:
+            if not isinstance(pos_data, dict) or pos_data.get("instId") != symbol:
+                continue
+            try:
+                qty = abs(float(pos_data.get("pos") or 0))
+            except (TypeError, ValueError):
+                continue
+            pos_s = str(pos_data.get("posSide", "") or "").lower()
+            if pos_s in ("long", "short"):
+                side_known = True
+                if pos_s == side or not side:
+                    matched = max(matched, qty)
+            else:
+                net_total = max(net_total, qty)
+        return matched if side_known else net_total
+
+    def _ensure_close_qty_guard_state(self) -> None:
+        if getattr(self, "_cq_ready", False):
+            return
+        self._cq_sweep_last: Dict[str, datetime] = {}
+        self._cq_sweep_tasks: Dict[str, Any] = {}
+        self._cq_ready = True
+
+    async def _cap_close_qty_to_exchange(
+        self, symbol: str, pos_side: str, quantity: float
+    ) -> float:
+        """把平仓数量裁剪到交易所实际剩余。
+
+        - 查询失败/返回 None → 返回原值（fail-open：止损不能因查询失败而放弃平仓）
+        - 确认无该 symbol 持仓 → 0（调用方跳过下单，避免无效 reduce_only）
+        - 实际剩余更小 → 用实际剩余，避免超量拒单；更大 → 保留原值，由残仓清尾补齐
+        """
+        try:
+            positions = await asyncio.to_thread(self._get_positions_checked)
+        except Exception as e:
+            logger.debug(f"[CLOSE-QTY] position query error {symbol}: {e}")
+            return quantity
+        if positions is None:
+            return quantity
+        if not isinstance(positions, list):
+            return quantity
+
+        actual_contracts = self._match_side_contracts(positions, symbol, pos_side)
+        if actual_contracts <= 0:
+            return 0.0
+        try:
+            actual_coins = await asyncio.to_thread(
+                self._contracts_to_coins_checked, symbol, actual_contracts
+            )
+        except Exception:
+            return quantity
+        if actual_coins <= 0:
+            return quantity
+        capped = min(float(quantity), float(actual_coins))
+        if capped < float(quantity):
+            logger.info(
+                f"[CLOSE-QTY] cap close qty {symbol}: {quantity:.6f} -> {capped:.6f} "
+                f"(exchange remaining {actual_coins:.6f})"
+            )
+        return capped
+
+    def _notify_fill_callbacks(self, fill_payload: Dict[str, Any]):
+        """止损类平仓成交后调度残仓复核。"""
+        try:
+            payload = fill_payload or {}
+            if bool(payload.get("reduce_only")) and "stop" in str(
+                payload.get("signal_type", "")
+            ).lower():
+                self._schedule_residual_sweep(payload)
+        except Exception as e:
+            logger.debug(f"[CLOSE-QTY] sweep schedule error: {e}")
+        return super()._notify_fill_callbacks(fill_payload)
+
+    def _schedule_residual_sweep(self, payload: Dict[str, Any]) -> None:
+        self._ensure_close_qty_guard_state()
+        symbol = str(payload.get("symbol") or "")
+        pos_side = str(payload.get("pos_side") or payload.get("direction") or "").lower()
+        if not symbol or pos_side not in ("long", "short"):
+            return
+        key = f"{symbol}:{pos_side}"
+        now = datetime.now()
+        last = self._cq_sweep_last.get(key)
+        if last and (now - last).total_seconds() < SWEEP_COOLDOWN_SEC:
+            return
+        task = self._cq_sweep_tasks.get(key)
+        if task is not None and not task.done():
+            return
+        self._cq_sweep_last[key] = now
+        task = asyncio.create_task(self._sweep_residual_position(symbol, pos_side))
+        self._cq_sweep_tasks[key] = task
+
+    async def _sweep_residual_position(self, symbol: str, pos_side: str) -> None:
+        """复核止损后的交易所残仓；仍有余量则 reduce-only 市价清尾。"""
+        await asyncio.sleep(SWEEP_SETTLE_SEC)
+        try:
+            positions = await asyncio.to_thread(self._get_positions_checked)
+        except Exception as e:
+            logger.warning(f"[CLOSE-QTY] residual check failed {symbol}: {e}")
+            return
+        if not isinstance(positions, list):
+            return
+        residual_contracts = self._match_side_contracts(positions, symbol, pos_side)
+        leverage = 1
+        for pos_data in positions:
+            if not isinstance(pos_data, dict) or pos_data.get("instId") != symbol:
+                continue
+            try:
+                leverage = int(float(pos_data.get("lever") or 1) or 1)
+            except (TypeError, ValueError):
+                leverage = 1
+            break
+        if residual_contracts <= 0:
+            return
+        try:
+            residual_coins = await asyncio.to_thread(
+                self._contracts_to_coins_checked, symbol, residual_contracts
+            )
+        except Exception:
+            return
+        if residual_coins <= 0:
+            return
+        side = "sell" if pos_side == "long" else "buy"
+        try:
+            result = await self._place_order_checked(
+                symbol, side, "market", residual_coins, 0, leverage,
+                pos_side, True, "",
+            )
+        except Exception as e:
+            logger.warning(f"[CLOSE-QTY] residual sweep order error {symbol}: {e}")
+            return
+        if (
+            isinstance(result, dict)
+            and not result.get("_failed", False)
+            and str(result.get("sCode", "0")) == "0"
+        ):
+            logger.warning(
+                f"[CLOSE-QTY] residual position swept {symbol} {pos_side} "
+                f"qty={residual_coins:.6f} ({residual_contracts:.4f} contracts)"
+            )
+        else:
+            logger.error(
+                f"[CLOSE-QTY] residual sweep failed {symbol} {pos_side}: {result}"
+            )

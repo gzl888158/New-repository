@@ -103,7 +103,7 @@ class PartialFillMixin:
                 # 重新提交剩余数量
                 if remaining_qty > 0:
                     # 账本一致性：remaining_qty 为合约张数，_execute_order 期望币数，需先转币数
-                    remaining_coins = self.okx_client.contracts_to_coins(symbol, remaining_qty)
+                    remaining_coins = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, remaining_qty)
                     new_order = dict(order_info)
                     new_order["quantity"] = remaining_coins
                     new_order["clOrdId"] = ""  # 新订单需要新ID
@@ -167,7 +167,7 @@ class PartialFillMixin:
                         "symbol": symbol,
                         "direction": DirectionUnifier.to_side(DirectionUnifier.opposite(self._resolve_track_direction(order_info))),
                         "price": filled_price,
-                        "quantity": self.okx_client.contracts_to_coins(symbol, remaining_qty),
+                        "quantity": await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, remaining_qty),
                         "leverage": order_info.get("leverage", 1),
                         "strategy_name": order_info.get("strategy_name", ""),
                         "signal_type": "partial_fill_market_close",
@@ -207,7 +207,7 @@ class PartialFillMixin:
                     side = "long" if direction in ("long", "buy") else "short"
 
                 leverage = int(order_info.get("leverage", 1) or 1)
-                new_qty = self.okx_client.contracts_to_coins(symbol, filled_qty)
+                new_qty = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, filled_qty)
 
                 if new_qty <= 0:
                     logger.warning(f"P1-5: Invalid qty after conversion for {symbol}, skip adjustment")
@@ -375,7 +375,7 @@ class PartialFillMixin:
                     DirectionUnifier.opposite(self._resolve_track_direction(order_info))
                 ),
                 "price": close_price,
-                "quantity": self.okx_client.contracts_to_coins(symbol, remaining_qty),
+                "quantity": await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, remaining_qty),
                 "leverage": order_info.get("leverage", 1),
                 "strategy_name": order_info.get("strategy_name", ""),
                 "signal_type": "partial_fill_market_close",

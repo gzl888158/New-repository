@@ -1,0 +1,161 @@
+"""O3: 判 ghost_close 之前先用平仓账单回填真实 pnl。
+
+根因：本地先写 open 记录、交易所侧已平仓时，对账先落 pnl=0 的 ghost_close，
+15 分钟后 PnLReconciler 再用账单回填成 recovered_close——归因两段跳、绩效统计错乱。
+本模块在写入 ghost_close 前匹配近期平仓账单：命中即直接写真实 pnl/fees/close_time
+（exit_reason=recovered_close）；未命中才落 pnl=0 交由 PnLReconciler 兜底。
+账单匹配语义复用 kernel/pnl_bill_matching（与 PnLReconciler 同一套口径）。
+"""
+import asyncio
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Sequence
+
+from loguru import logger
+
+from kernel.pnl_bill_matching import (
+    TIME_BUFFER,
+    build_bill_candidates,
+    build_updates,
+    contracts_per_coin,
+    finite as _finite,
+    match_bills,
+)
+
+BILL_CACHE_TTL_SEC = 120
+BILL_MAX_PAGES = 3
+
+
+class GhostBillBackfillMixin:
+    """幽灵判定前置的账单回填与关闭写入（O3）。"""
+
+    async def _close_ghosts_with_bill_backfill(self, ghost_groups: Dict[str, List[Dict[str, Any]]]) -> int:
+        """按组关闭幽灵记录：能匹配真实平仓账单的先回填真实 pnl，否则落 pnl=0 的 ghost_close。"""
+        candidates: List[Any] = []
+        try:
+            lower_dt = min((r.get("create_time") or datetime.now())
+                           for recs in ghost_groups.values() for r in recs)
+            candidates = await self._load_recent_close_bills(lower_dt)
+        except Exception as e:
+            logger.debug(f"Ghost bill backfill lookup skipped: {e}")
+        # 跨 reconcile 轮次的 bill 去重：同一笔 OKX 平仓账单只能回填给一条 open 记录。
+        # Candidate 无 bill_id，用 (symbol, dt, pnl, fee) 作为唯一键；已消费的 bill 存入
+        # self._consumed_ghost_bill_keys，避免不同轮次/不同 open 记录重复匹配同一笔 bill
+        # （历史事故：SUI -9.55 USDT 被回填 3 次 → 虚增亏损 -17.29 USDT）。
+        consumed_persistent: set = getattr(self, "_consumed_ghost_bill_keys", None)
+        if consumed_persistent is None:
+            consumed_persistent = set()
+            self._consumed_ghost_bill_keys = consumed_persistent
+        consumed: set = set()
+        ghost_closed = recovered = 0
+        for key, recs in ghost_groups.items():
+            for rec in recs:
+                bill_updates: Optional[Dict[str, Any]] = None
+                if candidates:
+                    bill_updates = self._match_ghost_bill(
+                        rec, key.rsplit(":", 1)[-1], candidates, consumed, consumed_persistent,
+                        target_sz=await self._bill_size_target(
+                            rec.get("symbol", ""), _finite(rec.get("quantity", 0), 0.0)),
+                    )
+                if bill_updates:
+                    self.sqlite_storage.update_trade_record(
+                        rec.get("id"), {"status": "closed", **bill_updates}
+                    )
+                    recovered += 1
+                    continue
+                # 幽灵持仓的 pnl 无法从本地数据准确核算（entry/quantity 可能陈旧、量纲也可能不一致），
+                # 显式置 pnl=0/fees=0（而非 NULL），交由 PnLReconciler 用 OKX 平仓账单的权威 pnl 精确对账，
+                # 避免用 mark_price 估算出假数据（历史事故：单笔被算成 +71% 或真实亏损 3.7 倍）。
+                self.sqlite_storage.update_trade_record(rec.get("id"), {
+                    "status": "closed",
+                    "close_time": datetime.now().isoformat(),
+                    "exit_reason": "ghost_close",
+                    "pnl": 0.0,
+                    "fees": 0.0,
+                })
+                ghost_closed += 1
+        if recovered:
+            logger.info(f"Reconciliation: {recovered} ghost record(s) backfilled from close bills (O3)")
+        if ghost_closed > 0:
+            logger.info(f"Reconciliation: cleaned {ghost_closed} ghost positions")
+            # P1-11: 对账漂移事件化——幽灵持仓清理必须可观测（告警+可追溯），不能只写日志
+            if getattr(self, "_alert_manager", None) is not None:
+                try:
+                    await self._alert_manager.send_alert(
+                        "ghost_close",
+                        f"对账清理幽灵持仓 {ghost_closed} 个（本地 open 记录在交易所无对应持仓）",
+                        severity="WARNING",
+                        symbol="SYSTEM",
+                    )
+                except Exception as alert_err:
+                    logger.debug(f"ghost_close alert failed: {alert_err}")
+        return ghost_closed
+
+    async def _load_recent_close_bills(self, lower_dt: datetime) -> List[Any]:
+        """拉取近期平仓账单候选；120s 缓存 + earliest_ts 限窗，避免每轮全量分页。"""
+        now = datetime.now()
+        cache = getattr(self, "_ghost_bill_cache", None)
+        if cache and (now - cache[0]).total_seconds() < BILL_CACHE_TTL_SEC and cache[1] <= lower_dt:
+            return cache[2]
+        bills = await asyncio.to_thread(
+            self.okx_client.get_all_bills_paginated,
+            bill_type="2",
+            earliest_ts_ms=str(int(lower_dt.timestamp() * 1000)),
+            max_pages=BILL_MAX_PAGES,
+        )
+        candidates = build_bill_candidates(bills or [])
+        self._ghost_bill_cache = (now, lower_dt, candidates)
+        return candidates
+
+    async def _bill_size_target(self, symbol: str, quantity: float) -> Optional[float]:
+        """本条记录应认领的平仓账单张数上限（quantity 是币数、账单 sz 是张数）。
+
+        换算不出（instrument 缺失或数量为 0）返回 None，即不设上限、保持窗口内全收。
+        """
+        if quantity <= 0:
+            return None
+        rate = await asyncio.to_thread(contracts_per_coin, self.okx_client, symbol)
+        return quantity * rate if rate > 0 else None
+
+    def _match_ghost_bill(self, rec: Dict[str, Any], norm_side: str,
+                          candidates: Sequence[Any], consumed: set,
+                          consumed_persistent: set,
+                          target_sz: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        """匹配该 open 记录对应的真实平仓账单；命中返回回填字段（exit_reason=recovered_close）。
+
+        同时维护 consumed_persistent：以 (inst_id, dt, pnl, fee) 作为 bill 唯一键，
+        跨 reconcile 轮次防止同一笔 OKX 平仓账单被多条 open 记录重复回填。
+        """
+        if norm_side not in ("long", "short"):
+            return None
+        created = rec.get("create_time")
+        lower = (created - TIME_BUFFER) if isinstance(created, datetime) else None
+        # 过滤已被持久化消费的 bill（用唯一键 (inst_id, dt, pnl, fee)）
+        unique_keys: Dict[int, tuple] = {}
+        for idx, (inst_id, close_side, b_dt, b_pnl, b_fee, *_rest) in enumerate(candidates):
+            if idx in consumed:
+                continue
+            ukey = (inst_id, b_dt, b_pnl, b_fee)
+            if ukey in consumed_persistent:
+                continue
+            unique_keys[idx] = ukey
+        # 在剩余候选里匹配
+        filtered = [candidates[i] for i in unique_keys]
+        idxs, _reason = match_bills(filtered, set(), rec.get("symbol", ""), norm_side,
+                                    lower, datetime.now() + TIME_BUFFER, target_sz=target_sz)
+        if not idxs:
+            return None
+        # idxs 是 filtered 的索引，映射回 candidates 的原始索引
+        orig_indices = list(unique_keys.keys())
+        real_indices = [orig_indices[i] for i in idxs]
+        consumed.update(real_indices)
+        # 持久化消费标记
+        for ri in real_indices:
+            consumed_persistent.add(unique_keys[ri])
+        updates, total_pnl, _fee, _px, n_bills = build_updates(
+            {**rec, "exit_reason": "ghost_close"}, candidates, real_indices
+        )
+        logger.info(
+            f"Ghost close backfilled from bills: {rec.get('symbol')} "
+            f"{str(rec.get('id', ''))[:16]}... pnl={total_pnl:.4f} ({n_bills} bill(s))"
+        )
+        return updates

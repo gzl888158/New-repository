@@ -31,12 +31,17 @@ from ._cost_analysis import CostAnalysisMixin
 from ._deferred_tp_sl import DeferredTpSlMixin
 from ._dependency_setup import DependencySetupMixin
 from ._enums import PartialFillAction, RetryableError
+from ._close_qty_guard import CloseQtyGuardMixin
+from ._execution_quality_loop import ExecutionQualityLoopMixin
 from ._execution_stats import ExecutionStatsMixin
 from ._fill_gate import FillGateMixin
+from ._ghost_bill_backfill import GhostBillBackfillMixin
+from ._ghost_cleanup import GhostCleanupMixin
 from ._idempotency import IdempotencyMixin
 from ._order_persistence_mixin import OrderPersistenceMixin
 from ._order_placement import OrderPlacementMixin
 from ._order_tracking import OrderTrackingMixin
+from ._post_only_requote import PostOnlyRequoteMixin
 from ._partial_fill import PartialFillMixin
 from ._position_eviction import PositionEvictionMixin
 from ._post_order_ops import PostOrderOpsMixin
@@ -47,12 +52,17 @@ from ._tp_sl_management import TpSlManagementMixin
 
 
 class OrderExecutor(
+    CloseQtyGuardMixin,
+    ExecutionQualityLoopMixin,
     DependencySetupMixin,
     OrderPersistenceMixin,
     IdempotencyMixin,
     CapitalChecksMixin,
     PartialFillMixin,
     FillGateMixin,
+    GhostBillBackfillMixin,
+    GhostCleanupMixin,
+    PostOnlyRequoteMixin,
     ExecutionStatsMixin,
     PositionEvictionMixin,
     OrderPlacementMixin,
@@ -710,7 +720,7 @@ class OrderExecutor(
     async def _check_trade_cost(self, order_data: Dict[str, Any], symbol: str, side: str,
                                 price: float, quantity: float, leverage: int, pos_side: str,
                                 strategy_name: str, signal_type: str, direction: str,
-                                is_close_signal: bool, order_id: str):
+                                is_close_signal: bool, order_id: str, is_maker: bool = False):
         """开仓前成本分析（杜绝磨损型交易）；返回 (rejected, cost_breakdown)。"""
         if is_close_signal or not getattr(self, '_trade_cost_analyzer', None):
             return False, None
@@ -724,6 +734,7 @@ class OrderExecutor(
                 expected_profit_pct=expected_profit_pct,
                 expected_hold_hours=expected_hold_hours,
                 market_volatility=market_volatility,
+                is_maker=is_maker,
             )
             if not should_open:
                 logger.warning(f"TradeCostAnalyzer BLOCKED {symbol}: {cost_reason}")
@@ -1021,6 +1032,8 @@ class OrderExecutor(
                                   slippage_offset_applied: float):
         """下单成功后的记录/落盘：事件、幂等键、活跃订单、pending 落盘。"""
         logger.info(f"Order executed: {exchange_order_id}, {direction} {symbol} @ {price:.4f}")
+        if order_type == "post_only" and not is_close_signal:
+            self._note_exec_quality_attempt(exchange_order_id, strategy_name)
         self._reset_symbol_fail(symbol, strategy_name)
         if not is_close_signal:
             self._record_open_accepted(strategy_name)
@@ -1144,28 +1157,9 @@ class OrderExecutor(
                     exchange_order_id, slippage_offset_applied,
                 )
 
+                # Stage 4: PostTrade — 成交解析/回填/条件单/后置操作
                 try:
-                    await self._record_post_submit_bookkeeping(
-                        symbol, strategy_name, quantity, price, leverage, order_id, exchange_order_id
-                    )
-
-                    fill_px, fill_sz, order_state = await self._resolve_fill_info(
-                        order_data, result, order_type, symbol, exchange_order_id
-                    )
-
-                    is_limit_unfilled = await self._backfill_fill_from_positions(
-                        order_data, symbol, pos_side, order_type, fill_sz, fill_px, is_close_signal
-                    )
-
-                    defer_conditional = is_limit_unfilled
-                    if defer_conditional and str(order_state).lower() not in ("canceled", "cancelled"):
-                        self._defer_conditional(exchange_order_id, order_data, symbol, prefetched_ticker)
-
-                    await self._run_post_order_operations(
-                        order_data, exchange_order_id, is_close_signal, symbol, strategy_name,
-                        direction, order_type, signal_type, quantity, price, leverage,
-                        fill_px, prefetched_ticker, defer_conditional,
-                    )
+                    await self._run_post_trade(order_data, ctx, result, exchange_order_id)
                 except Exception as post_block_err:
                     logger.error(f"Post-execution block failed for {symbol}: {post_block_err}")
             else:
@@ -1209,6 +1203,44 @@ class OrderExecutor(
 
         except Exception as e:
             await self._handle_execution_exception(order_data, symbol, strategy_name, order_id, e)
+
+    async def _run_post_trade(self, order_data: Dict[str, Any], ctx: Dict[str, Any],
+                              result, exchange_order_id: str) -> None:
+        """Stage 4: PostTrade — 成交解析、持仓回填、条件单延迟、后置操作。"""
+        symbol = ctx["symbol"]
+        direction = ctx["direction"]
+        price = ctx["price"]
+        quantity = ctx["quantity"]
+        leverage = ctx["leverage"]
+        strategy_name = ctx["strategy_name"]
+        signal_type = ctx["signal_type"]
+        order_id = ctx["order_id"]
+        is_close_signal = ctx["is_close_signal"]
+        pos_side = ctx["pos_side"]
+        order_type = ctx["order_type"]
+        prefetched_ticker = ctx["prefetched_ticker"]
+
+        await self._record_post_submit_bookkeeping(
+            symbol, strategy_name, quantity, price, leverage, order_id, exchange_order_id
+        )
+
+        fill_px, fill_sz, order_state = await self._resolve_fill_info(
+            order_data, result, order_type, symbol, exchange_order_id
+        )
+
+        is_limit_unfilled = await self._backfill_fill_from_positions(
+            order_data, symbol, pos_side, order_type, fill_sz, fill_px, is_close_signal
+        )
+
+        defer_conditional = is_limit_unfilled
+        if defer_conditional and str(order_state).lower() not in ("canceled", "cancelled"):
+            self._defer_conditional(exchange_order_id, order_data, symbol, prefetched_ticker)
+
+        await self._run_post_order_operations(
+            order_data, exchange_order_id, is_close_signal, symbol, strategy_name,
+            direction, order_type, signal_type, quantity, price, leverage,
+            fill_px, prefetched_ticker, defer_conditional,
+        )
 
     async def _resolve_fill_info(self, order_data: Dict[str, Any], result, order_type: str,
                                  symbol: str, exchange_order_id: str) -> Tuple[float, float, str]:
@@ -1384,6 +1416,8 @@ class OrderExecutor(
         """post_only 被拒时按 maker 纪律放弃或降级 limit 重试；返回 True 已处理。"""
         if order_type != "post_only" or error_code not in ("51008", "51279", "51121"):
             return False
+        if not order_data.get("reduce_only", False):
+            self._note_exec_quality_reject(order_data.get("strategy_name", ""), f"post_only_reject_{error_code}")
         if order_data.get("_maker_only"):
             logger.info(
                 f"MakerOnly: {symbol} {side} post_only 被拒(error={error_code})，"
@@ -1958,6 +1992,21 @@ class OrderExecutor(
             is_close_signal = any(st in sig_type_lower for st in close_signal_types)
         fields["is_close_signal"] = is_close_signal
 
+        # P0：平仓数量按交易所实际剩余裁剪，避免超量拒单 / 平不完留残仓
+        if is_close_signal and fields["quantity"] > 0:
+            fields["quantity"] = await self._cap_close_qty_to_exchange(
+                fields["symbol"], order_data.get("pos_side", ""), fields["quantity"]
+            )
+            if fields["quantity"] <= 0:
+                logger.info(
+                    f"Close signal skipped: no exchange position {fields['symbol']} "
+                    f"({fields['signal_type']})"
+                )
+                if fields["order_id"]:
+                    await self._order_queue.update_order_status(fields["order_id"], "filled")
+                    await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.FILLED)
+                return None
+
         if not is_close_signal and self._is_symbol_blocked(fields["symbol"], fields["strategy_name"]):
             logger.debug(
                 f"Symbol {fields['symbol']} strategy {fields['strategy_name']} in backoff period, "
@@ -1973,7 +2022,11 @@ class OrderExecutor(
         await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.EXECUTING, OrderPhase.PLACEMENT)
         return fields
 
-    async def _prepare_order(self, order_data: Dict[str, Any], fields: Dict[str, Any]):
+    async def _run_pretrade_checks(self, order_data: Dict[str, Any], fields: Dict[str, Any]):
+        """Stage 1a: PreTradeChecks（风控前）— 方向/行情/价格/数量/保证金/持仓校验。
+
+        返回 partial_ctx dict 或 None（已拒绝）。partial_ctx 携带风控闸门与后置校验所需的全部字段。
+        """
         symbol = fields["symbol"]
         direction = fields["direction"]
         price = fields["price"]
@@ -1991,13 +2044,13 @@ class OrderExecutor(
             order_data, symbol, direction, leverage, order_id, is_close_signal
         )
         if rejected:
-            return
+            return None
 
         rejected, order_type, prefetched_ticker, current_price = await self._determine_market_data(
             order_data, symbol, price, signal_type, strategy_name, order_id, is_close_signal
         )
         if rejected:
-            return
+            return None
 
         price, slippage_offset_applied = self._adjust_order_price(
             symbol, direction, signal_type, order_type, price, current_price, prefetched_ticker
@@ -2008,7 +2061,7 @@ class OrderExecutor(
         ):
             if order_id:
                 await self._order_queue.update_order_status(order_id, "failed")
-            return
+            return None
 
         # 归一化下单方向/持仓方向（兼容 long/short 与 buy/sell，平仓反推 pos_side）
         side, pos_side = self._normalize_direction_and_side(order_data, direction, is_close_signal)
@@ -2030,11 +2083,11 @@ class OrderExecutor(
                 order_data, symbol, quantity, price, leverage, strategy_name, order_id
             )
             if rejected:
-                return
+                return None
 
             # P2: 开仓前动态波动过滤 - 复用预取 ticker
             if await self._check_no_trade_volatility(order_data, symbol, strategy_name, signal_type, prefetched_ticker, order_id):
-                return
+                return None
 
             # 开仓前重复持仓检查：使用并行查询结果
             if "grid" not in strategy_name.lower():
@@ -2049,7 +2102,7 @@ class OrderExecutor(
                     )
                     if order_id:
                         await self._order_queue.update_order_status(order_id, "failed")
-                    return
+                    return None
                 if opposite_conflict:
                     opp_dir = DirectionUnifier.opposite(pos_side)
                     logger.warning(
@@ -2058,31 +2111,64 @@ class OrderExecutor(
                     )
                     if order_id:
                         await self._order_queue.update_order_status(order_id, "failed")
-                    return
+                    return None
 
             # 开仓前最大并发持仓数检查：复用并行查询结果
             if await self._enforce_concurrent_limit(
                 order_data, exchange_positions, symbol, strategy_name, signal_type, order_id
             ):
-                return
+                return None
 
-        # ============ 风控前置串行闸门（下单前最后一道校验，不可绕过）============
-        # 所有下单动作（含止损/减仓/平仓/条件单）在调用 place_order 前必须过 RiskGate
-        # 平仓/减仓信号走 is_close=True 跳过 L1 保证金检查，但保留 L4/L5 全局风控
-        # S-await: close 信号在风控超时/异常/误拒时 fail-open，止损不可被风控挂起阻塞
-        if await self._run_risk_gate(
-            order_data, symbol, strategy_name, signal_type, direction, price, quantity,
-            leverage, is_close_signal, order_id
-        ):
-            return
+        return {
+            "symbol": symbol, "direction": direction, "price": price, "quantity": quantity,
+            "leverage": leverage, "strategy_name": strategy_name, "signal_type": signal_type,
+            "order_id": order_id, "is_close_signal": is_close_signal,
+            "pos_side": pos_side, "side": side, "order_type": order_type,
+            "prefetched_ticker": prefetched_ticker, "pos_side_for_leverage": pos_side_for_leverage,
+            "slippage_offset_applied": slippage_offset_applied,
+        }
 
-        # P0: 开仓前成本分析 - 杜绝磨损型交易
+    async def _run_risk_adjudication(self, order_data: Dict[str, Any], ctx: Dict[str, Any]) -> bool:
+        """Stage 2: RiskAdjudication — 风控闸门（不可绕过）。
+
+        quantity 以风控前口径校验（agent/auditor 缩减发生在风控后），保持原行为不变。
+        返回 True 表示已拒绝（调用方应终止）。
+        """
+        return await self._run_risk_gate(
+            order_data, ctx["symbol"], ctx["strategy_name"], ctx["signal_type"],
+            ctx["direction"], ctx["price"], ctx["quantity"], ctx["leverage"],
+            ctx["is_close_signal"], ctx["order_id"],
+        )
+
+    async def _run_post_risk_prechecks(self, order_data: Dict[str, Any], ctx: Dict[str, Any]):
+        """Stage 1b: PreTradeChecks（风控后）— 成本/智能体/审计/余额/clOrdId/指纹/复检。
+
+        返回最终 ctx dict、None（已拒绝）或 "placed"（等位挂单已处理）。
+        """
+        symbol = ctx["symbol"]
+        direction = ctx["direction"]
+        price = ctx["price"]
+        quantity = ctx["quantity"]
+        leverage = ctx["leverage"]
+        strategy_name = ctx["strategy_name"]
+        signal_type = ctx["signal_type"]
+        order_id = ctx["order_id"]
+        is_close_signal = ctx["is_close_signal"]
+        pos_side = ctx["pos_side"]
+        side = ctx["side"]
+        order_type = ctx["order_type"]
+        prefetched_ticker = ctx["prefetched_ticker"]
+        pos_side_for_leverage = ctx["pos_side_for_leverage"]
+        slippage_offset_applied = ctx["slippage_offset_applied"]
+
+        # P0: 开仓前成本分析 - 杜绝磨损型交易（O1: 传已解析 order_type，maker/taker 费率口径区分）
         cost_rejected, cost_breakdown = await self._check_trade_cost(
             order_data, symbol, side, price, quantity, leverage, pos_side,
             strategy_name, signal_type, direction, is_close_signal, order_id,
+            is_maker="post" in str(order_type or "").lower(),
         )
         if cost_rejected:
-            return
+            return None
 
         # P0: 开仓前智能体审核 - 多维度判断
         agent_rejected, quantity = await self._run_intelligent_agent_audit(
@@ -2090,7 +2176,7 @@ class OrderExecutor(
             is_close_signal, order_id,
         )
         if agent_rejected:
-            return
+            return None
 
         # P0: 开仓前交易审核 - 全链路成本/风险/信号质量审核
         auditor_rejected, quantity = await self._run_trade_auditor(
@@ -2098,13 +2184,13 @@ class OrderExecutor(
             leverage, is_close_signal, order_id, cost_breakdown,
         )
         if auditor_rejected:
-            return
+            return None
 
         # 开仓前确保交易账户余额充足（从资金账户划转）
         if await self._ensure_balance_and_diag(
             order_data, symbol, quantity, price, leverage, order_id, is_close_signal
         ):
-            return
+            return None
 
         clordid = ""
         if self._idempotency_enabled:
@@ -2112,7 +2198,7 @@ class OrderExecutor(
                 order_data, strategy_name, symbol, side, signal_type, quantity, order_id
             )
             if should_return:
-                return
+                return None
 
         with self._stats_lock:
             self._execution_stats["total_orders"] += 1
@@ -2123,7 +2209,7 @@ class OrderExecutor(
                 order_data, symbol, pos_side, side, strategy_name, signal_type, order_id
             )
             if rejected:
-                return
+                return None
 
         # 等位挂单分档（文档 5.3）：post_only + pending_price>0 时，将仓位拆分为多档 maker 挂单
         # 在支撑/压力位附近逐档加深等回踩/反弹，避免单笔全量追行情。
@@ -2173,7 +2259,7 @@ class OrderExecutor(
                 order_data, symbol, price, quantity, strategy_name, order_id
             )
             if quantity is None:
-                return
+                return None
 
         return {
             "symbol": symbol, "direction": direction, "price": price, "quantity": quantity,
@@ -2185,11 +2271,21 @@ class OrderExecutor(
         }
 
     async def _execute_order_impl(self, order_data: Dict[str, Any]):
+        # Stage 0: Gatekeeping（令牌桶/熔断/退避/生命周期）
         fields = await self._prelude(order_data)
         if fields is None:
             return
-        ctx = await self._prepare_order(order_data, fields)
+        # Stage 1a: PreTradeChecks（风控前：方向/行情/价格/数量/保证金/持仓）
+        partial_ctx = await self._run_pretrade_checks(order_data, fields)
+        if partial_ctx is None:
+            return
+        # Stage 2: RiskAdjudication（风控闸门——不可绕过；quantity 以风控前口径校验）
+        if await self._run_risk_adjudication(order_data, partial_ctx):
+            return
+        # Stage 1b: PreTradeChecks（风控后：成本/智能体/审计/余额/clOrdId/指纹/复检）
+        ctx = await self._run_post_risk_prechecks(order_data, partial_ctx)
         if ctx is None or ctx == "placed":
             return
+        # Stage 3+4: OrderSubmission + PostTrade
         await self._submit_and_finalize(order_data, ctx)
 

@@ -14,6 +14,9 @@ Original monolithic file (7,619 lines) split into focused mixin modules:
   _tp_sl_management.py      — adaptive TP/SL computation and placement
   _post_order_ops.py        — post-order operations, emergency stop loss
   _cost_analysis.py         — expected profit/hold, volatility, cost classification
+  _ghost_cleanup.py         — ghost position cleanup (O2 live-order guard)
+  _ghost_bill_backfill.py   — ghost close bill backfill (O3 real pnl first)
+  _post_only_requote.py     — post_only instant-cancel re-place (O4a)
   _stoploss_reconcile.py    — stop loss state reconciliation
   _reconciliation.py        — retry, reconciliation loops, manual override
   _order_tracking.py        — entry price cache, active order tracking

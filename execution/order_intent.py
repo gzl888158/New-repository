@@ -43,7 +43,7 @@ class OrderIntentGuard:
         if self._db is None:
             return
         try:
-            self._db.execute("DELETE FROM order_intents WHERE created_at<?", (time.time() - ttl_sec,))
+            self._db.execute("DELETE FROM order_intents WHERE created_at<=?", (time.time() - ttl_sec,))
             self._db.commit()
         except Exception as e:
             logger.error(f"OrderIntentGuard purge failed: {e}")

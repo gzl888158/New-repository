@@ -325,7 +325,7 @@ class MiniBacktester:
             logger.warning(f"Strategy {strategy_id} is CRITICAL: {freeze_reason}")
             # P2-12: 冻结审计留痕
             try:
-                from core.strategy_audit import get_strategy_audit_logger
+                from kernel.strategy_audit import get_strategy_audit_logger
                 get_strategy_audit_logger().log("freeze", strategy_id, reason=freeze_reason)
             except Exception as e:
                 logger.debug(f"MiniBacktester freeze audit error: {e}")

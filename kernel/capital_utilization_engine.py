@@ -189,6 +189,8 @@ class CapitalUtilizationEngine:
     FORCE_REBALANCE_MIN_UTILIZATION = 0.10
     # 已用保证金低于此值（USDT）时效率分母无意义，返回中性值避免被 PnL 放大成异常值
     MIN_EFFICIENCY_MARGIN = 1.0
+    # 效率判定所需的最小非零盈亏样本笔数：样本不足时效率值不可信，不得据此强制再平衡
+    MIN_EFFICIENCY_SAMPLES = 3
 
     def __init__(self, config: Dict[str, Any] = None):
         self._config = config or {}

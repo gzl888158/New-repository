@@ -31,8 +31,8 @@ from typing import Dict, List, Tuple
 # 生产包目录（tests/scripts/examples/alembic/backups 不计入生产口径）
 PRODUCTION_DIRS = [
     "analysis", "app", "backtest", "configs", "core", "data", "decision", "eval",
-    "execution", "kernel", "live", "market_data", "monitoring", "review", "risk",
-    "sandbox", "services", "strategies", "utils",
+    "execution", "kernel", "live", "market_data", "monitoring", "orchestration",
+    "review", "risk", "sandbox", "services", "strategies", "utils",
 ]
 # 根目录生产入口（下划线前缀的临时探查脚本自动排除）
 ROOT_ENTRY_GLOB = "*.py"

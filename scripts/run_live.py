@@ -5,7 +5,7 @@ import os
 from loguru import logger
 
 from core.okx_client import OKXClient
-from core.scheduler import TradingScheduler
+from orchestration.scheduler import TradingScheduler
 from configs.settings import load_config
 from main import setup_logging
 

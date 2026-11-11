@@ -288,12 +288,12 @@ def backfill_pnl_and_fill_px_from_trades(conn, dry_run, time_window_sec=120):
 
 
 def _fetch_close_bills():
-    """拉取 OKX 平仓账单（pnl != 0 且 subType 为平多/平空）。
+    """拉取 OKX 平仓账单（pnl != 0 且被平方向可判定）。
 
-    OKX 账单 type=2 的交易用 subType 区分方向：
-      5/9/11  → 平多（close long）
-      6/10/12 → 平空（close short）
-    返回 [(symbol, side, dt, pnl, fee, fill_px), ...]，side 为 'long'/'short'。
+    方向判定统一走 kernel.pnl_bill_matching.resolve_close_side：该账户 type=2 账单实测
+    不下发 side/posSide，若只按 5/9/11、6/10/12 白名单筛 subType，会把全部平仓账单误判为
+    非平仓（实测 143/143 命中 0），导致本步骤历史上从未回填成功过一条。
+    返回 [(symbol, side, dt, pnl, fee, px), ...]，side 为 'long'/'short'（被平方向）。
     """
     import base64
     import hashlib
@@ -302,8 +302,7 @@ def _fetch_close_bills():
     import requests
     from dotenv import load_dotenv
 
-    CLOSE_LONG_SUBTYPES = {5, 9, 11}
-    CLOSE_SHORT_SUBTYPES = {6, 10, 12}
+    from kernel.pnl_bill_matching import resolve_close_side
 
     load_dotenv()
     api_key = os.getenv("OKX_API_KEY")
@@ -343,13 +342,9 @@ def _fetch_close_bills():
             pnl = float(b.get("pnl", "0") or 0)
             if pnl == 0:
                 continue
-            subtype = int(b.get("subType", "0") or 0)
-            if subtype in CLOSE_LONG_SUBTYPES:
-                side = "long"
-            elif subtype in CLOSE_SHORT_SUBTYPES:
-                side = "short"
-            else:
-                continue  # 开仓或非平仓账单，跳过
+            side = resolve_close_side(b, pnl)
+            if side is None:
+                continue  # 方向不明（非平仓账单），跳过
             ts = b.get("ts", "")
             dt = datetime.fromtimestamp(int(ts) / 1000) if ts else None
             if not dt:
@@ -362,6 +357,62 @@ def _fetch_close_bills():
         if len(page) < 100:
             break
     return result
+
+
+def backfill_slippage_from_prices(conn, dry_run):
+    """回填历史 slippage_cost：用本地已知的期望价与成交价差 × 数量核算。
+
+    P0-2 修复前，所有平仓写入路径都未落 slippage_cost，导致成本分析、
+    fill_quality、以及滑点击破告警全部看到 0——真实成本被吞进 taker 手续费
+    与点差残差里，掩盖了策略毛收益 vs 净收益的差距。
+
+    口径：slippage_cost = |filled_price − price| × quantity，与
+    execution/order_executor/_order_tracking.py 平仓写入、kernel/pnl_bill_matching.build_updates
+    完全一致。price 是下单期望价（maker 挂单价或市价基准），filled_price 是交易所回执成交均价。
+
+    仅处理 slippage_cost 缺失（NULL 或 0）且三个价格/数量字段齐全的 closed 记录；
+    ghost_close 若已在第 4/5 步补到 filled_price，此处也能一并核算。
+    """
+    rows = conn.execute(
+        "SELECT id, price, filled_price, quantity FROM trade_records "
+        "WHERE status='closed' AND (slippage_cost IS NULL OR slippage_cost=0) "
+        "AND price IS NOT NULL AND price>0 AND filled_price IS NOT NULL AND filled_price>0 "
+        "AND quantity IS NOT NULL AND quantity>0"
+    ).fetchall()
+    updates = []
+    for rec_id, price, filled_price, quantity in rows:
+        try:
+            slip = abs(float(filled_price) - float(price)) * float(quantity)
+        except (TypeError, ValueError):
+            continue
+        if slip <= 0:
+            continue
+        updates.append((slip, rec_id))
+    if not dry_run:
+        conn.executemany("UPDATE trade_records SET slippage_cost=? WHERE id=?", updates)
+    return {"candidates": len(rows), "written": len(updates)}
+
+
+def backfill_slippage_into_trades(conn, dry_run):
+    """把 trade_records 已回填的 slippage_cost 汇总回写到 trades（journal 权威账本）。
+
+    trades.slippage_cost 历史上由 TradeCostAnalyzer 单独计算，个别早期条目或
+    journal 未接入成本分析的路径可能仍为 0。以 (symbol, direction, exit_time)
+    匹配 trade_records 的最新 slippage_cost，仅当 trades 侧为 0/NULL 时回写，
+    不覆盖 journal 自己算出的更精确值。
+    """
+    rows = conn.execute(
+        "SELECT t.trade_id, r.slippage_cost FROM trades t "
+        "JOIN trade_records r ON r.symbol=t.symbol AND LOWER(r.side)=LOWER(t.direction) "
+        "WHERE (t.slippage_cost IS NULL OR t.slippage_cost=0) "
+        "AND r.status='closed' AND r.slippage_cost IS NOT NULL AND r.slippage_cost>0 "
+        "AND r.close_time IS NOT NULL AND t.exit_time IS NOT NULL "
+        "AND SUBSTR(REPLACE(r.close_time,'T',' '),1,16) = SUBSTR(REPLACE(t.exit_time,'T',' '),1,16)"
+    ).fetchall()
+    updates = [(slip, trade_id) for trade_id, slip in rows if trade_id]
+    if not dry_run and updates:
+        conn.executemany("UPDATE trades SET slippage_cost=? WHERE trade_id=?", updates)
+    return {"written": len(updates)}
 
 
 def main():
@@ -412,6 +463,16 @@ def main():
     #    确保「回填出 pnl 的 ghost_close」也被一并进行 recovered_close 重标）
     r6 = relabel_ghost_close_with_pnl(conn, args.dry_run)
     print(f"[6] ghost_close+pnl≠0 → recovered_close 重标: {r6['count']} 条")
+
+    # 7. slippage_cost 回填（P0-2 遗留）：必须在第 4/5 步 filled_price 补齐之后，
+    #    否则 filled_price=0 的记录会被跳过，导致成本仍被吞入残差。
+    r7 = backfill_slippage_from_prices(conn, args.dry_run)
+    print(f"[7] slippage_cost 回填（|filled_price-price|×qty）: 候选 {r7['candidates']}, 写入 {r7['written']}")
+
+    # 8. 把 trade_records 的 slippage 回灌到 trades（journal 权威账本），
+    #    使 get_authoritative_realized_pnl 的姊妹指标——成本汇总——口径一致。
+    r8 = backfill_slippage_into_trades(conn, args.dry_run)
+    print(f"[8] slippage_cost 回灌 trades: 写入 {r8['written']}")
 
     if args.dry_run:
         print("\n[dry-run] 未写库。确认无误后加 --apply 执行。")

@@ -33,7 +33,7 @@ jobs:
       - name: Syntax gate (compileall)
         run: >
           python -m compileall -q
-          analysis app backtest configs core data decision eval execution
+          analysis app backtest configs core dashboard data decision eval execution
           live monitoring review risk sandbox services strategies utils
           main.py dashboard_api.py start.py stop.py run_live.py run_local.py
           health_check.py watchdog.py
@@ -46,6 +46,9 @@ jobs:
 
       - name: Dependency direction guard (反向依赖冻结)
         run: python scripts/dependency_guard.py
+
+      - name: Architecture coupling guard (fan-in/out + 包级环)
+        run: python scripts/architecture_metrics.py
 
       - name: Unit tests + coverage
         run: >

@@ -66,7 +66,7 @@ execution:
   slippage_tolerance: 0.004
   orphan_position_auto_close: true
   orphan_stop_loss_enabled: true
-  orphan_stop_loss_pct: 0.02
+  orphan_stop_loss_pct: 0.01  # 原 0.02：幽灵持仓止损收紧，orphan 本就是异常状态
   orphan_take_profit_pct: 0.04
   orphan_stop_loss_failure_auto_close: true
   no_trade_volatility_threshold: 0.1
@@ -404,6 +404,9 @@ strategies:
     enabled: auto
     # ghost_close 专项 Phase 4：成交回执驱动仓位写入（近一日 56 笔 ghost_close×pnl=0 污染绩效统计）
     use_fill_driven_position: true
+    # ghost_close 根因修复：关闭 grid 强制 post_only。行情穿越时 OKX 直接拒单(51279)→DB 写 open → reconcile 判 ghost_close。
+    # 改用 limit 允许变 taker 成交，消除账本漂移（maker 费率差 0.03% < ghost_close 累计亏损 40 USDT）。
+    entry_post_only: false
     grid_count_min: 2
     grid_count_max: 3
     martingale_layers: 0
@@ -414,23 +417,26 @@ strategies:
     atr_multiplier: 0.8
     volume_profile_period: 30
     price_update_interval_ms: 20
-    stop_loss_pct: 0.02
+    stop_loss_pct: 0.015  # 原 0.02：grid WinRate 17% 说明止损太远，缩小让亏损受控
     trailing_stop_enabled: true
-    trailing_stop_pct: 0.025
-    breakeven_trigger_pct: 0.025
-    breakeven_stop_pct: 0.005
+    trailing_stop_pct: 0.010  # 原 0.025：grid 震荡市 peak 仅 ~1.6%，2.5% trailing 在 -0.9% 位置完全无意义；缩到 1.0% 让 trailing 能保护 TP1 落袋后的剩余仓位
+    breakeven_trigger_pct: 0.012  # 原 0.025：TP1 在 1.6% 就落袋了，breakeven 要等 2.5% 永远轮不到；缩到 1.2% 让 breakeven 在 TP1 之前就能触发
+    breakeven_stop_pct: 0.003  # 原 0.005：保本从 +0.5% 收紧到 +0.3%
     min_signal_quality: 0.45
     extreme_volatility_pause_minutes: 5
     max_stop_loss_pct: 0.035
     min_signal_interval: 30
     signal_cooldown: 10.0
     take_profit_enabled: true
-    tp1_ratio: 0.4
-    tp1_pct: 4.0
-    tp2_ratio: 0.5
-    tp2_pct: 8.0
+    # ⚠️ 两套独立 TP 系统，配置只影响 EnhancedStopLoss 本地路径（OKX 条件单是硬编码 0.6 距离 + 40% 仓位）：
+    #   OKX 条件单 staged TP: TP1=60%目标×40%仓, TP2=100%×50%, TP3=150%×10% (hardcoded in conditional_order_manager.py)
+    #   EnhancedStopLoss 本地 TP: 用 fraction 值（0~1），此前写 4.0 是错的——被当成 400% 目标距离永远不触发
+    tp1_ratio: 0.5  # 原 0.4：EnhancedStopLoss TP1 仓位比例
+    tp1_pct: 0.5  # EnhancedStopLoss fraction of target distance (0~1)；OKX 条件单硬编码 0.6 不受此影响
+    tp2_ratio: 0.4  # 原 0.5：EnhancedStopLoss TP2 仓位比例
+    tp2_pct: 0.85  # EnhancedStopLoss fraction；OKX 条件单硬编码 1.0 不受此影响
     tp3_ratio: 0.1
-    tp3_trailing_pct: 0.03
+    tp3_trailing_pct: 0.015  # 原 0.03：EnhancedStopLoss TP3 trailing 收紧
     time_exit_enabled: true
     max_hold_hours: 72.0
     time_exit_partial_pct: 0.5
@@ -444,7 +450,7 @@ strategies:
     coin_health_max_errors: 5
     coin_health_degraded_score: 0.6
     coin_auto_pause_on_error: true
-    take_profit_pct: 0.03
+    take_profit_pct: 0.04  # 原 0.03：缩小 SL 后同步拉 TP，维持 RR 2.7
     tp1_fraction: 0.5
     tp2_fraction: 1.0
     trend_confirmation_mode: regime_aware
@@ -453,7 +459,6 @@ strategies:
     minute_rebound_window: 15
     minute_rebound_threshold: 0.012
     locked_params:
-    - min_signal_quality
     - stop_loss_pct
     max_grid_spacing: 0.08
     min_grid_spacing: 0.003
@@ -471,7 +476,7 @@ strategies:
     min_drop: 0.008
     min_rise: 0.008
     price_deviation: 0.003
-    max_hold_minutes: 41
+    max_hold_minutes: 30  # 原 41：剥头皮持仓越久越易被 regime 翻转吃掉利润
     profit_target_min: 0.015
     profit_target_max: 0.03
     stop_loss: 0.002
@@ -497,6 +502,12 @@ strategies:
     profit_protection_max_drawdown: 0.4
     adaptive_enabled: true
     min_signal_quality: 0.35
+    # O5: 方向偏置（EMA20/EMA50 1H 强趋势时顺势放宽/逆势加严，对称化）
+    directional_bias_enabled: true
+    directional_bias_strength: 0.015
+    directional_bias_penalty: 0.10  # 强上涨时做空溢价上调（抑制逆势空单秒撤）
+    directional_bias_relief: 0.03   # 强上涨时买侧门槛放宽
+    buy_threshold_floor: 0.30       # 买侧放宽下限保护
     market_state_lookback: 20
     max_positions: 4
     position_sizing_mode: conservative
@@ -516,7 +527,9 @@ strategies:
     vol_stop_partial_pct: 0.5
     volatility_lockout_minutes: 15
     slippage_filter_enabled: true
-    max_slippage_ratio: 0.5
+    # 放宽禁用阈值 0.5→0.75：67% 滑点占比（tier3 0.2% vs tp1 0.3%）不再直接禁单，
+    # 改为按 high_slippage_downgrade_ratio 降权减仓，避免 scalping 长期零成交。
+    max_slippage_ratio: 0.75
     high_slippage_downgrade_ratio: 0.3
     high_slippage_downgrade_factor: 0.5
     symbol_slippage_overrides:
@@ -660,6 +673,8 @@ strategies:
     adx_vol_high: 30
     adx_vol_low: 20
     adx_vol_normal: 25
+    atr_sl_multiplier: 2.0
+    atr_tp_multiplier: 2.5
     chandelier_atr_period: 22
     chandelier_exit_enabled: true
     chandelier_multiplier_base: 3.0
@@ -683,7 +698,10 @@ strategies:
     max_position_usdt: 15
     pending_ttl_seconds: 15
   ema_trend:
-    enabled: false
+    # 快频 trend（15m bar, 60s 循环），与 donchian 日线级趋势形成多周期组合。
+    # 此前 disabled 导致 regime 判 range_bound 后 trend 零信号。
+    # 开启后 donchian 继续作为长线趋势过滤器，ema_trend 响应短期趋势启动。
+    enabled: true
     timeframe: 15m
     ema_fast: 9
     ema_slow: 21
@@ -694,13 +712,16 @@ strategies:
     leverage: 5
     max_concurrent_positions: 2
     capital_allocation: 0.1
+    max_position_usdt: 15
     max_stop_loss_pct: 0.02
     take_profit_pct: 0.04
     loop_interval_seconds: 60
   donchian_breakout:
     enabled: true
     timeframe: 1D
-    donchian_period: 70
+    # 收窄 breakout 周期 70→30：日线级 Donchian 通道在小币/震荡市 70 太宽（全年只几次触发），
+    # 30 让 trend 更灵敏地捕捉中期趋势反转，避免与 range_bound regime 长期矛盾。
+    donchian_period: 30
     atr_sl_multiplier: 3.0
     atr_tp_multiplier: 8.0
     atr_pct_threshold: 0.002
@@ -708,6 +729,7 @@ strategies:
     leverage: 5
     max_concurrent_positions: 1
     capital_allocation: 0.1
+    max_position_usdt: 15
     max_stop_loss_pct: 0.02
     take_profit_pct: 0.04
     loop_interval_seconds: 3600
@@ -1010,22 +1032,30 @@ freeze_policy:
   positive_return_min_profit_factor: 2.0
   positive_return_min_trade_count: 10
 focused_allocation:
+  # 聚焦保持开启，但由 regime/实际信号驱动选策略（auto），避免此前锁定 trend
+  # 与 range_bound 行情（P32 要求 GRID+SCALP）冲突导致零成交。
+  # auto 下若某策略持续出现 slippage_cost_reversal，会由
+  # CapitalAdaptiveAllocator._rotate_slippage_blocked_strategy 自动轮换。
   enabled: true
   nano_equity_threshold: 500.0
   focus_strategy: auto
   focus_symbol: auto
   strategy_priority:
+  - ema_trend
+  - trend
   - grid
   - scalping
-  - trend
   - arbitrage
   symbol_priority:
-  - ARB
+  - ETH
+  - BTC
   - XRP
   - SUI
-  - ETH
+  - ARB
   single_position: false
   focus_cache_ttl_sec: 60
+  # 让聚焦标的跟随「实际有可开信号」的候选，避免焦点死锁在无法产出信号的
+  # 策略+币种组合上（如 grid+XRP 在强趋势下 sell 全被拒 → 零开单）。
   focus_switch_unproductive_sec: 900.0
 symbol_allocation:
   max_symbol_weight: 0.15
@@ -1207,21 +1237,26 @@ reversal_take_profit:
   price_precision: 4
 trailing_take_profit:
   enabled: true
-  activation_pct: 0.02
-  trailing_distance_pct: 0.012
+  activation_pct: 0.008
+  trailing_distance_pct: 0.005
   check_interval: 5
-  cooldown_seconds: 120
+  cooldown_seconds: 60
   min_notional_usd: 1.0
 profit_lock:
   enabled: true
-  breakeven_pct: 0.025
+  breakeven_pct: 0.005
   breakeven_exit_pct: 0.0
-  partial_pct: 0.015
+  partial_pct: 0.012
   partial_ratio: 0.5
-  trailing_distance_pct: 0.008
-  cooldown_seconds: 120
-  breakeven_retrace_partial_enabled: false
+  trailing_distance_pct: 0.004
+  cooldown_seconds: 60
+  breakeven_retrace_partial_enabled: true
   breakeven_retrace_partial_ratio: 0.4
+  # 盈利深化（让利润奔跑）：部分落袋后，价格继续沿有利方向推进时放宽追踪距离
+  deepen_enabled: true
+  deepen_threshold_pct: 0.0025      # 有利推进 ≥0.25% 后开始放宽（必须低于 trailing_distance_pct，否则深化永不生效）
+  deepen_step_pct: 0.0035           # 每多推进 0.35%，追踪距离再放宽 1 倍步长
+  deepen_max_factor: 1.6            # 追踪距离最大放宽到 1.6x（0.4%→0.64%，给趋势空间但不放任回吐）
 adaptive_tp_sl:
   enabled: true
   base_sl_pct: 0.035
@@ -1825,6 +1860,9 @@ intelligent_agent:
   min_confidence_threshold: 0.35
   adaptive_confidence_cap: 0.5
   confidence_gate: 0.45
+  # 震荡/sideways 下 trend 的执行前置信度门（原硬编码 0.60，实际信号 0.51~0.57 全被拒）
+  # 下调到 0.55；仍低于 RegimeGate 的 range_bound 门（0.60，仅方向错配时触发）。
+  range_bound_trend_confidence_threshold: 0.55
   symbol_blacklist_min_trades: 20
   symbol_blacklist_small_account_loss_pct: 0.02
   symbol_blacklist_tier_hours:
@@ -1873,7 +1911,9 @@ market_data:
   max_kline_gap_intervals: 1.5
 regime_gate:
   range_bound_trend_allow_high_confidence: true
-  range_bound_trend_confidence_threshold: 0.6
+  # 与 intelligent_agent.range_bound_trend_confidence_threshold 对齐（0.55）
+  # 此前 0.60 导致 sideways 下 trend 真实 conf 0.51~0.57 全被 RegimeGate + Agent 双重拦截
+  range_bound_trend_confidence_threshold: 0.55
   trend_regime_mean_reversion_allow_with_trend: true
   trend_counter_direction_strength: 0.6
   reversal_probability_threshold: 0.5
@@ -1901,6 +1941,7 @@ market_regime:
   trend_mtf_weight: 0.4
   extreme_vol_threshold: 0.6
   vol_score_high_threshold_overrides:
+    ETH-USDT-SWAP: 0.012
     ARB-USDT-SWAP: 0.011
     SUI-USDT-SWAP: 0.0095
     XRP-USDT-SWAP: 0.007
@@ -2549,7 +2590,7 @@ agi_orchestrator:
     projection_adaptation_span: 0.2
     projection_min_mult: 0.5
     projection_max_mult: 1.5
-    fail_closed_loss_threshold: 0.05
+    fail_closed_loss_threshold: 0.10
     offensive_projection_loss_threshold: 0.0
     projection_unit_pnl: 1.0
     min_attribution_trades: 20

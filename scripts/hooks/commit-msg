@@ -1,0 +1,12 @@
+#!/bin/sh
+# 0-5 提交纪律：强制 Conventional Commits。
+# 由 `git config core.hooksPath scripts/hooks` 激活。
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null)
+if [ -x "$repo_root/.venv/Scripts/python.exe" ]; then
+    exec "$repo_root/.venv/Scripts/python.exe" "$repo_root/scripts/commit_msg_guard.py" "$1"
+elif command -v python >/dev/null 2>&1; then
+    exec python "$repo_root/scripts/commit_msg_guard.py" "$1"
+else
+    echo "[commit-msg-guard] 找不到 python，跳过校验" >&2
+    exit 0
+fi

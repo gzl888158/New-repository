@@ -168,7 +168,7 @@ async def run_compliance_check_only(config: dict):
     """仅运行合规检查"""
     logger.info("Running production compliance check...")
     
-    from core.paper_trading_bridge import PaperTradingBridge
+    from sandbox.paper_trading_bridge import PaperTradingBridge
     
     bridge = PaperTradingBridge(config)
     result = bridge.run_compliance_check()
@@ -258,7 +258,7 @@ async def main():
         return
     
     # 创建模拟盘桥接器
-    from core.paper_trading_bridge import PaperTradingBridge, get_paper_trading_bridge
+    from sandbox.paper_trading_bridge import PaperTradingBridge, get_paper_trading_bridge
     
     bridge = get_paper_trading_bridge(config)
     

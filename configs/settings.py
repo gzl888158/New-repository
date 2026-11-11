@@ -1226,7 +1226,7 @@ def _save_config_baseline(snapshot: Dict[str, Any], current: Optional[Dict[str, 
 def _run_config_consistency_guard(config: Dict[str, Any]) -> None:
     """运行配置一致性 + 防回归校验（不阻断加载，仅记录错误/告警）。"""
     try:
-        from core.config_consistency_guard import ConfigConsistencyGuard
+        from configs.config_consistency_guard import ConfigConsistencyGuard
 
         guard = ConfigConsistencyGuard()
         report = guard.check_consistency(config)

@@ -33,7 +33,7 @@ OKX 量化交易系统是一个多策略并行运行的自动化加密货币交�
                        │           └──────────┬───────┘
                        │                      │
            ┌───────────▼──────────────────────▼─────────────┐
-           │           core/scheduler (核心调度器)            │
+           │        orchestration/scheduler (核心调度器)      │
            │  ┌──────────────────────────────────────────┐  │
            │  │  Grid │ Trend │ Scalping │ Arbitrage     │  │
            │  │       │ Spot Grid │ Spot Martingale      │  │
@@ -78,14 +78,13 @@ OKX 量化交易系统是一个多策略并行运行的自动化加密货币交�
 | 模块 | 职责 | 关键文件 |
 |------|------|----------|
 | OKXClient | OKX REST/WebSocket 客户端，行情订阅、订单管理、账户查询 | `core/okx_client.py` |
-| TradingScheduler | 系统核心调度器，策略生命周期管理、信号路由、优先级仲裁（9 个 mixin 模块） | `core/scheduler/` |
+| TradingScheduler | 系统核心调度器，策略生命周期管理、信号路由、优先级仲裁（9 个 mixin 模块） | `orchestration/scheduler/` |
 | AccountManager | 账户资金管理，保证金追踪、仓位分配 | `core/account_manager.py` |
 | TradeJournal | 交易日志，记录所有交易并提供统计分析 | `core/trade_journal.py` |
 | IntelligentAgent | 智能代理，6 小时学习周期、策略自动暂停、参数热更新 | `core/intelligent_agent.py` |
 | RiskGate | 风控门禁，信号审计、黑名单检查、仓位限制 | `core/risk_gate.py` |
 | EventID | 全链路事件 ID 体系，日志脱敏 | `core/event_id.py` |
 | APIKeyManager | API 密钥加密存储、轮换、失效自检 | `core/api_key_manager.py` |
-| ConfigManager | 配置版本化、快照回滚、热更新 | `configs/config_manager.py` |
 | LocalOKXClient | 本地模拟 OKX 客户端，用于回测和测试 | `core/local_client.py` |
 | MiniBacktester | 策略上线前快速回测门禁 | `core/mini_backtester.py` |
 
@@ -170,8 +169,7 @@ OKX 量化交易系统是一个多策略并行运行的自动化加密货币交�
 
 | 模块 | 职责 |
 |------|------|
-| settings.py | Pydantic 配置校验，环境变量解析，多密钥池，跨字段一致性守卫 |
-| config_manager.py | 配置版本化、快照回滚、热更新（基础设施，生产路径使用 load_config()） |
+| settings.py | Pydantic 配置校验，环境变量解析，多密钥池，跨字段一致性守卫，`load_config()` 为唯一权威加载入口 |
 
 ### 3.10 自治协调器 (core/)
 

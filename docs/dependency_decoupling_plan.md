@@ -83,7 +83,15 @@ core/                    # 保留兼容 shim（re-export），外部 import 不�
 | kernel 2b（enterprise_sync/signal_flow_stats/unified_layer/domain_events） | ✅ 2026-10-26 | **26** |
 | kernel 2c（direction_unifier/enums/models/log_redactor/event_id） | ✅ 2026-10-26 | **2** |
 | profit_optimizer 下沉 kernel（消除 execution→risk） | ✅ 2026-10-26 | **0** |
-| 编排层迁出（可选：进一步消除 core→risk/execution 正向边） | 待做 | — |
+| 编排层迁出（`orchestration/`：scheduler + quant_agi_orchestrator） | ✅ 2026-10-30 | **0** |
+
+迁移结果（2026-10-30）：
+- `core/scheduler/`（11 文件）→ `orchestration/scheduler/`；`core/quant_agi_orchestrator/`（17 文件）→ `orchestration/quant_agi_orchestrator/`；
+- 全仓 63 个 .py 的 import 路径一次性切换（生产 9 文件、测试 54 文件），**未保留 shim**：`core` 因此不再依赖 `orchestration`，包级环保持 0（若保留 re-export shim 会新增 `core ↔ orchestration` 环，与门禁目标冲突）；
+- 门禁口径同步：`complexity_freeze.PRODUCTION_DIRS` 增加 `orchestration`，避免迁出的 28 文件脱离统计；
+- 复杂度基线 `--update` 留痕：文件 402→403、LOC 219258→219259（+1 仅 `orchestration/__init__.py`），超长函数 74 不变（迁移不改函数体）；
+- 架构基线 `--update` 留痕：`orchestration` fan-out=15 / fan-in=1（顶层编排包语义使然），`live` 新增依赖 `orchestration`（原为 `core.scheduler`）；
+- 全量回归 4757 passed；四门禁 PASS（环=0、反向边=0、阻塞 REST=0）。
 
 > 结论：`risk -> core` 与 `execution -> core` 反向边已归零，core↔risk、core↔execution 的包级环已断开。
 > 仅剩 `execution -> risk::risk.profit_optimizer`（2 次），属 execution↔risk 这一独立方向，

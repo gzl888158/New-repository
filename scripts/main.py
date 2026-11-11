@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timedelta
 from loguru import logger
 
-from core.scheduler import TradingScheduler
+from orchestration.scheduler import TradingScheduler
 from configs.settings import load_config
 
 _shutdown_event = asyncio.Event()

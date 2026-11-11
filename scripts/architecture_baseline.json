@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "generated_at": "2026-10-30T09:23:58",
+  "cycles": [],
+  "fan_out": {
+    "analysis": [
+      "backtest",
+      "data",
+      "kernel",
+      "services",
+      "utils"
+    ],
+    "app": [
+      "decision",
+      "kernel",
+      "monitoring",
+      "strategies",
+      "utils"
+    ],
+    "backtest": [
+      "configs",
+      "execution",
+      "strategies",
+      "utils"
+    ],
+    "configs": [],
+    "core": [
+      "analysis",
+      "configs",
+      "data",
+      "execution",
+      "kernel",
+      "monitoring",
+      "risk",
+      "services",
+      "utils"
+    ],
+    "data": [
+      "kernel",
+      "utils"
+    ],
+    "decision": [
+      "eval",
+      "utils"
+    ],
+    "eval": [
+      "analysis",
+      "data",
+      "kernel",
+      "monitoring",
+      "strategies",
+      "utils"
+    ],
+    "execution": [
+      "configs",
+      "data",
+      "kernel",
+      "monitoring",
+      "utils"
+    ],
+    "kernel": [],
+    "live": [
+      "core",
+      "orchestration",
+      "utils"
+    ],
+    "monitoring": [
+      "services",
+      "utils"
+    ],
+    "orchestration": [
+      "analysis",
+      "app",
+      "backtest",
+      "configs",
+      "core",
+      "data",
+      "decision",
+      "eval",
+      "execution",
+      "kernel",
+      "monitoring",
+      "review",
+      "risk",
+      "services",
+      "utils"
+    ],
+    "review": [
+      "eval"
+    ],
+    "risk": [
+      "configs",
+      "kernel",
+      "monitoring",
+      "utils"
+    ],
+    "sandbox": [
+      "core"
+    ],
+    "services": [
+      "decision",
+      "execution",
+      "kernel",
+      "utils"
+    ],
+    "strategies": [
+      "configs",
+      "core",
+      "execution",
+      "kernel",
+      "risk",
+      "services",
+      "utils"
+    ],
+    "utils": [
+      "kernel"
+    ]
+  },
+  "fan_in": {
+    "analysis": [
+      "core",
+      "eval",
+      "orchestration"
+    ],
+    "app": [
+      "orchestration"
+    ],
+    "backtest": [
+      "analysis",
+      "orchestration"
+    ],
+    "configs": [
+      "backtest",
+      "core",
+      "execution",
+      "orchestration",
+      "risk",
+      "strategies"
+    ],
+    "core": [
+      "live",
+      "orchestration",
+      "sandbox",
+      "strategies"
+    ],
+    "data": [
+      "analysis",
+      "core",
+      "eval",
+      "execution",
+      "orchestration"
+    ],
+    "decision": [
+      "app",
+      "orchestration",
+      "services"
+    ],
+    "eval": [
+      "decision",
+      "orchestration",
+      "review"
+    ],
+    "execution": [
+      "backtest",
+      "core",
+      "orchestration",
+      "services",
+      "strategies"
+    ],
+    "kernel": [
+      "analysis",
+      "app",
+      "core",
+      "data",
+      "eval",
+      "execution",
+      "orchestration",
+      "risk",
+      "services",
+      "strategies",
+      "utils"
+    ],
+    "live": [],
+    "monitoring": [
+      "app",
+      "core",
+      "eval",
+      "execution",
+      "orchestration",
+      "risk"
+    ],
+    "orchestration": [
+      "live"
+    ],
+    "review": [
+      "orchestration"
+    ],
+    "risk": [
+      "core",
+      "orchestration",
+      "strategies"
+    ],
+    "sandbox": [],
+    "services": [
+      "analysis",
+      "core",
+      "monitoring",
+      "orchestration",
+      "strategies"
+    ],
+    "strategies": [
+      "app",
+      "backtest",
+      "eval"
+    ],
+    "utils": [
+      "analysis",
+      "app",
+      "backtest",
+      "core",
+      "data",
+      "decision",
+      "eval",
+      "execution",
+      "live",
+      "monitoring",
+      "orchestration",
+      "risk",
+      "services",
+      "strategies"
+    ]
+  }
+}

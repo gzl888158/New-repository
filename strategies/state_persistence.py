@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 from loguru import logger
 
-from core.strategy_enterprise import EnterpriseStrategyMixin
+from strategies.strategy_enterprise import EnterpriseStrategyMixin
 
 
 class StatePersistence:

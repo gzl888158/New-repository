@@ -11,6 +11,12 @@
 - 惰性初始化：基础设施在首次使用时才初始化，避免启动开销
 - 安全降级：基础设施缺失或初始化失败时自动降级为日志，绝不影响策略主逻辑
 - 零侵入：策略通过继承 PersistentStrategy 自动获得能力，无需逐方法改造
+
+分层约束：本模块位于 utils（最底层），不提供对 core 的模块级依赖。
+signal_flow_stats 引用底层 kernel 实现（无业务依赖）；对 core 基础设施
+（metrics_pipeline / notification_dispatcher）的引用均为**函数级惰性导入 +
+try/except 安全降级**（可选能力探测软边），core 缺失时自动降级为日志，
+不构成导入期硬边。
 """
 
 from __future__ import annotations
@@ -121,7 +127,7 @@ class EnterpriseStrategyMixin:
                     or name
                 )
                 try:
-                    from core.signal_flow_stats import record_signal_flow_event
+                    from kernel.signal_flow_stats import record_signal_flow_event
                     record_signal_flow_event(
                         "source_rejected", strategy=strategy,
                         layer=layer, reason=reason,

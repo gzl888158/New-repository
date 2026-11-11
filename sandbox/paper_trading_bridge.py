@@ -21,7 +21,7 @@ from datetime import datetime
 from collections import deque
 from loguru import logger
 
-from sandbox import (
+from . import (
     SandboxConfig, SandboxState,
     get_sandbox_manager
 )

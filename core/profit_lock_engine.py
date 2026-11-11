@@ -69,6 +69,19 @@ _BREAKEVEN_PCT_FLOOR = 0.001      # 保本激活最低 0.1%
 _PARTIAL_PCT_FLOOR = 0.003        # 部分落袋最低 0.3%
 _TRAILING_DIST_FLOOR = 0.0015     # 紧追踪回撤最低 0.15%
 
+# 波动自适应：以 ATR/价格 0.6% 为 1.0 倍基准，缩放钳制 [0.6, 2.0]；上限防极端行情失真
+_VOL_REFERENCE_PCT = 0.006
+_VOL_SCALE_MIN = 0.6
+_VOL_SCALE_MAX = 2.0
+_BREAKEVEN_PCT_CAP = 0.02
+_PARTIAL_PCT_CAP = 0.03
+_TRAILING_DIST_CAP = 0.02
+
+# 盈利深化门槛上限（相对当次有效追踪距离的比例，必须 <1.0）。
+# 深化门槛若不低于追踪距离，则「追踪回撤先触发全平」永远抢在深化放宽之前开枪，
+# 深化因子恒为 1.0x，逻辑退化为死代码（实盘 34 笔落袋、3 次 trailing 全部 deepen=1.00x 即为此因）。
+_DEEPEN_THRESHOLD_MAX_RATIO = 0.75
+
 
 class ProfitLockEngine:
     """统一利润锁定梯度引擎（纯计算 + 状态管理，不下单）"""
@@ -102,6 +115,16 @@ class ProfitLockEngine:
         self._breakeven_retrace_partial_ratio = _finite(_f(cfg.get("breakeven_retrace_partial_ratio"), 0.4), 0.4)
         self._breakeven_retrace_partial_ratio = max(0.05, min(0.8, self._breakeven_retrace_partial_ratio))
 
+        # ── 盈利深化（让利润奔跑）：部分落袋后，若价格继续沿有利方向推进，
+        #    适度放宽紧追踪距离，给趋势更多空间，避免过早平掉趋势尾段利润。
+        #    放宽幅度与「自 trailing 入场价的有利推进幅度」成正比，上限 deepen_max_factor。
+        self._deepen_enabled = bool(cfg.get("deepen_enabled", True))
+        self._deepen_threshold_pct = _finite(_f(cfg.get("deepen_threshold_pct"), 0.005), 0.005)
+        self._deepen_max_factor = _finite(_f(cfg.get("deepen_max_factor"), 2.0), 2.0)
+        self._deepen_max_factor = max(1.0, min(3.0, self._deepen_max_factor))
+        self._deepen_step_pct = _finite(_f(cfg.get("deepen_step_pct"), 0.005), 0.005)
+        self._deepen_threshold_pct = max(0.001, self._deepen_threshold_pct)
+
         # ── 阈值范围/硬下限校验（企业级护栏：防止阈值被误配/学习下调到无效或危险区间）──
         # 部分落袋比例必须在 (0.05, 0.95) 之间
         self._partial_ratio = max(0.05, min(0.95, self._partial_ratio))
@@ -124,6 +147,8 @@ class ProfitLockEngine:
             f"trailing={self._trailing_distance_pct:.2%}, "
             f"be_retrace_partial={'on' if self._breakeven_retrace_partial_enabled else 'off'}"
             f"({self._breakeven_retrace_partial_ratio:.0%}), "
+            f"deepen={'on' if self._deepen_enabled else 'off'}"
+            f"(thr={self._deepen_threshold_pct:.2%},max={self._deepen_max_factor:.1f}x), "
             f"cooldown={self._cooldown_seconds:.0f}s"
         )
 
@@ -137,6 +162,8 @@ class ProfitLockEngine:
         current_price: float,
         breakeven_buffer: float = 0.0,
         sl_trailing_active: bool = False,
+        volatility_pct: float = 0.0,
+        sl_trailing_stop_price: float = 0.0,
     ) -> ProfitLockDecision:
         """计算利润锁定动作与阶段推进。
 
@@ -150,6 +177,12 @@ class ProfitLockEngine:
             sl_trailing_active: 止损侧（保命移动止损）是否已进入 trailing 保护态。
                                为 True 时，本引擎的紧追踪全平（阶段3 落袋）让位，
                                由止损侧统一保护，避免双信号重复平仓（S4 止损优先仲裁）。
+            volatility_pct: 当前标的 ATR/价格（0=未知，按 1.0 倍基准）。用于把落袋
+                           阈值缩放到真实波动幅度：高波动放宽防误触，低波动收紧提兑现率。
+            sl_trailing_stop_price: 止损侧当前追踪止损价（>0 有效）。用于「紧者优先」
+                                   仲裁：只有当 SL 追踪止损比利润锁追踪触发价更紧
+                                   （更靠近当前价、锁定更多利润）时，利润锁才让位；
+                                   否则利润锁紧追踪优先生效，防止盈利回吐。
         """
         direction = self._normalize_direction(pos_side)
 
@@ -158,6 +191,7 @@ class ProfitLockEngine:
             entry_price = float(entry_price)
             current_price = float(current_price)
             breakeven_buffer = float(breakeven_buffer)
+            volatility_pct = float(volatility_pct)
         except (TypeError, ValueError):
             return self._none(symbol, direction, 0.0, 0.0, 0.0, "unknown")
         if not math.isfinite(entry_price) or entry_price <= 0 or not math.isfinite(current_price) or current_price <= 0:
@@ -165,6 +199,9 @@ class ProfitLockEngine:
         if direction not in ("long", "short"):
             return self._none(symbol, direction, 0.0, 0.0, 0.0, "unknown")
         breakeven_buffer = 0.0 if not math.isfinite(breakeven_buffer) or breakeven_buffer < 0 else breakeven_buffer
+
+        # ── 波动自适应：按 ATR/价格 缩放三档阈值（单次 compute 内保持口径一致）──
+        be_pct, partial_pct, trail_dist = self._effective_thresholds(volatility_pct)
 
         pnl_pct = self._pnl_pct(direction, entry_price, current_price)
 
@@ -174,6 +211,7 @@ class ProfitLockEngine:
             st = {
                 "phase": "none", "peak": current_price, "partial_done": False,
                 "be_retrace_partial_done": False, "last_action_ts": 0.0,
+                "trailing_entry_price": 0.0, "partial_peak": 0.0,
             }
             self._states[key] = st
 
@@ -188,23 +226,25 @@ class ProfitLockEngine:
         phase = str(st["phase"])
 
         # ── 阶段 1：保本激活 ──
-        if phase == "none" and pnl_pct >= self._breakeven_pct:
+        if phase == "none" and pnl_pct >= be_pct:
             st["phase"] = "breakeven"
             phase = "breakeven"
             logger.info(
-                f"[PROFIT_LOCK] breakeven armed: {symbol} {direction} pnl={pnl_pct:.2%}"
+                f"[PROFIT_LOCK] breakeven armed: {symbol} {direction} pnl={pnl_pct:.2%} "
+                f"(threshold={be_pct:.2%}, vol={volatility_pct:.2%})"
             )
 
         # ── 阶段 2：部分落袋 ──
-        if phase == "breakeven" and not st["partial_done"] and pnl_pct >= self._partial_pct:
+        if phase == "breakeven" and not st["partial_done"] and pnl_pct >= partial_pct:
             if self._cooldown_ok(st):
-                st["partial_done"] = True
-                st["phase"] = "trailing"
-                st["peak"] = current_price  # 部分落袋后重置紧追踪峰值
-                st["last_action_ts"] = time.time()
+                # partial_peak=落袋时刻峰值（深化前置门槛）；peak/tep 重置到落袋价
+                st.update(partial_done=True, phase="trailing", partial_peak=peak,
+                          peak=current_price, trailing_entry_price=current_price,
+                          last_action_ts=time.time())
                 return self._decision(
                     symbol, direction, "partial", self._partial_ratio, "partial",
-                    pnl_pct, current_price, 0.0, st
+                    pnl_pct, current_price, 0.0, st,
+                    eff=(be_pct, partial_pct, trail_dist),
                 )
 
         # ── 保本保护：激活后回落至「成本 + 手续费缓冲」→ 平仓，fee-aware 锁利 ──
@@ -214,7 +254,8 @@ class ProfitLockEngine:
                 st["last_action_ts"] = time.time()
                 return self._decision(
                     symbol, direction, "full", 0.0, "breakeven",
-                    pnl_pct, peak, retrace_pct, st
+                    pnl_pct, peak, retrace_pct, st,
+                    eff=(be_pct, partial_pct, trail_dist),
                 )
 
         # ── 保本阶段回撤快速部分落袋（增强收益落袋）──
@@ -226,12 +267,13 @@ class ProfitLockEngine:
             and not st.get("be_retrace_partial_done", False)
             and self._breakeven_retrace_partial_enabled
             and pnl_pct > exit_pct
-            and retrace_pct >= self._trailing_distance_pct
+            and retrace_pct >= trail_dist
         ):
             if self._cooldown_ok(st):
-                st["be_retrace_partial_done"] = True
-                st["phase"] = "trailing"
-                st["last_action_ts"] = time.time()
+                # partial_peak=回撤前峰值（深化前置门槛）；peak/tep 重置到落袋价，本次回撤不计入深化推进
+                st.update(be_retrace_partial_done=True, phase="trailing", partial_peak=peak,
+                          peak=current_price, trailing_entry_price=current_price,
+                          last_action_ts=time.time())
                 logger.info(
                     f"[PROFIT_LOCK] breakeven retrace partial: {symbol} {direction} "
                     f"pnl={pnl_pct:.2%} retrace={retrace_pct:.2%} "
@@ -239,28 +281,100 @@ class ProfitLockEngine:
                 )
                 return self._decision(
                     symbol, direction, "partial", self._breakeven_retrace_partial_ratio,
-                    "partial", pnl_pct, peak, retrace_pct, st
+                    "partial", pnl_pct, peak, retrace_pct, st,
+                    eff=(be_pct, partial_pct, trail_dist),
                 )
 
-        # ── 阶段 3：紧追踪 ──
-        if phase == "trailing" and retrace_pct >= self._trailing_distance_pct:
-            # S4: 止损优先仲裁 — 止损侧（保命移动止损）已进入 trailing 保护时，
-            # 让位给止损侧统一保护，避免同一持仓被两条 trailing 路径先后平仓。
-            if sl_trailing_active:
-                logger.debug(
-                    f"[PROFIT_LOCK] trailing skipped (SL trailing active): {symbol} {direction} "
-                    f"retrace={retrace_pct:.2%}"
-                )
-            elif self._cooldown_ok(st):
-                st["last_action_ts"] = time.time()
-                return self._decision(
-                    symbol, direction, "full", 0.0, "trailing",
-                    pnl_pct, peak, retrace_pct, st
-                )
+        # ── 阶段 3：紧追踪（含盈利深化放宽 + S4 紧者优先仲裁）──
+        if phase == "trailing":
+            decision = self._decide_trailing(
+                symbol, direction, st, pnl_pct, peak, retrace_pct,
+                trail_dist, sl_trailing_active, sl_trailing_stop_price,
+                eff=(be_pct, partial_pct, trail_dist),
+            )
+            if decision is not None:
+                return decision
 
         return self._decision(
             symbol, direction, "none", 0.0, "",
-            pnl_pct, peak, retrace_pct, st
+            pnl_pct, peak, retrace_pct, st,
+            eff=(be_pct, partial_pct, trail_dist),
+        )
+
+    def _decide_trailing(
+        self, symbol: str, direction: str, st: Dict[str, Any],
+        pnl_pct: float, peak: float, retrace_pct: float,
+        trail_dist: float, sl_trailing_active: bool, sl_trailing_stop_price: float,
+        eff: tuple,
+    ) -> Optional["LockDecision"]:
+        """阶段 3：紧追踪全平决策。
+
+        盈利深化：自 trailing 入场价的最大有利推进幅度（以 peak 计）越大，
+        追踪距离越宽（让利润奔跑）。用 peak 而非 current_price 计算，
+        避免价格一回调就丢失深化空间——深化是对「已实现趋势幅度」的奖励。
+        例：trail_dist=0.4%，deepen_threshold=0.5%，deepen_step=0.5%，max=2.0x
+          有利推进 0.3% → factor=1.0（不放宽，0.4% 追踪）
+          有利推进 0.8% → factor=1.6（0.64% 追踪）
+          有利推进 1.5% → factor=2.0（0.8% 追踪，封顶）
+
+        S4 止损优先仲裁（紧者优先）：仅当 SL 追踪止损价比利润锁追踪触发价更紧时
+        才让位给交易所端止损，否则利润锁优先全平（避免在更松的止损位吃亏）。
+        """
+        effective_trail_dist = trail_dist
+        deepen_factor = 1.0
+        if self._deepen_enabled:
+            tep = float(st.get("trailing_entry_price") or 0.0)
+            pp = float(st.get("partial_peak") or 0.0)
+            # 深化门槛必须严格低于当次有效追踪距离：否则价格在到达门槛前就先回撤触及追踪线全平，
+            # 深化永远无法放宽追踪（结构性失效）。此处按 trail_dist 反推上限做硬钳制。
+            deepen_threshold = min(
+                self._deepen_threshold_pct,
+                trail_dist * _DEEPEN_THRESHOLD_MAX_RATIO,
+            )
+            # 深化前置：必须突破落袋时刻峰值（long 上破 / short 下破），否则不放宽追踪
+            if tep > 0 and (pp <= 0 or (peak > pp if direction == "long" else peak < pp)):
+                deepen_pct = max(0.0, (peak - tep) / tep if direction == "long" else (tep - peak) / tep)
+                if deepen_pct >= deepen_threshold:
+                    steps = (deepen_pct - deepen_threshold) / max(self._deepen_step_pct, 1e-6)
+                    deepen_factor = min(self._deepen_max_factor, 1.0 + steps)
+                    effective_trail_dist = trail_dist * deepen_factor
+
+        if retrace_pct < effective_trail_dist:
+            return None
+
+        sl_stop = 0.0
+        try:
+            sl_stop = float(sl_trailing_stop_price) if sl_trailing_stop_price else 0.0
+        except (TypeError, ValueError):
+            sl_stop = 0.0
+        sl_tighter = False
+        if sl_trailing_active and sl_stop > 0:
+            if direction == "long":
+                pl_trigger = peak * (1.0 - effective_trail_dist)
+                sl_tighter = sl_stop >= pl_trigger
+            else:
+                pl_trigger = peak * (1.0 + effective_trail_dist)
+                sl_tighter = sl_stop <= pl_trigger
+
+        if sl_trailing_active and sl_tighter:
+            logger.debug(
+                f"[PROFIT_LOCK] trailing skipped (SL tighter): {symbol} {direction} "
+                f"retrace={retrace_pct:.2%} sl_stop={sl_stop:.6f} deepen={deepen_factor:.2f}x"
+            )
+            return None
+        if not self._cooldown_ok(st):
+            return None
+
+        st["last_action_ts"] = time.time()
+        logger.info(
+            f"[PROFIT_LOCK] trailing full close: {symbol} {direction} "
+            f"pnl={pnl_pct:.2%} retrace={retrace_pct:.2%} "
+            f"trail={effective_trail_dist:.2%}(deepen={deepen_factor:.2f}x)"
+        )
+        return self._decision(
+            symbol, direction, "full", 0.0, "trailing",
+            pnl_pct, peak, retrace_pct, st,
+            eff=(eff[0], eff[1], effective_trail_dist),
         )
 
     # ==================== 状态管理 ====================
@@ -292,6 +406,8 @@ class ProfitLockEngine:
             "partial_done": st.get("partial_done", False),
             "be_retrace_partial_done": st.get("be_retrace_partial_done", False),
             "last_action_ts": st.get("last_action_ts", 0.0),
+            "trailing_entry_price": st.get("trailing_entry_price", 0.0),
+            "partial_peak": st.get("partial_peak", 0.0),
         }
 
     def get_all_states(self) -> Dict[str, Dict[str, Any]]:
@@ -327,6 +443,8 @@ class ProfitLockEngine:
                 "partial_done": bool(value.get("partial_done", False)),
                 "be_retrace_partial_done": bool(value.get("be_retrace_partial_done", False)),
                 "last_action_ts": _finite(_f(value.get("last_action_ts"), 0.0), 0.0),
+                "trailing_entry_price": _finite(_f(value.get("trailing_entry_price"), 0.0), 0.0),
+                "partial_peak": _finite(_f(value.get("partial_peak"), 0.0), 0.0),
             }
             restored += 1
         if restored > 0:
@@ -379,7 +497,11 @@ class ProfitLockEngine:
         peak: float,
         retrace_pct: float,
         st: Dict[str, Any],
+        eff: Optional[tuple] = None,
     ) -> ProfitLockDecision:
+        be_pct, partial_pct, trail_dist = eff or (
+            self._breakeven_pct, self._partial_pct, self._trailing_distance_pct
+        )
         return ProfitLockDecision(
             symbol=symbol,
             position_side=direction,
@@ -391,11 +513,30 @@ class ProfitLockEngine:
             phase=str(st["phase"]),
             retrace_pct=round(retrace_pct, 6),
             details={
-                "breakeven_pct": self._breakeven_pct,
-                "partial_pct": self._partial_pct,
-                "trailing_distance_pct": self._trailing_distance_pct,
+                "breakeven_pct": round(be_pct, 6),
+                "partial_pct": round(partial_pct, 6),
+                "trailing_distance_pct": round(trail_dist, 6),
             },
         )
+
+    def _effective_thresholds(self, volatility_pct: float) -> tuple:
+        """按波动幅度缩放三档阈值，并受硬上下限约束（be ≤ partial，梯度单调有序）。"""
+        vol = volatility_pct if math.isfinite(volatility_pct) and volatility_pct > 0 else 0.0
+        if vol <= 0:
+            scale = 1.0
+        else:
+            scale = max(_VOL_SCALE_MIN, min(_VOL_SCALE_MAX, vol / _VOL_REFERENCE_PCT))
+
+        be_pct = max(_BREAKEVEN_PCT_FLOOR, min(_BREAKEVEN_PCT_CAP, self._breakeven_pct * scale))
+        partial_pct = max(
+            be_pct,
+            min(_PARTIAL_PCT_CAP, max(_PARTIAL_PCT_FLOOR, self._partial_pct * scale)),
+        )
+        trail_dist = max(
+            _TRAILING_DIST_FLOOR,
+            min(_TRAILING_DIST_CAP, self._trailing_distance_pct * scale),
+        )
+        return be_pct, partial_pct, trail_dist
 
     def _none(
         self,

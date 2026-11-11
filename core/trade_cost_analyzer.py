@@ -116,6 +116,7 @@ class TradeCostAnalyzer:
 
     # 最小盈利要求：盈利必须 >= 总成本 * 3
     MIN_PROFIT_MULTIPLIER = 1.5  # R112: 3.0→1.5 盈利要求过严阻碍交易
+    MAKER_MIN_PROFIT_MULTIPLIER = 1.2  # O1: post_only 挂单吃 maker 费率，成本更低，盈利门槛相应下调
 
     def __init__(self, config: Optional[Dict] = None):
         self._config = config or {}
@@ -125,6 +126,7 @@ class TradeCostAnalyzer:
         self.default_funding_rate = self._config.get("default_funding_rate", self.DEFAULT_FUNDING_RATE)
         self.default_spread = self._config.get("default_spread_pct", self.DEFAULT_SPREAD_PCT)
         self.min_profit_multiplier = self._config.get("min_profit_multiplier", self.MIN_PROFIT_MULTIPLIER)
+        self.maker_min_profit_multiplier = self._config.get("maker_min_profit_multiplier", self.MAKER_MIN_PROFIT_MULTIPLIER)
 
         # 企业级资费：多档费率表 + 实时API优先
         self._okx_client = None
@@ -302,8 +304,7 @@ class TradeCostAnalyzer:
         exit_fee = notional * fee_rate
         total_fee = entry_fee + exit_fee
 
-        # 滑点成本（保守估计）
-        slippage_cost = notional * self.default_slippage
+        slippage_cost = notional * (self.default_slippage if is_taker else self.default_slippage * 0.5)  # maker 仅计半额
 
         # 资金费率成本（按预估持仓时间）
         funding_intervals = max(1, estimated_hold_hours / 8.0)  # 每8小时结算一次
@@ -381,6 +382,7 @@ class TradeCostAnalyzer:
         ct_val: float = 1.0,
         market_volatility: Optional[float] = None,
         expected_hold_hours: float = 24.0,
+        is_maker: bool = False,
     ) -> Tuple[bool, str, TradeCostBreakdown]:
         """开仓前判断：此交易是否值得执行
 
@@ -389,11 +391,14 @@ class TradeCostAnalyzer:
             market_volatility: 币种真实 24h 振幅（(high24-low24)/last），
                 用于「震荡磨损」事前校验：窄幅震荡中若振幅不足以容纳止盈目标
                 （含开仓成本），则开仓必然被手续费磨损，拒绝执行。None 表示跳过校验。
+            is_maker: 是否 post_only 挂单：True 时按 maker 费率 + 半额滑点估算成本并采用更低盈利门槛。
 
         Returns:
             (是否应该开仓, 原因, 成本明细)
         """
         self._cost_stats["total_analyzed"] += 1
+
+        min_profit_multiplier = self.maker_min_profit_multiplier if is_maker else self.min_profit_multiplier
 
         try:
             horizon_hours = float(expected_hold_hours)
@@ -406,11 +411,11 @@ class TradeCostAnalyzer:
         cost = self.calculate_full_cost(
             symbol=symbol, side=side, price=price, quantity=quantity,
             leverage=leverage, pos_side=pos_side, ct_val=ct_val,
-            estimated_hold_hours=horizon_hours,
+            estimated_hold_hours=horizon_hours, is_taker=not is_maker,
         )
 
         # 检查1: 名义价值是否足够
-        min_notional = cost.total_cost * self.min_profit_multiplier * 10
+        min_notional = cost.total_cost * min_profit_multiplier * 10
         if cost.notional < min_notional:
             reason = f"名义价值过低 {cost.notional:.2f} < {min_notional:.2f}"
             self._record_blocked(reason)
@@ -418,10 +423,10 @@ class TradeCostAnalyzer:
 
         # 检查2: 预期盈利是否能覆盖成本
         expected_profit_usdt = cost.notional * expected_profit_pct
-        if expected_profit_usdt < cost.total_cost * self.min_profit_multiplier:
+        if expected_profit_usdt < cost.total_cost * min_profit_multiplier:
             reason = (
                 f"预期盈利不足以覆盖成本: profit={expected_profit_usdt:.4f} < "
-                f"cost*{self.min_profit_multiplier}={cost.total_cost * self.min_profit_multiplier:.4f}"
+                f"cost*{min_profit_multiplier}={cost.total_cost * min_profit_multiplier:.4f}"
             )
             self._record_blocked(reason)
             return False, reason, cost

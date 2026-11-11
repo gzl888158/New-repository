@@ -9,7 +9,7 @@
 - EmergencyCircuitBreaker：触发即全平 + 冷却期结束后自动恢复（应对瞬间极端行情）
 - KillSwitch：软暂停（只禁开仓、允许平仓），手动解除才恢复 + 重启保持（应对需要人工介入的持续风险）
 
-设计约束：本模块零外部业务依赖，仅依赖 core.atomic_writer，可独立单测。
+设计约束：本模块零外部业务依赖，仅依赖 utils.atomic_writer（底层工具），可独立单测。
 """
 
 import os
@@ -20,7 +20,7 @@ from typing import Optional
 
 from loguru import logger
 
-from core.atomic_writer import atomic_write_json
+from utils.atomic_writer import atomic_write_json
 
 # 触发历史最大保留条数（FIFO，防状态文件无限膨胀）
 _MAX_HISTORY = 50

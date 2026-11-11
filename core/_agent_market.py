@@ -342,9 +342,19 @@ class AgentMarketMixin:
             target = {"grid": 0.15, "trend": 0.55, "scalping": 0.15, "arbitrage": 0.15}
             logger.info(f"P32: Strategy switch -> TREND mode for {symbol} (trend_strength={fused['trend_strength']:.2f})")
         elif abs_trend < 0.1:
-            # 纯震荡：网格为主
-            target = {"grid": 0.50, "trend": 0.10, "scalping": 0.25, "arbitrage": 0.15}
-            logger.info(f"P32: Strategy switch -> GRID mode for {symbol} ({regime_str}, |trend|={abs_trend:.2f})")
+            # 纯震荡：网格为主，但加"趋势萌芽 bypass"——若 momentum 或 trend_strength 已在酝酿趋势，
+            # 给 trend 提权避免 regime 与信号长期矛盾（生产实据：ARB |trend|=0.00，但 ema_trend 有 15m 信号）。
+            momentum = abs(float(fused.get("momentum", 0.0) or 0.0)) if fused else 0.0
+            trend_factor = float(fused.get("trend_strength", -1.0) or -1.0) if fused else -1.0
+            if momentum > 0.20 or trend_factor > -0.05:
+                target = {"grid": 0.40, "trend": 0.25, "scalping": 0.20, "arbitrage": 0.15}
+                logger.info(
+                    f"P32: GRID-BUZZY for {symbol} ({regime_str}, |trend|={abs_trend:.2f}, "
+                    f"momentum={momentum:.2f}, trend_factor={trend_factor:+.2f}) -> trend=0.25"
+                )
+            else:
+                target = {"grid": 0.50, "trend": 0.10, "scalping": 0.25, "arbitrage": 0.15}
+                logger.info(f"P32: Strategy switch -> GRID mode for {symbol} ({regime_str}, |trend|={abs_trend:.2f})")
         else:
             # 温和震荡：网格 + 剥头皮均衡
             target = {"grid": 0.40, "trend": 0.10, "scalping": 0.35, "arbitrage": 0.15}

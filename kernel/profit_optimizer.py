@@ -10,7 +10,7 @@ import sqlite3
 import math
 
 from kernel.direction_unifier import DirectionUnifier
-from utils.helpers import safe_float as _finite  # noqa: F401  唯一源
+from kernel.numeric import safe_float as _finite  # noqa: F401  唯一源
 
 
 def _normalize_direction(direction: Any) -> str:
@@ -595,9 +595,29 @@ class EnhancedStopLoss:
             "time_exit_done": False,
             # 累计已减仓量
             "total_closed_qty": 0.0,
+            # 外部落袋（利润锁定 partial）已发生 → 剩余仓位止损联动保本
+            "external_partial_done": False,
         }
         self._persist(symbol)
         return initial_sl
+
+    def _uplift_to_breakeven(self, direction: str, entry: float, current_stop: float) -> tuple:
+        """计算外部落袋后的保本止损价（entry ± breakeven_stop）。
+
+        仅当新保本价优于当前止损（多单更高/空单更低）时返回 (breakeven_price, True)，
+        否则返回 (current_stop, False)，避免把已上移的更紧止损回退放松。
+        """
+        if entry <= 0:
+            return current_stop, False
+        if direction == "long":
+            breakeven_price = entry * (1 + self._breakeven_stop)
+            if breakeven_price > current_stop:
+                return breakeven_price, True
+        elif direction == "short":
+            breakeven_price = entry * (1 - self._breakeven_stop)
+            if current_stop > 0 and breakeven_price < current_stop:
+                return breakeven_price, True
+        return current_stop, False
 
     def update_stop(self, symbol: str, current_price: float, atr: float = 0.0) -> Tuple[float, str]:
         """更新止损价格，返回(新止损价, 止损类型)
@@ -669,6 +689,15 @@ class EnhancedStopLoss:
             elif direction == "short" and tp1_price < new_stop:
                 new_stop = tp1_price
                 stop_type = "tp2_sl_uplift"
+
+        # 2.5 外部落袋联动：利润锁定 partial 落袋后，剩余仓位止损上移到保本
+        # （外部落袋只兑现部分利润，剩余仓位若仍挂原始止损，行情反转会把落袋利润
+        #   反噬为全额止损亏损。record_partial_close 时已同步联动，此处为兑底分支。）
+        if state.get("external_partial_done") and not state["breakeven_activated"]:
+            new_stop, uplifted = self._uplift_to_breakeven(direction, entry, new_stop)
+            if uplifted:
+                state["breakeven_activated"] = True
+                stop_type = "partial_breakeven"
 
         # 3. 保本止损：盈利达到触发阈值后，止损移到入场价附近
         if profit_pct >= self._breakeven_trigger and not state["breakeven_activated"]:
@@ -926,13 +955,136 @@ class EnhancedStopLoss:
 
         return None
 
-    def record_partial_close(self, symbol: str, quantity: float):
-        """记录部分减仓，更新累计已平仓量"""
-        if symbol in self._position_stops:
-            quantity = _finite(quantity, 0.0)
-            self._position_stops[symbol]["total_closed_qty"] = \
-                _finite(self._position_stops[symbol].get("total_closed_qty"), 0.0) + quantity
-            self._persist(symbol)
+    def _save_breakeven_uplift_audit(
+        self,
+        symbol: str,
+        strategy_name: str,
+        direction: str,
+        entry_price: float,
+        old_stop: float,
+        new_stop: float,
+        quantity: float,
+    ) -> None:
+        """落袋后保本止损上移的独立审计（trigger_type=breakeven_uplift）。
+
+        stop_loss_audit 原先只记录真实触发的止损平仓（trigger_type=stop_loss），
+        保本上移属于未平仓的保护动作，缺少独立类型就无法核算「保本保护救回了多少利润」。
+        该记录 pnl 恒为 0（未产生实际平仓），按 (symbol, strategy, trigger_type, entry, new_stop)
+        幂等去重，避免同一止损位反复上移产生重复条目。
+        """
+        if not self._db_path or float(new_stop) <= float(old_stop):
+            return
+        conn = None
+        try:
+            conn = sqlite3.connect(self._db_path, timeout=5)
+            conn.execute(
+                """
+                INSERT INTO stop_loss_audit
+                    (symbol, strategy_name, trigger_type, entry_price, trigger_price, exit_price,
+                     quantity, pnl, pnl_percent, exit_reason, timestamp, execution_latency_ms,
+                     slippage_pct, created_at)
+                SELECT ?, ?, 'breakeven_uplift', ?, ?, ?, ?, 0, 0, ?, ?, 0, 0, ?
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM stop_loss_audit
+                    WHERE symbol = ? AND strategy_name = ? AND trigger_type = 'breakeven_uplift'
+                      AND entry_price = ? AND exit_price = ?
+                )
+                """,
+                (
+                    symbol,
+                    strategy_name,
+                    float(entry_price),
+                    float(old_stop),
+                    float(new_stop),
+                    float(quantity),
+                    f"partial_lock_breakeven_{direction}",
+                    datetime.now().isoformat(),
+                    datetime.now().isoformat(),
+                    symbol,
+                    strategy_name,
+                    float(entry_price),
+                    float(new_stop),
+                ),
+            )
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001 审计失败不得影响落袋主流程
+            logger.debug(f"[AUDIT] breakeven uplift audit skipped {symbol}: {exc}")
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def record_partial_close(self, symbol: str, quantity: float, rebalance_tp: bool = False):
+        """记录部分减仓，更新累计已平仓量。
+
+        rebalance_tp=True 表示外部落袋（利润锁定 partial）触发：按剩余仓位同比缩减
+        未触发的分级止盈数量，避免 TP1/TP2 仍按初始仓位平仓、总平仓量超实际持仓后
+        被 reduce_only 截断（表现为提前全平）。策略自身 TP 触发的减仓保持 False。
+        """
+        state = self._position_stops.get(symbol)
+        if state is None:
+            return
+        quantity = _finite(quantity, 0.0)
+        if quantity <= 0:
+            return
+
+        total_qty = _finite(state.get("quantity"), 0.0)
+        total_closed = _finite(state.get("total_closed_qty"), 0.0)
+        remaining_before = max(0.0, total_qty - total_closed)
+        closed = min(quantity, remaining_before)
+
+        state["total_closed_qty"] = total_closed + closed
+
+        if rebalance_tp and closed > 0:
+            # 标记外部落袋已发生（update_stop 兑底联动依据）
+            state["external_partial_done"] = True
+            # 外部落袋立即联动：本轮内把剩余仓位止损上移到保本，禁止延迟到下一轮事件循环。
+            # 否则落袋后剩余仓位仍挂原始止损，行情反转会把已落袋利润反噬为全额止损亏损。
+            entry = _finite(state.get("entry_price"), 0.0)
+            direction = _normalize_direction(state.get("direction"))
+            current_stop = _finite(state.get("current_stop"), 0.0)
+            if entry > 0 and not state.get("breakeven_activated", False):
+                breakeven_price, uplifted = self._uplift_to_breakeven(direction, entry, current_stop)
+                if uplifted:
+                    state["current_stop"] = breakeven_price
+                    state["breakeven_activated"] = True
+                    logger.info(
+                        f"[STOP_UPLIFT] {symbol} external partial locked -> breakeven: "
+                        f"stop {current_stop:.6f} -> {breakeven_price:.6f} "
+                        f"(closed={closed:.6f})"
+                    )
+                    self._save_breakeven_uplift_audit(
+                        symbol=symbol,
+                        strategy_name=str(state.get("strategy_name", "") or ""),
+                        direction=direction,
+                        entry_price=entry,
+                        old_stop=current_stop,
+                        new_stop=breakeven_price,
+                        quantity=closed,
+                    )
+
+            unfilled = sum(
+                _finite(state.get(qty_key), 0.0)
+                for qty_key, done in (
+                    ("tp1_quantity", state.get("tp1_filled", False)),
+                    ("tp2_quantity", state.get("tp2_filled", False)),
+                    ("tp3_quantity", state.get("tp3_trailing_active", False)),
+                )
+                if not done
+            )
+            remaining_after = remaining_before - closed
+            if unfilled > 0:
+                factor = remaining_after / unfilled
+                if not state.get("tp1_filled", False):
+                    state["tp1_quantity"] = _finite(state.get("tp1_quantity"), 0.0) * factor
+                if not state.get("tp2_filled", False):
+                    state["tp2_quantity"] = _finite(state.get("tp2_quantity"), 0.0) * factor
+                if not state.get("tp3_trailing_active", False):
+                    state["tp3_quantity"] = _finite(state.get("tp3_quantity"), 0.0) * factor
+
+        self._persist(symbol)
 
     def get_all_stops(self) -> Dict[str, Dict[str, Any]]:
         """获取所有持仓止损状态（用于监控）"""

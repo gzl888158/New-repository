@@ -220,7 +220,7 @@ _CORE_SERVICE_TABLE = [
     ("metrics_pipeline", "core.metrics_pipeline", "get_metrics_pipeline", []),
     ("mini_backtester", "core.mini_backtester", "get_mini_backtester", []),
     ("notification_dispatcher", "core.notification_dispatcher", "get_notification_dispatcher", []),
-    ("paper_trading_bridge", "core.paper_trading_bridge", "get_paper_trading_bridge", []),
+    ("paper_trading_bridge", "sandbox.paper_trading_bridge", "get_paper_trading_bridge", []),
     ("portfolio_optimizer", "core.portfolio_optimizer", "get_portfolio_optimizer", []),
     ("position_planner", "core.position_planner", "get_position_planner", []),
     ("log_redactor", "core.log_redactor", "get_log_redactor", []),

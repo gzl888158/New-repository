@@ -15,6 +15,8 @@ from typing import Dict, Any, List, Optional
 from loguru import logger
 import websockets
 import aiohttp
+
+from kernel import contracts as contract_math
 import requests
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type, before_sleep_log
 
@@ -1693,60 +1695,33 @@ class OKXClient:
             return None
 
     def coin_to_contracts(self, symbol: str, coin_qty: float) -> float:
-        """将策略的币数转换为合约张数（按 ctVal 合约面值换算）"""
-        info = self.get_instrument_info(symbol)
-        if not info:
-            return coin_qty
-        ct_val = float(info.get("ctVal", "1"))
-        if ct_val <= 0:
-            return coin_qty
-        return coin_qty / ct_val
+        """将策略的币数转换为合约张数（换算数学统一委托 kernel.contracts）"""
+        return contract_math.coins_to_contracts(
+            coin_qty, contract_math.parse_face_value(self.get_instrument_info(symbol)))
 
     def contracts_to_coins(self, symbol: str, contract_qty: float) -> float:
         """将合约张数转换为币数（ctVal 合约面值反向换算）
-        
+
         用于从 OKX API 获取的持仓数量（contract_qty 为合约张数）转回币数，
         确保传入 place_order 前数量统一为币数，由 place_order 统一做 coin→contracts 转换。
         """
-        info = self.get_instrument_info(symbol)
-        if not info:
-            return contract_qty
-        ct_val = float(info.get("ctVal", "1"))
-        if ct_val <= 0:
-            return contract_qty
-        return contract_qty * ct_val
+        return contract_math.contracts_to_coins(
+            contract_qty, contract_math.parse_face_value(self.get_instrument_info(symbol)))
 
     def round_quantity_to_lot(self, symbol: str, quantity: float, round_up: bool = False) -> float:
         """按合约 lot size 取整数量
-        
-        round_up=False (默认, 开仓): 向下取整到 lot_sz 倍数，返回 0 表示数量不足最小单位
+
+        round_up=False (默认, 开仓): 向下取整到 lot_sz 倍数，不足 1 lot 保底 1 lot（R71）
         round_up=True (减仓/平仓): 向上取整到 lot_sz 倍数，至少返回 lot_sz（避免残留仓位）
-        
+
         注意：quantity 应为合约张数（非币数），币数需先通过 coin_to_contracts 转换
         """
         info = self.get_instrument_info(symbol)
         if not info:
             return quantity
         try:
-            lot_sz = float(info.get("lotSz", "1"))
-            if lot_sz <= 0:
-                return quantity
-
-            from decimal import Decimal, ROUND_DOWN, ROUND_UP
-            d_qty = Decimal(str(quantity))
-            d_lot = Decimal(str(lot_sz))
-
-            if round_up:
-                # 向上取整到 lot_sz 倍数（减仓用，避免残留小于lot_sz的仓位）
-                rounded = (d_qty / d_lot).quantize(Decimal("1"), rounding=ROUND_UP) * d_lot
-            else:
-                # 向下取整到 lot_sz 倍数（开仓用，避免下单量超过预期导致资金不足）
-                rounded = (d_qty / d_lot).quantize(Decimal("1"), rounding=ROUND_DOWN) * d_lot
-                # R71: 小账户 Kelly 计算量 < 1 lot 时，保底 1 lot（否则静默丢弃交易）
-                if rounded == 0 and quantity > 0:
-                    rounded = d_lot
-
-            return float(rounded)
+            return contract_math.round_to_lot(quantity, float(info.get("lotSz", "1")),
+                                              round_up=round_up, min_one_lot=True)
         except Exception as e:
             logger.debug(f"round_quantity_to_lot failed for {symbol}: {e}")
             return quantity
@@ -2416,6 +2391,25 @@ class OKXClient:
             return None
         except Exception as e:
             logger.error(f"Error canceling order: {e}")
+            return None
+
+    def amend_order(self, symbol: str, order_id: str, new_price: float) -> Optional[Dict[str, Any]]:
+        """修改挂单价格（O4b）：仅对 live 挂单有效，保持 ordId 与挂单身份不变。"""
+        try:
+            path = "/api/v5/trade/amend-order"
+            body = {"instId": symbol, "ordId": order_id, "newPx": str(new_price)}
+            data = self._make_request("POST", path, json.dumps(body))
+            if data and data["code"] == "0":
+                item = (data.get("data") or [{}])[0]
+                if str(item.get("sCode", "0")) == "0":
+                    return item
+                # 业务级拒绝（如 51400 订单已终态）：不算异常，交由调用方回退处理
+                logger.warning(f"amend_order rejected: {symbol} {order_id} -> {new_price}: {item}")
+                return None
+            logger.error(f"Failed to amend order: {data}")
+            return None
+        except Exception as e:
+            logger.error(f"Error amending order: {e}")
             return None
 
     def cancel_all_orders(self, inst_type: str = "SWAP") -> Dict[str, Any]:

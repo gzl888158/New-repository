@@ -540,11 +540,11 @@ class StrategyDiscovery:
         """判断是否为策略类"""
         # 按名称后缀
         name = obj.__name__
-        if name.endswith(cls.STRATEGY_CLASS_SUFFIXES):
+        if name not in cls.STRATEGY_BASE_MARKERS and name.endswith(cls.STRATEGY_CLASS_SUFFIXES):
             return True
 
-        # 按基类标记
-        for base in obj.__mro__:
+        # 按基类标记（排除自身，避免把 PersistentStrategy 等基类本身当成策略）
+        for base in obj.__mro__[1:]:
             if base.__name__ in cls.STRATEGY_BASE_MARKERS:
                 return True
 

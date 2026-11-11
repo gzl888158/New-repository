@@ -417,7 +417,7 @@ class ConditionalOrderManager:
                     coin_qty = sz
                     if symbol:
                         try:
-                            coin_qty = self._okx_client.contracts_to_coins(symbol, sz)
+                            coin_qty = await asyncio.to_thread(self._okx_client.contracts_to_coins, symbol, sz)
                         except Exception:
                             coin_qty = sz
 
@@ -592,7 +592,8 @@ class ConditionalOrderManager:
 
         # 重试前重新校验方向，避免反复提交已知无效价格（sCode 51277）
         close_side = "sell" if side == "long" else "buy"
-        if self._okx_client.validate_conditional_price(
+        if await asyncio.to_thread(
+            self._okx_client.validate_conditional_price,
             symbol, order_type, price, pos_side=side, side=close_side
         ) is None:
             logger.warning(f"Skip retrying {order_id}: invalid {order_type} price {price} for {symbol}")
@@ -601,7 +602,8 @@ class ConditionalOrderManager:
         try:
             # 复用首次挂单时的 algoClOrdId，保证重试时交易所侧幂等，避免重复挂单
             clordid = order_info.get("clOrdId", "")
-            result = self._okx_client.place_order(
+            result = await asyncio.to_thread(
+                self._okx_client.place_order,
                 symbol=symbol,
                 side="sell" if side == "long" else "buy",
                 order_type="conditional",
@@ -710,7 +712,8 @@ class ConditionalOrderManager:
                     return existing_oid
 
             # 校验止损价方向，避免反复提交无效止损价
-            if self._okx_client.validate_conditional_price(
+            if await asyncio.to_thread(
+                self._okx_client.validate_conditional_price,
                 symbol, "stop_loss", trigger_price, pos_side=side, side=close_side
             ) is None:
                 logger.warning(f"Skip placing SL for {symbol}: invalid price {trigger_price} vs market")
@@ -724,7 +727,8 @@ class ConditionalOrderManager:
 
             # P2-2: 记录下单耗时
             placement_start = time.time()
-            result = self._okx_client.place_order(
+            result = await asyncio.to_thread(
+                self._okx_client.place_order,
                 symbol=symbol,
                 side=close_side,
                 order_type="conditional",
@@ -785,7 +789,8 @@ class ConditionalOrderManager:
                     if cleaned > 0:
                         logger.info(f"51261 retry after cleaning {cleaned} orders for {symbol}")
                         # 重试一次
-                        retry_result = self._okx_client.place_order(
+                        retry_result = await asyncio.to_thread(
+                            self._okx_client.place_order,
                             symbol=symbol,
                             side=close_side,
                             order_type="conditional",
@@ -856,7 +861,8 @@ class ConditionalOrderManager:
                 return None
 
             # 校验止盈价方向，避免反复提交被交易所以 sCode 51277 拒绝
-            if self._okx_client.validate_conditional_price(
+            if await asyncio.to_thread(
+                self._okx_client.validate_conditional_price,
                 symbol, "take_profit", trigger_price, pos_side=side, side=close_side
             ) is None:
                 logger.warning(f"Skip placing TP for {symbol}: invalid price {trigger_price} vs market")
@@ -864,7 +870,8 @@ class ConditionalOrderManager:
 
             # P2-2: 记录下单耗时
             placement_start = time.time()
-            result = self._okx_client.place_order(
+            result = await asyncio.to_thread(
+                self._okx_client.place_order,
                 symbol=symbol,
                 side=close_side,
                 order_type="conditional",
@@ -921,7 +928,8 @@ class ConditionalOrderManager:
                     cleaned = await self._handle_51261_overflow()
                     if cleaned > 0:
                         logger.info(f"51261 retry after cleaning {cleaned} orders for {symbol}")
-                        retry_result = self._okx_client.place_order(
+                        retry_result = await asyncio.to_thread(
+                            self._okx_client.place_order,
                             symbol=symbol,
                             side=close_side,
                             order_type="conditional",
@@ -1001,9 +1009,8 @@ class ConditionalOrderManager:
 
             for (tp_price, ratio, stage_name), stage_qty in zip(stages, stage_qtys):
                 # 账本一致性（修复4）：stage_qty 保持币数交 place_take_profit；仅用张数取整结果做最小手数判断
-                contracts_check = self._okx_client.round_quantity_to_lot(
-                    symbol, self._okx_client.coin_to_contracts(symbol, stage_qty), round_up=False
-                )
+                _stage_contracts = await asyncio.to_thread(self._okx_client.coin_to_contracts, symbol, stage_qty)
+                contracts_check = await asyncio.to_thread(self._okx_client.round_quantity_to_lot, symbol, _stage_contracts, round_up=False)
                 if contracts_check <= 0:
                     logger.warning(f"Staged TP {stage_name} qty too small for {symbol}, skipping")
                     continue
@@ -1252,7 +1259,7 @@ class ConditionalOrderManager:
 
                     symbol = position.symbol
                     # 账本一致性（修复4）：position.quantity 是 OKX 合约张数，转币数再交 place_stop_loss
-                    quantity = self._okx_client.contracts_to_coins(symbol, abs(float(position.quantity)))
+                    quantity = await asyncio.to_thread(self._okx_client.contracts_to_coins, symbol, abs(float(position.quantity)))
                     if quantity <= 0:
                         continue
 
@@ -1436,7 +1443,8 @@ class ConditionalOrderManager:
                 algo_id = order.get("algoId", "")
                 if state in ("canceled", "filled") and algo_id:
                     try:
-                        self._okx_client.cancel_algo_order(
+                        await asyncio.to_thread(
+                            self._okx_client.cancel_algo_order,
                             order.get("instId", ""), algo_id
                         )
                         self._active_orders.pop(algo_id, None)
@@ -1801,7 +1809,8 @@ class ConditionalOrderManager:
                 logger.info(f"Skip placing move_stop for {symbol}: active move_stop already exists")
                 return None
 
-            result = self._okx_client.place_order(
+            result = await asyncio.to_thread(
+                self._okx_client.place_order,
                 symbol=symbol,
                 side=close_side,
                 order_type="move_stop",
@@ -1910,7 +1919,7 @@ class ConditionalOrderManager:
             mark_price = float(target_pos.get("markPx", 0))
             leverage = int(float(target_pos.get("lever", 1)))
             # 账本一致性（修复4）：pos 是 OKX 合约张数，转币数再交 place_stop_loss
-            quantity = self._okx_client.contracts_to_coins(symbol, abs(float(target_pos.get("pos", 0))))
+            quantity = await asyncio.to_thread(self._okx_client.contracts_to_coins, symbol, abs(float(target_pos.get("pos", 0))))
 
             if avg_price <= 0 or quantity <= 0:
                 return None
@@ -2001,7 +2010,7 @@ class ConditionalOrderManager:
                     inst_id = pos_data.get("instId", "")
                     pos_side = pos_data.get("posSide", "net")
                     # 账本一致性（修复4）：pos 是 OKX 合约张数，转币数再交 place_stop_loss
-                    pos_qty = self._okx_client.contracts_to_coins(inst_id, abs(float(pos_data.get("pos", 0))))
+                    pos_qty = await asyncio.to_thread(self._okx_client.contracts_to_coins, inst_id, abs(float(pos_data.get("pos", 0))))
                     if pos_qty <= 0:
                         continue
 
@@ -2101,9 +2110,8 @@ class ConditionalOrderManager:
                             for tp_price, tp_ratio in tp_prices:
                                 stage_qty = pos_qty * tp_ratio
                                 # 转合约张数取整判断最小手数
-                                contracts_check = self._okx_client.round_quantity_to_lot(
-                                    inst_id, self._okx_client.coin_to_contracts(inst_id, stage_qty)
-                                )
+                                _stage_contracts = await asyncio.to_thread(self._okx_client.coin_to_contracts, inst_id, stage_qty)
+                                contracts_check = await asyncio.to_thread(self._okx_client.round_quantity_to_lot, inst_id, _stage_contracts)
                                 if contracts_check <= 0:
                                     continue
                                 # 校验止盈价不会立即触发（使用 take_profit 方向逻辑）

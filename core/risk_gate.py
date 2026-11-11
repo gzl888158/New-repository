@@ -14,6 +14,7 @@
 import threading
 import time
 from typing import Dict, Any, Optional, List, Callable
+import asyncio
 from datetime import datetime, date, timedelta
 from dataclasses import dataclass, field
 from enum import Enum
@@ -1010,7 +1011,33 @@ class EmergencyCircuitBreaker:
         self._symbol_freeze_cooldown = risk.get("symbol_freeze_cooldown_seconds", 600)  # 单币种冻结10分钟
         self._global_trigger_symbols = {"BTC-USDT-SWAP", "BTC-USDT"}  # 这些币种触发时升级为全局熔断
         self._multi_symbol_trigger_count = risk.get("multi_symbol_trigger_count", 3)  # 同时冻结>=3个币种时升级为全局
-        self._freeze_symbol_callback: Optional[Callable] = None  # 单币种冻结回调（通知策略冻结该symbol）
+        self._freeze_symbol_callback: Optional[Callable] = None  # 单币种冻结回调（通知策略冻结该symbol)
+
+        # P1-①：熔断联动器（通过 set_breaker_linker 注入，统一熔断写路径）
+        self._breaker_linker = None
+
+    def set_breaker_linker(self, linker) -> None:
+        """注入 CircuitBreakerLinker（P1-① 熔断写路径统一：L5 触发/恢复同步写入策略协调层）"""
+        self._breaker_linker = linker
+        logger.info("CircuitBreakerLinker injected into EmergencyCircuitBreaker for unified breaker write path")
+
+    def _schedule_linker(self, coro, desc: str) -> None:
+        """同步上下文桥接 async linker：有运行中事件循环则调度，无循环则关闭协程降级（不影响熔断本身）。"""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is None:
+            logger.warning(f"No running event loop; L5 breaker linker {desc} skipped")
+            try:
+                coro.close()
+            except Exception:
+                pass
+            return
+        try:
+            loop.create_task(coro)
+        except Exception as e:
+            logger.error(f"Failed to schedule breaker linker {desc}: {e}")
 
     def set_close_all_callback(self, callback: Callable) -> None:
         """设置一键全平回调"""
@@ -1450,9 +1477,20 @@ class EmergencyCircuitBreaker:
             except Exception as e:
                 logger.error(f"Error in stop_strategies callback: {e}")
 
+        # P1-①：熔断写路径统一 —— L5 触发同步写入策略协调层 CircuitBreakerLinker（level=4 全局阻断）
+        if self._breaker_linker is not None:
+            self._schedule_linker(
+                self._breaker_linker.on_circuit_breaker(4, f"L5 emergency: {reason}"),
+                "trigger notification",
+            )
+
     def manual_trigger(self, reason: str = "manual") -> None:
         """手动触发紧急熔断"""
         self._trigger_emergency("manual", reason)
+
+    def trigger(self, reason: str = "manual") -> None:
+        """trigger 别名：RecoveryHandler 升级动作调用入口，等价于 manual_trigger。"""
+        self.manual_trigger(reason)
 
     def reset(self) -> None:
         """手动解除熔断"""
@@ -1461,6 +1499,10 @@ class EmergencyCircuitBreaker:
             self._emergency_reason = ""
             self._trigger_time = None
             logger.info("Emergency circuit breaker reset manually")
+
+        # P1-①：熔断恢复同步解除策略协调层阻断
+        if self._breaker_linker is not None:
+            self._schedule_linker(self._breaker_linker.reset(), "reset notification")
 
     def is_triggered(self) -> bool:
         """是否已触发"""
@@ -1899,6 +1941,15 @@ class RiskGate:
         """设置紧急熔断回调"""
         self._l5.set_close_all_callback(close_all_cb)
         self._l5.set_stop_strategies_callback(stop_strategies_cb)
+
+    @property
+    def emergency_breaker(self) -> EmergencyCircuitBreaker:
+        """暴露 L5 熔断器实例（RecoveryHandler 升级触发等场景使用）"""
+        return self._l5
+
+    def set_breaker_linker(self, linker) -> None:
+        """注入 CircuitBreakerLinker 到 L5（P1-① 熔断写路径统一）"""
+        self._l5.set_breaker_linker(linker)
 
     def set_freeze_symbol_callback(self, callback: Callable) -> None:
         """设置单币种冻结回调（币种隔离：通知策略层冻结该symbol）"""

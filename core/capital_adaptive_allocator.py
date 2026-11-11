@@ -22,7 +22,7 @@
 仅新增「专一」结构收敛，防止资金碎片化带来的被动爆仓。
 """
 
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 import time
 
 from loguru import logger
@@ -80,9 +80,31 @@ class CapitalAdaptiveAllocator:
         # unproductive<=0 保持旧行为（已跑偏候选恒为优先序首位）。
         self._focus_switch_unproductive_sec = _f(cfg.get("focus_switch_unproductive_sec"), 0.0)
         self._signal_seen_at: Dict[str, float] = {}   # 裸币名 → 最近一次有效开仓信号(monotonic)
+        self._strategy_signal_seen_at: Dict[str, float] = {}  # 策略名 → 最近一次聚焦策略有效信号
         self._sticky_symbol: Optional[str] = None
         self._agent_rejections: Dict[Tuple[str, str], Tuple[int, float]] = {}
         self._unproductive_focus_until: Dict[Tuple[str, str], float] = {}
+
+        # 聚焦策略轮换：策略因滑点成本反转结构性无法成交时，焦点不应死锁在它身上。
+        # 信号流统计按策略累计 slippage_cost_reversal 拒绝数；相邻采样增量达阈值即
+        # 把该策略移出焦点窗口，让 AUTO 聚焦递补到下一个可成交策略（如 scalping→trend）。
+        self._slippage_rotate_min = 3
+        self._slippage_rotate_window = self._focus_switch_unproductive_sec or 900.0
+        self._slippage_reject_seen: Dict[str, int] = {}
+        self._unproductive_strategy_until: Dict[str, float] = {}
+        # 策略级无信号轮换冷却：避免每次 evaluate_open 都翻转聚焦策略
+        # 初值取当前时钟（非 0.0）：冷启动先守住优先级首位一个冷却窗，避免首次调用即因「全员无信号」误轮转
+        self._last_strategy_rotation_at: float = time.monotonic()
+        self._strategy_rotation_interval = max(60.0, (self._focus_switch_unproductive_sec or 900.0) * 0.1)
+
+        # regime_gate 结构性拒绝轮换：聚焦策略的信号持续被 regime_gate 否决（如趋势
+        # 行情下 scalping/grid 的逆势方向全被拦截），即使通过了资本分配门控也无法成交。
+        # 统计 by_strategy[layer=regime_gate] 拒绝数，增量达阈值即将该策略移出焦点窗口，
+        # 让 AUTO 聚焦递补到与当前 regime 兼容的策略（如 scalping→grid 顺势方向）。
+        self._regime_rotate_min = int(cfg.get("focus_regime_rotate_min", 2))
+        self._regime_rotate_window = self._focus_switch_unproductive_sec or 900.0
+        self._regime_reject_seen: Dict[str, int] = {}
+        self._unproductive_regime_strategy_until: Dict[str, float] = {}
 
         # 自适应剔除窗口（2026-10-19）：原为固定 focus_switch_unproductive_sec，结构性与
         # 噪声性拒绝一视同仁。注入 regime provider 后按币种 regime 置信度缩放——高置信
@@ -216,10 +238,132 @@ class CapitalAdaptiveAllocator:
                 if not eligible:
                     return ""
         if eligible:
-            return eligible[0]
+            rotated = self._rotate_slippage_blocked_strategy(eligible)
+            rotated = self._rotate_regime_blocked_strategy(rotated)
+            return self._rotate_unproductive_strategy(rotated)[0]
         if explicitly_focused:
             return self._focus_strategy
         return "grid" if not risk_budget_provider else ""
+
+    def _rotate_unproductive_strategy(self, eligible: List[str]) -> List[str]:
+        """聚焦策略长期无信号 → 轮换到下一个可用策略。
+
+        若候选策略在 ``focus_switch_unproductive_sec`` 内未产生任何聚焦信号，
+        将其移到列表末尾，让 AUTO 聚焦递补到下一个可能有信号的策略，
+        避免死锁在「趋势策略无信号、网格/剥头皮有信号却被 strategy_not_focused 拦截」
+        的零开单状态。全部超时则原样返回（保持优先级）。
+        """
+        ttl = self._focus_switch_unproductive_sec
+        if ttl <= 0 or len(eligible) <= 1:
+            return eligible
+        now = time.monotonic()
+        productive: List[str] = []
+        stale: List[str] = []
+        for strategy in eligible:
+            last = self._strategy_signal_seen_at.get(strategy, 0.0)
+            if last > 0 and (now - last) <= ttl:
+                productive.append(strategy)
+            else:
+                stale.append(strategy)
+        # 有生产性策略时优先；否则把首个 stale 移到末尾做轮询，
+        # 避免启动后所有策略均无信号时焦点死锁在优先级首位。
+        if productive:
+            return productive + stale
+        # 轮询冷却：仅在间隔到期后才翻转，避免每次 evaluate_open 抖动
+        if stale and (now - self._last_strategy_rotation_at) >= self._strategy_rotation_interval:
+            self._last_strategy_rotation_at = now
+            return stale[1:] + stale[:1]
+        return eligible
+
+    def _rotate_slippage_blocked_strategy(self, eligible: List[str]) -> List[str]:
+        """聚焦策略因滑点成本反转结构性无法成交 → 轮换到下一可用策略。
+
+        从进程内信号流统计读取每策略 slippage_cost_reversal 累计拒绝数，与上一次
+        采样做差分；增量达 ``_slippage_rotate_min`` 即将该策略移出焦点
+        ``_slippage_rotate_window`` 秒，避免 AUTO 聚焦死锁在「滑点吃掉止盈目标」的
+        策略上（生产实据：focus=scalping 全量被 slippage_cost_reversal 拦截，
+        trend 有信号却被 strategy_not_focused 挡下 → 零成交）。全部暂不可用时
+        原样返回，避免无策略可选。
+        """
+        if not eligible:
+            return eligible
+        try:
+            from kernel.signal_flow_stats import get_signal_flow_stats
+
+            rejections = (get_signal_flow_stats() or {}).get("rejections") or {}
+            by_strategy_reason = rejections.get("by_strategy_reason") or {}
+        except Exception as e:
+            logger.debug(f"Focus rotation stats unavailable, skip: {e}")
+            return eligible
+
+        now = time.monotonic()
+        remaining: List[str] = []
+        for strategy in eligible:
+            reasons = by_strategy_reason.get(strategy) or {}
+            try:
+                count = int(reasons.get("slippage_cost_reversal", 0))
+            except (TypeError, ValueError):
+                count = 0
+            seen = self._slippage_reject_seen.get(strategy)
+            self._slippage_reject_seen[strategy] = count
+            if seen is not None and count - seen >= self._slippage_rotate_min:
+                self._unproductive_strategy_until[strategy] = now + self._slippage_rotate_window
+                self._sticky_symbol = None
+                logger.info(
+                    f"[FOCUS-ROTATE] {strategy} slippage_cost_reversal +{count - seen} "
+                    f"→ out of focus for {self._slippage_rotate_window:.0f}s"
+                )
+            if self._unproductive_strategy_until.get(strategy, 0.0) > now:
+                continue
+            remaining.append(strategy)
+        return remaining or eligible
+
+    def _rotate_regime_blocked_strategy(self, eligible: List[str]) -> List[str]:
+        """聚焦策略持续被 regime_gate 否决 → 轮换到与当前 regime 兼容的策略。
+
+        生产实据：trend_bearish 下 focus=scalping 持续生成 XRP long，全部被
+        regime_gate 以「counter-trend mean-reversion」拒绝；而 grid 顺势 short
+        信号却被 strategy_not_focused 拦截 → 零成交。本方法按策略统计
+        by_strategy[layer=regime_gate] 拒绝累计数，自上次轮换基线起增量达阈值即
+        将该策略移出焦点 ``_regime_rotate_window`` 秒，让 AUTO 聚焦递补到能产生
+        可成交信号的策略。基线仅在轮换时重置，确保持续被拒的策略会被轮换。
+        """
+        if not eligible:
+            return eligible
+        try:
+            from kernel.signal_flow_stats import get_signal_flow_stats
+
+            rejections = (get_signal_flow_stats() or {}).get("rejections") or {}
+            by_strategy = rejections.get("by_strategy") or {}
+        except Exception as e:
+            logger.debug(f"Regime rotation stats unavailable, skip: {e}")
+            return eligible
+
+        now = time.monotonic()
+        remaining: List[str] = []
+        for strategy in eligible:
+            layers = by_strategy.get(strategy) or {}
+            try:
+                count = int(layers.get("regime_gate", 0))
+            except (TypeError, ValueError):
+                count = 0
+            baseline = self._regime_reject_seen.get(strategy)
+            if baseline is None:
+                # 首次采样：建立基线，不轮换
+                self._regime_reject_seen[strategy] = count
+            elif count - baseline >= self._regime_rotate_min:
+                self._unproductive_regime_strategy_until[strategy] = now + self._regime_rotate_window
+                self._regime_reject_seen[strategy] = count  # 轮换后重置基线
+                self._sticky_symbol = None
+                logger.info(
+                    f"[FOCUS-ROTATE] {strategy} regime_gate rejections +{count - baseline} "
+                    f"→ out of focus for {self._regime_rotate_window:.0f}s"
+                )
+            if self._unproductive_regime_strategy_until.get(strategy, 0.0) > now:
+                continue
+            remaining.append(strategy)
+        return remaining or eligible
+
 
     def set_blacklist_provider(self, provider) -> None:
         """#12: 注入黑名单提供器 callable[[], Iterable[str]]（返回生效中的合约 symbol）。"""
@@ -418,6 +562,8 @@ class CapitalAdaptiveAllocator:
         if base and strategy_name == focused_strategy:
             # 仅当前可分配策略的信号可影响币种焦点，避免冻结策略的信号抢占焦点。
             self._signal_seen_at[base] = time.monotonic()
+            # 策略级生产力追踪：聚焦策略产生信号时记录时间，用于 AUTO 聚焦在策略间轮换
+            self._strategy_signal_seen_at[strategy_name] = time.monotonic()
         focused_symbol = self.get_focused_symbol()
 
         # 死锁防御：该币种已持仓时放行 symbol 检查（允许补仓 / 同币种策略切换），

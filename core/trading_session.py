@@ -397,7 +397,7 @@ class TradingSessionManager:
         # 1. 连接检查
         if self._pre_check_connectivity and self._okx_client:
             try:
-                ticker = self._okx_client.get_ticker("BTC-USDT")
+                ticker = await asyncio.to_thread(self._okx_client.get_ticker, "BTC-USDT")
                 if ticker and ticker.get("last"):
                     result.checks["connectivity"] = True
                     result.details["connectivity"] = f"BTC-USDT last={ticker['last']}"

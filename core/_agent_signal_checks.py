@@ -115,13 +115,14 @@ class AgentSignalChecksMixin:
                 fused = self._get_fused_regime_data(symbol) if symbol else None
                 if fused and fused.get("regime_str", "") in self._EMERGENCY_REGIMES:
                     return False, f"紧急 regime ({fused['regime_str']}) 不放行趋势策略（fail-closed）"
-            # SIDEWAYS/LOW_VOLATILITY 统一高置信度放行（conf>=0.60，对齐 RegimeGate）
+            # SIDEWAYS/LOW_VOLATILITY 统一高置信度放行（阈值可配，默认 0.60 对齐 RegimeGate）
             if regime in (MarketRegime.SIDEWAYS, MarketRegime.LOW_VOLATILITY):
                 fused = self._get_fused_regime_data(symbol) if symbol else None
                 conf = fused.get("confidence", 0.0) if fused else 0.0
-                if conf >= 0.60:
+                min_conf = _safe_float((getattr(self, "_config", None) or {}).get("range_bound_trend_confidence_threshold", 0.60), 0.60)
+                if conf >= min_conf:
                     return True, f"趋势高置信度放行 (conf={conf:.2f})"
-                return False, f"{regime.value} 趋势需 conf>=0.60 (now {conf:.2f})"
+                return False, f"{regime.value} 趋势需 conf>={min_conf:.2f} (now {conf:.2f})"
 
         if "scalping" in strategy_lower:
             if regime == MarketRegime.LOW_VOLATILITY:

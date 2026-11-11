@@ -1,6 +1,5 @@
 """本地模拟的 OKX 客户端，用于离线回测与开发调试时生成模拟行情、订单和账户数据。"""
 import asyncio
-import math
 import random
 import time
 from datetime import datetime, timedelta
@@ -8,6 +7,7 @@ from typing import Dict, Any, List, Optional, Callable
 from loguru import logger
 
 from core.models import TickData, Order, Position
+from kernel import contracts as contract_math
 
 
 class LocalOKXClient:
@@ -204,24 +204,18 @@ class LocalOKXClient:
         info = self.get_instrument_info(symbol)
         if not info:
             return coin_qty
-        ct_val = float(info.get("ctVal", "1"))
-        return coin_qty / ct_val if ct_val > 0 else coin_qty
+        return contract_math.coins_to_contracts(coin_qty, contract_math.parse_face_value(info))
 
     def contracts_to_coins(self, symbol: str, contract_qty: float) -> float:
         info = self.get_instrument_info(symbol)
         if not info:
             return contract_qty
-        ct_val = float(info.get("ctVal", "1"))
-        return contract_qty * ct_val if ct_val > 0 else contract_qty
+        return contract_math.contracts_to_coins(contract_qty, contract_math.parse_face_value(info))
 
     def round_quantity_to_lot(self, symbol: str, quantity: float, round_up: bool = False) -> float:
         info = self.get_instrument_info(symbol)
         lot_sz = float(info.get("lotSz", "0.01")) if info else 0.01
-        if lot_sz <= 0:
-            return quantity
-        if round_up:
-            return math.ceil(quantity / lot_sz - 1e-12) * lot_sz
-        return round(math.floor(quantity / lot_sz + 1e-12) * lot_sz, 10)
+        return contract_math.round_to_lot(quantity, lot_sz, round_up=round_up)
 
     async def get_ticker_async(self, symbol: str) -> Optional[Dict[str, Any]]:
         return self.get_ticker(symbol)

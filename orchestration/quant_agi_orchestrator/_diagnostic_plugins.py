@@ -1266,6 +1266,21 @@ def diagnose_strategy_unrealized_profit_guards(host, perception, equity, contrib
                 "strategy": name,
                 "message": f"策略 {name} 已休眠，建议回收资金",
             })
+        # 样本不足（grade N/A 或成交数低于最小样本量）：数据不足以判定健康度，
+        # 不应维持「因健康度差而暂停」的锁存状态，否则策略永远无法恢复交易。
+        # 由 _strategy_resume_actions 监听本告警并恢复被 AGI 暂停的策略。
+        if grade == "N/A" or trades < host.min_health_sample:
+            alerts.append({
+                "level": "info",
+                "type": "strategy_health_insufficient",
+                "strategy": name,
+                "total_trades": trades,
+                "min_health_sample": host.min_health_sample,
+                "message": (
+                    f"策略 {name} 健康度样本不足（{trades}/{host.min_health_sample} 笔），"
+                    f"数据不足以判定健康度，恢复开仓观察"
+                ),
+            })
         health_sample_ready = trades >= host.min_health_sample
         if not health_sample_ready and (
             grade in ("D", "F") or trend == "declining"
@@ -1302,6 +1317,26 @@ def diagnose_strategy_unrealized_profit_guards(host, perception, equity, contrib
                 "strategy": name,
                 "message": f"策略 {name} 累计亏损 {total_pnl:.2f}（{trades} 笔），存在连续亏损风险",
             })
+
+    # 被 AGI 暂停但无任何贡献度数据（0 笔成交）的策略：同样属于样本不足，
+    # 不应维持暂停锁存。为其补发 strategy_health_insufficient 告警以触发恢复。
+    contrib_names = set(_coerce_dict(contrib.get("strategies")).keys())
+    for ps in getattr(host, "_paused_strategies", set()) or set():
+        if ps in contrib_names:
+            continue
+        alerts.append({
+            "level": "info",
+            "type": "strategy_health_insufficient",
+            "strategy": ps,
+            "total_trades": 0,
+            "min_health_sample": host.min_health_sample,
+            "message": (
+                f"策略 {ps} 无成交记录（0/{host.min_health_sample} 笔），"
+                f"数据不足以判定健康度，恢复开仓观察"
+            ),
+        })
+
+
 def diagnose_strategy_resonance_guards(host, perception, equity, contrib, alerts):
     """多守卫共振：同一策略多维度同时衰退 → 升级收敛（必须在所有守卫之后执行）。"""
     from ._orchestrator import _DECAY_ALERT_TYPES

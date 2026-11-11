@@ -1,0 +1,15 @@
+{
+  "timestamp": "2026-11-11T14:42:21.481587",
+  "status": {
+    "enabled": true,
+    "rolling_window": 1000,
+    "total_orders_tracked": 0,
+    "quality_grade": "average",
+    "quality_score": 50.0,
+    "arrival_slip_avg_bps": 0.0,
+    "arrival_slip_p95_bps": 0.0,
+    "symbol_count": 0,
+    "report_count": 0,
+    "alerts": []
+  }
+}

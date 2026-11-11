@@ -287,7 +287,7 @@ class AGIOrchestratorMixin:
             if executor is None or not hasattr(executor, "handle_signal"):
                 return {"deployed": False, "reason": "no_order_executor"}
             try:
-                positions = self.okx_client.get_positions()
+                positions = await asyncio.to_thread(self.okx_client.get_positions)
                 if not positions:
                     return {"deployed": False, "reason": "no_positions"}
                 manual_symbols = self._manual_override_symbols()
@@ -332,7 +332,7 @@ class AGIOrchestratorMixin:
                 for p in profitable:
                     if closed_notional >= target_notional:
                         break
-                    size = self.okx_client.contracts_to_coins(p["symbol"], p["quantity"])
+                    size = await asyncio.to_thread(self.okx_client.contracts_to_coins, p["symbol"], p["quantity"])
                     if size <= 0:
                         continue
                     close_signal = {

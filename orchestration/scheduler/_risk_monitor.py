@@ -329,7 +329,7 @@ class RiskMonitorMixin:
                                     "reduce_only": True,
                                     "close_position": True,
                                     "price": pos_state.get("current_price", 0),
-                                    "quantity": self.okx_client.contracts_to_coins(symbol, pos_state.get("size", 0)),
+                                    "quantity": await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, pos_state.get("size", 0)),
                                     "leverage": pos_state.get("leverage", 1),
                                     "strategy_name": "risk_l3",
                                     "reason": result.reason,
@@ -370,7 +370,7 @@ class RiskMonitorMixin:
                                     )
                                     continue
 
-                                reduce_qty = self.okx_client.contracts_to_coins(symbol, pos_size * reduce_pct)
+                                reduce_qty = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, pos_size * reduce_pct)
                                 close_direction = "sell" if pos_side == "long" else "buy"
 
                                 reduce_signal = {
@@ -637,12 +637,24 @@ class RiskMonitorMixin:
                     # 反转评分不再由本循环计算（S2 收敛：反转落袋统一走 ReversalTakeProfitEngine）
                     # S4: 止损优先仲裁 — 查询止损侧（保命移动止损）是否已进入 trailing 保护态，
                     #     为 True 时利润锁紧追踪全平让位，避免双信号平仓。
+                    #     「紧者优先」：传入 SL 当前追踪止损价，只有 SL 更紧时才让位。
                     sl_trailing_active = False
+                    sl_trailing_stop_price = 0.0
                     try:
                         if self.order_executor is not None and hasattr(self.order_executor, "is_stop_loss_trailing_active"):
                             sl_trailing_active = bool(self.order_executor.is_stop_loss_trailing_active(symbol))
+                        if sl_trailing_active and hasattr(self.order_executor, "get_sl_trailing_stop_price"):
+                            sl_trailing_stop_price = float(self.order_executor.get_sl_trailing_stop_price(symbol) or 0.0)
                     except Exception as e:
                         logger.debug(f"Failed to query SL trailing state for {symbol}: {e}")
+
+                    # 波动自适应：ATR/价格 用于把落袋梯度缩放到该标的真实波动幅度
+                    volatility_pct = 0.0
+                    try:
+                        atr = await self.order_executor.get_cached_atr(symbol) if self.order_executor else 0.0
+                        volatility_pct = float(atr) / mark if atr and mark > 0 else 0.0
+                    except Exception as e:
+                        logger.debug(f"ATR unavailable for profit lock {symbol}: {e}")
 
                     decision = self.profit_lock_engine.compute(
                         symbol=symbol,
@@ -651,6 +663,8 @@ class RiskMonitorMixin:
                         current_price=mark,
                         breakeven_buffer=self.tp_sl_monitor.breakeven_buffer(),
                         sl_trailing_active=sl_trailing_active,
+                        volatility_pct=volatility_pct,
+                        sl_trailing_stop_price=sl_trailing_stop_price,
                     )
 
                     if decision.action == "none":
@@ -661,7 +675,7 @@ class RiskMonitorMixin:
                         self.profit_lock_engine.reset_position(symbol, pos_side)
                         continue
 
-                    size = self.okx_client.contracts_to_coins(symbol, size_contracts)
+                    size = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, size_contracts)
                     close_direction = "sell" if pos_side == "long" else "buy"
                     is_full = decision.action == "full"
                     close_qty = size if is_full else size * decision.partial_ratio
@@ -709,12 +723,42 @@ class RiskMonitorMixin:
                     )
                     await self.order_executor.handle_signal(close_signal)
 
+                    # 部分落袋后联动缩减策略层未触发的 TP 数量，防止后续 TP 重复减仓
+                    if not is_full and hasattr(self.order_executor, "notify_partial_close"):
+                        self.order_executor.notify_partial_close(symbol, close_qty)
+                    # 外部落袋立即联动：剩余仓位止损上移到保本位（网格仓走策略层联动，
+                    # 非网格仓由 EnhancedStopLoss.record_partial_close 同步完成）
+                    if not is_full:
+                        await self._uplift_sl_after_partial(symbol, entry)
+
                 # 清理已平仓/消失仓位的梯度状态（防止残留导致误判）
                 self.profit_lock_engine.prune(active_keys)
                 # 同步持久化锁利状态（跨重启恢复 + 清理幽灵状态）
                 self._sync_profit_lock_state(active_keys)
             except Exception as e:
                 logger.error(f"Error in profit lock check: {e}")
+
+        async def _uplift_sl_after_partial(self, symbol: str, entry_price: float) -> None:
+            """外部落袋（利润锁定 partial）后立即联动剩余仓位止损上移到保本位。
+
+            防止落袋后剩余仓位仍挂原始止损，行情反转把已落袋利润反噬为全额止损亏损。
+            """
+            try:
+                pos_strategy = str(
+                    getattr(getattr(self, "order_executor", None), "_position_strategy_map", {}).get(symbol, "") or ""
+                )
+            except Exception:
+                pos_strategy = ""
+            grid_strategy = getattr(self, "grid_strategy", None)
+            if (
+                pos_strategy == "grid"
+                and grid_strategy is not None
+                and hasattr(grid_strategy, "uplift_stop_loss_to_breakeven")
+            ):
+                try:
+                    await grid_strategy.uplift_stop_loss_to_breakeven(symbol, entry_price=entry_price)
+                except Exception as e:
+                    logger.debug(f"Grid SL breakeven uplift failed for {symbol}: {e}")
 
         async def _sync_risk_gate_account_status(self) -> None:
             """同步账户状态到五层风控拦截器（equity / available_margin / daily_pnl / daily_start_equity）"""

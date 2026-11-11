@@ -2517,7 +2517,11 @@ class GuardActionsMixin:
 
         - 仅恢复本实例此前生成过 strategy_pause 的策略（_paused_strategies 追踪），
           避免误恢复从未被 AGI 暂停的策略。
-        - 触发条件：strategy_recovered（健康度改善至 A/B）alert。
+        - 触发条件：
+          1) strategy_recovered（健康度改善至 A/B）alert；
+          2) strategy_health_insufficient（样本不足，grade N/A）alert ——
+             数据不足以判定健康度时，不应维持「因健康度差而暂停」的锁存状态，
+             否则暂停→无新交易→健康度永远无法改善→永久死锁。
         - 生成 resume 后从集合移除（幂等：同周期只恢复一次）。
         由 RestrictedExecutionChannel 低风险自动执行（strategy_manager.resume_strategy
         有 P2-12 prelaunch_gate 兜底），不直接下单。
@@ -2525,8 +2529,9 @@ class GuardActionsMixin:
         if not self._strategy_lifecycle_enabled or not self._resume_recovered:
             return []
         actions: List[Dict[str, Any]] = []
+        resume_types = {"strategy_recovered", "strategy_health_insufficient"}
         for alert in alerts or []:
-            if alert.get("type") != "strategy_recovered":
+            if alert.get("type") not in resume_types:
                 continue
             strategy = alert.get("strategy")
             if not strategy or strategy not in self._paused_strategies:
@@ -2539,7 +2544,7 @@ class GuardActionsMixin:
             actions.append({
                 "type": "strategy_resume",
                 "strategy": strategy,
-                "reason": f"strategy_lifecycle: {alert.get('message', '健康度改善，恢复开仓')}",
+                "reason": f"strategy_lifecycle: {alert.get('message', '健康度/样本条件满足，恢复开仓')}",
             })
         return actions
 

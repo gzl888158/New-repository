@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from loguru import logger
 
 from core.event_id import EventIDGenerator
-from core.atomic_writer import atomic_write_json
+from utils.atomic_writer import atomic_write_json
 from risk.contract_risk_analyzer import RiskLevel
 
 
@@ -270,7 +270,7 @@ class SignalPipelineMixin:
             logger.warning(f"[RiskAction] 缩仓30%: {symbol} - {alert.message}")
             if self.okx_client:
                 try:
-                    positions = self.okx_client.get_positions()
+                    positions = await asyncio.to_thread(self.okx_client.get_positions)
                     for pos_data in (positions or []):
                         inst_id = pos_data.get("instId", "")
                         if inst_id == symbol:
@@ -283,7 +283,7 @@ class SignalPipelineMixin:
                                     "signal_type": "reduce_position",
                                     "direction": "sell" if pos_side == "long" else "buy",
                                     "price": 0,
-                                    "quantity": self.okx_client.contracts_to_coins(symbol, abs(pos_qty) * 0.3),
+                                    "quantity": await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, abs(pos_qty) * 0.3),
                                     "leverage": 5,
                                     "reduce_ratio": 0.3,
                                     "confidence": 1.0,
@@ -310,7 +310,7 @@ class SignalPipelineMixin:
                 try:
                     # 将杠杆降到5x
                     if hasattr(self.okx_client, 'set_leverage'):
-                        self.okx_client.set_leverage(symbol, leverage=5)
+                        await asyncio.to_thread(self.okx_client.set_leverage, symbol, leverage=5)
                 except Exception as e:
                     logger.error(f"Risk adjust_leverage error: {e}")
 

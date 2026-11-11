@@ -6,7 +6,7 @@ import psutil
 from datetime import datetime
 from loguru import logger
 
-from core.atomic_writer import atomic_write_json
+from utils.atomic_writer import atomic_write_json
 from configs.settings import get_all_symbols
 
 

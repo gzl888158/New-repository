@@ -212,7 +212,7 @@ class RiskGateSyncMixin:
 
                     size_contracts = abs(float(position.quantity))
                     # position.quantity 是合约张数，place_order 期望币数（会再 coin_to_contracts），需先转换
-                    size = self.okx_client.contracts_to_coins(symbol, size_contracts)
+                    size = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, size_contracts)
                     close_direction = "sell" if pos_side == "long" else "buy"
                     current_price = float(position.mark_price)
                     leverage = int(position.leverage) if position.leverage > 0 else 1

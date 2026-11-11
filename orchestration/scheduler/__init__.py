@@ -14,7 +14,7 @@ TradingScheduler is split into mixin classes for maintainability:
   _signal_pipeline.py — signal handling, daily review/report, risk events
 """
 
-from core.scheduler._scheduler import TradingScheduler
+from orchestration.scheduler._scheduler import TradingScheduler
 
 scheduler = None
 

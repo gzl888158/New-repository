@@ -49,3 +49,4 @@ _tmp_*.py
 *.swp
 *.swo
 *~
+orchestration/data/

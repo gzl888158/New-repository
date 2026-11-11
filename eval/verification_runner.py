@@ -15,7 +15,7 @@ from typing import Dict, Any, Optional, List
 from loguru import logger
 
 from eval._base import safe_float, safe_div, safe_finite
-from core.trade_journal import TradeJournal
+from data.trade_journal import TradeJournal
 from analysis.historical_analyzer import HistoricalAnalyzer
 from analysis.strategy_optimizer import StrategyOptimizer
 from strategies.grid_strategy import GridStrategy
@@ -107,7 +107,7 @@ class MockRedisCache:
             self._ticks[tick.symbol] = tick
 
     def publish_tick(self, symbol: str, price: float):
-        from core.models import TickData
+        from kernel.models import TickData
         tick = TickData(
             symbol=symbol,
             price=price,

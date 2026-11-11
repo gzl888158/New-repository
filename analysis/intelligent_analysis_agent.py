@@ -16,6 +16,7 @@
   - 关键指标统一四舍五入，避免超大 JSON 浮点噪声。
 """
 
+import asyncio
 import json
 import math
 import os
@@ -254,7 +255,7 @@ class IntelligentAnalysisAgent:
         try:
             if hasattr(self.okx_client, "get_kline_async"):
                 return await self.okx_client.get_kline_async(symbol, timeframe, limit=60)
-            return self.okx_client.get_kline(symbol, timeframe, limit=60)
+            return await asyncio.to_thread(self.okx_client.get_kline, symbol, timeframe, limit=60)
         except Exception as e:
             logger.debug(f"fetch klines failed for {symbol} {timeframe}: {e}")
             return None

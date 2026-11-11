@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
-from core.trade_journal import TradeJournal
+from data.trade_journal import TradeJournal
 
 
 def _safe_float(value, default: float = 0.0) -> float:

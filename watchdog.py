@@ -84,8 +84,12 @@ class TradingWatchdog:
 
         try:
             # 用新进程启动，独立于watchdog
-            # Windows下CREATE_NEW_PROCESS_GROUP让我们后续能用CTRL_BREAK_EVENT优雅退出
-            creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
+            # CREATE_NEW_PROCESS_GROUP：进程组隔离
+            # CREATE_NO_WINDOW：pythonw 父进程无控制台时，Windows 会为控制台子系统
+            # 的 python.exe 分配新黑窗口，用户关窗即以 STATUS_CONTROL_C_EXIT 杀死
+            # 引擎（2026-11-02 三连崩根因）；代价是 CTRL_BREAK 无法投递，stop()
+            # 自动回退 terminate()（与 stop.py 的 Stop-Process 行为一致，无回归）
+            creationflags = (subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else 0
             self.process = subprocess.Popen(
                 [venv_python, main_script],
                 cwd=self.project_dir,

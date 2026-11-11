@@ -14,8 +14,8 @@ import heapq
 import time
 
 from app.services.enterprise import EnterpriseServiceMixin
-from core.unified_layer import Event, EventType
-from core.event_id import EventIDGenerator
+from kernel.unified_layer import Event, EventType
+from kernel.event_id import EventIDGenerator
 
 
 class PipelineStage(Enum):

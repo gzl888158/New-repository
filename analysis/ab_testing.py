@@ -3,6 +3,7 @@
 对同一策略用多组参数并行回测，对比统计指标，自动选出最优变体。
 基于历史K线数据离线运行，不影响实盘。
 """
+import asyncio
 import json
 import math
 import os
@@ -166,7 +167,7 @@ class ABTestingFramework:
             limit_map = {"1m": days * 1440, "5m": days * 288, "15m": days * 96,
                          "1H": days * 24, "4H": days * 6, "1d": days}
             limit = min(limit_map.get(kline_bar, days * 24), 300)  # OKX单次最多300根
-            klines = self.okx_client.get_kline(symbol, bar=kline_bar, limit=limit)
+            klines = await asyncio.to_thread(self.okx_client.get_kline, symbol, bar=kline_bar, limit=limit)
             return klines or []
         except Exception as e:
             logger.error(f"Failed to fetch klines: {e}")

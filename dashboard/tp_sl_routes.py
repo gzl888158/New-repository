@@ -360,11 +360,13 @@ def register_routes(app):
             except Exception as e:
                 logger.warning(f"tp_sl_protection in-process view failed, fallback to standalone: {e}")
 
-        # Standalone fallback: direct OKX fetch
+        # Standalone fallback: 优先复用交易引擎注入的 okx_client，避免自建实例
         positions, algo_orders = [], []
         try:
-            from core.okx_client import OKXClient
-            client = OKXClient(config)
+            client = api._get_scheduler_attr("okx_client")
+            if client is None:
+                from core.okx_client import OKXClient
+                client = OKXClient(config)
             positions = client.get_positions() or []
             algo_orders = client.get_algo_orders() or []
         except Exception as e:

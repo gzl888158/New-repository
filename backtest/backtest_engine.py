@@ -1204,11 +1204,16 @@ def run_backtest_cli():
     config = {}
     if os.path.exists(config_path):
         try:
-            with open(config_path, 'r', encoding='utf-8') as f:
-                config = yaml.safe_load(f) or {}
+            from configs.settings import load_config as _load_validated
+            config = _load_validated() or {}
         except Exception as e:
-            logger.error(f"Failed to load config.yaml, using empty config: {e}")
-            config = {}
+            logger.error(f"Failed to load validated config, falling back to raw yaml: {e}")
+            try:
+                with open(config_path, 'r', encoding='utf-8') as f:
+                    config = yaml.safe_load(f) or {}
+            except Exception as e2:
+                logger.error(f"Failed to load config.yaml, using empty config: {e2}")
+                config = {}
 
     engine = BacktestEngine(config)
 

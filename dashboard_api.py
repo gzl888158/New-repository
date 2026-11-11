@@ -523,7 +523,7 @@ def _invalidate_trading_caches():
 def _get_scheduler():
     """安全获取全局调度器实例"""
     try:
-        from core.scheduler import scheduler
+        from orchestration.scheduler import scheduler
         return scheduler
     except Exception:
         return None
@@ -532,7 +532,7 @@ def _get_scheduler():
 def _get_scheduler_attr(attr_name: str):
     """安全获取全局调度器属性"""
     try:
-        from core.scheduler import scheduler
+        from orchestration.scheduler import scheduler
         if hasattr(scheduler, attr_name):
             return getattr(scheduler, attr_name)
         return None

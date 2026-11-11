@@ -1201,7 +1201,16 @@ function startSSE() {
     eventSource.addEventListener('dashboard', (e) => {
         sseConnected = true;
         updateConnectionStatus();
-        try { renderDashboard(JSON.parse(e.data)); } catch(err) { console.error('SSE parse error', err); }
+        try {
+            const msg = JSON.parse(e.data);
+            // 增量协议：{full: bool, data: {顶层字段}}；兼容旧的裸全量快照
+            if (msg && typeof msg === 'object' && 'data' in msg && 'full' in msg) {
+                lastData = msg.full ? msg.data : Object.assign({}, lastData || {}, msg.data);
+            } else {
+                lastData = msg;
+            }
+            renderDashboard(lastData);
+        } catch(err) { console.error('SSE parse error', err); }
     });
     eventSource.onerror = () => {
         sseConnected = false;

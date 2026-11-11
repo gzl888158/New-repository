@@ -4,7 +4,7 @@ from datetime import datetime
 from collections import deque
 from typing import Dict, Any, List, Optional
 from enum import Enum
-from core.atomic_writer import atomic_write_json
+from utils.atomic_writer import atomic_write_json
 
 
 class HealthLevel(Enum):

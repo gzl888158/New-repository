@@ -15,7 +15,7 @@ from enum import Enum
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
-from core.atomic_writer import atomic_write_json
+from utils.atomic_writer import atomic_write_json
 
 
 class RecoveryStatus(Enum):
@@ -383,13 +383,10 @@ class TradingRecoveryService:
 
                 side = "sell" if position.side == "long" else "buy"
                 try:
-                    await loop.run_in_executor(
-                        None,
-                        lambda s=position.symbol, sd=side, q=reduce_qty, l=position.leverage:
-                            self._okx_client.place_order(
-                                symbol=s, side=sd, order_type="market",
-                                quantity=q, leverage=l, reduce_only=True
-                            )
+                    await asyncio.to_thread(
+                        self._okx_client.place_order,
+                        symbol=position.symbol, side=side, order_type="market",
+                        quantity=reduce_qty, leverage=position.leverage, reduce_only=True
                     )
                     reduced_count += 1
                     logger.info(f"Reduced position {position.symbol} {position.side} by {ratio:.0%}")
@@ -556,13 +553,10 @@ class TradingRecoveryService:
                 side = "sell" if position.side == "long" else "buy"
                 qty = abs(float(position.quantity))
                 try:
-                    await loop.run_in_executor(
-                        None,
-                        lambda s=position.symbol, sd=side, q=qty, l=position.leverage:
-                            self._okx_client.place_order(
-                                symbol=s, side=sd, order_type="market",
-                                quantity=q, leverage=l, reduce_only=True
-                            )
+                    await asyncio.to_thread(
+                        self._okx_client.place_order,
+                        symbol=position.symbol, side=side, order_type="market",
+                        quantity=qty, leverage=position.leverage, reduce_only=True
                     )
                     closed_count += 1
                     logger.info(f"Closed position {position.symbol} {position.side} size={qty}")

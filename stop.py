@@ -38,7 +38,7 @@ def get_project_pids():
     再按父子关系把 launcher 的 base python 子进程纳入。
     """
     script = (
-        "$all = @(Get-WmiObject Win32_Process -Filter \"Name='python.exe'\" "
+        "$all = @(Get-WmiObject Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" "
         "-ErrorAction SilentlyContinue); "
         "$entryPat = '[\\\\/ ]?(watchdog|run_live|dashboard_api)\\.py([\\s'']|$)'; "
         "$roots = @($all | Where-Object { "
@@ -70,9 +70,9 @@ def check_port(port=8080):
         sock.close()
 
 def kill_python_port_owner(port=8080):
-    """强杀占用指定端口的 python.exe 监听者（残留 dashboard 兜底）。
+    """强杀占用指定端口的 python/pythonw 监听者（残留 dashboard 兜底）。
 
-    仅终止进程名为 python 的占用者；非 python 进程（其他程序）只返回告警信息，
+    仅终止进程名为 python 或 pythonw 的占用者；其他进程（其他程序）只返回告警信息，
     绝不误杀。返回 (action, detail)：action ∈ killed/foreign/none。
     """
     script = (
@@ -80,7 +80,7 @@ def kill_python_port_owner(port=8080):
         "-ErrorAction SilentlyContinue | Select-Object -First 1; "
         "if ($c) { "
         "$proc = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; "
-        "if ($proc -and $proc.ProcessName -eq 'python') { "
+        "if ($proc -and $proc.ProcessName -in @('python','pythonw')) { "
         "Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue; "
         "Write-Host ('KILLED:' + $c.OwningProcess) "
         "} elseif ($proc) { "

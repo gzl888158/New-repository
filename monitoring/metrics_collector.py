@@ -11,7 +11,7 @@ from typing import Dict, Any, List, Optional, Callable
 from loguru import logger
 import json
 import os
-from core.atomic_writer import atomic_write_json
+from utils.atomic_writer import atomic_write_json
 
 
 @dataclass

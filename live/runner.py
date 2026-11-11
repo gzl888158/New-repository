@@ -314,7 +314,7 @@ class LiveTradingRunner:
 
         try:
             # 4. 启动调度器
-            from core.scheduler import TradingScheduler
+            from orchestration.scheduler import TradingScheduler
             self._scheduler = TradingScheduler(self._config)
             logger.info("Starting TradingScheduler...")
             await self._scheduler.start()

@@ -62,7 +62,14 @@ class DashboardContext:
 
     # ── 配置 ─────────────────────────────────────────────
     def load_config(self):
-        """加载配置（基于包目录上级绝对路径，避免 cwd 不一致导致找不到 config.yaml）"""
+        """加载配置（复用 configs.settings.load_config 做 Pydantic 校验与环境变量解析，
+        仅在校验失败时回退直接读 config.yaml，避免 dashboard 启动被配置错误阻断）。"""
+        try:
+            from configs.settings import load_config as _load_validated
+            self.config = _load_validated()
+            return self.config
+        except Exception as e:
+            logger.warning(f"Validated config load failed, falling back to raw yaml: {e}")
         config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config.yaml")
         if os.path.exists(config_path):
             with open(config_path, 'r', encoding='utf-8') as f:
@@ -224,10 +231,17 @@ class DashboardContext:
                 storage = self.get_sqlite_storage()
                 okx_client = None
                 try:
-                    from core.okx_client import OKXClient
-                    okx_client = OKXClient(self.config or {})
-                except Exception as e:
-                    logger.error(f"Failed to create OKXClient for analysis agent: {e}")
+                    # 优先复用交易引擎注入的 okx_client，避免 dashboard 自建实例
+                    from dashboard_api import _get_scheduler_attr
+                    okx_client = _get_scheduler_attr("okx_client")
+                except Exception:
+                    okx_client = None
+                if okx_client is None:
+                    try:
+                        from core.okx_client import OKXClient
+                        okx_client = OKXClient(self.config or {})
+                    except Exception as e:
+                        logger.error(f"Failed to create OKXClient for analysis agent: {e}")
                 # 注入 TradeJournal，否则历史分析与参数优化链路为空（available=False）
                 trade_journal = None
                 try:

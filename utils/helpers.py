@@ -17,17 +17,7 @@ VALID_DIRECTIONS = ("long", "short", "buy", "sell")
 
 
 # ── 类型安全工具（与 eval._base / visualize._base 保持一致，解耦独立） ──
-def safe_float(value: Any, default: float = 0.0) -> float:
-    """安全 float 转换：None/NaN/Inf/非法值回退 default。"""
-    if value is None:
-        return default
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return default
-    if v != v or v in (float("inf"), float("-inf")):
-        return default
-    return v
+from kernel.numeric import safe_float  # 唯一事实源下沉 kernel（P2-3 解环）
 
 
 def safe_int(value: Any, default: int = 0) -> int:

@@ -67,6 +67,18 @@ def register_routes(app):
         except Exception:
             pass
 
+    def _get_scheduler_attr(attr_name: str):
+        """安全获取交易引擎调度器属性（复用主进程注入的 okx_client，避免 dashboard 自建实例）"""
+        try:
+            from dashboard_api import _get_scheduler_attr as _orig
+            return _orig(attr_name)
+        except Exception:
+            return None
+
+    def _get_trading_client():
+        """获取交易引擎注入的 okx_client；未就绪时返回 None。"""
+        return _get_scheduler_attr("okx_client")
+
     # ═══════════════════════════════════════════════════════════════
     # 干预控制 API 端点
     # ═══════════════════════════════════════════════════════════════
@@ -174,10 +186,10 @@ def register_routes(app):
         """
         try:
             data = request.get_json(silent=True) or {}
-            # 直接调用 OKX API 撤单
-            from core.okx_client import OKXClient
-            from configs.settings import load_config
-            client = OKXClient(load_config())
+            # 复用交易引擎注入的 okx_client，避免 dashboard 自建实例绕过风控与状态管理
+            client = _get_trading_client()
+            if client is None:
+                return jsonify({"error": "交易引擎未就绪，无法执行撤单操作"}), 503
 
             # 撤单前检查是否有活跃持仓（警告保护单将被清除）
             positions = client.get_positions() or []
@@ -224,21 +236,22 @@ def register_routes(app):
             })
             _append_intervention_history("emergency_close_all", signal["reason"])
 
-            # 尝试直接调用 OKX 平仓
+            # 复用交易引擎注入的 okx_client 执行平仓，避免自建实例绕过风控
             okx_result = None
             try:
-                from core.okx_client import OKXClient
-                from configs.settings import load_config
-                client = OKXClient(load_config())
-                positions = client.get_positions() or []
-                closed = 0
-                for pos in positions:
-                    if pos.get("pos") and float(pos.get("pos", 0)) != 0:
-                        inst_id = pos.get("instId", "")
-                        pos_side = pos.get("posSide", "net")
-                        client.close_position(inst_id, pos_side)
-                        closed += 1
-                okx_result = {"closed_count": closed}
+                client = _get_trading_client()
+                if client is None:
+                    okx_result = {"error": "交易引擎未就绪，仅写入干预信号由调度器执行"}
+                else:
+                    positions = client.get_positions() or []
+                    closed = 0
+                    for pos in positions:
+                        if pos.get("pos") and float(pos.get("pos", 0)) != 0:
+                            inst_id = pos.get("instId", "")
+                            pos_side = pos.get("posSide", "net")
+                            client.close_position(inst_id, pos_side)
+                            closed += 1
+                    okx_result = {"closed_count": closed}
             except Exception as inner_e:
                 okx_result = {"error": str(inner_e)}
 

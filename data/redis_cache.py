@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
-from core.models import TickData, BarData, Position, AccountInfo
+from kernel.models import TickData, BarData, Position, AccountInfo
 from utils.helpers import safe_float, safe_int
 
 class RedisCache:
@@ -401,7 +401,7 @@ class RedisCache:
         （Redis 不可用且无回调），调用方据此可观测到信号丢失而非静默吞掉。
         """
         strategy = str(signal_data.get("strategy_name", signal_data.get("strategy", "")) or "")
-        from core.signal_flow_stats import record_signal_flow_event
+        from kernel.signal_flow_stats import record_signal_flow_event
         record_signal_flow_event("candidate", strategy=strategy)
 
         # Redis 不可用时直接走回调（无 pub/sub 通道）

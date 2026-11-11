@@ -71,7 +71,7 @@ def get_project_processes():
     （watchdog.py / dashboard_api.py），不含项目路径，仅按 CommandLine 匹配会漏杀。
     """
     script = (
-        '$all = @(Get-WmiObject Win32_Process -Filter "Name=\'python.exe\'" '
+        '$all = @(Get-WmiObject Win32_Process -Filter "Name=\'python.exe\' OR Name=\'pythonw.exe\'" '
         '-ErrorAction SilentlyContinue); '
         '$roots = @($all | Where-Object { $_.CommandLine -like \'*okx_quant_trading*\' '
         '-and $_.CommandLine -notlike \'*Get-WmiObject*\' '
@@ -96,7 +96,7 @@ def get_project_processes():
 def is_main_py_alive():
     """批量检测是否有 main.py 进程（一次 PowerShell 调用）"""
     script = (
-        '$procs = Get-WmiObject Win32_Process -Filter "Name=\'python.exe\'" '
+        '$procs = Get-WmiObject Win32_Process -Filter "Name=\'python.exe\' OR Name=\'pythonw.exe\'" '
         '| Where-Object { $_.CommandLine -like \'*okx_quant_trading*main.py*\' '
         '-and $_.CommandLine -notlike \'*Get-WmiObject*\' }; '
         'if ($procs) { Write-Host $procs[0].ProcessId; exit 0 } else { exit 1 }'

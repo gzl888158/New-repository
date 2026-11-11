@@ -570,6 +570,28 @@ class SQLiteStorage:
         finally:
             session.close()
 
+    def get_oldest_open_record(self, symbol: str, strategy_name: str = None) -> Optional[Dict[str, Any]]:
+        """P0-3: FIFO 匹配 — 返回最早的 open 记录，适配网格多层持仓逐层平仓场景。
+
+        网格策略同一 symbol 可能有多条 open 记录（每层入场一条），平仓时应优先匹配
+        最早建仓的那条（FIFO），避免误关最新记录导致旧记录沦为 ghost_close。
+        """
+        session = self._Session()
+        try:
+            query = session.query(TradeRecord).filter(
+                TradeRecord.status == "open",
+                TradeRecord.symbol == symbol
+            )
+            if strategy_name:
+                query = query.filter(TradeRecord.strategy_name == strategy_name)
+            record = query.order_by(TradeRecord.create_time.asc()).first()
+            return self._trade_to_dict(record) if record else None
+        except Exception as e:
+            logger.error(f"Failed to get oldest open record for {symbol}: {e}")
+            return None
+        finally:
+            session.close()
+
     def get_all_open_records(self, symbol: str = None) -> List[Dict[str, Any]]:
         session = self._Session()
         try:
@@ -1258,6 +1280,26 @@ class SQLiteStorage:
         except Exception as e:
             logger.warning(f"get_recent_strategy_pnl_authoritative failed: {e}")
         return result
+
+    def get_recent_pnl_sample_count(self, hours: int = 24) -> int:
+        """统计窗口内权威口径的非零盈亏样本笔数（trades.pnl_usdt），口径与上一方法一致。
+
+        样本不足时效率值不可信；查询失败返回 0（按「无有效样本」处理，宁可漏判低效）。
+        """
+        cutoff = (datetime.now() - timedelta(hours=hours)).isoformat()
+        try:
+            with self._engine.connect() as conn:
+                val = conn.execute(text(
+                    "SELECT COUNT(*) FROM trades t WHERE t.exit_time >= :cutoff "
+                    "AND ABS(COALESCE(t.pnl_usdt, 0)) > 0.001 AND t.rowid = ("
+                    "SELECT rowid FROM trades t2 WHERE t2.symbol = t.symbol "
+                    "AND t2.direction = t.direction AND t2.entry_time = t.entry_time "
+                    "ORDER BY t2.quantity DESC LIMIT 1)"
+                ), {"cutoff": cutoff}).scalar()
+                return int(val or 0)
+        except Exception as e:
+            logger.warning(f"get_recent_pnl_sample_count failed: {e}")
+            return 0
 
     @staticmethod
     def _parse_dt(value):

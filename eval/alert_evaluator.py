@@ -421,7 +421,7 @@ def notify_triggered_alerts(triggered, notifier) -> int:
 
 def run_alert_evaluator(engine, interval: int = 60, stop_event=None, notifier=None):
     """后台循环：周期采集指标 → 自动评估 → 记录触发 → 干预信号 → 通知渠道"""
-    from core.alert_registry import get_alert_registry
+    from monitoring.alert_registry import get_alert_registry
 
     registry = get_alert_registry()
     logger.info(f"告警自动评估引擎已启动（周期 {interval}s）")

@@ -98,7 +98,7 @@ def register_routes(app):
         """获取 ContributionAnalyzer 实例（从 scheduler 引用或独立初始化）"""
         nonlocal _standalone_contribution_analyzer
         try:
-            from core.scheduler import TradingScheduler
+            from orchestration.scheduler import TradingScheduler
             scheduler = getattr(app, '_scheduler', None)
             if scheduler and hasattr(scheduler, 'contribution_analyzer'):
                 return scheduler.contribution_analyzer
@@ -543,10 +543,9 @@ def register_routes(app):
                     "avg_pnl_percent": round(row[8], 2),
                 }
 
-            # 读取 config.yaml 获取启用状态
+            # 读取配置获取启用状态（走统一 load_config，避免直接读 yaml 绕过校验）
             try:
-                with open("config.yaml", "r", encoding="utf-8") as f:
-                    config = yaml.safe_load(f)
+                config = _api().load_config() or {}
                 for strategy in strategies:
                     strat_cfg = config.get("strategies", {}).get(strategy, {})
                     stats[strategy]["enabled"] = strat_cfg.get("enabled", True)

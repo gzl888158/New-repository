@@ -49,9 +49,9 @@ REGIME_ALIASES = {
 }
 
 # 趋势跟随 / 套利类策略：仅在趋势 regime 放行
-TREND_FOLLOWING_STRATEGIES = {"trend", "arbitrage"}
+TREND_FOLLOWING_STRATEGIES = {"trend", "ema_trend", "donchian_breakout", "momentum_rotation", "arbitrage"}
 # 均值回归类策略：仅在震荡 regime 且符号在白名单内放行
-MEAN_REVERSION_STRATEGIES = {"grid", "scalping", "spot_grid", "spot_martingale"}
+MEAN_REVERSION_STRATEGIES = {"grid", "scalping", "spot_grid", "spot_martingale", "bollinger_mean_reversion", "oscillation_harvest"}
 
 # 平仓/降仓信号关键词
 _CLOSE_KEYWORDS = (

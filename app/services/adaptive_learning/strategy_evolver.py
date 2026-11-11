@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Callable
 from loguru import logger
 
 from app.services.enterprise import EnterpriseServiceMixin
-from core.atomic_writer import atomic_write_json
+from utils.atomic_writer import atomic_write_json
 import statistics
 import random
 import math

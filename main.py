@@ -53,7 +53,7 @@ def _patched_popen_init(self, args, bufsize=-1, executable=None,
 _sp.Popen.__init__ = _patched_popen_init
 # ── END monkey-patch ──
 
-from core.scheduler import TradingScheduler
+from orchestration.scheduler import TradingScheduler
 from configs.settings import load_config
 
 _shutdown_event = asyncio.Event()
@@ -307,6 +307,10 @@ async def main():
         try:
             signal.signal(signal.SIGINT, signal_handler)
             signal.signal(signal.SIGTERM, signal_handler)
+            # Windows 专有：CTRL_BREAK/关窗默认硬杀（STATUS_CONTROL_C_EXIT，
+            # 2026-11-02 黑窗关闭三连崩根因），注册后走优雅停机
+            if hasattr(signal, "SIGBREAK"):
+                signal.signal(signal.SIGBREAK, signal_handler)
         except ValueError:
             pass
 
@@ -349,7 +353,7 @@ async def main():
         # ============================================================
         # 系统自诊断：启动时全面检查关键组件
         # ============================================================
-        from utils.system_diagnostics import SystemDiagnostics, DiagLevel
+        from core.system_diagnostics import SystemDiagnostics, DiagLevel
         diag = SystemDiagnostics(config)
         result = await diag.run_all()
         logger.info(f"System self-diagnosis:\n{result.report()}")

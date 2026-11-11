@@ -6,8 +6,9 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
-from core.trade_journal import TradeJournal
+from data.trade_journal import TradeJournal
 from analysis.historical_analyzer import HistoricalAnalyzer
+from analysis._optimizer_ledger_bridge import OptimizerLedgerBridgeMixin
 
 
 def _safe_float(value, default=0.0):
@@ -52,7 +53,7 @@ def _normalize_trading_allocations(trading_cfg: Dict[str, Any]) -> None:
     trading_cfg[adjust_field] = round(float(trading_cfg[adjust_field] or 0.0) + (1.0 - total), 6)
 
 
-class StrategyOptimizer:
+class StrategyOptimizer(OptimizerLedgerBridgeMixin):
     def __init__(self, trade_journal: TradeJournal, config: Dict[str, Any]):
         self.trade_journal = trade_journal
         self.config = config
@@ -869,7 +870,7 @@ class StrategyOptimizer:
             "total_failed": len(failed)
         }
 
-    async def _apply_strategy_changes(self, strategy: str, changes: Dict[str, Any]):
+    async def _apply_strategy_changes_impl(self, strategy: str, changes: Dict[str, Any]):
         locked = self._locked_params.get(strategy, set())
         effective_changes = {}
         for key, value in changes.items():
@@ -894,7 +895,7 @@ class StrategyOptimizer:
 
         # 健康门禁：CRITICAL/FROZEN 策略拒绝参数变更，防止恶化
         if self._mini_backtester is not None:
-            from core.mini_backtester import StrategyHealth
+            from kernel.mini_backtester import StrategyHealth
             result = self._mini_backtester.get_backtest_result(strategy)
             if result and result.health in (StrategyHealth.CRITICAL, StrategyHealth.FROZEN):
                 logger.warning(

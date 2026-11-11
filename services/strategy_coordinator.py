@@ -863,7 +863,7 @@ class StrategyCoordinator:
                 return result
 
             try:
-                positions = okx_client.get_positions()
+                positions = await asyncio.to_thread(okx_client.get_positions)
                 okx_positions = {}
                 for pos_data in positions or []:
                     try:
@@ -1285,6 +1285,25 @@ class CircuitBreakerLinker:
         self._breaker_level = 0
         self._global_blocked = False
         self._log: List[Dict[str, Any]] = []
+        # P1-①：状态监听器（熔断状态变化时分发到下游，如 DecisionValidator）
+        # 签名：listener(triggered: bool, reason: str) -> None（同步调用，异常隔离）
+        self._state_listeners: List[Any] = []
+
+    def register_state_listener(self, listener) -> None:
+        """注册熔断状态监听器（P1-①：linker 作为唯一汇聚点向下游分发状态）。"""
+        self._state_listeners.append(listener)
+
+    def _notify_state_listeners(self) -> None:
+        """熔断状态变化后同步分发到监听器；单个监听器异常不影响其他监听器。"""
+        triggered = self._global_blocked or self._breaker_level >= 3
+        reason = ""
+        if self._log:
+            reason = str(self._log[-1].get("reason", ""))
+        for listener in list(self._state_listeners):
+            try:
+                listener(triggered, reason)
+            except Exception as e:
+                logger.error(f"CircuitBreakerLinker state listener error: {e}")
 
     async def on_circuit_breaker(self, level: int, reason: str,
                                   affected_symbols: List[str] = None) -> Dict[str, Any]:
@@ -1304,7 +1323,10 @@ class CircuitBreakerLinker:
                               "affected_symbols": affected_symbols or []})
             if len(self._log) > 100:
                 self._log = self._log[-100:]
-            return {"status": "processed", "level": level, "actions": actions}
+            result = {"status": "processed", "level": level, "actions": actions}
+        # P1-①：状态分发放锁外，避免监听器拖慢/死锁熔断写路径
+        self._notify_state_listeners()
+        return result
 
     async def apply_strategy_breaker(self, strategy_name: str, reason: str) -> Dict[str, Any]:
         async with self._lock:
@@ -1338,7 +1360,9 @@ class CircuitBreakerLinker:
                               "action": "reset", "reason": "breaker recovery"})
             if len(self._log) > 100:
                 self._log = self._log[-100:]
-            return {"status": "reset"}
+        # P1-①：恢复状态同样分发（下游解除阻断）
+        self._notify_state_listeners()
+        return {"status": "reset"}
 
     def is_strategy_blocked(self, strategy_name: str) -> Tuple[bool, str]:
         if self._global_blocked:

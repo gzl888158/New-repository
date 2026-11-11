@@ -9,8 +9,8 @@ import uuid
 import time
 
 from decision.intelligent_decision_engine import DecisionUrgency, MetaDecisionVerdict
-from core.unified_layer import Event, EventType
-from core.event_id import EventIDGenerator
+from kernel.unified_layer import Event, EventType
+from kernel.event_id import EventIDGenerator
 from services.regime_gate import GateAuthorization
 from utils.helpers import safe_float, safe_finite, safe_div
 
@@ -80,6 +80,8 @@ class SignalProcessor:
 
         # 组合再平衡器（总敞口硬限制），由 scheduler 注入
         self._portfolio_rebalancer = None
+        # P1-① 读路径：熔断联动器（策略级/全局熔断阻断消费端），由 scheduler 注入，None 表示不启用
+        self._breaker_linker = None
         # AGI bear-case projection gate; return a rejection reason for blocked strategies.
         self._bear_case_open_gate: Optional[Callable[[str], Optional[str]]] = None
 
@@ -141,7 +143,7 @@ class SignalProcessor:
         }
 
         # P3: 端到端管线延迟追踪
-        from core.apm_monitor import get_pipeline_latency_tracker
+        from kernel.apm_monitor import get_pipeline_latency_tracker
         self._pipeline_latency_tracker = get_pipeline_latency_tracker(config)
 
     def set_regime_engine(self, engine):
@@ -151,6 +153,11 @@ class SignalProcessor:
     def set_quality_engine(self, engine):
         """注入SignalQualityEngine"""
         self._quality_engine = engine
+
+    def set_breaker_linker(self, linker):
+        """注入 CircuitBreakerLinker（P1-① 熔断读路径：策略级/全局阻断在信号入口消费）"""
+        self._breaker_linker = linker
+        logger.info("CircuitBreakerLinker injected into SignalProcessor (breaker read path activated)")
 
     def set_coordinator(self, coordinator):
         """注入StrategyCoordinator"""
@@ -441,7 +448,7 @@ class SignalProcessor:
         self._log_funnel(signal_dict, "reject", gate=layer or "signal_processor",
                          reason=reason_code or reject_reason)
         try:
-            from core.signal_flow_stats import record_signal_flow_event
+            from kernel.signal_flow_stats import record_signal_flow_event
             record_signal_flow_event(
                 "signal_rejected",
                 strategy=str(signal_dict.get("strategy_name", signal_dict.get("strategy", "")) or ""),
@@ -793,7 +800,7 @@ class SignalProcessor:
             symbol=str(signal_data.get("symbol", "")),
             strategy=str(signal_data.get("strategy_name", "")),
         )
-        from core.signal_flow_stats import record_signal_flow_event
+        from kernel.signal_flow_stats import record_signal_flow_event
         raw_strategy = str(
             signal_data.get("strategy_name", signal_data.get("strategy", "")) or ""
         )
@@ -888,84 +895,11 @@ class SignalProcessor:
 
         # 感知侧闭环：Regime识别门控 + 信号质量 统一感知决策（注入时替代下方分散逻辑）
         _pipe_ctx.begin_stage("quality_assessment")
-        perception_result = None
-        if self._perception_loop is not None:
-            try:
-                perception_result = self._perception_loop.perceive(
-                    signal_dict,
-                    gate_authorization=regime_gate_authorization,
-                )
-                if perception_result.decision == "reject_gate":
-                    self._record_regime_gate_rejection(strategy_name, perception_result)
-                    self._push_dead_letter(
-                        signal_dict,
-                        f"regime_gate:{perception_result.reason}",
-                        layer="regime_gate",
-                        reason_code=perception_result.reason,
-                    )
-                    return
-                self._record_regime_gate_authorization(
-                    signal_dict, perception_result.gate_reason
-                )
-                if perception_result.decision == "reject_quality":
-                    self._push_dead_letter(
-                        signal_dict,
-                        f"signal_quality_rejected:score={perception_result.quality_score:.2f}",
-                    )
-                    return
-            except Exception as e:
-                # 感知闭环异常：fail-open 回退到原有分散逻辑（记录告警，避免误杀全部信号）
-                self._record_regime_gate_error()
-                logger.warning(f"SignalPerceptionCoordinator perceive error (fail-open): {e}")
-                if self._alert_manager:
-                    try:
-                        await self._alert_manager.send_alert(
-                            "regime_gate_degraded",
-                            f"Perception loop error (fail-open): {e}",
-                            severity="WARNING",
-                            symbol=signal_dict.get("symbol", ""),
-                        )
-                    except Exception:
-                        pass
-                perception_result = None
-
-        # P1: L0 市场状态总门控 - regime 不匹配的开仓信号直接丢弃（不进入审计）
-        # 感知闭环已注入且成功执行时跳过此处（门控已在 perceive 内完成），避免重复评估。
-        if perception_result is None and self._regime_gate is not None:
-            try:
-                gate_result = self._regime_gate.evaluate(
-                    symbol,
-                    strategy_name,
-                    signal_type=signal_dict.get("signal_type", ""),
-                    direction=direction,
-                    confidence=confidence,
-                    authorization=regime_gate_authorization,
-                )
-                if not gate_result.allowed:
-                    self._record_regime_gate_rejection(strategy_name, gate_result)
-                    self._push_dead_letter(
-                        signal_dict,
-                        f"regime_gate:{gate_result.reason}",
-                        layer="regime_gate",
-                        reason_code=gate_result.reason,
-                    )
-                    return
-                self._record_regime_gate_authorization(signal_dict, gate_result.reason)
-            except Exception as e:
-                # 门控异常：fail-open 放行但可追溯（引擎故障降级，避免误杀全部信号），
-                # 与静默 debug 不同，这里记 warning + 异常计数，便于发现 regime 引擎故障。
-                self._record_regime_gate_error()
-                logger.warning(f"RegimeGate evaluate error (fail-open): {e}")
-                if self._alert_manager:
-                    try:
-                        await self._alert_manager.send_alert(
-                            "regime_gate_degraded",
-                            f"RegimeGate evaluate error (fail-open): {e}",
-                            severity="WARNING",
-                            symbol=signal_dict.get("symbol", ""),
-                        )
-                    except Exception:
-                        pass
+        perception_result, perception_passed = await self._run_perception_and_regime_gate(
+            signal_dict, symbol, strategy_name, direction, confidence, regime_gate_authorization
+        )
+        if not perception_passed:
+            return
 
         # 币种隔离：检查币种是否被冻结（单币种熔断，冻结的币种禁止开仓但允许平仓）
         sig_type_lower = str(signal_dict.get("signal_type", "")).lower()
@@ -987,6 +921,20 @@ class SignalProcessor:
                     return
             except Exception as e:
                 logger.debug(f"Symbol freeze check error: {e}")
+
+        # P1-① 熔断读路径：策略级/全局熔断阻断消费端（CircuitBreakerLinker 唯一汇聚点）。
+        # 被阻断策略（或全局阻断）禁止开仓；平仓信号穿透（与币种冻结口径一致）；检查异常 fail-open。
+        if not is_close_sig and self._breaker_linker is not None:
+            try:
+                blocked, block_reason = self._breaker_linker.is_strategy_blocked(strategy_name)
+                if blocked:
+                    logger.info(
+                        f"Signal rejected: strategy breaker blocked - {strategy_name} ({block_reason})"
+                    )
+                    self._push_dead_letter(signal_dict, f"strategy_breaker:{block_reason}")
+                    return
+            except Exception as e:
+                logger.debug(f"Strategy breaker check error (fail-open): {e}")
 
         # P5: 仓位容量预检查 - 开仓信号在满载时前置拦截，避免执行层拒绝
         if not is_close_sig and self._risk_gate is not None:
@@ -1063,89 +1011,9 @@ class SignalProcessor:
         # 校验通过：信号下发执行器
         # 校验拦截：直接丢弃信号，记录拦截原因并推送风险告警，不发起任何下单请求
         _pipe_ctx.begin_stage("risk_check")
-        if self._risk_adjudicator is not None or self._risk_gate is not None:
-            try:
-                # P2: 独立风控裁决器优先（traceID 贯穿回写 signal + 裁决事件溯源），未注入回退 RiskGate
-                # P0-A: 风控校验为同步方法，使用 to_thread 避免阻塞事件循环
-                # P0-B: 传递 is_close 使平仓信号跳过 L1 保证金/仓位上限检查（平仓释放保证金），
-                #       与 order_executor 第二次调用保持一致，避免平仓被误拦
-                # 超时保护：防止风控计算挂起阻塞信号处理
-                if self._risk_adjudicator is not None:
-                    risk_result = await asyncio.wait_for(
-                        asyncio.to_thread(
-                            self._risk_adjudicator.adjudicate, signal_dict, None, is_close_sig
-                        ),
-                        timeout=self._risk_gate_timeout
-                    )
-                else:
-                    risk_result = await asyncio.wait_for(
-                        asyncio.to_thread(
-                            self._risk_gate.validate, signal_dict, None, is_close_sig
-                        ),
-                        timeout=self._risk_gate_timeout
-                    )
-                if not risk_result.passed:
-                    # 拦截路径：丢弃信号 + 记录拦截原因 + 推送风险告警 + 不下单
-                    await self._handle_risk_block(signal_dict, risk_result)
-                    return
-                # 通过路径：risk_result.passed == True，继续后续流程
-            except asyncio.TimeoutError:
-                symbol = signal_dict.get("symbol", "")
-                logger.error(
-                    f"RiskGate validation TIMEOUT after {self._risk_gate_timeout}s for {symbol} "
-                    f"— degraded to legacy checks"
-                )
-                if self._alert_manager:
-                    try:
-                        await self._alert_manager.send_alert(
-                            "risk_gate_timeout",
-                            f"RiskGate timeout ({self._risk_gate_timeout}s), degraded to legacy checks",
-                            severity="CRITICAL",
-                            symbol=signal_dict.get("symbol", ""),
-                        )
-                    except Exception:
-                        pass
-                # 降级到 legacy 检查
-                if not self._global_risk.can_trade():
-                    logger.warning("Legacy check: trading is paused, signal rejected")
-                    self._push_dead_letter(signal_dict, "risk_gate_timeout_trading_paused")
-                    return
-                if not self._strategy_risk.validate_signal(signal_dict):
-                    logger.warning("Legacy check: strategy risk validation failed")
-                    self._push_dead_letter(signal_dict, "risk_gate_timeout_strategy_risk")
-                    return
-            except Exception as e:
-                logger.error(f"RiskGate validation error, falling back to legacy checks: {e}")
-                if self._alert_manager:
-                    try:
-                        await self._alert_manager.send_alert(
-                            "risk_gate_degraded",
-                            f"RiskGate exception, degraded to legacy checks: {e}",
-                            severity="WARNING",
-                            symbol=signal_dict.get("symbol", ""),
-                        )
-                    except Exception:
-                        pass
-                # P0: RiskGate异常时必须走legacy降级，不能让信号绕过所有风控
-                if not self._global_risk.can_trade():
-                    logger.warning("Legacy check: trading is paused, signal rejected")
-                    self._push_dead_letter(signal_dict, "risk_gate_exception_trading_paused")
-                    return
-                if not self._strategy_risk.validate_signal(signal_dict):
-                    logger.warning("Legacy check: strategy risk validation failed")
-                    self._push_dead_letter(signal_dict, "risk_gate_exception_strategy_risk")
-                    return
-        else:
-            # RiskGate 未注入时，保留原有轻量级风控作为兜底
-            if not self._global_risk.can_trade():
-                logger.warning("Trading is paused, signal rejected")
-                self._push_dead_letter(signal_dict, "trading_paused")
-                return
-
-            if not self._strategy_risk.validate_signal(signal_dict):
-                logger.warning("Strategy risk validation failed")
-                self._push_dead_letter(signal_dict, "strategy_risk_validation_failed")
-                return
+        risk_passed = await self._run_risk_check(signal_dict, is_close_sig)
+        if not risk_passed:
+            return
 
         if not await self._check_signal_conflict(signal_dict):
             self._push_dead_letter(signal_dict, "signal_conflict")
@@ -1298,149 +1166,11 @@ class SignalProcessor:
         _pipe_ctx.end_stage("risk_check")
         _pipe_ctx.begin_stage("decision_engine")
         if self._intelligent_decision_engine:
-            ide = self._intelligent_decision_engine
-            try:
-                cba = None  # 初始化成本收益分析，供下方因果链记录使用
-                # 1. 丰富决策上下文（订单簿分析、市场状态）
-                order_book = signal_dict.get("order_book", None)
-                regime_info = "unknown"
-                if self._regime_engine:
-                    try:
-                        regime_result = self._regime_engine.get_regime()
-                        if isinstance(regime_result, dict):
-                            regime_info = regime_result.get("regime", "unknown")
-                    except Exception:
-                        pass
-                market_data = {
-                    "volatility": quality_breakdown.get("volatility", 0.02),
-                    "regime": regime_info,
-                }
-                context = ide.enrich_context(symbol, order_book=order_book, market_data=market_data)
-
-                # 2. 元决策：判断当前是否应该做决策
-                verdict, reason, meta_details = await ide.meta_decide(
-                    symbol=symbol,
-                    decision_urgency=DecisionUrgency.NORMAL,
-                    market_volatility=quality_breakdown.get("volatility", 0.02),
-                    current_exposure_pct=quality_breakdown.get("exposure_pct", 0.0),
-                )
-
-                if verdict == MetaDecisionVerdict.ABSTAIN:
-                    logger.info(f"Meta-decision ABSTAIN for {symbol}: {reason}")
-                    self._push_dead_letter(signal_dict, f"meta_abstain:{reason}")
-                    return
-                elif verdict == MetaDecisionVerdict.DEFER:
-                    logger.info(f"Meta-decision DEFER for {symbol}: {reason}")
-                    self._push_dead_letter(signal_dict, f"meta_defer:{reason}")
-                    return
-                elif verdict == MetaDecisionVerdict.REDUCE_SIZE:
-                    logger.info(f"Meta-decision REDUCE_SIZE for {symbol}: {reason}")
-                    # 减仓：将仓位降低50%
-                    if signal_dict.get("quantity"):
-                        signal_dict["quantity"] = safe_float(signal_dict["quantity"], 0.0) * 0.5
-                elif verdict == MetaDecisionVerdict.EMERGENCY_ONLY:
-                    if signal_dict.get("signal_type") not in ("stop_loss", "take_profit", "liquidation"):
-                        logger.info(f"Meta-decision EMERGENCY_ONLY for {symbol}: {reason}")
-                        self._push_dead_letter(signal_dict, f"meta_emergency_only:{reason}")
-                        return
-
-                # 3. 决策成本收益分析（如果有止盈止损价格）
-                tp_price = signal_dict.get("take_profit_price") or signal_dict.get("target_price")
-                sl_price = signal_dict.get("stop_loss_price")
-                entry_price = safe_float(signal_dict.get("price"), 0.0)
-                qty = safe_float(signal_dict.get("quantity"), 0.0)
-                if tp_price and sl_price and entry_price > 0 and qty > 0:
-                    cba = ide.analyze_cost_benefit(
-                        decision_id=signal_id,
-                        symbol=symbol,
-                        direction=direction,
-                        quantity=qty,
-                        entry_price=entry_price,
-                        target_price=safe_float(tp_price, 0.0),
-                        stop_price=safe_float(sl_price, 0.0),
-                        leverage=safe_float(signal_dict.get("leverage"), 5.0),
-                        expected_hold_hours=4.0,
-                        win_probability=confidence,
-                    )
-                    if not cba.is_profitable:
-                        logger.info(f"Decision CBA rejected for {symbol}: {cba.recommendation}")
-                        self._push_dead_letter(signal_dict, f"cba_rejected:{cba.recommendation}")
-                        return
-                    # 将CBA结果注入信号上下文
-                    signal_dict["cost_benefit_analysis"] = {
-                        "expected_profit": cba.expected_profit,
-                        "total_cost": cba.total_cost,
-                        "net_expected_value": cba.net_expected_value,
-                        "breakeven_move_pct": cba.breakeven_move_pct,
-                        "is_profitable": cba.is_profitable,
-                    }
-
-                # 4. 决策异常检测
-                recent = list(ide._decision_history)[-20:]
-                recent_dicts = [{
-                    "quantity": d.get("quantity", 0),
-                    "direction": d.get("direction", ""),
-                    "symbol": d.get("symbol", ""),
-                    "confidence": d.get("confidence", 0.5),
-                } for d in recent]
-                is_anomaly, anomaly_reason = ide.detect_anomaly(
-                    signal_dict, recent_decisions=recent_dicts
-                )
-                if is_anomaly:
-                    logger.warning(f"Decision anomaly detected for {symbol}: {anomaly_reason}")
-                    signal_dict["anomaly_warning"] = anomaly_reason
-                    # 异常决策不直接拒绝，但标记并降低置信度
-                    signal_dict["confidence"] = max(0.15, confidence * 0.7)
-
-                # 5. 自适应阈值检查
-                if confidence < ide.get_current_threshold():
-                    logger.info(f"Signal confidence {confidence:.2%} below adaptive threshold "
-                               f"{ide.get_current_threshold():.2%} for {symbol}")
-                    self._push_dead_letter(signal_dict,
-                        f"below_threshold:{confidence:.2%}<{ide.get_current_threshold():.2%}")
-                    return
-
-                # 6. 记录决策到企业级因果链（不可变审计链 + 因果归因）
-                try:
-                    ide.build_and_record_audit_entry(
-                        decision_id=signal_id,
-                        symbol=symbol,
-                        strategy_name=strategy_name,
-                        direction=direction,
-                        decision_type=signal_dict.get("signal_type", strategy_name),
-                        confidence=confidence,
-                        source_signals=[{
-                            "source": strategy_name,
-                            "direction": direction,
-                            "strength": confidence,
-                            "confidence": confidence,
-                            "signal_type": signal_dict.get("signal_type", ""),
-                        }],
-                        context=context,
-                        cost_benefit=cba,
-                        meta_verdict=verdict.value,
-                        is_anomaly=is_anomaly,
-                        anomaly_reason=anomaly_reason,
-                    )
-                except Exception as _causal_err:
-                    logger.warning(f"Failed to record causal chain entry for {symbol}: {_causal_err}")
-
-            except Exception as e:
-                logger.error(f"IntelligentDecisionEngine processing error for {symbol}: {e}")
-                # P0-3: dead letter + alert，不再静默丢弃信号
-                self._push_dead_letter(signal_dict, f"IntelligentDecisionEngine exception: {e}")
-                if self._alert_manager:
-                    try:
-                        await self._alert_manager.send_alert(
-                            alert_type="signal_processing_error",
-                            message=f"{symbol} IntelligentDecisionEngine 异常，信号已入 dead letter: {e}",
-                            severity="WARNING",
-                            symbol=symbol,
-                            metadata={"signal_id": signal_id, "strategy": strategy_name},
-                        )
-                    except Exception:
-                        pass
-                # 引擎异常时不下发信号，保证安全
+            ide_passed = await self._run_intelligent_decision_engine(
+                signal_dict, symbol, strategy_name, direction, confidence,
+                quality_breakdown, signal_id
+            )
+            if not ide_passed:
                 return
 
         # ── 决策集成仲裁：规则引擎门控 + ML 置信度修正（均 fail-open）──
@@ -1519,6 +1249,361 @@ class SignalProcessor:
             except Exception as e:
                 logger.error(f"Failed to send trade signal alert for {symbol}: {e}")
         return routed
+
+    async def _run_perception_and_regime_gate(
+        self, signal_dict: Dict[str, Any], symbol: str, strategy_name: str,
+        direction: str, confidence: float, regime_gate_authorization,
+    ) -> tuple:
+        """感知闭环 + Regime 门控子流程。
+
+        返回 (perception_result, passed)：
+        - perception_result 为感知结果或 None（未注入/失败时回退 regime_gate）
+        - passed=False 表示已入 dead letter，调用方应 return
+        """
+        perception_result = None
+        if self._perception_loop is not None:
+            try:
+                perception_result = self._perception_loop.perceive(
+                    signal_dict,
+                    gate_authorization=regime_gate_authorization,
+                )
+                if perception_result.decision == "reject_gate":
+                    self._record_regime_gate_rejection(strategy_name, perception_result)
+                    self._push_dead_letter(
+                        signal_dict,
+                        f"regime_gate:{perception_result.reason}",
+                        layer="regime_gate",
+                        reason_code=perception_result.reason,
+                    )
+                    return perception_result, False
+                self._record_regime_gate_authorization(
+                    signal_dict, perception_result.gate_reason
+                )
+                if perception_result.decision == "reject_quality":
+                    self._push_dead_letter(
+                        signal_dict,
+                        f"signal_quality_rejected:score={perception_result.quality_score:.2f}",
+                    )
+                    return perception_result, False
+            except Exception as e:
+                # 感知闭环异常：fail-open 回退到原有分散逻辑（记录告警，避免误杀全部信号）
+                self._record_regime_gate_error()
+                logger.warning(f"SignalPerceptionCoordinator perceive error (fail-open): {e}")
+                if self._alert_manager:
+                    try:
+                        await self._alert_manager.send_alert(
+                            "regime_gate_degraded",
+                            f"Perception loop error (fail-open): {e}",
+                            severity="WARNING",
+                            symbol=signal_dict.get("symbol", ""),
+                        )
+                    except Exception:
+                        pass
+                perception_result = None
+
+        # P1: L0 市场状态总门控 - regime 不匹配的开仓信号直接丢弃（不进入审计）
+        # 感知闭环已注入且成功执行时跳过此处（门控已在 perceive 内完成），避免重复评估。
+        if perception_result is None and self._regime_gate is not None:
+            try:
+                gate_result = self._regime_gate.evaluate(
+                    symbol,
+                    strategy_name,
+                    signal_type=signal_dict.get("signal_type", ""),
+                    direction=direction,
+                    confidence=confidence,
+                    authorization=regime_gate_authorization,
+                )
+                if not gate_result.allowed:
+                    self._record_regime_gate_rejection(strategy_name, gate_result)
+                    self._push_dead_letter(
+                        signal_dict,
+                        f"regime_gate:{gate_result.reason}",
+                        layer="regime_gate",
+                        reason_code=gate_result.reason,
+                    )
+                    return perception_result, False
+                self._record_regime_gate_authorization(signal_dict, gate_result.reason)
+            except Exception as e:
+                # 门控异常：fail-open 放行但可追溯（引擎故障降级，避免误杀全部信号），
+                # 与静默 debug 不同，这里记 warning + 异常计数，便于发现 regime 引擎故障。
+                self._record_regime_gate_error()
+                logger.warning(f"RegimeGate evaluate error (fail-open): {e}")
+                if self._alert_manager:
+                    try:
+                        await self._alert_manager.send_alert(
+                            "regime_gate_degraded",
+                            f"RegimeGate evaluate error (fail-open): {e}",
+                            severity="WARNING",
+                            symbol=signal_dict.get("symbol", ""),
+                        )
+                    except Exception:
+                        pass
+        return perception_result, True
+
+    async def _run_risk_check(
+        self, signal_dict: Dict[str, Any], is_close_sig: bool
+    ) -> bool:
+        """五层风控校验子流程：RiskAdjudicator/RiskGate（timeout 保护）+ legacy 降级兜底。
+
+        返回 True 表示通过，False 表示已拦截（dead letter 已写入，调用方应 return）。
+        """
+        if self._risk_adjudicator is not None or self._risk_gate is not None:
+            try:
+                # P2: 独立风控裁决器优先（traceID 贯穿回写 signal + 裁决事件溯源），未注入回退 RiskGate
+                # P0-A: 风控校验为同步方法，使用 to_thread 避免阻塞事件循环
+                # P0-B: 传递 is_close 使平仓信号跳过 L1 保证金/仓位上限检查（平仓释放保证金），
+                #       与 order_executor 第二次调用保持一致，避免平仓被误拦
+                # 超时保护：防止风控计算挂起阻塞信号处理
+                if self._risk_adjudicator is not None:
+                    risk_result = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._risk_adjudicator.adjudicate, signal_dict, None, is_close_sig
+                        ),
+                        timeout=self._risk_gate_timeout
+                    )
+                else:
+                    risk_result = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._risk_gate.validate, signal_dict, None, is_close_sig
+                        ),
+                        timeout=self._risk_gate_timeout
+                    )
+                if not risk_result.passed:
+                    # 拦截路径：丢弃信号 + 记录拦截原因 + 推送风险告警 + 不下单
+                    await self._handle_risk_block(signal_dict, risk_result)
+                    return False
+                # 通过路径：risk_result.passed == True，继续后续流程
+            except asyncio.TimeoutError:
+                symbol = signal_dict.get("symbol", "")
+                logger.error(
+                    f"RiskGate validation TIMEOUT after {self._risk_gate_timeout}s for {symbol} "
+                    f"— degraded to legacy checks"
+                )
+                if self._alert_manager:
+                    try:
+                        await self._alert_manager.send_alert(
+                            "risk_gate_timeout",
+                            f"RiskGate timeout ({self._risk_gate_timeout}s), degraded to legacy checks",
+                            severity="CRITICAL",
+                            symbol=signal_dict.get("symbol", ""),
+                        )
+                    except Exception:
+                        pass
+                # 降级到 legacy 检查
+                if not self._global_risk.can_trade():
+                    logger.warning("Legacy check: trading is paused, signal rejected")
+                    self._push_dead_letter(signal_dict, "risk_gate_timeout_trading_paused")
+                    return False
+                if not self._strategy_risk.validate_signal(signal_dict):
+                    logger.warning("Legacy check: strategy risk validation failed")
+                    self._push_dead_letter(signal_dict, "risk_gate_timeout_strategy_risk")
+                    return False
+            except Exception as e:
+                logger.error(f"RiskGate validation error, falling back to legacy checks: {e}")
+                if self._alert_manager:
+                    try:
+                        await self._alert_manager.send_alert(
+                            "risk_gate_degraded",
+                            f"RiskGate exception, degraded to legacy checks: {e}",
+                            severity="WARNING",
+                            symbol=signal_dict.get("symbol", ""),
+                        )
+                    except Exception:
+                        pass
+                # P0: RiskGate异常时必须走legacy降级，不能让信号绕过所有风控
+                if not self._global_risk.can_trade():
+                    logger.warning("Legacy check: trading is paused, signal rejected")
+                    self._push_dead_letter(signal_dict, "risk_gate_exception_trading_paused")
+                    return False
+                if not self._strategy_risk.validate_signal(signal_dict):
+                    logger.warning("Legacy check: strategy risk validation failed")
+                    self._push_dead_letter(signal_dict, "risk_gate_exception_strategy_risk")
+                    return False
+        else:
+            # RiskGate 未注入时，保留原有轻量级风控作为兜底
+            if not self._global_risk.can_trade():
+                logger.warning("Trading is paused, signal rejected")
+                self._push_dead_letter(signal_dict, "trading_paused")
+                return False
+
+            if not self._strategy_risk.validate_signal(signal_dict):
+                logger.warning("Strategy risk validation failed")
+                self._push_dead_letter(signal_dict, "strategy_risk_validation_failed")
+                return False
+        return True
+
+    async def _run_intelligent_decision_engine(
+        self, signal_dict: Dict[str, Any], symbol: str, strategy_name: str,
+        direction: str, confidence: float, quality_breakdown: Dict[str, Any],
+        signal_id: str,
+    ) -> bool:
+        """智能决策引擎子流程：元决策→CBA→异常检测→阈值→因果链。
+
+        返回 True 表示通过（继续后续流程），False 表示已入 dead letter 需终止。
+        可能修改 signal_dict（quantity / cost_benefit_analysis / anomaly_warning / confidence）。
+        """
+        ide = self._intelligent_decision_engine
+        try:
+            # 1. 丰富决策上下文（订单簿分析、市场状态）
+            order_book = signal_dict.get("order_book", None)
+            regime_info = "unknown"
+            if self._regime_engine:
+                try:
+                    regime_result = self._regime_engine.get_regime()
+                    if isinstance(regime_result, dict):
+                        regime_info = regime_result.get("regime", "unknown")
+                except Exception:
+                    pass
+            market_data = {
+                "volatility": quality_breakdown.get("volatility", 0.02),
+                "regime": regime_info,
+            }
+            context = ide.enrich_context(symbol, order_book=order_book, market_data=market_data)
+
+            # 2. 元决策：判断当前是否应该做决策
+            verdict, reason, meta_details = await ide.meta_decide(
+                symbol=symbol,
+                decision_urgency=DecisionUrgency.NORMAL,
+                market_volatility=quality_breakdown.get("volatility", 0.02),
+                current_exposure_pct=quality_breakdown.get("exposure_pct", 0.0),
+            )
+
+            if verdict == MetaDecisionVerdict.ABSTAIN:
+                logger.info(f"Meta-decision ABSTAIN for {symbol}: {reason}")
+                self._push_dead_letter(signal_dict, f"meta_abstain:{reason}")
+                return False
+            elif verdict == MetaDecisionVerdict.DEFER:
+                logger.info(f"Meta-decision DEFER for {symbol}: {reason}")
+                self._push_dead_letter(signal_dict, f"meta_defer:{reason}")
+                return False
+            elif verdict == MetaDecisionVerdict.REDUCE_SIZE:
+                logger.info(f"Meta-decision REDUCE_SIZE for {symbol}: {reason}")
+                # 减仓：将仓位降低50%
+                if signal_dict.get("quantity"):
+                    signal_dict["quantity"] = safe_float(signal_dict["quantity"], 0.0) * 0.5
+            elif verdict == MetaDecisionVerdict.EMERGENCY_ONLY:
+                if signal_dict.get("signal_type") not in ("stop_loss", "take_profit", "liquidation"):
+                    logger.info(f"Meta-decision EMERGENCY_ONLY for {symbol}: {reason}")
+                    self._push_dead_letter(signal_dict, f"meta_emergency_only:{reason}")
+                    return False
+
+            # 3. 决策成本收益分析（如果有止盈止损价格）
+            cba, cba_passed = self._run_cba_analysis(
+                signal_dict, symbol, direction, confidence, signal_id,
+            )
+            if not cba_passed:
+                return False
+
+            # 4. 决策异常检测
+            recent = list(ide._decision_history)[-20:]
+            recent_dicts = [{
+                "quantity": d.get("quantity", 0),
+                "direction": d.get("direction", ""),
+                "symbol": d.get("symbol", ""),
+                "confidence": d.get("confidence", 0.5),
+            } for d in recent]
+            is_anomaly, anomaly_reason = ide.detect_anomaly(
+                signal_dict, recent_decisions=recent_dicts
+            )
+            if is_anomaly:
+                logger.warning(f"Decision anomaly detected for {symbol}: {anomaly_reason}")
+                signal_dict["anomaly_warning"] = anomaly_reason
+                # 异常决策不直接拒绝，但标记并降低置信度
+                signal_dict["confidence"] = max(0.15, confidence * 0.7)
+
+            # 5. 自适应阈值检查
+            if confidence < ide.get_current_threshold():
+                logger.info(f"Signal confidence {confidence:.2%} below adaptive threshold "
+                           f"{ide.get_current_threshold():.2%} for {symbol}")
+                self._push_dead_letter(signal_dict,
+                    f"below_threshold:{confidence:.2%}<{ide.get_current_threshold():.2%}")
+                return False
+
+            # 6. 记录决策到企业级因果链（不可变审计链 + 因果归因）
+            try:
+                ide.build_and_record_audit_entry(
+                    decision_id=signal_id,
+                    symbol=symbol,
+                    strategy_name=strategy_name,
+                    direction=direction,
+                    decision_type=signal_dict.get("signal_type", strategy_name),
+                    confidence=confidence,
+                    source_signals=[{
+                        "source": strategy_name,
+                        "direction": direction,
+                        "strength": confidence,
+                        "confidence": confidence,
+                        "signal_type": signal_dict.get("signal_type", ""),
+                    }],
+                    context=context,
+                    cost_benefit=cba,
+                    meta_verdict=verdict.value,
+                    is_anomaly=is_anomaly,
+                    anomaly_reason=anomaly_reason,
+                )
+            except Exception as _causal_err:
+                logger.warning(f"Failed to record causal chain entry for {symbol}: {_causal_err}")
+
+        except Exception as e:
+            logger.error(f"IntelligentDecisionEngine processing error for {symbol}: {e}")
+            # P0-3: dead letter + alert，不再静默丢弃信号
+            self._push_dead_letter(signal_dict, f"IntelligentDecisionEngine exception: {e}")
+            if self._alert_manager:
+                try:
+                    await self._alert_manager.send_alert(
+                        alert_type="signal_processing_error",
+                        message=f"{symbol} IntelligentDecisionEngine 异常，信号已入 dead letter: {e}",
+                        severity="WARNING",
+                        symbol=symbol,
+                        metadata={"signal_id": signal_id, "strategy": strategy_name},
+                    )
+                except Exception:
+                    pass
+            # 引擎异常时不下发信号，保证安全
+            return False
+        return True
+
+    def _run_cba_analysis(
+        self, signal_dict: Dict[str, Any], symbol: str, direction: str,
+        confidence: float, signal_id: str,
+    ) -> Tuple[Optional[Any], bool]:
+        """成本收益分析子步骤。
+
+        返回 (cba, passed)：passed=False 表示 CBA 否决且已入 dead letter，调用方需终止。
+        可能修改 signal_dict（注入 cost_benefit_analysis）。
+        """
+        ide = self._intelligent_decision_engine
+        cba = None
+        tp_price = signal_dict.get("take_profit_price") or signal_dict.get("target_price")
+        sl_price = signal_dict.get("stop_loss_price")
+        entry_price = safe_float(signal_dict.get("price"), 0.0)
+        qty = safe_float(signal_dict.get("quantity"), 0.0)
+        if tp_price and sl_price and entry_price > 0 and qty > 0:
+            cba = ide.analyze_cost_benefit(
+                decision_id=signal_id,
+                symbol=symbol,
+                direction=direction,
+                quantity=qty,
+                entry_price=entry_price,
+                target_price=safe_float(tp_price, 0.0),
+                stop_price=safe_float(sl_price, 0.0),
+                leverage=safe_float(signal_dict.get("leverage"), 5.0),
+                expected_hold_hours=4.0,
+                win_probability=confidence,
+            )
+            if not cba.is_profitable:
+                logger.info(f"Decision CBA rejected for {symbol}: {cba.recommendation}")
+                self._push_dead_letter(signal_dict, f"cba_rejected:{cba.recommendation}")
+                return None, False
+            # 将CBA结果注入信号上下文
+            signal_dict["cost_benefit_analysis"] = {
+                "expected_profit": cba.expected_profit,
+                "total_cost": cba.total_cost,
+                "net_expected_value": cba.net_expected_value,
+                "breakeven_move_pct": cba.breakeven_move_pct,
+                "is_profitable": cba.is_profitable,
+            }
+        return cba, True
 
     def _reject_bear_case_open_signal(
         self, signal_dict: Dict[str, Any], is_close_sig: bool
@@ -1639,7 +1724,7 @@ class SignalProcessor:
         try:
             routed = await self._order_executor.handle_signal(signal_data)
             if routed is not False:
-                from core.signal_flow_stats import record_signal_flow_event
+                from kernel.signal_flow_stats import record_signal_flow_event
                 record_signal_flow_event(
                     "executor_queued",
                     strategy=str(signal_data.get("strategy_name", "") or ""),

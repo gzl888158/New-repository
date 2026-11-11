@@ -3,7 +3,7 @@
 
 为 ``app/services`` 下的业务逻辑组件（交易流水线 trading_pipeline、自适应学习
 adaptive_learning）提供统一的企业级能力，复用
-``core.strategy_enterprise.EnterpriseStrategyMixin`` 的：
+``strategies.strategy_enterprise.EnterpriseStrategyMixin`` 的：
 
 1. 容错健壮性：统一异常分级处理（_handle_exception）
 2. 可观测性：指标埋点（_record_metric / _increment_metric / _record_latency）
@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.strategy_enterprise import EnterpriseStrategyMixin
+from strategies.strategy_enterprise import EnterpriseStrategyMixin
 
 
 class EnterpriseServiceMixin(EnterpriseStrategyMixin):

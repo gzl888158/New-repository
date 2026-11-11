@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Dict, Any, List, Callable, Optional
 from loguru import logger
 
-from core.models import TickData
+from kernel.models import TickData
 
 
 class DataQualityChecker:

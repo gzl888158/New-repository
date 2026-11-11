@@ -32,6 +32,17 @@ def make_error(error_msg, code=500, status=500):
         return jsonify({"error": str(error_msg)}), status
 
 
+def _diff_dashboard_snapshot(prev, cur):
+    """计算快照增量：返回 cur 相对 prev 发生变化的顶层字段。
+
+    prev 为 None（首帧）时返回全量副本；缓存命中时同一对象引用会被
+    判为未变化（缓存 TTL 内数据本就不变），避免无意义的序列化开销。
+    """
+    if not prev:
+        return dict(cur)
+    return {key: value for key, value in cur.items() if prev.get(key) != value}
+
+
 def get_auth_token():
     """获取认证令牌（从 dashboard_api 导入）"""
     try:
@@ -61,7 +72,7 @@ def get_dashboard_engine():
     if _dashboard_engine is None:
         with _dashboard_engine_lock:
             if _dashboard_engine is None:
-                from core.dashboard_engine import DashboardEngine
+                from dashboard.engine import DashboardEngine
                 from dashboard_api import config
                 _dashboard_engine = DashboardEngine(config)
                 logger.info("DashboardEngine singleton created")
@@ -393,11 +404,12 @@ def register_routes(app):
 
     @app.route('/api/dashboard/stream', methods=['GET'])
     def dashboard_stream():
-        """SSE 实时数据推送：周期性推送仪表板全量快照（企业级实时推送）
+        """SSE 实时数据推送：首帧全量快照，后续仅推发生变化的顶层字段（企业级实时推送）
 
         - EventSource 无法携带 Authorization 头，token 通过 ?token= 查询参数传递
         - 周期通过 ?interval= 指定（2~30 秒，默认 3 秒）
         - 数据源复用 DashboardEngine 内置缓存（CACHE_TTL=3s），不会放大 OKX API 压力
+        - 负载格式：{"full": <bool>, "data": {顶层字段...}}，前端按字段合并
         """
         token = request.args.get('token', '')
         expected = get_auth_token() or ''
@@ -416,13 +428,22 @@ def register_routes(app):
 
         def generate():
             engine = None
+            last_snapshot = None
+            first_frame = True
             while True:
                 try:
                     if engine is None:
                         engine = get_dashboard_engine()
                     data = engine.get_dashboard_full() if engine else {}
-                    payload = json.dumps(data, ensure_ascii=False, default=str)
-                    yield f"event: dashboard\ndata: {payload}\n\n"
+                    changed = _diff_dashboard_snapshot(last_snapshot, data)
+                    if changed:
+                        payload = json.dumps(
+                            {"full": first_frame, "data": changed},
+                            ensure_ascii=False, default=str,
+                        )
+                        yield f"event: dashboard\ndata: {payload}\n\n"
+                    last_snapshot = data
+                    first_frame = False
                 except Exception as e:
                     logger.error(f"Dashboard SSE stream error: {e}")
                     err = json.dumps({"error": str(e)}, ensure_ascii=False)

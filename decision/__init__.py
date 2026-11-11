@@ -6,9 +6,12 @@
 - DecisionValidator: 硬风控限额、合约规格与凯利准则校验
 - ConfidenceCalibrator: 历史准确度驱动的置信度校准
 
-已废弃（deprecated）且不再从本包导出：DecisionCoordinator / RuleBasedEngine /
-IntelligentDecisionEngine / TradingRLAgent。生产链路不再使用它们，对应 dashboard
-路由已返回 410 Gone；如需诊断请直接导入其子模块，但这不受兼容性保证。
+关于 DecisionCoordinator / RuleBasedEngine / IntelligentDecisionEngine / TradingRLAgent：
+这四个类仍由 orchestration/scheduler/_config_builder.py 在启动时实例化并接入运行时
+（decision_coordinator / rule_engine / intelligent_decision_engine / rl_agent），因此
+不在此包顶层 re-export 中列出——本包的公开 API 面只覆盖当前决策管线的核心组件。
+对应 dashboard 旧 HTTP 路由已返回 410 Gone（见 dashboard/{coordinator,rule_engine,rl,decision}_routes.py），
+需要访问类实例请直接 `from decision.xxx import Yyy`。
 """
 from .ensemble_decision_maker import EnsembleDecisionMaker
 from .decision_validator import DecisionValidator

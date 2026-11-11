@@ -15,7 +15,7 @@ def register_routes(app):
     def _get_strategy_manager():
         """获取StrategyManager实例"""
         try:
-            from core.scheduler import TradingScheduler
+            from orchestration.scheduler import TradingScheduler
             scheduler = getattr(app, '_scheduler', None)
             if scheduler and getattr(scheduler, 'strategy_manager', None):
                 return scheduler.strategy_manager

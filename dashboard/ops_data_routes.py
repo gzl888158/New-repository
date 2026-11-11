@@ -269,7 +269,10 @@ def register_routes(app):
 
             from core.okx_client import OKXClient
             from configs.settings import load_config
-            client = OKXClient(load_config())
+            # 优先复用交易引擎注入的 okx_client；仅在引擎未就绪时回退自建实例
+            client = api._get_scheduler_attr("okx_client")
+            if client is None:
+                client = OKXClient(load_config())
             result = client.close_position(symbol, pos_side)
             # Best-effort intervention history (defined in intervention_routes module)
             try:

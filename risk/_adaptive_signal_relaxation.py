@@ -36,6 +36,8 @@ class AdaptiveSignalRelaxationMixin:
             return False
 
         current_config_value = strategy_config.get("min_signal_quality")
+        if self._blocked_by_tuning_closed_loop(strategy_name, current_config_value, quality):
+            return False
         config_changed = current_config_value != quality
         if config_changed:
             strategy_config["min_signal_quality"] = quality
@@ -61,6 +63,7 @@ class AdaptiveSignalRelaxationMixin:
                 "runtime_changed={} reason={}",
                 strategy_name, quality, config_changed, instance_changed, reason,
             )
+            self._track_signal_relaxation_experiment(strategy_name, current_config_value, quality, reason)
         return changed
 
     def _apply_signal_threshold_relaxation(self, severity: float):

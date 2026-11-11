@@ -2,6 +2,7 @@
 AdaptiveOrphanPositionMixin（从 risk/adaptive_controller.py 提取）
 仅依赖 self.* 状态（AdaptiveController.__init__ 初始化），不单独实例化。
 """
+import asyncio
 import hashlib
 import math
 from datetime import datetime
@@ -69,8 +70,11 @@ class AdaptiveOrphanPositionMixin:
             if existing is None:
                 return
             has_active_stop = any(
-                order.get("posSide", "") == side
-                and (order.get("slTriggerPx", "") or "0") not in ("", "0")
+                str(order.get("posSide", "") or "").lower() in (str(side).lower(), "", "net")
+                and (
+                    str(order.get("algoClOrdId", "") or "") == stop_client_id
+                    or (order.get("slTriggerPx", "") or "0") not in ("", "0")
+                )
                 for order in existing
             )
             if has_active_stop:
@@ -93,9 +97,7 @@ class AdaptiveOrphanPositionMixin:
         if not tracked_close_id:
             return False
         try:
-            close_status = self.okx_client.get_order(
-                pos.symbol, tracked_close_id
-            )
+            close_status = await asyncio.to_thread(self.okx_client.get_order, pos.symbol, tracked_close_id)
         except Exception as exc:
             await self._alert(
                 f"orphan_stop_close_status_failed:{pos.symbol}:{side}",
@@ -118,33 +120,36 @@ class AdaptiveOrphanPositionMixin:
         return False
 
     async def _get_conditional_orders_fail_closed(self, pos, side):
-        """查询现存条件单（幂等去重依据）；查询失败/响应非法时告警并返回 None（不放行下单）。"""
+        """查询现存条件单（幂等去重依据）；查询失败/响应非法时告警并返回 None（不放行下单）。
+
+        P0：algo 层 clOrdId 全局唯一，但 orders-algo-pending 按 ordType 分类返回。
+        历史事故：孤儿止损以 trigger 类型存在，仅查 conditional 漏检 → 重复提交 → 51068。
+        故合并查询 conditional / trigger 两类。
+        """
         try:
-            existing = self.okx_client.get_algo_orders(pos.symbol, ord_type="conditional")
-            if existing is None or not isinstance(existing, list):
-                message = (
-                    f"orphan stop loss dedup query unavailable for {pos.symbol} {side}; "
-                    "skipping placement to avoid duplicate protection orders"
+            existing = []
+            for ord_type in ("conditional", "trigger"):
+                batch = await asyncio.to_thread(
+                    self.okx_client.get_algo_orders, pos.symbol, ord_type=ord_type
                 )
-                logger.error(message)
-                await self._alert(
-                    f"orphan_stop_loss_dedup_failed:{pos.symbol}:{side}",
-                    message,
-                    "critical",
-                )
-                return None
-            if any(not isinstance(order, dict) for order in existing):
-                message = (
-                    f"orphan stop loss dedup response invalid for {pos.symbol} {side}; "
-                    "skipping placement"
-                )
-                logger.error(message)
-                await self._alert(
-                    f"orphan_stop_loss_dedup_invalid:{pos.symbol}:{side}",
-                    message,
-                    "critical",
-                )
-                return None
+                if (
+                    batch is None
+                    or not isinstance(batch, list)
+                    or any(not isinstance(order, dict) for order in batch)
+                ):
+                    message = (
+                        f"orphan stop loss dedup query unavailable/invalid for "
+                        f"{pos.symbol} {side} (ordType={ord_type}); skipping placement "
+                        "to avoid duplicate protection orders"
+                    )
+                    logger.error(message)
+                    await self._alert(
+                        f"orphan_stop_loss_dedup_failed:{pos.symbol}:{side}",
+                        message,
+                        "critical",
+                    )
+                    return None
+                existing.extend(batch)
             return existing
         except Exception as e:
             message = (
@@ -248,12 +253,13 @@ class AdaptiveOrphanPositionMixin:
         # 触发价：long 挂 last*(1-pct)，short 挂 last*(1+pct)，恒在有效侧（不立即触发）
         trigger = last * (1 - pct) if side == "long" else last * (1 + pct)
         close_side = "sell" if side == "long" else "buy"
-        qty_coins = self.okx_client.contracts_to_coins(pos.symbol, abs(getattr(pos, "quantity", 0) or 0))
+        qty_coins = await asyncio.to_thread(self.okx_client.contracts_to_coins, pos.symbol, abs(getattr(pos, "quantity", 0) or 0))
         if qty_coins <= 0:
             logger.warning(f"orphan stop loss skipped: zero quantity for {pos.symbol}")
             return
 
-        result = self.okx_client.place_order(
+        result = await asyncio.to_thread(
+            self.okx_client.place_order,
             symbol=pos.symbol,
             side=close_side,
             order_type="conditional",
@@ -288,7 +294,22 @@ class AdaptiveOrphanPositionMixin:
             await self._alert("orphan_stop_loss_placed",
                               f"孤儿仓 {pos.symbol} {side} 已挂保护性止损 {trigger:.6f}", "warning")
         else:
+            if self._is_already_exists(result):
+                logger.info(
+                    f"orphan stop loss already exists for {pos.symbol} {side} "
+                    f"({stop_client_id}), treat as placed"
+                )
+                return
             logger.warning(f"orphan stop loss placement failed for {pos.symbol} {side}: {result}")
+
+    @staticmethod
+    def _is_already_exists(result) -> bool:
+        """51068 / already exists：交易所侧已有同 clOrdId 的保护单，视为已挂成功。"""
+        if not isinstance(result, dict):
+            return "already exist" in str(result).lower()
+        code = str(result.get("sCode", "") or "")
+        msg = str(result.get("sMsg", "") or result.get("msg", "") or "").lower()
+        return code == "51068" or "already exist" in msg
 
     @staticmethod
     def _orphan_stop_client_id(
@@ -358,8 +379,8 @@ class AdaptiveOrphanPositionMixin:
             )
             return
 
-        quantity_coins = self.okx_client.contracts_to_coins(
-            current_position.symbol, quantity
+        quantity_coins = await asyncio.to_thread(
+            self.okx_client.contracts_to_coins, current_position.symbol, quantity
         )
         if not math.isfinite(quantity_coins) or quantity_coins <= 0:
             await self._alert(
@@ -392,7 +413,7 @@ class AdaptiveOrphanPositionMixin:
             return None
 
         try:
-            child_status = self.okx_client.get_order(pos.symbol, str(child_order_id))
+            child_status = await asyncio.to_thread(self.okx_client.get_order, pos.symbol, str(child_order_id))
         except Exception as exc:
             await self._alert(
                 f"orphan_stop_child_status_failed:{position_key}",
@@ -483,7 +504,8 @@ class AdaptiveOrphanPositionMixin:
         """提交 reduce-only 市价平仓并登记跟踪；失败仅告警不放行。"""
         market_side = "sell" if side == "long" else "buy"
         try:
-            result = self.okx_client.place_order(
+            result = await asyncio.to_thread(
+                self.okx_client.place_order,
                 symbol=current_position.symbol,
                 side=market_side,
                 order_type="market",

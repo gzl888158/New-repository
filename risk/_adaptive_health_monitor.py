@@ -285,7 +285,7 @@ class AdaptiveHealthMonitorMixin:
             positions = (
                 checked_query()
                 if callable(checked_query)
-                else self.okx_client.get_positions()
+                else await asyncio.to_thread(self.okx_client.get_positions)
             )
             if positions is None:
                 logger.error("Position consistency check aborted: exchange position query failed")
@@ -372,8 +372,22 @@ class AdaptiveHealthMonitorMixin:
             if missing:
                 logger.info(f"Found {len(missing)} positions not in DB: {missing}")
                 # P7-4: 自动同步交易所持仓到数据库
+                managed_symbols: set = set()
+                try:
+                    managed_symbols = self._get_managed_position_symbols()
+                except Exception as ms_err:
+                    logger.debug(f"managed symbols lookup failed: {ms_err}")
                 for m in missing:
                     pos = okx_positions[m]
+                    # 修复 recovered_close 重复：若 symbol 由 grid/scalping/trend 等策略主动管理，
+                    # 不写 sync 占位（等策略自身恢复 open 记录归属），避免同一仓位产生
+                    # grid + sync 两条 open 记录 → close 时同一笔 bill 被回填两次 → 虚增亏损。
+                    if pos.symbol in managed_symbols:
+                        logger.info(
+                            f"P7-4: skip sync placeholder for {m} (managed by strategy, "
+                            "awaiting self-recovery to avoid duplicate open records)"
+                        )
+                        continue
                     position_token = str(uuid.uuid4())
                     position_created_at = datetime.now()
                     try:
@@ -384,7 +398,7 @@ class AdaptiveHealthMonitorMixin:
                             "price": pos.avg_cost,
                             # 账本一致性（修复3）：pos.quantity 是 OKX 返回的合约张数，须转成币数写入，
                             # 与 trades.quantity 及 order_executor 开仓写入的币数量口径对齐，消除量纲错乱。
-                            "quantity": self.okx_client.contracts_to_coins(pos.symbol, abs(pos.quantity)),
+                            "quantity": await asyncio.to_thread(self.okx_client.contracts_to_coins, pos.symbol, abs(pos.quantity)),
                             "leverage": pos.leverage,
                             # 修复：漏写 margin 导致 _check_capital_utilization 的 strategy_usage 分母为 0，
                             # _calc_capital_efficiency 恒返回 0.0（假中性）而掩盖真实负效率，误触发 FORCE_REBALANCE。

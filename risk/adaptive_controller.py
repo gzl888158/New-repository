@@ -29,8 +29,9 @@ from risk._adaptive_sizing import AdaptiveSizingMixin
 from risk._adaptive_signal_relaxation import AdaptiveSignalRelaxationMixin
 from risk._adaptive_capital_utilization import AdaptiveCapitalUtilizationMixin
 from risk._adaptive_orphan_positions import AdaptiveOrphanPositionMixin
+from risk._adaptive_tuning_closed_loop import AdaptiveTuningClosedLoopMixin
 
-class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, AdaptiveCapitalUtilizationMixin, AdaptiveSignalRelaxationMixin, AdaptiveSizingMixin, AdaptiveHealthMonitorMixin):
+class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, AdaptiveCapitalUtilizationMixin, AdaptiveSignalRelaxationMixin, AdaptiveSizingMixin, AdaptiveHealthMonitorMixin, AdaptiveTuningClosedLoopMixin):
     """自适应控制器：监控 + 分析 + 调优一体化（强化版）
 
     mixin 分解：风险预算系统见 risk/_adaptive_risk_budget.py
@@ -1015,6 +1016,9 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
         """
         strategy_perf = self._analyze_strategy_performance(days=3)
 
+        # 闭环第一步：结算上一轮调参实验（观察窗结束，恶化即回滚）
+        self._evaluate_pending_tunings(strategy_perf)
+
         for strategy_name, perf in strategy_perf.items():
             # P6-1: 数据陈旧或无近期交易，跳过调优
             if perf.get("stale"):
@@ -1023,6 +1027,10 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
 
             if perf["total_trades"] < 5:
                 logger.debug(f"Auto-tune {strategy_name}: only {perf['total_trades']} recent trades, need >=5, skipping")
+                continue
+
+            # 闭环：冷却期内或已有未结算实验时，不叠加新调参
+            if self._should_skip_tuning(strategy_name):
                 continue
 
             strategy_cfg = self.config["strategies"].get(strategy_name, {})
@@ -1035,6 +1043,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                 new_quality = min(0.70, current_quality + 0.05)
                 if new_quality > current_quality:
                     changes["min_signal_quality"] = new_quality
+                    self._record_tuning(strategy_name, "min_signal_quality", current_quality, new_quality, perf, "low_win_rate")
                     logger.info(f"Auto-tune {strategy_name}: min_signal_quality {current_quality} -> {new_quality} (low win_rate)")
 
             # 胜率恢复正常或资金利用率低，回调阈值（避免只升不降）
@@ -1064,6 +1073,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                     current_sl = strategy_cfg.get("stop_loss_pct", 0.02)
                     new_sl = max(0.008, current_sl * 0.9)
                     changes["stop_loss_pct"] = new_sl
+                    self._record_tuning(strategy_name, "stop_loss_pct", current_sl, new_sl, perf, "low_profit_factor")
                     logger.info(f"Auto-tune {strategy_name}: stop_loss {current_sl} -> {new_sl} (low PF)")
 
             # 连续亏损，降低仓位
@@ -1162,7 +1172,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
     async def _verify_pnl_calculation(self):
         """验证盈亏计算准确性（对比OKX数据和数据库数据）"""
         try:
-            positions = self.okx_client.get_positions()
+            positions = await asyncio.to_thread(self.okx_client.get_positions)
             verification_results = []
 
             for pos_data in positions:
@@ -1415,12 +1425,18 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                 hours=self._performance_window_hours
             )
             if authoritative:
+                # 样本笔数不足时效率值不可信，返回空 dict 让调用方按「无有效样本」处理
+                if self.sqlite_storage.get_recent_pnl_sample_count(
+                        hours=self._performance_window_hours
+                ) < CapitalUtilizationEngine.MIN_EFFICIENCY_SAMPLES:
+                    return {}
                 return authoritative
         except Exception as e:
             logger.debug(f"Failed to get authoritative recent pnl, fallback to trade_records: {e}")
 
         cutoff = datetime.now() - timedelta(hours=self._performance_window_hours)
         pnl_by_strategy: Dict[str, float] = {}
+        nonzero_samples = 0
         try:
             records = self.sqlite_storage.get_trade_records_by_status("closed", limit=500)
             for rec in records:
@@ -1436,9 +1452,13 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                     continue
                 strategy = rec.get("strategy_name") or rec.get("strategy") or "unknown"
                 pnl = rec.get("pnl", 0) or 0
+                if abs(float(pnl)) > 0.001:
+                    nonzero_samples += 1
                 pnl_by_strategy[strategy] = pnl_by_strategy.get(strategy, 0.0) + float(pnl)
         except Exception as e:
             logger.debug(f"Failed to get recent strategy pnl: {e}")
+            return {}
+        if nonzero_samples < CapitalUtilizationEngine.MIN_EFFICIENCY_SAMPLES:
             return {}
         return pnl_by_strategy
 

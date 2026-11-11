@@ -36,7 +36,7 @@ class RiskLimits:
             positions = (
                 checked_query()
                 if callable(checked_query)
-                else self._okx_client.get_positions()
+                else await asyncio.to_thread(self._okx_client.get_positions)
             )
             if positions is None:
                 # 查询失败：保留旧 margins，避免清空后跳过保证金限额检查（fail-closed）

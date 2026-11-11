@@ -155,7 +155,7 @@ class NotebookFallbackControl:
 
     async def _emergency_shutdown(self):
         try:
-            positions = self.okx_client.get_positions()
+            positions = await asyncio.to_thread(self.okx_client.get_positions)
         except Exception as e:
             logger.error(f"Failed to fetch positions during emergency shutdown: {e}")
             positions = None
@@ -179,8 +179,8 @@ class NotebookFallbackControl:
             is_spot = "-SWAP" not in position.symbol
             contracts_qty = qty
             if not is_spot:
-                contracts_qty = self.okx_client.coin_to_contracts(position.symbol, qty)
-                contracts_qty = self.okx_client.round_quantity_to_lot(position.symbol, contracts_qty, round_up=True)
+                contracts_qty = await asyncio.to_thread(self.okx_client.coin_to_contracts, position.symbol, qty)
+                contracts_qty = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, position.symbol, contracts_qty, round_up=True)
             if contracts_qty <= 0:
                 continue
 
@@ -201,7 +201,7 @@ class NotebookFallbackControl:
 
         if order_bodies:
             try:
-                batch_results = self.okx_client.place_batch_orders([b[1] for b in order_bodies])
+                batch_results = await asyncio.to_thread(self.okx_client.place_batch_orders, [b[1] for b in order_bodies])
                 for idx, (symbol, _) in enumerate(order_bodies):
                     if idx >= len(batch_results) or batch_results[idx].get("_failed", False):
                         msg = batch_results[idx].get("sMsg", "") if idx < len(batch_results) else "No result"
@@ -214,7 +214,7 @@ class NotebookFallbackControl:
 
     async def _close_aggressive_positions(self):
         try:
-            positions = self.okx_client.get_positions()
+            positions = await asyncio.to_thread(self.okx_client.get_positions)
         except Exception as e:
             logger.error(f"Failed to fetch positions for aggressive close: {e}")
             positions = None
@@ -240,8 +240,8 @@ class NotebookFallbackControl:
                 is_spot = "-SWAP" not in position.symbol
                 contracts_qty = qty
                 if not is_spot:
-                    contracts_qty = self.okx_client.coin_to_contracts(position.symbol, qty)
-                    contracts_qty = self.okx_client.round_quantity_to_lot(position.symbol, contracts_qty, round_up=True)
+                    contracts_qty = await asyncio.to_thread(self.okx_client.coin_to_contracts, position.symbol, qty)
+                    contracts_qty = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, position.symbol, contracts_qty, round_up=True)
                 if contracts_qty <= 0:
                     continue
 
@@ -262,7 +262,7 @@ class NotebookFallbackControl:
 
         if order_bodies:
             try:
-                batch_results = self.okx_client.place_batch_orders([b[1] for b in order_bodies])
+                batch_results = await asyncio.to_thread(self.okx_client.place_batch_orders, [b[1] for b in order_bodies])
                 for idx, (symbol, _) in enumerate(order_bodies):
                     if idx >= len(batch_results) or batch_results[idx].get("_failed", False):
                         msg = batch_results[idx].get("sMsg", "") if idx < len(batch_results) else "No result"

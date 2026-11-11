@@ -9,14 +9,15 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
-from risk.pnl_bill_matching import (
+from kernel.pnl_bill_matching import (
     TIME_BUFFER,
     build_bill_candidates,
     build_updates,
+    contracts_per_coin,
     match_bills,
     summarize_unmatched,
 )
-from risk.pnl_bill_matching import (
+from kernel.pnl_bill_matching import (
     finite as _finite,
 )
 
@@ -38,6 +39,10 @@ class PnLReconciler:
         self._last_reconcile: Optional[datetime] = None
         # 数量漂移确认计数：key=(symbol,side)，连续两轮对账确认后才清理超额
         self._qty_drift_cycles = {}
+        # 跨轮次已消费的平仓账单键集合，防止同一笔 OKX 平仓账单被多轮 reconcile
+        # 重复回填到多条分层记录（XRP 8 条记录 pnl 完全相同即由此导致）。
+        # 键格式：(inst_id, dt_iso, round(pnl,8), round(fee,8))
+        self._consumed_bill_keys: set = set()
         # 对账统计
         self._stats = {
             "total_reconciled": 0,
@@ -109,6 +114,18 @@ class PnLReconciler:
         logger.info("=" * 50)
         return result
 
+    async def _bill_size_target(self, symbol: str, quantity: float) -> Optional[float]:
+        """该记录应认领的平仓账单张数上限。
+
+        quantity 是币数、账单 sz 是张数，须经 ctVal 换算；换算不出（instrument 缺失或
+        数量为 0）返回 None，调用方即不设上限，保持旧的「窗口内全收」行为。
+        """
+        if quantity <= 0:
+            return None
+        # get_instrument_info 自带 1h 缓存，逐条换算不会再发 REST
+        rate = await asyncio.to_thread(contracts_per_coin, self.okx_client, symbol)
+        return quantity * rate if rate > 0 else None
+
     async def _reconcile_closed_records(self) -> Dict[str, Any]:
         """对账已平仓记录：从 OKX 平仓账单回填 pnl/filled_price/fees（方向语义见 risk/pnl_bill_matching）。"""
         corrected = 0
@@ -131,7 +148,8 @@ class PnLReconciler:
                 return {"checked": 0, "corrected": 0, "failed": 0}
 
             # 分页拉取交易账单(type=2 交易，含开平仓)，后续由方向语义筛出平仓账单
-            okx_bills = self.okx_client.get_all_bills_paginated(
+            okx_bills = await asyncio.to_thread(
+                self.okx_client.get_all_bills_paginated,
                 bill_type="2", earliest_ts_ms=None, max_pages=10)
             if not okx_bills:
                 logger.warning("No bills returned from OKX")
@@ -142,6 +160,17 @@ class PnLReconciler:
             # close_time 升序 + 账单消费去重：同一账单不被多条分层记录重复入账
             records.sort(key=lambda r: str(r.get("close_time") or ""))
             consumed: set = set()
+            # 把跨轮次已消费的账单键映射为当轮 candidates 索引，避免同一账单被重复回填
+            _key_to_idx = {}
+            for _i, _c in enumerate(candidates):
+                _k = (_c[0], _c[2].isoformat(), round(_c[3], 8), round(_c[4], 8))
+                _key_to_idx[_k] = _i
+            for _k in self._consumed_bill_keys:
+                if _k in _key_to_idx:
+                    consumed.add(_key_to_idx[_k])
+            # 集合上限保护：进程长期运行时防止内存无限增长
+            if len(self._consumed_bill_keys) > 50000:
+                self._consumed_bill_keys = set()
             for rec in records:
                 checked += 1
                 try:
@@ -153,24 +182,34 @@ class PnLReconciler:
                         reason = "unknown_side"
                     else:
                         lower = (rec["create_time"] - TIME_BUFFER) if rec.get("create_time") else None
-                        idxs, reason = match_bills(candidates, consumed, rec["symbol"],
-                                                   rec_side, lower, rec["close_time"] + TIME_BUFFER)
+                        idxs, reason = match_bills(
+                            candidates, consumed, rec["symbol"], rec_side, lower,
+                            rec["close_time"] + TIME_BUFFER,
+                            target_sz=await self._bill_size_target(
+                                rec["symbol"], _finite(rec.get("quantity", 0), 0.0)),
+                            anchor=rec["close_time"])
                     if not idxs:
                         failures[reason] = failures.get(reason, 0) + 1
                         continue
                     consumed.update(idxs)
+                    # 记录跨轮次已消费账单，防止下一轮 reconcile 把同一账单再回填给其他分层记录
+                    for _idx in idxs:
+                        _c = candidates[_idx]
+                        self._consumed_bill_keys.add(
+                            (_c[0], _c[2].isoformat(), round(_c[3], 8), round(_c[4], 8))
+                        )
                     updates, total_pnl, total_fee, px, n_bills = build_updates(rec, candidates, idxs)
                     if px <= 0:
-                        # 有 pnl 但 fillPx=0：疑似 OKX 数据缺失或账单错位，告警但不阻断回填
+                        # 有 pnl 但 px=0：疑似 OKX 数据缺失或账单错位，告警但不阻断回填
                         logger.warning(f"Suspicious bill for {rec['symbol']} {rec['id'][:16]}...: "
-                                       f"matched {n_bills} bill(s) fillPx=0 pnl={total_pnl:.4f} fee={total_fee:.4f}")
+                                       f"matched {n_bills} bill(s) px=0 pnl={total_pnl:.4f} fee={total_fee:.4f}")
                     # 记录可能在热表或月份分片，原地回写对应分片
                     self.sqlite_storage.update_trade_in_shard(
                         rec.get("_shard", "trade_records"), rec["id"], updates)
                     corrected += 1
                     if corrected <= 10:
                         logger.info(f"Corrected {rec['symbol']} {rec['id'][:16]}...: "
-                                    f"pnl={updates['pnl']:.4f}, fillPx={px:.4f}, "
+                                    f"pnl={updates['pnl']:.4f}, px={px:.4f}, "
                                     f"fee={total_fee:.4f} (aggregated {n_bills} bills)")
                 except Exception as e:
                     key = f"exception:{type(e).__name__}"
@@ -191,11 +230,12 @@ class PnLReconciler:
         """对账 open 记录与 OKX 持仓：以交易所 (symbol, side) 净持仓聚合数量为准。交易所无该方向→整组
         ghost_close；本地>净量→超额按 create_time FIFO 清理；本地<净量→仅告警不动库。清理需两轮确认。"""
         ghost_count = 0
+        recovered_count = 0
         try:
             # fail-closed：API 失败/None 时绝不动库，否则空结果会把 open 记录误判为幽灵仓
             checked_query = getattr(self.okx_client, "get_positions_checked", None)
             okx_positions = (checked_query() if callable(checked_query)
-                             else self.okx_client.get_positions())
+                             else await asyncio.to_thread(self.okx_client.get_positions))
             if okx_positions is None:
                 logger.error("Failed to fetch OKX positions for reconciliation, abort ghost cleanup")
                 return {"ghost_positions_cleaned": 0, "error": "okx_positions_none"}
@@ -213,6 +253,36 @@ class PnLReconciler:
             for rec in self.sqlite_storage.get_all_open_records():
                 if (rec.get("exit_reason") or "").strip() != "manual_close":
                     groups.setdefault((rec.get("symbol", ""), self._norm_side(rec.get("side"))), []).append(rec)
+
+            # 一次性拉取近期平仓账单候选；供 ghost_close 判定前的账单回填使用。
+            # 与 execution/order_executor/_ghost_bill_backfill.py 同一口径，避免两套实现漂移。
+            ghost_candidates: List[Any] = []
+            ghost_consumed: set = set()
+            if groups:
+                try:
+                    def _as_dt(v):
+                        if isinstance(v, datetime):
+                            return v
+                        if isinstance(v, str):
+                            try:
+                                return datetime.fromisoformat(v)
+                            except (ValueError, TypeError):
+                                return None
+                        return None
+                    _dts = [dt for recs in groups.values() for r in recs
+                            if (dt := _as_dt(r.get("create_time"))) is not None]
+                    earliest = min(_dts) if _dts else None
+                    if earliest is not None:
+                        bills = await asyncio.to_thread(
+                            self.okx_client.get_all_bills_paginated,
+                            bill_type="2",
+                            earliest_ts_ms=str(int(earliest.timestamp() * 1000)),
+                            max_pages=3,
+                        )
+                        ghost_candidates = build_bill_candidates(bills or [])
+                except Exception as e:
+                    logger.debug(f"Ghost bill candidates fetch skipped: {e}")
+
             for key, recs in groups.items():
                 exch = okx_qty.get(key, 0.0)
                 local = sum(_finite(r.get("quantity", 0), 0.0) for r in recs)
@@ -236,17 +306,76 @@ class PnLReconciler:
                         continue
                     ghost_count += 1
                     logger.warning(f"Ghost position detected: {rec['symbol']} {key[1]} qty={qty} (id={rec['id'][:16]}...)")
-                    # pnl 保持 null 待 bills 回填；exit_reason 与 order_executor 统一为 ghost_close
-                    self.sqlite_storage.update_trade_record(rec["id"], {"status": "closed",
-                        "close_time": datetime.now().isoformat(), "exit_reason": "ghost_close"})
+                    # 判幽灵前先尝试用真实平仓账单回填 pnl；未命中才落 pnl=0/NULL 交由
+                    # _reconcile_closed_records 兜底。修复：过去 ghost_close 只在下一个 1h
+                    # 完整对账周期才被回填，本周期内的 pnl 缺口全部漂到 unattributed 残差里
+                    # （实测 80 笔 ghost_close 中 76 笔其实有 filled_price，本可直接归因）。
+                    bill_updates = self._match_ghost_close_bill(
+                        rec, key[1], ghost_candidates, ghost_consumed,
+                        await self._bill_size_target(key[0], qty)
+                    ) if ghost_candidates else None
+                    if bill_updates:
+                        bill_updates.setdefault("close_time", datetime.now().isoformat())
+                        self.sqlite_storage.update_trade_record(rec["id"], {
+                            "status": "closed", **bill_updates,
+                        })
+                        recovered_count += 1
+                    else:
+                        self.sqlite_storage.update_trade_record(rec["id"], {"status": "closed",
+                            "close_time": datetime.now().isoformat(), "exit_reason": "ghost_close"})
                     excess -= qty
                 self._qty_drift_cycles.pop(key, None)
         except Exception as e:
             logger.error(f"Error in _reconcile_open_positions: {e}")
 
         if ghost_count > 0:
-            logger.warning(f"Found and cleaned {ghost_count} ghost positions")
-        return {"ghost_positions_cleaned": ghost_count}
+            logger.warning(
+                f"Found and cleaned {ghost_count} ghost positions "
+                f"({recovered_count} bill-recovered as recovered_close, "
+                f"{ghost_count - recovered_count} fallback ghost_close)"
+            )
+        return {
+            "ghost_positions_cleaned": ghost_count,
+            "bill_recovered": recovered_count,
+        }
+
+    def _match_ghost_close_bill(self, rec: Dict[str, Any], norm_side: str,
+                                candidates: List[Any], consumed: set,
+                                target_sz: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        """判幽灵前用近期平仓账单尝试回填。命中返回 updates（exit_reason=recovered_close），
+        未命中返回 None。同一 candidate 索引经 consumed 集合去重，避免多笔 open 记录抢同一次账单。
+
+        与 execution/order_executor/_ghost_bill_backfill.py 语义一致；此处独立实现是
+        因为 PnLReconciler 不继承 OrderExecutor mixin，跨类共享会引入不必要耦合。
+        """
+        if norm_side not in ("long", "short"):
+            return None
+        created = rec.get("create_time")
+        if isinstance(created, str):
+            try:
+                created = datetime.fromisoformat(created)
+            except (ValueError, TypeError):
+                created = None
+        lower = (created - TIME_BUFFER) if isinstance(created, datetime) else None
+        try:
+            idxs, _reason = match_bills(
+                candidates, consumed, rec.get("symbol", ""), norm_side,
+                lower, datetime.now() + TIME_BUFFER, target_sz=target_sz,
+            )
+            if not idxs:
+                return None
+            consumed.update(idxs)
+            updates, total_pnl, _fee, _px, n_bills = build_updates(
+                {**rec, "exit_reason": "ghost_close"}, candidates, idxs
+            )
+            logger.info(
+                f"Ghost close backfilled inline from bills: {rec.get('symbol')} "
+                f"{str(rec.get('id', ''))[:16]}... pnl={total_pnl:.4f} ({n_bills} bill(s))"
+            )
+            return updates
+        except Exception as e:
+            logger.debug(f"Inline ghost bill match failed for {rec.get('id')}: {e}")
+            return None
 
     def _fetch_funding_fee(self) -> float:
         """OKX 资金费账单(type=8)净额（负=支出）；无独立滑点账单，fail-open 返回 0.0。"""
@@ -276,7 +405,7 @@ class PnLReconciler:
             db_total_pnl = self.sqlite_storage.get_authoritative_realized_pnl()
 
             # OKX账户权益 - 动态基准 = 实际总盈亏（含未实现）
-            account = self.okx_client.get_account_info()
+            account = await asyncio.to_thread(self.okx_client.get_account_info)
             if not account:
                 logger.error("Failed to fetch OKX account info for reconciliation, abort account PnL reconcile")
                 return {"error": "account_info_none"}

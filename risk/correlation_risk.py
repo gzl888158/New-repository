@@ -121,7 +121,7 @@ class CorrelationRiskControl:
 
     async def _check_correlation_risk(self):
         try:
-            positions_raw = self.okx_client.get_positions()
+            positions_raw = await asyncio.to_thread(self.okx_client.get_positions)
         except Exception as e:
             logger.error(f"Failed to get positions for correlation check: {e}")
             return
@@ -147,7 +147,7 @@ class CorrelationRiskControl:
             return
 
         try:
-            account_info = self.okx_client.get_account_info()
+            account_info = await asyncio.to_thread(self.okx_client.get_account_info)
             total_equity = _finite(account_info.get("totalEq", 0), 0.0) if account_info else 0.0
         except Exception:
             total_equity = sum(_finite(p.margin, 0.0) for p in parsed)
@@ -247,7 +247,7 @@ class CorrelationRiskControl:
         returns: Dict[str, np.ndarray] = {}
         for symbol in symbols:
             try:
-                klines = self.okx_client.get_kline(symbol, interval=self._kline_bar, limit=self._lookback_bars + 1)
+                klines = await asyncio.to_thread(self.okx_client.get_kline, symbol, interval=self._kline_bar, limit=self._lookback_bars + 1)
                 if not klines or len(klines) < 10:
                     continue
                 closes = []
@@ -410,7 +410,8 @@ class CorrelationRiskControl:
                                 }
                                 await self.order_executor.handle_signal(signal)
                             else:
-                                self.okx_client.place_order(
+                                await asyncio.to_thread(
+                                    self.okx_client.place_order,
                                     symbol=pos.symbol,
                                     side=side,
                                     order_type="market",

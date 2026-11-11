@@ -136,7 +136,7 @@ class GlobalRiskControl:
             await asyncio.gather(task, return_exceptions=True)
 
     async def _initialize_equity(self):
-        account_info = self.okx_client.get_account_info()
+        account_info = await asyncio.to_thread(self.okx_client.get_account_info)
         if not account_info:
             logger.error("Cannot initialize global risk: exchange account info is unavailable")
             return False
@@ -415,7 +415,7 @@ class GlobalRiskControl:
                     ))
                 return
         else:
-            account_info = self.okx_client.get_account_info()
+            account_info = await asyncio.to_thread(self.okx_client.get_account_info)
             if not account_info:
                 return
             account = self.okx_client._parse_account_info(account_info)
@@ -445,22 +445,7 @@ class GlobalRiskControl:
             self._initial_equity = equity
 
         current_time = datetime.now()
-
-        # 用日期比较判断日切换，避免5秒循环错过00:00
-        current_date = current_time.date()
-        if self._last_daily_reset_date != current_date:
-            self._daily_start_equity = equity
-            self._last_daily_reset_date = current_date
-
-        current_hour = current_time.replace(minute=0, second=0, microsecond=0)
-        if self._last_hourly_reset != current_hour:
-            self._hourly_start_equity = equity
-            self._last_hourly_reset = current_hour
-
-        current_isoweek = current_time.isocalendar()[:2]  # (year, week)
-        if self._last_weekly_reset_isoweek != current_isoweek:
-            self._weekly_start_equity = equity
-            self._last_weekly_reset_isoweek = current_isoweek
+        self._roll_period_baselines(equity, current_time)
 
         self._daily_pnl = equity - self._daily_start_equity
         self._hourly_pnl = equity - self._hourly_start_equity
@@ -665,7 +650,7 @@ class GlobalRiskControl:
 
     async def _check_consecutive_losses(self):
         try:
-            orders = self.okx_client.get_order_history(limit=50)
+            orders = await asyncio.to_thread(self.okx_client.get_order_history, limit=50)
         except Exception as e:
             logger.warning(f"Failed to fetch order history for consecutive loss check: {e}")
             return
@@ -701,6 +686,35 @@ class GlobalRiskControl:
         if self._consecutive_losses >= self._max_consecutive_losses:
             logger.error(f"Consecutive losses {self._consecutive_losses} exceeded threshold {self._max_consecutive_losses}")
             await self._handle_consecutive_losses()
+
+    def _roll_period_baselines(self, equity: float, current_time: datetime) -> None:
+        """检测日/小时/周翻篇：重建起始权益基准，并解除对应亏损限额暂停。
+
+        用日期/整点/ISO周比较，避免 5 秒监控循环错过 00:00 边界。
+        """
+        current_date = current_time.date()
+        if self._last_daily_reset_date != current_date:
+            self._daily_start_equity = equity
+            self._last_daily_reset_date = current_date
+            self._release_loss_pause("Daily max loss")
+        current_hour = current_time.replace(minute=0, second=0, microsecond=0)
+        if self._last_hourly_reset != current_hour:
+            self._hourly_start_equity = equity
+            self._last_hourly_reset = current_hour
+            self._release_loss_pause("Hourly max loss")
+        current_isoweek = current_time.isocalendar()[:2]  # (year, week)
+        if self._last_weekly_reset_isoweek != current_isoweek:
+            self._weekly_start_equity = equity
+            self._last_weekly_reset_isoweek = current_isoweek
+            self._release_loss_pause("Weekly max loss")
+
+    def _release_loss_pause(self, reason_prefix: str) -> None:
+        """统计周期翻篇：解除对应亏损限额的暂停（此类暂停已禁止 60s 自动复活）。"""
+        if self._is_paused and str(self._pause_reason or "").startswith(reason_prefix):
+            self._is_paused = False
+            self._pause_reason = None
+            self._pause_time = None
+            logger.info(f"Trading resumed: {reason_prefix} pause released on new period")
 
     async def _handle_max_drawdown(self):
         if self._alert_manager:
@@ -771,7 +785,7 @@ class GlobalRiskControl:
     async def _force_liquidation(self):
         """紧急强制平仓：分批次平仓避免砸盘，大仓位分2-3次"""
         try:
-            positions = self.okx_client.get_positions()
+            positions = await asyncio.to_thread(self.okx_client.get_positions)
             if not positions:
                 logger.info("No positions to liquidate")
                 return
@@ -816,7 +830,7 @@ class GlobalRiskControl:
         P1-5: 并行优化 — asyncio.gather 替代串行 + sleep，REST 限流器自动序列化
         """
         try:
-            positions = self.okx_client.get_positions()
+            positions = await asyncio.to_thread(self.okx_client.get_positions)
             if not positions:
                 logger.info(f"No positions to reduce for {reason}")
                 return
@@ -893,7 +907,8 @@ class GlobalRiskControl:
         # 回退：直接 place_order（order_executor 不可用时）
         for attempt in range(3):
             try:
-                result = self.okx_client.place_order(
+                result = await asyncio.to_thread(
+                    self.okx_client.place_order,
                     symbol=position.symbol,
                     side=side,
                     order_type="market",
@@ -946,7 +961,8 @@ class GlobalRiskControl:
                 logger.error(f"order_executor reduce failed for {position.symbol}, fallback to direct: {e}")
 
         try:
-            self.okx_client.place_order(
+            await asyncio.to_thread(
+                self.okx_client.place_order,
                 symbol=position.symbol,
                 side=side,
                 order_type="market",
@@ -982,7 +998,8 @@ class GlobalRiskControl:
                 logger.error(f"Trading paused: {self._pause_reason}")
 
                 # P1-⑥：熔断统一 —— 同步通知策略协调层阻断策略
-                self._notify_breaker_linker(severity, cb_name)
+                # P1-① 修复：原缺 await，协程从未执行（假接线），熔断事件实际从未到达 linker
+                await self._notify_breaker_linker(severity, cb_name)
 
                 if severity == "major":
                     # major级别：减仓30%防止损失扩大
@@ -996,9 +1013,13 @@ class GlobalRiskControl:
         else:
             # 仅minor/major级别的熔断暂停可自动恢复；extreme需手动reset
             # 干预信号（告警闭环）导致的暂停不在此自动恢复，需人工 global_resume / reset_pause
+            # 亏损限额（日/小时/周）属资金级硬约束：禁止 60s 自动复活，必须人工 reset_pause
+            # 或进入下一统计周期（否则会出现「触发→60s 复活→再触发」循环，熔断形同虚设）
             if (self._is_paused and self._pause_reason
                     and "EXTREME" not in self._pause_reason
-                    and not str(self._pause_reason).startswith("[干预·")):
+                    and not str(self._pause_reason).startswith((
+                        "[干预·", "Daily max loss", "Hourly max loss", "Weekly max loss",
+                    ))):
                 pause_time = self._pause_time or datetime.now()
                 pause_duration = (datetime.now() - pause_time).total_seconds()
                 # minor: 60秒恢复，major: 300秒恢复

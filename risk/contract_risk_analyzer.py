@@ -12,6 +12,7 @@
 - 联动已有风控：RiskGate L5熔断 / AdaptiveController / GlobalRiskControl
 """
 
+import asyncio
 import time
 import math
 import psutil
@@ -725,7 +726,7 @@ class ContractRiskAnalyzer:
                 symbol = pos.get("instId", "")
                 try:
                     # 获取当前行情
-                    ticker = self._okx_client.get_ticker(symbol)
+                    ticker = await asyncio.to_thread(self._okx_client.get_ticker, symbol)
                     if ticker:
                         last = _finite(ticker.get("last"), 0.0)
 
@@ -748,7 +749,7 @@ class ContractRiskAnalyzer:
                                 alerts.append(alert)
 
                     # 资金费率检测
-                    funding = self._okx_client.get_funding_rate(symbol)
+                    funding = await asyncio.to_thread(self._okx_client.get_funding_rate, symbol)
                     if funding:
                         rate = _finite(funding.get("fundingRate"), 0.0)
                         alert = self._market.check_funding_rate(symbol, rate)

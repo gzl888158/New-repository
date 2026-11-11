@@ -105,6 +105,13 @@ class BlackSwanProtection:
             "circuit_breaker_resolved": [],
         }
 
+        self._breaker_linker = None  # P1-①：熔断联动器（通过 set_breaker_linker 注入，统一熔断写路径）
+
+    def set_breaker_linker(self, breaker_linker):
+        """注入 CircuitBreakerLinker（P1-① 熔断写路径统一：黑天鹅熔断触发/恢复同步写入策略协调层）。"""
+        self._breaker_linker = breaker_linker
+        logger.info("CircuitBreakerLinker injected into BlackSwanProtection for unified breaker write path")
+
     def register_callback(self, event_type: str, callback: Callable):
         """注册事件回调"""
         if event_type in self._callbacks:
@@ -304,6 +311,13 @@ class BlackSwanProtection:
             except Exception as e:
                 logger.error(f"Error in circuit_breaker callback: {e}")
 
+        # P1-①：熔断写路径统一 —— 黑天鹅熔断同步写入策略协调层 CircuitBreakerLinker（level=3 全局阻断）
+        if self._breaker_linker is not None:
+            try:
+                await self._breaker_linker.on_circuit_breaker(3, f"black_swan: {event.description}")
+            except Exception as e:
+                logger.error(f"Failed to notify CircuitBreakerLinker from BlackSwan: {e}")
+
     async def _trigger_emergency_protection(self, event: SwanEvent):
         """触发紧急保护（极端情况下考虑全平）"""
         logger.critical(f"[EMERGENCY] 极端行情保护触发: {event.description}")
@@ -333,7 +347,7 @@ class BlackSwanProtection:
         P1-5: 批量下单优化 — 一次 API 调用平所有仓位，减少延迟
         """
         try:
-            positions = self.okx_client.get_positions()
+            positions = await asyncio.to_thread(self.okx_client.get_positions)
             if not positions:
                 logger.info("无需平仓：无持仓")
                 return True
@@ -355,8 +369,8 @@ class BlackSwanProtection:
                     is_spot = "-SWAP" not in symbol
                     qty = abs(pos_qty)
                     if not is_spot:
-                        qty = self.okx_client.coin_to_contracts(symbol, qty)
-                        qty = self.okx_client.round_quantity_to_lot(symbol, qty, round_up=True)
+                        qty = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, qty)
+                        qty = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, qty, round_up=True)
                     if qty <= 0:
                         continue
 
@@ -381,7 +395,7 @@ class BlackSwanProtection:
             if order_bodies:
                 batch_bodies = [item[3] for item in order_bodies]
                 try:
-                    batch_results = self.okx_client.place_batch_orders(batch_bodies)
+                    batch_results = await asyncio.to_thread(self.okx_client.place_batch_orders, batch_bodies)
                     closed_count = sum(1 for r in batch_results if not r.get("_failed", False))
                     for idx, (symbol, close_pos_side, qty, _) in enumerate(order_bodies):
                         if idx < len(batch_results) and not batch_results[idx].get("_failed", False):
@@ -426,6 +440,13 @@ class BlackSwanProtection:
                         callback(None)
                 except Exception as e:
                     logger.error(f"Error in circuit_breaker_resolved callback: {e}")
+
+            # P1-①：熔断恢复 —— 同步解除策略协调层阻断（写路径统一走 linker.reset）
+            if self._breaker_linker is not None:
+                try:
+                    await self._breaker_linker.reset()
+                except Exception as e:
+                    logger.error(f"Failed to reset CircuitBreakerLinker from BlackSwan: {e}")
 
     def is_circuit_broken(self) -> bool:
         """当前是否处于熔断状态"""

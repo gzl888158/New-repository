@@ -1112,6 +1112,13 @@ class DashboardEngine:
                 metrics.current_drawdown = (peak - current) / peak if peak > 0 else 0.0
                 metrics.max_drawdown = self._capital_adjusted_max_drawdown(daily_equities, flow_days)
 
+            # 当前回撤基准统一为风控引擎的 effective_peak：历史峰值仅作审计，
+            # 出入金/重启后 effective_peak 会重置，避免 stale 峰值反复触发 25% 熔断。
+            eff_peak, rt_equity = self._read_risk_baseline()
+            dd_equity = snapshot.total_equity if snapshot.total_equity > 0 else rt_equity
+            if eff_peak > 0 and dd_equity > 0:
+                metrics.current_drawdown = max(0.0, (eff_peak - dd_equity) / eff_peak)
+
             # 2. 保证金使用率
             metrics.margin_utilization = snapshot.margin_utilization
 
@@ -1484,6 +1491,32 @@ class DashboardEngine:
     # ═══════════════════════════════════════════════════════════════
     # 内部辅助方法
     # ═══════════════════════════════════════════════════════════════
+
+    @staticmethod
+    def _read_risk_baseline(max_age_seconds: float = 60.0) -> Tuple[float, float]:
+        """读取风控引擎导出的 (effective_peak, current_equity)。
+
+        历史 peak_equity 仅作审计；出入金/长时间回撤后 effective_peak 由
+        GlobalRiskControl 重置，避免 stale 峰值在每次重启后重复触发 25% 熔断。
+        文件缺失/过期/解析失败返回 (0.0, 0.0)，由调用方回退日线峰值（fail-closed）。
+        """
+        try:
+            path = "./data/risk_status.json"
+            if not os.path.exists(path):
+                return 0.0, 0.0
+            with open(path, "r", encoding="utf-8") as f:
+                status = json.load(f)
+            ts = status.get("last_update")
+            if ts and (datetime.now() - datetime.fromisoformat(str(ts))).total_seconds() > max_age_seconds:
+                return 0.0, 0.0
+            peak = float(status.get("effective_peak") or 0)
+            equity = float(status.get("current_equity") or 0)
+            if not (math.isfinite(peak) and peak > 0 and math.isfinite(equity) and equity > 0):
+                return 0.0, 0.0
+            return peak, equity
+        except Exception as e:
+            logger.debug(f"read risk baseline failed: {type(e).__name__}: {e}")
+            return 0.0, 0.0
 
     def _get_cache(self, key: str) -> Optional[Any]:
         """获取缓存数据"""

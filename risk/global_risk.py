@@ -513,7 +513,7 @@ class GlobalRiskControl:
         weekly_loss_ratio = (self._weekly_pnl / self._weekly_start_equity) if self._weekly_start_equity else 0.0
         checks = [
             ("max_drawdown", drawdown >= self._max_drawdown,
-             f"Max drawdown {drawdown:.2%} exceeded threshold {self._max_drawdown:.2%} (peak={self._peak_equity:.2f}, current={equity:.2f})", self._handle_max_drawdown),
+             f"Max drawdown {drawdown:.2%} exceeded threshold {self._max_drawdown:.2%} (effective_peak={self._effective_peak:.2f}, current={equity:.2f})", self._handle_max_drawdown),
             ("daily_loss", daily_loss_ratio <= -self._daily_max_loss,
              f"Daily loss {self._daily_pnl:.2f} exceeded threshold {self._daily_max_loss:.2%}", self._handle_daily_loss),
             ("hourly_loss", hourly_loss_ratio <= -self._hourly_max_loss,

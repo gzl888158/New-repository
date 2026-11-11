@@ -625,6 +625,49 @@ def test_27_dashboard_context_patch_compat():
     print("  [PASS] test_27: patch 兼容与 AttributeError 语义正确")
 
 
+def test_28_drawdown_baseline_uses_effective_peak(monkeypatch):
+    """测试28: 当前回撤优先以风控 effective_peak 为基准，避免 stale 峰值误熔断"""
+    import pytest
+    engine = DashboardEngine({"dashboard": {"db_path": "data/test_dashboard_v3.db"}})
+    monkeypatch.setattr(engine, "get_account_snapshot", lambda: AccountSnapshot(total_equity=5000.0))
+    monkeypatch.setattr(engine, "get_equity_curve", lambda days=30, **kw: {"points": []})
+    monkeypatch.setattr(engine, "get_position_distribution", lambda: {"positions": [], "summary": {}})
+    monkeypatch.setattr(engine, "_fetch_daily_series", lambda days=30: {
+        "equities": [("2026-11-10", 10000.0), ("2026-11-11", 5000.0)], "flow_days": set()})
+
+    # 风控引擎可用：effective_peak=5000 → 回撤 0（历史峰值 10000 仅作审计）
+    monkeypatch.setattr(DashboardEngine, "_read_risk_baseline", staticmethod(lambda *a, **k: (5000.0, 5000.0)))
+    r1 = engine.get_risk_dashboard(force_refresh=True)
+    assert r1["risk_metrics"]["current_drawdown"] == 0.0
+
+    # 风控引擎不可用：回退日线峰值 → (10000-5000)/10000 = 50%
+    monkeypatch.setattr(DashboardEngine, "_read_risk_baseline", staticmethod(lambda *a, **k: (0.0, 0.0)))
+    r2 = engine.get_risk_dashboard(force_refresh=True)
+    assert r2["risk_metrics"]["current_drawdown"] == pytest.approx(0.5, rel=1e-6)
+    print("  [PASS] test_28: 回撤基准以 effective_peak 优先，缺失时回落日线峰值")
+
+
+def test_29_read_risk_baseline(monkeypatch, tmp_path):
+    """测试29: risk_status.json 的 effective_peak 读取（新鲜/过期/缺失/损坏）"""
+    monkeypatch.chdir(tmp_path)
+    assert DashboardEngine._read_risk_baseline() == (0.0, 0.0)
+
+    (tmp_path / "data").mkdir()
+    p = tmp_path / "data" / "risk_status.json"
+    p.write_text(json.dumps({"effective_peak": 100.0, "current_equity": 90.0,
+                             "last_update": datetime.now().isoformat()}), encoding="utf-8")
+    assert DashboardEngine._read_risk_baseline() == (100.0, 90.0)
+
+    p.write_text(json.dumps({"effective_peak": 100.0, "current_equity": 90.0,
+                             "last_update": (datetime.now() - timedelta(minutes=5)).isoformat()}),
+                 encoding="utf-8")
+    assert DashboardEngine._read_risk_baseline() == (0.0, 0.0)  # 过期 ⇒ 回退
+
+    p.write_text("{bad json", encoding="utf-8")
+    assert DashboardEngine._read_risk_baseline() == (0.0, 0.0)  # 损坏 ⇒ fail-closed
+    print("  [PASS] test_29: effective_peak 读取的新鲜度与容错正确")
+
+
 # ═══════════════════════════════════════════════════════════════
 # 主入口
 # ═══════════════════════════════════════════════════════════════

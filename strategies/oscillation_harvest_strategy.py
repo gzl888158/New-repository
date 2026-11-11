@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Any, Dict, Optional
 
@@ -486,8 +487,8 @@ class OscillationHarvestStrategy(TrendStrategyBase):
                 try:
                     boost = self._adaptive_controller.get_position_boost()
                     if boost > 1.0:
-                        quantity = self.okx_client.round_quantity_to_lot(
-                            symbol, quantity * boost, round_up=False)
+                        quantity = await asyncio.to_thread(
+                            self.okx_client.round_quantity_to_lot, symbol, quantity * boost, round_up=False)
                 except Exception:
                     pass
             if quantity <= 0:
@@ -554,8 +555,8 @@ class OscillationHarvestStrategy(TrendStrategyBase):
                           (direction == "short" and price <= tp2_price)
 
                 if tp1_hit and not pos.get("tp1_done"):
-                    close_qty = self.okx_client.round_quantity_to_lot(
-                        symbol, quantity * self._tp1_close_ratio, round_up=False)
+                    close_qty = await asyncio.to_thread(
+                        self.okx_client.round_quantity_to_lot, symbol, quantity * self._tp1_close_ratio, round_up=False)
                     if close_qty > 0:
                         self._publish_exit_signal(symbol, direction, price, close_qty,
                                                   reason="take_profit_1")
@@ -565,8 +566,8 @@ class OscillationHarvestStrategy(TrendStrategyBase):
 
                 if tp2_hit and not pos.get("tp2_done") and pos.get("tp1_done"):
                     remaining = self._safe_float(pos.get("current_quantity"), 0.0)
-                    close_qty = self.okx_client.round_quantity_to_lot(
-                        symbol, remaining * self._tp2_close_ratio, round_up=False)
+                    close_qty = await asyncio.to_thread(
+                        self.okx_client.round_quantity_to_lot, symbol, remaining * self._tp2_close_ratio, round_up=False)
                     if close_qty > 0:
                         self._publish_exit_signal(symbol, direction, price, close_qty,
                                                   reason="take_profit_2")

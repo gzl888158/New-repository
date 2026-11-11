@@ -208,6 +208,42 @@ class ConfigInitMixin:
             return None
 
 
+    def _get_symbol_side_position(self, symbol: str, side: str) -> Optional[Dict[str, Any]]:
+        """P0-A：查询交易所端该 symbol 指定方向那条腿的持仓。
+
+        与 `_get_symbol_net_position` 不同，该方法不做多空占优方合并，只返回
+        与 `side` (long/short) 匹配的腿的 `{"avg_px": float, "qty": float}`。
+        双持仓腿并存时（比如对冲模式下同时有 residual long + 主体 short），
+        浮亏门禁只需要在"新方向那条腿有持仓"时才判劣化，不应被另一方向的
+        占优方遮蔽——这正是 20:16 逆势空单放行的根因。
+        """
+        target = "short" if side == "sell" else "long"
+        try:
+            positions = self.okx_client.get_positions()
+            if not positions:
+                return None
+            qty = 0.0
+            cost = 0.0
+            for p in positions:
+                if p.get("instId", "") != symbol:
+                    continue
+                raw = float(p.get("pos", 0) or 0)
+                if raw == 0:
+                    continue
+                pos_side = str(p.get("posSide", "") or "").lower()
+                this_side = pos_side if pos_side in ("long", "short") else ("long" if raw > 0 else "short")
+                if this_side != target:
+                    continue
+                qty += abs(raw)
+                cost += abs(raw) * float(p.get("avgPx", 0) or 0)
+            if qty <= 0 or cost <= 0:
+                return None
+            return {"avg_px": cost / qty, "qty": qty}
+        except Exception as e:
+            logger.warning(f"Grid: side position query failed for {symbol} {target}: {e}")
+            return None
+
+
     def _get_symbol_net_position(self, symbol: str) -> Optional[Dict[str, Any]]:
         """P0-3: 查询交易所端该 symbol 的净持仓（多空分别汇总后取数量占优方）。
 

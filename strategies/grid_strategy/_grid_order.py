@@ -166,25 +166,31 @@ class GridOrderMixin:
         # P0-3: 浮亏同向加仓两级门禁 —— 网格低位加格摊平是利润机制本身, 全禁=只留亏损敞口
         # (复盘: 24h 4 笔大亏 -4.49U 全是浮亏格被动态止损砍掉)。劣化 ≤ block_pct 放行(原逻辑);
         # (block_pct, hard_pct] 视为正常网格加格放行(总量 cap 仍生效); > hard_pct 单边失控仍拒。
+        #
+        # P0-A (2026-11-04)：此前用 `_get_symbol_net_position` 取"多空占优方"，
+        # 对冲/双持仓腿场景下，新方向那条腿可能因另一腿占优被遮蔽，门禁跳过。
+        # 20:16 逆势空单放行根因正是 residual long 腿遮蔽了 short 腿劣化判定。
+        # 现在改用 `_get_symbol_side_position(symbol, _new_pos_side)`，只对同方向腿判劣化。
         try:
-            _net_pos = await asyncio.to_thread(self._get_symbol_net_position, symbol)
-            if _net_pos:
-                _new_pos_side = "short" if side == "sell" else "long"
-                if _net_pos["side"] == _new_pos_side:
-                    _avg_px = _net_pos["avg_px"]
-                    if _new_pos_side == "short":
-                        _adverse_move = (price - _avg_px) / _avg_px
-                    else:
-                        _adverse_move = (_avg_px - price) / _avg_px
-                    _grid_cfg = self.config.get("strategies", {}).get("grid", {})
-                    _block_pct = float(_grid_cfg.get("floating_loss_add_block_pct", 0.005))
-                    _hard_pct = float(_grid_cfg.get("floating_loss_add_hard_pct", 0.05))
-                    if math.isfinite(_adverse_move) and _adverse_move > _block_pct:
-                        logger.info(
-                            f"P0-3: Grid {symbol} {side} 浮亏加仓被拒绝 — 持仓 {_new_pos_side} 均价 {_avg_px:.4f}，"
-                            f"新价 {price:.4f} 劣化 {_adverse_move:.2%} > 加仓阈值 {_block_pct:.2%}（硬上限 {_hard_pct:.2%}）"
-                        )
-                        return
+            _new_pos_side = "short" if side == "sell" else "long"
+            _same_leg = await asyncio.to_thread(
+                self._get_symbol_side_position, symbol, _new_pos_side
+            )
+            if _same_leg:
+                _avg_px = _same_leg["avg_px"]
+                if _new_pos_side == "short":
+                    _adverse_move = (price - _avg_px) / _avg_px
+                else:
+                    _adverse_move = (_avg_px - price) / _avg_px
+                _grid_cfg = self.config.get("strategies", {}).get("grid", {})
+                _block_pct = float(_grid_cfg.get("floating_loss_add_block_pct", 0.005))
+                _hard_pct = float(_grid_cfg.get("floating_loss_add_hard_pct", 0.05))
+                if math.isfinite(_adverse_move) and _adverse_move > _block_pct:
+                    logger.info(
+                        f"P0-3: Grid {symbol} {side} 浮亏加仓被拒绝 — 同方向腿 {_new_pos_side} 均价 {_avg_px:.4f}，"
+                        f"新价 {price:.4f} 劣化 {_adverse_move:.2%} > 加仓阈值 {_block_pct:.2%}（硬上限 {_hard_pct:.2%}）"
+                    )
+                    return
         except Exception as e:
             logger.debug(f"P0-3 floating-loss add-on check failed for {symbol}: {e}, proceeding")
 

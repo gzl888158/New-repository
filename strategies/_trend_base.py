@@ -264,17 +264,30 @@ class TrendStrategyBase(StrategyBase):
             except Exception:
                 pass
 
+        # 单笔仓位保证金上限（防止小资金下因 total_capital 取值异常导致仓位过大）
+        max_position_usdt = self._safe_float(self._cfg.get("max_position_usdt", 0), 0.0)
+        if max_position_usdt and max_position_usdt > 0 and base_position > max_position_usdt:
+            logger.info(
+                f"[{self._strategy_name}] {symbol}: base_position {base_position:.2f} "
+                f"capped to {max_position_usdt} USDT (total_capital={total_capital:.2f}, "
+                f"allocation={allocation:.4f})"
+            )
+            base_position = max_position_usdt
+
         leverage = self._get_leverage(symbol)
         quantity_coin = base_position * leverage / price if price > 0 else 0.0
 
-        contracts = 0.0
+        # 按合约张数对齐 lot size，再转回币数（signal quantity 统一用币，
+        # risk_gate 的 order_value = qty * price 与 order_executor 的 coin_to_contracts 均按币语义）
+        final_coin = quantity_coin
         try:
             contracts = self.okx_client.coin_to_contracts(symbol, quantity_coin)
             contracts = self.okx_client.round_quantity_to_lot(symbol, contracts, round_up=False)
+            final_coin = self.okx_client.contracts_to_coins(symbol, contracts)
         except Exception as e:
             logger.debug(f"[{self._strategy_name}] quantity calc failed for {symbol}: {e}")
 
-        return contracts, base_position
+        return final_coin, base_position
 
     # ------------------------------------------------------------------
     # K 线 / 价格

@@ -9,7 +9,7 @@ from loguru import logger
 from core.models import Signal, TickData
 from configs.settings import get_currency_tier
 from utils.helpers import get_price_precision
-from utils.state_persistence import PersistentStrategy
+from strategies.state_persistence import PersistentStrategy
 
 
 class SpotGridStrategy(PersistentStrategy):

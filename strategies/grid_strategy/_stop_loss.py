@@ -216,13 +216,72 @@ class StopLossMixin:
 
         # stop_loss_audit 落库：网格用自身止损触发逻辑（不走 StopLossManager.check_and_execute_stop_loss），
         # 必须显式补记审计，否则 stop_loss_audit 表缺失网格止损记录，复盘时止损执行质量不可见。
-        self._record_grid_stop_loss_audit(symbol, sl_order)
+        #
+        # P1-A (2026-11-04)：audit 是 publish 前按 sl_order 估算值（用 trigger_price 当 exit_price），
+        # 不等交易所成交回执。如果交易所已无同方向持仓（被更短路径平完），publish 会被 51169 拒绝，
+        # 但审计条目已插入——复盘时看到"已执行"但 pnl 是估算值，与真实成交偏差。
+        # 这里加一道 fail-closed：publish 前查交易所同方向腿是否真的有持仓，没有则 skip audit。
+        _sl_dir = str(sl_order.get("direction", "") or "").lower()
+        if _sl_dir in ("long", "short") and hasattr(self, "_get_symbol_side_position"):
+            try:
+                _leg = self._get_symbol_side_position(symbol, _sl_dir)
+                if not _leg:
+                    logger.debug(
+                        f"P1-A: skip grid stop_loss_audit for {symbol} {_sl_dir}: "
+                        f"exchange has no same-side leg (audit would be phantom)"
+                    )
+                else:
+                    self._record_grid_stop_loss_audit(symbol, sl_order)
+            except Exception as e:
+                logger.warning(f"P1-A side-position probe failed for {symbol}: {e}; skipping audit conservatively")
+        else:
+            self._record_grid_stop_loss_audit(symbol, sl_order)
 
         try:
             await self._switch_to_trend_mode(symbol)
         except Exception as e:
             logger.error(f"Failed to switch to trend mode after stop loss: {e}")
 
+
+    async def uplift_stop_loss_to_breakeven(self, symbol: str, entry_price: float = 0.0) -> bool:
+        """外部落袋（利润锁定 partial）后联动：立即把该 symbol 的止损上移到保本位。
+
+        外部落袋只兑现部分利润；剩余仓位若仍挂原始止损，行情反转会把已落袋利润
+        反噬为全额止损亏损。本方法与策略内部保本联动（_check_stop_loss_orders 的
+        _breakeven_trigger_pct 分支）同口径，但由外部落袋事件触发，当轮立即生效。
+
+        Returns True 表示止损已上移。
+        """
+        sl_order = self._stop_loss_orders.get(symbol)
+        if not sl_order or sl_order["status"] != "active":
+            return False
+
+        entry = float(entry_price) if entry_price and float(entry_price) > 0 else float(sl_order.get("entry_price") or 0.0)
+        if entry <= 0:
+            return False
+
+        direction = sl_order["direction"]
+        sl_price = float(sl_order["price"])
+        if direction == "long":
+            breakeven_sl = entry * (1 + self._breakeven_stop_pct)
+            if breakeven_sl <= sl_price:
+                return False
+        elif direction == "short":
+            breakeven_sl = entry * (1 - self._breakeven_stop_pct)
+            if breakeven_sl >= sl_price:
+                return False
+        else:
+            return False
+
+        await self._update_stop_loss_order(symbol, breakeven_sl)
+        # 与内部保本联动同口径：激活 trailing 极值跟踪，后续由移动止损接管
+        trailing_state = self._trailing_state.setdefault(symbol, {})
+        trailing_state["trailing_activated"] = True
+        logger.info(
+            f"[GRID_SL_UPLIFT] {symbol} external partial locked -> breakeven SL: "
+            f"{sl_price:.6f} -> {breakeven_sl:.6f}"
+        )
+        return True
 
     def _add_stop_loss_order(self, symbol: str, direction: str, price: float, quantity: float, entry_price: float = None):
         close_direction = "sell" if direction == "long" else "buy"

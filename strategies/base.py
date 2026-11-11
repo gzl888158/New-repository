@@ -2,7 +2,7 @@
 from abc import ABC, abstractmethod
 from typing import Any, Dict
 
-from utils.state_persistence import PersistentStrategy
+from strategies.state_persistence import PersistentStrategy
 
 
 class StrategyBase(PersistentStrategy, ABC):

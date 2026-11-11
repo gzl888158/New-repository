@@ -1,4 +1,5 @@
 """Mixin module for GridStrategy decomposition."""
+import asyncio
 import math
 import time
 import numpy as np
@@ -185,7 +186,7 @@ class GridLifecycleMixin:
 
         new_grid = []
         for i, price in enumerate(prices):
-            rounded_price = self.okx_client.round_price_to_tick(symbol, price)
+            rounded_price = await asyncio.to_thread(self.okx_client.round_price_to_tick, symbol, price)
             side = "buy" if (self._long_only or i < half_grids) else "sell"  # P0-1: long_only 禁止 sell 层
 
             # 查找匹配的已有网格（价格在容差范围内）
@@ -370,7 +371,7 @@ class GridLifecycleMixin:
 
         new_grid = []
         for i, price in enumerate(prices):
-            rounded_price = self.okx_client.round_price_to_tick(symbol, price)
+            rounded_price = await asyncio.to_thread(self.okx_client.round_price_to_tick, symbol, price)
             side = "buy" if (self._long_only or i < half_grids) else "sell"  # P0-1: long_only 禁止 sell 层
 
             # 查找匹配的已有网格（价格在容差范围内）
@@ -457,7 +458,7 @@ class GridLifecycleMixin:
             density_factor = self._calculate_density_factor(symbol, price, None)
 
             new_grids.append({
-                "price": self.okx_client.round_price_to_tick(symbol, price),
+                "price": await asyncio.to_thread(self.okx_client.round_price_to_tick, symbol, price),
                 "side": side,
                 "filled": False,
                 "layer": abs(i - half_grids),

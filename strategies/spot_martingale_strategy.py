@@ -9,7 +9,7 @@ from loguru import logger
 
 from core.models import Signal, TickData
 from utils.helpers import get_price_precision
-from utils.state_persistence import PersistentStrategy
+from strategies.state_persistence import PersistentStrategy
 
 
 class SpotMartingaleStrategy(PersistentStrategy):
@@ -1006,7 +1006,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
         if not position or position.get("status") != "active":
             return
         quantity = min(quantity, float(position.get("total_quantity", 0) or 0))
-        balance = self.okx_client.get_spot_balance(symbol.replace("-USDT", ""))
+        balance = await asyncio.to_thread(self.okx_client.get_spot_balance, symbol.replace("-USDT", ""))
         if not isinstance(balance, dict) or "available" not in balance:
             logger.warning(f"Spot Martingale {symbol}: holdings unavailable, skip partial close")
             return
@@ -1039,7 +1039,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
         pos = self._active_positions[symbol]
         quantity = pos["total_quantity"]
 
-        balance = self.okx_client.get_spot_balance(symbol.replace("-USDT", ""))
+        balance = await asyncio.to_thread(self.okx_client.get_spot_balance, symbol.replace("-USDT", ""))
         if not isinstance(balance, dict) or "available" not in balance:
             logger.warning(f"Spot Martingale {symbol}: holdings unavailable, keep position state")
             return

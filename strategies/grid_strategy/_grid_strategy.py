@@ -12,7 +12,7 @@ from loguru import logger
 
 from core.models import TickData
 from configs.settings import get_symbol_config
-from utils.state_persistence import PersistentStrategy
+from strategies.state_persistence import PersistentStrategy
 from risk.dynamic_allocator import AdaptiveKelly
 
 from ._config_init import ConfigInitMixin
@@ -247,6 +247,12 @@ class GridStrategy(
         self._min_signal_quality = config["strategies"]["grid"].get("min_signal_quality", 0.35)  # R83: 0.50→0.35
         # P2: sell 门槛上限，防止高风时段 + 做空溢价叠加形成过高的绝对门槛
         self._sell_signal_quality_cap = config["strategies"]["grid"].get("sell_signal_quality_cap", 0.85)  # R85: 0.75→0.85
+        # O5: 方向偏置（对称化既有 bias 机制，原仅 bias=-1 方向生效）+ 买侧质量门自适应
+        self._directional_bias_enabled = config["strategies"]["grid"].get("directional_bias_enabled", True)
+        self._directional_bias_strength = config["strategies"]["grid"].get("directional_bias_strength", 0.015)  # 与既有 0.015 对齐
+        self._directional_bias_penalty = config["strategies"]["grid"].get("directional_bias_penalty", 0.10)  # 强上涨时做空溢价上调
+        self._directional_bias_relief = config["strategies"]["grid"].get("directional_bias_relief", 0.03)  # 强上涨时买侧放宽
+        self._buy_threshold_floor = config["strategies"]["grid"].get("buy_threshold_floor", 0.30)  # 买侧放宽下限保护
         # P33: 趋势确认门禁模式 — strict（ADX<20 拒绝，旧行为）/ regime_aware（震荡市 ADX<20 放行）
         self._trend_confirmation_mode = config["strategies"]["grid"].get("trend_confirmation_mode", "regime_aware")
 
@@ -458,6 +464,9 @@ class GridStrategy(
         tier_settings = get_symbol_config(symbol, self.config)
 
         # 方案B: 若传入target_spacing_pct，直接使用（低波动适配）
+        # P0-B：此分支曾漏赋值 `atr`，导致 506/627 行引用抛 UnboundLocalError，
+        # 低波动自适应每触发一次就崩一次；现在让 ATR 继续参与 dynamic_grid_count 路径。
+        atr = self._get_fresh_atr(symbol, 0)
         if target_spacing_pct is not None and target_spacing_pct > 0:
             base_spacing = target_spacing_pct
             logger.info(
@@ -465,7 +474,6 @@ class GridStrategy(
                 f"(low-volatility adaptation)"
             )
         else:
-            atr = self._get_fresh_atr(symbol, 0)
             if atr > 0 and price > 0:
                 atr_spacing = atr * self._atr_multiplier / price
                 if self._volatility_adaptive_spacing:
@@ -474,25 +482,26 @@ class GridStrategy(
                     base_spacing = max(tier_settings["grid_spacing_min"], min(tier_settings["grid_spacing_max"], atr_spacing))
             else:
                 base_spacing = (tier_settings["grid_spacing_min"] + tier_settings["grid_spacing_max"]) // 2
-            # ── 运算层：base_spacing NaN/Inf 防护（price=0 或 atr 异常时除法可能产生 NaN/Inf） ──
-            if not math.isfinite(base_spacing) or base_spacing <= 0:
-                base_spacing = max(self._min_grid_spacing, tier_settings.get("grid_spacing_min", 0.005))
 
-            # P32: 强制最小网格间距，防止ATR过小导致间距为0
-            # min_profitable_spacing = taker_fee * 2 * 4 = 0.004 (0.4%)
-            # 最小间距至少为 min_profitable * 2 = 0.008 (0.8%)，确保每格有充足利润空间
-            taker_fee = float(self.config.get("trading", {}).get("taker_fee_rate", 0.0005) or 0.0005)
-            min_profitable = taker_fee * 2 * 4
-            min_grid_spacing = max(
-                tier_settings.get("grid_spacing_min", 0.005),
-                min_profitable * 2  # 0.8%
+        # ── 共用路径：base_spacing NaN/Inf/负 防护（两条路径都要过，原仅在 else 内） ──
+        if not math.isfinite(base_spacing) or base_spacing <= 0:
+            base_spacing = max(self._min_grid_spacing, tier_settings.get("grid_spacing_min", 0.005))
+
+        # P32: 强制最小网格间距，防止ATR过小导致间距为0
+        # min_profitable_spacing = taker_fee * 2 * 4 = 0.004 (0.4%)
+        # 最小间距至少为 min_profitable * 2 = 0.008 (0.8%)，确保每格有充足利润空间
+        taker_fee = float(self.config.get("trading", {}).get("taker_fee_rate", 0.0005) or 0.0005)
+        min_profitable = taker_fee * 2 * 4
+        min_grid_spacing = max(
+            tier_settings.get("grid_spacing_min", 0.005),
+            min_profitable * 2  # 0.8%
+        )
+        if base_spacing < min_grid_spacing:
+            logger.debug(
+                f"P16: Grid {symbol} base_spacing {base_spacing:.4%} below minimum {min_grid_spacing:.4%}, "
+                f"enforcing minimum"
             )
-            if base_spacing < min_grid_spacing:
-                logger.debug(
-                    f"P16: Grid {symbol} base_spacing {base_spacing:.4%} below minimum {min_grid_spacing:.4%}, "
-                    f"enforcing minimum"
-                )
-                base_spacing = min_grid_spacing
+            base_spacing = min_grid_spacing
 
         # 保存实际网格间距，供手续费检查使用
         self._actual_grid_spacing[symbol] = base_spacing
@@ -591,7 +600,7 @@ class GridStrategy(
             adjusted_spacing = base_spacing * density_factor
 
             self._grids[symbol].append({
-                "price": self.okx_client.round_price_to_tick(symbol, price),
+                "price": await asyncio.to_thread(self.okx_client.round_price_to_tick, symbol, price),
                 "side": side,
                 "filled": False,
                 "layer": abs(i - split_point),  # P32: 使用split_point而非half_grids
@@ -720,9 +729,9 @@ class GridStrategy(
                     for oid, oinfo in orders_to_cancel:
                         try:
                             if oinfo.get("is_algo"):
-                                com._okx_client.cancel_algo_order(symbol, oid)
+                                await asyncio.to_thread(com._okx_client.cancel_algo_order, symbol, oid)
                             else:
-                                com._okx_client.cancel_order(symbol, oid)
+                                await asyncio.to_thread(com._okx_client.cancel_order, symbol, oid)
                             com._active_orders.pop(oid, None)
                             if oinfo.get("type") == "stop_loss":
                                 cancelled_sl = True
@@ -931,6 +940,45 @@ class GridStrategy(
             await asyncio.sleep(0.1 if ws_used else 1.0)
 
 
+    def _effective_buy_threshold(self, symbol: str) -> float:
+        """O5: 买侧质量门槛 = 基础阈值 + 高风险叠加 + 方向偏置 + 资本层放松量。
+
+        方向偏置（EMA20/EMA50 1H，strength 超 directional_bias_strength 生效）：
+        强下跌 +0.03 逆势加严（R4 既有）；强上涨 -directional_bias_relief 顺势放宽（O5a）。
+        O5b: 放松量对称接入买侧（原仅卖侧）；buy_threshold_floor 下限保护。
+        bias 过期/缺失 → 不加减（fail-closed，保持原行为）。
+        """
+        threshold = self._min_signal_quality + self._high_risk_quality_margin
+        bias = self._get_fresh_trend_bias(symbol)
+        if bias and bias.get("direction") == -1 and bias.get("strength", 0) > 0.015:
+            threshold += 0.03  # R4: 逆势惩罚（既有）
+        if (self._directional_bias_enabled and bias
+                and bias.get("direction") == 1
+                and bias.get("strength", 0) > self._directional_bias_strength):
+            threshold -= self._directional_bias_relief
+        threshold -= self._get_signal_relaxation()
+        return max(self._buy_threshold_floor, threshold)
+
+    def _effective_sell_threshold(self, symbol: str) -> float:
+        """O5: 卖侧质量门槛 = 基础阈值 + 做空溢价（方向自适应）+ 高风险叠加 - 放松量。
+
+        做空溢价：默认 0.10；强下跌 0.05（R4 既有）；强上涨 +directional_bias_penalty
+        （O5a：抑制上行 drift 中的逆势空单，降低 post_only 被穿越秒撤的概率）。
+        放松量接入与 [min_signal_quality, sell_signal_quality_cap] 钳制均为既有行为。
+        """
+        short_premium = 0.10
+        bias = self._get_fresh_trend_bias(symbol)
+        if bias and bias.get("direction") == -1 and bias.get("strength", 0) > 0.015:
+            short_premium = 0.05
+        if (self._directional_bias_enabled and bias
+                and bias.get("direction") == 1
+                and bias.get("strength", 0) > self._directional_bias_strength):
+            short_premium += self._directional_bias_penalty
+        threshold = self._min_signal_quality + short_premium + self._high_risk_quality_margin
+        threshold -= self._get_signal_relaxation()
+        return max(self._min_signal_quality, min(threshold, self._sell_signal_quality_cap))
+
+
     async def _process_tick(self, symbol: str) -> bool:
         """处理tick数据，返回True表示使用了WS数据，False表示REST降级"""
         # 生产级：逐币暂停检查
@@ -1048,13 +1096,9 @@ class GridStrategy(
                         quality = await self._calculate_grid_signal_quality(symbol, "buy", price, grid)
                         # R7: 扣分制 — 入场确认的过滤器惩罚从质量分中扣除
                         effective_quality = quality - _entry_penalty
-                        # P0-4: buy方向阈值接入config min_signal_quality（替代硬编码0.50）
-                        # P32: 高风险时段叠加质量门槛
-                        _buy_threshold = self._min_signal_quality + self._high_risk_quality_margin
-                        # R4: 逆势惩罚从 0.05 降至 0.03，减少信号过滤
-                        _bias = self._get_fresh_trend_bias(symbol)
-                        if _bias and _bias.get("direction") == -1 and _bias.get("strength", 0) > 0.015:
-                            _buy_threshold += 0.03
+                        # P0-4/P32/R4/O5: 买侧阈值统一收敛到 _effective_buy_threshold
+                        # （基础+高风险叠加+方向偏置对称化+资本层放松量+下限保护）
+                        _buy_threshold = self._effective_buy_threshold(symbol)
                         if effective_quality < _buy_threshold:
                             logger.debug(f"Grid {symbol} buy signal rejected: quality={quality:.2f} penalty={_entry_penalty:.2f} effective={effective_quality:.2f} < {_buy_threshold:.2f}")
                             continue
@@ -1082,16 +1126,9 @@ class GridStrategy(
                         quality = await self._calculate_grid_signal_quality(symbol, "sell", price, grid)
                         # R7: 扣分制 — 入场确认的过滤器惩罚从质量分中扣除
                         effective_quality = quality - _entry_penalty
-                        # R4: 做空溢价从 0.25/0.10 降至 0.10/0.05，减少信号过滤
-                        _short_premium = 0.10
-                        _bias = self._get_fresh_trend_bias(symbol)
-                        if _bias and _bias.get("direction") == -1 and _bias.get("strength", 0) > 0.015:
-                            _short_premium = 0.05
-                        # P32: 高风险时段叠加质量门槛
-                        # P2: 叠加信号质量放松量（资本层意图传导到信号门槛）+ 门槛上限
-                        _sell_threshold = self._min_signal_quality + _short_premium + self._high_risk_quality_margin
-                        _sell_threshold -= self._get_signal_relaxation()
-                        _sell_threshold = max(self._min_signal_quality, min(_sell_threshold, self._sell_signal_quality_cap))
+                        # R4/P2/P32/O5: 卖侧阈值统一收敛到 _effective_sell_threshold
+                        # （做空溢价方向自适应+高风险叠加+资本层放松量+上下限保护）
+                        _sell_threshold = self._effective_sell_threshold(symbol)
                         if effective_quality < _sell_threshold:
                             logger.debug(f"Grid {symbol} sell signal rejected: quality={quality:.2f} penalty={_entry_penalty:.2f} effective={effective_quality:.2f} < {_sell_threshold:.2f}")
                             continue

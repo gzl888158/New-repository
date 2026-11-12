@@ -1,10 +1,49 @@
 import pytest
 import asyncio
+import glob
 import os
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+_STATE_SNAPSHOT = {}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _guard_production_state():
+    """保护实盘状态文件不被测试覆盖。
+
+    部分生产组件（GlobalRiskControl、PositionManager、OrderPersistence 等）默认把状态写到
+    ./data/*.json，测试实例化时会真实落盘。2026-11-12 全量回归曾把 risk_status.json 覆盖为
+    equity=96.5/initial_capital=44 的测试值，重启会按脏基线误判回撤。此处会话开始时快照、
+    结束时原样回写，并清理测试新产生的状态文件。
+    """
+    for path in glob.glob(os.path.join(_DATA_DIR, "*.json")):
+        try:
+            with open(path, "rb") as fh:
+                blob = fh.read()
+            stat = os.stat(path)
+            _STATE_SNAPSHOT[path] = (blob, stat.st_atime_ns, stat.st_mtime_ns)
+        except OSError:
+            pass
+    yield
+    for path in glob.glob(os.path.join(_DATA_DIR, "*.json")):
+        if path in _STATE_SNAPSHOT:
+            continue
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    for path, (blob, atime_ns, mtime_ns) in _STATE_SNAPSHOT.items():
+        try:
+            with open(path, "wb") as fh:
+                fh.write(blob)
+            # 还原 mtime，避免"文件被重写"被就绪/新鲜度检查误判为最新状态
+            os.utime(path, ns=(atime_ns, mtime_ns))
+        except OSError:
+            pass
 
 @pytest.fixture(scope="session")
 def event_loop():

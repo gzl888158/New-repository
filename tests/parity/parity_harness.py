@@ -524,6 +524,8 @@ def run_parity(bars: Sequence[Bar]) -> ParityResult:
             core_ctx = replace(
                 core_ctx,
                 atr_1h=atr_fixed,
+                # P32 间距门禁上移进核后，M2 比对也需显式给出实际间距（与旧路径注入值一致）
+                actual_grid_spacing=GRID_STEP_PCT,
                 trend_bias=bias,
                 unified_trend=None,
                 minute_rebound=None,

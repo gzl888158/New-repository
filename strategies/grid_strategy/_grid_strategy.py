@@ -1,4 +1,4 @@
-"""Grid strategy package — main module.
+﻿"""Grid strategy package — main module.
 
 Decomposed from the original monolithic strategies/grid_strategy.py.
 """
@@ -24,6 +24,7 @@ from ._indicators import IndicatorsMixin
 from ._performance import PerformanceMixin
 from ._coin_health import CoinHealthMixin
 from ._rebalance import RebalanceMixin
+from ._decision_core_adapter import DecisionCoreAdapterMixin
 
 
 def compute_grid_trend_direction(closes: List[float], atr: float = 0.0) -> tuple:
@@ -91,6 +92,7 @@ class GridStrategy(
     PerformanceMixin,
     CoinHealthMixin,
     RebalanceMixin,
+    DecisionCoreAdapterMixin,
 ):
 
     def __init__(self, config: Dict[str, Any], okx_client, redis_cache):
@@ -255,6 +257,9 @@ class GridStrategy(
         self._buy_threshold_floor = config["strategies"]["grid"].get("buy_threshold_floor", 0.30)  # 买侧放宽下限保护
         # P33: 趋势确认门禁模式 — strict（ADX<20 拒绝，旧行为）/ regime_aware（震荡市 ADX<20 放行）
         self._trend_confirmation_mode = config["strategies"]["grid"].get("trend_confirmation_mode", "regime_aware")
+
+        # P2-1 / M3: 决策核开关（默认 False = 原路径；True = 构造 ctx → 调核 → 执行意图）
+        self._init_decision_core_switch(grid_cfg)
 
         # P0-3: 极端波动暂停截止时间 {symbol: unix_timestamp}，到期前禁止开新网格
         self._extreme_vol_until: Dict[str, float] = {}
@@ -977,7 +982,20 @@ class GridStrategy(
 
 
     async def _process_tick(self, symbol: str) -> bool:
-        """处理tick数据，返回True表示使用了WS数据，False表示REST降级"""
+        """处理tick数据，返回True表示使用了WS数据，False表示REST降级。
+
+        P2-1 / M3：开关 `strategies.grid.decision_core_enabled` 决定判定路径。
+        - False（默认）：原路径 `_process_tick_legacy`（逐字保留，可一键回滚）；
+        - True：`_process_tick_via_decision_core`（构造 ctx → 调函数核 → 执行意图）。
+        两条路径共用同一个执行层 `_trigger_grid_order`，差异只在判定代码位置。
+        """
+        if self._decision_core_enabled:
+            return await self._process_tick_via_decision_core(symbol)
+        return await self._process_tick_legacy(symbol)
+
+
+    async def _process_tick_legacy(self, symbol: str) -> bool:
+        """原路径（P2-1 之前的生产实现），保持逐字不变以便随时回滚。"""
         # 生产级：逐币暂停检查
         if self._coin_paused.get(symbol, False):
             return False
@@ -991,28 +1009,13 @@ class GridStrategy(
             del self._extreme_vol_until[symbol]
             logger.info(f"Extreme volatility pause expired for {symbol}, resuming grid trading")
 
-        # P32: 时段风险分级 - 基于UTC小时的风险分级控制
-        # 数据分析：UTC 00:00 57笔交易 0%胜率 → 高风险时段历史胜率极低
-        # 修复：高风险时段不再完全禁止开仓，改为大幅提高信号质量门槛（优质信号仍可开仓）
-        utc_hour = datetime.utcnow().hour
-        HIGH_RISK_HOURS = {0, 4, 8, 11, 13, 17, 20, 22}  # 高风险：提高信号质量门槛
-        MEDIUM_RISK_HOURS = {1, 2, 15, 16, 21}            # 中风险：降仓50%
-
-        if utc_hour in HIGH_RISK_HOURS:
-            # R4: 高风险时段门槛从 0.25 降至 0.10，避免叠加后阈值过高过滤掉大量信号
-            self._high_risk_quality_margin = 0.10
-            self._medium_risk_reduce = False
-        elif utc_hour in MEDIUM_RISK_HOURS:
-            self._high_risk_quality_margin = 0.0
-            self._medium_risk_reduce = True
-        else:
-            self._high_risk_quality_margin = 0.0
-            self._medium_risk_reduce = False
+        self._refresh_risk_hour_flags()
 
         # P1-26: 网格按价差触发，价格时效必须收紧。get_tick 默认 max_age 120s——
         # 2 分钟前的陈旧价在高波动时会触发错误的网格层（挂错价位）。
         # 网格触发价时效收紧到 15s；无新鲜数据时走 REST 降级。
         tick = self.redis_cache.get_tick(symbol, max_age_seconds=15.0)
+
         from_ws = True
 
         # REST API降级：当redis_cache无tick数据时，使用OKX REST API
@@ -1041,12 +1044,7 @@ class GridStrategy(
         # 时 EMA/ATR 冻结，会在趋势行情中逆势开单（2026-10-11 ARB 用 6 小时前 EMA 连空被拉爆双止损）。
         # 数据恢复新鲜前，该 symbol 只管理存量持仓，不开新网格。告警 5 分钟限频。
         if not self._is_market_data_fresh(symbol):
-            _last_warn = self._stale_data_warned_at.get(symbol, 0.0)
-            if time.time() - _last_warn > 300:
-                _info = self._market_data_freshness.get(symbol, {})
-                _age_min = (time.time() - _info.get("latest_bar_ts", 0.0) / 1000.0) / 60.0
-                logger.warning( f"P0-1: Grid {symbol} 市场数据陈旧（最新 1H K线为 {_age_min:.0f} 分钟前），" f"暂停开新仓等待数据恢复" )
-                self._stale_data_warned_at[symbol] = time.time()
+            self._warn_stale_market_data(symbol)
             return False
 
         # P0: 最大同时pending层数限制 —— 防止快速行情下多个网格同时触发

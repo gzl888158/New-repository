@@ -23,6 +23,8 @@ from strategies.grid_strategy.decision_core import (
     evaluate,
     signal_quality,
     validate_layer,
+    validate_order_price,
+    validate_spacing,
 )
 from strategies.grid_strategy.decision_types import (
     CapitalSnapshot,
@@ -89,6 +91,8 @@ def make_ctx(**overrides) -> GridDecisionContext:
         last_tick_price=101.0,
         layers=(make_layer(),),
         atr_1h=1.0,
+        # 默认给一个「足够宽」的真实网格间距（0.004 = taker_fee*8 是 P32 下限）
+        actual_grid_spacing=0.01,
         trend_bias=None,
         unified_trend=None,
         quality=make_quality(),
@@ -569,6 +573,85 @@ def test_evaluate_tolerates_nan_inputs():
     decision = evaluate(ctx, CFG)
     assert isinstance(decision.intents, tuple)
     assert isinstance(decision.rejections, tuple)
+
+
+# ─────────────────────────── 执行侧纯计算门禁（M3 上移） ───────────────────────────
+def test_spacing_gate_accepts_spacing_above_fee_multiple():
+    ctx = make_ctx(actual_grid_spacing=0.005)
+    result = validate_spacing(ctx, CFG)
+    assert result.is_valid is True
+    assert result.reason_code == ReasonCode.SPACING_OK
+    assert result.detail["min_profitable_spacing"] == pytest.approx(0.004)
+
+
+def test_spacing_gate_rejects_tight_spacing():
+    ctx = make_ctx(actual_grid_spacing=0.003)
+    result = validate_spacing(ctx, CFG)
+    assert result.is_valid is False
+    assert result.reason_code == ReasonCode.GRID_SPACING_TOO_TIGHT
+
+
+def test_spacing_gate_rejects_unknown_spacing():
+    ctx = make_ctx(actual_grid_spacing=0.0)
+    assert validate_spacing(ctx, CFG).reason_code == ReasonCode.GRID_SPACING_TOO_TIGHT
+
+
+def test_spacing_gate_uses_configured_fee():
+    ctx = make_ctx(actual_grid_spacing=0.001)
+    cfg = GridDecisionConfig(taker_fee_rate=0.0001, spacing_fee_multiple=8.0)
+    assert validate_spacing(ctx, cfg).is_valid is True
+
+
+def test_order_price_gate_accepts_small_deviation():
+    ctx = make_ctx(tick=TickSnapshot(price=100.0, bid=99.95, ask=100.05))
+    result = validate_order_price(ctx, 105.0, CFG)
+    assert result.is_valid is True
+    assert result.reason_code == ReasonCode.ORDER_PRICE_VALID
+
+
+def test_order_price_gate_rejects_deviation_over_ten_percent():
+    ctx = make_ctx(tick=TickSnapshot(price=100.0, bid=99.95, ask=100.05))
+    result = validate_order_price(ctx, 111.0, CFG)
+    assert result.is_valid is False
+    assert result.reason_code == ReasonCode.ORDER_PRICE_DEVIATION
+    assert result.detail["distance"] == pytest.approx(0.11)
+
+
+def test_order_price_gate_skips_when_price_missing():
+    ctx = make_ctx(tick=TickSnapshot(price=0.0, bid=0.0, ask=0.0))
+    result = validate_order_price(ctx, 100.0, CFG)
+    assert result.is_valid is True
+    assert result.detail["skipped"] == "invalid_price"
+
+
+def test_evaluate_blocks_when_spacing_too_tight():
+    decision = evaluate(make_ctx(actual_grid_spacing=0.002), CFG)
+    assert decision.intents == ()
+    assert decision.rejections[0].reason_code == ReasonCode.GRID_SPACING_TOO_TIGHT
+
+
+def test_evaluate_blocks_order_price_deviation_and_requests_rebuild():
+    ctx = make_ctx(
+        tick=TickSnapshot(price=100.0, bid=99.95, ask=100.05,
+                          bid_volume=10.0, ask_volume=10.0, volume=100.0),
+        last_tick_price=130.0,
+        atr_1h=5.0,                      # 放宽 ATR 距离校验，隔离出 P28 门禁
+        layers=(make_layer(price=111.0),),
+    )
+    decision = evaluate(ctx, CFG)
+    assert decision.intents == ()
+    assert decision.rejections[0].reason_code == ReasonCode.ORDER_PRICE_DEVIATION
+    assert decision.state_patch.rebuild_suggested is True
+
+
+def test_evaluate_intent_carries_execution_gate_codes():
+    decision = evaluate(make_ctx(), CFG)
+    assert decision.intents[0].reason_codes[:4] == (
+        ReasonCode.OPEN_INTENT,
+        ReasonCode.GRID_PRICE_VALID,
+        ReasonCode.SPACING_OK,
+        ReasonCode.ORDER_PRICE_VALID,
+    )
 
 
 # ─────────────────────────── 纯函数约束 ───────────────────────────

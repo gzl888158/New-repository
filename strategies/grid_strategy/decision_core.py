@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 from strategies.grid_strategy.decision_types import (
@@ -38,6 +38,8 @@ __all__ = [
     "signal_quality",
     "entry_penalty",
     "validate_layer",
+    "validate_spacing",
+    "validate_order_price",
 ]
 
 # 线上硬编码常量（迁移时保持数值不变，避免语义漂移）
@@ -442,6 +444,79 @@ def validate_layer(
 
 
 # ─────────────────────────────────────────────────────────────
+# 执行侧纯计算门禁（P2-1 / M3：只依赖 ctx 已有数据，故上移进核）
+# ─────────────────────────────────────────────────────────────
+def validate_spacing(
+    ctx: GridDecisionContext,
+    cfg: Optional[GridDecisionConfig] = None,
+) -> ValidationResult:
+    """P32 网格最小间距门禁，对应线上 `_trigger_grid_order` 头部检查。
+
+    口径：``min_profitable_spacing = taker_fee * 2 * 4``（双边手续费 × 4）。
+    间距不足时每格利润覆盖不了手续费，属于结构性亏损，必须在开仓前拦下。
+    该检查与具体网格层无关，但放在逐层判定内以保持与线上「执行前最后一道」的顺序一致。
+    """
+    cfg = cfg or GridDecisionConfig()
+    spacing = _safe_float(ctx.actual_grid_spacing, 0.0)
+    min_profitable = _safe_float(cfg.taker_fee_rate, 0.0) * cfg.spacing_fee_multiple
+    detail = {
+        "actual_spacing": spacing,
+        "min_profitable_spacing": min_profitable,
+        "taker_fee_rate": _safe_float(cfg.taker_fee_rate, 0.0),
+        "spacing_fee_multiple": cfg.spacing_fee_multiple,
+    }
+    if spacing <= 0 or spacing <= min_profitable:
+        return ValidationResult(
+            is_valid=False,
+            reason_code=ReasonCode.GRID_SPACING_TOO_TIGHT,
+            detail=detail,
+        )
+    return ValidationResult(is_valid=True, reason_code=ReasonCode.SPACING_OK, detail=detail)
+
+
+def validate_order_price(
+    ctx: GridDecisionContext,
+    grid_price: float,
+    cfg: Optional[GridDecisionConfig] = None,
+) -> ValidationResult:
+    """P28 报单价偏离门禁，对应线上 `_trigger_grid_order` 的最终价格复核。
+
+    线上用「下单前重新拉取的 ticker 现价」复核；Adapter 已把最新价放进
+    `ctx.tick.price`，故此处是纯比较：偏离 > 10% 直接拒绝并建议重建网格。
+    符号极性用绝对值，买卖两侧对称。
+    """
+    cfg = cfg or GridDecisionConfig()
+    market_price = _safe_float(ctx.tick.price, 0.0)
+    target = _safe_float(grid_price, 0.0)
+    if market_price <= 0 or target <= 0:
+        # 价格不可用时不在此处否决，由上游 tick 校验与质量门槛兜底
+        return ValidationResult(
+            is_valid=True,
+            reason_code=ReasonCode.ORDER_PRICE_VALID,
+            detail={"skipped": "invalid_price", "market_price": market_price, "grid_price": target},
+        )
+
+    distance = abs(target - market_price) / market_price
+    detail = {
+        "grid_price": target,
+        "market_price": market_price,
+        "distance": distance,
+        "max_deviation": cfg.max_order_price_deviation,
+    }
+    if distance > cfg.max_order_price_deviation:
+        return ValidationResult(
+            is_valid=False,
+            reason_code=ReasonCode.ORDER_PRICE_DEVIATION,
+            detail=detail,
+        )
+    return ValidationResult(
+        is_valid=True,
+        reason_code=ReasonCode.ORDER_PRICE_VALID,
+        detail=detail,
+    )
+
+
+# ─────────────────────────────────────────────────────────────
 # 主入口
 # ─────────────────────────────────────────────────────────────
 def _blocked(reason_code: str, detail: Optional[Dict[str, Any]] = None) -> GridDecision:
@@ -460,6 +535,218 @@ def _effective_retry_count(
     if layer.retry_first_ms > 0 and ctx.now_ms - layer.retry_first_ms > cfg.retry_reset_ms:
         return 0, True
     return int(layer.retry_count), False
+
+
+@dataclass(frozen=True)
+class _LayerOutcome:
+    """单层判定结果（供 `evaluate` 聚合，避免主入口变成巨石函数）。"""
+
+    rejection: Optional[GridRejection] = None
+    intent: Optional[GridIntent] = None
+    reset_retry: bool = False
+    increment_stale: bool = False
+    reset_stale: bool = False
+    rebuild_suggested: bool = False
+
+
+def _build_intent(
+    ctx: GridDecisionContext,
+    layer: GridLayerState,
+    side: str,
+    price: float,
+    last_price: float,
+    quality: QualityBreakdown,
+    penalty: EntryPenalty,
+    validation: ValidationResult,
+    spacing: ValidationResult,
+    order_price: ValidationResult,
+    threshold: float,
+) -> GridIntent:
+    """组装开仓意图（不含数量与报单价：数量归资金层，报单价归执行层）。"""
+    effective_quality = quality.total - penalty.penalty
+    return GridIntent(
+        symbol=ctx.symbol,
+        side=side,
+        grid_index=layer.index,
+        grid_price=_safe_float(layer.price, 0.0),
+        layer=layer.index,
+        quality=quality.total,
+        confidence=quality.total,
+        trigger_price=price,
+        reason_codes=(
+            ReasonCode.OPEN_INTENT,
+            validation.reason_code,
+            spacing.reason_code,
+            order_price.reason_code,
+            *penalty.reason_codes,
+        ),
+        diagnostics={
+            "quality": {
+                "total": quality.total,
+                "volume": quality.volume,
+                "momentum": quality.momentum,
+                "spread": quality.spread,
+                "market_state": quality.market_state,
+                "fill_rate": quality.fill_rate,
+                "unified_trend": quality.unified_trend,
+            },
+            "penalty": {
+                "total": penalty.penalty,
+                "components": dict(penalty.components),
+            },
+            "effective_quality": effective_quality,
+            "threshold": threshold,
+            "last_tick_price": last_price,
+        },
+    )
+
+
+def _evaluate_layer(
+    ctx: GridDecisionContext,
+    layer: GridLayerState,
+    cfg: GridDecisionConfig,
+    buy_threshold: float,
+    sell_threshold: float,
+    price: float,
+    last_price: float,
+) -> _LayerOutcome:
+    """单层判定：占位 → 冷却 → 重试 → 触发 → 惩罚 → 质量 → 校验 → 间距 → 偏离 → 意图。
+
+    判定顺序与线上 `_process_tick` 逐条对应，任何顺序调整都会改变拒绝原因码。
+    """
+    side = str(layer.side or "").lower()
+
+    # 已占位（pending / filled）
+    if not layer.is_open_slot:
+        return _LayerOutcome(
+            rejection=GridRejection(layer.index, ReasonCode.LAYER_FILLED, {"filled": layer.filled})
+        )
+
+    # 回滚冷却
+    if layer.rollback_cooldown_until_ms > ctx.now_ms:
+        return _LayerOutcome(
+            rejection=GridRejection(
+                layer.index,
+                ReasonCode.LAYER_ROLLBACK_COOLDOWN,
+                {
+                    "cooldown_until_ms": layer.rollback_cooldown_until_ms,
+                    "now_ms": ctx.now_ms,
+                },
+            )
+        )
+
+    # 重试计数（超过 1 小时自动重置）
+    retry_count, retry_reset = _effective_retry_count(ctx, layer, cfg)
+    effective_layer = layer
+    if retry_reset:
+        # 线上在重置时已把字典里的计数 pop 掉，故后续校验看到的应为 0
+        effective_layer = replace(layer, retry_count=0, retry_first_ms=0)
+    if retry_count >= cfg.max_retries:
+        return _LayerOutcome(
+            rejection=GridRejection(
+                layer.index,
+                ReasonCode.LAYER_MAX_RETRIES,
+                {"retry_count": retry_count, "max_retries": cfg.max_retries},
+            ),
+            reset_retry=retry_reset,
+        )
+
+    # 触发条件（价格自上而下穿买层 / 自下而上穿卖层）
+    triggered = False
+    if side == "buy" and last_price > layer.price >= price:
+        triggered = True
+    elif side == "sell":
+        if ctx.long_only:
+            if last_price < layer.price <= price:
+                return _LayerOutcome(
+                    rejection=GridRejection(
+                        layer.index,
+                        ReasonCode.LONG_ONLY_SELL_BLOCKED,
+                        {"layer_price": layer.price, "price": price},
+                    ),
+                    reset_retry=retry_reset,
+                )
+            return _LayerOutcome(reset_retry=retry_reset)
+        if last_price < layer.price <= price:
+            triggered = True
+
+    if not triggered:
+        return _LayerOutcome(
+            rejection=GridRejection(
+                layer.index,
+                ReasonCode.LAYER_NOT_TRIGGERED,
+                {"layer_price": layer.price, "last_price": last_price, "price": price},
+            ),
+            reset_retry=retry_reset,
+        )
+
+    # 入场惩罚（熔断 = 硬性否决）
+    penalty = entry_penalty(ctx, side, cfg)
+    if penalty.hard_reject:
+        return _LayerOutcome(
+            rejection=GridRejection(
+                layer.index,
+                ReasonCode.SIDE_CIRCUIT_BROKEN,
+                {"penalty": penalty.penalty, "reasons": list(penalty.reason_codes)},
+            ),
+            reset_retry=retry_reset,
+        )
+
+    # 质量分与门槛
+    quality = signal_quality(ctx, side, cfg)
+    effective_quality = quality.total - penalty.penalty
+    threshold = buy_threshold if side == "buy" else sell_threshold
+    if effective_quality < threshold:
+        return _LayerOutcome(
+            rejection=GridRejection(
+                layer.index,
+                ReasonCode.QUALITY_BELOW_THRESHOLD,
+                {
+                    "quality": quality.total,
+                    "penalty": penalty.penalty,
+                    "effective_quality": effective_quality,
+                    "threshold": threshold,
+                    "side": side,
+                },
+            ),
+            reset_retry=retry_reset,
+        )
+
+    # 网格层校验
+    validation = validate_layer(ctx, side, effective_layer, cfg)
+    if not validation.is_valid:
+        return _LayerOutcome(
+            rejection=GridRejection(layer.index, validation.reason_code, validation.detail),
+            reset_retry=retry_reset,
+            increment_stale=validation.reason_code == ReasonCode.GRID_PRICE_TOO_FAR,
+            reset_stale=validation.reset_stale_count,
+            rebuild_suggested=validation.suggest_rebuild,
+        )
+
+    # P32 间距门禁（线上位于 _trigger_grid_order 头部，此处前移到执行前最后一道）
+    spacing = validate_spacing(ctx, cfg)
+    if not spacing.is_valid:
+        return _LayerOutcome(
+            rejection=GridRejection(layer.index, spacing.reason_code, spacing.detail),
+            reset_retry=retry_reset,
+        )
+
+    # P28 报单价偏离门禁（线上 >10% 拒绝并触发重建）
+    order_price = validate_order_price(ctx, layer.price, cfg)
+    if not order_price.is_valid:
+        return _LayerOutcome(
+            rejection=GridRejection(layer.index, order_price.reason_code, order_price.detail),
+            reset_retry=retry_reset,
+            rebuild_suggested=True,
+        )
+
+    return _LayerOutcome(
+        intent=_build_intent(
+            ctx, layer, side, price, last_price, quality, penalty,
+            validation, spacing, order_price, threshold,
+        ),
+        reset_retry=retry_reset,
+    )
 
 
 def evaluate(
@@ -524,159 +811,21 @@ def evaluate(
     rebuild_suggested = False
 
     for layer in ctx.layers:
-        side = str(layer.side or "").lower()
-
-        # 已占位（pending / filled）
-        if not layer.is_open_slot:
-            rejections.append(
-                GridRejection(layer.index, ReasonCode.LAYER_FILLED, {"filled": layer.filled})
-            )
-            continue
-
-        # 回滚冷却
-        if layer.rollback_cooldown_until_ms > ctx.now_ms:
-            rejections.append(
-                GridRejection(
-                    layer.index,
-                    ReasonCode.LAYER_ROLLBACK_COOLDOWN,
-                    {
-                        "cooldown_until_ms": layer.rollback_cooldown_until_ms,
-                        "now_ms": ctx.now_ms,
-                    },
-                )
-            )
-            continue
-
-        # 重试计数（超过 1 小时自动重置）
-        retry_count, retry_reset = _effective_retry_count(ctx, layer, cfg)
-        effective_layer = layer
-        if retry_reset:
-            # 线上在重置时已把字典里的计数 pop 掉，故后续校验看到的应为 0
-            reset_retry.append(layer.index)
-            effective_layer = replace(layer, retry_count=0, retry_first_ms=0)
-        if retry_count >= cfg.max_retries:
-            rejections.append(
-                GridRejection(
-                    layer.index,
-                    ReasonCode.LAYER_MAX_RETRIES,
-                    {"retry_count": retry_count, "max_retries": cfg.max_retries},
-                )
-            )
-            continue
-
-        # 触发条件（价格自上而下穿买层 / 自下而上穿卖层）
-        triggered = False
-        if side == "buy" and last_price > layer.price >= price:
-            triggered = True
-        elif side == "sell":
-            if ctx.long_only:
-                if last_price < layer.price <= price:
-                    rejections.append(
-                        GridRejection(
-                            layer.index,
-                            ReasonCode.LONG_ONLY_SELL_BLOCKED,
-                            {"layer_price": layer.price, "price": price},
-                        )
-                    )
-                continue
-            if last_price < layer.price <= price:
-                triggered = True
-
-        if not triggered:
-            rejections.append(
-                GridRejection(
-                    layer.index,
-                    ReasonCode.LAYER_NOT_TRIGGERED,
-                    {"layer_price": layer.price, "last_price": last_price, "price": price},
-                )
-            )
-            continue
-
-        # 入场惩罚（熔断 = 硬性否决）
-        penalty = entry_penalty(ctx, side, cfg)
-        if penalty.hard_reject:
-            rejections.append(
-                GridRejection(
-                    layer.index,
-                    ReasonCode.SIDE_CIRCUIT_BROKEN,
-                    {"penalty": penalty.penalty, "reasons": list(penalty.reason_codes)},
-                )
-            )
-            continue
-
-        # 质量分与门槛
-        quality = signal_quality(ctx, side, cfg)
-        effective_quality = quality.total - penalty.penalty
-        threshold = buy_threshold if side == "buy" else sell_threshold
-        if effective_quality < threshold:
-            rejections.append(
-                GridRejection(
-                    layer.index,
-                    ReasonCode.QUALITY_BELOW_THRESHOLD,
-                    {
-                        "quality": quality.total,
-                        "penalty": penalty.penalty,
-                        "effective_quality": effective_quality,
-                        "threshold": threshold,
-                        "side": side,
-                    },
-                )
-            )
-            continue
-
-        # 网格层校验
-        validation = validate_layer(ctx, side, effective_layer, cfg)
-        if not validation.is_valid:
-            rejections.append(
-                GridRejection(layer.index, validation.reason_code, validation.detail)
-            )
-            if validation.suggest_rebuild:
-                rebuild_suggested = True
-            if validation.reason_code == ReasonCode.GRID_PRICE_TOO_FAR:
-                increment_stale = True
-            if validation.reset_stale_count:
-                reset_stale = True
-            continue
-
-        # 放行：每 tick 最多一个意图
-        intents.append(
-            GridIntent(
-                symbol=ctx.symbol,
-                side=side,
-                grid_index=layer.index,
-                grid_price=_safe_float(layer.price, 0.0),
-                layer=layer.index,
-                quality=quality.total,
-                confidence=quality.total,
-                trigger_price=price,
-                reason_codes=(
-                    ReasonCode.OPEN_INTENT,
-                    validation.reason_code,
-                    *penalty.reason_codes,
-                ),
-                diagnostics={
-                    "quality": {
-                        "total": quality.total,
-                        "volume": quality.volume,
-                        "momentum": quality.momentum,
-                        "spread": quality.spread,
-                        "market_state": quality.market_state,
-                        "fill_rate": quality.fill_rate,
-                        "unified_trend": quality.unified_trend,
-                    },
-                    "penalty": {
-                        "total": penalty.penalty,
-                        "components": dict(penalty.components),
-                    },
-                    "effective_quality": effective_quality,
-                    "threshold": threshold,
-                    "last_tick_price": last_price,
-                },
-            )
+        outcome = _evaluate_layer(
+            ctx, layer, cfg, buy_threshold, sell_threshold, price, last_price
         )
-        mark_pending.append((layer.index, ctx.now_ms))
-        mark_filled_pending.append(layer.index)
-        break
+        if outcome.rejection is not None:
+            rejections.append(outcome.rejection)
+        if outcome.reset_retry:
+            reset_retry.append(layer.index)
+        increment_stale = increment_stale or outcome.increment_stale
+        reset_stale = reset_stale or outcome.reset_stale
+        rebuild_suggested = rebuild_suggested or outcome.rebuild_suggested
+        if outcome.intent is not None:
+            intents.append(outcome.intent)
+            mark_pending.append((layer.index, ctx.now_ms))
+            mark_filled_pending.append(layer.index)
+            break  # 每 tick 只触发一个网格
 
     patch = GridStatePatch(
         last_tick_price=price,

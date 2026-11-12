@@ -66,6 +66,12 @@ class ReasonCode:
     GRID_PRICE_VALID = "grid_price_valid"
     TREND_INCOMPATIBLE = "trend_incompatible"
 
+    # ── 执行侧纯计算门禁（P2-1 / M3 上移进核）──
+    GRID_SPACING_TOO_TIGHT = "grid_spacing_too_tight"
+    ORDER_PRICE_DEVIATION = "order_price_deviation"
+    SPACING_OK = "spacing_ok"
+    ORDER_PRICE_VALID = "order_price_valid"
+
     # ── 输出 ──
     OPEN_INTENT = "open_intent"
 
@@ -194,6 +200,11 @@ class GridDecisionConfig:
     extreme_deviation_threshold: float = 0.10
     stale_rebuild_count: int = 5
 
+    # 执行侧纯计算门禁（线上 `_trigger_grid_order` 的 P32 间距 / P28 偏离）
+    taker_fee_rate: float = 0.0005        # 与 trading.taker_fee_rate 对齐
+    spacing_fee_multiple: float = 8.0     # 线上口径 taker_fee*2*4：双边手续费 × 4
+    max_order_price_deviation: float = 0.10  # P28：网格价与现价偏离上限
+
     # 扣分项
     counter_trend_penalty_base: float = 0.08
     counter_trend_penalty_scale: float = 0.35
@@ -216,6 +227,8 @@ class GridDecisionContext:
     last_tick_price: float = 0.0
     layers: Tuple[GridLayerState, ...] = ()
     atr_1h: float = 0.0
+    # 当前实际网格间距（由网格重建/ATR 自适应写入），P32 间距门禁的唯一输入
+    actual_grid_spacing: float = 0.0
     trend_bias: Optional[TrendBias] = None
     unified_trend: Optional[UnifiedTrendDetail] = None
     quality: QualityInputs = field(default_factory=QualityInputs)

@@ -803,16 +803,15 @@ def render_markdown(result: ParityResultM3, generated_at: str) -> str:
         )
     tight = result.scenarios[1] if len(result.scenarios) > 1 else primary
     lines.append(
-        f"- 旧路径「未产出信号却标记 pending」（幽灵挂单）：场景A {primary.ghost_pending} 次、"
-        f"场景B {tight.ghost_pending} 次。原因是 `_trigger_grid_order` 拒绝后 "
-        "`_process_tick` 仍无条件写 `filled=\"pending\"`，一次拒绝就会让该层在 180s 内不可再触发；"
-        "本次比对用 broker 真值覆盖该标记以隔离判定差异。"
+        f"- 幽灵挂单（`_trigger_grid_order` 拒绝后仍写 `filled=\"pending\"`）："
+        f"场景A {primary.ghost_pending} 次、场景B {tight.ghost_pending} 次。"
+        "修复前场景B 为 117 次/1500 根 bar（每次拒绝都会让该层 180s 内不可再触发）。"
     )
     lines.append(
-        "- 新路径在**核内门禁**（间距/P28/质量/层级校验）拦截时不会写 pending（场景B 为 0）；"
-        "但若拦截发生在执行层 `_trigger_grid_order`（成本/节流/守卫等豁免项），"
-        "仍与旧路径一样乐观写 pending —— 该缺陷在执行层，M3 未改动 `_trigger_grid_order`，"
-        "留待后续里程碑以「返回值/回执驱动」方式统一修掉。"
+        "- 修复方式：`_trigger_grid_order` 把 `publish_signal` 的布尔结果写回 "
+        "`_last_publish_ok[symbol]`，两条路径只在「真正发布成功」后才调 "
+        "`_mark_pending_if_published` 置 pending；被拒绝的层级保持开放，下一 tick 可正常重试"
+        "（`test_rejected_layer_stays_open_and_can_retry` 覆盖）。"
     )
     lines.append(
         "- 回滚方式：`strategies.grid.decision_core_enabled` 置回 false 即回到 `_process_tick_legacy`，"

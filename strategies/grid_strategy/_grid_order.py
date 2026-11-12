@@ -443,7 +443,7 @@ class GridOrderMixin:
             }
         }
 
-        self.redis_cache.publish_signal(signal_data)
+        self._last_publish_ok[symbol] = self.redis_cache.publish_signal(signal_data)  # False=信号被丢弃
 
         # ghost_close 专项 Phase 4: 将 clOrdId 记录到对应网格层，供成交回执精确匹配
         if clordid and grid_index is not None:

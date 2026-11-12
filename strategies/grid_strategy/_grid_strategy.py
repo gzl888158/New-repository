@@ -259,7 +259,7 @@ class GridStrategy(
         self._trend_confirmation_mode = config["strategies"]["grid"].get("trend_confirmation_mode", "regime_aware")
 
         # P2-1 / M3: 决策核开关（默认 False = 原路径；True = 构造 ctx → 调核 → 执行意图）
-        self._init_decision_core_switch(grid_cfg)
+        self._init_grid_wiring(grid_cfg)
 
         # P0-3: 极端波动暂停截止时间 {symbol: unix_timestamp}，到期前禁止开新网格
         self._extreme_vol_until: Dict[str, float] = {}
@@ -1103,11 +1103,9 @@ class GridStrategy(
                         logger.debug(f"Grid {symbol} quality/validation check error: {e}, rejecting")
                         continue
                     # AGI-Enh2: 将质量评分传递到下单层，作为信号置信度写入 trades 表
+                    self._last_publish_ok[symbol] = False
                     await self._trigger_grid_order(symbol, "buy", grid_price, grid["layer"], grid_index=i, quality_score=quality)
-                    grid["filled"] = "pending"
-                    if symbol not in self._grid_pending_at:
-                        self._grid_pending_at[symbol] = {}
-                    self._grid_pending_at[symbol][i] = time.time()
+                    self._mark_pending_if_published(symbol, i)
                     break  # P0: 每tick只触发一个网格，避免同时触发多层
             elif (not self._long_only) and side == "sell" and last_price < grid_price <= price:
                 # P0-1: long_only 模式下禁止 sell 信号（历史 sell 层也不会触发空单）
@@ -1133,11 +1131,9 @@ class GridStrategy(
                         logger.debug(f"Grid {symbol} quality/validation check error: {e}, rejecting")
                         continue
                     # AGI-Enh2: 将质量评分传递到下单层，作为信号置信度写入 trades 表
+                    self._last_publish_ok[symbol] = False
                     await self._trigger_grid_order(symbol, "sell", grid_price, grid["layer"], grid_index=i, quality_score=quality)
-                    grid["filled"] = "pending"
-                    if symbol not in self._grid_pending_at:
-                        self._grid_pending_at[symbol] = {}
-                    self._grid_pending_at[symbol][i] = time.time()
+                    self._mark_pending_if_published(symbol, i)
                     break  # P0: 每tick只触发一个网格，避免同时触发多层
 
         self._last_tick_price[symbol] = price

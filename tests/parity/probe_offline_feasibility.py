@@ -243,6 +243,7 @@ class FakeRedisCache:
 
     def publish_signal(self, payload):
         self.signals.append(payload)
+        return True
 
     def set(self, key, value, ttl=None):
         self.store[key] = value

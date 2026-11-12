@@ -1,6 +1,6 @@
 # P2-1 / M3：决策核门禁上移与五层一致性报告（E1）
 
-- 生成时间：2026-11-12 16:03:19
+- 生成时间：2026-11-12 16:22:32
 - 样本：1500 根 1m bar（预热 120 根），标的 BTC-USDT-SWAP
 - 行情：确定性「正弦均值回归 + 噪声」（seed=20261112），价格围绕基准 ±1.8% 往复穿越网格层
 - 两条路径：同一个 `GridStrategy`，唯一差异是 `strategies.grid.decision_core_enabled`（False=原 `_process_tick_legacy`，True=构造 ctx → 调核 → 执行意图）
@@ -68,7 +68,7 @@
 | 场景 | 网格间距 | L1 | L2 | L3 | 成交/回滚 | 幽灵挂单(旧路径) |
 |---|---|---|---|---|---|---|
 | A 正常间距 | 0.50% | 22/22 = 100.00% | 22/22 | 22/22 | 50/0 | 0 |
-| B 间距不足 | 0.30% | 0/0 = 100.00% | 0/0 | 0/0 | 0/0 | 117 |
+| B 间距不足 | 0.30% | 0/0 = 100.00% | 0/0 | 0/0 | 0/0 | 0 |
 
 场景 B 的间距（0.3%）低于 P32 下限（taker_fee*8 = 0.4%），用于验证间距门禁上移后「两条路径都不产生信号」，即门禁位置变化不改变执行结果。
 
@@ -92,6 +92,6 @@
 
 - 开关关 / 开关开在 22 个「双方都产生信号」的 bar 上，完整 payload 一致 22 个（100.00%），数量与止损止盈分别 100.00% / 100.00% 一致。
 - 结论：把层级间距、P28 偏离、网格价相关校验上移进核后，决策核路径与旧路径在意图、数量、止损止盈上完全等价；执行层（资金/Kelly/最小手数/名义上限）仍由`_trigger_grid_order` 单一实现负责，不存在双份实现漂移。
-- 旧路径「未产出信号却标记 pending」（幽灵挂单）：场景A 0 次、场景B 117 次。原因是 `_trigger_grid_order` 拒绝后 `_process_tick` 仍无条件写 `filled="pending"`，一次拒绝就会让该层在 180s 内不可再触发；本次比对用 broker 真值覆盖该标记以隔离判定差异。
-- 新路径在**核内门禁**（间距/P28/质量/层级校验）拦截时不会写 pending（场景B 为 0）；但若拦截发生在执行层 `_trigger_grid_order`（成本/节流/守卫等豁免项），仍与旧路径一样乐观写 pending —— 该缺陷在执行层，M3 未改动 `_trigger_grid_order`，留待后续里程碑以「返回值/回执驱动」方式统一修掉。
+- 幽灵挂单（`_trigger_grid_order` 拒绝后仍写 `filled="pending"`）：场景A 0 次、场景B 0 次。修复前场景B 为 117 次/1500 根 bar（每次拒绝都会让该层 180s 内不可再触发）。
+- 修复方式：`_trigger_grid_order` 把 `publish_signal` 的布尔结果写回 `_last_publish_ok[symbol]`，两条路径只在「真正发布成功」后才调 `_mark_pending_if_published` 置 pending；被拒绝的层级保持开放，下一 tick 可正常重试（`test_rejected_layer_stays_open_and_can_retry` 覆盖）。
 - 回滚方式：`strategies.grid.decision_core_enabled` 置回 false 即回到 `_process_tick_legacy`，无需回滚代码。

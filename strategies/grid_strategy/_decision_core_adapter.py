@@ -1,16 +1,9 @@
 """P2-1 / M3：GridStrategy 的决策核 Adapter 混入。
 
-职责边界：
-- Adapter（本模块）：取外部运行状态 → 组装不可变 `GridDecisionContext` → 调纯核
-  `decision_core.evaluate` → 把 `GridDecision` 写回策略状态 → 调执行层 `_trigger_grid_order`；
-- 决策核（`decision_core.py`）：只做判定，不读时间、不写状态、不碰交易所。
-
-开关：`strategies.grid.decision_core_enabled`
-- False（默认）：`_process_tick` 走原路径 `_process_tick_legacy`，本模块不参与；
-- True：`_process_tick` 走本模块 `_process_tick_via_decision_core`。
-
-之所以放在新模块而不是继续加长 `_grid_strategy.py`，是为了满足复杂度冻结门禁
-（存量文件行数不得增加）——存量文件只保留一个薄分发器与一行开关初始化。
+Adapter（本模块）取外部状态 → 组装 ctx → 调纯核 `decision_core.evaluate` → 写回补丁 →
+调执行层 `_trigger_grid_order`。开关 `strategies.grid.decision_core_enabled`：
+False（默认）走 `_process_tick_legacy`，True 走 `_process_tick_via_decision_core`。
+单独成文件是为满足复杂度冻结门禁（存量文件行数不得增加）。
 """
 
 from __future__ import annotations
@@ -41,11 +34,21 @@ from .decision_types import (
 class DecisionCoreAdapterMixin:
     """把决策核接到 GridStrategy 上的适配层（无判定逻辑）。"""
 
-    def _init_decision_core_switch(self, grid_cfg: dict) -> None:
-        """读取决策核开关（默认关闭 = 原路径，可一键回滚）。"""
+    def _init_grid_wiring(self, grid_cfg: dict) -> None:
+        """读取决策核开关（默认关闭 = 原路径，可一键回滚），并初始化下单发布状态。"""
         self._decision_core_enabled = bool(grid_cfg.get("decision_core_enabled", False))
+        self._last_publish_ok: dict = {}
         if self._decision_core_enabled:
             logger.info("Grid decision core ENABLED (decision_core_enabled=true)")
+
+    def _mark_pending_if_published(self, symbol: str, grid_index: int) -> None:
+        """只有下单真正发布成功才置 pending；被拒绝的层级保持可触发，等待下一 tick 重试。"""
+        if not self._last_publish_ok.get(symbol, False):
+            return
+        grids = self._grids.get(symbol, [])
+        if 0 <= grid_index < len(grids):
+            grids[grid_index]["filled"] = "pending"
+            self._grid_pending_at.setdefault(symbol, {})[grid_index] = time.time()
 
     def _refresh_risk_hour_flags(self) -> None:
         """P32 时段风险分级（外部时钟，属 Adapter 职责，两条路径共用）。"""
@@ -170,8 +173,7 @@ class DecisionCoreAdapterMixin:
         ask = float(getattr(tick, "ask_price", 0.0) or 0.0)
         spread_pct = (ask - bid) / price if (bid > 0 and ask > 0 and price > 0) else None
 
-        # 与线上 _calculate_grid_signal_quality / _confirm_grid_entry 的取数口径一致：
-        # 交易历史条目只有 quantity 没有 volume，故取到的都是 0（等价于「无成交量确认」）。
+        # 与线上取数口径一致：交易历史只存 quantity，取到的 volume 恒为 0
         recent_volumes = tuple(
             float(item.get("volume", 0.0) or 0.0)
             for item in self._trade_history.get(symbol, [])[-5:]
@@ -297,6 +299,7 @@ class DecisionCoreAdapterMixin:
             )
 
         for intent in decision.intents:
+            self._last_publish_ok[symbol] = False
             await self._trigger_grid_order(
                 symbol,
                 intent.side,
@@ -305,10 +308,7 @@ class DecisionCoreAdapterMixin:
                 grid_index=intent.grid_index,
                 quality_score=intent.quality,
             )
-            grids = self._grids.get(symbol, [])
-            if 0 <= intent.grid_index < len(grids):
-                grids[intent.grid_index]["filled"] = "pending"
-                self._grid_pending_at.setdefault(symbol, {})[intent.grid_index] = time.time()
+            self._mark_pending_if_published(symbol, intent.grid_index)
 
         if decision.state_patch.last_tick_price is not None:
             self._last_tick_price[symbol] = decision.state_patch.last_tick_price

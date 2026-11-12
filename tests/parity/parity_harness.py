@@ -211,8 +211,9 @@ class FakeRedisCache:
             return None
         return self.tick
 
-    def publish_signal(self, payload: Dict[str, Any]) -> None:
+    def publish_signal(self, payload: Dict[str, Any]) -> bool:
         self.signals.append(payload)
+        return True
 
     def set(self, key: str, value: Any, ttl: Optional[int] = None) -> bool:
         self.store[key] = value

@@ -12,8 +12,11 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
+from tests.parity.parity_harness import SYMBOL
 from tests.parity.parity_harness_m3 import (
     M2_LEGACY_SAMPLES,
     GridPath,
@@ -67,6 +70,59 @@ def test_spacing_gate_blocks_both_paths(result):
     assert tight.legacy_signals == 0
     assert tight.core_signals == 0
     assert tight.union == 0
+
+
+def test_no_ghost_pending_when_order_rejected(result):
+    """场景 B（间距不足）下，执行层/核内拒绝都不得写 filled=pending。"""
+    tight = result.scenarios[1]
+    assert tight.ghost_pending == 0
+
+
+def test_rejected_layer_stays_open_and_can_retry():
+    """执行层拒绝后该层必须保持可触发：不写 pending，下一次穿越仍能发信号。"""
+    from backtest.decision_driver import Bar
+    from strategies.grid_strategy.decision_types import GridLayerState
+
+    path = GridPath(decision_core_enabled=False)
+    layer = GridLayerState(index=0, price=99.5, side="buy")
+    path.reset((layer,), 0.02)
+    # 单层网格：避免其它层占位导致饱和，专注验证「被拒层能否重试」
+    path.strategy._grids[SYMBOL] = [
+        {"price": 99.5, "side": "buy", "filled": False, "layer": 0, "quantity": 0}
+    ]
+
+    bars = (
+        Bar(ts_ms=1_000_060_000, open=100.0, high=100.1, low=99.9, close=100.0, volume=100.0),
+        Bar(ts_ms=1_000_120_000, open=100.0, high=100.1, low=99.9, close=100.0, volume=100.0),
+        Bar(ts_ms=1_000_180_000, open=100.0, high=100.0, low=99.3, close=99.4, volume=100.0),
+        Bar(ts_ms=1_000_240_000, open=99.4, high=100.3, low=99.4, close=100.2, volume=100.0),
+        Bar(ts_ms=1_000_300_000, open=100.2, high=100.2, low=99.3, close=99.4, volume=100.0),
+    )
+
+    original = path.strategy._trigger_grid_order
+    rejected = {"count": 0}
+
+    async def _reject(*args, **kwargs):
+        rejected["count"] += 1
+        return None
+
+    async def _drive():
+        signals = []
+        for index, bar in enumerate(bars):
+            path.strategy._trigger_grid_order = _reject if index == 2 else original
+            signal = await path.step(bar, bar.close * 0.02)
+            signals.append(signal)
+            if index == 2:
+                # 被拒当刻：不写 pending，层级仍开放
+                assert path.strategy._grid_pending_at.get(SYMBOL, {}) == {}
+                assert path.strategy._grids[SYMBOL][0]["filled"] is False
+        return signals
+
+    signals = asyncio.run(_drive())
+    assert rejected["count"] == 1, "执行层未被注入拒绝，用例无效"
+    assert signals[2] is None, "被拒绝的下单不应产生信号"
+    assert signals[4] is not None, "被拒层级未能重试：该层被错误锁定"
+    assert signals[4]["data"]["price"] == pytest.approx(99.5, rel=0, abs=1e-9)
 
 
 def test_paper_broker_produces_real_fills(result):

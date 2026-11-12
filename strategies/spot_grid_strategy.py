@@ -691,7 +691,7 @@ class SpotGridStrategy(PersistentStrategy):
             ticker = await self.okx_client.get_ticker_async(symbol)
             ref_price = float(ticker["last"]) if ticker else price
             current_holdings_value = current_holdings * ref_price
-            if current_holdings_value + base_position > max_symbol_exposure:
+            if current_holdings_value + base_position > max_symbol_exposure + 1e-9:
                 logger.debug(f"Spot Grid {symbol}: skip buy, symbol exposure {current_holdings_value:.2f} + {base_position:.2f} > cap {max_symbol_exposure:.2f}")
                 return
 
@@ -708,7 +708,7 @@ class SpotGridStrategy(PersistentStrategy):
                     t = await self.okx_client.get_ticker_async(sym)
                     pos_price = float(t["last"]) if t else float(pos.get("avg_price", 0))
                 total_exposure += pos_qty * pos_price
-            if total_exposure + base_position > trading_capital * allocation * 1.0:
+            if total_exposure + base_position > trading_capital * allocation * 1.0 + 1e-9:
                 logger.debug(
                     f"Spot Grid {symbol}: skip buy, total exposure {total_exposure:.2f} + {base_position:.2f} > strategy cap {trading_capital * allocation * 1.0:.2f}"
                 )

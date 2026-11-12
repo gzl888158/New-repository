@@ -685,14 +685,14 @@ class SpotGridStrategy(PersistentStrategy):
         if side == "buy":
             # 单币种最多使用 100% 策略配额，避免小账户因 cap 过低无法交易高价币
             max_symbol_exposure = trading_capital * allocation * 1.0
+            # 放大乘数不得把单笔撑过策略配额（否则首单必被自家上限拦截）
+            base_position = min(base_position, max_symbol_exposure)
             current_holdings = self._get_current_holdings(symbol)
             ticker = await self.okx_client.get_ticker_async(symbol)
             ref_price = float(ticker["last"]) if ticker else price
             current_holdings_value = current_holdings * ref_price
             if current_holdings_value + base_position > max_symbol_exposure:
-                logger.debug(
-                    f"Spot Grid {symbol}: skip buy, symbol exposure {current_holdings_value:.2f} + {base_position:.2f} > cap {max_symbol_exposure:.2f}"
-                )
+                logger.debug(f"Spot Grid {symbol}: skip buy, symbol exposure {current_holdings_value:.2f} + {base_position:.2f} > cap {max_symbol_exposure:.2f}")
                 return
 
             # 全策略总持仓上限：累计 <= 100% 策略配额

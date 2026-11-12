@@ -44,6 +44,8 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
 
+from core.account_equity import parse_equity_breakdown
+
 
 # ═══════════════════════════════════════════════════════════════
 # 数据模型
@@ -716,42 +718,13 @@ class PositionManager:
 
             # 单币种 USDT 账户：account/balance 顶层 mgnRatio/availBal/totalMgn/upl
             # 字段为空（mgnRatio 仅跨币种/组合保证金模式启用），直接 float("") 会抛
-            # ValueError 导致整个风险检查静默失败。改为从 per-currency details 解析，
-            # 口径与 okx_client._parse_account_info 一致。
-            total_eq = 0.0
-            avail_bal = 0.0
-            used_margin = 0.0
-            upl = 0.0
-
-            try:
-                total_eq = float(account_info.get("totalEq") or 0)
-            except (ValueError, TypeError):
-                total_eq = 0.0
-
-            for detail in account_info.get("details") or []:
-                if not isinstance(detail, dict) or detail.get("ccy") != "USDT":
-                    continue
-                try:
-                    eq = float(detail.get("eq") or 0)
-                    avail_eq = float(detail.get("availEq") or 0)
-                    frozen = float(detail.get("frozenBal") or 0)
-                    ord_frozen = float(detail.get("ordFrozen") or 0)
-                    avail_bal = float(detail.get("availBal") or 0)
-                    upl = float(detail.get("upl") or 0)
-
-                    if eq > 0:
-                        total_eq = eq
-                    if eq > 0 and avail_eq > 0:
-                        used_margin = eq - avail_eq
-                    elif frozen > 0:
-                        used_margin = frozen
-                    else:
-                        used_margin = 0.0
-                    used_margin = max(used_margin, ord_frozen)
-                except (ValueError, TypeError):
-                    continue
-                break
-
+            # ValueError 导致整个风险检查静默失败。统一走 core.account_equity（方案B）：
+            # 总权益 = USDT 权益 + 现货持仓 eqUsd，保证金占用仍只取 USDT。
+            equity = parse_equity_breakdown(account_info)
+            total_eq = equity.total_equity
+            avail_bal = equity.available_balance
+            used_margin = equity.used_margin
+            upl = equity.unrealized_pnl
             mgn_ratio = used_margin / total_eq if total_eq > 0 else 0.0
 
             self._account_risk = AccountRiskSnapshot(

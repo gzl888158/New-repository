@@ -28,6 +28,7 @@ except ImportError:
     _WS_OPEN_STATE = None  # 旧版使用 .open 属性
 
 from core.models import TickData, BarData, Position, AccountInfo, FundingRate
+from core.account_equity import parse_equity_breakdown
 
 class APIKeyPool:
     """API密钥池 - 轮询多个密钥解决限流问题"""
@@ -3462,72 +3463,16 @@ class OKXClient:
 
     def _parse_account_info(self, raw_data: Dict[str, Any]) -> Optional[AccountInfo]:
         try:
-            total_equity = 0.0
-            available_balance = 0.0
-            used_margin = 0.0
-            unrealized_pnl = 0.0
-
-            total_eq = raw_data.get("totalEq", "0")
-            try:
-                total_equity = float(total_eq) if total_eq else 0.0
-            except (ValueError, TypeError):
-                total_equity = 0.0
-
-            # USDT 本位合约账户：以 USDT 实际权益为准，避免 totalEq 混入非 USDT 资产导致失真
-            usdt_equity = 0.0
-
-            details = raw_data.get("details", [])
-            for detail in details:
-                ccy = detail.get("ccy", "")
-                if ccy == "USDT":
-                    avail_bal = detail.get("availBal", "0")
-                    eq = detail.get("eq", "0")
-                    frozen = detail.get("frozenBal", "0")
-                    upl = detail.get("upl", "0")
-                    avail_eq = detail.get("availEq", "0")
-                    ord_frozen = detail.get("ordFrozen", "0")
-
-                    try:
-                        usdt_eq = float(eq) if eq else 0.0
-                        usdt_equity = usdt_eq
-
-                        avail_bal_val = float(avail_bal) if avail_bal else 0.0
-                        available_balance += avail_bal_val
-
-                        frozen_val = float(frozen) if frozen else 0.0
-                        upl_val = float(upl) if upl else 0.0
-                        unrealized_pnl += upl_val
-
-                        avail_eq_val = float(avail_eq) if avail_eq else 0.0
-                        ord_frozen_val = float(ord_frozen) if ord_frozen else 0.0
-
-                        if usdt_eq > 0 and avail_eq_val > 0:
-                            calc_used_margin = usdt_eq - avail_eq_val
-                        elif frozen_val > 0:
-                            calc_used_margin = frozen_val
-                        else:
-                            calc_used_margin = 0.0
-
-                        used_margin += max(calc_used_margin, ord_frozen_val)
-                    except (ValueError, TypeError):
-                        pass
-
-            if usdt_equity > 0:
-                total_equity = usdt_equity
-
-            if total_equity > 0 and used_margin == 0 and available_balance > 0:
-                used_margin = max(0, total_equity - available_balance - unrealized_pnl)
-
-            if used_margin < 0:
-                used_margin = 0.0
-
-            margin_rate = used_margin / total_equity if total_equity > 0 else 0.0
+            # 权益口径（方案B）统一由 core.account_equity 解析：
+            # 总权益 = USDT 权益 + 现货持仓 eqUsd；保证金占用/可用余额只由 USDT 推导。
+            equity = parse_equity_breakdown(raw_data)
+            margin_rate = equity.used_margin / equity.total_equity if equity.total_equity > 0 else 0.0
 
             return AccountInfo(
-                total_equity=total_equity,
-                available_balance=available_balance,
-                used_margin=used_margin,
-                unrealized_pnl=unrealized_pnl,
+                total_equity=equity.total_equity,
+                available_balance=equity.available_balance,
+                used_margin=equity.used_margin,
+                unrealized_pnl=equity.unrealized_pnl,
                 margin_rate=margin_rate,
                 timestamp=datetime.now()
             )

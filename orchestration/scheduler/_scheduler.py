@@ -64,7 +64,6 @@ class TradingScheduler(
 
         self._init_compliance_and_agi()
 
-
     async def start(self):
         logger.info("Initializing Trading Scheduler...")
 
@@ -120,9 +119,7 @@ class TradingScheduler(
         if getattr(self, "order_startup_synchronizer", None) is not None:
             sync_result = await self.order_startup_synchronizer.run()
             if not sync_result.get("ok"):
-                logger.critical(
-                    f"[order_persistence] 启动同步未通过，暂停新委托: {sync_result.get('error')}"
-                )
+                logger.critical(f"[order_persistence] 启动同步未通过，暂停新委托: {sync_result.get('error')}")
             else:
                 logger.info("[order_persistence] 启动同步通过，下单闸门已开放")
                 # 后台巡检协程：3-5 秒核对本地与交易所订单，发现不一致暂停新委托
@@ -257,6 +254,8 @@ class TradingScheduler(
         # 启动P2级监控告警组件
         await self._start_monitoring_components()
         logger.info("P2 monitoring components started")
+        from kernel.profit_sweep import attach_profit_sweep  # 现货利润落袋：利润达阈值后按比例划转至资金账户
+        self._register_task("profit_sweep", attach_profit_sweep(self))
 
         await self._start_signal_listener()
 

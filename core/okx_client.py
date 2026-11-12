@@ -1993,41 +1993,39 @@ class OKXClient:
             logger.debug(f"Error getting funding balance for {currency}: {e}")
             return None
 
-    def transfer_to_trading(self, currency: str, amount: float) -> bool:
-        """Transfer funds from funding account to trading account"""
+    def _transfer(self, currency: str, amount: float, from_acct: str, to_acct: str) -> bool:
+        """账户间划转（6=资金账户，18=交易账户），含余额预检与 58350 降级。"""
         try:
-            # 划转前检查资金账户可用余额，避免统一账户模式（资金池共享）下无意义的 58350
-            funding = self.get_funding_balance(currency)
-            if funding is not None:
-                avail = funding.get("available", 0)
+            # 划转前检查来源账户可用余额，避免统一账户模式（资金池共享）下无意义的 58350
+            source = self.get_spot_balance(currency) if from_acct == "18" else self.get_funding_balance(currency)
+            avail = (source or {}).get("available", 0)
+            if source is not None:
                 if avail <= 0:
-                    logger.debug( f"Skip transfer {amount} {currency}: funding account has no available balance" )
+                    logger.debug(f"Skip transfer {amount} {currency}: no available balance in {from_acct}")
                     return False
-                # 可用余额不足时，仅划转实际可用部分，避免 58350
-                if avail < amount:
-                    amount = round(avail, 8)
-
-            path = "/api/v5/asset/transfer"
-            body = {
-                "ccy": currency,
-                "amt": str(amount),
-                "from": "6",   # 6 = funding account
-                "to": "18",    # 18 = trading account
-                "type": "0"    # 0 = within account
-            }
-            data = self._make_request("POST", path, json.dumps(body))
+                amount = round(min(amount, avail), 8)  # 可用不足时仅划转可用部分，避免 58350
+            body = {"ccy": currency, "amt": str(amount), "from": from_acct, "to": to_acct, "type": "0"}
+            data = self._make_request("POST", "/api/v5/asset/transfer", json.dumps(body))
             if data and data.get("code") == "0":
-                logger.info(f"Transferred {amount} {currency} from funding to trading account")
+                logger.info(f"Transferred {amount} {currency}: {from_acct} -> {to_acct}")
                 return True
             # 58350 余额不足属预期情况（统一账户/资金已划转），降级为 debug
             if data and str(data.get("code")) == "58350":
-                logger.debug(f"Transfer skipped: insufficient funding balance for {currency}")
+                logger.debug(f"Transfer skipped: insufficient balance for {currency} in {from_acct}")
             else:
                 logger.error(f"Transfer failed: {data}")
             return False
         except Exception as e:
             logger.error(f"Error transferring {currency}: {e}")
             return False
+
+    def transfer_to_trading(self, currency: str, amount: float) -> bool:
+        """资金账户 → 交易账户（补保证金）。"""
+        return self._transfer(currency, amount, "6", "18")
+
+    def transfer_to_funding(self, currency: str, amount: float) -> bool:
+        """交易账户 → 资金账户（现货已实现利润落袋）。"""
+        return self._transfer(currency, amount, "18", "6")
 
     def place_order(self, symbol: str, side: str, order_type: str, quantity: float,
                    price: float = None, leverage: int = 1, stop_price: float = None,

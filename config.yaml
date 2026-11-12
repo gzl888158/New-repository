@@ -1332,7 +1332,7 @@ trading:
   taker_fee_rate: 0.0005
   target_return: 1.5
   target_utilization: 0.85
-  total_capital: 74.88
+  total_capital: 52.0
   high_value_equity_threshold: 2000.0
   trading_capital_ratio: 0.95
   trailing_profit_lock: 0.04

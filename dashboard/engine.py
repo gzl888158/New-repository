@@ -944,24 +944,6 @@ class DashboardEngine:
         return True
 
     @classmethod
-    def _capital_adjusted_peak(cls, equities: List[Tuple[str, float]], flow_days: set) -> float:
-        """计算剔除出入金影响后的当前权益峰值基准。
-
-        equities 为按日升序的 (日期, 权益) 序列；flow_days 为发生出入金的
-        日期集合。出入金日会重置峰值基准，使回撤仅衡量真实交易盈亏。
-        """
-        if not equities:
-            return 0.0
-        peak = equities[0][1]
-        for i in range(1, len(equities)):
-            day, eq = equities[i]
-            if day in flow_days:
-                peak = eq
-            else:
-                peak = max(peak, eq)
-        return peak
-
-    @classmethod
     def _capital_adjusted_max_drawdown(cls, equities: List[Tuple[str, float]], flow_days: set) -> float:
         """计算剔除出入金影响后的历史最大回撤（按日聚合口径）。
 
@@ -1107,13 +1089,10 @@ class DashboardEngine:
             daily_equities = daily_data["equities"]
             flow_days = daily_data["flow_days"]
             if daily_equities:
-                current = daily_equities[-1][1]
-                peak = self._capital_adjusted_peak(daily_equities, flow_days)
-                metrics.current_drawdown = (peak - current) / peak if peak > 0 else 0.0
                 metrics.max_drawdown = self._capital_adjusted_max_drawdown(daily_equities, flow_days)
 
-            # 当前回撤基准统一为风控引擎的 effective_peak：历史峰值仅作审计，
-            # 出入金/重启后 effective_peak 会重置，避免 stale 峰值反复触发 25% 熔断。
+            # 当前回撤只认风控引擎的 effective_peak：日线峰值/历史峰值仅作审计展示，
+            # 主引擎未就绪时不产出该值，避免重启窗口按 stale 峰值误判 25% 熔断。
             eff_peak, rt_equity = self._read_risk_baseline()
             dd_equity = snapshot.total_equity if snapshot.total_equity > 0 else rt_equity
             if eff_peak > 0 and dd_equity > 0:

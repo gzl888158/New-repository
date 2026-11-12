@@ -626,7 +626,7 @@ def test_27_dashboard_context_patch_compat():
 
 
 def test_28_drawdown_baseline_uses_effective_peak(monkeypatch):
-    """测试28: 当前回撤优先以风控 effective_peak 为基准，避免 stale 峰值误熔断"""
+    """测试28: 当前回撤只以风控 effective_peak 为基准，缺失时不产出（避免 stale 峰值）"""
     import pytest
     engine = DashboardEngine({"dashboard": {"db_path": "data/test_dashboard_v3.db"}})
     monkeypatch.setattr(engine, "get_account_snapshot", lambda: AccountSnapshot(total_equity=5000.0))
@@ -635,16 +635,17 @@ def test_28_drawdown_baseline_uses_effective_peak(monkeypatch):
     monkeypatch.setattr(engine, "_fetch_daily_series", lambda days=30: {
         "equities": [("2026-11-10", 10000.0), ("2026-11-11", 5000.0)], "flow_days": set()})
 
-    # 风控引擎可用：effective_peak=5000 → 回撤 0（历史峰值 10000 仅作审计）
-    monkeypatch.setattr(DashboardEngine, "_read_risk_baseline", staticmethod(lambda *a, **k: (5000.0, 5000.0)))
+    # 风控引擎可用：effective_peak=5500 → (5500-5000)/5500 ≈ 9.09%
+    monkeypatch.setattr(DashboardEngine, "_read_risk_baseline", staticmethod(lambda *a, **k: (5500.0, 5000.0)))
     r1 = engine.get_risk_dashboard(force_refresh=True)
-    assert r1["risk_metrics"]["current_drawdown"] == 0.0
+    assert r1["risk_metrics"]["current_drawdown"] == pytest.approx(0.0909, rel=1e-3)
+    assert r1["risk_metrics"]["max_drawdown"] == pytest.approx(0.5, rel=1e-6)  # 历史最大回撤仍按日线
 
-    # 风控引擎不可用：回退日线峰值 → (10000-5000)/10000 = 50%
+    # 风控引擎不可用：不回落日线峰值（10000），当前回撤保持 0 且不产出告警指标
     monkeypatch.setattr(DashboardEngine, "_read_risk_baseline", staticmethod(lambda *a, **k: (0.0, 0.0)))
     r2 = engine.get_risk_dashboard(force_refresh=True)
-    assert r2["risk_metrics"]["current_drawdown"] == pytest.approx(0.5, rel=1e-6)
-    print("  [PASS] test_28: 回撤基准以 effective_peak 优先，缺失时回落日线峰值")
+    assert r2["risk_metrics"]["current_drawdown"] == 0.0
+    print("  [PASS] test_28: 回撤基准仅取 effective_peak，缺失时不产出")
 
 
 def test_29_read_risk_baseline(monkeypatch, tmp_path):

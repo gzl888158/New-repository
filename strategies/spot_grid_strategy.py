@@ -658,10 +658,7 @@ class SpotGridStrategy(PersistentStrategy):
     async def _trigger_grid_order(self, symbol: str, side: str, price: float, layer: int):
         # 企业级：参数前置校验，非法输入直接拒绝并埋点
         if not self._validate_symbol(symbol) or not self._validate_direction(side) or not self._validate_price(price):
-            logger.warning(
-                f"Spot grid order rejected: invalid params "
-                f"symbol={symbol!r} side={side!r} price={price!r}"
-            )
+            logger.warning(f"Spot grid order rejected: invalid params symbol={symbol!r} side={side!r} price={price!r}")
             self._increment_metric("spot_grid_signal_rejected_total", 1.0, {"reason": "invalid_params", "symbol": symbol})
             return
 
@@ -1009,8 +1006,10 @@ class SpotGridStrategy(PersistentStrategy):
     async def _check_position_pnl(self, symbol: str):
         """检查持仓盈亏，触发止盈止损"""
         holdings = self._get_current_holdings(symbol)
-        if holdings <= 0:
-            # 持仓已平，清理本地状态
+        instr_info = await self.okx_client.get_instrument_info_async(symbol) or {}
+        min_sz = max(self._safe_float(instr_info.get("minSz"), 0.0), self._safe_float(instr_info.get("lotSz"), 0.0))
+        if holdings <= min_sz:
+            # 无持仓或粉尘余额（低于最小下单量，无法卖出）→ 按空仓处理，清理本地状态
             if symbol in self._active_positions:
                 self._active_positions.pop(symbol, None)
                 self._entry_price_cache.pop(symbol, None)
@@ -1052,9 +1051,7 @@ class SpotGridStrategy(PersistentStrategy):
 
         # 止盈检查
         if pnl_pct >= tp_pct:
-            logger.info(
-                f"Spot Grid take profit triggered: {symbol} profit={pnl_pct:.2%} (tp_pct={tp_pct:.4f})"
-            )
+            logger.info(f"Spot Grid take profit triggered: {symbol} profit={pnl_pct:.2%} (tp_pct={tp_pct:.4f})")
             await self._close_position(symbol, current_price, holdings, "take_profit")
 
         # 止损检查

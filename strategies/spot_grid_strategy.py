@@ -8,6 +8,12 @@ from loguru import logger
 
 from core.models import Signal, TickData
 from configs.settings import get_currency_tier
+from services.spot_trend_hold import (
+    SpotTrendHoldPolicy,
+    TrendHoldDecision,
+    TrendHoldThresholds,
+    neutral_decision,
+)
 from utils.helpers import get_price_precision
 from strategies.state_persistence import PersistentStrategy
 
@@ -87,6 +93,14 @@ class SpotGridStrategy(PersistentStrategy):
         self._reconciled_symbols: set = set()  # 已对账过入场价的 symbol，避免每轮都调 fills API
         self._entry_price_cache: Dict[str, float] = {}  # symbol -> 本地缓存的真实入场价
 
+        # === 趋势持久持仓：强趋势守住底仓、抑制整仓止盈（永不抑制止损） ===
+        self._regime_engine = None
+        spot_cfg = config["strategies"].get("spot_grid", {})
+        self._trend_hold_policy = SpotTrendHoldPolicy(
+            thresholds=TrendHoldThresholds.from_config(spot_cfg.get("trend_hold")),
+            enabled=spot_cfg.get("trend_hold_enabled", True),
+        )
+
         # === P0-4: 状态持久化 ===
         self.init_state_persistence("spot_grid", redis_cache)
 
@@ -97,9 +111,27 @@ class SpotGridStrategy(PersistentStrategy):
     def set_adaptive_controller(self, controller):
         self._adaptive_controller = controller
 
+    def set_regime_engine(self, engine):
+        """注入 MarketRegimeEngine：趋势持仓模式与评分层共用同一份 ADX/DI 明细，避免口径漂移。"""
+        self._regime_engine = engine
+
     def set_coordinator(self, coordinator):
         """注入StrategyCoordinator实例"""
         self._coordinator = coordinator
+
+    def _trend_hold_decision(self, symbol: str) -> TrendHoldDecision:
+        """现货持仓的当前趋势模式判定；引擎缺失/异常一律中性放行（不因此锁仓）。"""
+        getter = getattr(self._regime_engine, "get_symbol_trend_detail", None)
+        if not callable(getter):
+            return neutral_decision("no_regime_engine")
+        try:
+            trend_detail = getter(symbol)
+            regime = self._regime_engine.get_symbol_regime(symbol) if hasattr(
+                self._regime_engine, "get_symbol_regime") else None
+            return self._trend_hold_policy.decide(symbol, trend_detail, regime)
+        except Exception as e:
+            logger.debug(f"[spot_grid] trend hold decision failed for {symbol}: {e}")
+            return neutral_decision("decision_error")
 
     async def update_config(self, updates: Dict[str, Any]):
         """运行时热更新策略配置（不重启策略）"""
@@ -662,6 +694,17 @@ class SpotGridStrategy(PersistentStrategy):
             self._increment_metric("spot_grid_signal_rejected_total", 1.0, {"reason": "invalid_params", "symbol": symbol})
             return
 
+        # 趋势持仓闸：反向强趋势先于资金/敞口计算拦掉新开仓，避免无谓的行情 REST
+        trend_decision = self._trend_hold_decision(symbol)
+        if side == "buy" and not trend_decision.allow_new_entry:
+            self._log_throttled(
+                symbol,
+                f"Spot Grid buy blocked by trend hold: {symbol} mode={trend_decision.mode.value} "
+                f"score={trend_decision.trend_score:+.3f}"
+            )
+            self._increment_metric("spot_grid_signal_rejected_total", 1.0, {"reason": "trend_hold_blocked", "symbol": symbol})
+            return
+
         tier = get_currency_tier(symbol, self.config)
         tier_settings = self.config["currencies"][f"{tier}_settings"]
 
@@ -715,6 +758,16 @@ class SpotGridStrategy(PersistentStrategy):
                 return
 
         quantity = base_position / price
+
+        # === 趋势持仓：强上升段只落袋底仓之外的部分，避免网格把趋势仓卖空 ===
+        if side == "sell" and trend_decision.core_ratio > 0:
+            max_sellable = self._get_current_holdings(symbol) * trend_decision.sellable_ratio
+            if quantity > max_sellable:
+                logger.debug(
+                    f"Spot Grid {symbol}: harvest clamped {quantity:.6f} -> {max_sellable:.6f} "
+                    f"(core {trend_decision.core_ratio:.0%} kept by {trend_decision.mode.value})"
+                )
+                quantity = max_sellable
 
         instr_info = await self.okx_client.get_instrument_info_async(symbol) or {}
         min_lot_size = self._safe_float(instr_info.get("lotSz", "0.001"), 0.001)
@@ -1051,6 +1104,16 @@ class SpotGridStrategy(PersistentStrategy):
 
         # 止盈检查
         if pnl_pct >= tp_pct:
+            # 趋势确认的强上升段：守住底仓，不被自家 ATR 止盈拆掉趋势仓（止损分支不受影响）
+            decision = self._trend_hold_decision(symbol)
+            if not decision.allow_take_profit:
+                self._log_throttled(
+                    symbol,
+                    f"Spot Grid TP suppressed by trend hold: {symbol} profit={pnl_pct:.2%} "
+                    f"mode={decision.mode.value} score={decision.trend_score:+.3f} "
+                    f"core={decision.core_ratio:.0%}"
+                )
+                return
             logger.info(f"Spot Grid take profit triggered: {symbol} profit={pnl_pct:.2%} (tp_pct={tp_pct:.4f})")
             await self._close_position(symbol, current_price, holdings, "take_profit")
 
@@ -1112,6 +1175,8 @@ class SpotGridStrategy(PersistentStrategy):
                 for sym, ts in self._last_adjust_time.items()
             },
             "grid_performance": self._grid_performance,
+            # 趋势模式必须跨重启保留：否则刚确认的上升趋势在重启瞬间被当成中性，底仓被 TP 卖掉
+            "trend_hold": self._trend_hold_policy.collect_state(),
         }
 
     def restore_persistent_state(self, state: Dict[str, Any]):
@@ -1147,6 +1212,7 @@ class SpotGridStrategy(PersistentStrategy):
             gp = state.get("grid_performance")
             if isinstance(gp, dict):
                 self._grid_performance = gp
+            self._trend_hold_policy.restore_state(state.get("trend_hold"))
             logger.info(
                 f"Spot Grid state restored: grids={len(self._grids)}, positions={len(self._active_positions)}, perf={len(self._grid_performance)}"
             )

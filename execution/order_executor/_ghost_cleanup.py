@@ -10,6 +10,12 @@ from typing import Any, Dict, List, Set
 
 from loguru import logger
 
+from kernel.spot_holdings import (
+    fetch_spot_holdings,
+    filter_spot_ghost_groups,
+    is_spot_ghost_key,
+)
+
 
 class GhostCleanupMixin:
     """幽灵持仓清理（从 _reconciliation 拆出，避免超长函数继续膨胀）。"""
@@ -85,6 +91,11 @@ class GhostCleanupMixin:
                                 f"Ghost close retry recovered {recovered} position(s), skipping ghost_close for them"
                             )
                         ghost_groups = confirmed
+
+            # 现货在 /account/positions 里没有对应条目，判幽灵前按钱包现金余额复核
+            if ghost_groups and any(is_spot_ghost_key(key) for key in ghost_groups):
+                holdings = await asyncio.to_thread(fetch_spot_holdings, self.okx_client)
+                ghost_groups = filter_spot_ghost_groups(ghost_groups, holdings)
 
             # 写入 ghost_close（O3: 先尝试用近期平仓账单回填真实 pnl，命中则不落假 pnl=0）
             await self._close_ghosts_with_bill_backfill(ghost_groups)

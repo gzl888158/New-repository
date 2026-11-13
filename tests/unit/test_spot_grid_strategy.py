@@ -17,6 +17,7 @@ import asyncio
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, AsyncMock, patch
 
+from services.spot_trend_hold import SpotTrendHoldPolicy
 from strategies.spot_grid_strategy import SpotGridStrategy
 
 
@@ -138,6 +139,8 @@ def _make_strategy(**config_overrides):
     s._volume_threshold_ratio = grid_cfg.get("volume_threshold_ratio", 0.15)
     s._reconciled_symbols = set()
     s._entry_price_cache = {}
+    s._regime_engine = None
+    s._trend_hold_policy = SpotTrendHoldPolicy()
     s._capital_cache_value = 0.0
     s._capital_cache_ts = 0.0
     s._capital_cache_ttl = 30.0

@@ -6,7 +6,12 @@ import time
 import pytest
 
 import execution.order_persistence as order_persistence
-from execution.order_persistence import OrderPatrolService, OrderStore, TradingGate
+from execution.order_persistence import (
+    OrderPatrolService,
+    OrderStartupSynchronizer,
+    OrderStore,
+    TradingGate,
+)
 
 
 class _Store:
@@ -65,6 +70,73 @@ async def test_patrol_does_not_reopen_gate_closed_by_startup_sync(monkeypatch):
 
     assert gate.is_blocked()
     assert gate.get_state()["reason"] == "order_api_failed"
+
+
+def _init_order(age_seconds: float) -> dict:
+    return {
+        "trace_id": "t-init",
+        "exchange_order_id": None,
+        "cl_ord_id": None,
+        "status": "init",
+        "symbol": "SUI-USDT-SWAP",
+        "create_time": time.time() - age_seconds,
+    }
+
+
+@pytest.mark.asyncio
+async def test_patrol_terminalizes_stale_init_residue_and_reopens_dirty_gate(monkeypatch):
+    """启动同步把超期 INIT 残留判成 dirty 后，巡检必须能自愈并重新开闸。"""
+    monkeypatch.setattr("execution.order_persistence.fetch_open_orders", lambda _: [])
+    store = _Store([_init_order(order_persistence.INIT_RESIDUE_GRACE_SECONDS + 100)])
+    gate = TradingGate()
+    gate.close("dirty_orders")
+    service = OrderPatrolService(store, gate, object())
+
+    await service._patrol_once()
+    assert store.transitions and store.transitions[0][1] == order_persistence.PersistedOrderStatus.REJECTED
+    assert store.open_orders[0]["status"] == "rejected"
+    assert gate.is_blocked()
+
+    await service._patrol_once()
+    assert gate.is_open()
+
+
+@pytest.mark.asyncio
+async def test_patrol_keeps_gate_closed_while_init_order_is_in_flight(monkeypatch):
+    """宽限期内的 INIT 单仍在途：不能算干净巡检，闸门不许提前打开。"""
+    monkeypatch.setattr("execution.order_persistence.fetch_open_orders", lambda _: [])
+    store = _Store([_init_order(order_persistence.INIT_RESIDUE_GRACE_SECONDS - 240)])
+    gate = TradingGate()
+    gate.close("dirty_orders")
+    service = OrderPatrolService(store, gate, object())
+
+    for _ in range(5):
+        await service._patrol_once()
+
+    assert store.transitions == []
+    assert gate.is_blocked()
+
+
+@pytest.mark.asyncio
+async def test_patrol_refuses_to_kill_init_order_the_exchange_still_has(monkeypatch):
+    """发单响应丢失但交易所已受理：按 clOrdId 能对上就不许判死，保持关闸。"""
+    monkeypatch.setattr(
+        "execution.order_persistence.fetch_open_orders",
+        lambda _: [{"ordId": "o9", "clOrdId": "cid-1", "state": "live"}],
+    )
+    order = _init_order(order_persistence.INIT_RESIDUE_GRACE_SECONDS + 100)
+    order["cl_ord_id"] = "cid-1"
+    store = _Store([order])
+    gate = TradingGate()
+    gate.close("dirty_orders")
+    service = OrderPatrolService(store, gate, object())
+
+    await service._patrol_once()
+
+    assert store.transitions == []
+    assert store.open_orders[0]["status"] == "init"
+    assert gate.is_blocked()
+    assert gate.get_state()["reason"] == "patrol_mismatch"
 
 
 @pytest.mark.asyncio
@@ -217,3 +289,49 @@ def test_order_store_reports_when_open_order_query_waits_on_its_lock(tmp_path):
         assert diagnostics[0]["lock_wait_seconds"] >= 0.01
         assert diagnostics[0]["sqlite_query_seconds"] >= 0
     store.close()
+
+
+class _SyncStore(_Store):
+    """启动同步需要的 store 接口（完整性校验 + 备份 + 快照补录）。"""
+
+    def integrity_check(self):
+        return True, "ok"
+
+    def backup(self):
+        return "data/backups/test.db"
+
+    def _upsert(self, order):
+        self.open_orders.append(order)
+
+    def set_exchange_order_id(self, trace_id, exchange_order_id):
+        self.open_orders.append({"set_exchange_order_id": (trace_id, exchange_order_id)})
+
+
+@pytest.mark.asyncio
+async def test_startup_sync_terminalizes_stale_init_residue_and_opens_gate(monkeypatch):
+    monkeypatch.setattr("execution.order_persistence.fetch_open_orders", lambda _: [])
+    store = _SyncStore([_init_order(order_persistence.INIT_RESIDUE_GRACE_SECONDS + 100)])
+    gate = TradingGate()
+    service = OrderStartupSynchronizer(store, gate, object())
+
+    result = await service.run()
+
+    assert result["ok"] is True and result["dirty"] == []
+    assert store.open_orders[0]["status"] == "rejected"
+    assert gate.is_open()
+
+
+@pytest.mark.asyncio
+async def test_startup_sync_keeps_young_init_order_dirty_and_gate_closed(monkeypatch):
+    """在途单不可判死：启动同步仍关闸，但巡检会在宽限期后接手（见上面的自愈用例）。"""
+    monkeypatch.setattr("execution.order_persistence.fetch_open_orders", lambda _: [])
+    store = _SyncStore([_init_order(order_persistence.INIT_RESIDUE_GRACE_SECONDS - 240)])
+    gate = TradingGate()
+    service = OrderStartupSynchronizer(store, gate, object())
+
+    result = await service.run()
+
+    assert result["ok"] is False
+    assert [d["reason"] for d in result["dirty"]] == ["unresolved_open_order"]
+    assert store.transitions == []
+    assert gate.get_state()["reason"] == "dirty_orders"

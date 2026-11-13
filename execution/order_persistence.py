@@ -35,6 +35,11 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from loguru import logger
 
 from utils.helpers import safe_float as _safe_float  # noqa: F401  唯一源（None/NaN/Inf/非法 → 0.0）
+from execution.order_selfheal import (  # noqa: F401  INIT 残留与闸门自愈口径唯一源
+    INIT_RESIDUE_GRACE_SECONDS,
+    OrderSelfHealMixin,
+    is_init_residue,
+)
 
 
 _ORDER_PATROL_NETWORK_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
@@ -706,15 +711,14 @@ class OrderStartupSynchronizer:
                 exchange_by_algo[aid] = od
 
         matched_exchange_ids: Set[str] = set()
+        sync_started_at = time.time()
 
         # 3a. 本地 → 交易所：更新状态 / 补状态
         for lo in local_open:
             trace_id = lo.get("trace_id", "")
-            # INIT 且无交易所 order_id 且创建超过 300s = 重启前残留；在途订单（校验/发单中）不可判死
-            init_residue = (lo.get("status") == PersistedOrderStatus.INIT.value
-                            and not lo.get("exchange_order_id")
-                            and time.time() - float(lo.get("create_time") or 0) > 300)
-            if init_residue:
+            # INIT 且无交易所 order_id 且创建超过宽限期 = 重启前残留；在途订单（校验/发单中）不可判死
+            if is_init_residue(lo.get("status"), lo.get("exchange_order_id"),
+                               lo.get("create_time"), sync_started_at):
                 try:
                     await asyncio.wait_for(
                         asyncio.to_thread(
@@ -911,7 +915,7 @@ class OrderStartupSynchronizer:
 # 5. 后台巡检协程（3-5 秒轮询）
 # ════════════════════════════════════════════════════════════════════
 
-class OrderPatrolService:
+class OrderPatrolService(OrderSelfHealMixin):
     """后台巡检：周期性核对本地库与交易所订单，发现不一致 → 告警 + 暂停新委托。"""
 
     def __init__(self, store: OrderStore, gate: TradingGate, okx_client,
@@ -1042,12 +1046,15 @@ class OrderPatrolService:
             self.gate.close("patrol_reconciliation_failed")
             return
         mismatches: List[Dict[str, Any]] = []
+        in_flight = 0
         for lo in local_open:
             status = lo.get("status")
-            if status == PersistedOrderStatus.INIT.value:
-                # 尚未受理（无 exchange_order_id），不参与交易所比对
-                if not lo.get("exchange_order_id"):
-                    continue
+            if status == PersistedOrderStatus.INIT.value and not lo.get("exchange_order_id"):
+                # 尚未受理（无 exchange_order_id），不参与交易所比对；超期残留就地终结，
+                # 否则启动同步判出的 dirty_orders 会永久关闭闸门（巡检是唯一还能自愈的地方）。
+                if not await self.heal_init_residue(lo, exchange_orders, mismatches):
+                    in_flight += 1
+                continue
             eid = lo.get("exchange_order_id")
             if not eid:
                 continue
@@ -1131,31 +1138,7 @@ class OrderPatrolService:
                             "reason": str(e),
                         })
 
-        if mismatches:
-            self._successful_clean_patrols = 0
-            logger.warning(f"[order_persistence] patrol mismatch: {mismatches}")
-            await self._alert("order_state_mismatch",
-                              f"巡检发现 {len(mismatches)} 个订单状态不一致",
-                              "WARNING", metadata={"mismatches": mismatches})
-            self.gate.close("patrol_mismatch")
-            return
-
-        gate_state = self.gate.get_state()
-        if gate_state["open"]:
-            self._successful_clean_patrols = 0
-            return
-        if gate_state["reason"] not in {
-            "patrol_api_failed",
-            "patrol_mismatch",
-            "patrol_reconciliation_failed",
-        }:
-            self._successful_clean_patrols = 0
-            return
-
-        self._successful_clean_patrols += 1
-        if self._successful_clean_patrols >= self._reopen_successes:
-            self._successful_clean_patrols = 0
-            self.gate.open()
+        await self.apply_patrol_gate(mismatches, in_flight)
 
     def _resolve_missing(self, lo: Dict[str, Any]):
         eid = lo.get("exchange_order_id")

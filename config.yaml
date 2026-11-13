@@ -577,6 +577,15 @@ strategies:
     grid_reset_delay: 60
     volume_filter_enabled: true
     volume_threshold_ratio: 0.3
+    # 趋势驱动的现货持久持仓：强上升段守住底仓、压制整仓止盈（止损不受影响）
+    trend_hold_enabled: true
+    trend_hold:
+      enter_score: 0.25      # 升档守仓的趋势得分门槛（direction × adx_strength）
+      exit_score: 0.10       # 迟滞带下沿：跌破后连续 confirm_cycles 轮才释放底仓
+      reduce_score: -0.10    # 趋势转弱，立即放开止盈
+      block_score: -0.30     # 反向强趋势，立即禁止新开仓
+      confirm_cycles: 2      # 升档/降档需要的连续确认轮数
+      core_ratio: 0.5        # 守仓期间必须保留的最小持仓比例（网格只落袋其余部分）
   spot_martingale:
     enabled: false
     base_position_ratio: 0.25
@@ -1284,13 +1293,16 @@ adaptive_tp_sl:
     - ratio: 1.5
       close_ratio: 0.1
 profit_sweep:
-  # 现货已实现利润自动落袋：累计利润达阈值后按比例从交易账户划转到资金账户
+  # 已实现利润自动落袋：累计利润达阈值后按比例从交易账户划转到资金账户
   enabled: true
+  scope: all                   # all=全部策略已平仓 pnl（与对账权威口径同源）；spot=仅现货策略
   threshold_usdt: 1.0          # 待落袋利润达 1 USDT 触发（小账户先跑通真实链路，放大后建议 5）
   transfer_ratio: 0.5          # 落袋 50%，剩余 50% 留在交易账户复投
   min_transfer_usdt: 0.5       # 单次实际划转下限，低于此值跳过本轮
   min_interval_seconds: 3600   # 两次划转最小间隔
   currency: USDT
+  verify_funding: true         # 划转后复核资金账户到账，未到账则记为未验证并告警
+  adjust_tradable_capital: true  # 划走金额同步收紧进程内 total_capital，避免仓位按虚高本金放大
   loop_interval_seconds: 600   # 检查周期
 trading:
   arbitrage_allocation: 0.0

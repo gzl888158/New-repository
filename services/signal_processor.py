@@ -1806,7 +1806,9 @@ class SignalProcessor:
         tier_symbols = set()
         for tier in ["tier1", "tier2", "tier3"]:
             for base in supported.get(f"{tier}_symbols", []):
+                # 现货交易对同样是白名单成员，否则现货信号会被无端扣成 unsupported_symbol
                 tier_symbols.add(f"{base}-USDT-SWAP")
+                tier_symbols.add(f"{base}-USDT")
         if symbol not in tier_symbols:
             quality_score -= 0.15
             issues.append("unsupported_symbol")

@@ -9,6 +9,12 @@ from typing import Any, Tuple
 import numpy as np
 from loguru import logger
 
+from kernel.spot_holdings import (
+    fetch_spot_holdings,
+    filter_spot_ghost_groups,
+    is_spot_ghost_key,
+)
+
 
 class AdaptiveHealthMonitorMixin:
 
@@ -278,6 +284,24 @@ class AdaptiveHealthMonitorMixin:
         if not checks.get("sqlite", False):
             await self._alert("sqlite_down", "SQLite 数据库异常", "critical")
 
+    async def _filter_spot_verified_ghosts(self, ghosts: list,
+                                           db_positions: dict) -> list:
+        """按钱包现金余额复核现货幽灵仓，只保留确实没有持币的那些（fail-closed）。
+
+        /account/positions 只返回衍生品，现货 open 记录在该口径下天然"不存在"；
+        60 秒一轮的健康检查会立刻把它们写成 ghost_close+pnl=0，持久现货持仓的账本
+        因此会被静默摧毁。核验不出来（余额查询失败、记录仍在宽限期）一律不判死。
+        """
+        if not any(is_spot_ghost_key(key) for key in ghosts):
+            return ghosts
+        holdings = await asyncio.to_thread(fetch_spot_holdings, self.okx_client)
+        kept = filter_spot_ghost_groups({key: [db_positions[key]] for key in ghosts
+                                        if key in db_positions}, holdings)
+        dropped = len(ghosts) - len(kept)
+        if dropped:
+            logger.info(f"P7-4: {dropped} spot ghost position(s) kept open by cash balance check")
+        return list(kept)
+
     async def _check_position_consistency(self):
         """检查持仓一致性（对账）"""
         try:
@@ -338,6 +362,7 @@ class AdaptiveHealthMonitorMixin:
 
             # 检测幽灵持仓（数据库有但OKX没有）
             ghosts = [k for k in db_positions if k not in okx_positions]
+            ghosts = await self._filter_spot_verified_ghosts(ghosts, db_positions)
             if ghosts:
                 logger.warning(f"Found {len(ghosts)} ghost positions: {ghosts}")
                 for g in ghosts:

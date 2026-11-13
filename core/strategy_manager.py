@@ -606,6 +606,7 @@ class StrategyManager:
             "adaptive_controller": self._adaptive_controller,
             "stop_loss_manager": self._stop_loss_manager,
             "coordinator": self._coordinator,
+            "market_regime_engine": self._market_regime_engine,
             "conditional_order_manager": getattr(self, "_conditional_order_manager", None),
         }
         all_deps.update(dependencies)

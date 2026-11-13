@@ -20,6 +20,11 @@ from kernel.pnl_bill_matching import (
 from kernel.pnl_bill_matching import (
     finite as _finite,
 )
+from kernel.spot_holdings import (
+    fetch_spot_holdings,
+    is_spot_symbol,
+    spot_quantity_held,
+)
 
 
 class PnLReconciler:
@@ -125,6 +130,31 @@ class PnLReconciler:
         # get_instrument_info 自带 1h 缓存，逐条换算不会再发 REST
         rate = await asyncio.to_thread(contracts_per_coin, self.okx_client, symbol)
         return quantity * rate if rate > 0 else None
+
+    async def _spot_holdings_for(self, groups: Dict[tuple, list]) -> Optional[Dict[str, float]]:
+        """仅当存在现货 open 记录时才查现金余额（REST 走 to_thread）；无现货返回 None。"""
+        if not any(is_spot_symbol(symbol) for symbol, _side in groups):
+            return None
+        return await asyncio.to_thread(fetch_spot_holdings, self.okx_client)
+
+    def _exchange_side_quantity(self, key: tuple, okx_qty: Dict[tuple, float],
+                                spot_holdings: Optional[Dict[str, float]]) -> Optional[float]:
+        """该 (symbol, side) 组在交易所侧的数量；None = 本轮不可核验，调用方不得动库。
+
+        衍生品用 /account/positions 净持仓；现货没有持仓端点，只能用钱包现金余额代表多头
+        （现货不存在做空，出现 short 组按不可核验处理，绝不据此 ghost_close）。
+        """
+        symbol, side = key
+        if not is_spot_symbol(symbol):
+            return okx_qty.get(key, 0.0)
+        if side != "long":
+            logger.warning(f"Spot group {key} is not long-side cash, skipping drift cleanup")
+            return None
+        held = spot_quantity_held(spot_holdings, symbol)
+        if held is None:
+            logger.warning(f"Spot cash balance unavailable for {symbol}, skipping drift cleanup")
+            return None
+        return held
 
     async def _reconcile_closed_records(self) -> Dict[str, Any]:
         """对账已平仓记录：从 OKX 平仓账单回填 pnl/filled_price/fees（方向语义见 risk/pnl_bill_matching）。"""
@@ -283,9 +313,14 @@ class PnLReconciler:
                 except Exception as e:
                     logger.debug(f"Ghost bill candidates fetch skipped: {e}")
 
+            # 现货记录在 /account/positions 里天然不存在，唯一可信凭证是现金余额
+            spot_holdings = await self._spot_holdings_for(groups)
+
             for key, recs in groups.items():
-                exch = okx_qty.get(key, 0.0)
                 local = sum(_finite(r.get("quantity", 0), 0.0) for r in recs)
+                exch = self._exchange_side_quantity(key, okx_qty, spot_holdings)
+                if exch is None:
+                    continue
                 tol = max(1e-6, abs(exch) * 1e-6)
                 if local <= exch + tol:
                     self._qty_drift_cycles.pop(key, None)

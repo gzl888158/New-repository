@@ -7,6 +7,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-13 11:27 | 交付账本重建脚本（dry-run 发现 30 天缺 66 条、+24.59，MERL 全缺）；修复影子回测长期收不到成交；告警密钥仍缺凭据 | 新增 `scripts/ops/pnl_rebuild.py`；`_order_tracking` 改用 dataclass TradeRecord；重启验证 | P1（待 `--apply` 与密钥） |
 | 2026-11-13 11:18 | 定位并修复订单状态机误杀在途订单；PnL 缺口口径核对完毕（账本高估约 19 USDT） | `order_persistence` 残留判定加 300s 门槛 + 允许 REJECTED→FILLED；重启验证 0 复现 | P1（账本重建待办） |
 | 2026-11-13 11:08 | 上线栈外看门狗（计划任务 2 分钟）与告警外发通道；引擎侧 webhook 已端到端验证，等待填入通道密钥 | 新增 `scripts/ops/external_watchdog.py`、`alert_push.py`，注册 `OKXQT_ExternalWatchdog` | P1（残留：无外发密钥） |
 | 2026-11-13 | 09:30:18 全栈被外部终止，停机 90 分钟；11:00:50 已恢复运行，网格 5 个重建，今日 0 笔现货成交 | 恢复全栈、补写日报、新增结论落地规则 | P1（已恢复） |
@@ -134,3 +135,17 @@
 - **影响范围**：`execution/order_persistence.py` 两处判定；不涉及仓位/网格/风控阈值；不回滚。
 - **未完成**：历史账本重建脚本（拉 `/api/v5/account/bills` 重建 `trade_records`）未做，
   `MiniBacktester add_trade` 参数错误（今日 3 条）未修。
+
+## 2026-11-13 11:20–11:27 — P1 账本重建脚本 + 影子回测修复（自主执行）
+
+- **方案与理由**：先提供可审计、可回滚的账单比对工具（dry-run 默认，apply 前备份、补录行带
+  `trace_id=pnl_rebuild`），再动生产代码；回测报错按最小改动改为正确的 dataclass，不新增文件行数。
+- **dry-run 结果（30 天）**：缺失 66 条、`pnl_sum=+24.5903`，MERL 本地零记录；
+  本地 `SUM(pnl) closed=-31.96`、对账器 `db_realized=+6.2867`、交易所 `total_pnl=-12.78`，
+  口径互不可比 → 需按账单重建后再定损。**未执行 `--apply`**（改写历史盈亏，等确认）。
+- **回测修复**：`_order_tracking` 误用 ORM `TradeRecord`（无 `timestamp`）→ 构造抛 TypeError 被吞；
+  改用 `kernel.mini_backtester.TradeRecord` 别名，两条平仓路径同时修复。
+- **验证**：import OK；backtester 8 passed；全量回归 5312 passed；门禁 PASS(223056/223060)；
+  重启 `READY 11s`、health ok（11:26:28）；看门狗 11:25:00 自动运行 `LastResult=0`。
+- **告警密钥**：仍为空（`ENV_HAS_CHANNEL=False`），outbox 已留 2 条；链路已验证，等凭据填入。
+- **影响范围**：新增 1 个 scripts/ops 脚本 + `_order_tracking` 导入与两处构造；不回滚。

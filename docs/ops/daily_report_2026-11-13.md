@@ -188,3 +188,46 @@
 
 - `MiniBacktester add_trade error: 'timestamp' is an invalid keyword argument`（今日 3 条）：影子回测写库参数名错误，静默失败，P2。
 - `update_trade_record: trade_id not found`（今日 2 条）：与 8.1 同源，修复后应消失，需持续观察。
+
+---
+
+## 九、本轮追加（11:20–11:27）：账本重建脚本 + 回测记录修复 + 告警密钥
+
+### 9.1 账本重建脚本（已交付，尚未写库）
+
+`scripts/ops/pnl_rebuild.py`：按 `ordId` 对比交易所平仓账单（`/api/v5/account/bills`，subType 5/6）
+与本地 `trade_records`，列出缺失记录；默认 **dry-run**，`--apply` 会先备份 `data/trading.db`，
+补录行统一 `trace_id=pnl_rebuild`（可一条 SQL 回滚），并对"同标的 ±120s 已有记录"做二次去重防重复入账。
+
+**30 天实测（只读）**：缺失 **66 条**，`pnl_sum=+24.5903`，集中在 `MERL-USDT-SWAP`（本地该标的一条记录都没有）。
+
+**核对结论修正**：本地账本不只是"高估"，而是**整段缺失 + 口径不一致**：
+本地 `SUM(pnl) closed = -31.96`，对账器 `db_realized_pnl = +6.2867`（窗口口径），
+交易所 `total_pnl = -12.78`（含浮盈、手续费）。三者不可直接比较，需按账单重建后才能评估真实亏损。
+**尚未 `--apply`**：补录会改写历史盈亏口径，需你确认后执行一条命令即可。
+
+### 9.2 `MiniBacktester add_trade error`（已修复）
+
+**根因**：`_order_tracking.py` 中 `TradeRecord` 导入自 `data.sqlite_storage`（SQLAlchemy ORM 模型，
+无 `timestamp` 字段），而 `MiniBacktester.add_trade` 需要 `kernel.mini_backtester.TradeRecord` dataclass；
+构造即抛 `TypeError`，被 `except` 吞成 `logger.debug`，导致**影子回测长期收不到任何成交**。
+
+**修复**：改为 `from kernel.mini_backtester import get_mini_backtester, TradeRecord as MiniTradeRecord`，
+两条平仓路径（主路径/二级路径）同时修正，行数零增长。
+
+**验证**：模块导入 OK；`test_backtest_simulation.py` 8 passed；全量回归 **5312 passed**；
+复杂度门禁 PASS（223056/223060）；重启 `READY 11s` + health ok（11:26:28）。
+
+### 9.3 告警密钥（未完成，缺凭据）
+
+- 实测 `ALERT_WEBHOOK` / `TELEGRAM_BOT_TOKEN` 仍为空，`ENV_HAS_CHANNEL=False`。
+- 外部推送链路已验证可用（本地 HTTP 接收端 `delivered=true`），看门狗告警现落
+  `data/alerts_outbox.jsonl`（当前 2 条），**不会丢，但到不了手机**。
+- 需要你提供任一凭据后填入 `.env`：`ALERT_WEBHOOK=<URL>` 或 `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`；
+  填完执行 `python scripts/ops/alert_push.py CRITICAL 联调 测试 无` 即可验证，引擎重启一次生效。
+
+### 9.4 本轮验证与风险
+
+- 计划任务 `OKXQT_ExternalWatchdog` 11:25:00 自动运行 `LastResult=0`，看门狗持续生效。
+- 风险：`pnl_rebuild --apply` 属历史数据改写，建议在低峰执行并保留备份；
+  若存在"同一成交被本地以其他 id 记录"的极端情形，仍可能重复计账，故保留二次去重与可回滚 trace_id。

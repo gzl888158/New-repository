@@ -759,3 +759,66 @@ class TestEdgeCases:
         }
         cap = s._get_effective_capital()
         assert cap == 50000.0
+
+
+# ===================================================================
+# 数量精度（lotSz 科学计数回归：ETH/BTC/XRP 现货曾因精度算成 0 位而永不平仓）
+# ===================================================================
+
+class TestQuantityPrecision:
+    def _with_lot(self, s, lot_sz):
+        s.okx_client.get_instrument_info_async = AsyncMock(return_value={"lotSz": lot_sz})
+
+    @pytest.mark.asyncio
+    async def test_eth_lot_gives_six_decimals(self):
+        s = _make_strategy()
+        self._with_lot(s, "0.000001")          # OKX 现货 ETH-USDT 实测
+        assert await s._get_quantity_precision("ETH-USDT") == 6
+
+    @pytest.mark.asyncio
+    async def test_btc_lot_gives_eight_decimals(self):
+        s = _make_strategy()
+        self._with_lot(s, "0.00000001")        # OKX 现货 BTC-USDT 实测
+        assert await s._get_quantity_precision("BTC-USDT") == 8
+
+    @pytest.mark.asyncio
+    async def test_plain_decimal_lot_still_works(self):
+        s = _make_strategy()
+        self._with_lot(s, "0.0001")            # SUI/ARB-USDT
+        assert await s._get_quantity_precision("SUI-USDT") == 4
+
+    @pytest.mark.asyncio
+    async def test_missing_instrument_info_falls_back_to_three(self):
+        s = _make_strategy()
+        s.okx_client.get_instrument_info_async = AsyncMock(side_effect=RuntimeError("boom"))
+        assert await s._get_quantity_precision("ETH-USDT") == 3
+
+    @pytest.mark.asyncio
+    async def test_sub_one_quantity_stop_loss_actually_sells(self):
+        """0.05 ETH 的止损必须真的发出卖出信号，而不是 round 后归零静默跳过。"""
+        s = _make_strategy()
+        self._with_lot(s, "0.000001")
+        s._signal_callback = AsyncMock()
+        s._build_grid = AsyncMock()
+        s._active_positions["ETH-USDT"] = {"quantity": 0.05, "avg_price": 3000.0}
+
+        await s._close_position("ETH-USDT", 2900.0, 0.05, "stop_loss")
+
+        s._signal_callback.assert_awaited_once()
+        signal = s._signal_callback.await_args.args[0]
+        assert signal.direction == "sell"
+        assert signal.signal_type == "spot_grid_stop_loss"
+        assert signal.quantity == pytest.approx(0.05)
+        assert "ETH-USDT" not in s._active_positions
+
+    @pytest.mark.asyncio
+    async def test_dust_quantity_still_skips_close(self):
+        s = _make_strategy()
+        self._with_lot(s, "0.000001")
+        s._signal_callback = AsyncMock()
+        s._active_positions["ETH-USDT"] = {"quantity": 1e-9, "avg_price": 3000.0}
+
+        await s._close_position("ETH-USDT", 2900.0, 1e-9, "stop_loss")
+
+        s._signal_callback.assert_not_awaited()
+        assert "ETH-USDT" not in s._active_positions  # 粉尘仓仍按已清理处理

@@ -8,6 +8,7 @@ from loguru import logger
 
 from core.models import Signal, TickData
 from configs.settings import get_currency_tier
+from kernel.contracts import lot_decimals
 from services.spot_trend_hold import (
     SpotTrendHoldPolicy,
     TrendHoldDecision,
@@ -898,9 +899,8 @@ class SpotGridStrategy(PersistentStrategy):
 
     async def _get_quantity_precision(self, symbol: str) -> int:
         try:
-            info = await self.okx_client.get_instrument_info_async(symbol)
-            lot_size = float(info.get("lotSz", "0.001"))
-            return len(str(lot_size).split(".")[1]) if "." in str(lot_size) else 0
+            info = await self.okx_client.get_instrument_info_async(symbol) or {}
+            return lot_decimals(info.get("lotSz", "0.001"))
         except Exception:
             return 3
 

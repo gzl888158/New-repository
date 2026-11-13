@@ -8,6 +8,7 @@ from typing import Dict, Any, Optional, List
 from loguru import logger
 
 from core.models import Signal, TickData
+from kernel.contracts import lot_decimals
 from utils.helpers import get_price_precision
 from strategies.state_persistence import PersistentStrategy
 
@@ -1175,8 +1176,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
     async def _get_quantity_precision(self, symbol: str) -> int:
         try:
             info = await self.okx_client.get_instrument_info_async(symbol) or {}
-            lot_size = float(info.get("lotSz", "0.001"))
-            return len(str(lot_size).split(".")[1]) if "." in str(lot_size) else 0
+            return lot_decimals(info.get("lotSz", "0.001"))
         except Exception:
             return 3
 

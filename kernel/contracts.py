@@ -7,7 +7,7 @@
 各 client（OKXClient / LocalOKXClient）负责获取并缓存 instrument 元数据，
 换算数学统一委托本模块，保证流水、持仓、风控、归因口径一致。
 """
-from decimal import Decimal, ROUND_DOWN, ROUND_UP
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_UP
 from typing import Any, Dict, Optional
 
 __all__ = [
@@ -15,8 +15,28 @@ __all__ = [
     "coins_to_contracts",
     "contracts_to_coins",
     "round_to_lot",
+    "lot_decimals",
     "notional_from_contracts",
 ]
+
+
+def lot_decimals(lot_sz: Any, default: int = 3) -> int:
+    """lotSz 对应的小数位数（下单数量精度）。
+
+    必须兼容科学计数：OKX 现货 ETH-USDT lotSz=0.000001、BTC-USDT=0.00000001，
+    `str(float(0.000001))` 得到 `'1e-06'`，按 `split('.')` 数位数会取不到小数点而返回 0，
+    于是 `round(0.05, 0) == 0.0`——现货网格/马丁的开仓与止盈止损数量被静默归零，
+    仓位既下不去也平不掉（2026-11-13 实盘 ETH-USDT 每轮止损都在此空转）。
+    """
+    try:
+        lot = Decimal(str(lot_sz).strip())
+    except (ArithmeticError, InvalidOperation, ValueError, TypeError):
+        return default
+    if lot <= 0:
+        # lotSz 缺失/为 0 属异常元数据，退回默认精度而不是按 0 位小数把数量抹成整数
+        return default
+    decimals = -int(lot.as_tuple().exponent)
+    return max(0, min(12, decimals))
 
 
 def parse_face_value(info: Optional[Dict[str, Any]]) -> float:

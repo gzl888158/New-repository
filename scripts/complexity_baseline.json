@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-13T13:34:27",
+  "generated_at": "2026-11-13T20:45:13",
   "func_soft_limit": 150,
   "file_count": 417,
-  "total_loc": 223935,
+  "total_loc": 223955,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -239,7 +239,7 @@
     "kernel/apm_monitor.py": 792,
     "kernel/capital_attrition_analyzer.py": 1335,
     "kernel/capital_utilization_engine.py": 1061,
-    "kernel/contracts.py": 71,
+    "kernel/contracts.py": 91,
     "kernel/direction_unifier.py": 302,
     "kernel/domain_events.py": 363,
     "kernel/enterprise_sync.py": 1044,

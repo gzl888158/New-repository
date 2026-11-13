@@ -82,10 +82,10 @@ _PERSISTED_TRANSITIONS: Dict[PersistedOrderStatus, Set[PersistedOrderStatus]] = 
         PersistedOrderStatus.CANCELLED,
         PersistedOrderStatus.REJECTED,
     },
-    # 终态：禁止任何流转
+    # 终态：禁止任何流转（REJECTED 例外：交易所成交回报优先，用于纠正残留误判）
     PersistedOrderStatus.FILLED: set(),
     PersistedOrderStatus.CANCELLED: set(),
-    PersistedOrderStatus.REJECTED: set(),
+    PersistedOrderStatus.REJECTED: {PersistedOrderStatus.FILLED},
 }
 
 _TERMINAL_STATUSES: Set[PersistedOrderStatus] = {
@@ -710,11 +710,11 @@ class OrderStartupSynchronizer:
         # 3a. 本地 → 交易所：更新状态 / 补状态
         for lo in local_open:
             trace_id = lo.get("trace_id", "")
-            # INIT 且无交易所 order_id = 重启前已创建但从未受理的订单。
-            # 重启后内存执行上下文已丢失，这类订单不可能再被提交交易所，
-            # 直接判为 REJECTED 终态，避免被误判为「脏订单」而关闭闸门。
-            if (lo.get("status") == PersistedOrderStatus.INIT.value
-                    and not lo.get("exchange_order_id")):
+            # INIT 且无交易所 order_id 且创建超过 300s = 重启前残留；在途订单（校验/发单中）不可判死
+            init_residue = (lo.get("status") == PersistedOrderStatus.INIT.value
+                            and not lo.get("exchange_order_id")
+                            and time.time() - float(lo.get("create_time") or 0) > 300)
+            if init_residue:
                 try:
                     await asyncio.wait_for(
                         asyncio.to_thread(

@@ -33,6 +33,20 @@ class ValidationError:
         }
 
 
+def _spec_num(raw: Any, default: float) -> float:
+    """安全解析合约字段：OKX 现货的 ctVal 是空串 ''，float('') 会抛错。"""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def is_spot_inst(symbol: str) -> bool:
+    """现货 instId 判定（ETH-USDT 为现货，ETH-USDT-SWAP 为合约）。"""
+    return symbol.endswith(("-USDT", "-USD", "-USDC"))
+
+
 class DecisionValidator:
     def __init__(self, config=None, okx_client=None):
         self.config = config or {}
@@ -257,31 +271,43 @@ class DecisionValidator:
         return errors
 
     def _resolve_contract_spec(self, base_symbol: str, symbol: str) -> Dict[str, float]:
-        """解析合约规格：优先使用动态获取的规格，回退到硬编码值"""
+        """解析合约规格：优先使用动态获取的规格，回退到硬编码值。
+
+        动态缓存键必须是完整 instId——现货与合约的 minSz/lotSz 单位不同（币 vs 张），
+        共用 base_symbol 缓存会让两者互相污染。
+        """
         # 检查动态缓存
         now = time.time()
-        if base_symbol in self._dynamic_specs:
-            if now - self._dynamic_specs_ts.get(base_symbol, 0) < self._dynamic_specs_ttl:
-                return self._dynamic_specs[base_symbol]
+        if symbol in self._dynamic_specs:
+            if now - self._dynamic_specs_ts.get(symbol, 0) < self._dynamic_specs_ttl:
+                return self._dynamic_specs[symbol]
+        if is_spot_inst(symbol):
+            # 硬编码表是合约（张）口径，不能拿来校验现货数量：既会拦死合法平仓
+            # （0.008597 ETH 现货 < 合约 minSz 0.01 张 → QUANTITY_TOO_SMALL，止盈止损永远平不掉），
+            # 也会放过非法现货单（XRP 现货 minSz=1 币 vs 合约 0.01 张）。
+            # 动态规格拿不到时放行，由交易所侧兜底拒单。
+            return {}
         return self._contract_specs.get(base_symbol, {})
 
     async def _fetch_contract_specs_dynamic(self, symbol: str) -> Optional[Dict[str, float]]:
-        """从OKX API动态获取合约规格并缓存"""
+        """从OKX API动态获取合约规格并缓存（按完整 instId 缓存，现货/合约分离）。"""
         if not self._okx_client:
             return None
 
         base_symbol = symbol.split("-")[0] if "-" in symbol else symbol
-        full_symbol = f"{base_symbol}-USDT-SWAP"
+        # 按信号自身的 instId 取规格：ETH-USDT 走现货、ETH-USDT-SWAP 走合约，
+        # 此前强制拼 -USDT-SWAP，等于永远用合约规格校验现货单。
+        full_symbol = symbol
 
         try:
             info = await self._okx_client.get_instrument_info_async(full_symbol)
             if not info:
                 return None
 
-            ct_val = float(info.get("ctVal", "1"))
-            min_sz = float(info.get("minSz", "0.001"))
-            tick_sz = float(info.get("tickSz", "0.1"))
-            lot_sz = float(info.get("lotSz", "0.001"))
+            ct_val = _spec_num(info.get("ctVal"), 1.0)  # 现货 ctVal 为空串，按币本位 1 处理
+            min_sz = _spec_num(info.get("minSz"), 0.001)
+            tick_sz = _spec_num(info.get("tickSz"), 0.1)
+            lot_sz = _spec_num(info.get("lotSz"), 0.001)
             min_notional = max(min_sz * ct_val, 5.0)
 
             specs = {
@@ -292,9 +318,12 @@ class DecisionValidator:
                 "ct_val": ct_val,
             }
 
-            self._dynamic_specs[base_symbol] = specs
-            self._dynamic_specs_ts[base_symbol] = time.time()
-            logger.debug(f"Dynamic contract specs for {base_symbol}: min_qty={min_sz}, tick={tick_sz}, lot={lot_sz}")
+            self._dynamic_specs[full_symbol] = specs
+            self._dynamic_specs_ts[full_symbol] = time.time()
+            logger.debug(
+                f"Dynamic contract specs for {full_symbol}: min_qty={min_sz}, tick={tick_sz}, "
+                f"lot={lot_sz}, ctVal={ct_val} ({base_symbol})"
+            )
             return specs
         except Exception as e:
             logger.debug(f"Failed to fetch dynamic specs for {full_symbol}: {e}")
@@ -329,10 +358,11 @@ class DecisionValidator:
             # 尝试从OKX API动态获取（异步非阻塞，失败时使用缓存或回退）
             # 修复：此前仅当 base_symbol 不在缓存中才拉取，TTL 过期后 _resolve_contract_spec
             # 回退到硬编码值却永不刷新。改为缓存缺失或已过期时都重新拉取。
+            # 缓存键为完整 instId，现货与合约各自刷新、互不覆盖。
             _now_ts = time.time()
             _spec_expired = (
-                base_symbol not in self._dynamic_specs
-                or _now_ts - self._dynamic_specs_ts.get(base_symbol, 0) >= self._dynamic_specs_ttl
+                symbol not in self._dynamic_specs
+                or _now_ts - self._dynamic_specs_ts.get(symbol, 0) >= self._dynamic_specs_ttl
             )
             if self._okx_client and _spec_expired:
                 try:
@@ -610,7 +640,7 @@ class DecisionValidator:
         return float(self.config.get("trading", {}).get("total_capital", 1000.0))
 
     async def prefetch_contract_specs(self, symbols: List[str]) -> Dict[str, Dict[str, float]]:
-        """预取多个币种的合约规格到缓存"""
+        """预取多个合约的规格到缓存（返回键为完整 instId，现货/合约不覆盖）"""
         results = {}
         if not self._okx_client:
             return results
@@ -619,23 +649,28 @@ class DecisionValidator:
             try:
                 specs = await self._fetch_contract_specs_dynamic(symbol)
                 if specs:
-                    base = symbol.split("-")[0]
-                    results[base] = specs
+                    results[symbol] = specs
             except Exception as e:
                 logger.debug(f"Prefetch spec failed for {symbol}: {e}")
         
         return results
 
-    def invalidate_spec_cache(self, base_symbol: str = None):
-        """清除合约规格缓存（支持全部清除或单个币种）"""
-        if base_symbol is None:
+    def invalidate_spec_cache(self, symbol: str = None):
+        """清除合约规格缓存：不传参清全部；传 instId 精确清除；传币种名清其全部 instId。"""
+        if symbol is None:
             self._dynamic_specs.clear()
             self._dynamic_specs_ts.clear()
             logger.info("All dynamic contract specs cache invalidated")
-        else:
-            self._dynamic_specs.pop(base_symbol, None)
-            self._dynamic_specs_ts.pop(base_symbol, None)
-            logger.debug(f"Contract specs cache invalidated for {base_symbol}")
+            return
+        if "-" in symbol:
+            self._dynamic_specs.pop(symbol, None)
+            self._dynamic_specs_ts.pop(symbol, None)
+            logger.debug(f"Contract specs cache invalidated for {symbol}")
+            return
+        for key in [k for k in self._dynamic_specs if k.split("-")[0] == symbol]:
+            self._dynamic_specs.pop(key, None)
+            self._dynamic_specs_ts.pop(key, None)
+        logger.debug(f"Contract specs cache invalidated for {symbol} (all instIds)")
 
     def set_circuit_breaker_state(self, triggered: bool, reason: str = ""):
         """Set the global circuit breaker state. When triggered, all non-close decisions are rejected."""

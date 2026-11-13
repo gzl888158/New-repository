@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-13T20:45:13",
+  "generated_at": "2026-11-13T21:11:25",
   "func_soft_limit": 150,
   "file_count": 417,
-  "total_loc": 223955,
+  "total_loc": 223990,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -173,7 +173,7 @@
     "decision/confidence_calibrator.py": 464,
     "decision/decision_coordinator.py": 1425,
     "decision/decision_quality_evaluator.py": 6,
-    "decision/decision_validator.py": 808,
+    "decision/decision_validator.py": 843,
     "decision/ensemble_decision_maker.py": 662,
     "decision/intelligent_decision_engine.py": 1451,
     "decision/ml_decision_engine.py": 1968,

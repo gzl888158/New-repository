@@ -129,3 +129,62 @@
 - 未改动交易逻辑、仓位、风控参数；仅新增 `scripts/ops/` 下两个脚本（不进入复杂度冻结统计目录）。
 - 风险：看门狗只覆盖"整栈消失"，不覆盖"进程在但策略空转"；限频会牺牲极端场景下的第 4 次拉起，
   届时停在 `rate_limited` 并留证，需人工介入。
+
+---
+
+## 八、本轮追加（11:12–11:18）：PnL 口径核对 + illegal transition 根因
+
+### 8.1 `illegal transition rejected -> filled`（已定位并修复）
+
+**证据链（trace `evt-mwee4355-00001`，XRP-USDT-SWAP 兜底减仓单）**
+
+| 时间 | 事件 |
+|---|---|
+| 11:01:16.703 | `create INIT`（订单创建） |
+| 11:01:17.572 | `init residue -> rejected`（**创建后 0.87s 被判残留**） |
+| 11:01:24.323 | 状态 validation → executing |
+| 11:01:32.586 | `Order executed: 4094865173969080320, short XRP @ 1.0188`（提交成功） |
+| 11:01:32.590 | `illegal transition: rejected -> pending` |
+| 11:01:43.371 | `Order filled @ 1.0189`，随后 `illegal transition: rejected -> filled` |
+| 11:01:43.368 | `update_trade_record: trade_id=4094865173969080320 not found` |
+| 11:01:43.369 | `Position closed (no open record)` |
+
+**根因**：`OrderPatrolService` 把"无 exchange_order_id 的 INIT 订单"一律判为重启残留并置 REJECTED，
+**没有校验订单年龄**，因此在途订单（校验+发单耗时 16s）被提前判死；随后真实成交无法落库。
+
+**修复**（`execution/order_persistence.py`，提交 `20dd999`）：
+1. 残留判定增加 **300s 年龄门槛**，在途订单不再被误判；
+2. 允许 `REJECTED -> FILLED`（交易所成交为准），作为历史残留订单的兜底纠正。
+
+**验证**：重启后 70s 观察窗内 `illegal transition = 0`、`init residue = 0`、`no open record = 0`；
+相关单测 43 passed；全量回归 **5312 passed**；复杂度门禁 PASS（223056/223060）。
+
+### 8.2 PnL 对账缺口 -18.69（口径已核对，结论：账本本身不可信）
+
+**口径定义**（`data/sqlite_storage.py` L183-185）：`slippage_spread` 是**残差**，
+= 交易所总盈亏 − DB 已实现 − 外部资金流 − 资金费；OKX 无滑点/点差独立账单，残差无法再细分。
+
+**最新实测（11:06:25 落库）**
+
+| 字段 | 数值 |
+|---|---|
+| `okx_equity` / `okx_total_pnl` | 101.3754 / **-12.7783** |
+| `db_realized_pnl` | **+6.2867** |
+| `external_flow` / `funding_fee` | -0.3858 / +0.0061 |
+| `discrepancy` = `slippage_spread` | **-19.0650 / -19.0711** |
+
+**结论**：不是"滑点过大"，而是**本地账本高估收益约 19 USDT**（交易所口径亏 12.78，本地记盈 6.29）。三个成因：
+
+1. **成交未落库**：今日 `init residue` 误判 9 条、`no open record` 2 条、`trade_id not found` 2 条 → 亏损/盈利直接丢失（已由 8.1 修复，止住新增）。
+2. **口径不同**：`okx_total_pnl` 含浮动盈亏与手续费，`db_realized` 只统计已平仓记录，不能直接相减；
+   需按"已实现 + 资金费 + 手续费"分别对账。
+3. **历史方向性异常**：11-12 16:34 残差为 **+34.09**，与今日 -19.07 方向相反，说明该时段存在重复记账或错记，
+   账本不能只做增量修补。
+
+**建议处置（P1，下一步执行）**：新增一次性对账脚本，拉 `/api/v5/account/bills`（trade/funding/transfer）
+重建 `trade_records` 与已实现盈亏，再与 `pnl_reconciliation` 对齐；重建前先备份 `data/trading.db`。
+
+### 8.3 本轮其它发现
+
+- `MiniBacktester add_trade error: 'timestamp' is an invalid keyword argument`（今日 3 条）：影子回测写库参数名错误，静默失败，P2。
+- `update_trade_record: trade_id not found`（今日 2 条）：与 8.1 同源，修复后应消失，需持续观察。

@@ -231,3 +231,44 @@
 - 计划任务 `OKXQT_ExternalWatchdog` 11:25:00 自动运行 `LastResult=0`，看门狗持续生效。
 - 风险：`pnl_rebuild --apply` 属历史数据改写，建议在低峰执行并保留备份；
   若存在"同一成交被本地以其他 id 记录"的极端情形，仍可能重复计账，故保留二次去重与可回滚 trace_id。
+
+---
+
+## 十、账本重建执行结果（11:28，已授权执行）
+
+### 10.1 执行记录
+
+| 项 | 结果 |
+|---|---|
+| 命令 | `pnl_rebuild.py --days 30 --apply` |
+| 备份 | `data/backups/trading_20261113_112815.db` |
+| 补录 | **66 行**（trace_id=`pnl_rebuild`，可一条 SQL 回滚） |
+| 幂等复核 | 再跑 dry-run → `MISSING 0 rows` |
+| 行数变化 | 780 → **846**（MERL 由 0 → 20 条） |
+| `trade_records` 已实现合计 | -31.96 → **-7.3713** |
+| 引擎状态 | 写入期间 health 持续 ok（11:28:28，心跳 8s） |
+
+### 10.2 关键发现：对账器读的不是 trade_records
+
+重建后 `pnl_reconciliation` 的 `db_realized_pnl` **仍是 6.2867 未变**。查证 `data/sqlite_storage.py`
+`get_authoritative_realized_pnl()` 后确认：对账器用的是 **TradeJournal `trades` 表**（按 symbol/direction/entry
+聚类、取最大 quantity 行），不是 `trade_records`。
+
+**三套口径现状**
+
+| 来源 | 数值 | 说明 |
+|---|---|---|
+| 交易所权益差（initial 114.15 → 101.13） | **-13.03** | 含已实现+浮盈+手续费+资金费 |
+| TradeJournal `trades`（163 条，10-14 起） | **+19.183** | 对账器聚类后取 +6.2867 |
+| `trade_records`（重建后） | **-7.3713** | 本次补录后已明显收敛 |
+
+结论：**两个本地账本互相矛盾且都偏离交易所**，Journal 高估约 32 USDT。当前"缺口 -19"主要来自
+Journal，而非 `trade_records`。下一步应统一到单一权威源（建议以 `trade_records`+账单为准，
+Journal 改为同源派生），而不是继续各自修补。
+
+### 10.3 本轮风险与待办
+
+- 风险：本次补录只修正 `trade_records`，**对账告警数值不会立刻改善**，避免误判为"修复无效"。
+- 待办 P1：Journal 侧重建或对账口径切换（需决定唯一权威源）；
+- 待办 P1：账单分页只取到近 7 天（200 条），全周期核对需扩大分页上限；
+- 待办 P2：告警密钥仍为空（`ENV_HAS_CHANNEL=False`）。

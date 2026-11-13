@@ -7,6 +7,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-13 11:30 | 账本补录 66 行完成（备份+可回滚+幂等）；发现对账器读 Journal 而非 trade_records，三套口径互相矛盾 | `pnl_rebuild --apply`；核实 `get_authoritative_realized_pnl` 数据源 | P1（Journal 口径待统一） |
 | 2026-11-13 11:27 | 交付账本重建脚本（dry-run 发现 30 天缺 66 条、+24.59，MERL 全缺）；修复影子回测长期收不到成交；告警密钥仍缺凭据 | 新增 `scripts/ops/pnl_rebuild.py`；`_order_tracking` 改用 dataclass TradeRecord；重启验证 | P1（待 `--apply` 与密钥） |
 | 2026-11-13 11:18 | 定位并修复订单状态机误杀在途订单；PnL 缺口口径核对完毕（账本高估约 19 USDT） | `order_persistence` 残留判定加 300s 门槛 + 允许 REJECTED→FILLED；重启验证 0 复现 | P1（账本重建待办） |
 | 2026-11-13 11:08 | 上线栈外看门狗（计划任务 2 分钟）与告警外发通道；引擎侧 webhook 已端到端验证，等待填入通道密钥 | 新增 `scripts/ops/external_watchdog.py`、`alert_push.py`，注册 `OKXQT_ExternalWatchdog` | P1（残留：无外发密钥） |
@@ -149,3 +150,15 @@
   重启 `READY 11s`、health ok（11:26:28）；看门狗 11:25:00 自动运行 `LastResult=0`。
 - **告警密钥**：仍为空（`ENV_HAS_CHANNEL=False`），outbox 已留 2 条；链路已验证，等凭据填入。
 - **影响范围**：新增 1 个 scripts/ops 脚本 + `_order_tracking` 导入与两处构造；不回滚。
+
+## 2026-11-13 11:28–11:30 — P1 账本重建执行（用户确认后）
+
+- **动作**：`pnl_rebuild.py --days 30 --apply`，先备份 `data/backups/trading_20261113_112815.db`，
+  补录 66 行（`trace_id=pnl_rebuild`，可单条 SQL 回滚），再跑 dry-run 复核 `MISSING 0`（幂等）。
+- **结果**：`trade_records` 780→846 行，MERL 0→20 条，已实现合计 -31.96→**-7.3713**；写入期间 health 持续 ok。
+- **关键发现**：重建后 `pnl_reconciliation.db_realized_pnl` 仍为 6.2867 不变 → 对账器读的是
+  `get_authoritative_realized_pnl()`（TradeJournal `trades` 表），不是 `trade_records`。
+  三套口径：交易所权益差 **-13.03**、Journal `trades` **+19.183**（聚类后 +6.287）、`trade_records` **-7.3713**。
+  结论：缺口主因在 Journal，两个本地账本互相矛盾，需统一到单一权威源。
+- **未处置**：Journal 重建/口径切换（需定权威源）；账单分页仅覆盖近 7 天 200 条；告警密钥仍为空。
+- **影响范围**：仅 `trade_records` 历史补录，未改代码与交易参数；可回滚。

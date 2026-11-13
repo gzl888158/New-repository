@@ -7,6 +7,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-13 12:10 | 对账加时间窗：按对账链起点汇总已实现，残差由 -19.33 收敛至约 -5.1 | `get_db_realized_pnl(since=)` + `get_first_reconciliation_ts()`；对账器改窗口取数 | P2（残差拆解待办） |
 | 2026-11-13 11:37 | 对账权威源切换到 trade_records（含月度分片）；换源后权威值 -20.92，暴露"基线与账本区间不对齐"真因 | 改 `get_authoritative_realized_pnl`；补 3 个单测；全量回归 5311 passed；重启验证 | P1（需补 initial_capital_at） |
 | 2026-11-13 11:30 | 账本补录 66 行完成（备份+可回滚+幂等）；发现对账器读 Journal 而非 trade_records，三套口径互相矛盾 | `pnl_rebuild --apply`；核实 `get_authoritative_realized_pnl` 数据源 | P1（Journal 口径待统一） |
 | 2026-11-13 11:27 | 交付账本重建脚本（dry-run 发现 30 天缺 66 条、+24.59，MERL 全缺）；修复影子回测长期收不到成交；告警密钥仍缺凭据 | 新增 `scripts/ops/pnl_rebuild.py`；`_order_tracking` 改用 dataclass TradeRecord；重启验证 | P1（待 `--apply` 与密钥） |
@@ -176,3 +177,14 @@
   结论由"账本错账"修正为"记账区间问题"。
 - **未处置**：补 `initial_capital_at` 并按同窗口汇总；确认 7–9 月分片是否属上一资金周期；告警密钥仍空。
 - **影响范围**：`data/sqlite_storage.py` 一个方法 + 单测；不改交易逻辑；可回滚（git revert）。
+
+## 2026-11-13 11:55–12:10 — P1 对账时间窗对齐（用户确认后）
+
+- **方案**：以"对账链最早一条记录时间"作为 `initial_capital` 建立时刻的近似，`get_db_realized_pnl`
+  增加 `since` 参数按 `close_time` 过滤，热表与月度分片统一生效；不做 DB schema 变更。
+- **验证**：起点 2026-09-07 14:24:09，窗口内已实现 **-7.9791**（全历史 -20.9173）；交易所权益差 -13.04；
+  残差由 -19.33 收敛至约 **-5.1**。相关单测 31 passed；全量回归 5311 passed；门禁 PASS(223050/223060)；
+  重启 READY 10s、health ok（12:08:06）。
+- **待复核**：11:39:38 对账行仍为旧口径（db -20.9173、残差 +7.84），下一周期（约 12:15）应转为新口径。
+- **影响范围**：`data/sqlite_storage.py`（新增 since 过滤与取起点方法）、`risk/pnl_reconciler.py`（取数改窗口）；
+  不改交易逻辑与阈值；可回滚。

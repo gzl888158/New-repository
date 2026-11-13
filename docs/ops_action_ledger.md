@@ -7,6 +7,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-13 11:37 | 对账权威源切换到 trade_records（含月度分片）；换源后权威值 -20.92，暴露"基线与账本区间不对齐"真因 | 改 `get_authoritative_realized_pnl`；补 3 个单测；全量回归 5311 passed；重启验证 | P1（需补 initial_capital_at） |
 | 2026-11-13 11:30 | 账本补录 66 行完成（备份+可回滚+幂等）；发现对账器读 Journal 而非 trade_records，三套口径互相矛盾 | `pnl_rebuild --apply`；核实 `get_authoritative_realized_pnl` 数据源 | P1（Journal 口径待统一） |
 | 2026-11-13 11:27 | 交付账本重建脚本（dry-run 发现 30 天缺 66 条、+24.59，MERL 全缺）；修复影子回测长期收不到成交；告警密钥仍缺凭据 | 新增 `scripts/ops/pnl_rebuild.py`；`_order_tracking` 改用 dataclass TradeRecord；重启验证 | P1（待 `--apply` 与密钥） |
 | 2026-11-13 11:18 | 定位并修复订单状态机误杀在途订单；PnL 缺口口径核对完毕（账本高估约 19 USDT） | `order_persistence` 残留判定加 300s 门槛 + 允许 REJECTED→FILLED；重启验证 0 复现 | P1（账本重建待办） |
@@ -162,3 +163,16 @@
   结论：缺口主因在 Journal，两个本地账本互相矛盾，需统一到单一权威源。
 - **未处置**：Journal 重建/口径切换（需定权威源）；账单分页仅覆盖近 7 天 200 条；告警密钥仍为空。
 - **影响范围**：仅 `trade_records` 历史补录，未改代码与交易参数；可回滚。
+
+## 2026-11-13 11:31–11:37 — P1 统一对账权威源（方案 a，用户确认）
+
+- **方案**：对账以 `trade_records`（热表+月度分片，closed）为准，Journal 降级为策略归因专用；
+  理由：账单可复核、补录可回滚，而 Journal 聚类值实测与交易所背离 +32 USDT。
+- **改动**：`get_authoritative_realized_pnl()` 直接返回 `get_db_realized_pnl()`，文件净减 24 行；
+  同步更新 3 个单测为新契约（closed-only、Journal 重复不再影响、策略归因仍去重）。
+- **验证**：相关单测 62 passed；全量回归 5311 passed；门禁 PASS(223036/223060)；重启 READY 11s、health ok。
+- **换源后新发现**：权威值 -20.9173（热表 -7.358 + 分片 -13.56），交易所权益差 -13.04，
+  差异来自**统计区间不对齐**——对账器 `initial_capital=114.15` 无起始时间，而 risk 基线已重锚 101.166。
+  结论由"账本错账"修正为"记账区间问题"。
+- **未处置**：补 `initial_capital_at` 并按同窗口汇总；确认 7–9 月分片是否属上一资金周期；告警密钥仍空。
+- **影响范围**：`data/sqlite_storage.py` 一个方法 + 单测；不改交易逻辑；可回滚（git revert）。

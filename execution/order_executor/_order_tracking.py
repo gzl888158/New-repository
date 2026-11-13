@@ -9,7 +9,7 @@ from typing import Any, Dict
 from loguru import logger
 
 from kernel.direction_unifier import DirectionUnifier
-from kernel.mini_backtester import get_mini_backtester
+from kernel.mini_backtester import get_mini_backtester, TradeRecord as MiniTradeRecord
 from kernel.unified_layer import EventType
 from data.sqlite_storage import TradeRecord
 from execution.order_lifecycle_manager import OrderPhase, OrderStatus
@@ -701,7 +701,7 @@ class OrderTrackingMixin:
                                     try:
                                         mb = get_mini_backtester()
                                         strategy_id = f"{strategy_name}:{symbol_order}"
-                                        trade_rec = TradeRecord(
+                                        trade_rec = MiniTradeRecord(
                                             timestamp=datetime.now(),
                                             symbol=symbol_order,
                                             side=direction,
@@ -758,7 +758,7 @@ class OrderTrackingMixin:
                                     try:
                                         mb = get_mini_backtester()
                                         strategy_id = f"{strategy_name}:{symbol_order}"
-                                        trade_rec = TradeRecord(
+                                        trade_rec = MiniTradeRecord(
                                             timestamp=datetime.now(),
                                             symbol=symbol_order,
                                             side=direction,

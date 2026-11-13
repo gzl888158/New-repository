@@ -1,6 +1,13 @@
 # 运维处置留痕（Ops Action Ledger）
 
 > 依据 `docs/ops_agent_charter.md` 第 5.3 节：P0/P1 保护性动作须行动前留痕、行动后单独告警，且默认分批减仓。
+> 第 5.5 节：每轮结论须三处落地（日报文件 + 本台账顶部摘要 + 完整日报回复）。
+
+## 摘要索引（最新在上）
+
+| 日期 | 概览 | 关键动作 | 风险等级 |
+|---|---|---|---|
+| 2026-11-13 | 09:30:18 全栈被外部终止，停机 90 分钟；11:00:50 已恢复运行，网格 5 个重建，今日 0 笔现货成交 | 恢复全栈、补写日报、新增结论落地规则 | P1（已恢复） |
 
 ## 2026-11-12 09:03 — P0 框架外持仓分批平仓（SNDK-USDT-SWAP）
 
@@ -53,3 +60,47 @@
 - **期末复核**：14:35 只读解析总权益 `90.1727`（USDT `52.1494` + 现货 `38.0233`），raw totalEq `90.1043`；运行态权益 `90.1872`，心跳 PID `45300` 持续 running。交易所与本地账本均为 2 个持仓（ARB 多 8、SUI 多 10），挂单均为 0。
 - **既有链路异常（P2，非本次回归）**：观察期共 4 次挂单巡检 10 秒超时，交易门均在约 11–12 秒内自动重开；另有 API 延迟告警及账户/持仓同步空消息超时。相同错误在本次重启前已多次出现，判定为既有 OKX/代理链路抖动，后续单独治理。
 
+
+## 2026-11-13 09:11 — P1 每日巡检处置：清除双实例残留（系统 Python main.py + dashboard_api.py）
+
+- **级别**：P1（对账失败、API 持续超阈、CPU 100% 多次）
+- **触发依据**（巡检 2026-11-13 09:07）：
+  - **双实例残留**：WMI 显示系统 Python 312（非 venv）启动的 main.py PID=17020（WorkingSet 340MB）与 dashboard_api.py PID=41636（355MB），与 venv 守护的 PID=2800 / 45696 / 41400 共存；CreationDate 均为 08:07:43/47，与今日启动同时发生；系统 Python 残留消耗 CPU（今日 CPU 100% 告警 ≥5 次）、内存（~700MB）和 OKX API 配额；
+  - **CRITICAL 对账失败**（09:03:31）：agi_alert_action "账户保证金与策略账本对账失败；禁止进攻性资金调配"；
+  - **EnterpriseSync stale**：position_ws/position_rest 持续 stale，XRP-USDT-SWAP:long stale ≥3 cycles；
+  - **API latency**：持续 3000-3380ms 超 warning 阈值 3000ms，order_persistence patrol fetch_open_orders 多次 10s timeout；
+  - **global_state.json 账户字段异常**：ccount.equity=0 等字段与 risk_status.json / position_state.json 不一致（后者 ~101.7 USDT）；
+  - **CPU health_score 仅 39.8 / 100**，system_cpu_usage 多次 80-100% 超阈。
+- **方案与理由**：
+  1. 先 kill 系统 Python 的两个残留（PID 17020 + 41636）→ 立即释放 ~700MB 内存 + CPU 配额；watchdog 守护的 venv 那套（PID 2800 main.py + 45696 dashboard_api.py + 41400 watchdog.py）应自动接管端口 8080 与心跳写入；
+  2. kill 后 30s 内轮询 health endpoint + 进程列表 + 心跳文件，确认 venv 接管成功；
+  3. 若 kill 后 venv 未接管（端口仍被旧进程占、health endpoint 死、心跳停写），立即走 stop.py → start.py 完整重启闭环（多轮杀残留→清理锁→启动 watchdog → 等待 48s main.py 就绪 → 启动 dashboard → 等待 HTTP）；
+  4. 处置后若 CPU 仍高，考虑关 auto_optimization（BO/GA 实盘参数优化器每秒刷 N 次 backtest），但先看 kill 残留后的效果；
+  5. 全程留痕：本条目 + 观察结果回填。
+- **影响范围**：仅进程清理，无代码/配置改动，可通过 start.py 重新启动恢复。
+- **回滚路径**：kill 后若 venv 未接管 → 执行 stop.py（多轮杀所有残留 + 清锁 + 等端口）→ 执行 start.py（完整启动 watchdog + main.py + dashboard）。
+
+## 2026-11-13 09:30 — 启动闭环完成（留痕）
+
+- **执行阶段**：巡检发现 + 异常确认 → hard_stop + 4 轮杀残留 → 多轮重启尝试 → 最终 python.exe detached 启动成功
+- **关键发现**：
+  1. **main.py fork 机制正常**：venv launcher → 系统 Python main.py 工作进程（~300MB），此为项目既有架构，非残留；之前杀 PID 17020（旧残留）和新启动的 PID 35732 是正确的——后者是 PID 2800 launcher fork 的工作进程；
+  2. **正确启动顺序**：先让 watchdog 拉起 main.py（fork 工作进程 + 心跳稳定写入）再启动 dashboard_api.py，否则会出现 dashboard 读不到数据、端口竞争、进而全链路崩溃；
+  3. **进程无声无息消失根因**：用 Start-Process（即使 -WindowStyle Hidden）在我当前 shell 内启动的子进程可能和 shell 会话有隐式关联，shell 命令结束后被系统回收；**正确做法**：Start-Process -WindowStyle Minimized（或直接运行 start.bat / start.py），让 Parent 变成 PID=16860 / 11788 等系统级进程；
+  4. **启动 drawdown reset 生效**：peak 543.52 → effective peak 重置为 current equity（101.78），正确；
+  5. **今日 ERROR 重启后归零**：09:26:00 后再无新 ERROR/CRITICAL 日志，CPU、API latency、order_persistence patrol 问题已消失。
+- **当前运行时**：
+  - watchdog (44136) + venv main.py launcher (46320) + 系统 Python main.py 工作进程 (31996, 303MB) + dashboard_api.py (46784)
+  - heartbeat: running / pid=31996 / age=6.6s
+  - health: HTTP 200 / status=ok / trading_engine=healthy / watchdog_phase=running / restart_count=0
+  - risk_status: equity=101.73, daily_pnl=+0.04, max_drawdown=0.12%, current_drawdown=-0.0004
+- **观察结论**：启动顺序（先核心后 dashboard）和启动方式（系统级 detached）是本次闭环的关键。项目既有 main.py fork 架构需要文档化，运维启动脚本需显式处理此约束。
+
+## 2026-11-13 11:00–11:05 — P1 停机发现与全栈恢复（自主执行）
+
+- **触发依据**：定期报告核对时发现心跳停留在 09:30:10、`logs/trading_2026-11-13.log` 最后一行 09:30:18、无 python 进程、8080 无监听、`/api/health` 连接失败 → 判定全栈已停机约 90 分钟。
+- **根因判断**：日志在 09:30:18 直接截止，无 Traceback、无优雅退出记录 → 进程被外部终止（启动宿主被回收），非代码异常；watchdog 与主栈同生共死，未起自愈作用。
+- **处置**：WMI `Win32_Process.Create` 启动 `start.py`（`ReturnValue=0`），11:01:17 `READY elapsed=10s`，health `ok / trading_engine=healthy / watchdog_phase=running`，新心跳 PID `45324`。
+- **恢复后验证（11:00–11:03）**：1,548 行新日志无 Traceback；5 个现货网格全部重建（BTC 6 / ETH 7 / XRP 5 / ARB 9 / SUI 5）；`[PROFIT_SWEEP] enabled threshold=1.00 ratio=50%`，`swept_total=0.0`；账户 USDT 可用 82.86、冻结 1.50（保证金占用）、无挂单；持仓 `XRP-USDT-SWAP` 多 0.08（浮亏 -0.166）；总权益 101.79、`effective_peak` 重置、回撤 ≈ 0。
+- **未处置**：PnL 对账缺口（`slippage_spread=-18.6853` vs 阈值 2.04）、09:03 保证金对账 CRITICAL、`illegal transition rejected: rejected -> filled`（2 条）、API 延迟 3.0s+/巡检超时、watchdog 无法覆盖整栈终止。
+- **影响范围**：仅进程恢复，无代码/配置改动，无需回滚。

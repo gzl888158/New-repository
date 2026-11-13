@@ -1,11 +1,9 @@
-"""get_authoritative_realized_pnl 去重口径回归测试。
+"""对账权威源回归测试（2026-11-13 统一到 trade_records）。
 
-背景（2026-10-19）：TradeJournal 对同一逻辑仓位会分步/多套 trade_id 重复写入
-（网格加仓逐步放大 quantity，每步记一次累计 pnl）。直接 SUM(pnl_usdt) 会成倍高估
-已实现盈亏（实测 16.69 vs 账户实际 3.38），制造对账缺口。
-
-修复：按 (symbol, direction, entry_time) 聚类，仅取 quantity 最大（最终快照）那一行求和。
-本测试用内存库复现重复簇，验证去重后的口径等于真实口径。
+历史：原实现取 TradeJournal `trades` 聚类值，实测 163 条合计 +19.183、聚类后 +6.287，
+与交易所权益差 -13.03 严重背离；按账单重建后的 trade_records 为 -7.3713，明显收敛。
+现约定：`trade_records` 为对账唯一权威源（可回滚、可用交易所账单复核），
+Journal 仅用于策略归因（见末尾用例）。
 """
 
 from sqlalchemy import text
@@ -26,7 +24,19 @@ def _ensure_trades_table(engine):
         ))
 
 
-def _insert(engine, rows):
+def _insert_records(engine, rows):
+    with engine.begin() as conn:
+        for r in rows:
+            conn.execute(
+                text("INSERT INTO trade_records "
+                     "(id, symbol, strategy_name, side, quantity, pnl, status, close_time) "
+                     "VALUES (:id, :sym, :strat, :side, :qty, :pnl, :status, :ct)"),
+                {"id": r[0], "sym": r[1], "strat": r[2], "side": r[3],
+                 "qty": r[4], "pnl": r[5], "status": r[6], "ct": r[7]},
+            )
+
+
+def _insert_journal(engine, rows):
     with engine.begin() as conn:
         for r in rows:
             conn.execute(
@@ -38,47 +48,34 @@ def _insert(engine, rows):
             )
 
 
-def test_duplicate_snapshots_deduped():
-    """同一 entry_time 的重复累计快照，只计 qty 最大行，不重复求和。"""
+def test_authoritative_uses_trade_records_closed_only():
+    """权威口径 = trade_records 中 closed 记录的 pnl 合计，未平仓不计。"""
+    st = _make_storage()
+    _insert_records(st._engine, [
+        ("r1", "XRP-USDT-SWAP", "grid", "long", 1.0, 2.0, "closed", "2026-11-13 10:00:00"),
+        ("r2", "ARB-USDT-SWAP", "grid", "long", 1.0, -0.5, "closed", "2026-11-13 10:05:00"),
+        ("r3", "SUI-USDT-SWAP", "grid", "long", 1.0, 9.0, "open", None),
+    ])
+    assert round(st.get_authoritative_realized_pnl(), 4) == 1.5
+
+
+def test_journal_duplicates_do_not_affect_reconciliation():
+    """Journal 的重复累计快照不再参与对账，即使存在也不影响权威值。"""
     st = _make_storage()
     _ensure_trades_table(st._engine)
-    # 复现 XRP 10-16 簇：qty 递增、pnl 累计，总量被重复计入
-    _insert(st._engine, [
+    _insert_journal(st._engine, [
         ("a1", "XRP-USDT-SWAP", "grid", "short", 14.8, 0.338, "2026-10-16T19:42:22", "2026-10-16T20:00:00"),
         ("a2", "XRP-USDT-SWAP", "grid", "short", 28.4, 0.675, "2026-10-16T19:42:22", "2026-10-16T20:00:00"),
         ("a3", "XRP-USDT-SWAP", "grid", "short", 94.8, 2.165, "2026-10-16T19:42:22", "2026-10-16T20:00:00"),
     ])
-    # 原始 SUM=3.178，去重后应取 qty=94.8 那一行 = 2.165
-    assert st.get_authoritative_realized_pnl() == 2.165
-
-
-def test_distinct_entry_times_all_counted():
-    """不同 entry_time 的独立成交应全部计入。"""
-    st = _make_storage()
-    _ensure_trades_table(st._engine)
-    _insert(st._engine, [
-        ("b1", "ARB-USDT-SWAP", "grid", "long", 383.0, -1.5237, "2026-10-18T21:34:17", "2026-10-18T21:40:00"),
-        ("b2", "ARB-USDT-SWAP", "grid", "long", 413.2, 1.1820, "2026-10-19T03:56:35", "2026-10-19T04:10:00"),
-    ])
-    assert round(st.get_authoritative_realized_pnl(), 4) == round(-1.5237 + 1.1820, 4)
-
-
-def test_same_entry_time_different_symbol_kept_separate():
-    """同 entry_time 但不同 symbol/direction 属不同逻辑仓位，各自计数。"""
-    st = _make_storage()
-    _ensure_trades_table(st._engine)
-    _insert(st._engine, [
-        ("c1", "ETH-USDT-SWAP", "grid", "short", 0.0336, 1.12, "2026-10-18T21:14:53", "2026-10-18T21:20:00"),
-        ("c2", "XRP-USDT-SWAP", "grid", "short", 5.6, 0.10, "2026-10-18T21:14:53", "2026-10-18T21:20:00"),
-    ])
-    assert round(st.get_authoritative_realized_pnl(), 4) == round(1.12 + 0.10, 4)
+    assert st.get_authoritative_realized_pnl() == 0.0
 
 
 def test_recent_strategy_pnl_also_deduped():
-    """策略级权威口径同样去重（capital_efficiency 依赖）。"""
+    """策略级归因仍用 Journal 口径并去重（capital_efficiency 依赖）。"""
     st = _make_storage()
     _ensure_trades_table(st._engine)
-    _insert(st._engine, [
+    _insert_journal(st._engine, [
         ("d1", "XRP-USDT-SWAP", "grid", "short", 14.8, 0.338, "2026-10-16T19:42:22", "2999-01-01T00:00:00"),
         ("d2", "XRP-USDT-SWAP", "grid", "short", 94.8, 2.165, "2026-10-16T19:42:22", "2999-01-01T00:00:00"),
     ])

@@ -1226,40 +1226,20 @@ class SQLiteStorage:
         return total
 
     def get_authoritative_realized_pnl(self) -> float:
-        """以 TradeJournal 权威账本 `trades` 表为准的已实现盈亏（USDT 净额）。
+        """以持仓账本 `trade_records` 为准的已实现盈亏（USDT 净额）。
 
-        口径差异：`get_db_realized_pnl` 汇总 trade_records（持仓账本）的 pnl，
-        但 trade_records 长期被 ghost_close 记录污染（约 93% closed 记录 pnl=NULL/0），
-        导致 realized pnl 被严重低估。`trades.pnl_usdt` 是 journal 在真实平仓时写入的
-        权威净额（含手续费/滑点/资金费），是 PnL 对账更准确的基准。
-        当 trades 为空时回退到 trade_records 口径，避免首次运行对账得到 0。
-
-        去重（2026-10-19）：同一逻辑仓位被 journal 多套 trade_id 分步/重复写入（网格加仓
-        逐步放大 quantity，每步记一次累计 pnl），直接 SUM 会成倍高估（实测 16.69 vs 实际
-        3.38）。故按 (symbol, direction, entry_time) 聚类，仅取 quantity 最大（最终快照）的
-        那一行求和，去重后 3.77 ≈ 账户实际，消除对账缺口。
+        2026-11-13 统一权威源：原实现取 TradeJournal `trades` 聚类值，实测 163 条合计
+        +19.183、聚类后 +6.287，与交易所权益差 -13.03 严重背离；按账单重建后的
+        trade_records 为 -7.3713，明显收敛。故改以 trade_records 为准（可回滚、可复核），
+        Journal 仅用于策略归因，不再作为对账基准。
         """
-        try:
-            with self._engine.connect() as conn:
-                val = conn.execute(text(
-                    "SELECT COALESCE(SUM(pnl_usdt), 0) FROM trades t WHERE t.rowid = ("
-                    "SELECT rowid FROM trades t2 WHERE t2.symbol = t.symbol "
-                    "AND t2.direction = t.direction AND t2.entry_time = t.entry_time "
-                    "ORDER BY t2.quantity DESC LIMIT 1)"
-                )).scalar()
-                authoritative = safe_float(val)
-            if authoritative != 0.0:
-                return authoritative
-        except Exception as e:
-            logger.warning(f"get_authoritative_realized_pnl fallback to trade_records: {e}")
         return self.get_db_realized_pnl()
 
     def get_recent_strategy_pnl_authoritative(self, hours: int = 24) -> Dict[str, float]:
         """按策略汇总最近 N 小时的权威已实现盈亏（trades.pnl_usdt 口径）。
 
-        与 get_authoritative_realized_pnl 一致，以 TradeJournal `trades` 表为准，
-        避免用 trade_records.pnl（长期被 ghost_close 污染 pnl=NULL/0 导致低估）
-        计算 capital_efficiency 时口径失真。当 trades 表无窗口内数据时返回空 dict，
+        仅用于策略归因（对账基准已统一到 trade_records），避免用 trade_records.pnl
+        计算 capital_efficiency 时丢失策略维度。当 trades 表无窗口内数据时返回空 dict，
         交由调用方回退到 trade_records 口径。
         """
         cutoff = (datetime.now() - timedelta(hours=hours)).isoformat()

@@ -401,8 +401,8 @@ class PnLReconciler:
     async def _reconcile_account_pnl(self) -> Dict[str, Any]:
         """对账账户总盈亏：DB 累计已实现 pnl vs OKX 权益变化。discrepancy 拆未实现盈亏与未归因残差并持久化。"""
         try:
-            # 权威已实现 pnl：trade_records 的 pnl 长期被 ghost_close 污染，以 TradeJournal 为准
-            db_total_pnl = self.sqlite_storage.get_authoritative_realized_pnl()
+            # 权威已实现 pnl：trade_records（热表+分片），按对账链起点窗口汇总
+            db_total_pnl = self.sqlite_storage.get_authoritative_realized_pnl(since=self.sqlite_storage.get_first_reconciliation_ts())
 
             # OKX账户权益 - 动态基准 = 实际总盈亏（含未实现）
             account = await asyncio.to_thread(self.okx_client.get_account_info)

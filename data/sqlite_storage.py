@@ -1210,30 +1210,44 @@ class SQLiteStorage:
     def _iter_trade_shards(self, conn) -> List[str]:
         return self._trade_router.iter_shards(conn)
 
-    def get_db_realized_pnl(self) -> float:
-        """跨「热表 + 全部月份分片」汇总已实现盈亏（closed 且 pnl 非空）。"""
+    def get_db_realized_pnl(self, since: str = None) -> float:
+        """跨「热表 + 全部月份分片」汇总已实现盈亏（closed 且 pnl 非空）。
+
+        since：ISO 时间字符串；给定时只统计 close_time >= since 的记录，
+        用于与对账基准（initial_capital 建立时刻）对齐，避免跨资金周期累加。
+        """
         total = 0.0
+        cond = "status='closed' AND pnl IS NOT NULL" + (" AND close_time >= :since" if since else "")
         try:
             with self._engine.connect() as conn:
                 for shard in self._iter_trade_shards(conn):
-                    val = conn.execute(text(
-                        f"SELECT COALESCE(SUM(pnl), 0) FROM {shard} "
-                        f"WHERE status='closed' AND pnl IS NOT NULL"
-                    )).scalar()
+                    val = conn.execute(
+                        text(f"SELECT COALESCE(SUM(pnl), 0) FROM {shard} WHERE {cond}"),
+                        {"since": since} if since else {},
+                    ).scalar()
                     total += safe_float(val)
         except Exception as e:
             logger.error(f"get_db_realized_pnl failed: {e}")
         return total
 
-    def get_authoritative_realized_pnl(self) -> float:
+    def get_first_reconciliation_ts(self):
+        """对账链起点（最早一条对账记录时间），作为 initial_capital 的建立时刻近似。"""
+        try:
+            with self._engine.connect() as conn:
+                return conn.execute(text("SELECT MIN(timestamp) FROM pnl_reconciliation")).scalar()
+        except Exception as e:
+            logger.warning(f"get_first_reconciliation_ts failed: {e}")
+            return None
+
+    def get_authoritative_realized_pnl(self, since: str = None) -> float:
         """以持仓账本 `trade_records` 为准的已实现盈亏（USDT 净额）。
 
         2026-11-13 统一权威源：原实现取 TradeJournal `trades` 聚类值，实测 163 条合计
         +19.183、聚类后 +6.287，与交易所权益差 -13.03 严重背离；按账单重建后的
         trade_records 为 -7.3713，明显收敛。故改以 trade_records 为准（可回滚、可复核），
-        Journal 仅用于策略归因，不再作为对账基准。
+        Journal 仅用于策略归因，不再作为对账基准。since 见 get_db_realized_pnl。
         """
-        return self.get_db_realized_pnl()
+        return self.get_db_realized_pnl(since)
 
     def get_recent_strategy_pnl_authoritative(self, hours: int = 24) -> Dict[str, float]:
         """按策略汇总最近 N 小时的权威已实现盈亏（trades.pnl_usdt 口径）。

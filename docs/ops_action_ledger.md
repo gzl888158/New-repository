@@ -7,6 +7,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-13 11:08 | 上线栈外看门狗（计划任务 2 分钟）与告警外发通道；引擎侧 webhook 已端到端验证，等待填入通道密钥 | 新增 `scripts/ops/external_watchdog.py`、`alert_push.py`，注册 `OKXQT_ExternalWatchdog` | P1（残留：无外发密钥） |
 | 2026-11-13 | 09:30:18 全栈被外部终止，停机 90 分钟；11:00:50 已恢复运行，网格 5 个重建，今日 0 笔现货成交 | 恢复全栈、补写日报、新增结论落地规则 | P1（已恢复） |
 
 ## 2026-11-12 09:03 — P0 框架外持仓分批平仓（SNDK-USDT-SWAP）
@@ -104,3 +105,17 @@
 - **恢复后验证（11:00–11:03）**：1,548 行新日志无 Traceback；5 个现货网格全部重建（BTC 6 / ETH 7 / XRP 5 / ARB 9 / SUI 5）；`[PROFIT_SWEEP] enabled threshold=1.00 ratio=50%`，`swept_total=0.0`；账户 USDT 可用 82.86、冻结 1.50（保证金占用）、无挂单；持仓 `XRP-USDT-SWAP` 多 0.08（浮亏 -0.166）；总权益 101.79、`effective_peak` 重置、回撤 ≈ 0。
 - **未处置**：PnL 对账缺口（`slippage_spread=-18.6853` vs 阈值 2.04）、09:03 保证金对账 CRITICAL、`illegal transition rejected: rejected -> filled`（2 条）、API 延迟 3.0s+/巡检超时、watchdog 无法覆盖整栈终止。
 - **影响范围**：仅进程恢复，无代码/配置改动，无需回滚。
+
+## 2026-11-13 11:05–11:08 — P1 独立存活监测 + 告警外发（自主执行）
+
+- **方案与理由**：昨日停产 90 分钟暴露 watchdog 与主栈同生共死；改用 **Windows 计划任务**驱动栈外脚本，
+  每 2 分钟读心跳时间戳 + 校验 PID + 8080 连接，连续 2 次异常才拉起，限频每小时 3 次/间隔 300s，避免重启风暴。
+- **交付**：
+  - `scripts/ops/external_watchdog.py`：判定/限频/拉起/150s 就绪复核/失败留证；`--self-test` 覆盖 5 条决策分支。
+  - `scripts/ops/alert_push.py`：Telegram 优先、Webhook 次之，未配置或失败写 `data/alerts_outbox.jsonl`。
+  - 计划任务 `OKXQT_ExternalWatchdog`（每 2 分钟，pythonw 无窗口）。
+- **验证**：self-test 5/5 PASS；任务手动运行 `LastResult=0`；11:07:02 自动运行同样 0，下次 11:09；
+  本地 HTTP 接收端验证 `push_alert` 与 `AlertManager` 两条 webhook 路径均送达，文本含时间/等级/现象/已执行。
+- **残留（需用户一步）**：`TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID`/`ALERT_WEBHOOK` 均为空，
+  外部推送尚未覆盖到手机；填入任一即可，引擎需重启一次加载 `.env`，看门狗无需重启。
+- **影响范围**：仅新增 `scripts/ops/` 两脚本与系统计划任务，未改交易逻辑、仓位与风控参数；不回滚。

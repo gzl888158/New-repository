@@ -89,3 +89,43 @@
 3. 观察现货网格首笔成交与 `[PROFIT_SWEEP]` 累计利润，出现划转时单独告警。
 4. 治理 API 延迟与挂单巡检超时（代理与超时参数）。
 5. 按 5.5 规则持续输出日报（文件 + 台账摘要 + 回复）。
+
+---
+
+## 七、本轮追加交付（11:05–11:08）：独立存活监测 + 告警外发
+
+### 7.1 栈外看门狗（已完成，已上线）
+
+- **实现**：`scripts/ops/external_watchdog.py`，由 Windows 计划任务 `OKXQT_ExternalWatchdog` 每 2 分钟拉起，
+  与交易栈无父子关系，整栈被杀后仍能工作。
+- **判定**：心跳 `last_update` 年龄 > 120s，或心跳 PID 不存活，或 8080 未监听 → 计一次异常；
+  **连续 2 次**异常才拉起 `start.py`（避免瞬时抖动误拉起）。
+- **防重启风暴**：每小时最多 3 次拉起、两次间隔 ≥ 300s；被限频时保留证据、不动作、不重复告警。
+- **拉起后复核**：150s 内轮询心跳/端口；成功→`CRITICAL 交易栈已自动拉起`，失败→
+  `CRITICAL 交易栈自动拉起失败` 并附探针快照与日志路径，等待人工介入。
+- **留证**：`logs/ops_watchdog.log`（每次判定一行）、`data/ops/watchdog_state.json`（异常计数、拉起历史、last_result）。
+- **验证**：`--self-test` **5/5 PASS**（存活不动作 / 首次仅计数 / 连续两次拉起 / 小时满额限频 / 间隔不足限频）；
+  计划任务注册成功，手动触发 `LastResult=0`，11:07:02 自动触发一次亦为 0，下次 11:09。
+
+### 7.2 告警外发（代码链路已通，等待一个密钥）
+
+- **现状核实**：`notifications.providers` 已含 telegram/webhook，`telegram.bot_token/chat_id` 与
+  `monitoring.alert_webhook` 均取自环境变量，但 **`TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` / `ALERT_WEBHOOK` 全为空**，
+  所以此前告警只落本地日志。
+- **新增**：`scripts/ops/alert_push.py`，Telegram 优先、Webhook 次之；未配置或发送失败一律写
+  `data/alerts_outbox.jsonl`（含 `delivered/channel/error`），保证告警不丢。
+- **文本格式**：`[等级] 标题 / 时间 / 现象 / 已执行 / 来源`，满足 P0/P1 要素。
+- **端到端验证（本地 HTTP 接收端，无需真实密钥）**：
+  - `push_alert` → webhook 送达 `True`，正文含 `[CRITICAL]`、时间、现象、已执行；
+  - 引擎侧 `AlertManager.send_alert(severity=CRITICAL)` → webhook 同样送达，payload 含 `severity/alert_type/message/timestamp`。
+- **仍需你做一步**：在 `.env` 填 **任一** 通道后即可送达手机：
+  - `ALERT_WEBHOOK=<可接收 JSON POST 的地址>`，或
+  - `TELEGRAM_BOT_TOKEN=<token>` + `TELEGRAM_CHAT_ID=<chat_id>`。
+  填完执行 `python scripts/ops/alert_push.py CRITICAL 联调 测试 无` 验证；引擎需重启一次才会加载新 `.env`，
+  看门狗自身每次运行都会重新读取，无需重启。
+
+### 7.3 本轮验证与风险
+
+- 未改动交易逻辑、仓位、风控参数；仅新增 `scripts/ops/` 下两个脚本（不进入复杂度冻结统计目录）。
+- 风险：看门狗只覆盖"整栈消失"，不覆盖"进程在但策略空转"；限频会牺牲极端场景下的第 4 次拉起，
+  届时停在 `rate_limited` 并留证，需人工介入。

@@ -229,3 +229,33 @@
   16:12:43），测试进程与实盘抢同一文件。
 - **影响范围**：仅 `tests/conftest.py` + `tests/unit/test_state_guard.py`；无生产代码改动，**无需重启**；
   可回滚。
+## 2026-11-14 16:40–16:55 — P1 #57 方案A + #63 日志归因（自主执行，须重启生效）
+
+- **改动（8658bc4，两处原地单行）**：① `core/restricted_execution_channel.py:671` 动作账本
+  `atomic_write_json(..., indent=None)`；② `core/position_manager.py:821`
+  `Account risk check error: {type(e).__name__}: {e}`。pending 待确认队列给人读，保持默认缩进。
+- **量化修正（推翻我 16:20 的口径）**：先前用合成的 ASCII 记录测得"字节省 13%、端到端 2×"，
+  拿实盘真实的 1000 条账本重测后是 **29.5ms/次 → 10.7ms/次**（渲染 23.1→7.5ms，写盘+replace
+  6.4→3.2ms；落盘 1,002,532B → 846,301B）。每轮 route() 38–40 个动作 × 2 次整份重写 = 78 次
+  ⇒ **2.30s → 0.83s**。这与监控实测的 stall 2.02–2.69s 精确对齐（78 × 29.5ms 就是 2.3s，
+  单次动作并不慢，是一个 route() 调用把 78 次连续压在同一圈事件循环上）。
+- **每轮 300s 的同步落盘预算（实盘文件实测，indent=2）**：账本 78×29.5=2301ms、
+  `agi_decision_lineage.json` 4.27MB 1×123ms、`agi_orchestrator_state.json` 850KB 2×28ms、
+  同刻并发的 300s 定时器 `decision_audit_chain.json` 2.68MB 87ms、`observability_stats.json`
+  1.2MB 34ms、`metrics_latest.json` 507KB 23ms ⇒ 合计约 2.6s。**方案A 单独就能把监控阈值
+  （2.0s）下的突发消掉**，因为剩余 6 个文件是单次写、够不到阈值；全表紧凑化后约 0.93s。
+- **顺带核实（未处置）**：`_learning_state.py:821` 的 4.27MB lineage 与
+  `decision/intelligent_decision_engine.py:1336` 的 2.68MB 审计链都是**裸 open('w')+json.dump**，
+  非原子——崩溃在半路会留下截断 JSON，而 lineage 加载失败只 `logger.debug`，审计链静默归零。
+  这是审计留痕的完整性问题（不是资金问题），要改成 `atomic_write_json` 需动 3 个文件，
+  且 Rule A 只剩 18 行余量，留作单独一件事。
+- **验证**：4 个新契约测试全部**改前必红**（账本紧凑与"每动作 2 次整份重写"的写次数、
+  账本重载回放一致、TimeoutError/ConnectionResetError 归因）；改后相关 85 passed；
+  门禁 PASS（LOC 225473/225491、架构违规 0，两处均原地改行数不变）；
+  全量回归 BelowNormal **5582 passed, 44 warnings in 369.54s**（实盘在跑）；
+  期间零新增强杀（仍 5 次）、心跳连续 pid 33680、health ok、探针 age 1.6~1.7s。
+  守护照旧对 `data/` 零写入，只 warning 4 个 `polluted_not_restored`
+  （enterprise_sync_state / grid_adaptive_state / metrics_latest / startup_status）——
+  与 16:20 那批同类，落盘周期接近一场回归、无法证明是测试写的，不动它们。
+- **影响范围**：两个日志/序列化行为，不涉及仓位、网格、风控阈值、交易参数；可回滚（git revert）。
+  **两处都只在下次重启后生效**，等用户确认。

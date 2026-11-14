@@ -30,7 +30,7 @@ class ScalpingSignalMixin:
             self._record_filter("global", "drawdown_limit")
             return
 
-        if not self._check_daily_loss_limit():
+        if not await asyncio.to_thread(self._check_daily_loss_limit):
             self._record_filter("global", "daily_loss_limit")
             return
 

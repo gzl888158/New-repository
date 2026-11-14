@@ -286,7 +286,7 @@ class TrendPositionMixin:
         leverage = tier_settings["leverage_max"]
 
         # P0-1: 使用 _get_effective_capital() 替代硬编码 total_capital（与 _generate_trend_signal 一致）
-        total_capital = self._get_effective_capital()
+        total_capital = await asyncio.to_thread(self._get_effective_capital)
         trading_capital = total_capital * self.config["trading"]["trading_capital_ratio"]
         allocation = self._get_allocation()
         position_limit = tier_settings["position_limit"]

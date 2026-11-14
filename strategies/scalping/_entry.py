@@ -188,7 +188,7 @@ class ScalpingEntryMixin:
         tier_settings = self.config["currencies"][f"{tier}_settings"]
         leverage = min(tier_settings["leverage_max"], 8)
 
-        total_capital = self._get_effective_capital()
+        total_capital = await asyncio.to_thread(self._get_effective_capital)
         trading_capital = total_capital * self.config["trading"]["trading_capital_ratio"]
         allocation = self._get_allocation()
         position_limit = tier_settings["position_limit"]

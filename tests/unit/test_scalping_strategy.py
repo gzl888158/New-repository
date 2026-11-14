@@ -1082,3 +1082,86 @@ class TestHealthAndStats:
         assert stats["open_positions"] == 1
         assert stats["closed_positions"] == 1
         assert stats["total_pnl"] == 10.0
+
+
+# ===================================================================
+# 19. 账户权益读取必须离开事件循环
+# ===================================================================
+# 实盘证据（2026-11-14 17:45:43，kernel.loop_lag_monitor lag=2.20s）：
+#   strategies/scalping/_lifecycle.py:286 _monitor_loop
+#   → _signals.py:33 _scan_for_signals → _risk.py:273 _check_daily_loss_limit
+#   → _config.py:385 _get_effective_capital → core/okx_client.py get_account_info
+#   → requests → urllib3 ssl_wrap_socket
+# 同步 REST 跑在循环线程上时，同一进程内的下单/巡检/闸门协程全部一起冻住。
+# scripts/blocking_rest_transitive.py（规则 D）看不见它：async 调用方与 REST helper
+# 分属不同 mixin 类，故本文件是唯一的回归钉。
+
+def _off_loop_probe(result):
+    """替换同步 helper：记录执行线程是否已离开事件循环，并返回给定结果。"""
+    import threading
+    seen = []
+
+    def probe(*args, **kwargs):
+        seen.append(threading.get_ident())
+        try:
+            asyncio.get_running_loop()
+            seen.append("ON_LOOP")
+        except RuntimeError:
+            seen.append("OFF_LOOP")
+        return result
+
+    return probe, seen
+
+
+def _trip_signal_density_filter(s):
+    """塞满最近信号，让 _scan_for_signals 在风控门禁之后立刻返回，只测门禁那一段。"""
+    max_per_minute = s.config["strategies"]["scalping"].get("max_signals_per_minute", 4)
+    now = datetime.now()
+    s._recent_signals_list.extend({"timestamp": now} for _ in range(max_per_minute))
+
+
+class TestEquityReadsOffLoop:
+    @pytest.mark.asyncio
+    async def test_daily_loss_guard_reads_equity_off_loop(self):
+        s = _make_strategy()
+        probe, seen = _off_loop_probe(1000.0)
+        s._get_effective_capital = probe
+        _trip_signal_density_filter(s)
+
+        await s._scan_for_signals()
+
+        assert seen[0] != __import__("threading").get_ident(), "helper 仍在主线程上执行"
+        assert seen[1] == "OFF_LOOP", "权益查询落在事件循环线程，下单/巡检协程会被一起冻住"
+        assert s._filter_stats.get("signal_density") == 1
+
+    @pytest.mark.asyncio
+    async def test_slow_equity_read_does_not_freeze_the_loop(self):
+        """真正的度量：helper 慢 0.3s 时，同循环上的其他协程必须照常推进。"""
+        import time
+        s = _make_strategy()
+
+        def slow_equity_read():
+            time.sleep(0.3)
+            return 1000.0
+
+        s._get_effective_capital = slow_equity_read
+        _trip_signal_density_filter(s)
+
+        gaps = []
+
+        async def ticker():
+            prev = time.perf_counter()
+            while True:
+                await asyncio.sleep(0.02)
+                now = time.perf_counter()
+                gaps.append(now - prev - 0.02)
+                prev = now
+
+        task = asyncio.ensure_future(ticker())
+        try:
+            await asyncio.wait_for(s._scan_for_signals(), timeout=5)
+        finally:
+            task.cancel()
+
+        assert gaps, "ticker 一次都没推进，说明事件循环被同步调用占住"
+        assert max(gaps) < 0.12, f"事件循环被同步权益读取卡住 {max(gaps):.3f}s"

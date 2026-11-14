@@ -198,49 +198,66 @@ class TestDailyLossLimit:
 
 
 # ══════════════════════════════════════════════════════════════
-# 5. _check_cost_viability
+# 5. _check_cost_viability（防收割：已实现往返成本 + 净期望，只拦开仓）
+#    旧实现读 self.sqlite_storage.execute_query（GridStrategy 从未注入该属性，
+#    实盘 100% 走 except 分支放行），现接 core.roundtrip_cost 只读成本模型，
+#    故本组测试改为打桩模型工厂，验证"间距付不起成本即否决"的新口径。
 # ══════════════════════════════════════════════════════════════
 class TestCostViability:
-    def test_no_trade_history_allows(self):
+    @staticmethod
+    def _patch_model(monkeypatch, verdict=None, boom=False):
+        from strategies.grid_strategy import _performance as perf_mod
+
+        class _Model:
+            def entry_verdict(self, symbol, strategy_name, spacing, **kwargs):
+                if boom:
+                    raise RuntimeError("db unavailable")
+                return verdict
+
+        monkeypatch.setattr(perf_mod, "get_roundtrip_cost_model", lambda config: _Model())
+
+    def test_no_trade_history_allows(self, monkeypatch):
+        from core.roundtrip_cost import EntryVerdict
+        self._patch_model(monkeypatch, EntryVerdict(allow=True, reason="no_data",
+                                                   cost_bps=0.0, required_spacing_bps=0.0,
+                                                   spacing=0.02, samples=0, expectancy_bps=0.0))
         s = _make_grid_strategy()
-        s.sqlite_storage.execute_query.return_value = []
         assert s._check_cost_viability("ETH-USDT", 2000.0, 0.02) is True
 
-    def test_high_cost_rejects(self):
+    def test_high_cost_rejects(self, monkeypatch):
+        from core.roundtrip_cost import EntryVerdict
+        self._patch_model(monkeypatch, EntryVerdict(
+            allow=False, reason="cost_exceeds_spacing", cost_bps=500.0,
+            required_spacing_bps=1428.57, spacing=200.0, samples=40, expectancy_bps=0.0))
         s = _make_grid_strategy()
-        # 模拟 5 条高成本交易记录
-        rows = []
-        for _ in range(5):
-            rows.append({
-                "slippage_cost": 5.0,
-                "spread_cost": 3.0,
-                "fees": 2.0,
-                "price": 2000.0,
-                "quantity": 1.0,
-                "leverage": 10,
-            })
-        s.sqlite_storage.execute_query.return_value = rows
-        # 平均成本率 = 10 / (2000*1/10) = 10/200 = 5%
-        # 阈值 = 0.02 * 0.70 = 1.4%
-        # 5% > 1.4% → 拒绝
+        # 实测成本 500bp、间距 200bp → 成本占比 > max_cost_share → 否决
         assert s._check_cost_viability("ETH-USDT", 2000.0, 0.02) is False
 
-    def test_low_cost_allows(self):
+    def test_low_cost_allows(self, monkeypatch):
+        from core.roundtrip_cost import EntryVerdict
+        self._patch_model(monkeypatch, EntryVerdict(
+            allow=True, reason="ok", cost_bps=1.0, required_spacing_bps=2.86,
+            expectancy_bps=12.0, spacing=200.0, samples=40))
         s = _make_grid_strategy()
-        rows = []
-        for _ in range(5):
-            rows.append({
-                "slippage_cost": 0.01,
-                "spread_cost": 0.005,
-                "fees": 0.005,
-                "price": 2000.0,
-                "quantity": 1.0,
-                "leverage": 10,
-            })
-        s.sqlite_storage.execute_query.return_value = rows
-        # 平均成本率 = 0.02 / 200 = 0.01%
-        # 阈值 = 0.02 * 0.70 = 1.4%
-        # 0.01% < 1.4% → 放行
+        assert s._check_cost_viability("ETH-USDT", 2000.0, 0.02) is True
+
+    def test_negative_expectancy_rejects(self, monkeypatch):
+        from core.roundtrip_cost import EntryVerdict
+        self._patch_model(monkeypatch, EntryVerdict(
+            allow=False, reason="negative_net_expectancy", cost_bps=14.0,
+            required_spacing_bps=40.0, spacing=40.0, samples=80, expectancy_bps=-7.66))
+        s = _make_grid_strategy()
+        assert s._check_cost_viability("XRP-USDT-SWAP", 0.55, 0.004) is False
+
+    def test_model_failure_fails_open(self, monkeypatch):
+        self._patch_model(monkeypatch, boom=True)
+        s = _make_grid_strategy()
+        assert s._check_cost_viability("ETH-USDT", 2000.0, 0.02) is True
+
+    def test_kill_switch_skips_model(self, monkeypatch):
+        s = _make_grid_strategy()
+        s.config["anti_harvest"] = {"enabled": False}
+        # 未打桩：若开关生效则根本不会构造模型
         assert s._check_cost_viability("ETH-USDT", 2000.0, 0.02) is True
 
 

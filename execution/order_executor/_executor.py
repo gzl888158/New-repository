@@ -1992,21 +1992,21 @@ class OrderExecutor(
                 fields["symbol"], order_data.get("pos_side", ""), fields["quantity"]
             )
             if fields["quantity"] <= 0:
-                logger.info( f"Close signal skipped: no exchange position/balance {fields['symbol']} " f"({fields['signal_type']})"
-                )
+                logger.info(f"Close signal skipped: no exchange position/balance {fields['symbol']} ({fields['signal_type']})")
                 if fields["order_id"]:
                     await self._order_queue.update_order_status(fields["order_id"], "filled")
                     await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.FILLED)
+                self._persist_order_rejected(order_data)
                 return None
 
         if not is_close_signal and self._is_symbol_blocked(fields["symbol"], fields["strategy_name"]):
             logger.debug(
-                f"Symbol {fields['symbol']} strategy {fields['strategy_name']} in backoff period, "
-                f"skipping open order ({fields['signal_type']})"
+                f"Symbol {fields['symbol']} strategy {fields['strategy_name']} in backoff period, skipping open order ({fields['signal_type']})"
             )
             if fields["order_id"]:
                 await self._order_queue.update_order_status(fields["order_id"], "failed")
             await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.FAILED)
+            self._persist_order_rejected(order_data)
             return None
 
         if fields["order_id"]:

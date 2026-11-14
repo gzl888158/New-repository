@@ -11,13 +11,63 @@ class _Queue:
     async def update_order_status(self, order_id, status):
         self.updated.append((order_id, status))
 
+    async def increment_order_attempts(self, order_id):
+        self.updated.append((order_id, "attempts"))
+
 
 class _Lifecycle:
     def __init__(self):
         self.updated = []
 
-    async def update_status(self, order_id, status):
+    async def create_order(self, order_data):
+        self.updated.append(("created", order_data.get("trace_id")))
+
+    async def update_status(self, order_id, status, *args, **kwargs):
         self.updated.append((order_id, status))
+
+
+class _Bucket:
+    async def acquire(self):
+        return True
+
+
+def _prelude_host(store, cap_qty=None, blocked=False, breaker_open=True):
+    """只装配 `_prelude` 真正用到的协作者，其余走 OrderExecutor 真实混入方法。"""
+    executor = object.__new__(OrderExecutor)
+    executor._token_bucket = _Bucket()
+    executor._order_queue = _Queue()
+    executor._lifecycle_manager = _Lifecycle()
+    executor._order_store = store
+    executor._trading_gate = None
+
+    async def _breaker():
+        return breaker_open
+
+    async def _cap(symbol, pos_side, qty):
+        return cap_qty
+
+    executor._circuit_breaker_is_open = _breaker
+    executor._cap_close_qty_to_exchange = _cap
+    executor._is_symbol_blocked = lambda symbol, strategy_name="": blocked
+    return executor
+
+
+def _order_data(**kwargs):
+    data = {
+        "trace_id": "evt-test-0001",
+        "order_id": "order-1",
+        "symbol": "ETH-USDT-SWAP",
+        "direction": "short",
+        "price": 3000.0,
+        "quantity": 0.05,
+        "leverage": 3,
+        "strategy_name": "donchian",
+        "signal_type": "donchian_breakout_exit",
+        "reduce_only": True,
+        "pos_side": "long",
+    }
+    data.update(kwargs)
+    return data
 
 
 @pytest.mark.asyncio
@@ -37,5 +87,44 @@ async def test_rejected_order_marks_queue_lifecycle_and_persistence_terminal(tmp
         assert executor._order_queue.updated == [("order-1", "failed")]
         assert executor._lifecycle_manager.updated == [("order-1", OrderStatus.FAILED)]
         assert store.get("trace-rejected")["status"] == PersistedOrderStatus.REJECTED.value
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_prelude_close_qty_zero_terminalizes_persisted_order(tmp_path):
+    """平仓被裁到 0 时若只改内存状态，orders.db 会永久停在 INIT → dirty_orders 关闸（实盘 2026-11-14 12:07）。"""
+    store = OrderStore(str(tmp_path / "orders.db"))
+    executor = _prelude_host(store, cap_qty=0.0)
+    try:
+        assert await executor._prelude(_order_data()) is None
+        assert store.get("evt-test-0001")["status"] == PersistedOrderStatus.REJECTED.value
+        assert executor._order_queue.updated == [("order-1", "filled")]
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_prelude_symbol_backoff_terminalizes_persisted_order(tmp_path):
+    store = OrderStore(str(tmp_path / "orders.db"))
+    executor = _prelude_host(store, blocked=True)
+    try:
+        order_data = _order_data(signal_type="entry_long", reduce_only=False, pos_side="", direction="long")
+        assert await executor._prelude(order_data) is None
+        assert store.get("evt-test-0001")["status"] == PersistedOrderStatus.REJECTED.value
+        assert executor._order_queue.updated == [("order-1", "failed")]
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_prelude_keeps_order_open_when_it_passes(tmp_path):
+    """反向锚点：正常放行不得被误标终态，否则丢单。"""
+    store = OrderStore(str(tmp_path / "orders.db"))
+    executor = _prelude_host(store, cap_qty=0.05)
+    try:
+        fields = await executor._prelude(_order_data())
+        assert fields is not None and fields["quantity"] == 0.05
+        assert store.get("evt-test-0001")["status"] == PersistedOrderStatus.INIT.value
     finally:
         store.close()

@@ -2,6 +2,7 @@ import pytest
 
 from execution.order_executor import OrderExecutor, OrderStatus
 from execution.order_persistence import OrderStore, PersistedOrderStatus
+from kernel.order_state_machine import OrderStateMachine
 
 
 class _Queue:
@@ -16,14 +17,34 @@ class _Queue:
 
 
 class _Lifecycle:
+    """按真实状态机裁决迁移：非法迁移不落下状态，只记到 rejected 里。
+
+    实盘 2026-11-14 的 `Illegal order state transition rejected: ORD00000050
+    validation -> filled` 就是这条路径产生的——伪 filled 迁移被拒后订单永远停在
+    validation（非终态），既不进 _orders 的终态清理，也虚增 active_orders。
+    """
+
     def __init__(self):
         self.updated = []
+        self.rejected = []
+        self._status = OrderStatus.QUEUED.value
+        self._sm = OrderStateMachine()
 
     async def create_order(self, order_data):
         self.updated.append(("created", order_data.get("trace_id")))
+        self._status = OrderStatus.QUEUED.value
 
     async def update_status(self, order_id, status, *args, **kwargs):
         self.updated.append((order_id, status))
+        target = status.value if isinstance(status, OrderStatus) else str(status)
+        if not self._sm.can_reach(self._status, target):
+            self.rejected.append((order_id, self._status, target))
+            return
+        self._status = target
+
+    @property
+    def final_status(self):
+        return self._status
 
 
 class _Bucket:
@@ -99,7 +120,11 @@ async def test_prelude_close_qty_zero_terminalizes_persisted_order(tmp_path):
     try:
         assert await executor._prelude(_order_data()) is None
         assert store.get("evt-test-0001")["status"] == PersistedOrderStatus.REJECTED.value
-        assert executor._order_queue.updated == [("order-1", "filled")]
+        assert executor._order_queue.updated == [("order-1", "cancelled")]
+        # 从未提交交易所的平仓不是成交：终态必须是 cancelled，且迁移必须被状态机接受
+        lifecycle = executor._lifecycle_manager
+        assert lifecycle.rejected == [], f"非法状态迁移被拒会留下非终态幽灵: {lifecycle.rejected}"
+        assert lifecycle.final_status == OrderStatus.CANCELLED.value
     finally:
         store.close()
 
@@ -113,6 +138,8 @@ async def test_prelude_symbol_backoff_terminalizes_persisted_order(tmp_path):
         assert await executor._prelude(order_data) is None
         assert store.get("evt-test-0001")["status"] == PersistedOrderStatus.REJECTED.value
         assert executor._order_queue.updated == [("order-1", "failed")]
+        assert executor._lifecycle_manager.rejected == []
+        assert executor._lifecycle_manager.final_status == OrderStatus.FAILED.value
     finally:
         store.close()
 

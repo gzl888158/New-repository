@@ -1994,8 +1994,8 @@ class OrderExecutor(
             if fields["quantity"] <= 0:
                 logger.info(f"Close signal skipped: no exchange position/balance {fields['symbol']} ({fields['signal_type']})")
                 if fields["order_id"]:
-                    await self._order_queue.update_order_status(fields["order_id"], "filled")
-                    await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.FILLED)
+                    await self._order_queue.update_order_status(fields["order_id"], "cancelled")
+                    await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.CANCELLED)
                 self._persist_order_rejected(order_data)
                 return None
 

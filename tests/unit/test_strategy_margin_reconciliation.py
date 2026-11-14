@@ -172,13 +172,14 @@ def test_empty_positions():
 
 
 def test_tolerance_boundary_inclusive():
-    # used_margin=20, strategy=21 → delta=1.0, tolerance=max(1.0, 1.0, 1.05)=1.05 → ok
+    # New tolerance: max(5.0, used*0.10, strategy*0.10)
+    # used_margin=20, strategy=21 → delta=1.0, tolerance=max(5.0, 2.0, 2.1)=5.0 → ok
     _, _, delta, ok = _run([_pos("xrp", 21.0, 1.0)], used_margin=20.0)
     assert delta == 1.0
     assert ok is True
-    # strategy=22 → delta=2.0 > max(1.0, 1.0, 1.1)=1.1 → fail
-    _, _, delta2, ok2 = _run([_pos("xrp", 22.0, 1.0)], used_margin=20.0)
-    assert delta2 == 2.0
+    # strategy=26 → delta=6.0 > max(5.0, 2.0, 2.6)=5.0 → fail
+    _, _, delta2, ok2 = _run([_pos("xrp", 26.0, 1.0)], used_margin=20.0)
+    assert delta2 == 6.0
     assert ok2 is False
 
 

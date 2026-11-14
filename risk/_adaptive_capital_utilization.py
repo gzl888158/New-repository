@@ -274,7 +274,9 @@ class AdaptiveCapitalUtilizationMixin:
             strategy_usage[strategy] = strategy_usage.get(strategy, 0) + margin
         strategy_used_margin = sum(strategy_usage.values())
         margin_reconciliation_delta = strategy_used_margin - used_margin
-        reconciliation_tolerance = max(1.0, abs(used_margin) * 0.05, abs(strategy_used_margin) * 0.05)
+        # 提高下限到 5.0：现货持仓折算总权益但不占保证金、trade_records open
+        # 滞后于交易所真实持仓等小额差异不应持续触发 CRITICAL；百分比保留对大账户收敛
+        reconciliation_tolerance = max(5.0, abs(used_margin) * 0.10, abs(strategy_used_margin) * 0.10)
         margin_reconciliation_ok = abs(margin_reconciliation_delta) <= reconciliation_tolerance
         return (strategy_usage, strategy_used_margin, margin_reconciliation_delta, margin_reconciliation_ok)
 

@@ -19,7 +19,8 @@ from typing import Any, Dict, FrozenSet, List, Tuple
 from loguru import logger
 
 # INIT 残留宽限期：本地已记账但从未拿到交易所 order_id 的单，在此窗口内视为在途
-INIT_RESIDUE_GRACE_SECONDS = 300.0
+# 提高到 600s：代理 API 延迟 3s+ + 巡检超时 10s 叠加时，发单到回执超过 300s 很常见
+INIT_RESIDUE_GRACE_SECONDS = 600.0
 
 # 巡检可以把它重新打开的关闸原因（其余原因说明另有硬锁，巡检无权解除）
 GATE_REOPEN_REASONS: FrozenSet[str] = frozenset({

@@ -1,8 +1,12 @@
 import pytest
 import asyncio
 import glob
+import json
 import os
 import sys
+import time
+import warnings
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -10,40 +14,236 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 _STATE_SNAPSHOT = {}
 
+# 存活通道：只允许实盘进程写。回写或删除它，watchdog 就会把"心跳时间戳倒退"读成"心跳过期"。
+# 2026-11-14 15:25 全量回归把会话开始时快照的 heartbeat.json 原样回写，last_update 倒退 366s，
+# watchdog_2026-11-14.log 随即 "Heartbeat expired ... age=366s > 60s" →
+# "Force restarting due to heartbeat failure (attempt 2/10)"，凭空强杀了一次真金实盘。
+_NEVER_TOUCH = {"heartbeat.json"}
+_HEARTBEAT_LIVE_WINDOW = 180.0  # 心跳年龄小于此值 => 判定实盘栈正在运行
+_LIVE_OBSERVE_SECONDS = 12.0    # 略大于心跳周期(10s)，用于实测哪些文件正被实盘持续改写
 
-@pytest.fixture(scope="session", autouse=True)
-def _guard_production_state():
-    """保护实盘状态文件不被测试覆盖。
 
-    部分生产组件（GlobalRiskControl、PositionManager、OrderPersistence 等）默认把状态写到
-    ./data/*.json，测试实例化时会真实落盘。2026-11-12 全量回归曾把 risk_status.json 覆盖为
-    equity=96.5/initial_capital=44 的测试值，重启会按脏基线误判回撤。此处会话开始时快照、
-    结束时原样回写，并清理测试新产生的状态文件。
+def _data_json_paths(data_dir: str) -> list:
+    return sorted(glob.glob(os.path.join(data_dir, "*.json")))
+
+
+def _read_blob(path: str):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def _heartbeat_state(data_dir: str = _DATA_DIR) -> tuple:
+    """返回 (心跳年龄秒或 None, 进程标识 (pid, start_time))。
+
+    年龄 None = 文件缺失/损坏/status=stopped；标识用于发现"会话期间实盘重启过"——
+    此时实盘状态比测试会话开始时的快照更新，任何回写都是在覆盖真实状态。
     """
-    for path in glob.glob(os.path.join(_DATA_DIR, "*.json")):
+    raw = _read_blob(os.path.join(data_dir, "heartbeat.json"))
+    if raw is None:
+        return None, None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None, None
+    if not isinstance(payload, dict):
+        return None, None
+    age = None
+    if payload.get("status") != "stopped":
         try:
-            with open(path, "rb") as fh:
-                blob = fh.read()
+            stamp = datetime.fromisoformat(str(payload.get("last_update")))
+            if stamp.tzinfo is not None:
+                stamp = stamp.astimezone().replace(tzinfo=None)
+            age = (datetime.now() - stamp).total_seconds()
+        except (TypeError, ValueError):
+            age = None
+    return age, (payload.get("pid"), payload.get("start_time"))
+
+
+def _live_stack_active(data_dir: str = _DATA_DIR) -> bool:
+    age, _stamp = _heartbeat_state(data_dir)
+    return age is not None and 0 <= age <= _HEARTBEAT_LIVE_WINDOW
+
+
+def _snapshot_state_dir(data_dir: str = _DATA_DIR) -> dict:
+    """快照 data/*.json 内容与时戳（_NEVER_TOUCH 一律不快照，因而永不被回写/删除）。"""
+    snapshot = {}
+    never = {os.path.join(data_dir, n) for n in _NEVER_TOUCH}
+    for path in _data_json_paths(data_dir):
+        if path in never:
+            continue
+        blob = _read_blob(path)
+        if blob is None:
+            continue
+        try:
             stat = os.stat(path)
-            _STATE_SNAPSHOT[path] = (blob, stat.st_atime_ns, stat.st_mtime_ns)
+        except OSError:
+            continue
+        snapshot[path] = (blob, stat.st_atime_ns, stat.st_mtime_ns)
+    return snapshot
+
+
+def _observe_live_owned(data_dir: str, seconds: float) -> set:
+    """观察窗口内 mtime 前进（或新建）的文件由实盘进程持续写入，测试会话不得触碰。"""
+    before = {}
+    for path in _data_json_paths(data_dir):
+        try:
+            before[path] = os.stat(path).st_mtime_ns
         except OSError:
             pass
-    yield
-    for path in glob.glob(os.path.join(_DATA_DIR, "*.json")):
-        if path in _STATE_SNAPSHOT:
+    time.sleep(seconds)
+    owned = set()
+    for path in _data_json_paths(data_dir):
+        try:
+            now = os.stat(path).st_mtime_ns
+        except OSError:
             continue
+        if before.get(path) != now:
+            owned.add(path)
+    return owned
+
+
+def _read_current_state(data_dir: str, snapshot: dict) -> tuple:
+    """读取会话结束时 data/*.json 的内容与 mtime，供 _plan_guard 判定归属。"""
+    blobs, mtimes = {}, {}
+    for path in list(snapshot) + _data_json_paths(data_dir):
+        blobs[path] = _read_blob(path)
+        try:
+            mtimes[path] = os.stat(path).st_mtime_ns
+        except OSError:
+            mtimes[path] = None
+    return blobs, mtimes
+
+
+def _plan_guard(snapshot: dict, current: dict, mtimes: dict, *, live: bool,
+                live_owned=frozenset()) -> dict:
+    """纯函数：决定会话结束时哪些文件回写、哪些只补时戳、哪些删除、哪些只留痕。
+
+    两种模式，按"实盘资金安全 > 系统稳定性 > 策略收益"取舍：
+    - 实盘未跑（心跳陈旧/缺失/stopped）：测试污染会一路留到下次重启并毒化基线
+      （2026-11-12 的 risk_status.json 事故），所以沿用全量快照回写 + 清理测试新建文件。
+    - 实盘在跑：一律不写 data/。此时无法区分"这版内容是测试写的"还是"实盘刚写的"，
+      而 kill_switch_state.json / profit_lock_state.json / stop_loss_state.json 这类
+      事件驱动文件只在真事件时落盘，一次回写就把真实的停机/锁盈/止损状态倒退到
+      会话开始那一刻。所以只归类：观察窗口实测到的持续落盘文件记 live_owned（污染
+      会被实盘下一轮自己刷掉）；对不上快照的低频文件记进 dirty，交给 warnings 留痕，
+      由人确认。宁可留脏，也不拿实盘状态做赌注。
+    """
+    live_owned = live_owned or set()
+    plan = {"restore": [], "utime": [], "delete": [], "skip": {}, "dirty": {}}
+    for path, (blob, _atime_ns, mtime_ns) in snapshot.items():
+        if os.path.basename(path) in _NEVER_TOUCH:
+            plan["skip"][path] = "never_touch"
+        elif live:
+            if path in live_owned:
+                plan["skip"][path] = "live_owned"  # 实盘在持续改写，污染会自愈
+            elif current.get(path) is None:
+                plan["dirty"][path] = "deleted_not_restored"
+            elif current[path] != blob:
+                plan["dirty"][path] = "polluted_not_restored"
+            else:
+                plan["skip"][path] = "unchanged"
+        elif current.get(path) is None:
+            plan["restore"].append(path)
+        elif current[path] != blob:
+            plan["restore"].append(path)
+        elif mtimes.get(path) != mtime_ns:
+            plan["utime"].append(path)
+        else:
+            plan["skip"][path] = "unchanged"
+    for path in current:
+        if path in snapshot:
+            continue
+        if os.path.basename(path) in _NEVER_TOUCH:
+            plan["skip"][path] = "never_touch"
+        elif live:
+            plan["dirty"][path] = "created_not_removed"
+        else:
+            plan["delete"].append(path)
+    return plan
+
+
+def _apply_guard(plan: dict, snapshot: dict) -> None:
+    """执行 _plan_guard 的决策：先清理测试新建文件，再回写被污染的状态。"""
+    for path in plan["delete"]:
         try:
             os.remove(path)
         except OSError:
             pass
-    for path, (blob, atime_ns, mtime_ns) in _STATE_SNAPSHOT.items():
+    for path in plan["restore"] + plan["utime"]:
+        blob, atime_ns, mtime_ns = snapshot[path]
         try:
-            with open(path, "wb") as fh:
-                fh.write(blob)
+            if path in plan["restore"]:
+                with open(path, "wb") as fh:
+                    fh.write(blob)
             # 还原 mtime，避免"文件被重写"被就绪/新鲜度检查误判为最新状态
             os.utime(path, ns=(atime_ns, mtime_ns))
         except OSError:
             pass
+
+
+def _guard_start(data_dir: str = _DATA_DIR, snapshot: dict = None,
+                 observe_seconds: float = _LIVE_OBSERVE_SECONDS) -> dict:
+    """会话开始：判定实盘是否在跑、哪些文件正被实盘改写，然后快照 data/*.json。"""
+    age, stamp = _heartbeat_state(data_dir)
+    live = age is not None and 0 <= age <= _HEARTBEAT_LIVE_WINDOW
+    target = _STATE_SNAPSHOT if snapshot is None else snapshot
+    target.clear()
+    target.update(_snapshot_state_dir(data_dir))
+    return {
+        "data_dir": data_dir,
+        "live_at_start": live,
+        "stamp_at_start": stamp,
+        "live_owned": _observe_live_owned(data_dir, observe_seconds) if live else set(),
+        "snapshot": target,
+    }
+
+
+def _guard_end(started: dict) -> dict:
+    """会话结束：实盘在跑就只留痕告警，实盘没跑才按快照回写/清理。返回 plan 便于断言。"""
+    data_dir = started["data_dir"]
+    snapshot = started["snapshot"]
+    age, stamp = _heartbeat_state(data_dir)
+    live = started["live_at_start"] or (age is not None and 0 <= age <= _HEARTBEAT_LIVE_WINDOW)
+    started_stamp = started.get("stamp_at_start")
+    blobs, mtimes = _read_current_state(data_dir, snapshot)
+    plan = _plan_guard(snapshot, blobs, mtimes, live=live, live_owned=started["live_owned"])
+    _apply_guard(plan, snapshot)
+    if started_stamp and stamp and started_stamp != stamp:
+        plan["restarted"] = True
+    if plan["dirty"]:
+        warnings.warn(
+            "[state-guard] 实盘在运行，%d 个 data/*.json 与快照不一致但未回写/未清理"
+            "（宁可留脏也不倒退实盘状态，请人工确认）: %s"
+            % (len(plan["dirty"]),
+               ", ".join("%s<-%s" % (os.path.basename(p), c)
+                         for p, c in sorted(plan["dirty"].items())[:12])),
+            RuntimeWarning, stacklevel=1,
+        )
+    return plan
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _guard_production_state():
+    """保护实盘状态文件不被测试覆盖，同时绝不把实盘刚写入的状态倒退回去。
+
+    部分生产组件（GlobalRiskControl、PositionManager、OrderPersistence 等）默认把状态写到
+    ./data/*.json，测试实例化时会真实落盘。2026-11-12 全量回归曾把 risk_status.json 覆盖为
+    equity=96.5/initial_capital=44 的测试值，重启会按脏基线误判回撤——所以会话开始时快照、
+    结束时原样回写，并清理测试新产生的状态文件。
+
+    但回写本身也有代价：2026-11-14 同一段代码把 heartbeat.json 回写成会话开始时的旧值，
+    watchdog 读到的 last_update 倒退 366s，判定心跳过期并强杀重启了实盘栈（真金实盘，非计划）。
+    所以现在的规则是：实盘在跑（心跳新鲜）⇒ 对 data/ 零写入，只归类 + warnings 告警留痕；
+    实盘没跑 ⇒ 才恢复 2026-11-12 那套全量快照回写，因为此时污染才会真的留到下次重启。
+    heartbeat.json 这类只属于实盘的存活通道在任何模式下都不碰。行为契约见
+    tests/unit/test_state_guard.py。
+    """
+    started = _guard_start()
+    yield
+    _guard_end(started)
 
 @pytest.fixture(scope="session")
 def event_loop():

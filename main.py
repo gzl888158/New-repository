@@ -31,12 +31,9 @@ def _patched_popen_init(self, args, bufsize=-1, executable=None,
     if (text or universal_newlines) and errors is None:
         errors = 'replace'
     # Python 3.10 不支持 process_group/group/extra_groups/user/umask/pipesize 参数
-    import sys as _sys
-    kwargs = dict(
-        encoding=encoding, errors=errors, text=text)
-    if _sys.version_info >= (3, 11):
+    kwargs = dict(encoding=encoding, errors=errors, text=text)
+    if sys.version_info >= (3, 11):
         kwargs['process_group'] = process_group
-    if _sys.version_info >= (3, 11):
         kwargs['group'] = group
         kwargs['extra_groups'] = extra_groups
         kwargs['user'] = user
@@ -332,6 +329,9 @@ async def main():
 
         # 启动独立心跳线程（必须在scheduler.start之前，确保watchdog不会误判启动期）
         start_heartbeat()
+        # 事件循环卡顿监控：loop 被同步代码阻塞时抓全线程栈归因（只观测，不干预交易）
+        from kernel.loop_lag_monitor import start_loop_lag_monitor
+        start_loop_lag_monitor()
 
         config = load_config()
 

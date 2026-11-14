@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
+from utils.action_ledger import commit, load_records
 from utils.atomic_writer import atomic_write_json
 from utils.helpers import safe_int
 
@@ -649,15 +650,10 @@ class RestrictedExecutionChannel:
         if not os.path.exists(self._action_history_path):
             return
         try:
-            with open(self._action_history_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, list):
-                raise ValueError("action history must be a list")
+            records = load_records(
+                self._action_history_path, max(1, self._max_pending * 5))
             self._action_history = {
-                str(item["trace_id"]): item
-                for item in data
-                if isinstance(item, dict) and item.get("trace_id")
-            }
+                str(item["trace_id"]): item for item in records}
         except Exception as e:
             self._action_history_ready = False
             logger.error(
@@ -665,16 +661,10 @@ class RestrictedExecutionChannel:
             )
 
     def _save_action_record(self, record: Dict[str, Any]) -> bool:
-        previous = self._action_history.get(record["trace_id"])
-        self._action_history[record["trace_id"]] = copy.deepcopy(record)
-        records = list(self._action_history.values())[-max(1, self._max_pending * 5):]
-        if atomic_write_json(self._action_history_path, records, indent=None):
-            self._action_history = {item["trace_id"]: item for item in records}
+        """追加一行账本（意图须先于执行落盘）；落盘失败则回滚内存视图。"""
+        if commit(self._action_history, self._action_history_path, record,
+                  max(1, self._max_pending * 5)):
             return True
-        if previous is None:
-            self._action_history.pop(record["trace_id"], None)
-        else:
-            self._action_history[record["trace_id"]] = previous
         logger.error(
             f"[RESTRICTED-EXEC] action history persist failed (fail-closed): "
             f"{self._action_history_path}"

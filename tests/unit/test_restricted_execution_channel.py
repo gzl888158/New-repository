@@ -662,70 +662,133 @@ async def test_strategy_resume_fail_closed(tmp_path):
     assert result["rejected"] == 1
 
 
-# ── 审计账本落盘成本（#57）──────────────────────────────────────
+# ── 审计账本落盘成本（#57 方案A 判定不足 → #65 append-only JSONL）──
+# 用实盘真实的 1000 条记录内容重测：整份重写中位 25.7ms，每周期 78 次 = 2.00s 连续占用，
+# 紧凑化（indent=None）只买到 −15%，因为成本大头在遍历 dict 的序列化而非空白字符。
+# 追加一条记录 1.31ms（含 fsync）→ 同工作量 0.10s。语义必须一字不差地保留：
+# 意图先落盘再执行、同 trace_id 不重复执行、cap 窗口不缩短、损坏照样 fail-closed。
 
-async def test_action_history_rewrites_are_compact(tmp_path, monkeypatch):
-    """账本每次动作被整份重写两次，序列化必须钉在紧凑模式；pending 给人读，保持缩进。
+def _history_lines(tmp_path):
+    path = tmp_path / "agi_pending_actions.json.history.json"
+    return [json.loads(line) for line in
+            path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
-    实测 1000 条上限：indent=2 渲染 974,412B / 48.1ms，indent=None 844,280B / 6.0ms。
-    AGI 一轮 300s 内 78 次整份重写，事件循环被冻 2~2.8s 主要就花在这段渲染上。
-    """
+
+async def test_history_appends_one_line_per_state_transition(tmp_path, monkeypatch):
+    """账本不再整份重写：每次状态转移只追加一行（意图 + 终态 = 每动作 2 行）。"""
     from core import restricted_execution_channel as channel_mod
 
+    whole_file_writes = []
     real_writer = channel_mod.atomic_write_json
-    calls = []
 
     def spy(filepath, data, **kwargs):
-        calls.append((str(filepath), kwargs))
+        if str(filepath).endswith(".history.json"):
+            whole_file_writes.append(str(filepath))
         return real_writer(filepath, data, **kwargs)
 
     monkeypatch.setattr(channel_mod, "atomic_write_json", spy)
     ch = _channel(tmp_path, idle_cash_deployer=FakeDeployer())
-    history_path = str(tmp_path / "agi_pending_actions.json.history.json")
-
     result = await ch.route({
-        "cycle": 1,
-        "decision_id": "agi-dec-1",
+        "cycle": 7,
+        "decision_id": "agi-dec-7",
         "actions": [
             {"type": "idle_cash_deploy", "strategy": "grid"},
-            {"type": "reallocate", "strategy": "grid",
-             "target_allocation": 0.2, "reason": "rebalance"},
+            {"type": "strategy_pause", "strategy": "ema_trend", "reason": "test"},
         ],
     })
 
-    assert result["deployed"] == 1
-    assert result["queued"] == 1
-    history_writes = [c for c in calls if c[0] == history_path]
-    # 每个动作固定 2 次整份重写（意图 + 终态）；排队动作的终态由 route 末尾统一补记为
-    # queued，等人工确认再改写。这就是实盘每 300s 出现 78 次重写的来源。
-    assert len(history_writes) == 4
-    assert all(w[1].get("indent", 2) is None for w in history_writes), \
-        "审计账本必须显式紧凑写入：整份重写的渲染耗时直接压在事件循环上"
-    pending_writes = [c for c in calls if c[0] != history_path]
-    assert len(pending_writes) == 1
-    assert "indent" not in pending_writes[0][1], \
-        "待确认队列是人工确认时唯一要读的文件，保持默认缩进不给人添麻烦"
+    assert result["deployed"] == 1 and result["notified"] == 1
+    assert whole_file_writes == [], "审计账本又回到整份重写：25.7ms × 78 次/周期压在事件循环上"
+    assert [rec["status"] for rec in _history_lines(tmp_path)] == [
+        "processing", "deployed", "processing", "notified"]
 
 
-async def test_compact_history_file_round_trips(tmp_path):
-    """紧凑化不改语义：文件仍是单行 JSON、重载得到同一份账本，损坏照样 fail-closed。"""
+async def test_legacy_array_history_is_readable_and_normalized(tmp_path):
+    """旧格式（整份 JSON 数组）必须照常恢复账本，并在启动读取时压缩成追加格式一次。"""
+    legacy = [{"trace_id": f"agi-dec-1-{i}", "type": "strategy_pause",
+               "status": "notified", "fingerprint": f"fp{i}"} for i in range(3)]
+    (tmp_path / "agi_pending_actions.json.history.json").write_text(
+        json.dumps(legacy, ensure_ascii=False, indent=2), encoding="utf-8")
+
     ch = _channel(tmp_path, idle_cash_deployer=FakeDeployer())
-    await ch.route({
-        "cycle": 2,
-        "decision_id": "agi-dec-2",
-        "actions": [{"type": "idle_cash_deploy", "strategy": "grid"}],
-    })
 
-    history_file = tmp_path / "agi_pending_actions.json.history.json"
-    raw = history_file.read_bytes()
-    records = json.loads(raw)
+    assert ch._action_history_ready is True
+    assert sorted(rec["trace_id"] for rec in ch.get_action_history(limit=10)) == \
+        sorted(item["trace_id"] for item in legacy)
+    raw = (tmp_path / "agi_pending_actions.json.history.json").read_text(encoding="utf-8")
+    assert not raw.lstrip().startswith("[")
+    assert len(_history_lines(tmp_path)) == 3
 
-    assert b"\n" not in raw
-    assert len(records) == 1
-    assert records[0]["status"] == "deployed"      # 终态覆盖了意图行
-    assert len(raw) < len(json.dumps(records, indent=2).encode("utf-8"))
 
-    # 重启回放保护依赖重载：新实例必须看到同一份账本
+async def test_torn_last_line_drops_only_that_record(tmp_path):
+    """崩溃可能留下写了一半的末行：那条意图从未落账、动作从未开始，只丢它，其余照旧。"""
+    good = {"trace_id": "agi-dec-2-0", "type": "idle_cash_deploy",
+            "status": "deployed", "fingerprint": "fp-a"}
+    (tmp_path / "agi_pending_actions.json.history.json").write_text(
+        json.dumps(good, ensure_ascii=False) + "\n" + '{"trace_id": "agi-dec-3-0", "stat',
+        encoding="utf-8")
+
+    ch = _channel(tmp_path, idle_cash_deployer=FakeDeployer())
+
+    assert ch._action_history_ready is True
+    assert [rec["trace_id"] for rec in ch.get_action_history(limit=5)] == ["agi-dec-2-0"]
+
+
+async def test_completed_but_corrupt_last_line_still_fails_closed(tmp_path):
+    """写完整了却解析不了的末行（带换行）不是崩溃截尾：账本不可信照样禁用动作执行。"""
+    good = {"trace_id": "agi-dec-2-0", "type": "idle_cash_deploy",
+            "status": "deployed", "fingerprint": "fp-a"}
+    (tmp_path / "agi_pending_actions.json.history.json").write_text(
+        json.dumps(good, ensure_ascii=False) + "\n" + '{"trace_id": "agi-dec-3-0", broken\n', encoding="utf-8")
+
+    ch = _channel(tmp_path, idle_cash_deployer=FakeDeployer())
+
+    assert ch._action_history_ready is False
+
+
+async def test_corrupt_line_before_last_still_fails_closed(tmp_path):
+    """中间行损坏不是崩溃截尾：账本不可信就禁用动作执行，绝不带着半个账本放行资金动作。"""
+    (tmp_path / "agi_pending_actions.json.history.json").write_text(
+        '{"trace_id": "a"}\nnot-json\n{"trace_id": "b"}\n', encoding="utf-8")
+
+    ch = _channel(tmp_path, idle_cash_deployer=FakeDeployer())
+    result = await ch.route({"cycle": 9, "decision_id": "agi-dec-9", "actions": [
+        {"type": "strategy_pause", "strategy": "grid", "reason": "x"}]})
+
+    assert ch._action_history_ready is False
+    assert result["rejected"] == 1
+    assert result["action_results"][0]["reason"] == "action_history_unavailable"
+
+
+async def test_terminal_record_written_after_execution_is_reloaded_as_done(tmp_path):
+    """重放保护跨重启不变：终态行追加在意图行之后，重载后同 trace_id 只能命中 duplicate。"""
+    deployer = FakeDeployer()
+    ch = _channel(tmp_path, idle_cash_deployer=deployer)
+    report = {"cycle": 4, "decision_id": "agi-dec-4", "actions": [
+        {"trace_id": "agi-fixed-1", "type": "idle_cash_deploy", "strategy": "grid"}]}
+    await ch.route(report)
+
     reloaded = _channel(tmp_path, idle_cash_deployer=FakeDeployer())
-    assert [r["trace_id"] for r in reloaded.get_action_history()] == \
-        [r["trace_id"] for r in ch.get_action_history()]
+    second = await reloaded.route(report)
+
+    assert second["skipped"] == 1
+    assert second["action_results"][0]["status"] == "duplicate"
+    assert second["action_results"][0]["previous_status"] == "deployed"
+    assert len(deployer.calls) == 1
+
+
+async def test_history_window_stays_bounded_and_keeps_newest(tmp_path):
+    """cap 窗口不因追加格式而缩短：内存与文件都只留最后 cap 条，且最新记录必须在里面。"""
+    ch = _channel(tmp_path, max_pending=1, idle_cash_deployer=FakeDeployer())   # cap = 5
+    for cycle in range(8):
+        await ch.route({"cycle": cycle, "decision_id": f"agi-dec-{cycle}", "actions": [
+            {"type": "idle_cash_deploy", "strategy": "grid"}]})
+
+    newest = list(ch._action_history)[-1]
+    lines = _history_lines(tmp_path)
+    reloaded = _channel(tmp_path, max_pending=1, idle_cash_deployer=FakeDeployer())
+
+    assert len(ch._action_history) == 5
+    assert len(reloaded._action_history) == 5
+    assert len(lines) <= 10                       # 超 2×cap 压缩一次，不无限增长
+    assert newest in reloaded._action_history

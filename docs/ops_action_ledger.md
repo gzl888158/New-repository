@@ -7,6 +7,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-14 19:15 | #67 落地：看板持仓分布并入现货持币（根因：所有口径只读 `/account/positions`，该接口不返回现货）；现货只进明细与币种图，不进保证金/杠杆/清算/多空比口径 | `dashboard/engine.py` + `static/dashboard_v2.html` + `eval/alert_evaluator.py`（行数中性）；6 条新测试 + 变异测试 + 全量回归 5597 passed | P2（须重启 dashboard 进程 42920 生效，与交易进程无关） |
 | 2026-11-14 18:30 | #65 落地：审计账本改 append-only JSONL，一轮 AGI 的落盘占用 1830ms→191ms；顺带抓到剪枝负数下标会把 1000 条去重窗口塌成 2 条 | 新增 `utils/action_ledger.py`，通道 790→780 行；基线按批准 225491→225574；49 条通道测试 + 全量回归 5590 passed | P1（待重启激活 #64+#65） |
 | 2026-11-14 18:12 | 重启验证通过（关闸 5–8 次/小时 → 1 次/28 分钟），但 2.0s 停摆未消：方案A 紧凑化实测只买到 −15%，判定不足；另抓到策略侧同步权益读取也在循环上（#64 已修待重启） | 4 处 `await asyncio.to_thread` + 3 条改前必红测试；规则 D 跨 mixin 盲区留痕 | P1（已由 #65 根治） |
 | 2026-11-14 16:55 | 账本整份重写量化修正（1MB 真实记录：indent=2 37.3ms → 紧凑 31.7ms/次，每周期 78 次）；风险检查异常日志补异常类型 | `atomic_write_json(indent=None)`、`type(e).__name__`；4 条契约测试 | P1（方案A 不足，根治待 #65） |
@@ -344,3 +345,67 @@
 - **待办**：#64 与 #65 合并一次重启生效（用户已定"做完这一件事再一起重启"）。重启后观察期要对比的数：
   AGI 周期前后的 `Event loop blocked` 次数与 `blocked_total`（基线 42 分钟 28 次 / 61.4s），
   以及账本首启迁移是否一次完成（`data/agi_pending_actions.json.history.json` 应变成 1000 行 JSONL）。
+
+## 2026-11-14 18:40–19:15 — P2 #67 看板持仓分布并入现货持币（用户报障，自主执行，须重启 dashboard 进程生效）
+
+- **级别**：P2（观测面缺信息，不涉及下单/风控；但下游风险与告警口径被波及，属稳定性范畴，故按保护性动作留痕）。
+- **用户报障**：「web界面只有合约没有现货持仓显示」。
+- **根因（逐条查证）**：
+  - 面板所有持仓口径都建立在 `/api/v5/account/positions` 上（`dashboard_api.py:279` `fetch_okx_positions`
+    → `engine._fetch_okx_positions`），**该接口按 OKX 设计只返回衍生品**，现货持币永远不出现在里面；
+  - 现货只存在于 `/api/v5/account/balance` 的 `details[]`（`ccy/cashBal/eqUsd/availBal/upl`），
+    而面板读了 balance 也只用来取 `totalEq`，从不取 `details`；
+  - `static/dashboard_v2.html` 全文此前 **0 处**「现货」字样（改动后 2 处），即界面结构上就没有现货这一栏，
+    与账户里是否真有币无关；
+  - `core/account_manager.get_spot_holdings()` 已经在算逐币种现货持币，但只服务 AGI 分散度守卫，未接看板。
+- **方案与实现（`a2e2375`）**：`_spot_positions_from_balance()` 把 `details[]` 折算成 `instType=SPOT` 的持仓行
+  （`instId=<CCY>-USDT`、标记价 = `eqUsd/cashBal`、`margin=eqUsd`、`lever=1`、`liqPx=0`）并入
+  `get_position_distribution`；碎币门槛 `max(1 USDT, 0.5%×权益)`（实盘常年挂 73 个 1e-9 级 dust，
+  全列出只会淹没真实敞口）；余额口径**给不出**现货均价与浮盈，因此 `avgPx/upl` 留空、前端显示 `--`，
+  不伪造成 0（否则面板会宣称"现货没赚没亏"这个我并不知道的结论）。
+- **关键取舍——现货只进"明细 + 币种分布"，不进保证金/杠杆/方向/策略/风险等级四维聚合**：
+  并入现货后如果不分口径，会连带产生三条**错误**的风险读数（都量化验证过）：
+  1. `_calc_position_risk` 的三项（强平距离/浮亏/杠杆）对现货恒为 0，只剩集中度可得分 →
+     一笔 ≥25% 权益的现货底仓会拿到 30 分被判 `warning`，进而喂给 `get_alerts` 第 4 条
+     「存在 N 个**危险持仓，清算风险较高**」——**现货没有强平价**，这是纯粹的误报；
+     按长线持仓深化策略，底仓会长期存在，等于给告警通道加一条常驻假信号。
+  2. `_calc_liquidation_risk` 取 `max*0.6 + avg*0.4`：把 0 分的现货行塞进分母会**摊薄** avg，
+     让清算面板**低估**真实爆仓风险（权重 15%）。
+  3. `eval/alert_evaluator._collect_account_metrics` 用持仓行数算 `long_short_ratio`，
+     规则 `position_imbalance`（≥3:1，`monitoring/alert_registry.py:419`）会因"多持有几个币"而触发；
+     同处 `leverage` 取 max 虽不受 1x 现货影响，但同一循环语义上应只看合约腿。
+  因此：现货行进 `positions` 列表与 `by_symbol`（币种饼图），**跳过** `by_side/by_leverage/by_strategy/by_risk_level`、
+  集中度分子、`total_margin`、`avg_leverage`、`danger/warning_positions` 与清算风险；
+  `concentration_ratio` 分子改由"按币种累加的合约保证金"求得，与并入前逐位相同。
+- **门禁**：`dashboard/`、`static/` 不在复杂度冻结的 PRODUCTION_DIRS 内（不计 LOC）；
+  `eval/alert_evaluator.py` 属受控目录，改动做成**行数中性**（2 行改写、净 0 行，理由写进原 docstring 同一行），
+  基线仍是批准的 **225574**，无二次上调。复杂度门禁 PASS（文件 426 / LOC 225574）、架构指标 PASS（违规 0）。
+- **验证（改前必红 → 改后绿 → 变异）**：
+  - 改前：仅回退 `dashboard/engine.py` + `static/dashboard_v2.html`（保留测试），4 条新测试 **4 failed**
+    （`KeyError: 'inst_type'` 等），还原后按 sha256 校验三文件字节一致；
+  - 改后：`tests/unit/test_dashboard.py` **35 passed**（新增 test_30…test_35：并入正确性、纯现货不再显示 0 持仓、
+    碎币门槛随权益缩放、不伪造均价/浮盈、风险口径不被改写、告警只数合约腿）；
+  - 变异测试：先删掉聚合处的 `if inst_type == "SPOT": continue` 守卫，test_34 **确实失败**
+    （`'1x' not in {'5x':…, '3x':…, '1x': {'margin': 3000.0}}`），还原后恢复 35 passed。
+    这一步暴露了首轮 test_34/35 断言太弱——它们当时只查 summary 的 swap-only 过滤，
+    而 swap-only 过滤本身已独立成立，`continue` 守卫无人看守，故补上四维分布断言。
+  - 全量回归 BelowNormal **5597 passed in 382.95s**（两次：改动前 5595 / 收紧后 5597），
+    期间 pid 47020 心跳年龄 ≤4s、uptime 连续 5186s 未断、看门狗 19:03 仍 running，**零新增重启**；
+    18:50 以后仅 1 次关闸（19:05:18，10s 后 19:05:28 自愈），与巡检 API 抖动同属既有背景噪声（#62）。
+- **实盘只读验证（不改任何东西）**：`totalEq=100.048`、`/account/positions` **0 条**、`details` 73 个币种全部
+  为 dust（最大 `eqUsd=2.89e-6`），门槛算得 1.000 USDT → 折算现货行 **0 行**；即今天的界面看起来**不会多出新行**，
+  这条修复现在的作用是让 spot_grid/现货底仓一旦真实建仓就立刻可见。用注入的 0.0002 BTC（19.8 USDT）走同一函数
+  验证渲染路径：产出 1 行 `BTC-USDT / SPOT / long / lever 1 / liqPx 0`，同批注入的 TRX dust 被门槛过滤。
+- **生效条件（重要，和 #64/#65 不是一回事）**：看板由**独立进程** `dashboard_api.py` 提供
+  （PID 37720→42920，13:34:10 启动，`app.run(port=8080, debug=False)`，**无自动重载**），
+  交易进程 `main.py`（36184→47020）不服务面板。所以 #67 只需重启 dashboard 进程即可生效，
+  **不需要**动交易进程；且 `start.py` 已退出（父进程 38072 不存在）、watchdog 不管 dashboard，
+  杀掉后**不会自动拉起**，需按 `start.py:418` 的口径手工重启（`sys.executable dashboard_api.py`，
+  CREATE_NO_WINDOW，stdout/stderr DEVNULL）。风险面：面板与 60s 告警评估线程短暂中断，不下单、不碰持仓。
+  等用户确认后再执行。
+- **遗留（判为超范围，不做）**：
+  1. `/api/positions`、`/api/positions/risk`（`dashboard/core_data_routes.py:141/233`）同样只读衍生品，
+     但全仓无任何前端消费者（`static/` 只用 `/api/dashboard/full` 与 SSE），改它无收益；
+  2. 策略排行（`engine.py:660` 一带）仍按合约标的统计，现货腿不进排行——那是"策略表现"口径，需要另定规则；
+  3. DB 回退路径（OKX 不可达时 `_load_positions_from_db`）没有 balance 明细可用，故回退快照里不含现货；
+  4. 碎币清单是否需要单独一栏展示（当前刻意隐藏）待用户定：门槛常量在 `engine.py` 模块级，一处可调。

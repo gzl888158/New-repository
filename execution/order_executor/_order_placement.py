@@ -111,9 +111,7 @@ class OrderPlacementMixin:
             prices = [pending_price]
             if full_check <= 0:
                 logger.warning(f"Pending tier quantity too small for {symbol}, skipping order")
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "failed")
-                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                await self._reject_order_async(order_id, order_data)
                 return
 
         placed = 0
@@ -230,9 +228,7 @@ class OrderPlacementMixin:
             logger.info(f"Pending tier orders placed for {symbol}: {placed}/{len(prices)} tiers (anchor={pending_price})")
         else:
             logger.warning(f"All pending tiers failed for {symbol}, no order placed")
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
-            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            await self._reject_order_async(order_id, order_data)
 
     async def _place_conditional_orders(self, order_data: Dict[str, Any], order_id: str, prefetched_ticker: Optional[Dict[str, Any]] = None) -> Dict[str, bool]:
         """放置条件单（TP/SL）。返回 {"tp_placed": bool, "sl_placed": bool, "error": str|None}"""

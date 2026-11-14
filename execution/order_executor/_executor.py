@@ -1729,8 +1729,7 @@ class OrderExecutor(
                 f"Max concurrent positions reached ({active_count}/{dynamic_max}), "
                 f"rejecting {symbol} {signal_type} from {strategy_name}"
             )
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
+            await self._reject_order_async(order_id, order_data)
             return True
         else:
             with self._stats_lock:
@@ -1739,8 +1738,7 @@ class OrderExecutor(
                 f"Max concurrent positions reached ({active_count}/{dynamic_max}), "
                 f"rejecting {symbol} {signal_type} from {strategy_name}"
             )
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
+            await self._reject_order_async(order_id, order_data)
             return True
 
     async def _precheck_margin_and_positions(self, order_data: Dict[str, Any], symbol: str,
@@ -1764,8 +1762,7 @@ class OrderExecutor(
             self._reject_attempt(order_data, "margin_pre_check",
                                  "insufficient_margin", "margin pre-check failed")
             self._record_symbol_fail(symbol, "margin_pre_check_failed", strategy_name)
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
+            await self._reject_order_async(order_id, order_data)
             return True, None
         return False, exchange_positions
 
@@ -1787,9 +1784,7 @@ class OrderExecutor(
                     logger.debug(f"Converted direction 'close' -> '{direction}' via existing position")
                 else:
                     logger.error(f"Cannot resolve 'close' direction for {symbol}: no position found")
-                    if order_id:
-                        await self._order_queue.update_order_status(order_id, "failed")
-                    await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                    await self._reject_order_async(order_id, order_data)
                     return True, direction, None
 
         pos_side_for_leverage = None
@@ -1801,9 +1796,7 @@ class OrderExecutor(
                     f"Leverage setup FAILED for {symbol} ({leverage}x), aborting order to prevent "
                     f"incorrect margin calculation"
                 )
-                if order_id:
-                    await self._order_queue.update_order_status(order_id, "failed")
-                await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+                await self._reject_order_async(order_id, order_data)
                 await self._lifecycle_manager.record_error(
                     order_id, "LEVERAGE_SETUP_FAILED", f"Failed to set leverage {leverage}x for {symbol}"
                 )
@@ -1842,9 +1835,7 @@ class OrderExecutor(
             logger.warning(f"Price stale for {symbol} ({signal_type}), rejecting open order")
             self._reject_attempt(order_data, "price_freshness",
                                  "stale_market_data", "ticker data too stale to open")
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
-            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            await self._reject_order_async(order_id, order_data)
             return True, order_type, prefetched_ticker, current_price
 
         stale_drift = stale_drift_if_reject(
@@ -1861,9 +1852,7 @@ class OrderExecutor(
                 order_data, "stale_price_revalidate", "stale_price_drift",
                 f"price moved {stale_drift:.2%} since signal "
                 f"(max {self._stale_price_max_drift:.2%})")
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
-            await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
+            await self._reject_order_async(order_id, order_data)
             return True, order_type, prefetched_ticker, current_price
         return False, order_type, prefetched_ticker, current_price
 
@@ -2051,8 +2040,7 @@ class OrderExecutor(
         if await self._validate_quantity_and_notional(
             order_data, symbol, price, quantity, strategy_name, signal_type, is_close_signal
         ):
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "failed")
+            await self._reject_order_async(order_id, order_data)
             return None
 
         # 归一化下单方向/持仓方向（兼容 long/short 与 buy/sell，平仓反推 pos_side）
@@ -2092,8 +2080,7 @@ class OrderExecutor(
                         f"Duplicate open position blocked: {symbol} {pos_side} already exists on exchange, "
                         f"skipping new {strategy_name} {signal_type} order"
                     )
-                    if order_id:
-                        await self._order_queue.update_order_status(order_id, "failed")
+                    await self._reject_order_async(order_id, order_data)
                     return None
                 if opposite_conflict:
                     opp_dir = DirectionUnifier.opposite(pos_side)
@@ -2101,8 +2088,7 @@ class OrderExecutor(
                         f"Opposite position conflict blocked: {symbol} already has {opp_dir} position on exchange, "
                         f"rejecting new {pos_side} {strategy_name} {signal_type} order"
                     )
-                    if order_id:
-                        await self._order_queue.update_order_status(order_id, "failed")
+                    await self._reject_order_async(order_id, order_data)
                     return None
 
             # 开仓前最大并发持仓数检查：复用并行查询结果

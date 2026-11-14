@@ -1102,7 +1102,7 @@ class DataCleaner:
                 old_len = len(olm._orders)
                 olm._orders = {
                     k: v for k, v in olm._orders.items()
-                    if v.get('create_time', datetime.min) > cutoff
+                    if (v.get("timestamps") or {}).get("created", datetime.min) > cutoff
                 }
                 cleaned += old_len - len(olm._orders)
 

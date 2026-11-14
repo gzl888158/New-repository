@@ -199,7 +199,7 @@ def _collect_system_metrics() -> Dict[str, float]:
 
 
 def _collect_account_metrics(engine) -> Dict[str, float]:
-    """从 DashboardEngine 采集账户/风险指标"""
+    """从 DashboardEngine 采集账户/风险指标（杠杆与多空比只算合约腿：现货持币不是杠杆敞口）"""
     metrics: Dict[str, float] = {}
     try:
         snapshot = engine.get_account_snapshot()
@@ -210,7 +210,7 @@ def _collect_account_metrics(engine) -> Dict[str, float]:
         # 杠杆（持仓最大杠杆）
         try:
             pos_dist = engine.get_position_distribution()
-            positions = pos_dist.get("positions", []) if isinstance(pos_dist, dict) else []
+            positions = [p for p in (pos_dist.get("positions", []) if isinstance(pos_dist, dict) else []) if p.get("inst_type") != "SPOT"]
             max_lev = 1
             long_cnt = 0
             short_cnt = 0

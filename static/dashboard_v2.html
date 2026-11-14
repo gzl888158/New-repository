@@ -1777,7 +1777,7 @@ function renderPositionDistribution(data) {
     const dist = data?.distribution || {};
     const summary = data?.summary || {};
     const badge = document.getElementById('badgePos');
-    badge.textContent = `${summary.total_positions || 0} 持仓 | ${summary.long_count||0}多 ${summary.short_count||0}空`;
+    badge.textContent = `${summary.total_positions || 0} 持仓 | ${summary.long_count||0}多 ${summary.short_count||0}空` + ((summary.spot_positions||0) > 0 ? ` | 含现货 ${summary.spot_positions} 笔 $${(summary.spot_notional||0).toFixed(2)}` : '');
     badge.className = 'panel-badge ' + ((summary.danger_positions || 0) > 0 ? 'red' : 'green');
 
     // Pie chart
@@ -1827,17 +1827,17 @@ function renderPositionDistribution(data) {
     const detailTbody = document.querySelector('#posDetailTable tbody');
     detailTbody.innerHTML = positions.map(p => `
         <tr>
-            <td>${p.symbol_base || p.symbol?.replace('-USDT-SWAP','')}</td>
+            <td>${p.symbol_base || p.symbol?.replace('-USDT-SWAP','')}${p.inst_type === 'SPOT' ? ' <span style="font-size:9px;color:var(--text-muted)">现货</span>' : ''}</td>
             <td style="color:${p.side==='long'?'var(--green)':'var(--red)'}">${p.side==='long'?'多':'空'}</td>
             <td>${p.quantity}</td>
-            <td>$${p.entry_price?.toFixed(4)}</td>
+            <td>${p.entry_price > 0 ? '$'+p.entry_price.toFixed(4) : '--'}</td>
             <td>$${p.mark_price?.toFixed(4)}</td>
             <td style="color:var(--red)">${p.liq_price > 0 ? '$'+p.liq_price.toFixed(4) : '--'}</td>
             <td>$${p.margin?.toFixed(2)}</td>
-            <td style="color:${p.unrealized_pnl>=0?'var(--green)':'var(--red)'}">${fmtUSD(p.unrealized_pnl)}</td>
+            <td style="color:${p.unrealized_pnl>=0?'var(--green)':'var(--red)'}">${p.inst_type === 'SPOT' ? '--' : fmtUSD(p.unrealized_pnl)}</td>
             <td>${p.leverage}x</td>
             <td>${p.strategy_display || p.strategy || '--'}</td>
-            <td><span class="risk-dot ${p.risk_level}"></span>${p.risk_score?.toFixed(0)}</td>
+            <td>${p.inst_type === 'SPOT' ? '--' : `<span class="risk-dot ${p.risk_level}"></span>${p.risk_score?.toFixed(0)}`}</td>
         </tr>
     `).join('');
 }

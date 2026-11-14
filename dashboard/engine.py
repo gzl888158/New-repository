@@ -114,6 +114,7 @@ class PositionItem:
     risk_score: float = 0.0
     risk_level: str = "safe"
     notional: float = 0.0               # 名义价值
+    inst_type: str = "SWAP"             # SWAP=合约衍生品，SPOT=现货持币
 
 
 @dataclass
@@ -256,6 +257,12 @@ class MarketOverview:
     market_regime: str = "neutral"     # bull/bear/neutral/volatile
     top_movers: List[Dict[str, Any]] = field(default_factory=list)
     vix_like: float = 0.0              # 加密市场波动率指数
+
+
+# 现货持币折算：现金类币种不算敞口，低于市值门槛的算碎币
+_SPOT_CASH_CCYS = {"USDT", "USDC", "DAI", "USDK", "USDD", "USDJ"}
+_SPOT_MIN_NOTIONAL_USD = 1.0
+_SPOT_DUST_EQUITY_RATIO = 0.005
 
 
 class DashboardEngine:
@@ -744,6 +751,9 @@ class DashboardEngine:
             positions_data = self._fetch_okx_positions()
             account_data = self._fetch_okx_account()
             total_equity = float(account_data.get("totalEq", 1)) if account_data else 1
+            # 合约来自 /account/positions，现货只来自 /account/balance，两者并起来才是完整敞口
+            positions_data = list(positions_data) + self._spot_positions_from_balance(
+                account_data, total_equity)
 
             items: List[PositionItem] = []
             # 多维聚合
@@ -773,14 +783,22 @@ class DashboardEngine:
                 coin_qty = abs(notional) / mark_px if mark_px > 0 else abs(qty)
 
                 # 币种基础名
-                symbol_base = symbol.replace("-USDT-SWAP", "").replace("-USDC-SWAP", "")
+                inst_type = str(pos.get("instType") or "SWAP")
+                if inst_type == "SPOT":
+                    symbol_base = symbol[: -len("-USDT")] if symbol.endswith("-USDT") else symbol
+                else:
+                    symbol_base = symbol.replace("-USDT-SWAP", "").replace("-USDC-SWAP", "")
 
                 # ─── 策略推断 ───
                 strategy_name, strategy_display = self._infer_position_strategy(symbol, symbol_base)
 
-                # 风险评分
-                risk_score = self._calc_position_risk(liq_px, mark_px, margin, total_equity, upl, lever)
-                risk_level = "danger" if risk_score >= 60 else "warning" if risk_score >= 35 else "caution" if risk_score >= 15 else "safe"
+                # 风险评分（现货腿跳过：合约评分公式含强平距离/杠杆/浮亏三项，
+                # 现货只会因集中度拿到分，报成"危险持仓、清算风险较高"是错的）
+                if inst_type == "SPOT":
+                    risk_score, risk_level = 0.0, "safe"
+                else:
+                    risk_score = self._calc_position_risk(liq_px, mark_px, margin, total_equity, upl, lever)
+                    risk_level = "danger" if risk_score >= 60 else "warning" if risk_score >= 35 else "caution" if risk_score >= 15 else "safe"
 
                 item = PositionItem(
                     symbol=symbol, symbol_base=symbol_base,
@@ -792,15 +810,21 @@ class DashboardEngine:
                     strategy=strategy_name, strategy_display=strategy_display,
                     risk_score=risk_score, risk_level=risk_level,
                     notional=notional,
+                    inst_type=inst_type,
                 )
                 items.append(item)
 
-                # 按币种聚合
+                # 按币种聚合（分布图含现货：持有就是敞口，不论腿型）
                 key_symbol = symbol_base
                 by_symbol[key_symbol]["margin"] += margin
                 by_symbol[key_symbol]["pnl"] += upl
                 by_symbol[key_symbol]["count"] += 1
                 by_symbol[key_symbol]["notional"] += notional
+
+                if inst_type == "SPOT":
+                    continue
+                # 以下口径只统计合约腿：现货不占保证金、无杠杆、无强平价，
+                # 掺进来会让风险面板把「有意为之的长线底仓」读成杠杆/集中度异常。
 
                 # 按方向聚合
                 by_side[side] += margin
@@ -819,15 +843,23 @@ class DashboardEngine:
                 by_risk_level[risk_level]["margin"] += margin
                 by_risk_level[risk_level]["count"] += 1
 
-            # 计算集中度
-            max_symbol_margin = max((v["margin"] for v in by_symbol.values()), default=0)
+            # 集中度分子只取合约保证金，口径与现货并入前完全一致
+            swap_margin_by_coin: Dict[str, float] = defaultdict(float)
+            for p in items:
+                if p.inst_type != "SPOT":
+                    swap_margin_by_coin[p.symbol_base] += p.margin
+            max_symbol_margin = max(swap_margin_by_coin.values(), default=0)
             concentration = max_symbol_margin / total_equity if total_equity > 0 else 0
+
+            swap_items = [p for p in items if p.inst_type != "SPOT"]
+            spot_items = [p for p in items if p.inst_type == "SPOT"]
 
             result = {
                 "positions": [
                     {
                         "symbol": p.symbol,
                         "symbol_base": p.symbol_base,
+                        "inst_type": p.inst_type,
                         "side": p.side,
                         "quantity": p.quantity,
                         "entry_price": p.entry_price,
@@ -867,7 +899,7 @@ class DashboardEngine:
                 },
                 "summary": {
                     "total_positions": len(items),
-                    "total_margin": round(sum(p.margin for p in items), 2),
+                    "total_margin": round(sum(p.margin for p in swap_items), 2),
                     "total_notional": round(sum(p.notional for p in items), 2),
                     "total_unrealized_pnl": round(sum(p.unrealized_pnl for p in items), 4),
                     "concentration_ratio": round(concentration, 4),
@@ -875,7 +907,9 @@ class DashboardEngine:
                     "warning_positions": sum(1 for p in items if p.risk_level == "warning"),
                     "long_count": sum(1 for p in items if p.side == "long"),
                     "short_count": sum(1 for p in items if p.side == "short"),
-                    "avg_leverage": round(sum(p.leverage for p in items) / max(len(items), 1), 1),
+                    "avg_leverage": round(sum(p.leverage for p in swap_items) / max(len(swap_items), 1), 1),
+                    "spot_positions": len(spot_items),
+                    "spot_notional": round(sum(p.notional for p in spot_items), 2),
                 },
                 "timestamp": datetime.now().isoformat(),
             }
@@ -1559,6 +1593,32 @@ class DashboardEngine:
         return self._load_positions_from_db()
 
     @staticmethod
+    def _spot_positions_from_balance(account_data: Dict[str, Any],
+                                     total_equity: float) -> List[Dict[str, Any]]:
+        """把 balance.details 里的现货持币折算成持仓口径（/account/positions 只返回衍生品）。
+
+        碎币不进面板：实盘账户常年挂着 20+ 个 1e-9 级 dust，全列出来只会淹没真实敞口。
+        现货没有均价/浮盈概念可用余额口径反推（余额只给数量与估值），故 avgPx/upl 留空，
+        由前端显示 '--' 而不是伪造成 0。
+        """
+        floor_usd = max(_SPOT_MIN_NOTIONAL_USD, (total_equity or 0) * _SPOT_DUST_EQUITY_RATIO)
+        items: List[Dict[str, Any]] = []
+        for detail in (account_data or {}).get("details", []) or []:
+            if not isinstance(detail, dict):
+                continue
+            ccy = str(detail.get("ccy", "") or "")
+            qty = float(detail.get("cashBal") or 0)
+            usd = float(detail.get("eqUsd") or 0)
+            if not ccy or ccy in _SPOT_CASH_CCYS or qty <= 0 or usd < floor_usd:
+                continue
+            items.append({
+                "instId": f"{ccy}-USDT", "instType": "SPOT", "posSide": "long",
+                "pos": qty, "notionalUsd": usd, "markPx": usd / qty,
+                "avgPx": 0, "upl": 0, "margin": usd, "lever": 1, "liqPx": 0,
+            })
+        return items
+
+    @staticmethod
     def _extract_position_margin(pos: Dict[str, Any]) -> float:
         """提取持仓保证金。
 
@@ -1700,7 +1760,9 @@ class DashboardEngine:
 
     def _calc_liquidation_risk(self, pos_dist: Dict[str, Any]) -> float:
         """计算整体清算风险"""
-        positions = pos_dist.get("positions", [])
+        # 现货没有强平价，计入只会摊薄合约腿的平均风险分，让清算面板低估风险
+        positions = [p for p in pos_dist.get("positions", [])
+                     if p.get("inst_type") != "SPOT"]
         if not positions:
             return 0.0
 

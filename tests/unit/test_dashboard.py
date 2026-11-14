@@ -670,6 +670,171 @@ def test_29_read_risk_baseline(monkeypatch, tmp_path):
 
 
 # ═══════════════════════════════════════════════════════════════
+# 现货持币并入持仓分布（#67）
+# ═══════════════════════════════════════════════════════════════
+# 根因：/api/v5/account/positions 只返回衍生品，现货持币只出现在 /account/balance 的
+# details 里。看板把持仓口径全部建立在 positions 上，于是现货腿（spot_grid/现货套利的
+# 真实敞口）在界面上等于不存在——账户里躺着币，面板显示 0 持仓。
+
+class MockClientWithSpot(MockOKXClient):
+    """合约 + 现货并存的账户：现货腿只在 balance.details 里可见。"""
+
+    def __init__(self, total_eq="5000.00", spot=None, swaps=None):
+        self._total_eq = total_eq
+        self._spot = spot if spot is not None else [
+            {"ccy": "ETH", "cashBal": "0.05", "eqUsd": "170.0", "availBal": "0.05"},
+            {"ccy": "TRX", "cashBal": "0.0000000329", "eqUsd": "0.0000000103",
+             "availBal": "0.0000000329"},
+        ]
+        self._swaps = swaps
+
+    def fetch_account(self):
+        return {
+            "totalEq": self._total_eq,
+            "details": [{"ccy": "USDT", "cashBal": "3000.00", "eqUsd": "3000.00",
+                         "availBal": "3000.00", "eq": "5000.00"}] + self._spot,
+        }
+
+    def fetch_positions(self):
+        if self._swaps is not None:
+            return self._swaps
+        return MockOKXClient.fetch_positions(self)
+
+
+def _distribution(mock_client):
+    engine = DashboardEngine({"dashboard": {"db_path": "data/test_dashboard_v3.db"}})
+    engine.set_dependencies(okx_client=mock_client, state_manager=MockStateManager())
+    return engine.get_position_distribution(force_refresh=True)
+
+
+def test_30_spot_holdings_join_position_distribution():
+    """现货持币与合约一起出现在持仓明细里，且数量/标记价/市值口径正确。"""
+    result = _distribution(MockClientWithSpot())
+    by_symbol = {p["symbol"]: p for p in result["positions"]}
+
+    assert "BTC-USDT-SWAP" in by_symbol and "ETH-USDT-SWAP" in by_symbol
+    assert "ETH-USDT" in by_symbol, "现货 ETH 没进面板——只看 /account/positions 的老口径"
+    spot = by_symbol["ETH-USDT"]
+    assert spot["inst_type"] == "SPOT" and spot["symbol_base"] == "ETH"
+    assert spot["side"] == "long" and spot["leverage"] == 1
+    assert spot["quantity"] == 0.05
+    assert abs(spot["mark_price"] - 170.0 / 0.05) < 1e-6   # 标记价由估值/数量反推
+    assert abs(spot["margin"] - 170.0) < 1e-6              # 现货全额占用，无杠杆
+
+    # 碎币与现金币种不进面板
+    assert "TRX-USDT" not in by_symbol and "USDT-USDT" not in by_symbol
+    # 同一币种的合约与现货在分布图里合并成一个敞口键
+    assert result["distribution"]["by_symbol"]["ETH"]["count"] == 2
+    assert result["summary"]["total_positions"] == 3       # 2 合约 + 1 现货
+    assert result["summary"]["spot_positions"] == 1
+    assert result["summary"]["spot_notional"] == 170.0
+    print("  [PASS] test_30: 现货持币已并入持仓分布")
+
+
+def test_31_spot_only_exposure_is_not_invisible():
+    # 用户报的现象：合约清零后面板显示"暂无持仓"，但账户里确实还持有现货
+    """只要还持有现货，面板就不许显示 0 持仓。"""
+    result = _distribution(MockClientWithSpot(swaps=[]))
+
+    assert [p["symbol"] for p in result["positions"]] == ["ETH-USDT"]
+    assert result["summary"]["total_positions"] == 1
+    assert result["summary"]["long_count"] == 1
+    assert result["distribution"]["by_symbol"]["ETH"]["notional"] == 170.0
+    print("  [PASS] test_31: 纯现货敞口不再显示为空")
+
+
+def test_32_spot_dust_floor_scales_with_equity():
+    """门槛取 max(1 USDT, 0.5% 权益)：小账户不被碎币淹没，大账户的相对噪音同样过滤。"""
+    small = _distribution(MockClientWithSpot(total_eq="100.00", spot=[
+        {"ccy": "ARB", "cashBal": "5.0", "eqUsd": "5.0", "availBal": "5.0"}]))
+    big = _distribution(MockClientWithSpot(total_eq="100000.00", spot=[
+        {"ccy": "ARB", "cashBal": "5.0", "eqUsd": "100.0", "availBal": "5.0"}]))
+
+    assert [p["symbol"] for p in small["positions"] if p["inst_type"] == "SPOT"] == ["ARB-USDT"]
+    assert not [p for p in big["positions"] if p["inst_type"] == "SPOT"], \
+        "10 USDT 级相对噪音在 10 万权益账户里仍被列出"
+    print("  [PASS] test_32: 现货碎币门槛随权益缩放")
+
+
+def test_33_spot_rows_do_not_fabricate_cost_or_pnl():
+    """余额口径给不出现货均价与浮盈，就必须留空（前端渲染 '--'），不许伪造成 0 收益。"""
+    result = _distribution(MockClientWithSpot())
+    spot = [p for p in result["positions"] if p["inst_type"] == "SPOT"][0]
+
+    assert spot["entry_price"] == 0 and spot["liq_price"] == 0
+    assert spot["unrealized_pnl"] == 0 and spot["pnl_pct"] == 0.0
+    # 合约行的既有口径不受影响
+    swap = [p for p in result["positions"] if p["symbol"] == "BTC-USDT-SWAP"][0]
+    assert swap["entry_price"] == 65000.0 and swap["unrealized_pnl"] == 100.0
+    print("  [PASS] test_33: 现货行不伪造均价/浮盈，合约口径不变")
+
+
+def test_34_spot_core_leg_stays_out_of_risk_semantics():
+    # 长线持仓深化策略会主动囤现货底仓；若底仓被报成"集中度异常/危险持仓"，
+    # 告警会长期指向一个有意为之的敞口，真正的爆仓风险反而被淹掉。
+    """现货底仓计入敞口，但不得改写集中度/保证金/杠杆/清算这些合约口径。"""
+    core = {"ccy": "BTC", "cashBal": "0.06", "eqUsd": "3000.0", "availBal": "0.06"}  # 60% 权益
+    with_spot = _distribution(MockClientWithSpot(spot=[core]))
+    swap_only = _distribution(MockClientWithSpot(spot=[]))
+
+    assert with_spot["summary"]["spot_notional"] == 3000.0
+    for key in ("concentration_ratio", "total_margin", "avg_leverage",
+                "danger_positions", "warning_positions"):
+        assert with_spot["summary"][key] == swap_only["summary"][key], key
+    assert with_spot["summary"]["avg_leverage"] == 4.0, "现货 1x 掺进了平均杠杆"
+
+    spot_row = [p for p in with_spot["positions"] if p["inst_type"] == "SPOT"][0]
+    assert spot_row["risk_score"] == 0 and spot_row["risk_level"] == "safe"
+
+    # 币种分布图含现货（同一币种一个键），但杠杆/方向/策略/风险等级四维仍是合约口径
+    dist = with_spot["distribution"]
+    assert dist["by_symbol"]["BTC"]["count"] == 2
+    assert "1x" not in dist["by_leverage"]
+    assert dist["by_side"] == {"long": 2000.0, "short": 500.0}
+    for bucket in ("by_leverage", "by_strategy", "by_risk_level"):
+        assert sum(v["margin"] for v in dist[bucket].values()) == 2500.0, bucket
+
+    # 现货摊薄分母会让清算面板低估爆仓风险
+    engine = DashboardEngine({"dashboard": {"db_path": "data/test_dashboard_v3.db"}})
+    swap_rows = [p for p in with_spot["positions"] if p["inst_type"] != "SPOT"]
+    assert engine._calc_liquidation_risk(with_spot) == \
+        engine._calc_liquidation_risk({"positions": swap_rows})
+    print("  [PASS] test_34: 现货底仓不改写风险口径")
+
+
+def test_35_alert_metrics_count_only_leveraged_legs():
+    """多空比告警只数合约腿：持有几个现货币不该报「多空持仓比例失衡」。"""
+    from types import SimpleNamespace
+
+    from eval.alert_evaluator import _collect_account_metrics
+
+    def _swap(inst_id, side, lever):
+        return {"instId": inst_id, "posSide": side, "pos": "1", "avgPx": "100", "markPx": "100",
+                "liqPx": "50", "margin": "10", "upl": "0", "lever": str(lever),
+                "maintMargin": "1", "notionalUsd": "100", "fundingRate": "0"}
+
+    swaps = [_swap(f"C{i}-USDT-SWAP", "long", 5) for i in range(3)]
+    swaps += [_swap("D-USDT-SWAP", "short", 3)]
+    spot = [{"ccy": f"S{i}", "cashBal": "1", "eqUsd": "50.0", "availBal": "1"} for i in range(2)]
+    result = _distribution(MockClientWithSpot(spot=spot, swaps=swaps))
+
+    # 面板侧仍然要看得见现货，否则又回到"持仓显示不全"的老问题
+    assert sum(1 for p in result["positions"] if p["inst_type"] == "SPOT") == 2
+
+    class _StubEngine:
+        def __init__(self, dist): self._dist = dist
+        def get_account_snapshot(self):
+            return SimpleNamespace(total_equity=5000.0, margin_ratio=0.2, realized_pnl_today=0.0)
+        def get_position_distribution(self): return self._dist
+        def get_risk_dashboard(self): return {}
+
+    metrics = _collect_account_metrics(_StubEngine(result))
+    assert metrics["long_short_ratio"] == 3.0, "现货多头被当成杠杆多头计入多空比"
+    assert metrics["leverage"] == 5.0
+    print("  [PASS] test_35: 告警指标只算合约腿")
+
+
+# ═══════════════════════════════════════════════════════════════
 # 主入口
 # ═══════════════════════════════════════════════════════════════
 
@@ -707,6 +872,12 @@ def main():
         test_22_full_dashboard_v3,
         test_23_calc_position_risk,
         test_24_data_model_to_dict,
+        test_30_spot_holdings_join_position_distribution,
+        test_31_spot_only_exposure_is_not_invisible,
+        test_32_spot_dust_floor_scales_with_equity,
+        test_33_spot_rows_do_not_fabricate_cost_or_pnl,
+        test_34_spot_core_leg_stays_out_of_risk_semantics,
+        test_35_alert_metrics_count_only_leveraged_legs,
     ]
 
     passed = 0

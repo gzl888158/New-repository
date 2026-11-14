@@ -2049,7 +2049,8 @@ class OKXClient:
                 quantity = self.coin_to_contracts(symbol, quantity)
 
             # 按合约 lot size 取整数量（开仓向下取整，减仓向上取整避免残留仓位）
-            rounded_qty = self.round_quantity_to_lot(symbol, quantity, round_up=reduce_only)
+            # 现货减仓必须向下取整：向上取整会超过可卖余额，直接吃 51xxx 拒单
+            rounded_qty = self.round_quantity_to_lot(symbol, quantity, round_up=(reduce_only and not is_spot))
             if rounded_qty <= 0:
                 logger.warning(
                     f"Skipping order for {symbol}: quantity {quantity} below lot size "
@@ -2082,7 +2083,9 @@ class OKXClient:
                 body["clOrdId"] = clOrdId
             if price:
                 body["px"] = str(price)
-            if reduce_only:
+            # 现货(cash) 不支持 reduceOnly —— OKX 直接拒 51205，带上它等于现货止损/止盈永久
+            # 发不出去。现货的平仓保护由上游「裁剪到可卖余额」承担，此处一律不下发。
+            if reduce_only and not is_spot:
                 body["reduceOnly"] = True
             if pos_side and not is_spot and not self._is_net_mode():
                 body["posSide"] = pos_side

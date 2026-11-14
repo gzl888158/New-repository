@@ -148,6 +148,33 @@ class TestTdMode:
         assert captured["body"]["tdMode"] == "isolated"
 
 
+class TestSpotReduceOnly:
+    """现货平仓绝不带 reduceOnly —— OKX 对 cash 单直接拒 51205，
+    带上它等于现货止损/止盈永久发不出去（实盘里同一笔 ETH-USDT 现货止损被重试 63 次，
+    并把全局熔断器反复打挂）。"""
+
+    def test_spot_close_omits_reduce_only(self):
+        client, captured, round_calls = _make_client()
+        client.place_order(
+            symbol="ETH-USDT", side="sell", order_type="market",
+            quantity=0.008597, reduce_only=True, pos_side="long",
+        )
+        body = captured["body"]
+        assert "reduceOnly" not in body, "现货 cash 单不支持 reduceOnly"
+        assert "posSide" not in body
+        assert body["tdMode"] == "cash"
+        assert round_calls == [False], "现货减仓必须向下取整，向上会超可卖余额被拒单"
+
+    def test_swap_close_still_sends_reduce_only(self):
+        client, captured, round_calls = _make_client()
+        client.place_order(
+            symbol="ETH-USDT-SWAP", side="sell", order_type="market",
+            quantity=0.01, reduce_only=True,
+        )
+        assert captured["body"]["reduceOnly"] is True
+        assert round_calls == [True], "合约减仓仍向上取整避免残留仓位"
+
+
 class TestQuantitySkip:
     def test_below_lot_skips_order(self):
         """数量不足最小单位时跳过下单，返回 None 且不发请求"""

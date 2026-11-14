@@ -1,5 +1,7 @@
 import asyncio
+import ast
 import concurrent.futures
+import inspect
 import threading
 import time
 
@@ -335,3 +337,35 @@ async def test_startup_sync_keeps_young_init_order_dirty_and_gate_closed(monkeyp
     assert [d["reason"] for d in result["dirty"]] == ["unresolved_open_order"]
     assert store.transitions == []
     assert gate.get_state()["reason"] == "dirty_orders"
+
+
+def _find_if_containing(stmts, needle):
+    """在语句列表里递归找出 test 中含 needle 的 If 节点。"""
+    for st in stmts:
+        if isinstance(st, ast.If) and needle in ast.dump(st.test):
+            return st
+        for field in ("body", "orelse"):
+            found = _find_if_containing(getattr(st, field, []) or [], needle)
+            if found is not None:
+                return found
+    return None
+
+
+def test_scheduler_starts_patrol_even_when_startup_sync_fails():
+    """脏订单关闸时必须有巡检接手，否则闸门永久关闭（实盘 2026-11-14 12:15 复现）。
+
+    注册语句必须是 order_startup_synchronizer 块的直接子语句，不能挂在
+    sync ok 的 else 分支里——ok=False 正是唯一需要自愈的情形。
+    """
+    import orchestration.scheduler._scheduler as scheduler_mod
+
+    tree = ast.parse(inspect.getsource(scheduler_mod))
+    start = next(n for n in ast.walk(tree)
+                 if isinstance(n, (ast.AsyncFunctionDef, ast.FunctionDef)) and n.name == "start")
+    outer = _find_if_containing(start.body, "order_startup_synchronizer")
+    assert outer is not None, "scheduler.start 未包含启动同步块"
+
+    patrol = _find_if_containing(outer.body, "order_patrol")
+    assert patrol is not None, "巡检注册被移出启动同步块之外"
+    assert patrol in outer.body, "巡检只在同步成功分支注册：dirty_orders 关闸后无人自愈"
+    assert _find_if_containing(outer.orelse, "order_patrol") is None

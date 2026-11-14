@@ -122,10 +122,10 @@ class TradingScheduler(
                 logger.critical(f"[order_persistence] 启动同步未通过，暂停新委托: {sync_result.get('error')}")
             else:
                 logger.info("[order_persistence] 启动同步通过，下单闸门已开放")
-                # 后台巡检协程：3-5 秒核对本地与交易所订单，发现不一致暂停新委托
-                if getattr(self, "order_patrol", None) is not None:
-                    self._register_task("order_patrol", self.order_patrol.run_loop())
-                    logger.info("[order_persistence] OrderPatrolService started")
+            # 巡检无条件启动：dirty_orders 只有巡检能自愈并重开闸门，挂在成功分支=闸门永久关闭
+            if getattr(self, "order_patrol", None) is not None:
+                self._register_task("order_patrol", self.order_patrol.run_loop())
+                logger.info("[order_persistence] OrderPatrolService started")
 
         # 启动条件单管理器（补挂失败处理、交易所同步）
         await self.conditional_order_manager.start()

@@ -39,6 +39,7 @@ from loguru import logger
 
 from core.roundtrip_cost import ALL_STRATEGIES, RoundtripCostModel, get_roundtrip_cost_model
 from decision.decision_validator import ValidationError
+from kernel.contracts import PSEUDO_SOURCES  # 权威定义在 kernel 层，core/decision 两侧共用
 
 __all__ = [
     "PSEUDO_SOURCES",
@@ -48,9 +49,6 @@ __all__ = [
     "is_close_signal",
     "make_churn_validator",
 ]
-
-# 对账/回填写入的伪策略来源：不是交易决策，不计入系统级换手
-PSEUDO_SOURCES: Tuple[str, ...] = ("bill_backfill", "sync")
 
 # 与 signal_processor 既有平仓判定保持同一组词（close/liquidat/exit/stop/take_profit）
 _CLOSE_MARKERS: Tuple[str, ...] = ("close", "liquidat", "exit", "stop", "take_profit")

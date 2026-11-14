@@ -13,6 +13,7 @@ from core._agent_shared import (
     AlertSeverity,
     _LEARNING_WINDOW_HOURS,
 )
+from kernel.contracts import PSEUDO_SOURCES
 
 
 class AgentLearningMixin:
@@ -160,12 +161,10 @@ class AgentLearningMixin:
 
         for trade in trade_records:
             strategy = trade.get("strategy_name", "unknown")
-            if strategy not in strategy_stats:
-                strategy_stats[strategy] = {
-                    "wins": 0, "losses": 0, "total_pnl": 0.0, "count": 0,
-                    "gross_profit": 0.0, "gross_loss": 0.0,
-                }
-            stats = strategy_stats[strategy]
+            stats = strategy_stats.setdefault(strategy, {
+                "wins": 0, "losses": 0, "total_pnl": 0.0, "count": 0,
+                "gross_profit": 0.0, "gross_loss": 0.0,
+            })
             stats["count"] += 1
             pnl = trade.get("pnl_usdt", 0)
             stats["total_pnl"] += pnl
@@ -328,7 +327,8 @@ class AgentLearningMixin:
         for exited_name in list(self._strategy_exit.keys()):
             self._maybe_auto_reinstate(exited_name)
         for strategy, stats in strategy_stats.items():
-            if stats["count"] < 10:
+            # 对账回填的归因标签(bill_backfill/sync)不是策略：暂停/热更新它们只会打 ERROR
+            if strategy in PSEUDO_SOURCES or stats["count"] < 10:
                 continue
 
             win_rate = stats["wins"] / stats["count"] if stats["count"] > 0 else 0

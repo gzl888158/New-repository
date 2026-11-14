@@ -8,7 +8,7 @@
 换算数学统一委托本模块，保证流水、持仓、风控、归因口径一致。
 """
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_UP
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 __all__ = [
     "parse_face_value",
@@ -18,7 +18,13 @@ __all__ = [
     "lot_decimals",
     "is_spot_inst",
     "notional_from_contracts",
+    "PSEUDO_SOURCES",
 ]
+
+# 对账/回填写入 trade_records.strategy_name 的伪来源标签：它们不是交易决策，既不计入系统级
+# 换手预算，也不是可暂停/可热更新的策略。定义放在 kernel 层——decision（换手预算）与 core
+# （智能体学习）两侧都要用，任何一方引用另一方都会造成 core<->decision 循环依赖。
+PSEUDO_SOURCES: Tuple[str, ...] = ("bill_backfill", "sync")
 
 
 def is_spot_inst(symbol: Any) -> bool:

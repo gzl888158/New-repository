@@ -8,6 +8,7 @@ from loguru import logger
 
 from app.services.trading_pipeline.pipeline_orchestrator import PipelineStage
 from core.strategy_manager import StrategyHealth, StrategyLifecycle
+from kernel.contracts import PSEUDO_SOURCES
 
 
 class DecisionLoopsMixin:
@@ -296,11 +297,9 @@ class DecisionLoopsMixin:
             grouped: dict = {}
             for param_key, param_value in learned_params.items():
                 try:
-                    parts = param_key.split("_", 1)
-                    if len(parts) < 2:
+                    strategy_name, _, param_name = param_key.partition("_")
+                    if not param_name or strategy_name in PSEUDO_SOURCES:
                         continue
-                    strategy_name = parts[0]
-                    param_name = parts[1]
                     grouped.setdefault(strategy_name, {})[param_name] = param_value
                 except Exception as e:
                     logger.debug(f"Failed to parse learned param {param_key}: {e}")

@@ -1449,7 +1449,16 @@ capital_attrition:
       weekly_budget_usdt: 10.0
       max_attrition_rate: 0.25
 parameter_optimization:
-  enabled: true
+  # 2026-11-14 实盘关停（任务 #60）：GA/BO/WF/MC 在事件循环线程上连跑上千次回测，
+  # 14:34–14:42 把交易循环冻结约 7 分钟——stall 由 1–3 次/分钟飙到 27 次/分钟、单次 lag 2–4s，
+  # position_ws 漏 61 个更新、XRP-USDT-SWAP:short 实体连续 >=3 轮 stale；停摆期间下单/巡检/
+  # 闸门/止损协程全部无法推进。当日 5 次寻优全部 status=deploy_rejected、Applied 0 条：
+  # 收益为零、成本是停摆。每次重启后 param_optimization_first_delay=3600s 必发一轮。
+  # 关掉后 _config_builder 置 param_optimizer/backtest_engine=None，_analysis.py:336 直接跳过整条
+  # 循环；backtest_engine 仅服务于这条路径，data_cleaner 只读 persist_dir 不受影响。
+  # 恢复前提：把 run_cycle 搬进独立进程（纯 Python CPU 密集，线程受 GIL 制约无效；
+  # 在批次边界插 asyncio.sleep(0) 也无效——阻塞发生在单个同步 eval 批次内部）。
+  enabled: false
   persist_dir: ./data/parameter_optimization
   max_history: 100
   max_persist_files: 50

@@ -13,6 +13,7 @@ initial_capital=44、下次重启按脏基线误判回撤的问题。所以规�
 
 import json
 import os
+import time
 import warnings
 from datetime import datetime, timedelta
 
@@ -24,6 +25,7 @@ from tests.conftest import (
     _guard_start,
     _heartbeat_state,
     _live_stack_active,
+    _LiveWriteSampler,
     _plan_guard,
     _snapshot_state_dir,
 )
@@ -54,8 +56,8 @@ def _heartbeat(last_update: datetime, pid: int = 424242, status: str = "running"
 def live_hb(pid: int = 424242) -> dict:
     """实盘在跑：心跳就在这一秒写过。
 
-    必须是函数而不是模块常量——全量回归里模块在收集期就 import，而会话级守护的
-    观察窗口（12s）和后续用例会把时间吃掉，常量到用例里可能已经陈旧几百秒。
+    必须是函数而不是模块常量——全量回归里模块在收集期就 import，而会话级守护和后续
+    用例会把时间吃掉，常量到用例里可能已经陈旧几百秒。
     """
     return _heartbeat(datetime.now(), pid=pid)
 
@@ -98,7 +100,7 @@ def test_guard_never_restores_or_deletes_heartbeat_even_if_test_clobbered_it(sta
     """
     _seed(state_dir, live_hb())
     hb_path = os.path.join(state_dir, "heartbeat.json")
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0)
     assert started["live_at_start"] is True
 
     stale = _heartbeat(datetime.now() - timedelta(seconds=366))
@@ -140,7 +142,7 @@ def test_live_mode_writes_nothing_at_all(state_dir):
     的文件倒退到会话开始那一刻。
     """
     risk = _seed(state_dir, live_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0)
     _write(risk, {"current_equity": 96.5, "effective_peak": 96.5, "initial_capital": 44})
     _write(os.path.join(state_dir, "test_created.json"), {"junk": True})
 
@@ -154,10 +156,9 @@ def test_live_mode_writes_nothing_at_all(state_dir):
 
 
 def test_live_owned_file_is_skipped_without_noise(state_dir):
-    """观察窗口实测到的持续落盘文件：污染会被实盘下一轮自己刷掉，不该进 dirty 刷屏。"""
+    """采样判定为持续落盘的文件：污染会被实盘下一轮自己刷掉，不该进 dirty 刷屏。"""
     risk = _seed(state_dir, live_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
-    started["live_owned"] = {risk}  # 观察窗口的实测结论注入
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0, owned={risk})
     live_new = {"current_equity": 99.87, "effective_peak": 101.16, "initial_capital": 100}
     _write(risk, live_new)  # 实盘在快照之后写入的真实状态
 
@@ -172,7 +173,7 @@ def test_files_absent_while_live_are_not_recreated(state_dir):
     """实盘可能主动删掉某个状态文件；守护不得用快照把它复活。"""
     kill = os.path.join(state_dir, "kill_switch_state.json")
     _seed(state_dir, live_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0)
     os.remove(kill)
 
     plan = _guard_end(started)
@@ -185,7 +186,7 @@ def test_files_absent_while_live_are_not_recreated(state_dir):
 def test_new_file_created_while_live_is_not_deleted(state_dir):
     """会话期间新出现的文件可能是实盘第一次落盘，不能当成测试垃圾删掉。"""
     _seed(state_dir, live_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0)
     fresh = os.path.join(state_dir, "profit_lock_state.json")
     _write(fresh, {"locked": [{"symbol": "BTC-USDT-SWAP", "usdt": 3.21}]})
 
@@ -199,7 +200,7 @@ def test_new_file_created_while_live_is_not_deleted(state_dir):
 def test_restart_mid_session_is_flagged_not_replayed(state_dir):
     """会话期间实盘重启过：新进程的 state 比快照新，任何回写都是覆盖真实状态。"""
     risk = _seed(state_dir, live_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0)
     _write(risk, {"current_equity": 44.0, "effective_peak": 44.0, "initial_capital": 44})
     _write(os.path.join(state_dir, "heartbeat.json"),
            live_hb(pid=999999))  # pid 变了 = 重启过
@@ -214,7 +215,7 @@ def test_restart_mid_session_is_flagged_not_replayed(state_dir):
 def test_dirty_files_are_surfaced_as_a_warning_while_live(state_dir):
     """实盘模式下留下的脏文件必须告警留痕，而不是静默吞掉。"""
     _seed(state_dir, live_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0)
     _write(os.path.join(state_dir, "test_created.json"), {"junk": True})
 
     with pytest.warns(RuntimeWarning, match=r"state-guard.*test_created\.json"):
@@ -224,8 +225,7 @@ def test_dirty_files_are_surfaced_as_a_warning_while_live(state_dir):
 def test_no_warning_when_live_stack_owns_every_changed_file(state_dir):
     """没有需要人工过目的东西就不该告警，否则回归日志会被噪声淹没。"""
     risk = _seed(state_dir, live_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
-    started["live_owned"] = {risk}
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0, owned={risk})
     _write(risk, {"current_equity": 100.5, "effective_peak": 101.16, "initial_capital": 100})
 
     with warnings.catch_warnings():
@@ -233,13 +233,65 @@ def test_no_warning_when_live_stack_owns_every_changed_file(state_dir):
         _guard_end(started)
 
 
+# ── 归属采样：整场会话的 mtime 变化次数才是可靠的归属信号 ────────────────────
+
+def test_sampler_attributes_repeatedly_rewritten_file(state_dir):
+    """实盘按自己的周期反复落盘：会话里被改过 >=2 次的文件判归实盘。"""
+    risk = _seed(state_dir, live_hb())
+    sampler = _LiveWriteSampler(state_dir, interval=0.05).start()
+    try:
+        for _ in range(6):
+            _write(risk, {"current_equity": 101.16, "effective_peak": 101.16,
+                          "initial_capital": 100})
+            time.sleep(0.07)
+    finally:
+        owned = sampler.stop()
+    assert risk in owned, "心跳 10s / 风控几十秒的持续落盘必须被认出来"
+
+
+def test_sampler_leaves_single_write_unattributed(state_dir):
+    """测试污染一般只写一次；写一次的文件仍要留在 dirty 清单里等人过目。"""
+    kill = os.path.join(state_dir, "kill_switch_state.json")
+    _seed(state_dir, live_hb())
+    sampler = _LiveWriteSampler(state_dir, interval=0.05).start()
+    try:
+        _write(kill, {"armed": True})
+        time.sleep(0.35)
+    finally:
+        owned = sampler.stop()
+    assert kill not in owned
+
+
+def test_guard_end_uses_the_sampler_to_clear_slow_live_writes(state_dir):
+    """端到端：守护自带的采样线程能把慢周期实盘落盘文件从 dirty 里摘掉，于是不告警。
+
+    旧实现只在会话开始后的 12s 里观察，几十秒一次的风控/监控/审计链全被判成污染，
+    15:53 那次全量回归的告警清单里 18 个文件大半是这种误报。
+    """
+    risk = _seed(state_dir, live_hb())
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.05)
+    assert started["sampler"] is not None
+    for _ in range(6):
+        _write(risk, {"current_equity": 101.16, "effective_peak": 101.16,
+                      "initial_capital": 100})
+        time.sleep(0.07)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        plan = _guard_end(started)
+
+    assert plan["skip"][risk] == "live_owned"
+    assert not plan["dirty"]
+
+
 # ── 模式 B：实盘未跑 → 沿用 2026-11-12 的保护 ───────────────────────────────
 
 def test_polluted_state_is_restored_when_stack_is_down(state_dir):
     """实盘不在跑时，测试污染会留到下次重启毒化基线，必须回写。"""
     risk = _seed(state_dir, stale_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.05)
     assert started["live_at_start"] is False
+    assert started["sampler"] is None, "实盘没跑就不必整场采样归属"
     _write(risk, {"current_equity": 96.5, "effective_peak": 96.5, "initial_capital": 44})
 
     plan = _guard_end(started)
@@ -250,7 +302,7 @@ def test_polluted_state_is_restored_when_stack_is_down(state_dir):
 
 def test_test_created_state_file_is_deleted_when_stack_is_down(state_dir):
     _seed(state_dir, stale_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0)
     junk = os.path.join(state_dir, "risk_budget_state.json")
     _write(junk, {"from_test": True})
 
@@ -263,7 +315,7 @@ def test_test_created_state_file_is_deleted_when_stack_is_down(state_dir):
 def test_deleted_by_test_state_file_is_restored_when_stack_is_down(state_dir):
     kill = os.path.join(state_dir, "kill_switch_state.json")
     _seed(state_dir, stale_hb())
-    started = _guard_start(data_dir=state_dir, snapshot={}, observe_seconds=0.0)
+    started = _guard_start(data_dir=state_dir, snapshot={}, sample_interval=0.0)
     os.remove(kill)
 
     _guard_end(started)

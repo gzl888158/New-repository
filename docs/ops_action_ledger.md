@@ -188,3 +188,44 @@
 - **待复核**：11:39:38 对账行仍为旧口径（db -20.9173、残差 +7.84），下一周期（约 12:15）应转为新口径。
 - **影响范围**：`data/sqlite_storage.py`（新增 since 过滤与取起点方法）、`risk/pnl_reconciler.py`（取数改窗口）；
   不改交易逻辑与阈值；可回滚。
+
+## 2026-11-14 15:26 — 用户确认重启，激活 7fc9a6a + 0693a2f + 7ecbaa9
+
+- **内容**：事件循环卸载（17 处纯读取 REST 下线，31dad5f 的循环卡顿监控同批生效）、风控前拒绝
+  分支落终态（INIT 残留根治，12 站点）、参数优化循环关停（`parameter_optimization.enabled=false`）。
+- **启动核验**：15:26:03 心跳线程起（pid 33680，venv stub 21608）；15:26:16 `startup sync:
+  local=0 exchange=0 dirty=0 ok=True` → `trading gate OPENED` → `OrderPatrolService started`；
+  8080 在听；`orders.db` status in (init,pending) = 0；重启预算消耗 1/10。
+- **观察期（至 16:20）**：非法状态迁移 0 条；非计划强杀计数停在 5（当日 15:25 前）；心跳连续、
+  外部探针 age 4.2~5.0s、healthy=true；`ops_watchdog` 决策全为 noop。
+- **循环卡顿监控实测**：开机至今 46 次 `Event loop blocked`（阈值 2s，最大 lag 2.98s，累计阻塞
+  100.5s），其中 11 次落在全量回归窗口内——BelowNormal 下仍有秒级争用，但离 60s 心跳阈值差一个
+  数量级。14:35–14:44 那 161 次突发（最大 lag 3.78s）是被关停的参数优化循环，本次重启后未复现。
+
+## 2026-11-14 15:30–16:20 — P0 非计划重启根因锁定：测试守护回写 heartbeat.json
+
+- **根因**：不是 CPU 争用（#52 的假设作废）。当日 5 次 `Heartbeat expired` 的 age 分别为
+  220/208/190/251/366s，每个都等于一次 pytest 会话时长；`data/heartbeat.json` 的 mtime 同时被
+  倒退（只有回写做得到）；每次被杀前 `ops_watchdog.log` 都记录 pid 存活、8080 在听、healthy=true，
+  09:56 的 crash-diagnostics stderr 显示进程还在下单。12:22:33 + 4m09s = 12:26:42 与该会话精确对齐。
+  `tests/conftest.py` 的会话级守护无条件快照 `data/*.json`（含 heartbeat.json）并在结束时原样回写。
+- **改动**（tests-only，34861fa + 本次）：① heartbeat.json 进 `_NEVER_TOUCH`，任何模式下都不快照、
+  不回写、不删除；② 心跳新鲜（age<=180s）即判定实盘在跑 ⇒ 对 `data/` **零写入**，只归类 + warnings
+  留痕；实盘没跑才恢复 2026-11-12 那套全量回写（此时污染才会真的留到下次重启）；③ 归属判定从
+  "会话开始 12s 观察窗" 换成整场会话的 `_LiveWriteSampler`（每秒采样 mtime，改过 >=2 次判归实盘）。
+- **验证**：门禁 PASS（complexity 225473/225491、architecture 违规 0）；`tests/unit/test_state_guard.py`
+  19 passed（含改前必红的 `test_legacy_algorithm_would_have_clobbered_the_heartbeat`）；全量回归
+  **5577 passed, 44 warnings in 376.42s**（BelowNormal，实盘在跑）——期间零新增强杀（仍 5 次）、
+  心跳连续 pid 33680、探针 age 4.2~4.5s。dirty 清单从 18 个降到 5 个。
+- **残留告警已逐个核对**：agi_decision_lineage / enterprise_sync_state / grid_adaptive_state /
+  metrics_latest / startup_status 五个文件的时间戳都落在会话区间内，pid 21608、AGI cycle 420 与
+  实盘进程连续，属"落盘周期接近一场回归、无法证明是测试写的"假阳性；守护不写 `data/`，留清单等人看。
+  禁止用"再加一次回写"清零——那正是本次事故本身。
+- **顺带发现（已开任务）**：#62 巡检 `patrol_api_failed` 全天关闸 81 次、78 个窗口中位 13.2s、
+  累计 6457s，分布与 pytest 会话无关（00–16 点每小时 2~11 次），是 OKX p99 > 10s 巡检超时；
+  #63 `Account risk check error: ` 全天 41 次空消息 = `str(asyncio.TimeoutError())==''`，
+  `core/position_manager.py:821` 缺 183d18c 那套"补异常类型"；#57 补实证——全量回归窗口内
+  `data/agi_orchestrator_state.json.tmp -> .json` 的 `os.replace` 两次 WinError 5（12:25:41、
+  16:12:43），测试进程与实盘抢同一文件。
+- **影响范围**：仅 `tests/conftest.py` + `tests/unit/test_state_guard.py`；无生产代码改动，**无需重启**；
+  可回滚。

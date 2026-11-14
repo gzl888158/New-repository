@@ -4,7 +4,7 @@ import glob
 import json
 import os
 import sys
-import time
+import threading
 import warnings
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -20,7 +20,7 @@ _STATE_SNAPSHOT = {}
 # "Force restarting due to heartbeat failure (attempt 2/10)"，凭空强杀了一次真金实盘。
 _NEVER_TOUCH = {"heartbeat.json"}
 _HEARTBEAT_LIVE_WINDOW = 180.0  # 心跳年龄小于此值 => 判定实盘栈正在运行
-_LIVE_OBSERVE_SECONDS = 12.0    # 略大于心跳周期(10s)，用于实测哪些文件正被实盘持续改写
+_LIVE_SAMPLE_INTERVAL = 1.0     # 会话期间每秒采样 mtime，改过 >=2 次判为实盘持续落盘
 
 
 def _data_json_paths(data_dir: str) -> list:
@@ -85,24 +85,55 @@ def _snapshot_state_dir(data_dir: str = _DATA_DIR) -> dict:
     return snapshot
 
 
-def _observe_live_owned(data_dir: str, seconds: float) -> set:
-    """观察窗口内 mtime 前进（或新建）的文件由实盘进程持续写入，测试会话不得触碰。"""
-    before = {}
-    for path in _data_json_paths(data_dir):
-        try:
-            before[path] = os.stat(path).st_mtime_ns
-        except OSError:
-            pass
-    time.sleep(seconds)
-    owned = set()
-    for path in _data_json_paths(data_dir):
-        try:
-            now = os.stat(path).st_mtime_ns
-        except OSError:
-            continue
-        if before.get(path) != now:
-            owned.add(path)
-    return owned
+class _LiveWriteSampler:
+    """会话期间每秒统计 data/*.json 的 mtime 变化，改过 >=2 次的文件判定为实盘持续落盘。
+
+    测试对某个状态文件一般只写一次，实盘按自己的周期反复落盘（心跳 10s、风控/监控/审计链
+    几十秒），所以"变化次数"是比"开始那 12 秒有没有动"可靠得多的归属信号。
+    判错两个方向都不影响资金安全——实盘模式下本来就零写入：漏判只是告警清单多列一个文件，
+    误判（某个用例把同一文件写了两次）只是让该文件不进 dirty，内容照样原样留着等人复核。
+    """
+
+    def __init__(self, data_dir: str, interval: float = 1.0):
+        self._dir = data_dir
+        self._interval = interval
+        self._counts = {}
+        self._last = {}
+        self._stop = threading.Event()
+        self._thread = None
+
+    def _snap_mtimes(self) -> dict:
+        out = {}
+        for path in _data_json_paths(self._dir):
+            try:
+                out[path] = os.stat(path).st_mtime_ns
+            except OSError:
+                pass
+        return out
+
+    def _run(self):
+        while not self._stop.wait(self._interval):
+            try:
+                current = self._snap_mtimes()
+            except Exception:  # 采样线程绝不能拖垮测试会话
+                continue
+            previous, self._last = self._last, current
+            for path, mtime_ns in current.items():
+                seen = previous.get(path)
+                if seen is not None and seen != mtime_ns:
+                    self._counts[path] = self._counts.get(path, 0) + 1
+
+    def start(self):
+        self._last = self._snap_mtimes()
+        self._thread = threading.Thread(target=self._run, name="state-guard-sampler", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self) -> set:
+        if self._thread is not None:
+            self._stop.set()
+            self._thread.join(timeout=max(2.0, self._interval * 3))
+        return {p for p, n in self._counts.items() if n >= 2}
 
 
 def _read_current_state(data_dir: str, snapshot: dict) -> tuple:
@@ -127,9 +158,9 @@ def _plan_guard(snapshot: dict, current: dict, mtimes: dict, *, live: bool,
     - 实盘在跑：一律不写 data/。此时无法区分"这版内容是测试写的"还是"实盘刚写的"，
       而 kill_switch_state.json / profit_lock_state.json / stop_loss_state.json 这类
       事件驱动文件只在真事件时落盘，一次回写就把真实的停机/锁盈/止损状态倒退到
-      会话开始那一刻。所以只归类：观察窗口实测到的持续落盘文件记 live_owned（污染
-      会被实盘下一轮自己刷掉）；对不上快照的低频文件记进 dirty，交给 warnings 留痕，
-      由人确认。宁可留脏，也不拿实盘状态做赌注。
+      会话开始那一刻。所以只归类：整场会话里被反复改写（>=2 次 mtime 前进）的文件记
+      live_owned（污染会被实盘下一轮自己刷掉）；对不上快照的低频文件记进 dirty，
+      交给 warnings 留痕，由人确认。宁可留脏，也不拿实盘状态做赌注。
     """
     live_owned = live_owned or set()
     plan = {"restore": [], "utime": [], "delete": [], "skip": {}, "dirty": {}}
@@ -185,8 +216,12 @@ def _apply_guard(plan: dict, snapshot: dict) -> None:
 
 
 def _guard_start(data_dir: str = _DATA_DIR, snapshot: dict = None,
-                 observe_seconds: float = _LIVE_OBSERVE_SECONDS) -> dict:
-    """会话开始：判定实盘是否在跑、哪些文件正被实盘改写，然后快照 data/*.json。"""
+                 sample_interval: float = _LIVE_SAMPLE_INTERVAL,
+                 owned: set = None) -> dict:
+    """会话开始：判定实盘是否在跑，快照 data/*.json，并起一个归属采样线程。
+
+    sample_interval <= 0 用于单测：不起采样线程，归属靠 owned 注入。
+    """
     age, stamp = _heartbeat_state(data_dir)
     live = age is not None and 0 <= age <= _HEARTBEAT_LIVE_WINDOW
     target = _STATE_SNAPSHOT if snapshot is None else snapshot
@@ -196,7 +231,9 @@ def _guard_start(data_dir: str = _DATA_DIR, snapshot: dict = None,
         "data_dir": data_dir,
         "live_at_start": live,
         "stamp_at_start": stamp,
-        "live_owned": _observe_live_owned(data_dir, observe_seconds) if live else set(),
+        "live_owned": set(owned) if owned else set(),
+        "sampler": (_LiveWriteSampler(data_dir, sample_interval).start()
+                    if live and sample_interval > 0 else None),
         "snapshot": target,
     }
 
@@ -208,8 +245,12 @@ def _guard_end(started: dict) -> dict:
     age, stamp = _heartbeat_state(data_dir)
     live = started["live_at_start"] or (age is not None and 0 <= age <= _HEARTBEAT_LIVE_WINDOW)
     started_stamp = started.get("stamp_at_start")
+    sampler = started.get("sampler")
+    live_owned = set(started.get("live_owned") or set())
+    if sampler is not None:
+        live_owned |= sampler.stop()
     blobs, mtimes = _read_current_state(data_dir, snapshot)
-    plan = _plan_guard(snapshot, blobs, mtimes, live=live, live_owned=started["live_owned"])
+    plan = _plan_guard(snapshot, blobs, mtimes, live=live, live_owned=live_owned)
     _apply_guard(plan, snapshot)
     if started_stamp and stamp and started_stamp != stamp:
         plan["restarted"] = True
@@ -240,6 +281,13 @@ def _guard_production_state():
     实盘没跑 ⇒ 才恢复 2026-11-12 那套全量快照回写，因为此时污染才会真的留到下次重启。
     heartbeat.json 这类只属于实盘的存活通道在任何模式下都不碰。行为契约见
     tests/unit/test_state_guard.py。
+
+    dirty 清单允许假阳性：落盘周期接近或长于一场回归的文件（300s 一次的
+    grid_adaptive_state / enterprise_sync_state，以及 376s 里只被写过一次的
+    agi_decision_lineage / metrics_latest / startup_status）无法证明那一次是测试写的——
+    2026-11-14 16:09 那次回归留下的 5 个文件逐个核对过（时间戳都在会话区间内，pid 21608、
+    AGI cycle 420 与实盘进程连续），就算其中某个真被测试写过，实盘下一轮落盘也会自己刷回来。
+    想用"再回写一次"把清单清零就是把事故重演一遍，宁可留着等人看。
     """
     started = _guard_start()
     yield

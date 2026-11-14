@@ -355,8 +355,8 @@ class OrderStateSynchronizer:
                                     entities=list(self._orders.keys()))
 
         except Exception as e:
-            logger.error(f"Error in full sync orders: {e}")
-            self._record_sync_event("order_rest", success=False, error=str(e))
+            logger.error(f"Error in full sync orders: {type(e).__name__}: {e}")
+            self._record_sync_event("order_rest", success=False, error=f"{type(e).__name__}: {e}")
 
     async def _full_sync_positions(self):
         """全量同步持仓"""
@@ -391,8 +391,8 @@ class OrderStateSynchronizer:
             self._record_sync_event("order_rest", success=True, entities=entity_keys)
 
         except Exception as e:
-            logger.error(f"Error in full sync positions: {e}")
-            self._record_sync_event("order_rest", success=False, error=str(e))
+            logger.error(f"Error in full sync positions: {type(e).__name__}: {e}")
+            self._record_sync_event("order_rest", success=False, error=f"{type(e).__name__}: {e}")
 
     def _record_sync_event(self, channel: str, success: bool = True,
                            entities: list = None, error: str = ""):

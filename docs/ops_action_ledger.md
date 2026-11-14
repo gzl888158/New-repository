@@ -7,6 +7,8 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-14 18:12 | 重启验证通过（关闸 5–8 次/小时 → 1 次/28 分钟），但 2.0s 停摆未消：方案A 紧凑化实测只买到 −15%，判定不足；另抓到策略侧同步权益读取也在循环上（#64 已修待重启） | 4 处 `await asyncio.to_thread` + 3 条改前必红测试；规则 D 跨 mixin 盲区留痕 | P1（#65 账本 append-only 化待做） |
+| 2026-11-14 16:55 | 账本整份重写量化修正（1MB 真实记录：indent=2 37.3ms → 紧凑 31.7ms/次，每周期 78 次）；风险检查异常日志补异常类型 | `atomic_write_json(indent=None)`、`type(e).__name__`；4 条契约测试 | P1（方案A 不足，根治待 #65） |
 | 2026-11-13 12:10 | 对账加时间窗：按对账链起点汇总已实现，残差由 -19.33 收敛至约 -5.1 | `get_db_realized_pnl(since=)` + `get_first_reconciliation_ts()`；对账器改窗口取数 | P2（残差拆解待办） |
 | 2026-11-13 11:37 | 对账权威源切换到 trade_records（含月度分片）；换源后权威值 -20.92，暴露"基线与账本区间不对齐"真因 | 改 `get_authoritative_realized_pnl`；补 3 个单测；全量回归 5311 passed；重启验证 | P1（需补 initial_capital_at） |
 | 2026-11-13 11:30 | 账本补录 66 行完成（备份+可回滚+幂等）；发现对账器读 Journal 而非 trade_records，三套口径互相矛盾 | `pnl_rebuild --apply`；核实 `get_authoritative_realized_pnl` 数据源 | P1（Journal 口径待统一） |
@@ -259,3 +261,44 @@
   与 16:20 那批同类，落盘周期接近一场回归、无法证明是测试写的，不动它们。
 - **影响范围**：两个日志/序列化行为，不涉及仓位、网格、风控阈值、交易参数；可回滚（git revert）。
   **两处都只在下次重启后生效**，等用户确认。
+
+## 2026-11-14 17:43–18:12 — 重启验证 + 方案A 判定不足 + #64 权益读取下线（自主执行，#64 须重启生效）
+
+- **17:43:39 重启（用户确认）**：激活 7fc9a6a（现货余额同步下线）、0693a2f（风控前拒绝落终态）、
+  8658bc4（账本紧凑落盘 + 风险日志归因）、参数优化循环关停。停机 ~40s，attempt 1/10，
+  进程树 stub 36184 → worker 47020。启动闭环齐全：`startup sync local=0 exchange=0 dirty=0 ok=True`
+  (17:44:02) → `trading gate OPENED` → `OrderPatrolService started`；非终态订单 0；
+  重启前后交易所侧字节级一致（0 持仓 / 0 挂单 / 0 条件单，availBal 100.11578729124349 未变）。
+- **观察期（17:43–18:12）净效果**：`patrol_api_failed` 关闸由全天基线 5–8 次/小时降到 **1 次/28 分钟**
+  （18:04:17，10s 自愈）；error 日志 9 行，其中 2 行为启动期 CPU 告警、5 行为既有 OKX 超时族。
+  **但 2.0s 停摆没有消失**：同一窗口仍 19 次 `Event loop blocked`，lag 2.05–2.39s，
+  每次 AGI 周期日志前连发 2–3 条（17:54:26/29、17:59:32/34/36、18:04:39/41）。
+- **方案A 判定：不足**。账本确实已是紧凑单行（846,364B / 0 换行），dump 仍指回
+  `route → _save_action_record:671 → atomic_write_json → json.dump`。用**真实 1000 条记录内容**
+  重测：整份重写中位 **31.7ms**，而 indent=2 是 37.3ms——紧凑化只买到 **−15%**，
+  因为成本大头在遍历 1000 个 dict 的序列化本身（纯 serialize 实测 36.3ms 量级），不在空白字符。
+  此前"2.30s→0.83s"的推算来自合成 ASCII 记录的隔离基准，**作废**；实盘每周期 78 次重写仍是
+  2.5s 级的主线程连续占用，叠上 data/ 上的杀软与页缓存争用后与观测到的 2.05–2.39s 对齐。
+- **#64 新增确认项（同窗口抓到的第二条停摆线）**：策略侧的账户权益读取也在事件循环上。
+  全天 5 次 dump：scalping `_config.py:385` 于 14:14:36 / 17:45:43(lag=2.20s) / **17:55:20**
+  （重启后仍复发，证明未修），trend `_trend_base.py:184` 于 16:09:16 / 16:52:50，
+  另有 11:48:41 `ema_trend 账户权益查询失败（fail-closed）` 证明该路径每天真实走到。
+  4 处 async 调用点改 `await asyncio.to_thread(...)`（scalping `_signals.py:33`、`_entry.py:191`；
+  trend `_entry.py:104`、`_positions.py:289`），helper 保持同步，全部行中性（2aa1b9e）。
+- **门禁盲区（重要）**：规则 D（`blocking_rest_transitive.py`）对这个形态**改前改后都返回空**，
+  因为 async 调用方与做 REST 的同步 helper 分属同一继承链上的不同 mixin 文件，规则 D 只在
+  单个类体内展开。也就是说这类停摆一直在跑，但门禁从不报——回归保护只能落在测试上：
+  `test_scalping_strategy.py::TestEquityReadsOffLoop`（线程归属探针 + 0.3s 慢读取期间
+  ticker 一次都没推进的度量）与 `test_strategy_equity_reads_off_loop.py`（覆盖
+  scalping/trend 全目录的 AST 静态钉）。3 条用例**改前全红**。
+- **未处置（留痕）**：`strategies/arbitrage/*` 同形态 4 处 async 调用点（`_signals.py:54/301/572/820`）
+  不改——当日日志里 arbitrage 零活动（策略未注册运行），改动无从验证；
+  `_trend_base._calculate_quantity`、`trend._calculate_kelly_position`、`arbitrage._scoring:69`
+  等**同步**调用方也保留同步调用（挪它们要改签名）。
+- **验证**：targeted 147 passed；门禁 PASS（LOC 225473/225491、架构违规 0、blocking-rest 8=基线 8）；
+  全量回归 BelowNormal **5586 passed, 44 warnings in 371.73s**（实盘在跑），期间心跳 pid 47020 连续
+  （age 0.1–1.8s，写盘周期 10s、过期阈值 60s）、零新增重启（仍 5 次）、闸门未关；
+  守护对 `data/` 零写入，warning 的 `polluted_not_restored` 内容实测就是实盘自己的空账本
+  （`conditional_orders.json` = 0/0/0，saved_at 与落盘时刻一致），不是测试写进去的。
+- **影响范围**：只改"在哪里等 IO"，不改任何风控阈值、仓位计算口径或交易参数；可 git revert。
+  **#64 需重启生效**，与 #65（账本 append-only 化）合并为一次重启。

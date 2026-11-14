@@ -993,6 +993,18 @@ anti_targeting:
     front_running_slippage_threshold: 0.003
     front_running_ratio_threshold: 0.3
     front_running_weight: 0.15
+anti_harvest:
+  enabled: true
+  max_cost_share: 0.35
+  min_expectancy_samples: 20
+  expectancy_tolerance_bps: 2.0
+  expectancy_window_days: 14
+  expectancy_lock_enabled: true
+  cost_lookback_trades: 80
+  cost_window_days: 45
+  cost_min_samples: 5
+  cost_cache_ttl_sec: 300
+  prior_cost_rate: 0.0014
 system:
   log_level: INFO
   name: OKX Quant Trading

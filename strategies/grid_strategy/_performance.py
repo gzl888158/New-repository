@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 from loguru import logger
 
-
+from core.roundtrip_cost import get_roundtrip_cost_model
 
 class PerformanceMixin:
     """PerformanceMixin — extracted from monolithic GridStrategy."""
@@ -121,68 +121,64 @@ class PerformanceMixin:
             return None
         return sum(pnl_val for _, pnl_val in window) / len(window)
 
-    # AGI-Enh1: 成本生存力门禁 — 近期已实现交易成本率 vs 网格期望利润
+    # AGI-Enh1: 成本生存力门禁 — 已实现往返成本 + 净期望 vs 单格间距（只拦开仓）
+
+    def _anti_harvest_cfg(self) -> Dict[str, Any]:
+        return (getattr(self, "config", None) or {}).get("anti_harvest", {}) or {}
 
     def _check_cost_viability(self, symbol: str, price: float, grid_spacing: float) -> bool:
-        """拒绝「预期利润 < 近期已实现成本」的网格开仓。
+        """拒绝「这一格付不起往返成本」或「这个 (grid, 币种) 近 14 天净期望为负」的开仓。
 
-        根因：亏损交易波幅仅 0.02-0.10%，但总成本率（slippage+spread+fees）达 0.05-0.11%，
-        利润空间为负。本门禁从最近 N 笔已平仓记录中计算平均成本率，若超过 grid_spacing 的
-        70%（即成本吃掉大部分利润），直接拒绝开仓。
+        原实现读 `self.sqlite_storage` —— GridStrategy 从未注入该属性，每次调用都抛
+        AttributeError 并被外层 except 吞成 "allowing"：实盘 2026-11-14 单日 1853 次
+        全量放行，门禁形同不存在，网格在净期望 -5~-72bp 的币种上照常每 4~5 分钟一个来回。
+        现改接 `core.roundtrip_cost`（只读账本、按策略归属过滤、中位口径、全名义分母）。
+        判定失败/库不可用 → 放行（保护性优先：不能因为统计读不到就锁死交易），
+        但会 info 留痕，不再静默。
         """
+        cfg = self._anti_harvest_cfg()
+        if not bool(cfg.get("enabled", True)):
+            return True
         try:
-            # 从 trade_records 获取最近 10 笔已平仓记录的成本数据
-            if not hasattr(self, '_cost_viability_cache'):
-                self._cost_viability_cache: Dict[str, Dict[str, Any]] = {}
-            cache = self._cost_viability_cache.get(symbol, {})
-            cache_ts = cache.get("ts", 0)
-            # 缓存 5 分钟，避免每 tick 查库
-            if time.time() - cache_ts < 300 and "avg_cost_rate" in cache:
-                avg_cost_rate = cache["avg_cost_rate"]
-            else:
-                rows = self.sqlite_storage.execute_query(
-                    """SELECT slippage_cost, spread_cost, fees, price, quantity, leverage
-                       FROM trade_records
-                       WHERE symbol = ? AND status = 'closed' AND price > 0 AND quantity > 0
-                       ORDER BY close_time DESC LIMIT 10""",
-                    (symbol,),
-                ) if hasattr(self.sqlite_storage, 'execute_query') else []
-                if not rows or len(rows) < 3:
-                    # 样本不足，放行
-                    return True
-                cost_rates = []
-                for r in rows:
-                    slip = float(r.get("slippage_cost") or 0)
-                    spread = float(r.get("spread_cost") or 0)
-                    fee = float(r.get("fees") or 0)
-                    px = float(r.get("price") or 0)
-                    qty = float(r.get("quantity") or 0)
-                    lev = int(r.get("leverage") or 1)
-                    if px <= 0 or qty <= 0:
-                        continue
-                    notional = px * qty / lev
-                    if notional <= 0:
-                        continue
-                    total_cost = slip + spread + fee
-                    cost_rates.append(total_cost / notional)
-                if len(cost_rates) < 3:
-                    return True
-                avg_cost_rate = sum(cost_rates) / len(cost_rates)
-                self._cost_viability_cache[symbol] = {"ts": time.time(), "avg_cost_rate": avg_cost_rate}
+            model = get_roundtrip_cost_model(self.config)
+            verdict = model.entry_verdict(
+                symbol, "grid", grid_spacing,
+                max_cost_share=float(cfg.get("max_cost_share", 0.35)),
+                min_expectancy_samples=int(cfg.get("min_expectancy_samples", 20)),
+                expectancy_tolerance_bps=float(cfg.get("expectancy_tolerance_bps", 2.0)),
+                expectancy_window_days=int(cfg.get("expectancy_window_days", 14)),
+                check_expectancy=bool(cfg.get("expectancy_lock_enabled", True)),
+            )
+        except Exception as exc:
+            logger.info(f"AGI-Enh1: {symbol} anti-harvest verdict unavailable ({exc}), allowing")
+            return True
+        if verdict.allow:
+            return True
+        self._log_cost_veto(symbol, side="open", reason=verdict.reason, detail={
+            "spacing": grid_spacing, "cost_bps": verdict.cost_bps,
+            "required_spacing_bps": verdict.required_spacing_bps,
+            "expectancy_bps": verdict.expectancy_bps, "samples": verdict.samples,
+        })
+        return False
 
-            # 成本率 > 网格利润的 70% → 拒绝（预期净利为负或极薄）
-            cost_threshold = grid_spacing * 0.70
-            if avg_cost_rate > cost_threshold:
-                logger.info(
-                    f"AGI-Enh1: Grid {symbol} rejected — avg_cost_rate={avg_cost_rate:.4%} > "
-                    f"threshold={cost_threshold:.4%} (spacing={grid_spacing:.4%}×0.70), "
-                    f"expected profit insufficient vs realized costs"
-                )
-                return False
-            return True
-        except Exception as e:
-            logger.debug(f"AGI-Enh1: cost viability check failed for {symbol}: {e}, allowing")
-            return True
+    def _log_cost_veto(self, symbol: str, side: str, reason: str, detail: Dict[str, Any]) -> None:
+        """防收割否决留痕（每 symbol 60s 一条，避免热路径刷屏）。"""
+        if not hasattr(self, "_ah_veto_logged"):
+            self._ah_veto_logged: Dict[str, float] = {}
+        now = time.time()
+        if now - self._ah_veto_logged.get(symbol, 0.0) < 60.0:
+            return
+        self._ah_veto_logged[symbol] = now
+        try:
+            self._increment_metric("grid_signal_rejected_total", 1.0,
+                                   {"reason": f"anti_harvest_{reason}", "symbol": symbol})
+        except Exception:
+            pass  # 指标缺失不能影响开仓判定
+        logger.info(
+            f"AGI-Enh1: Grid {symbol} {side} vetoed ({reason}) — "
+            + " ".join(f"{k}={v:.4f}" if isinstance(v, float) else f"{k}={v}"
+                       for k, v in detail.items())
+        )
 
 
     def _is_symbol_low_profit_locked(self, symbol: str, side: str) -> bool:

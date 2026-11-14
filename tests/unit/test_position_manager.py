@@ -488,3 +488,49 @@ class TestPositionManagerPositionsChanged:
         new = _make_position()
         
         assert pm._positions_changed(old, new) is False
+
+
+class TestAccountRiskCheckErrorLogging:
+    """#63：账户风险检查的异常日志必须自带异常类型名。
+
+    实盘 2026-11-14 全天 41 条 'Account risk check error: ' 后面是空的——
+    str(asyncio.TimeoutError()) == ''，只打 e 就等于什么都没打，超时无法归因。
+    """
+
+    def _pm_with_failing_client(self, exc):
+        pm = _make_pm()
+        client = MagicMock()
+        client.get_account_info.side_effect = exc
+        pm._okx_client = client
+        return pm
+
+    def _error_lines(self, pm):
+        from loguru import logger
+        messages = []
+        handler_id = logger.add(messages.append, level="ERROR", format="{message}")
+        try:
+            asyncio.run(pm._check_account_risk())
+        finally:
+            logger.remove(handler_id)
+        return [m for m in messages if "Account risk check error" in m]
+
+    def test_timeout_names_the_exception_type(self):
+        # 改前必红：这条日志只有前缀，消息体是空字符串
+        lines = self._error_lines(self._pm_with_failing_client(asyncio.TimeoutError()))
+        assert len(lines) == 1
+        assert "TimeoutError" in lines[0]
+
+    def test_exception_with_message_keeps_type_and_detail(self):
+        lines = self._error_lines(
+            self._pm_with_failing_client(ConnectionResetError("peer closed")))
+        assert len(lines) == 1
+        assert "ConnectionResetError" in lines[0]
+        assert "peer closed" in lines[0]
+
+    def test_risk_check_still_fails_closed_on_error(self):
+        pm = self._pm_with_failing_client(asyncio.TimeoutError())
+        before = pm._account_risk.total_equity
+        self._error_lines(pm)
+        # 日志修好不能顺带改变行为：异常只被记录，快照保持原样
+        assert pm._account_risk.total_equity == before
+        assert pm._risk_events == []

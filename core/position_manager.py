@@ -818,7 +818,7 @@ class PositionManager:
                     self._notify_risk_event(event)
 
         except Exception as e:
-            logger.error(f"Account risk check error: {e}")
+            logger.error(f"Account risk check error: {type(e).__name__}: {e}")
 
     async def _check_position_risks(self):
         """检查单个持仓风险"""

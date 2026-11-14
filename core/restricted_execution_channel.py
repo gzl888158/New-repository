@@ -668,7 +668,7 @@ class RestrictedExecutionChannel:
         previous = self._action_history.get(record["trace_id"])
         self._action_history[record["trace_id"]] = copy.deepcopy(record)
         records = list(self._action_history.values())[-max(1, self._max_pending * 5):]
-        if atomic_write_json(self._action_history_path, records):
+        if atomic_write_json(self._action_history_path, records, indent=None):
             self._action_history = {item["trace_id"]: item for item in records}
             return True
         if previous is None:

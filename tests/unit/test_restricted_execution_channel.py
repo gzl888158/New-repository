@@ -660,3 +660,72 @@ async def test_strategy_resume_fail_closed(tmp_path):
     result = await ch.route(report)
     assert result["deployed"] == 0
     assert result["rejected"] == 1
+
+
+# ── 审计账本落盘成本（#57）──────────────────────────────────────
+
+async def test_action_history_rewrites_are_compact(tmp_path, monkeypatch):
+    """账本每次动作被整份重写两次，序列化必须钉在紧凑模式；pending 给人读，保持缩进。
+
+    实测 1000 条上限：indent=2 渲染 974,412B / 48.1ms，indent=None 844,280B / 6.0ms。
+    AGI 一轮 300s 内 78 次整份重写，事件循环被冻 2~2.8s 主要就花在这段渲染上。
+    """
+    from core import restricted_execution_channel as channel_mod
+
+    real_writer = channel_mod.atomic_write_json
+    calls = []
+
+    def spy(filepath, data, **kwargs):
+        calls.append((str(filepath), kwargs))
+        return real_writer(filepath, data, **kwargs)
+
+    monkeypatch.setattr(channel_mod, "atomic_write_json", spy)
+    ch = _channel(tmp_path, idle_cash_deployer=FakeDeployer())
+    history_path = str(tmp_path / "agi_pending_actions.json.history.json")
+
+    result = await ch.route({
+        "cycle": 1,
+        "decision_id": "agi-dec-1",
+        "actions": [
+            {"type": "idle_cash_deploy", "strategy": "grid"},
+            {"type": "reallocate", "strategy": "grid",
+             "target_allocation": 0.2, "reason": "rebalance"},
+        ],
+    })
+
+    assert result["deployed"] == 1
+    assert result["queued"] == 1
+    history_writes = [c for c in calls if c[0] == history_path]
+    # 每个动作固定 2 次整份重写（意图 + 终态）；排队动作的终态由 route 末尾统一补记为
+    # queued，等人工确认再改写。这就是实盘每 300s 出现 78 次重写的来源。
+    assert len(history_writes) == 4
+    assert all(w[1].get("indent", 2) is None for w in history_writes), \
+        "审计账本必须显式紧凑写入：整份重写的渲染耗时直接压在事件循环上"
+    pending_writes = [c for c in calls if c[0] != history_path]
+    assert len(pending_writes) == 1
+    assert "indent" not in pending_writes[0][1], \
+        "待确认队列是人工确认时唯一要读的文件，保持默认缩进不给人添麻烦"
+
+
+async def test_compact_history_file_round_trips(tmp_path):
+    """紧凑化不改语义：文件仍是单行 JSON、重载得到同一份账本，损坏照样 fail-closed。"""
+    ch = _channel(tmp_path, idle_cash_deployer=FakeDeployer())
+    await ch.route({
+        "cycle": 2,
+        "decision_id": "agi-dec-2",
+        "actions": [{"type": "idle_cash_deploy", "strategy": "grid"}],
+    })
+
+    history_file = tmp_path / "agi_pending_actions.json.history.json"
+    raw = history_file.read_bytes()
+    records = json.loads(raw)
+
+    assert b"\n" not in raw
+    assert len(records) == 1
+    assert records[0]["status"] == "deployed"      # 终态覆盖了意图行
+    assert len(raw) < len(json.dumps(records, indent=2).encode("utf-8"))
+
+    # 重启回放保护依赖重载：新实例必须看到同一份账本
+    reloaded = _channel(tmp_path, idle_cash_deployer=FakeDeployer())
+    assert [r["trace_id"] for r in reloaded.get_action_history()] == \
+        [r["trace_id"] for r in ch.get_action_history()]

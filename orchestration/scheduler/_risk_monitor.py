@@ -5,6 +5,9 @@ from typing import Dict, Any
 from loguru import logger
 
 from core.risk_gate import RiskAction
+from ._profit_lock_guard import (
+    hold_verdict, probe_sl_trailing, probe_volatility_pct, prune_core_floors,
+)
 
 
 class RiskMonitorMixin:
@@ -635,26 +638,13 @@ class RiskMonitorMixin:
                     active_keys.add(key)
 
                     # 反转评分不再由本循环计算（S2 收敛：反转落袋统一走 ReversalTakeProfitEngine）
-                    # S4: 止损优先仲裁 — 查询止损侧（保命移动止损）是否已进入 trailing 保护态，
-                    #     为 True 时利润锁紧追踪全平让位，避免双信号平仓。
-                    #     「紧者优先」：传入 SL 当前追踪止损价，只有 SL 更紧时才让位。
-                    sl_trailing_active = False
-                    sl_trailing_stop_price = 0.0
-                    try:
-                        if self.order_executor is not None and hasattr(self.order_executor, "is_stop_loss_trailing_active"):
-                            sl_trailing_active = bool(self.order_executor.is_stop_loss_trailing_active(symbol))
-                        if sl_trailing_active and hasattr(self.order_executor, "get_sl_trailing_stop_price"):
-                            sl_trailing_stop_price = float(self.order_executor.get_sl_trailing_stop_price(symbol) or 0.0)
-                    except Exception as e:
-                        logger.debug(f"Failed to query SL trailing state for {symbol}: {e}")
+                    # S4: 止损优先仲裁 — 止损侧（保命移动止损）追踪态与止损价由旁路模块探测，
+                    #     「紧者优先」：只有 SL 更紧时利润锁全平才让位，避免双信号重复平仓。
+                    sl_trailing_active, sl_trailing_stop_price = probe_sl_trailing(
+                        self.order_executor, symbol)
 
                     # 波动自适应：ATR/价格 用于把落袋梯度缩放到该标的真实波动幅度
-                    volatility_pct = 0.0
-                    try:
-                        atr = await self.order_executor.get_cached_atr(symbol) if self.order_executor else 0.0
-                        volatility_pct = float(atr) / mark if atr and mark > 0 else 0.0
-                    except Exception as e:
-                        logger.debug(f"ATR unavailable for profit lock {symbol}: {e}")
+                    volatility_pct = await probe_volatility_pct(self.order_executor, symbol, mark)
 
                     decision = self.profit_lock_engine.compute(
                         symbol=symbol,
@@ -678,8 +668,13 @@ class RiskMonitorMixin:
                     size = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, size_contracts)
                     close_direction = "sell" if pos_side == "long" else "buy"
                     is_full = decision.action == "full"
-                    close_qty = size if is_full else size * decision.partial_ratio
-                    if close_qty <= 0:
+                    # 长线持仓深化：强趋势里的盈利多头不被强制落袋清光底仓，只释放非底仓部分；
+                    # 释放比例低于 min_release_ratio 时整笔跳过（尘埃量不值得付一次全额往返成本）
+                    hold = hold_verdict(getattr(self, "market_regime_engine", None), self.config,
+                                        symbol, pos_side, decision.pnl_pct,
+                                        1.0 if is_full else decision.partial_ratio, size)
+                    close_qty = hold.released_quantity(size)
+                    if hold.suppress or close_qty <= 0:
                         continue
 
                     close_signal = {
@@ -733,6 +728,7 @@ class RiskMonitorMixin:
 
                 # 清理已平仓/消失仓位的梯度状态（防止残留导致误判）
                 self.profit_lock_engine.prune(active_keys)
+                prune_core_floors(self.config, active_keys)  # 底仓下限同样只跟随现存持仓
                 # 同步持久化锁利状态（跨重启恢复 + 清理幽灵状态）
                 self._sync_profit_lock_state(active_keys)
             except Exception as e:

@@ -8,6 +8,8 @@ from loguru import logger
 
 from configs.settings import get_symbol_config
 
+from ._long_hold import check_time_exit, check_urgency_exit
+
 
 class StopLossMixin:
     """StopLossMixin — extracted from monolithic GridStrategy."""
@@ -73,28 +75,14 @@ class StopLossMixin:
                         sl_price = trail_sl
                         trailing_state["trailing_sl"] = trail_sl
 
-        # === 3. 时间止盈（持有超时强制退出） ===
+        # === 3. 时间止盈（持有超时强制退出；趋势底仓判定见 _long_hold.check_time_exit） ===
         if self._time_exit_enabled and symbol in self._position_entry_time:
-            hold_seconds = time.time() - self._position_entry_time[symbol]
-            hold_hours = hold_seconds / 3600.0
-            if hold_hours >= self._max_hold_hours:
-                logger.info(
-                    f"Time exit triggered for {symbol}: held {hold_hours:.1f}h >= "
-                    f"max {self._max_hold_hours}h, force closing position"
-                )
-                await self._trigger_stop_loss(symbol, sl_order)
+            exited, sl_price = await check_time_exit(
+                self, symbol, sl_order, direction=direction, entry_price=entry_price,
+                last_price=last_price, sl_price=sl_price,
+            )
+            if exited:
                 return
-            elif hold_hours >= self._time_exit_after_hours and self._time_exit_partial_pct > 0:
-                # 部分退出：将止盈价收紧到接近当前价，让执行层做部分平仓
-                if direction == "long":
-                    tight_target = entry_price * (1 + self._breakeven_trigger_pct * 0.5)
-                    if tight_target > sl_price:
-                        logger.info(
-                            f"Time partial exit for {symbol}: held {hold_hours:.1f}h >= "
-                            f"{self._time_exit_after_hours}h, tightening stop to breakeven"
-                        )
-                        await self._update_stop_loss_order(symbol, tight_target)
-                        sl_price = tight_target
 
         # === 4. 波动率止盈（波动率飙升时部分退出） ===
         if self._volatility_stop_enabled and entry_price and entry_price > 0:
@@ -136,33 +124,14 @@ class StopLossMixin:
                 )
                 await self._trigger_stop_loss(symbol, sl_order)
 
-        # === AGI-Enh4: 时间衰减退出 — 持仓过久且利润微薄时主动平仓 ===
+        # === AGI-Enh4: 时间衰减退出（微利/微亏持仓过久主动平仓；趋势底仓判定见 _long_hold） ===
         # 根因：亏损交易持仓 40-95 分钟，价格波幅仅 0.02-0.10%，最终被 ghost_close 兜底
         # 与其等 ghost_close 随机归因 "unknown"，不如主动退出并记录正确原因
         if self._time_exit_enabled and entry_price and entry_price > 0:
-            entry_ts = self._position_entry_time.get(symbol, 0)
-            if entry_ts > 0:
-                hold_hours = (time.time() - entry_ts) / 3600.0
-                # 计算当前未实现盈亏百分比
-                if direction == "long":
-                    unrealized_pnl_pct = (last_price - entry_price) / entry_price
-                else:
-                    unrealized_pnl_pct = (entry_price - last_price) / entry_price
-
-                # 时间衰减退出：持仓 > 2 小时且利润 < 0.15%（不足以覆盖成本）
-                urgency_hours = getattr(self, "_urgency_exit_hours", 2.0)
-                urgency_min_pnl = getattr(self, "_urgency_exit_min_pnl_pct", 0.0015)
-                if hold_hours > urgency_hours and abs(unrealized_pnl_pct) < urgency_min_pnl:
-                    logger.info(
-                        f"AGI-Enh4: Urgency exit for {symbol} ({direction}) — "
-                        f"held {hold_hours:.1f}h > {urgency_hours:.1f}h, "
-                        f"unrealized_pnl={unrealized_pnl_pct:.4%} < {urgency_min_pnl:.4%}, "
-                        f"closing to prevent cost erosion"
-                    )
-                    # 触发止损流程（复用 _trigger_stop_loss 的清理逻辑）
-                    sl_order["status"] = "triggered"
-                    sl_order["exit_reason"] = "urgency_exit"
-                    await self._trigger_stop_loss(symbol, sl_order)
+            await check_urgency_exit(
+                self, symbol, sl_order, direction=direction, entry_price=entry_price,
+                last_price=last_price,
+            )
 
 
     async def _trigger_stop_loss(self, symbol: str, sl_order: Dict[str, Any]):

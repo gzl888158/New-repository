@@ -1010,6 +1010,20 @@ anti_harvest:
     daily_per_bucket: 8
     hourly_per_bucket: 4
     hourly_system: 8
+  long_hold:
+    enabled: true
+    apply_to_profit_lock: true
+    apply_to_time_exit: true
+    require_profit: 0.0
+    min_release_ratio: 0.05
+    core_floor_ttl_sec: 86400
+    veto_log_interval_sec: 60
+    enter_score: 0.25
+    exit_score: 0.1
+    reduce_score: -0.1
+    block_score: -0.3
+    confirm_cycles: 2
+    core_ratio: 0.5
 system:
   log_level: INFO
   name: OKX Quant Trading

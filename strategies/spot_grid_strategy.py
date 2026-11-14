@@ -709,7 +709,7 @@ class SpotGridStrategy(PersistentStrategy):
         tier = get_currency_tier(symbol, self.config)
         tier_settings = self.config["currencies"][f"{tier}_settings"]
 
-        total_capital = self._get_effective_capital()
+        total_capital = await asyncio.to_thread(self._get_effective_capital)
         trading_capital = total_capital * self.config["trading"]["trading_capital_ratio"]
         allocation = self._get_allocation()
         position_limit = tier_settings["position_limit"]
@@ -731,7 +731,7 @@ class SpotGridStrategy(PersistentStrategy):
             max_symbol_exposure = trading_capital * allocation * 1.0
             # 放大乘数不得把单笔撑过策略配额（否则首单必被自家上限拦截）
             base_position = min(base_position, max_symbol_exposure)
-            current_holdings = self._get_current_holdings(symbol)
+            current_holdings = await self._get_current_holdings(symbol)
             ticker = await self.okx_client.get_ticker_async(symbol)
             ref_price = float(ticker["last"]) if ticker else price
             current_holdings_value = current_holdings * ref_price
@@ -762,7 +762,7 @@ class SpotGridStrategy(PersistentStrategy):
 
         # === 趋势持仓：强上升段只落袋底仓之外的部分，避免网格把趋势仓卖空 ===
         if side == "sell" and trend_decision.core_ratio > 0:
-            max_sellable = self._get_current_holdings(symbol) * trend_decision.sellable_ratio
+            max_sellable = await self._get_current_holdings(symbol) * trend_decision.sellable_ratio
             if quantity > max_sellable:
                 logger.debug(
                     f"Spot Grid {symbol}: harvest clamped {quantity:.6f} -> {max_sellable:.6f} "
@@ -777,12 +777,12 @@ class SpotGridStrategy(PersistentStrategy):
             return
 
         if side == "buy":
-            available_balance = self._get_available_usdt_balance()
+            available_balance = await self._get_available_usdt_balance()
             if available_balance < base_position:
                 logger.debug(f"Spot Grid {symbol}: insufficient USDT balance {available_balance:.2f} < required {base_position:.2f}")
                 return
         else:
-            holdings = self._get_current_holdings(symbol)
+            holdings = await self._get_current_holdings(symbol)
             if holdings < quantity:
                 logger.debug(f"Spot Grid {symbol}: insufficient holdings {holdings:.6f} < required {quantity:.6f}")
                 return
@@ -880,18 +880,18 @@ class SpotGridStrategy(PersistentStrategy):
 
         self._log_throttled(symbol, f"Spot Grid {side.upper()} signal: {symbol} @ {price:.4f} x {quantity:.6f}")
 
-    def _get_available_usdt_balance(self) -> float:
+    async def _get_available_usdt_balance(self) -> float:
         try:
-            balance = self.okx_client.get_spot_balance("USDT")
+            balance = await asyncio.to_thread(self.okx_client.get_spot_balance, "USDT")
             return float(balance.get("available", 0)) if balance else 0
         except Exception as e:
             logger.error(f"Failed to get USDT balance: {e}")
             return 0
 
-    def _get_current_holdings(self, symbol: str) -> float:
+    async def _get_current_holdings(self, symbol: str) -> float:
         base_asset = symbol.replace("-USDT", "")
         try:
-            balance = self.okx_client.get_spot_balance(base_asset)
+            balance = await asyncio.to_thread(self.okx_client.get_spot_balance, base_asset)
             return float(balance.get("available", 0)) if balance else 0
         except Exception as e:
             logger.error(f"Failed to get {base_asset} balance: {e}")
@@ -1058,7 +1058,7 @@ class SpotGridStrategy(PersistentStrategy):
 
     async def _check_position_pnl(self, symbol: str):
         """检查持仓盈亏，触发止盈止损"""
-        holdings = self._get_current_holdings(symbol)
+        holdings = await self._get_current_holdings(symbol)
         instr_info = await self.okx_client.get_instrument_info_async(symbol) or {}
         min_sz = max(self._safe_float(instr_info.get("minSz"), 0.0), self._safe_float(instr_info.get("lotSz"), 0.0))
         if holdings <= min_sz:

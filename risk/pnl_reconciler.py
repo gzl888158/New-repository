@@ -519,7 +519,7 @@ class PnLReconciler:
             unattributed = discrepancy - unrealized_pnl
 
             # 残差入账：资金费从 OKX 资金费账单精确入账，剩余归入滑点+点差+记录噪声残差
-            funding_fee = self._fetch_funding_fee()
+            funding_fee = await asyncio.to_thread(self._fetch_funding_fee)
             slippage_spread = unattributed - funding_fee
 
             # 缺口告警：残差超权益 2%(且≥1U) 视为异常缺口（db 失真或未入账成本），

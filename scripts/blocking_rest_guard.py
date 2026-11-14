@@ -6,11 +6,24 @@
 
   A. 自动从 core/okx_client.py 推导「敏感方法」：公开、非 async、且（直接或经一层
      私有辅助）调用 _make_request 的方法；
-  B. 扫描生产目录，收集 async 函数内对这些方法的直接调用（已 await 的调用、
+  B. 扫描生产目录，收集 async 函数内对这些方法的**直接**调用（已 await 的调用、
      同步函数内的调用、非 okx_client 接收者的调用都不算）；
-  C. 与 scripts/blocking_rest_baseline.json 对比：新出现或次数增加即失败。
+  C. 与 scripts/blocking_rest_baseline.json 对比：新出现或次数增加即失败；
+  D. 传递型（async → 同类同步 helper → 同步 REST）由 blocking_rest_transitive 检测，
+     key 带 ~via 后缀并入同一基线——2026-11-14 实盘 loop_lag_monitor 抓到的首个阻塞点
+     正是这条 B 看不见的路径，当时本守卫报 PASS。
 
 任何新增必须显式执行 --update 刷新基线，基线 diff 即审计痕迹。
+
+规则 D 遗留 8 处的处置口径（2026-11-14）：纯读取路径（get_ticker / get_algo_orders /
+get_positions / get_instrument_info / get_account_info / get_all_bills_paginated）已全部
+改为调用点 await asyncio.to_thread(...)，17 处，逐行净 0。剩下的 cancel_conditional_order、
+_persist_algo_fill、_scan_position_age、check_prelaunch_gate 故意留在循环上：它们既发 REST
+又改写 _active_orders / 成交账本 / 告警节流表 / 审计门禁等进程内共享状态。把它们挪进线程
+会与事件循环线程上的同字典遍历（has_active_conditional_orders、cancel_all_conditional_orders
+等）并发，最坏情况触发 "dictionary changed size during iteration" ——挂单状态表是资金安全
+的核心结构，宁可在这些路径上多等一个往返，也不引入竞态。真要根治需先给这几处加显式串行化
+（单线程 executor 或 asyncio.Lock 保护的 async 版本），属独立工单，见任务 #57。
 
 用法：
   python scripts/blocking_rest_guard.py            # 检查（违规则退出码 1）
@@ -36,6 +49,7 @@ ROOT_ENTRY_EXCLUDE_PREFIX = "_"
 OKX_CLIENT_REL = "core/okx_client.py"
 BASELINE_NAME = "blocking_rest_baseline.json"
 BASELINE_VERSION = 1
+_TRANSITIVE = None
 # 同步 HTTP 入口：命中即视为该方法会阻塞
 REQUEST_CALLS = {
     "_make_request", "_async_make_request", "_request_with_retry",
@@ -43,6 +57,16 @@ REQUEST_CALLS = {
 }
 # 视为 okx_client 接收者的属性名
 RECEIVER_NAMES = {"okx_client", "_okx_client"}
+
+
+def _transitive():
+    """惰性加载规则 D 检测器：tests 用 importlib 按路径载入本脚本，sys.path 里没有 scripts/。"""
+    global _TRANSITIVE
+    if _TRANSITIVE is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import blocking_rest_transitive
+        _TRANSITIVE = blocking_rest_transitive
+    return _TRANSITIVE
 
 
 def _repo_root() -> Path:
@@ -143,7 +167,7 @@ def scan(root: Path, sensitive: Set[str]) -> Dict[str, int]:
         rel = path.relative_to(root).as_posix()
         try:
             source = path.read_text(encoding="utf-8-sig")
-            keys = scan_source(source, rel, sensitive)
+            keys = scan_source(source, rel, sensitive) + _transitive().scan_source(source, rel, sensitive)
         except (SyntaxError, UnicodeDecodeError):
             continue
         for key in keys:

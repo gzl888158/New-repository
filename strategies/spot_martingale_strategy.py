@@ -477,7 +477,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
         3) 都不可用 -> 当前价兜底 + unreconciled=True warning
         """
         for symbol in self._all_symbols:
-            holdings = self._get_current_holdings(symbol)
+            holdings = await self._get_current_holdings(symbol)
             if holdings is None:
                 logger.warning(f"Spot Martingale {symbol}: holdings unavailable, skip reconciliation")
                 continue
@@ -707,7 +707,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
             return False
 
         # 优化：全策略总持仓上限动态调整，避免已有大仓位阻塞新加仓
-        total_capital = self._get_effective_capital()
+        total_capital = await asyncio.to_thread(self._get_effective_capital)
         trading_capital = total_capital * self.config["trading"]["trading_capital_ratio"]
         allocation = self._get_allocation()
         total_exposure = sum(float(p.get("total_cost_usdt", 0) or 0) for p in self._active_positions.values())
@@ -763,7 +763,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
         return True
 
     async def _calculate_base_position(self, symbol: str, price: float) -> Optional[Dict[str, float]]:
-        total_capital = self._get_effective_capital()
+        total_capital = await asyncio.to_thread(self._get_effective_capital)
         trading_capital = total_capital * self.config["trading"]["trading_capital_ratio"]
         allocation = self._get_allocation()
 
@@ -798,7 +798,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
             )
             return None
 
-        available_balance = self._get_available_usdt_balance()
+        available_balance = await self._get_available_usdt_balance()
         if available_balance < base_usdt:
             logger.debug(f"Spot Martingale {symbol}: insufficient USDT {available_balance:.2f} < required {base_usdt:.2f}")
             return None
@@ -835,7 +835,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
             pos["max_price_since_open"] = price
             max_price_since_open = price
         # 同步最新持仓量（外部可能加减仓）
-        actual_holdings = self._get_current_holdings(symbol)
+        actual_holdings = await self._get_current_holdings(symbol)
         if actual_holdings is None:
             logger.warning(f"Spot Martingale {symbol}: holdings unavailable, skip position update")
             return
@@ -941,7 +941,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
                 layer_usdt *= (1 - reduction)
 
         # === P0-5: 单币种 exposure 上限 ===
-        total_capital = self._get_effective_capital()
+        total_capital = await asyncio.to_thread(self._get_effective_capital)
         trading_capital = total_capital * self.config["trading"]["trading_capital_ratio"]
         allocation = self._get_allocation()
         exposure_ratio = self.config["strategies"].get("spot_martingale", {}).get("max_symbol_exposure_ratio", 0.6)
@@ -961,7 +961,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
             )
             return
 
-        available_balance = self._get_available_usdt_balance()
+        available_balance = await self._get_available_usdt_balance()
         if available_balance < layer_usdt:
             logger.debug(f"Spot Martingale {symbol}: insufficient USDT for layer {current_layers + 1}: {available_balance:.2f} < {layer_usdt:.2f}")
             return
@@ -1151,18 +1151,18 @@ class SpotMartingaleStrategy(PersistentStrategy):
         else:
             logger.debug(message)
 
-    def _get_available_usdt_balance(self) -> float:
+    async def _get_available_usdt_balance(self) -> float:
         try:
-            balance = self.okx_client.get_spot_balance("USDT")
+            balance = await asyncio.to_thread(self.okx_client.get_spot_balance, "USDT")
             return float(balance.get("available", 0)) if balance else 0
         except Exception as e:
             logger.error(f"Failed to get USDT balance: {e}")
             return 0
 
-    def _get_current_holdings(self, symbol: str) -> Optional[float]:
+    async def _get_current_holdings(self, symbol: str) -> Optional[float]:
         base_asset = symbol.replace("-USDT", "")
         try:
-            balance = self.okx_client.get_spot_balance(base_asset)
+            balance = await asyncio.to_thread(self.okx_client.get_spot_balance, base_asset)
             if not isinstance(balance, dict) or "available" not in balance:
                 return None
             holdings = float(balance.get("total", balance["available"]))
@@ -1185,7 +1185,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
             try:
                 await asyncio.sleep(30)
                 for symbol in list(self._active_positions.keys()):
-                    holdings = self._get_current_holdings(symbol)
+                    holdings = await self._get_current_holdings(symbol)
                     if holdings is None:
                         logger.warning(f"Spot Martingale {symbol}: holdings unavailable, preserve position state")
                         continue

@@ -1,7 +1,8 @@
 {
   "version": 1,
-  "generated_at": "2026-10-29T00:31:58",
+  "generated_at": "2026-11-14T13:52:26",
   "sensitive_methods": [
+    "amend_order",
     "cancel_algo_order",
     "cancel_all_orders",
     "cancel_order",
@@ -36,8 +37,18 @@
     "round_price_to_tick",
     "round_quantity_to_lot",
     "set_leverage",
+    "transfer_to_funding",
     "transfer_to_trading",
     "validate_conditional_price"
   ],
-  "violations": {}
+  "violations": {
+    "core/conditional_order_manager.py::_record_algo_fill_if_triggered::_persist_algo_fill~via": 1,
+    "core/conditional_order_manager.py::heartbeat_check::_scan_position_age~via": 1,
+    "core/conditional_order_manager.py::place_stop_loss::cancel_conditional_order~via": 1,
+    "core/conditional_order_manager.py::update_stop_loss::cancel_conditional_order~via": 1,
+    "core/conditional_order_manager.py::update_stop_loss_after_tp::cancel_conditional_order~via": 1,
+    "core/conditional_order_manager.py::update_take_profit::cancel_conditional_order~via": 1,
+    "core/strategy_manager.py::resume_strategy::check_prelaunch_gate~via": 1,
+    "core/strategy_manager.py::start_strategy::check_prelaunch_gate~via": 1
+  }
 }

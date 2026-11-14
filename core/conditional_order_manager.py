@@ -721,7 +721,7 @@ class ConditionalOrderManager:
 
             # 风险控制：存量仓位不自动重置止损（避免瞬间平仓）
             if not is_new_position:
-                if self._check_immediate_trigger(symbol, side, trigger_price):
+                if await asyncio.to_thread(self._check_immediate_trigger, symbol, side, trigger_price):
                     logger.warning(f"Skip placing SL for existing position {symbol}: would immediately trigger")
                     return None
 
@@ -1005,7 +1005,7 @@ class ConditionalOrderManager:
 
             # 企业级：分段落袋张数精确分配（前 N-1 档向下取整、最后一档用剩余量），
             # 确保各档合计 == 总持仓张数，避免每档独立 round_up 导致 TP 超挂。
-            stage_qtys = self.allocate_staged_quantities(symbol, total_quantity, [0.40, 0.50, 0.10])
+            stage_qtys = await asyncio.to_thread(self.allocate_staged_quantities, symbol, total_quantity, [0.40, 0.50, 0.10])
 
             for (tp_price, ratio, stage_name), stage_qty in zip(stages, stage_qtys):
                 # 账本一致性（修复4）：stage_qty 保持币数交 place_take_profit；仅用张数取整结果做最小手数判断
@@ -1176,7 +1176,7 @@ class ConditionalOrderManager:
                 return None
 
             if not is_new_position:
-                if self._check_immediate_trigger(symbol, order_info["side"], new_stop_price):
+                if await asyncio.to_thread(self._check_immediate_trigger, symbol, order_info["side"], new_stop_price):
                     logger.warning(f"Skip updating SL for existing position {symbol}: would immediately trigger")
                     return None
 
@@ -1622,7 +1622,7 @@ class ConditionalOrderManager:
             return
 
         # 1. 最终状态复查
-        final_state = self._query_algo_state(symbol, order_id)
+        final_state = await asyncio.to_thread(self._query_algo_state, symbol, order_id)
         if final_state == "live":
             order_info["validation_state"] = "confirmed"
             self._save_active_orders()
@@ -1639,7 +1639,7 @@ class ConditionalOrderManager:
             return
 
         # 2. 持仓取证
-        qty = self._find_exchange_position_qty(symbol, side)
+        qty = await asyncio.to_thread(self._find_exchange_position_qty, symbol, side)
         if qty is None:
             logger.error(f"P1-5: SL {order_id} for {symbol} 持仓查询失败，放弃自动撤仓")
             return
@@ -1677,7 +1677,7 @@ class ConditionalOrderManager:
                 logger.error(f"P1-5: re-place stop loss exception for {symbol}: {e}")
             if re_sl_id:
                 await asyncio.sleep(3.0)
-                if self._query_algo_state(symbol, re_sl_id) == "live":
+                if await asyncio.to_thread(self._query_algo_state, symbol, re_sl_id) == "live":
                     logger.warning( f"P1-5: {symbol} 裸仓已通过补挂止损 {re_sl_id} 恢复保护，无需撤仓" )
                     return
                 logger.error(f"P1-5: {symbol} 补挂止损 {re_sl_id} 后仍未 live，进入市价撤仓")
@@ -1715,7 +1715,7 @@ class ConditionalOrderManager:
             await asyncio.sleep(2.0)
 
         await asyncio.sleep(2.0)
-        remaining = self._find_exchange_position_qty(symbol, side)
+        remaining = await asyncio.to_thread(self._find_exchange_position_qty, symbol, side)
         if remaining and remaining > 0:
             logger.critical(
                 f"P1-5: 裸仓 {symbol} {side} 撤仓后仍有 qty={remaining}，自动处置失败，需立即人工介入！"
@@ -1766,7 +1766,7 @@ class ConditionalOrderManager:
             if order_id not in self._active_orders:
                 return
             try:
-                state = self._query_algo_state(symbol, order_id)
+                state = await asyncio.to_thread(self._query_algo_state, symbol, order_id)
             except Exception as e:
                 logger.debug(f"P1-5: SL state query error {symbol} {order_id}: {e}")
                 continue
@@ -1940,7 +1940,7 @@ class ConditionalOrderManager:
                 return None
 
             # 检查新止损价是否有效（不会立即触发）
-            if self._check_immediate_trigger(symbol, side, new_sl_price):
+            if await asyncio.to_thread(self._check_immediate_trigger, symbol, side, new_sl_price):
                 logger.warning(f"New SL would immediately trigger for {symbol}, skipping update")
                 return None
 
@@ -2048,7 +2048,7 @@ class ConditionalOrderManager:
                                     stop_price = None
                             if not stop_price:
                                 stop_price = self._calculate_stop_price(pos_side, mark_price, leverage)
-                            if stop_price and not self._check_immediate_trigger(inst_id, pos_side, stop_price):
+                            if stop_price and not await asyncio.to_thread(self._check_immediate_trigger, inst_id, pos_side, stop_price):
                                 result = await self.place_stop_loss(
                                     symbol=inst_id,
                                     side=pos_side,
@@ -2110,7 +2110,7 @@ class ConditionalOrderManager:
                                 if contracts_check <= 0:
                                     continue
                                 # 校验止盈价不会立即触发（使用 take_profit 方向逻辑）
-                                if self._check_immediate_trigger(inst_id, pos_side, tp_price, order_type="take_profit"):
+                                if await asyncio.to_thread(self._check_immediate_trigger, inst_id, pos_side, tp_price, order_type="take_profit"):
                                     logger.warning(f"Skip restoring TP for {inst_id}: price {tp_price} would immediately trigger")
                                     continue
                                 result = await self.place_take_profit(

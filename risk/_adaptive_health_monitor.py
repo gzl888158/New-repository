@@ -307,7 +307,7 @@ class AdaptiveHealthMonitorMixin:
         try:
             checked_query = getattr(self.okx_client, "get_positions_checked", None)
             positions = (
-                checked_query()
+                await asyncio.to_thread(checked_query)
                 if callable(checked_query)
                 else await asyncio.to_thread(self.okx_client.get_positions)
             )

@@ -1210,7 +1210,7 @@ class CircuitBreakers:
             if uptime < self._circuit_breaker_warmup_seconds:
                 return {"triggered": False, "detail": "warmup_period"}
 
-            current_equity = self._current_equity_source()
+            current_equity = await asyncio.to_thread(self._current_equity_source)
             if current_equity <= 0:
                 return {"triggered": False}
 

@@ -639,34 +639,34 @@ class TestLogThrottle:
 # ===================================================================
 
 class TestBalanceQueries:
-    def test_get_available_usdt_balance(self):
+    async def test_get_available_usdt_balance(self):
         s = _make_strategy()
         s.okx_client.get_spot_balance.return_value = {"available": "500.0"}
-        balance = s._get_available_usdt_balance()
+        balance = await s._get_available_usdt_balance()
         assert balance == 500.0
 
-    def test_get_available_usdt_balance_none(self):
+    async def test_get_available_usdt_balance_none(self):
         s = _make_strategy()
         s.okx_client.get_spot_balance.return_value = None
-        balance = s._get_available_usdt_balance()
+        balance = await s._get_available_usdt_balance()
         assert balance == 0
 
-    def test_get_available_usdt_balance_exception(self):
+    async def test_get_available_usdt_balance_exception(self):
         s = _make_strategy()
         s.okx_client.get_spot_balance.side_effect = Exception("network error")
-        balance = s._get_available_usdt_balance()
+        balance = await s._get_available_usdt_balance()
         assert balance == 0
 
-    def test_get_current_holdings(self):
+    async def test_get_current_holdings(self):
         s = _make_strategy()
         s.okx_client.get_spot_balance.return_value = {"available": "10.5"}
-        holdings = s._get_current_holdings("BTC-USDT")
+        holdings = await s._get_current_holdings("BTC-USDT")
         assert holdings == 10.5
 
-    def test_get_current_holdings_exception(self):
+    async def test_get_current_holdings_exception(self):
         s = _make_strategy()
         s.okx_client.get_spot_balance.side_effect = Exception("error")
-        holdings = s._get_current_holdings("BTC-USDT")
+        holdings = await s._get_current_holdings("BTC-USDT")
         assert holdings == 0
 
 

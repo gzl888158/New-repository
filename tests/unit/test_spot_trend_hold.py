@@ -182,7 +182,7 @@ def _make_strategy(trend_detail=None, regime=None, core_ratio=0.5):
     engine.get_symbol_trend_detail = MagicMock(return_value=trend_detail)
     engine.get_symbol_regime = MagicMock(return_value=regime if regime is not None else {"data_stale": False})
     s._regime_engine = engine
-    s._get_current_holdings = MagicMock(return_value=10.0)
+    s._get_current_holdings = AsyncMock(return_value=10.0)
     return s
 
 
@@ -267,7 +267,7 @@ async def test_grid_sell_harvests_only_above_the_core_floor():
 @pytest.mark.asyncio
 async def test_grid_sell_is_unchanged_in_harvest_mode():
     s = _make_strategy()
-    s._get_current_holdings = MagicMock(return_value=40.0)
+    s._get_current_holdings = AsyncMock(return_value=40.0)
     signals = []
 
     async def _cb(signal):

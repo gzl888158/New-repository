@@ -1,6 +1,6 @@
 """事件循环卡顿监控单测。
 
-背景证据（2026-11-13 13:18:46 生产日志）：
+背景证据（2026-11-14 13:18:46 生产日志）：
     patrol I/O timed out: operation=order_store.get_open_orders timeout=5.0s
     running_for>=6.110s store_stage=[... lock_wait_seconds=0.000s sqlite_query_seconds=0.000s]
 SQL 本身 0ms，但 5s 的 asyncio.wait_for 定时器晚了 1.1s 才触发——事件循环被同步代码

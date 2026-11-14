@@ -599,37 +599,33 @@ class DecisionValidator:
                 field="data.direction",
             ))
 
-        # ── 换手率检测 ──
-        # P10: 网格策略豁免换手率检查 - 网格策略的多层双向调仓是其设计核心，
-        # 频繁调仓不是过度交易而是正常操作，不应计入换手率统计
-        strategy_name = getattr(decision, "source", "")
-        if "grid" not in strategy_name.lower():
-            now = time.time()
-            self._position_changes.append(now)
+        # ── 换手率检测（warning 口径；开仓硬阻断见 decision/churn_budget） ──
+        # P10 的"网格豁免"已取消：14 天实测 grid/XRP 84 个往返（净 -24.3 USDT）、
+        # grid/SUI 72 个、grid/ARB 35 个，网格恰是不计成本换手最凶的桶——按策略名
+        # 豁免等于把唯一的换手统计对准了无辜者。是否过度交易改由账本数据判定。
+        now = time.time()
+        self._position_changes.append(now)
+        cutoff = now - 3600
+        churn_count = sum(1 for t in self._position_changes if t >= cutoff)
 
-            # 清理1小时前的记录
-            cutoff = now - 3600
-            recent_changes = [t for t in self._position_changes if t >= cutoff]
-            churn_count = len(recent_changes)
+        # P7: 自适应换手率阈值 - 基于活跃symbol数动态调整
+        active_symbols = getattr(self, '_active_symbols_count', 0)
+        adaptive_max_churn = self._risk_limits.get("max_churn_per_hour", 30)
+        if active_symbols > 0:
+            # 每个活跃symbol允许3次换手/小时（P9: 2→3，网格策略频繁调仓时仍有噪音）
+            adaptive_max_churn = max(adaptive_max_churn, active_symbols * 3)
 
-            # P7: 自适应换手率阈值 - 基于活跃symbol数动态调整
-            active_symbols = getattr(self, '_active_symbols_count', 0)
-            adaptive_max_churn = self._risk_limits.get("max_churn_per_hour", 30)
-            if active_symbols > 0:
-                # 每个活跃symbol允许3次换手/小时（P9: 2→3，网格策略频繁调仓时仍有噪音）
-                adaptive_max_churn = max(adaptive_max_churn, active_symbols * 3)
-            
-            if churn_count > adaptive_max_churn:
-                errors.append(ValidationError(
-                    code="HIGH_CHURN_RATE",
-                    message=(
-                        f"Position churn rate {churn_count}/hour exceeds max {adaptive_max_churn}"
-                        f"{f' (active_symbols={active_symbols})' if active_symbols > 0 else ''}; "
-                        f"possible overtrading"
-                    ),
-                    severity="warning",
-                    field="data.direction",
-                ))
+        if churn_count > adaptive_max_churn:
+            errors.append(ValidationError(
+                code="HIGH_CHURN_RATE",
+                message=(
+                    f"Position churn rate {churn_count}/hour exceeds max {adaptive_max_churn}"
+                    f"{f' (active_symbols={active_symbols})' if active_symbols > 0 else ''}; "
+                    f"possible overtrading"
+                ),
+                severity="warning",
+                field="data.direction",
+            ))
 
         return errors
 

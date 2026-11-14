@@ -1005,6 +1005,11 @@ anti_harvest:
   cost_min_samples: 5
   cost_cache_ttl_sec: 300
   prior_cost_rate: 0.0014
+  churn_budget:
+    enabled: true
+    daily_per_bucket: 8
+    hourly_per_bucket: 4
+    hourly_system: 8
 system:
   log_level: INFO
   name: OKX Quant Trading

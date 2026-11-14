@@ -126,7 +126,7 @@ from core.mini_backtester import get_mini_backtester
 from decision.decision_coordinator import DecisionCoordinator
 from decision.rule_based_engine import RuleBasedEngine
 from decision.ensemble_decision_maker import EnsembleDecisionMaker
-from decision.decision_validator import DecisionValidator
+from decision.validator_factory import build_decision_validator
 from decision.decision_quality_evaluator import DecisionQualityEvaluator
 from decision.confidence_calibrator import ConfidenceCalibrator
 from decision.intelligent_decision_engine import (
@@ -888,17 +888,10 @@ class ConfigBuilderMixin:
             self.ensemble_maker.register_source(name, weight=1.0, reliability=0.5)
         logger.info(f"EnsembleDecisionMaker initialized with {len(enabled_names)} signal sources")
 
-        self.decision_validator = DecisionValidator(okx_client=self.okx_client)
+        self.decision_validator = build_decision_validator(self.config, self.okx_client)
         # P1-①：linker 状态分发 —— 熔断触发/恢复同步到决策层校验，
         # 激活 DecisionValidator._validate_circuit_breaker（原 set_circuit_breaker_state 零调用方死代码）
         self.breaker_linker.register_state_listener(self.decision_validator.set_circuit_breaker_state)
-        self.decision_validator.set_risk_limits({
-            "max_position_size": float(self.config.get("risk", {}).get("max_position_size", 1000)),
-            "max_leverage": int(self.config.get("risk", {}).get("max_leverage", 20)),
-            "max_exposure": float(self.config.get("risk", {}).get("max_exposure", 1.0)),
-            "min_confidence": float(self.config.get("risk", {}).get("min_confidence", 0.15)),
-        })
-        logger.info("DecisionValidator initialized with risk limits")
 
         self.decision_evaluator = DecisionQualityEvaluator()
         logger.info("DecisionQualityEvaluator initialized for performance tracking")

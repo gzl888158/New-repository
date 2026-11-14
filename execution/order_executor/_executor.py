@@ -1992,7 +1992,7 @@ class OrderExecutor(
                 fields["symbol"], order_data.get("pos_side", ""), fields["quantity"]
             )
             if fields["quantity"] <= 0:
-                logger.info( f"Close signal skipped: no exchange position {fields['symbol']} " f"({fields['signal_type']})"
+                logger.info( f"Close signal skipped: no exchange position/balance {fields['symbol']} " f"({fields['signal_type']})"
                 )
                 if fields["order_id"]:
                     await self._order_queue.update_order_status(fields["order_id"], "filled")

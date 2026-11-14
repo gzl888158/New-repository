@@ -7,6 +7,7 @@
 
 闭环：
 - 下单前：`_cap_close_qty_to_exchange` 用交易所持仓校正数量（查询失败 fail-open，止损优先保平仓）；
+  现货走 `_cap_close_qty_to_spot_balance`（现货是余额不是持仓，`/api/v5/account/positions` 里没有它）；
 - 成交后：`_notify_fill_callbacks` 检测止损类 reduce-only 成交 → 延迟复核残仓，
   仍有余量则 reduce-only 市价清尾（每 symbol 30s 冷却，最多一次）。
 """
@@ -16,14 +17,18 @@ from typing import Any, Dict
 
 from loguru import logger
 
+from kernel.contracts import is_spot_inst
+
+from ._close_qty_spot import SpotCloseQtyMixin
+
 # 成交回执后等待交易所仓位落库的时间
 SWEEP_SETTLE_SEC = 2.0
 # 同一 symbol 的清尾冷却，防止与策略层自身的平仓/对账重复下单
 SWEEP_COOLDOWN_SEC = 30.0
 
 
-class CloseQtyGuardMixin:
-    """平仓数量守卫（裁剪 + 残仓清尾）。"""
+class CloseQtyGuardMixin(SpotCloseQtyMixin):
+    """平仓数量守卫（裁剪 + 残仓清尾）。现货裁剪见 `_close_qty_spot`。"""
 
     @staticmethod
     def _match_side_contracts(positions: list, symbol: str, pos_side: str) -> float:
@@ -69,6 +74,12 @@ class CloseQtyGuardMixin:
         - 确认无该 symbol 持仓 → 0（调用方跳过下单，避免无效 reduce_only）
         - 实际剩余更小 → 用实际剩余，避免超量拒单；更大 → 保留原值，由残仓清尾补齐
         """
+        if is_spot_inst(symbol):
+            # 现货没有"持仓"：/api/v5/account/positions 只返回衍生品，ETH-USDT 现货余额
+            # 在这里恒等于 0 → 平仓数量被裁成 0，止损/止盈信号被当成"已成交"丢弃
+            # （2026-11-14 实盘 ETH-USDT stop_loss 每轮 "Close signal skipped: no exchange position"）。
+            # 现货按 base 币可卖余额裁剪，语义与合约侧一致。
+            return await self._cap_close_qty_to_spot_balance(symbol, quantity)
         try:
             positions = await asyncio.to_thread(self._get_positions_checked)
         except Exception as e:

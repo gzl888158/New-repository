@@ -16,8 +16,20 @@ __all__ = [
     "contracts_to_coins",
     "round_to_lot",
     "lot_decimals",
+    "is_spot_inst",
     "notional_from_contracts",
 ]
+
+
+def is_spot_inst(symbol: Any) -> bool:
+    """是否现货 instId（ETH-USDT 现货；ETH-USDT-SWAP 永续、BTC-USD-260327 交割都不是）。
+
+    现货与合约的量纲不同：现货 minSz/下单量单位是币，且 `/api/v5/account/positions`
+    里根本没有现货条目（现货是余额不是持仓）；任何按 instId 做规格校验或持仓裁剪的地方
+    都必须先分清这两类，否则会拿合约口径去卡现货。
+    """
+    text = str(symbol or "")
+    return text.endswith(("-USDT", "-USD", "-USDC"))
 
 
 def lot_decimals(lot_sz: Any, default: int = 3) -> int:

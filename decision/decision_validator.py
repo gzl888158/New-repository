@@ -10,6 +10,9 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from loguru import logger
 
+# is_spot_inst 由 kernel.contracts 统一定义（现货/合约量纲不同，判定必须单一来源）
+from kernel.contracts import is_spot_inst
+
 
 class ValidationResult(Enum):
     VALID = "valid"
@@ -40,11 +43,6 @@ def _spec_num(raw: Any, default: float) -> float:
     except (TypeError, ValueError):
         return default
     return value if value > 0 else default
-
-
-def is_spot_inst(symbol: str) -> bool:
-    """现货 instId 判定（ETH-USDT 为现货，ETH-USDT-SWAP 为合约）。"""
-    return symbol.endswith(("-USDT", "-USD", "-USDC"))
 
 
 class DecisionValidator:

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-10-30T09:23:58",
+  "generated_at": "2026-11-14T09:51:38",
   "cycles": [],
   "fan_out": {
     "analysis": [
@@ -41,6 +41,7 @@
     ],
     "decision": [
       "eval",
+      "kernel",
       "utils"
     ],
     "eval": [
@@ -172,6 +173,7 @@
       "app",
       "core",
       "data",
+      "decision",
       "eval",
       "execution",
       "orchestration",

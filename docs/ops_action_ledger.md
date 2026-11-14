@@ -7,7 +7,8 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
-| 2026-11-14 18:12 | 重启验证通过（关闸 5–8 次/小时 → 1 次/28 分钟），但 2.0s 停摆未消：方案A 紧凑化实测只买到 −15%，判定不足；另抓到策略侧同步权益读取也在循环上（#64 已修待重启） | 4 处 `await asyncio.to_thread` + 3 条改前必红测试；规则 D 跨 mixin 盲区留痕 | P1（#65 账本 append-only 化待做） |
+| 2026-11-14 18:30 | #65 落地：审计账本改 append-only JSONL，一轮 AGI 的落盘占用 1830ms→191ms；顺带抓到剪枝负数下标会把 1000 条去重窗口塌成 2 条 | 新增 `utils/action_ledger.py`，通道 790→780 行；基线按批准 225491→225574；49 条通道测试 + 全量回归 5590 passed | P1（待重启激活 #64+#65） |
+| 2026-11-14 18:12 | 重启验证通过（关闸 5–8 次/小时 → 1 次/28 分钟），但 2.0s 停摆未消：方案A 紧凑化实测只买到 −15%，判定不足；另抓到策略侧同步权益读取也在循环上（#64 已修待重启） | 4 处 `await asyncio.to_thread` + 3 条改前必红测试；规则 D 跨 mixin 盲区留痕 | P1（已由 #65 根治） |
 | 2026-11-14 16:55 | 账本整份重写量化修正（1MB 真实记录：indent=2 37.3ms → 紧凑 31.7ms/次，每周期 78 次）；风险检查异常日志补异常类型 | `atomic_write_json(indent=None)`、`type(e).__name__`；4 条契约测试 | P1（方案A 不足，根治待 #65） |
 | 2026-11-13 12:10 | 对账加时间窗：按对账链起点汇总已实现，残差由 -19.33 收敛至约 -5.1 | `get_db_realized_pnl(since=)` + `get_first_reconciliation_ts()`；对账器改窗口取数 | P2（残差拆解待办） |
 | 2026-11-13 11:37 | 对账权威源切换到 trade_records（含月度分片）；换源后权威值 -20.92，暴露"基线与账本区间不对齐"真因 | 改 `get_authoritative_realized_pnl`；补 3 个单测；全量回归 5311 passed；重启验证 | P1（需补 initial_capital_at） |
@@ -302,3 +303,44 @@
   （`conditional_orders.json` = 0/0/0，saved_at 与落盘时刻一致），不是测试写进去的。
 - **影响范围**：只改"在哪里等 IO"，不改任何风控阈值、仓位计算口径或交易参数；可 git revert。
   **#64 需重启生效**，与 #65（账本 append-only 化）合并为一次重启。
+
+## 2026-11-14 18:15–18:30 — P1 #65 审计账本改 append-only JSONL（用户批准方案与基线上调，须重启生效）
+
+- **成本重测（真实 1000 条记录内容，非合成 ASCII）**：整份重写中位 **20.34ms**，一轮 AGI 78 次
+  = **1830ms** 连续占用；追加一行 **含 fsync** 中位 **1.96ms**，同工作量 **191ms**（约 9.6×）。
+  归因不再是推断：实盘 18:25:05.296 `Event loop blocked: lag=2.05s` 之后**第一条**日志就是
+  `route:394 cycle=445 routed=32`（18:25:05.527）——32 个动作 = 64 次整份重写跑完，停摆当场收口。
+  自 17:43 启动的 42 分钟里 stalls=28、blocked_total=61.4s。
+- **实现**：新增 `utils/action_ledger.py`（111 行，load_records / append_record / commit / _compact），
+  通道侧 `_load_action_history`、`_save_action_record` 改为委托，`core/restricted_execution_channel.py`
+  790→780 行。轮转改成按文件大小：`> cap × 1200B` 才压缩一次。按实盘单条约 845B 折算，压缩后账本约
+  845KB，涨到 1.2MB 需再写 ~420 行（≈210 个动作、6.6 个周期），即**每约半小时压一次**，日增量为零
+  （此前纯靠读取截断会涨到 ~19MB/天）。
+- **durability 顺带变强**：旧路径 `atomic_write_json` 只做 `os.replace`、**从不 fsync**，"意图先落盘再执行"
+  在掉电/崩溃下本来就可能丢；新路径每条 append 都 `flush + os.fsync`，1.5ms 的代价换来真正的
+  执行前认领。落盘失败照旧回滚内存视图并 `could_not_persist_action_claim` 拒绝，动作绝不带病执行。
+- **残行判定收紧（关键安全点）**：不是"末行解析失败就丢"。必须同时满足 ①是最后一行 ②文件不以换行结尾
+  ③以 `{"trace_id": "` 开头（append 写出的记录必然以此开头）才认定"进程当场死在写一半"，丢它；
+  写完整却坏掉的末行（带换行）与中间行一律向上抛，通道 `_action_history_ready=False` 继续 fail-closed。
+  两条方向各有测试钉住：`test_completed_but_corrupt_last_line_still_fails_closed`（新）、
+  `test_corrupt_action_history_fails_closed`（既有，`{invalid`）。
+- **窗口测试抓到一个真 bug**：剪枝写成 `list(history)[: len(history) - cap]`，cap=1000 时是**负数下标**，
+  len=8 的账本会塌成 2 条——去重窗口在生产里被静默削掉，跨重启重放保护形同虚设。改为 `max(0, ...)`，
+  由 `test_history_window_stays_bounded_and_keeps_newest`（cap 5、8 个周期、断言仍留 5 条且最新在里面）钉死。
+- **旧格式迁移已在真实账本上验过（只读副本，未碰 data/）**：实盘账本现为 845,077B 的单行 JSON 数组
+  （1000 条，首键确为 trace_id）。拷进临时目录后 ①`load_records` 读出 1000 条、trace_id 顺序完全一致
+  ②读取即压缩成 JSONL（1000 行）③用真实历史 trace_id `agi-agi-dec-444-20261114181955216159-0`
+  （`param_adjust`，终态 notified）重放，结果 `skipped=1 / status=duplicate / previous_status=notified`、
+  deployer **0 次调用**、窗口仍 1000。即重启后不会因为换格式而忘掉任何一笔已执行动作。
+- **门禁与回归**：架构指标 PASS（违规 0）；blocking-rest guard PASS（告警 8=基线 8，同步 REST 面 38 不变）、
+  传递型扫描仍是那 8 处已知 core 站点（该脚本未接 CI，属咨询项）；复杂度基线按批准
+  `--update` **225491→225574（+83 = 新增 111 行 − 通道 10 行 − 原有 18 行余量）**，理由即上条实现规模；
+  通道套件 **49 passed**（其中 4 条为本次新增的格式/残行/窗口/重放钉）；全量回归 BelowNormal
+  **5590 passed, 1 failed（唯一失败就是待刷新的基线比对，已 --update 后 13 passed）in 369.10s**，
+  期间实盘 pid 47020 心跳连续（age 7.7s、uptime 2623s 未断）、看门狗 18:25/18:27 两次 probe 均 healthy、
+  零新增重启。
+- **提交**：4a53bf8 `perf(core)`。#57（方案A 紧凑化）由本节取代，判"根因已治"；遗留的 4.27MB lineage
+  与 2.68MB audit-chain 整份重写仍在 #60 一类"移出主循环/独立进程"的范围内。
+- **待办**：#64 与 #65 合并一次重启生效（用户已定"做完这一件事再一起重启"）。重启后观察期要对比的数：
+  AGI 周期前后的 `Event loop blocked` 次数与 `blocked_total`（基线 42 分钟 28 次 / 61.4s），
+  以及账本首启迁移是否一次完成（`data/agi_pending_actions.json.history.json` 应变成 1000 行 JSONL）。

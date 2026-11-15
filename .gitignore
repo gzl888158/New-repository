@@ -20,6 +20,7 @@ data/*
 !data/*.py
 redis/
 backups/
+backup/
 config_versions/
 
 logs/

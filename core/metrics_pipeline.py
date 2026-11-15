@@ -48,6 +48,8 @@ except ImportError:
     MetricsCollector = None
     get_metrics_collector = None
 
+from utils.log_rotation import rotate_jsonl_log
+
 
 # ═══════════════════════════════════════════════════════════════
 # 数据模型
@@ -1192,6 +1194,7 @@ class MetricsPipeline:
         """保存指标到文件"""
         try:
             os.makedirs(self._persist_dir, exist_ok=True)
+            rotate_jsonl_log(self._metrics_log_file)
             with open(self._metrics_log_file, "a", encoding="utf-8") as f:
                 entry = {
                     "timestamp": time.time(),

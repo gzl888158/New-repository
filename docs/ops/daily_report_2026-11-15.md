@@ -95,3 +95,16 @@
 7. **新立案**：#69（残余短停摆归因；12 次中仅 12:21:36 那次窗口内出现 `alert_manager:send_alert`×11，基线≈2.2 次/分钟，疑似告警突发在循环上同步外发，其余归属分散不能定论）；#70（`EnterpriseSync gap: position_ws` 从启动起单调增至 17889s「~17889 missed」且永不清零——0 持仓时私 WS 本就无推送，属指标失真 + 今日 13640 行 DEBUG 噪声）。
 8. **门禁**：复杂度冻结 PASS（427 文件 / 225606 = 基线）、架构门禁 PASS（环=0）、blocking-rest guard PASS（告警 8=基线 8，同步 REST 面 38 不变）。本轮零生产代码改动 → 未重跑全量回归（无被测面变化）。
 9. **提交**：`dcc7926`（补交早间台账/charter 第 10 项/当日日报，此前悬在工作区未提交）+ 本次文档提交。
+
+## 十、14:25–14:35 用户指令「停止交易」处置（P1，已执行）
+
+**当前状态：全栈已停止并确认停住；交易所侧零敞口、零在途单；栈外自愈已关闭，不会自动恢复交易。**
+
+1. **执行前核对（只读）**：`totalEq=100.4377`、持仓 0、挂单 0、conditional/oco 条件单各 0、`orders.db` 非终态 0、心跳 age 4.6s → 无需撤单/减仓前置。状态快照 `backup/pre_stop_20261115/`（43 个 `data/*.json` + `orders.db`）。
+2. **顺序（关键）**：`OKXQT_ExternalWatchdog` 计划任务每 2 分钟跑 `external_watchdog.py`，连续 2 次异常（≈4 分钟）就会 `start.py` 拉起全栈——若只跑 `stop.py`，"停止交易"会在 4 分钟内被自愈推翻。故 14:26:50 先禁用该计划任务（复查：模式=已禁用、下次运行 N/A、上次运行停在 14:25:00），14:27:03 再 `stop.py`：6 个进程优雅退出、`app.lock`/`heartbeat.json`/`startup_status.json` 清理、8080 释放。
+3. **验证**：T+90s（14:28:43）python/pythonw 进程 0、8080 监听 0；越过 14:31 自愈阈值后复查仍为 0（见第十一节复核）。其他自动入口排查：仅剩 `OKX_DailyCheck`（09:00 只读 `daily_check.py`，无拉起逻辑）；HKCU Run 与启动文件夹无本项目条目。**明日 09:00 DailyCheck 报"栈未运行"属预期。**
+4. **停栈前 1 分钟的框架外持仓事件（须单独告警，资金影响 −0.2957 USDT）**：14:25:58 交易所出现 `PIEVERSE-USDT-SWAP` long 25 张、名义 484.6、leverage 20、保证金 24.23（约账户 24%）；14:26:01 `_handle_orphan_positions` 判 `strategy=unknown` → CRITICAL `orphan_position` 告警 → 同秒市价 `sell 25.0` → 14:26:03「已自动平仓」→ 14:26:06 RiskGate 清陈旧本地持仓；交易所 `positions-history` 权威口径 `realizedPnl=−0.29573`，与 totalEq 100.4377→100.1421 吻合。**全日日志该标的第一处出现即 `_parse_position`，无任何本系统开仓记录 → 这笔 20x 多头不是本系统开的**（疑手动 App 或其他外部入口）。框架外自愈按设计把它平掉了：若那是手动交易，`manual_override_positions.json` 登记制要求"先登记"，事后无法追溯保护 → 立 **#71**，恢复交易前须定口径。停止期间该逻辑不会触发，此风险已随停止归零。
+5. **连带效应**：巡检、闸门、AGI 周期、网格/底仓托管、止损恢复、参数优化全部停摆；因交易所无残留单，不存在无止损裸敞口；看板 `dashboard_api.py` 亦被 `stop.py` 停掉（现货面板 `spot_positions/spot_notional` 暂不可看，代码仍在）；自愈关闭意味着进程被杀或机器重启都不会恢复交易。
+6. **恢复（两步，须用户下令）**：`Enable-ScheduledTask -TaskName OKXQT_ExternalWatchdog` + 由独立会话/计划任务执行 `start.py`；恢复前按 #72 清单核对敞口、条件单、网格、`stop_loss_state` 陈旧行、allocation 陈旧值与账本窗口。
+7. **门禁**：零生产代码改动，复杂度（225606/427 文件）、架构（环=0）、blocking-rest（告警 8=基线 8）维持 14:20 实测 PASS。
+8. **停止后复查出现手动挂单（14:29:55，不干预）**：`/trade/orders-pending` 由 0 变 1 —— `PIEVERSE-USDT-SWAP buy 26 @ 1.9 limit, tdMode=cross, clOrdId 为空, state=live`，标的与 14:26 被框架外自动平仓的那笔相同。本系统每笔下单都带 `clOrdId` 前缀，空 clOrdId 即外部/手动下单，这也反向印证了 #71 的归因。**处置：不撤单、不干预**；引擎已停，不会碰它。但它把 #71 从"理论风险"变成"恢复前的硬门槛"：恢复交易时若该单或其成交持仓仍在，启动同步会把它纳入 `orders.db`（可能触发 `dirty_orders` 关闸），成交后的持仓会被 `_handle_orphan_positions` 判框架后市价平掉。恢复前须先定口径或先由用户处理该手动单。

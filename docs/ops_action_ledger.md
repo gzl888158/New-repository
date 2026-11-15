@@ -7,6 +7,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-15 14:27 | **用户指令「停止交易」已执行**。关键前置：`OKXQT_ExternalWatchdog` 计划任务每 2 分钟跑 `external_watchdog.py`，连续 2 次异常（≈4 分钟）即 `start.py` 拉起全栈——不先禁用则"停止"名存实亡，故 14:26:50 先 `Disable-ScheduledTask`（下次运行 N/A、上次停在 14:25:00），14:27:03 再 `stop.py`：6 进程优雅退出、app.lock/heartbeat/startup_status 清理、8080 释放、python 进程 0。停栈前 1 分钟另有一笔须单独告警的留痕：14:25:58 交易所侧出现 long PIEVERSE-USDT-SWAP 25 张（名义 484.6、20x、保证金 24.23=账户 24%），14:26:01 判框架外→市价自动平仓，realizedPnl −0.2957；**引擎日志无任何该标的开仓记录**，疑似手动/外部下单，即自动平仓吞掉了一笔手动交易 | 只读探针先行（totalEq 100.4377、持仓/挂单/conditional/oco 全 0、orders.db 非终态 0）；状态快照 `backup/pre_stop_20261115/`（43 json + orders.db）；停止后 T+90s/T+5min 双重验 0 进程 0 监听；交易所侧复查仍全 0；新立 **#71**（框架外自动平仓 vs 手动交易口径，恢复前须定）/**#72**（恢复清单 + 自愈已关的风险）；零代码改动，三门禁仍 PASS | **P1（已执行，资金侧影响 −0.2957 USDT；须用户确认 #71 口径）** |
 | 2026-11-15 14:15 | 用户下达「重启」（点名 36184/47020 + 37720/42920）。核对进程树：这 4 个 PID 已不存在——今晨 09:20:06 全栈重启（栈外看门狗自愈）已换为 watchdog 25572→main 47536/46276、dashboard 47068/4408，**#64/#65/#67/#68 四个提交全部已在运行进程内** → 判定再重启一次只耗预算、零收益，改为把 15 分钟观察期延长至 5 小时复核，并闭合 09:10 节「#67 UI 实效未确认」 | 只读复核：账本已迁移为 1065 行 JSONL（0 残行、`history unavailable` 0、>1000 属 1.2MB compact 阈值未到）；停摆 19 次·86s/小时→2.5 次·5.6s/小时（**−93%**）；关闸 9.7/h→2.4/h；持 `DASHBOARD_TOKEN` 打 `/api/dashboard/positions` 见 `spot_positions/spot_notional` 新字段且合约口径未被稀释；三门禁 PASS；补交悬空文档 `dcc7926`；新立 #69（告警突发疑停摆）/#70（position_ws 缺口计数失真） | P2（已闭环，无代码改动） |
 | 2026-11-15 09:10 | 巡检发现 metrics_pipeline.jsonl 无轮转已积 389MB（_save_metrics 纯 append 无上限，与 #65 同类资源 bug）；叠加昨日遗留 #64/#65/#67 待重启激活。已全栈重启单次激活 #64/#65/#67/#68：停摆 19/h→预热后 15min 仅 1 次、闸门关闭 0 次、巡检超时 0、零 ERROR | `cc561de`（#68 轮转+4 测试）+ `027de5c`（基线 225574→225606 留痕）；重启经 stop.py→复核清零→start.py，11s READY，health 200 | P2（已闭环，详见下方 09:10–09:35 节） |
 | 2026-11-14 19:15 | #67 落地：看板持仓分布并入现货持币（根因：所有口径只读 `/account/positions`，该接口不返回现货）；现货只进明细与币种图，不进保证金/杠杆/清算/多空比口径 | `dashboard/engine.py` + `static/dashboard_v2.html` + `eval/alert_evaluator.py`（行数中性）；6 条新测试 + 变异测试 + 全量回归 5597 passed | P2（须重启 dashboard 进程 42920 生效，与交易进程无关） |
@@ -20,6 +21,28 @@
 | 2026-11-13 11:18 | 定位并修复订单状态机误杀在途订单；PnL 缺口口径核对完毕（账本高估约 19 USDT） | `order_persistence` 残留判定加 300s 门槛 + 允许 REJECTED→FILLED；重启验证 0 复现 | P1（账本重建待办） |
 | 2026-11-13 11:08 | 上线栈外看门狗（计划任务 2 分钟）与告警外发通道；引擎侧 webhook 已端到端验证，等待填入通道密钥 | 新增 `scripts/ops/external_watchdog.py`、`alert_push.py`，注册 `OKXQT_ExternalWatchdog` | P1（残留：无外发密钥） |
 | 2026-11-13 | 09:30:18 全栈被外部终止，停机 90 分钟；11:00:50 已恢复运行，网格 5 个重建，今日 0 笔现货成交 | 恢复全栈、补写日报、新增结论落地规则 | P1（已恢复） |
+
+## 2026-11-15 14:25–14:35 — 用户指令「停止交易」：先关栈外自愈再停栈（P1，已执行，须确认 #71 口径）
+
+- **级别**：P1（交易托管全停，属"停止实盘"级动作；charter 5.3 保护性动作范围，由用户直接下令）。资金侧唯一实际影响 = 下述一笔框架外平仓 −0.2957 USDT，非本次停止造成。
+- **执行前核对（全只读）**：`/api/v5/account/balance` `totalEq=100.4377`；`/account/positions` n=0；`/trade/orders-pending` n=0；`orders-algo-pending` conditional/oco 各 n=0；`orders.db` 非终态 0；main 46276 心跳 age 4.6s。**结论：停止时零敞口、零在途单，不需要任何撤单/减仓前置动作。**
+- **关键前置判断（否则停不下来）**：`OKXQT_ExternalWatchdog` 计划任务每 2 分钟执行 `scripts/ops/external_watchdog.py`，其 `decide()` 在 `CONSECUTIVE_LIMIT=2` 次连续异常（≈4 分钟）后 `_start_stack()` → `start.py`，限流 3 次/小时、最小间隔 300s。即：**只跑 stop.py 的话，全栈会在 4 分钟内被自愈机制重新拉起，"停止交易"名存实亡。** 故顺序为：
+  1. 14:26:50 `Disable-ScheduledTask -TaskName OKXQT_ExternalWatchdog` → 复查 `schtasks`：模式=已禁用、下次运行=N/A、上次运行停在 14:25:00（禁用后未再执行）；
+  2. 14:27:03 `stop.py`：`[1/4]` 通知 6 个进程优雅退出 → 全部已退出（无需 `[2/4]` 强杀）；`[3/4]` 清理 `data/app.lock`/`data/heartbeat.json`/`data/startup_status.json`；`[4/4]` 端口 8080 已释放。
+- **停止验证**：T+90s（14:28:43）`Win32_Process` 过滤 python/pythonw = 0 个进程、`Get-NetTCPConnection 8080 -State Listen` = 0；T+5min（越过 14:31 自愈阈值）复查仍为 0 —— 停止"粘得住"。
+- **其他自动入口排查**（`scripts/ops/_probe_autostart.ps1`，只读、不提交）：非禁用计划任务里只剩 `OKX_DailyCheck`（每日 09:00 跑 `scripts/daily_check.py`，全文无 `Popen`/`start.py`，只读健康检查，不会复活交易）；HKCU Run 与启动文件夹无本项目条目。**注意：明日 09:00 的 DailyCheck 会报"栈未运行"，属预期，不要当事故。**
+- **停栈前 1 分钟的独立告警留痕（须用户确认口径）**：
+  - 14:25:58.815 起 `core.okx_client:_parse_position` 连续报出 `PIEVERSE-USDT-SWAP` 保证金 24.23 / 名义 484.5~484.7 / leverage=20（账户 100 USDT 的约 24% 保证金、4.8 倍名义）；
+  - 14:26:01.005 `execution.order_executor._reconciliation:_handle_orphan_positions:243` → `检测到框架外持仓 PIEVERSE-USDT-SWAP long qty=25.0，不属于任何已注册策略(strategy=unknown)`，同刻 `CRITICAL Alert [orphan_position]`；
+  - 14:26:01.901 `place_order request body: {"instId":"PIEVERSE-USDT-SWAP","side":"sell","ordType":"market","sz":"25.0","tdMode":"cro..."}` → 14:26:03.419 `框架外持仓 ... 已自动平仓` → 14:26:06.078 `RiskGate: removed stale position PIEVERSE-USDT-SWAP (no longer on OKX)`；
+  - 交易所权威口径 `/api/v5/account/positions-history`：`PIEVERSE-USDT-SWAP net，openAvgPx=1.93854，closeAvgPx=1.939292，pnl=+0.189，realizedPnl=−0.29573`（totalEq 由 100.4377 变 100.1421，与之吻合）。
+  - **归因：全日日志中该标的第一次出现就是 `_parse_position`，没有任何本系统的开仓/下单记录 → 这笔 20x 多头不是本系统开的（手动 App 下单或其他外部入口）**。框架外自愈逻辑按设计把它市价平掉了。若这笔确为手动交易，`manual_override_positions.json` 的登记制（现登记 API3/ETH 等 5835 字节历史条目）本来就是为了避免这种情形，但它要求"先登记"，事后无法追溯保护。→ 立 **#71**：恢复交易前需用户定口径（保持"框架外即市价平"？还是加"非本系统开仓标志/短延时+人工确认"？）。**停止期间不会触发该逻辑，风险已随停止归零。**
+- **停止期间的连带效应（明确告知）**：① 巡检、闸门、AGI 周期、网格/底仓托管、止损恢复、参数优化全部停摆；② 交易所侧无挂单/条件单残留 → **不存在"无止损裸敞口"**；③ `stop.py` 的进程匹配含 `dashboard_api.py`，看板一并停止（`spot_positions/spot_notional` 面板当场不可看）；如需保留只读看板，可单独 `pythonw dashboard_api.py`（无任何下单能力），但不建议与"停止交易"并存时误认为引擎在跑；④ **栈外自愈已关**：进程被杀、机器重启都不会自动恢复交易，最长无人值守窗口 = 直到用户手动恢复。
+- **恢复方式（两步，须用户下令，不自主执行）**：`Enable-ScheduledTask -TaskName OKXQT_ExternalWatchdog`（恢复自愈）+ `start.py`（由独立会话/计划任务拉起，勿由交互工具会话直拉——09:19 事故教训）。恢复前按 #72 清单核对：交易所敞口、`conditional_orders.json`、网格状态、`stop_loss_state` 陈旧行、allocation 陈旧值、账本窗口。
+- **停止后新证据（14:29:55 复查，直接支撑 #71 的手动交易推断）**：交易所出现 **1 笔本系统从未下发过的在途挂单** `PIEVERSE-USDT-SWAP buy 26 @ 1.9 limit, tdMode=cross, clOrdId=""（空）, state=live`，标的与 14:26 被框架外自动平仓的那笔完全相同；本系统所有下单都带 `clOrdId` 前缀（如 `scalSU***alpi`），空 clOrdId + 同标的 = 外部/手动下单。**处置：不撤单、不干预**（用户手动交易不是"框架外风险"，且此刻引擎已停，不会碰它）。但它改变了恢复条件：若恢复交易时该挂单或其成交持仓仍在，启动同步会把它纳入 `orders.db` 并可能触发 `dirty_orders` 关闸，而其成交持仓会被 `_handle_orphan_positions` 判框架后市价平掉 → 恢复前必须先定 #71 口径，或先由用户自行处理这笔手动单（已写入 #72 清单）。
+- **门禁**：本轮零生产代码改动 → 复杂度冻结（427 文件 / 225606 = 基线）、架构门禁（环=0）、blocking-rest guard（告警 8=基线 8）仍为 14:20 实测 PASS，未重跑全量回归（无被测面变化）。
+- **备份**：`backup/pre_stop_20261115/`（43 个 `data/*.json` + `orders.db`）；`backup/pre_restart_20261114_1930/`（昨日 14:15 复核用快照，45 文件含 80MB `trading.db`）。两者均已由 `.gitignore` 忽略（`backup/`）。
+- **提交**：本次文档提交（台账 + 当日日报第十节）。
 
 ## 2026-11-15 14:15–14:30 — 用户「重启」指令处置：目标已生效，改为 5 小时观察期复核 + 闭合 #67 确认项（只读，零代码改动）
 

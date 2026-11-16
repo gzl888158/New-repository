@@ -1,0 +1,53 @@
+"""手动开单（manual_override）持仓的进程级豁免登记表。
+
+**Why**：本系统对「非自己下的单」不撤、不改、不碰。但持仓侧的自动处置分散在 7+ 条独立
+定时器里（全局风控、孤儿止损、账户杠杆减仓、回撤减仓、条件单心跳、自适应孤儿清理、
+相关性减仓、黑天鹅全平），它们各自 `get_positions()` 遍历交易所全部持仓，历史上都不查
+归属。实盘 2026-11-16 全局风控就是靠 `_check_position_risk` 每 30s 对用户手动开的
+AZTEC-USDT-SWAP 多单发 50% 减仓单，把 527 张吃到 503 张。
+逐个组件加 setter + scheduler 逐个同步，新增循环一定会漏；这里做一处共享判据，
+scheduler 每轮写入，所有自动处置在动作前问一句 `is_protected_symbol(symbol)`。
+
+**How to apply**：
+- 只用于「自动触发的风险处置」路径。操作者显式下达的干预（看板全平/按币种撤单）不走这里，
+  但要看到被豁免的仓位——`protected_symbols()` 给调用方做可见性提示。
+- 粒度是 symbol（不是 `{symbol}:{side}`）：手动仓所在合约整体不碰，保守侧漏不误伤。
+- 未登记（默认空集）时行为与修复前完全一致，不改变任何风控语义。
+"""
+from loguru import logger
+import time
+from typing import Iterable, Set
+
+_protected: Set[str] = set()
+_notice_ts: dict = {}
+_NOTICE_INTERVAL_SEC = 300.0
+
+
+def set_protected_symbols(symbols: Iterable[str]) -> None:
+    """全量替换豁免集合（空输入 = 清空，风控恢复正常处置）。"""
+    try:
+        _protected.clear()
+        _protected.update(str(s) for s in (symbols or ()))
+    except TypeError:
+        logger.warning(f"[manual-override-scope] 不可迭代的豁免集合实参: {symbols!r}")
+
+
+def protected_symbols() -> Set[str]:
+    return set(_protected)
+
+
+def is_protected_symbol(symbol: str, context: str = "") -> bool:
+    """该 symbol 是否为手动开单持仓（自动风险处置必须绕行）。
+
+    跳过是"少做一次风控"，静默跳过比误平更危险，所以按 symbol 限频留痕。
+    """
+    if symbol not in _protected:
+        return False
+    now = time.time()
+    if now - _notice_ts.get(symbol, 0.0) >= _NOTICE_INTERVAL_SEC:
+        _notice_ts[symbol] = now
+        logger.critical(
+            f"[manual-override-scope] {context or '自动风险处置'} 已跳过 {symbol}："
+            f"手动开单白名单持仓，本系统不撤/不改/不碰，该仓风险由操作者自担"
+        )
+    return True

@@ -78,3 +78,12 @@ class ForeignOrderScope:
             else:
                 logger.info("[order-scope] 非本系统挂单已全部离场，恢复正常处理")
         return own
+
+
+def own_orders(orders: Any, config: Optional[Dict[str, Any]] = None,
+               own_ids_provider: Optional[Callable[[], Iterable[str]]] = None) -> list:
+    """调用点一行式包装：`pending = own_orders(client.get_orders(), self.config)`。
+
+    交易所枚举出来的挂单里只留本系统下的；判据同 `ForeignOrderScope`。
+    """
+    return ForeignOrderScope(config, own_ids_provider).own_only(orders)

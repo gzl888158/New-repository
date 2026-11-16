@@ -323,3 +323,12 @@
 9. **P3**：`metrics_pipeline.jsonl.1`（389MB）、`data/agi_orchestrator_state.json.testbak`（9 月测试残件）与 `.tmp` 残留、状态守护 1s 采样把引擎写入误归因给测试、`_probe_*` 探针归档。
 10. **观察期结论（#79/#85 收口）**：本轮重启后 40+ 分钟内 AGI 周期 690→696 全 `status=ok`、零动单、持仓与 4 条 algo TP/SL 未变、`foreign_orders_skipped` 无外部单可跳（在途 0 笔）→ #84 的「不误撤」与 #83 的「不再丢告警」均已在实盘证实；#87 只待激活。
 
+## 二十四、观察期收口数据（15:20–15:27，#79/#85 完结）
+
+- **AGI**：`cycle=690…698 status=ok` 连续 9 个周期无 degraded（13:54 起累计 8 个降级周期的记录就此止住）；`cycle=698` 于 15:25:22 上报 `critical_alerts=1`，说明告警通道在诊断阶段恢复后确实在产出内容。
+- **零资金动作复核（15:26 再次独立确认）**：`stale_order_manager` boot 后仅 3 条日志（`__init__:183`、`start:782`、`_scan_loop:592`，行号即新代码指纹），全天 `place/cancel/abandoned/DISCONNECT-CANCEL` 关键词在 boot 后 **0 条**；交易所侧 15:26:17 实测在途挂单 0 笔、活跃持仓 1、`totalEq=114.1622`、基线后成交 0 笔（外部 0）、净已实现 0。权益桥 `unexplained_residual=-0.1547`，在既往 ±0.35 费用/资金费带内。
+- **`foreign_orders_skipped` 仍为 0 的诚实说明**：不是过滤逻辑没跑，而是在途 0 笔没有可跳对象——30s 扫描每轮都空转。**该分支的真实考验要等下一次有外部挂单在场，届时须复核日志出现 `[order-scope] 非本系统挂单不处置`。**
+- **#88 关闸数据（本日累计）**：全天 `trading gate CLOSED` 17 次 / `OPENED` 16 次（1 次尚未闭合），其中 boot（14:39:39）后 5 次；错误面 boot 后 58 行，主要为巡检 10s 超时三连（`patrol pull timed out` ×5、`patrol I/O timed out` ×5、`order_api_patrol_failed` 告警 ×5）、`Failed to sync positions:` ×4、`SYSTEM_HIGH_CPU 100%` ×2、`Account risk check error: TimeoutError:` ×2。代理 RTT 本次 445ms、时钟偏移 4561ms，直连仍 ConnectTimeout——单点劣化未消。
+- **#89 复现一次并改判归因**：15:15:18 `[AGI-Reflect] state persist failed (fail-closed): [WinError 5] …agi_orchestrator_state.json.tmp -> .json`。该时刻落在我本轮全量回归结束的窗口内（回归任务输出 mtime 15:15），故 #89 的成因应改写为**「测试进程与引擎争同一 JSON」的跨进程写冲突**，而非纯引擎内并发读者；修法不变（改名有界重试），但优先级论证更强：**回归时段本身就是风险时段**，与 #88 同源。
+- **收口判定**：本轮激活重启达成目标（#83/#84 实盘生效，两项均有独立证据），未引入资金动作；#87 已提交未激活、现网零影响，建议与下一次必要重启合并。观察期结束，监控任务 `b0s01qjz8` 撤除。
+

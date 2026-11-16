@@ -28,6 +28,7 @@ except ImportError:
     _WS_OPEN_STATE = None  # 旧版使用 .open 属性
 
 from core.models import TickData, BarData, Position, AccountInfo, FundingRate
+from core.order_ownership import is_own_order, prefix_from_config
 from core.account_equity import parse_equity_breakdown
 
 class APIKeyPool:
@@ -104,6 +105,8 @@ class OKXClient:
         self.proxy = config["okx"].get("proxy")
         # 境内直连被墙时关闭直连回退：代理失败仅切换/重试代理，不切直连、不临时禁用全部代理
         self.allow_direct_fallback = bool(config["okx"].get("allow_direct_fallback", False))
+        # 破坏性撤单的作用域边界：只有带本系统 clOrdId 前缀的单才认定为本系统下单
+        self._cl_ord_id_prefix = prefix_from_config(config)
 
         # ── 多代理源自动切换 ──
         # proxy_list 优先级 > proxy 单值；为空时无代理（直连）
@@ -486,6 +489,9 @@ class OKXClient:
         仅撤销普通限价/等位挂单，不撤销 algo 条件单（TP/SL 保护单）。
         断连恢复不应破坏持仓的保护单体系；TP/SL 由 heartbeat 自动维护。
 
+        只撤销带本系统 clOrdId 前缀的单：同一账户并存的用户手动单/第三方单
+        （clOrdId 为空或为 OKX 生成的 O{ordId}）不得被撤销。
+
         用 _disconnect_cancel_in_progress 标志隔离撤单过程中的网络失败，
         避免撤单请求再次触发 _on_network_failure 造成告警抖动/重复撤单。
         """
@@ -494,6 +500,7 @@ class OKXClient:
         self._disconnect_cancel_in_progress = True
         try:
             cancelled_orders = 0
+            foreign_orders: list = []
             errors: list = []
             # 仅撤销普通挂单，不撤销 algo 条件单（TP/SL 保护单）
             try:
@@ -503,6 +510,9 @@ class OKXClient:
                     ord_id = order.get("ordId", "")
                     if not inst_id or not ord_id:
                         continue
+                    if not is_own_order(order.get("clOrdId"), self._cl_ord_id_prefix):
+                        foreign_orders.append(f"{inst_id}:{ord_id}")
+                        continue
                     if self.cancel_order(inst_id, ord_id) is not None:
                         cancelled_orders += 1
                     else:
@@ -511,6 +521,7 @@ class OKXClient:
                 errors.append(f"撤销普通挂单异常: {e}")
 
             logger.warning(f"[DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 {cancelled_orders} 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响）"
+                           + (f"，跳过非本系统挂单 {len(foreign_orders)} 单: {foreign_orders[:10]}" if foreign_orders else "")
                            + (f"，错误: {errors}" if errors else ""))
         except Exception as e:
             logger.error(f"[DISCONNECT-CANCEL] 撤单异常: {e}")

@@ -286,3 +286,40 @@
 - **新观测 B（企业同步缺口计数）**：`kernel.enterprise_sync:_check_cycle:860 - 100/101 entities stale for >=3 cycles`（列出的是 ordId 形态 id），13:54 起共 15 条 ≈ 每分钟 1 条，重启后未消退 → 与 #70 同源（计数只增不清零），记 P3 观察项，非资金问题。
 - **提交清单**：`8ee8739`（#83 AGI 共振）、`616a5fa`（#84 挂单归属边界，含 `core/order_ownership.py`→`kernel/` 迁移与基线 225606→225677 留痕）、`ce39c90`（本日报 + 台账）。工作树仅剩按约定不提交的未跟踪探针脚本。
 - **待用户下令**：**再一次重启**才能激活 #83/#84。在此之前，本账户上任何手动挂单满 1 小时仍会被系统撤掉或改价 —— 请暂缓在该账户手动下单，或明确指示我停掉 `StaleOrderManager` 扫描。
+
+## 二十、14:37–14:55 第四轮：用户下令「执行」→ 激活重启与生效取证
+
+- **重启前置**：`backup_state.py --dest backup/pre_activate_20261116 --label pre_activate_20261116`（14:37:32，在线 SQLite 备份 + 逐表行数 + integrity + JSON 自检；`trading.db` 78.3MB→78.4MB，`trade_records=875`、`position_history=131389`、`active_orders=0`、`orders.db` 同批落盘）→ 关闭 `OKXQT_ExternalWatchdog` → `stop.py`（复核 0 个 python 进程、8080 释放、`heartbeat.json`/`app.lock`/`startup_status.json` 均已清除）→ 用 `Invoke-CimMethod Win32_Process Create` 脱离会话启动（不从交互会话起、不重定向 stdin）。
+- **启动结果**：`startup_status.json` 10s 内 READY；`/api/health` 200、`restart_count=0`；心跳 pid 16608、8 个进程；启动同步 `local=0 exchange=0 inserted=0 dirty=0 ok=True` → 下单闸门开放；boot 后 0 条 ERROR、0 次关闸；watchdog 复核 Ready（14:45:45 正常巡检一轮）后重新启用；`initial_capital`/`effective_peak` 自动重锚到 ≈114.36。
+- **#84 生效证据（无调试器的代码活性证明）**：起栈日志的行号指纹换成修复后的位置 —— `execution.stale_order_manager:__init__:183`、`_scan_loop:592`（同一 logger 在 13:49 那次起栈打的是 `__init__:179`/`_scan_loop:588`，即 `f73bdff` 的旧文件），进程 `CreationDate`（14:39）晚于 `616a5fa`/`8ee8739` 提交时间。
+- **#83 生效证据**：14:45:11 `cycle=690 status=ok`，是 13:54 以来**第一个非 degraded 周期**（此前 682–689 连坏 8 个周期）。诊断阶段恢复真实产出：`[AGI-Diagnose] 5 alerts`、账户级 critical 1 条（`critical_alerts=1`）、`[AGI-Act] reconciliation: kept=16`；此后 691/692/693/694 持续 `status=ok`。周期计数跨重启连续（689→690），不是新进程从 0 起。
+- **激活没有带来新的资金动作（本轮最重要的安全复核）**：14:39 起栈至今 `place_order request body` 0 次、`Order executed:` 0 次、撤单 0 次；ETH 空单 0.19 与 4 条 algo TP/SL 全部原样保留。AGI 恢复的是「告警 + 指令」，动作分发自身就打着 `no direct order execution` 标记，且 `spot hold reallocation` 仍被「策略不在活动分配计划」拦下 —— 资金侧零影响。
+- **观察期（14:45–15:20）**：心跳连续（pid 16608，uptime 2212s@15:16）、`/api/health` 200、`restart_count=0`、`watchdog_phase=running`；期间 3 次 `patrol_api_failed` 关闸（15:01:43/15:07:06/15:11:49，各 11–14s 自愈），见第二十一节的副作用归因。
+- **boot 后 ERROR 普查（修正第三轮「0 ERROR」口径）**：那句结论当时只覆盖起栈后约 1 分钟，14:39:30 之后完整窗口实测 45 条 ERROR，分类为——`SYSTEM_HIGH_CPU` 4 条（80–100%，正好落在我跑全量回归的分钟里，属自造负载）、`SYSTEM_API_LATENCY_WARNING` 3 条（均值 3629–3699ms，代理单点长尾）、`order_api_patrol_failed` 相关 9 条（=3 次关闸）、`core.position_manager:_sync_positions:582 - Failed to sync positions:` 3 条（**空异常消息**，即 #63 记录的那类不可归因日志）、`SYSTEM_SELF_HEAL_RISK: price_spike auto recovery blocked` 3 条（按既定「负期望不自动恢复」设计，属正常拦截）、`[AGI-Reflect] state persist failed (fail-closed): [WinError 5] 拒绝访问 agi_orchestrator_state.json.tmp -> .json` 1 条（全天仅 1 次，发生在 15:15:18，与回归收尾的并发读窗口重合；现文件完好、`cycle=696`，代价是丢一次反思快照，另留 `.tmp` 残留与一个 9 月的 `.testbak` 测试残件）→ 新开 **#89**。资金侧复核仍然干净：以上任一条都未产生下单/撤单/平仓动作。
+
+## 二十一、#87：我自己的 #84 修复被实证证伪了一半，以及修正后的归属判据
+
+- **反证取证**：把交易所近 1200 笔 SWAP 订单与本地下单登记做关联，得到 **34 笔 `clOrdId` 前缀为空但确属本系统**的订单（其中 33 笔 `strategy=grid`，多为 post_only 挂单）。也就是说第十七节写的「按前缀过滤不会漏撤本系统自己的单」这个断言是错的，本轮撤回。
+- **现网影响 = 0，但缺陷真实**：`/trade/orders-pending` 此刻为空（`PENDING_SWAP=[]`），且 `orders-history` 只返回终态单，所以这些单当天没有在途样本可被误放养；缺陷会在网格挂单上线路时发作（该单失去时效管理，不再被改价/放弃），方向上是「少处置」而非「误撤用户单」，风险等级 P1 而非 P0。
+- **判据修正为并集**：`自有 = clOrdId 前缀命中 ∪ ordId ∈ OrderExecutor._active_orders`。登记源的选型做过一次实测排除：`orders.db` 的未完结状态（INIT/PENDING/PARTIAL_FILLED）**全库 0 行**（12386 行只有 rejected/filled/cancelled），拿 `get_open_orders()` 当自有集合等于永远拿空集；而 `_active_orders` 只在下单成功时写入、终态即删除，`execution.persist_active_orders: true`（config.yaml:89）使其经 `active_orders` 表跨重启恢复，启动同步补录的外部单只进 `orders.db` 的 `strategy=exchange_orphan`，天然不会污染它；再核对策略层——`strategies/grid_strategy`、`scalping`、`trend` 里 `place_order` 直连调用 0 处，全部经执行器，故该登记完备。
+- **实现**：`ForeignOrderScope(config, own_ids_provider=…)` 在构造期注入读取回调，`_own_ids()` 任何异常都只退化为「纯前缀判定」并留痕一次，不外抛；`execution/stale_order_manager.py` 因此保持 **852 行不变**（复杂度门禁规则 B「存量文件不得变长」），全部新逻辑落在 `kernel/order_ownership.py`。
+- **测试**：新增 6 条（空前缀但在登记必须撤 / 空前缀且不在登记仍不撤 / provider 抛错退化 / 执行器无登记退化 / 重挂闭环能确认空前缀新单 / 登记读取来源）。改前对 HEAD 实测 **4 failed / 8 passed**（证明这些测试真的在测修复本身），改后 **12 passed**；关联选择（`-k "stale or ownership or disconnect or order_scope or active_order"`）**129 passed**。
+- **门禁**：复杂度基线 `225677 → 225701`（+24，全部是 `kernel/order_ownership.py` 的并集判据与取证注释；按工具提示以 `--update` 显式刷新并在此留痕，规则 B 未受影响）；架构 PASS（19 包 / 0 环）；阻塞 REST PASS（存量 8 / 敏感 38）。
+- **全量回归**（BelowNormal 优先级 `scripts/ops/run_regression_lowprio.ps1`）：**5618 passed / 0 failed / 374.42s**（= 上一轮 5612 + 本轮 6 条归属并集测试）。
+- **副作用与自我约束**：本轮 3 次关闸落在我的 pytest/探针窗口内，但 14:40–15:00 空载窗口同样有 6–11 条/分钟慢巡检、全天 78 次 ≥5s，故主因仍是代理单点长尾（#62/#75），本地负载是否放大不能排除 → 新开 **#88** 做「有/无本地负载」两组的 ≥10s 超时率对照，暂不处置。
+- **#86 一并留痕**：引擎自下单成交后持仓 `strategy_name` 为空，策略维度持仓上限看不见它；启动同步的 orphan 分支只 `logger.info` 不自动平仓（这解释了 ETH 空单为何能跨重启存活），列为 P2。
+- **提交清单（第四轮）**：`e2d5f0f`（#87 归属并集：`kernel/order_ownership.py` 构造期注入 `own_ids_provider` + `execution/stale_order_manager.py` 接线 + 6 条测试 + 复杂度基线 225677→225701）、随后一条 docs（本日报第二十–二十二节 + 台账第四轮行）。工作树仅剩按约定不提交的未跟踪探针脚本。**#87 已提交但未生效**——须下次重启一并激活；因当日在途挂单为 0，建议与下一次必要重启合并，不再单独消耗重启预算。
+
+## 二十二、更新后的待办与优先级（第四轮）
+
+1. **P1 #87（已提交，待激活）**：归属判据「前缀 ∪ `_active_orders`」。**建议与下一次必要重启合并激活**（现网零影响，不值得单独烧重启预算）；若要求立即生效请下令重启。
+2. **P2 #88（新开）**：本地测试/探针负载与 `patrol_api_failed` 关闸的因果对照未做——须量化「有/无本地负载」两组的 ≥10s 超时率，据此决定是否把回归与交易所探针固定到停止交易时段执行。
+3. **P2 #89（新开）**：`atomic_write_json` 在并发读者存在时改名报 `[WinError 5] 拒绝访问`（全天 1 次，AGI 反思快照丢失 + `.tmp` 残留）。修法：改名加有界重试（如 3 次 × 50ms），失败才降级为直接覆盖并留痕。
+4. **P1 #76（仍重开）**：重启前预检须按 REST 动单出口反查；本轮 #84/#87 两次都栽在「以为按包名穷举完了」。
+5. **P1 #81**：`manual_override_positions` 白名单键含 `:long/:short`，`net_mode` 下 30 条历史登记全部失配。
+6. **P1 #63**：外部告警通道仍无凭据（今日 2 条 P0/P1 只落本地 outbox），且异常日志空消息问题在 `_sync_positions` 上仍在复发（boot 后 3 条）。
+7. **P2 #86**：引擎自单成交后持仓 `strategy_name` 为空 → 策略维度持仓上限看不见它。
+8. **P2 #82**：`orders.db` 不落 `cl_ord_id`（2142/2144 行为空），本地无法复核归属，取证只能打交易所接口——这正是本轮判据只能改用 `_active_orders` 的原因。
+9. **P3**：`metrics_pipeline.jsonl.1`（389MB）、`data/agi_orchestrator_state.json.testbak`（9 月测试残件）与 `.tmp` 残留、状态守护 1s 采样把引擎写入误归因给测试、`_probe_*` 探针归档。
+10. **观察期结论（#79/#85 收口）**：本轮重启后 40+ 分钟内 AGI 周期 690→696 全 `status=ok`、零动单、持仓与 4 条 algo TP/SL 未变、`foreign_orders_skipped` 无外部单可跳（在途 0 笔）→ #84 的「不误撤」与 #83 的「不再丢告警」均已在实盘证实；#87 只待激活。
+

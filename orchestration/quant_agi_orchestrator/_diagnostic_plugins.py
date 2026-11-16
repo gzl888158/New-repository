@@ -1341,16 +1341,12 @@ def diagnose_strategy_resonance_guards(host, perception, equity, contrib, alerts
     """多守卫共振：同一策略多维度同时衰退 → 升级收敛（必须在所有守卫之后执行）。"""
     from ._orchestrator import _DECAY_ALERT_TYPES
 
-    for name, c in _coerce_dict(contrib.get("strategies")).items():
-        trades = safe_int(c.get("total_trades"), 0)
-        total_pnl = safe_float(c.get("total_pnl"), 0.0)
-        trend = c.get("trend")
-        grade = c.get("health_grade")
-        lifecycle = c.get("lifecycle")
+    if not host._resonance_enabled:
+        return
     # 多守卫共振：同一策略本周期触发 ≥ resonance_threshold 个趋势守卫 → 升级收敛。
     # 扫描本周期为该策略生成的趋势型衰退告警（health/win_rate/sharpe/profit_factor/
     # max_drawdown），多维度同时衰退比单维度严重得多，需要更大力度的降杠杆。
-    if host._resonance_enabled:
+    for name in _coerce_dict(contrib.get("strategies")):
         decay_types = {
             a.get("type") for a in alerts
             if a.get("strategy") == name and a.get("type") in _DECAY_ALERT_TYPES

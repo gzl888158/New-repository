@@ -5370,6 +5370,42 @@ def test_resonance_disabled():
     assert not [a for a in alerts if a["type"] == "multi_guard_resonance"]
 
 
+def test_resonance_survives_empty_contribution():
+    # 空 contribution（重启后首个周期 / 零成交日）+ 已有任意账户级告警：
+    # 共振块此前位于 for 之外却引用循环变量 name，空 dict 下 name 从未绑定；
+    # 而集合推导只在 alerts 非空时才求值 if 条件——这正是实盘形态（账户级
+    # low_capital_utilization 必然存在）→ UnboundLocalError → _diagnose 整体抛出
+    # → run_cycle 丢弃本周期全部告警（2026-11-16 13:54:57 cycle=682 status=degraded）。
+    from orchestration.quant_agi_orchestrator._diagnostic_plugins import (
+        diagnose_strategy_resonance_guards,
+    )
+
+    host = SimpleNamespace(_resonance_enabled=True, _resonance_threshold=2)
+    alerts = [{"level": "warning", "type": "low_capital_utilization"}]
+    diagnose_strategy_resonance_guards(host, {}, 100.0, {"strategies": {}}, alerts)
+    assert not [a for a in alerts if a["type"] == "multi_guard_resonance"]
+
+
+def test_resonance_scans_every_strategy():
+    # 共振是逐策略判定：两个策略同时多维衰退，须各出一条共振告警。
+    # 共振块此前位于 for 之外，只有迭代顺序最后一个策略被检查。
+    from orchestration.quant_agi_orchestrator._diagnostic_plugins import (
+        diagnose_strategy_resonance_guards,
+    )
+
+    host = SimpleNamespace(_resonance_enabled=True, _resonance_threshold=2)
+    contrib = {"strategies": {"grid": {"total_trades": 20}, "trend": {"total_trades": 20}}}
+    alerts = [
+        {"type": "health_deteriorating", "strategy": "grid"},
+        {"type": "sharpe_deteriorating", "strategy": "grid"},
+        {"type": "health_deteriorating", "strategy": "trend"},
+        {"type": "sharpe_deteriorating", "strategy": "trend"},
+    ]
+    diagnose_strategy_resonance_guards(host, {}, 100.0, contrib, alerts)
+    resonated = {a["strategy"] for a in alerts if a["type"] == "multi_guard_resonance"}
+    assert resonated == {"grid", "trend"}
+
+
 def test_resonance_actions_generate():
     orch = _resonance_orch()
     alerts = [{"type": "multi_guard_resonance", "strategy": "grid", "message": "多维度共振衰退"}]

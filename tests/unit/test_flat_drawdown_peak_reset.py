@@ -46,6 +46,10 @@ def _pm(positions=None, enabled=True, confirm_cycles=3, peak=PEAK):
     pm._flat_peak_reset_confirm_cycles = confirm_cycles
     pm._drawdown_flat_streak = 0
     pm._emergency_reduce = False
+    pm._alert_manager = None
+    pm._account_risk_alert_at = 3
+    pm._account_risk_fail_streak = 0
+    pm._account_risk_fail_alerted = False
     pm._risk_events = []
     pm._max_risk_events = 100
     pm._risk_event_callbacks = []

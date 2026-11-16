@@ -390,6 +390,9 @@ class ConfigBuilderMixin:
 
         # 风控前置：注入 order_executor 到 global_risk（平仓/减仓信号走五层风控校验）
         self.global_risk.set_order_executor(self.order_executor)
+        # 预置手动开单白名单：global_risk 有独立 _monitor_loop，若等 position_risk_monitor
+        # 首轮（5s）才同步，启动窗口内它仍可能对用户手动仓下 reduceOnly 单。
+        self._sync_manual_override_to_risk_gate()
         # 注入 order_executor 到 correlation_risk（相关性减仓也走五层风控）
         self.correlation_risk.order_executor = self.order_executor
         self.correlation_risk.set_alert_manager(self.alert_manager)

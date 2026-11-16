@@ -5,6 +5,7 @@ from typing import Dict, Any, Optional
 from loguru import logger
 
 from utils.helpers import safe_float
+from kernel.manual_override_scope import is_protected_symbol
 
 
 class AccountManager:
@@ -341,6 +342,8 @@ class AccountManager:
         while self._current_total_leverage > target_leverage and position_list:
             item = position_list.pop(0)
             position = item["position"]
+            if is_protected_symbol(position.symbol, "账户总杠杆超限减仓"):
+                continue  # 手动开单仓不碰；杠杆只能靠本系统自己的仓压下来
 
             side = "sell" if position.side == "long" else "buy"
             reduce_quantity = abs(float(position.quantity)) * 0.3

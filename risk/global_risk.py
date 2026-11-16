@@ -7,6 +7,7 @@ from typing import Dict, Any, List
 from loguru import logger
 
 from kernel.models import Position, Signal
+from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
 
 
 class GlobalRiskControl:
@@ -105,6 +106,18 @@ class GlobalRiskControl:
         """
         self._breaker_linker = breaker_linker
         logger.info("CircuitBreakerLinker injected into GlobalRiskControl for unified breaker write path")
+
+    def set_manual_override_symbols(self, symbols) -> None:
+        """同步手动开单白名单（scheduler 每轮风控循环从 order_executor 推送）。"""
+        set_protected_symbols(symbols)
+
+    def _is_manual_override(self, symbol: str) -> bool:
+        """手动开单白名单持仓：全局风控完全绕行（见 `kernel/manual_override_scope`）。
+
+        豁免加在 `_close_position`/`_reduce_position` 这两条下单原语上（唯一收口），
+        而不是加在各调用分支——新增调用点不可能"忘记"检查。
+        """
+        return is_protected_symbol(symbol, "全局风控减仓/平仓")
 
     async def start(self):
         # 幂等启动：避免重复调用创建多套监控循环
@@ -877,6 +890,8 @@ class GlobalRiskControl:
         close_qty = abs(float(position.quantity)) * ratio
         if close_qty <= 0:
             return
+        if self._is_manual_override(position.symbol):
+            return
 
         # 风控前置：优先走 order_executor（平仓模式，跳过L1保证金但保留L4/L5）
         if self._order_executor is not None:
@@ -935,6 +950,8 @@ class GlobalRiskControl:
 
     async def _reduce_position(self, position: Position, ratio: float):
         """风控前置：减仓优先走 order_executor（经五层风控校验），回退到直接下单"""
+        if self._is_manual_override(position.symbol):
+            return
         side = "sell" if position.side == "long" else "buy"
         reduce_quantity = abs(float(position.quantity)) * ratio
 

@@ -9,6 +9,8 @@ from datetime import datetime
 from typing import Any, Dict
 from loguru import logger
 
+from kernel.manual_override_scope import is_protected_symbol
+
 
 class AdaptiveOrphanPositionMixin:
 
@@ -244,6 +246,8 @@ class AdaptiveOrphanPositionMixin:
 
     async def _submit_orphan_stop_order(self, pos, side, pct, stop_client_id):
         """计算触发价并提交保护性止损条件单（恒在有效侧，不立即触发）。"""
+        if is_protected_symbol(pos.symbol, "孤儿持仓保护性止损"):
+            return  # 手动开单仓：不替它挂条件单（触发即交易所替用户平仓）
         ticker = await self.okx_client.get_ticker_async(pos.symbol)
         last = float(ticker.get("last") or 0) if ticker else 0.0
         if last <= 0:
@@ -499,6 +503,8 @@ class AdaptiveOrphanPositionMixin:
         position_key, lifecycle_key,
     ):
         """提交 reduce-only 市价平仓并登记跟踪；失败仅告警不放行。"""
+        if is_protected_symbol(current_position.symbol, "孤儿持仓止损触发后兜底平仓"):
+            return
         market_side = "sell" if side == "long" else "buy"
         try:
             result = await asyncio.to_thread(

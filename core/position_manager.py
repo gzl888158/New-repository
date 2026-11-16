@@ -45,6 +45,7 @@ from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
 
 from core.account_equity import parse_equity_breakdown
+from kernel.manual_override_scope import is_protected_symbol
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -217,6 +218,13 @@ class PositionManager:
         # 超时保护
         self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0)
         self._file_io_timeout = 5.0
+        # P1 #63: 账户权益读不到 = 回撤/保证金判定失明，连续 N 次才告警一次（避免瞬时抖动刷屏）
+        try:
+            self._account_risk_alert_at = max(1, int(pm_cfg.get("account_risk_fail_alert_after", 3)))
+        except (TypeError, ValueError):
+            self._account_risk_alert_at = 3
+        self._account_risk_fail_streak = 0
+        self._account_risk_fail_alerted = False
 
         # ── 持仓缓存 ──
         self._positions: Dict[str, PositionSnapshot] = {}  # symbol:side -> snapshot
@@ -427,6 +435,12 @@ class PositionManager:
                 f"{self._sync_fail_streak} consecutive failures; "
                 "new entries must be blocked"
             )
+            # 只写日志的 CRITICAL 与 #63 是同一种失明：开仓闸门已关闭，人却不知道
+            self._fire_alert(
+                "position_sync_degraded",
+                f"持仓同步连续 {self._sync_fail_streak} 次失败，开仓闸门已关闭（最近错误：{error}）",
+                "CRITICAL", {"fail_streak": self._sync_fail_streak, "error": error},
+            )
         else:
             logger.warning(
                 f"Position sync failure streak {self._sync_fail_streak}/"
@@ -579,9 +593,10 @@ class PositionManager:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to sync positions: {e}")
-            self._record_sync_event("position_rest", success=False, error=str(e))
-            self._record_sync_failure(str(e))
+            error = f"{type(e).__name__}: {e}"  # str(TimeoutError()) 是空串，#63 同类归因缺口
+            logger.error(f"Failed to sync positions: {error}")
+            self._record_sync_event("position_rest", success=False, error=error)
+            self._record_sync_failure(error)
             return False
 
     def _positions_changed(self, old: PositionSnapshot, new: PositionSnapshot) -> bool:
@@ -714,6 +729,8 @@ class PositionManager:
                 timeout=self._exchange_api_timeout
             )
             if not account_info:
+                # 失败返回 None 与「账户真的空了」同形，静默 return 会让权益停在旧值上无人知晓
+                self._note_account_risk_failure("empty_response")
                 return
 
             # 单币种 USDT 账户：account/balance 顶层 mgnRatio/availBal/totalMgn/upl
@@ -737,6 +754,7 @@ class PositionManager:
                 margin_utilization=used_margin / max(total_eq, 0.01),
                 timestamp=time.time(),
             )
+            self._note_account_risk_success()
 
             # 更新峰值权益
             if total_eq > self._peak_equity:
@@ -819,6 +837,52 @@ class PositionManager:
 
         except Exception as e:
             logger.error(f"Account risk check error: {type(e).__name__}: {e}")
+            self._note_account_risk_failure(type(e).__name__)
+
+    def _note_account_risk_failure(self, kind: str) -> None:
+        """账户权益读取失败计数：连续 N 次才告警一次，且只告一次。
+
+        单次 asyncio.TimeoutError 的 str() 是空串，日志只剩 `Account risk check error: TimeoutError:`；
+        2026-11-16 全天 41 次超时全靠人工翻日志才发现。权益读不到意味着回撤与保证金判定全部失明
+        （快照停在旧值上，风险等级看起来「正常」），必须自己冒泡成告警。
+        """
+        self._account_risk_fail_streak += 1
+        if self._account_risk_fail_streak < self._account_risk_alert_at or self._account_risk_fail_alerted:
+            return
+        self._account_risk_fail_alerted = True
+        last_ok = getattr(self._account_risk, "timestamp", 0.0) or 0.0
+        stale = (f"，账户快照停留在 {time.strftime('%H:%M:%S', time.localtime(last_ok))}"
+                 if last_ok > 0 else "，账户快照从未取到过")
+        msg = (f"账户权益连续 {self._account_risk_fail_streak} 次读取失败（最近={kind}，"
+               f"timeout={self._exchange_api_timeout}s）——回撤/保证金风险判定已失明{stale}")
+        logger.error(msg)
+        self._notify_risk_event(RiskEvent(
+            event_type="account_risk_blind", severity=RiskLevel.CRITICAL, message=msg,
+            value=float(self._account_risk_fail_streak), threshold=float(self._account_risk_alert_at),
+        ))
+        self._fire_alert("account_risk_blind", msg, "CRITICAL",
+                         {"fail_streak": self._account_risk_fail_streak, "last_error": kind})
+
+    def _note_account_risk_success(self) -> None:
+        if self._account_risk_fail_streak >= self._account_risk_alert_at:
+            logger.info(f"账户权益读取已恢复（此前连续失败 {self._account_risk_fail_streak} 次）")
+            self._fire_alert("account_risk_blind_recovered",
+                             f"账户权益读取恢复（此前连续失败 {self._account_risk_fail_streak} 次）",
+                             "INFO", {"fail_streak": self._account_risk_fail_streak})
+        self._account_risk_fail_streak = 0
+        self._account_risk_fail_alerted = False
+
+    def _fire_alert(self, alert_type: str, message: str, severity: str, metadata: dict) -> None:
+        """非阻塞外发告警：本方法在风险循环里被调用，不能等网络。"""
+        if not self._alert_manager:
+            return
+        try:
+            asyncio.create_task(self._alert_manager.send_alert(
+                alert_type=alert_type, message=message, severity=severity,
+                symbol="SYSTEM", metadata=metadata,
+            ))
+        except Exception as e:
+            logger.debug(f"{alert_type} alert dispatch failed: {e}")
 
     async def _check_position_risks(self):
         """检查单个持仓风险"""
@@ -941,8 +1005,10 @@ class PositionManager:
         )
 
         # 按亏损程度排序持仓（亏损最大的在前）；管辖权隔离(复盘): grid 仓由网格自身 SL/TP 管理, 不参与回撤逐档砍仓(24h XRP 被逐档砍光之源)
+        # 手动开单白名单同样剔除：本循环按 symbol 遍历全部交易所持仓，无归属判定就会砍到用户的仓
         sorted_positions = sorted(
-            [(k, p) for k, p in self._positions.items() if p.strategy_name != "grid"],
+            [(k, p) for k, p in self._positions.items()
+             if p.strategy_name != "grid" and not is_protected_symbol(p.symbol, "回撤逐档减仓")],
             key=lambda x: x[1].unrealized_pnl,
         )
 

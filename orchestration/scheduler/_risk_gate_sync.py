@@ -5,6 +5,8 @@ from datetime import datetime
 from typing import Dict, Optional
 from loguru import logger
 
+from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
+
 
 class RiskGateSyncMixin:
         """Risk gate account/position synchronization, manual override, blacklist position close, exchange position checks."""
@@ -25,11 +27,22 @@ class RiskGateSyncMixin:
                 return set()
 
         def _sync_manual_override_to_risk_gate(self) -> None:
-            """把手动开单白名单同步到 RiskGate L3，避免手动持仓被自动减仓/平仓。"""
+            """把手动开单白名单写进进程级豁免表，并同步给 RiskGate L3 / GlobalRiskControl。
+
+            豁免表（`kernel/manual_override_scope`）是所有自动持仓处置共用的归属判据：
+            孤儿止损循环、账户杠杆减仓、回撤逐档减仓、条件单心跳补挂、自适应孤儿保护单、
+            相关性减仓、黑天鹅全平、全局风控。历史上这些循环各自 `get_positions()` 遍历
+            全部持仓且不查归属，2026-11-16 实盘曾把用户手动 AZTEC 多单从 527 张吃到 503 张。
+            """
             try:
                 symbols = self._manual_override_symbols()
-                if hasattr(self.risk_gate, "set_manual_override_symbols"):
-                    self.risk_gate.set_manual_override_symbols(symbols)
+                set_protected_symbols(symbols)
+                risk_gate = getattr(self, "risk_gate", None)
+                if risk_gate is not None and hasattr(risk_gate, "set_manual_override_symbols"):
+                    risk_gate.set_manual_override_symbols(symbols)
+                global_risk = getattr(self, "global_risk", None)
+                if global_risk is not None and hasattr(global_risk, "set_manual_override_symbols"):
+                    global_risk.set_manual_override_symbols(symbols)
             except Exception as e:
                 logger.debug(f"Failed to sync manual_override symbols to risk gate: {e}")
 
@@ -157,6 +170,10 @@ class RiskGateSyncMixin:
             黑名单币种不应持有任何仓位：智能体将其拉黑后，现存仓位应被强制平仓，
             否则会持续锁死保证金并可能扩大亏损（如 AVAX/POL 已拉黑但仍有浮亏持仓）。
             在持仓风控循环中每 5 秒调用，带 60 秒冷却避免平仓失败后重复下单。
+
+            归属边界：黑名单只约束本系统自己开的仓。手动开单白名单币种直接跳过——
+            智能体周期性拉黑的正是"近期亏损的币种"，与用户手动持仓高度重叠，5s 一轮
+            的循环没有归属判定就会把用户的仓市价平掉（#96 同族越权）。
             """
             try:
                 if not hasattr(self, 'intelligent_agent') or not self.intelligent_agent:
@@ -188,6 +205,8 @@ class RiskGateSyncMixin:
                         continue
 
                     symbol = position.symbol
+                    if is_protected_symbol(symbol, "黑名单强制平仓"):
+                        continue  # 手动开单仓不替用户平：黑名单只约束本系统自己开的仓
                     pos_side = position.side  # "long" / "short"
 
                     # P0: 复合维度黑名单匹配

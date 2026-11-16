@@ -332,3 +332,107 @@
 - **#89 复现一次并改判归因**：15:15:18 `[AGI-Reflect] state persist failed (fail-closed): [WinError 5] …agi_orchestrator_state.json.tmp -> .json`。该时刻落在我本轮全量回归结束的窗口内（回归任务输出 mtime 15:15），故 #89 的成因应改写为**「测试进程与引擎争同一 JSON」的跨进程写冲突**，而非纯引擎内并发读者；修法不变（改名有界重试），但优先级论证更强：**回归时段本身就是风险时段**，与 #88 同源。
 - **收口判定**：本轮激活重启达成目标（#83/#84 实盘生效，两项均有独立证据），未引入资金动作；#87 已提交未激活、现网零影响，建议与下一次必要重启合并。观察期结束，监控任务 `b0s01qjz8` 撤除。
 
+## 二十五、第五轮：按待办优先级执行（16:00–18:30，未重启）
+
+- **本轮范围**：用户指令「按照代办优先级执行」→ 依次收 #76（重启前预检口径）、#81（posMode 键失配）、#63（账户风险空消息）、#89（原子写 WinError 5）、#82（cl_ord_id 不落库）、#86（strategy_name 空）、#88（本地负载与关闸因果）。执行中先撞出两起 **P0 越权**：#96（`global_risk` 把用户手动 AZTEC 多单逐档 reduceOnly 从 527 吃到 503）与 #98（黑名单强制平仓同族越权），以及 #95 的停摆根因（`start.py` 假存活挡住 6 次自愈）——按「资金安全 > 稳定性 > 收益」把它们插到队首。
+- **本轮定位**：只读取证 + 代码修复 + 门禁 + 全量回归 + 提交。**未重启、未下任何单、未撤改任何单**。全部修复处于「已提交、未激活」状态，等用户下令重启才生效。
+
+## 二十六、P0 #96/#98：自动持仓处置吃掉手动仓——泄漏归因、损伤量化、一处判据十条链路
+
+- **损伤量化（交易所侧权威数）**：AZTEC-USDT-SWAP 多单 17:16:34 被 reduceOnly 平掉 **24 张**（527→503），该笔 `realizedPnl=-0.3634345` USDT（毛 pnl −0.246，含费用）。这是**系统替用户做的决定**，不是市场结果，故按 P0 单独告警而非压进日报。
+- **根因不是「漏了一个分支」，是判据分散**：归属判据原先只存在于撤/改单侧（#84/#87/#90–#95 都是订单维度）。持仓处置侧的十条自动链路各自 `get_positions()` 遍历**全部**持仓、只按浮亏/杠杆/回撤阈值决策，从不问「这仓是谁开的」：
+  1. `risk/global_risk.py` 亏损减仓 / 全平 / 爆仓价处置（30s）——**本次泄漏点**
+  2. `risk/_adaptive_orphan_positions.py` 自适应孤儿保护单（60s）
+  3. `orchestration/scheduler/_risk_gate_sync.py` 黑名单强制平仓（5s）——**#98**
+  4. `core/position_manager.py` 回撤逐档减仓（15s）
+  5. `core/account_manager.py` 账户杠杆减仓（30s）
+  6. `execution/order_executor/_signal_handling.py` 孤儿止损/止盈（5s）
+  7. `core/conditional_order_manager.py` 条件单心跳补挂（45s）
+  8. `risk/correlation_risk.py` 相关性减仓（180s）
+  9. `risk/black_swan_protection.py` 黑天鹅全平
+  10. `orchestration/scheduler/_monitoring.py` 持仓风控循环内的算法单同步
+- **修法选型**：不在十个分支各加一次 `get_manual_override_symbols()`（那是 10 份会漂移的口径，且 9 个独立定时器拿不到同一份快照），而是新建进程级共享豁免表 `kernel/manual_override_scope.py`：
+  - `set_protected_symbols(symbols)` 全量替换（空集＝清空，类型异常拒绝）、`protected_symbols()` 返回副本、`is_protected_symbol(symbol, context)` 命中即跳过并打 CRITICAL 日志（**每 300s 每币种限流**，否则 5s 循环会把日志刷成噪声）。
+  - 豁免粒度**刻意做成 symbol 级**而不是 symbol+side+qty：数量对不上（如 527→503）时键级豁免会静默失效，宁可多豁免一个币种、也不放过一次误平。
+  - 同步点放在 `RiskGateSyncMixin._sync_manual_override_to_risk_gate()`（写进程表 + `getattr` 推给 risk_gate/global_risk 的旧 setter，保持向后兼容），并在 `_config_builder` 依赖装配阶段**预置一次**——否则 global_risk 的独立 `_monitor_loop` 在 position_risk_monitor 首轮（5s）之前仍可能对用户仓下单，17:16 那次就发生在启动窗口。
+- **#98 特别说明**：黑名单链路危险度高于 global_risk。智能体周期性拉黑的正是「近期亏损的币种」，与用户手动持仓高度重叠，且循环周期只有 5s、动作为**市价全平**（`close_position=True`，不是 reduceOnly 分批）。没有归属判定等于「用户亏了就替他清仓」。
+- **测试**：`tests/unit/test_manual_override_scope_wiring.py` 12 条（每条断言「该循环只动 OTHER，绝不产出对 SYMBOL 的订单」）+ `test_global_risk_manual_override_guard.py` 5 条 → **17 passed**。
+
+## 二十七、反证：把守卫摘掉再跑一遍（防止写出永真断言）
+
+- 沿用 #87 的教训（第一版 repro 因空集合推导式短路**误判为绿**）。本轮不改 git 工作树，而是用 `scripts/ops/_probe_guard_counterfactual.py` 把 `is_protected_symbol` 在 8 个消费方模块里 monkeypatch 成恒 `False`，再直接调用测试函数本体：
+  - 结果 **red=12 / green=3 / total=15**——12 条断言在无守卫时确实变红，证明它们真的在拦一笔订单；3 条绿色是语义上本就与豁免无关的辅助断言（键语义、清空行为等），已逐条核对。
+  - 首版曾出现「相关性减仓断言无守卫仍绿」的弱测试：`corr_matrix` 取键写成非排序元组导致永远查不中，减仓集合恒空。改为 `tuple(sorted([symA, symB]))` 并把断言收紧成 `symbols == [OTHER]` 后，探针才转红。这类「测试红了才是好测试」的判据必须靠摘守卫获得，不能靠阅读代码自信。
+
+## 二十八、P0 #95：`start.py` 假存活挡住 6 次自愈（17:15 起 85 分钟停摆根因）
+
+- **现象**：交易引擎 17:15 前后退出，栈外看门狗每 2 分钟尝试拉起 `start.py`，共 6 次全部**秒退**，无任何交易活动，账户权益只随行情波动。
+- **根因**：`get_project_processes()` 按「命令行含项目路径」匹配 python 进程，于是把 pytest、`_probe_*` 探针、回填脚本全算成「系统已在运行」，进入交互分支 `input("请选择 [1/2/3/0]")`。watchdog 用 `stdout/stderr=DEVNULL` 起栈，`input()` 立刻 `EOFError` → `choice="0"` → `sys.exit(0)`。**只要我在这个会话里跑过任何一条脚本，自愈就被我自己挡住了。**
+- **修法**：抽出纯函数 `live_stack_pids(running_pids, engine_pid, dashboard_alive)`——存活只认真栈信号（`main.py` 进程 ∪ 8080 端口），两者皆无时把 `running_pids` 判为测试/运维脚本并**继续正常启动**，不再进交互分支。配套 `tests/unit/test_start_liveness_gate.py` 4 条，含「pytest 进程在场 + 引擎与 Dashboard 均无」这条今日实际发生的组合。
+- **纪律外化**：本轮起，会话内任何 pytest/探针窗口都视为「会污染自愈判据」的动作，跑之前须确认栈的状态；这条也正是 #88（本地负载与关闸因果）迟迟定不下口径的同一根源。
+
+## 二十九、#81 / #89 / #82 / #90–#95 收口
+
+- **#81（P1，posMode 键静默失配）**：`_is_net_mode()` 原实现在一次 `/account/config` 瞬时失败后把回退值 `long_short_mode` **永久钉进缓存**，净仓账户的 `posSide` 从此恒为 `"net"`，下游 `{symbol}:{side}` 归属键（手动白名单、ghost 判定、止损匹配）全量静默失配。改为：成功值 600s TTL（账户真切换 posMode 能在分钟内自适应并告警）、**失败不写缓存**、失败后 60s 限频重试（防逐单打爆 `/account/config`）。
+- **#89（P2，原子写丢快照）**：`atomic_write_json` 的 `os.replace` 被瞬时占用打断成 `PermissionError [WinError 5]` 时原实现直接抛出，状态文件随机丢失（15:15:18 AGI 反思快照即为实例）。改为有界重试 + 短退避，耗尽后**保留原文件**并留痕，绝不留 `.tmp` 悬挂。
+- **#82（P2，clOrdId 不落库）**：`orders.db` 2142/2144 行 `cl_ord_id` 为空，导致归属判据只能退回「前缀 ∪ 内存 `_active_orders`」（#87 的妥协就是这条造成的）。补齐下单持久化写入路径 + 新增 `scripts/ops/backfill_cl_ord_id.py`（**只回填能证明是本系统下的单**；默认 dry-run，须先看精确条数再 `--apply`）+ 2 条用例。
+- **#90–#95（撤/改单侧）**：悬单清理链实参顺序颠倒 + 成败键 `sCode/sMsg` 读错致**从未生效**的假成功、条件单/算法单清理与全撤会动用户手动条件单（51261 路径）、按币种撤单干预会撤同 symbol 用户手动单、手动干预结果解析恒报失败、自愈 CANCEL 动作签名错误——全部接入 `kernel/order_ownership` / `algo_order_scope` 判据并补齐测试。
+- **#63（账户风险空消息）**：`logger.error(f"...{e}")` 对 `TimeoutError()` 打出空串，改为带 `type(e).__name__`；连续超时另加告警计数（仍受外部通道无凭据限制，见 #63 未闭合项）。
+
+## 三十、门禁、复杂度重锚与全量回归（含 #97 新缺陷）
+
+- **五项门禁全 PASS**：复杂度冻结 `文件=431 LOC=226206 (基线 226206)`；架构指标（19 包 / 0 环）；阻塞 REST（存量 8 / 敏感 38，无新增）；INIT 残留；撤改单调用点审计（新增调用点均带归属判据）。
+- **复杂度基线 `--update` 重锚 225701→226206（+505，文件 428→431，长函数 68 个）**——按规则须披露：增量全部来自本窗口新增的 `kernel/manual_override_scope.py`、`kernel/position_scope.py`、`kernel/algo_order_scope.py` 与十条链路的守卫分支，不是存量文件膨胀（规则 B「存量文件不得变长」未被违反）。重锚的直接触发是 `test_complexity_freeze.py::test_live_repo_matches_committed_baseline` 失败，属预期。
+- **#97（新缺陷，未修）**：全量回归在 `.venv` 外的系统 python 下不认 `--timeout`（`pytest-timeout` 只装在 `.venv`）；更严重的是**会话被中途杀死时不打印 summary，也不执行 `tests/conftest.py::_guard_end`**，脏 `data/*.json` 就此留给下一次重启。今日 3% 处被截断的会话（rc=127）正是这种形态。本轮采取的运行方式（不是修复）：**分片跑，每片 <60s，逐片核对 rc 与 summary 行**。
+- **全量回归结果（BelowNormal 优先级，分片累计）**：unit 780+1090+704+2555+235、stress 62、root 119、integration 133、parity 20、perf 16 → **5714 passed / 0 failed**。这是分片求和而非单会话计数，单会话因 #97 无法跑完，此点不粉饰。
+
+## 三十一、17:50–18:12 `data/*.json` 污染与逐文件恢复
+
+- **事故形态**：分片回归过程中，`data/agi_orchestrator_state.json` 被写成测试值（`cycle=706`、`equity=1000.0`，并丢掉 4 个真实键），另有 `conditional_orders.json`、`risk_budget_state.json`、`risk_status.json`、`trend_phase_cache.json` 与快照 DIFF。原因是 #97 描述的「会话被杀 → 守护不回写」窗口，以及部分用例直接实例化了默认写 `./data/*.json` 的生产组件。
+- **处置**：从 `backup/pre_regression_20261116_1750`（41 个 json）逐文件比对后恢复，复检 **0 DIFF**；恢复前逐个核对内容确属测试值（不是实盘刚写入的），避免重演 11-14 的 heartbeat 倒退事故。
+- **资金侧**：`data/trading.db` 全程未被写入污染——`PRAGMA integrity_check` = `ok`、`trade_records=876` 行、最新一条 17:13:12（即停栈时刻）。
+- **纪律**：`heartbeat.json` 在任何模式下都不碰（`_NEVER_TOUCH`），本轮再次实证该规则必要。
+
+## 三十二、实盘当前真相（18:26:22 只读取证，`exchange_drift_check.py --json`）
+
+- **栈状态**：DOWN（`data/heartbeat.json` 不存在，无 `main.py`，8080 未监听）。自 17:15 起停摆，#95 已修但**未激活**。
+- **账户**：`totalEq=111.8551`、USDT `availBal=86.7398`、`imr=25.2003`、`upl=0`（接口口径），持仓侧 `AZTEC unRealizedPnl=-3.521`。代理可达（RTT 501ms）、时钟偏移 4683ms、直连仍 ConnectTimeout——单点依赖未消。
+- **持仓**：仅 AZTEC-USDT-SWAP 净多 **503 张**（net_mode，20x cross），数量与 17:16 被 nibble 后一致，**本轮零变动**。
+- **挂单**：AZTEC sell 503 @ 0.01015（`clOrdId=""`、`own=false`、18:11:17 创建/改挂，距参考价 1.3%）。这是**用户自己的单**，本轮未被撤、未被改、未被碰；相对第四轮记录的 0.0102 已被用户自行改挂一次。
+- **基线后成交（17:15:21 起）**：10 笔、外部 9 笔，SHELL 平仓 +1.7354（17:31:32，用户手动）+ AZTEC −0.3634（17:16:34，#96 泄漏），净已实现 **+1.372**。
+- **权益桥**：`unexplained_residual=+1.2371`。归因：基线取 `risk_status.json`（17:15:15 本地缓存权益 109.2460）与交易所当时真实权益存在时差，叠加 SHELL UPL→已实现转化与 AZTEC UPL 从 −4.61 变到 −3.52 的行情项。**工具口径缺陷**（基线应取交易所侧对账时刻而非本地缓存时间戳），登记为后续项，不当作资金异常，但也不消音。
+
+## 三十三、提交清单（第五轮 8 条）与不可提交项披露
+
+| 提交 | 内容 |
+|---|---|
+| `a44a0cc` | `kernel/manual_override_scope.py` + `position_scope.py` + `algo_order_scope.py` + `order_ownership.py` + 撤改单审计门禁与基线 |
+| `3843527` | #90–#95 撤/改单侧归属（executor 各 mixin、条件单、手动干预、Dashboard 路由、自愈、`_monitoring` 参数顺序与结果键）+ 5 组测试 |
+| `265aa22` | #81 posMode TTL + 失败不写缓存（含算法单归属接入客户端） |
+| `39c5d92` | #96/#98 十条自动持仓处置链路统一豁免 + 装配期预置白名单 + 12+5 条测试 + 复杂度基线重锚 |
+| `1dc2b4e` | #95 `start.py` 真存活判定 + 4 条用例 |
+| `fde38fc` | #89 原子写有界重试 + 用例 |
+| `850631c` | #82 clOrdId 落库校验与回填工具 + 用例 |
+| `68f4b99` | `config.yaml`：`orphan_position_auto_close` 暂置 `false` 并写明回收条件 |
+
+- **不能提交、只能留痕的一项**：#96 暴露的白名单数量修正（AZTEC 527→503）落在 `data/manual_override_positions.json`，被 `.gitignore:19  data/*` 排除，**无法进版本库**。已做处置：文件留在实盘目录、快照进 `backup/orphan_guard_20261116/`、口径写进本节与台账。后果是换机/重装时该白名单不会随代码走，须靠 #55 那类「豁免跨重启持久化」的待办补齐。
+- **按约定始终不提交**：`.env`（OKX 凭据）、`scripts/ops/_diag*` / `_probe*` / `_fix*` 一次性探针与修复脚本（本轮新增 `_probe_guard_counterfactual.py`、`_probe_regression_lowprio_diag.ps1` 等）、`data/*`。
+
+## 三十四、披露：本轮刻意不做的事
+
+1. **不恢复 `orphan_position_auto_close: true`**。#96/#98 的归属豁免已合入但未激活；而「框架外持仓到底允不允许自动处置」是 **#71 的口径问题，须用户定**（14:26 那次 −0.2957 与 17:16 那次 −0.3634 是同一问题的两次实例）。在口径未定前把它改回 true 等于用真金投票。
+2. **不重启**。本轮所有修复处于已提交未激活状态；**在重启之前，现网仍运行旧代码**——即 5s 黑名单全平、global_risk 逐档减仓、`start.py` 假存活这三条在激活后才会被堵住。栈当前是 DOWN 的，所以实际暴露面为 0，但这也意味着**用户的手动 AZTEC 挂单在旧代码重启后仍可能被处置**，重启前须确认白名单已登记（已登记，503）。
+3. **不把 #97 当成已解决**。分片跑法只是规避，正解是「会话被杀也要恢复快照」——需要一个与 `conftest` fixture 生命周期无关的恢复入口（如 `atexit` + 独立看门狗文件锁），尚未实现。
+4. **不动用户手动单**：18:11:17 的 AZTEC sell 503@0.01015 全程只读观察。
+
+## 三十五、更新后的待办与优先级（第五轮）
+
+1. **P0 待用户下令**：重启激活本轮 8 条提交（`#81/#82/#89/#90–#98` + `#95`）。重启后立即跑观察期取证，重点看日志出现 `[order-scope] 非本系统挂单不处置` 与豁免表命中的 CRITICAL 限流日志。
+2. **P1 #71**：框架外持仓与手动交易的口径（`orphan_position_auto_close` 与 reduceOnly 分档减仓的统一答案）。三轮下来已发生 3 次实例，须定一次永久规则。
+3. **P1 #97**：回归会话被中途杀死时状态守护不恢复快照 → 独立恢复入口 + 单会话跑完的可行性。
+4. **P2 #55**：手动开单豁免/底仓下限不跨重启，且白名单落在 `data/*` 无法进版本库。
+5. **P2 #88**：本地测试/探针负载与 `patrol_api_failed` 关闸的因果对照仍未量化；本轮 #95 证明**探针还会挡住自愈**，权重应上调。
+6. **P2 #86 / #63 剩余**：引擎自单成交后 `strategy_name` 为空；账户风险连续超时告警依赖外部通道凭据（仍为空）。
+7. **P2 工具口径**：`exchange_drift_check.py` 权益桥基线应取交易所侧时刻（本项 +1.2371 残差的来源）。
+8. **遗留**：#51、#54、#58、#59、#60、#62、#69、#70、#72、#75。
+

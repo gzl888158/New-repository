@@ -916,6 +916,7 @@ class OrderExecutor(
             self._order_intent_guard.mark(_ik)
             clordid = self._generate_idempotency_key(symbol, strategy_name, signal_type)
             order_data["clOrdId"] = clordid
+            await asyncio.to_thread(self._persist_order_client_id, order_data)
 
         existing_ord_id = self._check_idempotency(clordid)
         if existing_ord_id:

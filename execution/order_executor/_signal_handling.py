@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Dict, Any
 from loguru import logger
 from kernel.direction_unifier import DirectionUnifier
+from kernel.manual_override_scope import is_protected_symbol
 
 
 class SignalHandlingMixin:
@@ -281,9 +282,14 @@ class SignalHandlingMixin:
 
         历史问题：orphan_stop_loss_pct 配置从未被读取，sync 持仓无止损止盈，
         7 天内 24 笔交易亏损 16.31 USDT，0 笔止盈，平均亏损是平均盈利的 3 倍。
+
+        手动开单白名单不参与：本循环 5s 一轮、`orphan_stop_loss_pct` 只有 1%，
+        用户自己开的仓在这里会被整仓市价平掉（#81/#96 同族越权）。
         """
         exec_cfg = self.config.get("execution", {})
         if not exec_cfg.get("orphan_stop_loss_enabled", False):
+            return
+        if is_protected_symbol(symbol, "孤儿持仓止损/止盈循环"):
             return
 
         sl_pct = float(exec_cfg.get("orphan_stop_loss_pct", 0.015))

@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Set
 
 from loguru import logger
 
+from kernel.position_scope import position_key
 from kernel.spot_holdings import (
     fetch_spot_holdings,
     filter_spot_ghost_groups,
@@ -39,14 +40,9 @@ class GhostCleanupMixin:
                 if rec_id and rec_id in live_order_ids:
                     continue
                 symbol = rec.get("symbol", "")
-                side = (rec.get("side", "") or "").lower()
-                if side in ("buy", "long"):
-                    norm_side = "long"
-                elif side in ("sell", "short"):
-                    norm_side = "short"
-                else:
-                    norm_side = side
-                key = f"{symbol}:{norm_side}"
+                # 键口径与查询侧共用 position_key（#81）：净持仓未归一时方向由数量符号还原，
+                # 否则 DB 侧 `SYMBOL:long` 对不上交易所侧 `SYMBOL:net`，真实持仓会被判 ghost_close
+                key = position_key(symbol, rec.get("side", ""), rec.get("quantity", 0))
                 if key not in okx_pos_keys:
                     ghost_groups.setdefault(key, []).append(rec)
 
@@ -80,7 +76,8 @@ class GhostCleanupMixin:
                             retry_pos_keys = None
                             break
                         if abs(position.quantity) > 0:
-                            retry_pos_keys.add(f"{position.symbol}:{position.side}")
+                            retry_pos_keys.add(
+                                position_key(position.symbol, position.side, position.quantity))
                     if retry_pos_keys is None:
                         ghost_groups = {}
                     else:

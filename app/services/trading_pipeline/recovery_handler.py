@@ -225,13 +225,22 @@ class RecoveryHandler(EnterpriseServiceMixin):
         return {"status": "failed"}
 
     async def _cancel_action(self, target: str, params: Dict[str, Any]) -> Dict[str, Any]:
-        if self._okx_client:
-            order_id = params.get("order_id")
-            if order_id:
-                await self._okx_client.cancel_order(order_id)
-                return {"status": "success", "order_id": order_id}
+        """CANCEL 恢复动作（撤掉本次失败的那个订单）。
 
-        return {"status": "success"}
+        历史缺陷（#94）：曾写 `await client.cancel_order(order_id)`——签名是
+        `(symbol, order_id)` 且 cancel_order 是同步方法，所以这条路径一被触发就
+        TypeError，从未真正撤过单。现按 (symbol, order_id) + to_thread 调用；
+        缺 symbol 时 fail-closed 不动单，绝不猜标的。
+        """
+        order_id = params.get("order_id")
+        symbol = params.get("symbol") or (params.get("order_data") or {}).get("symbol") or ""
+        if not self._okx_client or not order_id:
+            return {"status": "success"}
+        if not symbol:
+            logger.warning(f"[recovery] CANCEL 缺 symbol，跳过撤单 order_id={order_id}")
+            return {"status": "skipped", "reason": "missing_symbol"}
+        result = await asyncio.to_thread(self._okx_client.cancel_order, symbol, order_id)
+        return {"status": "success" if result else "failed", "order_id": order_id, "symbol": symbol}
 
     async def _adjust_action(self, target: str, params: Dict[str, Any]) -> Dict[str, Any]:
         adjustment = params.get("adjustment", {})

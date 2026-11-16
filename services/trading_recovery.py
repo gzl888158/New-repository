@@ -16,6 +16,7 @@ from typing import Dict, Any, Optional, List
 from loguru import logger
 
 from utils.atomic_writer import atomic_write_json
+from kernel.order_ownership import own_orders
 
 
 class RecoveryStatus(Enum):
@@ -491,7 +492,7 @@ class TradingRecoveryService:
             logger.error(f"Failed to reset signal generation: {e}")
 
     async def _action_clear_pending_orders(self, params: Dict[str, Any]):
-        """清除挂单（仅清除非 reduce_only 的开仓挂单）。
+        """清除挂单（仅清除**本系统**的非 reduce_only 开仓挂单，#93）。
 
         TP/SL 条件单（algo 单）是持仓的保护单，清除会导致持仓裸奔（有仓位无平单委托），
         因此本动作绝不取消 algo 条件单；普通挂单也只取消开仓方向，平仓保护单保留。
@@ -505,7 +506,8 @@ class TradingRecoveryService:
         try:
             loop = asyncio.get_event_loop()
 
-            pending_orders = await loop.run_in_executor(None, self._okx_client.get_orders)
+            pending_orders = own_orders(
+                await loop.run_in_executor(None, self._okx_client.get_orders), self.config)
             cancelled_count = 0
             if pending_orders:
                 for order in pending_orders:

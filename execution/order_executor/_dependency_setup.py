@@ -78,6 +78,23 @@ class DependencySetupMixin:
         except Exception as e:
             logger.warning(f"[order_persistence] init persist failed: {e}")
 
+    def _persist_order_client_id(self, order_data: Dict[str, Any]):
+        """回填 clOrdId：INIT 落盘时它还没生成，生成后必须补写。
+
+        丢回执窗口（已提交交易所、尚未受理落盘）里，巡检只能靠 cl_ord_id 认出这笔
+        INIT 残留单其实还在交易所活着；缺该字段则被无条件判成 REJECTED（账本与实盘背离）。
+        """
+        if self._order_store is None:
+            return
+        try:
+            trace_id = order_data.get("trace_id", "")
+            cl_ord_id = str(order_data.get("clOrdId", "") or "")
+            if not trace_id or not cl_ord_id:
+                return
+            self._order_store.set_cl_ord_id(trace_id, cl_ord_id)
+        except Exception as e:
+            logger.warning(f"[order_persistence] client id persist failed: {e}")
+
     def _persist_order_pending(self, order_data: Dict[str, Any], exchange_order_id: str):
         """下单受理（INIT → PENDING）立即落盘，回填交易所 order_id。"""
         if self._order_store is None:

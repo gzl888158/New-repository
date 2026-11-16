@@ -389,6 +389,24 @@ class OrderStore:
             self._conn.commit()
         return True
 
+    def set_cl_ord_id(self, trace_id: str, cl_ord_id: str) -> bool:
+        """回填客户端订单号（clOrdId 在 INIT 落盘之后才生成）。
+
+        丢回执窗口内（已提交交易所、尚未写入 PENDING）巡检只能靠 cl_ord_id 认出
+        这笔 INIT 残留单其实还活着；不回填则该单被直接判成 REJECTED。
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE orders SET cl_ord_id = :cid, update_time = :update_time "
+                "WHERE trace_id = :tid",
+                {"cid": cl_ord_id, "update_time": time.time(), "tid": trace_id},
+            )
+            self._conn.commit()
+            if cur.rowcount == 0:
+                logger.warning(f"[order_persistence] cl_ord_id set on missing order: {trace_id}")
+                return False
+        return True
+
     # ── 读路径 ──────────────────────────────────────────────
 
     def _row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:

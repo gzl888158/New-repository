@@ -359,14 +359,14 @@ class MonitoringMixin:
                             )
 
                             if order_exists:
-                                # 订单仍存在，撤销
-                                cancel_result = self.okx_client.cancel_order(order_id, symbol)
-                                if cancel_result and cancel_result.get("success"):
+                                # 订单仍存在，撤销（签名 cancel_order(symbol, order_id)，实参曾颠倒）
+                                cancel_result = self.okx_client.cancel_order(symbol, order_id)
+                                if cancel_result and str(cancel_result.get("sCode", "0")) == "0":
                                     cancelled += 1
                                     logger.info( f"✓ orphan order cancelled: {symbol} order={order_id} " f"placed_at={o.get('placed_at')}"
                                     )
                                 else:
-                                    err = (cancel_result or {}).get("error", "unknown")
+                                    err = (cancel_result or {}).get("sMsg", "unknown")
                                     logger.warning( f"✗ orphan order cancel failed: {symbol} order={order_id}: {err}" )
                             else:
                                 # 订单已不在交易所（已撤销/过期/成交），无需处理

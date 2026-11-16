@@ -10,6 +10,7 @@ from loguru import logger
 
 from ._enums import RetryableError
 from ._fill_gate import PENDING_FILL
+from kernel.position_scope import normalize_side, position_key
 
 
 class ReconciliationMixin:
@@ -106,7 +107,7 @@ class ReconciliationMixin:
                             "leverage": position.leverage,
                             "timestamp": position.timestamp
                         })
-                        key = f"{position.symbol}:{position.side}"
+                        key = position_key(position.symbol, position.side, position.quantity)
                         okx_pos_keys.add(key)
                         okx_pos_map[key] = position
 
@@ -149,7 +150,8 @@ class ReconciliationMixin:
                 if orphan_positions:
                     await self._handle_orphan_positions(orphan_positions)
                     for position in orphan_positions:
-                        okx_pos_map.pop(f"{position.symbol}:{position.side}", None)
+                        okx_pos_map.pop(
+                            position_key(position.symbol, position.side, position.quantity), None)
 
                 # 幽灵持仓清理（含 O2 挂单在途过滤）已拆至 _ghost_cleanup.py，避免本函数继续膨胀
                 await self._cleanup_ghost_positions(positions, okx_pos_keys)
@@ -184,10 +186,27 @@ class ReconciliationMixin:
                     with open(self._manual_override_file, "r", encoding="utf-8") as f:
                         data = json.load(f)
                     if isinstance(data, dict):
-                        self._manual_override_positions = data
+                        self._manual_override_positions = self._normalize_override_keys(data)
             except Exception as e:
                 logger.warning(f"加载手动开单白名单失败: {e}")
                 self._manual_override_positions = {}
+
+    def _normalize_override_keys(self, raw: Dict[str, Any]) -> Dict[str, Any]:
+            """载入时重键：#81 归一化未生效的窗口可能落下 `:net` 这类无方向键，
+            它们与实查键永不相交，白名单会静默失效——按 symbol/qty 还原后自愈。"""
+            out: Dict[str, Any] = {}
+            for key, val in (raw or {}).items():
+                entry = val if isinstance(val, dict) else {}
+                text = str(key or "")
+                new_key = position_key(
+                    entry.get("symbol") or text.split(":")[0],
+                    entry.get("side") or text.rsplit(":", 1)[-1],
+                    entry.get("qty", 0),
+                )
+                if new_key != text:
+                    logger.warning(f"手动开单白名单键归一: {text} -> {new_key}")
+                out[new_key] = val
+            return out
 
     def _save_manual_override_positions(self):
             """持久化手动开单白名单。"""
@@ -228,9 +247,11 @@ class ReconciliationMixin:
             auto_close = bool(self.config.get("execution", {}).get("orphan_position_auto_close", False))
             for position in orphan_positions:
                 symbol = position.symbol
-                side = position.side
+                # 方向先归一再落键：净持仓 posSide="net" 既拼不出可命中的白名单键，
+                # 也不能作为 close_position 的 posSide 实参（#81）
+                side = normalize_side(position.side, position.quantity, symbol)
                 qty = position.quantity
-                key = f"{symbol}:{side}"
+                key = position_key(symbol, side, qty)
 
                 # 已登记的手动开单跳过，避免每个对账周期重复告警
                 if key in self._manual_override_positions:
@@ -302,6 +323,11 @@ class ReconciliationMixin:
                 symbol = position.symbol
                 if symbol in self._position_strategy_map:
                     continue  # 已有注册，跳过
+                if _key in self._manual_override_positions:
+                    # 手动开单白名单：本系统没下过这单，不得认成自家策略仓补挂止损
+                    # （历史事故 2026-11-16：用户手动 AZTEC 多单被默认归属 grid，随后被 reduceOnly 平）
+                    logger.info(f"P2: 跳过 {symbol} {position.side} 的止损恢复——手动开单白名单持仓")
+                    continue
 
                 # 确定策略名称：优先从数据库查询，其次默认 grid。
                 # 关键修复：DB open 记录可能被 P7-4 污染为 strategy_name="sync"/"unknown"（占位），

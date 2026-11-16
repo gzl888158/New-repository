@@ -14,6 +14,8 @@ from flask import jsonify, request
 from loguru import logger
 import yaml
 
+from kernel.algo_order_scope import own_algos
+
 
 def register_routes(app):
     """Register operational data and action routes"""
@@ -283,12 +285,14 @@ def register_routes(app):
                 pass
             if result and result.get("success"):
                 api._invalidate_trading_caches()
-                # P0-手动平仓清理链：撤销交易所端该 symbol 的 algo 单（止损/止盈/计划委托）
+                # P0-手动平仓清理链：撤销交易所端该 symbol 的 **本系统** algo 单（止损/止盈/计划委托）
                 # 避免平仓后 algo 单仍挂着，触发时尝试平仓不存在的仓位 → 51169 错误
                 # 按 pos_side 过滤：双向持仓模式下只撤被平方向的 algo 单，保留另一方向止损
+                # 归属边界（#76）：用户手动挂的条件单不在本系统前缀里，一律不撤
                 try:
                     for algo_type in ("conditional", "oco", "trigger", "move_order_stop"):
-                        algos = client.get_algo_orders(symbol=symbol, ord_type=algo_type) or []
+                        algos = own_algos(client.get_algo_orders(symbol=symbol, ord_type=algo_type),
+                                          prefix=getattr(client, "_cl_ord_id_prefix", ""))
                         for algo in algos:
                             algo_id = algo.get("algoId", "")
                             algo_pos_side = (algo.get("posSide", "") or "").lower()

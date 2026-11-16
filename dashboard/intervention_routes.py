@@ -178,7 +178,10 @@ def register_routes(app):
 
     @app.route('/api/intervention/cancel_all_orders', methods=['POST'])
     def intervention_cancel_all_orders():
-        """撤销所有挂单（含 TP/SL 条件单）。
+        """撤销本系统挂单（含 TP/SL 条件单）。
+
+        默认只撤本系统下的单（clOrdId 前缀 / 引擎条件单前缀），同一账户并存的
+        用户手动单与第三方单不动。仅当请求体显式带 all_orders=true 才全账户撤单。
 
         警告：此操作会撤销所有 algo 条件单，包括持仓的 TP/SL 保护单，
         导致持仓裸奔（有仓位无平单委托）。撤销后 heartbeat 会自动补挂 SL，
@@ -196,10 +199,13 @@ def register_routes(app):
             active_positions = [p for p in positions if abs(float(p.get("pos", 0))) > 0]
             has_algo_orders = bool(client.get_algo_orders() or [])
 
-            result = client.cancel_all_orders()
+            all_orders = bool(data.get("all_orders", False))
+            result = client.cancel_all_orders(only_own=not all_orders)
             signal = _write_intervention_signal("cancel_all_orders", {
                 "source": "dashboard_web",
                 "reason": data.get("reason", "web 撤销所有挂单"),
+                "all_orders": all_orders,
+                "skipped_foreign": (result or {}).get("skipped_foreign", 0),
             })
             _append_intervention_history("cancel_all_orders", signal["reason"])
 
@@ -207,10 +213,14 @@ def register_routes(app):
             if active_positions and has_algo_orders:
                 warning = (f"⚠ 已撤销 {len(active_positions)} 个持仓的 TP/SL 保护单！"
                        f"heartbeat 将自动补挂 SL，但 TP 需手动恢复或等待下一轮 heartbeat。")
+            skipped = (result or {}).get("skipped_foreign", 0)
+            if skipped:
+                warning = (warning + f" 另有 {skipped} 笔非本系统挂单未撤（手动/第三方单保持原样）。").strip()
 
             return jsonify({
                 "success": True,
                 "message": "撤销所有挂单请求已发送" + (f" ({warning})" if warning else ""),
+                "scope": "all_orders" if all_orders else "own_only",
                 "okx_result": result,
                 "warning": warning,
                 "signal": signal,

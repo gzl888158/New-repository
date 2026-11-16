@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from loguru import logger
 
+from kernel.order_ownership import own_orders
+
 
 class InterventionType(Enum):
     """干预类型"""
@@ -555,17 +557,25 @@ class ManualInterventionManager:
         return record
 
     async def _cancel_all_orders_internal(self) -> Dict[str, Any]:
-        """内部：撤销所有挂单"""
+        """内部：撤销本系统挂单（只撤自有单，同一账户的手动/第三方单不动）。
+
+        client.cancel_all_orders 返回 {"cancelled_orders","cancelled_algos","errors"}，
+        没有 code 字段——曾按 code=="0" 判定，导致全平仓/全局暂停记录的撤单结果恒为失败。
+        """
         if not self._okx_client:
             return {"success": False, "error": "OKX client not available"}
 
         try:
-            result = await asyncio.to_thread(self._okx_client.cancel_all_orders)
-            if result and result.get("code") == "0":
-                return {"success": True, "cancelled": True}
-            else:
-                msg = result.get("msg", "unknown") if result else "no response"
-                return {"success": False, "error": msg}
+            result = await asyncio.to_thread(self._okx_client.cancel_all_orders) or {}
+            errors = result.get("errors") or []
+            return {
+                "success": not errors,
+                "cancelled": int(result.get("cancelled_orders", 0)) + int(result.get("cancelled_algos", 0)),
+                "cancelled_orders": result.get("cancelled_orders", 0),
+                "cancelled_algos": result.get("cancelled_algos", 0),
+                "skipped_foreign": result.get("skipped_foreign", 0),
+                "error": "; ".join(str(e) for e in errors[:5]) if errors else "",
+            }
         except Exception as e:
             return {"success": False, "error": str(e)}
 
@@ -584,7 +594,10 @@ class ManualInterventionManager:
             errors = []
 
             # 普通挂单：按 instId 过滤后逐个撤单；reduceOnly=True 的平仓保护单跳过
-            for order in (await asyncio.to_thread(self._okx_client.get_orders, inst_type=inst_type) or []):
+            # 归属边界（#95）：同 symbol 上用户手动挂的开仓单不在本系统前缀里，不撤
+            for order in own_orders(
+                    await asyncio.to_thread(self._okx_client.get_orders, inst_type=inst_type),
+                    self.config):
                 if order.get("instId") != symbol:
                     continue
                 ord_id = order.get("ordId", "")

@@ -21,6 +21,8 @@ from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
 from core.tp_sl_monitor import TpSlMonitor
+from kernel.algo_order_scope import own_algos
+from kernel.manual_override_scope import is_protected_symbol
 
 
 def _safe_int(value: Any, default: Any = None) -> Any:
@@ -414,6 +416,8 @@ class ConditionalOrderManager:
                         is_tp = False
 
                     symbol = order.get("instId", "")
+                    if is_protected_symbol(symbol, "条件单交易所侧同步认领"):
+                        continue  # 手动开单仓上的条件单属于用户：不认领，后续 51261 清理/裸仓撤仓就不会碰到它
                     coin_qty = sz
                     if symbol:
                         try:
@@ -1438,7 +1442,7 @@ class ConditionalOrderManager:
 
             clean_count = 0
             # 第一优先级：取消已取消/已成交状态的订单
-            for order in exchange_orders:
+            for order in own_algos(exchange_orders, self.config, lambda: self._active_orders):
                 state = order.get("state", "")
                 algo_id = order.get("algoId", "")
                 if state in ("canceled", "filled") and algo_id:
@@ -1455,7 +1459,7 @@ class ConditionalOrderManager:
 
             # 第二优先级：取消无持仓对应的订单
             if clean_count < 20:
-                for order in exchange_orders:
+                for order in own_algos(exchange_orders, self.config, lambda: self._active_orders):
                     if clean_count >= 20:
                         break
                     algo_id = order.get("algoId", "")
@@ -2003,6 +2007,8 @@ class ConditionalOrderManager:
             for pos_data in positions:
                 try:
                     inst_id = pos_data.get("instId", "")
+                    if is_protected_symbol(inst_id, "条件单心跳补挂止损/止盈"):
+                        continue  # 手动开单仓：本系统不替它挂 SL/TP，交易所侧触发就是替用户平仓
                     pos_side = pos_data.get("posSide", "net")
                     # 账本一致性（修复4）：pos 是 OKX 合约张数，转币数再交 place_stop_loss
                     pos_qty = await asyncio.to_thread(self._okx_client.contracts_to_coins, inst_id, abs(float(pos_data.get("pos", 0))))

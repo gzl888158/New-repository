@@ -29,6 +29,7 @@ except ImportError:
 
 from core.models import TickData, BarData, Position, AccountInfo, FundingRate
 from kernel.order_ownership import is_own_order, prefix_from_config
+from kernel.algo_order_scope import algo_client_id, is_own_algo_id
 from core.account_equity import parse_equity_breakdown
 
 class APIKeyPool:
@@ -79,6 +80,9 @@ class APIKeyPool:
 
 
 class OKXClient:
+    _POS_MODE_TTL_SEC = 600.0   # posMode 成功值的复用窗口，超时后重查以感知账户切换（#81）
+    _POS_MODE_RETRY_SEC = 60.0  # posMode 查询失败后的重试间隔，避免逐单打爆 /account/config
+
     def __init__(self, config: Dict[str, Any]):
         # 支持多API密钥配置
         api_keys_config = config["okx"].get("api_keys", [])
@@ -222,6 +226,8 @@ class OKXClient:
         self._network_success_count = 0  # 连续成功计数（用于恢复判定）
         self._positions_cache = None  # 持仓缓存
         self._pos_mode = None  # v5: 账户持仓模式缓存（net_mode/long_short_mode，惰性查询）
+        self._pos_mode_ts = 0.0  # posMode 成功取值时间（TTL 判定，#81）
+        self._pos_mode_failed_ts = 0.0  # posMode 最近一次查询失败时间（限频重试，#81）
         self._positions_cache_ts = 0.0  # 持仓缓存时间戳
         # 网络降级时延长缓存TTL
         self._positions_cache_ttl_normal = 15  # 正常15秒
@@ -1759,17 +1765,40 @@ class OKXClient:
             return price
 
     def _is_net_mode(self) -> bool:
-        """v5: 账户净仓模式判定（/account/config posMode，结果缓存）。"""
+        """v5: 账户净仓模式判定（/account/config posMode，结果带 TTL 缓存）。
+
+        #81：查询失败**不写缓存**。原实现在一次瞬时失败后把回退值 `long_short_mode`
+        永久钉死，净仓账户的 `posSide` 从此一直是 "net"，下游所有 `{symbol}:{side}`
+        归属键（手动开单白名单、ghost 判定、止损匹配）静默失配。失败只限频重试，
+        成功值也带 TTL——账户真实切换 posMode 时能在分钟内自适应，变更必然告警。
+        """
         mode = getattr(self, "_pos_mode", None)
-        if mode is None:
-            try:
-                # callable 防御：测试中 _make_request 可能被 mock 为 None
-                data = self._make_request("GET", "/api/v5/account/config") if callable(getattr(self, "_make_request", None)) else None
-                mode = (((data or {}).get("data") or [{}])[0].get("posMode") or "long_short_mode")
-            except Exception:
-                mode = "long_short_mode"  # 查询失败回退双向语义（历史行为）
-            self._pos_mode = mode
-        return mode == "net_mode"
+        now = time.monotonic()
+        cached_at = getattr(self, "_pos_mode_ts", None)
+        if mode is not None and (cached_at is None or now - cached_at < self._POS_MODE_TTL_SEC):
+            return mode == "net_mode"
+        failed_at = getattr(self, "_pos_mode_failed_ts", None)
+        if failed_at is not None and now - failed_at < self._POS_MODE_RETRY_SEC:
+            return mode == "net_mode" if mode else False
+        try:
+            # callable 防御：测试中 _make_request 可能被 mock 为 None
+            data = self._make_request("GET", "/api/v5/account/config") if callable(getattr(self, "_make_request", None)) else None
+            raw = str((((data or {}).get("data") or [{}])[0]).get("posMode") or "")
+        except Exception as e:
+            logger.warning(f"posMode 查询异常，本轮按双向语义处理且不缓存: {e}")
+            self._pos_mode_failed_ts = now
+            return mode == "net_mode" if mode else False
+        if not raw:
+            logger.warning("posMode 未取到有效值，本轮按双向语义处理且不缓存"
+                           "（净仓持仓的 posSide='net' 由 kernel.position_scope 按数量符号归一）")
+            self._pos_mode_failed_ts = now
+            return mode == "net_mode" if mode else False
+        if mode and mode != raw:
+            logger.warning(f"账户持仓模式变更: {mode} -> {raw}——"
+                           f"持仓方向键与下单 posSide 语义随之改变，请核对手动开单白名单")
+        self._pos_mode = raw
+        self._pos_mode_ts = now
+        return raw == "net_mode"
 
     @staticmethod
     def _normalize_net_positions(positions):
@@ -2419,19 +2448,29 @@ class OKXClient:
             logger.error(f"Error amending order: {e}")
             return None
 
-    def cancel_all_orders(self, inst_type: str = "SWAP") -> Dict[str, Any]:
-        """撤销所有挂单（普通挂单 + 算法/条件单），供 Dashboard 干预使用"""
+    def cancel_all_orders(self, inst_type: str = "SWAP", only_own: bool = True) -> Dict[str, Any]:
+        """撤销挂单（普通挂单 + 算法/条件单），供 Dashboard 干预使用。
+
+        默认只撤本系统的单：普通挂单认 clOrdId 前缀，条件单认引擎生成前缀
+        （stoploss/takeprofit/movestop）。同一账户并存的用户手动单/第三方单一律
+        放过并计入 skipped_foreign。全撤须显式 only_own=False。
+        条件单此处只用前缀判定（拿不到 ConditionalOrderManager 的本地登记），
+        判定不动时放过——少处置，绝不误撤用户的单。
+        """
         cancelled_orders = 0
         cancelled_algos = 0
+        skipped_foreign: List[str] = []
         errors: List[str] = []
 
         # 1. 普通挂单
         try:
-            pending = self.get_orders(inst_type=inst_type)
-            for order in pending:
+            for order in self.get_orders(inst_type=inst_type) or []:
                 inst_id = order.get("instId", "")
                 ord_id = order.get("ordId", "")
                 if not inst_id or not ord_id:
+                    continue
+                if only_own and not is_own_order(order.get("clOrdId"), self._cl_ord_id_prefix):
+                    skipped_foreign.append(f"order {inst_id}:{ord_id}")
                     continue
                 if self.cancel_order(inst_id, ord_id) is not None:
                     cancelled_orders += 1
@@ -2443,11 +2482,13 @@ class OKXClient:
         # 2. 算法/条件单（止盈止损/计划委托等）
         try:
             for ord_type in ("conditional", "oco", "trigger", "move_order_stop"):
-                algos = self.get_algo_orders(ord_type=ord_type) or []
-                for algo in algos:
+                for algo in self.get_algo_orders(ord_type=ord_type) or []:
                     inst_id = algo.get("instId", "")
                     algo_id = algo.get("algoId", "")
                     if not inst_id or not algo_id:
+                        continue
+                    if only_own and not is_own_algo_id(algo_client_id(algo), self._cl_ord_id_prefix):
+                        skipped_foreign.append(f"algo {inst_id}:{algo_id}")
                         continue
                     if self.cancel_algo_order(inst_id, algo_id) is not None:
                         cancelled_algos += 1
@@ -2456,9 +2497,13 @@ class OKXClient:
         except Exception as e:
             errors.append(f"撤销条件单异常: {e}")
 
+        if skipped_foreign:
+            logger.warning(f"[cancel_all_orders] 非本系统单不处置 {len(skipped_foreign)} 笔: "
+                           f"{skipped_foreign[:10]}")
         return {
             "cancelled_orders": cancelled_orders,
             "cancelled_algos": cancelled_algos,
+            "skipped_foreign": len(skipped_foreign),
             "errors": errors,
         }
 

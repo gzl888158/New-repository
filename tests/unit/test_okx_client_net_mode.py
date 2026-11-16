@@ -4,7 +4,8 @@
 - net_mode 下合约单/条件单/set-leverage 禁止传 posSide（OKX 会拒单）
 - net_mode 下持仓 posSide='net' 按 pos 符号归一化为 long/short，
   下游（P10 ghost 检查/dashboard/止损匹配）全部按 long/short 过滤，零改动兼容
-- _is_net_mode 惰性查询 /account/config 并缓存；查询失败回退双向语义（历史行为）
+- _is_net_mode 惰性查询 /account/config：成功值带 TTL 缓存（可感知账户切换 posMode），
+  查询失败只回退本轮语义、不写缓存（#81，原实现会把回退值永久钉死）
 """
 import json
 
@@ -38,15 +39,52 @@ def test_is_net_mode_query_cached():
     assert calls == ["/api/v5/account/config"]  # 缓存生效，只查询一次
 
 
-def test_is_net_mode_fallback_on_failure():
+def test_is_net_mode_fallback_not_cached():
+    """#81：查询失败只回退本轮语义，不得把回退值写进缓存。
+
+    写入缓存等于把瞬时失败永久化：净仓账户的 posSide 从此一直是 'net'，
+    手动开单白名单与 ghost 判定的 `{symbol}:{side}` 键全部静默失配。
+    """
     c = _make_client(None)
+    calls = []
 
     def _boom(m, p):
+        calls.append(p)
         raise RuntimeError("network down")
 
     c._make_request = _boom
-    assert c._is_net_mode() is False  # 回退双向语义（历史行为）
-    assert c._pos_mode == "long_short_mode"
+    assert c._is_net_mode() is False
+    assert c._pos_mode is None  # 未缓存：下一轮还能重查，不会永久停在回退值上
+    assert c._is_net_mode() is False
+    assert len(calls) == 1  # 失败按 60s 限频重试（见下一条用例）
+
+    c._pos_mode_failed_ts = 0.0  # 限频窗口过期
+    c._make_request = lambda m, p: calls.append(p) or {"code": "0", "data": [{"posMode": "net_mode"}]}
+    assert c._is_net_mode() is True
+    assert c._pos_mode == "net_mode"
+
+
+def test_is_net_mode_failure_rate_limited_then_recovers():
+    c = _make_client(None)
+    calls = []
+    c._make_request = lambda m, p: calls.append(p) or (_ for _ in ()).throw(RuntimeError("down"))
+    assert c._is_net_mode() is False
+    assert c._is_net_mode() is False
+    assert len(calls) == 1  # 60s 限频窗口内不再逐次打 /account/config
+
+    c._pos_mode_failed_ts = 0.0  # 窗口过期
+    c._make_request = lambda m, p: {"code": "0", "data": [{"posMode": "net_mode"}]}
+    assert c._is_net_mode() is True
+    assert c._pos_mode == "net_mode"
+
+
+def test_is_net_mode_change_logged_and_adopted():
+    """账户切换 posMode 后 TTL 到期要自适应并告警（历史上真切过：long_short → net）。"""
+    c = _make_client("long_short_mode")
+    c._pos_mode_ts = 0.0  # 强制过期
+    c._make_request = lambda m, p: {"code": "0", "data": [{"posMode": "net_mode"}]}
+    assert c._is_net_mode() is True
+    assert c._pos_mode == "net_mode"
 
 
 def _capture_place_order(c, captured):

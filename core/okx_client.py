@@ -28,7 +28,7 @@ except ImportError:
     _WS_OPEN_STATE = None  # 旧版使用 .open 属性
 
 from core.models import TickData, BarData, Position, AccountInfo, FundingRate
-from core.order_ownership import is_own_order, prefix_from_config
+from kernel.order_ownership import is_own_order, prefix_from_config
 from core.account_equity import parse_equity_breakdown
 
 class APIKeyPool:

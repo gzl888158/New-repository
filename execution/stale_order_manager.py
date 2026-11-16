@@ -14,6 +14,7 @@ from typing import Dict, Any, List, Optional, Tuple
 from dataclasses import dataclass, field
 from loguru import logger
 
+from kernel.order_ownership import ForeignOrderScope
 from kernel.direction_unifier import DirectionUnifier
 
 
@@ -160,6 +161,9 @@ class StaleOrderManager:
 
         # 扫描间隔
         self._scan_interval = cfg.get("scan_interval_seconds", 30)
+
+        # 归属边界：只处置带本系统 clOrdId 前缀的挂单（用户手动单/第三方单不碰）
+        self._order_scope = ForeignOrderScope(config)
 
         # 内部状态
         self._stale_orders: Dict[str, StaleOrderInfo] = {}  # order_id -> StaleOrderInfo
@@ -705,13 +709,16 @@ class StaleOrderManager:
             logger.error(f"StaleOrderManager scan error: {e}")
 
     async def _fetch_pending_orders(self) -> List[Dict]:
-        """从交易所获取所有活跃挂单（使用线程池执行同步API调用）"""
+        """拉取**本系统**的活跃挂单（线程池执行同步API调用）。
+
+        归属过滤见 kernel.order_ownership.ForeignOrderScope：用户手动单/第三方单一律不处置。
+        """
         try:
             loop = asyncio.get_event_loop()
             result = await loop.run_in_executor(
                 None, self._okx_client.get_orders, "SWAP"
             )
-            return result if isinstance(result, list) else []
+            return self._order_scope.own_only(result if isinstance(result, list) else [])
         except Exception as e:
             logger.error(f"Failed to fetch pending orders: {e}")
             return []
@@ -803,6 +810,7 @@ class StaleOrderManager:
             "total_repriced": self._stats.total_repriced,
             "total_cancelled": self._stats.total_cancelled,
             "total_abandoned": self._stats.total_abandoned,
+            "foreign_orders_skipped": self._order_scope.skipped,
             "by_level": dict(self._stats.by_level),
             "by_symbol": dict(self._stats.by_symbol),
             "actions_by_type": dict(self._stats.actions_by_type),

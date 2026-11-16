@@ -219,6 +219,17 @@ def clean_lock_files():
 
 # ── 主流程 ──────────────────────────────────────────────
 
+def live_stack_pids(running_pids, engine_pid, dashboard_alive):
+    """真存活栈 = 交易引擎进程 ∪ Dashboard 端口。
+
+    两个信号都没有时，`running_pids` 只剩测试/运维脚本进程，不能当作"系统已在运行"
+    ——那条分支会走 input()，而 watchdog 以 DEVNULL stdin 拉起时 input() 直接 EOF 退出。
+    """
+    if running_pids and not (engine_pid or dashboard_alive):
+        return []
+    return list(running_pids)
+
+
 def main():
     t_start = time.time()
     print("=" * 60)
@@ -230,8 +241,18 @@ def main():
     # ── 前置检查：系统是否已在运行 ──
     skip_cleanup = False  # 重启路径跳过 [1/5][2/5]
     running_pids = get_project_processes()
+    engine_pid = is_main_py_alive() if running_pids else None
+    dash_accessible = check_port(8080) if running_pids else False
+    # running_pids 按「命令行含项目路径」匹配，pytest/ops 探针/回填脚本全算在内。
+    # 存活只认真栈信号（交易引擎进程 ∪ Dashboard 端口），否则 watchdog 以 DEVNULL
+    # stdin 拉起的 start.py 会落进 input() EOF -> choice="0" -> sys.exit(0)，
+    # 一次都启动不了（2026-11-16 实盘停摆 85 分钟、6 次自愈空转的根因）。
+    live_pids = live_stack_pids(running_pids, engine_pid, dash_accessible)
+    if running_pids and not live_pids:
+        print(f"  [INFO] 检测到 {len(running_pids)} 个本项目 Python 进程，"
+              f"但交易引擎与 Dashboard 均未存活 -> 视为测试/运维脚本，按正常启动继续")
+    running_pids = live_pids
     if running_pids:
-        dash_accessible = check_port(8080)
         print("  系统已在运行中!")
         print(f"  进程 PID: {running_pids}")
         if dash_accessible:

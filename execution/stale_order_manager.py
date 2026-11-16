@@ -162,8 +162,8 @@ class StaleOrderManager:
         # 扫描间隔
         self._scan_interval = cfg.get("scan_interval_seconds", 30)
 
-        # 归属边界：只处置带本系统 clOrdId 前缀的挂单（用户手动单/第三方单不碰）
-        self._order_scope = ForeignOrderScope(config)
+        # 归属边界：前缀命中或 ordId 在本系统下单登记里的挂单才处置（用户手动单不碰）
+        self._order_scope = ForeignOrderScope(config, lambda: getattr(self._order_executor, "_active_orders", None))
 
         # 内部状态
         self._stale_orders: Dict[str, StaleOrderInfo] = {}  # order_id -> StaleOrderInfo

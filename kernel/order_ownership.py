@@ -1,13 +1,16 @@
 """挂单归属判定：区分本系统下单与同一账户上并存的第三方/手动单。
 
-实盘 2026-11-16：账户在停止交易期间由用户手动下了 SOL-USDT-SWAP 限价单
-（clOrdId 为空），而断连恢复的「撤掉所有旧挂单」不区分来源，会把用户的单一起
-撤掉——以保护之名破坏用户交易。判定口径只认 execution.idempotency_prefix：
-交易所侧已验证本系统到达成交的订单 14/14 均带 okxqt 前缀，外部单前缀为空或为
-OKX 自动生成的 O{ordId}，因此按前缀过滤不会漏撤本系统自己的单。
+实盘 2026-11-16：停止交易期间用户手动挂的 SOL-USDT-SWAP 限价单（clOrdId 为空）被
+「撤掉所有旧挂单」的断连恢复和挂单时效管理器一起撤掉——以保护之名破坏用户交易。
+
+判定口径 = clOrdId 前缀 **或** ordId 在本系统下单登记里。只认前缀经实证不充分：
+交易所近 1200 笔 SWAP 订单关联本地登记后有 34 笔前缀为空却确属本系统（33 笔 grid 的
+post_only 挂单），只按前缀会把它们当外部单放养。登记取 OrderExecutor._active_orders：
+下单成功才写入、终态即删除、persist_active_orders 打开时跨重启恢复，且策略层无一绕过
+执行器直接下单，故它天然不含启动同步补录的外部单（那些只进 orders.db 的 exchange_orphan）。
 """
 from loguru import logger
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, Optional
 
 DEFAULT_PREFIX = "okxqt"
 
@@ -26,23 +29,44 @@ def is_own_order(cl_ord_id: Any, prefix: str) -> bool:
 class ForeignOrderScope:
     """撤单/改单组件的归属边界：从交易所挂单里只挑出本系统的单。
 
-    实盘 2026-11-16 13:49:43 挂单时效管理器把用户挂了 12.6 小时的 SOL 手动单
-    （clOrdId 空、保证金占权益 24.8%）判为 CRITICAL 超时撤掉并暂停该方向 30 分钟，
-    与断连恢复撤单是同一类无归属判定的越权。跳过时只在「有/无外部单」翻转时留痕一次，
-    避免 30s 一轮的扫描刷日志。
+    实盘 2026-11-16 13:49:43 时效管理器把用户挂了 12.6 小时的 SOL 手动单判为 CRITICAL
+    撤掉并暂停该方向 30 分钟，与断连恢复撤单同属无归属判定的越权。跳过时只在「有/无外部
+    单」翻转时留痕一次，避免 30s 一轮的扫描刷日志。
+
+    own_ids_provider 由调用方注入自有 ordId 读取回调，用于认领前缀为空但确属本系统的挂单；
+    缺省或读取失败时退化为纯前缀判定——少处置，不误撤。
     """
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self,
+        config: Optional[Dict[str, Any]] = None,
+        own_ids_provider: Optional[Callable[[], Iterable[str]]] = None,
+    ):
         self.prefix = prefix_from_config(config)
+        self.own_ids_provider = own_ids_provider
         self.skipped = 0
         self._notice_active = False
 
+    def _own_ids(self) -> set:
+        """读取自有下单登记；异常不外抛，退化为空集合（= 纯前缀判定）。"""
+        if self.own_ids_provider is None:
+            return set()
+        try:
+            return {str(i) for i in self.own_ids_provider() or ()}
+        except Exception as e:
+            logger.warning(f"[order-scope] 自有下单登记不可用，退化为纯前缀判定: {e}")
+            return set()
+
     def own_only(self, orders: Any) -> list:
         """返回属于本系统的挂单；非本系统单计数并首次/末次留痕。"""
+        own_ids = self._own_ids()
         own, foreign = [], []
         for od in orders or []:
             key = od.get("clOrdId", od.get("cl_ord_id", ""))
-            (own if is_own_order(key, self.prefix) else foreign).append(od)
+            if is_own_order(key, self.prefix) or str(od.get("ordId") or "") in own_ids:
+                own.append(od)
+            else:
+                foreign.append(od)
         self.skipped += len(foreign)
         if bool(foreign) != self._notice_active:
             self._notice_active = bool(foreign)

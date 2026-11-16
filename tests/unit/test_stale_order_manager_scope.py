@@ -6,13 +6,18 @@ SOL-USDT-SWAP buy 1.31@65（clOrdId 空，保证金 28.38U＝权益 24.8%）补�
 exchange_orphan 后，管理器 5 秒内判其 CRITICAL 并撤销（交易所终态 accFillSz=0、
 state=canceled，用户挂单意图被抹掉，且该标的方向被暂停 30 分钟）。
 
-修复后：只处置带本系统 clOrdId 前缀（execution.idempotency_prefix）的挂单；
-clOrdId 为空或为 OKX 生成的 O{ordId} 一律不碰，并计入 foreign_orders_skipped。
+修复后：只处置「clOrdId 带本系统前缀（execution.idempotency_prefix）」**或**
+「ordId 在 OrderExecutor._active_orders 自有下单登记里」的挂单；两者都不满足
+（用户手动单、OKX 生成的 O{ordId}）一律不碰，并计入 foreign_orders_skipped。
+
+第二条判据的实盘依据：交易所近 1200 笔 SWAP 订单关联本地下单登记后，34 笔前缀为空
+但确属本系统（33 笔 grid，多为 post_only 挂单）——只按前缀判定会把它们当外部单放养，
+失去时效管理即反向缺陷。反向保护：登记只含本系统下单，用户手动单不在其中。
 """
 
 import time
 
-from execution.stale_order_manager import StaleOrderManager
+from execution.stale_order_manager import StaleOrderInfo, StaleOrderManager
 
 _PREFIX = "okxqt"
 # 12.6 小时前创建 —— 超过 CRITICAL 阈值 3600s，正是实盘那笔手动单的年龄量级
@@ -37,6 +42,13 @@ class _FakeClient:
         return {"sCode": "0", "data": [{"ordId": order_id, "sCode": "0"}]}
 
 
+class _FakeExecutor:
+    """OrderExecutor 替身：只提供自有下单登记 _active_orders（键为交易所 ordId）。"""
+
+    def __init__(self, own_ids=()):
+        self._active_orders = {str(i): {"status": "pending"} for i in own_ids}
+
+
 def _order(ord_id, cl_ord_id, symbol="SOL-USDT-SWAP", px="65"):
     return {
         "ordId": ord_id, "clOrdId": cl_ord_id, "instId": symbol,
@@ -46,10 +58,10 @@ def _order(ord_id, cl_ord_id, symbol="SOL-USDT-SWAP", px="65"):
     }
 
 
-def _mgr(pending, prefix=_PREFIX):
+def _mgr(pending, prefix=_PREFIX, executor=None):
     mgr = StaleOrderManager({"execution": {"idempotency_prefix": prefix}})
     client = _FakeClient(pending)
-    mgr.set_dependencies(client, None)
+    mgr.set_dependencies(client, executor)
     return mgr, client
 
 
@@ -123,3 +135,71 @@ async def test_missing_create_time_still_fails_closed():
     await mgr._scan_pending_orders()
 
     assert client.cancelled == []
+
+
+async def test_blank_prefix_registered_in_executor_is_handled():
+    """#87 核心：clOrdId 为空但 ordId 在自有下单登记里 = 本系统网格 post_only 挂单，
+    必须继续受时效管理。只认前缀时它被当成外部单放养（实盘 34 笔）。"""
+    registered = _order("555", "")  # 网格 post_only：交易所侧 clOrdId 为空
+    mgr, client = _mgr([registered], executor=_FakeExecutor(["555"]))
+
+    await mgr._scan_pending_orders()
+
+    assert client.cancelled == [("SOL-USDT-SWAP", "555")]
+    assert mgr.get_stats()["foreign_orders_skipped"] == 0
+
+
+async def test_manual_blank_order_absent_from_registry_stays_untouched():
+    """反向保护不得被放宽：登记里只有别的单时，用户手动单（空前缀、不在登记）仍不碰。"""
+    manual = _order("4102496163394719744", "")
+    own_registered = _order("555", "", symbol="ETH-USDT-SWAP")
+    mgr, client = _mgr([manual, own_registered], executor=_FakeExecutor(["555"]))
+
+    await mgr._scan_pending_orders()
+
+    assert client.cancelled == [("ETH-USDT-SWAP", "555")]
+    assert mgr.get_stats()["foreign_orders_skipped"] == 1
+
+
+def test_scope_reads_registry_from_injected_executor():
+    """归属边界的自有登记来自执行器 _active_orders（下单成功才写入，故不含外部单）。"""
+    mgr, _ = _mgr([_order("555", "")], executor=_FakeExecutor(["555", "111"]))
+
+    assert mgr._order_scope._own_ids() == {"555", "111"}
+
+
+async def test_registry_read_failure_degrades_to_prefix_only():
+    """登记读取抛错时不得中断时效扫描，只能退回纯前缀判定（少处置，不误撤）。"""
+    mgr, client = _mgr([_order("555", ""), _order("111", f"{_PREFIX}own")])
+    mgr._order_scope.own_ids_provider = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+
+    await mgr._scan_pending_orders()
+
+    assert client.cancelled == [("SOL-USDT-SWAP", "111")]
+
+
+async def test_executor_without_registry_degrades_to_prefix_only():
+    """执行器未注入/无 _active_orders 时退化为纯前缀判定（安全侧：少处置不误撤）。"""
+    registered_looking = _order("555", "")
+    own = _order("111", f"{_PREFIX}gridETH")
+    mgr, client = _mgr([registered_looking, own], executor=object())
+
+    await mgr._scan_pending_orders()
+
+    assert client.cancelled == [("SOL-USDT-SWAP", "111")]
+    assert mgr.get_stats()["foreign_orders_skipped"] == 1
+
+
+async def test_reprice_verify_accepts_blank_prefix_registered_new_order():
+    """重挂闭环：新单若走执行器但 clOrdId 为空，也须被确认（否则重挂次数上限被绕过）。"""
+    new_order = _order("777", "", px="64.5")
+    mgr, _ = _mgr([new_order], executor=_FakeExecutor(["777"]))
+    old = StaleOrderInfo(
+        order_id="111", symbol="SOL-USDT-SWAP", side="buy", pos_side="net",
+        order_type="limit", price=65.0, quantity=1.31, create_time=_STALE_MS / 1000,
+    )
+
+    found = await mgr._verify_replaced_order(old, 64.5)
+
+    assert found == "777"
+

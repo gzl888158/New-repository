@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-16T14:16:10",
+  "generated_at": "2026-11-16T15:09:43",
   "func_soft_limit": 150,
   "file_count": 428,
-  "total_loc": 225677,
+  "total_loc": 225701,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -128,7 +128,6 @@
     "core/okx_client.py": 3523,
     "core/ops_self_heal.py": 303,
     "core/order_fingerprint_masker.py": 6,
-    "core/order_ownership.py": 56,
     "core/order_state_machine.py": 6,
     "core/parameter_rollback_guard.py": 231,
     "core/parameter_write_gateway.py": 167,
@@ -257,6 +256,7 @@
     "kernel/models.py": 134,
     "kernel/numeric.py": 15,
     "kernel/order_fingerprint_masker.py": 499,
+    "kernel/order_ownership.py": 80,
     "kernel/order_state_machine.py": 299,
     "kernel/pnl_bill_matching.py": 173,
     "kernel/profit_optimizer.py": 1318,

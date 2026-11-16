@@ -195,3 +195,85 @@
 
 - 维持停栈。若用户下令恢复：`backup_state.py --label pre_resume` → 按第 1 项决定 SOL 单处置 → 重锚权益基线 → `compileall` 自检 → 确认 `OKXQT_ExternalWatchdog` 仍禁用 → 独立会话拉起 `start.py` → 轮询 `startup_status.json` → `/api/health` 200 → 观察期重点看 `dirty_orders`/`orphan_position` 是否误平手动单、本地权益是否收敛到 114.29 → 异常即回滚。恢复后再单独确认是否重启自愈计划任务。
 - 若用户仍不下令恢复：明日巡检以 `exchange_drift_check.py --json --alert` 为主入口，重点看 SOL 挂单是否仍在/是否已成交（成交即触发第 1 项的紧迫性）、外部账单是否继续增长、权益桥残差是否仍收敛在 ±0.35 内。
+
+---
+
+## 十四、13:45–14:20 第三轮：用户下令「重启验证」，恢复交易并逐项取证
+
+用户下令重启（覆盖 11-15 14:27 的停止指令）。本轮改动（`f73bdff` 断连撤单作用域 + 本轮 #83/#84）全部经停栈→起栈激活。**恢复动作本身按 #72 清单执行**：`backup_state.py --label pre_resume` 经校验快照 → 预登记 `SOL-USDT-SWAP:net` → 三门禁 → 全量回归 → 独立会话拉起 → 就绪轮询 → 健康端点 → 观察期。
+
+### 14.1 启动与就绪（全部实测）
+
+| 项 | 结果 |
+|---|---|
+| 拉起方式 | `Invoke-CimMethod Win32_Process Create` 独立会话执行 `start.py`（ReturnValue 0，PID 40500），**未重定向 stdin**、不由交互工具会话直拉 |
+| 就绪 | `startup_status.json` = `phase=running`、`main_ready=true`、`dashboard_ready=true`、`startup_elapsed_seconds=10` |
+| 进程树 | 8 个 python.exe（40500→34444→44544→47516→32376→17804；34444→36924→17132），main 心跳 pid 17804 |
+| 健康 | `/api/health` 200：`status=ok`、`trading_engine=healthy`、`watchdog_phase=running`、`restart_count=0`、`heartbeat_age_seconds≤5` |
+| 栈外自愈 | 13:5x `Enable-ScheduledTask OKXQT_ExternalWatchdog` → `State=Ready`，13:59:59 已实际执行一轮（这是 11-15 关闭自愈后首次恢复） |
+| ERROR | 全日仅 2 类：`SYSTEM_HIGH_CPU 86.5%`（回归期间，见 17.3）与 `[AGI] diagnosis stage failed`（新缺陷，第十六节） |
+
+### 14.2 第 1–2 轮关于"恢复后果"的预测全部被实测证实
+
+- 启动同步：`[order_persistence] startup sync: local=0 exchange=1 aligned=0 inserted=1 dirty=0 ok=True` —— 交易所那笔外部单走 **补录**（`inserted`）而非 `dirty`，**`dirty_orders` 未关闸**（第二轮"撤回论据"的判断正确）。
+- **框架外自动平仓未触发**：`orphan_position` / `auto_close` / 白名单命中日志 0 条，`_handle_orphan_positions` 全程安静。原因不是白名单生效（见第十五节），而是那笔单在触发平仓前**先被另一个组件撤掉了**。
+- 权益基线**自动重锚**（#72 第 3 项无需手改文件）：`risk_status.json` → `initial_capital=effective_peak=current_equity=114.3699`、`peak_equity=543.5154`（`account_history` 历史 MAX）、`current_drawdown≈-6e-8`、`is_paused=false`、tier 1/2/3 全 false。启动时 78.98% 的名义回撤被 `global_risk.py:145-186` 的死亡螺旋保护重置为以实时权益为峰，**不需要**（也不应）手工编辑该文件。
+
+### 14.3 交易所侧复核（`exchange_drift_check.py --baseline-equity 100.4421`，14:04:02）
+
+`totalEq=114.2601`、持仓 0、**在途挂单 0**、`ordFrozen=0`；13:45 之后 `/account/bills` **0 条**（无任何成交/费用/资金费）；时钟偏移 4432ms、代理 RTT 560ms、直连仍 ConnectTimeout（代理 7897 单点未变）。权益桥残差 13.818，与第二轮取证的外部净已实现 +14.1823 相差 −0.364，落在既往 ±0.35 的费用/资金费口径带内 → **外部漂移口径继续自洽，无新增资金损失**。
+
+> 注意 **"在途挂单 0"不是预测中的"挂单仍在"**：那笔手动单已被系统撤掉，详见下一节。这是本轮最重要、也是唯一直接触及用户交易的发现。
+
+---
+
+## 十五、P0：系统撤掉了用户的手动挂单（本轮最重要、唯一直接触及用户交易的发现）
+
+**告警**：14:18:27 已按契约单独推送（`data/alerts_outbox.jsonl`，级别 P0；`no_channel_configured` —— 外部通道凭据仍空，见 #63）。
+
+**事实链**（全部取自实盘日志与交易所侧只读取证）：
+
+| 时刻 | 事件 |
+|---|---|
+| 13:49:21 | 全栈重启（本轮「重启验证」动作） |
+| 13:49:43.280 | `execution.stale_order_manager:_cancel_stale_order:502 - Order 4102496163394719744 cancelled successfully` |
+| 13:49:43.280 | `:472 - Stale order abandoned: SOL-USDT-SWAP buy @65.0, direction paused for 30min` |
+| 13:49:43–14:19:43 | `_direction_paused["SOL-USDT-SWAP:buy:net"]` 生效 30 分钟，该路由期间禁止再开 SOL 买单（已自然到期） |
+
+- **受害者是用户的手动单**：`SOL-USDT-SWAP buy 1.31@65`，`clOrdId` 为**空串**（本系统单恒带 `okxqt` 前缀，交易所侧已验证 14/14），01:11:53 创建，3x cross，`ordFrozen=imr=28.3833 USDT` ≈ 当时权益的 **24.8%**，距成交 −9.6%。
+- **为什么必撤**：`StaleOrderManager` 每 30s 扫描，档位 300/900/1800/3600s。该单已挂 12h37m → CRITICAL；`_decide_action` 在 CRITICAL 只对「价格偏离 < 3%」改判 `REPRICE_CLOSER`，本单偏离 |65−100.1|/100.1 ≈ 35% → 走 `CANCEL_ABANDON`，并附带暂停方向。**推论（比本轮事故更重要）：任何手动单只要挂过 1 小时，起栈后必被撤掉或改价，与本轮是否重启无关——本轮只是恰好第一个撞上。**
+- **资金侧结论：零损失，但用户交易意愿被破坏。** 交易所侧 `accFillSz=0`、`state=canceled`；13:45 之后 `/account/bills` **0 条** → 无成交、无费用、无已实现盈亏；28.38U 保证金原路释放（现可用 107.46）。
+- **为什么 #76 的预检漏了它**：上轮穷举的是 `okx_client` 断连撤单与启动同步两条路径；而 `execution/stale_order_manager.py` 是**独立组件**（不在 `order_executor` 包内，由引擎单独拉起、自带 30s 循环），既无 `enabled` 开关也无任何归属判定。教训固化为：**穷举「会动单的入口」必须按 REST 出口（`cancel_order`/`place_order` 的每个调用方）反查，不能按包名正查。**
+
+**修复（已提交待重启激活，#84）**——把归属判定从「每个调用点各自记得过滤」改成「取单漏斗唯一入口过滤」：
+
+- 新增 `kernel/order_ownership.ForeignOrderScope`（自 `core/order_ownership.py` 迁入 kernel 层以解开 `core <-> execution` 环）：`own_only()` 只放行 `clOrdId` 以配置前缀开头的单；非本系统单计数 `foreign_orders_skipped`，并在「首次出现」与「全部离场」时各打一条 INFO（带 instId/ordId/clOrdId 样本），使这类事件在日志里可被搜到而不是静默。
+- 接线点选在 `_fetch_pending_orders`：它同时是 `_scan_pending_orders` 与 `_verify_replaced_order` 的唯一取数口，一处生效覆盖两条路径。改价动作本身走 `order_executor.handle_signal`，本系统单仍带前缀，改价后回验不受影响。
+- 6 条新测试（`tests/unit/test_stale_order_manager_scope.py`，改前必红）：手动单绝不撤、OKX 自动生成 `O{ordId}` 标记单绝不撤、本系统过期单仍正常撤（保护未退化）、混合场景只处理自己的单、前缀取自配置不硬编码、缺 `cTime` 时 fail-closed。
+
+## 十六、P1：AGI 诊断阶段自起栈起每个周期整体失败
+
+- **现象**：13:54:57 起 `logs/error_2026-11-16.log` 每 5 分钟一条 `[AGI] diagnosis stage failed`（至 14:25:04 共 7 条），异常 `UnboundLocalError: cannot access local variable 'name' where it is not associated with a value`；`_orchestrator.py:run_cycle:352` 捕获后**丢弃整个 diagnose 输出**，`cycle=682…688` 连续 7 周期 `status=degraded`，本周期应产出的告警与收敛动作全部为空。
+- **根因**：`_diagnostic_plugins.py: diagnose_strategy_resonance_guards` 里 `if host._resonance_enabled:` 块写在 `for name, c in ...items():` **循环之外**，却引用只有循环体才绑定的 `name`。
+- **更深一层**：即使不崩，循环外的判断也只看最后一个策略——共振升级对其余策略永远不生效。这是同一个错误位置上的第二个缺陷。
+- **为什么重启前没暴露**：`for name in _coerce_dict(contrib.get("strategies"))` 在 `strategies` 为空时循环体不执行、`if` 也在循环外不触发；起栈后 contribution 才有 4 个策略条目并进入有告警的分支。
+- **修复**：把共振块移入每策略循环（顺带消掉 5 个未使用变量，净 −4 行），语义从「只看最后一个」变为「每个策略独立判定」。2 条新测试：① 空 contribution + 非空 alerts 必须不再崩；② 多策略场景必须每个策略都被扫描（`resonated == {"grid","trend"}`）。第 ① 条的第一版写法用集合推导式做 repro，因空 `alerts` 短路而**误判为绿**，改为直调插件才拿到真实的红。
+- **状态**：18 条共振相关测试 + 5606 回归全绿；**同样待重启激活（#83）**。
+
+## 十七、门禁、回归与副作用留痕
+
+- **三门禁（本轮修复后实测）**：复杂度 PASS（428 文件 / 225677 LOC；`kernel/order_ownership.py` 作为新文件放行，基线经批准的 `--update` 从 225606 上调到 225677，理由=新增独立归属模块 + 2 个新测试文件）；架构 PASS（19 包 / 0 环；曾 FAIL 出 `core <-> execution` 双向环，解法是把共享模块下沉到 `kernel`）；阻塞 REST PASS（存量 8 / 敏感 38，基线未动）。
+- **全量回归**（BelowNormal 优先级 `scripts/ops/run_regression_lowprio.ps1`）：**5612 passed / 0 failed / 330.65s**（= 上一轮 5606 + 本轮 6 条归属测试）。
+- **观察期实况（13:49–14:26）**：心跳 pid 17804 连续无中断（uptime 2152s @14:25）；`/api/health` 200、`restart_count=0`；启动同步 `inserted=1 dirty=0 ok=True`、下单闸门开放；**首笔引擎订单** 14:08:21 `ETH-USDT-SWAP sell limit 0.19@1810.23733`（`clOrdId=okxqtematETHSWA…`）→ 14:08:35 全部成交 @1810.24，TP 1735.99 / SL 1828.35 条件单落位并验证 active；14:12:39–14:13:11 三次网络断连，恢复后 `[DISCONNECT-CANCEL] 撤销普通挂单 0 单` ×3 —— 须诚实标注：**`f73bdff` 的作用域收紧这三次未被真实考验**（当时在途挂单为 0），不能记作「已实盘验证」；日志格式与跳过 algo 条件单（保护持仓 TP/SL）符合预期；`_direction_paused` 已到期；当前交易所 `totalEq=114.3215`、活跃持仓 1、在途挂单 0、`unexplained_residual` 13.88 vs 外部净已实现 +14.18 → 差 −0.30，仍在既往 ±0.35 费用/资金费带内。
+- **状态守护副作用**：跑测试期间 3 个 `data/*.json`（`global_state`/`monitor_status`/`risk_status`）与快照不一致，守护按「宁可留脏也不倒退实盘状态」拒绝回写并报 `polluted_not_restored`。复核结论：文件内容仍是引擎实盘值（`current_equity=114.4069`、`initial_capital=114.3699`、`is_paused=false`），**未被测试污染**；1s 采样把引擎自身写入误归因给测试进程，属可观测性瑕疵（记 P3），fail-safe 方向本身正确。
+- **自检修正（留痕）**：`alert_push.py --help` 曾被当作参数写入一条 `level="--help"` 的垃圾告警，已从 `data/alerts_outbox.jsonl` 精确删除该行（只删自己刚写的那一条，其余未动）。
+
+## 十八、更新后的待办与优先级（第三轮）
+
+1. **P0（须用户下令重启才能生效）#84 + #83**：归属过滤与 AGI 修复已在代码树、门禁与回归全绿，但**尚未在运行进程中生效**。重启前，本账户任何手动挂单满 1 小时仍会被 `StaleOrderManager` 撤掉或改价 → **在激活之前请不要在该账户下手动手动单**。
+2. **P1 #76（重开）**：重启前预检清单不完整（本轮实证漏掉 `stale_order_manager`），须按 REST 动单出口反查重建穷举口径。
+3. **P1 #81**：`manual_override_positions` 键含 `:long/:short`，`net_mode` 下 30 条历史登记全部失配——白名单实际上是空的。
+4. **P1 #63**：外部告警通道凭据仍空，P0/P1 告警只能落本地 outbox（本轮 2 条均是）。
+5. **P2 #82**：`orders.db` 不落 `cl_ord_id`，本地无法复核归属，取证只能打交易所接口。
+6. **P2 #79**：观察期续到 14:49（起栈 +1h），重点：断连撤单是否命中真实挂单、激活后 `foreign_orders_skipped` 计数是否 >0 且不动用户单、ETH 空单 TP/SL 是否被 stale 路径改动。
+7. **P3**：状态守护归因瑕疵、`scripts/ops/_probe_*` 探针归档、`metrics_pipeline.jsonl.1`（389MB）清理。

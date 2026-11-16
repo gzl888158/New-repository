@@ -64,7 +64,7 @@ execution:
   reconciliation_interval: 10
   retry_attempts: 3
   slippage_tolerance: 0.004
-  orphan_position_auto_close: true
+  orphan_position_auto_close: false  # 2026-11-16 重启窗口临时置 false（外部 AZTEC 多单未纳管），观察期结束后回 true
   orphan_stop_loss_enabled: true
   orphan_stop_loss_pct: 0.01  # 原 0.02：幽灵持仓止损收紧，orphan 本就是异常状态
   orphan_take_profit_pct: 0.04

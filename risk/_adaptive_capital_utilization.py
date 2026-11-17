@@ -14,6 +14,7 @@ from kernel.capital_utilization_engine import (
     UtilizationAction,
     UtilizationTier,
 )
+from risk.margin_attribution import split_margin_attribution
 
 
 class AdaptiveCapitalUtilizationMixin:
@@ -127,8 +128,8 @@ class AdaptiveCapitalUtilizationMixin:
             utilization_rate = used_margin / total_equity if total_equity > 0 else 0
 
             (strategy_usage, strategy_used_margin,
-             margin_reconciliation_delta,
-             margin_reconciliation_ok) = self._compute_strategy_margin_usage(used_margin)
+             margin_reconciliation_delta, margin_reconciliation_ok,
+             framework_external_margin) = self._compute_strategy_margin_usage(used_margin)
 
             self._capital_utilization = {
                 "total_used": used_margin,
@@ -137,6 +138,7 @@ class AdaptiveCapitalUtilizationMixin:
                 "utilization_rate": utilization_rate,
                 "target_utilization": self._target_utilization,
                 "by_strategy": strategy_usage,
+                "framework_external_margin": framework_external_margin,
                 "timestamp": datetime.now().isoformat(),
                 "history": self._capital_utilization.get("history", []),
                 "reset_at": self._capital_utilization.get("reset_at"),
@@ -168,9 +170,11 @@ class AdaptiveCapitalUtilizationMixin:
                 self._reset_idle_cash_optimizations()
                 logger.warning(
                     "Capital utilization reconciliation failed: account used={}, "
-                    "strategy ledger={}, delta={}; skipping offensive optimization",
+                    "strategy ledger={}, framework external={}, delta={}; "
+                    "skipping offensive optimization",
                     used_margin,
                     strategy_used_margin,
+                    framework_external_margin,
                     margin_reconciliation_delta,
                 )
                 self._persist_utilization_state()
@@ -254,31 +258,13 @@ class AdaptiveCapitalUtilizationMixin:
         return total_equity, used_margin, available
 
     def _compute_strategy_margin_usage(self, used_margin: float):
-        """按策略汇总持仓保证金占用，并与账户级 used_margin 对账。
-        返回 (strategy_usage, strategy_used_margin, delta, reconciliation_ok)。"""
-        strategy_usage = {}
-        positions = self.sqlite_storage.get_trade_records_by_status("open")
-        managed_position_keys = {
-            type(self)._position_record_key(pos)
-            for pos in positions
-            if type(self)._is_managed_position_record(pos)
-        }
-        for pos in positions:
-            _ph = type(self)._is_placeholder_position_record(pos)
-            if _ph and type(self)._position_record_key(pos) in managed_position_keys:
-                continue
-            if not pos.get("filled_price"):
-                continue
-            strategy = pos.get("strategy_name") or pos.get("strategy") or "unknown"
-            margin = pos.get("margin", 0)
-            strategy_usage[strategy] = strategy_usage.get(strategy, 0) + margin
-        strategy_used_margin = sum(strategy_usage.values())
-        margin_reconciliation_delta = strategy_used_margin - used_margin
-        # 提高下限到 5.0：现货持仓折算总权益但不占保证金、trade_records open
-        # 滞后于交易所真实持仓等小额差异不应持续触发 CRITICAL；百分比保留对大账户收敛
-        reconciliation_tolerance = max(5.0, abs(used_margin) * 0.10, abs(strategy_used_margin) * 0.10)
-        margin_reconciliation_ok = abs(margin_reconciliation_delta) <= reconciliation_tolerance
-        return (strategy_usage, strategy_used_margin, margin_reconciliation_delta, margin_reconciliation_ok)
+        """按归属拆分持仓保证金并与账户级 used_margin 对账。
+
+        返回 (strategy_usage, strategy_used_margin, delta, reconciliation_ok,
+        framework_external_margin)。口径与实盘失败模式见 `risk/margin_attribution.py`。
+        """
+        return split_margin_attribution(
+            self.sqlite_storage.get_trade_records_by_status("open"), used_margin)
 
     def _run_utilization_engine_analysis(
         self, total_equity, used_margin, available, strategy_usage,
@@ -412,6 +398,7 @@ class AdaptiveCapitalUtilizationMixin:
                 "capital_efficiency": self._capital_utilization.get("capital_efficiency", 0.0),
                 "capital_efficiency_valid": self._capital_utilization.get("capital_efficiency_valid", False),
                 "strategy_used_margin": self._capital_utilization.get("strategy_used_margin", 0.0),
+                "framework_external_margin": self._capital_utilization.get("framework_external_margin", 0.0),
                 "margin_reconciliation_delta": self._capital_utilization.get("margin_reconciliation_delta", 0.0),
                 "margin_reconciliation_ok": self._capital_utilization.get("margin_reconciliation_ok"),
                 "utilization_trend": self._capital_utilization.get("utilization_trend", 0.0),

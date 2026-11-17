@@ -178,6 +178,11 @@ def run(status_only: bool = False) -> int:
         proc = _start_stack()
         state.setdefault("start_history", []).append(time.time())
         state["start_history"] = state["start_history"][-20:]
+        # 先落盘再等就绪：READY_SECONDS(150) 比任务周期(120s) 长，而 start.py 的清理会把
+        # 本守护当成残留进程杀掉——历史只会在 _wait_ready 之后写，实例被杀就永远写不进去，
+        # 「每小时 <= 3 次」和「间隔 >= 300s」两道闸因此失效（2026-11-17 半天 287 次拉起，
+        # watchdog_state.json 冻结在最后一次成功写入的时刻）。
+        _save_state(state)
         _log(f"stack down -> started start.py pid={proc.pid}")
         ok = _wait_ready()
         after = probe()

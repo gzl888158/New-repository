@@ -107,23 +107,21 @@ def is_main_py_alive():
     return None
 
 def kill_old_processes():
-    """清理由本项目残留的 Python 进程（watchdog/main/dashboard）"""
+    """只清理交易栈自身的进程（判据见 kernel/process_scope.py，非栈进程一律不碰）"""
+    from kernel.process_scope import stack_pids_to_kill
     my_pid = os.getpid()
-    pids = get_project_processes()
-    pids = [p for p in pids if p != my_pid]
+    pids = stack_pids_to_kill(my_pid, BASE_DIR)
     if not pids:
         log("  无残留进程")
         return True
     log(f"  发现 {len(pids)} 个残留进程: {pids} (当前 PID={my_pid})")
     for pid in pids:
-        if pid == my_pid:
-            continue
         try:
             run_powershell(f"Stop-Process -Id {pid} -Force -ErrorAction SilentlyContinue", timeout=5)
         except Exception:
             pass
     time.sleep(2)
-    remaining = [p for p in get_project_processes() if p != my_pid]
+    remaining = stack_pids_to_kill(my_pid, BASE_DIR)
     if remaining:
         log(f"  [WARN] {len(remaining)} 个顽固残留: {remaining}")
         return False
@@ -146,11 +144,12 @@ def wait_port_free(port=8080, timeout=15):
 
 def hard_stop():
     """彻底停止：多轮杀进程（防 watchdog 重新拉起）+ 清理锁 + 等待端口"""
+    from kernel.process_scope import stack_pids_to_kill
     my_pid = os.getpid()
     log("  彻底停止所有进程...")
     # 多轮循环：防止 watchdog 在杀 main.py 后立即重新拉起
     for attempt in range(4):
-        pids = [p for p in get_project_processes() if p != my_pid]
+        pids = stack_pids_to_kill(my_pid, BASE_DIR)
         if not pids:
             break
         for pid in pids:
@@ -158,7 +157,7 @@ def hard_stop():
         if attempt < 3:
             time.sleep(1.5)
     # 验证
-    remaining = [p for p in get_project_processes() if p != my_pid]
+    remaining = stack_pids_to_kill(my_pid, BASE_DIR)
     if remaining:
         log(f"  [WARN] {len(remaining)} 个顽固残留: {remaining}")
     else:

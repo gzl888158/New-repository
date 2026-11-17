@@ -280,3 +280,116 @@
 1. 是否要我把套保建议**接到执行侧**（开合约空头腿）。这需要：KillSwitch 解除 + 重启激活 + 您明确承担短腿的强平/资金占用风险。**在实测费率环境转正之前，我的建议是不接**——现在是负 carry。
 2. `dynamic_core_ratio` 是否要在恢复交易时一并打开（打开＝趋势里更晚落袋、更吃回撤反弹，方向与「反收割」一致但会放大净值波动）。
 3. 前三轮遗留：`Disable-ScheduledTask -TaskName OKXQT_ExternalWatchdog`、恢复交易口径（#71）、是否为激活 #101/#55/本轮改动专门重启。
+
+---
+
+# 第八轮（13:55–14:50）：#111 归属口径落地，但取证把我自己的上一轮结论推翻了
+
+## 十四、本轮结论摘要
+
+1. **P0（最要紧，先说）**：**本系统在 13:38:36 与 14:17:30 两次市价平掉了您 13:10:57 手动开的 XRP-USDT-SWAP 多单**（先部分 0.62 张 @0.9636，再全平 0.92 张 @0.9608），两笔都是 `clOrdId=okxqtprofXRPSWA…take`、`reduceOnly=1`、`strategy=profit_lock`。这**不是**外部平仓，也不是您自己平的。第七轮日报第十一节写的「本轮及此后都未对其做任何动作」**是错的，正式撤回**。
+2. 根因唯一且已修：执行器把手动开单白名单读成 `execution/data/` 下的 **1 条陈旧副本**，导致 S6 豁免集合里只有 AZTEC，XRP 不在其中。提交 `bf87399` 改为读项目根 `data/`（32 条 / 23 符号）。
+3. **#111 的口径 D1 已落地**（提交 `0068fb8`）：无 `filled_price` 且 qty≠0 的占位（sync/manual）记录，其保证金单独成桶 `framework_external_margin`——不进策略账本，只从对账差里剔除。
+4. **但 D1 不充分**（本轮自己反证出来的，没有当成已解决）：14:17:30 那条 sync 行被对账器判 `recovered_close` 关掉后账本 open=0，账户侧若还有手动保证金就变成「无行可归」，依旧 fail-closed。**今日 14:17:42 之后不再报 `reconciliation_failed`，只因为我们把仓平光、`total_used=0.0`，不是 D1 起了作用。**
+5. 全量回归 **5810 passed / 0 failed / 388.67s**（BelowNormal，较上轮 5793 恰好 +17＝本轮新增测试数），五项门禁全 PASS，三条提交 + 一次基线重锚（已披露）。
+6. **未重启**：`bf87399`/`0068fb8` 对运行中的进程无效。且取证发现 `_load_manual_override_positions()` 只在 `__init__` 调用一次（`execution/order_executor/_executor.py:135`），**改文件不能免重启补救**——这是本轮唯一一个「我无法自行缓解」的结论。
+
+## 十五、P0 取证：两次平仓都是我方下的单
+
+### 15.1 直接证据（日志原文，可复核）
+
+| 时刻 | 证据 |
+|---|---|
+| 13:38:22 | `core.profit_lock_engine:compute:277 - [PROFIT_LOCK] breakeven retrace partial: XRP-USDT-SWAP long pnl=0.25% retrace=0.37% ratio=40%` |
+| 13:38:23 | `_risk_monitor:_check_trailing_take_profit:700 - Profit lock partial XRP-USDT-SWAP long … qty=61.600000` → `order_queue:add_order - Order added: ORD00000001, strategy: profit_lock` |
+| **13:38:36** | `place_order request body: {"instId":"XRP-USDT-SWAP","side":"sell","ordType":"market","sz":"0.62",…,"clOrdId":"okxqtprofXRPSWA1794893914557take","px":"0.9636","reduceOnly":true}` |
+| 14:17:21 | `[PROFIT_LOCK] trailing full close: XRP-USDT-SWAP long pnl=-0.04% retrace=0.37% trail=0.35%` |
+| **14:17:30** | `place_order request body: {…,"sz":"0.92",…,"clOrdId":"okxqtprofXRPSWA1794896246889take","px":"0.9608","reduceOnly":true}` → 14:17:31 `Order executed: 4106856131732410368, short XRP-USDT-SWAP @ 0.9608` |
+| 14:17:33 | `_order_tracking:737 - Position closed (no open record): XRP-USDT-SWAP entry=0.9612 exit=0.9604, PnL: -0.0736` |
+| 14:17:38 | `_ghost_bill_backfill:157 - Ghost close backfilled from bills: XRP-USDT-SWAP 4ce83f1d-… pnl=0.0690 (5 bill(s))` |
+
+今日 `place_order request body` 全天 **2 次**，两次都是这两笔平仓——**没有第三笔**。所以「引擎今日未提交任何委托」这句第七轮结论同样作废（第七轮 13:22 复核时确实还没有，13:38 才发生，是我把 13:33 的快照当成了终态）。
+
+### 15.2 经济影响
+
+您开的 154 XRP（1.54 张 @≈0.9616）被分两段平光：0.62 张平在 0.9636（我方记账 +0.1426）、0.92 张平在 0.9608（−0.0736），账本回填净额 **+0.069 USDT**，另有手续费 0.0740。**绝对金额可忽略，越权性质不可忽略**：这是在 11-15「停止交易」指令下、KillSwitch 生效期间，对您的仓位做的实际处置。
+
+### 15.3 为什么四道保护全部放行
+
+同一份错路径是**所有归属判据的共同单点**：
+
+```
+execution/order_executor/_executor.py  →  读 execution/data/manual_override_positions.json（1 条 AZTEC，11-16 17:12:54 起未更新）
+  ├─ _reconciliation.get_manual_override_symbols() → {AZTEC}
+  ├─ _risk_monitor:606  S6 豁免 `if symbol in manual_symbols: continue` → XRP 不命中 → 落袋链直接下单
+  ├─ _risk_gate_sync._sync_manual_override_to_risk_gate() → set_protected_symbols({AZTEC}) → 第五轮接的十条链路一起失效
+  └─ risk_gate.set_manual_override_symbols({AZTEC}) → L3 兜底同样放行
+```
+
+第七轮第十一节列的「三重保护已逐项核实」错在：我核实的是**根目录那份文件的内容**，而运行进程读的是另一份。这是判断依据选错，不是运气差——所以本轮补的不只是路径，还有 `test_executor_init_uses_canonical_helper` 这种**禁止再出现第二处路径拼接**的结构约束。
+
+### 15.4 附带发现：孤儿保护单循环同样打在这只手动仓上
+
+今日 `orphan stop loss placed` **32 次**、`Cleaned orphaned conditional order` **33 次**，标的全是 XRP-USDT-SWAP（`algoClOrdId=ORPHANdaaf48dd…`，触发即由交易所替您平仓）。14:17:31 仓位被平光后循环自然停止。**根因与豁免表同一个**，`bf87399` 一并解决。
+
+## 十六、本轮代码改动
+
+| 提交 | 内容 |
+|---|---|
+| `bf87399` | `kernel/manual_override_scope.py` 新增唯一权威路径 `manual_override_whitelist_path()`；`_executor.py` 改调该函数（冻结文件 2270→2269 行）。旧副本 `execution/data/…` 原样保留、不改写（防丢独有登记，测试 `test_execution_dir_copy_carries_no_unique_registration` 已钉住） |
+| `0068fb8` | 新增 `risk/margin_attribution.py`（75 行纯口径：`split_margin_attribution`）；`_adaptive_capital_utilization.py` 的 `_compute_strategy_margin_usage` 退化为 4 行委托（573→560 行），状态文件与告警日志新增 `framework_external_margin` 字段 |
+| `6af0cd7` | 复杂度基线重锚 `433 文件 / 226696→226774 LOC`：新模块 +75、`manual_override_scope` +17，两个冻结热点合计 **−14**——增量全部来自「把口径搬出冻结文件」，方向是把 God-Object 继续拆开 |
+
+测试：新增 `tests/unit/test_manual_override_whitelist_path.py`（6 条，含旧写法反证）、`tests/unit/test_margin_attribution_framework_external.py`（9 条，**改前 8 红**）、集成 IT-6/IT-7（真实 SQLite 正反面）；`test_strategy_margin_reconciliation.py` 12 处解包点改 5 值。
+
+## 十七、#111 的剩余部分（登记为 #116，未实施）
+
+D1 只覆盖「账本里有外部行」这一半。另一半是**账户侧有保证金、账本侧无行**：
+
+- **D4**：`_compute_strategy_margin_usage` 应从**交易所**持仓里把 symbol ∈ `protected_symbols()` 的保证金在对账前扣掉（须 `asyncio.to_thread`，并与账本-derived 外部桶去重，否则同笔保证金会双计）。
+- **D5**：P7-4（`risk/_adaptive_health_monitor.py:394-449`）对已登记的手动持仓**不该再造 `open` sync 行**——本轮的整条污染链（造行 → 挂 29/32 次保护止损 → 对账器把平仓账单吸收成 `recovered_close` → 留下无主的账户保证金）源头就是这一步。
+- D3（sync 行创建后永不刷新）保持 open；IT-7 已钉住「外部行虚高时仍须 fail-closed」，所以 D4/D5 落地前不会把风险糊过去。
+
+另登记 **#117（下一步，未做）**：启动期对豁免表做**可见性断言**——载入后条目数为 0 或路径非权威文件时打 CRITICAL 告警。本轮不顺手加，是因为它需要自己的改前必红测试与一次门禁重锚，而在已跑完全量回归之后追加生产改动会让这 5810 条结果失效。
+
+## 十八、门禁与测试
+
+- 复杂度冻结：PASS（重锚后 `--check` 复跑一致）；架构指标：19 包 0 环 PASS；阻塞 REST：存量 8（基线 8）/ 方法 38 PASS；撤改单静态审计：**62/62 有结论、待处置 0**。
+- 定向：白名单路径 6 + 外部桶 9 + 保证金对账 12 + 集成 7 全绿。
+- 全量回归（`run_regression_lowprio.ps1`，BelowNormal）：**5810 passed / 46 warnings / 388.67s**，实盘栈全程 UP、心跳未过期、零重启。
+- 状态守护：本轮仍报 3 个 `polluted_not_restored`（`grid_adaptive_state.json`/`metrics_latest.json`/`startup_status.json`），与第七轮同型（短会话变更次数未达采样阈值、live 模式守护**零回写**），方向安全，不改代码。
+
+## 十九、实盘当前状态（14:42 只读复核）
+
+| 项 | 值 |
+|---|---|
+| 交易所持仓 / 在途委托 | **0 / 0**（您的 XRP 手动仓已不在场） |
+| `totalEq` / USDT 可用 | 119.2905 / 119.3831（`frozenBal=0`、`imr=0`） |
+| 权益桥残差 | −0.1146（基线取 `risk_status.json` 14:42:17 快照，属正常 mark 抖动，未归因不下结论） |
+| KillSwitch | 仍**启用**，今日 `L0_kill_switch` 拦截 **1021** 条开仓信号 |
+| 对账闸 | 14:17:42 最后一次 `reconciliation_failed`（累计今日 116 条、11 日 1560 条）；14:44 状态 `low`，**原因是零保证金** |
+| 进程 | pid 14248 / 26400，起于 09:39:11，**本轮未重启** |
+| `trade_records` | closed 841、pending_fill 3（3 条为历史 ARB/SUI 网格遗留）、**open 0** |
+
+## 二十、刻意不做
+
+1. **不重启**：须您确认。这是本轮唯一卡住的环节，且直接决定 P0 是否还会复发。
+2. **不动您的单与仓**：交易所现无您的持仓，也无我方在途单；`orphan_position_auto_close` 仍 false。
+3. **不改写旧副本**：`execution/data/manual_override_positions.json` 保留原样（内容已核实无独有登记）。
+4. **不撤白名单条目**：`XRP-USDT-SWAP:long/:short` 仍在表内。副作用要说清：**symbol 粒度豁免意味着我们自己的 XRP 策略仓也会失去落袋/自动减仓保护**，只靠策略层止损。是否清掉已平掉的登记项，等您决定。
+5. **不追加生产代码**（见 #117 的理由）。
+
+## 二十一、下一步
+
+**待您决策（我不自行执行）**
+
+1. **是否现在重启激活 `bf87399`**——这是本轮最重要的一项。**不重启的每一天，您手动开的仓都可能被落袋链市价平掉**（今日已实证两次）；同时重启也一并激活 #101、#55 与第七轮的默认关闭逻辑。我的建议：**尽快重启**，理由不是收益，而是止损性质的边界修复。
+2. 重启前若您打算手动开仓：请知悉豁免表在旧进程里近乎为空，此时开仓**不受保护**。
+3. 遗留：#103（停栈 vs 正式恢复交易）、#71 外部持仓口径、`Disable-ScheduledTask OKXQT_ExternalWatchdog`、套保是否接执行侧（费率仍为负，建议不接）。
+
+**自主推进项（不需确认）**
+
+1. #116 的 D5（P7-4 不为手动仓造行）→ D4（交易所侧外部保证金），顺序上先断污染源头。
+2. #117 启动期豁免表可见性断言（含改前必红测试）。
+3. 之后回到队列：#55 → #88 → #86 → #70 → #75 → #62/#69 → #59 → #51 → #54 → #58 → #71 → #72 → #60。
+4. 清理遗留工件：`backup/pre_regression_20261116_1750`、`%TEMP%/okxqt_state_guard_mirror`、`%TEMP%/headproof/*`、孤儿 journal `journal_pid34380_t1794878970808.json`。

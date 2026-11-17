@@ -1,7 +1,9 @@
 """每日自动化检查脚本
 
 每天 09:00 由 Windows 任务计划程序触发，产出 data/reports/daily_check_YYYY-MM-DD.md。
-检查范围：引擎健康 / 日志错误 / PnL 与持仓 / 策略信号与拒绝原因。
+检查范围：引擎健康 / 日志错误 / PnL 与持仓 / 策略信号与拒绝原因，
+外加两个只读观测区块（第 5 资金费率套保、第 6 AGI 行情判断记分板）——
+观测区块恒不计入健康判定与退出码，攒样本用；判定口径见各自函数 docstring。
 设计原则：fail-soft（每个区块独立 try），最终产出可读报告；引擎宕机时退出码非 0。
 """
 from __future__ import annotations
@@ -244,6 +246,40 @@ def section_funding_carry() -> Dict[str, Any]:
     return out
 
 
+def section_agi_scoreboard() -> Dict[str, Any]:
+    """AGI 行情判断记分板的日频只读观测：把判断序列对着真实行情打分，不参与任何下单判定。
+
+    同样是子进程跑 ops CLI（标准库依赖 + 交易所客户端隔离，见 section_funding_carry）。
+    这里默认**让它落工件**：日频跑一次就是每天攒一条 history，攒够样本才谈得上趋势。
+
+    区块恒 ok=True，不进 sections 计数——当前基线判定就是 zero_variance（#131），
+    把它计入退出码会让 09:00 的日报天天红，真正的健康异常反倒被淹掉。
+    等记分板跑出 beats_baseline 再考虑升级成门禁。
+    但 rc=2（问不到）必须在正文里说成「问不到」，不能留白让人误读成「没问题」。
+    """
+    out: Dict[str, Any] = {"ok": True, "lines": []}
+    script = REPO_ROOT / "scripts" / "ops" / "agi_judgment_scoreboard.py"
+    cmd = [sys.executable, str(script)]
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    try:
+        proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env,
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=240)
+    except Exception as exc:
+        out["lines"].append(f"⚠ 判断记分板未执行：{type(exc).__name__}: {exc}")
+        return out
+    if proc.returncode == 2:
+        out["lines"].append("⚠ 判断记分板未取到数据（行情/lineage 不可达），"
+                            "**不得**据此认为判断质量没问题："
+                            f"{(proc.stderr or '').strip()[-200:]}")
+        return out
+    lines = (proc.stdout or "").splitlines()
+    if proc.returncode == 1:
+        lines = [f"⚠ {ln}" if ln.startswith("  判定：") else ln for ln in lines]
+    out["lines"].extend(lines)
+    return out
+
+
 def build_report() -> str:
     now = datetime.now()
     since = now - timedelta(hours=24)
@@ -279,10 +315,15 @@ def build_report() -> str:
     lines.extend(carry["lines"])
     lines.append("")
 
+    agi = section_agi_scoreboard()
+    lines.append("## 6. AGI 行情判断记分板（只读，不计入健康判定）")
+    lines.extend(agi["lines"])
+    lines.append("")
+
     sections = {"引擎健康": health["ok"], "日志错误": logs["ok"],
                 "PnL持仓": pnl["ok"], "策略信号": strat["ok"]}
     failed = [k for k, v in sections.items() if not v]
-    lines.append("## 6. 结论")
+    lines.append("## 7. 结论")
     if failed:
         lines.append(f"⚠ 异常区块：{', '.join(failed)}")
     else:

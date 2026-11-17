@@ -217,20 +217,33 @@ class AGIOrchestratorMixin:
             """KillSwitch 状态变更告警回调——通过 alert_manager 通知运营者。
 
             action: "enable" | "disable"
+
+            AlertManager.send_alert 是协程，同步回调里调用只会得到一个从未执行的
+            coroutine（2026-11-17 09:45:56 实盘 KillSwitch 启用，运营者零告警），
+            所以取 coroutine 后投递到当前事件循环，无环时显式记 ALERT_DROPPED。
             """
             am = getattr(self, "alert_manager", None)
             if am is None:
                 return
             try:
                 if action == "enable":
-                    severity = "critical"
+                    severity = "CRITICAL"
+                    alert_type = "kill_switch_enabled"
                     title = "⛔ KillSwitch 已启用 — 所有开仓已暂停"
                     msg = f"全局开仓暂停开关已启用（平仓照常放行）。原因: {reason or '未说明'}，操作者: {by or '未知'}"
                 else:
-                    severity = "info"
+                    severity = "INFO"
+                    alert_type = "kill_switch_disabled"
                     title = "✅ KillSwitch 已解除 — 开仓恢复"
                     msg = f"全局开仓暂停开关已解除。原因: {reason or '未说明'}，操作者: {by or '未知'}"
-                am.send_risk_alert(severity=severity, title=title, message=msg)
+                coro = am.send_alert(alert_type, f"{title}｜{msg}", severity=severity,
+                                     metadata={"reason": reason, "by": by})
+                if asyncio.iscoroutine(coro):
+                    try:
+                        asyncio.get_running_loop().create_task(coro)
+                    except RuntimeError:
+                        coro.close()
+                        logger.warning(f"[ALERT_DROPPED] {alert_type}: no running event loop")
             except Exception as e:
                 logger.warning(f"KillSwitch alert delivery failed: {e}")
 

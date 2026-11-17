@@ -145,3 +145,136 @@
 1. `Disable-ScheduledTask -TaskName OKXQT_ExternalWatchdog` —— 停止自愈拉起，彻底回到「停栈」态（重新启用：`Enable-ScheduledTask -TaskName OKXQT_ExternalWatchdog`）。
 2. 恢复交易的口径：KillSwitch 是否解除（`enable=false`）、#71 框架外持仓处置口径、`orphan_position_auto_close` 是否回 `true`。
 3. #101/#55 等「已提交未激活」项是否值得为激活专门重启一次（当前栈 UP 且健康，重启代价 = 中断 + 观察期）。
+
+---
+
+# 第七轮（12:35–13:30）：深化现货长期持仓套利
+
+## 七、本轮结论摘要
+
+1. **这条线现在挣不到钱，挣到钱的路径也还没接上——所以本轮只做「正确性 + 经济闸 + 只读取证」，一行执行代码都没写。** 13:17 用真账号跑只读计划：XRP/SOL/ETH 近 30 期结算费率均值为**负**（−6.1%/−3.7%/−3.8% 年化），BTC **+3.7%** 落在滞回带内不足以开腿；账户**非现金现货为零**（权益 119.45 USDT 全在 USDT/合约侧），根本没有可套保的长持底仓。
+2. **在制品（用户 12:37 未提交的 `services/spot_trend_hold.py` 草稿）里 6 处会导致错误决策或当场崩溃的缺陷已修**，其中 2 处用「改前必红」单测钉死：`min_funding_rate=0` 时 `(avg-min)/(min*2)` **当场 ZeroDivisionError**；`should_unwind` 读的是**类默认值**而非本次生效的 exit 阈值（配置改了也不生效）。
+3. **本轮新抓到 2 个我自己差点放过去的假绿**：① CLI 分两次 `asyncio.run` → 第二阶段落在已关闭的事件循环上，输出「3 个标的 no_funding_data」，**看起来像"没有费率数据"，实际是取数根本没跑**；② 我给动态底仓写的归一化区间 `[exit, enter]` 与它自己的 docstring 相反——开关一打开，趋势刚达标就把 `core_ratio` 顶到 **1.0**，等于**瞬间完全冻结现货落袋**。两条都由测试/实跑暴露，不是审查猜出来的。
+4. **实盘侧本轮零资金动作、零配置生效**：`funding_arb.enabled=false`、`dynamic_core_ratio=false` 双默认关；仓库内**没有任何**下单/撤单接线（计划里 `execution_wired: false` 是硬编码事实，不是开关）；KillSwitch 仍 `enabled=true`（09:45:56 起，原因「未经授权自动拉起，重新执行停交易指令」）。
+5. **用户的在制品看板改动我没有提交**：`dashboard/engine.py`、`static/dashboard_v2.html`（现货持仓面板）仍是未提交状态，不是我写的、未过我的验证，已快照到 `backup/inflight_dashboard.patch` 交还处置。
+6. **实盘侧新情况（须您知悉，未做任何干预）**：13:10:57 交易所以 `clOrdId=""` 开了 **XRP-USDT-SWAP 多 154（5x isolated，保证金 29.63 = 权益 24.7%）**。已三重取证确认**不是本系统下的单**（今日 SWAP 16 笔 bills 前缀命中 0、`orders.db` 今日 0 行、`trade_records` 只在 13:11:32 以 `strategy_name='sync'/exit_reason='manual'` 补录）。它的副作用是**框架外持仓吃掉近四分之一权益的保证金却无法归属策略**，导致资金利用率自 13:11 起恒 `reconciliation_failed` → 已登记 **#111**（与 #86/#71 同源，口径须您定）。
+
+## 八、实测：费率环境与净 carry 可行性（只读）
+
+| 项目 | 实测值 | 口径 |
+|---|---|---|
+| 账户权益 | 119.4498 USDT（13:11:21 落盘读数） | `/account/balance` `totalEq` |
+| 非现金现货持仓 | **0 个币种**（USDT/USDC 之外无持币） | `details[].ccy/eqUsd`，`/account/positions` 不返回现货 |
+| XRP-USDT-SWAP 近 30 期均值 | −0.000056（**−6.1%** 年化）→ `rate_below_exit` | `/public/funding-rate-history`（新→旧） |
+| SOL-USDT-SWAP 近 30 期均值 | −0.000033（−3.7%）→ `rate_below_exit` | 同上 |
+| ETH-USDT-SWAP 近 30 期均值 | −0.000035（−3.8%）→ `rate_below_exit` | 同上 |
+| BTC-USDT-SWAP 近 30 期均值 | **+0.000034（+3.7%）** → `rate_in_hysteresis_band` | 高于 exit 3.3%、低于开腿门槛 11% |
+| 全场最优（上午 100 期回看） | **+11.5% 年化** | 本轮 11:20 探针（`backup/funding_carry_probe_20261117.json`） |
+| 短腿往返成本先验 | 0.14%（taker×2 + 0.04% 滑点） | `core/roundtrip_cost.py`，真账本样本不足时回退 |
+
+**判定**：+3.7% 的 BTC 均值对 0.14% 往返成本要**约 14 天**才回本（`breakeven_days`），而资金费率符号 30 期里翻来覆去——这正是 `positive_share` 与 `carry_below_roundtrip_cost` 两道闸存在的意义。上午探针给的「最优 11.5%」也在同一个量级，**结论一致：环境不支持开腿，支持继续观测**。
+
+## 九、代码处置与新增
+
+### 9.1 在制品草稿 → 独立模块
+
+草稿把套保逻辑写进了 `services/spot_trend_hold.py`（趋势守仓模块），我把它整体迁到新文件 `services/spot_funding_arb.py`（**320 行，纯决策层：不联网、不下单、不碰 DB**），并补齐草稿缺的三样东西：**成本闸、符号稳定性闸、逐标的拒因留痕**。原草稿快照在 `backup/inflight_spot_trend_hold.patch`（可回退）。
+
+修掉的 6 处：
+
+| # | 缺陷 | 后果 | 处置 |
+|---|---|---|---|
+| 1 | `intensity=(avg-min)/(min*2)` | `min_funding_rate=0` 当场 **ZeroDivisionError**（而 0 的语义「任何正费率都套保」合法） | 分母改为配置无关的固定跨度 + 单测复刻反证 |
+| 2 | `should_unwind` 引用 `FundingArbConfig.exit_funding_rate` | 读**类默认值**，配置里的 exit 阈值形同不存在 | 改读决策自身携带的生效阈值 + 单测复刻反证 |
+| 3 | `rates: List[float]` 但 `List` 未导入 | 潜伏（函数内注解不求值，不当场炸） | 如实登记为潜伏缺陷，不夸大成在线故障 |
+| 4 | 注释「0.0005 ≈ 年化 4.4%」 | 实际 **54.75%**，差一个数量级，会误导门槛取值 | 门槛按 `rate×3×365` 重算并在 config 注释写清 |
+| 5 | lookback 用 `rates[-N:]` | 交易所返回**新→旧**，切片取到的是**最旧** N 期 | 改 `rates[:N]`，单测钉住顺序 |
+| 6 | 无任何成本比较 | 「费率>0 就套保」＝把 0.14% 往返成本当空气，负期望开腿 | 新增 `net_carry = avg×3×horizon − cost` 闸 + `breakeven_days` |
+
+### 9.2 新增文件
+
+| 文件 | 作用 | 关键安全性质 |
+|---|---|---|
+| `services/spot_funding_arb.py` | 套保决策层：`decide_funding_hedge()` 六道闸按序短路、`build_hedge_plan()` 聚合 | 缺成本样本 → `cost_unavailable` **不对冲**；缺费率 → `no_funding_data` 不对冲；不伪造任何读数 |
+| `scripts/ops/spot_funding_arb_plan.py` | 只读 CLI：现货名义 × 真费率 × 真成本 → 建议 | 默认**不写文件**；`--out` 显式才落盘且不建议指向 `data/`；退出码 0/2 |
+
+### 9.3 动态底仓比例（`trend_hold.dynamic_core_ratio`）
+
+草稿里 `compute_dynamic_core_ratio()` **写完了但没有任何调用方**（死代码）。我把它接进 `SpotTrendHoldPolicy.decide()` 并加开关：
+
+- 关（默认）：`core_ratio` 恒为配置值 0.5 —— **与既往行为逐字节一致**，不改变任何现网压制止盈的语义；
+- 开：`[enter_score, 1.0]` 线性映射到 `[core_ratio, 1.0]`，迟滞带 `[exit, enter)` 内**钳回基础底仓**（守仓资格还在，但不加码）。
+
+方向修正的实证：第一版按草稿的 `[exit, enter]` 区间写测试就红了——`score == enter_score`（刚达升档门槛）算出 `core_ratio = 1.0`，即**开关一开、网格完全不再落袋**。这与草稿 docstring 自己写的「趋势刚达标时只守基础底仓」正相反。改成 `[enter, 1.0]` 后 4 条测试全绿。
+
+### 9.4 交易所数据源
+
+`core/okx_client.py` 新增 `get_funding_rate_history_async()`（异步专用，带 TTL 缓存、失败返回 `[]` 由调用方 fail-closed）。阻塞 REST 门禁复核：新增方法是 async 且**只走 `_async_make_request`**，门禁 **PASS 存量=8（基线 8）敏感方法=38** —— 没有给事件循环添新的阻塞点。
+
+## 十、门禁与测试
+
+### 提交（3 条，均可单独回滚）
+
+| hash | 内容 | 生产代码影响 |
+|---|---|---|
+| `d55302a` | 动态底仓比例接线 + 加码方向修正（`services/spot_trend_hold.py`、`tests/unit/test_spot_trend_hold.py`） | 生产 LOC +32 |
+| `b40bd4b` | 套保决策层 + 费率历史取数 + 只读计划 CLI（`services/spot_funding_arb.py`、`core/okx_client.py`、`config.yaml`、`scripts/ops/spot_funding_arb_plan.py`、`tests/unit/test_spot_funding_arb.py`、复杂度基线） | 生产 LOC +323 |
+| `docs(ops)`（紧随其后单独提交） | 本轮日报 + 台账留痕 | 文档 |
+
+### 门禁
+
+- 复杂度冻结：**须披露的重锚** —— 基线 `--update` **226341 → 226696（+355）**，文件 432 → 433。增量构成：新决策模块 314 行、`spot_trend_hold` +32、`okx_client` +28（新方法 24 + `__init__` 4）。规则 B 破口 `services/spot_trend_hold.py` 241→273、`core/okx_client.py` 3568→3596；规则 C 破口 `okx_client.__init__` 193→197（两个缓存字段与相邻 5 个 funding-rate 缓存字段同段落，挪进懒加载能为凑指标写出更糟的代码，判定不挪）。**这不是静默放宽**：重锚随提交 `__C2__` 一起进版本库。
+- 架构指标：`PASS 包=19 边=19 环=0`（高 fan-in：utils 14、kernel 12）。
+- 阻塞 REST：`PASS 存量=8（基线 8）敏感方法=38` —— 新增取数方法为 async-only，未扩大实盘阻塞面。
+- INIT 残留 / 预启动守卫（只读复核）：`orphan_position_auto_close=False`、`orphan_stop_loss_enabled=True`、AZTEC 白名单命中 `entries=32`，与第六轮一致，本轮未触碰。
+- 撤/改单调用点审计：`有结论 62 / 待处置(unguarded) 0`。
+- 语法与导入：`spot_funding_arb_plan.py` / `spot_funding_arb.py` / `spot_trend_hold.py` / `okx_client.py` 全部 `py_compile` 通过；`config.yaml` `yaml.safe_load` 往返后 `funding_arb` 与 `dynamic_core_ratio` 键位、类型正确。
+
+### 测试
+
+- `tests/unit/test_spot_funding_arb.py` **26 passed**（新增）：6 道闸各自短路、lookback 只吃最新 N 期且顺序反了会红、负费率不套保、成本闸随 horizon 天数变向、缺成本样本 fail-closed、`inf` 回本天数序列化成 `null`、计划聚合与按**绝对金额**排序、拒因逐标的留痕、历史缓存 TTL 命中与失败不投毒（`object.__new__(OKXClient)` 只测取数分支）、CLI 现货口径（剔现金/权益地板/脏字段不崩）、输出自带「执行接线=无」；含 2 条**改前缺陷复刻反证**。
+- `tests/unit/test_spot_trend_hold.py` **22 passed**（+4）：开关关闭时逐字节保持既往口径（守仓恒 0.5）、开关打开后 `[enter,1.0]` 渐进加码、迟滞带钳回基础底仓、非 PERSISTENT 与数据陈旧一律 `core_ratio=0` 且 `allow_take_profit=True`。
+- 全量回归（13:19–13:26，BelowNormal，`scripts/ops/run_regression_lowprio.ps1`）：**5793 passed / 0 failed / 409.64s**，退出码 0。较上一轮 5763 **恰好 +30**（本轮新增 26 + 4 条），无既有用例被打破；全程实盘栈 UP，心跳未过期（13:22 只读取证 `upl=0.0`、`在途挂单 0`）。
+
+## 十一、实盘侧观察：13:10:57 用户手动 XRP 多单（框架外持仓）
+
+只读漂移复核（`exchange_drift_check.py` 13:22）发现**活跃持仓从第六轮 10:01 的 0 个变成 1 个**，必须先归因再谈别的：
+
+| 取证 | 结果 | 判定 |
+|---|---|---|
+| 交易所 bills 今日 SWAP 16 笔 | **全部 `clOrdId=""`**，本系统前缀（`okqt`/`okxqt`）命中 **0** 笔 | 不是本系统下的单 |
+| `data/orders.db` 今日订单行 | **0 行** | 引擎今日未提交任何委托，KillSwitch 未泄漏 |
+| `data/trading.db` 今日 `trade_records` | 1 行：`XRP-USDT-SWAP long 154 @0.9612 strategy_name='sync' exit_reason='manual'` 13:11:32 | 引擎**事后同步补录**的外部持仓，非自开 |
+| 该笔开仓 | 13:10:57 `subType=1`，保证金 29.6346 USDT（权益的 24.7%），5x isolated，`upl +0.6314` | 用户在 OKX 侧手动开的 XRP 多 |
+
+**处置：不撤、不改、不平**（本轮及此后都未对其做任何动作）。三重保护已在位并逐项核实：白名单 `data/manual_override_positions.json` 已含 `XRP-USDT-SWAP:long`（2026-09-19 登记）、`orphan_position_auto_close=false`、#96/#98 归属豁免已随 09:39 起栈生效。
+
+**顺带查到一个新缺陷（登记 #111，P2）**：这笔外部持仓吃掉的 29.67 USDT 保证金无法归属到任何策略，于是 `data/capital_utilization_state.json` 自 13:11:21 起 `status=reconciliation_failed`、`strategy_used_margin=0` vs `total_used=29.6666`、`margin_reconciliation_delta=-29.6666`、`recommended_action=hold`。`orchestration/quant_agi_orchestrator/_diagnosis.py:202` 见 `margin_reconciliation_ok is False` 会产出 `capital_reconciliation_failed`，并被 `_action_dispatch.py:1067`/`_offensive_allocation.py:160` 消费——方向是 fail-closed（压制激进分配），**但今日日志该关键字 0 命中，消费链是否真的走到尚未证实**，故只登记不下结论。它与 #86（引擎自下单成交后 `strategy_name` 为空）同源：**框架外持仓的保证金归属没有口径**。
+
+**与本轮套利线的关系**：这是**合约**多单不是现货底仓，`spot_notional_by_symbol` 正确地没有把它算成可套保现货（现货口径只取 `balance.details`）；XRP 近 30 期费率均值 **−6.1% 年化**，即当前是**空头付多头**，方向上这个手动多单是在收资金费、而不是我们模型里的「现货多+合约空吃正费率」。两件事不要混。
+
+## 十二、安全边界与刻意不做
+
+1. **没有执行路径**：`build_hedge_plan()` 返回体里 `execution_wired: false` 是常量，不是配置。仓库内**没有任何**调用方把建议变成合约空头单——调度器、策略、执行器三处均未接线，也确实**不该**在 KillSwitch 生效期接。
+2. **两个开关默认全关**：`strategies.spot_grid.funding_arb.enabled=false`、`trend_hold.dynamic_core_ratio=false`。即使有人误开 `dynamic_core_ratio`，它只会**多守仓**（少卖），不会新增卖出。
+3. **不伪造读数**：费率历史取不到 → `[]` → `no_funding_data` 不对冲；往返成本样本不足 → `cost_unavailable` 不对冲；趋势明细缺失/行情陈旧 → 中性 `HARVEST` 且**不改动已持久化模式**。三个方向都是「数据不可信就不动作」。
+4. **只读取证工具不写 `data/`**：CLI 默认零落盘。`data/*.json` 在实盘运行期由引擎独占（#61/#99 的教训），工具产物一律指向 `backup/`。
+5. **未重启**：本轮全部改动对**运行中进程无效**（`services/*`、`core/okx_client.py`、`config.yaml` 都是起栈时加载）。当前栈 UP 且健康、KillSwitch 拦着，为一条「默认关的决策层」专门烧一次重启预算是负收益 → 与 #101/#55 合并到下次**必要**重启。
+6. **状态守护的一条告警已复核为误归因**：本轮 13:11 短会话（3.3s）里 `capital_utilization_state.json` 被判 `polluted_not_restored`。取证：文件内部 `timestamp` 与 mtime 一致（13:11:21.290969），是**实盘引擎自己写的**；1s 采样器要求「会话内变更 ≥2 次」才认定实盘持有，短会话只变 1 次 → 漏判。方向安全（live 模式守护**零回写**，宁可留脏也不倒退实盘），与 `conftest.py:96-97` 记的设计一致，**据此不改代码**。
+7. **未提交项披露**：`dashboard/engine.py`、`static/dashboard_v2.html`（用户 12:37 的现货持仓面板在制品）原样保留在工作区，不提交、不改写、不回滚，快照见 `backup/inflight_dashboard.patch`。
+8. **探针脚本不入版本库**：`scripts/ops/_probe_funding_carry_20261117.py`（只读公共 REST）证据已转档 `backup/funding_carry_probe_20261117.json`，日报交付后删除。
+
+## 十三、下一步
+
+**自主闭环项（不需确认）**
+
+1. 把只读 CLI 挂进**日频观测**（不改交易路径）：每天跑一次 `spot_funding_arb_plan.py --symbols <现货网格标的> --out backup/funding_arb_plan_<date>.json`，攒 5–7 天样本，等 `positive_share` 与 `net_carry` 稳定为正再谈接线——**先证明环境支持，再谈功能**。
+2. #55（`LongHoldGuard.collect_state/restore_state` 至今无调用方，`services/long_hold_guard.py:344-364`）与本轮的 `trend_hold` 持久化是同一族问题：底仓/模式跨重启不丢。下一轮把两者的接线点一次性找准，随下次必要重启一并激活。
+3. 清理遗留工件：`backup/pre_regression_20261116_1750`、`%TEMP%/okxqt_state_guard_mirror`、`%TEMP%/headproof/*`、本轮 `_probe_funding_carry_20261117.py`。
+4. 待办队列按优先级继续：**#111**（框架外持仓保证金归属，本轮新建，因占用 24.7% 权益而排最前）→ #55 → #88 → #86 → #70 → #75 → #62/#69 → #59 → #51 → #54 → #58 → #71 → #72 → #60；本轮新建并已实现 **#106–#110**（现货长持套利①–⑤，其中 ④⑤ 为本轮收口）。
+
+**待您确认项（我不会自行执行）**
+
+1. 是否要我把套保建议**接到执行侧**（开合约空头腿）。这需要：KillSwitch 解除 + 重启激活 + 您明确承担短腿的强平/资金占用风险。**在实测费率环境转正之前，我的建议是不接**——现在是负 carry。
+2. `dynamic_core_ratio` 是否要在恢复交易时一并打开（打开＝趋势里更晚落袋、更吃回撤反弹，方向与「反收割」一致但会放大净值波动）。
+3. 前三轮遗留：`Disable-ScheduledTask -TaskName OKXQT_ExternalWatchdog`、恢复交易口径（#71）、是否为激活 #101/#55/本轮改动专门重启。

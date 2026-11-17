@@ -10,6 +10,7 @@ from loguru import logger
 
 from ._enums import RetryableError
 from ._fill_gate import PENDING_FILL
+from kernel.manual_override_visibility import audit_load, report_findings
 from kernel.position_scope import normalize_side, position_key
 
 
@@ -180,16 +181,24 @@ class ReconciliationMixin:
                 logger.error(f"Reconciliation failed: {e}")
 
     def _load_manual_override_positions(self):
-            """加载手动开单白名单（显式归属 strategy=manual_override）。"""
+            """加载手动开单白名单（显式归属 strategy=manual_override），并做启动期可见性审计（#117）。
+
+            这份表是「非自己下的单不撤不改不碰」的唯一数据源；读不到它不会报错，只会让系统
+            安静地把用户手动仓当框架外孤儿处置，所以加载结果必须无条件过一遍判据并落日志。
+            """
+            raw, error = None, ""
             try:
                 if os.path.exists(self._manual_override_file):
                     with open(self._manual_override_file, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                    if isinstance(data, dict):
-                        self._manual_override_positions = self._normalize_override_keys(data)
+                        raw = json.load(f)
+                    if isinstance(raw, dict):
+                        self._manual_override_positions = self._normalize_override_keys(raw)
             except Exception as e:
+                error = str(e)
                 logger.warning(f"加载手动开单白名单失败: {e}")
                 self._manual_override_positions = {}
+            report_findings(audit_load(path=self._manual_override_file, raw=raw, error=error,
+                                       entries=getattr(self, "_manual_override_positions", None)))
 
     def _normalize_override_keys(self, raw: Dict[str, Any]) -> Dict[str, Any]:
             """载入时重键：#81 归一化未生效的窗口可能落下 `:net` 这类无方向键，

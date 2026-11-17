@@ -49,7 +49,7 @@ from ._reconciliation import ReconciliationMixin
 from ._signal_handling import SignalHandlingMixin
 from ._stoploss_reconcile import StopLossReconcileMixin
 from ._tp_sl_management import TpSlManagementMixin
-from kernel.manual_override_scope import manual_override_whitelist_path
+from kernel.manual_override_scope import is_unowned_risk_order, manual_override_whitelist_path
 
 
 class OrderExecutor(
@@ -1967,6 +1967,16 @@ class OrderExecutor(
         await self._lifecycle_manager.create_order(order_data)
         await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.VALIDATION, OrderPhase.VALIDATION)
         self._persist_order_init(order_data)
+
+        # 账户级风控单在提交出口重问归属：决策→排队→提交实测隔 13s，豁免可能刚刚登记（#124）
+        if is_unowned_risk_order(fields["strategy_name"], fields["symbol"]):
+            logger.warning(f"Risk order dropped at submit exit (manual_override): "
+                           f"{fields['strategy_name']} {fields['symbol']} {fields['signal_type']}")
+            if fields["order_id"]:
+                await self._order_queue.update_order_status(fields["order_id"], "cancelled")
+            await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.CANCELLED)
+            self._persist_order_rejected(order_data)
+            return None
 
         is_close_signal = order_data.get("reduce_only", False)
         if not is_close_signal:

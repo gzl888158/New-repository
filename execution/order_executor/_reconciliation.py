@@ -10,6 +10,7 @@ from loguru import logger
 
 from ._enums import RetryableError
 from ._fill_gate import PENDING_FILL
+from kernel.manual_override_scope import set_protected_symbols
 from kernel.manual_override_visibility import audit_load, report_findings
 from kernel.position_scope import normalize_side, position_key
 
@@ -315,6 +316,8 @@ class ReconciliationMixin:
                         "note": "框架外持仓，自动平仓已关闭，登记待人工确认",
                     }
                     await asyncio.to_thread(self._save_manual_override_positions)
+                    # 立即发布豁免：scheduler 每轮才同步一次豁免表（5s），窗口内已排队的减仓单会把这个刚登记的仓当普通持仓平掉
+                    set_protected_symbols(self.get_manual_override_symbols())
                     logger.warning( f"框架外持仓 {symbol} {side} 未自动平仓，已登记为手动开单白名单（manual_override），待人工确认" )
 
     async def _recover_stop_losses_after_restart(self, okx_pos_map: Dict[str, Any]):

@@ -68,3 +68,17 @@ def is_protected_symbol(symbol: str, context: str = "") -> bool:
             f"手动开单白名单持仓，本系统不撤/不改/不碰，该仓风险由操作者自担"
         )
     return True
+
+
+# 按交易所全量持仓做减仓/平仓的账户级下单方（历史上都不查归属：#96/#98/#115/#124）。
+# 策略自身的开平仓不在表内：它平的是本系统账本里的仓，同合约有手动仓时也必须能出场。
+ACCOUNT_RISK_STRATEGIES = frozenset({
+    "risk_l3", "global_risk", "profit_lock", "correlation_risk", "blacklist", "agi_profit_take",
+})
+
+
+def is_unowned_risk_order(strategy_name: str, symbol: str) -> bool:
+    """下单出口的最后一次归属复核：判据在决策循环里问过，但决策到提交隔着队列（实盘 13s），豁免可能刚登记。"""
+    if str(strategy_name or "") not in ACCOUNT_RISK_STRATEGIES:
+        return False
+    return is_protected_symbol(symbol, f"{strategy_name} 下单出口")

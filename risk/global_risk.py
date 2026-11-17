@@ -865,9 +865,10 @@ class GlobalRiskControl:
             # P1-5: 并行执行减仓（REST 限流器自动序列化，避免 API 限频）
             async def reduce_one(position, reduce_qty):
                 try:
-                    await self._reduce_position(position, ratio)
-                    logger.info(f"{reason}: reduced {position.symbol} by {ratio*100:.0f}% (qty={reduce_qty:.4f})")
-                    return True
+                    acted = await self._reduce_position(position, ratio)
+                    verdict = "reduced" if acted else "SKIPPED(manual_override guard)"
+                    logger.info(f"{reason}: {verdict} {position.symbol} by {ratio*100:.0f}% (qty={reduce_qty:.4f})")
+                    return bool(acted)
                 except Exception as e:
                     logger.error(f"{reason}: failed to reduce {position.symbol}: {e}")
                     return False
@@ -948,10 +949,13 @@ class GlobalRiskControl:
                     self.okx_client._rotate_key()
         logger.critical(f"Failed to close {position.symbol} after 3 attempts")
 
-    async def _reduce_position(self, position: Position, ratio: float):
-        """风控前置：减仓优先走 order_executor（经五层风控校验），回退到直接下单"""
+    async def _reduce_position(self, position: Position, ratio: float) -> bool:
+        """风控前置：减仓优先走 order_executor（经五层风控校验），回退到直接下单
+
+        返回是否真的下单：手动开单豁免时返回 False，调用方据此区分「已减仓」与「已跳过」。
+        """
         if self._is_manual_override(position.symbol):
-            return
+            return False
         side = "sell" if position.side == "long" else "buy"
         reduce_quantity = abs(float(position.quantity)) * ratio
 
@@ -971,7 +975,7 @@ class GlobalRiskControl:
                     "timestamp": datetime.now().isoformat(),
                 }
                 await self._order_executor.handle_signal(reduce_signal)
-                return
+                return True
             except Exception as e:
                 logger.error(f"order_executor reduce failed for {position.symbol}, fallback to direct: {e}")
 
@@ -986,6 +990,7 @@ class GlobalRiskControl:
                 reduce_only=True,
                 pos_side=position.side
             )
+            return True
         except Exception as e:
             logger.error(f"Failed to reduce {position.symbol}: {e}")
 

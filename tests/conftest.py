@@ -3,8 +3,11 @@ import asyncio
 import glob
 import json
 import os
+import shutil
 import sys
+import tempfile
 import threading
+import time
 import warnings
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,7 +15,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-_STATE_SNAPSHOT = {}
 
 # 存活通道：只允许实盘进程写。回写或删除它，watchdog 就会把"心跳时间戳倒退"读成"心跳过期"。
 # 2026-11-14 15:25 全量回归把会话开始时快照的 heartbeat.json 原样回写，last_update 倒退 366s，
@@ -21,6 +23,7 @@ _STATE_SNAPSHOT = {}
 _NEVER_TOUCH = {"heartbeat.json"}
 _HEARTBEAT_LIVE_WINDOW = 180.0  # 心跳年龄小于此值 => 判定实盘栈正在运行
 _LIVE_SAMPLE_INTERVAL = 1.0     # 会话期间每秒采样 mtime，改过 >=2 次判为实盘持续落盘
+_MAX_TEST_DELETES = 10          # 单场会话"测试新建"文件的可信上限，再多的删除依据就是快照对不上
 
 
 def _data_json_paths(data_dir: str) -> list:
@@ -148,6 +151,181 @@ def _read_current_state(data_dir: str, snapshot: dict) -> tuple:
     return blobs, mtimes
 
 
+# ── 跨会话日志（#97）：会话被中途杀死时的快照恢复入口 ─────────────────────────
+# pytest-timeout 用 thread 方法杀会话时，fixture 的 teardown 根本不跑：内存快照随之
+# 消失，脏 data/*.json 原样留给下一次重启（2026-11-16 17:50–18:12 分片回归里
+# agi_orchestrator_state.json 被写成 cycle=706/equity=1000.0 并丢 4 个真实键，5 个文件
+# 与快照 DIFF，只能靠人工从 backup/ 逐个比对后恢复）。
+# 正解不是"再多注册几个 atexit"——TerminateProcess/SIGKILL 同样不跑 atexit。改为：
+# 会话开始时把快照镜像到临时目录并留下日志，由**下一场会话**在判定实盘未运行时恢复。
+
+_JOURNAL_PREFIX = "journal_"
+_MIRROR_DIR_NAME = "okxqt_state_guard_mirror"
+_JOURNAL_TTL_SEC = 86400.0
+
+
+def _guard_tmp_dir() -> str:
+    return os.path.join(tempfile.gettempdir(), _MIRROR_DIR_NAME)
+
+
+def _session_key() -> str:
+    """同一临时目录里区分各场会话：并行分片不能互相覆盖日志，也不能互删镜像。"""
+    return "pid%d_t%d" % (os.getpid(), int(time.time() * 1000))
+
+
+def _journal_path(tmp_dir: str, key: str) -> str:
+    return os.path.join(tmp_dir, "%s%s.json" % (_JOURNAL_PREFIX, key))
+
+
+def _journals(tmp_dir: str) -> list:
+    try:
+        return sorted(glob.glob(os.path.join(tmp_dir, _JOURNAL_PREFIX + "*.json")))
+    except OSError:
+        return []
+
+
+def _pid_alive(pid) -> bool:
+    """日志属主进程是否还活着（还活着就不是孤儿日志，绝不能动它正在用的镜像）。"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    try:
+        os.kill(pid, 0)  # Windows 上 signal 0 只做存在性检查，不会真杀进程
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _journal_write(path: str, payload: dict) -> None:
+    """先写 .tmp 再 replace：半截日志不会被下一场会话当成有效快照。"""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, sort_keys=True)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+
+
+def _journal_read(path: str) -> dict:
+    raw = _read_blob(path)
+    if raw is None:
+        return {}
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _mirror_snapshot(snapshot: dict, mirror_dir: str) -> list:
+    """把快照内容逐文件镜像到会话专属目录，返回 [{dest, name}] 供恢复时定位。"""
+    entries = []
+    try:
+        os.makedirs(mirror_dir, exist_ok=True)
+    except OSError:
+        return entries
+    for path, (blob, _atime_ns, _mtime_ns) in snapshot.items():
+        name = os.path.basename(path)
+        if name in _NEVER_TOUCH or blob is None:
+            continue
+        try:
+            with open(os.path.join(mirror_dir, name), "wb") as fh:
+                fh.write(blob)
+        except OSError:
+            continue
+        entries.append({"dest": path, "name": name})
+    return entries
+
+
+def _journal_age(payload: dict) -> float:
+    try:
+        stamp = datetime.fromisoformat(str(payload.get("started_at")))
+    except (TypeError, ValueError):
+        return float("inf")
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone().replace(tzinfo=None)
+    return (datetime.now() - stamp).total_seconds()
+
+
+def _drop_mirror(mirror_dir: str) -> None:
+    if not mirror_dir:
+        return
+    try:
+        shutil.rmtree(mirror_dir, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _recover_orphan_journals(tmp_dir: str, data_dir: str) -> tuple:
+    """恢复上一场被杀死会话留下的镜像；返回 (恢复文件名, 只留痕不写盘的孤儿日志)。
+
+    恢复条件与内存路径同一口径：实盘在跑就一律不写 data/（宁可留脏，也不能把实盘刚
+    落盘的停机/锁盈/止损状态倒退到别人会话的开始时刻），只把孤儿日志报出来留痕；
+    实盘没跑才逐文件写回。只处理 ended=False、属主进程已消失、且未超 TTL 的日志；
+    日志里的目标路径必须落在本 data_dir 内，否则视为被人改过，直接丢弃镜像。
+    """
+    restored, held = [], []
+    want_dir = os.path.abspath(data_dir)
+    for path in _journals(tmp_dir):
+        payload = _journal_read(path)
+        key = os.path.basename(path)[len(_JOURNAL_PREFIX):-len(".json")]
+        mirror_dir = os.path.join(tmp_dir, key)
+        files = [f for f in payload.get("files", []) if isinstance(f, dict)]
+        if payload.get("ended") or not files:
+            _drop_mirror(mirror_dir)  # 正常收口的会话：内存路径已经处理过，镜像没有价值
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            continue
+        if _pid_alive(payload.get("pid")) or _journal_age(payload) > _JOURNAL_TTL_SEC:
+            if not _pid_alive(payload.get("pid")):
+                _drop_mirror(mirror_dir)  # 陈旧孤儿：过期后不再当作可恢复快照
+            continue
+        if _live_stack_active(data_dir):
+            held.append(path)
+            continue
+        ours = [item for item in files
+                if item.get("name")
+                and os.path.dirname(os.path.abspath(str(item.get("dest") or ""))) == want_dir]
+        if len(ours) != len(files):
+            continue  # 日志里混着别的目录的路径：整份不动，免得误删别人的恢复数据
+        for item in ours:
+            dest, name = item["dest"], item["name"]
+            src = os.path.join(mirror_dir, name)
+            if not os.path.isfile(src):
+                continue
+            try:
+                with open(src, "rb") as fh:
+                    blob = fh.read()
+            except OSError:
+                continue
+            if _read_blob(dest) == blob:
+                continue
+            try:
+                with open(dest, "wb") as fh:
+                    fh.write(blob)
+                restored.append(name)
+            except OSError:
+                continue
+        _drop_mirror(mirror_dir)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    return restored, held
+
+
 def _plan_guard(snapshot: dict, current: dict, mtimes: dict, *, live: bool,
                 live_owned=frozenset()) -> dict:
     """纯函数：决定会话结束时哪些文件回写、哪些只补时戳、哪些删除、哪些只留痕。
@@ -193,6 +371,14 @@ def _plan_guard(snapshot: dict, current: dict, mtimes: dict, *, live: bool,
             plan["dirty"][path] = "created_not_removed"
         else:
             plan["delete"].append(path)
+    if plan["delete"] and (not snapshot or len(plan["delete"]) > _MAX_TEST_DELETES):
+        # 删除的唯一依据是"快照里没有 ⇒ 是本场测试新建的"。快照为空或与本目录对不上时
+        # 这条依据不成立，照删就是清空实盘状态（2026-11-17 09:17 一次删掉 41 个 data/*.json）。
+        # 所以整批取消清理，只留痕：宁可留几个测试垃圾，也不拿真金的状态文件做赌注。
+        for path in plan["delete"]:
+            plan["dirty"][path] = "delete_suppressed"
+        plan["delete"] = []
+        plan["snapshot_lost"] = True
     return plan
 
 
@@ -217,16 +403,51 @@ def _apply_guard(plan: dict, snapshot: dict) -> None:
 
 def _guard_start(data_dir: str = _DATA_DIR, snapshot: dict = None,
                  sample_interval: float = _LIVE_SAMPLE_INTERVAL,
-                 owned: set = None) -> dict:
-    """会话开始：判定实盘是否在跑，快照 data/*.json，并起一个归属采样线程。
+                 owned: set = None, tmp_dir: str = None) -> dict:
+    """会话开始：先恢复上一场被杀死会话留下的镜像，再判定实盘是否在跑、快照并起采样线程。
 
     sample_interval <= 0 用于单测：不起采样线程，归属靠 owned 注入。
+    tmp_dir 用于单测：镜像/日志全部落在注入的隔离目录，不碰系统临时目录。
     """
+    tmp_dir_arg = tmp_dir
+    tmp_dir = _guard_tmp_dir() if tmp_dir is None else tmp_dir
     age, stamp = _heartbeat_state(data_dir)
     live = age is not None and 0 <= age <= _HEARTBEAT_LIVE_WINDOW
-    target = _STATE_SNAPSHOT if snapshot is None else snapshot
+    # 快照必须是本场调用私有的字典。以前复用模块级 _STATE_SNAPSHOT，于是
+    # _guard_start(data_dir=<tmp>) 一句 .clear() 就把真会话（实盘 data/）的快照换成 tmp 路径，
+    # 会话结束时 41 个 data/*.json 全部"不在快照里"→ 被判成测试新建 → 整目录清空
+    # （2026-11-17 09:17 自伤事故，见 tests/unit/test_state_guard.py 的隔离契约）。
+    target = {} if snapshot is None else snapshot
+    # 镜像/日志只在真会话里开：单元测试注入隔离 data_dir 时不写系统临时目录，否则会去
+    # 清理另一场真会话的孤儿镜像，恢复数据就这么丢了。显式注入 tmp_dir 的用例例外。
+    journaling = tmp_dir_arg is not None or os.path.abspath(data_dir) == os.path.abspath(_DATA_DIR)
+    # 恢复必须排在快照之前：先脏后拍，本场会话的"原始状态"就会是被污染的那一版。
+    recovered, held = _recover_orphan_journals(tmp_dir, data_dir) if journaling else ([], [])
     target.clear()
     target.update(_snapshot_state_dir(data_dir))
+    key = _session_key() if journaling else ""
+    mirror_dir = os.path.join(tmp_dir, key) if journaling else ""
+    journal = _journal_path(tmp_dir, key) if journaling else ""
+    if journaling:
+        _journal_write(journal, {
+            "pid": os.getpid(),
+            "started_at": datetime.now().isoformat(),
+            "live": live,
+            "ended": False,
+            "files": _mirror_snapshot(target, mirror_dir),
+        })
+    if recovered:
+        warnings.warn(
+            "[state-guard] 上一场测试会话未正常收口，已从其快照镜像恢复 %d 个 data/*.json：%s"
+            % (len(recovered), ", ".join(sorted(recovered)[:12])),
+            RuntimeWarning, stacklevel=1,
+        )
+    if held:
+        warnings.warn(
+            "[state-guard] 实盘在运行，%d 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，"
+            "请人工确认）: %s" % (len(held), ", ".join(os.path.basename(p) for p in held[:6])),
+            RuntimeWarning, stacklevel=1,
+        )
     return {
         "data_dir": data_dir,
         "live_at_start": live,
@@ -235,6 +456,11 @@ def _guard_start(data_dir: str = _DATA_DIR, snapshot: dict = None,
         "sampler": (_LiveWriteSampler(data_dir, sample_interval).start()
                     if live and sample_interval > 0 else None),
         "snapshot": target,
+        "tmp_dir": tmp_dir,
+        "journal": journal,
+        "mirror_dir": mirror_dir,
+        "recovered": recovered,
+        "orphan_held": held,
     }
 
 
@@ -252,15 +478,37 @@ def _guard_end(started: dict) -> dict:
     blobs, mtimes = _read_current_state(data_dir, snapshot)
     plan = _plan_guard(snapshot, blobs, mtimes, live=live, live_owned=live_owned)
     _apply_guard(plan, snapshot)
+    # 镜像只在会话进行中有价值：走到这里说明内存回写已经跑过，日志与镜像都可以撤掉。
+    journal, mirror_dir = started.get("journal"), started.get("mirror_dir")
+    if journal:
+        payload = _journal_read(journal)
+        payload["ended"] = True
+        payload["files"] = []
+        _journal_write(journal, payload)
+        _drop_mirror(mirror_dir)
+        try:
+            os.remove(journal)
+        except OSError:
+            pass
     if started_stamp and stamp and started_stamp != stamp:
         plan["restarted"] = True
-    if plan["dirty"]:
+    suppressed = sorted(p for p, c in plan["dirty"].items() if c == "delete_suppressed")
+    if suppressed:
+        warnings.warn(
+            "[state-guard] 快照缺失或与 %s 对不上，%d 个 data/*.json 的\"测试新建\"判定不可信，"
+            "已取消清理（宁可留脏也不误删实盘状态，请人工确认）: %s"
+            % (data_dir, len(suppressed),
+               ", ".join(os.path.basename(p) for p in suppressed[:12])),
+            RuntimeWarning, stacklevel=1,
+        )
+    dirty_live = {p: c for p, c in plan["dirty"].items() if c != "delete_suppressed"}
+    if dirty_live:
         warnings.warn(
             "[state-guard] 实盘在运行，%d 个 data/*.json 与快照不一致但未回写/未清理"
             "（宁可留脏也不倒退实盘状态，请人工确认）: %s"
-            % (len(plan["dirty"]),
+            % (len(dirty_live),
                ", ".join("%s<-%s" % (os.path.basename(p), c)
-                         for p, c in sorted(plan["dirty"].items())[:12])),
+                         for p, c in sorted(dirty_live.items())[:12])),
             RuntimeWarning, stacklevel=1,
         )
     return plan
@@ -288,6 +536,13 @@ def _guard_production_state():
     2026-11-14 16:09 那次回归留下的 5 个文件逐个核对过（时间戳都在会话区间内，pid 21608、
     AGI cycle 420 与实盘进程连续），就算其中某个真被测试写过，实盘下一轮落盘也会自己刷回来。
     想用"再回写一次"把清单清零就是把事故重演一遍，宁可留着等人看。
+
+    2026-11-17 09:17 第三次自伤（本次修复的对象）：一个单元用例调用
+    _guard_start(data_dir=<tmp>) 时没传 snapshot，而快照用的是模块级共享字典，一句 .clear()
+    就把真会话对实盘 data/ 的快照换成了 tmp 路径；会话结束时 41 个 data/*.json 全部"不在快照里"
+    → 判成测试新建 → 整目录清空，只能再从 backup/ 恢复。所以现在两条硬约束：
+    快照是每场调用私有的字典（用例之间、用例与会话之间永不串用），删除前还要过
+    "快照非空 + 批次 <= _MAX_TEST_DELETES"这道闸，依据不成立就整批取消清理、只告警留痕。
     """
     started = _guard_start()
     yield

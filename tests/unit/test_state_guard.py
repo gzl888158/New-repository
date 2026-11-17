@@ -9,6 +9,10 @@
 守护本身并非无用：2026-11-12 它防住了 risk_status.json 被测试写成 equity=96.5/
 initial_capital=44、下次重启按脏基线误判回撤的问题。所以规则按"实盘在不在跑"分两种模式，
 本文件把两种模式的边界全部钉死。
+
+2026-11-17 又翻了一次车，方向相反：守护自己把 data/*.json 全删了（快照字典被单元用例串用
+→ 真会话的快照被 clear → 41 个实盘状态文件判成"测试新建"）。所以除了模式边界，本文件还
+钉死两条隔离与止损约束：每场调用的快照互不共享，删除依据不成立时整批取消清理。
 """
 
 import json
@@ -20,6 +24,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from tests.conftest import (
+    _MAX_TEST_DELETES,
     _NEVER_TOUCH,
     _guard_end,
     _guard_start,
@@ -380,3 +385,114 @@ def test_legacy_algorithm_would_have_clobbered_the_heartbeat(state_dir):
     assert age > 60, "旧实现把心跳冻在 6 分钟前 —— watchdog 的 60s 阈值必然判过期并强杀"
     # 同一场景交给新守护：心跳不进快照，也就永远不会被回写
     assert hb_path not in _snapshot_state_dir(state_dir)
+
+
+# ── 2026-11-17 09:17 自伤事故：快照串用把 data/ 整个清空 ─────────────────────
+#
+# 一个单元用例调用 _guard_start(data_dir=<tmp>) 时没传 snapshot，而旧实现的快照是模块级
+# 共享字典：那句 target.clear() 把真会话对实盘 data/ 的快照换成了 tmp 路径。会话结束时
+# 实盘没在跑（模式 B），41 个 data/*.json 全部"不在快照里"→ 判成测试新建 → 全删，
+# 只能再从 backup/pre_regression_20261116_1750 恢复一遍。
+
+def test_two_sessions_do_not_share_one_snapshot(tmp_path):
+    """并发/嵌套的两次 _guard_start 各用各的快照——串用是这次清目录的唯一通路。"""
+    dirs = {}
+    for name in ("real", "unit"):
+        dirs[name] = str(tmp_path / name)
+        os.makedirs(dirs[name])
+        _write(os.path.join(dirs[name], "risk_status.json"), {"initial_capital": 100})
+
+    started = _guard_start(data_dir=dirs["real"], sample_interval=0.0)   # 真会话
+    _guard_start(data_dir=dirs["unit"], sample_interval=0.0)             # 单元用例
+    plan = _guard_end(started)
+
+    victim = os.path.join(dirs["real"], "risk_status.json")
+    assert not plan["delete"], "另一场会话的文件不许出现在本场清理清单里"
+    assert os.path.exists(victim), "实盘状态文件不许因为别人的快照被删"
+    assert plan["skip"][victim] == "unchanged"
+
+
+def test_legacy_shared_snapshot_would_have_wiped_the_state_dir(tmp_path):
+    """改前必红的证据：复刻旧的模块级共享快照，第二次 _guard_start 确实会清空第一个目录。"""
+    global_state = {}  # 旧实现：_STATE_SNAPSHOT 是模块级字典，所有调用共用
+
+    def legacy_start(data_dir):
+        global_state.clear()
+        global_state.update(_snapshot_state_dir(data_dir))
+        return data_dir
+
+    real = str(tmp_path / "real")
+    unit = str(tmp_path / "unit")
+    for d in (real, unit):
+        os.makedirs(d)
+        for name in ("risk_status.json", "kill_switch_state.json", "position_state.json"):
+            _write(os.path.join(d, name), {"seed": name})
+
+    legacy_start(real)                    # 真会话快照实盘 data/（3 个文件）
+    legacy_start(unit)                    # 单元用例把同一份字典换成 tmp 路径
+    snapshot = dict(global_state)
+    current = {p: _read(p) for p in _snapshot_state_dir(real)}
+
+    deleted = [p for p in current if p not in snapshot]   # 旧实现的删除判据
+    assert len(deleted) == 3, "旧实现把真会话的 3 个文件全判成测试新建"
+    for path in deleted:
+        os.remove(path)
+    assert not os.path.exists(os.path.join(real, "risk_status.json"))
+
+    # 同一场景交给新守护：重新落一份同样的 3 个文件，两次调用互不影响，一个都不会少
+    for name in ("risk_status.json", "kill_switch_state.json", "position_state.json"):
+        _write(os.path.join(real, name), {"seed": name})
+    started = _guard_start(data_dir=real, sample_interval=0.0)
+    _guard_start(data_dir=unit, sample_interval=0.0)
+    plan = _guard_end(started)
+    assert not plan["delete"]
+    assert len(_snapshot_state_dir(real)) == 3
+
+
+def test_empty_snapshot_suppresses_the_whole_delete_batch(state_dir, monkeypatch):
+    """快照丢了（空字典）时删除依据不成立：整批取消清理，只留痕，并且不许谎称实盘在跑。"""
+    _seed(state_dir, stale_hb())
+    monkeypatch.setattr("tests.conftest._MAX_TEST_DELETES", 10 ** 6)  # 只留"空快照"这一道闸
+    for i in range(3):
+        _write(os.path.join(state_dir, "junk_%d.json" % i), {"i": i})
+
+    started = _guard_start(data_dir=state_dir, sample_interval=0.0)
+    started["snapshot"].clear()  # 模拟快照在会话中途丢失/被换走
+    with pytest.warns(RuntimeWarning, match=r"state-guard.*取消清理") as rec:
+        plan = _guard_end(started)
+
+    assert not plan["delete"] and plan["snapshot_lost"] is True
+    assert len(_snapshot_state_dir(state_dir)) == 5, "一个都不许删"
+    assert all(c == "delete_suppressed" for c in plan["dirty"].values())
+    assert not any("实盘在运行" in str(w.message) for w in rec.list), "实盘没跑就不该这么报"
+
+
+def test_delete_batch_beyond_the_cap_is_suppressed(state_dir):
+    """删除数量超过 _MAX_TEST_DELETES：不是测试 litter，是快照对不上，整批不动。"""
+    _seed(state_dir, stale_hb())
+    started = _guard_start(data_dir=state_dir, sample_interval=0.0)
+    junk = [os.path.join(state_dir, "junk_%d.json" % i) for i in range(_MAX_TEST_DELETES + 1)]
+    for path in junk:
+        _write(path, {"junk": path})
+
+    plan = _guard_end(started)
+
+    assert not plan["delete"] and plan["snapshot_lost"] is True
+    assert all(os.path.exists(p) for p in junk), "宁可留一堆测试垃圾，也不误删实盘状态"
+
+
+def test_litter_within_the_cap_is_still_cleaned(state_dir):
+    """上限不能把正常的清理能力废掉：会话内新建的少量文件照旧删除。"""
+    _seed(state_dir, stale_hb())
+    started = _guard_start(data_dir=state_dir, sample_interval=0.0)
+    junk = [os.path.join(state_dir, "junk_%d.json" % i) for i in range(_MAX_TEST_DELETES)]
+    for path in junk:
+        _write(path, {"junk": path})
+
+    plan = _guard_end(started)
+
+    assert "snapshot_lost" not in plan
+    assert len(plan["delete"]) == _MAX_TEST_DELETES
+    assert not any(os.path.exists(p) for p in junk)
+    assert os.path.exists(os.path.join(state_dir, "risk_status.json"))
+

@@ -586,6 +586,17 @@ strategies:
       block_score: -0.30     # 反向强趋势，立即禁止新开仓
       confirm_cycles: 2      # 升档/降档需要的连续确认轮数
       core_ratio: 0.5        # 守仓期间必须保留的最小持仓比例（网格只落袋其余部分）
+      dynamic_core_ratio: false  # true=趋势越强守仓越多（[core_ratio,1.0] 线性加码）；默认关，与既往行为一致
+    # 现货长持的资金费率套保「建议」：纯决策层，本仓库没有任何执行接线
+    funding_arb:
+      enabled: false           # 实盘当前零现货 + KillSwitch 冻结态，不得打开
+      min_funding_rate: 0.0001   # 0.01%/8h ≈ 11% 年化（11-17 实测本宇宙结算均值最高 11.5%）
+      exit_funding_rate: 0.00003 # 均值跌破此值才解除套保，须 < min_funding_rate
+      min_hedge_ratio: 0.5
+      max_hedge_ratio: 1.0
+      hedge_lookback: 3          # 近 N 次已结算费率取均值，抗单次抖动
+      min_positive_share: 0.6    # 窗口内正结算占比下限，防止一次尖峰定终身
+      horizon_days: 7            # 短腿计划持有期：净 carry 须覆盖开+平一次往返成本
   spot_martingale:
     enabled: false
     base_position_ratio: 0.25

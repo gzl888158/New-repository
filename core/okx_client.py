@@ -275,6 +275,10 @@ class OKXClient:
             self._funding_rate_cache_ttl,
             float(market_data_config.get("funding_rate_stale_fallback_ttl_seconds", 300.0)),
         )
+        self._funding_history_cache: Dict[str, Dict[str, Any]] = {}
+        self._funding_history_cache_ttl = max(
+            0.0, float(market_data_config.get("funding_rate_history_ttl_seconds", 1800.0))
+        )
         self._orderbook_min_depth = max(1, int(config.get("market_data", {}).get("orderbook_min_depth", 1)))
 
     def _get_current_keys(self) -> Dict[str, str]:
@@ -1621,6 +1625,30 @@ class OKXClient:
         except Exception as e:
             logger.debug(f"Error getting funding rate for {symbol}: {e}")
         return self._cached_funding_rate(symbol, self._funding_rate_stale_fallback_ttl)
+
+    async def get_funding_rate_history_async(self, symbol: str,
+                                             limit: int = 30) -> List[Dict[str, Any]]:
+        """近 N 次**已结算**资金费率（交易所返回新→旧）。
+
+        `/public/funding-rate` 只给当期与下期两个读数，决策层的 lookback 均值（用近几次结算
+        平滑单次抖动）没有数据源；缺了历史，「均值套保」实际退化成单点费率赌一把。
+        失败返回 []，由调用方 fail-closed 成不对冲，绝不伪造费率。
+        """
+        cached = self._funding_history_cache.get(symbol)
+        if cached and time.time() - cached["ts"] < self._funding_history_cache_ttl:
+            return cached["data"]
+        try:
+            path = f"/api/v5/public/funding-rate-history?instId={symbol}&limit={max(1, min(100, int(limit)))}"
+            data = await self._async_make_request("GET", path)
+            if data and data.get("code") == "0" and data.get("data"):
+                rows = [row for row in data["data"] if isinstance(row, dict)]
+                self._funding_history_cache[symbol] = {"data": rows, "ts": time.time()}
+                return rows
+            logger.debug(f"Failed to get funding history for {symbol}: "
+                         f"{data.get('msg', '') if data else ''}")
+        except Exception as e:
+            logger.debug(f"Error getting funding history for {symbol}: {e}")
+        return cached["data"] if cached else []
 
     def get_order_book(self, symbol: str, depth: int = 5) -> Optional[Dict[str, Any]]:
         try:

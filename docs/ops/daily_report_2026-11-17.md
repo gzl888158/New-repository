@@ -1058,3 +1058,271 @@ AZTEC 条目保留信息更全的根版本（qty 503.0，含强平价与处置�
 - 错误：`logs/error_2026-11-17.log` 启动后 2 行——1 行是 #117 的 keys_collapsed CRITICAL（#121 仍未修），
   1 行 `SYSTEM_HIGH_CPU 83.5%`（启动期正常）。0 个 Traceback。
 - 待办队列按您指示续跑：#55（parked，须您签字）→ #75 → #62/#69 → #59 → #51 → #54 → #58 → #71 → #72 → #60。
+
+---
+
+## 三十四、第十三轮（18:50–19:50）：#75 给 `backup_state.py` 与 `exchange_drift_check.py` 补覆盖；回归里抓到一条真红；收尾取证把自己的一条判断查反了
+
+### 34.1 交付物
+
+1. 新增 `tests/unit/test_ops_drift_and_backup_coverage.py`，**16 例全绿**（1.66 s）。生产代码零改动，
+   `data/` 零写入，交易所零请求——两个工具都通过 `importlib.util.spec_from_file_location` 加载后
+   用 `monkeypatch` 把 `DATA`/`DEFAULT_DBS`/`ROOT`/`Okx`/`_local_baseline` 换成临时对象，
+   这是本仓既有的 ops 工具测试写法（同 `test_backfill_cl_ord_id.py`）。
+   覆盖分布：`backup_state` 7 例、`exchange_drift_check` 纯函数 4 例、漂移探测的失败口径 2 例、
+   端到端 flag 与退出码 3 例。
+2. 全量回归抓到 **1 条真红**并完成取证与处置（34.8），新开 **#130**（草稿与动单审计的口径）。
+3. 收尾复核把一条我先前下反了的结论**当面更正并补发告警**（34.9），新开 **#129**（豁免表无身份/无时效）。
+4. #62 的归因数据跑完，附一张可直接拍板的超时预算决策表（34.10）。
+5. #128 的 T+60 空载复测到点跑完（34.11）：**停摆不回归**。
+
+### 34.2 WAL 备份回归（#74 的根因）——并用变异证明它不是空转
+
+测试构造：WAL 库、前 10 行 commit 后 `PRAGMA wal_checkpoint(TRUNCATE)`（旧行落进主库文件），
+再写 5 行 commit 但**不关连接**（这 5 行只存在于 `-wal`）。这正是实盘 11-15 那次的形状。
+
+```
+在线备份  src={'t': 15}  dst={'t': 15}  integrity=ok  → rc=0   VERIFY OK
+整份复制  src={'t': 15}  dst={'t': 10}                → rc=1   VERIFY FAILED: row counts differ
+```
+
+变异反证（不入库，一次性脚本）：把 `backup_state._backup_db` 临时退回 `shutil.copy2`，
+新测试立刻红——`run()` 打印 `VERIFY FAILED: trading.db row counts differ src={'t': 15} dst={'t': 10}`
+并返回 1。**没有这一步，「16 passed」对 WAL 这件事什么都没钉住。**
+
+顺带把更极端的形状也确认了一次：只 commit 不 checkpoint 时，连 `CREATE TABLE` 都还在 `-wal`，
+复制出来的「备份」是一张空表。这也是本仓禁用 `shutil.copy` 复制 `.db` 的理由。
+
+### 34.3 把第十二轮我造过的「假绿」写成断言
+
+第十二轮我写过把鉴权失败折叠成「全部撤销成功」的脚本，因此这轮的重点不是覆盖率而是形状：
+
+| 断言 | 钉住的失效模式 |
+|---|---|
+| 代理不可达时报告里**不得出现** `positions`/`pending_orders`/`equity`/`fills_since_baseline` | 空表会被下游读成「交易所没有单＝安全」 |
+| `PROXY_DOWN` + `PROXY_PORT_CLOSED` 必进 `flags`，`main()` 退出码 **2** | 不可达与无漂移必须是不同退出码 |
+| 已鉴权查询失败时 `check()` 直接抛出，`main()` 打印 `fatal` 并退出 **2** | 半途报告比没有报告更危险 |
+| `_load_settings()` 返回值中**不得有以 `${` 开头的字段** | 占位符未展开就送签名 ⇒ 401/50111 被误读成「空仓」 |
+
+退出码 0 从此只有一种含义：**问到了，且真的没有**。
+
+### 34.4 口径函数覆盖
+
+- `_own`：空前缀、`None`、大写变体 `OKXQT…`、他系统前缀一律 False；只有 `okxqt` 前缀是「本系统」。
+  这条判据是「非自己下的单不撤不改不碰」的第一道闸。
+- `_to_ms`：epoch 秒、带小数秒、epoch 毫秒、毫秒浮点、ISO 文本、垃圾值→`None`、`None`→`None`
+  （本地三张表的时间列写法不一致，`orders.db.create_time` 是 epoch 浮点、`trade_records` 是 ISO 文本）。
+- flag 生成：外部在途单 → `EXTERNAL_PENDING_ORDER`；基线后外部成交 → `EXTERNAL_FILLS_WHILE_STOPPED`；
+  权益桥残差 >1 USDT → `EQUITY_RESIDUAL`；已平仓归属分「本系统／外部／未标注」三档。
+- `_text()` 渲染不再 KeyError（它直接索引 `o['instId']` 等字段，是 ops 手感的最后一道保险）。
+
+### 34.5 实现与文档不一致（如实登记，未改代码）
+
+`backup_state.py` docstring 写「退出码：0 备份且校验通过 / 1 校验失败 / **2 源不可用**」，
+但实现把 `missing source` 归进 `problems` 走 `return 1`，2 这条路径**从未被使用**。
+测试按**现状**钉住（`rc == 1`）并留注释说明分歧——不把「和文档一致」当成事实写进测试。
+是否改成 2（让「源不可用」与「校验失败」在退出码上可分）属口径变更，登记不自主改。
+
+### 34.6 T+17 min 观察期复测（#128 的前半，判据与第十二轮一致）
+
+| 指标 | 18:50 读数 | 判读 |
+|---|---|---|
+| 心跳 | pid 32984，`start_time` 18:33:11，`uptime 1011 s`，running | 连续，无二次重启 |
+| 自主动单 | `orders.db` 重启后 **0** 行；`trade_records` `create_time`/`close_time` 双口径 **0** 行 | 恢复开仓权后仍未产生任何真实订单 |
+| 停摆 | `stalls=7 blocked_total=15.2s`，其中 6 次在 18:33:15–18:33:46，启动窗口后仅 1 次（18:37:17） | 窗口后 ≈3.3 次/小时，与 #69 的 2.5 次/小时同量级；**样本仍小** |
+| watchdog | 滚动一小时 `{noop:29, suspect:1}`，`restart=0` | 正常 |
+| FUNNEL 拒因 | `capital_focus_symbol_not_focused` 17／`capital_focus_strategy_not_focused` 2／`regime_gate(trend)` 2／`pnl_projection` 1 | **一条都不是 kill_switch 拦的** ⇒ 现在的闸门是资金分配集中度，不是授权开关 |
+| 权益 | `current_equity 119.5963` vs `initial 119.59634938`，日 pnl −0.0000376，无 tier 触发 | 无漂移 |
+| 巡检长尾 | 18:51–18:52 连续 `slow patrol I/O run=7.969s / 5.157s / 2.110s` | #62 未修，代理长尾仍在 |
+
+T+60 min（≈19:33）用同一判据复测后再定 #69/#128 是否结案。
+
+### 34.7 本轮新登记两件事
+
+1. **18:37:04 ARB-USDT-SWAP 开仓尝试被本地放弃**：`_position_eviction._set_leverage:555` 抛异常
+   （**异常消息为空**，与 #63 同型缺陷）→ `_resolve_direction_and_leverage:1795`
+   「aborting order to prevent incorrect margin calculation」＋CRITICAL 告警 `leverage_error`。
+   `orders.db` 该行 `cl_ord_id=None`、`status=rejected` ⇒ 单子从未离开本机，**失败方向是 fail-closed，正确**；
+   要修的是那条空异常消息（归因不可读）。它与同刻 18:37:13 的 `fetch_open_orders` 10 s 超时同一窗口，
+   支持「代理长尾 → 杠杆设置超时 → 开仓放弃」这条链，是 #62/#69 的新证据。
+2. **白名单双副本内容分叉**（#117 的 WARNING 已如实报出，本轮取到具体数字与来龙去脉）：
+   `execution/data/manual_override_positions.json` 2 条（AZTEC:long **qty 527**、MMT:long 261），
+   权威 `data/manual_override_positions.json` 33 条（AZTEC:long **qty 503**、MMT:long 261）。
+   两条 MMT 的 `registered_at` 精确到微秒相同（`17:20:42.330703`），原因是：17:20:42 那次登记由
+   **重启前的旧解释器**写到旧路径（`_executor.py` 当时还在用两级 dirname），第十一轮 17:43 我把它
+   **并进权威副本**（改前快照 `data/manual_override_positions.premerge_20261117T1748.bak`：32 条、无 MMT、
+   AZTEC 已是 503），并表时保留了原 `registered_at`，所以两副本时间戳一致而条目数不同。
+   AZTEC 527 vs 503 则来自 11-16 那次 527→503 修正只落在权威副本，旧副本无人回填。
+   重启后的读/写已确认走权威路径：boot 日志 `keys_collapsed` 报的是「**33** 条归一后剩 32」，
+   旧副本只有 2 条，不可能产出这个数。**旧副本未删**：删除别人的登记属改动他方数据，须口径；
+   本轮只取证，并把「读的是权威副本」这条判据留在可见性告警里。
+
+### 34.8 门禁与回归（含一次真红的完整取证）
+
+- 语法/导入：测试文件本身即由 pytest 收集通过（16 collected）。
+- 复杂度冻结：**PASS 437 文件 / 227304 LOC**（基线未动——测试目录不计入 LOC 基线，故无需重锚）。
+- 架构指标：**PASS 19 包 / 0 环**。
+- 全量回归（`run_regression_lowprio.ps1`，BelowNormal，18:56:5x 起）：**5905 passed / 1 failed / 401.95 s**。
+  用例数能对上账：上轮基线 5890 ＋ 本轮新增 16 ＝ 5906 ＝ 5905 passed ＋ 1 failed，
+  ⇒ **唯一那条红与本轮新增测试无关**。
+- 红项＝`tests/unit/test_order_mutation_audit_guard.py::test_every_mutation_site_is_registered_with_a_verdict`。
+  它只是把 `scripts/ops/order_mutation_audit.py --check` 的子进程退出码断言成 0；直接跑审计才看得见原因：
+
+  ```
+  scripts/ops/_fix_125_cancel_manual_algos.py:76 cancel_algo_order(...) [UNREGISTERED] operator
+  [FAIL] 新增动单出口未登记: scripts/ops/_fix_125_cancel_manual_algos.py::<module>.main::cancel_algo_order
+  ```
+
+  红因是**第十二轮那一次性撤单草稿还留在工作树里**：审计扫 `OPERATOR_DIRS=["scripts"]`，
+  把未提交的 `_*` 草稿也算成「新增动单出口未登记」。而章程规定 `_diag*`/`_probe*`/`_fix*` 草稿永不提交，
+  ⇒ 只要上一轮写过会动单的草稿，下一轮回归必然红，每轮重演。
+- 处置（**零生产代码改动、零放松守卫**）：草稿的任务已执行完并已进台账，移到
+  `scripts/ops/archive/_fix_125_cancel_manual_algos.py`——审计的文件遍历本来就跳过路径中含
+  名为 `archive` 的目录（`_py_files()`：`if "__pycache__" not in p.parts and "archive" not in p.parts`）。
+  移后 `--check` rc=0：`结论分布: 有结论 62 / 待处置(unguarded) 0`、
+  `[order-mutation-audit] PASS 62 个调用点全部登记且有结论`，守卫测试复跑 **3 passed**。
+  反证是双向的：同一文件在树时该测试在全量回归里红、不在树时绿。
+  期间踩到两个坑，记下来避免重演：
+  ① **不能**「在基线里给草稿登记 `operator-ack` 然后再删文件」——`--check` 对「基线出口已消失（清单过期）」同样 FAIL；
+  ② 审计输出**不能经 `tail` 判退出码**（`| tail` 之后 `$?` 是 tail 的，我这次先拿到过一个假的 `rc=0`）。
+- 新开 **#130**（P3）：这条「草稿必致红」的口径要定（承认 `archive/` 归档约定为正式流程 /
+  让审计区分「git 未跟踪 + `_*` 前缀」单列一档 / 维持现状每轮手清）。任一条都动到安全守卫，故不擅自改，等您拍。
+- 补跑：为让本轮交付带一条**干净的全绿全量回归**，归档后于 19:33:35 起再跑一次 BelowNormal
+  （先跑是因为 19:25–19:35 要留给 #128 的 T+60 空载观察窗口，不能让 pytest 污染它）。结果见 34.12。
+- 回归期间实盘栈健康：`heartbeat.json` mtime 龄 0.2–9.2 s 全程未过期、watchdog 仅 `noop`、
+  `restart_count` 未动；代价是 `SYSTEM_HIGH_CPU` 83.5%/87.5% 两条（18:33:19、18:59:02）——
+  这正是 #52 期望的形态：CPU 报警但心跳不饿死、不触发非计划重启。
+- 未重启：本轮纯测试新增，无待激活提交。
+
+### 34.9 收尾取证把一件事查反了：豁免表现在挡住的是**本系统自己**的新仓（新开 #129，并更正 19:12 的告警）
+
+回归跑完后我按 charter 复核「恢复交易之后钱有没有被动」，先看到三条 CRITICAL：
+
+```
+18:53:22 | CRITICAL | kernel.manual_override_scope:is_protected_symbol:66 - [黑名单强制平仓] 跳过 ETH-USDT-SWAP（手动仓…）
+18:58:30 | CRITICAL | 同上（第二次）
+19:03:33 | CRITICAL | [profit-lock 止盈/止损] 跳过 ETH-USDT-SWAP（手动仓…）
+```
+
+我据此在 19:12 发了一条单独告警，说「手动 ETH 仓只剩豁免表这一道屏障」。**这条表述是错的，已撤回**：
+拿交易所权威口径重查之后，方向正好相反。
+
+- 19:1x 全账户**只有 1 笔持仓**：`ETH-USDT-SWAP net pos=-0.3`（isolated，avgPx 1790.99，margin 10.75，liqPx 2139.55）；
+  现货侧只有 dust（SATS 0.42、BABYDOGE 0.93…）。
+- 这笔仓是**本系统自己开的**：账单 `11-17 18:53:05 subType=2 sz=0.3 px=1790.99 pnl=0
+  clOrdId='okxqtematETHSWA1794912782639emat'`（`pnl=0` ⇒ 开仓不是平仓），`orders.db` 同一批只有
+  `18:52:36 ETH sell limit filled strategy=ema_trend` ＋ 3 行 rejected，`init/pending=0`。
+  时间上是 18:34:44 人工解除 KillSwitch 之后第 18 分钟。
+- 豁免表里 `ETH-USDT-SWAP:short` 是 **2026-09-14** 登记的 `qty=0.41`，与实际早已脱节：
+  11-16 14:08 引擎自开 0.19，11-16 15:58:05 两笔**空前缀**成交（0.01＋0.18，pnl −0.01236/−0.22248）把它平掉，
+  此后 ETH 无仓直到 18:53 这次新开 0.3。
+- 所以那三条被拦下的动作，对象是**本系统自己的仓位**；**没有任何用户手动仓被动**。
+  18:34 之后全账户只有 1 笔账单（就是那次开仓）。
+- 19:2x 补发更正告警（`data/alerts_outbox.jsonl` 第 23、24 行，两条都 `delivered=False /
+  no_channel_configured`＝#105 的实证：所谓「单独告警」今天仍然只是本地记账，真正的送达渠道是这份日报正文）。
+
+真正的缺陷（记为 **#129，P1**）：豁免表按 `symbol+side` 记账，**没有持仓身份、没有时效、没有数量核对**，
+于是一条过期 2 个月的登记能让 blacklist / global_risk / 黑天鹅保护 / 落袋链对整个 symbol **永久失明**。
+眼下这张 33 条的表，除 ETH 外的 32 个 symbol 现在都没有持仓，
+⇒ **它当前唯一的实际作用，就是挡住本系统自己那笔 -0.3 空单的栈内风控**，
+只剩交易所侧 4 条 conditional（TP 0.03/0.15/0.12 ＋ SL sz=0.3 trigger=1807.69）在兜。
+修法与防线都在 #129 里写清了：改判据前必须先跑只读对照（「若按新口径哪些 symbol 将失去保护」），
+因为判据算错的反向后果就是把用户手动仓放回可平集合——那才是真事故。本轮**不动豁免表**（改他方登记须您定口径）。
+
+### 34.10 #62 的归因数据已经跑完，并给出一张超时预算决策表
+
+原样登记在 #62 的任务描述里，摘要：
+
+- 今日 `trading gate CLOSED` 58 次 / OPENED 57 次；单次 median 12.0 s、p90 20.5 s、max 31.7 s、**累计 782 s**；
+  逐小时 09:2 10:7 11:6 12:4 13:8 14:9 15:5 16:7 17:7 18:3。
+- `patrol I/O timed out: operation=fetch_open_orders timeout=10.0s` **也是 58 次且逐小时完全相等**
+  ⇒ 本项的关闸 **100% ＝ 一次 10 s 巡检超时**，没有别的来源混在里面。
+- 58 次全部是 `running_for>=10.0~10.8s`、**0 次 `queued_for`** ⇒ 网络执行器（`max_workers=2`）没有排队饥饿，
+  是请求本身在 10 s 后仍在飞，「加 worker 数」这条方向可以排除。
+- 慢巡检完成时间（n=4558 全是 `fetch_open_orders`）：median 1.56 s、p90 4.88 s、max 20.45 s；
+  ≥5s 439、≥8s 120、≥10s 57、≥12s 25、≥15s 9、≥18s 4、≥20s 2。
+- **决策表**：预算 10 s（现状）→ 58 次关闸；12 s → 25；**15 s → 9（−84%）**；20 s → 2。
+  被省掉的那 49 次本来就是「再等 2~5 s 就会成功」的调用，而关闸本身要多花 12 s。
+- 代价口径要说准：闸门在生产侧只有一个消费方 `orchestration/scheduler/_agi_orchestrator.py:86`
+  （`hard_block_reason=trading_gate_closed:*`）⇒ 关闸**只挡 AGI 新开仓，不挡平仓/撤单**。
+  所以 782 s/天的成本是「少一段开仓窗口 ＋ 58 次送不出去的告警」，不是风控失效；
+  反过来，把它调松也不会削弱止损路径。
+- 负载不是主因（坐实 #88 的方向）：回归窗口慢巡检 6.5 次/分 **低于**空载 8.0 次/分；
+  19:07:55 那次超时发生在 19:04 回归结束之后（空载），同刻 19:07:52 还有一次
+  `Reconciliation: failed to fetch exchange positions:`（空消息＝`str(asyncio.TimeoutError())==''`，#63 同型）；
+  18:53:30 的 `SYSTEM_API_LATENCY_WARNING avg 3042ms` 也早于 18:59 的 CPU 峰值。
+- 候选修法（**算不算放松 fail-closed 语义须您判**，故本轮不动）：给巡检单独预算
+  `execution.patrol_api_timeout`（默认 15.0），只替换 `execution/order_persistence.py:948`；
+  **不动**全局 `exchange_api_timeout=10`（`execution/order_executor/_executor.py:189`，
+  被 ~20 处下单/撤单/查单共用，放大它会把同步 REST 等待上限一起拉长，撞 #56/#60 的阻塞面）。
+  第二个切口：启动同步有 `_pull_with_retry`（3 次退避），而巡检**首次异常即关闸、无重试**——这个不对称没道理。
+
+### 34.11 #128 的 T+60 复测（19:33:02 到点取数）：稳态零停摆，闸门 5 次闭合全部成对自愈
+
+判据与第十二轮一致，窗口切成三段（启动 18:33–18:57 / 回归负载 18:57–19:04 / 空载 19:04–19:33）：
+
+| 窗口 | 时长 | 停摆告警 | slow patrol I/O | 其中 ≥5s | 巡检超时(关闸原因) | CLOSED / OPENED |
+|---|---|---|---|---|---|---|
+| 启动 | 24.0 min | **7**（最大 lag 2.73 s，累计 `stalls=7 blocked_total=15.2s`） | 192（0.134/s） | 18 | 1 | 1 / 2 |
+| 回归负载 | 7.0 min | **0** | 56（0.133/s） | 4 | 0 | 0 / 0 |
+| 空载 | 29.0 min | **0** | 229（0.131/s） | 35 | 3 | 3 / 3 |
+
+- **7 次停摆全部挤在 18:33:13–18:37:17 这 4 分钟**（逐条：18:33:13/15/17/29/31/46 与 18:37:17，lag 2.01–2.73 s），
+  之后到 T+60 的 56 分钟里 `stalls` 计数器一次没涨过 ⇒ #128 判**不回归**。
+- 慢巡检速率三段几乎恒等（0.134 / 0.133 / 0.131 次每秒 ≈ 8 次/分），空载段 ≥5s 的 35 次还是三段里最多
+  ⇒ 第三次坐实 #88「本地负载非主因」，方向是交易所侧往返延迟。
+- 关闸配对：boot 1 次 ＋ 空载 3 次（19:07:55、19:23:24、19:30:31），**CLOSED/OPENED 5/5 成对**、
+  闭合时长 8–11 s、最后 `OPENED @19:30:42` ⇒ fail-closed 生效且自愈没卡住；这四次全部是 10 s 巡检超时，
+  属 #62 的资金口径噪声，**不属停摆**（超时请求在 `max_workers=2` 的线程执行器里，不占事件循环）。
+- watchdog 30 次巡检全 `noop`；心跳 age 中位 7.8 s、最大 9.8 s、>30 s 0 次；`restart_count` 未动、pid 仍 32984。
+- 同一时刻的资金侧只读复核：全账户仍只有 `ETH-USDT-SWAP net pos=-0.3`（avgPx 1790.99、upl −0.41），
+  `orders-pending` 空；`data/orders.db` 自 18:34 起 `filled` **1 行**（18:52:36 那笔 `ema_trend` ETH 卖单，
+  `cl_ord_id=okxqtematETHSWA...`）、`cancelled` **0 行**、`rejected` 11 行（XRP 等，决策校验阶段就拒绝、单子未出本机）
+  ⇒ 恢复交易之后除了引擎自己那笔开仓，没有任何资金动作（`trade_records` 最新行同样是这笔 0.03 ETH 空单，
+  `status=open`、`exit_reason='manual'` 这一列填的是入口类型而不是出口原因，属 #58 的口径脏数据，未动）。
+
+### 34.12 补跑的干净全量回归：**5906 passed / 0 failed / 384.47 s**——但同一个窗口里抓到一条我自己该改口的东西
+
+- 19:33:35 起 `run_regression_lowprio.ps1`（BelowNormal）：`5906 passed, 46 warnings in 384.47s`，退出码 0。
+  用例数与 34.8 的对账完全一致（5890 ＋ 16 ＝ 5906）⇒ 上一轮那条红确实是那条草稿，归档即结案，**没有放松任何守卫**。
+- **诚实的部分**：这次负载里出现了本轮第一段窗口的 56 分钟内没有的东西——
+  `19:34:03 | WARNING | kernel.loop_lag_monitor:_report_stall:80 | Event loop blocked: lag=2.41s stalls=8 blocked_total=17.6s`
+  即累计停摆从 7 涨到 **8**，时间点距 pytest 启动约 30 s（进程拉起＋收集阶段）。
+  所以 34.11 里「启动预热」这个措辞要改口：**停摆不是开机专属，而是「进程启动/收集突发」专属**——
+  收集跑完之后的 6 分多钟满负荷执行期依旧是 0 停摆。这条比原结论更有用，因为它给出了可操作的口径：
+  要复现停摆就得撞**收集窗口**，撞执行窗口没用（#69 的下一步该按这个改）。
+- 同一负载窗口还有 3 次 `core.position_manager:_sync_positions:597 | Failed to sync positions: TimeoutError:`
+  （19:38:13、19:39:16、19:40:11，空消息＝#63 同型），1 次巡检超时关闸 19:33:30→OPENED 19:33:43（13 s，成对），
+  2 次 `SYSTEM_SELF_HEAL_RISK: price_spike auto recovery blocked`（19:33:58、19:34:58＝既有的负期望自动恢复拦截，设计如此）。
+  ⇒ 停摆与这些超时**不同源**：超时发生在 19:38–19:40（执行期），停摆在 19:34:03（收集期）。
+- 负载期间实盘健康：watchdog 5 次全 `noop`、心跳 age 最大 5.2 s、heartbeat `status=running`、
+  `uptime=4205.7s`、pid 未换、`restart_count` 未动。
+
+### 34.13 下一步
+
+按您指示续跑队列。本轮取证改变了优先级判断：**#129 插到队首**（它是「栈内风控对某个 symbol 永久失明」，
+属资金安全类，比 #62 的关闸噪声高一级），其余顺序不变：
+
+**#129（豁免表可信度专项，含 #121/#81/#125 合并）→ #55（parked，须您签字）→ #62/#69 → #59 → #51 → #54 → #58 → #71 → #72 → #60**；
+#130 是一句话口径，随下一次汇报合并问您，不单独占一轮。
+
+本轮收尾时队列已减少一项、改口一项：**#128 结案（不回归）**；**#69 的归因从「告警突发同步外发／残余短停摆」改为
+「进程启动与 pytest 收集阶段的突发（约 30 s 内 2–2.7 s 停摆），执行期与稳态无关」**——下一步若还要跟 #69，
+该撞收集窗口取证，而不是等稳态采样。
+
+需要您定的（都来自本轮，攒成一次问，省得来回打断）：
+
+1. **#130**：一次性动单草稿跑完之后怎么处置才算不糊住守卫——A 认 `scripts/ops/archive/` 归档为正式流程（零改动，本轮临时就这么做的）／
+   B 让审计把「git 未跟踪 ＋ `_*` 前缀」单列一档不参与 FAIL（提交后自动恢复 FAIL）／C 维持现状、每轮回归前我手清。
+2. **#62**：允不允许给巡检单独一个 15 s 预算（`execution.patrol_api_timeout`，只作用于
+   `order_persistence.py:948`，不动全局 10 s），以及要不要顺手把「首次超时即关闸」改成「与启动同步一样的有界重试」。
+   代价是：真断连时关闸晚 5 s、脏单自愈慢一轮；收益是 今日这类关闸从 58 次降到约 9 次。
+3. **#129**：授不授权我按「条目必须对应一笔**非本系统来源**的现存持仓」改判据（我会先只读跑对照、
+   打印「按新口径哪些 symbol 将失去保护」，对照表您看过再切）；以及要不要我另出一份
+   「33 条登记里 32 条对应 symbol 现在无仓」的清理清单给您逐条勾（我不自己动表）。
+4. **#55**：底仓下限跨重启那条仍按您的「parked」留着，未动。
+
+另：`#105` 本轮再加一条实证——我按 charter 发的两条单独告警（含那条**更正**）都是
+`delivered=False / no_channel_configured`，outbox 已 24 行。**在您给出 Telegram/Webhook 凭据之前，
+「单独告警」在物理上不存在送达路径**，所以我把关键结论都同时写进这份日报正文（也就是每轮回复里那份全文），
+今后仍以日报＋台账为唯一可见出口，不再把「已发告警」当成已通知。

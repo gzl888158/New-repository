@@ -15,12 +15,29 @@ scheduler 每轮写入，所有自动处置在动作前问一句 `is_protected_s
 - 未登记（默认空集）时行为与修复前完全一致，不改变任何风控语义。
 """
 from loguru import logger
+import os
 import time
 from typing import Iterable, Set
 
 _protected: Set[str] = set()
 _notice_ts: dict = {}
 _NOTICE_INTERVAL_SEC = 300.0
+
+_WHITELIST_FILENAME = "manual_override_positions.json"
+
+
+def manual_override_whitelist_path() -> str:
+    """手动开单白名单的唯一权威路径：项目根 ``data/manual_override_positions.json``。
+
+    **Why**：这个路径曾在 ``OrderExecutor.__init__`` 里被算成两级 dirname，落到
+    ``execution/data/manual_override_positions.json``——那里躺着一份 2026-11-16 17:12 的
+    1 符号旧副本，且是 `:net` 旧键格式。实盘的豁免表因此整日近乎为空，孤儿止损循环
+    2026-11-17 一天内对用户手动 XRP-USDT-SWAP 多单下了 29 次 Conditional 平仓止损单。
+    任何读取方都用本函数，不要再各自拼路径。
+    """
+    # kernel/manual_override_scope.py -> kernel/ -> 仓库根
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(project_root, "data", _WHITELIST_FILENAME)
 
 
 def set_protected_symbols(symbols: Iterable[str]) -> None:

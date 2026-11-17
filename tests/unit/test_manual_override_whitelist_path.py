@@ -1,0 +1,108 @@
+"""手动开单白名单的路径解析单测——豁免表读错文件，等于对所有手动仓没有豁免。
+
+改前缺陷复刻反证（2026-11-17 实盘）：`execution/order_executor/_executor.py` 用
+`dirname(dirname(__file__))` 算路径，解析成 `execution/data/manual_override_positions.json`，
+那里只有一份 1 个符号的旧副本；运维登记的 30+ 条全在项目根 `data/` 下。
+后果链：`get_manual_override_symbols()` → `set_protected_symbols()` 的进程级豁免表近乎为空
+→ `risk/_adaptive_orphan_positions.py` 的 `is_protected_symbol()` 放行
+→ 对用户手动开的 XRP-USDT-SWAP 多单**当日挂了 29 次保护性止损条件单**
+（触发即交易所替用户平仓），并被条件单管理器按「position gone or flipped」反复清理。
+
+既有单测（`tests/unit/test_position_scope.py`）都是**注入** `_manual_override_file` 的，
+所以路径本身从来没被断言过——本文件补的就是这一格。
+"""
+import inspect
+import json
+import os
+import re
+
+import pytest
+
+from execution.order_executor._executor import OrderExecutor
+from execution.order_executor._reconciliation import ReconciliationMixin
+from kernel.manual_override_scope import manual_override_whitelist_path
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LEGACY_COPY = os.path.join(REPO_ROOT, "execution", "data", "manual_override_positions.json")
+
+
+def _load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+class _LoadHost(ReconciliationMixin):
+    """只测载入侧：不需要交易所/DB，任何依赖都不碰。"""
+
+    def __init__(self, path):
+        self._manual_override_positions = {}
+        self._manual_override_file = path
+        self.saved_payloads = []
+
+    def _save_manual_override_positions(self):
+        self.saved_payloads.append(dict(self._manual_override_positions))
+
+
+def test_legacy_two_level_dirname_resolved_to_execution_dir():
+    """反证：旧写法的两级 dirname 落在 execution/ 下，与运维登记目录不是同一个文件。"""
+    fake_module_file = os.path.join(REPO_ROOT, "execution", "order_executor", "_executor.py")
+    legacy = os.path.join(os.path.dirname(os.path.dirname(fake_module_file)),
+                          "data", "manual_override_positions.json")
+    assert os.path.normpath(legacy).lower().startswith(os.path.normpath(
+        os.path.join(REPO_ROOT, "execution")).lower())
+    assert legacy != manual_override_whitelist_path()
+
+
+def test_whitelist_path_is_repo_root_data_file():
+    resolved = os.path.normpath(os.path.abspath(manual_override_whitelist_path()))
+    assert resolved == os.path.normpath(os.path.join(REPO_ROOT, "data",
+                                                    "manual_override_positions.json"))
+    assert os.sep + "execution" + os.sep not in resolved
+
+
+def test_whitelist_file_actually_exists_where_code_points():
+    """路径对但文件不存在时载入是静默空集——和读错文件的表现一模一样，必须显式钉住。"""
+    assert os.path.exists(manual_override_whitelist_path()), (
+        f"豁免表缺失：{manual_override_whitelist_path()}")
+    assert _load(manual_override_whitelist_path()), "白名单为空集时所有自动处置都会放行"
+
+
+def test_default_path_load_yields_every_registered_symbol():
+    """执行器按默认路径载入后，`get_manual_override_symbols()` 必须覆盖登记文件里的全部 symbol。
+
+    这条是「注入路径的测试」抓不到的那一层：它断言的是**默认值**与登记目标一致。
+    """
+    registered = _load(manual_override_whitelist_path())
+    host = _LoadHost(manual_override_whitelist_path())
+    host._load_manual_override_positions()
+
+    symbols = host.get_manual_override_symbols()
+    assert symbols == {entry["symbol"] for entry in registered.values() if isinstance(entry, dict)}
+    assert len(symbols) > 1, "只读出 1 个符号＝读到了 execution/ 下的旧副本"
+
+
+def test_executor_init_uses_canonical_helper():
+    """`OrderExecutor.__init__` 必须走唯一权威路径，不得再内联拼 dirname。
+
+    这条钉的是「下一次有人顺手写回 os.path.dirname(__file__)」——缺陷正是这样产生的。
+    只约束白名单本身：`entry_price_cache.json` 仍在用两级 dirname，那份缓存只有
+    `execution/data/` 一处副本、自洽，动它反而会让真实累计数据失联（已登记为待观察项）。
+    """
+    src = inspect.getsource(OrderExecutor.__init__)
+    assert re.search(r"self\._manual_override_file\s*=\s*manual_override_whitelist_path\(\)", src)
+    assert "_manual_override_file = os.path" not in src
+    module_src = inspect.getsource(inspect.getmodule(OrderExecutor))
+    assert '"manual_override_positions.json"' not in module_src, "白名单路径只允许有一处定义"
+
+
+def test_execution_dir_copy_carries_no_unique_registration():
+    """历史误读留下的副本不得有独有登记：改路径若丢内容，比不丢更糟。"""
+    if not os.path.exists(LEGACY_COPY):
+        pytest.skip("旧副本已清理")
+    root_entries = _load(manual_override_whitelist_path())
+    root_symbols = {e.get("symbol") for e in root_entries.values() if isinstance(e, dict)}
+    for key, entry in _load(LEGACY_COPY).items():
+        if key in root_entries:
+            continue
+        symbol = entry.get("symbol") if isinstance(entry, dict) else str(key).split(":")[0]
+        assert symbol in root_symbols, f"{key} 只存在于 execution/ 副本，切回根路径会丢失该豁免"

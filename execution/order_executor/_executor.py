@@ -49,6 +49,7 @@ from ._reconciliation import ReconciliationMixin
 from ._signal_handling import SignalHandlingMixin
 from ._stoploss_reconcile import StopLossReconcileMixin
 from ._tp_sl_management import TpSlManagementMixin
+from kernel.manual_override_scope import manual_override_whitelist_path
 
 
 class OrderExecutor(
@@ -130,9 +131,7 @@ class OrderExecutor(
         # 对账发现手动开单（strategy=unknown/sync）且 orphan_position_auto_close=False 时登记到此处，
         # 后续对账跳过重复告警/平仓，避免手动单被反复误判为失控仓位。
         self._manual_override_positions: Dict[str, Dict[str, Any]] = {}
-        self._manual_override_file = os.path.join(
-            os.path.dirname(os.path.dirname(__file__)), "data", "manual_override_positions.json"
-        )
+        self._manual_override_file = manual_override_whitelist_path()
         self._load_manual_override_positions()
 
         # 防重复触发：已发出止损信号但尚未成交的symbol集合

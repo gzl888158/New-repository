@@ -708,3 +708,237 @@ FAILED/ERROR 行数: 0
 5. **不修 `_reconciliation.py` 的 pre-existing I001**：见 30.5 第 3 条。
 6. **不动 D4**：需要 `_compute_strategy_margin_usage` 里引入异步 REST，`total_used=0` 期间无法验证，
    继续留待有可验证窗口。
+
+---
+
+## 三十一、第十一轮（17:10–17:35）：#122 快照丢写修复 + #88/#70 因果结案 + #123 新登记
+
+本轮起点不是队列，而是**观察期常规读错误日志**时抓到的复发：`[AGI-Reflect] state persist failed
+(fail-closed)`。它把 #89 的原始缺陷暴露在其原始调用点上，因此先修它，再回到队列。
+
+### 31.1 #122 — AGI 反思快照仍走裸 `os.replace`，WinError 5 直接丢学习态（已修，`080ef76`）
+
+实盘复发计数：`logs/error_2026-11-17.log` 3 次（17:06:41 等）、11-16 1 次，报文都是
+`[WinError 5] 拒绝访问。: 'data/agi_orchestrator_state.json.tmp' -> 'data/agi_orchestrator_state.json'`，
+全部落在 CPU 争用窗口（17:01–17:10 并发回归期间 SYSTEM_HIGH_CPU 82–96%）。
+
+根因是一条**修了一半的链**：#89 当年正是因为这份 AGI 快照丢写（11-16 15:15 cycle=696）才给
+`utils/atomic_writer.py` 加了 `os.replace` 有界重试，但
+`orchestration/quant_agi_orchestrator/_lifecycle_reflection.py:254 _persist_state` 自己手写的
+tmp+`os.replace` 从未迁到共用出口，于是同一个缺陷在它的命名来源处一直活着；失败路径上
+`state.json.tmp` 还留在 `data/` 不清理（仓库里今天仍能列出 10-20/10-25 的两个 `tmp*.tmp` 残渣，
+属同类现象，未删除，见 31.6）。
+
+改动（三处，全部为收敛而非新增）：
+1. `atomic_write_json` 增 `default` 形参，默认 `None` ⇒ 与既有 18 个调用点逐字节同行为
+   （`json.dump(default=None)` 就是省略该参数），目的是保住调用点原有的 `default=str` 兜底语义，
+   否则迁移会把「能写但含非可序列化字段」的快照直接变成写失败；
+2. `_persist_state` 改判返回值：成功 DEBUG，失败仍 fail-closed 记 ERROR，且旧快照不被截断；
+3. 因此变成死引用的 `import json` / `import os` 删除（该文件 ruff 17→15 项，无新增项）。
+
+改前必红反证（`scripts/ops/_probe_122_counterproof.py`，scratch 不提交；临时文件全写在仓库外，
+实盘栈在跑时绝不落 `data/`）：同样注入「第一次 replace 抛 PermissionError」——
+旧实现 `快照保住 False / 尝试 1 次 / 留 state.json.tmp`，
+新实现 `快照保住 True / 尝试 2 次 / 无残渣`，`结论: COUNTER-PROOF OK`。
+
+新增 `tests/unit/test_agi_reflection_persist_retry.py` 6 例全绿：`default` 正反例（无 default 时
+必须整写放弃、不留半份文件）、helper 真的重试到第 3 次、调用点瞬时锁后存活、重试用尽后旧快照
+保留且留 ERROR、失败不留 `.tmp`、源码钉「该调用点不得再自带 `os.replace`/`temp_path`」。
+
+### 31.2 #88 — 本地测试/探针负载与 `patrol_api_failed` 关闸的因果：结案「非主因」
+
+只读取证，口径全部可复现：
+- 今日 `patrol I/O timed out` 去重后 **50 次超时事件**（100 行日志），观察窗 09:39 启动 → 末次事件 27078 s；
+- 本地 pytest 会话窗口取自 state-guard 会话日志（`%TEMP%/journal_pid*.json`，started_at 字段）：
+  09:29:30（当时实盘未起）、16:42:25、16:44:38、17:18:53；
+- **50 次里只有 4 次落在真实测试会话窗口内，46 次（92%）发生在完全没有本地测试/探针负载的时段**
+  （09:43、10:02、10:42、11:04…）；
+- 与 CPU 高峰（SYSTEM_HIGH_CPU 54 次）±90 s 的重叠：观测 15 次，随机期望 14.0 次，**富集比 1.07**
+  （CPU 高危本身覆盖全天 28.0% 时长）⇒ 与纯巧合不可区分。
+
+结论：**「本地负载导致关闸」不成立**，主因仍是 OKX REST 经代理的 p99 超过 10 s 巡检超时，
+与 [[okx-quant-live-ops]] 的基线记录一致。可执行后果归 #62（连续 N 次失败才关闸的去抖），
+#88 不再单独追。这条结案有实际意义：以前把关闸归因到自己头上，就会去做「回归时暂停探针」这类
+无效缓解，而真正该修的是关闸判据本身。
+
+### 31.3 #70 — EnterpriseSync 缺口指标：定量结案（修复口径需您定，未动代码）
+
+- `position_ws` gap 行今日 **7906 条**，从 09:39:29 的 5 s 单调爬到 17:20:17 的 **10966 s（missed=10965）**；
+  中途归零过一次（说明 last_sync 确实被事件刷过）⇒ 证实它是「距上次事件多久」而非「漏了多少次」；
+- `position_rest` 仅 105 条且恒 17 s/missed=1 ⇒ 指标只对真有周期写的通道有意义，问题范围就是推送型空通道；
+- 今日 `EnterpriseSync recovery` **0 条**，但 boot 日志 `__init__:697 auto_recovery=True, check_interval=3.0s`
+  ⇒ 开关是开的，之所以 0 条是因为 `attempt_recovery` 在 `_recovery_callbacks.get(channel)` 为空时
+  直接 `return False` **且不留任何日志**：position_ws 从来没注册过恢复回调，整条 gap→recovery 链在空转。
+  「0 条恢复日志」不能读成「恢复都成功了」。
+
+连带失真的消费者（这才是该修的理由，不只是日志疲劳）：每 3 s 轮询都 `self._gaps.append(...)`，
+`get_active_gaps()` 取 `_gaps[-20:]` ⇒ 同一段静默被记成 20 个活跃间隙，报告输出
+`ACTIVE_GAPS: 20 sync gaps detected`；`total_gaps_detected` 每 3 s +1；
+`get_recovery_action` 在超过 `_max_gap_large_sec` 后返回 `full_sync_all`——一旦有人补上回调，
+零持仓的静默就会稳定触发全量同步。今天没吃到这个后果纯粹因为回调缺失。
+
+三个修法已写进任务描述：A 只改可观测性（文案 + 同段静默只记一次 + 按通道去抖，不改任何实际保护）；
+B 让设计上可静默的通道在连接健康时把 last_sync 当心跳续期（指标变干净，但全量兜底也不再为它触发）；
+C 引入真实事件计数（最正确，改动面最大）。**建议 A**，B/C 都要先回答「零持仓时是否仍要求 position_ws
+周期性全量兜底」，那是资金安全口径，归您定，所以我没自己动。
+
+### 31.4 #123 — 新登记：state-guard 把实盘周期写误报成 `polluted_not_restored`
+
+跑本轮 6 例单测时守护报 `2 个 data/*.json 与快照不一致但未回写/未清理：
+capital_utilization_state.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored`。
+取证判定它是**实盘自己在写**，不是测试污染：`capital_utilization_state.json` 内部
+`timestamp=2026-11-17T17:15:30`（在我那次会话结束之后），`utilization_engine_state.json` mtime 与实盘
+`risk._adaptive_capital_utilization:_run_utilization_engine_analysis:330` 的 17:14:59.150 日志同刻，
+且 `grep -rln` 在 `tests/` 下对这两个路径**零命中**。守护的处置是正确且安全的（只告警、不回写、
+不清理，符合 #61/#99 的「宁可留脏也不倒退实盘状态」）。
+
+真正的缺陷在**归因**：`_LiveWriteSampler`/`live_owned` 没把这类周期写认成 live-owned，于是每跑一次
+短会话都会刷这行 WARNING。危害不是这行噪声本身，而是它让「真出现测试污染」时这行告警失去证据价值——
+和我在 30.6 记下的看门狗日志误读是同一类错误（把常态当异常）。修法（并入 live_owned 判定 / 文案区分
+「实盘在写」与「测试写了」）涉及 conftest.py 冻结基线，且需要判断，故登记不自主改。
+
+### 31.5 队列状态与本轮如实披露
+
+- 队列下一项 **#55 属刻意 parked**（parked-decisions 第 3 条：`LongHoldGuard` 是进程级单例，现有
+  `collect_persistent_state/restore_persistent_state` 通道是每策略实例级，转接会让调度器与策略两侧
+  视图分叉；四个候选调用点全在 LOC 冻结基线上）。按规矩它是「确认 + 您批准后再实现」，
+  所以我没有把它当本轮执行项，改做 #88/#70 两项只读结案并修掉 #122。
+- 我自己本轮引入过一次返工：`_probe_122_counterproof.py` 首版用 lambda + `type()` 动态绑方法，
+  读起来绕且易错，改成直接 `LifecycleReflectionMixin._persist_state`；测试首版还留了一行
+  `["cycle" if False else "ts"]` 的垃圾表达式和一个未使用的 `_WinError5` 类，写完即删。
+- 还有一个是我改出来的新问题并且当场修掉了：迁移后 `os`/`json` 在该模块变成死引用，
+  ruff 会 +2 F401。删掉后该文件 ruff 从 17 项降到 15 项，未新增任何项。
+- `.tmp` 残渣 `data/tmpcvgiq4d3.tmp`、`data/tmps9re3944.tmp`（10-25/10-20）**未删除**：
+  删除是不可逆动作，且它们不属于本轮改动引入。
+
+### 31.6 全量回归与门禁
+
+- 复杂度冻结：**PASS，无需重锚**——LOC 227272，基线 227280（净 −8：`_persist_state` 收敛 7 行、
+  删死 import 4 行、加 1 行 import、helper 原地改 3 行），文件数 437。
+- 架构指标：PASS，环 0，fan-in utils(14)/kernel(12) 不变；阻塞 REST 守卫：PASS 8/38；
+  动单审计：PASS 62/62 且 unguarded 0。
+- 全量回归（BelowNormal，`scripts/ops/run_regression_lowprio.ps1`，17:18:37 起）：结果见 31.8 补记。
+  过程计数：15% → 18% 用时 20 s，子进程 CPU 时间 134 → 148 s 同步推进，确认不是饿死也不是卡死。
+
+### 31.7 实盘安全（全程只读、零下单、零重启）
+
+- 心跳：`pid=26400 status=running`，本轮两次采样 age 6.4 s / 1.8 s，未过期；uptime 连续 27689 s
+  （≈ 09:39 启动）⇒ 与「今日 `Restarting trading system` 0 次」互证，**本轮零重启**。
+- 看门狗今日决策：noop 231、start 290（290 条全部集中在 00:01:02 前后，probe 是
+  `heartbeat_age=null, pid=0, pid_alive=false, port_8080=false`，即凌晨栈停着的时段由外部计划任务拉起，
+  与本轮无关；我一开始按全天计数写成「非 noop 异常」是错的，已按 reason 归类纠正）。
+- 今日 `place_order` 计数仍为 2，均为本轮之前；KillSwitch 未动；`data/` 未被本轮任何脚本写入
+  （反证脚本用 `tempfile.mkdtemp()` 在仓库外）。
+- 今日关闸 50 次 / 开闸 48 次，全部自愈，`total_used=0`（无持仓），上游反收割门禁仍在否决开仓。
+
+### 31.8 提交与待决
+
+提交：`080ef76`（#122 修复 + 6 例单测，仅 3 个文件；`dashboard/engine.py`、`static/dashboard_v2.html`
+是您在途改动，未 stage；`scripts/ops/_probe_*` 按惯例不提交）。
+
+仍待您决定（不能自主执行）：重启激活 `bf87399`/`0068fb8`/`98caf2f`/`2d7e212`/`080ef76`
+（建议「重启前请勿手动开仓」）；#103 停栈 vs 恢复交易；#71/#111 外部持仓口径；#115；
+`Disable-ScheduledTask OKXQT_ExternalWatchdog`；#120 守卫启用；#121 白名单数据修复与陈旧副本删除；
+#55 是否批准接线；#70 选 A/B/C 哪一口径；#123 是否要修守护归因。
+
+---
+
+## 三十二、第十一轮续（17:20–17:55）：实盘越权减仓 MMT 手动仓（P0）→ #124 提交出口归属复核 + #125 新登记
+
+这一节是本轮最重的部分：**您的手动 MMT-USDT-SWAP 多单被本系统平掉了 26 张**，而且是在我把「已登记手动仓」写进白名单之后发生的。以下先给事实链，再给修法、修法的边界，以及还没解决的那半。
+
+### 32.1 事实链（`logs/trading_2026-11-17.log` 行号 + 交易所 bills 双向对齐）
+
+| 时刻 | 事件 | 出处 |
+|---|---|---|
+| 17:20:18/29/36 | **您**分三笔市价买入 MMT 共 261 张 @0.1136（5+46+210），`clOrdId` 全空 | bills `ordId=4107222849394806784` |
+| 17:20:39.101 | `L3 Position Risk: 警告: MMT-USDT-SWAP 距强平9.00%，减仓50%` | `_risk_monitor.py:304`（此刻 MMT 尚未被识别为手动仓） |
+| 17:20:42.315 | 对账「检测到框架外持仓 MMT-USDT-SWAP long qty=261.0，不属于任何已注册策略」 | `_reconciliation.py:264` |
+| 17:20:42.460 | 「未自动平仓，已登记为手动开单白名单（manual_override）」 | `_reconciliation.py:309` |
+| 17:20:42.662 | **已在队列里的** risk_l3 减仓单出队（evt-mwkhfg6e-00765），距登记仅 0.2 s | `_executor.py:465` |
+| 17:20:52.775 | 市价 reduceOnly 卖 26 张提交：`{"sz":"26.0","reduceOnly":true}`，`clOrdId=okxqtriskMMTSWA1794907244578redu` | `okx_client:place_order:2146` |
+| 17:20:52.996 | 成交 ordId 4107225270514847744，**261 → 235 张**；`EVENT_END completed in 10350ms` | `_executor.py:1033` |
+| 17:21:09/11 | 条件单心跳又给这只手动仓补挂 **SL 235 张（全仓）@0.1075 市价** 与 TP 117 张 @0.1251 | `conditional_order_manager:773/913` |
+| 17:21:13.224 | P7-4 为手动仓写 `trade_records` open 行（`strategy=sync`、qty 2350 币、margin 26.60） | DB id `60062436…` |
+| 17:21:14.562 | 第一条 `[manual-override-scope] 条件单心跳补挂止损/止盈 已跳过 MMT-USDT-SWAP` —— 进程内豁免集合**此刻**才生效 | `manual_override_scope:49` |
+| 17:25:59 | 日亏熔断试图 100% 全平，被 `global_risk` 既有守卫拦下，但日志仍打 `reduced … by 100% (qty=235.0000)` | 假成功留痕，见 32.4 |
+
+bills 权威口径（`/api/v5/account/bills`）：`sz=26 px=0.1135 pnl=-0.026 fee=-0.014755 balChg=-0.040755`。
+即这笔越权平仓的**直接资金影响 = −0.0408 USDT**（已实现 −0.026 + 手续费 −0.0148），但真正的代价是
+**您的仓位被削掉 9.96%（≈29.5 USDT 名义）**，且削掉的是您 4 秒前刚建好的仓。
+
+### 32.2 根因不是「少一个 if」，是「判据问得太早」
+
+归属判据只在风控循环开头问过一次性（`_position_risk_monitor_loop` step 2.6 → `_sync_manual_override_to_risk_gate()`），
+而决策与提交之间隔着 `handle_signal` → 队列 → worker → REST。实测这一路 **10.35 s**（`EVENT_END completed in 10350ms`），
+窗口里还叠着 `slow patrol I/O run=3.984s` 这类事件循环停摆。登记发生在 42.460、出队发生在 42.662——
+**队列根本不知道刚刚发生了豁免登记**。
+
+我最初按「循环侧加守卫」实现，写完跑门禁才发现两件事，遂整体撤销重做：
+1. 复杂度规则 C 破口（`_position_risk_monitor_loop` 已达 153 行 ≥ 150 警戒线）；
+2. 更要紧的是**它挡不住今天这笔成交**：登记（42.460）晚于判定（39.101）而早于出队（42.662），
+   在循环侧再加一次判据既来不及、也不在关键路径上。修法必须落在**提交出口**与**发布时机**两端。
+
+### 32.3 修法（提交 `95c32f5`，4 文件净 +24 行）
+
+- `kernel/manual_override_scope.py`：新增 `ACCOUNT_RISK_STRATEGIES`（`risk_l3/global_risk/profit_lock/correlation_risk/blacklist/agi_profit_take`）
+  与 `is_unowned_risk_order(strategy_name, symbol)`。**策略自身的开平仓刻意不进表内**——它平的是本系统账本里的仓，
+  同合约有手动仓时也必须能出场，否则这道闸会把正常出场卡死。
+- `execution/order_executor/_executor.py:1972`（`_prelude` 内、`_persist_order_init` 之后）：账户级风控单在提交出口
+  **重问一次归属**，命中即丢弃：置队列状态 `cancelled`、生命周期 `CANCELLED`、`_persist_order_rejected` 留痕、返回 `None` 不提交。
+- `execution/order_executor/_reconciliation.py`：孤儿登记分支落库后**立即** `set_protected_symbols(self.get_manual_override_symbols())`，
+  不等 scheduler 下一轮同步——这条同时缩小 #125 的 32 s 发布滞后窗口。
+- 留痕限频复用 `is_protected_symbol` 的 per-symbol 300 s CRITICAL，不会 5s 一条刷满日志。
+
+### 32.4 顺带修掉的假成功留痕
+
+`risk/global_risk.py`：`_reduce_position` 改为返回布尔，`reduce_one` 据此打印 `reduced` 或 `SKIPPED(manual_override guard)`。
+17:25:59 那条 `reduced MMT-USDT-SWAP by 100% (qty=235.0000)` 与事实相反——账本说减了，交易所什么都没发生。
+这类「守卫跳过却记成功」比漏一个守卫更危险：它会把保护动作的失效伪装成保护动作的成功。
+
+### 32.5 改前必红反证与测试
+
+- 新增 `tests/unit/test_l3_manual_override_race.py` **7 例**：豁免已登记时队列单必须被丢弃（`rejected==["risk_l3"]` + 队列 `cancelled`）；
+  策略自身出场（`grid`）与非白名单标的（SUI）不得被拦；CRITICAL 留痕 3 次丢弃只打 1 条；表内名字覆盖 6 个账户级下单方；
+  孤儿登记后立即发布豁免；`global_risk` 跳过时不得出现 `reduced`。
+- 反证脚本（scratch 不提交）用 `git show HEAD:` 取旧版 `_prelude` 原地 exec：
+  `HEAD(提交出口不问归属): 已登记白名单仍被丢弃 = False` / `当前: 被丢弃 = True` / `结论: COUNTER-PROOF OK`。
+- 全量回归（BelowNormal，17:44:37 起）：**5890 passed / 0 failed / 377.91 s**（上轮 5877，+13 = 本轮 #124 的 7 例 + #122 的 6 例，账能对上）。
+  过程中心跳未过期、`restart_count=0`、零下单。
+- 门禁：复杂度重锚 227280→**227304**（提交 `84e4d63` 显式披露，文件 437、函数 68 不变）；架构 19 包 **0 环**；
+  阻塞 REST 8/38；撤改单审计 62/62、unguarded 0。
+
+### 32.6 #125 新登记：#124 只堵住了未来的窗口，没清掉已经挂在交易所上的东西
+
+17:21:09/11 的两条条件单**现在仍是 `state=live`**（17:56:36 只读复核，零动单）：
+`algoId=4107225860281249792` SL 235 张 @0.1075 市价 reduceOnly、`algoId=4107225928430301184` TP 117 张 @0.1251。
+当前持仓 235 张、mark 0.1130、UPL −1.41 → **距 SL 触发价 4.9%**，一旦打到，就是交易所替您把整笔手动仓市价平掉。
+它们的来源是「豁免发布滞后 32 s」这条与 #124 同根的路径；`95c32f5` 让登记即刻发布豁免，重启后这条路径不再吃这个窗口，
+**但没有任何代码会去撤销已经存在的这两条 algo 单**——撤销它们＝改动交易所侧与您手动仓绑定的东西，且这属于「安全弱化」边界（撤掉后价格继续跌就没有保护了）。
+所以：**我不自主撤，等您一句话**。要撤我就按 algoId 单条撤销并留痕；要留我也照办，但须知道它会在 −4.6% 时强制平掉您的仓。
+
+同族遗留：`trade_records` 里那条 17:21:13 的 `strategy=sync` open 行（#116 D5 已修未激活）、
+白名单里 MMT 记的 qty 261.0 与实际 235 张不一致（#121 同族数据完整性问题）。
+
+### 32.7 重启前我做的唯一一处数据动作（并说明为什么它不解决问题）
+
+`bf87399` 把豁免表路径收敛到根 `data/manual_override_positions.json`，但**运行中的进程还在读旧路径**，
+两份文件（根 32 条 / `execution/data/` 2 条）内容分叉。为避免重启后 MMT 的豁免丢失，我做了一次并表：
+根文件 32→33（新增 `MMT-USDT-SWAP:long`），备份 `data/manual_override_positions.premerge_20261117T1748.bak`，
+AZTEC 条目保留信息更全的根版本（qty 503.0，含强平价与处置记录）。这让
+`tests/unit/test_manual_override_whitelist_path.py` 的「execution 副本不得携带独有登记」由红转绿（该红是实盘状态，不是代码回归）。
+
+**它不解决问题**：判据仍在旧代码里，重启前 MMT 靠的是那份陈旧副本恰好也写着 MMT；
+`execution/data/` 副本本身仍未删除，是否删仍归您定（#121）。
+
+### 32.8 本轮如实披露
+
+- P0 告警 17:54:07 已下发，回执 `"delivered": false, "error": "no_channel_configured"`（**#105 仍未解**：
+  告警只进本地 outbox，外部通道无凭据，您实际收不到——这是本轮第 4 次出现同一缺陷）。
+- `git add -A scripts/` 是我本轮的操作性失误：它把 20+ 个 `scripts/ops/_probe*`/`_diag*` scratch 一起 stage 了。
+  提交前 `git reset -- scripts/ops/` 全部退回，最终提交只含 `scripts/complexity_baseline.json` 一个文件（已核对 staged 列表=1）。
+- 队列被我改了序：#55（parked，须您签字）没有当执行项，实际做的是 #122 → #88/#70 结案 → 插队 P0 #124/#125。
+- 17:51:35 只读：0 次撤改平（除已发生的 32.1 那笔）、`totalEq=116.8427`、可用 90.4721、
+  您自己的限价卖单 MMT 235@0.1153（`clOrdId=''`，外部）仍在挂，标记 `EXTERNAL_PENDING_ORDER`。
+- state-guard 报 5 个 `polluted_not_restored`（`enterprise_sync_state.json`、`metrics_latest.json` 等），
+  与 31.4 登记的 #123 同型（实盘周期写被误归因），未据此改代码。

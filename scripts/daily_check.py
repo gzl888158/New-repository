@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 import urllib.error
@@ -210,6 +212,38 @@ def section_strategies(since: datetime) -> Dict[str, Any]:
     return out
 
 
+FUNDING_PROBE_SYMBOLS = ("BTC-USDT-SWAP", "ETH-USDT-SWAP", "XRP-USDT-SWAP", "SOL-USDT-SWAP")
+
+
+def section_funding_carry() -> Dict[str, Any]:
+    """现货长持资金费率套保的日频只读观测：攒费率样本，不参与任何下单判定。
+
+    用子进程跑 ops CLI，是为了让本脚本继续只依赖标准库——把交易所客户端引进来，
+    一个观测区块就把整个日报拖进「导入失败=没有日报」的风险里。
+    零现货时计划体是空的，所以带上试算标的：日频样本记的是**费率环境何时转正**，
+    不是我们有没有仓（CLI 会把试算标的单独标注，不会被读成持仓）。
+    区块恒 ok=True：费率环境差不影响引擎健康，不该改动退出码。
+    """
+    out: Dict[str, Any] = {"ok": True, "lines": []}
+    script = REPO_ROOT / "scripts" / "ops" / "spot_funding_arb_plan.py"
+    cmd = [sys.executable, str(script), "--symbols", *FUNDING_PROBE_SYMBOLS]
+    # 子进程的 stdout 是管道不是控制台，Windows 下默认按 GBK 编码中文 → 按 UTF-8 读会全花
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    try:
+        proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env,
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=240)
+    except Exception as exc:
+        out["lines"].append(f"⚠ 套保观测未执行：{type(exc).__name__}: {exc}")
+        return out
+    if proc.returncode != 0:
+        out["lines"].append(f"⚠ 套保观测退出码 {proc.returncode}"
+                            f"（2=代理/交易所不可达）：{(proc.stderr or '').strip()[-200:]}")
+        return out
+    out["lines"].extend((proc.stdout or "").splitlines())
+    return out
+
+
 def build_report() -> str:
     now = datetime.now()
     since = now - timedelta(hours=24)
@@ -240,10 +274,15 @@ def build_report() -> str:
     lines.extend(strat["lines"])
     lines.append("")
 
+    carry = section_funding_carry()
+    lines.append("## 5. 现货长持资金费率套保观测（只读，不计入健康判定）")
+    lines.extend(carry["lines"])
+    lines.append("")
+
     sections = {"引擎健康": health["ok"], "日志错误": logs["ok"],
                 "PnL持仓": pnl["ok"], "策略信号": strat["ok"]}
     failed = [k for k, v in sections.items() if not v]
-    lines.append("## 5. 结论")
+    lines.append("## 6. 结论")
     if failed:
         lines.append(f"⚠ 异常区块：{', '.join(failed)}")
     else:

@@ -39,6 +39,9 @@ class TrendHoldThresholds:
     block_score: float = -0.30     # 低于此值 → BLOCKED
     confirm_cycles: int = 2        # 升档/回中性所需的连续确认轮数
     core_ratio: float = 0.5        # PERSISTENT 下必须守住的最小底仓比例
+    # 开关闭合时底仓恒为 core_ratio；打开后按趋势强度在 [core_ratio, 1.0] 线性加码，
+    # 极强趋势下网格完全停止落袋（与「底仓是用来守的、不是每轮收割的」同向）。
+    dynamic_core_ratio: bool = False
 
     @classmethod
     def from_config(cls, cfg: Optional[Dict[str, Any]]) -> "TrendHoldThresholds":
@@ -53,6 +56,7 @@ class TrendHoldThresholds:
             block_score=_num("block_score", cls.block_score),
             confirm_cycles=max(1, int(_to_float(cfg.get("confirm_cycles"), cls.confirm_cycles))),
             core_ratio=min(1.0, max(0.0, _num("core_ratio", cls.core_ratio))),
+            dynamic_core_ratio=bool(cfg.get("dynamic_core_ratio", cls.dynamic_core_ratio)),
         )
         # 阈值必须单调（enter>exit>reduce>block），配置写反时回退默认值而不是静默错判
         if not (thresholds.enter_score > thresholds.exit_score > thresholds.reduce_score > thresholds.block_score):
@@ -117,6 +121,28 @@ def classify_score(score: Optional[float], thresholds: TrendHoldThresholds) -> H
     return HoldMode.HARVEST
 
 
+def compute_dynamic_core_ratio(trend_score: Optional[float],
+                               mode: HoldMode,
+                               thresholds: TrendHoldThresholds) -> float:
+    """动态底仓比例：趋势越强、守仓比例越高；趋势转弱时逐步释放。
+
+    PERSISTENT 下 core_ratio 在 [enter_score, 1.0] 区间线性映射到 [core_ratio, 1.0]：
+    刚达标的趋势只守基础底仓，极强趋势（score→1）守住全部底仓、网格完全停止落袋。
+    迟滞带 [exit, enter) 内仍维持 PERSISTENT，比例钳到基础底仓——守仓资格已经给了，
+    但不因为「还在迟滞带里」就加码。
+    非 PERSISTENT 模式返回 0（按原逻辑落袋）。
+    """
+    if mode is not HoldMode.PERSISTENT or trend_score is None:
+        return 0.0
+    base = thresholds.core_ratio
+    enter = thresholds.enter_score
+    if enter >= 1.0:
+        return base
+    normalized = max(0.0, min(1.0, (trend_score - enter) / (1.0 - enter)))
+    return base + (1.0 - base) * normalized
+
+
+
 def neutral_decision(reason: str, stale: bool = False) -> TrendHoldDecision:
     """中性放行判定：调用方拿不到可信趋势数据时的唯一出口（按原逻辑止盈/开仓）。"""
     return _neutral(reason, stale)
@@ -152,10 +178,16 @@ class SpotTrendHoldPolicy:
         target = classify_score(score, self.thresholds)
         mode = self._apply_hysteresis(symbol, target, score)
         is_persistent = mode is HoldMode.PERSISTENT
+        if not is_persistent:
+            core_ratio = 0.0
+        elif self.thresholds.dynamic_core_ratio:
+            core_ratio = compute_dynamic_core_ratio(score, mode, self.thresholds)
+        else:
+            core_ratio = self.thresholds.core_ratio
         decision = TrendHoldDecision(
             mode=mode,
             trend_score=score,
-            core_ratio=self.thresholds.core_ratio if is_persistent else 0.0,
+            core_ratio=core_ratio,
             allow_take_profit=not is_persistent,
             allow_new_entry=mode is not HoldMode.BLOCKED,
             reason=f"{mode.value}:{score:+.3f}",

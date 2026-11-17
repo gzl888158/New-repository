@@ -310,3 +310,57 @@ async def test_trend_hold_modes_survive_state_roundtrip():
     fresh = _make_strategy()
     fresh.restore_persistent_state(state)
     assert fresh._trend_hold_policy.mode_of(SYMBOL) is HoldMode.PERSISTENT
+
+
+# ── 动态底仓比例（默认关闭，开启后按趋势强度加码）─────────────────
+
+def _persistent(policy: SpotTrendHoldPolicy, direction: float, strength: float = 1.0):
+    """升档要连续 confirm_cycles 轮确认，测试里直接跑到确认完成再取判定。"""
+    decision = None
+    for _ in range(max(2, policy.thresholds.confirm_cycles)):
+        decision = policy.decide(SYMBOL, _trend(direction, strength), {"data_stale": False})
+    return decision
+
+
+def test_dynamic_core_ratio_off_keeps_flat_floor():
+    """默认口径不变：开关合上时守仓就是配置里的固定底仓，不受趋势强弱影响。"""
+    policy = SpotTrendHoldPolicy(TrendHoldThresholds())
+    decision = _persistent(policy, 1.0, 1.0)
+    assert decision.mode is HoldMode.PERSISTENT
+    assert decision.core_ratio == pytest.approx(TrendHoldThresholds().core_ratio)
+    assert decision.sellable_ratio == pytest.approx(0.5)
+
+
+def test_dynamic_core_ratio_scales_with_trend_strength():
+    """加码方向是渐进的：刚达标只守基础底仓，score→1 才守满（开关打开不等于立刻冻结落袋）。"""
+    policy = SpotTrendHoldPolicy(TrendHoldThresholds(dynamic_core_ratio=True))
+    first = policy.decide(SYMBOL, _trend(1.0, 0.25), {"data_stale": False})
+    assert first.mode is HoldMode.HARVEST          # 升档要连续确认，第一轮不许提前守仓
+    just_entered = policy.decide(SYMBOL, _trend(1.0, 0.25), {"data_stale": False})
+    assert just_entered.mode is HoldMode.PERSISTENT
+    assert just_entered.core_ratio == pytest.approx(0.5)   # score == enter_score → 基础底仓
+    peak = _persistent(policy, 1.0, 1.0)
+    assert peak.core_ratio == pytest.approx(1.0)
+    assert peak.sellable_ratio == pytest.approx(0.0)
+
+
+def test_dynamic_core_ratio_in_hysteresis_band_keeps_base_floor():
+    """迟滞带里资格还在、加码没有：钳回基础底仓，不因「刚掉下来」反而多守。"""
+    thresholds = TrendHoldThresholds(enter_score=0.25, exit_score=0.10, dynamic_core_ratio=True)
+    policy = SpotTrendHoldPolicy(thresholds)
+    assert _persistent(policy, 1.0, 1.0).core_ratio == pytest.approx(1.0)
+    mid = policy.decide(SYMBOL, _trend(1.0, 0.625), {"data_stale": False})
+    assert mid.core_ratio == pytest.approx(0.75)   # (0.625-0.25)/0.75 → 半程加码
+    weak = policy.decide(SYMBOL, _trend(1.0, 0.175), {"data_stale": False})
+    assert weak.mode is HoldMode.PERSISTENT        # score ≥ exit_score → 仍守仓
+    assert weak.core_ratio == pytest.approx(0.5)
+
+
+def test_dynamic_core_ratio_never_suppresses_take_profit_outside_persistent():
+    """非 PERSISTENT 一定守 0 底仓：动态比例只在强趋势里加码，不扩大压制止盈的范围。"""
+    policy = SpotTrendHoldPolicy(TrendHoldThresholds(dynamic_core_ratio=True))
+    harvest = policy.decide(SYMBOL, _trend(0.1, 0.5), {"data_stale": False})
+    assert harvest.mode is HoldMode.HARVEST and harvest.core_ratio == 0.0
+    assert harvest.allow_take_profit is True
+    stale = policy.decide(SYMBOL, _trend(1.0, 1.0), {"data_stale": True})
+    assert stale.core_ratio == 0.0 and stale.allow_take_profit is True

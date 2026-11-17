@@ -28,35 +28,16 @@ def run_ps(script, timeout=15):
         return -1, "", str(e)
 
 def get_project_pids():
-    """获取本项目所有 Python 进程 PID（含 venv launcher 与 base python 子进程）。
+    """返回应当被停止的交易栈进程 PID（判据见 kernel/process_scope.py）。
 
-    识别双通道（2026-10 事故加固：旧 watchdog/dashboard 曾因镜像路径启动漏杀，
-    导致新实例抢 app.lock 循环）：
-      1. 命令行含项目目录名 okx_quant_trading（原有路径通道）；
-      2. 命令行含本系统特异入口脚本名（watchdog.py/run_live.py/dashboard_api.py），
-         即使从镜像/副本目录以相对路径启动也能命中。
-    再按父子关系把 launcher 的 base python 子进程纳入。
+    旧判据是「命令行含 okx_quant_trading」，于是 venv 里跑起来的一切都算栈进程：
+    pytest 全量回归、`_probe_*/_diag_*` 探针、运维脚本，以及 external_watchdog 自己
+    （它每 2 分钟被调度任务拉起，命令行含项目路径）。实盘在跑时手工执行 stop.py
+    会把这些一并杀掉——2026-11-17 09:31 那场回归被中途杀死就是同一类误杀。
+    现在只认栈入口（main.py / watchdog.py / dashboard_api.py / run_live.py）及其子孙。
     """
-    script = (
-        "$all = @(Get-WmiObject Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" "
-        "-ErrorAction SilentlyContinue); "
-        "$entryPat = '[\\\\/ ]?(watchdog|run_live|dashboard_api)\\.py([\\s'']|$)'; "
-        "$roots = @($all | Where-Object { "
-        "(($_.CommandLine -like '*okx_quant_trading*' "
-        "-or $_.CommandLine -match $entryPat) "
-        "-and $_.CommandLine -notlike '*Get-WmiObject*' "
-        "-and $_.CommandLine -notlike '*stop.py*' "
-        "-and $_.CommandLine -notlike '*health_check*') }); "
-        "$rootIds = @($roots | ForEach-Object { [int]$_.ProcessId }); "
-        "$proj = @($all | Where-Object { "
-        "($rootIds -contains [int]$_.ProcessId) "
-        "-or ($rootIds -contains [int]$_.ParentProcessId) }); "
-        "$proj | ForEach-Object { Write-Host $_.ProcessId }"
-    )
-    _, stdout, _ = run_ps(script)
-    if not stdout:
-        return []
-    return [int(p) for p in stdout.split()]
+    from kernel.process_scope import stack_pids_to_kill
+    return stack_pids_to_kill(os.getpid(), BASE_DIR)
 
 def check_port(port=8080):
     """检查端口是否被监听"""

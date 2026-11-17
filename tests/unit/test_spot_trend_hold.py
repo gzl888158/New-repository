@@ -6,16 +6,25 @@
 - SpotGridStrategy._trend_hold_decision 的三个出口（无引擎/正常/异常）
 - _check_position_pnl：PERSISTENT 压制 take_profit，但 stop_loss 一定照发
 - _trigger_grid_order：BLOCKED 拦买单、PERSISTENT 只落袋底仓之外的部分
+- 资金费率加码（carry credit）：只加码不减码、非 PERSISTENT 不解锁守仓、
+  SpotCarryCache 默认零取数 / 经济闸不过退 0 / 成本读库不在事件循环上
 """
+import inspect
+import re
+import threading
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+import services.spot_carry_cache as carry_module
+from services.spot_carry_cache import SpotCarryCache
 from services.spot_trend_hold import (
     HoldMode,
     SpotTrendHoldPolicy,
     TrendHoldThresholds,
+    carry_uplift,
     classify_score,
+    compute_dynamic_core_ratio,
     compute_trend_score,
     neutral_decision,
 )
@@ -150,7 +159,8 @@ def test_neutral_decision_grants_full_permissions():
 
 # ── spot_grid 接线 ───────────────────────────────────────────────
 
-def _make_strategy(trend_detail=None, regime=None, core_ratio=0.5):
+def _make_strategy(trend_detail=None, regime=None, core_ratio=0.5,
+                   thresholds=None, carry=None):
     s = object.__new__(SpotGridStrategy)
     s.config = {"strategies": {"spot_grid": {}},
                 "trading": {"total_capital": 1000, "trading_capital_ratio": 0.8,
@@ -177,7 +187,15 @@ def _make_strategy(trend_detail=None, regime=None, core_ratio=0.5):
     s._capital_cache_ts = 1e18        # 永不过期：绕开 get_account_info 的真实权益查询
     s._capital_cache_ttl = 1e18
     s._trend_hold_policy = SpotTrendHoldPolicy(
-        thresholds=TrendHoldThresholds(core_ratio=core_ratio))
+        thresholds=thresholds or TrendHoldThresholds(core_ratio=core_ratio))
+    # carry 取数层：默认用真实类并把开关关死（与生产接线同构：成本模型照样注入，靠 enabled 拦住取数）；
+    # 传数值时换成桩，测试里不触网也能把「资金费率加码」这条口径钉死。
+    if carry is None:
+        s._spot_carry = SpotCarryCache(s.config, s.okx_client, enabled=False,
+                                       cost_model=_cost_model(0.0014))
+    else:
+        s._spot_carry = MagicMock()
+        s._spot_carry.carry_annualized = AsyncMock(return_value=carry)
     engine = MagicMock()
     engine.get_symbol_trend_detail = MagicMock(return_value=trend_detail)
     engine.get_symbol_regime = MagicMock(return_value=regime if regime is not None else {"data_stale": False})
@@ -364,3 +382,318 @@ def test_dynamic_core_ratio_never_suppresses_take_profit_outside_persistent():
     assert harvest.allow_take_profit is True
     stale = policy.decide(SYMBOL, _trend(1.0, 1.0), {"data_stale": True})
     assert stale.core_ratio == 0.0 and stale.allow_take_profit is True
+
+
+# ── 资金费率加码（carry credit）：只多守仓、绝不少守 ────────────────
+
+SWAP = "ETH-USDT-SWAP"
+_CARRY_TH = dict(dynamic_core_ratio=True, carry_uplift_max=0.2, carry_ref_annualized=0.11)
+
+
+def test_carry_uplift_needs_both_the_switch_and_positive_carry():
+    """默认 carry_uplift_max=0：资金费率不参与底仓决策；负/非有限读数一律不加码。"""
+    assert carry_uplift(0.9, TrendHoldThresholds()) == 0.0
+    th = TrendHoldThresholds(carry_uplift_max=0.2)
+    assert carry_uplift(0.0, th) == 0.0
+    assert carry_uplift(-0.4, th) == 0.0      # 空头付费的市场：绝不因此少守
+    assert carry_uplift(None, th) == 0.0
+    assert carry_uplift(float("nan"), th) == 0.0
+
+
+def test_carry_uplift_scales_linearly_and_caps_at_max():
+    th = TrendHoldThresholds(**_CARRY_TH)
+    assert carry_uplift(0.11, th) == pytest.approx(0.2)
+    assert carry_uplift(0.055, th) == pytest.approx(0.1)
+    assert carry_uplift(0.90, th) == pytest.approx(0.2)   # 越过参考年化只封顶
+
+
+def test_carry_adds_on_top_of_trend_and_never_subtracts():
+    th = TrendHoldThresholds(**_CARRY_TH)
+    just_entered = 0.25                       # score == enter_score → 只有基础底仓
+    assert compute_dynamic_core_ratio(just_entered, HoldMode.PERSISTENT, th) == pytest.approx(0.5)
+    assert compute_dynamic_core_ratio(
+        just_entered, HoldMode.PERSISTENT, th, 0.11) == pytest.approx(0.7)
+    assert compute_dynamic_core_ratio(
+        just_entered, HoldMode.PERSISTENT, th, -0.3) == pytest.approx(0.5)
+    # 满趋势再叠 carry 也只能守满，不产生 >1 的非法比例
+    assert compute_dynamic_core_ratio(1.0, HoldMode.PERSISTENT, th, 0.11) == 1.0
+
+
+def test_carry_cannot_unlock_holding_outside_persistent():
+    """资金费率不得单独解锁守仓：下跌/震荡里 carry 再好看也按原逻辑落袋。"""
+    th = TrendHoldThresholds(dynamic_core_ratio=True, carry_uplift_max=0.5)
+    for mode in (HoldMode.HARVEST, HoldMode.REDUCE, HoldMode.BLOCKED):
+        assert compute_dynamic_core_ratio(0.9, mode, th, 0.9) == 0.0
+    policy = SpotTrendHoldPolicy(th)
+    harvest = policy.decide(SYMBOL, _trend(0.1, 0.5), {"data_stale": False}, carry_annualized=0.9)
+    assert harvest.mode is HoldMode.HARVEST and harvest.core_ratio == 0.0
+    assert harvest.allow_take_profit is True
+
+
+def test_persistent_decision_reports_the_carry_credit_it_applied():
+    th = TrendHoldThresholds(**_CARRY_TH)
+    policy = SpotTrendHoldPolicy(th)
+    decision = None
+    for _ in range(2):
+        decision = policy.decide(SYMBOL, _trend(1.0, 0.25), {"data_stale": False},
+                                 carry_annualized=0.055)
+    assert decision.mode is HoldMode.PERSISTENT
+    assert decision.core_ratio == pytest.approx(0.6)
+    assert decision.sellable_ratio == pytest.approx(0.4)
+    assert decision.evidence["carry_annualized"] == pytest.approx(0.055)
+    assert decision.evidence["carry_uplift"] == pytest.approx(0.1)
+
+
+def test_carry_is_inert_when_the_switch_is_closed():
+    """开关合上时传 carry 也必须一个数都不变（与加码上线前的口径逐值相等）。"""
+    policy = SpotTrendHoldPolicy(TrendHoldThresholds())
+    plain = _persistent(policy, 1.0, 1.0)
+    with_carry = policy.decide(SYMBOL, _trend(1.0, 1.0), {"data_stale": False},
+                               carry_annualized=0.9)
+    assert with_carry.core_ratio == plain.core_ratio == pytest.approx(0.5)
+    assert with_carry.evidence.get("carry_uplift", 0.0) == 0.0
+
+
+def test_carry_threshold_config_clamps_out_of_range_values():
+    th = TrendHoldThresholds.from_config({"carry_uplift_max": 5.0, "carry_ref_annualized": 0.0})
+    assert th.carry_uplift_max == 1.0
+    assert th.carry_ref_annualized == pytest.approx(1e-6)   # 0 会除零/无穷加码
+    assert TrendHoldThresholds.from_config({"carry_uplift_max": -1}).carry_uplift_max == 0.0
+    assert TrendHoldThresholds.from_config({"carry_uplift_max": "x"}).carry_uplift_max == 0.0
+    assert TrendHoldThresholds.from_config({}).carry_uplift_max == 0.0
+
+
+def test_carry_credit_needs_both_switches_before_any_fetch():
+    """取数资格只有一个口径：动态比例 + 加码上限同时开，缺一就不该为 carry 发请求。"""
+    assert TrendHoldThresholds().carry_credit_enabled is False
+    assert TrendHoldThresholds(dynamic_core_ratio=True).carry_credit_enabled is False
+    assert TrendHoldThresholds(carry_uplift_max=0.2).carry_credit_enabled is False
+    assert TrendHoldThresholds(dynamic_core_ratio=True,
+                               carry_uplift_max=0.2).carry_credit_enabled is True
+    # 配置写坏（阈值非单调）回退默认值时，取数资格也跟着关掉
+    assert TrendHoldThresholds.from_config(
+        {"enter_score": 0.1, "exit_score": 0.5, "dynamic_core_ratio": True,
+         "carry_uplift_max": 0.2}).carry_credit_enabled is False
+
+
+# ── SpotCarryCache：底仓能消费的只有一个数，取不到就是 0 ────────────
+
+def _arb_config(enabled=True, **overrides):
+    block = {"enabled": enabled}
+    block.update(overrides)
+    return {"strategies": {"spot_grid": {"funding_arb": block}},
+            "sqlite": {"db_path": "data/trading.db"},
+            "trading": {"taker_fee_rate": 0.0005}}
+
+
+def _rate_client(current="0.0002", history=("0.0002", "0.0002", "0.0002"),
+                 current_error=None, history_error=None):
+    client = MagicMock()
+    if current_error is not None:
+        client.get_funding_rate_async = AsyncMock(side_effect=current_error)
+    else:
+        client.get_funding_rate_async = AsyncMock(return_value={"fundingRate": current})
+    if history_error is not None:
+        client.get_funding_rate_history_async = AsyncMock(side_effect=history_error)
+    else:
+        client.get_funding_rate_history_async = AsyncMock(
+            return_value=[{"fundingRate": rate} for rate in history])
+    return client
+
+
+def _cost_model(value, thread_sink=None):
+    """注入式短腿往返成本模型：本层不 import core，成本口径由调用方给。"""
+
+    class _Model:
+        def cost_rate(self, symbol):
+            if thread_sink is not None:
+                thread_sink.append(threading.current_thread().ident)
+            return value
+
+    return _Model()
+
+
+@pytest.mark.asyncio
+async def test_inactive_carry_cache_touches_no_data_source():
+    """两层开关任一层关着 → 一次费率 REST、一次成本读库都不发生（默认实盘口径）。"""
+    client = _rate_client()
+    cost = MagicMock()
+    cost.cost_rate = MagicMock(side_effect=AssertionError("取数层关着就不该读往返成本模型"))
+    for cfg, enabled in ((_arb_config(enabled=False), True), (_arb_config(), False)):
+        cache = SpotCarryCache(cfg, client, enabled=enabled, cost_model=cost)
+        assert cache.active is False
+        assert await cache.carry_annualized(SWAP) == 0.0
+    client.get_funding_rate_async.assert_not_called()
+    client.get_funding_rate_history_async.assert_not_called()
+    cost.cost_rate.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_missing_cost_model_gives_no_credit():
+    """没有成本模型就证明不了「扣完短腿还赚钱」，那连费率都不该问——宁可少守，不凭空多守。"""
+    client = _rate_client()
+    cache = SpotCarryCache(_arb_config(), client, enabled=True)
+    assert cache.active is False
+    assert await cache.carry_annualized(SWAP) == 0.0
+    client.get_funding_rate_async.assert_not_called()
+    client.get_funding_rate_history_async.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_gate_passing_carry_is_reported_annualized():
+    cache = SpotCarryCache(_arb_config(), _rate_client(), enabled=True,
+                           cost_model=_cost_model(0.0014))
+    assert cache.active is True
+    # 0.0002/8h × 3 期 × 365 = 21.9% 年化，且六道经济闸全过
+    assert await cache.carry_annualized(SWAP) == pytest.approx(0.219)
+
+
+@pytest.mark.asyncio
+async def test_negative_funding_gives_no_credit():
+    client = _rate_client(current="-0.0005", history=("-0.0005",) * 3)
+    cache = SpotCarryCache(_arb_config(), client, enabled=True, cost_model=_cost_model(0.0014))
+    assert await cache.carry_annualized(SWAP) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_positive_but_untradeable_carry_still_gives_no_credit():
+    """闸门只认 `should_hedge`，不认「年化是正的」：正年化但过不了经济闸的读数一律 0。
+
+    这三个形态的 `annualized_yield` 都是正的（0.055 / 0.256 / 0.131 年化），只看符号会把
+    迟滞带、符号不稳、扣不动成本三种「不该动手」误加成守仓资格。
+    """
+    hysteresis = SpotCarryCache(_arb_config(),
+                                _rate_client(current="0.00005", history=("0.00005",) * 3),
+                                enabled=True, cost_model=_cost_model(0.0014))
+    assert await hysteresis.carry_annualized(SWAP) == 0.0
+
+    sign_unstable = SpotCarryCache(
+        _arb_config(),
+        _rate_client(current="0.0004", history=("0.0004", "0.0004", "-0.0001", "-0.0001", "-0.0001")),
+        enabled=True, cost_model=_cost_model(0.0014))
+    assert await sign_unstable.carry_annualized(SWAP) == 0.0
+
+    below_cost = SpotCarryCache(_arb_config(), _rate_client(current="0.00012",
+                                                            history=("0.00012",) * 3),
+                                enabled=True, cost_model=_cost_model(0.01))   # 短腿成本吃掉 7 天 carry
+    assert await below_cost.carry_annualized(SWAP) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_unusable_cost_gives_no_credit():
+    """成本读不到/为负就不许凭毛费率多守仓——与「无法证明赚钱即不做」同向。"""
+    for bad in (float("nan"), -0.001):
+        cache = SpotCarryCache(_arb_config(), _rate_client(), enabled=True,
+                               cost_model=_cost_model(bad))
+        assert await cache.carry_annualized(SWAP) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_rate_outage_degrades_to_zero_without_raising():
+    class _Boom:
+        def cost_rate(self, symbol):
+            raise AssertionError("费率全挂时不该继续读成本模型")
+
+    client = _rate_client(current_error=RuntimeError("rest down"),
+                          history_error=RuntimeError("rest down"))
+    cache = SpotCarryCache(_arb_config(), client, enabled=True, cost_model=_Boom())
+    assert await cache.carry_annualized(SWAP) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_history_outage_falls_back_to_the_current_rate():
+    client = _rate_client(current="0.0004", history_error=RuntimeError("history down"))
+    cache = SpotCarryCache(_arb_config(), client, enabled=True, cost_model=_cost_model(0.0014))
+    assert await cache.carry_annualized(SWAP) == pytest.approx(0.0004 * 3 * 365)
+
+
+@pytest.mark.asyncio
+async def test_cost_model_reads_run_off_the_event_loop():
+    """成本模型要读 data/trading.db：在事件循环线程上读就是 #56/#64/#65 那类停摆。"""
+    threads = []
+    cache = SpotCarryCache(_arb_config(), _rate_client(), enabled=True,
+                           cost_model=_cost_model(0.0014, thread_sink=threads))
+    assert await cache.carry_annualized(SWAP) > 0.0
+    assert threads and threads[0] != threading.current_thread().ident
+
+
+@pytest.mark.asyncio
+async def test_carry_is_cached_per_symbol_within_ttl():
+    client = _rate_client()
+    cache = SpotCarryCache(_arb_config(), client, enabled=True, cost_model=_cost_model(0.0014),
+                           ttl_seconds=3600.0)
+    for _ in range(3):
+        assert await cache.carry_annualized(SWAP) == pytest.approx(0.219)
+    client.get_funding_rate_history_async.assert_awaited_once()
+
+    class _TwoSymbolClient:
+        async def get_funding_rate_async(self, symbol):
+            return {"fundingRate": "0.0002" if symbol.startswith("ETH") else "-0.0005"}
+
+        async def get_funding_rate_history_async(self, symbol, limit=30):
+            rate = "0.0002" if symbol.startswith("ETH") else "-0.0005"
+            return [{"fundingRate": rate}]
+
+    per_symbol = SpotCarryCache(_arb_config(), _TwoSymbolClient(), enabled=True,
+                                cost_model=_cost_model(0.0014))
+    assert await per_symbol.carry_annualized("ETH-USDT-SWAP") > 0.0
+    assert await per_symbol.carry_annualized("SOL-USDT-SWAP") == 0.0
+
+
+# ── spot_grid 接线：卖侧才消费 carry，买侧一次都不问 ────────────────
+
+def test_grid_wires_the_cost_model_into_the_carry_cache():
+    """生产接线必须注入短腿成本模型：漏掉它，两个开关打开后 carry 仍恒 0（静默失效）。"""
+    assert "cost_model=get_roundtrip_cost_model(" in inspect.getsource(SpotGridStrategy.__init__)
+
+
+def test_carry_cache_does_not_import_core():
+    """services 里 import core 会和既有的 core→services 边构成包级双向环（架构门禁：0 环）。
+
+    成本口径只能由调用方注入，这条是接线形状的约束，不是风格偏好——门禁能抓到，
+    但抓到的时机是别人提交之后，所以在这里先钉住。
+    """
+    src = inspect.getsource(carry_module)
+    assert not re.search(r"^\s*(from|import)\s+core[\s.]", src, re.MULTILINE)
+
+
+def test_decision_forwards_carry_to_the_policy():
+    s = _make_strategy()
+    s._trend_hold_policy = MagicMock()
+    s._trend_hold_policy.decide = MagicMock(return_value=neutral_decision("stub"))
+    s._trend_hold_decision(SWAP, carry_annualized=0.33)
+    assert s._trend_hold_policy.decide.call_args.args[3] == 0.33
+
+
+@pytest.mark.asyncio
+async def test_payable_carry_lets_the_grid_hold_more_of_the_base_position():
+    th = TrendHoldThresholds(**_CARRY_TH)
+    s = _make_strategy(trend_detail=_trend(1.0, 0.25), thresholds=th, carry=0.11)
+    for _ in range(2):                       # 升档要连续确认，先把模式机推到 PERSISTENT
+        s._trend_hold_decision(SYMBOL)
+    assert s._trend_hold_policy.mode_of(SYMBOL) is HoldMode.PERSISTENT
+    signals = []
+
+    async def _cb(signal):
+        signals.append(signal)
+
+    s._signal_callback = _cb
+    await s._trigger_grid_order(SYMBOL, "sell", 10.0, 1)
+    sells = [sig for sig in signals if sig.direction == "sell"]
+    # 名义 16 份 → 守仓 50% 时落袋 5 份，carry 把守仓抬到 70% 后只剩 3 份
+    assert [sig.quantity for sig in sells] == [pytest.approx(3.0)]
+    s._spot_carry.carry_annualized.assert_awaited_once_with(SYMBOL)
+
+
+@pytest.mark.asyncio
+async def test_grid_buy_never_reads_carry():
+    s = _make_strategy(trend_detail=_trend(-0.9, 0.8), carry=0.5)
+    signals = []
+
+    async def _cb(signal):
+        signals.append(signal)
+
+    s._signal_callback = _cb
+    await s._trigger_grid_order(SYMBOL, "buy", 10.0, 1)
+    assert signals == []
+    s._spot_carry.carry_annualized.assert_not_awaited()

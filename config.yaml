@@ -587,6 +587,9 @@ strategies:
       confirm_cycles: 2      # 升档/降档需要的连续确认轮数
       core_ratio: 0.5        # 守仓期间必须保留的最小持仓比例（网格只落袋其余部分）
       dynamic_core_ratio: false  # true=趋势越强守仓越多（[core_ratio,1.0] 线性加码）；默认关，与既往行为一致
+      # 资金费率给底仓的加码：只有 dynamic_core_ratio=true 且本值>0 才取数（默认关=一次 REST/DB 都不发）
+      carry_uplift_max: 0.0      # 最大额外守仓比例；读数来自「套保经济闸判定成立」后的年化净 carry，只加码不减码
+      carry_ref_annualized: 0.11 # 满额加码对应的净 carry 年化，与 funding_arb.min_funding_rate 同源（≈11%）
     # 现货长持的资金费率套保「建议」：纯决策层，本仓库没有任何执行接线
     funding_arb:
       enabled: false           # 实盘当前零现货 + KillSwitch 冻结态，不得打开

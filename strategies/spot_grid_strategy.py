@@ -7,8 +7,10 @@ from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
 from core.models import Signal, TickData
+from core.roundtrip_cost import get_roundtrip_cost_model
 from configs.settings import get_currency_tier
 from kernel.contracts import lot_decimals
+from services.spot_carry_cache import SpotCarryCache
 from services.spot_trend_hold import (
     SpotTrendHoldPolicy,
     TrendHoldDecision,
@@ -101,6 +103,12 @@ class SpotGridStrategy(PersistentStrategy):
             thresholds=TrendHoldThresholds.from_config(spot_cfg.get("trend_hold")),
             enabled=spot_cfg.get("trend_hold_enabled", True),
         )
+        # 资金费率加码读数：carry_credit_enabled 为假时 active=False，一次 REST/DB 都不碰。
+        # 短腿成本模型在这里注入——services 层不 import core，否则与 core→services 现有边成环。
+        self._spot_carry = SpotCarryCache(
+            config, self.okx_client,
+            enabled=self._trend_hold_policy.thresholds.carry_credit_enabled,
+            cost_model=get_roundtrip_cost_model(config))
 
         # === P0-4: 状态持久化 ===
         self.init_state_persistence("spot_grid", redis_cache)
@@ -120,8 +128,12 @@ class SpotGridStrategy(PersistentStrategy):
         """注入StrategyCoordinator实例"""
         self._coordinator = coordinator
 
-    def _trend_hold_decision(self, symbol: str) -> TrendHoldDecision:
-        """现货持仓的当前趋势模式判定；引擎缺失/异常一律中性放行（不因此锁仓）。"""
+    def _trend_hold_decision(self, symbol: str,
+                             carry_annualized: Optional[float] = None) -> TrendHoldDecision:
+        """现货持仓的当前趋势模式判定；引擎缺失/异常一律中性放行（不因此锁仓）。
+
+        `carry_annualized` 只在 `carry_credit_enabled` 为真时改变守仓比例，其余配置等价于传 0。
+        """
         getter = getattr(self._regime_engine, "get_symbol_trend_detail", None)
         if not callable(getter):
             return neutral_decision("no_regime_engine")
@@ -129,10 +141,18 @@ class SpotGridStrategy(PersistentStrategy):
             trend_detail = getter(symbol)
             regime = self._regime_engine.get_symbol_regime(symbol) if hasattr(
                 self._regime_engine, "get_symbol_regime") else None
-            return self._trend_hold_policy.decide(symbol, trend_detail, regime)
+            return self._trend_hold_policy.decide(symbol, trend_detail, regime, carry_annualized)
         except Exception as e:
             logger.debug(f"[spot_grid] trend hold decision failed for {symbol}: {e}")
             return neutral_decision("decision_error")
+
+    async def _grid_trend_decision(self, symbol: str, side: str) -> TrendHoldDecision:
+        """网格触发用的趋势判定：只有卖侧需要 carry（底仓比例决定这轮能落袋多少）。
+
+        每个 trigger 只 decide 一次——重复调用会把 hysteresis 的确认轮数重复计票。
+        """
+        carry = await self._spot_carry.carry_annualized(symbol) if side == "sell" else None
+        return self._trend_hold_decision(symbol, carry_annualized=carry)
 
     async def update_config(self, updates: Dict[str, Any]):
         """运行时热更新策略配置（不重启策略）"""
@@ -696,7 +716,7 @@ class SpotGridStrategy(PersistentStrategy):
             return
 
         # 趋势持仓闸：反向强趋势先于资金/敞口计算拦掉新开仓，避免无谓的行情 REST
-        trend_decision = self._trend_hold_decision(symbol)
+        trend_decision = await self._grid_trend_decision(symbol, side)
         if side == "buy" and not trend_decision.allow_new_entry:
             self._log_throttled(
                 symbol,

@@ -42,6 +42,10 @@ class TrendHoldThresholds:
     # 开关闭合时底仓恒为 core_ratio；打开后按趋势强度在 [core_ratio, 1.0] 线性加码，
     # 极强趋势下网格完全停止落袋（与「底仓是用来守的、不是每轮收割的」同向）。
     dynamic_core_ratio: bool = False
+    # 资金费率加码上限：只在 PERSISTENT 且**套保经济上成立**时生效（见 carry_uplift）。
+    # 0 = 资金费率完全不参与底仓决策（默认）。
+    carry_uplift_max: float = 0.0
+    carry_ref_annualized: float = 0.11   # 满额加码对应的净 carry 年化（与 funding_arb 开腿门槛同源）
 
     @classmethod
     def from_config(cls, cfg: Optional[Dict[str, Any]]) -> "TrendHoldThresholds":
@@ -57,12 +61,19 @@ class TrendHoldThresholds:
             confirm_cycles=max(1, int(_to_float(cfg.get("confirm_cycles"), cls.confirm_cycles))),
             core_ratio=min(1.0, max(0.0, _num("core_ratio", cls.core_ratio))),
             dynamic_core_ratio=bool(cfg.get("dynamic_core_ratio", cls.dynamic_core_ratio)),
+            carry_uplift_max=min(1.0, max(0.0, _num("carry_uplift_max", cls.carry_uplift_max))),
+            carry_ref_annualized=max(1e-6, _num("carry_ref_annualized", cls.carry_ref_annualized)),
         )
         # 阈值必须单调（enter>exit>reduce>block），配置写反时回退默认值而不是静默错判
         if not (thresholds.enter_score > thresholds.exit_score > thresholds.reduce_score > thresholds.block_score):
             logger.warning("[TREND_HOLD] inconsistent thresholds, using defaults")
             return cls(confirm_cycles=cls.confirm_cycles, core_ratio=min(1.0, max(0.0, _num("core_ratio", cls.core_ratio))))
         return thresholds
+
+    @property
+    def carry_credit_enabled(self) -> bool:
+        """资金费率是否参与底仓：动态比例与加码上限**两个开关都开**才值得发取数请求。"""
+        return bool(self.dynamic_core_ratio and self.carry_uplift_max > 0.0)
 
 
 @dataclass(frozen=True)
@@ -121,25 +132,47 @@ def classify_score(score: Optional[float], thresholds: TrendHoldThresholds) -> H
     return HoldMode.HARVEST
 
 
+def carry_uplift(carry_annualized: Optional[float],
+                 thresholds: TrendHoldThresholds) -> float:
+    """资金费率给底仓的加码量（年化净 carry → 额外守仓比例）。
+
+    **只在套保真能收钱时加码**：入参由 `services.spot_carry_cache` 提供，其取值已经是
+    `decide_funding_hedge()` 判定 `should_hedge=True` 之后的年化净 carry（已扣短腿往返
+    成本）；判定不成立/数据缺失一律传 0.0。因此本函数不需要、也拿不到「未扣成本的毛费率」，
+    杜绝用一份并不存在的收入去多锁住现货仓。
+
+    负 carry（空头付费的市场）不会把比例压到趋势判定以下——**本项只加码、不减码，
+    永远不允许多卖**，与「数据不可信就按原逻辑落袋」的 fail-open 方向一致。
+    """
+    rate = _to_float(carry_annualized, 0.0)
+    if rate <= 0.0 or thresholds.carry_uplift_max <= 0.0:
+        return 0.0
+    ref = thresholds.carry_ref_annualized if thresholds.carry_ref_annualized > 0 else 0.11
+    return thresholds.carry_uplift_max * min(1.0, rate / ref)
+
+
 def compute_dynamic_core_ratio(trend_score: Optional[float],
                                mode: HoldMode,
-                               thresholds: TrendHoldThresholds) -> float:
+                               thresholds: TrendHoldThresholds,
+                               carry_annualized: Optional[float] = None) -> float:
     """动态底仓比例：趋势越强、守仓比例越高；趋势转弱时逐步释放。
 
     PERSISTENT 下 core_ratio 在 [enter_score, 1.0] 区间线性映射到 [core_ratio, 1.0]：
     刚达标的趋势只守基础底仓，极强趋势（score→1）守住全部底仓、网格完全停止落袋。
     迟滞带 [exit, enter) 内仍维持 PERSISTENT，比例钳到基础底仓——守仓资格已经给了，
     但不因为「还在迟滞带里」就加码。
-    非 PERSISTENT 模式返回 0（按原逻辑落袋）。
+    非 PERSISTENT 模式返回 0（按原逻辑落袋）：**资金费率不得单独解锁守仓**，
+    否则下跌趋势里会因 carry 好看而拒绝止盈，那是把套保账算成方向性扛单。
     """
     if mode is not HoldMode.PERSISTENT or trend_score is None:
         return 0.0
     base = thresholds.core_ratio
     enter = thresholds.enter_score
     if enter >= 1.0:
-        return base
+        return min(1.0, base + carry_uplift(carry_annualized, thresholds))
     normalized = max(0.0, min(1.0, (trend_score - enter) / (1.0 - enter)))
-    return base + (1.0 - base) * normalized
+    ratio = base + (1.0 - base) * normalized
+    return min(1.0, ratio + carry_uplift(carry_annualized, thresholds))
 
 
 
@@ -166,8 +199,14 @@ class SpotTrendHoldPolicy:
         self._updated_at: Dict[str, str] = {}
 
     def decide(self, symbol: str, trend_detail: Optional[Dict[str, Any]],
-               regime: Optional[Dict[str, Any]] = None) -> TrendHoldDecision:
-        """当前轮趋势判定；数据不可信时中性放行且不改动已确认模式。"""
+               regime: Optional[Dict[str, Any]] = None,
+               carry_annualized: Optional[float] = None) -> TrendHoldDecision:
+        """当前轮趋势判定；数据不可信时中性放行且不改动已确认模式。
+
+        `carry_annualized` 是**已扣短腿往返成本、且套保判定成立**的年化净 carry，
+        缺省/0 表示「这笔底仓不靠资金费率加码」（调用方不必自己先判，传原始费率会被
+        误当成收入，所以取数侧必须过 `services.spot_carry_cache`）。
+        """
         if not self.enabled:
             return _neutral("disabled", stale=False)
         if not isinstance(trend_detail, dict) or (regime or {}).get("data_stale"):
@@ -178,10 +217,12 @@ class SpotTrendHoldPolicy:
         target = classify_score(score, self.thresholds)
         mode = self._apply_hysteresis(symbol, target, score)
         is_persistent = mode is HoldMode.PERSISTENT
+        uplift = 0.0
         if not is_persistent:
             core_ratio = 0.0
         elif self.thresholds.dynamic_core_ratio:
-            core_ratio = compute_dynamic_core_ratio(score, mode, self.thresholds)
+            core_ratio = compute_dynamic_core_ratio(score, mode, self.thresholds, carry_annualized)
+            uplift = carry_uplift(carry_annualized, self.thresholds)
         else:
             core_ratio = self.thresholds.core_ratio
         decision = TrendHoldDecision(
@@ -195,6 +236,8 @@ class SpotTrendHoldPolicy:
                 "direction": _to_float(trend_detail.get("direction"), 0.0),
                 "adx": _to_float(trend_detail.get("adx"), 0.0),
                 "adx_strength": _to_float(trend_detail.get("adx_strength"), 0.0),
+                "carry_annualized": _to_float(carry_annualized, 0.0),
+                "carry_uplift": uplift,
             },
         )
         return decision

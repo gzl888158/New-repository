@@ -393,3 +393,133 @@ D1 只覆盖「账本里有外部行」这一半。另一半是**账户侧有保
 2. #117 启动期豁免表可见性断言（含改前必红测试）。
 3. 之后回到队列：#55 → #88 → #86 → #70 → #75 → #62/#69 → #59 → #51 → #54 → #58 → #71 → #72 → #60。
 4. 清理遗留工件：`backup/pre_regression_20261116_1750`、`%TEMP%/okxqt_state_guard_mirror`、`%TEMP%/headproof/*`、孤儿 journal `journal_pid34380_t1794878970808.json`。
+
+---
+
+# 第九轮（15:20–16:10）：资金费率并入底仓比例——只做不花钱的那半
+
+> 依据用户「接受建议，按序执行」：本轮只做「资金费率参与底仓决策 + 日频只读观测」，
+> **不接套保执行**（`_execute_funding_hedge` 仍不存在于仓库）。零重启、零下单、零持仓变动。
+
+## 二十二、本轮结论摘要
+
+1. **资金费率现在能参与底仓比例，但方向被硬约束成「只会多守、绝不允许多卖」**：`carry_uplift()`
+   只在 PERSISTENT 模式生效、只加不减、非正读数一律 0；`compute_dynamic_core_ratio()` 的输出
+   钳在 `min(1.0, 趋势比例 + carry 加码)`。资金费率**不能单独解锁守仓**——下跌趋势里不因 carry 好看
+   而拒绝止盈，那是把套保账算成方向性扛单。
+2. **底仓能消费的只有一个数：过完六道经济闸之后的年化净 carry**。新增 `services/spot_carry_cache.py`
+   作为这条链上唯一取数点；`should_hedge=False`、费率缺失、成本不可得、符号不稳、扣不动成本
+   全部退化成 `0.0`。取数层刻意拿不到「未扣成本的毛费率」，杜绝用一份并不存在的收入多锁现货仓。
+3. **默认状态是「一次 REST/DB 都不发」**：两层开关 `dynamic_core_ratio=false` + `carry_uplift_max=0.0`
+   ⇒ `carry_credit_enabled=False` ⇒ `SpotCarryCache.active=False`。今日实测确认这一事实（第二十五节）。
+4. **架构门禁抓到一处我自己造出来的真缺陷**：`services` 里 `from core.roundtrip_cost import ...`
+   与既有 `core→services` 边构成**包级双向环**（基线 0 环）。已改为调用方注入成本模型，
+   并顺手把「没注入成本模型 = 证明不了净 carry」做成 fail-closed：那种情况下连费率请求都不发。
+5. **日频观测已接线，但不新建自动化**：挂进已有计划任务 `OKX_DailyCheck`（09:00）的
+   `daily_check.py` 新增第 5 区块，用子进程跑只读 CLI。**已用任务同款解释器端到端跑通，exit=0**，
+   今日样本已入库（第二十五节）。
+6. **实盘判定不变**：零现货（权益 119.3012）、四个试算标的仍 0 个建议套保、BTC 卡在迟滞带。
+   **在现行费率环境下，即使把两个开关打开，加码也是 0**——因为过不了经济闸（第二十四节量化）。
+7. 未重启 ⇒ 本轮三个提交与第八轮的 `bf87399`/`0068fb8` 一样，对 09:39 起运行的进程无效。
+   **P0 #115 的复发风险窗口继续存在**（重启须您确认）。
+
+## 二十三、代码改动与安全边界
+
+| 文件 | 改动 | 安全含义 |
+|---|---|---|
+| `services/spot_carry_cache.py`（新，116 行） | 费率当期 + 近 30 期 → `decide_funding_hedge()` → 只在 `should_hedge` 且年化>0 时给出净 carry；TTL 1h 按标的缓存；成本读库走 `asyncio.to_thread` | 默认 `active=False` 零取数；任何异常退化成 0.0，永不抛给交易路径；不在事件循环上读 SQLite（#56/#64/#65 同型） |
+| `services/spot_trend_hold.py`（273→316） | 阈值新增 `carry_uplift_max`（默认 0.0）/`carry_ref_annualized`（0.11，与 `funding_arb.min_funding_rate` 同源）、`carry_credit_enabled` 属性、`carry_uplift()`、动态比例并入 carry、决策 evidence 增加 `carry_annualized`/`carry_uplift` | 只加码不减码；非 PERSISTENT 返回 0；配置写反（阈值非单调）回退默认值时取数资格一起关掉 |
+| `strategies/spot_grid_strategy.py`（1232→1252，门禁口径） | 构造时注入 `get_roundtrip_cost_model(config)`；新增 `_grid_trend_decision(symbol, side)`：**只有卖侧**取 carry，每个 trigger 只 `decide` 一次 | 买侧一次都不问费率（`test_grid_buy_never_reads_carry`）；单次 decide 是硬约束——重复调用会把迟滞确认轮数重复计票；`_trigger_grid_order` 保持冻结时的 191 行 |
+| `config.yaml` | `trend_hold` 下新增两把键，注释写明「默认关=一次 REST/DB 都不发」 | 无新密钥、无实盘开关变更；`funding_arb.enabled` 仍 false |
+| `scripts/daily_check.py` | 新增 `section_funding_carry()` + 结论区块序号改到 6 | 恒 `ok=True` 且**不进结论表** ⇒ 计划任务退出码不受费率环境影响；仍只依赖标准库 |
+
+刻意保留的不对称：**加码只影响「这一轮允许卖多少」，不碰 `allow_take_profit` 与止损**。
+`_check_position_pnl` 的止盈分支不取 carry——那里加码改变不了任何结论，加了只会多一次无谓取数。
+
+## 二十四、今日实测：费率环境与加码幅度
+
+`carry_uplift_max=0.2`、`dynamic_core_ratio=true`（**当前并非如此，仅用于说明幅度**）：
+
+| 标的 | 16:02 实测年化 | 经济闸 | 加码 |
+|---|---|---|---|
+| BTC-USDT-SWAP | +4.4%（均值费率 +0.000040，30 期） | `rate_in_hysteresis_band`（未开腿） | **0.0000**（过不了闸，4.4% 也不算收入） |
+| ETH-USDT-SWAP | −2.6% | `rate_below_exit` | 0.0000（负 carry 不减码） |
+| XRP-USDT-SWAP | −5.8% | `rate_below_exit` | 0.0000 |
+| SOL-USDT-SWAP | −9.0% | `rate_below_exit` | 0.0000 |
+
+同参数下若 BTC 真过了闸（+4.4%/11% × 0.2 = **+0.067**，即守仓比例多 6.7 个百分点）；
+`trend_score=1.0` 时比例已钳到 1.0，carry 不额外起作用；**carry 最有用的是弱趋势**：
+`trend_score=0.40`（刚过 enter）无 carry 时守 60%，净 carry 满额（11%）时守 80%。
+现行配置下以上全部为 0——实盘读到的 `carry_credit_enabled=False`，加码链路整体惰化。
+
+## 二十五、门禁与测试
+
+- **复杂度冻结**：重锚 `e66b06d`，总 LOC 226774 → **226953（+179）** = 新模块 116 + `spot_trend_hold` 43 + `spot_grid_strategy` 20；
+  规则 B 两处破口（上表）、规则 C 无违规。**披露**：提交信息里的「1251」是 `wc -l`，该文件末行无换行符，门禁口径为 1252。
+- **架构指标**：`19 包 / 0 环 PASS`（本轮从 FAIL 修回：曾出现 `core <-> services` 新环）；
+  `fan_out` 未新增方向（注入式，不改包依赖）。
+- **阻塞 REST 门禁**：存量 8（基线 8）/ 敏感方法 38 PASS——成本读库已在线程外。
+- **撤改单静态审计**：62/62 有结论、待处置 0（本轮无新增动单出口，现货侧仍无执行接线）。
+- **定向测试**：`tests/unit/test_spot_trend_hold.py` **45 passed**（本轮 21→45）。
+- **全量回归**（`run_regression_lowprio.ps1`，BelowNormal）：**5831 passed / 0 failed / 380.32s**，
+  较上轮 +21；实盘栈全程 UP（pid 26400，`restart_count=0`，心跳最旧 3.7s/最新 2.6s），零重启。
+  **披露**：最后 2 条接线钉子测试是在回归开始收集之后加入的，未计入 5831，随后单独跑绿（45 条里）。
+- **改前必红 / 变异反证**：把本轮生产改动回退到 HEAD（新模块移开）再跑新测试 ⇒ 红；还原用备份 + `trap`
+  兜底，`cmp` 确认字节一致。6 处变异全部被杀（其中一处「删掉 `should_hedge`
+  经济闸」当初竟无测试失败，根因是负费率案例已被尾部 `annualized > 0.0` 挡住，补
+  `test_positive_but_untradeable_carry_still_gives_no_credit` 后才杀掉）；本轮另加两条：
+  `test_carry_cache_does_not_import_core`（钉住依赖方向）、
+  `test_grid_wires_the_cost_model_into_the_carry_cache`（钉住注入，防止「开关打开但静默不生效」）。
+- **fail-soft 反证**：`section_funding_carry()` 的两条失败分支实测——脚本根目录无效
+  ⇒ `⚠ 套保观测未执行：NotADirectoryError`；CLI 文件缺失 ⇒ `⚠ 退出码 2`。两种情况都 `ok=True`、不抛异常。
+- **端到端**：`.venv\Scripts\pythonw.exe scripts\daily_check.py`（计划任务同款调用）exit=0，
+  报表新增第 5 区块且第 6 节结论 `✅ 全部检查项正常`。**跑之前已备份 09:00 那份**
+  （`backup/daily_check_2026-11-17_0900_pre_round9.md`，1694 字节），今日 09:00 证据未被覆盖。
+- **状态守护告警复核**：本轮回归期间守护报 5 个 `polluted_not_restored`（`risk_status.json`、
+  `agi_decision_lineage.json`、`agi_pending_actions.json.history.json`、`enterprise_sync_state.json`、
+  `metrics_latest.json`）。16:11 逐个核对 mtime：年龄 0.1–5.0 分钟 ⇒ 是**实盘引擎自己在写**，
+  不是「测试污染后未还原」（与第七/八轮同型误归因；清单每轮换人，属采样随机子集）。
+  live 模式守护零回写、方向安全，**据此不改代码**。
+
+## 二十六、实盘当前状态（16:02:52 只读复核）
+
+| 项 | 值 |
+|---|---|
+| 交易所持仓 / 在途委托 | **0 / 0** |
+| `totalEq` / USDT 可用 | 119.3012 / 119.3831（`upl=0`、`frozen=0`、`imr=0`） |
+| 权益桥残差 | −0.1039（基线取 `risk_status.json` 16:02:37 快照；mark 抖动量级，**未归因不下结论**） |
+| KillSwitch | 仍**启用**，原因串仍是 09:39 未经授权自启那条；今日 `L0_kill_switch` 拦截 **1239** 条（14:42 为 1021，只增不减＝闸门仍在拦） |
+| 本轮活动 | 今日 `place_order request body` **2** 次（全部属第八轮已取证那两次）、14:42 之后新建记录 **0** 行、`open` 0、`pending_fill` 3（历史遗留不变） |
+| 24h 日志 | ERROR/CRITICAL 454 条、**Traceback 0 个区块**；大头是告警外发 93+42、巡检失败 41+41+41+39（#62）、条件单失败 19 与持仓同步超时 19（#69 同族） |
+| 进程 | pid 26400（心跳，threads=24，status=running），起于 09:39:11，uptime 22872s，**本轮未重启** |
+| 网络 | 代理可达、直连 ConnectTimeout（预期），`测试网=False` ⇒ 主网真钱 |
+
+## 二十七、刻意不做
+
+1. **不接 `_execute_funding_hedge`**：这是您已接受的建议顺序（重启 → #103 → 才谈接线）。现行为负、
+   BTC 还在迟滞带，开短腿是付钱的一方；且归属修复 `bf87399` 尚未激活，先加进攻性路径不合优先级。
+2. **不打开任何开关**：`dynamic_core_ratio`、`carry_uplift_max`、`funding_arb.enabled` 全部保持默认关。
+3. **不新建自动化**：日频观测复用系统内已有的 `OKX_DailyCheck`，**没有**新建 Qoder 侧无人值守自动化
+   （那会引入 Full Access 权限面与第二条不经门禁的执行通道）。此项为刻意选择，特此披露。
+4. **不重启**：须您确认。
+5. **不碰您的单与仓**：交易所侧现无您的持仓；本轮只读。
+6. **不动 `trend_hold` 热更新缺口**：`update_config()` 的 `attr_map` 从来不含 `trend_hold` 键（改这些配置须重启，
+   本轮之前即如此）。这是既有事实而非本轮引入，登记待观察，不在已跑完全量回归之后再追加生产改动。
+
+## 二十八、下一步
+
+**待您决策（我不自行执行）**
+
+1. **重启激活**——现在积压的未激活提交是四个：`bf87399`（P0 归属路径）、`0068fb8`（#111 外部保证金桶）、
+   本轮 `d467b6e`/`e66b06d`/`11c7239`（后两个不影响运行进程语义）。**其中只有 `bf87399` 是止血性质**，
+   建议尽快重启；本轮代码本身默认关，重启对它无 urgency。
+2. #103：断自愈+停栈，还是正式恢复交易（`enable=false` 须您下令）。
+3. #71 / #111 外部持仓口径、`Disable-ScheduledTask OKXQT_ExternalWatchdog`、白名单里已平掉的 XRP 条目是否清掉。
+4. 套保执行侧：等费率环境连续数日过闸再谈（日频观测正是为此攒样本）。
+
+**自主推进项（不需确认）**
+
+1. 每日 09:00 读 `daily_check` 第 5 区块，累计 5–7 天费率环境；若出现 `should_hedge=True` 标的再向您报。
+2. 回到队列：#116（D5→D4）→ #117 → #55 → #88 → #86 → #70 → #75 → #62/#69 → #59 → #51 → #54 → #58 → #71 → #72 → #60。
+3. 清理遗留工件（含本轮新增的 `backup/daily_check_2026-11-17_0900_pre_round9.md` 与 `%TEMP%/headproof/*`，
+   保留到下次复核确认口径无误为止）。

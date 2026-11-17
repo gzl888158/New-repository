@@ -12,9 +12,9 @@ from loguru import logger
 _RETRYABLE = (PermissionError, BlockingIOError)
 
 
-def atomic_write_json(filepath: str, data: Any, indent: int = 2,
-                      retries: int = 3, retry_delay: float = 0.05) -> bool:
-    """原子写入 JSON（tmp + os.replace），改名遇瞬时文件锁做有界重试。
+def atomic_write_json(filepath: str, data: Any, indent: int = 2, retries: int = 3,
+                      retry_delay: float = 0.05, default: Any = None) -> bool:
+    """原子写入 JSON（tmp + os.replace），改名遇瞬时文件锁做有界重试；default 供调用方兜底非可序列化字段。
 
     只重试 `os.replace`：tmp 已完整落盘，重写没有意义。2026-11-16 15:15 AGI 反思快照
     （`agi_orchestrator_state.json` cycle=696）就是一次 WinError 5 直接丢的，而 kill_switch
@@ -29,7 +29,7 @@ def atomic_write_json(filepath: str, data: Any, indent: int = 2,
             os.makedirs(dirname, exist_ok=True)
         fd, tmp_path = tempfile.mkstemp(dir=dirname if dirname else '.', suffix='.tmp')
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=indent)
+            json.dump(data, f, ensure_ascii=False, indent=indent, default=default)
         for attempt in range(attempts):
             try:
                 os.replace(tmp_path, filepath)

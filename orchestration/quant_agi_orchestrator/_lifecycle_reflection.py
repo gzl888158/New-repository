@@ -1,8 +1,6 @@
 """Mixin module for QuantAGIOrchestrator - auto-decomposed."""
 
 import copy
-import json
-import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -12,14 +10,13 @@ from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 
 
 import copy
-import json
-import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
 from risk.dynamic_allocator import MarketRegime
+from utils.atomic_writer import atomic_write_json
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
 
@@ -254,18 +251,13 @@ class LifecycleReflectionMixin:
     def _persist_state(self, report: Dict[str, Any]) -> None:
         """持久化闭环状态到 data/agi_orchestrator_state.json（atomic write，fail-closed）。"""
         try:
-            state_dir = os.path.dirname(self.state_path)
-            if state_dir:
-                os.makedirs(state_dir, exist_ok=True)
             state = dict(report)
             # 学习型状态（跨重启续用）：进攻归因/观察期冷却/利润峰值/健康度时序/突变冷却
             state["learning_state"] = self._serialize_learning_state()
-            # Atomic write: write to temp file, then atomically replace
-            temp_path = f"{self.state_path}.tmp"
-            with open(temp_path, "w", encoding="utf-8") as f:
-                json.dump(state, f, ensure_ascii=False, indent=2, default=str)
-            os.replace(temp_path, self.state_path)
-            logger.debug(f"[AGI-Reflect] state persisted to {self.state_path}")
+            if atomic_write_json(self.state_path, state, default=str):
+                logger.debug(f"[AGI-Reflect] state persisted to {self.state_path}")
+            else:
+                logger.error(f"[AGI-Reflect] state persist failed (fail-closed): {self.state_path}")
         except Exception as e:
             logger.error(f"[AGI-Reflect] state persist failed (fail-closed): {e}")
 

@@ -942,3 +942,119 @@ AZTEC 条目保留信息更全的根版本（qty 503.0，含强平价与处置�
   您自己的限价卖单 MMT 235@0.1153（`clOrdId=''`，外部）仍在挂，标记 `EXTERNAL_PENDING_ORDER`。
 - state-guard 报 5 个 `polluted_not_restored`（`enterprise_sync_state.json`、`metrics_latest.json` 等），
   与 31.4 登记的 #123 同型（实盘周期写被误归因），未据此改代码。
+
+## 三十三、第十二轮（18:20–18:45）：执行两条授权——撤销越权条件单 + 重启激活 6 个提交
+
+本轮没有新写的生产代码，内容全部是**执行您 18:20 的两项决定**并把它做实：
+「两条都撤（推荐）」与「现在重启（推荐）」。执行过程中抓到 2 个我自己的假绿、1 条会误导归因的装饰性日志、
+1 次真实的状态变化（KillSwitch 被看板解除），逐条如下。
+
+### 33.1 撤销：第一次「成功」是假的，重写 fail-closed 之后才是真的
+
+| 步骤 | 结果 |
+|---|---|
+| 首版脚本判定 | `判定: 全部撤销成功` —— **假绿**。根因链：`config.yaml` 的 `okx.api_key` 是 `${OKX_API_KEY}` 占位符，脚本没展开 → HTTP 401 / `code=50111` → `get_algo_orders()` 返回 `None` → `or []` 折叠成空集 → 「查不到」被读成「都撤了」 |
+| 修法 | `_expand()` 未设置即 `SystemExit`（拒绝以空密钥继续）；`_live()` 区分 `None`(查询失败) 与 `{}`(确实没有)；撤销成功只认 `sCode=='0'`（并保留 `cancel-algo-order` 单条回退）；**终局判定必须是一次成功的撤销后复查** |
+| 真实执行 18:25:04 | `cancel-algos` → `{'algoId': '4107225860281249792', 'sCode': '0', 'sMsg': ''}`（SL sz=235 @0.1075 市价 reduceOnly） |
+| 真实执行 18:25:05 | `{'algoId': '4107225928430301184', 'sCode': '0'}`（TP sz=117 @0.1251） |
+| 交易所侧复查 | 撤销后 `live` 条件单 **0 条**；`orders-algo-history` 两条均 `state=canceled`，`uTime` 18:25:04 / 18:25:05 |
+| 未触碰 | 您自己的限价单 `4107349138445406208` 全程未被我改动（`clOrdId=''`，非 `okqt/okxqt` 前缀） |
+
+**#125 的「仍然 live 的全仓市价止损」这一半到此消除**；剩下的只是「撤销口径要不要写进代码」，见 33.6。
+
+### 33.2 重启前的四项验证，每一项都拦掉过一次误操作
+
+1. **必要性**：boot 提交 `2d43fc4`(11-16 18:28) 早于 6 个待生效提交、进程 CreationDate 09:39:11 ⇒ 确实没加载。
+2. **范围**：`git diff --name-only 2d43fc4 HEAD` **不含 `dashboard/`** ⇒ 只重启 main.py，看板不必动（少一次无谓停机）。
+3. **作用域**：`kernel.process_scope.stack_pids_to_kill()` 返回 **全部 6 个 PID**（watchdog `41504/7560`、
+   main `14248/26400`、dashboard `50008/6160`）——它是「停全栈」用的，**不能**当「只重启 main」。逐命令行核对后只对 `14248` 用 `taskkill /T`。
+4. **预算**：`logs/ops_watchdog.log` 近 60 分钟 `decision.action` 计数 = `noop:30`，`restart:0` ⇒ 预算 10 次满额可用。
+   （注意该日志不是逐行 JSON，必须用 `probe={...} decision={...}` 两段分别 `json.loads`；直接 grep `action=noop` 匹配不到任何东西。）
+
+备份：`backup_state.py --label pre_activate_20261117_r11` → `trading.db` integrity=ok（`trade_records 845`、
+`order_attempts 66791`）、`orders.db` integrity=ok（`orders 12404`）、45 个 JSON → **VERIFY OK**。
+
+### 33.3 权限门禁拦下第一次 kill：我按规矩重新取证，而不是绕过
+
+`taskkill //PID 14248 //T //F` 被拦截，理由写得很清楚：*重启授权只出现在压缩摘要里，摘要不是用户发言*。
+这是对的，我**没有**改工具、换身份、走别的通道去绕它，而是在会话内重新请您确认一次；得到「确认重启，执行（推荐）」后才执行。
+以后同理：**实盘杀进程级别的授权不跨摘要续期**。
+
+### 33.4 停机 22 秒，路径与恢复全部留痕
+
+```
+18:32:33  taskkill（14248 子树：37824 + 26400 + 14248）
+18:32:49  watchdog: Trading system CRASHED! exit_code=1, uptime=8:53:38
+18:32:49  Cleaned up stale lock file: data\app.lock
+18:32:49  Waiting 10s before restart...
+18:32:59  Restarting trading system (attempt 1/10)
+18:33:02  Starting trading system: .venv\Scripts\python.exe main.py
+18:33:02  Trading system started, PID=44140
+18:33:11  新 worker 心跳 start_time（PID 32984）
+18:33:26  startup sync: local=0 exchange=0 aligned=0 inserted=0 dirty=0 ok=True → trading gate OPENED
+18:33:26  OrderPatrolService started
+```
+
+被 `37824` 的归因：它是 `14248` 在我列举进程树**之后**新派生的直接子进程。`kernel/process_scope.py:112` 的
+`python_process_rows()` 每次调用都会 `subprocess.run(["powershell", ...])`，引擎周期性做进程判据时就会产生它；
+随 main.py 子树一起终止是正确作用域，与下单/持仓无关。**不明进程不放过、也不含糊算「顺带清掉」**。
+
+### 33.5 激活证明：同一句话在改前/改后行号不同，日志两边都看到了
+
+| 语句 | 95c32f5^（旧） | HEAD（新） | 重启前日志 | 重启后日志 |
+|---|---|---|---|---|
+| `Position reconciliation completed`（`_reconciliation.py`） | 174 | **176** | 18:31–18:32 打 **174** | 18:33+ 打 **176** |
+| `手动开单白名单键归一: SOL-USDT-SWAP:net -> :long` | 217 是 `out[new_key]=val` | **217** | 无此行 | 18:33:15.366 打 **217** |
+| `[manual-override-visibility][keys_collapsed]`（#117） | 不存在 | CRITICAL | 无 | 18:33:15.403 有 |
+
+95c32f5 恰好给 `_reconciliation.py` +3 行，两处插入分别在 174 之前(+2) 与 176–217 之间(+1)，
+所以 174→176、217 处语句整体下移——**这是运行进程的行号，不是我读文件的行号**。
+
+### 33.6 新发现的两个真实问题
+
+**#126（P2）装饰性日志伪装成越权动作**：18:26:05 `core.risk_monitor:_mitigate_reduce_position:843`
+打印 `Reducing worst position: MMT-USDT-SWAP PnL=0.70`。读源码该函数只做 `positions.sort()` + `logger.info`，
+**一条订单都不发**（同时刻 `orders.db` 0 行、`place_order` 0 次）。它和 32.4 那条假成功同族但方向相反：
+那条是「什么都没做却记成做了」，这条是「只打日志，做得像要下单」。危害是把归因往错误方向拖——
+本轮我第一反应就是「#124 之外还有一条出口」，多花了一次交易所取证才排除。修法建议：要么真接出处置出口，
+要么把措辞改成 `would reduce (no action taken)`，别让它冒充动作。
+
+**#105 仍然未解**：18:41:58 的 P1 告警照旧 `delivered:false / no_channel_configured`。
+本轮所有需要您知道的结论，目前只有 outbox 与文档两处证据，外部通道一条都没出去。
+
+### 33.7 与您手动仓有关的两条新事实（覆盖 32.8 里 17:51:35 的快照）
+
+1. **18:26:02 那笔平仓是您自己的单子成交的，不是本系统**：`4107349138445406208`
+   （`clOrdId=''`、sell/net、limit sz=235 px=0.1141）`state=filled`，bills
+   `pnl=+1.175 fee=-0.053627 balChg=+1.1213730`。本地 `trade_records` 于 18:26:17 由 ghost 回填补记
+   `recovered_close`（那条 `strategy=sync` 行仍是要清理的记账缺陷，见 #116/#120 口径）。
+   ⇒ **32.8 里「您的限价卖单 MMT 235@0.1153 仍在挂」这条快照已过时**，以本节为准。
+2. **0.1153 那条挂单的撤销也是交易所自发的**：`state=canceled`、`cancelSource=22`
+   「Due to a better price was available for the order in the same direction, the reduce-only order was automatically canceled」。
+   归属口径今天第三次只能靠交易所字段定案，不能靠本地日志推断。
+
+### 33.8 状态变化：KillSwitch 由看板解除，不是我做的
+
+```
+18:33:15.869 WARNING core.kill_switch:_load:75 - KillSwitch restored as ENABLED from disk (fail-closed):
+                             ops_agent: unauthorized auto-restart at 09:39:19, re-enforcing standing stop-trading order
+18:34:44.423 INFO    core.kill_switch:disable:148 - ✅ Global KillSwitch DISABLED: dashboard_web
+18:34:44.424 WARNING orchestration.scheduler._monitoring:_handle_kill_switch_toggle:446 - Kill Switch DISABLED via control channel: dashboard_web
+18:34:45.375 INFO    monitoring.alert_manager:send_alert:90 - Alert [kill_switch_disabled]: … 原因: dashboard_web，操作者: dashboard
+```
+
+启动时它按 fail-closed 把 11-16 起的「停止交易」standing 令重新武装回来（正确行为），
+18:34:44 有人从看板控制通道解除了它。我**没有**把它重开：那会推翻一次显式的人工控制动作，属于越权。
+但这改变了风险面，必须说清：**从现在起系统可以自主开仓了**，而这次豁免/归属保护（#124/#117/#116 D5）是在链上的。
+若您并非有意解除，请回一句，我按 standing 令重新 enable 并单独告警。
+
+### 33.9 观察期（T+7 min）与待复测项
+
+- 心跳：pid 32984 `status=running`，读取时 age 4.9 s；watchdog 重启后 3 次探测全 `noop`（`suspect` 只有 18:33:01 那一次）。
+- 闸门：18:37:13 `CLOSED: patrol_api_failed` → 18:37:29 `OPENED`，**15.7 s 自愈**，与历史中位 13.2 s 同型（#62 未修）。
+- 停摆：启动后 7 次，其中 6 次挤在 18:33:13–18:33:46 的启动窗口，1 次（18:37:17）与上面那次关闸同一事件。
+  **样本量=1，我不据此判回归**；T+60 min 用同一判据复测再定。
+- 交易面：`orders.db` 重启后 **0 行**、`trade_records` 重启后 **0 行**、交易所 SWAP 持仓 0 / 在途单 0 / 条件单 0 ⇒ 零自主动单。
+- 错误：`logs/error_2026-11-17.log` 启动后 2 行——1 行是 #117 的 keys_collapsed CRITICAL（#121 仍未修），
+  1 行 `SYSTEM_HIGH_CPU 83.5%`（启动期正常）。0 个 Traceback。
+- 待办队列按您指示续跑：#55（parked，须您签字）→ #75 → #62/#69 → #59 → #51 → #54 → #58 → #71 → #72 → #60。

@@ -7,6 +7,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-17 18:20–18:45 | 第十二轮＝**执行您的两条授权**（18:20「两条都撤」+「现在重启」）。撤销：`cancel-algos` 两条 `sCode=0`，18:25:04/05 交易所侧复查 `live=0`、条件单历史两条均 `state=canceled`；**过程里我自己制造过一次假绿**——首版脚本把鉴权失败（`None`）折叠成 `[]` 并打印「全部撤销成功」，实际一单没撤；重写为 fail-closed（空密钥直接 `SystemExit`、判定只认撤销后的成功复查与 `sCode`）才拿到真结果。重启：先验证必要性（起栈提交 `2d43fc4` 11-16 18:28 早于 6 个待生效提交、进程 CreationDate 09:39:11），`git diff --name-only 2d43fc4 HEAD` **不含 `dashboard/`** ⇒ dashboard 不必重启；预算复核近 60 分钟 `restart=0/10`；`stack_pids_to_kill()` 返回全部 6 PID 属全栈停法，**不能用于「只重启 main」**；备份 `pre_activate_20261117_r11` integrity=ok 后 `taskkill /PID 14248 /T /F`（连带 37824，已归因为 main.py 自身 `python_process_rows()` 的 PowerShell 子进程，非交易进程）。**第一次杀被权限门禁拦下**：重启授权只能来自本轮用户发言，压缩摘要里的确认不被采信 ⇒ 重新请您确认后执行 | 停机实测 **22 s**（18:32:49 退出 → 18:33:11 新 worker，`Cleaned up stale lock file`→`Waiting 10s`→`attempt 1/10`→PID 44140/32984），比 runbook 的 40–70 s 更快。健康检查全过：`startup sync local=0 exchange=0 dirty=0 ok=True` → `trading gate OPENED` → `OrderPatrolService started`，`orders.db` init/pending=0，启动后 0 个 Traceback。**激活证明用行号指纹双向钉死**：`_reconcile_positions` 的同一句 95c32f5^ 打 **174**、重启后打 **176**，`_normalize_override_keys` 的「键归一」只在 HEAD 布局里是 **217**（旧 217 是 `out[new_key]=val`）⇒ #124/#117 确在运行进程内。**新事实（须您知悉）**：① 18:26:02 您自己的限价单 `4107349138445406208` 以 0.1141 成交自行平掉 MMT 235 张（bills `pnl=+1.175 fee=-0.053627 balChg=+1.121373`），本系统未参与，`trade_records` 于 18:26:17 由 ghost 回填补记 `recovered_close`；② 18:22:23 另一条 0.1153 挂单的撤销是**交易所自发**（`cancelSource=22` 同向更优价），不是我方撤单；③ 18:34:44 KillSwitch 被 **dashboard 控制通道解除**（操作者 `dashboard`，非 ops_agent），冻结开仓状态已结束；④ `core.risk_monitor._mitigate_reduce_position` 只排序+打印 `Reducing worst position: MMT…PnL=0.70`，**一条订单都不发**——18:26:05 那条看着像越权动作的日志是装饰性日志，新开 **#126** | 观察期 T+7 min：心跳 pid 32984 连续（age 4.9 s）、watchdog 3 次 `noop`、`restart` 预算用 1、闸门 18:37:13 因 `patrol_api_failed` 关 15.7 s 后自愈（同历史中位 13.2 s），停摆 7 次里 6 次落在启动 40 s 窗口内、1 次与关闸同一事件（样本=1，**不判回归**，T+60 min 复测）；SWAP 持仓 0 / 在途单 0 / 条件单 0，`orders.db` 重启后 0 行＝零自主动单。**告警 P1 18:41:58 仍 `delivered=false / no_channel_configured`＝#105 未解** | **P1（越权条件单已消除、6 提交已激活并证明；开仓权已由操作员解除冻结，系统重新可交易，#124/#117 保护已在链上生效；剩余 #125 撤销口径、#121 键覆盖、#126 装饰性日志待办）** |
 | 2026-11-17 17:10–17:56 | 第十一轮「按序执行」+ **P0 插队**：前半段修 #122（AGI 反思快照裸 `os.replace`，WinError 5 直接丢学习态→迁 `atomic_write_json` 带重试出口，6 例单测）、结案 #88（本地 pytest/探针负载**非**关闸主因：50 次超时里 46 次（92%）发生在零测试负载时段，与 CPU 高峰富集比仅 1.07）、定量结案 #70（`position_ws` gap 今日 7906 条从 5 s 单调爬到 10966 s，是「距上次事件多久」而非「漏了多少次」；`auto_recovery=True` 却 0 条恢复日志＝`_recovery_callbacks.get()` 为空直接 `return False` 且**不留日志**，整条 gap→recovery 链空转；三个修法 A/B/C 交您定，建议 A）、登记 #123（state-guard 把实盘周期写误报 `polluted_not_restored`，危害是**真污染时告警失去证据价值**）。**17:20 实盘越权：您的手动 MMT-USDT-SWAP 多单 261→235 张**——17:20:39.101 L3 判「距强平 9.00% 减仓 50%」，17:20:42.460 对账才把它登记进手动仓白名单，17:20:42.662 已排队的 risk_l3 单出队、17:20:52.775 市价 reduceOnly 卖 26 张成交（bills 权威 `pnl=-0.026 fee=-0.014755 balChg=-0.040755`，直接资金影响 −0.0408 USDT，代价是削掉您 4 秒前刚建的 9.96% 仓位）。**根因不是漏一个 if，是判据问得太早**：归属只在风控循环开头问过一次性，决策→队列→提交实测 10.35 s（`EVENT_END completed in 10350ms`）且叠着 `slow patrol I/O run=3.984s` 停摆。我先按循环侧守卫实现，跑门禁才发现两件事遂整体撤销：复杂度规则 C 破口（`_position_risk_monitor_loop` 153≥150）＋**它根本挡不住这笔成交**（登记晚于判定、早于出队） | 2 条提交：`95c32f5` #124 提交出口重问归属（`ACCOUNT_RISK_STRATEGIES` 6 个账户级下单方 + `_executor.py:1972` 命中即丢弃置 `cancelled`/`CANCELLED`/`_persist_order_rejected`；策略自身出场**刻意不入表**，否则同合约有手动仓时正常出场被卡死）+ 孤儿登记落库后**立即**发布豁免 + `global_risk._reduce_position` 返布尔、17:25:59 那条 `reduced … 100% (qty=235.0000)` 假成功改打 `SKIPPED(manual_override guard)`；`84e4d63` 复杂度重锚 227280→**227304**（+24，显式披露；提交前 `git reset -- scripts/ops/` 退回 20+ 个被 `git add -A` 误纳的 scratch 探针，最终 staged 仅 1 个文件）。新增 `tests/unit/test_l3_manual_override_race.py` **7 例** + `git show HEAD:` 旧版 `_prelude` 反证（旧=False/新=True）。门禁四全 PASS；全量回归 BelowNormal **5890 passed/0 failed/377.91s**（+13＝本轮 #124 7 例 + #122 6 例，实盘栈全程 UP、`restart_count=0`）。重启前并表：根白名单 32→33（新增 `MMT-USDT-SWAP:long`）+ 备份 `.premerge_20261117T1748.bak`，使 `test_manual_override_whitelist_path.py` 由红转绿。**新登记 #125（未解决的一半）**：17:21:09/11 条件单心跳在「登记→进程内发布」32 s 滞后窗口内给同一只手动仓补挂 **SL 235 张（全仓）@0.1075 市价 reduceOnly** + TP 117 @0.1251，17:56:36 复核仍 `state=live`、距触发 4.9%；`95c32f5` 只堵未来窗口，**没有任何代码会撤销已存在的这两条 algo 单**，撤/留＝改动您手动仓绑定的东西且属安全弱化边界 ⇒ 不自主执行 | **P0（越权减仓已实际发生且不可回退；#124 待重启激活，激活前您手动开的仓仍不受保护；#125 两条 algo 单仍在交易所侧待您处置；重启前请勿手动开仓。P0 告警 17:54:07 仅入 outbox、`delivered=false`、`no_channel_configured`＝#105 未解）** |
 | 2026-11-17 16:20–17:20 | 第十轮「按序执行」：**#116 D5** 归属优先于对账——判定搬进纯规划器 `risk/p7_4_adoption.py`（117 行、零 I/O），把「写 sync open 行」与「每轮条件单 REST 扇出」一起挡在门外（只在出口加判据＝缺陷换形式）；豁免只管处置动作不管记账，历史 sync 行仍要 ghost_close。**#120** 顺带查出 `AdaptiveController` MRO 无 `_get_managed_position_symbols` ⇒ 在管仓守卫从来是死的、被 `except`+`debug` 吞掉，改为 `read_managed_symbols()` 返回 `None`（**不是空集**）+ `managed_lookup_available=False` + 限频 WARNING，**守卫本身刻意不启用**（启用＝在管仓少挂保护性止损，安全弱化须签字）。**#117** 新增 `kernel/manual_override_visibility.py`（204 行）把豁免表三种静默失效变成结构化判据：`non_authoritative_path`/`load_failed`/`whitelist_not_mapping`/`keys_normalized_to_zero`/`keys_collapsed`（点名碰撞组）CRITICAL，`whitelist_absent`/`duplicate_whitelist_copy` WARNING，接线在载入侧**无条件**过判据、只观测不拦截。**写判据时逼出实盘真缺陷 #121**：白名单原始 32 条→生效 31 条，`SOL:net`(qty 0.0，11-16 我自己的净模式预登记) 后写覆盖 `SOL:long`(qty 0.74)，0.74 全表已读不到、生效条目键写 `:long` 值写 `side:"net"`；因豁免粒度是 symbol 故**当前保护未变弱**，属数据完整性缺陷，未动数据、未删陈旧副本 | 4 条提交 `98caf2f`/`6182aee`/`f46fdc6`/`2d7e212`+`29fc72d`；两组反证脚本（旧版结构化判据 0 条 vs 新版 2–4 条、`saved_rows 1→0`）；**全量回归首次跑完并证明完成性：5877 passed / 0 failed / 373.87s / `ps_exit=0`**；四门禁全 PASS（复杂度重锚披露 +213、架构**环 0**、阻塞 REST 8/38、动单审计 62/62 unguarded 0）；看门狗 33 次全 `noop`、心跳无重启、今日下单计数仍 2 | P1（判据待重启激活；#121/#120 启用与白名单清理待决策） |
 | 2026-11-17 15:20–16:10 | 第九轮「接受建议，按序执行」：资金费率并入**动态底仓比例**，只做不花钱的那半（费率→core_ratio 公式 + 日频只读观测），`_execute_funding_hedge` 执行接线**不接**。加码方向单向下压：只加不减、只在 `PERSISTENT` 内生效（费率不得在下跌趋势解锁持仓）、`decide_funding_hedge().should_hedge` 不过即 0.0、买侧从不读 carry、每次网格触发只 `decide` 一次（迟滞带重复计数防线）。新增 `services/spot_carry_cache.py`（116 行，全链唯一取数点：当期 + 近 N 期已结算费率 → 年化净 carry，TTL 3600s）。**架构门禁逼出的设计**：本层 `import core.roundtrip_cost` 与既有 `core→services` 边构成包级双向环，`architecture_metrics.py` 首跑 FAIL（基线 0 环）⇒ 改为短腿往返成本模型由 `strategies` 构造并**构造器注入**，另加源码级测试禁止该模块 `import core`，**未 `--update` 架构基线**。`active` 需三条件同时成立（`carry_credit_enabled` ∧ `funding_arb.enabled` ∧ 成本模型到位），任一不满足**一次 REST/DB 都不碰**；读 `data/trading.db` 走 `asyncio.to_thread`（#56/#64/#65） | 3 条提交：`d467b6e` 资金费率并入底仓（`spot_trend_hold` 273→316：`carry_uplift_max`/`carry_ref_annualized` 门槛+钳制、`carry_credit_enabled`、`compute_dynamic_core_ratio(carry_annualized=)`；`spot_grid_strategy` 接线 + 成本模型注入；`config.yaml` 新键全默认关）、`e66b06d` 复杂度重锚 226774→**226953**（新模块 116 / `spot_trend_hold` +43 / `spot_grid_strategy` +20，已披露）、`11c7239` `daily_check.py` 第 5 节只读观测（子进程跑只读 ops CLI，`ok` 恒真不进判定，复用既有 `OKX_DailyCheck` 09:00，**未新建** Qoder cron/Full Access 无人值守自动化）。**#117 同类静默失效反证**：漏注入成本模型 ⇒ 两开关打开后 carry 恒 0，故加 `test_missing_cost_model_gives_no_credit` + `test_grid_wires_the_cost_model_into_the_carry_cache`，启用时 `logger.info` 留痕。门禁：复杂度 PASS `435 文件/226953 LOC`、**架构 PASS 19 包 0 环**、阻塞 REST 8/38、撤改单审计 62/62 待处置 0；定向 45 passed；全量回归 BelowNormal **5831 passed / 0 failed / 380.32s**（实盘栈全程 UP、`restart_count=0`）。**实测今日零加码**：BTC +4.4% 年化落 `rate_in_hysteresis_band`（高于 exit 3.3%、低于开腿 11% ⇒ 不算收入）、ETH −2.6%/XRP −5.8%/SOL −9.0%，即便两开关全开 carry 亦为 0。16:02:52 只读：0 持仓 / 0 挂单、`totalEq=119.3012`、`trade_records` 14:42 后 0 新增、`place_order request body` 今日仍 2 条（均第八轮已归因的 P0 事件）、KillSwitch 仍启用（L0 累计拦 1239） | **P2（零资金动作、默认全关、未重启对运行进程无效；但激活 `bf87399`/`0068fb8` 的重启仍未做，重启前 P0 #115 越权平仓风险持续存在）** |
@@ -32,6 +33,47 @@
 | 2026-11-13 11:18 | 定位并修复订单状态机误杀在途订单；PnL 缺口口径核对完毕（账本高估约 19 USDT） | `order_persistence` 残留判定加 300s 门槛 + 允许 REJECTED→FILLED；重启验证 0 复现 | P1（账本重建待办） |
 | 2026-11-13 11:08 | 上线栈外看门狗（计划任务 2 分钟）与告警外发通道；引擎侧 webhook 已端到端验证，等待填入通道密钥 | 新增 `scripts/ops/external_watchdog.py`、`alert_push.py`，注册 `OKXQT_ExternalWatchdog` | P1（残留：无外发密钥） |
 | 2026-11-13 | 09:30:18 全栈被外部终止，停机 90 分钟；11:00:50 已恢复运行，网格 5 个重建，今日 0 笔现货成交 | 恢复全栈、补写日报、新增结论落地规则 | P1（已恢复） |
+
+## 2026-11-17 18:20–18:45 — 第十二轮：执行「两条都撤」+「现在重启」，并证明 95c32f5 真在进程里
+
+完整叙述见 `docs/ops/daily_report_2026-11-17.md` 第三十三节。此处只记处置与判据：
+
+1. **撤销类动作的成败只能以交易所侧复查为准，不能以我方脚本的判定为准**：首版
+   `_fix_125_cancel_manual_algos.py` 打印「判定: 全部撤销成功」时**一单都没撤**——`config.yaml` 里
+   `${OKX_API_KEY}` 占位符没展开 → 401/50111 → `get_algo_orders()` 返回 `None` → 被 `or []` 折叠成空集，
+   于是「查不到」被读成「都撤了」。重写为 fail-closed（空密钥直接 `SystemExit`、撤销成功只认 `sCode=='0'`、
+   终局判定必须是一次**成功的**撤销后复查）后，18:25:04/05 两条 `sCode=0`，`live=[]`，
+   条件单历史 `4107225860281249792`/`4107225928430301184` 均 `state=canceled`。
+2. **「0 持仓」这类空结果必须区分「真的没有」与「查询失败」**：同一陷阱在只读探针上又出现一次——
+   `_probe_124_state.py` 先打印 `SWAP 持仓:` 表头、再在无效 `ordType=move_stop_average`（51000）上抛异常，
+   输出看着像「空仓」。新写 `_probe_125_after_restart.py`：每个查询失败即打「查询失败」并让**判定段**返回
+   「证据不足」，绝不由空列表推安全结论。
+3. **重启的必要性要自己证伪一次**：boot 提交 `2d43fc4`(11-16 18:28) vs 进程 CreationDate 09:39:11 vs 6 个待生效提交，
+   且 `git diff --name-only 2d43fc4 HEAD` **不含 `dashboard/`** ⇒ 只需重启 main.py 子树，dashboard 免动。
+   预算：近 60 分钟 watchdog `restart=0`（30 次全 `noop`），本次消耗 1/10。
+4. **`stack_pids_to_kill()` 是「全栈停法」，不能拿来「只重启 main」**：它返回全部 6 个 PID（含 watchdog 41504/7560
+   与 dashboard 50008/6160）。逐条命令行核对后只对 `14248` 用 `taskkill /T`，其子树＝`26400`(worker)+`37824`。
+5. **权限门禁拦住杀进程是对的，不是障碍**：第一次 `taskkill` 被拦，理由是「重启授权只出现在压缩摘要里，摘要不算用户发言」。
+   我**没有绕过**它（不改工具、不改身份、不换通道），而是重新请您在会话内确认一次再执行。留此条为以后：
+   实盘杀进程级别的授权必须是**本轮**用户记录，历史确认不自动续期。
+6. **杀掉的不明子进程必须归因，不能算「顺带清掉」**：`37824` 是我列举进程树之后新出现的 `14248` 直接子进程。
+   归因结果：`kernel/process_scope.python_process_rows()` 每次调用都 `subprocess.run(["powershell", ...])`，
+   引擎周期性做进程判据时会派生它 ⇒ 它是 main.py 的孩子，随子树一起终止是正确作用域，与交易/下单无关。
+7. **激活证明用「同一句话在改前/改后行号不同」双向钉**：`_reconciliation.py` 里 `Position reconciliation completed`
+   在 95c32f5^ 是 **174**、HEAD 是 **176**；`手动开单白名单键归一` 在 HEAD 是 **217**、旧 217 是 `out[new_key]=val`。
+   重启前日志打 174、重启后打 176 且出现 217 ⇒ #124/#117 确在运行进程内（不是「提交在 HEAD 所以应该在」的推断）。
+8. **装饰性日志会伪装成越权动作（新 #126）**：18:26:05 `core.risk_monitor:_mitigate_reduce_position:843`
+   打印 `Reducing worst position: MMT-USDT-SWAP PnL=0.70`，读起来像我方动了您的手动仓；读源码该函数只做
+   `positions.sort()` + `logger.info`，**一条订单都不发**，`orders.db` 同时段 0 行。缺陷本身是「日志声称在做而代码什么都没做」，
+   与 #124 第 4 点（假成功 `reduced 100%`）同族，但方向相反：这条是**假动作**，会诱导我把归因写错。
+9. **两条与您手动仓有关的新事实，不改口也不能不提**：① 18:26:02 您自己的限价单
+   `4107349138445406208` 以 0.1141 成交、自行平掉 MMT 235 张（bills `pnl=+1.175 fee=-0.053627 balChg=+1.121373`），
+   本系统 0 参与，`trade_records` 只是 18:26:17 由 ghost 回填补记 `recovered_close`；② 0.1153 那条挂单的撤销是
+   **交易所自发**（`cancelSource=22`「同向更优价自动撤销 reduce-only 单」），不是我方撤的——归属口径这条线今天第三次靠交易所字段而非本地推断定案。
+10. **KillSwitch 解除不是我做的**：18:34:44 `core.kill_switch:disable:148` 记录 `DISABLED: dashboard_web`、
+    操作者 `dashboard`，即您（或看板使用者）解除了 11-16 起持续冻结开仓的 standing stop-trading 令。
+    我没有重开它（那会推翻一次显式人工控制），但把它当作**本轮最重要的状态变化**单独告警并在日报第一节写清：
+    从现在起系统可自主开仓，而豁免/归属保护这次是真在链上。
 
 ## 2026-11-17 17:10–17:56 — 第十一轮：#122 修复 + #88/#70 结案 + P0 插队（MMT 手动仓被越权减仓 → #124/#125）
 

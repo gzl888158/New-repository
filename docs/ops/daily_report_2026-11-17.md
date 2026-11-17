@@ -196,7 +196,7 @@
 | 文件 | 作用 | 关键安全性质 |
 |---|---|---|
 | `services/spot_funding_arb.py` | 套保决策层：`decide_funding_hedge()` 六道闸按序短路、`build_hedge_plan()` 聚合 | 缺成本样本 → `cost_unavailable` **不对冲**；缺费率 → `no_funding_data` 不对冲；不伪造任何读数 |
-| `scripts/ops/spot_funding_arb_plan.py` | 只读 CLI：现货名义 × 真费率 × 真成本 → 建议 | 默认**不写文件**；`--out` 显式才落盘且不建议指向 `data/`；退出码 0/2 |
+| `scripts/ops/spot_funding_arb_plan.py` | 只读 CLI：现货名义 × 真费率 × 真成本 → 建议 | 默认**不写文件**；`--out` 显式才落盘且不建议指向 `data/`；退出码 0/2；**13:33 复跑 exit=0**（无现货底仓 → 直接给「无可套保底仓」而非伪造建议）。注：Windows GBK 控制台会把中文输出显示成乱码，源文件是 UTF-8、逻辑无关，读结果用 `--json` 或 `PYTHONIOENCODING=utf-8` |
 
 ### 9.3 动态底仓比例（`trend_hold.dynamic_core_ratio`）
 
@@ -250,6 +250,8 @@
 **处置：不撤、不改、不平**（本轮及此后都未对其做任何动作）。三重保护已在位并逐项核实：白名单 `data/manual_override_positions.json` 已含 `XRP-USDT-SWAP:long`（2026-09-19 登记）、`orphan_position_auto_close=false`、#96/#98 归属豁免已随 09:39 起栈生效。
 
 **顺带查到一个新缺陷（登记 #111，P2）**：这笔外部持仓吃掉的 29.67 USDT 保证金无法归属到任何策略，于是 `data/capital_utilization_state.json` 自 13:11:21 起 `status=reconciliation_failed`、`strategy_used_margin=0` vs `total_used=29.6666`、`margin_reconciliation_delta=-29.6666`、`recommended_action=hold`。`orchestration/quant_agi_orchestrator/_diagnosis.py:202` 见 `margin_reconciliation_ok is False` 会产出 `capital_reconciliation_failed`，并被 `_action_dispatch.py:1067`/`_offensive_allocation.py:160` 消费——方向是 fail-closed（压制激进分配），**但今日日志该关键字 0 命中，消费链是否真的走到尚未证实**，故只登记不下结论。它与 #86（引擎自下单成交后 `strategy_name` 为空）同源：**框架外持仓的保证金归属没有口径**。
+
+**13:33 只读复核（收盘前最后一次）**：该手动仓仍在场且未被动过——`pos=1.54`（154 XRP）、`notionalUsd=148.59`、`upl=+0.7084`、`mgnMode=isolated`、`lever=5`；账户 `totalEq=120.0046`，非现金现货仍 **0 个币种**（最大尘埃币 SATS 0.0000000032 USDT）。对账状态自愈式地跟着保证金走：`total_used` 由 29.6666 抬到 **30.3442**（isolated 保证金按 mark 价折算，随 XRP 上涨而变大），`strategy_used_margin` 依旧 0，`status` 依旧 `reconciliation_failed`。**结论不变**：#111 的数值是浮动的、不是固定值，用常量做门禁断言会写错测试。
 
 **与本轮套利线的关系**：这是**合约**多单不是现货底仓，`spot_notional_by_symbol` 正确地没有把它算成可套保现货（现货口径只取 `balance.details`）；XRP 近 30 期费率均值 **−6.1% 年化**，即当前是**空头付多头**，方向上这个手动多单是在收资金费、而不是我们模型里的「现货多+合约空吃正费率」。两件事不要混。
 

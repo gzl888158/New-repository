@@ -38,6 +38,7 @@
 3. **观测优先于接线**：`positive_share`/`net_carry`/`breakeven_days` 都要真实样本才能判「环境是否支持」，故把 CLI 定为日频只读观测（产物进 `backup/`，不进 `data/`），攒 5–7 天再谈接线。当前证据：最优标的 BTC 仅 +3.7% 年化，对 0.14% 往返成本要**约 14 天**回本，而 30 期内费率正负反复。
 4. **#111 的取证边界**：只确认了「状态文件确实 `reconciliation_failed`」与「`orchestration/quant_agi_orchestrator/_diagnosis.py:202` 有此消费点」，**未**确认该告警真在生产链路产出（今日日志 `capital_reconciliation_failed` 关键字 0 命中）。故登记为待核，不改配置、不下结论。
 5. **基线重锚不是静默放宽**：`scripts/complexity_baseline.json` 与代码同批提交（`b40bd4b`），破口清单（规则 B 两文件、规则 C `__init__` 193→197）与理由写在日报第十节。
+6. **13:33 收尾只读复核（零动作）**：KillSwitch 仍 `enabled=true`（原因串仍是 09:39 未经授权自启那条，未被我方改动）；手动 XRP 多单在场未动（`pos=1.54`、`notionalUsd=148.59`、`upl=+0.7084`、5x isolated）；`totalEq=120.0046`，非现金现货仍 0 个币种；CLI 复跑 exit=0 并给出「无可套保底仓」。**#111 数值口径修正**：`total_used` 由 29.6666 漂到 30.3442（isolated 保证金按 mark 价折算，随价浮动），故该项不能用常量做门禁断言。
 
 ## 2026-11-17 08:50–10:30 — 第六轮：#100 自愈风暴（P0）、#99 守护自伤（P0）、#97/#101/#102
 

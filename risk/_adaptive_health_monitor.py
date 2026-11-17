@@ -9,11 +9,13 @@ from typing import Any, Tuple
 import numpy as np
 from loguru import logger
 
+from kernel.manual_override_scope import protected_symbols
 from kernel.spot_holdings import (
     fetch_spot_holdings,
     filter_spot_ghost_groups,
     is_spot_ghost_key,
 )
+from risk.p7_4_adoption import plan_unmanaged_adoption, read_managed_symbols
 
 
 class AdaptiveHealthMonitorMixin:
@@ -378,39 +380,34 @@ class AdaptiveHealthMonitorMixin:
                     self.sqlite_storage.update_trade_record(rec.get("id"), updates)
                 logger.info(f"Cleaned {len(ghosts)} ghost positions")
 
+            # 归属优先于对账（#116 D5）：已登记为手动开单的仓不补 sync 行、也不进孤儿保护单
+            # 循环。判据本身在 risk/p7_4_adoption.py（纯函数，可单测）；豁免表每轮只读一次快照。
+            plan = plan_unmanaged_adoption(okx_positions, db_positions,
+                                           managed_symbols=read_managed_symbols(self),
+                                           protected=protected_symbols())
+
             # Existing sync records represent orphan positions too; re-check their
             # protective stop on every reconciliation cycle in case it was rejected,
             # cancelled, or triggered while the position remains open.
-            for key in set(okx_positions).intersection(db_positions):
+            for key in plan.stop_recheck:
                 record = db_positions[key]
-                if record.get("strategy_name") == "sync":
-                    await self._place_orphan_stop_loss(
-                        okx_positions[key],
-                        position_token=str(record.get("id") or key),
-                        position_created_at=record.get("create_time"),
-                    )
+                await self._place_orphan_stop_loss(
+                    okx_positions[key],
+                    position_token=str(record.get("id") or key),
+                    position_created_at=record.get("create_time"),
+                )
 
             # 检测丢失持仓（OKX有但数据库没有）
-            missing = [k for k in okx_positions if k not in db_positions]
-            if missing:
-                logger.info(f"Found {len(missing)} positions not in DB: {missing}")
+            for key in plan.skipped_managed:
+                logger.info(
+                    f"P7-4: skip sync placeholder for {key} (managed by strategy, "
+                    "awaiting self-recovery to avoid duplicate open records)"
+                )
+            if plan.to_sync:
+                logger.info(f"Found {len(plan.to_sync)} positions to sync into DB: {plan.to_sync}")
                 # P7-4: 自动同步交易所持仓到数据库
-                managed_symbols: set = set()
-                try:
-                    managed_symbols = self._get_managed_position_symbols()
-                except Exception as ms_err:
-                    logger.debug(f"managed symbols lookup failed: {ms_err}")
-                for m in missing:
+                for m in plan.to_sync:
                     pos = okx_positions[m]
-                    # 修复 recovered_close 重复：若 symbol 由 grid/scalping/trend 等策略主动管理，
-                    # 不写 sync 占位（等策略自身恢复 open 记录归属），避免同一仓位产生
-                    # grid + sync 两条 open 记录 → close 时同一笔 bill 被回填两次 → 虚增亏损。
-                    if pos.symbol in managed_symbols:
-                        logger.info(
-                            f"P7-4: skip sync placeholder for {m} (managed by strategy, "
-                            "awaiting self-recovery to avoid duplicate open records)"
-                        )
-                        continue
                     position_token = str(uuid.uuid4())
                     position_created_at = datetime.now()
                     try:

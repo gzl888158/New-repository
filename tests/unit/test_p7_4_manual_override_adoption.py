@@ -87,7 +87,7 @@ class _Host(AdaptiveOrphanPositionMixin, health_module.AdaptiveHealthMonitorMixi
         self.config = {"execution": {"orphan_stop_loss_enabled": True}}
         self.stop_calls = []
         if managed is not ...:
-            # 提供器存在 = 模拟执行器侧；不提供 = 复刻实盘 AdaptiveController（#121）
+            # 提供器存在 = 模拟执行器侧；不提供 = 复刻实盘 AdaptiveController（#120）
             self._get_managed_position_symbols = lambda: set(managed)
 
     async def _place_orphan_stop_loss(self, pos, position_token="", position_created_at=None):
@@ -133,7 +133,7 @@ def test_managed_symbols_none_marks_guard_unavailable_but_still_syncs():
 
 
 def test_managed_symbols_skips_strategy_owned_positions():
-    """在管集合可用时策略自管持仓不补行——这是 #121 要恢复的那半守卫的行为基线。"""
+    """在管集合可用时策略自管持仓不补行——这是 #120 要恢复的那半守卫的行为基线。"""
     own = _pos(OWN)
     plan = plan_unmanaged_adoption({_key(own): own}, {}, managed_symbols={OWN}, protected=set())
     assert plan.to_sync == []
@@ -262,14 +262,14 @@ def test_managed_guard_dead_notice_fires_only_when_rows_will_be_written():
 
 
 def test_unhosted_controller_has_no_managed_symbols_provider():
-    """#121 的事实基座：实盘 AdaptiveController 没有该属性，所以那半守卫是死的。
+    """#120 的事实基座：实盘 AdaptiveController 没有该属性，所以那半守卫是死的。
     本测试只做断言，不改行为——修复须单独评估（少造行 = 少一层保护单）。"""
     from risk.adaptive_controller import AdaptiveController
 
     assert not hasattr(AdaptiveController, "_get_managed_position_symbols")
 
 
-# ── 在管集合读取器（#121 的可见性入口） ──────────────────────
+# ── 在管集合读取器（#120 的可见性入口） ──────────────────────
 
 def test_missing_provider_reads_none_not_empty_set():
     """取不到提供器必须是 `None`（守卫不可用），退化成空集合就等于假装守卫活着。"""

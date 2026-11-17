@@ -53,7 +53,7 @@ def plan_unmanaged_adoption(okx_positions: Dict[str, object],
     """拆出 P7-4 的接管计划。豁免仓一律不进计划；本函数不改账本、不发请求。
 
     `managed_symbols=None` 表示调用点没有在管 symbol 提供器（实盘 `AdaptiveController`
-    正是这种状态，见 #121）：此时**不猜测**，按「守卫不可用」返回并留痕，行为与历史一致
+    正是这种状态，见 #120）：此时**不猜测**，按「守卫不可用」返回并留痕，行为与历史一致
     （仍会为策略自管持仓补行），但不再静默。
     """
     protected = {str(s) for s in (protected or ())}
@@ -86,7 +86,7 @@ def plan_unmanaged_adoption(okx_positions: Dict[str, object],
     if not plan.managed_lookup_available and plan.to_sync:
         _notice_once("p7_4_managed_guard_dead",
                      "P7-4: 本调用点取不到「策略在管 symbol」集合，重复 open 记录守卫形同不存在"
-                     "（已登记 #121）；本轮仍会补建 sync 占位行")
+                     "（已登记 #120）；本轮仍会补建 sync 占位行")
     return plan
 
 
@@ -94,7 +94,7 @@ def read_managed_symbols(owner: object) -> Optional[Set[str]]:
     """尽力读取「策略在管 symbol」集合；拿不到就返回 `None`，交给判据层显式记成守卫不可用。
 
     提供器 `_get_managed_position_symbols` 只在模拟执行器侧存在，实盘的 `AdaptiveController`
-    并没有它（#121）。旧写法在对账循环里 `try/except AttributeError` + `logger.debug`，于是
+    并没有它（#120）。旧写法在对账循环里 `try/except AttributeError` + `logger.debug`，于是
     「守卫形同不存在」这件事永远看不见；现在读不到集合这件事本身成为计划里的一个事实，
     由 `plan_unmanaged_adoption` 在真会补行时限频告警。返回 `None` 不代表集合为空。
     """

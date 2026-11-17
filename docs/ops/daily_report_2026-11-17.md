@@ -163,7 +163,7 @@
 
 | 项目 | 实测值 | 口径 |
 |---|---|---|
-| 账户权益 | 119.4498 USDT（13:11:21 落盘读数） | `/account/balance` `totalEq` |
+| 账户权益 | 119.4498 USDT（13:11:21 落盘读数）；13:22 交易所直读 `totalEq=120.1135` | `/account/balance` `totalEq`（两次差 0.6637，其中 0.6314 可归到 XRP 手动仓浮盈，余 0.03 未拆，见第十一节） |
 | 非现金现货持仓 | **0 个币种**（USDT/USDC 之外无持币） | `details[].ccy/eqUsd`，`/account/positions` 不返回现货 |
 | XRP-USDT-SWAP 近 30 期均值 | −0.000056（**−6.1%** 年化）→ `rate_below_exit` | `/public/funding-rate-history`（新→旧） |
 | SOL-USDT-SWAP 近 30 期均值 | −0.000033（−3.7%）→ `rate_below_exit` | 同上 |
@@ -223,7 +223,7 @@
 
 ### 门禁
 
-- 复杂度冻结：**须披露的重锚** —— 基线 `--update` **226341 → 226696（+355）**，文件 432 → 433。增量构成：新决策模块 314 行、`spot_trend_hold` +32、`okx_client` +28（新方法 24 + `__init__` 4）。规则 B 破口 `services/spot_trend_hold.py` 241→273、`core/okx_client.py` 3568→3596；规则 C 破口 `okx_client.__init__` 193→197（两个缓存字段与相邻 5 个 funding-rate 缓存字段同段落，挪进懒加载能为凑指标写出更糟的代码，判定不挪）。**这不是静默放宽**：重锚随提交 `__C2__` 一起进版本库。
+- 复杂度冻结：**须披露的重锚** —— 基线 `--update` **226341 → 226696（+355）**，文件 432 → 433。增量构成：新决策模块 314 行、`spot_trend_hold` +32、`okx_client` +28（新方法 24 + `__init__` 4）。规则 B 破口 `services/spot_trend_hold.py` 241→273、`core/okx_client.py` 3568→3596；规则 C 破口 `okx_client.__init__` 193→197（两个缓存字段与相邻 5 个 funding-rate 缓存字段同段落，挪进懒加载能为凑指标写出更糟的代码，判定不挪）。**这不是静默放宽**：重锚随提交 `b40bd4b` 一起进版本库。
 - 架构指标：`PASS 包=19 边=19 环=0`（高 fan-in：utils 14、kernel 12）。
 - 阻塞 REST：`PASS 存量=8（基线 8）敏感方法=38` —— 新增取数方法为 async-only，未扩大实盘阻塞面。
 - INIT 残留 / 预启动守卫（只读复核）：`orphan_position_auto_close=False`、`orphan_stop_loss_enabled=True`、AZTEC 白名单命中 `entries=32`，与第六轮一致，本轮未触碰。

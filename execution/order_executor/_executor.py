@@ -1236,7 +1236,7 @@ class OrderExecutor(
 
         await self._run_post_order_operations(
             order_data, exchange_order_id, is_close_signal, symbol, strategy_name,
-            direction, order_type, signal_type, quantity, price, leverage,
+            direction, order_type, signal_type, float(order_data.get("quantity") or quantity), price, leverage,
             fill_px, prefetched_ticker, defer_conditional,
         )
 

@@ -1351,3 +1351,31 @@ boot 后 22:46:39 首次打出 **`kernel.manual_override_visibility:report_findi
 ### 43.6 激活重启（用户授权「需要重启自主重启」）
 
 批量全量回归 **6069 passed / 0 failed / 440.24s** 后，`taskkill /PID 28240 /T /F` 杀 main 子树（18964/10028/28240），watchdog 自动拉起新 main pid **27628**、boot **00:32:24**。健康检查全绿：`startup sync local=0 exchange=0 dirty=0 ok=True` → `trading gate OPENED` → `OrderPatrolService started`；orders.db init/pending=0；ERROR/CRITICAL boot 后 0；心跳 age 2.9s、线程 20。备份 `pre_activate_20261118_r22` VERIFY OK。**#54 + #136 已激活。**
+
+---
+
+## 44. 第二十三轮：优先级 Normal ＋ 规则门注入 ＋ 白名单时效（01:00–02:35）
+
+### 44.1 三项交付（提交 `c93a409`）
+
+- **#141 优先级**：`main.py`/`watchdog.py` 的 `__main__` 显式 `psutil.Process().nice(psutil.NORMAL_PRIORITY_CLASS)`，覆盖继承的 BELOW_NORMAL，重启后持久生效。
+- **#143 A 规则门注入**：`_run_rule_gate` 注入 `margin_after`（账户可用保证金 − 本单预计占用），risk_min_margin 从「恒真被 skip」变「正确的保证金地板」。改前必红 2 例→绿；命中率≈0% 已证安全。
+- **#129 白名单时效**：`manual_override_visibility` 新增 `audit_stale_entries`，超 30 天豁免登记 WARNING 告警（不自动删）。改前必红 1 例→绿。
+
+复杂度基线 227522→227572（+50 披露）；三门禁真实退出码全 0；全量回归 **6072 passed / 0 failed / 450.43s**。
+
+### 44.2 激活重启（自主）
+
+`taskkill /PID 44452 /T /F` 杀 main 子树（27948/27628/44452），watchdog 拉起新 main pid **45376**、boot **02:32:15**。激活证明：
+
+- **#141 实锤**：新进程 `prio=32`（Normal），不再是 BELOW_NORMAL(16384)。
+- **#129 实锤**：boot 后打出 `[stale_entries] 29 条豁免登记已超 30 天…`（含 ETH:short/XRP:long 两条压着本系统自开仓的过期条目）。
+- **#143 A**：`_run_rule_gate` 已注入 margin_after（代码级，命中率≈0% 已证）。
+
+### 44.3 诚实披露：重启中单 → INIT 残留 → dirty_orders 关闸（自愈）
+
+`taskkill` 落下时恰有一笔 **XRP sell 8.107** 处于 INIT 态（`cl_ord_id=None`，本地建单、尚未提交交易所＝幻影单，交易所从未收到、资金零影响）。启动同步把它判为 dirty ⇒ **`trading gate CLOSED: dirty_orders`**。这是 #38/#49/#50 族已知行为：巡检 `heal_init_residue` 宽限期（约 10 分钟）后把该幻影 INIT 标 rejected，闸门自动重开。**本轮 restart 的代价＝约 10 分钟停新单（只影响入场、不影响持仓/平仓），非新缺陷。**
+
+### 44.4 剩余队列
+
+#71（不自动平，改保护语义，先出改前必红＋改点）→ #134/#116（协调实施，四件套改前必红）→ #51（熔断分级设计）→ #59（被 #142 拒因落盘卡住）→ #72（恢复清单文档）。

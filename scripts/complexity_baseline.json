@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-18T22:06:14",
+  "generated_at": "2026-11-18T23:30:49",
   "func_soft_limit": 150,
   "file_count": 439,
-  "total_loc": 227501,
+  "total_loc": 227522,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -308,7 +308,7 @@
     "orchestration/scheduler/_agi_orchestrator.py": 673,
     "orchestration/scheduler/_analysis.py": 405,
     "orchestration/scheduler/_config_builder.py": 1448,
-    "orchestration/scheduler/_decision_loops.py": 1236,
+    "orchestration/scheduler/_decision_loops.py": 1257,
     "orchestration/scheduler/_monitoring.py": 798,
     "orchestration/scheduler/_profit_lock_guard.py": 112,
     "orchestration/scheduler/_risk_gate_sync.py": 265,

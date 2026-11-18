@@ -11,6 +11,19 @@ from core.strategy_manager import StrategyHealth, StrategyLifecycle
 from kernel.contracts import PSEUDO_SOURCES
 
 
+def split_learned_param_key(param_key: str, strategy_names=None) -> tuple:
+    """#54：按已知策略名做最长前缀反查，多词策略名不再被首个下划线切错。
+
+    `spot_grid_min_confidence_threshold` + {'spot_grid','spot'} →
+    ('spot_grid', 'min_confidence_threshold')；未知策略回退旧 partition 行为。
+    """
+    for name in sorted(set(strategy_names or ()), key=len, reverse=True):
+        if param_key.startswith(name + "_"):
+            return name, param_key[len(name) + 1:]
+    strategy_name, _, param_name = param_key.partition("_")
+    return strategy_name, param_name
+
+
 class DecisionLoopsMixin:
         """Verification, learning, intelligent analysis, decision engine/coordinator, rule/ml/rl maintenance, risk budget loops."""
 
@@ -294,17 +307,25 @@ class DecisionLoopsMixin:
 
         async def _apply_learned_params(self, learned_params: dict):
             """将智能体学习到的参数应用到各策略 + P12深度集成"""
+            names = set(PSEUDO_SOURCES)
+            for n in (getattr(self, "config", {}) or {}).get("strategies", {}):
+                names.add(str(n))
+            mgr = getattr(self, "strategy_manager", None)
+            if mgr is not None:
+                try:
+                    names.update(str(n) for n in (mgr.get_enabled_strategy_names() or []))
+                except Exception:
+                    pass
             grouped: dict = {}
             for param_key, param_value in learned_params.items():
                 try:
-                    strategy_name, _, param_name = param_key.partition("_")
+                    strategy_name, param_name = split_learned_param_key(param_key, names)
                     if not param_name or strategy_name in PSEUDO_SOURCES:
                         continue
                     grouped.setdefault(strategy_name, {})[param_name] = param_value
                 except Exception as e:
                     logger.debug(f"Failed to parse learned param {param_key}: {e}")
 
-            mgr = getattr(self, "strategy_manager", None)
             for strategy_name, params in grouped.items():
                 if mgr is not None:
                     try:

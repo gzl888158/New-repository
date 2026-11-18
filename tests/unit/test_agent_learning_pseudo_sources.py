@@ -88,4 +88,6 @@ class TestPseudoSourceExclusion:
         import orchestration.scheduler._decision_loops as dl
         src = inspect.getsource(dl.DecisionLoopsMixin._apply_learned_params)
         assert "PSEUDO_SOURCES" in src
-        assert "partition" in src
+        # #54 后键解析下沉到 split_learned_param_key；伪源跳过仍由 PSEUDO_SOURCES 守卫保证
+        assert "strategy_name in PSEUDO_SOURCES" in src
+        assert "split_learned_param_key" in src

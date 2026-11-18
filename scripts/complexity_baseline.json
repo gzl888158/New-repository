@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-19T07:40:23",
+  "generated_at": "2026-11-19T07:50:39",
   "func_soft_limit": 150,
   "file_count": 439,
-  "total_loc": 227585,
+  "total_loc": 227599,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -334,7 +334,7 @@
     "risk/diversification_optimizer.py": 1620,
     "risk/dynamic_allocator.py": 2499,
     "risk/global_risk.py": 1566,
-    "risk/margin_attribution.py": 69,
+    "risk/margin_attribution.py": 83,
     "risk/notebook_fallback.py": 397,
     "risk/p7_4_adoption.py": 117,
     "risk/pnl_reconciler.py": 569,

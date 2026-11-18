@@ -270,14 +270,10 @@ class PositionManager:
             if self._okx_client:
                 self._sync_engine.inject_okx_client(self._okx_client)
             self._sync_engine.register_channel(
-                "position_rest", self,
-                expected_interval=self._sync_interval,
-                recovery_callback=lambda: asyncio.ensure_future(self._sync_positions())
-            )
-            self._sync_engine.register_channel(
-                "position_ws", self,
-                expected_interval=1.0  # WS 预期每秒推送
-            )
+                "position_rest", self, expected_interval=self._sync_interval,
+                recovery_callback=lambda: asyncio.ensure_future(self._sync_positions()))
+            # position_ws 是事件驱动通道：空仓时交易所本就不推，静默不是缺口
+            self._sync_engine.register_channel("position_ws", self, expected_interval=1.0)
             logger.info("PositionManager: EnterpriseSyncEngine integrated")
         except Exception as e:
             logger.warning(f"PositionManager: EnterpriseSyncEngine skipped: {e}")
@@ -422,6 +418,10 @@ class PositionManager:
     def sync_fail_streak(self) -> int:
         """Number of consecutive failed REST position-sync attempts."""
         return self._sync_fail_streak
+
+    def is_sync_idle(self, channel: str) -> bool:
+        """仅事件驱动的 position_ws：空仓且 REST 新鲜时静默属正常；轮询通道停拉一律是真故障。"""
+        return channel == "position_ws" and not self._positions and self._sync_fail_streak == 0 and not self._data_stale
 
     def _record_sync_failure(self, error: str) -> None:
         self._sync_fail_streak += 1

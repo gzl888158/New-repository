@@ -49,7 +49,7 @@ class GhostCleanupMixin:
             # 修复3：ghost_close 加固——OKX 首次返回非空但缺某 symbol 时，做二次确认（重试 get_positions），
             # 避免瞬时数据缺失/单点误判把真实持仓误标为 ghost_close（历史事故：持仓被误关导致孤儿仓）。
             if ghost_groups:
-                retry_positions = self._get_positions_checked()
+                retry_positions = await asyncio.to_thread(self._get_positions_checked)
                 if retry_positions is None:
                     logger.error(
                         f"Ghost close check deferred: retry position query failed "

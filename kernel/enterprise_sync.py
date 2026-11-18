@@ -899,16 +899,16 @@ class EnterpriseSyncEngine:
             self._last_save_time = now
 
     def _detect_gaps(self):
-        """检测所有通道的同步间隙"""
+        """检测所有通道的同步间隙（事件驱动通道无实体可推时，静默属正常而非缺口）"""
         with self._lock:
             for name, info in list(self._channels.items()):
-                gap = self.recovery_manager.detect_gap(
-                    name, info["expected_interval"], info["last_sync"]
-                )
+                handler = info.get("handler")
+                if getattr(handler, "is_sync_idle", None) and handler.is_sync_idle(name):
+                    continue
+                gap = self.recovery_manager.detect_gap(name, info["expected_interval"], info["last_sync"])
                 if gap:
                     self._stats["total_gaps_detected"] += 1
-                    logger.debug( f"EnterpriseSync gap: {name} {gap.gap_duration_seconds:.1f}s " f"(~{gap.missed_updates} missed)"
-                    )
+                    logger.debug(f"EnterpriseSync gap: {name} {gap.gap_duration_seconds:.1f}s (~{gap.missed_updates} missed)")
 
     def _auto_recover(self):
         """自动恢复：按优先级处理间隙"""

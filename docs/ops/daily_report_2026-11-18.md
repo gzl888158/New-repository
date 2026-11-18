@@ -1230,3 +1230,43 @@ def is_sync_idle(self, channel: str) -> bool:
 **实盘读测结论**：10 条 REJECT 规则里，**4 条字段已注入、真正可用**（`risk_max_leverage`=leverage、`signal_low_confidence`=confidence、`order_min_quantity`=quantity、`position_max_count`=current_position_count）；**1 条确认失效**（`risk_min_margin`：今日 404 次 fail-open 跳过，且 `margin_after` 全仓 0 处生产引用＝从未注入）；**5 条疑似失效**（字段只出现在 `details`/`decision.data`/`position` 等**非 signal_dict** 字典，未进 `_run_rule_gate` 的 enriched）：`capital_allocation_exceeded`（`allocation_used_pct` 0 引用，最实）、`risk_daily_loss_limit`（`daily_loss_pct`）、`risk_consecutive_losses`（`consecutive_losses`）、`risk_max_exposure`（`exposure`）、`market_extreme_volatility_block`（`volatility_pct`）。
 
 **诚实边界**：工具把「字段不在注入集合且无跳过」标为**疑似**并注明「可能来自 signal_dict 透传」，不武断判死；上文「疑似失效」的四字段我已手动追到注入点都是非信号字典，但仍以「疑似」落笔，因为 signal 生产链是动态字典、无法 100% 静态穷举。**未跑全量回归**：本交付生产代码零改动（LOC 未变、三门禁全 0），而 #141 已证 BelowNormal 回归与实盘平级竞争 CPU——不为零生产收益再制造一次争抢；下次任何生产代码改动仍照常跑全量回归。**方案 A（注入真实 `margin_after` 等）仍须签字**＋先只读试算命中率（小账户 `margin_after<50` 可能长期为真、会大面积拒单）。
+
+---
+
+## 41. 第二十轮：按序继续——#62+#86 落地，证伪 #116 D4「一行可落地」的框定（21:00–21:50）
+
+**授权**：用户「三项全部实施」（#116 D4／#86／#62）。沿用改前必红＋三门禁＋全量回归；本轮回生产代码改动，全量回归 BelowNormal 照跑。
+
+### 41.1 #62 巡检超时解耦（放宽护栏，已授权）
+
+- 改点：`OrderPatrolService`（**不是** `OrderStartupSynchronizer`）新增 `_patrol_api_timeout`，默认回落 `exchange_api_timeout`（10s）；仅 `_patrol_once` 的挂单拉取（`fetch_open_orders`）用它，`resolve_missing`、账户级风控强平、执行器仍 10s。
+- `config.yaml` 加 `execution.patrol_api_timeout: 15`（注释引 #62）。
+- `order_persistence.py` **净 0 行**（内联 `config or {}` 抵消新增一行）。3 例改前必红（`AttributeError: _patrol_api_timeout`）→ 绿；既有 `test_order_patrol_recovery.py` 15 例仍绿。
+
+### 41.2 #86 引擎自建仓归属回填（收紧，已授权）
+
+- 机制钉死：`PositionManager._sync_positions` 从交易所持仓建 `PositionSnapshot` 时拿不到 strategy_name（OKX 不返回）→ 引擎自建仓恒空 → R16 `would_create_cross_strategy_duplicate` 在 :1510-1511 对空 strategy_name 直接 `continue` → 守卫结构性失效。
+- 修法：新增 `_resolve_position_strategy(symbol, side)`——按 symbol+side 回查本地 `trade_records(status='open')`（`_sqlite_storage` 生产已注入）取最近一条真实策略（跳过 sync/unknown/空占位）；手动/外部仓无真实行 → 返回 ""（保持空、不进共持上限）。在 `_sync_positions` 循环里对空 strategy_name 的持仓回填，**自限**（已归属仓位不再查库）。
+- 4 例改前必红→绿。`position_manager.py` **+23 行**（合法新增方法），复杂度基线显式刷新 227491→227501（+10 披露）。
+- 诚实边界：回填在 REST 同步里做一次同步 SQLite 读（sub-ms、仅空归属仓位、自限），非 #69/#140 的网络 I/O 停摆类别；归属「首次命中即锁定」，后续 DB 变更不再翻覆（保守）。
+
+### 41.3 #116 D4：证伪「一行可落地」的框定（未实施，安全第一）
+
+深挖后更正：D4「外部保证金改从交易所侧扣减」**不是** `margin_attribution.py:59` 一行能安全落地的：
+
+- 改成「external=max(0, used−strategy_used)」⇒ `delta=(strategy_used+external)−used≡0` ⇒ **对账恒通过、永久失去 drift 检测**（#136 高报/低报都被残差吸收）＝伪安全。
+- 只修 #134（现货排除）会把 delta 从 +9.43 收到 +0.34（#136 数量高报）→ ok=True ⇒ **解除永久 fail-closed、恢复进攻性优化**，但 `utilization_rate=used/equity` 与 `idle_cash=equity−used` 在现货部署下不把现货算资金占用 ⇒ 闲置加仓把已部署现货当空仓 ⇒ **过度投放风险**。
+- 正确 D4 需交易所侧逐仓保证金＋在管集合识别（#120 已证 live 上 managed 提供器为 None、守卫形同虚设），而 `_compute_strategy_margin_usage` 只传 `used_margin` 一个标量。
+- 结论：#116 D4 必须与 #134＋利用率现货计入＋#120 作为协调单元、连同改前必红一起设计；当前实盘 D4 改成残差是无操作（manual 仓无 placeholder 行、external 已是 0）。任务已退回 pending 附协调设计。
+
+### 41.4 门禁与回归
+
+复杂度（`--update` 227491→227501 披露后）／架构（19 包 0 环）／动单审计（62/62 待处置 0）真实退出码全 0。全量回归 BelowNormal **6062 passed / 0 failed / 46 warnings / 446.28s（7:26）**，对平 6045＋10(#143B 工具测试首次并入全量)＋3(#62)＋4(#86)。
+
+### 41.5 实盘状态
+
+pid **32984** 全程未动、uptime **27.69h**、心跳 age 8.6s、零重启（跨越全量回归）。回归期间实盘未受影响（BelowNormal，见 #141）。
+
+### 41.6 待激活批次（随下次必要重启，本轮未申请重启）
+
+#55 / #101 / #117 / #133 / #60（休眠）/ #70 / #140 / **#62 / #86**。

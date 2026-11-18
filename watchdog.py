@@ -423,6 +423,7 @@ class TradingWatchdog:
 
 
 if __name__ == "__main__":
+    import psutil; psutil.Process().nice(psutil.NORMAL_PRIORITY_CLASS)  # #141: 覆盖继承的 BELOW_NORMAL
     no_restart = "--no-restart" in sys.argv
     watchdog = TradingWatchdog(restart_on_crash=not no_restart)
     watchdog.run()

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from typing import Any, List, Mapping, NamedTuple
 
 from loguru import logger
@@ -98,6 +99,7 @@ def audit_load(*, path: str, entries: Any, raw: Any = None, error: str = "") -> 
             f"豁免表已加载: {count} 条生效，路径={path}"))
 
     findings.extend(audit_copies(path, entries))
+    findings.extend(audit_stale_entries(entries))
     return findings
 
 
@@ -124,6 +126,42 @@ def audit_copies(path: str, entries: Any) -> List[Finding]:
             findings.append(Finding(
                 "WARNING", "duplicate_whitelist_copy",
                 f"检测到第二份豁免表 {candidate}（内容不含额外 symbol，仍建议删除以免误编辑）"))
+    return findings
+
+
+_STALE_ENTRY_DAYS = 30
+
+
+def audit_stale_entries(entries: Any) -> List[Finding]:
+    """#129：豁免表无时效——过期登记会永久让该 symbol 的自动风险处置失明。
+
+    只告警、不自动删（删除＝放开该 symbol 保护，方向更危险）；供操作者核实持仓身份后
+    清理或续期。
+    """
+    findings: List[Finding] = []
+    if not isinstance(entries, Mapping):
+        return findings
+    now = datetime.now(timezone.utc)
+    stale: List[str] = []
+    for key, entry in entries.items():
+        if not isinstance(entry, Mapping):
+            continue
+        registered = entry.get("registered_at")
+        if not registered:
+            continue
+        try:
+            ts = datetime.fromisoformat(str(registered))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            continue
+        if (now - ts).days >= _STALE_ENTRY_DAYS:
+            stale.append(str(key))
+    if stale:
+        findings.append(Finding(
+            "WARNING", "stale_entries",
+            f"{len(stale)} 条豁免登记已超 {_STALE_ENTRY_DAYS} 天、仍使该 symbol 的自动风险处置失明: "
+            f"{stale}（#129 无时效；不自动删，建议核实持仓身份后清理或续期）"))
     return findings
 
 

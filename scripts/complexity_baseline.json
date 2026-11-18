@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-18T23:30:49",
+  "generated_at": "2026-11-19T02:23:31",
   "func_soft_limit": 150,
   "file_count": 439,
-  "total_loc": 227522,
+  "total_loc": 227572,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -255,7 +255,7 @@
     "kernel/log_redactor.py": 158,
     "kernel/loop_lag_monitor.py": 160,
     "kernel/manual_override_scope.py": 84,
-    "kernel/manual_override_visibility.py": 204,
+    "kernel/manual_override_visibility.py": 242,
     "kernel/mini_backtester.py": 520,
     "kernel/models.py": 134,
     "kernel/numeric.py": 15,
@@ -276,7 +276,7 @@
     "live/_base.py": 90,
     "live/runner.py": 389,
     "live/shadow_deployment.py": 185,
-    "main.py": 392,
+    "main.py": 393,
     "monitoring/__init__.py": 36,
     "monitoring/alert_manager.py": 490,
     "monitoring/alert_registry.py": 966,
@@ -362,7 +362,7 @@
     "services/regime_freshness.py": 42,
     "services/regime_gate.py": 505,
     "services/signal_normalizer.py": 305,
-    "services/signal_processor.py": 2157,
+    "services/signal_processor.py": 2167,
     "services/signal_quality_engine.py": 1427,
     "services/spot_carry_cache.py": 116,
     "services/spot_funding_arb.py": 314,
@@ -443,7 +443,7 @@
     "utils/single_instance.py": 118,
     "utils/sqlite_factory.py": 49,
     "utils/structured_logger.py": 380,
-    "watchdog.py": 428
+    "watchdog.py": 429
   },
   "functions": {
     "analysis/contribution_analyzer.py::_aggregate_by_strategy": 161,

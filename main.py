@@ -381,6 +381,7 @@ async def main():
 
 
 if __name__ == "__main__":
+    import psutil; psutil.Process().nice(psutil.NORMAL_PRIORITY_CLASS)  # #141: 覆盖继承的 BELOW_NORMAL，实盘链显式 Normal
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

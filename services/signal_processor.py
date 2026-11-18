@@ -575,6 +575,16 @@ class SignalProcessor:
                         enriched["current_position_count"] = int(cnt)
             except Exception:
                 pass
+            # #143 A: 注入真实 margin_after（账户可用保证金 − 本单预计占用），使 risk_min_margin 生效
+            try:
+                if getattr(self, "_account_manager", None) is not None:
+                    summary = self._account_manager.get_account_summary() or {}
+                    available = safe_float(summary.get("total_capital", 0)) - safe_float(summary.get("total_margin_used", 0))
+                    price = safe_float(enriched.get("price", 0) or enriched.get("entry_price", 0))
+                    expected = safe_float(enriched.get("quantity", 0)) * price / max(safe_float(enriched.get("leverage", 5)), 1.0)
+                    enriched["margin_after"] = available - expected
+            except Exception:
+                pass
 
             for r in rule_engine.evaluate(enriched):
                 if r.get("action") != "reject":

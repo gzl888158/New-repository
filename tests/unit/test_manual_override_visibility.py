@@ -256,3 +256,21 @@ def test_report_findings_dedupes_per_key(logs):
     findings = audit_load(path=AUTH, raw=None, entries={})
     assert report_findings(findings, dedupe_key="boot")
     assert report_findings(findings, dedupe_key="boot") == []
+
+
+def test_stale_entries_flagged_but_not_deleted():
+    from kernel.manual_override_visibility import audit_stale_entries
+    from datetime import datetime, timedelta, timezone
+    old = (datetime.now(timezone.utc) - timedelta(days=61)).isoformat()
+    fresh = datetime.now(timezone.utc).isoformat()
+    findings = audit_stale_entries({
+        "XRP-USDT-SWAP:long": {"symbol": "XRP-USDT-SWAP", "registered_at": old},
+        "ETH-USDT-SWAP:short": {"symbol": "ETH-USDT-SWAP", "registered_at": fresh},
+        "SOL-USDT-SWAP:long": {"symbol": "SOL-USDT-SWAP"},  # 无 registered_at
+    })
+    codes = {f.code for f in findings}
+    assert "stale_entries" in codes
+    assert any("XRP-USDT-SWAP:long" in f.message for f in findings)
+    # fresh/无时间戳 的条目不得被判过期
+    assert not any("ETH-USDT-SWAP" in f.message for f in findings)
+    assert not any("SOL-USDT-SWAP" in f.message for f in findings)

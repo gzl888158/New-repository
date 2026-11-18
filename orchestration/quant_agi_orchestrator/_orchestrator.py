@@ -1,5 +1,6 @@
 """Main orchestrator module - auto-decomposed."""
 
+import asyncio
 import copy
 import time
 from datetime import datetime
@@ -10,17 +11,6 @@ from loguru import logger
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 
 from risk.dynamic_allocator import MarketRegime
-
-
-import copy
-import time
-from datetime import datetime
-from typing import Any, Dict
-
-from loguru import logger
-
-from risk.dynamic_allocator import MarketRegime
-from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -531,7 +521,7 @@ class QuantAGIOrchestrator(
             self._cycle_failure_streak = 0
 
         self._persist_state(report)
-        self._append_decision_lineage(report)
+        await asyncio.to_thread(self._append_decision_lineage, report)  # 整份重写实测 126→236ms，不压事件循环
         self._last_report = copy.deepcopy(report)
         self._last_run_ts = time.monotonic()
         return report

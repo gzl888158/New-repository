@@ -522,7 +522,7 @@ class DecisionLineageCfg(_GroupBase):
     """决策溯源与可观测性（decision_lineage）"""
 
     lineage_enabled: LenientBool = Field(False, alias="enabled")
-    lineage_max_entries: LenientInt = Field(200, alias="max_entries")
+    lineage_max_entries: LenientInt = Field(400, alias="max_entries")
     lineage_path: Annotated[str, BeforeValidator(_falsy_lineage_path)] = Field(
         default=os.path.join("data", "agi_decision_lineage.json"), alias="path")
 

@@ -2428,7 +2428,7 @@ agi_orchestrator:
     severe_loss_budget: 0.8
   decision_lineage:
     enabled: true
-    max_entries: 200
+    max_entries: 400
     path: data/agi_decision_lineage.json
   offensive_allocation:
     enabled: true

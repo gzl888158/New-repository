@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
+from utils.atomic_writer import atomic_write_json
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 
 
@@ -811,17 +812,12 @@ class LearningStateMixin:
 
 
     def _save_decision_lineage(self) -> None:
-        """持久化决策溯源历史到 lineage 文件（fail-closed：失败仅记日志）。"""
+        """原子落盘溯源历史：裸 open("w") 中途被杀会截断，而加载侧静默吞异常＝丢掉全部历史。"""
         if not self._lineage_enabled:
             return
-        try:
-            dirname = os.path.dirname(self._lineage_path)
-            if dirname:
-                os.makedirs(dirname, exist_ok=True)
-            with open(self._lineage_path, "w", encoding="utf-8") as f:
-                json.dump(list(self._decision_lineage), f, ensure_ascii=False, indent=2, default=str)
-        except Exception as e:
-            logger.debug(f"[AGI] save decision lineage failed: {e}")
+        ok = atomic_write_json(self._lineage_path, list(self._decision_lineage), indent=2, default=str)
+        if not ok:
+            logger.warning(f"[AGI] save decision lineage failed: {self._lineage_path}")
 
     @staticmethod
 

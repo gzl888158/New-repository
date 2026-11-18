@@ -1391,10 +1391,10 @@ boot 后 22:46:39 首次打出 **`kernel.manual_override_visibility:report_findi
 ### 45.2 #134/#116 协调实施（提交 `f3c5086`）
 
 - **#134 现货排除**（`margin_attribution.py`）：`is_spot_symbol` 不进 `strategy_used_margin`（现货名义是权益不是保证金，SUI 9.0864 正是 delta +9.43 的大头）。
-- **#116 D4 外部残差**：`framework_external_margin = max(0, used − strategy_used)`，移除 placeholder 行对外部的贡献。
+- **#116 D4 未采纳（回退，提交 `e4a90e9`）**：原提「外部＝残差 max(0, used−strategy_used)」与 #111/#113 的框架外占位桶冲突——残差会移除「陈旧超大外部行仍 fail-closed」的安全语义（16 个测试当场红）。**正确口径＝保留 #111/#113 placeholder 占位桶**，框架外手动仓仍按 sync 占位行计入 `framework_external_margin`，只从对账差里剔除、不从 total_used 里剔除。
 - **#134 第二半 利用率现货计入**（`_adaptive_capital_utilization.py`）：新增 `_spot_deployment()`（现货 open 行名义之和），`available = max(0, available − spot_deployment)`——**解除 fail-closed 后闲置加仓不再把已部署现货当空仓**（安全关键，否则过度投放）。
 
-改前必红：`split_margin_attribution` 现货排除+残差 3 例、`_spot_deployment` 3 例、既有 4 个缺陷 characterization 测试更新。**诚实边界**：D4 残差使 delta≡0（对账恒通过），会隐藏小幅度 drift；但保留 `strategy_used > used` 毛超额检测，#136 已修掉主要 drift 源。
+改前必红：现货排除 3 例、`_spot_deployment` 3 例、既有 4 个缺陷 characterization 测试更新；回退后 16 个 framework_external/strategy_margin 测试复绿（57 passed）。
 
 ### 45.3 #51 熔断分级设计（出设计，未实施）
 

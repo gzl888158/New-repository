@@ -892,3 +892,319 @@ docstring 自己写明「Run blocking patrol work in its **isolated** network or
 - ⇒ 39.10/39.16 那句「**BelowNormal 只降低争用、不等于零影响**」**撤回**（方向可能对，但本轮证据不支持）。改为：**停摆成因未定**；已排除 `fetch_open_orders` 阻塞与 AGI 周期相位两条；**#69 的「启动/收集突发」结案也需重新审视**——idle 窗口 6.42/h 的持续基率不是「突发」能解释的。
 
 **(5) 诚实边界**：以上全部是**只读日志分析＋读代码**，未改生产代码、未写 `data/`、未动交易所。停摆的真实机制**仍未定位**，我不给一个看起来合理的成因。#69 的结案结论按本节**降级为「部分证伪、待重查」**，不新登记重复条目。
+
+---
+
+## 40. 第十九轮：「按序完成」（14:40–19:50）＝#60 落地 + #69 拿到因果证据结案 + #70/#140 修复；三条须单独告警的新事实
+
+### 40.1 本轮边界与队列处置
+
+沿用第十五轮公开采纳、第十七/十八轮继续执行的自主过滤器：**只自主做纯只读或提高安全性的交付；凡放开约束、放宽护栏、扩大本系统可触碰仓单面的一律留您签字**。本轮据此把队列分成两堆：
+
+| 队列项 | 本轮处置 | 依据 |
+|---|---|---|
+| **#60** 参数优化循环阻塞 | **已修复并提交 `1efc8d7`** | 纯增安全性；`parameter_optimization.enabled` 保持 **false**，交付即休眠 |
+| **#69** 停摆归因 | **结案**（拿到直接栈证据） | 只读取证 |
+| **#70** position_ws 缺口恒增 | **缺陷(b) 已修复并提交 `0225d3d`**；缺陷(a) 留签字 | (b) 恢复被摧毁的信号＝增安全；(a) 改标定＝降低监控灵敏度＝放宽护栏 |
+| **#140**（本轮新登记）同步 REST 仍在循环上 | **首位阻塞点已修复**（同 `0225d3d`）；其余 9 处出方案 | 首位点是纯 offload、不动任何 fail-closed 分支；其余需改同步 `def` 签名波及调用方 |
+| #116 D4 / #86 / #62 / #59 / #51 / #54 / #58 / #71 / #72 | **推进到决策就绪**（方案＋改点＋实测），一行生产代码未改 | 全部涉及口径变更或放宽护栏 |
+
+**本轮零动单、零 `trading.db` 写入、零 `data/*.json` 写入、未申请重启、未重启。**
+
+### 40.2 #60：参数优化四阶段移出事件循环（提交 `1efc8d7`，休眠交付）
+
+**缺陷**：GA/BO/WF/MC 四个阶段的适应度评估（千次回测）直接在事件循环上跑。上一轮实测该路径可造成约 **7 分钟**停摆——停摆期间下单、巡检、闸门协程全部冻结，属实盘资金安全的系统性风险。
+
+**取证中还发现第二个缺陷**：GA 阶段的 `asyncio.gather` 是**假并行**——被 gather 的适应度函数是同步 CPU 密集函数，gather 只是把它们串在同一个循环线程上依次跑，既没并行也没让出循环。
+
+**修法**（4 文件，+243/−29）：
+- 新增 `analysis/parameter_optimization/_offload.py`（15 行）；
+- **删除** GA 的假并行 gather 分支与随之死掉的 `_max_workers`；
+- GA/BO 注入 `offload_fitness`，复用它们**既有**的 `__await__` 解包逻辑；
+- WF/MC 改为 `asyncio.to_thread(asyncio.run, coro)`。
+
+**同夹具前后实测（max_lag）**：
+
+| 阶段 | 改前 | 改后 | 改善 |
+|---|---|---|---|
+| GA | 859.44 ms | **61.80 ms** | **13.9×** |
+| BO | 286.82 ms | **30.34 ms** | **9.5×** |
+| WF | 385.44 ms | **32.88 ms** | **11.7×** |
+| MC | 2743.85 ms | **48.92 ms** | **56.1×** |
+
+**变异反证 6/6 全被抓**。其中 **M6** 钉的是我自己写出来的一个真 bug：首版用 `partial(asyncio.to_thread, async_fn)`，而 GA/BO 只解一层 `__await__` ⇒ `float(coroutine)` 抛 `TypeError` ⇒ 适应度变 `−inf`（**静默把优化结果全废掉**）。改为协程函数直通后由 M6 守住。
+
+**门禁与回归**：复杂度 PASS、架构 PASS、动单审计 PASS；全量回归 **6033 passed / 428.99s**。
+
+**诚实边界**：`parameter_optimization.enabled` 仍为 **false** ⇒ **本交付在线上是休眠的**。重新启用会把优化后的参数部署到实盘策略，属交易决策路径变更，**须您签字**，本轮不自行打开。
+
+### 40.3 #69 结案：真实机制拿到了**因果**证据，不是相关性
+
+第十八轮我把 #69 降级为「部分证伪、待重查」，并明确拒绝给一个看起来合理的成因。本轮找到了正确的证据源。
+
+**关键发现**：`kernel/loop_lag_monitor.py:77-79` **早就内置了 `dump_stacks()`**——停摆发生时抓全部 Python 线程栈（限频 30s，`lag>=10s` 强制留栈）。也就是说，**因果证据一直在日志里，我前几轮却在用间接法猜**。今日 165 次停摆中 **145 次带栈**。
+
+**MainThread 最内层帧分布**：
+
+| 阻塞点 | 次数 |
+|---|---|
+| `okx_client.py:1184 _make_request` | **63** |
+| `ssl.py:1104 read` | **48** |
+| `psutil.cpu_percent` | 13 |
+| `json.dump` | 3 |
+
+网络 I/O 合计 **117/145 ≈ 81%**。
+
+**63 次 `_make_request` 的应用层入口链**（最外 4 帧聚合）：
+
+- **37 次（59%）**：`main.py:385` → `_reconciliation.py:58` → `_execution_quality_loop.py:327` → `_reconciliation.py:159` → **`_ghost_cleanup.py:52`** → `_capital_checks.py:26 _get_positions_checked`（裸同步调用）
+- **11 次**：`signal_processor.py:336` → `_process_signal` → **`core/risk_gate.py:2010 get_active_position_count`**（`def` 在 :1992，**同步函数，且在下单信号路径上**）
+- **6 次**：`_trend_base.py:538` → `ema_trend_strategy.py:102` → `_trend_base.py:229` → **`_trend_base.py:184 _get_effective_capital`** → `get_account_info`
+- **4 次**：AGI `_perception.py:187` → `contribution_analyzer.py:233` → **:879** → `get_positions`
+- 2 次 `pnl_reconciler.py:267`；2 次 `_order_tracking.py:816`；1 次 `spot_grid_strategy.py:1003`
+- 另 **13 次**：`risk/contract_risk_analyzer.py:344` 的 **`psutil.cpu_percent(interval=0.5)`**——设计上就阻塞 0.5s
+- 另 3 次 `json.dump`，其中 2 次调用方是 `_learning_state.py:822 _save_decision_lineage`（即 **#139**）
+
+**结论**：#56/#64 只 offload 了**部分**路径，同步 REST 仍广泛留在事件循环上。这就是 #69「真实机制未定位」的答案。据此新登记 **#140** 跟踪剩余点。
+
+#### 40.3.1 三种无效归因法——本轮全部自我更正（方法论须留痕）
+
+| 方法 | 为什么无效 | 实测反证 |
+|---|---|---|
+| ① 停摆前**相邻日志行** | 那是循环恢复后的**积压冲刷**，同毫秒爆发，不是成因 | 停摆前一行与停摆无稳定对应 |
+| ② **原始前驱计数** | 被**日志基率**污染 | `_detect_gaps` 占停摆前驱 15.2%，但它占全天 170698 行日志的 9.6% ⇒ **lift 仅 1.58** |
+| ③ 「该行到**下一行**时间差」 | 量的是**日志密度**，不是阻塞 | `_detect_gaps` 每 3s 一条 ⇒ 产生 **1400 个 ≥2s 的差**，而真实停摆只有 **165 次** |
+
+**更正我自己的过度否定**：我曾据原始计数宣布「前驱法无判别力」，这是错的。按基率归一的 **lift 有判别力**——AGI `_perceive` **31.08×**、`funding_enhancer` **16.72×**、scalping `_generate_signal` **11.47×**，而伪影类只有 1.06–1.58。但 lift 仍只到**相关性**；因果只能靠 `dump_stacks()`。
+
+**另一处自我更正**：我一度把停摆数报成 **306**，因为 grep 同时匹配了栈里的 `loop_lag_monitor.py:79 in _report_stall` 帧行。收紧到 `WARNING.*loop_lag_monitor:_report_stall:80` 后为 **164/165**。累计计数器 `stalls=190` 是**进程生命周期**值，不是当日值。
+
+### 40.4 #140 首位阻塞点修复（提交 `0225d3d`）
+
+**改点**：`execution/order_executor/_ghost_cleanup.py:52`
+
+```python
+retry_positions = await asyncio.to_thread(self._get_positions_checked)
+```
+
+**为什么这一处可以自主改**：`_cleanup_ghost_positions` 本身是 `async`（:24），`import asyncio` 在 :8，**同函数** :29 已用 `await asyncio.to_thread(self.okx_client.get_orders)`、:94 已用 `await asyncio.to_thread(fetch_spot_holdings, ...)`，仓内另有 **8 处** `to_thread(self._get_positions_checked)` 先例。⇒ 这是把漏掉的一处补齐到既有口径，**不引入新模式**。
+
+**全部 fail-closed 分支一字未动**：:53-58 重试返回 None ⇒ 本轮不判 ghost；:59-66 首次非空但重试为空 ⇒ 判瞬时异常、不判 ghost；:67-90 解析失败 ⇒ 整批放弃、逐条过滤；:98 回填；:99-100 异常 ⇒ `logger.debug`。
+
+**改前必红用线程身份断言，不用计时阈值**（#60 的教训：首版红只有 1.14× 余量，太脆）：
+
+```
+AssertionError: ghost_close 二次确认 REST 跑在事件循环线程上（ident=39492）
+```
+
+3 个新单测：①查询线程 ≠ 循环线程；②重试失败仍 defer；③重试恢复仍跳过 ghost_close。与 #70 合跑 **12 passed / 4.04s**。
+
+**剩余 9 处出方案不自主改**（都要把同步 `def` 改成 async 或加 offload 包装，会波及调用方签名）：`risk_gate.get_active_position_count`（**下单路径**，11 次）、`_trend_base._get_effective_capital`（6 次）、`contribution_analyzer:879`（4 次）、`pnl_reconciler:267`、`_order_tracking:816`、`_post_order_ops:157`、`_position_eviction:64/150/178`、`spot_grid:1003`、`contract_risk_analyzer:344` 的 `cpu_percent(interval=0.5)`（改 `interval=None` 会**变更 CPU 指标口径**，属另一类决策）。
+
+### 40.5 #70：一个条目里其实是**两个**缺陷，只有一个能自主修
+
+**今日实测**（`logs/trading_2026-11-18.log`）：`position_ws` 缺口 **16208** 条 vs `position_rest` **373** 条。
+
+| 时长分桶 | 条数 | 占比 |
+|---|---|---|
+| <3s | 4309 | 26.6% |
+| 3–10s | 6061 | 37.4% |
+| 10–60s | 88 | 0.5% |
+| 1–10min | 609 | 3.8% |
+| 10–60min | 2401 | 14.8% |
+| ≥1h | 2740 | 16.9% |
+
+中位 **4.3s**、最大 **10461s ≈ 2.9h**；**<60s 合计 64.5%**。
+
+**缺陷(a)——标定错误，须您签字**：注册处 `expected_interval=1.0`，注释写「WS 预期每秒推送」。**实测证伪**：有 4 个持仓时 `position_ws` 的 age 仍达 81.7s，近期缺口只有 2.4–6.6s ⇒ OKX 持仓推送本就是**数秒一次的事件驱动**，不是 1s。所以 64.5% 的小缺口是**标定错**造成的恒常噪声。改标定＝**降低监控灵敏度＝放宽护栏**，本轮**不自行改**。
+
+**缺陷(b)——空仓静默被当缺口，已修**：空仓时 OKX 本就不推 ⇒ `last_sync` 永久冻结 ⇒ 缺口无限增长，且 `position_ws` **没有 recovery_callback**，`attempt_recovery` 恒 False ⇒ `recovered` 永不置真。更要紧的是 `_gaps` 上限 **50**：空仓洪水把 `position_rest` 的**真实缺口挤出榜单**——**这是信号被摧毁，不只是噪声**。
+
+#### 40.5.1 修法：通道感知 + fail-closed 的可选协议
+
+引擎侧 `kernel/enterprise_sync.py:_detect_gaps`（11 行→11 行，净 0）：
+
+```python
+handler = info.get("handler")
+if getattr(handler, "is_sync_idle", None) and handler.is_sync_idle(name):
+    continue
+```
+
+`core/position_manager.py` 新增谓词（3 行）：
+
+```python
+def is_sync_idle(self, channel: str) -> bool:
+    return channel == "position_ws" and not self._positions and self._sync_fail_streak == 0 and not self._data_stale
+```
+
+**两条安全边界，缺一不可**：
+
+1. **只对事件驱动通道生效**。`position_rest` 与 `position_ws` 注册的是**同一个 PositionManager 实例**。通道盲的谓词会连**轮询通道**一起抑制——而它空仓也照常拉取，**停拉就是真故障**，且它带 `recovery_callback`，抑制它等于**关掉自愈**。
+2. **fail-closed**。必须「本地空仓 **且** 最近 REST 同步成功 **且** 快照未标脏」才承认静默正常。这里有个我差点踩的坑：`_data_stale` **不是新鲜度标志**，它只在**解析失败**时置 True（:531）；真正的新鲜度信号是 `_sync_fail_streak`（`_record_sync_success:450-455` 会清零它）。
+
+未实现该协议的 handler **保持原行为**，不削弱任何既有通道。
+
+#### 40.5.2 我自己写出过一个削弱护栏的版本，自查发现并修正
+
+**第一版谓词是通道盲的 `is_sync_idle()`**。测试全绿、变异反证也过——**但它会抑制 `position_rest`**。这不是测试能发现的，是我推理「两个通道共用同一个 handler」时发现的。属**削弱护栏**，必须修正。
+
+处置：①协议改为 `is_sync_idle(channel)`；②补 `test_polling_channel_never_suppressed_even_when_flat`；③补变异体 **M5（谓词忽略通道名）**，实测**被抓 1/9**。
+
+**另有一个假通过的测试被我修正**：驱逐测试第一版里 `position_rest` 的 `last_sync` 从不刷新 ⇒ 它自己每周期也重新产生缺口、与洪水交替占位 ⇒ **测不出驱逐**。加 `_fresh(eng,"position_rest")` 后才拿到硬证明（20 条活跃缺口全是 `position_ws`）。
+
+**覆盖中间版本的那次回归（6041 passed）证据作废**，未用于背书提交。修正后重跑。
+
+#### 40.5.3 证据
+
+- **9 个新单测全绿**；
+- **变异反证 5/5 全被抓**：M1 撤引擎侧短路 **4/9**、M2 忽略 REST streak **2/9**、M3 忽略解析脏标记 **1/9**、M4 谓词恒 True **3/9**、M5 忽略通道名 **1/9**；基线 **0/9**、还原后 **0/9**（证明内存补丁完全复原）；
+- 变异探针**全程只在内存里改**，不写生产文件 ⇒ 看门狗若重启也不会加载到变异代码；自行降到 BelowNormal；直接 import 测试模块、不起 pytest 会话 ⇒ 不与 state-guard 交互。
+
+### 40.6 收口门禁与全量回归（真实退出码，#137 口径）
+
+| 门禁 | 结果 | 退出码 |
+|---|---|---|
+| 复杂度冻结 | **PASS** 文件=439 LOC=**227478**（基线 227491） | **0** |
+| 架构指标 | **PASS** 包=19 **环=0**（基线 0） | **0** |
+| 动单审计 | **PASS** 有结论 **62** / 待处置 **0** | **0** |
+| AST + 导入 + 签名 | 三文件 AST OK；`is_sync_idle(self, channel: str) -> bool`；ghost 重试已 offload | — |
+
+**行数冻结复核（三个改点全部净 0）**：`enterprise_sync.py` **1044/1044**、`position_manager.py` **1680/1680**、`_ghost_cleanup.py` **100/100**。生产 diff 合计 **15 增 15 删**。腾挪手法＝把此前人为拆行的 `detect_gap(...)` 调用与 `logger.debug(...)` 合并、把 9 行注册块压成 5 行。**未执行 `--update`**。
+
+**全量回归（BelowNormal）**：**6045 passed / 0 failed / 46 warnings / 458.15s（7:38）**。用例数对平：6033（#60 后）＋9（#70）＋3（#140）＝**6045**；两个新测试文件均确认在收集内。
+
+**通过判定只由 pytest 汇总行背书**——`run_regression_lowprio.ps1:32` 的 `$pi.ExitCode` 为空、`:34 exit $pi.ExitCode` 恒退 0（**#137**），本轮 wrap 退出码 0 **不作为证据**。
+
+**提交 `0225d3d`**：3 个生产文件＋2 个新测试文件。**刻意排除**：`dashboard/engine.py`(+29)、`static/dashboard_v2.html`(+46)（您的待决项，我不替您认领未审 diff）、全部 `scripts/ops/_diag*`/`_probe*`/`_r19*` 草稿。
+
+### 40.7 回归窗口实测：**零停摆 ≠ 零影响**（诚实记录负面）
+
+窗口 **19:40:07–19:47:45**（458.15s，BelowNormal；由输出文件 mtime 与耗时互证）。
+
+**好的一面**：窗口内事件循环停摆 **0 次**（末次停摆 19:38:31 在窗口前）；心跳 age **0.9s**、pid **32984** 未变、**零重启**。
+
+**必须同时报的一面**：
+
+| 时刻 | 事件 |
+|---|---|
+| 19:40:10 / 19:40:54 / 19:42:08 / 19:42:22 / 19:43:26 / 19:44:19 | **巡检拉取超时 10.0s，每次都 `trading gate CLOSED: patrol_api_failed`**（窗口内 **6 次**） |
+| 19:41:24 / 19:42:54 / 19:43:24 / 19:45:02 / 19:47:11 | `SYSTEM_HIGH_CPU` 85.2→87.5→86.2→**100.0**→**100.0**→88.9% |
+| 19:46:08 | `core.position_manager:_sync_positions:597 Failed to sync positions: TimeoutError` |
+| 19:48:00（窗口结束后 15s） | 又一次巡检超时关闸 |
+
+⇒ **BelowNormal 回归仍造成 API/IO 争用与反复关闸**。这与第十八轮「窗口内 0 起停摆是功效不足的弱证据」的自我更正一致，也与下面 40.8 的 **#141** 直接相关：**回归与实盘现在是同优先级**。今后不得再用「零停摆」宣称「零影响」。
+
+### 40.8 【单独告警 ×3，按章程不压进日报正文】
+
+#### 告警一（P1，新登记 #141）：整条实盘链运行在 **BELOW_NORMAL**，#52 缓解措施的前提被证伪
+
+`psutil` 实测优先级常量：IDLE=64、**BELOW_NORMAL=16384**、NORMAL=32、ABOVE_NORMAL=32768、HIGH=128、REALTIME=256。
+
+```
+32984  C:\Program Files\Python312\python.exe main.py      prio=16384  uptime 25.25h
+ └ 44140  .venv\Scripts\python.exe main.py                prio=16384
+    └ 7560  C:\Program Files\Python312\pythonw.exe watchdog.py   prio=16384  uptime 34.02h
+       └ 41504  .venv\Scripts\pythonw.exe watchdog.py     prio=16384  启动 2026-11-17T09:39:10（父 41232 已消失）
+```
+
+`watchdog.py` / `start.py` / `main.py` **没有任何设置优先级的代码** ⇒ 属**继承**，源头不可证（我不猜是谁设的）。
+
+**后果**：`run_regression_lowprio.ps1:6-8` 写的前提「**交易进程始终能拿到它要的 CPU**」**不成立**——BelowNormal 的回归现在与实盘**平级竞争**（40.7 的 6 次关闸就是活体证据）；而且**我自己默认 Normal(32) 的诊断命令优先级高于实盘交易进程**。
+
+**建议**：把实盘链提到 **Normal**。这属安全性提升，但**是实盘环境变更** ⇒ **先告警＋请示，不自行改活进程**。
+
+**诚实边界**：夜间停摆（00–06 时各 5/6/7/12/9/5/5）依旧存在 ⇒ **此项不解释停摆基线**，只解释「为什么降优先级的回归仍能影响实盘」。今日停摆 **168 次**、中位 **2.27s**、最大 **3.27s**、合计 **390.9s**。
+
+#### 告警二（P1，#129 升级）：过期白名单正在让风控对**本系统今天自开的 XRP 仓**失明
+
+`data/manual_override_positions.json:106` 有一条 **2026-09-19T17:17:36** 登记的 `XRP-USDT-SWAP:long`，qty **0.63**，note「框架外持仓，自动平仓已关闭，登记待人工确认」——**已过期两个月**。
+
+而引擎**今天 19:13:50** 用自己的 clOrdId **`okxqttrenXRPSWA1795000444568tren`**（`exchange_order_id 4110352733126242305`，strategy=trend，status=filled）开了 XRP 多仓，19:14:23.078 落 `trade_records`（quantity 15.0、filled_price 0.99、margin 2.9718）。
+
+**时间戳直证**：
+
+```
+19:14:25.394 CRITICAL 孤儿持仓止损/止盈循环 已跳过 XRP-USDT-SWAP   ← 落库后 2 秒
+19:19:36 / 19:24:42 / 19:29:48 / 19:34:57 / 19:40:11  黑名单强制平仓 已跳过 XRP-USDT-SWAP（每 ~5min）
+```
+
+**今日跳过计数**：ETH 黑名单强平 **119** 次＋条件单心跳补挂止损/止盈 **49** 次；XRP 黑名单强平 **7** 次＋孤儿止损/止盈 **1** 次。
+
+**机制（读 `kernel/manual_override_scope.py` 全文确认）**：`is_protected_symbol` 粒度是 **symbol**、**无时效**、**无 qty 校验**（:56-70），`_protected` 由 scheduler 每轮全量写入 ⇒ 只要该 symbol 在表内，**所有自动风险处置一律绕行，不分归属**。
+
+**诚实限定（不是裸仓）**：:74 注释明确「**策略自身的开平仓不在表内**」⇒ grid/trend 仍能平自己的仓。缺口专指**自动风险兜底路径**：孤儿 SL/TP、黑名单强平、回撤减仓、账户杠杆减仓、条件单心跳补挂。初始 SL/TP 若已挂则仍在，缺的是**掉了之后的补挂**与**账户级强平兜底**。
+
+⇒ 这是 #129 的**第二例实盘后果**（第一例是 ETH）。修法属「**放宽护栏/扩大可触碰仓位面**」，按过滤器**必须您签字**，本轮一行未改。
+
+**附带发现（#138 家族）**：该 XRP 成交单在 `orders.db` 里 `filled_quantity=0.0` 而 `status=filled`，`quantity=39.099` 与 `trade_records` 的 **15.0** 不一致 ⇒ 数量口径分歧再加一例，已记入 #129 明细。
+
+#### 告警三（P1，新登记 #143）：规则引擎风控门**整日零拒绝**——`margin_after` 从未被注入
+
+今日 `Rule risk_min_margin skipped (field missing, fail-open)` **385 次**，而 `rule_risk_*` 实际拒绝 **0 次**。
+
+**机制（读全链，非推断）**：
+- `decision/rule_based_engine.py:1076-1083` 定义 `risk_min_margin`，条件 `margin_after < 50`，action=REJECT，priority=190；
+- **`margin_after` 在全仓生产代码中只出现在规则定义与注释里**（`rule_based_engine.py:989/1078`、`signal_processor.py:559`），**从未被任何地方注入**；
+- `rule_engine.evaluate()` 不做内部 enrichment；`_run_rule_gate`（`signal_processor.py:565-577`）只 setdefault `confidence/leverage/direction/quantity`，另注入 `current_position_count`；
+- 规则引擎对缺失字段按 **None→0** 处理 ⇒ `0 < 50` **恒真** ⇒ 每笔信号都匹配；:588 的二次校验发现 `margin_after is None` 遂丢弃。
+
+**关键判断：那个 fail-open 守卫本身是正确的，不得当缺陷移除**。它的 docstring（:556-560）写得很清楚：否则会把**所有信号**拒掉。
+
+**更隐蔽的一类**：None→0 使条件为**假**的规则（如 `risk_daily_loss_limit` 的 `daily_loss_pct > 0.15`）**根本不匹配** ⇒ **连 DEBUG 日志都没有**，静默失效、完全不可观测。
+
+**诚实限定**：`exposure` 另有真实替代路径（`signal_processor.py:1077 PortfolioRebalancer.check_exposure_limit`），不算全裸；缺的是 `margin_after`/`daily_loss_pct`/`consecutive_losses`/`volatility_pct`/`allocation_used_pct`。
+
+**修法候选（须签字）**：**A** 注入真实 `margin_after`（账户可用保证金 − 本单预计占用）使规则生效——属收紧，但本账户规模小（单笔 margin 2.97–9.09U、账户 used≈17.71U），`margin_after<50` 很可能长期为真 ⇒ **会大面积拒单**，必须先只读试算命中率；**B** 先只做可观测性：把「字段缺失导致规则失效」按 `rule_id` 聚合成周期告警（含缺失字段名），**不改任何拒绝语义** ⇒ 安全性中立、可自主；**C** 删除从未生效的规则（不推荐＝承认放弃该风控维度）。**建议先 B 后 A**，A 的阈值须与 #134/#116 的保证金口径一并定。
+
+### 40.9 #142（新登记）：364 笔/日拒单**无法归因**，#59 的原归因不适用今日样本
+
+今日 `orders.db`：**filled 16 / rejected 364 / INIT 0**（`0693a2f`「被拒即落 REJECTED、不再关闸」保持有效，**零残留**）。
+
+拒单分布：scalping+XRP **150**、scalping+SUI-USDT-SWAP **138**、spot_grid+SUI-USDT **64**、trend+SUI-SWAP 4、grid+ETH 4、trend+XRP 3、trend+ARB 1。
+
+**但日志「Duplicate open position blocked」今日只有 6 次** ⇒ **364 笔的主因不是重复持仓闸门**，#59 在 11-14 的原归因（10 次重复发单）**不能直接套到今日这批**。
+
+**归因受阻的根因**：`orders.db` 的 `raw_json` 只存 `order_data`（symbol/direction/price/quantity/leverage/strategy_name），**不存拒因**；`_reject_order_async`（`_dependency_setup.py:157-176`）本身也不打拒因日志 ⇒ 拒因只散落在各调用方的 logger 行里，**无法按单聚合**。
+
+**建议（决策就绪，可观测性增强、不改闸门语义）**：给 `orders.db` 增 `reject_reason` 列并在 `_persist_order_rejected` 落盘时写入调用方已有的 reason 字符串。改 live DB schema ⇒ 先出方案＋改前必红测试，随下次必要重启上线。
+
+#### 40.9.1 一次自我更正：我差点报一个假的归属告警
+
+我看到 scalping 日志里 clOrdId 形如 **`scalXR***alpi`**（不带 `okxqt` 前缀），一度准备按「归属判据缺口」告警。**核实后撤回**：那是 scalping 的**本地 pending-entry 标识**（今日 398 笔 XRP short 信号、**603 笔过期丢弃**），**从未提交交易所**。今日落 `orders.db` 且带 clOrdId 的 **80 笔全部 `okxqt` 前缀**（spot_grid 64 rejected、trend 7 filled、ema_trend 5 filled、grid 4 filled），另 300 笔 rejected 的 clOrdId 为 None（**提交前被拒，无交易所 id**）⇒ **归属判据无缺口**。
+
+### 40.10 队列其余项：决策就绪方案（一行生产代码未改）
+
+**#116 D4**（改点 `risk/margin_attribution.py:59`）：现状是外部保证金来自**本地 P7-4 造的 sync 占位行**（`elif placeholder and abs(quantity)>0: framework_external_margin += margin`）。D4 提议改为**从交易所侧持仓减在管仓**直接算外部桶，P7-4 不再为手动仓造行。**与 #134 挂同一个签字**：第十七轮已定量拆开——delta ＝现货名义 **9.0864**（大头）＋#136 数量高报约 **0.36**（小头）；只修 #134 会留 0.36 残差但落在 5.0 容差内 ⇒ 两者**不互为前提**。今日残余 delta 已在容差内（0.36→2.3568）。
+
+**#86**（本轮把机制钉死）：`set_position_strategy`（`core/position_manager.py:1353`）**零生产调用点**（全仓 grep 只有定义）；:541/:676 只做 `snapshot.strategy_name = old.strategy_name`（**继承旧值**）⇒ 空则永远空。消费端 `would_create_cross_strategy_duplicate` 在 **:1510-1511** 对空 `strategy_name` 直接 `continue` ⇒ **引擎自建仓永远不计入共持上限，R16 守卫结构性失效**。修法＝成交落账时写入策略归属（属收紧），但会改变实盘风控/对账数字 ⇒ **须签字**；改前必红测试＝构造两个不同策略同 symbol 同方向持仓，断言现状 `allowed=True`、归属写入后按 `_max_co_hold_strategies` 拒绝。
+
+**#62**（本轮**修正了原提案的范围**）：原提「巡检超时 10→15s」。实测 `execution.exchange_api_timeout` 是**共享配置**，被 **7 个模块 44 处**读取，含 **`risk/global_risk.py:85`（账户级风控强平路径）**与 `order_executor/_executor.py:189`；且 `config.yaml` **没有这个键** ⇒ 全部走默认 10.0。**直接改它会把风控失败判定一并放慢 50%，范围远超巡检本身**。**替代方案**：新增 `execution.patrol_api_timeout`（默认回落到 `exchange_api_timeout`），**只**用在 `order_persistence.py:1042` 那一处 ⇒ 巡检 15s、风控/执行器仍 10s。仍属放宽护栏（关闸晚 5s）⇒ **须签字**。另一替代＝连续 N 次失败才关闸（去抖），不缩短单次预算。
+
+**#59**：非网格路径**已有**闸门（`_executor.py:2084`），网格在 **:2083** 被 `if "grid" not in strategy_name.lower()` 子串匹配豁免。今日 Duplicate blocked 仅 6 次而拒单 364 笔 ⇒ **先做 #142 的拒因落盘再定改点**，否则是在没有归因的情况下改信号层。网格豁免取消属放宽/收紧需辨（网格分层加仓是设计意图）⇒ **须签字**。
+
+**#51 / #54 / #58 / #71 / #72**：维持 parked，本轮未推进代码。#51 熔断冷却分级、#54 学参键名按首个下划线切分（多词策略名永远应用不上）、#58 费用口径、#71/#111 框架外持仓口径、#72 恢复清单——全部需要您先定口径。
+
+**#132**：等您在 A（严格计分，推荐）/ B（不计入分母）/ C（分层观测，纯可观测性可先做）/ D（按 strength 缩放阈值，**真正影响交易决策**）中选。改前必红已在 `scripts/ops/_r132_red_test.py`（7红1绿，刻意不进 `tests/`、不提交）。
+
+**#139**：lineage append-only JSONL 根治（实测单条 **0.60–0.63ms** vs 整份重写 400 条 **235.98–283.24ms**，便宜约 **375×**），但变更产物格式需迁移 `_load_decision_lineage` 与 `agi_judgment_scoreboard.py:95` 两个消费方＋live 文件一次性迁移 ⇒ 爆炸半径大，**等口径决策，不自主实施**。本轮另拿到 2 次停摆的栈证据指向 `_save_decision_lineage:822 json.dump`。
+
+### 40.11 实盘状态与账本（全程只读核验）
+
+- **pid 32984**（父 44140），自 **11-17 18:33:02** 连续运行，收口 uptime **25.25h**；心跳 `last_update=19:48:31`、**age 0.9s**、pid 匹配；**零重启**（跨越 #60 与 #70/#140 两次全量回归）。
+- 今日停摆 **168 次**，中位 **2.27s**、最大 **3.27s**、合计 **390.9s**（阈值 2.0s）。
+- `trade_records` 今日：**closed 6 / open 5**；6 笔平仓**全部 `recovered_close`**，已实现 pnl **−0.388345 U**。
+- 当前 open 5 行：SUI-USDT 现货 long 12.62（spot_grid，margin 9.0864）、**ETH-USDT-SWAP short 0.009 × 4**（grid，14:16/15:32/17:08/17:24，margin 5.43 各）、**XRP-USDT-SWAP long 15.0**（trend，19:14:23，margin 2.9718）。
+- **#136 仍在活体上**：4 笔 ETH 本地 quantity 全 **0.009**，而交易所口径为 **0.008**（高报 12.5%）⇒ 本轮未改，风险（平仓拒单/净模式超平翻向）持续存在。
+- **#119 第 3 天**：连续过闸 **0/3**，判定窗口 **11-22…11-24**，负费率期间**不接套保执行侧**。
+- state-guard 在本轮回归期间仍报既有告警：2 份未收口会话镜像（`journal_pid11824_t1794928675455.json`、`journal_pid42572_t1794966588441.json`）与 `monitor_status.json`/`enterprise_sync_state.json`/`startup_status.json` 的 `polluted_not_restored` ⇒ **已知 #123 告警疲劳族**，是守护「宁可留脏也不倒退实盘状态」的设计行为，**非本轮改动造成**，守护未回写任何 `data/` 文件。
+
+### 40.12 待您定（本轮新增 3 条＋沿用）
+
+**本轮新增**：
+1. **#141** 是否把实盘链优先级从 BELOW_NORMAL 提到 **Normal**（建议提；属实盘环境变更，**我不自行改活进程**）。
+2. **#129 升级**：XRP 那条过期登记现压在本系统今天自开的 trend 多仓上（ETH 那条同理）。A 加持仓身份＋时效 / B 要求 qty 同量级 / C 只清死条目（**不能单独选 C**）。**建议 A**，且**先做只读告警不自动删**。
+3. **#143** 规则风控门失效：建议**先 B（只读聚合告警，可自主）后 A（注入 margin_after，须先试算命中率）**。
+
+**沿用未决**：#116 D4＋#134 现货保证金口径（同一签字）、#136/#138 数量与 PnL 口径（建议同批修，优先级高于 #134）、#62（**本轮修正为巡检局部超时**）、#86、#59、#121 键保留 posSide、#120 守卫启用、#130 归档口径、#132 A/B/C/D、#139 口径、#51/#54/#58/#71/#72/#115、是否禁 `OKXQT_ExternalWatchdog`（**建议不禁**）、未提交的看板 diff、#135 遗留（conftest 是否也应快照比对 `data/*.db` 的 `sqlite_master`）。
+
+**待激活批次（随下次必要重启，本轮未申请重启）**：#55 / #101 / #117 / #133 / #60（休眠）/ **#70 / #140**。

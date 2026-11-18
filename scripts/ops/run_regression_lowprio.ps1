@@ -3,9 +3,17 @@
 
   背景（实盘 2026-11-14 12:27:17）：全量 pytest 约 250~340s 的满负荷 CPU 争用把
   交易事件循环饿住，心跳 12:26:43 过期，看门狗判定进程失能并**非计划重启**了实盘
-  系统。回归必须跑，但不能拿实盘换，所以把回归进程降到 BelowNormal：交易进程
-  始终能拿到它要的 CPU。12:42 实测：BelowNormal 跑完 5527 个用例耗时 340.77s
-  （正常优先级 249s），期间 ops_watchdog 心跳 age 0.5~0.8s，零重启。
+  系统。回归必须跑，但不能拿实盘换，所以把回归进程降到 BelowNormal。
+  12:42 实测：BelowNormal 跑完 5527 个用例耗时 340.77s（正常优先级 249s），
+  期间 ops_watchdog 心跳 age 0.5~0.8s，零重启。
+
+  【2026-11-18 第十九轮更正：原注释「交易进程始终能拿到它要的 CPU」已被证伪】
+  psutil 实测整条实盘链（main 32984 ← 44140 ← watchdog 7560 ← 41504）优先级
+  全为 BELOW_NORMAL(16384)，且 watchdog/start/main 无任何设置优先级的代码 ⇒ 属
+  继承。因此 BelowNormal 的回归与实盘**平级竞争**，不是「让路」。19:40:07–19:47:45
+  那次回归窗口内停摆 0 起，但巡检拉取超时 6 次、每次 trading gate CLOSED
+  (patrol_api_failed)，CPU 峰值 100%，另 1 次 position sync TimeoutError。
+  ⇒ 不得用「零停摆」宣称「零影响」。登记 #141，是否把实盘链提到 Normal 待用户定。
 
   用法（仓库根目录）：
       powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ops\run_regression_lowprio.ps1

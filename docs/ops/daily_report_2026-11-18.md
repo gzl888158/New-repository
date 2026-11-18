@@ -1316,3 +1316,34 @@ boot 后 22:46:39 首次打出 **`kernel.manual_override_visibility:report_findi
 ### 42.6 待激活批次清空
 
 #55 / #101 / #117 / #133 / #60（休眠）/ #70 / #140 / #62 / #86 —— **全部已激活**。重启后 22:46 起 ERROR/CRITICAL 仅 3 条，全属已知族（#117/#121 可见性审计、#129 黑名单跳过 ETH、#63 空消息位置同步超时），无新异常。
+
+---
+
+## 43. 第二十二轮：数量口径 #136/#138 ＋ #143 命中率 ＋ #134/#116 协调设计（23:00–23:55）
+
+### 43.1 #54 学参键名（收尾，提交 `5e7e748`）
+
+`_decision_loops.py:300` 的 `partition("_")` 首下划线切分 → 新增纯函数 `split_learned_param_key` 按已知策略名最长前缀反查，多词策略学参不再失效。改前必红 5 例→绿；全量回归第三次干净 **6067 passed / 0 failed**（第二次的 EEE 是并发 pytest 瞬态，单测复跑绿证明非代码问题）。
+
+### 43.2 #136 数量口径修复（提交 `77d5f06`，改前必红→绿）
+
+根因：`_run_post_trade:1239` 把 `ctx["quantity"]`（纠正前）传给落盘链，而 `_resolve_fill_info` 已把 `order_data["quantity"]` 从张数纠正为币数。修法＝`float(order_data.get("quantity") or quantity)`（净 0 行）。改前必红 2 例（纠正后 0.008 未传下去）→绿。**超平翻向风险解除**（本地 quantity 不再高报 12.5%）。
+
+### 43.3 #138 结论（并入 #136，不单独修）
+
+取证：`build_updates`（`kernel/pnl_bill_matching.py:136-168`）只回填 pnl/filled_price/fees/slippage_cost/margin/exit_reason，**不写 quantity**。故 #138 的「quantity 0.009→0.001」改写是 #136 高报的**症状**（0.001=0.009−0.008），随 #136 关闭。剩余 pnl「30×」＝`pnl=total_pnl+total_fee` 的毛/净口径，并入 #58 费用口径协调重测。
+
+### 43.4 #143 命中率试算（只读，纠正第十九轮误判）
+
+账户 available≈**118**、单笔 margin 3–7、历史最大 6.84。`margin_after=118−7≈111 > 50` ⇒ 规则 `margin_after<50` **命中率≈0%**，注入真实 `margin_after` **不会大面积拒单**。**更正**：第十九轮「会大面积拒单」是我把 None→0 的情形（0<50 恒真）当成了真实值的情形——那个已被 fail-open 守卫挡住。注入后规则变成「可用保证金跌破 50 才拒」的正确地板，**A 方案安全可做**（随下次必要重启）。
+
+### 43.5 #134/#116 协调设计（出设计，未实施）
+
+四项一起改、改前必红后实施：
+
+1. **#134 现货排除**（`risk/margin_attribution.py`）：现货记录（`is_spot_symbol`）不进 `strategy_usage`（现货名义是权益不是保证金，SUI 9.0864 正是 delta +9.43 的大头）。
+2. **#116 D4 外部残差**：`framework_external_margin = max(0, used_margin − strategy_used_margin)`，移除 placeholder 行对外部的贡献（:58-59 分支删除）。
+3. **利用率现货计入**（`risk/_adaptive_capital_utilization.py`）：`idle_cash = equity − used − spot_deployment`，否则解除 fail-closed 后闲置加仓把已部署现货当空仓。
+4. **#120 在管集合**：D4 残差口径使对账正确性不再依赖 P7-4 sync 行，#120 守卫缺失只影响 orphan 保护、紧急性下降。
+
+**诚实边界**：D4 残差使 `delta≡0`（对账恒通过），会隐藏小幅度 drift（如 #136 的 0.36）；但保留「strategy_used > used」的毛超额检测。正确 D4 需交易所侧逐仓保证金（当前只传 used_margin 标量），故本设计是「协调单元」而非单个一行修，待你点头后连同改前必红实施。

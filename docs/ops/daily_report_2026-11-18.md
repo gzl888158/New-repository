@@ -1347,3 +1347,7 @@ boot 后 22:46:39 首次打出 **`kernel.manual_override_visibility:report_findi
 4. **#120 在管集合**：D4 残差口径使对账正确性不再依赖 P7-4 sync 行，#120 守卫缺失只影响 orphan 保护、紧急性下降。
 
 **诚实边界**：D4 残差使 `delta≡0`（对账恒通过），会隐藏小幅度 drift（如 #136 的 0.36）；但保留「strategy_used > used」的毛超额检测。正确 D4 需交易所侧逐仓保证金（当前只传 used_margin 标量），故本设计是「协调单元」而非单个一行修，待你点头后连同改前必红实施。
+
+### 43.6 激活重启（用户授权「需要重启自主重启」）
+
+批量全量回归 **6069 passed / 0 failed / 440.24s** 后，`taskkill /PID 28240 /T /F` 杀 main 子树（18964/10028/28240），watchdog 自动拉起新 main pid **27628**、boot **00:32:24**。健康检查全绿：`startup sync local=0 exchange=0 dirty=0 ok=True` → `trading gate OPENED` → `OrderPatrolService started`；orders.db init/pending=0；ERROR/CRITICAL boot 后 0；心跳 age 2.9s、线程 20。备份 `pre_activate_20261118_r22` VERIFY OK。**#54 + #136 已激活。**

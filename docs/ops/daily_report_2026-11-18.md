@@ -602,7 +602,7 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6 s**、threads **24**
 | 1 | `config.yaml:2431` | `max_entries: 200` → **`400`** | 您批准的 A |
 | 2 | `_config_schema.py:525` | `Field(200)` → **`Field(400)`** | 兜底默认与生产口径对齐（否则缺 key 部署退回 200）；clamp `max(10,min(2000,n))` **未动** |
 | 3 | `_learning_state.py` | `_save_decision_lineage` 12 行→7 行：裸 `open("w")` → **`atomic_write_json(..., indent=2, default=str)`**；失败 `logger.debug` → **`logger.warning`** | **#89/#122 同一手法**，修截断＋修静默 |
-| 4 | `_orchestrator.py:534` | `self._append_decision_lineage(report)` → **`await asyncio.to_thread(self._append_decision_lineage, report)`** | **#56/#64 同一手法**，移出事件循环 |
+| 4 | `_orchestrator.py` 改前 :534 → **改后 :524** | `self._append_decision_lineage(report)` → **`await asyncio.to_thread(self._append_decision_lineage, report)`** | **#56/#64 同一手法**，移出事件循环（行号上移 10 行＝删掉重复 import 段所致） |
 
 **刻意保留的**：`indent=2`（lineage 是**人要读的审计产物**，#131/#133 的可证伪性依赖它可读；紧凑省 26% 但牺牲可读性，且已移出循环，延迟不再关键）；`ensure_ascii=False`、`default=str` 由 `atomic_write_json` 内部保持同口径；`_append_decision_lineage` **仍是同步方法**（offload 只在调用点做，避免既有同步调用点静默失效）。
 
@@ -681,7 +681,18 @@ stderr 文件 0 字节
 
 - **口径**：`pytest tests/ -q --ignore=tests/integration/test_capital_integration.py`，BelowNormal（`priority=BelowNormal` 实证在行）。含本轮新增 14 条（回归输出里 `tests\unit\test_lineage_capacity_and_io.py ..............`＝14 点全过）。
 - **【#137 活体复现】** runner 打出的是 **`exit=`（空）`priority=BelowNormal`**，`$pi.ExitCode` 为空 ⇒ `exit $pi.ExitCode` 退 0。**后台任务通知里的「exit code 0」因此不可作为通过依据**。本轮通过判定**只由 pytest 汇总行 `6025 passed` 背书**。这是 #137 登记后第一次在收口门禁上亲自撞到，证据已留。
-- **实盘影响（#52 那一族）实测为零**：回归窗口 **14:16–14:24** 内 `_report_stall:80` WARNING **0 行**；今日重启计数 **0**；14:00 后看门狗/非计划重启事件 **0 条**。回归后 pid **32984** 未变、start **2026-11-17T18:33:11.009460** 未变、uptime **71594.2s**、**hb_age 4.2s**、status running。
+- **【自我更正】回归真实窗口＝14:18:03 → 14:25:01**，不是我初稿写的「14:16–14:24」。依据：输出文件 `ctime=14:18:03`（创建＝启动）、`mtime=14:25:01`（末次写＝结束），与 `416.89s` 互证（14:18:03＋6:57＝14:25:00）。**窗口口径错了就会把「窗口内 0 起」变成假绿，故更正。**
+- **实盘影响：窗口内停摆 0 起，但窗口外有 4 起，必须全部报出。** 14:00 后 `_report_stall:80` WARNING 全量：
+
+| 时刻 | lag | 累计 stalls | blocked_total | 与本轮负载的关系 |
+|---|---|---|---|---|
+| 14:03:45.857 | 2.02s | 138 | 322.2s | 回归**前**；与我第一次探针/子集负载同期 |
+| 14:06:49.644 | 2.52s | 139 | 324.8s | 回归**前**；同上 |
+| 14:25:41.651 | 2.17s | 140 | 326.9s | 回归结束后 **40s** |
+| 14:26:56.520 | 2.86s | 141 | 329.8s | 回归结束后 **115s** |
+
+  ⇒ **真实回归窗口 14:18:03–14:25:01 内 0 起**；今日重启计数 **0**；14:00 后看门狗/非计划重启事件 **0 条**。回归后 pid **32984** 未变、start **2026-11-17T18:33:11.009460** 未变、uptime **71594.2s**、**hb_age 4.2s**、status running（收口再查 uptime 71854.6s、hb_age 6.4s）。
+  **但后两起（14:25:41 / 14:26:56）归因未定，我不写成「与我无关」。** 它们紧接回归结束，可能是 ①回归 teardown/守护快照比对的余波、②#69/#128 已归因的「进程启动/收集突发」族、③我并发的探针与 #132 子集负载（分别结束于 14:23:36 / 14:22:34）。**lag 2.17–2.86s 只是刚过 2.00s 阈值，不是 #60 那种 7 分钟族**；但「刚过阈值」也是停摆，**累计已 141 起 / 329.8s**。这四起全部落在 BelowNormal 负载期间，**说明 BelowNormal 只降低争用、不等于零影响**——#52 的结论要按这个口径收紧。
 - **46 条 warning 全是已知族**：`[state-guard] … polluted_not_restored`（`risk_status.json`、`enterprise_sync_state.json`、`metrics_latest.json`、`signal_flow_stats.json`）＝ **#123 误报族**（实盘周期写被当成污染，守护**宁可留脏也不回写**，未倒退实盘状态）；`test_state_guard.py::test_delete_batch_beyond_the_cap_is_suppressed` 报「快照缺失…11 个 junk_*.json 拒绝新建」＝守护**正确拒绝**在实盘 `data/` 造文件；其余为 sqlalchemy Python 3.12 datetime adapter DeprecationWarning。**无一条指向本轮改动。**
 
 ### 39.11 【证伪·#132】「无条件兜底致今日 accuracy=100%」**不成立于今日样本**
@@ -756,3 +767,57 @@ FAILED test_criterion_ignores_confidence_entirely
 8. **「不可判定」本身就是要交付的结论。** 今日 44/44 的成因查不出来，不是因为我没查，而是因为**代码只打一个标量**。把「缺审计能力」写成缺陷，比编一个看起来合理的成因有价值。
 9. **未获批的改法，其必红测试不能进 `tests/`。** 否则全量回归门禁会被自己的提案弄红。放 scratch、跑给您看、不提交——**既满足「改前必红给您看」，又不污染门禁**。
 10. **无守护的裸导入检查也要自查落盘。** conftest 只在 pytest 内生效；`python -c` 构造对象绕过了它。事后查 mtime 确认 lineage/快照都没被写，才算闭环（#135 教训）。
+11. **「窗口内 0」不等于「0」。** 我初稿写「实盘影响实测为零」，收口一查 14:00 后有 **4 起停摆**，其中 2 起在回归结束后 40s/115s。**漏报窗口外事件＝把结论的适用范围偷偷放大**，与第十六轮「把问不到当查过了」同族。已全量补报并收紧 #52 的措辞（见 39.16）。
+12. **时间窗口要用物证定，不能凭记忆写。** 回归窗口靠输出文件的 `ctime`（启动）/`mtime`（结束）＋pytest 自报时长三方互证定为 **14:18:03–14:25:01**，我初稿凭印象写的「14:16–14:24」是错的。**窗口错一分钟，就可能把一起停摆算进或算出窗口，结论随之翻转。**
+
+### 39.16 补记：提交号 + 两处自我更正（收口时发现，主动披露）
+
+**提交 `821f144`** — `fix(agi): 第十八轮 #133——lineage 200→400 配对原子落盘＋移出事件循环`，**7 文件 / +589 / −24**：
+
+| 文件 | 性质 |
+|---|---|
+| `config.yaml` | `max_entries` 200→400（:2431） |
+| `orchestration/quant_agi_orchestrator/_config_schema.py` | `Field(200)`→`Field(400)`（:525），clamp 10..2000 未动 |
+| `orchestration/quant_agi_orchestrator/_learning_state.py` | `_save_decision_lineage` 12→7 行，裸 `open("w")`→`atomic_write_json`，失败 `debug`→`warning` |
+| `orchestration/quant_agi_orchestrator/_orchestrator.py` | 加 `import asyncio`、删完全重复的第二段 import（−10）、offload 到 `to_thread` |
+| `tests/unit/test_lineage_capacity_and_io.py` | 新增 14 例 |
+| `docs/ops/daily_report_2026-11-18.md` | §39.1–39.16 |
+| `docs/ops_action_ledger.md` | 顶部摘要行 + 18.1–18.14 |
+
+commit-msg 守卫 **PASS**。工作树刻意保留 `dashboard/engine.py`(+29)、`static/dashboard_v2.html`(+46) **不提交**（您的待决项①，我不替您认领未审 diff），全部 `scripts/ops/_diag*`/`_probe*`/`_r132*` 草稿**永不提交**。
+
+**【自我更正一】回归窗口口径错了。** §39.10 与台账 18.7 初稿写「14:16–14:24」，**真实是 14:18:03 → 14:25:01**。物证三方互证：
+
+```
+/tmp/r18_reg.txt   ctime=2026-11-18T14:18:03  mtime=2026-11-18T14:25:01
+runner .output     ctime=2026-11-18T14:18:03  mtime=2026-11-18T14:25:03
+pytest 自报        416.89s (0:06:56)   ⇒ 14:18:03 + 6:57 = 14:25:00 ✓
+```
+
+已就地更正两处，**不做静默重写**。窗口口径错一分钟，就可能把一起停摆算进或算出窗口。
+
+**【自我更正二】「实盘影响实测为零」这句话我把适用范围写大了。** 收口健康检查返回 `stalls since 14:00 = 4`，而我初稿只报了「窗口内 0 行」。14:00 后 `kernel.loop_lag_monitor:_report_stall:80` WARNING **全量**：
+
+| 时刻 | lag | 累计 stalls | blocked_total | 位置与归因 |
+|---|---|---|---|---|
+| 14:03:45.857 | 2.02s | 138 | 322.2s | 回归**前**；与我第一次探针/必红子集负载同期 |
+| 14:06:49.644 | 2.52s | 139 | 324.8s | 回归**前**；同上 |
+| 14:25:41.651 | 2.17s | 140 | 326.9s | 回归结束后 **40s**，**成因未定** |
+| 14:26:56.520 | 2.86s | 141 | 329.8s | 回归结束后 **115s**，**成因未定** |
+
+- **真实窗口 14:18:03–14:25:01 内确实 0 起**，这个结论在更正窗口后**依然成立**。
+- **但后两起我不写成「与我无关」。** 候选：①回归 teardown / 守护快照比对余波；②#69/#128 已归因的「进程启动/收集突发」族；③我并发的探针与 #132 子集（分别结束于 **14:23:36** / **14:22:34**，均在停摆之前）。**没有秒级对位证据，就不给确定归因。**
+- lag **2.17–2.86s** 只是刚过 **2.00s** 阈值，**不是 #60 那种 7 分钟族**；但刚过阈值也是停摆，累计已 **141 起 / 329.8s**。
+- **结论收紧**：四起全部落在 BelowNormal 负载期间 ⇒ **BelowNormal 只降低争用、不等于零影响**。#52 那句「实测为零」今后只在**明确写出的回归窗口内**成立。
+
+**行号更正**：offload 调用点改前 `_orchestrator.py:534` → **改后 :524**（删重复 import 段使整体上移 10 行）；`_save_decision_lineage` 改后在 `_learning_state.py:814`、`atomic_write_json` 调用在 **:818**、`_load_decision_lineage` 在 **:796**（`json`/`os` import 仍被它需要，故未删）。§39.5 表格已同步更正。
+
+**收口实盘复核（零重启、未激活）**：
+
+```
+pid=32984  start=2026-11-17T18:33:11.009460  uptime_s=71854.6  hb_age_s=6.4  status=running
+live agi_decision_lineage.json = 200 条 / 1,258,517 B   ⇒ 仍是 200，改动未激活
+sqlite: long_hold% = []   trade_records = 846
+```
+
+⇒ **#133 与 #55/#101/#117 同批，随下次必要重启上线；本轮零交易路径改动，未申请重启授权。**

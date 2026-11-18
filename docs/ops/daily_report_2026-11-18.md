@@ -473,6 +473,9 @@ else:                                                                        cor
 - **动单审计门禁（收口时补跑，路径更正）**：`scripts/ops/order_mutation_audit.py --check` ⇒ **PASS，62 个调用点全部登记且有结论、待处置(unguarded) 0**，另列 5 处「本地同名方法遮蔽（已排除，须人工确认）」。**如实更正**：本轮前段我按 `scripts/order_mutation_audit.py` 找不到该脚本，正确路径在 **`scripts/ops/`** 下；当时打印的 `AUDIT_EXIT=0` 来自 `echo` 而非脚本本身，**不算门禁证据**，此处是真正跑通的那次。
 - **实盘账本核验**：`long_hold%` 表**为空**（#135 已复原）；`trade_records` 842 → **843** → 收口时 **844**，**+2 行都是实盘真实开仓**（10:01:07 `trace_id=evt-mwlh56ds-01991`、10:17:00 新开 ETH 空单，`clOrdId` 前缀 `okxqt`），**不是测试产物**。收口时 open 行仍为 2：SUI-USDT 12.62 ＋ ETH-USDT-SWAP **0.009**（#136 仍在活体上，未修）。r17c/r17d/r17e 期间与结束后、以及收口时**重复核验 `long_hold%` 均为空**。
 
+- **收口门禁复跑（真实退出码，非 `echo`）**：复杂度 `CX_EXIT=0` **PASS 438/227491**；架构 `ARCH_EXIT=0` **PASS 19 包/0 环**；动单审计 `AUDIT_EXIT=0` **PASS 62/62 待处置 0**；`py_compile` 四个改动模块 OK；定向三套合跑 **88 passed / 4.33 s**；跑完再核 `long_hold%` **仍空**、`trade_records` **844** 不变。
+- **提交 `0519e8e`**（9 文件、+1320/−7）。**刻意未提交**：`dashboard/engine.py`+29 / `static/dashboard_v2.html`+46（待决项①）；`scripts/ops/_diag*`/`_probe*`/`_fix*`/`_cancel*`/`_check*` 草稿永不入库。
+
 ### 38.10 实盘状态（10:07 只读；10:25 收口复核）
 
 pid **32984**、start **11-17T18:33:11**、uptime **56083.6 s**、threads **24**、status running、心跳 age **5.0 s**、今日**零重启**。权益 `totalEq` **121.4784 U**、USDT 可用 **109.5443**、冻结 2.9011。持仓 **2**：SUI-USDT 现货 12.62（名义 9.0864，不占保证金）＋ ETH-USDT-SWAP 空 **0.08 张=0.008 ETH** @1801.71（`upl +0.01992`）。今日 ERROR/CRITICAL **1331**、**Traceback 0**；最大组 `alert_manager:send_alert:90` **779**（其中 `SYSTEM_API_LATENCY_WARNING` 518、`TRADE_SIGNAL` 219、`agi_reallocate` 122、`agi_alert_action` 对账失败 122）⇒ **#105「告警无送达回执」仍是最大噪声源**。健康分 **70.8 / warning**（cpu 0.4、memory 53.7、api 100、redis 100、data_cleaner 100），`api_latency_ms` 3035.3。

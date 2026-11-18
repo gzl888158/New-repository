@@ -63,6 +63,7 @@ execution:
     websocket_requests_per_second: 10
   reconciliation_interval: 10
   retry_attempts: 3
+  patrol_api_timeout: 15  # #62：巡检拉取挂单超时独立于 exchange_api_timeout（10s），减少 patrol_api_failed 高频关闸；风控/执行器仍用 exchange_api_timeout
   slippage_tolerance: 0.004
   orphan_position_auto_close: false  # 2026-11-16 重启窗口临时置 false（外部 AZTEC 多单未纳管），观察期结束后回 true
   orphan_stop_loss_enabled: true

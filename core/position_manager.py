@@ -546,6 +546,9 @@ class PositionManager:
                         changed = True
                 else:
                     changed = True
+                if not snapshot.strategy_name:
+                    snapshot.strategy_name = self._resolve_position_strategy(
+                        snapshot.symbol, snapshot.side.value)
                 self._positions[key] = snapshot
 
                 if snapshot.strategy_name and key not in self._positions_by_strategy[snapshot.strategy_name]:
@@ -1357,6 +1360,26 @@ class PositionManager:
             self._positions[key].strategy_name = strategy_name
             if key not in self._positions_by_strategy[strategy_name]:
                 self._positions_by_strategy[strategy_name].append(key)
+
+    def _resolve_position_strategy(self, symbol: str, side: str) -> str:
+        """#86：引擎自建仓在 REST 同步里拿不到 strategy_name，按 symbol+side 回查本地
+        trade_records(status='open') 取最近一条真实策略归属；手动/外部仓无真实策略行 →
+        返回 ""（保持空，不进 R16 共持上限）。"""
+        if self._sqlite_storage is None:
+            return ""
+        try:
+            records = self._sqlite_storage.get_all_open_records(symbol) or []
+        except Exception as e:
+            logger.debug(f"Position strategy lookup failed for {symbol}: {e}")
+            return ""
+        side = str(side).lower()
+        for rec in records:
+            raw = str(rec.get("strategy_name") or "").strip().lower()
+            if raw in ("", "sync", "unknown"):
+                continue
+            if str(rec.get("side") or "").lower() == side:
+                return raw
+        return ""
 
     def set_position_entry_time(self, symbol: str, side: str, entry_time: float):
         """设置持仓入场时间"""

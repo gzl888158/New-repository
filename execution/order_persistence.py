@@ -942,12 +942,12 @@ class OrderPatrolService(OrderSelfHealMixin):
         self.gate = gate
         self.okx_client = okx_client
         self.alert_manager = alert_manager
-        cfg = config or {}
-        self._interval = float(cfg.get("patrol_interval", 4.0))
-        self._reopen_successes = max(1, int(cfg.get("patrol_reopen_successes", 2)))
+        self._interval = float((config or {}).get("patrol_interval", 4.0))
+        self._reopen_successes = max(1, int((config or {}).get("patrol_reopen_successes", 2)))
         self._successful_clean_patrols = 0
         self._running = False
         self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0) if config else 10.0
+        self._patrol_api_timeout = float((config or {}).get("execution", {}).get("patrol_api_timeout", self._exchange_api_timeout))
         self._db_io_timeout = 5.0
 
     async def run_loop(self):
@@ -1039,11 +1039,11 @@ class OrderPatrolService(OrderSelfHealMixin):
                 fetch_open_orders,
                 self.okx_client,
                 executor=_ORDER_PATROL_NETWORK_EXECUTOR,
-                timeout=self._exchange_api_timeout,
+                timeout=self._patrol_api_timeout,
             )
         except Exception as e:
             to = isinstance(e, asyncio.TimeoutError)
-            detail = f"{self._exchange_api_timeout}s" if to else str(e)
+            detail = f"{self._patrol_api_timeout}s" if to else str(e)
             logger.error(f"[order_persistence] patrol pull {'timed out after' if to else 'failed:'} {detail}")
             await self._alert("order_api_patrol_failed", f"巡检拉取挂单{'超时' if to else '失败'}: {detail}", "ERROR")
             self._successful_clean_patrols = 0

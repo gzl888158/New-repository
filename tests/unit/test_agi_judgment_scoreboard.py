@@ -1,9 +1,12 @@
 """#131 第一交付物 `agi_judgment_scoreboard.py` 的契约测试。
 
 这些用例的存在理由不是「覆盖率高」，而是把三件已经被实盘证伪的事钉成断言：
-1. **常数判断不能被算成能力**——2026-11-17 lineage 200/200 全是 `trend_bearish`，
-   引擎却自报 `[REGIME_ACCURACY] accuracy=100.00% (43/43)`；当日 BTC 1H 最大跌幅只有
-   −0.687%，`trend_bearish` 分支要求 Δ<−2%，那个 100% 在算术上不可能是判断挣来的；
+1. **常数判断不能被算成能力**——2026-11-17 lineage 与引擎 `[REGIME]` 帧流都几乎是
+   单一 `trend_bearish`（引擎侧 637/668 帧、全天 1 次切换），而引擎自报
+   `[REGIME_ACCURACY] accuracy=100.00% (43/43)`。第十六轮证伪更正了归因：那句 100%
+   **不是**和判据对不上，而是判据链的形状决定的——`trend_bearish 且 Δ<−2%` 不成立时
+   引擎不算错，而是一路落到无条件兜底 `abs(Δ)<10%`（`engine_live_replay` 复刻），
+   平静行情上恒为真 ⇒ 自报指标与判断质量无关，只能证伪；
 2. **无方向含义的标签不许进兜底分支刷命中率**；
 3. **问不到 ≠ 干净**（#129/#75 同一条 fail-closed 口径）。
 """
@@ -59,10 +62,53 @@ def test_flat_market_never_validates_a_bearish_call():
     h = out["by_horizon"]["1h"]
     assert h["scored"] >= 20
     assert h["judgment_hit_rate"] == 0.0          # 严格判据：方向没兑现
-    assert h["engine_rule_replay"]["hit_rate"] == 0.0  # 引擎判据（Δ<−2%）同样 0
-    # ⇒ 引擎日志那句 100% 只能来自别的分支，不是这条判断挣来的
+    assert h["engine_rule_replay"]["hit_rate"] == 0.0  # 收紧对照版：说跌没跌＝算错
+    # 第十六轮证伪更正：引擎**真实**判据是 elif 链——`trend_bearish 且 Δ<−2%` 不成立时并不算错，
+    # 而是一路落到兜底 `abs(Δ)<10%` ⇒ 恒为真。日志那句 100.00% 就是这么来的：
+    # 不是「和判据对不上」，而是「这条判据在平静行情上永远不会说错」。
+    assert h["engine_live_replay"]["n"] == h["scored"]
+    assert h["engine_live_replay"]["hit_rate"] == 1.0
+    # ⇒ 引擎自报的 accuracy 与判断质量无关，本表只认「严格判据 + 常数基线对照」
     assert h["baseline_hit_rates"]["always_range"] == 1.0
     assert h["margin_vs_best_baseline"] < 0
+
+
+@pytest.mark.parametrize("label", ["trend_bullish", "trend_bearish", "breakout", "breakdown",
+                                   "range_bound", "reversal", "funding_crush", "quantum_flux"])
+@pytest.mark.parametrize("delta", [0.005, -0.005, 0.019, -0.0199])
+def test_engine_live_criterion_cannot_lose_on_a_quiet_market(label, delta):
+    """引擎口径的真缺陷（复刻自 `_validate_regime_predictions` 的 elif 链）：
+
+    六个带条件的分支全是「标签 **且** 走势」的合取，合取不成立时**不是判错**，
+    而是继续往下落，最终落到无条件的 `else: abs(Δ)<10%` ⇒ 任何标签配任何小幅
+    走势都被判对。除 extreme_volatility（要求 |Δ|>5%）之外，能判错的路径只剩
+    |Δ|≥10%——那是 20–73 分钟窗口里不会发生的走势。所以那句 100.00% 不是异常，
+    是这段代码的**正常输出**。
+    """
+    assert sb.engine_live_replay(label, delta) is True
+
+
+def test_engine_live_criterion_only_extreme_moves_can_be_wrong():
+    """反向钉住兜底：引擎口径要说错，得靠 10% 级走势；extreme_volatility 是唯一不落兜底的分支。"""
+    assert sb.engine_live_replay("trend_bullish", -0.15) is False    # 看涨遇到 −15% ⇒ 兜底判错
+    assert sb.engine_live_replay("trend_bearish", -0.15) is True     # 看跌遇到 −15% ⇒ 走自己的分支
+    assert sb.engine_live_replay("range_bound", 0.15) is False       # 区间遇到 +15%
+    assert sb.engine_live_replay("extreme_volatility", 0.005) is False  # 标签独占分支，不落兜底
+    # 收紧对照版与之相反：方向没兑现就算错——这才是给人看的数
+    assert sb.engine_rule_replay("trend_bearish", -0.15) is True
+    assert sb.engine_rule_replay("trend_bearish", 0.005) is False
+    assert sb.engine_live_replay("trend_bearish", 0.005) is True
+
+
+def test_engine_rule_replay_is_documented_as_the_strict_variant():
+    """口径诚实性：`engine_rule_replay` 不是引擎原样复刻，注释与渲染都不许再这么宣称。"""
+    doc = (sb.engine_rule_replay.__doc__ or "").strip()
+    assert doc.splitlines()[0].startswith("**收紧对照版**")
+    assert "不是" in doc and "原样复刻" in doc      # 必须明确否认，不许留歧义
+    txt = sb.render(_mk_scoreboard(Path(".")))
+    assert "判据回放(严格)" in txt
+    assert "引擎口径(含兜底) 100.0%" in txt
+    assert "与本表「引擎判据回放」同源" not in txt
 
 
 def test_engine_rule_catch_all_would_have_been_100_percent():

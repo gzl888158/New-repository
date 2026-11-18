@@ -1,16 +1,18 @@
 """AGI 行情判断记分板（#131 第一交付物，只读）：把「判断 vs 事后真实走势」变成可证伪的分数。
 
-为什么需要它（2026-11-17 实盘取证）：
-- `data/agi_decision_lineage.json` 里 200 条 regime 判断 **200/200 都是 `trend_bearish`**（零方差）；
-- 引擎自报 `[REGIME_ACCURACY] accuracy=100.00% (43/43)`，但它的判据要求「`trend_bearish` 且
-  20 分钟内跌幅 > 2%」（`market_regime.regime_accuracy_window=20` × `_update_interval=60`），
-  而当日 BTC-USDT-SWAP 1H 最大跌幅只有 −0.687% ⇒ 那个 100% 不可能来自被记录的看跌判断，
-  只能来自 `range_bound`(|Δ|<3%) 或兜底分支(|Δ|<10%) 这类**在该窗口恒为真**的规则形状；
+为什么需要它（2026-11-17 实盘取证，第十六轮证伪后更正归因）：
+- `data/agi_decision_lineage.json` 与引擎 `[REGIME]` 帧流都是几乎单一标签（引擎侧今天
+  637/668 帧是 `trend_bearish`，全天只有 1 次切换）——**零方差**；
+- 引擎自报 `[REGIME_ACCURACY] accuracy=100.00% (43/43)`。这个 100% **不是**和判据对不上：
+  `_validate_regime_predictions` 的分支全是「标签 且 走势」的合取，合取不成立时并不判错，
+  而是一路落到无条件兜底 `else: abs(Δ)<10%` ⇒ 在 20–73 分钟窗口里恒为真。当日 BTC-USDT-SWAP
+  1H 最大跌幅只有 −0.687%，逐条还原 518 条候选，走 `trend_bearish` 自己分支的是 **0 条**，
+  全部落到兜底 ⇒ 那句 100% 是这段代码的正常输出，与判断质量无关；
 - 同一窗口里「一律回答区间(±0.8%)」的命中率是 89.2% ⇒ 常数预测器就能压过它。
 
 所以本记分板的口径与引擎自报数字**刻意不同**，三条原则：
-1. **判据随窗口缩放**：阈值 θ(h)=θ_1h·√h（默认 θ_1h=0.8%）。固定阈值配短窗口＝空指标，
-   这正是上面那条缺陷的形态；
+1. **判据随窗口缩放**：阈值 θ(h)=θ_1h·√h（默认 θ_1h=0.8%）。固定阈值配短窗口，再加一条
+   无条件兜底，就是上面那条缺陷的形态＝空指标；
 2. **无方向含义的标签不计分**：`reversal / extreme_volatility / funding_crush /
    liquidity_crisis / high_volatility / unknown` 一律进 `unscored` 并写明原因——
    「任何判据都是空转」，绝不进兜底分支把命中率刷成 100%；
@@ -236,10 +238,11 @@ def strict_verdict(direction: Optional[str], delta: Optional[float], threshold: 
 
 
 def engine_rule_replay(regime: str, delta: Optional[float]) -> Optional[bool]:
-    """原样复刻 `market_regime_engine._validate_regime_predictions` 的判据，**仅作对照**。
+    """**收紧对照版**判据：把「标签说了方向但走势没兑现」计为错。
 
-    它有一个 `abs(Δ) < 0.10` 的兜底分支：20 分钟窗口里几乎恒为真，所以引擎能打出 100%。
-    本函数存在的全部意义就是让这件事在报告里可见，不代表任何结论。
+    注意：它**不是**引擎的原样复刻——引擎的 elif 链在合取不成立时会落到兜底
+    `abs(Δ)<10%` 而算对，本函数在同一个输入上算错。引擎真实口径见
+    `engine_live_replay`，两者并列输出才是完整的证据（第十六轮证伪更正）。
     """
     if delta is None:
         return None
@@ -258,6 +261,31 @@ def engine_rule_replay(regime: str, delta: Optional[float]) -> Optional[bool]:
     return abs(delta) < 0.10
 
 
+def engine_live_replay(regime: str, delta: Optional[float]) -> Optional[bool]:
+    """逐行复刻 `market_regime_engine._validate_regime_predictions` 的 elif 链（含兜底）。
+
+    差别全在合取不成立的时候：引擎不判错，继续往下落，最后落到无条件的
+    `else: correct = abs(Δ) < 0.10` ⇒ 平静行情恒为真。所以本函数的命中率就是引擎日志里
+    那句 `accuracy=`，包括 `100.00%`。它存在的全部意义是让「自报指标恒真」在同一张表里
+    肉眼可见，不代表任何判断质量。
+    """
+    if delta is None:
+        return None
+    if regime == "trend_bullish" and delta > 0.02:
+        return True
+    if regime == "trend_bearish" and delta < -0.02:
+        return True
+    if regime == "range_bound" and abs(delta) < 0.03:
+        return True
+    if regime == "breakout" and delta > 0.05:
+        return True
+    if regime == "breakdown" and delta < -0.05:
+        return True
+    if regime == "extreme_volatility":          # 唯一不落兜底的标签分支
+        return abs(delta) > 0.05
+    return abs(delta) < 0.10
+
+
 # ── 记分 ────────────────────────────────────────────────────────────────────
 def score(judgments: List[Dict[str, Any]],
           candles: Dict[str, List[Tuple[int, float]]],
@@ -268,7 +296,8 @@ def score(judgments: List[Dict[str, Any]],
     basket = list(candles)
     per_horizon: Dict[str, Any] = {}
     by_label: Dict[str, Dict[str, Any]] = defaultdict(
-        lambda: {"n": 0, "correct": 0, "deltas": [], "engine_correct": 0})
+        lambda: {"n": 0, "correct": 0, "deltas": [], "engine_correct": 0,
+                "engine_live_n": 0, "engine_live_correct": 0})
     unscored: Counter = Counter()
     unknown_labels: Counter = Counter()
 
@@ -289,6 +318,7 @@ def score(judgments: List[Dict[str, Any]],
                 "horizon_h": h, "threshold": round(theta_for(h, theta_1h), 6),
                 "n": 0, "correct": 0, "pending": 0, "deltas": [],
                 "engine_replay_n": 0, "engine_replay_correct": 0,
+                "engine_live_n": 0, "engine_live_correct": 0,
                 "up_n": 0, "down_n": 0, "range_n": 0,
                 "_per_symbol": defaultdict(lambda: {"n": 0, "sum": 0.0}),
             })
@@ -319,7 +349,16 @@ def score(judgments: List[Dict[str, Any]],
             if er is not None and label not in INDETERMINATE_LABELS:
                 slot["engine_replay_n"] += 1
                 slot["engine_replay_correct"] += 1 if er else 0
+            # 引擎真实口径：兜底不看标签，所以**每条已成熟判断都进分母**，
+            # 与引擎日志的 accuracy 同分母，才能直接对照那句 100.00%。
+            el = engine_live_replay(label, avg)
+            if el is not None:
+                slot["engine_live_n"] += 1
+                slot["engine_live_correct"] += 1 if el else 0
             rec = by_label[label]
+            if el is not None:
+                rec["engine_live_n"] += 1
+                rec["engine_live_correct"] += 1 if el else 0
             if direction is not None:
                 rec["n"] += 1
                 rec["deltas"].append(avg)
@@ -360,6 +399,11 @@ def score(judgments: List[Dict[str, Any]],
                 "hit_rate": (round(slot["engine_replay_correct"] / slot["engine_replay_n"], 4)
                              if slot["engine_replay_n"] else None),
             },
+            "engine_live_replay": {
+                "n": slot["engine_live_n"],
+                "hit_rate": (round(slot["engine_live_correct"] / slot["engine_live_n"], 4)
+                             if slot["engine_live_n"] else None),
+            },
             "median_abs_move": slot.get("median_abs_move"),
             "p90_abs_move": slot.get("p90_abs_move"),
             "per_symbol_mean": {s: round(v["sum"] / v["n"], 6) for s, v in slot["_per_symbol"].items() if v["n"]},
@@ -377,6 +421,8 @@ def score(judgments: List[Dict[str, Any]],
             "correct": rec["correct"],
             "hit_rate": round(rec["correct"] / rec["n"], 4) if rec["n"] else None,
             "engine_rule_hit_rate": round(rec["engine_correct"] / rec["n"], 4) if rec["n"] else None,
+            "engine_live_hit_rate": (round(rec["engine_live_correct"] / rec["engine_live_n"], 4)
+                                     if rec["engine_live_n"] else None),
             "median_abs_move": round(median([abs(x) for x in rec["deltas"]]), 6) if rec["deltas"] else None,
         }
 
@@ -448,7 +494,8 @@ def write_artifacts(sb: Dict[str, Any], out_dir: Path) -> Dict[str, str]:
     roll["by_horizon"] = {k: {"scored": v["scored"], "judgment_hit_rate": v["judgment_hit_rate"],
                               "best_baseline": v["best_baseline"],
                               "margin_vs_best_baseline": v["margin_vs_best_baseline"],
-                              "engine_rule_replay": v["engine_rule_replay"]}
+                              "engine_rule_replay": v["engine_rule_replay"],
+                              "engine_live_replay": v["engine_live_replay"]}
                           for k, v in sb["by_horizon"].items()}
     # 同日重跑覆盖同一行，不追加成两条（历史序列必须一天一条才可比）
     lines: List[str] = []
@@ -493,12 +540,14 @@ def render(sb: Dict[str, Any]) -> str:
             f"判断 {_pct(h['judgment_hit_rate'])} | 最好基线 {_pct(h['best_baseline'])} "
             f"(涨{_pct(h['baseline_hit_rates']['always_up'])} 跌{_pct(h['baseline_hit_rates']['always_down'])} "
             f"区间{_pct(h['baseline_hit_rates']['always_range'])}) | 差距 {h['margin_vs_best_baseline'] if h['margin_vs_best_baseline'] is None else format(h['margin_vs_best_baseline']*100,'+.1f')+'pp'} | "
-            f"引擎判据回放 {_pct(h['engine_rule_replay']['hit_rate'])}/{h['engine_rule_replay']['n']}"
+            f"判据回放(严格) {_pct(h['engine_rule_replay']['hit_rate'])}/{h['engine_rule_replay']['n']} | "
+            f"引擎口径(含兜底) {_pct(h['engine_live_replay']['hit_rate'])}/{h['engine_live_replay']['n']}"
         )
     ln.append("  分标签：")
     for label, rec in sorted(sb["by_label"].items(), key=lambda kv: -kv[1]["scored"]):
         ln.append(f"    {label:20} 方向 {str(rec['direction'] or '—'):6} 可评 {rec['scored']:3d} "
-                  f"命中 {_pct(rec['hit_rate'])} | 引擎判据会给 {_pct(rec['engine_rule_hit_rate'])} "
+                  f"命中 {_pct(rec['hit_rate'])} | 判据(严格) {_pct(rec['engine_rule_hit_rate'])} "
+                  f"| 引擎实际口径 {_pct(rec['engine_live_hit_rate'])} "
                   f"| 中位|Δ| {rec['median_abs_move'] if rec['median_abs_move'] is None else format(rec['median_abs_move']*100,'.2f')+'%'}")
     snap = sb.get("latest_snapshot")
     if snap:
@@ -506,8 +555,12 @@ def render(sb: Dict[str, Any]) -> str:
                   f"strength={snap['strength']} confidence={snap['confidence']} data_stale={snap['data_stale']}"
                   f" | projection.regime={snap['projection_regime']} 校正系数={snap['projection_correction_factor']}")
         ln.append("  " + sb["confidence_note"])
-    ln.append("  [口径声明] 引擎日志 `[REGIME_ACCURACY] accuracy=…` 与本表「引擎判据回放」同源，"
-              "其兜底分支在短窗口恒为真，**不可作为判断质量证据**；本表结论只认「严格判据 + 常数基线对照」。")
+    ln.append("  [口径声明] 「引擎口径(含兜底)」列复刻 `_validate_regime_predictions` 的 elif 链，"
+              "与引擎日志 `[REGIME_ACCURACY] accuracy=…` 同源：六个分支全是「标签 且 走势」的合取，"
+              "合取不成立时不判错而落到无条件兜底 `abs(Δ)<10%` ⇒ 短窗口恒为真，"
+              "那句 accuracy **不可作为判断质量证据**（它打出 100.00% 恰恰是缺陷的症状）。"
+              "「判据回放(严格)」列刻意收紧（说了方向没兑现＝算错），只作对照；"
+              "本表结论只认「严格判据 + 常数基线对照」。")
     return "\n".join(ln)
 
 

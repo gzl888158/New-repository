@@ -1379,3 +1379,35 @@ boot 后 22:46:39 首次打出 **`kernel.manual_override_visibility:report_findi
 ### 44.4 剩余队列
 
 #71（不自动平，改保护语义，先出改前必红＋改点）→ #134/#116（协调实施，四件套改前必红）→ #51（熔断分级设计）→ #59（被 #142 拒因落盘卡住）→ #72（恢复清单文档）。
+
+---
+
+## 45. 第二十四轮：#71 不自动平 ＋ #134/#116 现货排除/外部残差/利用率现货计入（02:35–04:00）
+
+### 45.1 #71 框架外持仓不自动平（提交 `f3c5086`）
+
+`config.yaml` `orphan_stop_loss_failure_auto_close: true → false`——孤儿止损触发后剩余仓位**不再自动市价平、只告警**。这是「吞手动交易」的最后一条活路径（`orphan_position_auto_close` 早已 false）。代码里 alert-only 分支本已存在（`_handle_triggered_orphan_stop` flag=false 时只 `_alert`），故是配置翻回默认。改前必红 2 例（钉住「两个自动平开关都 false」＋「保护性止损仍挂」）→绿。
+
+### 45.2 #134/#116 协调实施（提交 `f3c5086`）
+
+- **#134 现货排除**（`margin_attribution.py`）：`is_spot_symbol` 不进 `strategy_used_margin`（现货名义是权益不是保证金，SUI 9.0864 正是 delta +9.43 的大头）。
+- **#116 D4 外部残差**：`framework_external_margin = max(0, used − strategy_used)`，移除 placeholder 行对外部的贡献。
+- **#134 第二半 利用率现货计入**（`_adaptive_capital_utilization.py`）：新增 `_spot_deployment()`（现货 open 行名义之和），`available = max(0, available − spot_deployment)`——**解除 fail-closed 后闲置加仓不再把已部署现货当空仓**（安全关键，否则过度投放）。
+
+改前必红：`split_margin_attribution` 现货排除+残差 3 例、`_spot_deployment` 3 例、既有 4 个缺陷 characterization 测试更新。**诚实边界**：D4 残差使 delta≡0（对账恒通过），会隐藏小幅度 drift；但保留 `strategy_used > used` 毛超额检测，#136 已修掉主要 drift 源。
+
+### 45.3 #51 熔断分级设计（出设计，未实施）
+
+现状：`global_risk.py:77` `_tier_cooldown_seconds=1800` 单一全局值，仅 tier3（回撤≥20%）有冷却，tier1(10%)/tier2(15%) 无冷却；冷却不按故障范围分级。
+
+设计：
+1. **故障范围判定**：触发 tier 时统计各标的回撤贡献，单标的贡献 >80% ⇒ 单标的故障；否则 ⇒ 多标的系统性故障。
+2. **冷却表**：`{"single_symbol": 300s, "multi_symbol": 1800s}`（单标的短停快速重试、多标的全停给仓位重建时间）。
+3. **改前必红**：构造单标的/multi 两种回撤场景，断言冷却 300/1800。
+
+风险：单标的故障被误判多标的⇒冷却过长（保守、无害）；多标的被误判单标的⇒冷却过短（危险）。判定阈值需审。
+
+### 45.4 #59 / #72 状态
+
+- **#59**：仍被 #142（拒因落盘，live-DB schema 变更）卡住——先做 #142 才能在有归因下改信号层。
+- **#72**：恢复清单是文档/流程，`docs/ops_agent_charter.md`＋运维手册（`project-okx-quant-live-ops` 记忆）已覆盖重启/健康检查/备份清单，本项可并入手册不再单开。

@@ -20,6 +20,11 @@ from typing import Any, Dict, Iterable, NamedTuple
 
 from kernel.numeric import safe_float
 from kernel.spot_holdings import is_spot_symbol
+from risk._adaptive_orphan_positions import AdaptiveOrphanPositionMixin
+
+_is_placeholder = AdaptiveOrphanPositionMixin._is_placeholder_position_record
+_is_managed = AdaptiveOrphanPositionMixin._is_managed_position_record
+_position_key = AdaptiveOrphanPositionMixin._position_record_key
 
 # 现货持仓折算总权益但不占保证金、trade_records 滞后于交易所真实持仓等小额差异，
 # 不应持续触发 CRITICAL；绝对下限 + 比例容差对大小账户都收敛。
@@ -39,20 +44,29 @@ def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: flo
     """按归属拆分保证金，并与账户级 `used_margin` 对账。
 
     #134：现货（is_spot_symbol）名义是权益不是保证金，不进 strategy_used_margin。
-    #116 D4：外部保证金＝残差 max(0, used−strategy_used)，不再依赖 P7-4 造的 placeholder 行。
+    框架外手动持仓仍按 #111/#113 口径：占位记录（sync/unknown/空策略）的保证金计入
+    framework_external_margin，只从对账差里剔除、不从 total_used 里剔除。
     """
     records = list(records or [])
     strategy_usage: Dict[str, float] = {}
+    framework_external_margin = 0.0
+    managed_keys = {
+        _position_key(rec) for rec in records if _is_managed(rec)
+    }
     for rec in records:
-        if not rec.get("filled_price"):
-            continue  # 未成交挂单不进任何桶（#111 口径1）
+        placeholder = _is_placeholder(rec)
+        if placeholder and _position_key(rec) in managed_keys:
+            continue
         if is_spot_symbol(rec.get("symbol")):
             continue  # 现货名义是权益不是保证金
-        strategy = rec.get("strategy_name") or rec.get("strategy") or "unknown"
-        strategy_usage[strategy] = strategy_usage.get(strategy, 0.0) + safe_float(rec.get("margin"))
+        margin = safe_float(rec.get("margin"))
+        if rec.get("filled_price"):
+            strategy = rec.get("strategy_name") or rec.get("strategy") or "unknown"
+            strategy_usage[strategy] = strategy_usage.get(strategy, 0.0) + margin
+        elif placeholder and abs(safe_float(rec.get("quantity"))) > 0:
+            framework_external_margin += margin
 
     strategy_used_margin = sum(strategy_usage.values())
-    framework_external_margin = max(0.0, safe_float(used_margin) - strategy_used_margin)
     attributed_margin = strategy_used_margin + framework_external_margin
     delta = attributed_margin - safe_float(used_margin)
     tolerance = max(

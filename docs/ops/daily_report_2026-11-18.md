@@ -256,6 +256,12 @@ else:                                                                        cor
 
 **口径更正二：停摆归因不抢。** 73 起均匀分布在 9 个小时里，其中 03 时 12 起、07/08 时各 11 起略高，但**我今晨的只读探针与两次 K 线枚举集中在 09:0x–09:1x**，而 09 时只有 2 起 ⇒ **本轮负载不是停摆因子**。**不改口，继续挂 #69/#88**（#128 已把因子改判为「进程启动/收集突发」）。
 
+**口径更正三：两个 PID 不是两个进程在跑，别误判成双实例。** 栈内 `logs/watchdog_2026-11-18.log` 今日 112 条全报 **PID=44140**，而 `data/heartbeat.json` 报 **pid 32984**——看起来矛盾，实际是**同一棵进程树的父子**：`44140`＝venv launcher（`.venv\Scripts\python.exe main.py`），`32984`＝它拉起的真实解释器（`C:\Program Files\Python312\python.exe main.py`），**两者 CreationDate 均为 2026-11-17 18:33:02**。watchdog 认 launcher、心跳写 worker，口径不同而已。**这正是 37.1.3 里「双实例」假设必须排除的那类误读**，本轮用进程树直接钉死。
+
+**栈外自愈全程 noop**：`logs/ops_watchdog.log` 今日 **281 次探测全部 `action=noop reason=alive streak=0`**，最近一次 **09:21:01** `heartbeat_age=0.7 pid=32984 pid_alive=true port_8080=true healthy=true` ⇒ **零 suspect、零 recovered、零 restart**。
+
+**看板那份未提交 diff 的挂起时长已可精确计**：看板进程 `pythonw.exe dashboard_api.py` **pid 6160**（launcher 50008）**CreationDate 2026-11-17 09:39:14**，而 `dashboard/engine.py`/`static/dashboard_v2.html` 的 mtime 是 11-17 12:24 ⇒ **截至 09:21 已挂 23h42m 未提交且从未被加载**。本轮仍未替您认领、未重启看板。
+
 ---
 
 ### 37.10 #119 第 3 天资金费率样本（只读，执行侧仍不接）

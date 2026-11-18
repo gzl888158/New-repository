@@ -29,6 +29,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from loguru import logger
 
+from services import long_hold_floor_store as _floor_store
 from services.spot_trend_hold import (
     HoldMode,
     SpotTrendHoldPolicy,
@@ -392,6 +393,13 @@ def get_long_hold_guard(config: Optional[Dict[str, Any]]) -> LongHoldGuard:
         if len(_GUARDS) >= _GUARDS_MAX:
             _GUARDS.pop(next(iter(_GUARDS)), None)
         guard = LongHoldGuard(cfg)
+        # #55：底仓下限跨重启续用，否则每次重启都能多释放一次核心仓。
+        # DB I/O 全在 _floor_store 里，LongHoldGuard 类本身仍是纯判定层；
+        # 未显式配置 sqlite.db_path 就不落库（绝不默认写实盘账本）。
+        db_path = _floor_store.db_path_of(cfg)
+        if db_path:
+            _floor_store.init_table(db_path)
+            guard.restore_state(_floor_store.load_floors(db_path))
         _GUARDS[key] = (cfg, guard)
         logger.info(
             f"[LONG_HOLD] guard ready: enabled={guard.settings.enabled}, "
@@ -407,3 +415,22 @@ def reset_long_hold_guards() -> None:
     """清空进程内缓存（测试与配置重载演练用）。"""
     with _GUARDS_LOCK:
         _GUARDS.clear()
+
+
+def persist_core_floors(config: Optional[Dict[str, Any]], active_keys: set) -> int:
+    """把进程内共享闸门的底仓下限落库（#55），返回写入条数。
+
+    取并集而不是只取调用方那一个：单例按 config 对象分桶，调度器利润锁与网格时间退出
+    可能各持一个，任一视图守住的下限都不该被另一个视图的 prune 抹掉。
+    """
+    with _GUARDS_LOCK:
+        guards = [g for _, g in _GUARDS.values()]
+    db_path = _floor_store.db_path_of(config)
+    if not db_path:
+        return 0
+    floors: Dict[str, float] = {}
+    stamps: Dict[str, float] = {}
+    for guard in guards:
+        floors.update(guard._core_floor)
+        stamps.update(guard._core_floor_ts)
+    return _floor_store.sync_floors(db_path, floors, stamps, active_keys)

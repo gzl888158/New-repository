@@ -14,6 +14,7 @@ from services.long_hold_guard import (
     SCOPE_PROFIT_LOCK,
     HoldVerdict,
     get_long_hold_guard,
+    persist_core_floors,
     release_verdict,
 )
 
@@ -99,8 +100,13 @@ def hold_verdict(
 
 
 def prune_core_floors(config: Any, active_keys: set) -> None:
-    """底仓下限只跟随现存持仓：残留会把平掉后回补的新仓误判成「已守住」。"""
+    """底仓下限只跟随现存持仓：残留会把平掉后回补的新仓误判成「已守住」。
+
+    prune 之后顺手落库（#55）：这是调度器每轮都走的唯一收口点，且 store 做内容去重，
+    下限没变就零写入，不给事件循环增加周期性 I/O。
+    """
     try:
         get_long_hold_guard(config).prune(active_keys)
+        persist_core_floors(config, active_keys)
     except Exception as exc:
         logger.debug(f"[LONG_HOLD] core floor prune failed: {exc}")

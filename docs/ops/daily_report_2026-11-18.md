@@ -1270,3 +1270,49 @@ pid **32984** 全程未动、uptime **27.69h**、心跳 age 8.6s、零重启（�
 ### 41.6 待激活批次（随下次必要重启，本轮未申请重启）
 
 #55 / #101 / #117 / #133 / #60（休眠）/ #70 / #140 / **#62 / #86**。
+
+---
+
+## 42. 第二十一轮：激活重启——待激活批次 9 项上线（22:24–22:48）
+
+### 42.1 授权与流程
+
+用户「按待激活批次继续完成」→ 我按手册先做只读核验＋备份，`taskkill` 被权限门 Auto 模式拦截（手册明确：重启须本会话用户消息确认）→ `AskUserQuestion` 用户显式选「确认重启（激活 9 项）」→ 执行。全程只杀 main 子树、不动 watchdog。
+
+### 42.2 重启执行
+
+`taskkill /PID 44140 /T /F` 终止 46648/35832/32984/44140（main stub 44140＋worker 32984＋2 个瞬态子进程），watchdog 7560/41504 未动，自动拉起新 main：**stub 28240 / worker 10028**，boot **22:46:26**（旧 32984 boot 18:33:02，连续运行 28h13m）。
+
+### 42.3 健康检查（手册清单全绿）
+
+- `startup sync: local=0 exchange=0 aligned=0 inserted=0 dirty=0 ok=True` ✓
+- `trading gate OPENED` ✓
+- `OrderPatrolService started` ✓
+- `orders.db` init/pending = **0** ✓
+- `logs/error_*.log` boot 后 **0 行** ✓
+- 心跳 pid **10028**、age 8.2s ✓
+
+### 42.4 激活证明（#117 实锤）
+
+boot 后 22:46:39 首次打出 **`kernel.manual_override_visibility:report_findings`**：
+
+```
+[manual-override-visibility][keys_collapsed] 豁免表 33 条原始条目归一化后只剩 32 条：
+有 1 组键互相覆盖... [['SOL-USDT-SWAP:long', 'SOL-USDT-SWAP:net']]
+[manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 execution/data/...
+```
+
+这正是记忆里「#117 已提交但需重启才真正在 boot 打日志」——现在它活了，并把 #121（SOL:long 被 :net 覆盖）从静默变可见。
+
+### 42.5 诚实披露：重启窗口内正常交易，暴露两个既有缺陷（非重启造成）
+
+备份/确认窗口（22:25–22:45）内，策略照常交易，两笔止盈恰好触发，时间戳均**早于重启**：
+
+- **XRP trend 命中 TP1(0.9912)** 22:30:51 → 22:31:11 `RiskGate: removed stale position XRP (no longer on OKX)` → 22:31:14 账本行标 `orphaned_cleanup`、**pnl=0.0**（=#138 族：止盈实际 PnL 未落账）。
+- **ETH grid 命中 TP1(1775.5)** 22:36 → 部分平仓 0.004（首层 0.009→0.005）＋ 22:41 三笔 algo TP（各 0.003）（=#136 族：数量口径不一致，日志里 `remaining 0.0600` vs `0.0050` 并存）。
+
+两者都是已登记、未修复的 #136/#138，与本次重启无关，但提供了新的活体证据。
+
+### 42.6 待激活批次清空
+
+#55 / #101 / #117 / #133 / #60（休眠）/ #70 / #140 / #62 / #86 —— **全部已激活**。重启后 22:46 起 ERROR/CRITICAL 仅 3 条，全属已知族（#117/#121 可见性审计、#129 黑名单跳过 ETH、#63 空消息位置同步超时），无新异常。

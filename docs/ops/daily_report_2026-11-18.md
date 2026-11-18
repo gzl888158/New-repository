@@ -1222,3 +1222,11 @@ def is_sync_idle(self, channel: str) -> bool:
 **⑤ 收口提交 `1d9095d`（纯文档＋ps1 注释更正）后三门禁复跑真实退出码全 0**：复杂度 `PASS 文件=439 LOC=227478（基线 227491）`、架构 `PASS 包=19 环=0`、动单审计 `PASS 62/62 待处置 0`；LOC 未变（文档与 ps1 注释不进生产口径）。
 
 **⑥ 实盘 20:05 只读复测**：pid **32984**（父 44140）自 11-17 18:33:02 连续运行，uptime **25.54h**、心跳 `last_update=20:05:33`、**age 0.8s**、线程 24、**零重启**、优先级仍 **16384**（#141 仍活体，待您定是否提到 Normal）。
+
+### 40.14 #143 B 交付（21:00，按建议进行）
+
+用户「按建议进行」→ 执行 #143 方案 B（只读观测，自主可做）。交付 `scripts/ops/rule_gate_liveness.py`（退出码 0/2）＋ `tests/unit/test_rule_gate_liveness.py`（10 例），提交 **`899d688`**。**改前必红已证**（模块不存在 `FileNotFoundError`）→ 实现后 **10 passed**。三门禁真实退出码全 0、**LOC 227478 不变（生产代码零改动）**。
+
+**实盘读测结论**：10 条 REJECT 规则里，**4 条字段已注入、真正可用**（`risk_max_leverage`=leverage、`signal_low_confidence`=confidence、`order_min_quantity`=quantity、`position_max_count`=current_position_count）；**1 条确认失效**（`risk_min_margin`：今日 404 次 fail-open 跳过，且 `margin_after` 全仓 0 处生产引用＝从未注入）；**5 条疑似失效**（字段只出现在 `details`/`decision.data`/`position` 等**非 signal_dict** 字典，未进 `_run_rule_gate` 的 enriched）：`capital_allocation_exceeded`（`allocation_used_pct` 0 引用，最实）、`risk_daily_loss_limit`（`daily_loss_pct`）、`risk_consecutive_losses`（`consecutive_losses`）、`risk_max_exposure`（`exposure`）、`market_extreme_volatility_block`（`volatility_pct`）。
+
+**诚实边界**：工具把「字段不在注入集合且无跳过」标为**疑似**并注明「可能来自 signal_dict 透传」，不武断判死；上文「疑似失效」的四字段我已手动追到注入点都是非信号字典，但仍以「疑似」落笔，因为 signal 生产链是动态字典、无法 100% 静态穷举。**未跑全量回归**：本交付生产代码零改动（LOC 未变、三门禁全 0），而 #141 已证 BelowNormal 回归与实盘平级竞争 CPU——不为零生产收益再制造一次争抢；下次任何生产代码改动仍照常跑全量回归。**方案 A（注入真实 `margin_after` 等）仍须签字**＋先只读试算命中率（小账户 `margin_after<50` 可能长期为真、会大面积拒单）。

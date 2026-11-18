@@ -323,6 +323,14 @@ def is_sync_idle(self, channel: str) -> bool:
 - **停摆今日 174 次**（+6 全在回归窗口后：19:51:00/19:55:34/19:56:02/19:56:37/19:57:51/20:00:44）。
 - 收口提交 `1d9095d` 后三门禁复跑真实退出码全 0、LOC 未变；实盘 20:05 pid 32984、uptime 25.54h、心跳 age 0.8s、零重启、prio 仍 16384（#141 待您定）。
 
+### 13. #143 B 交付（21:00，按建议进行）
+
+用户「按建议进行」→ 执行 #143 方案 B（只读观测，自主可做）。交付 `scripts/ops/rule_gate_liveness.py`（退出码 0/2）＋ `tests/unit/test_rule_gate_liveness.py`（10 例），提交 **`899d688`**。改前必红（`FileNotFoundError`）→ 10 passed。三门禁真实退出码全 0、**LOC 227478 不变（生产零改动）**。
+
+**实盘读测**：10 条 REJECT 规则，**4 条字段已注入可用**（leverage/confidence/quantity/current_position_count）；**1 条确认失效** `risk_min_margin`（404 次跳过，`margin_after` 全仓 0 处生产引用）；**5 条疑似失效**（字段只在 `details`/`decision.data`/`position` 非信号字典，未进 `_run_rule_gate` 的 enriched）：`capital_allocation_exceeded`（`allocation_used_pct` 0 引用）、`risk_daily_loss_limit`、`risk_consecutive_losses`、`risk_max_exposure`、`market_extreme_volatility_block`。
+
+**诚实边界**：疑似项已手动追到注入点均为非信号字典，仍以「疑似」落笔（signal 生产链为动态字典、无法 100% 静态穷举）。**未跑全量回归**（生产零改动；#141 已证 BelowNormal 回归与实盘平级竞争，不为零生产收益再造争抢；下次生产代码改动照跑）。**方案 A（注入真实 margin_after 等）仍须签字**＋先只读试算命中率（小账户可能大面积拒单）。
+
 ---
 
 ## 2026-11-18 14:05–14:35 — 第十八轮：#133 A（200→400）＝先证伪「已在 append/atomic 路径上」这个前提，量出 1.87× 阻塞后配对修复才敢放宽；附带证伪 #132 的归因

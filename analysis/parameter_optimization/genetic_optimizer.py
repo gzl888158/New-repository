@@ -202,9 +202,6 @@ class GeneticOptimizer:
         self._crowding_distance = cfg.get("crowding_distance", False)
         self._diversity_threshold = cfg.get("diversity_threshold", 0.05)
         self._restart_on_stagnation = cfg.get("restart_on_stagnation", False)
-        # 并行
-        self._parallel_eval = cfg.get("parallel_eval", True)
-        self._max_workers = cfg.get("max_workers", 4)
         # SBX参数
         self._sbx_eta = cfg.get("sbx_eta", 20)
         self._pm_eta = cfg.get("pm_eta", 20)
@@ -300,26 +297,15 @@ class GeneticOptimizer:
             return float('-inf')
 
     async def _evaluate_population(self, population: List[Individual]):
-        """并行评估种群适应度"""
-        if self._parallel_eval:
-            tasks = [self._evaluate_individual(ind) for ind in population]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for ind, r in zip(population, results):
-                if isinstance(r, Exception):
-                    ind.fitness = float('-inf')
-                elif r is None:
-                    ind.fitness = float('-inf')
-                else:
-                    try:
-                        v = float(r)
-                    except (TypeError, ValueError):
-                        v = float('-inf')
-                    ind.fitness = v if math.isfinite(v) else float('-inf')
-                self._eval_count += 1
-        else:
-            for ind in population:
-                ind.fitness = await self._evaluate_individual(ind)
-                self._eval_count += 1
+        """串行评估种群适应度（#60）。
+
+        原 gather 分支是假并行：fitness 同步且从不清让，gather 得不到任何并发收益，
+        却把整个种群的回测连续压在事件循环上。回测引擎非线程安全，故这里必须串行；
+        fitness 由编排器 offload 到线程后，每次评估都清让，交易循环不再被冻结。
+        """
+        for ind in population:
+            ind.fitness = await self._evaluate_individual(ind)
+            self._eval_count += 1
 
     # ── 选择操作 ──────────────────────────────────────────────
 

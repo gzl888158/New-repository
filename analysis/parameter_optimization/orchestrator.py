@@ -24,6 +24,7 @@ from typing import Dict, Any, Optional, List, Callable
 import numpy as np
 from loguru import logger
 
+from analysis.parameter_optimization._offload import offload_fitness
 from analysis.parameter_optimization.genetic_optimizer import (
     GeneticOptimizer, ParameterDef, GAOptimizationResult,
 )
@@ -219,7 +220,7 @@ class ParameterOptimizationOrchestrator:
 
         self._ga = GeneticOptimizer(self._config)
         self._ga.set_param_defs(self._param_defs)
-        self._ga.set_fitness_fn(self._fitness_fn)
+        self._ga.set_fitness_fn(offload_fitness(self._fitness_fn))
 
         try:
             ga_result = await asyncio.wait_for(
@@ -245,7 +246,7 @@ class ParameterOptimizationOrchestrator:
 
         self._bo = BayesianOptimizer(self._config)
         self._bo.set_param_defs(self._param_defs)
-        self._bo.set_fitness_fn(self._fitness_fn)
+        self._bo.set_fitness_fn(offload_fitness(self._fitness_fn))
 
         # 热启动：将 GA 最优参数注入为 BO 初始观测，加速局部精调收敛
         if use_ga_best and result.ga_result and result.ga_result.best_params:
@@ -312,8 +313,8 @@ class ParameterOptimizationOrchestrator:
         self._wf.set_eval_fn(wf_eval)
 
         try:
-            wf_result = await asyncio.wait_for(
-                self._wf.analyze(),
+            wf_result = await asyncio.wait_for(  # 超时只取消等待，工作线程无法中断
+                asyncio.to_thread(asyncio.run, self._wf.analyze()),
                 timeout=self._timeout_seconds
             )
             result.wf_result = wf_result
@@ -345,7 +346,7 @@ class ParameterOptimizationOrchestrator:
 
         try:
             mc_result = await asyncio.wait_for(
-                self._mc.validate(),
+                asyncio.to_thread(asyncio.run, self._mc.validate()),
                 timeout=self._timeout_seconds
             )
             result.mc_result = mc_result
@@ -527,7 +528,6 @@ class ParameterOptimizationOrchestrator:
             "default_strategy": self._default_strategy.value,
             "param_count": len(self._param_defs),
             "history_count": len(self._history),
-            "in_memory_history_count": len(self._history),
             "persisted_history_count": persisted_count,
             "persisted_history_error": self._history_load_error or persisted_count_error,
             "last_optimization": self._history[-1].timestamp if self._history else None,

@@ -44,15 +44,15 @@ LIVE_BALANCE = {"totalEq": "121.64506217680176", "details": [
 ]}
 
 
-# ---------------------------------------------------------------- A) 缺陷本体
-def test_production_counts_spot_notional_as_margin_and_fails_closed():
-    """现货不占保证金，但生产口径把 9.0864 记成 strategy_used_margin ⇒ delta 超容差。"""
+# ---------------------------------------------------------------- A) 缺陷本体（#134/#116 修复后口径）
+def test_spot_notional_no_longer_counted_as_margin():
+    """#134 修复后：现货不占保证金，不再计入 strategy_used_margin；外部＝残差。"""
     split = split_margin_attribution([SUI_SPOT], 0.0)
-    assert split.strategy_used_margin == pytest.approx(9.0864)
+    assert split.strategy_used_margin == 0.0
     assert split.framework_external_margin == 0.0
-    assert split.delta == pytest.approx(9.0864)
-    assert split.ok is False, "容差 max(5,0,0.909)=5 < 9.0864，必须 fail-closed"
-    assert split.strategy_usage == {"spot_grid": pytest.approx(9.0864)}
+    assert split.delta == pytest.approx(0.0)
+    assert split.ok is True
+    assert split.strategy_usage == {}
 
 
 def test_same_notional_on_swap_reconciles():
@@ -120,16 +120,13 @@ def test_spot_deployment_ignores_unfilled():
 
 
 # ---------------------------------------------------------------- D) 判定与渲染
-def test_diagnose_attributes_failure_to_spot_and_whatif_passes():
+def test_diagnose_spot_exclusion_now_reconciles():
+    """#134 修复后：现货排除使 live 对账通过（whatif 与 live 同口径，不再有「试算」差异）。"""
     rep = mac.diagnose([SUI_SPOT], LIVE_BALANCE, [])
-    assert rep["live"]["ok"] is False
-    assert rep["whatif_excluding_spot"]["ok"] is True
+    assert rep["live"]["ok"] is True
     assert rep["spot"]["total"] == pytest.approx(9.0864)
     text = mac.render(rep)
-    assert "现货名义误计入保证金" in text
-    assert "试算·未接线" in text
-    assert "待用户签字" in text
-    assert "✅" not in text
+    assert "对账通过" in text
 
 
 def test_diagnose_refuses_to_blame_spot_when_gap_survives_removal():
@@ -205,7 +202,7 @@ def test_offline_inputs_mark_cashbal_unqueryable(tmp_path, monkeypatch):
     assert "问不到" in src["note"]
     rep = mac.diagnose([SUI_SPOT], src["account_info"], src["positions"])
     assert rep["spot_coverage"][0]["covered"] is None
-    assert rep["live"]["ok"] is False
+    assert rep["live"]["ok"] is True
 
 
 def test_main_offline_json_and_text(tmp_path, monkeypatch, capsys):
@@ -218,10 +215,10 @@ def test_main_offline_json_and_text(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(mac, "DATA", tmp_path)
     assert mac.main(["--offline", "--db", str(db), "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["live"]["ok"] is False
+    assert payload["live"]["ok"] is True
     assert payload["spot"]["total"] == pytest.approx(9.0864)
     assert mac.main(["--offline", "--db", str(db)]) == 0
-    assert "现货名义误计入保证金" in capsys.readouterr().out
+    assert "对账通过" in capsys.readouterr().out
 
 
 def test_main_rest_failure_exits_2_without_verdict(tmp_path, monkeypatch, capsys):

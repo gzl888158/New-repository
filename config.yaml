@@ -69,7 +69,7 @@ execution:
   orphan_stop_loss_enabled: true
   orphan_stop_loss_pct: 0.01  # 原 0.02：幽灵持仓止损收紧，orphan 本就是异常状态
   orphan_take_profit_pct: 0.04
-  orphan_stop_loss_failure_auto_close: true
+  orphan_stop_loss_failure_auto_close: false  # #71：框架外持仓一律不自动平、只告警——孤儿止损触发后剩余仓位不再自动市价平
   no_trade_volatility_threshold: 0.1
   stale_price_max_drift: 0.02
   leverage_cache_ttl_sec: 1800

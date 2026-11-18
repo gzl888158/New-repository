@@ -14,6 +14,8 @@ from kernel.capital_utilization_engine import (
     UtilizationAction,
     UtilizationTier,
 )
+from kernel.numeric import safe_float
+from kernel.spot_holdings import is_spot_symbol
 from risk.margin_attribution import split_margin_attribution
 
 
@@ -124,6 +126,8 @@ class AdaptiveCapitalUtilizationMixin:
                 used_margin = 0.0
             if not np.isfinite(available):
                 available = 0.0
+            # #134: 现货部署算资金占用，不把已部署现货当空闲现金（否则解除 fail-closed 后闲置加仓会过度投放）
+            available = max(0.0, available - self._spot_deployment())
 
             utilization_rate = used_margin / total_equity if total_equity > 0 else 0
 
@@ -257,9 +261,24 @@ class AdaptiveCapitalUtilizationMixin:
 
         return total_equity, used_margin, available
 
+    def _spot_deployment(self) -> float:
+        """#134：现货持仓的名义部署（权益、不占保证金）——闲置资金优化不得把它当空闲现金。"""
+        try:
+            records = self.sqlite_storage.get_trade_records_by_status("open") or []
+        except Exception:
+            return 0.0
+        total = 0.0
+        for rec in records:
+            if not rec.get("filled_price") or not is_spot_symbol(rec.get("symbol")):
+                continue
+            notional = safe_float(rec.get("margin"))
+            if notional <= 0:
+                notional = safe_float(rec.get("quantity")) * safe_float(rec.get("filled_price"))
+            total += notional
+        return total
+
     def _compute_strategy_margin_usage(self, used_margin: float):
         """按归属拆分持仓保证金并与账户级 used_margin 对账。
-
         返回 (strategy_usage, strategy_used_margin, delta, reconciliation_ok,
         framework_external_margin)。口径与实盘失败模式见 `risk/margin_attribution.py`。
         """

@@ -103,12 +103,22 @@ class AlertManager:
             if all(r is not True for r in results):
                 self._metrics.record("alerts_failed_total", 1.0)
                 self._fallback_to_file(alert_data)
+                # #105：投递失败必须可检测——高危告警所有通道失败落 error 日志，避免静默丢失
+                if severity in ("CRITICAL", "EMERGENCY"):
+                    logger.critical(
+                        f"[alert-delivery] {severity} 告警所有通道投递失败，已写 fallback: "
+                        f"{alert_type}: {message[:120]}")
             else:
                 self._metrics.record("alerts_sent_total", 1.0)
         else:
             if not self._no_provider_warned:
                 self._no_provider_warned = True
                 logger.warning("No alert providers configured with credentials")
+            # #105：无投递通道时高危告警必须可检测
+            if severity in ("CRITICAL", "EMERGENCY"):
+                logger.critical(
+                    f"[alert-delivery] {severity} 告警无投递通道（provider 未配置）: "
+                    f"{alert_type}: {message[:120]}")
 
     def _should_filter(self, severity: str) -> bool:
         levels = {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3, "CRITICAL": 4, "EMERGENCY": 5}

@@ -72,10 +72,8 @@ class MitigationAction(Enum):
 
 
 # #126：这四类缓解全依赖 session_manager（实盘从未注入），缺它时只能空转，不得记 executed
-_SESSION_BOUND_MITIGATIONS = frozenset({
-    MitigationAction.PAUSE_STRATEGY, MitigationAction.PAUSE_ALL,
-    MitigationAction.DRAIN_POSITION, MitigationAction.EMERGENCY_STOP,
-})
+_SESSION_BOUND_MITIGATIONS = frozenset({MitigationAction.PAUSE_STRATEGY, MitigationAction.PAUSE_ALL,
+                                        MitigationAction.DRAIN_POSITION, MitigationAction.EMERGENCY_STOP})
 
 
 @dataclass
@@ -808,6 +806,7 @@ class RealTimeRiskMonitor:
             logger.warning(f"Mitigation NOT executed: {event.mitigation.value} for {event.event_type} -> session_manager 未注入，风险未处置")
             result = "skipped:no_session_manager"
         else:
+            logger.info(f"Mitigation dispatch: {event.mitigation.value} for {event.event_type}")
             try:
                 if event.mitigation == MitigationAction.PAUSE_STRATEGY:
                     await self._mitigate_pause_strategy(event)

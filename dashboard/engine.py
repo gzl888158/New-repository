@@ -752,8 +752,11 @@ class DashboardEngine:
             account_data = self._fetch_okx_account()
             total_equity = float(account_data.get("totalEq", 1)) if account_data else 1
             # 合约来自 /account/positions，现货只来自 /account/balance，两者并起来才是完整敞口
-            positions_data = list(positions_data) + self._spot_positions_from_balance(
-                account_data, total_equity)
+            all_spot = self._spot_positions_from_balance(account_data, total_equity)
+            # 主持仓表只保留非 dust 现货；dust 单独汇总，供前端「现货持仓」模块展示
+            valid_spot = [p for p in all_spot if not p.get("is_dust", False)]
+            dust_spot = [p for p in all_spot if p.get("is_dust", False)]
+            positions_data = list(positions_data) + valid_spot
 
             items: List[PositionItem] = []
             # 多维聚合
@@ -910,7 +913,23 @@ class DashboardEngine:
                     "avg_leverage": round(sum(p.leverage for p in swap_items) / max(len(swap_items), 1), 1),
                     "spot_positions": len(spot_items),
                     "spot_notional": round(sum(p.notional for p in spot_items), 2),
+                    "dust_count": len(dust_spot),
+                    "dust_notional": round(sum(float(p.get("notionalUsd", 0) or 0) for p in dust_spot), 4),
                 },
+                # 全量现货持仓（含 dust 碎币），供前端「现货持仓」模块独立展示
+                "spot_holdings": [
+                    {
+                        "symbol": p.get("instId", ""),
+                        "symbol_base": p.get("instId", "").replace("-USDT", ""),
+                        "inst_type": "SPOT",
+                        "side": "long",
+                        "quantity": round(float(p.get("pos", 0) or 0), 8),
+                        "mark_price": round(float(p.get("markPx", 0) or 0), 6),
+                        "notional": round(float(p.get("notionalUsd", 0) or 0), 4),
+                        "is_dust": bool(p.get("is_dust", False)),
+                    }
+                    for p in sorted(all_spot, key=lambda x: float(x.get("notionalUsd", 0) or 0), reverse=True)
+                ],
                 "timestamp": datetime.now().isoformat(),
             }
 
@@ -1597,7 +1616,7 @@ class DashboardEngine:
                                      total_equity: float) -> List[Dict[str, Any]]:
         """把 balance.details 里的现货持币折算成持仓口径（/account/positions 只返回衍生品）。
 
-        碎币不进面板：实盘账户常年挂着 20+ 个 1e-9 级 dust，全列出来只会淹没真实敞口。
+        返回全量现货（含 dust 碎币），每项带 is_dust 标记，由调用方决定是否过滤。
         现货没有均价/浮盈概念可用余额口径反推（余额只给数量与估值），故 avgPx/upl 留空，
         由前端显示 '--' 而不是伪造成 0。
         """
@@ -1609,12 +1628,14 @@ class DashboardEngine:
             ccy = str(detail.get("ccy", "") or "")
             qty = float(detail.get("cashBal") or 0)
             usd = float(detail.get("eqUsd") or 0)
-            if not ccy or ccy in _SPOT_CASH_CCYS or qty <= 0 or usd < floor_usd:
+            if not ccy or ccy in _SPOT_CASH_CCYS or qty <= 0:
                 continue
+            is_dust = usd < floor_usd
             items.append({
                 "instId": f"{ccy}-USDT", "instType": "SPOT", "posSide": "long",
                 "pos": qty, "notionalUsd": usd, "markPx": usd / qty,
                 "avgPx": 0, "upl": 0, "margin": usd, "lever": 1, "liqPx": 0,
+                "is_dust": is_dust,
             })
         return items
 

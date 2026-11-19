@@ -694,6 +694,16 @@
                 <div class="panel-header"><span class="panel-title">持仓明细</span></div>
                 <div class="panel-body"><div class="table-wrapper"><table class="data-table" id="posDetailTable"><thead><tr><th>币种</th><th>方向</th><th>数量</th><th>开仓价</th><th>标记价</th><th>清算价</th><th>保证金</th><th>浮盈</th><th>杠杆</th><th>策略</th><th>风险</th></tr></thead><tbody></tbody></table></div></div>
             </div>
+            <div class="panel" style="grid-column: span 2;">
+                <div class="panel-header">
+                    <span class="panel-title">现货持仓</span>
+                    <span class="panel-badge" id="badgeSpot" style="background:var(--green-bg);color:var(--green)">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="stats-grid cols-3" id="spotSummaryGrid" style="margin-bottom:8px;"></div>
+                    <div class="table-wrapper"><table class="data-table" id="spotHoldingsTable"><thead><tr><th>币种</th><th>数量</th><th>估价单价</th><th>估值(USDT)</th><th>类型</th></tr></thead><tbody></tbody></table></div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -1840,6 +1850,42 @@ function renderPositionDistribution(data) {
             <td>${p.inst_type === 'SPOT' ? '--' : `<span class="risk-dot ${p.risk_level}"></span>${p.risk_score?.toFixed(0)}`}</td>
         </tr>
     `).join('');
+
+    // ─── 现货持仓（独立模块，含 dust 碎币）───
+    const spotHoldings = data?.spot_holdings || [];
+    const dustCount = summary.dust_count || 0;
+    const dustNotional = summary.dust_notional || 0;
+    const validSpot = spotHoldings.filter(s => !s.is_dust);
+    const spotBadge = document.getElementById('badgeSpot');
+    if (spotBadge) {
+        const totalSpotNotional = (summary.spot_notional || 0) + dustNotional;
+        spotBadge.textContent = `${spotHoldings.length} 种 | $${totalSpotNotional.toFixed(2)}`;
+        spotBadge.className = 'panel-badge ' + (spotHoldings.length > 0 ? 'green' : '');
+    }
+    const spotSummaryGrid = document.getElementById('spotSummaryGrid');
+    if (spotSummaryGrid) {
+        spotSummaryGrid.innerHTML = `
+            <div class="stat-card"><div class="stat-label">有效现货</div><div class="stat-value" style="color:var(--green)">${validSpot.length} 种</div><div class="stat-sub">$${(summary.spot_notional||0).toFixed(2)}</div></div>
+            <div class="stat-card"><div class="stat-label">碎币(dust)</div><div class="stat-value" style="color:var(--text-muted)">${dustCount} 种</div><div class="stat-sub">$${dustNotional.toFixed(4)}</div></div>
+            <div class="stat-card"><div class="stat-label">现货总估值</div><div class="stat-value">$${((summary.spot_notional||0)+dustNotional).toFixed(2)}</div><div class="stat-sub">含 dust</div></div>
+        `;
+    }
+    const spotTbody = document.querySelector('#spotHoldingsTable tbody');
+    if (spotTbody) {
+        if (spotHoldings.length === 0) {
+            spotTbody.innerHTML = `<tr><td colspan="5" class="empty-state">无现货持仓</td></tr>`;
+        } else {
+            spotTbody.innerHTML = spotHoldings.map(s => `
+                <tr style="${s.is_dust ? 'opacity:0.5;' : ''}">
+                    <td>${s.symbol_base}${s.is_dust ? ' <span style="font-size:9px;color:var(--text-muted)">dust</span>' : ''}</td>
+                    <td>${s.quantity}</td>
+                    <td>$${s.mark_price > 0 ? s.mark_price.toFixed(6) : '--'}</td>
+                    <td>$${s.notional.toFixed(4)}</td>
+                    <td><span style="font-size:9px;color:var(--text-muted)">现货</span></td>
+                </tr>
+            `).join('');
+        }
+    }
 }
 
 // ─── Risk Dashboard ───

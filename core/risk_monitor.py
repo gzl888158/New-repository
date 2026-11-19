@@ -71,6 +71,13 @@ class MitigationAction(Enum):
     EMERGENCY_STOP = "emergency_stop"    # 紧急停止
 
 
+# #126：这四类缓解全依赖 session_manager（实盘从未注入），缺它时只能空转，不得记 executed
+_SESSION_BOUND_MITIGATIONS = frozenset({
+    MitigationAction.PAUSE_STRATEGY, MitigationAction.PAUSE_ALL,
+    MitigationAction.DRAIN_POSITION, MitigationAction.EMERGENCY_STOP,
+})
+
+
 @dataclass
 class RiskScore:
     """风险评分"""
@@ -793,25 +800,28 @@ class RealTimeRiskMonitor:
         self._last_mitigation_time = time.time()
         self._mitigation_count_hour += 1
 
-        logger.info(f"Executing mitigation: {event.mitigation.value} for {event.event_type}")
-
         result = "executed"
-        try:
-            if event.mitigation == MitigationAction.REDUCE_POSITION:
-                await self._mitigate_reduce_position(event)
-            elif event.mitigation == MitigationAction.PAUSE_STRATEGY:
-                await self._mitigate_pause_strategy(event)
-            elif event.mitigation == MitigationAction.PAUSE_ALL:
-                await self._mitigate_pause_all(event)
-            elif event.mitigation == MitigationAction.DRAIN_POSITION:
-                await self._mitigate_drain_position(event)
-            elif event.mitigation == MitigationAction.EMERGENCY_STOP:
-                await self._mitigate_emergency_stop(event)
-            else:
-                result = "notified_only"
-        except Exception as e:
-            logger.error(f"Mitigation failed: {event.mitigation.value} - {e}")
-            result = f"failed: {e}"
+        if event.mitigation == MitigationAction.REDUCE_POSITION:
+            logger.warning(f"Mitigation NOT wired: {event.mitigation.value} for {event.event_type} -> 无下单动作，风险未处置")
+            result = "no_op:not_wired"
+        elif event.mitigation in _SESSION_BOUND_MITIGATIONS and self._session_manager is None:
+            logger.warning(f"Mitigation NOT executed: {event.mitigation.value} for {event.event_type} -> session_manager 未注入，风险未处置")
+            result = "skipped:no_session_manager"
+        else:
+            try:
+                if event.mitigation == MitigationAction.PAUSE_STRATEGY:
+                    await self._mitigate_pause_strategy(event)
+                elif event.mitigation == MitigationAction.PAUSE_ALL:
+                    await self._mitigate_pause_all(event)
+                elif event.mitigation == MitigationAction.DRAIN_POSITION:
+                    await self._mitigate_drain_position(event)
+                elif event.mitigation == MitigationAction.EMERGENCY_STOP:
+                    await self._mitigate_emergency_stop(event)
+                else:
+                    result = "notified_only"
+            except Exception as e:
+                logger.error(f"Mitigation failed: {event.mitigation.value} - {e}")
+                result = f"failed: {e}"
 
         event.mitigation_result = result
 
@@ -831,16 +841,6 @@ class RealTimeRiskMonitor:
                     cb(event)
             except Exception as e:
                 logger.error(f"Mitigation callback error: {e}")
-
-    async def _mitigate_reduce_position(self, event: RiskEvent):
-        """减仓缓解"""
-        if self._position_manager:
-            positions = self._position_manager.get_all_positions()
-            # 按未实现亏损排序，优先减亏损最大的
-            positions.sort(key=lambda p: p.unrealized_pnl)
-            worst_pos = positions[0] if positions else None
-            if worst_pos:
-                logger.info( f"Reducing worst position: {worst_pos.symbol} " f"PnL={worst_pos.unrealized_pnl:.2f}" )
 
     async def _mitigate_pause_strategy(self, event: RiskEvent):
         """暂停策略缓解"""

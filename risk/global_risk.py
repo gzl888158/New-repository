@@ -95,6 +95,14 @@ class GlobalRiskControl:
         """#51：按故障范围取冷却时长——单标的短停、多标的全停。"""
         return self._tier_cooldown_single_symbol if fault_scope == "single" else self._tier_cooldown_seconds
 
+    async def _refresh_tier_fault_scope(self) -> None:
+        """#51：抓当前持仓数，判定最近一次 tier3 触发的故障范围（单标的短停/多标的系统性长停）。"""
+        try:
+            positions = await asyncio.to_thread(self.okx_client.get_positions)
+            self._tier_fault_scope = self._classify_tier_fault_scope(len(positions or []))
+        except Exception:
+            self._tier_fault_scope = "multi"
+
     def set_order_executor(self, order_executor):
         """注入订单执行器（风控前置：平仓/减仓信号走 order_executor 经五层风控校验）"""
         self._order_executor = order_executor
@@ -512,12 +520,7 @@ class GlobalRiskControl:
         tier3_in_cooldown = (time.time() - self._tier_last_recovered[3]) < self._tier_cooldown_for(self._tier_fault_scope)
         if drawdown >= self._tier3_threshold and not self._tier_triggered[3] and not self._is_paused and not tier3_in_cooldown:
             logger.warning(f"TIER 3 RISK: Drawdown {drawdown:.2%} >= {self._tier3_threshold:.2%}, reducing 60% positions")
-            # 记录故障范围：持仓数 ≤1 为单标的故障（冷却短），否则多标的系统性（冷却长）
-            try:
-                positions = await asyncio.to_thread(self.okx_client.get_positions)
-                self._tier_fault_scope = self._classify_tier_fault_scope(len(positions or []))
-            except Exception:
-                self._tier_fault_scope = "multi"
+            await self._refresh_tier_fault_scope()
             await self._reduce_all_positions(0.60, "tier3_drawdown")
             self._tier_triggered[3] = True
 

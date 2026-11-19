@@ -51,7 +51,6 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
         self._adaptive_position_sizer = None
         self._intelligent_agent = None
         self._orphan_close_orders: Dict[str, str] = {}
-        self._position_manager = None  # #120：由 scheduler 注入，供 P7-4 判「策略在管 symbol」
 
         # ── 企业级资金管理引擎：可部署性感知分配 + 资金流动加速 ──
         cm_cfg = config.get("capital_management", {})

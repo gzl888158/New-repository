@@ -693,3 +693,163 @@ pid 38692 running / uptime 11615s / heartbeat age 5s；回归窗（15:54–16:01
 **#126-b/#159 结案**：缓解链第一次真正接到了能落地的目标，且**接的是不花真钱的那一侧**——EMERGENCY→L0 KillSwitch（只冻开仓、穿透平仓、需人工解除、两周期去抖）已上膛并经生产形态回放证明三级回执；REDUCE→`global_risk` 已接线但按实测频次刻意不上膛，回执 `skipped:reduce_disabled`＋`would_fire` 计数让"没开火"同样可审计；`PAUSE_*/DRAIN` 继续诚实报 `skipped:no_session_manager`。第 26 轮 #126 解决的"假回执"和第 34 轮解决的"真动作"合起来才是防线：**回执必须说真话，动作必须不越权**。
 
 **判据链已闭合到可决策**：#153/#154（口径）→ #145（恒真）→ #126-b（接线）→ 新暴露的 #166（唯一仍在生产 armed 的无归属全平出口）。第 35 轮默认动作为 #166 的归属过滤（保护性收紧，方向与 #96/#98/#115/#124 一致），政策侧（断流是否仍全平）等用户一句话。
+
+---
+
+## 四十九、第三十五轮：#166 紧急全平链加归属门禁（不再吃手动仓）
+
+### 49.1 事故链精确化（11-10 的真实两次触发，一次成、一次败）
+
+第 34 轮登记 #166 时对 `logs/trading_2026-11-10.log` 只做了一行摘要。本轮把 13:46:46–13:47:03 整段拉出来逐行核对，机制比登记时更清楚，也更难受：
+
+| 时刻 | 线程/事件 | 事实 |
+|---|---|---|
+| 13:46:49.102 | `core.risk_gate:_trigger_emergency:1462`（在事件循环线程上，由 `_position_risk_monitor_loop:399` 的 L5 检查发起） | `!!! 紧急熔断触发 !!! 原因: [network_disconnect] 网络断开 305秒` |
+| 13:46:49.291 | `_task_infra:_emergency_close_all:104` | `Emergency close dispatched: SUI-USDT-SWAP qty=19.0000` |
+| 13:46:49.365 | `execution.order_queue:add_order:136` | `Order added: ORD00000006, strategy: system, priority: 3` |
+| 13:47:03 | 交易所回执 | **成交**，19 张 SUI 市价卖 |
+| 13:46:49.427 | 同一次网络故障的**第二个**触发（`evt-mwa9kbln-00153`，risk_gate 同步线程，冷却期内升级 level=1） | 再次进入 `_emergency_close_all` |
+| 13:46:50.043 | `_task_infra:_emergency_close_all:106` | `Error closing SUI-USDT-SWAP in emergency: no running event loop` |
+
+三点更正与澄清：
+
+1. **"no running event loop" 只挡住了重复的那一次全平，第一次是真成交的。** 登记 #166 时我写的是"该 bug 有时替本账户挡住一次全平"，方向对但会让人低估危害——它不是"挡住了全平"，而是"挡住了第二次全平"。同一线程上下文里如果循环还在，它就是全额成交。
+2. **`_trigger_emergency` 有两个不同线程的入口**（事件循环线程的 `_position_risk_monitor_loop` 与 risk_gate 同步线程），后者没有运行中的循环 ⇒ 这条链在生产里是**半概率执行**的：同一故障，可能平、可能只留一行 ERROR。不可预测的保护等于没有保护，这对策略和对用户都是坏消息。
+3. 今日（11-19）`EMERGENCY CLOSE ALL` 出现 **0 次**，`risk_gate_status.json` 的 `l5.emergency_triggered=false`/`cooldown_seconds=300`/`last_data_age=3.0`（21:34:51 快照）——本轮修的是**未触发的武装态**，不是止血。
+
+### 49.2 实施（三处判据 + 一条出口复核 + 一份回执）
+
+归属口径沿用第 19 轮起的同一把尺子（`kernel/manual_override_scope.is_protected_symbol`，symbol 粒度，豁免合约整体不碰）：
+
+1. `orchestration/scheduler/_task_infra.py:_emergency_close_all` —— 逐仓先问 `is_protected_symbol(position.symbol, "L5 紧急全平 close_all")`，命中即 `skipped_protected += 1; continue`。这一处同时覆盖三个生产入口：`_scheduler.py:242` 的 `close_all_cb`（L5 熔断）、`_signal_pipeline.py:251` ContractRiskAnalyzer 的 `on_emergency_close`。
+2. `orchestration/scheduler/_signal_pipeline.py:_on_risk_reduce_size` —— 同族站点（`strategy_name="system"`、`reduce_ratio=0.3`、数量同样取自 `get_positions()`）在冷却判定**之前**加同一句门禁；门禁放在前面是为了让豁免合约不消耗 `_last_reduce_size_ts` 状态，豁免解除后仍按原节奏处置。
+3. `kernel/manual_override_scope.py:ACCOUNT_RISK_STRATEGIES` 追加 `"system"` —— 使 #124 的"提交出口重问归属"真正覆盖这条链。原表内六个名字都是 `risk_*`/`global_risk` 这类显式风控策略名，而全平/缩仓这两条链的署名是 `"system"`，**不在表内 ⇒ `is_unowned_risk_order()` 恒 False ⇒ 出口复核对这条唯一会"平掉整个交易所持仓"的路径完全不设防**。判定与提交实测隔 13s（#124 原始证据），只在决策点问一次不够。
+4. `_emergency_close_all` 现在打一条**可对账回执**：`Emergency close_all receipt: dispatched=N skipped_protected=N skipped_no_loop=N skipped_unavailable=N of M exchange positions`。旧代码在这点上是**说谎的**：`logger.critical("Emergency close dispatched: ...")` 写在 `if hasattr(self.order_executor, 'handle_signal')` 之外——没有出口也照打"已派发"；收尾那句 `dispatched: {len(positions)} positions` 把零仓、豁免仓、异常仓全算进派发数。这与 #126/#156 是同一类缺陷（结论与事实脱钩），本轮一并修掉，测试 `test_close_all_never_claims_dispatch_without_executor` 钉死。
+5. **无循环＝显式 fail-closed**：`_has_running_loop()` 在派发前问一次，没有循环就打 `Emergency close NOT dispatched for X: no running event loop (fail-closed，不另起循环去市价平仓)` 并计入回执，而不是让 `asyncio.create_task` 抛异常、被宽 except 吞成一行 ERROR。
+
+### 49.3 三个刻意的不做
+
+- **不把"无循环时派不出去"改成"另起循环也要平掉"。** 技术上很容易（`asyncio.new_event_loop()` 或 `run_coroutine_threadsafe` 持一个主循环引用），但那是把 11-10 的偶然事故面变成确定成交面。当前这条链的正确性不该由缺循环来保证，所以把它做成**显式、带回执、有单测**的不动作；真正的补救是 §49.6 的决策项。
+- **不改触发阈值**（`risk.network_timeout_threshold: 300`、`black_swan.emergency_full_close_pct: 0.12` 原样）。本轮只回答"要平时平谁的仓"，不回答"该不该平"。
+- **不给看板显式全平加门禁**：`execution/manual_intervention.py:_execute_emergency_close_all` 是操作者显式指令的独立实现（自带 `_fetch_positions_safe` fail-closed + `close_position`），按 `manual_override_scope` 模块口径"显式干预不走这里，但要看得见被豁免的仓位"，本轮不碰。
+
+### 49.4 测试与门禁
+
+新 `tests/unit/test_emergency_close_all_166.py` **9 例**，对**改前 HEAD** 实测 **7 failed / 2 passed**——两条 pass 是刻意放的"反向控制"（`test_strategy_owned_closes_still_pass_exit_recheck`、`test_reduce_size_still_works_for_our_position`），用来证明我没把门禁做成"一律不动手"：
+
+| 用例 | 钉死的判据 | 改前 |
+|---|---|---|
+| `test_close_all_skips_manual_override_symbol` | 豁免仓不派发、回执 `skipped_protected=1`/`dispatched=1` | FAIL（两仓都派发） |
+| `test_close_all_protects_everything_when_all_whitelisted` | 实盘今日形态（ETH/XRP 空单也在豁免合约上）⇒ 整条链不动手 | FAIL |
+| `test_close_all_never_claims_dispatch_without_executor` | 无出口时不得打"已派发"，回执 `dispatched=0` | FAIL（假回执） |
+| `test_close_all_without_running_loop_is_fail_closed` | 线程无循环：不派发 + `skipped_no_loop=1` + 不把异常抛回熔断链 | FAIL（只有 `Error closing ...` 且靠事故） |
+| `test_close_all_dispatches_inside_running_loop` | 同一段代码在有循环时**必须真派发**（防"恒不派发"式假安全） | FAIL（无回执） |
+| `test_system_strategy_is_covered_by_submit_exit_recheck` | `"system" in ACCOUNT_RISK_STRATEGIES` 且出口对豁免合约判越权 | FAIL |
+| `test_reduce_size_skips_manual_override_symbol` | 缩仓 30% 不吃手动仓 | FAIL |
+
+配套跑 `tests/unit/test_l3_manual_override_race.py`（#124 原有 7 例）确认加 `"system"` 没有破坏既有出口复核语义：**16 passed**。
+
+四道门禁：
+
+- 复杂度冻结：`228117 → 228159`（**+42**，`_task_infra.py` 150→185、`_signal_pipeline.py` +4、`manual_override_scope.py` +3），`--update` 显式刷新并在此披露。本轮不新建模块的理由：新增的是**判据调用与计数**，把它拆出去会让"平谁的仓"这条口径散在两个文件里，而资金安全代码的可读性优先于 LOC 曲线。超长函数计数不变（68）。
+- 架构指标：**19 包 / 0 环**（`orchestration.scheduler` → `kernel.manual_override_scope` 是既有方向的边，`_adaptive_orphan_positions`/`_signal_handling`/`black_swan_protection` 早就 import 过它）。
+- 动单审计：**有结论 62 / 待处置 0**（未新增未受保护的 place/cancel 站点；本轮是把两个既有站点从"无结论"变成"有结论"）。
+- 全量回归：BelowNormal，见 49.6。
+
+### 49.5 重启前基线（21:29–21:37，只读取证）
+
+| 项 | 值 |
+|---|---|
+| HEAD（改前） | `b399722`（第 34 轮文档收口） |
+| `orders.db` 总行数 / 21:12:25 起栈后新增 | 13216 / **3** |
+| 3 笔新增的真相 | 全是 `SUI-USDT-SWAP buy` `status=rejected` `reject_reason=rejected_by_cost`（21:27:39、21:28:21、21:29:18），`order_id`/`cl_ord_id` 均 None ⇒ **交易所侧没有任何单子**；防收割成本闸（#45/#46）连续三次拒开仓，且 `reject_reason` 落库＝#142 在实盘生效 |
+| `risk_events.jsonl` | 40 行（与第 34 轮收口时同一份，未增长） |
+| `position_state.json` | `XRP-USDT-SWAP:short 0.54 / 53.30U`、`ETH-USDT-SWAP:short 0.08 / 14.41U`，strategy 均为 `grid` |
+| 豁免表 | 32 个 key → **24 个 symbol**（含 `ETH-USDT-SWAP`、`XRP-USDT-SWAP`） |
+| `risk_status.json` | `current_equity=129.9555`、`is_paused=false` |
+| `kill_switch_state.json` | 3952B、`enabled=false`、mtime **2026-11-17 18:34:44**（未被任何新告警改动） |
+| `risk_gate_status.json` | `l5.emergency_triggered=false`、`cooldown_seconds=300`、`last_data_age=3.0`、`l4.trading_paused=false`（21:34:51） |
+| 今日 `EMERGENCY CLOSE ALL` | **0 次**（本轮修的是未触发的武装态） |
+
+代码加载证明（隐藏窗口起栈下 start.py 的 `Git 提交` 回显不可见，改走行号指纹）：
+
+| 日志站点 | 改前实盘 | 改后预期 | 性质 |
+|---|---|---|---|
+| `_task_infra:set_loop_intervals` | `:128`（今日 2271 条） | **`:163`** | HEAD-only，起栈后数秒内必现 |
+| `_signal_pipeline:_contract_risk_scan_loop` | `:321` | **`:325`** | HEAD-only |
+| `_task_infra:_bind_cpu_cores` | `:66` | `:66` | 对照组（插入点之前，不应变） |
+| `_task_infra:_setup_signal_routing` | `:29` | `:29` | 对照组 |
+
+本轮写死的可证伪预言：
+
+1. 起栈后 `Loop intervals updated` 的行号必须是 **163**；若仍是 128 ⇒ 新代码没加载，本轮判失败并回滚。
+2. `#117 豁免表 32 条生效` 必须继续出现（本轮没动加载路径）。
+3. 观察窗内 `Emergency close_all receipt` / `EMERGENCY CLOSE ALL` / `manual-override-scope ... L5 紧急全平` **应当一条都不出现**（无故障即无动作）；若出现 `EMERGENCY CLOSE ALL` 而 `skipped_protected=0`，说明门禁没咬住 ⇒ 判失败。
+4. `kill_switch_state.json` 的 mtime 必须仍是 11-17 18:34:44；`l5.emergency_triggered` 必须仍 false。
+5. `orders.db` 新增只允许是 `rejected_by_cost` 一族（成本闸拒单，不动钱）；出现任何带 `order_id` 的新行 ⇒ 立刻停栈排查。
+6. 生产形态回放（真豁免表 + 真持仓簿 + 假 executor，只读）已先行给出结果：**场景 A（有循环、真实豁免表）`dispatched=0 skipped_protected=2`；场景 B（清空豁免表＝改前语义）`dispatched=2`（XRP buy 0.54、ETH buy 0.08）** ⇒ 门禁是唯一起作用的部件，且它没有把"能平"变成"恒不平"。
+
+### 49.6 重启与观察窗取证（21:42–21:54，窗口 11.1 分钟）
+
+停栈—起栈链一次通过（授权重启批，无需逐次确认）：
+
+| 步骤 | 结果 |
+| --- | --- |
+| 停栈前备份 | `backup/pre_restart_r35_20261119_214206` **VERIFY OK**（`trading.db` 78,057,472B、`orders.db` 13,216 行、45 个 json） |
+| 杀进程预检 | `stack_pids_to_kill()` 预览 6 个 PID，逐个核为实栈子进程（#102 的判据本轮零误杀） |
+| `stop.py` | rc=0，`[4/4] 端口 8080: 已释放` → `系统已停止` → `[OK] 可以安全启动`；`data/.lock`/`trading.lock`/`startup_status.json`/`heartbeat.json` 全部确认已移除 |
+| 账本轮转 | **刻意跳过**：`risk_events` 40 行全是 18:43 后的真记录，回归期间一行未增（#61 的测试守护仍然有效），没有需要挡在起栈之前的测试伪造 CRITICAL |
+| `start.py` | 隐藏窗口启动；`startup_status.json` = `phase:running / start_time 21:42:52.796 / main_ready:true / dashboard_ready:true / elapsed 11s`，8080 在听，6 个 PID |
+
+六条预言逐条判定（`scripts/ops/_probe_166_after_restart.py`，只读）：
+
+| # | 预言 | 实测 | 判定 |
+| --- | --- | --- | --- |
+| 1 | `set_loop_intervals` 必须 `:163`、`_contract_risk_scan_loop` 必须 `:325` | `:163`（20 条）、`:325`（1 条） | **通过** ⇒ 新代码已加载，不回滚 |
+| 2 | `#117 32 条生效` 继续出现 | `21:42:51.307 豁免表已加载: 32 条生效`；`21:42:51.613 #126-b mitigation policy: reduce_position=False ratio=0.20` / `per_dimension_cooldown=True` / `_config_builder:752 RealTimeRiskMonitor initialized and dependencies injected (#126-b mitigation)` | **通过**（首轮误报 NO HIT，见下方探针缺陷） |
+| 3 | 观察窗内 `EMERGENCY CLOSE ALL` / `close_all receipt` / 本轮两个 skip 站点**一条都不出现** | 四项全 NO HIT；`l5.emergency_triggered=False` ⇒ 无故障即无动作，符合预期 | **通过** |
+| 4 | `kill_switch` mtime 仍 11-17 18:34:44、`l5.emergency_triggered` 仍 false | 3952B / mtime `2026-11-17 18:34:44` / `enabled=False`；l5 `emergency_triggered=False` `cooldown=300` `last_data_age=1.0` | **通过**（本轮没让 L0 上膛动作过一次） |
+| 5 | 新增只允许 `rejected_by_cost` 一族 | 11.1 分钟**新增 0 笔**，总数仍 13216 ⇒ 交易所侧零单、零花费 | **通过**（比预言更强） |
+| 6 | 回放结论：有循环+真表 `dispatched=0 skipped_protected=2` | 单元/回放层已证；实盘观察窗内该链未被触发，故无新鲜回执可对 | **部分**，见局限性 (a) |
+
+三处必须如实记下的偏差，都不是代码故障：
+
+1. **对照组口径写错**（49.5 表格第 3、4 行）。我把 `_bind_cpu_cores:66` 与 `_setup_signal_routing:29` 登记为"插入点之前、不应变"，但它们和 `set_loop_intervals` 同在 `_task_infra.py`，而我在文件头新增了 2 行（import + 空行）⇒ 正确预期是 **+2**。实测 `:68`、`:31` 恰好 +2，反而是新代码加载的第二个独立佐证。预言原文不改，此处更正。
+2. **探针窗口起点定义太晚**。首次以 `startup_status.start_time`（21:42:52.796）为起点，预言 2 报 NO HIT；交易进程实际从 **21:42:51.307** 就开始写日志，两条指纹都落在起点之前 1.5 秒。改用 21:42:50 复测后全部命中（上表）。`_probe*` 是一次性脚本，不入仓。
+3. **观察窗内出现了 6 条 `is_protected_symbol` CRITICAL**，来自 `_risk_gate_sync.py:208` 的**既有**站点（标签"黑名单强制平仓"，今日历史 269 次）：`21:43:28.286 已跳过 ETH-USDT-SWAP / XRP-USDT-SWAP`。它不是本轮新增行为，但它把 §49.7 那个政策问题从"我的推演"变成了"新鲜实盘证据"——**symbol 粒度豁免正在让引擎对自己的 ETH/XRP 空单连续拒绝风控处置**，每 5 秒一轮。
+
+ERROR 面（全部为网络/REST 超时，非代码异常）：`21:48:45` 巡检 `fetch_open_orders` 10s 超时 + `order_api_patrol_failed` 告警送出（#105 的送达回执在位）；`21:48:49` `Recovery circuit open for position_rest: 3 consecutive failures`；`21:52:39–43` `order_synchronizer._perform_reconciliation` / `_full_sync_positions` / `position_manager._sync_positions` 三连 `TimeoutError`。**这个形态正是 11-10 13:46 触发 L5 全平的前兆**（REST 抖动 → 数据陈旧计数上升），差别是本轮它在场的是加过门禁的链，且 60 秒内自愈（`last_data_age=1.0`）。另记一处同源缺陷：`_perform_reconciliation:484` 用 `f"...: {e}"` 打 `TimeoutError()`，`str(e)` 为空 ⇒ 日志尾部空白，是 #63/#157"空消息异常"家族的**第三个站点**，已登记为新条目 **#169**。
+
+局限性（不粉饰）：
+
+- **(a) 真门禁没被真故障验过。** 观察窗内 L5 未触发，所以"断网时门禁确实挡住手动仓"的证据链仍是**改前必红的 9 个单测 + 生产形态只读回放**，不是实盘新鲜回执。要拿到那种证据只能等下一次真断网，或授权我做一次停栈态的注入实验——两者都不在本轮授权范围内。
+- **(b) 11 分钟窗口不能回答"这条链历史上会被触发几次"**，因此 §49.7 的量级判断（值不值得为自救做 #166-c）仍需更长观察窗或历史 `risk_events` 统计支撑。
+- **(c) 隐藏窗口起栈没有 `Git 提交` 回显**，代码加载证明只有行号指纹这一条路（本轮 +2 对照组让它变成了双签）。
+- **(d) `reduce_position` 仍刻意解除**（第 34 轮决定：2 仓簿上 10×20%/小时减仓过重），所以本轮之后"缩仓30%"站点在实盘依然不会动钱——加门禁是必要的，但它守的是一条当前没上膛的链的一部分。
+
+**结论：本轮不回滚，`753eb68` 留在 HEAD 上运行。**
+
+### 49.7 决策项（须用户定，本轮不动）：门禁之后，这条链还剩什么保护？
+
+加上归属门禁后，用**今天的实盘簿**推演：`manual_override_positions.json` 生效 32 条，其中含 `ETH-USDT-SWAP:short`、`XRP-USDT-SWAP:short`，而引擎自有仓位恰好就是这两笔（ETH 空 0.08≈14.41U、XRP 空 0.54≈53.30U）。symbol 粒度豁免 ⇒ **L5 断网全平与黑天鹅全平对本账户一律 `skipped_protected=2, dispatched=0`**。也就是说：
+
+- 用户手动仓从此安全（这是目的）；
+- 但引擎自己的仓在"断网 300 秒"或"-12% 闪崩"时也**不再被自动市价平掉**，只剩交易所侧 SL/TP 条件单与 L0/L4 停开仓在守。
+
+三个候选口径，成本和风险各不相同：
+
+1. **保持现状（本轮已落地的口径）**：断网/闪崩 → 只冻开仓（KillSwitch，#126-b 已上膛）+ 依赖交易所侧 SL/TP。理由：断网 300 秒≠行情崩了，因网络抖动市价平掉自己的仓是本系统第 12 次"用错误的动作表达正确的告警"。
+2. **按引擎自有量平仓（#166-c）**：数量口径从 `get_positions()`（交易所全量）换成 `position_state.json` 里 `strategy_name` 属于引擎的仓位（今天就是 0.08 ETH / 0.54 XRP），这样既不碰手动仓又保留闪崩自救。改动量中等，需要新的归属映射与平仓量裁剪验证，属于"改资金动作的量"，风险高于本轮。
+3. **把断网触发的全平降级、只保留闪崩触发的全平**：`network_timeout_threshold` 走 KillSwitch，`emergency_full_close_pct` 走 #166-c 的引擎量平仓。语义最贴合风险来源，但要同时改 1 和 2。
+
+我的建议是 **3**（先 1 后 2 分两轮做），理由：断网期间下的市价单本身可能已经打到交易所（11-10 那次 13:46:49 派发、13:47:03 成交，中间 14 秒正在断网），"用一条可能通得了的通道去平所有仓"不是保护，是赌博。等您定口径，我按批准的方案做 #166-c。
+
+**起栈后补充（21:43:28）**：这个代价不必等未来才发生——`_risk_gate_sync.py:208`（黑名单强制平仓，#98 批次加的同一判据）今天已用 symbol 粒度跳过了 **269 次**，其中起栈后 36 秒内就连跳 ETH/XRP 两轮。也就是说"引擎自有仓拿不到风控处置"在今日实盘已经是既成事实，只是目前跳的是黑名单平仓而非全平。这把选项 ① 的实际含义说清楚了：**① 不是"只冻开仓"，而是"凡是命中豁免表的标的，所有账户级处置（黑名单平仓／缩仓／全平）都不做"**——如果这个口径您接受，①就到此为止；如果只愿意让它豁免"手动仓"，那必须做 ②。
+
+### 49.8 判定
+
+**通过，第 35 轮闭环。** 依据：`753eb68` 已在实盘加载（行号指纹 :163 / :325 + 对照组精确 +2 双签）；六条可证伪预言 5 条直接命中、1 条因"观察窗内无故障"取证不到（已如实限定，不冒充通过）；起栈后 11.1 分钟 `orders.db` 新增 0 笔、`kill_switch` 状态文件未被触碰、`l5.emergency_triggered=false`、`risk_events` 仍 40 行、equity 129.9555→129.7696（两笔空单的盯市漂移，无成交）；心跳 0.0s 新鲜、dashboard 就绪 11s。回归 **6207 passed / 0 failed**（BelowNormal，`SUMMARY:` 行背书，6198+9 精确对上）。
+
+本轮资金安全面是**纯收敛**：把最后一个已武装、且数量取自交易所全量持仓的下单出口（L5 紧急全平 / 黑天鹅全平 / 合约缩仓30%）纳入归属判定，并让 `"system"` 走进 #124 的提交出口复核；同时修掉两条会说谎的旧回执。没有新增任何下单能力。
+
+遗留：#166-c（引擎自有量平仓口径）与 §49.7 三选一**等您定**，未定之前这条链对豁免表内标的一律 `skipped_protected`；`reduce_position` 保持刻意解除；新登记 **#169**（`order_synchronizer:484` 空消息异常，#63/#157 家族第三站点）。剩余授权队列继续推进：#164、#167、#161、#162、#163、#129 正解A、#155、#158、#62、#59、#132、#140、#130、#139、#104、live_owned。

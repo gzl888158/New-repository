@@ -140,6 +140,10 @@ class RiskMetrics:
     open_interest_ratio: float = 0.0    # 总持仓/总权益
     funding_rate_exposure: float = 0.0  # 资金费率敞口
     daily_pnl_volatility: float = 0.0   # 日盈亏波动率
+    # #167：波动率必须自带可证伪性——样本数、日频原值、是否触到"亏光本金"上限
+    volatility_samples: int = 0         # 参与波动率计算的交易日收益样本数
+    volatility_daily: float = 0.0       # 日频标准差（年化前的原值）
+    var_capped: bool = False            # True＝参数法 VaR 已超权益，被截断为权益
 
 
 @dataclass
@@ -996,6 +1000,29 @@ class DashboardEngine:
             return False
         return True
 
+    @staticmethod
+    def _flow_adjusted_daily_returns(equities: List[Tuple[str, float]], flow_days: set) -> List[float]:
+        """按日聚合、剔除出入金后的日收益率序列（#167：全看板唯一的波动率口径）。
+
+        `dashboard/engine.py` 里曾经有两套算法：`get_historical_performance` 用"按日 + 跳过出入金日"，
+        而 `get_risk_dashboard` 用**下采样后的分钟级权益曲线**却按日年化（`×√365`），并且只判
+        `prev > 0` 不判量级——一条 stale/接近 0 的权益快照能把单日收益推到 1e6 量级，实盘看板因此
+        显示过 `volatility=308607%`、`cvar_95_daily=48310`（对 130 USDT 账户＝亏掉 372 倍本金，
+        物理上不可能）。同一个账户出现两个互相矛盾的波动率，等于两个都不可信。
+
+        出入金不是收益：`flow_days` 命中的那天整条收益丢弃，与
+        `_capital_adjusted_max_drawdown` 的"出入金日重置峰值"保持同一口径。
+        """
+        returns: List[float] = []
+        for i in range(1, len(equities)):
+            day, eq = equities[i]
+            if day in flow_days:
+                continue
+            prev_eq = equities[i - 1][1]
+            if prev_eq > 0:
+                returns.append((eq - prev_eq) / prev_eq)
+        return returns
+
     @classmethod
     def _capital_adjusted_max_drawdown(cls, equities: List[Tuple[str, float]], flow_days: set) -> float:
         """计算剔除出入金影响后的历史最大回撤（按日聚合口径）。
@@ -1131,13 +1158,11 @@ class DashboardEngine:
             # 复用各子模块内置缓存，避免每次冷算重读近 10 万行快照 / 重复拉取 OKX，
             # 从而消除 SSE 与 /full 冷启动时的 10s+ 超时。
             snapshot = self.get_account_snapshot()
-            equity_curve = self.get_equity_curve(days=30)
             pos_dist = self.get_position_distribution()
 
             metrics = RiskMetrics()
 
             # 1. 当前回撤 / 最大回撤（统一按日聚合口径，剔除出入金影响）
-            points = equity_curve.get("points", [])
             daily_data = self._fetch_daily_series(days=30)
             daily_equities = daily_data["equities"]
             flow_days = daily_data["flow_days"]
@@ -1163,23 +1188,30 @@ class DashboardEngine:
             # 5. 清算风险评分
             metrics.liquidation_risk = self._calc_liquidation_risk(pos_dist)
 
-            # 6. 波动率（从权益曲线估算）
-            if len(points) >= 5:
-                returns = []
-                for i in range(1, len(points)):
-                    if points[i-1]["e"] > 0:
-                        r = (points[i]["e"] - points[i-1]["e"]) / points[i-1]["e"]
-                        returns.append(r)
-                if returns:
-                    import statistics
-                    daily_vol = statistics.stdev(returns) if len(returns) > 1 else 0
-                    metrics.volatility_annual = daily_vol * math.sqrt(365)
+            # 6. 波动率（#167：改用与最大回撤同一条"按日聚合＋剔除出入金"序列）
+            #    旧实现从 `get_equity_curve()` 的**下采样分钟级曲线**取相邻收益，却按日年化，
+            #    且只防 `prev > 0` 不防量级 ⇒ 一条 stale 快照就能报出 308607% 年化波动率。
+            daily_returns = self._flow_adjusted_daily_returns(daily_equities, flow_days)
+            metrics.volatility_samples = len(daily_returns)
+            if len(daily_returns) >= 5:
+                import statistics
+                daily_vol = statistics.stdev(daily_returns)
+                metrics.volatility_daily = daily_vol
+                metrics.volatility_annual = daily_vol * math.sqrt(365)
 
-            # 7. VaR估算（简化：波动率法）
+            # 7. VaR/CVaR 估算（参数法、正态假设）
             if metrics.volatility_annual > 0 and snapshot.total_equity > 0:
-                metrics.var_95_daily = snapshot.total_equity * metrics.volatility_annual * 1.645 / math.sqrt(365)
-                metrics.var_99_daily = snapshot.total_equity * metrics.volatility_annual * 2.326 / math.sqrt(365)
-                metrics.cvar_95_daily = metrics.var_95_daily * 1.4  # CVaR ≈ 1.4x VaR
+                # 上限＝亏光本金：全平后权益为 0，日损失不可能超过权益本身（#167 可证伪化）
+                metrics.var_95_daily = min(snapshot.total_equity,
+                                           snapshot.total_equity * metrics.volatility_annual * 1.645 / math.sqrt(365))
+                metrics.var_99_daily = min(snapshot.total_equity,
+                                           snapshot.total_equity * metrics.volatility_annual * 2.326 / math.sqrt(365))
+                # 正态尾部落差：E[X|X>z]/z = (φ(1.645)/0.05)/1.645 = 1.254（旧常数 1.4 无出处）
+                metrics.cvar_95_daily = min(snapshot.total_equity, metrics.var_95_daily * 1.254)
+                metrics.var_capped = (
+                    snapshot.total_equity * metrics.volatility_annual * 1.645 / math.sqrt(365)
+                    >= snapshot.total_equity
+                )
 
             # 8. 综合风险评分（0-100）
             metrics.total_risk_score = self._calc_total_risk_score(metrics, snapshot)
@@ -1198,6 +1230,11 @@ class DashboardEngine:
                     "max_drawdown": round(metrics.max_drawdown, 4),
                     "current_drawdown": round(metrics.current_drawdown, 4),
                     "volatility_annual": round(metrics.volatility_annual, 4),
+                    # #167：口径与样本数必须随指标一起送达，否则面板数字再次不可证伪
+                    "volatility_daily": round(metrics.volatility_daily, 6),
+                    "volatility_samples": metrics.volatility_samples,
+                    "volatility_basis": "flow_adjusted_daily_close",
+                    "var_capped": metrics.var_capped,
                     "leverage_ratio": round(metrics.leverage_ratio, 4),
                     "concentration_ratio": round(metrics.concentration_ratio, 4),
                     "margin_utilization": round(metrics.margin_utilization, 4),
@@ -2105,14 +2142,8 @@ class DashboardEngine:
                 perf.end_equity = equities[-1]
 
                 # 交易性日收益：出入金日的日收益不计入（避免把入金/提现误判为交易盈亏）
-                trading_returns = []
-                for i in range(1, len(daily_equities)):
-                    day, eq = daily_equities[i]
-                    prev_eq = daily_equities[i - 1][1]
-                    if day in flow_days:
-                        continue
-                    if prev_eq > 0:
-                        trading_returns.append((eq - prev_eq) / prev_eq)
+                # #167：与风险面共用同一条序列构造，全看板只有一个波动率口径
+                trading_returns = self._flow_adjusted_daily_returns(daily_equities, flow_days)
 
                 # 资本调整后总收益 = 交易性日收益的复利（剔除出入金）
                 adjusted_total_pct = 1.0

@@ -516,3 +516,96 @@ pid 38692 running / uptime 11615s / heartbeat age 5s；回归窗（15:54–16:01
 **#153 的双向误差（本轮把数字算实）**：风险监测用的 `quantity × mark_price × leverage`，按交易所回执（ETH ctVal 0.1、XRP ctVal 100）应为——ETH `0.08×1801×3=432.2`（真实名义 14.41，**高 30×**：漏乘 ctVal 的 10× × 多算杠杆的 3×）、XRP `0.59×0.983×5=2.9`（真实名义 58.02，**低 20×**：÷100 后 ×5 杠杆）；合计 435.1 ＝ **3.34×权益**，而真实名义 72.43 ＝ **0.557×权益**。误差同时向两个方向，故 #153 不能靠"整体打折"修，必须走标的规格（ctVal/lotSz）取数路径。另外 `orders.db`/`trade_records` 的 XRP quantity 记 20.0（币单位）而交易所 `pos` 记 0.59（张）——同一系统内两条单位口径并存，是 #153 的成因之一。
 
 **#155 的边界澄清（对我自己上一节的再收紧）**：`trading.db.risk_events` 里 L1_pre_trade 拦截**每天 98 条**，证明生产里真正在跑的预交易门是 **L1_pre_trade（executor/orchestrator 侧）**；#155 的结论范围仅限 `core/strategy_engine.py:211 _check_risk_gate` 这一条不可达分支与其配置键，不否认"预交易风控整体有效"。
+
+## 四十七、第三十三轮：#153 名义敞口口径 + #154 correlation 可证伪化（18:10– ，#126-b 解锁批）
+
+### 47.1 本轮要解的死结
+
+第 32 轮把 #145 的判据从"自归一比"改成"权益分母"，代码确实激活了，但实盘三维仍恒写 `emergency`、value 恒 1.0——因为**分母换了，分子是错的**：
+
+- #153：敞口分子 `quantity × mark_price × leverage` 把 OKX 的**合约张数**当币数（漏乘 ctVal），又把杠杆二次乘（`margin` 本身已是 名义/杠杆）。实盘 ETH 高报 30×、XRP 低报 20×，合计 435.1＝**3.34×权益**，`min(1, 敞口/权益)` 结构性饱和；真实名义 72.43＝0.557×权益。
+- #154：correlation ＝ `max(long_count, short_count) / len(positions)`，无量纲计数比 ⇒ 任意 2 笔同向仓恒 1.0，既分不出 0.5 USDT 与 100 USDT 的押注，也分不出单边与对冲。
+
+两者不修，#126-b/#159 的 emergency_stop 接线就等于把"每 5 分钟停一次栈"接上去，所以本轮是接线的**前置解除批**，不是可选优化。
+
+### 47.2 实施（提交 `6ab0677`）
+
+1. **传播链**：`PositionSnapshot` 新增 `notional_usd` 字段（`core/position_manager.py:92`），四个写入点全部接上——REST 同步（`core/position_manager.py:524`，取 `pos.notional_usd`）、WS 同步（`core/position_manager.py:663/676`，取回执 `notionalUsd`）、`_save_state` 落盘（`core/position_manager.py:1163`）、重载（`core/position_manager.py:1239`）。
+2. **取数口径**：新增 `RealTimeRiskMonitor._position_notional()`（`core/risk_monitor.py:1067`），优先级 `exchange_notional_usd` → `margin_x_leverage` → `legacy_qty_x_mark`，并**把命中的口径随附到告警 details**（`notional_sources`），使口径退化在账本里可见而不是静默。数值已按实盘回执验证：ETH `margin 4.7977×3=14.39` vs `notionalUsd 14.41`、XRP `11.5575×5=57.79` vs `58.02`（差 <0.4%），故第二优先级可用作兜底。
+3. **四维度改造**：direction（`core/risk_monitor.py:386`）、concentration（`core/risk_monitor.py:529`）、liquidity（`core/risk_monitor.py:731`）、`_calculate_total_exposure`（`core/risk_monitor.py:1087`）全部改用名义；correlation 重写为 `min(1, max(long_notional, short_notional)/equity)`（`core/risk_monitor.py:656-720`），details 落 `long_notional/short_notional/same_side_notional/exposure_equity_ratio/scoring`。
+4. **#156**：`_execute_mitigation` 的 cooldown / 小时上限两处提前返回改为写回 `skipped:cooldown` / `skipped:hourly_limit`（`core/risk_monitor.py:865/875`）——此前这两支只 `return`，`mitigation_result` 停在初始空串，处置结论不可审计。
+5. **#157**：`core/account_manager.py:277` 打印 `type(e).__name__`（`str(asyncio.TimeoutError())` 是空串，实盘 52 条/日无归因），与 #63 在 `position_manager.py:602`、`risk_monitor` 侧的既有写法保持一致。
+6. **#155 注释更正**：direction 维度注释里"并经 strategy_engine 的 ≥0.85 拒单长期压制开仓"已被实盘取证否定，改写为不可达分支＋真实代价（噪声/快照失真/阻塞接线），并点明生产实际生效的是 L1 `risk_gate`→`risk/correlation_risk`。
+
+### 47.3 两个刻意不做的事
+
+- **不在风险环里调 `get_instrument_info()` 取 ctVal**。该接口缓存 TTL 3600s、未命中即发 REST，把它放进 3s 周期的风控循环就是重犯 #56/#69/#140（同步 REST 留在事件循环）。所以走"交易所已经算好的 notionalUsd 随快照传播"这条路，零新增网络调用。
+- **不在本轮把 correlation 换成真实 ρ 矩阵**。`risk/correlation_risk.py` 有 `get_correlation_matrix()` 并已服务于 L1，但风控监测维度要消费它需要注入该组件，属于第二个改动面；登记为 **#154-b 后续项**，本轮只保证维度**可证伪**（对冲结构必须拉低分数）。
+
+### 47.4 测试与门禁
+
+- 新增 `tests/unit/test_r33_notional_units.py` 17 项，**改前实测红**：`17 failed, pytest_exit=1`（18:17:27，改动尚未落地时跑）；改后 `17 passed`（18:23:31）。文件用实盘原始回执字典（ETH/XRP 各一条）构造快照，把"名义必须等于交易所 notionalUsd""legacy 分支不得乘杠杆""correlation 必须被对冲结构证伪""cooldown 不得留空串""超时日志必须带异常类型"钉死。
+- 随口径修正的既有测试：`tests/unit/test_r32_metric_falsifiability.py` 的 fixture `_Pos` 显式携带 `notional_usd`（其 `_pos(exposure)` 语义一直是"名义 USDT"），断言量纲不变，7 项原样通过；改中另修正了本轮我自己写错的一条预期（对冲盘大边名义 58.02 被我误写成净额 43.61，测试面自纠，不影响生产码）。
+- 定向绿：`test_r32 + test_r33 + test_mitigation_honesty` 55 passed；`test_position_manager/test_execution_position/test_p2_defensive_regressions/test_position_strategy_attribution/test_capital_utilization_engine/test_equity_monitor` 344 passed。
+- 复杂度冻结门禁：首跑 **FAIL**（总 LOC 227769→227846 **+77**；`core/risk_monitor.py` 1148→1218、`core/position_manager.py` 1704→1710、`core/account_manager.py` 611→612），按门禁给出的路径 `python scripts/complexity_freeze.py --update` 显式重锚并在此披露：增量为 `_position_notional` 助手（18 行代码）＋口径/更正注释与 docstring，无新文件可放（改动本质是替换既有表达式）。重锚后 PASS（文件=439 LOC=227846 超长函数=68）。
+- 架构门禁：PASS，包=19、**环=0**（基线 0）。
+- 动单审计门禁：PASS，有结论 62 / 待处置（unguarded）**0**。
+
+### 47.5 重启前基线（18:26，只读取证）
+
+`data/risk_events.jsonl` 自 16:57:20 开机共 **54 行，全部 emergency**：direction 18 / concentration 18 / correlation 18，value 恒 **1.0**；`mitigation_result` 分布 `''`×38、`skipped:no_session_manager`×16——**#156 的实证就是这 38 行空串**（同周期只有第一个维度拿到处置结论，其余两支撞 cooldown 后留空）。周期间隔 306.7s / 304.8s。权益 130.23 USDT、`max_drawdown_pct=1.31%`、gate `trading_paused=false`（`risk_gate_status.json` 18:26:14 新鲜）、心跳 18:26:07（uptime 5327s、24 线程）。
+
+### 47.6 本轮写死的可证伪预言
+
+按名义口径与当前实盘簿（ETH 空名义 14.41＋XRP 空名义 58.02，权益 130.2）：
+
+| 维度 | 预期 | 依据 |
+|---|---|---|
+| direction | ≈0.556（<critical 0.6） | 失衡率 1.0 × min(1, 72.43/130.2) |
+| concentration | <0.5 | 0.6×min(1,58.02/130.2)＋0.4×(策略名义/权益) |
+| correlation | ≈0.556（<0.6） | max(多侧,空侧)名义 / 权益 |
+| liquidity | 0 | 58.02 « 5000 |
+| emergency 落盘 | **3 行/周期 → 0 行** | 三维均低于 critical，`_handle_risk_alert` 只对 CRITICAL/EMERGENCY 触发 |
+| `notional_sources` | 应为 `exchange_notional_usd` | WS/REST 两路都已填；若出现 `legacy_qty_x_mark` 即同步路径漏覆盖，按缺陷登记 |
+
+观察窗 ≥3 个风险周期（≈15 分钟，含轮换后的新账本）。**若仍有 emergency 行**：逐行给 value 与 details，并区分两种可能——口径未生效（须回滚）vs 持仓本身变了（须用当日交易所回执重算分子）。
+
+### 47.7 本轮顺带挖出的新缺陷（只登记，不在本轮改）
+
+**#161（P2）**：`core/position_manager.py:525-526` 读 `pos.liq_price` / `pos.margin_ratio`，而 `kernel/models.py:48-60` 的 `Position` 只有 `liquidation_price` / `maintenance_margin_rate` ⇒ `getattr(...,0)` 兜底恒 0。后果：`core/okx_client.py:3544` 已解析出的 liqPx 在 REST 同步路径被丢弃，`core/position_manager.py:920-925/955-963` 的保证金率与强平距离检查对该路径持仓**静默不执行**（保护性检查覆盖面缺口），看板导出两字段恒 0，且 `_positions_differ`（`:614`）在 WS/REST 交替时恒判"已变化"。修法要动 `kernel.models.Position`（`mgnRatio` 与 `mmr` 不同量纲，不能挪用），故独立成轮、独立红证。
+
+**#162（P2）**：`quantity × mark_price` 同族口径在本轮改动面之外还剩 6 处（`core/position_manager.py:1317/1443/1458/1475-1476/1498/1569/1655`，喂 `get_stats()`、跨策略冲突报告、HHI 集中度、减仓建议顺序）。本轮 grep 的可达性证据是**这些出口的调用方只在 tests/**（`test_execution_position.py` 9 处、`test_position_manager.py:362`），且 L1 重复持仓门 `would_create_cross_strategy_duplicate`（`:1512-1552`）是**计数**判据、不含敞口算术——所以 #153 没有污染该决策。但按 #148/#155 的先例，"零调用方"本身要单独验真后再决定是修口径还是做诚实化，故登记为 #162、与 #161 同批（第 34 轮），不在本轮混做。另注意：HHI/占比是**比值**型指标，各标的误差不同（ETH ×30、XRP ×0.05），比值本身也是错的，不能以"只是显示"放过。
+
+### 47.8 重启与观察窗取证（18:40–19:02，预言成立）
+
+**重启链**（用户预授权"以后需要重启验证，直接重启"）：`backup_state.py --label pre_restart_r33` → `VERIFY OK`（trading.db 77,602,816B integrity=ok、orders.db 10,506,240B integrity=ok、json 45 份 → `backup/pre_restart_r33_20261119_184044`）→ 复核 `kernel.process_scope.stack_pids_to_kill` 得 **4 个 PID 全是实栈**（watchdog 11552、main.py 45316/49140、dashboard_api 45320，无 pytest/探针）→ `stop.py` exit 0（8080 已释放）→ `rotate_contaminated_ledgers.py` `SUMMARY: ok rotated=2`（归档 `data/archive/ledger_pre_rotate_20261119_184323`）→ `start.py` exit 0，**代码载入证明 `Git 提交: 92449f0`**，11 秒起栈。
+
+启动指纹：`core.risk_monitor:__init__:247` 18:43:37 `check_interval=3s, auto_mitigation=True`、`inject_dependencies:274`、`_config_builder:751/755` 注入、`start:288` **18:43:40 RealTimeRiskMonitor started**；`#117` 豁免表 `32 条生效`（18:43:37）；引擎单实例（心跳写者 pid=33996，25792 是其 1 线程父包装器，与重启前同构）。
+
+**基线（轮换前账本，只读取证）**：`ledger_pre_rotate_20261119_184323/risk_events.jsonl` 63 行，尾部三行仍为 `risk_direction / risk_concentration / risk_correlation` **level=emergency、value 恒 1.0、threshold 0.8**，相邻周期 1795084494→1795084795 ＝ **301s**；其中 direction 的 `mitigation_result='skipped:no_session_manager'`、concentration/correlation ＝ `''`（#156 现场）。
+
+**观察窗测量（18:43:40 → 19:01:06，17.4 min ≈ 3.5 个周期）**：
+
+| 预言项 | 预言值 | 实测 | 判定 |
+|---|---|---|---|
+| emergency 行数 | 3 行/周期 → **0** | 新账本 emergency **0 行**（3.5 周期 ≈ 旧口径应有 ~10 行） | ✅ |
+| direction | ≈0.556 | 18:52 复算 **0.5485**；19:00:40 落盘 **0.6824** | ✅ |
+| concentration | <0.5 | 18:52 复算 **0.4820**（max 名义 56.97/权益 130.19）；19:00:22 落盘 **0.6159** | ✅ |
+| correlation | ≈0.556 | **0.5485** → 19:00 簿变宽后仍 <0.6，**0 行落盘**（旧口径此处恒 1.0 emergency） | ✅ |
+| liquidity | 0 | **0.0000**（level=info） | ✅ |
+| `notional_sources` | 应全为 `exchange_notional_usd` | 三维均 `{'exchange_notional_usd': 2}`，**0 处 `legacy_qty_x_mark`** | ✅ 同步路径两路覆盖，无新缺陷 |
+| `scoring` | 应为 `equity_scaled`（非 fail-closed 回退） | 三维均 `equity_scaled` | ✅ 权益注入实盘可用 |
+
+**双向误差在实盘同簿复算（旧口径对照）**：ETH `0.08×1806.51×3=433.6`（真名义 14.41，高 **30×**）、XRP `0.58×0.9834×5=2.9`（真名义 56.97，低 **20×**）、合计 436.4 ＝ **3.35×权益** ⇒ 饱和；新口径合计 **71.41**＝0.5485×权益。**同一份 `data/position_state.json`、同一套阈值、同一条 `_save_risk_event` 写手，唯一变量是口径** ⇒ 归因干净。
+
+**排除"0 行＝监控没跑"的空泛证明**：账本并非全空——19:00:22 与 19:00:40 各写入 1 行 **critical**（`"direction risk: 68.24% (threshold: 60.00%)"`、`"concentration risk: 61.59% (threshold: 50.00%)"`），值随 19:00:06 引擎新开 0.18 张 XRP 空（名义 71.41→88.91）**真实移动**，而非恒 1.0 或恒 0；且上线后 `core.risk_monitor` 异常 **0 条**。写手活着、判据不再饱和、指标可被证伪——三点同时成立。
+
+**#156/#157 实盘指纹**：`mitigation_result='skipped:cooldown'`（19:00:40，替代旧空串）与 `'no_op:not_wired'`（19:00:22，reduce_position 仍未接）；`core.account_manager:_update_pending_orders:277 - Failed to update pending orders: TimeoutError:`（19:00:20，异常类型可见，52 条/日归因缺口关闭）。
+
+**资金安全核对**：权益 130.2781（重启前）→ **130.2953**（19:00:51），无异常损耗；`kill_switch.enabled=False` 未被新告警触发、`risk_gate.trading_paused=False`（未因口径变更产生新关闸路径）；watchdog 重启 **0** 次（18:48/18:53/18:58 三次心跳均 "running"）、心跳连续（uptime 1051s）；上线后 ERROR/CRITICAL 全部属既有族（patrol 挂单超时 4、position sync 超时 4、account risk 2、alert 投递 4、pending orders 1），无新增族；事件循环停摆 2 次（19:00:06 lag 2.39s）属 #140 既有面。
+
+**取证限制（新登记 #163）**：`_save_risk_event` 落盘字段只有 event_id/event_type/level/dimension/message/value/threshold/mitigation/mitigation_result/timestamp，**不含 `details`** ⇒ `notional_sources`/`scoring` 这两个本轮新增的口径标记在实盘账本里看不到，只能靠"读实盘 `position_state.json` + 用上线代码在 tmp 沙箱复算"取证（本节 18:52 那组数字即此法）。这与 #156 的诉求同源：处置结论可审计，取数口径也必须可审计。
+
+**观察窗附带观察（不构成本轮改动后果，归 #71/#111 口径）**：19:00:06 引擎在 XRP-USDT-SWAP 自开 0.18 张空（`evt-mwnfu6cz-00010`，成交价 0.9814），SL 0.9985 与分段 TP 均 `reduceOnly sz=0.18`（仅自身增量）；该 symbol 在手动豁免白名单内、净模式下与既有手动仓合并为 0.76 张，且止损恢复显式跳过白名单持仓（`_recover_stop_losses_after_restart:386 - P2: 跳过 XRP-USDT-SWAP short 的止损恢复——手动开单白名单持仓`）。本次未触及用户仓，但"引擎增量与手动底仓在 net 模式下合并"仍是 #71/#111 未决口径的活样本。
+
+**判定**：#153/#154/#156/#157 结案，**#160 验收门通过**；**#126-b/#159 的接线前置（禁止在饱和判据上接线）正式解除**——下一步 #126-b 只需补 `session_manager` 注入（`_config_builder.py:740-754`）、按维度分冷却，并把 `REDUCE_POSITION` 从 `no_op:not_wired` 变成真实减仓动作。

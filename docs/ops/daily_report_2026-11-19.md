@@ -103,3 +103,30 @@ CRITICAL/EMERGENCY 告警所有通道投递失败或未配置 provider 时，原
 ### 40.5 待决项（沿用）
 
 #59 完整归因（等 reject_reason 数据）、#129 正解 A、#121/#125/#132 口径、#140 其余 8 站点（须单独设计）、#144 分片读侧、#139 lineage 写放大、#104/#123/#127/#130。
+
+---
+
+## 四十一、第二十七轮（12:45–13:05）：#123 state-guard 误报 + _pid_alive 潜伏缺陷
+
+### 41.0 结论
+
+| # | 事项 | 结果 |
+|---|---|---|
+| 1 | #123 state-guard polluted 误报 | ✅ 修复 `7918eb5`（_NEVER_TOUCH 扩 4 运行态文件） |
+| 2 | _pid_alive 潜伏缺陷（收集期全 EEE 根因） | ✅ 修复 `ce858b2`（补 except SystemError） |
+
+### 41.1 #123：_NEVER_TOUCH 扩到低频运行态文件
+
+实盘低频周期覆写的运行态文件（monitor_status/enterprise_sync_state/startup_status/metrics_latest）在会话内 mtime 前进不足 2 次，被 live_owned 采样器漏判为 `polluted_not_restored`，造成告警疲劳。加入 `_NEVER_TOUCH`（与 heartbeat 同语义：不快照/不回写/不分类）。risk_status/kill_switch 是事件驱动持久状态，继续快照。
+
+### 41.2 _pid_alive 潜伏缺陷（本轮真正重要的自我更正）
+
+全量回归一度收集期全 EEE（0% 处全错），我先按手册经验误判为「并发 pytest 瞬态」。隔离单测 + 完整 traceback 后定位真根因：`_recover_orphan_journals → _pid_alive` 的 `os.kill(pid, 0)` 对已回收/非法 pid 抛 `SystemError`（`<class 'OSError'> returned a result with an exception set`，CPython 在 Windows 对 signal 0 的已知双异常形态），未被 `except OSError` 捕获。这是累积孤儿 journal 触发的既有潜伏缺陷，非本轮 #123 引入。补 `except (OSError, SystemError)` 后 25 例全绿、全量回归 6092 passed。
+
+### 41.3 门禁与回归
+
+三门禁全绿，全量回归 BelowNormal **6092 passed / 0 failed / 378.64s**。纯测试基础设施改动（非生产口径，无需重启）。
+
+### 41.4 实盘健康
+
+boot 12:41:26 未再重启；过期豁免告警 12:41 后 = 0（#129 A 回退持续生效）；error 28 条全已知族；watchdog healthy；优先级 Normal。

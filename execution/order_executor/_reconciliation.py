@@ -3,7 +3,7 @@ import asyncio
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict
 
 from loguru import logger
@@ -233,18 +233,40 @@ class ReconciliationMixin:
             """返回手动开单白名单涉及的 symbol 集合，供 L3 风控跳过自动减仓/平仓。
 
             白名单 key 形如 `{symbol}:{side}`，这里提取去重后的 symbol，供 L3 按 symbol 粒度豁免。
+            #129 A：超 `manual_override_expiry_days`（默认 30）的登记不再豁免（配只读过期告警）。
             """
+            now = datetime.now(timezone.utc)
+            expiry_days = float((self.config or {}).get("manual_override_expiry_days", 30))
             symbols = set()
             for key, val in (self._manual_override_positions or {}).items():
                 sym = None
                 if isinstance(val, dict):
                     sym = val.get("symbol")
+                    if sym and self._is_stale_override(val, now, expiry_days):
+                        logger.warning(
+                            f"[manual-override-scope] 过期豁免登记不再生效: {sym} "
+                            f"（超 {expiry_days:.0f} 天未确认，#129 A；建议核实持仓身份后续期或清理）")
+                        continue
                 if not sym:
                     # 兼容 key 本身为 `symbol:side` 的历史格式
                     sym = (key or "").split(":")[0]
                 if sym:
                     symbols.add(sym)
             return symbols
+
+    @staticmethod
+    def _is_stale_override(entry, now, expiry_days: float) -> bool:
+        """#129 A：登记时间超过 expiry_days 视为过期。无 registered_at 或解析失败按未过期（保守）。"""
+        registered = entry.get("registered_at")
+        if not registered:
+            return False
+        try:
+            ts = datetime.fromisoformat(str(registered))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            return (now - ts).days >= expiry_days
+        except (TypeError, ValueError):
+            return False
 
     async def _handle_orphan_positions(self, orphan_positions):
             """兜底规则：检测到框架外持仓(strategy=unknown/sync)时立即告警 + 可选自动平仓。

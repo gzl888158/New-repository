@@ -55,8 +55,8 @@ class AnalysisMixin:
                     except Exception as ae:
                         logger.debug(f"Contribution sync allocations error: {ae}")
 
-                    # 执行7天窗口完整分析
-                    snapshot = self.contribution_analyzer.analyze(window="7d")
+                    # 执行7天窗口完整分析（#140：analyze 内含同步 REST，移到线程池避免阻塞事件循环）
+                    snapshot = await asyncio.to_thread(self.contribution_analyzer.analyze, window="7d")
                     overall_health = snapshot.overall_health_score
 
                     # P2: 贡献度分析结果回传调整策略权重（闭环反馈）

@@ -66,3 +66,40 @@ boot 10:46:38：`startup sync local=0 exchange=0 dirty=0 ok=True` → `trading g
 ### 39.9 待决项（沿用，未动）
 
 #129 正解 A（按持仓身份仍存在判据，需交易所查询 + fail-closed）；#115/#71/#111 框架外持仓口径；#121 键保留 posSide；#130 归档口径；#62 巡检超时 10→15s；是否禁 `OKXQT_ExternalWatchdog`。另：09:35:19 整栈外部重启的触发方未定位，建议下次顺带核实栈外计划任务状态。
+
+---
+
+## 四十、第二十六轮（10:50–12:45）：自主执行——#115 结案 + #137/#101 收尾 + #140 站点1 + #105 投递回执
+
+### 40.0 结论摘要
+
+| # | 事项 | 结果 |
+|---|---|---|
+| 1 | #115 (P0) profit-lock 越权平仓 | ✅ 结案（核实无代码改动，已被 #124 覆盖） |
+| 2 | #137 (P3) 回归脚本退出码 | ✅ 修复 `5ae62e9` |
+| 3 | #101 (P1) KillSwitch 告警 | ✅ 结案（已随第 21 轮激活，列表陈旧） |
+| 4 | #140 (P1) 同步 REST 站点 1/9 | ✅ 修复 `755d2a1` 并激活 |
+| 5 | #105 (P1) 告警投递回执 | ✅ 修复 `2e64b63` 并激活 |
+| 6 | #59 (P2) 拒单归因 | 🔍 部分（scalping 主导，待 reject_reason 数据） |
+
+### 40.1 #115 结案：profit-lock 已被 #124 覆盖
+
+profit_lock 的 `strategy_name="profit_lock"` ∈ `ACCOUNT_RISK_STRATEGIES`，下单必经 `handle_signal → _execute_order → _execute_order_impl → _prelude → _executor.py:1972` 的 `is_unowned_risk_order` 归属复核，**无旁路**。今日无 profit_lock 发单（守卫未触发＝无保护标的触发场景，非失效）。
+
+### 40.2 #140 站点 1/9：contribution_analyzer 移出事件循环
+
+`_contribution_analysis_loop`（async 循环）同步调 `analyze()`，内部 sync REST `get_positions` 阻塞事件循环（栈证据 4 停摆/日）。改 `await asyncio.to_thread(...)`，改前必红＝线程身份断言。
+
+**其余站点核查（不再盲改）**：全仓 27 处裸同步 REST，按栈证据频率+风险分级：`_get_effective_capital` 15+ 调用方（级联面大）、`risk_gate.get_active_position_count` 在下单路径（最险）、`_reconcile_stop_loss_states`/`_emergency_close_all` 启动一次性/紧急路径。仅 contribution_analyzer 是干净可一行 offload 的。
+
+### 40.3 #105：高危告警投递失败落 CRITICAL
+
+CRITICAL/EMERGENCY 告警所有通道投递失败或未配置 provider 时，原仅 WARNING+fallback（40 分钟漏记不可检测）。改为落 CRITICAL（进 error 日志被巡检监控），低危不升 CRITICAL 避免噪音。
+
+### 40.4 门禁、回归与重启
+
+三门禁全绿（复杂度 PASS 439/227652 重锚 +10、架构 PASS 19/0、动单审计 PASS 62/0）。全量回归 BelowNormal **6091 passed/0 failed/379.10s**。批量重启 12:41（备份 VERIFY OK），健康全绿：`startup sync ok=True`→`OrderPatrolService started`、优先级 Normal、boot 后「过期豁免登记不再生效」=0、error 2 条全已知族。
+
+### 40.5 待决项（沿用）
+
+#59 完整归因（等 reject_reason 数据）、#129 正解 A、#121/#125/#132 口径、#140 其余 8 站点（须单独设计）、#144 分片读侧、#139 lineage 写放大、#104/#123/#127/#130。

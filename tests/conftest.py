@@ -20,7 +20,15 @@ _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 # 2026-11-14 15:25 全量回归把会话开始时快照的 heartbeat.json 原样回写，last_update 倒退 366s，
 # watchdog_2026-11-14.log 随即 "Heartbeat expired ... age=366s > 60s" →
 # "Force restarting due to heartbeat failure (attempt 2/10)"，凭空强杀了一次真金实盘。
-_NEVER_TOUCH = {"heartbeat.json"}
+_NEVER_TOUCH = {
+    "heartbeat.json",              # 看门狗心跳：回写会倒退 last_update 触发强杀（2026-11-14 事故）
+    # #123：实盘运行态文件，boot 后即被周期覆写、非跨 boot 有意义状态。低频（会话内只前进
+    # 一次）会误报 polluted_not_restored，造成告警疲劳、淹没真污染。
+    "monitor_status.json",
+    "enterprise_sync_state.json",
+    "startup_status.json",
+    "metrics_latest.json",
+}
 _HEARTBEAT_LIVE_WINDOW = 180.0  # 心跳年龄小于此值 => 判定实盘栈正在运行
 _LIVE_SAMPLE_INTERVAL = 1.0     # 会话期间每秒采样 mtime，改过 >=2 次判为实盘持续落盘
 _MAX_TEST_DELETES = 10          # 单场会话"测试新建"文件的可信上限，再多的删除依据就是快照对不上

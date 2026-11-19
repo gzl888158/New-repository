@@ -203,10 +203,14 @@ def test_unreadable_or_half_written_journal_is_ignored(env):
 
 
 def test_heartbeat_is_never_mirrored(env):
-    """存活通道只属于实盘：镜像里连出现都不该出现。"""
+    """存活通道只属于实盘：镜像里连出现都不该出现。
+
+    #123 后 _NEVER_TOUCH 扩到实盘运行态文件（monitor_status 等），此断言只钉心跳，
+    完整集合由 test_state_guard.test_live_runtime_state_files_are_never_touch 钉住。
+    """
     started = _guard_start(data_dir=env["data"], sample_interval=0.0, tmp_dir=env["tmp"])
     names = {item["name"] for item in _journal_read(started["journal"])["files"]}
-    assert _NEVER_TOUCH <= {"heartbeat.json"}
+    assert "heartbeat.json" in _NEVER_TOUCH
     assert "heartbeat.json" not in names
     _guard_end(started)
 

@@ -98,6 +98,23 @@ def test_heartbeat_json_is_excluded_from_snapshot(state_dir):
     assert "heartbeat.json" in _NEVER_TOUCH
 
 
+def test_live_runtime_state_files_are_never_touch(state_dir):
+    """#123：实盘运行态文件（低频周期覆写）进 _NEVER_TOUCH，不再误报 polluted_not_restored。
+
+    这些文件 boot 后即被实盘覆写、非跨 boot 有意义状态，快照/回写它们只会造成告警疲劳。
+    而 risk_status/kill_switch 是事件驱动持久状态，必须继续快照（见上一测试断言）。
+    """
+    live_runtime = {
+        "monitor_status.json",
+        "enterprise_sync_state.json",
+        "startup_status.json",
+        "metrics_latest.json",
+    }
+    assert live_runtime <= _NEVER_TOUCH
+    assert "risk_status.json" not in _NEVER_TOUCH
+    assert "kill_switch_state.json" not in _NEVER_TOUCH
+
+
 def test_guard_never_restores_or_deletes_heartbeat_even_if_test_clobbered_it(state_dir):
     """实盘在跑、且测试中途把心跳写成旧值时：守护既不回写也不删除，心跳只剩测试写的那份。
 

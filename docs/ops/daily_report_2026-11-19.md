@@ -490,3 +490,29 @@ pid 38692 running / uptime 11615s / heartbeat age 5s；回归窗（15:54–16:01
 观察窗其余：`Event loop blocked` 启动窗 4 起、`blocked_total=8.5s`（与 #128「进程启动/收集突发」因子一致，稳态后计数未动）；17:02:53–17:05:37 巡检超时 4 次并伴随 gate CLOSED 4 / OPENED 5（**末态 OPEN，成对**），时段与我的认证探针重合，按 #88 口径不宣称因果；`logs/error_2026-11-19.log` 自启动共 5 行（1 延迟告警、2 豁免跳过、1 `Recovery circuit open for order_rest: 3 consecutive failures`、1 挂单更新超时）；交易所权益 129.98 USDT、daily_pnl −0.089、回撤 1.62%，漂移桥残差 −0.13（无标记）。
 
 **#129 的仓位身份证据（不升级为 P1，理由随附）**：16:58:05 黑名单强平被 9 月的陈旧豁免登记挡掉 ETH/XRP（全天此类跳过 199 条）。账单核对：当前 ETH 空 0.08 张由引擎 `okxqtgridETHSWA…grid` 于 16:52:08 开（pnl=0＝开仓）、XRP 空 0.38 张由 `okxqtgridXRPSWA…` 于 16:55:50/16:36:49 开——**两笔都是系统自有仓**；而同日 13:41:52 确有用户手动平 ETH 0.19 张（clOrdId 空、pnl=0.4541），说明同币混合归属是常态。风险性质＝「该做的自动处置永远不执行」而非「用户资金被吃掉」，且现仓名义仅 0.40×权益，故不报 P1；但 #129 正解 A（仓位身份＋交易所查询＋fail-closed）证据已齐，可直接开工。
+
+### 46.12 观察窗延长复测（17:17–17:21，开机 +20.5 分钟，只读取证）
+
+复测动机：46.9/46.11 的窗口只有 11 分钟，不足以判断 #145 的实盘判据与闸门节奏。本轮把窗口拉到 20.5 分钟并补交易所侧只读探针。
+
+| 指标 | 实测 | 判读 |
+|---|---|---|
+| `data/risk_events.jsonl` | 12 行（4 个周期），direction/concentration/correlation 三维 `emergency`、value **恒 1.0**；周期间隔 306.7s / 304.8s | #145 代码确已加载（新账本可归属），但判据仍饱和 ⇒ 效果被 #153/#154 吞掉的结论成立，#126-b/#159 继续 blocked |
+| 交易所权益 / 日盈亏 / 回撤 | 130.05–130.15 USDT／−0.053／1.59%，`is_paused=false`、三档 tier 全 false、熔断 cooldown 全 0、`warmup_remaining=0` | 重启未造成资金侧扰动，且日盈亏由 17:08 的 −0.089 收敛到 −0.053 |
+| 交易闸门 | CLOSED 5 / OPENED 6（末态 OPEN，全部 `patrol_api_failed`，每次 11–21s 自愈） | **不判定为异常**：今日逐小时关闸 12–19 次（16 时 12、15 时 13），5 次/20.5min 在日内带内；46.9 里"时段与我的认证探针重合"的暗示撤回——n=5 既不能证 #88 因果也不能证探针无关 |
+| `Event loop blocked` | 启动窗 4 起（8.5s）后**再未新增**（17:17–17:21 计数不动） | 与 #128「因子＝进程启动/收集突发」一致 |
+| 看门狗 | 窗口内 `action=restart` **0 次** | 每小时 10 次预算未消耗 |
+| 心跳 | `last_update=17:17:42`（age 4s）、uptime 1221s、24 线程 | 存活 |
+| `logs/error_2026-11-19.log` | 48 行/20.5min：`manual_override_scope:is_protected` CRITICAL ×10（＝#129 跳过，仍在发生）、`order_persistence` 巡检三件套 ×15（＝5 次超时）、`position_manager`/`order_synchronizer` 超时 ×8、`account_manager:_update_pending_orders` 空消息 ×3 | #157 得到实盘再确认（未被 #63 覆盖）；#129 的"该做的处置不执行"仍在产生实际成本 |
+
+**开机后真实资金动作（必须入账）**：`orders.db` 新增 7 行——17:12:42 XRP-USDT-SWAP sell `filled`（quantity 22.9631786、price 0.9837），17:13:54–17:17:16 SUI-USDT-SWAP sell `rejected` ×6，`reject_reason='rejected_by_cost'`（约 40s 一次）。交易所侧核对：XRP 空 0.38→**0.59 张**（≈21 XRP，名义 58.02，upl −0.298），ETH 空 0.08 张（名义 14.41，upl −0.032）；`trade_records` 17:13:17 落 `grid` XRP short quantity 20.0 / price 0.9794491525 / margin 3.9382 / lev 5 / fees 0.0103425 / status open。判读：
+
+- **同一笔成交在两张表里数字不同**（orders.db quantity 22.9631786 vs trade_records 20.0，价格 0.9837 vs 0.97945，落库相差 35s），而交易所侧增量是 0.21 张＝21 XRP。我不再猜各自的单位含义——这正是 #153「单位口径不统一」的又一处实证，修 #153 时必须把 orders.db / trade_records / 交易所 `pos` 三处口径一起定死（本轮只登记事实，不据此下结论）。
+
+- **防收割成本闸（#45）与 co-hold 重复持仓闸正在按设计拦单**——这正是长线持仓深化口径想要的"拦开仓"。日内 `risk_events` 表 L1_pre_trade 跨策略重复持仓拦截 98 条（XRP long 50 / short 48），开机后仅 2 条；SUI 六连拒全部走成本闸。这也给 #59（已持仓标的被反复派信号的"唯一防线"之说）提供了新的量化分母。
+- **#142 口径细化（不新开任务，记为 #142 注记）**：`rejected_by_cost` 这类**本地预提交拒单**在 `orders.db.reject_reason` 是有值的；#142 的缺口只适用于**交易所侧拒单**（364/日无归因）。
+- **`exit_reason='manual'` 出现在 status=open 的行上**（17:13:17 XRP）——运行手册已记录的 #58 族脏数据再现，禁止当出口原因引用。
+
+**#153 的双向误差（本轮把数字算实）**：风险监测用的 `quantity × mark_price × leverage`，按交易所回执（ETH ctVal 0.1、XRP ctVal 100）应为——ETH `0.08×1801×3=432.2`（真实名义 14.41，**高 30×**：漏乘 ctVal 的 10× × 多算杠杆的 3×）、XRP `0.59×0.983×5=2.9`（真实名义 58.02，**低 20×**：÷100 后 ×5 杠杆）；合计 435.1 ＝ **3.34×权益**，而真实名义 72.43 ＝ **0.557×权益**。误差同时向两个方向，故 #153 不能靠"整体打折"修，必须走标的规格（ctVal/lotSz）取数路径。另外 `orders.db`/`trade_records` 的 XRP quantity 记 20.0（币单位）而交易所 `pos` 记 0.59（张）——同一系统内两条单位口径并存，是 #153 的成因之一。
+
+**#155 的边界澄清（对我自己上一节的再收紧）**：`trading.db.risk_events` 里 L1_pre_trade 拦截**每天 98 条**，证明生产里真正在跑的预交易门是 **L1_pre_trade（executor/orchestrator 侧）**；#155 的结论范围仅限 `core/strategy_engine.py:211 _check_risk_gate` 这一条不可达分支与其配置键，不否认"预交易风控整体有效"。

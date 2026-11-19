@@ -853,3 +853,91 @@ ERROR 面（全部为网络/REST 超时，非代码异常）：`21:48:45` 巡检
 本轮资金安全面是**纯收敛**：把最后一个已武装、且数量取自交易所全量持仓的下单出口（L5 紧急全平 / 黑天鹅全平 / 合约缩仓30%）纳入归属判定，并让 `"system"` 走进 #124 的提交出口复核；同时修掉两条会说谎的旧回执。没有新增任何下单能力。
 
 遗留：#166-c（引擎自有量平仓口径）与 §49.7 三选一**等您定**，未定之前这条链对豁免表内标的一律 `skipped_protected`；`reduce_position` 保持刻意解除；新登记 **#169**（`order_synchronizer:484` 空消息异常，#63/#157 家族第三站点）。剩余授权队列继续推进：#164、#167、#161、#162、#163、#129 正解A、#155、#158、#62、#59、#132、#140、#130、#139、#104、live_owned。
+
+---
+
+## 五十、第三十六轮：#164 会话排空链闭环 + #167 波动率可证伪化（含实盘首次真发射的完整归因）
+
+时间窗 22:03–22:40。本轮原计划只做两件事：#164（`TradingSessionManager` 隐患收敛）与 #167（看板波动率不可证伪）。22:16:47 生产第一次真发射缓解链，实盘资金安全优先级压过收尾，因此本轮多出一整节归因取证——这也是第 34 轮接线以来第一次拿到"链路端到端可用"的实盘证据。
+
+### 50.1 #164：会话排空链走正门（提交 `006d668`）
+
+`TradingSessionManager` 在生产**零构造**（`risk_monitor._session_manager=None`、`_config_builder` 从不注入），所以本轮是纯收敛，不改任何在跑的行为，只把"万一被接上就会市价排空整簿"这条链收进与其它风控链同一套闸门：
+
+- `_drain_positions` 不再调用私有的 `_executor._execute_order`，改走 `handle_signal` 正门——排队、去重、关闭信号守卫、#124 提交出口重问归属一次性全部生效；没有正门时 fail-closed 留痕，不再静默下单。
+- 每笔持仓先过 `is_protected_symbol(symbol, "会话排空 close_session/drain")`，手动开单仓不吃排空。
+- `"session_drain"` 纳入 `ACCOUNT_RISK_STRATEGIES`，让 #124 的提交出口复核覆盖这条链（此前的审计盲区）。
+- `emergency_auto_drain` 默认 `False`；回执词汇 dispatched / skipped_protected / rejected / failed，不再有无回执的"已执行"。
+- 刻意不动数量口径（合约张数/币数属 #153/#136 家族，兜底 `_cap_close_qty_to_exchange` 保留）。
+
+### 50.2 #167：波动率改回日线口径，VaR/CVaR 加本金物理上限（提交 `1ab19c0`）
+
+改前在实盘 `trading.db` 上只读复现，症状比登记时更难看：风险面把**分钟下采样**权益曲线（502 个点，其中 27 个点权益 < 1 是 stale 快照）年化 ×√365，最大相邻收益 2511.67 倍，算出**年化波动率 308266.80%**、VaR95=34461.98——对一个 129.84 USDT 的账户物理不可能；而同文件的 `get_historical_performance` 用的是正确的出入金调整日线口径，于是**同一块看板上挂着两个自相矛盾的波动率**。CVaR 还写死 `1.4 × VaR`，无出处。
+
+- 新增 `_flow_adjusted_daily_returns` 作为全看板唯一波动率口径，风险面与历史面共用；删掉 `get_risk_dashboard` 里已死的 `get_equity_curve` 调用（每轮冷算少读一条 10 万行曲线）。
+- VaR95/99/CVaR95 上限＝总权益，触顶时 `var_capped=true` 明示；CVaR 常数改正态尾部推导值 φ(1.645)/0.05/1.645 = **1.254**。
+- 载荷新增 `volatility_basis` / `volatility_samples` / `volatility_daily`；日线样本 < 5 时波动率取 0，不再回落分钟曲线凑数。
+
+### 50.3 测试与门禁
+
+- `tests/unit/test_trading_session_drain_164.py` 11 条（改前红：走私有出口）；`tests/unit/test_dashboard_risk_metrics_167.py` 11 条（改前 10 红 + 1 条控制绿：`test_risk_score_does_not_consume_volatility` 证明本轮纯展示面、总风险分不变）。
+- 三门禁（HEAD 上复跑，真实退出码）：复杂度 `PASS 文件=440 LOC=228223（基线 228223）`、架构 `PASS 包=19 环=0`、动单审计 `rc=0 有结论 62 / 待处置 0`。
+- 全量回归 BelowNormal：**6229 passed / 0 failed / 386.93s**（6207 + 11 + 11 精确对上）。背书取子进程自身 `SUMMARY:` 行；`--output` 指定的文件消失、只拿到 launcher `exit=0`——**#146 再次复现**，本轮靠 launcher 控制台捕获恢复证据链。
+
+### 50.4 轮内实盘事件：22:16:47 缓解链生产首次真发射
+
+```
+22:16:47.901 concentration = 80.90% [emergency] -> emergency_stop
+22:16:47.901 _mitigate_emergency_stop:222 → kill_switch:enable:133
+           ⛔ Global KillSwitch ENABLED（新开仓已禁止，平仓照常）
+           value=0.8090 threshold=0.5000
+22:16:47     correlation = 84.38% [critical] -> reduce_position
+           Mitigation NOT executed：reduce_position_enabled=false（#126-b 已接线未上膛），would_fire=7
+22:16:47     [alert-delivery] CRITICAL 告警无投递通道（provider 未配置）
+```
+
+`data/kill_switch_state.json` 落盘 `enabled=true / enabled_by=risk_monitor:concentration / triggered_at=22:16:47.901885`。同分钟起 `⛔ RiskGate BLOCKED signal | layer=L0_kill_switch | action=freeze`、`[RESTRICTED-EXEC] kill_switch active, reject autonomous reallocate`、`[FreezePolicy] ema_trend 触发冻结（high_drawdown），进入观察期 60min`。
+
+### 50.5 真阳性归因（逐位复算，不是指标饱和）
+
+用 22:25:01 的 `data/position_state.json` 与权益 129.80 复算 #145/#153/#154 之后的口径：
+
+| 维度 | 复算 | 账本落盘 |
+|---|---|---|
+| concentration | XRP 117.76/129.8=0.907 ×0.6 ＋ grid 142.6/129.8=1.099→封顶 1.0 ×0.4 = **0.9442** | 0.9441 / 0.9449 / 0.9457 |
+| correlation | 空头 (117.76+14.47)=132.23/129.8=1.019→封顶 | **1.0000** |
+| direction | (132.2−10.4)/142.6 = **85.4%** | 0.8543 / 0.8547 / 0.8549 |
+
+三条互相自洽，且都指向同一个事实：**这个 129.8 USDT 的账户名义敞口 110% 权益、91% 权益押在 XRP 一个币、100% 集中在 grid 一个策略、方向失衡 85%**。冻结新开仓在语义上站得住——所以本轮明确写死一条判定：**#173 是阈值语义/重复计入的重标问题，不是"误报"，任何人不得据此解除冻结**。解除冻结属恢复交易，须您下令（先例 #72/#103）。
+
+### 50.6 重启与观察窗取证（22:30:50–22:40）
+
+链：`backup_state.py --label pre_restart_r36` → `VERIFY OK`（`backup/pre_restart_r36_20261119_223050`，两库 integrity=ok，45 个 JSON）→ `stop.py`（端口 8080 已释放、无残留）→ `rotate_contaminated_ledgers.py`（`rotated=2`，归档 `data/archive/ledger_pre_rotate_20261119_223108`）→ `start.py`（总耗时 10 秒，**回显 `Git 提交: 1ab19c0`**＝最强代码加载证明，本轮无需行号指纹）。
+
+观察窗判据（全部命中）：
+
+- `22:31:18.761 core.kill_switch:_load:75 - KillSwitch restored as ENABLED from disk (fail-closed): ... value=0.8090`——重启**没有**让冻结失效，也没有任何自动复活。
+- `22:31:18.777 #126-b mitigation policy: emergency_stop->kill_switch (min_hits=2, window=600s) / reduce_position=False ratio=0.20 / per_dimension_cooldown=True`。
+- 起栈健康：`startup sync: local=0 exchange=0 dirty=0 ok=True` → `trading gate OPENED` → `OrderPatrolService started`；心跳 5.1s 新鲜；8080 可服务。
+- 轮转后新账本首 3 行处置回执为 **`noop:already_frozen`**（第 34 轮定义词汇，实盘首次出现）：已冻结时不再重复上膛、不刷 history（history 仍 25 条），也不谎记 executed。
+- 资金面：`orders.db` 自启后新增 **0** 笔；equity 129.44–129.66（两笔空单盯市漂移，无成交）。
+- #167 实盘指纹（带 Bearer 的 `/api/dashboard/risk`）：`volatility_annual 2.1473`、`volatility_basis=flow_adjusted_daily_close`、`volatility_samples=21`、`volatility_daily=0.112358`、`var_capped=False`、`var_95 23.89 / var_99 33.78 / cvar_95 29.96`（比值 29.96/23.89=1.254）；`/api/dashboard/historical` 同批请求波动率 **2.1473 ＝ 2.1473**，两个面板终于同源。年化从 308266.80% 降到 214.73%。
+- #164 的排空日志本轮不出现属预期（生产零构造 + 默认关自动排空），其证明面是 11 条单测与审计面（`session_drain` 进 `ACCOUNT_RISK_STRATEGIES`），不冒充"实盘已观察"。
+
+### 50.7 本轮新登记（只登记，不在本轮改）
+
+**#172（P1）看板独立进程向生产资金账本写合成快照行。** `DashboardEngine._maybe_persist_snapshot`（`dashboard/engine.py:1963-1989`）只要算出账户快照就 INSERT `account_history`，不检查本进程有没有 OKX client。今日 4048 行里 281 行 `margin_rate>0.5` 且严格 300s 等间隔（0.7616/0.7967/0.8243/0.8443/0.8811），与主进程的 0.199–0.234 互相矛盾却混在同一张表。**重启后 5 秒复现：22:31:20.078164 一行 margin_rate=0.7613、total_equity=129.44、used_margin=30.90**，同期主进程 11 行全在 0.2307–0.2333。另需披露：我本轮的只读探针也经这条路径写过一行（22:17:13.401961，margin_rate 0.7616），该行刻意保留作为证据、未回滚——探针只是触发者，路径本身在生产。修复是写路径变更（只在来源可信时落盘 / 独立进程关闭 persist + 启动可见性断言 / 落盘带来源标记列），须自带门禁与决策。
+
+**#173（P1）集中度综合分把同一笔名义在 symbol 与 strategy 两项重复计入。** 一笔 XRP 仓位最多能把综合分推到 1.0×(0.6+0.4)；且 `strategy_ratio` 在"名义 ≥ 权益"时恒封顶 1.0，于是综合分带 0.4 的常量地板，配置的 0.3/0.5/0.7 实际退化为"单币名义 ≥ 权益的 0% / 17% / 50%"——阈值不再表示它声称的意思。第 32/33 轮（#145/#153/#154）只改了分母，没处理两项重叠。叠加"单策略账户结构性吃满 strategy 项"，冻结成为默认态而非例外态；且发射后无法自愈（203 次/日 `skipped:cooldown`，后续 `skipped:hourly_limit`），而 CRITICAL 告警"无投递通道"（#148 实盘后果）。要求：改前先出只读试算（按候选公式重放过去 7 日账本，给各档触发时长占比），阈值属安全语义，须签字后才上膛。
+
+### 50.8 决策项（须您定，本轮不动）
+
+1. **KillSwitch 现处上膛态**：新开仓全禁、平仓照常，`⛔ RiskGate BLOCKED | layer=L0_kill_switch` 每个信号一条。解除＝恢复交易，等您下令。
+2. **#166-c 与本簿的死锁**：重启后 `黑名单强制平仓 已跳过 ARB/ETH/XRP`（`_risk_gate_sync.py:208` 在匹配前就 continue），加上 `reduce_position` 刻意解除——**当前 3/3 持仓没有任何自动减仓路径**，账户级风险只能靠人。这正是 #166-c 三选一的实盘注脚。
+3. **#173 阈值重标**、**#172 写路径修复**：均涉安全语义/资金账本，出方案待批。
+
+### 50.9 判定
+
+**通过，第 36 轮闭环。** #164 与 #167 已提交（`006d668` / `1ab19c0`）并在 22:31:10 重启后确认加载（start.py 回显 `Git 提交: 1ab19c0`）；#167 的修复在生产端点上可证伪地成立（basis/samples/daily/capped 四个键只可能来自新构建，两面板波动率一致 2.1473）；#164 的收敛由 11 条改前红单测与审计面覆盖，生产无观察面已如实说明。轮内实盘首次真发射经逐位复算判定为**真阳性**，冻结保持不动，归因与两个新缺陷（#172/#173）已入台账。回归 6229/0，三门禁全绿，备份与账本轮转齐备。
+
+资金安全面仍是**纯收敛**：本轮没有新增任何下单能力，#164 反而把最后一条未走正门的排空链纳入归属判定与提交出口复核。遗留：#166-c / #173 / #172 待您定；#163 新增实盘证据（账本 schema 无 `details`，0.9457 只能靠外部复算自证）；剩余授权队列继续推进：#161、#162、#129 正解A、#155、#158、#62、#59、#132、#140、#130、#139、#104、live_owned。

@@ -194,6 +194,18 @@ class ReconciliationMixin:
                         raw = json.load(f)
                     if isinstance(raw, dict):
                         self._manual_override_positions = self._normalize_override_keys(raw)
+                        if getattr(self, "_override_merged_groups", None):
+                            # #121 自愈：合并结果落盘，改写前留固定名备份（数据无损可回溯）
+                            try:
+                                import shutil
+                                shutil.copy2(self._manual_override_file,
+                                             self._manual_override_file + ".bak_pre_merge")
+                            except Exception as e:
+                                logger.warning(f"#121 豁免表备份失败（仍继续合并持久化）: {e}")
+                            self._save_manual_override_positions()
+                            logger.warning(
+                                f"#121 豁免表碰撞已合并并持久化: {self._override_merged_groups}"
+                                "（下次加载不再碰撞）")
             except Exception as e:
                 error = str(e)
                 logger.warning(f"加载手动开单白名单失败: {e}")
@@ -203,8 +215,15 @@ class ReconciliationMixin:
 
     def _normalize_override_keys(self, raw: Dict[str, Any]) -> Dict[str, Any]:
             """载入时重键：#81 归一化未生效的窗口可能落下 `:net` 这类无方向键，
-            它们与实查键永不相交，白名单会静默失效——按 symbol/qty 还原后自愈。"""
+            它们与实查键永不相交，白名单会静默失效——按 symbol/qty 还原后自愈。
+
+            #121：归一到同一个键的两条登记不得 last-wins——qty 大者作生效记录
+            （零数量多是 `:net` 占位预登记），双方原始键都写进 merged_keys 并留
+            CRITICAL 痕迹；碰撞组记入 self._override_merged_groups 供加载方自愈落盘。
+            """
             out: Dict[str, Any] = {}
+            orig_texts: Dict[str, str] = {}
+            self._override_merged_groups = []
             for key, val in (raw or {}).items():
                 entry = val if isinstance(val, dict) else {}
                 text = str(key or "")
@@ -215,8 +234,34 @@ class ReconciliationMixin:
                 )
                 if new_key != text:
                     logger.warning(f"手动开单白名单键归一: {text} -> {new_key}")
-                out[new_key] = val
+                if new_key in out:
+                    loser = out[new_key]
+                    winner, fallen = ((val, loser)
+                                      if self._ovr_qty(val) >= self._ovr_qty(loser)
+                                      else (loser, val))
+                    texts = {text, orig_texts[new_key]}
+                    for side in (winner, fallen):
+                        if isinstance(side, dict):
+                            texts.update(str(t) for t in (side.get("merged_keys") or []))
+                    if isinstance(winner, dict):
+                        winner = {**winner, "merged_keys": sorted(texts)}
+                    out[new_key] = winner
+                    self._override_merged_groups.append(sorted(texts))
+                    logger.critical(
+                        f"#121 豁免表键碰撞已合并不再静默覆盖: {new_key} <- {sorted(texts)}"
+                        f"（生效记录 qty={self._ovr_qty(winner)}，另一方保留于 merged_keys）"
+                    )
+                else:
+                    out[new_key] = val
+                orig_texts[new_key] = text
             return out
+
+    @staticmethod
+    def _ovr_qty(entry: Any) -> float:
+        try:
+            return float(entry.get("qty") or 0) if isinstance(entry, dict) else 0.0
+        except (TypeError, ValueError):
+            return 0.0
 
     def _save_manual_override_positions(self):
             """持久化手动开单白名单。"""

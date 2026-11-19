@@ -67,14 +67,22 @@ def test_whitelist_file_actually_exists_where_code_points():
     assert _load(manual_override_whitelist_path()), "白名单为空集时所有自动处置都会放行"
 
 
-def test_default_path_load_yields_every_registered_symbol():
+def test_default_path_load_yields_every_registered_symbol(tmp_path):
     """执行器按默认路径载入后，`get_manual_override_symbols()` 必须覆盖登记文件里的全部 symbol。
 
     这条是「注入路径的测试」抓不到的那一层：它断言的是**默认值**与登记目标一致。
+    #121 起加载器在键碰撞时会备份+重写目标文件，故对实盘默认路径的载入改在 tmp 副本上进行，
+    并钉死实盘文件字节不变——测试面永远不得触发自愈落盘。
     """
-    registered = _load(manual_override_whitelist_path())
-    host = _LoadHost(manual_override_whitelist_path())
+    with open(manual_override_whitelist_path(), "rb") as fh:
+        before = fh.read()
+    registered = json.loads(before.decode("utf-8"))
+    copy = tmp_path / "manual_override_positions.json"
+    copy.write_bytes(before)
+    host = _LoadHost(str(copy))
     host._load_manual_override_positions()
+    with open(manual_override_whitelist_path(), "rb") as fh:
+        assert fh.read() == before, "测试侧改写了实盘豁免表"
 
     symbols = host.get_manual_override_symbols()
     assert symbols == {entry["symbol"] for entry in registered.values() if isinstance(entry, dict)}

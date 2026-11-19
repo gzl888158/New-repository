@@ -225,13 +225,23 @@ def test_loader_logs_corrupt_file_as_critical(tmp_path, logs):
     assert any("load_failed" in text for _level, text in logs), logs
 
 
-def test_loader_reports_live_whitelist_without_crashing(logs):
-    """可见性只观测不拦截：读真实登记表不得改变条目口径（归一化前后可差，但必须解释差异）。"""
-    host = _LoadHost(AUTH)
+def test_loader_reports_live_whitelist_without_crashing(tmp_path, logs):
+    """可见性只观测不拦截：读真实登记副本不得改变条目口径（归一化前后可差，但必须解释差异）。
+
+    #121 起加载器带自愈落盘：直接对实盘路径跑载入会把登记表重写（2026-11-19 15:42:56 实际
+    发生过一次）。改为 tmp 副本载入，并钉死「测试全程未触碰实盘文件字节」。
+    """
+    with open(AUTH, "rb") as fh:
+        before = fh.read()
+    copy = tmp_path / "manual_override_positions.json"
+    copy.write_bytes(before)
+    host = _LoadHost(str(copy))
     host._load_manual_override_positions()
-    registered = json.load(open(AUTH, encoding="utf-8"))
+    registered = json.loads(before.decode("utf-8"))
     kept = len(host._manual_override_positions)
     assert 0 < kept <= len(registered)
+    with open(AUTH, "rb") as fh:
+        assert fh.read() == before, "测试侧改写了实盘豁免表——自愈落盘不得从测试面触发"
     assert any("whitelist_loaded" in text for _level, text in logs) or \
         any("keys_collapsed" in text for _level, text in logs), logs
 

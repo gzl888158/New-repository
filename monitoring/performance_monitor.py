@@ -205,7 +205,8 @@ class PerformanceMonitor:
             if effective_latency >= self._api_latency_critical_ms:
                 await self.alert_manager.send_system_alert(
                     "API_LATENCY_CRITICAL",
-                    f"OKX API latency avg {effective_latency:.0f}ms exceeds critical threshold {self._api_latency_critical_ms}ms"
+                    f"OKX API latency avg {effective_latency:.0f}ms exceeds critical threshold {self._api_latency_critical_ms}ms",
+                    severity="ERROR",
                 )
             elif effective_latency >= self._api_latency_warning_ms:
                 await self.alert_manager.send_system_alert(

@@ -37,6 +37,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from loguru import logger
+from utils.helpers import resolve_data_dir
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -694,7 +695,7 @@ class NotificationDispatcher:
         self._background_tasks: set = set()
 
         # ── 持久化 ──
-        self._persist_dir = config.get("system", {}).get("data_dir", "data")
+        self._persist_dir = resolve_data_dir(config, component="NotificationDispatcher")
         self._delivery_log_file = os.path.join(self._persist_dir, "notification_log.jsonl")
 
         # ── 默认启用 Console 通道 ──

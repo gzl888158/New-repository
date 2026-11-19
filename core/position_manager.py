@@ -46,6 +46,7 @@ from loguru import logger
 
 from core.account_equity import parse_equity_breakdown
 from kernel.manual_override_scope import is_protected_symbol
+from utils.helpers import resolve_data_dir
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -258,7 +259,7 @@ class PositionManager:
         self._emergency_reason: str = ""
 
         # ── 持久化路径 ──
-        self._persist_dir = config.get("system", {}).get("data_dir", "data")
+        self._persist_dir = resolve_data_dir(config, component="PositionManager")
         self._persist_file = os.path.join(self._persist_dir, "position_state.json")
 
         # ── 企业级同步引擎 ──

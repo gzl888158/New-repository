@@ -1040,6 +1040,7 @@ anti_harvest:
     confirm_cycles: 2
     core_ratio: 0.5
 system:
+  data_dir: ./data  # #147: must match risk_budget.data_dir; production modules resolve via utils.helpers.resolve_data_dir
   log_level: INFO
   name: OKX Quant Trading
   timezone: Asia/Shanghai

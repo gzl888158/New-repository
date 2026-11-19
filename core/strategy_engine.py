@@ -103,6 +103,15 @@ class StrategyEngine:
         self._metrics_enabled = engine_config.get("metrics_enabled", True)
         self._notifications_enabled = engine_config.get("notifications_enabled", True)
 
+        if self._notifications_enabled:
+            #148 诚实化: 该开关从未接线——NotificationDispatcher 在生产侧零构造零注入,
+            #      notification_log.jsonl 只会被单测写入; 真实告警走 AlertManager→alerts_outbox。
+            logger.warning(
+                "#148 strategy_engine.notifications_enabled=true 是空头开关: "
+                "NotificationDispatcher 生产侧从未构造/注入, 投递不会发生 "
+                "(真实告警链路=AlertManager→alerts_outbox.jsonl)"
+            )
+
         # 风险阈值
         self._max_risk_score_for_open = engine_config.get("max_risk_score_for_open", 0.7)
         self._max_risk_score_for_trade = engine_config.get("max_risk_score_for_trade", 0.85)

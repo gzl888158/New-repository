@@ -328,7 +328,7 @@ class AutoRecovery:
 
     async def _notify_failure(self, failure_type: FailureType, details: Dict[str, Any]):
         message = f"🔴 故障检测：{failure_type.value}\n详情：{json.dumps(details, ensure_ascii=False) if details else '无'}"
-        await self.alert_manager.send_system_alert("FAILURE_DETECTED", message)
+        await self.alert_manager.send_system_alert("FAILURE_DETECTED", message, severity="ERROR")
 
     async def _notify_recovery_success(self, failure_type: FailureType):
         message = f"🟢 自动恢复成功：{failure_type.value}"

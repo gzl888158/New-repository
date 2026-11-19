@@ -1032,3 +1032,20 @@ def evaluate_signal_quality(indicators: Dict[str, float], market_state: Dict[str
 
     raw_score = safe_div(score, max_score, 0.5)
     return max(0.0, min(1.0, raw_score))
+
+
+def resolve_data_dir(config, component: str = "") -> str:
+    """Return config['system']['data_dir']; WARNING + CWD-relative 'data' when missing (#147)."""
+    system_cfg = {}
+    try:
+        system_cfg = (config.get("system") or {}) if config else {}
+    except Exception:
+        system_cfg = {}
+    data_dir = system_cfg.get("data_dir")
+    if data_dir:
+        return str(data_dir)
+    logger.warning(
+        f"#147 {component or 'component'}: config missing 'system.data_dir', "
+        f"falling back to CWD-relative 'data' — set system.data_dir explicitly"
+    )
+    return "data"

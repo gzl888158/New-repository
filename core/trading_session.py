@@ -30,6 +30,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
+from utils.helpers import resolve_data_dir
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -265,7 +266,7 @@ class TradingSessionManager:
         self._drain_task: Optional[asyncio.Task] = None
 
         # ── 持久化 ──
-        self._persist_dir = config.get("system", {}).get("data_dir", "data")
+        self._persist_dir = resolve_data_dir(config, component="TradingSession")
         self._session_log_file = os.path.join(self._persist_dir, "session_log.jsonl")
 
         logger.info(

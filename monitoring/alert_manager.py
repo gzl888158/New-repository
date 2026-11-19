@@ -1,6 +1,7 @@
 """告警管理器：负责告警的生成、去重、分级与通知分发。"""
 import asyncio
 import os
+import re
 import time
 import requests
 import json
@@ -65,9 +66,9 @@ class AlertManager:
             self._metrics.record("alerts_rate_limited", 1.0)
             return
 
-        # 相同内容去重：5分钟内相同 key+message 不重复发送（用于持续性告警如 LIQUIDATION）
-        content_key = f"{dedup_key}:{message[:80]}"
-        if self._is_rate_limited(content_key, severity=severity, window=300):
+        # 相同内容去重：5分钟内相同 key+归一化内容 只发一次（#149：数字归一后 3100ms/3105ms 这类抖动命中同键，max_count=1 才是真去重）
+        content_key = f"{dedup_key}:{re.sub(r'\d+', '#', message[:80])}"
+        if self._is_rate_limited(content_key, severity=severity, window=300, max_count=1):
             logger.debug(f"Alert content dedup: {content_key}")
             self._metrics.record("alerts_deduped", 1.0)
             return
@@ -461,12 +462,13 @@ class AlertManager:
         )
 
     async def send_system_alert(self, system_type: str, message: str,
-                                metadata: Dict[str, Any] = None):
-        # 系统告警使用类型级去重，send_alert 的内容去重会自动处理动态数值
+                                metadata: Dict[str, Any] = None,
+                                severity: str = "WARNING"):
+        # #149: routine system alerts default to WARNING; real failures must pass severity="ERROR"
         await self.send_alert(
             alert_type=f"SYSTEM_{system_type.upper()}",
             message=message,
-            severity="ERROR",
+            severity=severity,
             metadata=metadata
         )
 

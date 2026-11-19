@@ -49,6 +49,7 @@ except ImportError:
     get_metrics_collector = None
 
 from utils.log_rotation import rotate_jsonl_log
+from utils.helpers import resolve_data_dir
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -837,7 +838,7 @@ class MetricsPipeline:
         self._configure_default_thresholds()
 
         # ── 快照管理 ──
-        persist_dir = config.get("system", {}).get("data_dir", "data")
+        persist_dir = resolve_data_dir(config, component="MetricsPipeline")
         self._snapshot = MetricSnapshot(persist_dir)
 
         # ── 外部采集器集成 ──

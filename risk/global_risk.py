@@ -75,6 +75,8 @@ class GlobalRiskControl:
         self._tier_reset_threshold = 0.05
         # TIER 冷却期：恢复后 30 分钟内不允许重新触发，给仓位重建时间
         self._tier_cooldown_seconds = 1800
+        self._tier_cooldown_single_symbol = float(config.get("risk", {}).get("tier_cooldown_single_symbol", 300))
+        self._tier_fault_scope = "multi"  # #51：最近一次 tier3 触发时的故障范围
         self._tier_last_recovered = {1: 0, 2: 0, 3: 0}
 
         self._circuit_breakers = CircuitBreakers(config, okx_client)
@@ -84,6 +86,14 @@ class GlobalRiskControl:
         # 超时保护
         self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0)
         self._file_io_timeout = 5.0
+
+    def _classify_tier_fault_scope(self, position_count: int) -> str:
+        """#51：单标的故障（恰好 1 个持仓回撤）→ single；多标的/无持仓 → multi（保守）。"""
+        return "single" if position_count == 1 else "multi"
+
+    def _tier_cooldown_for(self, fault_scope: str) -> float:
+        """#51：按故障范围取冷却时长——单标的短停、多标的全停。"""
+        return self._tier_cooldown_single_symbol if fault_scope == "single" else self._tier_cooldown_seconds
 
     def set_order_executor(self, order_executor):
         """注入订单执行器（风控前置：平仓/减仓信号走 order_executor 经五层风控校验）"""
@@ -498,10 +508,16 @@ class GlobalRiskControl:
                     self._tier_last_recovered[tier] = time.time()
 
         # 阶梯3: 回撤>=20% → 减仓60%（最高阶梯，触发后不再重复）
-        # 冷却期内不重复触发，给仓位重建时间
-        tier3_in_cooldown = (time.time() - self._tier_last_recovered[3]) < self._tier_cooldown_seconds
+        # 冷却期内不重复触发，给仓位重建时间；#51 冷却按故障范围分级
+        tier3_in_cooldown = (time.time() - self._tier_last_recovered[3]) < self._tier_cooldown_for(self._tier_fault_scope)
         if drawdown >= self._tier3_threshold and not self._tier_triggered[3] and not self._is_paused and not tier3_in_cooldown:
             logger.warning(f"TIER 3 RISK: Drawdown {drawdown:.2%} >= {self._tier3_threshold:.2%}, reducing 60% positions")
+            # 记录故障范围：持仓数 ≤1 为单标的故障（冷却短），否则多标的系统性（冷却长）
+            try:
+                positions = await asyncio.to_thread(self.okx_client.get_positions)
+                self._tier_fault_scope = self._classify_tier_fault_scope(len(positions or []))
+            except Exception:
+                self._tier_fault_scope = "multi"
             await self._reduce_all_positions(0.60, "tier3_drawdown")
             self._tier_triggered[3] = True
 

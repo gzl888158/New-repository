@@ -1743,6 +1743,18 @@ risk_monitor:
     enabled: true
     cooldown_sec: 60
     max_per_hour: 10
+    # #126-b：缓解链接线口径（第34轮）
+    # emergency 只冻结新开仓（L0 KillSwitch：平仓/减仓/止损穿透，fail-closed 持久化，需显式解除）
+    # 可选 none = 退回「只告警不冻结」
+    emergency_stop_target: kill_switch
+    # 同一维度连续 N 次 emergency 才冻结，防单个 3s 周期毛刺把整本账冻死
+    emergency_stop_min_hits: 2
+    emergency_stop_debounce_window_sec: 600
+    # critical 减仓：只动名义最大的一笔，走 global_risk 的豁免表+五层校验+#124 归属复核
+    reduce_position_enabled: true
+    reduce_position_ratio: 0.2
+    # 冷却按维度分窗：避免一个维度的处置遮蔽另一个维度（实盘 19:00:22/19:00:40 取证）
+    per_dimension_cooldown: true
     actions:
       warning: notify
       critical: reduce_position

@@ -21,6 +21,21 @@
 真接就是每小时被上限掐着的反复停栈），属须签字的护栏变更。
 
 改前必红由 `test_legacy_dispatch_recorded_the_no_op_as_executed` 复刻旧实现来钉。
+
+────────────────────────────────────────────────────────────────────────
+【第34轮 / #126-b 的口径更新】接线的前置条件（#153 名义敞口、#154 可证伪 correlation）
+已经满足，emergency_stop 与 reduce_position 两类**已接真动作**，本文件里钉这两类的断言
+随之更新（接线目标与不接 TradingSessionManager 的理由见
+`tests/unit/test_mitigation_wiring_126b.py` 模块文档）：
+
+- EMERGENCY_STOP → `risk_gate.enable_kill_switch()`：回执 `executed:kill_switch_frozen`
+  / `noop:already_frozen` / `deferred:debounce_*` / `skipped:no_pause_target`，
+  **不再**是 `skipped:no_session_manager`，也**永远不**调 session_manager；
+- REDUCE_POSITION → `global_risk.reduce_position_for_mitigation()`：缺目标时回执
+  `skipped:no_reduce_target`（旧的 `no_op:not_wired` 已随接线消失）。
+
+本文件仍然有效的部分：PAUSE_STRATEGY / PAUSE_ALL / DRAIN_POSITION 这三类**依旧**空转
+（#164 未结案前不得注入 session_manager），以及「没做成就不许记 executed」的诚实性契约。
 """
 
 import json
@@ -37,12 +52,24 @@ from core.risk_monitor import (
     _SESSION_BOUND_MITIGATIONS,
 )
 
+# #126-b 之后仍依赖 session_manager、在生产结构性空转的三类
 ALL_SESSION_BOUND = (
     MitigationAction.PAUSE_STRATEGY,
     MitigationAction.PAUSE_ALL,
     MitigationAction.DRAIN_POSITION,
-    MitigationAction.EMERGENCY_STOP,
 )
+
+# 已接线的两类不得再被记成「会话绑定空转」
+WIRED_MITIGATIONS = (
+    MitigationAction.EMERGENCY_STOP,
+    MitigationAction.REDUCE_POSITION,
+)
+
+
+def test_session_bound_set_no_longer_claims_the_wired_mitigations():
+    """#126-b：emergency_stop 已改接 L0 KillSwitch，不再挂在会话层上。"""
+    assert MitigationAction.EMERGENCY_STOP not in _SESSION_BOUND_MITIGATIONS
+    assert set(ALL_SESSION_BOUND) == set(_SESSION_BOUND_MITIGATIONS)
 
 
 @pytest.fixture
@@ -88,11 +115,15 @@ async def test_session_bound_mitigation_is_not_recorded_as_executed(monitor, act
 
 
 async def test_reduce_position_mitigation_admits_it_did_not_trade(monitor):
-    """减仓缓解从未接线下单：回执必须是 no_op，而不是 executed。"""
+    """没有减仓目标时不许记 executed。
+
+    #126-b 之前这里是 `no_op:not_wired`（根本没接线）；接线之后缺 global_risk
+    仍必须留痕，只是换了个更准确的说法。
+    """
     monitor._position_manager = AsyncMock()
     event = _event(MitigationAction.REDUCE_POSITION)
     await monitor._execute_mitigation(event)
-    assert event.mitigation_result == "no_op:not_wired"
+    assert event.mitigation_result == "skipped:no_reduce_target"
     assert event.mitigation_result != "executed"
 
 
@@ -111,20 +142,22 @@ async def test_no_op_mitigations_emit_a_warning(monitor, action):
     assert "Mitigation NOT executed" in text
 
 
-async def test_persisted_risk_event_does_not_claim_executed(monitor):
+@pytest.mark.parametrize("action", ALL_SESSION_BOUND)
+async def test_persisted_risk_event_does_not_claim_executed(monitor, action):
     """落盘账本（看板/审计的输入）里也不许出现假 executed。"""
-    event = _event(MitigationAction.EMERGENCY_STOP)
+    event = _event(action)
     await monitor._execute_mitigation(event)
     monitor._save_risk_event(event)
     with open(monitor._risk_log_file, encoding="utf-8") as fh:
         saved = [json.loads(line) for line in fh if line.strip()]
-    assert saved[-1]["mitigation"] == "emergency_stop"
+    assert saved[-1]["mitigation"] == action.value
     assert saved[-1]["mitigation_result"] == "skipped:no_session_manager"
 
 
-async def test_active_alerts_view_reports_the_skip(monitor):
+@pytest.mark.parametrize("action", ALL_SESSION_BOUND)
+async def test_active_alerts_view_reports_the_skip(monitor, action):
     """看板口径（get_active_alerts / get_alert_history）与账本同源。"""
-    event = _event(MitigationAction.EMERGENCY_STOP)
+    event = _event(action)
     monitor._active_alerts["direction"] = event
     await monitor._execute_mitigation(event)
     assert monitor.get_active_alerts()[0]["mitigation_result"] == "skipped:no_session_manager"
@@ -136,7 +169,6 @@ _EXPECTED_CALL = {
     MitigationAction.PAUSE_STRATEGY: "pause_session",
     MitigationAction.PAUSE_ALL: "pause_session",
     MitigationAction.DRAIN_POSITION: "close_session",
-    MitigationAction.EMERGENCY_STOP: "trigger_emergency",
 }
 
 
@@ -191,17 +223,31 @@ async def test_notify_stays_notify_only(monitor):
     assert event.mitigation_result == "notified_only"
 
 
-async def test_mitigation_failure_still_reports_failed(monitor):
-    """异常路径不被本轮改动吞掉：仍记 failed: ...。"""
+@pytest.mark.parametrize("action", ALL_SESSION_BOUND)
+async def test_mitigation_failure_still_reports_failed(tmp_path, action):
+    """异常路径不被本轮改动吞掉：仍记 failed: ...（#126-b 后 emergency 不再走会话层）。"""
     session_manager = AsyncMock()
-    session_manager.trigger_emergency.side_effect = RuntimeError("boom")
+    getattr(session_manager, _EXPECTED_CALL[action]).side_effect = RuntimeError("boom")
+    monitor = RealTimeRiskMonitor({"system": {"data_dir": str(tmp_path / "d")}})
+    monitor._mitigation_cooldown = 0.0
     monitor.inject_dependencies(session_manager=session_manager)
-    event = _event(MitigationAction.EMERGENCY_STOP)
+    event = _event(action)
     await monitor._execute_mitigation(event)
     assert event.mitigation_result.startswith("failed:")
 
 
 # ── 改前必红 ────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("action", WIRED_MITIGATIONS)
+async def test_wired_mitigations_no_longer_blame_the_missing_session_manager(tmp_path, action):
+    """已接线的两类不再拿「缺 session_manager」当未处置的理由（各自有更准确的目标缺失码）。"""
+    monitor = RealTimeRiskMonitor({"system": {"data_dir": str(tmp_path / "d")}})
+    monitor._mitigation_cooldown = 0.0
+    event = _event(action)
+    await monitor._execute_mitigation(event)
+    assert event.mitigation_result != "skipped:no_session_manager"
+    assert event.mitigation_result != "executed"
+
 
 async def test_legacy_dispatch_recorded_the_no_op_as_executed(monitor):
     """复刻旧实现：预置 result="executed" + 分支内 `if self._session_manager:` 静默假。

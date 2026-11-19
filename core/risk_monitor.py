@@ -35,6 +35,11 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from loguru import logger
 from utils.helpers import resolve_data_dir
+from core.risk_mitigation import (
+    MitigationAction,
+    RiskMitigationMixin,
+    _SESSION_BOUND_MITIGATIONS,  # noqa: F401  向后兼容：既有调用方从本模块引用
+)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -61,20 +66,9 @@ class RiskDimension(Enum):
     LIQUIDITY = "liquidity"          # 流动性风险
 
 
-class MitigationAction(Enum):
-    """缓解动作"""
-    NONE = "none"                    # 无动作
-    NOTIFY = "notify"                # 通知
-    REDUCE_POSITION = "reduce_position"  # 减仓
-    PAUSE_STRATEGY = "pause_strategy"    # 暂停策略
-    PAUSE_ALL = "pause_all"              # 暂停全部
-    DRAIN_POSITION = "drain_position"    # 排空持仓
-    EMERGENCY_STOP = "emergency_stop"    # 紧急停止
-
-
-# #126：这四类缓解全依赖 session_manager（实盘从未注入），缺它时只能空转，不得记 executed
-_SESSION_BOUND_MITIGATIONS = frozenset({MitigationAction.PAUSE_STRATEGY, MitigationAction.PAUSE_ALL,
-                                        MitigationAction.DRAIN_POSITION, MitigationAction.EMERGENCY_STOP})
+# MitigationAction 与 _SESSION_BOUND_MITIGATIONS 的单一真身在 core/risk_mitigation.py（#126-b）。
+# 绝不在本文件重复定义：两份同名 Enum 互为不相等对象，会让 `action == MitigationAction.X` 恒假，
+# 缓解分派会静默退化成 notified_only——正是 #126 要消灭的那类「看起来在工作」。
 
 
 @dataclass
@@ -125,7 +119,7 @@ class RiskEvent:
 # RealTimeRiskMonitor
 # ═══════════════════════════════════════════════════════════════
 
-class RealTimeRiskMonitor:
+class RealTimeRiskMonitor(RiskMitigationMixin):
     """
     生产级实时风险监控引擎
 
@@ -197,6 +191,10 @@ class RealTimeRiskMonitor:
             "critical": MitigationAction.REDUCE_POSITION.value,
             "emergency": MitigationAction.EMERGENCY_STOP.value,
         })
+        # ── #126-b 接线口径：emergency 只冻结开仓，critical 只减一笔引擎自有仓 ──
+        # 策略解析在 RiskMitigationMixin（core/risk_mitigation.py），返回值作为启动指纹写进日志，
+        # 观察期靠它确认线上跑的是接线后的口径，而不是字段缺失导致的默认回退。
+        self._mitigation_policy_lines = self._load_mitigation_policy(mitigation)
 
         # ── 告警配置 ──
         alert_cfg = rtm_cfg.get("alerts", {})
@@ -213,6 +211,7 @@ class RealTimeRiskMonitor:
         self._capital_manager = None
         self._session_manager = None
         self._equity_monitor = None
+        self._global_risk = None
 
         # ── 风险缓存 ──
         self._risk_snapshot = RiskSnapshot()
@@ -229,8 +228,12 @@ class RealTimeRiskMonitor:
         # ── 缓解管理 ──
         self._mitigation_history: List[Dict[str, Any]] = []
         self._last_mitigation_time: float = 0.0
+        self._last_mitigation_time_by_dim: Dict[str, float] = {}
         self._mitigation_count_hour: int = 0
         self._mitigation_hour_start: float = 0.0
+        # #126-b 去抖：同一维度连续 N 次 emergency 才冻结开仓，防单个 3s 毛刺冻死整本账
+        self._emergency_stop_hits: Dict[str, int] = {}
+        self._emergency_stop_last_hit_at: Dict[str, float] = {}
 
         # ── 回调 ──
         self._alert_callbacks: List[Callable] = []
@@ -249,6 +252,8 @@ class RealTimeRiskMonitor:
             f"check_interval={self._check_interval}s, "
             f"auto_mitigation={self._auto_mitigation_enabled}"
         )
+        for line in self._mitigation_policy_lines:
+            logger.info(line)
 
     # ═══════════════════════════════════════════════════════════════
     # 依赖注入
@@ -257,11 +262,13 @@ class RealTimeRiskMonitor:
     def inject_dependencies(self, okx_client=None, position_manager=None,
                             risk_gate=None, circuit_breaker=None,
                             account_manager=None, capital_manager=None,
-                            session_manager=None, equity_monitor=None):
+                            session_manager=None, equity_monitor=None,
+                            global_risk=None):
         """注入外部依赖"""
         self._okx_client = okx_client
         self._position_manager = position_manager
         self._risk_gate = risk_gate
+        self._global_risk = global_risk
         if position_manager is not None and risk_gate is not None:
             set_position_manager = getattr(risk_gate, "set_position_manager", None)
             if callable(set_position_manager):
@@ -854,98 +861,10 @@ class RealTimeRiskMonitor:
         self._save_risk_event(event)
 
     # ═══════════════════════════════════════════════════════════════
-    # 自动缓解
+    # 自动缓解（#126-b）：实现已迁至 core/risk_mitigation.py 的 RiskMitigationMixin，
+    # 由本类继承。迁出原因：存量文件行数冻结 + 「算风险分」与「风险之后做什么」
+    # 变更频率/风险等级不同。判据改动只影响告警，处置改动会影响下单。
     # ═══════════════════════════════════════════════════════════════
-
-    async def _execute_mitigation(self, event: RiskEvent):
-        """执行自动风险缓解（#156：任何提前返回都要把结论写回 event，否则账本只有空串）"""
-        # 冷却检查
-        if time.time() - self._last_mitigation_time < self._mitigation_cooldown:
-            logger.debug(f"Mitigation cooldown active, skipping: {event.event_type}")
-            event.mitigation_result = "skipped:cooldown"
-            return
-
-        # 每小时次数限制
-        now = time.time()
-        if now - self._mitigation_hour_start > 3600:
-            self._mitigation_hour_start = now
-            self._mitigation_count_hour = 0
-        if self._mitigation_count_hour >= self._max_mitigations_per_hour:
-            logger.warning(f"Mitigation limit reached ({self._max_mitigations_per_hour}/hour)")
-            event.mitigation_result = "skipped:hourly_limit"
-            return
-
-        self._last_mitigation_time = time.time()
-        self._mitigation_count_hour += 1
-
-        result = "executed"
-        if event.mitigation == MitigationAction.REDUCE_POSITION:
-            logger.warning(f"Mitigation NOT wired: {event.mitigation.value} for {event.event_type} -> 无下单动作，风险未处置")
-            result = "no_op:not_wired"
-        elif event.mitigation in _SESSION_BOUND_MITIGATIONS and self._session_manager is None:
-            logger.warning(f"Mitigation NOT executed: {event.mitigation.value} for {event.event_type} -> session_manager 未注入，风险未处置")
-            result = "skipped:no_session_manager"
-        else:
-            logger.info(f"Mitigation dispatch: {event.mitigation.value} for {event.event_type}")
-            try:
-                if event.mitigation == MitigationAction.PAUSE_STRATEGY:
-                    await self._mitigate_pause_strategy(event)
-                elif event.mitigation == MitigationAction.PAUSE_ALL:
-                    await self._mitigate_pause_all(event)
-                elif event.mitigation == MitigationAction.DRAIN_POSITION:
-                    await self._mitigate_drain_position(event)
-                elif event.mitigation == MitigationAction.EMERGENCY_STOP:
-                    await self._mitigate_emergency_stop(event)
-                else:
-                    result = "notified_only"
-            except Exception as e:
-                logger.error(f"Mitigation failed: {event.mitigation.value} - {e}")
-                result = f"failed: {e}"
-
-        event.mitigation_result = result
-
-        self._mitigation_history.append({
-            "event_id": event.event_id,
-            "action": event.mitigation.value,
-            "result": result,
-            "timestamp": time.time(),
-        })
-
-        # 通知缓解回调
-        for cb in self._mitigation_callbacks:
-            try:
-                if asyncio.iscoroutinefunction(cb):
-                    await cb(event)
-                else:
-                    cb(event)
-            except Exception as e:
-                logger.error(f"Mitigation callback error: {e}")
-
-    async def _mitigate_pause_strategy(self, event: RiskEvent):
-        """暂停策略缓解"""
-        if self._session_manager:
-            await self._session_manager.pause_session(
-                reason=f"Risk mitigation: {event.event_type} ({event.level.value})"
-            )
-
-    async def _mitigate_pause_all(self, event: RiskEvent):
-        """暂停全部缓解"""
-        if self._session_manager:
-            await self._session_manager.pause_session(
-                reason=f"Risk mitigation ALL: {event.event_type} ({event.level.value})"
-            )
-
-    async def _mitigate_drain_position(self, event: RiskEvent):
-        """排空缓解"""
-        if self._session_manager:
-            await self._session_manager.close_session(drain_first=True)
-
-    async def _mitigate_emergency_stop(self, event: RiskEvent):
-        """紧急停止缓解"""
-        if self._session_manager:
-            await self._session_manager.trigger_emergency(
-                reason=f"Risk emergency: {event.event_type} ({event.level.value})"
-            )
 
     # ═══════════════════════════════════════════════════════════════
     # 查询接口

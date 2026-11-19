@@ -1,0 +1,312 @@
+"""#126-b 缓解执行策略（RealTimeRiskMonitor 的 mixin）。
+
+拆出来放这里的原因有两层：
+
+1. 职责：`core/risk_monitor.py` 负责「算风险分」，本模块负责「风险算出来之后做什么」。
+   这两件事的变更频率和风险等级完全不同——判据改动影响告警，处置改动影响下单。
+2. 复杂度冻结门禁：存量文件行数已冻结，新增处置逻辑必须落到新模块。
+
+处置口径（第34轮，优先级＝实盘资金安全 > 系统稳定性 > 策略收益）：
+
+    EMERGENCY_STOP → risk_gate.enable_kill_switch()   只冻结新开仓（L0，平仓穿透）
+    REDUCE_POSITION → global_risk.reduce_position_for_mitigation()  只动名义最大的一笔
+    PAUSE_STRATEGY / PAUSE_ALL / DRAIN_POSITION → 仍走 session_manager（生产未注入，#164）
+
+刻意**不**接 TradingSessionManager.trigger_emergency：它会 asyncio.create_task 排空全部持仓，
+strategy_name="session_drain" 不在 ACCOUNT_RISK_STRATEGIES 内，会绕过 #124 的提交出口归属复核，
+把用户手动仓（含豁免表白名单）市价平掉。
+
+诚实性契约（承 #126/#156）：任何「没做成」的分支都必须把结论写回 `mitigation_result`
+并落 WARNING/CRITICAL，绝不再记 executed——假回执比不处置更危险，它让运维以为防线在。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Dict, List, Tuple
+
+from loguru import logger
+
+if TYPE_CHECKING:  # 仅类型引用，避免与 core.risk_monitor 形成循环导入
+    from core.risk_monitor import RiskEvent
+
+
+class MitigationAction(Enum):
+    """缓解动作"""
+    NONE = "none"                    # 无动作
+    NOTIFY = "notify"                # 通知
+    REDUCE_POSITION = "reduce_position"  # 减仓
+    PAUSE_STRATEGY = "pause_strategy"    # 暂停策略
+    PAUSE_ALL = "pause_all"              # 暂停全部
+    DRAIN_POSITION = "drain_position"    # 排空持仓
+    EMERGENCY_STOP = "emergency_stop"    # 紧急停止
+
+
+# #126：这三类缓解仍依赖 session_manager（实盘从未注入，见 #164），缺它时只能空转，不得记 executed。
+# #126-b：EMERGENCY_STOP 已从不安全的会话层排空口径（trigger_emergency → 排空全部持仓，
+# 含用户手动仓）改接 L0 KillSwitch，故不再属于「会话绑定」集合。
+_SESSION_BOUND_MITIGATIONS = frozenset({MitigationAction.PAUSE_STRATEGY, MitigationAction.PAUSE_ALL,
+                                        MitigationAction.DRAIN_POSITION})
+
+# 冷却/去抖/减仓比例的硬边界：配置写错时宁可保守，不可放大风险动作
+_MAX_REDUCE_RATIO = 0.5
+_MIN_REDUCE_RATIO = 0.05
+
+
+class RiskMitigationMixin:
+    """把 RiskEvent 的缓解动作派发到真正能落地的目标，并把结果写成可审计的回执。
+
+    宿主（RealTimeRiskMonitor）须提供：`_risk_gate` / `_global_risk` / `_session_manager` /
+    `_position_manager`，以及 `_mitigation_cooldown` / `_per_dimension_cooldown` /
+    `_max_mitigations_per_hour` / `_emergency_stop_*` / `_reduce_position_*` 等配置项，
+    和 `_last_mitigation_time(_by_dim)` / `_mitigation_count_hour` / `_mitigation_hour_start` /
+    `_emergency_stop_hits` / `_emergency_stop_last_hit_at` / `_mitigation_history` 等状态。
+    """
+
+    # ── 入口 ─────────────────────────────────────────────────
+
+    async def _execute_mitigation(self, event: RiskEvent):
+        """执行自动风险缓解（#126-b 接真动作；#156 任何提前返回都要把结论写回 event）"""
+        dim_key = self._dimension_key(event)
+        cooldown = self._mitigation_cooldown_label(dim_key)
+        if cooldown:
+            logger.debug(f"Mitigation cooldown active, skipping: {event.event_type} [{dim_key}]")
+            event.mitigation_result = cooldown
+            return
+
+        if self._mitigation_hourly_limit_reached():
+            logger.warning(f"Mitigation limit reached ({self._max_mitigations_per_hour}/hour)")
+            event.mitigation_result = "skipped:hourly_limit"
+            return
+
+        now = time.time()
+        self._last_mitigation_time = now
+        self._last_mitigation_time_by_dim[dim_key] = now
+        self._mitigation_count_hour += 1
+
+        event.mitigation_result = await self._dispatch_mitigation(event, dim_key)
+
+        self._mitigation_history.append({
+            "event_id": event.event_id,
+            "action": event.mitigation.value,
+            "result": event.mitigation_result,
+            "timestamp": now,
+        })
+
+        for cb in self._mitigation_callbacks:
+            try:
+                if asyncio.iscoroutinefunction(cb):
+                    await cb(event)
+                else:
+                    cb(event)
+            except Exception as e:
+                logger.error(f"Mitigation callback error: {e}")
+
+    # ── 节流 ─────────────────────────────────────────────────
+
+    @staticmethod
+    def _dimension_key(event: RiskEvent) -> str:
+        """事件维度键：兼容 RiskDimension 与裸字符串（历史账本/回放两种形态都有）。"""
+        dim = getattr(event, "dimension", None)
+        return str(getattr(dim, "value", dim) or "unknown")
+
+    def _mitigation_cooldown_label(self, dim_key: str) -> str:
+        """冷却判定。
+
+        默认按维度分窗（#126-b）：实盘 19:00:22 concentration 处置吃掉全局 60s 一窗，
+        19:00:40 direction 被判 skipped:cooldown——一个维度的处置把另一个维度遮蔽了。
+        """
+        if self._per_dimension_cooldown:
+            last = self._last_mitigation_time_by_dim.get(dim_key, 0.0)
+        else:
+            last = self._last_mitigation_time
+        if time.time() - last < self._mitigation_cooldown:
+            return "skipped:cooldown"
+        return ""
+
+    def _mitigation_hourly_limit_reached(self) -> bool:
+        """每小时处置上限（全局）：防刷屏，也防反复停栈——本轮不动这条口径。"""
+        now = time.time()
+        if now - self._mitigation_hour_start > 3600:
+            self._mitigation_hour_start = now
+            self._mitigation_count_hour = 0
+        return self._mitigation_count_hour >= self._max_mitigations_per_hour
+
+    # ── 分派 ─────────────────────────────────────────────────
+
+    async def _dispatch_mitigation(self, event: RiskEvent, dim_key: str) -> str:
+        """把缓解动作派到真正能落地的目标；任何未落地分支都要留痕。"""
+        action = event.mitigation
+        try:
+            if action == MitigationAction.EMERGENCY_STOP:
+                return await self._mitigate_emergency_stop(event, dim_key)
+            if action == MitigationAction.REDUCE_POSITION:
+                return await self._mitigate_reduce_position(event, dim_key)
+            if action in _SESSION_BOUND_MITIGATIONS:
+                if self._session_manager is None:
+                    logger.warning(
+                        f"Mitigation NOT executed: {action.value} for {event.event_type} "
+                        "-> session_manager 未注入（#164），风险未处置"
+                    )
+                    return "skipped:no_session_manager"
+                logger.info(f"Mitigation dispatch: {action.value} for {event.event_type}")
+                await self._mitigate_via_session(action, event)
+                return "executed"
+            return "notified_only"
+        except Exception as e:
+            logger.error(f"Mitigation failed: {action.value} - {e}")
+            return f"failed: {e}"
+
+    async def _mitigate_via_session(self, action: MitigationAction, event: RiskEvent):
+        """会话层处置（仅在真的注入了 session_manager 时到达，越权隐患见 #164）。"""
+        reason = f"Risk mitigation: {event.event_type} ({event.level.value})"
+        if action == MitigationAction.DRAIN_POSITION:
+            await self._session_manager.close_session(drain_first=True)
+        elif action == MitigationAction.PAUSE_ALL:
+            await self._session_manager.pause_session(reason=f"Risk mitigation ALL: {reason}")
+        else:
+            await self._session_manager.pause_session(reason=reason)
+
+    # ── EMERGENCY_STOP：只冻结开仓 ───────────────────────────
+
+    async def _mitigate_emergency_stop(self, event: RiskEvent, dim_key: str) -> str:
+        """#126-b：emergency 缓解＝经 L0 KillSwitch 冻结新开仓，不强平、不排空。
+
+        选 KillSwitch（core/kill_switch.py）而不是会话层紧急停止的理由：
+        - 只拦开仓，平仓/减仓/止损/止盈一律穿透（永不阻断降风险路径）；
+        - fail-closed 持久化、重启保持，需显式解除——不会「冷却期一到自动放行」；
+        - 状态变更告警回调已在 _config_builder 注册（#101），运维一定收得到；
+        - 会话层的紧急停止会排空全部持仓，且绕过 #124 归属复核（见 #164）。
+        """
+        if self._emergency_stop_target != "kill_switch":
+            logger.warning(
+                f"Mitigation NOT executed: emergency_stop for {event.event_type} "
+                f"-> emergency_stop_target={self._emergency_stop_target}，开仓未冻结"
+            )
+            return "skipped:emergency_stop_target_disabled"
+        if self._risk_gate is None:
+            logger.error(
+                f"Mitigation NOT executed: emergency_stop for {event.event_type} "
+                "-> 无开仓冻结目标（risk_gate 未注入），风险未处置"
+            )
+            return "skipped:no_pause_target"
+
+        already_frozen = getattr(self._risk_gate, "is_kill_switch_enabled", None)
+        if callable(already_frozen) and already_frozen():
+            self._reset_emergency_hits(dim_key)
+            return "noop:already_frozen"
+
+        hits, ready = self._count_emergency_hit(dim_key)
+        if not ready:
+            logger.warning(
+                f"Emergency stop debounced: {event.event_type} hits={hits}/{self._emergency_stop_min_hits}"
+            )
+            return f"deferred:debounce_{hits}of{self._emergency_stop_min_hits}"
+
+        reason = (
+            f"realtime_risk {event.event_type} value={event.value:.4f} "
+            f"threshold={event.threshold:.4f} level={event.level.value}"
+        )
+        logger.info(
+            f"Mitigation dispatch: emergency_stop for {event.event_type} -> L0 KillSwitch 冻结新开仓"
+        )
+        self._risk_gate.enable_kill_switch(reason=reason, by=f"risk_monitor:{dim_key}")
+        self._reset_emergency_hits(dim_key)
+        return "executed:kill_switch_frozen"
+
+    def _count_emergency_hit(self, dim_key: str) -> Tuple[int, bool]:
+        """去抖计数：只有落在窗口内的连续 emergency 才累加，避免变成长期记忆。"""
+        now = time.time()
+        in_window = now - self._emergency_stop_last_hit_at.get(dim_key, 0.0) <= self._emergency_stop_window
+        hits = (self._emergency_stop_hits.get(dim_key, 0) if in_window else 0) + 1
+        self._emergency_stop_hits[dim_key] = hits
+        self._emergency_stop_last_hit_at[dim_key] = now
+        return hits, hits >= self._emergency_stop_min_hits
+
+    def _reset_emergency_hits(self, dim_key: str) -> None:
+        self._emergency_stop_hits[dim_key] = 0
+        self._emergency_stop_last_hit_at[dim_key] = 0.0
+
+    # ── REDUCE_POSITION：只减一笔、只走已审计的归属口径 ──────
+
+    async def _mitigate_reduce_position(self, event: RiskEvent, dim_key: str) -> str:
+        """critical 缓解＝减一笔名义最大的仓。
+
+        归属与下单安全全部复用 global_risk 的既有口径（reduce_position_for_mitigation）：
+        `_is_manual_override` 豁免表 → order_executor 五层风控 → #124 提交出口归属复核。
+        本模块不另起一套归属判据——#96/#98/#115/#124 的教训就是重复口径必然漏。
+        """
+        if not self._reduce_position_enabled:
+            logger.warning(
+                f"Mitigation NOT executed: reduce_position for {event.event_type} "
+                "-> reduce_position_enabled=false，风险未处置"
+            )
+            return "skipped:reduce_disabled"
+        reduce_fn = getattr(self._global_risk, "reduce_position_for_mitigation", None)
+        if not callable(reduce_fn):
+            logger.warning(
+                f"Mitigation NOT executed: reduce_position for {event.event_type} "
+                "-> global_risk 未注入（或缺 reduce_position_for_mitigation），风险未处置"
+            )
+            return "skipped:no_reduce_target"
+        target = self._largest_notional_position()
+        if target is None:
+            return "no_op:no_position"
+        logger.info(
+            f"Mitigation dispatch: reduce_position for {event.event_type} "
+            f"-> {target.symbol} ratio={self._reduce_position_ratio:.2f}"
+        )
+        reduced = await reduce_fn(
+            target, self._reduce_position_ratio,
+            f"risk_monitor {event.event_type} value={event.value:.4f}",
+        )
+        return "executed:reduced" if reduced else "skipped:manual_override_whitelist"
+
+    def _largest_notional_position(self):
+        """挑名义敞口最大的一笔（#153 口径）；取不到持仓时返回 None 而不是瞎猜。"""
+        if self._position_manager is None:
+            return None
+        try:
+            positions = [
+                pos for pos in self._position_manager.get_all_positions()
+                if abs(self._to_float(getattr(pos, "quantity", 0))) > 0
+            ]
+        except Exception as e:
+            logger.warning(f"Failed to list positions for mitigation: {e}")
+            return None
+        if not positions:
+            return None
+        return max(positions, key=lambda pos: self._position_notional(pos)[0])
+
+    # ── 配置取数（宿主 __init__ 调用）────────────────────────
+
+    @staticmethod
+    def _cfg_number(source: Dict[str, Any], key: str, default: float) -> float:
+        """缓解配置取数：非数值时告警并回退默认，绝不让 3s 风险循环因 YAML 笔误崩掉。"""
+        raw = source.get(key, default)
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            logger.warning(f"auto_mitigation.{key}={raw!r} 非数值，回退默认 {default}")
+            return float(default)
+
+    def _load_mitigation_policy(self, mitigation: Dict[str, Any]) -> List[str]:
+        """读取 #126-b 的处置策略开关，返回可读的指纹行（供启动日志留痕）。"""
+        self._emergency_stop_target = str(mitigation.get("emergency_stop_target", "kill_switch"))
+        self._emergency_stop_min_hits = max(1, int(self._cfg_number(mitigation, "emergency_stop_min_hits", 2)))
+        self._emergency_stop_window = max(
+            1.0, self._cfg_number(mitigation, "emergency_stop_debounce_window_sec", 600))
+        self._reduce_position_enabled = bool(mitigation.get("reduce_position_enabled", True))
+        # 单次缓解只动一笔，比例夹在 [0.05, 0.5]：上限防一把砍掉半仓以上
+        self._reduce_position_ratio = min(_MAX_REDUCE_RATIO, max(
+            _MIN_REDUCE_RATIO, self._cfg_number(mitigation, "reduce_position_ratio", 0.2)))
+        self._per_dimension_cooldown = bool(mitigation.get("per_dimension_cooldown", True))
+        return [
+            f"#126-b mitigation policy: emergency_stop->{self._emergency_stop_target} "
+            f"(min_hits={self._emergency_stop_min_hits}, window={self._emergency_stop_window:.0f}s)",
+            f"#126-b mitigation policy: reduce_position={self._reduce_position_enabled} "
+            f"ratio={self._reduce_position_ratio:.2f}",
+            f"#126-b mitigation policy: per_dimension_cooldown={self._per_dimension_cooldown}",
+        ]

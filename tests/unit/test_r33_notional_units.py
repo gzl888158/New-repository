@@ -283,9 +283,15 @@ def _event(dimension="direction", mitigation=MitigationAction.EMERGENCY_STOP):
 
 @pytest.mark.asyncio
 async def test_cooldown_records_reason_instead_of_empty_string():
-    """实盘取证：同周期 concentration/correlation 两行 mitigation_result="" —— 不可审计。"""
+    """实盘取证：同周期 concentration/correlation 两行 mitigation_result="" —— 不可审计。
+
+    #126-b 之后冷却默认按维度分窗，所以两个时间戳都要喂：
+    `_last_mitigation_time` 是 per_dimension_cooldown=false 时的全局窗口，
+    `_last_mitigation_time_by_dim[dim]` 是本轮生效的分维窗口。
+    """
     monitor = _monitor([_snapshot(ETH)])
     monitor._last_mitigation_time = time.time()
+    monitor._last_mitigation_time_by_dim["concentration"] = time.time()
     event = _event("concentration")
     await monitor._execute_mitigation(event)
     assert event.mitigation_result == "skipped:cooldown"

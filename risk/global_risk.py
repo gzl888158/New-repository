@@ -1012,6 +1012,24 @@ class GlobalRiskControl:
             return True
         except Exception as e:
             logger.error(f"Failed to reduce {position.symbol}: {e}")
+            return False
+
+    async def reduce_position_for_mitigation(self, position: Position, ratio: float,
+                                             reason: str = "") -> bool:
+        """#126-b：RealTimeRiskMonitor 缓解链的公开减仓入口。
+
+        只做委托，不另起口径：豁免表（_is_manual_override）、order_executor 五层风控、
+        #124 提交出口归属复核全部沿用 _reduce_position——账户级风控减仓在实盘唯一被审计过的
+        安全路径就是这条。返回 False 表示「没下单」（豁免/失败），调用方据此区分已减与已跳过。
+        """
+        clamped = min(0.5, max(0.0, float(ratio)))
+        if clamped <= 0:
+            return False
+        logger.warning(
+            f"[MITIGATION] reduce_position {position.symbol} ratio={clamped:.2f} "
+            f"reason={reason or 'unspecified'}"
+        )
+        return await self._reduce_position(position, clamped)
 
     async def _check_circuit_breakers(self):
         """分级响应黑天鹅事件：

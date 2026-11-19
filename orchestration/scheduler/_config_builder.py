@@ -747,8 +747,12 @@ class ConfigBuilderMixin:
             position_manager=self.position_manager,
             risk_gate=self.risk_gate,
             equity_monitor=self.equity_monitor,
+            global_risk=self.global_risk,
         )
-        logger.info("RealTimeRiskMonitor initialized and dependencies injected")
+        logger.info(
+            "RealTimeRiskMonitor initialized and dependencies injected "
+            "(#126-b mitigation wired: emergency_stop→L0 KillSwitch, reduce_position→global_risk)"
+        )
 
         # P2: 将 RealTimeRiskMonitor 注入 StrategyEngine，使 R1/R2 风险门控在信号执行前真正生效
         self.strategy_engine.inject_dependencies(risk_monitor=self.risk_monitor)

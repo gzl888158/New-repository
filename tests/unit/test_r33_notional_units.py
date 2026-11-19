@@ -11,8 +11,13 @@
 本文件把「名义敞口必须等于交易所 notionalUsd」与「correlation 必须可被对冲结构证伪」钉死。
 
 沙箱：全部注入 `system.data_dir` 到 tmp 且打桩 `_save_risk_event`，禁止写生产 data/。
+（`RealTimeRiskMonitor({})` 的裸构造被 `test_live_ledger_isolation` 静态门禁判为 offender——
+缺 data_dir 即回退 CWD 相对 `data`，正是 #147 的事故面；故本文件统一注入 tmp 目录。）
 """
+import atexit
 import asyncio
+import shutil
+import tempfile
 import time
 
 import pytest
@@ -27,6 +32,10 @@ from core.risk_monitor import (
 from kernel.models import Position
 
 EQUITY = 130.15
+
+# 测试面持久化目录：异步/告警落盘路径只会落这里，绝不落生产 data/（#147）
+_TMP_DATA_DIR = tempfile.mkdtemp(prefix="r33_notional_")
+atexit.register(shutil.rmtree, _TMP_DATA_DIR, True)
 
 ETH = {
     "instId": "ETH-USDT-SWAP", "posSide": "net", "pos": "-0.08", "avgPx": "1800.0",
@@ -78,7 +87,10 @@ class _FakeEquityMonitor:
 
 
 def _monitor(positions, equity_available=True):
-    monitor = RealTimeRiskMonitor({})
+    monitor = RealTimeRiskMonitor({
+        "system": {"data_dir": _TMP_DATA_DIR},
+        "risk_monitor": {"check_interval_sec": 9999, "alerts": {"cooldown_sec": 999999}},
+    })
     monitor.inject_dependencies(
         position_manager=_FakePositionManager(positions),
         equity_monitor=_FakeEquityMonitor() if equity_available else None,

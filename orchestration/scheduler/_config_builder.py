@@ -703,6 +703,8 @@ class ConfigBuilderMixin:
         )
         self.position_manager.set_alert_manager(self.alert_manager)
         self.risk_gate.set_position_manager(self.position_manager)
+        # #120：P7-4 判「策略在管 symbol」——注入 PositionManager 到 AdaptiveController
+        self.adaptive_controller.set_position_manager(self.position_manager)
         # P0-手动平仓清理链：注册持仓移除回调，触发 OrderExecutor 清理止损/策略/状态
         self.position_manager.on_position_removal(self.order_executor.handle_position_removal)
         # P1: position_ws 通道集成——WS 持仓数据直接驱动 PositionManager 增量更新

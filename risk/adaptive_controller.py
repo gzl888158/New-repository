@@ -51,6 +51,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
         self._adaptive_position_sizer = None
         self._intelligent_agent = None
         self._orphan_close_orders: Dict[str, str] = {}
+        self._position_manager = None  # #120：由 scheduler 注入，供 P7-4 判「策略在管 symbol」
 
         # ── 企业级资金管理引擎：可部署性感知分配 + 资金流动加速 ──
         cm_cfg = config.get("capital_management", {})
@@ -261,6 +262,24 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
         self._restore_risk_budget_state()
 
         logger.info("AdaptiveController initialized (enhanced)")
+
+    def set_position_manager(self, position_manager):
+        """#120：注入 PositionManager，供 P7-4 判「策略在管 symbol」集合。"""
+        self._position_manager = position_manager
+
+    def _get_managed_position_symbols(self):
+        """#120：返回策略在管的 symbol 集合（PositionManager 中 strategy_name 非空的持仓）。
+
+        拿不到 PositionManager 或异常时返回 None（保持 p7_4_adoption 的「守卫不可用」语义，
+        由 plan_unmanaged_adoption 限频告警），不猜、不静默。
+        """
+        pm = getattr(self, "_position_manager", None)
+        if pm is None:
+            return None
+        try:
+            return {p.symbol for p in pm.get_all_positions() if getattr(p, "strategy_name", "")}
+        except Exception:
+            return None
 
     def set_regime_engine(self, engine):
         """注入MarketRegimeEngine实例"""

@@ -262,11 +262,14 @@ def test_managed_guard_dead_notice_fires_only_when_rows_will_be_written():
 
 
 def test_unhosted_controller_has_no_managed_symbols_provider():
-    """#120 的事实基座：实盘 AdaptiveController 没有该属性，所以那半守卫是死的。
-    本测试只做断言，不改行为——修复须单独评估（少造行 = 少一层保护单）。"""
+    """#120 修复后：AdaptiveController 有了 provider，但未注入 PositionManager 时返回 None
+    （守卫不可用语义保留——不猜、不静默，由 plan_unmanaged_adoption 限频告警）。"""
     from risk.adaptive_controller import AdaptiveController
 
-    assert not hasattr(AdaptiveController, "_get_managed_position_symbols")
+    assert hasattr(AdaptiveController, "_get_managed_position_symbols")
+    controller = AdaptiveController.__new__(AdaptiveController)
+    controller._position_manager = None
+    assert controller._get_managed_position_symbols() is None
 
 
 # ── 在管集合读取器（#120 的可见性入口） ──────────────────────

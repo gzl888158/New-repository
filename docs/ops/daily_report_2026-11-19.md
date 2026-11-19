@@ -130,3 +130,176 @@ CRITICAL/EMERGENCY 告警所有通道投递失败或未配置 provider 时，原
 ### 41.4 实盘健康
 
 boot 12:41:26 未再重启；过期豁免告警 12:41 后 = 0（#129 A 回退持续生效）；error 28 条全已知族；watchdog healthy；优先级 Normal。
+
+---
+
+## 四十二、第二十八轮（13:05–14:30）：#126 缓解回执诚实化落地，顺带挖出 #146/#147 两个「门禁/账本」级缺陷
+
+### 42.0 结论
+
+| # | 事项 | 结果 |
+|---|---|---|
+| 1 | #126 缓解链空转记 `executed` | ✅ 修复 `33652d5` + 可观测性补正 `6de38a9` + 正反钉 `e3e7596`（待下次必要重启激活） |
+| 2 | #146 回归汇总行背书恒退 3（#137 从未真正生效） | ✅ 修复 `16fa253`（双路读取 + 显式报错），以本轮全量真跑为红/绿证明 |
+| 3 | #147 单测每场回归往实盘风险账本写 4 条伪造 CRITICAL | ✅ 修复 `e3e7f52`（落盘目录隔离 + 钉住断言），账本清洗与生产默认回退待签字 |
+| 4 | #145 方向/集中度指标恒真是 #126 接线的先决障碍 | 📌 已登记，**不自主接线** |
+| 5 | #59 重复闸门归因 / #144 分片读侧 | 🔍 只读推进，量化完成，不改口径 |
+
+### 42.1 #126：把「没做的事」从账本里摘出去
+
+`_execute_mitigation` 原先无条件先置 `result = "executed"`，再进分发链：`REDUCE_POSITION` 分支只有一条 `logger.info("Reducing worst position: ...")` 而从不下单，四类 session-bound 缓解（PAUSE_STRATEGY / PAUSE_ALL / DRAIN_POSITION / EMERGENCY_STOP）在实盘**全部**依赖 `session_manager`，而 `orchestration/scheduler/_config_builder.py:742-750` 的 `inject_dependencies(...)` 从未注入它。于是每条风险事件都拿到一张「已处置」回执。
+
+修法是把诚实性写进回执本身：`_SESSION_BOUND_MITIGATIONS` 常量 + 缺 `session_manager` 时记 `skipped:no_session_manager` 并落 WARNING；`REDUCE_POSITION` 的装饰性方法整个删除、记 `no_op:not_wired`；真派发分支保留 `executed`。生产口径 `core/risk_monitor.py` 净 −1 行（1108 行 ≤ 基线）。
+
+存量与速率（实测 `data/risk_events.jsonl` 18411 条）：**假 `executed` 共 7448 条**，其中实盘自身产生 **6752** 条、测试伪造 696 条（见 42.4）。boot 12:41:26 之后 1.51h 内新增 17 条假回执（emergency_stop 16 + reduce_position 1）＝**11.3 条/小时 ≈ 271 条/日**。危害方向要说清楚：不是越权下单，而是**虚假安全感**——看板与审计读到的「风险已处置」在实盘从未发生。
+
+### 42.2 我自己造成的可观测性倒退，以及为它付的代价
+
+删掉装饰性 INFO 时，我顺手把真执行分支的派发日志也删没了：修复后「真的调用了 session_manager」与「什么都没做」在日志上不再可分。这是修复引入的新缺陷，我把它补回来（`Mitigation dispatch:` INFO，只落在真派发分支），并为守住复杂度冻结基线把 frozenset 字面量从 5 行压到 3 行（净 −1 行，LOC 227651 ≤ 227652）。
+
+诚实边界：这条 INFO 今天**几乎不会在实盘出现**——实盘 `session_manager` 恒为 None，四类 session-bound 全走 skipped，`notified_only` 记录 100% 是测试伪造（42.4），所以它的实际价值是把「接好线之后」的执行路径留痕，而不是改善现状日志。补 `test_real_execution_leaves_a_dispatch_log`（4 例）+ `test_no_op_path_emits_no_dispatch_log` 正反钉住：真派发必须留痕、空转不得留痕。改前必红的证明方式＝对 `33652d5` 提交前的 blob 静态验证 `"Mitigation dispatch"` 不存在（`git show` 计数 0）＋两条断言各自的可满足性；未额外起一次并发的 pytest 对照跑，因为那会给正在跑的权威回归叠加负载、污染计时敏感用例。
+
+### 42.3 #146：#137 的回归背书从来没生效过
+
+本轮连续两跑（`6111 passed / 391.77s`、`6111 passed / 399.20s`）文件里明明白白有汇总行，脚本却两次打印 `NO-SUMMARY` 并 `exit 3`。也就是说：**第 26 轮 #137 加的「以汇总行背书退出码」从来没工作过**，而且更糟——真失败（`5 failed`）与干净通过都退 3，在退出码上不可区分，等于没有门禁（和 #132「指标恒真、不可证伪」同类的失效方式）。
+
+隔离复现全部失败：对同一个真实 `$Out` 文件单跑 `Select-String` 恒 1 命中；`Get-Content` 先读再 `Select-String` 也命中；`Start-Process -RedirectStandardOutput` 之后立刻读也命中。⇒ 判定为长跑真实文件上的系统性读不到，具体触发条件未能定位。因此不去猜根因，而是把背书改成**双路读取并把失败原因打出来**：主路 `Select-String -ErrorVariable`，兜底 `Get-Content -Tail 80 | Where-Object { $_ -match '[0-9]+ passed' }`，两路都没有才 `NO-SUMMARY/exit 3`。兜底路径已在真实 `$Out` 上验证命中；红/绿证明＝本轮最终全量真跑的 `SUMMARY:` 输出。
+
+另记一条操作教训：`... | tail -8` 会把 PowerShell 的退出码吃掉（bash 报的是 `tail` 的 0），我因此一度误以为脚本退 0。本轮最终跑的判据改为：脚本自身 stdout 的 `SUMMARY:` 行 + `RUNNER_EXIT`，不再经由管道。
+
+### 42.4 #147：每场全量回归往实盘账本追加 4 条伪造 CRITICAL
+
+排查 #126 存量时发现账本里有一条不可能的记录：`no_op:not_wired` 这个字符串只存在于新代码，而实盘进程 boot 于修复之前。顺藤摸到底：`core/risk_monitor.py:243` 是 `_persist_dir = config.get("system", {}).get("data_dir", "data")`，而 **config.yaml 根本没有 `system.data_dir`**（`data_dir` 只在 `risk_budget` 段）⇒ 任何 monitor 实例都回退到相对 `"data"`，即实盘账本。`tests/unit/test_trading_core.py` 的 4 条告警用例（drawdown 25%/20%、margin 55/70、leverage 60/70、concentration 40/50）每场回归各写 1 条 CRITICAL 进 `data/risk_events.jsonl`。
+
+实测证据链：今日两轮全量回归使四类签名各从 697→698（写入时刻 13:56:25、14:06:42 分别与两轮的收尾时刻对齐）；账本 18411 条中 **2792 条（15.1%）是测试伪造**，其中 696 条还带着 #126 的假 `executed`。为什么一直不可见：state-guard 只快照 `data/*.json`，**`.jsonl` 完全不在守护面内**（#65 刚把受限通道账本也改成 append-only JSONL，同一盲区）。
+
+修复（纯测试面、非生产口径）：`test_trading_core.load_config()` 强制把 `system.data_dir` 指到 `tempfile.mkdtemp()`，`test_p2_defensive_regressions._monitor` 显式临时目录，并加 `test_25b_persist_dir_isolated_from_live_ledger` 钉住 `_persist_dir != ./data`。绿证明＝定向跑这 3 个文件（91 passed）后四类签名计数保持 698 不变（修复前同一跑会 +4）。
+
+不在本轮自主做的两件事，已并入 #147 遗留：**生产侧默认回退**（缺 `system.data_dir` 时静默写实盘账本，是否改成 fail-loud/拒写——这是生产口径 + 需重启）；**历史 2792 条清洗**（要重写实盘进程正打开着的 append-only 文件，属 #130 归档口径，须签字）。
+
+### 42.5 state-guard「由人确认」义务：9 个被标记文件逐个验真
+
+本轮两跑分别把 3 个和 6 个 `data/*.json` 标为 `polluted_not_restored`。逐个确认，**全部是实盘周期写，不是测试污染**：
+
+- 机制：`_LiveWriteSampler` 每秒采样，会话内 mtime 前进 ≥2 次才判 `live_owned`；AGI 决策周期实测 **301.4s**（cycle 1323 13:51:59.66 → cycle 1324 13:57:01.05），而全量回归 **392s** ⇒ 单场只改 1 次，达不到阈值；定向跑 9.7s 同理。
+- 内容验真：`agi_decision_lineage.json` 2918120B JSON 合法、尾条 cycle 1324 equity 130.3102（与 `risk_status.json` 的 130.3076 同量级）；`grid_adaptive_state.json` 163B 全空乘数 + `saved_at` 13:57:19；`agi_pending_actions.json.history.json` 是**append-only JSONL**（1320 行，`Extra data: line 2` 是其正常形态，不是损坏）；`risk_status.json` 在 6s 观察窗内被实盘再次改写（mtime 14:11:13），`equity/health/position/utilization/global_state` 全部 JSON 合法且 mtime 落在测试结束之后。
+- 为什么不放宽阈值：把 `live_owned` 从 ≥2 降到 ≥1，会让「测试只写一次」的污染被静默判成实盘写而放过——那是削弱保护，属须签字项（与 #129 A 盲过期同类错误，不再犯）。
+
+### 42.6 只读推进：#59 / #144 / #145
+
+- **#59（重复开仓闸门）**：boot 后 `orders.db.reject_reason` 已 10/10 全归因（#142 生效后首次可用样本），但重复持仓闸门在这批里 0 次触发 ⇒ 原命题「闸门是唯一防线」目前是**未验证**而非被证伪，继续扩样本。
+- **#144（分片读侧）**：实测月度分片相对热表补 15 行＝2.7%，且 id 交叠 0 ⇒ UNION 读法可证安全。不改的原因不是「不知道怎么做」，而是 ORM 返回对象 vs raw dict 的形状差异，以及跨表 Top-N 需要全局排序，属真实设计工作（P3 排队）。
+- **#145（新登记，接线先决障碍）**：账户当前仅 1 个持仓（BTC-USDT:long），历史 6261 条里 4483 条的方向/集中度指标结构上必然 100%＞60% 阈值。**若此刻把 #126 的 `emergency_stop` 真接到 `trigger_emergency`/KillSwitch，就会因一个恒真指标反复停栈——比现状（空转）更危险。** 因此接线前必须先给这两维加「持仓数下限/名义占比下限」或改判据，属须签字的护栏变更，不自主实施。
+
+### 42.7 门禁与回归
+
+三门禁在最终提交树上全绿：复杂度 PASS 439 文件 / **227651 LOC ≤ 227652**（未 `--update`、未放宽）、架构 PASS **19 包 0 环**、动单审计 PASS **62 调用点 / 0 unguarded**。全量回归 BelowNormal 结果见 42.9（背书以脚本 `SUMMARY:` 行 + `RUNNER_EXIT` 为准，本轮同时是 #146 的现场验证）。
+
+### 42.8 实盘健康与观察期
+
+boot 12:41:26 **本会话未再重启**（#126/#146/#147 均为「等下次必要重启」或「无需重启」类）；worker pid 38692 心跳新鲜（14:00:45 采样 age≈10s，uptime 4756s）；权益 130.3076 / 峰值 132.2593 / 初始 130.3791，持仓 1（BTC-USDT:long）。
+
+闸门：boot 后 **8 次 CLOSED / 9 次 OPENED 全成对**（第 9 次 OPENED 是启动时的开闸），闭合时长约 12–19s（14:01:27→14:01:39、14:15:27→14:15:46、14:16:00→14:16:15），与 #62 已知中位 13s 一致。关闸时刻：12:49:36、12:51:20、13:45:42、13:51:01、14:01:27、14:05:20、14:15:27、14:16:00。今日 `gate CLOSED` 累计 194 次，boot 后 1.63h 内 8 次。
+
+`SYSTEM_API_LATENCY_WARNING` 今日 1036 条：**凌晨 04–08 点（无任何本地负载）532 条**，实测 avg 3030–3417ms ⇒ 主因是上游/代理延迟，不是我的回归负载；boot 后 1.63h 内 82 条。但把 8 次关闸按窗口归属：**5 次落在三场全量回归的约 20min 窗口内，3 次在窗口外**（12:49/12:51/13:45，本地无负载；13:45:42 属边界存疑）⇒ 窗口占空比 20% 却占关闸 62%，**窗口内频率约为窗口外的 6.5×**。诚实结论：**本地负载是放大器、不是必要条件**（零负载也能关闸），#88 从「未测」推进到「有配比、方向已定、因果仍未证」。
+
+`Account risk check error: TimeoutError:`（空消息）boot 后仍 **7 条** ⇒ #63 的归因修复**确实还没激活**，这是「等下次必要重启」批次的实锤待办之一。
+
+观察期收尾（14:19:05 复采）：pid 38692 / status running / last_update 14:18:57（age≈8s）/ uptime 5847s，**全轮零重启、零新告警族、零停摆**。
+
+### 42.9 回归结果（本轮权威跑）
+
+最终提交树（`16fa253`）BelowNormal 全量：**`================ 6117 passed, 46 warnings in 400.74s (0:06:40) ================`**，脚本自身背书 `SUMMARY: ...` 且 `RUNNER_EXIT=0`。计数对平：上一树 6111 + 派发日志正反钉 5 例（`e3e7596`）+ `test_25b` 1 例（`e3e7f52`）＝ **6117**，0 failed / 0 error。
+
+**#146 的现场验证要如实降调**：本轮走的是**主路** `Select-String` 命中（输出里没有 `select-string-failed:`），即修复前两跑那种「汇总行在文件里却读不到」的失效**没有在本轮复现** ⇒ 它是**间歇性**的（观测 2 次失败 / 1 次成功），触发条件仍未定位。所以本轮交付的价值不是「根因已修」，而是**背书从静默假失败变成双路 + 显式报错**：无论哪一路命中都能给出可区分退出码，两路都空才退 3 且把 `$Error` 原文打出来。#146 保持 in_progress，留待下一次复现时按打印出来的错误定位。
+
+**#147 的端到端证明是硬的**：这场全量回归跑完，四类伪造签名仍为 **698/类（2792 总计）**，与修复前定向跑的计数一模一样 ⇒ 一场全量不再新增任何一条实盘账本污染（修复前每场 +4，今日两跑实测每类 697→698，见 42.4）。
+
+### 42.10 本轮的三处自我更正（不留到下次）
+
+1. 修 #126 时把真执行分支的派发日志一起删了 ⇒ 补 `Mitigation dispatch:` INFO 并压 frozenset 守住基线（42.2）。
+2. 上一轮 #137 自以为修好了回归背书，本轮实测**从来没生效过**（42.3）⇒ 教训：门禁类修复的「证明」必须包含一次真实场景下的成功输出，而不是只在隔离环境里喂一个好文件。
+3. `| tail -8` 吃掉了 PowerShell 退出码，使我一度把 `exit 3` 读成 0（42.3）⇒ 本轮起判据只用脚本 `SUMMARY:` 行 + 单独 echo 的 `RUNNER_EXIT`。
+
+### 42.11 队列状态
+
+- **等下次必要重启激活**：#126（`33652d5`/`6de38a9`）、#63 空消息归因（本轮 7 条实锤）、#55 底仓下限持久化、#101 KillSwitch 告警送达、#117 豁免表加载断言、#87 归属判据。
+- **须签字，不自主做**：#145 接线（先改恒真判据）、#147 生产 `data_dir` 默认回退 fail-loud + 历史 2792 条清洗、#129 正解 A、#121 键归一、#125 误挂条件单口径、#132 指标恒真、#140 其余 8 个同步 REST 站点、#62 巡检超时 10→15s、#130 归档口径、#123/本轮的 live_owned 阈值放宽、禁用 OKXQT_ExternalWatchdog。
+- **观察/等待样本**：#119 资金费率窗口（11-22…11-24）、#59 reject_reason 样本扩展、#88 负载-关闸配比（本轮已给 6.5× 数据）、#104、#144、#139、#111/#71 框架外持仓口径。
+
+
+## 四十三、第二十九轮（14:30–15:00）：#147 从「一个模块」推广到「五个模块 + 一个空头开关」，测试面隔离一次做完
+
+### 43.0 结论
+
+本轮只做了一件需要动手的事（纯测试面，零生产代码、零重启），但把 #147 的**根因口径**钉死了：`config.get("system", {}).get("data_dir", "data")` 这行 fallback **在 5 个生产模块里重复出现**（`risk_monitor.py:243`、`notification_dispatcher.py:697/698/1151`、`metrics_pipeline.py:717/720/738`、`position_manager.py:261`、`trading_session.py:268`），而 `config.yaml` **根本没有 `system.data_dir`**（`data_dir` 只在 `risk_budget` 段），于是任何一个不带该键的实例都把状态写进 CWD 相对的 `./data`——实盘进程 CWD 在仓库根，所以**实盘和单测共用同一个目录**，这不是 `test_trading_core` 一个文件的缺陷，而是所有不带 `tmp_path` 的实例的共同缺陷。
+
+由此挖出 **#148（P1）**：实盘那份 `data/notification_log.jsonl`（11082 行）**100% 是测试伪造**，`NotificationDispatcher` 在生产侧**从未被构造、从未被注入** ⇒ `config.yaml:124` 的 `notifications_enabled: true` 是个**空头开关**。本轮同时登记 **#149（P2）**：系统告警把警告级条件硬编码成 ERROR，且内容去重对动态数值恒不命中（43.9）。
+
+### 43.1 账本污染的真实规模（只读取证，脚本 `scripts/ops/_probe_r29_*`）
+
+| 账本 | 规模 | 测试伪造 | 判据 |
+|---|---|---|---|
+| `data/notification_log.jsonl` | 11082 行 | **100%** | 13 种 title 各出现恰好 **792** 次（＝参数化用例 × 场次），非测试 title **0 条**；今日 3 次 boot 的 `NotificationDispatcher initialized` 日志 **0 条** |
+| `data/risk_events.jsonl` | 18411 行 | **2792 条（15.1%）** | 上一轮 #147 已钉桩的 4 条固定签名（drawdown 25/20、margin 55/70、leverage 60/70、concentration 40/50） |
+| `data/metrics_pipeline.jsonl` | 31709206 B | **0 条（本轮更正）** | 见 43.6：90s 空闲对照零测试仍 +28516B ⇒ 实盘自身写入 |
+
+一场定向跑的实测增长（修复前）：`test_notification_metrics.py` +12 行、`test_p2_defensive_regressions.py` +2 行、`test_execution_position.py` 0 行（原判 1 行，已更正）。
+
+### 43.2 #148：投递账本没有生产写入者，所以它可以当硬门禁
+
+取证链（三段全部独立）：
+1. **构造侧**：全仓除 `NotificationDispatcher` 自身工厂外，没有任何生产入口实例化它（`grep` 命中仅 tests 与类定义本身）。
+2. **注入侧**：全仓除模块自身外**没有** `notification_dispatcher=` 注入点，`_config_builder.py` 也不构造。
+3. **运行侧**：今日 3 次 boot 的日志里没有 `NotificationDispatcher initialized`；账本里 0 条真实投递记录。
+
+⇒ 结论：`notifications_enabled: true` 对实盘**不产生任何行为**。诚实边界：这条开关**不能等同于「告警全死」**——`AlertManager → data/alerts_outbox.jsonl` 是**另一条在工作的投递路径**（#105 的 CRITICAL 回执就走这条），两者不能混谈，否则会把「dispatcher 未接线」误报成「系统无告警」。
+
+**本轮不动生产代码**：接线（wire）、下线（retire）、还是仅启动期打 WARNING 提示开关失效，是三种语义不同的处置，属须签字的口径选择。
+
+### 43.3 本轮改了什么（四处，全在测试面）
+
+1. `tests/unit/test_notification_metrics.py`：新增 `_TEST_DATA_DIR = tempfile.mkdtemp(...)`，5 处写死 `"data_dir": "data"` 全部改为临时目录，`MetricSnapshot("data")` → `MetricSnapshot(_TEST_DATA_DIR)`。
+2. `tests/unit/test_p2_defensive_regressions.py`：新增 `_NOTIF_SANDBOX = {"system": {"data_dir": tempfile.mkdtemp(...)}}`，3 处 `NotificationDispatcher({})` → 传沙箱配置（`{}` 正是触发 fallback 的写法）。
+3. `tests/unit/test_execution_position.py`：配置补 `"system": {"data_dir": tempfile.mkdtemp(prefix="okxqt_exec_pos_")}`，防止 `PositionManager` 的 `position_state.json`（`core/position_manager.py:261`）落进实盘目录。
+4. `tests/conftest.py`：新增 module 作用域 autouse 夹具 `_no_test_write_to_live_notification_ledger`——**只检测、不恢复**（append-only 账本无法像 `data/*.json` 那样回写复原，而实盘进程正持有句柄），一旦模块 teardown 时 `notification_log.jsonl` 字节数增长即 `pytest.fail` 并指名模块。
+5. `tests/unit/test_live_ledger_isolation.py`（新，4 例）：
+   - `test_no_test_source_points_at_the_live_data_dir`：静态扫描 `tests/**/*.py`，禁 `"data_dir": "data"`、`MetricSnapshot("data")`、以及 `NotificationDispatcher/RealTimeRiskMonitor/MetricsPipeline/PositionManager/TradingSession({})`。实现细节：按 `utf-8-sig` 读（tests 下 5 个文件带 BOM，按 `utf-8` 读会让 `ast.parse` 直接 `SyntaxError: invalid non-printable character U+FEFF`），**解析失败必须记为 offender 而非静默跳过**（否则门禁自己开后门），docstring 行用 `ast` 定位后跳过（docstring 里出现被禁字面量是「说明问题」不是「制造污染」）。
+   - `test_missing_data_dir_falls_back_to_cwd_relative_live_dir`：把 CWD 换到 `tmp_path` 后不给 `system.data_dir`，断言落盘就是 `tmp_path/data/{notification_log,risk_events}.jsonl` ⇒ 钉死「不给 data_dir ＝ 写实盘」这条推断，防止将来有人误以为不加也行。
+   - `test_explicit_sandbox_keeps_every_ledger_out_of_live_dir`：正面断言显式沙箱后 4 条路径全部离开仓库 `data/`。
+   - `test_conftest_declares_the_notification_ledger_tripwire`：**门禁的门禁**——用 `ast` 断言 conftest 里那条 `notification_log` 增长检测函数仍存在，删掉它就等于回到「15.1% 污染隐身数月」的老路。
+
+### 43.4 为什么门禁只做在 `notification_log.jsonl` 而不是全部 `.jsonl`
+
+`risk_events.jsonl` 在生产侧**有真写入者**（`_save_risk_event`，缓解链执行留痕），测试与实盘共用时无法区分增长来源 ⇒ 对它只能做「写入者归因」（43.1 的签名扫描）与源码静态扫描，不能做「增长即失败」。`notification_log.jsonl` 的写入者被证明为 0，才是唯一可以做**硬增长门禁**的那本账。这条区分本身就是本轮的判断依据，不是实现便利。
+
+### 43.5 证明：红 → 绿
+
+- **改前必红**：把 tripwire 装上但不修测试文件，定向跑得到 `82 passed, 2 errors`，两条 error 全部来自 teardown 的 `notification_log.jsonl` 增长检测（指名 `test_notification_metrics.py`、`test_p2_defensive_regressions.py`）⇒ 门禁确实在抓真污染。
+- **改后绿**：6 个相关文件定向 `188 passed`，同一窗口 `data/notification_log.jsonl` 行数 **11124 → 11124（增长 0）**。
+- **权威全量回归**（BelowNormal，最终树）：`================ 6121 passed, 46 warnings in 399.02s (0:06:39) ================`，脚本自打 `SUMMARY:` 行 + 后台任务退出码 0；计数对平＝上一轮 6111 + `e3e7596` 派发钉 5 + `e3e7f52` `test_25b` 1 + 本轮 `test_live_ledger_isolation.py` 4 ＝ **6121**，0 failed / 0 error。#146 双路背书本轮命中**主路**（无 `select-string-failed` 行）。
+
+### 43.6 本轮的自我更正（必须先说，因为它是上一轮结论的一部分）
+
+上一轮我把「`data/metrics_pipeline.jsonl` +1 行」归因给 `test_execution_position.py`，本轮用 **90 秒空闲对照**（零测试、零探针）复测：同一账本 **+28516B**（≈317B/s）⇒ 增长是**实盘自身写入**，与测试无关。原归因是**假阳性**，已把该文件的注释改写为「沙箱的理由是 `position_state.json`（`core/position_manager.py:261`），不含 `metrics_pipeline`」并在注释里保留这条更正。教训与 #137/#146 同类：**「定向跑前后差值」不等于归因，必须有零负载对照组**，否则会把实盘噪声记到测试头上，反过来也让真正的污染隐身。
+
+### 43.7 门禁三门
+
+复杂度 **PASS** 439 文件 / **227651 LOC ≤ 227652**（本轮全在 tests/，本就不入基线，未 `--update`、未放宽）；架构 **PASS** 19 包 **0 环**；动单审计 **PASS** 62 调用点 / 0 unguarded。
+
+### 43.8 实盘健康与观察期
+
+**本会话零重启**（本轮改动全为测试面；重启须用户在会话内确认，未发起）。worker pid 38692 status running，14:5x 采样 uptime 7460s；权益 **130.2760079423528**／初始 130.3791／峰值 132.2593；持仓 1（BTC-USDT:long）。闸门 CLOSED **8** / OPENED **8** 全成对，闭合时长 12–16s（与 #62 中位 13s 一致）；`Account risk check error: TimeoutError:`（空消息）2 条＝#63 归因修复仍待激活；「过期豁免登记不再生效」**0** 条（#129 A 回退持续生效）。回归期间无心跳老化、无非计划重启、无新告警族。
+
+### 43.9 顺带挖到并登记 #149（P2，只读，未动代码）
+
+`monitoring.alert_manager:send_alert:90` 今日落 **2412 条 ERROR**，其中 `SYSTEM_API_LATENCY_WARNING` 族 **1060 条**（小时分布 00→14 为 41/29/72/23/127/133/174/98/134/74/49/–/2/25/79，凌晨 04–08 无任何本地负载仍在刷）。三条独立缺陷：
+1. `alert_manager.py:463-471` `send_system_alert` 对 latency/CPU/memory 这类**警告级**条件一律硬编码 `severity="ERROR"` ⇒ ERROR 计数（我每轮启动健康检查的判据之一）被 routine 告警淹没，真实故障与阈值告警在级别上不可区分。
+2. `alert_manager.py:465` 的注释断言「内容去重会自动处理动态数值」，**实测为假**：`content_key = dedup_key + message[:80]`（line 69），而 latency 消息的抖动数值 `OKX API latency avg 3100ms`（`performance_monitor.py:213`）就落在前 80 字符内 ⇒ 300s 内容去重几乎永不命中；且 `_is_rate_limited`（line 149）按 content_key 各建独立 deque，等于每条不同文案都有 3 次/300s 预算，实际唯一生效的是 3 次/60s 类型级限流（理论上限 4320 条/日/族）。
+3. 告警是**电平触发**而非阈值穿越（边沿）触发 ⇒ 指标长时间高于 3000ms 就持续产出，影响面与 #62 同源但落在观测质量上。
+
+### 43.10 队列状态
+
+- **等下次必要重启激活**：#126、#63（2 条超时实锤）、#55 底仓下限、#101 KillSwitch 告警、#117 豁免表断言、#87 归属判据、#147 生产默认回退。
+- **须签字，不自主做**：#148 处置（接线 / 下线 / 启动期 WARNING）、#147 生产 `data_dir` fail-loud + 历史 2792 条清洗、**#149 三项（级别映射 / 去重键归一 / 电平改边沿）**、#145 接线先改恒真判据、#129 正解 A、#121 键归一、#125 误挂条件单口径、#132 指标恒真、#140 其余 8 站点、#62 巡检超时 10→15s、#130 归档口径、`live_owned` 阈值放宽、禁用 OKXQT_ExternalWatchdog、#59 重复开仓加 per-symbol 退避（≈380 拒单/日，属开仓节流口径）。
+- **观察/样本**：#119 资金费率窗口（11-22…11-24）、#59 reject_reason 扩样、#88 关闸配比（6.5×）、#104、#144、#139、#111/#71 框架外持仓、**#146 根因待下次复现**。

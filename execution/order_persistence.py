@@ -196,7 +196,7 @@ def fetch_open_orders(okx_client) -> List[Dict[str, Any]]:
 _ORDER_COLUMNS = [
     "trace_id", "exchange_order_id", "cl_ord_id", "algo_id",
     "symbol", "side", "pos_side", "order_type", "price", "quantity",
-    "filled_quantity", "status", "strategy", "create_time", "update_time",
+    "filled_quantity", "status", "strategy", "reject_reason", "create_time", "update_time",
     "raw_json",
 ]
 
@@ -250,11 +250,16 @@ class OrderStore:
                 filled_quantity  REAL DEFAULT 0,
                 status           TEXT NOT NULL,
                 strategy         TEXT,
+                reject_reason    TEXT,
                 create_time      REAL,
                 update_time      REAL,
                 raw_json         TEXT
             )
         """)
+        # #142 迁移：老库补 reject_reason 列（CREATE TABLE IF NOT EXISTS 不会给已有表加列）
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(orders)").fetchall()}
+        if "reject_reason" not in cols:
+            self._conn.execute("ALTER TABLE orders ADD COLUMN reject_reason TEXT")
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)")
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_exchange ON orders(exchange_order_id)")
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_client ON orders(cl_ord_id)")
@@ -284,6 +289,7 @@ class OrderStore:
             "filled_quantity": _safe_float(order.get("filled_quantity")),
             "status": coerce_status(order.get("status", PersistedOrderStatus.INIT)).value,
             "strategy": order.get("strategy", ""),
+            "reject_reason": order.get("reject_reason") or None,
             "create_time": float(order.get("create_time") or now),
             "update_time": float(order.get("update_time") or now),
             "raw_json": json.dumps(order.get("raw_json") or {}, ensure_ascii=False, default=str),

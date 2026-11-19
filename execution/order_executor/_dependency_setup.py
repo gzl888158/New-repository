@@ -136,13 +136,10 @@ class DependencySetupMixin:
         except Exception as e:
             logger.warning(f"[order_persistence] terminal persist failed: {e}")
 
-    def _persist_order_rejected(self, order_data: Dict[str, Any]):
+    def _persist_order_rejected(self, order_data: Dict[str, Any], reject_reason: str = ""):
         """订单被风控/智能体/审计等拒绝（未受理，INIT → REJECTED）立即落盘。
 
-        与 _persist_order_terminal 的区别：后者用于「已受理订单」的成交/撤单终态，
-        通过 exchange_order_id 反查；本方法用于「从未提交交易所」的终态拒绝，
-        直接按 trace_id 流转，避免拒绝订单残留 INIT 直到下次重启才被启动同步兜底清理。
-        重试路径（_retry_order）不调用本方法，订单保持 INIT 等待重试。
+        #142：同时落 reject_reason（调用方已有的 reason 字符串），使 364 笔/日拒单可归因。
         """
         if self._order_store is None:
             return
@@ -150,7 +147,8 @@ class DependencySetupMixin:
             trace_id = order_data.get("trace_id", "")
             if not trace_id:
                 return
-            self._order_store.transition_status(trace_id, PersistedOrderStatus.REJECTED)
+            self._order_store.transition_status(
+                trace_id, PersistedOrderStatus.REJECTED, reject_reason=reject_reason)
         except Exception as e:
             logger.warning(f"[order_persistence] rejected persist failed: {e}")
 
@@ -171,8 +169,8 @@ class DependencySetupMixin:
         """
         if order_id:
             await self._order_queue.update_order_status(order_id, status)
-        # SQLite 同步 I/O 通过 to_thread 卸载到默认线程池，不阻塞事件循环
-        await asyncio.to_thread(self._persist_order_rejected, order_data)
+        # #142：status 即拒因（rejected_by_cost/agent/auditor/duplicate_intent 等），一并落库
+        await asyncio.to_thread(self._persist_order_rejected, order_data, status)
         await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
 
     def _get_min_notional(self, symbol: str, price: float, strategy_name: str = "") -> float:

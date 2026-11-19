@@ -558,6 +558,40 @@ def _guard_production_state():
     yield
     _guard_end(started)
 
+
+@pytest.fixture(autouse=True, scope="module")
+def _no_test_write_to_live_notification_ledger(request):
+    """#148：`data/notification_log.jsonl` 在生产侧没有任何写入者，所以它可以当硬门禁。
+
+    取证（2026-11-19 只读）：账本 11082 行只有 13 种 title、且各出现恰好 792 次（＝每场跑一遍固定
+    fixture 的指纹），0 条真实投递；今日 3 次 boot 的 `NotificationDispatcher initialized` 日志 0 条；
+    全仓除模块自身工厂外没有 `notification_dispatcher=` 注入点 ⇒ 实盘从不构造它。
+    于是"这个文件在测试模块执行期间增长"只有一种解释：那个测试模块自己写的。
+
+    为什么需要它：state-guard 只快照 `data/*.json`，append-only 的 `.jsonl` 完全不在守护面内
+    （#147 正是因为这个盲区隐身的），而 append-only 账本又不能像 json 那样"回写复原"——
+    实盘进程正打开着它，重写＝丢记录。所以这里只做检测、不做恢复。
+    若将来真把实盘投递接上，请把本门禁改成按写入方归属，而不是直接删掉。
+    """
+    ledger = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "data", "notification_log.jsonl")
+
+    def _size():
+        try:
+            return os.path.getsize(ledger)
+        except OSError:
+            return 0
+
+    before = _size()
+    yield
+    after = _size()
+    if after > before:
+        pytest.fail(
+            "测试模块 %s 往实盘投递账本 data/notification_log.jsonl 追加了 %dB（生产侧无写入者，"
+            "只能是测试写的）。给 NotificationDispatcher 传显式的 system.data_dir 临时目录。"
+            % (getattr(request.node, "name", "?"), after - before)
+        )
+
 @pytest.fixture(scope="session")
 def event_loop():
     loop = asyncio.new_event_loop()

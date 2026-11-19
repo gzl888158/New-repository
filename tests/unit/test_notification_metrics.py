@@ -8,12 +8,19 @@ import os
 import sys
 import json
 import time
+import tempfile
 import asyncio
 import unittest
 from unittest.mock import Mock, MagicMock, patch, AsyncMock
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+# 本文件的用例会在构造时立刻落盘（dispatcher 的 delivery log、pipeline 的 metrics log +
+# MetricSnapshot 的 snapshot 目录），而生产代码缺 system.data_dir 时回退到相对 "data"
+# ＝实盘账本。实测每场定向跑往 data/notification_log.jsonl 追加 12 行、往
+# data/metric_snapshots/ 写快照。落盘目录一律钉到临时目录（#147/#148）。
+_TEST_DATA_DIR = tempfile.mkdtemp(prefix="okxqt_notif_metrics_")
 
 from core.notification_dispatcher import (
     NotificationDispatcher,
@@ -67,7 +74,7 @@ class TestNotificationDispatcher(unittest.TestCase):
     """通知分发器测试"""
 
     def setUp(self):
-        self.config = {"notification": {}, "system": {"data_dir": "data"}}
+        self.config = {"notification": {}, "system": {"data_dir": _TEST_DATA_DIR}}
         self.dispatcher = NotificationDispatcher(self.config)
 
     def test_01_initialization(self):
@@ -461,7 +468,7 @@ class TestMetricsPipeline(unittest.TestCase):
     """指标流水线测试"""
 
     def setUp(self):
-        self.config = {"metrics_pipeline": {}, "system": {"data_dir": "data"}}
+        self.config = {"metrics_pipeline": {}, "system": {"data_dir": _TEST_DATA_DIR}}
         self.pipeline = MetricsPipeline(self.config)
 
     def test_24_initialization(self):
@@ -856,7 +863,7 @@ class TestMetricComponents(unittest.TestCase):
 
     def test_48_snapshot_persistence(self):
         """快照持久化"""
-        snap = MetricSnapshot("data")
+        snap = MetricSnapshot(_TEST_DATA_DIR)
 
         metrics = {
             "test": AggregatedMetric(name="test", count=3, avg=50.0, latest=55.0),
@@ -884,7 +891,7 @@ class TestE2EIntegration(unittest.TestCase):
     def test_49_e2e_notification_pipeline(self):
         """通知分发端到端流程"""
         async def _test():
-            dispatcher = NotificationDispatcher({"notification": {}, "system": {"data_dir": "data"}})
+            dispatcher = NotificationDispatcher({"notification": {}, "system": {"data_dir": _TEST_DATA_DIR}})
 
             # 配置通道
             dispatcher.configure_channel(
@@ -943,7 +950,7 @@ class TestE2EIntegration(unittest.TestCase):
     def test_50_e2e_metrics_pipeline(self):
         """指标流水线端到端流程"""
         async def _test():
-            pipeline = MetricsPipeline({"metrics_pipeline": {}, "system": {"data_dir": "data"}})
+            pipeline = MetricsPipeline({"metrics_pipeline": {}, "system": {"data_dir": _TEST_DATA_DIR}})
 
             # 记录各类指标
             pipeline.record("trading_pnl_total", 150.0)
@@ -1015,7 +1022,7 @@ class TestE2EIntegration(unittest.TestCase):
     def test_51_e2e_full_integration(self):
         """通知+指标完整集成"""
         async def _test():
-            config = {"notification": {}, "metrics_pipeline": {}, "system": {"data_dir": "data"}}
+            config = {"notification": {}, "metrics_pipeline": {}, "system": {"data_dir": _TEST_DATA_DIR}}
 
             # 创建两个模块
             dispatcher = NotificationDispatcher(config)

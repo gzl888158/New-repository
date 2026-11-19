@@ -9,6 +9,7 @@
 
 import sys
 import os
+import tempfile
 import unittest
 import time
 from datetime import datetime
@@ -92,7 +93,12 @@ def make_mock_config():
                 "max_snapshots": 100,
             },
         },
-        "system": {"data_dir": "data"},
+        # 落盘目录必须离开仓库 ./data：那是实盘账本。PositionManager 的 _persist_dir 缺
+        # system.data_dir 时回退到相对 "data"，本文件的用例会把测试态 position_state.json
+        # 写进实盘目录（core/position_manager.py:261）。
+        # 自我更正（#148）：早前把「data/metrics_pipeline.jsonl +1 行」归因给本文件是假阳性——
+        # 90s 空闲对照（零测试）同样 +28516B，证明该增长是实盘自身写入，与本文件无关。
+        "system": {"data_dir": tempfile.mkdtemp(prefix="okxqt_exec_pos_")},
         "strategies": {},
     }
 

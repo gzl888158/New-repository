@@ -28,6 +28,11 @@ from core.notification_dispatcher import (
     DeliveryRecord,
 )
 from core.trade_journal import TradeJournal, PositionSnapshot, TradeRecord
+
+# 与 #147 同源：NotificationDispatcher 缺 system.data_dir 时回退到相对 "data"＝实盘投递账本。
+# 本文件的 fallback 用例每场跑往 data/notification_log.jsonl 追加 2 条伪造 failed 记录
+# （实测账本 11082 行里 1580 条 title=="test"、790 条 error=="boom" 全来自测试，0 条真实投递）。
+_NOTIF_SANDBOX = {"system": {"data_dir": tempfile.mkdtemp(prefix="okxqt_p2_notif_")}}
 from core.risk_monitor import RealTimeRiskMonitor, RiskAlertLevel
 from risk.pnl_reconciler import PnLReconciler
 from monitoring.auto_recovery import AutoRecovery, FailureType
@@ -398,7 +403,7 @@ class TestNotificationFallback:
         )
 
     async def test_fallback_succeeds_via_console(self):
-        dispatcher = NotificationDispatcher({})
+        dispatcher = NotificationDispatcher(_NOTIF_SANDBOX)
         dispatcher._channels[NotificationChannel.TELEGRAM] = _FakeFailingChannel()
         dispatcher._channels[NotificationChannel.CONSOLE] = _FakeSucceedingChannel()
         dispatcher._channel_configs[NotificationChannel.TELEGRAM] = ChannelConfig(
@@ -418,7 +423,7 @@ class TestNotificationFallback:
         assert records[-1].channel == "console"
 
     async def test_fallback_all_fail(self):
-        dispatcher = NotificationDispatcher({})
+        dispatcher = NotificationDispatcher(_NOTIF_SANDBOX)
         dispatcher._channels[NotificationChannel.TELEGRAM] = _FakeFailingChannel()
         dispatcher._channels[NotificationChannel.CONSOLE] = _FakeFailingChannel()
         dispatcher._channel_configs[NotificationChannel.TELEGRAM] = ChannelConfig(
@@ -436,7 +441,7 @@ class TestNotificationFallback:
         assert records[-1].status == DeliveryStatus.FAILED
 
     def test_fallback_channels_ordering(self):
-        dispatcher = NotificationDispatcher({})
+        dispatcher = NotificationDispatcher(_NOTIF_SANDBOX)
         dispatcher.configure_channel(
             NotificationChannel.WEBHOOK,
             ChannelConfig(channel=NotificationChannel.WEBHOOK, enabled=True),

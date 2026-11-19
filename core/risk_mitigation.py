@@ -12,15 +12,15 @@
     REDUCE_POSITION → global_risk.reduce_position_for_mitigation()  只动名义最大的一笔——已接线，默认不上膛
     PAUSE_STRATEGY / PAUSE_ALL / DRAIN_POSITION → 仍走 session_manager（生产未注入，#164）
 
-REDUCE 刻意「接好线但不自动下单」，依据是今天的实盘频次取证（20:2x 重启后的
-`data/risk_events.jsonl` + `logs/trading_2026-11-19.log`）：critical 的 concentration/direction
-各约每 5 分钟来一次，冷却 60s/维度、每小时上限 10 ⇒ 若上膛，等于每小时对名义最大的一笔
-下最多 10 张 20% 市价减仓单，一两小时把仓位削平；而 concentration 61.6%/direction 68.2% 只是
-略过 60% 阈值一点点的**常态值**（本账户只有 2 笔持仓），不是急性事件。这与「长线持仓深化/
-防收割」直接冲突且会亏真钱，所以生产保持 `reduce_position_enabled: false`，回执
-`skipped:reduce_disabled` 并在 WARNING 里累计 would_fire 次数——先观测，要开火由运维显式改配置。
-EMERGENCY→KillSwitch 相反：今日 EMERGENCY 级事件 0 条（判据已在第32/33轮可证伪化），
-且它只冻开仓、永不下平仓单，所以默认上膛。
+REDUCE 刻意「接好线但不上膛」，依据是 18:43:31 重启之后到本次重启之前的频次取证
+（`data/risk_events.jsonl` + `logs/trading_2026-11-19.log`）：critical 的 concentration/direction
+各约每 5 分钟一次，冷却 60s/维度 + 每小时上限 10 ⇒ 上膛等于每小时对最大一笔下最多 10 张
+20% 市价减仓单；本账户只有 ETH 空 0.08 张（≈14 USD）与 XRP 空 0.54 张（≈53 USD）两笔，
+一两小时就能削平一条腿且每笔付吃单费，而 61.6%/68.2% 只是略过 60% 阈值的**常态值**，
+不是急性事件——与「长线持仓深化/防收割」冲突且会亏真钱。所以生产保持
+`reduce_position_enabled: false`，回执 `skipped:reduce_disabled` 并累计 would_fire 次数。
+EMERGENCY→KillSwitch 相反：今日 EMERGENCY 级 0 条（判据第32/33轮已可证伪化），且它只冻
+开仓、永不下平仓单，所以默认上膛。
 
 刻意**不**接 TradingSessionManager.trigger_emergency：它会 asyncio.create_task 排空全部持仓，
 strategy_name="session_drain" 不在 ACCOUNT_RISK_STRATEGIES 内，会绕过 #124 的提交出口归属复核，

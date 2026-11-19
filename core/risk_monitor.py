@@ -391,13 +391,7 @@ class RealTimeRiskMonitor:
         total_exposure = long_exposure + short_exposure
 
         # 小仓位防护：总暴露 < 权益 15% 时，方向失衡不构成实质风险（避免单仓位误触发 emergency）
-        equity = 0.0
-        if self._equity_monitor:
-            try:
-                status = self._equity_monitor.get_equity_status()
-                equity = float(status.get("current_equity", 0) or 0)
-            except Exception:
-                pass
+        equity = self._get_equity()
         if equity > 0 and total_exposure < equity * 0.15:
             return RiskScore(
                 dimension=RiskDimension.DIRECTION,
@@ -409,7 +403,9 @@ class RealTimeRiskMonitor:
                     "long_exposure": long_exposure,
                     "short_exposure": short_exposure,
                     "imbalance_pct": 0.0,
+                    "exposure_equity_ratio": round(total_exposure / equity, 4),
                     "skipped": True,
+                    "scoring": "equity_scaled",
                     "reason": "exposure_below_threshold",
                 },
                 timestamp=time.time(),
@@ -420,18 +416,27 @@ class RealTimeRiskMonitor:
         else:
             direction_imbalance = 0.0
 
-        level = self._value_to_level(direction_imbalance, RiskDimension.DIRECTION)
+        # #145：失衡率只答「偏了多少」，不答「押了多少资金」，任何单方向持仓结构性得 1.0
+        # （实盘 direction emergency 落盘 4172 条，并经 strategy_engine 的「任一维度 ≥0.85 拒单」
+        # 长期压制开仓）。乘以 min(1, 总暴露/权益) 后阈值重新具备 USDT 量纲。
+        # 权益未知 → 权重取 1.0，即回退旧失衡率口径：宁可高估，不可低估。
+        exposure_scale = min(1.0, total_exposure / equity) if equity > 0 else 1.0
+        direction_score = direction_imbalance * exposure_scale
+
+        level = self._value_to_level(direction_score, RiskDimension.DIRECTION)
 
         return RiskScore(
             dimension=RiskDimension.DIRECTION,
-            score=direction_imbalance,
+            score=direction_score,
             level=level,
-            value=direction_imbalance,
+            value=direction_score,
             threshold=self._thresholds[RiskDimension.DIRECTION].get("critical", 0.6),
             details={
                 "long_exposure": long_exposure,
                 "short_exposure": short_exposure,
                 "imbalance_pct": direction_imbalance,
+                "exposure_equity_ratio": round(total_exposure / equity, 4) if equity > 0 else None,
+                "scoring": "equity_scaled" if equity > 0 else "legacy_no_equity",
             },
             timestamp=time.time(),
         )
@@ -520,21 +525,40 @@ class RealTimeRiskMonitor:
 
         max_symbol_pct = 0.0
         max_symbol = ""
+        max_symbol_exposure = 0.0
         if total_exposure > 0:
             for symbol, exp in symbol_exposures.items():
                 pct = exp / total_exposure
                 if pct > max_symbol_pct:
                     max_symbol_pct = pct
                     max_symbol = symbol
+                    max_symbol_exposure = exp
 
         max_strategy_pct = 0.0
+        max_strategy_exposure = 0.0
         if total_exposure > 0:
             for strategy, exp in strategy_exposures.items():
                 pct = exp / total_exposure
-                max_strategy_pct = max(max_strategy_pct, pct)
+                if pct > max_strategy_pct:
+                    max_strategy_pct = pct
+                    max_strategy_exposure = exp
+
+        # #145 恒真判据修复：旧分母是「自有总暴露」，于是单币种/单策略账户结构性得满分
+        # （实盘 concentration critical 落盘 4929+ 条、emergency 41 条，最小的一笔名义仅 9 USDT）。
+        # 改以权益为分母后，0.3/0.5/0.7 重新表示「三成/五成/七成权益押在同一币种或同一策略上」。
+        # 权益未知 → 回退旧的自归一比（fail-closed，宁可高估，不可低估）。
+        equity = self._get_equity()
+        if equity > 0:
+            symbol_ratio = min(1.0, max_symbol_exposure / equity)
+            strategy_ratio = min(1.0, max_strategy_exposure / equity)
+            scoring = "equity_scaled"
+        else:
+            symbol_ratio = max_symbol_pct
+            strategy_ratio = max_strategy_pct
+            scoring = "legacy_no_equity"
 
         # 综合集中度评分
-        concentration_score = max_symbol_pct * 0.6 + max_strategy_pct * 0.4
+        concentration_score = symbol_ratio * 0.6 + strategy_ratio * 0.4
         concentration_score = min(1.0, concentration_score)
 
         level = self._value_to_level(concentration_score, RiskDimension.CONCENTRATION)
@@ -543,12 +567,16 @@ class RealTimeRiskMonitor:
             dimension=RiskDimension.CONCENTRATION,
             score=concentration_score,
             level=level,
-            value=max_symbol_pct,
+            value=concentration_score,
             threshold=self._thresholds[RiskDimension.CONCENTRATION].get("critical", 0.5),
             details={
                 "max_symbol": max_symbol,
                 "max_symbol_pct": max_symbol_pct,
                 "max_strategy_pct": max_strategy_pct,
+                "max_symbol_exposure": max_symbol_exposure,
+                "max_strategy_exposure": max_strategy_exposure,
+                "exposure_equity_ratio": round(total_exposure / equity, 4) if equity > 0 else None,
+                "scoring": scoring,
                 "symbol_exposures": dict(symbol_exposures),
                 "strategy_exposures": dict(strategy_exposures),
             },
@@ -1051,6 +1079,17 @@ class RealTimeRiskMonitor:
         except Exception as e:
             logger.warning(f"Failed to get margin ratio: {e}")
             return None
+
+    def _get_equity(self) -> float:
+        """当前权益；未知（未注入/查询失败/非正）返回 0.0，调用方据此回退旧口径。"""
+        if not self._equity_monitor:
+            return 0.0
+        try:
+            status = self._equity_monitor.get_equity_status()
+            return max(0.0, float(status.get("current_equity", 0) or 0))
+        except Exception as e:
+            logger.warning(f"Failed to get equity for risk scaling: {e}")
+            return 0.0
 
     def _get_drawdown_pct(self) -> Optional[float]:
         """获取回撤百分比；查询失败返回 None（未知），避免误判为无回撤"""

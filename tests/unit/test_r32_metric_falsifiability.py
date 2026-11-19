@@ -7,9 +7,13 @@
 旧判据是恒真的：
   direction     = |L-S| / (L+S)          → 任何单一方向持仓结构性 1.0
   concentration = 0.6×(币种/总暴露) + 0.4×(策略/总暴露) → 自归一，单一币种结构性 1.0
-后果：判据与资金规模无关，既无法区分 9 USDT 名义与 4×权益名义，也无法被证伪；
-并且 core/strategy_engine.py:211 _check_risk_gate 只要任一维度 ≥0.85 就拒单，
-恒真维度等于长期压制开仓（仅 DEBUG 记录，不可见）。
+后果：判据与资金规模无关，既无法区分 9 USDT 名义与 4×权益名义，也无法被证伪。
+恒真的实际代价（第 32 轮重启取证更正）＝告警噪声（每 311s 三维各落一行 emergency）
+＋风险快照失真＋#126 emergency_stop 无法接线。曾推断它经
+core/strategy_engine.py:211 _check_risk_gate「任一维度 ≥0.85 拒单」长期压制开仓，
+实盘证据否定：`Signal filtered by risk gate` 近 6 个交易日全 0，且该门只挂在
+StrategyEngine.process_tick/process_bar 上，生产开仓路径（策略 _process_tick +
+AGI hard_block_reason）无调用方 ⇒ 登记 #155（pre_trade_risk_check 属空头开关）。
 
 新语义（本文件断言）：用权益做分母，使阈值重新具备可解释的量纲。
   direction     = 失衡率 × min(1, 总暴露/权益)   （保留 15% 权益跳过门）

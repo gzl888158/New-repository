@@ -400,3 +400,93 @@ pid 38692 running / uptime 11615s / heartbeat age 5s；回归窗（15:54–16:01
 - **剩余授权项**：#145 恒真判据→#126 接线、#129 正解 A、#62 超时 10→15s、#59 per-symbol 退避、#132 可证伪 accuracy、#140 其余站点、#130 归档口径、#139 lineage append-only、live_owned 阈值、#104 只读量化。
 - **销账**：#121（数据面已生效＋代码已提交）。
 - **观察**：#119 费率窗口（11-22…11-24）、#88、#146 根因、#144、#111/#71、#149 重启后 ERROR 族计数、重启后 `#121` CRITICAL 应零出现（碰撞已清）。
+
+---
+
+## 四十六、第三十二轮：#145 恒真判据修复 + 批量重启激活（16:40–17:10）
+
+### 46.0 授权口径
+
+延续「全部须签字，授权，自主推进」，并且用户本轮新增口径 **「继续自主推进，以后需要重启验证，直接重启」** ⇒ 重启不再逐次确认。本轮是该口径下第一次批量重启（第 30/31/32 轮代码面同批激活）。
+
+### 46.1 修复语义（`core/risk_monitor.py`，提交 `46f0a38`）
+
+- direction：`失衡率 × min(1, 总暴露/权益)`，15% 权益跳过门保留（门边界连续，过门即 ≈0.15 而非跳变）。
+- concentration：`0.6×min(1, 最大币种暴露/权益) + 0.4×min(1, 最大策略暴露/权益)`。
+- 权益未知（未注入 / 查询异常 / ≤0）→ **回退旧自归一比**（fail-closed，宁可高估不可低估），`details.scoring` 标 `legacy_no_equity`；正常时标 `equity_scaled` 并落 `exposure_equity_ratio` 供溯源。
+- 新增 `_get_equity()` 统一取数；`RiskScore.value` 与 `score` 对齐（旧 concentration 的 `value` 是 max_symbol_pct）。
+- 阈值重新获得 USDT 量纲：concentration 0.3/0.5/0.7 ＝ 单币种占三/五/七成权益；direction 0.4/0.6/0.8 同理。
+
+### 46.2 红反证与测试面自纠
+
+`tests/unit/test_r32_metric_falsifiability.py` 14 例（新）：改前 **8 红**（微仓 9 USDT 名义仍 concentration 1.00 EMERGENCY、对锁盘 1.00、权益变大分数不动、`scoring` 字段不存在）→ 改后 14 绿。离线复现表写进 docstring：540/108/9 USDT 三档改前 direction 全 1.00、concentration 全 1.00。
+
+自纠：首轮红跑时异步 `_check_risks()` 走告警落盘路径写进**实盘 `data/`**（state-guard 报 `risk_status.json<-polluted_not_restored`）。修法＝测试 config 显式注入 `system.data_dir` 到 tmp 目录（#147 的 `resolve_data_dir` 通道）＋保留 `_save_risk_event` 打桩＋静态断言 `_risk_log_file` 必须落在 tmp 内。复跑后告警消失；`risk_status.json` mtime 16:33:14→16:33:48 自然推进且期间零测试写入，证明该文件是实盘周期写（#123 类误报），未做任何回滚动作。
+
+### 46.3 门禁与回归
+
+复杂度披露刷新 **227730→227769（+39，全在 risk_monitor）**、超长函数 68 不变（语义属被改方法本体，抽出模块会为 3 个表达式增加间接层且仍触 [A]）；架构 **19 包 0 环**；动单审计 **有结论 62 / 待处置 0**；全量回归 BelowNormal 双跑 **6152 passed / 0 failed**（445.07s、437.85s，`SUMMARY:`＋退出码双背书）。
+
+### 46.4 批量重启与账本轮换（16:56–16:57）
+
+`backup_state.py --label pre_restart_r32`（VERIFY OK：trading.db 77MB、orders.db 13171 单、45 个 json → `backup/pre_restart_r32_20261119_165638`）→ 重读 `stack_pids_to_kill` 核对 PID → `stop.py`（无残留、8080 释放）→ 停栈窗口跑 `rotate_contaminated_ledgers.py`（**rotated=2 skipped=0**，归档 `data/archive/ledger_pre_rotate_20261119_165707`，新账本空文件起步）→ `start.py`。总耗时 11s，配置预检回显 `Git 提交: 46f0a38`，watchdog 11552 / 引擎 49140（心跳持有者 45316）/ dashboard 45320。**16:57:07 之后 `risk_events.jsonl` 的每一行都只可能由新代码写出**——这是本轮取证的地基。
+
+### 46.5 逐项激活取证
+
+| 项 | 证据 | 判定 |
+|---|---|---|
+| #117 豁免表可见性 | `whitelist_loaded 32 条生效`＋`duplicate_whitelist_copy`＋`stale_entries 30 条超 30 天` | 激活；「32」只有权威路径能给出（计数指纹） |
+| #121 碰撞 | 全天 `#121` 出现 **0** 次，加载即 32 条无碰撞 | 激活且幂等 |
+| #126 诚实缓解 | 新账本 `mitigation_result = "skipped:no_session_manager"`（direction 行） | 激活，不再谎记 `executed` |
+| #148 空头开关 | 启动 WARNING `notifications_enabled=true 是空头开关`；`notification_log.jsonl` 轮换后 **0 行** | 激活，且实测生产侧确实零投递 |
+| #63 异常归因 | `Account risk check error: TimeoutError:`（旧为空消息） | 激活 |
+| #147 fail-loud | 生产侧 3 条 `config missing 'system.data_dir'`：MetricsPipeline / PositionManager / RiskMonitor | 激活，并**暴露新缺陷**（见 46.6-c） |
+| #129 过期告警 | `stale_entries 30 条` 启动即报 | 只读告警激活 |
+| #149 ERROR 族 | 启动窗 `SYSTEM_API_LATENCY_CRITICAL` ×1（16:57:35，8151ms 真实超阈） | 未见 routine 淹没，计数待长窗复核 |
+
+### 46.6 反直觉结论：#145 在实盘上「看不出效果」，原因有三
+
+**(a) 敞口口径污染分母（新登记 #153）**。判据里 `exposure = quantity × mark_price × leverage`，其中 `quantity` 是**合约张数**（`position_history` 与交易所 `pos` 一致：ETH 0.08、XRP 0.38），于是既漏乘 ctVal、又把杠杆乘第二遍（＝margin×lev²）。实盘两仓真实名义 **51.8 USDT＝0.40×权益(130.08)**，引擎口径算出 **434.5＝3.34×权益** ⇒ `min(1, ·)` 饱和在 1.0。误差方向还不一致：ETH（ctVal 0.1）高报 30×、XRP（ctVal 100）低报 100×。**后果：本轮换了分母，但实盘分数仍被顶到饱和，emergency 频次未降（3 行/311s 与改前同节奏）**。
+
+**(b) 第三维没修（新登记 #154）**。`_check_correlation_risk = max(long_count, short_count)/len(positions)` 是无量纲计数比，任何同向 2 仓结构性 1.0，与资金规模完全无关——与 #145 同源、不在本轮范围内。重启后新账本每周期仍写 `risk_correlation emergency 1.0`。
+
+**(c) 生产构造未传 data_dir（#147 的反向暴露）**：三个生产组件的 config 里没有 `system.data_dir`，`resolve_data_dir` 落到 CWD 相对 `'data'`；今天安全只因 `start.py` 开头 `os.chdir(BASE_DIR)`——把正确性押在启动方式上，属可拆的地雷。
+
+⇒ **诚实判定：#145 只完成一半，#126 接线的先决条件没有因本轮解除**。在饱和分数＋恒真 correlation 上接 KillSwitch 仍会反复停栈，比现状（缓解空转）更危险，#126 继续 blocked，改由 #153＋#154 前置。
+
+### 46.7 自我更正：提交说明里「恒真维度长期压制开仓」不成立（新登记 #155）
+
+`46f0a38` 提交说明与新测试 docstring 都写了「恒真维度经 `strategy_engine` 的『任一维度 ≥0.85 拒单』长期压制开仓」。实盘证据**不支持**：`Signal filtered by risk gate` 今日 0 条，且近 6 个交易日（11-10/11/12/15/16/19）全部 0 条，而同期 DEBUG 行有 1.3–8.5 万条（不是级别抑制）；追调用链，`_check_risk_gate` 只被 `StrategyEngine.process_tick/process_bar` 调用，而生产开仓走策略自身 `_process_tick`（grid / spot_grid / trend）＋AGI 编排的 `hard_block_reason`，**没有任何生产调用方**。⇒ `strategy_engine.pre_trade_risk_check: true` 与 #148 同属**空头开关**：配置项存在、门控代码存在、但生产路径不经过。恒真判据的真实代价因此是：告警噪声＋风险快照失真＋#126 无法接线，**不包括**压制开仓。历史提交不改写，本更正以本节点与台账为准。
+
+### 46.8 #129 拿到仓位身份级证据
+
+16:58:05 两条 CRITICAL：`黑名单强制平仓 已跳过 ETH-USDT-SWAP / XRP-USDT-SWAP：手动开单白名单持仓`（全天此类 **199** 条）。按规则先查账单再定受害人：现仓 ETH 空 0.08 张由 **引擎自己 16:52:08** 开（`clOrdId=okxqtgridETHSWA…grid`、`pnl=0`＝开仓），XRP 空 0.38 张由引擎 16:55:50/16:36:49/10:43:11 分批开（全 `okxqtgrid…`）；而 **同日确有用户手动交易**（13:41:52 ETH 平 0.19 张 pnl=0.4541、clOrdId 空）。⇒ 同币混合归属下，symbol 粒度豁免必然误判：**既挡住了该做的风险动作（黑名单强平对自有仓失效），又制造「用户资金正被保护」的错觉**。这是 #129 正解 A（仓位身份＋交易所查询＋fail-closed）迄今最直接的证据。
+
+### 46.9 观察窗与实盘状态
+
+启动窗 4 起停摆（16:57:24–16:57:59，`blocked_total=8.5s`，与 #128「因子＝进程启动/收集突发」一致，稳态后计数未动）；17:02:53–17:05:37 有 4 次 `patrol_api_failed` 关闸、5 次 OPENED **成对**，最后一条是 OPENED 17:05:54＝当前开盘；该时段与我的只读认证探针（drift＋bills）重合，按 #88 口径**不宣称因果但如实记录探针负载**，本轮不据此改 #62。`orders.db` 重启后新增 **0** 笔、init/pending **0**；heartbeat pid 45316 running / age <10s；watchdog 决策除停栈期 `suspect` 外全为 `noop`（未消耗重启预算）；交易所权益 129.98、权益桥残差 −0.13、活跃持仓 2、在途挂单 0、algo conditional 12。零非计划重启。
+
+### 46.10 队列状态
+
+- **新增**：#153 敞口口径（ctVal 漏乘＋杠杆二次乘，含 #145 饱和的直接原因）、#154 correlation 维度恒真、#155 预交易风险门生产不可达（并更正本轮提交说明的过度论断）、#156 缓解 cooldown 分支 `mitigation_result` 写空串（应为 `skipped:cooldown`）、#157 `account_manager._update_pending_orders` 空消息异常（52 条/日，#63 未覆盖该站点）、#158 生产组件未传 `system.data_dir`（#147 反向暴露）。
+- **仍 blocked**：#126（改由 #153＋#154 前置）。
+- **销账**：#145（代码面完成并激活，效果受 #153/#154 限制，按上条口径结案）。
+- **下一步**：#153＋#154 同批（风险维度口径彻底可证伪化，含 instrument 规格取数）→ 再判 #126；期间 #129 正解 A 的证据已齐，可开工。
+
+### 46.11 重启后激活取证（16:57:19–17:08 实测）
+
+启动三件套齐全：`startup sync: local=0 exchange=0 dirty=0 ok=True`（16:57:37）→ `trading gate OPENED`（同刻）→ `OrderPatrolService started`（16:57:37）。重启后新增订单 **0** 笔，`orders.db` init/pending **0**（存量 cancelled 522 / filled 1688 / rejected 10961 未变）。心跳由 pid 45316 持有，age 0.1–9.9s；`ops_watchdog.log` 停栈窗仅 16:57:02 一条 `suspect`（anomaly 1/2），16:59:00/17:01:00 恢复 `noop`＝**本轮未消耗 watchdog 重启预算**。
+
+| 项 | 重启后实测 | 结论 |
+|---|---|---|
+| #117 | `[manual-override-visibility][whitelist_loaded] 32 条生效`（计数指纹只可能来自权威表）＋ `duplicate_whitelist_copy`（legacy 副本仍在，按他人登记记录保留不删）＋ `stale_entries 30 条` | 激活 |
+| #121 | `#121` CRITICAL **0 次**（碰撞已由数据面合并清除） | 激活且静默 |
+| #126 | direction 行 `mitigation_result="skipped:no_session_manager"`——不再谎记 `executed`；但同周期 concentration/correlation 两行 `mitigation_result=""`（cooldown 分支不落原因） | 激活＋新缺口 #156 |
+| #148 | `notification_log.jsonl` 轮换后 **0 字节**（生产侧确实零投递，11082 行历史全是测试伪造的判断得到确认）＋启动期空头开关 WARNING | 激活 |
+| #147 | 生产侧 3 条 fail-loud WARNING：`MetricsPipeline`/`PositionManager`/`RiskMonitor` 均报 `config missing 'system.data_dir'` | 激活＋新缺陷 #158 |
+| #63 | `Account risk check error: TimeoutError:` 类型已打印（17:03:47）；但 `Failed to update pending orders: `（`account_manager:276`，52 条/日）仍是空消息 | 部分激活＋新项 #157 |
+| #145 | 新账本每周期仍写 direction/concentration/correlation `emergency`、value 恒 1.0 | 代码已激活，**实盘效果被 #153/#154 吞掉**（见 46.6） |
+
+观察窗其余：`Event loop blocked` 启动窗 4 起、`blocked_total=8.5s`（与 #128「进程启动/收集突发」因子一致，稳态后计数未动）；17:02:53–17:05:37 巡检超时 4 次并伴随 gate CLOSED 4 / OPENED 5（**末态 OPEN，成对**），时段与我的认证探针重合，按 #88 口径不宣称因果；`logs/error_2026-11-19.log` 自启动共 5 行（1 延迟告警、2 豁免跳过、1 `Recovery circuit open for order_rest: 3 consecutive failures`、1 挂单更新超时）；交易所权益 129.98 USDT、daily_pnl −0.089、回撤 1.62%，漂移桥残差 −0.13（无标记）。
+
+**#129 的仓位身份证据（不升级为 P1，理由随附）**：16:58:05 黑名单强平被 9 月的陈旧豁免登记挡掉 ETH/XRP（全天此类跳过 199 条）。账单核对：当前 ETH 空 0.08 张由引擎 `okxqtgridETHSWA…grid` 于 16:52:08 开（pnl=0＝开仓）、XRP 空 0.38 张由 `okxqtgridXRPSWA…` 于 16:55:50/16:36:49 开——**两笔都是系统自有仓**；而同日 13:41:52 确有用户手动平 ETH 0.19 张（clOrdId 空、pnl=0.4541），说明同币混合归属是常态。风险性质＝「该做的自动处置永远不执行」而非「用户资金被吃掉」，且现仓名义仅 0.40×权益，故不报 P1；但 #129 正解 A（仓位身份＋交易所查询＋fail-closed）证据已齐，可直接开工。

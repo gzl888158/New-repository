@@ -10,6 +10,8 @@ P2 防御性/健壮性修复的针对性回归测试。
   6. auto_recovery._action_reset_state：跳过人工暂停策略，非暂停正确回到 IDLE
 """
 import asyncio
+import os
+import tempfile
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
@@ -517,7 +519,10 @@ class TestRiskMonitorFailClosed:
     """保证金率/回撤查询失败时应区分『未知』并按保守高评级处理，而非误判为无风险"""
 
     def _monitor(self, account_manager=None, position_manager=None):
-        monitor = RealTimeRiskMonitor({})
+        # 缺 system.data_dir 时 monitor 回退到相对 "data"＝实盘账本，显式给临时目录
+        monitor = RealTimeRiskMonitor(
+            {"system": {"data_dir": tempfile.mkdtemp(prefix="okxqt_p2_risk_")}}
+        )
         monitor.inject_dependencies(
             account_manager=account_manager,
             position_manager=position_manager,

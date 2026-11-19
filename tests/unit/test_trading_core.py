@@ -9,6 +9,7 @@ import sys
 import json
 import time
 import asyncio
+import tempfile
 import unittest
 from unittest.mock import Mock, MagicMock, patch, AsyncMock
 from datetime import datetime
@@ -29,11 +30,19 @@ from core.risk_monitor import (
 # 测试辅助
 # ═══════════════════════════════════════════════════════════════
 
+# 单测的持久化目录一律重定向到临时目录：config.yaml 没有 system.data_dir，而
+# RealTimeRiskMonitor 缺它时回退到相对 "data"（＝实盘账本），本文件的告警用例
+# 每场回归往 data/risk_events.jsonl 追加 4 条伪造 CRITICAL（实测 698 轮＝2792 条）。
+_TEST_DATA_DIR = tempfile.mkdtemp(prefix="okxqt_unit_data_")
+
+
 def load_config():
     import yaml
     config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "config.yaml")
     with open(config_path, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        cfg = yaml.safe_load(f)
+    cfg.setdefault("system", {})["data_dir"] = _TEST_DATA_DIR
+    return cfg
 
 
 class MockAccountManager:
@@ -495,6 +504,11 @@ class TestRiskMonitorAlerts(unittest.TestCase):
         self.assertGreaterEqual(len(active), 1)
         self.assertEqual(active[0]["level"], "critical")
         print(f"  [PASS] test_25: alert created: {active[0]['type']} [{active[0]['level']}]")
+
+    def test_25b_persist_dir_isolated_from_live_ledger(self):
+        """钉住隔离：monitor 落盘目录必须指向临时目录，否则伪造告警会写进实盘 risk_events.jsonl"""
+        self.assertEqual(os.path.abspath(self.monitor._persist_dir), os.path.abspath(_TEST_DATA_DIR))
+        self.assertNotEqual(os.path.abspath(self.monitor._persist_dir), os.path.abspath("data"))
 
     def test_26_clear_alert(self):
         """清除告警"""

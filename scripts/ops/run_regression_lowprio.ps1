@@ -41,7 +41,17 @@ Write-Output "exit=$($pi.ExitCode) priority=$($pi.PriorityClass) hasexited=$($pi
 Get-Content $Out -Tail 25
 # #137：$pi.ExitCode 在 RedirectStandardOutput 下恒为空，不能背书回归通过。
 # 权威判据只能是 pytest 汇总行（'===== N passed[, M failed]... ====='）。
-$summary = Select-String -Path $Out -Pattern '[0-9]+ passed' | Select-Object -Last 1
+# #146：实盘 2026-11-19 连续两跑（6111 passed 明明在文件里）Select-String 都读不到 →
+# 背书恒退 3，「通过」与「失败」在退出码上不可区分，等于没有门禁。改为双路读取，
+# 并把失败原因打出来（不再静默吞掉非终止错误）。
+$ErrorActionPreference = 'Continue'
+$summary = Select-String -Path $Out -Pattern '[0-9]+ passed' -ErrorVariable serr | Select-Object -Last 1
+if (-not $summary) {
+    Write-Output "select-string-failed: $(if ($serr) { $serr[0].Exception.Message } else { 'no-match' })"
+    $line = Get-Content $Out -Tail 80 -ErrorAction SilentlyContinue |
+        Where-Object { $_ -match '[0-9]+ passed' } | Select-Object -Last 1
+    if ($line) { $summary = @{ Line = $line } }
+}
 if (-not $summary) {
     Write-Output "NO-SUMMARY: pytest 未产出汇总行（回归被中断或未完成），不可背书通过"
     exit 3

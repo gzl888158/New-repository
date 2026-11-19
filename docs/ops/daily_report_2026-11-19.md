@@ -307,3 +307,54 @@ boot 12:41 后拒单 **32 笔**（13:42 起才有），**全部可归因**（#14
 - **等下次必要重启激活**：#126、#63（2 条超时实锤）、#55 底仓下限、#101 KillSwitch 告警、#117 豁免表断言、#87 归属判据、#147 生产默认回退。
 - **须签字，不自主做**：#148 处置（接线 / 下线 / 启动期 WARNING）、#147 生产 `data_dir` fail-loud + 历史 2792 条清洗、**#149 三项（级别映射 / 去重键归一 / 电平改边沿）**、#145 接线先改恒真判据、#129 正解 A、#121 键归一、#125 误挂条件单口径、#132 指标恒真、#140 其余 8 站点、#62 巡检超时 10→15s、#130 归档口径、`live_owned` 阈值放宽、禁用 OKXQT_ExternalWatchdog、#59 重复开仓加 per-symbol 退避（≈380 拒单/日，属开仓节流口径）。
 - **观察/样本**：#119 资金费率窗口（11-22…11-24）、#59 reject_reason 扩样、#88 关闸配比（6.5×）、#104、#144、#139、#111/#71 框架外持仓、**#146 根因待下次复现**。
+
+## 四十四、第三十轮（15:00–15:40）：三项「须签字」批量落地——#147 生产 fail-loud、#148 开关诚实化、#149 级别/去重修复
+
+### 44.0 授权与口径
+
+用户指令「**全部须签字，授权，自主推进**」＝对队列中所有「须签字」项一次性批准。本轮按宪章优先级（实盘资金安全＞稳定＞收益＞功能）选取三项纯诚实性/可观测性修复先做，**零下单路径改动、零实盘行为削弱**；重启仍需单独确认，故本轮全部改动在下次必要重启时激活。
+
+### 44.1 #147 生产侧 data_dir fail-loud（5 模块 + 1 显式键）
+
+- 新增 `utils/helpers.py::resolve_data_dir(config, component)`：读到 `system.data_dir` 则静默返回；**缺失则 WARNING 点名组件 + `#147` + `system.data_dir` 后回退 `"data"`**。选 WARNING 而非 raise：raise 会炸掉所有以 `{}` 构造组件的存量测试与启动路径，属不必要的行为削弱；fail-loud 的语义由「日志可见＋测试钉桩」承担。
+- 5 个生产模块的字面量 `config.get("system", {}).get("data_dir", "data")` 全部改走 helper（调用点各 +0 行、import +1 行）：`core/risk_monitor.py:243`、`core/notification_dispatcher.py:697`、`core/metrics_pipeline.py:840`、`core/position_manager.py:261`、`core/trading_session.py:268`。helper 用鸭子类型 `.get`，非 dict 配置对象行为不变。
+- `config.yaml` 显式声明 `system.data_dir: ./data`（与 `risk_budget.data_dir` 同值，测试断言两者 abspath 相等，杜绝双源漂移）。
+- utils.helpers 只依赖 kernel.numeric，core→utils 方向已有（metrics_pipeline→utils.log_rotation），**零新环**。
+
+### 44.2 #148 空头开关诚实化（选项 C）
+
+三个处置里选「启动期 WARNING」而非接线/下线：接线（真正构造 dispatcher）会新开支扰通道且 11082 行投递账本从此才有意义，属功能迭代，排在安全项之后；直接下线会让 config.yaml 键悬空。`StrategyEngine.__init__` 现在在 `notifications_enabled=true` 时打一条 `#148` WARNING：「空头开关：NotificationDispatcher 生产侧从未构造/注入，真实告警链路＝AlertManager→alerts_outbox.jsonl」。开关为 false 时静默。测试钉住两种情形。
+
+### 44.3 #149 级别映射 + 去重键归一（电平改边沿＝本轮明确延后）
+
+1. **级别**：`send_system_alert` 新增 `severity="WARNING"` 形参并透传（原硬编码 ERROR）。routine 抖动（API_LATENCY_WARNING/HIGH_CPU/HIGH_MEMORY/REDIS_DEGRADED/DATA_QUALITY/RECOVERY_SUCCESS）从此落 WARNING——`notifications.level: INFO` 下照常送达，只是不再污染 ERROR 族；真故障显式传 ERROR：`auto_recovery.py:331 FAILURE_DETECTED`、`performance_monitor.py` `API_LATENCY_CRITICAL`。今日 ERROR 日志 `Alert [SYSTEM_...]` 族 2412 条，其中 API_LATENCY_WARNING 1060 条，重启后该族 ERROR 计数应趋零（只留 CRITICAL 穿越）。
+2. **去重**：`content_key` 的数字归一 `re.sub(r'\d+', '#', message[:80])`——`avg 3100/3105/3110ms` 归一后同键，命中 300s 内容窗口。**实施中比红测多抓出一层**：仅归一键仍不够，`_is_rate_limited(content_key, window=300)` 沿用默认 `max_per_window=3` ⇒ 同键仍放行 3 条，实测 3 条抖动仍各记 1 行；改传 `max_count=1` 才是「同内容每窗口一次」的真去重语义。注释「send_alert 的内容去重会自动处理动态数值」为虚假陈述，已删（测试静态钉住）。
+3. **边沿触发**：延后。归一去重后同族 latency 告警 ≤288 条/日（300s 窗口上限），已达成降噪目标；边沿化会改变「持续故障重复提醒」语义，收益/风险不划算，留队列。
+
+### 44.4 账本清洗的再设计：行级清洗不可行 → 预启动文件轮换
+
+登记原方案是清洗 `risk_events.jsonl` 2792 条 + `notification_log.jsonl` 11082 条。本轮动手前复核发现：**行级判据不存在**——实盘 RiskMonitor 每 300s 周期写入的正是 `concentration 100%/threshold 50%`、`value=1.0` 这类「看着像夹具」的真行（今日 418 条），与测试伪造行在 level/value/message 维度**同构**；任何按值/按时间窗的行级 DELETE 都可能吃掉真实风险史。`notification_log.jsonl` 则不同：#148 已证生产侧零构造 ⇒ 全文件 100% 可归因，整档无害。故改为**轮换制**：新增 `scripts/ops/rotate_contaminated_ledgers.py`——预启动（实盘进程判据用 `kernel.process_scope.stack_pids_to_kill`，实栈在跑时**拒绝执行 rc=1**，本轮已实测拒绝）把两本 `.jsonl` 先 copy2 备份、再整体挪入 `data/archive/ledger_pre_rotate_<ts>/`，原地建空文件。历史 100% 保留、零行级裁决、新账本自起点来源纯净（测试面 b558983 + 生产面本轮双保险）。**该脚本待在下次授权重启的停栈窗口执行。**
+
+### 44.5 归因更正与查询口径自纠
+
+- 复核「回归期间 risk_events 新增 2230 行」差点误报为测试面泄漏：实为两笔查询口径错误。①`data/risk_events.jsonl` 真源按 ts 过滤，回归窗口内仅 **+1 行**（生产周期写，15:29 前）；②DB `trading.db.risk_events` 表 `timestamp` 列存 **ISO 字符串**，`timestamp>1795…` 字符串比较恒真、把全表 2230 行数了一遍——该表最近一行 14:45:24（XRP L1 重复持仓拦截），回归期间 **0 写入**。教训入规：数账本增长以文件为准，DB 列先 PRAGMA 验型。
+- 顺带正向证据：15:33 终态 heartbeat `status: running, uptime 10313s`；回归窗内闸门 CLOSED→OPENED 全成对（15:30:39/56、15:33:12+35→49），末态 OPENED，无停摆。
+
+### 44.6 OKXQT_ExternalWatchdog 决策：保留启用
+
+#100/#102 修复进程判据（栈入口∪子孙，精确口径）后，看门狗不再自相残杀；实测 State=Ready、15:29:29 最近运行 rc=0。它是 start.py 内 watchdog 之外唯一的外部拉起保险，禁用＝削弱稳定性。决策记录为**保留**，「禁用」项从队列销账。
+
+### 44.7 证明与门禁
+
+- **改前红**：`tests/unit/test_r30_alert_and_datadir.py` 12 例，实现前 `9 failed / 3 passed`（3 绿＝钉既有行为的 pass-through/EMERGENCY/静默样例）。
+- **改后绿**：同文件 `12 passed`；相邻 6 套件 `150 passed`（alert/auto_recovery/performance/ledger_isolation/p2_defensive/mitigation_honesty）；10 个被改模块 import smoke 通过、零环。
+- **门禁**：复杂度基线披露刷新 **227652→227685（+33：helper 17、engine 9、alert 2、其余 5 处各 +1）**，复跑 PASS 439 文件；架构 PASS **19 包 0 环**；动单审计 PASS **62/0 unguarded**。
+- **全量回归**：BelowNormal `6133 passed, 45 warnings, 391.56s`（6121+12 新例对平），脚本 `SUMMARY:` 行主路读取（#146 样本第 5 次）+ 后台退出码 0 双背书。
+- 提交 `10039bc`（14 文件 +336/−24；轮换脚本与红转绿测试同树）。
+
+### 44.8 队列状态
+
+- **待下次必要重启（停栈窗口）执行**：轮换脚本 #44.4；同批激活 #126/#63/#55/#101/#117/#87/#147 生产侧/#148/#149 级别去重（本轮代码）。重启需用户确认。
+- **剩余授权项（后续轮）**：#62 超时 10→15s、#59 per-symbol 退避、#121 键归一、#129 正解 A、#145 恒真判据→#126 接线、#132 可证伪 accuracy、#140 其余 8 站点、#130 归档口径、#139 lineage append-only、live_owned 阈值。
+- **销账**：禁用 OKXQT_ExternalWatchdog（决策＝保留，44.6）。
+- **观察**：#119 费率窗口（11-22…11-24）、#88、#146 根因、#144、#111/#71、#149 重启后 ERROR 族计数验证。

@@ -37,6 +37,18 @@ try {
     Write-Output "priority-set-failed: $($_.Exception.Message)"
 }
 $pi.WaitForExit()
-Write-Output "exit=$($pi.ExitCode) priority=$($pi.PriorityClass)"
+Write-Output "exit=$($pi.ExitCode) priority=$($pi.PriorityClass) hasexited=$($pi.HasExited)"
 Get-Content $Out -Tail 25
-exit $pi.ExitCode
+# #137：$pi.ExitCode 在 RedirectStandardOutput 下恒为空，不能背书回归通过。
+# 权威判据只能是 pytest 汇总行（'===== N passed[, M failed]... ====='）。
+$summary = Select-String -Path $Out -Pattern '[0-9]+ passed' | Select-Object -Last 1
+if (-not $summary) {
+    Write-Output "NO-SUMMARY: pytest 未产出汇总行（回归被中断或未完成），不可背书通过"
+    exit 3
+}
+Write-Output "SUMMARY: $($summary.Line.Trim())"
+if ($summary.Line -match '[1-9][0-9]* (failed|error)') {
+    Write-Output "REGRESSION-FAILED"
+    exit 1
+}
+exit 0

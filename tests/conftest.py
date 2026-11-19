@@ -208,7 +208,9 @@ def _pid_alive(pid) -> bool:
         return False
     except PermissionError:
         return True
-    except OSError:
+    except (OSError, SystemError):
+        # WinError 87 / "OSError returned a result with an exception set"：pid 已回收
+        # 或非法（CPython 在 Windows 对 signal 0 的已知双异常形态），视为不存活。
         return False
     return True
 

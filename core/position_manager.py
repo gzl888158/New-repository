@@ -82,13 +82,14 @@ class PositionSnapshot:
     """持仓快照"""
     symbol: str
     side: PositionSide
-    quantity: float              # 持仓数量（币数）
+    quantity: float              # 持仓数量（交易所同步＝合约张数；本地下单登记＝币数，见 notional_usd 取名义）
     avg_cost: float              # 开仓均价
     mark_price: float            # 标记价格
     unrealized_pnl: float        # 未实现盈亏
     realized_pnl: float = 0.0    # 已实现盈亏
     margin: float = 0.0          # 占用保证金
     leverage: int = 1            # 杠杆倍数
+    notional_usd: float = 0.0    # 交易所返回的名义价值(USD)，已含合约面值 ctVal；风控敞口的首选口径
     liquidation_price: float = 0.0  # 预估强平价
     margin_ratio: float = 0.0    # 保证金率
     strategy_name: str = ""      # 策略名称
@@ -520,6 +521,7 @@ class PositionManager:
                         unrealized_pnl=float(pos.unrealized_pnl) if pos.unrealized_pnl else 0.0,
                         margin=float(pos.margin) if pos.margin else 0.0,
                         leverage=int(pos.leverage) if pos.leverage else 1,
+                        notional_usd=abs(float(pos.notional_usd)) if pos.notional_usd else 0.0,
                         liquidation_price=float(pos.liq_price) if getattr(pos, 'liq_price', 0) else 0.0,
                         margin_ratio=float(pos.margin_ratio) if getattr(pos, 'margin_ratio', 0) else 0.0,
                         entry_time=time.time(),
@@ -658,6 +660,7 @@ class PositionManager:
                 upl = float(data.get("upl", 0))
                 margin = float(data.get("margin", 0))
                 leverage = int(float(data.get("lever", 1)))
+                notional = abs(float(data.get("notionalUsd", 0) or 0))
                 liq_px = float(data.get("liqPx", 0))
                 mgn_ratio = float(data.get("mgnRatio", 0))
 
@@ -670,6 +673,7 @@ class PositionManager:
                     unrealized_pnl=upl,
                     margin=margin,
                     leverage=leverage,
+                    notional_usd=notional,
                     liquidation_price=liq_px,
                     margin_ratio=mgn_ratio,
                     entry_time=time.time(),
@@ -1156,6 +1160,7 @@ class PositionManager:
                         "realized_pnl": pos.realized_pnl,
                         "margin": pos.margin,
                         "leverage": pos.leverage,
+                        "notional_usd": pos.notional_usd,
                         "liquidation_price": pos.liquidation_price,
                         "margin_ratio": pos.margin_ratio,
                         "strategy_name": pos.strategy_name,
@@ -1231,6 +1236,7 @@ class PositionManager:
                         realized_pnl=data.get("realized_pnl", 0.0),
                         margin=data.get("margin", 0.0),
                         leverage=data.get("leverage", 1),
+                        notional_usd=data.get("notional_usd", 0.0),
                         liquidation_price=data.get("liquidation_price", 0.0),
                         margin_ratio=data.get("margin_ratio", 0.0),
                         strategy_name=data.get("strategy_name", ""),

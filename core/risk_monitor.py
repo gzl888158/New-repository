@@ -32,7 +32,7 @@ import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from loguru import logger
 from utils.helpers import resolve_data_dir
 
@@ -375,22 +375,24 @@ class RealTimeRiskMonitor:
     # ═══════════════════════════════════════════════════════════════
 
     def _check_direction_risk(self) -> RiskScore:
-        """检查方向风险：多空暴露失衡"""
+        """检查方向风险：多空名义敞口失衡（敞口口径见 #153 `_position_notional`）"""
         long_exposure = 0.0
         short_exposure = 0.0
+        notional_sources: Dict[str, int] = {}
 
         if self._position_manager:
             positions = self._position_manager.get_all_positions()
             for pos in positions:
-                exposure = pos.quantity * pos.mark_price * pos.leverage
+                notional, source = self._position_notional(pos)
+                notional_sources[source] = notional_sources.get(source, 0) + 1
                 if pos.side.value == "long":
-                    long_exposure += exposure
+                    long_exposure += notional
                 else:
-                    short_exposure += exposure
+                    short_exposure += notional
 
         total_exposure = long_exposure + short_exposure
 
-        # 小仓位防护：总暴露 < 权益 15% 时，方向失衡不构成实质风险（避免单仓位误触发 emergency）
+        # 小仓位防护：总名义 < 权益 15% 时，方向失衡不构成实质风险（避免单仓位误触发 emergency）
         equity = self._get_equity()
         if equity > 0 and total_exposure < equity * 0.15:
             return RiskScore(
@@ -404,6 +406,7 @@ class RealTimeRiskMonitor:
                     "short_exposure": short_exposure,
                     "imbalance_pct": 0.0,
                     "exposure_equity_ratio": round(total_exposure / equity, 4),
+                    "notional_sources": notional_sources,
                     "skipped": True,
                     "scoring": "equity_scaled",
                     "reason": "exposure_below_threshold",
@@ -417,9 +420,13 @@ class RealTimeRiskMonitor:
             direction_imbalance = 0.0
 
         # #145：失衡率只答「偏了多少」，不答「押了多少资金」，任何单方向持仓结构性得 1.0
-        # （实盘 direction emergency 落盘 4172 条，并经 strategy_engine 的「任一维度 ≥0.85 拒单」
-        # 长期压制开仓）。乘以 min(1, 总暴露/权益) 后阈值重新具备 USDT 量纲。
+        # （实盘 direction emergency 落盘 4172 条）。乘以 min(1, 总名义/权益) 后阈值重新具备 USDT 量纲。
         # 权益未知 → 权重取 1.0，即回退旧失衡率口径：宁可高估，不可低估。
+        # 更正（#155）：本注释旧版断言「经 strategy_engine 的任一维度 ≥0.85 拒单长期压制开仓」，
+        # 实盘取证否定——`Signal filtered by risk gate` 近 6 个交易日为 0，而该函数 DEBUG 日志
+        # 每日 1.3 万～8.5 万条，说明 `_check_risk_gate` 在生产路径不可达（无调用方）。
+        # 因此 #145 的真实代价是告警噪声 + 快照失真 + #126 无法接线，而非压制真金白银开仓；
+        # 生产实际生效的预交易门是 L1 `risk_gate` → `risk/correlation_risk`（今日 98 条拦截）。
         exposure_scale = min(1.0, total_exposure / equity) if equity > 0 else 1.0
         direction_score = direction_imbalance * exposure_scale
 
@@ -436,6 +443,7 @@ class RealTimeRiskMonitor:
                 "short_exposure": short_exposure,
                 "imbalance_pct": direction_imbalance,
                 "exposure_equity_ratio": round(total_exposure / equity, 4) if equity > 0 else None,
+                "notional_sources": notional_sources,
                 "scoring": "equity_scaled" if equity > 0 else "legacy_no_equity",
             },
             timestamp=time.time(),
@@ -509,15 +517,17 @@ class RealTimeRiskMonitor:
         )
 
     def _check_concentration_risk(self) -> RiskScore:
-        """检查集中度风险：单币种/单策略暴露"""
+        """检查集中度风险：单币种/单策略名义敞口（口径见 #153 `_position_notional`）"""
         symbol_exposures = defaultdict(float)
         strategy_exposures = defaultdict(float)
         total_exposure = 0.0
+        notional_sources: Dict[str, int] = {}
 
         if self._position_manager:
             positions = self._position_manager.get_all_positions()
             for pos in positions:
-                exposure = pos.quantity * pos.mark_price * pos.leverage
+                exposure, source = self._position_notional(pos)
+                notional_sources[source] = notional_sources.get(source, 0) + 1
                 symbol_exposures[pos.symbol] += exposure
                 if pos.strategy_name:
                     strategy_exposures[pos.strategy_name] += exposure
@@ -576,6 +586,7 @@ class RealTimeRiskMonitor:
                 "max_symbol_exposure": max_symbol_exposure,
                 "max_strategy_exposure": max_strategy_exposure,
                 "exposure_equity_ratio": round(total_exposure / equity, 4) if equity > 0 else None,
+                "notional_sources": notional_sources,
                 "scoring": scoring,
                 "symbol_exposures": dict(symbol_exposures),
                 "strategy_exposures": dict(strategy_exposures),
@@ -643,20 +654,58 @@ class RealTimeRiskMonitor:
         )
 
     def _check_correlation_risk(self) -> RiskScore:
-        """检查相关性风险"""
+        """检查相关性风险（#154）：同一方向名义敞口占权益的比例。
+
+        旧实现 `max(long_count, short_count) / len(positions)` 是无量纲计数比：任意 2 笔同向
+        持仓恒得 1.0（实盘 correlation emergency 每周期一行），既分不出 0.5 USDT 与 100 USDT
+        的押注，也分不出单边与对冲。改以权益为分母后，0.6/0.8/0.9 重新表示「六成/八成/九成
+        权益押在同一方向上」，多空对冲会显著拉低分数，只有单边满权益敞口才打满。
+        权益未知 → 回退旧计数比并打 legacy_no_equity 标记（宁可高估，不可低估）。
+        真实收益率相关系数 ρ 已在 `risk/correlation_risk.py` 的 L1 预交易门里实现并生效；
+        本维度要消费同一份 ρ 矩阵需注入该组件，登记为 #154-b 后续项，不与本轮口径修复混做。
+        """
         correlation_score = 0.0
         details = {"same_direction_count": 0, "total_positions": 0}
+        long_notional = 0.0
+        short_notional = 0.0
+        positions: List[Any] = []
+        notional_sources: Dict[str, int] = {}
 
         if self._position_manager:
             positions = self._position_manager.get_all_positions()
+            for pos in positions:
+                notional, source = self._position_notional(pos)
+                notional_sources[source] = notional_sources.get(source, 0) + 1
+                if pos.side.value == "long":
+                    long_notional += notional
+                else:
+                    short_notional += notional
+
             long_count = sum(1 for p in positions if p.side.value == "long")
             short_count = len(positions) - long_count
             details["total_positions"] = len(positions)
             details["same_direction_count"] = max(long_count, short_count)
 
-            if len(positions) > 1:
-                # 同向持仓比例越高，相关性风险越大
-                correlation_score = max(long_count, short_count) / len(positions)
+        same_side_notional = max(long_notional, short_notional)
+        equity = self._get_equity()
+        if equity > 0:
+            correlation_score = min(1.0, same_side_notional / equity)
+            scoring = "equity_scaled"
+        elif len(positions) > 1:
+            long_count = sum(1 for p in positions if p.side.value == "long")
+            correlation_score = max(long_count, len(positions) - long_count) / len(positions)
+            scoring = "legacy_no_equity"
+        else:
+            scoring = "legacy_no_equity"
+
+        details.update({
+            "long_notional": long_notional,
+            "short_notional": short_notional,
+            "same_side_notional": same_side_notional,
+            "exposure_equity_ratio": round(same_side_notional / equity, 4) if equity > 0 else None,
+            "notional_sources": notional_sources,
+            "scoring": scoring,
+        })
 
         level = self._value_to_level(correlation_score, RiskDimension.CORRELATION)
 
@@ -671,7 +720,7 @@ class RealTimeRiskMonitor:
         )
 
     def _check_liquidity_risk(self) -> RiskScore:
-        """检查流动性风险"""
+        """检查流动性风险（持仓价值取名义 USD，口径见 #153 `_position_notional`）"""
         liquidity_score = 0.0
         details = {}
 
@@ -679,7 +728,7 @@ class RealTimeRiskMonitor:
             positions = self._position_manager.get_all_positions()
             for pos in positions:
                 # 大仓位在低流动性币种上风险更高
-                position_value = pos.quantity * pos.mark_price
+                position_value, _source = self._position_notional(pos)
                 details[pos.symbol] = {"position_value": position_value}
 
                 # 简化：持仓价值超过一定阈值则评分升高
@@ -809,10 +858,11 @@ class RealTimeRiskMonitor:
     # ═══════════════════════════════════════════════════════════════
 
     async def _execute_mitigation(self, event: RiskEvent):
-        """执行自动风险缓解"""
+        """执行自动风险缓解（#156：任何提前返回都要把结论写回 event，否则账本只有空串）"""
         # 冷却检查
         if time.time() - self._last_mitigation_time < self._mitigation_cooldown:
             logger.debug(f"Mitigation cooldown active, skipping: {event.event_type}")
+            event.mitigation_result = "skipped:cooldown"
             return
 
         # 每小时次数限制
@@ -822,6 +872,7 @@ class RealTimeRiskMonitor:
             self._mitigation_count_hour = 0
         if self._mitigation_count_hour >= self._max_mitigations_per_hour:
             logger.warning(f"Mitigation limit reached ({self._max_mitigations_per_hour}/hour)")
+            event.mitigation_result = "skipped:hourly_limit"
             return
 
         self._last_mitigation_time = time.time()
@@ -1013,11 +1064,30 @@ class RealTimeRiskMonitor:
     # 内部辅助
     # ═══════════════════════════════════════════════════════════════
 
+    def _position_notional(self, pos: Any) -> Tuple[float, str]:
+        """单笔持仓的 USDT 名义敞口与取数口径标记（#153）。
+
+        交易所同步路径里 `quantity` 是**合约张数**而非币数，`margin` 又已经是
+        「名义/杠杆」，所以 `quantity × mark_price × leverage` 同时犯两个错：漏乘 ctVal
+        与杠杆二次乘。实盘后果＝ETH 高报 30×、XRP 低报 20×（合计 435.1＝3.34×权益，
+        真实名义 72.43＝0.557×权益），#145 的 `min(1, 敞口/权益)` 被顶到饱和。
+        优先级：交易所 notionalUsd（已含 ctVal）→ margin×leverage 反推 → |quantity|×mark，
+        末档必须打 legacy 标记，让口径退化在账本里可见。全程只读快照字段，不发 REST。
+        """
+        notional = abs(self._to_float(getattr(pos, "notional_usd", 0.0)))
+        if notional > 0:
+            return notional, "exchange_notional_usd"
+        margin = abs(self._to_float(getattr(pos, "margin", 0.0)))
+        leverage = self._to_float(getattr(pos, "leverage", 0) or 0)
+        if margin > 0 and leverage > 0:
+            return margin * leverage, "margin_x_leverage"
+        return (abs(self._to_float(getattr(pos, "quantity", 0.0)))
+                * abs(self._to_float(getattr(pos, "mark_price", 0.0)))), "legacy_qty_x_mark"
+
     def _calculate_total_exposure(self) -> float:
-        """计算总暴露"""
+        """总敞口＝各笔名义之和（#153，不再把杠杆二次乘在张数上）"""
         if self._position_manager:
-            positions = self._position_manager.get_all_positions()
-            return sum(p.quantity * p.mark_price * p.leverage for p in positions)
+            return sum(self._position_notional(pos)[0] for pos in self._position_manager.get_all_positions())
         return 0.0
 
     def _calculate_total_margin(self) -> float:

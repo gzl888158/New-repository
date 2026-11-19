@@ -57,6 +57,9 @@ class _Pos:
         self.leverage = leverage
         self.strategy_name = strategy
         self.margin = quantity * mark_price / leverage
+        # #153 随附更新：生产敞口口径改为快照 notional_usd（名义 USDT），本 fixture 的
+        # 「exposure」参数一直是按名义给的，故显式赋同一值，保持本文件断言量纲不变。
+        self.notional_usd = quantity * mark_price * leverage
         self.entry_price = mark_price
         self.unrealized_pnl = 0.0
         self.position_id = f"{symbol}:{side}"
@@ -101,7 +104,7 @@ def _monitor(positions, equity=EQUITY, inject_equity=True):
     return m
 
 
-# 暴露额 = quantity * mark_price * leverage，与生产判据同一口径
+# 暴露额＝名义 USDT（#153 后由快照 notional_usd 承载），与生产判据同一口径
 def _pos(exposure, side="long", symbol="BTC-USDT-SWAP", strategy="grid"):
     return _Pos(symbol, side, exposure / 90000.0 / 3.0, 90000.0, 3.0, strategy)
 

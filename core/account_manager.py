@@ -273,7 +273,8 @@ class AccountManager:
 
             logger.debug(f"Pending orders: {len(self._pending_orders)} orders, margin={pending_margin:.2f}")
         except Exception as e:
-            logger.error(f"Failed to update pending orders: {e}")
+            # #157：str(asyncio.TimeoutError()) 是空串，只打 {e} 会让实盘每天 52 条 ERROR 无归因
+            logger.error(f"Failed to update pending orders: {type(e).__name__}: {e}")
 
     def register_symbol_strategy(self, symbol: str, strategy_name: str) -> None:
         """注册 symbol -> strategy 精确映射，优先于 tier 启发式推断。

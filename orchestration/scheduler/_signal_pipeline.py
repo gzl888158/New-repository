@@ -7,6 +7,7 @@ from loguru import logger
 
 from core.event_id import EventIDGenerator
 from utils.atomic_writer import atomic_write_json
+from kernel.manual_override_scope import is_protected_symbol
 from risk.contract_risk_analyzer import RiskLevel
 
 
@@ -254,6 +255,9 @@ class SignalPipelineMixin:
             """风险响应：缩仓30%"""
             symbol = alert.symbol
             if not symbol:
+                return
+            # #166：仓位数量取自 get_positions()＝交易所全量持仓，豁免合约整体不碰
+            if is_protected_symbol(symbol, "合约风险缩仓30%"):
                 return
 
             # P6: 冷却期检查，防止同一币种频繁缩仓

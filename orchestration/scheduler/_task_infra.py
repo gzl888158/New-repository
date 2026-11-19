@@ -5,6 +5,8 @@ from typing import Dict, Any
 from loguru import logger
 from datetime import datetime
 
+from kernel.manual_override_scope import is_protected_symbol
+
 
 class TaskInfraMixin:
     """Background task lifecycle, CPU pinning, loop interval management, and emergency ops."""
@@ -67,8 +69,24 @@ class TaskInfraMixin:
         except Exception as e:
             logger.warning(f"Failed to bind CPU cores: {e}")
 
+    @staticmethod
+    def _has_running_loop() -> bool:
+        """`_register_task` 需要运行中的循环；停栈/工作线程里没有，此时宁可不动手（#166）。"""
+        try:
+            asyncio.get_running_loop()
+            return True
+        except RuntimeError:
+            return False
+
     def _emergency_close_all(self, reason: str) -> None:
+        """一键全平（L5 熔断 / 合约风险回调）。
+
+        #166：数量取自 `get_positions()`＝交易所**全量**持仓，实盘 2026-11-10 13:46
+        网络断开 305s 就是这样真平了 19 张 SUI。所以逐仓先问归属，再问能不能派发，
+        并且把结果写成一条可对账的回执，而不是「dispatched: N positions」这种虚数。
+        """
         logger.critical(f"!!! EMERGENCY CLOSE ALL triggered: {reason} !!!")
+        dispatched = skipped_protected = skipped_no_loop = skipped_unavailable = 0
         try:
             positions = self.okx_client.get_positions() if hasattr(self.okx_client, 'get_positions') else []
             if not positions:
@@ -79,32 +97,49 @@ class TaskInfraMixin:
                     position = self.okx_client._parse_position(pos_data)
                     if not position or float(position.quantity) == 0:
                         continue
+                    if is_protected_symbol(position.symbol, "L5 紧急全平 close_all"):
+                        skipped_protected += 1
+                        continue
+                    if not hasattr(self.order_executor, 'handle_signal'):
+                        logger.critical(f"Emergency close NOT dispatched for {position.symbol}: no order executor")
+                        skipped_unavailable += 1
+                        continue
+                    if not self._has_running_loop():
+                        logger.critical(f"Emergency close NOT dispatched for {position.symbol}: "
+                                        f"no running event loop (fail-closed，不另起循环去市价平仓)")
+                        skipped_no_loop += 1
+                        continue
                     side = "sell" if position.side == "long" else "buy"
                     close_qty = self.okx_client.contracts_to_coins(position.symbol, abs(float(position.quantity)))
-                    if hasattr(self.order_executor, 'handle_signal'):
-                        close_signal = {
-                            "symbol": position.symbol,
-                            "strategy_name": "system",
-                            "signal_type": "emergency_close",
-                            "direction": side,
-                            "price": float(position.mark_price),
-                            "quantity": close_qty,
-                            "leverage": position.leverage,
-                            "confidence": 1.0,
-                            "reduce_only": True,
-                            "pos_side": position.side,
-                            "reason": f"emergency: {reason}",
-                            "timestamp": datetime.now().isoformat(),
-                            "priority": 999
-                        }
-                        self._register_task(
-                            f"emergency_close_{position.symbol}",
-                            self.order_executor.handle_signal(close_signal)
-                        )
+                    close_signal = {
+                        "symbol": position.symbol,
+                        "strategy_name": "system",
+                        "signal_type": "emergency_close",
+                        "direction": side,
+                        "price": float(position.mark_price),
+                        "quantity": close_qty,
+                        "leverage": position.leverage,
+                        "confidence": 1.0,
+                        "reduce_only": True,
+                        "pos_side": position.side,
+                        "reason": f"emergency: {reason}",
+                        "timestamp": datetime.now().isoformat(),
+                        "priority": 999
+                    }
+                    self._register_task(
+                        f"emergency_close_{position.symbol}",
+                        self.order_executor.handle_signal(close_signal)
+                    )
+                    dispatched += 1
                     logger.critical(f"Emergency close dispatched: {position.symbol} qty={close_qty:.4f}")
                 except Exception as e:
+                    skipped_unavailable += 1
                     logger.error(f"Error closing {pos_data.get('instId', 'unknown')} in emergency: {e}")
-            logger.critical(f"Emergency close_all dispatched: {len(positions)} positions")
+            logger.critical(
+                f"Emergency close_all receipt: dispatched={dispatched} skipped_protected={skipped_protected} "
+                f"skipped_no_loop={skipped_no_loop} skipped_unavailable={skipped_unavailable} "
+                f"of {len(positions)} exchange positions"
+            )
         except Exception as e:
             logger.error(f"Error in emergency close_all: {e}")
 

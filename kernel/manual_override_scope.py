@@ -70,10 +70,13 @@ def is_protected_symbol(symbol: str, context: str = "") -> bool:
     return True
 
 
-# 按交易所全量持仓做减仓/平仓的账户级下单方（历史上都不查归属：#96/#98/#115/#124）。
+# 按交易所全量持仓做减仓/平仓的账户级下单方（历史上都不查归属：#96/#98/#115/#124/#166）。
 # 策略自身的开平仓不在表内：它平的是本系统账本里的仓，同合约有手动仓时也必须能出场。
+# "system" 是 `_emergency_close_all` / 缩仓30% 两条链的署名（`_task_infra.py`、
+# `_signal_pipeline.py`），数量直接取交易所全量持仓 ⇒ 与 risk_l3 同类，必须进表。
 ACCOUNT_RISK_STRATEGIES = frozenset({
     "risk_l3", "global_risk", "profit_lock", "correlation_risk", "blacklist", "agi_profit_take",
+    "system",
 })
 
 

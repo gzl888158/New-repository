@@ -1751,7 +1751,12 @@ risk_monitor:
     emergency_stop_min_hits: 2
     emergency_stop_debounce_window_sec: 600
     # critical 减仓：只动名义最大的一笔，走 global_risk 的豁免表+五层校验+#124 归属复核
-    reduce_position_enabled: true
+    # 【默认不上膛，2026-11-19 频次取证】critical concentration/direction 各约每 5 分钟一次，
+    # 冷却 60s/维度 + 每小时上限 10 ⇒ 上膛等于每小时对最大一笔下最多 10 张 20% 市价减仓单，
+    # 一两小时削平仓位；而 61.6%/68.2% 只是略过 60% 阈值的常态值（本账户 2 笔持仓），不是急性事件。
+    # 与「长线持仓深化/防收割」冲突，故保持 false：链路已接好、开火关闭，回执
+    # skipped:reduce_disabled 并累计 would_fire 次数；要开火显式改 true（代码与测试已就绪）。
+    reduce_position_enabled: false
     reduce_position_ratio: 0.2
     # 冷却按维度分窗：避免一个维度的处置遮蔽另一个维度（实盘 19:00:22/19:00:40 取证）
     per_dimension_cooldown: true

@@ -8,9 +8,19 @@
 
 处置口径（第34轮，优先级＝实盘资金安全 > 系统稳定性 > 策略收益）：
 
-    EMERGENCY_STOP → risk_gate.enable_kill_switch()   只冻结新开仓（L0，平仓穿透）
-    REDUCE_POSITION → global_risk.reduce_position_for_mitigation()  只动名义最大的一笔
+    EMERGENCY_STOP → risk_gate.enable_kill_switch()   只冻结新开仓（L0，平仓穿透）——已上膛
+    REDUCE_POSITION → global_risk.reduce_position_for_mitigation()  只动名义最大的一笔——已接线，默认不上膛
     PAUSE_STRATEGY / PAUSE_ALL / DRAIN_POSITION → 仍走 session_manager（生产未注入，#164）
+
+REDUCE 刻意「接好线但不自动下单」，依据是今天的实盘频次取证（20:2x 重启后的
+`data/risk_events.jsonl` + `logs/trading_2026-11-19.log`）：critical 的 concentration/direction
+各约每 5 分钟来一次，冷却 60s/维度、每小时上限 10 ⇒ 若上膛，等于每小时对名义最大的一笔
+下最多 10 张 20% 市价减仓单，一两小时把仓位削平；而 concentration 61.6%/direction 68.2% 只是
+略过 60% 阈值一点点的**常态值**（本账户只有 2 笔持仓），不是急性事件。这与「长线持仓深化/
+防收割」直接冲突且会亏真钱，所以生产保持 `reduce_position_enabled: false`，回执
+`skipped:reduce_disabled` 并在 WARNING 里累计 would_fire 次数——先观测，要开火由运维显式改配置。
+EMERGENCY→KillSwitch 相反：今日 EMERGENCY 级事件 0 条（判据已在第32/33轮可证伪化），
+且它只冻开仓、永不下平仓单，所以默认上膛。
 
 刻意**不**接 TradingSessionManager.trigger_emergency：它会 asyncio.create_task 排空全部持仓，
 strategy_name="session_drain" 不在 ACCOUNT_RISK_STRATEGIES 内，会绕过 #124 的提交出口归属复核，
@@ -239,9 +249,12 @@ class RiskMitigationMixin:
         本模块不另起一套归属判据——#96/#98/#115/#124 的教训就是重复口径必然漏。
         """
         if not self._reduce_position_enabled:
+            # 未上膛也要能数：观察期靠这个计数判断「接了但不开火」是否真在漏风险
+            self._reduce_disabled_would_fire = getattr(self, "_reduce_disabled_would_fire", 0) + 1
             logger.warning(
                 f"Mitigation NOT executed: reduce_position for {event.event_type} "
-                "-> reduce_position_enabled=false，风险未处置"
+                f"-> reduce_position_enabled=false（#126-b 已接线未上膛），"
+                f"would_fire={self._reduce_disabled_would_fire} 次，风险未处置"
             )
             return "skipped:reduce_disabled"
         reduce_fn = getattr(self._global_risk, "reduce_position_for_mitigation", None)
@@ -293,12 +306,17 @@ class RiskMitigationMixin:
             return float(default)
 
     def _load_mitigation_policy(self, mitigation: Dict[str, Any]) -> List[str]:
-        """读取 #126-b 的处置策略开关，返回可读的指纹行（供启动日志留痕）。"""
+        """读取 #126-b 的处置策略开关，返回可读的指纹行（供启动日志留痕）。
+
+        两个默认值是刻意不对称的：emergency→KillSwitch 默认上膛（今日 EMERGENCY 0 条，
+        且只冻开仓、不碰仓位）；reduce_position 默认**不**上膛（本账户的 critical 是常态
+        告警，上膛等于每小时削平仓位）。缺配置一律按更保守的一侧走，绝不因笔误自动下单。
+        """
         self._emergency_stop_target = str(mitigation.get("emergency_stop_target", "kill_switch"))
         self._emergency_stop_min_hits = max(1, int(self._cfg_number(mitigation, "emergency_stop_min_hits", 2)))
         self._emergency_stop_window = max(
             1.0, self._cfg_number(mitigation, "emergency_stop_debounce_window_sec", 600))
-        self._reduce_position_enabled = bool(mitigation.get("reduce_position_enabled", True))
+        self._reduce_position_enabled = bool(mitigation.get("reduce_position_enabled", False))
         # 单次缓解只动一笔，比例夹在 [0.05, 0.5]：上限防一把砍掉半仓以上
         self._reduce_position_ratio = min(_MAX_REDUCE_RATIO, max(
             _MIN_REDUCE_RATIO, self._cfg_number(mitigation, "reduce_position_ratio", 0.2)))

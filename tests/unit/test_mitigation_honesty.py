@@ -32,7 +32,9 @@
   / `noop:already_frozen` / `deferred:debounce_*` / `skipped:no_pause_target`，
   **不再**是 `skipped:no_session_manager`，也**永远不**调 session_manager；
 - REDUCE_POSITION → `global_risk.reduce_position_for_mitigation()`：缺目标时回执
-  `skipped:no_reduce_target`（旧的 `no_op:not_wired` 已随接线消失）。
+  `skipped:no_reduce_target`（旧的 `no_op:not_wired` 已随接线消失）。**但生产默认不上膛**
+  （`reduce_position_enabled: false`，实盘频次取证见 test_mitigation_wiring_126b 模块文档），
+  未上膛时回执 `skipped:reduce_disabled`——两种都不得记 executed。
 
 本文件仍然有效的部分：PAUSE_STRATEGY / PAUSE_ALL / DRAIN_POSITION 这三类**依旧**空转
 （#164 未结案前不得注入 session_manager），以及「没做成就不许记 executed」的诚实性契约。
@@ -118,13 +120,24 @@ async def test_reduce_position_mitigation_admits_it_did_not_trade(monitor):
     """没有减仓目标时不许记 executed。
 
     #126-b 之前这里是 `no_op:not_wired`（根本没接线）；接线之后缺 global_risk
-    仍必须留痕，只是换了个更准确的说法。
+    仍必须留痕，只是换了个更准确的说法。生产默认 reduce_position_enabled=false，
+    所以这里显式上膛来走「缺目标」分支（未上膛的诚实性由下一个测试钉）。
     """
+    monitor._reduce_position_enabled = True
     monitor._position_manager = AsyncMock()
     event = _event(MitigationAction.REDUCE_POSITION)
     await monitor._execute_mitigation(event)
     assert event.mitigation_result == "skipped:no_reduce_target"
     assert event.mitigation_result != "executed"
+
+
+async def test_disarmed_reduce_position_is_also_honest(monitor):
+    """未上膛（生产默认）同样不许记 executed：回执要说「配置关着」而不是「已处置」。"""
+    monitor._position_manager = AsyncMock()
+    assert monitor._reduce_position_enabled is False, "缺配置必须默认不上膛"
+    event = _event(MitigationAction.REDUCE_POSITION)
+    await monitor._execute_mitigation(event)
+    assert event.mitigation_result == "skipped:reduce_disabled"
 
 
 @pytest.mark.parametrize("action", ALL_SESSION_BOUND)

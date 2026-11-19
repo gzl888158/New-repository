@@ -27,6 +27,13 @@
    委托 global_risk._reduce_position，保留 `_is_manual_override` 豁免、
    order_executor 五层校验与 #124 出口归属复核；每次只动名义最大的一笔，
    比例上限 0.5。
+   **但生产默认不上膛**（`reduce_position_enabled: false`）：今日实盘 critical 的
+   concentration/direction 各约每 5 分钟一次，冷却 60s/维度 + 每小时上限 10 ⇒ 上膛等于
+   每小时最多 10 张 20% 市价减仓单，一两小时把仓位削平，而 61.6%/68.2% 只是略过 60%
+   阈值的**常态值**而非急性事件；这与「长线持仓深化/防收割」直接冲突。因此接线保留、
+   开火关闭，回执 `skipped:reduce_disabled` 并在 WARNING 里累计 would_fire 次数，
+   观测到位后由运维显式改配置开火。emergency→KillSwitch 相反：今日 EMERGENCY 级 0 条，
+   且只冻开仓不下平仓单，所以默认上膛。
 3. 冷却按维度分窗：实盘 19:00:22 concentration 吃掉全局 60s 一窗，
    19:00:40 direction 被判 `skipped:cooldown`——一个维度的处置遮蔽另一个维度。
    全局每小时上限（防刷屏/防反复停栈）保留不动。
@@ -113,6 +120,9 @@ def _config(tmp_path, **mitigation) -> dict:
 def _monitor(tmp_path, *, risk_gate=None, global_risk=None, positions=None,
              session_manager=None, **mitigation):
     mitigation.setdefault("emergency_stop_min_hits", 1)
+    # 减仓链在生产默认**不**上膛（见 test_reduce_position_is_wired_but_disarmed_by_default）；
+    # 本文件的减仓用例要验证的是「上膛之后真的会走 global_risk」，所以显式打开。
+    mitigation.setdefault("reduce_position_enabled", True)
     mon = RealTimeRiskMonitor(_config(tmp_path, **mitigation))
     mon.inject_dependencies(
         risk_gate=risk_gate,
@@ -361,6 +371,71 @@ async def test_reduce_position_exception_reports_failed(tmp_path):
     await mon._execute_mitigation(event)
 
     assert event.mitigation_result.startswith("failed:")
+
+
+# ── 减仓链「已接线未上膛」：生产默认必须是 false（2026-11-19 频次取证）─────
+
+async def test_reduce_position_is_wired_but_disarmed_by_default(tmp_path):
+    """缺配置＝不上膛：链路接好但一张减仓单都不许下。
+
+    实盘证据（第34轮重启前）：critical concentration 20:31:52/20:37:06、direction 每
+    ~5 分钟一次，冷却 60s/维度 + 每小时上限 10 ⇒ 上膛等于每小时最多 10 张 20% 市价减仓单，
+    一两小时把 2 笔持仓的账户削平；而 61.6%/68.2% 只是略过 60% 的常态值。资金安全优先，
+    所以默认关，回执仍须诚实（skipped:reduce_disabled）。
+    """
+    gr = FakeGlobalRisk()
+    pm = FakePositionManager([_pos(notional_usd=900.0)])
+    mon = RealTimeRiskMonitor(_config(tmp_path))          # 完全不传 auto_mitigation
+    mon.inject_dependencies(global_risk=gr, position_manager=pm)
+
+    assert mon._reduce_position_enabled is False, "默认必须偏向保守：缺配置不得自动下单"
+
+    event = _event(MitigationAction.REDUCE_POSITION, RiskDimension.CONCENTRATION,
+                   level=RiskAlertLevel.CRITICAL)
+    await mon._execute_mitigation(event)
+
+    assert event.mitigation_result == "skipped:reduce_disabled"
+    assert gr.calls == [], "未上膛却下了减仓单＝把「接线」做成了「开火」"
+
+
+async def test_disarmed_reduce_counts_would_fire(tmp_path):
+    """未上膛也要能数：observability 计数进 WARNING，运维据此决定是否开火。"""
+    from loguru import logger
+
+    gr = FakeGlobalRisk()
+    mon = _monitor(tmp_path, global_risk=gr,
+                   positions=FakePositionManager([_pos(notional_usd=900.0)]),
+                   reduce_position_enabled=False)
+    captured = []
+    sink_id = logger.add(lambda msg: captured.append(str(msg)), level="WARNING")
+    try:
+        for _ in range(2):
+            await mon._execute_mitigation(_event(MitigationAction.REDUCE_POSITION,
+                                                 RiskDimension.CONCENTRATION,
+                                                 level=RiskAlertLevel.CRITICAL))
+    finally:
+        logger.remove(sink_id)
+
+    text = "".join(captured)
+    assert mon._reduce_disabled_would_fire == 2
+    assert "would_fire=2" in text
+    assert "Mitigation NOT executed" in text
+
+
+def test_production_config_arms_emergency_only():
+    """实盘配置指纹：emergency→KillSwitch 上膛，critical 减仓不上膛。
+
+    这条是「本轮不会动仓位」的唯一生产侧保证；要开火必须改这里，改完本测试转红提醒重审。
+    """
+    import yaml
+
+    path = os.path.join(REPO_ROOT, "config.yaml")
+    if not os.path.exists(path):
+        pytest.skip("config.yaml 不在仓库根（CI 环境）")
+    mitigation = yaml.safe_load(open(path, encoding="utf-8"))["risk_monitor"]["auto_mitigation"]
+    assert mitigation["reduce_position_enabled"] is False
+    assert mitigation["emergency_stop_target"] == "kill_switch"
+    assert int(mitigation["emergency_stop_min_hits"]) >= 2, "单次毛刺不得冻住整本账"
 
 
 # ── 冷却按维度分窗（承实盘 19:00:22 / 19:00:40 取证）──────────────────────

@@ -154,6 +154,37 @@ async def test_with_injected_session_manager_it_really_executes(tmp_path, action
     assert getattr(session_manager, _EXPECTED_CALL[action]).await_count == 1
 
 
+@pytest.mark.parametrize("action", ALL_SESSION_BOUND)
+async def test_real_execution_leaves_a_dispatch_log(tmp_path, action):
+    """真派发必须有派发痕迹：删掉装饰性日志不能把执行路径的可见性一起删没。"""
+    from loguru import logger
+
+    captured = []
+    sink_id = logger.add(lambda msg: captured.append(str(msg)), level="INFO")
+    monitor = RealTimeRiskMonitor({"system": {"data_dir": str(tmp_path / "d")}})
+    monitor.inject_dependencies(session_manager=AsyncMock())
+    try:
+        await monitor._execute_mitigation(_event(action))
+    finally:
+        logger.remove(sink_id)
+    text = "".join(captured)
+    assert "Mitigation dispatch:" in text
+    assert "Mitigation NOT" not in text
+
+
+async def test_no_op_path_emits_no_dispatch_log(monitor):
+    """反向钉：没下单就不许留派发日志，否则又回到装饰性日志冒充处置。"""
+    from loguru import logger
+
+    captured = []
+    sink_id = logger.add(lambda msg: captured.append(str(msg)), level="INFO")
+    try:
+        await monitor._execute_mitigation(_event(MitigationAction.REDUCE_POSITION))
+    finally:
+        logger.remove(sink_id)
+    assert "Mitigation dispatch:" not in "".join(captured)
+
+
 async def test_notify_stays_notify_only(monitor):
     event = _event(MitigationAction.NOTIFY)
     await monitor._execute_mitigation(event)

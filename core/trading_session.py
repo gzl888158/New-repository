@@ -30,6 +30,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
+from kernel.manual_override_scope import is_protected_symbol
 from utils.helpers import resolve_data_dir
 
 
@@ -229,7 +230,13 @@ class TradingSessionManager:
         # ── 紧急处理配置 ──
         self._emergency_drawdown_limit = session_cfg.get("emergency_drawdown_limit", 0.30)
         self._emergency_margin_limit = session_cfg.get("emergency_margin_limit", 0.85)
-        self._emergency_auto_drain = session_cfg.get("emergency_auto_drain", True)
+        # #164：默认**关**。旧默认 True 的含义是"谁构造并 start_session() 了这个类，回撤
+        # 30%/保证金率 85%/熔断任一命中就 asyncio.create_task 市价排空整簿（含手动仓）"——
+        # 把"排空全部持仓"做成一个默认开的副作用，正是 #96/#115/#166 反复付过学费的形状。
+        # 实盘本类从未被构造（`risk_monitor.inject_dependencies(session_manager=None)`，
+        # `_config_builder` 亦不注入），所以翻这个默认值今天不动任何资金动作，只让
+        # "以后有人接线"必须显式表态。
+        self._emergency_auto_drain = session_cfg.get("emergency_auto_drain", False)
 
         # ── 排空配置 ──
         self._drain_timeout = session_cfg.get("drain_timeout", 300)
@@ -791,12 +798,32 @@ class TradingSessionManager:
     # ═══════════════════════════════════════════════════════════════
 
     async def _drain_positions(self):
-        """排空所有持仓"""
+        """排空所有持仓（#164：问归属、走正规入口、给可对账回执）。
+
+        本类在实盘从未被构造（`risk_monitor.inject_dependencies(session_manager=None)`，
+        `_config_builder` 也不注入），所以以下改动今天不改变任何资金动作；它改的是
+        "一旦有人接线，这条链会做什么"。旧实现有三处形状与 #96/#115/#166 完全同族：
+
+        1. `await self._order_executor._execute_order(...)` ——直接调私有出口，绕开队列、
+           绕开 `handle_signal` 的 `_close_signal_guard` 去重、绕开 #124 的提交出口归属复核。
+           而本函数在 `drain_timeout=300s` 内每 `drain_check_interval=5s` 重跑一轮 ⇒ 同一簿
+           最多 60 次重复市价 reduce-only。改走 `handle_signal` 后去重闸在位，重复轮次会被
+           记成 `rejected` 而不是再次打到交易所。
+        2. 不问归属：数量取自 `position_manager.get_all_positions()`（含框架外/手动仓）。
+           逐仓先问 `is_protected_symbol`。
+        3. 过程噪音 `Draining N positions...` 冒充结果。改成一条可对账回执。
+
+        **刻意不做**：不动数量口径（`PositionSnapshot.quantity` 自陈"交易所同步＝张数、
+        本地下单登记＝币数"，属 #153/#136 同族歧义；reduce-only 的量最终由
+        `_cap_close_qty_to_exchange` 夹到交易所实际剩余，超量方向会被裁到全平或被交易所
+        拒单，而不是吃掉更多仓）。改量属于 #166-c 的授权范围，不在本轮。
+        """
         if not await self._transition(SessionEvent.DRAIN_REQUESTED):
             return
 
-        logger.info("Starting position drain...")
+        logger.warning("Starting position drain...")
         start_time = time.time()
+        dispatched = skipped_protected = rejected = failed = 0
 
         try:
             while time.time() - start_time < self._drain_timeout:
@@ -806,22 +833,47 @@ class TradingSessionManager:
                         logger.info("All positions drained")
                         break
 
-                    logger.info(f"Draining {len(positions)} positions...")
-                    # 通过订单执行器平仓
-                    if self._order_executor:
-                        for pos in positions:
-                            try:
-                                close_signal = {
-                                    "symbol": pos.symbol,
-                                    "direction": "sell" if pos.side.value == "long" else "buy",
-                                    "quantity": pos.quantity,
-                                    "strategy_name": "session_drain",
-                                    "signal_type": "emergency_close",
-                                    "reduce_only": True,
-                                }
-                                await self._order_executor._execute_order(close_signal)
-                            except Exception as e:
-                                logger.error(f"Failed to drain position {pos.symbol}: {e}")
+                    if not hasattr(self._order_executor, 'handle_signal'):
+                        logger.critical(
+                            f"Session drain NOT dispatched for {len(positions)} positions: "
+                            f"order executor 无 handle_signal（fail-closed，不再走私有 _execute_order 绕闸）"
+                        )
+                        failed += len(positions)
+                        break
+
+                    for pos in positions:
+                        symbol = getattr(pos, "symbol", "")
+                        try:
+                            quantity = float(getattr(pos, "quantity", 0) or 0)
+                            if quantity == 0:
+                                continue
+                            if is_protected_symbol(symbol, "会话排空 close_session/drain"):
+                                skipped_protected += 1
+                                continue
+                            raw_side = getattr(getattr(pos, "side", None), "value", None)
+                            pos_side = str(raw_side or getattr(pos, "side", "") or "").lower()
+                            close_signal = {
+                                "symbol": symbol,
+                                "direction": "sell" if pos_side == "long" else "buy",
+                                "quantity": quantity,
+                                "strategy_name": "session_drain",
+                                "signal_type": "emergency_close",
+                                "confidence": 1.0,
+                                "reduce_only": True,
+                                "pos_side": pos_side,
+                                "price": float(getattr(pos, "mark_price", 0) or 0),
+                                "reason": "session drain",
+                                "timestamp": datetime.now().isoformat(),
+                                "priority": 999,
+                            }
+                            if await self._order_executor.handle_signal(close_signal):
+                                dispatched += 1
+                                logger.warning(f"Session drain dispatched: {symbol} qty={quantity:.6f}")
+                            else:
+                                rejected += 1
+                        except Exception as e:
+                            failed += 1
+                            logger.error(f"Failed to drain position {symbol}: {type(e).__name__}: {e}")
 
                 await asyncio.sleep(self._drain_check_interval)
 
@@ -834,8 +886,14 @@ class TradingSessionManager:
             await self._transition(SessionEvent.DRAIN_COMPLETE)
 
         except Exception as e:
-            logger.error(f"Drain error: {e}")
+            logger.error(f"Drain error: {type(e).__name__}: {e}")
             await self._transition(SessionEvent.CRITICAL_ERROR)
+
+        finally:
+            logger.warning(
+                f"Session drain receipt: dispatched={dispatched} skipped_protected={skipped_protected} "
+                f"rejected={rejected} failed={failed} elapsed={time.time() - start_time:.0f}s"
+            )
 
     # ═══════════════════════════════════════════════════════════════
     # 自动调度

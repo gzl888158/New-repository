@@ -76,7 +76,13 @@ def is_protected_symbol(symbol: str, context: str = "") -> bool:
 # `_signal_pipeline.py`），数量直接取交易所全量持仓 ⇒ 与 risk_l3 同类，必须进表。
 ACCOUNT_RISK_STRATEGIES = frozenset({
     "risk_l3", "global_risk", "profit_lock", "correlation_risk", "blacklist", "agi_profit_take",
+    # #166：`_emergency_close_all` / `_on_risk_reduce_size` 署名的就是 "system"——唯一会
+    # "平掉交易所全量持仓"的两条链原先不在这张表里，`is_unowned_risk_order()` 对它们恒 False，
+    # 于是 #124 的提交出口复核对这条路径结构性失明。
     "system",
+    # #164：`TradingSessionManager._drain_positions` 的署名（`strategy_name="session_drain"`）。
+    # 本类实盘未构造，但它一旦接线就是"300s 内每 5s 把整簿再平一遍"，同属账户级处置。
+    "session_drain",
 })
 
 

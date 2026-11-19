@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-19T10:35:52",
+  "generated_at": "2026-11-19T12:33:50",
   "func_soft_limit": 150,
   "file_count": 439,
-  "total_loc": 227642,
+  "total_loc": 227652,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -278,7 +278,7 @@
     "live/shadow_deployment.py": 185,
     "main.py": 393,
     "monitoring/__init__.py": 36,
-    "monitoring/alert_manager.py": 490,
+    "monitoring/alert_manager.py": 500,
     "monitoring/alert_registry.py": 966,
     "monitoring/auto_recovery.py": 635,
     "monitoring/health_scorer.py": 423,

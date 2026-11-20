@@ -17,6 +17,10 @@ class SystemConfig(BaseModel):
     version: str
     timezone: str
     log_level: str
+    # #158: 此前未声明该字段，model_dump(exclude_none=True) 把 config.yaml 的 system.data_dir
+    # 静默丢弃，五个 resolve_data_dir 消费方全部落到 CWD 相对 'data' 兜底——每次 boot 报 #147，
+    # 且 YAML 里那行注释一直在说谎。声明后取值仍与兜底指向同一目录，实盘写路径零变化。
+    data_dir: Optional[str] = None
 
     @field_validator("log_level")
     @classmethod
@@ -604,6 +608,9 @@ class ExecutionConfig(BaseModel):
     # 故 config.yaml 的 execution.stale_price_max_drift 被 pydantic 静默丢弃，
     # OrderExecutor 只能回落到硬编码 0.005，导致配置改了不生效（drift=1.12%>0.50% 拒开）。
     stale_price_max_drift: float = Field(default=0.015, ge=0, le=1)
+    # #191: 止损成交后的残仓清尾会绕过策略层直接下reduce-only市价单，默认关；
+    # 必须在此声明，否则和上面同一族——ExecutionConfig 未开 extra="allow"，YAML 键会被丢弃、开关永远上不了膛。
+    residual_sweep_enabled: bool = False
 
 
 class NotificationsConfig(BaseModel):

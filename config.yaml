@@ -76,6 +76,7 @@ execution:
   thread_pool_size: 8
   idempotency_enabled: true
   idempotency_prefix: okxqt
+  residual_sweep_enabled: false  # #191: 止损成交后残仓 reduce-only 市价清尾（绕过策略层的真动单出口），上膛前须核对归属与豁免口径
   clordid_cache_size: 1000
   clordid_cache_ttl_sec: 3600
   retry_base_delay_sec: 1.0

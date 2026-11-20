@@ -10,6 +10,8 @@
   现货走 `_cap_close_qty_to_spot_balance`（现货是余额不是持仓，`/api/v5/account/positions` 里没有它）；
 - 成交后：`_notify_fill_callbacks` 检测止损类 reduce-only 成交 → 延迟复核残仓，
   仍有余量则 reduce-only 市价清尾（每 symbol 30s 冷却，最多一次）。
+  #191: 清尾默认关（`execution.residual_sweep_enabled`），下单走正门 `_submit_order`
+  并带 okxqt 归属前缀——旁路出口一旦丢了前缀，巡检与归属判定就认领不到自己的单。
 """
 import asyncio
 from datetime import datetime
@@ -18,6 +20,7 @@ from typing import Any, Dict
 from loguru import logger
 
 from kernel.contracts import is_spot_inst
+from kernel.order_ownership import build_own_clordid
 
 from ._close_qty_spot import SpotCloseQtyMixin
 
@@ -122,6 +125,11 @@ class CloseQtyGuardMixin(SpotCloseQtyMixin):
         return super()._notify_fill_callbacks(fill_payload)
 
     def _schedule_residual_sweep(self, payload: Dict[str, Any]) -> None:
+        # #191: 清尾是绕过策略层、直接对交易所下 reduce-only 市价单的出口，默认关。
+        # 放在建任务之前：未上膛时连持仓查询的 REST 开销都不该产生。
+        exec_cfg = self.config.get("execution") or {}
+        if not exec_cfg.get("residual_sweep_enabled", False):
+            return
         self._ensure_close_qty_guard_state()
         symbol = str(payload.get("symbol") or "")
         pos_side = str(payload.get("pos_side") or payload.get("direction") or "").lower()
@@ -170,13 +178,22 @@ class CloseQtyGuardMixin(SpotCloseQtyMixin):
         if residual_coins <= 0:
             return
         side = "sell" if pos_side == "long" else "buy"
+        # #191: 正门是 _submit_order（签名逐位对应）；此前调的 _place_order_checked 在生产里
+        # 根本不存在，AttributeError 被下面的 except 吞成 warning，清尾从未真发射。
+        if not getattr(self, "_idempotency_enabled", True):
+            # 关掉幂等键就等于关掉归属前缀，巡检与归属判定认领不到这张单——宁可不清尾。
+            logger.error(f"[#191] 残仓清尾已拒: 幂等键关闭会丢 okxqt 归属前缀 {symbol}")
+            return
+        clordid = build_own_clordid(self.config, symbol, tag="sweep", strategy="closeqty")
         try:
-            result = await self._place_order_checked(
+            result = await self._submit_order(
                 symbol, side, "market", residual_coins, 0, leverage,
-                pos_side, True, "",
+                pos_side, True, clordid,
             )
         except Exception as e:
-            logger.warning(f"[CLOSE-QTY] residual sweep order error {symbol}: {e}")
+            logger.warning(
+                f"[CLOSE-QTY] residual sweep order error {symbol}: {type(e).__name__}: {e}"
+            )
             return
         if (
             isinstance(result, dict)

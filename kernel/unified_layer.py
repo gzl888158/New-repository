@@ -10,6 +10,7 @@
 
 import asyncio
 import json
+import os
 import threading
 import traceback
 from typing import Dict, Any, Optional, List, Callable
@@ -75,6 +76,10 @@ class StructuredLogger(AbstractLogger):
     # 已注册的文件 sink 路径（类级别，防止多次实例化重复添加 sink 导致日志重复输出）
     _registered_sinks: set = set()
     _sinks_lock = threading.Lock()
+    # #196: sink 目录可被 OKQUANT_LOG_DIR 覆盖——单测会话必须指到隔离目录，否则测试日志追加进
+    # 实盘 app log（data/logs/system_*.log），运维取证就分不出哪一行是真引擎写的。
+    # 默认保持历史路径 data/logs：引擎侧行为零变化。
+    _default_log_dir = "data/logs"
 
     def __init__(self, service_name: str = "trading_system"):
         self._service_name = service_name
@@ -86,7 +91,10 @@ class StructuredLogger(AbstractLogger):
     @classmethod
     def _register_file_sink(cls):
         """注册文件 sink（幂等：同一路径只添加一次，避免日志重复输出）。"""
-        sink_path = "data/logs/system_{time:YYYY-MM-DD}.log"
+        sink_path = os.path.join(
+            os.environ.get("OKQUANT_LOG_DIR") or cls._default_log_dir,
+            "system_{time:YYYY-MM-DD}.log",
+        )
         with cls._sinks_lock:
             if sink_path in cls._registered_sinks:
                 return

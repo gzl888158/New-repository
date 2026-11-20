@@ -7,11 +7,13 @@ from execution.order_executor import OrderExecutor
 import execution.order_executor._close_qty_guard as guard
 
 
-def _make_executor(positions, rate=0.01):
+def _make_executor(positions, rate=0.01, sweep_enabled=True):
     ex = object.__new__(OrderExecutor)
+    ex.config = {"execution": {"residual_sweep_enabled": sweep_enabled}}
+    ex._idempotency_enabled = True
     ex._get_positions_checked = lambda: positions
     ex._contracts_to_coins_checked = lambda symbol, contracts: float(contracts) * rate
-    ex._place_order_checked = _Recorder()
+    ex._submit_order = _Recorder()
     return ex
 
 
@@ -75,15 +77,15 @@ def test_residual_sweep_ignores_opposite_side_in_hedge_mode():
         {"instId": "BTC-USDT-SWAP", "pos": "0", "posSide": "short"},
     ])
     asyncio.run(ex._sweep_residual_position("BTC-USDT-SWAP", "short"))
-    assert ex._place_order_checked.calls == []
+    assert ex._submit_order.calls == []
 
 
 def test_residual_sweep_places_reduce_only_market(monkeypatch):
     monkeypatch.setattr(guard, "SWEEP_SETTLE_SEC", 0.0)
     ex = _make_executor([{"instId": "ARB-USDT-SWAP", "pos": "-56.7", "posSide": "short", "lever": "3"}])
     asyncio.run(ex._sweep_residual_position("ARB-USDT-SWAP", "short"))
-    assert len(ex._place_order_checked.calls) == 1
-    args = ex._place_order_checked.calls[0]
+    assert len(ex._submit_order.calls) == 1
+    args = ex._submit_order.calls[0]
     # (symbol, side, order_type, quantity, price, leverage, pos_side, is_close_signal, clordid)
     assert args[0] == "ARB-USDT-SWAP"
     assert args[1] == "buy"
@@ -95,4 +97,4 @@ def test_residual_sweep_places_reduce_only_market(monkeypatch):
 def test_residual_sweep_skips_when_flat():
     ex = _make_executor([{"instId": "ARB-USDT-SWAP", "pos": "0", "posSide": "short"}])
     asyncio.run(ex._sweep_residual_position("ARB-USDT-SWAP", "short"))
-    assert ex._place_order_checked.calls == []
+    assert ex._submit_order.calls == []

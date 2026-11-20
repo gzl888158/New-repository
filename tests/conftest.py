@@ -16,6 +16,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
+# #196: state-guard 只快照 data/*.json，管不住 loguru 的文件 sink。StructuredLogger 一被构造就
+# 往 CWD 相对的 data/logs/system_*.log 追加，而实盘引擎写的是同一个文件——测试行和引擎行混在
+# 一起，运维取证窗口就失去分辨力（2026-11-20 第41轮"减仓链今天触发 24 次"的计数因此作废）。
+# 会话启动即把 sink 目录改指 tmp；实盘进程不读本变量，日志路径与历史完全一致。
+os.environ["OKQUANT_LOG_DIR"] = os.path.join(
+    tempfile.gettempdir(), f"okq_test_logs_{os.getpid()}"
+)
+
 # 存活通道：只允许实盘进程写。回写或删除它，watchdog 就会把"心跳时间戳倒退"读成"心跳过期"。
 # 2026-11-14 15:25 全量回归把会话开始时快照的 heartbeat.json 原样回写，last_update 倒退 366s，
 # watchdog_2026-11-14.log 随即 "Heartbeat expired ... age=366s > 60s" →

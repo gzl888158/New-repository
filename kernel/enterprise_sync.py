@@ -530,6 +530,10 @@ class RecoveryManager:
         "max_gap_large_sec": 120.0,       # 大间隙阈值（全量重同步）
         "max_consecutive_failures": 3,    # 连续恢复失败熔断
         "recovery_cooldown_sec": 30.0,    # 恢复冷却时间
+        # #204: 熔断半开窗口。仓内另外四路熔断（okx_client 延迟熔断、
+        # conditional_order_manager、notification_channels、notification_dispatcher）
+        # 全都有 cooldown，只有这一路是"打开＝永久"，且 `reset_circuit` 零调用者。
+        "circuit_open_sec": 900.0,        # 熔断打开后重新放行一次探测的时长
         "gap_check_interval_sec": 5.0,    # 间隙检查间隔
         "recovery_priority": [            # 恢复优先级
             "position", "order", "account", "state"
@@ -547,6 +551,7 @@ class RecoveryManager:
         self._recovery_failures: Dict[str, int] = {}
         self._last_recovery_time: Dict[str, float] = {}
         self._circuit_open: Set[str] = set()
+        self._circuit_opened_at: Dict[str, float] = {}   # #204: 打开时刻（半开判据用）
         self._recovery_callbacks: Dict[str, Callable] = {}
 
     def register_recovery_callback(self, channel: str, callback: Callable):
@@ -575,9 +580,15 @@ class RecoveryManager:
         return None
 
     def get_recovery_action(self, channel: str, gap: SyncGap) -> str:
-        """获取恢复动作"""
-        if channel in self._circuit_open:
-            return "skip_circuit_open"
+        """获取恢复动作
+
+        #204 取证：本方法在生产与测试里**零调用者**——docstring 宣称的"分级恢复"
+        （增量/单通道全量/全通道全量）从未接线，真正跑的只有 `attempt_recovery` 的单一回调。
+        判据仍按半开口径修正，免得日后接线时又拿回"打开＝永久"的旧语义。
+        """
+        with self._lock:
+            if self._circuit_blocks(channel, time.time()):
+                return "skip_circuit_open"
 
         if gap.gap_duration_seconds < self._max_gap_small_sec:
             return "incremental_sync"
@@ -586,13 +597,42 @@ class RecoveryManager:
         else:
             return "full_sync_all"
 
+    def _circuit_blocks(self, channel: str, now: float) -> bool:
+        """熔断是否仍拦住该通道；冷却到期则半开、放行一次探测（#204）。
+
+        半开不摘 `_circuit_open`，只刷新窗口起点：这样探测成功时 `_close_circuit`
+        还认得出"这是一次真正的闭合"并留痕，探测失败也不会重复报 ERROR（状态没跃迁）。
+        调用方须已持有 `self._lock`（`threading.Lock` 不可重入）。
+        """
+        if channel not in self._circuit_open:
+            return False
+        if now - self._circuit_opened_at.get(channel, 0.0) < self._circuit_open_sec:
+            return True
+        self._circuit_opened_at[channel] = now
+        logger.info(
+            f"Recovery circuit half-open for {channel}: cooldown "
+            f"{self._circuit_open_sec:.0f}s elapsed, one attempt allowed"
+        )
+        return False
+
+    def _close_circuit(self, channel: str, reason: str) -> None:
+        """合上熔断并清失败计数（调用方须已持锁；跃迁必留痕，#181 口径）。"""
+        was_open = channel in self._circuit_open
+        if not was_open and not self._recovery_failures.get(channel):
+            return
+        self._circuit_open.discard(channel)
+        self._circuit_opened_at.pop(channel, None)
+        self._recovery_failures[channel] = 0
+        if was_open:
+            logger.info(f"Recovery circuit closed for {channel}: {reason}")
+
     def attempt_recovery(self, channel: str) -> bool:
         """尝试恢复同步"""
         with self._lock:
-            if channel in self._circuit_open:
+            now = time.time()
+            if self._circuit_blocks(channel, now):
                 return False
 
-            now = time.time()
             last = self._last_recovery_time.get(channel, 0)
             if now - last < self._recovery_cooldown_sec:
                 return False
@@ -602,32 +642,43 @@ class RecoveryManager:
 
             # 执行恢复回调
             callback = self._recovery_callbacks.get(channel)
-            if callback:
-                try:
-                    callback()
-                    self._recovery_failures[channel] = 0
-                    # 标记相应间隙为已恢复
-                    for g in self._gaps:
-                        if hasattr(g, 'channel') and g.channel and g.channel.value == channel:
-                            g.recovered = True
-                    return True
-                except Exception:
-                    self._recovery_failures[channel] = self._recovery_failures.get(channel, 0) + 1
-                    if self._recovery_failures[channel] >= self._max_consecutive_failures:
-                        self._circuit_open.add(channel)
-                        logger.error(
-                            f"Recovery circuit open for {channel}: "
-                            f"{self._recovery_failures[channel]} consecutive failures"
-                        )
-                    return False
+            if not callback:
+                # 没有回调＝这条通道压根没有自愈能力（position_ws 即如此）。
+                # 不记失败，否则"未接线"会伪装成"恢复了三次都失败"进而熔掉一个不存在的熔断。
+                return False
 
-            return False
+            try:
+                callback()
+            except Exception as e:
+                # #204: 原先 `except Exception:` 把异常对象整个丢掉 ⇒ 三次失败连原因都不留。
+                failures = self._recovery_failures.get(channel, 0) + 1
+                self._recovery_failures[channel] = failures
+                logger.warning(
+                    f"Recovery failed for {channel} ({failures}/{self._max_consecutive_failures}): "
+                    f"{type(e).__name__}: {e}"
+                )
+                if failures >= self._max_consecutive_failures and channel not in self._circuit_open:
+                    self._circuit_open.add(channel)
+                    self._circuit_opened_at[channel] = time.time()
+                    logger.error(
+                        f"Recovery circuit open for {channel}: {failures} consecutive failures, "
+                        f"last error {type(e).__name__}: {e}; "
+                        f"half-open retry after {self._circuit_open_sec:.0f}s"
+                    )
+                return False
+
+            self._recovery_failures[channel] = 0
+            self._close_circuit(channel, "recovery succeeded")
+            # 标记相应间隙为已恢复
+            for g in self._gaps:
+                if hasattr(g, 'channel') and g.channel and g.channel.value == channel:
+                    g.recovered = True
+            return True
 
     def reset_circuit(self, channel: str):
         """重置熔断"""
         with self._lock:
-            self._circuit_open.discard(channel)
-            self._recovery_failures[channel] = 0
+            self._close_circuit(channel, "explicit reset")
 
     def get_active_gaps(self) -> List[Dict[str, Any]]:
         """获取活跃间隙"""
@@ -800,10 +851,30 @@ class EnterpriseSyncEngine:
             data_age_seconds=data_age_seconds, error=error
         )
 
+        if success:
+            # #204: 通道自己同步成功＝熔断的恢复条件已经满足，不必等半开冷却。
+            # 熔断原本只能靠重启复位（`reset_circuit` 此前零调用者）。
+            self.recovery_manager.reset_circuit(channel)
+
         # 更新实体时间戳
         if entities and success:
             for entity in entities:
                 self.stale_detector.touch(entity)
+
+    def get_channel_status(self, channel: str) -> Dict[str, Any]:
+        """通道健康快照（字符串通道名 → 状态字典，未知通道返回 `{}`）。
+
+        #213: 调用方曾直接对引擎要 `get_channel_health("position_ws")`——引擎没有这个方法
+        （它在 `SyncHealthMonitor` 上），而且那个同名方法只吃 `SyncChannel` 枚举、返回**枚举**
+        而非 `.is_healthy`/`.last_success_time` ⇒ 恒 `AttributeError` 被 `except` 吞成 DEBUG，
+        "WS 健康 ⇒ 差异只是轮询时序"的抑制链从未运行过一次。本入口把字符串→枚举的换算
+        收在引擎侧（与 `record_sync` 同口径），并把 monitor 的状态字典原样交出。
+        """
+        try:
+            channel_enum = SyncChannel(channel)
+        except ValueError:
+            return {}
+        return self.health_monitor.get_channel_status(channel_enum) or {}
 
     def update_entity_version(self, entity: str, source: str,
                               data_checksum: str = "", exchange_ts: float = 0.0):

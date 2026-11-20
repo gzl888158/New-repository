@@ -440,21 +440,32 @@ class OrderStateSynchronizer:
                     # 发送告警（但检查 WS 同步健康度，避免误报）
                     if self.alert_manager:
                         # 如果持仓有差异但 position_ws 通道最近成功同步，可能是 REST 轮询时序差异，降级为 DEBUG
+                        # #213: 抑制只针对纯持仓差异——挂单差异与持仓 WS 新鲜度无关，
+                        # 这条链修好之后若不加限定，"WS 健康 + 挂单丢了"会跟着一起被吞。
                         should_alert = True
-                        if result.position_mismatches and self._position_manager and self._sync_engine:
+                        if (result.position_mismatches and not result.order_mismatches
+                                and self._position_manager and self._sync_engine):
                             try:
-                                ws_health = self._sync_engine.get_channel_health("position_ws")
-                                if ws_health and ws_health.is_healthy:
+                                # #213: 原先调 `self._sync_engine.get_channel_health("position_ws")`
+                                # ——引擎上没这个方法，同名方法在 monitor 上且只吃枚举、返回枚举，
+                                # 而这里要的 `.is_healthy`/`.last_success_time` 任何一版都不提供
+                                # ⇒ 恒 AttributeError 被下面的 except 吞成 DEBUG，抑制链从未生效。
+                                from kernel.enterprise_sync import SyncHealth  # 延迟导入：与 :170 同口径
+
+                                ws_status = self._sync_engine.get_channel_status("position_ws")
+                                if ws_status.get("health") == SyncHealth.HEALTHY.value:
                                     # WS 通道健康，差异可能是时序问题，检查是否在宽限期内
-                                    time_since_sync = time.time() - (ws_health.last_success_time or 0)
+                                    time_since_sync = time.time() - (ws_status.get("last_success") or 0)
                                     if time_since_sync < self._sync_grace_period:
                                         should_alert = False
-                                        logger.debug(
+                                        logger.info(
                                             f"Reconciliation position mismatch suppressed: "
                                             f"position_ws healthy (last sync {time_since_sync:.1f}s ago)"
                                         )
                             except Exception as e:
-                                logger.debug(f"Failed to check position_ws health: {e}")
+                                logger.warning(
+                                    f"Failed to check position_ws health: {_exc(e)}"
+                                )
 
                         if should_alert:
                             await self.alert_manager.send_alert(

@@ -9,7 +9,8 @@
     "cancel_order",
     "close_position",
     "place_batch_orders",
-    "place_order"
+    "place_order",
+    "place_reduce_market"
   ],
   "sites": [
     {
@@ -43,34 +44,34 @@
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
     {
-      "id": "core/account_manager.py::AccountManager._reduce_exposure::place_order",
+      "id": "core/account_manager.py::AccountManager._reduce_exposure::place_reduce_market",
       "file": "core/account_manager.py",
-      "sink": "place_order",
-      "sink_kind": "direct",
+      "sink": "place_reduce_market",
+      "sink_kind": "composite",
       "resolve": "client-attr",
       "via": "reference",
       "count": 1,
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 355,
-      "verdict": "engine-issued",
-      "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
+      "line": 361,
+      "verdict": "own-scoped",
+      "note": "#202（第43轮）由 place_order 迁至正门：按「交易所张数」给量、正门换算币数并夹到持仓上限，超即拒发。归属＝#124 在提交出口重问 + is_unowned_risk_order 账户风控豁免；clOrdId=build_own_clordid(tag='lev')。"
     },
     {
-      "id": "core/account_manager.py::AccountManager._reduce_strategy_margin::place_order",
+      "id": "core/account_manager.py::AccountManager._reduce_strategy_margin::place_reduce_market",
       "file": "core/account_manager.py",
-      "sink": "place_order",
-      "sink_kind": "direct",
+      "sink": "place_reduce_market",
+      "sink_kind": "composite",
       "resolve": "client-attr",
       "via": "reference",
       "count": 1,
       "origin": "exchange-enumerated",
       "guard": "file",
       "scope": "production",
-      "line": 544,
-      "verdict": "engine-issued",
-      "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
+      "line": 563,
+      "verdict": "own-scoped",
+      "note": "#202（第43轮）迁至正门（张→币、超额拒发）。持仓来自交易所枚举 ⇒ 豁免门禁必查（is_unowned_risk_order）；clOrdId=build_own_clordid(tag='rebal')。"
     },
     {
       "id": "core/conditional_order_manager.py::ConditionalOrderManager._handle_51261_overflow::cancel_algo_order",
@@ -313,19 +314,19 @@
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
     {
-      "id": "core/position_manager.py::PositionManager.place_reduce_order::place_order",
+      "id": "core/position_manager.py::PositionManager.place_reduce_order::place_reduce_market",
       "file": "core/position_manager.py",
-      "sink": "place_order",
-      "sink_kind": "direct",
+      "sink": "place_reduce_market",
+      "sink_kind": "composite",
       "resolve": "client-attr",
       "via": "reference",
       "count": 1,
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1086,
-      "verdict": "engine-issued",
-      "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
+      "line": 1088,
+      "verdict": "own-scoped",
+      "note": "#202（第43轮）回撤逐档减仓迁至正门：旧写法把 PositionSnapshot.quantity（张）当币数直喂 place_order，8 张仓的 50% 减仓会下成 40 张。归属＝同文件 is_protected_symbol 豁免过滤（#96/#166 族）；clOrdId=build_own_clordid(tag='dd')；回执 _failed/None 即判未减，不再伪造 RiskEvent。"
     },
     {
       "id": "dashboard/intervention_routes.py::<module>.intervention_cancel_all_orders::cancel_all_orders",
@@ -743,54 +744,54 @@
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 402,
+      "line": 404,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
     {
-      "id": "risk/correlation_risk.py::CorrelationRiskControl._reduce_high_corr_positions::place_order",
+      "id": "risk/correlation_risk.py::CorrelationRiskControl._reduce_high_corr_positions::place_reduce_market",
       "file": "risk/correlation_risk.py",
-      "sink": "place_order",
-      "sink_kind": "direct",
+      "sink": "place_reduce_market",
+      "sink_kind": "composite",
       "resolve": "client-attr",
       "via": "reference",
       "count": 1,
       "origin": "local-registry",
       "guard": "fn",
       "scope": "production",
-      "line": 418,
-      "verdict": "engine-issued",
-      "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
+      "line": 424,
+      "verdict": "own-scoped",
+      "note": "#202（第43轮）迁至正门：executor 信号 quantity 改投币数，直发回退走正门。函数内 is_protected_symbol/is_unowned_risk_order 门禁（#71/#96）；clOrdId=build_own_clordid(tag='corr')；拒单按 failed 计数，不再当成功 break（原缺陷：一次拒单即记 reduced）。"
     },
     {
-      "id": "risk/global_risk.py::GlobalRiskControl._close_position::place_order",
+      "id": "risk/global_risk.py::GlobalRiskControl._close_position::place_reduce_market",
       "file": "risk/global_risk.py",
-      "sink": "place_order",
-      "sink_kind": "direct",
+      "sink": "place_reduce_market",
+      "sink_kind": "composite",
       "resolve": "client-attr",
       "via": "reference",
       "count": 1,
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 944,
-      "verdict": "engine-issued",
-      "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
+      "line": 951,
+      "verdict": "own-scoped",
+      "note": "#202（第43轮）迁至正门（张→币），executor 信号同样改投币数。归属＝#96/#124；clOrdId=build_own_clordid(tag='close')；保留 50011/50013/50014 密钥轮换重试语义。"
     },
     {
-      "id": "risk/global_risk.py::GlobalRiskControl._reduce_position::place_order",
+      "id": "risk/global_risk.py::GlobalRiskControl._reduce_position::place_reduce_market",
       "file": "risk/global_risk.py",
-      "sink": "place_order",
-      "sink_kind": "direct",
+      "sink": "place_reduce_market",
+      "sink_kind": "composite",
       "resolve": "client-attr",
       "via": "reference",
       "count": 1,
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1003,
-      "verdict": "engine-issued",
-      "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
+      "line": 1018,
+      "verdict": "own-scoped",
+      "note": "#202（第43轮）迁至正门（张→币）。归属＝#96/#124；clOrdId=build_own_clordid(tag='reduce')；直发回退按回执判成败（#180/#183 词汇：拒单＝未处置，不许记 executed）。"
     },
     {
       "id": "risk/notebook_fallback.py::NotebookFallbackControl._close_aggressive_positions::place_batch_orders",
@@ -908,39 +909,39 @@
       "origin": "exchange-enumerated",
       "guard": "file",
       "scope": "production",
-      "line": 547,
+      "line": 563,
       "verdict": "own-scoped",
       "note": "#93：自愈清挂单改走 own_orders，用户手动开仓单不再被静默撤；reduceOnly 仍保留。"
     },
     {
-      "id": "services/trading_recovery.py::TradingRecoveryService._action_close_all_positions::place_order",
+      "id": "services/trading_recovery.py::TradingRecoveryService._action_close_all_positions::place_reduce_market",
       "file": "services/trading_recovery.py",
-      "sink": "place_order",
-      "sink_kind": "direct",
+      "sink": "place_reduce_market",
+      "sink_kind": "composite",
       "resolve": "client-attr",
       "via": "reference",
       "count": 1,
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 590,
+      "line": 608,
       "verdict": "own-scoped",
-      "note": "#190（第41轮）：同 _action_reduce_positions——原 note 的前缀依据不存在，全平按交易所全量持仓取数。现已补豁免门禁 + 自有 clOrdId 前缀。"
+      "note": "#190（第41轮）补豁免门禁 + 自有前缀，#202（第43轮）再迁正门：按交易所全量持仓取数 ⇒ 量纲必须是张。clOrdId=build_own_clordid(tag='close')；豁免/失败分开计数。"
     },
     {
-      "id": "services/trading_recovery.py::TradingRecoveryService._action_reduce_positions::place_order",
+      "id": "services/trading_recovery.py::TradingRecoveryService._action_reduce_positions::place_reduce_market",
       "file": "services/trading_recovery.py",
-      "sink": "place_order",
-      "sink_kind": "direct",
+      "sink": "place_reduce_market",
+      "sink_kind": "composite",
       "resolve": "client-attr",
       "via": "reference",
       "count": 1,
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 408,
+      "line": 411,
       "verdict": "own-scoped",
-      "note": "#190（第41轮）：原 note 声称「okxqt 前缀是后续撤单判定的依据」，实盘核验为假——该调用从未传 clOrdId，且不查豁免、按交易所全量持仓取数（50% 市价减仓）。现已补 is_unowned_risk_order 门禁 + build_own_clordid 自有前缀。"
+      "note": "#190（第41轮）原 note 的前缀依据不存在（从未传 clOrdId），现已补 is_unowned_risk_order + build_own_clordid；#202（第43轮）迁正门：50% 减仓旧写法把张当币 ⇒ 10×（ETH）放大，reduceOnly 被交易所截断成整仓平掉。reduced/exempt/failed 三计数分开记账。"
     }
   ]
 }

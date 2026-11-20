@@ -1770,6 +1770,59 @@ class OKXClient:
             logger.debug(f"round_quantity_to_lot failed for {symbol}: {e}")
             return quantity
 
+    def place_reduce_market(self, symbol: str, side: str, position_contracts: float,
+                           target_contracts: Optional[float] = None, leverage: int = 1,
+                           clOrdId: str = "", reason: str = "") -> Optional[Dict[str, Any]]:
+        """按「交易所持仓张数」下市价减仓单的唯一正门（#202）。
+
+        持仓数量在交易所口径是**合约张数**（`_parse_position().quantity`、WS `pos`、
+        `PositionSnapshot.quantity`），而 `place_order(quantity=)` 对 SWAP 期望**币数**
+        （:2117 会再 `coin_to_contracts` 除以 ctVal）。直接把张数递进去，下单量被放大
+        1/ctVal 倍（ETH-USDT-SWAP 10×、BTC 100×）：带 reduce_only 的单会被交易所截断成
+        **整仓平掉**，不带 reduce_only 的单会朝反方向**开出等量新仓**。本方法把
+        「目标张数 → lotSz 向上取整 → 夹到持仓上限 → 换算币数 → reduce_only」收在一处，
+        调用方只需按张数说话，没有把量纲写错的机会。
+
+        `target_contracts=None` 即整仓平掉。取整向上（可到「持仓量再进 1 lot」）是刻意保留的：
+        向下取整会留下不足 1 lot 的残仓，而残仓正是 #191 那类死循环的来源。超过这个上限即判为
+        量纲/判据再次错位 ⇒ 拒单并留痕（宁可少处置，也不许把用户的仓反向开出去）。
+        """
+        pos_c = abs(float(position_contracts or 0))
+        if pos_c <= 0:
+            logger.warning(f"[#202] {symbol} 减仓放弃: 持仓张数为 0（reason={reason or 'n/a'}）")
+            return {"_failed": True, "sCode": "no_position", "sMsg": "position contracts = 0"}
+        want = pos_c if target_contracts is None else abs(float(target_contracts))
+        if want <= 0:
+            logger.warning(f"[#202] {symbol} 减仓放弃: 目标张数为 0（reason={reason or 'n/a'}）")
+            return {"_failed": True, "sCode": "zero_target", "sMsg": "target contracts = 0"}
+
+        info = self.get_instrument_info(symbol) or {}
+        try:
+            lot_sz = float(info.get("lotSz") or "0")
+        except (TypeError, ValueError):
+            lot_sz = 0.0
+        max_sz = contract_math.round_to_lot(pos_c, lot_sz, round_up=True, min_one_lot=True)
+        sz_c = contract_math.round_to_lot(want, lot_sz, round_up=True, min_one_lot=True)
+        if sz_c > max_sz + 1e-12:
+            logger.critical(
+                f"[#202] {symbol} 拒发超额减仓: 请求 {sz_c} 张 > 持仓上限 {max_sz} 张"
+                f"（持仓 {pos_c} 张，目标 {want} 张，lot {lot_sz}，reason={reason or 'n/a'}）"
+                f"——量纲疑似又写成张数喂币数入口，宁可不动单"
+            )
+            return {"_failed": True, "sCode": "oversize_reduce",
+                    "sMsg": f"requested {sz_c} contracts > position cap {max_sz}"}
+
+        coins = contract_math.contracts_to_coins(
+            sz_c, contract_math.parse_face_value(info))
+        logger.info(
+            f"[#202] {symbol} 减仓 {side}: 持仓 {pos_c} 张 → 目标 {want} 张 → 下单 {sz_c} 张"
+            f"（={coins} 币，lot={lot_sz}，reason={reason or 'n/a'}）"
+        )
+        return self.place_order(
+            symbol=symbol, side=side, order_type="market", quantity=coins,
+            leverage=leverage, reduce_only=True, clOrdId=clOrdId
+        )
+
     def round_price_to_tick(self, symbol: str, price: float) -> float:
         """按合约 tick size 取整价格
         

@@ -370,10 +370,12 @@ class BlackSwanProtection:
                     side, close_pos_side = _close_side_and_pos_side(pos_side, pos_qty)
 
                     # 构建订单体（与 place_order 内部逻辑一致）
+                    # #202-b: pos_data["pos"] 已是交易所「张数」，这里不能再走 coin_to_contracts
+                    # （那是给币数入口用的）。旧写法对 ETH(ctVal=0.1) 会把 8 张放大成 80 张、
+                    # 对 BTC(0.01) 放大 100×，reduceOnly 下单被交易所拒或截断，紧急全平反而发不出去。
                     is_spot = "-SWAP" not in symbol
                     qty = abs(pos_qty)
                     if not is_spot:
-                        qty = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, qty)
                         qty = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, qty, round_up=True)
                     if qty <= 0:
                         continue

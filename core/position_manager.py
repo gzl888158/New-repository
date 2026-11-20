@@ -47,6 +47,7 @@ from loguru import logger
 from core.account_equity import parse_equity_breakdown
 from core.position_caliber import comparable_margin_ratio, position_notional
 from kernel.manual_override_scope import is_protected_symbol
+from kernel.order_ownership import build_own_clordid
 from utils.helpers import resolve_data_dir
 
 
@@ -1080,36 +1081,48 @@ class PositionManager:
 
         # 并行执行所有减仓订单
         async def place_reduce_order(pos, close_side, reduce_qty):
+            """走 `place_reduce_market` 正门：张数口径 + 超额拒发 + 回执判成败（#202）。"""
             try:
-                await asyncio.wait_for(
+                result = await asyncio.wait_for(
                     asyncio.to_thread(
-                        self._okx_client.place_order,
-                        symbol=pos.symbol,
-                        side=close_side,
-                        order_type="market",
-                        quantity=reduce_qty,
+                        self._okx_client.place_reduce_market,
+                        pos.symbol,
+                        close_side,
+                        position_contracts=abs(float(pos.quantity)),
+                        target_contracts=reduce_qty,
                         leverage=pos.leverage,
-                        reduce_only=True
+                        clOrdId=build_own_clordid(
+                            self.config, pos.symbol, tag="dd", strategy=pos.strategy_name),
+                        reason="回撤逐档减仓",
                     ),
                     timeout=self._exchange_api_timeout
                 )
-                logger.warning(
-                    f"Drawdown reduce: closed {pos.symbol} {close_side} "
-                    f"qty={reduce_qty:.4f} (loss={pos.unrealized_pnl:.4f})"
-                )
-                event = RiskEvent(
-                    event_type="drawdown_reduce",
-                    severity=RiskLevel.HIGH,
-                    symbol=pos.symbol,
-                    strategy_name=pos.strategy_name,
-                    message=f"Drawdown reduce: closed {pos.symbol} {close_side} qty={reduce_qty:.4f}",
-                    action_taken="close_position",
-                )
-                self._notify_risk_event(event)
-                return True
             except Exception as e:
                 logger.error(f"Drawdown reduce order failed for {pos.symbol}: {e}")
                 return False
+            if not result or result.get("_failed"):
+                # 交易所没接单就不算减仓：旧代码不看回执，拒单也记 closed 并发 RiskEvent
+                logger.error(
+                    f"Drawdown reduce not executed for {pos.symbol}: "
+                    f"sCode={(result or {}).get('sCode') or 'None'} "
+                    f"sMsg={(result or {}).get('sMsg') or ''}"
+                )
+                return False
+            logger.warning(
+                f"Drawdown reduce: closed {pos.symbol} {close_side} "
+                f"qty={reduce_qty:.4f} (loss={pos.unrealized_pnl:.4f}) "
+                f"ordId={((result.get('data') or [{}])[0] or {}).get('ordId', '')}"
+            )
+            event = RiskEvent(
+                event_type="drawdown_reduce",
+                severity=RiskLevel.HIGH,
+                symbol=pos.symbol,
+                strategy_name=pos.strategy_name,
+                message=f"Drawdown reduce: closed {pos.symbol} {close_side} qty={reduce_qty:.4f}",
+                action_taken="reduce_position",
+            )
+            self._notify_risk_event(event)
+            return True
 
         results = await asyncio.gather(
             *(place_reduce_order(pos, side, qty) for pos, side, qty in orders_to_place),

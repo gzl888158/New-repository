@@ -75,9 +75,11 @@ def test_orphan_sl_skips_protected_but_still_closes_others():
 
 def _account_manager(positions):
     am = object.__new__(AccountManager)
+    am.config = {"execution": {"idempotency_prefix": "okxqt"}}
     am.okx_client = MagicMock()
     am.okx_client.get_positions_async = AsyncMock(return_value=positions)
-    am.okx_client.place_order = Mock(return_value={"sCode": "0"})
+    # #202: 减仓走 `place_reduce_market` 正门（按张数说话），不再直喂 place_order
+    am.okx_client.place_reduce_market = Mock(return_value={"sCode": "0", "data": [{"ordId": "1"}]})
     am._max_total_leverage = 5.0
     am._current_total_leverage = 8.0
     am._exchange_api_timeout = 5.0
@@ -93,7 +95,7 @@ def test_leverage_reduce_skips_protected_position():
 
     asyncio.run(am._reduce_exposure())
 
-    symbols = [c.kwargs.get("symbol") for c in am.okx_client.place_order.call_args_list]
+    symbols = [c.args[0] for c in am.okx_client.place_reduce_market.call_args_list]
     assert SYMBOL not in symbols
     assert symbols == [OTHER]
 
@@ -102,6 +104,7 @@ def test_leverage_reduce_skips_protected_position():
 
 def _position_manager(positions):
     pm = object.__new__(PositionManager)
+    pm.config = {"execution": {"idempotency_prefix": "okxqt"}}
     pm._positions = positions
     pm._emergency_reduce = False
     pm._emergency_reason = ""
@@ -109,7 +112,8 @@ def _position_manager(positions):
     pm._drawdown_residual_floor_usd = 1.0
     pm._exchange_api_timeout = 5.0
     pm._okx_client = MagicMock()
-    pm._okx_client.place_order = Mock(return_value={"sCode": "0"})
+    # #202: 逐档减仓改走张数正门，回执非成功即不算已减
+    pm._okx_client.place_reduce_market = Mock(return_value={"sCode": "0", "data": [{"ordId": "1"}]})
     pm._notify_risk_event = Mock()
     pm._save_state = Mock()
     pm._account_risk = MagicMock()
@@ -128,7 +132,7 @@ def test_drawdown_reduce_skips_protected_position():
 
     asyncio.run(pm._trigger_drawdown_reduce(0.12))
 
-    symbols = [c.kwargs.get("symbol") for c in pm._okx_client.place_order.call_args_list]
+    symbols = [c.args[0] for c in pm._okx_client.place_reduce_market.call_args_list]
     assert SYMBOL not in symbols
     assert OTHER in symbols
 
@@ -160,12 +164,15 @@ def test_algo_sync_does_not_adopt_foreign_manual_position_algo():
 
 def test_correlation_reduce_skips_protected_position():
     crc = object.__new__(CorrelationRiskControl)
+    crc.config = {"execution": {"idempotency_prefix": "okxqt"}}
     crc._threshold = 0.7
     crc._reduce_ratio = 0.3
     crc._min_margin = 0.0
     crc.order_executor = None
     crc.okx_client = MagicMock()
-    crc.okx_client.place_order = Mock(return_value={"sCode": "0"})
+    # #202: 张数→币数换算与减仓正门都是生产客户端方法，测试须给出真实数值
+    crc.okx_client.contracts_to_coins = Mock(side_effect=lambda s, q: q * 0.1)
+    crc.okx_client.place_reduce_market = Mock(return_value={"sCode": "0", "data": [{"ordId": "1"}]})
 
     manual, mine = _pos(SYMBOL, 0.0101, 0.0099), _pos(OTHER, 2600.0, 2500.0)
     set_protected_symbols({SYMBOL})
@@ -173,7 +180,7 @@ def test_correlation_reduce_skips_protected_position():
     asyncio.run(crc._reduce_high_corr_positions(
         [manual, mine], {tuple(sorted([SYMBOL, OTHER])): 0.95}, total_equity=110.0))
 
-    symbols = [c.kwargs.get("symbol") for c in crc.okx_client.place_order.call_args_list]
+    symbols = [c.args[0] for c in crc.okx_client.place_reduce_market.call_args_list]
     assert SYMBOL not in symbols
     assert symbols == [OTHER]
 
@@ -241,6 +248,8 @@ def test_black_swan_close_all_excludes_protected_position():
 
     bodies = bsp.okx_client.place_batch_orders.call_args.args[0]
     assert [b["instId"] for b in bodies] == [OTHER]
+    # #202-b: pos_data["pos"] 已是张数，再走 coin_to_contracts 就是把量放大 1/ctVal
+    bsp.okx_client.coin_to_contracts.assert_not_called()
 
 
 # ── 9. 黑名单强制平仓（持仓风控循环 5s）：拉黑币种不得吞掉手动仓 ──

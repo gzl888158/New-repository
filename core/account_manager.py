@@ -6,6 +6,7 @@ from loguru import logger
 
 from utils.helpers import safe_float
 from kernel.manual_override_scope import is_protected_symbol
+from kernel.order_ownership import build_own_clordid
 
 
 class AccountManager:
@@ -347,21 +348,36 @@ class AccountManager:
                 continue  # 手动开单仓不碰；杠杆只能靠本系统自己的仓压下来
 
             side = "sell" if position.side == "long" else "buy"
-            reduce_quantity = abs(float(position.quantity)) * 0.3
+            pos_contracts = abs(float(position.quantity))
+            reduce_quantity = pos_contracts * 0.3
 
             try:
-                await asyncio.wait_for(
+                result = await asyncio.wait_for(
                     asyncio.to_thread(
-                        self.okx_client.place_order,
-                        symbol=position.symbol,
-                        side=side,
-                        order_type="market",
-                        quantity=reduce_quantity,
-                        leverage=position.leverage
+                        # #202: 原实现把交易所**张数**直接喂给 `place_order(quantity=)`
+                        # （该入口对 SWAP 期望**币数**），下单量放大 1/ctVal；且不传
+                        # reduce_only ⇒ 双向持仓模式会朝反方向**开新仓**、净模式会把仓位
+                        # 翻向。改走减仓量纲正门，并补上可归因 clOrdId（#190 同族）。
+                        self.okx_client.place_reduce_market,
+                        position.symbol,
+                        side,
+                        position_contracts=pos_contracts,
+                        target_contracts=reduce_quantity,
+                        leverage=position.leverage,
+                        clOrdId=build_own_clordid(self.config, position.symbol,
+                                                  tag="lev", strategy="account_risk"),
+                        reason="账户总杠杆超限减仓",
                     ),
                     timeout=self._exchange_api_timeout
                 )
-                logger.info(f"Reduced exposure: {position.symbol}, reduced {reduce_quantity:.4f}")
+                if result and not result.get("_failed"):
+                    logger.info(f"Reduced exposure: {position.symbol}, reduced {reduce_quantity:.4f} 张")
+                else:
+                    logger.error(
+                        f"[#202] 杠杆减仓未成交 {position.symbol}: "
+                        f"sCode={(result or {}).get('sCode') or 'None'} "
+                        f"sMsg={(result or {}).get('sMsg') or ''}"
+                    )
             except Exception as e:
                 logger.error(f"Failed to reduce exposure: {e}")
 
@@ -534,24 +550,37 @@ class AccountManager:
                 break
 
             reduce_ratio = min(1.0, (amount - reduced_amount) / position.margin)
-            reduce_quantity = abs(float(position.quantity)) * reduce_ratio
+            pos_contracts = abs(float(position.quantity))
+            reduce_quantity = pos_contracts * reduce_ratio
 
             side = "sell" if position.side == "long" else "buy"
 
             try:
-                await asyncio.wait_for(
+                result = await asyncio.wait_for(
                     asyncio.to_thread(
-                        self.okx_client.place_order,
-                        symbol=position.symbol,
-                        side=side,
-                        order_type="market",
-                        quantity=reduce_quantity,
-                        leverage=position.leverage
+                        # #202: 同 `_reduce_exposure` 的张数/币数错配；本方法当前无生产
+                        # 调用方（`rebalance()` 未接线），但留着一个消雷一处就少一颗雷。
+                        self.okx_client.place_reduce_market,
+                        position.symbol,
+                        side,
+                        position_contracts=pos_contracts,
+                        target_contracts=reduce_quantity,
+                        leverage=position.leverage,
+                        clOrdId=build_own_clordid(self.config, position.symbol,
+                                                  tag="rebal", strategy="account_risk"),
+                        reason="策略保证金再平衡减仓",
                     ),
                     timeout=self._exchange_api_timeout
                 )
-                reduced_amount += position.margin * reduce_ratio
-                logger.info(f"Rebalance: reduced {strategy_name} {position.symbol} by {reduce_quantity:.4f}")
+                if result and not result.get("_failed"):
+                    reduced_amount += position.margin * reduce_ratio
+                    logger.info(f"Rebalance: reduced {strategy_name} {position.symbol} by {reduce_quantity:.4f} 张")
+                else:
+                    logger.error(
+                        f"[#202] 再平衡减仓未成交 {position.symbol}: "
+                        f"sCode={(result or {}).get('sCode') or 'None'} "
+                        f"sMsg={(result or {}).get('sMsg') or ''}"
+                    )
             except asyncio.TimeoutError:
                 logger.error(f"Timeout reducing {strategy_name} margin on {position.symbol} after {self._exchange_api_timeout}s")
             except Exception as e:

@@ -12,10 +12,12 @@
 全部使用假 `okx_client`：不触网、不写 `data/`。
 """
 import asyncio
+import functools
 import re
 
 import pytest
 
+from core.okx_client import OKXClient
 from kernel.manual_override_scope import (
     ACCOUNT_RISK_STRATEGIES,
     is_protected_symbol,
@@ -40,6 +42,20 @@ class _Pos:
 
 
 class FakeClient:
+    """假客户端：只提供持仓、合约规格与下单记录。
+
+    #202: `place_reduce_market` 直接借用生产实现——减仓量纲（张→币、超额拒发）正是这一轮
+    要证的口径，用桩替它等于把被测对象桩掉。延迟到属性查找时才绑定：改前的生产没有这个方法，
+    类体绑定会让整份文件在收集期崩掉，数值反证就被 import 错误吞掉了。
+    """
+
+    def __getattr__(self, name):
+        if name != "place_reduce_market":
+            raise AttributeError(name)
+        door = getattr(OKXClient, "place_reduce_market", None)
+        assert door is not None, "#202 正门缺失：生产仍把张数直喂 place_order"
+        return functools.partial(door, self)
+
     def __init__(self, positions):
         self._positions = positions
         self.placed = []
@@ -52,6 +68,9 @@ class FakeClient:
             if p.symbol == raw["instId"]:
                 return p
         return None
+
+    def get_instrument_info(self, symbol):
+        return {"ctVal": "0.1", "lotSz": "0.1", "minSz": "0.1"}
 
     def place_order(self, **kwargs):
         self.placed.append(kwargs)
@@ -264,6 +283,9 @@ def test_reduce_order_shape_is_reduce_only_market_sell_for_long():
     assert call["reduce_only"] is True
     assert call["order_type"] == "market"
     assert call["side"] == "sell"
+    # #202: 0.4 张 × 50% = 0.2 张，ctVal=0.1 ⇒ 下单量必须是 0.02 币。
+    # 修复前这里直接递 0.2（张数当币数），place_order 再除一次 ctVal 就变成 2 张 = 5 倍仓。
+    assert call["quantity"] == pytest.approx(0.02), call
 
 
 def test_ownership_predicate_reachable():

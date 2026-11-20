@@ -387,7 +387,8 @@ class TradingRecoveryService:
                 return
 
             reduced_count = 0
-            skipped_count = 0
+            exempt_count = 0
+            failed_count = 0
             for pos_data in positions:
                 position = self._okx_client._parse_position(pos_data)
                 if not position or abs(position.quantity) == 0:
@@ -395,7 +396,7 @@ class TradingRecoveryService:
 
                 # #190: 这里按交易所全量持仓取数，绕开执行器 ⇒ 手动开单豁免必须自己问。
                 if is_unowned_risk_order("trading_recovery", position.symbol):
-                    skipped_count += 1
+                    exempt_count += 1
                     continue
 
                 reduce_qty = abs(float(position.quantity)) * ratio
@@ -404,22 +405,37 @@ class TradingRecoveryService:
 
                 side = "sell" if position.side == "long" else "buy"
                 try:
-                    await asyncio.to_thread(
-                        self._okx_client.place_order,
-                        symbol=position.symbol, side=side, order_type="market",
-                        quantity=reduce_qty, leverage=position.leverage, reduce_only=True,
-                        clOrdId=self._recovery_clordid(position.symbol, "reduce")
+                    # #202: 减仓量纲唯一正门——position.quantity 是交易所张数，
+                    # 直接喂 place_order(quantity=) 会被再除一次 ctVal（ETH 10×、BTC 100×）。
+                    result = await asyncio.to_thread(
+                        self._okx_client.place_reduce_market,
+                        position.symbol, side,
+                        position_contracts=abs(float(position.quantity)),
+                        target_contracts=reduce_qty, leverage=position.leverage,
+                        clOrdId=self._recovery_clordid(position.symbol, "reduce"),
+                        reason="trading_recovery reduce",
                     )
-                    reduced_count += 1
-                    logger.info(f"Reduced position {position.symbol} {position.side} by {ratio:.0%}")
+                    if result and not result.get("_failed"):
+                        reduced_count += 1
+                        logger.info(f"Reduced position {position.symbol} {position.side} by {ratio:.0%}")
+                    else:
+                        # #180 同族：没真发出单就不算处置成功，成败必须分开记
+                        failed_count += 1
+                        logger.error(
+                            f"[#202] 减仓未成交 {position.symbol}: "
+                            f"sCode={(result or {}).get('sCode') or 'None'} "
+                            f"sMsg={(result or {}).get('sMsg') or ''}"
+                        )
                 except Exception as e:
+                    failed_count += 1
                     logger.error(f"Failed to reduce position {position.symbol}: {type(e).__name__}: {e}")
 
-            if skipped_count:
+            if exempt_count:
                 logger.warning(
-                    f"[#190] 减仓跳过 {skipped_count} 个手动开单豁免标的（本系统不碰，风险由操作者自担）"
+                    f"[#190] 减仓跳过 {exempt_count} 个手动开单豁免标的（本系统不碰，风险由操作者自担）"
                 )
-            logger.info(f"Position reduction complete: {reduced_count} positions reduced")
+            logger.info(f"Position reduction complete: {reduced_count} positions reduced"
+                        f"（失败 {failed_count}）")
         except Exception as e:
             logger.error(f"Failed to reduce positions: {type(e).__name__}: {e}")
 
@@ -572,7 +588,8 @@ class TradingRecoveryService:
                 return
 
             closed_count = 0
-            skipped_count = 0
+            exempt_count = 0
+            failed_count = 0
             for pos_data in positions:
                 position = self._okx_client._parse_position(pos_data)
                 if not position or abs(position.quantity) == 0:
@@ -580,28 +597,41 @@ class TradingRecoveryService:
 
                 # #190: 与减仓同一条越权风险——全量持仓直接市价全平，且不经过执行器。
                 if is_unowned_risk_order("trading_recovery", position.symbol):
-                    skipped_count += 1
+                    exempt_count += 1
                     continue
 
                 side = "sell" if position.side == "long" else "buy"
                 qty = abs(float(position.quantity))
                 try:
-                    await asyncio.to_thread(
-                        self._okx_client.place_order,
-                        symbol=position.symbol, side=side, order_type="market",
-                        quantity=qty, leverage=position.leverage, reduce_only=True,
-                        clOrdId=self._recovery_clordid(position.symbol, "close")
+                    # #202: 张数口径正门（全平＝目标即全部持仓）
+                    result = await asyncio.to_thread(
+                        self._okx_client.place_reduce_market,
+                        position.symbol, side,
+                        position_contracts=qty, target_contracts=None,
+                        leverage=position.leverage,
+                        clOrdId=self._recovery_clordid(position.symbol, "close"),
+                        reason="trading_recovery close_all",
                     )
-                    closed_count += 1
-                    logger.info(f"Closed position {position.symbol} {position.side} size={qty}")
+                    if result and not result.get("_failed"):
+                        closed_count += 1
+                        logger.info(f"Closed position {position.symbol} {position.side} size={qty}")
+                    else:
+                        failed_count += 1
+                        logger.error(
+                            f"[#202] 全平未成交 {position.symbol}: "
+                            f"sCode={(result or {}).get('sCode') or 'None'} "
+                            f"sMsg={(result or {}).get('sMsg') or ''}"
+                        )
                 except Exception as e:
+                    failed_count += 1
                     logger.error(f"Failed to close position {position.symbol}: {type(e).__name__}: {e}")
 
-            if skipped_count:
+            if exempt_count:
                 logger.warning(
-                    f"[#190] 全平跳过 {skipped_count} 个手动开单豁免标的（本系统不碰，风险由操作者自担）"
+                    f"[#190] 全平跳过 {exempt_count} 个手动开单豁免标的（本系统不碰，风险由操作者自担）"
                 )
-            logger.info(f"Close all positions complete: {closed_count} positions closed")
+            logger.info(f"Close all positions complete: {closed_count} positions closed"
+                        f"（失败 {failed_count}）")
         except Exception as e:
             logger.error(f"Failed to close all positions: {type(e).__name__}: {e}")
 

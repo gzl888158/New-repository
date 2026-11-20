@@ -18,6 +18,7 @@ from loguru import logger
 import numpy as np
 
 from kernel.manual_override_scope import is_protected_symbol
+from kernel.order_ownership import build_own_clordid
 
 from kernel.direction_unifier import DirectionUnifier
 
@@ -387,9 +388,14 @@ class CorrelationRiskControl:
                 side = "sell" if norm_side == "long" else "buy"
                 raw_side = (getattr(pos, "side", "") or "").strip().lower()
                 pos_side = raw_side if raw_side in ("long", "short", "net") else norm_side
-                reduce_qty = abs(_finite(pos.quantity, 0.0)) * self._reduce_ratio
-                if reduce_qty <= 0:
+                pos_contracts = abs(_finite(pos.quantity, 0.0))
+                reduce_contracts = pos_contracts * self._reduce_ratio
+                if reduce_contracts <= 0:
                     continue
+                # #202: pos.quantity 是交易所张数，下单入口要币数。张数直喂时 executor 侧
+                # 会被平仓裁剪夹成全平，回退侧超量被交易所拒/截断（相关性减仓只有 1/ctVal 的量）。
+                reduce_coins = await asyncio.to_thread(
+                    self.okx_client.contracts_to_coins, pos.symbol, reduce_contracts)
 
                 try:
                     # 优先通过 order_executor 下单（经过五层风控），回退到直接 API
@@ -403,7 +409,7 @@ class CorrelationRiskControl:
                                     "signal_type": "correlation_reduce",
                                     "direction": "close",
                                     "side": side,
-                                    "quantity": reduce_qty,
+                                    "quantity": reduce_coins,
                                     "price": 0,
                                     "leverage": pos.leverage,
                                     "pos_side": pos_side,
@@ -414,16 +420,22 @@ class CorrelationRiskControl:
                                 }
                                 await self.order_executor.handle_signal(signal)
                             else:
-                                await asyncio.to_thread(
-                                    self.okx_client.place_order,
-                                    symbol=pos.symbol,
-                                    side=side,
-                                    order_type="market",
-                                    quantity=reduce_qty,
+                                result = await asyncio.to_thread(
+                                    self.okx_client.place_reduce_market,
+                                    pos.symbol,
+                                    side,
+                                    position_contracts=pos_contracts,
+                                    target_contracts=reduce_contracts,
                                     leverage=pos.leverage,
-                                    reduce_only=True,
-                                    pos_side=pos_side,
+                                    clOrdId=build_own_clordid(
+                                        self.config, pos.symbol, tag="corr",
+                                        strategy="correlation_risk"),
+                                    reason="相关性超限减仓",
                                 )
+                                if not result or result.get("_failed"):
+                                    raise RuntimeError(
+                                        f"reduce refused sCode={(result or {}).get('sCode')} "
+                                        f"sMsg={(result or {}).get('sMsg') or ''}")
                             last_err = None
                             break
                         except Exception as retry_err:
@@ -434,7 +446,8 @@ class CorrelationRiskControl:
                         raise last_err
                     logger.warning(
                         f"Correlation risk: reduced {pos.symbol} ({pos.side}) by "
-                        f"{self._reduce_ratio*100:.0f}% (qty={reduce_qty:.4f})"
+                        f"{self._reduce_ratio*100:.0f}% (qty={reduce_coins:.4f} coins / "
+                        f"{reduce_contracts:.4f} contracts)"
                     )
                     reduced_count += 1
                     await asyncio.sleep(0.2)

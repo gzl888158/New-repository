@@ -8,6 +8,7 @@ from loguru import logger
 
 from kernel.models import Position, Signal
 from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
+from kernel.order_ownership import build_own_clordid
 
 
 class GlobalRiskControl:
@@ -907,11 +908,17 @@ class GlobalRiskControl:
         order_executor 不可用时回退到直接 place_order（保留原有重试逻辑）。
         """
         side = "sell" if position.side == "long" else "buy"
-        close_qty = abs(float(position.quantity)) * ratio
-        if close_qty <= 0:
+        pos_contracts = abs(float(position.quantity))
+        close_contracts = pos_contracts * ratio
+        if close_contracts <= 0:
             return
         if self._is_manual_override(position.symbol):
             return
+        # #202: position.quantity 是交易所「张数」，而下单入口（executor 信号与 place_order）
+        # 一律要「币数」。直接喂张数时：executor 侧会被平仓裁剪夹成全平（ratio 语义消失），
+        # 回退侧则超量拒单。换算只在 ctVal 已知时改变数值，缺失时 parse_face_value 退化为 1。
+        close_coins = await asyncio.to_thread(
+            self.okx_client.contracts_to_coins, position.symbol, close_contracts)
 
         # 风控前置：优先走 order_executor（平仓模式，跳过L1保证金但保留L4/L5）
         if self._order_executor is not None:
@@ -922,7 +929,7 @@ class GlobalRiskControl:
                     "symbol": position.symbol,
                     "direction": side,
                     "price": float(position.mark_price),
-                    "quantity": close_qty,
+                    "quantity": close_coins,
                     "leverage": position.leverage,
                     "strategy_name": "global_risk",
                     "reduce_ratio": ratio,
@@ -937,18 +944,19 @@ class GlobalRiskControl:
             except Exception as e:
                 logger.error(f"order_executor close failed for {position.symbol}, fallback to direct place_order: {e}")
 
-        # 回退：直接 place_order（order_executor 不可用时）
+        # 回退：直接走减仓正门（order_executor 不可用时）
         for attempt in range(3):
             try:
                 result = await asyncio.to_thread(
-                    self.okx_client.place_order,
-                    symbol=position.symbol,
-                    side=side,
-                    order_type="market",
-                    quantity=close_qty,
+                    self.okx_client.place_reduce_market,
+                    position.symbol,
+                    side,
+                    position_contracts=pos_contracts,
+                    target_contracts=close_contracts,
                     leverage=position.leverage,
-                    reduce_only=True,
-                    pos_side=position.side
+                    clOrdId=build_own_clordid(
+                        self.config, position.symbol, tag="close", strategy="global_risk"),
+                    reason=f"global_risk close ratio={ratio:.2f}",
                 )
                 if result and result.get("_failed"):
                     error_code = result.get("sCode", "")
@@ -959,7 +967,9 @@ class GlobalRiskControl:
                     logger.error(f"Failed to close {position.symbol}: {result.get('sMsg', '')}")
                     break
                 if ratio < 1.0:
-                    logger.info(f"Partial close {position.symbol}: {ratio*100:.0f}% (qty={close_qty:.4f})")
+                    logger.info(
+                        f"Partial close {position.symbol}: {ratio*100:.0f}% "
+                        f"(qty={close_coins:.4f} coins / {close_contracts:.4f} contracts)")
                 return
             except Exception as e:
                 logger.error(f"Attempt {attempt+1} failed to close {position.symbol}: {e}")
@@ -976,7 +986,12 @@ class GlobalRiskControl:
         if self._is_manual_override(position.symbol):
             return False
         side = "sell" if position.side == "long" else "buy"
-        reduce_quantity = abs(float(position.quantity)) * ratio
+        pos_contracts = abs(float(position.quantity))
+        reduce_contracts = pos_contracts * ratio
+        # #202: 同 _close_position——张数必须换算成币数再进下单入口，否则 executor 侧
+        # 被裁剪成全平（ratio 语义丢失），回退侧超量被交易所拒/截断。
+        reduce_coins = await asyncio.to_thread(
+            self.okx_client.contracts_to_coins, position.symbol, reduce_contracts)
 
         if self._order_executor is not None:
             try:
@@ -985,7 +1000,7 @@ class GlobalRiskControl:
                     "symbol": position.symbol,
                     "direction": side,
                     "price": float(position.mark_price),
-                    "quantity": reduce_quantity,
+                    "quantity": reduce_coins,
                     "leverage": position.leverage,
                     "strategy_name": "global_risk",
                     "reduce_ratio": ratio,
@@ -999,16 +1014,25 @@ class GlobalRiskControl:
                 logger.error(f"order_executor reduce failed for {position.symbol}, fallback to direct: {e}")
 
         try:
-            await asyncio.to_thread(
-                self.okx_client.place_order,
-                symbol=position.symbol,
-                side=side,
-                order_type="market",
-                quantity=reduce_quantity,
+            result = await asyncio.to_thread(
+                self.okx_client.place_reduce_market,
+                position.symbol,
+                side,
+                position_contracts=pos_contracts,
+                target_contracts=reduce_contracts,
                 leverage=position.leverage,
-                reduce_only=True,
-                pos_side=position.side
+                clOrdId=build_own_clordid(
+                    self.config, position.symbol, tag="reduce", strategy="global_risk"),
+                reason=f"global_risk reduce ratio={ratio:.2f}",
             )
+            # #180/#183 同族：正门没接单就不算「已减仓」，缓解预算不能记成 executed
+            if not result or result.get("_failed"):
+                logger.error(
+                    f"[#202] global_risk 减仓未成交 {position.symbol}: "
+                    f"sCode={(result or {}).get('sCode') or 'None'} "
+                    f"sMsg={(result or {}).get('sMsg') or ''}"
+                )
+                return False
             return True
         except Exception as e:
             logger.error(f"Failed to reduce {position.symbol}: {e}")

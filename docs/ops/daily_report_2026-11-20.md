@@ -235,3 +235,98 @@ WARNING/CRITICAL 面同窗逐族清点，**全部为既有族且多数正是"保
 须您定：① **是否把 `manual_override_liveness.enabled` 改为 true**（只读证据已具备：`would_release=23 / present=1`，且 §52.9 的粒度局限已写明）；② KillSwitch 解除＝恢复交易；③ #174 阈值极性、#173 阈值重标、#172 看板写路径、#166-c 自有仓口径。
 
 销账：**#129 正解A 结案**（判据＋接线＋取证闭环；上膛与否转决策项 #129-b），**#178 结案**。剩余授权队列继续推进：#180、#155、#158、#163、#169、#62、#59、#132、#139、#140、#130、#104、#181、live_owned。
+
+---
+
+## 五十三、第三十九轮：#180 处置预算只记真动作 ＋ #163 账本落 details ＋ #181 跃迁必报 ＋ #169 空消息归因（10:0x–10:26）
+
+### 53.1 本轮主题
+
+队列第一位 #180，带上同族的取证面 #163／#169 与日志可见性 #181。四条是同一个口径病：**记账与真实动作脱钩**——预算扣在没花钱的分支上、账本不落判据当时的输入、异常打成空串、状态跃迁被限频吞掉。本轮只动"怎么记"，不动"怎么做"：缓解链的派发目标、上膛状态、冷却速率一行未改。
+
+### 53.2 #180 缓解小时预算只统计真实干预
+
+**机制**：`core/risk_mitigation.py::_execute_mitigation` 原先在 dispatch **之前**无条件 `self._mitigation_count_hour += 1`，于是"什么都没做"的分支照样扣全局 10 次/小时预算。**轮转前 195 行账本铁证**（现完整存于 `data/archive/ledger_pre_rotate_20261120_101335/`）：`emergency + skipped:hourly_limit` 73 条、`emergency + noop:already_frozen` 39 条、`critical + skipped:reduce_disabled` 31 条、`critical + skipped:hourly_limit` 52 条；逐时窗是确定性的循环——23:32–23:48 前几条 `noop:already_frozen` 吃满预算，23:48–00:29 全部 `skipped:hourly_limit`，00:34 翻窗重置。**"被拒窗"约占 50–60%**。
+
+**修法**：`_BUDGET_CONSUMING_PREFIXES = ("executed", "failed")` ＋模块级谓词 `_consumes_mitigation_budget()`，派发**之后**只在结果为 `executed*`／`failed*` 时计数（失败按保守侧计入——它可能已部分落地）；`noop:`／`skipped:`／`deferred:`／`notified_only`／`no_op:` 一律不扣。**尝试速率仍由未改动的按维度 60s 冷却约束 ⇒ 改的是记账，不是节流**。17 例词表测试把每种回执钉进分类，避免下一个新分支静默落入错误一侧。
+
+**危害方向**（为什么是 P1）：小时预算本意限制真实干预，现在限制的是尝试；一旦您解除 KillSwitch 恢复交易，真正的 emergency 若落在被 noop 吃满的窗口，L0 冻结不会发生——正是 #126-b 要防的失效面。
+
+### 53.3 #163 风险账本落 details（判据输入可见化）
+
+新 `core/risk_event_details.py`（76 行）：14 键扁平白名单（`scoring`／`notional_sources`／`exposure_equity_ratio`／`same_side_notional`／多空名义与敞口／`imbalance_pct`／`max_symbol*`／`skipped`／`reason`）＋ `_ledger_safe` 有界化——原始类型透传；dict ≤8 键递归、超限塌成 `{"_keys": n}`；list/tuple/set → `{"_len": n}`；其余 `str[:120]`。挂点选在 `_handle_risk_alert`（唯一同时握有 `score.details` 与事件对象的位置，`:840`），落账本 `:1144` **逐字写入、不由记账方重算**。第 33/36 轮那些"敞口 0.4458""短边 58.0233"当时只能拿 `data/position_state.json` 在沙箱里反推，今后直接是账本字段。
+
+**如实边界**：只有 scorer 返回 details 的维度才有内容——direction/concentration 有（测试用真实方向路径断言 `exposure_equity_ratio≈0.4458`、`short_exposure≈58.0233`），volatility 路径 `details == {}`。这正是目标语义：账本记"判据当时看到了什么"，没看到就留空。
+
+### 53.4 #181 状态跃迁必报（本轮唯一一条实盘 A/B 直接证据）
+
+`kernel/manual_override_liveness.py` 新增 `_signature(receipt)`（对 `cannot_ask`/`reason`/`released`/`would_release`/`absent_pending` 取元组），`_maybe_log` 检测到签名变化时用 `_TRANSITION_LOG_FLOOR_SEC = 60.0` 的下限强打并带 `changed=true`，稳态仍按 600s 心跳。同一个语义跃迁的前后对照：
+
+```
+改前（今晨 09:20 起栈，旧代码）
+  09:21:29.790  absent_pending=23  would_release=0    ← 第 1 周期
+  09:32:16.403  absent_pending=0   would_release=23   ← 判出跃迁的第 2 周期无日志，直到心跳才露出：迟到 10min47s
+
+改后（本轮 10:13:59 起栈）
+  10:15:03.725  changed=true  absent_pending=23 would_release=0  asked=1  cannot_ask=0
+  10:16:04.928  changed=true  absent_pending=0  would_release=23 asked=2  cannot_ask=0   ← 61 秒
+```
+
+窗内第三条回执 **0 条**（稳态没被放大），`本次豁免发布摘除` **0 条** ⇒ 可见性变了、保护集合没变。
+
+### 53.5 #169 对账空消息归因（#63/#157 家族第三站点）
+
+`execution/order_synchronizer.py` 新增一处 `_exc(e) = f"{type(e).__name__}: {e}"`，三个站点各改一行（挂单查询、持仓查询、外层）；`str(asyncio.TimeoutError()) == ""`，原先今日 25 条 `failed to fetch exchange orders` 全无归因、只能靠行号猜，且同一空串还写进 `ReconciliationResult.order_mismatches/position_mismatches[].error` 交给下游。放在一处是为了让"同一句话"不会再次被复制成三种写法。**窗内该族 0 条**——所以本轮的实盘证据是"没有样本"，不是"修好了所以没有"，这条必须写清。
+
+### 53.6 改前必红反证
+
+worktree 两跑：Pass A 直接对 HEAD 收集 → `ModuleNotFoundError: core.risk_event_details`；Pass B＝HEAD ＋只补新模块 ＋谓词 shim → **17 failed / 26 passed**，红名单：noop 计费 2、`noop_storm_cannot_starve_a_real_emergency`、`legacy_budget_accounting_charged_every_attempt`、`noop_cooldown`、ledger details 4、#169 3、#181 5。另在测试文件内留"旧写法复刻"断言（旧预算逻辑、旧 600s 限频、旧账本行无 `details` 键：`set(row) - legacy_keys == {"details"}`），使反证不依赖 worktree 也能重放。
+
+### 53.7 门禁与全量回归
+
+- 复杂度：`PASS 文件=444 LOC=228850 (基线 228850)`，超长函数 68 未增；`--update` 按正门刷新并披露 **443→444 文件／228701→228850 LOC（+149＝新模块 76 ＋测试 ＋三处小改）**。中途 [C]（内联超行数）一度被我推高——`_perform_reconciliation` 164→172 越限，改用单行 `_exc` 后回到不增长；**没有**顺手重构那个函数体：它正是 #182 的高危站点（实盘会动单、无测试覆盖），复杂度门禁的红比人眼更该相信。`order_synchronizer.py` 792→801 属文件面，未列入 [C]。
+- 架构：`PASS 包=19 环=0`；动单审计：`PASS 62 个调用点全部登记且有结论`（有结论 62／待处置 0，本轮未新增任何动单出口）。三门禁在提交后的树上复跑一次，仍全绿。
+- 全量回归 BelowNormal 单跑，背书＝脚本自己的汇总行＋launcher 退出码：`SUMMARY: ================ 6297 passed, 70 warnings in 428.61s (0:07:08) ================`、`PS_RC=0`。6254（第 38 轮）＋43＝**6297 精确对平**；窗内无并发 pytest。
+- 须披露：回归窗内 state-guard 报 3 条 `polluted_not_restored`（`agi_decision_lineage.json`／`agi_pending_actions.json.history.json`／`grid_adaptive_state.json`）。人工核 mtime＝6.6s／6.4s／227.8s 且前两者正被实盘按秒级重写（lineage 3.64MB），属 #123 家族"实盘周期写误报为污染"，**未回写、未清理**；不是新的资金面事实。
+
+### 53.8 重启链（全程 rc=0）
+
+`backup_state.py --label pre_restart_r39` → **VERIFY OK**：`backup/pre_restart_r39_20261120_101303`（trading.db 80,531,456→80,588,800B `integrity=ok`／orders.db 13,225 行／45 JSON）。停栈前用 `kernel.process_scope.stack_pids_to_kill()` 现读＝`[18736, 29672, 45764, 46740, 47836, 53456]`，逐枚 cmdline 对齐＝main／watchdog／dashboard 的**桩+真**三对，无 pytest、无探针、也没把盘上陈旧 `start.py` 壳列进来。`stop.py` → 8080 释放、`app.lock`/`heartbeat.json`/`startup_status.json` 清理，六枚 PID 逐个 `dead`。
+
+**本轮执行账本轮转**（与前四轮"刻意跳过"相反，理由要写清）：`rotate_contaminated_ledgers.py` → `SUMMARY: ok rotated=2 skipped=0`，195 行 `risk_events.jsonl` 与 `notification_log.jsonl` 原样进 `data/archive/ledger_pre_rotate_20261120_101335/`。#163 要证的正是"新行有没有 details"，而旧账本全天 0 新增；轮转后 `data/risk_events.jsonl` 是空文件，此后任何一条都只能来自 75399d3。`Start-Process … start.py -WindowStyle Hidden` → 10:13:59 main 起、10:14:02 `phase=running`、`main_ready`／`dashboard_ready`、`startup_elapsed_seconds=11`。
+
+### 53.9 代码加载证明（隐藏窗口无 `Git 提交` 回显，靠"只有新代码才有的行"）
+
+| 时刻 | 指纹 | 含义 |
+|---|---|---|
+| 10:14:02.186 | `core.risk_monitor:__init__:260`（第 38 轮为 `:256`） | diff 在 260 之前净 +4 行，256→260 位移精确对上 #163 ⇒ **新 risk_monitor 已加载**（双向证明） |
+| 10:15:03.725 | `kernel.manual_override_liveness:_maybe_log:237 - #129 正解A liveness 回执: changed=true` | #181 生效，且出现在起栈后第一个 60s tick |
+| 10:14:02.186 | `#126-b mitigation policy` 三行原样、`reduce_position=False ratio=0.20`、`per_dimension_cooldown=True` | 缓解链**输入**未被本轮改动（对 #180 是必要旁证） |
+| 10:14:02.186 | `_config_builder:_init_risk_gate_and_positions:752 wired: emergency_stop→L0 KillSwitch` | 接线面与第 34 轮一致 |
+| 10:14:01.895 | `#117 豁免表已加载: 32 条生效`（`report_findings:180`）＋ `[stale_entries] 30 条` | 豁免面不变；该文件本轮未改，行号不动正是对照 |
+| 10:14:02.186 | `KillSwitch restored as ENABLED from disk (fail-closed)` | 重启未自动解除，恢复交易仍须您下令（#103 语义） |
+| 10:14:03.561 | `#129 正解A liveness loop started (interval=60s)`、`enabled=False` | 判据照算、**未上膛** |
+
+### 53.10 观察窗 12.4 分钟（10:13:59–10:26:20）逐条实测
+
+- **日志面**：3,211 行；`Traceback` **0**；停摆 3 次、累计 6.8s——2 枚在 10:14:01／10:14:03（lag 2.02／2.06s，刚过 2.00s 阈值＝runbook 接受的起栈预热地板），1 枚在 10:16:43（lag 2.72s）落在引擎自身 `_full_sync_orders`（100 单）／`_full_sync_positions` 的 #140 族站点上，而同一分钟我另跑了一次只读 `exchange_drift_check.py` ⇒ **两个候选因未分离，不下"本轮所改"的结论**。
+- **闸门**：1 次 `trading gate CLOSED: patrol_api_failed`（10:25:43.814）→ 10:25:53.640 自开，**9.8s**（历史中位 13.2s）；触发链完整带消息（`patrol I/O timed out: operation=fetch_open_orders timeout=10.0s`／`ALERT [order_api_patrol_failed]`），4 条 ERROR 全属 #62 既有族。
+- **资金面（本轮最重要的零变化）**：`orders.db` 13,225 → 13,225（**起栈后 0 笔**）、`init/pending` = 0；只读探测 `pending_orders=[]`、`margin_frozen_by_orders=0.0`、持仓仍 `XRP-USDT-SWAP pos=-0.13 lever=5 unrealizedPnl=+0.4539`、`fills_since_baseline.total=0`、`closed_positions_since_baseline=[]`；权益 132.14（bridge residual −0.1482＝浮盈变化，栈在跑时基线自重置，不作交易证据）。
+- **处置面**：`risk_events.jsonl` 新行 **0 条**（看板集中度 gauge value=1.9，账本静默＝与第 38 轮同一事实），故 #180／#163 的**实盘**回执本轮拿不到，只有代码＋测试面证据——这一条在判定里按"未闭环"记账，不算通过证据；`watchdog_2026-11-20.log` 今日 `Restarting trading system` **0** 次，重启预算未额外消耗。
+- **判据面**：`changed=true` 两条（§53.4）、`本次豁免发布摘除` **0**；`黑名单强制平仓 已跳过 XRP-USDT-SWAP` CRITICAL 2 条（10:14:28、10:19:36）＝**豁免表内的引擎自有 grid 空单拿不到账户级处置**的现场证据（#170 粒度事实第 N 次复现，口径仍须您定）。
+- **决策链照常**：ema_trend/trend 的 BTC／ETH／XRP 开仓信号在 L0 被挡（`_handle_risk_block:1667`），"平仓照常、开仓全禁"语义未变；heartbeat `pid=46556` uptime 741s、20 线程。
+
+### 53.11 新登记与一次自我纠正
+
+- **#182（P1，潜伏）**：对账把"交易所报错返回空列表"当成"无挂单"，`auto_repair` 会把本地 LIVE 单全判 CANCELLED。本轮**刻意未修**（理由见 §53.7 复杂度条），下一批须先补只读测试面再动。
+- **#183（P2，登记）**：`_recover_stop_losses_after_restart` 今日 2225 条 INFO——docstring 声称"仅重启后调用一次"，实际调用点在周期性对账链上；危害是取证时把周期噪声读成"刚重启"。
+- **#184（P3，取证口径）＋自我纠正**：本轮我一度把栈判成"两个 `main.py` 同时在跑＝双引擎"，并因此把重启挂起。**错了**：`.venv/Scripts/python.exe` 是 270KB 的 venv 重定向桩，会派生一枚同脚本的 base `C:\Program Files\Python312\python.exe` 真进程，三对齐全（main 53456→18736、watchdog 45764→29672、dashboard 47836→46740，同脚本间隔 30–36ms），真引擎只有 heartbeat 写入者那一枚；`psutil.Process.parent()` 一问即明。runbook 早已写明这一点，**我没先查记忆文件就重新推导了一遍**。留下来的真实口径项：watchdog 日志报的是它 Popen 的**桩** PID，heartbeat 写的是**真** PID，按 PID 跨源对齐必然误判。
+- 另：看板 `/api/dashboard/risk` 仍回 `margin_ratio=0.9806`，与 #172 反极性同源，本轮未动。
+
+### 53.12 判定
+
+**通过，第 39 轮闭环。** #180／#163／#181／#169 四项代码改动全部落地并实盘加载（`risk_monitor` 行号位移＋`_maybe_log:237` 两条指纹），三门禁全绿、6297 passed／rc=0、改前必红 17 例已在 worktree 上实证。**钱的动作面零变化**：动单审计 62/0、起栈后 `orders.db` 新增 0 笔、REDUCE 仍未上膛、KillSwitch 由盘上状态决定且未自动解除。#181 有实盘 A/B 直接证据（同一跃迁 10min47s → 61s）；**#180 与 #163 的实盘证据本轮缺位**（账本静默、0 新行），结案状态记为"代码＋测试已闭环，实盘回执待下一条 risk event 或待您解除 KillSwitch"。
+
+须您定：① **KillSwitch 解除＝恢复交易**（先例 #72/#103，我不会自行解除）；② `manual_override_liveness.enabled=true` 上膛；③ `reduce_position_enabled`；④ #170 豁免表内引擎自有仓口径（本轮又 2 条现场证据）；⑤ #174 阈值极性、#173 阈值重标、#172 看板写路径。
+
+销账：**#180、#163、#169、#181 结案**（#180/#163 实盘回执待补，已如实标注）。剩余授权队列继续推进：#155、#158、#62、#59、#132、#139、#140、#130、#104、live_owned、#182、#183。

@@ -629,4 +629,93 @@ if is_unowned_risk_order("trading_recovery", position.symbol):
 
 另：`thread_count` 由起栈时 19 升到 23、权益 132.5462（`totalEq`）与探针基线同量级，无异常。
 
+## 五十七、第四十三轮：#202 减仓量纲族收口——账户级处置改走张数正门（15:1x–15:56）
+
+### 本轮的决策前提
+
+第 42 轮我给的序里第 ① 项是「#190 取整 + #170 先做只读试算」。试算刚开始就挖出更大的东西：#190 的 `min_one_lot` 只是**减仓链的量纲问题的一个边角**，真正的根因是**同一批链把合约张数当币数下单**。我据此把本轮第一位换成 #202，理由按既有排序口径：这是"资金已经花出去 / 仓位已经被动过"级别，取整只是收敛级别。第 ④ 项（`manual_override_liveness.enabled` 上膛）本轮做完了只读试算，结论是**不上膛**，证据在下面的专门小节。
+
+### #202 根因：两套量纲、一条正门
+
+- 持仓数量在交易所口径是**合约张数**：`OKXClient._parse_position().quantity`、WS 推送的 `pos`、`PositionSnapshot.quantity` 三者都是张数。
+- 而 `OKXClient.place_order(quantity=...)` 对非现货币种期望**币数**——它内部还会再 `coin_to_contracts` 除以 `ctVal`。
+- 8 处账户级减仓/全平站点（`account_manager` ×2、`global_risk` ×2、`correlation_risk` ×1、`position_manager` 逐档减仓 ×1、`trading_recovery` ×2）直接把张数喂进 `place_order`，下单量因此放大 `1/ctVal`：**ETH 10 倍、BTC 100 倍**。
+
+### 三种危害形态（第三种今天已经实盘发生）
+
+1. **带 `reduceOnly` 且 `posSide` 与真实持仓方向一致** → 交易所把超量截断到持仓上限＝**整仓平掉**，"减 50%"变成"全平"。
+2. **带 `reduceOnly` 但 `posSide` 是按 `side` 反推、与真实方向不一致** → 交易所不截断，而是按普通单**开一笔等量的反向新仓**；`reduceOnly` + `posSide=bOTH` 则直接 51000 报错。也就是说这条链在特定方向组合下不是"少减"，而是**加杠杆开新仓**。
+3. **执行器端的静默上限**（本轮新确认，且有实盘铁证）：`execution/order_executor/_executor.py:1988-1999` 的 `_cap_close_qty_to_exchange` 把超量的平仓信号夹到"交易所剩余全量"。今天旧进程里有两条：
+
+   - `15:04:38 [CLOSE-QTY] cap close qty ETH-USDT-SWAP: 0.042000 -> 0.008000 (exchange remaining 0.008000)`
+   - `15:06:39 [CLOSE-QTY] cap close qty SUI-USDT-SWAP: 73.000000 -> 29.000000 (exchange remaining 29.000000)`
+
+   这一条值得单独立项（下面 #206）：它不是减仓链的量纲，而是**平仓数量来源本身**报了 5.25 倍（ETH 本地 0.042 vs 交易所 0.008），上限机制把差异吞掉、只留一条 info 日志——**"部分减仓"在实盘被这个安全网改写成"清仓"，而账面看不出来**。
+
+### 改法：一条正门 + 8 站点迁移 + 回执判成败
+
+- 新正门 `OKXClient.place_reduce_market(symbol, side, position_contracts, target_contracts=None, leverage=1, clOrdId="", reason="")`（`core/okx_client.py:1773-1824`）：目标张数 → `contract_math.round_to_lot(..., round_up=True, min_one_lot=True)` → 夹到持仓上限 → `contracts_to_coins(parse_face_value(info))` → `reduceOnly` 市价。三类拒发（`no_position` / `zero_target` / `oversize_reduce`）**必须返回结构化回执并留痕**，不发单。正门只依赖 `get_instrument_info` 与 `place_order`，因此测试可用惰性绑定复现生产路径。
+- 8 处站点全部改走正门；执行器信号的 `quantity` 同步改投**币数**，让 #202 与 `_cap_close_qty_to_exchange` 的口径第一次对齐（夹与不夹都发生在同一量纲上）。
+- **回执判成败**：拒单不再计入 `reduced`、不再伪造 `RiskEvent`（沿用 #180「预算只扣真实干预」与 #183「词汇统一」的既有口径）。
+- **#202-b**：黑天鹅批量全平（`risk/black_swan_protection.py`）里 `pos` 本身已是张数，删掉多余的二次换算——那是一处**反向**错误（张数→币数后再当张数用）。
+
+### 改前必红 / 门禁 / 回归
+
+- 改前反证：隔离 worktree 对 `fd9ef70^` 实测本套件 **23 failed / 34 passed**；失败是**数值**失败而非收集失败（`quantity` 1.6 vs 0.16、4.0 vs 0.4、`sz` `'80.0'` vs `8.0`、重试 2 vs 6），靠的是测试假客户端用 `__getattr__` **惰性**绑定生产正门——生产没有这个方法时调用即 `AttributeError`，而不是我在 fixture 里替生产补件（这是 #191 那轮教训的直接应用）。分文件子运行另得 18 failed/1 passed、1 failed/25 passed、4 failed/8 passed；改后主仓 **57 passed**。
+- 门禁：编译/导入 `EXIT=0`；复杂度 `--update` 显式披露 **228980 → 229144（+164）**、`PASS 文件=444`、超长函数未增；架构 `PASS 包=19 环=0`、反向边 0；blocking-REST 门禁存量 **8＝基线 8**（正门的 `get_instrument_info` 走缓存，未新增 3 秒循环内的 REST）；动单审计 `PASS 62 个调用点全部登记且有结论`。
+- 全量回归 BelowNormal：**`6394 passed, 1 xfailed, 46 warnings in 408.29s`**，0 条 FAILED/ERROR。6375 ＋ 19（新文件 `test_reduce_units_202.py`）＝ **6394 精确对平**。
+
+### 重启链（授权批，全程 rc=0）
+
+`backup_state.py --label pre_restart_r43` → **VERIFY OK** → 现读 `stack_pids_to_kill()` 复核实栈 → `stop.py` → **轮转 `rotated=2`** → `start.py` 15:44:38 → **`Git 提交: fd9ef70`**（代码装载第一证）；T+0 交易所 `totalEq = 132.3629714573809`。
+
+### 观察窗（15:44:38–15:56:13，T+11.5 分钟，2806 行引擎日志）
+
+- **风险侧签名全零**：`Handling drawdown exceeded` 0、`Reducing positions` 0、`Close all positions` 0、`Order placed:` 0、`place_reduce` 0、`CLOSE-QTY` 0、`residual sweep` 0、`#147` 0、`Cleaned orphaned` 0、`已跳过` 0。`ERROR` **1 条**、`CRITICAL` **0 条**、`Traceback` **0**。
+- **零动单、零成交**：`orders.db` 13,273 → 13,273；`trade_records`/`trades`/`risk_events`/`position_history`/`order_intents`/`profit_lock_audit`/`stop_loss_audit` 全部 +0；`order_attempts` +21 条，逐条归因＝`signal_rejected(capital_focus_*)` 与 `REGIME_SWITCH`，**没有一笔提交到交易所**。
+- **#193 门限实盘正证**（本轮最想看的）：15:44:56 恢复流程只执行 `check_strategy_status` / `reset_signal_generation` / `clear_pending_orders`，打 `Cleared 0 pending open orders total`，并给出 `Recovery verified: drawdown 0.68% < threshold 6.00%`——**减仓没有被 0.68% 的浮亏叫醒**。同一条链在加门限前今天发射过 24 次。
+- **您的授权态未被改写**：`kill_switch_state.json` mtime 仍 **12:25:39**、`enabled=false`；豁免表 **32 条**、mtime 仍 11-19 15:42:56；`heartbeat.json` PID 52908、uptime 691.0s、threads 23；`startup_status.json` `phase=running`、`restart_count=0`（其 pid 56800 是 venv 桩，#184 口径）；交易闸门 OPENED ×1、CLOSED ×0。
+- **噪声不是本轮引入的（逐条对照）**：与紧邻的改前窗（15:32:30–15:44:00）及小时基线比——慢巡检 I/O 89→90、`TimeoutError` 5→3、`patrol_api_failed` 4→0、`Detected problems` 10→13；`Emergency reserve replenish`（`risk/dynamic_allocator.py:1604`）全天 5–12 条/小时；`Event loop blocked` 全天 2–18 条/小时，本窗 3 条＝起栈后 20 秒内 2 条 ＋ 15:55:10 一条（lag 2.33s、stalls 4）。归属 #128/#140/#62/#157 既有族。
+
+### 决策 ④ 的处置：liveness 判据不上膛（这是证据决定的，不是偏好）
+
+两条 dry-run 回执（`manual_override_liveness.enabled` 仍为 `False`，判据照算、`would_release` 照报）：
+
+- `15:45:40`：`enabled=False released=0 would_release=0 present=0 absent_pending=24 universe=24 asked=1 cannot_ask=0`
+- `15:46:42`：`enabled=False released=0 would_release=24 present=0 absent_pending=0 universe=24 asked=2 cannot_ask=0`
+
+判据工作正常（去抖生效、2 次查询全部可用）。但今天账户是**全平**状态（探针复算：`positions=0`、`pending=0`、`algo=0`、ghost 0），所以"上膛即摘掉 24 个 symbol 的保护、覆盖 32 条登记"——豁免表里绝大多数是**已无仓的历史手动仓登记**，放开在当前事实下是对的；真正的问题是**下一笔手动仓**在头两个缺席周期内处于无保护窗口。这与 #129 的正解A 语义一致，但收益（消掉 32 条陈旧登记的遮挡）小于代价（保护空窗），因此维持 `enabled=false`，并把"是否接受空窗"留作您的决策而非我的默认。
+
+### #201 结案 ＋ 一条归属结论的自我证伪（重要）
+
+第 42 轮我写"这笔 ETH 空单在交易所侧有 4 张 conditional，但 algoId 在 `orders.db` 一条都查不到 ⇒ 归属无法认领"。**本轮穷举否证了这个推理的方法学**：
+
+- `orders.db.orders` 共 13,273 行，`algo_id` 列**非空行数 = 0**、`cl_ord_id` 在近期行里也为空。"查不到"是这张表的**常态**，不构成任何归属证据——我原来那句话结构上永远成立，因此信息量为零。
+- 撤单路径实际只看 `ConditionalOrderManager._active_orders` 这个**运行时注册表**（`data/conditional_orders.json` 的 `active_orders` 当前为 0 条），引擎自有条件单的归属词汇在 `kernel/algo_order_scope.py`：这类单 `clOrdId` **为空**、靠 `algoClOrdId`（形如 `takeprofitETHUSDTSWAPshort173599`）与 `ALGO_OWN_PREFIXES=("stoploss","takeprofit","movestop")` 认领。
+- 那笔 ETH 空单的真实身份查清了：它是**引擎自有 ema_trend 空单**——建仓单 `4115333701490683905`（`cl_ord_id=okxqtematETHSWA1795148901936emat`，12:27:53），平仓单 `4115648647449522177`（`okxqtematETHSWA1795158281852emat`，sell limit，15:04:30 建、15:06:22 filled，被上限夹成 0.042→0.008）。豁免表里那条 `ETH-USDT-SWAP:short`（qty 0.41，2026-09-14 登记）**早已与实际持仓不符**，它今日的全部作用是**挡住保护动作**：`15:01:37 黑名单强制平仓 已跳过 ETH-USDT-SWAP`、14:36/14:41 条件单补挂跳过。
+- 因此 #170/#129 的危害方向再次确认为「**保护性动作不执行**」，而不是"引擎吃掉用户手动仓"。台账里那条"须逐张核对 `clOrdId` 归属"的待办，被这个更简单的事实取代：**`algo_id` 根本没落库**，所以核对要么靠 `algoClOrdId` 前缀、要么靠运行时注册表，二者都已在代码里存在，缺的是把注册表持久化。
+
+**取证方法学两条陷阱（本轮我自己踩了、已在会话内更正，登记以免复用错谓词）**：
+
+1. `trade_records.close_time`/`create_time` 是含 `'T'` 的 ISO 文本，`'2026-11-20T05:22' >= '2026-11-20 15:44:38'` 因为 `'T'(0x54) > ' '(0x20)` 而**恒真**——我第一版跨窗计数就是这么虚报出 trades 5 / fill_quality 20 / order_attempts 3917 的。正确写法：`replace(col,'T',' ')`。
+2. `orders.db.create_time` 是 **epoch real**（13,273/13,273 行 `typeof='real'`），拿字符串去比会**因为错误的原因返回 0**。改 `cast(create_time as real) >= BOOT_TS` 后"起栈后 0 笔"仍然成立，结论不变但方法换正。同一库里两种时间格式并存，这本身是 #82/#144 家族的一部分。
+
+### 新登记 #203 / #204 / #205 / #206
+
+- **#203（P1，运维安全）**：`kernel/process_scope.py:107-118` 用 GBK 解码`kernel/process_scope.py:107-118` 用 GBK 解码 `wmic/tasklist` 输出，UTF-8 码页下抛 `UnicodeDecodeError` 并被吞 ⇒ `stack_pids_to_kill()` **静默返回 `[]`**。实测：`-X utf8` 下返回 `[]`，不加则返回 6 枚 PID。停栈脚本据此判"没有进程要停"＝**重启链的第一道守卫可以在特定码页下失效**。本轮重启前我手工复核了 PID 列表，未依赖该函数，故实盘未被影响，但这是必须修的链。
+- **#204（P2）**：`kernel/enterprise_sync.py:592-626` 恢复熔断两重缺陷——`except Exception:` **丢弃异常对象本身**（无 type、无 message、无 exc_info，只看得到"N 次连续失败"），且 `reset_circuit()` **全仓零调用者** ⇒ 通道一旦打开**永久失败关闭**。实盘指纹：观察窗内唯一那条 ERROR 就是 15:48:15 的 `Recovery circuit open for ...`。
+- **#205（P1，归属）**：`core/conditional_order_manager.py:359-438 _sync_with_exchange` 把交易所侧**所有**条件单认领进 `_active_orders`，唯一门禁是 `is_protected_symbol(symbol, "条件单交易所侧同步认领")`，**没有 `is_own_algo_id` / 前缀判定**。后果：用户在非豁免 symbol 上的手动条件单会被引擎认领，随后 `cleanup_orphaned_orders`（`:2243-2280`）就可能在"仓位已平或已翻向"时**撤掉它**，并且它的成交会被 `_record_algo_fill_if_triggered` 记进引擎账本。该文件里 `ALGO_OWN_PREFIXES` 与 `ForeignAlgoScope.own_only` 已存在（`core/okx_client.py:2571` 的 `cancel_all_orders(only_own=True)` 就在用），所以这是**一处已有正确判据的漏接**，不是缺能力。同站点另两处小缺陷一并登记：撤单点 `except Exception: pass` 把"没撤成"打成不存在；日志行不带 `clOrdId`，事后无法归属。按手动单铁律，这条是**今天唯一还能直接吃掉用户手动单的路径**，建议列为下一轮第一位。
+- **#206（P2）**：`_cap_close_qty_to_exchange` 静默夹量（见上面第三种危害形态，今日两条实盘指纹）。修法方向不是"不夹"，而是**把夹量提到 WARNING 并带上两个数与请求来源**，以及查清 ETH 那笔 0.042 的来源（本地平仓量比交易所持仓高 5.25 倍，属 #136 族的过量报告仍活在策略退出路径上）。另附带两条今日现场：`orders.db` 那行仍记 `quantity=0.042` 而实发是 0.008（**账本不反映被夹后的量**）；`Ghost position cleanup failed: 'SQLiteStorage' object has no attribute 'delete_open_record'` 出现 2 次（15:04:16、15:06:45）＝与 #191 同型的"调用生产不存在的方法、异常被吞"。
+
+### 边界（如实）
+
+#202 修的是"如果要减仓/全平，减多少"——今天账户全平、窗内零动单，因此**实盘面本轮没有拿到一条新正门的成功成交回执**；证据强度＝改前 23 例数值红 ＋ 改后 57 例绿 ＋ 回归 6394 ＋ 观察窗"该沉默的链确实沉默"。真正的端到端首证要等下一次账户级处置发射（`reduce_position_enabled` 仍按您的决定未上膛；`trading_recovery` 那条是唯一会自动发射的，它有 #193 门限）。
+
+### 下一步（按序，我继续自主决定）
+
+① **#205**：条件单认领补 `is_own_algo_id` 门禁 ＋ 撤单异常不再 `pass` ＋ 日志带 `clOrdId`（纯收紧，零新增动单能力，属"不该碰别人的单"这条铁律的直接残留）。
+② **#203**：`stack_pids_to_kill()` 的解码健壮性——它决定重启链第一道守卫是否可信。
+③ **#206/#204**：两条可观测性收口（WARNING 化＋异常留痕＋熔断可复位）。
+④ **#197**（execution 28 键差异表＋费率联动）独立一轮；#190 取整与 #170 口径继续等证据；剩余授权队列（#192、#195、#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#185–#189、#172、#173）照旧。
+
 

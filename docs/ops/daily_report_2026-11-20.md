@@ -330,3 +330,101 @@ worktree 两跑：Pass A 直接对 HEAD 收集 → `ModuleNotFoundError: core.ri
 须您定：① **KillSwitch 解除＝恢复交易**（先例 #72/#103，我不会自行解除）；② `manual_override_liveness.enabled=true` 上膛；③ `reduce_position_enabled`；④ #170 豁免表内引擎自有仓口径（本轮又 2 条现场证据）；⑤ #174 阈值极性、#173 阈值重标、#172 看板写路径。
 
 销账：**#180、#163、#169、#181 结案**（#180/#163 实盘回执待补，已如实标注）。剩余授权队列继续推进：#155、#158、#62、#59、#132、#139、#140、#130、#104、live_owned、#182、#183。
+
+## 五十四、第四十轮：#182 对账「没问到」≠「确无挂单」＋取证推翻上一条减仓结论（11:45–12:1x）
+
+### 54.1 本轮主题
+
+第 39 轮队列第一位 #182：把挂单/持仓查询的**失败**与**空集**拆开，让对账在"没问到"的轮次里不改本地状态。这条修完，收尾取证时我自己把上一轮写下的一句话推翻了一个数量级——`services/trading_recovery.py` 的第二条减仓链**正在实盘每天 23 轮下无主市价 reduceOnly 单**。本轮的代码面是收敛（零动作变化），发现面是本轮真正的产出。
+
+### 54.2 #182 根因：塌缩式失败
+
+`OKXClient.get_orders()` 在 `code != "0"` 与 `except` 两条路上都 `return []`。调用方拿到的 `[]` 同时承载两种语义：
+
+1. 问到了，交易所确实没有挂单；
+2. 没问到（超时、鉴权失败、限频、网络断）。
+
+`_perform_reconciliation` 把 2 读成 1，且 `auto_repair` 默认 True ⇒ **本地全部 LIVE 挂单被判 CANCELLED**。这与 #129 当年误摘豁免表是同一个缺陷类：失败路径塌缩进"正常空结果"，下游按空结果做不可逆的状态改写。今日日志里 `TimeoutError` 在挂单侧出现过（本轮观察窗内又出现一次，见 §54.4），触发条件不是假设。
+
+### 54.3 修法：`*_checked` 语义 + 两侧 fail-closed
+
+- `core/okx_client.py:2558` 新增 `get_orders_checked()` → `Optional[List]`，失败＝`None`；`get_orders()` 原样委托，**旧契约不动**，现存调用点一行不改也不会坏。
+- `execution/order_synchronizer.py:485-512`（挂单侧）：`None` 或非 list ⇒ `is_consistent=False` ＋ `order_mismatches=[{"type": "query_failed", ...}]` ＋**绝不进入修复分支**；`#182 对账放弃挂单侧修复` 告警仅在 `self._auto_repair and self._live_orders` 时打（书已平时无事可放弃，不打扰取证）。
+- `:571-588`（持仓侧）对称同一处理。
+- 删掉两处永不成立的 `elif ... is not None` 死守卫。
+- `_full_sync_positions` 不再把持仓同步记到 `order_rest` 通道——那既抬高持仓实体的版本、又掩盖挂单查询失败；通道归正留给 #185/#187 继续收拾。
+
+### 54.4 实盘端到端首证（本轮最强证据）
+
+起栈后 5 分 54 秒，新分支在生产自己打了一次：
+
+```
+12:02:59.137 ERROR execution.order_synchronizer:_perform_reconciliation:500 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError:
+```
+
+同一条语句改前在 `:493`、改后在 `:500`（diff 净 +7 行精确对上）。这一行同时给出三件事：**代码已加载**（行号指纹）、**10s 级交易所超时确实发生**、**该轮没有据此改本地状态**（`#182 对账放弃挂单侧修复` 未打印＝`_live_orders` 为空，属设计内跳过而非判据失效）。另有两处独立行号复算：`_full_sync_positions:396→:402`、`_reconciliation_loop:429→:436`。
+
+### 54.5 取证推翻自己：第二条减仓链在实盘发射
+
+第 39 轮日报 §53.12 我写的是"REDUCE 仍 `reduce_position=False`、EMERGENCY 只 L0 冻结开仓、**无自动减仓路径**"。这句**只对 #126-b 缓解链成立**。本轮 bills 取证发现 `services/trading_recovery.py:_action_reduce_positions:359-397` 是一条**独立、且正在实盘发射**的减仓路径：
+
+- 今日 23 轮触发，节拍＝`drawdown_exceeded` → 自适应冷却（`cooldown=0.25h`，日志 191 条 `Recovery cooldown active`）；
+- 31 笔 `sz=0.01 reduceOnly` 下单请求，09:00–12:10 窗口 **6 笔成交**，pnl 全正合计 **+0.4164**、fee −0.0067；
+- 该路径直接 `okx_client.place_order(..., reduce_only=True)`：**不查豁免表、不做归属判定、不带 `okxqt` 前缀 clOrdId**。文件内 `manual_override` / `is_protected` / `okxqt` 三个词 grep 命中数为 0。
+
+后果：#124 提交出口复核、#166 归属门禁、#98 黑名单门禁**对这条链一条都不生效**。这是 #71/#96/#98/#115/#124/#166 六轮同族缺陷的**第七个实例**，也是唯一一个当前正在真成交的。现场佐证：今日被平的 XRP-USDT-SWAP short **就在豁免表内**——11:22:36 对账仍打 `跳过 XRP-USDT-SWAP short 的止损恢复——手动开单白名单持仓`，即保护表在另一条链上被完整绕过。
+
+外加一个语义级缺陷：`kernel/contracts.py:98-103` 的 `round_up` + `min_one_lot` 地板把 50% 减仓的下限钉成 1 张 ⇒ 仓位越平越小、**永远平不掉**，"减仓"在这条链上结构性失效。
+
+登记 **#190（P1）**。金额小（+0.4164），危害不在亏损，在**无主市价单流**：这些单子按现行规则不属于"我们下的单"，动单审计与人工核对都看不见它们的意图。
+
+### 54.6 顺带纠正一条误判
+
+我一度怀疑"11:22 白名单还在、11:58 交易所 0 持仓"是本轮重启平的仓。bills 证明 6 笔 reduceOnly 成交全部落在 09:35:46–11:22:34（重启前 35 分钟以上），`orders.db` 末笔 09:09:48、起栈后 0 新行 ⇒ **与重启无关**。误判在取证阶段被自己否掉，未进入任何动作。
+
+### 54.7 #183 结论（本轮只做分析，代码下轮做）
+
+`_recover_stop_losses_after_restart` 的 docstring 声称"仅重启后调用一次"。实际上**不存在**任何"重启专属"调用点——唯一调用点 [_reconciliation.py:179](file:///E:/新建文件夹/okx_quant_trading/execution/order_executor/_reconciliation.py#L179) 在 10 秒周期的 `_reconcile_positions` 链上。今日 2504 条 INFO（1970 XRP short／534 ARB long，全是白名单跳过行），而真正的恢复行 `Recovered stop loss registration` 今日 **0 条** ⇒ 真信号被周期噪声彻底淹没。
+
+修复范围定为**零行为改动**：改名＋docstring＋日志去重/降级。行为面（重注册会刷新 `_position_entry_time`）拆出去单独决策，不让资金路径变更混在里面。
+
+### 54.8 #191 与 #192（分析副产物，均已核实）
+
+- **#191（P2）**：[_close_qty_guard.py:174](file:///E:/新建文件夹/okx_quant_trading/execution/order_executor/_close_qty_guard.py#L174) 调用 `self._place_order_checked(...)`，而这个方法**在仓库里不存在**（全库 grep 仅此一处引用）⇒ `AttributeError` 被 `:178` 吞成一条 warning。今日残留清扫仅 1 次尝试（09:09:39）即失败；即便成功，第 9 个位置参数是字面量 `""`＝空 clOrdId，又回到 #190 那类"无主单"。
+- **#192（P2）**：周期性重注册会刷新 `_position_entry_time`（`_reconciliation.py:413`），而 [_signal_handling.py:424](file:///E:/新建文件夹/okx_quant_trading/execution/order_executor/_signal_handling.py#L424) 的时间退出以它为时钟 ⇒ 反复重注册会让持仓**永不"变老"**，time-based exit 不会触发。今日 0 次命中＝潜伏。
+
+### 54.9 门禁与回归
+
+- 复杂度：`PASS`（`--update` 显式重锚 444 文件／228,865 LOC／超长函数 68 **未增**）。重锚理由已披露：新增原语必然抬 LOC，不为零收益去做注释压缩。
+- 架构：`PASS 19 包 / 0 环`。
+- 动单审计：`PASS 62/0`——**本轮未新增动单出口**。
+- 全量回归（BelowNormal）：`SUMMARY: 6325 passed, 46 warnings in 460.66s`，launcher `rc=0`；6297＋28＝**6325 精确对平**，窗内无并发 pytest。
+- 改前红证：新 `tests/unit/test_r40_reconcile_fail_closed_182.py` 内"旧写法复刻"反证 15 例对改前 HEAD 实测红。
+- 回归窗内 state-guard 两条 `polluted_not_restored`（`agi_decision_lineage.json`／`agi_pending_actions.json.history.json`）：mtime 11:49、末条 `cycle=1579` `timestamp=11:49:54`＝实盘 AGI 循环自己的周期写，属 #123 家族，未回写、`data/` 未被测试改动。
+
+### 54.10 重启与起栈健康
+
+重启链全程 rc=0：`backup_state.py --label pre_restart_r40` → **VERIFY OK**（trading.db 80,904,192B integrity=ok／orders.db 13,225 行／45 JSON）→ 停栈前现读 `stack_pids_to_kill()`＝6 枚全实栈（main/watchdog/dashboard 各桩+真，无 pytest／探针）→ `stop.py`（8080 已释放、lock/heartbeat/startup_status 清理）→ **轮转 `SUMMARY: ok rotated=2 skipped=0`**（归档 `data/archive/ledger_pre_rotate_20261120_115650`，轮转后 `risk_events.jsonl` 每条新行只能来自 `72b5cfb`）→ 隐藏 `start.py` → 11:57:05 起、`phase=running` `startup_elapsed_seconds=10`。
+
+起栈健康项：`startup sync: local=0 exchange=0 aligned=0 inserted=0 dirty=0 ok=True`、`trading gate OPENED`、`OrderPatrolService started`、`#126-b mitigation policy` 3 行、`Traceback` 0、`error_2026-11-20.log` 起栈后 0 行、`orders.db` 起栈后 0 笔且 `init/pending/live/partially_filled` 全 0。
+
+只读交易所核对（`_probe_api.py` rc=0，三条 GET 全部成功）：`positions=0`、`pending_orders=0`、`conditional algo=0`、`totalEq=132.0723`、`frozenBal=0.0`、`imr=0.0`；drift 权益桥残差 −0.152（阈内）。
+
+**KillSwitch 未被本轮触碰**：`KillSwitch restored as ENABLED from disk (fail-closed)`，`kill_switch_state.json` 的 `enabled=true reason=realtime_risk risk_concentration value=0.8090 triggered_at=2026-11-19T22:16:47` 与 history 均未改动。
+
+### 54.11 观察窗（11:57:05–12:08:28，11.4 分钟）
+
+- ERROR 11 行**全属既有族**：`patrol pull timed out` 2／`巡检拉取挂单超时` 告警 2＋1 送达／`_full_sync_positions` `TimeoutError` 1／`Failed to sync positions` 1／`Recovery circuit open for position_rest: 3 consecutive failures` 1／#182 站点 1。
+- 停摆 5 次累计 12.4s：3 次落在 11:57:07–:27 起栈预热，2 次在 12:02:23／12:03:25 与同分钟 OKX 超时簇重合。**高于 #69 记录的 2.5/h 地板 ⇒ 须在 T+30 复测**；#182 没增加任何 REST 调用（同一个查询换原语），不构成因果。
+- 闸门 CLOSED 2／OPENED 3 成对，均为 `patrol_api_failed` 自开。
+- 起栈后 recovery 只执行了 `check_strategy_status`／`clear_pending_orders`／`reset_signal_generation` 三项，`Reducing positions by 50%` **0 次**（浮亏判据 `drawdown 0.79% < 6.00%` 已不成立）⇒ 该链在新栈上尚未复现，结案判据留给下一条 bill。
+
+### 54.12 判定
+
+**通过，第 40 轮闭环。** #182 五证齐：代码、28 例测试、改前红证、三门禁绿、回归 6325／rc=0，再加实盘 11 分钟内端到端自发首证（`:500` 行号指纹）。**钱的动作面零变化**：动单审计 62/0、起栈后 `orders.db` 新增 0 笔、KillSwitch 与 `reduce_position_enabled` 均未上膛、豁免表未动、0 行新风险事件。
+
+本轮真正的价值在发现面：**#190 推翻了第 39 轮"无自动减仓路径"的结论**，并证明一条不查豁免、不判归属、不带前缀的市价减仓链已连续多日实盘成交。这条比我修的对账口径严重一个量级，处置口径须您定。
+
+须您定：① **#190 处置口径**（该链接入 `is_protected_symbol`/归属判定/clOrdId 前缀，还是整链改为只建议不下单）；② KillSwitch 解除＝恢复交易（先例 #72/#103，我不会自行解除）；③ `manual_override_liveness.enabled=true`；④ `reduce_position_enabled`；⑤ #170 豁免表内引擎自有仓口径；⑥ #174 阈值极性、#173 阈值重标、#172 看板写路径。
+
+销账：**#182 结案**。**新登记 #190（P1）、#191（P2）、#192（P2）**。剩余授权队列：#183（结论已出，代码待做）、#191、#192、#155、#158、#62、#59、#132、#139、#140、#130、#104、live_owned、#185、#186、#187、#188、#189；#190 因涉及动单语义变更，代码可先写但**上膛与派发口径待您定**。

@@ -718,4 +718,68 @@ if is_unowned_risk_order("trading_recovery", position.symbol):
 ③ **#206/#204**：两条可观测性收口（WARNING 化＋异常留痕＋熔断可复位）。
 ④ **#197**（execution 28 键差异表＋费率联动）独立一轮；#190 取整与 #170 口径继续等证据；剩余授权队列（#192、#195、#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#185–#189、#172、#173）照旧。
 
+## 五十八、第四十四轮：#205 条件单认领归属门禁 ＋ #203 进程枚举解码健壮性（16:1x–17:26）
+
+### 本轮的决策前提
+
+第 43 轮给的序是 ①#205 ②#203 ③#206/#204 ④#197。本轮把 ①② 打包成一次重启，理由不是省事：#205 是当时**唯一还能直接吃掉用户手动单**的路径（手动单铁律优先级最高），而 #203 决定的是"重启链第一道守卫可不可信"——本轮正好要用它，先修再用的顺序是唯一不自欺的排法。③④ 留下一轮。
+
+### #205 根因与改法（`core/conditional_order_manager.py`）
+
+- `_sync_with_exchange` 把 `orders-algo-pending` 枚举出来的**每一张**条件单塞进 `self._active_orders`，唯一门禁是 `is_protected_symbol(symbol)`。认领这一步实际交出去两项权力：`cleanup_orphaned_orders` 只遍历该注册表 ⇒ 用户手动条件单会在"持仓已平/已翻向"时被撤；algo 从 pending 消失时 `_record_algo_fill_if_triggered` 还会把它的成交记进本系统账本。
+- 同一个文件的 51261 溢出清理早就用 `ForeignAlgoScope` 裁过，所以这是**一处已有正确判据的漏接**，不是缺能力——改法因此是把同步口接到同源判据，而不是再发明一套。
+- 五条改动：同步口改走 `scope.own_only(exchange_orders, quiet=True)`；非自有单按**集合跃迁**报一条（15s 节拍重复同一条会淹掉告警面，沿用 #183 手法）；登记项落 `algo_cl_ord_id`（引擎条件单 `clOrdId` 是空串，客户端标识在 `algoClOrdId` 上——这正是 #201 结案时查清的事实）；撤单点的 `except Exception: pass` 去掉，按 #169 口径带异常类型；新增 `failed_kept_for_retry` 回执。
+- 拆这条链时顺带挖出一个**独立的账面缺陷**：原 `except` 分支在"没撤成"之后仍把单子摘出注册表＝账面以为撤了、实际既没撤也没记账（该单的 TP 回执永久丢失）。改为 `continue` 保留登记，下一轮再撤，成交仍会经 `_sync_with_exchange` 的 history 落账。
+
+### #203 根因与改法（`kernel/process_scope.py`）
+
+- `subprocess.run(text=True)` 的解码发生在**读线程**里。本项目路径含中文（GBK 字节），而 pytest/栈可能跑在 UTF-8 模式 ⇒ 解码在 reader 抛异常、`proc.stdout` 变 `None`、`python_process_rows()` **静默返回 `[]`**。
+- 三个消费方都把空清单读成"栈里没有进程"：`start.py` 的 [1/5] 清理放行、`stop.py` 报"已停干净"、轮转脚本判"没有栈在写台账"。也就是说**重启链的第一道守卫可以在特定码页下整体失效且不报错**。
+- 改法：bytes 捕获 ＋ 候选码链（utf-8/gbk/mbcs，最后兜 latin-1 单字节必然成功——只可能把中文解成乱码，不可能把整行解丢，因为判据所需的 PID 与 `_PROJECT_MARKER` 都是 ASCII）＋ 枚举失败必打 ERROR，让"空清单"重新变得可信。
+
+### 改前必红 / 门禁 / 回归
+
+- 改前反证在隔离 worktree 对 `21f00ae` 实测：**13 failed / 29 passed**（本文件 8 条红），红全是**集合/计数/日志内容**断言不符，不是属性不存在——#191 那条教训（伪造的方法只能证明测试自己）的直接应用。反向控制 5＋3 例在 HEAD 本绿，证明修法没把引擎自己的条件单也挡在门外（少处置不是目的，正确处置才是）。
+- 全量回归：**`6415 passed, 1 xfailed, 45 warnings in 452.85s`**，0 条 FAILED/ERROR；较第 43 轮 6394 净增 21 例（`test_r44_algo_intake_ownership_205.py` ＋ `test_process_scope.py` 现共 42 例）。背书按 #137 口径读汇总行，不看退出码。
+
+### 重启链（授权批，全程 rc=0）
+
+`backup_state.py --label pre_restart_r44` → **VERIFY OK**（`backup/pre_restart_r44_20261120_164755`）→ 停栈前用 `-X utf8` 复现 #203 的修复效果（`python_process_rows()` rows=20、栈 PID 6 枚全部可枚举）→ `stop.py` → 轮转 `rotated=2` → `start.py` **16:48:49**、引擎 PID 15508、`Git 提交: 63e09cf`（代码装载第一证）。
+
+### 观察窗（16:48:49–17:04:59，T+16.2 分钟，3508 行）—— 但这个窗不是在权威日志里读到的
+
+取证时先撞上一个我自己的事故（下面 #208）：`data/logs/system_2026-11-20.log` 停在 **16:48:14**，比新栈启动还早 35 秒。因此本窗的计数全部来自实栈真正在写的临时文件（`%TEMP%\qoder_r44_logs\system_2026-11-20.log`，停栈后已原样归档到 `data/archive/leaked_r44/system_2026-11-20_live_stack_PID15508.log`，全窗 6631 行至停栈）。
+
+- **级别构成**：INFO 1517 / DEBUG 1681 / WARNING 295 / **ERROR 11** / **CRITICAL 4**，Traceback 0。
+- **11 条 ERROR 逐条归因**（不留"未知"）：巡检与超时族 **10 条**＝`Failed to sync positions: TimeoutError` ×2、`patrol I/O timed out: operation=fetch_open_orders` ×2、`patrol pull timed out after 10.0s` ×2、`ALERT [order_api_patrol_failed]` ×2、`Alert [order_api_patrol_failed]` ×1、`#169 Reconciliation: failed to fetch exchange orders: TimeoutError` ×1（全部属 #62/#157/#169 既有族）；另 **1 条**＝`Recovery circuit open for position_rest: 3 consecutive failures`，正是 **#204** 的指纹，16:50:28。
+- **4 条 CRITICAL**：3 条是 `[manual-override-scope] 黑名单强制平仓 已跳过 ETH-USDT-SWAP`（16:49:24 / 16:54:27 / 17:04:33）——**这 3 条是假的**，见 #207；1 条是 `条件单心跳补挂止损/止盈 已跳过 ETH-USDT-SWAP`（16:59:32），这条路径本身是真的，但被挡住的原因是豁免表里那条 2026-09-14 的陈旧 `ETH-USDT-SWAP:short` 登记，而引擎当下持有的是 **ETH 多单**（`ema_trend`，0.08 张名义）——即 #170/#129 的危害方向（保护性动作不执行）在实盘第 N 次复现。
+- **#205 实盘零可观测变化，且这正是预期**：`#205 非本系统条件单不认领` 0、`[algo-scope]` 0、`Synchronized order from exchange` 0、`Cleaned orphaned` 0、`Orphan cancel failed` 0。交易所侧 4 张条件单**全部自有**、非自有 0 张 ⇒ 门禁没有东西可拒。这条只能算"沉默的正证"（该拒的没来，该留的留住了），强度边界写在下面。
+- **交易闸门**：启动 `OPENED` ×1（16:49:00，`启动同步通过`）；`CLOSED: patrol_api_failed` **×2**（16:58:43、17:00:33），两次都由巡检自愈在 **13.2s / 14.6s** 内重开。换算下来本窗 ≈**7.4 次关闸/小时**，与 #62 全天 81 次的量级一致（本窗偏高的原因是同期有取证负载）。
+- **风险侧签名全零**：`Closing blacklisted position`、`Order placed`、`place_reduce`、`Reducing positions`、`CLOSE-QTY`、`residual sweep` 均 0；`trade_records` 无新增。
+- **您的授权态未被改写**：`kill_switch_state.json` mtime 仍 **12:25:39**、`enabled=false`；豁免表仍 **32 条**、mtime 11-19 15:42:56；权益 132.3823、持仓 ETH 多单 0.08 原样跨过重启。
+
+### 一条被"少了 2 行"的账本，查到了机制（#144 首次在实盘咬人）
+
+停栈备份对比显示 `trade_records` 从备份的 837 变成 835。第一反应是"账本丢了 2 行"，但本轮把它查到了机制层：16:49:03 有指纹 `Order sharding: archived 2 closed trades into months ['202609']`（`data/sqlite_storage.py:1095 archive_closed_trades(before_days=60)`，同库同事务内 `INSERT OR IGNORE` 进月度分片再 `DELETE`）。两条消失的记录是 XRP/DOGE 的 2026-09-21 空单（pnl −0.4738 / −0.2483），现在都在 `trade_records_202609`（该分片 235 行）。
+
+所以：**不是数据丢失，是 #144 的读口径缺口第一次在实盘取证中显形**——`get_trade_records_checked` 只看热表，任何跨 60 天的贡献聚合都在静默少算，而且少掉的恰好是"最早的、最能说明策略是否长期有效"的那批。台账 #144 由"潜伏"升为"已实盘观测"。
+
+### 自查自曝：#208（本轮我造成的运维退化）与 #207（假 CRITICAL）
+
+- **#208（P1，运维安全）**：我给回归会话导出 `OKQUANT_LOG_DIR` 做日志隔离——而 `tests/conftest.py` 本来就自己设了这个变量，**这次导出是多余的**；`start.py` 继承调用方环境 ⇒ 实栈三个进程（watchdog 55108 / 引擎 15508 / 看板 55236）的 sink 全指向 `%TEMP%\qoder_r44_logs`，权威取证文件 `data/logs/system_2026-11-20.log` 从 16:48:14 起整整冻结约 38 分钟。#196 那句"实盘进程不读本变量"**从来没有被代码保证过**，只是一条注释。后果不只是取证不便：这期间任何真实故障都不会出现在运维默认要看的那个文件里。第 45 轮把它判据化（覆盖必须与测试会话标记成对出现）。
+- **#207（P2，告警面）**：`_close_blacklisted_positions` 把归属门禁写在**命中判定之前**，于是任何在豁免表里的持仓——哪怕与黑名单毫无关系——都会先留一条 `黑名单强制平仓 已跳过` 的 CRITICAL。ETH 一天 10 条就是这么产生的，而黑名单只有 4 条（`UNI-USDT-SWAP|grid`、`AVAX-USDT-SWAP|grid`、`IOST-USDT-SWAP`、`MINA-USDT-SWAP`）。危害两条：假 CRITICAL 进告警面（#149 家族），以及操作者会把"强平跳过"读成一次真实处置意图。第 45 轮把门禁挪到命中之后，跳过语义一字未动。
+
+### 边界（如实）
+
+1. #205 是纯收紧，而今天账户上没有一张非自有条件单 ⇒ **本轮没有"拒绝认领"的正面发射证据**。证据强度＝改前 13 红 ＋ 改后绿 ＋ 回归 6415 ＋ 窗内"该沉默的链确实沉默"。真正首证要等用户在某个非豁免 symbol 上挂一张手动条件单。
+2. 观察窗本身的可信度受损：它的来源是临时目录里被我自己泄漏过去的那份日志。数字是真的（那份文件确实由实栈 PID 15508 写），但**取证路径已经不正规**，第 45 轮重启后必须回到权威文件重测一遍才算闭环。
+3. 11 条 ERROR 里没有一条是本轮代码引入的，但也没有一条被本轮消掉——#62/#204 仍排队。
+
+### 下一步（按序，我继续自主决定）
+
+① **#208 判据化 ＋ #207 判定次序**（第 45 轮，一次重启吃两项，见 §59）。
+② 重启后回到 `data/logs` 重测观察窗，把 #205/#207 的"已修已激活"落到正规取证路径上。
+③ **#206 / #204** 两条可观测性收口（静默夹量 WARNING 化；恢复熔断带异常类型＋可复位）。
+④ **#197**（execution 28 键差异表＋费率模型）独立一轮；剩余授权队列照旧。
+
 

@@ -80,6 +80,10 @@ class StructuredLogger(AbstractLogger):
     # 实盘 app log（data/logs/system_*.log），运维取证就分不出哪一行是真引擎写的。
     # 默认保持历史路径 data/logs：引擎侧行为零变化。
     _default_log_dir = "data/logs"
+    # #208: "实盘进程不读本变量"过去只是注释里的假设。第44轮调用方 shell 残留的这个变量被
+    # 整栈继承 ⇒ 实盘日志整整一窗写进 %TEMP%，data/logs 停在 16:48:14。现在覆盖必须与
+    # 测试会话标记成对出现，孤身一个目录变量不再被承认。
+    _TEST_SESSION_MARKER = "OKQUANT_TEST_SESSION"
 
     def __init__(self, service_name: str = "trading_system"):
         self._service_name = service_name
@@ -89,10 +93,24 @@ class StructuredLogger(AbstractLogger):
         logger.info(f"StructuredLogger initialized for {service_name}")
 
     @classmethod
+    def _log_dir_override(cls, environ: Optional[Dict[str, str]] = None) -> Optional[str]:
+        """测试会话的 sink 目录覆盖；非测试会话一律 None（= 用 `_default_log_dir`）。"""
+        env = os.environ if environ is None else environ
+        if env.get(cls._TEST_SESSION_MARKER) != "1":
+            return None
+        return env.get("OKQUANT_LOG_DIR") or None
+
+    @classmethod
+    def effective_log_dir(cls, environ: Optional[Dict[str, str]] = None) -> str:
+        """本轮生效的日志目录——启动器用它打指纹，运维据此确认实盘日志落在哪儿。"""
+        return cls._log_dir_override(environ) or cls._default_log_dir
+
+    @classmethod
     def _register_file_sink(cls):
         """注册文件 sink（幂等：同一路径只添加一次，避免日志重复输出）。"""
+        leaked = os.environ.get("OKQUANT_LOG_DIR")
         sink_path = os.path.join(
-            os.environ.get("OKQUANT_LOG_DIR") or cls._default_log_dir,
+            cls.effective_log_dir(),
             "system_{time:YYYY-MM-DD}.log",
         )
         with cls._sinks_lock:
@@ -106,6 +124,14 @@ class StructuredLogger(AbstractLogger):
                 compression="zip"
             )
             cls._registered_sinks.add(sink_path)
+        # 每个进程一行：日志到底写在哪儿，取证时不该靠猜。
+        logger.info(f"StructuredLogger 文件 sink: {sink_path}")
+        if leaked and cls._log_dir_override() is None:
+            # 忽略得无声无息 = 日志"凭空消失"，下次照样再踩；这里必须留一条能查到的线。
+            logger.warning(
+                f"#208 已忽略非测试会话注入的 OKQUANT_LOG_DIR={leaked}"
+                f"（{cls._TEST_SESSION_MARKER}!=1），日志仍写 {sink_path}"
+            )
 
     def set_context(self, **kwargs):
         """设置日志上下文（全局）"""

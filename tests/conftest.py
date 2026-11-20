@@ -20,6 +20,10 @@ _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 # 往 CWD 相对的 data/logs/system_*.log 追加，而实盘引擎写的是同一个文件——测试行和引擎行混在
 # 一起，运维取证窗口就失去分辨力（2026-11-20 第41轮"减仓链今天触发 24 次"的计数因此作废）。
 # 会话启动即把 sink 目录改指 tmp；实盘进程不读本变量，日志路径与历史完全一致。
+# #208 追加：光设目录不够——"调用方 shell 里残留 OKQUANT_LOG_DIR"就能把实栈日志搬出仓库
+# （第44轮实盘真发生：data/logs 停在 16:48:14，之后的引擎行只在 %TEMP% 里）。
+# 于是覆盖改成"必须同时显式自证是测试会话"才生效，本文件负责写下这个自证。
+os.environ["OKQUANT_TEST_SESSION"] = "1"
 os.environ["OKQUANT_LOG_DIR"] = os.path.join(
     tempfile.gettempdir(), f"okq_test_logs_{os.getpid()}"
 )

@@ -209,8 +209,6 @@ class RiskGateSyncMixin:
                         continue
 
                     symbol = position.symbol
-                    if is_protected_symbol(symbol, "黑名单强制平仓"):
-                        continue  # 手动开单仓不替用户平：黑名单只约束本系统自己开的仓
                     pos_side = position.side  # "long" / "short"
 
                     # P0: 复合维度黑名单匹配
@@ -228,6 +226,14 @@ class RiskGateSyncMixin:
                             continue
                     else:
                         continue
+
+                    # #207：归属门禁必须排在命中判定之后。排在前面时，凡是在豁免表里的持仓
+                    # ——哪怕根本没被拉黑——都会先留一条「黑名单强制平仓 已跳过」CRITICAL。
+                    # 2026-11-20 实盘 ETH-USDT-SWAP 一天 10 条就是这么来的（黑名单里只有
+                    # UNI/AVAX/IOST/MINA，ETH 从未上榜），假 CRITICAL 既进告警面（#149 家族），
+                    # 又会被操作者读成"引擎想平我的仓被挡住了"。跳过语义一字未动。
+                    if is_protected_symbol(symbol, "黑名单强制平仓"):
+                        continue  # 手动开单仓不替用户平：黑名单只约束本系统自己开的仓
 
                     # 冷却检查：避免平仓信号发出后仓位尚未成交而重复下单
                     if now - self._blacklist_close_ts.get(symbol, 0) < self._blacklist_close_cooldown:

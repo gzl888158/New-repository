@@ -126,6 +126,8 @@ def _capture_sink_paths(tmp_path, monkeypatch, env=None):
         monkeypatch.delenv("OKQUANT_LOG_DIR", raising=False)
     else:
         monkeypatch.setenv("OKQUANT_LOG_DIR", str(env))
+        # #208：覆盖只对显式声明的测试会话生效，本文件的用例代表测试会话自己。
+        monkeypatch.setenv("OKQUANT_TEST_SESSION", "1")
     ul.StructuredLogger._register_file_sink()
     return added
 
@@ -139,6 +141,8 @@ def test_sink_dir_honours_env_override(tmp_path, monkeypatch):
 
 def test_sink_dir_default_unchanged_for_engine(monkeypatch):
     # 实盘进程不读 OKQUANT_LOG_DIR：默认目录必须仍是历史的 data/logs，本轮不改引擎写日志的位置。
+    # #208 起这条前提由判据保证，不再只靠"调用方环境恰好干净"。
+    monkeypatch.delenv("OKQUANT_TEST_SESSION", raising=False)
     added = _capture_sink_paths(None, monkeypatch)
     assert len(added) == 1
     parent = os.path.normpath(os.path.dirname(os.path.abspath(added[0])))
@@ -153,6 +157,7 @@ def test_sink_registration_is_idempotent_per_path(tmp_path, monkeypatch):
         lambda sink, **kw: added.append(sink) if isinstance(sink, str) else None,
     )
     monkeypatch.setattr(ul.StructuredLogger, "_registered_sinks", set())
+    monkeypatch.setenv("OKQUANT_TEST_SESSION", "1")
     monkeypatch.setenv("OKQUANT_LOG_DIR", str(tmp_path / "logs"))
     ul.StructuredLogger._register_file_sink()
     ul.StructuredLogger._register_file_sink()

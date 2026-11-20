@@ -873,4 +873,131 @@ if is_unowned_risk_order("trading_recovery", position.symbol):
 ④ **#210**：日志加进程身份（P3，但它是上面所有取证的可信度底座，紧随③）。
 ⑤ **#197**（execution 28 键＋费率模型）独立一轮；#170 口径继续等证据（今日再次复现，方向仍是保护不执行）；剩余授权队列（#192、#195、#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#185–#189、#172、#173、#176、#177）照旧。
 
+---
+
+## 六十、第四十六轮：#209 收掉"测试进程打开实盘权威日志"这项能力（18:1x–18:5x，纯测试面料）
+
+### 本轮性质：不重启，且"不重启"本身是被证明的而不是被声称的
+
+改动全部落在 `tests/`（conftest 门禁 1 处 ＋ 新判据文件 1 个 ＋ 既有用例 A4 去真注册）。判据不是"我觉得没动生产"，而是：
+
+```
+git diff --stat fea525d..HEAD -- . ':!docs' ':!tests'   →   （空输出）
+```
+
+即运行中的引擎 PID 36412 内存里的代码与 `fea525d` **逐字节同**，本轮没有任何"代码已提交但未装载"的缺口需要重启去补。
+
+### #209 的机制：#196 管"写到哪"、#208 管"谁能改"、都不管"有没有能力打开这个文件"
+
+- #196（第 42 轮）解决的是**目录选择**——测试会话该把日志写去临时目录。
+- #208（第 45 轮）解决的是**权限来源**——只有显式声明 `OKQUANT_TEST_SESSION=1` 的进程才允许改写目录。
+- 两条都没解决第三件事：`StructuredLogger._register_file_sink()` 在**没设任何环境变量**时，默认目录就是 `data/logs`（`_default_log_dir` 是相对字面量）。测试进程不注入任何东西 ⇒ 走默认 ⇒ 直接打开权威取证文件。第 45 轮的 A4 用例正是这么写的（它要证明"默认目录仍是 data/logs"，于是真的把 sink 注册了一遍），产出 2537 行伪造签名（18 CRITICAL／36 ERROR，含一条 `Closing blacklisted position ETH … size=503.0`）。
+- 本轮把它变成**能力移除**：不是"注释里叫测试别这么干"，是"这么干就抛"。
+
+### 改法（两层，生产行为一字未改）
+
+`tests/conftest.py` 会话级桩：
+
+```python
+_real_logger_add = loguru.logger.add
+
+def _live_log_dirs():
+    """本进程一旦写入就会污染取证面的目录：仓库 data/logs、仓库 logs，以及 CWD 相对的
+    data/logs——StructuredLogger._default_log_dir 是个相对字面量，污染的机制就是它。"""
+    return {normpath(join(_DATA_DIR,"logs")).lower(),
+            normpath(join(dirname(_DATA_DIR),"logs")).lower(),
+            normpath(abspath(join("data","logs"))).lower()}
+
+def _guarded_logger_add(sink, *a, **kw):
+    if _resolves_to_live_log_dir(sink):
+        raise RuntimeError("#209 测试会话禁止注册实盘日志 sink：%s。…把 sink 改到 tmp_path，"
+                           "或打桩 loguru 的 add 只断言路径。" % sink)
+    return _real_logger_add(sink, *a, **kw)
+
+loguru.logger.add = _guarded_logger_add
+```
+
+第三个目录项是本轮的关键：`_default_log_dir="data/logs"` 是**相对**的，同一个字面量在 CWD＝仓库根时落 `data/logs`、在别处落别处。只按绝对路径黑名单拦，等于拦不住真正的那个肇因形态。
+
+`tests/unit/test_r45_…_208_and_blacklist_notice_207.py::test_a4` 改为走 `_capture_sink_paths`（桩 `ul.logger.add`）：落盘目录仍由记录器证明，`#208` 那条 WARNING 改由真实 loguru sink（`logs` fixture，写 tmp）捕获——**判据一字未松，代价（真开文件）归零**。
+
+被否决的三种设计（都记下来，防止下一轮重新发明）：
+
+| 方案 | 否决理由（实测/推演） |
+|---|---|
+| 生产侧 `_register_file_sink` 在测试标记下直接 return None | 调用方 `logger.remove(old)` 会拿到 `remove(None)`——loguru 语义是**摘掉全部 handler**，实盘进程若在测试环境里被导入就会静默失声 |
+| 生产侧早退（不注册文件 sink） | 会打破 #208 的 A1/A5（它们正是断言"默认目录仍是 data/logs"），且 `_registered_sinks` 被污染后幂等判据失真 |
+| 用环境变量标记区分 | A1/A4/A5 显式 `delenv`，标记在那些用例里必然缺席——拦不住本次真正的肇因路径 |
+| **采纳：测试面料 fail-closed 抛错** | 生产零改动、判据可证伪（C1/C2/C3/C5 改前必红）、越界即红而不是静默污染 |
+
+### 改前必红（detached worktree @ `59c7364`，绝不碰实树）
+
+`test_r46_live_log_sink_refusal_209.py` 6 例：**C1／C2／C3／C5 红，C4／C6 绿**（后者是反向对照，证明门禁没顺手放宽正常能力）。C1 在 HEAD 的 stderr 里留下了本轮最有力的一句证据——
+
+```
+StructuredLogger 文件 sink: data/logs\system_{time:YYYY-MM-DD}.log
+```
+
+这一行本身就是"pytest 进程真的打开了实盘文件"的现场指纹；本轮之后它在测试会话里不可能再出现。
+
+### 门禁与回归
+
+| 项 | 结果 |
+|---|---|
+| 复杂度冻结 | PASS，生产 LOC **229243 与上轮完全相同**（本轮零生产改动，LOC 恒等是本轮的额外自证）；规则 [A][B][C] 无违规，未 `--update` |
+| 架构指标 | PASS，19 包 0 环 |
+| 依赖守卫 / blocking-REST | PASS 0 违规 ／ 计数 8＝8（未新增） |
+| 动单审计门禁 | PASS 62／62，待处置 0（本轮不触碰下单面） |
+| commit-msg | PASS |
+| 全量回归（BelowNormal） | **6430 passed ／ 1 xfailed ／ 406.64s**，ps_exit=0；18:36:50 起跑，比第 45 轮 +6 例＝新文件 6 例，精确对平，无失踪用例 |
+
+### 验收判据（本轮真正的交付物）：零指纹
+
+回归窗口 `18:36:47–18:44:06` 内，权威日志 `data/logs/system_2026-11-20.log` 追加 **1065 行**（DEBUG 636／INFO 286／WARNING 130／ERROR 7／CRITICAL 6）。逐签名扫测试面指纹：
+
+`StructuredLogger 文件 sink` 0 ／ `StructuredLogger initialized` 0 ／ `#208` 0 ／ `#209` 0 ／ `CLOSE-QTY` 0 ／ `黑名单强制平仓` 0 ／ `Closing blacklisted position` 0 ／ `test_` 0 ／ `Mock` 0 —— **全部为零**。对照改前那一场同长度回归：2537 行伪造、18 CRITICAL、36 ERROR。
+
+窗口内 13 条 ERROR／CRITICAL 逐条归因（全部为引擎侧，与本轮改动无关，且再次落入既有编号）：
+
+- 18:37:42 ×4：`[order_persistence] patrol I/O timed out … timeout=10.0s` → `patrol pull timed out` → `ALERT [order_api_patrol_failed]` → `Alert [...]`（**#62** 家族）
+- 18:38:04 ＋ 18:43:05 各 ×2：`Alert [agi_alert_action]: 账户保证金与策略账本对账失败；禁止进攻性资金调配…` ＋ 紧跟的 `[alert-delivery] CRITICAL 告警无投递通道（provider 未配置）`（**#148**，详见下节）
+- 18:38:44：`#169 Reconciliation: failed to fetch exchange positions: TimeoutError:`（**#169／#63** 家族，空消息已按第 39 轮要求带上了异常类型）
+- 18:38:57、18:40:07：`Error in full sync orders: TimeoutError:`（**#62／#140**）
+- 18:40:09 ×2：`条件单心跳补挂止损/止盈 已跳过 XRP／ETH-USDT-SWAP：手动开单白名单持仓`（**#117／#170**——保护动作不执行的方向又一次复现）
+
+资金侧（回归窗口）：`orders.db` 新单 **0**、`trade_records` **0**、`risk_events` **0**；KillSwitch 仍是操作者 12:25:39 那次解除态，未被任何写入者改动；`data/trading.db` mtime 18:40:23 属引擎正常节拍（窗口内 account_history／position_history 各 36／66 行，按写入者不可归属＝**#210** 的又一个实例，本轮不据此声称"是引擎写的"）。
+
+### 新量化：#148 的实盘代价第一次有了数字
+
+`data/logs/system_2026-11-20.log` 全天：`禁止进攻性资金调配` **63 次事件**（126 行＝每条告警配一行投递回执，逐行谓词已按 #210 教训区分）；首现 04:33:30，末次 18:48:07（写作此刻仍在发）。62 个相邻间隔里 **60 个落在 290–301 秒** ⇒ 这是**一个 ~5 分钟节拍的固定告警**，不是偶发。而 63 次事件 **100% 伴随"CRITICAL 告警无投递通道（provider 未配置）"**。含义：一条会禁止进攻性资金调配的 P0 级保护性状态，从早上 4:33 起持续了 14 小时、每 5 分钟喊一次，**一次都没有送达过任何通道**。这是 #148（投递器零构造）从"死代码"改判为"实盘告警黑洞"的最强样本。
+
+### 新登记 #211：测试在实盘 `data/` 里建了 SQLite
+
+`tests/unit/test_dashboard.py` 以 20+ 处硬编码 `{"dashboard": {"db_path": "data/test_dashboard_v3.db"}}`（CWD 相对 ⇒ 直接落在**实盘数据目录**）。现状：442,368 B，`mtime 18:40:19`（正落在本轮回归窗口内），单表 `account_history` 2661 行，`timestamp` 跨 2026-10-23 09:56 → 2026-11-20 18:40，内容是合成值（equity 5000.0／margin_rate 0.5）⇒ **不是生产数据泄漏，是每场回归都在实盘目录里长一块**。同类遗留：`data/nonexistent_test.db`（16 KB，10-23）、`data/trades.db`（0 B，11-10）、`data/quant_trading.db`（0 B，11-10）。
+
+危害边界要说准（不夸大）：`scripts/ops/backup_state.py` 的 `DEFAULT_DBS=("trading.db","orders.db")`，所以它**不会**被备份带走；真实危害是（a）state-guard 只快照 `data/*.json`，`.db` 完全在盲区——与 #147 当年只盯 `.jsonl` 是同构盲点；（b）无界增长；（c）运维在 `data/` 里 glob `.db` 的任何脚本都会把它当生产库。#135 已经因"单测在实盘 trading.db 建表"修过一次，说明这不是孤例而是**同类缺陷的第二例**。
+
+### 谓词自我更正（本轮记下的第三个陷阱）
+
+算"回归窗口内有没有新单"时，我第一版写 `where create_time>='2026-11-20T18:36:45'` 得到 **0**，差点当成"资金侧零动作"的证据。真相：`orders.create_time` 是 **epoch 浮点**，SQLite 里数值恒小于任何文本 ⇒ 该谓词**永远为 0**，与有没有新单无关。改成数值区间 `1795171005..1795171446` 后重新得到 0——结论没变，但**证据的成立方式变了**。连同本会话前两次（`^时间戳 \| 级别` 少了 `.µs+0800` 导致把 13 条报成 0 条；`l[:19] > 'ts'` 把 6% 的续行计入），三条一起归档为"过严／类型错配的谓词会静默报告干净"，这正是 #210 要解决的取证可信度问题在**读取侧**的镜像。
+
+### 边界（如实）
+
+- 没删任何日志行：17:14–17:25 那 2537 行伪造仍原样躺在权威文件里，清洗口径待您签字（#147 先例）。
+- 没改 `kernel/unified_layer.py` 一行：`_register_file_sink`／`effective_log_dir` 的生产语义与第 45 轮完全一致，#208 判据仍生效。
+- 没做 #210（日志行加 PID／角色），因此上面"窗口内 1065 行"仍是**按时间窗归属**、不是按写入者归属。
+- `data/test_dashboard_v3.db` 只登记不动删（它不是我的会话产物，删除属于对既有工件的破坏性动作）。
+
+### 须您定
+
+① 2537 行伪造的清洗口径（不变）；② #170 豁免表内引擎自有仓的处置语义（不变）；③ **新增**：`禁止进攻性资金调配` 的 5 分钟节拍要不要我先归因到 #172（看板反极性 margin_ratio 写入主进程 `account_history.margin_rate`）——它是目前唯一能让"资金调配被禁"反复发生的已知写入者，且它的告警 100% 送不出去；④ #211 是单独小轮还是并入 #206 轮。
+
+### 下一步（按序自主进行）
+
+① 第 47 轮 **#206**（harness #212，机制已钉死：`_executor.py:1969` 落盘用**请求量**、`:1990` 才裁剪成**实发量**，且裁剪只记 INFO——账本与交易所发单量不同源）＋ 顺带 **#211** 的测试落盘改 tmp；属生产改动 ⇒ 需重启。
+② **#204**：恢复熔断把异常吞成空消息且 `reset_circuit` 零调用者 ⇒ 熔断永久打开。
+③ **#210**：日志行加进程身份（`kernel/unified_layer.py`，绕开被规则 [C] 冻结的 `start.py::main`）。
+④ **#197**：execution 43 键中 28 键被 `model_dump` 丢弃（含费率模型）。
+⑤ 剩余授权队列（#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#172、#173、#176、#177、#192、#195、#185–#189）照旧。
+
 

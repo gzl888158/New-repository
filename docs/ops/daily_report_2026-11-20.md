@@ -429,3 +429,96 @@ worktree 两跑：Pass A 直接对 HEAD 收集 → `ModuleNotFoundError: core.ri
 须您定：① **#190 处置口径**（该链接入 `is_protected_symbol`/归属判定/clOrdId 前缀，还是整链改为只建议不下单）；② KillSwitch 解除＝恢复交易（先例 #72/#103，我不会自行解除）；③ `manual_override_liveness.enabled=true`；④ `reduce_position_enabled`；⑤ #170 豁免表内引擎自有仓口径；⑥ #174 阈值极性、#173 阈值重标、#172 看板写路径。
 
 销账：**#182 结案**。**新登记 #190（P1）、#191（P2）、#192（P2）**。剩余授权队列：#183（结论已出，代码待做）、#191、#192、#155、#158、#62、#59、#132、#139、#140、#130、#104、live_owned、#185、#186、#187、#188、#189；#190 因涉及动单语义变更，代码可先写但**上膛与派发口径待您定**。
+
+---
+
+## 五十五、第四十一轮：#193 回撤门限 + #190 减仓链归属/豁免/前缀 + #183 日志语义（12:1x–12:5x）
+
+### 本轮性质：这是本日以来唯一一条「重启前实盘仍在真发射」的一轮
+
+第四十轮结束时我把 #193 记成「潜伏」。本轮开工核数时实盘状态变了两次，把它变成了现实危害：
+
+1. **12:25:39.828735** `data/kill_switch_state.json` 被写入 `enabled=false`，`reason=dashboard_web`、`enabled_by=dashboard`，history 末条 `disable`。这是**您下的恢复交易令**（先例 #72/#103 口径），不是我动的。
+2. **12:27:40.043** 恢复循环随即在实盘打出：
+   ```
+   12:27:40.043265 WARNING Handling drawdown exceeded: 0.88%
+   12:27:40.075349 INFO    Reducing positions by 50%
+   12:27:40.745542 INFO    No positions to reduce
+   12:27:40.745542 INFO    Executed recovery action: reduce_positions
+   ```
+   0.88% 对 12% 门限——**这就是 #193**：恢复交易后 2 分钟，未加门限的 50% 市价减仓链真的跑到了取数那一步。它没成交，是因为持仓查询回来的列表是空的（`No positions to reduce`，属 #182 那一族「没问到」与「确无」不可区间的现场实例），不是因为防线在。
+
+我据此把顺序改了：**放弃「回归绿了再重启」的常规节拍，先停回归、先重启**。详见下文「流程偏离」。
+
+### #193 修法：两个入口都自己再问一次门限
+
+`services/trading_recovery.py`。这条链是**第二条真金白银路径**（直接 `okx_client.place_order`，绕开执行器），所以 #124 在执行器提交出口的重问对它结构性失明——防线必须在本模块内自证。
+
+- `_handle_drawdown_exceeded`：`append({"action": "reduce_positions"})` 之前重问 `if val < self._drawdown_threshold` → 不改行为地降级为「仅执行非交易类恢复动作」并打 `[#193] 减仓已跳过: 回撤 X 未达门限 Y`。
+- `manual_recovery()`：把第 40 轮定位到的裸 `if drawdown:`（任意非零回撤都算「问题」）换成与 `_detect_problems` **同一道** `>= self._drawdown_threshold`；未达门限时打 `[#193] 手动恢复未计入回撤: X < 门限 Y`，让「为什么没动手」在日志里可读。
+
+刻意**没动**的相邻项：冷却节拍的极性反转（空闲 >6h→15min、>24h→5min，方向是越闲越密）——它改变触发频率，属独立一轮；`min_one_lot` 使尘埃仓的 50% 减仓恒等于 1 张、永远减不完（归 #190 残留）。
+
+### #190 修法：归属登记 + 豁免自问 + 可归因前缀，三件一起
+
+同一文件，两个动单出口（`reduce_positions` / `close_all_positions`）：
+
+```python
+# #190: 这里按交易所全量持仓取数，绕开执行器 ⇒ 手动开单豁免必须自己问。
+if is_unowned_risk_order("trading_recovery", position.symbol):
+    skipped_count += 1
+    continue
+...
+    reduce_only=True,
+    clOrdId=self._recovery_clordid(position.symbol, "reduce"))
+```
+
+- **豁免**：`kernel/manual_override_scope.py` 把 `"trading_recovery"` 加进 `ACCOUNT_RISK_STRATEGIES`。不加则 `is_unowned_risk_order` 恒 False，#124 的出口重问对这条链依旧是瞎的——它按交易所全量持仓取数，与 `risk_l3` 同类。
+- **前缀**：新增单一口径 `kernel/order_ownership.build_own_clordid(config, symbol, tag, strategy)`（OKX 硬约束：纯字母数字、≤32 位，无下划线），`_recovery_clordid()` 包装它。原状是这两个 `place_order` **完全不带 clOrdId**，而 baseline 注释却写着「okxqt 前缀是后续撤单判定的依据」——注释描述的防线并不存在（#195 的第二项：baseline 注释会声称没有的控制）。
+- **回执**：`skipped_count` 汇总告警 `[#190] 减仓跳过 N 个手动开单豁免标的（本系统不碰，风险由操作者自担）`；except 分支改打 `{type(e).__name__}: {e}`（#63/#157/#169 空消息家族）。
+
+### 让这类缺陷不再隐形：动单审计工具的口径收紧
+
+`scripts/ops/order_mutation_audit.py`：`EXCHANGE_SOURCE_TOKENS += ("get_positions", "/account/positions")`、`GUARD_TOKENS += ("is_unowned_risk_order", "is_protected_symbol")`。**#190 之所以能连续多日实盘成交而审计门禁一直是绿的，就是因为审计只把「挂单查询」当交易所来源**，按全量持仓取数的市价单出口根本不入册。baseline 重扫 58 行（只动 `line`/`origin`/`guard`，无 verdict 变更），两处 `trading_recovery` 的 `place_order` 由 `engine-issued` 改判 `own-scoped`。同时在脚本里写明：`origin` 是「函数体内出现过该令牌」的文本启发式、不是数据流——实测本轮 1 处真漏报（就是 #190）+ 5 处新误标，**多报是安全方向**。
+
+### #183：`_verify_and_recover_stop_losses` 的语义错位与噪声
+
+`execution/order_executor/_reconciliation.py`。docstring 声称只在重启后跑一次，实盘每轮对账都跑（`_perform_reconciliation:179`）——第 40 轮数的 2225 条 INFO 就是这么来的。方法名被 4 个测试直接寻址，故只改语义不改名：docstring 纠正；白名单跳过按 `symbol|side` 在本进程内闩锁，首次 INFO、后续降级 DEBUG；`recovered_count>0` 那条改为「本轮对账补注册止损 N 个持仓」，措辞不再声称只发生在重启后。
+
+### 测试与门禁
+
+- `tests/unit/test_r41_recovery_drawdown_gate_193_190.py`（26 项）：**改前反证 14 failed**；门限正反例（0.1199/0.12/0.13）、豁免跳过计数、`build_own_clordid` 满足 `re.fullmatch(r"[A-Za-z0-9]{1,32}")` 且 `is_own_order(...)` 认它、`manual_recovery` 与 `_detect_problems` 同门限。
+- `tests/unit/test_r41_sl_re_registration_log_183.py`（6 项）：**改前反证 4 failed**；闩锁「同标的只报一次」、DEBUG 降级、无补注册时保持安静。
+- 定向：32 + 51 passed；recovery/ownership 子集 245 passed。
+- 复杂度冻结：需把 baseline 重锚 +83 行（228865 → 228948），已在提交信息里披露；架构指标门禁、动单审计门禁三项 **各自单独跑、各取真退出码**（`| tail` 会把门禁退码吞成 0，就是 #137 那个坑）。
+
+### 流程偏离（须记账）
+
+我在 35% 处**主动杀掉了后台全量回归**，先做重启。理由：实栈当时正带着未加门限的减仓链交易，而观察窗还需要一段干净的日志。代价是本轮的「回归背书」落到了重启**之后**，与 charter 的每轮闭环节拍（回归→重启→观察）不同序——记为偏离，不记为通过。回归现已重新起底。
+
+### 重启链与代码装载实证
+
+`backup_state.py --label r41_pre_restart`（`VERIFY OK`，trading.db 81MB/`integrity=ok`、orders.db 13228 行、json 45 个 → `backup/r41_pre_restart_20261120_124907`）→ `stop.py`（6 进程优雅退出、端口 8080 释放、清 `app.lock`/`heartbeat.json`/`startup_status.json`）→ `rotate_contaminated_ledgers.py`（`SUMMARY: ok rotated=2`）→ 隐藏窗口 `start.py`。
+
+- **12:49:55 启动，12:49:59 `main_ready` + `dashboard_ready`，elapsed 11s**；真引擎 PID **56152**（heartbeat `thread_count 20`）。
+- 停栈前我确认了**没有 pytest 残留进程**，`start.py` 的清理逻辑不会去杀测试（#100/#102 那族）。
+- **代码装载指纹（本轮用行为证据，不看控制台）**：`12:50:13.444 INFO P2: 跳过 ETH-USDT-SWAP short 的止损注册——手动开单白名单持仓（本进程内该标的只报一次，后续周期降级为 debug）` → `12:50:25.479 P2: 继续跳过 ETH-USDT-SWAP short 止损注册（白名单）`。这两条的措辞只存在于 eb3d571，且闩锁降级正是 #183 的新行为。
+- `12:49:58.742 [whitelist_loaded] 豁免表已加载: 32 条生效`（#117 可见性）＋ `duplicate_whitelist_copy`（`execution/data/` 那份副本）＋ `stale_entries 30 条超 30 天`（#129 只读告警）。
+- **授权状态跨重启不变**：`kill_switch_state.json` mtime 仍是 **12:25:39.828735**、`enabled=false`——您的恢复交易令没被我的重启改写；`risk_gate_status.json trading_paused=false`。
+- 交易所侧（只读 drift check，12:52:20 基线）：持仓**只剩 ETH-USDT-SWAP `pos=-0.08`**（逐仓 5x，浮盈 +0.054）、无挂单、`fills_since_baseline.total=0`、权益 132.6418 vs 基线 132.7903、`unexplained_residual=-0.1484`。
+- 这条让 #190 的严重性可以量化：**账户里现在唯一那笔仓，正是豁免表内的 ETH-USDT-SWAP short**（12:50:35 的 CRITICAL 就是黑名单强平链跳过它）。旧构建的减仓链既不查豁免也不判归属，下一次真发射就会对它下 50% 市价单——而 `min_one_lot` 会把它压成 1 张。
+
+### 新登记 #196：单测把日志写进实盘 app log，取证窗口失去分辨力
+
+本轮我一度以为 12:36:25 有 5 条 `Reducing positions by 50%` / `Reduced position ETH-USDT-SWAP long by 50%` 是实盘成交，惊动到去查 orders.db。核完才确认那是**后台 pytest 进程**写进了 `data/logs/system_2026-11-20.log`：证据是①同批里出现了 `[#193] 手动恢复未计入回撤`，而实栈 11:57:01 启动的是修复前代码（12:27:40 的 0.88% 真发射已经证明它没有这道门）；②12.00%/31.00%/0.00% 这些是测试 fixture；③五条同一微秒 `12:36:25.425522`，实盘循环不可能有这个节律。
+
+**代价是具体的**：第 40 轮「今日 24 次」的 `Handling drawdown exceeded` 计数与本轮前若干条 `Reduced position` 一样无法逐条归属，因为 conftest 的 state-guard 只守 `data/*.json`，**没有把 loguru 的文件 sink 隔离到 tmp**。本轮能确证的实盘发射只有 12:27:40 那一条（完整 `Executed recovery action: *` 链 + 真实节律）。修法方向：guard 期内把 app log 重定向（或给日志加 PID 字段并让取证脚本按 PID 过滤）——归入 #147/#148 同族（测试伪造生产账本），P2。
+
+### 须您定 / 队列
+
+- **#190 残留半项**：`min_one_lot` 使尘埃仓的 50% 减仓恒等于 1 张、永不收敛（本轮只补了豁免/归属/前缀三件，没动取整）。
+- **#196**：是否授权我改 state-guard 的日志隔离（纯测试面，不碰交易路径）。
+- 三个削弱安全性的开关我仍不动：KillSwitch 已按您的令处于解除态（**这是您的授权，不是我的**）、`manual_override_liveness.enabled`、`reduce_position_enabled`。
+- 队列不变：#191、#192、#195、#155、#158、#62、#59、#132、#139、#140、#130、#104、live_owned、#185–#189。
+
+销账：**#193 结案**（门限双入口）、**#183 结案**、**#190 部分结案**（归属/豁免/前缀已上，取整残留）。**新登记 #196（P2）**。

@@ -46,15 +46,19 @@ class ForeignAlgoScope:
         self.prefix = str(prefix or prefix_from_config(config)).lower()
         self.own_ids_provider = own_ids_provider
         self.skipped = 0
+        self.skipped_ids: List[str] = []
 
-    def own_only(self, algos: Any) -> List[Dict[str, Any]]:
+    def own_only(self, algos: Any, quiet: bool = False) -> List[Dict[str, Any]]:
         items = list(algos or [])
         own_ids = self._own_ids()
         own = [a for a in items
                if is_own_algo_id(algo_client_id(a), self.prefix)
                or str(a.get("algoId") or "") in own_ids]
         self.skipped += len(items) - len(own)
-        if len(items) != len(own):
+        self.skipped_ids = [str(a.get("algoId") or algo_client_id(a) or "?")
+                            for a in items if a not in own]
+        if not quiet and len(items) != len(own):
+            # quiet 给「每 15s 跑一次」的同步口用：重复计数由调用方按跃迁自报（#183 同一手法）
             logger.info(f"[algo-scope] 非本系统条件单不处置: 共 {len(items)} 张，"
                         f"自有 {len(own)} 张，跳过 {len(items) - len(own)} 张")
         return own

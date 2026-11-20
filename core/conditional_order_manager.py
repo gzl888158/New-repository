@@ -21,7 +21,7 @@ from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
 from core.tp_sl_monitor import TpSlMonitor
-from kernel.algo_order_scope import own_algos
+from kernel.algo_order_scope import ForeignAlgoScope, algo_client_id, own_algos
 from kernel.manual_override_scope import is_protected_symbol
 
 
@@ -177,6 +177,8 @@ class ConditionalOrderManager:
             self._position_age_force_close_hours = 0.0
         self._position_age_warned_at: Dict[str, float] = {}   # {"symbol:posSide": 上次告警时间}
         self._position_age_force_closed_count = 0
+        # #205 归属跃迁闩锁：同步口每 sync_interval_sec(15s) 跑一次，非自有单只在集合变化时报一条
+        self._foreign_algo_ids: List[str] = []
 
         self._load_active_orders()
 
@@ -365,8 +367,18 @@ class ConditionalOrderManager:
             if exchange_orders is None:
                 return False
 
+            # #205 归属门禁：交易所侧枚举包含用户手动下的条件单，认领即等于把撤单权
+            # 与成交记账权交给引擎。判据与 51261 清理同源（ForeignAlgoScope），不另起一套。
+            scope = ForeignAlgoScope(self.config, lambda: self._active_orders)
+            owned_orders = scope.own_only(exchange_orders, quiet=True)
+            if scope.skipped_ids != self._foreign_algo_ids:
+                # 按跃迁报（quiet 口）：15s 节拍重复同一条会淹掉告警面（#183 先例）
+                self._foreign_algo_ids = scope.skipped_ids
+                logger.info(f"#205 非本系统条件单不认领: {len(scope.skipped_ids)} 张 "
+                            f"{scope.skipped_ids[:10]}")
+
             exchange_order_ids = set()
-            for order in exchange_orders:
+            for order in owned_orders:
                 algo_id = order.get("algoId", "")
                 if algo_id:
                     exchange_order_ids.add(algo_id)
@@ -385,8 +397,8 @@ class ConditionalOrderManager:
                 self._active_orders.pop(order_id, None)
                 logger.debug(f"Removed stale order from local cache: {order_id}")
 
-            # 同步新的交易所订单
-            for order in exchange_orders:
+            # 同步新的交易所订单（仅限本系统下的，见上方 #205 归属门禁）
+            for order in owned_orders:
                 algo_id = order.get("algoId", "")
                 if algo_id and algo_id not in self._active_orders:
                     # 安全价格转换：OKX可能返回空字符串
@@ -433,7 +445,9 @@ class ConditionalOrderManager:
                         "quantity": coin_qty,
                         "leverage": lever,
                         "is_algo": True,
-                        "status": order.get("state", "")
+                        "status": order.get("state", ""),
+                        # 归属留痕：引擎条件单的 clOrdId 是空串，客户端标识在 algoClOrdId 上
+                        "algo_cl_ord_id": algo_client_id(order),
                     }
                     self._active_orders[algo_id] = order_info
                     logger.info(f"Synchronized order from exchange: {algo_id} - {order_info['symbol']}")
@@ -2260,6 +2274,7 @@ class ConditionalOrderManager:
                     active_sides.add((inst_id, p.get("posSide", "net")))
 
             cleaned_count = 0
+            failed_count = 0
             orphan_ids = []
 
             # 检查活跃条件单：持仓已不存在，或方向已翻转（对向遗留单不再保护当前持仓）
@@ -2268,16 +2283,30 @@ class ConditionalOrderManager:
                 side = order_info.get("side", "")
                 if symbol and (symbol, side) not in active_sides:
                     # 该持仓已不存在或方向已变，取消条件单
+                    client_id = order_info.get("algo_cl_ord_id") or order_info.get("clOrdId") or "-"
                     try:
                         if order_info.get("is_algo"):
                             await asyncio.to_thread(self._okx_client.cancel_algo_order, symbol, order_id)
                         else:
                             await asyncio.to_thread(self._okx_client.cancel_order, symbol, order_id)
-                    except Exception:
-                        pass  # 交易所可能已经取消了
+                    except Exception as e:
+                        # 「没撤成」不是「不存在」：按 #169 口径带上异常类型，撤单失败须可归因
+                        failed_count += 1
+                        logger.warning(f"Orphan cancel failed (order may still be live): "
+                                       f"{order_id} clOrdId={client_id} for {symbol}/{side}: "
+                                       f"{type(e).__name__}: {e}")
+                        # 留在登记里等下一轮：撤单超时的单可能其实已在交易所触发成交，
+                        # 只有继续登记才会走 _sync_with_exchange 的 history 落成交；
+                        # 此处直接摘除＝账面以为撤了、实际既没撤也没记账（TP 回执永久丢失）
+                        continue
                     orphan_ids.append(order_id)
                     cleaned_count += 1
-                    logger.info(f"Cleaned orphaned conditional order: {order_id} for {symbol}/{side} (position gone or flipped)")
+                    logger.info(f"Cleaned orphaned conditional order: {order_id} "
+                                f"clOrdId={client_id} for {symbol}/{side} (position gone or flipped)")
+
+            if orphan_ids or failed_count:
+                logger.info(f"Orphan cleanup receipt: cancelled={len(orphan_ids)} "
+                            f"failed_kept_for_retry={failed_count}")
 
             # 清理失败订单列表中超过24小时的旧记录
             stale_failed_ids = []

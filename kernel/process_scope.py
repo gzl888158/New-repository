@@ -20,6 +20,8 @@
 import os
 import subprocess
 
+from loguru import logger
+
 # 栈自身入口：start.py 只启这三个（watchdog.py 再启 main.py），run_live.py 是手工联调入口
 STACK_ENTRY_SCRIPTS = frozenset({"main.py", "watchdog.py", "dashboard_api.py", "run_live.py"})
 _PROJECT_MARKER = "okx_quant_trading"
@@ -104,18 +106,50 @@ _LIST_PYTHONS_PS = (
 )
 
 
+_OUTPUT_ENCODINGS = ("utf-8", "gbk", "mbcs")
+
+
+def _decode_output(raw: bytes) -> str:
+    """把 PowerShell 的输出字节解成文本，永不抛异常（#203）。
+
+    PowerShell 用的是控制台码页（zh-CN 常为 GBK），而本进程可能跑在 UTF-8 模式下，两边不
+    一致；PID 与 `_PROJECT_MARKER` 都是 ASCII，任何一路解码都能保住判据所需的字节，因此
+    这里按候选码页依次试，最后兜在 latin-1（单字节、必然成功）上——只可能把中文解成乱码，
+    不可能把整行解丢。
+    """
+    for enc in _OUTPUT_ENCODINGS:
+        try:
+            return raw.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("latin-1", errors="replace")
+
+
 def python_process_rows() -> list:
-    """当前机器上的 python/pythonw 进程行（非 Windows 或 PowerShell 不可用时返回空表）。"""
+    """当前机器上的 python/pythonw 进程行（非 Windows 或 PowerShell 不可用时返回空表）。
+
+    #203：这里必须以 bytes 取回再自己解码。`text=True` 时解码发生在 subprocess 的读线程里，
+    本项目路径含中文（GBK 字节），UTF-8 模式下解码失败只在该线程打一条 traceback，
+    `proc.stdout` 变成 `None` ⇒ 函数静默返回 `[]` ⇒ 调用方（start.py 的清理、stop.py 的
+    「无残留」结论、轮转脚本）把「枚举失败」当成「栈里没有进程」。枚举失败现在会打 ERROR。
+    """
     if os.name != "nt":
         return []
     try:
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-Command", _LIST_PYTHONS_PS],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, timeout=20,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.error(f"#203 进程枚举失败（PowerShell 不可用），栈判定按「无进程」处理但结论不可信: "
+                     f"{type(e).__name__}: {e}")
         return []
-    return parse_process_rows(proc.stdout or "")
+    raw = proc.stdout or b""
+    if proc.returncode != 0 or not raw:
+        logger.error(f"#203 进程枚举异常: returncode={proc.returncode} stdout_bytes={len(raw)} "
+                     f"stderr={_decode_output(proc.stderr or b'')[:200]!r} —— 空清单不代表没有栈进程")
+        return []
+    return parse_process_rows(_decode_output(raw))
 
 
 def stack_pids_to_kill(my_pid=None, project_dir: str = "") -> list:

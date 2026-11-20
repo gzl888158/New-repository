@@ -170,3 +170,148 @@ def test_rate_limit_decisions_still_hold(monkeypatch):
     import external_watchdog as wd
 
     assert wd.self_test() == 0
+
+
+# ── #203 枚举输出的解码：空清单不等于没有栈进程 ────────────────────────────────
+#
+# 旧写法 `subprocess.run(..., text=True)` 把解码交给读线程：本项目路径含中文（GBK 字节），
+# 而 pytest/栈进程可能跑在 UTF-8 模式下，两边码页不一致 ⇒ 读线程只打一条 traceback，
+# `proc.stdout` 变成 `None` ⇒ `python_process_rows()` 静默返回 `[]`。消费方全把 `[]`
+# 读成「栈里没有残留进程」：`start.py` 的 [1/5] 清理直接放行、`stop.py` 报「已停干净」、
+# 轮转脚本据此判定「没有栈在写台账」。这条判据正是重启链的第一道守卫。
+#
+# HEAD 21f00ae 实测本文件 5 条红（与 #205 合跑 13 failed / 29 passed）：
+# `test_utf8_mode_with_gbk_console_still_yields_stack_pids`、
+# `test_bytes_no_candidate_codec_accepts_never_voids_the_enumeration`、
+# `test_enumeration_error_is_logged_and_not_reported_as_no_processes`、
+# `test_empty_console_output_is_flagged_too`、`test_powershell_unavailable_is_logged`。
+# 反向控制 `test_strict_utf8_decode_of_the_same_console_bytes_is_lost`、
+# `test_utf8_console_output_is_still_parsed`、`test_non_windows_does_not_spawn_powershell`
+# 在 HEAD 上本就绿：前者钉住失败模式真实存在，后两条保证修法没改坏码页一致与 POSIX 路径。
+
+import os  # noqa: E402
+import locale  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import Mock  # noqa: E402
+
+from kernel import process_scope  # noqa: E402
+
+# PowerShell 用控制台码页（zh-CN 常为 GBK）输出，中文路径在其中是合法字节
+_GBK_CONSOLE = (
+    f"52908\t4\t{VENV} main.py\r\n"
+    f"54496\t52908\t{VENV} watchdog.py\r\n"
+    f"18464\t4\t{VENV} -m pytest tests/ -q\r\n"
+).encode("gbk")
+
+
+def _fake_run(raw, returncode=0, stderr=b""):
+    """复刻 `subprocess.run` 的解码时机：`text=True` 时按首选码页严格解码，失败即整段丢。"""
+    def run(cmd, **kwargs):
+        def _decode(blob):
+            if not kwargs.get("text") or blob is None:
+                return blob
+            try:
+                return blob.decode(kwargs.get("encoding") or locale.getpreferredencoding(False))
+            except UnicodeDecodeError:
+                return None  # 读线程抛异常 ⇒ stdout 被置 None，主线程什么也看不到
+        return SimpleNamespace(returncode=returncode, stdout=_decode(raw), stderr=_decode(stderr))
+    return run
+
+
+def _force_windows(monkeypatch):
+    if os.name != "nt":
+        monkeypatch.setattr(process_scope.os, "name", "nt")
+
+
+@contextmanager
+def _logs():
+    """收 loguru 消息：HEAD 版根本不写日志 ⇒ 红必须是「没有这条 ERROR」，不是「属性不存在」（#191 教训）。"""
+    from loguru import logger
+
+    out = []
+
+    def _sink(message):
+        rec = message.record
+        out.append(f"{rec['level'].name} {rec['message']}")
+
+    sink_id = logger.add(_sink, level="DEBUG")
+    try:
+        yield out
+    finally:
+        logger.remove(sink_id)
+
+
+def test_utf8_mode_with_gbk_console_still_yields_stack_pids(monkeypatch):
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda do_setlocale=True: "UTF-8")
+    monkeypatch.setattr(process_scope.subprocess, "run", _fake_run(_GBK_CONSOLE))
+    _force_windows(monkeypatch)
+
+    assert stack_pids_to_kill(my_pid=10 ** 9, project_dir=BASE_DIR) == [52908, 54496]
+
+
+def test_strict_utf8_decode_of_the_same_console_bytes_is_lost():
+    """反向证据：上面那条假 run 不是编造的失败模式——GBK 中文路径按 UTF-8 严格解码必炸。"""
+    with pytest.raises(UnicodeDecodeError):
+        _GBK_CONSOLE.decode("utf-8")
+
+
+def test_utf8_console_output_is_still_parsed(monkeypatch):
+    """控制组：码页本来就一致时（英文路径）新旧写法都要给出同一份名单。"""
+    rows = "77\t4\tC:\\py\\python.exe C:\\proj\\okx_quant_trading\\main.py".encode("utf-8")
+    monkeypatch.setattr(process_scope.subprocess, "run", _fake_run(rows))
+    _force_windows(monkeypatch)
+
+    assert stack_pids_to_kill(my_pid=10 ** 9, project_dir=BASE_DIR) == [77]
+
+
+def test_bytes_no_candidate_codec_accepts_never_voids_the_enumeration(monkeypatch):
+    """兜底 latin-1：PID 与项目标记都是 ASCII，最坏只把中文解成乱码，不许把整行解丢。"""
+    raw = b"99\t4\tC:\\py\\python.exe E:\\\xf0(\x8c(okx_quant_trading\\main.py"
+    monkeypatch.setattr(process_scope.subprocess, "run", _fake_run(raw))
+    _force_windows(monkeypatch)
+
+    assert stack_pids_to_kill(my_pid=10 ** 9, project_dir=BASE_DIR) == [99]
+
+
+def test_enumeration_error_is_logged_and_not_reported_as_no_processes(monkeypatch):
+    monkeypatch.setattr(process_scope.subprocess, "run", _fake_run(b"", returncode=1, stderr=b"no wmi"))
+    _force_windows(monkeypatch)
+
+    with _logs() as msgs:
+        assert python_process_rows() == []
+
+    text = " | ".join(msgs)
+    assert "ERROR" in text and "#203" in text and "returncode=1" in text
+
+
+def test_empty_console_output_is_flagged_too(monkeypatch):
+    """returncode=0 + 空 stdout 同样不可信：枚举失败必须出声。"""
+    monkeypatch.setattr(process_scope.subprocess, "run", _fake_run(b""))
+    _force_windows(monkeypatch)
+
+    with _logs() as msgs:
+        assert python_process_rows() == []
+
+    assert any("ERROR" in m and "stdout_bytes=0" in m for m in msgs), msgs
+
+
+def test_powershell_unavailable_is_logged(monkeypatch):
+    def boom(*args, **kwargs):
+        raise OSError("[WinError 2] powershell not found")
+    monkeypatch.setattr(process_scope.subprocess, "run", boom)
+    _force_windows(monkeypatch)
+
+    with _logs() as msgs:
+        assert python_process_rows() == []
+
+    assert any("ERROR" in m and "OSError" in m for m in msgs), msgs
+
+
+def test_non_windows_does_not_spawn_powershell(monkeypatch):
+    run = Mock()
+    monkeypatch.setattr(process_scope.os, "name", "posix")
+    monkeypatch.setattr(process_scope.subprocess, "run", run)
+
+    assert python_process_rows() == []
+    run.assert_not_called()

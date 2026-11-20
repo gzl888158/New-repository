@@ -2555,17 +2555,26 @@ class OKXClient:
         """
         return self.get_order(symbol, order_id)
 
-    def get_orders(self, inst_type: str = "SWAP") -> List[Dict[str, Any]]:
+    def get_orders_checked(self, inst_type: str = "SWAP") -> Optional[List[Dict[str, Any]]]:
+        """查询挂单并保留请求失败与合法空挂单之间的区别（#182，与持仓侧同构）。"""
         try:
             path = f"/api/v5/trade/orders-pending?instType={inst_type}"
             data = self._make_request("GET", path)
             if data and data["code"] == "0":
-                return data["data"]
+                orders = data.get("data")
+                if isinstance(orders, list):
+                    return orders
+                logger.error(f"Invalid pending orders response: {data}")
+                return None
             logger.error(f"Failed to get pending orders: {data}")
-            return []
+            return None
         except Exception as e:
             logger.error(f"Error getting pending orders: {e}")
-            return []
+            return None
+
+    def get_orders(self, inst_type: str = "SWAP") -> List[Dict[str, Any]]:
+        orders = self.get_orders_checked(inst_type)
+        return orders if orders is not None else []
 
     def get_order_history(self, limit: int = 50, state: str = "filled") -> List[Dict[str, Any]]:
         try:

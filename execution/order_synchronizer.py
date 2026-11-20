@@ -395,13 +395,11 @@ class OrderStateSynchronizer:
 
                 logger.info(f"Full sync: {len(positions)} positions")
 
-            # ── 企业级同步：记录持仓 REST 同步事件 ──
-            entity_keys = [f"{s}:{ps}" for s, psd in self._positions.items() for ps in psd]
-            self._record_sync_event("order_rest", success=True, entities=entity_keys)
+            # position_rest 通道由 PositionManager 拥有并上报，此处不再重复记账（#182 配套：
+            # 原先把持仓同步记到 order_rest，既抬高持仓实体版本，又掩盖挂单查询的失败）
 
         except Exception as e:
             logger.error(f"Error in full sync positions: {type(e).__name__}: {e}")
-            self._record_sync_event("order_rest", success=False, error=f"{type(e).__name__}: {e}")
 
     def _record_sync_event(self, channel: str, success: bool = True,
                            entities: list = None, error: str = ""):
@@ -483,19 +481,33 @@ class OrderStateSynchronizer:
         repaired_positions = 0
 
         try:
-            # 获取交易所挂单（fail-closed：查询失败显式标记不一致，绝不当作一致）
+            # 获取交易所挂单（#182 fail-closed：「没问到」与「问到了、确无挂单」必须分开，
+            # 前者绝不进入修复分支，否则本地 LIVE 挂单会被整批改判 CANCELLED）
+            orders_error = ""
             try:
                 exchange_orders = await asyncio.wait_for(
-                    asyncio.to_thread(self.okx_client.get_orders),
+                    asyncio.to_thread(self.okx_client.get_orders_checked),
                     timeout=self._exchange_api_timeout
                 )
             except Exception as e:
-                logger.error(f"#169 Reconciliation: failed to fetch exchange orders: {_exc(e)}")
+                exchange_orders = None
+                orders_error = _exc(e)
+            if exchange_orders is None or not isinstance(exchange_orders, list):
+                if not orders_error:
+                    orders_error = "get_orders_checked returned no authoritative result"
+                    if exchange_orders is not None:
+                        logger.error("Reconciliation: get_orders returned non-list response")
+                logger.error(f"#169 Reconciliation: failed to fetch exchange orders: {orders_error}")
                 result.is_consistent = False
-                result.order_mismatches.append({"type": "query_failed", "error": _exc(e)})
+                result.order_mismatches.append({"type": "query_failed", "error": orders_error})
+                if self._auto_repair and self._live_orders:
+                    logger.warning(
+                        f"#182 对账放弃挂单侧修复: 交易所挂单查询未成功, 本地 "
+                        f"{len(self._live_orders)} 笔在管挂单状态保持不变 (auto_repair 本轮不生效)"
+                    )
                 exchange_orders = None
 
-            if exchange_orders is not None and isinstance(exchange_orders, list):
+            if exchange_orders is not None:
                 result.orders_checked = len(exchange_orders)
 
                 exchange_order_ids = set()
@@ -554,26 +566,26 @@ class OrderStateSynchronizer:
                                         OrderState.LIVE, OrderState.PARTIALLY_FILLED):
                                     self._orders[local_id].state = OrderState.CANCELLED
                             repaired_orders += 1
-            elif exchange_orders is not None:
-                logger.error("Reconciliation: get_orders returned non-list response")
-                result.is_consistent = False
-                result.order_mismatches.append(
-                    {"type": "invalid_response", "error": "get_orders returned non-list"}
-                )
 
-            # 持仓对账（fail-closed：查询失败显式标记不一致）
+            # 持仓对账（#182 同口径：查询未成功时只记录不一致，不做任何本地写入）
+            positions_error = ""
             try:
                 exchange_positions = await asyncio.wait_for(
-                    asyncio.to_thread(self.okx_client.get_positions),
+                    asyncio.to_thread(self.okx_client.get_positions_checked),
                     timeout=self._exchange_api_timeout
                 )
             except Exception as e:
-                logger.error(f"#169 Reconciliation: failed to fetch exchange positions: {_exc(e)}")
+                exchange_positions = None
+                positions_error = _exc(e)
+            if exchange_positions is None or not isinstance(exchange_positions, list):
+                if not positions_error:
+                    positions_error = "get_positions_checked returned no authoritative result"
+                logger.error(f"#169 Reconciliation: failed to fetch exchange positions: {positions_error}")
                 result.is_consistent = False
-                result.position_mismatches.append({"type": "query_failed", "error": _exc(e)})
+                result.position_mismatches.append({"type": "query_failed", "error": positions_error})
                 exchange_positions = None
 
-            if exchange_positions is not None and isinstance(exchange_positions, list):
+            if exchange_positions is not None:
                 result.positions_checked = len(exchange_positions)
 
                 for pd in exchange_positions:
@@ -623,12 +635,6 @@ class OrderStateSynchronizer:
                                 local_pos.quantity = float(pd.get("pos") or 0)
                                 local_pos.last_update = time.time()
                             repaired_positions += 1
-            elif exchange_positions is not None:
-                logger.error("Reconciliation: get_positions returned non-list response")
-                result.is_consistent = False
-                result.position_mismatches.append(
-                    {"type": "invalid_response", "error": "get_positions returned non-list"}
-                )
 
         except Exception as e:
             logger.error(f"#169 Error performing reconciliation: {_exc(e)}")

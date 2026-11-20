@@ -378,10 +378,12 @@ def test_ledger_details_bounds_and_filters_values():
 # ═══════════════════════════════════════════════════════════════════
 
 class _TimeoutClient:
-    def get_orders(self):
+    """#182 之后对账只走 *_checked 契约：失败＝没问到，必须由 checked 出口抛出。"""
+
+    def get_orders_checked(self):
         raise asyncio.TimeoutError()
 
-    def get_positions(self):
+    def get_positions_checked(self):
         raise asyncio.TimeoutError()
 
 
@@ -421,10 +423,10 @@ async def test_outer_reconciliation_failure_also_carries_the_type():
     所以这里注入一个「补录持仓时超时」的场景——异常体本身消息为空，旧写法又会写出空 error。
     """
     class _RepairTimeoutClient:
-        def get_orders(self):
+        def get_orders_checked(self):
             return []
 
-        def get_positions(self):
+        def get_positions_checked(self):
             return [{"instId": "XRP-USDT-SWAP", "posSide": "net", "pos": "-0.59"}]
 
     class _Breaker(OrderStateSynchronizer):

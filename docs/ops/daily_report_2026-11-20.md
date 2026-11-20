@@ -611,4 +611,22 @@ if is_unowned_risk_order("trading_recovery", position.symbol):
 
 ① 只读试算：#190 的 `min_one_lot` 尘埃仓取整（已定位两处极性相反的取整站点：`core/okx_client.py:2121` 减仓/平仓 `round_up=True`、`:2361` 条件单 `round_up=False`＋`min_one_lot=True`，后者对 <1 lot 的仓位会把保护单钉成 1 张 ⇒ 挂不上或超量）与 ④ #170 的 7 日命中率/差异表；② execution 28 键差异表＋费用联动独立一轮；③ 三项安全弱化开关（`manual_override_liveness.enabled`、`reduce_position_enabled`）的处置决定；剩余授权队列（#192、#195、#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#185–#189、#172、#173）继续。
 
+### 观察窗补记（T+11.3 分钟，14:30:20–14:41:31，只读）
+
+窗口 676 秒、3123 行引擎日志：
+
+- **本轮两项签名继续成立**：`#147` 回退告警 **0 条**；`CLOSE-QTY` / `residual sweep` **0 条**（#191 未上膛）。`Traceback` 0。
+- **零动单零成交**：`orders.db` 起栈后新增 0 笔（13,254→13,254）、`init/pending/live/partially_filled` 全 0、`trading.db trade_records` 832→832。恢复/减仓链 `Handling drawdown exceeded` / `Reducing positions by` / `Close all positions` **0 次发射**。
+- 心跳推进正常（PID 49228，`last_update=14:41:31`，uptime 670.8s，thread_count 23）；`kill_switch_state.json` mtime 仍 **12:25:39**、`enabled=false`；`trading_paused=false`、`emergency_triggered=false`；豁免表仍 32 条、mtime 仍 15:42:56。
+- 停摆 2 次仍是起栈后 5 秒内那两枚（2.03s／2.02s），此后 11 分钟 **0 次**。闸门 2 关 3 开、4 次巡检超时、1 次 `Recovery circuit open for position_rest`、4 条 `TimeoutError` 空消息——全是 #62/#63/#69/#157 既有族，非本轮引入（本轮**没有增加任何 REST 调用**）。
+- `error_2026-11-20.log` 起栈后 15 行：11 行属上述族，**4 行是同一件事**——`[manual-override-scope] ... 已跳过 ETH-USDT-SWAP`（14:31:00 黑名单强制平仓、14:36:19 与 14:41:22 条件单心跳补挂止损/止盈），≈每小时 2 次「保护动作被豁免表挡住」。这是 **#170 迄今最清晰的一次现场**：被挡的是当前账户唯一那笔持仓，且补挂以 ~5 分钟节拍反复撞墙。
+
+**但我把自己的第一条解读撤回了。** 只读探针（`_probe_api.py`，纯 GET＋只读 SQL）显示这笔 ETH 空单在交易所侧**并非裸奔**：`orders-algo-pending` 有 4 张 `buy/conditional`，`sz` 分别 0.01／0.03／0.04／0.08（平空方向，合计 0.16 vs 持仓 0.08，形态上像「一张全仓止损 ＋ 一段分级止盈」）。然而这 4 个 `algoId` **在 `orders.db` 里一条都查不到**，本地 `pending_stop_losses=0`、`active_orders=0`（`stop_loss_state` 那行 12:28:43 的 trend 记录按探针自述不是敞口证据）。所以如实的表述是：
+
+- 不是「引擎自有仓没有任何保护」，而是「**该 symbol+side 的保护管理被整体冻结**——既有条件单是谁下的、归属能否认领，本地无证据」；
+- 按手动单归属铁律（只碰 `okxqt` 前缀的单），在没查清归属之前**不会**对这些条件单做任何撤/改；
+- 因此 #170 的只读试算必须多带一步：**逐张条件单的 `clOrdId` 归属核对**（现有探针不打印该字段，需要在只读探针里补上输出，这本身是零动单的取证工具改动）。这条比"表内条目失去账户级处置"更可执行，也是本轮观察窗真正的产出。
+
+另：`thread_count` 由起栈时 19 升到 23、权益 132.5462（`totalEq`）与探针基线同量级，无异常。
+
 

@@ -539,4 +539,76 @@ if is_unowned_risk_order("trading_recovery", position.symbol):
 
 **#104 得到具体样本：5 个陈旧 `start.py` 启动器跨重启存活。** 12:57 进程表：昨 21:12、昨 21:42、今 09:20、10:13、11:56 各一对（venv 桩＋真进程），最老 15.75h；而 `stop.py` 当时输出「[OK] 无本项目残留进程」——因为 `process_scope.STACK_ENTRY_SCRIPTS` 只认 `main.py/watchdog.py/dashboard_api.py/run_live.py`，**故意不含 `start.py`**（#100 的修法）。判据方向是对的，但残留清理因此漏了这一类。**危害已排除**：psutil 逐个查 `open_files()`，落在本项目内的句柄 **0 个**（真进程各 3 个 handle＝控制台/stdio，桩 0 个），所以它们不是 #89/#122 那族 WinError 5 改名失败的成因。**我刻意不杀它们**：`external_watchdog` 每 2 分钟按「栈是否 down」拉 `start.py`，动它们有触发非计划拉起的连带风险；要清就单独一轮并配「杀后 watchdog 不误判」的测试。
 
+---
+
+## 五十六、第四十二轮：#158 schema 吞键 + #196 测试日志隔离 + #191 残仓清尾接正门（14:0x–14:3x）
+
+### 本轮的决策前提
+
+您上一条指令是「按序（须您定 / 下一步）自主决定，按序进行」。我把第 41 轮 §八 那四条按**动单口径风险**重排，而不是按编号顺序做：
+
+- **第 42 轮＝三项零动单风险面**：#158（配置 schema）、#196（取证基础设施）、#191（把一条从未发射过的清尾链接回正门，并**默认关**）。共同点是「收紧或加可见性」，不改任何在飞的交易行为。
+- **#190 尘埃仓取整 与 #170 豁免表内自有仓**（这两项都在动单口径上）**推后**，且先做只读命中率/差异试算再决定；#191 的实盘上膛（`residual_sweep_enabled=true`）留在您的门槛外，本轮只把「上膛后走正门、带归属前缀」的前提修好。
+- 顺带查出的 execution schema 缺口（见下面 #197）**不塞进本轮**：逐键差异表＋费用口径联动值得独立一轮。
+
+### #158：根因与台账原写法不同，修在 schema 层
+
+台账里 #158 写的是「生产三组件未传 `system.data_dir`，靠 `start.py` 的 chdir 兜底」——**这句是错的**。探针直接读 `load_config()` 之后的产物：`system = {name, version, timezone, log_level}`，`data_dir` 根本不在里面。真根因是 `configs/settings.py:1180` 的 `validated.model_dump(exclude_none=True)`：`SystemConfig` **没声明** `data_dir` 这个字段，于是 `config.yaml` 里那行被 pydantic 静默丢弃，五个 `resolve_data_dir` 消费方（metrics_pipeline / notification_dispatcher / position_manager / risk_monitor / trading_session）每次都落到 CWD 相对的 `"data"` 兜底，于是每次 boot 打 3 条 `#147` 告警、而 YAML 里那行注释一直在说谎。
+
+修法是一行声明（不是三处传参）：`SystemConfig.data_dir: Optional[str] = None`。**行为中立证明**：声明前取值走兜底、声明后取值是 `./data`，两者指向同一目录，实盘写路径零变化；能变的只有"告警消失"。可证伪签名已在实盘兑现：**14:30:20 起的新 boot 窗口内 `#147 / falling back to CWD-relative 'data'` 共 0 条**（此前今日 08/09/10/11/12 时各 3 条，共 15 条，末次 12:49:59）。
+
+### #196：从「卫生问题」升级为「取证基础设施」
+
+`kernel/unified_layer.py` 的 `StructuredLogger._register_file_sink()` 一被构造就往 CWD 相对的 `data/logs/system_{date}.log` 追加，而 `tests/conftest.py` 的 state-guard 只快照 `data/*.json`——管不住 loguru。本轮加了 `OKQUANT_LOG_DIR` 环境变量覆盖（默认值保持历史路径 `data/logs`，引擎侧行为零变化），并在 conftest 会话启动时把它指向 `tempfile/okq_test_logs_<pid>`。
+
+正向证明当场拿到：本轮全量回归的 pytest 是 PID 53392，它的日志落在 `%TEMP%\okq_test_logs_53392\system_2026-11-20.log`（**251 行 / 34,844 字节**），实盘 `data/logs/system_2026-11-20.log` 在同期只涨引擎自己的行（回归后 21,216,919B，且新 boot 起继续增长＝**引擎侧默认路径确实没被改**）。
+
+更要的一条事实，比"少写几行"严重：实盘 sink 的格式是 `time | level | message`，**不带模块名、不带 PID**（`utils/structured_logger.py` 的 `{name}:{function}:{line}` 格式只用在另一套 handler 上）。也就是说测试行一旦混进实盘 app log，**结构上就永远无法逐条归属**——这正是第 40 轮「减仓链今天触发 24 次」和第 41 轮若干计数作废的原因。所以 #196 的正确定性不是日志卫生，而是取证链的前提；隔离是唯一解，不是补丁。
+
+### #191：清尾链接回正门，且默认关
+
+三处改动，缺一不可：
+
+1. **正门**：`_sweep_residual_position` 原来调 `self._place_order_checked`——生产里从未定义（第 41 轮已升级为"测试用 `ex._place_order_checked = _Recorder()` 替生产补件"）。改走 `_submit_order`，签名逐位对应，`reduce_only=True`、市价、带 leverage/posSide。
+2. **归属**：`clordid = build_own_clordid(self.config, symbol, tag="sweep", strategy="closeqty")`；并在 `self._idempotency_enabled` 为假时**拒绝清尾**（打 ERROR 后 return）——关幂等键等于丢 `okxqt` 前缀，巡检与归属判定就认领不到这张单，宁可不清。
+3. **默认关**：新增 `execution.residual_sweep_enabled`，门禁放在**建任务之前**（未上膛时连持仓查询的 REST 开销都不该产生），config.yaml 里显式 `false`。
+
+第 3 点必须写进 `ExecutionConfig` 才有意义——这正是本轮把 #158/#191/#197 认成同一族缺陷的原因：`ExecutionConfig` 没开 `extra="allow"`，YAML 键会被同样丢弃，开关永远上不了膛。旧测试文件 `tests/unit/test_close_qty_guard.py` 的工厂也重写成"只挂生产真有的成员"，并把 `_place_order_checked` 全部换成 `_submit_order`。
+
+### 新登记 #197（P1 口径，本轮只钉标记不修）
+
+穷举 `config.yaml` 的 `execution:` 段 43 个键 vs `ExecutionConfig` 声明：**28 个被静默丢弃**，含 `maker_fee`/`taker_fee`/`idempotency_prefix`/`retry_*`/`partial_fill_*`/`stale_price_*`/`orphan_take_profit_pct`/`no_trade_volatility_threshold`。已核实的消费点：`execution/cost_model.py:48-49`（费用模型直接读 maker/taker ⇒ **防收割成本模型用的是硬编码默认值，不是您 YAML 里的费率**）、`execution/order_executor/_signal_handling.py:296`、`_executor.py:284/:345`、`_position_eviction.py:33`。本轮**只声明新增开关**，其余逐键差异表＋费用联动留待专门一轮（改费率会同时动换手预算与开仓闸门，属动单口径，不与其他项混做）。防退化用一颗自毁钉：`test_execution_keys_declared_in_yaml_survive_schema` 标 `xfail(strict=True)`，套件保持绿，等谁把键补齐它就会 xpass 并强制摘标记。
+
+### 改前必红（不动实盘树）
+
+用 `git worktree add --detach` 拉 HEAD 的隔离副本，只把两个新测试文件拷进去跑：主文件组合 **12 failed / 16 passed / 1 xfailed**，#191 文件单独 **6 failed / 3 passed**。改后在主仓 **28 passed / 1 xfailed**。取证 worktree 已 `git worktree prune` ＋删除清理完毕。
+
+### 门禁与回归
+
+编译/导入 `EXIT=0`；复杂度 `--update` 显式披露 **228948 → 228980（+32 行）**、超长函数未增；架构 `PASS 包=19 环=0`；动单审计 `PASS 62 个调用点全部登记且有结论`（本轮**没有新增动单出口**——清尾走的是已登记正门，且默认关）。三门禁各取真退码。
+
+全量回归 BelowNormal：**`6375 passed, 1 xfailed, 46 warnings in 405.57s (0:06:45)`**，0 条 FAILED/ERROR。6357 ＋ 18（本轮两个新文件 9＋9，其中 1 颗 xfail）＝ **6375 精确对平**。launcher 第一行仍打 `exit=`（空值）＝**#146 再现**，故背书只取其自身汇总行。
+
+### 重启链（授权批，全程 rc=0）
+
+`backup_state.py --label pre_restart_r42` → **VERIFY OK**（trading.db integrity=ok／`trade_records=832`／orders.db 13,254 行／45 JSON）→ 现读 `stack_pids_to_kill()`＝6 枚全实栈（watchdog／main／dashboard 各桩＋真，**无 pytest／探针**）→ `stop.py` → **轮转 `SUMMARY: ok rotated=2 skipped=0`**（归档 `data/archive/ledger_pre_rotate_20261120_143006`）→ `start.py` 11 秒 → **`Git 提交: c181379`**（代码装载第一证）→ heartbeat 真引擎 PID 49228、`start_time=14:30:20.988490`。
+
+起栈健康项：`startup sync: local=0 exchange=0 aligned=0 inserted=0 dirty=0 ok=True`、`trading gate OPENED` ×1、`OrderPatrolService started` ×1、`Traceback` 0、**`CLOSE-QTY / residual` 0 条＝#191 确实没上膛**。停摆 2 次（14:30:23 lag=2.03s、14:30:25 lag=2.02s），全部落在起栈后 5 秒内＝#128 已定性的"进程启动/收集突发"预热族，此后再无。
+
+### 观察窗（14:30:20–14:32:36）资金安全面
+
+- **零动单、零成交**：`orders.db` 13,254 → 13,254，`init/pending/live` 全 0；`trading.db trade_records` 832 → 832。
+- **您的授权态未被重启改写**：`kill_switch_state.json` mtime 仍是 **12:25:39**、`enabled=false`；`risk_gate_status.json` `trading_paused=false`、`emergency_triggered=false`。
+- 豁免表 **32 条**、mtime 仍 15:42:56 未变；持仓仍只有豁免表内那笔 ETH-USDT-SWAP 空单（qty 0.08、名义 13.92 USD、upnl −0.0949）。
+- `error_2026-11-20.log` 起栈后 1 行：14:31:00 CRITICAL `[manual-override-scope] 黑名单强制平仓 已跳过 ETH-USDT-SWAP`。这是**保护性跳过、没有花钱**，但它是 **#170 的第 3、4 条现场证据**（豁免表内的引擎自有仓拿不到账户级处置），且是既有行为（#117 可见性昨日 15:42:56 上膛），非本轮引入。
+- 回归窗内 state-guard 的 `polluted_not_restored`（先后 `risk_status.json`、`agi_decision_lineage.json`、`agi_pending_actions.json.history.json`、`grid_adaptive_state.json`）已归因：`risk_status.json` mtime 14:32:33＝查询前 3 秒，是实盘循环自己的周期写＝**#123 家族**，guard 拒绝回写、`data/` 未被测试改动。
+
+### 边界（如实）
+
+本轮没有让任何一条新的真动单路径生效：#158 只消告警、#196 只改测试侧、#191 的出口默认关且上膛须您下令。#197 的 28 键仍是"改了 YAML 从来不生效"的状态，本轮只把它钉成可证伪标记。
+
+### 下一步（按我给的序）
+
+① 只读试算：#190 的 `min_one_lot` 尘埃仓取整（已定位两处极性相反的取整站点：`core/okx_client.py:2121` 减仓/平仓 `round_up=True`、`:2361` 条件单 `round_up=False`＋`min_one_lot=True`，后者对 <1 lot 的仓位会把保护单钉成 1 张 ⇒ 挂不上或超量）与 ④ #170 的 7 日命中率/差异表；② execution 28 键差异表＋费用联动独立一轮；③ 三项安全弱化开关（`manual_override_liveness.enabled`、`reduce_position_enabled`）的处置决定；剩余授权队列（#192、#195、#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#185–#189、#172、#173）继续。
+
 

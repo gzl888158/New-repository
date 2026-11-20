@@ -272,7 +272,7 @@ WARNING/CRITICAL 面同窗逐族清点，**全部为既有族且多数正是"保
   10:16:04.928  changed=true  absent_pending=0  would_release=23 asked=2  cannot_ask=0   ← 61 秒
 ```
 
-窗内第三条回执 **0 条**（稳态没被放大），`本次豁免发布摘除` **0 条** ⇒ 可见性变了、保护集合没变。
+第三条在 10:26:25.819 出现且 `changed=false`（距跃迁恰好一个 600s 心跳、`asked=12`）⇒ **跃迁必报、稳态仍限频**，没有把 60s 节拍放大成刷屏；`本次豁免发布摘除` **0 条** ⇒ 可见性变了、保护集合没变。
 
 ### 53.5 #169 对账空消息归因（#63/#157 家族第三站点）
 
@@ -307,13 +307,13 @@ worktree 两跑：Pass A 直接对 HEAD 收集 → `ModuleNotFoundError: core.ri
 | 10:14:02.186 | `KillSwitch restored as ENABLED from disk (fail-closed)` | 重启未自动解除，恢复交易仍须您下令（#103 语义） |
 | 10:14:03.561 | `#129 正解A liveness loop started (interval=60s)`、`enabled=False` | 判据照算、**未上膛** |
 
-### 53.10 观察窗 12.4 分钟（10:13:59–10:26:20）逐条实测
+### 53.10 观察窗 12.4 分钟（10:13:59–10:26:25）逐条实测
 
 - **日志面**：3,211 行；`Traceback` **0**；停摆 3 次、累计 6.8s——2 枚在 10:14:01／10:14:03（lag 2.02／2.06s，刚过 2.00s 阈值＝runbook 接受的起栈预热地板），1 枚在 10:16:43（lag 2.72s）落在引擎自身 `_full_sync_orders`（100 单）／`_full_sync_positions` 的 #140 族站点上，而同一分钟我另跑了一次只读 `exchange_drift_check.py` ⇒ **两个候选因未分离，不下"本轮所改"的结论**。
 - **闸门**：1 次 `trading gate CLOSED: patrol_api_failed`（10:25:43.814）→ 10:25:53.640 自开，**9.8s**（历史中位 13.2s）；触发链完整带消息（`patrol I/O timed out: operation=fetch_open_orders timeout=10.0s`／`ALERT [order_api_patrol_failed]`），4 条 ERROR 全属 #62 既有族。
 - **资金面（本轮最重要的零变化）**：`orders.db` 13,225 → 13,225（**起栈后 0 笔**）、`init/pending` = 0；只读探测 `pending_orders=[]`、`margin_frozen_by_orders=0.0`、持仓仍 `XRP-USDT-SWAP pos=-0.13 lever=5 unrealizedPnl=+0.4539`、`fills_since_baseline.total=0`、`closed_positions_since_baseline=[]`；权益 132.14（bridge residual −0.1482＝浮盈变化，栈在跑时基线自重置，不作交易证据）。
 - **处置面**：`risk_events.jsonl` 新行 **0 条**（看板集中度 gauge value=1.9，账本静默＝与第 38 轮同一事实），故 #180／#163 的**实盘**回执本轮拿不到，只有代码＋测试面证据——这一条在判定里按"未闭环"记账，不算通过证据；`watchdog_2026-11-20.log` 今日 `Restarting trading system` **0** 次，重启预算未额外消耗。
-- **判据面**：`changed=true` 两条（§53.4）、`本次豁免发布摘除` **0**；`黑名单强制平仓 已跳过 XRP-USDT-SWAP` CRITICAL 2 条（10:14:28、10:19:36）＝**豁免表内的引擎自有 grid 空单拿不到账户级处置**的现场证据（#170 粒度事实第 N 次复现，口径仍须您定）。
+- **判据面**：`changed=true` 两条（§53.4）＋10:26:25.819 一条 `changed=false`（600s 心跳照常）、`本次豁免发布摘除` **0**；`黑名单强制平仓 已跳过 XRP-USDT-SWAP` CRITICAL 2 条（10:14:28、10:19:36）＝**豁免表内的引擎自有 grid 空单拿不到账户级处置**的现场证据（#170 粒度事实第 N 次复现，口径仍须您定）。
 - **决策链照常**：ema_trend/trend 的 BTC／ETH／XRP 开仓信号在 L0 被挡（`_handle_risk_block:1667`），"平仓照常、开仓全禁"语义未变；heartbeat `pid=46556` uptime 741s、20 线程。
 
 ### 53.11 新登记与一次自我纠正

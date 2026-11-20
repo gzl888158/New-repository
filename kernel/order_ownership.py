@@ -11,8 +11,28 @@ post_only 挂单），只按前缀会把它们当外部单放养。登记取 Ord
 """
 from loguru import logger
 from typing import Any, Callable, Dict, Iterable, Optional
+import re
+import time
 
 DEFAULT_PREFIX = "okxqt"
+
+
+def build_own_clordid(config: Optional[Dict[str, Any]], symbol: str,
+                      tag: str = "", strategy: str = "") -> str:
+    """#190: 给"绕过执行器直接下单"的出口生成可归因 clOrdId。
+
+    归属判据只看前缀，形状只影响可读性——但它必须只有一个口径，否则执行器的
+    `_generate_idempotency_key` 与各旁路出口会各自漂移，出事时按前缀认领不到自己的单。
+    OKX 硬约束：纯字母数字、≤32 位（连下划线都不允许）。
+    """
+    def _clean(value: Any, limit: int) -> str:
+        return re.sub(r"[^a-zA-Z0-9]", "", str(value or ""))[:limit]
+
+    # 与执行器同样先去掉计价货币，让旁路单的形状和正门单一致，便于肉眼归因
+    base_symbol = str(symbol or "").replace("-USDT", "").replace("-USDC", "")
+    body = (f"{_clean(strategy, 4) or 'sys'}{_clean(base_symbol, 6)}"
+            f"{int(time.time() * 1000)}{_clean(tag, 4)}")
+    return (prefix_from_config(config) + body)[:32]
 
 
 def prefix_from_config(config: Optional[Dict[str, Any]]) -> str:

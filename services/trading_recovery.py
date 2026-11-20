@@ -16,7 +16,8 @@ from typing import Dict, Any, Optional, List
 from loguru import logger
 
 from utils.atomic_writer import atomic_write_json
-from kernel.order_ownership import own_orders
+from kernel.order_ownership import own_orders, build_own_clordid
+from kernel.manual_override_scope import is_unowned_risk_order
 
 
 class RecoveryStatus(Enum):
@@ -192,17 +193,26 @@ class TradingRecoveryService:
         val = problem.get("value")
         if val is None or not isinstance(val, (int, float)):
             val = 0.0
-        logger.warning(f"Handling drawdown exceeded: {float(val):.2%}")
+        val = float(val)
+        logger.warning(f"Handling drawdown exceeded: {val:.2%}")
 
         self._recovery_actions.append({
             "action": "reset_drawdown",
             "params": {"threshold": self._recovery_drawdown_threshold}
         })
 
-        self._recovery_actions.append({
-            "action": "reduce_positions",
-            "params": {"ratio": 0.5}
-        })
+        # #193: 减仓是市价单，必须自己再问一次门限，不能只信调用方。
+        # manual_recovery 过去把「任意非零回撤」当超限，0.5% 也会 50% 市价减仓。
+        if val < self._drawdown_threshold:
+            logger.warning(
+                f"[#193] 减仓已跳过: 回撤 {val:.2%} 未达门限 {self._drawdown_threshold:.2%}"
+                f"（仅执行非交易类恢复动作）"
+            )
+        else:
+            self._recovery_actions.append({
+                "action": "reduce_positions",
+                "params": {"ratio": 0.5}
+            })
 
         self._recovery_actions.append({
             "action": "reset_strategy_states",
@@ -356,6 +366,10 @@ class TradingRecoveryService:
         except Exception as e:
             logger.error(f"Failed to reset drawdown: {e}")
 
+    def _recovery_clordid(self, symbol: str, action_tag: str) -> str:
+        """#190: 本系统自下的市价单必须带自有前缀，否则巡检与归属判定认领不到它。"""
+        return build_own_clordid(self.config, symbol, tag=action_tag, strategy="trading_recovery")
+
     async def _action_reduce_positions(self, params: Dict[str, Any]):
         """减仓"""
         ratio = params.get("ratio", 0.5)
@@ -373,9 +387,15 @@ class TradingRecoveryService:
                 return
 
             reduced_count = 0
+            skipped_count = 0
             for pos_data in positions:
                 position = self._okx_client._parse_position(pos_data)
                 if not position or abs(position.quantity) == 0:
+                    continue
+
+                # #190: 这里按交易所全量持仓取数，绕开执行器 ⇒ 手动开单豁免必须自己问。
+                if is_unowned_risk_order("trading_recovery", position.symbol):
+                    skipped_count += 1
                     continue
 
                 reduce_qty = abs(float(position.quantity)) * ratio
@@ -387,16 +407,21 @@ class TradingRecoveryService:
                     await asyncio.to_thread(
                         self._okx_client.place_order,
                         symbol=position.symbol, side=side, order_type="market",
-                        quantity=reduce_qty, leverage=position.leverage, reduce_only=True
+                        quantity=reduce_qty, leverage=position.leverage, reduce_only=True,
+                        clOrdId=self._recovery_clordid(position.symbol, "reduce")
                     )
                     reduced_count += 1
                     logger.info(f"Reduced position {position.symbol} {position.side} by {ratio:.0%}")
                 except Exception as e:
-                    logger.error(f"Failed to reduce position {position.symbol}: {e}")
+                    logger.error(f"Failed to reduce position {position.symbol}: {type(e).__name__}: {e}")
 
+            if skipped_count:
+                logger.warning(
+                    f"[#190] 减仓跳过 {skipped_count} 个手动开单豁免标的（本系统不碰，风险由操作者自担）"
+                )
             logger.info(f"Position reduction complete: {reduced_count} positions reduced")
         except Exception as e:
-            logger.error(f"Failed to reduce positions: {e}")
+            logger.error(f"Failed to reduce positions: {type(e).__name__}: {e}")
 
     async def _action_reset_strategy_states(self, params: Dict[str, Any]):
         """重置策略状态"""
@@ -547,9 +572,15 @@ class TradingRecoveryService:
                 return
 
             closed_count = 0
+            skipped_count = 0
             for pos_data in positions:
                 position = self._okx_client._parse_position(pos_data)
                 if not position or abs(position.quantity) == 0:
+                    continue
+
+                # #190: 与减仓同一条越权风险——全量持仓直接市价全平，且不经过执行器。
+                if is_unowned_risk_order("trading_recovery", position.symbol):
+                    skipped_count += 1
                     continue
 
                 side = "sell" if position.side == "long" else "buy"
@@ -558,16 +589,21 @@ class TradingRecoveryService:
                     await asyncio.to_thread(
                         self._okx_client.place_order,
                         symbol=position.symbol, side=side, order_type="market",
-                        quantity=qty, leverage=position.leverage, reduce_only=True
+                        quantity=qty, leverage=position.leverage, reduce_only=True,
+                        clOrdId=self._recovery_clordid(position.symbol, "close")
                     )
                     closed_count += 1
                     logger.info(f"Closed position {position.symbol} {position.side} size={qty}")
                 except Exception as e:
-                    logger.error(f"Failed to close position {position.symbol}: {e}")
+                    logger.error(f"Failed to close position {position.symbol}: {type(e).__name__}: {e}")
 
+            if skipped_count:
+                logger.warning(
+                    f"[#190] 全平跳过 {skipped_count} 个手动开单豁免标的（本系统不碰，风险由操作者自担）"
+                )
             logger.info(f"Close all positions complete: {closed_count} positions closed")
         except Exception as e:
-            logger.error(f"Failed to close all positions: {e}")
+            logger.error(f"Failed to close all positions: {type(e).__name__}: {e}")
 
     async def _action_reset_capital_allocation(self, params: Dict[str, Any]):
         """重置资金分配"""
@@ -695,7 +731,10 @@ class TradingRecoveryService:
 
         if not actions:
             drawdown = await self._get_current_drawdown()
-            if drawdown:
+            # #193: 与 _detect_problems 用同一道门限。此前是裸 `if drawdown:`，
+            # 任意非零回撤都被当成「超限」，巡检链每 60 分钟空转即触发 50% 市价减仓。
+            if (drawdown is not None and isinstance(drawdown, (int, float))
+                    and drawdown >= self._drawdown_threshold):
                 problems.append({
                     "type": "drawdown_exceeded",
                     "severity": "critical",
@@ -703,6 +742,11 @@ class TradingRecoveryService:
                     "threshold": self._drawdown_threshold,
                     "message": f"Manual recovery: drawdown {drawdown:.2%}"
                 })
+            elif drawdown is not None and isinstance(drawdown, (int, float)):
+                logger.info(
+                    f"[#193] 手动恢复未计入回撤: {drawdown:.2%} < 门限 "
+                    f"{self._drawdown_threshold:.2%}"
+                )
 
             last_trade = await self._get_last_trade_time()
             if last_trade:

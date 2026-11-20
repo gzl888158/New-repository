@@ -83,6 +83,9 @@ ACCOUNT_RISK_STRATEGIES = frozenset({
     # #164：`TradingSessionManager._drain_positions` 的署名（`strategy_name="session_drain"`）。
     # 本类实盘未构造，但它一旦接线就是"300s 内每 5s 把整簿再平一遍"，同属账户级处置。
     "session_drain",
+    # #190：`services/trading_recovery.py` 的减仓/全平直接 `okx_client.place_order`，绕开
+    # 执行器 ⇒ #124 的提交出口复核对它结构性失明。它按交易所全量持仓取数，与 risk_l3 同类。
+    "trading_recovery",
 })
 
 

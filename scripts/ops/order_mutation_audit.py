@@ -51,9 +51,19 @@ CLIENT_RECV_TOKENS = ("client", "okx")
 EXCHANGE_SOURCE_TOKENS = ("get_orders", "get_open_orders", "fetch_open_orders",
                           "orders-pending", "fetch_pending_orders", "get_pending_orders",
                           "list_open_orders", "get_order_history", "orders-history",
-                          "get_algo_orders", "orders-algo-pending")
+                          "get_algo_orders", "orders-algo-pending",
+                          # #190: 减仓/全平不枚举挂单，它枚举**持仓**。缺这组令牌时
+                          # `_action_reduce_positions` 这类"取交易所全量持仓再市价平"的站点
+                          # 被判成 local-registry，机算结论直接给出 engine-issued——
+                          # #96/#98/#115/#166/#190 全是这一类，门禁却一直是绿的。
+                          "get_positions", "/account/positions")
+# 注意口径：origin 是"函数体内出现过该令牌"，不是"被动的对象来自哪"。收紧后实测 5 处
+# 误标（如 `_track_active_orders` 只读持仓簿核验成交，撤的单来自 `_active_orders`）——
+# 多报比漏报安全，但结论 note 必须自己写清对象来源（#195 逐条复核）。
 GUARD_TOKENS = ("ForeignOrderScope", "own_only", "is_own_order", "order_ownership",
-                "ForeignAlgoScope", "own_algos", "algo_order_scope", "is_own_algo_id", "only_own")
+                "ForeignAlgoScope", "own_algos", "algo_order_scope", "is_own_algo_id", "only_own",
+                # #190: 手动开单豁免判据也是归属边界，之前只认"自有单前缀"那一族。
+                "is_unowned_risk_order", "is_protected_symbol")
 # 这两个出口自己在 okx_client 内部枚举交易所挂单再逐个撤，归属边界必须长在它们身上
 SINKS_REQUIRING_GUARD = ("cancel_all_orders", "_cancel_all_orders_after_disconnect")
 

@@ -366,16 +366,23 @@ class ReconciliationMixin:
                     logger.warning( f"框架外持仓 {symbol} {side} 未自动平仓，已登记为手动开单白名单（manual_override），待人工确认" )
 
     async def _recover_stop_losses_after_restart(self, okx_pos_map: Dict[str, Any]):
-            """P2: 重启后为已有持仓恢复止损单
+            """P2: 为本轮对账看到的、尚未注册的持仓补挂止损管理器
 
-            系统重启后，_position_strategy_map 和 _stop_managers 为空，
-            但交易所仍有持仓。需要将持仓注册到止损管理器，让后续的
-            _dynamic_stop_loss_loop 能为它们放置止损单。
+            `_position_strategy_map`/`_stop_managers` 里没有的持仓（重启后为空、或运行期
+            新出现的外部/遗留仓）在这里注册，后续的 `_dynamic_stop_loss_loop` 才会为它挂止损。
+
+            名字里的 "after_restart" 只是最初的使用场景。实盘调用点在
+            `_perform_reconciliation` 里，每个对账周期都跑一次（2026-11-20 全天 2376 轮
+            命中白名单分支），真正的"重启恢复"只是 `recovered_count > 0` 的那几轮。
+            方法名保留（4 个单测按它寻址），语义以本段为准。
             """
             if not okx_pos_map:
                 return
 
             recovered_count = 0
+            # #183: 白名单跳过每轮都会命中同一批 symbol，逐轮 INFO 会把"真补挂了止损"
+            # 的证据淹掉（实盘今日 2376 条跳过 vs 0 条补注册）。每个 (symbol, side) 只报一次。
+            skip_latched = self.__dict__.setdefault("_sl_skip_latched", set())
             for _key, position in okx_pos_map.items():
                 symbol = position.symbol
                 if symbol in self._position_strategy_map:
@@ -383,7 +390,15 @@ class ReconciliationMixin:
                 if _key in self._manual_override_positions:
                     # 手动开单白名单：本系统没下过这单，不得认成自家策略仓补挂止损
                     # （历史事故 2026-11-16：用户手动 AZTEC 多单被默认归属 grid，随后被 reduceOnly 平）
-                    logger.info(f"P2: 跳过 {symbol} {position.side} 的止损恢复——手动开单白名单持仓")
+                    _latch_key = f"{symbol}|{position.side}"
+                    if _latch_key not in skip_latched:
+                        skip_latched.add(_latch_key)
+                        logger.info(
+                            f"P2: 跳过 {symbol} {position.side} 的止损注册——手动开单白名单持仓"
+                            f"（本进程内该标的只报一次，后续周期降级为 debug）"
+                        )
+                    else:
+                        logger.debug(f"P2: 继续跳过 {symbol} {position.side} 止损注册（白名单）")
                     continue
 
                 # 确定策略名称：优先从数据库查询，其次默认 grid。
@@ -416,7 +431,8 @@ class ReconciliationMixin:
                                f"qty={pos_qty_coins:.4f} entry={entry_price:.4f} strategy={strategy_name}")
 
             if recovered_count > 0:
-                logger.info(f"P2: Recovered stop loss for {recovered_count} positions after restart")
+                # #183: 这条才是"真动了手"的证据，措辞不再声称只发生在重启后。
+                logger.info(f"P2: 本轮对账补注册止损 {recovered_count} 个持仓")
 
     async def _order_tracking_loop(self):
             stale_check_counter = 0

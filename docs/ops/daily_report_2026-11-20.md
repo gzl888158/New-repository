@@ -138,3 +138,100 @@ WARNING/CRITICAL 面同窗逐族清点，**全部为既有族且多数正是"保
 资金安全面：**零新增下单能力**——四条下游消费链逐条核查为空，#126-b 缓解链输入未变，减仓仍未上膛，KillSwitch 维持上膛；13.2 分钟观察窗逐条清点为 1 条既有 ERROR 族、REST 同步失败 0 条、`orders.db` 0 新单、`kill_switch_state.json` 未被改写；本轮把"读到的字段是假的"这一类缺陷在持仓管理器里清了最后一族，并登记 #176/#177 两条新发现的口径矛盾。
 
 剩余授权队列继续推进：#129 正解A、#155、#158、#163、#169、#62、#59、#132、#139、#140、#130、#104、live_owned。
+
+## 五十二、第三十八轮：#129 正解A（豁免时效按持仓身份判定）＋ #178（登记年龄的时区口径）（08:4x–09:35）
+
+时间窗 08:4x–09:35。本轮做的是第 25 轮回退批留下的那块最硬的骨头：**#129 正解A**——豁免登记的时效**必须由「这笔登记对应的持仓是否还在交易所」判定，绝不能由年龄判定**；顺带收掉第 37 轮末尾登记的 **#178**（naive 本地登记时间被按 UTC 解释，年龄系统性少算一个时区差）。提交 `2bba0bd`（commit-msg-guard PASS），09:20:23 起栈激活，观察窗 14.3 分钟。
+
+### 52.1 判据口径与四条红线（回退批 `0323fe8` 换来的，逐条钉住）
+
+第 25 轮按 `registered_at` 超 30 天直接剔除，实盘 70 分钟（11-19 09:35→10:46）把 25+ 条**仍压着用户手动仓**的登记逐出保护集合，刷出 24360 条告警。本轮把当年三条教训做成结构性约束，而不是"这次我们注意"：
+
+1. **年龄永远不是放开保护的条件**——判据接口 `observe(positions=..., symbols=...)` 里根本没有 `registered_at` 这个字段，测试用 AST 剥掉 docstring 与注释后断言代码面不含该词（`test_age_never_enters_the_judgment`）。这是结构性红线，不是选择性的。
+2. **问不到 ⇒ 一个 symbol 都不放开（fail-closed）**——`get_positions_checked()` 返回 `None`、行数 ≥100（疑似单页截断）、行结构异常（非 dict 或缺 `instId`）三类都归 `cannot_ask`，判据不推进、保护集合不动。尤其"结构变了"这条：拿对不上号的回包判「无仓」＝把接口变更读成「仓没了」，与回退批同型。
+3. **在场 ⇒ 立即恢复保护、计数清零**——交易所重新出现该 instId 持仓，symbol 当场回到保护集合，缺席计数归零，再来一次缺席只算第 1 次。
+4. **默认不上膛**——`enabled=false` 时判据照算、`would_release` 照报，`released_symbols()` 恒空，保护集合与今天**逐 symbol 等价**（等价于回退批语义）。上膛是显式配置动作，且必须先看完只读名单。
+
+另外两条口径来自本仓既有红线：**去抖 `min_absent_hits=2`**（与第 34 轮 #126-b `emergency_stop_min_hits=2` 同一词汇，且失败周期不得累计成缺席命中）；**在场性只看 instId 有无非零 `pos`，不看方向不看数量**——豁免粒度是 symbol（`manual_override_scope.is_protected_symbol`），判据若比豁免面更严就会在"用户仍持该 symbol 另一方向"时误放开（#166-c 同型）。`pos` 缺失/空串/读不出数值 ⇒ 当作**在场**（数据没告诉我们仓位，就不能拿它当"仓没了"的证据）。
+
+### 52.2 改前红证（不碰实盘工作树）
+
+`git worktree add` 到 HEAD `90e0b2e` 的独立副本实测：本文件 16 例**一条都收集不了**，`ModuleNotFoundError: No module named 'kernel.manual_override_liveness'`；`_risk_gate_sync.py` 无判据引用、`config.yaml` 无 `manual_override_liveness` 块（发布点不做任何时效判据）。#178 另有对 HEAD 的**实测行为红证**：同一笔 `30 天 1 小时` 的 naive 本地登记串，HEAD `audit_stale_entries()` 返回 `[]`（判"未过期"），改后返回 `['stale_entries']`；反向控制 `29 天 1 小时` 两版都干净（没修成"一律过期"），带 tzinfo 的 31 天串两版都过期（不二次套本地偏移）。worktree 里 `tests/conftest.py:_DATA_DIR` 由 conftest 路径推导（`:17`），故红证运行不可能写实盘 `data/`。
+
+### 52.3 实施：两个新模块 ＋ 发布点四行
+
+- `kernel/manual_override_liveness.py`（新 219 行）＝判据本体：纯计算、零 I/O、零副作用，`OverrideLiveness.observe()` 吐固定字段回执（cannot_ask / reason / asked_cycles / cannot_ask_cycles / universe / present / absent_pending / would_release / released / enabled / min_absent_hits），`last_receipt()`/`would_release_symbols()` 让"不上膛也能取证"真的成立（实现中修掉一处：`_receipt()` 原先没把回执存进实例，那两个入口是死的）。
+- `orchestration/scheduler/_override_liveness.py`（新 129 行）＝调度侧接线：`tracker_for()` 懒构造＋开机指纹日志、`published_symbols()` 发布点唯一改道处、`ensure_liveness_task()` 自挂循环、`liveness_loop()`＋`loop_interval()`（`MIN_LOOP_INTERVAL_SEC=10` 下限夹取，配置写 0.01s 也问不出洪水）。
+- `orchestration/scheduler/_risk_gate_sync.py`（+4）＝发布点接入：`symbols = published_symbols(self, symbols)` ＋ `ensure_liveness_task(self)`。
+
+**为什么单独抽模块**：复杂度门禁的存量冻结打在 `_risk_monitor.py::_position_risk_monitor_loop`（149/150 行）与 `TradingScheduler.start()`（292 行）上——第一版内联实现直接把门禁做红 [C]，并把 `_scheduler.py` 撑胀。抽出来后 `_scheduler.py` **逐字节回退到 HEAD**（614 行、`start()` 292 行，测试里钉住 `_manual_override_liveness_loop not in` 源码），5 秒循环一行未动。REST 一律 `asyncio.to_thread`（#56/#64/#69/#140 红线），查询只用 `get_positions_checked()`——它是唯一能区分「问失败」与「确认空仓」的原语（`get_positions()` 把失败塌成 `[]`，用它判失效＝把一次网络抖动读成"仓没了"，正是当年误放开的成因）。默认 60 秒一询：一笔仓不会只在 5 秒内不存在，而每 5 秒问一次会叠在 patrol（#62）与既有 5s 循环家族的负载上。
+
+`config.yaml` 在 `risk_monitor:` 下新增 `manual_override_liveness: {enabled: false, interval_sec: 60, min_absent_hits: 2, log_interval_sec: 600}`，注释里写明"开火＝显式改 true，且需先看完 would_release 名单取证"。**#178** 改在 `kernel/manual_override_visibility.py`（净 +3）：naive 串 `ts.astimezone()` 按本地解释、带 tzinfo 的串按 UTC 换算，注释点名写入方 `execution/order_executor/_reconciliation.py` 用的是 naive `datetime.now()`。
+
+一处实现自纠：挂循环失败（装配期无运行中的循环）时协程对象必须 `close()`，否则每次开机留一条 `RuntimeWarning: coroutine 'liveness_loop' was never awaited`。改前改后的警告存在性用同一判据实测复现（HEAD 语义出警告、close 后不出），第 16 例 `test_sync_publish_leaks_no_unawaited_coroutine` 钉住。
+
+### 52.4 #178 的实盘影响：边界正确性，不是今天的动作变化
+
+实盘 32 条登记的 `registered_at` 全部是 naive 本地串（08:4x 实测）。按 UTC 解释会把登记时刻推后 8 小时 ⇒ 30 天线实际要 30.33 天才报。今天的影响：**过期条数 30 → 30，delta 0**——因为没有任何一条登记落在 30–30.333 天这个窗口里（22 条是 2026-09 中旬的 66–68 天前，只有 AZTEC 11-16、MMT 11-17 在窗口外）。所以本轮修的是**判据边界**，不是今天的告警数量；不修的话，任何登记一旦走进那 8 小时窗口就会静默晚报。这条必须按"边界修正"汇报，不能算成"少报 30 条"的成效。
+
+### 52.5 门禁与全量回归
+
+新 `tests/unit/test_r38_override_liveness_129.py` **16 例**：判据本体 9 例（去抖、问不到、在场恢复、方向数量不参与、默认不上膛仍报 would_release、截断、结构异常、年龄结构性排除、配置默认）＋生产接线 5 例（发布点只摘 released、循环把 REST 放线程且问不到时不动保护、任务幂等自挂且无环时照常发布全量保护、配置默认不上膛＋发布点已接线、乱配置被夹取）＋#178 1 例＋协程泄漏 1 例。桩件全部本地（假 client 记录 `threading.get_ident()`、假 executor、假 gate），不碰真实交易所、不写 `data/`。
+
+- 复杂度：**按门禁正门 `--update` 刷新并披露两次**——第一次 `441→443 文件 / 228346→228697 LOC`（+351，全是两个新模块），第二次 `228697→228701`（+4，是 §52.3 末尾那处 `coro.close()` 修补）。[C]（内联超行数）与 `_scheduler.py` 的 [B] 已通过抽模块**消除**，不是靠刷新糊过去的；剩余披露项为 [A] 总 LOC 与新模块自身。刷新后 `PASS 文件=443 LOC=228701 (基线 228701)`、超长函数 68 未增。
+- 架构 `PASS 包=19 环=0`；动单审计 `rc=0 有结论 62 / 待处置 0`（本轮没新增任何动单出口）。
+- 全量回归 BelowNormal **两跑**：改前树 `6253 passed / 0 failed / 398.35s`；**最终树 `6254 passed / 0 failed / 384.46s` ＋ launcher 真实退出码 0**（背书＝脚本自己的 `SUMMARY:` 行＋退出码，首行 `exit=` 为空仍是 #137 已披露噪声）。6238（第 37 轮）＋16＝6254 **精确对平**。两跑之间无并发 pytest。
+- 须披露：两跑窗内 state-guard 各报 1–2 条 `polluted_not_restored`（`risk_status.json`、`grid_adaptive_state.json`）与一条 tmp 目录 `junk_*.json` 误判——已人工确认**未回写**：两文件 mtime 停在 09:08:03/04（实盘周期写，非测试写），权益 132.35 与账本连续。这是 #97/#123 家族第 N 次复现，不是新的资金面事实。另有 2 份未收口的会话镜像（`journal_pid41428/51568`，属已死 PID）留着没回写，同样是守护器的正确保守行为。
+
+### 52.6 重启链（全程 rc=0）
+
+`backup_state.py --label pre_restart_r38` → **VERIFY OK**：`backup/pre_restart_r38_20261120_091947`（trading.db 80,400,384B integrity=ok／orders.db 13,225 行／45 JSON）。停栈前用 `kernel.process_scope.stack_pids_to_kill()` 复核＝`[21664, 25264, 47852, 48544, 52448, 53984]` **6 个 PID 全实栈**（watchdog／main／dashboard 各两枚），无 pytest、无探针，也**没有**把盘上四个陈旧 `start.py`（21:12:16、21:42:41 两对）误列进来。`stop.py` → 8080 释放、`app.lock`/`heartbeat.json`/`startup_status.json` 清理。
+
+**账本轮转刻意跳过**（第四次同样决定）：`data/risk_events.jsonl` 195 行、mtime 停在 05:30:03，两场回归窗（09:00–09:07、09:11–09:18）与停栈窗新增 **0 行** ⇒ 无污染，保留全天连续性比"干净起点"更有取证价值。`Start-Process … start.py -WindowStyle Hidden` → 09:20:23 `phase=running`、`main_ready`／`dashboard_ready`、`startup_elapsed_seconds=11`。
+
+### 52.7 代码加载证明（隐藏窗口无 `Git 提交` 回显，靠"只有新代码才有的行"）
+
+| 时刻 | 指纹 | 含义 |
+|---|---|---|
+| 09:20:27.936 | `#117 豁免表已加载: 32 条生效`，函数行号由 `report_findings:177` → **`:180`** | `manual_override_visibility.py` 新 +3 行（#178）被加载 |
+| 09:20:27.946 | `[stale_entries] 30 条豁免登记已超 30 天` | #178 修后仍报 30 条（边界修正、今日无增减） |
+| 09:20:27.963 | `orchestration.scheduler._override_liveness:tracker_for:48 — #129 正解A liveness 构造: enabled=False min_absent_hits=2` | 新模块已加载且**未上膛** |
+| 09:20:29.412 | `_override_liveness:liveness_loop:102 — loop started (interval=60s)` | 循环经发布点自挂成功 |
+| 09:20:27.936 | `[duplicate_whitelist_copy] 检测到第二份豁免表` | #117 既有可见性面，`:net` 预登记仍在（刻意保留） |
+| 09:20:28.213 | `KillSwitch restored as ENABLED from disk (fail-closed)` | 重启未失效、无自动复活（#103 语义） |
+| 09:20:28.213 | `#126-b mitigation policy` 三行不变、`reduce_position=False ratio=0.20` | 缓解链输入未被本轮改动 |
+
+### 52.8 观察窗 14.3 分钟（09:20:23–09:34:39）逐条实测
+
+**判据端到端首证（本轮最想要的两条回执）**：
+
+```
+09:21:29.790  #129 正解A liveness 回执: enabled=False released=0 would_release=0
+              present=1 absent_pending=23 universe=24 asked=1  cannot_ask=0 min_absent_hits=2
+09:32:16.403  #129 正解A liveness 回执: enabled=False released=0 would_release=23
+              present=1 absent_pending=0  universe=24 asked=11 cannot_ask=0 min_absent_hits=2
+```
+
+`universe=24`＝32 条 raw 登记按 symbol 归并后的豁免面；`present=1`＝交易所侧只有 XRP-USDT-SWAP 有非零持仓；第一轮全部进 `absent_pending`（去抖生效，`would_release=0`），第 11 轮连续两次确认后 `would_release=23`，而 `released` 恒 0——**判据在跑、保护一个都没摘**，正是"接好线但不上膛"的目标状态。`cannot_ask=0` 说明 11 次查询全部可用（判据不是靠失败蒙过去的）。日志面 `本次豁免发布摘除` **0 条**（保护集合与今天逐 symbol 等价的直接证据）。
+
+其余核查：`orders.db` 13,225 → 13,225（**起栈后 0 笔**，交易所侧零新单）；`risk_events.jsonl` 195 → 195（0 新行）；权益 132.13 → 132.10；heartbeat age 7s、`restart_count=0`、uptime 851s、21 线程；`kill_switch_state.json` mtime 未动、history 仍 25；ERROR 面 22 行**全属既有族**（patrol #62 家族 15 行、REST 超时 #63/#157/#169 4 行、#148 投递 2 行、#70 1 行），涉及新模块的 Traceback **0 条**；WARNING 面 `_handle_risk_block:1667` 35 条＝L0 正在挡开仓，CRITICAL 面 `黑名单强制平仓 已跳过 XRP-USDT-SWAP`＝豁免保护在正常工作。
+
+**窗内两件与本轮相关但非本轮所改的实盘事实**：① 09:09:26 trend 策略以 `okxqt` 前缀市价 buy 37.26 平掉自己的 XRP 空单（`pos_side=short`）、05:16:43 spot_grid 卖 SUI 12.6099——KillSwitch 上膛期间**平仓照常、开仓全禁**的语义再证；也解释账本只剩 `XRP-USDT-SWAP:short 0.14 (grid)`、集中度回落到阈值之下，于是 `risk_events.jsonl` 停在新行 0 条（第 33 轮"0 行≠没跑"的反面：这次是真的低了）。② #176 现场复现：该笔 XRP 空单 `unrealized_pnl=+0.2872`（浮盈）却仍 `status=warning`。
+
+### 52.9 新登记与一处必须说清的判据局限
+
+- **#180（P1，本轮取证时发现，第 39 轮第一位处置）**：`core/risk_mitigation.py::_execute_mitigation` 在 **line 97 先 `_mitigation_count_hour += 1`、line 99 才 dispatch**，于是**什么都没做的分支照样扣全局小时预算**：`noop:already_frozen`、`skipped:reduce_disabled` 各扣 1。账本铁证（195 行、22:16:47 上膛之后）：`emergency + skipped:hourly_limit` 73 条、`emergency + noop:already_frozen` 39 条、`critical + skipped:reduce_disabled` 31 条、`critical + skipped:hourly_limit` 52 条；逐时窗可见确定性的 10/小时循环——例如 23:32–23:48 前几条 `noop:already_frozen` 吃满预算，23:48–00:29 全部 `skipped:hourly_limit`，00:34 翻窗重置后回到 `noop:already_frozen`。**"被拒窗口"约占 50–60%**。危害方向很明确：小时预算本意限制**真实干预**，现在限制的是**尝试**；一旦您解除 KillSwitch 恢复交易，真正的 emergency 若落在耗尽窗口，L0 冻结不会发生——正是 #126-b 要防的失效面。本轮**只登记不修**（不在一批已含豁免判据的改动里再动缓解链，且修法要改节流语义）。
+- **#181（P3，日志可见性）**：`_maybe_log` 按 600s 限频，会**吞掉状态跃迁那一条**（真正判出 `would_release=23` 的第 2 周期没日志，只能等第 11 周期）。应改为"计数发生跃迁时必报 ＋ 周期限频兜底"。纯日志面，不改保护语义。
+- **#104 补充正证**：盘上四个陈旧 `start.py`（11-19 21:12:16／21:42:41 两对）仍在，但它们阻塞在 `input("按 Enter 关闭此窗口…")`（`start.py:495`），**不监控、不重拉**，所以既没有第二个栈、也没进 `stack_pids_to_kill()`——宽判据的历史风险已被收窄，剩下的是清理口径。
+
+**判据局限（上膛决策前必须知道）**：`present=1` 的在场证据来自 **instId 有无非零持仓**，而本例让 XRP 保持豁免的正是**引擎自己的 grid 空单**，不是用户手动仓。也就是说 symbol 粒度豁免下，「在场」可能由引擎自有仓提供、由用户手动仓受益（反之亦成立）。这与 #166-c 是同一个粒度事实，不是本轮新缺陷，但它决定上膛后名单的真实形状：今天若 `enabled=true`，会摘掉 23 个"交易所确认已无仓"的 symbol 的保护——这 23 个的用户手动仓**确实已经不在场**（32 条登记里 22 条是 2026-09 中旬的 66–68 天前），摘掉是判据的正解；但**这一步仍须您显式下令**。
+
+### 52.10 判定
+
+**通过，第 38 轮闭环。** #129 正解A 已实现并实盘接线（`_override_liveness.py` 两处启动指纹＋两条回执），四条回退批红线各由一条测试钉住；#178 时区口径已修并如实标注为"边界正确性修正、今日过期条数 30→30"。最终树全量回归 6254 passed / 0 failed（6238＋16 精确对平）＋退出码 0，三门禁 PASS，`_scheduler.py` 与 5s 循环一行未动。
+
+**资金安全面：本轮零动作变化。** 判据默认不上膛 ⇒ 保护集合与今天逐 symbol 等价（日志 `本次豁免发布摘除` 0 条为直接证据）；未新增任何下单/撤单出口（动单审计 62/0）；起栈后 `orders.db` 新增 0 笔、`risk_events` 新增 0 行；KillSwitch 仍上膛、减仓仍未上膛、恢复交易须您下令（先例 #72/#103）。
+
+须您定：① **是否把 `manual_override_liveness.enabled` 改为 true**（只读证据已具备：`would_release=23 / present=1`，且 §52.9 的粒度局限已写明）；② KillSwitch 解除＝恢复交易；③ #174 阈值极性、#173 阈值重标、#172 看板写路径、#166-c 自有仓口径。
+
+销账：**#129 正解A 结案**（判据＋接线＋取证闭环；上膛与否转决策项 #129-b），**#178 结案**。剩余授权队列继续推进：#180、#155、#158、#163、#169、#62、#59、#132、#139、#140、#130、#104、#181、live_owned。

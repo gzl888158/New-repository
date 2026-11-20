@@ -2,6 +2,7 @@ import pytest
 import asyncio
 import glob
 import json
+import loguru
 import os
 import shutil
 import sys
@@ -27,6 +28,45 @@ os.environ["OKQUANT_TEST_SESSION"] = "1"
 os.environ["OKQUANT_LOG_DIR"] = os.path.join(
     tempfile.gettempdir(), f"okq_test_logs_{os.getpid()}"
 )
+
+# #209：上面两行只回答"测试日志该写哪儿"，没有回答"测试进程有没有能力打开实盘那个文件"。
+# 第45轮的 A4 用例删掉标记后调用未打桩的 StructuredLogger._register_file_sink()，loguru 就真的
+# 在 pytest 进程里打开了 data/logs/system_2026-11-20.log：一场回归写出 2537 行带引擎签名的伪造行
+# （18 CRITICAL / 36 ERROR，含 `Closing blacklisted position ETH … size=503.0`）。权威日志行里
+# 没有 PID/角色字段（#210），运维事后无法把伪造行和真引擎行分开——污染的是所有人的取证面。
+# #196 修目录、#208 修"谁能改写目录"，能力本身一直写在注释里；这里把它改成门禁：
+# 解析到实盘日志目录的字符串 sink 一律 fail-closed 抛错，让肇事用例自己变红、自己署名。
+_real_logger_add = loguru.logger.add
+
+
+def _live_log_dirs():
+    """本进程一旦写入就会污染取证面的目录：仓库 `data/logs`、仓库 `logs`，以及 CWD 相对的
+    `data/logs`——`StructuredLogger._default_log_dir` 是个相对字面量，污染的机制就是它。"""
+    return {
+        os.path.normpath(os.path.join(_DATA_DIR, "logs")).lower(),
+        os.path.normpath(os.path.join(os.path.dirname(_DATA_DIR), "logs")).lower(),
+        os.path.normpath(os.path.abspath(os.path.join("data", "logs"))).lower(),
+    }
+
+
+def _resolves_to_live_log_dir(sink):
+    if not isinstance(sink, str):
+        return False
+    parent = os.path.normpath(os.path.abspath(os.path.dirname(sink.replace("\\", os.sep))))
+    return parent.lower() in _live_log_dirs()
+
+
+def _guarded_logger_add(sink, *args, **kwargs):
+    if _resolves_to_live_log_dir(sink):
+        raise RuntimeError(
+            "#209 测试会话禁止注册实盘日志 sink：%s。"
+            "该目录只有实盘进程可写，测试行一旦混入就永久无法归属（#210）。"
+            "把 sink 改到 tmp_path，或打桩 loguru 的 add 只断言路径。" % sink
+        )
+    return _real_logger_add(sink, *args, **kwargs)
+
+
+loguru.logger.add = _guarded_logger_add
 
 # 存活通道：只允许实盘进程写。回写或删除它，watchdog 就会把"心跳时间戳倒退"读成"心跳过期"。
 # 2026-11-14 15:25 全量回归把会话开始时快照的 heartbeat.json 原样回写，last_update 倒退 366s，

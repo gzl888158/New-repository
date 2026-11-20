@@ -95,11 +95,15 @@ def test_a3_conftest_declares_test_session():
 
 
 def test_a4_leaked_env_is_loudly_noticed(tmp_path, monkeypatch, logs):
-    """改前红：忽略泄漏变量必须留痕，否则运维只会看到日志凭空消失。"""
-    monkeypatch.setattr(ul.StructuredLogger, "_registered_sinks", set())
-    monkeypatch.delenv("OKQUANT_TEST_SESSION", raising=False)
-    monkeypatch.setenv("OKQUANT_LOG_DIR", str(tmp_path / "temp_logs"))
-    ul.StructuredLogger._register_file_sink()
+    """改前红：忽略泄漏变量必须留痕，否则运维只会看到日志凭空消失。
+
+    #209 追加：本用例原来直接调用未打桩的 `_register_file_sink()`，于是 pytest 进程真的打开了
+    `data/logs/system_*.log`——留痕判据没错，代价是把 2537 行测试签名写进了实盘取证面。
+    现在和 A1/A2/A5 一样只桩化 sink 的打开动作：落盘目录由记录器证明，`#208` 那一条仍由
+    真实 loguru sink（`logs` fixture）捕获，判据一字未松。
+    """
+    dirs = _capture_sink_paths(monkeypatch, log_dir=tmp_path / "temp_logs")
+    assert dirs == [REPO_DATA_LOGS], f"泄漏变量被采纳了：sink={dirs}"
     assert any("#208" in l and "OKQUANT_LOG_DIR" in l for l in logs), (
         f"忽略泄漏变量时无任何告警行: {logs[-5:]}"
     )

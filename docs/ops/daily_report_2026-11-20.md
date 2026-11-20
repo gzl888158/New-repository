@@ -1000,4 +1000,107 @@ StructuredLogger 文件 sink: data/logs\system_{time:YYYY-MM-DD}.log
 ④ **#197**：execution 43 键中 28 键被 `model_dump` 丢弃（含费率模型）。
 ⑤ 剩余授权队列（#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#172、#173、#176、#177、#192、#195、#185–#189）照旧。
 
+---
+
+## 六十一、第四十七轮：#206 账本记实发量 ＋ #211 测试不再"有能力"打开实盘账本（19:0x–19:48，授权重启批 `3eafcd6`）
+
+### #206 的机制：落盘用请求量，裁剪用实发量，两者不在同一个字典里
+
+`_prelude` 在 `_executor.py:1969` 用 `order_data`（策略请求量）落 INIT，`:1984` 才把 `fields["quantity"]` 夹到交易所剩余。夹完之后再没人回头改写 `orders.quantity` ⇒ **账本永久记着一笔从未上报过的数量**。今日实盘 9 次真夹量全在这个盲区里：`BTC 0.010000 -> 0.000100` ×7、`ETH 0.042000 -> 0.008000`、`SUI 73.000000 -> 29.000000`（ETH 那笔本地量比实发高 **5.25×**，SUI 高 **2.52×**）。这是 #136 族（本地量高报）在**执行器安全网**上的第三个站点，也是"部分减仓被静默改写成整仓清平"唯一的实盘证据来源。
+
+### 改法（五处，行为最小化）
+
+1. **走已有回填通道，不新造落盘点**：`_persist_order_pending(order_data, exchange_order_id, quantity=None)` 把实发量随 INIT→PENDING 一起落库，提交点 `_executor.py:1070` 传真实 `quantity`。
+2. **`transition_status` 语义收紧**（`order_persistence.py`）：extra 为 `None` = 本次不携带该字段，**不得写 NULL 覆盖原值**——判据从 `key in _ORDER_COLUMNS` 改成 `value is not None and key in _ORDER_COLUMNS and ...`。这一条是 #206 的地基：不收紧，加参数就等于把已有值清空。
+3. **夹量留痕升 WARNING**（`_close_qty_guard.py:109`）：原来只记 INFO，等于"处置发生了但告警面看不见"；把部分减仓改写成清仓这种事必须在 WARNING 层可见。
+4. **夹到 0 的拒发路径补拒因**：`_persist_order_rejected(order_data, "close_qty_zero_no_exchange_position")`，用 #142 已建的 `reject_reason` 列，不再只留一行日志。
+5. **`_prelude` 去重**：`is_close_signal` 与 `is_close` 是同一条件的两份拷贝（第三份在 `_persist_order_init`），合一。已逐行核对 `:1937` 的 `is_close` 与被删块语义等价，且 `is_close_signal` 的下游消费方只读真值。
+
+`raw_json` 里**仍保留请求量**（A2 用例锁死）＝夹前夹后两个数都在账上，这是"为什么少发"可归因的前提，不是冗余。
+
+### #211 的机制与门禁形态：延续 #209 的"能力移除，不是建议"
+
+`tests/conftest.py:28` 无条件设 `OKQUANT_TEST_SESSION=1`，#209 关掉了日志 sink 这条写路径，但**账本侧同形的洞还开着**：`test_dashboard.py` 硬编码 `db_path="data/test_dashboard_v3.db"`，每跑一次回归就在实盘 `data/` 里长出一个 442 KB 的合成 SQLite——state-guard 只快照 `.json`，`.db` 全盲；`backup_state.py` 的 `DEFAULT_D=("trading.db","orders.db")` 也不备份它，所以它既不被守护也不被归档，纯粹寄生在取证目录里。
+
+本轮把它变成能力移除（包装 `sqlite3.connect`）：
+
+```python
+def _guarded_sqlite_connect(database, *a, **kw):
+    target = _resolve_db_path(database, kw.get("uri", False))
+    if _under_live_data_dir(target):
+        if "test" in basename(target).lower():          # 测试专用件 ⇒ 改指会话 tmp 并报一次 WARNING
+            return _real_sqlite_connect(_redirect_to_session_tmp(...), *a, **kw)
+        raise RuntimeError("#211 测试会话禁止打开实盘账本 …")   # 其余 data/ 路径 ⇒ 直接拒
+    return _real_sqlite_connect(database, *a, **kw)
+sqlite3.connect = _guarded_sqlite_connect
+```
+
+三条判据不是随手写的：**`uri=True` 的只读形态也要拦**（`file:data/trading.db?mode=ro` 一样能在 WAL 上建 `-shm`/触发 checkpoint，"只读"不等于"无副作用"）；**SQLAlchemy 自动覆盖**（pysqlite 方言调的是 `sqlite3.dbapi2.connect`，而 `dbapi2 is sqlite3`、属性查找发生在调用时）；**含 test 的路径改指而非报错**（存量测试件本来就是合成数据，拦死只会把 6 个用例变成噪音红，真正的判据是"它不许落在 `data/`"）。
+
+违规者是门禁自己抓出来的，不是我扫出来的：跑第一遍定向回归时 `test_dashboard.py::test_25` 变红——它调真实 `get_db_connection()`，而 `dashboard/context.py:111` 就是 `sqlite3.connect(self.db_path)`。改法是**换证据不是松判据**：断言委托生效只需证明连接经 `ctx.get_db_connection` 且 `row_factory is sqlite3.Row`，用一个 `tmp_path` 替身库即可。
+
+两件泄漏件按 #147 先例**移动而非删除**：`data/test_dashboard_v3.db`(442,368 B) 与 `data/nonexistent_test.db` → `data/archive/leaked_r47/`。门禁的正证在 `%TEMP%\okq_test_dbs_29640\`（pytest 进程 PID）里躺着 `nonexistent_test.db`／`test_dashboard_v3.db`／`zz_r47_gate_probe_test.db` 三枚——同一次全量回归，`data/` 里零新增测试件。
+
+### 反证 · 门禁 · 回归
+
+- 改前必红（detached worktree @`d9032b9`）：#206 套件 **4 failed／4 对照绿**（对照是 HEAD 本来就绿的用例，证明红的是新判据不是收集失败）。#211 门禁自证 6 例（A1 相对路径／A2 绝对路径／A3 只读 URI 三拒，B4 `:memory:`／B5 tmp 两反向锚点，C6 改指＋`data/` 里不许出现该文件）。
+- 复杂度 `PASS 文件=444`、LOC **229238 ≤ 基线 229243**（**未用 `--update`**，本轮净减 5 行）、超长函数 68 未增；架构 `PASS 包=19 环=0`、反向边 0；依赖门禁 0；blocking-REST **8＝基线 8**；动单审计 `PASS 62 个调用点全部登记且有结论`；`py_compile` 全绿。
+- 全量回归（BelowNormal，`run_regression_lowprio.ps1`）：**`6444 passed, 1 xfailed, 50 warnings in 423.37s`**／0 FAILED·0 ERROR。对账：6430（第 46 轮）＋ 14（#206 套件 8 ＋ #211 门禁 6）＝ **6444 精确对平**。背书只认汇总行（#137/#146）。
+
+### 重启链与装载证明（全程 rc=0）
+
+`backup_state --label pre_restart_r47` → `backup/pre_restart_r47_20261120_193602` VERIFY OK（`trade_records=838`／`orders=13304`／json 45）→ **现读** `stack_pids_to_kill()`＝6 枚 `[11944,31612,36412,55672,56596,56724]`、无 pytest → `stop.py` 19:36:12→19:36:18（残留 0、8080 释放）→ **停栈窗内**轮转 `SUMMARY: ok rotated=2` → `data/archive/ledger_pre_rotate_20261120_193623` → `start.py` 前台 19:36:30→19:36:41，**`Git 提交: 3eafcd6`**＝装载第一证，引擎 heartbeat PID **47956**（start 19:36:37，T+11.7min uptime 700.9s、threads 20、status running），`startup_status` phase=running／restart_count=0（pid 58732＝venv 桩，#184）。
+
+起栈后健康判据：19:36:37 `StructuredLogger 文件 sink: data/logs\system_{time}.log`（**#208 正证**，且重启前 `env | grep OKQUANT` 复核为 none 而非假设）；19:36:39 `豁免表已加载: 32 条生效` ＋ 第二份副本告警（#117）；19:36:46 `trading gate OPENED` ＋ `startup sync: local=0 exchange=0 aligned=0 inserted=0 dirty=0 ok=True` ＋ `OrderPatrolService started`；`orders.db` 里 INIT/PENDING **0 行**；19:36:40 `RiskGate equity initialized: 142.94`。
+
+### 观察窗 19:36:41–19:48:21（T+11.7min，2494 条带时间戳行，6 条续行按 #209 口径排除）
+
+级别构成 INFO 719／DEBUG 1544／WARNING 198／**ERROR 23**／**CRITICAL 10**／`Traceback` 0。逐条归因，无一条悬空：
+
+- **ERROR 23** ＝ 巡检超时族 20（`patrol I/O timed out` 6、`patrol pull timed out` 6、`ALERT [order_api_patrol_failed]` 6、`Alert [order_api_patrol_failed]` 2）＋ `Failed to sync positions: TimeoutError:` 1 ＋ `Failed to update pending orders: TimeoutError:` 1 ＋ `Recovery circuit open for position_rest` 1（见下节）。**尾随空消息不是 #63 家族的新站点**：`str(TimeoutError())` 本来就是空串，`type(e).__name__: e` 的格式必然长成这样——这是 #169 修法生效后的正常形态，不是回归。
+- **CRITICAL 10** ＝ `[manual-override-scope]` 跳过族 6（`条件单心跳补挂止损/止盈` ETH ×3／XRP ×1、`孤儿持仓止损/止盈循环` XRP ×2）＋ #148 族 2（`账户保证金率对账检查失败，禁止进攻性资金调配`）＋ 它的配套 `CRITICAL 告警无投递通道（provider 未启用）` 2 ⇒ **100% 成对，#148 的"送不出去"第 47 轮继续成立**。
+- 闸门 `CLOSED` 6／`OPENED` 5（第 45 轮同长窗为 2／3）。**如实标注混杂因子**：本窗内我自己跑了 `_probe_201_algo_ownership.py`（positions/orders/algo 三组只读 REST，19:38–19:39）和多次只读 SQL，首波超时正好起于 19:40:23。#88 的因果至今未定，我**不据此改判**巡检链退化，也只报"本窗关闸密度高于第 45 轮窗"。
+- 风险与处置侧签名全零：`cap close qty` 0、`close_qty_zero_no_exchange_position` 0、`Order placed:` 0、`place_reduce` 0、`Reducing positions` 0、`Close all positions` 0、`residual sweep` 0、`黑名单`／`Closing blacklisted` 0、`#205`／`[algo-scope]`／`Cleaned orphaned`／`Orphan cancel failed` 0、`#169` 0。噪声对照族：`slow patrol` 91、`EnterpriseSync gap` 156、`Event loop blocked` 1（19:37:03 lag 2.44s stalls 2＝起栈突发，#128 口径）、liveness 回执 3 条含 `would_release=2` 且 `enabled=False`＝**仍未上膛**。
+- **资金与账本侧零变化**：`orders` 起栈后新增 **0 行**（总数 13304 与备份逐字同）、INIT/PENDING 0、`trade_records` 838＝停栈前备份计数（0 新成交）、`order_attempts` 79908→79924（+16，全是拒单/未提交信号）、`position_history` 121627→121669（周期快照）。**授权态未被改写**：`kill_switch_state.json` mtime 与 `saved_at` 仍 **12:25:39.828735**／`enabled=false`／`reason=dashboard_web`，豁免表 32 条 mtime 仍 11-19 15:42:56。
+
+### #204 第一次拿到"熔断永久打开"的实盘正证
+
+19:43:32 `Recovery circuit open for position_rest: 3 consecutive failures`——异常对象被 `enterprise_sync.py:614 except Exception:` 整个丢弃，所以**这三条失败连原因都没留下**。随后 19:45:09／19:46:21／19:47:57 三条 `EnterpriseSync gap: position_rest` 继续被检出，而恢复链**再无任何尝试、也无第二条 circuit 日志**＝`get_recovery_action` 已恒返 `skip_circuit_open`。`reset_circuit()` 全仓零调用者、没有冷却时钟 ⇒ **PID 47956 里 position_rest 的自愈已经死了，要活过来只能重启**。对照同仓其它四路熔断（`okx_client._is_latency_circuit_open`、`conditional_order_manager:1535`、`notification_channels:37`、`notification_dispatcher:292`）**全都有 cooldown**——这不是设计，是漏接。#204 由 P1 保持 P1 且升到本轮第一位，理由就是这条实盘证据。
+
+### 本轮我自己的取证错误（五条，全部就地更正）
+
+1. **"`orders.db` 自 16:04:48 起未被动过"——已被证伪**。它开了 WAL，主文件 mtime 只在 checkpoint 时前进（`-wal` mtime 19:22、`-shm` 19:36）。真值是 17:19:48–19:21:58 之间**新增 13 行**。⇒ 谓词登记：**WAL 库的写判据只能是 `-wal` mtime 或行计数，永远不是主文件 mtime**。这不改 #206 的结论（那 13 行由旧码写入），但改掉我"今天没有发射机会"的说法——正确说法是"**起栈后 0 笔**"。
+2. **我把 BOOT_TS 手打成了 2025 年**（1763970401）。`create_time >= 该值` 命中**全表 13304 行**，而输出长得像"查过了"。改成从 `datetime.fromtimestamp` 反推校验后才拿到真值 0。这是第 43 轮 #144 那类陷阱的**我自己复发**：时间戳谓词必须回显一次人类可读时间再采信。
+3. **#211 违规者清单更正**：本轮早先在台账草稿里把 `test_spot_trend_hold.py`／`test_data_cleaner.py` 也列为 offender——**错**。它们只把 `sqlite` 路径写进配置串，从不触发连接；这两套在新门禁下全绿。真违规者**只有 `test_dashboard.py::test_25` 一处**。
+4. **今日 `CLOSE-QTY` 10 行里有 2 行是伪造的**：12:36:24 两条 `position query error … 'OrderExecutor' object has no attribute 'okx_client'` 出自 `tests/unit/test_close_qty_guard_spot.py:28` 的 `_Host(CloseQtyGuardMixin)`（生产 `__init__` 在 `_executor.py:81` 明确设了 `self.okx_client`，实栈不可能抛这个属性错）。⇒ 真夹量事件 **9 次**而不是 10 次；同时收紧后的谓词（`MMT-USDT` ∪ `no attribute 'okx_client'` ∪ `_place_order_checked`）全天 13 行、**13:00 之后 0 行、本轮全量回归窗（19:29–19:36）0 行**＝#209 的能力移除在真实回归下没有漏。
+
+5. **"XRP 豁免跳过是本窗第一次出现"——已被全量计数证伪**。按签名分别数（11-18 起三份日志，窗口切在 19:36:41）：`条件单心跳补挂 已跳过 XRP` 起栈前 **48** 条（首条 11-18 21:22:17，最近一条 19:32:33）、`孤儿持仓循环 已跳过 XRP` 起栈前 **2** 条（11-18 19:14:25、今日 17:52:13），第 46 轮日报 §60 也已记过 18:40:09 的 XRP 行。⇒ 本窗没有任何"首次"，只是既有噪声的延续；值得记的仍是**这道门的结构**：`is_protected_symbol()` 判定的是 `set_protected_symbols()` 灌进来的**纯 symbol 集合**（`_protected: Set[str]`，`:22/:43/:61`），不带 qty/side、也不问交易所实际持仓身份——表内 `XRP-USDT-SWAP:long qty=0.63`（2026-09-19T17:17:36）对交易所实际 **0.06 多单**陈旧 10 倍，而引擎自有 grid 多单与用户手动多单在这里完全同形（#170）。这与 #129 正解A 是**两条不同的链**：正解A 的"持仓身份"判据只用在豁免发布摘除（liveness）侧，本窗 `enabled=False` 未上膛；处置侧的这道门仍是 symbol 粒度。谓词登记：这类"跳过族"日志必须**按完整签名串分组**，我从 mojibake 里猜出的 `新持仓补挂止损/止盈循环` 在生产代码中根本不存在（真名 `孤儿持仓止损/止盈循环`）——猜测签名的计数是零成本的假证据。
+
+### #142 第一次拿到实盘正证
+
+停栈前那 13 行里 7 行是拒单，`reject_reason` 全部可读：`rejected_by_agent` ×3、`delayed_by_agent` ×1、`rejected_by_cost` ×1、`failed` ×2。第 30 轮 #142 交付这个列之前，这 7 笔在账上只是 `status='rejected'` 的空白。
+
+### 新登记 #212（P2，账本口径）
+
+`orders.quantity` 是**币数**（#206 后＝实发币数），但 `filled_quantity` 由 `_dependency_setup.py:131` 直接从 `fillSz`/`accFillSz` 落库＝**合约张数**。朴素成交率 `filled/quantity` 因此整体偏 `1/ctVal`。本窗口的活体标本：`18:08:07 XRP sell short limit qty=43.9416 fill=0.42` ⇒ 0.42 张 ×100＝42 币，真实成交率 **0.956**，朴素比值 **0.0096**（差 100 倍）。存量：416 行 FILLED/部分成交，中位 0.1008、65.9% < 0.5，比值桶 0.01×94／0.0×69／1.0×24／0.1×17／0.04×12／0.4×10，symbol 分布 XRP 122／SOL 79／SUI 56／DOGE 54／ARB 49／ETH 43／AKE 5／AZTEC 4。**且 0.0 那一桶不一定是部分成交**——本窗 `17:50:00 XRP filled fill=0.0`、`18:27:41/18:27:44 SUI market filled fill=0.0` 三行是 filled 状态却零回填，即 0.0 桶混着"根本没写"和"真没成交"两种语义。非 #206 引入（单位未变），但 #206 把 quantity 钉成实发币数之后，这个错位的**归因成本更低了**，所以本轮登记。
+
+### 新登记 #213（P2，告警质量 ＋ #191 同型）
+
+`execution/order_synchronizer.py:446` 调 `self._sync_engine.get_channel_health("position_ws")`，但 `get_channel_health` 定义在 **`SyncHealthMonitor`**（`kernel/enterprise_sync.py:233` 类、`:311` 方法），`EnterpriseSyncEngine` 上没有它 ⇒ 每次 `AttributeError`，被 `:457` 的 `except` 吞成一行 DEBUG。今日 **85 条**，本窗 19:37 仍在发射＝当前生产码 `3eafcd6` 同样存在。后果不是崩溃而是**判据从未生效**：那条"position_ws 健康 ⇒ 差异只是 REST 轮询时序 ⇒ 降级不告警"的抑制逻辑从未运行过一次，`reconciliation_mismatch` 的 WARNING 在时序噪声场景下必然发出（#149 噪声族）。与 #191/#204 同型：**调生产对象没有的方法 ＋ 异常被低级别吞掉 ⇒ 永久无痕**。
+
+### 边界（如实）
+
+①#206 三条新指纹（`[CLOSE-QTY]` WARNING、`close_qty_zero_no_exchange_position`、PENDING 回写实发量）**本窗零发射**——起栈后 0 笔订单、账户虽不再全平但平仓/减仓路径没被走到。强度＝改前 4 红＋改后绿＋回归 6444＋装载证明，端到端首证留待下一次真夹量事件。②`data/logs` 里 17:14–17:25 的 2537 行伪造签名（#209）**我一行都没删**，今日所有行级计数仍须按 §59/§60/本节口径重读。③本窗含我自己的只读探针负载，关闸密度不可与第 45 轮窗直接比较。④`manual_override_liveness.enabled` 与 `reduce_position_enabled` 维持未上膛。
+
+### 须您定
+
+①（不变）17:14–17:25 那 2537 行伪造日志的清洗/隔离口径；②（证据继续累积）**#170 豁免表内引擎自有仓语义**——本窗 6 条跳过 CRITICAL 里 **3 条是 XRP**（`孤儿持仓止损/止盈循环` ×2、`条件单心跳补挂止损/止盈` ×1）：交易所 XRP **多单 0.06**（名义 5.72）由 `grid` 策略持有、带 4 张引擎条件单，却被豁免表 `XRP-USDT-SWAP:long qty=0.63`（登记 2026-09-19T17:17:36，**陈旧 10 倍**）整体遮蔽——`is_protected_symbol()` 是**纯 symbol 集合**判定（`kernel/manual_override_scope.py:61` `if symbol not in _protected`），不带 qty、不带 side、也不问交易所上的实际持仓身份，所以"引擎自己的 grid 多单"与"用户手动多单"在这道门上同形（这正是 #170 的粒度事实）；两条保护链双双跳过，方向仍是**保护不执行**。（我草稿里"本窗第一次出现 XRP 版本"经全量计数**已证伪**，见上文《本轮我自己的取证错误》第 5 项）；③（新增，建议优先）`position_rest` 恢复熔断现在**正在这台实盘进程里永久打开**，要不要我在第 48 轮把 #204 与"重启即复位"一起交付（我的答案：是，#204 已是本轮第一位）；④#212 的修法取向：**落库前换算成币数**（改历史一致性，需迁移消费方）还是**新增 `filled_contracts` 列 + 读侧统一**（不动历史，加列）。
+
+### 下一步（按序自主进行）
+
+① 第 48 轮 **#204**（恢复熔断带异常类型/消息 ＋ 冷却或成功即复位，参照仓内既有四路 cooldown；纯生产改动 ⇒ 需重启）＋ 顺带 **#213**（同一判据族：`get_channel_health` 走对对象、异常带类型名）；
+② **#210**：日志行加进程身份（落 `kernel/unified_layer.py`，`start.py::main` 被规则 [C] 钉住）——本轮 #211 违规者清单与 CLOSE-QTY 的 2 行伪造都因为缺这个字段而要靠反推；
+③ **#197**：execution 43 键中 28 键被 `model_dump` 丢弃（含费率模型）；
+④ 剩余授权队列（#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#172、#173、#176、#177、#192、#195、#185–#189、#212、#213）照旧。
+
 

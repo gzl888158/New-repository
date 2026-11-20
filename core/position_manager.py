@@ -268,16 +268,19 @@ class PositionManager:
         self._persist_file = os.path.join(self._persist_dir, "position_state.json")
 
         # ── 企业级同步引擎 ──
+        # #218: 恢复回调跑在 EnterpriseSync 线程（无事件循环），协程必须投回这里抓住的循环。
+        self._event_loop: Optional[asyncio.AbstractEventLoop] = None
         self._sync_engine = None
         try:
-            from core.enterprise_sync import get_sync_engine
+            from core.enterprise_sync import get_sync_engine, schedule_recovery
             self._sync_engine = get_sync_engine(config)
             # P3-fix: 注入 okx_client 用于查询交易所实际持仓/订单以清理幽灵实体
             if self._okx_client:
                 self._sync_engine.inject_okx_client(self._okx_client)
             self._sync_engine.register_channel(
                 "position_rest", self, expected_interval=self._sync_interval,
-                recovery_callback=lambda: asyncio.ensure_future(self._sync_positions()))
+                recovery_callback=lambda: schedule_recovery(
+                    self._sync_positions, self._event_loop, "position_rest"))
             # position_ws 是事件驱动通道：空仓时交易所本就不推，静默不是缺口
             self._sync_engine.register_channel("position_ws", self, expected_interval=1.0)
             logger.info("PositionManager: EnterpriseSyncEngine integrated")
@@ -338,6 +341,9 @@ class PositionManager:
 
     async def start(self):
         """启动仓位管理器"""
+        # #218: 循环要趁"还在循环里"抓住——恢复回调稍后由 EnterpriseSync 线程调用。
+        # 放在 enabled 判定之前：禁用时不该让回调退化成"没有循环"的另一种静默失败。
+        self._event_loop = asyncio.get_running_loop()
         if not self._enabled:
             logger.info("PositionManager disabled")
             return

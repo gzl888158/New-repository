@@ -165,15 +165,17 @@ class OrderStateSynchronizer:
         self._position_lock = asyncio.Lock()
 
         # ── 企业级同步引擎 ──
+        # #218: 恢复回调跑在 EnterpriseSync 线程（无事件循环），协程必须投回这里抓住的循环。
+        self._event_loop: Optional[asyncio.AbstractEventLoop] = None
         self._sync_engine = None
         try:
-            from kernel.enterprise_sync import get_sync_engine
+            from kernel.enterprise_sync import get_sync_engine, schedule_recovery
             self._sync_engine = get_sync_engine(config)
             self._sync_engine.register_channel(
                 "order_rest", self,
                 expected_interval=self._full_sync_interval,
-                recovery_callback=lambda: asyncio.ensure_future(self._full_sync_orders())
-            )
+                recovery_callback=lambda: schedule_recovery(
+                    self._full_sync_orders, self._event_loop, "order_rest"))
             logger.info("OrderStateSynchronizer: EnterpriseSyncEngine integrated")
         except Exception as e:
             logger.debug(f"OrderStateSynchronizer: EnterpriseSyncEngine skipped: {e}")
@@ -188,6 +190,8 @@ class OrderStateSynchronizer:
 
     async def start(self):
         """启动同步器"""
+        # #218: 循环要趁"还在循环里"抓住——恢复回调稍后由 EnterpriseSync 线程调用。
+        self._event_loop = asyncio.get_running_loop()
         if self._running:
             return
 

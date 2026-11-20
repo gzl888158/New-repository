@@ -26,6 +26,7 @@
     sync_engine.start()
 """
 
+import asyncio
 import os
 import json
 import time
@@ -515,6 +516,24 @@ class StaleDataDetector:
 # 4. 恢复管理器
 # ═══════════════════════════════════════════════════════════════
 
+def schedule_recovery(coro_factory: Callable[[], Any], loop: Any, channel: str) -> None:
+    """把恢复协程投回宿主事件循环（#218 正门）。
+
+    恢复回调由 `EnterpriseSync` 那个 `threading.Thread` 调用，而回调此前写的是
+    `asyncio.ensure_future(...)`：该线程没有事件循环 ⇒ 必然
+    `RuntimeError: There is no current event loop in thread 'EnterpriseSync'`
+    ⇒ 自愈 100% 失败（实盘一整个观察窗 28/28）。
+    循环缺失（组件还没 `start()`）＝这条通道此刻不可能自愈，必须抛出让
+    `attempt_recovery` 记一次失败并交给熔断，而不是静默"已发起"。
+    """
+    if loop is None or not loop.is_running():
+        raise RuntimeError(
+            f"recovery of {channel}: no running event loop to schedule on "
+            f"(owner.start() captures it; got {loop!r})"
+        )
+    asyncio.run_coroutine_threadsafe(coro_factory(), loop)
+
+
 class RecoveryManager:
     """同步间隙检测与自动恢复。
 
@@ -676,8 +695,17 @@ class RecoveryManager:
             return True
 
     def reset_circuit(self, channel: str):
-        """重置熔断"""
+        """合上已经打开的熔断（#220：熔断没开着时它什么都不做）。
+
+        `record_sync(success=True)` 是本方法在生产里唯一的调用者。恢复失败计数
+        **不**能由"通道自己同步成功"清零：正常同步与恢复动作是两回事，真正成功的
+        恢复由 `attempt_recovery` 自己清零（:670 之后）。此前每次正常成功都把计数
+        按回 0，实盘证据是 27×(1/3)、1×(2/3)、0 次熔断、必然失败的恢复每 30s 重试
+        一次——唯一的节流被摘掉了。
+        """
         with self._lock:
+            if channel not in self._circuit_open:
+                return
             self._close_circuit(channel, "explicit reset")
 
     def get_active_gaps(self) -> List[Dict[str, Any]]:
@@ -854,6 +882,7 @@ class EnterpriseSyncEngine:
         if success:
             # #204: 通道自己同步成功＝熔断的恢复条件已经满足，不必等半开冷却。
             # 熔断原本只能靠重启复位（`reset_circuit` 此前零调用者）。
+            # #220: 这里只闭合"真开着"的熔断——正常同步不得清零恢复失败计数。
             self.recovery_manager.reset_circuit(channel)
 
         # 更新实体时间戳

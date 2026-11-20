@@ -1065,9 +1065,9 @@ sqlite3.connect = _guarded_sqlite_connect
 
 ### #204 第一次拿到"熔断永久打开"的实盘正证
 
-19:43:32 `Recovery circuit open for position_rest: 3 consecutive failures`——异常对象被 `enterprise_sync.py:614 except Exception:` 整个丢弃，所以**这三条失败连原因都没留下**。随后 19:45:09／19:46:21／19:47:57 三条 `EnterpriseSync gap: position_rest` 继续被检出，而恢复链**再无任何尝试、也无第二条 circuit 日志**＝`get_recovery_action` 已恒返 `skip_circuit_open`。`reset_circuit()` 全仓零调用者、没有冷却时钟 ⇒ **PID 47956 里 position_rest 的自愈已经死了，要活过来只能重启**。对照同仓其它四路熔断（`okx_client._is_latency_circuit_open`、`conditional_order_manager:1535`、`notification_channels:37`、`notification_dispatcher:292`）**全都有 cooldown**——这不是设计，是漏接。#204 由 P1 保持 P1 且升到本轮第一位，理由就是这条实盘证据。
+19:43:32 `Recovery circuit open for position_rest: 3 consecutive failures`——异常对象被 `enterprise_sync.py:614 except Exception:` 整个丢弃，所以**这三条失败连原因都没留下**。随后 19:45:09／19:46:21／19:47:57 三条 `EnterpriseSync gap: position_rest` 继续被检出，而恢复链**再无任何尝试、也无第二条 circuit 日志**＝`attempt_recovery()` 开头那句 `if channel in self._circuit_open: return False`（HEAD `:592`）把该通道永久挡在自愈之外（我原写"`get_recovery_action` 已恒返 `skip_circuit_open`"——**该方法在生产与测试里零调用者，不可能是本窗的机制**，见下文第 6 项）。`reset_circuit()` 全仓零调用者、没有冷却时钟 ⇒ **PID 47956 里 position_rest 的自愈已经死了，要活过来只能重启**。对照同仓其它四路熔断（`okx_client._is_latency_circuit_open`、`conditional_order_manager:1535`、`notification_channels:37`、`notification_dispatcher:292`）**全都有 cooldown**——这不是设计，是漏接。#204 由 P1 保持 P1 且升到本轮第一位，理由就是这条实盘证据。
 
-### 本轮我自己的取证错误（五条，全部就地更正）
+### 本轮我自己的取证错误（六条，全部就地更正）
 
 1. **"`orders.db` 自 16:04:48 起未被动过"——已被证伪**。它开了 WAL，主文件 mtime 只在 checkpoint 时前进（`-wal` mtime 19:22、`-shm` 19:36）。真值是 17:19:48–19:21:58 之间**新增 13 行**。⇒ 谓词登记：**WAL 库的写判据只能是 `-wal` mtime 或行计数，永远不是主文件 mtime**。这不改 #206 的结论（那 13 行由旧码写入），但改掉我"今天没有发射机会"的说法——正确说法是"**起栈后 0 笔**"。
 2. **我把 BOOT_TS 手打成了 2025 年**（1763970401）。`create_time >= 该值` 命中**全表 13304 行**，而输出长得像"查过了"。改成从 `datetime.fromtimestamp` 反推校验后才拿到真值 0。这是第 43 轮 #144 那类陷阱的**我自己复发**：时间戳谓词必须回显一次人类可读时间再采信。
@@ -1075,6 +1075,8 @@ sqlite3.connect = _guarded_sqlite_connect
 4. **今日 `CLOSE-QTY` 10 行里有 2 行是伪造的**：12:36:24 两条 `position query error … 'OrderExecutor' object has no attribute 'okx_client'` 出自 `tests/unit/test_close_qty_guard_spot.py:28` 的 `_Host(CloseQtyGuardMixin)`（生产 `__init__` 在 `_executor.py:81` 明确设了 `self.okx_client`，实栈不可能抛这个属性错）。⇒ 真夹量事件 **9 次**而不是 10 次；同时收紧后的谓词（`MMT-USDT` ∪ `no attribute 'okx_client'` ∪ `_place_order_checked`）全天 13 行、**13:00 之后 0 行、本轮全量回归窗（19:29–19:36）0 行**＝#209 的能力移除在真实回归下没有漏。
 
 5. **"XRP 豁免跳过是本窗第一次出现"——已被全量计数证伪**。按签名分别数（11-18 起三份日志，窗口切在 19:36:41）：`条件单心跳补挂 已跳过 XRP` 起栈前 **48** 条（首条 11-18 21:22:17，最近一条 19:32:33）、`孤儿持仓循环 已跳过 XRP` 起栈前 **2** 条（11-18 19:14:25、今日 17:52:13），第 46 轮日报 §60 也已记过 18:40:09 的 XRP 行。⇒ 本窗没有任何"首次"，只是既有噪声的延续；值得记的仍是**这道门的结构**：`is_protected_symbol()` 判定的是 `set_protected_symbols()` 灌进来的**纯 symbol 集合**（`_protected: Set[str]`，`:22/:43/:61`），不带 qty/side、也不问交易所实际持仓身份——表内 `XRP-USDT-SWAP:long qty=0.63`（2026-09-19T17:17:36）对交易所实际 **0.06 多单**陈旧 10 倍，而引擎自有 grid 多单与用户手动多单在这里完全同形（#170）。这与 #129 正解A 是**两条不同的链**：正解A 的"持仓身份"判据只用在豁免发布摘除（liveness）侧，本窗 `enabled=False` 未上膛；处置侧的这道门仍是 symbol 粒度。谓词登记：这类"跳过族"日志必须**按完整签名串分组**，我从 mojibake 里猜出的 `新持仓补挂止损/止盈循环` 在生产代码中根本不存在（真名 `孤儿持仓止损/止盈循环`）——猜测签名的计数是零成本的假证据。
+
+6. **我把"永久跳过"的机制安在了 `get_recovery_action` 上——错，该方法在生产与测试里零调用者**。第 47 轮本节原文写"恢复链再无任何尝试＝`get_recovery_action` 已恒返 `skip_circuit_open`"。写 #204 时通读调用图才发现：`get_recovery_action` 只有测试与文档提到、生产从未调用（它 docstring 宣称的"分级恢复：增量/单通道全量/全通道全量"从未接线，这是新事实，本轮一并记在下文）；真正拦住那三次 gap 的是 `attempt_recovery()` 开头的 `if channel in self._circuit_open: return False`（HEAD `kernel/enterprise_sync.py:592`）。⇒ **观测量没变（19:45:09／19:46:21／19:47:57 三条 gap 全无恢复尝试、无第二条熔断日志），结论没变（本进程内 position_rest 自愈已死），但归因错了对象**。谓词登记（这是同一课的第 N 次复发）：**"某方法返回了 X"必须先用调用图证明它有调用者**，否则我只是在给自己编一个读者会照抄的假接线——#191（测试伪造生产没有的方法）、#201（读一个恒空的列）、#213（调一个不存在的方法）都是同一形状。
 
 ### #142 第一次拿到实盘正证
 
@@ -1102,5 +1104,279 @@ sqlite3.connect = _guarded_sqlite_connect
 ② **#210**：日志行加进程身份（落 `kernel/unified_layer.py`，`start.py::main` 被规则 [C] 钉住）——本轮 #211 违规者清单与 CLOSE-QTY 的 2 行伪造都因为缺这个字段而要靠反推；
 ③ **#197**：execution 43 键中 28 键被 `model_dump` 丢弃（含费率模型）；
 ④ 剩余授权队列（#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#172、#173、#176、#177、#192、#195、#185–#189、#212、#213）照旧。
+
+## 六十二、第四十八轮：#204 恢复熔断改半开 ＋ #213 持仓 WS 健康判据走对对象（20:0x–20:4x，授权重启批 `5588b80`）
+
+### #204 的机制：仓内唯一"打开＝永久"的那一路熔断
+
+`RecoveryManager.attempt_recovery()`（`kernel/enterprise_sync.py`）在 HEAD 的第一句是
+`if channel in self._circuit_open: return False`（旧 `:592`），而打开它的分支写
+`except Exception:`（旧 `:614`）**连异常类型都不留**；唯一的复位入口 `reset_circuit()`
+**零调用者**。三者合起来＝一次恢复失败就把该通道的自愈永久关掉，且事后无法归因是
+"哪一路、为什么失败"。仓内另外四路熔断（`okx_client` 延迟熔断、`conditional_order_manager`、
+`notification_channels`、`notification_dispatcher`）全都有 cooldown，只有这一路没有。
+
+本轮另一件新证（也是第 61 节"须您定③"的答复前提）：`get_recovery_action()` 在**生产与测试里
+都是零调用者**，所以那份 docstring 承诺的"分级恢复（增量/全通道/全量）"从未被接线——第 47 轮
+我把"永久跳过"的机制写成"`get_recovery_action` 恒返 `skip_circuit_open`"是错的，已就地更正为
+自我更正⑥（见第 61 节）。观察与结论不变，错的只是归因到的那个方法名。
+
+### 改法（五要件，全部纯生产改动）
+
+①**半开探测**：新增 `_circuit_blocks(channel, now)`——不摘 `_circuit_open`，只把
+`_circuit_opened_at[channel]` 刷新到当下，于是"一个窗口放行一次尝试"，成功后能记真闭合、
+失败后既不会重复刷 ERROR（没有状态跃迁）也不会把熔断卡死。窗口 `circuit_open_sec: 900.0`
+进 `DEFAULTS`，可被 `enterprise_sync.recovery` 覆盖。
+②**词汇对齐 #181「跃迁必报」**：ERROR 只留给真正的 open 跃迁（带异常类型名＋消息＋冷却时长），
+半开 INFO、闭合 INFO；每次失败是 WARNING 且带 `_exc(e)` 形态的 `TimeoutError: `（空消息也保住
+类型名，#169 口径）。
+③**没有回调＝没有自愈能力**：`callback is None` 直接 `return False` 且**不累计失败**——否则
+`position_ws`（`core/position_manager.py:282` 注册时无 `recovery_callback`）会把"未接线"伪装成
+"连续失败 N 次"，再叠加一条永久熔断，等于给一个本来就没有自愈通道的频道伪造故障史。
+④**成功即复位**：`record_sync(success=True)` 里调 `recovery_manager.reset_circuit(channel)`，
+这是 `reset_circuit` 的第一个真调用者。私有 `_close_circuit()` 存在的原因是
+`RecoveryManager._lock` 是**非可重入 `Lock`**（`SyncHealthMonitor._lock` 才是 `RLock`），
+在持锁上下文调公有 `reset_circuit()` 会自锁。
+⑤**答复"须您定③"**：熔断状态是纯内存态，本可"重启即复位"，但那意味着每次实盘重启都把自愈
+能力悄悄重置成"尚未失败过"——真正的修法是不重启也能复位，所以 #204 与重启复位**不是二选一**，
+本轮交付的是前者。
+
+### #213 的机制，以及我的修复本来会新造的那个洞
+
+`execution/order_synchronizer.py::_reconciliation_loop`（旧 `:441-465`）向
+`EnterpriseSyncEngine` 要 `get_channel_health("position_ws")`——这个方法只存在于
+`SyncHealthMonitor`（`kernel/enterprise_sync.py:337`），收 `SyncChannel` **枚举**、返回
+`SyncHealth` **枚举**（没有 `.is_healthy`、没有 `.last_success_time`）。于是每次判据都恒
+`AttributeError`，被 `except` 吞成 DEBUG（85 次/日），"WS 健康 ⇒ 持仓差异是 REST 时序"
+这条抑制**从未生效过一次**。改法＝引擎侧新增收字符串的 `get_channel_status(channel) -> dict`
+（未知通道返回 `{}`＝fail-toward-alerting），调用方消费 `{"health","last_success"}`，
+异常面 DEBUG→WARNING 且带类型名。
+
+关键的一条不是我原来的 bug，而是**我修它时才会出现的泄漏**：抑制条件只看
+`result.position_mismatches`。旧代码里这条链恒抛异常 ⇒ 永远 `should_alert=True` ⇒ 挂单侧差异
+也被一起告警，掩盖了判据本身的错。一旦 #213 真跑通，"WS 健康 + 纯挂单差异"就会被新吞掉。
+所以条件补 `not result.order_mismatches`（挂单差异与持仓 WS 新鲜度无关），并由
+`test_order_mismatch_is_alerted_even_when_ws_healthy` 钉住。
+
+### 反证 · 门禁 · 回归
+
+改前必红在 detached worktree @ `513aec4`：`16 failed, 6 passed in 1.68s`，其中第 102 行是
+**生产原文**——`DEBUG | execution.order_synchronizer:_reconciliation_loop:457 - Failed to check position_ws health: 'EnterpriseSyncEngine' object has no attribute 'get_channel_health'`（证据 `C:/Users/A/AppData/Local/Temp/r48_red_proof.txt`）。改后 `22 passed`。
+
+复杂度门首跑 **FAIL**：[A] LOC +77、[B] `kernel/enterprise_sync.py` 与 `execution/order_synchronizer.py`
+两文件增长超限 ⇒ `python scripts/complexity_freeze.py --update` 重锚并在此披露：
+**基线 LOC 229243 → 229320（+77）**，文件数 444、超长函数 68 **均不变**。重锚后 PASS。
+其余门（提交后复跑）：架构 `PASS 环=0（基线 环=0）`、依赖 `PASS 反向边=0`、
+阻塞 REST `PASS 站点=8（基线 8）`、动单审计 `PASS 有门禁 62 / unguarded 0`、
+提交信息钩子 PASS。
+
+全量回归（BelowNormal）：`6466 passed, 1 xfailed, 50 warnings in 412.65s (0:06:52)`
+＝第 47 轮 6444 ＋ 本轮新测 22，逐条对齐、零既失回归。背书取自文件汇总行，**不是**退出码
+（#137/#146 口径）：本轮后台任务完成通知先到、且**重复送达两次**，第一次到达时输出文件还停在
+71%、汇总行尚未存在——这正是那条口径要保留的实证，不是新缺陷。
+
+### 重启链与装载证明（全程 rc=0，停机窗 ≈15 s）
+
+`backup_state.py --label pre_restart_r48` → VERIFY OK（trading.db 82,280,448B integrity=ok、
+`trade_records` 838；orders.db 10,653,696B、`orders` 13,310；json 45 个）。
+停栈前多等一步：账本里 20:25:02 有一条 `init`（ema_trend ETH sell 在飞），我用同一个进程内
+"`inflight==0` 才 spawn `stop.py`"的判据把它对齐到节拍之间（该条 20:25:12 落 `rejected`），
+**避免自己制造一次"residual init 关闸"事件**（#38/#49 家族）。
+`stop.py` rc=0 → `rotate_contaminated_ledgers.py` `SUMMARY: ok rotated=2`
+（`data/archive/ledger_pre_rotate_20261120_202601/`）→ `start.py` rc=0。
+装载证明＝start 日志第 22 行 `Git 提交: 5588b80`。
+新栈（`wmic` 逐条命令行核对，含 venv 桩双列 #184/#203）：watchdog 真 PID **54588**、
+main 真 PID **24472**（桩 43256，父＝54588）、dashboard 真 PID **29640**，创建
+20:26:10 / 20:26:13；kill 预览恰好 6 个 PID＝这三对，**无 pytest/探针/start.py**。
+体检：`豁免表已加载: 32 条生效` → `#126-b mitigation policy` 三行 →
+`startup sync: local=0 exchange=0 aligned=0 inserted=0 dirty=0 ok=True` →
+`trading gate OPENED` → `OrderPatrolService started`（20:26:28）。
+`kill_switch_state.json` 历史尾条仍是操作者的
+`{'action':'disable','by':'dashboard','at':'2026-11-20T12:25:39.828735'}`——**未被本轮改写**。
+
+### 观察窗 20:26:10 起（至 20:38:56，3,553 行带时间戳记录）
+
+**#204 的新词汇实盘首发射，而且当场供出根因。** 窗内
+`Recovery failed for` **16 次**，全部是同一行：
+
+```
+2026-11-20T20:28:36 | WARNING | Recovery failed for position_rest (1/3):
+RuntimeError: There is no current event loop in thread 'EnterpriseSync'.
+```
+
+对照组（同一条日志文件，改前的老代码）：今日 `Recovery circuit open for position_rest:
+3 consecutive failures` **9 次**——08:33:50 / 09:23:54 / 10:26:37 / 12:01:02 / 12:53:23 /
+14:33:20 / 15:48:15 / 17:49:32 / 19:43:32。按 #204 改前的语义，每一条之后该通道的自愈就
+**永久关闭**直到下次重启：上一栈 19:43:32 打开 ⇒ 到我 20:26:10 重启，`position_rest`
+自愈死了 43 分钟；再往前 17:49:32 打开 ⇒ 到 19:36:41 重启，死了 107 分钟。
+判别力最强的一条：**`no current event loop` 在 20:26:10 之前 0 次、之后 16 次**——老代码
+`except Exception:` 把异常整个丢掉，所以那 9 条 ERROR 一个字的原因都没有。本轮不只是
+"少卡死一次"，而是**这条链第一次可以被归因**。
+
+半开侧要如实降级：`Recovery circuit open / half-open / closed` 窗内均 **0 次**。原因不是
+没接线，而是 16 条失败**全部停在 (1/3)**——`position_rest` 常规同步一直在成功，
+每成功一次就走④的 `reset_circuit` 把连击计数清零，于是永远攒不到 3。这是设计意图
+（通道本身健康时，恢复动作失败不该被记成"通道故障史"），但结论要写清：
+**半开放行与闭合回执两条新分支仍只有单测背书，实盘未演示**。
+
+`Recovery failed` 的计数分母旁边还有个既有观察：窗内 `EnterpriseSync gap` 判定 155 次、
+真正调用 `attempt_recovery` 16 次（`_recovery_cooldown_sec` 的节流在起作用）。
+`EnterpriseSync recovery:`（成功回执）**0 次**——与 #218 一致，见下节。
+
+**#213 的对照证据是同形状的。** 上一栈 19:36:41→20:26:10 内 `Reconciliation mismatch found:
+orders=0, positions=N` 出现 2 次，两次**同一毫秒**紧跟一条
+`DEBUG | Failed to check position_ws health: 'EnterpriseSyncEngine' object has no attribute
+'get_channel_health'`；本窗同样形状触发 3 次（20:27:09 / 20:30:39 / 20:32:57，均
+`orders=0, positions=1`），`Failed to check position_ws health` **0 次**、
+`get_channel_health` **0 次** ⇒ 新的 `get_channel_status()` 调用形状在实盘真跑通且没抛。
+`mismatch suppressed` 也是 **0 次**＝判据给出"不抑制"，告警照发——fail-toward-alerting
+按预期生效，没有因为我修好这条链而吞掉任何一次告警（那正是我本来会新造的洞）。
+
+ERROR/CRITICAL 全部落在既有编号上，无新指纹：`Failed to sync positions: TimeoutError` ×3、
+`#169 Reconciliation: failed to fetch exchange positions: TimeoutError` ×2、
+巡检超时族（`patrol pull timed out` / `fetch_open_orders timeout` /
+`ALERT [order_api_patrol_failed]`）×5、XRP 白名单跳过 CRITICAL ×3、
+`agi_alert_action` + `[alert-delivery] CRITICAL 告警无投递通道`（#148 家族）成对 ×2、
+`Account risk check error: TimeoutError` ×1。`Event loop blocked` ×1。
+
+资金面：窗内 `orders.db` 新增 **0 行**（`init/pending/executing` 全 0），
+20:26:28 `启动同步通过，下单闸门已开放`，`kill_switch_state.json` 历史尾条仍是操作者的
+12:25:39 `disable`——未被改写。
+
+### 新登记 #218：恢复动作本身从来跑不起来——`EnterpriseSync` 线程没有事件循环（P1）
+
+那 16 条 `RuntimeError` 顺着回调往回读就找到了：`core/position_manager.py:280` 注册
+`position_rest` 时给的是
+
+```python
+recovery_callback=lambda: asyncio.ensure_future(self._sync_positions())
+```
+
+`execution/order_synchronizer.py:175` 给 `order_rest` 的是同一形状
+（`asyncio.ensure_future(self._full_sync_orders())`）。而回调是在
+`kernel/enterprise_sync.py:898` 起的 **`threading.Thread(name="EnterpriseSync")`** 里被
+`attempt_recovery()` 调用的——该线程**没有事件循环**，`asyncio.ensure_future(coro)` 在没有
+running loop 的线程上就是 `RuntimeError: There is no current event loop in thread
+'EnterpriseSync'`。⇒ **两个通道的自愈动作 100% 失败，且自落地以来一次都没成功过**；
+今日 9 次熔断打开正是"必然攒够 3 次连击"的结果，而不是交易所侧真出了故障。
+
+这条对上一轮的结论有直接影响，必须说白：**#204 把"一次失败＝永久关闭自愈"改成了可复位、
+可归因，但没有让自愈真的工作**——半开探测放行出来的那次尝试仍会撞同一个 `RuntimeError`。
+窗内 `EnterpriseSync recovery:`（成功回执）0 次就是这句话的证据。#204 该做且已做完，
+#218 是它的后半段。
+
+修向（下一轮候选，纯生产改动 ⇒ 需重启）：把协程**投递回拥有它的那个循环**，而不是在
+sync 线程就地起循环——`asyncio.run_coroutine_threadsafe(coro, loop)`，`loop` 在
+`PositionManager.start()`（`core/position_manager.py:339`，`async def`，那里有 running loop）
+里捕获存字段；拿不到 loop 或 loop 未运行 ⇒ **抛出带类型名的 `RuntimeError`**，让 #204 的
+WARNING 如实记下"没投递成"，绝不静默返回 False（静默假成功是 #53/#182 那一族）。
+判据要点：全仓生产代码目前 **0 处** `run_coroutine_threadsafe`（`grep` 只命中
+`.venv/`），所以这是新引入的跨线程投递正门，须与 #56/#69/#140"同步 REST 不得留在事件循环"
+那条方向核对——注意两者不矛盾：#140 反对在循环线程上做阻塞 REST，这里是把协程交还给循环。
+配套须核的两个既有编号：#185（全量同步把查询失败记成 `success=True`）与 #187
+（`record_sync` 无论成败都推进 `last_sync`）——它们决定修好后 `attempt_recovery` 会不会被
+误判为"已恢复"。
+
+谓词教训（同 #210/#211/#204 族）：第 43 轮我把 #204 登记成"异常无痕＋永久打开"，
+**判据只到"熔断打不开"这一层，没问到"打开之前那次尝试本身有没有可能成功"**。
+今日 9 次打开在老代码里全是同一原因。纪律补一条：**看到"N 次失败"必须先证伪
+"这 N 次失败是不是同一个不可能成功的动作"**，否则修好计数器只是把必然失败改成必然重试。
+
+### 顺带拿到 #142 的实盘正证（第 47 轮交付的 `reject_reason` 第一次有内容）
+
+19:36:41→20:20 期间订单表**零新增**，20:20:17–20:25:02 出现 6 条 `rejected`，
+`reject_reason` 全部真落盘为 `rejected_by_agent`（此前该列恒 NULL），生产日志给出可归因原因：
+`IntelligentAgent REJECTED ETH-USDT-SWAP: WTI: 检测到磨损型交易 - ETH-USDT-SWAP ema_trend
+近7天平均净PnL=-0.038376 (共14笔，总净PnL=-0.5373)，持续磨损资金`，同窗还看到
+`[FUNNEL] reject … gate=regime_gate reason=trend regime blocks counter-trend mean-reversion
+scalping long` 与 P30 成本项 `fee=0.022414 x4`。**"引擎主动拒掉自己的负期望开仓"第一次可归因**，
+方向与既定的反收割/长线持仓深化方针一致。边界：尝试起于 20:20（与回归 CPU 争用同窗），
+但拒因是 7 日净 PnL 判定，与 CPU 无已证因果——记为观察，不下结论（#59/#142 口径）。
+
+### 新登记 #216：6 个滞留的 `start.py` 停在收尾 `input()`（P3，运维噪声，非缺陷）
+
+进程普查里除三对实栈进程外还有 6 对 `start.py`（venv 桩＋base 解释器），创建时刻恰＝人工启动的
+6 次 boot（11-19 21:12:16 / 21:42:41、11-20 09:20:12 / 10:13:51 / 11:56:58 / 12:49:48），
+CPU 冻结在 3–6 s，父进程**全部已死**。机制（**读码推断，非实测**）：`start.py::main()` 末尾是
+`input("按 Enter 关闭此窗口（系统将在后台继续运行）...")`，从交互控制台启动时 stdin 是真控制台
+⇒ 永久阻塞，这是为"双击启动"设计的人工收尾。**无资金面危害的三条判据**：它们已过 [1/5] 清理与
+两次 `Popen`，恢复执行只会退出；`get_project_processes()` 显式 `-notlike '*start.py*'` 所以它们
+不进 `running_pids`（不会伪造"系统已在运行"，即 #95 的老病根不复发）；本轮 kill 预览 6 个 PID 里
+也没有它们。修向＝只在 `sys.stdin.isatty()` 时问，但 `start.py::main` 被复杂度规则 [C] 的函数
+指纹钉住（第 45 轮撞过一次 `main: 266 -> 278`）⇒ 需 [C] 基线重锚，**列入须您定**，本轮不动。
+
+### 新登记 #217：台账摘要索引行的列结构没有门禁（P2，取证基础设施）
+
+本轮修第 47 轮那一行时才发现的类别缺陷：`docs/ops_action_ledger.md` 的摘要表是 4 列，
+而**单元内容里出现裸 `|` 就会被 GFM 当成列界，超出表头列数的内容整段被静默丢弃**。
+逐行计数（最近 20 行，判据＝`startswith('| 2026')` 且 `count('|') != 5`）：
+**3 行畸形——第 13 行 10 个竖线（第 45 轮）、第 14 行 7 个（第 44 轮）、第 16 行 7 个（第 42 轮）**，
+即最近 15% 的台账行在渲染时丢了内容。第 47 轮那 2,150 字符（风险等级＋边界＋下一步）就是这种丢法，
+本轮已就地改述去掉那个字符（来源是我在单元里写的 `` `env | grep OKQUANT` ``）。
+
+这不是我的排版洁癖：**台账是对抗"日报太长没人看"的唯一浓缩入口，渲染丢内容＝那份留痕不存在**。
+廉价修法（下一轮，纯测试面）：给台账加一条门禁测试——摘要表每一行必须恰好 5 个竖线，
+违规即红；历史 3 行的改述须逐行读原文再动，不做批量替换。登记后与 #210/#211 同族
+（取证产出的可验证性，而非资金面）。
+
+### 本轮我自己的取证错误（三条，全部就地更正）
+
+⑦**"仓库没装 git hooks"是错的**：我只 `ls .git/hooks/ | grep -v sample`（返回空）就下了结论，
+而本机 `git config core.hooksPath = scripts/hooks`——提交时钩子自己打了 `[commit-msg-guard] PASS`，
+证明它一直在跑。谓词失效的形状与 #210/#211 同族：**判据只覆盖默认位置，没覆盖真实配置面**。
+影响＝无（我当时改为手动执行 guard，没有漏检），但结论已更正。
+⑧**"自 19:36:41 起 448 笔订单"是错的**：第一条查询我用了一个凭记忆写死的 epoch 常量
+（`1795001801`），而 `orders.create_time` 是 epoch float（第 46 轮记下的谓词陷阱），按 boot 时刻
+用 `datetime(...).timestamp()` 重算后是 **7 笔（1 `init` ＋ 6 `rejected`）**。这是第 46 轮那条
+"过松/类型错配谓词静默报『干净』"的**镜像——过松谓词静默报『多』**，同一条纪律两个方向都要防。
+本节所有数字取重算值。
+⑨**"本窗 `Recovery failed/circuit` 0 条＝没有自愈触发，属正常静默"这句是错的**，而且错得
+有系统性：我在那一节写下它时窗口才跑了 3 分钟，最终 12.8 分钟窗内 `Recovery failed for`
+**16 条**、ERROR/CRITICAL **17 条**（我当时写"仅 1 条"）。同一条纪律的第三个方向：
+**观察窗未满之前，任何"零计数"都只是"尚未观察到"**，不能写成结论；尤其当被观察的分支由
+~30 s 节拍的自愈触发驱动时，3 分钟窗口连一个完整触发周期都不到。本节上方那段观察窗已按
+最终计数整段重写，这段留错是为了让"窗口长度 vs 触发周期"这条判据可复查。
+教训与 #204→#218 的关系是正向的：正因为多跑了几分钟，才发现那 16 条同一个 `RuntimeError`。
+
+### 边界（如实）
+
+①**#204 三条新指纹里只有一条拿到实盘首发射**：`Recovery failed for … (1/3): RuntimeError: …`
+×16（且当场供出 #218 根因），但 `Recovery circuit half-open/closed …` 两条跃迁 INFO 窗内
+**0 次**——计数被成功同步复位，攒不到打开条件 ⇒ 半开放行与闭合回执仍只有单测背书。
+强度＝改前 16 红＋改后 22 绿＋回归 6466＋装载证明＋**老代码 9 次永久打开 vs 新代码 0 次**
+的对照，以及 0→16 的异常归因从无痕到有名有姓。②第 47 轮 #206 的
+三条指纹本窗仍零发射，端到端首证继续留待下一次真夹量事件。③`data/logs` 里 17:14–17:25 的
+2537 行伪造签名（#209）我一行都没删，今日行级计数仍须按 §59/§60/§61 口径重读。
+④`manual_override_liveness.enabled` 与 `reduce_position_enabled` 维持未上膛；
+KillSwitch 维持操作者 12:25:39 的解除态。⑤本轮改动**没有**让任何一条资金面动作变得更容易
+触发：`attempt_recovery` 的两个回调（读持仓/读挂单后本地对齐）在窗内 16 次全部失败于同一
+`RuntimeError`，即"自愈仍未发生"；#204 交付的是可复位与可归因，不是新行动力。
+
+### 须您定
+
+①（不变）17:14–17:25 那 2537 行伪造日志的清洗/隔离口径；②（不变）**#170 豁免表内引擎自有仓
+语义**——本窗那 3 条 XRP 跳过 CRITICAL 仍是 `is_protected_symbol()` 纯 symbol 集合判定造成的
+同形遮蔽（方向＝保护不执行）；③（#204 已交付，但请连同 #218 一起判）"半开复位 vs 重启复位"
+选的是半开，重启复位随之变成冗余保险；**然而本轮取证出的 #218 使"自愈已恢复"这句话不能成立**
+——恢复回调在没有事件循环的线程里 `asyncio.ensure_future`，100% 抛 `RuntimeError`，
+今日 9 次熔断打开全是这个原因。#204 修的是计数器与归因，#218 才是那条链能不能跑；
+④#212 的修法取向（落库前换算 vs 新增 `filled_contracts`
+列）；⑤（新增）#216 是否值得为 `start.py::main` 破一次复杂度规则 [C] 的指纹基线。
+
+### 下一步（按序自主进行）
+
+① 第 49 轮 **#218（恢复动作投递回拥有它的循环）＋ #217 门禁先行**同批：#218 是纯生产改动
+⇒ 按授权直接重启，#217 只是一条台账列数测试（纯测试面），搭同一批不需要额外重启。
+反证判据要能区分"投递成功"与"就地抛 RuntimeError"，并钉住拿不到 loop 时抛带类型名的
+`RuntimeError` 而不是静默 False。随后 **#211**（单测在实盘 `data/` 里建 `test_dashboard_v3.db`
+442 KB，state-guard 对 `.db` 全盲）；
+② **#210**：日志行加进程身份（落 `kernel/unified_layer.py`，`start.py::main` 被规则 [C] 钉住）——
+本轮 #216 的机制就因缺 PID/角色而只能标成"读码推断非实测"，而 #218 那 9 次老熔断也因为没有
+角色标注才要跨进程手工比对；
+③ **#197**：execution 43 键中 28 键被 `model_dump` 丢弃（含费率模型）；
+④ 剩余授权队列（#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#172、#173、#176、
+#177、#192、#195、#185–#189、#212）照旧——其中 **#185/#187 是 #218 的配套**（它们决定恢复
+成功后记账会不会误判），若 #218 落地时顺手能量化就一并处理，否则保持独立编号。
+
 
 

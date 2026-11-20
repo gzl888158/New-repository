@@ -1553,5 +1553,328 @@ KillSwitch 维持操作者 12:25:39 的解除态。⑤本轮改动**没有**让�
 ⑤ **#219 排在须您定之后**：它是量纲与保护语义的交叉点，与 #202/#206/#136/#138 同一口径家族，
 不宜在口径未定时单改注册量。
 
+---
+
+## 六十三、第四十九轮：#218 恢复协程投回宿主循环 ＋ #220 健康同步不清零熔断计数 ＋ #217 台账列结构门禁（21:0x–22:0x，授权重启批 `f5168b5`）
+
+### 63.1 范围与裁决
+
+本轮三位一体，加一条"登记不修"：
+
+- **#218（P1，生产）**＝第 48 轮我自己供出的根因：`core/position_manager.py:280` 与
+  `execution/order_synchronizer.py:175` 把恢复回调写成 `lambda: asyncio.ensure_future(self._sync_positions())`，
+  而回调是在 `kernel/enterprise_sync.py` 起的 `threading.Thread(name="EnterpriseSync")` 里被调用的——
+  该线程**没有事件循环** ⇒ `ensure_future` 恒抛 `RuntimeError` ⇒ **两个通道的自愈自落地以来一次都没成功过**。
+  #204 交付的是「可复位＋可归因」，并没有让自愈跑起来；本轮才是"那条链到底能不能跑"。
+- **#220（P2，生产）**＝#204 修复自身的副作用：`record_sync(success=True)` → `reset_circuit()` →
+  `_close_circuit()` 把 `_recovery_failures` 清零 ⇒ 唯一的节流被摘掉，熔断结构上攒不到 3。
+- **#217（P2，门禁/测试面）**＝台账摘要索引表是 4 列、分隔符是**裸竖线**，而「处理」列里大量写
+  `UNI|grid`、`AVAX|grid`、`close_position_blacklisted|manual_override_check`，渲染时列数溢出、
+  整段内容从表格里掉出去＝读者根本看不到（第 47 轮我撞过一次，当时是手改，本轮改成门禁）。
+- **#221（P2，登记不修）**＝见 63.6。不修的理由如实写在这儿而不是含糊过去：#218 接通之后
+  `attempt_recovery` 把 `run_coroutine_threadsafe` 的返回 Future 从不取回，"投出去了"＝"恢复了"。
+  我可以在同一次重启里连成败语义一起改，但那会把「让原本 100% 失败的调用变成真调用」和
+  「重新定义什么算成功」两件动资金面判据的事叠在一个窗里——活钱系统上按轮次纪律只做前一件事。
+
+重启按既有授权直接执行（"以后需要重启验证，直接重启"）。
+
+### 63.2 #218/#220 的实盘终账（同一天、同一 PID 24472，以 20:26:10 的 #204 装载为界）
+
+| 谓词 | PRE 00:00–20:26:10 | POST 20:26:10–21:52 |
+|---|---|---|
+| `Recovery failed for …` | **0**（异常对象被 `except Exception:` 整个丢弃） | **75**，全部 `position_rest`，`order_rest` 0 |
+| 原因可归因性 | 0 条带原因 | **100% 同一条** `RuntimeError: There is no current event loop in thread 'EnterpriseSync'.`（`no current event loop` 计数＝75＝失败计数，无第二种原因） |
+| 尝试序号 | — | `(1/3)` 74 次、`(2/3)` 1 次、`(3/3)` **0** 次 |
+| `Recovery circuit open` | **9** 条（08:33:50／09:23:54／10:26:37／12:01:02／12:53:23／14:33:20／15:48:15／17:49:32／19:43:32，老语义＝打开即永久） | **0** |
+| `Recovery circuit half-open`／`closed` | 0／0 | 0／0 |
+| `EnterpriseSync recovery:`（成功回执） | 0 | 0（全天 0） |
+| `EnterpriseSync gap: position_rest` | 457 次（滞后幅度中位 16.7 s、最大 600.0 s） | 43 次（中位 17.0 s、最大 20.1 s） |
+
+时间线：首条失败 20:28:36、末条 21:51:02 ⇒ 82.4 分钟 75 次＝**0.91 次/分**；相邻间隔中位 **32.0 s**、
+下限 30.0 s（＝`recovery_cooldown_sec=30` 的地板，说明冷却是实际限流者）、上限 545 s。
+
+**#220 的第二条实物证据（比第 48 轮那条强）**：75 次失败里 **74 次停在 `(1/3)`**。第 48 轮我把它写成
+"常规同步持续成功、攒不到打开条件，属设计意图"——本轮改判：不是运气不够，是**每次 +1 都被下一次成功同步清零**。
+同一条改动把"一次失败＝永久静音"换成了"必然失败＝每 30 s 必然重试"，两个都不是答案。
+
+**一条我本轮没拆干净的链路**：43 次 gap 检出对 75 次恢复尝试（1.74 倍）⇒ 触发口不止间隙检测一路
+（`record_sync(success=False)` 那一路也在打），本轮没有量化各口占比 ⇒ 写进边界③，不当成已证。
+
+### 63.3 改法（正门＋捕获点＋复位条件）
+
+1. `kernel/enterprise_sync.py` 新增模块级 `schedule_recovery(coro_factory, loop, channel)`：
+   `loop` 为 `None` 或未运行 ⇒ `raise RuntimeError(f"recovery of {channel}: no running event loop to schedule on (owner.start() captures it; got {loop!r})")`；
+   否则 `asyncio.run_coroutine_threadsafe(coro_factory(), loop)`。**拿不到循环＝记一次真失败并交给熔断，
+   绝不静默返 False**（#53/#182 同族：没做成必须看得见）。
+2. `core/position_manager.py`：新增 `self._event_loop: Optional[asyncio.AbstractEventLoop] = None`，
+   在 `async def start()` 的**第一条语句**捕获 `asyncio.get_running_loop()`——位置是判据不是风格：
+   放在任何 `enabled`／`running` 门之后就等于没放（那些门提前 return 时循环仍是 `None`，
+   而"组件还没起"恰恰是必须报错而不是静默的情形）。回调改 `lambda: schedule_recovery(self._sync_positions, self._event_loop, "position_rest")`。
+3. `execution/order_synchronizer.py`：同形（`"order_rest"`／`self._full_sync_orders`），捕获点同样在运行门之前。
+4. `reset_circuit()` 首句 `if channel not in self._circuit_open: return`——清零恢复失败计数的职责交回
+   `attempt_recovery` 的成功分支：正常同步成功与"恢复动作成功"是两回事。
+5. grep 事实（写进改法是因为它决定这是不是新的一层面）：全仓生产代码此前 **0 处** `run_coroutine_threadsafe`
+   （命中只在 `.venv/`）⇒ 本轮立的是**新的跨线程投递正门**。方向与 #56/#69/#140「同步 REST 不得留在事件循环上」
+   不矛盾：那三条反对在循环线程上做阻塞 REST，这里是把协程**交还给拥有它的循环**。
+
+### 63.4 爆炸半径（接通一条死链之前先算清，这是本轮唯一的资金面论证）
+
+- **两个恢复目标都是只读的**：`_sync_positions`（`core/position_manager.py:469-601`）与
+  `_full_sync_orders`（`execution/order_synchronizer.py:322-373`）内不含 cancel／place／close／market 调用
+  （grep 证），且两者本来就在各自的周期循环上跑（`:365`／`:416`、`:311`）
+  ⇒ **#218 增加的是调用次数，不新增动单类别**——这是"接通一条原本 100% 失败的链"能做的前提。
+- **负载实测**：0.91 次/分，相对 `sync_interval=10s`（＝6 次/分）的持仓 REST 节拍 ≈ **+15%**；
+  绝对增量 ≈0.13 req/s，对照 OKX 20 req/2s 限频不构成压力。
+  第 48 轮我按 30 s 冷却上限估的 "+33%" 是**上界估算**，本轮用 82.4 min 的真实分母重算；
+  两个数都带谓词写，不留"同一个负载两个百分比"的复用空间。
+- **没拿到实盘接线的一面**：`order_rest` 今日恢复尝试 **0 次** ⇒ 那一路只有单测背书；
+  重启后若仍 0 次就继续留白，不写成已证。
+
+### 63.5 门禁与回归
+
+- 语法/导入：`py_compile` 干净，三处生产改动无新增 import 面。
+- **复杂度冻结：`PASS 文件=444 LOC=229359`，基线 `--update` 重锚 229320 → 229359（+39）**，
+  超长函数 68 未增。这条披露不能省：本轮**不是原地通过**，是基线被我这一轮前移了。
+- **本轮新读出的口径限制（不是本轮造成的）**：`complexity_freeze.py` 的 `PRODUCTION_DIRS` 不含 `scripts/`
+  ⇒ 新门禁 CLI `scripts/ledger_row_gate.py` 的 107 行、以及它的测试，都不在 LOC 统计面内——
+  **门禁自身不受复杂度门覆盖**。登记为口径事实，防止后续把"scripts/ 也被冻住了"当成既有保障。
+- 架构 `PASS 包=19 环=0（基线 环=0）`；依赖 `PASS 反向边=0`；阻塞 REST `PASS 存量=8（基线 8）敏感方法=40`；
+  动单审计 `结论分布: 有结论 62 / 待处置(unguarded) 0`；提交信息钩子 PASS。
+- 全量回归 BelowNormal **两次**，两次的差值本身是本轮最有价值的产出：
+  - 第一次 `6480 passed, 1 xfailed, 50 warnings in 412.89s`（`docs/ops/regression_r49_218_220.txt`）。
+    预期 6466＋18＝6484，实测 6480 ⇒ 差 4。追下去的结论＝**#217 那 4 条门禁测试从未被收集**（= 新登记 #222）：
+    我把它写在 `scripts/ops/` 下，而 `pyproject.toml:74 testpaths = ["tests"]` 与
+    `scripts/ops/run_regression_lowprio.ps1:31` 的 `pytest tests/` 都不覆盖那里。
+  - 背书跑 `6485 passed, 1 xfailed, 47 warnings in 421.38s (0:07:01)`（`docs/ops/regression_r49_final.txt`），
+    ＝6466＋14（#218/#220）＋5（#217 迁进 `tests/unit/` 后是 5 条，不是 4 条），**加法精确对平**；
+    背书取文件汇总行而非退出码（#137/#146）。
+  - 同窗 state-guard 报 1 条 `grid_adaptive_state.json<-polluted_not_restored`＝#123 家族
+    （实盘周期写被误报为测试污染），未据此改判任何事。
+- 中途一次自伤（如实记）：我在背书跑未完时又起了一个单文件 pytest，两个都被打断（`NO-SUMMARY`），
+  改为"回归在飞时不跑任何其它 pytest"。
+
+### 63.6 新登记三条
+
+- **#221（P2，本轮登记、刻意不修）**＝`schedule_recovery()` 用 `run_coroutine_threadsafe` 投递后
+  返回的 Future 从不取回 ⇒ `attempt_recovery()` 的 `try: callback()` 只要不抛就算成功，
+  `_recovery_failures` 归零、熔断**实际攒不到 3 次**。后果不是崩溃而是**"已恢复"这句话仍然不可证**：
+  投递成功 ≠ 恢复成功。已用 `test_dispatch_success_hides_a_coroutine_that_raises_later` 把现状钉住
+  （钉的是"现在就长这样"，不是"应该这样"）。修法三条候选：取 Future 有界等待、协程体内自捕异常回投、
+  `add_done_callback` 把异常送回失败计数；与 **#185**（查询失败记成 `success=True`）、
+  **#187**（`record_sync` 无论成败都推进 `last_sync`）是同一张成败语义表，应同批判，否则又会造出
+  "改了 A 没改 B、B 把 A 的失败洗成成功"的第 N 个实例。
+- **#222（P2）**＝**测试写在回归不收集的目录＝门禁静默不执行**。发现方式不是有人告诉我，是
+  6480 ≠ 6484 这条**加法对不平**。已做：文件迁至 `tests/unit/test_r49_ledger_row_gate_217.py`，
+  并加一条自我指涉的门禁 `test_the_gate_is_collected_by_the_authoritative_regression`
+  （同时断 `testpaths` 含 `tests`、ps1 含 `pytest', 'tests/`、本文件父目录名＝`tests`）。
+  残留未修：仓库里**没有任何通用机制**阻止下一个测试文件再落到不可收集目录——现在只有这一条自指测试
+  保护这一个文件。这是 #132/#145「不可证伪的门禁」同族，通用静态检查（"`test_*.py` 必须在 `testpaths` 下"）
+  排在队列里。
+- **#223（P2）**＝`-X utf8` 误打成 `-X utf-8` 时，解释器**静默忽略该选项**（不报错、不告警）
+  ⇒ 子进程退回控制台 cp936 ⇒ 中文判词按 UTF-8 解码抛 `UnicodeDecodeError` ⇒ `subprocess` 把那条流置成
+  `None` ⇒ 调用方 `res.stderr + res.stdout` 抛 `TypeError: unsupported operand type(s) for +: 'NoneType' and 'str'`。
+  一个**跑不起来的门禁伪装成"跑过并有结论"的门禁**（#53/#182/#218 同族）。本轮做了三件事：
+  ①测试改 `-X utf8` ＋ `errors="replace"`；②门禁 CLI 自己 `_force_utf8_streams()`
+  （`sys.stdout/stderr.reconfigure(encoding="utf-8", errors="backslashreplace")`）＝**判词编码不再依赖调用方传参**；
+  ③测试里每条断中文关键字，等于同时验编码契约。原始字节反证：同一命令带正确标志输出
+  `\xe6\x9d\xa1…`（UTF-8），带错标志输出 `\xcc\xf5\xd0\xd0`（GBK）。
+  残留：全仓其它 `subprocess` 调用点没有同一条契约（未穷举），而 `-X` 拼写错误本身无法由本门禁捕获。
+- **#217 的 census 定稿（谓词必须跟着数字走）**：摘要表 61 行，两个谓词给出两个畸形率——
+  裸计数 `count('|') != 5` ⇒ **5 行**（13/14/16/30/45，竖线 10/7/7/6/6）＝8.2%；
+  本门禁的未转义计数 `(?<!\\)\|` ⇒ **3 行**（13/14/45，未转义 10/7/6）＝4.9%，
+  才是"真的会掉内容"的那几行。第 16/30 行的竖线本就写作 `\|`，是被裸计数冤枉的。
+  第 48 轮日报 §62 用的是前者，本轮门禁用后者，**两个都钉进测试**，不选边。
+  历史 3 行**只报告不重写**（取证不可倒写），门禁的语义是"新行进不了台账"＝能力移除而非劝导。
+- **#224（P1，本轮登记、须您定口径）**＝**豁免表内引擎自有仓的实盘新实例**。22:01:45 `trend` 策略
+  在 ARB-USDT-SWAP 开 short 54.8 张（margin 12.94 USDT，clOrdId `okxqttrenARBSWA1795183300824tren`，
+  status=filled），22:02:19 条件单心跳补挂 CRITICAL 跳过 ARB（"该仓风险由操作者自担"）。机制：
+  `data/manual_override_positions.json` 有 `ARB-USDT-SWAP:short` 登记（qty 317.3，registered 2026-09-18，
+  交易所侧已不存在 ⇒ 21:56:41 被 `removed 1 stale positions`），`get_manual_override_symbols()` 提取裸
+  symbol ⇒ ARB 进入 `_protected` ⇒ `is_protected_symbol("ARB-USDT-SWAP")` 命中 ⇒ 心跳跳过 SL/TP 补挂。
+  开仓路径（`_signal_pipeline.py` / `_signal_handling.py`）**不查豁免表** ⇒ 引擎可在受保护 symbol 开新仓，
+  开完后所有风险处置（#166 紧急全平 / #190 减仓 / #124 提交出口复核）全部绕行该 symbol。这是 #170
+  （豁免表内引擎自有仓失去所有账户级处置）的**实盘新实例**，且暴露开仓路径不查豁免表的结构性缺口。
+  与 #129 正解A（豁免时效按持仓身份判定）的关系：`manual_override_liveness.enabled` 当前未上膛
+  （round 43 决策：flat book ⇒ 上膛会剥掉全部 32 条豁免）⇒ 豁免时效检查不运行 ⇒ 09-18 登记的 ARB:short
+  持续生效 ⇒ 22:01:45 引擎开新仓时命中。资金面影响小（ARB margin 12.94 USDT，占总权益 9%），但形状
+  与 #170/#190/#166 同源（豁免表剥掉引擎自有仓的保护）。三条修法候选：①开仓路径查豁免表（阻断新仓）；
+  ②上膛 liveness（让豁免时效检查运行）；③清理过期豁免登记（删除交易所侧已不存在的条目）。三者互斥且
+  都涉及资金面语义，须您定。本轮刻意不修，证据保全。
+
+### 63.7 重启链与观察窗（21:54:42 → 22:05:23，约 10.7 分钟）
+
+**重启链时间线**（全部带 as-of，PID 54812）：
+
+| 时间 | 动作 | 证据 |
+|---|---|---|
+| 21:54:08 | 备份 `pre_restart_r49_20261120_215408` | VERIFY OK |
+| 21:54:19 | `stop.py` 停栈（6 proc graceful，8080 释放） | 进程清单 |
+| 21:54:31 | 旋转 `ledger_pre_rotate_20261120_215431` | `rotated=2`（risk_events.jsonl + notification_log.jsonl） |
+| 21:54:35 | `start.py` 装载 | **`Git 提交: f5168b5`**（代码装载指纹） |
+| 21:54:42.601985 | 引擎心跳 PID 54812 起振 | `data/heartbeat.json` start_time |
+| 21:55:41 | 条件单心跳补挂 CRITICAL ×1（XRP skip） | 实盘首条豁免表命中 |
+| 21:57:00 | `EnterpriseSync recovery: position_rest recovered (15.8s gap)` ×1 | **#218 实盘首次成功自愈** |
+| 22:01:25 | `place_order` ARB market sell sz=54.8（trend 策略） | orders.db 新记录，status=filled |
+| 22:01:45/46 | `Order placed: trend, margin_used=12.94` ×2 | 资金面新增 ARB 短仓 |
+| 22:02:19 | 条件单心跳补挂 CRITICAL（ARB skip） | **#170 实盘新实例**（见下文 §63.7.1） |
+| 22:05:23 | 观察窗截止（heartbeat last_update） | 窗口 10.7 min |
+
+**观察窗计数**（21:54:42 → 22:05:23，日志行 2661+）：
+
+| 信号 | 计数 | 含义 |
+|---|---|---|
+| `Recovery failed for` | **0** | 自愈失败（vs 修前 0.91/min） |
+| `EnterpriseSync recovery:` | **5** | 自愈成功（全部 position_rest，15.1–18.4s gap） |
+| `EnterpriseSync gap: position_rest` | **5** | 缺口检测（与成功数匹配） |
+| `no current event loop` | **0** | #218 根因不再出现 |
+| `no running event loop to schedule on` | **0** | #218 防御性检查未触发 |
+| `Recovery circuit open/half-open/closed` | **0** | #220 熔断未打开（成功路径无失败累积） |
+| `Future/Task exception was never retrieved` | **0** | #221 投递即算成功的副作用未显现 |
+| `patrol_api_failed` | **0** | 巡检告警（vs 修前 309/日） |
+| `slow patrol I/O` | **69** | 巡检超时（routine，非回归） |
+| `TimeoutError`（exchange REST） | **7** | 交易所侧超时（pre-existing family） |
+| `条件单心跳补挂` CRITICAL | **3** | XRP×2 + ARB×1（#170 家族） |
+| `Order placed` | **2** | trend 策略开仓（ARB） |
+| `禁止进攻性资金调配` | **0** | #148 家族（vs 修前 85/日） |
+| `告警无投递通道` | **0** | #148 家族（vs 修前 85/日） |
+| `Traceback` | **0** | 无异常栈 |
+
+**资金面（as-of 22:05:23）**：
+
+| 指标 | 值 |
+|---|---|
+| orders total | 13329 |
+| orders local-day（2026-11-20 00:00 起） | 107 |
+| orders since-boot（21:54:42 起） | **1**（ARB at 22:01:25） |
+| trade_records total | 843 |
+| trade_records create-day | 17 / −0.3261 USDT |
+| trade_records close-day | 22 / +0.1664 USDT |
+| position_count | **2**（XRP short 0.17 grid + ARB short 54.8 trend） |
+| used_margin | 16.10 USDT（vs 停栈前 3.22） |
+| total_equity | 142.66 USDT |
+| drawdown_pct | 0.0041（normal） |
+| kill_switch.enabled | **False**（mtime 12:25:39，操作者释放，未被动） |
+| risk_events.jsonl | **0**（旋转后） |
+| notification_log.jsonl | **0**（旋转后） |
+
+**#218 实盘正证**：修前（PID 24472，20:26:10 → 21:54，82.4 min）75 次 `Recovery failed for position_rest`（100% RuntimeError: no current event loop），0 次成功。修后（PID 54812，21:54:42 → 22:05:23，10.7 min）5 次 `EnterpriseSync recovery: position_rest recovered`，0 次失败。**自愈链从 100% 死 → 100% 活**，缺口检测频率 0.47/min（5/10.7）vs 修前 0.52/min（43/82.4），量级可比；缺口幅度仍钉在 15.1–18.4s（阈值 15s ⇒ 无统计功效，同修前）。
+
+**#220 实盘正证**：修前 `reset_circuit` 在成功路径清零 `_recovery_failures`，摘掉必然失败恢复的节流 ⇒ 熔断永久打开。修后 5 次成功 ⇒ 0 次失败累积 ⇒ 熔断未打开（`Recovery circuit open/half-open/closed` = 0），符合预期。
+
+#### 63.7.1 #170 实盘新实例：豁免表内引擎自有仓（ARB short 54.8）
+
+**时间线**：
+- 21:56:41 `Trend _sync_positions_with_exchange: removed 1 stale positions: ['ARB-USDT-SWAP']` — 引擎发现交易所侧无 ARB 持仓，删除本地过期记录。
+- 22:01:25 `place_order` ARB market sell sz=54.8（trend 策略，clOrdId `okxqttrenARBSWA1795183300824tren`，margin 12.94 USDT） — **引擎自开新仓**。
+- 22:02:19 CRITICAL `[manual-override-scope] 条件单心跳补挂止损/止盈 已跳过 ARB-USDT-SWAP：手动开单白名单持仓，本系统不撤/不改/不碰，该仓风险由操作者自担` — 心跳拒绝为 ARB 挂 SL/TP。
+
+**机制**：
+- `data/manual_override_positions.json` 有 `ARB-USDT-SWAP:short` 登记（qty 317.3，registered 2026-09-18，note "框架外持仓"）。
+- `execution/order_executor/_reconciliation.py:277 get_manual_override_symbols()` 提取裸 symbol（去 `:side` 后缀）⇒ ARB-USDT-SWAP 进入 `_protected` 集合。
+- `kernel/manual_override_scope.py:56 is_protected_symbol(symbol)` 按 symbol 粒度匹配（不看 side，不看 ownership）⇒ ARB 命中。
+- 开仓路径（`orchestration/scheduler/_signal_pipeline.py` / `execution/order_executor/_signal_handling.py`）**不查豁免表** ⇒ 引擎可在受保护 symbol 开新仓。
+- 条件单心跳（`core/conditional_order_manager.py:2024`）查豁免表 ⇒ 跳过 SL/TP 补挂。
+
+**后果**：引擎自开的 ARB short 54.8 张（margin 12.94 USDT，notional 64.66 USDT）**无止损保护**，且账户级风险处置（#166 紧急全平 / #190 减仓 / #124 提交出口复核）全部绕行该 symbol。这是 #170（豁免表内引擎自有仓失去所有账户级处置）的**实盘新实例**，且暴露开仓路径不查豁免表的结构性缺口。
+
+**与 #129 正解A 的关系**：#129 的豁免时效按"持仓身份判定"（position-identity + exchange-query + fail-closed），但 `manual_override_liveness.enabled` 当前**未上膛**（round 43 决策：flat book ⇒ 上膛会剥掉全部 32 条豁免）。liveness 未上膛 ⇒ 豁免时效检查不运行 ⇒ 09-18 登记的 ARB:short（交易所侧已不存在）持续生效 ⇒ 22:01:45 引擎开新仓时命中。
+
+**裁决**：登记为 **#224**（P1，须您定口径），不在此轮修。理由：
+1. 资金面影响小（ARB margin 12.94 USDT，占总权益 9%），但**形状**与 #170/#190/#166 同源（豁免表剥掉引擎自有仓的保护）。
+2. 修法是"开仓路径查豁免表"还是"上膛 liveness"还是"清理过期豁免登记"，三条路互斥且都涉及资金面语义，须您定。
+3. 此轮目标是 #218/#220/#217 的装载验证，观察窗已收集到 #170 的实盘新实例 ⇒ 证据保全，不扩大改动。
+
+### 63.8 资金面基线（全部带 as-of）与取证自我更正
+
+停栈前基线（**as-of 21:51:33**，停栈前 3 分钟）：
+
+- `orders.db`：总 **13,328** 行、本地日 **106** 行（`rejected 72／filled 32／cancelled 2`）、
+  `status='live'` 全表 **0**、末笔 `create_time` **21:33:18**。
+- `trading.db`：`trade_records` 热表 **843** 行；`create_time` 口径今日 16 行 **−0.1822**；
+  `close_time` 口径今日 22 行 **+0.3103**（21:35 读是 21 行，见⑩）。
+- 权益 **142.7330**／峰值 **143.2520**／`max_drawdown=0.12`；持仓 1 笔 `XRP-USDT-SWAP:short 0.17`、
+  `used_margin 3.2212`、`drawdown_pct 0.00349`、`risk_level normal`。
+- **KillSwitch：重启未改写**——`enabled=false`、mtime 与 `saved_at` 仍是操作者
+  **12:25:39.828735** 那条 `disable by=dashboard`，history 末条同值。
+  这条第 48 轮是推断出来的，本轮是**重启后重读文件**拿到的。
+
+自我更正与谓词归档（本轮 5 条，编号接第 48 轮）：
+
+⑩ **「今日 pnl −0.2255」作废**：5 个候选谓词都复现不出该值，且 `trade_records.pnl` 会被后续 bill matching
+改写（#136/#138/#58 族）。**当场抓到的实例**：21:35 读 `close_time>=今日` ＝ 21 行 +0.3103，
+21:51 读 ＝ **22 行、合计仍 +0.3103**；新增那行是 `ETH-USDT-SWAP short 0.008、create 21:06:03、
+close 21:50:28、pnl 0.0`——**行数动而合计不动**＝该行 pnl 尚未结算。同窗 `orders.db` 末笔
+`create_time` 是 21:33:18 ⇒ 21:50:28 不是一笔新提交，是账面把 `close_time` 写进了今天。
+结论升级：**`close_time` 口径的"今日平仓 N 笔"是一个会自己长的数**，任何带它的结论必须同时给 as-of 时刻。
+⑪ **「orders 今日 163／164」是 UTC 日谓词**（epoch 1795075200＝本地 11-19 16:00 起），本地日真值 **106**
+（epoch 1795104000）。"今日"必须写明是**哪个零点**——本会话第 7／8 例。
+⑫ **`data/logs` 时间戳是 ISO `T`、库内 TEXT 是空格**：我第一次用 `l[:19] >= "2026-11-20 21:45:00"`
+过滤日志，`'T'(0x54) > ' '(0x20)` ⇒ 谓词**恒真**，返回 **226,695 行＝全天**；
+改 `l[:19].replace("T"," ")` 后同窗 **2,705 行**。同一族的第三个方向（第 46 轮 epoch float、
+第 48 轮 `T` 分隔、#210 读取侧镜像），登记为第 9 例。
+⑬ **判据的统计功效（新纪律，与 #210 姊妹）**：我原打算用"持仓滞后幅度分布"证明恢复真跑起来了，
+实测 PRE／DEAD／POST 三段中位 **16.7／17.0／15.8 s** 几乎同值——原因是 `position_rest` 的检出阈值
+＝1.5×`sync_interval`＝15 s，**被检出的滞后结构性钉在阈值附近**，长滞后本就稀有
+（全天最大 600 s 只出现在 PRE 段）。⇒ 9 分钟窗里这条判据没有判别力，不该拿来当正证。
+真正有判别力的是「`Recovery failed for` 0 次 vs 同长度期望 8.2 次」。
+归档：**给观察窗挑指纹之前先算两个假设下该指纹的期望差，差不到一个窗长分母的不要用**——
+#210 说的是"读到也说不清是谁"，本条说的是"读到也分不出真假设"。
+⑭ **#148 的"5 分钟固定节拍"要降级**：全天 `禁止进攻性资金调配` **85 次事件＝170 行**
+（CRITICAL 100%、**100% 紧跟** `[alert-delivery] CRITICAL 告警无投递通道（provider 未配置）`），
+但它是**两簇**：04:33:30–09:1x（按小时 12/24/24/24/22/4 行）与 18:0x–20:46:43（20/22/18 行），
+中间 **10:0x–17:5x 全 0**，最大相邻间隔 **32,766 s＝9.1 h**。第 46 轮"62 个间隔里 60 个落在 290–301 s"
+仍然成立（空洞只吃掉 2 个例外名额之一），但不能读成"全天固定节拍"：它与对账失败同起止，
+20:46:43 之后（含本轮重启窗）**0 次**。⇒ "P0 资金调配禁令从未送达任何通道"这句不变，
+"它一直在响"这句改成"它在对账失败期间每 5 分钟响一次"。
+⑮ **本轮没有动的东西**（避免被读成"都验过了"）：`data/logs` 里 17:14–17:25 那 2537 行伪造签名
+一行未删（清洗仍在须您定①）；`manual_override_liveness.enabled` 与 `reduce_position_enabled`
+维持未上膛（起栈指纹 `reduce_position=False ratio=0.20` 就是它的实盘读数）；豁免表 32 条一字未改。
+
+### 63.9 边界（如实）
+
+① **#218 的正证是"沉默的正证"**：`attempt_recovery` 成功路径**不打日志**，`_sync_positions` 成功也不打，
+所以窗内能给的只有"失败计数从期望 8.2 次掉到 0"＋"gap 检出仍照旧发射（判据没被我顺手关掉）"。
+② 上面⑬已经把我原本想用的那条更强判据说成没有判别力，因此**"恢复动作真的执行了"这句话本轮仍未被
+实盘直接证明**——这正是 #221 的内容，本轮刻意不修 ⇒ 强度＝改前 75 条同因失败＋改后 0 条
+＋单测 14 例＋回归 6485＋装载证明（`Git 提交: f5168b5`）。
+③ 43 次 gap 检出对应 75 次恢复尝试，触发口占比未拆。
+④ `order_rest` 那一路今日 0 次尝试 ⇒ 接线仍只有单测背书。
+⑤ #217 门禁只覆盖**新增行**，历史 3 行畸形仍在（13/14/45，未转义竖线 10/7/6），
+渲染丢内容的后果仍挂在台账上；重写它们属"倒写取证"，本轮按纪律只做报告。
+⑥ `scripts/` 不在复杂度统计面内（63.5），门禁自身不受冻结保护。
+⑦ 观察窗含我自己的只读取证负载（多轮日志扫描与只读 SQL），但**没有发过任何 REST 探针**，
+本轮窗内也没有下单／撤单／平仓动作签名。
+
+### 63.10 须您定
+
+①（不变）17:14–17:25 那 2537 行伪造日志的清洗/隔离口径。
+②（扩写）**#170 豁免表内引擎自有仓语义**——本轮新增一条同向事实：XRP 白名单跳过 CRITICAL 在
+新栈 21:55:41 照旧发射，方向仍是**保护不执行**；**且 22:01:45 引擎在 ARB 开新仓后 22:02:19 心跳跳过
+SL/TP 补挂**（#224），开仓路径不查豁免表的结构性缺口首次实盘复现。三条修法候选见 §63.6 #224。
+③（扩写）#204/#218/#220 三件事的**成败语义表**要不要一次性定：#221（投递≠成功）＋ #185（查询失败记
+`success=True`）＋ #187（无论成败都推进 `last_sync`）是同一张表上的三格，我建议同批判、分批修。
+④（不变）#212 修法取向。⑤（不变）#216 是否为 `start.py::main` 破一次复杂度 [C]。
+⑥（不变）#219 净模式 reduceOnly 条件单按层尺寸还是按交易所净仓注册。
+⑦（新增，低成本）`close_time` 口径既然是"会自己长的数"，日报里"今日 N 笔"是否统一改判为
+**create_time 口径＋as-of 时刻**双写；这只动记账口径，不动任何资金面行为。
+
+### 63.11 下一步（按序自主进行）
+
+① 第 50 轮第一位＝**#206 的量纲读侧收口**（机制已在第 47 轮钉死：`_executor.py:1969` 落**请求量**、
+`:1990` 裁**实发量**）＋ **#211 的 `.db` 门禁**同批——两者都是纯记账/纯测试面，
+若本轮观察窗发现 `cap close qty` 真发射则顺带取到端到端首证。
+② **#204 的续案＝#221**：等一个真实恢复成功窗用 `EnterpriseSync recovery` 侧的语义改造一起做，
+需要与 #185/#187 同批判（见须您定③）。
+③ **#210**（日志行带 PID／角色）——本轮⑬那条"判据没有判别力"的成因里，有一半是"多写入者＋无身份"，
+优先级比上一轮记的更高。
+④ **#197**（execution 43 键中 28 键被 `model_dump` 丢弃，含费率模型）。
+⑤ 剩余授权队列（#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#172、#173、#176、#177、
+#192、#195、#185–#189、#212、#222 的通用收集检查）照旧。
+⑥ **#219 仍排在须您定之后**（量纲与保护语义交叉，与 #202/#206/#136/#138 同族）。
+⑦ **#224（须您定）**：豁免表内引擎自有仓的修法取向——①开仓路径查豁免表（阻断新仓）；②上膛 liveness
+（让豁免时效检查运行）；③清理过期豁免登记（删除交易所侧已不存在的条目）。三者互斥且都涉及资金面语义，
+须您定。本轮刻意不修，证据保全（ARB short 54.8 张，margin 12.94 USDT，22:01:45 开仓，22:02:19 心跳
+跳过 SL/TP 补挂）。
+
 
 

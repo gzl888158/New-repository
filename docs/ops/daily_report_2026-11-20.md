@@ -522,3 +522,21 @@ if is_unowned_risk_order("trading_recovery", position.symbol):
 - 队列不变：#191、#192、#195、#155、#158、#62、#59、#132、#139、#140、#130、#104、live_owned、#185–#189。
 
 销账：**#193 结案**（门限双入口）、**#183 结案**、**#190 部分结案**（归属/豁免/前缀已上，取整残留）。**新登记 #196（P2）**。
+
+### 观察窗补记（12:49:55 启动 → 13:01:11，T+11.3min）
+
+- 恢复/减仓链自启动起 **0 次发射**（`Handling drawdown exceeded` / `Reducing positions by` / `Close all positions` / `[#193]` / `[#190]` 计数全 0）；boot 时各策略 `drawdown reset to 0.0`，`_detect_problems` 侧本就需要真实 12% 回撤才会点火。
+- 无新单：`orders.db` 自 12:49:55 起 0 行；交易所 `fills_since_baseline.total=0`，持仓仍只有豁免表内那笔 ETH-USDT-SWAP `-0.08`，权益残差 −0.1525（逐日 mark 噪声量级）。
+- 闸门 2 对 `CLOSED: patrol_api_failed → OPENED` 自愈（12:55:27→12:55:41、12:59:32→12:59:43）。同期重启前今日已有 **188 次关闸 / 172 次巡检超时**，故这不是本轮引入的回归（#62 家族原样）。
+- `heartbeat` 5s 节拍正常推进（13:00:46 → 13:01:06，uptime 650.8→670.8，thread_count 24）；`kill_switch_state.json` mtime 仍是 12:25:39.828735。
+- 被中途杀掉的回归**没有留下脏 state**：被杀后重启仍读到「豁免表 32 条生效」（与 #121 合并后的权威条数一致）、KillSwitch 字段与 mtime 未被回写、`risk_status.json` 权益基线连续——#97 那条风险本轮实测未复发。第二次回归的 state-guard 报 6 个 `polluted_not_restored`（含 `risk_gate_status.json`）并**拒绝回写**，正是 #123 修后的安全行为。
+- 全量回归背书：**6357 passed / 46 warnings / 290.71s / 0 条 FAILED·ERROR**（6325 → 6357 ＝ 本轮新增 32 项）。
+- 自我证伪一条：我一度怀疑「每次启动把 `risk_events.jsonl` 截断」，读码否定——`core/risk_monitor.py:1130` 是 `open(..., "a")`，文件为空只因自 12:49:55 起 RiskMonitor 没有新的处置事件；KillSwitch 拦截记录走的是 DB 表 `risk_events`（**时间戳是毫秒**，而 `orders.create_time` 是秒——跨源核数须换算，本轮我的第一版计数查询就因此返回 0 行）。DB 侧最后一条是 `12:25:13 [L0_kill_switch] ... risk_concentration value=0.8090`，即您解除前 26 秒。
+
+### 等回归期间的只读取证（两条，不改代码）
+
+**#191 升级：不是「调了个不存在的方法」，是「测试替生产补上了那个方法」。** 全仓 `_place_order_checked` 只有两处命中：调用点 `execution/order_executor/_close_qty_guard.py:174`，以及 `tests/unit/test_close_qty_guard.py:14` 的 `ex._place_order_checked = _Recorder()`——单测**自己把这个属性挂到执行器上**，所以套件恒绿（本轮这次回归里 `test_close_qty_guard.py ..........` 依旧全过），而生产 `OrderExecutor` 从未定义它。同文件另外两跳用的是真方法（`_get_positions_checked` 在 `_capital_checks.py:11`、`_contracts_to_coins_checked` 在 `_executor.py:1001`），唯独下单这一跳是编的；`except Exception` 吞成 warning 后 `return`，所以残仓清尾自上线以来从未生效。实盘侧的对应痕迹：`09:09:39 [CLOSE-QTY] residual sweep order error XRP-USDT-SWAP: 'OrderExecutor' object has no attribute '_place_order_checked'`（按 #196 这条已不宜单靠日志归属，但代码即可定论）。下一轮修法走执行器正门（`_tp_sl_management.py:205-218` 的 `wait_for(to_thread(okx_client.place_order ... clOrdId=_generate_idempotency_key(...)), timeout=_exchange_api_timeout)` ＋ `_failed`/`sCode` 判成败），并要求新测试**不得**再用 monkeypatch 补生产缺件。
+
+**#104 得到具体样本：5 个陈旧 `start.py` 启动器跨重启存活。** 12:57 进程表：昨 21:12、昨 21:42、今 09:20、10:13、11:56 各一对（venv 桩＋真进程），最老 15.75h；而 `stop.py` 当时输出「[OK] 无本项目残留进程」——因为 `process_scope.STACK_ENTRY_SCRIPTS` 只认 `main.py/watchdog.py/dashboard_api.py/run_live.py`，**故意不含 `start.py`**（#100 的修法）。判据方向是对的，但残留清理因此漏了这一类。**危害已排除**：psutil 逐个查 `open_files()`，落在本项目内的句柄 **0 个**（真进程各 3 个 handle＝控制台/stdio，桩 0 个），所以它们不是 #89/#122 那族 WinError 5 改名失败的成因。**我刻意不杀它们**：`external_watchdog` 每 2 分钟按「栈是否 down」拉 `start.py`，动它们有触发非计划拉起的连带风险；要清就单独一轮并配「杀后 watchdog 不误判」的测试。
+
+

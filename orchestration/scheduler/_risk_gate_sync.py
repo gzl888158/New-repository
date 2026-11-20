@@ -6,6 +6,7 @@ from typing import Dict, Optional
 from loguru import logger
 
 from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
+from ._override_liveness import ensure_liveness_task, published_symbols
 
 
 class RiskGateSyncMixin:
@@ -36,6 +37,9 @@ class RiskGateSyncMixin:
             """
             try:
                 symbols = self._manual_override_symbols()
+                # #129 正解A：只摘掉「交易所连续确认已无持仓」的 symbol；未上膛时恒为原集合
+                symbols = published_symbols(self, symbols)
+                ensure_liveness_task(self)
                 set_protected_symbols(symbols)
                 risk_gate = getattr(self, "risk_gate", None)
                 if risk_gate is not None and hasattr(risk_gate, "set_manual_override_symbols"):

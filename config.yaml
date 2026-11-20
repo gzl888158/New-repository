@@ -1764,6 +1764,20 @@ risk_monitor:
       warning: notify
       critical: reduce_position
       emergency: emergency_stop
+  # #129 正解A（第38轮）：豁免表时效判据——按「登记对应的持仓是否仍在交易所」，
+  # 不按年龄（年龄永远不参与判定；第25轮按年龄剔除的实盘后果见 0323fe8 回退批：
+  # 70 分钟内 25+ 条仍压着用户手动仓的登记被逐出保护集合）。
+  # 判据每 interval_sec 用 get_positions_checked 推进一次：
+  #   问失败/返回 None/行数疑似截断 ⇒ cannot_ask ⇒ fail-closed，一个 symbol 都不放开
+  #   连续 min_absent_hits 次确认该 instId 无持仓 ⇒ 判失效；重新出现持仓立即恢复保护
+  # 【默认不上膛，与 #126-b reduce_position_enabled 同一口径】本条判据的“动作”是摘护盾，
+  # 真钱上先用只读证据验判据、再开火：enabled=false 时照常计算并打 would_release 回执，
+  # 保护集合与今天逐 symbol 等价。开火＝显式改 true（需先看完 would_release 名单取证）。
+  manual_override_liveness:
+    enabled: false
+    interval_sec: 60
+    min_absent_hits: 2
+    log_interval_sec: 600
   alerts:
     cooldown_sec: 300
     escalation_enabled: true

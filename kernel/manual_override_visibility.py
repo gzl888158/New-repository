@@ -136,7 +136,8 @@ def audit_stale_entries(entries: Any) -> List[Finding]:
     """#129：豁免表无时效——过期登记会永久让该 symbol 的自动风险处置失明。
 
     只告警、不自动删（删除＝放开该 symbol 保护，方向更危险）；供操作者核实持仓身份后
-    清理或续期。
+    清理或续期。真正按持仓身份的时效判据在 `kernel/manual_override_liveness.py`
+    （#129 正解A，第38轮），那里**永远不看年龄**。
     """
     findings: List[Finding] = []
     if not isinstance(entries, Mapping):
@@ -151,8 +152,10 @@ def audit_stale_entries(entries: Any) -> List[Finding]:
             continue
         try:
             ts = datetime.fromisoformat(str(registered))
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
+            # #178：写入方（_reconciliation.py:360 / :355-362）用的是 naive **本地**
+            # datetime.now()，原先按 UTC 解释 ⇒ 年龄系统性少算一个时区差（UTC+8 ⇒ 8 小时，
+            # 30 天线实际要 30.33 天才报）。naive 一律按本地时钟还原，带 tz 的照原样换算。
+            ts = ts.astimezone() if ts.tzinfo is None else ts.astimezone(timezone.utc)
         except (TypeError, ValueError):
             continue
         if (now - ts).days >= _STALE_ENTRY_DAYS:

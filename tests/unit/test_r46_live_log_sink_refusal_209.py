@@ -17,6 +17,7 @@
 """
 import contextlib
 import os
+import re
 
 import pytest
 from loguru import logger
@@ -92,7 +93,11 @@ def test_c3_repo_absolute_live_path_refused_from_any_cwd(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError) as ei:
         logger.add(sink, level="INFO")
     assert "#209" in str(ei.value)
-    assert not os.path.exists(os.path.join(REPO_DATA_LOGS, "c3_probe_2026-11-20.log"))
+    # #227：sink 名里的 `{time}` 会随日历滚动，钉死 "c3_probe_2026-11-20.log"
+    # 过了午夜就退化成恒真判据（文件本来不可能叫这个名字）。改按前缀取全集。
+    leaked = os.listdir(REPO_DATA_LOGS) if os.path.isdir(REPO_DATA_LOGS) else []
+    assert not [f for f in leaked if f.startswith("c3_probe_")], (
+        f"#209 的绝对路径判据失效，权威日志目录里留下了探针文件：{leaked}")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -100,16 +105,22 @@ def test_c3_repo_absolute_live_path_refused_from_any_cwd(tmp_path, monkeypatch):
 # ═══════════════════════════════════════════════════════════════
 
 def test_c4_tmp_file_sink_still_registers_and_receives_lines(tmp_path):
-    """改前即绿：非权威目录的文件 sink 照常工作（#196/#208 的隔离能力没被砍）。"""
+    """改前即绿：非权威目录的文件 sink 照常工作（#196/#208 的隔离能力没被砍）。
+
+    #227（实测红在 2026-11-21 00:08:34）：`{time:YYYY-MM-DD}` 每天换名字，
+    上一版把文件名写成 `"app_2026-11-20.log"` 字面量 ⇒ 跨过午夜必红，
+    而且红的原因是"今天几号"，与被测的落盘能力无关。改成按日期模式匹配。
+    """
     sink = tmp_path / "app_{time:YYYY-MM-DD}.log"
     handler_id = logger.add(str(sink), level="INFO")
     try:
         logger.warning("#209-control-probe")
     finally:
         logger.remove(handler_id)
-    written = [os.path.basename(p) for p in os.listdir(str(tmp_path))]
-    assert written == ["app_2026-11-20.log"], written
-    with open(os.path.join(str(tmp_path), "app_2026-11-20.log"), encoding="utf-8") as fh:
+    written = sorted(os.path.basename(p) for p in os.listdir(str(tmp_path)))
+    assert len(written) == 1, f"隔离目录里出现了预期外的文件：{written}"
+    assert re.fullmatch(r"app_\d{4}-\d{2}-\d{2}\.log", written[0]), written
+    with open(os.path.join(str(tmp_path), written[0]), encoding="utf-8") as fh:
         assert "#209-control-probe" in fh.read()
 
 

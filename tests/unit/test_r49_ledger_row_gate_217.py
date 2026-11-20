@@ -1,11 +1,17 @@
 # -*- coding: utf-8 -*-
-"""#217 台账摘要行列结构门禁的测试（第 49 轮）。
+r"""#217 台账摘要行列结构门禁的测试（第 49 轮）。
 
 覆盖：
   1. 畸形候选行（裸竖线 ⇒ 列数溢出）被 `--check-file` 拒绝＝能力移除，不是劝导。
   2. 转义写法（`\\|`）通过——修向不是"禁用竖线"，而是"必须转义"。
-  3. 2026-11-20 的全量 census，**按谓词分别钉**：裸计数 5 行 vs 未转义计数 3 行。
-  4. 门禁对整本台账是**报告**而非**重写**：历史畸形行只报不改（取证不可倒写）。
+  3. 谓词分歧用**合成台账**钉死（裸计数 vs 未转义计数），不依赖实盘文件的陈旧快照。
+  4. 门禁对**新增**行是拦截，对**历史**行是报告；第 50 轮把 3 条历史畸形行做成了
+     纯转义修复（只加反斜杠、正文逐字节不变），所以本文件不再断言"台账必须是脏的"。
+
+= 第 50 轮的自我更正 =
+第 49 轮把这 3 行钉成 `MALFORMED` 常量、并断言 `--path` 的 returncode **必须为 1**。
+那是把"陈旧快照"当判据：一旦有人修好，门禁反而红，等于奖励不修。
+本轮改谓词形状——分歧集必须是**当前**含 `\|` 的行，实盘台账必须是 0 畸形、rc=0。
 
 = 为什么这个文件必须在 `tests/` 下（本轮的自我更正）=
 第一版写在 `scripts/ops/`，而 `pyproject.toml:74` 的 `testpaths = ["tests"]`
@@ -37,10 +43,10 @@ import ledger_row_gate as gate  # noqa: E402
 GOOD = "| 2026-11-20 21:0x–21:3x | 第四十九轮 | 问题 | 处置：UNI\\|grid、AVAX\\|grid 拉黑 |"
 BAD = "| 2026-11-20 21:0x–21:3x | 第四十九轮 | 问题 | 处置：UNI|grid、AVAX|grid 拉黑 |"
 
-# 2026-11-20 20:5x 实测，值＝(裸竖线数, 未转义竖线数)；未转义 ≠ 5 ⇒ 真的掉内容
-MALFORMED = {"第四十五轮": (10, 10), "第四十四轮": (7, 7), "第十二轮": (6, 6)}
-# 被裸计数冤枉的 2 行：竖线写作 `\\|`，未转义数＝5＝合法
-NAIVE_ONLY = {"第四十二轮": (7, 5), "第二十八轮": (6, 5)}
+# 第 49 轮 20:5x 的实盘快照（值＝(裸竖线数, 未转义竖线数)）——只作史料，不再当判据：
+#   畸形 MALFORMED = {"第四十五轮": (10, 10), "第四十四轮": (7, 7), "第十二轮": (6, 6)}
+#   冤枉 NAIVE_ONLY = {"第四十二轮": (7, 5), "第二十八轮": (6, 5)}  ← 竖线写作 `\|`，GFM 不分列
+# 判据改成形状：`naive` 分歧集 == 当前含 `\|` 的行集（见 test_predicate_divergence…）。
 
 
 def _run(*args) -> subprocess.CompletedProcess:
@@ -67,6 +73,14 @@ def _round_key(line: str) -> str:
     """摘要行的稳定身份＝概览里的「第 N 轮」；取不到就退回日期段。"""
     m = re.search(r"第[一二三四五六七八九十百零〇]+轮", line)
     return m.group(0) if m else line.split("|")[1].strip()
+
+
+ESC = chr(92) + chr(124)  # 台账里的转义竖线写法 `\|`（裸计数会把它也算进列数）
+
+
+def _rows_by_key() -> dict[str, str]:
+    """摘要行的身份 → 原文；行号随插行位移，所以只按身份取。"""
+    return {_round_key(line): line for line in _lines() if gate.ROW_START.match(line)}
 
 
 def _census() -> tuple[int, dict[str, tuple[int, int]], dict[str, tuple[int, int]]]:
@@ -114,21 +128,33 @@ def test_the_gate_is_collected_by_the_authoritative_regression():
 
 
 def test_live_census_is_reproducible_with_both_predicates():
-    """2026-11-20 20:5x 全量 census：61 条起，畸形率取决于**谓词**，两个都钉住。
+    """谓词口径钉成**形状**，不钉当年的数字（第 50 轮改的，理由见模块头）。
 
-    - 第 48 轮日报 §62 用裸计数 `count('|') != 5` ⇒ 5 行 ＝ 8.2%。
-    - 本门禁用未转义计数 `(?<!\\\\)\\|` ⇒ 3 行 ＝ 4.9%。
-    「第四十二轮/第二十八轮」的竖线写作 `\\|`，GFM 里是字面竖线、不分列，
-    所以裸计数高估了它俩。这条同时是「引用数字必须带谓词」的可执行版本：
-    换谓词不改口径＝假修复。
+    - 第 48 轮日报 §62 用裸计数 `count('|') != 5`，本门禁用未转义计数；
+      第 49 轮实测 5 行 vs 3 行，第 50 轮转义修复后是「冤枉若干行 / 畸形 0 行」。
+    - 「第四十二轮/第二十八轮」当年被裸计数冤枉，因为它们的竖线写作 `\\|`，
+      GFM 里是字面竖线、不分列 ⇒ 换谓词不改口径＝假修复，这条把差异**解释**出来：
+      `naive` 分歧集必须**恰好等于**当前含 `\\|` 的行集。
     """
     rows, aware, naive = _census()
     assert rows >= 61, f"摘要行数少于 census 基线：{rows}"
-    assert aware == MALFORMED, aware
-    assert naive == {**MALFORMED, **NAIVE_ONLY}, naive
-    # 裸计数多报的那两行，按本门禁谓词必须是合法的
-    for key in NAIVE_ONLY:
-        assert gate.audit_row(next(l for l in _lines()
-                                   if gate.ROW_START.match(l) and _round_key(l) == key)) is None
-    # 历史畸形只报告，不在本轮重写（取证不可倒写）
-    assert _run("--path", str(LEDGER)).returncode == 1
+    assert aware == {}, f"#217 门禁谓词下出现新的掉列行（会被 GFM 静默吞掉）：{aware}"
+    by_key = _rows_by_key()
+    escaped = {k for k, line in by_key.items() if ESC in line}
+    assert set(naive) == escaped, (
+        f"裸计数的分歧集 ≠ 转义行集 ⇒ 谓词差异没被解释\n"
+        f"  仅裸计数报出（多报）= {sorted(set(naive) - escaped)}\n"
+        f"  转义行却没报（说明转义没写成 `\\|`）= {sorted(escaped - set(naive))}")
+    # 被裸计数冤枉的行，按本门禁谓词必须全部合法
+    for key in escaped:
+        assert gate.audit_row(by_key[key]) is None, key
+
+
+def test_live_ledger_now_passes_the_gate():
+    """第 50 轮把 3 条历史畸形行修成合法转义（正文逐字节不变，只加反斜杠）。
+
+    上一版这里断言 `returncode == 1`，等于把"台账必须是脏的"钉成契约：谁修好谁变红。
+    现在反过来钉 rc==0——门禁红＝有人新写进了掉列行，这才是它该有的信号。
+    """
+    res = _run("--path", str(LEDGER))
+    assert res.returncode == 0, f"台账摘要区出现畸形行：\n{res.stdout}\n{res.stderr}"

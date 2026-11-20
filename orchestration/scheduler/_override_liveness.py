@@ -18,8 +18,8 @@
 - REST 一律走 `asyncio.to_thread`（#56/#64/#69/#140 家族红线：同步 REST 留在事件循环上
   会造成交易停摆）。
 
-上膛口径与 #126-b `reduce_position_enabled` 同套路：默认 `enabled=false`，只出
-`would_release` 回执与限频日志，一个 symbol 都不放开；放开须显式改配置。
+上膛口径：代码**默认** `enabled=false`（只出 `would_release` 与限频日志，一个 symbol 都不放开），
+放开须显式改配置——第 50 轮据只读取证把 shipped config 上膛（#224：关档＝陈旧豁免永不放开）。
 """
 
 import asyncio
@@ -54,17 +54,17 @@ def tracker_for(scheduler) -> OverrideLiveness:
 
 
 def published_symbols(scheduler, symbols: Iterable[str]) -> Set[str]:
-    """豁免表发布点的唯一改道处：只摘掉「连续确认已无持仓且已上膛」的 symbol。"""
+    """scheduler 侧发布点的改道处：只摘掉「连续确认已无持仓且已上膛」的 symbol。#225：执行器 `_reconciliation.py:365` 另有一条未过滤的即时发布旁路（新登记外部持仓时写全量集合，方向＝瞬时多保护，≤60s 被 liveness 循环纠正）。"""
     result = set(symbols or ())
-    released = tracker_for(scheduler).released_symbols()
-    if released:
-        dropped = result & set(released)
-        if dropped:
-            logger.critical(
-                f"#129 正解A: 本次豁免发布摘除 {len(dropped)} 个 symbol 的保护 "
-                f"{sorted(dropped)}（判据＝交易所连续确认无持仓，与登记年龄无关）"
-            )
-        result = result - set(released)
+    dropped = result & set(tracker_for(scheduler).released_symbols())
+    # #226：本函数挂在 `_risk_monitor.py:297` 的 ~5s 循环上，逐轮重报同一条 CRITICAL＝上膛后约 720 条/小时
+    prev = getattr(scheduler, "_published_dropped", None)
+    scheduler._published_dropped = dropped
+    if dropped and dropped != prev:
+        logger.critical(f"#129 正解A: 本次豁免发布摘除 {len(dropped)} 个 symbol 的保护 {sorted(dropped)}"
+                        f"（判据＝交易所连续确认无持仓，与登记年龄无关；同一集合只报一次，变化才报——#149/#210）")
+    if dropped:
+        result = result - dropped
     return result
 
 

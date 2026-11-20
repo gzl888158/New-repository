@@ -10,7 +10,12 @@
 1. 年龄永远不是放开保护的条件（结构性：判据接口里没有 `registered_at`）；
 2. 问不到 ⇒ 一个 symbol 都不放开（fail-closed）；
 3. 在场 ⇒ 立即恢复保护、计数清零；
-4. 默认不上膛：只出 `would_release` 回执，保护集合与今天逐 symbol 等价。
+4. 上膛前必须先走只读取证：`enabled=false` 时只出 `would_release` 回执，保护集合与今天
+   逐 symbol 等价——这条是**能力**，永久保留（配置缺块也走这一侧）；第 50 轮在取证完成后
+   把 shipped config 改成 `enabled=true`，见 `test_config_ships_armed_and_publish_point_is_wired`
+   的 docstring 与 `test_r50_override_disposition_224.py`。
+
+1–3 三条至今未变。
 """
 
 import ast
@@ -329,11 +334,21 @@ def test_sync_publish_leaks_no_unawaited_coroutine():
     assert plain._tasks == {} and protected_symbols() == {"SOL-USDT-SWAP"}
 
 
-def test_config_ships_disarmed_and_publish_point_is_wired():
+def test_config_ships_armed_and_publish_point_is_wired():
+    """第50轮把 `enabled` 从 false 改成 true：绊线随之改向，但**其余每条钉子原样保留**。
+
+    改这条断言的前提不是「想要它生效」，而是「只读证据已把判据验完」：
+    2026-11-20 23:36:49 回执 `universe=24 would_release=24 present=0 cannot_ask=0 asked=98`
+    ＋ 23:41:00 `position_state.positions=[]` ⇒ 24 条豁免全部指向交易所确认不存在的持仓。
+
+    `enabled=false` 的能力（`test_disabled_arms_nothing_but_still_reports_would_release`）
+    和「配置缺块走保守侧」（`test_liveness_from_config_defaults_to_disarmed`）都必须继续为绿：
+    上膛是**这份 config 的决策**，不是把关档那条路拆掉。
+    """
     cfg = yaml.safe_load(open(os.path.join(ROOT, "config.yaml"), encoding="utf-8"))
     block = cfg["risk_monitor"]["manual_override_liveness"]
-    assert block["enabled"] is False, "摘护盾的判据默认必须不上膛（同 #126-b reduce_position）"
-    assert block["min_absent_hits"] >= 2
+    assert block["enabled"] is True, "#224：关档时陈旧豁免永不放开 ⇒ 引擎自有仓无 SL/TP"
+    assert block["min_absent_hits"] >= 2, "上膛不等于放松去抖：单次确认放开＝把接口漏返回读成「仓没了」"
     assert block["interval_sec"] >= 30, "低于 30s 问一次交易所＝给 5s 循环家族添负载"
     # 接线钉子：发布点必须真的过判据并把循环挂上（新模块不接线＝死代码）
     gate_src = open(os.path.join(ROOT, "orchestration", "scheduler", "_risk_gate_sync.py"),

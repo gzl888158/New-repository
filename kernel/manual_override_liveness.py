@@ -35,6 +35,12 @@ from loguru import logger
 # OKX /api/v5/account/positions 单页上限；命中即视为「问不全」，不作放开依据
 _MAX_POSITION_ROWS = 100
 
+# #181：判据结论**发生跃迁**时的日志下限（秒）。600s 限频会把「第 2 周期真正判出
+# would_release」那一条压到第 11 周期才出现（实盘 09:21:29 → 09:32:16 隔了 10 分 47 秒），
+# 运维看到的是延迟十分钟的结论，而不是结论发生的那一刻。跃迁必报，但仍设 60s 下限：
+# 在场性抖动（一次查询漏返回某 instId）不该把日志刷爆。
+_TRANSITION_LOG_FLOOR_SEC = 60.0
+
 
 def inst_ids_with_position(positions: Optional[List[dict]]) -> FrozenSet[str]:
     """交易所持仓行 → 有非零持仓的 instId 集合。
@@ -82,6 +88,8 @@ class OverrideLiveness:
         self._asked_cycles = 0
         self._last_log_ts = 0.0
         self._last_receipt: Dict[str, object] = {}
+        # #181：上一次**打过日志**的判据签名（None＝还没打过）。
+        self._last_logged_signature = None
 
     # ── 核心：吃一次「交易所持仓查询结果」并更新判据 ─────────────────
     def observe(self, *, positions: Optional[List[dict]],
@@ -186,17 +194,38 @@ class OverrideLiveness:
         self._last_receipt = receipt
         return receipt
 
+    @staticmethod
+    def _signature(receipt: Dict[str, object]):
+        """判据结论签名：只有这几项变化才算「结论变了」。纯 asked 计数增长不算。"""
+        return (
+            bool(receipt.get("cannot_ask")),
+            str(receipt.get("reason") or ""),
+            tuple(sorted(receipt.get("released") or ())),
+            tuple(sorted(receipt.get("would_release") or ())),
+            tuple(sorted(receipt.get("absent_pending") or ())),
+        )
+
     def _maybe_log(self, receipt: Dict[str, object]) -> None:
         now = self._clock()
-        if now - self._last_log_ts < self.log_interval_sec:
-            return
+        # #181：跃迁必报——限频只用来兜"什么都没变"的稳态心跳。600s 一窗会把
+        # 「第 2 周期真正判出 would_release=23」那一条压到第 11 周期才出（实盘
+        # 09:21:29 → 09:32:16），运维拿到的是延迟十分钟的结论而非结论发生的那一刻。
+        signature = self._signature(receipt)
+        transitioned = signature != self._last_logged_signature
+        if self._last_logged_signature is not None:
+            interval = _TRANSITION_LOG_FLOOR_SEC if transitioned else self.log_interval_sec
+            if now - self._last_log_ts < interval:
+                return
         self._last_log_ts = now
+        self._last_logged_signature = signature
         msg = (
-            "#129 正解A liveness 回执: enabled={enabled} released={released_n} "
+            "#129 正解A liveness 回执: changed={changed} enabled={enabled} "
+            "released={released_n} "
             "would_release={would_n} present={present_n} absent_pending={pending_n} "
             "universe={universe_n} asked={asked} cannot_ask={cannot} "
             "min_absent_hits={hits}"
         ).format(
+            changed=str(transitioned).lower(),
             enabled=receipt["enabled"], released_n=len(receipt["released"]),
             would_n=len(receipt["would_release"]), present_n=len(receipt["present"]),
             pending_n=len(receipt["absent_pending"]), universe_n=len(receipt["universe"]),

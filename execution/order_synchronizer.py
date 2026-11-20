@@ -87,6 +87,15 @@ class ReconciliationResult:
     is_consistent: bool = True
 
 
+def _exc(e: BaseException) -> str:
+    """#169 归因口径：`str(asyncio.TimeoutError())==""`，只打 `{e}` 会让日志与
+    `ReconciliationResult.*_mismatches[].error` 同时退化成空串（实盘今日 25 条
+    `failed to fetch exchange orders` 全部无归因，只能靠行号猜）。类型名必打，
+    口径同 #63/#157。放在一处是为了让「同一句话」不会再次被复制成三种写法。
+    """
+    return f"{type(e).__name__}: {e}"
+
+
 class OrderStateSynchronizer:
     """
     订单状态同步器
@@ -481,9 +490,9 @@ class OrderStateSynchronizer:
                     timeout=self._exchange_api_timeout
                 )
             except Exception as e:
-                logger.error(f"Reconciliation: failed to fetch exchange orders: {e}")
+                logger.error(f"#169 Reconciliation: failed to fetch exchange orders: {_exc(e)}")
                 result.is_consistent = False
-                result.order_mismatches.append({"type": "query_failed", "error": str(e)})
+                result.order_mismatches.append({"type": "query_failed", "error": _exc(e)})
                 exchange_orders = None
 
             if exchange_orders is not None and isinstance(exchange_orders, list):
@@ -559,9 +568,9 @@ class OrderStateSynchronizer:
                     timeout=self._exchange_api_timeout
                 )
             except Exception as e:
-                logger.error(f"Reconciliation: failed to fetch exchange positions: {e}")
+                logger.error(f"#169 Reconciliation: failed to fetch exchange positions: {_exc(e)}")
                 result.is_consistent = False
-                result.position_mismatches.append({"type": "query_failed", "error": str(e)})
+                result.position_mismatches.append({"type": "query_failed", "error": _exc(e)})
                 exchange_positions = None
 
             if exchange_positions is not None and isinstance(exchange_positions, list):
@@ -622,9 +631,9 @@ class OrderStateSynchronizer:
                 )
 
         except Exception as e:
-            logger.error(f"Error performing reconciliation: {e}")
+            logger.error(f"#169 Error performing reconciliation: {_exc(e)}")
             result.is_consistent = False
-            result.order_mismatches.append({"type": "reconciliation_error", "error": str(e)})
+            result.order_mismatches.append({"type": "reconciliation_error", "error": _exc(e)})
 
         if self._auto_repair and (repaired_orders or repaired_positions):
             logger.info(f"Reconciliation auto-repaired {repaired_orders} orders, "

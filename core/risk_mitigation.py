@@ -22,6 +22,12 @@ REDUCE 刻意「接好线但不上膛」，依据是 18:43:31 重启之后到本
 EMERGENCY→KillSwitch 相反：今日 EMERGENCY 级 0 条（判据第32/33轮已可证伪化），且它只冻
 开仓、永不下平仓单，所以默认上膛。
 
+#180（第 39 轮）：全局小时预算（`max_per_hour`，默认 10）只统计**真实干预**（`executed*`，
+外加可能已部分落地的 `failed*`）。旧口径在派发**之前**就 `+1`，实盘 195 行账本里
+`noop:already_frozen` 39 次与 `skipped:reduce_disabled` 31 次把预算填满，于是
+`emergency + skipped:hourly_limit` 出现 73 次——什么都没做的分支挡住了真要冻结开仓的那一次。
+尝试频率仍由冷却（默认 60s/维度）限制，所以改的是记账，不是节流。
+
 刻意**不**接 TradingSessionManager.trigger_emergency：它会 asyncio.create_task 排空全部持仓，
 strategy_name="session_drain" 不在 ACCOUNT_RISK_STRATEGIES 内，会绕过 #124 的提交出口归属复核，
 把用户手动仓（含豁免表白名单）市价平掉。
@@ -64,6 +70,18 @@ _SESSION_BOUND_MITIGATIONS = frozenset({MitigationAction.PAUSE_STRATEGY, Mitigat
 _MAX_REDUCE_RATIO = 0.5
 _MIN_REDUCE_RATIO = 0.05
 
+# #180：小时预算只统计**真实干预**。`executed*` 显然算；`failed*` 也算——派发中途抛异常
+# 时动作可能已部分落地（例如 enable_kill_switch 写完状态才崩），失败的干预照样要付预算，
+# 这是保守的一侧。其余 `noop:` / `skipped:` / `deferred:` / `notified_only` / `no_op:`
+# 一个动作都没做，不付预算：限制"尝试频率"本来就该由冷却负责（默认 60s/维度），
+# 而不是由限制"干预次数"的预算负责。
+_BUDGET_CONSUMING_PREFIXES = ("executed", "failed")
+
+
+def _consumes_mitigation_budget(result: str) -> bool:
+    """本轮处置是否真的动了（#180 的小时预算口径）。"""
+    return str(result or "").startswith(_BUDGET_CONSUMING_PREFIXES)
+
 
 class RiskMitigationMixin:
     """把 RiskEvent 的缓解动作派发到真正能落地的目标，并把结果写成可审计的回执。
@@ -94,9 +112,15 @@ class RiskMitigationMixin:
         now = time.time()
         self._last_mitigation_time = now
         self._last_mitigation_time_by_dim[dim_key] = now
-        self._mitigation_count_hour += 1
 
-        event.mitigation_result = await self._dispatch_mitigation(event, dim_key)
+        result = await self._dispatch_mitigation(event, dim_key)
+        # #180：预算在派发**之后**按结论计。旧口径先 `+1` 再派发，于是 `noop:already_frozen`
+        # 与 `skipped:reduce_disabled` 这类「一个动作都没做」的分支也吃满全局 10 次/小时，
+        # 真 emergency 落在被空动作填满的窗口里只能拿到 `skipped:hourly_limit`——
+        # 防线被自己的记账挡住。冷却仍按原口径推进（限制尝试频率，防日志刷屏）。
+        if _consumes_mitigation_budget(result):
+            self._mitigation_count_hour += 1
+        event.mitigation_result = result
 
         self._mitigation_history.append({
             "event_id": event.event_id,

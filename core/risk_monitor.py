@@ -40,6 +40,7 @@ from core.risk_mitigation import (
     RiskMitigationMixin,
     _SESSION_BOUND_MITIGATIONS,  # noqa: F401  向后兼容：既有调用方从本模块引用
 )
+from core.risk_event_details import ledger_details  # #163 口径标记落盘白名单
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -113,6 +114,9 @@ class RiskEvent:
     mitigation_result: str = ""
     timestamp: float = 0.0
     resolved_at: Optional[float] = None
+    # #163：打分那一刻的取数口径标记（scoring / notional_sources / 各分子分母），落账本用。
+    # 由 _handle_risk_alert 从 RiskScore.details 白名单搬运，不做二次计算（见 risk_event_details）。
+    details: Dict[str, Any] = field(default_factory=dict)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -832,6 +836,9 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
         except ValueError:
             event.mitigation = MitigationAction.NOTIFY
 
+        # #163：把打分那一刻的取数口径标记挂进事件（白名单搬运、不二次计算），随后落账本。
+        event.details = ledger_details(score.details)
+
         # 更新活跃告警
         self._active_alerts[dim_key] = event
         self._alert_history.append(event)
@@ -1131,6 +1138,10 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
                     "threshold": event.threshold,
                     "mitigation": event.mitigation.value,
                     "mitigation_result": event.mitigation_result,
+                    # #163：打分那一刻的取数口径标记（见 core/risk_event_details.py）。
+                    # 空 dict 只表示"该事件不由维度评分产生"（合成/回放/其它构造点），
+                    # 不能读成"口径没问题"——这条区别是 #126/#156 诚实性契约的延伸。
+                    "details": getattr(event, "details", None) or {},
                     "timestamp": event.timestamp,
                 }, ensure_ascii=False) + "\n")
         except Exception as e:

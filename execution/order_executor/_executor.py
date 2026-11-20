@@ -1067,7 +1067,7 @@ class OrderExecutor(
         }
 
         self._persist_active_order(exchange_order_id, self._active_orders[exchange_order_id])
-        self._persist_order_pending(order_data, exchange_order_id)
+        self._persist_order_pending(order_data, exchange_order_id, quantity)
 
     async def _record_post_submit_bookkeeping(self, symbol: str, strategy_name: str,
                                               quantity: float, price: float, leverage: int,
@@ -1978,15 +1978,9 @@ class OrderExecutor(
             self._persist_order_rejected(order_data)
             return None
 
-        is_close_signal = order_data.get("reduce_only", False)
-        if not is_close_signal:
-            close_signal_types = ["stop_loss", "stop", "take_profit", "close", "reduce", "liquidation", "margin_call", "exit", "trailing", "tp"]
-            sig_type_lower = str(fields["signal_type"]).lower()
-            is_close_signal = any(st in sig_type_lower for st in close_signal_types)
-        fields["is_close_signal"] = is_close_signal
-
+        fields["is_close_signal"] = is_close
         # P0：平仓数量按交易所实际剩余裁剪，避免超量拒单 / 平不完留残仓
-        if is_close_signal and fields["quantity"] > 0:
+        if is_close and fields["quantity"] > 0:
             fields["quantity"] = await self._cap_close_qty_to_exchange(
                 fields["symbol"], order_data.get("pos_side", ""), fields["quantity"]
             )
@@ -1995,10 +1989,11 @@ class OrderExecutor(
                 if fields["order_id"]:
                     await self._order_queue.update_order_status(fields["order_id"], "cancelled")
                     await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.CANCELLED)
-                self._persist_order_rejected(order_data)
+                # #142：这条出口也要可归因——只记 REJECTED 无法区分"交易所确无持仓"与其他拒单
+                self._persist_order_rejected(order_data, "close_qty_zero_no_exchange_position")
                 return None
 
-        if not is_close_signal and self._is_symbol_blocked(fields["symbol"], fields["strategy_name"]):
+        if not is_close and self._is_symbol_blocked(fields["symbol"], fields["strategy_name"]):
             logger.debug(
                 f"Symbol {fields['symbol']} strategy {fields['strategy_name']} in backoff period, skipping open order ({fields['signal_type']})"
             )

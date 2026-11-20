@@ -75,7 +75,7 @@ class CloseQtyGuardMixin(SpotCloseQtyMixin):
 
         - 查询失败/返回 None → 返回原值（fail-open：止损不能因查询失败而放弃平仓）
         - 确认无该 symbol 持仓 → 0（调用方跳过下单，避免无效 reduce_only）
-        - 实际剩余更小 → 用实际剩余，避免超量拒单；更大 → 保留原值，由残仓清尾补齐
+        - 实际剩余更小 → 用实际剩余，避免超量拒单；更大 → 保留原值，由残仓清尾补齐（夹量留 WARNING，#206）
         """
         if is_spot_inst(symbol):
             # 现货没有"持仓"：/api/v5/account/positions 只返回衍生品，ETH-USDT 现货余额
@@ -106,7 +106,7 @@ class CloseQtyGuardMixin(SpotCloseQtyMixin):
             return quantity
         capped = min(float(quantity), float(actual_coins))
         if capped < float(quantity):
-            logger.info(
+            logger.warning(
                 f"[CLOSE-QTY] cap close qty {symbol}: {quantity:.6f} -> {capped:.6f} "
                 f"(exchange remaining {actual_coins:.6f})"
             )

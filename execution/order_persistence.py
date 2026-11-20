@@ -333,7 +333,7 @@ class OrderStore:
                           exchange_order_id: Optional[str] = None,
                           filled_quantity: Optional[float] = None,
                           **extra_fields) -> bool:
-        """状态流转（状态机裁决），立即落盘。非法流转返回 False 并告警。"""
+        """状态流转（状态机裁决），立即落盘；extra 为 None = 本次不携带该字段，不得写 NULL 覆盖原值（#206）。非法流转返回 False 并告警。"""
         new_s = coerce_status(new_status)
         with self._lock:
             row = self._conn.execute(
@@ -359,7 +359,7 @@ class OrderStore:
                 fields.append("filled_quantity = :filled_quantity")
                 params["filled_quantity"] = _safe_float(filled_quantity)
             for key, value in extra_fields.items():
-                if key in _ORDER_COLUMNS and key not in ("trace_id", "status", "update_time"):
+                if value is not None and key in _ORDER_COLUMNS and key not in ("trace_id", "status", "update_time"):
                     fields.append(f"{key} = :{key}")
                     params[key] = value
             fields.append("status = :status")

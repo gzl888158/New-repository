@@ -5,6 +5,7 @@ import json
 import loguru
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -67,6 +68,63 @@ def _guarded_logger_add(sink, *args, **kwargs):
 
 
 loguru.logger.add = _guarded_logger_add
+
+# #211：#209 关掉的是"测试写实盘日志"的能力，同一形状的空洞在 data/*.db 上一直没关——
+# state-guard 只快照 data/*.json，SQLite 文件全盲。后果有先例：#135 在实盘 trading.db 里建出
+# long_hold_core_floor 表；test_dashboard_v3.db（26 处硬编码）实盘 mtime 每场回归都在前进，
+# 而它不在 scripts/ops/backup_state.py 的 DEFAULT_DBS 口径里 ⇒ 测试写进去的东西事后不可还原、
+# 也没人备份。这里同样按"能力"而非"建议"处理：解析到仓库 data/ 的连接，测试名（*test*）改指
+# 会话 tmp 并一次性告警，其余（trading.db / orders.db 等实盘账本）fail-closed 直接拒绝打开。
+_REAL_SQLITE_CONNECT = sqlite3.connect
+_TEST_DB_DIR = os.path.join(tempfile.gettempdir(), f"okq_test_dbs_{os.getpid()}")
+_redirected_test_dbs = set()
+
+
+def _sqlite_target(database):
+    """sqlite 首参 → 绝对路径；内存库与无法解析的形态返回 None（不拦）。"""
+    text_ = str(database)
+    if text_.startswith("file:"):
+        text_ = text_[len("file:"):].split("?", 1)[0]
+    if not text_ or text_ == ":memory:" or text_.lower().startswith("mode=memory"):
+        return None
+    try:
+        return os.path.normpath(os.path.abspath(text_))
+    except (OSError, ValueError):
+        return None
+
+
+def _under_live_data_dir(target):
+    roots = (
+        os.path.normpath(_DATA_DIR).lower() + os.sep,
+        os.path.normpath(os.path.abspath("data")).lower() + os.sep,  # 相对字面量：#209 同款机制
+    )
+    return target.lower().startswith(roots)
+
+
+def _guarded_sqlite_connect(database, *args, **kwargs):
+    target = _sqlite_target(database)
+    if target is None or not _under_live_data_dir(target):
+        return _REAL_SQLITE_CONNECT(database, *args, **kwargs)
+    name = os.path.basename(target)
+    if "test" in name.lower():
+        os.makedirs(_TEST_DB_DIR, exist_ok=True)
+        fresh = os.path.join(_TEST_DB_DIR, name)
+        if name not in _redirected_test_dbs:
+            _redirected_test_dbs.add(name)
+            warnings.warn(
+                "[#211] 测试库 %s 已改指会话 tmp：%s（实盘 data/ 只有实盘进程可写）" % (name, fresh),
+                RuntimeWarning,
+            )
+        return _REAL_SQLITE_CONNECT(fresh, *args, **kwargs)
+    raise RuntimeError(
+        "#211 测试会话禁止打开实盘账本：%s。"
+        "state-guard 只快照 data/*.json，测试写进 .db 的表与行事后不可还原、不在备份口径内"
+        "（#135 先例）。改用 tmp_path，或打桩只断言路径。" % target
+    )
+
+
+sqlite3.connect = _guarded_sqlite_connect
+# SQLAlchemy 的 pysqlite 方言经 sqlite3.dbapi2（即本模块）取连接，故一并受管控。
 
 # 存活通道：只允许实盘进程写。回写或删除它，watchdog 就会把"心跳时间戳倒退"读成"心跳过期"。
 # 2026-11-14 15:25 全量回归把会话开始时快照的 heartbeat.json 原样回写，last_update 倒退 366s，

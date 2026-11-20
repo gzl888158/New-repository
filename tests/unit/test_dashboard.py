@@ -543,7 +543,7 @@ def test_24_data_model_to_dict():
     print("  [PASS] test_24: 数据模型序列化成功")
 
 
-def test_25_dashboard_context_delegation():
+def test_25_dashboard_context_delegation(tmp_path):
     """测试25: DashboardContext 状态提取后 dashboard_api 委托向后兼容 (Phase 3-1)"""
     import dashboard_api
     from dashboard.context import get_dashboard_context, DashboardContext
@@ -575,8 +575,18 @@ def test_25_dashboard_context_delegation():
     assert session_manager is ctx.session_manager
     assert check_rate_limit == ctx.check_rate_limit
     assert get_market_data_manager() is None  # market_data 包已移除的降级语义
-    conn = get_db_connection()  # db_path 委托后仍可连接
-    conn.close()
+    # #211：委托有效的证据＝连接走的是 ctx.db_path 这条线，但实盘账本在测试会话里不许打开
+    assert get_db_connection == ctx.get_db_connection
+    live_db = ctx.db_path
+    stand = str(tmp_path / "trading.db")
+    sqlite3.connect(stand).close()
+    ctx.db_path = stand
+    try:
+        conn = get_db_connection()  # db_path 委托后仍可连接
+        assert conn.row_factory is sqlite3.Row  # 证明经的是 context.get_db_connection
+        conn.close()
+    finally:
+        ctx.db_path = live_db
     print("  [PASS] test_25: DashboardContext 委托兼容成功")
 
 

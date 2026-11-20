@@ -95,7 +95,7 @@ class DependencySetupMixin:
         except Exception as e:
             logger.warning(f"[order_persistence] client id persist failed: {e}")
 
-    def _persist_order_pending(self, order_data: Dict[str, Any], exchange_order_id: str):
+    def _persist_order_pending(self, order_data: Dict[str, Any], exchange_order_id: str, quantity: float = None):
         """下单受理（INIT → PENDING）立即落盘，回填交易所 order_id。"""
         if self._order_store is None:
             return
@@ -106,8 +106,8 @@ class DependencySetupMixin:
             self._order_store.set_exchange_order_id(trace_id, exchange_order_id)
             self._order_store.transition_status(
                 trace_id, PersistedOrderStatus.PENDING,
-                exchange_order_id=exchange_order_id,
-                # 回填归一化后的方向/订单类型，修正 INIT 落盘时尚未确定（空/脏）的字段
+                exchange_order_id=exchange_order_id, quantity=quantity,
+                # 回填归一化后的方向/订单类型/实发量（#206：INIT 落的是策略请求量，裁剪·混淆·复检都在其后且无人再改写 quantity）
                 side=order_data.get("side", ""),
                 pos_side=order_data.get("pos_side", ""),
                 order_type=order_data.get("order_type", ""),

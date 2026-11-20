@@ -392,6 +392,7 @@ worktree 两跑：Pass A 直接对 HEAD 收集 → `ModuleNotFoundError: core.ri
 
 - **#191（P2）**：[_close_qty_guard.py:174](file:///E:/新建文件夹/okx_quant_trading/execution/order_executor/_close_qty_guard.py#L174) 调用 `self._place_order_checked(...)`，而这个方法**在仓库里不存在**（全库 grep 仅此一处引用）⇒ `AttributeError` 被 `:178` 吞成一条 warning。今日残留清扫仅 1 次尝试（09:09:39）即失败；即便成功，第 9 个位置参数是字面量 `""`＝空 clOrdId，又回到 #190 那类"无主单"。
 - **#192（P2）**：周期性重注册会刷新 `_position_entry_time`（`_reconciliation.py:413`），而 [_signal_handling.py:424](file:///E:/新建文件夹/okx_quant_trading/execution/order_executor/_signal_handling.py#L424) 的时间退出以它为时钟 ⇒ 反复重注册会让持仓**永不"变老"**，time-based exit 不会触发。今日 0 次命中＝潜伏。
+- **#191 范围复核（登记后推翻了自己的扩项）**：我一度把 #191 扩成"未实现 `*_checked` 调用点家族"，并引用 `_signal_handling.py:454` 与 `execution/algo_order_manager.py:266` 两处孪生站点、新开 #193。**两处都不成立**：`:454` 实为 `close_side = ...`，该文件真正的 `_get_positions_checked` 调用在 `:376` 且方法**确有定义**（`_capital_checks.py:38`）；`algo_order_manager.py` 这个文件根本不存在。穷举复核口径＝全仓 `self._*_checked(` 生产侧共 6 处（`_close_qty_guard.py:174`／`_order_tracking.py:816`／`_position_eviction.py:64,150,178`／`_post_order_ops.py:157`），未实现的只有 `_place_order_checked` 一个。**#193 撤销**，#191 维持单站点，#189 范围不变。这条错误的成因是把取证会话里的记忆行号直接抄成结论——与 #184 同型，已写进台账作为教训。
 
 ### 54.9 门禁与回归
 

@@ -101,6 +101,9 @@ def _make_position(symbol="BTC-USDT", side=PositionSide.LONG, quantity=0.1,
         leverage=10,
         liquidation_price=avg_cost * 0.9 if side == PositionSide.LONG else avg_cost * 1.1,
         margin_ratio=0.8,
+        # #162：敞口口径首选 notional_usd；夹具按「数量 × 标记价」补齐，
+        # 使断言与本文件其余用例保持同一把尺。
+        notional_usd=quantity * mark_price,
         strategy_name=strategy,
         entry_time=time.time() - 3600,
         status=PositionStatus.ACTIVE,

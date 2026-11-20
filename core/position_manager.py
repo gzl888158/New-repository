@@ -45,6 +45,7 @@ from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
 
 from core.account_equity import parse_equity_breakdown
+from core.position_caliber import comparable_margin_ratio, position_notional
 from kernel.manual_override_scope import is_protected_symbol
 from utils.helpers import resolve_data_dir
 
@@ -192,6 +193,8 @@ class PositionManager:
         self._margin_ratio_warning = rl_cfg.get("margin_ratio_warning", 0.5)
         self._margin_ratio_critical = rl_cfg.get("margin_ratio_critical", 0.3)
         self._position_loss_limit = rl_cfg.get("position_loss_limit", 0.1)
+        # #174: mgnRatio 量纲门禁的一次性告警位（避免 3s 同步节拍刷屏）
+        self._margin_ratio_unit_warned = False
         # 峰值权益衰减：回撤持续超阈值达时长后重置峰值，避免历史高位永久卡死回撤计算
         self._peak_decay_drawdown_threshold = rl_cfg.get("peak_decay_drawdown_threshold", 0.50)
         self._peak_decay_after_hours = rl_cfg.get("peak_decay_after_hours", 24.0)
@@ -511,23 +514,7 @@ class PositionManager:
 
                     side = PositionSide.LONG if pos.side == "long" else PositionSide.SHORT
                     key = f"{pos.symbol}:{side.value}"
-
-                    snapshot = PositionSnapshot(
-                        symbol=pos.symbol,
-                        side=side,
-                        quantity=abs(float(pos.quantity)),
-                        avg_cost=float(pos.avg_cost) if pos.avg_cost else 0.0,
-                        mark_price=float(pos.mark_price) if pos.mark_price else 0.0,
-                        unrealized_pnl=float(pos.unrealized_pnl) if pos.unrealized_pnl else 0.0,
-                        margin=float(pos.margin) if pos.margin else 0.0,
-                        leverage=int(pos.leverage) if pos.leverage else 1,
-                        notional_usd=abs(float(pos.notional_usd)) if pos.notional_usd else 0.0,
-                        liquidation_price=float(pos.liq_price) if getattr(pos, 'liq_price', 0) else 0.0,
-                        margin_ratio=float(pos.margin_ratio) if getattr(pos, 'margin_ratio', 0) else 0.0,
-                        entry_time=time.time(),
-                    )
-
-                    snapshots[key] = snapshot
+                    snapshots[key] = self._build_rest_snapshot(pos, side=side)
                 except Exception as e:
                     error = f"invalid exchange position response: {e}"
                     logger.error(f"Position sync aborted: {error}; keeping local snapshot (marked stale)")
@@ -613,6 +600,47 @@ class PositionManager:
             or abs(old.unrealized_pnl - new.unrealized_pnl) > 0.01
             or abs(old.margin_ratio - new.margin_ratio) > 0.001
         )
+
+    # ── 口径工具（#162 / #174）：实现见 core/position_caliber.py ──────
+    def _build_rest_snapshot(self, pos, *, side: PositionSide) -> PositionSnapshot:
+        """交易所 Position → PositionSnapshot（REST 与 WS 同字段同口径）。"""
+        return PositionSnapshot(
+            symbol=pos.symbol,
+            side=side,
+            quantity=abs(float(pos.quantity)),
+            avg_cost=float(pos.avg_cost) if pos.avg_cost else 0.0,
+            mark_price=float(pos.mark_price) if pos.mark_price else 0.0,
+            unrealized_pnl=float(pos.unrealized_pnl) if pos.unrealized_pnl else 0.0,
+            margin=float(pos.margin) if pos.margin else 0.0,
+            leverage=int(pos.leverage) if pos.leverage else 1,
+            notional_usd=abs(float(pos.notional_usd)) if pos.notional_usd else 0.0,
+            # #161：改前读的是 pos.liq_price / pos.margin_ratio——kernel.models.Position
+            # 上没有这两个属性（真名 liquidation_price / margin_ratio），
+            # getattr(..., 0) 的兜底把「读错字段」变成「恒 0」，于是 REST 同步来的
+            # 持仓在强平距离判定里永远拿不到数据。
+            liquidation_price=float(pos.liquidation_price) if pos.liquidation_price else 0.0,
+            margin_ratio=float(pos.margin_ratio) if pos.margin_ratio else 0.0,
+            entry_time=time.time(),
+        )
+
+    def _position_notional(self, pos: PositionSnapshot,
+                           *, basis_price: Optional[float] = None) -> float:
+        """单笔持仓的 USDT 名义（与 #153 的 risk_monitor 同一条阶梯）。"""
+        return position_notional(pos, basis_price=basis_price)
+
+    def _threshold_comparable_margin_ratio(self, pos: PositionSnapshot) -> Optional[float]:
+        """可与小数阈值比较的保证金率；量纲不符时跳过判定并一次性告警（#174）。"""
+        ratio, mismatch = comparable_margin_ratio(pos)
+        if mismatch and not getattr(self, "_margin_ratio_unit_warned", False):
+            self._margin_ratio_unit_warned = True
+            logger.warning(
+                f"#174 量纲门禁: 交易所 mgnRatio="
+                f"{abs(float(getattr(pos, 'margin_ratio', 0.0) or 0.0)):.4f} 超出小数阈值量纲，"
+                f"已跳过 margin_ratio 阈值判定（阈值 {self._margin_ratio_warning}/"
+                f"{self._margin_ratio_critical}）；若当小数比较会让每个持仓恒 CRITICAL"
+                f"——阈值语义待决策，见台账 #174"
+            )
+        return ratio
 
     def _record_sync_event(self, channel: str, success: bool = True,
                            entities: List[str] = None, error: str = ""):
@@ -901,8 +929,15 @@ class PositionManager:
                 pos.health_score = health
 
                 # 单仓亏损限制
-                if pos.avg_cost > 0 and pos.quantity > 0:
-                    loss_pct = abs(pos.unrealized_pnl) / (pos.avg_cost * pos.quantity)
+                # #162/#175：分母原本是 avg_cost × quantity，而 quantity 是合约张数
+                # （漏乘 ctVal），实盘 XRP short 名义 50.77 USDT 被算成 0.49 USDT
+                # → 亏损率虚高 100×（2.8% 报成 287%），每 5s 稳定产出假的
+                # position_loss 告警并把持仓状态压成 WARNING（实盘 position_state.json
+                # 2026-11-20 07:46 可见 status=warning）。改用名义口径后阈值语义才回到
+                # 「亏损占该仓位价值的比例」。
+                notional_base = self._position_notional(pos, basis_price=pos.avg_cost)
+                if notional_base > 0:
+                    loss_pct = abs(pos.unrealized_pnl) / notional_base
                     if loss_pct > self._position_loss_limit:
                         pos.status = PositionStatus.WARNING
                         event = RiskEvent(
@@ -916,8 +951,9 @@ class PositionManager:
                         )
                         self._notify_risk_event(event)
 
-                # 保证金率检查
-                if pos.margin_ratio > 0 and pos.margin_ratio >= self._margin_ratio_critical:
+                # 保证金率检查（#174：先过量纲门禁，百分数级 mgnRatio 不参与小数阈值比较）
+                comparable_margin = self._threshold_comparable_margin_ratio(pos)
+                if comparable_margin is not None and comparable_margin >= self._margin_ratio_critical:
                     pos.status = PositionStatus.CRITICAL
 
                 # 清算价格接近
@@ -943,19 +979,21 @@ class PositionManager:
         """计算持仓健康评分（0-1）"""
         score = 1.0
 
-        # 亏损扣分
-        if pos.avg_cost > 0 and pos.quantity > 0:
-            loss_pct = abs(pos.unrealized_pnl) / (pos.avg_cost * pos.quantity)
+        # 亏损扣分（#162/#175：分母改名义口径，与 _check_position_risks 同一把尺）
+        notional_base = self._position_notional(pos, basis_price=pos.avg_cost)
+        if notional_base > 0:
+            loss_pct = abs(pos.unrealized_pnl) / notional_base
             if loss_pct > 0.05:
                 score -= 0.3
             elif loss_pct > 0.02:
                 score -= 0.15
 
-        # 保证金率扣分
-        if pos.margin_ratio > 0:
-            if pos.margin_ratio >= self._margin_ratio_critical:
+        # 保证金率扣分（#174：量纲不符时跳过，不能让百分数级 mgnRatio 恒命中 −0.5）
+        comparable_margin = self._threshold_comparable_margin_ratio(pos)
+        if comparable_margin is not None:
+            if comparable_margin >= self._margin_ratio_critical:
                 score -= 0.5
-            elif pos.margin_ratio >= self._margin_ratio_warning:
+            elif comparable_margin >= self._margin_ratio_warning:
                 score -= 0.25
 
         # 清算距离扣分
@@ -1312,9 +1350,9 @@ class PositionManager:
         return self._risk_events[-limit:]
 
     def get_total_exposure(self) -> float:
-        """获取总风险敞口"""
+        """获取总风险敞口（#162：名义口径，与 #153 的 risk_monitor 一致）"""
         return sum(
-            pos.quantity * pos.mark_price
+            self._position_notional(pos)
             for pos in self._positions.values()
         )
 
@@ -1440,7 +1478,7 @@ class PositionManager:
             # 同方向多策略持仓 —— 保证金效率低
             if len(long_positions) > 1:
                 strategies = list(set(p.strategy_name for p in long_positions))
-                total_exposure = sum(p.quantity * p.mark_price for p in long_positions)
+                total_exposure = sum(self._position_notional(p) for p in long_positions)
                 conflicts.append({
                     "type": "same_direction_duplicate",
                     "severity": "warning",
@@ -1455,7 +1493,7 @@ class PositionManager:
 
             if len(short_positions) > 1:
                 strategies = list(set(p.strategy_name for p in short_positions))
-                total_exposure = sum(p.quantity * p.mark_price for p in short_positions)
+                total_exposure = sum(self._position_notional(p) for p in short_positions)
                 conflicts.append({
                     "type": "same_direction_duplicate",
                     "severity": "warning",
@@ -1472,8 +1510,8 @@ class PositionManager:
             if long_positions and short_positions:
                 long_strategies = list(set(p.strategy_name for p in long_positions))
                 short_strategies = list(set(p.strategy_name for p in short_positions))
-                long_exposure = sum(p.quantity * p.mark_price for p in long_positions)
-                short_exposure = sum(p.quantity * p.mark_price for p in short_positions)
+                long_exposure = sum(self._position_notional(p) for p in long_positions)
+                short_exposure = sum(self._position_notional(p) for p in short_positions)
                 net_exposure = long_exposure - short_exposure
                 conflicts.append({
                     "type": "hedging_conflict",
@@ -1495,7 +1533,7 @@ class PositionManager:
             if len(keys) > self._max_positions_per_strategy:
                 positions = [self._positions[k] for k in keys if k in self._positions]
                 symbols = [p.symbol for p in positions]
-                total_exposure = sum(p.quantity * p.mark_price for p in positions)
+                total_exposure = sum(self._position_notional(p) for p in positions)
                 conflicts.append({
                     "type": "strategy_limit_exceeded",
                     "severity": "warning",
@@ -1566,7 +1604,7 @@ class PositionManager:
             }
 
         total_exposure = sum(
-            p.quantity * p.mark_price for p in self._positions.values()
+            self._position_notional(p) for p in self._positions.values()
         )
         if total_exposure <= 0:
             return {
@@ -1580,7 +1618,7 @@ class PositionManager:
         symbol_exposure = {}
         for symbol, keys in self._positions_by_symbol.items():
             exposure = sum(
-                self._positions[k].quantity * self._positions[k].mark_price
+                self._position_notional(self._positions[k])
                 for k in keys if k in self._positions
             )
             symbol_exposure[symbol] = exposure
@@ -1595,7 +1633,7 @@ class PositionManager:
         strategy_exposure = {}
         for strategy, keys in self._positions_by_strategy.items():
             exposure = sum(
-                self._positions[k].quantity * self._positions[k].mark_price
+                self._position_notional(self._positions[k])
                 for k in keys if k in self._positions
             )
             strategy_exposure[strategy] = exposure
@@ -1652,7 +1690,7 @@ class PositionManager:
         # 计算每个持仓的优先级评分
         scored_positions = []
         for key, pos in self._positions.items():
-            exposure = pos.quantity * pos.mark_price
+            exposure = self._position_notional(pos)  # #162：名义口径
             if exposure <= 0:
                 continue
 
@@ -1663,8 +1701,8 @@ class PositionManager:
             # 4. 清算距离越近越优先（权重 0.1）
 
             loss_score = 0.0
-            if pos.avg_cost > 0 and pos.quantity > 0:
-                loss_pct = abs(pos.unrealized_pnl) / (pos.avg_cost * pos.quantity)
+            if exposure > 0:  # #162/#175：亏损率分母用名义，不用「张数 × 均价」
+                loss_pct = abs(pos.unrealized_pnl) / exposure
                 loss_score = min(loss_pct * 10, 1.0)  # 10%亏损 = 满分
 
             health_score = 1.0 - pos.health_score

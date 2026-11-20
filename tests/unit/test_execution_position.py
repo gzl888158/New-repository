@@ -417,6 +417,9 @@ class TestPositionManagerV2(unittest.TestCase):
             leverage=leverage,
             liquidation_price=liq_price,
             margin_ratio=margin_ratio,
+            # #162：名义口径是敞口的首选取数，夹具按「数量 × 标记价」补齐，
+            # 与改前隐式口径保持一致（真实合约持仓的 notionalUsd 由交易所给出）。
+            notional_usd=qty * mark_price,
             strategy_name=strategy,
             entry_time=time.time(),
             health_score=health_score,
@@ -855,6 +858,9 @@ class TestE2EExecutionPosition(unittest.TestCase):
             leverage=leverage,
             liquidation_price=liq_price,
             margin_ratio=margin_ratio,
+            # #162：名义口径是敞口的首选取数，夹具按「数量 × 标记价」补齐，
+            # 与改前隐式口径保持一致（真实合约持仓的 notionalUsd 由交易所给出）。
+            notional_usd=qty * mark_price,
             strategy_name=strategy,
             entry_time=time.time(),
             health_score=health_score,

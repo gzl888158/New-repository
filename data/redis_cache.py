@@ -287,6 +287,7 @@ class RedisCache:
             "maintenance_margin_rate": position.maintenance_margin_rate,
             "notional_usd": position.notional_usd,
             "liquidation_price": position.liquidation_price,
+            "margin_ratio": getattr(position, "margin_ratio", 0.0),
             "timestamp": position.timestamp.isoformat()
         }
 
@@ -319,6 +320,7 @@ class RedisCache:
                         maintenance_margin_rate=safe_float(data.get("maintenance_margin_rate")),
                         notional_usd=safe_float(data.get("notional_usd")),
                         liquidation_price=safe_float(data.get("liquidation_price")),
+                        margin_ratio=safe_float(data.get("margin_ratio")),
                         timestamp=datetime.fromisoformat(data["timestamp"])
                     )
             except Exception as e:
@@ -341,6 +343,7 @@ class RedisCache:
             maintenance_margin_rate=safe_float(data.get("maintenance_margin_rate")),
             notional_usd=safe_float(data.get("notional_usd")),
             liquidation_price=safe_float(data.get("liquidation_price")),
+            margin_ratio=safe_float(data.get("margin_ratio")),
             timestamp=datetime.fromisoformat(data["timestamp"])
         )
 

@@ -3511,6 +3511,9 @@ class OKXClient:
             mmr = raw_data.get("mmr", "0")
             notional_usd = raw_data.get("notionalUsd", "0")
             liq_px = raw_data.get("liqPx", "0")
+            # mgnRatio＝交易所口径的保证金率。实盘量纲是百分数量级（2026-11-20
+            # XRP-USDT-SWAP short 实测 52.26933813361085），下游做阈值判定前必须过量纲门禁。
+            mgn_ratio = raw_data.get("mgnRatio", "0")
 
             pos_qty = float(pos) if pos else 0.0
             avg_cost_val = float(avg_px) if avg_px else 0.0
@@ -3519,6 +3522,7 @@ class OKXClient:
             leverage_val = int(lever) if lever else 1
             notional_val = float(notional_usd) if notional_usd else 0.0
             liq_px_val = float(liq_px) if liq_px else 0.0
+            mgn_ratio_val = float(mgn_ratio) if mgn_ratio else 0.0
 
             # 降级方案：如果API返回的margin为0，用名义价值/杠杆估算
             if margin_val == 0 and pos_qty != 0 and leverage_val > 0:
@@ -3542,6 +3546,7 @@ class OKXClient:
                 maintenance_margin_rate=float(mmr) if mmr else 0.0,
                 notional_usd=notional_val,
                 liquidation_price=liq_px_val,
+                margin_ratio=mgn_ratio_val,
                 timestamp=datetime.now()
             )
         except Exception as e:

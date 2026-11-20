@@ -57,6 +57,12 @@ class Position:
     maintenance_margin_rate: float
     notional_usd: float = 0.0  # OKX API返回的名义价值(USD)，已正确计入合约乘数ctVal
     liquidation_price: float = 0.0  # OKX API返回的强平价(liqPx)；0=未提供，下游风控需回退估算
+    # OKX 原样返回的保证金率(mgnRatio)。⚠ 量纲：实盘 2026-11-20 XRP-USDT-SWAP short
+    # 实测 52.26933813361085，是百分数量级而非小数；不可与
+    # config risk_limits.margin_ratio_warning/critical（0.5/0.3，小数）直接比较，
+    # 判定侧必须先过 PositionManager._threshold_comparable_margin_ratio 量纲门禁（#174）。
+    # 语义与 maintenance_margin_rate(mmr，实盘 0.2033292) 不同，不可互相挪用。
+    margin_ratio: float = 0.0
     timestamp: datetime = field(default_factory=datetime.now)
 
 @dataclass

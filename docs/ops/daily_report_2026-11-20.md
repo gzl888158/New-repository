@@ -750,12 +750,14 @@ if is_unowned_risk_order("trading_recovery", position.symbol):
 
 取证时先撞上一个我自己的事故（下面 #208）：`data/logs/system_2026-11-20.log` 停在 **16:48:14**，比新栈启动还早 35 秒。因此本窗的计数全部来自实栈真正在写的临时文件（`%TEMP%\qoder_r44_logs\system_2026-11-20.log`，停栈后已原样归档到 `data/archive/leaked_r44/system_2026-11-20_live_stack_PID15508.log`，全窗 6631 行至停栈）。
 
+**本节数字在第 45 轮按修正后的谓词重算过，一字未变**（3508 行、INFO 1517／DEBUG 1681／WARNING 295／ERROR 11／CRITICAL 4）：这份归档件全文只有 72 行是无时间戳的多行消息续行，且都不在本窗的级别统计里；§59 里那条"粗谓词会把续行算进来"的教训对本节不构成修正——但对 `data/logs` 的污染计数构成，这就是为什么必须分开报。
+
 - **级别构成**：INFO 1517 / DEBUG 1681 / WARNING 295 / **ERROR 11** / **CRITICAL 4**，Traceback 0。
 - **11 条 ERROR 逐条归因**（不留"未知"）：巡检与超时族 **10 条**＝`Failed to sync positions: TimeoutError` ×2、`patrol I/O timed out: operation=fetch_open_orders` ×2、`patrol pull timed out after 10.0s` ×2、`ALERT [order_api_patrol_failed]` ×2、`Alert [order_api_patrol_failed]` ×1、`#169 Reconciliation: failed to fetch exchange orders: TimeoutError` ×1（全部属 #62/#157/#169 既有族）；另 **1 条**＝`Recovery circuit open for position_rest: 3 consecutive failures`，正是 **#204** 的指纹，16:50:28。
 - **4 条 CRITICAL**：3 条是 `[manual-override-scope] 黑名单强制平仓 已跳过 ETH-USDT-SWAP`（16:49:24 / 16:54:27 / 17:04:33）——**这 3 条是假的**，见 #207；1 条是 `条件单心跳补挂止损/止盈 已跳过 ETH-USDT-SWAP`（16:59:32），这条路径本身是真的，但被挡住的原因是豁免表里那条 2026-09-14 的陈旧 `ETH-USDT-SWAP:short` 登记，而引擎当下持有的是 **ETH 多单**（`ema_trend`，0.08 张名义）——即 #170/#129 的危害方向（保护性动作不执行）在实盘第 N 次复现。
 - **#205 实盘零可观测变化，且这正是预期**：`#205 非本系统条件单不认领` 0、`[algo-scope]` 0、`Synchronized order from exchange` 0、`Cleaned orphaned` 0、`Orphan cancel failed` 0。交易所侧 4 张条件单**全部自有**、非自有 0 张 ⇒ 门禁没有东西可拒。这条只能算"沉默的正证"（该拒的没来，该留的留住了），强度边界写在下面。
 - **交易闸门**：启动 `OPENED` ×1（16:49:00，`启动同步通过`）；`CLOSED: patrol_api_failed` **×2**（16:58:43、17:00:33），两次都由巡检自愈在 **13.2s / 14.6s** 内重开。换算下来本窗 ≈**7.4 次关闸/小时**，与 #62 全天 81 次的量级一致（本窗偏高的原因是同期有取证负载）。
-- **风险侧签名全零**：`Closing blacklisted position`、`Order placed`、`place_reduce`、`Reducing positions`、`CLOSE-QTY`、`residual sweep` 均 0；`trade_records` 无新增。
+- **风险侧签名全零**：`Closing blacklisted position`、`Order placed`、`place_reduce`、`Reducing positions`、`CLOSE-QTY`、`residual sweep` 均 0；`trade_records` 无新增。窗内唯一带 "EMERGENCY" 字样的行是 `16:59:02 AlertRegistry: 评估完成，触发 1 条告警 (EMERGENCY: 0, CRITICAL: 0, WARNING: 1)`——那是告警注册表的**计数行**，不是紧急处置发射；关键字 grep 会把两者混为一谈，因此第 45 轮起把 `EMERGENCY` 单独按"行角色"判定（见 §59 的 #210）。
 - **您的授权态未被改写**：`kill_switch_state.json` mtime 仍 **12:25:39**、`enabled=false`；豁免表仍 **32 条**、mtime 11-19 15:42:56；权益 132.3823、持仓 ETH 多单 0.08 原样跨过重启。
 
 ### 一条被"少了 2 行"的账本，查到了机制（#144 首次在实盘咬人）
@@ -781,5 +783,94 @@ if is_unowned_risk_order("trading_recovery", position.symbol):
 ② 重启后回到 `data/logs` 重测观察窗，把 #205/#207 的"已修已激活"落到正规取证路径上。
 ③ **#206 / #204** 两条可观测性收口（静默夹量 WARNING 化；恢复熔断带异常类型＋可复位）。
 ④ **#197**（execution 28 键差异表＋费率模型）独立一轮；剩余授权队列照旧。
+
+## 五十九、第四十五轮：#208 日志目录覆盖判据化 ＋ #207 黑名单留痕次序（17:0x–17:4x）
+
+### 本轮的决策前提
+
+第 44 轮末尾我把序写成 ①#208 判据化＋#207 次序 ②重启后回权威路径重测 ③#206/#204 ④#197。本轮照 ① 执行，一次重启吃两项。理由不是省事：**#208 是运维安全面**——权威日志冻结期间真实故障不会出现在运维默认要看的那个文件里，取证通道的可信度是其余一切判据的前提；**#207 是告警面**——假 CRITICAL 一天 10 条以上进告警面，还会把"强平跳过"读成真实处置意图。两项都是**收紧**，不新增任何动单能力。
+
+### #208 根因与改法（`kernel/unified_layer.py`）
+
+- 根因不是"引擎读了一个不该读的变量"这么简单：`StructuredLogger._register_file_sink()` 无条件承认 `OKQUANT_LOG_DIR`，而 `start.py` 继承调用方 shell 的环境。我给回归会话导出这个变量做隔离（**而 `tests/conftest.py` 早就自己设了，导出是多余的**），于是整栈三个进程的 sink 被搬到 `%TEMP%\qoder_r44_logs`，权威文件停在 16:48:14。
+- 关键自我批评：#196 注释里那句"实盘进程不读 `OKQUANT_LOG_DIR`"**从来没有被代码保证过**——那是一句愿望。本轮把它变成判据：**目录覆盖必须与显式测试会话标记成对出现**。
+  ```python
+  _TEST_SESSION_MARKER = "OKQUANT_TEST_SESSION"
+
+  @classmethod
+  def _log_dir_override(cls, environ=None):
+      env = os.environ if environ is None else environ
+      if env.get(cls._TEST_SESSION_MARKER) != "1":
+          return None            # 孤身一个目录变量不再被承认
+      return env.get("OKQUANT_LOG_DIR") or None
+  ```
+  并新增两个可断言的出口：`effective_log_dir()`（纯计算，取证与判据共用同一真值来源），以及 sink 注册处的两行留痕——每个进程一行 `StructuredLogger 文件 sink: <完整路径>`（启动即告诉你日志到底写在哪儿），以及当它**忽略**了一个泄漏变量时一行 `#208 已忽略非测试会话注入的 OKQUANT_LOG_DIR=…（OKQUANT_TEST_SESSION!=1）`。
+- `tests/conftest.py` 补 `OKQUANT_TEST_SESSION=1`（与目录变量成对），只读探针 `scripts/ops/_probe_201_algo_ownership.py` 同步补标记，保住 #196 的隔离在新判据下不失效。
+
+### #207 根因与改法（`orchestration/scheduler/_risk_gate_sync.py`）
+
+- `_close_blacklisted_positions` 里 `if is_protected_symbol(symbol, "黑名单强制平仓")` 写在**黑名单命中判定之前**，于是任何出现在豁免表的持仓都会先留一条 CRITICAL，与它是否被拉黑无关。实盘 ETH-USDT-SWAP 一天 10 条即此因，而当时黑名单只有 `UNI-USDT-SWAP|grid`／`AVAX-USDT-SWAP|grid`／`IOST-USDT-SWAP`／`MINA-USDT-SWAP` 4 条——ETH 根本没被拉黑。
+- 改法只是**把归属门禁挪到命中判定之后**，跳过语义一字未动：真正"既被拉黑又被豁免"的仓位照旧留痕、照旧跳过。测试因此必须带两例反向控制（B2 留痕＋跳过、B3 照旧平仓），用来证明我挪的是顺序而不是处置集合。
+
+### 改前必红 / 门禁 / 回归
+
+- 隔离 worktree 对 `63e09cf` 实测：**5 红**（A1 泄漏变量搬走实盘目录／A3 conftest 未自证测试会话／A4 忽略泄漏变量不留痕／A6 没有 `effective_log_dir()` 解析入口／B1 与黑名单无关的豁免仓被记成"强平已跳过"）**＋ 4 条 HEAD 本绿的反向控制**（A2 显式测试会话仍隔离、A5 无变量时目录不变、B2 真命中仍留痕、B3 没豁免仍平仓）。定向套件 **30 passed ＋ 1 xfailed**。
+- **复杂度门禁否决了我的原方案**，这是本轮唯一被门禁挡住的改动：我打算在 `start.py` 的启动指纹里加一行"日志实际目录"，门禁报 `[C] 超长函数继续增长 start.py::main: 266 -> 278`。我**整体回退了 `start.py`**（该文件的 `log()` 只打到不落盘的 console，引擎侧那行 sink INFO 才是可留痕的指纹），回退还顺带省掉 +12 行。教训登记：[C] 规则（已 ≥150 行的函数不得再增长）会**先于**总行数规则否决启动脚本类改动，所以方案要往生产库侧放。
+- 复杂度基线 `--update` 显式披露 **229211 → 229243（+32）**、`PASS 文件=444`、超长函数 68 未增；架构 `PASS 包=19 环=0`、依赖反向边 0；blocking-REST 存量 **8＝基线 8**；动单审计 `PASS 62 个调用点全部登记且有结论`。
+- 全量回归 BelowNormal：**`6424 passed, 1 xfailed, 46 warnings in 470.56s`**，0 条 FAILED/ERROR；6415 ＋ 9（本文件 9 例）＝ **6424 精确对平**。背书按 #137 读汇总行，不看退出码。
+
+### 重启链（授权批，全程 rc=0，这次是干净环境）
+
+`backup_state.py --label pre_restart_r45` → **VERIFY OK**（`backup/pre_restart_r45_20261120_172611`，`trade_records=835`／`orders=13292`／json 45 个）→ 现读 `stack_pids_to_kill()` 复核＝6 枚（引擎 15508＋venv 桩、看板 54908＋桩、看门狗 55108＋桩，无 pytest／探针）→ `stop.py`（`无本项目残留进程，8080 端口已释放`）→ **停栈窗口内把泄漏日志原样归档** `data/archive/leaked_r44/system_2026-11-20_live_stack_PID15508.log`（6631 行，止于 17:26:36）→ 轮转 **`rotated=2`**（`data/archive/ledger_pre_rotate_20261120_172659`）→ `start.py` **17:27:15**、引擎 PID 36412、**`Git 提交: fea525d`**。
+
+**归档而不是合并**（这是一个口径决定，值得记下来）：我本来可以把临时目录那 16 分钟并回 `data/logs/system_2026-11-20.log` 让时间线"看起来连续"，但日志格式里没有 PID／角色字段（新登记 **#210**），并回去只会让"这一行是谁写的"永久不可判定——尤其现在权威文件里已经混进了测试进程写的 2537 行。**保留两份、边界写清楚**，比制造一条无法自证的连续流更有用。
+
+### 观察窗（17:27:15–17:40:07，T+12.9 分钟，3035 行带时间戳的实栈行）—— 这次来源正规
+
+- **#208 正证**：17:27:16 `StructuredLogger 文件 sink: data/logs\system_{time:YYYY-MM-DD}.log` ——实栈回到权威文件；`#208 已忽略…` **0 条**，即这次调用方环境确实干净（重启前我用 `env | grep OKQUANT` 复核过 absence，而不是假设）。
+- **#207 正证**：`黑名单强制平仓` **0 条**。对照很强：同一份豁免表、同一个 ETH 多单、同一个黑名单，改前 16 分钟窗内是 3 条（16:49:24／16:54:27／17:04:33）。
+- **该留的痕照旧留**（反向对照，证明我没把保护语义改松）：`条件单心跳补挂止损/止盈 已跳过 ETH-USDT-SWAP` 17:28:13 仍在（#170 的遮挡仍在，方向仍是**保护不执行**）；`#174 量纲门禁` 17:27:23 仍按"阈值语义待决策"打 WARNING；`[manual-override-visibility][whitelist_loaded] 豁免表已加载: 32 条生效`（#117）＋第二份副本告警（`execution/data/…`，`:net` 是刻意的预登记、不删）；#129 正解A 两条 dry-run 回执 `present=1 absent_pending=23` → `would_release=23`、`enabled=False`（**未上膛**，与第 43 轮决定一致）。
+- **风险侧签名在实栈行里全零**：`Closing blacklisted position`／`Order placed`／`Reduced exposure`／`Correlation risk`／`Orphan SL` 均 0。`EMERGENCY` 这个词窗内有 1 次命中，但它是 `AlertRegistry: 评估完成，触发 1 条告警 (EMERGENCY: 0, CRITICAL: 0, WARNING: 1)` 这种**计数行**，不是紧急处置发射——关键字 grep 把两者混为一谈，这正是 #210 要修的东西之一。这些签名今天确实大批出现在 `data/logs`——但全部落在下面 #209 的伪造行里，两类必须分开数。
+- **ERROR 9 条／CRITICAL 3 条逐条归因（无一条未解释）**：ERROR＝两波巡检超时（17:28:56 四连：`patrol I/O timed out`／`patrol pull timed out after 10.0s`／`ALERT [order_api_patrol_failed]`／`Alert [order_api_patrol_failed]`；17:36:35 同样四连）＋ `17:36:36 Account risk check error: TimeoutError: `（**尾随空消息**＝#63/#157/#169 空消息家族的第四个活站点，本轮登记但不单开新号，并入该族）；CRITICAL 3 条全部是 `条件单心跳补挂止损/止盈 已跳过 ETH-USDT-SWAP`（17:28:13／17:33:52／17:38:55，**≈5.5 分钟节拍**）。`Traceback` 0；`Recovery circuit`（#204）本窗 **0 次**——不据此改判 #204，它在第 44 窗出现过 1 次，仍是待修。
+- **#207 的正证强度**（把上面两条合起来看）：与 `条件单心跳补挂` 同源于豁免表 ETH 登记的黑名单循环，改前每 ≈5 分钟稳定产出一条假 CRITICAL；本窗 12.9 分钟覆盖了两个以上这样的周期，`黑名单强制平仓` 命中 **0 条**。这是"同一持仓、同一豁免表、同一黑名单、同一循环节拍"下的前后对照，不是抽象断言。
+- **噪声基线对照**（本窗 12.9 分钟）：`slow patrol` 101、`EnterpriseSync gap` 157、`Event loop` 4 条、`#174` 1 条、#129 liveness 回执 5 条、闸门 `CLOSED` 2／`OPENED` 3——与第 43/44 窗同量级，属 #62/#128/#140 既有族，无本轮新增签名。
+- **您的授权态未被改写**：`kill_switch_state.json` mtime 仍 **12:25:39**／`enabled=false`（最后一条历史＝您 12:25:39 的 `dashboard_web` 解除）；豁免表 32 条、mtime 仍 11-19 15:42:56；权益 132.3823，持仓仍是 `ema_trend` 的 ETH-USDT-SWAP **多单 0.08**（名义 13.9531、保证金 2.8012、杠杆 5、`status=active`），原样跨过重启。
+
+### 本轮取证时撞上的第二个洞：#209（我自己写的用例污染了权威日志）
+
+打开 `data/logs` 准备读观察窗时，先读到的是这样一组行（17:14:11–17:25:25）：
+
+```
+| WARNING | Closing blacklisted position ETH-USDT-SWAP (long, size=503.0) to release locked margin: P2连亏
+| WARNING | [EMERGENCY] 直接API平仓: ETH-USDT-SWAP long qty=5.0
+| WARNING | EMERGENCY: Drawdown 12.00% triggered position reduction (30%)
+```
+
+任何人打开这个文件都会以为引擎在 17:14 平掉了 ETH。**这是假的，是我自己写的用例产生的**：`test_a4_leaked_env_is_loudly_noticed` 特意删掉 `OKQUANT_TEST_SESSION`（模拟"非测试会话注入"）却调用**真实** `_register_file_sink()`，目录因此回落到默认 `data/logs`，`logger.add("data/logs/…")` 在那个 pytest 进程里**被真注册**，此后同进程所有测试日志都写进实盘权威文件。污染行里的 tmp_path 目录名 `test_a4_leaked_env_is_loudly_n0` 就是自证。
+
+- **精确规模**（按下方更正后的谓词）：**2537 行**，INFO 1531／DEBUG 491／WARNING 461／**CRITICAL 18**／**ERROR 36**。
+- **资金与账本侧零影响（独立核实过）**：同期 `orders.db` 仅 1 条新增＝XRP `rejected` 信号（`cl_ord_id` 空、从未提交交易所），`trade_records` **+0**；实栈自己那份归档里 `Closing blacklisted`／`Order placed:`／`close_position` 全 **0**。伪造只发生在**可读层**，不在**处置层**。
+- **两轮犯了同一个错**：#196 修的是"测试该写哪个目录"，没修"测试进程能不能注册实盘目录"；#208 修的是"实盘能不能被环境变量搬走"，没修"测试能不能把实盘路径注册成真 sink"。共同缺陷＝**把能力写在注释与约定里，而不是写在代码的门禁里**。#209 的修法因此两步：A4 改用与 `test_r42_…` 相同的 `_capture_sink_paths` 写法（patch `logger.add` 成记录器，WARNING 仍由内存 `logs` fixture 捕获，判据一字不松）**＋** 生产侧 fail-closed：`OKQUANT_TEST_SESSION=1` 时禁止把仓库内默认日志目录注册成真 sink。
+- **一处我自己用错的谓词（登记以防复用）**：第一版统计用 `l[:19].replace('T',' ') > '16:48:14'`，得到"2218 行／7 CRITICAL／31 ERROR"。该谓词把**多行消息的续行**也算了进去（`'D'(0x44) > '2'(0x32)` 恒真）——这个文件 196,899 物理行里有 **11,757 行（6%）是无时间戳续行**。正确写法是先 `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}` 匹配再比较，得到上面的 2537／18／36。**§58 第 44 窗的行级总数用的是同一个粗谓词，需要按此口径重算**；那节逐条列出的 11 条 ERROR／4 条 CRITICAL 不受影响（都是带时间戳的完整行）。
+
+### 新登记 #210 ＋ 两条实盘观测
+
+- **#210（P3，取证基础设施）**：日志格式 `{time} | {level} | {message}` 没有 PID／角色／数据目录字段，而权威文件此刻**至少有 4 个写入者**（引擎、看板、看门狗、测试进程）。后果：本轮大量"某签名出现 N 次"的结论在多写入者场景下不可证伪，事后过滤也救不回来——17:25:25 那条 `Public WebSocket data stale … REST fallback interval=5s` 至今说不清是谁写的。实现约束：`start.py::main` 已被 [C] 规则钉住（本轮实测），进程标签要加在 `kernel/unified_layer.py` 侧。
+- **#205 的留痕字段只"向前生效"**：重启后 `data/conditional_orders.json` 里 4 张 ETH 自有条件单的 `algo_cl_ord_id` **全部缺键（0/4）**。机制清楚——这些条目来自 `_load_active_orders()`（落盘早于第 44 轮），新字段只在**下一次认领**时写入。因此别把"键不存在"读成"引擎不认领"；存量仍靠运行时注册表成员关系兜底，撤单安全不受影响（4 张全自有）。
+- **#144 补一条量化边界**：同一个 `data/trading.db` 里 `trade_records` 只剩 835 行，而 `trade_records_202607` 409／`_202608` 2962／`_202609` 235／`trades_archive` 1405 都在旁边。热表-only 的跨 60 天聚合等于在读一个约 **13% 覆盖率**的世界。
+
+### 边界（如实）
+
+1. #208/#207 的正证性质是**"沉默的正证"**：0 条假 CRITICAL ＋ 1 行 sink 指纹。要证 #207 的"真命中仍留痕"仍需一次真实的手动仓 × 黑名单交集，今天没有这种仓位（B2 只在单测里证明）。
+2. 权威日志今天已被不可逆混污（16:48:14 冻结 → 17:14 起 2537 行伪造 → 17:27:16 起恢复）。我没有删除任何行（#147 先例：清洗须单独签字），全部保留并在本节标注窗口边界；**今天凡是用 `data/logs` 做的行级计数都要按本节口径重读一遍**。
+3. 本轮未触碰任何资金路径、未新增动单能力；`reduce_position_enabled` 与 `manual_override_liveness.enabled` 维持未上膛；`start.py` 的 6 对历史残留（最早 11-19 21:12）仍在，未进 `stack_pids_to_kill()`，属 #104 家族，不在本轮处置。
+
+### 下一步（按序，我继续自主决定）
+
+① **#209**：A4 用例去真注册 ＋ 生产侧禁止测试会话注册实盘默认目录（测试面＋生产面各一步，纯收紧；不需要重启即可验证，下一次必要重启顺带装载）。
+② ~~用修正后的时间戳谓词重算 §58 第 44 窗行级总数，并把 #205/#207/#208 的窗口计数补到 T+15 以上~~ **本项已在本轮内完成**：第 44 窗在修正谓词下重算＝一字未变（已在 §58 注明），第 45 窗计数已记到 T+12.9 分钟。留下一半：权威日志的**清洗口径**（17:14–17:25 那 2537 行伪造签名是否摘出、摘到哪）按 #147 先例须您签字，我不会自行删行。
+③ **#206 / #204**：静默夹量 WARNING 化＋账本记实发量；恢复熔断带异常类型＋`reset_circuit` 可复位。
+④ **#210**：日志加进程身份（P3，但它是上面所有取证的可信度底座，紧随③）。
+⑤ **#197**（execution 28 键＋费率模型）独立一轮；#170 口径继续等证据（今日再次复现，方向仍是保护不执行）；剩余授权队列（#192、#195、#155、#62、#59、#132、#139、#140、#130、#104、live_owned、#185–#189、#172、#173、#176、#177）照旧。
 
 

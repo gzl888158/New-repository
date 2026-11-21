@@ -15,8 +15,12 @@
 3. 外部保证金只从**对账差**里剔除，不从 `total_used` 里剔除：手动仓占的是真金白银，
    归属清楚不等于资金被释放，不能拿它放大策略敞口。
 4. 同 `symbol:side` 已有在管记录时，占位记录整体让位，避免双计。
+5. #233：P7-4 对手动豁免仓**刻意不补 sync 行**（#116 D5），于是这笔钱既不在策略桶也不在占位桶
+   ⇒ `delta = -used` ⇒ 2026-11-21 实盘 272 次/日 fail-closed，#113 的桶在真实路径上从未 engaged。
+   补的数据源是 `manual_positions`＝交易所快照里那几笔的 margin，由 `_adaptive_health_monitor`
+   每轮发布、消费侧带新鲜度门禁；**没有快照就继续 fail-closed**，不用猜测把差抹平。
 """
-from typing import Any, Dict, Iterable, NamedTuple
+from typing import Any, Dict, Iterable, NamedTuple, Optional
 
 from kernel.numeric import safe_float
 from kernel.spot_holdings import is_spot_symbol
@@ -40,12 +44,18 @@ class MarginSplit(NamedTuple):
     framework_external_margin: float
 
 
-def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: float) -> MarginSplit:
+def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: float,
+                             manual_positions: Optional[Dict[str, float]] = None) -> MarginSplit:
     """按归属拆分保证金，并与账户级 `used_margin` 对账。
 
     #134：现货（is_spot_symbol）名义是权益不是保证金，不进 strategy_used_margin。
     框架外手动持仓仍按 #111/#113 口径：占位记录（sync/unknown/空策略）的保证金计入
     framework_external_margin，只从对账差里剔除、不从 total_used 里剔除。
+
+    #233：`manual_positions` 是交易所持仓快照里被 P7-4 判定为「手动开单、刻意不补 sync 行」
+    那几笔的 `{symbol:side → margin}`。不传＝本轮没有可靠快照 ⇒ 外部桶为 0 ⇒ 对账差抹不平
+    ⇒ 照旧 fail-closed（宁可不优化，也不靠猜测放行）。同键已在策略桶或占位桶计过的，快照
+    不再重复计入——双计会凭空释放可分配额度。
     """
     records = list(records or [])
     strategy_usage: Dict[str, float] = {}
@@ -53,6 +63,7 @@ def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: flo
     managed_keys = {
         _position_key(rec) for rec in records if _is_managed(rec)
     }
+    attributed_keys = set(managed_keys)
     for rec in records:
         placeholder = _is_placeholder(rec)
         if placeholder and _position_key(rec) in managed_keys:
@@ -65,6 +76,15 @@ def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: flo
             strategy_usage[strategy] = strategy_usage.get(strategy, 0.0) + margin
         elif placeholder and abs(safe_float(rec.get("quantity"))) > 0:
             framework_external_margin += margin
+            attributed_keys.add(_position_key(rec))
+
+    for key, margin in (manual_positions or {}).items():
+        key = str(key or "")
+        if not key or key in attributed_keys:
+            continue
+        if is_spot_symbol(key.rsplit(":", 1)[0] if ":" in key else key):
+            continue  # #134 口径对快照来源同样生效
+        framework_external_margin += safe_float(margin)
 
     strategy_used_margin = sum(strategy_usage.values())
     attributed_margin = strategy_used_margin + framework_external_margin

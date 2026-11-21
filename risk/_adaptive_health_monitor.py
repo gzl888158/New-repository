@@ -15,6 +15,10 @@ from kernel.spot_holdings import (
     filter_spot_ghost_groups,
     is_spot_ghost_key,
 )
+from risk.manual_margin_snapshot import (
+    invalidate_manual_margin_snapshot,
+    publish_manual_margin_snapshot,
+)
 from risk.p7_4_adoption import plan_unmanaged_adoption, read_managed_symbols
 
 
@@ -314,6 +318,7 @@ class AdaptiveHealthMonitorMixin:
                 else await asyncio.to_thread(self.okx_client.get_positions)
             )
             if positions is None:
+                invalidate_manual_margin_snapshot(self)  # #233：看不见持仓就作废快照，旧值不能替失败那轮占用作证
                 logger.error("Position consistency check aborted: exchange position query failed")
                 return
 
@@ -325,6 +330,7 @@ class AdaptiveHealthMonitorMixin:
             # ghost_close→sync 回灌震荡循环，最终平仓关联到 sync 记录、PnL 归属错乱）。
             # 因此「空结果 + 存在 open 记录」视为查询失败，跳过本次对账（fail-closed，宁可不清理）。
             if not positions and db_open:
+                invalidate_manual_margin_snapshot(self)
                 logger.warning(
                     f"P7-4: get_positions returned empty while {len(db_open)} open record(s) "
                     "exist in DB; skipping reconciliation (suspected API failure, "
@@ -385,6 +391,9 @@ class AdaptiveHealthMonitorMixin:
             plan = plan_unmanaged_adoption(okx_positions, db_positions,
                                            managed_symbols=read_managed_symbols(self),
                                            protected=protected_symbols())
+
+            # #233：手动仓不造 sync 行（#116 D5）但占的保证金是真钱；空计划也发布＝本轮确认无外部占用
+            publish_manual_margin_snapshot(self, plan.manual_margin)
 
             # Existing sync records represent orphan positions too; re-check their
             # protective stop on every reconciliation cycle in case it was rejected,

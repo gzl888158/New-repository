@@ -28,6 +28,13 @@ EMERGENCY→KillSwitch 相反：今日 EMERGENCY 级 0 条（判据第32/33轮�
 `emergency + skipped:hourly_limit` 出现 73 次——什么都没做的分支挡住了真要冻结开仓的那一次。
 尝试频率仍由冷却（默认 60s/维度）限制，所以改的是记账，不是节流。
 
+#229（第 51 轮）：名义占比族维度（direction/concentration/correlation）的 emergency 在武装
+L0 前多问一句「这簿敞口有多少是引擎自己的」（判据与告警一字未动）。实盘 2026-11-21 03:14:36
+就是一笔 ≥ 权益的手动 UP 多单把 direction 顶到 1.0000 让引擎自锁 17h18m44s——冻住引擎开仓
+降不了主要由用户持仓构成的风险，只会把「处置」变成「僵住」。口径与 15% 门槛见
+`core/risk_exposure_ownership.py`；未过门槛回执 `skipped:foreign_only_exposure`（#180：不吃预算），
+取不到持仓则照旧武装。
+
 刻意**不**接 TradingSessionManager.trigger_emergency：它会 asyncio.create_task 排空全部持仓，
 strategy_name="session_drain" 不在 ACCOUNT_RISK_STRATEGIES 内，会绕过 #124 的提交出口归属复核，
 把用户手动仓（含豁免表白名单）市价平掉。
@@ -44,6 +51,12 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from loguru import logger
+
+from core.risk_exposure_ownership import (
+    NOTIONAL_SHARE_DIMENSIONS,
+    emergency_arm_allowed,
+    note_emergency_arm_suppressed,
+)
 
 if TYPE_CHECKING:  # 仅类型引用，避免与 core.risk_monitor 形成循环导入
     from core.risk_monitor import RiskEvent
@@ -238,6 +251,20 @@ class RiskMitigationMixin:
                 f"Emergency stop debounced: {event.event_type} hits={hits}/{self._emergency_stop_min_hits}"
             )
             return f"deferred:debounce_{hits}of{self._emergency_stop_min_hits}"
+
+        # #229：direction/concentration/correlation 的分母是全账户名义，而冻结引擎开仓只能
+        # 降引擎自己那部分风险。一笔未纳管的手动单就能把分数推到 1.0 并自武装 L0
+        # （2026-11-21 03:14:36，冻死 17h18m44s）。判据不动、只拦武装；其余维度不在此列。
+        if dim_key in NOTIONAL_SHARE_DIMENSIONS:
+            allow_arm, ownership_detail = emergency_arm_allowed(
+                self._position_manager,
+                notional_of=lambda pos: self._position_notional(pos)[0],
+                quantity_of=lambda pos: self._to_float(getattr(pos, "quantity", 0)),
+            )
+            if not allow_arm:
+                note_emergency_arm_suppressed(
+                    f"emergency_stop for {event.event_type}", ownership_detail)
+                return "skipped:foreign_only_exposure"
 
         reason = (
             f"realtime_risk {event.event_type} value={event.value:.4f} "

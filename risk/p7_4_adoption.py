@@ -23,6 +23,8 @@ from typing import Dict, List, NamedTuple, Optional, Set
 
 from loguru import logger
 
+from .manual_margin_snapshot import exchange_position_margin
+
 _NOTICE_INTERVAL_SEC = 300.0
 _notice_ts: Dict[str, float] = {}
 
@@ -44,6 +46,15 @@ class AdoptionPlan(NamedTuple):
     skipped_manual: List[str]        # 因归属用户手动开单而跳过（不造行、不挂单）
     skipped_managed: List[str]       # 因策略自管而跳过（等策略自身恢复归属）
     managed_lookup_available: bool   # False = 本调用点拿不到在管集合，守卫形同不存在
+    # #233：被判定为手动开单那些仓的**交易所侧保证金占用**（同键）。不造 sync 行是对的
+    # （#116 D5），但真金白银仍在账户里；把它随计划一起交出去，资金对账才不至于既不在
+    # 策略桶、也不在外部桶 ⇒ 恒 fail-closed。键集合与 skipped_manual 严格同步。
+    manual_margin: Dict[str, float] = {}
+
+
+def _margin_of(position: object) -> float:
+    """交易所持仓快照里的保证金占用；取数顺序与账户级汇总一致，口径见 `manual_margin_snapshot`。"""
+    return exchange_position_margin(position)
 
 
 def plan_unmanaged_adoption(okx_positions: Dict[str, object],
@@ -58,21 +69,28 @@ def plan_unmanaged_adoption(okx_positions: Dict[str, object],
     """
     protected = {str(s) for s in (protected or ())}
     managed = {str(s) for s in managed_symbols} if managed_symbols is not None else set()
+    manual_margin: Dict[str, float] = {}
     plan = AdoptionPlan(stop_recheck=[], to_sync=[], skipped_manual=[], skipped_managed=[],
-                        managed_lookup_available=managed_symbols is not None)
+                        managed_lookup_available=managed_symbols is not None,
+                        manual_margin=manual_margin)
+
+    def _skip_manual(key: str) -> None:
+        """不接管，但把这笔占用的保证金登记进计划——#233：归属判据不能顺手把证据也丢掉。"""
+        plan.skipped_manual.append(key)
+        manual_margin[key] = _margin_of(okx_positions[key])
 
     for key in sorted(set(okx_positions).intersection(db_positions)):
         if (db_positions[key].get("strategy_name") or "") != "sync":
             continue
         if _symbol_of(key, okx_positions[key]) in protected:
-            plan.skipped_manual.append(key)
+            _skip_manual(key)
             continue
         plan.stop_recheck.append(key)
 
     for key in sorted(k for k in okx_positions if k not in db_positions):
         symbol = _symbol_of(key, okx_positions[key])
         if symbol in protected:
-            plan.skipped_manual.append(key)
+            _skip_manual(key)
             continue
         if symbol in managed:
             plan.skipped_managed.append(key)

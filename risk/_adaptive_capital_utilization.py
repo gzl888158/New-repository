@@ -16,6 +16,10 @@ from kernel.capital_utilization_engine import (
 )
 from kernel.numeric import safe_float
 from kernel.spot_holdings import is_spot_symbol
+from risk.manual_margin_snapshot import (
+    fresh_manual_margin_snapshot,
+    manual_margin_snapshot_note,
+)
 from risk.margin_attribution import split_margin_attribution
 
 
@@ -174,12 +178,13 @@ class AdaptiveCapitalUtilizationMixin:
                 self._reset_idle_cash_optimizations()
                 logger.warning(
                     "Capital utilization reconciliation failed: account used={}, "
-                    "strategy ledger={}, framework external={}, delta={}; "
+                    "strategy ledger={}, framework external={}, delta={} ({}); "
                     "skipping offensive optimization",
                     used_margin,
                     strategy_used_margin,
                     framework_external_margin,
                     margin_reconciliation_delta,
+                    manual_margin_snapshot_note(self),
                 )
                 self._persist_utilization_state()
                 return
@@ -283,7 +288,8 @@ class AdaptiveCapitalUtilizationMixin:
         framework_external_margin)。口径与实盘失败模式见 `risk/margin_attribution.py`。
         """
         return split_margin_attribution(
-            self.sqlite_storage.get_trade_records_by_status("open"), used_margin)
+            self.sqlite_storage.get_trade_records_by_status("open"), used_margin,
+            manual_positions=fresh_manual_margin_snapshot(self))
 
     def _run_utilization_engine_analysis(
         self, total_equity, used_margin, available, strategy_usage,

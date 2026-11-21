@@ -1749,6 +1749,11 @@ risk_monitor:
     # 可选 none = 退回「只告警不冻结」
     emergency_stop_target: kill_switch
     # 同一维度连续 N 次 emergency 才冻结，防单个 3s 周期毛刺把整本账冻死
+    # #229（第51轮）：direction/concentration/correlation 的 emergency 在武装 L0 之前先问归属
+    # ——引擎自有名义占比 < 15%（判据与 0.15 门槛在 core/risk_exposure_ownership.py，刻意不做
+    # 成配置键，避开 model_dump 吞键族 #158/#197）时不武装，回执 skipped:foreign_only_exposure
+    # 且不吃 max_per_hour 预算（#180）。依据 2026-11-21 03:14:36：一笔名义 353.90 ≥ 权益 145.28
+    # 的用户手动 UP 多单把 direction 顶到 1.0000，引擎自锁 17h18m44s。判据与告警一字未动。
     emergency_stop_min_hits: 2
     emergency_stop_debounce_window_sec: 600
     # critical 减仓：只动名义最大的一笔，走 global_risk 的豁免表+五层校验+#124 归属复核

@@ -1878,3 +1878,189 @@ SL/TP 补挂**（#224），开仓路径不查豁免表的结构性缺口首次�
 
 
 
+
+## 六十四、第五十轮：#224 上膛豁免 liveness（决策②结案）＋ #226 放开通告去重 ＋ #227 测试日期炸弹 ＋ 上一栈取证供出 #229/#230/#231/#232/#233/#234（11-20 23:0x–11-21 21:00，授权重启批 `dc3650a`，实盘激活 20:33:33）
+
+> 本节窗口跨了自然日（11-20 23:0x 开工 → 11-21 21:00 收窗）。仍写在本文件里是为了**不把同一个观察窗劈成两份**；
+> 下一轮（第 51 轮）起改用 `docs/ops/daily_report_2026-11-21.md`。
+> 本节所有实盘数字均按 `re.match(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d')` 严格时间戳谓词取，池＝`data/logs/system_2026-11-21.log`
+> （11-20 已在 00:23 被 zip 轮换，故"今日"只可能来自单文件，不存在跨文件重复计数）。
+
+### 64.1 范围与裁决（决策②＝"#170 豁免表内引擎自有仓的处置语义"结案）
+
+裁决＝**上膛 `manual_override_liveness`**，而不是再新增一条豁免粒度。理由链写死在这儿：
+
+- #224/#170 的实际伤害方向是**保护永不运行**：`get_manual_override_symbols()` 剥掉 `:side` 后裸 symbol 进 `_protected`
+  ⇒ `execution/conditional_order_manager.py:2024` 的条件单心跳在补挂 SL/TP **之前**就 `continue`
+  ⇒ 豁免表内引擎自有仓既没有 SL/TP、也没有 reduce 路径。修"保护过度"修不到它。
+- 池的规模支持"陈旧"而非"活跃"：启动可见性自报 `[manual-override-visibility][stale_entries] 30 条豁免登记已超 30 天、
+  仍使该 symbol 的自动风险处置失明`（20:33:36，API3/ETH/XRP…），全表 34 条 / 26 个裸 symbol。
+- 上膛不改判据强度：`interval_sec=60`、`min_absent_hits=2`（第 38 轮原强度）、
+  `positions=None`／行数 ≥100／行缺 `instId` ⇒ `cannot_ask` ⇒ **一条都不放开**；持仓重现 ⇒ ≤60 s 恢复保护。
+- 代价如实写进 `config.yaml` 注释并被 #225 兜住：一笔**新**手动仓最多有一个 60 s 周期没有保护；
+  #225（执行器侧未过滤的豁免即时发布旁路，登记不修）方向＝多保护，正是这段裸奔窗口的兜底。
+- 同域顺带 **#226**（省一次重启）：`published_symbols` 挂在 ~5 s 发布循环上，未去重时上膛后同文 CRITICAL ≈720 条/小时；
+  改跃迁必报，集合差每轮照常生效。
+- **#211 单独小轮**（决策④）：本轮不并 #206 读侧收敛，批次边界按第 47 轮的划分不动。
+
+### 64.2 门禁与背书
+
+| 门禁 | 结果 |
+|---|---|
+| 全量回归（BelowNormal，`-Out docs/ops/regression_r50_final2.txt`） | **6492 passed / 1 xfailed / 408.10 s**（背书只认汇总行，#137/#146） |
+| 复杂度冻结 [A] | 生产 LOC=**229359**＝基线，净 0，**未**使用 `--update` |
+| 架构门禁 | 环=0 |
+| `scripts/ledger_row_gate.py --path docs/ops_action_ledger.md` | rc=0，62 行 |
+| 提交 | `dc3650a`（7 文件 +292/−46：config 1、生产 1、测试 4、台账 1） |
+
+### 64.3 重启链与装载证明
+
+- 备份：`backup/pre_restart_r50b_20261121_203251` **VERIFY OK**（trading.db 86 913 024 B、orders.db 10 756 096 B 双 `integrity=ok`，json 45 份）；
+  本轮早段另有 `data/archive/pre_r50/` 与 `backup/pre_restart_r50_20261121_002331`。
+- 停栈前先按 #203 的教训读判据本身：`stack_pids_to_kill()` → `[8556, 9876, 18260, 34000, 54812, 58416]`（非空才允许停）。
+- `stop.py`：通知 6 个进程 → 10 s 内全退 → 无残留 → 清理 `app.lock`/`heartbeat.json`/`startup_status.json` → 8080 已释放。
+- 账本轮换 `rotated=2`（`risk_events.jsonl`、`notification_log.jsonl` → `data/archive/ledger_pre_rotate_20261121_203320`；
+  **归档而非删除**＝取证不倒写）。
+- `start.py`（stdin 关闭，走 `EOFError` 分支，避免再加一对 #216 滞留进程）：**20:33:33** 起栈，总耗时 11 s。
+  装载证明＝`Git 提交: dc3650a`；引擎 64272（父 62804 为 venv 桩，#184 双 PID 形状）、watchdog 25924/50192、dashboard 45316/58352。
+- 重启前实盘基线（决定本轮能看到什么）：交易所非零持仓 **0 行**、`used_margin=0`、`position_state.positions={}`、
+  豁免 34 条 / 26 symbol **全部**交易所无仓、L0 仍由引擎 03:14:36 自武装。
+
+### 64.4 观察窗终账（20:33:34 → 20:55:59，**22.4 min**，窗内 5457 条带戳行）
+
+| 谓词 | 计数 | 判读 |
+|---|---|---|
+| `#129 正解A liveness 构造: enabled=True min_absent_hits=2` | 1（20:33:36.596） | 上膛的**实盘**证据，不是配置证据 |
+| `#129 正解A liveness loop started (interval=60s)` | 1（20:33:38.656） | 循环真起来了 |
+| `liveness 回执` | **3** | 20:34:39 `asked=1 absent_pending=26 released=0` → 20:35:41 `asked=2 **released=26** would_release=26 present=0 cannot_ask=0` → 20:45:54 `changed=false asked=12` ⇒ 跃迁立报＋稳态 600 s 限频，#181 设计成立（22.4 min 内是 3 条而非 22 条） |
+| `豁免 X 连续 2 次经交易所确认无持仓 ⇒ 已放开自动风险处置` | 26（全在 20:35:41.145–.147） | 一次性跃迁突发，逐 symbol 各一条；上限＝universe，**不随发布循环增长** |
+| `本次豁免发布摘除 26 个 symbol 的保护` | **1** | **#226 去重正证**：窗内 ~270 个 5 s 发布周期只出 1 条（修复前＝每轮一条） |
+| CRITICAL 合计 | 150 | ＝123 `EMERGENCY REGIME`（#232）＋ 26 逐 symbol 释放 ＋ 1 汇总 ⇒ 窗内每条 CRITICAL 都归到已知编号，无未知来源 |
+| `RiskGate BLOCKED` | 71（今日 1623） | L0 仍在按 ~19 s 节拍拦开仓，代价可量化 |
+| ERROR | 6 | 20:46:55 `Failed to sync positions: TimeoutError`／20:46:56 `Account risk check error: TimeoutError`／20:46:56 **`#169 Reconciliation: failed to fetch exchange positions: TimeoutError`**／20:48:11 `Failed to update pending orders: TimeoutError`（#157 站点）／20:50:47、20:55:23 sync positions ⇒ 全部**带异常类型名**，#169/#63/#157 家族的空消息修复在新栈实盘生效 |
+| `Event loop blocked` | 4 | 全在 20:33:35–20:33:57（启动突发，#128 同族），稳态 **0** 条 |
+| `KillSwitch restored as ENABLED from disk (fail-closed)` | 1 | 引擎读回 03:14:36 的自武装并继续冻结 |
+| 资金面 | orders since boot **0**、`trade_records` since boot **0** | `kill_switch_state.json` mtime 仍 **03:14:36**＝我没碰；`manual_override_positions.json` mtime 仍 **16:26:03** ⇒ **放开只在内存，登记不删**（正解A 语义） |
+| 账户 | `equity: 145.19, used: 0.00`（20:56:17 权威行） | 空仓、零保证金占用 |
+
+**窗内未能观测（按"未观测"记，不写"已生效"）**：#224 的收益面＝引擎自有仓恢复 SL/TP 与减仓路径，需要**有自有仓**才会走；
+L0 仍武装 ⇒ 不开新仓、账本全平 ⇒ 该面零样本。同理 `no current event loop`／`Recovery failed` 窗内 0 条不足以证 #218——
+窗长远短于触发周期（第 48 轮教训⑨）。
+
+### 64.5 上一栈取证：框架外持仓侵入引擎判据的**三条**通道（＋第四条同族）
+
+本轮最大的产出不是 #224，而是把"引擎自己把交易冻了 17 小时"归到可复现的机制。同一笔用户手动仓，
+从三个不同入口进了引擎的风控判据。冻结时长＝03:14:36.017 → 停栈 20:33:20＝**17 h 18 min 44 s**。
+
+| 通道 | 入口 | 后果 | 编号 |
+|---|---|---|---|
+| ① 本地持仓账本 | `Orphan position tracked` 把框架外仓收养进 `get_all_positions()`，`core/risk_monitor.py:395` 无归属过滤地拿它算方向/相关性 | **direction=1.0000 → emergency_stop → L0 冻结 17 h** | **#229** |
+| ② 账户权益 | `_daily_pnl = equity − 日锚`（`risk/global_risk.py:480`）含手动仓浮亏 | 17:00:17 日亏熔断 ⇒ 引擎因不是自己下的亏损冻结自己并进而 close-all | **#231** |
+| ③ 交易所持仓循环 | `risk/global_risk.py:586` 直接遍历交易所持仓做逐仓亏损/全平判定 | **287 行/日**"已宣布处置"被守卫静默吞掉 | **#230** |
+| ④ 资金桶 | 利用率对账把框架外 used 记 0 | 272 行/日 fail-closed，资金优化从未放行 | **#233** |
+
+**①（#229）逐条实录**：
+
+```
+03:08:44 INFO  [order-scope] 非本系统挂单不处置（前缀 okxqt）: [('UP-USDT-SWAP', '4117105685744562177', '')]
+03:09:27 INFO  Orphan position tracked: UP-USDT-SWAP entry=0.245900 side=long          ← 收养进本地账本
+03:09:29 ERROR 检测到框架外持仓 UP-USDT-SWAP long qty=144.0，不属于任何已注册策略(strategy=unknown)，存在失控风险
+03:09:30 WARN  框架外持仓 … 已登记为手动开单白名单（manual_override），待人工确认
+03:10:27 DEBUG P2: 继续跳过 UP-USDT-SWAP long 止损注册（白名单）                        ← SL/TP 链正确绕行
+03:14:36 WARN  Risk alert: direction = 100.00% [emergency] -> emergency_stop
+03:14:36 INFO  Mitigation dispatch: emergency_stop for risk_direction -> L0 KillSwitch 冻结新开仓
+03:14:36 CRIT  ⛔ Global KillSwitch ENABLED …: realtime_risk risk_direction value=1.0000 threshold=0.6000 level=emergency
+03:14:36 WARN  Mitigation NOT executed: reduce_position … would_fire=N 次，风险未处置（#126-b 已接线未上膛）
+03:14:36 CRIT  [alert-delivery] CRITICAL 告警无投递通道（provider 未配置）
+```
+
+判据本身是**饱和**而不是测量：UP 名义 343–354 USDT ≥ 权益 139–145 ⇒ #145 引入的 `exposure_scale=min(1, 名义/权益)=1.0`；
+单向 ⇒ `imbalance=1.0`；相乘＝1.0000；correlation 同（`:679` 同向计数/总数＝1/1）。
+**#145 的权益缩放对手动大仓是反向的**：它把"押了多少"补进判据，于是**一笔 ≥ 权益的单向手动仓必然钉满**。
+同族计数：`Mitigation NOT executed` 今日 21 行（`would_fire` 累计到 21）、`告警无投递通道` 43 行、`RiskGate BLOCKED` 1623 行。
+第二贡献者＝0.092 ETH 幽灵多单（#234，名义 ≈148 ≥ 权益）——任其一都足以钉满，故不断言主次。
+**上膛 liveness 不缓解 #229**：放开的是"交易所无仓"的 symbol，UP/HUMA 在有仓期间照旧进方向分（不同链，别混成功劳）。
+
+**②（#231）**：`Daily loss -6.97 exceeded threshold 3.00%` 的**判据没有量纲错**（`:544,550` 是比率对比率），
+错的是文案把 USDT 绝对额与百分比阈值并排打印（#162/#175 显示口径同族）。-6.97 的来源：日锚 143.6426（00:00:12）对
+16:59:05 权益 136.7402／`used_margin 49.7920`／**`unrealized -7.7631`**，而引擎当日已实现按权威账本只有
+`trade_records` 2 笔 **＋0.1142**（fee 0.0614）、`trades` 表今日 **0 笔**平仓行 ⇒ 差额不可能来自引擎自身。
+随后 close-all 链 → `daily_loss_circuit_breaker: SKIPPED(manual_override guard) HUMA-USDT-SWAP by 100% (qty=687.0000)`
+→ `reduced 0 positions by 100%`。冻结到次日 00:00 是 `_roll_period_baselines`（`:727-730`）**设计**，不是卡死——
+我第 1 版把它登记成"不可自愈停摆"，已更正。
+
+**③（#230）**：`_close_position`（`:915`）与 `_reduce_position`（`:986`）的 `if self._is_manual_override(symbol): return`
+**零日志、零回执**，而"宣布动作"的 WARNING/ERROR 在守卫之前就打。今日落在豁免标的上的宣布行数 **287**：
+`Reducing position by 50%` 121 ＋ `Full close threshold reached` 83 ＋ `Position loss … exceeds full close threshold` 83；
+UP 25（03:17–03:30）、HUMA 262（16:30–17:20），**非豁免标的 0 行**（可见性缺口的全部剂量都压在手动单上）。
+全天唯一一条带回执的守卫跳过＝17:00:19 那条 `SKIPPED(manual_override guard)`（来自 `:889` 的 breaker 分支）。
+两面都坏：操作者读到 "Full close threshold reached" 却看不出什么都没发生；这类近失（#96/#115 同族）
+在账本上不可证伪，唯一反证是 orders.db 无 UP/HUMA 行＋breaker 自报 `reduced 0`。
+
+**④（#233）**：今日 **272 行** `Capital utilization reconciliation failed: account used=28.82–49.94, strategy ledger=0,
+framework external=0.0, delta=-used; skipping offensive optimization`——同期在用保证金**全部**是框架外
+（UP 34.3–35.4、HUMA 49.79），外部桶恒 0 ⇒ #113 落地的"框架外保证金独立桶"在实盘路径根本没
+engaged（孤儿收养那条路它读不到）。叠加 `禁止进攻性资金调配` 64 行/日。
+
+### 64.6 其他新登记与关键读数
+
+- **#232（P2）**：`EMERGENCY REGIME DETECTED`（`core/_agent_signal_checks.py:34`）无限频、无持仓前提——
+  今日 **3080 行 CRITICAL**，本轮观察窗 22.4 min 内 **123 行**（≈5.5/min），而账户**空仓**，文案却是
+  "建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓"。同期只有 43 条 CRITICAL 到达过 alert manager ⇒
+  "级别"与"送达"两套口径互不相干。#149 同族，但这次打在 CRITICAL 通道上。
+- **#234（P2）**：`reject_reason='close_qty_zero_no_exchange_position'` 今日 **12 行**——XRP 1 次（00:14:01 trend buy 84.9016）＋
+  **ETH 0.090/0.092（donchian_breakout）00:55:21→10:56:08 整 11 次、节拍精确 1 小时**，11:56 起停。
+  **这条只有在 #206 落了 `reject_reason` 之后才看得见**（交付当天就抓到一条无终止态的重试环）。
+  终止者未归因：11:19:20 同标的发生 `P32: Strategy switch -> TREND mode for ETH` 与 `Reclaim PARTIAL: donchian_breakout`，
+  时间相关 ≠ 因果，按未证记。
+- **减仓入口的第三个**（此前 #193 只数了两个）：`core/position_manager.py:833` `if drawdown >= self._drawdown_trigger:`，
+  `config.yaml:145 drawdown_trigger: 0.08` ⇒ 03:17:40／03:18:22 `EMERGENCY: Drawdown 8.09%/8.29% triggered position reduction (50%)`
+  → `Drawdown reduce FAILED: no positions to reduce`（各 1 行，共 2 行）。**今天没平到仓是运气不是设计**：
+  同一判据在有仓时会按 8% 回撤市价减 50%（`_trigger_drawdown_reduce` 只豁免 grid 与 protected symbol），门限低于 #193 的 12%。
+- **今日订单面**：orders 41 行（filled 6／rejected 35），`reject_reason` 分布 `failed 22 / close_qty_zero_no_exchange_position 12 / NULL 6 / '' 1`
+  ⇒ `failed` 这个词汇无量（#201/#142 同族），22 行里既含 3 次对 ETH/SUI 的 reduce 尝试也含未知类别。
+- **豁免跳过 CRITICAL（#207 修后形状）**：`孤儿持仓止损/止盈循环 已跳过` 16 行＋`条件单心跳补挂止损/止盈 已跳过` 5 行，
+  只发生在 UP/HUMA（真豁免标的）上，不再由 ETH 误报。
+- **#216 未增长**：本轮起栈 `< /dev/null`，`input()` 走 `EOFError` 分支，滞留 `start.py` 仍是 6 对（11-19 21:12／21:42、
+  11-20 09:20／10:13／11:56／12:49），没有第 7 对。
+
+### 64.7 自我更正（本轮 9 条，其中 4 条推翻本轮自己先前的话）
+
+1. **#230 的剂量 491 → 287（推翻本轮）**：先前那句"UP 43 / HUMA 448＝491 行"用了一个未定义的宽谓词（把
+   `PN: 继续跳过 … 止损注册（白名单）` 这类 DEBUG 也数进"宣布处置"）。本轮按三条明确正则重数＝
+   `reduce50 121 + fullclose_reached 83 + loss_exceeds 83 = 287`，且逐 symbol/逐分钟可复现。**#230 的 P1 定级不变，剂量下调 42%。**
+2. **"+0.78 已实现"是 11-20 的数字（推翻本轮）**：11-21 的权威账本是 `trade_records` 2 笔 ＋0.1142、`trades` 今日 0 笔。
+   结论方向不变（日亏不可能来自引擎已实现），但引用值必须换成可复现的那两个。
+3. **观察窗从 13.7 min 到 22.4 min**：中途读到的 CRIT 101/EMERGENCY 74/ERROR 3 是快照而非终值；
+   定稿用 20:55:59 截止的 150/123/6。**"先写下来的窗口数字"必须标注截止时刻**，否则下一个人会把它当常数。
+4. **`#224 上膛后不会碰引擎自有仓以外东西`**（第 49 轮的话）不算错，但缺反面：上膛**不会**缓解 #229/#231——
+   有仓期间框架外名义照旧进方向分与权益。两条链已在 64.5 分开写。
+5. **#227（已写进代码）**：`tests/unit/test_r46_live_log_sink_refusal_209.py` 把写用例那天的日期钉进断言 ⇒
+   loguru `{time:YYYY-MM-DD}` 文件名跨午夜必红——实测红在 **2026-11-21 00:08:34**（`['app_2026-11-21.log'] != ['app_2026-11-20.log']`），
+   而 C3 的存在性判据同因**静默退化成恒真**。这是待决⑦（as-of 约定）的可执行镜像，不再是抽象议题。
+6. **#217 谓词形状**：第 49 轮把 3 行陈旧畸形钉成 `MALFORMED` 常量并断言门禁 `rc==1`＝把"台账必须是脏的"当契约，
+   **谁修好谁变红**；本轮改成形状判据（`naive` 分歧集必须恰好等于当前含 `\|` 的行集、`aware` 集必须为空、实盘 `rc==0`），
+   并把那 3 行做成**纯转义修复**（只加反斜杠，正文逐字节不变）。
+7. **计数谓词过严报"干净"（第 10 次同一形状）**：第一次统计"豁免标的被宣布处置"得 **0**——因为豁免键是
+   `UP-USDT-SWAP:long` 而我的正则只捕获 `UP`，`in` 永不命中。改全 symbol 比对后才有数。
+8. **窗口谓词把续行算进窗**：`ts(l) >= BOOT` 对无时间戳行返回 `''`，但像 `Direction: SHORT -> …` 这类续行
+   `'D' > '2'` 为真 ⇒ 被计入。改为严格 `re.match` 取戳。
+9. **流逝时间不能靠推断**：我一度以为重启已过 15 min，并几乎据此登记"权威日志停写 16 min"的 P0——
+   `date` 实测 **20:38:25**，窗龄只有 5 min，`system_2026-11-21.log`／`heartbeat.json`／`position_state.json` 全在 20:38:40 新鲜。
+   **判据应是读时钟，不是数自己调用了几次工具。**
+
+### 64.8 边界与下一轮
+
+- 观察窗 22.4 min，**#224 的收益面与 #218 的成功面均未观测**（需要一次真开仓或下一次带仓重启）；
+  本轮只主张"上膛已装载、26 个陈旧豁免已按交易所确认放开、#226 去重成立、#169/#157 异常类型名实盘可见"。
+- 现在起豁免**保护集合＝∅**（26 symbol 全部放开，登记仍在文件里）。若操作者手动开仓，≤60 s 内自动恢复保护——
+  这是上膛的既定语义；若希望某些 symbol **永久**豁免，需要的是 #129 的结构 C（显式永久标记），不是关掉 liveness。
+- **03:14:36 的 L0 仍武装**，解除属操作者命令（#103/#72 先例），我不执行。但它现在是账户上唯一仍在生效的冻结，
+  而其成因（#229 的方向分饱和）未修前随时可复发：只要再出现一笔名义 ≥ 权益的单向手动仓。
+- 下一轮第一位＝**#229 ＋ #233 同域批**（都是"框架外仓进入引擎判据"，一次改动一次重启）：
+  先取证 direction/correlation 与 external 桶各自实际取数口，再定口径；**归因未定前不改判据**。
+  随后 **#230**（守卫处补跃迁回执＋把"宣布处置"措辞改成"触发判定"，纯生产 ⇒ 需重启）、**#231 文案量纲**、
+  **#232（并入 #149）**、#211、#210、#197、#219、#212。
+- **须您定**：③ #204/#218/#220/#221 的成败语义表；⑤ #216 的复杂度 [C] 例外；⑦ as-of／`create_time` 约定（#227 已给硬证）；
+  **新增⑧：是否解除 L0（03:14:36 引擎自武装）**；
+  **新增⑨：#229 口径取向＝风险打分只计引擎自有名义（框架外另桶，同 #113 思路），还是保留账户级真实敞口但禁止框架外仓触发 L0。**

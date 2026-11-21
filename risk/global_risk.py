@@ -10,6 +10,10 @@ from kernel.models import Position, Signal
 from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
 from kernel.order_ownership import build_own_clordid
 
+# #230 处置回执的封闭词汇表：只有 `submitted:` 算真动作（与 #180 缓解预算、#142 拒单归因
+# 同一把尺子），`skipped/rejected/failed` 都必须逐条留痕，不许再发明「成功」的同义词（③ 口径）。
+VERDICT_PREFIXES = ("submitted:", "skipped:", "rejected:", "failed:")
+
 
 class GlobalRiskControl:
     def __init__(self, config: Dict[str, Any], redis_cache, okx_client, alert_manager=None):
@@ -137,6 +141,36 @@ class GlobalRiskControl:
         而不是加在各调用分支——新增调用点不可能"忘记"检查。
         """
         return is_protected_symbol(symbol, "全局风控减仓/平仓")
+
+    def _disposition(self, action: str, position: Position, verdict: str,
+                     ratio: float | None = None) -> str:
+        """#230 处置回执：每一次处置动作都必须留下「真做了什么」这一行。
+
+        **Why**：`_check_position_risk` 一族分支先打 WARNING/ERROR 承诺动作（实盘 287 行/日），
+        再调 `_close_position`/`_reduce_position`；这两条原语在命中手动开单豁免时一个裸
+        `return`、一个 `return False`，而 `return False` 的三个调用点根本不消费返回值。
+        结果「已承诺」与「一件没做」在日志里长得一样，全天唯一一条处置回执来自熔断分支。
+        豁免侧的 `[manual-override-scope]` CRITICAL 按 symbol 300 s 限频，数量级对不上，
+        不能代替逐条对齐（`test_receipts_are_not_throttled` 锁住这一点）。
+
+        **口径**：verdict 前缀是封闭词汇表 `submitted|skipped|rejected|failed`——只有
+        `submitted:` 算真动作（与 #180 缓解预算、#142 拒单归因同一把尺子）。级别也按它分：
+        `submitted:` INFO、`skipped:` WARNING、`rejected:/failed:` ERROR，成功与失败不共用
+        一个级别（#149 家族）。回执必须带绝对数：动作名、symbol、ratio、拒单 sCode，
+        否则该行不可证伪（#210）。
+        """
+        detail = f"DISPOSITION[{action}] {position.symbol} verdict={verdict}"
+        if ratio is not None:
+            detail += f" ratio={ratio:.0%}"
+        if not verdict.startswith(VERDICT_PREFIXES):
+            raise ValueError(f"#230 回执词汇表封闭，拒绝 verdict={verdict!r}")
+        if verdict.startswith("submitted:"):
+            logger.info(detail)
+        elif verdict.startswith(("rejected:", "failed:")):
+            logger.error(detail)
+        else:
+            logger.warning(detail)
+        return verdict
 
     async def start(self):
         # 幂等启动：避免重复调用创建多套监控循环
@@ -900,20 +934,23 @@ class GlobalRiskControl:
         except Exception as e:
             logger.error(f"Error in _reduce_all_positions ({reason}): {e}")
 
-    async def _close_position(self, position: Position, ratio: float = 1.0):
+    async def _close_position(self, position: Position, ratio: float = 1.0) -> str:
         """平仓，支持部分平仓（ratio<1.0）
         ratio: 平仓比例，1.0=全部平仓，0.5=平50%
 
         风控前置架构：优先通过 order_executor 下单（经五层风控校验），
         order_executor 不可用时回退到直接 place_order（保留原有重试逻辑）。
+
+        返回 #230 处置回执 verdict（`submitted|skipped|rejected|failed` 前缀）。
+        既有调用点不消费返回值也能审计，因为每个出口都自己写了回执行。
         """
         side = "sell" if position.side == "long" else "buy"
         pos_contracts = abs(float(position.quantity))
         close_contracts = pos_contracts * ratio
         if close_contracts <= 0:
-            return
+            return self._disposition("close", position, "skipped:zero_quantity", ratio=ratio)
         if self._is_manual_override(position.symbol):
-            return
+            return self._disposition("close", position, "skipped:manual_override", ratio=ratio)
         # #202: position.quantity 是交易所「张数」，而下单入口（executor 信号与 place_order）
         # 一律要「币数」。直接喂张数时：executor 侧会被平仓裁剪夹成全平（ratio 语义消失），
         # 回退侧则超量拒单。换算只在 ctVal 已知时改变数值，缺失时 parse_face_value 退化为 1。
@@ -940,7 +977,7 @@ class GlobalRiskControl:
                 await self._order_executor.handle_signal(close_signal)
                 if ratio < 1.0:
                     logger.info(f"Partial close via order_executor: {position.symbol} {ratio*100:.0f}%")
-                return
+                return self._disposition("close", position, "submitted:order_executor", ratio=ratio)
             except Exception as e:
                 logger.error(f"order_executor close failed for {position.symbol}, fallback to direct place_order: {e}")
 
@@ -965,25 +1002,32 @@ class GlobalRiskControl:
                         self.okx_client._rotate_key()
                         continue
                     logger.error(f"Failed to close {position.symbol}: {result.get('sMsg', '')}")
-                    break
+                    return self._disposition(
+                        "close", position, f"rejected:sCode={error_code or 'None'}", ratio=ratio)
                 if ratio < 1.0:
                     logger.info(
                         f"Partial close {position.symbol}: {ratio*100:.0f}% "
                         f"(qty={close_coins:.4f} coins / {close_contracts:.4f} contracts)")
-                return
+                return self._disposition("close", position, "submitted:direct", ratio=ratio)
             except Exception as e:
                 logger.error(f"Attempt {attempt+1} failed to close {position.symbol}: {e}")
                 if attempt < 2:
                     await asyncio.sleep(0.5)
                     self.okx_client._rotate_key()
         logger.critical(f"Failed to close {position.symbol} after 3 attempts")
+        return self._disposition("close", position, "failed:after_3_attempts", ratio=ratio)
 
     async def _reduce_position(self, position: Position, ratio: float) -> bool:
         """风控前置：减仓优先走 order_executor（经五层风控校验），回退到直接下单
 
         返回是否真的下单：手动开单豁免时返回 False，调用方据此区分「已减仓」与「已跳过」。
+
+        #230 契约：返回类型**必须是 bool**，不得改成 verdict 字符串——
+        `_reduce_all_positions.reduce_one` 用 `if acted` 判定，非空字符串恒真会把
+        「已跳过」报成「已减仓」（#221 同族语义反转）。逐条对齐由 `_disposition` 的回执负责。
         """
         if self._is_manual_override(position.symbol):
+            self._disposition("reduce", position, "skipped:manual_override", ratio=ratio)
             return False
         side = "sell" if position.side == "long" else "buy"
         pos_contracts = abs(float(position.quantity))
@@ -1009,6 +1053,7 @@ class GlobalRiskControl:
                     "timestamp": datetime.now().isoformat(),
                 }
                 await self._order_executor.handle_signal(reduce_signal)
+                self._disposition("reduce", position, "submitted:order_executor", ratio=ratio)
                 return True
             except Exception as e:
                 logger.error(f"order_executor reduce failed for {position.symbol}, fallback to direct: {e}")
@@ -1032,10 +1077,15 @@ class GlobalRiskControl:
                     f"sCode={(result or {}).get('sCode') or 'None'} "
                     f"sMsg={(result or {}).get('sMsg') or ''}"
                 )
+                self._disposition(
+                    "reduce", position,
+                    f"rejected:sCode={(result or {}).get('sCode') or 'None'}", ratio=ratio)
                 return False
+            self._disposition("reduce", position, "submitted:direct", ratio=ratio)
             return True
         except Exception as e:
             logger.error(f"Failed to reduce {position.symbol}: {e}")
+            self._disposition("reduce", position, f"failed:{type(e).__name__}", ratio=ratio)
             return False
 
     async def reduce_position_for_mitigation(self, position: Position, ratio: float,

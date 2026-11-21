@@ -3,13 +3,21 @@
 实盘实证：ops_agent 的 P0 告警漏记 40 分钟不可检测——投递失败只落 WARNING + 写
 fallback 文件，「无 provider 配置」只警告一次后永久静默。error_*.log 巡检只看
 ERROR/CRITICAL，故高危告警投递失败必须升到 CRITICAL 才能被巡检发现。
+
+#241：本文件的 fallback 用例历史上把 TEST_CRITICAL/TEST_INFO 直接写进实盘
+`data/alerts_failed/alerts_<今天>.jsonl`（11-19 起该账本 86 行 100% 是伪造，真告警回执 0 条），
+因为 AlertManager 的 fallback 缺省值是裸相对量 "data/alerts_failed"。现缺省走
+resolve_data_dir，故这里显式传 system.data_dir 沙箱；conftest 另有按 pid 的归因门禁兜底。
 """
 import asyncio
+import tempfile
 from unittest.mock import AsyncMock
 
 import loguru
 
 from monitoring.alert_manager import AlertManager
+
+_ALERT_SANDBOX = tempfile.mkdtemp(prefix="okxqt_alert_receipt_sandbox_")
 
 
 def _capture_critical():
@@ -23,6 +31,7 @@ def _capture_critical():
 
 def _config(providers, webhook_url="http://127.0.0.1:1/webhook"):
     return {
+        "system": {"data_dir": _ALERT_SANDBOX},
         "monitoring": {"alert_webhook": webhook_url},
         "notifications": {
             "enabled": True,

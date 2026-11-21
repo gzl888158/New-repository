@@ -10,7 +10,22 @@ from datetime import datetime
 from typing import Dict, Any
 from loguru import logger
 
+from utils.helpers import resolve_data_dir
+
 from .metrics_collector import get_metrics_collector
+
+# ── #148 投递回执面（词表 / 回执账本 / CRITICAL 日志桥）────────────────────
+# 实现落在 monitoring/alert_delivery.py：静默的同义词就是下一次空账本——10-27 起
+# data/alerts_failed/ 再无文件、data/alerts_outbox.jsonl 停在 11-18 18:26，而日志里
+# CRITICAL/ERROR 告警照常在打 ⇒「投了没有」此前只能靠读日志反推。这里只保留导入面，
+# 使 monitoring.alert_manager 的既有调用点与单测（引用这些名字）零改动。
+from .alert_delivery import (  # noqa: F401
+    DELIVERY_VERDICT_PREFIXES,
+    DeliveryReceiptWriter,
+    assert_delivery_verdict as _assert_delivery_verdict,
+    install_critical_log_bridge,
+    uninstall_critical_log_bridge,
+)
 
 
 class AlertManager:
@@ -41,15 +56,26 @@ class AlertManager:
         self._rate_limit_max_per_window = alert_limits.get("max_per_window", 3)
         self._retry_max = notif.get("alert_retry_max", 2)
         self._retry_delay = notif.get("alert_retry_delay_seconds", 1.0)
-        self._fallback_dir = notif.get("alert_fallback_dir", "data/alerts_failed")
+        # ── #148/#241 落盘目录 ─────────────────────────────────────────────
+        # 运营者显式配置 alert_fallback_dir 时原样尊重（不做二次拼接）；缺省时走
+        # resolve_data_dir（#147 的同一入口），这样测试传 system.data_dir 就能沙箱化。
+        # 此前缺省值是裸相对量 "data/alerts_failed" ⇒ 每场回归把 TEST_CRITICAL/TEST_INFO
+        # 写进实盘账本：11-19 起该目录里 86 行 100% 是伪造，真告警投递回执 0 条。
+        self._data_dir = resolve_data_dir(config, component="AlertManager")
+        if notif.get("alert_fallback_dir"):
+            self._fallback_dir = notif["alert_fallback_dir"]
+        else:
+            self._fallback_dir = os.path.join(self._data_dir, "alerts_failed")
+        self._metrics = get_metrics_collector()
+        self._receipt = DeliveryReceiptWriter(self._data_dir, metrics=self._metrics)
+        # 探针与单测按这个名字读账本路径，保留别名而不是让它们去猜内部结构
+        self._receipt_file = self._receipt.path
         self._provider_circuit: Dict[str, Dict[str, Any]] = {
             p: {"failures": 0, "open": False, "opened_at": 0.0}
             for p in ("webhook", "telegram", "email", "dingtalk", "feishu")
         }
         self._circuit_threshold = notif.get("circuit_breaker_threshold", 5)
         self._circuit_cooldown = notif.get("circuit_breaker_cooldown", 60.0)
-
-        self._metrics = get_metrics_collector()
 
     async def send_alert(self, alert_type: str, message: str, severity: str = "INFO",
                          symbol: str = "", metadata: Dict[str, Any] = None):
@@ -90,27 +116,25 @@ class AlertManager:
         log_severity = "CRITICAL" if severity == "EMERGENCY" else severity
         logger.log(log_severity, f"Alert [{alert_type}]: {message}")
 
-        dispatch_tasks = []
-        for provider in self._providers:
-            if provider == "webhook" and self._webhook_url:
-                dispatch_tasks.append(self._send_with_retry("webhook", alert_data))
-            elif provider == "telegram" and self._telegram_token and self._telegram_chat_id:
-                dispatch_tasks.append(self._send_with_retry("telegram", alert_data))
-            elif provider in ("email", "dingtalk", "feishu") and (self.config.get("notification", {}).get("channels", {}).get(provider) or {}).get("enabled", True):
-                dispatch_tasks.append(self._send_with_retry(provider, alert_data))
+        dispatch_targets = self._collect_dispatch_targets(alert_data)
+        attempted = [name for name, _ in dispatch_targets]
 
-        if dispatch_tasks:
-            results = await asyncio.gather(*dispatch_tasks, return_exceptions=True)
-            if all(r is not True for r in results):
+        if attempted:
+            results = await asyncio.gather(*[task for _, task in dispatch_targets],
+                                           return_exceptions=True)
+            ok_channels = [name for (name, _), r in zip(dispatch_targets, results) if r is True]
+            if ok_channels:
+                self._metrics.record("alerts_sent_total", 1.0)
+                delivery, error = "delivered:" + ",".join(ok_channels), ""
+            else:
                 self._metrics.record("alerts_failed_total", 1.0)
                 self._fallback_to_file(alert_data)
+                delivery, error = "failed_all_channels", ",".join(attempted)
                 # #105：投递失败必须可检测——高危告警所有通道失败落 error 日志，避免静默丢失
                 if severity in ("CRITICAL", "EMERGENCY"):
                     logger.critical(
                         f"[alert-delivery] {severity} 告警所有通道投递失败，已写 fallback: "
                         f"{alert_type}: {message[:120]}")
-            else:
-                self._metrics.record("alerts_sent_total", 1.0)
         else:
             if not self._no_provider_warned:
                 self._no_provider_warned = True
@@ -120,6 +144,55 @@ class AlertManager:
                 logger.critical(
                     f"[alert-delivery] {severity} 告警无投递通道（provider 未配置）: "
                     f"{alert_type}: {message[:120]}")
+            delivery, error = "no_channel_configured", ""
+
+        # #148：无论上面走了哪条分支，这条告警都必须留下一行可对账的投递回执。
+        self._write_receipt(alert_data, delivery, attempted, error=error)
+
+    def _unlisted_provider_enabled(self, provider: str) -> bool:
+        """email/dingtalk/feishu 这类「不在顶层凭证里」的通道，看 notification.channels.<p>.enabled。"""
+        return (self.config.get("notification", {}).get("channels", {})
+                .get(provider) or {}).get("enabled", True)
+
+    def _collect_dispatch_targets(self, alert_data):
+        """返回 [(通道名, 协程)]，顺序与 attempted 一一对应。
+
+        通道名必须与协程绑在一起返回，否则回执说不清「投了哪些、哪些成了」——
+        这正是实盘 alerts_failed/ 停更后没人能回答「告警去哪了」的原因。
+        """
+        targets = []
+        for provider in self._providers:
+            if provider == "webhook" and self._webhook_url:
+                name = "webhook"
+            elif provider == "telegram" and self._telegram_token and self._telegram_chat_id:
+                name = "telegram"
+            elif provider in ("email", "dingtalk", "feishu") and self._unlisted_provider_enabled(provider):
+                name = provider
+            else:
+                continue
+            targets.append((name, self._send_with_retry(name, alert_data)))
+        return targets
+
+    def _write_receipt(self, alert_data: Dict[str, Any], delivery: str,
+                       channels_attempted=None, error: str = "",
+                       origin: str = "alert_manager", message: str = None) -> None:
+        """一条被采纳的告警 ＝ 一行 append-only 回执（实现见 monitoring/alert_delivery.py）。
+
+        词表封闭（DELIVERY_VERDICT_PREFIXES），词表外抛 ValueError——把「无事发生」写成
+        结论，正是 #148 空账本能够隐身三周的前提。回执带 pid：引擎与看板是两个进程、
+        写同一本账，无 pid 就不可归属（#210 同族）。
+        """
+        self._receipt.write(alert_data, delivery, channels_attempted, error=error,
+                            origin=origin, message=message)
+
+    def record_log_alert(self, level: str, message: str) -> None:
+        """裸 logger.critical 的投递侧留痕：同步落一行，不起协程、不碰事件循环（#218/#221 族）。"""
+        ts = datetime.now().isoformat()
+        self._write_receipt(
+            {"alert_id": f"LOG_{level}:{ts}", "alert_type": f"LOG_{level}",
+             "severity": level, "symbol": "", "timestamp": ts},
+            "logged_only", [], error="external_delivery_not_attempted",
+            origin="log_bridge", message=message)
 
     def _should_filter(self, severity: str) -> bool:
         levels = {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3, "CRITICAL": 4, "EMERGENCY": 5}
@@ -219,13 +292,19 @@ class AlertManager:
         return False
 
     def _fallback_to_file(self, alert_data: Dict[str, Any]) -> None:
-        """所有通道失败 → 写入本地 JSONL 文件，后续可手动补发或审计。"""
+        """所有通道失败 → 写入本地 JSONL 文件，后续可手动补发或审计。
+
+        #241：记录带 pid。该目录历史上被单测写实盘污染过（11-19 起 86 行全是
+        TEST_CRITICAL/TEST_INFO，真告警回执 0 条），带写入方才谈得上按方归因门禁。
+        """
         try:
             os.makedirs(self._fallback_dir, exist_ok=True)
             date_str = datetime.now().strftime("%Y-%m-%d")
             path = os.path.join(self._fallback_dir, f"alerts_{date_str}.jsonl")
+            record = {"pid": os.getpid(), "written_by": "alert_manager"}
+            record.update(alert_data)
             with open(path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(alert_data, ensure_ascii=False, default=str) + "\n")
+                f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
             logger.warning(f"Alert fallback written: {path}")
         except Exception as e:
             logger.error(f"Alert fallback write failed: {e}")

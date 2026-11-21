@@ -59,6 +59,7 @@ from core.adaptive_tp_sl_engine import AdaptiveTpSlEngine
 from core.adaptive_position_sizer import AdaptivePositionSizer
 from core.order_fingerprint_masker import OrderFingerprintMasker
 from monitoring.alert_manager import AlertManager
+from monitoring.alert_delivery import enable_critical_log_bridge_for
 from monitoring.performance_monitor import PerformanceMonitor
 from core.alert_registry import get_alert_registry
 from monitoring.health_scorer import HealthScorer
@@ -279,6 +280,10 @@ class ConfigBuilderMixin:
             logger.warning(f"Could not fetch account equity for capital config: {e}")
 
         self.alert_manager = AlertManager(self.config)
+        # #148 第二条缺口：窗内 198 条裸 logger.critical（171 #232 regime + 27 #129 豁免发布）
+        # 不经 AlertManager ⇒ 投递账本 0 行与「系统没事」同形。桥只留痕、不投递、不起协程、不下单。
+        _bridge_on = enable_critical_log_bridge_for(self.alert_manager, self.config)
+        logger.info(f"[alert-receipt] CRITICAL 日志桥安装: {_bridge_on}")
         self.performance_monitor = PerformanceMonitor(self.config, self.alert_manager)
         # 注入redis和okx_client引用，用于监控其状态
         self.performance_monitor.set_dependencies(redis_cache=self.redis_cache, okx_client=self.okx_client)

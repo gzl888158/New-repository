@@ -702,6 +702,98 @@ def _no_test_write_to_live_notification_ledger(request):
             % (getattr(request.node, "name", "?"), after - before)
         )
 
+
+@pytest.fixture(scope="session", autouse=True)
+def _alert_ledgers_redirect_when_unconfigured():
+    """#241：AlertManager 未声明 system.data_dir 时，落盘目录改指会话 tmp。
+
+    第 53 轮给告警接通持久投递回执后，`test_alert_manager.py` 里 60+ 个
+    「随手 `AlertManager(config)`、config 不带 system.data_dir」的既有用例立刻开始往实盘
+    `data/alert_delivery.jsonl` 追加——一次定向跑就写进 5.3KB，并被下一条按 pid 的门禁当场抓到
+    （teardown ERROR，判据有效）。逐个补 data_dir 比全局重定向更容易漏，所以在测试进程里
+    把「未声明目录」的缺省值从 CWD 相对的 `data` 换成会话 tmp；
+    显式传目录的用例（含 #241 的沙箱断言）走原函数，行为不变。
+    """
+    import monitoring.alert_manager as _am
+
+    _orig = _am.resolve_data_dir
+    tmp = os.path.join(tempfile.gettempdir(), "okq_test_alert_ledger_%d" % os.getpid())
+    os.makedirs(tmp, exist_ok=True)
+
+    def _patched(config, component: str = "") -> str:
+        try:
+            if ((config or {}).get("system") or {}).get("data_dir"):
+                return _orig(config, component=component)
+        except Exception:
+            pass
+        return tmp
+
+    _am.resolve_data_dir = _patched
+    yield tmp
+    _am.resolve_data_dir = _orig
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _no_test_write_to_live_alert_delivery_ledger(request):
+    """#148 接通生产投递回执后，「增长即失败」不再适用 ⇒ 改成按写入方（pid）归因。
+
+    上一条门禁的依据是「`notification_log.jsonl` 生产侧没有写入者」。第 53 轮起
+    `data/alert_delivery.jsonl` 与 `data/alerts_failed/alerts_<日>.jsonl` **都有实盘写入者**
+    （引擎/看板进程正在追加），所以尺寸增长本身不再是证据——把它当门禁会每场回归误报。
+    两条记录都带 `pid`：`pid == 本测试进程` 只可能是测试写的，于是判据仍然硬，只是换了归因维度。
+    这是 #148 当时写下的后续要求：「若将来真把实盘投递接上，请把本门禁改成按写入方归属」。
+    """
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def _candidate_files():
+        out = [os.path.join(root, "data", "alert_delivery.jsonl")]
+        out += glob.glob(os.path.join(root, "data", "alerts_failed", "*.jsonl"))
+        return [p for p in out if os.path.exists(p)]
+
+    def _signature(paths):
+        sig = {}
+        for p in paths:
+            try:
+                st = os.stat(p)
+                sig[p] = (st.st_size, st.st_mtime)
+            except OSError:
+                pass
+        return sig
+
+    before_paths = {p for p in _candidate_files()}
+    before_sig = _signature(list(before_paths))
+    yield
+    my_pid = os.getpid()
+    offenders = []
+    for path, (size, _mtime) in _signature(_candidate_files()).items():
+        if path in before_paths and before_sig.get(path) == (size, _mtime):
+            continue                      # 未变 ⇒ 不必打开（本会话有数百个模块，逐个全读不划算）
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+        except OSError:
+            continue
+        mine = 0
+        for line in lines[-400:]:         # 只看尾部：测试写的行必然在最后
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("pid") == my_pid:
+                mine += 1
+        if mine:
+            offenders.append("%s(+%d 行)" % (os.path.relpath(path, root), mine))
+    if offenders:
+        pytest.fail(
+            "测试模块 %s 以 pid=%d 写实盘告警投递账本：%s。给 AlertManager 传显式的 "
+            "system.data_dir 临时目录（#241 的成因就是缺省值为裸相对量 data/alerts_failed）。"
+            % (getattr(request.node, "name", "?"), my_pid, ", ".join(offenders))
+        )
+
+
 @pytest.fixture(scope="session")
 def event_loop():
     loop = asyncio.new_event_loop()

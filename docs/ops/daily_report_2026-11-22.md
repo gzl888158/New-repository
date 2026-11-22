@@ -284,3 +284,34 @@
 ### 六、下一步
 - 待操作者明确确认后，按 `production-restart` 流程重启并核对启动日志中的新配置、健康、心跳、权益和回撤。
 - 观察 SUI/ARB 的真实信号、订单提交与成交；若仍为 `extreme_volatility` 则继续等待。观察期异常立即回滚至 `ca441e4` 的上一提交并再次验证。
+
+## 15:07–15:26 授权重启与首轮观察：发现并修复配置键被校验丢弃（代码 `f9cd98a`）
+
+### 一、结论摘要
+- 已按操作者「重启」授权完成两次重启；首次重启后发现 **8 USDT 现货网格上限未生效**，定位为 Pydantic 校验静默丢弃配置键，已修复并再次重启验证生效。
+- 当前仍 **无真实订单/成交**：ARB 现货网格 BUY 信号持续被 `regime_gate` 的 `extreme_volatility` 拦截，符合「等波动回落自然成交」的既定策略。
+
+### 二、运行状态
+- 第一次重启：15:07:41 停栈（进程清零），看门狗拉起，就绪 23s，PID 66220。
+- 第二次重启（修复后）：15:20:19 停栈，看门狗拉起，就绪 20s，**当前 PID 48120**。
+- 15:21:28 health：`status=ok`、`trading_engine=healthy`、`watchdog_phase=running`、心跳 1s。
+- 权益 **121.8256 USDT**、可用 **121.8054 USDT**、`used_margin=0`、持仓 **0**、`risk_level=normal`。
+
+### 三、风控与资金
+- `risk_status.json`：`is_paused=false`、`effective_peak=121.8256185`、回撤约 0、tier 1/2/3 全 false。
+- 未放宽 `extreme_volatility`、2000 USDT 高价值币门槛、5 USDT 最小名义价值；未人工造仓。
+
+### 四、异常与问题清单
+- **P1（已闭环）**：`SpotGridStrategyConfig` 未声明 `max_order_usdt`，`load_config()` 经 Pydantic `model_dump` 后该键被静默丢弃，导致实盘 8 USDT 上限无效。首次重启后实测 ARB 信号仍为 **174.53 × 0.1105 ≈ 19.29 USDT**。已在 schema 显式声明该字段（`f9cd98a`），未整体开启 `extra="allow"`，避免顺带激活当前同样被丢弃的 `trend_hold` / `funding_arb` 配置。
+- 观察窗 CRITICAL 22 条均为既有类别：18 条 `EMERGENCY REGIME DETECTED`（BTC 极端波动）+ 4 条 `#129 豁免`；0 Traceback、0 新增错误类别。
+- 遗留（未修，仅登记）：`spot_grid` 段的 `trend_hold`、`trend_hold_enabled`、`funding_arb` 等键目前仍被校验丢弃，策略实际使用默认值；是否放开需单独评估，避免改变现有交易行为。
+
+### 五、本轮改动与验证结果
+- 红证：`SpotGridStrategyConfig(max_order_usdt=8.0)` 旧代码 `KeyError: 'max_order_usdt'` → 修复后通过；生产 `config.yaml` 经模型校验后 `max_order_usdt = 8.0`。
+- 定向测试：现货网格 **73 passed**；复杂度 **448 文件 / 230039 LOC 零净增长**；架构 **19 包 / 0 环**；全量回归 **6550 passed、1 xfailed**。
+- 提交：`ca441e4`（缩单与聚焦）、`0ea236b`（日报台账）、`f9cd98a`（配置键修复）。
+- 生效实测：15:22:09 / 15:23:42 `Spot Grid BUY signal: ARB-USDT @ 0.1103 x 72.529500` ≈ **8.00 USDT**，上限已生效；两次均被 `regime_gate extreme_volatility` 拦截。
+
+### 六、下一步
+- 保持当前配置运行，等待 SUI/ARB 极端波动自然回落；出现真实订单后核对成交名义价值 ≤ 8（现货网格）/ 10（统一开仓）USDT。
+- 观察期异常（新错误类别、回撤扩大、订单名义超限）立即回滚至 `f9cd98a` 并重启验证。

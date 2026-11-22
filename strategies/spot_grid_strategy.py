@@ -736,7 +736,6 @@ class SpotGridStrategy(PersistentStrategy):
         position_limit = tier_settings["position_limit"]
 
         base_position = trading_capital * min(allocation, position_limit)
-
         # 注入空闲资金放大乘数（来自 AdaptiveController）
         if self._adaptive_controller:
             try:
@@ -745,7 +744,8 @@ class SpotGridStrategy(PersistentStrategy):
                     base_position *= boost
             except Exception as e:
                 logger.debug(f"[spot_grid] get_position_boost failed: {e}")
-
+        max_order_usdt = max(0.0, self._safe_float(self.config["strategies"]["spot_grid"].get("max_order_usdt", 0.0), 0.0))
+        base_position = min(base_position, max_order_usdt or float("inf"))
         # === 优化：单币种与全策略仓位上限（小账户需要更集中的资金利用）===
         if side == "buy":
             # 单币种最多使用 100% 策略配额，避免小账户因 cap 过低无法交易高价币

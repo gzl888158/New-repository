@@ -153,12 +153,12 @@ class AdaptivePositionSizer:
         self.config = config or {}
         cfg = self.config.get("adaptive_position_sizing", {})
         trading = self.config.get("trading", {})
-
         # ── 引擎专属配置 ──
         self._default_risk_fraction = _clamp(_f(cfg.get("default_risk_fraction"), 0.02), 0.0, 1.0)
         self._min_risk_fraction = _clamp(_f(cfg.get("min_risk_fraction"), 0.005), 0.0, 1.0)
         self._max_risk_fraction = _clamp(_f(cfg.get("max_risk_fraction"), 0.30), 0.0, 1.0)
         self._min_notional_usd = _f(cfg.get("min_notional_usd"), 5.0)
+        self._max_order_usdt = max(0.0, _f(cfg.get("max_order_usdt"), 0.0))
         self._signal_neutral = _clamp(_f(cfg.get("signal_strength_neutral"), 0.5), 0.0, 1.0)
         self._volatility_max = _f(cfg.get("volatility_max"), 0.05)
         self._atr_sl_multiplier = _f(cfg.get("atr_sl_multiplier"), 2.0)
@@ -264,7 +264,7 @@ class AdaptivePositionSizer:
             "leverage": leverage,
             "leverage_max": tier_leverage_max,
             "risk_per_trade": round(self._risk_per_trade, 4),
-            "position_boost": round(position_boost, 4),
+            "position_boost": round(position_boost, 4), "max_order_usdt": round(self._max_order_usdt, 4),
         })
 
         # ── 权益模式乘数 ──
@@ -354,7 +354,7 @@ class AdaptivePositionSizer:
         # ── 裁剪层：最大名义价值（position_limit 与杠杆双约束）──
         max_notional_by_ratio = account_balance * self._max_position_ratio
         max_notional_by_leverage = account_balance * leverage
-        max_notional = min(max_notional_by_ratio, max_notional_by_leverage)
+        max_notional = min(max_notional_by_ratio, max_notional_by_leverage, self._max_order_usdt or float("inf"))
 
         notional = min(notional_raw, max_notional)
         quantity = notional / price

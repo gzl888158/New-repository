@@ -557,6 +557,7 @@ strategies:
     atr_period: 14
   spot_grid:
     enabled: true
+    max_order_usdt: 8.0
     grid_count_min: 5
     grid_count_max: 10
     dynamic_adjust_interval: 300
@@ -1104,11 +1105,11 @@ focused_allocation:
   - scalping
   - arbitrage
   symbol_priority:
+  - SUI
+  - ARB
   - ETH
   - BTC
   - XRP
-  - SUI
-  - ARB
   single_position: false
   focus_cache_ttl_sec: 60
   # 让聚焦标的跟随「实际有可开信号」的候选，避免焦点死锁在无法产出信号的
@@ -1240,6 +1241,7 @@ adaptive_position_sizing:
   min_risk_fraction: 0.15
   max_risk_fraction: 0.3
   min_notional_usd: 5.0
+  max_order_usdt: 10.0
   signal_strength_neutral: 0.5
   volatility_max: 0.05
   atr_sl_multiplier: 2.0

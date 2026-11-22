@@ -864,6 +864,20 @@ class TestDustExposureFirstBuy:
         s._signal_callback.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_fixed_order_cap_applies_after_position_boost(self):
+        s = _make_strategy()
+        s.config["strategies"]["spot_grid"]["max_order_usdt"] = 8.0
+        s._adaptive_controller = MagicMock()
+        s._adaptive_controller.get_position_boost.return_value = 2.0
+        self._arm_buy(s, holdings=0.0, price=2.0)
+
+        await s._trigger_grid_order("XRP-USDT", "buy", 2.0, 1)
+
+        s._signal_callback.assert_awaited_once()
+        signal = s._signal_callback.await_args.args[0]
+        assert signal.quantity * signal.price == pytest.approx(8.0)
+
+    @pytest.mark.asyncio
     async def test_real_holdings_over_cap_still_blocked(self):
         """真实持仓（非粉尘）叠加首单超 cap 必须继续拦截。"""
         s = _make_strategy()

@@ -282,6 +282,17 @@ class TestCapping:
         # 最大名义价值 = 100000 * 0.1 = 10000
         assert r.notional <= 10000.0 + 1e-6
 
+    def test_fixed_order_cap_applies_after_position_boost(self):
+        eng = _make_engine(aps={"min_notional_usd": 0.0, "max_order_usdt": 10.0})
+        r = eng.compute(
+            symbol="BTC-USDT-SWAP", price=100.0, account_balance=1000.0,
+            strategy_name="grid", **_neutral_perf(), allocation=1.0, position_boost=2.0,
+        )
+        assert r.allowed
+        assert r.breakdown["notional_raw"] > 10.0
+        assert r.notional == pytest.approx(10.0)
+        assert r.breakdown["max_notional"] == pytest.approx(10.0)
+
     def test_leverage_capped_by_tier_max(self):
         eng = _make_engine(aps={"min_notional_usd": 0.0})
         r = eng.compute(

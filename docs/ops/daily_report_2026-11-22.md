@@ -215,3 +215,39 @@
 - 08:34:45 实测 health HTTP 200：`status=ok`、`trading_engine=healthy`、`watchdog_phase=running`、`dashboard=running`、heartbeat_age=7s、restart_count=0；外部看门狗 `OKXQT_ExternalWatchdog=Ready`。
 - 观察窗 2314 行日志：0 Traceback；**1 ERROR** 为 08:28:59 订单对账拉取交易所订单 `TimeoutError`，随后有 `orders=1, positions=0` 对账告警，列入后续跟踪，未在本修复中改动该路径。
 - 同窗另有 **65 CRITICAL**：38 条 `EMERGENCY REGIME`（极端波动保护上下文）＋27 条既有 `#129` 无持仓人工豁免发布记录；不记为「零错误」，也不据此擅自减仓（当前持仓为 0）。
+
+---
+
+## 13:08–13:20 方案 A 恢复开单：清理过期豁免 + 重置回撤基准 + 解除 L0（操作者授权 A）
+
+**结论先行**：系统在 08:34–13:08 之间发生一次 **-21.3% 权益回撤**并自动停牌。已定位为**外部/手动 AKE-USDT-SWAP 10 倍多单**亏损，自动化策略当日 0 成交。经操作者选择 A，已完成备份、清理 30 条过期豁免、解除 L0、重启并由看门狗拉起；当前交易闸门已打开（L0 拒绝 0），但尚无真实成交。
+
+### 亏损与停牌事实
+- 权益 **154.84 → 121.83 USDT（-33.01，-21.3%）**；历史峰值 156.81，当前回撤 **22.31%**。
+- 08:34–13:08 自动化策略 **0 笔成交**，`equity_curve.realized_pnl` 仍为 +20.6558、209 笔（未变）。
+- 亏损标的：`AKE-USDT-SWAP` long，约 819 张、10 倍杠杆、名义 ≈384 USDT、保证金 ≈38.7 USDT。
+- 该仓来源：日志 `[order-scope] 非本系统挂单不处置（前缀 okxqt）` ⇒ 引擎判定为**外部单**；`data/manual_override_positions.json` 中 `AKE-USDT-SWAP:short/long` 分别登记于 **2026-09-18 / 2026-09-19**，导致：
+  - `DISPOSITION[close] AKE-USDT-SWAP verdict=skipped:manual_override ratio=100%`
+  - `tier1_drawdown: SKIPPED(manual_override guard)`
+  - `[manual-override-scope] … 本系统不撤/不改/不碰，该仓风险由操作者自担`
+- AKE 下跌，浮亏最低 -28.67，约 10:05 平仓；**该 -33 USDT 未写入 `trades` / `trade_records` / `stop_loss_audit`**（今日分别为 0 / 1 条 / 0 条），属既有 PnL 账本缺口（#240 家族），本轮未修。
+- 09:30:30 `[L1_pre_trade] 单日亏损超限: 14.29% >= 3.00%`；09:31:11 `KillSwitch enable: auto_trip: equity_monitor_emergency`（`enabled_by=auto`）；`risk_status.is_paused=true`、`pause_reason="Max drawdown exceeded"`、`tier1=true`。此后所有信号 `risk_gate_blocked:L0_kill_switch`。
+
+### 执行（方案 A）
+1. 备份：`data/kill_switch_state.json.bak_pre_open_20261122_1320`、`data/manual_override_positions.json.bak_pre_stale_clean_20261122_1320`、`data/risk_status.json.bak_pre_open_20261122_1320`。
+2. 暂停 `OKXQT_ExternalWatchdog` → `"" | python stop.py` → 独立复核 `CONFIRMED: zero python`、8080 仅 TIME_WAIT。
+3. 白名单 **34 → 4**：移除 30 条登记超过 30 天的条目（含 `AKE-USDT-SWAP:short`、`AKE-USDT-SWAP:long`）；保留 4 条 11 月登记（AZTEC/MMT/UP/HUMA）。
+4. `kill_switch_state.json` 置 `enabled=false`、`enabled_by=ops`，`history` 追加 `disable`（原因：操作者授权 A）。
+5. 启动：首次 `Start-Process start.py` 子进程随 shell 会话结束被回收（`NO_PYTHON`，日志停在 13:13:52，无 Traceback）；改为恢复并触发 `OKXQT_ExternalWatchdog`，由其于 13:17 拉起主栈。
+
+### 验证
+- health HTTP 200：`status=ok`、`trading_engine=healthy`、`watchdog_phase=running`、`dashboard=running`、`heartbeat_age=2s`；心跳 pid **31056**，启动 `13:17:18`。
+- `risk_status.json`：`is_paused=false`、`pause_reason=None`、`current_equity=121.83`、`peak_equity=156.97`（保留审计）、**`effective_peak=121.83`**、`current_drawdown=0`、`tier_triggered` 全 false。
+- `kill_switch_state.json`：`enabled=false`；白名单 4 条生效。
+- 重启后 2 分钟窗（13:17:18–13:19:15，1483 行）：**L0 拒绝 0**、`gate=risk_gate` 拒绝 0、`spot_grid` 已 RUNNING；13:18:23 产生 `Spot Grid BUY signal: ARB-USDT @ 0.1115 x 172.967300`（粉尘修复继续生效），被 `regime_gate` 的 `extreme_volatility` 拦截。
+- 同期日志：0 Traceback；8 条 `EMERGENCY REGIME`（BTC 极端波动保护）、4 条 `order_persistence` 巡检超时同源失败、1 条 `position_manager` 账户风险检查超时。
+- **尚未产生真实订单/成交**，未人工造仓、未放宽 `regime_gate`。
+
+### 风险与新基准
+- 新有效峰值 121.83；按 12% 最大回撤，下一停牌线约 **107.2 USDT**。
+- 遗留：PnL 账本未记录本次 -33 USDT；`manual_override` 机制仍允许外部单在系统内「失明」，需后续改为按持仓存活自动过期。

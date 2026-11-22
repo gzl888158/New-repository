@@ -7,6 +7,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-11-22 13:08–13:20 | 方案 A 恢复开单（清豁免＋重置回撤＋解 L0） | 定位 -21.3% 回撤来自外部/手动 AKE-USDT-SWAP 10x 多单（白名单登记 2026-09-19，系统按设计不挂止损/不减仓），亏约 33 USDT 且未进成交账本；已触发 L0 auto_trip 与 Max drawdown 暂停。执行：备份 3 个状态文件→停栈复核 zero→白名单 34→4（移除含 AKE 的 30 条过期项）→`enabled=false/by=ops`→看门狗拉起。验证：health 200、pid 31056、`is_paused=false`、`effective_peak` 156.81→121.83、tier 全清、L0 拒绝 0；13:18:23 ARB-USDT BUY 信号被 regime_gate extreme_volatility 拦截。尚无真实成交，未放宽行情门禁 | 中等（闸门已开，成交待行情） |
 | 2026-11-22 08:25–08:34 | 方案 A 现货网格粉尘敞口修复、重启与观察（`5cd53fc`） | 红证旧代码 2 failed/1 passed→修复后定向 71 passed；语法导入、复杂度（448 文件/230039 LOC/68 长函数）、架构（19 包/0 环）全过；全量 6547 passed/1 xfailed（state-guard 两个 polluted_not_restored 警告保留披露）；授权重启后健康全绿、心跳 PID 48332、看门狗 Ready。08:27:17–08:34:41 敞口误拦截 0，出现 SUI-USDT BUY 信号 1 条，但被 regime_gate 的 extreme_volatility 保护拦截，现货订单/成交仍 0，未人工造仓或放宽门禁；另有 1 次对账 TimeoutError＋65 条既有类别 CRITICAL，后续跟踪 | 中等（信号层已验证，首单尚未端到端验证） |
 | 2026-11-22 08:06–08:12 | 未开单根因定位（只读） | 顶层风控全放行；**①spot_grid 首单永拒 bug**：ARB 粉尘 4.216e-05 个（≈4.78e-06 USDT）等余额 > `spot_grid_strategy.py:758` 的 1e-9 容差，base_position 被 min 钳到 cap ⇒ `dust+cap > cap+1e-9` 恒真，自接入起 0 成交的技术根因，修复方案待选定；②合约系按设计拒单（网格 sell 质量 0.52–0.56<0.57、buy 被 +DI<=-DI 趋势禁、scalping 优先级/质量门、trend MTF=0 量=0，自适应放松 non_relaxable 主导不生效） | 只读（零改动） |
 | 2026-11-22 07:44–07:48 | 用户授权重启生产栈（开始交易） | stop.py 停栈＋清理 6 个残留 start.py 启动器→Start-Process 重启；外部看门狗恢复 Ready 并于 07:47:02 自动接力拉起主栈；health 200 全绿（status=ok／trading_engine=healthy／watchdog_phase=running），心跳 PID 61856；重启后 1295 行日志 0 ERROR/CRITICAL、0 Traceback | 常规 |

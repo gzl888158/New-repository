@@ -1,0 +1,217 @@
+# 运维日报 2026-11-22
+
+> 依据 `docs/ops_agent_charter.md`：优先级 实盘资金安全 > 系统稳定性 > 策略收益 > 功能迭代。
+> 每轮三处落地：本文件章节 + `docs/ops_action_ledger.md` 顶部摘要行 + 完整日报回复。
+> 本文件为 11-22 当日新建；11-21 及第 50–52 轮见 `daily_report_2026-11-21.md`。
+> **章节编号延续前一文件**（本节起为第六十八节）。
+> 时间谓词：日志行按 `^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d` 取，窗为闭区间且**每个数字都带截止时刻**；
+> #238 之后所有窗谓词同时读明文与 `.zip`（每天 ≈00:23 轮转），文件按名字日期 **≥ 窗口日起** 纳入。
+
+## 六十八、第 53 轮：#148 生产投递回执通道——没有通道也必须留痕（代码 `ae5beb4`，授权重启批）
+
+### 68.1 起点：第 52 轮留下的那个不可能的组合
+
+第 52 轮观察窗（23:59:01 → 00:30:00）里，日志有 **198 行 CRITICAL**，而同一时刻：
+
+| 账本 | 事实（读取时刻 2026-11-22 01:02–01:03，只读探针 `scripts/ops/_r53_delivery_probe.py`） |
+|---|---|
+| `data/risk_events.jsonl` | **0 字节**（mtime 23:58:44） |
+| `data/notification_log.jsonl` | **0 字节**（mtime 23:58:44） |
+| `data/alerts_failed/` | 10-26 之后**再无新文件**；11-19/20/21 = 36/38/12 行，内容 100% 是 `TEST_CRITICAL`/`TEST_INFO` |
+| `data/alerts_outbox.jsonl` | 19,824 B，**停在 11-18 18:26**（唯一写主是 ops CLI `scripts/ops/alert_push.py`，引擎不写） |
+
+⇒ 「高危告警到底投出去了没有」在这套系统里**没有任何一份账本可以回答**。这是 #148 的第四次实机复现
+（前三次：11082 行投递账本 100% 测试伪造 / NotificationDispatcher 生产侧零构造 / `notifications_enabled` 空头开关）。
+
+### 68.2 三条缺口，逐个测出来才敢修
+
+**缺口一：无通道 ＝ 无痕。** `.env` 的 `ALERT_WEBHOOK` / `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`
+全部 **present 且 len=0**（本轮只看长度，不打印值）；`config.yaml notification.channels.{telegram,webhook,email}.enabled`
+**全 false**；`configs/settings.py:_resolve_env_vars` 把「设了但为空」的 `${VAR}` 解析成 `""`。
+于是 `AlertManager` 一条通道都不采纳 ⇒ `attempted == []` ⇒ 走 else 分支：打一条**一次性** WARNING
+（`_no_provider_warned` 闩锁，此后永久静默）+ CRITICAL/EMERGENCY 多一行 `[alert-delivery]` 日志，
+**不落任何文件**。探针按 AlertManager 的采纳判据复算，结论逐字为：`⇒ 一条告警实际会尝试的通道 = [no_channel_configured]`。
+
+**缺口二：裸 `logger.critical` 根本不进投递面。** 窗内 198 行 CRITICAL 中 171 行是
+`EMERGENCY REGIME DETECTED …`（#232）、27 行是 `#129 正解A 豁免发布`，全部由业务代码直接
+`logger.critical` 打出，**不经 AlertManager** ⇒ 即使明天配好通道，这类行也一条都不会投递。
+
+**缺口三（本轮新发现，登记 #241）：测试把生产账本写脏。** `AlertManager._fallback_dir` 的缺省值是
+裸相对量 `"data/alerts_failed"` ⇒ 任何不带 `system.data_dir` 的单测都会**追加进实盘账本**。
+11-19 起该目录里的 86 行全部是 `test_alert_delivery_receipt.py` 的产物，而真告警投递回执是 0 条——
+「有告警丢了」和「什么都没发生」在账面上完全同形，这正是 #148 能隐身三周的前提。
+
+### 68.3 改了什么
+
+新逻辑按复杂度门禁 B（存量文件行数冻结 ⇒ 新逻辑进新模块）落到**新文件** `monitoring/alert_delivery.py`（198 行）：
+
+1. **封闭词表**：`delivered:<通道名>` / `failed_all_channels` / `no_channel_configured` / `logged_only`。
+   词表外的结论直接 `ValueError`（#230 同一纪律：不许自创「看起来没事」的第四种说法）。
+2. **append-only 回执账本** `data/alert_delivery.jsonl`：每条**被采纳**的告警一行，字段
+   `ts / pid / origin / alert_id / alert_type / severity / symbol / message[:300] / delivery / channels / error`。
+   被过滤、限速、去重丢弃的**不写**（#232 的教训：把噪声搬进新账本＝再造一个读不动的通道）。
+   带 `pid` 是因为引擎与看板是两个进程写同一本账（#210 同族），也让「测试伪造」与「生产留痕」从此可机器区分。
+3. **CRITICAL 日志桥**：loguru sink（`level="CRITICAL"`）→ 同步文件追加，**不起协程、不碰事件循环**
+   （避开 #218/#221 族）；按数字归一骨架 300 s 去重、字典有界 2000 键、防再入（跳过本面自己打的
+   `[alert-delivery]` / `[alert-receipt]` 行）、安装幂等。关它：`notifications.critical_log_bridge: false`。
+   **安装点在生产装配处** `orchestration/scheduler/_config_builder.py`（构造 AlertManager 之后一行），
+   放进 `__init__` 会让单测直接构造即装桥 ⇒ 测试面的裸 CRITICAL 被记成生产回执。
+4. **#241 落盘口径**：`_fallback_dir` 缺省改走 `resolve_data_dir(config)`（#147 的同一入口），
+   运营者显式配置时原样尊重；`alerts_failed/` 与回执行都加 `pid`（fallback 另加 `written_by="alert_manager"`）。
+5. **测试面**：`tests/conftest.py` 新增两个 fixture——会话级 `resolve_data_dir` 重定向（仅当配置里没有
+   `system.data_dir` 时生效，不覆盖显式沙箱），以及**按 pid 的归因门禁**（模块级：凡实盘回执账本里出现
+   `pid == 本测试进程` 的行 ⇒ 该模块 teardown 直接 `pytest.fail`）。这条正是 #148 自己写下的后续要求：
+   增长型判据会把实盘周期写误报成污染（#123 家族），归属型判据不会。
+
+纯观测面：不投递、不限速、不下单、不改任何既有 metric/log 行为；资金面 0 改动。
+
+### 68.4 红证与门禁
+
+* **改前必红**：`tests/unit/test_alert_delivery_receipt_ledger.py` 12 条性质在旧代码上
+  `11 failed, 1 passed`（`docs/ops/_r53_red_prefix.txt`）。红因是分散的、可归因的——断言失败
+  （回执文件根本不存在）、`AttributeError`（`_collect_dispatch_targets` 尚无）、`ImportError`
+  （词表/桥尚无）——新增符号的 import 刻意写在**用例内部**，避免整文件收集失败把红因糊成一团。
+* **改后**：7 个告警相关测试文件 `75 passed`（`docs/ops/_r53_green_targeted5.txt`），
+  且实盘 `data/alert_delivery.jsonl` 与 `data/alerts_failed/alerts_2026-11-22.jsonl` 的
+  `(size, mtime)` 签名在跑前跑后**逐字节相同**（5300 B @ 00:58:07 / 678 B @ 00:54:23）
+  ⇒ 沙箱与归因门禁都真的在挡。
+* **复杂度门禁**：`--update` 后 PASS——447 文件 / 230,020 LOC（**+282**：投递面新模块 198 ＋ 装配与测试面 84）/
+  超长函数 68 **未增**；存量文件增量 `monitoring/alert_manager.py` 502→581（+79＝采纳面改造：dispatch 目标带名字返回、
+  回执接线、兼容导入面）、`_config_builder.py` 1454→1459（+5＝安装入口）。
+* **架构门禁**：PASS，19 包 / **0 环**（投递面只依赖 `utils.helpers` 与 loguru，未新增跨包边）。
+
+### 68.5 本轮自身造成的污染（不删，如实登记）
+
+取证不可倒写，以下两处保留原样、只做 census：
+
+* `data/alert_delivery.jsonl` 18 行、5300 B，`pid` 全为 **53420（pytest 进程）**、`origin` 全为 `alert_manager`、
+  `alert_type` 含 `TEST`/`TEST_0..9`/`TRADE_SIGNAL`/`DAILY_SUMMARY` ⇒ **100% 测试所写，生产 0 行**
+  （18 行的 `ts` 全落在 00:58:06.9–00:58:07.0 一秒内 ⇒ 单次 pytest 会话；那是会话级重定向加入之前的那次定向跑）。
+  生产引擎 pid 63204 在其中 0 行，重定向加入后的两次跑（`95 passed` / `75 passed`）都没再碰这个文件。
+* `data/alerts_failed/alerts_2026-11-22.jsonl` 3 行 `CPU_HIGH`（00:54:23），无 `pid` 字段 ⇒ 由**改前代码**
+  在红证跑时写入（内容即测试夹具签名「CPU 92% 持续 3 分钟」）。
+* 探针因此从「按名字数 TEST_*」改成「按 pid 归属」：旧口径会把这 3 行报成「无伪造」，是**过严谓词**。
+  新口径同时说明改前行的边界：无 pid ⇒ 只能说「不可归属」，不能断言伪造（10-26 及以前的 566 行仍在该边界内）。
+
+### 68.6 实盘验证（待填：重启批次、观察窗数字）
+
+（回归背书、重启时刻、桥安装启动指纹、生产 pid 回执行数、CRITICAL 行数 vs 桥回执比——观察窗读毕后定稿。）
+
+### 68.7 须您定 / 遗留
+
+1. **真实外部通道仍缺**（本轮只能把「没投出去」变成可对账的留痕，不能替您把告警送到手机）：
+   `.env` 三个凭证 present-but-empty、`notification.channels.*.enabled` 全 false。
+   需要您填 `ALERT_WEBHOOK` 或 Telegram 凭证并**授权一次真推送测试**，否则回执将恒为
+   `no_channel_configured` / `logged_only`。
+2. **`config.yaml` 的 `alert_fallback_dir: data/alerts_failed` 是相对量**（第 1067 行）⇒ 依赖启动 CWD，
+   且会让「加载真实配置的单测」绕过 `system.data_dir` 沙箱。本轮先以归属门禁兜住，正解（相对量锚到
+   `resolve_data_dir`）登记为 **#242**。
+3. 被污染的既有账本清洗口径（`alerts_failed/` 11-19 起 86 行、`alert_delivery.jsonl` 18 行、
+   以及 #147 的 2792 条、#209 的 2537 行）与 `_*.py` / `_*.txt` / `regression_r*.txt` 证据归档口径：**#130 须您定**。
+4. 队列推进：#232（EMERGENCY REGIME 无限频，并入 #149）→ #231 文案量纲 → #234 幽灵平仓终止态 →
+   #237（16 处豁免守卫出口无逐条处置回执）。
+
+---
+
+## 07:44–07:48 用户授权重启生产栈（开始交易）
+
+**背景**：操作者指令「重启开始交易」。复核发现主栈实际在运行（10 进程、8080 LISTENING，
+外部看门狗 07:23–07:43 持续 probe healthy），且存在 **6 个 start.py 启动器并存**的异常
+（正常应仅 1 个，疑为多次启动累积）。
+
+**执行链**：
+1. `Enable-ScheduledTask OKXQT_ExternalWatchdog`（此前停止时禁用）→ Ready。
+2. `"" | python stop.py`：主栈优雅退出，app.lock/heartbeat/startup_status 清理，8080 释放；
+   但 6 个 start.py 启动器未被 stop.py 模式覆盖而残留 → 按 PID 逐个 Stop-Process 清理，
+   独立复核 `CONFIRMED: zero python`。
+3. `Start-Process python start.py -WindowStyle Hidden` 启动。
+
+**关键事实（不掩瑕）**：本轮启动的就绪轮询 120 s 未读到完整 startup_status——原因是
+**外部看门狗 07:47:02 判定连续异常后按自身职责接力拉起 start.py（pid=60592）**，
+07:47:28 自行确认 recovered（heartbeat_age=1.8、pid=61856、8080=true）。
+即最终在线主栈由看门狗通道拉起，startup_status.json 为看门狗简版字段
+（phase/time/pid/restart_count），非 start.py 完整字段，首轮轮询按完整字段等待故超时。
+看门狗自动恢复机制首次在授权重启流程中实测生效。
+
+**验证**：
+- health HTTP 200：`status=ok`、`trading_engine=healthy`、`watchdog_phase=running`、
+  `dashboard=running`、heartbeat_age=0s、restart_count=0。
+- 心跳本体 `data/heartbeat.json`：pid=**61856**、status=running、thread_count=19。
+- 进程结构：main.py venv 壳 63168＋真实解释器 61856（父子转发，正常）。
+- 重启后日志 1295 行：**0 ERROR/CRITICAL、0 Traceback**。
+
+**风险**：常规运维，零代码改动、零配置改动、零资金动作；看门狗已恢复 Ready，停止保护重新生效。
+
+---
+
+## 08:06–08:12 未开单根因排查（只读，已定位）
+
+**结论先行**：顶层风控全部放行，未开单由两层独立原因构成——
+**①现货网格存在首单永拒 bug（粉尘余额击穿 1e-9 容差）；②合约各策略被自身信号质量/趋势门禁按设计拦截。**
+
+### 顶层闸门（全部正常，排除）
+- `risk_status.json`：is_paused=false、回撤≈0、三级 tier 未触发、circuit_breakers 冷却全 inactive、
+  权益 155.55 USDT；`risk_gate_status.json`：L4/L5 trading_paused=false。
+- 即「不开单」不是 KillSwitch/熔断/暂停导致。
+
+### ① 现货网格：首单永拒（bug，直接根因）
+- 日志证据（07:52–08:05，5 次）：`Spot Grid ARB/SUI-USDT: skip buy, symbol exposure 0.00 + 22.99 > cap 22.99`
+  （24.39/24.63/26.81 同形态，首单金额恒等于 cap）。
+- 代码证据 `strategies/spot_grid_strategy.py:749-760`：base_position 已被 `min(base_position, max_symbol_exposure)`
+  钳到 cap，检查为 `current_holdings_value + base_position > cap + 1e-9`。
+  ⇒ 只要 `current_holdings_value > 1e-9` 即恒 True，首单必拒。
+- 实锤（生产配置只读查询 OKX 现货余额）：
+  ARB available=4.21624666799e-05（×0.11338 ≈ **4.78e-06 USDT**）、
+  SUI available=4e-06（×0.6487 ≈ **2.59e-06 USDT**）、
+  XRP=1.89e-09 个、BTC=5.144e-09 个、ETH=1.248e-07 个（折算市值均 >1e-9）。
+  粉尘市值两位小数显示 0.00，但比容差 1e-9 大约 2600–4800 倍。
+- 即 11-12 修复的浮点容差（1e-9）只覆盖纯浮点尾数，未覆盖真实粉尘余额；
+  当时 ARB 粉尘只在合约止损侧处理，现货网格敞口检查遗漏 ⇒ **spot_grid 自接入起 0 真实成交的技术根因**。
+- 修复方向（待操作者选定，属开单条件判定变更，不擅自改）：
+  (a) 数量低于 max(minSz, lotSz) 或市值 < 0.01 USDT 的余额在敞口检查中按 0 计（与合约侧粉尘口径一致，推荐）；
+  (b) 仅把容差从 1e-9 提到 0.01 USDT（最小改动，语义较弱）。
+  粉尘本身低于交易所 minSz 无法卖出，只能代码容忍，清仓不可行。
+
+### ② 合约策略：按设计拒单（非 bug，与 11-21 第 50/51 轮记录一致）
+- 合约网格：buy 被 P33 趋势过滤（`+DI=12.3 <= -DI=25.1`，下跌趋势禁买）；
+  sell 质量分 0.52–0.56 < 阈值 0.57（ETH 106 次，BTC/XRP/SUI 同类）。
+- scalping：`strategy_priority_blocked`（FUNNEL，XRP/SUI short）＋ `signal_quality_low`。
+- trend：开单漏斗「扫描=2 MACD通过=1 **MTF通过=0 量通过=0** 进入下单=0」。
+- 自适应阈值放松六策略全部 `non_relaxable_rejections_dominant`（grid：quality=2 non_relaxable=633 total=13496）
+  ⇒ 保护机制判定不可放松，不降低质量门。
+- 次要观察项：unified sizing `below_min_notional: 0.0000 < 5.00`（XRP 22 次、SUI 20 次），
+  计算名义为精确 0 而非「差一点」，疑 sizing 上游输入为 0，列入后续排查，非当前首单阻断点。
+
+**本轮动作**：纯只读（日志统计＋源码核对＋OKX 公开/私有只读查询），零代码/配置/资金改动。
+
+---
+
+## 08:25–08:34 方案 A：现货网格粉尘敞口修复、重启与实盘观察（代码 `5cd53fc`）
+
+**结论先行**：方案 A 已完成红证、修复、门禁、全量回归、提交和授权重启；观察窗内粉尘敞口误拦截为 0，并出现首条真实现货网格 BUY 信号，证明缺陷修复已走到信号生成层。但该 SUI-USDT 信号被下游 `regime_gate` 以 `extreme_volatility` 拦截，**没有现货订单或成交，不能宣称端到端首单恢复**。高风险门禁属于保护性行为，本轮未放宽。
+
+### 红证与最小修复
+- 新测试先在旧代码运行：**2 failed / 1 passed**；两个失败均复现 `skip buy, symbol exposure`，真实持仓超额仍拦截的用例通过。
+- 新增 `strategies/spot_grid_dust.py`：余额市值 `<0.01 USDT`，或数量 `<max(minSz, lotSz)`，在现货网格敞口检查中按 0 计；真实可交易持仓仍按 `holdings * ref_price` 计入。
+- `spot_grid_strategy.py` 仅改用 `dust_adjusted_exposure`，全策略总持仓上限、最小 lot、USDT 余额和数量精度等后续门禁不变；存量文件保持 1252 行，`_trigger_grid_order` 保持 191 行。
+- 三个回归场景：市值粉尘可发首单信号、低于最小交易数量的粉尘可发首单信号、真实持仓导致超额仍拒绝。
+
+### 验证、提交与重启
+- 语法/导入检查：`SYNTAX_IMPORT_OK`。
+- 定向测试：`tests/unit/test_spot_grid_strategy.py` **71 passed**。
+- 复杂度冻结门禁：PASS（448 文件、230039 LOC、68 个超长函数；新模块基线已显式披露刷新）。
+- 架构指标门禁：PASS（19 包、0 环）。
+- 全量回归：**6547 passed, 1 xfailed, 49 warnings in 271.04s**。
+- 回归 state-guard 另有两条须保留披露的警告：`agi_decision_lineage.json <- polluted_not_restored`、`agi_pending_actions.json.history.json <- polluted_not_restored`；guard 为避免回写实盘运行期间状态而未恢复，不能解释为已清理。
+- 代码提交：`5cd53fc fix(strategies): 现货网格粉尘余额不计敞口，修复首单永拒（方案A）`（4 files，76 insertions，6 deletions）；重启前 `strategies/`、`tests/` 与 HEAD 无差异。
+- 按授权流程执行 stop.py，独立复核 `CONFIRMED: zero python` 后启动；08:25:08 health 首次全绿，最终稳定主引擎心跳 PID **48332**（venv 壳 60068 → 真实解释器 48332，正常父子结构），心跳起点 `2026-11-22T08:27:17.545838`。
+
+### 实盘观察窗：08:27:17–08:34:41.931
+- 现货网格已 RUNNING 并建网：BTC 6 层、ETH 9、XRP 8、ARB 7、SUI 5。
+- `skip buy, symbol exposure`：**0**；旧的粉尘首单永拒形态未再出现。
+- 08:31:23.407：`Spot Grid BUY signal: SUI-USDT @ 0.6476 x 37.851900`，**真实信号 1 条**。
+- 对应漏斗 08:31:23.399：`reject ... strategy=spot_grid ... gate=regime_gate ... high-risk regime extreme_volatility blocks spot_grid long`；现货订单/成交日志 **0**，`position_state.json` 在 08:33:28 仍为 `positions={}`、`position_count=0`。
+- 因此本轮只确认「粉尘误拦截解除＋真实信号生成」，首笔真实订单/成交及后续 `[PROFIT_SWEEP]` 仍待后续自然行情验证；未人工造仓、未放宽 `regime_gate`。
+- 08:34:45 实测 health HTTP 200：`status=ok`、`trading_engine=healthy`、`watchdog_phase=running`、`dashboard=running`、heartbeat_age=7s、restart_count=0；外部看门狗 `OKXQT_ExternalWatchdog=Ready`。
+- 观察窗 2314 行日志：0 Traceback；**1 ERROR** 为 08:28:59 订单对账拉取交易所订单 `TimeoutError`，随后有 `orders=1, positions=0` 对账告警，列入后续跟踪，未在本修复中改动该路径。
+- 同窗另有 **65 CRITICAL**：38 条 `EMERGENCY REGIME`（极端波动保护上下文）＋27 条既有 `#129` 无持仓人工豁免发布记录；不记为「零错误」，也不据此擅自减仓（当前持仓为 0）。

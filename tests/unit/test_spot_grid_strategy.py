@@ -822,3 +822,53 @@ class TestQuantityPrecision:
 
         s._signal_callback.assert_not_awaited()
         assert "ETH-USDT" not in s._active_positions  # 粉尘仓仍按已清理处理
+
+
+class TestDustExposureFirstBuy:
+    """2026-11-22 根因：粉尘余额 > 1e-9 容差 + base_position==cap ⇒ 首单永拒。
+
+    方案 A：数量 < max(minSz,lotSz) 或市值 < 0.01 USDT 的余额在敞口检查中按 0 计；
+    真实持仓超额仍必须拦截。
+    """
+
+    def _arm_buy(self, s, holdings, price):
+        from types import SimpleNamespace
+        s._get_effective_capital = lambda: 1000.0   # trading_capital=800
+        s._get_allocation = lambda: 0.2             # base=160 == cap（复现生产形态）
+        s._grid_trend_decision = AsyncMock(return_value=SimpleNamespace(allow_new_entry=True, core_ratio=0))
+        s._get_current_holdings = AsyncMock(return_value=holdings)
+        s._get_available_usdt_balance = AsyncMock(return_value=10000.0)
+        s.okx_client.get_ticker_async = AsyncMock(return_value={"last": price})
+        s.okx_client.get_instrument_info_async = AsyncMock(return_value={"lotSz": "0.001", "minSz": "0.001"})
+        s._signal_callback = AsyncMock()
+
+    @pytest.mark.asyncio
+    async def test_dust_value_does_not_block_first_buy(self):
+        """市值 < 0.01 USDT 的粉尘（生产实测 ARB≈4.78e-06 USDT）不得拦截首单。"""
+        s = _make_strategy()
+        self._arm_buy(s, holdings=1.8896663e-09, price=2.0)  # 市值 3.78e-9 USDT
+
+        await s._trigger_grid_order("XRP-USDT", "buy", 2.0, 1)
+
+        s._signal_callback.assert_awaited_once()
+        assert s._signal_callback.await_args.args[0].direction == "buy"
+
+    @pytest.mark.asyncio
+    async def test_dust_quantity_below_min_lot_does_not_block_first_buy(self):
+        """数量 < max(minSz,lotSz) 但市值 >= 0.01 USDT 的余额同样按粉尘计。"""
+        s = _make_strategy()
+        self._arm_buy(s, holdings=0.0005, price=100.0)  # 市值 0.05，数量 < 0.001
+
+        await s._trigger_grid_order("XRP-USDT", "buy", 100.0, 1)
+
+        s._signal_callback.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_real_holdings_over_cap_still_blocked(self):
+        """真实持仓（非粉尘）叠加首单超 cap 必须继续拦截。"""
+        s = _make_strategy()
+        self._arm_buy(s, holdings=50.0, price=2.0)  # 市值 100，100+160 > 160
+
+        await s._trigger_grid_order("XRP-USDT", "buy", 2.0, 1)
+
+        s._signal_callback.assert_not_awaited()

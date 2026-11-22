@@ -19,6 +19,7 @@ from services.spot_trend_hold import (
 )
 from utils.helpers import get_price_precision
 from strategies.state_persistence import PersistentStrategy
+from strategies.spot_grid_dust import dust_adjusted_exposure
 
 
 class SpotGridStrategy(PersistentStrategy):
@@ -753,8 +754,7 @@ class SpotGridStrategy(PersistentStrategy):
             base_position = min(base_position, max_symbol_exposure)
             current_holdings = await self._get_current_holdings(symbol)
             ticker = await self.okx_client.get_ticker_async(symbol)
-            ref_price = float(ticker["last"]) if ticker else price
-            current_holdings_value = current_holdings * ref_price
+            current_holdings_value = await dust_adjusted_exposure(self.okx_client, symbol, current_holdings, float(ticker["last"]) if ticker else price)
             if current_holdings_value + base_position > max_symbol_exposure + 1e-9:
                 logger.debug(f"Spot Grid {symbol}: skip buy, symbol exposure {current_holdings_value:.2f} + {base_position:.2f} > cap {max_symbol_exposure:.2f}")
                 return

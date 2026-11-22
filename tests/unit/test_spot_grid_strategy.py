@@ -886,3 +886,18 @@ class TestDustExposureFirstBuy:
         await s._trigger_grid_order("XRP-USDT", "buy", 2.0, 1)
 
         s._signal_callback.assert_not_awaited()
+
+
+class TestSpotGridConfigSchema:
+    """2026-11-22：SpotGridStrategyConfig 未开 extra='allow' 时，
+    load_config() 的 model_dump 会静默丢弃 max_order_usdt，导致实盘缩单失效。"""
+
+    def test_max_order_usdt_survives_validation(self):
+        from configs.settings import SpotGridStrategyConfig
+
+        cfg = SpotGridStrategyConfig(
+            **_make_config()["strategies"]["spot_grid"],
+            min_signal_quality=0.2,
+            max_order_usdt=8.0,
+        )
+        assert cfg.model_dump()["max_order_usdt"] == 8.0

@@ -290,6 +290,7 @@ class ArbitrageStrategyConfig(BaseModel):
 
 class SpotGridStrategyConfig(BaseModel):
     enabled: bool
+    max_order_usdt: Optional[float] = Field(default=None, ge=0.0)
     grid_count_min: int = Field(ge=2)
     grid_count_max: int = Field(ge=2)
     dynamic_adjust_interval: int = Field(gt=0)
@@ -312,7 +313,6 @@ class SpotGridStrategyConfig(BaseModel):
     grid_reset_delay: int = Field(ge=0)
     volume_filter_enabled: bool
     volume_threshold_ratio: float = Field(ge=0)
-
     @model_validator(mode="after")
     def check_grid_range(self) -> "SpotGridStrategyConfig":
         if self.grid_count_min > self.grid_count_max:

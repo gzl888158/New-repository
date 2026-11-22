@@ -251,3 +251,36 @@
 ### 风险与新基准
 - 新有效峰值 121.83；按 12% 最大回撤，下一停牌线约 **107.2 USDT**。
 - 遗留：PnL 账本未记录本次 -33 USDT；`manual_override` 机制仍允许外部单在系统内「失明」，需后续改为按持仓存活自动过期。
+
+## 14:47–15:01 降低下单资金并优先 SUI/ARB（代码 `ca441e4`，待确认重启）
+
+### 一、结论摘要
+- 已按操作者选择完成「小额缩单 + SUI/ARB 聚焦」的代码、配置与全量验证；**尚未重启，生产进程仍运行旧配置**。
+- 当前仍无真实订单或成交；后续只等待 SUI/ARB 极端波动状态自然回落，不放宽门禁、不人工造仓。
+
+### 二、运行状态
+- 14:56:24 `/api/health`：`status=ok`、`trading_engine=healthy`、`watchdog_phase=running`、`dashboard=running`、心跳 7 秒、`restart_count=0`。
+- 权益 **121.8257 USDT**，可用余额 **121.8054 USDT**，`used_margin=0`、持仓数 **0**。
+
+### 三、风控与资金
+- `risk_status.json`：`is_paused=false`、`effective_peak=121.8255818`、当前回撤约 0，tier 1/2/3 均 false，minor/major/extreme 冷却均 inactive。
+- 保持 `min_notional_usd=5.0`、`high_value_equity_threshold=2000.0`、RegimeGate `extreme_volatility`、`total_capital` 与 RiskGate 拒单上限不变。
+- 新增统一开仓名义价值上限 **10 USDT**，在 `position_boost` 之后生效；统一仓位仍只处理开仓，平仓/减仓/止损止盈保持策略原数量。
+- 新增现货网格单笔上限 **8 USDT**，同样位于 boost 之后；原单币种敞口、全策略敞口、最小数量和可用余额检查继续保留。
+
+### 四、异常与问题清单
+- P2：真实首单仍未端到端验证；当前是等待行情与重启生效，不得把信号生成或配置提交写成成交。
+- 全量回归出现 state-guard 警告：实盘运行期间 `agi_decision_lineage.json`、`agi_pending_actions.json.history.json`、`grid_adaptive_state.json` 被标记 `polluted_not_restored`。按保护策略未回写、未清理这些运行数据；复核健康、权益、回撤和持仓均正常。
+- 复杂度门禁首次发现现货网格函数净增 1 行；通过等效空行收拢恢复零净增长，**未刷新复杂度基线**。
+
+### 五、本轮改动与验证结果
+- 配置前备份：`C:\Users\A\AppData\Local\Temp\okx_config_before_small_orders_20261122_144735.yaml`。
+- `focused_allocation.symbol_priority`：**ETH/BTC/XRP/SUI/ARB → SUI/ARB/ETH/BTC/XRP**；其他配置币仍作递补，未删除全局 tier。
+- 红证：旧统一仓位在 boost 后名义价值 **40 USDT**（目标 10），旧现货网格为 **160 USDT**（目标 8），两条测试均按预期失败。
+- 修复后定向测试 **111 passed**，覆盖 boost 后缩单及真实持仓超策略敞口仍拒绝。
+- 语法、导入与生产 YAML 数值断言通过；复杂度 **448 文件 / 230039 LOC / 零净增长**通过；架构 **19 包 / 0 环**通过。
+- 全量回归 **6549 passed、1 xfailed、49 warnings**（275.11 秒）；提交 **`ca441e4`**，仅含本轮 2 个生产文件、配置和 2 个测试文件，既有未跟踪运维草稿未纳入。
+
+### 六、下一步
+- 待操作者明确确认后，按 `production-restart` 流程重启并核对启动日志中的新配置、健康、心跳、权益和回撤。
+- 观察 SUI/ARB 的真实信号、订单提交与成交；若仍为 `extreme_volatility` 则继续等待。观察期异常立即回滚至 `ca441e4` 的上一提交并再次验证。

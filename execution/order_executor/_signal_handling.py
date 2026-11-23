@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Dict, Any
 from loguru import logger
 from kernel.direction_unifier import DirectionUnifier
-from kernel.manual_override_scope import is_protected_symbol
+from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 
 
 class SignalHandlingMixin:
@@ -290,6 +290,7 @@ class SignalHandlingMixin:
         if not exec_cfg.get("orphan_stop_loss_enabled", False):
             return
         if is_protected_symbol(symbol, "孤儿持仓止损/止盈循环"):
+            guard_skip_receipt(symbol, "孤儿持仓止损/止盈循环")
             return
 
         sl_pct = float(exec_cfg.get("orphan_stop_loss_pct", 0.015))

@@ -17,7 +17,7 @@ from loguru import logger
 
 from utils.atomic_writer import atomic_write_json
 from kernel.order_ownership import own_orders, build_own_clordid
-from kernel.manual_override_scope import is_unowned_risk_order
+from kernel.manual_override_scope import guard_skip_receipt, is_unowned_risk_order
 
 
 class RecoveryStatus(Enum):
@@ -396,6 +396,7 @@ class TradingRecoveryService:
 
                 # #190: 这里按交易所全量持仓取数，绕开执行器 ⇒ 手动开单豁免必须自己问。
                 if is_unowned_risk_order("trading_recovery", position.symbol):
+                    guard_skip_receipt(position.symbol, "trading_recovery 减仓")
                     exempt_count += 1
                     continue
 
@@ -597,6 +598,7 @@ class TradingRecoveryService:
 
                 # #190: 与减仓同一条越权风险——全量持仓直接市价全平，且不经过执行器。
                 if is_unowned_risk_order("trading_recovery", position.symbol):
+                    guard_skip_receipt(position.symbol, "trading_recovery 全平")
                     exempt_count += 1
                     continue
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from loguru import logger
 import numpy as np
 
-from kernel.manual_override_scope import is_protected_symbol
+from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 
 
 def _finite(value: Any, default: float = 0.0) -> float:
@@ -360,6 +360,7 @@ class BlackSwanProtection:
                 try:
                     symbol = pos_data.get("instId", "")
                     if is_protected_symbol(symbol, "黑天鹅紧急全平"):
+                        guard_skip_receipt(symbol, "黑天鹅紧急全平")
                         continue  # 手动开单仓由操作者自己处置，本系统不替用户全平
                     pos_side = pos_data.get("posSide", "net")
                     pos_qty = _finite(pos_data.get("pos", 0), 0.0)

@@ -22,7 +22,7 @@ from loguru import logger
 
 from core.tp_sl_monitor import TpSlMonitor
 from kernel.algo_order_scope import ForeignAlgoScope, algo_client_id, own_algos
-from kernel.manual_override_scope import is_protected_symbol
+from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 
 
 def _safe_int(value: Any, default: Any = None) -> Any:
@@ -429,6 +429,7 @@ class ConditionalOrderManager:
 
                     symbol = order.get("instId", "")
                     if is_protected_symbol(symbol, "条件单交易所侧同步认领"):
+                        guard_skip_receipt(symbol, "条件单交易所侧同步认领")
                         continue  # 手动开单仓上的条件单属于用户：不认领，后续 51261 清理/裸仓撤仓就不会碰到它
                     coin_qty = sz
                     if symbol:
@@ -2022,6 +2023,7 @@ class ConditionalOrderManager:
                 try:
                     inst_id = pos_data.get("instId", "")
                     if is_protected_symbol(inst_id, "条件单心跳补挂止损/止盈"):
+                        guard_skip_receipt(inst_id, "条件单心跳补挂止损/止盈")
                         continue  # 手动开单仓：本系统不替它挂 SL/TP，交易所侧触发就是替用户平仓
                     pos_side = pos_data.get("posSide", "net")
                     # 账本一致性（修复4）：pos 是 OKX 合约张数，转币数再交 place_stop_loss

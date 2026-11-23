@@ -330,3 +330,49 @@
 - 本轮关闭 **#231**（框架外持仓侵入引擎 PnL 判据的第二条通道——第一条是 #229 的名义占比族）；
 - 队列：#234 → #237 → #243/#244/#245/#254，其后 #211/#210/#197/#219/#212；
   #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。
+
+---
+
+## §72 第 57 轮：#234 幽灵平仓终止态（`c6ade4b` + `56f5305`，已重启装载）
+
+### 72.1 问题
+
+幽灵平仓每小时重试 11 次无终止态。策略 `_position_state` 标记持仓 "open"，但交易所持仓量在执行器侧因 lot-size 取整为 0，平仓信号被拒（`close_qty_zero_no_exchange_position`），但 `_position_state` 永不清理，导致无限重试循环。
+
+### 72.2 根因
+
+两层问题：
+1. `TrendLifecycleMixin._monitor_loop` 有超限守卫——原逻辑仅在 `open_count > max` 时同步，导致正常持仓下幽灵仓永不被清理（**已在第 56 轮修复**）；
+2. `TrendStrategyBase._sync_positions_with_exchange` 无条件同步但无法清理交易所仍报告的持仓。执行器拒绝平仓（qty=0）但策略无反馈 → 每 `loop_interval`（Donchian 3600s）重试一次，无终止态。
+
+### 72.3 修复
+
+双向反馈机制：
+- **执行器侧**：`_record_close_reject_event` 写拒绝事件到 `data/close_reject_events.jsonl`（`execution/order_executor/_dependency_setup.py:155-176`）；
+- **策略侧**：`_consume_close_reject_events` 读 JSONL 并返回连续拒绝次数 ≥ 3 的 symbol 集合（`strategies/_trend_base.py:505-565` + `strategies/trend/_lifecycle.py:113-145`）；
+- **同步侧**：`_sync_positions_with_exchange` 从 `exchange_symbols` 中减去强制清理集合，使幽灵仓在下一次同步时被清理（`strategies/_trend_base.py:530-532` + `strategies/trend/_lifecycle.py:69-72`）。
+
+### 72.4 测试
+
+新建 `tests/unit/test_234_ghost_close_termination.py`，5 单测 3 类：
+- `TestConsumeCloseRejectEvents`（3 测）：文件不存在返回空集、返回超阈值 symbol、读后截断文件；
+- `TestSyncWithForceRemove`（1 测）：同步时强制清理连续拒绝的幽灵仓；
+- `TestExecutorWritesRejectEvents`（1 测）：执行器拒绝平仓时写入 JSONL 事件。
+
+全 PASS。
+
+### 72.5 重启链
+
+- 备份 `backup/pre_r57_restart_20261123_123300` VERIFY OK（trading.db 91MB / orders.db 10MB / 45 JSON）；
+- 停栈 PID 45452 → 看门狗拉起 PID 65004（boot 12:34:09）→ 主引擎 PID 56380；
+- 观察窗双读数（12:36:19 uptime=120s / 12:37:25 uptime=190s）0 错误、daily_pnl≈0、equity=0.000、KillSwitch 状态未变（继承引擎自武装态）、持仓 0；
+- 复杂度 448 files / LOC **230263** / **69** long functions（+1 file +243 LOC +1 func，测试与反馈链路，bug fix 容忍度内），架构 19 packages / 0 cycles；
+- 全量回归 **6579 passed + 1 xfailed / 453.93s**（0 failed）。
+
+**钱面**：11-23 订单 0 笔（末笔 11-21 10:56:08）、持仓 0、KillSwitch 保持引擎 11-22 21:46:54 自武装态（`risk_volatility value=1.0000`，#243 饱和度量），解除只属您的命令。
+
+### 72.6 登记与队列
+
+- 本轮关闭 **#234**（幽灵平仓每小时重试 11 次无终止态）；
+- 队列：#237 → #243/#244/#245/#254，其后 #211/#210/#197/#219/#212；
+  #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。

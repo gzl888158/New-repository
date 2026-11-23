@@ -5,7 +5,7 @@ from typing import Dict, Any, Optional
 from loguru import logger
 
 from utils.helpers import safe_float
-from kernel.manual_override_scope import is_protected_symbol
+from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 from kernel.order_ownership import build_own_clordid
 
 
@@ -345,6 +345,7 @@ class AccountManager:
             item = position_list.pop(0)
             position = item["position"]
             if is_protected_symbol(position.symbol, "账户总杠杆超限减仓"):
+                guard_skip_receipt(position.symbol, "账户总杠杆超限减仓")
                 continue  # 手动开单仓不碰；杠杆只能靠本系统自己的仓压下来
 
             side = "sell" if position.side == "long" else "buy"

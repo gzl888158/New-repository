@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from loguru import logger
 import numpy as np
 
-from kernel.manual_override_scope import is_protected_symbol
+from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 from kernel.order_ownership import build_own_clordid
 
 from kernel.direction_unifier import DirectionUnifier
@@ -368,6 +368,7 @@ class CorrelationRiskControl:
             reduced_count = 0
             for pos in sorted_positions:
                 if is_protected_symbol(pos.symbol, "相关性超限减仓"):
+                    guard_skip_receipt(pos.symbol, "相关性超限减仓")
                     continue  # 手动开单仓不参与减仓排序；它仍计入相关性度量
                 is_high_corr = False
                 for other in positions:

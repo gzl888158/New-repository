@@ -53,6 +53,15 @@ def protected_symbols() -> Set[str]:
     return set(_protected)
 
 
+def guard_skip_receipt(symbol: str, context: str) -> None:
+    """#237: 逐条处置回执——每次豁免守卫跳过都必须留痕，不限频。
+
+    `is_protected_symbol` 的 CRITICAL 按 symbol 300s 限频，数量级对不上实盘动作频次。
+    每个调用点在跳过时调用本函数，WARNING 级别、不限频、格式统一，供审计扫描。
+    """
+    logger.warning(f"[guard-disposition] {context} skipped {symbol}: manual_override 白名单持仓")
+
+
 def is_protected_symbol(symbol: str, context: str = "") -> bool:
     """该 symbol 是否为手动开单持仓（自动风险处置必须绕行）。
 

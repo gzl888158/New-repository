@@ -5,7 +5,7 @@ from typing import Dict, Any
 from loguru import logger
 from datetime import datetime
 
-from kernel.manual_override_scope import is_protected_symbol
+from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 
 
 class TaskInfraMixin:
@@ -98,6 +98,7 @@ class TaskInfraMixin:
                     if not position or float(position.quantity) == 0:
                         continue
                     if is_protected_symbol(position.symbol, "L5 紧急全平 close_all"):
+                        guard_skip_receipt(position.symbol, "L5 紧急全平 close_all")
                         skipped_protected += 1
                         continue
                     if not hasattr(self.order_executor, 'handle_signal'):

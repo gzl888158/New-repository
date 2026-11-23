@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Dict, Optional
 from loguru import logger
 
-from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
+from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol, set_protected_symbols
 from ._override_liveness import ensure_liveness_task, published_symbols
 
 
@@ -233,6 +233,7 @@ class RiskGateSyncMixin:
                     # UNI/AVAX/IOST/MINA，ETH 从未上榜），假 CRITICAL 既进告警面（#149 家族），
                     # 又会被操作者读成"引擎想平我的仓被挡住了"。跳过语义一字未动。
                     if is_protected_symbol(symbol, "黑名单强制平仓"):
+                        guard_skip_receipt(symbol, "黑名单强制平仓")
                         continue  # 手动开单仓不替用户平：黑名单只约束本系统自己开的仓
 
                     # 冷却检查：避免平仓信号发出后仓位尚未成交而重复下单

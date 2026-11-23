@@ -46,7 +46,7 @@ from loguru import logger
 
 from core.account_equity import parse_equity_breakdown
 from core.position_caliber import comparable_margin_ratio, position_notional
-from kernel.manual_override_scope import is_protected_symbol
+from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 from kernel.order_ownership import build_own_clordid
 from utils.helpers import resolve_data_dir
 
@@ -1059,9 +1059,16 @@ class PositionManager:
 
         # 按亏损程度排序持仓（亏损最大的在前）；管辖权隔离(复盘): grid 仓由网格自身 SL/TP 管理, 不参与回撤逐档砍仓(24h XRP 被逐档砍光之源)
         # 手动开单白名单同样剔除：本循环按 symbol 遍历全部交易所持仓，无归属判定就会砍到用户的仓
+        _filtered_positions = []
+        for k, p in self._positions.items():
+            if p.strategy_name == "grid":
+                continue
+            if is_protected_symbol(p.symbol, "回撤逐档减仓"):
+                guard_skip_receipt(p.symbol, "回撤逐档减仓")
+                continue
+            _filtered_positions.append((k, p))
         sorted_positions = sorted(
-            [(k, p) for k, p in self._positions.items()
-             if p.strategy_name != "grid" and not is_protected_symbol(p.symbol, "回撤逐档减仓")],
+            _filtered_positions,
             key=lambda x: x[1].unrealized_pnl,
         )
 

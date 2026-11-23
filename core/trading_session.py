@@ -30,7 +30,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
-from kernel.manual_override_scope import is_protected_symbol
+from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 from utils.helpers import resolve_data_dir
 
 
@@ -848,6 +848,7 @@ class TradingSessionManager:
                             if quantity == 0:
                                 continue
                             if is_protected_symbol(symbol, "会话排空 close_session/drain"):
+                                guard_skip_receipt(symbol, "会话排空 close_session/drain")
                                 skipped_protected += 1
                                 continue
                             raw_side = getattr(getattr(pos, "side", None), "value", None)

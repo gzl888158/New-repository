@@ -40,6 +40,13 @@ def judgments(labels, start_ms, step_h=1):
             for i, lb in enumerate(labels)]
 
 
+def _recent(days_ago: int = 1, hour: int = 0, minute: int = 0) -> datetime:
+    """走 `main()` 的夹具必须锚在「现在」：`--days`（默认 7）在 main :627 按 now 裁窗，
+    写死日期一过期 ⇒ `assert rc == 1` 必红、`assert rc == 2` 反成恒真（#227 同族）。"""
+    return (datetime.now() - timedelta(days=days_ago)).replace(
+        hour=hour, minute=minute, second=0, microsecond=0)
+
+
 # ── 1. 常数判断＝没有判断 ─────────────────────────────────────────────────
 def test_constant_label_is_zero_variance():
     start = int(datetime(2026, 11, 17, 0, 0).timestamp() * 1000)
@@ -198,7 +205,7 @@ def test_cannot_ask_is_never_reported_as_clean(tmp_path, capsys, monkeypatch):
     """行情不可达时：退出码 2，且 stdout 不得出现任何「结论性」字样。"""
     lineage = tmp_path / "lineage.json"
     lineage.write_text(json.dumps([
-        {"decision_id": f"d{i}", "cycle": i, "timestamp": (datetime(2026, 11, 17, i % 24, 0)).isoformat(),
+        {"decision_id": f"d{i}", "cycle": i, "timestamp": (_recent(1, i % 24, 0)).isoformat(),
          "inputs": {"regime": "trend_bearish", "equity": 121.0, "health_grade": "A"},
          "summary": {"alerts": 1, "actions": 1, "decision_quality": 0.5}} for i in range(30)]),
         encoding="utf-8")
@@ -217,7 +224,7 @@ def test_cannot_ask_is_never_reported_as_clean(tmp_path, capsys, monkeypatch):
 def test_cannot_ask_via_dataunavailable_is_rc2(tmp_path, capsys, monkeypatch):
     lineage = tmp_path / "lineage.json"
     lineage.write_text(json.dumps([
-        {"decision_id": f"d{i}", "timestamp": datetime(2026, 11, 17, 1, i).isoformat(),
+        {"decision_id": f"d{i}", "timestamp": _recent(1, 1, i).isoformat(),
          "inputs": {"regime": "trend_bearish"}, "summary": {}} for i in range(25)]), encoding="utf-8")
 
     class FakeOkx:
@@ -275,9 +282,9 @@ def test_no_write_creates_no_artifacts(tmp_path, monkeypatch):
     """`--no-write` 必须零副作用：不落 json/md/jsonl（#110 同一口径）。"""
     lineage = tmp_path / "lineage.json"
     lineage.write_text(json.dumps([
-        {"decision_id": f"d{i}", "timestamp": datetime(2026, 11, 16, 0, i).isoformat(),
+        {"decision_id": f"d{i}", "timestamp": _recent(1, 0, i).isoformat(),
          "inputs": {"regime": "trend_bearish"}, "summary": {}} for i in range(25)]), encoding="utf-8")
-    start = int(datetime(2026, 11, 16, 0, 0).timestamp() * 1000)
+    start = int(_recent(1, 0, 0).timestamp() * 1000)
     rows = [[str(start + k * H), "0", "0", "0", str(65000 - k * 60), "0", "0", "0", "1"]
             for k in range(60)]
 

@@ -932,3 +932,59 @@ sz 0.03/0.09/0.11/0.23（合计 0.46 张）vs 净空 0.17 张；止损单 0.23 �
 - 重启：**16:06:54**（watchdog 自动重启，PID 67700/64204）
 - 观察窗：引擎已加载新代码，正在处理订单（16:30-16:31 日志可见巡检/信号/风控活动）
 - 下一轮：#231（P1: 日亏熔断被手动仓浮亏触发）
+
+---
+
+## 八十一、#238 日志轮转使只扫明文的窗谓词静默漏读整段（P1）
+
+### 81.1 问题
+
+**背景**：每日 ~00:23 日志轮转任务把前一日 `trading_YYYY-MM-DD.log` 压成 `.log.zip` 并开当天新文件。
+只扫明文的窗谓词在跨轮转窗口上会静默漏掉整段——第 52 轮 23:59→00:23 那 24 分钟全在被压进 zip 的文件里，
+明文只剩当天 00:23 之后的部分，导致「窗内 CRITICAL 0 条」的假干净读数。
+
+**实证**：
+- `daily_check.py` line 91: `glob("trading_*.log")` 只匹配明文，漏掉 `.log.zip`
+- `rule_gate_liveness.py` line 164: `log_path.read_text()` 直接读明文，不处理 zip
+
+**对比**：其他 ops 脚本已正确处理（`_verify_r52_window.py`, `_r53_delivery_probe.py`, `_r55_emergency_probe.py`）。
+
+### 81.2 修复
+
+**daily_check.py**：
+1. 新增 `import zipfile` 与 `Iterator` 类型
+2. 新增辅助函数 `_iter_log_lines(log_path: Path) -> Iterator[str]`：
+   - 若 `.suffix == ".zip"`：用 `zipfile.ZipFile` 读取，逐行 yield
+   - 否则：用 `log_path.open()` 读取，逐行 yield
+3. `section_logs` 函数：
+   - glob 改 `trading_*.log*`（含 `.zip`）
+   - 用 `_iter_log_lines(fp)` 替代直接 `fp.open()`
+
+**rule_gate_liveness.py**：
+1. 新增 `import zipfile` 与 `Iterator` 类型
+2. 新增辅助函数 `_iter_log_lines(log_path: Path) -> Iterator[str]`（同上）
+3. `main` 函数：
+   - 默认日志路径优先检查 `.log.zip`（若存在），否则 `.log`
+   - 用 `_iter_log_lines(log_path)` 读取日志内容
+
+### 81.3 测试
+
+新建 `tests/unit/test_238_log_rotation_zip.py` 5 测试全 PASS：
+
+- **test_iter_log_lines_plain_text**：验证明文日志读取
+- **test_iter_log_lines_zip**：验证 zip 日志读取
+- **test_section_logs_handles_zip**：验证 `section_logs` 能读取 zip 文件
+- **test_rule_gate_liveness_iter_log_lines**：验证 `rule_gate_liveness._iter_log_lines` 两种格式
+- **test_rule_gate_liveness_handles_zip_log**：验证主函数能读取 zip 日志
+
+### 81.4 回归与复杂度
+
+- 全量回归：**6326 passed / 197.20s**（0 failed，+5 新测）
+- 复杂度：未更新 baseline（ops 脚本改动不影响生产代码复杂度）
+
+### 81.5 登记与队列
+
+- 本轮关闭 **#238**（P1: 日志轮转使只扫明文的窗谓词静默漏读整段）
+- 提交：**c34a007**
+- 无需重启（ops 脚本，非生产引擎代码）
+- 下一轮：#239（P1: 随机符号/持有时长基准剥离 β）

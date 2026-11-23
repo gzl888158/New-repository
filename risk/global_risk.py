@@ -54,6 +54,10 @@ class GlobalRiskControl:
         self._hourly_pnl = 0.0
         self._weekly_pnl = 0.0
 
+        # #231：框架外持仓浮盈/浮亏隔离——从权益中扣除手动仓的未实现盈亏，
+        # 避免手动仓浮亏触发引擎的日亏/时亏/周亏熔断。
+        self._foreign_unrealized_pnl = 0.0
+
         # 1-1 单一 RiskPolicy：外部划转（充值/提现）追踪，避免划转误触发日亏/回撤
         self._last_known_equity = 0.0
         self._last_known_upl = 0.0
@@ -508,12 +512,17 @@ class GlobalRiskControl:
         if self._initial_equity is None:
             self._initial_equity = equity
 
-        current_time = datetime.now()
-        self._roll_period_baselines(equity, current_time)
+        # #231：引擎自有权益 = 账户总权益 - 框架外持仓未实现盈亏。
+        # 手动仓浮亏不进入引擎的日亏/时亏/周亏判据，避免「别人亏钱、引擎停摆」。
+        # _foreign_unrealized_pnl 由同循环的 _check_position_risk 缓存，滞后最多 5s。
+        engine_equity = equity - self._foreign_unrealized_pnl
 
-        self._daily_pnl = equity - self._daily_start_equity
-        self._hourly_pnl = equity - self._hourly_start_equity
-        self._weekly_pnl = equity - self._weekly_start_equity
+        current_time = datetime.now()
+        self._roll_period_baselines(engine_equity, current_time)
+
+        self._daily_pnl = engine_equity - self._daily_start_equity
+        self._hourly_pnl = engine_equity - self._hourly_start_equity
+        self._weekly_pnl = engine_equity - self._weekly_start_equity
 
         # 保存当前权益，供导出使用
         self._current_equity = equity
@@ -582,11 +591,11 @@ class GlobalRiskControl:
             ("max_drawdown", drawdown >= self._max_drawdown,
              f"Max drawdown {drawdown:.2%} exceeded threshold {self._max_drawdown:.2%} (effective_peak={self._effective_peak:.2f}, current={equity:.2f})", self._handle_max_drawdown),
             ("daily_loss", daily_loss_ratio <= -self._daily_max_loss,
-             f"Daily loss {self._daily_pnl:.2f} exceeded threshold {self._daily_max_loss:.2%}", self._handle_daily_loss),
+             f"Daily loss {daily_loss_ratio:.2%} exceeded threshold {self._daily_max_loss:.2%}", self._handle_daily_loss),
             ("hourly_loss", hourly_loss_ratio <= -self._hourly_max_loss,
-             f"Hourly loss {self._hourly_pnl:.2f} exceeded threshold {self._hourly_max_loss:.2%}", self._handle_hourly_loss),
+             f"Hourly loss {hourly_loss_ratio:.2%} exceeded threshold {self._hourly_max_loss:.2%}", self._handle_hourly_loss),
             ("weekly_loss", weekly_loss_ratio <= -self._weekly_max_loss,
-             f"Weekly loss {self._weekly_pnl:.2f} exceeded threshold {self._weekly_max_loss:.2%}", self._handle_weekly_loss),
+             f"Weekly loss {weekly_loss_ratio:.2%} exceeded threshold {self._weekly_max_loss:.2%}", self._handle_weekly_loss),
         ]
 
         for check_name, condition, message, handler in checks:
@@ -604,6 +613,8 @@ class GlobalRiskControl:
     async def _check_position_risk(self):
         positions = await asyncio.to_thread(self.okx_client.get_positions)
         if not positions:
+            # #231：无持仓时框架外盈亏归零
+            self._foreign_unrealized_pnl = 0.0
             return
 
         # 获取账户总权益用于计算分品种仓位占比
@@ -616,6 +627,8 @@ class GlobalRiskControl:
         # 按symbol聚合持仓保证金（同symbol可能有多策略）
         symbol_margins: Dict[str, float] = {}
         parsed_positions = []
+        # #231：累计框架外持仓的未实现盈亏，用于从权益中扣除
+        foreign_upl = 0.0
 
         for pos_data in positions:
             position = self.okx_client._parse_position(pos_data)
@@ -628,6 +641,10 @@ class GlobalRiskControl:
             # 极小保证金仓位（<1 USDT）跳过亏损比率检查，仅依赖 liqPx 距离检测
             # 避免因 DB 恢复仓位或 cross-margin 模式下 margin 估算失真导致的误报
             margin_too_small = position.margin < 1.0
+
+            # #231：累计框架外持仓的未实现盈亏
+            if self._is_manual_override(position.symbol):
+                foreign_upl += position.unrealized_pnl
 
             parsed_positions.append(position)
             self.redis_cache.set_position(position)
@@ -712,6 +729,9 @@ class GlobalRiskControl:
                             if excess_ratio > 0.1:  # 超过10%才减
                                 logger.warning(f"Reducing {symbol} by {excess_ratio*100:.0f}% due to single symbol limit")
                                 await self._reduce_position(pos, excess_ratio)
+
+        # #231：缓存框架外持仓未实现盈亏，供 _check_account_risk 扣除
+        self._foreign_unrealized_pnl = foreign_upl
 
     async def _check_consecutive_losses(self):
         try:

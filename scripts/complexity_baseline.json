@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-23T10:55:09",
+  "generated_at": "2026-11-23T11:52:47",
   "func_soft_limit": 150,
   "file_count": 448,
-  "total_loc": 230140,
+  "total_loc": 230160,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -340,7 +340,7 @@
     "risk/correlation_risk.py": 572,
     "risk/diversification_optimizer.py": 1620,
     "risk/dynamic_allocator.py": 2499,
-    "risk/global_risk.py": 1677,
+    "risk/global_risk.py": 1697,
     "risk/manual_margin_snapshot.py": 90,
     "risk/margin_attribution.py": 103,
     "risk/notebook_fallback.py": 397,
@@ -505,6 +505,7 @@
     "orchestration/scheduler/_scheduler.py::start": 292,
     "risk/adaptive_controller.py::__init__": 224,
     "risk/dynamic_allocator.py::_waterfall_allocation": 153,
+    "risk/global_risk.py::_check_account_risk": 152,
     "sandbox/sandbox_engine.py::_execute_signal": 183,
     "services/market_regime_engine.py::_resolve_regime": 165,
     "services/regime_gate.py::evaluate": 219,

@@ -122,7 +122,7 @@ state-guard 在定向跑时报 `risk_status.json` / `agi_decision_lineage.json` 
 
 ### 6. 新登记（只读实测，未改码）
 
-- **#281 `plan.adjustments` 全仓无回写消费方 ⇒ 动态预算块整体是**审计面**不是缩量面**：
+- **#281 `plan.adjustments` 全仓无回写消费方 ⇒ 动态预算块整体是「审计面」不是缩量面**：
   写入点 `risk_budget_engine.py:960`，读取只有 `to_dict()`（`:182`）与触发文案循环（`:1062`）；
   生产调用方仅 `_decision_loops.py:1187`（喂告警文本）与 `dashboard/risk_budget_routes.py:167`（回 JSON）。
   后果：本轮 #268/#280 修的是**一段本来就无人执行的代码的正确性**——交付的是「口径不再撒谎、分支可达」，
@@ -153,16 +153,17 @@ state-guard 在定向跑时报 `risk_status.json` / `agi_decision_lineage.json` 
   杠杆帽**从未恢复**，其 `_load_state` 也只恢复 snapshots/lever caps 而**不恢复 budget_amount**。
   修法方向（须设计轮，不在本轮做）：两个写主分文件（`risk_budget_state.json` vs `adaptive_risk_state.json`）
   或改 merge-on-write，并把「字段缺失」从 `False` 改成显式 `unknown` ⇒ fail-closed 恢复。
+- **#283 冲突双 sink 计数差 41%（原「两倍开销」判定已撤回）**：同口径下 11-23 当日 `conflicts.jsonl` **65,526 行** vs 窗内
+  `[RegimeArbiter] conflict` WARNING **38,723 条**（扫 397,275 行，含轮转 zip）⇒ 探针首版「每次冲突付两倍开销」
+  **未证实**，已降级为待归因项（四种候选解释逐一证伪，见任务描述）。**本轮结论以「差值未归因」为准**，
+  不引用「两倍开销」。
 - **#284 本轮新增的保护性开关自身没有可见出口**（自我发现，形状＝#258）：
   `kelly_allow_regime_amplify` 的读数只在 `AdaptiveKelly.get_kelly_summary()["regime_amplify_allowed"]`
   （`risk/dynamic_allocator.py:2108`），其唯一生产调用方是 `core/adaptive_position_sizer.py:534` 的
   `get_config_summary()`，而该函数经普查**生产零消费者**（全仓 3 处命中＝1 def ＋ 2 test）。
   即：**本轮把放大关对了，但「关着」这件事运营者在任何面板上都读不到**，只能靠日志/进程内/单测证明——
   这正是第 69 轮 #258 的同一个病。修法＝给 `get_config_summary()` 或该单键挂一个只读看板出口（一行路由 ＋ 一例），
-  与 #272（仲裁统计零消费者）同批做最省重启。：同口径下 11-23 当日 `conflicts.jsonl` **65,526 行** vs 窗内
-  `[RegimeArbiter] conflict` WARNING **38,723 条**（扫 397,275 行，含轮转 zip）⇒ 探针首版「每次冲突付两倍开销」
-  **未证实**，已降级为待归因项（四种候选解释逐一证伪，见任务描述）。**本轮结论以「差值未归因」为准**，
-  不引用「两倍开销」。
+  与 #272（仲裁统计零消费者）同批做最省重启。
 
 ### 7. 刻意不做（全部登记，回归已按 `ecde5f2` 起跑，改 `.py` 会让这份背书作废 ⇒ #236）
 

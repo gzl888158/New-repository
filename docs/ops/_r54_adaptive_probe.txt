@@ -1,0 +1,81 @@
+[自适应证伪探针] 读取时刻 2026-11-23T10:09:26；窗口日=['2026-11-22', '2026-11-23']（最后一天为未闭合窗口，截止即本次读取时刻）
+
+== A. 自适应调参是否落地 ==
+  adaptive_tuning_ledger.json rows=50 mtime=2026-11-23T09:21:29
+  按 (source,status): {'execution_quality/audit': 28, 'auto_tune/confirmed': 21, 'auto_tune/observing': 1}
+  按 reason: {'execution_quality:probe_start': 14, 'execution_quality:probe_failed': 14, 'low_win_rate': 22}
+  账本方向：收紧=22 放宽=0 持平=0（放宽若为 0 而日志有放宽事件 ⇒ 放宽无回执）
+  轨迹 ema_trend: 0.5499999999999999 → 0.39999999999999997 → 0.39999999999999997 → 0.49999999999999994 → 0.5499999999999999 → 0.5499999999999999 → 0.39999999999999997 → 0.39999999999999997 → 0.7 → 0.39999999999999997 → 0.7 → 0.39999999999999997
+  轨迹 scalping: 0.39999999999999997 → 0.42999999999999994 → 0.39999999999999997
+  config.yaml 各策略 min_signal_quality（重启即回到这里）：
+    arbitrage = 0.45
+    grid = 0.45
+    scalping = 0.35
+    spot_grid = 0.2
+    spot_martingale = 0.3
+    trend = 0.4
+    ema_trend = 0.35
+    donchian_breakout = 0.35
+    sniper = 0.35
+    momentum_rotation = 0.35
+    bollinger_mean_reversion = 0.35
+    oscillation_harvest = 0.5
+  代码事实（不随本探针变化，供归因）：前向调参只写 config 字典 risk/adaptive_controller.py:1104，策略实例在 init 时快照 strategies/grid_strategy/_grid_strategy.py:249 / strategies/scalping/_config.py:142 / strategies/trend/_config.py:63；只有回滚路径热下发 risk/_adaptive_tuning_closed_loop.py:235。
+
+== B. 闭环自我评价能否为假 ==
+  2026-11-22 扫描行数=267119 来源=['trading_2026-11-22.log.zip=267119']
+    Confirm=4 Rollback=0 Confirm 的新成交样本数分布={0: 4} （调参前后胜率相同=0/4）
+    e.g. 2026-11-22 05:59:05.232 | INFO     | - | risk._adaptive_tuning_closed_loop:_evaluate_pending_tunings:247 - [CLOSED-LOOP] Confirm ema_trend.min_signal_quality=0.3999999999
+    e.g. 2026-11-22 10:27:28.251 | INFO     | - | risk._adaptive_tuning_closed_loop:_evaluate_pending_tunings:247 - [CLOSED-LOOP] Confirm scalping.min_signal_quality=0.39999999999
+    e.g. 2026-11-22 12:27:28.428 | INFO     | - | risk._adaptive_tuning_closed_loop:_evaluate_pending_tunings:247 - [CLOSED-LOOP] Confirm ema_trend.min_signal_quality=0.3999999999
+    Auto-tune 事件：收紧=4 放宽=1 原因={'low win_rate': 4, 'low utilization 0%': 1}
+    被「未结算观察窗」挡住的调参尝试=1748 条（同一账本内的观察窗阻塞态）
+  2026-11-23 扫描行数=126610 来源=['trading_2026-11-23.log=126610']
+    Confirm=2 Rollback=0 Confirm 的新成交样本数分布={0: 2} （调参前后胜率相同=2/2）
+    e.g. 2026-11-23 01:21:28.848 | INFO     | - | risk._adaptive_tuning_closed_loop:_evaluate_pending_tunings:247 - [CLOSED-LOOP] Confirm ema_trend.min_signal_quality=0.3999999999
+    e.g. 2026-11-23 07:21:28.992 | INFO     | - | risk._adaptive_tuning_closed_loop:_evaluate_pending_tunings:247 - [CLOSED-LOOP] Confirm ema_trend.min_signal_quality=0.7: win_rat
+    Auto-tune 事件：收紧=2 放宽=1 原因={'low win_rate': 2, 'low utilization 0%': 1}
+    被「未结算观察窗」挡住的调参尝试=855 条（同一账本内的观察窗阻塞态）
+
+== C. 唯一真正下发到实例的自适应路径 ==
+  2026-11-22 扫描行数=267119（来源=['trading_2026-11-22.log.zip=267119']）
+    已下发=42 条 / 主动跳过放松=11937 条 跳过原因={'non_relaxable_rejections_dominant': 11937}
+      x6 strategy=donchian_breakout value=0.6500 config_changed=True runtime_changed=False reason=capital_utilization_engine
+      x6 strategy=grid value=0.7500 config_changed=True runtime_changed=True reason=capital_utilization_engine
+      x6 strategy=spot_grid value=0.5000 config_changed=True runtime_changed=False reason=capital_utilization_engine
+      x6 strategy=donchian_breakout value=0.3500 config_changed=True runtime_changed=False reason=restore_initial_threshold
+      x6 strategy=grid value=0.4500 config_changed=True runtime_changed=True reason=restore_initial_threshold
+      x6 strategy=spot_grid value=0.2000 config_changed=True runtime_changed=False reason=restore_initial_threshold
+      x2 strategy=ema_trend value=0.6500 config_changed=True runtime_changed=False reason=capital_utilization_engine
+      x2 strategy=scalping value=0.6500 config_changed=True runtime_changed=True reason=capital_utilization_engine
+      x2 strategy=scalping value=0.3500 config_changed=True runtime_changed=True reason=restore_initial_threshold
+  2026-11-23 扫描行数=126610（来源=['trading_2026-11-23.log=126610']）
+    已下发=1 条 / 主动跳过放松=5556 条 跳过原因={'non_relaxable_rejections_dominant': 5556}
+      x1 strategy=ema_trend value=0.3500 config_changed=True runtime_changed=False reason=restore_initial_threshold
+
+== D. 资金侧自适应动作（idle-cash boost 是否进下单量） ==
+  2026-11-22 扫描行数=267119（来源=['trading_2026-11-22.log.zip=267119']）
+    Unified sizing OK=69 条，boost 取值分布={'2.00': 58, '1.00': 7, '1.66': 2, '1.82': 1, '1.65': 1}
+    「Position size boost」日志=0 条，「Resetting idle cash」=0 条
+      e.g. 2026-11-22 21:06:16.782 | INFO     | - | orchestration.scheduler._risk_monitor:_compute_unified_position_size:194 - Unified sizing OK: XRP-USDT-SWAP trend boost=1.00 qty=10.856585 
+      e.g. 2026-11-22 21:09:34.558 | INFO     | - | orchestration.scheduler._risk_monitor:_compute_unified_position_size:194 - Unified sizing OK: ARB-USDT-SWAP trend boost=1.00 qty=86.775425 
+  2026-11-23 扫描行数=126610（来源=['trading_2026-11-23.log=126610']）
+    Unified sizing OK=0 条，boost 取值分布={}
+    「Position size boost」日志=0 条，「Resetting idle cash」=0 条
+  快照 capital_utilization_state.json： {'utilization_rate': 0.0, 'position_boost': 2.0, 'recommended_action': 'boost_aggressive', 'equity_position_multiplier': 1.0, 'volatility_regime': 'high', 'status': 'low'} signal_threshold_adaptation 条数=0 mtime=2026-11-23T10:08:58
+
+== E. 恒空/恒中性的自适应字段（快照自证） ==
+  grid_adaptive_state.json {'position_multipliers': 'len=0', 'frozen': 'len=0', 'reduce_count': 'len=0', 'symbols': 'len=0'} mtime=2026-11-23T10:08:30
+  adaptive_tp_sl_state.json {'smoothed': 'len=0', 'protection_state': 'len=19'} mtime=2026-11-22T21:41:55
+  capital_utilization_state.json {'signal_threshold_adaptation': 'len=0'} mtime=2026-11-23T10:08:58
+  learned_params 总数=12 有读回点=3 无读回点（只写不读）=9
+    有读回：{'grid_min_confidence_threshold': 0.4, 'trend_min_confidence_threshold': 0.39999999999999997, 'scalping_min_confidence_threshold': 0.39999999999999997}
+    无读回：{'grid_min_signal_quality': 0.45, 'grid_position_multiplier': 0.3, 'trend_min_signal_quality': 0.4, 'trend_min_trend_strength': 0.15, 'scalping_min_signal_quality': 0.37999999999999995, 'grid_take_profit_multiplier': 1.1, 'trend_position_multiplier': 0.7000000000000001, 'scalping_position_multiplier': 0.3, 'sync_position_multiplier': 0.9}
+    last_learning_time=2026-11-22T05:59:28.811800 learning_epoch=314 high_risk_hours=[0, 4, 8, 11, 13, 17, 20, 22]
+  引擎心跳 pid=48120 start=2026-11-22T15:21:17.232245 uptime=67684.5
+
+== 钱面对照（自适应作用的下游是否存在） ==
+  orders.db 2026-11-23: []
+  trading.db trade_records 2026-11-23: [(1,)]
+
+[读取完毕] 只读探针：未写入任何文件、未发起任何外部请求、未调用交易所接口

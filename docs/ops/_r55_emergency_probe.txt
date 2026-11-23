@@ -1,0 +1,124 @@
+[第55轮 #232 探针] 读取时刻 2026-11-23T10:38:38
+
+== A. 发射率（明文+zip 全扫，附扫描行数） ==
+  2026-11-19: 扫描行数=279652 逐文件行数={'trading_2026-11-19.log.zip::trading_2026-11-19.log': 279652}
+    EMERGENCY REGIME 行数=0 当日 CRITICAL 总行=620 占比=0.0%
+    按 symbol={} 按 regime={}
+    同 symbol 相邻发射间隔: 无重复（0 条间隔样本）
+    真·边缘事件(Regime confirmed -> 紧急)={} 平仓建议 WARNING={}
+    小时分布 Top=[]
+  2026-11-20: 扫描行数=270358 逐文件行数={'trading_2026-11-20.log.zip::trading_2026-11-20.log': 270358}
+    EMERGENCY REGIME 行数=0 当日 CRITICAL 总行=563 占比=0.0%
+    按 symbol={} 按 regime={}
+    同 symbol 相邻发射间隔: 无重复（0 条间隔样本）
+    真·边缘事件(Regime confirmed -> 紧急)={} 平仓建议 WARNING={}
+    小时分布 Top=[]
+  2026-11-21: 扫描行数=246917 逐文件行数={'trading_2026-11-21.log.zip::trading_2026-11-21.log': 246917}
+    EMERGENCY REGIME 行数=4107 当日 CRITICAL 总行=4278 占比=96.0%
+    按 symbol={'BTC-USDT-SWAP': 4107} 按 regime={'extreme_volatility': 4107}
+    同 symbol 相邻发射间隔(秒): n=4106 min=10 p50=11 max=66 <60s 占比=100.0% <300s 占比=100.0%
+    真·边缘事件(Regime confirmed -> 紧急)={} 平仓建议 WARNING={}
+    小时分布 Top=[('17', 338), ('12', 337), ('13', 337), ('15', 337), ('18', 337), ('21', 337)]
+    覆盖分钟数=735 单分钟最多=6 同 (分钟,symbol) 最多=6
+    首条=('11:45:42', 'BTC-USDT-SWAP', 'extreme_volatility') 末条=('23:59:53', 'BTC-USDT-SWAP', 'extreme_volatility')
+  2026-11-22: 扫描行数=267119 逐文件行数={'trading_2026-11-22.log.zip::trading_2026-11-22.log': 267119}
+    EMERGENCY REGIME 行数=7982 当日 CRITICAL 总行=8356 占比=95.5%
+    按 symbol={'BTC-USDT-SWAP': 7982} 按 regime={'extreme_volatility': 7982}
+    同 symbol 相邻发射间隔(秒): n=7981 min=10 p50=11 max=296 <60s 占比=99.9% <300s 占比=100.0%
+    真·边缘事件(Regime confirmed -> 紧急)={} 平仓建议 WARNING={}
+    小时分布 Top=[('03', 338), ('06', 338), ('01', 337), ('02', 337), ('04', 337), ('05', 337)]
+    覆盖分钟数=1432 单分钟最多=6 同 (分钟,symbol) 最多=6
+    首条=('00:00:04', 'BTC-USDT-SWAP', 'extreme_volatility') 末条=('23:59:49', 'BTC-USDT-SWAP', 'extreme_volatility')
+  2026-11-23: 扫描行数=133093 逐文件行数={'trading_2026-11-23.log': 133093}
+    EMERGENCY REGIME 行数=891 当日 CRITICAL 总行=915 占比=97.4%
+    按 symbol={'BTC-USDT-SWAP': 891} 按 regime={'extreme_volatility': 891}
+    同 symbol 相邻发射间隔(秒): n=890 min=10 p50=11 max=28749 <60s 占比=99.9% <300s 占比=99.9%
+    真·边缘事件(Regime confirmed -> 紧急)={} 平仓建议 WARNING={}
+    小时分布 Top=[('00', 335), ('01', 334), ('10', 215), ('02', 7)]
+    覆盖分钟数=161 单分钟最多=6 同 (分钟,symbol) 最多=6
+    首条=('00:00:00', 'BTC-USDT-SWAP', 'extreme_volatility') 末条=('10:38:40', 'BTC-USDT-SWAP', 'extreme_volatility')
+
+== B. 发射节律：状态跳变（边沿）还是每诊断周期（电平） ==
+  2026-11-19: 决策函数可见落点合计≈543，其中紧急分支=0
+    其它分支 Top=[('GRID+SCALP', 506), ('reversal', 37)]
+    边沿日志『Regime confirmed -> 紧急』={}（紧急在 _apply_regime_hysteresis 早退，结构上不产该边沿日志）
+    auto hold 无 regime 证据={}
+  2026-11-20: 决策函数可见落点合计≈498，其中紧急分支=0
+    其它分支 Top=[('GRID+SCALP', 466), ('breakdown', 26), ('reversal', 6)]
+    边沿日志『Regime confirmed -> 紧急』={}（紧急在 _apply_regime_hysteresis 早退，结构上不产该边沿日志）
+    auto hold 无 regime 证据={}
+  2026-11-21: 决策函数可见落点合计≈4543，其中紧急分支=4107
+    其它分支 Top=[('breakdown', 219), ('reversal', 121), ('GRID+SCALP', 96)]
+    边沿日志『Regime confirmed -> 紧急』={}（紧急在 _apply_regime_hysteresis 早退，结构上不产该边沿日志）
+    auto hold 无 regime 证据={}
+  2026-11-22: 决策函数可见落点合计≈8491，其中紧急分支=7982
+    其它分支 Top=[('GRID+SCALP', 397), ('reversal', 81), ('breakdown', 19), ('breakout', 12)]
+    边沿日志『Regime confirmed -> 紧急』={}（紧急在 _apply_regime_hysteresis 早退，结构上不产该边沿日志）
+    auto hold 无 regime 证据={}
+  2026-11-23: 决策函数可见落点合计≈1114，其中紧急分支=891
+    其它分支 Top=[('GRID+SCALP', 128), ('reversal', 94), ('HOLD', 1)]
+    边沿日志『Regime confirmed -> 紧急』={}（紧急在 _apply_regime_hysteresis 早退，结构上不产该边沿日志）
+    auto hold 无 regime 证据={}
+
+== D. 持仓前提：告警内容（『立即检查已有持仓』）是否成立 ==
+  position_state.json mtime=2026-11-23T10:38:12 ts=2026-11-23T10:38:12.575398 positions 条数=0 account_risk.position_count=0 used_margin=0.0 unrealized_pnl=0.0
+  positions 明细(前8)={}
+  发射 symbol 全集=['BTC-USDT-SWAP']
+  position_history BTC-USDT-SWAP 11-19起行数=0 非零持仓行数=None 最后快照=None
+  trade_records BTC-USDT-SWAP 全史成交=0 最后平仓=None 近两日成交=0
+  orders.db 2026-11-19 读取失败: tuple indices must be integers or slices, not str
+  orders.db 2026-11-20 读取失败: tuple indices must be integers or slices, not str
+  orders.db 2026-11-21 读取失败: tuple indices must be integers or slices, not str
+  orders.db 2026-11-22 读取失败: tuple indices must be integers or slices, not str
+  orders.db 2026-11-23 读取失败: tuple indices must be integers or slices, not str
+  orders.db BTC-USDT-SWAP 读取失败: tuple indices must be integers or slices, not str
+  orders.db 状态分布读取失败: tuple indices must be integers or slices, not str
+
+== E. 告警投递通道占用（第53轮 loguru CRITICAL 桥接回执） ==
+  扫描行数=3243 log_bridge 回执=349 其中 EMERGENCY REGIME=223
+  按日={'2026-11-22': 191, '2026-11-23': 32} 按级别={'CRITICAL': 349}
+  同期日志明文发射=8873 行 ⇒ 桥接内容去重把 8873 折成 223（×39.8），但该行仍占桥接回执的 63.9%
+
+== F. 去重后应保留的真信号量（(symbol,regime) 首次 + 连续紧急段） ==
+  2026-11-21: 实发=4107 按 (symbol,regime) 首次=1 连续紧急段(间隔>900s 断段)=1
+  2026-11-22: 实发=7982 按 (symbol,regime) 首次=1 连续紧急段(间隔>900s 断段)=1
+  2026-11-23: 实发=891 按 (symbol,regime) 首次=1 连续紧急段(间隔>900s 断段)=2
+
+== G. 独立节律源：order_attempts REGIME_SWITCH（决策器落库，与日志发射互不相关） ==
+  2026-11-19: REGIME_SWITCH 总行数=1972 日志紧急发射=0
+    XRP-USDT-SWAP range_bound x287 窗 00:03:53→23:58:50
+    SUI-USDT-SWAP range_bound x250 窗 00:03:53→23:58:50
+    ARB-USDT-SWAP trend_bearish x218 窗 00:03:53→23:58:50
+    BTC-USDT-SWAP trend_bearish x207 窗 00:03:53→23:58:17
+    BTC-USDT-SWAP range_bound x187 窗 00:26:12→23:12:49
+    Top 组的平均节拍≈301.0s/次（若满日）；紧急发射/决策周期=0.000
+  2026-11-20: REGIME_SWITCH 总行数=1728 日志紧急发射=0
+    BTC-USDT-SWAP trend_bearish x288 窗 00:03:23→23:57:30
+    ARB-USDT-SWAP trend_bearish x265 窗 00:03:55→23:57:41
+    XRP-USDT-SWAP range_bound x208 窗 00:44:32→23:16:44
+    ETH-USDT-SWAP trend_bearish x180 窗 00:03:34→23:21:52
+    SUI-USDT-SWAP trend_bearish x169 窗 01:30:31→23:42:18
+    Top 组的平均节拍≈300.0s/次（若满日）；紧急发射/决策周期=0.000
+  2026-11-21: REGIME_SWITCH 总行数=5377 日志紧急发射=4107
+    BTC-USDT-SWAP extreme_volatility x4107 窗 11:45:42→23:59:53
+    ARB-USDT-SWAP trend_bearish x223 窗 00:02:42→22:42:17
+    SUI-USDT-SWAP trend_bearish x198 窗 00:13:01→21:56:15
+    ETH-USDT-SWAP trend_bearish x194 窗 04:03:47→20:31:47
+    XRP-USDT-SWAP range_bound x145 窗 00:18:09→20:59:47
+    Top 组的平均节拍≈21.0s/次（若满日）；紧急发射/决策周期=0.764
+  2026-11-22: REGIME_SWITCH 总行数=9096 日志紧急发射=7982
+    BTC-USDT-SWAP extreme_volatility x7982 窗 00:00:04→23:59:49
+    XRP-USDT-SWAP range_bound x253 窗 00:04:43→23:56:27
+    ARB-USDT-SWAP trend_bearish x142 窗 02:07:23→17:54:33
+    SUI-USDT-SWAP range_bound x117 窗 00:04:43→23:57:42
+    ETH-USDT-SWAP range_bound x116 窗 00:04:43→23:56:27
+    Top 组的平均节拍≈10.8s/次（若满日）；紧急发射/决策周期=0.878
+  2026-11-23: REGIME_SWITCH 总行数=1472 日志紧急发射=891
+    BTC-USDT-SWAP extreme_volatility x891 窗 00:00:00→10:38:40
+    ETH-USDT-SWAP range_bound x126 窗 00:01:27→10:38:06
+    ARB-USDT-SWAP range_bound x125 窗 00:01:48→10:38:40
+    XRP-USDT-SWAP range_bound x125 窗 00:01:27→10:38:06
+    BTC-USDT-SWAP reversal x94 窗 02:06:21→09:59:50
+    Top 组的平均节拍≈97.0s/次（若满日）；紧急发射/决策周期=0.605
+
+[读取完毕] 只读探针：未写入任何文件、未发起任何外部请求、未调用交易所接口

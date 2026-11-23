@@ -2,9 +2,12 @@
 AgentSignalChecksMixin（从 core/intelligent_agent.py 提取）
 仅依赖 self.* 状态（主类 __init__ 初始化），不单独实例化。
 """
+import json
 import os
+import time
 from datetime import datetime, timezone
-from typing import Dict, Tuple
+from pathlib import Path
+from typing import Dict, Optional, Tuple
 from loguru import logger
 from core._agent_shared import (
     AgentDecision,
@@ -29,9 +32,107 @@ class AgentSignalChecksMixin:
             return 0.1
         return 0.15 if confidence >= 0.8 else 0.30 if confidence >= 0.6 else 0.45
 
+    def _ensure_emergency_alert_state(self) -> None:
+        """#232: 惰性初始化紧急告警边沿状态（不改 __init__，参数可配）。"""
+        if hasattr(self, "_emergency_alert_state"):
+            return
+        cfg = getattr(self, "_config", None) or {}
+        self._emergency_alert_state: Dict[str, Dict[str, object]] = {}
+        self._emergency_alert_heartbeat_sec = _safe_float(
+            cfg.get("emergency_alert_heartbeat_sec", 3600.0), 3600.0)
+        self._emergency_pos_probe_sec = _safe_float(
+            cfg.get("emergency_pos_probe_sec", 300.0), 300.0)
+        self._emergency_pos_snapshot_stale_sec = _safe_float(
+            cfg.get("emergency_pos_snapshot_stale_sec", 180.0), 180.0)
+
+    def _emergency_has_open_position(self, symbol: str) -> Optional[bool]:
+        """#232: 读在管持仓快照判断该 symbol 是否有仓。
+
+        True=有仓（需人工处置）/ False=快照新鲜且确认无仓 / None=快照缺失、读不出或已过期
+        （调用方按"有仓"处理，绝不因探测失败而弱化告警）。
+        仅在告警决策点被调用，且有 _emergency_pos_probe_sec 节流，不在每诊断周期落 I/O。
+        """
+        try:
+            path = Path(self._state_path).parent / "position_state.json"
+            if not path.exists():
+                return None
+            with open(path, encoding="utf-8") as f:
+                state = json.load(f)
+            stamp = datetime.fromisoformat(str(state.get("timestamp", "")))
+            if (datetime.now() - stamp).total_seconds() > self._emergency_pos_snapshot_stale_sec:
+                return None
+            for pos in (state.get("positions") or {}).values():
+                if not isinstance(pos, dict) or pos.get("symbol") != symbol:
+                    continue
+                if str(pos.get("status", "")).lower() == "closed":
+                    continue
+                if _safe_float(pos.get("quantity"), 0.0) != 0:
+                    return True
+            return False
+        except Exception as e:
+            logger.debug(f"#232: 在管持仓快照读取失败 {symbol}: {e}")
+            return None
+
+    def _emergency_position_state(self, symbol: str) -> Optional[bool]:
+        """#232: 带节流的持仓探测——复用已有边沿状态里的缓存，超过探测窗才重新落 I/O。"""
+        self._ensure_emergency_alert_state()
+        state = self._emergency_alert_state.get(symbol)
+        now = time.time()
+        if state is not None and (now - float(state.get("probe_ts", 0.0))) < self._emergency_pos_probe_sec:
+            return state.get("has_pos")
+        has_pos = self._emergency_has_open_position(symbol)
+        if state is not None:
+            state["probe_ts"] = now
+            state["has_pos"] = has_pos
+        return has_pos
+
     def _log_emergency_switch(self, symbol: str, regime_str: str) -> None:
-        """deep3: 紧急 regime 切换 CRITICAL 日志，提示人工介入检查持仓。"""
-        logger.critical(f"EMERGENCY REGIME DETECTED symbol={symbol} regime={regime_str} -> SCALPING ONLY. 建议立即检查 {symbol} 已有持仓并评估人工减仓。")
+        """deep3→#232: 紧急 regime 告警改边沿触发＋持仓前提。
+
+        原实现每诊断周期（实盘 p50=11s）发一条 CRITICAL，11-22 单日 7982 条＝当日 CRITICAL 总量
+        的 95.5%，且发射标的 BTC-USDT-SWAP 全史 0 笔成交、0 在管持仓——"立即检查已有持仓"无前提。
+        现在：同一 (regime, 是否有在管持仓) 状态只在进入时发一条；持续期按 _emergency_alert_heartbeat_sec
+        发一条带抑制计数的重复提醒（有仓=CRITICAL，无仓=INFO）；无仓的首条降为 WARNING，
+        因为无仓可减，人工介入建议不成立。快照读不到时按有仓处理。
+        闸门行为（grid/trend 停用、SCALPING ONLY 权重、恢复窗口）与本函数无关，一字未改。
+        """
+        now = time.time()
+        self._ensure_emergency_alert_state()
+        state = self._emergency_alert_state.get(symbol)
+        has_pos = self._emergency_position_state(symbol) if state else self._emergency_has_open_position(symbol)
+        actionable = has_pos is not False
+        key = (regime_str, actionable)
+        if state and state.get("key") == key:
+            state["suppressed"] = int(state.get("suppressed", 0)) + 1
+            if now - float(state.get("last_ts", 0.0)) >= self._emergency_alert_heartbeat_sec:
+                state["last_ts"] = now
+                state["emitted"] = int(state.get("emitted", 1)) + 1
+                text = (
+                    f"EMERGENCY REGIME 持续 symbol={symbol} regime={regime_str} -> SCALPING ONLY. "
+                    f"已进入紧急状态 {(now - float(state.get('since_ts', now))) / 3600.0:.1f}h，"
+                    f"第{state['emitted']}条提醒，此前抑制 {state['suppressed']} 条重复"
+                    f"（持仓前提={'有在管持仓，建议人工减仓' if actionable else '无在管持仓'}）"
+                )
+                if actionable:
+                    logger.critical(text)
+                else:
+                    logger.info(text)
+                state["suppressed"] = 0
+            return
+        self._emergency_alert_state[symbol] = {
+            "key": key, "since_ts": now, "last_ts": now,
+            "suppressed": 0, "emitted": 1, "probe_ts": now, "has_pos": has_pos,
+        }
+        if actionable:
+            logger.critical(
+                f"EMERGENCY REGIME DETECTED symbol={symbol} regime={regime_str} -> SCALPING ONLY. "
+                f"建议立即检查 {symbol} 已有持仓并评估人工减仓。"
+            )
+        else:
+            logger.warning(
+                f"EMERGENCY REGIME DETECTED symbol={symbol} regime={regime_str} -> SCALPING ONLY. "
+                f"{symbol} 当前无在管持仓，无需人工减仓；仅策略闸门生效。"
+            )
 
     def _attach_emergency_close_advisory(self, decision: AgentDecision, symbol: str) -> None:
         """debt3: 紧急 regime 平仓附加 WARNING 减仓建议（in-place，不改 action、不阻断平仓链路）。"""

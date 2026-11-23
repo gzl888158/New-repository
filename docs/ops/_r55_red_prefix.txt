@@ -1,0 +1,790 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 12 items
+
+tests\unit\test_emergency_regime_alert_dedup.py F...FFFFFFFF             [100%]
+
+================================== FAILURES ===================================
+_ TestNoPositionIsNotCritical.test_first_emission_without_position_is_warning _
+tests\unit\test_emergency_regime_alert_dedup.py:81: in test_first_emission_without_position_is_warning
+    assert cap.count("WARNING", DETECTED) == 1, cap.lines(DETECTED)
+E   AssertionError: [('CRITICAL', '2026-11-23 10:51:39.197 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+E     ')]
+E   assert 0 == 1
+E    +  where 0 = count('WARNING', 'EMERGENCY REGIME DETECTED')
+E    +    where count = <test_emergency_regime_alert_dedup._Capture object at 0x000001B4D29EB950>.count
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 10:51:39.197 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+___ TestNoPositionIsNotCritical.test_closed_position_row_is_not_a_position ____
+tests\unit\test_emergency_regime_alert_dedup.py:119: in test_closed_position_row_is_not_a_position
+    assert cap.count("WARNING", DETECTED) == 1, cap.lines(DETECTED)
+E   AssertionError: [('CRITICAL', '2026-11-23 10:51:39.488 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+E     ')]
+E   assert 0 == 1
+E    +  where 0 = count('WARNING', 'EMERGENCY REGIME DETECTED')
+E    +    where count = <test_emergency_regime_alert_dedup._Capture object at 0x000001B4D2AA21B0>.count
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 10:51:39.488 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+_ TestEdgeTriggeredDedup.test_persistent_state_emits_once_not_once_per_cycle __
+tests\unit\test_emergency_regime_alert_dedup.py:130: in test_persistent_state_emits_once_not_once_per_cycle
+    assert len(cap.lines(DETECTED)) == 1, f"抑制失败：{len(cap.lines(DETECTED))} 条"
+E   AssertionError: 抑制失败：100 条
+E   assert 100 == 1
+E    +  where 100 = len([('CRITICAL', '2026-11-23 10:51:39.501 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REG...E DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。\n'), ...])
+E    +    where [('CRITICAL', '2026-11-23 10:51:39.501 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REG...E DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。\n'), ...] = lines('EMERGENCY REGIME DETECTED')
+E    +      where lines = <test_emergency_regime_alert_dedup._Capture object at 0x000001B4D2AA30E0>.lines
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 10:51:39.501 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.501 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.501 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.509 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.510 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.524 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.524 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.525 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.526 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.526 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+___________ TestEdgeTriggeredDedup.test_regime_change_is_a_new_edge ___________
+tests\unit\test_emergency_regime_alert_dedup.py:141: in test_regime_change_is_a_new_edge
+    assert len(cap.lines(DETECTED)) == 2, cap.lines(DETECTED)
+E   AssertionError: [('CRITICAL', '2026-11-23 10:51:39.532 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REG...Y REGIME DETECTED symbol=BTC-USDT-SWAP regime=liquidity_crisis -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+E     ')]
+E   assert 3 == 2
+E    +  where 3 = len([('CRITICAL', '2026-11-23 10:51:39.532 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REG...Y REGIME DETECTED symbol=BTC-USDT-SWAP regime=liquidity_crisis -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。\n')])
+E    +    where [('CRITICAL', '2026-11-23 10:51:39.532 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REG...Y REGIME DETECTED symbol=BTC-USDT-SWAP regime=liquidity_crisis -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。\n')] = lines('EMERGENCY REGIME DETECTED')
+E    +      where lines = <test_emergency_regime_alert_dedup._Capture object at 0x000001B4D2AA38C0>.lines
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 10:51:39.532 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.532 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.532 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=liquidity_crisis -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+_ TestEdgeTriggeredDedup.test_position_appearing_during_persistence_re_emits_critical _
+tests\unit\test_emergency_regime_alert_dedup.py:151: in test_position_appearing_during_persistence_re_emits_critical
+    assert cap.count("CRITICAL", DETECTED) == 0
+E   AssertionError: assert 21 == 0
+E    +  where 21 = count('CRITICAL', 'EMERGENCY REGIME DETECTED')
+E    +    where count = <test_emergency_regime_alert_dedup._Capture object at 0x000001B4D2DD4500>.count
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.542 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+___________ TestEdgeTriggeredDedup.test_position_probe_is_throttled ___________
+tests\unit\test_emergency_regime_alert_dedup.py:169: in test_position_probe_is_throttled
+    assert len(calls) == 1, f"持仓探测未被节流：{len(calls)} 次"
+E   AssertionError: 持仓探测未被节流：0 次
+E   assert 0 == 1
+E    +  where 0 = len([])
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.564 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+_ TestHeartbeatWhilePersisting.test_heartbeat_reports_suppressed_count_at_info _
+tests\unit\test_emergency_regime_alert_dedup.py:181: in test_heartbeat_reports_suppressed_count_at_info
+    assert cap.count("INFO", CONTINUES) >= 1, cap.lines(CONTINUES)
+E   AssertionError: []
+E   assert 0 >= 1
+E    +  where 0 = count('INFO', 'EMERGENCY REGIME 持续')
+E    +    where count = <test_emergency_regime_alert_dedup._Capture object at 0x000001B4D2DD5CD0>.count
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.582 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+_ TestHeartbeatWhilePersisting.test_heartbeat_stays_critical_when_position_held _
+tests\unit\test_emergency_regime_alert_dedup.py:194: in test_heartbeat_stays_critical_when_position_held
+    assert cap.count("CRITICAL", DETECTED) == 1, cap.lines(DETECTED)
+E   AssertionError: [('CRITICAL', '2026-11-23 10:51:39.598 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REG...REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+E     ')]
+E   assert 2 == 1
+E    +  where 2 = count('CRITICAL', 'EMERGENCY REGIME DETECTED')
+E    +    where count = <test_emergency_regime_alert_dedup._Capture object at 0x000001B4D2DD75F0>.count
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 10:51:39.598 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.598 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+____ TestHeartbeatWhilePersisting.test_no_heartbeat_before_window_elapses _____
+tests\unit\test_emergency_regime_alert_dedup.py:204: in test_no_heartbeat_before_window_elapses
+    assert len(cap.lines(DETECTED)) == 1
+E   AssertionError: assert 500 == 1
+E    +  where 500 = len([('CRITICAL', '2026-11-23 10:51:39.615 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REG...E DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。\n'), ...])
+E    +    where [('CRITICAL', '2026-11-23 10:51:39.615 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REG...E DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。\n'), ...] = lines('EMERGENCY REGIME DETECTED')
+E    +      where lines = <test_emergency_regime_alert_dedup._Capture object at 0x000001B4D2E20290>.lines
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 10:51:39.615 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.615 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.615 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.615 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.615 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.615 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.616 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.625 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.625 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.625 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.626 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.626 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.626 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.626 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.626 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.626 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.627 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.627 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.627 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.627 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.627 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.627 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.627 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.628 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.628 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.628 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.628 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.628 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.628 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.628 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.628 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.628 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.629 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.630 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.631 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.632 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.633 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.634 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.635 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.636 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.637 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.638 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.639 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.640 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.640 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.640 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.640 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.640 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.640 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.640 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.640 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.640 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.641 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.641 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.641 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.641 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.641 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.641 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.641 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.642 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.642 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.642 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.642 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.642 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.642 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.642 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.642 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.643 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.643 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.643 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.643 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.643 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.643 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.644 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.644 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.644 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.645 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.646 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.647 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.648 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.649 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.650 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.650 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.650 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.650 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.651 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.658 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.659 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.660 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.661 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.661 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.661 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.661 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.661 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.661 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.661 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.661 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.661 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.662 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.663 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.664 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.665 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.665 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.665 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.665 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.665 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.665 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.665 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.665 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+2026-11-23 10:51:39.665 | CRITICAL | core._agent_signal_checks:_log_emergency_switch:34 - EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP regime=extreme_volatility -> SCALPING ONLY. 建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓。
+=========================== short test summary info ===========================
+FAILED tests/unit/test_emergency_regime_alert_dedup.py::TestNoPositionIsNotCritical::test_first_emission_without_position_is_warning
+FAILED tests/unit/test_emergency_regime_alert_dedup.py::TestNoPositionIsNotCritical::test_closed_position_row_is_not_a_position
+FAILED tests/unit/test_emergency_regime_alert_dedup.py::TestEdgeTriggeredDedup::test_persistent_state_emits_once_not_once_per_cycle
+FAILED tests/unit/test_emergency_regime_alert_dedup.py::TestEdgeTriggeredDedup::test_regime_change_is_a_new_edge
+FAILED tests/unit/test_emergency_regime_alert_dedup.py::TestEdgeTriggeredDedup::test_position_appearing_during_persistence_re_emits_critical
+FAILED tests/unit/test_emergency_regime_alert_dedup.py::TestEdgeTriggeredDedup::test_position_probe_is_throttled
+FAILED tests/unit/test_emergency_regime_alert_dedup.py::TestHeartbeatWhilePersisting::test_heartbeat_reports_suppressed_count_at_info
+FAILED tests/unit/test_emergency_regime_alert_dedup.py::TestHeartbeatWhilePersisting::test_heartbeat_stays_critical_when_position_held
+FAILED tests/unit/test_emergency_regime_alert_dedup.py::TestHeartbeatWhilePersisting::test_no_heartbeat_before_window_elapses
+========================= 9 failed, 3 passed in 3.17s =========================

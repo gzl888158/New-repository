@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-22T08:19:18",
+  "generated_at": "2026-11-23T10:55:09",
   "func_soft_limit": 150,
   "file_count": 448,
-  "total_loc": 230039,
+  "total_loc": 230140,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -71,7 +71,7 @@
     "core/_agent_market.py": 472,
     "core/_agent_shared.py": 156,
     "core/_agent_signal_audit.py": 643,
-    "core/_agent_signal_checks.py": 491,
+    "core/_agent_signal_checks.py": 592,
     "core/_agent_state.py": 354,
     "core/_agent_strategy_lifecycle.py": 285,
     "core/account_equity.py": 79,

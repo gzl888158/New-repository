@@ -319,18 +319,11 @@ class AdaptiveSignalRelaxationMixin:
     def _cap_position_boost_by_risk_budget(self, boost: float) -> float:
         """给 position_boost 加 risk_budget 封顶，防止风险预算耗尽时仍放大仓位。
 
-        以 risk_budget.max_position_boost 为硬上限（默认 2.0），
-        同时兜底不小于 0（紧急冻结时引擎已返回 0.0）。
+        #250 决策：禁用资金利用率放大，硬编码返回 1.0。
+        理由：策略证伪（#239/#248/#249）揭示无选边技能，应限流开仓而非放大仓位。
+        资金利用率 0% 不是问题——无持仓=无风险；放大仓位与「限流开仓」结论矛盾。
         """
-        try:
-            rb_cfg = self.config.get("risk_budget", {}) or {}
-            if not rb_cfg.get("enabled", True):
-                return boost
-            max_boost = float(rb_cfg.get("max_position_boost", 2.0) or 2.0)
-            return max(0.0, min(float(boost), max_boost))
-        except Exception as e:
-            logger.debug(f"Cap position boost error: {e}")
-            return boost
+        return 1.0
 
     def _apply_allocation_shift(self, shifts: Dict[str, float]):
         """将资金利用率引擎的 allocation_shift 应用到 _dynamic_allocations。

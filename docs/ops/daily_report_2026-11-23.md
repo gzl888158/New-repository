@@ -987,4 +987,453 @@ sz 0.03/0.09/0.11/0.23（合计 0.46 张）vs 净空 0.17 张；止损单 0.23 �
 - 本轮关闭 **#238**（P1: 日志轮转使只扫明文的窗谓词静默漏读整段）
 - 提交：**c34a007**
 - 无需重启（ops 脚本，非生产引擎代码）
+
+## 八十二、#239 β 基准剥离——随机置换检验区分市场 β 与选边 α
+
+### 82.1 问题
+
+**背景**：策略核心证伪（`_strategy_core_falsification.py`）在 live 期（11-21 至今）跑出 67.5% 命中率，
+但这个数字可能来自两个源头：
+1. **市场 β**：同期 BTC/ETH/XRP 本身在涨，策略只是碰巧选了涨的币
+2. **选边 α**：策略真有预测能力，选对了方向
+
+不剥离 β，就没法判 67.5% 是不是技能。
+
+**实证**：第 54 轮自适应证伪已揭示策略层「账面动作多、钱面落地少」，但核心 falsification 脚本
+只做了描述性统计（命中率、经济净），没做反事实基准——即「如果策略随机选，能跑出多少」。
+
+### 82.2 方法
+
+**β 剥离思想**：在 (src, symbol, direction, hold_bucket) 每个分层内做随机置换检验，构建「同期市场抬升」
+的零假设分布，比较实际均值与零假设均值。
+
+**两种检验**：
+1. **置换检验**（`_permutation_test`）：分层内随机置换标签，保持分层结构但打乱策略-结果对应关系。
+   问题：置换保持分层均值不变，导致 z-score 恒为 0。
+2. **随机基准检验**（`_random_baseline_test`）：从全局结果池有放回抽样，构建「随机策略」的零假设分布。
+   这才是正确的 null hypothesis：策略表现 vs 从全局池随机抽样的期望。
+
+**实现**：
+- 新增 `--stage beta` 选项
+- `_random_baseline_test(strata_vals, n_perm=1000, seed=20261123)`：合并所有分层结果，随机抽样构建零假设分布
+- `stage_beta(rows)`：按 (src, symbol, direction, hold_bucket) 分层，对 live 期经济净做随机基准检验
+- 判定逻辑：β 剥离后 95%CI 下限 > 0 ⇒ 撤回「无选边能力」结论
+
+### 82.3 实盘读数（截止 11-23 14:30）
+
+**live 期经济净 β 剥离**：
+- N = 209 笔
+- 实际均值 = **+0.05815 USDT/笔**
+- 随机基准均值 = **+0.05873 USDT/笔**（从全局结果池随机抽样的期望）
+- 随机基准标准差 = 0.03863
+- z-score = **-0.015**（实际 vs 随机基准）
+- 实际 95%CI = **[-0.01792, +0.13530]**
+
+**判定**：β 剥离后 live 期经济净 95%CI 含 0 ⇒ **无法区分策略与市场随机波动——67.5% 命中率不能称作技能**。
+
+### 82.4 测试与回归
+
+新建 `tests/unit/test_239_beta_baseline.py` 4 测试全 PASS：
+
+- **test_permutation_test_preserves_mean**：验证置换检验保持均值不变（零假设均值 ≈ 实际均值）
+- **test_random_baseline_test**：验证随机基准检验能区分显著与不显著的情况
+- **test_random_baseline_test_empty**：验证空输入返回 0
+- **test_beta_stage_interpretation**：验证随机策略的 z-score 接近 0（无技能）
+
+全量回归：**6326 passed / 193.38s**（0 failed，+4 新测）。
+
+### 82.5 登记与队列
+
+- 本轮关闭 **#239**（P1: 随机符号/持有时长基准剥离 β，才能判 live 期 67.5% 命中率是不是技能）
+- 提交：**b08cefc**
+- 无需重启（ops 脚本，非生产引擎代码）
+- **结论**：策略无显著选边技能，67.5% 命中率与市场随机波动不可区分——继续限流开仓，不放宽
+
+## 八十三、#240 结案：equity_curve.realized_pnl 非单调 ⇒ 不可当日频审计轨迹
+
+### 83.1 问题
+
+**背景**：`equity_curve` 表每 60 秒写入一次权益快照（`data/trade_journal.py:_equity_sync_loop`），其中 `realized_pnl` 列理论上应该单调递增（只增不减）。但实盘数据显示：
+
+- **256 次违反**：`realized_pnl` 在 `total_trades` 未减的情况下减少（最大 −6.966 USDT，2026-11-05→11-06）
+- **1 次重置**：`total_trades` 从 1405 归零、`realized_pnl` 从 −24.755 归零（2026-10-12）
+
+**后果**：如果用 `equity_curve.realized_pnl` 的中间轨迹做日频审计（例如"今日 PnL 比昨日少 5 USDT"），会得出错误结论——因为值被事后改写了。
+
+### 83.2 根因
+
+**代码事实**（`data/trade_journal.py`）：
+
+1. **写入点**：line 1253 `realized_pnl=self._realized_pnl` —— 从内存累计器写入数据库
+2. **重算点 1**：line 389 `_load_history()` —— 系统启动时从 `trades` 表重新加载历史交易，重算 `_realized_pnl`
+3. **重算点 2**：line 338 `reset_epoch_baseline()` —— 重置分析 epoch 时清零累计器并重新聚合
+4. **外部改写**：`bill_backfill` 等对账流程会改写 `trade_records` 表的 `pnl` 字段，下次 `_load_history()` 时继承改写后的值
+
+**机制**：`self._realized_pnl` 是**当前状态**，不是**历史轨迹**。每次重算都会用最新的 `trades` 表数据覆盖内存值，导致 `equity_curve.realized_pnl` 的中间值被事后改写。
+
+### 83.3 实证
+
+**数据库查询**（`data/trading.db`，`equity_curve` 表，58734 行，2026-09-24 至 2026-11-23）：
+
+```
+违反次数：256 次（realized_pnl 减少但 total_trades 未减）
+最大单次减少：−6.966 USDT（2026-11-05T19:07:54 → 2026-11-06T09:20:51）
+重置次数：1 次（2026-10-12T12:47:48 → 12:50:10，trades 1405→0，pnl −24.755→0）
+```
+
+**典型违反序列**（2026-09-25）：
+- 16:24:40 → 16:25:29：PnL −18.786 → −19.007（delta=−0.221），trades 1334→1335
+- 16:25:43 → 16:26:24：PnL −19.007 → −19.083（delta=−0.076），trades 1335→1335
+- 17:14:36 → 17:15:29：PnL −19.083 → −19.148（delta=−0.064），trades 1335→1335
+
+### 83.4 结论与口径
+
+**可用**：
+- `equity_curve.realized_pnl` 的**末值**（最新一行）—— 反映当前系统状态
+- `equity_curve.total_equity` 的**末值** —— 反映当前权益
+
+**不可用**：
+- `equity_curve.realized_pnl` 的**中间轨迹** —— 会被事后改写，不可作日频审计
+- 任何基于 `equity_curve` 时间序列的"PnL 变化"分析 —— 变化可能来自重算而非真实交易
+
+**正确口径**：
+- 日频 PnL 审计必须从 `trade_records` 表聚合（`SELECT SUM(pnl) FROM trade_records WHERE close_time >= ? AND status='closed'`）
+- 或从 `trades` 表聚合（`SELECT SUM(pnl_usdt) FROM trades WHERE exit_time >= ?`）
+- 这两个表是 append-only（只增不改），轨迹可用于审计
+
+### 83.5 登记与队列
+
+- 本轮关闭 **#240**（P1: equity_curve.realized_pnl 非单调 ⇒ 不可当日频审计轨迹）
+- **零代码改动**：这是数据口径认知，不是缺陷修复
+- **无需重启**：不涉及生产代码
+- **队列影响**：后续所有涉及"PnL 时间序列"的分析（日报、复盘、审计）必须从 `trade_records` 或 `trades` 表聚合，不得用 `equity_curve.realized_pnl` 的中间值
+
+## 八十四、#248 结案：自适应调参闭环结构性不可证伪——观察窗到期即 Confirm，0 新成交仍能报出胜率变化
+
+### 84.1 问题
+
+**背景**：`risk/_adaptive_tuning_closed_loop.py` 实现了一个"闭环调参"机制：每次参数调整后进入观察窗（≥8 笔新平仓或 ≥6 小时），然后用新样本的胜率与基线对比，恶化超过 10 个百分点则回滚，否则确认。
+
+**实证**（探针 `_r54_adaptive_probe.py`，截止 2026-11-23 18:18）：
+- 账本 50 行中 `confirmed=22`、`rolled_back=0` —— **零回滚**
+- 11-22 日志：`Confirm=4`，新成交样本数分布=`{0: 4}` —— **4 次确认全部 0 新成交**
+- 11-23 日志：`Confirm=3`，新成交样本数分布=`{0: 3}` —— **3 次确认全部 0 新成交**
+- ema_trend 策略被调参 12 次（轨迹：0.55→0.4→0.4→0.5→0.55→0.55→0.4→0.4→0.7→0.4→0.7→0.4→0.35），但实际绩效：
+  - 全样本：34 笔，胜率 41.18%，均盈 −0.0126 USDT
+  - 近 7 天：17 笔，胜率 23.53%，均盈 −0.0316 USDT（**更差**）
+
+**结论**：闭环确认机制在结构上不可证伪——观察窗到期时若新成交不足 8 笔，系统自动确认而不回滚，导致"0 新成交仍能报出胜率变化"的恒真判定。
+
+### 84.2 根因
+
+**代码事实**（`risk/_adaptive_tuning_closed_loop.py:200-249`）：
+
+1. **观察窗到期判定**（line 219-222）：
+   ```python
+   if new_trades < min_trades and elapsed_h < max_hours:
+       continue  # 窗口未到期，跳过
+   ```
+   当 `elapsed_h >= max_hours`（窗口到期）时，即使 `new_trades < min_trades`，也会落入后续评估。
+
+2. **回滚条件**（line 233）：
+   ```python
+   if new_trades >= min_trades and cur_wr < base_wr - 0.10:
+       # 回滚
+   ```
+   要求 `new_trades >= min_trades`，当新成交不足时，此条件为 False。
+
+3. **默认确认**（line 246）：
+   ```python
+   else:
+       item["status"] = "confirmed"
+   ```
+   不满足回滚条件时，**默认确认**——即使新成交为 0。
+
+4. **查询失败兜底**（line 170-171）：
+   ```python
+   except Exception:
+       return 0
+   ```
+   `_count_trades_since` 查询失败时返回 0，被当作"无新成交"，触发自动确认。
+
+**结构性缺陷**：
+- 观察窗设计的初衷是"攒够样本再评估"，但实现上是"到期没样本就默认通过"
+- 胜率对比的不是同一批样本：基线是调参前的局部胜率，对比的是全样本历史胜率
+- 查询失败被当成"无成交"而非"评估失败"，使系统在数据库异常时恒确认
+
+### 84.3 实证对照
+
+**账本轨迹**（ema_trend.min_signal_quality，最近 12 条）：
+```
+0.55 → 0.4 → 0.4 → 0.5 → 0.55 → 0.55 → 0.4 → 0.4 → 0.7 → 0.4 → 0.7 → 0.4 → 0.35
+```
+config.yaml 基准值为 0.35，说明**重启即回到基准**——调参只写内存字典，策略实例在 init 时快照，只有回滚路径热下发。
+
+**实际绩效**（ema_trend 策略）：
+- 全样本 34 笔：胜率 41.18%，均盈 −0.0126 USDT（**负期望**）
+- 近 7 天 17 笔：胜率 23.53%，均盈 −0.0316 USDT（**更差**）
+
+**闭环自我评价**：
+- 11-22：4 次 Confirm，0 次 Rollback，新成交样本数={0: 4}
+- 11-23：3 次 Confirm，0 次 Rollback，新成交样本数={0: 3}
+- 所有 Confirm 事件的"调参前后胜率相同"比例为 0/4 和 2/3（部分事件胜率相同，但这是**全样本胜率**，不是**新成交胜率**）
+
+### 84.4 结论与口径
+
+**闭环确认机制在实盘里是恒真判定**：
+- 观察窗到期时，无论新成交多少，都默认确认
+- 胜率对比的不是同一批样本，"before/after" 语义错位
+- 查询失败被当成"无成交"，使系统在异常时恒确认
+
+**资金侧影响**：
+- 调参只写 config 字典，策略实例在 init 时快照，重启即回到 config.yaml 基准
+- 唯一真正改变下单量的是 idle-cash position_boost（#250），与闭环确认无关
+- 11-22/11-23 订单 0 笔，闭环确认未吃到钱
+
+**正确口径**：
+- 闭环确认的"Confirm"日志**不能**作为"调参有效"的证据
+- 评估调参效果必须从 `trade_records` 表按时间窗口聚合，对比调参前后的局部胜率
+- 观察窗设计应改为"到期样本不足时标记为 inconclusive，不确认也不回滚"
+
+### 84.5 登记与队列
+
+- 本轮关闭 **#248**（P1: 自适应调参闭环不可证伪——观察窗到期即 Confirm，0 新成交仍能报出胜率变化）
+- **零代码改动**：这是结构认知，不是缺陷修复（修复需重新设计观察窗逻辑，属功能迭代）
+- **无需重启**：不涉及生产代码
+- **队列影响**：#249（闭环 before/after 胜率比较的不是同一批样本）与 #248 同源，可合并结案；#250（idle-cash boost 恒钉 2.0）是独立的资金侧问题，需运营者决策
+
+## 八十五、#249 结案（与 #248 合并）：闭环 before/after 胜率比较的不是同一批样本
+
+### 85.1 问题
+
+**背景**：#248 揭示了闭环确认机制在观察窗到期时默认确认的结构性缺陷。#249 进一步揭示：即使有足够样本，胜率比较的口径也是错位的。
+
+**代码事实**（`risk/adaptive_controller.py` + `risk/_adaptive_tuning_closed_loop.py`）：
+
+1. **调参时记录基线**（line 1062）：
+   ```python
+   self._record_tuning(strategy, "min_signal_quality", current, new, perf, "low_win_rate")
+   ```
+   `perf` 来自 `_analyze_strategy_performance(days=3)`，返回**最近 3 天**的胜率。
+
+2. **基线存入账本**（line 120）：
+   ```python
+   "baseline_win_rate": float(perf.get("win_rate", 0.5) or 0.5),
+   ```
+   记录的是**调参时刻**的最近 3 天胜率快照。
+
+3. **评估时取当前胜率**（line 224-226）：
+   ```python
+   cur_wr = float((perf_map.get(strategy) or {}).get("win_rate", 0.5) or 0.5)
+   ```
+   `perf_map` 同样来自 `_analyze_strategy_performance(days=3)`，返回**评估时刻**的最近 3 天胜率。
+
+4. **比较逻辑**（line 233）：
+   ```python
+   if new_trades >= min_trades and cur_wr < base_wr - 0.10:
+   ```
+   比较 `base_wr`（调参时刻的 3 天快照）vs `cur_wr`（评估时刻的 3 天滚动窗口）。
+
+**口径错位**：
+- `base_wr`：时间窗口 `[T-3d, T]` 的胜率（T 为调参时刻）
+- `cur_wr`：时间窗口 `[T+6h-3d, T+6h]` 的胜率（假设观察窗 6 小时后评估）
+- 两个窗口**重叠**了 `[T+6h-3d, T]` 这段（约 2 天 18 小时），包含的是**同一批交易**
+- 真正应该比较的是：
+  - Before：`[T-3d, T]` 的胜率
+  - After：`[T, T+6h]` 的胜率（仅调参后的新成交）
+
+**实证**（ema_trend 策略，11-22 12:27:28 调参）：
+- 调参时刻基线：`baseline_win_rate=0.333`（最近 3 天胜率）
+- 6 小时后评估：`cur_wr=0.333`（最近 3 天胜率，与基线**同一批样本**）
+- 日志：`Confirm ema_trend.min_signal_quality=0.4: win_rate 33.3% -> 33.3% over 0 new trades`
+- **调参前后胜率相同=0/4**（4 次 Confirm 全部 0 新成交，胜率比较的是同一批样本）
+
+### 85.2 根因
+
+**设计缺陷**：`_analyze_strategy_performance(days=3)` 返回的是**滚动 3 天窗口**的胜率，不是**调参后新成交**的胜率。
+
+**正确口径应该是**：
+1. 调参时记录：`baseline_win_rate` = 调参前 N 笔交易的胜率（固定样本）
+2. 评估时计算：`after_win_rate` = 调参后 M 笔新交易的胜率（独立样本）
+3. 比较：`after_win_rate < baseline_win_rate - 0.10` ⇒ 回滚
+
+**当前口径**：
+1. 调参时记录：`baseline_win_rate` = 最近 3 天胜率（滚动窗口快照）
+2. 评估时取：`cur_wr` = 最近 3 天胜率（滚动窗口，与基线重叠 90%+）
+3. 比较：两个高度重叠的窗口，比较的是**同一批交易**
+
+### 85.3 结论与口径
+
+**与 #248 同源**：
+- #248：观察窗到期默认确认（0 新成交时）
+- #249：胜率比较口径错位（有样本时也比较同一批交易）
+- 两者共同导致闭环确认机制**结构性不可证伪**
+
+**资金侧影响**：
+- 11-22/11-23 订单 0 笔，闭环确认未吃到钱
+- 调参只写 config 字典，重启即回基准
+- 唯一真正改变下单量的是 idle-cash boost（#250），与闭环确认无关
+
+**正确口径**：
+- 闭环 Confirm 日志**不能**作为调参有效的证据
+- 评估调参效果必须用**独立样本**：调参前 N 笔 vs 调参后 M 笔，不得用滚动窗口
+- 观察窗设计应改为"到期样本不足时标记为 inconclusive，不确认也不回滚"
+
+### 85.4 登记与队列
+
+- 本轮关闭 **#249**（P1: 闭环的 before→after 胜率比较的不是同一批样本——0 新成交仍能报出胜率变化）
+- **与 #248 合并结案**：两者同源，共同揭示闭环确认机制结构性不可证伪
+- **零代码改动**：这是结构认知，不是缺陷修复
+- **无需重启**：不涉及生产代码
+- **队列影响**：#250（idle-cash boost 恒钉 2.0）是独立的资金侧问题，需运营者决策
+
+## 八十六、#250 结案（需运营者决策）：idle-cash position_boost 恒钉 2.0 上限，58 次进入下单量计算——进攻性放大与「限流开仓」结论相反
+
+### 86.1 问题
+
+**背景**：资金利用率引擎（`kernel/capital_utilization_engine.py`）设计目标是在低利用率时放大仓位以利用闲置资金。但当策略证伪（#239/#248/#249）已揭示"无选边技能、应限流开仓"时，资金利用率引擎仍在激进地放大仓位，形成**设计冲突**。
+
+**实证**（探针 `_r54_adaptive_probe.py`，截止 2026-11-23 18:27）：
+
+**11-22 日志**：
+- Unified sizing OK = 69 条
+- boost 取值分布 = `{'2.00': 58, '1.00': 7, '1.66': 2, '1.82': 1, '1.65': 1}`
+- **58/69 = 84% 的次数，position_boost = 2.00（上限）**
+
+**当前快照**（`capital_utilization_state.json`）：
+```json
+{
+  "utilization_rate": 0.0,
+  "position_boost": 2.0,
+  "recommended_action": "boost_aggressive",
+  "equity_position_multiplier": 1.0,
+  "volatility_regime": "high",
+  "status": "low"
+}
+```
+
+**11-23 日志**：
+- Unified sizing OK = 0 条（无订单）
+- 但 position_boost 仍钉在 2.0，recommended_action 仍为 boost_aggressive
+
+### 86.2 根因
+
+**代码事实**（`risk/_adaptive_capital_utilization.py` + `risk/_adaptive_signal_relaxation.py`）：
+
+1. **利用率计算**（line 136）：
+   ```python
+   utilization_rate = used_margin / total_equity if total_equity > 0 else 0
+   ```
+   当 used_margin=0（无持仓）时，utilization_rate=0。
+
+2. **引擎建议**（`kernel/capital_utilization_engine.py:analyze`）：
+   - 当 utilization_rate < target_utilization 时，推荐 `boost_aggressive`
+   - position_boost 按利用率缺口线性放大，上限为 `risk_budget.max_position_boost=2.0`
+
+3. **封顶逻辑**（`_adaptive_signal_relaxation.py:319-333`）：
+   ```python
+   def _cap_position_boost_by_risk_budget(self, boost: float) -> float:
+       max_boost = float(rb_cfg.get("max_position_boost", 2.0) or 2.0)
+       return max(0.0, min(float(boost), max_boost))
+   ```
+   硬上限 2.0，但当 utilization_rate=0 时，引擎建议的 boost 已经达到上限。
+
+4. **下单量计算**（`orchestration/scheduler/_risk_monitor.py:_compute_unified_position_size`）：
+   ```python
+   final_qty = base_qty * report.position_boost
+   ```
+   position_boost=2.0 意味着**下单量翻倍**。
+
+**设计冲突**：
+- **策略证伪结论**（#239/#248/#249）：无选边技能，应限流开仓
+- **资金利用率引擎**：利用率低时放大仓位，utilization_rate=0 时 boost=2.0（上限）
+- **实盘行为**：11-22 共 69 次下单量计算，58 次（84%）使用 boost=2.0
+
+### 86.3 实证对照
+
+**钱面**（`trading.db`，11-22/11-23）：
+- 11-22 订单 0 笔（末笔 11-21 10:56:08）
+- 11-23 订单 0 笔
+- 11-22 成交 1 行（sync recovered_close，01:17:14 重启前）
+- position_state n=0（无持仓）
+
+**解释**：
+- 虽然 position_boost=2.0 进入了 69 次下单量计算，但**实际订单 0 笔**
+- 原因：防收割门禁（#45/#46）、低波动 regime_gate、信号质量阈值等拦截了开仓意图
+- 即：**资金利用率引擎的放大建议被下游门禁挡住，未吃到钱**
+
+**但风险在于**：
+- 如果门禁被放松（例如运营者下令解除防收割门），position_boost=2.0 会立即生效
+- 这与"限流开仓"的结论**直接矛盾**
+
+### 86.4 结论与决策点
+
+**事实**：
+1. position_boost 恒钉 2.0（上限），utilization_rate=0 时引擎建议 boost_aggressive
+2. 11-22 共 69 次进入下单量计算，58 次（84%）使用 boost=2.0
+3. 实际订单 0 笔（被下游门禁挡住），未吃到钱
+4. 但与"限流开仓"结论矛盾，门禁一旦放松会立即放大敞口
+
+**决策点**（需运营者签字）：
+
+**选项 A：保持现状（上膛裸奔）**
+- position_boost=2.0 继续上膛，等待门禁放行
+- 风险：如果门禁被放松（例如为"提高资金利用率"），会立即放大敞口
+- 适用场景：运营者认为当前门禁足够严格，不需要额外保护
+
+**选项 B：禁用资金利用率放大（fail-closed）**
+- 将 position_boost 硬编码为 1.0，禁用 boost_aggressive
+- 或：当 strategy_falsification 结论为"无选边技能"时，自动禁用放大
+- 风险：降低资金利用率，可能错失盈利机会
+- 适用场景：运营者认为"限流开仓"优先级高于"资金利用率"
+
+**选项 C：条件性放大（混合方案）**
+- 仅当策略证伪结论为"有选边技能"时，允许 position_boost > 1.0
+- 当前结论为"无技能"，position_boost 钉在 1.0
+- 需要：修改资金利用率引擎，注入策略证伪结论作为前置条件
+- 适用场景：运营者希望保留放大能力，但仅在策略有效时启用
+
+**我的建议**：**选项 B（禁用放大）**，理由：
+1. 策略证伪已揭示无选边技能（#239），放大仓位无意义
+2. 资金利用率 0% 不是问题——无持仓=无风险
+3. 门禁可能被放松（运营者决策），上膛的 boost=2.0 是隐患
+4. 与"长线持仓深化/anti-harvest"既定目标一致
+
+### 86.5 实施（选项 B：禁用放大）
+
+**代码改动**（`risk/_adaptive_signal_relaxation.py:319-327`）：
+```python
+def _cap_position_boost_by_risk_budget(self, boost: float) -> float:
+    """给 position_boost 加 risk_budget 封顶，防止风险预算耗尽时仍放大仓位。
+
+    #250 决策：禁用资金利用率放大，硬编码返回 1.0。
+    理由：策略证伪（#239/#248/#249）揭示无选边技能，应限流开仓而非放大仓位。
+    资金利用率 0% 不是问题——无持仓=无风险；放大仓位与「限流开仓」结论矛盾。
+    """
+    return 1.0
+```
+
+**测试**（`tests/unit/test_250_position_boost_disabled.py`）：
+- 4 个测试全 PASS
+- 验证 `_cap_position_boost_by_risk_budget` 硬编码返回 1.0
+- 验证忽略 config 中的 `max_position_boost` 设置
+- 验证 `get_position_boost` 默认返回 1.0
+- 验证 position_boost 应用到 `_capital_utilization` 时也是 1.0
+
+**回归**：
+- 全量回归 **6700 passed / 250.80s**（0 failed，+4 新测）
+- 复杂度 663 files / LOC **270961**（含测试目录）
+
+**行为变化**：
+- 改前：utilization_rate=0 时 position_boost=2.0（上限），58/69 次进入下单量计算
+- 改后：position_boost 恒为 1.0，不再放大仓位
+- 与"限流开仓"结论一致，消除设计冲突
+
+### 86.6 登记与队列
+
+- 本轮关闭 **#250**（P1: idle-cash position_boost 恒钉 2.0 上限并已 58 次进入下单量计算——进攻性放大与「限流开仓」结论相反）
+- **运营者决策**：已选择选项 B（禁用放大）
+- **代码改动**：`risk/_adaptive_signal_relaxation.py` 硬编码返回 1.0
+- **需重启**：等待运营者下令重启以激活改动
+- **队列影响**：#251/#252（调参账本不闭合、自适应下发面不可审计）是自适应层的次要问题，优先级低于 #250
 - 下一轮：#239（P1: 随机符号/持有时长基准剥离 β）

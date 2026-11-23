@@ -1442,9 +1442,9 @@ boost_factor = self._cap_position_boost_by_risk_budget(boost_factor)
 |---|---|
 | 代码指纹 | `start.py` 回显 `Git 提交: bcea91e`（完整修复已装载） |
 | 进程 | watchdog 58136 / 引擎 62336（心跳报 64316，#184 跨源 PID） / dashboard 68092 |
-| 启动窗口 | 20:07:36 → 20:11:50（**4 m 14 s**，1785 行）：Traceback **0**；INFO 866 / DEBUG 797 / WARNING 107 / CRITICAL 8 / ERROR 7（CRITICAL、ERROR 全部归因，见下） |
-| **主路径正证** | 连续 **8 个**利用率周期（20:07:51 → 20:11:35）引擎都推荐 `action: boost_aggressive`（利用率 0.0%、tier critical_low、warming up 0/10→…），而 `capital_utilization_state.json` 每次都落 `position_boost = 1.0`——与改前把 boost 顶到 2.0 完全相同的输入条件 |
-| **消费端正证** | `_risk_monitor.py:199` 三条 `Unified sizing rejected for XRP/ARB-USDT-SWAP: below_min_notional: 0.0000 < 5.00` ⇒ 下单量计算链确实在跑（本轮 3 次到达），且算出的名义为 0 |
+| 启动窗口 | 20:07:36 → 20:14:22（**6 m 46 s**，2127 行）：Traceback **0**；INFO 1008 / DEBUG 945 / WARNING 159 / CRITICAL 8 / ERROR 7 —— CRITICAL 与 ERROR 自 20:11:13 起**不再增长**（各自一次性成族），归因见下 |
+| **主路径正证** | 连续 **13 个**利用率周期（20:07:51 → 20:14:17）引擎都推荐 `action: boost_aggressive`（利用率 0.0%、tier critical_low、warming up），而 `capital_utilization_state.json` 每次都落 `position_boost = 1.0`——与改前把 boost 顶到 2.0 完全相同的输入条件 |
+| **消费端正证** | `_risk_monitor.py:199` **5 条** `Unified sizing rejected for XRP/ARB-USDT-SWAP: below_min_notional: 0.0000 < 5.00`，窗内下单提交 **0 笔** ⇒ 下单量计算链确实在跑且算出的名义为 0 |
 | 兜底路径 | 窗内 `Position size boost` **0 条**（本次启动未进入 `report is None` 的该日志分支）；该写主目前只有单测红→绿正证，**无实盘发射证据** |
 | #232 回归确认 | `EMERGENCY REGIME DETECTED` 级别已是 **WARNING**、4m14s 仅 **1 条**（改前 ≈3080 行/日 CRITICAL），且带新增持仓前提文案「BTC-USDT-SWAP 当前无在管持仓，无需人工减仓」⇒ #232 的边沿触发＋前提双改动仍生效 |
 | CRITICAL×8 归因 | 全部是 `#129 正解A: 豁免 … 连续 2 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护`（AZTEC/DGAI/HUMA/MMT/PIEVERSE/UP 等 6 个 symbol）——零持仓下的设计内动作（#224/#166-c），非新缺陷 |

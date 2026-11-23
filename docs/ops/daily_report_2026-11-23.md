@@ -1595,3 +1595,127 @@ B2 `账本内显式 chain_gap 行 > 0` 或 = 0（若跨 boot 后仍 0，说明�
 A7 缺 pid 行只减不增；A5 方向分布不再全是 `<旧行无>`；C7 出现 `链条断裂` 告警则**不是回归**，
 而是 #251 的设计目标——把 #259 那类写主揪出来。日志侧同时验证 #256：引擎窗内
 `proc_role=engine` 行数恢复、dashboard 标签不再霸占引擎行。
+
+## 八十八、第 68 轮：#252 自适应下发面回执诚实化 + 阈值放松决策快照真的落盘（代码已提交 `b9e87b6`，**尚未激活**，待运营者下令重启）
+
+### 1. 判据口径：本轮只修「可审计性」，不修「下发面」
+
+#252 原文两条症状：(a) 下发口只有 `runtime_changed=False` 一个布尔位，
+「配置改了、实盘没改」与「本来就一致」「这个策略压根没热更新入口」不可区分；
+(b) 阈值放松被拒绝 11,937/5,604 条，但拒绝理由快照恒空，事后无法审计谁被拒、为什么被拒。
+
+本轮范围边界（刻意划界，不做越界改动）：
+
+| 症状 | 本轮动作 | 方向 |
+|---|---|---|
+| 下发回执不可区分 | 新增 `_dispatch_signal_quality` 回执 + 日志 `dispatch=/runtime_before=/runtime_after=` + `[TUNING-DISPATCH]` WARNING | 只加可见性 |
+| 账本不知道值有没有落地 | `#251` 的账本行新增 `runtime` 子字段 | 只加字段 |
+| 拒绝快照恒空 | 决策写入不被周期重建抹掉的容器 + 累计计数 + 落盘时序修正 | 只加落盘 |
+| ema_trend/donchian_breakout 无热更新 API、spot_grid 静默忽略该键 | **不动**：补接线＝新增「放宽可达」路径 ⇒ 运营者决策 | 未做 |
+
+判据字面量必须稳定（`applied` / `already_in_sync` / `unchanged` / `no_instance` /
+`no_hot_update_api` / `key_ignored` / `apply_failed:<ExcType>` / `mismatch_after:<repr>`），
+探针按 `dispatch=` 分组；旧字段 `runtime_changed=` 保留，历史 grep 不失效。
+
+### 2. 改前实盘测量（只读探针 `scripts/ops/_r68_dispatch_probe.py` → `docs/ops/_r68_probe_preboot.txt`，测量时刻 21:06:59）
+
+扫描 512,834 行（11-22 走 `trading_2026-11-22.log.zip` 267,119 行，11-23 明文 245,715 行，#238 合规）。
+
+- 下发口 53 条：`grid` 14 + `scalping` 6 为 `runtime_changed=True`；
+  **`donchian_breakout` 14、`spot_grid` 14、`ema_trend` 5 恒为 False ⇒ 33/53＝62.3% 从未到达运行实例**。
+  reason 分布 `capital_utilization_engine` 27 + `restore_initial_threshold` 26。
+- 拒绝口 `Signal-threshold relaxation skipped` **24,318 条**，reason 全部
+  `non_relaxable_rejections_dominant`（＝拒绝放松本身是对的，闸门真的在拦）。
+- 落盘快照 `data/capital_utilization_state.json`：mtime 21:06:36（进程活着、在周期写），
+  `signal_threshold_adaptation` **len=0**、`signal_threshold_adaptation_stats` **字段不存在**
+  ⇒ 24,318 条决策在磁盘上零证据。
+- 调参账本联动：50 行中带 `runtime` 回执的行 **0/50**。
+
+### 3. 结构性根因（不是概率，是时序）
+
+`risk/_adaptive_capital_utilization.py:147` 每 30 s 用字面量**整体重建** `self._capital_utilization`
+（`_utilization_check_interval = 30`），而 `_persist_utilization_state()` 的三处调用点
+（`:128/:190/:202`）全部位于 `_check_capital_utilization` 内，即
+**发生在决策写入点 `_optimize_idle_cash_allocation()`（`:499/:503/:510/:563/:572`）之前**，
+下一轮重建又把决策抹掉 ⇒ 快照恒空与流量无关，属于结构性不可能非空。
+本轮的修法因此必须是「换容器 + 补时序」两件事一起做：
+
+- `_record_threshold_adaptation_decision` 同时写老口径 `self._capital_utilization[...]`
+  （既有消费方 `test_adaptive_strategy_updates.py` 语义不变）与不被重建的
+  `self._signal_threshold_adaptation` / `self._signal_threshold_adaptation_stats`；
+- 循环尾部 `_persist_utilization_state_if_decisions_changed()` 按 `stats.evaluated`
+  计数变化补写一次盘——无新决策不多写一次 IO（实盘链跑在 BELOW_NORMAL，#52/#141）；
+- 空快照必须自证 `{"_state": "never_evaluated", pid, note}`，把「没评估过」与
+  「被抹掉」分开，否则下一轮仍然不可证伪。
+
+### 4. 本轮顺带修掉的两处同源隐患
+
+- 落盘仍用裸 `open(...,"w")`：一次写中途失败＝上一份快照已被截断（#89/#122/#251 同一课），
+  改走 `atomic_write_json`（WinError 5 有界重试）。
+- 失败日志 `logger.debug(f"Persist utilization state error: {e}")`：实盘日志级别下等于无痕，
+  升 WARNING 且带异常类型名（红证里可看到 DEBUG 行原文，`docs/ops/_r68_red_dispatch_head12.txt`）。
+- 单实例 `apply_param_update` 抛异常不再中断同批次其余策略下发（实测生产窗内
+  `Engine signal relaxation error` 0 条 ⇒ 当前不可达，属防御性）。
+  另一处差别：实例值与目标差 <1e-9 视为已同步（改前用 `!=`，会为 1e-10 尾差再推一次），
+  阈值步长在 1e-2 量级，不受影响；两处差别方向都是**少写**，不是多写。
+
+### 5. 验证链（改前必红 → 改后全绿 → 门禁 → 全量回归）
+
+- 改前红证：`docs/ops/_r68_red_dispatch.txt`（10 例，HEAD `7f336a6`）与
+  `docs/ops/_r68_red_dispatch_head12.txt`（本轮补到 12 例后，在 HEAD 代码 worktree 上重跑，
+  **12 failed / 0 passed**，崩溃原因逐条为真实缺陷：`KeyError: 'runtime'`、
+  `KeyError: 'signal_threshold_adaptation_stats'`、缺 `dispatch=` 字段、
+  `'AdaptiveController' object has no attribute '_persist_utilization_state_if_decisions_changed'`、
+  以及 DEBUG 行原文 `2026-11-23 21:14:42.878 | DEBUG | risk._adaptive_capital_utilization:_persist_utilization_state:443 - Persist utilization state error: 'object' object has no attribute 'get'`＝改前写盘失败确实只到 DEBUG）。
+- 改后：`tests/unit/test_252_dispatch_receipt.py` **12/12**；相邻自适应族
+  `test_adaptive_strategy_updates.py` + `test_251_tuning_ledger_closure.py` +
+  `test_adaptive_tuning_closed_loop.py` 合计 **54 passed**；`py_compile` 与
+  `import risk.adaptive_controller` smoke OK。测试全部在 tmp cwd 下写快照，
+  实盘 `data/` 零写入（#61/#99/#211 状态守护合规）。
+- 门禁：complexity PASS（448 文件 / LOC 230,831，基线重锚；**超长函数 70 个与 HEAD 完全同一集合**，
+  本次 function 键零增删、零长度变化，新增函数 `_dispatch_signal_quality` 58 行、
+  `_record_threshold_adaptation_decision` 44 行均远低于 150 行软上限；LOC 增量 +207
+  全部来自 `risk/_adaptive_signal_relaxation.py` +163、`_adaptive_capital_utilization.py` +29、
+  `_adaptive_tuning_closed_loop.py` +15）；architecture PASS（19 包 0 环，
+  `risk -> utils.atomic_writer` 是既有依赖方向）；ledger_row_gate PASS（结构行合规）。
+- 备份：`backup/r68_pre_regress_20261123_211729` VERIFY OK
+  （trading.db integrity=ok / trade_records 835 / position_history 112,792 / active_orders=0，
+  orders.db 13,392 行，45 个 json）。
+- 全量回归（BelowNormal）：6721 passed / 0 failed / 48 warnings / 455.84s（起点 21:18:06、结束 21:25:44，BelowNormal；上轮 6709 ＋ 本轮 12 新例精确对平，无既有用例转红）
+  #236 自证：末次 `.py` 保存 21:14:15（`tests/unit/test_252_dispatch_receipt.py`）、
+  complexity 基线重锚 21:15:53、提交 `b9e87b6` 21:17:57，三者均早于回归起点 21:18:06；
+  运行窗内（至 21:25:44 结束）只写 `.md`/`.txt` 证据，未再保存任何 `.py` 或基线文件。
+
+### 6. 资金面与状态面
+
+- 引擎 pid 64316（start_time 20:07:36）全程未变、未重启；**KillSwitch 保持 `enabled=false`**
+  （操作者 14:25:37 经 dashboard_web 释放），本轮未触碰。
+- 账户 equity 0.5279 USDT < 5.00 最小名义 ⇒ 订单仍 0 笔，本轮改动在资金面无可观测量
+  （#255 前提未变，不声称实盘正证）。
+- 改前磁盘读数复核（21:15:30）：`signal_threshold_adaptation` len=0、
+  `signal_threshold_adaptation_stats` 字段不存在 ⇒ 装载 r67/r68 之前这两个症状仍然全在，
+  本轮的红证与基线都成立。
+
+### 7. 激活与证伪口径（重启后必做，须运营者下令）
+
+`b9e87b6` 晚于当前进程装载的 `bcea91e`（20:07:36 boot）⇒ **#251/#256（`21d10fe`）与
+#252（`b9e87b6`）都已提交、未装载、未生效**。激活后一次性跑两个探针：
+
+```
+./.venv/Scripts/python.exe -X utf8 scripts/ops/_r67_tuning_ledger_probe.py --cut=<新 boot 时刻>
+./.venv/Scripts/python.exe -X utf8 scripts/ops/_r68_dispatch_probe.py --cut=<新 boot 时刻>
+```
+
+#252 的可证伪判据（任一不成立即视为本轮未生效或仍有缺口）：
+
+1. A3 `dispatch=` 取值分布非空，且每条 `Adaptive strategy parameter applied` 都带该字段；
+2. A2 窗内 `runtime_changed=False` 的条数必须等于 A3 里
+   `no_hot_update_api + key_ignored + no_instance + apply_failed:*` 之和（不再是一个不可解释的布尔位）；
+3. 每条未到达实例的下发都伴随一条 `[TUNING-DISPATCH]` WARNING（数量级 1:1）；
+4. C1 `signal_threshold_adaptation` **非空**，或显式 `_state=never_evaluated`；
+   C2 `stats.evaluated` ≈ B1 同窗拒绝条数（±每周期策略数），`allowed`/`blocked` 相加等于 `evaluated`；
+5. D1 账本行带 `runtime` 的行数 == 激活后新产生的 `min_signal_quality` 回执行数（#251 契约不变）；
+6. 同批验证 #256：引擎窗内 `proc_role=engine` 行数恢复、dashboard 标签不再霸占引擎行。
+
+已知遗留（本轮不做，登记）：探针 C1 在 `never_evaluated` 时会把标记键计入 `len`，
+读数须与 `_state` 一起看；`dispatch=` 字段与 `_state` 口径若要进看板需先解 #258。

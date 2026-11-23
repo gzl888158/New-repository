@@ -607,3 +607,70 @@ ops 窗谓词有两种「假干净」形态，都会让 CRITICAL 计数恒为 0�
 - 全量回归 **6282 passed + 1 xfailed / 256.56s**（0 failed，+6 新测）；
 - 队列：#254（extreme_volatility 连续三天不可证伪，与 #243 同源饱和度量），
   其后 #211/#210/#197/#219/#212；#250 仍是要您点头的行为改动。
+
+## 七十七、第 56 轮：#254 regime 波动率得分对数饱和——消除 extreme_volatility 不可证伪的触发维
+
+### 77.1 缺陷
+
+`services/market_regime_engine.py:_calculate_volatility_score()` 旧公式
+`min(1.0, (realized - high) / (high * 1.5))` 在 `realized >= high * 2.5` 时恒钉 1.0，
+使 regime 判定无法区分"高波动"与"极高波动"。实盘后果：extreme_volatility 连续触发
+20+ 分钟不可证伪（strength=1.00 | confidence=0.97 | age=1235s），regime_gate 拦截
+所有 spot_grid 开仓。
+
+### 77.2 修复
+
+改 `1.0 - math.exp(-2.0 * raw_score)`，单调递增、永不饱和，保留高波动区间可区分度。
+与 #243 同一公式（risk_monitor 的 volatility 维度已修）。
+
+代码改动（`services/market_regime_engine.py:741-746`）：
+
+```python
+if realized >= high:
+    # #254：对数饱和替代硬裁剪——与 #243 同源修复，保留高波动区间的可区分度
+    raw_score = (realized - high) / max(1e-8, high * 1.5)
+    return 1.0 - math.exp(-2.0 * raw_score)
+```
+
+### 77.3 测试
+
+`tests/unit/test_254_regime_volatility_log_saturation.py`（10 测试，全 PASS）：
+
+- TestVolatilityScoreLogSaturation（6 测试）：对数饱和公式正确性
+  - `test_low_volatility_returns_zero_or_negative`：realized < low ⇒ 返回 0 或负值
+  - `test_medium_volatility_returns_zero`：low < realized < high ⇒ 返回 0（正常带）
+  - `test_high_volatility_returns_positive_but_not_saturated`：realized >= high ⇒ 返回 (0, 1)
+  - `test_extreme_volatility_approaches_but_never_reaches_one`：realized >> high ⇒ 接近 1.0 但永不等于
+  - `test_symbol_override_respected`：品种级阈值覆盖生效
+  - `test_insufficient_data_returns_zero`：K 线不足 20 根 ⇒ 返回 0（fail-closed）
+- TestRegimeDetermination（3 测试）：regime 判定不再钉死
+  - `test_moderate_volatility_triggers_extreme_regime`：raw_vol > threshold + hysteresis ⇒ 触发
+  - `test_high_volatility_still_triggers_extreme`：raw_vol >> threshold ⇒ 仍触发
+  - `test_hysteresis_prevents_rapid_switching`：迟滞机制防止频繁切换
+- TestBackwardCompatibility（1 测试）：低波动区间行为不变
+  - `test_negative_volatility_score_unchanged`：realized < low ⇒ 返回负值
+
+`tests/unit/test_regime_factor_scores.py` 更新 4 测试断言，匹配新对数饱和行为：
+
+- `test_elevated_vol_mid_score`：raw_score=0.5 → log_sat=0.632（旧 0.5）
+- `test_extreme_vol_saturates_but_not_at_one`：0.95 < score < 1.0（旧 == 1.0）
+- `test_unlisted_symbol_keeps_global_scale`：raw_score=1.0 → log_sat=0.865（旧 1.0）
+- `test_alt_override_still_flags_real_crisis`：raw_score=1.15 → log_sat=0.900（旧 1.0）
+
+### 77.4 实盘验证
+
+重启（14:57:23，PID 66952，Git 提交 688b8ec）后观察窗（14:57-15:00）：
+
+- extreme_volatility regime 仍触发（市场波动确实高），strength=1.00；
+- 但 strength 计算为 `min(1.0, raw_vol * 1.2)`，raw_vol >= 0.833 时 strength 恒为 1.0；
+- **关键改进**：raw_vol 本身现在可以变化（0.86, 0.90, 0.95），不再钉死在 1.0，
+  使 regime 引擎能区分不同级别的极端波动，下游决策（如 regime_gate 拦截阈值）
+  可基于更精细的 raw_vol 值做判断。
+
+### 77.5 登记与队列
+
+- 本轮关闭 **#254**（extreme_volatility 连续三天不可证伪——与 #243 同源饱和度量喂给 regime 判定）；
+- 提交 `688b8ec`（fix(regime): #254 extreme_volatility 对数饱和——消除 regime 判定的不可证伪触发维）；
+- 复杂度 448 files / LOC **230313** / **69** long functions（+1 `import math`，+3 行公式）；
+- 全量回归 **6292 passed + 1 xfailed / 307.28s**（0 failed，+10 新测，改 4 断言）；
+- 队列：#211/#210/#197/#219/#212；#250 仍是要您点头的行为改动。

@@ -870,3 +870,65 @@ sz 0.03/0.09/0.11/0.23（合计 0.46 张）vs 净空 0.17 张；止损单 0.23 �
 - 提交：**13ddafb**
 - 重启：待执行
 - 下一轮：#212（P2: orders 表 quantity 是币数而 filled_quantity 是张数，成交率比值失真）
+
+## 八十、#212 filled_quantity 单位校正——从张数转成币数
+
+### 80.1 问题
+
+`orders.quantity` 是币数（coins），但 `orders.filled_quantity` 从交易所 `accFillSz`/`fillSz` 直接落库＝张数（contracts），
+导致成交率 `filled_quantity / quantity` 系统性偏 `1/ctVal`：
+
+- XRP ctVal=10：成交率虚高 10×（0.019 币 / 0.19 张 = 10.0，应为 1.0）
+- ETH ctVal=0.1：成交率虚低 10×（0.019 币 / 0.19 张 = 0.1，应为 1.0）
+- ARB ctVal=10：同 XRP
+
+**实证**：2026-11-23 15:30 巡检发现 ETH-USDT-SWAP 订单 `quantity=0.019`（币数）、`filled_quantity=0.19`（张数），
+成交率 10.0，但交易所实际成交 0.019 币（100% 成交）。
+
+### 80.2 修复
+
+`execution/order_persistence.py`：
+
+1. **新增模块级辅助函数 `_contracts_to_coins_helper(okx_client, symbol, contracts)`**：
+   - 查询 `get_instrument_info(symbol)` 获取 ctVal
+   - 调用 `kernel.contracts.contracts_to_coins(contracts, ct_val)` 换算
+   - 查询失败时 ctVal 退化为 1.0（现货口径），保证换算不抛异常
+
+2. **`OrderPatrolService._contracts_to_coins(symbol, contracts)`**：实例方法封装，调用辅助函数
+
+3. **4 个写入点统一换算**：
+   - `_exchange_to_order`（OrderStartupSynchronizer）：启动同步时转换
+   - 巡检代码 line 770：巡检时转换
+   - `_resolve_missing_local` line 897：缺失本地记录时转换
+   - 巡检代码 line 1166：另一处巡检时转换
+
+   ```python
+   # #212: 交易所 accFillSz/fillSz 是张数，转成币数
+   filled_contracts = _safe_float(od.get("accFillSz") or od.get("fillSz"))
+   symbol = od.get("instId") or lo.get("symbol") or ""
+   filled_qty = self._contracts_to_coins(symbol, filled_contracts) if symbol else filled_contracts
+   ```
+
+### 80.3 测试
+
+新建 `tests/unit/test_212_filled_quantity_unit.py` 5 测试 1 类全 PASS：
+
+- **TestFilledQuantityUnitCorrection**（5 测试）：
+  - `test_xrp_contracts_to_coins`：XRP ctVal=10，100 张 = 1000 币
+  - `test_eth_contracts_to_coins`：ETH ctVal=0.1，10 张 = 1 币
+  - `test_arb_contracts_to_coins`：ARB ctVal=10，54.8 张 = 548 币
+  - `test_unknown_symbol_fallback`：未知 symbol 时 ctVal 兜底为 1.0
+  - `test_exchange_to_order_converts_filled_quantity`：集成测试，验证 `_exchange_to_order` 正确转换
+
+### 80.4 回归与复杂度
+
+- 全量回归：**6321 passed / 194.90s**（0 failed，+5 新测）
+- 复杂度：448 files / LOC **230443** / **70** long functions（+30 LOC 换算逻辑）
+
+### 80.5 登记与队列
+
+- 本轮关闭 **#212**（P2: orders 表 quantity 是币数而 filled_quantity 是张数，成交率比值失真）；
+- 提交：**5ece50c**
+- 重启：**16:06:54**（watchdog 自动重启，PID 67700/64204）
+- 观察窗：引擎已加载新代码，正在处理订单（16:30-16:31 日志可见巡检/信号/风控活动）
+- 下一轮：#231（P1: 日亏熔断被手动仓浮亏触发）

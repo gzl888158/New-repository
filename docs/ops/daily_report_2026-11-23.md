@@ -1480,3 +1480,118 @@ boost_factor = self._cap_position_boost_by_risk_budget(boost_factor)
 3. 队列 #231/#234/#237/#243/#244/#245/#254 与自适应层 #251/#252 的收益验证全部依赖新成交样本，
    在账户重新注资前**不可证伪**。它们仍应继续做（防止注资后带病开跑），但日报里不能再声称"实盘正证"。
 4. 注资是运营者动作，我不代为决定；恢复交易前建议先跑一次 `exchange_drift_check.py` 重新锚定基线。
+
+---
+
+## 八十七、第 67 轮：#251 调参账本闭合 + 附带发现 #256（代码已提交 `21d10fe`，**尚未激活**，待运营者下令重启）
+
+### 1. #251 的判据与本轮口径
+
+#251 原文两条：(a) 账本不闭合——`data/adaptive_tuning_ledger.json` 里大量
+`min_signal_quality` 行的 `old` ≠ 同 (strategy,param) 前一条的 `new`，证明存在未登记写主；
+(b) 放宽路径零回执——放松阈值的分支写完不落账。要求「所有 `min_signal_quality` 写点统一走
+`_apply_adaptive_signal_quality`，并把『谁在什么时候把值改成什么』做成可闭合账本」。
+
+本轮采用的契约：**一次实际写入 = 恰好一行账本**。
+
+| 写入语义 | 来源 | 账本 status | 是否新增拦截 |
+|---|---|---|---|
+| 合格放宽（进入胜率观察窗） | auto_tune 收紧/放松分支 | `observing`（语义不变） | 否，沿用既有 `_should_skip_tuning` |
+| 引擎收紧 | `_apply_engine_signal_relaxation` | `receipt` | 否 |
+| 恢复初值 | `restore_initial_threshold` / `idle_cash_target_reached` | `receipt` | 否 |
+| 被观察窗推迟的放宽 | 同上但 `_should_skip_tuning` 命中 | `receipt` + `note=experiment_deferred_pending_window` | 否（原来直接丢弃） |
+| P3-3 自愈降门槛 | `_analysis.py`（原直接改 config） | `receipt` | 改为经权威设值门 ⇒ 多了 lock/校验/拒绝闸，方向＝更少放松 |
+| 闭环回滚写回旧值 | `_evaluate_pending_tunings` | `receipt`，`reason=closed_loop:rollback(...)` | 否 |
+
+`direction`（tighten/loosen/flat 或 increase/decrease）、`pid`、`chain_gap`、`source` 每行必带；
+`chain_gap.kind` 区分 `unaccounted_write`（同进程内还有未入账写主）与 `restart`（跨进程，阈值已回落基准）。
+回执行**不参与**任何判定：`_should_skip_tuning` 只认 `status=="observing"`，`_evaluate_pending_tunings`
+只结算 `observing`——这是「记账不得给交易链路新增拦截」的落点。
+
+### 2. 改前实盘测量（只读探针 `scripts/ops/_r67_tuning_ledger_probe.py`，输出 `docs/ops/_r67_probe_preboot.txt`，测量时刻 20:51:58）
+
+扫描 510,669 行（11-22 走 `trading_2026-11-22.log.zip` 267,119 行，11-23 走明文 243,550 行，#238 合规）。
+
+- 链条连续性：可判连接 47 处，**断裂 16 处，闭合率 66.0%**。
+  `ema_trend.min_signal_quality` 18 处中 14 处断（22.2%）、`scalping` 2/2 全断（0.0%）、
+  `grid.entry_post_only` 27/27 闭合（100%）。
+- 日志事件 vs 账本行：下发口 `Adaptive strategy parameter applied` **53 条**
+  （`capital_utilization_engine` 27 + `restore_initial_threshold` 26）+ Auto-tune
+  `min_signal_quality` **8 条**（收紧 6 / 放宽 2）＝61 个写入事件；
+  账本内 `min_signal_quality` 只有 **22 行**，且**放宽方向 0 行**。
+- 账本文件本身：50 行、NUL 坏字节 0、跨度 6.96 天、`chain_gap` 显式行 0、缺 `pid` 行 50（全是改前存量）。
+- `[TUNING-LEDGER]` 告警行 0＝改前这套「断裂可见性」根本不存在。
+
+⇒ #251 描述的损害已被量化：61 个写入事件里只有 22 个留下痕迹，且**恰好一个放宽都没记**，
+所以「收紧 22 / 放宽 0」不是策略在收紧，而是账本只记收紧。
+
+### 3. 附带发现 #256（进程身份被惰性导入偷走）——本轮第二个代码修复
+
+`dashboard_api.py` 模块级 `logger.configure(extra={"proc_role": "dashboard"})` 会在
+**引擎进程**里执行：`_config_builder.py:1428` 惰性导入 dashboard_api。实盘 pid=64316 窗内
+2,933 行标成 dashboard、0 行标 engine ⇒ #210 建立的「按进程归属日志」取证能力在引擎侧整体失效。
+修法：`StructuredLogger.claim_process_identity(role, entry_script)` 用 `sys.argv[0]` 判据，
+只有 dashboard_api.py 自己就是入口时才认领身份；真看板进程（`start.py:438` 以
+`[sys.executable, "dashboard_api.py"]` 启动）标签不变，被导入路径退给 engine 身份。
+`test_210_log_process_identity.py::test_dashboard_api_identity` 的判据同步改为断言 claim 调用。
+
+### 4. 本轮新登记的三项（不改代码，只登记，含实测）
+
+- **#259 min_signal_quality 的第二写门**：`core/strategy_manager.py:1199`
+  `self.config["strategies"][name].update(updates)`（`hot_reload_config`）也写同一阈值，
+  调用方四处：`_decision_loops.py:332`（learned_params）、`parameter_write_gateway.py:127/151`
+  （agi_param_adaptation）、`strategy_optimizer.py:910`、`strategy_manager.py:1270`（回滚守卫）。
+  它记的是另一本账（`_config_versions` + `ParameterRollbackGuard`），不盖调参账本。
+  实测（扫描 1,223,832 行）：带 `min_signal_quality` 的 hot-reload 写入
+  11-18=8、11-19=28、11-20=13、11-21=26，**11-22/23=0**；其中 11-21 出现 43 次
+  `rollback_to_v*` 风暴＝回滚守卫与自适应调参在对同一批参数反复对敲。
+  #251 之后这类写入会以 `chain_gap.kind=unaccounted_write` **显式现形**（从静默断裂升级为可见），
+  但真正的闭合（该写门也逐条回执）留在 #259。本轮范围诚实边界在此，不写成「全部写点已收口」。
+- **#257** `_dynamic_allocations` 写点仍未入账（`adaptive_controller.py:1096` 低利用率降权 +
+  `_apply_allocation_shift` 只进内存 `_allocation_history`）⇒ #251 的闭合性只对 `min_signal_quality` 成立。
+- **#258** `get_tuning_status()`（含新增 `closure` 汇总）全仓**生产零调用者**
+  （只有定义 + 本轮单测 + 探针直读 JSON）⇒ 账本闭合性在看板上不可见，须决策接线或删码。
+
+### 5. 验证链（改前必红 → 改后全绿 → 门禁 → 全量回归）
+
+- 改前红证 `docs/ops/_r67_red_ledger.txt`：**20 failed / 1 passed**（写点穷举、回执行、
+  chain_gap、P3-3 走正门、回滚回执、原子写与保留窗、#256 身份认领全部为红）。
+- 改后：`tests/unit/test_251_tuning_ledger_closure.py` **21/21**、相邻自适应+身份用例 **48/48**、
+  定向子集 **558** 全绿；语法/导入 smoke OK。
+- 门禁：complexity PASS（448 文件 / LOC 230,624，基线于 20:38:52 重锚，增量 +181 全部来自
+  `_adaptive_tuning_closed_loop.py` 的回执与闭合逻辑、`unified_layer.py` 的入口判据、
+  `_analysis.py` 改走正门后净减 3 行）；architecture PASS（19 包 0 环）；ledger_row_gate PASS。
+- 全量回归（BelowNormal）：**6709 passed / 0 failed / 49 warnings in 488.52s (0:08:08)**，
+  只取汇总行背书（#137 `$pi.ExitCode` 不可信）。#236 自证：基线保存 20:38:52 与最后一次
+  `.py` 保存 20:42:13 均早于回归起点 20:42:22，运行期间未再保存任何 `.py`/基线。
+- 回归窗内实盘无恙：引擎 pid 64316 未变（start_time 20:07:36），`ops_watchdog.log` 今日
+  `action=start` 0 次、20:00 后 26 次探测全部 `healthy: true`，心跳 age 0.9–2.4s。
+  包装器曾被打断但 pytest 子进程存活（runbook 预言的双进程陷阱），**未重跑**、判据只取子进程输出汇总行。
+- 备份 `backup/manual_20261123_205213` VERIFY OK（trading.db integrity=ok、active_orders=0、
+  orders.db 13,392 行、45 个 json）。
+
+### 6. 资金面与状态面（回归窗内新看到的事实）
+
+- 订单 0 笔（末笔仍是 11-21 10:56:08）、`active_orders=0`、position_state n=0——
+  账户 0.5272 USDT < 5.00 最小名义，物理上无法开仓（#255 前提未变）。
+- **KillSwitch `enabled=false`**，操作者 11-23 14:25:37 经 `dashboard_web` 释放；本轮未触碰、
+  未重启，重启与否由运营者下令。
+- `intervention_history.json` 末条 20:50:25（引擎自写）：`global_pause` —
+  「最大回撤超过 25%（drawdown_pct=0.9947）」＝操作者转空 95.29 USDT 后回撤度量的必然读数；
+  同一时刻 state-guard 报该文件 `polluted_not_restored`，经核为 #123 既有误报家族
+  （实盘周期写 vs 守护快照），非测试污染。
+
+### 7. 激活与证伪口径（重启后必做）
+
+`21d10fe` 在 20:42:13 落库，晚于当前进程装载的 `bcea91e`（11-23 20:07:36 boot）⇒
+**#251 与 #256 均已提交、未装载、未生效**。激活后验证口径：
+
+```
+./.venv/Scripts/python.exe -X utf8 scripts/ops/_r67_tuning_ledger_probe.py --cut=<新 boot 时刻>
+```
+
+须看到：C1/C2 事件数按改前/改后分列且**改后账本行数 ≥ 改后事件数**（回执覆盖率 100%）；
+B2 `账本内显式 chain_gap 行 > 0` 或 = 0（若跨 boot 后仍 0，说明旧行未被新写覆盖，属正常存量）；
+A7 缺 pid 行只减不增；A5 方向分布不再全是 `<旧行无>`；C7 出现 `链条断裂` 告警则**不是回归**，
+而是 #251 的设计目标——把 #259 那类写主揪出来。日志侧同时验证 #256：引擎窗内
+`proc_role=engine` 行数恢复、dashboard 标签不再霸占引擎行。

@@ -1,0 +1,28 @@
+=== 第67轮 #251 账本闭合性探针  运行时刻=2026-11-23 20:51:58  激活线 cut=（未给，只报全量/改前基线）  账本=E:\新建文件夹\okx_quant_trading\data\adaptive_tuning_ledger.json ===
+
+[A] 账本文件
+  A1 size=24907 NUL坏字节=0（>0 即历史上那次非原子写留下的伤口）
+  A2 行数=50 retention=<旧格式无> dropped_rows=<旧格式无> written_at=<旧格式无>
+  A3 轨迹跨度=2026-11-16 17:13:10 → 2026-11-23 16:14:24（覆盖 6.96 天）
+  A4 来源分布={'execution_quality': 28, 'auto_tune': 22}
+  A5 方向分布={'<旧行无>': 50}
+  A6 状态分布={'audit': 28, 'confirmed': 22}
+  A7 缺 pid 的行=50（本轮起每行必带写入者 PID；>0 均为改前存量）
+
+[B] 链条连续性（old vs 同 (strategy,param) 前一条 new）
+  ema_trend.min_signal_quality: 可判连接 18 处，断裂 14 处（闭合率 22.2%）
+  grid.entry_post_only: 可判连接 27 处，断裂 0 处（闭合率 100.0%）
+  scalping.min_signal_quality: 可判连接 2 处，断裂 2 处（闭合率 0.0%）
+  B1 汇总：可判连接 47 处，断裂 16 处，闭合率 66.0%（改前基线：14/19 行断裂）
+  B2 账本内显式 chain_gap 行=0（本轮新增字段；改后每处断裂都应在此可见）
+
+[C] 日志写入事件 vs 账本回执
+  C0 扫描行数=510669（2026-11-22:['trading_2026-11-22.log.zip=267119'] ; 2026-11-23:['trading_2026-11-23.log=243550']）；窗口=日 2026-11-22/2026-11-23，测量时刻=20:51:58
+  C1 下发口 Adaptive strategy parameter applied: 合计=53 改前=n/a 改后=n/a
+  C2 Auto-tune min_signal_quality: 合计=8 改前=n/a 改后=n/a
+  C3 下发口按 reason={'capital_utilization_engine': 27, 'restore_initial_threshold': 26}
+  C4 Auto-tune 方向：收紧=6 放宽=2
+  C5 账本内 min_signal_quality 行数=22（改前该数 ≪ C1+C2 事件总数，即「写了没记账」的量）
+  C7 [TUNING-LEDGER] 告警行（落盘失败/链条断裂）=0
+
+探针结束：以上均为只读测量，未写入任何文件。

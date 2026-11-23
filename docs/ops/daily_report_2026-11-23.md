@@ -490,3 +490,68 @@
 - 同源待办：**#254**（extreme_volatility regime 连续三天不可证伪，喂给 regime 判定的是同一饱和度量）；
 - 队列：#244/#245/#254，其后 #211/#210/#197/#219/#212；
   #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。
+
+## 七十五、第 60 轮：#244 LEDGER_DETAIL_KEYS 补全 volatility/drawdown/margin 三维缺失键
+
+### 75.1 问题
+
+#163 建立的 `LEDGER_DETAIL_KEYS` 白名单只覆盖 correlation/concentration 二维的口径标记
+（`scoring`/`notional_sources`/`exposure_equity_ratio`/`same_side_notional` 等 14 键），但
+volatility/drawdown/margin 三维的 `details` 键全部缺失：
+
+- **volatility**: `symbols`（`{symbol: atr_pct}` map）
+- **drawdown**: `drawdown_pct`（回撤百分比）、`unknown`（查询失败 fail-closed 标记）
+- **margin**: `margin_ratio`（保证金率）、`total_margin`（总保证金）、`unknown`
+
+使这三维的风险事件账本行恒落 `details={}`，口径标记实盘不可见——与 #163 要解决的
+"取数口径必须可审计"目标结构性矛盾。
+
+### 75.2 修复
+
+`core/risk_event_details.py:32-53` 补全 5 个缺失键到 `LEDGER_DETAIL_KEYS` 元组，保持
+白名单设计约束：
+
+1. **只记口径标记、不记逐仓 map**：`symbols` 虽然在 volatility 维度是 `{symbol: atr_pct}`
+   map，但 `_ledger_safe()` 对超过 `_MAX_MAP_KEYS=8` 个键的 dict 自动降级为
+   `{"_keys": count}`，防体积爆炸；
+2. **原样搬运、不重新计算**：落盘的标记必须就是打分那一刻产生的标记，事后另取一次
+   权益会得到"看起来对但并不是当时的"数字（承 #126/#156/#129 的诚实性契约）。
+
+### 75.3 测试
+
+更新 `tests/unit/test_r39_mitigation_budget_details_163_169_181.py` 2 条旧断言：
+
+- `test_ledger_row_excludes_the_per_position_maps`：旧断言 `symbols` **不包含**于账本，
+  改断言 `symbols` **包含**（但受 `_ledger_safe()` 有界化）；
+- `test_ledger_details_bounds_and_filters_values`：旧断言大 list 降级为 `{}`，改断言降级为
+  `{"_len": 3000}`。
+
+新建 `tests/unit/test_244_ledger_detail_keys_completeness.py`，16 单测 6 类：
+
+- `TestLedgerDetailKeysCompleteness`（3 测）：白名单包含所有 5 个新键；
+- `TestVolatilityDetailsExtraction`（3 测）：volatility 维度的 `symbols`/`skipped` 提取；
+- `TestDrawdownDetailsExtraction`（3 测）：drawdown 维度的 `drawdown_pct`/`unknown` 提取；
+- `TestMarginDetailsExtraction`（2 测）：margin 维度的 `margin_ratio`/`total_margin` 提取；
+- `TestMixedDimensionsExtraction`（2 测）：多维度混合提取；
+- `TestEdgeCases`（3 测）：非 dict 输入、空 dict、None 值。
+
+全 PASS。
+
+### 75.4 重启链
+
+- 备份 `backup/manual_20261123_141605` VERIFY OK（trading.db 91MB / orders.db 10MB / 45 JSON）；
+- 停栈 → 看门狗自动拉起 PID 62912（boot 14:19:00，Git 提交 `d1d879b`）→ Dashboard PID 52668；
+- 观察窗（14:25，6 分钟）：health=ok、0 CRITICAL/ERROR、risk_events.jsonl 空（无风险事件触发，
+  待下次风险事件时验证新键落盘）；
+- 复杂度 448 files / LOC **230308** / **69** long functions（+7 LOC，白名单键与注释，bug fix 容忍度内）；
+- 全量回归 **6642 passed + 1 xfailed / 418.30s**（0 failed，+16 新测，-2 旧断言更新）。
+
+**钱面**：11-23 订单 0 笔（末笔 11-21 10:56:08）、持仓 0、KillSwitch 保持 fail-closed
+（`enabled=true` 从磁盘恢复，运营者决定释放）。
+
+### 75.5 登记与队列
+
+- 本轮关闭 **#244**（#163 只补了一半——LEDGER_DETAIL_KEYS 无 symbols，volatility/drawdown/margin 
+  三维账本恒落 `details={}`）；
+- 队列：#245/#254，其后 #211/#210/#197/#219/#212；
+  #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。

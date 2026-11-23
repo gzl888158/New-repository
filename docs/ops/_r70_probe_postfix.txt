@@ -1,0 +1,127 @@
+=== 第 70 轮 全链路体检 运行时刻=2026-11-24 00:52:21 实盘窗起点=2026-11-23 20:07:36（r66 boot）只读，未写入任何文件 ===
+
+=== [A] 仲裁器冲突落盘证据 ===
+  A0 路径=E:\新建文件夹\okx_quant_trading\data\regime_arbiter\conflicts.jsonl
+  A0 size=334.9MB mtime=2026-11-24 00:52:20
+  A1 总行数=1294810 解析失败=3 首条=2026-09-30 13:35:29.488236 末条=2026-11-24 00:53:11.094659
+  A2 按天（近 7 天）=[('2026-11-18', 52419), ('2026-11-19', 41564), ('2026-11-20', 53128), ('2026-11-21', 51126), ('2026-11-22', 62903), ('2026-11-23', 65526), ('2026-11-24', 3304)]
+  A2 日均新增=23542 行/日 ⇒ 平均 259 B/行 ≈ 6.1 MB/日
+  A3 strategy 分布=[('weighted', 1249151), ('detector_reversal_override', 45659)]
+  A4 symbol 分布=[('None', 541328), ('ARB-USDT-SWAP', 314916), ('BTC-USDT-SWAP', 288195), ('SUI-USDT-SWAP', 126345), ('XRP-USDT-SWAP', 16346), ('ETH-USDT-SWAP', 6466), ('DOGE-USDT-SWAP', 758), ('SOL-USDT-SWAP', 456)]
+  A5 main→detector 前 10 组合：
+       range_bound → reversal  384961
+       trend_bearish → reversal  311874
+       range_bound → trending_down  253674
+       extreme_volatility → reversal  114444
+       trend_bearish → ranging  52369
+       breakdown → trending_down  22213
+       breakout → trending_down  22134
+       reversal → trending_down  18735
+       range_bound → trending_up  18681
+       trend_bullish → trending_down  17990
+  A6 实盘窗（boot 2026-11-23 20:07:36 起）冲突行数=13565 其中 resolved≠main（检测器实质改写）=23 占比=0.2%
+  A7 窗内 top 组合：extreme_volatility→reversal:7253; breakout→trending_down:2709; range_bound→trending_down:2662; trend_bullish→trending_down:897; trend_bullish→reversal:15; range_bound→reversal:12
+  A8 窗内同一秒最多冲突写入=21 次/秒 （样例 [('2026-11-24 00:36:22', 21), ('2026-11-24 00:17:04', 17), ('2026-11-23 20:07:58', 15)]）⇒ 门控/感知每次取 regime 都可能落一行
+
+=== [B] 分母是否可测（冲突率的判据前提） ===
+  B1 文件内 conflict=False 行数=0
+  B2 判定：conflicts.jsonl 只记冲突 ⇒ 仲裁总次数在磁盘上不存在 ⇒「冲突率」无法从权威证据面计算，唯一分母是进程内 deque(maxlen=200)，重启即清零
+
+=== [C] 生产调用图普查（谓词含 getattr 间接形态，#266） ===
+  C0 扫描生产 .py 文件数=494（排除 .git/.venv/__pycache__/backup/data/docs/logs/scripts/tests）
+  C arbitrate: 定义 1 处 ['./services/regime_arbiter.py:133']｜直接调用 5 处｜getattr 间接 1 处｜跨出口合计=6｜裸调用(同名风险) 0 处 []
+        ./core/stop_loss_manager.py:723
+        ./services/market_regime_engine.py:1196
+        ./services/regime_arbiter.py:204
+        ./services/regime_arbiter.py:208
+        ./services/regime_gate.py:157
+        ./orchestration/quant_agi_orchestrator/_perception.py:165
+  C get_conflict_stats: 定义 1 处 ['./services/regime_arbiter.py:477']｜直接调用 0 处｜getattr 间接 0 处｜跨出口合计=0｜裸调用(同名风险) 0 处 []
+        MISSING 零消费者（谓词已含 .name / getattr / 裸调用三形态）
+  C get_arbiter_history: 定义 1 处 ['./services/regime_arbiter.py:473']｜直接调用 0 处｜getattr 间接 0 处｜跨出口合计=0｜裸调用(同名风险) 0 处 []
+        MISSING 零消费者（谓词已含 .name / getattr / 裸调用三形态）
+  C get_symbol_regime: 定义 2 处 ['./services/regime_arbiter.py:206', './services/market_regime_engine.py:1255']｜直接调用 13 处｜getattr 间接 3 处｜跨出口合计=16｜裸调用(同名风险) 0 处 []
+        ./analysis/intelligent_analysis_agent.py:334
+        ./core/_agent_health.py:161
+        ./core/_agent_market.py:109
+        ./core/_agent_signal_checks.py:549
+        ./core/adaptive_tp_sl_engine.py:276
+        ./decision/rl_agent.py:471
+        ./orchestration/scheduler/_agi_orchestrator.py:642
+        ./services/market_regime_engine.py:1333
+  C get_regime: 定义 3 处 ['./services/market_regime_engine.py:1215', './app/services/adaptive_learning/market_regime_detector.py:1991']｜直接调用 25 处｜getattr 间接 6 处｜跨出口合计=31｜裸调用(同名风险) 5 处 ['./orchestration/quant_agi_orchestrator/_perception.py:167', './services/market_regime_engine.py:1206', './services/regime_arbiter.py:140']
+        ./analysis/intelligent_analysis_agent.py:172
+        ./core/reversal_take_profit_engine.py:116
+        ./core/signal_perception_loop.py:137
+        ./core/stop_loss_manager.py:739
+        ./dashboard/learning_routes.py:174
+        ./orchestration/scheduler/_decision_loops.py:1180
+        ./orchestration/scheduler/_decision_loops.py:690
+        ./orchestration/scheduler/_risk_monitor.py:113
+  C apply_symbol_freshness: 定义 1 处 ['./services/regime_freshness.py:15']｜直接调用 0 处｜getattr 间接 0 处｜跨出口合计=0｜裸调用(同名风险) 3 处 ['./services/regime_gate.py:159', './services/regime_gate.py:169', './services/regime_gate.py:177']
+
+=== [D] 权威日志窗内计数（有界窗：明文 + 轮转 zip，#238） ===
+  D0 窗口日期=['2026-11-23', '2026-11-24', '20261123', '20261124'] 文件数=10 （error_2026-11-23.log.zip=0.0MB[zip]; error_2026-11-24.log=0.0MB[plain]; main_stderr_20261123.log=23.6MB[plain]; main_stdout_20261123.log=0.0MB[plain]; start_20261123_143000.log=0.0MB[plain]; start_20261123_143100.log=0.0MB[plain]; trading_2026-11-23.log.zip=5.3MB[zip]; trading_2026-11-24.log=1.8MB[plain]; watchdog_2026-11-23.log.zip=0.0MB[zip]; watchdog_2026-11-24.log=0.0MB[plain]）
+  D0b 目录内 .log/.zip 候选=135 纳入窗内=10 窗外未扫=125（窗外≠不存在；候选=0 才说明日志目录空）['dashboard_20261020_081103.log', 'dashboard_20261020_081447.log', 'dashboard_20261020_090503.log', 'dashboard_20261020_090959.log', 'dashboard_err.log', 'dashboard_out.log']
+  D1 窗内扫描总行数=397275（仅上述窗口，非全历史；全历史结论以 A 组落盘证据为准）
+  D arbiter_conflict_warning=38723
+  D arbiter_refused_fused=MISSING
+  D arbiter_main_failed=MISSING
+  D arbiter_log_write_failed=MISSING
+  D regime_gate_reject=MISSING
+  D regime_stale=55
+  D 判定：arbiter 冲突 WARNING 与 conflicts.jsonl 同源 ⇒ 每次冲突付两倍开销（一行 WARNING + 一次同步 open-append）
+
+=== [E] 看板只读出口实测 ===
+  E0 token 可用=True（长度 32，不回显内容）
+  E /api/regime_gate/stats -> HTTP 200 长度=137 命中 arbiter/conflict/detector 键或值=1
+      前 240 字：'{"by_regime":{"extreme_volatility":158},"by_strategy":{"grid":11,"scalping":75,"spot_grid":72},"errors":0,"rejected":158,"success":true}\n'
+  E /api/perception/stats -> HTTP 200 长度=708 命中 arbiter/conflict/detector 键或值=1
+      前 240 字：'{"by_regime":{"extreme_volatility":{"degraded":0,"passed":171,"reject_gate":158,"reject_quality":0,"total":329}},"by_strategy":{"ema_trend":{"degraded":0,"passed":147,"reject_gate":0,"reject_quality":0,"total":147},"grid":{"degraded":0,"pas'
+  E /api/learning/market_regime -> HTTP 503
+  E /api/top_level_agi/status -> HTTP 200 长度=283 命中 arbiter/conflict/detector 键或值=0
+      前 240 字：'{"linkage_state":{"funding_rebalance_needed":false,"health_grade":"N/A","last_update":"2026-11-24T00:52:27.261714","optimization_advised":true,"optimization_pause_advised":false},"stats":{"by_type":{"optimization_advised":55},"linkage_actio'
+  E /api/adaptive_tuning/audit -> HTTP 404
+
+=== [F] 配置面事实 ===
+  F regime_arbiter:
+      reversal_threshold = 0.55
+      （未给出 ⇒ 冲突日志走默认相对路径 data/regime_arbiter/conflicts.jsonl，cwd 依赖＝#242/#264 同族；无 size/天数上限＝不轮转）
+  F market_regime:
+      extreme_vol_threshold = 0.6
+      funding_crush_threshold = 0.5
+      liquidity_crisis_threshold = -0.5
+      vol_score_high_threshold_overrides = {'ETH-USDT-SWAP': 0.012, 'ARB-USDT-SWAP': 0.011, 'SUI-USDT-SWAP': 0.0095, 'XRP-USDT-SWAP': 0.007, 'SOL-USDT-SWAP': 0.007, 'DOGE-USDT-SWAP': 0.008}
+      watched_symbols = ['BTC-USDT-SWAP', 'ETH-USDT-SWAP', 'SOL-USDT-SWAP', 'XRP-USDT-SWAP', 'DOGE-USDT-SWAP', 'SUI-USDT-SWAP', 'ARB-USDT-SWAP']
+      regime_accuracy_validation = True
+      regime_accuracy_window = 20
+  F regime_gate:
+      range_bound_trend_allow_high_confidence = True
+      range_bound_trend_confidence_threshold = 0.55
+      trend_regime_mean_reversion_allow_with_trend = True
+      trend_counter_direction_strength = 0.6
+      reversal_probability_threshold = 0.5
+      reversal_signal_confidence_threshold = 0.6
+      adaptive_agi_override_confidence_threshold = 0.75
+      adaptive_agi_max_regime_age_seconds = 300
+      adaptive_agi_override_strategy_scope_enabled = True
+      range_bound_volatility_check_enabled = True
+      range_bound_min_volatility = 0.005
+      per_symbol_staleness_reject_enabled = True
+  F market_regime_detector:
+      max_history_per_symbol = 200
+      persist_dir = './data/regime_detector'
+      persist_interval_seconds = 600
+      train_min_samples = 50
+      auto_train = True
+      timeframes = ['short', 'medium', 'long']
+      feature_cache_size = 1000
+      history_size = 500
+      min_stable_updates = 3
+      stability_confidence_discount = 0.7
+      reversal_direction_lookback = 8
+      reversal_direction_confirmation_bars = 3
+      reversal_direction_min_trend_pct = 0.004
+      reversal_direction_min_confirm_pct = 0.0015
+
+探针结束：以上均为只读测量（open(...,'r')/zip 只读/HTTP GET），未调用任何写路径。

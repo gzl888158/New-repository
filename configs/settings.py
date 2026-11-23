@@ -915,6 +915,9 @@ class AdaptiveKellyConfig(BaseModel):
     kelly_b_shrinkage_strength: float = Field(ge=0, default=20.0)     # 赔率收缩强度（等效先验样本量）
     kelly_use_semivariance: bool = True                  # 连续Kelly使用下行半方差
     kelly_skew_penalty_strength: float = Field(ge=0, default=0.5)     # 负偏度惩罚强度
+    # #267（第70轮）：regime 词表修复后，是否允许 regime 乘数把 Kelly 抬到 unknown 基线之上。
+    # 默认 False ⇒ 修复只能是「缩小」（保护方向），口径同 #250「选B 禁用放大」。
+    kelly_allow_regime_amplify: bool = False
 
 
 class CapitalEfficiencyConfig(BaseModel):

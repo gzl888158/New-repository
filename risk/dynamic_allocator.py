@@ -1833,6 +1833,13 @@ class AdaptiveKelly:
             "unknown": _safe_float(config.get("kelly_unknown"), 0.80),
         }
 
+        # #267（第70轮）：词表修好后 regime 才第一次能命中非 unknown 乘数。为避免「修 bug 顺手
+        # 放大下单量」，默认把生效乘数钳制在 unknown 基线之下——本次修复只可能让 Kelly 分量变小
+        # （保护方向）。需要 trend_bullish=1.10 这类放大，必须显式配 kelly_allow_regime_amplify: true
+        # （口径同 #250「选B 禁用放大」）。
+        self._kelly_unknown_baseline = _safe_float(self._regime_multipliers.get("unknown"), 0.80)
+        self._allow_regime_amplify = bool(config.get("kelly_allow_regime_amplify", False))
+
         # 回撤惩罚曲线参数
         self._dd_penalty_start = _safe_float(config.get("kelly_dd_start"), 0.05)    # 回撤5%开始惩罚
         self._dd_penalty_max = _safe_float(config.get("kelly_dd_max"), 0.30)         # 回撤30%惩罚最大
@@ -2061,8 +2068,17 @@ class AdaptiveKelly:
         return float(np.mean(((arr - mu) / sigma) ** 3))
 
     def compute_regime_kelly_multiplier(self, regime: str) -> float:
-        """获取市场状态对应的 Kelly 乘数"""
-        return self._regime_multipliers.get(regime, self._regime_multipliers.get("unknown", 0.80))
+        """获取市场状态对应的 Kelly 乘数。
+
+        #267（第70轮）：regime 词表修复后枚举口径首次命中真实乘数。默认把生效值钳制在
+        unknown 基线以下——修 bug 只允许让 Kelly 分量变小（保护方向），不得顺手放大下单量；
+        放大须显式配 kelly_allow_regime_amplify: true（口径同 #250「选B 禁用放大」）。
+        """
+        mult = self._regime_multipliers.get(regime, self._kelly_unknown_baseline)
+        if not self._allow_regime_amplify:
+            mult = min(mult, self._kelly_unknown_baseline)
+        return mult
+
 
     def compute_drawdown_penalty(self, drawdown: float) -> float:
         """
@@ -2088,6 +2104,9 @@ class AdaptiveKelly:
             "max_kelly_fraction": self._max_kelly,
             "default_fraction": self._default_fraction,
             "regime_multipliers": self._regime_multipliers,
+            # #267: 声明表与实际生效口径分列——默认钳制下任何 regime 都不会超过 unknown 基线
+            "regime_amplify_allowed": self._allow_regime_amplify,
+            "regime_multiplier_baseline_unknown": self._kelly_unknown_baseline,
             "dd_penalty_start": self._dd_penalty_start,
             "dd_penalty_max": self._dd_penalty_max,
             "dd_min_multiplier": self._dd_min_multiplier,

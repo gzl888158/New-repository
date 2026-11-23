@@ -58,6 +58,7 @@ from core.conditional_order_manager import ConditionalOrderManager
 from core.adaptive_tp_sl_engine import AdaptiveTpSlEngine
 from core.adaptive_position_sizer import AdaptivePositionSizer
 from core.order_fingerprint_masker import OrderFingerprintMasker
+from utils.helpers import resolve_data_dir  # #269 冲突日志权威路径（不再依赖 cwd）
 from monitoring.alert_manager import AlertManager
 from monitoring.alert_delivery import enable_critical_log_bridge_for
 from monitoring.performance_monitor import PerformanceMonitor
@@ -1106,10 +1107,19 @@ class ConfigBuilderMixin:
         # RegimeArbiter：融合主引擎+检测器输出，统一注入所有下游（含止损）
         try:
             from services.regime_arbiter import RegimeArbiter
+            # #269（第70轮）：冲突证据面必须走权威 data_dir（旧默认是 CWD 相对量，#242/#264 同族）
+            _arbiter_cfg = dict(self.config.get("regime_arbiter", {}) or {})
+            _arbiter_cfg.setdefault("data_dir", resolve_data_dir(self.config, "RegimeArbiter"))
             self.regime_arbiter = RegimeArbiter(
                 main_engine=self.market_regime_engine,
                 detector=self.market_regime_detector,
-                config=self.config.get("regime_arbiter", {}),
+                config=_arbiter_cfg,
+            )
+            logger.info(
+                f"#269 RegimeArbiter conflict log 权威路径={self.regime_arbiter._conflict_log} "
+                f"rotate_keep={self.regime_arbiter._conflict_log_keep} "
+                f"max_bytes={self.regime_arbiter._conflict_log_max_bytes} "
+                f"repeat_suppress_s={self.regime_arbiter._repeat_suppress_seconds}"
             )
             self.market_regime_engine.set_regime_arbiter(self.regime_arbiter)
             self.market_regime_engine.set_detector(self.market_regime_detector)

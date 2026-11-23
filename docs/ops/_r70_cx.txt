@@ -1,0 +1,32 @@
+生产文件数: 449
+生产总 LOC: 231476
+超长函数(>=150行): 70 个
+
+Top 15 大文件:
+    3663  core/okx_client.py
+    2976  core/conditional_order_manager.py
+    2551  orchestration/quant_agi_orchestrator/_guard_actions.py
+    2518  risk/dynamic_allocator.py
+    2408  core/capital_manager.py
+    2290  app/services/adaptive_learning/market_regime_detector.py
+    2277  execution/order_executor/_executor.py
+    2185  core/signal_generator.py
+    2167  services/signal_processor.py
+    2115  core/risk_gate.py
+    2018  risk/risk_budget_engine.py
+    1968  decision/ml_decision_engine.py
+    1961  orchestration/quant_agi_orchestrator/_config_schema.py
+    1920  core/portfolio_optimizer.py
+    1817  app/services/adaptive_learning/performance_feedback.py
+
+Top 10 超长函数:
+    870  orchestration/quant_agi_orchestrator/_offensive_allocation.py::_offensive_allocation_actions
+    844  execution/order_executor/_order_tracking.py::_track_active_orders
+    453  services/signal_processor.py::_process_signal
+    451  strategies/grid_strategy/_grid_order.py::_trigger_grid_order
+    397  orchestration/quant_agi_orchestrator/_learning_state.py::_load_learning_state
+    376  strategies/scalping/_entry.py::_generate_signal
+    318  orchestration/quant_agi_orchestrator/_action_dispatch.py::_act
+    310  core/restricted_execution_channel.py::route
+    305  strategies/trend/_entry.py::_generate_trend_signal
+    303  core/risk_gate.py::check

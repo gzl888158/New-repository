@@ -784,6 +784,12 @@ def detect_market_state(price_history: list, volume_history: list = None,
     }
 
 # P33: 企业级凯利 regime 映射 —— 将 detect_market_state 的 state 值映射到 AdaptiveKelly 的 regime
+# #267（第70轮）：此表原先只收 detect_market_state 的旧词（uptrend/bull/range/...），
+# 而 MarketRegimeEngine / RegimeArbiter 输出的是 MarketRegime 枚举值
+# （trend_bullish/trend_bearish/range_bound/extreme_volatility/breakout/breakdown/
+#   reversal/funding_crush/liquidity_crisis），一律落到 dict 外 ⇒ 恒返回 "unknown"，
+# Kelly 的 regime 乘数因此永远取 unknown 基线（极端波动应为 0.50 却按 0.80 下单）。
+# 补录枚举口径；语义不确定者（reversal）显式映射到 unknown 而非缺席。
 _REGIME_MAP: Dict[str, str] = {
     "uptrend": "trending_up",
     "downtrend": "trending_down",
@@ -794,12 +800,46 @@ _REGIME_MAP: Dict[str, str] = {
     "bull": "trending_up",
     "bear": "trending_down",
     "neutral": "ranging",
+    # ── MarketRegime 枚举口径（#267）──
+    "trend_bullish": "trending_up",
+    "trend_bearish": "trending_down",
+    "range_bound": "ranging",
+    "extreme_volatility": "high_volatility",
+    "breakout": "trending_up",
+    "breakdown": "trending_down",
+    "funding_crush": "high_volatility",
+    "liquidity_crisis": "high_volatility",
+    "reversal": "unknown",
+    # ── Kelly 口径自映射（幂等）：已经是目标词表的输入不得掉进 unknown（#267/#245 假干净防御）
+    "trending_up": "trending_up",
+    "trending_down": "trending_down",
+    "ranging": "ranging",
 }
+
+# #268: 高风险/高波动族口径——两套词表都要覆盖，供“收缩类”保护分支判定使用。
+# 只用于保护方向（收缩预算/降杠杆），不得当作放大依据。
+_HIGH_VOLATILITY_REGIMES = frozenset({
+    "high_volatility", "extreme_volatility", "funding_crush", "liquidity_crisis",
+})
+
+
+def is_high_volatility_regime(value) -> bool:
+    """regime（枚举/字符串/新旧词表任一口径）是否属于高波动族。#268"""
+    if value is None:
+        return False
+    raw = getattr(value, "value", value)
+    return str(raw) in _HIGH_VOLATILITY_REGIMES
+
 
 
 def map_market_state_to_regime(state: str) -> str:
-    """将 detect_market_state 的 state 值映射为 AdaptiveKelly 的 regime 值"""
+    """将 detect_market_state 的 state 值映射为 AdaptiveKelly 的 regime 值
+
+    #267：入参同样接受 MarketRegime 枚举口径（trend_bullish/extreme_volatility/...），
+    未登记词汇仍返回 "unknown"（保守基线，不得静默猜一个进攻性档位）。
+    """
     return _REGIME_MAP.get(state, "unknown")
+
 
 
 def calculate_adaptive_position_size(base_size: float, market_state: Dict[str, Any],

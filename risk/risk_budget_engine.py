@@ -25,7 +25,7 @@ from typing import Dict, Any, Optional, List, Tuple
 import numpy as np
 from loguru import logger
 
-from utils.helpers import safe_float
+from utils.helpers import safe_float, is_high_volatility_regime  # #268: 双词表高波动族判据
 
 
 def _is_finite(x) -> bool:
@@ -898,7 +898,10 @@ class RiskBudgetEngine:
             # ── 触发3: 连续亏损 ──
             if consec_losses >= self._max_consecutive_losses:
                 reduction = -self._loss_reduce_pct
-                adjustments[name] = max(adjustments.get(name, 0), reduction)
+                # #280（第70轮）：原写法 max(已有值, reduction) 在“只有本项触发”时取
+                # max(0, -0.50)=0 ⇒ 惩罚性削减被自己折叠成 0，但 triggers 仍宣称
+                # "cut budget 50%"（空承诺，#126/#237 同族）。削减是负向调整，应取 min。
+                adjustments[name] = min(adjustments.get(name, 0.0), reduction)
                 plan.adjustment_triggers.append(
                     f"{name}: {consec_losses} consecutive losses → cut budget {self._loss_reduce_pct:.0%}"
                 )
@@ -921,7 +924,11 @@ class RiskBudgetEngine:
                 rb.warning_reason = "Risk budget > 70% consumed"
 
         # ── 全局调整：高波动市场整体收缩 ──
-        if market_regime == "high_volatility":
+        # #268（第70轮）：原判据 `market_regime == "high_volatility"` 用的是旧词表，而生产
+        # 调用点（_decision_loops.py:1180-1192）传的是 MarketRegimeEngine 枚举口径
+        # （extreme_volatility/funding_crush/liquidity_crisis），因此这条 −20% 全局收缩
+        # 从未触发过。改用双词表集合判据（只用于保护方向）。
+        if is_high_volatility_regime(market_regime):
             global_shrink = -0.20  # 整体收缩20%
             for name in strategy_names:
                 if name not in adjustments:
@@ -929,8 +936,9 @@ class RiskBudgetEngine:
                 else:
                     adjustments[name] += global_shrink
             plan.adjustment_triggers.append(
-                f"GLOBAL: high_volatility regime → shrink budgets 20%"
+                f"GLOBAL: high_volatility regime ({market_regime}) → shrink budgets 20%"
             )
+
 
         # ── 触发6: 相关性激增 ──
         if hasattr(self, '_correlation_analyzer') and self._correlation_analyzer:

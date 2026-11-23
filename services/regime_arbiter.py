@@ -16,9 +16,10 @@ RegimeArbiter — 两套 regime 引擎输出融合-统一仲裁器
 """
 import json
 import os
+import time
 from collections import deque
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from services.market_regime_engine import MarketRegime
 
@@ -63,11 +64,48 @@ class RegimeArbiter:
             raw_w_main, raw_w_detector, weight_total = 0.6, 0.4, 1.0
         self._w_main = raw_w_main / weight_total
         self._w_detector = raw_w_detector / weight_total
-        self._conflict_log = str(cfg.get("conflict_log", "data/regime_arbiter/conflicts.jsonl"))
+        self._conflict_log = self._resolve_conflict_log(cfg)
         self._history_len = int(cfg.get("history_len", 200))
         self._history: deque = deque(maxlen=self._history_len)
 
+        # ── #269/#270/#271（第70轮）冲突证据面卫生 ──────────────────────────
+        # 实测：2026-09-30 起累计 1,292,396 行 / 334.2 MB，11-23 单日 65,526 行，
+        # 窗内同一秒最多 17 次同步 append；而窗内 resolved≠main 仅 23/11151＝0.2%。
+        # 即绝大多数写入既不影响决策、也无法算出冲突率（磁盘上只有分子）。
+        # 下列旋钮只改「证据怎么写」，不改任何仲裁分支与仲裁结果。
+        self._conflict_log_max_bytes = max(0, _safe_int(cfg.get("conflict_log_max_bytes"), 20 * 1024 * 1024))
+        self._conflict_log_keep = max(0, _safe_int(cfg.get("conflict_log_keep"), 3))
+        # 同一 (symbol, main, detector, strategy, resolved) 状态在窗口内只落一行＋一条日志，
+        # 其余折叠进 suppressed_repeats（不静默丢弃）。
+        self._repeat_suppress_seconds = max(0.0, _safe_float(cfg.get("repeat_suppress_seconds"), 60.0))
+        self._arbitrations_total = 0      # 分母：含 consensus / main_fallback（#270）
+        self._conflicts_total = 0         # 分子：真实冲突次数（折叠前）
+        self._conflicts_logged = 0        # 实际落盘行数
+        self._suppressed_repeats = 0      # 已折叠的同状态重复次数
+        self._last_conflict_key: Optional[Tuple] = None
+        self._last_conflict_at = 0.0
+
     # ── 对外主接口 ───────────────────────────────────────
+
+    @staticmethod
+    def _resolve_conflict_log(cfg: Dict[str, Any]) -> str:
+        """冲突证据面路径解析（#269/#264：证据路径必须是绝对量，不得依赖进程 CWD）。
+
+        优先级：
+          1) cfg["conflict_log"] 绝对量 → 原样采用（运营者显式指定不外覆）；
+          2) cfg["conflict_log"] 相对量 → 挂到 cfg["data_dir"]（相对 data_dir 再挂包根）；
+          3) 未配置 → <data_dir|包根>/regime_arbiter/conflicts.jsonl。
+        旧默认 "data/regime_arbiter/conflicts.jsonl" 是 CWD 相对量（#242 同族），
+        本函数把任何一种输入都归一为绝对路径，落盘行同时记录该绝对路径。
+        """
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base = str(cfg.get("data_dir") or "").strip() or os.path.join(root, "data")
+        if not os.path.isabs(base):
+            base = os.path.join(root, base)
+        raw = str(cfg.get("conflict_log") or "").strip()
+        if raw:
+            return raw if os.path.isabs(raw) else os.path.normpath(os.path.join(base, raw))
+        return os.path.normpath(os.path.join(base, "regime_arbiter", "conflicts.jsonl"))
 
     def _coerce_detector_result(self, det_out: Dict[str, Any]) -> Dict[str, Any]:
         """将全局 detector 快照归一为主引擎基准币状态；不借用其他币种冒充全局态。"""
@@ -350,6 +388,7 @@ class RegimeArbiter:
         det_regime: Optional[str], strategy: str, main_conf: float,
         det_conf: float, blended_conf: float, conflict: bool,
     ) -> None:
+        self._arbitrations_total += 1          # #270: 分母含 consensus / main_fallback
         entry = {
             "ts": datetime.now().isoformat(),
             "symbol": symbol,
@@ -363,16 +402,68 @@ class RegimeArbiter:
             "conflict": conflict,
         }
         self._history.append(entry)
-        if conflict:
+        if not conflict:
+            return
+
+        self._conflicts_total += 1
+        key = (symbol, main_regime, det_regime, strategy, entry["resolved"])
+        now = time.monotonic()
+        if (key == self._last_conflict_key
+                and self._repeat_suppress_seconds > 0.0
+                and (now - self._last_conflict_at) < self._repeat_suppress_seconds):
+            # 同状态重复（实测占绝大多数）：只累计，不落盘、不打日志（#269/#271）
+            self._suppressed_repeats += 1
+            return
+
+        # 状态跃迁/窗口到期 ⇒ 必报，并把折叠计数随行上报（不静默丢弃）
+        entry["arbitrations_total"] = self._arbitrations_total
+        entry["conflicts_total"] = self._conflicts_total
+        entry["suppressed_repeats"] = self._suppressed_repeats
+        self._suppressed_repeats = 0
+        self._last_conflict_key = key
+        self._last_conflict_at = now
+        self._conflicts_logged += 1
+        entry["conflicts_logged"] = self._conflicts_logged
+        entry["conflict_log"] = self._conflict_log          # #264: 绝对证据路径随行自证
+        _log_safe(
+            f"[RegimeArbiter] conflict symbol={symbol} main={main_regime} "
+            f"detector={det_regime} strategy={strategy} resolved={entry['resolved']} "
+            f"suppressed_repeats={entry['suppressed_repeats']} "
+            f"arbitrations_total={self._arbitrations_total}"
+        )
+        self._write_conflict_log(entry)
+
+    def _rotate_conflict_log(self) -> None:
+        """有界轮转（#269）：超上限则 .1..N 后移，失败只报告不影响仲裁。"""
+        if self._conflict_log_keep <= 0 or self._conflict_log_max_bytes <= 0:
+            return
+        try:
+            size = os.path.getsize(self._conflict_log)
+        except OSError:
+            return
+        if size < self._conflict_log_max_bytes:
+            return
+        keep = self._conflict_log_keep
+        try:
+            oldest = f"{self._conflict_log}.{keep}"
+            if os.path.exists(oldest):
+                os.remove(oldest)
+            for idx in range(keep - 1, 0, -1):
+                src = f"{self._conflict_log}.{idx}"
+                if os.path.exists(src):
+                    os.replace(src, f"{self._conflict_log}.{idx + 1}")
+            os.replace(self._conflict_log, f"{self._conflict_log}.1")
             _log_safe(
-                f"[RegimeArbiter] conflict symbol={symbol} main={main_regime} "
-                f"detector={det_regime} strategy={strategy} resolved={resolved.get('regime')}"
+                f"[RegimeArbiter] conflict log rotated at {size / 1e6:.1f}MB → .1 "
+                f"(keep={keep}, path={self._conflict_log})"
             )
-            self._write_conflict_log(entry)
+        except Exception as exc:
+            _log_safe(f"[RegimeArbiter] conflict log rotate failed: {exc}")
 
     def _write_conflict_log(self, entry: Dict) -> None:
-        """追加写冲突日志 JSONL。"""
+        """追加写冲突日志 JSONL（绝对路径 + 有界轮转，#269）。"""
         try:
+            self._rotate_conflict_log()
             os.makedirs(os.path.dirname(self._conflict_log), exist_ok=True)
             with open(self._conflict_log, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -384,7 +475,12 @@ class RegimeArbiter:
         return list(self._history)[-limit:]
 
     def get_conflict_stats(self) -> Dict[str, Any]:
-        """返回冲突统计（供 dashboard 调用）。"""
+        """返回冲突统计（供 dashboard 调用）。
+
+        #270：原先只有进程内 deque(≤200) 这一个分母，重启即清零；现在同时给出
+        自启动累计口径（arbitrations_total / conflicts_total）与落盘口径
+        （conflicts_logged / suppressed_repeats），三者可互相核对。
+        """
         total = len(self._history)
         conflicts = sum(1 for e in self._history if e.get("conflict"))
         return {
@@ -392,6 +488,16 @@ class RegimeArbiter:
             "conflicts": conflicts,
             "conflict_rate": (conflicts / total) if total > 0 else 0.0,
             "strategy_distribution": _count_strategies(self._history),
+            "arbitrations_total": self._arbitrations_total,
+            "conflicts_total": self._conflicts_total,
+            "conflict_rate_since_boot": (
+                self._conflicts_total / self._arbitrations_total
+                if self._arbitrations_total > 0 else 0.0
+            ),
+            "conflicts_logged": self._conflicts_logged,
+            "suppressed_repeats": self._suppressed_repeats,
+            "repeat_suppress_seconds": self._repeat_suppress_seconds,
+            "conflict_log": self._conflict_log,
         }
 
 
@@ -403,6 +509,13 @@ def _safe_float(v, default: float = 0.0) -> float:
         if f != f or f in (float("inf"), float("-inf")):  # NaN/Inf
             return default
         return f
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(v, default: int = 0) -> int:
+    try:
+        return int(float(v))
     except (TypeError, ValueError):
         return default
 
@@ -420,7 +533,20 @@ def _count_strategies(history) -> Dict[str, int]:
 
 
 def _log_safe(msg: str) -> None:
-    """安全日志（避免循环导入 logger）。"""
+    """安全日志：优先项目 logger（loguru），退回 stdlib，再退回静默。
+
+    #271（第70轮）：原先只用 stdlib `logging.getLogger("regime_arbiter").warning`，
+    该 logger 无 handler ⇒ 记录只能靠 root 的 stderr 落进 main_stderr_*.log /
+    watchdog_*.log（实测 11-23 占该文件 36848/108624 行＝34%），既无时间戳/级别，
+    也不在权威 trading_*.log 里，取证不可归属（#210/#211 家族）。
+    现改为运行时惰性取 loguru（避免 import 期循环依赖），失败才退回 stdlib。
+    """
+    try:
+        from loguru import logger
+        logger.warning(msg)
+        return
+    except Exception:
+        pass
     try:
         import logging
         logging.getLogger("regime_arbiter").warning(msg)

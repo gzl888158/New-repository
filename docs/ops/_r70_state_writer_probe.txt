@@ -1,0 +1,36 @@
+=== #282 双写主采样（只读，300s，10s 间隔）===
+01:02:22 owner=ADAPTIVE  md5=f7f51244 last_update=2026-11-24T01:01:42.914024 snapshots=0
+01:02:32 owner=ADAPTIVE  md5=f7f51244 last_update=2026-11-24T01:01:42.914024 snapshots=0
+01:02:42 owner=ADAPTIVE  md5=f7f51244 last_update=2026-11-24T01:01:42.914024 snapshots=0
+01:02:52 owner=ADAPTIVE  md5=f0e836ca last_update=2026-11-24T01:02:50.554181 snapshots=0
+01:03:02 owner=ADAPTIVE  md5=f0e836ca last_update=2026-11-24T01:02:50.554181 snapshots=0
+01:03:12 owner=ENGINE    md5=3d51b261 last_update=2026-11-24T01:03:11.560158 snapshots=57  <== 归属翻转
+01:03:22 owner=ENGINE    md5=3d51b261 last_update=2026-11-24T01:03:11.560158 snapshots=57
+01:03:32 owner=ENGINE    md5=3d51b261 last_update=2026-11-24T01:03:11.560158 snapshots=57
+01:03:42 owner=ENGINE    md5=3d51b261 last_update=2026-11-24T01:03:11.560158 snapshots=57
+01:03:52 owner=ENGINE    md5=3d51b261 last_update=2026-11-24T01:03:11.560158 snapshots=57
+01:04:02 owner=ADAPTIVE  md5=3ce39d92 last_update=2026-11-24T01:03:55.068521 snapshots=0  <== 归属翻转
+01:04:12 owner=ADAPTIVE  md5=3ce39d92 last_update=2026-11-24T01:03:55.068521 snapshots=0
+01:04:22 owner=ADAPTIVE  md5=3ce39d92 last_update=2026-11-24T01:03:55.068521 snapshots=0
+01:04:32 owner=ADAPTIVE  md5=3ce39d92 last_update=2026-11-24T01:03:55.068521 snapshots=0
+01:04:42 owner=ADAPTIVE  md5=3ce39d92 last_update=2026-11-24T01:03:55.068521 snapshots=0
+01:04:52 owner=ADAPTIVE  md5=3ce39d92 last_update=2026-11-24T01:03:55.068521 snapshots=0
+01:05:02 owner=ADAPTIVE  md5=8909e1fb last_update=2026-11-24T01:04:59.838078 snapshots=0
+01:05:12 owner=ADAPTIVE  md5=8909e1fb last_update=2026-11-24T01:04:59.838078 snapshots=0
+01:05:22 owner=ADAPTIVE  md5=8909e1fb last_update=2026-11-24T01:04:59.838078 snapshots=0
+01:05:32 owner=ADAPTIVE  md5=8909e1fb last_update=2026-11-24T01:04:59.838078 snapshots=0
+01:05:42 owner=ADAPTIVE  md5=8909e1fb last_update=2026-11-24T01:04:59.838078 snapshots=0
+01:05:52 owner=ADAPTIVE  md5=8909e1fb last_update=2026-11-24T01:04:59.838078 snapshots=0
+01:06:02 owner=ADAPTIVE  md5=e8a8e8fc last_update=2026-11-24T01:06:02.800563 snapshots=0
+01:06:12 owner=ADAPTIVE  md5=e8a8e8fc last_update=2026-11-24T01:06:02.800563 snapshots=0
+01:06:22 owner=ADAPTIVE  md5=e8a8e8fc last_update=2026-11-24T01:06:02.800563 snapshots=0
+01:06:32 owner=ADAPTIVE  md5=e8a8e8fc last_update=2026-11-24T01:06:02.800563 snapshots=0
+01:06:42 owner=ADAPTIVE  md5=e8a8e8fc last_update=2026-11-24T01:06:02.800563 snapshots=0
+01:06:52 owner=ADAPTIVE  md5=e8a8e8fc last_update=2026-11-24T01:06:02.800563 snapshots=0
+01:07:03 owner=ADAPTIVE  md5=e8a8e8fc last_update=2026-11-24T01:06:02.800563 snapshots=0
+01:07:13 owner=ADAPTIVE  md5=59d6c3c3 last_update=2026-11-24T01:07:05.043666 snapshots=0
+01:07:23 owner=ADAPTIVE  md5=59d6c3c3 last_update=2026-11-24T01:07:05.043666 snapshots=0
+结果：300s 窗内归属翻转次数=2
+Traceback (most recent call last):
+  File "<stdin>", line 28, in <module>
+UnicodeEncodeError: 'gbk' codec can't encode character '\u21d2' in position 33: illegal multibyte sequence

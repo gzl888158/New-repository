@@ -1,0 +1,362 @@
+--- M1 词表映射被摘（#267）  (utils/helpers.py) ---
+mutation applied
+landed: git diff 非空 ⇒ 变异确实生效
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 81 items
+
+tests\unit\test_regime_vocabulary_r70.py ...F...........F............... [ 38%]
+.......F......................                                           [ 75%]
+tests\unit\test_regime_arbiter_evidence_r70.py ....................      [100%]
+
+================================== FAILURES ===================================
+_ TestRegimeVocabularyMapping.test_map_recognizes_engine_vocab[trend_bullish-trending_up] _
+tests\unit\test_regime_vocabulary_r70.py:50: in test_map_recognizes_engine_vocab
+    assert map_market_state_to_regime(engine_value) == kelly_value
+E   AssertionError: assert 'unknown' == 'trending_up'
+E     
+E     - trending_up
+E     + unknown
+_ TestRegimeVocabularyMapping.test_normalize_regime_recognizes_engine_vocab[trend_bullish-trending_up] _
+tests\unit\test_regime_vocabulary_r70.py:55: in test_normalize_regime_recognizes_engine_vocab
+    assert _normalize_regime(engine_value) == kelly_value
+E   AssertionError: assert 'unknown' == 'trending_up'
+E     
+E     - trending_up
+E     + unknown
+_______ TestKellyRegimeMultiplier.test_amplify_requires_explicit_opt_in _______
+tests\unit\test_regime_vocabulary_r70.py:99: in test_amplify_requires_explicit_opt_in
+    assert self._kelly(
+E   assert 0.8 == 1.1 ± 1.1e-06
+E     
+E     comparison failed
+E     Obtained: 0.8
+E     Expected: 1.1 ± 1.1e-06
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:11:43.141 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+2026-11-24 01:11:43.141 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+=========================== short test summary info ===========================
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestRegimeVocabularyMapping::test_map_recognizes_engine_vocab[trend_bullish-trending_up]
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestRegimeVocabularyMapping::test_normalize_regime_recognizes_engine_vocab[trend_bullish-trending_up]
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestKellyRegimeMultiplier::test_amplify_requires_explicit_opt_in
+======================== 3 failed, 78 passed in 3.44s =========================
+restored identical: True
+
+--- M2 放大默认改回 True（#267 保护方向）  (risk/dynamic_allocator.py) ---
+mutation applied
+landed: git diff 非空 ⇒ 变异确实生效
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 81 items
+
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 38%]
+.FFF...F.FF...................                                           [ 75%]
+tests\unit\test_regime_arbiter_evidence_r70.py ....................      [100%]
+
+================================== FAILURES ===================================
+_ TestKellyRegimeMultiplier.test_never_amplifies_above_unknown_baseline_by_default[trend_bullish] _
+tests\unit\test_regime_vocabulary_r70.py:93: in test_never_amplifies_above_unknown_baseline_by_default
+    assert mult <= UNKNOWN_BASELINE + 1e-12
+E   assert 1.1 <= (0.8 + 1e-12)
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:11:47.545 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+_ TestKellyRegimeMultiplier.test_never_amplifies_above_unknown_baseline_by_default[breakout] _
+tests\unit\test_regime_vocabulary_r70.py:93: in test_never_amplifies_above_unknown_baseline_by_default
+    assert mult <= UNKNOWN_BASELINE + 1e-12
+E   assert 1.1 <= (0.8 + 1e-12)
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:11:47.885 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+_ TestKellyRegimeMultiplier.test_never_amplifies_above_unknown_baseline_by_default[range_bound] _
+tests\unit\test_regime_vocabulary_r70.py:93: in test_never_amplifies_above_unknown_baseline_by_default
+    assert mult <= UNKNOWN_BASELINE + 1e-12
+E   assert 0.9 <= (0.8 + 1e-12)
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:11:47.896 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+_______ TestKellyRegimeMultiplier.test_amplify_requires_explicit_opt_in _______
+tests\unit\test_regime_vocabulary_r70.py:98: in test_amplify_requires_explicit_opt_in
+    assert self._kelly().compute_regime_kelly_multiplier(regime) == pytest.approx(UNKNOWN_BASELINE)
+E   assert 1.1 == 0.8 ± 8.0e-07
+E     
+E     comparison failed
+E     Obtained: 1.1
+E     Expected: 0.8 ± 8.0e-07
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:11:47.905 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+_____ TestKellyRegimeMultiplier.test_kelly_summary_exposes_the_gate_state _____
+tests\unit\test_regime_vocabulary_r70.py:114: in test_kelly_summary_exposes_the_gate_state
+    assert s["regime_amplify_allowed"] is False
+E   assert True is False
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:11:47.918 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+_ TestKellyRegimeMultiplier.test_unknown_baseline_follows_config_not_hardcode _
+tests\unit\test_regime_vocabulary_r70.py:120: in test_unknown_baseline_follows_config_not_hardcode
+    assert k.compute_regime_kelly_multiplier(_normalize_regime("trend_bullish")) == pytest.approx(0.70)
+E   assert 1.1 == 0.7 ± 7.0e-07
+E     
+E     comparison failed
+E     Obtained: 1.1
+E     Expected: 0.7 ± 7.0e-07
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:11:47.937 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+=========================== short test summary info ===========================
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestKellyRegimeMultiplier::test_never_amplifies_above_unknown_baseline_by_default[trend_bullish]
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestKellyRegimeMultiplier::test_never_amplifies_above_unknown_baseline_by_default[breakout]
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestKellyRegimeMultiplier::test_never_amplifies_above_unknown_baseline_by_default[range_bound]
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestKellyRegimeMultiplier::test_amplify_requires_explicit_opt_in
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestKellyRegimeMultiplier::test_kelly_summary_exposes_the_gate_state
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestKellyRegimeMultiplier::test_unknown_baseline_follows_config_not_hardcode
+======================== 6 failed, 75 passed in 3.38s =========================
+restored identical: True
+
+--- M3 触发3 改回 max()（#280 空承诺）  (risk/risk_budget_engine.py) ---
+mutation applied
+landed: git diff 非空 ⇒ 变异确实生效
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 81 items
+
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 38%]
+.............................F                                           [ 75%]
+tests\unit\test_regime_arbiter_evidence_r70.py ....................      [100%]
+
+================================== FAILURES ===================================
+_ TestRiskBudgetGlobalShrinkReachability.test_shrink_composes_with_strategy_specific_reduction _
+tests\unit\test_regime_vocabulary_r70.py:205: in test_shrink_composes_with_strategy_specific_reduction
+    assert plan.adjustments["scalping"] == pytest.approx(-0.50 - 0.20)
+E   assert -0.2 == -0.7 ± 7.0e-07
+E     
+E     comparison failed
+E     Obtained: -0.2
+E     Expected: -0.7 ± 7.0e-07
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:11:52.561 | INFO     | risk.risk_budget_engine:__init__:366 - RiskBudgetEngine initialized: daily_budget=3.0%, strategies=4, realloc=enabled
+2026-11-24 01:11:52.561 | INFO     | risk.risk_budget_engine:_load_state:1652 - Loaded 0 risk budget snapshots from ./data\risk_budget_state.json
+=========================== short test summary info ===========================
+FAILED tests/unit/test_regime_vocabulary_r70.py::TestRiskBudgetGlobalShrinkReachability::test_shrink_composes_with_strategy_specific_reduction
+======================== 1 failed, 80 passed in 3.32s =========================
+restored identical: True
+
+--- M4 分母不再自增（#270 进程侧）  (services/regime_arbiter.py) ---
+mutation applied
+landed: git diff 非空 ⇒ 变异确实生效
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 81 items
+
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 38%]
+..............................                                           [ 75%]
+tests\unit\test_regime_arbiter_evidence_r70.py .......FFF..........      [100%]
+
+================================== FAILURES ===================================
+____ TestDenominatorLandsOnDisk.test_non_conflict_arbitrations_are_counted ____
+tests\unit\test_regime_arbiter_evidence_r70.py:159: in test_non_conflict_arbitrations_are_counted
+    assert stats["arbitrations_total"] == 3
+E   assert 0 == 3
+__ TestDenominatorLandsOnDisk.test_conflict_row_carries_its_own_denominator ___
+tests\unit\test_regime_arbiter_evidence_r70.py:178: in test_conflict_row_carries_its_own_denominator
+    assert rows[0]["arbitrations_total"] == 4
+E   assert 0 == 4
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:11:58.422 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=0
+__ TestDenominatorLandsOnDisk.test_counters_survive_history_window_overflow ___
+tests\unit\test_regime_arbiter_evidence_r70.py:187: in test_counters_survive_history_window_overflow
+    assert arb.get_conflict_stats()["arbitrations_total"] == 5
+E   assert 0 == 5
+============================== warnings summary ===============================
+tests/unit/test_regime_arbiter_evidence_r70.py::TestArbitrationSemanticsUnchanged::test_result_identical_with_and_without_suppression[SUI-USDT-SWAP]
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:626: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestDenominatorLandsOnDisk::test_non_conflict_arbitrations_are_counted
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestDenominatorLandsOnDisk::test_conflict_row_carries_its_own_denominator
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestDenominatorLandsOnDisk::test_counters_survive_history_window_overflow
+=================== 3 failed, 78 passed, 1 warning in 3.92s ===================
+restored identical: True
+
+--- M5 分母不落盘（#270 磁盘侧）  (services/regime_arbiter.py) ---
+mutation applied
+landed: git diff 非空 ⇒ 变异确实生效
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 81 items
+
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 38%]
+..............................                                           [ 75%]
+tests\unit\test_regime_arbiter_evidence_r70.py ........F...........      [100%]
+
+================================== FAILURES ===================================
+__ TestDenominatorLandsOnDisk.test_conflict_row_carries_its_own_denominator ___
+tests\unit\test_regime_arbiter_evidence_r70.py:178: in test_conflict_row_carries_its_own_denominator
+    assert rows[0]["arbitrations_total"] == 4
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'arbitrations_total'
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:12:03.387 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=4
+=========================== short test summary info ===========================
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestDenominatorLandsOnDisk::test_conflict_row_carries_its_own_denominator
+======================== 1 failed, 80 passed in 3.57s =========================
+restored identical: True
+
+--- M6 同键折叠失忆（#271 抑制面）  (services/regime_arbiter.py) ---
+mutation applied
+landed: git diff 非空 ⇒ 变异确实生效
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 81 items
+
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 38%]
+..............................                                           [ 75%]
+tests\unit\test_regime_arbiter_evidence_r70.py ..........FF.F......      [100%]
+
+================================== FAILURES ===================================
+_ TestRepeatCollapseAndEdgeLogging.test_repeated_identical_conflict_writes_one_row _
+tests\unit\test_regime_arbiter_evidence_r70.py:198: in test_repeated_identical_conflict_writes_one_row
+    assert len(_rows(log_path)) == 1
+E   AssertionError: assert 4 == 1
+E    +  where 4 = len([{'ts': '2026-11-24T01:12:08.396887', 'symbol': 'ETH-USDT-SWAP', 'main_regime': 'trend_bullish', 'detector_regime': 'r...-11-24T01:12:08.396887', 'symbol': 'ETH-USDT-SWAP', 'main_regime': 'trend_bullish', 'detector_regime': 'ranging', ...}])
+E    +    where [{'ts': '2026-11-24T01:12:08.396887', 'symbol': 'ETH-USDT-SWAP', 'main_regime': 'trend_bullish', 'detector_regime': 'r...-11-24T01:12:08.396887', 'symbol': 'ETH-USDT-SWAP', 'main_regime': 'trend_bullish', 'detector_regime': 'ranging', ...}] = _rows(WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-2037/test_repeated_identical_confli0/conflicts.jsonl'))
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:12:08.396 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=1
+2026-11-24 01:12:08.396 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=2
+2026-11-24 01:12:08.396 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=3
+2026-11-24 01:12:08.396 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=4
+______ TestRepeatCollapseAndEdgeLogging.test_repeated_conflict_logs_once ______
+tests\unit\test_regime_arbiter_evidence_r70.py:211: in test_repeated_conflict_logs_once
+    assert len(conflict_logs) == 1
+E   AssertionError: assert 5 == 1
+E    +  where 5 = len(['[RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_b... main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=5'])
+_ TestRepeatCollapseAndEdgeLogging.test_suppressed_count_is_carried_forward_to_the_next_row _
+tests\unit\test_regime_arbiter_evidence_r70.py:229: in test_suppressed_count_is_carried_forward_to_the_next_row
+    assert [r["symbol"] for r in rows] == SYMBOLS[:2]
+E   AssertionError: assert ['ETH-USDT-SW...TC-USDT-SWAP'] == ['ETH-USDT-SW...TC-USDT-SWAP']
+E     
+E     At index 1 diff: 'ETH-USDT-SWAP' != 'BTC-USDT-SWAP'
+E     Left contains 2 more items, first extra item: 'ETH-USDT-SWAP'
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 01:12:08.860 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=1
+2026-11-24 01:12:08.860 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=2
+2026-11-24 01:12:08.860 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=ETH-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=3
+2026-11-24 01:12:08.860 | WARNING  | services.regime_arbiter:_log_safe:546 - [RegimeArbiter] conflict symbol=BTC-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=4
+=========================== short test summary info ===========================
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestRepeatCollapseAndEdgeLogging::test_repeated_identical_conflict_writes_one_row
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestRepeatCollapseAndEdgeLogging::test_repeated_conflict_logs_once
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestRepeatCollapseAndEdgeLogging::test_suppressed_count_is_carried_forward_to_the_next_row
+======================== 3 failed, 78 passed in 3.41s =========================
+restored identical: True
+
+--- M7 摘掉 loguru 优先（#271 归属）  (services/regime_arbiter.py) ---
+mutation applied
+landed: git diff 非空 ⇒ 变异确实生效
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 81 items
+
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 38%]
+..............................                                           [ 75%]
+tests\unit\test_regime_arbiter_evidence_r70.py ...............FF...      [100%]
+
+================================== FAILURES ===================================
+________________ TestLogSinkIsAttributable.test_prefers_loguru ________________
+tests\unit\test_regime_arbiter_evidence_r70.py:253: in test_prefers_loguru
+    assert seen == ["hello-loguru"]
+E   AssertionError: assert [] == ['hello-loguru']
+E     
+E     Right contains one more item: 'hello-loguru'
+E     Use -v to get more diff
+____ TestLogSinkIsAttributable.test_falls_back_to_stdlib_when_loguru_fails ____
+tests\unit\test_regime_arbiter_evidence_r70.py:266: in test_falls_back_to_stdlib_when_loguru_fails
+    assert any("hello-fallback" in r.getMessage() for r in caplog.records)
+E   assert False
+E    +  where False = any(<generator object TestLogSinkIsAttributable.test_falls_back_to_stdlib_when_loguru_fails.<locals>.<genexpr> at 0x0000026D8BD27780>)
+=========================== short test summary info ===========================
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestLogSinkIsAttributable::test_prefers_loguru
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestLogSinkIsAttributable::test_falls_back_to_stdlib_when_loguru_fails
+======================== 2 failed, 79 passed in 3.33s =========================
+restored identical: True
+
+--- M8 冲突日志退回相对路径（#269 权威路径）  (services/regime_arbiter.py) ---
+mutation applied
+landed: git diff 非空 ⇒ 变异确实生效
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 81 items
+
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 38%]
+..............................                                           [ 75%]
+tests\unit\test_regime_arbiter_evidence_r70.py F...................      [100%]
+
+================================== FAILURES ===================================
+______ TestConflictLogPathIsAuthoritative.test_default_path_is_absolute _______
+tests\unit\test_regime_arbiter_evidence_r70.py:67: in test_default_path_is_absolute
+    assert os.path.isabs(arb._conflict_log)
+E   AssertionError: assert False
+E    +  where False = <function isabs at 0x0000028A84C48B80>('data\\regime_arbiter\\conflicts.jsonl')
+E    +    where <function isabs at 0x0000028A84C48B80> = <module 'ntpath' (frozen)>.isabs
+E    +      where <module 'ntpath' (frozen)> = os.path
+E    +    and   'data\\regime_arbiter\\conflicts.jsonl' = <services.regime_arbiter.RegimeArbiter object at 0x0000028AAB29EFC0>._conflict_log
+=========================== short test summary info ===========================
+FAILED tests/unit/test_regime_arbiter_evidence_r70.py::TestConflictLogPathIsAuthoritative::test_default_path_is_absolute
+======================== 1 failed, 80 passed in 3.49s =========================
+restored identical: True
+
+=== final: mutated files must be clean ===
+MUTDONE

@@ -131,3 +131,118 @@
 - 队列不变：#232→#149、#231、#234、#237、#243/#244/#245，其后 #211/#210/#197/#219/#212。
   自适应侧若要做**动作**，最小安全动作是把 #250 的进攻杠杆改判为「无成交证据即 1.0」——
   这属于放宽开仓上限的反向（收紧），但仍是改行为，须您点头后另起一轮。
+
+## 七十、第 55 轮：#232 紧急 regime 告警改边沿触发＋持仓前提
+
+### 70.1 实盘读数（两次，窗谓词全带扫描量）
+
+只读探针 `scripts/ops/_r55_emergency_probe.py`，输出 `docs/ops/_r55_emergency_probe.txt`
+（读取时刻 **10:38:38**）与 `docs/ops/_r55_emergency_probe_2.txt`（**10:45:11**）。
+明文与 `.zip` 同扫（#238）：
+
+| 日 | 扫描行数 | EMERGENCY REGIME 行 | 当日 CRITICAL 总行 | 占比 |
+|---|---|---|---|---|
+| 2026-11-19 | 279652（zip） | **0** | 620 | 0.0% |
+| 2026-11-20 | 270358（zip） | **0** | 563 | 0.0% |
+| 2026-11-21 | 246917（zip） | **4107** | 4278 | **96.0%** |
+| 2026-11-22 | 267119（zip） | **7982** | 8356 | **95.5%** |
+| 2026-11-23（至 10:38:40） | 133093（明文） | **891** | 915 | **97.4%** |
+| 2026-11-23（至 10:45:08，二读） | 134493（明文） | **927** | 951 | **97.5%** |
+
+两读差 = 36 条 / 4150 扫描行，7 分钟 ⇒ **5.1 条/分 ≈ 每 11.6 秒一条**，与下面的间隔分布一致。
+
+发射节律（同 symbol 相邻发射间隔，秒）：11-21 `n=4106 min=10 p50=11 max=66`，
+11-22 `n=7981 min=10 p50=11 max=296`，11-23 `n=926 min=10 p50=11 max=28749`；
+**<60s 占比 99.9%、<300s 占比 99.9%**；单分钟最多 **6** 条，同 (分钟, symbol) 最多 **6** 条。
+11-23 的 `max=28749`＝约 8 小时的真实中断（小时分布 00=335 / 01=334 / 02=7 / 10=251），
+即 02:06 退出紧急（`BTC-USDT-SWAP reversal x94`，`order_attempts`）到约 10:00 再进紧急。
+
+标的与 regime 唯一：三天全部发射都是 **`BTC-USDT-SWAP` / `extreme_volatility`**，无第二个 symbol。
+`EMERGENCY CLOSE ADVISORY`（同族的平仓减仓建议）**0 条**——紧急 regime 只在这一条 CRITICAL 上刷量。
+
+### 70.2 持仓前提不成立（三条独立源）
+
+- `data/position_state.json`（10:45:12 新鲜快照）：`positions` 条数 **0**、
+  `account_risk.position_count=0`、`used_margin=0.0`、`unrealized_pnl=0.0`。
+- `trading.db`：`trade_records` 里 BTC-USDT-SWAP **全史 0 笔**（近两日 0）；
+  `position_history` 自 11-19 起该 symbol **0 行**。
+- `orders.db`：BTC-USDT-SWAP **全史 0 单**；全账户 11-22、11-23 订单数 **0**
+  （11-19=296 / 11-20=129 / 11-21=41；REAL epoch 已按 `unixepoch` 读，规则 8）。
+
+⇒ 这条 CRITICAL 的字面内容「建议立即检查 BTC-USDT-SWAP 已有持仓并评估人工减仓」
+在一个从未对该标的下过单、当前 0 持仓的账户上，**每天重复喊 7982 次**。
+
+### 70.3 机制归因：为什么是电平而不是边沿
+
+调用链：`audit_signal`（`core/_agent_signal_audit.py:40`）→ `_select_active_strategies`
+→ `_select_active_strategies_impl`（`core/_agent_market.py:199`）。紧急态有两道旁路：
+
+1. `core/_agent_market.py:207`——`if not is_emergency and (now-last) < cooldown`：**紧急绕过 300s 切换冷却**；
+2. `core/_agent_market.py:288`——`_apply_regime_hysteresis` 对 `is_emergency` **直接返回**：
+   绕过 180s 滞后，也因此**结构上不产 `Regime confirmed -> 紧急` 边沿日志**（探针 A/B 两处都是 0）。
+
+于是只要 fused regime 停在紧急值，每个 audit 周期（实盘 p50≈11s）都进
+`core/_agent_market.py:327` 的紧急分支并调 `_log_emergency_switch`，而该函数在改前是无状态的一行
+`logger.critical(...)`。第 53 轮给它接上 CRITICAL 日志桥后，这条又吃掉投递回执的
+**224/350＝64.0%**（`data/alert_delivery.jsonl` 扫 3259 行，`origin=log_bridge` 350 条）：
+桥的内容去重把 8909 行折成 224 条（×39.8），但**去重发生在下游**，日志面与 CRITICAL 预算照样被占满。
+
+### 70.4 修复内容与边界
+
+改 `core/_agent_signal_checks.py`（`_log_emergency_switch` ＋ 两个新私有方法），
+状态**惰性初始化**（`_ensure_emergency_alert_state`），因此 `intelligent_agent.__init__` 一字未动：
+
+- **边沿键** = `(regime_str, 该 symbol 是否有在管持仓)`：同一键只在进入时发一条；
+  regime 变化、或持续期内新开出持仓，都是新边沿 ⇒ 再发一条。
+- **持续期心跳** `emergency_alert_heartbeat_sec`（默认 3600s）：到点发一条带
+  「已持续 X 小时 / 第 N 条 / 此前抑制 M 条」的提醒；**有仓＝CRITICAL，无仓＝INFO**，抑制计数写进文案，证据仍可数。
+- **持仓前提**：`_emergency_has_open_position` 读 `position_state.json`（与 `_state_path` 同目录），
+  `quantity!=0` 且 `status!="closed"` 才算有仓；无仓首条降为 **WARNING** 并明写「无需人工减仓，仅策略闸门生效」。
+- **fail-closed 方向**：快照缺失、解析失败、或 `timestamp` 比 `emergency_pos_snapshot_stale_sec`
+  （默认 180s，＝60s 落盘节拍的 3 倍）还旧 ⇒ 返回 `None` ⇒ **按有仓处理，发 CRITICAL**。
+  探测失败永远不会弱化告警。
+- **I/O 节流**：`emergency_pos_probe_sec`（默认 300s）内复用缓存，热路径（每 11 秒一次）不落文件读，
+  也不给事件循环添新阻塞点（#69/#140 的口径）。
+- **闸门行为一字未改**：`active["grid"]=active["trend"]=False`、`SCALPING ONLY` 权重、
+  `_emergency_exit_time_by_symbol` 清除、60s 恢复窗口、`_check_regime_compatibility` 的紧急硬拒 trend——
+  全部保持原样。本轮只动**告警面**。
+
+### 70.5 门禁、红证与回归
+
+- 改前红证（`docs/ops/_r55_red_prefix.txt`，HEAD 版代码）：**9 failed / 3 passed / 12**，
+  失败的都是去重与级别断言（100 次调用发 100 条 CRITICAL 的原样复现）；
+  3 条改前改后都绿的是「未知/过期快照必须 CRITICAL」「有仓保持 CRITICAL」——**两侧都应为绿**的守卫。
+- 改后定向：`tests/unit/test_emergency_regime_alert_dedup.py ＋ tests/unit/test_auto_strategy_mode.py`
+  ＝ **95 passed**（含 state-guard 的 3 个 `polluted_not_restored` RuntimeWarning，＝#123 已知形态，非本轮引入）。
+- 复杂度门禁：第一次跑出 [A]+94 / [B] 两处 / [C] `__init__ 165→173`；把初始化改为惰性后 **[C] 消除**
+  （`intelligent_agent.py` 回到 HEAD，0 diff），剩 [A] +101 / [B] `_agent_signal_checks.py 491→592`，
+  按门禁自身的「确认接受后 `--update`」路径刷新基线（与本仓每轮 fix 同步刷新基线的既有做法一致）：
+  复核 **PASS 文件=448 LOC=230140 超长函数=68**；架构门禁 **PASS 包=19 环=0**。
+- 全量回归（低优先级，`run_regression_lowprio.ps1`）：背书见 70.6。
+- 提交 `d16b3e1`（代码 ＋ 探针 ＋ 两次读数 ＋ 红证 ＋ 门禁输出 ＋ 新单测）。
+
+### 70.6 生效判据与观察窗
+
+全量回归低优先级背书：**6563 passed, 1 xfailed, 0 failed in 418.30s (0:06:58)**（`docs/ops/_r55_regression_v2.txt`，BelowNormal，背书只取汇总行＝#137/#146）。
+
+本轮是**代码改动，需重启才装载**；当前实栈仍是 11-22 15:21:17 那次启动的旧代码，
+所以 CRITICAL 仍在以 ~11 秒一条的速率刷量。重启需您点头（授权不随上下文压缩延续），
+我不会自行下令。装载后判据（另起观察窗探针，双读数）：
+
+1. `EMERGENCY REGIME DETECTED` 的 **CRITICAL 条数**：预期从 7982/日 → 每次启动 0–1 条
+   （BTC 无仓 ⇒ 首条走 WARNING，CRITICAL 应为 0）；
+2. `EMERGENCY REGIME 持续` 心跳：预期 ≈ 每标的每小时 1 条 INFO，且文案里的「抑制 N 条」应接近 N≈300；
+3. `data/alert_delivery.jsonl` 的 `origin=log_bridge` 中这条的占比：预期从 64.0% 降到近 0，
+   CRITICAL 通道重新可分辨真实紧急（如 `#129 正解A`、`manual-override-scope`、`ALERT-CRITICAL` 各族）；
+4. 闸门未回归：`order_attempts` 的 `REGIME_SWITCH/BTC-USDT-SWAP/extreme_volatility` 节拍仍应≈10s/次，
+   且紧急期内 trend/grid 仍不获准入仓——**这条是本轮「只动告警面」的反证**。
+
+### 70.7 登记与队列
+
+- 本轮关闭 **#232**（连同其下游对 r53 投递通道的占用）；新登记 **#254**：紧急 regime 的
+  持续性本身不可证伪——`extreme_volatility` 自 11-21 11:45 起连续占据 BTC-USDT-SWAP 三天，
+  而 #243 已证波动率维 `min(1.0, atr_pct×10)` 恒钉 1.0000；同一饱和量既喂 L0 自武装又喂 regime 判定，
+  需要单独一轮判它是行情还是度量饱和。
+- 队列：#231 → #234 → #237 → #243/#244/#245/#254，其后 #211/#210/#197/#219/#212；
+  #250（idle-cash boost 恒钉 2.0）仍是**要您点头的行为改动**，不排自主队列。
+

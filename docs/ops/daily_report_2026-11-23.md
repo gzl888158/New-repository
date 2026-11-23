@@ -673,7 +673,68 @@ if realized >= high:
 - 提交 `688b8ec`（fix(regime): #254 extreme_volatility 对数饱和——消除 regime 判定的不可证伪触发维）；
 - 复杂度 448 files / LOC **230313** / **69** long functions（+1 `import math`，+3 行公式）；
 - 全量回归 **6292 passed + 1 xfailed / 307.28s**（0 failed，+10 新测，改 4 断言）；
-- 队列：#211/#210/#197/#219/#212；#250 仍是要您点头的行为改动。
+- 队列：#210/#197/#219/#212；#250 仍是要您点头的行为改动。
+
+## 七十九、第 58 轮：#197 ExecutionConfig 开启 extra="allow"——YAML 28 键不再被静默丢弃
+
+### 79.1 问题陈述
+
+P1 #197：ExecutionConfig 未开 extra="allow"，execution 43 键中 28 键被 model_dump 丢弃（含费率模型）。
+
+实盘后果：config.yaml execution 段配置的 maker_fee=0.0002 和 taker_fee=0.0005 被 Pydantic
+静默丢弃，费率模型（execution/cost_model.py:48-49）回落到硬编码默认值，防收割成本模型
+形同虚设。同理，idempotency_prefix="okxqt"（归属判定）、retry_*（重试策略）、
+partial_fill_*（部分成交处理）等 28 个关键配置全部不生效，改了 YAML 从来不生效。
+
+### 79.2 修复机制
+
+在 ExecutionConfig 的 Pydantic model_config 中开启 `extra="allow"`，使未声明的键
+不再被 model_dump() 丢弃，与 MarketDataConfig/SignalGenerationConfig 同一族修复。
+
+**代码改动**：
+
+1. **configs/settings.py:588-593**：
+   - ExecutionConfig 加 `model_config = {"extra": "allow"}`
+   - 注释说明 #197 问题与修复理由
+
+2. **tests/unit/test_r42_config_schema_log_isolation_158_196.py:102-106**：
+   - 摘掉 xfail(strict=True) 标记（issue 已修复，测试应通过）
+
+3. **新建 tests/unit/test_197_execution_config_extra_keys.py**：
+   - 5 单测 5 类全 PASS
+   - 验证 YAML 键 survives model_dump
+   - 验证费率模型可访问 maker_fee/taker_fee
+   - 验证关键执行器配置键都存在
+   - 验证向后兼容性
+
+### 79.3 测试覆盖
+
+新建 `tests/unit/test_197_execution_config_extra_keys.py` 5 单测全 PASS：
+
+- `test_execution_config_allows_extra_keys`：验证 extra='allow' 生效
+- `test_yaml_execution_keys_survive_model_dump`：验证 44 个 YAML 键全部保留
+- `test_fee_model_can_access_yaml_fees`：验证费率模型可访问 YAML 配置
+- `test_critical_execution_keys_present`：验证 18 个关键键都存在
+- `test_execution_config_backward_compatible`：验证现有功能不受影响
+
+更新 `tests/unit/test_r42_config_schema_log_isolation_158_196.py`：
+- 摘掉 `test_execution_keys_declared_in_yaml_survive_schema` 的 xfail 标记
+
+### 79.4 实盘验证
+
+待重启后验证。预期行为：
+- 费率模型使用 config.yaml 中配置的 maker_fee=0.0002 和 taker_fee=0.0005
+- 归属判定使用 idempotency_prefix="okxqt"
+- 重试策略使用 retry_base_delay_sec=1.0, retry_max_delay_sec=60.0 等配置
+- 部分成交处理使用 partial_fill_enabled=true 等配置
+
+### 79.5 登记与队列
+
+- 本轮关闭 **#197**（P1: ExecutionConfig 未开 extra="allow"，execution 43 键中 28 键被 model_dump 丢弃）；
+- 提交 `b73dbbb`（fix(config): #197 ExecutionConfig 开启 extra="allow"——YAML 28 键不再被静默丢弃）；
+- 复杂度 448 files / LOC **230348** / **69** long functions（+5 LOC 配置与注释）；
+- 全量回归 **6671 passed / 259.75s**（0 failed，+5 新测，-1 xfail）；
+- 队列：#219/#212；#250 仍是要您点头的行为改动。
 
 ## 七十八、第 57 轮：#211 日志行进程身份标识——多写入者共文件时取证可归属
 

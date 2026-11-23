@@ -196,6 +196,39 @@ class ConditionalOrderManager:
         """P1-5: 注入自适应止盈止损引擎，用于心跳恢复时使用当前自适应TP水平"""
         self._adaptive_tp_sl_engine = engine
 
+    async def _get_net_position_for_symbol(self, symbol: str, side: str) -> Optional[float]:
+        """#219: 查询交易所净仓尺寸（币数），用于 reduceOnly 条件单量校正。
+
+        净模式下同一 symbol 只有一个方向的净仓（posSide='net' 归一化为 long/short），
+        直接取 abs(pos) 即可；双向持仓模式下按 side 过滤。
+
+        返回 None 表示查询失败（fail-closed：调用方应跳过注册，不静默用层尺寸）。
+        """
+        try:
+            positions = await asyncio.to_thread(self._okx_client.get_positions)
+            if positions is None:
+                # get_positions_checked 返回 None＝查询失败，fail-closed
+                logger.warning(f"#219 {symbol} 持仓查询失败（None），跳过 reduceOnly 量校正")
+                return None
+            for p in positions:
+                inst_id = p.get("instId", "")
+                if inst_id != symbol:
+                    continue
+                pos_side = str(p.get("posSide", ""))
+                # 净模式：posSide='net'（已被 _normalize_net_positions 归一化为 long/short）
+                # 双向模式：posSide 匹配 side
+                if pos_side == side or pos_side == "net":
+                    try:
+                        pos = float(p.get("pos", 0) or 0)
+                        return abs(pos)
+                    except (TypeError, ValueError):
+                        continue
+            # 无持仓＝0
+            return 0.0
+        except Exception as e:
+            logger.error(f"#219 {symbol} 持仓查询异常，fail-closed 跳过注册: {e}")
+            return None
+
     def _check_rate_limit(self, symbol: str) -> bool:
         """P2-7: 检查是否超过限流阈值（滑动窗口）
         
@@ -744,6 +777,22 @@ class ConditionalOrderManager:
                     logger.warning(f"Skip placing SL for existing position {symbol}: would immediately trigger")
                     return None
 
+            # #219: 净模式 reduceOnly 量校正——查询交易所净仓，用 min(层尺寸, 净仓) 注册
+            net_pos = await self._get_net_position_for_symbol(symbol, side)
+            if net_pos is None:
+                # 查询失败，fail-closed 跳过注册
+                logger.warning(f"#219 {symbol} SL 持仓查询失败，跳过注册（fail-closed）")
+                return None
+            if net_pos < quantity:
+                logger.warning(
+                    f"#219 {symbol} SL 净仓 {net_pos} < 层尺寸 {quantity}，"
+                    f"按净仓注册（fail-loud，不静默缩量）"
+                )
+                quantity = net_pos
+            if quantity <= 0:
+                logger.info(f"#219 {symbol} SL 净仓为 0，跳过注册")
+                return None
+
             # P2-2: 记录下单耗时
             placement_start = time.time()
             result = await asyncio.to_thread(
@@ -885,6 +934,22 @@ class ConditionalOrderManager:
                 symbol, "take_profit", trigger_price, pos_side=side, side=close_side
             ) is None:
                 logger.warning(f"Skip placing TP for {symbol}: invalid price {trigger_price} vs market")
+                return None
+
+            # #219: 净模式 reduceOnly 量校正——查询交易所净仓，用 min(层尺寸, 净仓) 注册
+            net_pos = await self._get_net_position_for_symbol(symbol, side)
+            if net_pos is None:
+                # 查询失败，fail-closed 跳过注册
+                logger.warning(f"#219 {symbol} TP 持仓查询失败，跳过注册（fail-closed）")
+                return None
+            if net_pos < quantity:
+                logger.warning(
+                    f"#219 {symbol} TP 净仓 {net_pos} < 层尺寸 {quantity}，"
+                    f"按净仓注册（fail-loud，不静默缩量）"
+                )
+                quantity = net_pos
+            if quantity <= 0:
+                logger.info(f"#219 {symbol} TP 净仓为 0，跳过注册")
                 return None
 
             # P2-2: 记录下单耗时

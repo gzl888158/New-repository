@@ -17,16 +17,30 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HEALTH_URL = "http://127.0.0.1:8080/api/health"
 HTTP_TIMEOUT = 8
 
 TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
+
+
+def _iter_log_lines(log_path: Path) -> Iterator[str]:
+    """#238: 日志轮转后 .log 被压成 .log.zip，窗谓词必须同时读明文与 zip，否则跨轮转窗口静默漏读整段。"""
+    if log_path.suffix == ".zip":
+        with zipfile.ZipFile(log_path) as zf:
+            for name in zf.namelist():
+                with zf.open(name) as fh:
+                    for raw in fh:
+                        yield raw.decode("utf-8", errors="replace")
+    else:
+        with log_path.open(encoding="utf-8", errors="replace") as fh:
+            yield from fh
 
 
 def _load_token() -> str:
@@ -88,23 +102,22 @@ def section_logs(since: datetime) -> Dict[str, Any]:
     out: Dict[str, Any] = {"ok": True, "lines": [], "error_groups": Counter(), "tracebacks": 0}
     since_str = since.strftime("%Y-%m-%d %H:%M:%S")
     log_dir = REPO_ROOT / "logs"
-    files = sorted(log_dir.glob("trading_*.log"))[-2:]  # 今天+昨天，防跨日
+    files = sorted(log_dir.glob("trading_*.log*"))[-2:]  # #238: 今天+昨天，含 .zip 轮转文件
     cur_ts = ""
     for fp in files:
         try:
-            with fp.open(encoding="utf-8", errors="ignore") as f:
-                for line in f:
-                    m = TS_RE.match(line)
-                    if m:
-                        cur_ts = m.group(1)
-                    if cur_ts < since_str:
-                        continue
-                    if "Traceback (most recent call last)" in line:
-                        out["tracebacks"] += 1
-                    if " | ERROR" in line or " | CRITICAL" in line:
-                        parts = line.split("|")
-                        key = parts[3].strip()[:75] if len(parts) > 3 else line[:75]
-                        out["error_groups"][key] += 1
+            for line in _iter_log_lines(fp):
+                m = TS_RE.match(line)
+                if m:
+                    cur_ts = m.group(1)
+                if cur_ts < since_str:
+                    continue
+                if "Traceback (most recent call last)" in line:
+                    out["tracebacks"] += 1
+                if " | ERROR" in line or " | CRITICAL" in line:
+                    parts = line.split("|")
+                    key = parts[3].strip()[:75] if len(parts) > 3 else line[:75]
+                    out["error_groups"][key] += 1
         except Exception:
             continue
     total = sum(out["error_groups"].values())

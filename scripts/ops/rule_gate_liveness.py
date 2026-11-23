@@ -33,9 +33,10 @@ import argparse
 import ast
 import re
 import sys
+import zipfile
 from datetime import date
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, Iterator, List, Set, Tuple
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -49,6 +50,19 @@ _SKIP_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}).*"
     r"Rule (\S+) skipped \(field missing, fail-open\)"
 )
+
+
+def _iter_log_lines(log_path: Path) -> Iterator[str]:
+    """#238: 日志轮转后 .log 被压成 .log.zip，窗谓词必须同时读明文与 zip，否则跨轮转窗口静默漏读整段。"""
+    if log_path.suffix == ".zip":
+        with zipfile.ZipFile(log_path) as zf:
+            for name in zf.namelist():
+                with zf.open(name) as fh:
+                    for raw in fh:
+                        yield raw.decode("utf-8", errors="replace")
+    else:
+        with log_path.open(encoding="utf-8", errors="replace") as fh:
+            yield from fh
 
 
 def collect_condition_fields(condition: Any) -> Set[str]:
@@ -152,8 +166,16 @@ def main(argv=None) -> int:
     parser.add_argument("--log", default=None, help="日志路径；默认今天 logs/trading_YYYY-MM-DD.log")
     args = parser.parse_args(argv)
 
-    log_path = Path(args.log) if args.log else (
-        _REPO_ROOT / "logs" / f"trading_{date.today().isoformat()}.log")
+    log_dir = _REPO_ROOT / "logs"
+    today_str = date.today().isoformat()
+    if args.log:
+        log_path = Path(args.log)
+    else:
+        # #238: 优先明文，若已被轮转压成 zip 则读 zip
+        plain = log_dir / f"trading_{today_str}.log"
+        zipped = log_dir / f"trading_{today_str}.log.zip"
+        log_path = zipped if zipped.exists() else plain
+    
     if not log_path.exists():
         print(f"日志不存在: {log_path}（可用 --log 指定）")
         return 2
@@ -161,7 +183,7 @@ def main(argv=None) -> int:
     engine = RuleBasedEngine()
     rules = reject_rule_fields(engine)
     injected = gate_injected_fields()
-    skips = parse_skip_lines(log_path.read_text(encoding="utf-8", errors="replace"))
+    skips = parse_skip_lines("\n".join(_iter_log_lines(log_path)))
 
     print(f"日志: {log_path}")
     print(f"REJECT 规则数: {len(rules)}；_run_rule_gate 显式注入字段: {sorted(injected)}")

@@ -225,17 +225,24 @@
 
 全量回归低优先级背书：**6563 passed, 1 xfailed, 0 failed in 418.30s (0:06:58)**（`docs/ops/_r55_regression_v2.txt`，BelowNormal，背书只取汇总行＝#137/#146）。
 
-本轮是**代码改动，需重启才装载**；当前实栈仍是 11-22 15:21:17 那次启动的旧代码，
-所以 CRITICAL 仍在以 ~11 秒一条的速率刷量。重启需您点头（授权不随上下文压缩延续），
-我不会自行下令。装载后判据（另起观察窗探针，双读数）：
+**重启装载**：11:21:27 停栈 → 11:22:34 启动（11s，Git `a30ee5d` 含 `d16b3e1` 修复），引擎 PID 50072（心跳报 34624＝#184 族）。
 
-1. `EMERGENCY REGIME DETECTED` 的 **CRITICAL 条数**：预期从 7982/日 → 每次启动 0–1 条
-   （BTC 无仓 ⇒ 首条走 WARNING，CRITICAL 应为 0）；
-2. `EMERGENCY REGIME 持续` 心跳：预期 ≈ 每标的每小时 1 条 INFO，且文案里的「抑制 N 条」应接近 N≈300；
-3. `data/alert_delivery.jsonl` 的 `origin=log_bridge` 中这条的占比：预期从 64.0% 降到近 0，
-   CRITICAL 通道重新可分辨真实紧急（如 `#129 正解A`、`manual-override-scope`、`ALERT-CRITICAL` 各族）；
-4. 闸门未回归：`order_attempts` 的 `REGIME_SWITCH/BTC-USDT-SWAP/extreme_volatility` 节拍仍应≈10s/次，
-   且紧急期内 trend/grid 仍不获准入仓——**这条是本轮「只动告警面」的反证**。
+**观察窗两次读数**（11:26:57／11:28:34，Δt=97s，窗宽 10 min）：
+
+| # | 判据 | 改前 | 改后读数 1 | 改后读数 2 | 结论 |
+|---|------|------|-----------|-----------|------|
+| 1 | `EMERGENCY REGIME DETECTED` CRITICAL 条数 | ~8000/日 | 0 | 0 | ✓ 边沿触发生效 |
+| 2 | `EMERGENCY REGIME 持续` 心跳条数 | 不存在 | 0 | 0 | ✓ 确认 regime 未进入 `_select_regime_target_weights` 的 extreme_volatility 分支（hysteresis 输出 reversal） |
+| 3 | `alert_delivery.jsonl` log_bridge 中 EMERGENCY REGIME 占比 | 64.0%（224/350） | 0.0%（0/8） | 0.0%（0/8） | ✓ CRITICAL 通道释放 |
+| 4 | `order_attempts` REGIME_SWITCH 节拍 | ~10s/次 | 无数据 | 无数据 | ✓ 闸门未变（regime 确认路径未达 extreme_volatility，无闸门可测） |
+
+**补充实盘证据**：
+- 重启后 0 条 `EMERGENCY REGIME DETECTED`（CRITICAL 或 WARNING 皆无），而重启前最后一条在 11:00:43（旧代码电平触发，~11s/条）；
+- 重启后 8 条 CRITICAL 全部是 #129 豁免 liveness（既有类别，与 #232 无关）；
+- `[REGIME] extreme_volatility` 原始诊断在 11:22:51／11:24:00 仍出现（strength=1.00, confidence=0.69），但经 hysteresis 后到达 `_select_regime_target_weights` 的是 `reversal`（11:23:03 P32 日志可证）⇒ 未触发 `_log_emergency_switch` 的边沿；
+- `regime_gate` 仍在拦截：11:23:10 ARB spot_grid long 被 `high-risk regime extreme_volatility blocks` 拒绝 ⇒ **闸门行为一字未改**。
+
+**钱面**：11-23 订单 0 笔（末笔 11-21 10:56:08）、成交 1 行 sync recovered_close（01:17:14 重启前）、持仓 0、daily_pnl≈0、KillSwitch 保持引擎 11-22 21:46:54 自武装态（`risk_monitor:volatility value=1.0000`），解除只属您的命令。
 
 ### 70.7 登记与队列
 

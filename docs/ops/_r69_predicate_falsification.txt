@@ -1,0 +1,37 @@
+=== 第69轮 #258 谓词非空洞化（变异反证）运行时刻=2026-11-23 22:15 ===
+对象：core/adaptive_audit.py（committed=a273eea，md5=2f267aaad04f37c62a2957866b008a28）
+被测：tests/unit/test_258_adaptive_audit.py（23 例）
+方式：逐个变异锚点 → 定向跑 → 立即还原；结束校验 `restored identical: True`、
+      post md5 == orig md5、`git status --short core/adaptive_audit.py` 空 ⇒ 背书构建未被脏手。
+时序：全量回归（6744 passed，起点 22:04:0x）结束于 22:11:5x，本反证在**其后**运行，
+      且未保存任何 `.py`/基线的实质改动（变异当场还原），不违反 #236。
+
+[M1_coverage_hardcoded_100] rc=1 :: 1 failed, 22 passed
+    anchor: "coverage_pct": round(100.0*with_receipt/len(rows),1) → 100.0
+    failed: test_runtime_receipt_coverage_says_zero_before_activation
+    ⇒ 覆盖率不是硬编码；改前实盘的 0/50 形状确由计算得出。
+
+[M2_chain_gap_predicate_off] rc=1 :: 1 failed, 22 passed
+    anchor: if ledger["chain_gap_rows"]: → if False:
+    failed: test_chain_gap_rows_are_counted_not_silently_clean
+    ⇒ 断裂行入缺口清单的谓词有归属（上一轮我曾误把锚点打在文案上，
+      因字符串仍含「断裂」而测试假绿——锚点必须打在谓词上）。
+
+[M3_drop_isinstance_guard] rc=1 :: 2 failed, 21 passed
+    anchor: 决策条目过滤去掉 isinstance(value, dict)
+    failed: test_marker_and_scalar_entries_are_never_decisions、
+            test_never_evaluated_is_not_reported_as_missing_field
+    ⇒ 标量值守卫不可省：`pid`/`note` 这类自证元数据会被读成决策。
+
+[M4_drop_marker_prefix_guard] rc=1 :: 1 failed, 22 passed
+    anchor: 决策条目过滤去掉下划线前缀守卫
+    failed: test_marker_and_scalar_entries_are_never_decisions
+    ⇒ 标记键守卫亦不可省：`_audit` 的值是 dict，只靠 isinstance 会漏。
+
+[M5_drop_both_entry_guards] rc=1 :: 2 failed, 21 passed
+    anchor: `if not _prefix and isinstance(dict)` → `if True`
+    failed: 同 M3
+    ⇒ 两个守卫各有归属且互不冗余（与 M3/M4 单去掉各自的差集一致）。
+
+结论：本轮审计口径的五条关键谓词（覆盖率计算、断裂入账、决策条目双守卫）
+全部可被单点变异证伪，不存在「恒真断言」。

@@ -1719,3 +1719,233 @@ A7 缺 pid 行只减不增；A5 方向分布不再全是 `<旧行无>`；C7 出�
 
 已知遗留（本轮不做，登记）：探针 C1 在 `never_evaluated` 时会把标记键计入 `len`，
 读数须与 `_state` 一起看；`dispatch=` 字段与 `_state` 口径若要进看板需先解 #258。
+
+---
+
+## 八十九、第 69 轮：#258 回执可见性——调参闭环 / 下发审计**只读端点接线**（代码已提交 `a273eea`，**尚未激活**，待运营者下令重启）
+
+### 1. 取向：接线而不是删码（本轮只修「有没有出口」，不修「对不对」）
+
+#258 的症状不是算错，而是**算完了没人读**：`get_tuning_status()`（含 `closure` 桶）在生产里
+零调用方，#251 的账本闭合率与 #252 的下发回执只存在于磁盘 JSON 与日志里，于是每一轮验证都
+只能扫 50 万行日志考古（`_r67_tuning_ledger_probe.py`、`_r68_dispatch_probe.py`）。
+
+| 候选 | 判断 |
+|---|---|
+| A. 接线：给回执一个只读消费方 | **采纳**——回执本身已被两轮验证证明有价值，缺的只是出口 |
+| B. 删码：零调用者即视为死代码删除 | 否决——会连带删掉 #251/#252 的口径载体，验证退回日志考古 |
+
+范围边界（刻意划界，越界项一律不做）：只读两份**既有** JSON 快照 + 可选进程内
+`get_tuning_status()`；**不新增写点、不动阈值、不加闸门、不改任何下发语义** ⇒ 零资金动作。
+审计端点自己绝不能变成第二个写主（#251/#259 的教训：写点必须可枚举），这一点由用例守着。
+
+### 2. 改前取证（只读探针 `scripts/ops/_r69_audit_pre_change_probe.py` → `docs/ops/_r69_probe_preboot.txt`，测量时刻 21:44:30）
+
+- **A 消费者普查**：444 个生产 `.py`（不含探针自身）中 `get_tuning_status` 命中 **1 行 = 定义那一行**
+  （`risk/_adaptive_tuning_closed_loop.py:480`）⇒ **真实调用处 0**、仅注释/文档提及 0。
+  判据 A2 改前必须为 0（＝#258 成立），接线后应 ≥1 且落在 `dashboard/` 内。
+- **B 磁盘回执普查**：`adaptive_tuning_ledger.json`（size 24,907 / mtime 20:07:42 / age 5,808.8 s）
+  50 行中带 `runtime` 回执 **0 行（覆盖率 0.0%）、真到达实例 0**，且 `written_at` / `retention` /
+  `dropped_rows` **全为 None**（落盘方早于 #251 的 schema）；
+  `capital_utilization_state.json`（mtime 21:44:19，**age 12.0 s ⇒ 进程活着在周期写**）28 个顶层键里
+  `signal_threshold_adaptation` **len=0**、`signal_threshold_adaptation_stats` **字段不存在**。
+- **C 看板出口普查**（带 `DASHBOARD_TOKEN` 的只读 GET）：`/api/adaptive_tuning/audit` → **HTTP 404**；
+  `/api/capital_utilization` 200 / 30 键、`/api/rejections/stats` 200 / 10 键、`/api/adaptive_factors`
+  200 / 18 键——**三个在线端点里审计字段命中数均为「无」**。
+
+即「有回执、没出口」在三条独立证据面上同时成立：调用图（0 处）、磁盘（0 行带 runtime / len=0）、
+HTTP（404 + 键集合不含）。
+
+### 3. 交付形状
+
+- `core/adaptive_audit.py`（新增 437 行）：`collect_adaptive_audit()` 纯聚合，
+  **只 import stdlib（json/os/datetime/typing），不 import `risk`、不 import `dashboard`**
+  ⇒ 不新增依赖边，architecture 门禁仍 19 包 0 环。返回五域：
+  `ledger`（`rows / chain_gap_rows / clean / by_source / by_direction / by_param / by_status /
+  runtime{with_receipt, without_receipt, coverage_pct, reached, not_reached, outcomes} / last_rows`）、
+  `threshold_adaptation`（`status ∈ file_missing | parse_error | writer_not_loaded | never_evaluated |
+  evaluated_but_snapshot_empty | evaluated`）、`utilization_loop`（周期 30 s、>180 s 判陈旧）、
+  `in_process`（`rows_delta = closure.rows − 磁盘行数` 的落盘对账）、`verdict`（`gaps[]` + headline）。
+- `dashboard/adaptive_audit_routes.py`（新增 123 行）：`GET /api/adaptive_tuning/audit`。
+  只读契约写进 docstring：零 `atomic_write_json`、零 `open(...,"w")`、零 `os.replace`、零 `send_command`；
+  文件缺失或 JSON 坏**也回 200 + verdict**（诊断口不得变成 500）。`_audit_paths()` 与
+  `_in_process_tuning_status()` 都是模块级函数，探针/单测可直接注入（`dashboard/algo_orders_routes.py:14`
+  的 `_get_scheduler_attr` 同一先例）。
+- `dashboard_api.py`：仅 **+2 行**（import 与 `register_adaptive_audit_routes(app)`，落在
+  `register_ops_data_routes` 与 `register_static_routes` 之间），真 app 路由表 326 条。
+- 口径偏离（已写明理由）：返回**扁平 JSON**而非 `make_response` 的 `{code, success, data}` 信封，
+  好让探针与运营者直接读 `verdict/ledger/threshold_adaptation`；额外带 `success/readonly` 两个标记键。
+
+四条诚实规则（每一条都是过去轮次交过学费的地方，都有对应用例）：
+
+1. **文件缺失 ≠ 计数 0**：两份证据都读不到时 `verdict.evidence_empty=true`，0/0 不得伪装成「一切正常」（#245）。
+2. **「没评估过」≠「被抹掉」≠「写入方没装载」**：分别命名 `never_evaluated` /
+   `evaluated_but_snapshot_empty` / `writer_not_loaded`，否则下一轮仍然不可证伪（第 68 轮探针 C1 的坑）。
+3. **自证元数据不是证据**：快照里下划线前缀键（哪怕值是 dict）与标量值都不算决策条目
+   （`_state` / `pid` / `note` / `_audit` 必须被排除）。
+4. **账本年龄不代表引擎存活**（`ledger.stale` 恒 `None`），**利用率状态年龄代表**（30 s 必写
+   ⇒ 只有 `utilization_loop.stale` 会亮）。⚠️ 本轮实测把这条的**前提**证伪了一半：账本在窗内被
+   conftest 状态守护**字节相同地**还原过（mtime 变了、内容没变），而利用率快照同样会被还原刷新
+   ⇒ mtime 单独不足以判存活，已登记 #265（修法＝比对 payload `timestamp` 与 mtime 的背离）。
+
+字面量契约同步：`REACHED_OUTCOMES` = `{applied, already_in_sync, unchanged}`、
+`NOT_REACHED_OUTCOMES_PREFIXES` 覆盖 `no_instance / no_hot_update_api / key_ignored / apply_failed:* /
+mismatch_after:*`，与 `AdaptiveController._DISPATCH_*` 锁在同一用例
+（`test_dispatch_vocabulary_must_stay_in_sync_with_the_writer`）⇒ 下发口改字面量而未同步审计口径当场红；
+**未知 outcome 一律归 `not_reached`**（不默认乐观）。
+
+### 4. 本轮第一份读数（激活前，纯磁盘只读，22:03）
+
+对实盘快照直接调用 `collect_adaptive_audit()`（不经 HTTP，同一代码路径）：
+
+headline = **`缺口 3 项；账本 50 行/断裂 0 行；阈值放松 writer_not_loaded`**，`gaps` 三条逐字：
+
+1. `#252 runtime 回执覆盖率 0.0%（0/50 行）⇒ #252 未激活，或写点绕开了权威设值口`
+2. `账本缺少 written_at 字段 ⇒ 落盘方早于 #251（改的码还没生效）`
+3. `state 文件无 signal_threshold_adaptation_stats 字段 ⇒ 写入方未装载 #252`
+
+同时给出 `by_source{execution_quality:28, auto_tune:22}`、`by_direction{unspecified:50}`、
+`by_param{entry_post_only:28, min_signal_quality:22}`、`by_status{audit:28, confirmed:22}`、
+`utilization_loop.stale=false`（age 9.8 s）、`in_process.available=false`（跨进程常态）。
+
+这份读数的意义：**过去要扫 51 万行日志才能得到的三条结论，现在一次 GET 就给全**，
+而且它独立指出「r67/r68 尚未装载」——此前我只能靠 commit 时刻 vs boot 时刻推断。
+`by_direction=unspecified 50` 也是诚实口径：旧 schema 没有 `direction` 字段，
+不伪装成某个值，而是明写「未标注」。
+
+补一份**经真 app 路由表与鉴权链**的同源读数（`dashboard_api.app.test_client()`，进程内、只读）：
+
+| 请求 | 状态 | 说明 |
+|---|---|---|
+| `GET /api/adaptive_tuning/audit`（无 `Authorization`） | **401** | `require_auth`（`dashboard_api.py:200`）免认证清单里没有本路径 ⇒ 审计口不是匿名可读 |
+| `GET`（Bearer `DASHBOARD_TOKEN`） | **200** | 键集 `verdict / ledger / threshold_adaptation / utilization_loop / in_process / evidence_paths / readonly / success`，headline 与磁盘读数逐字一致 |
+| `POST` | **405** | 方法集合只有 GET，写语义无从表达 |
+
+`in_process.available=false` 在这份读数里是**预期值**（临时进程内没有 scheduler），
+不是缺陷；生产看板同理（跨进程拓扑），对账完备性靠磁盘那份。
+
+### 5. 验证链（改前必红 → 改后全绿 → 门禁 → 全量回归）
+
+- 改前红证：`docs/ops/_r69_red_audit.txt`（实现落地前的首轮红）与
+  `docs/ops/_r69_red_audit_finalcontract.txt`（**按最终契约重写用例后重取的红**，
+  `ModuleNotFoundError: No module named 'core.adaptive_audit'`、`collected 0 items / 1 error`，
+  采集时两份新模块移出仓库，红对着的是交付形状而不是草稿形状）。
+- 改后：`tests/unit/test_258_adaptive_audit.py` **23/23**；相邻自适应与看板族
+  `test_258 + test_deprecated_api_gone + test_251_tuning_ledger_closure + test_252_dispatch_receipt`
+  合计 **67 passed**；`tests/unit/test_dashboard.py` **35 passed**（真 app 导入 + 注册链完好）；
+  `py_compile` 全绿、`import dashboard_api` smoke OK（326 routes）。
+- 谓词非空洞化（变异反证，逐条锚点后立即还原，证据
+  `docs/ops/_r69_predicate_falsification.txt`）：
+  M1 覆盖率算式硬编码 100% ⇒ **1 failed**（`test_runtime_receipt_coverage_says_zero_before_activation`）；
+  M2 chain-gap 锚点 `if ledger["chain_gap_rows"]:` → `if False:` ⇒ **1 failed**
+  （`test_chain_gap_rows_are_counted_not_silently_clean`）；
+  M3 决策条目去掉 `isinstance(value, dict)` ⇒ **2 failed**；M4 去掉下划线前缀守卫 ⇒ **1 failed**；
+  M5 两个守卫同去 ⇒ **2 failed** ⇒ 两守卫各有归属、互不冗余。
+  还原校验：`restored identical: True`、变异前后 `core/adaptive_audit.py` md5
+  `2f267aaad04f37c62a2957866b008a28` 不变、`git status` 对该文件为空。
+  **本轮时序说明**：证据文件这批跑在回归**结束之后**（22:15）——回归窗内不得再动 `.py`（#236），
+  变异当场还原，跑完后 `core/adaptive_audit.py` 与提交态 `a273eea` 逐字节一致，背书构建未被脏手。
+  **一次无效反证的教训**：最初只改缺口文案，因字符串里仍留「断裂」二字而测试仍绿——
+  锚点必须打在谓词上而不是打在文案上。
+- 门禁：complexity **PASS**（449 文件 / LOC **231,270**，基线随本轮重锚；
+  增量 **+439 = 新文件 `core/adaptive_audit.py` 437 + `dashboard_api.py` 592→594 的注册两行**，
+  **超长函数 70 个与 HEAD 完全同一集合**——基线 diff 里 `functions` 键零增删零长度变化；
+  理由：新功能按规则 A 拆进新模块，存量文件只动注册两行）；architecture **PASS**（19 包 0 环，
+  新模块 stdlib-only 不产生新边）；ledger_row_gate **PASS**。
+- 备份：`backup/pre_regression_r69_20261123_220338` **VERIFY OK**
+  （trading.db integrity=ok / trade_records 835 / position_history 112,792 / active_orders=0 /
+  order_attempts 108,349；orders.db 13,392 行 integrity=ok；45 个 json）。
+- 提交：`a273eea`（commit-msg-guard PASS，22:03:55），回归起点在其之后 ⇒ #236 合规。
+- 全量回归（BelowNormal，起点 22:04:22、汇总落盘 22:12:15）：
+  **6744 passed / 0 failed / 49 warnings in 472.03s（0:07:52）**——
+  背书只取 pytest 汇总行（#137/#146），本次**双路一致**：
+  `docs/ops/_r69_regression.txt` 末行与启动器捕获行同为
+  `================ 6744 passed, 49 warnings in 472.03s (0:07:52) ================`，`ps_exit=0`。
+  上轮 6721 ＋ 本轮 **23** 新例＝6744，**精确对平，无既有用例转红**。
+  #236 自证：末次 `.py` 保存 21:59:45（`tests/unit/test_258_adaptive_audit.py`）、
+  基线重锚 22:02:55、提交 22:03:55，三者均早于回归起点 22:04；运行窗内只写 `.md`/`.txt`。
+
+### 6. 资金面与状态面
+
+- 引擎 pid **64316**（start_time 20:07:36）全程未变、**未重启**；回归窗内
+  `logs/ops_watchdog.log` 22:01/22:03/22:05 三次探测全为 `"action": "noop"`、`healthy: true`、
+  `heartbeat_age` 4.8–5.1 s（BelowNormal 回归与实盘同优先级竞争，#141，不声称「零影响」，只报实测）。
+- **KillSwitch 保持 `enabled=false`**（操作者 14:25:37 经 dashboard_web 释放），本轮未触碰、未上膛。
+- equity 仍 < 5.00 最小名义 ⇒ 订单 0 笔（#255 前提未变）；本轮是纯可见性改动，
+  资金面**无可观测量**，也**不声称实盘正证**。
+- 实盘 `data/` 零写入：审计端点与聚合器都只读；状态守护在定向跑时仍报
+  `capital_utilization_state.json <- polluted_not_restored`，经核为 **#123 既有误报家族**
+  （mtime 21:59:55、28 键、由引擎 30 s 周期写，测试窗内被真实写主改动），非测试污染。
+
+### 7. 新登记（本轮实测，只读，未改码）
+
+- **#262 复杂度门禁漏算整个 `dashboard/` 包**：`scripts/complexity_freeze.py` 的
+  `PRODUCTION_DIRS` **不含 `dashboard`**，根目录只按 `*.py` 收 entry ⇒
+  `dashboard/*.py` **38 个文件 / 16,083 LOC（占已冻结总量的 6.9%）完全不在 LOC 冻结口径内**。
+  这正是 dashboard_api.py 从 13,191 行拆成 34 个模块后「总量看起来没涨」的一半原因：
+  拆分把代码搬出了门禁视野，而门禁只惩罚留在原地的文件（规则 B 抓到的 +2 行就是这个不对称的产物）。
+  属 #222 家族（门禁静默不执行），修法＝把 `dashboard` 加进 `PRODUCTION_DIRS` 并重锚基线，
+  须单独一轮（会一次性把 16,083 行纳入基线，任何后续增长都变可见）。
+- **#263 审计口径小缺陷：`ledger.dropped_rows` 在旧 schema 上读成 0**：
+  `_read_json_file` 对 `written_at/retention` 已回 `None`（本轮第一份读数正是靠它断言
+  「落盘方早于 #251」），但 `_summarize_ledger` 把缺失的 `dropped_rows` 折叠成 `0`
+  ⇒ 「retention 没丢行」与「旧 writer 根本没有 retention 概念」在读数上不可区分，
+  违反本轮自己立下的规则 1。修法一行（缺失回 `None`）+ 一例；**不在本轮做**——
+  回归已按 `a273eea` 起跑，改 `.py` 会让这份背书作废（#236）。
+- **#264 `evidence_paths` 是相对 cwd 的路径**：真 app 读数里为
+  `data\adaptive_tuning_ledger.json` / `data\capital_utilization_state.json`。审计端点报出的证据面
+  必须是可复核的绝对量，否则换 cwd 启动或从别处调探针时，「读的是权威 `data/`」这句话本身无法验证
+  （与 #242 `alert_fallback_dir` 相对量同一族）。修法：`_data_dir()` 收 `os.path.abspath`
+  + 一例断言两项均绝对路径；同样**不在本轮做**（#236 同因）。
+
+- **#265 快照 mtime 不是存活信号——state-guard 还原会「字节相同地」重写 `data/*.json`**：
+  回归窗内 `data/adaptive_tuning_ledger.json` 的 mtime 由 20:07:42 变为 22:07:42，看似引擎刚写过；
+  实为与 22:03:38 备份**逐字节相同**（md5 `cd761e23415b` 一致），且按 #238 口径扫明文＋zip
+  共 **5,334,464 行**，`[CLOSED-LOOP]` 今日仅 48 条、最后一条 15:30:24 ⇒ 22:07:42 不是调参事件；
+  同窗 `agi_decision_lineage` / `decision_audit_chain` / `startup_status` 等 **24 个** `data/*.json`
+  mtime 全落在 22:07–22:08 ⇒ 写入者是 conftest 状态守护的批量还原（#61/#99/#123 同族）。
+  两条后果：本轮规则 4 的前提「账本只在调参事件时重写」被证伪；`utilization_loop.stale` 用 mtime
+  判引擎存活，在测试窗内同样会被还原刷成**假存活**。修法：存活判据改看 payload `timestamp` 与
+  mtime 的背离（mtime 新于 payload＝还原特征），并在 `verdict` 里显式标注「回归窗内磁盘年龄不可信」＋一例。
+- **#266 消费者普查探针不认 `getattr` 间接调用 ⇒ 判据 A3 永不可满足（假缺席）**：
+  接线后复测（`docs/ops/_r69_probe_post_wiring.txt`，22:10:11）A0 446 文件、A1 命中 8 行，
+  但 **A2 真实调用处仍 = 0**、仅提及 7——探针把 `dashboard/adaptive_audit_routes.py:78`
+  `getter = getattr(controller, "get_tuning_status", None)` 归进「仅提及」，而它正是本轮交付的
+  **唯一生产消费方**。即 #258 已修好，自证工具仍会报「零消费者」——#245「假干净」的反向形态。
+  所以本轮 A3 判据改由**端点契约用例**承担（`test_real_dashboard_app_registers_the_endpoint`
+  断言真 app 路由表 + 401/200/405），探针判据降级为待修（识别 `getattr(obj,"name"` 与 `obj.name(` 两种形态 + 一例）。
+
+### 8. 激活与证伪口径（重启后必做，须运营者下令）
+
+`a273eea`（本轮）晚于 `b9e87b6`（#252）晚于 `21d10fe`（#251/#256），三者都晚于当前进程装载的
+`bcea91e`（20:07:36 boot）⇒ **r67/r68/r69 全部已提交、未装载、未生效**。重启后一次性跑：
+
+```
+./.venv/Scripts/python.exe -X utf8 scripts/ops/_r67_tuning_ledger_probe.py --cut=<新 boot 时刻>
+./.venv/Scripts/python.exe -X utf8 scripts/ops/_r68_dispatch_probe.py --cut=<新 boot 时刻>
+# 加上新出口本身（只读，需 DASHBOARD_TOKEN）
+curl -H "Authorization: Bearer $DASH_TOKEN" http://127.0.0.1:8080/api/adaptive_tuning/audit
+```
+
+#258 的可证伪判据（任一不成立即视为本轮未生效或仍有缺口）：
+
+1. `GET /api/adaptive_tuning/audit` → **200**（改前 404），无 token → 401、POST → 405，
+   且 `evidence_paths` 指向权威 `data/` 两份快照；
+2. `ledger.written_at` **非 null**（新 writer 生效的指纹）且 `ledger.rows` > 0；
+3. 激活后新产生的 `min_signal_quality` 行必须带 `runtime` ⇒ `runtime.coverage_pct` 随窗内新行数上升，
+   headline 不再出现「覆盖率 0.0%（0/50 行）」这类改前措辞；
+4. `threshold_adaptation.status` 离开 `writer_not_loaded`（变为 `evaluated` 或显式 `never_evaluated`），
+   且 `stats.allowed + stats.blocked == stats.evaluated`（否则 `verdict.gaps` 必须自己报出来）；
+5. `utilization_loop.stale == false`（引擎仍 30 s 一写）；若为 `true` 则是利用率环路停摆，
+   属独立故障，不得由本轮文案掩盖。⚠️ 读取时刻须避开全量回归窗（守护还原会把 mtime 刷成假存活，#265）；
+6. `in_process.available` 在生产拓扑下预期 **false**（看板独立进程拿不到 scheduler，属常态完备路径）；
+   只有同进程部署才要求 `rows_delta == 0`；
+7. 同批验证 #256：引擎窗内 `proc_role=engine` 行数恢复、dashboard 标签不再霸占引擎行。
+
+已知遗留（本轮不做，登记）：#257（`_dynamic_allocations` 写点未入账）、#259
+（`hot_reload_config` 第二写门，激活后其写入会以 `chain_gap.kind=unaccounted_write` 现形——
+**本轮交付的是「可见」，不是「闭合」**）、#262（门禁漏算 dashboard）、#263（dropped_rows 折叠成 0）、
+#264（evidence_paths 相对量）、#265（mtime 被守护还原刷成假存活）、#266（普查探针不认 `getattr`＝假缺席）。
+下一轮：队列项 #243/#244/#245/#254 已闭，转**工具与门禁项 #222/#223/#236/#146**（其中 #262 与 #222
+同源：门禁视野缺口），随后是 #257/#259 写点审计轮；#263/#264 是本轮口径的一行级修正，
+与 #262 同批做最省重启。

@@ -286,6 +286,9 @@ class AdaptiveSignalRelaxationMixin:
             idle_ratio = 1.0 - utilization
             raw_boost = 1.0 + min(4.0, idle_ratio * severity * 5)
             boost_factor = min(raw_boost, max_boost)
+            # #250：兜底路径（report is None）也必须经统一封顶，否则绕过「禁用放大」。
+            # 封顶现恒返回 1.0，与引擎主路径一致；若日后恢复放大，两条写主同受其约束。
+            boost_factor = self._cap_position_boost_by_risk_budget(boost_factor)
 
             self._idle_cash_position_boost = boost_factor
             self._capital_utilization["position_boost"] = boost_factor

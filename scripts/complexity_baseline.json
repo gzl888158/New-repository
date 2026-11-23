@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-23T14:37:21",
+  "generated_at": "2026-11-23T14:43:51",
   "func_soft_limit": 150,
   "file_count": 448,
-  "total_loc": 230308,
+  "total_loc": 230313,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -365,7 +365,7 @@
     "services/long_hold_floor_store.py": 154,
     "services/long_hold_guard.py": 436,
     "services/market_data_service.py": 449,
-    "services/market_regime_engine.py": 1492,
+    "services/market_regime_engine.py": 1497,
     "services/regime_arbiter.py": 428,
     "services/regime_freshness.py": 42,
     "services/regime_gate.py": 505,

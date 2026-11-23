@@ -4,6 +4,7 @@
 遵循经验回顾中的核心教训：建立统一的状态融合与可解释计算链。
 """
 import asyncio
+import math
 import time
 import numpy as np
 from datetime import datetime
@@ -738,7 +739,11 @@ class MarketRegimeEngine:
             low = self._vol_score_low_threshold
             high = self._vol_score_high_threshold_overrides.get(symbol, self._vol_score_high_threshold)
             if realized >= high:
-                return min(1.0, (realized - high) / max(1e-8, high * 1.5))
+                # #254：对数饱和替代硬裁剪——与 #243 同源修复，保留高波动区间的可区分度
+                # 旧公式 `min(1.0, (realized - high) / (high * 1.5))` 在 realized >= high * 2.5 时恒钉 1.0，
+                # 使 regime 判定无法区分"高波动"与"极高波动"，extreme_volatility 连续触发不可证伪。
+                raw_score = (realized - high) / max(1e-8, high * 1.5)
+                return 1.0 - math.exp(-2.0 * raw_score)
             if realized <= low:
                 return -min(1.0, (low - realized) / max(1e-8, low))
             return 0.0

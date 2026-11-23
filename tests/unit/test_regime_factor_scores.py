@@ -87,15 +87,18 @@ class TestVolatilityScore:
     @pytest.mark.asyncio
     async def test_elevated_vol_mid_score(self):
         eng = _make_engine()
-        # std≈0.007 → (0.007-0.004)/(0.004*1.5) = 0.5
+        # std≈0.007 → raw_score=(0.007-0.004)/(0.004*1.5)=0.5
+        # #254: 对数饱和 ⇒ 1-exp(-2*0.5) = 0.632
         eng._kline_cache["BTC-USDT-SWAP_1H"] = _klines_from_returns([0.007, -0.007] * 15)
-        assert await eng._calculate_volatility_score() == pytest.approx(0.5, abs=0.05)
+        assert await eng._calculate_volatility_score() == pytest.approx(0.632, abs=0.05)
 
     @pytest.mark.asyncio
-    async def test_extreme_vol_saturates(self):
+    async def test_extreme_vol_saturates_but_not_at_one(self):
         eng = _make_engine()
+        # #254: 对数饱和接近 1.0 但永不等于 1.0（与线性饱和的区别）
         eng._kline_cache["BTC-USDT-SWAP_1H"] = _klines_from_returns([0.02, -0.02] * 15)
-        assert await eng._calculate_volatility_score() == 1.0
+        score = await eng._calculate_volatility_score()
+        assert 0.95 < score < 1.0, f"极高波动应接近 1.0 但不等于，实际 {score}"
 
     @pytest.mark.asyncio
     async def test_insufficient_klines_returns_zero(self):
@@ -164,16 +167,19 @@ class TestPerSymbolVolThresholdOverride:
     @pytest.mark.asyncio
     async def test_unlisted_symbol_keeps_global_scale(self):
         eng = _make_engine(vol_score_high_threshold_overrides={"ARB-USDT-SWAP": 0.011})
-        # BTC 未覆盖 → 仍用全局 0.004，1.0% 小时级波动即饱和（复利价格序列 std 略低于 0.01）
+        # BTC 未覆盖 → 仍用全局 0.004，1.0% 小时级波动
+        # #254: 对数饱和 ⇒ raw_score=1.0, log_sat=1-exp(-2)=0.865
         eng._kline_cache["BTC-USDT-SWAP_1H"] = _klines_from_returns([0.010, -0.010] * 15)
-        assert await eng._calculate_volatility_score("BTC-USDT-SWAP") == pytest.approx(1.0, abs=0.01)
+        assert await eng._calculate_volatility_score("BTC-USDT-SWAP") == pytest.approx(0.865, abs=0.05)
 
     @pytest.mark.asyncio
     async def test_alt_override_still_flags_real_crisis(self):
         eng = _make_engine(vol_score_high_threshold_overrides={"ARB-USDT-SWAP": 0.011})
-        # 真实危机（3% 小时级 std）在覆盖后仍饱和 +1，危机保护不削弱
+        # 真实危机（3% 小时级 std）在覆盖后仍接近饱和
+        # #254: 对数饱和 ⇒ raw_score=1.15, log_sat=1-exp(-2.3)=0.900
         eng._kline_cache["ARB-USDT-SWAP_1H"] = _klines_from_returns([0.03, -0.03] * 15)
-        assert await eng._calculate_volatility_score("ARB-USDT-SWAP") == 1.0
+        score = await eng._calculate_volatility_score("ARB-USDT-SWAP")
+        assert 0.85 < score < 1.0, f"危机仍应接近饱和，实际 {score}"
 
     @pytest.mark.asyncio
     async def test_override_key_uppercased_and_absent_is_empty_map(self):

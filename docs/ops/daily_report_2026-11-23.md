@@ -376,3 +376,62 @@
 - 本轮关闭 **#234**（幽灵平仓每小时重试 11 次无终止态）；
 - 队列：#237 → #243/#244/#245/#254，其后 #211/#210/#197/#219/#212；
   #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。
+
+## 七十三、第 58 轮：#237 豁免守卫逐条处置回执（16 处 guard exit 补 guard_skip_receipt）
+
+### 73.1 问题
+
+#230 只在 `global_risk.py` 一处正门加了处置回执（`submitted:`/`skipped:`/`rejected:`/`failed:`），
+其余 16 处豁免守卫出口仍只有 `is_protected_symbol()` 的 300s 限频 CRITICAL。实盘动作频次远超此限频，
+审计面结构性失明——操作者无法从日志里还原「引擎到底跳过了多少次手动仓处置」。
+
+### 73.2 修复
+
+新增 `guard_skip_receipt(symbol, context)`（`kernel/manual_override_scope.py:56-62`）：
+- WARNING 级别、不限频、格式统一 `[guard-disposition] {context} skipped {symbol}: manual_override 白名单持仓`；
+- 每次跳过都必须留痕，与 `is_protected_symbol()` 的 300s 限频 CRITICAL 互补。
+
+12 个源文件 16 处守卫出口全部接线：
+
+| 文件 | 处置链 | 行数 |
+|------|--------|------|
+| `core/account_manager.py` | 账户总杠杆超限减仓 | ~347 |
+| `core/conditional_order_manager.py` | 条件单交易所侧同步认领 + 心跳补挂止损/止盈 | ~431, ~2024 |
+| `core/position_manager.py` | 回撤逐档减仓 | ~1060 |
+| `core/trading_session.py` | 会话排空 close_session/drain | ~850 |
+| `services/trading_recovery.py` | trading_recovery 减仓 + 全平 | ~398, ~599 |
+| `orchestration/scheduler/_task_infra.py` | L5 紧急全平 close_all | ~100 |
+| `orchestration/scheduler/_signal_pipeline.py` | 合约风险缩仓 30% | ~260 |
+| `orchestration/scheduler/_risk_gate_sync.py` | 黑名单强制平仓 | ~235 |
+| `execution/order_executor/_signal_handling.py` | 孤儿持仓止损/止盈循环 | ~292 |
+| `risk/black_swan_protection.py` | 黑天鹅紧急全平 | ~362 |
+| `risk/correlation_risk.py` | 相关性超限减仓 | ~370 |
+| `risk/_adaptive_orphan_positions.py` | 孤儿持仓保护性止损 + 兜底平仓 | ~249, ~506 |
+
+### 73.3 测试
+
+新建 `tests/unit/test_237_guard_disposition_receipt.py`，24 单测 5 类：
+- `TestGuardSkipReceiptFunction`（3 测）：WARNING 级别、symbol+context 在消息里、不限频（5 调用 = 5 回执）；
+- `TestAllGuardExitsCallReceipt`（18 测）：参数化静态分析 15 处守卫站点，验证 `guard_skip_receipt` 出现在 ±8 行内；总数核对；所有文件都 import 了该函数；
+- `TestIsProtectedSymbolStillThrottled`（1 测）：`is_protected_symbol()` 300s 限频不变；
+- `TestExecutorSubmitExitAlreadyHasReceipt`（1 测）：执行器提交出口已有 `logger.warning`；
+- `TestGuardSkipReceiptFunctionSignature`（2 测）：可调用、返回 None。
+
+全 PASS。loguru 输出捕获用自定义 `_ListSink`（`logger.remove()` + `logger.add(list_sink)`），
+绕开 `caplog`（stdlib logging）与 `sys.stderr` 重定向（loguru 缓存 fd 2）的失效路径。
+
+### 73.4 重启链
+
+- 备份 `backup/pre_r58_restart_20261123_132716` VERIFY OK（trading.db 91MB / orders.db 10MB / 45 JSON）；
+- 停栈 → 启动 PID 66288（boot 13:27:37，Git 提交 `73831d2`）→ 看门狗 PID 55988 → Dashboard PID 63772；
+- 观察窗（13:28:44）：health=ok、heartbeat_age=9s、restart_count=0、0 CRITICAL/ERROR、#232 边沿触发仍 holding（0 条 EMERGENCY REGIME 洪泛）；
+- 复杂度 448 files / LOC **230293** / **69** long functions（+30 LOC，回执调用与 import，bug fix 容忍度内）；
+- 全量回归 **6603 passed + 1 xfailed / 420.38s**（0 failed，+24 新测）。
+
+**钱面**：11-23 订单 0 笔（末笔 11-21 10:56:08）、持仓 0、KillSwitch 保持引擎 11-22 21:46:54 自武装态（`risk_volatility value=1.0000`，#243 饱和度量），解除只属您的命令。
+
+### 73.5 登记与队列
+
+- 本轮关闭 **#237**（#230 只收口 global_risk 一处正门，另有 16 处豁免守卫出口只有 300s 限频通告、无逐条处置回执）；
+- 队列：#243/#244/#245/#254，其后 #211/#210/#197/#219/#212；
+  #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。

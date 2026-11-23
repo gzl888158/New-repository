@@ -11,6 +11,7 @@
 import asyncio
 import json
 import os
+import sys
 import threading
 import traceback
 from typing import Dict, Any, Optional, List, Callable
@@ -121,6 +122,28 @@ class StructuredLogger(AbstractLogger):
         # loguru 的 extra 字段是全局的，configure 会合并而非覆盖
         logger.configure(extra={"proc_role": role, "pid": pid})
         logger.info(f"#210 进程身份已配置: role={role}, pid={pid}")
+
+    @classmethod
+    def claim_process_identity(cls, role: str, entry_script: str,
+                               pid: Optional[int] = None) -> bool:
+        """#256: 仅当 `entry_script` 确实是本进程的入口脚本时才认领该角色身份，否则返回 False。
+
+        loguru 的 `extra` 是**整进程**全局的：`logger.configure(...)` 写在模块级，任何人
+        `import` 这个模块就会替整个进程改身份。引擎正是这样踩到的——
+        `orchestration/scheduler/_config_builder.py` 惰性 `from dashboard_api import ...`
+        之后，引擎每一行日志都被标成 `dashboard`（实盘 pid=64316：2933 行 dashboard、
+        0 行 engine），#210 建起来的进程身份取证当场失效。
+        身份是「谁在写日志」的断言，不能在 import 期白送，必须由入口判据担保。
+        """
+        argv0 = os.path.basename(sys.argv[0] or "") if sys.argv else ""
+        if argv0.lower() != os.path.basename(entry_script).lower():
+            logger.debug(
+                f"#256 进程身份认领被拒: role={role} 入口={argv0 or '<none>'} "
+                f"≠ {entry_script}（模块被导入，不代表它就是本进程）"
+            )
+            return False
+        cls.configure_process_identity(role, pid)
+        return True
 
     @classmethod
     def _register_file_sink(cls):

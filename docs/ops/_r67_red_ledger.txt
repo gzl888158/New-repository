@@ -1,0 +1,167 @@
+============================= test session starts =============================
+collected 21 items
+
+tests\unit\test_251_tuning_ledger_closure.py FFFFFFF.FFFFFFFFFFFFF       [100%]
+
+================================== FAILURES ===================================
+_________ TestEveryWriterIsReceipted.test_engine_tighten_is_receipted _________
+tests\unit\test_251_tuning_ledger_closure.py:73: in test_engine_tighten_is_receipted
+    assert len(rows) == 1, f"引擎收紧必须留 1 行回执，实际 {len(rows)} 行: {rows}"
+E   AssertionError: 引擎收紧必须留 1 行回执，实际 0 行: []
+E   assert 0 == 1
+E    +  where 0 = len([])
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 20:26:13.839 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=grid parameter=min_signal_quality value=0.6500 config_changed=True runtime_changed=False reason=capital_utilization_engine
+___ TestEveryWriterIsReceipted.test_loosen_keeps_exactly_one_observing_row ____
+tests\unit\test_251_tuning_ledger_closure.py:89: in test_loosen_keeps_exactly_one_observing_row
+    assert rows[0]["direction"] == "loosen"
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'direction'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 20:26:14.035 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=grid parameter=min_signal_quality value=0.4000 config_changed=True runtime_changed=False reason=idle_cash_severity
+___ TestEveryWriterIsReceipted.test_restore_initial_threshold_is_receipted ____
+tests\unit\test_251_tuning_ledger_closure.py:100: in test_restore_initial_threshold_is_receipted
+    assert len(rows) == 2, f"恢复初始阈值必须补一行回执，实际 {rows}"
+E   AssertionError: 恢复初始阈值必须补一行回执，实际 [{'ts': '2026-11-23T20:26:14.049389', 'strategy': 'grid', 'param': 'min_signal_quality', 'old': 0.45, 'new': 0.4, 'reason': 'signal_relaxation:idle_cash_severity', 'source': 'signal_relaxation', 'baseline_win_rate': 0.6, 'baseline_trades': 20, 'status': 'closed_restored', 'min_trades': 8, 'max_hours': 6.0, 'cooldown_hours': 6.0}]
+E   assert 1 == 2
+E    +  where 1 = len([{'ts': '2026-11-23T20:26:14.049389', 'strategy': 'grid', 'param': 'min_signal_quality', 'old': 0.45, ...}])
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 20:26:14.049 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=grid parameter=min_signal_quality value=0.4000 config_changed=True runtime_changed=False reason=idle_cash_severity
+2026-11-23 20:26:14.049 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=grid parameter=min_signal_quality value=0.4500 config_changed=True runtime_changed=False reason=restore_initial_threshold
+2026-11-23 20:26:14.049 | DEBUG    | risk._adaptive_tuning_closed_loop:_close_signal_relaxation_experiments:314 - [CLOSED-LOOP] Signal relaxation experiment closed (closed_restored) for grid (x1)
+__ TestEveryWriterIsReceipted.test_deferred_loosen_is_receipted_not_dropped ___
+tests\unit\test_251_tuning_ledger_closure.py:121: in test_deferred_loosen_is_receipted_not_dropped
+    assert rows[0]["status"] == "receipt"
+E   AssertionError: assert 'observing' == 'receipt'
+E     
+E     - receipt
+E     + observing
+_ TestEveryWriterIsReceipted.test_auto_tune_loosen_branches_are_receipted[0.5-win_rate_recovered-0.9] _
+tests\unit\test_251_tuning_ledger_closure.py:150: in test_auto_tune_loosen_branches_are_receipted
+    assert len(rows) == 1, f"auto_tune 放宽必须留 1 行（{reason}），实际 {rows}"
+E   AssertionError: auto_tune 放宽必须留 1 行（win_rate_recovered），实际 []
+E   assert 0 == 1
+E    +  where 0 = len([])
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 20:26:14.081 | INFO     | risk.adaptive_controller:_auto_tune_parameters:1074 - Auto-tune grid: min_signal_quality 0.5 -> 0.45 (win_rate recovered)
+_ TestEveryWriterIsReceipted.test_auto_tune_loosen_branches_are_receipted[0.42-low_utilization-0.0] _
+tests\unit\test_251_tuning_ledger_closure.py:150: in test_auto_tune_loosen_branches_are_receipted
+    assert len(rows) == 1, f"auto_tune 放宽必须留 1 行（{reason}），实际 {rows}"
+E   AssertionError: auto_tune 放宽必须留 1 行（low_utilization），实际 []
+E   assert 0 == 1
+E    +  where 0 = len([])
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 20:26:14.089 | INFO     | risk.adaptive_controller:_auto_tune_parameters:1084 - Auto-tune grid: min_signal_quality 0.5 -> 0.45 (low utilization 0%)
+_ TestEveryWriterIsReceipted.test_auto_tune_tighten_still_creates_observing_experiment _
+tests\unit\test_251_tuning_ledger_closure.py:178: in test_auto_tune_tighten_still_creates_observing_experiment
+    assert rows[0]["direction"] == "tighten"
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'direction'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 20:26:14.105 | INFO     | risk.adaptive_controller:_auto_tune_parameters:1063 - Auto-tune grid: min_signal_quality 0.45 -> 0.5 (low win_rate)
+___________ TestChainGapIsExplicit.test_unaccounted_jump_is_flagged ___________
+tests\unit\test_251_tuning_ledger_closure.py:205: in test_unaccounted_jump_is_flagged
+    assert gap, "链条断裂必须被记账，不能静默"
+E   AssertionError: 链条断裂必须被记账，不能静默
+E   assert None
+______ TestChainGapIsExplicit.test_cross_process_gap_is_labelled_restart ______
+tests\unit\test_251_tuning_ledger_closure.py:221: in test_cross_process_gap_is_labelled_restart
+    gap = _rows(controller)[1]["chain_gap"]
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'chain_gap'
+___________ TestChainGapIsExplicit.test_rows_carry_process_identity ___________
+tests\unit\test_251_tuning_ledger_closure.py:229: in test_rows_carry_process_identity
+    assert _rows(controller)[0]["pid"] == os.getpid()
+           ^^^^^^^^^^^^^^^^^^^^
+E   IndexError: list index out of range
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 20:26:14.148 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=grid parameter=min_signal_quality value=0.6500 config_changed=True runtime_changed=False reason=capital_utilization_engine
+___________ TestChainGapIsExplicit.test_closure_stats_are_queryable ___________
+tests\unit\test_251_tuning_ledger_closure.py:238: in test_closure_stats_are_queryable
+    closure = controller.get_tuning_status()["closure"]
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'closure'
+_ TestLedgerPersistenceIsTrustworthy.test_persist_is_atomic_when_replace_fails _
+tests\unit\test_251_tuning_ledger_closure.py:262: in test_persist_is_atomic_when_replace_fails
+    before = json.loads(open(path, encoding="utf-8").read())
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: expected str, bytes or os.PathLike object, not NoneType
+_ TestLedgerPersistenceIsTrustworthy.test_retention_holds_more_than_fifty_rows _
+tests\unit\test_251_tuning_ledger_closure.py:284: in test_retention_holds_more_than_fifty_rows
+    payload = json.loads(open(controller._tuning_ledger_path_value(), encoding="utf-8").read())
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: expected str, bytes or os.PathLike object, not NoneType
+______ TestLedgerPersistenceIsTrustworthy.test_dropped_rows_are_reported ______
+tests\unit\test_251_tuning_ledger_closure.py:299: in test_dropped_rows_are_reported
+    payload = json.loads(open(controller._tuning_ledger_path_value(), encoding="utf-8").read())
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: expected str, bytes or os.PathLike object, not NoneType
+_ TestLedgerPersistenceIsTrustworthy.test_restore_reads_back_everything_persisted _
+tests\unit\test_251_tuning_ledger_closure.py:309: in test_restore_reads_back_everything_persisted
+    persisted = len(json.loads(open(controller._tuning_ledger_path_value(),
+E   TypeError: expected str, bytes or os.PathLike object, not NoneType
+_ TestLedgerPersistenceIsTrustworthy.test_idle_evaluation_cycle_does_not_rewrite_the_ledger _
+tests\unit\test_251_tuning_ledger_closure.py:335: in test_idle_evaluation_cycle_does_not_rewrite_the_ledger
+    assert not calls, "仍在观察窗内的空评估不应重写账本文件"
+E   AssertionError: 仍在观察窗内的空评估不应重写账本文件
+E   assert not [1]
+_ TestSchedulerAutoRecoveryUsesAuthoritativeSetter.test_p3_3_write_lands_in_the_ledger _
+tests\unit\test_251_tuning_ledger_closure.py:368: in test_p3_3_write_lands_in_the_ledger
+    assert rows, "P3-3 自动恢复的阈值写入必须进账本"
+E   AssertionError: P3-3 自动恢复的阈值写入必须进账本
+E   assert []
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 20:26:16.679 | WARNING  | orchestration.scheduler._analysis:_auto_recover_declining_strategies:144 - P3-3: Auto-recovery triggered - 1 strategies declining, health=20.0/100
+2026-11-23 20:26:16.679 | INFO     | orchestration.scheduler._analysis:_auto_recover_declining_strategies:216 - P3-3: Auto-recovery complete: 1 actions: grid quality 0.600->0.540
+_ TestSchedulerAutoRecoveryUsesAuthoritativeSetter.test_no_raw_dict_write_remains_in_the_recovery_path _
+tests\unit\test_251_tuning_ledger_closure.py:377: in test_no_raw_dict_write_remains_in_the_recovery_path
+    assert '["min_signal_quality"] = ' not in src, (
+E   AssertionError: 阈值写点必须收敛到 _apply_adaptive_signal_quality，否则账本永远闭合不了
+E   assert '["min_signal_quality"] = ' not in '"""Analysis...00 * 7))\n\n'
+E     
+E     '["min_signal_quality"] = ' is contained here:
+E       tegy_name]["min_signal_quality"] = new_quality
+E                                           # 同步热更新运行中的策略实例
+E                                           optimizer = getattr(self.adaptive_controller, '_strategy_optimizer', None)
+E                                           if optimizer:
+E                                               instance = optimizer._strategy_instances.get(strategy_name)...
+E     
+E     ...Full output truncated (213 lines hidden), use '-vv' to show
+_ Test256ProcessIdentityIsNotStolenByImport.test_dashboard_identity_is_gated_behind_entry_script _
+tests\unit\test_251_tuning_ledger_closure.py:391: in test_dashboard_identity_is_gated_behind_entry_script
+    assert "claim_process_identity" in src, (
+E   AssertionError: dashboard_api 必须走带入口判据的身份申请，不能在 import 期无条件 configure
+E   assert 'claim_process_identity' in '"""\n可视化客户端API服务\n提供交易系统数据的HTTP接口\n"""\nimport json\nimport os\nimport sys\nimport time\nfrom datetime import datetim...ing Dashboard API on http://0.0.0.0:8080")\n    app.run(host=\'0.0.0.0\', port=8080, debug=False, threaded=True)\n\n\n'
+_ Test256ProcessIdentityIsNotStolenByImport.test_claim_only_applies_for_the_matching_entry_script _
+tests\unit\test_251_tuning_ledger_closure.py:414: in test_claim_only_applies_for_the_matching_entry_script
+    assert StructuredLogger.claim_process_identity("dashboard", "dashboard_api.py") is False
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: type object 'StructuredLogger' has no attribute 'claim_process_identity'. Did you mean: 'configure_process_identity'?
+============================== warnings summary ===============================
+tests/unit/test_251_tuning_ledger_closure.py::TestSchedulerAutoRecoveryUsesAuthoritativeSetter::test_p3_3_write_lands_in_the_ledger
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestEveryWriterIsReceipted::test_engine_tighten_is_receipted
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestEveryWriterIsReceipted::test_loosen_keeps_exactly_one_observing_row
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestEveryWriterIsReceipted::test_restore_initial_threshold_is_receipted
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestEveryWriterIsReceipted::test_deferred_loosen_is_receipted_not_dropped
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestEveryWriterIsReceipted::test_auto_tune_loosen_branches_are_receipted[0.5-win_rate_recovered-0.9]
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestEveryWriterIsReceipted::test_auto_tune_loosen_branches_are_receipted[0.42-low_utilization-0.0]
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestEveryWriterIsReceipted::test_auto_tune_tighten_still_creates_observing_experiment
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestChainGapIsExplicit::test_unaccounted_jump_is_flagged
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestChainGapIsExplicit::test_cross_process_gap_is_labelled_restart
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestChainGapIsExplicit::test_rows_carry_process_identity
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestChainGapIsExplicit::test_closure_stats_are_queryable
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestLedgerPersistenceIsTrustworthy::test_persist_is_atomic_when_replace_fails
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestLedgerPersistenceIsTrustworthy::test_retention_holds_more_than_fifty_rows
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestLedgerPersistenceIsTrustworthy::test_dropped_rows_are_reported
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestLedgerPersistenceIsTrustworthy::test_restore_reads_back_everything_persisted
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestLedgerPersistenceIsTrustworthy::test_idle_evaluation_cycle_does_not_rewrite_the_ledger
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestSchedulerAutoRecoveryUsesAuthoritativeSetter::test_p3_3_write_lands_in_the_ledger
+FAILED tests/unit/test_251_tuning_ledger_closure.py::TestSchedulerAutoRecoveryUsesAuthoritativeSetter::test_no_raw_dict_write_remains_in_the_recovery_path
+FAILED tests/unit/test_251_tuning_ledger_closure.py::Test256ProcessIdentityIsNotStolenByImport::test_dashboard_identity_is_gated_behind_entry_script
+FAILED tests/unit/test_251_tuning_ledger_closure.py::Test256ProcessIdentityIsNotStolenByImport::test_claim_only_applies_for_the_matching_entry_script
+=================== 20 failed, 1 passed, 1 warning in 4.97s ===================

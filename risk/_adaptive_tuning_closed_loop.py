@@ -5,6 +5,15 @@
 - 观察窗（新增 ≥8 笔平仓或 ≥6 小时）结束后，用新样本评估效果；
 - 胜率较基线恶化超过 10 个百分点时自动回滚并进入冷却期，防止参数震荡；
 - 账本与冷却期持久化到 JSON，重启后继续结算，闭环不被打断。
+
+#251 账本闭合契约（本文件是 `min_signal_quality` 的唯一记账出口）：
+- **一次实际写入 = 恰好一行账本**，方向（tighten/loosen/flat）、来源、进程 PID 都落盘；
+  只有「放宽」才占用胜率观察窗（status=observing），其余登记为 status=receipt，
+  回执行不参与 `_should_skip_tuning`，因此不会给实盘新增任何拦截。
+- 链条断裂不再静默：写入的 `old` 与前一条 `new` 不一致时记 `chain_gap`，
+  并区分「同进程内的未登记写入」与「跨进程/重启回落到 config.yaml 基准」。
+- 落盘走原子写：裸 `open(path,"w")` 在 `os.replace` 失败前已截断文件，账本会丢史。
+- 留存窗口从 50 行放大到 `LEDGER_RETENTION`，并把被裁掉的行数写进文件本身。
 """
 import json
 import os
@@ -12,6 +21,39 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
+
+from utils.atomic_writer import atomic_write_json
+
+# 账本留存行数：50 行只覆盖 11-16→11-23，审计轨迹被静默裁掉（#251 实测 45 次写入 0 回执）
+LEDGER_RETENTION = 400
+# 只有这类参数「变大 = 更严」，方向词才用收紧/放宽；其余用 increase/decrease 免生歧义
+_STRICTER_WHEN_RAISED = frozenset({"min_signal_quality"})
+# 进入统一回执的信号侧原因（其余 reason 原样入账，不再被丢弃）
+_RELAXATION_REASONS = (
+    "idle_cash_severity",
+    "capital_utilization_engine",
+    "restore_initial_threshold",
+    "idle_cash_target_reached",
+)
+
+
+def _numeric(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _direction_of(param: str, old: Any, new: Any) -> Optional[str]:
+    """把一次写入标成方向，供「账本是否闭合」直接被数出来。"""
+    old_val, new_val = _numeric(old), _numeric(new)
+    if old_val is None or new_val is None:
+        return None
+    if new_val == old_val:
+        return "flat"
+    higher = "tighten" if param in _STRICTER_WHEN_RAISED else "increase"
+    lower = "loosen" if param in _STRICTER_WHEN_RAISED else "decrease"
+    return higher if new_val > old_val else lower
 
 
 class AdaptiveTuningClosedLoopMixin:
@@ -48,22 +90,29 @@ class AdaptiveTuningClosedLoopMixin:
         path = self._tuning_ledger_path_value()
         if not path:
             return
-        try:
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "ledger": self._tuning_ledger[-50:],
-                        "cooldown": {
-                            k: v.isoformat() for k, v in self._tuning_cooldown.items()
-                        },
-                    },
-                    f,
-                    ensure_ascii=False,
-                    indent=1,
-                )
-        except Exception as e:
-            logger.debug(f"Persist tuning ledger error: {e}")
+        retention = int(getattr(self, "_tuning_ledger_retention", LEDGER_RETENTION))
+        rows = self._tuning_ledger[-retention:]
+        dropped = max(0, len(self._tuning_ledger) - retention)
+        self._tuning_dropped_rows = max(
+            int(getattr(self, "_tuning_dropped_rows", 0) or 0), dropped
+        )
+        # #251：裸 open(path,"w") 在写中途失败（看板/备份正打开目标文件）会先把文件截断，
+        # 账本整份丢史；改走带 WinError 5 有界重试的原子写（#89/#122 同一课）。
+        ok = atomic_write_json(
+            path,
+            {
+                "ledger": rows,
+                "cooldown": {
+                    k: v.isoformat() for k, v in self._tuning_cooldown.items()
+                },
+                "retention": retention,
+                "dropped_rows": self._tuning_dropped_rows,
+                "written_at": datetime.now().isoformat(timespec="seconds"),
+            },
+            indent=1,
+        )
+        if not ok:
+            logger.warning(f"[TUNING-LEDGER] 账本落盘失败，最后 {len(rows)} 行未持久化: {path}")
 
     def _restore_tuning_ledger(self) -> None:
         """重启后恢复未结算实验与冷却期，避免闭环被重启打断。"""
@@ -75,9 +124,13 @@ class AdaptiveTuningClosedLoopMixin:
                 state = json.load(f)
             if not isinstance(state, dict):
                 return
+            # #251：恢复窗口必须不小于落盘窗口，否则「已落盘 400 / 重启只认 50」= 静默丢账
+            retention = int(state.get("retention") or LEDGER_RETENTION)
+            self._tuning_ledger_retention = retention
+            self._tuning_dropped_rows = int(state.get("dropped_rows") or 0)
             self._tuning_ledger = [
                 x for x in state.get("ledger", []) if isinstance(x, dict)
-            ][-50:]
+            ][-retention:]
             self._tuning_cooldown = {}
             for key, val in (state.get("cooldown") or {}).items():
                 try:
@@ -85,7 +138,38 @@ class AdaptiveTuningClosedLoopMixin:
                 except (TypeError, ValueError):
                     continue
         except Exception as e:
-            logger.debug(f"Restore tuning ledger error: {e}")
+            logger.warning(f"Restore tuning ledger error: {e}")
+
+    def _last_ledger_row_for(self, strategy: str, param: str) -> Optional[Dict[str, Any]]:
+        """该 (strategy, param) 最近一条账本记录——链条连续性的唯一对照点。"""
+        prev = None
+        for item in self._tuning_ledger_state():
+            if item.get("strategy") == strategy and item.get("param") == param:
+                prev = item
+        return prev
+
+    def _chain_gap_for(self, strategy: str, param: str, old: Any) -> Optional[Dict[str, Any]]:
+        """把「本次声称的 old ≠ 上一条登记的 new」显式记下来，而不是让账本静默断裂。
+
+        kind=restart：跨进程（写入者 PID 变了），阈值多半已回落到 config.yaml 基准；
+        kind=unaccounted_write：同进程内存在未走账本的写主，属于 #251 要消灭的对象。
+        """
+        prev = self._last_ledger_row_for(strategy, param)
+        if prev is None:
+            return None
+        prev_new, observed_old = _numeric(prev.get("new")), _numeric(old)
+        if prev_new is None or observed_old is None:
+            return None
+        if abs(prev_new - observed_old) <= 1e-9:
+            return None
+        same_process = prev.get("pid") == os.getpid()
+        return {
+            "prev_new": prev.get("new"),
+            "observed_old": old,
+            "prev_ts": prev.get("ts"),
+            "delta": round(observed_old - prev_new, 6),
+            "kind": "unaccounted_write" if same_process else "restart",
+        }
 
     def _record_tuning(
         self,
@@ -95,37 +179,64 @@ class AdaptiveTuningClosedLoopMixin:
         new: Any,
         perf: Dict[str, Any],
         reason: str,
-    ) -> None:
-        """登记一次调参实验，记录调参前基线供后续归因评估。"""
+        *,
+        status: str = "observing",
+        note: Optional[str] = None,
+        source: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """登记一次参数写入，返回落账的那一行。
+
+        `status="observing"` 才进胜率观察窗（会挡同策略的后续调参，这是既有闭环语义）；
+        `status="receipt"` 只做记账，不改任何实盘判定——#251 要求「写一次记一行」，
+        但记账本身不得给交易链路新增拦截，所以放宽/收紧/恢复的回执一律走 receipt。
+        `source` 显式指定来源；缺省时按 reason 前缀推导（历史调用点保持原语义）。
+        """
         self._ensure_tuning_state()
         reason_text = str(reason)
-        source = (
+        source = source or (
             "signal_relaxation"
             if reason_text.startswith("signal_relaxation:")
             else "execution_quality"
             if reason_text.startswith("execution_quality:")
             else "optimizer"
             if reason_text.startswith("optimizer:")
+            else "auto_recovery"
+            if reason_text.startswith("auto_recovery:")
+            else "closed_loop"
+            if reason_text.startswith("closed_loop:")
             else "auto_tune"
         )
-        self._tuning_ledger.append(
-            {
-                "ts": datetime.now().isoformat(),
-                "strategy": strategy,
-                "param": param,
-                "old": old,
-                "new": new,
-                "reason": reason,
-                "source": source,
-                "baseline_win_rate": float(perf.get("win_rate", 0.5) or 0.5),
-                "baseline_trades": int(perf.get("total_trades", 0) or 0),
-                "status": "observing",
-                "min_trades": 8,
-                "max_hours": 6.0,
-                "cooldown_hours": 6.0,
-            }
-        )
+        gap = self._chain_gap_for(strategy, param, old)
+        if gap:
+            logger.warning(
+                f"[TUNING-LEDGER] 链条断裂 {strategy}.{param}: 上一条登记值 "
+                f"{gap['prev_new']} → 本次声称起点 {gap['observed_old']} "
+                f"({gap['kind']}, delta={gap['delta']}, prev_ts={gap['prev_ts']})"
+            )
+        entry = {
+            "ts": datetime.now().isoformat(),
+            "strategy": strategy,
+            "param": param,
+            "old": old,
+            "new": new,
+            "reason": reason,
+            "source": source,
+            "direction": _direction_of(param, old, new),
+            "pid": os.getpid(),
+            "baseline_win_rate": float(perf.get("win_rate", 0.5) or 0.5),
+            "baseline_trades": int(perf.get("total_trades", 0) or 0),
+            "status": status,
+            "min_trades": 8,
+            "max_hours": 6.0,
+            "cooldown_hours": 6.0,
+        }
+        if gap:
+            entry["chain_gap"] = gap
+        if note:
+            entry["note"] = note
+        self._tuning_ledger.append(entry)
         self._persist_tuning_ledger()
+        return entry
 
     def record_execution_quality_tuning(
         self,
@@ -142,14 +253,11 @@ class AdaptiveTuningClosedLoopMixin:
         自行负责，故直接标记 status=audit，不进入胜率观察窗，也不阻塞其他调参。
         """
         self._ensure_tuning_state()
-        self._record_tuning(
+        entry = self._record_tuning(
             strategy, param, old, new,
             {"win_rate": 0.5, "total_trades": int(metrics.get("samples", 0) or 0)},
             reason,
         )
-        if not self._tuning_ledger:
-            return
-        entry = self._tuning_ledger[-1]
         entry["status"] = "audit"
         entry["audit_only"] = True
         entry["metrics"] = {
@@ -203,13 +311,16 @@ class AdaptiveTuningClosedLoopMixin:
         """观察窗结束后评估调参效果：显著恶化则回滚并进入冷却期。"""
         self._ensure_tuning_state()
         now = datetime.now()
-        for item in self._tuning_ledger:
+        settled = 0
+        # 快照迭代：回滚会追加回执行，直接遍历 self._tuning_ledger 会把新行也卷进来
+        for item in list(self._tuning_ledger):
             if item.get("status") != "observing":
                 continue
             try:
                 started = datetime.fromisoformat(item.get("ts"))
             except (TypeError, ValueError):
                 item["status"] = "invalid"
+                settled += 1
                 continue
             strategy = item.get("strategy")
             param = item.get("param")
@@ -228,27 +339,40 @@ class AdaptiveTuningClosedLoopMixin:
             strategy_cfg = self.config.get("strategies", {}).get(strategy)
             if not isinstance(strategy_cfg, dict):
                 item["status"] = "invalid"
+                settled += 1
                 continue
 
             if new_trades >= min_trades and cur_wr < base_wr - 0.10:
-                strategy_cfg[param] = item.get("old")
-                self._apply_single_param_hot_update(strategy, param, item.get("old"))
+                rolled_back_to = item.get("old")
+                strategy_cfg[param] = rolled_back_to
+                self._apply_single_param_hot_update(strategy, param, rolled_back_to)
                 item["status"] = "rolled_back"
                 cooldown_h = float(item.get("cooldown_hours", 6.0))
                 self._tuning_cooldown[strategy] = now + timedelta(hours=cooldown_h)
+                # #251：回滚本身就是一次阈值写入。不补记的话链条末值停留在已被推翻的
+                # new 上，下一次登记的 old 就会被误判成「未登记写主」。
+                self._record_tuning(
+                    strategy, param, item.get("new"), rolled_back_to,
+                    {"win_rate": cur_wr, "total_trades": new_trades},
+                    f"closed_loop:rollback({item.get('reason')})",
+                    status="receipt",
+                )
+                settled += 1
                 logger.warning(
                     f"[CLOSED-LOOP] Rollback {strategy}.{param} "
-                    f"{item.get('new')} -> {item.get('old')}: win_rate "
+                    f"{item.get('new')} -> {rolled_back_to}: win_rate "
                     f"{base_wr:.1%} -> {cur_wr:.1%} over {new_trades} new trades "
                     f"(cooldown {cooldown_h:.0f}h)"
                 )
             else:
                 item["status"] = "confirmed"
+                settled += 1
                 logger.info(
                     f"[CLOSED-LOOP] Confirm {strategy}.{param}={item.get('new')}: "
                     f"win_rate {base_wr:.1%} -> {cur_wr:.1%} over {new_trades} new trades"
                 )
-        self._persist_tuning_ledger()
+        if settled:
+            self._persist_tuning_ledger()
 
     def _should_skip_tuning(self, strategy: str) -> bool:
         """冷却期内或仍有未结算实验时，跳过对该策略的新调参。"""
@@ -268,33 +392,42 @@ class AdaptiveTuningClosedLoopMixin:
     def _track_signal_relaxation_experiment(
         self, strategy: str, old: Any, new: Any, reason: str
     ) -> None:
-        """把信号放宽接入统一账本：放宽与自动调优共享同一实验闭环。
+        """阈值写点的唯一记账出口：写一次 = 记一行（#251 账本闭合契约）。
 
-        - 仅对"降低阈值"的放宽登记实验；
-        - 恢复初始阈值时，关闭该策略未结算的放宽实验；
-        - 同策略已有未结算实验（无论来源）时不重复登记。
+        - 恢复初始阈值：先关闭未结算的放宽实验，再补记本次写入本身；
+        - 有资格的放宽（阈值下调且该策略当前可调参）：仍是唯一的胜率观察窗实验；
+        - 其余（收紧、持平、被观察窗挡下的放宽、P3-3 自动恢复）：登记 receipt，
+          可审计但不给实盘新增任何 `_should_skip_tuning` 拦截。
         """
-        if reason in ("restore_initial_threshold", "idle_cash_target_reached"):
+        reason_text = str(reason)
+        is_relaxation_reason = reason_text in _RELAXATION_REASONS
+        if reason_text in ("restore_initial_threshold", "idle_cash_target_reached"):
             self._close_signal_relaxation_experiments(strategy, "closed_restored")
-            return
-        if reason not in ("idle_cash_severity", "capital_utilization_engine"):
-            return
         try:
             old_val = float(old)
             new_val = float(new)
         except (TypeError, ValueError):
             return
-        if new_val >= old_val:
-            return
-        if self._should_skip_tuning(strategy):
-            return
-        try:
-            perf = self._analyze_strategy_performance(days=3).get(strategy, {})
-        except Exception:
-            perf = {}
+
+        note: Optional[str] = None
+        perf: Dict[str, Any] = {}
+        eligible_loosen = new_val < old_val and is_relaxation_reason
+        if eligible_loosen:
+            if self._should_skip_tuning(strategy):
+                # 值已被写主改掉，但窗口内有未结算实验 ⇒ 不进观察窗，只留痕
+                eligible_loosen = False
+                note = "experiment_deferred_pending_window"
+            else:
+                try:
+                    perf = self._analyze_strategy_performance(days=3).get(strategy, {})
+                except Exception:
+                    perf = {}
         self._record_tuning(
             strategy, "min_signal_quality", old_val, new_val, perf,
-            f"signal_relaxation:{reason}",
+            reason_text,
+            status="observing" if eligible_loosen else "receipt",
+            note=note,
+            source="signal_relaxation" if is_relaxation_reason else None,
         )
 
     def _close_signal_relaxation_experiments(self, strategy: str, status: str) -> None:
@@ -330,10 +463,32 @@ class AdaptiveTuningClosedLoopMixin:
         return self._should_skip_tuning(strategy)
 
     def get_tuning_status(self) -> Dict[str, Any]:
-        """对外暴露调参账本与冷却期，供诊断/看板查询。"""
+        """对外暴露调参账本与冷却期，供诊断/看板查询。
+
+        `closure` 把「账本是否闭合」做成直接可读的数：行数、断裂数、按来源/方向的分桶。
+        """
+        self._ensure_tuning_state()
+        rows = self._tuning_ledger
+        by_source: Dict[str, int] = {}
+        by_direction: Dict[str, int] = {}
+        gapped = 0
+        for item in rows:
+            by_source[str(item.get("source"))] = by_source.get(str(item.get("source")), 0) + 1
+            key = str(item.get("direction"))
+            by_direction[key] = by_direction.get(key, 0) + 1
+            if item.get("chain_gap"):
+                gapped += 1
         return {
-            "ledger": self._tuning_ledger_state()[-10:],
+            "ledger": rows[-10:],
             "cooldown": {
                 k: v.isoformat() for k, v in self._tuning_cooldown_state().items()
+            },
+            "closure": {
+                "rows": len(rows),
+                "gapped": gapped,
+                "clean": len(rows) - gapped,
+                "by_source": by_source,
+                "by_direction": by_direction,
+                "dropped_rows": int(getattr(self, "_tuning_dropped_rows", 0) or 0),
             },
         }

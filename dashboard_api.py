@@ -14,6 +14,9 @@ import hmac
 import hashlib
 import base64
 
+# #256: 进程身份认领必须走带入口判据的通道（见文件头 app 初始化处）
+from kernel.unified_layer import StructuredLogger
+
 # Dashboard 运行时状态已提取到 dashboard.context.DashboardContext（Phase 3-1）
 from dashboard.context import get_dashboard_context, OKX_FAIL_CACHE_TTL
 
@@ -80,8 +83,11 @@ from dashboard.dashboard_routes import (
 )
 
 app = Flask(__name__)
-# #210: 配置看板进程身份——日志行据此归属到 dashboard 而非 engine/watchdog/test
-logger.configure(extra={"proc_role": "dashboard", "pid": os.getpid()})
+# #210→#256: 看板进程身份必须带入口判据。此前这里是模块级的 proc_role 直写 configure，
+# 而引擎在 orchestration/scheduler/_config_builder.py 里惰性 `from dashboard_api import ...`，
+# 于是整窗引擎日志被改标成 dashboard（实盘 pid=64316：2933 行 dashboard / 0 行 engine），
+# 上一轮「账本存在第二个写进程」的误判正是这条谎话喂出来的。
+StructuredLogger.claim_process_identity("dashboard", "dashboard_api.py")
 CORS(app, resources={r"/api/*": {"origins": ["http://localhost:8080", "http://127.0.0.1:8080", "http://192.168.1.100:8080"]}})
 
 # Register extracted route modules

@@ -1071,6 +1071,9 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                     new_quality = max(initial_quality, current_quality - 0.05)
                     if new_quality < current_quality:
                         changes["min_signal_quality"] = new_quality
+                        # #251：放宽同样是阈值写入，必须留回执；但不得伪装成胜率实验
+                        # （receipt 不进观察窗，不给实盘新增 _should_skip_tuning 拦截）
+                        self._record_tuning(strategy_name, "min_signal_quality", current_quality, new_quality, perf, "win_rate_recovered", status="receipt")
                         logger.info(f"Auto-tune {strategy_name}: min_signal_quality {current_quality} -> {new_quality} (win_rate recovered)")
 
             # 资金利用率过低时，强制回调阈值
@@ -1081,6 +1084,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                 if current_quality > initial_quality:
                     new_quality = max(initial_quality, current_quality - 0.05)
                     changes["min_signal_quality"] = new_quality
+                    self._record_tuning(strategy_name, "min_signal_quality", current_quality, new_quality, perf, "low_utilization", status="receipt")
                     logger.info(f"Auto-tune {strategy_name}: min_signal_quality {current_quality} -> {new_quality} (low utilization {utilization:.0%})")
 
             # 盈亏比低于1.0，收紧止损

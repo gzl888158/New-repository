@@ -185,18 +185,15 @@ class AnalysisMixin:
                                 if current_quality is not None:
                                     # 降低10%但不超过下限，且只降不升（避免与空闲优化已放宽到0.10的阈值打架）
                                     new_quality = min(current_quality, max(0.10, current_quality * 0.9))
-                                    strategies_config[strategy_name]["min_signal_quality"] = new_quality
-                                    # 同步热更新运行中的策略实例
-                                    optimizer = getattr(self.adaptive_controller, '_strategy_optimizer', None)
-                                    if optimizer:
-                                        instance = optimizer._strategy_instances.get(strategy_name)
-                                        if instance and hasattr(instance, "apply_param_update"):
-                                            try:
-                                                instance.apply_param_update({"min_signal_quality": new_quality})
-                                            except Exception:
-                                                pass
+                                    # #251：阈值写点收敛到权威下发口——锁定/量纲校验/闭环门禁
+                                    # 都在那里，且每次实际写入会留下可读回的账本回执。
+                                    applied = self.adaptive_controller._apply_adaptive_signal_quality(
+                                        strategy_name, new_quality, "auto_recovery:p3_3"
+                                    )
                                     recovery_actions.append(
                                         f"{strategy_name} quality {current_quality:.3f}->{new_quality:.3f}"
+                                        if applied
+                                        else f"{strategy_name} quality unchanged (blocked)"
                                     )
                     except Exception as e:
                         logger.debug(f"P3-3: Quality threshold adjust failed: {e}")

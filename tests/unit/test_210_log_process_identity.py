@@ -139,13 +139,20 @@ def test_main_py_engine_identity():
 
 
 def test_dashboard_api_identity():
-    """验证 dashboard_api.py 配置 dashboard 身份"""
+    """验证 dashboard_api.py 配置 dashboard 身份
+
+    #256: 本条原判据（模块级 `logger.configure(extra={"proc_role": "dashboard"})`）已被推翻——
+    引擎经 `_config_builder` 惰性导入 dashboard_api 时，这行会在引擎进程里执行，
+    把整窗引擎日志改标成 dashboard（实盘 pid=64316：2933 行 dashboard / 0 行 engine）。
+    身份现在必须由入口脚本判据担保：只有 dashboard_api.py 自己是入口时才认领。
+    """
     dashboard_py = Path(__file__).parent.parent.parent / "dashboard_api.py"
     content = dashboard_py.read_text(encoding="utf-8")
-    
+
     # 验证配置了 dashboard 身份
-    assert 'logger.configure(extra={"proc_role": "dashboard"' in content, \
-        "dashboard_api.py 应配置 proc_role='dashboard'"
+    assert '"dashboard"' in content, "dashboard_api.py 应声明 dashboard 身份"
+    assert "claim_process_identity" in content, \
+        "dashboard_api.py 应走带入口判据的身份认领（#256）"
 
 
 def test_watchdog_identity():

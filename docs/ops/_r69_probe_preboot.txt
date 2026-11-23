@@ -1,0 +1,26 @@
+=== 第69轮 #258 改前取证  运行时刻=2026-11-23 21:44:30  只读，未写入任何文件 ===
+
+[A] 调参闭环 API 的生产消费者普查（排除 tests/docs/backup）
+  A0 扫描 .py 文件数=444（不含探针自身）
+  A1 命中行数=1
+      risk\_adaptive_tuning_closed_loop.py:480  def get_tuning_status(self) -> Dict[str, Any]:
+  A2 定义处=1 真实调用处=0 仅提及（注释/文档）=0
+  A3 判据：改前 A2 真实调用处必须 = 0（＝#258 成立）；接线后应 ≥1 且落在 dashboard/ 内
+
+[B] 权威快照里的回执字段普查
+  B调参账本 adaptive_tuning_ledger.json: size=24907 mtime=2026-11-23 20:07:42 age=5808.8s
+      行数=50 带 runtime 回执=0 覆盖率=0.0% 真到达实例=0
+      outcome 分布={}（改前＝无该字段）
+      dropped_rows=None retention=None written_at=None
+  B资金利用率状态 capital_utilization_state.json: size=1035 mtime=2026-11-23 21:44:19 age=12.0s
+      顶层键 28 个: ['by_strategy', 'capital_efficiency', 'capital_efficiency_valid', 'equity_account_tier', 'equity_mode', 'equity_position_multiplier', 'framework_external_margin', 'margin_reconciliation_delta', 'margin_reconciliation_ok', 'position_boost', 'recommended_action', 'reset_at', 'reset_source', 'session', 'signal_threshold_adaptation', 'status', 'strategy_targets', 'strategy_used_margin', 'target_utilization', 'timestamp', 'total_available', 'total_equity', 'total_used', 'utilization_rate', 'utilization_tier', 'utilization_trend', 'utilization_volatility', 'volatility_regime']
+      signal_threshold_adaptation: len=0 内容前 200 字={}
+      signal_threshold_adaptation_stats: <字段不存在（改前）>
+
+[C] 看板只读接口普查（需要 DASHBOARD_TOKEN，无 token/连不上则跳过）
+  C/api/adaptive_tuning/audit -> HTTP 404（端点不存在＝零出口）
+  C/api/capital_utilization -> 200 键数=30 命中审计字段=无
+  C/api/rejections/stats -> 200 键数=10 命中审计字段=无
+  C/api/adaptive_factors -> 200 键数=18 命中审计字段=无
+
+探针结束：以上均为只读测量。

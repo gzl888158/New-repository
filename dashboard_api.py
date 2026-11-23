@@ -74,6 +74,7 @@ from dashboard.decision_routes import register_routes as register_decision_route
 from dashboard.capital_routes import register_routes as register_capital_routes
 from dashboard.monitoring_routes import register_routes as register_monitoring_routes
 from dashboard.ops_data_routes import register_routes as register_ops_data_routes
+from dashboard.adaptive_audit_routes import register_routes as register_adaptive_audit_routes
 from dashboard.static_routes import register_routes as register_static_routes
 # Re-export public API for backward compatibility
 from dashboard.dashboard_routes import (
@@ -124,6 +125,7 @@ register_decision_routes(app)
 register_capital_routes(app)
 register_monitoring_routes(app)
 register_ops_data_routes(app)
+register_adaptive_audit_routes(app)
 register_static_routes(app)
 
 # ============================================================

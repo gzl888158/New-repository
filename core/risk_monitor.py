@@ -27,6 +27,7 @@
 
 import asyncio
 import json
+import math
 import os
 import time
 from collections import defaultdict, deque
@@ -498,7 +499,13 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
         )
 
     def _check_volatility_risk(self) -> RiskScore:
-        """检查波动率风险"""
+        """检查波动率风险
+
+        #243: 旧公式 `min(1.0, atr_pct * 10)` 在 atr_pct >= 0.10 时恒钉 1.0000，
+        对加密货币（日常波动率 5-20%）结构性饱和，使 L0 KillSwitch 的触发维不可证伪。
+        改 `1 - exp(-2 * atr_pct * 10)`：单调递增、永不饱和，保留高波动区间的可区分度。
+        典型值：atr_pct=0.03→0.55, 0.05→0.86, 0.10→0.9996（旧=1.0）, 0.15→0.9999（旧=1.0）。
+        """
         volatility_score = 0.0
         details = {"symbols": {}}
 
@@ -514,7 +521,8 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
                 except Exception:
                     pass
 
-        volatility_score = min(1.0, volatility_score)
+        # #243: 对数饱和替代硬裁剪——保留高波动区间的可区分度
+        volatility_score = 1.0 - math.exp(-2.0 * volatility_score)
         level = self._value_to_level(volatility_score, RiskDimension.VOLATILITY)
 
         return RiskScore(

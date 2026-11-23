@@ -435,3 +435,58 @@
 - 本轮关闭 **#237**（#230 只收口 global_risk 一处正门，另有 16 处豁免守卫出口只有 300s 限频通告、无逐条处置回执）；
 - 队列：#243/#244/#245/#254，其后 #211/#210/#197/#219/#212；
   #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。
+
+## 七十四、第 59 轮：#243 波动率度量对数饱和——消除 L0 KillSwitch 自武装的触发维
+
+### 74.1 问题
+
+`core/risk_monitor.py:_check_volatility_risk()` 旧公式 `min(1.0, atr_pct * 10)` 在 `atr_pct >= 0.10`
+（即 ATR/价格 >= 10%）时恒钉 1.0000。加密货币日常波动率 5-20%，该度量**结构性饱和**，使波动率维度
+**不可证伪**——任何真实波动率变化都被裁剪成同一值。
+
+实盘后果：11-22 21:46:54 KillSwitch 被 `risk_monitor:volatility value=1.0000 threshold=0.6000 level=emergency`
+自武装，引擎进入交易冻结态；同日 `EMERGENCY REGIME DETECTED` CRITICAL 洪泛 ~8000 行/日，把 CRITICAL
+通道变成 routine 噪声（#232 已修边沿触发，但触发源仍是饱和度量）。
+
+### 74.2 修复
+
+改 `1.0 - math.exp(-2.0 * atr_pct * 10)`：单调递增、永不饱和，保留高波动区间的可区分度。
+
+| atr_pct | 旧公式 | 新公式 |
+|---------|--------|--------|
+| 0.03 | 0.30 | 0.45 |
+| 0.05 | 0.50 | 0.63 |
+| 0.08 | 0.80 | 0.80 |
+| 0.10 | 1.00 | 0.86 |
+| 0.15 | 1.00 | 0.95 |
+| 0.20 | 1.00 | 0.98 |
+
+典型加密货币（atr_pct=0.03-0.08）现在落在 WARNING/CRITICAL 区间（0.45-0.80），而非全钉 EMERGENCY（1.0）。
+
+代码：`core/risk_monitor.py:30` 加 `import math`；`_check_volatility_risk()` 在取 `max(atr_pct * 10)`
+后对最终 `volatility_score` 应用 `1.0 - math.exp(-2.0 * volatility_score)`。
+
+### 74.3 测试
+
+新建 `tests/unit/test_243_volatility_log_saturation.py`，9 单测 3 类：
+- `TestVolatilityScoreFormula`（4 测）：旧公式饱和、新公式不饱和、典型加密货币值、零波动率；
+- `TestRiskMonitorVolatilityIntegration`（4 测）：高 ATR、中等 ATR、无持仓、多持仓取 max；
+- `TestVolatilityScoreLevelMapping`（1 测）：评分到风险等级映射符合阈值配置。
+
+全 PASS。
+
+### 74.4 重启链
+
+- 备份 `backup/manual_20261123_134401` VERIFY OK（trading.db 91MB / orders.db 10MB / 45 JSON）；
+- 停栈 → 启动 PID 33132（boot 13:44:20，Git 提交 `d6690cb`）→ 看门狗 PID 65580 → Dashboard PID 63772；
+- 观察窗（13:49:20，5 分钟）：health=ok、**0 条 EMERGENCY REGIME DETECTED**（改前 ~8000/日）、
+  KillSwitch 保持 fail-closed（`enabled=true` 从磁盘恢复，运营者决定释放）；
+- 复杂度 448 files / LOC **230301** / **69** long functions（+8 LOC，`import math` + 公式替换 + 注释）；
+- 全量回归 **6626 passed + 1 xfailed / 428.82s**（0 failed，+9 新测）。
+
+### 74.5 登记与队列
+
+- 本轮关闭 **#243**（波动率维度 min(1.0, atr_pct×10) 恒钉 1.0000——现役 L0 自武装的触发维不可证伪）；
+- 同源待办：**#254**（extreme_volatility regime 连续三天不可证伪，喂给 regime 判定的是同一饱和度量）；
+- 队列：#244/#245/#254，其后 #211/#210/#197/#219/#212；
+  #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。

@@ -28,6 +28,7 @@ from typing import Any, Dict
 
 # 口径标记白名单：这些键回答"这个分数是怎么来的"，是 #145/#153/#154/#173 家族的自证材料。
 # 少一个键只是少一条证据；多一个逐仓 map 则每行都可能变成 KB 级——按前者取舍。
+# #244: 补 volatility/drawdown/margin 三维的缺失键（symbols/drawdown_pct/margin_ratio/total_margin/unknown）。
 LEDGER_DETAIL_KEYS = (
     "scoring",                 # equity_scaled / legacy_no_equity
     "notional_sources",        # {exchange_notional_usd: 2, legacy_qty_x_mark: 0, ...}
@@ -43,6 +44,12 @@ LEDGER_DETAIL_KEYS = (
     "max_strategy_pct",
     "skipped",                 # 小仓位防护等"这一维被主动跳过"的标记
     "reason",
+    # #244: volatility/drawdown/margin 三维
+    "symbols",                 # volatility: {symbol: atr_pct}
+    "drawdown_pct",            # drawdown: 回撤百分比
+    "margin_ratio",            # margin: 保证金率
+    "total_margin",            # margin: 总保证金
+    "unknown",                 # drawdown/margin: 查询失败 fail-closed 标记
 )
 
 # 单个值的安全上限：dict 超过 _MAX_MAP_KEYS 个键即整体降级为计数摘要，list 只记长度。

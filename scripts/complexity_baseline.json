@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-23T13:36:21",
+  "generated_at": "2026-11-23T14:00:14",
   "func_soft_limit": 150,
   "file_count": 448,
-  "total_loc": 230301,
+  "total_loc": 230308,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -141,7 +141,7 @@
     "core/restricted_execution_channel.py": 780,
     "core/reversal_take_profit_engine.py": 433,
     "core/risk_adjudicator.py": 167,
-    "core/risk_event_details.py": 76,
+    "core/risk_event_details.py": 83,
     "core/risk_exposure_ownership.py": 159,
     "core/risk_gate.py": 2115,
     "core/risk_mitigation.py": 381,

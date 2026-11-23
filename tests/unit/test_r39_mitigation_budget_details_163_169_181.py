@@ -307,7 +307,12 @@ async def test_ledger_row_carries_the_scoring_markers(tmp_path):
 
 
 async def test_ledger_row_excludes_the_per_position_maps(tmp_path):
-    """逐仓明细 map（symbol_exposures / symbols / 裸 symbol 键）不进账本：#139 的教训不重演。"""
+    """#244: 逐仓明细 map 现在进账本（白名单含 symbols），但大 dict 被 _ledger_safe 降级为计数摘要。
+
+    旧行为（#163）：symbols 不进账本，防体积爆炸。
+    新行为（#244）：symbols 包含计算用的 ATR% 数据，是口径标记，必须可审计；
+    体积由 _ledger_safe() 的 _MAX_MAP_KEYS=8 降级机制控制（>8 键 → {"_keys": count}）。
+    """
     class _AtrClient:
         def get_atr(self, symbol):
             return 50.0
@@ -323,7 +328,9 @@ async def test_ledger_row_excludes_the_per_position_maps(tmp_path):
     assert volatility.details["symbols"], "该维度本身带逐仓 map，正是不能进账本的那类值"
     await mon._handle_risk_alert(RiskDimension.VOLATILITY, volatility)
     row = _ledger_rows(mon)[-1]
-    assert row["details"] == {}, "波动率维度没有白名单键：整份逐仓 map 必须留在内存里，不进账本"
+    # #244: symbols 现在在白名单里，会进账本（小 dict 原样保留）
+    assert "symbols" in row["details"], "#244: symbols 键必须出现在账本 details 里"
+    assert row["details"]["symbols"] == {"XRP-USDT-SWAP": 50.844010575554194}
 
 
 def _synthetic_event(monitor) -> dict:
@@ -356,7 +363,7 @@ def test_whitelist_covers_the_markers_previous_rounds_had_to_recompute(key):
 
 
 def test_ledger_details_bounds_and_filters_values():
-    """白名单 ＋ 有界：非 dict 一律空、超大 map 降级成计数、原语值不动。"""
+    """白名单 ＋ 有界：非 dict 一律空、超大 map/list 降级成计数、原语值不动。"""
     assert ledger_details(None) == {}
     assert ledger_details("not-a-dict") == {}
     assert ledger_details({}) == {}
@@ -364,7 +371,8 @@ def test_ledger_details_bounds_and_filters_values():
     big = {f"k{i}": i for i in range(50)}
     assert ledger_details({"notional_sources": big}) == {
         "notional_sources": {"_keys": 50}}
-    assert ledger_details({"symbols": ["a"] * 3000}) == {}
+    # #244: symbols 现在在白名单里，大 list 降级为 {"_len": count}
+    assert ledger_details({"symbols": ["a"] * 3000}) == {"symbols": {"_len": 3000}}
     assert ledger_details({"released": {"A", "B"}}) == {}
     assert ledger_details({"exposure_equity_ratio": 0.9442}) == {
         "exposure_equity_ratio": 0.9442}

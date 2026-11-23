@@ -34,6 +34,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from loguru import logger
 
+from kernel.contracts import contracts_to_coins, parse_face_value
 from utils.helpers import safe_float as _safe_float  # noqa: F401  唯一源（None/NaN/Inf/非法 → 0.0）
 from execution.order_selfheal import (  # noqa: F401  INIT 残留与闸门自愈口径唯一源
     INIT_RESIDUE_GRACE_SECONDS,
@@ -50,6 +51,20 @@ _ORDER_PATROL_DB_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
     max_workers=1,
     thread_name_prefix="order-patrol-db",
 )
+
+
+def _contracts_to_coins_helper(okx_client, symbol: str, contracts: float) -> float:
+    """#212: 将交易所返回的成交张数转换为币数，使 filled_quantity 与 quantity 口径一致。
+    
+    查询失败时 ctVal 退化为 1.0（现货口径），保证换算不会抛异常。
+    """
+    try:
+        info = okx_client.get_instrument_info(symbol)
+        ct_val = parse_face_value(info)
+        return contracts_to_coins(contracts, ct_val)
+    except Exception as e:
+        logger.warning(f"#212 {symbol} ctVal 查询失败，按 1.0 兜底: {e}")
+        return contracts_to_coins(contracts, 1.0)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -766,7 +781,10 @@ class OrderStartupSynchronizer:
                 if oid:
                     matched_exchange_ids.add(oid)
                 new_status = map_okx_state(od.get("state", ""))
-                filled_qty = _safe_float(od.get("accFillSz") or od.get("fillSz"))
+                # #212: 交易所 accFillSz/fillSz 是张数，转成币数
+                filled_contracts = _safe_float(od.get("accFillSz") or od.get("fillSz"))
+                symbol = od.get("instId") or lo.get("symbol") or ""
+                filled_qty = self._contracts_to_coins(symbol, filled_contracts) if symbol else filled_contracts
                 # 直接以交易所为准对齐（状态机裁决；非法则记录 dirty）
                 try:
                     assert_transition(lo.get("status", "init"), new_status)
@@ -890,7 +908,9 @@ class OrderStartupSynchronizer:
             if not detail:
                 return None
             status = map_okx_state(detail.get("state", ""))
-            filled_qty = _safe_float(detail.get("accFillSz") or detail.get("fillSz"))
+            # #212: 交易所 accFillSz/fillSz 是张数，转成币数
+            filled_contracts = _safe_float(detail.get("accFillSz") or detail.get("fillSz"))
+            filled_qty = self._contracts_to_coins(symbol, filled_contracts)
             return status, filled_qty
         except Exception as e:
             logger.warning(f"[order_persistence] get_order({eid}) failed: {e}")
@@ -898,18 +918,22 @@ class OrderStartupSynchronizer:
 
     def _exchange_to_order(self, od: Dict[str, Any], status: PersistedOrderStatus) -> Dict[str, Any]:
         now = time.time()
+        symbol = od.get("instId") or ""
+        # #212: 交易所 accFillSz/fillSz 是张数，转成币数使 filled_quantity 与 quantity 口径一致
+        filled_contracts = _safe_float(od.get("accFillSz") or od.get("fillSz"))
+        filled_coins = _contracts_to_coins_helper(self.okx_client, symbol, filled_contracts) if symbol else filled_contracts
         return {
             "trace_id": self._gen_synthetic_trace_id(od),
             "exchange_order_id": od.get("ordId") or "",
             "cl_ord_id": od.get("clOrdId") or "",
             "algo_id": od.get("algoId") or "",
-            "symbol": od.get("instId") or od.get("instId", ""),
+            "symbol": symbol,
             "side": od.get("side", ""),
             "pos_side": od.get("posSide", ""),
             "order_type": od.get("ordType", ""),
             "price": _safe_float(od.get("px")),
             "quantity": _safe_float(od.get("sz")),
-            "filled_quantity": _safe_float(od.get("accFillSz") or od.get("fillSz")),
+            "filled_quantity": filled_coins,
             "status": status.value,
             "strategy": od.get("tag", "") or "exchange_orphan",
             "create_time": float(od.get("cTime", 0)) / 1000 if od.get("cTime") else now,
@@ -955,6 +979,10 @@ class OrderPatrolService(OrderSelfHealMixin):
         self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0) if config else 10.0
         self._patrol_api_timeout = float((config or {}).get("execution", {}).get("patrol_api_timeout", self._exchange_api_timeout))
         self._db_io_timeout = 5.0
+
+    def _contracts_to_coins(self, symbol: str, contracts: float) -> float:
+        """#212: 将交易所返回的成交张数转换为币数，使 filled_quantity 与 quantity 口径一致。"""
+        return _contracts_to_coins_helper(self.okx_client, symbol, contracts)
 
     async def run_loop(self):
         self._running = True
@@ -1134,15 +1162,17 @@ class OrderPatrolService(OrderSelfHealMixin):
                 if new_status != coerce_status(status):
                     try:
                         assert_transition(status, new_status)
+                        # #212: 交易所 accFillSz/fillSz 是张数，转成币数
+                        filled_contracts = _safe_float(od.get("accFillSz") or od.get("fillSz"))
+                        symbol = od.get("instId") or lo.get("symbol") or ""
+                        filled_qty = self._contracts_to_coins(symbol, filled_contracts) if symbol else filled_contracts
                         transitioned = await self._run_patrol_io(
                             "order_store.transition_status",
                             self.store.transition_status,
                             lo.get("trace_id"),
                             new_status,
                             executor=_ORDER_PATROL_DB_EXECUTOR,
-                            filled_quantity=_safe_float(
-                                od.get("accFillSz") or od.get("fillSz")
-                            ),
+                            filled_quantity=filled_qty,
                             timeout=self._db_io_timeout,
                         )
                         if not transitioned:

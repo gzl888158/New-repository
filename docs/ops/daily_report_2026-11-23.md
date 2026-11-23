@@ -803,3 +803,70 @@ P3 #210：日志行无进程身份，多写入者（engine/dashboard/watchdog/te
 - 复杂度 448 files / LOC **230343** / **69** long functions（+4 入口点配置，+30 LOC 格式与默认值）；
 - 全量回归 **6665 passed + 1 xfailed / 264.86s**（0 failed，+7 新测）；
 - 队列：#210/#197/#219/#212；#250 仍是要您点头的行为改动。
+
+## 七十九、#219 净模式 reduceOnly 条件单按净仓尺寸注册
+
+### 79.1 问题
+
+净模式(posMode=net)下，网格策略按「层尺寸」（如 0.23 张）注册 reduceOnly 条件单（止损/分段止盈），
+但交易所净仓可能只有 0.17 张（部分层已被其他机制平掉，或翻转后净仓小于单层）。
+
+**实证**：20:46 XRP 多翻空，一笔 grid 空单 0.23 张吃掉引擎自有 grid 多层 0.06 张，
+交易所净仓 +0.06→-0.17 张，bill pnl=-0.0642。交易所现活 4 条条件单全部 reduceOnly=true，
+sz 0.03/0.09/0.11/0.23（合计 0.46 张）vs 净空 0.17 张；止损单 0.23 张超量。
+
+### 79.2 修复
+
+`core/conditional_order_manager.py`：
+
+1. **新增 `_get_net_position_for_symbol(symbol, side)`**：查询 `/account/positions` 的真实净仓
+   - 返回 `None` 表示查询失败（fail-closed：调用方跳过注册，不静默用层尺寸）
+   - 返回 `0.0` 表示无持仓
+   - 返回 `abs(pos)` 表示净仓尺寸（币数）
+
+2. **`place_take_profit` / `place_stop_loss` 注册前校正**：
+   ```python
+   net_pos = await self._get_net_position_for_symbol(symbol, side)
+   if net_pos is None:
+       logger.warning(f"#219 {symbol} TP/SL 持仓查询失败，跳过注册（fail-closed）")
+       return None
+   if net_pos < quantity:
+       logger.warning(f"#219 {symbol} TP/SL 净仓 {net_pos} < 层尺寸 {quantity}，按净仓注册（fail-loud）")
+       quantity = net_pos
+   if quantity <= 0:
+       logger.info(f"#219 {symbol} TP/SL 净仓为 0，跳过注册")
+       return None
+   ```
+
+3. **`place_staged_take_profit` 自动继承**：分段止盈调用 `place_take_profit`，校正逻辑自动生效。
+
+### 79.3 测试
+
+新建 `tests/unit/test_219_net_position_reduce_only.py` 11 测试 2 类全 PASS：
+
+- **TestNetPositionCorrection**（6 测试）：
+  - `test_place_take_profit_uses_net_position_when_smaller`：净仓 < 层尺寸时按净仓注册
+  - `test_place_take_profit_uses_layer_size_when_net_larger`：净仓 >= 层尺寸时按层尺寸注册
+  - `test_place_take_profit_skip_when_query_fails`：查询失败时 fail-closed 跳过
+  - `test_place_take_profit_skip_when_net_zero`：净仓为 0 时跳过
+  - `test_place_stop_loss_uses_net_position_when_smaller`：止损单同样按净仓校正
+  - `test_place_stop_loss_skip_when_query_fails`：止损单查询失败时 fail-closed
+
+- **TestGetNetPositionForSymbol**（5 测试）：
+  - `test_returns_net_position_for_matching_symbol`：返回匹配 symbol 和 side 的净仓
+  - `test_returns_zero_when_no_position`：无持仓时返回 0
+  - `test_returns_none_when_query_fails`：查询失败时返回 None
+  - `test_returns_none_on_exception`：查询异常时返回 None
+  - `test_handles_net_mode_position`：净模式（posSide='net'）也能正确识别
+
+### 79.4 回归与复杂度
+
+- 全量回归：**6316 passed / 195.21s**（0 failed，+11 新测）
+- 复杂度：448 files / LOC **230413** / **70** long functions（+65 LOC 校正逻辑，+1 长函数 place_stop_loss 171→187 行）
+
+### 79.5 登记与队列
+
+- 本轮关闭 **#219**（P1: 净模式 reduceOnly 条件单按层尺寸注册成超量，止损 0.23 张 vs 净空 0.17 张）；
+- 提交：**13ddafb**
+- 重启：待执行
+- 下一轮：#212（P2: orders 表 quantity 是币数而 filled_quantity 是张数，成交率比值失真）

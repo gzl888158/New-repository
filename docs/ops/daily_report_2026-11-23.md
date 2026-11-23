@@ -555,3 +555,55 @@ volatility/drawdown/margin 三维的 `details` 键全部缺失：
   三维账本恒落 `details={}`）；
 - 队列：#245/#254，其后 #211/#210/#197/#219/#212；
   #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。
+
+## 七十六、第 61 轮：#245 ops 窗谓词自证门禁——防「假干净」
+
+### 76.1 问题
+
+ops 窗谓词有两种「假干净」形态，都会让 CRITICAL 计数恒为 0，伪装成「系统干净」：
+
+1. **glob 不匹配任何文件**：日志文件名拼错、或日志已压缩成 `.zip` 但谓词只扫明文 ⇒ 扫描 0 行 ⇒ 
+   CRITICAL 恒 0；
+2. **时间戳解析器只认 ISO T 格式**：loguru 日志用空格分隔（`2026-11-23 01:58:09.544`），但解析器
+   只认 `2026-11-23T01:58:09.544` ⇒ 全部解析失败 ⇒ 同上。
+
+两种形态的共性：**扫描命中行数为 0 时，窗谓词失效，但输出看起来「干净」**。
+
+### 76.2 修复
+
+`scripts/ops/_r53_delivery_probe.py`：
+
+- `report_window()` 返回 `total_lines_scanned`（扫描命中行数）；
+- `main()` 检查返回值，0 行时 `exit 3` 并打印 `[FAIL]` 到 stderr；
+- 自证门禁：**扫描命中行数必须 > 0，否则探针自己报失败**，不再伪装干净。
+
+### 76.3 测试
+
+`tests/unit/test_245_window_scan_gate.py`（6 测试，全 PASS）：
+
+- `test_report_window_returns_zero_when_no_files_match`：glob 不匹配 ⇒ 返回 0；
+- `test_report_window_returns_nonzero_when_files_exist`：文件存在且时间戳可解析 ⇒ 返回 > 0；
+- `test_report_window_returns_zero_when_timestamp_parser_fails`：时间戳不可解析 ⇒ 返回 0；
+- `test_main_exits_with_code_3_when_scan_hits_zero`：扫描 0 行 ⇒ exit 3；
+- `test_main_exits_with_code_0_when_scan_hits_nonzero`：扫描 > 0 行 ⇒ exit 0；
+- `test_main_skip_window_exits_with_code_0`：`--skip-window` ⇒ exit 0（跳过窗扫描）。
+
+### 76.4 实盘验证
+
+探针读数（14:37:42，窗 2026-11-23 全天）：
+
+- **扫描命中行数 = 169,124**（自证门禁通过，exit 0）；
+- 窗内 CRITICAL = 1093 行（其中 24 行出自投递面自身，按设计不进桥）；
+- 桥回执 = 91 条 vs CRITICAL 1093 条 ⇒ **压缩比 12.0×**（骨架去重正常工作）；
+- 装载证明 = 13 次（11-22 07:47:21 → 11-23 14:18:15，每次重启都打印一条）。
+
+结论：**窗谓词确实在工作，扫描了 169k 行日志，CRITICAL 计数可信**。
+
+### 76.5 登记与队列
+
+- 本轮关闭 **#245**（ops 窗谓词的两种「假干净」形态——不存在的文件名 glob / 只认 ISO T）；
+- 提交 `7391e8d`（fix(ops): #245 ops 窗谓词自证门禁——扫描命中 0 行时 exit 3，防「假干净」）；
+- 复杂度 448 files / LOC **230308** / **69** long functions（无变化，改动 < 20 行）；
+- 全量回归 **6282 passed + 1 xfailed / 256.56s**（0 failed，+6 新测）；
+- 队列：#254（extreme_volatility 连续三天不可证伪，与 #243 同源饱和度量），
+  其后 #211/#210/#197/#219/#212；#250 仍是要您点头的行为改动。

@@ -1399,41 +1399,84 @@ config.yaml 基准值为 0.35，说明**重启即回到基准**——调参只�
 3. 门禁可能被放松（运营者决策），上膛的 boost=2.0 是隐患
 4. 与"长线持仓深化/anti-harvest"既定目标一致
 
-### 86.5 实施（选项 B：禁用放大）
+### 86.5 实施（选项 B：禁用放大）——两个写主都要封
 
-**代码改动**（`risk/_adaptive_signal_relaxation.py:319-327`）：
+`_idle_cash_position_boost` 在生产里有 **两个独立写主**，只封一个不算「禁用放大」：
+
+| 写主 | 位置 | 触发条件 | 状态 |
+|---|---|---|---|
+| 引擎主路径 | `risk/_adaptive_capital_utilization.py:335` | 利用率报告已生成 | 走 `_cap_position_boost_by_risk_budget` ✅ `fd41ebc` |
+| 兜底路径 | `risk/_adaptive_signal_relaxation.py:290` (`_apply_position_size_boost`) | `report is None`（预热期 / 空闲期） | 改前**直接赋值、绕过封顶** ✅ `bcea91e` |
+
+**改动 1（`fd41ebc`）**——把封顶函数变成唯一权威闸口，恒返回 1.0：
+
 ```python
 def _cap_position_boost_by_risk_budget(self, boost: float) -> float:
-    """给 position_boost 加 risk_budget 封顶，防止风险预算耗尽时仍放大仓位。
-
-    #250 决策：禁用资金利用率放大，硬编码返回 1.0。
+    """#250 决策：禁用资金利用率放大，硬编码返回 1.0。
     理由：策略证伪（#239/#248/#249）揭示无选边技能，应限流开仓而非放大仓位。
     资金利用率 0% 不是问题——无持仓=无风险；放大仓位与「限流开仓」结论矛盾。
     """
     return 1.0
 ```
 
-**测试**（`tests/unit/test_250_position_boost_disabled.py`）：
-- 4 个测试全 PASS
-- 验证 `_cap_position_boost_by_risk_budget` 硬编码返回 1.0
-- 验证忽略 config 中的 `max_position_boost` 设置
-- 验证 `get_position_boost` 默认返回 1.0
-- 验证 position_boost 应用到 `_capital_utilization` 时也是 1.0
+**改动 2（`bcea91e`）**——首轮重启后回溯消费链时发现兜底路径绕过封顶，补上：
 
-**回归**：
-- 全量回归 **6700 passed / 250.80s**（0 failed，+4 新测）
-- 复杂度 663 files / LOC **270961**（含测试目录）
+```python
+boost_factor = min(raw_boost, max_boost)
+# #250：兜底路径（report is None）也必须经统一封顶，否则绕过「禁用放大」。
+# 封顶现恒返回 1.0，与引擎主路径一致；若日后恢复放大，两条写主同受其约束。
+boost_factor = self._cap_position_boost_by_risk_budget(boost_factor)
+```
 
-**行为变化**：
-- 改前：utilization_rate=0 时 position_boost=2.0（上限），58/69 次进入下单量计算
-- 改后：position_boost 恒为 1.0，不再放大仓位
-- 与"限流开仓"结论一致，消除设计冲突
+**改前红证**：`TestIdleCashBoostBypass` 在 HEAD `fd41ebc` 上失败——
+`_apply_position_size_boost(severity=1.0, utilization=0.0)` 打出 `Position size boost: x5.00`，
+`assert 5.0 == 1.0` 崩。改后同用例绿。这条红证说明绕过不是理论风险：equity>500 时兜底路径可放大 5 倍。
 
-### 86.6 登记与队列
+**测试**（`tests/unit/test_250_position_boost_disabled.py`，6 例）：封顶恒 1.0、忽略 config 的
+`max_position_boost`、`get_position_boost` 默认 1.0、镜像到 `_capital_utilization` 也是 1.0、
+兜底路径过封顶、零 severity 同样恒 1.0。
 
-- 本轮关闭 **#250**（P1: idle-cash position_boost 恒钉 2.0 上限并已 58 次进入下单量计算——进攻性放大与「限流开仓」结论相反）
-- **运营者决策**：已选择选项 B（禁用放大）
-- **代码改动**：`risk/_adaptive_signal_relaxation.py` 硬编码返回 1.0
-- **需重启**：等待运营者下令重启以激活改动
-- **队列影响**：#251/#252（调参账本不闭合、自适应下发面不可审计）是自适应层的次要问题，优先级低于 #250
-- 下一轮：#239（P1: 随机符号/持有时长基准剥离 β）
+### 86.6 激活与实盘验证（两次重启）
+
+| 项 | 结果 |
+|---|---|
+| 代码指纹 | `start.py` 回显 `Git 提交: bcea91e`（完整修复已装载） |
+| 进程 | watchdog 58136 / 引擎 62336（心跳报 64316，#184 跨源 PID） / dashboard 68092 |
+| 启动窗口 | 20:07:36 → 20:11:50（**4 m 14 s**，1785 行）：Traceback **0**；INFO 866 / DEBUG 797 / WARNING 107 / CRITICAL 8 / ERROR 7（CRITICAL、ERROR 全部归因，见下） |
+| **主路径正证** | 连续 **8 个**利用率周期（20:07:51 → 20:11:35）引擎都推荐 `action: boost_aggressive`（利用率 0.0%、tier critical_low、warming up 0/10→…），而 `capital_utilization_state.json` 每次都落 `position_boost = 1.0`——与改前把 boost 顶到 2.0 完全相同的输入条件 |
+| **消费端正证** | `_risk_monitor.py:199` 三条 `Unified sizing rejected for XRP/ARB-USDT-SWAP: below_min_notional: 0.0000 < 5.00` ⇒ 下单量计算链确实在跑（本轮 3 次到达），且算出的名义为 0 |
+| 兜底路径 | 窗内 `Position size boost` **0 条**（本次启动未进入 `report is None` 的该日志分支）；该写主目前只有单测红→绿正证，**无实盘发射证据** |
+| #232 回归确认 | `EMERGENCY REGIME DETECTED` 级别已是 **WARNING**、4m14s 仅 **1 条**（改前 ≈3080 行/日 CRITICAL），且带新增持仓前提文案「BTC-USDT-SWAP 当前无在管持仓，无需人工减仓」⇒ #232 的边沿触发＋前提双改动仍生效 |
+| CRITICAL×8 归因 | 全部是 `#129 正解A: 豁免 … 连续 2 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护`（AZTEC/DGAI/HUMA/MMT/PIEVERSE/UP 等 6 个 symbol）——零持仓下的设计内动作（#224/#166-c），非新缺陷 |
+| ERROR×7 归因 | 单一族：`order_persistence` 巡检 `fetch_open_orders` 连续 2 次 10 s 超时 → `order_api_patrol_failed` 告警 ⇒ #62 已知（代理链路慢，直连 ConnectTimeout）。当前账户无法开仓，关闸无资金面后果，但注资前需复测 |
+| KillSwitch | `enabled=false` 未变，末条历史仍是操作者 `dashboard 14:25:37 disable`；窗内仅 2 条 `#126-b mitigation wired` INFO，**无自武装**——我未触碰 |
+| state-guard | `grid_adaptive_state.json<-polluted_not_restored` 1 条：文件 163 B、JSON 合法、mtime 20:06:09 系引擎周期写 ⇒ #123 已知误报 |
+
+**门禁 + 回归背书**：complexity PASS（448 files / LOC 230439 ≤ 230443）、architecture PASS
+（19 包 0 环）、ledger_row_gate PASS（92 行）；全量回归（BelowNormal，#141/#145）
+**6688 passed / 0 failed / 49 warnings in 426.57s**——只取汇总行背书（#137：ExitCode 恒空）。
+#236 已自证：源码最后保存 19:57:11 < 回归起点 ~19:57:51 < 回归终点 20:04:57。
+
+### 86.7 ⚠️ 资金面新事实：交易账户已被操作者转空（改判本队列前提）
+
+验证 #250 时从 `capital_utilization_state.json` 看到 `total_equity = 0.5084` /
+`equity_account_tier = "micro"`，与 11-21 的 132–145 相差 250×，遂向交易所只读取证：
+
+- `exchange_drift_check.py`：交易所权威 `totalEq = 0.5282`，本地基线 0.5288，
+  `unexplained_residual = −0.0006` ⇒ **不是读数缺陷，钱真的不在交易账户**。
+- 台阶时刻：`account_history` 11-22 22:02:32 单格 95.820 → 0.530（−95.29）。
+- 交易所账单（只读 `/api/v5/account/bills`）：11-22 22:02:21
+  `sz = −95.29`、`notes = "To: Funding"`、`from = 18 → to = 6`、`ordId` 空。
+- 同时段本地 `trade_records` 无成交，末笔 pnl 量级仅 0.73 / −0.0003 ⇒ 排除亏损与强平。
+
+**结论**：操作者于 11-22 22:02 把 95.29 USDT 从交易账户转入资金账户，交易账户仅留 0.51 USDT。
+
+**对本轮及队列的影响**：
+
+1. 0.51 USDT 低于任何合约最小名义 ⇒ 引擎**物理上无法开仓**。"11-23 订单 0 笔" 的决定性原因是
+   账户无资金，不是限流、不是 KillSwitch、不是 boost——此前把这些当作假设性主因的表述需要修正。
+2. #250 的 position_boost 在生产中已无可观测后果（改前也无法成交）；本轮的价值是**代码正确性**
+   （消除与「限流开仓」相反的攻击性路径），不是即时风险控制。
+3. 队列 #231/#234/#237/#243/#244/#245/#254 与自适应层 #251/#252 的收益验证全部依赖新成交样本，
+   在账户重新注资前**不可证伪**。它们仍应继续做（防止注资后带病开跑），但日报里不能再声称"实盘正证"。
+4. 注资是运营者动作，我不代为决定；恢复交易前建议先跑一次 `exchange_drift_check.py` 重新锚定基线。

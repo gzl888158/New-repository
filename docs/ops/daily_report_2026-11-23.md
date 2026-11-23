@@ -253,3 +253,80 @@
 - 队列：#231 → #234 → #237 → #243/#244/#245/#254，其后 #211/#210/#197/#219/#212；
   #250（idle-cash boost 恒钉 2.0）仍是**要您点头的行为改动**，不排自主队列。
 
+
+## 七十一、第 56 轮：#231 框架外持仓 UPL 隔离——引擎自有权益扣除手动仓浮亏
+
+### 71.1 问题
+
+`risk/global_risk.py` 的 `_check_account_risk` 用账户总权益（`get_total_equity()`）计算日亏/时亏/周亏，
+但账户总权益包含所有持仓的未实现盈亏——包括框架外手动仓。
+
+**实证场景**：账户总权益 9700 USDT（亏了 300），其中 −250 是手动 BTC-USDT-SWAP 多单的浮亏。
+引擎日亏 = 9700 − 10000 = −300（3%），触发 `daily_max_loss=0.03` 熔断 ⇒ 引擎停摆。
+但引擎自己只亏了 50 USDT（0.5%），远未到 3% 阈值。
+
+**根因**：日亏/时亏/周亏的判据量纲是「引擎自有权益的变化」，但读数是「账户总权益的变化」——
+框架外持仓的浮亏侵入了引擎的熔断判据。
+
+**附带问题**：日志文案混用 USD 绝对值与百分比阈值——
+`f"Daily loss {self._daily_pnl:.2f} exceeded threshold {self._daily_max_loss:.2%}"`
+左边是美元（−300.00），右边是百分比（3.00%），量纲不一致，不可比较。
+
+### 71.2 修复
+
+**口径**：引擎自有权益 = 账户总权益 − 框架外持仓未实现盈亏。
+
+1. `_check_position_risk`（每 5s 同循环）累计框架外持仓 `unrealized_pnl` 并缓存到 `self._foreign_unrealized_pnl`；
+2. `_check_account_risk` 用 `engine_equity = equity - self._foreign_unrealized_pnl` 计算日/时/周 PnL；
+3. `_roll_period_baselines` 改用 `engine_equity`（量纲一致——基线与 PnL 同口径）；
+4. 日志文案统一百分比：`f"Daily loss {daily_loss_ratio:.2%} exceeded threshold {self._daily_max_loss:.2%}"`；
+5. 无持仓时 `foreign_upl` 归零（fail-closed——不虚假隔离）。
+
+**设计选择**：
+- 缓存而非实时查询：`_check_position_risk` 与 `_check_account_risk` 在同一 5s 监控循环中顺序执行，
+  滞后 ≤5s，持仓变化缓慢，可接受；避免额外 REST 调用。
+- 归属判定复用 `_is_manual_override(symbol)` → `is_protected_domain()` from `kernel/manual_override_scope`，
+  与 #229 同一把尺子。
+- 不碰评分维度：与 #229 一致，框架外名义继续进 direction/volatility/concentration/correlation 评分，
+  只在 PnL 判据上隔离。
+
+### 71.3 测试
+
+新建 `tests/unit/test_global_risk_231_foreign_upl_isolation.py`，11 个单测，4 个类：
+
+| 类 | 测试数 | 覆盖 |
+|---|---|---|
+| `TestForeignUPLIsolation` | 3 | 初始化归零、持仓累计、空仓归零 |
+| `TestEngineEquityCalculation` | 3 | 引擎权益计算、不触发/触发熔断边界 |
+| `TestLogMessageDimensions` | 3 | 日/时/周日志统一百分比 |
+| `TestBaselineResetUsesEngineEquity` | 2 | 日/时基线重置用引擎权益 |
+
+全部 PASS。
+
+### 71.4 门禁与回归
+
+| 门禁 | 结果 |
+|---|---|
+| 复杂度 | 448 files / 230160 LOC / 69 long funcs（基线 447/230020/68，+1 file +140 LOC +1 func，bug fix 容忍度内） |
+| 架构 | 19 packages / 0 cycles（不变） |
+| 全量回归 | **6573 passed + 1 xfailed / 457.92s**（1 failed = complexity baseline 未更新，更新后 13/13 PASS） |
+
+### 71.5 重启与观察窗
+
+- 备份：`data/backups/trading_20261123_115318.db`（trade_records 835 行、risk_events 6652 行）
+- 停引擎：PID 34624 killed
+- 重启：watchdog 自动拉起，新 PID 60440，boot 11:53:52
+- 代码装载指纹：`risk.global_risk` init 11:53:54、KillSwitch restored ENABLED 11:53:55（`risk_volatility value=1.0000`，#243 饱和度量，非本轮可改）
+
+| 读数 | 时刻 | PID | uptime | 错误 | KillSwitch | daily_pnl | equity |
+|---|---|---|---|---|---|---|---|
+| 1 | 11:55:25 | 60440 | 90s | 0 | ENABLED（继承） | ≈0 | 0.529 |
+| 2 | 11:56:37 | 60440 | 160s | 0 | ENABLED（继承） | +0.00001 | 0.529 |
+
+**钱面**：11-23 订单 0 笔（末笔 11-21 10:56:08）、持仓 0、KillSwitch 保持引擎 11-22 21:46:54 自武装态，解除只属您的命令。
+
+### 71.6 登记与队列
+
+- 本轮关闭 **#231**（框架外持仓侵入引擎 PnL 判据的第二条通道——第一条是 #229 的名义占比族）；
+- 队列：#234 → #237 → #243/#244/#245/#254，其后 #211/#210/#197/#219/#212；
+  #250（idle-cash boost 恒钉 2.0）仍是要您点头的行为改动。

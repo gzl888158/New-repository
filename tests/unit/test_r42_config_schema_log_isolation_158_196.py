@@ -99,12 +99,8 @@ def test_resolve_data_dir_fail_loud_when_missing():
     assert any("#147" in w for w in warnings)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#197：ExecutionConfig 未开 extra='allow'，config.yaml 的 execution 键被 model_dump 丢弃，"
-           "改了 YAML 从来不生效。逐键补进 schema 后本条会 xpass 并强制摘掉标记。",
-)
 def test_execution_keys_declared_in_yaml_survive_schema():
+    """#197 已修复：ExecutionConfig 开启 extra='allow'，YAML 键不再被静默丢弃"""
     cfg = load_config()
     execution = cfg.get("execution", {})
     for key in ("maker_fee", "taker_fee", "idempotency_prefix",

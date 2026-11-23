@@ -586,6 +586,11 @@ class RateLimitConfig(BaseModel):
 
 
 class ExecutionConfig(BaseModel):
+    # #197: 开启 extra="allow"——config.yaml execution 段 44 键中 28 键未声明，
+    # 旧配置下被 model_dump() 静默丢弃，含 maker_fee/taker_fee（费率模型用硬编码默认值，
+    # 防收割成本模型形同虚设）、idempotency_prefix（归属判定失效）、retry_*（重试策略不生效）等。
+    # 与 MarketDataConfig/SignalGenerationConfig 同一族缺陷，本轮统一修复。
+    model_config = {"extra": "allow"}
     order_priority: List[str]
     rate_limit: RateLimitConfig
     reconciliation_interval: int = Field(gt=0)

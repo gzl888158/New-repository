@@ -1,0 +1,28 @@
+=== 第68轮 #252 下发面/拒绝快照探针  运行时刻=2026-11-23 21:06:59  激活线 cut=（未给，只报全量/改前基线） ===
+
+[A] 下发口（Adaptive strategy parameter applied）按 (策略, 两态) 分布
+  A0 扫描行数=512834（2026-11-22:trading_2026-11-22.log.zip=267119; 2026-11-23:trading_2026-11-23.log=245715）
+  A1 全量条数=53
+      x14     donchian_breakout    config_changed=True    runtime_changed=False
+      x5      ema_trend            config_changed=True    runtime_changed=False
+      x14     grid                 config_changed=True    runtime_changed=True
+      x6      scalping             config_changed=True    runtime_changed=True
+      x14     spot_grid            config_changed=True    runtime_changed=False
+  A2 runtime_changed=False 条数/总条数=33/53
+  A4 下发口 reason 分布={'capital_utilization_engine': 27, 'restore_initial_threshold': 26}
+  A3 改后新增的 dispatch= 字段（回执诚实化后才可能有值）：
+      n/a（该窗口内没有任何一条带 dispatch= 的下发日志 ⇒ 改动未激活或尚未触发）
+
+[B] 阈值放松拒绝口（Signal-threshold relaxation skipped）
+  B1 全量条数=24318 按 reason={'non_relaxable_rejections_dominant': 24318}
+
+[C] 落盘快照自证（data/capital_utilization_state.json）
+  C0 mtime=2026-11-23 21:06:36 status=low action=boost_aggressive
+  C1 signal_threshold_adaptation len=0 内容前 300 字={}
+  C2 signal_threshold_adaptation_stats=<字段不存在（改前）>
+  C3 判据：改后 stats.evaluated 必须 ≈ B1（拒绝条数），且 C1 不得为空字典；若真未评估过，C1 必须显式给出 _state=never_evaluated 而不是空。
+
+[D] 调参账本联动（#251 的行现在应带 runtime 字段）
+  D1 账本行数=50 带 runtime 回执的行=0
+
+探针结束：以上均为只读测量，未写入任何文件。

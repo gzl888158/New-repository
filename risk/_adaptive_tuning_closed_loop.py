@@ -183,6 +183,7 @@ class AdaptiveTuningClosedLoopMixin:
         status: str = "observing",
         note: Optional[str] = None,
         source: Optional[str] = None,
+        runtime: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """登记一次参数写入，返回落账的那一行。
 
@@ -232,6 +233,9 @@ class AdaptiveTuningClosedLoopMixin:
         }
         if gap:
             entry["chain_gap"] = gap
+        if runtime:
+            # #252：账本行不只要说「值被改成什么」，还要说「有没有真的到达运行实例」
+            entry["runtime"] = runtime
         if note:
             entry["note"] = note
         self._tuning_ledger.append(entry)
@@ -390,7 +394,8 @@ class AdaptiveTuningClosedLoopMixin:
         return False
 
     def _track_signal_relaxation_experiment(
-        self, strategy: str, old: Any, new: Any, reason: str
+        self, strategy: str, old: Any, new: Any, reason: str,
+        *, dispatch: Optional[Dict[str, Any]] = None,
     ) -> None:
         """阈值写点的唯一记账出口：写一次 = 记一行（#251 账本闭合契约）。
 
@@ -422,12 +427,22 @@ class AdaptiveTuningClosedLoopMixin:
                     perf = self._analyze_strategy_performance(days=3).get(strategy, {})
                 except Exception:
                     perf = {}
+        runtime: Optional[Dict[str, Any]] = None
+        if isinstance(dispatch, dict):
+            runtime = {
+                "outcome": str(dispatch.get("outcome") or "<none>"),
+                "instance_found": bool(dispatch.get("instance_found")),
+                "hot_update_api": bool(dispatch.get("hot_update_api")),
+                "attr_before": _numeric(dispatch.get("attr_before")),
+                "attr_after": _numeric(dispatch.get("attr_after")),
+            }
         self._record_tuning(
             strategy, "min_signal_quality", old_val, new_val, perf,
             reason_text,
             status="observing" if eligible_loosen else "receipt",
             note=note,
             source="signal_relaxation" if is_relaxation_reason else None,
+            runtime=runtime,
         )
 
     def _close_signal_relaxation_experiments(self, strategy: str, status: str) -> None:

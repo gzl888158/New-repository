@@ -3,12 +3,89 @@ AdaptiveSignalRelaxationMixin（从 risk/adaptive_controller.py 提取）
 仅依赖 self.* 状态（AdaptiveController.__init__ 初始化），不单独实例化。
 """
 import math
+import os
 from datetime import datetime
-from typing import Dict, List
+from typing import Any, Dict, List
 from loguru import logger
 
 
 class AdaptiveSignalRelaxationMixin:
+
+    # 运行实例下发回执（#252）：只有 applied/already_in_sync 才是「真到达实例」，
+    # 其余三种都是「配置改了、实盘没改」，历史上它们被同一个 runtime_changed=False
+    # 混在一起，无法区分。枚举必须保持字面量稳定——ops 探针按 dispatch= 取值分组。
+    _DISPATCH_APPLIED = "applied"
+    _DISPATCH_IN_SYNC = "already_in_sync"
+    _DISPATCH_UNCHANGED = "unchanged"
+    _DISPATCH_NO_INSTANCE = "no_instance"
+    _DISPATCH_NO_API = "no_hot_update_api"
+    _DISPATCH_KEY_IGNORED = "key_ignored"
+
+    @staticmethod
+    def _same_number(left: Any, right: Any) -> bool:
+        try:
+            return abs(float(left) - float(right)) <= 1e-9
+        except (TypeError, ValueError):
+            return False
+
+    def _dispatch_signal_quality(
+        self, strategy_name: str, instance: Any, quality: float, config_changed: bool
+    ) -> Dict[str, Any]:
+        """把阈值推给运行实例，并返回「到底发生了什么」的回执（#252）。
+
+        下发条件与改前逐字相同：实例存在、有热更新 API，且（配置变了 或 实例值不同）。
+        回执字段：instance_found / hot_update_api / attr_before / attr_after / outcome。
+        与改前的两处差别，方向都是「少写」而不是「多写」：
+        1) 单个实例抛异常不再中断同批次其余策略的下发与记账；
+        2) 实例值与目标值差 <1e-9 视为已同步（改前用 `!=` 精确比较，会为 1e-10 的尾差
+           再推一次）。阈值收紧/放松的实际步长在 1e-2 量级，不受该容差影响。
+        """
+        receipt: Dict[str, Any] = {
+            "instance_found": instance is not None,
+            "hot_update_api": hasattr(instance, "apply_param_update") if instance else False,
+            "attr_before": getattr(instance, "_min_signal_quality", None) if instance else None,
+            "attr_after": None,
+            "outcome": self._DISPATCH_NO_INSTANCE,
+        }
+        if not instance:
+            receipt["instance_changed"] = False
+            return receipt
+        if not receipt["hot_update_api"]:
+            # ema_trend / donchian_breakout：读该属性，但没有热更新入口
+            receipt["instance_changed"] = False
+            receipt["outcome"] = self._DISPATCH_NO_API
+            return receipt
+        before = receipt["attr_before"]
+        changed = before is not None and not self._same_number(before, quality)
+        receipt["instance_changed"] = changed
+        if not (config_changed or changed):
+            receipt["outcome"] = self._DISPATCH_UNCHANGED
+            return receipt
+        try:
+            instance.apply_param_update({"min_signal_quality": quality})
+        except Exception as exc:
+            # 单个实例抛异常不得吞掉同批次其余策略的下发与记账
+            receipt["outcome"] = f"apply_failed:{type(exc).__name__}"
+            logger.warning(
+                "[TUNING-DISPATCH] apply_param_update 抛异常，运行实例未更新: "
+                "strategy={} value={}: {}",
+                strategy_name,
+                quality,
+                exc,
+            )
+            return receipt
+        after = getattr(instance, "_min_signal_quality", None)
+        receipt["attr_after"] = after
+        if after is None:
+            # spot_grid：API 在、但这个键它不认（调用了也不生效）
+            receipt["outcome"] = self._DISPATCH_KEY_IGNORED
+        elif self._same_number(after, quality):
+            receipt["outcome"] = (
+                self._DISPATCH_APPLIED if changed else self._DISPATCH_IN_SYNC
+            )
+        else:
+            receipt["outcome"] = f"mismatch_after:{after!r}"
+        return receipt
 
     def _apply_adaptive_signal_quality(
         self, strategy_name: str, quality: float, reason: str
@@ -45,25 +122,42 @@ class AdaptiveSignalRelaxationMixin:
         optimizer = self._strategy_optimizer
         instances = getattr(optimizer, "_strategy_instances", {}) if optimizer else {}
         instance = instances.get(strategy_name)
-        instance_changed = False
-        if instance and hasattr(instance, "apply_param_update"):
-            current_instance_value = getattr(instance, "_min_signal_quality", None)
-            instance_changed = (
-                current_instance_value is not None
-                and current_instance_value != quality
-            )
-            if config_changed or instance_changed:
-                instance.apply_param_update({"min_signal_quality": quality})
+        dispatch = self._dispatch_signal_quality(
+            strategy_name, instance, quality, config_changed
+        )
+        instance_changed = bool(dispatch.get("instance_changed"))
 
         changed = config_changed or instance_changed
         if changed:
             logger.info(
                 "Adaptive strategy parameter applied: strategy={} "
                 "parameter=min_signal_quality value={:.4f} config_changed={} "
-                "runtime_changed={} reason={}",
-                strategy_name, quality, config_changed, instance_changed, reason,
+                "runtime_changed={} dispatch={} runtime_before={} runtime_after={} reason={}",
+                strategy_name, quality, config_changed, instance_changed,
+                dispatch["outcome"],
+                "none" if dispatch["attr_before"] is None else f"{dispatch['attr_before']:.4f}",
+                "none" if dispatch["attr_after"] is None else f"{dispatch['attr_after']:.4f}",
+                reason,
             )
-            self._track_signal_relaxation_experiment(strategy_name, current_config_value, quality, reason)
+            self._track_signal_relaxation_experiment(
+                strategy_name, current_config_value, quality, reason, dispatch=dispatch
+            )
+            if dispatch["outcome"] not in (
+                self._DISPATCH_APPLIED,
+                self._DISPATCH_IN_SYNC,
+                self._DISPATCH_UNCHANGED,
+            ):
+                # #252：以前这里只留一个 runtime_changed=False，看不出「改了个寂寞」的原因，
+                # 也看不出收紧同样没落地。现在必须显式告警：配置≠实盘。
+                logger.warning(
+                    "[TUNING-DISPATCH] min_signal_quality 只改了配置、未到达运行实例: "
+                    "strategy={} {}→{} dispatch={} reason={}",
+                    strategy_name,
+                    current_config_value,
+                    quality,
+                    dispatch["outcome"],
+                    reason,
+                )
         return changed
 
     def _apply_signal_threshold_relaxation(self, severity: float):
@@ -220,13 +314,7 @@ class AdaptiveSignalRelaxationMixin:
                 exc,
             )
 
-        decisions = self._capital_utilization.setdefault(
-            "signal_threshold_adaptation", {}
-        )
-        if not isinstance(decisions, dict):
-            decisions = {}
-            self._capital_utilization["signal_threshold_adaptation"] = decisions
-        decisions[strategy_name] = decision
+        self._record_threshold_adaptation_decision(strategy_name, decision)
         if not decision["allowed"]:
             logger.info(
                 "Signal-threshold relaxation skipped: strategy={} reason={} quality={} "
@@ -239,6 +327,81 @@ class AdaptiveSignalRelaxationMixin:
                 decision["evidence_scope"],
             )
         return bool(decision["allowed"])
+
+    def _record_threshold_adaptation_decision(
+        self, strategy_name: str, decision: Dict[str, Any]
+    ) -> None:
+        """#252：决策除了进本周期字典（老消费口径不变），还进不被周期重建抹掉的容器与计数。
+
+        机制性根因：`_check_capital_utilization` 每 30 s 用字面量整体重建
+        `self._capital_utilization`，而 `_persist_utilization_state()` 发生在决策写入
+        之前 ⇒ `capital_utilization_state.json` 里的 `signal_threshold_adaptation`
+        结构性恒空（11-22+11-23 实盘：24318 条拒绝、快照 0 条）。
+        """
+        decisions = self._capital_utilization.setdefault(
+            "signal_threshold_adaptation", {}
+        )
+        if not isinstance(decisions, dict):
+            decisions = {}
+            self._capital_utilization["signal_threshold_adaptation"] = decisions
+        decisions[strategy_name] = decision
+
+        durable = getattr(self, "_signal_threshold_adaptation", None)
+        if not isinstance(durable, dict):
+            durable = {}
+            self._signal_threshold_adaptation = durable
+        durable[strategy_name] = decision
+
+        stats = getattr(self, "_signal_threshold_adaptation_stats", None)
+        if not isinstance(stats, dict):
+            stats = {
+                "evaluated": 0,
+                "allowed": 0,
+                "blocked": 0,
+                "by_reason": {},
+                "pid": os.getpid(),
+                "first_evaluated_at": decision.get("timestamp"),
+            }
+            self._signal_threshold_adaptation_stats = stats
+        stats["evaluated"] = int(stats.get("evaluated", 0)) + 1
+        stats["allowed" if decision.get("allowed") else "blocked"] = (
+            int(stats.get("allowed" if decision.get("allowed") else "blocked", 0)) + 1
+        )
+        by_reason = stats.setdefault("by_reason", {})
+        reason = str(decision.get("reason") or "<none>")
+        by_reason[reason] = int(by_reason.get(reason, 0)) + 1
+        stats["last_evaluated_at"] = decision.get("timestamp")
+
+    def _signal_threshold_adaptation_snapshot(self) -> Dict[str, Any]:
+        """落盘用快照：优先跨周期容器，空也必须自证「没评估过」而不是被抹掉。"""
+        merged: Dict[str, Any] = {}
+        cycle = self._capital_utilization.get("signal_threshold_adaptation")
+        if isinstance(cycle, dict):
+            merged.update({k: v for k, v in cycle.items() if isinstance(v, dict)})
+        durable = getattr(self, "_signal_threshold_adaptation", None)
+        if isinstance(durable, dict):
+            merged.update({k: v for k, v in durable.items() if isinstance(v, dict)})
+        if not merged:
+            return {
+                "_state": "never_evaluated",
+                "pid": os.getpid(),
+                "note": "本进程至今没有评估过一次阈值放松请求（不是被周期重建抹掉）",
+            }
+        return merged
+
+    def _signal_threshold_adaptation_stats_snapshot(self) -> Dict[str, Any]:
+        stats = getattr(self, "_signal_threshold_adaptation_stats", None)
+        if isinstance(stats, dict):
+            return dict(stats)
+        return {
+            "evaluated": 0,
+            "allowed": 0,
+            "blocked": 0,
+            "by_reason": {},
+            "pid": os.getpid(),
+            "first_evaluated_at": None,
+            "last_evaluated_at": None,
+        }
 
     def _restore_initial_signal_quality(self):
         """恢复到初始信号质量阈值"""

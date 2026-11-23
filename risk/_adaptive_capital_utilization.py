@@ -21,6 +21,7 @@ from risk.manual_margin_snapshot import (
     manual_margin_snapshot_note,
 )
 from risk.margin_attribution import split_margin_attribution
+from utils.atomic_writer import atomic_write_json
 
 
 class AdaptiveCapitalUtilizationMixin:
@@ -33,6 +34,10 @@ class AdaptiveCapitalUtilizationMixin:
             try:
                 await self._check_capital_utilization()
                 await self._optimize_idle_cash_allocation()
+                # #252：阈值放松决策只在 `_optimize_idle_cash_allocation` 里产生，而该函数
+                # 跑在 `_check_capital_utilization` 尾部那次 persist 之后，下一轮又会用字面量
+                # 整体重建 self._capital_utilization ⇒ 不在这里补一次落盘，决策必然在磁盘上消失。
+                self._persist_utilization_state_if_decisions_changed()
                 await self._sync_dynamic_allocator()
             except asyncio.CancelledError:
                 raise
@@ -399,9 +404,27 @@ class AdaptiveCapitalUtilizationMixin:
                 logger.warning("EquityMonitor EMERGENCY mode: blocking new positions")
                 self._capital_utilization["status"] = "emergency_blocked"
 
+    def _persist_utilization_state_if_decisions_changed(self):
+        """#252：只在「自上次落盘后又评估过阈值放松」时补一次写盘。
+
+        每 30 s 无条件重写是纯 IO 争用（实盘链跑在 BELOW_NORMAL，见 #52/#141），
+        而 evaluated 计数器恰好就是「本轮新增了需要落盘的决策」的判据。
+        """
+        try:
+            stats = self._signal_threshold_adaptation_stats_snapshot()
+            evaluated = int(stats.get("evaluated") or 0)
+        except Exception as e:
+            logger.warning(f"[UTILIZATION-STATE] 决策计数读取失败，改为直接落盘: {e}")
+            self._persist_utilization_state()
+            return
+        if evaluated != int(getattr(self, "_utilization_state_decision_watermark", 0) or 0):
+            self._persist_utilization_state()
+
     def _persist_utilization_state(self):
         """将资金利用率状态持久化到 data/capital_utilization_state.json"""
         try:
+            threshold_decisions = self._signal_threshold_adaptation_snapshot()
+            threshold_stats = self._signal_threshold_adaptation_stats_snapshot()
             state = {
                 "utilization_rate": self._capital_utilization.get("utilization_rate", 0),
                 "total_used": self._capital_utilization.get("total_used", 0),
@@ -431,16 +454,22 @@ class AdaptiveCapitalUtilizationMixin:
                 "volatility_regime": self._capital_utilization.get("volatility_regime", "normal"),
                 "session": self._capital_utilization.get("session", "unknown"),
                 "strategy_targets": self._capital_utilization.get("strategy_targets", {}),
-                "signal_threshold_adaptation": self._capital_utilization.get(
-                    "signal_threshold_adaptation", {}
-                ),
+                # #252：读跨周期不被重建抹掉的容器（老口径 signal_threshold_adaptation 语义不变），
+                # 并附累计计数，让「24318 条拒绝」这类量级在快照里可见而不只在日志里。
+                "signal_threshold_adaptation": threshold_decisions,
+                "signal_threshold_adaptation_stats": threshold_stats,
             }
             state_path = os.path.join("data", "capital_utilization_state.json")
-            os.makedirs(os.path.dirname(state_path), exist_ok=True)
-            with open(state_path, "w", encoding="utf-8") as f:
-                json.dump(state, f, ensure_ascii=False)
+            # #89/#122/#251 同一课：裸 open(...,"w") 会把上一份快照先截断，
+            # 写中途失败＝整份状态丢史；改走带 WinError 5 有界重试的原子写。
+            if atomic_write_json(state_path, state, indent=1):
+                self._utilization_state_decision_watermark = int(
+                    threshold_stats.get("evaluated") or 0
+                )
+            else:
+                logger.warning(f"[UTILIZATION-STATE] 快照落盘失败: {state_path}")
         except Exception as e:
-            logger.debug(f"Persist utilization state error: {e}")
+            logger.warning(f"Persist utilization state error: {type(e).__name__}: {e}")
 
     def _detect_existing_positions_for_warmup(self):
         """P28: 检测已有持仓，自动缩短预热期

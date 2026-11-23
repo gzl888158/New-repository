@@ -1,0 +1,115 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r68_red_wt
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 12 items
+
+tests\unit\test_252_dispatch_receipt.py FFFFFFFFFFFF                     [100%]
+
+================================== FAILURES ===================================
+_______ test_dispatch_receipt_says_applied_when_instance_actually_moves _______
+tests\unit\test_252_dispatch_receipt.py:95: in test_dispatch_receipt_says_applied_when_instance_actually_moves
+    assert row["runtime"]["outcome"] == "applied"
+           ^^^^^^^^^^^^^^
+E   KeyError: 'runtime'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.592 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=scalping parameter=min_signal_quality value=0.4500 config_changed=True runtime_changed=True reason=engine
+__________ test_dispatch_receipt_distinguishes_unregistered_instance __________
+tests\unit\test_252_dispatch_receipt.py:106: in test_dispatch_receipt_distinguishes_unregistered_instance
+    assert row["runtime"]["outcome"] == "no_instance"
+           ^^^^^^^^^^^^^^
+E   KeyError: 'runtime'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.774 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=scalping parameter=min_signal_quality value=0.4500 config_changed=True runtime_changed=False reason=engine
+_____ test_dispatch_receipt_distinguishes_instance_without_hot_update_api _____
+tests\unit\test_252_dispatch_receipt.py:118: in test_dispatch_receipt_distinguishes_instance_without_hot_update_api
+    assert row["runtime"]["outcome"] == "no_hot_update_api"
+           ^^^^^^^^^^^^^^
+E   KeyError: 'runtime'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.782 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=scalping parameter=min_signal_quality value=0.4500 config_changed=True runtime_changed=False reason=engine
+_________ test_dispatch_receipt_distinguishes_key_ignored_by_instance _________
+tests\unit\test_252_dispatch_receipt.py:132: in test_dispatch_receipt_distinguishes_key_ignored_by_instance
+    assert row["runtime"]["outcome"] == "key_ignored"
+           ^^^^^^^^^^^^^^
+E   KeyError: 'runtime'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.792 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=scalping parameter=min_signal_quality value=0.4500 config_changed=True runtime_changed=False reason=engine
+_________ test_dispatch_receipt_reports_apply_failure_and_keeps_going _________
+tests\unit\test_252_dispatch_receipt.py:148: in test_dispatch_receipt_reports_apply_failure_and_keeps_going
+    assert rows["scalping"]["runtime"]["outcome"].startswith("apply_failed:")
+           ^^^^^^^^^^^^^^^^
+E   KeyError: 'scalping'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.812 | WARNING  | risk._adaptive_signal_relaxation:_apply_engine_signal_relaxation:115 - Engine signal relaxation error: instance exploded
+________________ test_dispatch_receipt_reports_already_in_sync ________________
+tests\unit\test_252_dispatch_receipt.py:160: in test_dispatch_receipt_reports_already_in_sync
+    assert controller._tuning_ledger[-1]["runtime"]["outcome"] == "already_in_sync"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'runtime'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.824 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=scalping parameter=min_signal_quality value=0.4500 config_changed=True runtime_changed=False reason=engine
+________________ test_dispatch_log_line_carries_receipt_fields ________________
+tests\unit\test_252_dispatch_receipt.py:181: in test_dispatch_log_line_carries_receipt_fields
+    assert "dispatch=no_hot_update_api" in line
+E   AssertionError: assert 'dispatch=no_hot_update_api' in '2026-11-23 21:14:51.833 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive st...arameter=min_signal_quality value=0.4500 config_changed=True runtime_changed=False reason=capital_utilization_engine\n'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.833 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive strategy parameter applied: strategy=scalping parameter=min_signal_quality value=0.4500 config_changed=True runtime_changed=False reason=capital_utilization_engine
+__________ test_rejection_decision_survives_utilization_dict_rebuild __________
+tests\unit\test_252_dispatch_receipt.py:200: in test_rejection_decision_survives_utilization_dict_rebuild
+    decision = payload["signal_threshold_adaptation"]["scalping"]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'scalping'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.843 | INFO     | risk._adaptive_signal_relaxation:_signal_threshold_relaxation_is_safe:231 - Signal-threshold relaxation skipped: strategy=scalping reason=non_relaxable_rejections_dominant quality=0 non_relaxable=9 total=9 evidence_scope=strategy
+_____________ test_rejection_stats_count_every_blocked_relaxation _____________
+tests\unit\test_252_dispatch_receipt.py:211: in test_rejection_stats_count_every_blocked_relaxation
+    stats = payload["signal_threshold_adaptation_stats"]
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'signal_threshold_adaptation_stats'
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.853 | INFO     | risk._adaptive_signal_relaxation:_signal_threshold_relaxation_is_safe:231 - Signal-threshold relaxation skipped: strategy=scalping reason=non_relaxable_rejections_dominant quality=0 non_relaxable=9 total=9 evidence_scope=strategy
+2026-11-23 21:14:51.853 | INFO     | risk._adaptive_signal_relaxation:_signal_threshold_relaxation_is_safe:231 - Signal-threshold relaxation skipped: strategy=scalping reason=non_relaxable_rejections_dominant quality=0 non_relaxable=9 total=9 evidence_scope=strategy
+2026-11-23 21:14:51.853 | INFO     | risk._adaptive_signal_relaxation:_signal_threshold_relaxation_is_safe:231 - Signal-threshold relaxation skipped: strategy=scalping reason=non_relaxable_rejections_dominant quality=0 non_relaxable=9 total=9 evidence_scope=strategy
+2026-11-23 21:14:51.863 | INFO     | risk._adaptive_signal_relaxation:_signal_threshold_relaxation_is_safe:231 - Signal-threshold relaxation skipped: strategy=scalping reason=non_relaxable_rejections_dominant quality=0 non_relaxable=9 total=9 evidence_scope=strategy
+2026-11-23 21:14:51.863 | INFO     | risk._adaptive_signal_relaxation:_signal_threshold_relaxation_is_safe:231 - Signal-threshold relaxation skipped: strategy=scalping reason=non_relaxable_rejections_dominant quality=0 non_relaxable=9 total=9 evidence_scope=strategy
+2026-11-23 21:14:51.863 | INFO     | risk._adaptive_signal_relaxation:_signal_threshold_relaxation_is_safe:231 - Signal-threshold relaxation skipped: strategy=scalping reason=non_relaxable_rejections_dominant quality=0 non_relaxable=9 total=9 evidence_scope=strategy
+2026-11-23 21:14:51.863 | INFO     | risk._adaptive_signal_relaxation:_signal_threshold_relaxation_is_safe:231 - Signal-threshold relaxation skipped: strategy=scalping reason=non_relaxable_rejections_dominant quality=0 non_relaxable=9 total=9 evidence_scope=strategy
+___________ test_snapshot_distinguishes_never_evaluated_from_empty ____________
+tests\unit\test_252_dispatch_receipt.py:224: in test_snapshot_distinguishes_never_evaluated_from_empty
+    assert snapshot.get("_state") == "never_evaluated", (
+E   AssertionError: 空快照必须自带「未评估」证据，否则与「决策被周期重建抹掉」不可区分（#252 的原始症状）
+E   assert None == 'never_evaluated'
+E    +  where None = <built-in method get of dict object at 0x000001EA48948040>('_state')
+E    +    where <built-in method get of dict object at 0x000001EA48948040> = {}.get
+_________ test_decision_recorded_after_the_check_persist_still_lands __________
+tests\unit\test_252_dispatch_receipt.py:248: in test_decision_recorded_after_the_check_persist_still_lands
+    controller._persist_utilization_state_if_decisions_changed()
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'AdaptiveController' object has no attribute '_persist_utilization_state_if_decisions_changed'
+___________ test_state_write_failure_is_visible_not_debug_swallowed ___________
+tests\unit\test_252_dispatch_receipt.py:296: in test_state_write_failure_is_visible_not_debug_swallowed
+    assert failures, "写盘异常必须至少到 INFO，否则账本丢了没人知道"
+E   AssertionError: 写盘异常必须至少到 INFO，否则账本丢了没人知道
+E   assert []
+---------------------------- Captured stderr call -----------------------------
+2026-11-23 21:14:51.895 | DEBUG    | risk._adaptive_capital_utilization:_persist_utilization_state:443 - Persist utilization state error: 'object' object has no attribute 'get'
+=========================== short test summary info ===========================
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_says_applied_when_instance_actually_moves
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_distinguishes_unregistered_instance
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_distinguishes_instance_without_hot_update_api
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_distinguishes_key_ignored_by_instance
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_reports_apply_failure_and_keeps_going
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_reports_already_in_sync
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_log_line_carries_receipt_fields
+FAILED tests/unit/test_252_dispatch_receipt.py::test_rejection_decision_survives_utilization_dict_rebuild
+FAILED tests/unit/test_252_dispatch_receipt.py::test_rejection_stats_count_every_blocked_relaxation
+FAILED tests/unit/test_252_dispatch_receipt.py::test_snapshot_distinguishes_never_evaluated_from_empty
+FAILED tests/unit/test_252_dispatch_receipt.py::test_decision_recorded_after_the_check_persist_still_lands
+FAILED tests/unit/test_252_dispatch_receipt.py::test_state_write_failure_is_visible_not_debug_swallowed
+============================= 12 failed in 1.41s ==============================

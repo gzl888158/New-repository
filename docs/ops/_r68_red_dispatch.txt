@@ -1,0 +1,33 @@
+=== 第68轮 #252 改前红证  时刻=2026-11-23 21:05:36  HEAD=7f336a6 ===
+    assert row["runtime"]["outcome"] == "applied"
+E   KeyError: 'runtime'
+    assert row["runtime"]["outcome"] == "no_instance"
+E   KeyError: 'runtime'
+    assert row["runtime"]["outcome"] == "no_hot_update_api"
+E   KeyError: 'runtime'
+    assert row["runtime"]["outcome"] == "key_ignored"
+E   KeyError: 'runtime'
+    assert rows["scalping"]["runtime"]["outcome"].startswith("apply_failed:")
+E   KeyError: 'scalping'
+    assert controller._tuning_ledger[-1]["runtime"]["outcome"] == "already_in_sync"
+E   KeyError: 'runtime'
+    assert "dispatch=no_hot_update_api" in line
+E   AssertionError: assert 'dispatch=no_hot_update_api' in '2026-11-23 21:05:38.612 | INFO     | risk._adaptive_signal_relaxation:_apply_adaptive_signal_quality:60 - Adaptive st...arameter=min_signal_quality value=0.4500 config_changed=True runtime_changed=False reason=capital_utilization_engine\n'
+E   KeyError: 'scalping'
+E   KeyError: 'signal_threshold_adaptation_stats'
+    assert snapshot.get("_state") == "never_evaluated", (
+E   AssertionError: 空快照必须自带「未评估」证据，否则与「决策被周期重建抹掉」不可区分（#252 的原始症状）
+E   assert None == 'never_evaluated'
+E    +  where None = <built-in method get of dict object at 0x0000015F1A1B6C40>('_state')
+E    +    where <built-in method get of dict object at 0x0000015F1A1B6C40> = {}.get
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_says_applied_when_instance_actually_moves
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_distinguishes_unregistered_instance
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_distinguishes_instance_without_hot_update_api
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_distinguishes_key_ignored_by_instance
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_reports_apply_failure_and_keeps_going
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_receipt_reports_already_in_sync
+FAILED tests/unit/test_252_dispatch_receipt.py::test_dispatch_log_line_carries_receipt_fields
+FAILED tests/unit/test_252_dispatch_receipt.py::test_rejection_decision_survives_utilization_dict_rebuild
+FAILED tests/unit/test_252_dispatch_receipt.py::test_rejection_stats_count_every_blocked_relaxation
+FAILED tests/unit/test_252_dispatch_receipt.py::test_snapshot_distinguishes_never_evaluated_from_empty
+============================= 10 failed in 1.85s ==============================

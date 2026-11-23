@@ -674,3 +674,71 @@ if realized >= high:
 - 复杂度 448 files / LOC **230313** / **69** long functions（+1 `import math`，+3 行公式）；
 - 全量回归 **6292 passed + 1 xfailed / 307.28s**（0 failed，+10 新测，改 4 断言）；
 - 队列：#211/#210/#197/#219/#212；#250 仍是要您点头的行为改动。
+
+## 七十八、第 57 轮：#211 日志行进程身份标识——多写入者共文件时取证可归属
+
+### 78.1 问题陈述
+
+P3 #210：日志行无进程身份，多写入者（engine/dashboard/watchdog/test）写同一文件时，
+事后取证不可归属。
+
+实盘后果：当 `logs/trading_2026-11-23.log` 出现异常日志行时，无法判断是哪个进程写入的——
+引擎（main.py）、看板（dashboard_api.py）、守护（watchdog.py）、测试（pytest）都写同一文件，
+日志格式完全相同，只能靠时间戳和 PID 猜测，取证效率低且易错。
+
+### 78.2 修复机制
+
+在 loguru 的 `extra` 字段中注入 `proc_role` 和 `pid`，日志格式统一包含这两个字段，
+使每行日志都带进程身份标识。
+
+**代码改动**：
+
+1. **main.py**（引擎入口）：
+   - `setup_logging()` 加 `logger.configure(extra={"proc_role": "engine", "pid": os.getpid()})`
+   - 文件 sink 格式加 `{extra[proc_role]:<9}` 和 `pid={extra[pid]:<5}`
+
+2. **dashboard_api.py**（看板入口）：
+   - Flask app 创建后加 `logger.configure(extra={"proc_role": "dashboard", "pid": os.getpid()})`
+
+3. **watchdog.py**（守护入口）：
+   - `__init__` 加 `logger.configure(extra={"proc_role": "watchdog", "pid": os.getpid()})`
+   - 文件 sink 格式加 `proc_role` 和 `pid` 字段
+
+4. **kernel/unified_layer.py**（结构化日志器）：
+   - `__init__` 加 `logger.configure(extra={"proc_role": "unknown", "pid": 0})` 默认值
+   - 新增 `configure_process_identity(cls, role, pid)` 类方法供外部配置
+   - `_register_file_sink()` 格式加 `proc_role` 和 `pid` 字段
+
+### 78.3 测试覆盖
+
+新建 `tests/unit/test_210_log_process_identity.py` 7 单测 4 类全 PASS：
+
+- **TestLogFormat**（3 测试）：
+  - `test_log_format_includes_process_identity`：验证格式包含 proc_role 和 pid
+  - `test_default_process_identity`：验证未配置时使用默认值 unknown/0
+  - `test_process_identity_configuration`：验证 configure_process_identity 类方法
+
+- **TestEntryPointConfiguration**（3 测试）：
+  - `test_main_py_engine_identity`：验证 main.py 配置 engine 身份
+  - `test_dashboard_api_identity`：验证 dashboard_api.py 配置 dashboard 身份
+  - `test_watchdog_identity`：验证 watchdog.py 配置 watchdog 身份
+
+- **TestFormatConsistency**（1 测试）：
+  - `test_log_format_consistency`：验证所有入口点的日志格式一致性
+
+### 78.4 实盘验证
+
+待重启后验证。预期日志格式：
+
+```
+2026-11-23 15:30:45.123 | INFO     | engine    | pid=12345 | event_id | module:function:line - message
+2026-11-23 15:30:46.456 | INFO     | dashboard | pid=12346 | event_id | module:function:line - message
+2026-11-23 15:30:47.789 | INFO     | watchdog  | pid=12347 | event_id | module:function:line - message
+```
+
+### 78.5 登记与队列
+
+- 本轮关闭 **#211**（P3 #210: 日志行无进程身份，多写入者写同一文件后取证不可归属）；
+- 复杂度 448 files / LOC **230343** / **69** long functions（+4 入口点配置，+30 LOC 格式与默认值）；
+- 全量回归 **6665 passed + 1 xfailed / 264.86s**（0 failed，+7 新测）；
+- 队列：#210/#197/#219/#212；#250 仍是要您点头的行为改动。

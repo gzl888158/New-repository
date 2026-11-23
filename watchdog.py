@@ -31,12 +31,15 @@ class TradingWatchdog:
 
         # 配置日志
         logger.remove()
+        # #210: 配置守护进程身份——日志行据此归属到 watchdog 而非 engine/dashboard/test
+        logger.configure(extra={"proc_role": "watchdog", "pid": os.getpid()})
         log_dir = os.path.join(self.project_dir, "logs")
         os.makedirs(log_dir, exist_ok=True)
         logger.add(sys.stderr, level="INFO",
                    format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | {message}")
         logger.add(f"{log_dir}/watchdog_{{time:YYYY-MM-DD}}.log",
                    level="DEBUG",
+                   format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {extra[proc_role]:<9} | pid={extra[pid]:<5} | {message}",
                    rotation="00:00",
                    retention="30 days",
                    compression="zip",

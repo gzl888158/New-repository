@@ -65,15 +65,20 @@ def setup_logging():
     log_dir = "./logs"
     os.makedirs(log_dir, exist_ok=True)
 
+    # #210: 配置进程身份默认值——多写入者（engine/dashboard/watchdog/test）共文件时，
+    # 日志行据此归属。main.py 是引擎入口，故 role="engine"。
+    logger.configure(extra={"proc_role": "engine", "pid": os.getpid()})
+
     # 移除默认handler，配置文件+控制台双输出
     logger.remove()
     # 控制台：INFO级别，彩色，带事件ID
     logger.add(sys.stderr, level="INFO",
                format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> | <yellow>{extra[event_id]}</yellow> | <level>{message}</level>")
     # 文件：DEBUG级别，按天分割，保留30天，自动压缩
+    # #210: 格式加 `{extra[proc_role]}` 与 `pid={extra[pid]}`——取证时据此归属日志行到具体进程
     logger.add(f"{log_dir}/trading_{{time:YYYY-MM-DD}}.log",
                level="DEBUG",
-               format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {extra[event_id]} | {name}:{function}:{line} - {message}",
+               format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {extra[proc_role]:<9} | pid={extra[pid]:<5} | {extra[event_id]} | {name}:{function}:{line} - {message}",
                rotation="00:00",  # 每天0点分割
                retention="30 days",  # 保留30天
                compression="zip",  # 自动压缩历史日志
@@ -82,7 +87,7 @@ def setup_logging():
     # 错误日志单独文件
     logger.add(f"{log_dir}/error_{{time:YYYY-MM-DD}}.log",
                level="ERROR",
-               format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {extra[event_id]} | {name}:{function}:{line} - {message}",
+               format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {extra[proc_role]:<9} | pid={extra[pid]:<5} | {extra[event_id]} | {name}:{function}:{line} - {message}",
                rotation="00:00",
                retention="90 days",
                compression="zip",

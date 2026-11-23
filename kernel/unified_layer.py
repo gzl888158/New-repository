@@ -89,6 +89,9 @@ class StructuredLogger(AbstractLogger):
         self._service_name = service_name
         self._context: Dict[str, Any] = {}
 
+        # #210: 配置 loguru extra 字段默认值——进程身份与 PID。
+        # 未显式配置时落 `unknown` / `0`，使多写入者场景的归属失败可见而非静默。
+        logger.configure(extra={"proc_role": "unknown", "pid": 0})
         self._register_file_sink()
         logger.info(f"StructuredLogger initialized for {service_name}")
 
@@ -106,6 +109,20 @@ class StructuredLogger(AbstractLogger):
         return cls._log_dir_override(environ) or cls._default_log_dir
 
     @classmethod
+    def configure_process_identity(cls, role: str, pid: Optional[int] = None):
+        """#210: 配置当前进程的身份标识——日志行据此归属到具体角色。
+
+        Args:
+            role: 进程角色（如 "engine", "dashboard", "watchdog", "test"）
+            pid: 进程 ID，缺省取 os.getpid()
+        """
+        if pid is None:
+            pid = os.getpid()
+        # loguru 的 extra 字段是全局的，configure 会合并而非覆盖
+        logger.configure(extra={"proc_role": role, "pid": pid})
+        logger.info(f"#210 进程身份已配置: role={role}, pid={pid}")
+
+    @classmethod
     def _register_file_sink(cls):
         """注册文件 sink（幂等：同一路径只添加一次，避免日志重复输出）。"""
         leaked = os.environ.get("OKQUANT_LOG_DIR")
@@ -116,9 +133,12 @@ class StructuredLogger(AbstractLogger):
         with cls._sinks_lock:
             if sink_path in cls._registered_sinks:
                 return
+            # #210: 日志行加进程身份——多写入者（engine/dashboard/watchdog/test）共文件时，
+            # 事后取证靠 `{extra[proc_role]}` 与 `{extra[pid]}` 归属，不再靠猜。
+            # 缺省 `unknown` / `0`：未配置身份的写入者显式可见，不被静默当成合法源。
             logger.add(
                 sink_path,
-                format="{time} | {level} | {message}",
+                format="{time} | {level} | {extra[proc_role]:<9} | pid={extra[pid]:<5} | {message}",
                 rotation="1 day",
                 retention="30 days",
                 compression="zip"

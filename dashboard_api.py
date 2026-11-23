@@ -80,6 +80,8 @@ from dashboard.dashboard_routes import (
 )
 
 app = Flask(__name__)
+# #210: 配置看板进程身份——日志行据此归属到 dashboard 而非 engine/watchdog/test
+logger.configure(extra={"proc_role": "dashboard", "pid": os.getpid()})
 CORS(app, resources={r"/api/*": {"origins": ["http://localhost:8080", "http://127.0.0.1:8080", "http://192.168.1.100:8080"]}})
 
 # Register extracted route modules

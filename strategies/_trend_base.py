@@ -520,6 +520,10 @@ class TrendStrategyBase(StrategyBase):
                 qty = abs(float(p.get("pos", 0) or 0))
                 if sym and qty > 0:
                     exchange_symbols.add(sym)
+            # #234: 读执行器平仓拒绝事件，交易所仍报仓但执行器连续无法平仓的
+            # 幽灵仓（量太小被取整为0）强制清理，终结无限重试循环。
+            force_remove_symbols = self._consume_close_reject_events(threshold=3)
+            exchange_symbols -= force_remove_symbols
             stale = []
             for sym in list(self._position_state.keys()):
                 if self._position_state[sym].get("status") == "open" and sym not in exchange_symbols:
@@ -530,6 +534,42 @@ class TrendStrategyBase(StrategyBase):
                 logger.info(f"[{self._strategy_name}] removed {len(stale)} stale positions: {stale}")
         except Exception as e:
             logger.debug(f"[{self._strategy_name}] _sync_positions_with_exchange error: {e}")
+
+    def _consume_close_reject_events(self, threshold: int = 3) -> set:
+        """#234: 读 data/close_reject_events.jsonl，返回连续拒绝次数 >= threshold 的 symbol 集合。
+
+        读后截断文件，避免重复计数。写入侧为执行器 append-only JSONL，
+        读-截断之间若有新写入可能丢失一条，但下一轮拒绝会重新累积，不影响收敛。
+        """
+        import json
+        from pathlib import Path
+        from collections import Counter
+        path = Path("data/close_reject_events.jsonl")
+        if not path.exists():
+            return set()
+        try:
+            lines = path.read_text(encoding="utf-8").strip().splitlines()
+            if not lines:
+                return set()
+            counter = Counter()
+            for line in lines:
+                try:
+                    event = json.loads(line)
+                    sym = event.get("symbol", "")
+                    strat = event.get("strategy", "")
+                    if sym and strat == self._strategy_name:
+                        counter[sym] += 1
+                except (json.JSONDecodeError, KeyError):
+                    continue
+            # 截断文件，防止下次重复计数
+            try:
+                path.write_text("", encoding="utf-8")
+            except Exception:
+                pass
+            return {sym for sym, cnt in counter.items() if cnt >= threshold}
+        except Exception as e:
+            logger.debug(f"[{self._strategy_name}] _consume_close_reject_events error: {e}")
+            return set()
 
     async def _monitor_loop(self):
         while self._running:

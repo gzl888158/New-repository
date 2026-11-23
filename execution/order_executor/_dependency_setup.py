@@ -152,6 +152,29 @@ class DependencySetupMixin:
         except Exception as e:
             logger.warning(f"[order_persistence] rejected persist failed: {e}")
 
+    def _record_close_reject_event(self, symbol: str, strategy_name: str, signal_type: str):
+        """#234: 平仓拒绝事件落 JSONL，供策略侧 _sync_positions_with_exchange 读取。
+
+        策略持仓同步发现交易所仍报持仓、但执行器连续无法平仓时，
+        按此文件的累计计数强制清理 _position_state 中的幽灵仓，终结无限重试。
+        """
+        import json
+        from pathlib import Path
+        try:
+            path = Path("data/close_reject_events.jsonl")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            from datetime import datetime
+            event = {
+                "symbol": symbol,
+                "strategy": strategy_name,
+                "signal_type": signal_type,
+                "ts": datetime.now().isoformat(),
+            }
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except Exception as e:
+            logger.debug(f"[close_reject_event] write failed: {e}")
+
     async def _reject_order_async(
         self,
         order_id: Optional[str],

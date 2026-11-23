@@ -66,6 +66,11 @@ class TrendLifecycleMixin:
                     exchange_positions.setdefault(sym, {})[side] = qty
             exchange_symbols = set(exchange_positions.keys())
 
+            # #234: 读执行器平仓拒绝事件，交易所仍报仓但执行器连续无法平仓的
+            # 幽灵仓（量太小被取整为0）强制清理，终结无限重试循环。
+            force_remove_symbols = self._consume_close_reject_events(threshold=3)
+            exchange_symbols -= force_remove_symbols
+
             stale = []
             for sym in list(self._position_state.keys()):
                 if self._position_state[sym].get("status") == "open" and sym not in exchange_symbols:
@@ -104,6 +109,40 @@ class TrendLifecycleMixin:
                     self._pending_timeout_cleaned += 1
         except Exception as e:
             logger.warning(f"Trend _sync_positions_with_exchange failed: {e}")
+
+    def _consume_close_reject_events(self, threshold: int = 3) -> set:
+        """#234: 读 data/close_reject_events.jsonl，返回连续拒绝次数 >= threshold 的 symbol 集合。
+
+        读后截断文件，避免重复计数。TrendLifecycleMixin 专属版本，策略名硬编码为 "trend"。
+        """
+        import json
+        from pathlib import Path
+        from collections import Counter
+        path = Path("data/close_reject_events.jsonl")
+        if not path.exists():
+            return set()
+        try:
+            lines = path.read_text(encoding="utf-8").strip().splitlines()
+            if not lines:
+                return set()
+            counter = Counter()
+            for line in lines:
+                try:
+                    event = json.loads(line)
+                    sym = event.get("symbol", "")
+                    strat = event.get("strategy", "")
+                    if sym and strat == "trend":
+                        counter[sym] += 1
+                except (json.JSONDecodeError, KeyError):
+                    continue
+            try:
+                path.write_text("", encoding="utf-8")
+            except Exception:
+                pass
+            return {sym for sym, cnt in counter.items() if cnt >= threshold}
+        except Exception as e:
+            logger.debug(f"Trend _consume_close_reject_events error: {e}")
+            return set()
 
     # P0-4: 状态持久化 - 收集/恢复
     def collect_persistent_state(self) -> Dict[str, Any]:
@@ -214,22 +253,20 @@ class TrendLifecycleMixin:
                     self._last_cleanup_time = now
 
                 # P7-1: 定期同步交易所持仓，清理幽灵仓位
-                # ghost_close 专项 Phase 4: 存在待确认开仓意图时缩短对账周期，
-                # 以便及时反向物化（回执丢失）或超时清理（未成交）
+                # #234: 移除超限守卫——原逻辑仅在 open_count > max 时同步，
+                # 导致正常持仓下幽灵仓永远不被清理，平仓信号每小时被拒一次无终止态。
+                # 现在无条件按 sync_interval 周期同步（300s 或 30s），ghost 仓最多存活一个周期。
                 sync_interval = 30 if self._pending_entries else 300
                 if (now - self._last_exchange_sync_time).total_seconds() >= sync_interval:
+                    self._last_exchange_sync_time = now
+                    await self._sync_positions_with_exchange()
                     open_count = sum(1 for ps in self._position_state.values() if ps.get("status") == "open")
-                    if open_count > self._max_concurrent_positions or self._pending_entries:
-                        self._last_exchange_sync_time = now
-                        await self._sync_positions_with_exchange()
-                        # 同步后如果仍然超限，记录警告
-                        open_count = sum(1 for ps in self._position_state.values() if ps.get("status") == "open")
-                        if open_count > self._max_concurrent_positions:
-                            logger.warning(
-                                f"Trend position count ({open_count}) still exceeds max "
-                                f"({self._max_concurrent_positions}) after sync - "
-                                f"positions exist on exchange but exceed limit"
-                            )
+                    if open_count > self._max_concurrent_positions:
+                        logger.warning(
+                            f"Trend position count ({open_count}) still exceeds max "
+                            f"({self._max_concurrent_positions}) after sync - "
+                            f"positions exist on exchange but exceed limit"
+                        )
 
                 await asyncio.sleep(60)
             except asyncio.CancelledError:

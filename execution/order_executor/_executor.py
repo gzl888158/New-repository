@@ -1991,6 +1991,9 @@ class OrderExecutor(
                     await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.CANCELLED)
                 # #142：这条出口也要可归因——只记 REJECTED 无法区分"交易所确无持仓"与其他拒单
                 self._persist_order_rejected(order_data, "close_qty_zero_no_exchange_position")
+                # #234: 写平仓拒绝事件，供策略侧同步读取并清理幽灵仓位
+                self._record_close_reject_event(fields["symbol"], fields["strategy_name"],
+                                                fields.get("signal_type", ""))
                 return None
 
         if not is_close and self._is_symbol_blocked(fields["symbol"], fields["strategy_name"]):

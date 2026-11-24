@@ -481,7 +481,35 @@ def test_272_source_contains_no_write_call(rel):
     assert write_mode is None, f"只读口不得以写模式打开证据文件：{write_mode and write_mode.group(0)}"
 
 
+def test_272_route_cases_never_hardcode_a_calendar_now():
+    """#227 复发的通用口：走路由的用例，时间戳必须来自真实时钟。
+
+    路由把窗对齐到墙钟（`dashboard/regime_arbiter_routes.py` 调 `collect_arbiter_audit`
+    时从不传 `now=`，见其 `moment = now or datetime.now()`），所以写死日历时间戳的用例
+    只在"那一刻起 window_seconds 秒之内"为绿。第 73 轮 14:19 全量回归正是这样红的
+    （r72 12:1x 绿、13:00 之后必红），而本判据在改前就会指出全部 3 个这样的用例。
+    """
+    tree = ast.parse(_code_only("tests/unit/test_r72_arbiter_visibility_272.py"))
+    offenders = []
+    for fn in (n for n in tree.body if isinstance(n, ast.FunctionDef)):
+        calls = list(ast.walk(fn))
+        uses_route = any(isinstance(c, ast.Call)
+                         and getattr(c.func, "id", "") == "_client" for c in calls)
+        if not uses_route:
+            continue
+        fixed = [c for c in calls if isinstance(c, ast.Call)
+                 and getattr(c.func, "id", "") == "datetime"
+                 and c.args and isinstance(c.args[0], ast.Constant)]
+        offenders.extend(f"{fn.name}:{c.lineno}" for c in fixed)
+    assert offenders == [], f"路由用例写死日历时间戳（跨窗必红）: {offenders}"
+
+
 # ── E. 路由：注册、只读、参数封顶 ──────────────────────────────────────
+
+def _route_now():
+    """路由用例的时间基准必须跟着墙钟走：路由不接 `now=`，窗是相对真实此刻算的。"""
+    return datetime.now() - timedelta(seconds=30)
+
 
 def _client(tmp_path, monkeypatch, *, log_path, stats=None, history=None, arbiter=None):
     from flask import Flask
@@ -498,7 +526,7 @@ def _client(tmp_path, monkeypatch, *, log_path, stats=None, history=None, arbite
 
 
 def test_272_route_returns_the_audit(tmp_path, monkeypatch):
-    now = datetime(2026, 11, 24, 12, 0, 0)
+    now = _route_now()
     log = _log(tmp_path, [_row(now, arbitrations=10, conflicts=4, logged=2, fold_keys=2)])
     client = _client(tmp_path, monkeypatch, log_path=log,
                      stats={"conflicts_total": 4, "arbitrations_total": 10,
@@ -522,7 +550,7 @@ def test_272_route_only_accepts_get(tmp_path, monkeypatch):
 
 def test_272_route_clamps_window_and_tail(tmp_path, monkeypatch):
     """参数必须封顶：335 MB 账本被一次 ?tail_bytes= 全量读进看板＝新的停摆源（#52/#60 同族）。"""
-    now = datetime(2026, 11, 24, 12, 0, 0)
+    now = _route_now()
     log = _log(tmp_path, [_row(now, arbitrations=10, conflicts=4, logged=2, fold_keys=2)])
     client = _client(tmp_path, monkeypatch, log_path=log)
 
@@ -542,7 +570,7 @@ def test_272_route_survives_missing_log_with_verdict_not_500(tmp_path, monkeypat
 
 
 def test_272_route_writes_nothing(tmp_path, monkeypatch):
-    now = datetime(2026, 11, 24, 12, 0, 0)
+    now = _route_now()
     log = _log(tmp_path, [_row(now, arbitrations=10, conflicts=4, logged=2, fold_keys=2)])
     before_dir = sorted(os.listdir(tmp_path))
     before = os.stat(log).st_mtime_ns

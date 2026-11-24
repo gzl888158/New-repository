@@ -1,0 +1,39 @@
+窗口 [2026-11-21T23:59:01] → [2026-11-22T00:30:00]（31.0 min）  读取时刻 00:28:41
+  行数 0（续行/非时间戳 0 = 0%）  级别 {}
+  签名计数
+    disposition_all            0
+    disposition_submitted      0
+    disposition_skipped        0
+    disposition_rejected       0
+    disposition_failed         0
+    ann_threshold              0
+    ann_full_close             0
+    ann_margin_critical        0
+    ann_liq_reduce             0
+    ann_symbol_limit           0
+    ann_inner_full             0
+    ann_inner_reduce           0
+    ann_liq_imminent           0
+    arm_suppressed_229         0
+    mitigation_not_executed    0
+    recon_failed_233           0
+    capital_ban                0
+    no_delivery_channel_148    0
+    regime_critical_232        0
+    no_current_event_loop_218  0
+    exemption_release          0
+    liveness_receipt           0
+  承诺行合计=0  回执行合计=0
+    ⇒ 窗内没有任何处置承诺 ⇒ 「每条承诺都有回执」这条性质本轮**未被实盘检验**，只有单测背书（test_close_announcement_and_receipt_are_one_to_one）
+  状态文件（mtime 是否只由实盘写主推进）
+    data/kill_switch_state.json                       4844B 11-21 21:55:09
+    data/risk_events.jsonl                               0B 11-21 23:58:44
+    data/notification_log.jsonl                          0B 11-21 23:58:44
+    data/manual_override_positions.json               9611B 11-21 16:26:03
+    data/risk_status.json                             1425B 11-22 00:28:32
+    data/position_state.json                           429B 11-22 00:28:08
+  kill_switch: enabled=False enabled_by=ops
+  资金面（谓词按各列自身类型）
+    orders since boot        = 0
+    trade_records since boot = 0
+    trade_records open       = 0

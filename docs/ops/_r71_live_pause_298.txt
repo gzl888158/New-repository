@@ -1,0 +1,86 @@
+# 第 71 轮·观察窗后的实盘资金面读数更正（#298 登记，只读取证，零动作）
+
+取证时间：2026-11-24 10:3x（回归收尾 10:24:43 之后）
+读取方式：只读 `data/*.json` + `logs/trading_2026-11-24.log`，未调用任何动单/改状态出口。
+
+## 1. 现场事实（原文，逐条可复核）
+
+`logs/trading_2026-11-24.log` 全天**唯一**一条 `[告警闭环]` 消费行：
+
+```
+2026-11-24 10:24:29.192 | WARNING  | unknown   | pid=0     | - | risk.global_risk:_check_alert_intervention:389 -
+[告警闭环] 已消费干预信号 global_pause，暂停开新仓:
+[干预·alert_engine] [自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.7007, threshold=0.25)
+```
+
+- 写主＝**实盘引擎本身**（该行在实盘权威日志里；pid 位显示 `unknown/pid=0` 是 #288 未装载，不是测试进程）。
+  `data/intervention_signal.json` 已被消费并删除（现 ABSENT）。
+- `data/intervention_history.json`（mtime 10:24:21）里同签名 `global_pause` 的历史行共 6 条：
+  11-23 15:23:14 / 16:04:11 / 16:29:13 / 17:28:36 / 20:50:25（`value=0.9947`）
+  ＋ 11-24 10:24:21（`value=0.7007`）⇒ 这是**告警环自己的周期性既有行为**，不是本轮新造的路径，
+  也不是测试伪造（测试伪造那一类在 #147/#209 已单独收口）。
+- `data/risk_status.json`（mtime 10:30:06→10:30:15）：`is_paused=true`、`pause_time=2026-11-24T10:24:29.192243`、
+  `pause_reason` 就是上面那条 `[干预·alert_engine]`、`last_resume_time=null`、
+  `current_equity=29.9819`、`peak_equity=156.9732`、`effective_peak=30.0284`、`current_drawdown=0.0015485`、
+  `tier_triggered` 三档全 false。
+- KillSwitch：`data/kill_switch_state.json` `enabled=false`，`saved_at=2026-11-23T14:25:37`（mtime 未变）⇒ 未上膛。
+- 心跳：pid **65972**、uptime 8,341.7 s、`data/heartbeat.json` age 8.1 s ⇒ 实盘栈未被重启、无计划外重启。
+- 10:24 之后的 1,516 行权威日志中，命中 `place_order|下单|submit_order|cancel_order|撤单|close_position|平仓|kill_switch`
+  的行数＝**0** ⇒ 这次暂停只收紧闸门（停开新仓），零下单、零撤改、零平仓。
+
+## 2. 为什么这条读数必须更正我先前说过的话
+
+第 70 轮观察窗收口时我写过：boot 08:10:55 把 `effective_peak` 重置成 30.0284 之后，
+「**回撤维度不再能暂停任何东西**」（依据是 `core/equity_monitor.py:315` 的 `effective_peak` 未被暂停链使用）。
+
+10:24:29 的实盘事件**推翻**了这句话的适用范围：暂停链根本不看 `risk_status.json` 落盘的
+`current_drawdown`，它看的是告警评估器自己算出的 `drawdown_pct`——`eval/alert_evaluator.py:250-252`
+
+```python
+dd = safe_float(rm.get("current_drawdown", 0), 0.0)
+metrics["drawdown_pct"] = dd
+```
+
+而规则在 `monitoring/alert_registry.py:196-207`：`max_drawdown_breach`，
+`metric="drawdown_pct"`、`threshold=0.25`、`comparison="gte"`、`severity=EMERGENCY`、
+`actions=["pause_trading","close_all_positions","notify_admin"]`；下发时 `_dispatch_alert_actions`
+把动作**固定成** `action="global_pause"`（`eval/alert_evaluator.py:43`），写
+`data/intervention_signal.json`，由 `risk/global_risk.py:389` 消费。
+（`_PAUSE_ACTIONS` 白名单含 `pause_trading` ⇒ 这条规则**确实**有资格下发暂停。）
+
+结论：回撤维度**仍然在暂停实盘开仓**，用的是与磁盘快照不同源的一个数——
+同一个指标名 `drawdown_pct`，实盘暂停判据读到 **0.7007**，`risk_status.json` 落盘 **0.0015**，差 **≈450 倍**。
+
+## 3. 0.7007 的分母归因——尚未闭合，不猜
+
+能精确给出 0.7007 的候选只有两对分子/分母，二者都还不能从磁盘证明是哪个：
+
+| 候选 | peak | 分子 equity | 算式 | 与磁盘证据 |
+|---|---|---|---|---|
+| A | ≈100.1700（磁盘上不存在这个数） | 29.9819（当前权益） | (100.17-29.98)/100.17 = 0.7007 | `risk_status`/`equity_monitor_state` 都没有 100.17 |
+| B | 156.9732（= `risk_status.peak_equity`） | ≈46.98 | (156.97-46.98)/156.97 = 0.7007 | 当前权益是 29.98，不是 46.98 |
+
+⇒ 要么分母是个磁盘上不可读的内存量（候选 A），要么分子是个过期快照（候选 B）。
+两种都需要**进程内**读数才能区分，而 #284/#290 已经证明这类数在看板上没有出口。
+所以本轮只登记为 **#298**：`drawdown_pct` 的暂停判据**值本身不可读**，
+因此「谁把它算成 0.7007」在磁盘上不可判。
+`data/equity_monitor_state.json` 里 `peak_equity=30.0373`（`peak_equity_time` 07:56:43）
+说明 EquityMonitor 自己的峰值是 30.04 量级，与候选 A、B 都不吻合 ⇒ 至少存在**第三个**峰值口径。
+
+## 4. 与既有缺陷的关系（不重复开）
+
+- **#286（暂停语义，运营者已签字）**：这次是它第一条**实盘正证**——暂停会自己回来，
+  回来的时间＝boot 后 2 h 13 min，触发者＝告警→干预闭环而不是 tier 回撤分支。
+  我原先「重置 effective_peak 后回撤不再触发暂停」的推论**作废**。
+- **#270 同族**：同名指标多分母（那里是冲突率，这里是回撤率）。
+- **#282 同族**：`risk_status.json` 的 `current_drawdown`（30.0284 分母）与告警判据（另一个分母）
+  由不同代码路径产出，读者无法从文件区分。
+- **#284/#290 同族**：判据值没有可读出口 ⇒ 归因停在候选表，不能签字结案。
+- **#147/#209**：这次**不是**测试伪造的告警/干预，11-23 那五条同签名历史足以排除。
+
+## 5. 本轮动作边界
+
+零资金动作：没有解除暂停、没有改 `is_paused`、没有写 `intervention_signal.json`、
+没有动 KillSwitch、没有注资、没有撤改任何挂单。
+`is_paused=true` 的方向是**保护性**（只停开新仓），与「限流开仓是当前策略姿态」一致，
+因此不需要紧急处置；但**是否人工解除暂停属运营者决策**，本轮不代做。

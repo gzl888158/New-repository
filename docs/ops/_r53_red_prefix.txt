@@ -1,0 +1,116 @@
+============================= test session starts =============================
+collected 12 items
+
+tests\unit\test_alert_delivery_receipt_ledger.py FFFFFF.FFFFF            [100%]
+
+================================== FAILURES ===================================
+_____________ test_no_channel_alert_still_writes_durable_receipt ______________
+tests\unit\test_alert_delivery_receipt_ledger.py:100: in test_no_channel_alert_still_writes_durable_receipt
+    assert len(rows) == 1, f"无通道告警没有留下持久回执（rows={rows}）——投递丢失再次不可检测"
+E   AssertionError: 无通道告警没有留下持久回执（rows=[]）——投递丢失再次不可检测
+E   assert 0 == 1
+E    +  where 0 = len([])
+---------------------------- Captured stderr call -----------------------------
+2026-11-22 00:54:23.313 | CRITICAL | monitoring.alert_manager:send_alert:91 - Alert [CPU_HIGH]: CPU 92% 持续 3 分钟
+2026-11-22 00:54:23.314 | WARNING  | monitoring.alert_manager:_send_with_retry:218 - Alert delivery exhausted retries: channel=email type=CPU_HIGH
+2026-11-22 00:54:23.315 | WARNING  | monitoring.alert_manager:_fallback_to_file:229 - Alert fallback written: data/alerts_failed\alerts_2026-11-22.jsonl
+2026-11-22 00:54:23.315 | CRITICAL | monitoring.alert_manager:send_alert:109 - [alert-delivery] CRITICAL 告警所有通道投递失败，已写 fallback: CPU_HIGH: CPU 92% 持续 3 分钟
+____________ test_each_provider_attempted_is_named_in_the_receipt _____________
+tests\unit\test_alert_delivery_receipt_ledger.py:119: in test_each_provider_attempted_is_named_in_the_receipt
+    assert len(rows) == 1, rows
+E   AssertionError: []
+E   assert 0 == 1
+E    +  where 0 = len([])
+---------------------------- Captured stderr call -----------------------------
+2026-11-22 00:54:23.431 | ERROR    | monitoring.alert_manager:send_alert:91 - Alert [CPU_HIGH]: CPU 92% 持续 3 分钟
+2026-11-22 00:54:23.432 | WARNING  | monitoring.alert_manager:_send_with_retry:218 - Alert delivery exhausted retries: channel=webhook type=CPU_HIGH
+2026-11-22 00:54:23.432 | WARNING  | monitoring.alert_manager:_fallback_to_file:229 - Alert fallback written: data/alerts_failed\alerts_2026-11-22.jsonl
+_____________ test_delivered_receipt_names_the_successful_channel _____________
+tests\unit\test_alert_delivery_receipt_ledger.py:134: in test_delivered_receipt_names_the_successful_channel
+    assert len(rows) == 1, rows
+E   AssertionError: []
+E   assert 0 == 1
+E    +  where 0 = len([])
+---------------------------- Captured stderr call -----------------------------
+2026-11-22 00:54:23.441 | WARNING  | monitoring.alert_manager:send_alert:91 - Alert [CPU_HIGH]: CPU 92% 持续 3 分钟
+___________ test_filtered_and_rate_limited_alerts_write_no_receipt ____________
+tests\unit\test_alert_delivery_receipt_ledger.py:146: in test_filtered_and_rate_limited_alerts_write_no_receipt
+    assert len(rows) == 1, f"被过滤/去重的告警写了 {len(rows)} 条回执（应为 1 条）：{rows}"
+E   AssertionError: 被过滤/去重的告警写了 0 条回执（应为 1 条）：[]
+E   assert 0 == 1
+E    +  where 0 = len([])
+---------------------------- Captured stderr call -----------------------------
+2026-11-22 00:54:23.449 | WARNING  | monitoring.alert_manager:send_alert:91 - Alert [CPU_HIGH]: CPU 90% 持续 3 分钟
+2026-11-22 00:54:23.449 | WARNING  | monitoring.alert_manager:send_alert:117 - No alert providers configured with credentials
+2026-11-22 00:54:23.452 | DEBUG    | monitoring.alert_manager:send_alert:72 - Alert content dedup: CPU_HIGH:BTC-USDT-SWAP:CPU #% 持续 # 分钟
+2026-11-22 00:54:23.452 | DEBUG    | monitoring.alert_manager:send_alert:72 - Alert content dedup: CPU_HIGH:BTC-USDT-SWAP:CPU #% 持续 # 分钟
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.453 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.459 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.459 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.459 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.459 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.459 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.462 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+2026-11-22 00:54:23.463 | DEBUG    | monitoring.alert_manager:send_alert:65 - Alert rate limited: CPU_HIGH:BTC-USDT-SWAP
+_________________ test_delivery_verdict_vocabulary_is_closed __________________
+tests\unit\test_alert_delivery_receipt_ledger.py:150: in test_delivery_verdict_vocabulary_is_closed
+    from monitoring.alert_manager import DELIVERY_VERDICT_PREFIXES
+E   ImportError: cannot import name 'DELIVERY_VERDICT_PREFIXES' from 'monitoring.alert_manager' (E:\新建文件夹\okx_quant_trading\monitoring\alert_manager.py)
+____________ test_default_fallback_dir_is_under_resolved_data_dir _____________
+tests\unit\test_alert_delivery_receipt_ledger.py:180: in test_default_fallback_dir_is_under_resolved_data_dir
+    assert os.path.isdir(os.path.join(sandbox, "alerts_failed")), (
+E   AssertionError: fallback 未落进沙箱：manager._fallback_dir=data/alerts_failed
+E   assert False
+E    +  where False = <built-in function _path_isdir>('C:\\Users\\A\\AppData\\Local\\Temp\\okxqt_alert_receipt_f9351w4x\\alerts_failed')
+E    +    where <built-in function _path_isdir> = <module 'ntpath' (frozen)>.isdir
+E    +      where <module 'ntpath' (frozen)> = os.path
+E    +    and   'C:\\Users\\A\\AppData\\Local\\Temp\\okxqt_alert_receipt_f9351w4x\\alerts_failed' = <function join at 0x0000024F8D2E8C20>('C:\\Users\\A\\AppData\\Local\\Temp\\okxqt_alert_receipt_f9351w4x', 'alerts_failed')
+E    +      where <function join at 0x0000024F8D2E8C20> = <module 'ntpath' (frozen)>.join
+E    +        where <module 'ntpath' (frozen)> = os.path
+---------------------------- Captured stderr call -----------------------------
+2026-11-22 00:54:23.480 | CRITICAL | monitoring.alert_manager:send_alert:91 - Alert [CPU_HIGH]: CPU 92% 持续 3 分钟
+2026-11-22 00:54:23.480 | WARNING  | monitoring.alert_manager:_send_with_retry:218 - Alert delivery exhausted retries: channel=webhook type=CPU_HIGH
+2026-11-22 00:54:23.483 | WARNING  | monitoring.alert_manager:_fallback_to_file:229 - Alert fallback written: data/alerts_failed\alerts_2026-11-22.jsonl
+2026-11-22 00:54:23.483 | CRITICAL | monitoring.alert_manager:send_alert:109 - [alert-delivery] CRITICAL 告警所有通道投递失败，已写 fallback: CPU_HIGH: CPU 92% 持续 3 分钟
+___________ test_critical_log_line_becomes_one_receipt_per_skeleton ___________
+tests\unit\test_alert_delivery_receipt_ledger.py:200: in test_critical_log_line_becomes_one_receipt_per_skeleton
+    from monitoring.alert_manager import install_critical_log_bridge, uninstall_critical_log_bridge
+E   ImportError: cannot import name 'install_critical_log_bridge' from 'monitoring.alert_manager' (E:\新建文件夹\okx_quant_trading\monitoring\alert_manager.py)
+______________ test_bridge_dedups_by_number_normalised_skeleton _______________
+tests\unit\test_alert_delivery_receipt_ledger.py:221: in test_bridge_dedups_by_number_normalised_skeleton
+    from monitoring.alert_manager import install_critical_log_bridge, uninstall_critical_log_bridge
+E   ImportError: cannot import name 'install_critical_log_bridge' from 'monitoring.alert_manager' (E:\新建文件夹\okx_quant_trading\monitoring\alert_manager.py)
+___________ test_bridge_does_not_recurse_on_its_own_delivery_lines ____________
+tests\unit\test_alert_delivery_receipt_ledger.py:237: in test_bridge_does_not_recurse_on_its_own_delivery_lines
+    from monitoring.alert_manager import install_critical_log_bridge, uninstall_critical_log_bridge
+E   ImportError: cannot import name 'install_critical_log_bridge' from 'monitoring.alert_manager' (E:\新建文件夹\okx_quant_trading\monitoring\alert_manager.py)
+___________________ test_uninstalled_bridge_stops_recording ___________________
+tests\unit\test_alert_delivery_receipt_ledger.py:252: in test_uninstalled_bridge_stops_recording
+    from monitoring.alert_manager import install_critical_log_bridge, uninstall_critical_log_bridge
+E   ImportError: cannot import name 'install_critical_log_bridge' from 'monitoring.alert_manager' (E:\新建文件夹\okx_quant_trading\monitoring\alert_manager.py)
+___________________ test_install_is_idempotent_per_process ____________________
+tests\unit\test_alert_delivery_receipt_ledger.py:262: in test_install_is_idempotent_per_process
+    from monitoring.alert_manager import install_critical_log_bridge, uninstall_critical_log_bridge
+E   ImportError: cannot import name 'install_critical_log_bridge' from 'monitoring.alert_manager' (E:\新建文件夹\okx_quant_trading\monitoring\alert_manager.py)
+=========================== short test summary info ===========================
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_no_channel_alert_still_writes_durable_receipt
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_each_provider_attempted_is_named_in_the_receipt
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_delivered_receipt_names_the_successful_channel
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_filtered_and_rate_limited_alerts_write_no_receipt
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_delivery_verdict_vocabulary_is_closed
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_default_fallback_dir_is_under_resolved_data_dir
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_critical_log_line_becomes_one_receipt_per_skeleton
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_bridge_dedups_by_number_normalised_skeleton
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_bridge_does_not_recurse_on_its_own_delivery_lines
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_uninstalled_bridge_stops_recording
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_install_is_idempotent_per_process
+======================== 11 failed, 1 passed in 0.88s =========================

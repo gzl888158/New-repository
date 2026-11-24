@@ -131,20 +131,50 @@ def metrics(edges: Dict[str, Set[str]]) -> dict:
 
 
 def evaluate(current: dict, baseline: dict) -> Tuple[List[str], List[str]]:
-    """返回 (违规, 提示)。违规为空即通过。"""
+    """返回 (违规, 提示)。违规为空即通过。
+
+    #292：基线漏登记的包（`complexity_freeze.PRODUCTION_DIRS` 扩面后被动进入扫描）
+    与「本轮真新增的耦合」必须分开措辞。把首次可见的既有环说成「新增包级双向依赖环」
+    ＝让门禁输出反向结论（与 #290 同族：读数的形状没问题，结论的归属错了）。
+    两类都仍然红：扩面项要么把耦合修成单向，要么显式 --update 重锚并留痕。
+    """
     violations: List[str] = []
     infos: List[str] = []
 
+    base_out = baseline.get("fan_out", {})
+    new_pkgs = sorted(set(current["fan_out"]) - set(base_out))
+    if new_pkgs:
+        # 一行只挂一个标签：这里若写 "[A]"/"[B]"，任何按标签取判词的谓词都会误命中（#289 同族）
+        violations.append(
+            f"[S] 口径扩面：{', '.join(new_pkgs)} 首次纳入扫描"
+            f"（基线 {len(base_out)} 包 -> 现 {len(current['fan_out'])} 包）"
+            f"⇒ 下列 A/B 条目的归属是既有耦合，非本轮新增"
+        )
+
     base_cycles = set(baseline.get("cycles", []))
     for cycle in current["cycles"]:
-        if cycle not in base_cycles:
+        if cycle in base_cycles:
+            continue
+        left, _, right = cycle.partition(" <-> ")
+        if new_pkgs and (left in new_pkgs or right in new_pkgs):
+            violations.append(
+                f"[A] 包级双向依赖环 {cycle}；因 {', '.join(new_pkgs)} 扩面才首次可见"
+                f"＝既有耦合，须单独一轮改单向（共享逻辑下沉 kernel/，或按接口注入），"
+                f"确认接受现状再 --update 冻结并留痕"
+            )
+        else:
             violations.append(
                 f"[A] 新增包级双向依赖环 {cycle}；请改为单向依赖"
                 f"（共享逻辑下沉 kernel/，或按接口注入）"
             )
 
-    base_out = baseline.get("fan_out", {})
     for pkg, deps in current["fan_out"].items():
+        if pkg in new_pkgs:
+            violations.append(
+                f"[B] 包 {pkg} 首次纳入扫描：fan-out {len(deps)}"
+                f"（{', '.join(deps)}）⇒ 无历史可比，须 --update 建立基线"
+            )
+            continue
         allowed = set(base_out.get(pkg, []))
         added = sorted(set(deps) - allowed)
         if added:
@@ -162,6 +192,17 @@ def evaluate(current: dict, baseline: dict) -> Tuple[List[str], List[str]]:
     if hubs:
         infos.append("高 fan-in 包（>=8）: " + ", ".join(f"{p}({n})" for p, n in hubs))
     return violations, infos
+
+
+def scope_delta(current: dict, baseline: dict) -> Tuple[List[str], List[str]]:
+    """#292：重锚回执必须说清「口径变了多少包」，否则读者无法区分「冻结既有现实」与
+    「批准新增耦合」。基线没有旧快照时（首次建基线）返回空对，不能伪造差集。
+    """
+    if not baseline.get("fan_out"):
+        return [], []
+    base_pkgs = set(baseline["fan_out"])
+    cur_pkgs = set(current.get("fan_out", {}))
+    return sorted(cur_pkgs - base_pkgs), sorted(base_pkgs - cur_pkgs)
 
 
 def baseline_path(root: Path) -> Path:
@@ -200,6 +241,18 @@ def update(root: Path) -> dict:
     return snapshot
 
 
+def previous_baseline(root: Path) -> dict:
+    """#292：重锚前先把旧基线读出来，否则口径变更量当场不可知。"""
+    path = baseline_path(root)
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
 def report(root: Path) -> str:
     snap = scan(root)
     lines = [
@@ -231,9 +284,16 @@ def main(argv=None) -> int:
         print(report(root))
         return 0
     if args.update:
+        prev = previous_baseline(root)          # 必须先读：update() 会覆盖同一份文件
         snap = update(root)
         print(f"基线已刷新: {baseline_path(root)}")
         print(f"  包数={len(snap['fan_out'])} 环数={len(snap['cycles'])}")
+        added, removed = scope_delta(snap, prev)
+        if added or removed:
+            print(f"  [S] 口径变更 新纳入={', '.join(added) or '无'} "
+                  f"移出={', '.join(removed) or '无'}（对比上一份基线）")
+        if snap["cycles"]:
+            print(f"  既有环（本次仅冻结现状，不等于批准）: {', '.join(snap['cycles'])}")
         return 0
 
     try:

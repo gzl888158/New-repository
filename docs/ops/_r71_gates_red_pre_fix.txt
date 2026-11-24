@@ -1,0 +1,205 @@
+# 第 71 轮 #292/#294 改前红证——由生产全量回归自动取得（非人工复现）
+# 回归入口：scripts/ops/run_regression_lowprio.ps1（STAMP 2026-11-24T09:59:17 files=1005 commit=96f7edb，BelowNormal）
+# 背书（汇总行唯一口径 #137/#146，双路逐字节一致）：
+#   pytest 输出末行 == runner 的 SUMMARY: 行
+#   =========== 2 failed, 6910 passed, 73 warnings in 460.14s (0:07:40) ===========
+# 计数自证：collected 6912 items = 6910 passed + 2 failed（无 skipped/error 差额）
+# #236 回执：全程无 ENDORSEMENT-VOID ⇒ 窗内未保存 tracked .py / complexity_baseline.json
+# 红因归因：
+#   1) test_architecture_metrics.py::test_live_repo_matches_committed_baseline（:183）＝#292
+#      architecture_metrics.py:44/65 复用 complexity_freeze.PRODUCTION_DIRS（单一口径），本轮 #262 把
+#      dashboard/visualize 登记为生产目录 ⇒ 架构节点集被动扩面，而 architecture_baseline.json
+#      （19 包、无 dashboard 键、generated_at 2026-11-23T11:53:03）仍是窄口径 ⇒ 门禁把「首次纳入扫描」
+#      说成「新增包级双向依赖环」——措辞是反的：core/dashboard_engine.py:8 的 from dashboard.engine import *
+#      在 1206753 已存在（git grep 证实），且 git show --stat 2e9d66d -- scripts/architecture_metrics.py 为空。
+#   2) test_complexity_freeze.py::test_update_then_check_roundtrip（:183）＝#294
+#      update() 对 unclassified+phantom 一律 RuntimeError；迷你树夹具 unclassified=[] 而 phantom=25 条
+#      （登记目录在该树必然不存在）⇒ 任何部分树都无法重锚，元门禁自身失去可执行性。
+#      藏代码的必要条件是「存在但未登记」（unclassified），phantom 不藏 LOC ⇒ 应降级为提示。
+# 取证编码教训（#223 同族，不是新缺陷）：runner 的 -Out 落地是 cp936/GBK，
+#   用 encoding='utf-8' 读会得到乱码——本段已按 gbk 解码后重写为 UTF-8。
+# 本文件本身以 -X utf8 写出（否则 CJK 在 GBK 默认码下会二次损坏）。
+
+================================== FAILURES ===================================
+__________________ test_live_repo_matches_committed_baseline __________________
+tests\unit\test_architecture_metrics.py:183: in test_live_repo_matches_committed_baseline
+    assert violations == [], (
+E   AssertionError: 架构指标门禁未通过：
+E     [A] 新增包级双向依赖环 core <-> dashboard；请改为单向依赖（共享逻辑下沉 kernel/，或按接口注入）
+E     [B] 包 core 新增依赖 dashboard（fan-out 9 -> 10）；确有必要请 --update 并说明理由
+E     [B] 包 dashboard 新增依赖 analysis, backtest, configs, core, data, decision, eval, execution, kernel, monitoring, orchestration, review, risk, sandbox（fan-out 0 -> 14）；确有必要请 --update 并说明理由
+E     [B] 包 visualize 新增依赖 utils（fan-out 0 -> 1）；确有必要请 --update 并说明理由
+E     
+E     如确认接受，执行 python scripts/architecture_metrics.py --update 并说明理由
+E   assert ['[A] 新增包级双向依...update 并说明理由'] == []
+E     
+E     Left contains 4 more items, first extra item: '[A] 新增包级双向依赖环 core <-> dashboard；请改为单向依赖（共享逻辑下沉 kernel/，或按接口注入）'
+E     Use -v to get more diff
+______________________ test_update_then_check_roundtrip _______________________
+tests\unit\test_complexity_freeze.py:183: in test_update_then_check_roundtrip
+    snap = cf.update(tmp_path)
+           ^^^^^^^^^^^^^^^^^^^
+scripts\complexity_freeze.py:224: in update
+    raise RuntimeError(
+E   RuntimeError: 拒绝重锚：冻结口径本身有漏洞，先把目录归类再 --update
+E     alembic 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     analysis 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     app 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     backtest 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     configs 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     dashboard 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     data 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     decision 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     eval 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     examples 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     execution 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     kernel 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     live 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     monitoring 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     orchestration 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     review 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     risk 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     sandbox 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     scripts 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     services 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     strategies 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     tests 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     tools 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     utils 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+E     visualize 在登记表内但目录不存在或没有任何 .py（口径静默缩水）
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/parity/test_parity_grid.py: 24 warnings
+  E:\新建文件夹\okx_quant_trading\strategies\grid_strategy\_grid_order.py:211: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    f"(UTC {datetime.utcnow().hour:02d}:00)"
+
+tests/unit/test_capital_attrition.py::test_config_loading
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_analyzer_import_and_init
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_analyzer_import_and_init returned <class 'kernel.capital_attrition_analyzer.CapitalAttritionAnalyzer'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_capital_manager_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_capital_manager_integration returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_config_loading
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_capital_manager_import
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_capital_manager_import returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_dynamic_allocator_import
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_dynamic_allocator_import returned <class 'risk.dynamic_allocator.DynamicAllocator'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:206: RuntimeWarning: Degrees of freedom <= 0 for slice
+    ret = _var(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:198: RuntimeWarning: invalid value encountered in scalar divide
+    ret = ret.dtype.type(ret / rcount)
+
+tests/unit/test_dashboard.py::test_01_engine_initialization
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:121: RuntimeWarning: [#211] 测试库 test_dashboard_v3.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_63364\test_dashboard_v3.db（实盘 data/ 只有实盘进程可写）
+    warnings.warn(
+
+tests/unit/test_dashboard.py::test_11_full_dashboard
+tests/unit/test_dashboard.py::test_11_full_dashboard
+tests/unit/test_dashboard.py::test_18_funding_trend
+tests/unit/test_dashboard.py::test_21_market_overview
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:240: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_dashboard.py::test_12_edge_cases
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:121: RuntimeWarning: [#211] 测试库 nonexistent_test.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_63364\nonexistent_test.db（实盘 data/ 只有实盘进程可写）
+    warnings.warn(
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:88: PyparsingDeprecationWarning: 'parseString' deprecated - use 'parse_string'
+    parse = parser.parseString(pattern)
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:92: PyparsingDeprecationWarning: 'resetCache' deprecated - use 'reset_cache'
+    parser.resetCache()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_mathtext.py:45: PyparsingDeprecationWarning: 'enablePackrat' deprecated - use 'enable_packrat'
+    ParserElement.enablePackrat()
+
+tests/unit/test_state_guard.py::test_live_mode_writes_nothing_at_all
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored, test_created.json<-created_not_removed
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_files_absent_while_live_are_not_recreated
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: kill_switch_state.json<-deleted_not_restored
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_new_file_created_while_live_is_not_deleted
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: profit_lock_state.json<-created_not_removed
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_restart_mid_session_is_flagged_not_replayed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_delete_batch_beyond_the_cap_is_suppressed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:624: RuntimeWarning: [state-guard] 快照缺失或与 C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-2051\test_delete_batch_beyond_the_c0\data 对不上，11 个 data/*.json 的"测试新建"判定不可信，已取消清理（宁可留脏也不误删实盘状态，请人工确认）: junk_0.json, junk_1.json, junk_10.json, junk_2.json, junk_3.json, junk_4.json, junk_5.json, junk_6.json, junk_7.json, junk_8.json, junk_9.json
+    warnings.warn(
+
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\sqlalchemy\engine\default.py:941: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: grid_adaptive_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

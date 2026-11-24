@@ -1,0 +1,76 @@
+第 71 轮 · #292 / #294 修复后回执（工具与门禁批·本轮自造缺陷收口）
+生成：2026-11-24（本地时间，回归前）　写入者：Qoder agent　编码：UTF-8（#223 契约：证据写入必须 -X utf8）
+
+改前红证：docs/ops/_r71_gates_red_pre_fix.txt（同一次权威回归 2 failed / 6910 passed / 460.14s）
+  ① tests/unit/test_architecture_metrics.py::test_live_repo_matches_committed_baseline → #292
+  ② tests/unit/test_complexity_freeze.py::test_update_then_check_roundtrip → #294
+
+──────────────────────────────────────────────────────────────
+#292 口径扩面未联动重锚（架构门禁输出反向结论）
+──────────────────────────────────────────────────────────────
+机制：`architecture_metrics.py` 刻意复用 `complexity_freeze.PRODUCTION_DIRS`（单一口径），
+所以 #262 把 dashboard/visualize 纳入生产口径时，架构门禁的节点集**被动扩面**；
+旧 `architecture_baseline.json` 只有 19 包 ⇒ `core <-> dashboard` 这条**改前就存在**的环
+（`core/dashboard_engine.py:8` 的再导出垫片，早于 1206753）被说成「新增包级双向依赖环」。
+读数的形状没错，结论的归属错了（#290 同族）。
+
+修复（scripts/architecture_metrics.py）：
+  · evaluate() 先算 new_pkgs = 现扫描包 − 基线包，非空则出一条 [S] 口径扩面；
+  · 环的归属分叉：任一侧属 new_pkgs ⇒ 「因扩面才首次可见＝既有耦合，须单独一轮改单向」；
+    两侧都在基线 ⇒ 仍然「新增包级双向依赖环」（反向用例已锁）；两类都保持红。
+  · 新增 scope_delta() + previous_baseline()：--update 先读旧基线再覆盖，
+    回执必须说清口径变更量，否则读者无法区分「冻结既有现实」与「批准新增耦合」。
+  · [S] 行不再嵌 "[A]"/"[B]" 字样：一行一个标签，按标签取判词的谓词才不会误命中
+    （这条是本轮两条红单测逼出来的，见下）。
+
+重锚回执（python -X utf8 scripts/architecture_metrics.py --update）：
+  基线已刷新: E:\新建文件夹\okx_quant_trading\scripts\architecture_baseline.json
+    包数=21 环数=1
+    [S] 口径变更 新纳入=dashboard, visualize 移出=无（对比上一份基线）
+    既有环（本次仅冻结现状，不等于批准）: core <-> dashboard
+
+重锚后检查：
+  [architecture-metrics][info] 高 fan-in 包（>=8）: utils(15), kernel(13)
+  [architecture-metrics] PASS 包=21 环=1 (基线 环=1)
+
+登记：#293（登记不修）= core <-> dashboard 与 visualize -> utils 是真实既有耦合，
+      本次 --update 只是把现状冻结成可比基线，不等于批准；改单向需单独一轮。
+
+──────────────────────────────────────────────────────────────
+#294 update() 拒绝条件过宽（phantom 误当口径漏洞）
+──────────────────────────────────────────────────────────────
+机制：#292 的修复要跑复杂度门禁单测，`test_update_then_check_roundtrip` 在
+`cf.update(tmp_path)` 上抛「拒绝重锚」——迷你树里 25 个登记目录不存在＝phantom，
+而 phantom 藏不了任何代码（目录不在就没有 .py，不缩水量）。原把 phantom 与
+unclassified 并列当作洞 ⇒ 任何部分树（单测夹具、子集检出）永远建不了基线，
+元门禁自身失去可执行性（真实树 unclassified=0、phantom=0，所以只有 fixture 暴露它）。
+
+修复（scripts/complexity_freeze.py）：
+  · update()：拒绝条件收窄到 scope["unclassified"]；
+  · check()：phantom 从 violations 移到 infos（措辞仍写「不存在」，可被谓词命中）；
+  · 模块 docstring 规则 D 补一句归属区分（能量代码的只有 unclassified）。
+
+重锚后检查：
+  [complexity-freeze] PASS  文件=491 LOC=248579 (基线 248579)
+
+──────────────────────────────────────────────────────────────
+本轮新增/改写的用例（双向可证伪）
+──────────────────────────────────────────────────────────────
+tests/unit/test_r71_tooling_gates_222_223_236_262.py
+  test_292_genuine_new_cycle_is_still_called_new          两侧都在基线 ⇒ 必是「新增」，不被 [S] 洗绿
+  test_292_newly_scanned_package_cycle_is_attributed_to_scope_widening  首次可见 ⇒ [S]+既有耦合，禁止「新增」措辞
+  test_292_reanchor_receipt_reports_the_scope_change      added/removed 双向 + 首次建基线不伪造差集
+  test_292_committed_arch_baseline_covers_the_widened_package_set  基线真带 dashboard/visualize，且 am.check(ROOT) 无违规
+  test_294_phantom_only_tree_can_reanchor_and_stays_green  phantom-only ⇒ 可重锚、violations 空、phantom 落 infos
+  test_294_unclassified_still_refuses_reanchor_and_reds_check  unclassified ⇒ 必抛 + check() 判 [D] 违规而非提示
+tests/unit/test_architecture_metrics.py
+  test_rule_b_new_package_with_dependencies_violated      改判为「首次纳入扫描」措辞（旧措辞是 #292 本身）
+  test_rule_s_tag_line_carries_only_its_own_tag           标签词汇表唯一性
+
+ targeted 三文件：53 passed in 22.99s
+  （期间 state-guard 报 polluted_not_restored，是实盘周期写、非本轮改动＝#123 家族既有登记）
+
+运维教训（本轮自记）：
+  · 架构门禁不在我的临时 pre-commit 门禁束里，所以 #292 只在全量回归（8 分钟）才现形
+    ⇒ 下一批把 architecture_metrics --check 并入门禁束。
+  · runner 输出落盘是 cp936/GBK，取证读回必须按 gbk 解码，否则中文全是 mojibake。

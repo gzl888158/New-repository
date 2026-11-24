@@ -126,13 +126,34 @@ def test_rule_b_fan_out_reduction_allowed(tree):
 
 
 def test_rule_b_new_package_with_dependencies_violated(tree):
+    """首次纳入扫描的包＝无历史可比：必须仍然红，但不得谎称「新增依赖」（#292）。
+
+    旧措辞把 `analysis 新增依赖 core` 当成结论，而基线里根本没有 analysis 这一行，
+    差集是从空集算起的——与「既有耦合因扩面才首次可见」输出形状相同、归属相反。
+    """
     baseline = _baseline(tree)
     _make_tree(tree, {
         "analysis/__init__.py": "",
         "analysis/c.py": "from core.a import x\n",
     })
     v, _, _ = _violations(tree, baseline)
-    assert any("[B]" in x and "analysis 新增依赖 core" in x for x in v)
+    assert any("[B]" in x and "analysis 首次纳入扫描" in x and "core" in x for x in v), v
+    assert any(x.startswith("[S] 口径扩面：analysis") for x in v), v
+    assert not any("analysis 新增依赖" in x for x in v), (
+        "#292：无历史的包被说成新增依赖＝门禁输出反向结论：" + str(v))
+
+
+def test_rule_s_tag_line_carries_only_its_own_tag(tree):
+    """一行一个标签：[S] 说明里嵌 [A]/[B] 会让按标签取判词的谓词误命中（#289 同族）。"""
+    baseline = _baseline(tree)
+    _make_tree(tree, {
+        "analysis/__init__.py": "",
+        "analysis/c.py": "from utils.helpers import safe_float\n",
+    })
+    v, _, _ = _violations(tree, baseline)
+    scope_lines = [x for x in v if x.startswith("[S]")]
+    assert scope_lines, v
+    assert not any(tag in line for line in scope_lines for tag in ("[A]", "[B]")), scope_lines
 
 
 # ── fan-in 仅报告 ────────────────────────────────────────────

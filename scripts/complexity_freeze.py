@@ -11,6 +11,8 @@
      软上限——阻止新增"巨石函数"。
   D.（#262）口径自检：顶层含 .py 的目录必须显式归类为生产/非生产，登记表不得
      指向不存在的目录——否则整包静默出局，"总量没涨"可能只是搬出了视野。
+     #294：只有"存在但未登记"（unclassified）算违规（它才真能量代码）；
+     "登记但不存在"（phantom）不缩水量，降为提示，否则部分树永远无法重锚。
 
 任何增长必须显式执行 `python scripts/complexity_freeze.py --update` 刷新基线，
 基线 diff 即审计痕迹（汇报时须说明净增行数与理由）。
@@ -212,14 +214,19 @@ def check(root: Path) -> Tuple[List[str], List[str], dict, dict]:
     snapshot = scan(root, int(baseline.get("func_soft_limit", FUNC_SOFT_LIMIT)))
     violations, infos = evaluate(snapshot, baseline)
     scope = scope_audit(root)
-    violations += [f"[D] 口径漏洞 {item}" for item in scope["unclassified"] + scope["phantom"]]
-    infos += [f"口径提示 {item}" for item in scope["empty_prod"]]
+    # #294：只有 unclassified 能藏代码（存在但未登记）。phantom＝登记目录不存在，
+    # 里面本来就没有 .py ⇒ 不缩水量，降级为提示；否则任何部分树都无法重锚，元门禁失去可执行性。
+    violations += [f"[D] 口径漏洞 {item}" for item in scope["unclassified"]]
+    infos += [f"口径提示 {item}" for item in scope["phantom"] + scope["empty_prod"]]
     return violations, infos, snapshot, baseline
 
 
 def update(root: Path) -> dict:
     scope = scope_audit(root)
-    holes = scope["unclassified"] + scope["phantom"]
+    # #294：拒绝条件只保留 unclassified（存在但未登记＝真能藏代码）。
+    # phantom＝登记目录不在，里面本来就没有 .py，重锚不会掩盖任何量；把它当漏洞
+    # 会让任何部分树（单测 fixture、子集检出）永远无法建基线，元门禁失去可执行性。
+    holes = scope["unclassified"]
     if holes:
         raise RuntimeError(
             "拒绝重锚：冻结口径本身有漏洞，先把目录归类再 --update\n  " + "\n  ".join(holes))

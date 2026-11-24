@@ -41,6 +41,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 _FREEZE = ROOT / "scripts" / "complexity_freeze.py"
+_ARCH = ROOT / "scripts" / "architecture_metrics.py"
 _GUARD = ROOT / "scripts" / "ops" / "py_mutation_guard.py"
 _PS1 = ROOT / "scripts" / "ops" / "run_regression_lowprio.ps1"
 _PYPROJECT = ROOT / "pyproject.toml"
@@ -51,6 +52,9 @@ _spec.loader.exec_module(cf)
 _gspec = importlib.util.spec_from_file_location("py_mutation_guard_r71", _GUARD)
 pg = importlib.util.module_from_spec(_gspec)
 _gspec.loader.exec_module(pg)
+_aspec = importlib.util.spec_from_file_location("architecture_metrics_r71", _ARCH)
+am = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(am)
 
 
 # ───────────────────────── #262 冻结口径自检 ─────────────────────────
@@ -308,3 +312,100 @@ def test_291_ops_runner_really_parses():
             f"#291 {ps1.name} 解析失败：rc={out.returncode} stdout={out.stdout[:200]!r} "
             f"stderr={out.stderr[:200]!r}"
         )
+
+
+# ─────────── #292 口径扩面 ≠ 新增耦合（本轮自己制造） ───────────
+"""`architecture_metrics` 刻意复用 `complexity_freeze.PRODUCTION_DIRS`（单一口径），
+所以 #262 把 dashboard/visualize 纳进来时，架构门禁的节点集会**被动扩面**。旧基线里没有
+这些包 ⇒ 首次可见的既有环会被措辞成「新增包级双向依赖环」＝门禁输出反向结论（#290 同族）。
+"""
+
+
+def _arch_snap(edges: dict) -> dict:
+    return am.metrics({k: set(v) for k, v in edges.items()})
+
+
+def test_292_genuine_new_cycle_is_still_called_new():
+    """反向用例：两侧都在基线里 ⇒ 必须是「新增」，不能被 [S] 话术洗绿。"""
+    current = _arch_snap({"core": ["risk"], "risk": ["core"]})
+    baseline = _arch_snap({"core": [], "risk": []})
+    violations, _ = am.evaluate(current, baseline)
+    assert any("新增包级双向依赖环 core <-> risk" in v for v in violations), violations
+    assert not any("[S]" in v for v in violations), violations
+
+
+def test_292_newly_scanned_package_cycle_is_attributed_to_scope_widening():
+    """正向用例：一侧从未进过基线 ⇒ 判词必须自证「既有耦合、因扩面才首次可见」。"""
+    current = _arch_snap({"core": ["dashboard"], "dashboard": ["core"]})
+    baseline = _arch_snap({"core": []})
+    violations, _ = am.evaluate(current, baseline)
+    assert any(v.startswith("[S] 口径扩面：dashboard") for v in violations), violations
+    assert any("首次可见＝既有耦合" in v for v in violations), violations
+    assert not any("新增包级双向依赖环" in v for v in violations), (
+        "#292：把首次纳入扫描的既有环说成新增 ⇒ 门禁输出反向结论：" + str(violations))
+    assert any(v.startswith("[B] 包 dashboard 首次纳入扫描") for v in violations), violations
+
+
+def test_292_reanchor_receipt_reports_the_scope_change():
+    added, removed = am.scope_delta(_arch_snap({"core": [], "dashboard": []}),
+                                    _arch_snap({"core": []}))
+    assert added == ["dashboard"] and removed == [], (added, removed)
+    added, removed = am.scope_delta(_arch_snap({"core": []}), _arch_snap({"core": [], "risk": []}))
+    assert added == [] and removed == ["risk"], (added, removed)
+    # 首次建基线没有旧快照可比 ⇒ 不能伪造差集
+    assert am.scope_delta(_arch_snap({"core": []}), {}) == ([], [])
+
+
+def test_292_committed_arch_baseline_covers_the_widened_package_set():
+    """只改措辞不重锚＝红仍然在；基线必须真的带上扩面后的包。"""
+    import json
+    baseline = json.loads((ROOT / "scripts" / "architecture_baseline.json").read_text(encoding="utf-8"))
+    for pkg in ("dashboard", "visualize"):
+        assert pkg in baseline.get("fan_out", {}), f"基线缺 {pkg}：#292 仍未重锚"
+    violations, infos, _, _ = am.check(ROOT)
+    assert violations == [], (
+        f"#292 重锚后架构门禁仍红（既有环须单独一轮改单向，或确认接受现状）："
+        f"{violations} {infos}")
+
+
+# ─────────── #294 重锚拒绝条件过宽（本轮自己制造） ───────────
+"""#292 的修复要跑 `complexity_freeze` 的单测，结果 `test_update_then_check_roundtrip`
+在 `cf.update(tmp_path)` 上抛「拒绝重锚」：迷你树里 25 个登记目录不存在＝phantom，
+而 phantom 根本藏不了代码（目录不在就没有 .py）。只有 unclassified（存在但未登记）
+才可能藏 LOC，所以拒绝条件收窄到它，phantom 降为提示。"""
+
+
+def _mini_tree(tmp_path) -> Path:
+    tree = tmp_path / "repo"
+    (tree / "core").mkdir(parents=True)      # 登记过且真实存在
+    (tree / "core" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (tree / "main.py").write_text("live = 1\n", encoding="utf-8")
+    return tree
+
+
+def test_294_phantom_only_tree_can_reanchor_and_stays_green(tmp_path, monkeypatch):
+    tree = _mini_tree(tmp_path)
+    monkeypatch.setattr(cf, "baseline_path", lambda root: tmp_path / "baseline.json")
+    scope = cf.scope_audit(tree)
+    assert scope["unclassified"] == [], scope["unclassified"]
+    assert scope["phantom"], "迷你树必然缺登记目录（这就是 #294 的现场）"
+    cf.update(tree)                          # #294 前在此抛 RuntimeError ⇒ 部分树无法建基线
+    violations, infos, _, _ = cf.check(tree)
+    assert violations == [], violations
+    assert any("口径提示" in i and "不存在" in i for i in infos), infos
+
+
+def test_294_unclassified_still_refuses_reanchor_and_reds_check(tmp_path, monkeypatch):
+    import json
+    tree = _mini_tree(tmp_path)
+    (tree / "mystery").mkdir()
+    (tree / "mystery" / "b.py").write_text("y = 2\n", encoding="utf-8")
+    path = tmp_path / "baseline.json"
+    monkeypatch.setattr(cf, "baseline_path", lambda root: path)
+    with pytest.raises(RuntimeError, match="拒绝重锚"):
+        cf.update(tree)
+    # 绕过守卫强行写基线 ⇒ check() 必须把它判成违规而不是提示
+    path.write_text(json.dumps(cf.scan(tree), ensure_ascii=False), encoding="utf-8")
+    violations, infos, _, _ = cf.check(tree)
+    assert any(v.startswith("[D] 口径漏洞") and "mystery" in v for v in violations), violations
+    assert not any("mystery" in i for i in infos), infos

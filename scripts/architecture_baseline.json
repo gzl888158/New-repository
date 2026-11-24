@@ -1,7 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-23T11:53:03",
-  "cycles": [],
+  "generated_at": "2026-11-24T10:12:24",
+  "cycles": [
+    "core <-> dashboard"
+  ],
   "fan_out": {
     "analysis": [
       "backtest",
@@ -27,6 +29,7 @@
     "core": [
       "analysis",
       "configs",
+      "dashboard",
       "data",
       "execution",
       "kernel",
@@ -34,6 +37,22 @@
       "risk",
       "services",
       "utils"
+    ],
+    "dashboard": [
+      "analysis",
+      "backtest",
+      "configs",
+      "core",
+      "data",
+      "decision",
+      "eval",
+      "execution",
+      "kernel",
+      "monitoring",
+      "orchestration",
+      "review",
+      "risk",
+      "sandbox"
     ],
     "data": [
       "kernel",
@@ -116,11 +135,15 @@
     ],
     "utils": [
       "kernel"
+    ],
+    "visualize": [
+      "utils"
     ]
   },
   "fan_in": {
     "analysis": [
       "core",
+      "dashboard",
       "eval",
       "orchestration"
     ],
@@ -129,36 +152,45 @@
     ],
     "backtest": [
       "analysis",
+      "dashboard",
       "orchestration"
     ],
     "configs": [
       "backtest",
       "core",
+      "dashboard",
       "execution",
       "orchestration",
       "risk",
       "strategies"
     ],
     "core": [
+      "dashboard",
       "decision",
       "live",
       "orchestration",
       "sandbox",
       "strategies"
     ],
+    "dashboard": [
+      "core"
+    ],
     "data": [
       "analysis",
       "core",
+      "dashboard",
       "eval",
       "execution",
       "orchestration"
     ],
     "decision": [
       "app",
+      "dashboard",
       "orchestration",
       "services"
     ],
     "eval": [
+      "dashboard",
       "decision",
       "orchestration",
       "review"
@@ -166,6 +198,7 @@
     "execution": [
       "backtest",
       "core",
+      "dashboard",
       "orchestration",
       "services",
       "strategies"
@@ -174,6 +207,7 @@
       "analysis",
       "app",
       "core",
+      "dashboard",
       "data",
       "decision",
       "eval",
@@ -188,23 +222,29 @@
     "monitoring": [
       "app",
       "core",
+      "dashboard",
       "eval",
       "execution",
       "orchestration",
       "risk"
     ],
     "orchestration": [
+      "dashboard",
       "live"
     ],
     "review": [
+      "dashboard",
       "orchestration"
     ],
     "risk": [
       "core",
+      "dashboard",
       "orchestration",
       "strategies"
     ],
-    "sandbox": [],
+    "sandbox": [
+      "dashboard"
+    ],
     "services": [
       "analysis",
       "core",
@@ -231,7 +271,9 @@
       "orchestration",
       "risk",
       "services",
-      "strategies"
-    ]
+      "strategies",
+      "visualize"
+    ],
+    "visualize": []
   }
 }

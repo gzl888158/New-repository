@@ -1,0 +1,124 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 120.0s
+timeout method: thread
+timeout func_only: False
+collected 16 items
+
+tests\unit\test_r77_publish_fail_closed_324.py FFFF..FFF..FF...          [100%]
+
+================================== FAILURES ===================================
+____________ test_entry_publish_failure_writes_no_phantom_position ____________
+tests\unit\test_r77_publish_fail_closed_324.py:155: in test_entry_publish_failure_writes_no_phantom_position
+    assert s._position_state == {}, (
+E   AssertionError: 发布失败仍写了本地持仓 ⇒ 幻影仓（#324）: {'BTC-USDT-SWAP': {'direction': 'long', 'entry_price': 50000.0, 'current_quantity': 0.01, 'stop_loss': 49000.0, 'take_profit': 52000.0, 'status': 'open', 'entry_time': datetime.datetime(2026, 11, 24, 19, 23, 31, 295448), 'trace_id': 'evt-mwulwcin-00001'}}
+E   assert {'BTC-USDT-SW...49000.0, ...}} == {}
+E     
+E     Left contains 1 more item:
+E     {'BTC-USDT-SWAP': {'current_quantity': 0.01,
+E                        'direction': 'long',
+E                        'entry_price': 50000.0,
+E                        'entry_time': datetime.datetime(2026, 11, 24, 19, 23, 31, 295448),
+E                        'status': 'open',...
+E     
+E     ...Full output truncated (4 lines hidden), use '-vv' to show
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 19:23:31.295 | INFO     | strategies._trend_base:_publish_entry_signal:388 - [probe_trend] 开仓信号: long BTC-USDT-SWAP @ 50000.0000 qty=0.01 conf=0.80
+___________ test_entry_publish_failure_does_not_restamp_signal_time ___________
+tests\unit\test_r77_publish_fail_closed_324.py:163: in test_entry_publish_failure_does_not_restamp_signal_time
+    assert s._last_signal_time == {}, "未发布的开仓不该推进信号时钟（冷却/节流判据的分母会变）"
+E   AssertionError: 未发布的开仓不该推进信号时钟（冷却/节流判据的分母会变）
+E   assert {'BTC-USDT-SW..., 31, 722678)} == {}
+E     
+E     Left contains 1 more item:
+E     {'BTC-USDT-SWAP': datetime.datetime(2026, 11, 24, 19, 23, 31, 722678)}
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 19:23:31.722 | INFO     | strategies._trend_base:_publish_entry_signal:388 - [probe_trend] 开仓信号: long BTC-USDT-SWAP @ 50000.0000 qty=0.01 conf=0.80
+________________ test_entry_publish_failure_is_loud_and_honest ________________
+tests\unit\test_r77_publish_fail_closed_324.py:170: in test_entry_publish_failure_is_loud_and_honest
+    assert failures, "发布失败静默＝下游只能靠猜（#63/#105 同一课）"
+E   AssertionError: 发布失败静默＝下游只能靠猜（#63/#105 同一课）
+E   assert []
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 19:23:31.733 | INFO     | strategies._trend_base:_publish_entry_signal:388 - [probe_trend] 开仓信号: long BTC-USDT-SWAP @ 50000.0000 qty=0.01 conf=0.80
+______________ test_entry_publish_failure_records_dropped_metric ______________
+tests\unit\test_r77_publish_fail_closed_324.py:183: in test_entry_publish_failure_records_dropped_metric
+    assert "strategy_signal_publish_dropped_total" in _metric_names(s), (
+E   AssertionError: 丢弃量必须有自己的计数；把 generated 计数改窄会同时改掉既有口径的含义
+E   assert 'strategy_signal_publish_dropped_total' in ['strategy_signal_generated_total']
+E    +  where ['strategy_signal_generated_total'] = _metric_names(<test_r77_publish_fail_closed_324._ProbeStrategy object at 0x000002DCC4E7CA70>)
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 19:23:31.741 | INFO     | strategies._trend_base:_publish_entry_signal:388 - [probe_trend] 开仓信号: long BTC-USDT-SWAP @ 50000.0000 qty=0.01 conf=0.80
+_____________ test_exit_publish_failure_keeps_position_for_retry ______________
+tests\unit\test_r77_publish_fail_closed_324.py:233: in test_exit_publish_failure_keeps_position_for_retry
+    assert s._position_state.get(SYMBOL) is not None, (
+E   AssertionError: 平仓信号没发出去却删了本地状态 ⇒ 仓在本地消失、在交易所还在（#53 幻影 filled 同族）
+E   assert None is not None
+E    +  where None = <built-in method get of dict object at 0x000002DCC4EE8640>('BTC-USDT-SWAP')
+E    +    where <built-in method get of dict object at 0x000002DCC4EE8640> = {}.get
+E    +      where {} = <test_r77_publish_fail_closed_324._ProbeStrategy object at 0x000002DCC4E7E6C0>._position_state
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 19:23:31.752 | INFO     | strategies._trend_base:_publish_exit_signal:433 - [probe_trend] 平仓信号: long→short BTC-USDT-SWAP @ 51000.0000 qty=0.01 reason=take_profit
+______________ test_exit_publish_failure_does_not_start_cooldown ______________
+tests\unit\test_r77_publish_fail_closed_324.py:245: in test_exit_publish_failure_does_not_start_cooldown
+    assert SYMBOL not in s._last_exit_time, (
+E   AssertionError: 未发生的平仓不得推进退出冷却时钟（#192 时间退出时钟被回拨同一族）
+E   assert 'BTC-USDT-SWAP' not in {'BTC-USDT-SWAP': 1795519411.762718}
+E    +  where {'BTC-USDT-SWAP': 1795519411.762718} = <test_r77_publish_fail_closed_324._ProbeStrategy object at 0x000002DCC4753680>._last_exit_time
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 19:23:31.762 | INFO     | strategies._trend_base:_publish_exit_signal:433 - [probe_trend] 平仓信号: long→short BTC-USDT-SWAP @ 51000.0000 qty=0.01 reason=take_profit
+______________________ test_exit_publish_failure_is_loud ______________________
+tests\unit\test_r77_publish_fail_closed_324.py:256: in test_exit_publish_failure_is_loud
+    assert failures, "平仓发布失败静默＝这笔仓在策略视角凭空消失"
+E   AssertionError: 平仓发布失败静默＝这笔仓在策略视角凭空消失
+E   assert []
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 19:23:31.771 | INFO     | strategies._trend_base:_publish_exit_signal:433 - [probe_trend] 平仓信号: long→short BTC-USDT-SWAP @ 51000.0000 qty=0.01 reason=take_profit
+_________________ test_trend_base_no_longer_discards_the_bool _________________
+tests\unit\test_r77_publish_fail_closed_324.py:298: in test_trend_base_no_longer_discards_the_bool
+    assert discarded == set(), (
+E   AssertionError: #324 的正解是 0 个丢弃点，复发即红；实际: ['_publish_entry_signal', '_publish_exit_signal']
+E   assert {'_publish_en..._exit_signal'} == set()
+E     
+E     Extra items in the left set:
+E     '_publish_exit_signal'
+E     '_publish_entry_signal'
+E     Use -v to get more diff
+________________ test_discard_registry_is_a_closed_set_two_way ________________
+tests\unit\test_r77_publish_fail_closed_324.py:337: in test_discard_registry_is_a_closed_set_two_way
+    assert measured == DISCARD_REGISTRY_R77, (
+E   AssertionError: 丢弃点集合发生变化：新增 ⇒ 未登记（红）；修掉 ⇒ 必须在此正式摘牌（红）。
+E       新增: [('strategies/_trend_base.py', '_publish_entry_signal'), ('strategies/_trend_base.py', '_publish_exit_signal')]
+E       已消失: []
+E   assert {('orchestrat...sition'), ...} == {('orchestrat...e_main'), ...}
+E     
+E     Extra items in the left set:
+E     ('strategies/_trend_base.py', '_publish_exit_signal')
+E     ('strategies/_trend_base.py', '_publish_entry_signal')
+E     Use -v to get more diff
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r77_publish_fail_closed_324.py::test_predicate_is_falsifiable_not_hollow
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_entry_publish_failure_writes_no_phantom_position
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_entry_publish_failure_does_not_restamp_signal_time
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_entry_publish_failure_is_loud_and_honest
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_entry_publish_failure_records_dropped_metric
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_exit_publish_failure_keeps_position_for_retry
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_exit_publish_failure_does_not_start_cooldown
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_exit_publish_failure_is_loud
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_trend_base_no_longer_discards_the_bool
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_discard_registry_is_a_closed_set_two_way
+=================== 9 failed, 7 passed, 2 warnings in 4.25s ===================

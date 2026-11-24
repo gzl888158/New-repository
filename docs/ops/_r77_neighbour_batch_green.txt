@@ -1,0 +1,36 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 180.0s
+timeout method: thread
+timeout func_only: False
+collected 145 items
+
+tests\unit\test_r77_drop_visibility_323.py .....................         [ 14%]
+tests\unit\test_r77_publish_fail_closed_324.py ................          [ 25%]
+tests\unit\test_r77_reverse_conclusion_322.py .........                  [ 31%]
+tests\unit\test_signal_flow_stats.py ............                        [ 40%]
+tests\unit\test_signal_funnel_log.py .....                               [ 43%]
+tests\unit\test_data_persistence.py ..................                   [ 55%]
+tests\unit\test_trend_strategy_core.py ...................               [ 68%]
+tests\unit\test_spot_trend_hold.py ..................................... [ 94%]
+........                                                                 [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r77_drop_visibility_323.py::test_success_path_still_true_and_not_reported_as_drop
+  E:\新建文件夹\okx_quant_trading\data\redis_cache.py:199: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+tests/unit/test_spot_trend_hold.py::test_grid_buy_never_reads_carry
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: grid_adaptive_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 145 passed, 3 warnings in 8.08s =======================

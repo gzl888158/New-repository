@@ -1,0 +1,30 @@
+[DENOM] files_scanned=494 read_errors=0 parse_errors=0 bom_files=1 bom_parsed=1
+[BASELINE] {"file_count": 494, "total_loc": 250142}
+[TARGET] redis_cache.publish_signal 调用点 total=25 丢弃返回值=22 消费=3
+  DISCARD orchestration/scheduler/_signal_pipeline.py:481 func=_on_strategy_signal
+  DISCARD strategies/arbitrage/_positions.py:319 func=_close_position
+  DISCARD strategies/arbitrage/_positions.py:386 func=_close_hedge_position
+  DISCARD strategies/arbitrage/_positions.py:426 func=_close_correlation_position
+  DISCARD strategies/arbitrage/_positions.py:446 func=_close_correlation_position
+  DISCARD strategies/arbitrage/_signals.py:148 func=_generate_arbitrage_signal
+  DISCARD strategies/arbitrage/_signals.py:339 func=_generate_basis_signal
+  DISCARD strategies/arbitrage/_signals.py:432 func=_place_hedge_position
+  DISCARD strategies/arbitrage/_signals.py:470 func=_emergency_close_main
+  DISCARD strategies/arbitrage/_signals.py:620 func=_generate_correlation_signal
+  DISCARD strategies/arbitrage/_signals.py:656 func=_generate_correlation_signal
+  DISCARD strategies/arbitrage/_signals.py:680 func=_generate_correlation_signal
+  DISCARD strategies/arbitrage/_signals.py:776 func=_batch_execute_order
+  DISCARD strategies/grid_strategy/_stop_loss.py:177 func=_trigger_stop_loss
+  DISCARD strategies/grid_strategy/_stop_loss.py:410 func=_execute_pending_order
+  DISCARD strategies/grid_strategy/_trend_mode.py:87 func=_switch_to_trend_mode
+  DISCARD strategies/scalping/_entry.py:378 func=_generate_signal
+  DISCARD strategies/scalping/_positions.py:503 func=_close_partial
+  DISCARD strategies/scalping/_reporting.py:72 func=_close_position
+  DISCARD strategies/trend/_entry.py:283 func=_generate_trend_signal
+  DISCARD strategies/trend/_positions.py:338 func=_add_position
+  DISCARD strategies/trend/_positions.py:928 func=_close_partial
+  CONSUMED strategies/_trend_base.py:357 func=_publish_entry_signal
+  CONSUMED strategies/_trend_base.py:424 func=_publish_exit_signal
+  CONSUMED strategies/grid_strategy/_grid_order.py:446 func=_trigger_grid_order
+[NON-TARGET] 同名异实现 total=1 (声明的非目标: event_bus)
+  NON-TARGET orchestration/scheduler/_signal_pipeline.py:485 receiver=self.unified_layer.event_bus

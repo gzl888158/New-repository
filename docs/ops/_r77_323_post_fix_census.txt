@@ -1,0 +1,11 @@
+[TARGET] data/redis_cache.py::publish_signal line=504
+[DENOM] read_error=None parse_error=None func_found=True unresolved_stage_args=0 denominator_complete=True
+[BOOKING] 失败记账点 total=3 loud=3 silent=0
+  line=517 reason=redis_unavailable_no_callback loud=True
+  line=530 reason=serialization_error loud=True
+  line=547 reason=redis_and_callback_failed loud=True
+[REASONS] ['redis_and_callback_failed', 'redis_unavailable_no_callback', 'serialization_error']
+[NON-FAILURE-STAGES] ['candidate', 'published']
+[RATCHET] silent_keys=[]
+[REGISTERED-REASONS] ['redis_and_callback_failed', 'redis_unavailable_no_callback', 'serialization_error']
+[HELPERS] {'_note_signal_drop': {'defined': 1, 'loud': True, 'lines': [139]}} undeclared=[] duplicate=[]

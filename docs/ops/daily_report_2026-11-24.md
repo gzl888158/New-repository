@@ -1548,3 +1548,91 @@ marker `commit=0e15102` / `file_count=1032`；原件 `docs/ops/_regression_20261
    #312 归属阈值分母（安全相关）、**#296 是否推 origin**（本地领先 ⇒ `ci.yml` 六道门禁仍不执行）。
 6. **资金面维持**：`is_paused=true`、0 单（本地 `active_orders=0` ＋ 交易所 `fills_since_baseline.total=0`）、
    KillSwitch `enabled=false` mtime 11-23 14:25:37 未动、不注资（#255）。
+
+
+## 九十九、第 77 轮·#322 反向结论修复 ＋ #323 丢弃出声 ＋ #324 幻影持仓回执：**一条「稳态也在吞」的结论被我自己的第二次采样杀掉**
+
+### 1. 结论（一句一条）
+
+1. **本轮生产码只在 `5a2ce68` 一处批次**（`data/redis_cache.py` 逐条出声＋进程内计数、`core/arbiter_audit.py` 与
+   `eval/alert_evaluator.py` 反向结论拆读、`orchestration/scheduler/_signal_pipeline.py` 发布失败不再写 `status=open`），
+   `f286807` 是纯测试提交。**未重启 ⇒ r77 已提交未装载**，实盘仍是 r71–r75（boot 17:57:03.876、引擎 pid 66360）；
+   取向＝**接线而不是加严**：零阈值改动、零新增拦截、零下单语义改动、零资金动作。
+2. **本轮最重要的动作是撤销自己上一小时的判断**。初稿证据（20:08:39）写「对照第 76 轮 3/1456 ⇒ 本进程窗内 3→108，
+   约 +0.8 笔/分钟，稳态运行期同样在吞」——这是拿 `data/signal_flow_stats.json` 的**单次读数**做减法，却没先证明
+   相减的两个数属于同一进程、同一口径。四次采样把这句话推翻。
+3. **#325 由静态主张变成实盘证伪**：`kernel/signal_funnel.py:67-68` 明写「启动时回放历史计数（计数跨重启累积，
+   `started_at` 仍为本进程起点）」，`flush()` 是整份 tmp＋`os.replace`（`:140-144`）后写者覆盖前写者的全账 ⇒
+   磁盘上的 `candidate/published/publish_failed` 不是本进程读数。实测吻合：本进程 2h32m、吞吐 ≈3.05 笔/分钟，
+   只应产生 ≈465 笔 candidate，磁盘却是 **30800**（差 66 倍）⇒ `snapshot()` 印的 `scope:"current_process"`（`:162`）
+   **是假字段**，任何拿这份文件做「本窗」判读的证据都必须另找同进程出口。
+4. **启动窗改用不吃磁盘计数的正证**：`RedisCache initialized`→`setup_signal_routing:350` 在今日两次启动里分别是
+   08:11:01.383→08:11:22.216＝**20.833 s** 与 17:57:12.456→17:57:39.802＝**27.346 s**；两个字面量在 204527 行日志内
+   各命中 **2** ⇒ 每一次启动各 1 对，窗可复现、非偶发。顺序由代码固定（`_scheduler.py:33` 建缓存 → `:163` 注册路由，
+   注释「必须在策略启动后执行」）⇒ 这是结构性次序，不是竞态。
+5. **归因上限如实写**：因此「108 笔落在 17:57 那次启动窗」这句**不成立**——磁盘数字可能含任一次启动的存量。
+   能按启动归主的出口是 #323 的进程内 `signal_drop_stats()`（`data/redis_cache.py:172`），它随 `5a2ce68` 未装载
+   ⇒ 正证待运营者下令重启。已成立的正面读数：`rejections.by_reason[callback]=30686` 与 `published=30686` 完全相等、
+   `redis`/`serialization_error`/`redis_and_callback_failed` 皆无键 ⇒ 存量发布 100% 走回调路径（本机 redis 未启用）。
+
+### 2. 会话红：判据读环境态（#302 的同一课，第 N 次发作）
+
+1. 本轮首次全量（STAMP 19:59:23，`commit=5a2ce68`）红一条：`1 failed, 7100 passed`——而该用例**单独跑必绿**。
+   该份按 #236 归档为 VOID，原件 `docs/ops/_regression_20261124_195923.txt` 保留不删。
+2. 机制（`docs/ops/_r77_323_session_red_repro.txt`）：Python 3.12.4 下，同进程一旦有人执行过 `asyncio.run(...)`，
+   之后 `asyncio.get_event_loop()` 就抛 `RuntimeError: There is no current event loop in thread 'MainThread'.`；
+   而 `data/redis_cache.py:194` 的 `loop = asyncio.get_event_loop()` 正落在 `try` 里 ⇒ 异常被 `:206` 吞成
+   `logger.error("Signal callback error: …")` 并返回 False ⇒ `publish_signal` 返回 False 且记
+   `reason=redis_unavailable_no_callback`。**断言判的是环境，不是契约**。
+3. 元凶面（带分母）：`tests/unit` 内调用 `asyncio.run(` 的文件 **64** 个，字母序第一个是
+   `test_251_tuning_ledger_closure.py`；两文件同跑即可稳定复现 `1 failed, 41 passed`。
+4. 修法（`f286807`）：新增 `owned_loop` 夹具——**自己建循环、退出时把「当前循环」这个进程级状态还原**，
+   并让成功路径用 `run_until_complete` 驱动（含一次 `await asyncio.sleep(0)` 让 `create_task` 投出去的回调真执行，
+   否则那条 True 是空头承诺）。另加一条常驻正证：`monkeypatch` 让 `get_event_loop` 抛同样的 RuntimeError，
+   断言「循环故障也被记成无回调」＋同批必须有 `Signal callback error` 行（分母自证），把 #316 家族的字面量歧义钉死。
+5. 复验：改后本文件 22 passed；两序（323 前后）各 43 passed；r77 三件 77 passed；
+   所有涉 publish/callback 的文件 **337 passed**。新谓词规则入库：**判读环境态的测试必须自己拥有该态或还原它**。
+
+### 3. 背书与门禁
+
+1. **背书 `7102 passed / 0 failed / 48 warnings in 647.94s (0:10:47)`**，STAMP 20:24:09、`commit=f286807`、`file_count=1039`。
+   双路一致（行扫描候选集=1 ∧ `Select-String` 同串），`REGRESSION-FAILED|NO-SUMMARY|ENDORSEMENT-VOID` grep=0，
+   `.err` 0 字节；runner 的 `CHECK/SUMMARY` 块连续第 5 轮缺失 ⇒ **#146 根因仍未闭**，手工 `py_mutation_guard.py check --marker`
+   仍是常规而非兜底（本轮 **CLEAN rc=0**，起点 20:24:09）。
+2. 算式带分母：第 76 轮 7055 ＋ 本轮新增 47（`test_r77_reverse_conclusion_322.py=9` ＋ `..._324.py=16` ＋ `..._323.py=22`）
+   ＝ 7102；与 runner 完全同 ignore 的 `--collect-only` 独立测得 **7102 tests collected** ⇒ 收集数＝通过数，无「写了没跑」（#222）。
+3. mtime 反查（不引用守卫结论，独立测）：tracked `.py` **1038** ＋ `complexity_baseline.json` ＝ 1039 与 marker 对账；
+   STAMP 之后被改的 `.py`/基线 **0** 个。
+4. 复杂度：`--report` 494 文件 / 250,313 LOC，与基线（`generated_at=19:58:10`）差值 **0/0**；超长函数 **101** 个未变。
+   与第 74 轮的 493 / 249,844 相比 +1 文件 / +469 LOC，来源＝`5a2ce68` 的生产改动，**已正式重锚而非静默漂移**。
+5. 其余门禁：`architecture_metrics` PASS 包=21 环=1；`dependency_guard` PASS 反向边=0；
+   `blocking_rest_guard` PASS 存量=8 敏感方法=40；`ledger_row_gate` 加行后 105 条结构 OK。
+   运维陷阱登记：`complexity_freeze.py` **没有 `--check`**（读模式 `--report`，判据本体是回归内的常驻门禁测试），
+   我按惯性传 `--check` 得 rc=2 —— 这是用法错不是判据红，若不写明就是一条假红。
+
+### 4. 资金面（只读，零动作）
+
+1. `data/risk_status.json` age 6.5 s：`is_paused=true` **保持**（未解除暂停、未重锚 `effective_peak`、无注资 #255），
+   `current_drawdown=0.002925`、`effective_peak=29.656058`。
+2. #298 的三个分母磁盘上直接可读：`drawdown_basis.denominators = {effective_peak 29.656058, peak_equity 156.973164, initial_capital 29.654724}`；
+   `writer = {role: engine, pid: 66360, claimed: true, entry: main.py}` 与进程普查里 pid 66360 的 `main.py` 同一条
+   ⇒ 这是装载栈（r71/r72）的常态读数，本轮只作旁证。
+3. KillSwitch `enabled=false`，mtime **11-23 14:25:37**（age ≈30.2 h）未触碰；备份
+   `backup/pre_regression_r77b_20261124_202321` VERIFY OK（45 json，`active_orders=0`）。
+4. 本窗订单 **0**：`trading.db` `active_orders` 行数=0；`orders.db` 最后一行 `create_time=11-21 10:56:08`；
+   `order_attempts` 今日 11900 行只有 `REGIME_SWITCH=7848` 与 `signal_rejected=4052`，零下单类事件。
+   取证陷阱：`orders.db.create_time` 是 **epoch 浮点**，用 `like '2026-11-24%'` 判今日**天天得 0**（假干净，#327 家族）——
+   已改用本地午夜界 `>=1795449600` 重测。
+5. 进程普查再次踩到 #313：探针自身 `-c` 源码里含字符串 `main.py`，被自己的 cmdline 判据算成第三个进程 ⇒ 真数=2（引擎 66360 ＋ venv 桩 63544）。
+   规则补一句：**自匹配防护不只管仓库内探针，也管一次性 `python -c` 的源码文本**。
+
+### 5. 队列（按序）
+
+1. ①r77 已提交未装载，激活仍待运营者下令（重启后测 #323 进程内 `signal_drop_stats()` 能否按启动归主、
+   #324 幻影回执、#322 反向结论是否不再自我印）——**重启由运营者下令，我不自作**。
+2. ②同批工具项 #325（本轮已拿到实盘证伪，改述＝`scope` 字段与 `_load()` 矛盾且不可归窗）、#326（本机时钟比 OKX 快 10.34 s）、
+   #330（启动指纹不落盘）。
+3. ③#311 遗留：`tests/unit/test_258_adaptive_audit.py:41` 的写死 `NOW` ＋ #313/#327 常驻化。
+4. ④B1 余下 #257/#259/#282 实施（前置 #288 身份认领；#287 与任何 `services/regime_arbiter.py` 行为批同批）。
+5. ⑤待签字：#275 未知币 fail-closed、#148/#241 告警凭据、#139 receipt-ledger 瘦身、#286 暂停语义、#312 守护归属分母。
+6. ⑥运营者未决项 #296（本地领先 origin ⇒ `ci.yml` 六道门禁从未执行）。

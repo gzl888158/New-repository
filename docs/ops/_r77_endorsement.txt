@@ -1,0 +1,66 @@
+# 第77轮 背书与收口证据（#322/#323/#324 批）
+# 生成时刻: 2026-11-24 20:40
+
+## 一、背书（只认 pytest 汇总行，双路一致 #137/#146）
+[RAW] docs/ops/_regression_20261124_202409.txt（原件入库，616 行）
+[ERR] docs/ops/_regression_20261124_202409.txt.err = 0 字节
+[MKR] docs/ops/_regression_20261124_202409.txt.mutation-marker
+      started_at=2026-11-24T20:24:09 commit=f286807 file_count=1039
+[路1 行扫描] 候选行数=1  '================ 7102 passed, 48 warnings in 647.94s (0:10:47) ================'
+[路2 Select-String] '================ 7102 passed, 48 warnings in 647.94s (0:10:47) ================'
+[守卫] grep 'REGRESSION-FAILED|NO-SUMMARY|ENDORSEMENT-VOID' = 0
+[exit] 后台任务通知 rc=0 —— 按 #137 不作为判据（runner 的 $pi.ExitCode 恒空）
+[背书] 7102 passed / 0 failed / 48 warnings in 647.94s
+
+## 二、算式（分母自证）
+[算式] 第76轮背书 7055 + 本轮新增 47 = 7102
+[算式] 新增逐文件 --collect-only 实测：test_r77_reverse_conclusion_322.py=9、
+        test_r77_publish_fail_closed_324.py=16、test_r77_drop_visibility_323.py=22（21→22，f286807 加的那条
+        「循环故障也被记成无回调」正证 = +1）⇒ 9+16+22 = 47
+[算式] 独立测量：与 runner 完全同 ignore 的收集 = pytest tests/ --ignore=tests/integration/test_capital_integration.py
+        → 7102 tests collected ⇒ 收集数 = 通过数，无「写了但没跑」（#222）
+[作废] 本轮首次全量 docs/ops/_regression_20261124_195923.txt = 1 failed, 7100 passed（commit 5a2ce68）
+        该份为 VOID（红），原件保留不删（#236/#299 反例证据）；红因是会话串用的事件循环态，
+        由 f286807 修复，正证见 docs/ops/_r77_323_session_red_repro.txt
+
+## 三、变异守卫（#236 常驻判据）
+[GUARD] [py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-11-24T20:24:09 commit=f286807） rc=0
+[反查] tracked .py = 1038，加 scripts/complexity_baseline.json = 1039 —— 与 marker file_count=1039 对得上
+        （守卫的 _tracked_or_local_py() 会把 baseline 追加进分母，不是漏项）
+[反查] STAMP(20:24:09) 之后被改的 .py/baseline = 0（逐文件 mtime 实测，非引用守卫结论）
+[分母] baseline generated_at=19:58:10 早于本 STAMP ⇒ 冻结口径在跑测期间未动
+
+## 四、门禁读数（补全 docs/ops/_r77_gates_rerun.txt）
+[freeze] scripts/complexity_freeze.py 无 --check（只有 --update/--report）⇒ rc=2 是用法错，不是判据红
+         判据本体是回归内的常驻门禁测试（已在 §一 的 7102 里跑过并通过）
+[freeze] --report 读数：生产文件数 494、生产总 LOC 250313、超长函数(>=150行) 101 个
+[freeze] scripts/complexity_baseline.json 冻结值：file_count=494 total_loc=250313 generated_at=19:58:10
+         差值 = 0/0 ⇒ 本轮 r77 的 .py 增量（5a2ce68 的 #323/#324 接线）已在 19:58:10 正式重锚，非静默漂移
+[freeze] 与第74轮的 493/249844 相比：+1 文件 / +469 LOC，来源＝5a2ce68 生产改动（本轮唯一动生产码的一批）
+[arch]  architecture_metrics PASS 包=21 环=1；dependency_guard PASS 反向边=0；blocking_rest_guard PASS 存量=8 敏感方法=40
+[ledger] ledger_row_gate.py OK 结构行 104 条（本文件写就时台账尚未加行；加行后在提交后重跑，见 §六）
+
+## 五、资金面（只读，零动作）
+[pause] data/risk_status.json age=6.5s is_paused=True（保持暂停，未解除）
+[dd]    current_drawdown=0.002925365205705623 effective_peak=29.65605802231273
+[#298]  drawdown_basis.denominators = {'effective_peak': 29.656058, 'peak_equity': 156.973164, 'initial_capital': 29.654724}
+        ⇒ 三个分母现在磁盘上直接可读（装载栈含 r72）
+[写主]  writer = {'role': 'engine', 'pid': 66360, 'claimed': True, 'entry': 'main.py'}
+        与进程普查里 pid=66360 的 main.py 同一条 ⇒ 实盘写主可归因（r71/r72 装载后的常态，非本轮新证）
+[kill]  data/kill_switch_state.json enabled=False mtime=11-23 14:25:37（age≈30.2h，本轮未触碰）
+[单]    data/trading.db active_orders 行数=0；orders.db orders 今日（epoch>=1795449600）=0 行，
+        最后一行 create_time=11-21 10:56:08；order_attempts 今日 11900 行只有
+        REGIME_SWITCH=7848 与 signal_rejected=4052 两种事件，零下单类事件 ⇒ 本窗零订单
+[备份]  backup/pre_regression_r77b_20261124_202321 VERIFY OK（45 json，active_orders=0）
+[注]    orders.db 的 create_time 是 epoch 浮点，用 like '2026-11-24%' 判今日会天天得 0（假干净）——
+        本轮先踩后用正确 epoch 界重测，登记进运维陷阱（#327 家族）
+
+## 六、提交后动作
+[NEXT] 台账行 105 + 日报 §九十九 + 记忆，随后按 #299 在 docs 提交之后跑
+       scripts/ledger_row_gate.py --evidence（引用路径必须 exist ∧ tracked ∧ enumerable，HEAD 时刻测）
+
+## 七、装载状态（判据不打字）
+[LOAD] 装载栈 = r71–r75（17:57:03–13 启动，引擎 pid 66360，指纹 Git 提交见 boot 日志）
+[LOAD] 本轮 f286807 是纯测试提交；5a2ce68 的生产改动（#323 出声 + #324 回执）在工作树/HEAD 但**未装载**
+[LOAD] ⇒ 实盘日志里丢弃标记 0 行是「未装载」的预期读数，不是「修好了所以没打印」
+[重启] 仍由运营者下令；本轮未重启、未注资（#255）、未动 KillSwitch、未解除暂停

@@ -1,0 +1,32 @@
+### scripts/architecture_metrics.py
+[architecture-metrics][info] 高 fan-in 包（>=8）: utils(16), kernel(13), configs(8)
+[architecture-metrics] PASS 包=21 环=1 (基线 环=1)
+rc=0
+### scripts/dependency_guard.py
+[dependency-guard] PASS 反向边=0 (基线 0)
+rc=0
+### scripts/blocking_rest_guard.py
+[blocking-rest-guard] PASS 存量=8 (基线 8) 敏感方法=40
+rc=0
+### scripts/complexity_freeze.py
+usage: complexity_freeze.py [-h] [--update] [--report]
+complexity_freeze.py: error: unrecognized arguments: --check
+rc=2
+### scripts/ledger_row_gate.py
+OK   docs/ops_action_ledger.md: 结构行 104 条，列结构全部规范（未转义竖线恒为 5）
+rc=0
+### complexity_freeze.py --report（判据在回归内的常驻门禁，这里只留读数）
+生产文件数: 494
+生产总 LOC: 250313
+超长函数(>=150行): 101 个
+
+Top 15 大文件:
+    3663  core/okx_client.py
+
+### 补记（20:40，与 docs/ops/_r77_endorsement.txt 对齐）
+[用法错] complexity_freeze.py 没有 --check ⇒ rc=2 是我用错参数，不是判据红；读模式是 --report，判据本体在回归内的常驻门禁测试（已随 7102 通过）。
+[对账]   --report 494 / 250313 与 scripts/complexity_baseline.json 的 file_count=494 / total_loc=250313 差值 0/0；
+         基线 generated_at=19:58:10 早于本 STAMP 20:24:09 ⇒ 跑测期间冻结口径未动（mtime 反查亦为 0 个）。
+[漂移]   与第74轮的 493 / 249844 相比 +1 文件 / +469 LOC，来源＝5a2ce68 的生产改动（本轮唯一动生产码的一批），已在 19:58:10 正式重锚，非静默漂移。
+[分母]   marker file_count=1039 = tracked .py 1038 + scripts/complexity_baseline.json 1（守卫 _tracked_or_local_py() 显式追加基线，不是漏项也不是多算）。
+[台账]   ledger_row_gate 此刻 104 行 OK；本轮加行 105 后在 docs 提交之后重跑 --evidence（#299 要求 HEAD 时刻测）。

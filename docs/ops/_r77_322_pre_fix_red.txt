@@ -1,0 +1,74 @@
+[SEED] rev=HEAD bytes=35998 parses=True symbols=36 has_collect=True
+[SEED] marker「criterion_absence_reading」 old=False worktree=True —— 必须一真一假，否则红证与旧码无关
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 120.0s
+timeout method: thread
+timeout func_only: False
+collected 9 items
+
+tests\unit\test_r77_reverse_conclusion_322.py FFFFFFFF.                  [100%]
+
+================================== FAILURES ===================================
+______________ test_322_live_r76_shape_must_not_claim_not_loaded ______________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r77_reverse_conclusion_322.py:115: in test_322_live_r76_shape_must_not_claim_not_loaded
+    assert offending == [], (
+E   AssertionError: #322 反向结论复发：writer 块在同一次读数里存在，却仍被印成未装载 ['暂停下发只带了 value（operator_r76_restart_reassert），没有 criterion 块 ⇒ #298 未装载，分子/分母/来源/新鲜度在磁盘上不可读，只能靠反推算术复核', '暂停下发只带了 value（operator_r76_restart_reassert），没有 criterion 块 ⇒ #298 未装载，分子/分母/来源/新鲜度在磁盘上不可读，只能靠反推算术复核']
+E   assert ['暂停下发只带了 val...可读，只能靠反推算术复核'] == []
+E     
+E     Left contains 2 more items, first extra item: '暂停下发只带了 value（operator_r76_restart_reassert），没有 criterion 块 ⇒ #298 未装载，分子/分母/来源/新鲜度在磁盘上不可读，只能靠反推算术复核'
+E     Use -v to get more diff
+________________ test_322_reason_mislabeled_as_value_is_fixed _________________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r77_reverse_conclusion_322.py:130: in test_322_reason_mislabeled_as_value_is_fixed
+    assert wrong == [], f"末行给的是 reason 不是 value（同一条 f-string 的措辞缺陷）: {wrong}"
+E   AssertionError: 末行给的是 reason 不是 value（同一条 f-string 的措辞缺陷）: ['暂停下发只带了 value（operator_r76_restart_reassert），没有 criterion 块 ⇒ #298 未装载，分子/分母/来源/新鲜度在磁盘上不可读，只能靠反推算术复核']
+E   assert ['暂停下发只带了 val...可读，只能靠反推算术复核'] == []
+E     
+E     Left contains one more item: '暂停下发只带了 value（operator_r76_restart_reassert），没有 criterion 块 ⇒ #298 未装载，分子/分母/来源/新鲜度在磁盘上不可读，只能靠反推算术复核'
+E     Use -v to get more diff
+__________ test_322_both_load_signals_absent_still_infers_not_loaded __________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r77_reverse_conclusion_322.py:150: in test_322_both_load_signals_absent_still_infers_not_loaded
+    assert pause["dispatch"]["criterion_absence_reading"] == "load_signal_agrees"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'criterion_absence_reading'
+__________ test_322_unreadable_risk_status_answers_neither_question ___________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r77_reverse_conclusion_322.py:162: in test_322_unreadable_risk_status_answers_neither_question
+    assert pause["dispatch"]["criterion_absence_reading"] == "not_judgeable"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'criterion_absence_reading'
+___________ test_322_row_with_criterion_carries_no_absence_reading ____________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r77_reverse_conclusion_322.py:183: in test_322_row_with_criterion_carries_no_absence_reading
+    assert pause["dispatch"]["criterion_absence_reading"] is None
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'criterion_absence_reading'
+__________ test_322_selected_row_is_not_written_into_the_signal_slot __________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r77_reverse_conclusion_322.py:198: in test_322_selected_row_is_not_written_into_the_signal_slot
+    assert dispatch["signal"]["payload"] is None, (
+E   AssertionError: #322 同源混淆：文件读不到却把 history 的行写进 signal.payload {'path': 'C:\\Users\\A\\AppData\\Local\\Temp\\pytest-of-A\\pytest-2132\\test_322_selected_row_is_not_w0\\data\\intervention_signal.json', 'status': 'missing', 'error': None, 'payload': {'timestamp': '2026-11-24T19:25:30.678717', 'action': 'global_pause', 'reason': 'operator_r76_restart_reassert'}}
+E   assert {'timestamp': '2026-11-24T19:25:30.678717', 'action': 'global_pause', 'reason': 'operator_r76_restart_reassert'} is None
+______________ test_322_signal_sourced_row_keeps_its_own_payload ______________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r77_reverse_conclusion_322.py:215: in test_322_signal_sourced_row_keeps_its_own_payload
+    assert dispatch["selected_row"] == signal_row
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'selected_row'
+__________ test_322_reading_is_a_closed_set_with_its_own_denominator __________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r77_reverse_conclusion_322.py:233: in test_322_reading_is_a_closed_set_with_its_own_denominator
+    got = out["pause_criterion"]["dispatch"]["criterion_absence_reading"]
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'criterion_absence_reading'
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r77_reverse_conclusion_322.py::test_322_live_r76_shape_must_not_claim_not_loaded
+FAILED tests/unit/test_r77_reverse_conclusion_322.py::test_322_reason_mislabeled_as_value_is_fixed
+FAILED tests/unit/test_r77_reverse_conclusion_322.py::test_322_both_load_signals_absent_still_infers_not_loaded
+FAILED tests/unit/test_r77_reverse_conclusion_322.py::test_322_unreadable_risk_status_answers_neither_question
+FAILED tests/unit/test_r77_reverse_conclusion_322.py::test_322_row_with_criterion_carries_no_absence_reading
+FAILED tests/unit/test_r77_reverse_conclusion_322.py::test_322_selected_row_is_not_written_into_the_signal_slot
+FAILED tests/unit/test_r77_reverse_conclusion_322.py::test_322_signal_sourced_row_keeps_its_own_payload
+FAILED tests/unit/test_r77_reverse_conclusion_322.py::test_322_reading_is_a_closed_set_with_its_own_denominator
+========================= 8 failed, 1 passed in 0.60s =========================
+[PYTEST-RC] 1
+[NOTE] 本文件是 HEAD 版 core/adaptive_audit.py 的重放红证，未改动工作树。

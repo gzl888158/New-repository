@@ -1,0 +1,9 @@
+[BASE] 判据对象 = git show HEAD:data/redis_cache.py（工作树已含本轮新增，行号会偏移，基准另取 HEAD）
+[DENOM] func_found=True unresolved_stage_args=0 denominator_complete=True
+[BOOKING] total=3 loud=1 silent=2
+  line=413 reason=redis_unavailable_no_callback loud=False
+  line=424 reason=serialization_error loud=True
+  line=440 reason=redis_and_callback_failed loud=False
+[RATCHET] silent_keys=[['C:/Users/A/AppData/Local/Temp/r77_323_head_redis_cache.py', 'redis_and_callback_failed'], ['C:/Users/A/AppData/Local/Temp/r77_323_head_redis_cache.py', 'redis_unavailable_no_callback']]
+[REASONS] ['redis_and_callback_failed', 'redis_unavailable_no_callback', 'serialization_error']
+[HELPERS] {'_note_signal_drop': {'defined': 0, 'loud': False, 'lines': []}}

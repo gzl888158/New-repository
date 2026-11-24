@@ -1,0 +1,135 @@
+[SEED] rev=HEAD bytes=27857 symbols=17 class_found=True head_copy=C:\Users\A\AppData\Local\Temp\r77_323_replay_5uc48wwj\redis_cache_HEAD.py
+[SEED] marker['_note_signal_drop', 'signal_drop_stats'] old=[] worktree=['_note_signal_drop', 'signal_drop_stats'] —— 必须一真一假，否则红证与旧码无关
+[PROBE] target=C:/Users/A/AppData/Local/Temp/r77_323_replay_5uc48wwj/redis_cache_HEAD.py func_found=True denominator_complete=True booked=3 loud=1 silent=2 undeclared_helpers=['_note_signal_drop']
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 120.0s
+timeout method: thread
+timeout func_only: False
+collected 21 items
+
+tests\unit\test_r77_drop_visibility_323.py F..FFFFFF.F..FF.F.F..         [100%]
+
+================================== FAILURES ===================================
+________________ test_no_callback_drop_names_the_signal_in_log ________________
+tests\unit\test_r77_drop_visibility_323.py:147: in test_no_callback_drop_names_the_signal_in_log
+    assert hits, (
+E   AssertionError: #323 的判据：账本记了一次 publish_failed，日志就必须有对应的一行；实测 INFO+ 行数=1
+E   assert []
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.110[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+__________________ test_emitted_plus_suppressed_equals_total __________________
+tests\unit\test_r77_drop_visibility_323.py:189: in test_emitted_plus_suppressed_equals_total
+    stats = c.signal_drop_stats()
+            ^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RedisCache' object has no attribute 'signal_drop_stats'
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.257[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+______________ test_first_drop_is_loud_even_with_a_fresh_window _______________
+tests\unit\test_r77_drop_visibility_323.py:206: in test_first_drop_is_loud_even_with_a_fresh_window
+    assert _loud(log_lines, NO_CB), "首笔丢弃静默＝启动期窗口整段无痕（#323 本体）"
+E   AssertionError: 首笔丢弃静默＝启动期窗口整段无痕（#323 本体）
+E   assert []
+E    +  where [] = _loud(['2026-11-24 19:55:44.273 | INFO     | data.redis_cache:__init__:58 - Redis disabled in config, using memory cache only\n'], 'redis_unavailable_no_callback')
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.273[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+_________________ test_unsuppressed_interval_emits_every_drop _________________
+tests\unit\test_r77_drop_visibility_323.py:214: in test_unsuppressed_interval_emits_every_drop
+    row = c.signal_drop_stats()[NO_CB]
+          ^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RedisCache' object has no attribute 'signal_drop_stats'
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.323[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+_____________________ test_each_reason_counts_separately ______________________
+tests\unit\test_r77_drop_visibility_323.py:232: in test_each_reason_counts_separately
+    assert a.signal_drop_stats()[NO_CB]["total"] == 1, a.signal_drop_stats()
+           ^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RedisCache' object has no attribute 'signal_drop_stats'
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.346[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+[32m2026-11-24 19:55:44.346[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+[32m2026-11-24 19:55:44.346[0m | [31m[1mERROR   [0m | [36mdata.redis_cache[0m:[36mpublish_signal[0m:[36m429[0m - [31m[1mSignal serialization failed: Object of type object is not JSON serializable[0m
+_____ test_serialization_failure_names_the_signal_and_keeps_the_old_error _____
+tests\unit\test_r77_drop_visibility_323.py:259: in test_serialization_failure_names_the_signal_and_keeps_the_old_error
+    assert hits, f"序列化失败必须点名标的（原有 error 行不含 symbol）: {log_lines}"
+E   AssertionError: 序列化失败必须点名标的（原有 error 行不含 symbol）: ['2026-11-24 19:55:44.363 | INFO     | data.redis_cache:__init__:58 - Redis disabled in config, using memory cache only\n', '2026-11-24 19:55:44.363 | ERROR    | data.redis_cache:publish_signal:429 - Signal serialization failed: Object of type object is not JSON serializable\n']
+E   assert []
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.363[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+[32m2026-11-24 19:55:44.363[0m | [31m[1mERROR   [0m | [36mdata.redis_cache[0m:[36mpublish_signal[0m:[36m429[0m - [31m[1mSignal serialization failed: Object of type object is not JSON serializable[0m
+_____________ test_redis_publish_failure_without_callback_is_loud _____________
+tests\unit\test_r77_drop_visibility_323.py:274: in test_redis_publish_failure_without_callback_is_loud
+    assert hits, (
+E   AssertionError: Redis 与回调双失败必须出声（#323 普查里这条 silent）: ['2026-11-24 19:55:44.377 | INFO     | data.redis_cache:__init__:58 - Redis disabled in config, using memory cache only\n', "2026-11-24 19:55:44.377 | WARNING  | data.redis_cache:_mark_redis_unavailable:81 - Redis publish_signal failed, degrading to memory cache: 'object' object has no attribute 'publish'\n"]
+E   assert []
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.377[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+[32m2026-11-24 19:55:44.377[0m | [33m[1mWARNING [0m | [36mdata.redis_cache[0m:[36m_mark_redis_unavailable[0m:[36m81[0m - [33m[1mRedis publish_signal failed, degrading to memory cache: 'object' object has no attribute 'publish'[0m
+______________ test_registration_reports_pre_registration_drops _______________
+tests\unit\test_r77_drop_visibility_323.py:310: in test_registration_reports_pre_registration_drops
+    assert reports, (
+E   AssertionError: 启动期窗口的危害必须能在注册那一刻被读出，否则运营者只能看到 0.2060% 的比率（#298 同一课）
+E   assert []
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.395[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+________________ test_signal_drop_stats_is_read_only_and_folds ________________
+tests\unit\test_r77_drop_visibility_323.py:353: in test_signal_drop_stats_is_read_only_and_folds
+    stats = c.signal_drop_stats()
+            ^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RedisCache' object has no attribute 'signal_drop_stats'
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.417[0m | [1mINFO    [0m | [36mdata.redis_cache[0m:[36m__init__[0m:[36m58[0m - [1mRedis disabled in config, using memory cache only[0m
+__________ test_skeleton_instance_still_returns_false_and_stays_loud __________
+tests\unit\test_r77_drop_visibility_323.py:385: in test_skeleton_instance_still_returns_false_and_stays_loud
+    assert _loud(log_lines, SER), (
+E   AssertionError: 旁路若靠吞异常保持返回值，#323 要的点名就没了（回到「账本有数、日志无痕」）: INFO+ 行数=1
+E   assert []
+E    +  where [] = _loud(['2026-11-24 19:55:44.437 | ERROR    | data.redis_cache:publish_signal:429 - Signal serialization failed: Object of type object is not JSON serializable\n'], 'serialization_error')
+---------------------------- Captured stderr call -----------------------------
+[32m2026-11-24 19:55:44.437[0m | [31m[1mERROR   [0m | [36mdata.redis_cache[0m:[36mpublish_signal[0m:[36m429[0m - [31m[1mSignal serialization failed: Object of type object is not JSON serializable[0m
+____________ test_silent_booking_registry_is_a_closed_set_two_way _____________
+tests\unit\test_r77_drop_visibility_323.py:425: in test_silent_booking_registry_is_a_closed_set_two_way
+    assert measured == SILENT_REGISTRY_R77, (
+E   AssertionError: 无声出口集合发生变化：新增 ⇒ 未登记（红）；修掉 ⇒ 必须在此正式摘牌（红）。
+E       新增: [['C:/Users/A/AppData/Local/Temp/r77_323_replay_5uc48wwj/redis_cache_HEAD.py', 'redis_and_callback_failed'], ['C:/Users/A/AppData/Local/Temp/r77_323_replay_5uc48wwj/redis_cache_HEAD.py', 'redis_unavailable_no_callback']]
+E       已消失: []
+E   assert {('C:/Users/A...no_callback')} == set()
+E     
+E     Extra items in the left set:
+E     ('C:/Users/A/AppData/Local/Temp/r77_323_replay_5uc48wwj/redis_cache_HEAD.py', 'redis_and_callback_failed')
+E     ('C:/Users/A/AppData/Local/Temp/r77_323_replay_5uc48wwj/redis_cache_HEAD.py', 'redis_unavailable_no_callback')
+E     Use -v to get more diff
+___________________ test_emitted_helper_declaration_is_true ___________________
+tests\unit\test_r77_drop_visibility_323.py:452: in test_emitted_helper_declaration_is_true
+    assert ha["undeclared"] == [], f"登记为出声出口的辅助方法不存在（判据会把已出声读成无声）: {ha}"
+E   AssertionError: 登记为出声出口的辅助方法不存在（判据会把已出声读成无声）: {'helpers': {'_note_signal_drop': {'defined': 0, 'loud': False, 'lines': []}}, 'undeclared': ['_note_signal_drop'], 'duplicate_defs': []}
+E   assert ['_note_signal_drop'] == []
+E     
+E     Left contains one more item: '_note_signal_drop'
+E     Use -v to get more diff
+============================== warnings summary ===============================
+tests/unit/test_r77_drop_visibility_323.py::test_success_path_still_true_and_not_reported_as_drop
+  E:\新建文件夹\okx_quant_trading\data/redis_cache.py:95: DeprecationWarning: There is no current event loop
+    if pre_drops:
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_no_callback_drop_names_the_signal_in_log
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_emitted_plus_suppressed_equals_total
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_first_drop_is_loud_even_with_a_fresh_window
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_unsuppressed_interval_emits_every_drop
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_each_reason_counts_separately
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_serialization_failure_names_the_signal_and_keeps_the_old_error
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_redis_publish_failure_without_callback_is_loud
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_registration_reports_pre_registration_drops
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_signal_drop_stats_is_read_only_and_folds
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_skeleton_instance_still_returns_false_and_stays_loud
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_silent_booking_registry_is_a_closed_set_two_way
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_emitted_helper_declaration_is_true
+=================== 12 failed, 9 passed, 1 warning in 0.89s ===================
+[PYTEST-RC] 1
+[NOTE] 本文件是 HEAD 版 data/redis_cache.py 的重放红证：行为腿注入 sys.modules、静态腿经 OKQUANT_R77_323_TARGET 指向 HEAD 副本；工作树未被改动，实盘装载源未变。

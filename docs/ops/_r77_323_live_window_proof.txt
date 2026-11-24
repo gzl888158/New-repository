@@ -1,0 +1,90 @@
+# 第77轮 #323/#325 实盘读数证据（只读，零写入；探针在仓库外，funnel 未触碰）
+# 生成时刻: 2026-11-24 20:31（初稿 20:08:39，本稿为更正稿）
+
+## 〇、本稿撤销的旧结论（初稿错在此处，必须留痕）
+[撤销] 初稿 [FUNNEL] 行「对照第76轮同进程读数 3/1456 = 0.2060% ⇒ 本进程窗内 3 -> 108 笔（约 +0.8 笔/分钟）」
+[撤销] 初稿 [REASON] 行「稳态运行期同样在吞」
+[撤销] 初稿 [REASON] 小标题「by_reason 判据」的判据位置写成顶层 by_reason —— 磁盘实况顶层 by_reason = null，词表在 rejections.by_reason
+[错因] 把 data/signal_flow_stats.json 的单次读数当成「本进程 / 本窗」读数。该文件的 candidate/published/publish_failed
+       是跨重启累积量（见 §三），拿它做减法之前必须先证明相减的两个读数属于同一进程、同一口径；我没证就减了。
+       同一轮里 #325 的静态结论（跨进程回放）明明已经读过，却没参与这条判读 —— 结论与门禁互不知情，#309/#283 同族。
+
+## 一、多次采样：publish_failed 是「冻结存量」，不是「持续速率」
+[DELTA] 20:08:39 candidate=30736 published=30622 publish_failed=108（初稿，mtime 同刻）
+[DELTA] 20:17:46 candidate=30765 published=30651 publish_failed=108（mtime 20:17:46）
+[DELTA] 20:22:12 candidate=30782 published=30668 publish_failed=108（mtime 20:22:12）
+[DELTA] 20:29:39 candidate=30800 published=30686 publish_failed=108（mtime 20:29:17）
+[DELTA] 首末差值（跨度 21.0 分钟）：candidate +64、published +64、publish_failed +0
+[DELTA] ⇒ 新流入 ≈3.05 笔/分钟，其中失败 0 笔 ⇒ 「运行期一直在吞」被自己的数据推翻：吞吐在涨、丢弃存量不动
+[DELTA] 反证要求：若丢弃仍在发生，publish_failed 必须随 candidate 同步增长；21 分钟 +64/+0 就是那条不成立的支
+[口径] 108/30800 = 0.3506% 只是「存量比存量」，不是任何窗的失败率；写成 0.35% 即口径错误（登记为判读陷阱）
+
+## 二、启动窗的独立正证（日志时间戳，不依赖磁盘计数）
+[WINDOW] 2026-11-24 08:11:01.383 _config_builder:_init_infrastructure:231  RedisCache initialized
+[WINDOW] 2026-11-24 08:11:22.216 services.signal_processor:setup_signal_routing:350  Direct signal routing setup completed
+[WINDOW] 2026-11-24 17:57:12.456 _config_builder:_init_infrastructure:231  RedisCache initialized
+[WINDOW] 2026-11-24 17:57:39.802 services.signal_processor:setup_signal_routing:350  Direct signal routing setup completed
+[WINDOW] 窗宽：08:11 启动 = 20.833 s；17:57 启动（当前引擎，pid 66360）= 27.346 s
+[WINDOW] 分母自证：logs/trading_2026-11-24.log 全文件 204527 行内，
+         「RedisCache initialized」命中 = 2、「Direct signal routing setup completed」命中 = 2
+         ⇒ 今日恰好 2 次启动、每次各 1 对，窗在两次启动里都真实存在（可复现，非单次偶发）
+[WINDOW] 顺序由代码固定：_scheduler.py:33 建 RedisCache → :163 _setup_signal_routing()
+         （注释「必须在策略启动后执行」）⇒ 该窗是结构性次序，不是竞态抖动
+
+## 三、#325 的实盘正证：磁盘总量不等于进程读数
+[SCOPE] snapshot() 写 "scope": "current_process"（kernel/signal_funnel.py:162）+ started_at（:163）
+[SCOPE] 但 __init__ 在有 persist_path 时调用 _load()（:83-84），文档串 :67-68 明写
+        「生产单例落盘 data/signal_flow_stats.json，启动时回放历史计数（计数跨重启累积，started_at 仍为本进程起点）」
+[SCOPE] flush() 整份 tmp + os.replace（:140-144）⇒ 后写者覆盖前写者的整份账，非增量合并
+[SCOPE] 实测吻合：当前进程 17:57:13 起，2h32m 内按 ≈3.05 笔/分钟只应产生 ≈465 笔 candidate，
+        磁盘却是 30800 ⇒ 差 66 倍 ⇒ 磁盘数字必然含历史回放，"current_process" 是假的
+[结论] #325 从「静态代码主张」升级为「实盘读数证伪了 scope 字段」：
+       任何拿 signal_flow_stats.json 单份读数做「本轮/本进程」判读的证据都必须自带同进程的另一路计数才能成立
+[归因上限] 因此 108 笔 publish_failed 无法从磁盘归到「17:57 那次启动窗」：它可能是任一次启动或运行期的累积存量。
+       能按启动归主的出口是 #323 的进程内 signal_drop_stats()（data/redis_cache.py:172），
+       它随 5a2ce68 一起未装载 ⇒ 装载后（运营者下令重启）才能出「本次启动窗内丢弃 N 笔」的正证
+[已成立的正面读数] callback=30686 与 published=30686 完全相等，redis=None、serialization_error=None、
+       redis_and_callback_failed=None ⇒ 存量里的发布 100% 走回调路径（redis 本机未启用），另两条失败出口零笔
+
+## 四、rejections.by_reason 读数（判据位置更正后）
+[REASON] rejections 子键 = ['by_layer', 'by_reason', 'by_strategy', 'by_strategy_reason']（顶层 by_reason = null）
+[REASON] by_reason 条目数 = 133
+[REASON] redis_unavailable_no_callback = 108
+[REASON] serialization_error           = None（键不存在＝零笔）
+[REASON] redis_and_callback_failed     = None（键不存在＝零笔）
+[REASON] callback                      = 30686（成功侧，非失败原因，别与三条失败出口混读）
+[REASON] redis                         = None
+[字面量歧义] _invoke_signal_callback 有两条 False 出口（无回调 / 抛异常），却共用一个 reason 字面量（#316 家族）。
+       实盘区分靠日志：今日 trading_2026-11-24.log 内 'Signal callback error' 命中 = 0
+       ⇒ 存量 108 笔落在「无回调」那条出口；异常那条今日 0 次。常驻测试已把这条歧义钉住（f286807）
+
+## 五、日志出声面（分母自证，与初稿同结论仍成立）
+[LOG] trading_2026-11-24.log 全文件行=204527；丢弃标记 'publish_failed' 命中=0、
+      'redis_unavailable_no_callback' 命中=0（初稿测的启动窗内行=21533 / WARNING=2422 / ERROR=58 仍成立）
+[LOG] main_stderr_20261124.log 全文件行=73036 启动窗内行=11213 WARNING=2406 ERROR=58 丢弃标记命中=0
+[LOG] error_2026-11-24.log     全文件行=1000   启动窗内行=108   WARNING=0    ERROR=58 丢弃标记命中=0
+[LOG] ⇒ 同一窗同一 sink 确实在收 INFO+ 与 WARNING/ERROR（上万行），而 108 笔已记账丢弃在装载栈的权威日志里 0 行
+       ⇒ 「逐笔无法归主」是实测，不是推断（本轮装载栈仍是 r71–r75，#323 的出声接线未生效）
+
+## 六、by_strategy 视图的机制正证（不变，新登记项）
+[BY-STRATEGY] rejections.by_strategy 行数=6（donchian_breakout,ema_trend,grid,scalping,spot_grid,trend）
+[BY-STRATEGY] carrying candidate/published/publish_failed 的行数=0
+[BY-STRATEGY] 机制: orchestration/scheduler/_signal_pipeline.py:466-479 的实盘载荷只有 strategy_id，
+              没有 strategy_name/strategy ⇒ publish_signal 的 strategy 解析（data/redis_cache.py:510）恒为空串
+              ⇒ record() 的「if strategy:」不成立 ⇒ publish 三段永远进不了按策略视图（本轮不修，已登记）
+[取证口径注] 初稿本行原稿用反引号包裹 if strategy: ，在 bash 双引号 python -c 里被当成命令替换吞掉，
+              留下「record() 的 / 不成立」这种缺主语的半句话——已改写为「」并登记成运维陷阱
+              （证据写手的引号形态本身会静默改掉证据文本，与 #223/#327 同族）
+
+## 七、工作树代码的正证（不变）
+[FIX-PROOF] 用实盘真实扁平载荷（_signal_pipeline.py:466 的键集合）跑一次工作树代码，探针进程 funnel persist_path=None
+[FIX-PROOF] 返回值（契约未动）=False，strategy 解析=''，出声行数=1
+[FIX-PROOF] 行文本=2026-11-24 20:08:41.051 | WARNING | data.redis_cache:_note_signal_drop:166 -
+            信号发布失败 publish_failed reason=redis_unavailable_no_callback signal_type=entry
+            symbol=ETH-USDT-SWAP direction=none trace_id=a1b2c3d4e5-...-000000000001 累计丢弃=1 本窗已抑制=0
+[FIX-PROOF] symbol 现形=True trace_id 现形=True direction=none（实盘载荷不含 direction/side ⇒ 如实印 none，不猜）
+
+## 八、探针复现口径
+[REPRO] 探针脚本落在仓库外 C:\Users\A\AppData\Local\Temp\r77_funnel_delta_probe.py
+        （理由：本轮 STAMP 20:24:09 已落，#236 禁止 STAMP 后再保存任何 .py；仓库内证据文件只有本 .txt）
+[REPRO] 只读 data/signal_flow_stats.json 与 logs/trading_2026-11-24.log，零写入、零 import 生产单例

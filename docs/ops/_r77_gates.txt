@@ -1,0 +1,38 @@
+### scripts/architecture_metrics.py
+[architecture-metrics][info] 高 fan-in 包（>=8）: utils(16), kernel(13), configs(8)
+[architecture-metrics] PASS 包=21 环=1 (基线 环=1)
+rc=0
+### scripts/dependency_guard.py
+[dependency-guard] PASS 反向边=0 (基线 0)
+rc=0
+### scripts/blocking_rest_guard.py
+[blocking-rest-guard] PASS 存量=8 (基线 8) 敏感方法=40
+rc=0
+### complexity_freeze --report
+    2976  core/conditional_order_manager.py
+    2551  orchestration/quant_agi_orchestrator/_guard_actions.py
+    2518  risk/dynamic_allocator.py
+    2408  core/capital_manager.py
+    2290  app/services/adaptive_learning/market_regime_detector.py
+    2277  execution/order_executor/_executor.py
+    2185  core/signal_generator.py
+    2167  services/signal_processor.py
+    2115  core/risk_gate.py
+    2018  risk/risk_budget_engine.py
+    1968  decision/ml_decision_engine.py
+    1961  orchestration/quant_agi_orchestrator/_config_schema.py
+    1920  core/portfolio_optimizer.py
+
+Top 10 超长函数:
+   1068  dashboard/core_data_routes.py::register_routes
+    996  dashboard/capital_routes.py::register_routes
+    894  dashboard/algo_orders_routes.py::register_routes
+    870  orchestration/quant_agi_orchestrator/_offensive_allocation.py::_offensive_allocation_actions
+    844  execution/order_executor/_order_tracking.py::_track_active_orders
+    637  dashboard/core_data_routes.py::batch_fetch
+    637  dashboard/monitoring_routes.py::register_routes
+    621  dashboard/risk_budget_routes.py::register_routes
+    539  dashboard/tp_sl_routes.py::register_routes
+    482  dashboard/risk_routes.py::register_routes
+### baseline
+{'file_count': 494, 'total_loc': 250142, 'generated_at': '2026-11-24T17:22:48'}

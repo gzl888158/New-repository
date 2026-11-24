@@ -821,6 +821,17 @@ LIVE_FINGERPRINTS = {
 AMBIGUOUS_LITERALS = {
     "cfgw_dashboard_update_route": "core/portfolio_optimizer.py:1633/1640 也打 "
                                    "`Config updated: …` ⇒ 命中数含歧义，只作可达性佐证",
+    # 第 74 轮 B0 常驻门禁新捕（`tests/unit/test_r74_census_predicate_gate_309.py`）：
+    # 字面量出现在多份生产源码 ⇒ 计数不能归给单一路径。常驻化之前这两条没人守，
+    # 于是 r73 那句「今日 0」其实连「数的是哪条路径」都没定义。
+    "hot_reload_success": "core/strategy_loader.py:1455 也打 `… config hot-reloaded`（无 reason=），"
+                          "`core/strategy_manager.py:1217` 的那条带 `(reason=…)` ⇒ 本计数含加载器"
+                          "触发的重载，不等于 `hot_reload_config()` 走了一次；逐路径归因须另加谓词",
+    "auto_tune_skip": "`Auto-tune ` 前缀同时覆盖跳过行（`risk/adaptive_controller.py:1041/1045`、"
+                      "`risk/_adaptive_tuning_closed_loop.py:386/392`）**与真实改动行**"
+                      "（`adaptive_controller.py:1063/1077/1088/1097/1103` 的 `min_signal_quality … -> …`）"
+                      "⇒ 本键实为「Auto-tune 活动总数」，不得读作「跳过次数」，更不得与 #248 的"
+                      "「闭环零样本确认」互证（两个不同分母）",
 }
 # 正例对照：一个**今天必然存在**的签名，用来证明「扫描本身有效」。
 # 没有它，0 命中就分不清「没发生」与「没扫到」（#297 的教训，本轮第二次同形应用）。
@@ -873,6 +884,15 @@ def _iter_history_lines(today_iso):
                     yield line
 
 
+def match_fingerprints(line):
+    """一行日志命中哪些写主指纹——纯函数、零 I/O，供常驻门禁用合成行做正例。
+
+    为什么必须能被单独调用：实盘窗里「今日 0 命中」有两种成因（事件没发生 / 探针根本
+    认不出这行），只有把每条字面量都用合成行真打中一次，0 才可读作前者（#297 第三种形态）。
+    """
+    return {k for k, pat in LIVE_FINGERPRINTS.items() if pat in line}
+
+
 def live_event_counts(today_iso, boot_iso):
     compact = today_iso.replace("-", "")
     sinks = []
@@ -894,14 +914,13 @@ def live_event_counts(today_iso, boot_iso):
                 line = _strip_ansi(raw)
                 stamp = line[:19]
                 after_boot = bool(stamp) and stamp >= boot_iso
-                for key, pat in LIVE_FINGERPRINTS.items():
-                    if pat in line:
-                        counts[key]["all_day"] += 1
-                        if after_boot:
-                            counts[key]["since_boot"] += 1
-                        m = re.search(r"reason=([^)\s][^)]*)\)", line)
-                        if m:
-                            reason_mix[m.group(1)] += 1
+                for key in match_fingerprints(line):
+                    counts[key]["all_day"] += 1
+                    if after_boot:
+                        counts[key]["since_boot"] += 1
+                    m = re.search(r"reason=([^)\s][^)]*)\)", line)
+                    if m:
+                        reason_mix[m.group(1)] += 1
                 if POSITIVE_CONTROL in line:
                     counts["__positive_control__"]["all_day"] += 1
                     if after_boot:
@@ -915,9 +934,8 @@ def live_event_counts(today_iso, boot_iso):
     hist_files, hist_dates = _history_files(today_iso)
     for line in _iter_history_lines(today_iso):
         hist_lines += 1
-        for key, pat in LIVE_FINGERPRINTS.items():
-            if pat in line:
-                hist[key] += 1
+        for key in match_fingerprints(line):
+            hist[key] += 1
     unverifiable = [k for k in LIVE_FINGERPRINTS if hist[k] == 0 and k != "auto_tune_skip"]
     return {"sinks": sinks, "per_sink_lines": per_sink, "exists": bool(sinks),
             "size_bytes": sum(os.path.getsize(p) for p in sinks),
@@ -1159,7 +1177,9 @@ def main() -> int:
           f"{lv.get('positive_control_hits', 0)} 条 ⇒ 扫描有效 = {lv.get('scan_valid')}")
     for k, v in (lv.get("counts") or {}).items():
         hist = (lv.get("history_control_hits") or {}).get(k, "-")
-        print(f"  {k:32s} all_day={v['all_day']:5d} since_boot={v['since_boot']:5d} 历史正例={hist}")
+        amb = AMBIGUOUS_LITERALS.get(k)
+        print(f"  {k:32s} all_day={v['all_day']:5d} since_boot={v['since_boot']:5d} 历史正例={hist}"
+              + (f"\n{'':6s}⚠ 歧义（该计数不可归给单一路径）：{amb}" if amb else ""))
     print(f"  历史窗扫描 {lv.get('history_lines_scanned', 0)} 行、"
           f"{lv.get('history_files', 0)} 个文件、覆盖日期 {lv.get('history_dates')}"
           f"（含轮转 zip，#238）⇒ 「历史 0 正例」只能读作「保留窗内未见」")

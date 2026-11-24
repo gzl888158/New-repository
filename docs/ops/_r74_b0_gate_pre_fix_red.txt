@@ -1,0 +1,21 @@
+============================= test session starts =============================
+collected 37 items
+
+tests\unit\test_r74_census_predicate_gate_309.py ....................... [ 62%]
+.............F                                                           [100%]
+
+================================== FAILURES ===================================
+____________ test_309_multi_source_literals_are_declared_ambiguous ____________
+tests\unit\test_r74_census_predicate_gate_309.py:274: in test_309_multi_source_literals_are_declared_ambiguous
+    assert not undeclared, (
+E   AssertionError: 以下字面量在多份生产源码里同形，但未登记歧义 ⇒ 计数会被跨路径重复归属：['auto_tune_skip', 'hot_reload_success']。请在探针 `AMBIGUOUS_LITERALS` 里逐条写明另一处出处，并把该行只作可达性佐证
+E   assert not ['auto_tune_skip', 'hot_reload_success']
+============================== warnings summary ===============================
+tests/unit/test_r74_census_predicate_gate_309.py::test_309_multi_source_literals_are_declared_ambiguous
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, position_state.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r74_census_predicate_gate_309.py::test_309_multi_source_literals_are_declared_ambiguous
+================== 1 failed, 36 passed, 1 warning in 19.56s ===================

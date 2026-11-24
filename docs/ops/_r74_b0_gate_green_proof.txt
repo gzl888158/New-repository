@@ -1,0 +1,14 @@
+============================= test session starts =============================
+collected 45 items
+
+tests\unit\test_r74_census_predicate_gate_309.py ....................... [ 51%]
+..............                                                           [ 82%]
+tests\unit\test_r74_calendar_coupling_gate_311.py ........               [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_wall_clock_route_registry_is_closed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，12 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_orchestrator_state.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 45 passed, 1 warning in 31.98s ========================

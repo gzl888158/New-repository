@@ -1,0 +1,232 @@
+# 第 73 轮 写点普查（只读） 2026-11-24 16:00:42
+
+[P1-self-proof] 正例命中类别 12/12，正例行数 23（活对象 6 行）；反例误报 0 类 []；归因词命中 ['bypass', 'sanctioned'] (缺 [])；接收者分档 ['live_config', 'live_instance_attr', 'local_accumulator', 'param_receiver'] (缺 [])；扫描器结论有效 = True
+[P1-self-proof] config.yaml 合取谓词：正例函数 ['config_via_replace', 'dump_via_alias', 'inner_writer', 'persist_config_yaml', 'rollback_config', 'write_via_absolute_path']，反例误判 []，CWD 相对标记 5 / 绝对标记 1 ⇒ 谓词有效 = True
+
+[P1-denominators] files=493 lines=249,844 ast_nodes=1,467,158 parse_errors=0
+  带 BOM 的生产文件=1 ['strategies/grid_strategy/_grid_strategy.py']；读失败=0 []（BOM 文件在本探针已按 utf-8-sig 计入；任何按 utf-8 读的生产门禁会整份漏掉它们）
+[P1-hits] 合计 166 条，按类别：
+  state_persist_call               49
+  setattr_on_instance              37
+  strategies_direct_write          20
+  dynamic_allocations_write        20
+  tuning_ledger_booking_call       10
+  lifecycle_audit_singleton        10
+  hot_reload_config_call           5
+  config_yaml_writer               5
+  file_write_in_data               5
+  rollback_config_call             3
+  strategies_update_call           2
+
+[P1:strategies_direct_write] 命中 20 条 ⇒ **活对象写点 10 条**、排除 10 条 {'unresolved_receiver': 5, 'local_accumulator': 4, 'live_instance_attr': 1}
+  bypass     cfg                                analysis/ab_testing.py:221 in ABTestingFramework._merge_variant_config
+  bypass     self.config                        analysis/strategy_optimizer.py:882 in StrategyOptimizer._apply_strategy_changes_impl
+  sanctioned self.config                        core/strategy_manager.py:1196 in StrategyManager.hot_reload_config
+  sanctioned self.config                        core/strategy_manager.py:1198 in StrategyManager.hot_reload_config
+  bypass     config                             dashboard/ops_data_routes.py:340 in <module>.toggle_strategy
+  bypass     config                             dashboard/ops_data_routes.py:342 in <module>.toggle_strategy
+  bypass     config                             dashboard/ops_data_routes.py:343 in <module>.toggle_strategy
+  bypass     self.config                        strategies/arbitrage/_config.py:205 in ArbitrageConfigMixin.apply_param_update
+  bypass     self.config                        strategies/grid_strategy/_config_init.py:356 in ConfigInitMixin.apply_param_update
+  bypass     self.config                        strategies/trend/_config.py:353 in TrendConfigMixin.apply_param_update
+  excluded:unresolved_receiver stats                              analysis/historical_analyzer.py:154 in HistoricalAnalyzer._analyze_symbols
+  excluded:local_accumulator summary                            app/services/adaptive_learning/strategy_evolver.py:1192 in StrategyEvolver.get_evolution_summary
+  excluded:local_accumulator snapshot                           configs/config_consistency_guard.py:143 in ConfigConsistencyGuard.extract_baseline
+  excluded:unresolved_receiver raw                                core/strategy_manager.py:1357 in StrategyManager.persist_config_yaml
+  excluded:unresolved_receiver raw                                dashboard/ops_data_routes.py:348 in <module>.toggle_strategy
+  excluded:unresolved_receiver raw                                dashboard/ops_data_routes.py:350 in <module>.toggle_strategy
+  excluded:unresolved_receiver raw                                dashboard/ops_data_routes.py:351 in <module>.toggle_strategy
+  excluded:local_accumulator results                            monitoring/auto_recovery.py:522 in AutoRecovery.periodic_health_check
+  excluded:local_accumulator results                            monitoring/auto_recovery.py:528 in AutoRecovery.periodic_health_check
+  excluded:live_instance_attr self._health_status                risk/_adaptive_health_monitor.py:280 in AdaptiveHealthMonitorMixin._check_system_health
+
+[P1:strategies_update_call] 命中 2 条 ⇒ **活对象写点 2 条**、排除 0 条 {}
+  sanctioned self.config                        core/strategy_manager.py:1199 in StrategyManager.hot_reload_config
+  bypass     self.config                        risk/adaptive_controller.py:1108 in AdaptiveController._auto_tune_parameters
+
+[P1:dynamic_allocations_write] 命中 20 条 ⇒ **活对象写点 20 条**、排除 0 条 {}
+  bypass     self._dynamic_allocations          analysis/contribution_analyzer.py:202 in ContributionAnalyzer.set_dynamic_allocations
+  bypass     self._dynamic_allocations          risk/_adaptive_capital_utilization.py:625 in AdaptiveCapitalUtilizationMixin._optimize_idle_cash_allocation
+  bypass     self._dynamic_allocations          risk/_adaptive_orphan_positions.py:561 in AdaptiveOrphanPositionMixin._emergency_drawdown_protection
+  bypass     self._dynamic_allocations          risk/_adaptive_signal_relaxation.py:533 in AdaptiveSignalRelaxationMixin._apply_allocation_shift
+  bypass     self._dynamic_allocations          risk/_adaptive_signal_relaxation.py:546 in AdaptiveSignalRelaxationMixin._apply_allocation_shift
+  bypass     self._dynamic_allocations          risk/_adaptive_signal_relaxation.py:554 in AdaptiveSignalRelaxationMixin._apply_allocation_shift
+  bypass     self._dynamic_allocations          risk/_adaptive_sizing.py:275 in AdaptiveSizingMixin._enhanced_rebalance_allocations
+  bypass     self._dynamic_allocations          risk/_adaptive_sizing.py:289 in AdaptiveSizingMixin._enhanced_rebalance_allocations
+  bypass     self._dynamic_allocations          risk/_adaptive_sizing.py:295 in AdaptiveSizingMixin._enhanced_rebalance_allocations
+  bypass     self._dynamic_allocations          risk/_adaptive_sizing.py:297 in AdaptiveSizingMixin._enhanced_rebalance_allocations
+  bypass     self._dynamic_allocations          risk/_adaptive_sizing.py:301 in AdaptiveSizingMixin._enhanced_rebalance_allocations
+  bypass     self._dynamic_allocations          risk/_adaptive_sizing.py:307 in AdaptiveSizingMixin._enhanced_rebalance_allocations
+  bypass     self._dynamic_allocations          risk/adaptive_controller.py:119 in AdaptiveController.__init__
+  bypass     self._dynamic_allocations          risk/adaptive_controller.py:385 in AdaptiveController.set_strategy_manager
+  bypass     self._dynamic_allocations          risk/adaptive_controller.py:488 in AdaptiveController._rebalance_allocations
+  bypass     self._dynamic_allocations          risk/adaptive_controller.py:944 in AdaptiveController.apply_contribution_feedback
+  bypass     self._dynamic_allocations          risk/adaptive_controller.py:950 in AdaptiveController.apply_contribution_feedback
+  bypass     self._dynamic_allocations          risk/adaptive_controller.py:1102 in AdaptiveController._auto_tune_parameters
+  bypass     self._dynamic_allocations          risk/adaptive_controller.py:1114 in AdaptiveController._auto_tune_parameters
+  bypass     self._dynamic_allocations          risk/adaptive_controller.py:1619 in AdaptiveController._sync_dynamic_allocator
+
+[P1:hot_reload_config_call] 调用点与参数完备性：
+  reason=y,trigger_validation=absent(默认True) analysis/strategy_optimizer.py:910 in _apply_strategy_changes_impl
+  reason=y,trigger_validation=y core/parameter_write_gateway.py:127 in write
+  reason=y,trigger_validation=y core/parameter_write_gateway.py:151 in rollback
+  reason=y,trigger_validation=y core/strategy_manager.py:1270 in rollback_config
+  reason=y,trigger_validation=absent(默认True) orchestration/scheduler/_decision_loops.py:332 in _apply_learned_params
+
+[P1:state_persist_call] 逐类归并（条数多，按文件计数）：
+  20 个文件、49 个调用点
+
+[P1:config_yaml_persist_call] 0 条：
+
+[P1:lifecycle_audit_singleton] 10 条：
+  get_strategy_audit_logger      core/_agent_strategy_lifecycle.py:28 in pause_strategy
+  get_strategy_audit_logger      core/_agent_strategy_lifecycle.py:46 in resume_strategy
+  get_strategy_audit_logger      core/_agent_strategy_lifecycle.py:78 in exit_strategy
+  get_strategy_audit_logger      core/_agent_strategy_lifecycle.py:102 in reinstate_strategy
+  get_strategy_audit_logger      core/_agent_strategy_lifecycle.py:153 in _maybe_auto_reinstate
+  get_strategy_audit_logger      core/strategy_manager.py:375 in check_prelaunch_gate
+  get_strategy_audit_logger      core/strategy_manager.py:527 in _audit_deny
+  get_strategy_audit_logger      core/strategy_manager.py:1327 in process_pending_parameter_validations
+  get_strategy_audit_logger      dashboard/capital_routes.py:402 in get_strategy_audit_status
+  get_strategy_audit_logger      kernel/mini_backtester.py:329 in _evaluate_strategy_health
+
+[P1:file_write_in_data] 5 条：
+  a                              core/exception_handler.py:282 in global_exception_handler
+  a                              core/exception_handler.py:313 in _async_exception_handler
+  w                              core/strategy_manager.py:461 in _persist_stress_gate_result
+  w                              core/strategy_manager.py:1603 in persist_state
+  w                              services/strategy_coordinator.py:1133 in _save_coordination_state
+
+[P1:tuning_ledger_booking_call] 10 条：
+  _record_tuning                 analysis/_optimizer_ledger_bridge.py:96 in _ledger_register_applied
+  record_execution_quality_tunin execution/order_executor/_execution_quality_loop.py:276 in _eq_apply
+  _track_signal_relaxation_exper risk/_adaptive_signal_relaxation.py:142 in _apply_adaptive_signal_quality
+  _record_tuning                 risk/_adaptive_tuning_closed_loop.py:260 in record_execution_quality_tuning
+  _record_tuning                 risk/_adaptive_tuning_closed_loop.py:358 in _evaluate_pending_tunings
+  _record_tuning                 risk/_adaptive_tuning_closed_loop.py:439 in _track_signal_relaxation_experiment
+  _record_tuning                 risk/adaptive_controller.py:1062 in _auto_tune_parameters
+  _record_tuning                 risk/adaptive_controller.py:1076 in _auto_tune_parameters
+  _record_tuning                 risk/adaptive_controller.py:1087 in _auto_tune_parameters
+  _record_tuning                 risk/adaptive_controller.py:1096 in _auto_tune_parameters
+
+[P1:rollback_config_call] 3 条：
+  target_version=?               core/strategy_manager.py:1319 in process_pending_parameter_validations
+  target_version=?               dashboard/param_opt_routes.py:327 in rollback_param_optimization
+  target_version=version_id      dashboard/strategy_manager_routes.py:276 in rollback_strategy_config
+
+[P1:setattr_on_instance] 37 条：
+  setattr(context, key, value)   app/services/trading_pipeline/pipeline_orchestrator.py:322 in _run_pipeline_inner
+  setattr(self, f'_{key}', cfg.g core/grid_adaptive_utilization.py:121 in __init__
+  setattr(perf, key, value)      core/portfolio_optimizer.py:505 in update_performance
+  setattr(perf, key, value)      core/portfolio_optimizer.py:1522 in restore_persistent_state
+  setattr(metrics, attr, getattr core/strategy_manager.py:1466 in collect_metrics
+  setattr(record, key, value)    data/sqlite_storage.py:501 in update_trade_record
+  setattr(self, cache_key, (okx_ data/trade_journal.py:1209 in _update_equity_curve
+  setattr(self, cache_ts_key, no data/trade_journal.py:1210 in _update_equity_curve
+  setattr(meta, k, v)            decision/ml_decision_engine.py:996 in register_model
+  setattr(rule, key, val)        decision/rule_based_engine.py:638 in update_rule
+  setattr(self, f'_eq_{key}', da execution/order_executor/_execution_quality_loop.py:146 in _restore_exec_quality_state
+  setattr(self, f'_eq_{key}', No execution/order_executor/_execution_quality_loop.py:148 in _restore_exec_quality_state
+  setattr(self, f'_{key}', cfg.g kernel/enterprise_sync.py:257 in __init__
+  setattr(self, f'_{key}', cfg.g kernel/enterprise_sync.py:410 in __init__
+  setattr(self, f'_{key}', cfg.g kernel/enterprise_sync.py:565 in __init__
+  setattr(self, f'_{key}', cfg.g kernel/enterprise_sync.py:752 in __init__
+  setattr(obj, '_' + name, value orchestration/quant_agi_orchestrator/_config_schema.py:77 in apply_to
+  setattr(instance, pn, pv)      orchestration/scheduler/_decision_loops.py:355 in _apply_learned_params
+  setattr(strategy, 'position_mu orchestration/scheduler/_decision_loops.py:368 in _apply_learned_params
+  setattr(self, _attr, _cur + no risk/global_risk.py:530 in _check_account_risk
+  setattr(owner, SNAPSHOT_ATTR,  risk/manual_margin_snapshot.py:53 in publish_manual_margin_snapshot
+  setattr(owner, SNAPSHOT_TS_ATT risk/manual_margin_snapshot.py:54 in publish_manual_margin_snapshot
+  setattr(owner, SNAPSHOT_ATTR,  risk/manual_margin_snapshot.py:59 in invalidate_manual_margin_snapshot
+  setattr(owner, SNAPSHOT_TS_ATT risk/manual_margin_snapshot.py:60 in invalidate_manual_margin_snapshot
+  setattr(self, attr, self._safe strategies/_trend_base.py:152 in update_config
+  setattr(self, attr, self._safe strategies/_trend_base.py:154 in update_config
+  setattr(self, f'_{attr_name}', strategies/arbitrage/_config.py:198 in update_config
+  setattr(self, attr_name, value strategies/arbitrage/_config.py:208 in apply_param_update
+  setattr(self, f'_{key}', state strategies/arbitrage/_reporting.py:227 in restore_persistent_state
+  setattr(self, attr_name, updat strategies/grid_strategy/_config_init.py:128 in update_config
+  setattr(self, attr_name, param strategies/grid_strategy/_config_init.py:355 in apply_param_update
+  setattr(self, attr_name, updat strategies/scalping/_config.py:341 in update_config
+  setattr(self, attr_name, value strategies/scalping/_config.py:429 in apply_param_update
+  setattr(self, attr_name, updat strategies/spot_grid_strategy.py:177 in update_config
+  setattr(self, attr_name, updat strategies/spot_martingale_strategy.py:131 in update_config
+  setattr(self, attr_name, updat strategies/trend/_config.py:273 in update_config
+  setattr(self, attr_name, param strategies/trend/_config.py:352 in apply_param_update
+
+[P1:config_yaml_writer] 5 个函数体同时具备「config.yaml 字面量 + 落盘调用」⇒ 独立写主候选：
+  literal=config.yaml 含CWD相对量 target=open←'config_path'@1020 cfg_writes=2/3 names=1 analysis/strategy_optimizer.py:946 in <fn>.persist_config
+  literal=config.yaml 含CWD相对量 target=shutil.copy2←'config_path'@1088 cfg_writes=1/2 names=1 analysis/strategy_optimizer.py:1053 in <fn>.rollback_config
+  literal=config.yaml 含CWD相对量 target=open←'path'@1359 cfg_writes=2/2 names=1 core/strategy_manager.py:1339 in <fn>.persist_config_yaml
+  literal=config.yaml 含CWD相对量 target=open←'config_path'@352 cfg_writes=2/2 names=1 dashboard/ops_data_routes.py:330 in <fn>.toggle_strategy
+  literal=config.yaml 含CWD相对量 target=open←'config_path'@230 cfg_writes=2/2 names=1 dashboard/system_routes.py:180 in <fn>.update_config
+
+[P2 写入者存活]
+  ledger: {'path': 'E:\\新建文件夹\\okx_quant_trading\\data\\adaptive_tuning_ledger.json', 'exists': True, 'size_bytes': 24907, 'mtime': '2026-11-24T08:07:42', 'age_seconds': 28394.198123, 'error': None}
+  state: {'path': 'E:\\新建文件夹\\okx_quant_trading\\data\\strategy_manager\\state.json', 'exists': True, 'size_bytes': 1505, 'mtime': '2026-11-24T16:00:18', 'age_seconds': 38.15874, 'error': None}
+  ledger_container_keys_present: ['cooldown', 'ledger']
+  ledger_rows: 50
+  ledger_written_at: KEY_ABSENT
+  ledger_retention: KEY_ABSENT
+  ledger_dropped_rows: KEY_ABSENT
+  ledger_pids: ['None']
+  ledger_last_row_ts: 2026-11-24T04:44:32.904501
+  ledger_row_sources: {'execution_quality': 28, 'auto_tune': 22}
+  state_heartbeat_interval_seconds: 60
+  state_mtime_age_seconds: 38.2
+  engine_writer_alive: True
+
+[P4 第二写门的实盘事件计数]
+  boot 判据来源=P12: State loaded（今日引擎首条状态装载行） ⇒ since_boot 窗起点 2026-11-24T08:11:02
+  sink 枚举（实存才列，#245）={'E:\\新建文件夹\\okx_quant_trading\\data/logs/system_2026-11-24.log': 154870, 'E:\\新建文件夹\\okx_quant_trading\\logs/trading_2026-11-24.log': 158607, 'E:\\新建文件夹\\okx_quant_trading\\logs/main_stderr_20261124.log': 48039, 'E:\\新建文件夹\\okx_quant_trading\\logs/error_2026-11-24.log': 766}
+  扫描 362282 行；正例对照「AUDIT [prelaunch_allow」命中 18 条 ⇒ 扫描有效 = True
+  hot_reload_success               all_day=    0 since_boot=    0 历史正例=4081
+      ⚠ 歧义（该计数不可归给单一路径）：core/strategy_loader.py:1455 也打 `… config hot-reloaded`（无 reason=），`core/strategy_manager.py:1217` 的那条带 `(reason=…)` ⇒ 本计数含加载器触发的重载，不等于 `hot_reload_config()` 走了一次；逐路径归因须另加谓词
+  hot_reload_cooldown_reject       all_day=    0 since_boot=    0 历史正例=317
+  hot_reload_not_registered        all_day=    0 since_boot=    0 历史正例=148
+  hot_reload_failed                all_day=    0 since_boot=    0 历史正例=0
+  learned_params_via_guard         all_day=    0 since_boot=    0 历史正例=189
+  closed_loop_confirm              all_day=    0 since_boot=    0 历史正例=53
+  closed_loop_rollback             all_day=    0 since_boot=    0 历史正例=16
+  auto_tune_skip                   all_day=   94 since_boot=   21 历史正例=21471
+      ⚠ 歧义（该计数不可归给单一路径）：`Auto-tune ` 前缀同时覆盖跳过行（`risk/adaptive_controller.py:1041/1045`、`risk/_adaptive_tuning_closed_loop.py:386/392`）**与真实改动行**（`adaptive_controller.py:1063/1077/1088/1097/1103` 的 `min_signal_quality … -> …`）⇒ 本键实为「Auto-tune 活动总数」，不得读作「跳过次数」，更不得与 #248 的「闭环零样本确认」互证（两个不同分母）
+  cfgw_optimizer_persist_config    all_day=    0 since_boot=    0 历史正例=0
+  cfgw_optimizer_rollback          all_day=    0 since_boot=    0 历史正例=0
+  cfgw_manager_persist_yaml        all_day=    0 since_boot=    0 历史正例=0
+  cfgw_dashboard_toggle            all_day=    0 since_boot=    0 历史正例=0
+  cfgw_dashboard_update_route      all_day=    0 since_boot=    0 历史正例=1074
+      ⚠ 歧义（该计数不可归给单一路径）：core/portfolio_optimizer.py:1633/1640 也打 `Config updated: …` ⇒ 命中数含歧义，只作可达性佐证
+  cfgw_dashboard_update_reject     all_day=    0 since_boot=    0 历史正例=0
+  __positive_control__             all_day=   18 since_boot=    6 历史正例=-
+  历史窗扫描 7820010 行、27 个文件、覆盖日期 ['20261025', '20261026', '20261027', '20261028', '20261029', '20261030', '20261031', '20261102', '20261103', '20261104', '20261105', '20261106', '20261109', '20261110', '20261111', '20261112', '20261113', '20261114', '20261115', '20261116', '20261117', '20261119', '20261120', '20261121', '20261122', '20261123', '20261124']（含轮转 zip，#238）⇒ 「历史 0 正例」只能读作「保留窗内未见」
+  ⚠ 历史 0 正例的字面量（不可证伪，今日 0 不得读作未发生）: ['hot_reload_failed', 'cfgw_optimizer_persist_config', 'cfgw_optimizer_rollback', 'cfgw_manager_persist_yaml', 'cfgw_dashboard_toggle', 'cfgw_dashboard_update_reject']
+  reason 分布={}
+
+[P5 五个 config.yaml 写主的实盘回执行（同一批 sink，362282 行）]
+  cfgw_optimizer_persist_config    all_day=    0 since_boot=    0 历史正例=0
+  cfgw_optimizer_rollback          all_day=    0 since_boot=    0 历史正例=0
+  cfgw_manager_persist_yaml        all_day=    0 since_boot=    0 历史正例=0
+  cfgw_dashboard_toggle            all_day=    0 since_boot=    0 历史正例=0
+  cfgw_dashboard_update_route      all_day=    0 since_boot=    0 历史正例=1074  ⚠歧义: core/portfolio_optimizer.py:1633/1640 也打 `Config updated: …` ⇒ 命中数含歧义，只作可达性佐证
+  cfgw_dashboard_update_reject     all_day=    0 since_boot=    0 历史正例=0
+  写主归属前提：`dashboard_api.py` 进程在跑，但 `dashboard_api.py` 里没有 `logger.add` ⇒ 看板侧行落在哪个 sink 未证；看板两个写主的 0 只能读作「本窗未见」，不能读作「未发生」（#297 第三形态）
+
+[P3 生命周期审计写主归因]
+  denominators={'rows_total': 7742, 'rows_unparsed': 0, 'rows_not_json_object': 0}
+  today_rows=20 by_event={'pause': 7, 'exit': 7, 'prelaunch_allow': 6}
+  fixture_signed_rows=14 @['2026-11-24T00:58:38', '2026-11-24T00:58:38', '2026-11-24T10:01:40', '2026-11-24T10:01:40', '2026-11-24T10:19:12', '2026-11-24T10:19:12', '2026-11-24T12:09:56', '2026-11-24T12:09:56', '2026-11-24T12:38:31', '2026-11-24T12:38:31', '2026-11-24T14:20:43', '2026-11-24T14:20:43', '2026-11-24T14:32:23', '2026-11-24T14:32:23']
+  今日 trend 行的 reason 分布（签名 0 命中时靠这行判断是不是猜错签名）= {'胜率极低 0.0% (50笔, 总PnL=-50.00)': 7, '累计亏损 -50.00 USDT, 胜率 0.0%, 50 笔交易 — 负期望策略永久退出': 7, "门禁通过 {'exited': False, 'paused': False, 'stress_test': {'blo": 1}
+  非签名的今日行 = [('2026-11-24T08:11:11', 'prelaunch_allow', 'donchian_breakout'), ('2026-11-24T08:11:11', 'prelaunch_allow', 'ema_trend'), ('2026-11-24T08:11:11', 'prelaunch_allow', 'spot_grid'), ('2026-11-24T08:12:25', 'prelaunch_allow', 'grid'), ('2026-11-24T08:12:46', 'prelaunch_allow', 'scalping'), ('2026-11-24T08:12:46', 'prelaunch_allow', 'trend')]
+  全量历史：duplicate_event_id=148 行、哈希链断裂=57 处（并发追加才会断链，顺序重启会无缝续链）
+  今日行自身链续接断裂=0 处；行内进程身份字段='pid' 存在=False；行字段集=['cumulative_pnl', 'datetime', 'event_id', 'event_type', 'hash_current', 'hash_prev', 'hours', 'reason', 'recovery_count', 'strategy', 'timestamp']
+  ⇒ 链连续 + 无身份字段 ⇒「verify() valid」只能证连续，不能证只有一个写主（#282 前提）
+  实盘日志候选=6 个、扫描=363137 行 ⇒ 反证有效=True
+    data/logs/system_2026-11-24.log exists=True scanned=155098 today=149397 AUDIT=6 ts=['2026-11-24T08:11:11', '2026-11-24T08:11:11', '2026-11-24T08:11:11', '2026-11-24T08:12:25', '2026-11-24T08:12:46', '2026-11-24T08:12:46']
+    logs/error_2026-11-24.log exists=True scanned=766 today=766 AUDIT=0 ts=[]
+    logs/main_stderr_20261124.log exists=True scanned=48135 today=45880 AUDIT=6 ts=['2026-11-24 08:11:11', '2026-11-24 08:11:11', '2026-11-24 08:11:11', '2026-11-24 08:12:25', '2026-11-24 08:12:46', '2026-11-24 08:12:46']
+    logs/main_stdout_20261124.log exists=True scanned=4 today=1 AUDIT=0 ts=[]
+    logs/trading_2026-11-24.log exists=True scanned=158931 today=153212 AUDIT=6 ts=['2026-11-24 08:11:11', '2026-11-24 08:11:11', '2026-11-24 08:11:11', '2026-11-24 08:12:25', '2026-11-24 08:12:46', '2026-11-24 08:12:46']
+    logs/watchdog_2026-11-24.log exists=True scanned=203 today=203 AUDIT=0 ts=[]
+  签名行中有实盘配对日志行的=0 条
+  结论：测试会话写入（内容签名命中 + 实盘日志无配对行，两路同时成立）
+
+[口径声明] 作用域=complexity_freeze.collect_production_files()（#262 同一分母）；本探针只读，未写任何 data/ 文件；tests/ 与 scripts/ 不在生产口径内，故不计。

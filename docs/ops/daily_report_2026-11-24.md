@@ -1123,3 +1123,135 @@ orders.db 10,756,096 B integrity=ok、45 json）。**未注资（#255）、未�
 3. B2/B3 待签字；已签字项 ③#275 ④告警凭据（#148/#241）⑤#139 ⑥遗留 ⑦#286 按依赖插入。
 4. #296（本地领先 origin）仍开放：六道 CI 门禁当前是手工单点。
 
+---
+
+## 九十六、第 74 轮·判据常驻化（#311 全域 ＋ B0 谓词门禁）：**一次性普查的结论是带日期的读数——它会不会自己烂掉，取决于它有没有分母**
+
+### 1. 结论（一句一条）
+
+1. **本轮零生产码改动**（`git diff --name-status 79f2871..HEAD` 实测 20 个文件＝`docs/` 14 ＋ `scripts/` 3 ＋
+   `tests/` 3，生产目录 **0**），资金面零动作，未重启。取向仍是**接线而不是加严**：本轮没加任何拦截、没动阈值、
+   没动判定分支，做的只有一件事——**上一轮得出的判据，明年还成立吗**。
+2. 一次性普查的结论会以三种方式无声烂掉：**分母缩了**（某类文件不再被扫，命中数照旧、结论照旧）；
+   **分子漂了**（新增写主没进注册表，闭集在事实上变成开放集）；**判据空了**（谓词静默返回空集，与「确实没有」
+   在磁盘上长得一模一样，#309/#303/#245 家族）。所以常驻化＝**三条轴各做一个门禁**，不是把 r73 的输出复制一遍。
+3. **#311 常驻化（`44c75bf`）**：判据从「r72 那一个文件」扩到全 `tests/unit`，分母 **files=380 / parse_fail=0 /
+   route-drivers=9**，「写死日历时间 ∧ 驱动路由」命中 **0**；`[SCOPE]` 把「本轮从 3 个站点收窄到 0」本身做成读数。
+   生产侧 2 个省略 `now=` 的接线点（`dashboard/regime_arbiter_routes.py:121`、`dashboard/adaptive_audit_routes.py:121`）
+   进了 `coupled_routes()` 注册表 ⇒ 第三个接线点出现即判红。
+4. **B0 常驻化（`759b468`）**：`tests/unit/test_r74_census_predicate_gate_309.py` 37 条把 r73 普查的三条轴钉成代码
+   ——分母＝冻结基线（493 / 249,844，**读基线 JSON 而非写死数字**）、分子＝三张闭集注册表（5 个 `config.yaml` 写主 ＋
+   5 个 `hot_reload_config` 调用点 ＋ 20 个 `_dynamic_allocations` 活写点）、可证伪性＝14 个实盘计数字面量各有合成正例、
+   互不碰撞、且必须仍住在它申报的那个生产源文件里。
+5. **本轮唯一的真发现是 #316**：`hot_reload_success` 与 `auto_tune_skip` 两个键的字面量各住在 **≥2 个生产文件**，
+   ⇒ 它们的计数**不能归给单一路径**；更糟的是 `auto_tune_skip` **名不符实**——`Auto-tune ` 前缀同样匹配真实调参行，
+   所以那个数一直是「Auto-tune 活动总数」而不是「跳过次数」，也**不得**与 #248 的「闭环零样本确认」互证（两个分母）。
+6. 背书 **`7040 passed / 0 failed / 48 warnings in 601.80s`**；计数自证 6,995（r73）＋ 45（本轮两条门禁
+   `--collect-only` 实测 45 collected）＝ **7,040 精确对上**。
+
+### 2. #311：把只抓到一个站点的判据扩到全域，并让「作用域收窄」可见
+
+1. 权威谓词在 `scripts/ops/_r74_calendar_coupling_census_probe.py`：同一文件内「出现 `datetime(年,月,日…)` 字面量」
+   ∧「驱动某个路由」才叫耦合。取证 `docs/ops/_r74_calendar_coupling_census.txt`：
+   `files=380 parse_fail=0 route-drivers=9 hits=0`，另有 `[PRODUCTION] 36 个路由文件 / 2 个接线点`。
+2. **为什么必须写 `[SCOPE] 3→0`**：命中 0 有两种成因——真的没有，或判据不再看得见它们。r73 修的那 3 个同形站点
+   （`d1956a8` 的 AST 判据点出的 3 处）如今是**绿色但不在判据视野内**的历史，若不逐名登记，下一次同名回归会读成
+   「全新缺陷」而不是「老病灶复发」。取证里那条 `[SCOPE]` 就是这个登记。
+3. **正证**（`scripts/ops/_r74_route_clock_proof_probe.py` → `docs/ops/_r74_route_clock_proof.txt`）：路由不接 `now=` 时，
+   同一个夹具的 mtime 锚点让 `stale` 判据从 age **5.0 s** 翻成 **65,062.6 s**（阈值 180）⇒ 这不是理论风险，
+   r73 的 `test_272_route_returns_the_audit` 就是它的第一份实盘红证。
+4. **改前红证 `docs/ops/_r74_gate_pre_fix_red.txt` = 2 failed / 3 passed，两条红都是我的探针自己**：
+   ① 普查判据把探针文件本身算成站点（#313 自匹配同族；修＝先包含后排除 `if name in pinned: bad.add(name)`）；
+   ② `[SCOPE]` 收窄未登记。⇒ 常驻门禁 `tests/unit/test_r74_calendar_coupling_gate_311.py`（8 条）。
+5. **孪生潜伏点已核**：`tests/unit/test_258_adaptive_audit.py:41` 的 `NOW` 也喂给一个不接 `now=` 的路由，但它今天
+   不红，原因逐行查过（`core/adaptive_audit.py:777-796` 的 `moment` 在那条路径上不做窗过滤）。**「今天不红」≠「无害」**，
+   已列入 §8 next，与本批解耦。
+
+### 3. B0：三条轴各自成为门禁（`tests/unit/test_r74_census_predicate_gate_309.py`，37 条）
+
+1. **轴一 · 分母同源**。门禁不许另起一次 glob，`_texts()` 直接复用探针的文件清单，并断言普查面等于
+   `scripts/complexity_baseline.json` 的 `file_count`/`total_loc`（实测 493 / 249,844），`parse_errors`/`read_errors`
+   必须 `[]`；`test_306_bom_files_are_still_parsed_not_skipped` 再逐个证 BOM 文件真被解析（#306 病根）。
+   成本纪律：`classify()` 单跑 **15.7 s**，`pyproject.toml` 的 `timeout = 60` 会杀掉它 ⇒ 结果缓存到模块级
+   `_CACHE`，触发普查的用例标 `@pytest.mark.timeout(300)`。
+2. **轴二 · 分子闭集，且棘轮是双向的**。`config.yaml` 写主 5 名逐名钉住；另加一条「含 CWD 相对量的文件数恰为 5」，
+   于是**新增写主判红、把某个写主修好也判红**——修好必须显式摘牌，这正是 #309 说的「闭集不登记就等于开放集」。
+   `hot_reload_config` 调用点 5 处（#259）、`_dynamic_allocations` 活写点 20 且 `note` 集合恰 `{bypass}`、
+   `excluded:` 前缀 0 条（#257）。
+3. **轴三 · 每个「0 命中」都必须能被证伪**。14 个 `LIVE_FINGERPRINTS` 字面量，每个由一条合成日志行**恰命中 `{key}`**；
+   再加互斥性（无重复、无子串对、无关行必空集）与来源活性（字面量仍住在申报的生产文件里，查找范围只限
+   `collect_production_files()` 以免 #313 自匹配）。合成行的时间戳取**挂钟**——本轮 #311 刚立的规则，
+   立刻被 B0 自己的门禁用上。
+4. **多源歧义判据两侧都判**：某字面量若 ≥2 源却未声明 ⇒ 红；已声明但实际不再多源 ⇒ 也红。只判一侧的话，
+   声明本身就成了下一条会过期的注释。
+
+### 4. 首跑红只红出一条真缺陷，而且它改的是读法不是代码
+
+1. `docs/ops/_r74_b0_gate_pre_fix_red.txt` = **1 failed, 36 passed in 19.56s**，红的用例是
+   `test_309_multi_source_literals_are_declared_ambiguous`，报出 `['auto_tune_skip', 'hot_reload_success']`。
+2. 这不是假阳性，两处都是真的：`core/strategy_loader.py:1455` 也打 `… config hot-reloaded`（不带 `reason=`），
+   而 `core/strategy_manager.py:1217` 那条带 ⇒ 「`hot_reload_success` 计数」含加载器自己触发的重载，
+   **不等于** `hot_reload_config()` 走了一次；`risk/adaptive_controller.py:1063/1077/1088/1097/1103` 的
+   `min_signal_quality … -> …` 也命中 `Auto-tune ` 前缀 ⇒ 该键一直是活动总数。
+3. **修法只在探针**：`AMBIGUOUS_LITERALS` 补两条声明，普查输出加行内 `⚠ 歧义（该计数不可归给单一路径）`，
+   取证 `docs/ops/_r74_b0_census_rerun.txt`（rc=0，自证 `valid=True`，`files=493 lines=249,844 ast_nodes=1,467,158
+   parse_errors=0`）。生产零改动，r73 关于 #259「今日 0」的方向结论不变，变的是**它允许被读成什么**。
+4. 绿证 `docs/ops/_r74_b0_gate_green_proof.txt` = **45 passed in 31.98s**（gate 309 的 37 ＋ gate 311 的 8）。
+
+### 5. 本轮我自己的四处缺陷（前两处写码阶段就抓到，不算红证，但登记）
+
+1. **一条恒真断言**：`assert den["bom_files"] == probe.classify()[1]["bom_files"] or True`——`or True` 使判词永远成立，
+   而它旁边那次调用还顺手把 15.7 s 的普查**又跑了一遍**（一个坏门禁外加一笔无谓成本）。删。
+2. **参数化用例把模块常量当默认参**：`def test_...(key, sources=FINGERPRINT_SOURCES)` 让默认值可变且与判据脱钩。
+   改成用例体内读模块常量。
+3. **我按 `recv_class == "live_config"` 断言 20 个分配写点，实际是 `live_instance_attr`** ⇒ 重写为**用探针自己的
+   活体谓词**（`note` 不以 `excluded:` 开头）＋ `note` 集合恰 `{bypass}`。规则：**判据只能有一份实现**，
+   门禁复制一遍谓词＝制造漂移（#309/#283 同族）。这条红发生在写码阶段，因此**不在**已入库的红证文件里
+   （那份红证是修好之后的首跑），此处如实说明。
+4. **回归包装器的 `CHECK` 块这次仍未落进 `.txt`**（只有 marker 文件），于是 r73 立的「手查守卫」从可选变例程——
+   本轮照矩跑了 `check --marker`（CLEAN rc=0）＋ mtime 反证。**结论：包装器 stdout 截断是重复现象，不是偶发**，
+   #146 的根因仍未定位。
+
+### 6. 门禁与背书
+
+1. 四道门禁 STAMP 前后全 PASS 且**基线未动**：`complexity_freeze PASS 文件=493 LOC=249844`、
+   `architecture_metrics PASS 包=21 环=1`、`dependency_guard PASS 反向边=0`、
+   `blocking_rest_guard PASS 存量=8 敏感方法=40`。
+2. **超长函数本次不重测**，理由说清楚：生产文件变更数＝0（§1.1 的 `git diff` 实测）＋ 冻结口径同值 ⇒
+   被计数的那批函数所在源文件逐字节未变，r73 的 101 仍是 101。**「不必测」是推论，推论的前提写在上面**，
+   否则就又成了一条无分母的 0 命中。
+3. 背书：**`7040 passed / 0 failed / 48 warnings in 601.80s (0:10:01)`**，原件 `docs/ops/_regression_20261124_160537.txt`
+   （`.err` **0 字节**）；STAMP `2026-11-24T16:05:37`（marker `commit=759b468`、`file_count=1023`）；
+   汇总行**候选集合大小＝1**，逐行扫描与 `Select-String` 同一行（双路一致，#146）；
+   `REGRESSION-FAILED`／`NO-SUMMARY`／`ENDORSEMENT-VOID` 三标记 grep 计数 **0**；`exit=` 仍为空，故未拿退码当判据（#137）；
+   `priority=BelowNormal` 前提照旧（#52/#141）。
+4. 脏手两路：`scripts/ops/py_mutation_guard.py check --marker` ⇒ **CLEAN rc=0**；mtime 反证
+   「1023 个被跟踪的 `.py`／基线文件里 STAMP 之后保存过的」＝ **0 个**（#236）。
+5. 告警数 48（r73 二跑同为 48）不作改善解读：#312 口径下 state-guard 的告警名单不是稳定计数。
+
+### 7. 资金面（只读，零动作）
+
+1. 引擎身份：`main.py` 进程 2 个——真引擎 pid **65972** 与 venv 桩 **70016**，均起于 **08:10:56** ⇒ **r73＋r74
+   两个回归窗合计约 8 小时无计划外重启**。普查按 cmdline 参数末段判 `main.py` 并排除 `os.getpid()`，
+   避开 #313 的自匹配。
+2. `is_paused=true` 保持（您 11-24「保持暂停」）；`risk_status.json` 由引擎按节拍写（age **8.3 s**，
+   `current_drawdown=0.003562`、`effective_peak=30.0284`、`writer=None`）——`writer=None` 与「r72/r73 未装载」一致，
+   **不是未修的缺陷**。
+3. KillSwitch `enabled=false`、mtime **11-23 14:25:37** 未动；本轮 0 笔订单；备份
+   `backup/pre_regression_r74_20261124_160431` VERIFY OK 且 `active_orders=0`；未注资（#255）、未解除暂停、
+   无安全削弱类改动。
+4. **B0 第三条（`config.yaml`/`config_versions/` 的 mtime 只读出口）刻意未做**：那是新的读侧出口，
+   与写主收敛（B1）的权威路径改造是同一件事的两半，拆开做会留下「路径还是相对的」的半截口径 ⇒ 并入 B1 批。
+
+### 8. next
+
+1. **r71＋r72＋r73 同批激活（重启由运营者下令）**；激活后按 §八十九第 8 节 7 条判据复测
+   （`GET /api/regime_gate/arbiter` 的 `fold.verdict`、`sizing_config.shape`、`drawdown_basis.denominators`、
+   audit `verdict.gaps` 三句分流是否不再打反向结论）。
+2. 装载后做 **B1：#257/#259/#282 实施**（单写主＋原子写＋权威路径；**前置 #288 引擎身份认领**——
+   r73 已证明没有 writer 字段就无法归因）；B0 第三条随批带上。
+3. #311 后续：修 `test_258_adaptive_audit.py:41` 的潜伏 `NOW`；把 #313「进程谓词必须排除自己且不得含可自匹配字面量」
+   做成常驻判据（本轮已在两处实证）。
+4. **#312 仍按承诺只披露、不重分类**（改判会动资金面保护阈值 ⇒ 待签字批）。
+5. 已签字项按依赖插入：③ #275 ④ 告警凭据（#148/#241）⑤ #139 ⑥ 遗留 ③⑤⑦ ⑦ #286；#296 仍开放（CI 六道门＝手工单点）。
+

@@ -1,0 +1,57 @@
+# 第77轮 #323 会话红（全量回归 1 failed / 7100 passed）的定点复现与机制正证
+# 生成时刻: 2026-11-24T20:19:44（只读复现，零生产 .py 改动）
+# 命令: python -X utf8 -m pytest tests/unit/test_251_tuning_ledger_closure.py tests/unit/test_r77_drop_visibility_323.py -q
+
+[读数] 单跑 test_r77_drop_visibility_323.py 21 笔全绿；把任一在先前调用 asyncio.run(...) 的文件排在前面即红
+       ⇒ 判据随测试顺序变化 = #302 同族（断的是环境状态，不是契约），不是生产行为变了。
+[机制] 本 venv 3.12.4 实测：asyncio.run(...) 结束后 asyncio.get_event_loop() 抛
+       RuntimeError: There is no current event loop in thread 'MainThread'.
+       `data/redis_cache.py:194 loop = asyncio.get_event_loop()` 在 try 之内 ⇒ 走 except ⇒
+       logger.error("Signal callback error: ...") 且 return False ⇒ publish_signal 返回 False，
+       并按 reason="redis_unavailable_no_callback" 记账（= #316 的标签歧义在正证里现形：
+       循环故障被记成「无回调」，两条机制共用一个字面量）。
+[元凶面] tests/unit 里调用 asyncio.run( 的文件共 64 个，按字母序第一个是 test_251_tuning_ledger_closure.py
+         ⇒ 只要该文件在本模块之前跑过，本用例必读到「无循环」环境。本轮取它做定点复现。
+[实盘对照] 今日权威日志 `Signal callback error` 命中 0（trading/main_stderr/error 三个 sink 全文件），
+           所以实盘那 108 笔不是这条异常出口，判据见 _r77_323_live_window_proof.txt 的更正段。
+
+[原始 stdout]
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 42 items
+
+tests\unit\test_251_tuning_ledger_closure.py .....................       [ 50%]
+tests\unit\test_r77_drop_visibility_323.py ..F..................         [100%]
+
+================================== FAILURES ===================================
+____________ test_success_path_still_true_and_not_reported_as_drop ____________
+tests\unit\test_r77_drop_visibility_323.py:174: in test_success_path_still_true_and_not_reported_as_drop
+    assert c.publish_signal(_signal()) is True
+E   AssertionError: assert False is True
+E    +  where False = publish_signal({'type': 'entry', 'strategy': 'probe_trend', 'data': {'symbol': 'BTC-USDT-SWAP', 'direction': 'long', 'price': 50000.0, 'quantity': 0.01, ...}})
+E    +    where publish_signal = <data.redis_cache.RedisCache object at 0x00000247919F2F90>.publish_signal
+E    +    and   {'type': 'entry', 'strategy': 'probe_trend', 'data': {'symbol': 'BTC-USDT-SWAP', 'direction': 'long', 'price': 50000.0, 'quantity': 0.01, ...}} = _signal()
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 20:19:42.288 | INFO     | data.redis_cache:__init__:77 - Redis disabled in config, using memory cache only
+2026-11-24 20:19:42.288 | ERROR    | data.redis_cache:_invoke_signal_callback:206 - Signal callback error: There is no current event loop in thread 'MainThread'.
+2026-11-24 20:19:42.288 | WARNING  | data.redis_cache:_note_signal_drop:166 - 信号发布失败 publish_failed reason=redis_unavailable_no_callback signal_type=entry symbol=BTC-USDT-SWAP direction=long trace_id=trace-r77-323 累计丢弃=1 本窗已抑制=0
+============================== warnings summary ===============================
+tests/unit/test_251_tuning_ledger_closure.py::TestSchedulerAutoRecoveryUsesAuthoritativeSetter::test_p3_3_write_lands_in_the_ledger
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r77_drop_visibility_323.py::test_note_helper_is_bare_statement_never_controls_flow
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r77_drop_visibility_323.py::test_success_path_still_true_and_not_reported_as_drop
+================== 1 failed, 41 passed, 2 warnings in 5.83s ===================

@@ -35,9 +35,11 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import importlib.util
 import os
-from typing import Any, Dict, List
+import warnings
+from typing import Any, Dict, List, Optional
 
 import pytest
 from loguru import logger
@@ -135,6 +137,36 @@ def _loud(lines: List[str], reason: str) -> List[str]:
     return [ln for ln in lines if "publish_failed" in ln and f"reason={reason}" in ln]
 
 
+@pytest.fixture
+def owned_loop():
+    """自带事件循环并在退出时还原「当前循环」这个进程级状态（#302 的常驻课）。
+
+    `_invoke_signal_callback` 读的是 `asyncio.get_event_loop()`——环境态而不是契约。本 venv
+    3.12.4 实测：同一进程内只要先跑过一次 `asyncio.run(...)`（tests/unit 里 64 个文件这么写），
+    之后 `get_event_loop()` 就抛 `RuntimeError: There is no current event loop in thread
+    'MainThread'`，于是发布走 except 出口返回 False。第77轮全量回归的那一笔红就是这么来的
+    （单跑绿、定点两文件复现红，证据 `docs/ops/_r77_323_session_red_repro.txt`）。
+    判据不许随测试顺序变化 ⇒ 用例自己造循环、自己收尾、把原状还原回去（还原 = 与进来时一致，
+    本模块因此既不读环境态，也不给后面的模块留新环境态）。
+    """
+    prev: Optional[asyncio.AbstractEventLoop]
+    with warnings.catch_warnings():
+        # 读原状用 get_event_loop()，它在新进程里会顺手建一个循环并抛弃用告警；
+        # 告警不当噪声计数用（背书分母 48 条不含它），也不用它冒充「原本没有循环」。
+        warnings.simplefilter("ignore", DeprecationWarning)
+        try:
+            prev = asyncio.get_event_loop()
+        except Exception:
+            prev = None
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        yield loop
+    finally:
+        loop.close()
+        asyncio.set_event_loop(prev)
+
+
 # ------------------------------------------------------------------
 # 1. 启动期窗口（line=413）：无回调丢弃必须点名
 # ------------------------------------------------------------------
@@ -161,8 +193,14 @@ def test_drop_return_contract_unchanged(log_lines):
     assert c._signal_callback is None
 
 
-def test_success_path_still_true_and_not_reported_as_drop(log_lines):
-    """有回调时不得冒出一条 publish_failed——否则本轮把「限频告警」做成噪声源（#232 同族）。"""
+def test_success_path_still_true_and_not_reported_as_drop(log_lines, owned_loop):
+    """有回调时不得冒出一条 publish_failed——否则本轮把「限频告警」做成噪声源（#232 同族）。
+
+    这一笔改前只在「环境恰好有个可用循环」时才绿：第77轮全量回归 1 failed / 7100 passed 的
+    那一条红就是它（定点复现 1 failed / 41 passed，机制见 `owned_loop` 文档）。现在按实盘
+    的真实分支驱动——在**运行中的循环里**发布，走 `loop.is_running()` ⇒ `create_task` 那条，
+    而不是靠 `run_until_complete` 兜底分支蒙过分母；回调真正跑过用 `seen` 自证。
+    """
     c = _cache()
     c._DROP_LOG_INTERVAL = 0.0
     seen: List[Any] = []
@@ -171,10 +209,46 @@ def test_success_path_still_true_and_not_reported_as_drop(log_lines):
         seen.append(payload)
 
     c.set_signal_callback(_cb)
-    assert c.publish_signal(_signal()) is True
+
+    async def _drive():
+        ok = c.publish_signal(_signal())
+        await asyncio.sleep(0)   # create_task 投出去的回调要一次让度才真执行
+        return ok
+
+    assert owned_loop.run_until_complete(_drive()) is True
     assert not _loud(log_lines, NO_CB), f"成功路径不得记丢弃: {log_lines}"
     assert not _loud(log_lines, REDIS_CB)
-    assert len(seen) == 1
+    assert len(seen) == 1, "回调没被真正调用过，则上面那条 True 是空头承诺"
+
+
+def test_callback_loop_failure_is_booked_under_the_no_callback_reason(log_lines, monkeypatch):
+    """标签歧义登记（#316 同族）：`redis_unavailable_no_callback` 一个字面量盖两条机制。
+
+    `_invoke_signal_callback` 有两条 False 出口——`if not self._signal_callback`（启动期窗口
+    本体）和 `except Exception`（循环故障，另有一条 `Signal callback error` ERROR 行）——
+    两条都按同一个 reason 记账。判据不在此处改词表（改词表要连 `kernel/signal_funnel` 的
+    账本名一起动，属 #287 那类行为批），此处只把「异常出口也会伪装成无回调」钉成常驻读数，
+    并正证实盘那 108 笔的归主要靠 ERROR 行计数而不是 reason 名。
+    """
+    c = _cache()
+    c._DROP_LOG_INTERVAL = 0.0
+
+    async def _cb(payload):
+        pass
+
+    c.set_signal_callback(_cb)
+
+    def _no_loop():
+        raise RuntimeError("There is no current event loop in thread 'MainThread'.")
+
+    monkeypatch.setattr(asyncio, "get_event_loop", _no_loop)
+    assert c.publish_signal(_signal()) is False
+    assert _loud(log_lines, NO_CB), (
+        f"循环故障也被记成「无回调」——本轮读实盘 108 笔时必须知道这条同名出口存在: {log_lines}"
+    )
+    assert [ln for ln in log_lines if "Signal callback error" in ln], (
+        "异常出口另外必有一条 ERROR 行，否则实盘上两条机制就彻底无法区分（分母自证）"
+    )
 
 
 # ------------------------------------------------------------------

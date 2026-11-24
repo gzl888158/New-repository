@@ -53,6 +53,24 @@ def _normalize_trading_allocations(trading_cfg: Dict[str, Any]) -> None:
     trading_cfg[adjust_field] = round(float(trading_cfg[adjust_field] or 0.0) + (1.0 - total), 6)
 
 
+def _version_inside(versions_dir: str, name: str) -> Optional[str]:
+    """把外部传入的版本文件名约束在版本目录内，越界返回 None（#318）。
+
+    判据用 `name == basename(name)` 而不是 `startswith(dir)`：后者对
+    `config_versions_evil/x.yaml` 这类前缀碰撞是放行 的。realpath 再比一次是
+    为了挡住软链指出去的情况。
+    """
+    import os
+    if not name or not isinstance(name, str):
+        return None
+    if name != os.path.basename(name):
+        return None
+    target = os.path.realpath(os.path.join(versions_dir, name))
+    if os.path.dirname(target) != os.path.realpath(versions_dir):
+        return None
+    return target
+
+
 class StrategyOptimizer(OptimizerLedgerBridgeMixin):
     def __init__(self, trade_journal: TradeJournal, config: Dict[str, Any]):
         self.trade_journal = trade_journal
@@ -943,21 +961,31 @@ class StrategyOptimizer(OptimizerLedgerBridgeMixin):
                     logger.warning(f"Config validation: {tier_key}.{key_min}={val_min} > {key_max}={val_max}, clamping min to max*0.9")
                     tier[key_min] = round(val_max * 0.9, 6)
 
-    async def persist_config(self, config_path: str = "config.yaml") -> bool:
+    async def persist_config(self, config_path: Optional[str] = None) -> bool:
+        """把优化结果写回 config.yaml（写主 W1，#308）。
+
+        路径默认取权威定位而不是 CWD 相对量，落盘走原子门而不是截断式 `open(w)`；
+        `config_path` 仍可注入，供测试与运维工具在隔离副本上演练。
+        """
         import yaml
-        import shutil
         import os
         from datetime import datetime
+        from configs import settings as _settings
+        from utils.atomic_writer import atomic_copy, atomic_write_yaml
 
         try:
+            config_path = os.path.abspath(config_path or _settings.config_yaml_path())
             # 版本管理：写入前先备份当前config到 versions/ 目录
-            versions_dir = "./config_versions"
+            versions_dir = _settings.config_versions_dir(config_path)
             os.makedirs(versions_dir, exist_ok=True)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            backup_path = f"{versions_dir}/config_{timestamp}.yaml"
+            backup_path = os.path.join(versions_dir, f"config_{timestamp}.yaml")
 
             if os.path.exists(config_path):
-                shutil.copy2(config_path, backup_path)
+                # 备份失败即中止：没有回滚点的配置覆盖是不可撤销的写
+                if not atomic_copy(config_path, backup_path):
+                    logger.error(f"Config backup failed → persist aborted (no write): {backup_path}")
+                    return False
                 logger.info(f"Config backed up to {backup_path}")
 
                 # 清理超过30天的旧版本
@@ -1017,8 +1045,10 @@ class StrategyOptimizer(OptimizerLedgerBridgeMixin):
             # 持久化前验证：确保所有 tier_settings 的 min/max 约束有效
             self._validate_tier_constraints(existing_config)
 
-            with open(config_path, 'w', encoding='utf-8') as f:
-                yaml.dump(existing_config, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+            if not atomic_write_yaml(config_path, existing_config, default_flow_style=False,
+                                     allow_unicode=True, sort_keys=False):
+                logger.error(f"Failed to persist configuration atomically: {config_path}")
+                return False
 
             logger.info(f"Optimizations persisted to {config_path}")
             return True
@@ -1026,10 +1056,11 @@ class StrategyOptimizer(OptimizerLedgerBridgeMixin):
             logger.error(f"Failed to persist configuration: {e}")
             return False
 
-    def list_config_versions(self) -> list:
-        """列出所有可回滚的配置版本"""
+    def list_config_versions(self, config_path: Optional[str] = None) -> list:
+        """列出所有可回滚的配置版本（目录跟着 config 的权威定位走）"""
         import os
-        versions_dir = "./config_versions"
+        from configs import settings as _settings
+        versions_dir = _settings.config_versions_dir(config_path)
         if not os.path.exists(versions_dir):
             return []
         versions = []
@@ -1050,26 +1081,38 @@ class StrategyOptimizer(OptimizerLedgerBridgeMixin):
                 })
         return versions
 
-    def rollback_config(self, version_filename: str = None, config_path: str = "config.yaml") -> bool:
+    def rollback_config(self, version_filename: str = None,
+                        config_path: Optional[str] = None) -> bool:
         """回滚到指定配置版本（不指定则回滚到最近一个）
         返回是否成功。注意：回滚仅影响config文件，运行中的策略实例需要重启才生效
+
+        #318 附带修的可达性缺陷：`version_filename` 原样来自 HTTP 请求体，而
+        `os.path.join(dir, name)` 遇到绝对路径就丢掉 dir、遇到 `..` 就往上走——
+        「回滚一个版本」于是变成「把任意可读文件覆盖到 config.yaml」，下次重启
+        装载的就是那份文件。所以版本名先要被约束在版本目录内。
         """
-        import shutil
         import os
-        versions_dir = "./config_versions"
+        from configs import settings as _settings
+        from utils.atomic_writer import atomic_copy
+
+        config_path = os.path.abspath(config_path or _settings.config_yaml_path())
+        versions_dir = _settings.config_versions_dir(config_path)
         if not os.path.exists(versions_dir):
             logger.error("No config versions available for rollback")
             return False
 
         if version_filename:
             # 用户指定版本
-            src_path = os.path.join(versions_dir, version_filename)
+            src_path = _version_inside(versions_dir, version_filename)
+            if src_path is None:
+                logger.error(f"Rollback refused: {version_filename!r} 不是版本目录内的文件名")
+                return False
             if not os.path.exists(src_path):
                 logger.error(f"Version not found: {version_filename}")
                 return False
         else:
             # 回滚到最近一个（即上一个版本）
-            versions = self.list_config_versions()
+            versions = self.list_config_versions(config_path=config_path)
             if len(versions) < 2:
                 logger.error("Need at least 2 versions to rollback (current + previous)")
                 return False
@@ -1080,12 +1123,16 @@ class StrategyOptimizer(OptimizerLedgerBridgeMixin):
             # 回滚前再备份当前config
             from datetime import datetime
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            pre_rollback_backup = f"{versions_dir}/config_pre_rollback_{timestamp}.yaml"
-            if os.path.exists(config_path):
-                shutil.copy2(config_path, pre_rollback_backup)
+            pre_rollback_backup = os.path.join(
+                versions_dir, f"config_pre_rollback_{timestamp}.yaml")
+            if os.path.exists(config_path) and not atomic_copy(config_path, pre_rollback_backup):
+                logger.error(f"Rollback aborted: pre-rollback backup failed → {pre_rollback_backup}")
+                return False
 
-            # 执行回滚
-            shutil.copy2(src_path, config_path)
+            # 执行回滚（原子替换：拷贝中断不再留下半份 config）
+            if not atomic_copy(src_path, config_path):
+                logger.error(f"Failed to rollback config atomically: {src_path} → {config_path}")
+                return False
             logger.warning(f"Config rolled back to {src_path} (pre-rollback backup: {pre_rollback_backup})")
             logger.warning("NOTE: Running strategy instances need restart to apply rolled-back config")
             return True

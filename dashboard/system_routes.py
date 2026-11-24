@@ -176,6 +176,23 @@ def register_routes(app):
             return jsonify({"error": str(e)}), 500
 
 
+    @app.route('/api/config/file_status', methods=['GET'])
+    def get_config_file_status():
+        """只读出口：config.yaml 与 config_versions/ 的 mtime/大小（#308 B1 第三条款）。
+
+        契约与 #272 同形：读不到也回 200 并把「读不到」写进 `state`/`gaps`，
+        不抛 500——否则运维只能从 HTTP 状态码反推「到底是不存在还是没读到」。
+        """
+        try:
+            from core.config_file_audit import config_file_status
+            return jsonify(config_file_status())
+        except Exception as e:
+            logger.error("Error reading config file status: {}", e)
+            return jsonify({"state": "stat_error", "error": str(e),
+                            "config_yaml": {}, "versions": {},
+                            "gaps": [f"reader_error:{type(e).__name__}"]})
+
+
     @app.route('/api/config/update', methods=['POST'])
     def update_config():
         api = _api()
@@ -194,10 +211,13 @@ def register_routes(app):
                 "dashboard.",
             ]
             
-            config_path = "config.yaml"
+            # 写主 W5（#308）：路径取权威定位（不是 CWD 相对量），落盘走原子门
+            from configs import settings as _settings
+            from utils.atomic_writer import atomic_write_yaml
             import yaml
+            config_path = _settings.config_yaml_path()
             with open(config_path, "r", encoding="utf-8") as f:
-                raw = yaml.safe_load(f)
+                raw = yaml.safe_load(f) or {}
             applied = []
             rejected = []
             for key_path, value in updates.items():
@@ -227,8 +247,13 @@ def register_routes(app):
                 mem_target[last] = value
                 applied.append({"key": key_path, "old": old_val, "new": value})
                 logger.info("Config updated: {} = {}", key_path, value)
-            with open(config_path, "w", encoding="utf-8") as f:
-                yaml.dump(raw, f, allow_unicode=True, default_flow_style=False)
+            if not atomic_write_yaml(config_path, raw, allow_unicode=True,
+                                     default_flow_style=False):
+                logger.error("Config update NOT persisted (atomic write failed): {}",
+                             [a["key"] for a in applied])
+                return jsonify({"success": False, "error": "config.yaml write failed",
+                                "applied_in_memory": applied,
+                                "note": "磁盘配置未改动，内存配置已被改动 ⇒ 需重试或重启"}, 500)
             result = {"success": True, "applied": applied}
             if rejected:
                 result["rejected"] = rejected

@@ -341,7 +341,10 @@ def register_routes(app):
             if strategy not in config["strategies"]:
                 config["strategies"][strategy] = {}
             config["strategies"][strategy]["enabled"] = enabled
-            config_path = "config.yaml"
+            # 写主 W4（#308）：路径走权威定位、落盘走原子门，且 yaml 参数原样保留
+            from configs import settings as _settings
+            from utils.atomic_writer import atomic_write_yaml
+            config_path = _settings.config_yaml_path()
             with open(config_path, "r", encoding="utf-8") as f:
                 raw = yaml.safe_load(f)
             if "strategies" not in raw:
@@ -349,8 +352,11 @@ def register_routes(app):
             if strategy not in raw["strategies"]:
                 raw["strategies"][strategy] = {}
             raw["strategies"][strategy]["enabled"] = enabled
-            with open(config_path, "w", encoding="utf-8") as f:
-                yaml.dump(raw, f, allow_unicode=True, default_flow_style=False)
+            if not atomic_write_yaml(config_path, raw, allow_unicode=True,
+                                     default_flow_style=False):
+                logger.error("Strategy {} toggle not persisted (atomic write failed)", strategy)
+                return jsonify({"success": False, "error": "config.yaml write failed",
+                                "strategy": strategy, "enabled": enabled}), 500
             logger.info("Strategy {} toggled to enabled={}", strategy, enabled)
             return jsonify({"success": True, "strategy": strategy, "enabled": enabled})
         except Exception as e:

@@ -1336,10 +1336,19 @@ class StrategyManager:
 
         return results
 
-    def persist_config_yaml(self, path: str = "config.yaml") -> bool:
-        """将内存配置持久化到 YAML 文件（只更新strategies段，保留其他配置）"""
+    def persist_config_yaml(self, path: Optional[str] = None) -> bool:
+        """将内存配置持久化到 YAML 文件（只更新strategies段，保留其他配置）
+
+        写主 W3（#308）：默认路径取权威定位而不是 CWD 相对量，落盘走原子门——
+        原来的 `open(path,'w')` 会先把 config.yaml 截断，序列化中途抛异常就留下
+        一份空配置，下次重启整栈读不到参数。
+        """
         try:
+            import os
             import yaml
+            from configs import settings as _settings
+            from utils.atomic_writer import atomic_write_yaml
+            path = os.path.abspath(path or _settings.config_yaml_path())
             # 读取原始文件
             with open(path, "r", encoding="utf-8") as f:
                 raw = yaml.safe_load(f) or {}
@@ -1356,8 +1365,9 @@ class StrategyManager:
                         raw_strategies[strategy_name][key] = value
             raw["strategies"] = raw_strategies
 
-            with open(path, "w", encoding="utf-8") as f:
-                yaml.dump(raw, f, allow_unicode=True, default_flow_style=False)
+            if not atomic_write_yaml(path, raw, allow_unicode=True, default_flow_style=False):
+                logger.error(f"Persist config YAML aborted (non-atomic write failed): {path}")
+                return False
 
             logger.info(f"Strategy configs persisted to {path}")
             return True

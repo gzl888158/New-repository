@@ -1117,6 +1117,32 @@ def _resolve_config_path(filename: str) -> str:
     return _get_resource_path(filename)
 
 
+#: 版本备份目录名（权威定义只此一处：写主要靠它拼路径，字面量散出去就变成多把尺）。
+_CONFIG_VERSIONS_DIR_NAME = "config_versions"
+
+
+def config_yaml_path() -> str:
+    """config.yaml 的唯一权威定位 —— 写的地方和读的地方必须是同一把尺（#308 / B1）。
+
+    `load_config()` 读的就是这个返回值。落盘 config 的站点若不从这里取路径，就会出现
+    「改的是 A 文件、读的是 B 文件」：引擎与 dashboard 是两个进程，CWD 相对量在两种
+    工作目录之下根本不是同一个文件。
+    """
+    return _resolve_config_path("config.yaml")
+
+
+def config_versions_dir(config_path: Optional[str] = None) -> str:
+    """配置版本目录：跟着权威 config.yaml 走，不跟 CWD 走。
+
+    传 `config_path` 时返回**该文件**的同目录兄弟——注入路径的用途是 lets 测试与运维
+    工具在一份隔离的 config 上演练，此时备份也必须落在同一份沙箱里，否则一次测试
+    就会往实盘 `config_versions/` 写进备份（#301 同族的反向风险）。
+    """
+    base = os.path.abspath(config_path) if config_path else _resolve_config_path("config.yaml")
+    return os.path.join(os.path.dirname(base), _CONFIG_VERSIONS_DIR_NAME)
+
+
+
 def _load_yaml_file(path: str) -> Dict[str, Any]:
     with open(path, "r", encoding="utf-8") as f:
         data = yaml.safe_load(f)

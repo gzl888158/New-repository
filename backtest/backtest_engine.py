@@ -1200,7 +1200,10 @@ class PortfolioBacktester:
 def run_backtest_cli():
     """命令行运行回测"""
     import sys
-    config_path = "config.yaml"
+    from configs import settings as _settings
+    # 权威定位而不是 CWD 相对量：从别的工作目录起 CLI 时，`os.path.exists("config.yaml")`
+    # 会先判 False，于是整个 CLI 在 config={} 上空跑而不报错（#308 的读侧同族病）。
+    config_path = _settings.config_yaml_path()
     config = {}
     if os.path.exists(config_path):
         try:

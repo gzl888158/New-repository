@@ -1,0 +1,34 @@
+# #301 改前红证 — 新判据（窗内 20 ms 采样 + 结构门禁）
+# 采样时刻 2026-11-24 11:01，耗时 2.82 s
+
+命令：
+
+    ./.venv/Scripts/python.exe -X utf8 -m pytest tests/unit/test_r72_live_state_writer_isolation_301.py -q --no-header -p no:cacheprovider
+
+前置：真凶模块 `tests/unit/test_weekly_loss_circuit_breaker.py` 临时还原成 HEAD 版本
+（`git show HEAD:...`，无沙箱夹具），随后把改后副本换回。
+
+结果：`2 failed, 2 passed, 1 warning in 2.82s`
+
+    ______________ test_301_culprit_module_keeps_cwd_sandbox_fixture ______________
+    E   AssertionError: #301 复现：tests\unit\test_weekly_loss_circuit_breaker.py 缺 autouse 的
+        monkeypatch.chdir 沙箱夹具，它会把 fixture 权益写进实盘 data/risk_status.json 与 data/risk_control.json
+    _____ test_301_live_risk_status_never_shows_fixture_shape_during_unit_run _____
+    E   AssertionError: #301 实盘状态文件在单测窗内被写成 fixture 形状：11 个样本命中
+        （首个 idx=81 字段={'effective_peak': 100.0, 'current_equity': 96.5, 'weekly_pnl': -3.5}），
+        窗 1.9 s / sha 1d055a246b35 → a047e4cd551c；
+        看板告警环会把 fixture 分母读成实盘回撤并下发 global_pause
+    E   assert not [(81, {...}), (82, {...}), (86, {...}), ...]
+
+同一次运行的 state-guard 警告（#123 家族，非第二个 #301 真凶）：
+
+    E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，
+    2 个 data/*.json 与快照不一致但未回写/未清理: decision_audit_chain.json<-polluted_not_restored,
+    risk_status.json<-polluted_not_restored
+
+`decision_audit_chain.json` 的写主是 `orchestration/scheduler/_config_builder.py`（实盘引擎周期写），
+不在这次嵌套子进程 import 图里，属于 #123「把实盘周期写误报为污染」的既有形态，不计入 #301。
+
+判据口径更正：sha 相等不能做判据——引擎每 ~300 s 合法重写该文件，sha 变了 ≠ 被单测污染。
+改为「样本里出现 fixture 精确值（effective_peak=100.0 / current_equity=96.5 / weekly_pnl=-3.5）」，
+并自带采样覆盖自证（样本数 × 0.02 s ≥ 子进程时长 × 0.6）。

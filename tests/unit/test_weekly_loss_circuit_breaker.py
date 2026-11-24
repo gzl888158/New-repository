@@ -14,6 +14,13 @@ from unittest.mock import MagicMock, AsyncMock
 from risk.global_risk import GlobalRiskControl
 
 
+@pytest.fixture(autouse=True)
+def _sandbox_cwd(tmp_path, monkeypatch):
+    """本模块内 `./data/*.json` 全部改落 tmp：实盘 risk_status.json / risk_control.json 不得被单测写。"""
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path)
+
+
 def _make_config():
     return {
         "trading": {

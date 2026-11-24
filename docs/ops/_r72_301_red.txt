@@ -1,0 +1,23 @@
+============================= test session starts =============================
+collected 3 items
+
+tests\unit\test_r72_live_state_writer_isolation_301.py .F.               [100%]
+
+================================== FAILURES ===================================
+_________ test_301_live_risk_status_bytes_untouched_by_unit_test_run __________
+tests\unit\test_r72_live_state_writer_isolation_301.py:80: in test_301_live_risk_status_bytes_untouched_by_unit_test_run
+    assert after == before, (
+E   AssertionError: #301 实盘状态文件被单测改写：sha 2aee5cda60e5 → 6ad9c0d1f7b8；看板告警环会把 fixture 分母读成实盘回撤并下发 global_pause
+E   assert '6ad9c0d1f7b8...1a14d3f41eea3' == '2aee5cda60e5...f3e5fbeae4d5d'
+E     
+E     - 2aee5cda60e52f43cfbd7a6ab48f3e5fbeae4d5d
+E     + 6ad9c0d1f7b854a5c6e4fec7d8a1a14d3f41eea3
+============================== warnings summary ===============================
+tests/unit/test_r72_live_state_writer_isolation_301.py::test_301_state_guard_still_owns_the_file_as_snapshot
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: decision_audit_chain.json<-polluted_not_restored, risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r72_live_state_writer_isolation_301.py::test_301_live_risk_status_bytes_untouched_by_unit_test_run
+=================== 1 failed, 2 passed, 1 warning in 5.19s ====================

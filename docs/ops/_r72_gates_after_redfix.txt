@@ -1,0 +1,13 @@
+===== complexity_freeze =====
+[complexity-freeze] PASS  文件=493 LOC=249844 (基线 249844)
+rc=0
+===== blocking_rest_guard =====
+[blocking-rest-guard] PASS 存量=8 (基线 8) 敏感方法=40
+rc=0
+===== dependency_guard =====
+[dependency-guard] PASS 反向边=0 (基线 0)
+rc=0
+===== architecture_metrics =====
+[architecture-metrics][info] 高 fan-in 包（>=8）: utils(15), kernel(13)
+[architecture-metrics] PASS 包=21 环=1 (基线 环=1)
+rc=0

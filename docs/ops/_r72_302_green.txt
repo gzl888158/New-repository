@@ -1,0 +1,12 @@
+
+============================== warnings summary ===============================
+tests/unit/test_251_tuning_ledger_closure.py::TestSchedulerAutoRecoveryUsesAuthoritativeSetter::test_p3_3_write_lands_in_the_ledger
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r71_tooling_gates_222_223_236_262.py::test_294_unclassified_still_refuses_reanchor_and_reds_check
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，3 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 98 passed, 2 warnings in 22.83s =======================

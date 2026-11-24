@@ -1,0 +1,6 @@
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_risk_status_export_carries_writer_and_denominators
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_dashboard_criterion_reproduces_the_live_arithmetic
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_284_sizer_summary_default_is_amplify_off_and_readable
+=================== 3 failed, 38 passed, 1 warning in 8.81s ===================

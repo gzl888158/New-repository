@@ -656,3 +656,264 @@ KillSwitch 仍 `enabled=false` mtime 11-23 14:25:37；本轮**零资金动作**�
 一处探针自我修正：我按 `timestamp`/`restart_count` 读 `heartbeat.json` 得到 `None`（真实键名是 `last_update`/`uptime_seconds`，
 `restart_count` 属 `/api/health` 与 `watchdog.py:23` 的内存量）——**键名假设错时必须打印 `None` 而不是 `or 0`**，
 否则就是 #263 的"键缺失折叠成 0"在我自己探针上重演。
+
+---
+
+## 九十四、第 72 轮·可见性批（#272＋#284＋#298，含 #290/#297/#299/#301/#302/#303）：**把「读不出来」与「答案是否」拆开**——四个原本零消费方的证据聚合器接上只读出口，第一次全量回归 5 红**全部来自我自己的码**（`d8678db`＋`bbe7d7f`＋`5618e59`＋`19ab938`，**按运营者决定不重启，待下次同批激活**）
+
+取向仍是**接线而不是加严**：零新增拦截、零阈值改动、零判定分支改动、零下单语义改动。
+本轮加的全是**读侧**：把已经落盘但没人读的证据聚合出来，把只能读代码证明的开关搬到磁盘上。
+核心不变量（承接 r71，本轮逐条实现）：
+`键缺失 ≠ 值为 False`、`读不到 ≠ 没有`、`无写事件 ≠ 未装载`、`在 index ≠ 在 HEAD`、
+`审计口一旦写盘就成了新的写主`、**`门禁的绿色措辞本身也是一条判据，说多了就是说假了`**。
+
+### 1. #301（资金面，单独 commit `d8678db`，先于可见性批）：单测把 fixture 权益写进实盘 `risk_status.json`
+
+观察窗内 `risk_status.json` 出现与实盘量级不符的 `current_drawdown` 读数，逐层归因到
+`tests/unit/test_weekly_loss_circuit_breaker.py`：它用 **CWD 相对路径**调
+`GlobalRiskControl._export_risk_status()`（`./data/risk_status.json`），并直接写
+`./data/risk_control.json = {"action": "reset_pause"}`——权威回归里这就是实盘目录。
+于是实盘状态文件在 ~0.26 s 的窗内被改成测试形状（`effective_peak=100.0`、
+`current_equity=96.5`、`is_paused=False`），再由 `eval/alert_evaluator.py` 的回撤判据按
+「分母＝磁盘 `effective_peak`、分子＝看板自己的账户快照」读回来：
+`(100.0 − 29.93) / 100.0 = 0.7007 ≥ 0.25` ⇒ 10:24:29 自动下发 `global_pause`。
+
+取证＝`docs/ops/_r72_301_red.txt`（改前红：20 ms 窗内采样 96 个样本里 **11 个**命中 fixture 形状）＋
+`docs/ops/_r72_301_red2.txt`（第二次采样把暴露窗量成 **0.26 s** ⇒ 「跑完再看一眼文件」必然假干净，
+只有窗内连续采样算证据）＋`docs/ops/_r72_probe_contamination.txt`（探针口径；同名 `.err` 为 0 字节属
+**常态**＝该命令 stderr 无输出，不是证据缺失）。
+交付＝`tests/unit/test_r72_live_state_writer_isolation_301.py`（165 行，四判据：窗内采样正证＋
+采样覆盖自证＋结构门禁＋`_NEVER_TOUCH` 反向风险守卫）＋真凶模块的 autouse
+`monkeypatch.chdir(tmp_path)` 沙箱夹具。改前红 2 条，改后 22 passed（真凶模块 18 项仍绿）。
+`reset_pause` 是否真被引擎消费过也单独查了：实盘 `data/risk_control.json` **不存在**、
+今日权威日志 `Manual reset|Manual peak reset` 命中 **0** ⇒ 这条写盘路径今天没有产生资金动作。
+
+> 定性：这是 #147/#209/#211/#285 家族的第 N 次复发，也是**本轮唯一有资金面外溢的路径**——
+> 它不改判据，但它把假分母喂给真判据。#286「暂停不跨重启保持」的运营决策仍待您签字，
+> 本轮不擅自解除暂停（见 §11）。
+
+### 2. #272：融合面第一个生产消费方＝`GET /api/regime_gate/arbiter`（全只读）
+
+第 70 轮的实测：`services/regime_arbiter.py::get_conflict_stats`（docstring 里写着「供 dashboard 调用」）
+与 `get_arbiter_history` 在生产里 **0 个消费方**，于是「六因子融合 vs 主流引擎谁赢了」
+「#271/#287 承诺的每键每窗一条有没有兑现」只能靠手扫 335 MB `conflicts.jsonl` 考古，
+且进程内计数重启即清零。改前红证＝`docs/ops/_r72_272_red.txt`：新用例在 HEAD 上**收集期即红**
+（`ModuleNotFoundError: core.arbiter_audit`），说明读侧代码在 HEAD 上是结构性缺席，不是"没接线"。
+
+- 新增 `core/arbiter_audit.py`：读**磁盘尾字节**（默认 4 MB，上限 16 MB）＋自启动分母＋折叠可证伪性，
+  19 个顶层定义，最长函数 142 行（< 软上限 150）。
+- 新增 `dashboard/regime_arbiter_routes.py`：`register_routes(app)` 约定，与 #258 同一族；
+  异常**一律退 200 并把「读不到」写进 `verdict.gaps`**，不得变成裸 500（#63/#157/#169 同一课）。
+- 只读契约做成**代码级判据**而不是注释：`test_272_source_contains_no_write_call` 扫源文件正文里的
+  `atomic_write_json` / `open(..., "w")` / `os.replace` / `send_command`，并用正则单独盯「以写模式 open」；
+  `test_272_audit_touches_nothing` 断言审计前后目录列表与每个证据文件的 `st_mtime_ns` **逐字节不变**。
+- `test_272_real_dashboard_app_registers_the_endpoint` 直接查生产 `app.url_map`：端点未注册＝整轮交付
+  在实盘上不可读（#258 的病根复用）；同时断言只接受 GET，POST/PUT/DELETE 一律不在 methods 里。
+
+### 3. #284：Kelly 放大开关从内存搬到磁盘，且把「读不到」拆成三种不折叠的形状
+
+#267 那句「默认禁用 regime 放大」此前只能读代码证明——`core/adaptive_position_sizer.py::get_config_summary()`
+生产 0 消费方（与 #258 完全同形）。现在 `risk/_adaptive_capital_utilization.py::_sizing_config_summary()`
+把生效值随利用率快照落盘，形状是**四态**而非一个假 `False`：
+`sizer_not_wired`（装配顺序没调 `set_adaptive_position_sizer`）/ `summary_error`（取值抛错）/
+`summary_not_dict`（契约变了）/ `ok`（真读到 `regime_amplify_allowed`）。每态带 `collected_at` 与 `writer`。
+
+> 关键取舍：`ok` 之外一律 `regime_amplify_allowed=None`。**绝不把读不到折叠成 False**——
+> 折叠之后，「放大关着」与「我根本不知道」在磁盘上长得一样，正是 #263/#265 的病根。
+
+### 4. #298：暂停判据的三个分母随值一起落盘
+
+同一个 `current_drawdown` 键名在两条链上分母不同（引擎 `effective_peak`、看板 `total_equity`、
+历史 `peak_equity`），实盘 0.7007 vs 磁盘 0.0015 的差此前只能靠读码解释。交付：
+
+- `kernel/unified_layer.py::writer_identity()/process_identity()` 给出统一形状（取不到身份＝`unknown`/pid 0，
+  **不替实盘猜测**，接 #288）；
+- `risk/global_risk.py` 写 `risk_status.json` 时带 `writer` ＋
+  `drawdown_basis{engine_denominator, engine_numerator, denominators{effective_peak, peak_equity, initial_capital}, cross_process_note}`；
+- `eval/alert_evaluator.py` 的回撤判据把分子/分母/来源/新鲜度/写主随 `global_pause` 下发一起留痕
+  （`_drawdown_criterion`：`numerator_source`/`denominator_source`/`denominator_shape`/`denominator_writer`
+  ＋ `denominators_not_used` ＋ 用磁盘分母重算的 `recomputed`）。
+
+字段名从初稿的 `cross_process_note` 改成了 ASCII 的 `dashboard_consumer`，理由不是风格——见 §10 第 4 条（#303）。
+
+改前红证＝`docs/ops/_r72_298_red.txt`：14 条用例 12 红 2 绿，红因逐条是
+「落盘快照没有 writer 块」与「`_drawdown_criterion` 在 HEAD 上不存在」。
+
+### 5. #290：审计出口正在打印反向结论——「已装载」被写成「改的码还没生效」
+
+第 70 轮观察窗收口时升级的判据：`GET /api/adaptive_tuning/audit` 的 `verdict.gaps` 会说
+「账本缺少 `written_at` ⇒ 落盘方早于 #251」，而同页 `threshold_adaptation.stats` 已经
+`evaluated=459/pid=65972/status=evaluated`——**装载证据在 stats，写入证据才在 written_at，两者不能互推**。
+根因是结构性缺席：`written_at` 只在阈值**真的被写**时刷新，而 459 次评估**全部**被不可放松门拦住（`allowed=0`）。
+现在 `_ledger_gaps()` 读同一页的 `threshold` 快照再分流三句：`allowed>0`（确有写入却没落痕，才是 #251 未生效）、
+`evaluated>0 且 allowed=0`（一次写入都没发生，不能据此判未装载）、两者都读不到（写入面与装载面双无证据）。
+顺带同一课的 `_read_json_any()`：`intervention_history.json` 顶层是 list，旧 `_read_json_file` 会把它
+判成 `parse_error`——把「格式不同」读成「读不到」＝#245 假缺席。
+
+### 6. #297：#285 的隔离只有反证，本轮补正证，并把读写两侧钉成同一批字段
+
+第 71 轮证明了「测试会话没动实盘 `data/`」（反证），但从没证明「注入 tmp 目录后，真实冲突写**真的会跑**」。
+只补反证的后果是读侧判据与写侧脱钩：将来只改一边、测试仍然自洽＝假绿。
+`test_297_real_conflict_write_lands_in_injected_sink` 让 arbiter 在 pytest 里真写一行，
+断言路径是绝对量、落在注入目录，且**落盘字段就是 `core/arbiter_audit.py` 读的那批**。
+`test_297_second_conflict_is_suppressed_and_folded_per_key` 是 #287（r71 把单槽改每键窗）的正证：
+四问两键 ⇒ 2 行、`fold_keys==2`（单槽时代只会是 1），并锁住这条恒等式——
+
+```
+conflicts_logged + Σ(行内 suppressed_repeats) + suppressed_repeats == conflicts_total
+```
+
+`suppressed_repeats` **不是累计值**：`_record` 每次发射后清零（`services/regime_arbiter.py:460`），
+它只表示「上次落盘以来折叠掉的重复数」，内存里那份是**尚未结转的待落盘部分**。
+把它当累计值去加，就会凭空造出一条不存在的丢数结论（与 #283 的核对式同一课）。
+#287 本轮**未动执行逻辑**：`services/regime_arbiter.py` 的 6 行改动全在 `get_conflict_stats` 的 docstring 里
+（把这条核对式与"不是累计值"写进去）。之所以不顺手改发射量，是它属于判定面行为改动，与本轮"只接线"契约冲突。
+
+### 7. #299：取证面闭合做成机器谓词，作用域必须分两侧
+
+`scripts/ledger_row_gate.py` 新增 `--evidence`：台账里每个反引号限定的证据引用必须
+**存在 ∧ 已被 git 跟踪 ∧ 可逐条核对**（花括号/glob 简写直接判红——简写让读者无法打开，
+而 r71 的教训正是「3 个空头引用是我自己写的」）。普查＝`docs/ops/_r72_299_evidence_census.txt`，
+扩面普查＝`docs/ops/_r72_outside_citation_census.txt`，改前红证＝`docs/ops/_r72_299_red.txt`
+（9 条 #299 用例在 HEAD 全红：`--evidence` 参数不存在 / `audit_evidence` 未定义；
+唯一在 HEAD 也绿的 `test_299_existing_qualified_citation_passes` 是正向用例，天然无法证红，
+**它绿不构成功能证明**，证明由那 9 条红承担）。
+
+作用域分侧是**量出来的，不是判出来的**。全仓 249 条反引号限定引用里 224 条在 `docs/ops` 之外，
+其中 20 条磁盘根本不存在——**14 条是反例散文**（句子引用一个路径正是为了说它不存在，
+判红＝把真话判红，是 #245/#266 假缺席的镜像），6 条真过期。于是边界这样定、并在每次 `--evidence`
+运行里由机器复述（只报不判）：
+
+| 侧 | 判据 | 对象 |
+|---|---|---|
+| 整本台账棘轮 | 只判 `docs/ops/` 前缀引用 | 史实行含反例散文与生成态文件（`data/*.json`、`logs/*.log`、`backup/**` 刻意 gitignore） |
+| 新增行侧（`--check-file`，`row_scope=True`） | 追加判 `scripts/ops/…` 全限定引用 | 本轮新写的行必须自带可打开的证据 |
+
+正则两处自造缺陷已修并留在用例里：后缀交替必须**长串在前**（`jsonl` 先于 `json`）＋右边界
+`(?![A-Za-z0-9_.])`，否则 `.jsonl` 被当 `.json` 吃掉，一个不存在的文件名就被判「缺失」。
+
+### 8. `index ≠ HEAD`：本轮把我的绿色措辞纠正了一次
+
+`referenced_evidence()` 返回**互斥四桶** `missing` / `untracked` / `staged_only` / `unresolvable`（＋`git_error`）。
+`git ls-files` 问的是 index，`git ls-tree -r HEAD` 问的是提交——**两个不同的问题，两个答案**。
+`staged_only` 单列一桶**故意不判红**：判红会造出「必须先提交才能测」的循环门禁，
+而循环门禁的下场永远是被绕过（#222/#132 家族）。它只在绿色那句里报出剩余条数。
+
+第二处纠正更早：我在 r71 台账行与 §九十三里写过「66 个证据文件**已提交**」，实测措辞应是
+「已在 index」——`bbe7d7f` 才把 6 个**真被引用**的 `scripts/ops` 探针连同其它 88 个文件一并入库。
+> 谓词更正：引用文件是否入库以 `git ls-tree -r HEAD` 为准，不以 `git status` 的暂存标记为准。
+
+### 9. 两道门禁红→绿，红因都是本轮新写的码
+
+- **架构门禁**：`[B] dashboard→services 新增边`（包级扇出 14→15），站点是
+  `dashboard/regime_arbiter_routes.py` 里为了拿权威冲突账本路径直接 import 了解析器。
+  修法不是加白名单，而是**把一行解析下放到 `core/arbiter_audit.py::authoritative_conflict_log(cfg)`**——
+  包级口径里 `core→services` 是既有边，`dashboard→services` 不是；为一条路径解析给看板新开
+  一条依赖方向＝把 #293 登记过的耦合再扩一次。`services` 侧仍走惰性导入避免循环。门禁现 PASS，**基线未动**。
+- **复杂度冻结**：`[A]` 报 +1,246 LOC。这是 #262 口径扩面后的**真实增长**（本轮新生产码
+  `core/arbiter_audit.py`＋`dashboard/regime_arbiter_routes.py`），不是口径漏洞。
+  重锚前按 #292/#294 的教训先做**基线差分**证明没藏东西：
+  文件 491→493、LOC 248,579→249,844、超长函数 **101→101**（新增 0 / 消失 0 / 既有函数长度变化 0），
+  随后 `--update` 重锚，取证＝`docs/ops/_r72_complexity_after_anchor.txt`
+  （`[complexity-freeze] PASS 文件=493 LOC=249844 (基线 249844)`）。
+
+### 10. 本轮我自己的八处缺陷（都进用例，不只是改完就算）：第 1–6 条来自第一次全量回归的 5 红，第 7–8 条在写码阶段就自己发现
+
+**这是本系列第一次「回归先红、且五条红没有一条是生产代码坏」**：
+`5 failed, 6984 passed, 49 warnings in 525.41s`（STAMP 12:07:18，`files=1018 commit=5618e59`）。
+五条红分别是 `test_223_every_text_mode_subprocess_declares_its_encoding`（r71 门禁抓到 r72 新写的 301 用例）、
+`test_298_risk_status_export_carries_writer_and_denominators`、
+`test_298_dashboard_criterion_reproduces_the_live_arithmetic`、
+`test_284_sizer_summary_default_is_amplify_off_and_readable`、
+`test_weekly_pnl_exported_in_status`——**单跑全绿、整份跑红**，所以红因不可能在它们自己身上，
+只能在这些用例共同依赖的**环境态**与**编码**上。逐条登记并修（`19ab938`）：
+
+1. **#302 进程身份是类级可变全局，用例改完不还原 ⇒ 跨用例串用。**
+   `StructuredLogger._identity_role/_identity_pid/_identity_claimed` 是**类属性**，
+   `test_210_log_process_identity.py::test_process_identity_configuration` 直接
+   `configure_process_identity("test_role", 99999)`、`test_251` 走到
+   `claim_process_identity(...) is True` 那一支，两处都只靠 `monkeypatch` 还原 `sys.argv`，
+   **没有任何一处还原这三元组**。于是我本轮的判据「单测进程从未认领 ⇒ `claimed is False`」
+   在同一会话里读到 `True`（5 红里的 3 个）。这就是 #210/#227 那一族的又一次复发：
+   **判据随执行顺序变红变绿**。修法按「谓词而不是约定」：`tests/conftest.py` 加 autouse
+   夹具在每个用例前后成对快照/还原三元组；同时把消费身份的判据一律改写成
+   「与当场 `writer_identity()` 返回值相等」，**不写环境态断言**。
+   loguru 的 `logger.configure(extra=...)` 同样是整进程全局，但它没有可读回的公开快照，
+   硬还原要碰私有 `_core`，属安全削弱类改动 ⇒ 只登记为 #302 附带项，不在此轮动。
+   取证＝`docs/ops/_r72_302_red.txt`（HEAD 分离 worktree 里 `3 failed, 38 passed`）＋
+   `docs/ops/_r72_302_green.txt`（修后同范围 `98 passed`）。
+2. **#303 状态文件的编码契约此前只是约定。** `risk_status.json` 按 UTF-8 + `ensure_ascii=False`
+   写盘，而全仓 JSON 读点普遍不声明 `encoding`；**实盘那份文件本来就不是 ASCII**
+   （`pause_reason` 是中文），我初稿里那句「新字段保持 ASCII 所以磁盘是干净的」属于过度断言，
+   已改成「磁盘只留标识符与数值，说明留在注释；真正的保证是门禁」。回归实测的崩法是
+   不带 `encoding` 的读点在 cp936 平台上对整份文件 `UnicodeDecodeError`（第 5 条红
+   `test_weekly_pnl_exported_in_status` 就是这个）。交付＝AST 门禁
+   `_json_io_sites_without_encoding()`：全仓 JSON 文本 I/O 站点必须显式 `encoding`，
+   实测 **scanned=62 / offenders=0**（`docs/ops/_r72_303_encoding_gate.txt`）。
+3. **上面那条门禁第一版是判据空洞**：`scanned` 只在**违规**时自增（合规站点先 `continue` 掉了），
+   真仓跑出来 `(0, [])`——「一条都没扫」与「扫了都没问题」在门禁上长得一样，
+   这是 #132/#294「绿色措辞不能比谓词走得更远」的镜像。修法＝把 `scanned` 改成**分母**
+   （所有 JSON 文本站点都计数），再按 `encoding` 分流，并补两条自证用例：
+   合成树必须恰好 `scanned==2` 且命中行号精确、真仓必须 `scanned>20` 才允许判绿。
+4. **回归入口带 `-X utf8`，所以「用 `json.load(open(p))` 读中文文件会抛」这条正证在权威路径下不成立。**
+   第一次写完它当场就红（不抛），我差点把它当成"缺陷已消失"。真相是**解释器参数**决定了
+   `open()` 的默认编码，不是文件形状。改成与解释器参数无关的确定性判据：
+   `pytest.raises(UnicodeDecodeError): raw.decode("cp936")`，并留
+   `test_303_live_risk_status_really_is_non_ascii` 断言实盘磁盘那份**确实**非 ASCII
+   （`pause_reason` 以「[干预」开头）。
+5. **#223 在我自己的隔离正证上复发**：`test_..._301` 的 `subprocess.run(..., text=True)`
+   没写 `encoding` ⇒ 子进程判词按控制台 cp936 解码，中文断言行崩在**读取侧**而不是断言侧，
+   坏门禁伪装成"有结论"。r71 刚立的门禁当天就把我本轮的新代码判红了——这条门禁是有效的。
+6. **复杂度冻结三次判红我自己**：`[A]` 先报 +5 LOC（`global_risk.py 1719→1724`），压缩
+   `consumer_denominators` 退到 +2，删注释一行退到 +1，最后把注释并成三行才回到
+   **PASS（文件=493 LOC=249844 = 基线）**。本轮**可见性批的新码已在 §9 重锚过**，
+   这 5→1 行是红修复时新加的散文——它照样被冻住，说明冻结口径对我自己这两行也不打折。
+7. **重复定义 → 一次 Edit 插入两遍，下一次 Edit 把两遍全删了。** `Edit` 报"成功"不等于"改对了"：
+   删除用的 `old_string` 与插入内容相同，命中两处。发现它靠的不是 AST 查重，
+   是 `grep -c authoritative_conflict_log` **返回 0**。补测：顶层定义重复集必须为空；
+   关键函数出现次数必须恰为 1。
+8. **绿色措辞过度断言**（§8 第一条）：`--evidence` 在 3 条引用只在 index 时打印「全部存在、**已入库**」。
+   判据没错、话说过＝台账里的假承诺，与 #295/#299 同源。现在措辞与谓词逐字对齐
+   （「已被 git 跟踪（index 口径）」＋剩余 `staged_only` 条数）。
+
+
+### 11. 实盘与资金面：按运营者两项决定，零动作
+
+- 重启：`不重启，先做可见性批` ⇒ r71（`2e9d66d`/`96f7edb`/`8e547fa`）与 r72（`d8678db`/`bbe7d7f`/`5618e59`/`19ab938`）
+  **全部已提交、未装载**，等运营者下令同批激活；装载证明按既有口径看 `start.py` 回显的 `Git 提交` 指纹。
+- 暂停：`保持暂停` ⇒ 未动 `is_paused`、未重锚 `effective_peak`、未注资（#255）、未动 KillSwitch、无安全削弱类改动。
+- 回归期间两次只读复述：窗内 12:39:06 心跳 `last_update=12:39:00` uptime **16,081.2 s**、
+  窗后 12:45:37 uptime **16,471.6 s**、引擎 pid **65972**、boot 08:10:59 未变 ⇒ **无计划外重启**；
+  `risk_status.json` 仍在被引擎写（mtime 12:45:31，`current_drawdown=0.002424`，不是 fixture 形状），
+  KillSwitch `enabled=false` mtime **11-23 14:25:37 未动**、今日 0 笔订单（备份回执 `active_orders=0`）。
+- 磁盘侧一致性证据：`data/capital_utilization_state.json` 尚无 `sizing_config`/`writer` 键
+  ⇒ 与「r72 未装载」完全一致，**不是** #284 没生效（判据缺席与值为否，本轮起已可区分）。
+- 清理：本轮用于改前红证的 detached worktree（`_r72_wt`、`_r72_wt2`）已确认空目录后移除；
+  `git worktree list` 只剩主目录与 `okx_quant_trading_refactor`。
+
+### 12. 门禁与背书
+
+- 四道结构门禁（STAMP 前，基线一律未动）：`complexity_freeze` **PASS 文件=493 LOC=249844（=基线）**、
+  `blocking_rest_guard` **PASS 存量=8 敏感方法=40**、`dependency_guard` **PASS 反向边=0**、
+  `architecture_metrics` **PASS 包=21 环=1**。原文＝`docs/ops/_r72_gates_after_redfix.txt`。
+- **背书**：**`6994 passed / 0 failed / 49 warnings in 522.12s (0:08:42)`**——
+  STAMP 12:35:51（marker `commit=19ab938`、`file_count=1018`）→ 收尾 12:44:3x，
+  `priority=BelowNormal`、`hasexited=True`，`[py-mutation-guard] CLEAN 启动后零 .py/基线保存`，
+  `REGRESSION-FAILED` / `NO-SUMMARY` / `ENDORSEMENT-VOID` 三标记全缺，
+  汇总行**候选集合大小＝1**（逐行扫描与 `Select-String` 取到同一行＝双路一致，#146）。
+  计数自证：首跑收集 **6989**（5 failed + 6984 passed）＋ 修复批新增 **5** 条、删除 **0** 条
+  ⇒ **6994 精确对上**；r71 背书 6919 → 首跑 6989 ＝ 可见性批新增 **70** 条。
+  原件（默认入库，#299）＝`docs/ops/_regression_20261124_123551.txt`＋`.err`＋`.mutation-marker`，
+  汇总与判据自证＝`docs/ops/_r72_reg_endorsement.txt`。
+- `exit=` 仍为空（#137 在案：`$pi.ExitCode` 在 `RedirectStandardOutput` 下不可用），
+  所以本轮依旧**只用汇总行背书**，没有拿退码当判据。
+
+### 13. next
+
+1. **激活批**：r71＋r72 同批重启（运营者下令），随后按本节判据逐条实测——
+   `GET /api/regime_gate/arbiter` 的 `fold.verdict`、`sizing_config.shape`、
+   `risk_status.drawdown_basis.denominators`、audit 的三句分流是否不再打印反向结论。
+2. **#257/#259 写点审计 ＋ #282 双写主设计**（`risk_budget_state.json` 两个互相覆盖的写主，
+   15/15 ENGINE 快照缺 `streak_lock_active` ⇒ fail-open 抬锁）；**#288 引擎身份认领**是它的前置。
+3. 运营者待签字：③ #275 未知币 fail-closed、④ 告警投递凭据（#148/#241）、⑤ receipt-ledger 瘦身（#139）、
+   ⑥ 遗留 ③⑤⑦、⑦ #286 暂停语义。

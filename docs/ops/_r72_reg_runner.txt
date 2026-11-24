@@ -1,0 +1,29 @@
+[py-mutation-guard] STAMP 2026-11-24T12:07:18 files=1018 commit=5618e59
+exit= priority=BelowNormal hasexited=True
+
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\sqlalchemy\engine\default.py:941: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r71_tooling_gates_222_223_236_262.py::test_223_every_text_mode_subprocess_declares_its_encoding
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_risk_status_export_carries_writer_and_denominators
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_dashboard_criterion_reproduces_the_live_arithmetic
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_284_sizer_summary_default_is_amplify_off_and_readable
+FAILED tests/unit/test_weekly_loss_circuit_breaker.py::test_weekly_pnl_exported_in_status
+=========== 5 failed, 6984 passed, 49 warnings in 525.41s (0:08:45) ===========
+SUMMARY: =========== 5 failed, 6984 passed, 49 warnings in 525.41s (0:08:45) ===========
+REGRESSION-FAILED

@@ -637,6 +637,21 @@ _PAUSE_STATUS_KEYS = (
 )
 
 
+def _criterion_absence_reading(writer_field_present):
+    """#322：「暂停末行没有 criterion 块」这一事实能推出什么，按 writer 证据分三态。
+
+    `criterion` 只由**引擎自暂停**路径产生（`eval/alert_evaluator.py:415-422` 组装、`:435` 落
+    signal、`:456` 落 history）。运营者/手动 REST 出口（`dashboard/intervention_routes.py`）与
+    装载前的历史行都天然不带它 ⇒ 缺席有两组成因与装载状态无关。与 #284/#252 的区别就在这儿：
+    那两处的「块缺席」**就是**落盘方的证据，本处的缺席不是。
+    """
+    if writer_field_present is True:
+        return "not_a_load_signal"
+    if writer_field_present is False:
+        return "load_signal_agrees"
+    return "not_judgeable"
+
+
 def _summarize_pause_criterion(
     status_meta: Dict[str, Any],
     signal_meta: Dict[str, Any],
@@ -659,7 +674,8 @@ def _summarize_pause_criterion(
             "requested": False, "gaps": [],
             "risk_status": {"path": None, "status": "not_requested", "fields": {}},
             "dispatch": {"signal": {"path": None}, "history": {"path": None, "last_rows": []},
-                         "source": None, "criterion": None},
+                         "source": None, "criterion": None, "criterion_absence_reading": None,
+                         "selected_row": None},
         }
     section: Dict[str, Any] = {
         "requested": True,
@@ -676,6 +692,7 @@ def _summarize_pause_criterion(
                         "error": history_meta.get("error"), "rows_total": history_meta.get("rows_total"),
                         "last_rows": []},
             "source": None, "criterion": None, "criterion_field_present": None,
+            "criterion_absence_reading": None, "selected_row": None,
         },
         "gaps": [],
     }
@@ -712,6 +729,7 @@ def _summarize_pause_criterion(
     if signal_meta["status"] == "ok" and isinstance(signal_meta.get("payload"), dict):
         payload["source"] = "intervention_signal.json（待引擎消费，消费即删）"
         row = signal_meta["payload"]
+        payload["signal"]["payload"] = row
     elif history_meta["status"] == "ok" and isinstance(history_meta.get("payload"), list) \
             and history_meta["payload"]:
         payload["source"] = "intervention_history.json 末行（信号文件已被消费删除，属常态）"
@@ -726,17 +744,37 @@ def _summarize_pause_criterion(
         )
     if history_meta["status"] == "ok":
         payload["history"]["last_rows"] = _history_tail(history_meta.get("payload"), tail)
-    payload["signal"]["payload"] = row or None
+    # #322：行取自哪个文件由 source 说，signal.payload 只放信号文件自己的读数——把 history 末行
+    # 写进 signal 槽会让同一份证据里两个字段互相矛盾（r76 实盘 status="missing" 却带 payload）。
+    payload["selected_row"] = row or None
 
     if row:
         criterion = row.get("criterion")
         payload["criterion_field_present"] = isinstance(criterion, dict)
         payload["criterion"] = criterion if isinstance(criterion, dict) else None
         if not payload["criterion_field_present"]:
-            gaps.append(
-                f"暂停下发只带了 value（{row.get('reason')}），没有 criterion 块 ⇒ #298 未装载，"
-                "分子/分母/来源/新鲜度在磁盘上不可读，只能靠反推算术复核"
-            )
+            reading = _criterion_absence_reading(section["risk_status"]["writer_field_present"])
+            payload["criterion_absence_reading"] = reading
+            reason_text = row.get("reason")
+            if reading == "not_a_load_signal":
+                gaps.append(
+                    f"暂停末行只带了 reason（{reason_text}），没有 criterion 块；同一次读数的 "
+                    "risk_status.writer 在 ⇒ #298 已装载，本条不是装载判据——criterion 只由引擎"
+                    "自暂停路径产生（eval/alert_evaluator.py:415-422），运营者/手动出口与装载前的"
+                    "历史行天然不带它（#322）"
+                )
+            elif reading == "load_signal_agrees":
+                gaps.append(
+                    f"暂停末行只带了 reason（{reason_text}），没有 criterion 块，且 risk_status.json "
+                    "无 writer 块 ⇒ 两个 #298/#288 装载信号同向缺席，据此推断未装载（仍是推断，"
+                    "正证见路由存在性/落盘指纹，#322/#290）"
+                )
+            else:
+                gaps.append(
+                    f"暂停末行只带了 reason（{reason_text}），没有 criterion 块；而本次 "
+                    f"risk_status.json 读不到（{status_meta['status']}）⇒ 装载与本行来源都未测，"
+                    "两个问题都不能作答（#322/#284 同族：读不到≠判据）"
+                )
         elif isinstance(criterion, dict):
             dispatch_value = _as_float(criterion.get("value"))
             recomputed = section["risk_status"]["recomputed_drawdown"]

@@ -13,6 +13,23 @@ from kernel.models import TickData, BarData, Position, AccountInfo
 from utils.helpers import safe_float, safe_int
 
 class RedisCache:
+    #: 同一原因的丢弃在窗内只出声一次；首笔必出声（边沿触发），窗内后续只累计数（#232 同族的噪声纪律）。
+    _DROP_LOG_INTERVAL = 300.0
+    #: 原因词表与 kernel.signal_funnel 账本的 reason 严格同名，不另造第二套名字（#316：
+    #: 日志词表与账本词表分叉时，两边的计数不能互证）。
+    _DROP_NO_CALLBACK = "redis_unavailable_no_callback"
+    _DROP_SERIALIZATION = "serialization_error"
+    _DROP_REDIS_AND_CALLBACK = "redis_and_callback_failed"
+    _DROP_MARKER = "publish_failed"
+    #: 类级默认槽：本仓存在 `RedisCache.__new__(RedisCache)` 的骨架构造先例
+    #: （tests/unit/test_signal_flow_stats.py 不跑 `__init__`）。出声是可见性旁路，绝不能因为
+    #: 实例少了某个 `__init__` 状态就把 `publish_signal` 的 fail-closed 返回值换成异常——
+    #: 「接线不加严」必须写成结构上做不到，而不是靠调用方自觉。共享锁只放粗粒度，
+    #: 计数仍在实例：`_signal_drops` 首用时在锁内换成实例字典（#302 类级可变状态串用同一课）。
+    _cache_lock = threading.RLock()
+    _signal_drops: Optional[Dict[str, Dict[str, Any]]] = None
+    _signal_callback: Any = None
+
     def __init__(self, config: Dict[str, Any]):
         self._tick_prefix = "tick:"
         self._bar_prefix = "bar:"
@@ -25,6 +42,8 @@ class RedisCache:
         self._cache_lock = threading.RLock()
         self._redis_available = False
         self._signal_callback = None
+        # 逐原因的丢弃计数（实例级：#302 的教训是类级可变状态会被跨用例串用）
+        self._signal_drops: Dict[str, Dict[str, Any]] = {}
         self._reconnect_interval = 30
         self._reconnect_task = None
         self._stop_event = threading.Event()
@@ -69,7 +88,92 @@ class RedisCache:
         return self._redis_available
 
     def set_signal_callback(self, callback):
+        was_unregistered = self._signal_callback is None
+        pre_drops = ((self._signal_drops or {}).get(
+            self._DROP_NO_CALLBACK, {}).get("total", 0) if was_unregistered else 0)
         self._signal_callback = callback
+        if pre_drops:
+            # 启动期「发布早于路由注册」窗口的闭合回执：账本只有比率（3/1456=0.2060%），
+            # 读不出被吞的是哪几笔；注册那一刻把笔数报出来，运营者才不用反推（#323/#298 同一课）。
+            logger.warning(
+                f"信号回调已注册 注册前丢弃={pre_drops} 笔 publish_failed "
+                f"reason={self._DROP_NO_CALLBACK} —— 这些信号未到达执行侧，"
+                f"逐笔明细见该 reason 的首条出声行")
+
+    def _drop_identity(self, signal_data: Any) -> Dict[str, str]:
+        """从信号载荷里取归主用的三件套；取不到就标 unknown/none，不猜也不抛。
+
+        策略侧的形态是 `{"type": ..., "data": {"symbol": ..., "trace_id": ...}}`
+        （`strategies/_trend_base.py:357`），与 `_invoke_signal_callback:94` 用的
+        `signal_data.get("data", signal_data)` 同一份回退规则，两处判据才不会分叉。
+        """
+        payload = signal_data.get("data", signal_data) if isinstance(signal_data, dict) else {}
+        out = {}
+        # 第一个命中的别名生效：策略侧用 data.signal_type，其它发布方（如 scalping）用顶层 type。
+        for name, keys in (("symbol", ("symbol",)), ("trace_id", ("trace_id",)),
+                           ("signal_type", ("signal_type", "type")),
+                           ("direction", ("direction", "side"))):
+            value = None
+            for key in keys:
+                if isinstance(payload, dict) and payload.get(key) is not None:
+                    value = payload[key]
+                    break
+                if isinstance(signal_data, dict) and signal_data.get(key) is not None:
+                    value = signal_data[key]
+                    break
+            out[name] = str(value) if value is not None else (
+                "unknown" if name == "symbol" else "none")
+        return out
+
+    def _drop_counters(self) -> Dict[str, Dict[str, Any]]:
+        """取实例级丢弃计数表；骨架实例（无 `__init__`）在锁内补建，出声路径不抛。"""
+        counters = self._signal_drops
+        if counters is None:
+            with self._cache_lock:
+                counters = self._signal_drops
+                if counters is None:
+                    counters = {}
+                    self._signal_drops = counters
+        return counters
+
+    def _note_signal_drop(self, reason: str, signal_data: Any, detail: str = "") -> None:
+        """账本记了一次 publish_failed ⇒ 日志必须能点名是哪一笔（#323）。
+
+        本方法只出声、只计数：不抛、不返回成败、不改任何控制流，`publish_signal` 的
+        fail-closed 返回值契约一字未动（「接线而不是加严」）。
+        首笔必出声（边沿），同因后续按 `_DROP_LOG_INTERVAL` 限频，窗内只累计数；
+        `emitted + suppressed == total` 恒成立，运营者才能判「没看到行」是限频还是丢数。
+        """
+        ident = self._drop_identity(signal_data)
+        counters = self._drop_counters()
+        with self._cache_lock:
+            row = counters.setdefault(
+                reason, {"total": 0, "emitted": 0, "suppressed": 0, "since_log": 0,
+                         "last_log": 0.0})
+            row["total"] += 1
+            now = time.monotonic()
+            if row["total"] == 1 or now - row["last_log"] >= self._DROP_LOG_INTERVAL:
+                row["emitted"] += 1
+                row["last_log"] = now
+                suppressed_in_window = row["since_log"]
+                row["since_log"] = 0
+            else:
+                row["suppressed"] += 1
+                row["since_log"] += 1
+                suppressed_in_window = None
+        if suppressed_in_window is None:
+            return
+        logger.warning(
+            f"信号发布失败 publish_failed reason={reason} signal_type={ident['signal_type']} "
+            f"symbol={ident['symbol']} direction={ident['direction']} "
+            f"trace_id={ident['trace_id']} 累计丢弃={row['total']} "
+            f"本窗已抑制={suppressed_in_window} {detail}".rstrip())
+
+    def signal_drop_stats(self) -> Dict[str, Any]:
+        """只读出口：逐原因的 total/emitted/suppressed 副本（消费方改动不得回写内部计数）。"""
+        with self._cache_lock:
+            counters = self._signal_drops or {}
+            return {reason: dict(row) for reason, row in counters.items()}
 
     def _mark_redis_unavailable(self, operation: str, error: Exception = None) -> None:
         """统一处理 Redis 操作失败：置可用标志为 False，仅在「可用→不可用」状态切换时
@@ -415,6 +519,8 @@ class RedisCache:
                 strategy=strategy,
                 reason="callback" if published else "redis_unavailable_no_callback",
             )
+            if not published:
+                self._note_signal_drop(self._DROP_NO_CALLBACK, signal_data)
             return published
 
         channel = f"{self._signal_prefix}trading"
@@ -427,6 +533,7 @@ class RedisCache:
                 reason="serialization_error",
             )
             logger.error(f"Signal serialization failed: {e}")
+            self._note_signal_drop(self._DROP_SERIALIZATION, signal_data, detail=repr(e))
             return False
 
         try:
@@ -442,6 +549,9 @@ class RedisCache:
                 strategy=strategy,
                 reason="callback_fallback" if published else "redis_and_callback_failed",
             )
+            if not published:
+                self._note_signal_drop(self._DROP_REDIS_AND_CALLBACK, signal_data,
+                                       detail=repr(e))
             return published
 
     def subscribe_signals(self):

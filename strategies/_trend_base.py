@@ -354,7 +354,7 @@ class TrendStrategyBase(StrategyBase):
             confidence=confidence,
             timestamp=datetime.now(),
         )
-        self.redis_cache.publish_signal({
+        published = bool(self.redis_cache.publish_signal({
             "type": "signal",
             "data": {
                 "symbol": signal.symbol,
@@ -370,7 +370,21 @@ class TrendStrategyBase(StrategyBase):
                 "timestamp": signal.timestamp.isoformat(),
                 "trace_id": trace_id,
             },
-        })
+        }))
+        # 信号「生成」与「送达」是两个分母，不能互相代表（#316）：generated 口径保持不变，
+        # 丢弃量另记一个计数，运营者才不用从散文里猜发布到底成没成。
+        self._record_metric("strategy_signal_generated_total", 1.0,
+                            {"strategy": self._strategy_name, "symbol": symbol, "direction": direction})
+        if not published:
+            self._record_metric("strategy_signal_publish_dropped_total", 1.0,
+                                {"strategy": self._strategy_name, "symbol": symbol,
+                                 "direction": direction, "phase": "entry"})
+            logger.warning(
+                f"[{self._strategy_name}] 发布失败 publish_failed phase=entry dir={direction} "
+                f"{symbol} @ {price:.4f} qty={quantity} conf={confidence:.2f} trace_id={trace_id} "
+                f"—— 未记入本地持仓，下一周期可重新触发"
+            )
+            return
 
         self._position_state[symbol] = {
             "direction": direction,
@@ -383,8 +397,6 @@ class TrendStrategyBase(StrategyBase):
             "trace_id": trace_id,
         }
         self._last_signal_time[symbol] = datetime.now()
-        self._record_metric("strategy_signal_generated_total", 1.0,
-                            {"strategy": self._strategy_name, "symbol": symbol, "direction": direction})
         logger.info(f"[{self._strategy_name}] 开仓信号: {direction} {symbol} @ {price:.4f} "
                     f"qty={quantity} conf={confidence:.2f}")
 
@@ -409,7 +421,7 @@ class TrendStrategyBase(StrategyBase):
             confidence=1.0,
             timestamp=datetime.now(),
         )
-        self.redis_cache.publish_signal({
+        published = bool(self.redis_cache.publish_signal({
             "type": "signal",
             "data": {
                 "symbol": signal.symbol,
@@ -425,7 +437,18 @@ class TrendStrategyBase(StrategyBase):
                 "reduce_only": True,
                 "close_position": True,
             },
-        })
+        }))
+        if not published:
+            self._record_metric("strategy_signal_publish_dropped_total", 1.0,
+                                {"strategy": self._strategy_name, "symbol": symbol,
+                                 "reason": reason, "phase": "exit"})
+            logger.warning(
+                f"[{self._strategy_name}] 发布失败 publish_failed phase=exit dir={direction} "
+                f"{symbol} @ {price:.4f} qty={quantity} reason={reason} trace_id={trace_id} "
+                f"—— 本地持仓与冷却时钟均未推进，下一周期重试"
+            )
+            return
+        # 只有真发出去的平仓才允许消掉本地状态：否则仓在策略视角凭空消失，而交易所侧还在（#53 同族）。
         self._position_state.pop(symbol, None)
         self._last_signal_time[symbol] = datetime.now()
         # P33: 记录退出时间，用于冷却追踪

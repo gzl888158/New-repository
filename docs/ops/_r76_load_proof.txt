@@ -1,0 +1,27 @@
+PROBE _r76_load_proof  (READ-ONLY)  NOW=2026-11-24 18:40:20
+
+===== A 启动打印指纹的可复核性 =====
+  start.py:380-382 用的同一个 helper get_git_commit() = cbdee8d
+  git rev-parse --short HEAD                        = cbdee8d
+  [JUDGE] 两者比的是**此刻的工作树**，不是 17:57:03 那次 boot 装载进内存的版本
+  [JUDGE] boot 时刻的读数 `Git 提交: 2cff46a` 只存在于我当时看到的 start.py 控制台输出
+    logs/start_run.log           mtime=11-12 16:29:16 晚于本次 boot=False
+    data/start_stdout.log        mtime=10-23 17:24:25 晚于本次 boot=False
+    data/_startout.txt           mtime=10-28 21:18:43 晚于本次 boot=False
+  [SELF] 候选 stdout 落盘件=3 其中不来自本次 boot=3
+  [#330] 装载指纹不落盘 ⇒ 代码装载证明只能靠 B 类行为证据或当时的控制台读数
+
+===== B 行为证明（已在库证据内逐行指认）=====
+    OK   L4      /api/regime_gate/arbiter ⇒ ok              :: #272 端点在 r72 之前不存在（404）
+    OK   L17     verdict = "repeat_inside_suppress_window"  :: #272 fold.verdict 需要 r72 的 core/arbiter_audit.py 在装载
+    OK   L109    state = "ok"                               :: #318/B1 file_status 四态，未装载时读不到
+    OK   L138    claimed = true                             :: #288 引擎身份认领，boot 后曾为 11/11 unknown/pid=0
+    OK   L169    denominators = dict[3]                     :: #298 drawdown_basis.denominators，未装载时键缺失
+    OK   L129    regime_amplify_allowed = false             :: #284 放大开关可读，未装载时整块缺失
+  [SELF] 行为标记=6 命中=6 未命中=0
+  [披露] docs/ops/_r70_probe_postboot.txt 内 6 个字面量命中=0 （该文件是 r70 另一探针的渲染，字段天然缺失 ⇒ 命中 0 **不可**当反证）
+
+===== C 路由存在性证明（比文本标记强：端点由哪个文件注册、该文件哪个提交引入）=====
+  /api/regime_gate/arbiter       注册文件=dashboard/regime_arbiter_routes.py 引入=bbe7d7f(2026-11-24) 是 HEAD 祖先=True 实盘应答 ok=True :: #272（r72 注册该路由）
+  /api/config/file_status        注册文件=core/config_file_audit.py 引入=2342f87(2026-11-24) 是 HEAD 祖先=True 实盘应答 ok=True :: #318/B1（r75 新增聚合器，路由内 import）
+  [SELF] 路由对=2 双证齐全=2（文件在树里只说明代码存在，实盘应答才说明它被装载）

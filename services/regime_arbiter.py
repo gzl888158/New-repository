@@ -533,6 +533,12 @@ class RegimeArbiter:
         #270：原先只有进程内 deque(≤200) 这一个分母，重启即清零；现在同时给出
         自启动累计口径（arbitrations_total / conflicts_total）与落盘口径
         （conflicts_logged / suppressed_repeats），三者可互相核对。
+
+        核对式（#297 的单测把它钉住了）：
+        `conflicts_logged + Σ(行内 suppressed_repeats) + suppressed_repeats == conflicts_total`。
+        `suppressed_repeats` 不是累计值——`_record` 每次发射后清零（`regime_arbiter.py:460`），
+        所以它只表示「上次落盘以来折叠掉的重复数」，内存里读出来的是**尚未结转的待落盘部分**。
+        把它当累计值去加会凭空造出一条不存在的丢数结论。
         """
         total = len(self._history)
         conflicts = sum(1 for e in self._history if e.get("conflict"))

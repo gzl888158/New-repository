@@ -17,6 +17,11 @@ Includes: adaptive_tuning/audit.
 
 取向＝**接线而不是删码**：回执本身有价值，缺的是消费方。
 
+第 72 轮把同一个口子接到「暂停判据」与「仓位生效口径」（#298/#284）：11-24 10:24:29 实盘
+`drawdown_pct=0.7007` 下发了 global_pause，而磁盘上唯一可读的 `current_drawdown` 是 0.0015
+（差约 450 倍，根因是单测 fixture 顶掉了分母，见 #301）。当时只能靠反推算术才能归因，
+因为分子来自看板快照、分母来自 `risk_status.json`，两个进程各算各的。
+
 = 只读契约（本模块绝不成为第二个写主）=
 零 `atomic_write_json` / 零 `open(..., "w")` / 零 `os.replace` / 零 `send_command`：
 写点必须可枚举（#251/#259 的教训——审计口一旦写盘就成了新的未记账写入者）。
@@ -33,6 +38,10 @@ from core.adaptive_audit import collect_adaptive_audit
 
 LEDGER_FILENAME = "adaptive_tuning_ledger.json"
 STATE_FILENAME = "capital_utilization_state.json"
+# #298：暂停判据的三个证据文件（引擎写、看板读，跨进程两个分母）
+RISK_STATUS_FILENAME = "risk_status.json"
+INTERVENTION_SIGNAL_FILENAME = "intervention_signal.json"
+INTERVENTION_HISTORY_FILENAME = "intervention_history.json"
 TAIL_ROWS = 10
 
 
@@ -59,9 +68,19 @@ def _data_dir():
 
 
 def _audit_paths():
-    """(账本路径, 利用率状态路径)——单列成模块级函数，便于探针与单测注入。"""
+    """(账本, 利用率快照, risk_status, intervention_signal, intervention_history)——绝对路径。
+
+    单列成模块级函数，便于探针与单测注入。后三个是 #298 的判据证据面：暂停值 0.7007
+    当年只能靠反推算术复核，因为分子来自看板快照、分母来自风控文件，两个进程各算各的。
+    """
     base = _data_dir()
-    return os.path.join(base, LEDGER_FILENAME), os.path.join(base, STATE_FILENAME)
+    return (
+        os.path.join(base, LEDGER_FILENAME),
+        os.path.join(base, STATE_FILENAME),
+        os.path.join(base, RISK_STATUS_FILENAME),
+        os.path.join(base, INTERVENTION_SIGNAL_FILENAME),
+        os.path.join(base, INTERVENTION_HISTORY_FILENAME),
+    )
 
 
 def _in_process_tuning_status():
@@ -97,12 +116,16 @@ def register_routes(app):
     def get_adaptive_tuning_audit():
         """调参闭环体检：账本闭合率 + 下发回执覆盖率 + 阈值放松快照 + 循环存活证据。"""
         try:
-            ledger_path, state_path = _audit_paths()
+            (ledger_path, state_path, risk_status_path,
+             signal_path, history_path) = _audit_paths()
             audit = collect_adaptive_audit(
                 ledger_path=ledger_path,
                 state_path=state_path,
                 in_process_status=_in_process_tuning_status(),
                 tail=TAIL_ROWS,
+                risk_status_path=risk_status_path,
+                intervention_signal_path=signal_path,
+                intervention_history_path=history_path,
             )
             # 诊断口保持扁平结构（探针与看板脚本直接取 verdict/ledger/threshold_adaptation，
             # 不再解一层 data 信封）；写点枚举契约用 readonly 自证。

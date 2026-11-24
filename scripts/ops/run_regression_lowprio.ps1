@@ -17,9 +17,17 @@
 
   用法（仓库根目录）：
       powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ops\run_regression_lowprio.ps1
-  输出同时写 %TEMP%\qoder_pytest_out.txt（后台执行时靠它看进度）。
+  默认输出**落在取证目录** `docs\ops\_regression_<时间戳>.txt`（＋ `.err`、`.mutation-marker`），
+  后台执行时靠它看进度。第 71 轮 #299：那一份背书原件当时只存在 %TEMP%，台账却说
+  「背书原件 docs/ops/_r71_regression.txt」——取证面与引用面因此天然不闭合。
+  自本轮起背书默认入库，不再依赖事后手工拷贝；要改位置用 -Out（相对仓库根）。
 #>
-param([string]$Out = "$env:TEMP\qoder_pytest_out.txt")
+param([string]$Out = "docs\ops\_regression_$((Get-Date -Format 'yyyyMMdd_HHmmss')).txt")
+
+$OutDir = Split-Path -Parent $Out
+if ($OutDir -and -not (Test-Path $OutDir)) {
+    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+}
 
 $py = Join-Path (Get-Location) ".venv\Scripts\python.exe"
 if (-not (Test-Path $py)) {

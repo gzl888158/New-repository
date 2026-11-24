@@ -1,0 +1,36 @@
+============================= test session starts =============================
+collected 95 items
+
+tests\unit\test_alert_delivery_receipt.py ...                            [  3%]
+tests\unit\test_alert_delivery_receipt_ledger.py ............            [ 15%]
+tests\unit\test_alert_manager.py .............................E          [ 46%]
+tests\unit\test_notification_metrics.py ................................ [ 80%]
+...................                                                      [100%]
+
+=================================== ERRORS ====================================
+_ ERROR at teardown of TestAlertManagerHistory.test_get_alert_history_with_limit _
+tests\conftest.py:760: in _no_test_write_to_live_alert_delivery_ledger
+    pytest.fail(
+E   Failed: 测试模块 test_alert_manager.py 以 pid=53420 写实盘告警投递账本：data\alert_delivery.jsonl(+18 行)。给 AlertManager 传显式的 system.data_dir 临时目录（#241 的成因就是缺省值为裸相对量 data/alerts_failed）。
+---------------------------- Captured stderr call -----------------------------
+2026-11-22 00:58:07.005 | WARNING  | utils.helpers:resolve_data_dir:1047 - #147 AlertManager: config missing 'system.data_dir', falling back to CWD-relative 'data' — set system.data_dir explicitly
+2026-11-22 00:58:07.005 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_0]: message_0
+2026-11-22 00:58:07.005 | WARNING  | monitoring.alert_manager:send_alert:148 - No alert providers configured with credentials
+2026-11-22 00:58:07.010 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_1]: message_1
+2026-11-22 00:58:07.010 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_2]: message_2
+2026-11-22 00:58:07.011 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_3]: message_3
+2026-11-22 00:58:07.011 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_4]: message_4
+2026-11-22 00:58:07.011 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_5]: message_5
+2026-11-22 00:58:07.011 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_6]: message_6
+2026-11-22 00:58:07.011 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_7]: message_7
+2026-11-22 00:58:07.011 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_8]: message_8
+2026-11-22 00:58:07.015 | INFO     | monitoring.alert_manager:send_alert:124 - Alert [TEST_9]: message_9
+============================== warnings summary ===============================
+tests/unit/test_notification_metrics.py::TestE2EIntegration::test_51_e2e_full_integration
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:626: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+ERROR tests/unit/test_alert_manager.py::TestAlertManagerHistory::test_get_alert_history_with_limit
+=================== 95 passed, 1 warning, 1 error in 4.52s ====================

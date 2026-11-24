@@ -1,0 +1,12 @@
+============================= test session starts =============================
+collected 18 items
+
+tests\unit\test_weekly_loss_circuit_breaker.py ..................        [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_weekly_loss_circuit_breaker.py::test_daily_loss_within_threshold
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 18 passed, 1 warning in 2.04s ========================

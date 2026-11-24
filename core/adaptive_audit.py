@@ -35,6 +35,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime
 from typing import Any, Dict, Optional
@@ -69,6 +70,15 @@ def _as_int(value: Any, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _as_float(value: Any) -> Optional[float]:
+    """能转成有限 float 就转，否则 None——判据面不把"读不出"折叠成 0（#263 同一课）。"""
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
 
 
 def _abs_path(value: Optional[str]) -> Optional[str]:
@@ -347,7 +357,14 @@ def _threshold_reconcile(threshold: Dict[str, Any]) -> Optional[bool]:
     )
 
 
-def _ledger_gaps(ledger: Dict[str, Any]) -> list:
+def _ledger_gaps(ledger: Dict[str, Any],
+              threshold: Optional[Dict[str, Any]] = None) -> list:
+    """账本侧缺口。
+
+    `threshold` 是同一页的阈值放松快照：written_at/覆盖率只能证明"有没有新写入"，
+    有没有装载必须由 stats（evaluated、pid）说话，否则就会把已装载读成未生效（#290）。
+    """
+    threshold = threshold or {}
     gaps = []
     if ledger["status"] == "missing":
         return [f"调参账本文件不存在: {ledger['path']}（无写入方或被删除）"]
@@ -361,9 +378,12 @@ def _ledger_gaps(ledger: Dict[str, Any]) -> list:
             f"⇒ 存在未记账的写主，见 #257/#259"
         )
     if ledger["rows"] and runtime["coverage_pct"] == 0:
+        # #290 同形：账本里 0 覆盖率的行绝大多数是 #252 装载之前的历史行，
+        # "覆盖率 0%" 只能说"没有新写入的行"，不能说"码没生效"。
         gaps.append(
             f"#252 runtime 回执覆盖率 0.0%（0/{ledger['rows']} 行）"
-            f"⇒ #252 未激活，或写点绕开了权威设值口"
+            f"⇒ 本次读数里没有带回执的新行；装载与否须看 stats/进程内指纹，"
+            f"账本 mtime={ledger['mtime']}（历史行无回执属常态）"
         )
     elif ledger["rows"] and (runtime["coverage_pct"] or 0) < 100:
         gaps.append(
@@ -387,7 +407,27 @@ def _ledger_gaps(ledger: Dict[str, Any]) -> list:
             f"（保留 {ledger['retention']} 行）⇒ 行数少不等于写入少"
         )
     if ledger["rows"] and ledger["written_at"] is None:
-        gaps.append("账本缺少 written_at 字段 ⇒ 落盘方早于 #251（改的码还没生效）")
+        # #290：`written_at` 只有阈值**写入**时才会刷新，全被不可放松门拦住时它必然为空。
+        # 旧结论只看"缺字段"就宣判「落盘方早于 #251」，把已装载读成了没生效——
+        # 装载证据在 threshold.stats（evaluated>0 + pid），写入证据才在 written_at，两者不能互推。
+        stats = threshold.get("stats") or {} if isinstance(threshold, dict) else {}
+        evaluated = _as_int(stats.get("evaluated"))
+        allowed = _as_int(stats.get("allowed"))
+        if allowed > 0:
+            gaps.append(
+                f"账本缺少 written_at 字段，但同页 stats.allowed={allowed} ⇒ "
+                "确有阈值写入却没落痕，落盘方可能早于 #251（改的码还没生效）"
+            )
+        elif evaluated > 0:
+            gaps.append(
+                f"账本 {ledger['rows']} 行是历史遗留，written_at 为空＝本次启动以来"
+                f" evaluated={evaluated}/allowed=0，一次阈值写入都没发生，"
+                "不能据此判定 #251 未装载（装载看 stats.pid/first_evaluated_at，#290）"
+            )
+        else:
+            gaps.append(
+                "账本缺少 written_at 字段且 stats 不可读 ⇒ 写入面与装载面都无证据（#290）"
+            )
     return gaps
 
 
@@ -421,8 +461,15 @@ def _verdict(
     threshold: Dict[str, Any],
     loop: Dict[str, Any],
     in_process: Dict[str, Any],
+    pause: Optional[Dict[str, Any]] = None,
+    sizing: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    gaps = _ledger_gaps(ledger) + _threshold_gaps(threshold)
+    gaps = (
+        _ledger_gaps(ledger, threshold)
+        + _threshold_gaps(threshold)
+        + list((pause or {}).get("gaps") or [])
+        + list((sizing or {}).get("gaps") or [])
+    )
 
     if loop["stale"] is True:
         gaps.append(
@@ -455,6 +502,266 @@ def _verdict(
     }
 
 
+def _read_json_any(path: Optional[str], now: datetime, tail_rows: int = 3) -> Dict[str, Any]:
+    """读一份 JSON，dict/list 都接受（list 只留尾部 `tail_rows` 行）。
+
+    `intervention_history.json` 顶层是 list，`_read_json_file` 会把它判成 parse_error，
+    这里单独支持，避免把"格式不同"读成"读不到"（#245 假缺席同一课）。
+    """
+    resolved = _abs_path(path)
+    meta: Dict[str, Any] = {
+        "path": resolved, "status": "missing", "size_bytes": 0, "mtime": None,
+        "age_seconds": None, "error": None, "payload": None, "rows_total": None,
+    }
+    if not resolved:
+        meta["error"] = "ValueError: 未提供路径（非文件库部署时属正常）"
+        return meta
+    try:
+        if not os.path.exists(resolved):
+            return meta
+        stat = os.stat(resolved)
+        mtime = datetime.fromtimestamp(stat.st_mtime)
+        meta.update(
+            size_bytes=stat.st_size,
+            mtime=mtime.isoformat(timespec="seconds"),
+            age_seconds=round((now - mtime).total_seconds(), 1),
+        )
+        with open(resolved, encoding="utf-8") as fh:
+            payload = json.load(fh)
+        if isinstance(payload, list):
+            meta["rows_total"] = len(payload)
+            meta["payload"] = payload[-max(1, _as_int(tail_rows, 3)):]
+        else:
+            meta["payload"] = payload
+        meta["status"] = "ok"
+        return meta
+    except Exception as exc:  # noqa: BLE001 - 诊断口必须把异常类型如实报出
+        meta["status"] = "parse_error"
+        meta["error"] = f"{type(exc).__name__}: {exc}"
+        return meta
+
+
+def _history_tail(payload: Any, tail: int) -> list:
+    """末 N 条 global_pause 下发记录，只留判据面要的键。
+
+    原始行带整段 reason 文本；诊断口把 100 行全量回传会变成负载而不是证据（#245 同族）。
+    """
+    rows = [r for r in (payload or []) if isinstance(r, dict)]
+    out = []
+    for row in rows[-max(1, _as_int(tail, 10)):]:
+        crit = row.get("criterion") if isinstance(row.get("criterion"), dict) else {}
+        out.append({
+            "timestamp": row.get("timestamp"),
+            "action": row.get("action"),
+            "criterion_present": bool(row.get("criterion")),
+            "value": crit.get("value"),
+            "numerator": crit.get("numerator"),
+            "denominator": crit.get("denominator"),
+            "risk_status_age_seconds": crit.get("risk_status_age_seconds"),
+            "dispatched_by": crit.get("dispatched_by"),
+        })
+    return out
+
+
+def _summarize_sizing_config(state_meta: Dict[str, Any]) -> Dict[str, Any]:
+    """#284：把「regime 放大到底开没开」变成磁盘事实，而不是只能读代码的证明。
+
+    第70轮 #267 把 `kelly_allow_regime_amplify` 默认改成 False，但 `get_config_summary()`
+    在生产里 0 个消费方（#258 同形）⇒ 运营者无法复核。本函数只读引擎已经落盘的
+    `capital_utilization_state.json#sizing_config`，并把「读不到」按形状分列：
+
+    * `state_unreadable` —— 快照本身 missing/parse_error（先修那个）
+    * `field_absent`     —— 快照在、块不在 ⇒ #284 的落盘方未装载（不能推断放大状态）
+    * `shape:*`          —— 引擎侧三种诚实形状原样透出（sizer_not_wired/summary_error/…）
+    * `ok`               —— 读到了实例上的生效值
+    """
+    section: Dict[str, Any] = {
+        "path": state_meta.get("path"),
+        "state_status": state_meta.get("status"),
+        "status": "state_unreadable",
+        "field_present": False,
+        "regime_amplify_allowed": None,
+        "writer": None,
+        "collected_at": None,
+        "kelly": {},
+        "risk_fraction": {},
+        "gaps": [],
+    }
+    if state_meta.get("status") != "ok":
+        section["gaps"].append(
+            f"仓位生效口径不可读：capital_utilization_state.json {state_meta.get('status')}"
+            f"（{state_meta.get('error') or section['path']}）"
+        )
+        return section
+
+    block = (state_meta.get("payload") or {}).get("sizing_config")
+    if not isinstance(block, dict):
+        section["gaps"].append(
+            "capital_utilization_state.json 无 sizing_config 块 ⇒ #284 落盘方未装载，"
+            "「kelly_allow_regime_amplify=False」在看板/审计口上仍然读不到（#258 同形）"
+        )
+        return section
+
+    section["field_present"] = True
+    shape = str(block.get("shape"))
+    section["status"] = shape
+    section["writer"] = block.get("writer")
+    section["collected_at"] = block.get("collected_at")
+    section["kelly"] = block.get("kelly") or {}
+    section["risk_fraction"] = block.get("risk_fraction") or {}
+    amplify = block.get("regime_amplify_allowed")
+    section["regime_amplify_allowed"] = amplify
+    if shape != "ok":
+        section["gaps"].append(
+            f"sizing_config.shape={shape}（{block.get('error') or '见块内字段'}）"
+            "⇒ 仓位生效口径读不到，放大开关状态不可判"
+        )
+    elif amplify is None:
+        section["gaps"].append(
+            "sizing_config.shape=ok 但 regime_amplify_allowed 为 None ⇒ #267 的键名"
+            "（`kelly.regime_amplify_allowed`）与读取口径不一致，需核对 get_kelly_summary"
+        )
+    else:
+        section["amplify_readable"] = True
+        section["effective_semantics"] = (
+            "禁用：regime 乘数被钳在 unknown 基线之下，Kelly 只可能缩小"
+            if amplify is False
+            else "允许：regime 乘数可把 Kelly 抬到 unknown 基线之上（进攻性放大）"
+        )
+    return section
+
+
+_PAUSE_STATUS_KEYS = (
+    "effective_peak", "peak_equity", "initial_capital", "current_equity",
+    "current_drawdown", "is_paused", "pause_reason", "pause_time", "last_update",
+)
+
+
+def _summarize_pause_criterion(
+    status_meta: Dict[str, Any],
+    signal_meta: Dict[str, Any],
+    history_meta: Dict[str, Any],
+    tail: int = 10,
+    *,
+    requested: bool = True,
+) -> Dict[str, Any]:
+    """#298：「这次暂停是谁、按哪个分子/分母、多新的数据算出来的」必须是磁盘上可读的事实。
+
+    11-24 10:24:29 实盘：`drawdown_pct=0.7007` 触发 global_pause，而同一时刻
+    `risk_status.json` 唯一可读的 `current_drawdown` 是 0.0015——差 450 倍。事后只能靠
+    `(100.0−29.93)/100.0` 反推才知道分母被单测 fixture 顶掉了（#301）。本函数只做读与
+    重算，不改任何值、不下发任何动作。
+    """
+    if not requested:
+        # 调用方没给暂停证据路径＝没问这件事，不得把「没问」报成「判据不可读」（#263 同族：
+        # 缺失与 0 是两回事，未请求与读不到也是两回事）。
+        return {
+            "requested": False, "gaps": [],
+            "risk_status": {"path": None, "status": "not_requested", "fields": {}},
+            "dispatch": {"signal": {"path": None}, "history": {"path": None, "last_rows": []},
+                         "source": None, "criterion": None},
+        }
+    section: Dict[str, Any] = {
+        "requested": True,
+        "risk_status": {
+            "path": status_meta.get("path"), "status": status_meta["status"],
+            "error": status_meta.get("error"), "age_seconds": status_meta.get("age_seconds"),
+            "fields": {}, "writer": None, "writer_field_present": None,
+            "denominators": {}, "recomputed_drawdown": None,
+        },
+        "dispatch": {
+            "signal": {"path": signal_meta.get("path"), "status": signal_meta["status"],
+                       "error": signal_meta.get("error"), "payload": None},
+            "history": {"path": history_meta.get("path"), "status": history_meta["status"],
+                        "error": history_meta.get("error"), "rows_total": history_meta.get("rows_total"),
+                        "last_rows": []},
+            "source": None, "criterion": None, "criterion_field_present": None,
+        },
+        "gaps": [],
+    }
+    gaps = section["gaps"]
+
+    if status_meta["status"] != "ok":
+        gaps.append(
+            f"回撤判据不可读：risk_status.json {status_meta['status']}"
+            f"（{status_meta.get('error') or status_meta.get('path')}）"
+        )
+    else:
+        fields = status_meta["payload"] or {}
+        snapshot = {k: fields.get(k) for k in _PAUSE_STATUS_KEYS}
+        section["risk_status"]["fields"] = snapshot
+        writer = fields.get("writer")
+        section["risk_status"]["writer_field_present"] = isinstance(writer, dict)
+        section["risk_status"]["writer"] = writer if isinstance(writer, dict) else None
+        section["risk_status"]["denominators"] = {
+            "effective_peak": fields.get("effective_peak"),
+            "peak_equity": fields.get("peak_equity"),
+            "initial_capital": fields.get("initial_capital"),
+        }
+        peak = _as_float(fields.get("effective_peak"))
+        equity = _as_float(fields.get("current_equity"))
+        if peak and peak > 0 and equity is not None:
+            section["risk_status"]["recomputed_drawdown"] = round((peak - equity) / peak, 6)
+        if not section["risk_status"]["writer_field_present"]:
+            gaps.append(
+                "risk_status.json 无 writer 块 ⇒ #298/#288 落盘方未装载，"
+                "这份分母无法归主（引擎与看板互为写主时只能反推，见 #282）"
+            )
+
+    payload = section["dispatch"]
+    if signal_meta["status"] == "ok" and isinstance(signal_meta.get("payload"), dict):
+        payload["source"] = "intervention_signal.json（待引擎消费，消费即删）"
+        row = signal_meta["payload"]
+    elif history_meta["status"] == "ok" and isinstance(history_meta.get("payload"), list) \
+            and history_meta["payload"]:
+        payload["source"] = "intervention_history.json 末行（信号文件已被消费删除，属常态）"
+        row = history_meta["payload"][-1] if isinstance(history_meta["payload"][-1], dict) else {}
+        payload["history"]["last_rows"] = _history_tail(history_meta.get("payload"), tail)
+    else:
+        row = {}
+        payload["source"] = (
+            "never_dispatched"
+            if history_meta["status"] == "missing"
+            else "history_unreadable"
+        )
+    if history_meta["status"] == "ok":
+        payload["history"]["last_rows"] = _history_tail(history_meta.get("payload"), tail)
+    payload["signal"]["payload"] = row or None
+
+    if row:
+        criterion = row.get("criterion")
+        payload["criterion_field_present"] = isinstance(criterion, dict)
+        payload["criterion"] = criterion if isinstance(criterion, dict) else None
+        if not payload["criterion_field_present"]:
+            gaps.append(
+                f"暂停下发只带了 value（{row.get('reason')}），没有 criterion 块 ⇒ #298 未装载，"
+                "分子/分母/来源/新鲜度在磁盘上不可读，只能靠反推算术复核"
+            )
+        elif isinstance(criterion, dict):
+            dispatch_value = _as_float(criterion.get("value"))
+            recomputed = section["risk_status"]["recomputed_drawdown"]
+            if dispatch_value is not None and recomputed is not None and recomputed > 0:
+                ratio = round(dispatch_value / recomputed, 2)
+                payload["criterion"]["dispatch_over_risk_status_ratio"] = ratio
+                if ratio >= 10 or ratio <= 0.1:
+                    gaps.append(
+                        f"暂停判据跨进程不一致：下发 value={dispatch_value} 是磁盘重算值"
+                        f"{recomputed} 的 {ratio}×（分子来自看板快照、分母来自风控文件，"
+                        "两个进程各算各的 ⇒ 读任何一侧都会错，见 #298/#301）"
+                    )
+    return section
+
+
+def _evidence_paths(ledger, threshold, pause) -> Dict[str, Any]:
+    """只列「实际被读过」的证据路径——未请求的段不得占位成 None（#264 的绝对路径契约）。"""
+    out = {"ledger": ledger["path"], "state": threshold["path"]}
+    if pause.get("requested", True):
+        out["risk_status"] = pause["risk_status"]["path"]
+        out["intervention_signal"] = pause["dispatch"]["signal"]["path"]
+        out["intervention_history"] = pause["dispatch"]["history"]["path"]
+    return out
+
+
 def collect_adaptive_audit(
     *,
     ledger_path: Optional[str],
@@ -462,6 +769,9 @@ def collect_adaptive_audit(
     in_process_status: Optional[Dict[str, Any]] = None,
     now: Optional[datetime] = None,
     tail: int = 10,
+    risk_status_path: Optional[str] = None,
+    intervention_signal_path: Optional[str] = None,
+    intervention_history_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """聚合一份调参闭环审计证据（**纯只读**：不写文件、不改配置、不动阈值）。"""
     moment = now or datetime.now()
@@ -471,15 +781,27 @@ def collect_adaptive_audit(
     threshold = _summarize_threshold(state_meta)
     loop = _summarize_utilization_loop(state_meta)
     in_process = _summarize_in_process(in_process_status, ledger["rows"])
+    sizing = _summarize_sizing_config(state_meta)
+    pause_requested = bool(risk_status_path or intervention_signal_path
+                           or intervention_history_path)
+    pause = _summarize_pause_criterion(
+        _read_json_file(risk_status_path, moment),
+        _read_json_any(intervention_signal_path, moment),
+        _read_json_any(intervention_history_path, moment),
+        tail=tail,
+        requested=pause_requested,
+    )
 
     return {
         "generated_at": moment.isoformat(timespec="seconds"),
         "pid": os.getpid(),
         # #264：报的是「实际 open 的绝对路径」，而不是调用方传进来的相对量
-        "evidence_paths": {"ledger": ledger["path"], "state": threshold["path"]},
+        "evidence_paths": _evidence_paths(ledger, threshold, pause),
         "ledger": ledger,
         "threshold_adaptation": threshold,
         "utilization_loop": loop,
         "in_process": in_process,
-        "verdict": _verdict(ledger, threshold, loop, in_process),
+        "pause_criterion": pause,
+        "sizing_config": sizing,
+        "verdict": _verdict(ledger, threshold, loop, in_process, pause, sizing),
     }

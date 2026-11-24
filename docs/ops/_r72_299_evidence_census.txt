@@ -1,0 +1,22 @@
+台账 docs/ops_action_ledger.md：docs/ops 引用 token（宽松）= 25 条，门禁识别 = 37 条（含裸文件名 14 条），简写引用 0 条
+简写引用（0 条，门禁判红）:
+门禁看不见的 docs/ops 引用（0 条）:
+裸文件名唯一命中 docs/ops（14 条，门禁已计入）:
+  bare-ok    docs/ops/_r52_window_validate.txt  存在=True
+  bare-ok    docs/ops/_r53_red_prefix.txt  存在=True
+  bare-ok    docs/ops/_r69_red_audit.txt  存在=True
+  bare-ok    docs/ops/_r69_red_audit_finalcontract.txt  存在=True
+  bare-ok    docs/ops/_r69_regression.txt  存在=True
+  bare-ok    docs/ops/_r70_probe_postfix.txt  存在=True
+  bare-ok    docs/ops/_r70_red_prefix.txt  存在=True
+  bare-ok    docs/ops/_r70_regression.txt  存在=True
+  bare-ok    docs/ops/_r71_288_pre_fix.txt  存在=True
+  bare-ok    docs/ops/_r71_289_pre_fix.txt  存在=True
+  bare-ok    docs/ops/daily_report_2026-11-23.md  存在=True
+  bare-ok    docs/ops/regression_r52_clean.txt  存在=True
+  bare-ok    docs/ops/regression_r52_final.txt  存在=True
+  bare-ok    docs/ops/regression_r53_148.txt  存在=True
+已知盲区：不落在 docs/ops 的裸反引号文件名 = 124 个 token（散文/源码名/编造的证据名三者无法区分 ⇒ 门禁抓不到编造的证据文件名）
+磁盘不存在（0 条）:
+存在但未入库（0 条）:
+docs/ops 磁盘 143 个文件，其中未入库 1 个（未点名引用也要入库，否则下一轮同样考古）

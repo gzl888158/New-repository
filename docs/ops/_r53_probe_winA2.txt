@@ -1,0 +1,67 @@
+[32m2026-11-23 09:16:32.301[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1183[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-11-23 09:16:32.305[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1188[0m - [1mConfiguration loaded and validated successfully[0m
+== 1. 投递通道事实（只看长度，不打印任何密钥值）==
+  .env ALERT_WEBHOOK: present=True len=0
+  .env TELEGRAM_BOT_TOKEN: present=True len=0
+  .env TELEGRAM_CHAT_ID: present=True len=0
+  notifications.enabled=True level=INFO providers=['console', 'telegram', 'webhook', 'email']
+  resolved alert_webhook 长度=0 以 ${ 开头(未展开占位符)=False
+  resolved telegram.bot_token 长度=0 chat_id 长度=0
+  notification.channels.enabled: console=True, telegram=False, webhook=False, email=False
+  ⇒ 一条告警实际会尝试的通道 = [no_channel_configured]
+
+== 2. 投递回执账本 data/alert_delivery.jsonl ==
+  E:\新建文件夹\okx_quant_trading\data\alert_delivery.jsonl  1196237B mtime=2026-11-23T09:16:29
+  行数=3033 可解析=3033 不可解析=0
+  投递结论分布（词表=delivered:|failed_all_channels|no_channel_configured|logged_only）
+    OK  no_channel_configured = 2691
+    OK  logged_only = 341
+    OK  delivered:webhook = 1
+  来源分布: [('alert_manager', 2692), ('log_bridge', 341)]
+  写入方 pid 归属（当前心跳引擎 pid=48120；按桥行数分出的引擎代际 = 5）：
+    pid=48120 n=1657 桥=158 TEST签名=0 首=11-22T15:21:55 末=11-23T09:16:29 跨度=1075min 存活=True ⇒ 当前生产引擎
+    pid=4760 n=639 桥=0 TEST签名=0 首=11-22T15:21:30 末=11-23T09:15:52 跨度=1074min 存活=True ⇒ 与引擎代 pid=15:09 那代同期 ⇒ 看板/ops 进程（设计上无桥）
+    pid=48332 n=452 桥=109 TEST签名=0 首=11-22T08:27:58 末=11-22T13:13:00 跨度=285min 存活=False ⇒ 生产引擎（某一代，自己装的桥）
+    pid=31056 n=147 桥=27 TEST签名=0 首=11-22T13:17:37 末=11-22T15:04:57 跨度=107min 存活=False ⇒ 生产引擎（某一代，自己装的桥）
+    pid=61856 n=79 桥=39 TEST签名=0 首=11-22T07:47:25 末=11-22T08:23:51 跨度=36min 存活=False ⇒ 生产引擎（某一代，自己装的桥）
+    pid=66220 n=22 桥=8 TEST签名=0 首=11-22T15:09:59 末=11-22T15:20:06 跨度=10min 存活=False ⇒ 生产引擎（某一代，自己装的桥）
+    pid=53420 n=18 桥=0 TEST签名=13 首=11-22T00:58:06 末=11-22T00:58:07 跨度=0min 存活=False ⇒ 测试伪造（TEST_* 签名 + 单秒突发）
+    pid=59704 n=13 桥=0 TEST签名=0 首=11-22T09:22:01 末=11-22T10:04:46 跨度=43min 存活=False ⇒ 与引擎代 pid=08:27 那代同期 ⇒ 看板/ops 进程（设计上无桥）
+    pid=30124 n=3 桥=0 TEST签名=0 首=11-22T07:47:39 末=11-22T07:56:10 跨度=9min 存活=False ⇒ 与引擎代 pid=07:47 那代同期 ⇒ 看板/ops 进程（设计上无桥）
+    pid=58036 n=2 桥=0 TEST签名=0 首=11-22T13:59:28 末=11-22T15:00:30 跨度=61min 存活=False ⇒ 与引擎代 pid=13:17 那代同期 ⇒ 看板/ops 进程（设计上无桥）
+  ⇒ 生产进程所写 = 2996 行 / 测试签名 = 13 行 / 账本合计 = 3033 行（判据是归属，不是行数增长＝#148 自己要求的口径）
+  级别分布: [('WARNING', 1393), ('EMERGENCY', 618), ('INFO', 478), ('CRITICAL', 419), ('ERROR', 125)]
+  最后 3 行:
+    2026-11-23T09:15:52.817593 pid=4760 EMERGENCY ALERT_MAX_DRAWDOWN_BREACH delivery=no_channel_configured channels=[] msg='告警: max_drawdown_breach (emergency)\n最大回撤超过 25%，触发紧急熔断\nmetric=drawdown_'
+    2026-11-23T09:16:16.574143 pid=48120 ERROR order_api_patrol_failed delivery=no_channel_configured channels=[] msg='巡检拉取挂单超时: 10.0s'
+    2026-11-23T09:16:29.858997 pid=48120 WARNING reconciliation_mismatch delivery=no_channel_configured channels=[] msg='对账发现差异: 订单0个, 持仓1个'
+
+  fallback 账本 data/alerts_failed/（按写入方归属，不按名字猜）
+    alerts_2026-10-26.jsonl 行数=566 [非引擎进程=0 不可归属=566 内容未证明伪造] 归属=[('无 pid 归属(改前代码写)', 566)] top=[('agi_alert_action', 356), ('TRADE_SIGNAL', 68), ('ALERT_POSITION_LOSS_WARNING', 29)]
+    alerts_2026-11-19.jsonl 行数=36 [非引擎进程=0 不可归属=36 内容证明伪造] 归属=[('无 pid 归属(改前代码写)', 36)] top=[('TEST_CRITICAL', 18), ('TEST_INFO', 18)]
+    alerts_2026-11-20.jsonl 行数=38 [非引擎进程=0 不可归属=38 内容证明伪造] 归属=[('无 pid 归属(改前代码写)', 38)] top=[('TEST_CRITICAL', 19), ('TEST_INFO', 19)]
+    alerts_2026-11-21.jsonl 行数=12 [非引擎进程=0 不可归属=12 内容证明伪造] 归属=[('无 pid 归属(改前代码写)', 12)] top=[('TEST_CRITICAL', 6), ('TEST_INFO', 6)]
+    alerts_2026-11-22.jsonl 行数=3 [非引擎进程=0 不可归属=3 内容证明伪造] 归属=[('无 pid 归属(改前代码写)', 3)] top=[('CPU_HIGH', 3)]
+    口径：pid 判据只对改后代码有效；改前行无 pid ⇒ 只能说「不可归属」，不能断言伪造。
+    TEST_* / CPU_HIGH+『CPU 92% 持续 3 分钟』是测试夹具签名 ⇒ 这类行内容即可判伪造。
+    （对照：心跳里的引擎 pid = 48120。别的 pid 不等于测试——栈每重启一代就换一个引擎/看板 pid，旧代的行仍留在同一本 append-only 账里；判伪造要靠 TEST_* 签名与单秒突发，不能靠「不是当前 pid」）
+
+  ops 侧 outbox data/alerts_outbox.jsonl  21404B mtime=2026-11-22T15:21:29
+  notification_log.jsonl       0B mtime=2026-11-21T23:58:44
+  risk_events.jsonl            34500B mtime=2026-11-23T06:12:21
+
+== 3. 窗内 CRITICAL 与桥回执对账 [2026-11-23T01:00:00 → 2026-11-23T01:59:59] ==
+  来源分片: [('trading_2026-11-23.log', 12410)]
+  装载证明（扫描分片内全部装配时刻，不止窗内）共 7 次: [('11-22 07:47:21', 'installed'), ('11-22 08:25:07', 'installed'), ('11-22 08:27:22', 'installed'), ('11-22 13:13:47', 'installed'), ('11-22 13:17:23', 'installed'), ('11-22 15:09:23', 'installed'), ('11-22 15:21:21', 'installed')]
+  窗内 CRITICAL 行数 = 342（其中出自投递面自身、按设计不进桥 = 4）
+      334  ' - | core._agent_signal_checks:_log_emergency_switch:# - EMERGENCY REG'
+        2  ' - | monitoring.alert_manager:send_alert:# - [alert-delivery] CRITICAL'
+        1  ' - | monitoring.alert_manager:send_alert:# - Alert [agi_alert_action]:'
+        1  ' - | monitoring.alert_manager:send_alert:# - Alert [orphan_position]: '
+        1  ' - | kernel.manual_override_scope:is_protected_symbol:# - [manual-over'
+        1  ' - | kernel.manual_override_liveness:observe:# - ## 正解A: 豁免 ZHIPU-USDT'
+  窗内回执 = 173（其中 log_bridge 16 / alert_manager 157）
+  窗内回执按 pid: [('48120', 118), ('4760', 55)]
+  桥首末条跨度 = 3344s；桥在窗内确实在写（骨架去重后 16 条 / CRITICAL 342 条 ⇒ 压缩比 21.4×）
+
+[读取时刻 2026-11-23 09:16:33] 只读探针，未写入任何文件、未发起任何外部请求

@@ -25,6 +25,19 @@ from kernel.domain_events import EventType  # noqa: F401  唯一源：成员与�
 
 # ==================== 统一日志抽象 ====================
 
+def writer_identity() -> Dict[str, Any]:
+    """#298/#288: 落盘字段里「谁写的」这一块的标准形状——由所有写点共用。
+
+    每个写点各写一份 fallback 形状的话，读侧就没法用同一个判据归因（#282/#283 的教训）。
+    取不到身份 ⇒ `role="unknown" / claimed=False`，这是有效结论而不是缺省噪声。
+    """
+    try:
+        return StructuredLogger.process_identity()
+    except Exception as exc:  # pragma: no cover - 取证字段不得影响落盘本身
+        logger.debug(f"#298 写主身份读取失败: {type(exc).__name__}: {exc}")
+        return {"role": "unknown", "pid": 0, "claimed": False, "entry": None}
+
+
 class LogLevel(Enum):
     DEBUG = "DEBUG"
     INFO = "INFO"
@@ -91,6 +104,10 @@ class StructuredLogger(AbstractLogger):
     # `unknown/0`——于是引擎每一行都无主，#282/#283 想按写主归因时无从下手。
     # 身份是进程的既有事实，不是「谁最后初始化了 logger」的竞态产物。
     _identity_claimed: bool = False
+    # #298: 身份需要可被读出来落盘/上报，而不是只存在于 loguru 的进程内 extra 里。
+    # 未认领＝unknown/0，让"这条数据是谁写的"在磁盘上诚实可见。
+    _identity_role: str = "unknown"
+    _identity_pid: int = 0
 
     def __init__(self, service_name: str = "trading_system"):
         self._service_name = service_name
@@ -133,10 +150,28 @@ class StructuredLogger(AbstractLogger):
             pid = os.getpid()
         # loguru 的 extra 字段是全局的，configure 会合并而非覆盖
         logger.configure(extra={"proc_role": role, "pid": pid})
+        # #298: 同一份事实也记到类属性，供落盘字段/只读审计端点取用。
+        cls._identity_role = role
+        cls._identity_pid = pid
         # #288：认领过＝本进程身份是已断言的事实，此后任何 StructuredLogger 实例化
         # 都不得把它退回 unknown/0（否则 #210 的归属链在第一个子系统初始化时就断了）。
         cls._identity_claimed = True
         logger.info(f"#210 进程身份已配置: role={role}, pid={pid}")
+
+    @classmethod
+    def process_identity(cls) -> Dict[str, Any]:
+        """#298/#288: 只读出本进程当前对外声明的身份——写盘字段据此归属写主。
+
+        `claimed=False` 且 `role="unknown"` 是有效结论而不是缺省噪声：入口脚本没调
+        `claim_process_identity`（#288 的引擎即是），此时任何按写主归因的读数都不可信，
+        运维必须能看到"这个文件不知道是谁写的"。
+        """
+        return {
+            "role": cls._identity_role,
+            "pid": cls._identity_pid or os.getpid(),
+            "claimed": cls._identity_claimed,
+            "entry": os.path.basename(sys.argv[0] or "") or None,
+        }
 
     @classmethod
     def claim_process_identity(cls, role: str, entry_script: str,

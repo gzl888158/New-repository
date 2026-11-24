@@ -198,6 +198,92 @@ def _collect_system_metrics() -> Dict[str, float]:
     return metrics
 
 
+# #298: 判据证据面——告警值一旦能下发 global_pause，就必须事后回答"分子是谁、分母是谁、
+# 分母有多新、这个文件是谁写的"。历史教训：11-24 10:24:29 的 0.7007 是单测 fixture 顶掉
+# 分母（100.0）后算出来的，磁盘上唯一可读的 `current_drawdown` 只有 0.0015（#301/#298）。
+_CRITERION_EVIDENCE: Dict[str, Any] = {}
+# 判据面要读的键：无论文件读不读得到，这几个键都以诚实形态存在
+_RISK_STATUS_KEYS = (
+    "effective_peak", "peak_equity", "initial_capital", "current_equity",
+    "current_drawdown", "is_paused", "last_update",
+)
+
+
+def _self_identity() -> Dict[str, Any]:
+    """本进程声明的身份（#298/#288）；未认领＝unknown，取证字段不替实盘猜测。"""
+    from kernel.unified_layer import writer_identity
+
+    return writer_identity()
+
+
+def _risk_status_evidence() -> Dict[str, Any]:
+    """只读 `data/risk_status.json` 的原始形状，失败落成诚实形态而不是 0。"""
+    path = os.path.abspath(os.path.join("data", "risk_status.json"))
+    # `writer` 在任何形状下都存在：消费方拿到 None 就得自己再判一次，
+    # 而「读不到写主」本身就是 #298 要报的结论（#263 折叠成 0 同一课）。
+    ev: Dict[str, Any] = {
+        "path": path,
+        "writer": {"role": "unknown", "pid": 0, "claimed": False, "field_present": False},
+        "age_seconds": None,
+        **{k: None for k in _RISK_STATUS_KEYS},
+    }
+    if not os.path.exists(path):
+        ev["shape"] = "file_missing"
+        return ev
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            status = json.load(f)
+    except Exception as e:
+        ev["shape"] = "parse_error"
+        ev["error"] = f"{type(e).__name__}: {e}"
+        return ev
+    ev["shape"] = "ok"
+    for key in _RISK_STATUS_KEYS:
+        ev[key] = status.get(key)
+    # #298/#288 装载判据：writer 块缺失＝落盘方仍是旧代码，读到的分母无法归主
+    writer = status.get("writer")
+    ev["writer"] = writer if isinstance(writer, dict) else {
+        "role": "unknown", "pid": 0, "claimed": False, "field_present": False,
+    }
+    try:
+        ev["age_seconds"] = round(
+            (datetime.now() - datetime.fromisoformat(str(ev.get("last_update")))).total_seconds(), 1
+        )
+    except Exception:
+        ev["age_seconds"] = None
+    return ev
+
+
+def _drawdown_criterion(numerator: float, value: float) -> Dict[str, Any]:
+    """把 `drawdown_pct` 这一次读数拆成分子/分母/来源/新鲜度/写主，供下发与审计复读。"""
+    st = _risk_status_evidence()
+    denom = safe_float(st.get("effective_peak"), 0.0)
+    out: Dict[str, Any] = {
+        "metric": "drawdown_pct",
+        "value": round(safe_finite(value, 0.0), 6),
+        "numerator": numerator,
+        "numerator_source": "dashboard get_account_snapshot().total_equity",
+        "denominator": denom,
+        "denominator_source": f"{st.get('path')}#effective_peak",
+        "denominator_shape": st.get("shape"),
+        "denominator_writer": st.get("writer"),
+        "risk_status_age_seconds": st.get("age_seconds"),
+        "risk_status_is_paused": st.get("is_paused"),
+        "engine_reported_current_drawdown": st.get("current_drawdown"),
+        "denominators_not_used": {
+            "effective_peak": denom,
+            "peak_equity": st.get("peak_equity"),
+            "initial_capital": st.get("initial_capital"),
+        },
+        "collected_at": datetime.now().isoformat(),
+        "collected_by": _self_identity(),
+    }
+    if denom > 0:
+        out["recomputed"] = round(max(0.0, (denom - numerator) / denom), 6)
+        out["recomputed_matches"] = out["recomputed"] == out["value"]
+    return out
+
+
 def _collect_account_metrics(engine) -> Dict[str, float]:
     """从 DashboardEngine 采集账户/风险指标（杠杆与多空比只算合约腿：现货持币不是杠杆敞口）"""
     metrics: Dict[str, float] = {}
@@ -250,6 +336,10 @@ def _collect_account_metrics(engine) -> Dict[str, float]:
             dd = safe_float(rm.get("current_drawdown", 0), 0.0)
             if dd > 0:
                 metrics["drawdown_pct"] = dd
+                # #298: 这个值会直接决定要不要下发 global_pause，必须能事后回答
+                # "分子是谁、分母是谁、分母有多新"——#301 就是分母被单测 fixture 顶成
+                # 100.0，(100.0−29.93)/100.0=0.7007 把实盘暂停了，磁盘上却只有 0.0015。
+                _CRITERION_EVIDENCE["drawdown_pct"] = _drawdown_criterion(equity, dd)
         except Exception as e:
             logger.debug(f"alert_evaluator: risk dashboard parse failed: {type(e).__name__}: {e}")
     except Exception as e:
@@ -320,6 +410,16 @@ def _dispatch_alert_actions(triggered) -> int:
         reason = (f"[自动告警] {alert.description} "
                   f"(metric={alert.metric}, value={val:.4f}, "
                   f"threshold={thr})")
+        # #298: 暂停判据的分子/分母/来源/新鲜度/写主随下发一起落盘，
+        # 否则运营只能看到一个无法复核的 0.7007。
+        criterion = dict(_CRITERION_EVIDENCE.get(alert.metric) or {})
+        criterion.update({
+            "rule": alert.rule_name,
+            "severity": alert.severity,
+            "dispatched_at": datetime.now().isoformat(),
+            "dispatched_by": _self_identity(),
+            "dispatch_interval_seconds": _DISPATCH_INTERVAL,
+        })
 
         # 写入干预信号文件
         try:
@@ -332,6 +432,7 @@ def _dispatch_alert_actions(triggered) -> int:
                     "requested_at": datetime.now().isoformat(),
                     "source": "alert_engine",
                     "reason": reason,
+                    "criterion": criterion,
                     "confirmed": False,
                 }, f, ensure_ascii=False)
         except Exception as e:
@@ -352,6 +453,7 @@ def _dispatch_alert_actions(triggered) -> int:
                 "timestamp": datetime.now().isoformat(),
                 "action": action,
                 "reason": reason,
+                "criterion": criterion,
             })
             with open(hist_path, "w", encoding="utf-8") as f:
                 json.dump(history[-100:], f, ensure_ascii=False)

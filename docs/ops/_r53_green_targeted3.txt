@@ -1,0 +1,16 @@
+============================= test session starts =============================
+collected 95 items
+
+tests\unit\test_alert_delivery_receipt.py ...                            [  3%]
+tests\unit\test_alert_delivery_receipt_ledger.py ............            [ 15%]
+tests\unit\test_alert_manager.py .............................           [ 46%]
+tests\unit\test_notification_metrics.py ................................ [ 80%]
+...................                                                      [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_notification_metrics.py::TestE2EIntegration::test_51_e2e_full_integration
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:626: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, health_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 95 passed, 1 warning in 4.07s ========================

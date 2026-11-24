@@ -1,0 +1,38 @@
+[32m2026-11-22 01:02:02.142[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1183[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-11-22 01:02:02.144[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1188[0m - [1mConfiguration loaded and validated successfully[0m
+== 1. 投递通道事实（只看长度，不打印任何密钥值）==
+  .env ALERT_WEBHOOK: present=True len=0
+  .env TELEGRAM_BOT_TOKEN: present=True len=0
+  .env TELEGRAM_CHAT_ID: present=True len=0
+  notifications.enabled=True level=INFO providers=['console', 'telegram', 'webhook', 'email']
+  resolved alert_webhook 长度=0 以 ${ 开头(未展开占位符)=False
+  resolved telegram.bot_token 长度=0 chat_id 长度=0
+  notification.channels.enabled: console=True, telegram=False, webhook=False, email=False
+  ⇒ 一条告警实际会尝试的通道 = [no_channel_configured]
+
+== 2. 投递回执账本 data/alert_delivery.jsonl ==
+  E:\新建文件夹\okx_quant_trading\data\alert_delivery.jsonl  5300B mtime=2026-11-22T00:58:07
+  行数=18 可解析=18 不可解析=0
+  投递结论分布（词表=delivered:|failed_all_channels|no_channel_configured|logged_only）
+    OK  no_channel_configured = 17
+    OK  delivered:webhook = 1
+  来源分布: [('alert_manager', 18)]
+  写入方 pid 分布: [(53420, 18)]
+  级别分布: [('INFO', 15), ('WARNING', 2), ('CRITICAL', 1)]
+  最后 3 行:
+    2026-11-22T00:58:07.011300 pid=53420 INFO TEST_7 delivery=no_channel_configured channels=[] msg='message_7'
+    2026-11-22T00:58:07.011300 pid=53420 INFO TEST_8 delivery=no_channel_configured channels=[] msg='message_8'
+    2026-11-22T00:58:07.015811 pid=53420 INFO TEST_9 delivery=no_channel_configured channels=[] msg='message_9'
+
+  fallback 账本 data/alerts_failed/（真告警投递失败才算数，TEST_* 一律点名）
+    alerts_2026-10-26.jsonl 行数=566 伪造=0 [无伪造] top=[('agi_alert_action', 356), ('TRADE_SIGNAL', 68), ('ALERT_POSITION_LOSS_WARNING', 29), ('reconciliation_mismatch', 26)]
+    alerts_2026-11-19.jsonl 行数=36 伪造=36 [全部伪造] top=[('TEST_CRITICAL', 18), ('TEST_INFO', 18)]
+    alerts_2026-11-20.jsonl 行数=38 伪造=38 [全部伪造] top=[('TEST_CRITICAL', 19), ('TEST_INFO', 19)]
+    alerts_2026-11-21.jsonl 行数=12 伪造=12 [全部伪造] top=[('TEST_CRITICAL', 6), ('TEST_INFO', 6)]
+    alerts_2026-11-22.jsonl 行数=3 伪造=0 [无伪造] top=[('CPU_HIGH', 3)]
+
+  ops 侧 outbox data/alerts_outbox.jsonl  19824B mtime=2026-11-18T18:26:14
+  notification_log.jsonl       0B mtime=2026-11-21T23:58:44
+  risk_events.jsonl            0B mtime=2026-11-21T23:58:44
+
+[读取时刻 2026-11-22 01:02:02] 只读探针，未写入任何文件、未发起任何外部请求

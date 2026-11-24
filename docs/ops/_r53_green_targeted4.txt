@@ -1,0 +1,46 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 75 items
+
+tests\unit\test_alert_delivery_receipt_ledger.py ............F           [ 17%]
+tests\unit\test_alert_delivery_receipt.py ...                            [ 21%]
+tests\unit\test_alert_manager.py .............................           [ 60%]
+tests\unit\test_alert_notification_loop.py .....                         [ 66%]
+tests\unit\test_alert_escalation.py .......                              [ 76%]
+tests\unit\test_r30_alert_and_datadir.py ............                    [ 92%]
+tests\unit\test_kill_switch_alert.py ......                              [100%]
+
+================================== FAILURES ===================================
+____ test_production_install_entry_reports_verdict_and_honours_off_switch _____
+tests\unit\test_alert_delivery_receipt_ledger.py:291: in test_production_install_entry_reports_verdict_and_honours_off_switch
+    uninstall_critical_log_bridge()
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   NameError: name 'uninstall_critical_log_bridge' is not defined
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_alert_delivery_receipt_ledger.py:295: in test_production_install_entry_reports_verdict_and_honours_off_switch
+    uninstall_critical_log_bridge()
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   NameError: name 'uninstall_critical_log_bridge' is not defined
+---------------------------- Captured stderr call -----------------------------
+2026-11-22 01:08:32.674 | INFO     | monitoring.alert_delivery:install_critical_log_bridge:164 - [alert-receipt] CRITICAL 日志桥已安装: sink=6 dedup=300s file=C:\Users\A\AppData\Local\Temp\okxqt_alert_receipt_kcg86m8c\alert_delivery.jsonl
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_kill_switch_alert.py::test_alert_is_dropped_not_hung_when_no_loop_running
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:626: RuntimeWarning: [state-guard] 实盘在运行，3 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_alert_delivery_receipt_ledger.py::test_production_install_entry_reports_verdict_and_honours_off_switch
+================== 1 failed, 74 passed, 2 warnings in 8.04s ===================

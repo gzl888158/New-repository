@@ -420,6 +420,54 @@ class AdaptiveCapitalUtilizationMixin:
         if evaluated != int(getattr(self, "_utilization_state_decision_watermark", 0) or 0):
             self._persist_utilization_state()
 
+    def _sizing_config_summary(self) -> Dict[str, Any]:
+        """#284：把「Kelly regime 放大到底开没开」从进程内存搬到磁盘可读处。
+
+        `core/adaptive_position_sizer.py::get_config_summary()` 在生产里 **0 个消费方**
+        （与 #258 完全同形），所以第70轮 #267 那句「默认禁用放大」在看板上读不出来，
+        只能读代码证明。本方法只读、不参与任何下单量计算，并把「读不到」拆成三种
+        互不折叠的形状，而不是统一返回一个假的 False：
+
+        * `sizer_not_wired` —— `set_adaptive_position_sizer()` 没被调用（引擎装配顺序）
+        * `summary_error`   —— 取摘要抛异常（契约/键名变了）
+        * `ok`              —— 真读到了实例上生效的 `regime_amplify_allowed`
+        """
+        moment = datetime.now().isoformat(timespec="seconds")
+        from kernel.unified_layer import writer_identity
+
+        base = {"collected_at": moment, "writer": writer_identity()}
+        sizer = getattr(self, "_adaptive_position_sizer", None)
+        getter = getattr(sizer, "get_config_summary", None)
+        if not callable(getter):
+            return {**base, "shape": "sizer_not_wired", "regime_amplify_allowed": None}
+        try:
+            summary = getter()
+        except Exception as exc:  # noqa: BLE001 - 取证口不得把利用率落盘带崩
+            return {
+                **base, "shape": "summary_error", "regime_amplify_allowed": None,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        if not isinstance(summary, dict):
+            return {
+                **base, "shape": "summary_not_dict", "regime_amplify_allowed": None,
+                "error": f"get_config_summary 返回 {type(summary).__name__}",
+            }
+        kelly = summary.get("kelly") if isinstance(summary.get("kelly"), dict) else {}
+        return {
+            **base, "shape": "ok",
+            # #267 的生效口径：False ⇒ regime 乘数被钳在 unknown 基线之下，只可能缩小 Kelly
+            "regime_amplify_allowed": kelly.get("regime_amplify_allowed"),
+            "kelly_unknown_baseline": kelly.get("regime_multiplier_baseline_unknown"),
+            "regime_multipliers": kelly.get("regime_multipliers"),
+            "max_kelly_fraction": kelly.get("max_kelly_fraction"),
+            "risk_fraction": {
+                "default": summary.get("default_risk_fraction"),
+                "min": summary.get("min_risk_fraction"),
+                "max": summary.get("max_risk_fraction"),
+                "min_notional_usd": summary.get("min_notional_usd"),
+            },
+        }
+
     def _persist_utilization_state(self):
         """将资金利用率状态持久化到 data/capital_utilization_state.json"""
         try:
@@ -458,6 +506,9 @@ class AdaptiveCapitalUtilizationMixin:
                 # 并附累计计数，让「24318 条拒绝」这类量级在快照里可见而不只在日志里。
                 "signal_threshold_adaptation": threshold_decisions,
                 "signal_threshold_adaptation_stats": threshold_stats,
+                # #284：仓位参数生效口径随快照一起可读——审计端点只读这份文件即可回答
+                # 「regime 放大开没开」，不必再靠读代码或扫日志。
+                "sizing_config": self._sizing_config_summary(),
             }
             state_path = os.path.join("data", "capital_utilization_state.json")
             # #89/#122/#251 同一课：裸 open(...,"w") 会把上一份快照先截断，

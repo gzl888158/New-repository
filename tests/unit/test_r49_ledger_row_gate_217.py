@@ -28,6 +28,7 @@ r"""#217 台账摘要行列结构门禁的测试（第 49 轮）。
 from __future__ import annotations
 
 import io
+import os
 import re
 import subprocess
 import sys
@@ -65,8 +66,12 @@ def _run(*args) -> subprocess.CompletedProcess:
     )
 
 
+def _text() -> str:
+    return io.open(str(LEDGER), encoding="utf-8").read()
+
+
 def _lines() -> list[str]:
-    return io.open(str(LEDGER), encoding="utf-8").read().split("\n")
+    return _text().split("\n")
 
 
 def _round_key(line: str) -> str:
@@ -158,3 +163,198 @@ def test_live_ledger_now_passes_the_gate():
     """
     res = _run("--path", str(LEDGER))
     assert res.returncode == 0, f"台账摘要区出现畸形行：\n{res.stdout}\n{res.stderr}"
+
+
+# ── #299：取证面闭合（引用存在 ∧ 已入库 ∧ 可逐条核对）───────────────────
+# 第 71 轮台账点名的证据有 5 个从未入库、3 个磁盘不存在；第 72 轮又查出那条 brace 简写
+# 的展开里**有一个文件名根本不存在**（`_r71_288_289_pre_fix.txt`）。所以「引用」也是谓词，
+# 而且判红条件不能只有"文件不存在"——简写即便展开全对，读者与门禁都无法逐条核对。
+
+def _run_in(cwd, *args) -> subprocess.CompletedProcess:
+    """在指定仓库根跑门禁：`docs/ops/…` 引用按 CWD 解析，所以要能换根。"""
+    return subprocess.run(
+        [sys.executable, "-X", "utf8", str(GATE), *args],
+        cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+
+
+def _sandbox(tmp_path, files=(), citations=()):
+    """造「仓库根＝tmp_path」的最小树：`docs/ops/` 放 files，候选行点名 citations。"""
+    (tmp_path / "docs" / "ops").mkdir(parents=True, exist_ok=True)
+    for name in files:
+        (tmp_path / "docs" / "ops" / name).write_text("evidence\n", encoding="utf-8")
+    body = "、".join(f"`{c}`" for c in citations)
+    cand = tmp_path / "row.txt"
+    cand.write_text(f"| 2026-11-24 11:0x | 第 九十九 轮 | 问题 | 取证：{body} |\n", encoding="utf-8")
+    return cand
+
+
+def test_299_citation_of_nonexistent_evidence_is_refused(tmp_path):
+    cand = _sandbox(tmp_path, files=[], citations=["docs/ops/_ghost.txt"])
+    res = _run_in(tmp_path, "--check-file", str(cand))
+    assert res.returncode != 0, f"引用了不存在的证据竟然过了闸：{res.stdout}"
+    assert "不存在" in (res.stderr + res.stdout)
+
+
+def test_299_existing_qualified_citation_passes(tmp_path):
+    cand = _sandbox(tmp_path, files=["_real.txt"], citations=["docs/ops/_real.txt"])
+    res = _run_in(tmp_path, "--check-file", str(cand))
+    assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
+
+
+def test_299_brace_shorthand_is_red_even_when_expansions_exist(tmp_path):
+    """本条是 #299 的核心：简写**不是**"只计数不判红"。
+
+    两份展开都在磁盘上，判据仍然红——因为台账要能被下一轮机器复核，而 brace 写法
+    让复核者自己决定核对了几条（r71 那条的展开里就混着一个不存在的文件名）。
+    """
+    cand = _sandbox(tmp_path, files=["_r9_1_pre.txt", "_r9_2_pre.txt"],
+                    citations=["docs/ops/_r9_{1,2}_pre.txt"])
+    res = _run_in(tmp_path, "--check-file", str(cand))
+    assert res.returncode != 0, "brace 简写引用竟然算闭合——取证面又变成人工扫的"
+    assert "简写" in (res.stderr + res.stdout)
+
+
+def test_299_star_glob_is_refused_too(tmp_path):
+    cand = _sandbox(tmp_path, files=["_a.txt"], citations=["docs/ops/_*.txt"])
+    res = _run_in(tmp_path, "--check-file", str(cand))
+    assert res.returncode != 0
+    assert "简写" in (res.stderr + res.stdout)
+
+
+def test_299_jsonl_citation_is_not_read_as_json(tmp_path):
+    """谓词右边界：`_x.jsonl` 若被 `json` 分支提前收下，门禁按一个不存在的 `_x.json` 判红。
+
+    第 72 轮自查出的自造缺陷（EXT 里 `json` 排在 `jsonl` 前 + 没有右边界）。散文里跑
+    `findall` 没有闭合反引号逼出回溯，所以边界必须显式写出来——这条钉的是**谓词形状**，
+    下一轮引用 `docs/ops/…conflicts…jsonl` 时它才会红在真原因上。
+    """
+    cand = _sandbox(tmp_path, files=["_sample.jsonl"], citations=["docs/ops/_sample.jsonl"])
+    names, _ = gate.referenced_evidence(cand.read_text(encoding="utf-8"))
+    assert names == {"docs/ops/_sample.jsonl"}, f"引用被截断成 {names}"
+    res = _run_in(tmp_path, "--check-file", str(cand))
+    assert res.returncode == 0, f"`.jsonl` 引用被读成 `.json` ⇒ 自造的假过期：\n{res.stdout}\n{res.stderr}"
+
+
+def test_299_bare_filename_unique_to_docs_ops_is_a_citation(tmp_path, monkeypatch):
+    """`` `_r70_regression.txt` `` 不带目录，严格式看不见——实测台账有 14 条这种写法。"""
+    _sandbox(tmp_path, files=["_r70_regression.txt"])
+    monkeypatch.chdir(tmp_path)
+    text = "取证：`_r70_regression.txt` 与 `docs/ops/_r70_regression.txt`"
+    names, _ = gate.referenced_evidence(text)
+    assert "docs/ops/_r70_regression.txt" in names, f"裸文件名没被计入：{names}"
+
+
+def test_299_bare_name_colliding_with_repo_file_is_not_a_citation(tmp_path, monkeypatch):
+    """`main.py` 在仓库根也有 ⇒ 不是证据引用，否则整本台账的散文会误判成红。"""
+    (tmp_path / "docs" / "ops").mkdir(parents=True)
+    (tmp_path / "docs" / "ops" / "main.py").write_text("x\n", encoding="utf-8")
+    (tmp_path / "main.py").write_text("x\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    names, _ = gate.referenced_evidence("见 `main.py` 的入口")
+    assert names == set(), f"源码文件名被当成证据引用：{names}"
+
+
+def test_299_index_and_head_are_two_different_answers(monkeypatch):
+    """「已入库」有两个时刻：`git ls-files`＝index，`git ls-tree HEAD`＝历史。
+
+    第 72 轮我自己踩的：`git add` 之后门禁就说"全部已入库"，我据此把台账写成"66 份证据已提交"，
+    实测 HEAD 里 76 个、index 里 142 个——**暂存不是提交**。这条把两个答案钉成两个桶，
+    并钉住"暂存未提交不判红"（判红会造出"必须先提交才能跑回归"的循环门禁，必被绕）。
+    """
+    monkeypatch.chdir(ROOT)
+    real = "docs/ops/_r71_288_pre_fix.txt"
+    assert os.path.exists(real), f"台账史料文件被删，测试前提失效：{real}"
+    monkeypatch.setattr(gate, "tracked_paths", lambda paths: (set(paths), None))
+    monkeypatch.setattr(gate, "committed_paths", lambda paths: (set(), None))
+    ev = gate.audit_evidence(f"取证：`{real}`")
+    assert ev["missing"] == [] and ev["untracked"] == [], ev
+    assert ev["staged_only"] == [real], f"暂存未提交没有单独成桶：{ev}"
+    assert ev["ok"] is True, "暂存未提交不得判红——循环门禁会被绕过（#222/#132 同族）"
+
+
+def test_299_missing_and_untracked_are_two_different_answers(monkeypatch):
+    """「磁盘没有」与「有但没入库」必须分开——折叠成同一个数就看不出是漏提还是漏写。"""
+    monkeypatch.chdir(ROOT)   # 引用按 CWD 解析，真实文件名单取自仓库，必须钉住仓库根
+    real = "docs/ops/_r71_288_pre_fix.txt"
+    assert os.path.exists(real), f"台账史料文件被删，测试前提失效：{real}"
+    monkeypatch.setattr(gate, "tracked_paths", lambda paths: ({real}, None))
+    ev = gate.audit_evidence(f"取证：`{real}`、`docs/ops/_nope.txt`")
+    assert ev["missing"] == ["docs/ops/_nope.txt"]
+    assert ev["untracked"] == []
+    assert ev["ok"] is False
+
+
+def test_299_citation_present_but_never_committed_is_red(tmp_path, monkeypatch):
+    """r71 的真实形态：文件在磁盘、从未 `git add`——`--evidence`（整本体检口径）必须判红。"""
+    cand = _sandbox(tmp_path, files=["_only_local.txt"], citations=["docs/ops/_only_local.txt"])
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "tracked_paths", lambda paths: (set(), None))
+    ev = gate.audit_evidence(cand.read_text(encoding="utf-8"))
+    assert ev["untracked"] == ["docs/ops/_only_local.txt"]
+    assert ev["missing"] == [] and ev["ok"] is False
+
+
+def test_299_git_unavailable_is_not_read_as_untracked(tmp_path):
+    """git 问不成＝**无法核对**（rc 2），不得折成「全部未入库」（#245 假缺席同一课）。"""
+    cand = _sandbox(tmp_path, files=["_real.txt"], citations=["docs/ops/_real.txt"])
+    ledger = tmp_path / "docs" / "ops_action_ledger.md"
+    ledger.write_text(cand.read_text(encoding="utf-8"), encoding="utf-8")
+    res = _run_in(tmp_path, "--evidence", "--path", str(ledger))
+    assert res.returncode == 2, f"git 不可用应退 2（无法核对），实退 {res.returncode}：{res.stdout}"
+    assert "无法核对" in (res.stderr + res.stdout)
+    # 判词里出现「未入库」三个字＝把问不成当成了答案（上面那句「不是『未入库』」是解释，不是判定）
+    assert "引用了未入库的证据" not in (res.stderr + res.stdout)
+
+
+def test_299_live_ledger_evidence_surface_is_closed():
+    """棘轮：整本台账的点名证据必须存在∧入库∧可逐条核对；红＝有人写了查不到的引用。
+
+    这条**故意不用**合成沙箱——它的作用是把「本轮台账引用」钉成磁盘事实（r71 那 5 个
+    未入库文件正是靠真实台账才能查出来）。
+    """
+    res = _run("--evidence", "--path", str(LEDGER))
+    assert res.returncode == 0, f"取证面不闭合：\n{res.stdout}\n{res.stderr}"
+    assert "可逐条核对" in res.stdout
+
+
+# ── #299 作用域边界：`scripts/ops` 只进「新增行」那一侧，整本台账只报不判 ──
+
+def test_299_new_row_scripts_probe_citation_must_exist(tmp_path):
+    """新行点名 `scripts/ops/` 探针而磁盘没有 ⇒ 判红（下一轮照引用去找就是断链）。"""
+    cand = _sandbox(tmp_path, files=[], citations=[])
+    (tmp_path / "scripts" / "ops").mkdir(parents=True)
+    cand.write_text("| 2026-11-24 12:0x | 第 九十九 轮 | 问题 | 探针 `scripts/ops/_ghost.py` |\n",
+                    encoding="utf-8")
+    res = _run_in(tmp_path, "--check-file", str(cand))
+    assert res.returncode != 0, f"新行引用了不存在的探针竟然过了闸：{res.stdout}"
+    assert "不存在" in (res.stderr + res.stdout)
+
+
+def test_299_new_row_existing_scripts_probe_passes(tmp_path):
+    cand = _sandbox(tmp_path, files=[], citations=[])
+    (tmp_path / "scripts" / "ops").mkdir(parents=True)
+    (tmp_path / "scripts" / "ops" / "_real_probe.py").write_text("x\n", encoding="utf-8")
+    cand.write_text("| 2026-11-24 12:0x | 第 九十九 轮 | 问题 | 探针 `scripts/ops/_real_probe.py` |\n",
+                    encoding="utf-8")
+    res = _run_in(tmp_path, "--check-file", str(cand))
+    assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
+
+
+def test_299_outside_scope_is_reported_while_staying_green():
+    """边界的形状：门禁**绿**，同时把看不见的一侧**报出非零条数**——两个都要，缺一即假闭合。
+
+    第 72 轮普查实测：台账把 `scripts/ops/stop.py` 写成「在本树不存在」是**真话**（反例散文），
+    把已归档的 `_fix_125_cancel_manual_algos.py` 写成旧路径是**过期引用**。两者字面同形，
+    存在性谓词无法区分 ⇒ 对整本台账判红＝把真话判红＝奖励不写（r50 更正过的同一反模式）。
+    打印的数字必须与谓词自己算出来的一致，否则"报了"又是一句没法核对的话。
+    """
+    out = gate.outside_scope_inventory(_text())
+    assert out["scripts_ops"] >= 1, "台账已不引用任何 scripts/ops 探针 ⇒ 本条前提失效"
+    res = _run("--evidence", "--path", str(LEDGER))
+    assert res.returncode == 0, f"边界不该判红却红了：\n{res.stdout}\n{res.stderr}"
+    assert "只报不判" in res.stdout
+    assert f"探针 {out['scripts_ops']} 条" in res.stdout, f"打印条数 ≠ 谓词条数：{res.stdout}"
+    assert f"不存在 {len(out['missing'])} 条" in res.stdout
+
+

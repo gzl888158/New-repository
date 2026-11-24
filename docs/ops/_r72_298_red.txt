@@ -1,0 +1,108 @@
+============================= test session starts =============================
+collected 14 items
+
+tests\unit\test_r72_pause_criterion_visibility_298.py FFFFFFFFFFFF..     [100%]
+
+================================== FAILURES ===================================
+_________ test_298_risk_status_export_carries_writer_and_denominators _________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:102: in test_298_risk_status_export_carries_writer_and_denominators
+    assert isinstance(writer, dict), (
+E   AssertionError: #298 复现：落盘快照没有 writer 块 ⇒ 这份 current_drawdown 无法归主（键名相同、两个进程两个分母，见 #282/#301）。实际键=['circuit_breakers', 'consecutive_losses', 'current_drawdown', 'current_equity', 'daily_max_loss', 'daily_pnl', 'effective_peak', 'hourly_max_loss']...
+E   assert False
+E    +  where False = isinstance(None, dict)
+_________ test_298_dashboard_criterion_reproduces_the_live_arithmetic _________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:129: in test_298_dashboard_criterion_reproduces_the_live_arithmetic
+    from eval.alert_evaluator import _drawdown_criterion
+E   ImportError: cannot import name '_drawdown_criterion' from 'eval.alert_evaluator' (E:\新建文件夹\_r72_red_wt\eval\alert_evaluator.py)
+_________________ test_298_risk_status_evidence_honest_shapes _________________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:165: in test_298_risk_status_evidence_honest_shapes
+    from eval.alert_evaluator import _risk_status_evidence
+E   ImportError: cannot import name '_risk_status_evidence' from 'eval.alert_evaluator' (E:\新建文件夹\_r72_red_wt\eval\alert_evaluator.py)
+_______ test_298_audit_reports_missing_pause_evidence_as_shape_not_zero _______
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:204: in test_298_audit_reports_missing_pause_evidence_as_shape_not_zero
+    out = _audit(tmp_path)
+          ^^^^^^^^^^^^^^^^
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:200: in _audit
+    return collect_adaptive_audit(**paths, tail=5)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: collect_adaptive_audit() got an unexpected keyword argument 'risk_status_path'
+___________ test_298_audit_flags_cross_process_drawdown_divergence ____________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:233: in test_298_audit_flags_cross_process_drawdown_divergence
+    out = _audit(tmp_path, risk_status=risk_status, history=history)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:200: in _audit
+    return collect_adaptive_audit(**paths, tail=5)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: collect_adaptive_audit() got an unexpected keyword argument 'risk_status_path'
+__________ test_298_history_list_payload_is_not_read_as_parse_error ___________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:251: in test_298_history_list_payload_is_not_read_as_parse_error
+    out = _audit(tmp_path, history=[{"action": "global_pause"}])
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:200: in _audit
+    return collect_adaptive_audit(**paths, tail=5)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: collect_adaptive_audit() got an unexpected keyword argument 'risk_status_path'
+_________ test_284_sizer_summary_default_is_amplify_off_and_readable __________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:285: in test_284_sizer_summary_default_is_amplify_off_and_readable
+    block = ctl._sizing_config_summary()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:269: in _sizing_config_summary
+    return AdaptiveCapitalUtilizationMixin._sizing_config_summary(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: type object 'AdaptiveCapitalUtilizationMixin' has no attribute '_sizing_config_summary'
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 11:17:31.564 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+2026-11-24 11:17:31.565 | INFO     | core.adaptive_position_sizer:__init__:179 - AdaptivePositionSizer initialized: default_risk=2.0%, max_risk=30.0%, min_notional=5.00
+2026-11-24 11:17:31.565 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+2026-11-24 11:17:31.565 | INFO     | core.adaptive_position_sizer:__init__:179 - AdaptivePositionSizer initialized: default_risk=2.0%, max_risk=30.0%, min_notional=5.00
+_________________ test_284_allow_amplify_true_is_visible_too __________________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:299: in test_284_allow_amplify_true_is_visible_too
+    assert ctl._sizing_config_summary()["regime_amplify_allowed"] is True
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:269: in _sizing_config_summary
+    return AdaptiveCapitalUtilizationMixin._sizing_config_summary(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: type object 'AdaptiveCapitalUtilizationMixin' has no attribute '_sizing_config_summary'
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 11:17:31.607 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+2026-11-24 11:17:31.607 | INFO     | core.adaptive_position_sizer:__init__:179 - AdaptivePositionSizer initialized: default_risk=2.0%, max_risk=30.0%, min_notional=5.00
+_______________ test_284_unwired_and_error_shapes_are_distinct ________________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:305: in test_284_unwired_and_error_shapes_are_distinct
+    assert ctl._sizing_config_summary()["shape"] == "sizer_not_wired"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:269: in _sizing_config_summary
+    return AdaptiveCapitalUtilizationMixin._sizing_config_summary(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: type object 'AdaptiveCapitalUtilizationMixin' has no attribute '_sizing_config_summary'
+___________ test_284_audit_exposes_amplify_state_from_the_snapshot ____________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:332: in test_284_audit_exposes_amplify_state_from_the_snapshot
+    out = _audit(tmp_path, state={"utilization_rate": 0.1, "sizing_config": block})
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:200: in _audit
+    return collect_adaptive_audit(**paths, tail=5)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: collect_adaptive_audit() got an unexpected keyword argument 'risk_status_path'
+________________ test_298_route_passes_all_five_evidence_paths ________________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:383: in test_298_route_passes_all_five_evidence_paths
+    assert name in src, f"#298 接线被回退：审计路由缺 {name}"
+E   AssertionError: #298 接线被回退：审计路由缺 RISK_STATUS_FILENAME
+E   assert 'RISK_STATUS_FILENAME' in '# -*- coding: utf-8 -*-\n"""调参闭环审计路由（#258）——把 #251/#252 的回执从日志考古变成只读接口。\n\nExtracted from the dashboard God-Object re...ype(exc).__name__}: {exc}"],\n                    "headline": "审计口异常（无证据）",\n                },\n            }), 200\n'
+_________ test_298_alert_loop_still_stamps_criterion_into_both_files __________
+E:\新建文件夹\_r72_red_wt\tests\unit\test_r72_pause_criterion_visibility_298.py:390: in test_298_alert_loop_still_stamps_criterion_into_both_files
+    assert '"criterion": criterion' in src, "#298 下发口不再带判据证据"
+E   AssertionError: #298 下发口不再带判据证据
+E   assert '"criterion": criterion' in '"""\n企业级告警自动评估引擎\n========================\n周期性采集核心风险/交易/系统指标，自动调用 AlertRegistry.evaluate()，\n实现告警的自动触发（不再依赖手动评估）。\n\...vent is not None and stop_event.is_set():\n                return\n            time.sleep(1)\n            slept += 1\n'
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_risk_status_export_carries_writer_and_denominators
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_dashboard_criterion_reproduces_the_live_arithmetic
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_risk_status_evidence_honest_shapes
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_audit_reports_missing_pause_evidence_as_shape_not_zero
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_audit_flags_cross_process_drawdown_divergence
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_history_list_payload_is_not_read_as_parse_error
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_284_sizer_summary_default_is_amplify_off_and_readable
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_284_allow_amplify_true_is_visible_too
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_284_unwired_and_error_shapes_are_distinct
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_284_audit_exposes_amplify_state_from_the_snapshot
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_route_passes_all_five_evidence_paths
+FAILED tests/unit/test_r72_pause_criterion_visibility_298.py::test_298_alert_loop_still_stamps_criterion_into_both_files
+======================== 12 failed, 2 passed in 1.98s =========================

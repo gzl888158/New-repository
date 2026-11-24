@@ -492,7 +492,11 @@ def test_cross_process_is_the_normal_topology_and_still_works(tmp_path):
     assert out["in_process"]["available"] is False
     assert out["in_process"]["rows_delta"] is None
     assert out["ledger"]["rows"] == 1, "跨进程读取必须是完备路径，不能因为拿不到内存态就报错"
-    assert not any("落盘" in g for g in out["verdict"]["gaps"])
+    # 第72轮扩面后重锚（#292 同一课）：本用例守的是**内存账本 vs 磁盘账本**这条判据，
+    # 而 #284/#298 新增的「落盘方未装载」属于仓位口径与暂停口径两段，不得被本谓词顺带否证。
+    assert not any(
+        "账本" in g and "落盘" in g for g in out["verdict"]["gaps"]
+    ), "跨进程常态不得被读成账本未落盘"
 
 
 # ── E. 路由：只读、注册成功、不写盘 ────────────────────────────────────
@@ -504,7 +508,16 @@ def _client(tmp_path, monkeypatch, *, ledger_path, state_path, in_process=None):
 
     app = Flask(__name__)
     routes.register_routes(app)
-    monkeypatch.setattr(routes, "_audit_paths", lambda: (ledger_path, state_path))
+    # 第72轮 #298 把证据面从 2 个文件扩到 5 个（risk_status / intervention_signal /
+    # intervention_history）；路由按 5 元组解包，桩必须同步扩面，否则 unpack 异常会被
+    # 兜底分支吞成「200 + evidence_empty」，让只读契约用例假绿。
+    monkeypatch.setattr(
+        routes, "_audit_paths",
+        lambda: (ledger_path, state_path,
+                 str(tmp_path / "risk_status.json"),
+                 str(tmp_path / "intervention_signal.json"),
+                 str(tmp_path / "intervention_history.json")),
+    )
     monkeypatch.setattr(routes, "_in_process_tuning_status", lambda: in_process)
     return app.test_client()
 
@@ -522,7 +535,11 @@ def test_route_is_registered_and_returns_the_audit(tmp_path, monkeypatch):
     assert body["threshold_adaptation"]["status"] in (
         "evaluated", "never_evaluated", "writer_not_loaded"
     )
-    assert body["evidence_paths"] == {"ledger": ledger, "state": state}
+    assert set(body["evidence_paths"]) == {
+        "ledger", "state", "risk_status", "intervention_signal", "intervention_history",
+    }, "证据面扩到 5 个文件后，路径清单必须逐条可复核（#264 绝对路径契约）"
+    assert body["evidence_paths"]["ledger"] == ledger
+    assert body["pause_criterion"]["requested"] is True
 
 
 def test_route_only_accepts_get(tmp_path, monkeypatch):

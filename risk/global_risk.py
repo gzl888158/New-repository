@@ -15,6 +15,13 @@ from kernel.order_ownership import build_own_clordid
 VERDICT_PREFIXES = ("submitted:", "skipped:", "rejected:", "failed:")
 
 
+def _writer_identity() -> Dict[str, Any]:
+    """#298/#288: 状态文件必须自带"谁写的"。取不到身份就落 unknown，不替实盘猜测。"""
+    from kernel.unified_layer import writer_identity
+
+    return writer_identity()
+
+
 class GlobalRiskControl:
     def __init__(self, config: Dict[str, Any], redis_cache, okx_client, alert_manager=None):
         self.config = config
@@ -449,6 +456,21 @@ class GlobalRiskControl:
                 "last_update": datetime.now().isoformat(),
                 "process_running": True,
                 "circuit_breakers": cb_status,
+                # #298/#288: 写主与分母口径必须随文件落盘——同一个键名 `current_drawdown`
+                # 在引擎和看板两条链上分母不同（#301 就是被 fixture 分母 100.0 顶掉后
+                # 让告警环下发了 global_pause），只读磁盘就能判定这条值是谁按哪个分母算的。
+                "writer": _writer_identity(),
+                "drawdown_basis": {
+                    "engine_denominator": "effective_peak",
+                    "engine_numerator": "current_equity",
+                    "denominators": {
+                        "effective_peak": self._effective_peak,
+                        "peak_equity": self._peak_equity,
+                        "initial_capital": self.config.get("trading", {}).get("total_capital", 100),
+                    },
+                    "cross_process_note": "看板 dashboard/engine.py 用本文件 effective_peak 作分母、"
+                                          "看板自己的 total_equity 作分子",
+                },
             }
             status_path = "./data/risk_status.json"
             os.makedirs(os.path.dirname(status_path), exist_ok=True)

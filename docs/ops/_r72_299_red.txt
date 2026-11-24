@@ -1,0 +1,37 @@
+HEAD d8678db · 无 #299 谓词的 ledger_row_gate.py ＋ 第72轮新测试文件（cp 进 worktree）
+命令: ./.venv/Scripts/python.exe -X utf8 -m pytest tests/unit/test_r49_ledger_row_gate_217.py -q
+
+E:\新建文件夹\_r72_wt2\tests\unit\test_r49_ledger_row_gate_217.py:256: in test_299_citation_present_but_never_committed_is_red
+    monkeypatch.setattr(gate, "tracked_paths", lambda paths: (set(), None))
+E   AttributeError: <module 'ledger_row_gate' from 'E:\\新建文件夹\\_r72_wt2\\scripts\\ledger_row_gate.py'> has no attribute 'tracked_paths'
+______________ test_299_git_unavailable_is_not_read_as_untracked ______________
+tests\unit\test_r49_ledger_row_gate_217.py:269: in test_299_git_unavailable_is_not_read_as_untracked
+    assert "无法核对" in (res.stderr + res.stdout)
+E   AssertionError: assert '无法核对' in ('usage: ledger_row_gate.py [-h] [--check-file F] [--path PATH]\nledger_row_gate.py: error: unrecognized arguments: --evidence\n' + '')
+E    +  where 'usage: ledger_row_gate.py [-h] [--check-file F] [--path PATH]\nledger_row_gate.py: error: unrecognized arguments: --evidence\n' = CompletedProcess(args=['E:\\新建文件夹\\okx_quant_trading\\.venv\\Scripts\\python.exe', '-X', 'utf8', 'E:\\新建文件夹\\_r72_wt2\...dger_row_gate.py [-h] [--check-file F] [--path PATH]\nledger_row_gate.py: error: unrecognized arguments: --evidence\n').stderr
+E    +  and   '' = CompletedProcess(args=['E:\\新建文件夹\\okx_quant_trading\\.venv\\Scripts\\python.exe', '-X', 'utf8', 'E:\\新建文件夹\\_r72_wt2\...dger_row_gate.py [-h] [--check-file F] [--path PATH]\nledger_row_gate.py: error: unrecognized arguments: --evidence\n').stdout
+_______________ test_299_live_ledger_evidence_surface_is_closed _______________
+tests\unit\test_r49_ledger_row_gate_217.py:281: in test_299_live_ledger_evidence_surface_is_closed
+    assert res.returncode == 0, f"取证面不闭合：\n{res.stdout}\n{res.stderr}"
+E   AssertionError: 取证面不闭合：
+E     
+E     usage: ledger_row_gate.py [-h] [--check-file F] [--path PATH]
+E     ledger_row_gate.py: error: unrecognized arguments: --evidence
+E     
+E   assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['E:\\新建文件夹\\okx_quant_trading\\.venv\\Scripts\\python.exe', '-X', 'utf8', 'E:\\新建文件夹\\_r72_wt2\...dger_row_gate.py [-h] [--check-file F] [--path PATH]\nledger_row_gate.py: error: unrecognized arguments: --evidence\n').returncode
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_citation_of_nonexistent_evidence_is_refused
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_brace_shorthand_is_red_even_when_expansions_exist
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_star_glob_is_refused_too
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_bare_filename_unique_to_docs_ops_is_a_citation
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_bare_name_colliding_with_repo_file_is_not_a_citation
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_missing_and_untracked_are_two_different_answers
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_citation_present_but_never_committed_is_red
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_git_unavailable_is_not_read_as_untracked
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_live_ledger_evidence_surface_is_closed
+========================= 9 failed, 7 passed in 1.61s =========================
+
+结论: 9 条 #299 用例在 HEAD 全红（--evidence 参数不存在 / audit_evidence 未定义）
+唯一在 HEAD 也通过的是 test_299_existing_qualified_citation_passes——正向用例天然无法证红，
+它的价值在修后仍然绿（不是能力证明），能力证明由上面 9 条红承担。

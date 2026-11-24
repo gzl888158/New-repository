@@ -634,6 +634,12 @@ boot 指纹＋写事件计数）→ **#257/#259 写点审计 ＋ #282 双写主�
 | 存在但从未 `git add` | `_r52_window_validate.txt`、`_r53_red_prefix.txt`、`_r55_regression_v2.txt`、`_r70_regression.txt`（本轮已随 `126cbde` 补提） | 换一棵克隆树，引用的背书文件读不到 |
 | 磁盘上根本不存在 | `_r52_clean.txt`、`_r52_final.txt`、`_r53_148.txt` | 台账写下时就是空头引用，无从复核 |
 
+- 第三种形态，**命中本轮自己的背书**：`6919 passed` 的原始 stdout 只存在于
+  `%TEMP%71_pytest_out2.txt`（回归入口 `$Out` 默认落 `%TEMP%`），**仓库里一份都没有**——
+  也就是说 §11 那三项自证，换一棵树根本复核不到。已把原件（49,603 B stdout ＋ 130 B marker）
+  复制为 `docs/ops/_r71_regression.txt` / `.mutation-marker` 随本次提交入库；对入库副本重跑
+  `check --marker` 现读 `[py-mutation-guard] CLEAN 起点 2026-11-24T10:16:50 commit=8e547fa`
+  ⇒ 修法再加一条：回归入口把 `$Out` 默认改到 `docs/ops/`（或收尾自动复制原件），让**背书原件与台账同行**。
 - 这与 **#295**（#236 的交付物 `py_mutation_guard.py` 漏提）是同一个病：**"我做了" 与 "仓库里有" 是两件事**，
   而台账只承诺了前者。#295 已在代码侧加"引用文件必须 tracked"断言，**台账侧的对应谓词缺位**。
 - 修法（下一批，与 `.py` 改动同 commit，避免 #236 作废背书）：在 `scripts/ledger_row_gate.py` 增加

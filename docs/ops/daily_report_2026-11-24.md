@@ -1255,3 +1255,109 @@ orders.db 10,756,096 B integrity=ok、45 json）。**未注资（#255）、未�
 4. **#312 仍按承诺只披露、不重分类**（改判会动资金面保护阈值 ⇒ 待签字批）。
 5. 已签字项按依赖插入：③ #275 ④ 告警凭据（#148/#241）⑤ #139 ⑥ 遗留 ③⑤⑦ ⑦ #286；#296 仍开放（CI 六道门＝手工单点）。
 
+## 九十七、第 75 轮·B1 实施（路径权威化 ＋ 原子门）＋ B0 第三条款 ＋ #309 棘轮正式摘牌：**「不会写出半份配置」是可以证明的，「只有一个写主」不是本轮该证的**
+
+### 1. 结论（一句一条）
+
+1. **本轮是真改生产码**（8 个文件），取向仍是**接线而不是加严**：不收敛写主数量（那是 B2，须签字）、不动任何判定
+   阈值/下单语义/KillSwitch，只把 #282 设计里 B1 的定义逐字落地——**路径权威化**（写主写的必须是装载器读的那份文件）
+   ＋ **原子落盘**（读者永远看不到半份 YAML）。已提交未装载：r71＋r72＋r73＋r74＋r75 **五轮同批待重启**。
+2. **`config.yaml` 写主正解从 5 变 0**：`[P1:config_yaml_writer]` 这条 CWD 相对裸落盘判据，r73 普查读出 5，本轮修完
+   读出 **0**（`docs/ops/_r75_b1_census_after_fix.txt`，rc=0、`.err` 0 字节）。这是 r74 立的**双向棘轮预告过的红**——
+   修好并正式摘牌，而不是绕过；r73 的 5 名名单留在门禁里当反向棘轮（任一写主退回裸落盘即红），后继闭合集「原子门写主
+   恰好 5」只在 r75 门禁判一次（#309：判据不许有两份实现）。
+3. **#318 是本轮新抓的安全缺陷，且它是门禁之前的读法漏掉的**：`dashboard/param_opt_routes.py:327` 把请求体 `version`
+   原样交给 `rollback_config`，而后者做的是 `os.path.join("./config_versions", version_filename)`——`os.path.join` 遇到
+   绝对路径**直接返回它**、`..` 同理越目录 ⇒ 「回滚一个配置版本」这个动作可以把任意可读文件覆盖到 `config.yaml`，
+   下次重启就装载那份 ⇒ 整栈起不来。现由 `_version_inside()`（`name == basename(name)` ∧ realpath 父目录必须等于版本
+   目录）拦下，正反例都在门禁里。
+4. **B0 第三条款随 B1 一并交付**（r74 刻意不单独造读侧）：`core/config_file_audit.py`（97 LOC，口径＝
+   `complexity_baseline.json` 的每文件 LOC）只读四态 `ok / missing / empty_versions / stat_error`，经
+   `GET /api/config/file_status` 出口；异常一律退 200 并把「读不到」写进 `state`，不变裸 500（#272/#263 契约）。
+5. **我自己的两处洞都在取证面**：`config_path_census()` 首版把空清单传进去 ⇒ `files_scanned=0/offenders=[]`，与
+   「全部已收口」在磁盘上**同形**（#303 空谓词家族）；首版路径量谓词把字典键/JSON 键也算成路径量 ⇒ 谓词移进探针、
+   按位置分桶、散文单独报数。
+6. 背书 **`7055 passed / 0 failed / 48 warnings in 725.36s (0:12:05)`**；计数自证 7,040（r74）＋ 15（本轮新门禁文件
+   `test_r75_config_writer_b1.py` 15 条）＝ **7,055 精确对上**。
+
+### 2. 交付：五个写主、一把尺、一个原子门
+
+1. **权威路径**：`configs/settings.py` 新增 `config_yaml_path()` / `config_versions_dir()`，**与 `load_config()` 用同一个
+   resolver**（同一把尺），不是另算一遍——否则「写到装载器读的那份」这句话仍要靠人肉约定维持。
+2. **原子门**：`utils/atomic_writer.py` 新增 `atomic_write_yaml()` / `atomic_copy()`：mkstemp 同目录 → flush＋fsync →
+   有界重试 `os.replace`（沿用 #89 的 WinError 5 教训）→ finally unlink。
+3. **五站接线**：W1/W2 `analysis/strategy_optimizer.py`（persist/rollback）、W3 `core/strategy_manager.py`
+   （persist_config_yaml）、W4 `dashboard/ops_data_routes.py`（toggle_strategy）、W5 `dashboard/system_routes.py`
+   （update_config）；另修 `backtest/backtest_engine.py`——它的 CWD 相对探测失败会**静默以空配置跑回测**，那是把
+   「路径不对」读成「配置就是这样」的第二个入口。
+4. **崩溃注入正证**（不是「看起来没问题」）：对 4 个落盘站点各注入 `yaml.dump` 抛错，权威 `config.yaml` 与 CWD 陷阱件
+   均**逐字节不变**、无 0 字节残件；模块级 autouse `sha256`＋`mtime_ns` 守卫证明这 15 条用例**一条都没碰实盘配置**
+   （#301 的窗采样口径在写侧的同族用法）。
+
+### 3. 改前红证（#236 家族）与摘牌的具体形状
+
+1. `docs/ops/_r75_b1_pre_fix_red.txt`：修之前 **13 failed**，每条都在修之前跑红；改后两文件 **52 passed**
+   （r75 的 15 ＋ r74 B0 门禁用新正解重跑的 37）。
+2. 摘牌不是删注册表：`test_r74_census_predicate_gate_309.py` 里 `CONFIG_YAML_WRITERS_R73` 保留为**反向**判据
+   （名单里那 5 个站点若再出现裸落盘即红），正向判据换成「恰为 0」＋「原子门写主恰为 5」。
+
+### 4. 本轮我自己的两处缺陷（都是取证面，不进背书数字）
+
+1. **空谓词**：普查入口 `config_path_census()` 收到空清单时返回一个「看起来全绿」的结构。修＝入口形状本身做成判据
+   `test_b1_census_default_entry_is_not_hollow`，并带反证前提：若空清单竟产生非零分母，则本轮判词作废。
+2. **谓词过宽**：首版把 `{"./data": ...}` 这类字典键、JSON 键也计成路径量。修＝谓词下沉进探针
+   `scripts/ops/_r73_writer_census_probe.py`，按位置分桶并报**独立分母**：`files_scanned=494 path_sites=2
+   authority_sites=3 prose_sites=3 offenders=0`——散文（如「该路径是相对的」这类叙述）单独报数不判红，
+   因为引用一个路径正是为了说它不该那样写（r72 计数的 14 条反例散文同族）。
+
+### 5. 门禁重锚：每次都带理由，不拿白名单当结论
+
+1. 复杂度冻结 493 / 249,844 → **494 / 250,142**（＋1 文件＝`core/config_file_audit.py`，97 LOC 与基线口径同尺）；
+   超长函数 **101 不变**（新增函数无一越过 150 行线）。
+2. 架构门禁新增两条包边 `analysis→configs`、`dashboard→utils`，**环数仍为 1**。这两条边是 B1 定义本身要求的
+   （权威面住在 `configs`、原子门住在 `utils`）；是否合并成单一 writer 模块＝B2 的问题（那才是收敛写主，须签字）。
+3. 门禁报的 `[C] register_routes 224→249 / 372→378` 登记为**拆分债务 #321**——重锚不使它消失，只是不再挡住本轮。
+
+### 6. 不 silent 的行为变化四条（本轮改动的全部可见副作用）
+
+1. W1/W2 **备份失败即放弃写**（原形状是先覆盖再尽力备份）：宁可这次不持久化，也不要写出「改了但无从回滚」的状态。
+2. W4/W5 原子门失败回 500，响应体带 `applied_in_memory` 明说「磁盘未改、内存已改」；内存改动**不回滚**
+   （回滚会把并发读者已经拿到的值再翻一次），改为把分歧如实报出。
+3. 回滚路由越目录从「照做」改「拒绝」（#318）。
+4. 本轮 0 笔订单、未解除暂停。
+
+### 7. 背书与取证面
+
+1. **`7055 passed / 0 failed / 48 warnings in 725.36s (0:12:05)`**，原件 `docs/ops/_regression_20261124_173624.txt`
+   （`.err` **0 字节** ＋ `.mutation-marker`：STAMP 17:36:24、`commit=9d5a984`、`file_count=1025`）。
+2. 汇总行候选集合＝**1**，逐行扫描与 `Select-String` 同一行（双路一致，#146/#137）；
+   `REGRESSION-FAILED`／`NO-SUMMARY`／`ENDORSEMENT-VOID` grep 计数全 0；`exit=` 仍为空 ⇒ 从不拿退码当判据。
+3. **本轮 runner 的 `CHECK`/`SUMMARY` 块罕见地完整落进 `.txt`**（r73、r74 连续两轮被截断）⇒ #146 的根因仍未定位，
+   所以手工 `py_mutation_guard.py check --marker`（**CLEAN rc=0**）＋ mtime 反查（**1025 个跟踪 `.py`/基线里
+   STAMP 之后保存过的＝0**）**仍是常规而不是兜底**。
+4. 台账行 103 条、列结构全规范（未转义竖线恒为 5）；证据引用在**提交之后**用 `--evidence` 量（#299 读序教训）。
+
+### 8. 资金面（只读，零动作）
+
+1. `is_paused=true` 保持（您 11-24「保持暂停」），KillSwitch `enabled=false` mtime **11-23 14:25:37 未动**。
+2. `risk_status.json` 由引擎按节拍写（17:49:01，age **5.9 s**，`current_drawdown=0.010205`、`effective_peak=30.0284`），
+   `writer=None` 且 `drawdown_basis.denominators=None`——**与「r72 未装载」完全一致，勿读成缺陷未修**。
+3. `data/risk_control.json` 与 `data/intervention_signal.json` 均不存在；备份
+   `backup/pre_regression_r75_20261124_173605` VERIFY OK 且 `active_orders=0`。
+4. 回归窗内 engine pid **65972** 与 venv 桩 **70016** 仍是 08:10:56 那对 ⇒ 全程**无计划外重启**。
+
+### 9. next（运营者已下令「重启验证，按序执行」）
+
+1. **重启激活批**：`backup_state.py --label pre_restart_r76` → 杀进程前**立即重读**
+   `kernel.process_scope.stack_pids_to_kill()` → `stop.py` → `rotate_contaminated_ledgers.py` → `start.py`；
+   装载指纹必须是 `9d5a984` 那一行。
+2. **#286 会在重启这一刻咬人，已源证**：`risk/global_risk.py:75` 在 `__init__` 设 `_is_paused = False`，而**没有任何
+   启动路径回读 `risk_status.json`**；`risk_control.json` 只支持解除类动作，磁盘上又无持久暂停件 ⇒ **重启本身就等于
+   悄悄恢复开新仓**。处置＝boot 后立刻 `POST /api/intervention/global_pause` 重新下达暂停，用新窗日志
+   `[告警闭环] 已消费干预信号 global_pause` 做正证，并按 #301 窗采样口径测「裸奔窗」时长与该窗内订单数（预期 0，逐样本证）。
+3. **装载后判据**（本轮 5 轮待装载批的读数）：`GET /api/regime_gate/arbiter` 的 `fold.verdict`、
+   `sizing_config.shape`、`risk_status.drawdown_basis.denominators`、审计 `verdict.gaps` 是否仍印反向结论、
+   #288 的 `writer` 是否不再为 `None`；另加 B1 自己的 `GET /api/config/file_status` 四态与写主归因。
+4. 之后按序：③ #311 后续（`test_258_adaptive_audit.py:41` 潜伏 `NOW`）④ #313 常驻化 ⑤ #312（须签字）
+   ⑥ 已签字待办 #275／#148／#241／#139／遗留 ③⑤⑦／#286 收口 ⑦ #296 是否推 origin。
+

@@ -167,8 +167,10 @@
 - **B0 可见性（零行为改动，下一批可做）**：普查探针的 11 类判据固化为 `scripts/ops/` 常驻门禁 +
   每条写主加"落盘即留痕"的 INFO 行（使 P5 的字面量变成可证伪指纹）；给 `config.yaml` 与 `config_versions/`
   的 mtime 做一个只读端点字段。**不改变任何写侧行为。**
+  ✅ 门禁部分第 74 轮交付；mtime 只读出口第 75 轮并入 B1 批交付（`GET /api/config/file_status`）。
 - **B1 路径与原子性（仍零判定改动）**：五个写主的 CWD 相对默认参数改权威绝对 + 可注入；
   裸 `open(...,'w')`/`copy2` 改原子门。**这一批不收敛写主数量**，只保证不会写出半份配置。
+  ✅ **第 75 轮已实施**，见 §9。
 - **B2 写主收敛**：W1/W4/W5 改申请制，`dynamic_allocations` 与 AGI symbol 旁路进门。
   ⚠ 本批含真实行为改动（W1 不再全树覆盖 ⇒ 优化结果不再自动落盘），**须运营者签字**，且与 #287/#288 装载批同批评估。
 - **B3 账本合一**：两份账本合并/互认，`request_id` 必填，双时间戳（P-5）。
@@ -236,3 +238,75 @@
 
 **next（按序）**：B0 可见性批（零行为改动）可即刻做，且能与 r71＋r72 的激活批解耦；
 B1 须在激活批之后（#288 身份装载后才能验证新写主归因）；B2/B3 待运营者签字后分批。
+
+## 9. B1 交付记录（第 75 轮）
+
+**范围与 B1 定义逐字一致**：只做「路径权威化 + 原子门」，**写主数量仍是 5 个独立站点**，
+未收敛（收敛＝B2，须签字）。判据取自 §5.2「装载类」两条，另加一条本轮普查新抓到的可达性缺陷。
+
+### 9.1 改了哪些文件（生产 8 个 ＋ 门禁 2 个 ＋ 探针 1 个）
+
+| 站点 | 改动 | 净 LOC |
+|---|---|---|
+| `configs/settings.py` | 新增权威定位 `config_yaml_path()` / `config_versions_dir()`（与 `load_config()` 同一把尺） | +26 |
+| `utils/atomic_writer.py` | 新增 `atomic_write_yaml()` / `atomic_copy()`（mkstemp 同目录 → flush+fsync → 有界重试 `os.replace` → finally unlink） | +84 |
+| W1 `analysis/strategy_optimizer.py::persist_config` | 默认参数改权威；备份与落盘都走原子门；**备份失败即放弃写** | +47（含 W2） |
+| W2 同文件 `rollback_config` | 同上 ＋ 版本名约束在版本目录内（§9.3） |  |
+| W3 `core/strategy_manager.py::persist_config_yaml` | 默认参数改权威 + 可注入，裸 `open(w)` 改原子门 | +10 |
+| W4 `dashboard/ops_data_routes.py::toggle_strategy` | 同 W3；原子门失败回 500 且明说「内存已改、磁盘未改」 | +6 |
+| W5 `dashboard/system_routes.py::update_config` | 同 W3；新增 `GET /api/config/file_status`（B0 第三条款并入本批） | +25 |
+| `backtest/backtest_engine.py::run_backtest_cli` | CWD 相对探测失败 ⇒ 静默以空配置跑回测，改权威定位 | +3 |
+| `core/config_file_audit.py`（新） | 只读 `config_file_status()`：四态 `ok/missing/empty_versions/stat_error` | +97（口径＝`complexity_baseline.json` 的每文件 LOC，非 `wc -l`） |
+
+门禁：`tests/unit/test_r75_config_writer_b1.py`（15 条，三条轴 + mtime 出口）；
+`tests/unit/test_r74_census_predicate_gate_309.py`（37 条，config 项按 §9.4 摘牌）。
+
+### 9.2 改后读数（原件 `docs/ops/_r75_b1_census_after_fix.txt`，rc=0，`.err` 0 字节）
+
+- `[P1:config_yaml_writer] 0`（r73 为 5）⇒ 「config.yaml 字面量 + 裸落盘」同现的函数体已无。
+- 路径量普查：`files_scanned=494` 与重锚后的复杂度基线同源；`path_sites=2`（两处都落在登记理由里）、
+  `authority_sites=3`、`prose_sites=3`、`offenders=0`。
+- 原子门写主闭合集 = 5，逐条为 W1/W2/W3/W4/W5；谓词自证 `夹具 3 / 正例 2/2 / 反例误报 0 / 散文当路径量 []`。
+- 崩溃注入正证（4 个落盘站点 × 注入 `yaml.dump` 抛错）：权威 `config.yaml` 与 CWD 陷阱件均逐字节不变、
+  无 0 字节文件；反向风险守卫（模块级 autouse 比对仓库真 `config.yaml` 的 sha256+mtime_ns）证明
+  本轮 15 条用例一条都没碰实盘配置。
+
+### 9.3 §3 之外新抓到的一条：回滚出口可越目录（本轮编号 #318）
+
+`dashboard/param_opt_routes.py:327` 把 HTTP 请求体里的 `version` 原样交给
+`rollback_config`，而后者做 `os.path.join("./config_versions", version_filename)`——
+`os.path.join` 遇绝对路径第二参数直接返回它，`..` 同理越目录 ⇒ **「回滚一个配置版本」可以把任意可读文件
+覆盖到 `config.yaml`**，下一次重启装载的就是那份文件（整栈起不来）。现由
+`_version_inside()`（`name == basename(name)` ＋ realpath 的父目录必须等于版本目录）拦下，
+正反例都在门禁里（合法版本可回滚；`../evil.yaml`、绝对路径、反斜杠三种输入被拒且 config 逐字节不变）。
+
+### 9.4 门禁的正式摘牌与重锚（都带理由，不是白名单）
+
+- r74 的 B0 棘轮：`config_yaml_writer` 登记册按探针自己写的预告从「恰好 5」改为「恰好 0」
+  （`test_308_config_yaml_writers_deregistered_after_b1`），CWD 相对项改为期望空集
+  （`..._no_longer_cwd_relative`）；后继闭合集只在 r75 门禁判一次，两处不重复实现判据（#309）。
+- 复杂度基线重锚：493/249,844 → **494/250,142**，超长函数 **101 不变**（新增函数无一越过 150 行线）。
+  门禁报的 `[B] 7 个存量文件膨胀` 与 `[C] dashboard/system_routes.py::register_routes 224→249`、
+  `dashboard/ops_data_routes.py::register_routes 372→378` 已登记为**拆分债务**（新增编号 #321），
+  不因重锚而消失：加长的是路由函数本身，正解是拆 `register_routes`，属另一批零行为改动重构。
+- 架构基线重锚：新增两条包边 `analysis→configs`（fan-out 5→6）、`dashboard→utils`（14→15），
+  **环数仍为 1**（既有 `core↔dashboard`）。理由是 B1 的定义本身：权威面住在 `configs`、
+  原子门住在 `utils`，任何写主所在的包都必须够到这两处；这与 #293 同族，是否合并成单一
+  writer 模块由 B2 判（那才是「收敛写主」，须签字）。
+
+### 9.5 行为变化声明（不silent）
+
+1. W1/W2：**备份失败即不写**（原形状是先覆盖再备份，备份只是尽力而为）＝「没有回滚点就不写」。
+2. W4/W5：原子门失败 ⇒ HTTP 500，响应体带 `applied_in_memory` 与「磁盘未改、内存已改 ⇒ 需重试或重启」；
+   内存改动不回滚（回滚会把并发读到的值再翻一次），改为把分歧如实报出来。
+3. 回滚路由：越目录的版本名从「照做」改为「拒绝」。
+4. 优先级依据：实盘资金安全 > 稳定性 > 收益 > 功能——本批全部是「不让半份配置进入下一次装载」，
+   未动任何判定阈值、未动 KillSwitch、未注资。
+
+### 9.6 仍未闭合（须后续批）
+
+- **写主仍是 5 个、跨 2 进程，无锁、无跨进程串行化**（B2）；本轮只保证每个站点自己写不坏。
+- 装载后的写主归因验证仍等运营者下令重启（#288 身份认领尚未装载）。
+- 本轮自捕两处：`config_path_census()` 的无参入口首版传空清单 ⇒ 与「已收口」同形（#303 家族，
+  已在 `test_b1_census_default_entry_is_not_hollow` 里把「入口形状」钉成判据，并附反证前提）；
+  首版路径量谓词把字典键/JSON 键也算成路径量 ⇒ 谓词移进探针按位置分桶，散文单独报数（#309）。

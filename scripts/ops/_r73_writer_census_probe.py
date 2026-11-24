@@ -398,6 +398,236 @@ def _config_yaml_writers(func_node) -> list:
             f"cfg_writes={len(hl)}/{len(set(writes))} names={len(names)}"]
 
 
+# ══════════════════════════════════════════════════════════════════
+# 第 75 轮 B1 常驻谓词：config 路径量 + 原子门写主
+# ══════════════════════════════════════════════════════════════════
+#: 被当作路径使用的 config 相关字面量。精确匹配，不做子串——否则
+#: `fname.startswith("config_")` 之类的文件名判据会被误算成定位方式。
+CFG_NAME_LITERALS = {"config.yaml", "./config_versions", "config_versions"}
+#: 权威定位的三个入口：只有从这三个函数拿到的路径才算「同一把尺」。
+CONFIG_AUTHORITY_CALLS = {"_resolve_config_path", "config_yaml_path", "config_versions_dir"}
+#: B1 之后落盘 config 的唯一两个出口。
+ATOMIC_CFG_CALLS = {"atomic_write_yaml", "atomic_copy"}
+#: 本探针自己：字面量出现在谓词定义与夹具源码里，不是生产站点（#313 自匹配）。
+_SELF_REL = "scripts/ops/_r73_writer_census_probe.py"
+
+
+def _parent_map(tree):
+    par = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            par[child] = node
+    return par
+
+
+def _cfg_literal_bucket(node, parent) -> tuple:
+    """一个字面量出现在**什么位置**，决定它是不是一条路径量。
+
+    `{"config_versions": x}` 与 `resp["config_versions"]` 是键名，不是定位方式；
+    把它们数成 CWD 相对站点会让门禁去修一个不存在的路径——#309 第 8 项的镜像：
+    假阳性把人往错的方向修，比假阴性更难自纠。所以这里只承认三种路径位置，
+    其余一律进 `prose` 桶并**照样报数**（不做静默丢弃）。
+    """
+    if parent is None:
+        return "prose", "orphan"
+    if isinstance(parent, ast.Dict):
+        return "prose", ("dict-key" if any(k is node for k in parent.keys) else "dict-value")
+    if isinstance(parent, ast.Subscript):
+        return "prose", "subscript-key"
+    if isinstance(parent, ast.arguments):
+        return "path", "arg-default"
+    if isinstance(parent, (ast.Assign, ast.AnnAssign)) and parent.value is node:
+        return "path", "assign-value"
+    if isinstance(parent, ast.Return):
+        return "path", "return"
+    if isinstance(parent, ast.Call):
+        dn = _call_dotted(parent)
+        if dn in CONFIG_AUTHORITY_CALLS:
+            return "authority", dn
+        return "path", f"call:{dn}"
+    return "prose", type(parent).__name__
+
+
+def config_path_sites(rel: str, text: str) -> tuple:
+    """一份源码 → (路径量站点, 权威站点, 散文站点)。生产普查与自证同一个函数体。"""
+    tree = ast.parse(text)
+    par = _parent_map(tree)
+    buckets = {"path": [], "authority": [], "prose": []}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and node.value in CFG_NAME_LITERALS):
+            continue
+        bucket, detail = _cfg_literal_bucket(node, par.get(node))
+        buckets[bucket].append({"file": rel, "line": node.lineno,
+                                "literal": node.value, "context": detail})
+    return buckets["path"], buckets["authority"], buckets["prose"]
+
+
+def config_path_census() -> tuple:
+    """(offenders, denominators)：未走权威定位的 config 路径量（自己加载生产清单）。
+
+    首版这里写的是 `return config_path_census_in({})` —— 空清单进去，`files_scanned=0`、
+    `offenders=[]` 出来，**与「全部已收口」在磁盘上同形**（#303 的空谓词家族，本轮自己的探针
+    再犯一次）。常驻门禁走的是 `config_path_census_in(texts)`（清单与分母同源），所以门禁
+    没被骗到；但 CLI 读数是假的，故必须让默认入口自己带上分母并自证。
+    """
+    sources = {}
+    for path in collect_production_files():
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+        if rel == _SELF_REL:
+            continue
+        try:
+            with io.open(path, "r", encoding="utf-8-sig", errors="replace") as fh:
+                sources[rel] = fh.read()
+        except OSError:
+            continue
+    return config_path_census_in(sources)
+
+
+def config_path_census_in(sources: dict, allowed: Optional[dict] = None) -> tuple:
+    """`sources` = {rel: text}。拆出来是为了让常驻门禁能用**同一份**清单跑分母。"""
+    allowed = allowed if allowed is not None else {
+        "configs/settings.py": "authority definition",
+        "dashboard/context.py": "fallback for the authority itself being unimportable",
+    }
+    path_hits, authority_hits, prose_hits, offenders = [], [], [], []
+    files = 0
+    for rel in sorted(sources):
+        if rel == _SELF_REL:
+            continue
+        files += 1
+        p, a, s = config_path_sites(rel, sources[rel])
+        path_hits += p
+        authority_hits += a
+        prose_hits += s
+        offenders += [h for h in p if rel not in allowed]
+    den = {"files_scanned": files, "path_sites": len(path_hits),
+           "authority_sites": len(authority_hits), "prose_sites": len(prose_hits),
+           "allowed_files": sorted(allowed), "offenders": len(offenders)}
+    return offenders, den
+
+
+def _atomic_writers_in_tree(tree, rel: str) -> set:
+    """函数体里**同时**具备「权威定位」与「原子落盘」两个调用的站点。
+
+    缺一不可：只有原子调用意味着路径还是 CWD 相对量（写到别处照样坏半份）；
+    只有权威调用意味着根本没走原子门（崩溃留 0 字节）。
+    """
+    out = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        # 只看本函数自己的语句：`register_routes` 会把内嵌路由的同一个落盘动作再数
+        # 一遍（探针第 7 轮 bug 5 的同形），写主数的是**落盘动作所在的函数**。
+        calls = {_call_dotted(c).rsplit(".", 1)[-1] for c in _iter_own_nodes(node)
+                 if isinstance(c, ast.Call)}
+        if calls & ATOMIC_CFG_CALLS and calls & CONFIG_AUTHORITY_CALLS:
+            out.add((rel, node.name))
+    return out
+
+
+def atomic_config_writers(sources: Optional[dict] = None) -> set:
+    """config.yaml 的原子上门写主闭合集（B1 的正证面）。"""
+    out = set()
+    if sources is None:
+        for path in collect_production_files():
+            rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+            if rel == _SELF_REL:
+                continue
+            try:
+                with io.open(path, "r", encoding="utf-8-sig", errors="replace") as fh:
+                    out |= _atomic_writers_in_tree(ast.parse(fh.read()), rel)
+            except (OSError, SyntaxError):
+                continue
+        return out
+    for rel, text in sources.items():
+        if rel == _SELF_REL:
+            continue
+        out |= _atomic_writers_in_tree(ast.parse(text), rel)
+    return out
+
+
+_ATOMIC_POSITIVE_SRC = '''
+import os
+from configs import settings as _settings
+from utils.atomic_writer import atomic_write_yaml, atomic_copy
+
+
+def persist_config(config_path=None):
+    target = os.path.abspath(config_path or _settings.config_yaml_path())
+    return atomic_write_yaml(target, {}, allow_unicode=True, sort_keys=False)
+
+
+def rollback_config(version=None, config_path=None):
+    target = os.path.abspath(config_path or _settings.config_yaml_path())
+    return atomic_copy(_settings.config_versions_dir(target) + "/" + version, target)
+
+
+def authority_without_atomic():
+    # 只满足「同一把尺」，落盘仍是截断式 open(w) ⇒ 不算上门写主
+    with open(_settings.config_yaml_path(), "w") as f:
+        f.write("{}")
+
+
+def atomic_without_authority():
+    # 只满足原子门，路径仍是 CWD 相对量 ⇒ 写去了别处，照样坏
+    return atomic_write_yaml("elsewhere.yaml", {})
+'''
+
+_ATOMIC_NEGATIVE_SRC = '''
+import os
+
+
+def bookkeeping(payload):
+    return {"config_versions": payload, "note": "config.yaml"}
+
+
+def joins_for_display(rows):
+    return os.path.join("config_versions", "x.yaml") if False else rows
+'''
+
+_PATH_ONLY_SRC = '''
+def cli_reader():
+    config_path = "config.yaml"
+    return config_path
+
+
+def raw_writer(path="config.yaml"):
+    with open(path, "w") as fh:
+        fh.write("x")
+    return {"config_versions": 0}
+'''
+
+
+def atomic_self_proof() -> dict:
+    """两条新谓词各自的可证伪性自证（#297/#309：分母与正反例都要报出来）。"""
+    fixtures = {"fixture/atomic_positive.py": _ATOMIC_POSITIVE_SRC,
+                "fixture/atomic_negative.py": _ATOMIC_NEGATIVE_SRC,
+                "fixture/path_only.py": _PATH_ONLY_SRC}
+    got = atomic_config_writers(fixtures)
+    expected = {("fixture/atomic_positive.py", "persist_config"),
+                ("fixture/atomic_positive.py", "rollback_config")}
+    path_total = {"path": 0, "authority": 0, "prose": 0}
+    prose_as_path = []
+    for rel, text in fixtures.items():
+        p, a, s = config_path_sites(rel, text)
+        path_total["path"] += len(p)
+        path_total["authority"] += len(a)
+        path_total["prose"] += len(s)
+        prose_as_path += [(h["file"], h["line"], h["context"]) for h in p
+                          if "dict" in h["context"] or "subscript" in h["context"]]
+    return {
+        "fixture_files": len(fixtures),
+        "positive_hits": len(got & expected),
+        "positive_expected": len(expected),
+        "negative_false_positives": len(got - expected),
+        "atomic_predicates": sorted(ATOMIC_CFG_CALLS),
+        "path_sites_in_fixtures": path_total["path"],
+        "prose_sites_in_fixtures": path_total["prose"],
+        "prose_counted_as_path": prose_as_path,
+    }
+
+
 def _scan_source(text: str, rel: str) -> tuple:
     """一份源码 → (hits, nodes, parse_error)。生产普查与自证走**同一个函数体**，
     否则自证只是在验另一条路径（#222/#294 同形）。"""
@@ -1163,6 +1393,26 @@ def main() -> int:
           f"「config.yaml 字面量 + 落盘调用」⇒ 独立写主候选：")
     for h in cfg_rows:
         print(f"  {h['note']:56s} {h['file']}:{h['line']} in {h['owner_class']}.{h['enclosing']}")
+
+    print("\n[B1 路径权威化 + 原子门普查]")
+    _off, _bden = config_path_census()
+    print(f"  config 路径量：扫描 files={_bden['files_scanned']} 路径量={_bden['path_sites']} "
+          f"权威定位={_bden['authority_sites']} 散文（非路径量）={_bden['prose_sites']} "
+          f"登记理由={_bden['allowed_files']}")
+    print(f"  未走权威定位的残留 offenders={_bden['offenders']}"
+          + (f" ⇒ {sorted({h['file'] for h in _off})}" if _off else "（0＝B1 已收口）"))
+    _asp = atomic_self_proof()
+    _asp_valid = (_asp["fixture_files"] == 3
+                  and _asp["positive_hits"] == _asp["positive_expected"] > 0
+                  and not _asp["negative_false_positives"]
+                  and not _asp["prose_counted_as_path"])
+    print(f"  谓词自证：夹具文件={_asp['fixture_files']} 正例命中={_asp['positive_hits']}"
+          f"/期望 {_asp['positive_expected']} 反例误报={_asp['negative_false_positives']} "
+          f"散文被当路径量={_asp['prose_counted_as_path']} ⇒ 有效={_asp_valid}")
+    _aw = sorted(atomic_config_writers())
+    print(f"  原子门写主闭合集 {len(_aw)} 个（合取：同函数体内既有权威定位又有原子落盘）：")
+    for rel, fn in _aw:
+        print(f"    {rel}::{fn}")
 
     print("\n[P2 写入者存活]")
     for k, v in writer_liveness().items():

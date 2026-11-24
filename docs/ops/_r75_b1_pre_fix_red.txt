@@ -1,0 +1,132 @@
+============================= test session starts =============================
+collected 13 items
+
+tests\unit\test_r75_config_writer_b1.py FFFFFFFFFFFFF                    [100%]
+
+================================== FAILURES ===================================
+__________ test_b1_authority_helper_is_the_same_ruler_as_the_loader ___________
+tests\unit\test_r75_config_writer_b1.py:147: in test_b1_authority_helper_is_the_same_ruler_as_the_loader
+    assert settings.config_yaml_path() == settings._resolve_config_path("config.yaml")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'configs.settings' has no attribute 'config_yaml_path'
+__________ test_b1_no_cwd_relative_config_literal_outside_authority ___________
+tests\unit\test_r75_config_writer_b1.py:181: in test_b1_no_cwd_relative_config_literal_outside_authority
+    assert not offenders, (
+E   AssertionError: CWD 相对 config 定位仍在 12 处（共扫 493 文件、命中 14 处、允许 2 处）：[('analysis/strategy_optimizer.py', 946, 'config.yaml'), ('analysis/strategy_optimizer.py', 1032, './config_versions'), ('analysis/strategy_optimizer.py', 1053, 'config.yaml'), ('analysis/strategy_optimizer.py', 1059, './config_versions'), ('analysis/strategy_optimizer.py', 954, './config_versions'), ('backtest/backtest_engine.py', 1203, 'config.yaml'), ('core/strategy_manager.py', 1339, 'config.yaml'), ('core/strategy_manager.py', 1589, 'config_versions'), ('dashboard/context.py', 73, 'config.yaml'), ('dashboard/ops_data_routes.py', 344, 'config.yaml'), ('dashboard/param_opt_routes.py', 306, 'config_versions'), ('dashboard/system_routes.py', 197, 'config.yaml')]
+E   assert not [('analysis/strategy_optimizer.py', 946, 'config.yaml'), ('analysis/strategy_optimizer.py', 1032, './config_versions')...'analysis/strategy_optimizer.py', 954, './config_versions'), ('backtest/backtest_engine.py', 1203, 'config.yaml'), ...]
+_______________ test_b1_writer_bodies_have_no_bare_config_write _______________
+tests\unit\test_r75_config_writer_b1.py:195: in test_b1_writer_bodies_have_no_bare_config_write
+    assert legacy == set(), (
+E   AssertionError: 仍有 5 个函数体同时具备 config.yaml 字面量与裸落盘调用（分母 files=493 parse_errors=[]）：[('analysis/strategy_optimizer.py', 'persist_config'), ('analysis/strategy_optimizer.py', 'rollback_config'), ('core/strategy_manager.py', 'persist_config_yaml'), ('dashboard/ops_data_routes.py', 'toggle_strategy'), ('dashboard/system_routes.py', 'update_config')]
+E   assert {('analysis/s...date_config')} == set()
+E     
+E     Extra items in the left set:
+E     ('dashboard/system_routes.py', 'update_config')
+E     ('analysis/strategy_optimizer.py', 'rollback_config')
+E     ('analysis/strategy_optimizer.py', 'persist_config')
+E     ('core/strategy_manager.py', 'persist_config_yaml')
+E     ('dashboard/ops_data_routes.py', 'toggle_strategy')
+E     Use -v to get more diff
+____________ test_b1_atomic_config_writer_registry_is_exactly_five ____________
+tests\unit\test_r75_config_writer_b1.py:206: in test_b1_atomic_config_writer_registry_is_exactly_five
+    assert hasattr(probe, "atomic_config_writers"), (
+E   AssertionError: 普查探针未提供 atomic_config_writers 谓词 ⇒ 原子门面不可测，本条判词作废（#309）
+E   assert False
+E    +  where False = hasattr(<module '_r73_writer_census_probe' from 'E:\\新建文件夹\\okx_quant_trading\\scripts\\ops\\_r73_writer_census_probe.py'>, 'atomic_config_writers')
+________________ test_b1_atomic_gate_predicate_is_falsifiable _________________
+tests\unit\test_r75_config_writer_b1.py:217: in test_b1_atomic_gate_predicate_is_falsifiable
+    sp = probe.atomic_self_proof()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module '_r73_writer_census_probe' has no attribute 'atomic_self_proof'
+_____ test_b1_crash_in_persist_leaves_config_byte_identical[W1_optimizer] _____
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r75_config_writer_b1.py:291: in test_b1_crash_in_persist_leaves_config_byte_identical
+    assert not moved, (
+E   AssertionError: W1_optimizer 崩溃注入后 ['authoritative'] 被改写（size=0/49）⇒ 落盘未经原子门，或写主根本摸的是 CWD 相对量
+E   assert not ['authoritative']
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 17:05:52.599 | INFO     | analysis.strategy_optimizer:persist_config:961 - Config backed up to ./config_versions/config_20261124_170552.yaml
+2026-11-24 17:05:52.603 | ERROR    | analysis.strategy_optimizer:persist_config:1026 - Failed to persist configuration: injected crash mid-serialisation
+______ test_b1_crash_in_persist_leaves_config_byte_identical[W3_manager] ______
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r75_config_writer_b1.py:291: in test_b1_crash_in_persist_leaves_config_byte_identical
+    assert not moved, (
+E   AssertionError: W3_manager 崩溃注入后 ['cwd-decoy'] 被改写（size=57/0）⇒ 落盘未经原子门，或写主根本摸的是 CWD 相对量
+E   assert not ['cwd-decoy']
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 17:05:53.440 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-24 17:05:53.446 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-24 17:05:53.446 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+2026-11-24 17:05:53.453 | ERROR    | core.strategy_manager:persist_config_yaml:1365 - Persist config YAML error: injected crash mid-serialisation
+___ test_b1_crash_in_persist_leaves_config_byte_identical[W4_toggle_route] ____
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r75_config_writer_b1.py:291: in test_b1_crash_in_persist_leaves_config_byte_identical
+    assert not moved, (
+E   AssertionError: W4_toggle_route 崩溃注入后 ['cwd-decoy'] 被改写（size=57/0）⇒ 落盘未经原子门，或写主根本摸的是 CWD 相对量
+E   assert not ['cwd-decoy']
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 17:05:53.970 | ERROR    | dashboard.ops_data_routes:toggle_strategy:357 - Error toggling strategy: injected crash mid-serialisation
+___ test_b1_crash_in_persist_leaves_config_byte_identical[W5_update_route] ____
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r75_config_writer_b1.py:291: in test_b1_crash_in_persist_leaves_config_byte_identical
+    assert not moved, (
+E   AssertionError: W5_update_route 崩溃注入后 ['cwd-decoy'] 被改写（size=57/0）⇒ 落盘未经原子门，或写主根本摸的是 CWD 相对量
+E   assert not ['cwd-decoy']
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 17:05:54.047 | INFO     | dashboard.system_routes:update_config:229 - Config updated: strategies.grid.enabled = False
+2026-11-24 17:05:54.048 | ERROR    | dashboard.system_routes:update_config:237 - Error updating config: injected crash mid-serialisation
+_____ test_b1_normal_persist_writes_authoritative_and_leaves_decoy_alone ______
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r75_config_writer_b1.py:305: in test_b1_normal_persist_writes_authoritative_and_leaves_decoy_alone
+    assert _digest(decoy) == before_decoy, "写主摸到了 CWD 陷阱而不是权威路径"
+E   AssertionError: 写主摸到了 CWD 陷阱而不是权威路径
+E   assert '1937e2fc9802...f1d382929f2c4' == '883a2108d16a...4d09c15a66413'
+E     
+E     - 883a2108d16a5e7313494a63308ec503ff374b7ef5f7b7fbf7c4d09c15a66413
+E     + 1937e2fc9802ebaa913836a0626244682f748c664f71402dcc3f1d382929f2c4
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 17:05:54.094 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-24 17:05:54.097 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-24 17:05:54.097 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+2026-11-24 17:05:54.100 | INFO     | core.strategy_manager:persist_config_yaml:1362 - Strategy configs persisted to config.yaml
+____________ test_b1_rollback_refuses_version_outside_versions_dir ____________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r75_config_writer_b1.py:338: in test_b1_rollback_refuses_version_outside_versions_dir
+    assert opt.rollback_config(version_filename="config_20260101_000000.yaml",
+E   AssertionError: assert False is True
+E    +  where False = rollback_config(version_filename='config_20260101_000000.yaml', config_path='C:\\Users\\A\\AppData\\Local\\Temp\\pytest-of-A\\pytest-2112\\test_b1_rollback_refuses_versi0\\auth\\config.yaml')
+E    +    where rollback_config = <analysis.strategy_optimizer.StrategyOptimizer object at 0x000001D9755F7B60>.rollback_config
+---------------------------- Captured stderr call -----------------------------
+2026-11-24 17:05:54.140 | ERROR    | analysis.strategy_optimizer:rollback_config:1061 - No config versions available for rollback
+2026-11-24 17:05:54.141 | ERROR    | analysis.strategy_optimizer:rollback_config:1061 - No config versions available for rollback
+2026-11-24 17:05:54.142 | ERROR    | analysis.strategy_optimizer:rollback_config:1061 - No config versions available for rollback
+2026-11-24 17:05:54.142 | ERROR    | analysis.strategy_optimizer:rollback_config:1061 - No config versions available for rollback
+________ test_b1_config_file_status_reader_is_read_only_and_fail_soft _________
+tests\unit\test_r75_config_writer_b1.py:352: in test_b1_config_file_status_reader_is_read_only_and_fail_soft
+    from core.config_file_audit import config_file_status
+E   ModuleNotFoundError: No module named 'core.config_file_audit'
+______ test_b1_config_file_status_route_answers_200_even_when_unreadable ______
+tests\unit\test_r75_config_writer_b1.py:393: in test_b1_config_file_status_route_answers_200_even_when_unreadable
+    assert resp.status_code == 200, resp.status_code
+E   AssertionError: 404
+E   assert 404 == 200
+E    +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code
+============================== warnings summary ===============================
+tests/unit/test_r75_config_writer_b1.py::test_b1_crash_in_persist_leaves_config_byte_identical[W1_optimizer]
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r75_config_writer_b1.py::test_b1_config_file_status_route_answers_200_even_when_unreadable
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_authority_helper_is_the_same_ruler_as_the_loader
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_no_cwd_relative_config_literal_outside_authority
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_writer_bodies_have_no_bare_config_write
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_atomic_config_writer_registry_is_exactly_five
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_atomic_gate_predicate_is_falsifiable
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_crash_in_persist_leaves_config_byte_identical[W1_optimizer]
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_crash_in_persist_leaves_config_byte_identical[W3_manager]
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_crash_in_persist_leaves_config_byte_identical[W4_toggle_route]
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_crash_in_persist_leaves_config_byte_identical[W5_update_route]
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_normal_persist_writes_authoritative_and_leaves_decoy_alone
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_rollback_refuses_version_outside_versions_dir
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_config_file_status_reader_is_read_only_and_fail_soft
+FAILED tests/unit/test_r75_config_writer_b1.py::test_b1_config_file_status_route_answers_200_even_when_unreadable
+======================= 13 failed, 2 warnings in 43.32s =======================

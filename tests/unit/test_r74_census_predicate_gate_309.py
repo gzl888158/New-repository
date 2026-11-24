@@ -8,9 +8,11 @@
 
 1. **分母**：普查扫的面必须与冻结的复杂度基线同源（`scripts/complexity_baseline.json`），
    否则「493 文件/249,844 行」只是注释里的一句话（#262 的漏算整个 dashboard 包就是这么来的）。
-2. **分子**：`config.yaml` 写主 5 个、`hot_reload_config` 调用点 5 个、`_dynamic_allocations`
+2. **分子**：`config.yaml` 写主、`hot_reload_config` 调用点 5 个、`_dynamic_allocations`
    活对象写点 20 个，逐一按 (文件,  enclosing 函数) 登记成闭集。新增写点 ⇒ 红，必须显式登记；
    修掉一个写点 ⇒ 也红，必须显式摘牌。棘轮是刻意的（#293/#132 同族：闭集不登记就等于开放集）。
+   —— `config.yaml` 一项在第 75 轮 B1 里按本文件自己的预告完成摘牌：正解从「恰好 5」改为
+   「恰好 0」（裸落盘/相对定位一复发即红），后继闭合集改由 `test_r75_config_writer_b1.py` 判。
 3. **可证伪性**：实盘计数字面量（`LIVE_FINGERPRINTS`）每一条都必须被一条合成日志真打中，
    且每条字面量都必须在生产源码里仍然活着。否则「今日 0 命中」不可读作「事件没发生」，
    只能读作「没见过」（#297 第三种形态，r73 的 6 条 `cfgw_*` 全部历史 0 正例）。
@@ -35,7 +37,14 @@ BASELINE_REL = os.path.join("scripts", "complexity_baseline.json")
 
 #: 第 73 轮普查实证的 config.yaml 写主（`config_yaml_writer` 合取谓词＝同函数体内既有
 #: `config.yaml` 字面量又有落盘动作）。行号会变，所以登记 (文件, enclosing 函数)。
-CONFIG_YAML_WRITERS = {
+#:
+#: **B1（第 75 轮）已把这 5 处改成权威路径 + 原子门 ⇒ 该谓词的正解从「恰好 5」变成「恰好 0」，
+#: 所以这里按探针自己的预告正式摘牌**（见 `test_308_config_yaml_writers_deregistered_after_b1`）。
+#: 名单不删而留着当反向棘轮：任何一处重新出现「config.yaml 字面量 + 裸落盘」就是 B1 前的
+#: 危害被重新引入。**新的闭合集（原子门写主 5 个）只在
+#: `tests/unit/test_r75_config_writer_b1.py` 里判一次**（谓词＝探针的
+#: `atomic_config_writers`），本文件不再复制一份，免得两个登记册各自漂移（#309 常驻规则）。
+CONFIG_YAML_WRITERS_R73 = {
     ("analysis/strategy_optimizer.py", "persist_config"),
     ("analysis/strategy_optimizer.py", "rollback_config"),
     ("core/strategy_manager.py", "persist_config_yaml"),
@@ -167,29 +176,36 @@ def test_306_bom_files_are_still_parsed_not_skipped():
 
 # ── 3. 分子：写主闭集 ───────────────────────────────────────────────
 @pytest.mark.timeout(300)
-def test_308_config_yaml_writer_registry_is_closed():
-    hits, _den = _census()
+def test_308_config_yaml_writers_deregistered_after_b1():
+    """B1 摘牌：`config_yaml_writer`（字面量 + 裸落盘）必须恒为**空集**。
+
+    r74 登记它时正解是「恰好 5」，B1 之后正解是「恰好 0」——这是探针判词里预告过的那一步，
+    不是把门禁关掉：非空即红，含义从「第 6 个写主出现了」变成
+    「某个写主从原子门退回了裸 `open(...,'w')`／`copy2`」（＝r73 实证的半份配置危害复发）。
+    原子门侧的正向闭合集在 `test_r75_config_writer_b1.py` 判，两处不重复实现判据。
+    """
+    hits, den = _census()
     found = _registry(hits, "config_yaml_writer")
-    assert found == CONFIG_YAML_WRITERS, (
-        f"config.yaml 写主集合与登记不一致 ⇒ #308 的分母已变。新增={sorted(found - CONFIG_YAML_WRITERS)} "
-        f"消失={sorted(CONFIG_YAML_WRITERS - found)}（新增必须说明为什么第 6 个写主可以存在；"
-        "消失说明 B1 已收口，请把这一条从登记里摘掉）")
+    assert found == set(), (
+        f"B1 之后仍有 {len(found)} 个函数体同时具备 config.yaml 字面量与裸落盘调用 ⇒ 原子门被绕过"
+        f"（分母 files={den['files']} parse_errors={den['parse_errors']}）：{sorted(found)}")
+    regressed = found & CONFIG_YAML_WRITERS_R73
+    assert not regressed, f"r73 登记的写主里有 {len(regressed)} 处退回裸落盘：{sorted(regressed)}"
 
 
 @pytest.mark.timeout(300)
-def test_308_config_yaml_writers_are_still_cwd_relative():
-    """棘轮：5 个写主目前**全部**用 CWD 相对量定位 config.yaml（r73 实证）。
+def test_308_config_yaml_writers_no_longer_cwd_relative():
+    """反向棘轮：CWD 相对定位 config.yaml 的写主数必须为 0（r73 实证曾是 5）。
 
-    B1 把它换成权威绝对路径后这条会变红——那是「请摘牌」，不是缺陷。刻意不做成
-    「>=」以免收口一半也说成全收口。
+    探针的 `含CWD相对量` 注记仍逐条产出，所以「0」是可测读数而不是空集合的假绿；
+    分母由上一条的 `files` 自证（parse_errors 非空会让写点隐身，那条已单独判红）。
     """
     hits, _den = _census()
     rows = [h for h in hits if h["category"] == "config_yaml_writer"]
     rel = sorted(h["file"] for h in rows if "含CWD相对量" in h["note"])
-    assert len(rows) == len(CONFIG_YAML_WRITERS)
-    assert rel == sorted(f for f, _ in CONFIG_YAML_WRITERS), (
-        f"CWD 相对写主与登记不再一致（当前仍相对={rel}）；若已改为权威路径，"
-        "请同步 `docs/config_write_owner_plan.md` 的 B1 状态并把本用例改成期望空集")
+    assert rel == [], (
+        f"仍有 {len(rel)} 处按 CWD 相对量写 config.yaml：{rel} ⇒ B1 的路径权威化被回退"
+        "（工作目录不同就写到别的文件，实盘 5 处实证见 docs/config_write_owner_plan.md §3）")
 
 
 @pytest.mark.timeout(300)

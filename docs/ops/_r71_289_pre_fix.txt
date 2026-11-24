@@ -1,0 +1,55 @@
+#289（第 71 轮·工具与门禁批）取证：ops 探针自检工具箱
+生成时间：2026-11-24 (本地)  解释器：./.venv/Scripts/python.exe -X utf8
+读写口径：本步只新增 `scripts/ops/probe_window_kit.py` + 一份测试，未改生产码路径语义、未写 data/
+
+## 1. 缺陷本体（本轮观察窗收口时登记，全部出在我自己的探针里，不是生产码）
+| # | 我当时的读法 | 真相 | 现在由哪个函数挡住 |
+|---|---|---|---|
+| B2 | 「分母不在盘上」（`arbitrations_total` 分组计数为 0） | 键只在部分 schema 存在，缺键被折叠成 0 | `bucket_by()` → `{"present": false, "count": null, "missing_key_rows": n}` |
+| C-分组 | 按日历日切 11-24 | 同一天跨 01:03（测试会话）与 08:10:55（实盘 boot）两次装载 | `group_by_boot()`；无 boot 锚点直接 `ValueError` |
+| C-窗口 | r67 探针 C 窗排除当天 | 排除当天=把要证的样本剔掉 | `window_lines()` 返回 `window` 两端并在证据里回显 |
+| D-sink | stderr grep `[RegimeArbiter] conflict` = 0 ⇒ 「告警消失」 | 仲裁告警从裸 stderr 迁到 loguru，286 条在 `logs/trading_2026-11-24.log` | `window_lines(..., windowable=False)` + `conclusion_valid` |
+| E-单位 | `psutil.create_time / 1000` ⇒ 6 个 PID「自 1970 存活」 | create_time 单位是**秒** | `age_seconds()` 按 1e11 分界自适应秒/毫秒 |
+| F-窗长 | 60 s 采样 ⇒ #282「引擎侧 0/20 命中＝干净」 | 引擎 `risk_budget_state.json` 全量覆写周期 300 s | `sample_window_is_adequate(60, 300)` → `adequate=false` |
+| 锚点 | `grep -c "第70轮"` = 13 ⇒ 报成 13 次错误 | 错误谓词 `RiskBudget refresh loop error` = 0 | `count_where()` 传字符串即 `TypeError` |
+| 路径 | 证据写相对路径，跨目录复跑指向另一文件 | #264 | `file_evidence()` 恒定回显 `abspath`；`exists=false` 时 `size/mtime/age` 全 null（**文件缺失≠计数 0**） |
+
+## 2. 红证（能力缺失即红，非断言写反）
+把新模块临时移出（`cp` 存档 → `mv` 到 %TEMP% → 跑测试 → `mv` 回原位 → `cmp` 校验 `RESTORED_IDENTICAL=True`）：
+
+```
+tests\unit\test_r71_probe_window_kit_289.py:22: in <module>
+    from scripts.ops.probe_window_kit import (  # noqa: E402
+E   ModuleNotFoundError: No module named 'scripts.ops.probe_window_kit'
+!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+============================== 1 error in 0.43s ===============================
+```
+
+## 3. 绿证
+首轮实跑：`1 failed, 40 passed` —— 唯一失败是**我测试自己的期望值写错**
+（把 naive 时间做 `astimezone(utc).astimezone()` 往返，得回原值），模块行为正确（`+00:00` → 本地 08:10:55）。
+按 #146 口径这不算缺陷复现，改正断言口径为 `datetime(..., tzinfo=utc).astimezone().replace(tzinfo=None)` 后：
+
+```
+tests/unit/test_r71_probe_window_kit_289.py + tests/unit/test_245_window_scan_gate.py
+======================== 47 passed, 1 warning in 4.22s ========================
+```
+
+41 条新用例覆盖：6 种时间写法 + epoch 秒/毫秒/字符串 + 6 组垃圾输入一律 None；
+in/out/untimestamped 三桶恒等划分 total；空扫描与无时间戳 sink 一律 `conclusion_valid=false`；
+缺键 vs 值为 0 vs 部分 schema 三态；同日两 boot 分组；窗长/周期/轮次判定；身份缺失不可归因；
+绝对路径与缺失文件；以及一条「工具箱运行后 `data/` 目录清单不变」的只读自证。
+
+## 4. 附带观察（不改码，登记备查）
+跑本套测试时 conftest 状态守卫再次报
+`risk_status.json<-polluted_not_restored`（#123 家族，第 70 轮回归已有同名单）。
+探针工具箱本身零写入（第 41 条用例自证），污染源在别处测试，留待全量回归后按名单核对。
+
+## 5. 用法约定（下一轮起新探针一律走这个模块，不再各自发明切窗）
+```python
+from scripts.ops.probe_window_kit import parse_ts, window_lines, count_where, sample_window_is_adequate
+census = window_lines(rows, start=BOOT, end=CLOSE, ts_of=lambda r: r.get("ts"))
+if not census["conclusion_valid"]:
+    print("判读无效：", census["invalid_reason"]); raise SystemExit(2)
+hits = count_where(census["in_window"], lambda r: "refresh loop error" in r.get("msg", ""))
+```

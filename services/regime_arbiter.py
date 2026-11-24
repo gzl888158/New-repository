@@ -44,6 +44,21 @@ _DETECTOR_TO_MAIN = {
     "liquidity_crisis": MarketRegime.LIQUIDITY_CRISIS.value,
 }
 
+# #285（第71轮）：测试会话的冲突账本隔离目录。必须与 `OKQUANT_TEST_SESSION` 同时出现才生效
+# ——#208 的教训：光认环境变量，运营者 shell 里残留的一行就能把实盘证据面搬出仓库。
+_CONFLICT_DIR_ENV = "OKQUANT_REGIME_CONFLICT_DIR"
+_TEST_SESSION_ENV = "OKQUANT_TEST_SESSION"
+# #287：折叠表按 (symbol, main, det, strategy, resolved) 组合增长，给硬上限封顶，
+# 绝不让折叠表自己变成第二个无界账本（#269 是同一课）。
+_FOLD_KEYS_MAX = 256
+
+
+def _resolves_into(path: str, directory: str) -> bool:
+    """`path` 归一后是否落在 `directory` 内（Windows 大小写不敏感，故统一 lower）。"""
+    norm = os.path.normpath(os.path.abspath(str(path))).lower()
+    parent = os.path.normpath(os.path.abspath(str(directory))).lower()
+    return norm == parent or norm.startswith(parent + os.sep)
+
 
 class RegimeArbiter:
     """两套 regime 引擎输出融合-统一仲裁器。
@@ -82,8 +97,10 @@ class RegimeArbiter:
         self._conflicts_total = 0         # 分子：真实冲突次数（折叠前）
         self._conflicts_logged = 0        # 实际落盘行数
         self._suppressed_repeats = 0      # 已折叠的同状态重复次数
-        self._last_conflict_key: Optional[Tuple] = None
-        self._last_conflict_at = 0.0
+        # #287（第71轮）：原先是单槽 `_last_conflict_key`，而 11-24 重启实测一个仲裁轮
+        # (~10.5 s) 同时有 ~4 个键在冲突 ⇒ 槽位被互相顶掉，每个键每轮都重发，60 s 窗几乎
+        # 不命中（33,937 行/日，只比改前降 44%）。改成按键记窗口到期时间，键空间封顶。
+        self._fold_window: Dict[Tuple, float] = {}
 
     # ── 对外主接口 ───────────────────────────────────────
 
@@ -94,18 +111,38 @@ class RegimeArbiter:
         优先级：
           1) cfg["conflict_log"] 绝对量 → 原样采用（运营者显式指定不外覆）；
           2) cfg["conflict_log"] 相对量 → 挂到 cfg["data_dir"]（相对 data_dir 再挂包根）；
-          3) 未配置 → <data_dir|包根>/regime_arbiter/conflicts.jsonl。
+          3) 未配置 → <data_dir|测试隔离目录|包根>/regime_arbiter/conflicts.jsonl。
         旧默认 "data/regime_arbiter/conflicts.jsonl" 是 CWD 相对量（#242 同族），
         本函数把任何一种输入都归一为绝对路径，落盘行同时记录该绝对路径。
+
+        #285（第71轮）：测试会话（`OKQUANT_TEST_SESSION=1`）一律不得落进仓库 `data/`——
+        第70轮回归里测试进程真的把实盘 334 MB 冲突史轮转成了 `.1` 并追加了伪造行，
+        取证面当场失真（11-24 08:07:42 的 mtime 就是它留下的）。默认目录改指
+        `OKQUANT_REGIME_CONFLICT_DIR`；显式指回仓库 data/ 则 fail-loud 抛错，让肇事用例
+        自己变红、自己署名（#209 同一课：静默搬走＝这个机制永远隐形）。
+        两个变量必须成对出现——#208 的教训是运营者 shell 里残留一个目录变量，
+        就能把实盘证据面搬出仓库。
         """
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        base = str(cfg.get("data_dir") or "").strip() or os.path.join(root, "data")
+        live_data_dir = os.path.normpath(os.path.join(root, "data"))
+        test_session = os.environ.get(_TEST_SESSION_ENV) == "1"
+        env_dir = str(os.environ.get(_CONFLICT_DIR_ENV) or "").strip()
+        default_base = env_dir if (test_session and env_dir) else live_data_dir
+        base = str(cfg.get("data_dir") or "").strip() or default_base
         if not os.path.isabs(base):
             base = os.path.join(root, base)
         raw = str(cfg.get("conflict_log") or "").strip()
         if raw:
-            return raw if os.path.isabs(raw) else os.path.normpath(os.path.join(base, raw))
-        return os.path.normpath(os.path.join(base, "regime_arbiter", "conflicts.jsonl"))
+            path = raw if os.path.isabs(raw) else os.path.normpath(os.path.join(base, raw))
+        else:
+            path = os.path.normpath(os.path.join(base, "regime_arbiter", "conflicts.jsonl"))
+        if test_session and _resolves_into(path, live_data_dir):
+            raise RuntimeError(
+                f"#285 测试会话不得把冲突证据写进仓库 data/：{path}。该账本只有实盘进程"
+                f"可写，测试行混入后无法与引擎行区分（#210），且首行即触发有界轮转、"
+                f"把真实历史搬成 .1。请把 cfg['data_dir'] 或 cfg['conflict_log'] 指到 tmp_path。"
+            )
+        return path
 
     def _coerce_detector_result(self, det_out: Dict[str, Any]) -> Dict[str, Any]:
         """将全局 detector 快照归一为主引擎基准币状态；不借用其他币种冒充全局态。"""
@@ -408,9 +445,10 @@ class RegimeArbiter:
         self._conflicts_total += 1
         key = (symbol, main_regime, det_regime, strategy, entry["resolved"])
         now = time.monotonic()
-        if (key == self._last_conflict_key
+        last_at = self._fold_window.get(key)
+        if (last_at is not None
                 and self._repeat_suppress_seconds > 0.0
-                and (now - self._last_conflict_at) < self._repeat_suppress_seconds):
+                and (now - last_at) < self._repeat_suppress_seconds):
             # 同状态重复（实测占绝大多数）：只累计，不落盘、不打日志（#269/#271）
             self._suppressed_repeats += 1
             return
@@ -420,10 +458,12 @@ class RegimeArbiter:
         entry["conflicts_total"] = self._conflicts_total
         entry["suppressed_repeats"] = self._suppressed_repeats
         self._suppressed_repeats = 0
-        self._last_conflict_key = key
-        self._last_conflict_at = now
+        self._remember_fold(key, now)
         self._conflicts_logged += 1
         entry["conflicts_logged"] = self._conflicts_logged
+        # #287：折叠表规模随行落盘，「每键每窗一条」就能从磁盘证伪（单槽时代恒 ≤1，
+        # 按键折叠后应等于并发冲突键数）——没有这个字段，重启后只能靠行数反推。
+        entry["fold_keys"] = len(self._fold_window)
         entry["conflict_log"] = self._conflict_log          # #264: 绝对证据路径随行自证
         _log_safe(
             f"[RegimeArbiter] conflict symbol={symbol} main={main_regime} "
@@ -432,6 +472,19 @@ class RegimeArbiter:
             f"arbitrations_total={self._arbitrations_total}"
         )
         self._write_conflict_log(entry)
+
+    def _remember_fold(self, key: Tuple, now: float) -> None:
+        """记下该键本次上报时刻（#287），并给折叠表本身封顶——它不得成为第二个无界账本。
+
+        键空间 = symbol × main × detector × strategy × resolved，实盘 ~30 个 symbol 在管，
+        仍可能超过上限；溢出时先淘汰最旧的半数，保留的多半是仍在轮询的活跃键。
+        """
+        self._fold_window[key] = now
+        if len(self._fold_window) <= _FOLD_KEYS_MAX:
+            return
+        evict = sorted(self._fold_window, key=self._fold_window.get)
+        for stale in evict[:len(evict) - _FOLD_KEYS_MAX // 2]:
+            self._fold_window.pop(stale, None)
 
     def _rotate_conflict_log(self) -> None:
         """有界轮转（#269）：超上限则 .1..N 后移，失败只报告不影响仲裁。"""
@@ -496,6 +549,8 @@ class RegimeArbiter:
             ),
             "conflicts_logged": self._conflicts_logged,
             "suppressed_repeats": self._suppressed_repeats,
+            # #287：并发冲突键数——单槽时代这个值恒 ≤1，按键折叠后应≈一轮内实际冲突的键数
+            "fold_keys": len(self._fold_window),
             "repeat_suppress_seconds": self._repeat_suppress_seconds,
             "conflict_log": self._conflict_log,
         }

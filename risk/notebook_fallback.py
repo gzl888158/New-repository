@@ -359,7 +359,9 @@ class NotebookFallbackControl:
                 result = subprocess.run(
                     ["powercfg", "/query"],
                     capture_output=True,
-                    text=True
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
                 )
                 return "Battery" in result.stdout
             except:
@@ -369,7 +371,9 @@ class NotebookFallbackControl:
                 result = subprocess.run(
                     ["system_profiler", "SPPowerDataType"],
                     capture_output=True,
-                    text=True
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
                 )
                 return "Battery Information" in result.stdout
             except:

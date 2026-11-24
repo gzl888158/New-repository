@@ -9,6 +9,8 @@
      等巨型文件里堆逻辑，倒逼新逻辑落到新模块；
   C. 超长函数（≥ func_soft_limit 行）：存量冻结长度不得增加，新函数不得达到
      软上限——阻止新增"巨石函数"。
+  D.（#262）口径自检：顶层含 .py 的目录必须显式归类为生产/非生产，登记表不得
+     指向不存在的目录——否则整包静默出局，"总量没涨"可能只是搬出了视野。
 
 任何增长必须显式执行 `python scripts/complexity_freeze.py --update` 刷新基线，
 基线 diff 即审计痕迹（汇报时须说明净增行数与理由）。
@@ -29,11 +31,16 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 # 生产包目录（tests/scripts/examples/alembic/backups 不计入生产口径）
+# #262：dashboard（38 文件 / 16,083 LOC）与 visualize（4 文件）原不在口径内，
+# dashboard_api.py 拆成 34 个模块后「总量看起来没涨」正是这个视野漏洞的产物。
 PRODUCTION_DIRS = [
-    "analysis", "app", "backtest", "configs", "core", "data", "decision", "eval",
-    "execution", "kernel", "live", "market_data", "monitoring", "orchestration",
-    "review", "risk", "sandbox", "services", "strategies", "utils",
+    "analysis", "app", "backtest", "configs", "core", "dashboard", "data",
+    "decision", "eval", "execution", "kernel", "live", "monitoring",
+    "orchestration", "review", "risk", "sandbox", "services", "strategies",
+    "utils", "visualize",
 ]
+# 非生产目录必须显式登记：新增顶层包若两边都没列，scope_audit() 会把它判为漏洞
+NON_PRODUCTION_DIRS = ["alembic", "examples", "scripts", "tests", "tools"]
 # 根目录生产入口（下划线前缀的临时探查脚本自动排除）
 ROOT_ENTRY_GLOB = "*.py"
 ROOT_ENTRY_EXCLUDE_PREFIX = "_"
@@ -70,6 +77,35 @@ def collect_production_files(root: Path) -> List[Path]:
         if _is_root_entry(path):
             files.append(path)
     return sorted(files, key=lambda p: p.relative_to(root).as_posix())
+
+
+def scope_audit(root: Path) -> dict:
+    """检查冻结口径自身的完整性，返回 fail-loud 清单（#262/#222 同族：门禁静默漏算）。
+
+    - unclassified：顶层目录含 .py 却既不在生产也不在非生产登记表内 ⇒ 整包静默出局；
+    - phantom：登记表指向不存在的目录 ⇒ 目录改名/删除后口径静默缩水；
+    - empty_prod：登记为生产但没有任何 .py 的目录（提示，不算违规）。
+    """
+    top = {}
+    for entry in root.iterdir():
+        if not entry.is_dir() or entry.name.startswith("."):
+            continue
+        n = sum(1 for p in entry.rglob("*.py") if "__pycache__" not in p.parts)
+        if n:
+            top[entry.name] = n
+    unclassified = sorted(
+        f"{name}/ ({n} 文件) 既不在 PRODUCTION_DIRS 也不在 NON_PRODUCTION_DIRS"
+        for name, n in top.items()
+        if name not in PRODUCTION_DIRS and name not in NON_PRODUCTION_DIRS)
+    phantom = sorted(
+        f"{name} 在登记表内但目录不存在或没有任何 .py（口径静默缩水）"
+        for name in PRODUCTION_DIRS + NON_PRODUCTION_DIRS if not (root / name).is_dir())
+    empty_prod = sorted(
+        f"{name}/ 存在但 0 个 .py"
+        for name in PRODUCTION_DIRS
+        if (root / name).is_dir() and name not in top)
+    return {"unclassified": unclassified, "phantom": phantom, "empty_prod": empty_prod,
+            "top_level": dict(sorted(top.items()))}
 
 
 def _long_functions(source: str, rel: str, soft_limit: int) -> Dict[str, int]:
@@ -175,10 +211,18 @@ def check(root: Path) -> Tuple[List[str], List[str], dict, dict]:
     baseline = json.loads(path.read_text(encoding="utf-8"))
     snapshot = scan(root, int(baseline.get("func_soft_limit", FUNC_SOFT_LIMIT)))
     violations, infos = evaluate(snapshot, baseline)
+    scope = scope_audit(root)
+    violations += [f"[D] 口径漏洞 {item}" for item in scope["unclassified"] + scope["phantom"]]
+    infos += [f"口径提示 {item}" for item in scope["empty_prod"]]
     return violations, infos, snapshot, baseline
 
 
 def update(root: Path) -> dict:
+    scope = scope_audit(root)
+    holes = scope["unclassified"] + scope["phantom"]
+    if holes:
+        raise RuntimeError(
+            "拒绝重锚：冻结口径本身有漏洞，先把目录归类再 --update\n  " + "\n  ".join(holes))
     snapshot = scan(root)
     baseline_path(root).write_text(
         json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=False) + "\n",

@@ -1,0 +1,26 @@
+# 第71轮 #285/#287 改前红证
+# 基线：git show HEAD:services/regime_arbiter.py（554 行，无 _resolves_into / _fold_window）
+# 复现法：先 cp 工作副本到临时备份 → 用 HEAD 版覆盖 → 跑新测试文件 → 立即还原（cmp 判定 identical=True）。
+# 红跑零实盘写入：写链用例已把 RegimeArbiter._write_conflict_log 换成路径记录器，其余用例只做静态路径解析与 tmp 落盘。
+
+== 改前（HEAD 码）==
+FAILED tests/unit/test_r71_arbiter_isolation_and_fold_285_287.py::TestTestSessionCannotTouchLiveEvidence::test_default_path_does_not_resolve_into_repo_data
+FAILED tests/unit/test_r71_arbiter_isolation_and_fold_285_287.py::TestTestSessionCannotTouchLiveEvidence::test_data_dir_pointing_at_repo_data_fails_loud
+FAILED tests/unit/test_r71_arbiter_isolation_and_fold_285_287.py::TestTestSessionCannotTouchLiveEvidence::test_absolute_conflict_log_pointing_at_repo_data_fails_loud
+FAILED tests/unit/test_r71_arbiter_isolation_and_fold_285_287.py::TestTestSessionCannotTouchLiveEvidence::test_arbitration_writes_never_target_repo_data
+FAILED tests/unit/test_r71_arbiter_isolation_and_fold_285_287.py::TestPerKeyFoldWindow::test_round_robin_multi_key_writes_one_row_per_key
+FAILED tests/unit/test_r71_arbiter_isolation_and_fold_285_287.py::TestPerKeyFoldWindow::test_interleaved_pair_folds_each_key_independently
+FAILED tests/unit/test_r71_arbiter_isolation_and_fold_285_287.py::TestPerKeyFoldWindow::test_partial_expiry_only_mutes_the_still_fresh_key
+FAILED tests/unit/test_r71_arbiter_isolation_and_fold_285_287.py::TestPerKeyFoldWindow::test_fold_table_size_is_visible_in_row_and_stats
+FAILED tests/unit/test_r71_arbiter_isolation_and_fold_285_287.py::TestPerKeyFoldWindow::test_fold_table_is_bounded
+======================== 9 failed, 10 passed in 2.37s =========================
+
+== 改后（工作副本 609 行：#285 门禁 + #287 按键折叠 + fold_keys 自证）==
+============================= 19 passed in 2.65s ==============================
+
+== 同批并跑（语义不变守卫）==
+test_r71_arbiter_isolation_and_fold_285_287.py + test_regime_arbiter_evidence_r70.py + test_regime_arbiter.py ⇒ 80 passed in 4.08s
+#287 的 HEAD 侧症状逐条：
+  - A B A 三轮 → 落盘 3 行（单槽被 B 顶掉，A 自己的窗没生效）；改后 2 行。
+  - 4 键轮询 3 轮 → 落盘 12 行；改后 4 行（每键每窗一条，与 #271 的承诺一致）。
+  - 部分到期用例 → HEAD 把仍在新窗内的第二个键又发一条；改后只重发满 61 s 的那个键。

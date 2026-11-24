@@ -1,0 +1,25 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 48 items
+
+tests\unit\test_258_adaptive_audit.py ...........................        [ 56%]
+tests\unit\test_251_tuning_ledger_closure.py .....................       [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_258_adaptive_audit.py::test_route_is_registered_and_returns_the_audit
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_251_tuning_ledger_closure.py::Test256ProcessIdentityIsNotStolenByImport::test_claim_only_applies_for_the_matching_entry_script
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:626: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 48 passed, 2 warnings in 5.76s ========================

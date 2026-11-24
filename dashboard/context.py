@@ -272,7 +272,8 @@ class DashboardContext:
         try:  # 1. 检测进程
             result = subprocess.run(
                 'Get-WmiObject Win32_Process -Filter "Name=\'python.exe\'" | Select-Object ProcessId,CommandLine | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }',
-                shell=True, capture_output=True, text=True, timeout=5)
+                shell=True, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=5)
             for line in result.stdout.split('\n'):
                 if 'okx_quant_trading' in line:
                     if 'watchdog.py' in line:

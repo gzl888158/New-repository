@@ -83,7 +83,8 @@ def _check_last_commit() -> int:
     try:
         out = subprocess.run(
             ["git", "log", "-1", "--format=%B"],
-            capture_output=True, text=True, check=True, cwd=_repo_root(),
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            check=True, cwd=_repo_root(),
         )
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         print(f"[commit-msg-guard] 无法读取最近提交：{exc}", file=sys.stderr)

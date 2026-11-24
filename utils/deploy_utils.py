@@ -115,7 +115,8 @@ def get_git_commit() -> Optional[str]:
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5,
             cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         )
         if result.returncode == 0:

@@ -68,6 +68,17 @@ def setup_logging():
     # #210: 配置进程身份默认值——多写入者（engine/dashboard/watchdog/test）共文件时，
     # 日志行据此归属。main.py 是引擎入口，故 role="engine"。
     logger.configure(extra={"proc_role": "engine", "pid": os.getpid()})
+    # #288（第71轮）：光在这里 configure 不够——实盘 08:10:59 之后 17,471 行仍是
+    # `unknown/pid=0`，因为第一个 `StructuredLogger(...)` 实例化把 extra 重置回了默认值。
+    # 走 #256 的认领口：入口判据（argv[0]==main.py）通过才落身份，且落过之后不再被覆盖。
+    try:
+        from kernel.unified_layer import StructuredLogger
+
+        StructuredLogger.claim_process_identity("engine", "main.py")
+    except Exception as exc:  # noqa: BLE001 - 身份认领失败不得挡住引擎启动
+        logger.warning(
+            f"#288 引擎进程身份认领失败，日志行将退回无主归属: {type(exc).__name__}: {exc}"
+        )
 
     # 移除默认handler，配置文件+控制台双输出
     logger.remove()

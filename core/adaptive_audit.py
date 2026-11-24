@@ -27,6 +27,10 @@
 * 回执字面量只有 `applied/already_in_sync/unchanged` 三种代表「值真进了运行实例」，
   其余（含 `apply_failed:<Exc>`、`mismatch_after:<repr>`）一律计入 `not_reached`——
   未知前缀按没到达处理（fail-visible），绝不默认乐观。
+* **键缺失 ≠ 值为 0**（#263）：旧 schema 的账本没有 `dropped_rows`，读成 0 就是
+  「retention 从没丢行」的假结论；必须报 `None` 并把它列成缺口。
+* **证据路径必须绝对**（#264）：看板由 `config.sqlite.db_path` 推目录，实盘配置是
+  `data/trading.db` ⇒ 相对量 `data/xxx.json` 依赖进程 CWD，读者无法复核读的是哪个文件。
 """
 from __future__ import annotations
 
@@ -67,6 +71,37 @@ def _as_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def _abs_path(value: Optional[str]) -> Optional[str]:
+    """#264：证据路径一律绝对化。
+
+    看板侧 `_audit_paths()` 由 `config.sqlite.db_path` 推目录，而实盘 `config.yaml:359`
+    写的是 `data/trading.db` ⇒ 只能推出 `data/xxx.json`。相对量随进程 CWD 变，读者无法
+    复核「读的是哪个文件」（#242 同族：相对路径绕过 data_dir 口径）。
+    """
+    if not value:
+        return None
+    try:
+        return os.path.abspath(os.path.expanduser(str(value)))
+    except (OSError, ValueError):
+        return str(value)
+
+
+def _dropped_rows(payload: Dict[str, Any]) -> Optional[int]:
+    """#263：`dropped_rows` 键缺失＝「丢弃量不可读」，绝不能折叠成 0。
+
+    写入者 `risk/_adaptive_tuning_closed_loop.py:507` 从 #251 起才落这个键，更早的账本
+    没有它；`_as_int(None)→0` 会把 334 MB 时代的历史读成「retention 从未丢行」，
+    与 #262「把代码搬出口径」同一族——证据缺失必须显式可见，否则结论是反的。
+    """
+    raw = payload.get("dropped_rows")
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
 def _bucket(rows: list, key: str) -> Dict[str, int]:
     out: Dict[str, int] = {}
     for row in rows:
@@ -89,9 +124,14 @@ def _classify_outcome(outcome: str) -> str:
 
 
 def _read_json_file(path: Optional[str], now: datetime) -> Dict[str, Any]:
-    """读一份 JSON 快照，并把「读到什么」如实写进 meta，不做任何兜底美化。"""
+    """读一份 JSON 快照，并把「读到什么」如实写进 meta，不做任何兜底美化。
+
+    #264：`meta["path"]` 落的是绝对化后的路径（也是实际 open 的目标），证据面与缺口文案
+    同源，调用方无需知道看板 CWD 就能复核。
+    """
+    resolved = _abs_path(path)
     meta: Dict[str, Any] = {
-        "path": path,
+        "path": resolved,
         "status": "missing",
         "size_bytes": 0,
         "mtime": None,
@@ -99,20 +139,20 @@ def _read_json_file(path: Optional[str], now: datetime) -> Dict[str, Any]:
         "error": None,
         "payload": None,
     }
-    if not path:
+    if not resolved:
         meta["error"] = "ValueError: 未提供路径（非文件库部署时属正常）"
         return meta
     try:
-        if not os.path.exists(path):
+        if not os.path.exists(resolved):
             return meta
-        stat = os.stat(path)
+        stat = os.stat(resolved)
         mtime = datetime.fromtimestamp(stat.st_mtime)
         meta.update(
             size_bytes=stat.st_size,
             mtime=mtime.isoformat(timespec="seconds"),
             age_seconds=round((now - mtime).total_seconds(), 1),
         )
-        with open(path, encoding="utf-8") as fh:
+        with open(resolved, encoding="utf-8") as fh:
             payload = json.load(fh)
         if not isinstance(payload, dict):
             meta["status"] = "parse_error"
@@ -139,7 +179,8 @@ def _summarize_ledger(meta: Dict[str, Any], tail: int) -> Dict[str, Any]:
         "stale": None,
         "written_at": None,
         "retention": None,
-        "dropped_rows": 0,
+        # #263：没读到键＝不可读，不是「没丢行」（缺文件时同样不可读）
+        "dropped_rows": None,
         "rows": 0,
         "chain_gap_rows": 0,
         "clean": 0,
@@ -177,7 +218,7 @@ def _summarize_ledger(meta: Dict[str, Any], tail: int) -> Dict[str, Any]:
     summary.update(
         written_at=payload.get("written_at"),
         retention=payload.get("retention"),
-        dropped_rows=_as_int(payload.get("dropped_rows")),
+        dropped_rows=_dropped_rows(payload),
         rows=len(rows),
         chain_gap_rows=sum(1 for row in rows if row.get("chain_gap")),
         clean=sum(1 for row in rows if not row.get("chain_gap")),
@@ -334,7 +375,13 @@ def _ledger_gaps(ledger: Dict[str, Any]) -> list:
             f"下发未到达运行实例 {runtime['not_reached']} 行：{runtime['outcomes']}"
             f"（no_hot_update_api/key_ignored 属运营者决策，见日报 §八十八）"
         )
-    if ledger["dropped_rows"]:
+    if ledger["dropped_rows"] is None:
+        # #263：旧 schema（或读不到）必须显式说「不可读」，否则 0 会被当成「retention 没丢过行」
+        gaps.append(
+            f"账本无 dropped_rows 字段（旧 schema）⇒ retention 丢弃量不可读，"
+            f"磁盘上无法证明「0 丢行」（保留 {ledger['retention']} 行，#263）"
+        )
+    elif ledger["dropped_rows"]:
         gaps.append(
             f"retention 滚动丢弃 dropped_rows={ledger['dropped_rows']}"
             f"（保留 {ledger['retention']} 行）⇒ 行数少不等于写入少"
@@ -428,7 +475,8 @@ def collect_adaptive_audit(
     return {
         "generated_at": moment.isoformat(timespec="seconds"),
         "pid": os.getpid(),
-        "evidence_paths": {"ledger": ledger_path, "state": state_path},
+        # #264：报的是「实际 open 的绝对路径」，而不是调用方传进来的相对量
+        "evidence_paths": {"ledger": ledger["path"], "state": threshold["path"]},
         "ledger": ledger,
         "threshold_adaptation": threshold,
         "utilization_loop": loop,

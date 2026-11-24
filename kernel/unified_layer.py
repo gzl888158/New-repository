@@ -85,6 +85,12 @@ class StructuredLogger(AbstractLogger):
     # 整栈继承 ⇒ 实盘日志整整一窗写进 %TEMP%，data/logs 停在 16:48:14。现在覆盖必须与
     # 测试会话标记成对出现，孤身一个目录变量不再被承认。
     _TEST_SESSION_MARKER = "OKQUANT_TEST_SESSION"
+    # #288（第71轮）：入口脚本认领过身份就不得被后续实例化抹掉。
+    # 实盘取证（11-24 08:10:59 起 17,471 行）：`main.py:setup_logging()` 已按 #210 配好
+    # role=engine，但任何一个子系统第一次 `StructuredLogger(...)` 就把 extra 重置回
+    # `unknown/0`——于是引擎每一行都无主，#282/#283 想按写主归因时无从下手。
+    # 身份是进程的既有事实，不是「谁最后初始化了 logger」的竞态产物。
+    _identity_claimed: bool = False
 
     def __init__(self, service_name: str = "trading_system"):
         self._service_name = service_name
@@ -92,7 +98,13 @@ class StructuredLogger(AbstractLogger):
 
         # #210: 配置 loguru extra 字段默认值——进程身份与 PID。
         # 未显式配置时落 `unknown` / `0`，使多写入者场景的归属失败可见而非静默。
-        logger.configure(extra={"proc_role": "unknown", "pid": 0})
+        if StructuredLogger._identity_claimed:
+            # #288：已认领 ⇒ 保留入口给的身份，实例化不得改写整进程归属。
+            logger.debug(
+                "#288 进程身份已由入口认领，StructuredLogger 初始化不再重置为 unknown/0"
+            )
+        else:
+            logger.configure(extra={"proc_role": "unknown", "pid": 0})
         self._register_file_sink()
         logger.info(f"StructuredLogger initialized for {service_name}")
 
@@ -121,6 +133,9 @@ class StructuredLogger(AbstractLogger):
             pid = os.getpid()
         # loguru 的 extra 字段是全局的，configure 会合并而非覆盖
         logger.configure(extra={"proc_role": role, "pid": pid})
+        # #288：认领过＝本进程身份是已断言的事实，此后任何 StructuredLogger 实例化
+        # 都不得把它退回 unknown/0（否则 #210 的归属链在第一个子系统初始化时就断了）。
+        cls._identity_claimed = True
         logger.info(f"#210 进程身份已配置: role={role}, pid={pid}")
 
     @classmethod

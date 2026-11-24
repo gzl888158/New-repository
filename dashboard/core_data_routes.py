@@ -832,7 +832,8 @@ def register_routes(app):
                 try:
                     import subprocess
                     proc_result = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq python.exe'],
-                                                capture_output=True, text=True)
+                                                capture_output=True, text=True,
+                                                encoding="utf-8", errors="replace")
                     running_processes = len([l for l in proc_result.stdout.split('\n') if 'python.exe' in l])
                     cursor = conn.cursor()
                     cursor.execute('''

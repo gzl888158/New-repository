@@ -29,6 +29,13 @@ os.environ["OKQUANT_TEST_SESSION"] = "1"
 os.environ["OKQUANT_LOG_DIR"] = os.path.join(
     tempfile.gettempdir(), f"okq_test_logs_{os.getpid()}"
 )
+# #285（第71轮）：同一个洞在 `data/regime_arbiter/conflicts.jsonl` 上重演——state-guard 只
+# 快照 data/*.json，这份 JSONL 全盲；第70轮回归的测试进程不但追加了伪造行，还因 #269 的
+# 有界轮转把实盘 334 MB 冲突史整体搬成 `.1`（11-24 08:07:42 的 mtime 就是那次）。
+# 判据在 `RegimeArbiter._resolve_conflict_log` 里：解析进仓库 data/ 即 fail-loud 抛错。
+os.environ["OKQUANT_REGIME_CONFLICT_DIR"] = os.path.join(
+    tempfile.gettempdir(), f"okq_test_conflicts_{os.getpid()}"
+)
 
 # #209：上面两行只回答"测试日志该写哪儿"，没有回答"测试进程有没有能力打开实盘那个文件"。
 # 第45轮的 A4 用例删掉标记后调用未打桩的 StructuredLogger._register_file_sink()，loguru 就真的

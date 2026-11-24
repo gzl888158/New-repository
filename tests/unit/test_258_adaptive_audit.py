@@ -21,7 +21,10 @@ source/direction/pid/status` + 可选 `chain_gap/runtime/note`；`_persist_tunin
 
 设计上必须守住的诚实口径（#245/#238 那一课：结论必须自带证据面）：
 文件缺失 ≠ 计数为 0；「没评估过」≠「被抹掉」≠「写入方没装载」；账本年龄不代表引擎存活，
-而利用率状态文件的年龄**代表**（它每 30 s 必然重写）。
+而利用率状态文件的年龄**代表**（它每 30 s 必然重写）。第 71 轮把同一条口径补到两处：
+**键缺失 ≠ 值为 0**（#263：旧 schema 没有 `dropped_rows`，折叠成 0 就是「retention 从没丢行」
+的假结论）；**证据路径必须绝对**（#264：`data/xxx.json` 依赖看板进程 CWD，读者无法复核读的是
+哪个文件——与 #242 的相对路径绕过 data_dir 同一族）。
 """
 
 import json
@@ -36,6 +39,8 @@ LEDGER_NAME = "adaptive_tuning_ledger.json"
 STATE_NAME = "capital_utilization_state.json"
 
 NOW = datetime(2026, 11, 23, 21, 30, 0)
+# #263：旧 schema 的账本压根没有 dropped_rows 这个键（不是值为 0），需要能造出这种形状
+_ABSENT = object()
 
 
 def _row(
@@ -86,6 +91,8 @@ def _ledger(tmp_path, rows, **meta):
         "dropped_rows": meta.get("dropped_rows", 0),
         "written_at": meta.get("written_at", "2026-11-23T21:00:00"),
     }
+    if meta.get("dropped_rows") is _ABSENT:  # 旧 schema：键不存在（#263 的反例形状）
+        payload.pop("dropped_rows")
     path = tmp_path / LEDGER_NAME
     path.write_text(json.dumps(payload), encoding="utf-8")
     return str(path)
@@ -222,6 +229,70 @@ def test_retention_truncation_is_visible_as_dropped_not_as_fewer_writes(tmp_path
     assert any("dropped" in g or "滚动丢弃" in g for g in out["verdict"]["gaps"]), (
         "被 retention 滚掉的行不得伪装成「没发生写入」"
     )
+
+
+def test_old_schema_without_dropped_rows_is_unreadable_not_zero(tmp_path):
+    """#263（第 71 轮）：`dropped_rows` 键缺失 ≠ 「retention 从没丢行」。
+
+    写入者 `risk/_adaptive_tuning_closed_loop.py:507` 从 #251 起才落这个键，之前的账本
+    没有它。旧口径 `_as_int(None)` 把它折叠成 0，于是 11-23 的 50 行账本被读成
+    「丢弃 0 行」——证据缺失伪装成干净结论，与 #262 的「把代码搬出口径」同一族。
+    """
+    out = _collect(
+        tmp_path,
+        [_row() for _ in range(2)],
+        ledger_meta={"retention": 400, "dropped_rows": _ABSENT},
+    )
+
+    assert out["ledger"]["rows"] == 2
+    assert out["ledger"]["dropped_rows"] is None, "键缺失必须读成 None，不能是 0"
+    assert any(
+        "dropped_rows" in g and ("不可读" in g or "旧 schema" in g)
+        for g in out["verdict"]["gaps"]
+    ), "丢弃量不可读必须自己说出来，否则缺口消失"
+
+
+def test_numeric_zero_dropped_rows_stays_zero_not_unreadable(tmp_path):
+    """正反例成对：显式 `dropped_rows: 0` 是真「没丢」，不得被 #263 的 None 口径吞掉。"""
+    out = _collect(
+        tmp_path, [_row()], ledger_meta={"retention": 400, "dropped_rows": 0}
+    )
+
+    assert out["ledger"]["dropped_rows"] == 0
+    assert not any("不可读" in g for g in out["verdict"]["gaps"])
+
+
+def test_evidence_paths_are_absolute_regardless_of_cwd(tmp_path, monkeypatch):
+    """#264（第 71 轮）：证据路径必须绝对——实盘 `config.yaml:359` 的 `db_path: data/trading.db`
+
+    只能推出 `data/adaptive_tuning_ledger.json`，读的人不知道看板进程 CWD 就无法复核
+    「到底是哪个文件被读了」（#242 同族：运营者配置的相对路径绕过 data_dir 沙箱）。
+    """
+    ledger = _ledger(tmp_path, [_row()])
+    state = _state(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    out = collect_adaptive_audit(
+        ledger_path=os.path.basename(ledger), state_path="capital_utilization_state.json",
+        now=NOW,
+    )
+
+    assert out["evidence_paths"] == {"ledger": ledger, "state": state}
+    assert all(os.path.isabs(v) for v in out["evidence_paths"].values())
+    assert out["ledger"]["path"] == ledger and out["utilization_loop"]["path"] == state
+
+
+def test_missing_evidence_names_an_absolute_path(tmp_path, monkeypatch):
+    """缺文件时缺口文案也必须给绝对路径，否则「不存在」无法复核。"""
+    monkeypatch.chdir(tmp_path)
+
+    out = collect_adaptive_audit(
+        ledger_path="no_such_ledger.json", state_path="no_such_state.json", now=NOW
+    )
+
+    gaps = " ".join(out["verdict"]["gaps"])
+    assert str(tmp_path) in gaps
+    assert out["evidence_paths"]["ledger"] == os.path.join(str(tmp_path), "no_such_ledger.json")
 
 
 # ── B. 阈值放松决策快照：四种磁盘形态必须彼此可区分 ────────────────────

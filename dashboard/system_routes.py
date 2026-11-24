@@ -33,7 +33,8 @@ def register_routes(app):
             # 检查交易系统进程是否运行
             import subprocess
             result = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq python.exe'],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace")
             running_processes = len([l for l in result.stdout.split('\n') if 'python.exe' in l])
 
             # 检查WebSocket连接状态

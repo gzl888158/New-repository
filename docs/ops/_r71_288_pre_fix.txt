@@ -1,0 +1,25 @@
+# 第71轮 #288 改前红证（引擎进程身份活不过第一次 StructuredLogger 实例化）
+# 基线：git show HEAD:kernel/unified_layer.py + git show HEAD:main.py（两文件同时回退）
+# 复现法：两文件 cp 备份到 %TEMP% → 覆盖为 HEAD 版 → 跑 tests/unit/test_r71_process_identity_288.py → 立即还原
+# 还原核对：restored_ul=True restored_main=True（cmp 逐字节 identical）
+# 红跑不导入 main.py（那会真起引擎）——入口判据走源码文本锚点，内核判据走 loguru sink 捕获。
+
+== 实盘取证（本轮新增）==
+data/logs/system_2026-11-24.log：08:10:59 起 pid=0 且 component=unknown 的行 17,471 条；
+08:10:59 之前 pid=64316 标 dashboard 的行 67,053 条。⇒ 引擎整窗无主，不是「main.py 没配」：
+main.py:setup_logging() 早就 configure 了 proc_role=engine，是 StructuredLogger.__init__ 无条件退回 unknown/0。
+
+== 改前（HEAD 码）4 failed / 2 passed ==
+E   AssertionError: #288 实例化把入口身份抹回了 'unknown' ⇒ 引擎每一行日志无主（实盘 17,471 行 pid=0）
+E   AssertionError: assert 'unknown' == 'engine'
+E   AssertionError: #288 main.py 未通过入口判据认领 engine 身份
+E   assert False is True
+FAILED tests/unit/test_r71_process_identity_288.py::TestClaimedIdentitySurvivesInitialization::test_claim_then_init_keeps_engine_identity
+FAILED tests/unit/test_r71_process_identity_288.py::TestClaimedIdentitySurvivesInitialization::test_repeated_inits_never_reclaim_or_erase
+FAILED tests/unit/test_r71_process_identity_288.py::TestClaimedIdentitySurvivesInitialization::test_main_py_actually_claims_at_entry
+FAILED tests/unit/test_r71_process_identity_288.py::TestClaimedIdentitySurvivesInitialization::test_successful_claim_sets_the_flag
+========================= 4 failed, 2 passed in 0.78s =========================
+
+== 改后（工作副本：_identity_claimed 守卫 + main.py 入口认领）==
+tests/unit/test_r71_process_identity_288.py + tests/unit/test_210_log_process_identity.py ⇒ 13 passed in 0.86s
+正例对照 2 条改前改后都绿：未认领进程仍落 unknown/0（#210 原意＝失败可见），#256 的入口拒领仍生效。

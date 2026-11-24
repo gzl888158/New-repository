@@ -1,0 +1,41 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 27 items / 23 deselected / 4 selected
+
+tests\unit\test_258_adaptive_audit.py F.FF                               [100%]
+
+================================== FAILURES ===================================
+_________ test_old_schema_without_dropped_rows_is_unreadable_not_zero _________
+tests\unit\test_258_adaptive_audit.py:248: in test_old_schema_without_dropped_rows_is_unreadable_not_zero
+    assert out["ledger"]["dropped_rows"] is None, "键缺失必须读成 None，不能是 0"
+E   AssertionError: 键缺失必须读成 None，不能是 0
+E   assert 0 is None
+_____________ test_evidence_paths_are_absolute_regardless_of_cwd ______________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_258_adaptive_audit.py:280: in test_evidence_paths_are_absolute_regardless_of_cwd
+    assert out["evidence_paths"] == {"ledger": ledger, "state": state}
+E   AssertionError: assert {'ledger': 'a...n_state.json'} == {'ledger': 'C...n_state.json'}
+E     
+E     Differing items:
+E     {'state': 'capital_utilization_state.json'} != {'state': 'C:\\Users\\A\\AppData\\Local\\Temp\\pytest-of-A\\pytest-2041\\test_evidence_paths_are_absolu0\\capital_utilization_state.json'}
+E     {'ledger': 'adaptive_tuning_ledger.json'} != {'ledger': 'C:\\Users\\A\\AppData\\Local\\Temp\\pytest-of-A\\pytest-2041\\test_evidence_paths_are_absolu0\\adaptive_tuning_ledger.json'}
+E     Use -v to get more diff
+________________ test_missing_evidence_names_an_absolute_path _________________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_258_adaptive_audit.py:294: in test_missing_evidence_names_an_absolute_path
+    assert str(tmp_path) in gaps.replace("\\", os.sep)
+E   AssertionError: assert 'C:\\Users\\A\\AppData\\Local\\Temp\\pytest-of-A\\pytest-2041\\test_missing_evidence_names_an0' in '调参账本文件不存在: no_such_ledger.json（无写入方或被删除） 资金利用率状态文件不存在: no_such_state.json'
+E    +  where 'C:\\Users\\A\\AppData\\Local\\Temp\\pytest-of-A\\pytest-2041\\test_missing_evidence_names_an0' = str(WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-2041/test_missing_evidence_names_an0'))
+E    +  and   '调参账本文件不存在: no_such_ledger.json（无写入方或被删除） 资金利用率状态文件不存在: no_such_state.json' = <built-in method replace of str object at 0x0000015149B0E320>('\\', '\\')
+E    +    where <built-in method replace of str object at 0x0000015149B0E320> = '调参账本文件不存在: no_such_ledger.json（无写入方或被删除） 资金利用率状态文件不存在: no_such_state.json'.replace
+E    +    and   '\\' = os.sep
+=========================== short test summary info ===========================
+FAILED tests/unit/test_258_adaptive_audit.py::test_old_schema_without_dropped_rows_is_unreadable_not_zero
+FAILED tests/unit/test_258_adaptive_audit.py::test_evidence_paths_are_absolute_regardless_of_cwd
+FAILED tests/unit/test_258_adaptive_audit.py::test_missing_evidence_names_an_absolute_path
+================= 3 failed, 1 passed, 23 deselected in 1.16s ==================

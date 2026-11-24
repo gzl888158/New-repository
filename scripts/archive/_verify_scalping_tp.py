@@ -6,7 +6,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 1. 语法编译
 r = subprocess.run(
     [sys.executable, "-m", "py_compile", os.path.join(BASE, "strategies", "scalping_strategy.py")],
-    capture_output=True, text=True, cwd=BASE,
+    capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=BASE,
 )
 print("py_compile scalping_strategy.py rc=", r.returncode, r.stderr.strip() or "OK")
 

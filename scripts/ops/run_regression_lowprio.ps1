@@ -27,6 +27,17 @@ if (-not (Test-Path $py)) {
     exit 2
 }
 
+# #236：背书完整性——回归一旦启动，任何 .py / complexity_baseline.json 的保存都使该份
+# 背书测的不是它声称的那份代码（第 52 轮实证 2 failed 同源脏手）。先记录起点，收尾时核对。
+# 守卫自身要求 UTF-8 模式（#223）：`-X utf-8` 这类拼错会被解释器静默忽略 ⇒ 直接拒绝开跑。
+$guard = Join-Path (Get-Location) 'scripts\ops\py_mutation_guard.py'
+$marker = "$Out.mutation-marker"
+& $py -X utf8 $guard stamp --marker $marker
+if ($LASTEXITCODE -ne 0) {
+    Write-Output "MUTATION-STAMP-FAILED rc=$LASTEXITCODE：没有起点就无法证明背书干净，拒绝开跑"
+    exit 4
+}
+
 $pi = Start-Process -FilePath $py `
     -ArgumentList '-m', 'pytest', 'tests/', '-q', '--ignore=tests/integration/test_capital_integration.py' `
     -NoNewWindow -PassThru `
@@ -60,5 +71,11 @@ Write-Output "SUMMARY: $($summary.Line.Trim())"
 if ($summary.Line -match '[1-9][0-9]* (failed|error)') {
     Write-Output "REGRESSION-FAILED"
     exit 1
+}
+# #236：汇总行通了还不等于背书可用——启动后改过代码的「通过」是假通过。
+& $py -X utf8 $guard check --marker $marker
+if ($LASTEXITCODE -ne 0) {
+    Write-Output "ENDORSEMENT-VOID（#236）rc=$LASTEXITCODE：回归启动后有 .py/基线保存，本份背书作废，必须复跑"
+    exit 4
 }
 exit 0

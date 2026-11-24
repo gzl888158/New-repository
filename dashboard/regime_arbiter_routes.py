@@ -29,6 +29,7 @@ from loguru import logger
 from core.arbiter_audit import (
     DEFAULT_TAIL_BYTES,
     DEFAULT_WINDOW_SECONDS,
+    authoritative_conflict_log,
     collect_arbiter_audit,
 )
 
@@ -91,10 +92,12 @@ def _conflict_log_path(arbiter=None):
     try:
         import dashboard_api
 
-        from services.regime_arbiter import RegimeArbiter
-
         cfg = dict((getattr(dashboard_api, "config", None) or {}).get("regime_arbiter") or {})
-        return RegimeArbiter._resolve_conflict_log(cfg)
+        # 解析器在 core 侧（`core→services` 是既有包级边，`dashboard→services` 不是）；
+        # 返回 None＝这条路走不通，继续退回磁盘推断，而不是把诊断口变成 500。
+        resolved = authoritative_conflict_log(cfg)
+        if resolved:
+            return resolved
     except Exception as exc:  # noqa: BLE001 - 解析器在测试会话会 fail-loud（#285），退回磁盘推断
         logger.debug(
             f"[REGIME-ARBITER] _resolve_conflict_log 不可用，退回 sqlite 同目录: "

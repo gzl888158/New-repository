@@ -32,6 +32,22 @@ DEFAULT_WINDOW_SECONDS = 3600
 DEFAULT_SUPPRESS_SECONDS = 60.0
 
 
+def authoritative_conflict_log(cfg: Optional[Dict[str, Any]]) -> Optional[str]:
+    """用调用方给的 config 现算权威冲突账本路径（#269/#272）。
+
+    放在 core 而不是 dashboard：架构门禁的包级口径里 `core→services` 是既有边，
+    `dashboard→services` 不是——为一条路径解析给看板新开一条依赖方向，等于把
+    #293 登记过的耦合再扩一次。`services` 侧走惰性导入，本模块被非看板进程导入时
+    不因此拉起仲裁器。
+    """
+    try:
+        from services.regime_arbiter import RegimeArbiter
+
+        return _abs_path(RegimeArbiter._resolve_conflict_log(dict(cfg or {})))
+    except Exception:  # noqa: BLE001 - 解析器不可用＝退回磁盘推断，不是诊断口的失败
+        return None
+
+
 def _abs_path(path: Optional[str]) -> Optional[str]:
     """证据路径一律绝对化（#264）——相对量换 CWD 就读到另一份文件。"""
     if not path:

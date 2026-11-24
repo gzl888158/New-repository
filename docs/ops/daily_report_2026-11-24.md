@@ -917,3 +917,209 @@ conflicts_logged + Σ(行内 suppressed_repeats) + suppressed_repeats == conflic
    15/15 ENGINE 快照缺 `streak_lock_active` ⇒ fail-open 抬锁）；**#288 引擎身份认领**是它的前置。
 3. 运营者待签字：③ #275 未知币 fail-closed、④ 告警投递凭据（#148/#241）、⑤ receipt-ledger 瘦身（#139）、
    ⑥ 遗留 ③⑤⑦、⑦ #286 暂停语义。
+
+---
+
+## 九十五、第 73 轮·写点普查（只读）＋ #282 双写主收敛设计：**「参数写入单一入口」这句话在代码里存在，但门只有一个人上过**
+
+代码 `677f35b`（探针＋取证＋设计文档，零生产 `.py` 改动）。**未重启**（运营者决定：r71＋r72 同批待令）。
+取向仍是**接线而不是加严**：本轮一个写侧字节都没改，只把「谁在写、写到哪本账、谁能反驳」量清楚。
+
+### 1. 结论（一句一条）
+
+1. 同一个「运行时参数」概念在本仓有 **4 个互不认账的权威面**：磁盘 `config.yaml`（**5 个写主、跨 2 进程、全部非原子、全部 CWD 相对**）、
+   进程内 live config（**32 个活对象写点，只有 3 条走 `hot_reload_config` 正门**）、两份互不引用的账本、
+   以及被测试会话写过的 `audit.jsonl`。
+2. `ParameterWriteGateway` 自称「参数写入单一入口」，生产写点**恰好 1 个**，而它**同函数的兄弟分支绕过它**
+   （逐币种调参直写 `currencies.symbol_overrides`，无白名单/幂等/冷却/审计）；网关白名单 18 键里
+   **没有自适应层最常写的 `min_signal_quality`** ⇒ 这就是 #259「账本冻结」的机制解释：**门内没有它的键，门外的人不进门**。
+3. **#282 的分子第一次可测**：五个写主带行号、带落盘调用形态、带可达性；且有**不依赖日志的物理证据**
+   （`config.yaml` mtime 与 `config_versions/` 最新备份）证明今日五把钥匙都没开过这扇门。
+4. 我上一段会话把网关写成「零生产写点」是错的（按 `def` 行 grep 的错读），**正确数是 1**——已在 #307 记录更正。
+   同类错读若流向结论会把「死门」误判成「无人用」，两者修法完全不同。
+
+### 2. 分母与谓词自证（先证工具再读数）
+
+探针 `scripts/ops/_r73_writer_census_probe.py`，取证 `docs/ops/_r73_writer_census.txt`（14:1x 跑）。
+五个谓词各带正例＋反例＋分母：P1 十类命中自证（正例类别 **12/12**、反例误报 **0**、接收者四档全有正例）、
+P1′ config.yaml 合取谓词（正例函数 6 个全中、**反例误判 0**、CWD 相对标记 5／绝对标记 1、嵌套只归外层）、
+P2 写入者存活、P3 审计写主两路归因、P4/P5 实盘事件计数。
+
+- 分母：**493 文件 / 249,844 行 / 1,467,158 AST 节点 / `parse_errors=0`**，与 `complexity_freeze` 同一口径
+  且**逐字节相等**（首跑我报 250,263，差 419＝`count("\n")+1` 给每个换行结尾文件凭空 +1 ⇒ 已改同源，记为探针自捕第 9 项）。
+- 命中 166 条／11 类：`state_persist_call` 49、`setattr_on_instance` 37、`strategies_direct_write` 20、
+  `dynamic_allocations_write` 20、`tuning_ledger_booking_call` 10、`lifecycle_audit_singleton` 10、
+  `hot_reload_config_call` 5、`config_yaml_writer` 5、`file_write_in_data` 5、`rollback_config_call` 3、
+  `strategies_update_call` 2。排除项一律带原因桶（`unresolved_receiver` 5／`local_accumulator` 4／`live_instance_attr` 1），不丢弃。
+- 带 BOM 的生产文件 **1 个**：`strategies/grid_strategy/_grid_strategy.py`（1,208 行）。它在 `files`/`total_loc` 分母内，
+  但 `complexity_freeze.py:138` 用 `read_text(encoding="utf-8")` 读 ⇒ `ast.parse` 抛 `SyntaxError` ⇒
+  `:115-118 except SyntaxError: return {}` **静默跳过**；实测该文件在 utf-8-sig 下有 `__init__`=308 行、`_build_grid`=178 行
+  两条 ≥150 软上限函数，而基线 `functions` 101 条里该文件 **0 条** ⇒ **它至今对函数冻结门禁隐形**（#306）。
+  这个 `except` 无计数、无报告，未来任何真·语法坏的生产文件同样隐身。
+
+### 3. 磁盘 `config.yaml`：五个写主（#308）
+
+| | 站点 | 落盘 | 进程 | 可达性 |
+|---|---|---|---|---|
+| W1 | `analysis/strategy_optimizer.py:946 persist_config` | `open@1020`+`yaml.dump` | engine | **3 处**（`core/auto_optimization_loop.py:251`、`orchestration/scheduler/_analysis.py:235`、`services/analysis_service.py:54`） |
+| W2 | `analysis/strategy_optimizer.py:1053 rollback_config` | `shutil.copy2@1088` | engine | 1 处（`dashboard/param_opt_routes.py:327`，`rule_opt = scheduler.optimizer`） |
+| W3 | `core/strategy_manager.py:1339 persist_config_yaml` | `open@1359`+`yaml.dump` | engine | **0 处**（def 之外仅探针/tests 引用）⇒ 唯一 read-modify-write 形状的正门，无人走 |
+| W4 | `dashboard/ops_data_routes.py:330 toggle_strategy` | `open@352`+`yaml.dump` | **dashboard** | HTTP（看板策略开关） |
+| W5 | `dashboard/system_routes.py:180 update_config` | `open@230`+`yaml.dump` | **dashboard** | HTTP，仓内零消费者；自带与网关**不同**的白名单（`strategies.`/`currencies.`/`dashboard.` 前缀） |
+
+物理证据（绕开 #288 身份缺口，不依赖任何日志 sink）：`config.yaml` mtime **2026-11-22 14:49:19**，
+git 末次提交 `ca441e4 2026-11-22 14:58:29`；`config_versions/` 最新备份 **10-20 19:19:34**（94 个文件）
+⇒ 今日无一次 W1–W5 落盘，且 W1/W2 自 10-20 未跑过（顺带：30 天备份清理只在 `persist_config` 内部执行，它不跑目录就只增不减）。
+
+危害按「能否静默改变下一笔下单的输入」排序：① **W1 用 init 快照把整棵 `strategies` 子树＋`trading.*`＋
+`currencies.tier{1,2,3}_settings` 全量覆盖**，scheduler 可达 ⇒ 快照之后由 W4/W5/人工编辑的磁盘值会在下次优化落盘时被**静默回退**
+（与 #251/#252 定性的「自适应层写的是快照字典」同病根，这次落在磁盘）；② `dynamic_allocations` 20 个无主写点直进仓位分配；
+③ AGI symbol 旁路绕过网关写 live config 且即时生效；④ W4/W5 跨进程 `open(...,'w')` 截断式写（半写即清空配置文件）；
+⑤ **同名 `rollback_config` 语义相反**——`StrategyManager.rollback_config`（`:1257`）只走 `hot_reload_config`
+⇒ **改内存不改磁盘**，`StrategyOptimizer.rollback_config` 只 `copy2` ⇒ **改磁盘不改内存**（自己打印「需重启才生效」），
+而看板两个回滚出口各调一个；⑥ `audit.jsonl` 被测试写 ⇒ 不碰钱，但「谁暂停了策略」不可答。
+
+### 4. 进程内 live config（#257 有了分子）
+
+`strategies_direct_write` 20 命中 ⇒ 活对象 **10**（sanctioned 2，全在 `core/strategy_manager.py:1196/1198`；
+bypass 8：`analysis/ab_testing.py:221`、`analysis/strategy_optimizer.py:882`、`dashboard/ops_data_routes.py:340/342/343`、
+三个策略 mixin 的 `apply_param_update`）；`strategies_update_call` 2 ⇒ sanctioned 1 ＋ bypass 1
+（`risk/adaptive_controller.py:1108`）；`dynamic_allocations_write` **20 条全部 bypass、零 sanctioned 所有者**
+（`risk/_adaptive_sizing.py` 7、`risk/_adaptive_signal_relaxation.py` 3、`risk/adaptive_controller.py` 7、
+`analysis/contribution_analyzer.py:202`、`risk/_adaptive_capital_utilization.py:625`、`risk/_adaptive_orphan_positions.py:561`）。
+`hot_reload_config` 调用点 5 处，**2 处依赖 `trigger_validation` 默认值 True**
+（`analysis/strategy_optimizer.py:910`、`orchestration/scheduler/_decision_loops.py:332`）——默认值即策略，读码人看不出这两次会触发校验；
+另 2 处显式 `trigger_validation=False`（`core/strategy_manager.py:1270` 回滚、网关 `rollback()`）⇒ **回滚一律不过守卫**。
+
+### 5. 两份账本与网关（#305/#307）
+
+| 账本 | 状态 |
+|---|---|
+| `data/adaptive_tuning_ledger.json` | 容器键仅 `['cooldown','ledger']`；50 行；`written_at`/`retention`/`dropped_rows` **KEY_ABSENT**；`pid` 全 None；末行 04:44:32；mtime **08:07:42＝早于 boot 08:10:55**；来源 `execution_quality` 28／`auto_tune` 22 |
+| `data/parameter_write_audit.jsonl` | 1,928 行；mtime **11-21 19:40:54（冻结 3 天）**；`param` **100% leverage**；`source` **100% agi_param_adaptation**；`result` applied 794／rejected_cooldown 1031／failed 103；`request_id` 恒 null |
+
+同一时刻 `data/strategy_manager/state.json` 心跳 age **14.9 s**（< 2×60 s）⇒ `engine_writer_alive=True`。
+所以「账本没新行」＝**没有写事件**，不是「写者死了」；反之 `written_at` 缺失也不等于坏。
+**事件门控的时间戳不能当存活信号**（#305），它与 #265（mtime 会被 state-guard 字节相同重写，故也不是存活信号）
+是一枚硬币的两面 ⇒ 账本要同时落 `last_event_at` 与 `writer_heartbeat_at`，读者比二者差。
+
+### 6. 生命周期审计写主归因（#304，两路同时成立才敢下结论）
+
+`kernel/strategy_audit.py:37` 的 `log_path` 是 CWD 相对默认参数、**不可注入**；`load_from_file()`（:132-161）
+让每个新进程从磁盘末条续上 `_prev_hash` ⇒ **`verify()` 的 `valid=True` 只证链连续，不证只有一个写主**。
+今日 16 行（5 pause＋5 exit＋6 prelaunch_allow）里 **10 行命中 fixture 签名**（00:58/10:01/10:19/12:09/12:38 成对），
+而这 10 行在 6 个实盘 sink（308,713 行）内**配对 `AUDIT [...]` INFO 行 = 0 条**；未签名 6 行**逐条有配对**
+（08:11:11×3、08:12:25、08:12:46×2）⇒ 结论＝**测试会话写入**（内容签名＋日志配对，#289/#297 口径）。
+历史侧 `duplicate_event_id` 148 行、`哈希链断裂` 57 处（并发追加才断，顺序重启无缝续链）互证多写主。
+行字段集**没有 `pid`**，故本轮所有归因都靠内容签名而非身份字段（#288 未装载）。
+
+### 7. 实盘事件计数（#259 第二写门今日确未开）
+
+boot 起点取自今日首条「P12: State loaded」＝**08:11:02**；4 个实存 sink 共 **313,142 行**，
+正例对照 `AUDIT [prelaunch_allow` 命中 **18**（boot 后 6）⇒ 扫描有效。
+七个 hot_reload/闭环指纹全部 `all_day=0 since_boot=0`，历史正例 4081/317/148/189/53/16 说明字面量本身可命中；
+`auto_tune_skip` 82（全日）/15（boot 后）。**但 `hot_reload_failed` 与五个 `cfgw_*` 字面量历史 0 正例**
+⇒ 它们的「0」不得读作「未发生」，须先补可证伪正例（列入 B0）。
+看板进程在跑但 `dashboard_api.py` 里没有 `logger.add` ⇒ W4/W5 的行落哪个 sink 未证，其「0」只读作「本窗未见」。
+历史窗分母：7,800,600 行 / 27 文件 / 覆盖 20261025→20261124（含轮转 zip）。
+
+### 8. 设计（`docs/config_write_owner_plan.md`，只给判据不给码）
+
+权威面矩阵：`config.yaml`→唯一 writer＝补接线后的 `persist_config_yaml`，W1/W4/W5 改**带来源的 diff 申请制**；
+engine live config→唯一入口 `hot_reload_config`，`dynamic_allocations` 20 点收敛到 `risk/dynamic_allocator` setter、
+AGI symbol 旁路进门；dashboard 侧**明确不拥有**运行时参数权威（W5 只写盘＋发事件）；两份账本合一或强制互认 `request_id`；
+`audit.jsonl` 路径可注入＋行内 `pid`/`writer`＋新 session 段（保留链连续但不伪装单写主）。
+分 **B0 可见性 → B1 路径与原子性 → B2 写主收敛 → B3 账本合一**，
+每批独立可回滚；**B1 须在 r71＋r72 激活批之后**（#288 身份装载后才能验证新写主归因），
+**B2 含真实行为改动（W1 不再全树覆盖＝优化结果不再自动落盘）须运营者签字**，且任何触碰
+`services/regime_arbiter.py` 行为的一批必须同批带上 #287。
+
+### 9. 本轮登记与更正
+
+新登记 **#304**（审计路径不可注入⇒测试写实盘）、**#305**（`written_at` 事件门控≠存活）、
+**#306**（复杂度门禁 BOM 失明，1,208 行文件在函数分母里隐身）、**#307**（网关死门＋symbol 旁路＋
+白名单无自适应键＋账本冻结）、**#308**（五个非原子 config.yaml 写主跨 2 进程＋同名 rollback 二义）、
+**#309**（探针自捕 9 项：ast.walk BFS、接收者未解析即丢、callee 默认参数、嵌套下标、ANSI 前缀失明、
+`_call_name` 只取末段致谓词静默空返回、行数口径与门禁不同源、两处 JSON 键名靠猜、
+**「同函数体」合取≠「同目标」**）。
+**核心教训两条**：探针给的**假写主**比漏掉的写主更危险（它会让人去修一条不存在的旁路）——
+`start.py::main` 就是这样一条假阳性（`"config.yaml"` 在预检 dict，真正写的是 `data/startup_status.json`）；
+静默返回空的谓词与正确的谓词**输出完全一样**，所以合取谓词的正例必须同时验「命中」与「不多命中」。
+
+### 10. 资金面（只读，零动作）
+
+14:20 复核：心跳 pid **65972**、age **0.4 s**、uptime **22,148.5 s** ⇒ boot 08:10:59 以来**无计划外重启**；
+`risk_status.json` 14:19:23 由引擎按节拍写、`is_paused=true` **保持**（运营者决定②）、
+`current_drawdown=0.004320`、`effective_peak=30.028376772379342`、`writer=None`
+（r72 未装载，与「键缺失≠值为否」判据一致）；`kill_switch_state.json` **mtime 11-23 14:25:37 未变、`enabled=false`**；
+`active_orders=0`、今日成交 **0 笔**（分片同 0）、`order_attempts` 今日 **8,398**
+⇒ 「限流开仓」姿态未变，不是无资金（11-24 00:18:03 注资后 equity≈29.5 ≥ 5.00 最小名义）；
+`backup_state.py --label pre_regression_r73` 14:19:03 **VERIFY OK**（trading.db 93,405,184 B integrity=ok、
+orders.db 10,756,096 B integrity=ok、45 json）。**未注资（#255）、未解除暂停、未重锚峰值、未动 KillSwitch、无安全削弱类改动。**
+
+### 11. 收口期第一次回归红：背书作废 → #311/#312（本轮自己的码，不是被测系统）
+
+**读数顺序即结论**（#290/#299 同课：先红后绿，反读就变成「本轮绿了」）：
+
+1. 14:19:14 STAMP（`commit=677f35b`，`files=1019`）→ 14:24:38 汇总行
+   **`1 failed, 6993 passed, 49 warnings in 324.09s`**（`docs/ops/_r73_regression_1st_red.txt`，原件已改名留证）
+   ⇒ **该份背书作废**，不能用它闭环。r72 的 6,994 与本轮的 6,993+1 总数相同＝同一批用例，
+   不是有人删了测试。
+2. 唯一红：`tests/unit/test_r72_arbiter_visibility_272.py::test_272_route_returns_the_audit`
+   `assert body["window"]["rows"] == 1` → **0**。隔离复跑同一红（4.51 s，非顺序串用）。
+3. **机制是时间，不是代码**：`dashboard/regime_arbiter_routes.py:121` 调
+   `collect_arbiter_audit` **不传 `now=`**，于是 `core/arbiter_audit.py:138 moment = now or datetime.now()`
+   把窗对齐到墙钟；而用例把夹具 ts 写死成 `datetime(2026, 11, 24, 12, 0, 0)` ⇒ **只在 12:00–13:00 之间为绿**。
+   r72 12:1x 绿、本轮 14:19 红，中间没有任何 .py 改动（工作树只有 .md）——这是 **#227 的复发**，
+   而且复发在写下「#227 教训」那一轮的代码里。生产行为（按真实时刻算窗）是对的，**错的是用例**。
+4. 新判据先证它能红：`test_272_route_cases_never_hardcode_a_calendar_now` 改前实测红，
+   并且**一次点出全部 3 个同形用例**（不只是红的那一个）：
+   `test_272_route_returns_the_audit:524`、`test_272_route_clamps_window_and_tail:548`、
+   `test_272_route_writes_nothing:568`。改后整文件 **38 passed**（37＋1 新判据）。
+   修 d1956a8 **只动 `tests/`**：三处换 `_route_now()`（墙钟相对，`now-30 s`），零生产代码改动。
+5. **同形潜伏（登记未红）**：`tests/unit/test_258_adaptive_audit.py:41 NOW = datetime(2026, 11, 23, 21, 30, 0)`
+   喂的也是不传 `now=` 的路由（`dashboard/adaptive_audit_routes.py:121`）；本轮没红的原因是它只断言
+   `ledger.rows`（tail 计数）与 `status ∈ {…}`，而 `moment` 在那条路径上只做读盘参数不做窗过滤
+   （`core/adaptive_audit.py:777-796` 逐条核过）⇒ **潜伏而非现行**。`tests/unit/test_r71_probe_window_kit_289.py`
+   用 `datetime.now() - timedelta(...)`（正确形），`test_global_risk_231_*` 的日期是显式实参——都排除。
+6. **#312（新登记，资金面无关但影响归因）**：同一次隔离跑里 state-guard 报
+   `risk_status.json<-polluted_not_restored`，而读它时 mtime 是 **3 秒前**（14:26:14），值从
+   0.004320 漂到 0.005487、`is_paused` 仍 true ⇒ 写主是引擎，不是测试。机制＝
+   `tests/conftest.py:_LiveWriteSampler` 要「会话内 mtime 改过 **≥2 次**」才判 `live_owned`，
+   而 `risk_status.json` 节拍 30–60 s ⇒ **4.5 秒的会话结构上永远采不到 2 次**，阈值分母里没有
+   「会话时长 / 写主节拍」两项（#123 只把 monitor/enterprise_sync/startup/metrics 移进 `_NEVER_TOUCH`，
+   `risk_status`/`kill_switch` 按资金面要求必须继续快照，不能同样豁免）。取向＝**只加披露不改分类**；
+   属安全相邻，留给单独批并先请运营者确认。
+
+### 12. 二跑背书（首跑作废之后，14:29:56 → 14:38:2x）
+
+1. STAMP `2026-11-24T14:29:56 commit=d1956a8 files=1019` ⇒ 汇总行（`docs/ops/_r73_regression.txt`
+   与包装器 `SUMMARY:` **逐字节相同**）**`6995 passed, 48 warnings in 509.28s (0:08:29)`**，`.err` 0 字节。
+   背书只取汇总行：包装器那行 `exit=` 仍是空（**#137 未修**，`$pi.ExitCode` 不可信），
+   `priority=BelowNormal` 已核（#52/#141 的争用前提照旧成立）。
+2. **计数自证**：r72 总体 6,994 ＝ 首跑 6,993 passed＋1 failed ⇒ 同一批用例；二跑 6,995 ＝ 6,994＋1
+   （#311 那条 AST 判据）。零 failed，无跳过口径变化。
+3. **脏手检查两路**：包装器自带 `[py-mutation-guard] CLEAN …（起点 14:29:56 commit=d1956a8）`，
+   我又按 §九十五·11 首跑那次输出块被截的教训手查一遍
+   `scripts/ops/py_mutation_guard.py check --marker` ⇒ **CLEAN rc=0**；另用 mtime 反查
+   「14:29:56 之后被保存过的 .py」= **空集**。首跑的 STAMP 位点（`.err`、`.mutation-marker`、
+   原始汇总行）与二跑原件一并入库。
+4. **告警数 49 → 48 不作解读**：state-guard 的告警条数在 #312 口径下不是稳定计数（同一文件在两次
+   会话里可被判成不同归属），差额未归因 ⇒ 记「未归因」而不是「改善」。
+5. 回归后资金面只读复核（14:39:0x）：`main.py` 只有 2 个进程——真引擎 pid **65972** 与 venv 桩 **70016**，
+   均起于 **08:10:56** ⇒ 全程无重启；`is_paused=true` 与 `pause_reason`（drawdown 0.7007）原样保持，
+   KillSwitch `enabled=false` mtime **11-23 14:25:37** 未动；`profit_lock_state.json`、`test_created.json`
+   在 `data/` 不存在。
+6. **本轮收口期又自捕一处探针缺陷（#309/#184 同族）**：第一次进程普查把内联码里的 `main.py` 字面量
+   直接喂给 `psutil` 的 cmdline 匹配，于是**匹配到探针自己**，读数 4 个进程（含我这条命令的 bash 包装）；
+   改成运行时拼接 `'main'+'.py'` 后同一判据读出 2 个。这正是台账里「双引擎误判」（#184）的机制，
+   本轮在自己的收口脚本里再现，判据＝**进程谓词必须排除自己（`os.getpid()`）且不得含可自匹配的字面量**。
+
+### 13. next
+
+1. **B0 可见性批**（零行为改动，可与激活批解耦先做）：把 P1′/P5 谓词固化成常驻门禁，给六个历史 0 正例的
+   字面量补可证伪正例，并给 `config.yaml`/`config_versions/` 的 mtime 加只读出口。
+2. r71＋r72 同批激活（**重启由运营者下令**）→ 激活后才能做 B1（路径与原子性），因 #288 身份认领在装载侧才有写主归因。
+3. B2/B3 待签字；已签字项 ③#275 ④告警凭据（#148/#241）⑤#139 ⑥遗留 ⑦#286 按依赖插入。
+4. #296（本地领先 origin）仍开放：六道 CI 门禁当前是手工单点。
+

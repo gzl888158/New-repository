@@ -1,0 +1,6 @@
+[SELF-PROOF] 路由侧谓词：正负例通过=True（合成命中=[('collect_demo_audit', 6), ('collect_demo_audit', 11)] 期望=[('collect_demo_audit', 6), ('collect_demo_audit', 11)]）
+[SELF-PROOF] 用例侧谓词：合成命中=['test_synth_pinned_mtime', 'test_synth_second_hop', 'test_synth_module_const', 'test_synth_epoch_literal', 'test_synth_inline_calendar'] 期望=['test_synth_epoch_literal', 'test_synth_inline_calendar', 'test_synth_module_const', 'test_synth_pinned_mtime', 'test_synth_second_hop'] 通过=True
+[DENOMINATOR] files=380 parse_fail=0 路由驱动 test 函数=9 命中 test 函数=0 命中文件=0
+[SCOPE] 判据收窄披露：字面判据（出现 os.utime 即算）命中=3 → 机理判据（钉到固定瞬间才算）命中=0
+[SCOPE] 收窄后无命中：逐条核对 = ['test_route_is_registered_and_returns_the_audit', 'test_route_never_writes_anything', 'test_route_only_accepts_get']
+[PRODUCTION] dashboard 只读模块=36 省略 now= 的挂钟接线点=[('dashboard/adaptive_audit_routes.py', 'collect_adaptive_audit'), ('dashboard/regime_arbiter_routes.py', 'collect_arbiter_audit')]

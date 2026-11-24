@@ -38,7 +38,18 @@ from core.adaptive_audit import collect_adaptive_audit
 LEDGER_NAME = "adaptive_tuning_ledger.json"
 STATE_NAME = "capital_utilization_state.json"
 
-NOW = datetime(2026, 11, 23, 21, 30, 0)
+def _now():
+    """夹具时间锚点必须取自挂钟，不能写死日历时间。
+
+    第 74 轮 #311：`dashboard/adaptive_audit_routes.py:121` 调聚合器时**不传** `now=`，
+    聚合器内部 `moment = now or datetime.now()`，于是窗与文件年龄一律对齐真实挂钟
+    （`core/adaptive_audit.py:163` 用 mtime 算年龄、`:315` 拿它比 `UTILIZATION_STALE_AFTER_SECONDS=180`）。
+    写死的锚点会让同一份磁盘快照「5 秒前刚写」被读成「过期 65062 秒」——正证见
+    `docs/ops/_r74_route_clock_proof.txt`；常驻门禁见 `tests/unit/test_r74_calendar_coupling_gate_311.py`。
+    """
+    return datetime.now()
+
+
 # #263：旧 schema 的账本压根没有 dropped_rows 这个键（不是值为 0），需要能造出这种形状
 _ABSENT = object()
 
@@ -98,16 +109,17 @@ def _ledger(tmp_path, rows, **meta):
     return str(path)
 
 
-def _state(tmp_path, payload=None, *, age_seconds=5):
+def _state(tmp_path, payload=None, *, age_seconds=5, anchor=None):
+    anchor = anchor or _now()
     if payload is None:
         payload = {
             "utilization_rate": 0.1,
             "status": "low",
-            "timestamp": (NOW - timedelta(seconds=age_seconds)).isoformat(timespec="seconds"),
+            "timestamp": (anchor - timedelta(seconds=age_seconds)).isoformat(timespec="seconds"),
         }
     path = tmp_path / STATE_NAME
     path.write_text(json.dumps(payload), encoding="utf-8")
-    os.utime(path, (NOW.timestamp(), NOW.timestamp() - age_seconds))
+    os.utime(path, (anchor.timestamp(), anchor.timestamp() - age_seconds))
     return str(path)
 
 
@@ -121,11 +133,12 @@ def _collect(
     in_process_status=None,
     tail=10,
 ):
+    anchor = _now()  # 同一份夹具的 mtime 与 now= 必须同源，否则年龄自相矛盾
     return collect_adaptive_audit(
         ledger_path=_ledger(tmp_path, list(rows), **(ledger_meta or {})),
-        state_path=_state(tmp_path, state_payload, age_seconds=state_age_seconds),
+        state_path=_state(tmp_path, state_payload, age_seconds=state_age_seconds, anchor=anchor),
         in_process_status=in_process_status,
-        now=NOW,
+        now=anchor,
         tail=tail,
     )
 
@@ -268,13 +281,14 @@ def test_evidence_paths_are_absolute_regardless_of_cwd(tmp_path, monkeypatch):
     只能推出 `data/adaptive_tuning_ledger.json`，读的人不知道看板进程 CWD 就无法复核
     「到底是哪个文件被读了」（#242 同族：运营者配置的相对路径绕过 data_dir 沙箱）。
     """
+    anchor = _now()
     ledger = _ledger(tmp_path, [_row()])
-    state = _state(tmp_path)
+    state = _state(tmp_path, anchor=anchor)
     monkeypatch.chdir(tmp_path)
 
     out = collect_adaptive_audit(
         ledger_path=os.path.basename(ledger), state_path="capital_utilization_state.json",
-        now=NOW,
+        now=anchor,
     )
 
     assert out["evidence_paths"] == {"ledger": ledger, "state": state}
@@ -287,7 +301,7 @@ def test_missing_evidence_names_an_absolute_path(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
     out = collect_adaptive_audit(
-        ledger_path="no_such_ledger.json", state_path="no_such_state.json", now=NOW
+        ledger_path="no_such_ledger.json", state_path="no_such_state.json", now=_now()
     )
 
     gaps = " ".join(out["verdict"]["gaps"])
@@ -301,7 +315,7 @@ def test_threshold_decisions_and_stats_surface(tmp_path):
     state = {
         "utilization_rate": 0.1,
         "status": "low",
-        "timestamp": NOW.isoformat(timespec="seconds"),
+        "timestamp": _now().isoformat(timespec="seconds"),
         "signal_threshold_adaptation": {
             "scalping": {"reason": "non_relaxable_rejections_dominant", "non_relaxable_rejections": 9}
         },
@@ -325,7 +339,7 @@ def test_never_evaluated_is_not_reported_as_missing_field(tmp_path):
     state = {
         "utilization_rate": 0.1,
         "status": "low",
-        "timestamp": NOW.isoformat(timespec="seconds"),
+        "timestamp": _now().isoformat(timespec="seconds"),
         "signal_threshold_adaptation": {
             "_state": "never_evaluated",
             "pid": 64316,
@@ -347,7 +361,7 @@ def test_marker_and_scalar_entries_are_never_decisions(tmp_path):
     state = {
         "utilization_rate": 0.1,
         "status": "low",
-        "timestamp": NOW.isoformat(timespec="seconds"),
+        "timestamp": _now().isoformat(timespec="seconds"),
         "signal_threshold_adaptation": {
             "_state": "never_evaluated",
             "_audit": {"reason": "自证元数据不该被当成策略决策"},
@@ -376,7 +390,7 @@ def test_allowed_plus_blocked_must_equal_evaluated(tmp_path):
     state = {
         "utilization_rate": 0.1,
         "status": "low",
-        "timestamp": NOW.isoformat(timespec="seconds"),
+        "timestamp": _now().isoformat(timespec="seconds"),
         "signal_threshold_adaptation": {"scalping": {"reason": "x"}},
         "signal_threshold_adaptation_stats": {
             "evaluated": 10, "allowed": 3, "blocked": 5,
@@ -394,7 +408,7 @@ def test_evaluated_but_empty_snapshot_is_called_out(tmp_path):
     state = {
         "utilization_rate": 0.1,
         "status": "low",
-        "timestamp": NOW.isoformat(timespec="seconds"),
+        "timestamp": _now().isoformat(timespec="seconds"),
         "signal_threshold_adaptation": {},
         "signal_threshold_adaptation_stats": {"evaluated": 120, "allowed": 0, "blocked": 120},
     }
@@ -410,7 +424,7 @@ def test_missing_files_are_missing_not_zero(tmp_path):
     out = collect_adaptive_audit(
         ledger_path=str(tmp_path / "nope_ledger.json"),
         state_path=str(tmp_path / "nope_state.json"),
-        now=NOW,
+        now=_now(),
     )
 
     assert out["ledger"]["status"] == "missing"
@@ -425,7 +439,7 @@ def test_parse_error_names_the_exception(tmp_path):
     broken = tmp_path / LEDGER_NAME
     broken.write_text("{not json", encoding="utf-8")
     out = collect_adaptive_audit(
-        ledger_path=str(broken), state_path=_state(tmp_path), now=NOW
+        ledger_path=str(broken), state_path=_state(tmp_path), now=_now()
     )
 
     assert out["ledger"]["status"] == "parse_error"
@@ -435,6 +449,7 @@ def test_parse_error_names_the_exception(tmp_path):
 
 
 def test_utilization_state_age_is_a_liveness_signal_but_ledger_age_is_not(tmp_path):
+    anchor = _now()  # mtime 与 now= 同源 ⇒ 年龄恰好等于 age_seconds，判据可复现
     stale = collect_adaptive_audit(
         ledger_path=_ledger(tmp_path, [_row()]),
         state_path=_state(
@@ -442,11 +457,12 @@ def test_utilization_state_age_is_a_liveness_signal_but_ledger_age_is_not(tmp_pa
             {
                 "utilization_rate": 0.1,
                 "status": "low",
-                "timestamp": (NOW - timedelta(seconds=600)).isoformat(timespec="seconds"),
+                "timestamp": (anchor - timedelta(seconds=600)).isoformat(timespec="seconds"),
             },
             age_seconds=600,
+            anchor=anchor,
         ),
-        now=NOW,
+        now=anchor,
     )
 
     assert stale["utilization_loop"]["stale"] is True
@@ -540,6 +556,12 @@ def test_route_is_registered_and_returns_the_audit(tmp_path, monkeypatch):
     }, "证据面扩到 5 个文件后，路径清单必须逐条可复核（#264 绝对路径契约）"
     assert body["evidence_paths"]["ledger"] == ledger
     assert body["pause_criterion"]["requested"] is True
+    # #311 正证：路由不传 `now=`，年龄按真实挂钟算 ⇒ 刚写的快照必须是「新鲜」。
+    # 夹具锚点一旦写死成日历时间，这条会从 False 静默翻成 True（5s 被读成 65062s 过期）。
+    assert body["utilization_loop"]["stale"] is False, (
+        f"经路由读到的利用率快照被判过期（age={body['utilization_loop']['age_seconds']}s）"
+        "⇒ 夹具锚点没有跟着挂钟走"
+    )
 
 
 def test_route_only_accepts_get(tmp_path, monkeypatch):

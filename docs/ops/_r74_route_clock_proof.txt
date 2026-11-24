@@ -1,0 +1,7 @@
+[CONST] UTILIZATION_STALE_AFTER_SECONDS=180
+[NOW  ] 探针挂钟=2026-11-24T15:35:26（写死锚点 2026-11-23T21:30:00 距此 65126 秒）
+[A 直调·写死锚点] age=5.0 stale=False loop_stale=False
+[B 经路由·写死锚点] age=65133.3 stale=True loop_stale=True  ← 夹具想表达「5 秒前刚写」
+[B 翻转证明] 与 A 同一份磁盘文件，判据结论=已翻转（新鲜→过期）
+[C 经路由·挂钟锚点] age=5.3 stale=False loop_stale=False  ← 修复后的写法
+[结论] 路由用例的时间锚点必须跟着挂钟走；写死日历时间＝把「新鲜」读成「过期」（#311）。

@@ -1,0 +1,28 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0 -- E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collecting ... collected 8 items
+
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_predicate_proves_itself_with_positives_and_negatives PASSED [ 12%]
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_no_route_driven_unit_test_pins_a_calendar_clock PASSED [ 25%]
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_denominator_is_reported_not_assumed PASSED [ 37%]
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_predicate_still_catches_the_original_reds[d1956a8^-tests/unit/test_r72_arbiter_visibility_272.py-test_272_route_returns_the_audit] PASSED [ 50%]
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_predicate_still_catches_the_original_reds[79f2871-tests/unit/test_258_adaptive_audit.py-test_route_is_registered_and_returns_the_audit] PASSED [ 62%]
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_head_fixtures_use_wall_clock_anchors PASSED [ 75%]
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_fixed_file_keeps_no_calendar_anchor_at_all[tests/unit/test_258_adaptive_audit.py] PASSED [ 87%]
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_wall_clock_route_registry_is_closed PASSED [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_wall_clock_route_registry_is_closed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: global_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 8 passed, 1 warning in 5.14s =========================

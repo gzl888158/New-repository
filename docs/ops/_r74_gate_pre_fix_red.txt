@@ -1,0 +1,40 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 5 items
+
+tests\unit\test_r74_calendar_coupling_gate_311.py .F.F.                  [100%]
+
+================================== FAILURES ===================================
+__________ test_311_no_route_driven_unit_test_pins_a_calendar_clock ___________
+tests\unit\test_r74_calendar_coupling_gate_311.py:72: in test_311_no_route_driven_unit_test_pins_a_calendar_clock
+    assert offenders == [], (
+E   AssertionError: 路由用例把时间锚点写死成日历时间（共 9 个路由驱动用例里命中 3 个）：["tests\\unit\\test_258_adaptive_audit.py::test_route_is_registered_and_returns_the_audit:[530] ← ['_state']", "tests\\unit\\test_258_adaptive_audit.py::test_route_only_accepts_get:[551] ← ['_state']", "tests\\unit\\test_258_adaptive_audit.py::test_route_never_writes_anything:[562] ← ['_state']"]；机理见 docs/ops/_r74_route_clock_proof.txt
+E   assert ["tests\\unit...← ['_state']"] == []
+E     
+E     Left contains 3 more items, first extra item: "tests\\unit\\test_258_adaptive_audit.py::test_route_is_registered_and_returns_the_audit:[530] ← ['_state']"
+E     Use -v to get more diff
+_ test_311_fixed_file_keeps_no_calendar_anchor_at_all[tests/unit/test_258_adaptive_audit.py] _
+tests\unit\test_r74_calendar_coupling_gate_311.py:96: in test_311_fixed_file_keeps_no_calendar_anchor_at_all
+    assert left == [], f"{rel} 仍写死日历时间：{left}"
+E   AssertionError: tests/unit/test_258_adaptive_audit.py 仍写死日历时间：[41]
+E   assert [41] == []
+E     
+E     Left contains one more item: 41
+E     Use -v to get more diff
+============================== warnings summary ===============================
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_wall_clock_route_registry_is_closed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_no_route_driven_unit_test_pins_a_calendar_clock
+FAILED tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_fixed_file_keeps_no_calendar_anchor_at_all[tests/unit/test_258_adaptive_audit.py]
+=================== 2 failed, 3 passed, 1 warning in 4.97s ====================

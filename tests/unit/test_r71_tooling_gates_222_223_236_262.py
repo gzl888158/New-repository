@@ -19,12 +19,20 @@ r"""第 71 轮·工具与门禁批（#222 收集面 / #223 编码契约 / #236 �
 测试写在 `testpaths` 之外＝写了但从未执行（第 49 轮实证）；
 `-X utf-8` 这类拼错被解释器**静默忽略**⇒ 中文判词按 cp936 解码抛错 ⇒ `subprocess`
 把该流置 None ⇒ 坏门禁伪装成有结论的门禁。两条都改「穷举 + 通用门禁」而不是单点修补。
+
+= #291（本轮自己制造，第 71 轮）=
+本文件要调用的 `run_regression_lowprio.ps1` 加了中文判词后**再也无法解析**：
+`.ps1` 无 BOM ⇒ Windows PowerShell 5.1 按 ANSI(cp936) 解码 UTF-8 字节，中文按双字节吞字符，
+奇偶错位时把行尾的 `"` 一起吞掉 ⇒ `字符串缺少终止符` ParserError、pytest 从未启动。
+改前版本侥幸过（它的中文字节恰好没有跨到引号），所以这是**潜伏脆弱面**而不是本轮新坑。
+判据＝含非 ASCII 的 .ps1 必须带 UTF-8 BOM，并逐文件真跑 AST 解析。
 """
 from __future__ import annotations
 
 import ast
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -247,3 +255,56 @@ def test_236_runner_is_wired_to_both_ends():
     i_check = text.index("check --marker")
     assert i_stamp < i_pytest < i_summary < i_check, (i_stamp, i_pytest, i_summary, i_check)
     assert "ENDORSEMENT-VOID" in text and "exit 4" in text
+
+
+# ───────────────── #291 回归入口自身的可解析性（编码） ─────────────────
+_BOM = b"\xef\xbb\xbf"
+
+
+def _ps1_encoding_defects(root: Path) -> list[str]:
+    """含非 ASCII 却无 UTF-8 BOM 的 .ps1 ⇒ PowerShell 5.1 按 ANSI 解码，解析结果取决于字节奇偶。"""
+    defects: list[str] = []
+    for ps1 in sorted(root.rglob("*.ps1")):
+        if ".venv" in ps1.parts or "__pycache__" in ps1.parts:
+            continue
+        raw = ps1.read_bytes()
+        if raw.startswith(_BOM) or all(b < 0x80 for b in raw):
+            continue
+        defects.append(ps1.relative_to(root).as_posix())
+    return defects
+
+
+def test_291_predicate_is_falsifiable_on_synthetic_scripts(tmp_path):
+    """谓词必须真的会红：无 BOM + 中文＝缺陷；补 BOM 或纯 ASCII＝放行。"""
+    (tmp_path / "bad.ps1").write_bytes('# 中文判词\nWrite-Output "背书作废"\n'.encode("utf-8"))
+    (tmp_path / "good_bom.ps1").write_bytes(_BOM + '# 中文判词\n'.encode("utf-8"))
+    (tmp_path / "good_ascii.ps1").write_bytes(b'Write-Output "plain ascii"\n')
+    assert _ps1_encoding_defects(tmp_path) == ["bad.ps1"]
+
+
+def test_291_repository_has_no_unparseable_ps1_encoding():
+    assert _ps1_encoding_defects(ROOT) == [], (
+        "#291 这些 .ps1 含非 ASCII 却没有 UTF-8 BOM ⇒ Windows PowerShell 5.1 按 cp936 解码，"
+        "中文可能吞掉行尾引号导致 ParserError（第 71 轮实证：回归因此从未启动）"
+    )
+
+
+@pytest.mark.skipif(shutil.which("powershell") is None, reason="powershell 不可用")
+def test_291_ops_runner_really_parses():
+    """编码判据是间接的——真判据是让 PowerShell 自己解析一遍（0 错误）。"""
+    targets = [p for p in (ROOT / "scripts").rglob("*.ps1") if any(b > 0x7F for b in p.read_bytes())]
+    assert targets, "至少应有一个含中文的 .ps1 被检查到"
+    snippet = (
+        "$t=$null;$e=$null;"
+        "[void][System.Management.Automation.Language.Parser]::ParseFile('{path}',[ref]$t,[ref]$e);"
+        "Write-Output $e.Count"
+    )
+    for ps1 in targets:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", snippet.format(path=str(ps1).replace("'", "''"))],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        assert out.stdout.strip().endswith("0"), (
+            f"#291 {ps1.name} 解析失败：rc={out.returncode} stdout={out.stdout[:200]!r} "
+            f"stderr={out.stderr[:200]!r}"
+        )

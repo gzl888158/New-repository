@@ -1,0 +1,44 @@
+#291（第 71 轮）红证：回归入口脚本自身不可解析——回归从未启动
+生成：2026-11-24 本地  命令：powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ops
+un_regression_lowprio.ps1
+
+## 现象（原样输出，控制台本身是 cp936，故中文已乱码；关键是 ParserError 与 0 个用例）
+```
+所在位置 E:\新建文件夹\okx_quant_trading\scripts\ops\run_regression_lowprio.ps1:60 字符: 96
+
++ ... NT-VOID锛?236锛塺c=$LASTEXITCODE锛氬洖褰掑惎鍔ㄥ悗鏈?.py/鍩虹嚎淇濆瓨锛屾湰浠借儗涔︿綔搴燂紝蹇呴』澶嶈窇"
+
++                                                                         ~
+
+字符串缺少终止符: "。
+
+所在位置 E:\新建文件夹\okx_quant_trading\scripts\ops\run_regression_lowprio.ps1:23 字符: 26
+
++ if ($LASTEXITCODE -ne 0) {
+
++                          ~
+
+语句块或类型定义中缺少右“}”。
+
+    + CategoryInfo          : ParserError: (:) [], ParentContainsErrorRecordException
+
+    + FullyQualifiedErrorId : TerminatorExpectedAtEndOfString
+```
+
+## 定性
+- 报错位置 `run_regression_lowprio.ps1:60 字符: 96`＝本轮 #236 新加的 `ENDORSEMENT-VOID（#236）rc=...` 判词字符串，以及 `:23 语法表达式缺少右 '}'`（第一条错误的级联）。
+- 根因：`.ps1` 存成 **UTF-8 无 BOM**，而 Windows PowerShell 5.1 无 BOM 时按 ANSI(cp936) 解码；UTF-8 中文是三字节，按双字节切分后奇偶错位，行尾的 `"` 被并入前一个假想字符 ⇒ 字符串终止符丢失。
+- **潜伏而非新增**：`git show HEAD~1` 的同名文件（18 行含中文、同样无 BOM）ParseFile=0 错误——它只是字节恰好没跨到引号。⇒ 该入口从有中文那天起就是抛硬币，任何一次文案改动都可能让它静默不可用。
+- 与 #223 同族但不同层：#223 是「子进程输出流编码未声明」，#291 是「脚本源文件自身编码未被识别」。
+
+## 修复
+1. `run_regression_lowprio.ps1`、`_probe_regression_lowprio_diag.ps1` 补 UTF-8 BOM（仅前插 3 字节，正文零改动）。
+2. 新增通用门禁（本文件 test_291_*三条）：含非 ASCII 的 .ps1 必须带 BOM；合成反证证明谓词会红；再对每个含中文的 .ps1 真跑 `Parser::ParseFile` 断言 0 错误（间接判据之上叠真判据）。
+
+## 绿证
+```
+tests/unit/test_r71_tooling_gates_222_223_236_262.py ................ [100%]
+======================== 17 passed, 1 warning in 9.07s ========================
+```
+复跑核对：`ps1_HEAD.ps1`（改前版本）parse_errors=0，本轮提交版本补 BOM 后 parse_errors=0。
+（另注：本次后台任务被判定 `exit code 0` 是管道假象——`| tail` 吞掉了 PowerShell 的真实退码，属 #137 家族；下一次起改用不带管道的后台执行并按 `%TEMP%` 输出文件判读。）

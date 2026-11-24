@@ -676,6 +676,35 @@ def _guard_production_state():
     _guard_end(started)
 
 
+@pytest.fixture(autouse=True)
+def _process_identity_is_not_shared_between_tests():
+    """#302：`StructuredLogger` 的进程身份是**类级可变全局**，用例改完不还原就会串到后面。
+
+    第 72 轮全量回归实测：`test_210_log_process_identity.py::test_process_identity_configuration`
+    直接 `configure_process_identity("test_role", 99999)`、
+    `test_251_tuning_ledger_closure.py::..._claim_only_applies_for_the_matching_entry_script`
+    走到 `claim_process_identity(...) is True` 那一支——两处都只靠 `monkeypatch` 还原 `sys.argv`，
+    没有一个还原 `_identity_role/_identity_pid/_identity_claimed`。于是 #298/#284 的
+    「单测进程从未认领 ⇒ `claimed is False` 是有效结论」在同一会话里读到 `True`（5 failed 里的 3 个），
+    单独跑就绿——**判据随执行顺序变红变绿，正是 #210/#227 那一族**。
+
+    这里按「谓词而不是约定」收口：身份三元组在每个用例前后成对快照/还原，任何用例的泄漏
+    都只影响它自己。loguru 的 `logger.configure(extra=...)` 同样是整进程全局，但它没有可读回
+    的公开快照接口，硬还原要碰私有 `_core`，属安全削弱类改动 ⇒ 只登记（#302 附带项），
+    所以消费身份的判据一律写成「与 `process_identity()` 当场返回值一致」，不写环境态断言。
+    """
+    try:
+        from kernel.unified_layer import StructuredLogger
+    except Exception:
+        yield
+        return
+    keys = ("_identity_role", "_identity_pid", "_identity_claimed")
+    before = {k: getattr(StructuredLogger, k, None) for k in keys}
+    yield
+    for key, value in before.items():
+        setattr(StructuredLogger, key, value)
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _no_test_write_to_live_notification_ledger(request):
     """#148：`data/notification_log.jsonl` 在生产侧没有任何写入者，所以它可以当硬门禁。

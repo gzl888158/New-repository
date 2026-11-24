@@ -124,6 +124,9 @@ def test_301_live_risk_status_never_shows_fixture_shape_during_unit_run():
             [sys.executable, "-X", "utf8", "-m", "pytest", CULPRIT, "-q", "--no-header",
              "-p", "no:cacheprovider"],
             cwd=ROOT, capture_output=True, text=True, timeout=600,
+            # #223：`text=True` 不写 encoding ⇒ 判词按 cp936 解码，中文断言行崩在读取侧
+            # 而不是断言侧，坏门禁伪装成「有结论」。
+            encoding="utf-8", errors="replace",
         )
     finally:
         duration = time.time() - started

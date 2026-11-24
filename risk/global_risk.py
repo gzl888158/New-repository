@@ -456,9 +456,9 @@ class GlobalRiskControl:
                 "last_update": datetime.now().isoformat(),
                 "process_running": True,
                 "circuit_breakers": cb_status,
-                # #298/#288: 写主与分母口径必须随文件落盘——同一个键名 `current_drawdown`
-                # 在引擎和看板两条链上分母不同（#301 就是被 fixture 分母 100.0 顶掉后
-                # 让告警环下发了 global_pause），只读磁盘就能判定这条值是谁按哪个分母算的。
+                # #298/#288: 写主与分母口径必须随文件落盘——`current_drawdown` 在引擎与看板两条链上
+                # 分母不同（#301 就是被 fixture 分母 100.0 顶掉后让告警环下发了 global_pause），读磁盘即可归因。
+                # #303: 本文件有按平台默认编码打开的读点（第 72 轮回归实测 cp936 崩）⇒ 磁盘只留标识符与数值。
                 "writer": _writer_identity(),
                 "drawdown_basis": {
                     "engine_denominator": "effective_peak",
@@ -468,8 +468,8 @@ class GlobalRiskControl:
                         "peak_equity": self._peak_equity,
                         "initial_capital": self.config.get("trading", {}).get("total_capital", 100),
                     },
-                    "cross_process_note": "看板 dashboard/engine.py 用本文件 effective_peak 作分母、"
-                                          "看板自己的 total_equity 作分子",
+                    "dashboard_consumer": "denominator=this file effective_peak, "
+                                          "numerator=dashboard own snapshot total_equity",
                 },
             }
             status_path = "./data/risk_status.json"

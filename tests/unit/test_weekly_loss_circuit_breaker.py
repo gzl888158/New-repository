@@ -125,7 +125,9 @@ def test_weekly_pnl_exported_in_status():
     risk._export_risk_status()
 
     import json
-    with open("./data/risk_status.json", "r") as f:
+    # #303：本文件的读点必须显式声明编码——状态文件按 UTF-8 写，平台默认 cp936 时
+    # 不带 encoding 的 open 会整份 UnicodeDecodeError（第 72 轮回归实测）。
+    with open("./data/risk_status.json", "r", encoding="utf-8") as f:
         status = json.load(f)
     assert status["weekly_pnl"] == pytest.approx(-3.5)
     assert status["weekly_max_loss"] == 0.06
@@ -162,7 +164,7 @@ def test_manual_reset_clears_weekly_pnl():
 
     import json, os
     os.makedirs("./data", exist_ok=True)
-    with open("./data/risk_control.json", "w") as f:
+    with open("./data/risk_control.json", "w", encoding="utf-8") as f:
         json.dump({"action": "reset_pause"}, f)
 
     risk._check_manual_controls()

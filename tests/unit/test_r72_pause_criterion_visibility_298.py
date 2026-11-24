@@ -28,6 +28,8 @@ sizer_not_wired / summary_error）——折叠成一个默认值就是把缺陷�
   必须自己喊出「跨进程不一致」，而不是要运营者反推。
 * [#284] 默认配置下 `sizing_config.regime_amplify_allowed is False` 必须从快照里读得出来。
 * [只读契约] 本批新代码不得引入 `atomic_write_json` / `open(...,"w")` 到审计与看板读侧。
+* [#302] 写主归因一律与**当场读数**相等，不断言「单测进程一般没认领」这种环境默认值。
+* [#303] 全仓 JSON 状态文件 I/O 站点必须显式声明 `encoding`，且门禁自证扫描条数。
 """
 import ast
 import json
@@ -90,6 +92,23 @@ def _read_lived(tmp_path, name):
         return json.load(fh)
 
 
+def _identity_now():
+    """#302：写主归因的参照物必须是**当场读数**，不是"单测进程一般没认领"这种环境假设。"""
+    from kernel.unified_layer import StructuredLogger
+
+    return StructuredLogger.process_identity()
+
+
+def _pin_unknown_identity(monkeypatch):
+    """把身份钉成"入口从未认领"，用来验证 unknown/0/False 这一形状能原样走到磁盘。"""
+    from kernel.unified_layer import StructuredLogger
+
+    monkeypatch.setattr(StructuredLogger, "_identity_role", "unknown", raising=False)
+    monkeypatch.setattr(StructuredLogger, "_identity_pid", 0, raising=False)
+    monkeypatch.setattr(StructuredLogger, "_identity_claimed", False, raising=False)
+    return StructuredLogger.process_identity()
+
+
 # ---------------------------------------------------------------------------
 # 引擎侧：risk_status.json 必须自带写主与分母口径
 # ---------------------------------------------------------------------------
@@ -104,8 +123,11 @@ def test_298_risk_status_export_carries_writer_and_denominators(tmp_path):
         f"（键名相同、两个进程两个分母，见 #282/#301）。实际键={sorted(status)[:8]}..."
     )
     assert set(writer) >= {"role", "pid", "claimed"}, f"#298 writer 形状不完整: {writer}"
-    # 单测进程从未 claim ⇒ claimed=False 是**有效结论**，不是本用例的失败
-    assert writer["claimed"] is False
+    # #302：不断言环境默认值（旧写法 `claimed is False` 在同一会话里被前一个用例认领过身份就变红），
+    # 只断言**落盘值与本进程当场声明的身份逐键一致**——不一致才是 #298 要抓的缺陷。
+    assert writer == _identity_now(), (
+        "#298 落盘 writer 与 process_identity() 当场读数不一致 ⇒ 写主归因不可信"
+    )
 
     basis = status.get("drawdown_basis") or {}
     denoms = basis.get("denominators") or {}
@@ -120,6 +142,42 @@ def test_298_risk_status_export_carries_writer_and_denominators(tmp_path):
     assert status["current_drawdown"] == pytest.approx(
         (LIVE_FIXTURE_PEAK - LIVE_DASHBOARD_EQUITY) / LIVE_FIXTURE_PEAK, abs=1e-9
     )
+
+
+def test_298_unclaimed_identity_reaches_disk_as_unknown(tmp_path, monkeypatch):
+    """#298/#288 的诚实形状：入口没认领身份时，磁盘上必须是 unknown/claimed=False，
+    而不是被兜底成某个角色——按写主归因的读数在实盘上正靠这一格区分。
+    """
+    expected = _pin_unknown_identity(monkeypatch)
+    risk = _make_risk()
+    risk._export_risk_status()
+    writer = _read_lived(tmp_path, "risk_status.json")["writer"]
+
+    assert writer["claimed"] is False and writer["role"] == "unknown"
+    assert writer == expected, "落盘身份必须原样搬运 process_identity()，不得替实盘猜测"
+
+
+def test_298_status_file_stays_readable_without_declaring_encoding(tmp_path):
+    """#303：状态文件里我新加的字段必须纯 ASCII——说明留在注释，磁盘只留标识符与数值。
+
+    第 72 轮全量回归抓到的是 `tests/unit/test_weekly_loss_circuit_breaker.py` 里那句
+    `open(path, "r")`（cp936 ⇒ `UnicodeDecodeError: 0x80`）。生产读点确实全部声明了
+    `encoding="utf-8"`（本文件门禁把它变成机器判据，而不是我的目测），但要更正一句：
+    **这个文件在未暂停时才是 ASCII**——实盘 `pause_reason` 今天就写着中文干预说明，
+    所以「文件是 ASCII」从来不是可依赖的前提，真正的兜底是 `test_303_every_...` 门禁。
+    """
+    risk = _make_risk()
+    risk._export_risk_status()
+    path = os.path.join(str(tmp_path), "data", "risk_status.json")
+
+    raw = open(path, "rb").read()
+    assert raw.isascii(), (
+        f"#303 状态文件必须纯 ASCII：非 ASCII 让不带 encoding 的读点按 cp936 解码即崩"
+        f"（首个非 ASCII 字节位置={next((i for i, b in enumerate(raw) if b > 0x7F), None)}）"
+    )
+    with open(path) as fh:  # 故意不写 encoding：复现那个真实踩坑的读点
+        reparsed = json.load(fh)
+    assert reparsed["drawdown_basis"]["denominators"]["effective_peak"] == LIVE_FIXTURE_PEAK
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +215,12 @@ def test_298_dashboard_criterion_reproduces_the_live_arithmetic(tmp_path):
         f"{LIVE_DISPATCH_VALUE}，实得 {crit.get('recomputed')}"
     )
     assert crit["recomputed_matches"] is True
-    assert crit["numerator_source"] and crit["collected_by"]["claimed"] is False
+    assert crit["numerator_source"]
+    # #302：`collected_by` 判的是"这份判据带没带采集方身份、且与进程当场声明一致"，
+    # 不是"单测进程恰好没认领过身份"——后者随执行顺序翻红（旧写法 claimed is False）。
+    assert crit["collected_by"] == _identity_now(), (
+        f"#298 判据里的采集方身份与 process_identity() 不一致: {crit['collected_by']}"
+    )
     assert crit["denominators_not_used"]["peak_equity"] == 156.97316
 
 
@@ -285,7 +348,9 @@ def test_284_sizer_summary_default_is_amplify_off_and_readable():
     block = ctl._sizing_config_summary()
     assert block["shape"] == "ok"
     assert block["regime_amplify_allowed"] is False
-    assert block["writer"]["claimed"] is False
+    assert block["writer"] == _identity_now(), (
+        "#284 快照里的写主必须与进程当场声明一致（#302：不断言环境默认值）"
+    )
     assert block["kelly_unknown_baseline"] == 0.80
 
 
@@ -405,3 +470,104 @@ def test_298_audit_surface_stays_read_only(rel):
     assert not re.search(r"open\([^)]*,\s*[\"']w", src), f"{rel} 出现写文件调用"
     assert "os.replace(" not in src
     assert "send_command" not in src
+
+
+# ---------------------------------------------------------------------------
+# #303 状态文件的 I/O 站点必须自带编码契约
+# ---------------------------------------------------------------------------
+_IO_NAMES = ("open", "read_text", "write_text")
+_SCAN_PKGS = ("core", "risk", "services", "dashboard", "kernel", "eval", "scripts", "tests")
+
+
+def _json_io_sites_without_encoding(root):
+    """返回 (扫描到的 JSON I/O 站点总数, 其中未声明 encoding 的站点)。
+
+    `scanned` 是**分母**：把「没编码」的站点数当分母会让一条干净的仓库读成 0 站点，
+    于是「0 违规」与「判据根本没跑」长得一模一样（#245/#294 同一课）——调用方必须
+    同时断言分母够大。
+
+    口径边界也写清楚：只判**调用里能直接看出 `.json` 字面量**的站点；路径由变量拼
+    进来的抓不到（与 #223 门禁同一局限）。二进制模式按定义不需要 encoding，剔除。
+    """
+    from pathlib import Path
+
+    root = Path(root)
+    scanned, offenders = 0, []
+    for pkg in _SCAN_PKGS:
+        base = root / pkg
+        if not base.exists():
+            continue
+        for f in sorted(base.rglob("*.py")):
+            if "__pycache__" in f.parts:
+                continue
+            try:
+                tree = ast.parse(f.read_text(encoding="utf-8"))
+            except (OSError, SyntaxError, UnicodeDecodeError):
+                continue
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func
+                name = fn.attr if isinstance(fn, ast.Attribute) else (
+                    fn.id if isinstance(fn, ast.Name) else None)
+                if name not in _IO_NAMES:
+                    continue
+                literals = [n.value for n in ast.walk(node)
+                            if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+                if not any(s.endswith(".json") for s in literals):
+                    continue
+                mode_kw = next((k.value.value for k in node.keywords
+                                if k.arg == "mode" and isinstance(k.value, ast.Constant)
+                                and isinstance(k.value.value, str)), "")
+                mode_pos = next((n.value for n in node.args[1:2]
+                                 if isinstance(n, ast.Constant) and isinstance(n.value, str)), "")
+                if "b" in (mode_kw or mode_pos):
+                    continue
+                scanned += 1
+                if "encoding" not in {k.arg for k in node.keywords if k.arg}:
+                    offenders.append(f"{f.relative_to(root).as_posix()}:{node.lineno}")
+    return scanned, offenders
+
+
+def test_303_predicate_is_falsifiable_on_synthetic_source(tmp_path):
+    pkg = tmp_path / "risk"
+    pkg.mkdir()
+    (pkg / "bad.py").write_text(
+        "import json\n"
+        'json.load(open("./data/state.json", "r"))\n'
+        'json.load(open("./data/state.json", "r", encoding="utf-8"))\n'
+        'raw = open("./data/state.json", "rb").read()\n'
+        'open("./data/state.txt", "w").write("x")\n',
+        encoding="utf-8")
+    scanned, offenders = _json_io_sites_without_encoding(tmp_path)
+    assert scanned == 2, f"判据没在数分母：应扫到 2 个 JSON I/O 站点，实得 {scanned}"
+    assert offenders == ["risk/bad.py:2"], offenders
+
+
+def test_303_every_state_json_io_site_declares_encoding():
+    scanned, offenders = _json_io_sites_without_encoding(ROOT)
+    assert scanned > 20, f"#303 判据空洞：全仓只扫到 {scanned} 个 JSON I/O 站点"
+    assert offenders == [], (
+        f"{scanned} 个 JSON I/O 站点里这些不声明 encoding ⇒ 平台默认 cp936 读到非 ASCII "
+        "即整份 UnicodeDecodeError。实盘 `data/risk_status.json` 今天就带着非 ASCII "
+        "（`pause_reason` 是中文干预说明），所以这不是假想风险：" + ", ".join(offenders))
+
+
+def test_303_live_risk_status_really_is_non_ascii(tmp_path):
+    """正证：`pause_reason` 会把中文带进状态文件——「文件是 ASCII」不是可依赖的前提。
+
+    第 72 轮回归那条 `isascii()` 断言只在**未暂停**的导出形状下成立，它挡不住既有散文；
+    真正的兜底是上一条编码门禁。这里不用 `open(path)` 复现崩溃：回归入口带 `-X utf8`，
+    UTF-8 模式下平台默认编码就是 utf-8，DID NOT RAISE 只证明解释器开关，不证明文件形状
+    ——所以直接按 cp936（运营者机器上的真实默认编码）解码。
+    """
+    risk = _make_risk()
+    risk._is_paused = True
+    risk._pause_reason = "[干预·alert_engine] 最大回撤超过 25%，触发紧急熔断"
+    risk._export_risk_status()
+    path = os.path.join(str(tmp_path), "data", "risk_status.json")
+    raw = open(path, "rb").read()
+    assert not raw.isascii(), "pause_reason 没有把非 ASCII 带进文件 ⇒ 本判据已失效"
+    with pytest.raises(UnicodeDecodeError):
+        raw.decode("cp936")  # 不声明编码的读点在这种形状下必崩
+    assert json.loads(raw.decode("utf-8"))["pause_reason"].startswith("[干预")

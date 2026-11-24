@@ -635,7 +635,8 @@ boot 指纹＋写事件计数）→ **#257/#259 写点审计 ＋ #282 双写主�
 | 磁盘上根本不存在 | `_r52_clean.txt`、`_r52_final.txt`、`_r53_148.txt` | 台账写下时就是空头引用，无从复核 |
 
 - 第三种形态，**命中本轮自己的背书**：`6919 passed` 的原始 stdout 只存在于
-  `%TEMP%71_pytest_out2.txt`（回归入口 `$Out` 默认落 `%TEMP%`），**仓库里一份都没有**——
+  `%TEMP%
+71_pytest_out2.txt`（回归入口 `$Out` 默认落 `%TEMP%`），**仓库里一份都没有**——
   也就是说 §11 那三项自证，换一棵树根本复核不到。已把原件（49,603 B stdout ＋ 130 B marker）
   复制为 `docs/ops/_r71_regression.txt` / `.mutation-marker` 随本次提交入库；对入库副本重跑
   `check --marker` 现读 `[py-mutation-guard] CLEAN 起点 2026-11-24T10:16:50 commit=8e547fa`
@@ -1361,3 +1362,189 @@ orders.db 10,756,096 B integrity=ok、45 json）。**未注资（#255）、未�
 4. 之后按序：③ #311 后续（`test_258_adaptive_audit.py:41` 潜伏 `NOW`）④ #313 常驻化 ⑤ #312（须签字）
    ⑥ 已签字待办 #275／#148／#241／#139／遗留 ③⑤⑦／#286 收口 ⑦ #296 是否推 origin。
 
+
+## 九十八、第 76 轮·r71–r75 同批激活重启 ＋ 装载后验证：**「装载了没有」第一次可以逐条指认，而指认出来的第一条反向结论正是它自己印的**
+
+### 1. 结论（一句一条）
+
+1. **本轮零生产 `.py` 改动**（21 个文件：取证 15 ＋ `scripts/ops/` 探针 6，`git diff --name-only 2cff46a..HEAD` 里没有任何
+   `tests/` 与生产目录文件），取向＝按运营者下令「重启验证，按序执行」做完激活与验证本身，把读出来的六个新缺陷
+   **#322–#327 ＋ 本轮自捕的 #330 全部登记、留下一批修**。
+2. **实盘现在跑的是 r67–r75 全栈**：boot **17:57:03.876**，引擎 pid **66360**，`/api/health restart_count=0`，
+   观察窗内 `main.py` 进程只有真引擎 ＋ venv 桩那一对（created 相差 47 ms）⇒ **重启前后都没有计划外重启**。
+3. **「装载了没有」这句话此前一直靠 `start.py` 打印的一行指纹**，本轮实测它**不落盘**（#330）：
+   `start.py:49-51 log()=print(flush=True)`，三个历史 stdout 件 mtime 全早于本次 boot ⇒ 只能换成
+   **「注册该端点的路由文件由哪个提交引入 ∧ 该端点在实盘进程里应答 ok」** 双证，本轮 2/2 齐全。
+4. **装载后读出来的最重要一条是反向结论自己复发**：`GET /api/adaptive_tuning/audit` 的 `verdict.gaps` 与
+   `pause_criterion.gaps` 都印「没有 criterion 块 ⇒ **#298 未装载**」，而**同一份响应里**
+   `risk_status.writer_field_present=true`、`denominators=dict[3]`、`writer.pid=66360`——#298 明明装载了。
+   这是 #263/#265/#290 那一味药的第 N 次发作，登记 **#322**（`core/adaptive_audit.py:735-738`）。
+
+### 2. 重启链（运营者下令，按既有验证链执行）
+
+1. `backup_state.py --label pre_restart_r76` ⇒ `backup/pre_restart_r76_20261124_175604`，VERIFY OK、`active_orders=0`。
+2. 杀进程前**立即重读** `kernel.process_scope.stack_pids_to_kill()`（#203/#102 口径：不缓存旧清单）→ `stop.py`
+   → `rotate_contaminated_ledgers.py` → `start.py`。
+3. boot 后清单正证（`docs/ops/_r76_restart_forensics.txt`）：`startup sync: local=0 exchange=0 aligned=0 ok=True`
+   窗内命中 **1**、`OrderPatrolService started` **1**、`[告警闭环] 已消费干预信号 global_pause` **1**。
+4. **裸奔窗三个读数**：`boot→消费=41.682 s`、`可开新仓(巡检启动 17:57:23.528)→消费=22.03 s`、
+   `路由注册(17:57:39.802)→消费=5.756 s`——第三个是两份证据相减得到的派生量，写在这里是为了不把三个数当同源。
+   该窗内订单数 **0**（交易所侧 `fills_since_baseline.total=0` 与本地 `active_orders=0` 双向一致）。
+
+### 3. 装载证明：三类证据，只有 C 类可复核
+
+1. **A 类（启动打印的 Git 指纹）＝已失效**：`docs/ops/_r76_load_proof.txt` 里
+   `get_git_commit()=cbdee8d` 与 `git rev-parse --short HEAD=cbdee8d` 比的是**此刻工作树**，
+   不是 17:57:03 装载进内存的那份；boot 时刻读到的 `Git 提交: 2cff46a` 只存在于当时的控制台。
+   `logs/start_run.log` 11-12 16:29:16、`data/start_stdout.log` 10-23 17:24:25、`data/_startout.txt` 10-28 21:18:43
+   ⇒ 候选 3 件、不来自本次 boot **3**。
+2. **B 类（响应里的新字段）＝6/6 命中**：`fold.verdict`、`file_status.state="ok"`、`writer.claimed=true`、
+   `denominators=dict[3]`、`regime_amplify_allowed=false`、`/api/regime_gate/arbiter` 端点存在。
+   反证锚点这次**没有**拿旧取证文件充当：`docs/ops/_r70_probe_postboot.txt` 是另一探针的紧凑渲染，
+   6 个字面量命中 0 只反映渲染格式不同 ⇒ 命中 0 **不可**当反证（#327 同族：字面量判据必须先量过渲染格式；
+   本轮这条判据第一次红，就是我自己把 JSON 形态的字面量写进了一个用等号空格渲染的文件）。
+3. **C 类（路由存在性双证）＝2/2**：`/api/regime_gate/arbiter` 由 `dashboard/regime_arbiter_routes.py` 注册、
+   引入提交 `bbe7d7f`（r72）；`/api/config/file_status` 的路由体 import `core/config_file_audit.py`、
+   引入提交 `2342f87`（r75 B1）。两者都是 HEAD 祖先 **且** 实盘应答 ok ⇒ 代码存在≠代码装载，两个条件缺一不可。
+
+### 4. 装载后判据读数（六个只读端点，探针自证 `路径总数=6 ok=6 非ok=0`）
+
+| 端点 | 本轮读数 | 对应批 |
+|---|---|---|
+| `/api/regime_gate/arbiter` | `fold.verdict="repeat_inside_suppress_window"`、`reported_fold_keys=5`；`verdict.gaps` 3 条＝窗只读尾 4,000,000 B/11,478,238 B（#238）、窗内 29.6% 冲突行 `symbol=None`（#269 归因面）、同折叠键 60 s 窗内落盘 10 次（#271/#287 承诺未兑现）——**没有一条是「未装载」判词** | #272（r72） |
+| `/api/config/file_status` | `state="ok"`、`gaps=[]`、`config_yaml`/`versions` 均为绝对路径、`versions.count=94`、`writable_evidence="read-only…"` | #318/B1（r75） |
+| `/api/adaptive_tuning/audit` | `sizing_config.status="ok"`、四态走 `ok`、`amplify_readable=true`、`regime_amplify_allowed=false`；但 `verdict.gaps` 印 #322 反向结论 | #284（r72）＋#322（新） |
+| `risk_status`（审计内嵌） | `writer` 为 role=engine/pid=66360/claimed=true/entry=main.py、`drawdown_basis.denominators` 三值齐备、`[RECOMPUTE]` 差=0.00e+00 | #288/#298 |
+| `/api/intervention/status` | `global_paused=true`、`risk_paused=true` | #298 消费面 |
+| `/api/health` | `trading_engine healthy`、`restart_count=0` | 装载前提 |
+
+1. **连续 8 轮的 `writer=None` 到此结束**：#288 的认领真的写进了引擎自己的导出，`claimed=true` ∧ `pid=66360`（活着的引擎）。
+2. **#284 的四态按承诺生效**：读得到才给布尔，`regime_amplify_allowed=false` 现在是**测量值**而不是「读不到折叠成的否」。
+3. **#298 的分母可读并且算得回来**：`effective_peak=29.65605802231273`、`peak_equity=156.97316417947096`、
+   `initial_capital=29.654723533112616`；`(peak-equity)/peak` 与磁盘 `current_drawdown` 差 **0.00e+00**。
+4. **#270 的冲突率分母第一次在磁盘上可测**：`denominators.coverage_pct=100.0`、`rows_total=8512`、`rows_with=8512`
+   （每行都带 `arbitrations_total`），headline 窗 3600 s 内 **797 行冲突**、自启动冲突率（磁盘）**0.5989**；
+   `fold` 面 `worst_repeat_key` 直接把 #287 的失效键印出来 ⇒ 融合面现在可证伪，剩下的是行为批而不是可见性批。
+
+### 5. #286 的第三条实测（暂停语义，仍待签字）
+
+1. 机制（前两轮已源证）：boot **不**回读 `is_paused`，且启动回撤 ≥ tier2 时把 `effective_peak` 重锚到当前权益。
+   本轮日志正证：`Startup drawdown 81.11% >= tier2 15.00% (peak=156.97, current=29.66)` ⇒ **本轮就发生了重锚**。
+2. 运营者 17:57:35.054 经 dashboard_web 重新下达 `global_pause`，引擎 17:57:45.558 消费（`[告警闭环]` 正证）。
+3. **新事实**：T+21 复测 `risk_status.json` age **3.9 s**（引擎按节拍在写）而 `is_paused` 仍是 `true`、
+   `pause_reason` 与 `pause_time=17:57:45.558171` 未变 ⇒ **引擎自己的写保住了操作者暂停**，
+   #286 的风险面比「重启即恢复开仓」窄，但「暂停不可跨重启自动恢复」仍然成立。
+4. 干预账本：总行数 100，boot 之后新增 **1**（就是那条 `global_pause`），无引擎自暂停、无自动解除。
+
+### 6. 观察窗（T+21，`docs/ops/_r76_observation_window.txt`）
+
+1. 日志窗自证：总行 **183211**、无时间戳行 **6571**、窗内行 **4833**；级别 INFO 2032 / DEBUG 2197 / WARNING 401 /
+   CRITICAL 14 / ERROR 13，**Traceback 头=0**。
+2. ERROR/CRITICAL 家族首位是 `kernel.manual_override_liveness::observe` 与 `monitoring.alert_manager::send_alert`
+   各 7 —— 都是既有家族（#117/#129 豁免面、#149 告警面），本轮未新增家族。
+3. **事件循环停摆 7 次，全部落在 17:57:11–17:57:45 启动爬坡段**，lag 依次 2.03/2.14/2.06/2.31/2.02/2.64/2.88 s，
+   其后约 21 分钟 **0 次** ⇒ 复现 #128 的因子改判（进程启动/收集突发，不是负载）。
+4. 交易闸门 5 条事件成对判读：boot 后 `OPENED` 17:57:23.523，随后两次 `CLOSED: patrol_api_failed`
+   （18:16:11.451→18:16:27.567＝**16.116 s**、18:17:43.996→18:17:58.763＝**14.767 s**）均自愈——与 #62 既有频率一致，
+   且这两次都发生在回归启动之前。
+5. 进程普查（#313 口径：cmdline 匹配 ASCII 子串 `main.py` ∧ 排除 `os.getpid()`）：python 进程 8，含 `main.py` 2
+   （真引擎 66360 ＋ venv 桩 63544），探针自身 41388 已排除；cmd 文本因 PowerShell 按 cp936 输出而显示乱码，
+   **判据不依赖该文本**（#223 族，已在证据里披露）。
+
+### 7. 新登记（只登记不修，全部带 file:line 与分母）
+
+1. **#323（P1）启动期「发布早于路由注册」吞信号**：`services/signal_processor.py:296-350` 的
+   `setup_signal_routing()` 在策略首次 `publish_signal` 之后才跑，`data/redis_cache.py:85-104` 在无回调时
+   `return False`。实测窗：注册前发布 **3** / 当日发布总数 **1456** = **0.2060%**，且 `reason` 字面量
+   `redis_unavailable_no_callback` **只在 flow stats 里，日志无痕** ⇒ 吞掉的信号在权威日志里不可见。
+2. **#324（P1）发布失败仍写幻影持仓**：`strategies/_trend_base.py:339-390` 丢弃 `publish_signal()` 的
+   fail-closed 布尔，之后无条件写 `_position_state[symbol]` 的 `status:"open"` ＋ `entry_time` 并记「开仓信号」
+   ⇒ 内存里出现从未到达交易所的仓；修复方向＝消费那个布尔，不改判定阈值。
+3. **#322（P2）反向结论复发**：`core/adaptive_audit.py:735-738` 用「`criterion` 块缺失」推「#298 未装载」，
+   但 `criterion` 只由 `eval/alert_evaluator.py:257/342/415/435/456` 在**引擎自暂停**时生产；
+   操作者暂停走 `global_pause` 只带 value（`intervention_history.json` 历史行天然只有 action/reason/timestamp）
+   ⇒ 该判据把「这条暂停不是引擎下的」误说成「代码没装载」。修复＝改为「来源」判词而非「装载」判词。
+4. **#325（P2）口径自相矛盾**：`kernel/signal_funnel.py:87` 的 `_load()` 在 `__init__` 里把（`scope` 字面量在 `:162`）
+   `data/signal_flow_stats.json` 的旧计数回放进 `self._totals`，而快照恒印 `"scope":"current_process"`
+   ⇒ 跨重启累计被标成进程内计数；读 `publish_total=1456` 这类数时必须知道它是哪一个。
+5. **#326（P3）时钟前提**：`scripts/ops/exchange_drift_check.py:168-170` 实测 `clock_skew_ms=10340`，
+   比 OKX **快 10.34 s**，flag `CLOCK_SKEW`（阈值 abs>10000 ms）⇒ 任何「本地时间窗 ∧ 交易所时间戳」的跨源判据
+   都有 10 s 系统偏差，本轮 `equity_bridge.unexplained_residual=-0.0188`（≈0.06%）与之同量级，不作资金异常解读。
+6. **#330（P2）装载指纹不落盘**：见 §3-A。
+
+### 8. 更正：本轮第一条读数被我自己判错，必须留在日报里
+
+1. 已入库的 `docs/ops/_r76_restart_forensics.txt` 第 51-53 行印「`orders.db`（mode=ro）窗内订单
+   `create_time>=boot` 行数=0」——**这条判词作废**：`orders.create_time` 是 epoch REAL，SQLite 里「数字 < 文本」
+   使字符串比较**恒假**（#327(1)），而 `order_attempts.created_at` 是 ISO 带 `T` 的文本，`T` 的字节值大于空格，
+   会把整天 10524 行算进「boot 之后」（该首版读数记在 `scripts/ops/_r76_db_window_probe.py:9`）——两种错指向同一件事：
+   **先量列格式，再选谓词**。
+2. 替代品是 `docs/ops/_r76_db_window_probe.txt`：7 个待判列先测 `fmt`（epoch / iso_text / text_space），
+   6 列可判、`active_orders.created_at` 记 `COL_ABSENT` 不折叠成 0；窗内 `order_attempts` 200 行全为
+   `REGIME_SWITCH 121` ＋ `signal_rejected 79`（reason 首位 `regime=extreme_volatility confidence=0.70` 105、
+   `strategy_priority_blocked` 59、`high_value_symbol_low_equity` 15）。
+3. **「窗内 0 笔下单」的正证不靠那条 SQL**，靠 NON-HOLLOW 全表分母：`order_placed=1380`、`order_filled=903`、
+   `order_rejected=2468`、`order_cancelled=300`，窗内四项均 **0**——分母在，0 才有意义。
+4. 同族第二处：`[JUDGE] boot 后停摆 lag 列表=[]` 与同文件 `停摆=7 次` 并存，起因是先截断到 120 字符再正则取
+   `lag=`（#327(3)）⇒ **派生判词必须与它的计数同源同长**。同族第三处：相对 URI `file:data/orders.db?mode=ro`
+   静默返回空块（#327(2)）⇒ 空块与「没有订单」同形。
+
+### 9. 背书与门禁
+
+**背书（权威那份）**：`7055 passed / 0 failed / 48 warnings in 647.12s (0:10:47)`，STAMP 18:41:17，
+marker `commit=0e15102` / `file_count=1032`；原件 `docs/ops/_regression_20261124_184117.txt`（49,499 B）
+＋ `.err`（**0 B**）＋ `.txt.mutation-marker` 全部入库。
+
+1. **双路汇总行（#137/#146 口径）**：bash `grep -n -E "^=+ [0-9]+ passed"` 与 PowerShell `Select-String` 同一模式
+   各自独立读数 ⇒ 两路都给出**候选集大小 = 1**，同一行 `613: ================ 7055 passed, 48 warnings in 647.12s ================`；
+   作废 grep `REGRESSION-FAILED=0`、`NO-SUMMARY=0`、`ENDORSEMENT-VOID=0`、`failed=0`。
+2. **计数前提（不是巧合）**：7055 = r75 的 7055（= r74 的 7040 ＋ `tests/unit/test_r75_config_writer_b1.py` 的 15 条）。
+   本轮新增的**唯一** `.py` 是 `scripts/ops/_r76_load_proof_probe.py`，不在 pytest 收集范围（`tests/` 新增文件数 = 0），
+   所以期望值就是 7055，实测相符——「相等」在这里是预测被命中，不是事后对齐。
+3. **作废披露（#236 本轮第一次由我自己触发）**：18:21:01 那份同样写着 `7055 passed … in 688.42s`，但它的 marker 是
+   `commit=cbdee8d` / `file_count=1031`，而我在它 STAMP 之后（18:40）保存并提交了探针 `.py` ⇒ 被测树 ≠ 提交树，
+   **该份作废**，只作为归档原件与作废理由入库，不作背书。作废的代价是重跑一遍（约 11 分钟），不是把旧数字接过来用。
+4. **判据常驻化（#236 的机器执行）**：`py_mutation_guard.py --marker docs/ops/_regression_20261124_184117.txt.mutation-marker check`
+   ⇒ `[py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-11-24T18:41:17 commit=0e15102）` rc=0。
+   独立反查同向：`git ls-files` 派生的 tracked `.py` **扫描分母 = 1031**，mtime 晚于起点者 **0 个**；
+   `scripts/complexity_baseline.json` mtime = 17:22:48，早于起点 ⇒ 基线也没在窗内被改。
+   marker 的 `file_count=1032` 与 tracked `.py` 的 1031 之差 = 基线标尺本身（`scripts/ops/py_mutation_guard.py:70-72`
+   把 `scripts/complexity_baseline.json` 一并列入监视）⇒ 遇到 1031/1032 不一致先读这行，别以为是漏算。
+5. **我自己的第二条判错，方向同 #137**：我先说「后台回归 b74k593uv 已结束（exit 0）」，实际那时 pytest（pid 63716/60216，
+   父 65972）仍在跑，`.txt` 只写到 78% 且停在一行中间，汇总行还不存在。#137 说的是「`exit=` 不能背书通过」，本轮把它推进一步：
+   **后台任务的完成通知也不能背书「已经跑完」**——判据只能是「汇总行出现在 `.txt` 里」这一条正证，别的都是旁证。
+6. **门禁全绿，基线未重锚**（`docs/ops/_r76_gates.txt`）：`architecture_metrics` PASS 包=21 环=1；`dependency_guard` PASS 反向边=0；
+   `blocking_rest_guard` PASS 存量=8 敏感方法=40；`complexity_freeze` 生产文件数 **494** / 生产总 LOC **250,142** / 超长函数 **101**
+   ——与 17:22:48 的基线快照 `{file_count:494, total_loc:250142}` 逐值相同 ⇒ 不重锚。**「不必重测」的前提照例写明**：
+   `git diff --name-only 2cff46a..HEAD` 实测本轮 footprint = 21 个文件（`docs/ops/` 14 ＋ `scripts/ops/` 7），
+   生产目录 `.py` **0 个**，分子分母同一把尺，故计数集合逐字节未变。
+7. **#146 的根因仍未闭**：`.txt` 里 runner 自己的 `CHECK`/`SUMMARY` 块依旧缺失（`CHECK=0`、`SUMMARY=0`、`GATE=0`、`py-mutation-guard=0`），
+   这是 r73–r76 **连续第 4 轮**同样形态 ⇒ 手工 `py_mutation_guard.py --marker … check` ＋ mtime 反查**是常规动作，不是兜底**；
+   在 #146 修好之前，任何「只读 `.txt` 尾部就下结论」的做法都不成立。
+
+### 10. next（按序，运营者已下令「重启验证，按序执行」）
+
+1. **② 批首条 = #322 修反向结论**（先红后绿）：审计出口在同一条 `verdict.gaps` 里印「#298 未装载」，
+   而同一份响应已经带 `writer_field_present = true`、`denominators = dict[3]`、`writer.pid = 66360`。
+   改前红证 = `docs/ops/_r76_post_load_http.txt:165`（gap 原文）与同文件 `:192`（同一响应内的字段存在性）；
+   生产点 = `core/adaptive_audit.py:735-738`。判据改法沿用 #290——反向结论只能由「字段缺失」支撑，
+   「这条暂停不是引擎下的」是**来源**判词，不是**装载**判词。
+2. **③ 启动期两处资金邻近缺陷**（同批，都带正证）：**#323** 发布早于路由注册的窗口静默吞掉开仓信号
+   （`docs/ops/_r76_registration_window_census.txt:3,9` ⇒ 注册前 3 / 当日 1456 = 0.2060%，`reason` 只进 flow stats 不进日志）；
+   **#324** 发布失败仍写幻影持仓——`strategies/_trend_base.py:357` 丢弃 `publish_signal()` 的 fail-closed 布尔，
+   `:375` 紧随其后无条件写 `_position_state[symbol]` 的 `status:"open"` ＋ `entry_time` 并记「开仓信号」。
+   这两条的正证是**代码级**的（本轮日志里找不到对应字面量，登记时不得用日志措辞充当证据）。
+3. **④ #325/#326/#330 归入工具批**：`signal_flow_stats.json` 的 `scope:"current_process"` 与 `_load()` 跨重启回放自相矛盾
+   （`kernel/signal_funnel.py:87` 的 `_load()` 回放旧计数、`:162` 却恒印 `scope:"current_process"`；736 行自洽 ≠ 自启动 1438）；本机时钟比 OKX 快 **10.34 s**
+   （`scripts/ops/exchange_drift_check.py:164-174`，`clock_skew_ms=10340`、flag `CLOCK_SKEW`）⇒ 跨源时间窗判据必须写偏置容差；
+   装载指纹只 `print` 不落盘（`start.py:49-51`、`:382`）⇒ 把 `Git 提交` 同时写进 `data/start_fingerprint.json`。
+4. **⑤ B1 剩余面**：#308/#318 已装载并实盘反证通过（`config.yaml` mtime 停在 11-22 14:49:19、`file_status.state="ok"`、`gaps=[]`，
+   改前红证 = `docs/ops/_r75_b1_pre_fix_red.txt:100-107` 的 `ModuleNotFoundError: core.config_file_audit` ＋ 路由 `404 NOT FOUND`），
+   下一批是 **#257/#259/#282 实施**（单写主 ＋ 原子性 ＋ 权威路径；前置 #288 已装载：`role="engine"`、`claimed = true`、pid 66360）。
+   **#287 与任何 `services/regime_arbiter.py` 行为批同批**——本轮 arbiter 读数已把失效键直接印在
+   `fold.worst_repeat_key`（同键 60 s 窗内落盘 10 次），可见性够了，缺的是行为。
+5. **待签字不变**：#275 未知币 fail-closed、#148/#241 告警投递凭据、#139 receipt-ledger 瘦身、遗留 ③⑤⑦、
+   **#286 暂停语义**（本轮补齐第三条实测：boot 不恢复 `is_paused`，但引擎自身的周期写保全了运营者暂停——T+21 age 3.9 s 仍 `is_paused=true`）、
+   #312 归属阈值分母（安全相关）、**#296 是否推 origin**（本地领先 ⇒ `ci.yml` 六道门禁仍不执行）。
+6. **资金面维持**：`is_paused=true`、0 单（本地 `active_orders=0` ＋ 交易所 `fills_since_baseline.total=0`）、
+   KillSwitch `enabled=false` mtime 11-23 14:25:37 未动、不注资（#255）。

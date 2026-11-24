@@ -1,0 +1,69 @@
+=== 第76轮 重启取证 2026-11-24T18:01:04.792963 ===
+[进程]
+  watchdog.py      pid=77788 born=17:57:03.417 E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe | watchdog.py
+  watchdog.py      pid=77424 born=17:57:03.462 C:\Program Files\Python312\python.exe | watchdog.py
+  main.py          pid=63544 born=17:57:03.829 E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe | E:\新建文件夹\okx_quant_trading\main.py
+  main.py          pid=66360 born=17:57:03.876 C:\Program Files\Python312\python.exe | E:\新建文件夹\okx_quant_trading\main.py
+  dashboard_api.py pid=79472 born=17:57:07.649 E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe | dashboard_api.py
+  dashboard_api.py pid=79240 born=17:57:07.696 C:\Program Files\Python312\python.exe | dashboard_api.py
+  boot(引擎 worker)=17:57:03.876 epoch=1795514223.8761697
+[心跳] pid=66360 uptime=230.3 age=5.1s
+[取证面] 文件=['trading_2026-10-30.log', 'trading_2026-10-31.log', 'trading_2026-11-05.log', 'trading_2026-11-06.log', 'trading_2026-11-09.log', 'trading_2026-11-10.log', 'trading_2026-11-11.log', 'trading_2026-11-12.log', 'trading_2026-11-15.log', 'trading_2026-11-16.log', 'trading_2026-11-24.log']
+[boot 后清单] 窗=[boot,now] 扫描总行=1124545 窗内行=1718 无时间戳行=34423 ⇒ 以下命中只可能是窗内的
+  [startup sync] 窗内命中=1
+      trading_2026-11-24.log: 2026-11-24 17:57:23.525 | INFO     | engine    | pid=66360 | - | execution.order_persistence:run:868 - [order_persistence] startup sync: local=0 exchange=0 aligned=0 inserted=0 dirty=0 ok=True
+  [trading gate OPENED] 窗内命中=1
+      trading_2026-11-24.log: 2026-11-24 17:57:23.523 | INFO     | engine    | pid=66360 | - | execution.order_persistence:open:625 - [order_persistence] trading gate OPENED
+  [OrderPatrolService started] 窗内命中=1
+      trading_2026-11-24.log: 2026-11-24 17:57:23.528 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:128 - [order_persistence] OrderPatrolService started
+  [trading gate CLOSED] 窗内命中=0
+  [已消费干预信号 global_pause] 窗内命中=1
+      trading_2026-11-24.log: 2026-11-24 17:57:45.558 | WARNING  | engine    | pid=66360 | - | risk.global_risk:_check_alert_intervention:396 - [告警闭环] 已消费干预信号 global_pause，暂停开新仓: [干预·dashboard_web] operator_r76_restart_reassert
+  [Event loop blocked] 窗内命中=7
+      trading_2026-11-24.log: 2026-11-24 17:57:11.555 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.03s threshold=2.00s stalls=1 blocked_total=2.0s
+      trading_2026-11-24.log: 2026-11-24 17:57:13.637 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.14s threshold=2.00s stalls=2 blocked_total=4.2s
+      trading_2026-11-24.log: 2026-11-24 17:57:15.709 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.06s threshold=2.00s stalls=3 blocked_total=6.2s
+      trading_2026-11-24.log: 2026-11-24 17:57:25.826 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.31s threshold=2.00s stalls=4 blocked_total=8.5s
+  [Traceback] 窗内命中=0
+  [dirty=] 窗内命中=1
+      trading_2026-11-24.log: 2026-11-24 17:57:23.525 | INFO     | engine    | pid=66360 | - | execution.order_persistence:run:868 - [order_persistence] startup sync: local=0 exchange=0 aligned=0 inserted=0 dirty=0 ok=True
+  [Effective peak reset to current equity] 窗内命中=1
+      trading_2026-11-24.log: 2026-11-24 17:57:16.789 | WARNING  | engine    | pid=66360 | - | risk.global_risk:_initialize_equity:252 - Startup drawdown 81.11% >= tier2 15.00% (peak=156.97, current=29.66). Effective peak reset to current equity to break drawdown death spiral. Historical peak preserved for au
+  [Initial equity:] 窗内命中=1
+      trading_2026-11-24.log: 2026-11-24 17:57:16.791 | INFO     | engine    | pid=66360 | - | risk.global_risk:_initialize_equity:262 - Initial equity: 29.66, Peak equity: 156.97, Effective: 29.66
+  [Failed to load peak equity from DB] 窗内命中=0
+[裸奔窗]
+  boot=17:57:03.876
+  signal_file_now_exists=False（消费后由引擎自行删除）
+  消费行: 2026-11-24 17:57:45.558 | WARNING  | engine    | pid=66360 | - | risk.global_risk:_check_alert_intervention:396 - [告警闭环] 已消费干预信号 global_pause，暂停开新仓: [干预·dashboard_web] operator_r76_restart_reassert
+  消费时刻=17:57:45.558 boot→消费=41.682s
+  可开新仓(巡检启动)→消费 = 22.03s   :: 2026-11-24 17:57:23.528 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:128 - [order_p
+  窗[17:57:03→17:57:45.558] 行=1281（总行=1124613）
+    [ORD] 命中=0
+    [signal_type=] 命中=0
+    [_submit_order] 命中=0
+    [place_order] 命中=0
+    [下单] 命中=1
+        trading_2026-11-24.log: 2026-11-24 17:57:23.526 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:124 - [order_persistence] 启动同步通过，下单闸门已开放
+    [开仓] 命中=2
+        trading_2026-11-24.log: 2026-11-24 17:57:39.296 | INFO     | engine    | pid=66360 | - | strategies._trend_base:_publish_entry_signal:388 - [ema_trend] 开仓信号: short BTC-USDT-SWAP @ 59888.2000 qty=0.0012 conf=0.83
+        trading_2026-11-24.log: 2026-11-24 17:57:39.792 | INFO     | engine    | pid=66360 | - | strategies._trend_base:_publish_entry_signal:388 - [ema_trend] 开仓信号: short ETH-USDT-SWAP @ 1680.7800 qty=0.044000000000000004 conf=0.82
+[窗内订单] orders.db（mode=ro）
+  create_time>=boot 行数=0
+  裸奔窗内行数=0
+  全表 init/pending/live=0
+[risk_status.json]
+  is_paused=true
+  pause_reason="[干预·dashboard_web] operator_r76_restart_reassert"
+  writer={"role": "engine", "pid": 66360, "claimed": true, "entry": "main.py"}
+  current_drawdown=-0.00020536909257129195
+  effective_peak=29.65605802231273
+  peak_equity=156.97316417947096
+  initial_capital=29.654723533112616
+  last_update="2026-11-24T18:01:37.674723"
+  drawdown_basis={"engine_denominator": "effective_peak", "engine_numerator": "current_equity", "denominators": {"effective_peak": 29.65605802231273, "peak_equity": 156.97316417947096, "initial_capital": 29.654723533112616}, "dashboard_consumer": "denominator=this file effective_peak, numerator=dashboard own snapshot total_equity"}
+[KillSwitch] enabled=False mtime=11-23 14:25:37
+[B1 config 文件]（读磁盘）
+  config_yaml_path=E:\新建文件夹\okx_quant_trading\config.yaml exists=True is_absolute=True mtime=11-22 14:49:19
+  config_versions_dir=E:\新建文件夹\okx_quant_trading\config_versions exists=True entries=94
+  CWD 件=E:\新建文件夹\okx_quant_trading\config.yaml 与权威件同一路径=True

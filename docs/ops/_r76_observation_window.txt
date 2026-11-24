@@ -1,0 +1,57 @@
+PROBE _r76_observation_window  READ-ONLY  NOW=2026-11-24 18:18:30  距 boot=1287.4s
+
+===== A 进程普查（cmdline 含 main.py 且排除本探针） =====
+  python.exe 总进程=8  cmdline 含 main.py=2  (本探针 pid=41388 已按 #313 排除)
+    pid=63544  created=/Date(1795514223829)/  cmd=E:\�½��ļ���\okx_quant_trading\.venv\Scripts\python.exe E:\�½��ļ���\okx_quant_trading\main.py  
+    pid=66360  created=/Date(1795514223876)/  cmd="C:\Program Files\Python312\python.exe" E:\�½��ļ���\okx_quant_trading\main.py  
+  [JUDGE] 引擎候选数=2（期望 1 个真引擎；venv 桩另计）
+  [披露 #223 族] PowerShell 按 cp936 输出，本探针按 utf-8 解码 ⇒ cmd 里的非 ASCII 目录名会显示成乱码；判据只匹配 ASCII 子串 'main.py'，故计数不受影响，但 cmd 文本不可引用。
+
+===== B 权威日志窗 (>= 2026-11-24 17:57:03) =====
+  [SELF] 日志总行=183211 无时间戳行=6571 窗内行=4833
+  级别分布={'INFO': 2032, 'DEBUG': 2197, 'WARNING': 401, 'CRITICAL': 14, 'ERROR': 13}  Traceback 头=0
+  ERROR/CRITICAL 族:
+    kernel.manual_override_liveness::observe                         7
+    monitoring.alert_manager::send_alert                             7
+    core.position_manager::_sync_positions                           2
+    execution.order_synchronizer::_perform_reconciliation            2
+    execution.order_persistence::_run_patrol_io                      2
+    execution.order_persistence::_patrol_once                        2
+    execution.order_persistence::_alert                              2
+    orchestration.scheduler._override_liveness::published_symbols    1
+    core.account_manager::_update_pending_orders                     1
+    core.position_manager::_check_account_risk                       1
+  事件循环停摆=7 次
+    2026-11-24 17:57:11.555 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.03s threshold=2.00s stalls=1 blocked_total=2.0s
+    2026-11-24 17:57:13.637 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.14s threshold=2.00s stalls=2 blocked_total=4.2s
+    2026-11-24 17:57:15.709 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.06s threshold=2.00s stalls=3 blocked_total=6.2s
+    2026-11-24 17:57:25.826 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.31s threshold=2.00s stalls=4 blocked_total=8.5s
+    2026-11-24 17:57:27.838 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.02s threshold=2.00s stalls=5 blocked_total=10.6s
+    2026-11-24 17:57:42.042 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.64s threshold=2.00s stalls=6 blocked_total=13.2s
+    2026-11-24 17:57:45.177 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.88s threshold=2.00s stalls=7 blocked_total=16.1s
+  交易闸门事件=5 条（须成对判读）
+    2026-11-24 17:57:23.523 | INFO     | engine    | pid=66360 | - | execution.order_persistence:open:625 - [order_persistence] trading gate OPENED
+    2026-11-24 18:16:11.451 | WARNING  | engine    | pid=66360 | - | execution.order_persistence:close:631 - [order_persistence] trading gate CLOSED: patr
+    2026-11-24 18:16:27.567 | INFO     | engine    | pid=66360 | - | execution.order_persistence:open:625 - [order_persistence] trading gate OPENED
+    2026-11-24 18:17:43.996 | WARNING  | engine    | pid=66360 | - | execution.order_persistence:close:631 - [order_persistence] trading gate CLOSED: patr
+    2026-11-24 18:17:58.763 | INFO     | engine    | pid=66360 | - | execution.order_persistence:open:625 - [order_persistence] trading gate OPENED
+  [JUDGE] boot 后停摆 lag 列表=['2.03', '2.14', '2.06', '2.31', '2.02', '2.64', '2.88']
+
+===== C 资金面 state =====
+  data/risk_status.json                    age=     3.9s mtime=11-24 18:18:28
+  data/kill_switch_state.json              age=100374.7s mtime=11-23 14:25:37
+  data/capital_utilization_state.json      age=    14.9s mtime=11-24 18:18:17
+  data/signal_flow_stats.json              age=    59.7s mtime=11-24 18:17:32
+  config.yaml                              age=185352.4s mtime=11-22 14:49:19
+  is_paused=True  pause_reason='[干预·dashboard_web] operator_r76_restart_reassert'  pause_time=2026-11-24T17:57:45.558171
+  effective_peak=29.65605802231273  current_equity=29.67016732856541  peak_equity=156.97316417947096  initial_capital=29.654723533112616
+  current_drawdown=-0.00047576472375600965  writer={"role": "engine", "pid": 66360, "claimed": true, "entry": "main.py"}
+  drawdown_basis.denominators={"effective_peak": 29.65605802231273, "peak_equity": 156.97316417947096, "initial_capital": 29.654723533112616}
+  tier_thresholds={"tier1": 0.1, "tier2": 0.15, "tier3": 0.2}  tier_triggered={'1': False, '2': False, '3': False}
+  [RECOMPUTE] (peak-equity)/peak=-4.757647e-04  vs 磁盘 current_drawdown=-0.00047576472375600965  差=0.00e+00
+
+===== D 干预账本尾行 =====
+  总行数=100
+  boot 之后新增=1
+    {"timestamp": "2026-11-24T17:57:35.054171", "action": "global_pause", "reason": "operator_r76_restart_reassert"}
+  [SELF] 判据=timestamp 文本前缀比较（ISO 'T' 格式，先量过格式再比）

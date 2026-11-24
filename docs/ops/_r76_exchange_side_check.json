@@ -1,0 +1,56 @@
+{
+ "generated": "2026-11-24T18:11:44+08:00",
+ "is_testnet": false,
+ "proxy": "http://127.0.0.1:7897",
+ "local_baseline": {
+  "since_ms": 1795515102245,
+  "equity": 29.657988717717217,
+  "sources": [
+   "risk_status.json last_update=2026-11-24T18:11:42.245929"
+  ]
+ },
+ "flags": [
+  "CLOCK_SKEW"
+ ],
+ "errors": [],
+ "proxy_reachable": true,
+ "proxy_rtt_ms": 1207,
+ "clock_skew_ms": 10340,
+ "proxy_port_open": true,
+ "direct_without_proxy": {
+  "ok": false,
+  "http_status": "error ConnectTimeout"
+ },
+ "equity": {
+  "totalEq": 29.639232406411654,
+  "isoEq": 0.0,
+  "upl": 0.0
+ },
+ "usdt": {
+  "availBal": 22.117960063878993,
+  "cashBal": 22.117960063878993,
+  "frozenBal": 0.0,
+  "ordFrozen": 0.0,
+  "imr": 0.0
+ },
+ "positions": [],
+ "pending_orders": [],
+ "margin_frozen_by_orders": 0.0,
+ "fills_since_baseline": {
+  "total": 0,
+  "external": 0,
+  "realized_pnl_gross": 0,
+  "fees": 0,
+  "by_inst": {},
+  "window_from": "2026-11-24T18:11:42"
+ },
+ "closed_positions_since_baseline": [],
+ "net_realized_since_baseline": 0,
+ "equity_bridge": {
+  "baseline_equity": 29.657988717717217,
+  "baseline_source": "risk_status.json",
+  "exchange_equity_now": 29.6392,
+  "net_realized": 0,
+  "unexplained_residual": -0.0188
+ }
+}

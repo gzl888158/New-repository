@@ -1,0 +1,37 @@
+PROBE _r76_db_window_probe  (READ-ONLY, mode=ro)
+BOOT = 2026-11-24 17:57:03  epoch=1795514223.000  NOW=2026-11-24 18:16:37
+[SELF] 待判列数=7  解释：任一列若 format=no_data/unparseable 则该列判词作废，不得读成 0
+  data/orders.db     orders        .create_time  fmt=epoch      total=13392   since_boot=0      latest=2026-11-21 10:56:08
+  data/orders.db     orders        .update_time  fmt=epoch      total=13392   since_boot=0      latest=2026-11-21 10:56:10
+  data/trading.db    order_intents .created_at   fmt=epoch      total=1125    since_boot=0      latest=2026-11-21 02:37:49
+  data/trading.db    order_attempts.created_at   fmt=iso_text   total=119870  since_boot=200    latest=max_raw=2026-11-24T18:16:31
+  data/trading.db    trade_records .create_time  fmt=text_space total=828     since_boot=0      latest=max_raw=2026-11-23 01:17:18.869074
+  data/trading.db    trade_records .close_time   fmt=text_space total=828     since_boot=0      latest=max_raw=2026-11-23 01:17:14.412000
+  data/trading.db    active_orders .created_at   COL_ABSENT cols_time_like=['updated_at']
+[SELF] 可判列数=6 / 待判列数=7
+  active_orders 行数=0（本地在管挂单，非窗口判据）
+  orders 尾部5行（create_time 换算本地时间）:
+    evt-mwptgakc-019 | ETH-USDT-SWAP sell | rejected | donchian_breakout | 2026-11-21 10:56:08
+    evt-mwprb2v6-018 | ETH-USDT-SWAP sell | rejected | donchian_breakout | 2026-11-21 09:56:05
+    evt-mwpp5whp-017 | ETH-USDT-SWAP sell | rejected | donchian_breakout | 2026-11-21 08:56:05
+    evt-mwpn0na8-015 | ETH-USDT-SWAP sell | rejected | donchian_breakout | 2026-11-21 07:56:00
+    evt-mwpkvfnt-013 | ETH-USDT-SWAP sell | rejected | donchian_breakout | 2026-11-21 06:55:58
+[order_attempts] 窗内 event_type 分布 (扫描尾部 2000 行, 窗起点 2026-11-24 17:57:03):
+    REGIME_SWITCH      121
+    signal_rejected    79
+  reason 前 8 类:
+    REGIME_SWITCH    regime=extreme_volatility confidence=0.70 phase=               105
+    signal_rejected  strategy_priority_blocked                                      59
+    signal_rejected  high_value_symbol_low_equity                                   15
+    REGIME_SWITCH    regime=range_bound confidence=0.51 phase=                      6
+    REGIME_SWITCH    regime=range_bound confidence=0.47 phase=                      3
+    REGIME_SWITCH    regime=range_bound confidence=0.53 phase=                      3
+    signal_rejected  regime_gate:high-risk regime extreme_volatility blocks spot_   3
+    signal_rejected  bear_case_projection:execution_unavailable:trading_gate_clos   2
+  [NON-HOLLOW] 全表 event_type 分母:
+    REGIME_SWITCH      69309
+    signal_rejected    45510
+    order_rejected     2468   <- 窗内=0
+    order_placed       1380   <- 窗内=0
+    order_filled       903   <- 窗内=0
+    order_cancelled    300   <- 窗内=0

@@ -1,0 +1,650 @@
+2026-11-24 17:57:39.295 | INFO     | engine    | pid=66360 | - | strategies._trend_base:_calculate_quantity:268 - [ema_trend] BTC-USDT-SWAP: base_position 87.55 capped to 15.0 USDT (total_capital=22.12, allocation=0.4167)
+2026-11-24 17:57:39.296 | INFO     | engine    | pid=66360 | - | strategies._trend_base:_publish_entry_signal:388 - [ema_trend] 开仓信号: short BTC-USDT-SWAP @ 59888.2000 qty=0.0012 conf=0.83
+2026-11-24 17:57:39.306 | INFO     | engine    | pid=66360 | - | strategies.spot_grid_strategy:_log_throttled:562 - Spot Grid built for ARB-USDT: 7 levels, range [0.1091, 0.1184], spacing: 0.0135
+2026-11-24 17:57:39.663 | DEBUG    | engine    | pid=66360 | - | strategies.funding_rate_enhancer:adjust_entry_confidence:181 - [FundingRateEnhancer] ETH-USDT-SWAP short: rate=-0.000011 quality=0.49, confidence 0.75 -> 0.82
+2026-11-24 17:57:39.791 | INFO     | engine    | pid=66360 | - | strategies._trend_base:_calculate_quantity:268 - [ema_trend] ETH-USDT-SWAP: base_position 87.55 capped to 15.0 USDT (total_capital=22.12, allocation=0.4167)
+2026-11-24 17:57:39.792 | INFO     | engine    | pid=66360 | - | strategies._trend_base:_publish_entry_signal:388 - [ema_trend] 开仓信号: short ETH-USDT-SWAP @ 1680.7800 qty=0.044000000000000004 conf=0.82
+2026-11-24 17:57:39.794 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for BTC-USDT-SWAP 15m (age=2s, ttl=30s)
+2026-11-24 17:57:39.796 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for ETH-USDT-SWAP 15m (age=0s, ttl=30s)
+2026-11-24 17:57:39.799 | INFO     | engine    | pid=66360 | - | strategies.spot_grid_strategy:_log_throttled:562 - Spot Grid built for SUI-USDT: 5 levels, range [0.6365, 0.6813], spacing: 0.0170
+2026-11-24 17:57:39.801 | INFO     | engine    | pid=66360 | - | core.strategy_manager:start_strategy:732 - Strategy 'spot_grid' started -> RUNNING
+2026-11-24 17:57:39.801 | INFO     | engine    | pid=66360 | - | core.strategy_manager:start_all:1055 - StrategyManager: started 3/3 strategies
+2026-11-24 17:57:39.802 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:153 - StrategyManager: 3/3 strategies started
+2026-11-24 17:57:39.802 | INFO     | engine    | pid=66360 | - | services.signal_processor:setup_signal_routing:350 - Direct signal routing setup completed
+2026-11-24 17:57:39.803 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._task_infra:_setup_signal_routing:31 - Signal routing configured via SignalProcessor service
+2026-11-24 17:57:39.803 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:169 - Position cleanup callbacks registered for scalping strategy
+2026-11-24 17:57:39.804 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:175 - Position cleanup callback registered for grid strategy
+2026-11-24 17:57:39.804 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:183 - Fill callback registered for grid strategy
+2026-11-24 17:57:39.805 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:186 - Fill callback registered for trend strategy
+2026-11-24 17:57:39.816 | INFO     | engine    | pid=66360 | - | analysis.strategy_optimizer:_load_learning_state:264 - Loaded learning state with 100 optimization records
+2026-11-24 17:57:39.817 | INFO     | engine    | pid=66360 | - | app.services.trading_pipeline.pipeline_orchestrator:start:150 - Pipeline orchestrator started
+2026-11-24 17:57:39.818 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:191 - PipelineOrchestrator started
+2026-11-24 17:57:39.818 | INFO     | engine    | pid=66360 | - | app.services.trading_pipeline.anomaly_detector:start:162 - AnomalyDetector started
+2026-11-24 17:57:39.818 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:194 - AnomalyDetector started
+2026-11-24 17:57:39.819 | INFO     | engine    | pid=66360 | - | app.services.trading_pipeline.recovery_handler:start:104 - Recovery handler started
+2026-11-24 17:57:39.820 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:197 - RecoveryHandler started
+2026-11-24 17:57:39.820 | INFO     | engine    | pid=66360 | - | execution.order_lifecycle_manager:start:201 - OrderLifecycleManager started
+2026-11-24 17:57:39.821 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:200 - OrderLifecycleManager started
+2026-11-24 17:57:39.822 | INFO     | engine    | pid=66360 | - | execution.execution_monitor:start:165 - ExecutionMonitor started
+2026-11-24 17:57:39.823 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:203 - ExecutionMonitor started
+2026-11-24 17:57:39.824 | INFO     | engine    | pid=66360 | - | execution.order_synchronizer:start:209 - OrderStateSynchronizer started
+2026-11-24 17:57:39.824 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:206 - OrderStateSynchronizer started
+2026-11-24 17:57:39.825 | INFO     | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:start:876 - Online learner started
+2026-11-24 17:57:39.826 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:209 - OnlineLearner started
+2026-11-24 17:57:39.826 | INFO     | engine    | pid=66360 | - | app.services.adaptive_learning.parameter_adaptor:start:1408 - Parameter adaptor started
+2026-11-24 17:57:39.827 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:212 - ParameterAdaptor started
+2026-11-24 17:57:39.828 | INFO     | engine    | pid=66360 | - | app.services.adaptive_learning.strategy_evolver:start:112 - Strategy evolver started
+2026-11-24 17:57:39.829 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:215 - StrategyEvolver started
+2026-11-24 17:57:39.829 | INFO     | engine    | pid=66360 | - | app.services.adaptive_learning.knowledge_base:start:120 - KnowledgeBase started
+2026-11-24 17:57:39.830 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:218 - KnowledgeBase started
+2026-11-24 17:57:39.830 | INFO     | engine    | pid=66360 | - | app.services.adaptive_learning.market_regime_detector:start:1558 - MarketRegimeDetector started
+2026-11-24 17:57:39.831 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:221 - MarketRegimeDetector started
+2026-11-24 17:57:39.832 | INFO     | engine    | pid=66360 | - | app.services.adaptive_learning.performance_feedback:start:1606 - PerformanceFeedback system started
+2026-11-24 17:57:39.832 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:224 - PerformanceFeedback started
+2026-11-24 17:57:39.833 | INFO     | engine    | pid=66360 | - | app.services.adaptive_learning.meta_learner:start:1124 - MetaLearner started
+2026-11-24 17:57:39.835 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:227 - MetaLearner started
+2026-11-24 17:57:39.835 | INFO     | engine    | pid=66360 | - | services.trading_recovery:start:64 - TradingRecoveryService started
+2026-11-24 17:57:39.836 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:230 - TradingRecoveryService started for automatic trading recovery
+2026-11-24 17:57:39.836 | INFO     | engine    | pid=66360 | - | core.strategy_engine:start_periodic_backtest:1169 - Started periodic backtest
+2026-11-24 17:57:39.837 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:234 - StrategyEngine periodic backtest started for strategy health monitoring
+2026-11-24 17:57:39.838 | INFO     | engine    | pid=66360 | - | core.capital_manager:start_periodic_tasks:2097 - CapitalManager periodic tasks started
+2026-11-24 17:57:39.838 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:238 - CapitalManager periodic tasks started for capital rebalancing
+2026-11-24 17:57:39.839 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:249 - RiskGate emergency callbacks + per-symbol freeze callback set, position risk monitor started
+2026-11-24 17:57:39.840 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:252 - Trailing take-profit lock monitor registered
+2026-11-24 17:57:39.841 | INFO     | engine    | pid=66360 | - | monitoring.metrics_collector:start_collection:252 - Metrics collection started with interval 60s
+2026-11-24 17:57:39.841 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._monitoring:_start_monitoring_components:21 - MetricsCollector started
+2026-11-24 17:57:39.842 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._monitoring:_start_monitoring_components:28 - HealthScorer loop started
+2026-11-24 17:57:39.843 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._monitoring:_start_monitoring_components:35 - AutoRecovery loop started
+2026-11-24 17:57:41.578 | DEBUG    | engine    | pid=66360 | - | orchestration.scheduler._monitoring:_reconcile_event_order_state:382 - Event replay reconcile OK: 0 placed / 0 filled / 0 closed
+2026-11-24 17:57:41.579 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._monitoring:_start_monitoring_components:45 - Event order state reconcile completed at startup
+2026-11-24 17:57:42.042 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.64s threshold=2.00s stalls=6 blocked_total=13.2s
+2026-11-24 17:57:42.261 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._monitoring:_reconcile_stop_loss_states:71 - Startup stop-loss reconcile skipped: no positions returned
+2026-11-24 17:57:42.262 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:256 - P2 monitoring components started
+2026-11-24 17:57:42.266 | INFO     | engine    | pid=66360 | - | kernel.profit_sweep:__init__:99 - [PROFIT_SWEEP] enabled=True scope=all threshold=1.00 ratio=50% cooldown=3600s currency=USDT verify_funding=True
+2026-11-24 17:57:42.282 | INFO     | engine    | pid=66360 | - | kernel.profit_sweep:attach_profit_sweep:415 - [PROFIT_SWEEP] attached, 当前口径快照: {'enabled': True, 'scope': 'all', 'currency': 'USDT', 'threshold_usdt': 1.0, 'transfer_ratio': 0.5, 'realized_profit': -12.8939, 'baseline_pnl': -20.548, 'banked_total': 6.94, 'banked_ledger': 6.94, 'banked_state': 6.94, 'unverified_total': 0.0, 'pending': 0.7141, 'last_transfer_ts': 1795306138.1954901, 'transfers': 9}
+2026-11-24 17:57:42.283 | INFO     | engine    | pid=66360 | - | risk.risk_budget_engine:_load_state:1652 - Loaded 0 risk budget snapshots from ./data\risk_budget_state.json
+2026-11-24 17:57:42.283 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:295 - RiskBudgetEngine historical state loaded
+2026-11-24 17:57:42.285 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:302 - IntelligentDecisionEngine loop registered
+2026-11-24 17:57:42.285 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:306 - DecisionCoordinator processing loop registered
+2026-11-24 17:57:42.285 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:311 - RuleBasedEngine maintenance loop registered
+2026-11-24 17:57:42.287 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:316 - MLDecisionEngine maintenance loop registered
+2026-11-24 17:57:42.287 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:321 - TradingRLAgent maintenance loop registered
+2026-11-24 17:57:42.288 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:326 - Audit chain persistence loop registered
+2026-11-24 17:57:42.288 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:331 - AlgoOrders maintenance loop registered
+2026-11-24 17:57:42.289 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:336 - P22-8: Compliance check loop registered
+2026-11-24 17:57:42.289 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:341 - AntiDebounce stats export loop registered
+2026-11-24 17:57:42.290 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:346 - QuantAGIOrchestrator loop registered
+2026-11-24 17:57:42.290 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:351 - OpsSelfHeal loop registered
+2026-11-24 17:57:42.290 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:356 - TopLevelAGI loop registered
+2026-11-24 17:57:42.291 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._scheduler:start:358 - Trading Scheduler started successfully
+2026-11-24 17:57:42.303 | WARNING  | engine    | pid=66360 | - | services.trading_recovery:_detect_problems:126 - Detected 1 problems: ['no_trade_activity']
+2026-11-24 17:57:42.304 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_trigger_recovery:159 - Starting trading recovery process
+2026-11-24 17:57:42.305 | WARNING  | engine    | pid=66360 | - | services.trading_recovery:_handle_no_trade_activity:227 - Handling no trade activity: 2440 minutes
+2026-11-24 17:57:42.305 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_action_check_strategy_status:476 - Checking strategy status
+2026-11-24 17:57:42.306 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_action_check_strategy_status:506 - Strategy status check complete: [{"strategy": "scalping", "state_file_exists": false}, {"strategy": "trend", "state_file_exists": false}, {"strategy": "grid", "state_file_exists": false}, {"strategy": "arbitrage", "state_file_exists": false}, {"strategy": "spot_grid", "state_file_exists": false}, {"strategy": "spot_martingale", "state_file_exists": false}]
+2026-11-24 17:57:42.307 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_execute_recovery_actions:282 - Executed recovery action: check_strategy_status
+2026-11-24 17:57:42.308 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_action_reset_signal_generation:512 - Resetting signal generation
+2026-11-24 17:57:42.309 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_action_reset_signal_generation:532 - No signal state file found, nothing to reset
+2026-11-24 17:57:42.309 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_execute_recovery_actions:282 - Executed recovery action: reset_signal_generation
+2026-11-24 17:57:42.310 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_action_clear_pending_orders:542 - Clearing pending orders
+2026-11-24 17:57:42.311 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._risk_monitor:_position_risk_monitor_loop:270 - Position risk monitor loop started (5s interval, unified RiskGate state sync)
+2026-11-24 17:57:42.312 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._risk_monitor:_trailing_tp_monitor_loop:423 - Profit lock monitor started (interval=5s)
+2026-11-24 17:57:42.313 | WARNING  | engine    | pid=66360 | - | services.signal_processor:listen:729 - Signal listener skipped: Redis not available
+2026-11-24 17:57:42.385 | WARNING  | engine    | pid=66360 | - | analysis.strategy_optimizer:optimize_all_strategies:297 - OOS validation FAILED for grid: baseline_pnl=0.00, estimated_delta=0.00, test_n=52
+2026-11-24 17:57:42.442 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_1_1795514262442, buffer_size=1
+2026-11-24 17:57:42.443 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_2_1795514262443, buffer_size=2
+2026-11-24 17:57:42.444 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_3_1795514262444, buffer_size=3
+2026-11-24 17:57:42.445 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_4_1795514262445, buffer_size=4
+2026-11-24 17:57:42.445 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_5_1795514262445, buffer_size=5
+2026-11-24 17:57:42.446 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_6_1795514262446, buffer_size=6
+2026-11-24 17:57:42.447 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_7_1795514262447, buffer_size=7
+2026-11-24 17:57:42.447 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_8_1795514262447, buffer_size=8
+2026-11-24 17:57:42.448 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_9_1795514262448, buffer_size=9
+2026-11-24 17:57:42.448 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_10_1795514262448, buffer_size=10
+2026-11-24 17:57:42.448 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_11_1795514262448, buffer_size=11
+2026-11-24 17:57:42.449 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_12_1795514262449, buffer_size=12
+2026-11-24 17:57:42.450 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_13_1795514262450, buffer_size=13
+2026-11-24 17:57:42.452 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_14_1795514262452, buffer_size=14
+2026-11-24 17:57:42.452 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_15_1795514262452, buffer_size=15
+2026-11-24 17:57:42.453 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_16_1795514262453, buffer_size=16
+2026-11-24 17:57:42.453 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_17_1795514262453, buffer_size=17
+2026-11-24 17:57:42.454 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_18_1795514262454, buffer_size=18
+2026-11-24 17:57:42.454 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_19_1795514262454, buffer_size=19
+2026-11-24 17:57:42.455 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_20_1795514262455, buffer_size=20
+2026-11-24 17:57:42.455 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_21_1795514262455, buffer_size=21
+2026-11-24 17:57:42.456 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_22_1795514262456, buffer_size=22
+2026-11-24 17:57:42.456 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_23_1795514262456, buffer_size=23
+2026-11-24 17:57:42.457 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_24_1795514262457, buffer_size=24
+2026-11-24 17:57:42.457 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_25_1795514262457, buffer_size=25
+2026-11-24 17:57:42.458 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_26_1795514262458, buffer_size=26
+2026-11-24 17:57:42.458 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_27_1795514262458, buffer_size=27
+2026-11-24 17:57:42.459 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_28_1795514262459, buffer_size=28
+2026-11-24 17:57:42.459 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_29_1795514262459, buffer_size=29
+2026-11-24 17:57:42.460 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_30_1795514262460, buffer_size=30
+2026-11-24 17:57:42.461 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_31_1795514262461, buffer_size=31
+2026-11-24 17:57:42.461 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_32_1795514262461, buffer_size=32
+2026-11-24 17:57:42.462 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_33_1795514262462, buffer_size=33
+2026-11-24 17:57:42.462 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_34_1795514262462, buffer_size=34
+2026-11-24 17:57:42.463 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_35_1795514262463, buffer_size=35
+2026-11-24 17:57:42.463 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_36_1795514262463, buffer_size=36
+2026-11-24 17:57:42.464 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_37_1795514262464, buffer_size=37
+2026-11-24 17:57:42.464 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_38_1795514262464, buffer_size=38
+2026-11-24 17:57:42.465 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_39_1795514262465, buffer_size=39
+2026-11-24 17:57:42.465 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_40_1795514262465, buffer_size=40
+2026-11-24 17:57:42.466 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_41_1795514262466, buffer_size=41
+2026-11-24 17:57:42.466 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_42_1795514262466, buffer_size=42
+2026-11-24 17:57:42.467 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_43_1795514262467, buffer_size=43
+2026-11-24 17:57:42.468 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_44_1795514262468, buffer_size=44
+2026-11-24 17:57:42.468 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_45_1795514262468, buffer_size=45
+2026-11-24 17:57:42.468 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_46_1795514262468, buffer_size=46
+2026-11-24 17:57:42.470 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_47_1795514262470, buffer_size=47
+2026-11-24 17:57:42.470 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_48_1795514262470, buffer_size=48
+2026-11-24 17:57:42.471 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_49_1795514262471, buffer_size=49
+2026-11-24 17:57:42.471 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_50_1795514262471, buffer_size=50
+2026-11-24 17:57:42.472 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_51_1795514262472, buffer_size=51
+2026-11-24 17:57:42.472 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_52_1795514262472, buffer_size=52
+2026-11-24 17:57:42.473 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_53_1795514262473, buffer_size=53
+2026-11-24 17:57:42.473 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_54_1795514262473, buffer_size=54
+2026-11-24 17:57:42.474 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_55_1795514262474, buffer_size=55
+2026-11-24 17:57:42.474 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_56_1795514262474, buffer_size=56
+2026-11-24 17:57:42.475 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_57_1795514262475, buffer_size=57
+2026-11-24 17:57:42.475 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_58_1795514262475, buffer_size=58
+2026-11-24 17:57:42.476 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_59_1795514262476, buffer_size=59
+2026-11-24 17:57:42.476 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_60_1795514262476, buffer_size=60
+2026-11-24 17:57:42.478 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_61_1795514262478, buffer_size=61
+2026-11-24 17:57:42.479 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_62_1795514262479, buffer_size=62
+2026-11-24 17:57:42.479 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_63_1795514262479, buffer_size=63
+2026-11-24 17:57:42.480 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_64_1795514262480, buffer_size=64
+2026-11-24 17:57:42.480 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_65_1795514262480, buffer_size=65
+2026-11-24 17:57:42.481 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_66_1795514262481, buffer_size=66
+2026-11-24 17:57:42.482 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_67_1795514262482, buffer_size=67
+2026-11-24 17:57:42.483 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_68_1795514262483, buffer_size=68
+2026-11-24 17:57:42.483 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_69_1795514262483, buffer_size=69
+2026-11-24 17:57:42.484 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_70_1795514262484, buffer_size=70
+2026-11-24 17:57:42.484 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_71_1795514262484, buffer_size=71
+2026-11-24 17:57:42.485 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_72_1795514262485, buffer_size=72
+2026-11-24 17:57:42.485 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_73_1795514262485, buffer_size=73
+2026-11-24 17:57:42.486 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_74_1795514262486, buffer_size=74
+2026-11-24 17:57:42.486 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_75_1795514262486, buffer_size=75
+2026-11-24 17:57:42.487 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_76_1795514262487, buffer_size=76
+2026-11-24 17:57:42.487 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_77_1795514262487, buffer_size=77
+2026-11-24 17:57:42.488 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_78_1795514262488, buffer_size=78
+2026-11-24 17:57:42.489 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_79_1795514262488, buffer_size=79
+2026-11-24 17:57:42.489 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_80_1795514262489, buffer_size=80
+2026-11-24 17:57:42.489 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_81_1795514262489, buffer_size=81
+2026-11-24 17:57:42.490 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_82_1795514262490, buffer_size=82
+2026-11-24 17:57:42.490 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_83_1795514262490, buffer_size=83
+2026-11-24 17:57:42.491 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_84_1795514262491, buffer_size=84
+2026-11-24 17:57:42.491 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_85_1795514262491, buffer_size=85
+2026-11-24 17:57:42.493 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_86_1795514262493, buffer_size=86
+2026-11-24 17:57:42.493 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_87_1795514262493, buffer_size=87
+2026-11-24 17:57:42.495 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_88_1795514262495, buffer_size=88
+2026-11-24 17:57:42.496 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_89_1795514262496, buffer_size=89
+2026-11-24 17:57:42.496 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_90_1795514262496, buffer_size=90
+2026-11-24 17:57:42.497 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_91_1795514262497, buffer_size=91
+2026-11-24 17:57:42.497 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_92_1795514262497, buffer_size=92
+2026-11-24 17:57:42.498 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_93_1795514262498, buffer_size=93
+2026-11-24 17:57:42.498 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_94_1795514262498, buffer_size=94
+2026-11-24 17:57:42.499 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_95_1795514262499, buffer_size=95
+2026-11-24 17:57:42.500 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_96_1795514262500, buffer_size=96
+2026-11-24 17:57:42.501 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_97_1795514262501, buffer_size=97
+2026-11-24 17:57:42.501 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_98_1795514262501, buffer_size=98
+2026-11-24 17:57:42.501 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_99_1795514262501, buffer_size=99
+2026-11-24 17:57:42.501 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_100_1795514262501, buffer_size=100
+2026-11-24 17:57:42.502 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_101_1795514262502, buffer_size=101
+2026-11-24 17:57:42.502 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_102_1795514262502, buffer_size=102
+2026-11-24 17:57:42.503 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_103_1795514262503, buffer_size=103
+2026-11-24 17:57:42.504 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_104_1795514262504, buffer_size=104
+2026-11-24 17:57:42.504 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_105_1795514262504, buffer_size=105
+2026-11-24 17:57:42.505 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_106_1795514262505, buffer_size=106
+2026-11-24 17:57:42.505 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_107_1795514262505, buffer_size=107
+2026-11-24 17:57:42.506 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_108_1795514262506, buffer_size=108
+2026-11-24 17:57:42.506 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_109_1795514262506, buffer_size=109
+2026-11-24 17:57:42.508 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_110_1795514262508, buffer_size=110
+2026-11-24 17:57:42.509 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_111_1795514262509, buffer_size=111
+2026-11-24 17:57:42.510 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_112_1795514262510, buffer_size=112
+2026-11-24 17:57:42.510 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_113_1795514262510, buffer_size=113
+2026-11-24 17:57:42.511 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_114_1795514262511, buffer_size=114
+2026-11-24 17:57:42.511 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_115_1795514262511, buffer_size=115
+2026-11-24 17:57:42.512 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_116_1795514262512, buffer_size=116
+2026-11-24 17:57:42.512 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_117_1795514262512, buffer_size=117
+2026-11-24 17:57:42.513 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_118_1795514262513, buffer_size=118
+2026-11-24 17:57:42.513 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_119_1795514262513, buffer_size=119
+2026-11-24 17:57:42.514 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_120_1795514262514, buffer_size=120
+2026-11-24 17:57:42.514 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_121_1795514262514, buffer_size=121
+2026-11-24 17:57:42.514 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_122_1795514262514, buffer_size=122
+2026-11-24 17:57:42.515 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_123_1795514262515, buffer_size=123
+2026-11-24 17:57:42.515 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_124_1795514262515, buffer_size=124
+2026-11-24 17:57:42.516 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_125_1795514262516, buffer_size=125
+2026-11-24 17:57:42.517 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_126_1795514262517, buffer_size=126
+2026-11-24 17:57:42.518 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_127_1795514262518, buffer_size=127
+2026-11-24 17:57:42.518 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_128_1795514262518, buffer_size=128
+2026-11-24 17:57:42.519 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_129_1795514262519, buffer_size=129
+2026-11-24 17:57:42.519 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_130_1795514262519, buffer_size=130
+2026-11-24 17:57:42.520 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_131_1795514262520, buffer_size=131
+2026-11-24 17:57:42.521 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_132_1795514262521, buffer_size=132
+2026-11-24 17:57:42.521 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_133_1795514262521, buffer_size=133
+2026-11-24 17:57:42.522 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_134_1795514262522, buffer_size=134
+2026-11-24 17:57:42.523 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_135_1795514262522, buffer_size=135
+2026-11-24 17:57:42.523 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_136_1795514262523, buffer_size=136
+2026-11-24 17:57:42.524 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_137_1795514262524, buffer_size=137
+2026-11-24 17:57:42.524 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_138_1795514262524, buffer_size=138
+2026-11-24 17:57:42.525 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_139_1795514262525, buffer_size=139
+2026-11-24 17:57:42.525 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_140_1795514262525, buffer_size=140
+2026-11-24 17:57:42.526 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_141_1795514262526, buffer_size=141
+2026-11-24 17:57:42.526 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_142_1795514262526, buffer_size=142
+2026-11-24 17:57:42.527 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_143_1795514262527, buffer_size=143
+2026-11-24 17:57:42.527 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_144_1795514262527, buffer_size=144
+2026-11-24 17:57:42.527 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_145_1795514262527, buffer_size=145
+2026-11-24 17:57:42.528 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_146_1795514262528, buffer_size=146
+2026-11-24 17:57:42.528 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_147_1795514262528, buffer_size=147
+2026-11-24 17:57:42.529 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_148_1795514262529, buffer_size=148
+2026-11-24 17:57:42.530 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_149_1795514262530, buffer_size=149
+2026-11-24 17:57:42.531 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_150_1795514262531, buffer_size=150
+2026-11-24 17:57:42.531 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_151_1795514262531, buffer_size=151
+2026-11-24 17:57:42.532 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_152_1795514262532, buffer_size=152
+2026-11-24 17:57:42.532 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_153_1795514262532, buffer_size=153
+2026-11-24 17:57:42.533 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_154_1795514262533, buffer_size=154
+2026-11-24 17:57:42.534 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_155_1795514262534, buffer_size=155
+2026-11-24 17:57:42.534 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_156_1795514262534, buffer_size=156
+2026-11-24 17:57:42.535 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_157_1795514262535, buffer_size=157
+2026-11-24 17:57:42.535 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_158_1795514262535, buffer_size=158
+2026-11-24 17:57:42.535 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_159_1795514262535, buffer_size=159
+2026-11-24 17:57:42.535 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_160_1795514262535, buffer_size=160
+2026-11-24 17:57:42.536 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_161_1795514262536, buffer_size=161
+2026-11-24 17:57:42.536 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_162_1795514262536, buffer_size=162
+2026-11-24 17:57:42.537 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_163_1795514262537, buffer_size=163
+2026-11-24 17:57:42.538 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_164_1795514262538, buffer_size=164
+2026-11-24 17:57:42.539 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_165_1795514262539, buffer_size=165
+2026-11-24 17:57:42.540 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_166_1795514262540, buffer_size=166
+2026-11-24 17:57:42.540 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_167_1795514262540, buffer_size=167
+2026-11-24 17:57:42.540 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_168_1795514262540, buffer_size=168
+2026-11-24 17:57:42.540 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_169_1795514262540, buffer_size=169
+2026-11-24 17:57:42.541 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_170_1795514262541, buffer_size=170
+2026-11-24 17:57:42.542 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_171_1795514262542, buffer_size=171
+2026-11-24 17:57:42.542 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_172_1795514262542, buffer_size=172
+2026-11-24 17:57:42.543 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_173_1795514262543, buffer_size=173
+2026-11-24 17:57:42.543 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_174_1795514262543, buffer_size=174
+2026-11-24 17:57:42.544 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_175_1795514262544, buffer_size=175
+2026-11-24 17:57:42.544 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_176_1795514262544, buffer_size=176
+2026-11-24 17:57:42.544 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_177_1795514262544, buffer_size=177
+2026-11-24 17:57:42.545 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_178_1795514262545, buffer_size=178
+2026-11-24 17:57:42.545 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_179_1795514262545, buffer_size=179
+2026-11-24 17:57:42.546 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_180_1795514262546, buffer_size=180
+2026-11-24 17:57:42.546 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_181_1795514262546, buffer_size=181
+2026-11-24 17:57:42.547 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_182_1795514262547, buffer_size=182
+2026-11-24 17:57:42.548 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_183_1795514262548, buffer_size=183
+2026-11-24 17:57:42.548 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_184_1795514262548, buffer_size=184
+2026-11-24 17:57:42.549 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_185_1795514262549, buffer_size=185
+2026-11-24 17:57:42.550 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_186_1795514262550, buffer_size=186
+2026-11-24 17:57:42.550 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_187_1795514262550, buffer_size=187
+2026-11-24 17:57:42.551 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_188_1795514262551, buffer_size=188
+2026-11-24 17:57:42.552 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_189_1795514262552, buffer_size=189
+2026-11-24 17:57:42.552 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_190_1795514262552, buffer_size=190
+2026-11-24 17:57:42.553 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_191_1795514262553, buffer_size=191
+2026-11-24 17:57:42.554 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_192_1795514262554, buffer_size=192
+2026-11-24 17:57:42.555 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_193_1795514262555, buffer_size=193
+2026-11-24 17:57:42.555 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_194_1795514262555, buffer_size=194
+2026-11-24 17:57:42.556 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_195_1795514262556, buffer_size=195
+2026-11-24 17:57:42.556 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_196_1795514262556, buffer_size=196
+2026-11-24 17:57:42.557 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_197_1795514262557, buffer_size=197
+2026-11-24 17:57:42.557 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_198_1795514262557, buffer_size=198
+2026-11-24 17:57:42.558 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_199_1795514262558, buffer_size=199
+2026-11-24 17:57:42.559 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_200_1795514262559, buffer_size=200
+2026-11-24 17:57:42.559 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_201_1795514262559, buffer_size=201
+2026-11-24 17:57:42.560 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_202_1795514262560, buffer_size=202
+2026-11-24 17:57:42.560 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_203_1795514262560, buffer_size=203
+2026-11-24 17:57:42.561 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_204_1795514262561, buffer_size=204
+2026-11-24 17:57:42.561 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_205_1795514262561, buffer_size=205
+2026-11-24 17:57:42.562 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_206_1795514262562, buffer_size=206
+2026-11-24 17:57:42.562 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_207_1795514262562, buffer_size=207
+2026-11-24 17:57:42.563 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_208_1795514262563, buffer_size=208
+2026-11-24 17:57:42.563 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_209_1795514262563, buffer_size=209
+2026-11-24 17:57:42.564 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_210_1795514262564, buffer_size=210
+2026-11-24 17:57:42.564 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_211_1795514262564, buffer_size=211
+2026-11-24 17:57:42.565 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_212_1795514262565, buffer_size=212
+2026-11-24 17:57:42.565 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_213_1795514262565, buffer_size=213
+2026-11-24 17:57:42.566 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_214_1795514262566, buffer_size=214
+2026-11-24 17:57:42.567 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_215_1795514262567, buffer_size=215
+2026-11-24 17:57:42.567 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_216_1795514262567, buffer_size=216
+2026-11-24 17:57:42.567 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_217_1795514262567, buffer_size=217
+2026-11-24 17:57:42.568 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_218_1795514262568, buffer_size=218
+2026-11-24 17:57:42.568 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_219_1795514262568, buffer_size=219
+2026-11-24 17:57:42.569 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_220_1795514262569, buffer_size=220
+2026-11-24 17:57:42.569 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_221_1795514262569, buffer_size=221
+2026-11-24 17:57:42.570 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_222_1795514262570, buffer_size=222
+2026-11-24 17:57:42.570 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_223_1795514262570, buffer_size=223
+2026-11-24 17:57:42.571 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_224_1795514262571, buffer_size=224
+2026-11-24 17:57:42.571 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_225_1795514262571, buffer_size=225
+2026-11-24 17:57:42.572 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_226_1795514262572, buffer_size=226
+2026-11-24 17:57:42.573 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_227_1795514262573, buffer_size=227
+2026-11-24 17:57:42.573 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_228_1795514262573, buffer_size=228
+2026-11-24 17:57:42.574 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_229_1795514262574, buffer_size=229
+2026-11-24 17:57:42.574 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_230_1795514262574, buffer_size=230
+2026-11-24 17:57:42.575 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_231_1795514262575, buffer_size=231
+2026-11-24 17:57:42.576 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_232_1795514262576, buffer_size=232
+2026-11-24 17:57:42.576 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_233_1795514262576, buffer_size=233
+2026-11-24 17:57:42.577 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_234_1795514262577, buffer_size=234
+2026-11-24 17:57:42.578 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_235_1795514262578, buffer_size=235
+2026-11-24 17:57:42.578 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_236_1795514262578, buffer_size=236
+2026-11-24 17:57:42.579 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_237_1795514262579, buffer_size=237
+2026-11-24 17:57:42.580 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_238_1795514262580, buffer_size=238
+2026-11-24 17:57:42.580 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_239_1795514262580, buffer_size=239
+2026-11-24 17:57:42.581 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_240_1795514262581, buffer_size=240
+2026-11-24 17:57:42.581 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_241_1795514262581, buffer_size=241
+2026-11-24 17:57:42.582 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_242_1795514262582, buffer_size=242
+2026-11-24 17:57:42.583 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_243_1795514262583, buffer_size=243
+2026-11-24 17:57:42.583 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_244_1795514262583, buffer_size=244
+2026-11-24 17:57:42.584 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_245_1795514262584, buffer_size=245
+2026-11-24 17:57:42.584 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_246_1795514262584, buffer_size=246
+2026-11-24 17:57:42.585 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_247_1795514262585, buffer_size=247
+2026-11-24 17:57:42.585 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_248_1795514262585, buffer_size=248
+2026-11-24 17:57:42.586 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_249_1795514262586, buffer_size=249
+2026-11-24 17:57:42.587 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_250_1795514262587, buffer_size=250
+2026-11-24 17:57:42.588 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_251_1795514262588, buffer_size=251
+2026-11-24 17:57:42.588 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_252_1795514262588, buffer_size=252
+2026-11-24 17:57:42.589 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_253_1795514262589, buffer_size=253
+2026-11-24 17:57:42.590 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_254_1795514262590, buffer_size=254
+2026-11-24 17:57:42.590 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_255_1795514262590, buffer_size=255
+2026-11-24 17:57:42.591 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_256_1795514262591, buffer_size=256
+2026-11-24 17:57:42.591 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_257_1795514262591, buffer_size=257
+2026-11-24 17:57:42.592 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_258_1795514262592, buffer_size=258
+2026-11-24 17:57:42.592 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_259_1795514262592, buffer_size=259
+2026-11-24 17:57:42.593 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_260_1795514262593, buffer_size=260
+2026-11-24 17:57:42.593 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_261_1795514262593, buffer_size=261
+2026-11-24 17:57:42.594 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_262_1795514262594, buffer_size=262
+2026-11-24 17:57:42.595 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_263_1795514262595, buffer_size=263
+2026-11-24 17:57:42.595 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_264_1795514262595, buffer_size=264
+2026-11-24 17:57:42.596 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_265_1795514262596, buffer_size=265
+2026-11-24 17:57:42.596 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_266_1795514262596, buffer_size=266
+2026-11-24 17:57:42.597 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_267_1795514262597, buffer_size=267
+2026-11-24 17:57:42.598 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_268_1795514262598, buffer_size=268
+2026-11-24 17:57:42.599 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_269_1795514262599, buffer_size=269
+2026-11-24 17:57:42.600 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_270_1795514262600, buffer_size=270
+2026-11-24 17:57:42.600 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_271_1795514262600, buffer_size=271
+2026-11-24 17:57:42.601 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_272_1795514262601, buffer_size=272
+2026-11-24 17:57:42.601 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_273_1795514262601, buffer_size=273
+2026-11-24 17:57:42.601 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_274_1795514262601, buffer_size=274
+2026-11-24 17:57:42.602 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_275_1795514262602, buffer_size=275
+2026-11-24 17:57:42.603 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_276_1795514262603, buffer_size=276
+2026-11-24 17:57:42.603 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_277_1795514262603, buffer_size=277
+2026-11-24 17:57:42.605 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_278_1795514262605, buffer_size=278
+2026-11-24 17:57:42.605 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_279_1795514262605, buffer_size=279
+2026-11-24 17:57:42.605 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_280_1795514262605, buffer_size=280
+2026-11-24 17:57:42.605 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_281_1795514262605, buffer_size=281
+2026-11-24 17:57:42.606 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_282_1795514262606, buffer_size=282
+2026-11-24 17:57:42.606 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_283_1795514262606, buffer_size=283
+2026-11-24 17:57:42.607 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_284_1795514262607, buffer_size=284
+2026-11-24 17:57:42.608 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_285_1795514262608, buffer_size=285
+2026-11-24 17:57:42.608 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_286_1795514262608, buffer_size=286
+2026-11-24 17:57:42.609 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_287_1795514262609, buffer_size=287
+2026-11-24 17:57:42.610 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_288_1795514262610, buffer_size=288
+2026-11-24 17:57:42.610 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_289_1795514262610, buffer_size=289
+2026-11-24 17:57:42.611 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_290_1795514262611, buffer_size=290
+2026-11-24 17:57:42.612 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_291_1795514262612, buffer_size=291
+2026-11-24 17:57:42.612 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_292_1795514262612, buffer_size=292
+2026-11-24 17:57:42.613 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_293_1795514262613, buffer_size=293
+2026-11-24 17:57:42.615 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_294_1795514262615, buffer_size=294
+2026-11-24 17:57:42.615 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_295_1795514262615, buffer_size=295
+2026-11-24 17:57:42.616 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_296_1795514262616, buffer_size=296
+2026-11-24 17:57:42.617 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_297_1795514262617, buffer_size=297
+2026-11-24 17:57:42.618 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_298_1795514262618, buffer_size=298
+2026-11-24 17:57:42.618 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_299_1795514262618, buffer_size=299
+2026-11-24 17:57:42.619 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_300_1795514262619, buffer_size=300
+2026-11-24 17:57:42.619 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_301_1795514262619, buffer_size=301
+2026-11-24 17:57:42.619 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_302_1795514262619, buffer_size=302
+2026-11-24 17:57:42.620 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_303_1795514262620, buffer_size=303
+2026-11-24 17:57:42.620 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_304_1795514262620, buffer_size=304
+2026-11-24 17:57:42.621 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_305_1795514262621, buffer_size=305
+2026-11-24 17:57:42.622 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_306_1795514262622, buffer_size=306
+2026-11-24 17:57:42.622 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_307_1795514262622, buffer_size=307
+2026-11-24 17:57:42.623 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_308_1795514262623, buffer_size=308
+2026-11-24 17:57:42.623 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_309_1795514262623, buffer_size=309
+2026-11-24 17:57:42.624 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_310_1795514262624, buffer_size=310
+2026-11-24 17:57:42.625 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_311_1795514262625, buffer_size=311
+2026-11-24 17:57:42.625 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_312_1795514262625, buffer_size=312
+2026-11-24 17:57:42.626 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_313_1795514262626, buffer_size=313
+2026-11-24 17:57:42.626 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_314_1795514262626, buffer_size=314
+2026-11-24 17:57:42.627 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_315_1795514262627, buffer_size=315
+2026-11-24 17:57:42.628 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_316_1795514262628, buffer_size=316
+2026-11-24 17:57:42.628 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_317_1795514262628, buffer_size=317
+2026-11-24 17:57:42.630 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_318_1795514262630, buffer_size=318
+2026-11-24 17:57:42.630 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_319_1795514262630, buffer_size=319
+2026-11-24 17:57:42.630 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_320_1795514262630, buffer_size=320
+2026-11-24 17:57:42.631 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_321_1795514262631, buffer_size=321
+2026-11-24 17:57:42.632 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_322_1795514262632, buffer_size=322
+2026-11-24 17:57:42.632 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_323_1795514262632, buffer_size=323
+2026-11-24 17:57:42.634 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_324_1795514262634, buffer_size=324
+2026-11-24 17:57:42.635 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_325_1795514262635, buffer_size=325
+2026-11-24 17:57:42.635 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_326_1795514262635, buffer_size=326
+2026-11-24 17:57:42.636 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_327_1795514262636, buffer_size=327
+2026-11-24 17:57:42.636 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_328_1795514262636, buffer_size=328
+2026-11-24 17:57:42.637 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_329_1795514262637, buffer_size=329
+2026-11-24 17:57:42.638 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_330_1795514262638, buffer_size=330
+2026-11-24 17:57:42.638 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_331_1795514262638, buffer_size=331
+2026-11-24 17:57:42.639 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_332_1795514262639, buffer_size=332
+2026-11-24 17:57:42.639 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_333_1795514262639, buffer_size=333
+2026-11-24 17:57:42.639 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_334_1795514262639, buffer_size=334
+2026-11-24 17:57:42.640 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_335_1795514262640, buffer_size=335
+2026-11-24 17:57:42.640 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_336_1795514262640, buffer_size=336
+2026-11-24 17:57:42.641 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_337_1795514262641, buffer_size=337
+2026-11-24 17:57:42.641 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_338_1795514262641, buffer_size=338
+2026-11-24 17:57:42.642 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_339_1795514262642, buffer_size=339
+2026-11-24 17:57:42.642 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_340_1795514262642, buffer_size=340
+2026-11-24 17:57:42.643 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_341_1795514262643, buffer_size=341
+2026-11-24 17:57:42.643 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_342_1795514262643, buffer_size=342
+2026-11-24 17:57:42.644 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_343_1795514262644, buffer_size=343
+2026-11-24 17:57:42.644 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_344_1795514262644, buffer_size=344
+2026-11-24 17:57:42.645 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_345_1795514262645, buffer_size=345
+2026-11-24 17:57:42.645 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_346_1795514262645, buffer_size=346
+2026-11-24 17:57:42.647 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_347_1795514262646, buffer_size=347
+2026-11-24 17:57:42.647 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_348_1795514262647, buffer_size=348
+2026-11-24 17:57:42.647 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_349_1795514262647, buffer_size=349
+2026-11-24 17:57:42.648 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_350_1795514262648, buffer_size=350
+2026-11-24 17:57:42.650 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_351_1795514262650, buffer_size=351
+2026-11-24 17:57:42.650 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_352_1795514262650, buffer_size=352
+2026-11-24 17:57:42.650 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_353_1795514262650, buffer_size=353
+2026-11-24 17:57:42.651 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_354_1795514262651, buffer_size=354
+2026-11-24 17:57:42.652 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_355_1795514262651, buffer_size=355
+2026-11-24 17:57:42.652 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_356_1795514262652, buffer_size=356
+2026-11-24 17:57:42.652 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_357_1795514262652, buffer_size=357
+2026-11-24 17:57:42.653 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_358_1795514262653, buffer_size=358
+2026-11-24 17:57:42.654 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_359_1795514262654, buffer_size=359
+2026-11-24 17:57:42.654 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_360_1795514262654, buffer_size=360
+2026-11-24 17:57:42.655 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_361_1795514262655, buffer_size=361
+2026-11-24 17:57:42.655 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_362_1795514262655, buffer_size=362
+2026-11-24 17:57:42.656 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_363_1795514262656, buffer_size=363
+2026-11-24 17:57:42.656 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_364_1795514262656, buffer_size=364
+2026-11-24 17:57:42.657 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_365_1795514262657, buffer_size=365
+2026-11-24 17:57:42.657 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_366_1795514262657, buffer_size=366
+2026-11-24 17:57:42.657 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_367_1795514262657, buffer_size=367
+2026-11-24 17:57:42.657 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_368_1795514262657, buffer_size=368
+2026-11-24 17:57:42.659 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_369_1795514262659, buffer_size=369
+2026-11-24 17:57:42.659 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_370_1795514262659, buffer_size=370
+2026-11-24 17:57:42.660 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_371_1795514262660, buffer_size=371
+2026-11-24 17:57:42.661 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_372_1795514262661, buffer_size=372
+2026-11-24 17:57:42.661 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_373_1795514262661, buffer_size=373
+2026-11-24 17:57:42.662 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_374_1795514262662, buffer_size=374
+2026-11-24 17:57:42.662 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_375_1795514262662, buffer_size=375
+2026-11-24 17:57:42.663 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_376_1795514262663, buffer_size=376
+2026-11-24 17:57:42.664 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_377_1795514262664, buffer_size=377
+2026-11-24 17:57:42.665 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_378_1795514262664, buffer_size=378
+2026-11-24 17:57:42.665 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_379_1795514262665, buffer_size=379
+2026-11-24 17:57:42.666 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_380_1795514262666, buffer_size=380
+2026-11-24 17:57:42.667 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_381_1795514262667, buffer_size=381
+2026-11-24 17:57:42.668 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_382_1795514262668, buffer_size=382
+2026-11-24 17:57:42.668 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_383_1795514262668, buffer_size=383
+2026-11-24 17:57:42.668 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_384_1795514262668, buffer_size=384
+2026-11-24 17:57:42.670 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_385_1795514262670, buffer_size=385
+2026-11-24 17:57:42.670 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_386_1795514262670, buffer_size=386
+2026-11-24 17:57:42.671 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_387_1795514262671, buffer_size=387
+2026-11-24 17:57:42.671 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_388_1795514262671, buffer_size=388
+2026-11-24 17:57:42.671 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_389_1795514262671, buffer_size=389
+2026-11-24 17:57:42.672 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_390_1795514262672, buffer_size=390
+2026-11-24 17:57:42.672 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_391_1795514262672, buffer_size=391
+2026-11-24 17:57:42.673 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_392_1795514262673, buffer_size=392
+2026-11-24 17:57:42.673 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_393_1795514262673, buffer_size=393
+2026-11-24 17:57:42.674 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_394_1795514262674, buffer_size=394
+2026-11-24 17:57:42.674 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_395_1795514262674, buffer_size=395
+2026-11-24 17:57:42.675 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_396_1795514262675, buffer_size=396
+2026-11-24 17:57:42.675 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_397_1795514262675, buffer_size=397
+2026-11-24 17:57:42.676 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_398_1795514262676, buffer_size=398
+2026-11-24 17:57:42.677 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_399_1795514262677, buffer_size=399
+2026-11-24 17:57:42.677 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_400_1795514262677, buffer_size=400
+2026-11-24 17:57:42.677 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_401_1795514262677, buffer_size=401
+2026-11-24 17:57:42.677 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_402_1795514262677, buffer_size=402
+2026-11-24 17:57:42.679 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_403_1795514262679, buffer_size=403
+2026-11-24 17:57:42.680 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_404_1795514262680, buffer_size=404
+2026-11-24 17:57:42.680 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_405_1795514262680, buffer_size=405
+2026-11-24 17:57:42.682 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_406_1795514262682, buffer_size=406
+2026-11-24 17:57:42.684 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_407_1795514262684, buffer_size=407
+2026-11-24 17:57:42.684 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_408_1795514262684, buffer_size=408
+2026-11-24 17:57:42.684 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_409_1795514262684, buffer_size=409
+2026-11-24 17:57:42.685 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_410_1795514262685, buffer_size=410
+2026-11-24 17:57:42.685 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_411_1795514262685, buffer_size=411
+2026-11-24 17:57:42.686 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_412_1795514262686, buffer_size=412
+2026-11-24 17:57:42.687 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_413_1795514262687, buffer_size=413
+2026-11-24 17:57:42.687 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_414_1795514262687, buffer_size=414
+2026-11-24 17:57:42.687 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_415_1795514262687, buffer_size=415
+2026-11-24 17:57:42.688 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_416_1795514262688, buffer_size=416
+2026-11-24 17:57:42.688 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_417_1795514262688, buffer_size=417
+2026-11-24 17:57:42.689 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_418_1795514262689, buffer_size=418
+2026-11-24 17:57:42.689 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_419_1795514262689, buffer_size=419
+2026-11-24 17:57:42.691 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_420_1795514262691, buffer_size=420
+2026-11-24 17:57:42.691 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_421_1795514262691, buffer_size=421
+2026-11-24 17:57:42.692 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_422_1795514262692, buffer_size=422
+2026-11-24 17:57:42.692 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_423_1795514262692, buffer_size=423
+2026-11-24 17:57:42.692 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_424_1795514262692, buffer_size=424
+2026-11-24 17:57:42.693 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_425_1795514262693, buffer_size=425
+2026-11-24 17:57:42.693 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_426_1795514262693, buffer_size=426
+2026-11-24 17:57:42.694 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_427_1795514262694, buffer_size=427
+2026-11-24 17:57:42.694 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_428_1795514262694, buffer_size=428
+2026-11-24 17:57:42.695 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_429_1795514262695, buffer_size=429
+2026-11-24 17:57:42.696 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_430_1795514262696, buffer_size=430
+2026-11-24 17:57:42.696 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_431_1795514262696, buffer_size=431
+2026-11-24 17:57:42.697 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_432_1795514262697, buffer_size=432
+2026-11-24 17:57:42.698 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_433_1795514262697, buffer_size=433
+2026-11-24 17:57:42.698 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_434_1795514262698, buffer_size=434
+2026-11-24 17:57:42.699 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_435_1795514262699, buffer_size=435
+2026-11-24 17:57:42.700 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_436_1795514262700, buffer_size=436
+2026-11-24 17:57:42.700 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_437_1795514262700, buffer_size=437
+2026-11-24 17:57:42.701 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_438_1795514262701, buffer_size=438
+2026-11-24 17:57:42.702 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_439_1795514262702, buffer_size=439
+2026-11-24 17:57:42.702 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_440_1795514262702, buffer_size=440
+2026-11-24 17:57:42.703 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_441_1795514262703, buffer_size=441
+2026-11-24 17:57:42.703 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_442_1795514262703, buffer_size=442
+2026-11-24 17:57:42.704 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_443_1795514262704, buffer_size=443
+2026-11-24 17:57:42.704 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_444_1795514262704, buffer_size=444
+2026-11-24 17:57:42.705 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_445_1795514262705, buffer_size=445
+2026-11-24 17:57:42.706 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_446_1795514262706, buffer_size=446
+2026-11-24 17:57:42.706 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_447_1795514262706, buffer_size=447
+2026-11-24 17:57:42.707 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_448_1795514262707, buffer_size=448
+2026-11-24 17:57:42.707 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_449_1795514262707, buffer_size=449
+2026-11-24 17:57:42.707 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_450_1795514262707, buffer_size=450
+2026-11-24 17:57:42.708 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_451_1795514262708, buffer_size=451
+2026-11-24 17:57:42.708 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_452_1795514262708, buffer_size=452
+2026-11-24 17:57:42.709 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_453_1795514262709, buffer_size=453
+2026-11-24 17:57:42.710 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_454_1795514262710, buffer_size=454
+2026-11-24 17:57:42.710 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_455_1795514262710, buffer_size=455
+2026-11-24 17:57:42.710 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_456_1795514262710, buffer_size=456
+2026-11-24 17:57:42.711 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_457_1795514262711, buffer_size=457
+2026-11-24 17:57:42.711 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_458_1795514262711, buffer_size=458
+2026-11-24 17:57:42.712 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_459_1795514262712, buffer_size=459
+2026-11-24 17:57:42.713 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_460_1795514262713, buffer_size=460
+2026-11-24 17:57:42.713 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_461_1795514262713, buffer_size=461
+2026-11-24 17:57:42.714 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_462_1795514262714, buffer_size=462
+2026-11-24 17:57:42.714 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_463_1795514262714, buffer_size=463
+2026-11-24 17:57:42.715 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_464_1795514262715, buffer_size=464
+2026-11-24 17:57:42.716 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_465_1795514262716, buffer_size=465
+2026-11-24 17:57:42.716 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_466_1795514262716, buffer_size=466
+2026-11-24 17:57:42.716 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_467_1795514262716, buffer_size=467
+2026-11-24 17:57:42.717 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_468_1795514262717, buffer_size=468
+2026-11-24 17:57:42.718 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_469_1795514262718, buffer_size=469
+2026-11-24 17:57:42.718 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_470_1795514262718, buffer_size=470
+2026-11-24 17:57:42.719 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_471_1795514262719, buffer_size=471
+2026-11-24 17:57:42.719 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_472_1795514262719, buffer_size=472
+2026-11-24 17:57:42.719 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_473_1795514262719, buffer_size=473
+2026-11-24 17:57:42.720 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_474_1795514262720, buffer_size=474
+2026-11-24 17:57:42.721 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_475_1795514262721, buffer_size=475
+2026-11-24 17:57:42.721 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_476_1795514262721, buffer_size=476
+2026-11-24 17:57:42.722 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_477_1795514262722, buffer_size=477
+2026-11-24 17:57:42.723 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_478_1795514262723, buffer_size=478
+2026-11-24 17:57:42.723 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_479_1795514262723, buffer_size=479
+2026-11-24 17:57:42.723 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_480_1795514262723, buffer_size=480
+2026-11-24 17:57:42.725 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_481_1795514262725, buffer_size=481
+2026-11-24 17:57:42.725 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_482_1795514262725, buffer_size=482
+2026-11-24 17:57:42.726 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_483_1795514262726, buffer_size=483
+2026-11-24 17:57:42.727 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_484_1795514262727, buffer_size=484
+2026-11-24 17:57:42.727 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_485_1795514262727, buffer_size=485
+2026-11-24 17:57:42.727 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_486_1795514262727, buffer_size=486
+2026-11-24 17:57:42.727 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_487_1795514262727, buffer_size=487
+2026-11-24 17:57:42.728 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_488_1795514262728, buffer_size=488
+2026-11-24 17:57:42.728 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_489_1795514262728, buffer_size=489
+2026-11-24 17:57:42.729 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_490_1795514262729, buffer_size=490
+2026-11-24 17:57:42.730 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_491_1795514262730, buffer_size=491
+2026-11-24 17:57:42.731 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_492_1795514262731, buffer_size=492
+2026-11-24 17:57:42.731 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_493_1795514262731, buffer_size=493
+2026-11-24 17:57:42.732 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_494_1795514262732, buffer_size=494
+2026-11-24 17:57:42.732 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_495_1795514262732, buffer_size=495
+2026-11-24 17:57:42.733 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_496_1795514262733, buffer_size=496
+2026-11-24 17:57:42.733 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_497_1795514262733, buffer_size=497
+2026-11-24 17:57:42.734 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_498_1795514262734, buffer_size=498
+2026-11-24 17:57:42.734 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_499_1795514262734, buffer_size=499
+2026-11-24 17:57:42.735 | DEBUG    | engine    | pid=66360 | - | app.services.adaptive_learning.online_learner:add_sample:936 - Added sample sample_500_1795514262735, buffer_size=500
+2026-11-24 17:57:42.735 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_learning_loop:51 - OnlineLearner received 500 settled trade sample(s)
+2026-11-24 17:57:42.776 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_learning_loop:64 - PerformanceFeedback updated with 500 settled trade(s)
+2026-11-24 17:57:42.777 | DEBUG    | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_learning_loop:69 - MetaLearner updated: no_tasks
+2026-11-24 17:57:42.781 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._agi_orchestrator:_compute_feedback_loop:625 - Compute feedback loop started (interval=10s)
+2026-11-24 17:57:42.783 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._signal_pipeline:_contract_risk_scan_loop:326 - Contract risk scan loop started (interval=30s)
+2026-11-24 17:57:42.784 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._signal_pipeline:_daily_review_loop:57 - Daily review loop started
+2026-11-24 17:57:42.785 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._signal_pipeline:_daily_review_loop:66 - Next daily review at 2026-11-25T02:00:00 (in 8.0h)
+2026-11-24 17:57:42.786 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_strategy_manager_health_loop:529 - StrategyManager health loop started (interval=60s)
+2026-11-24 17:57:42.786 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._signal_pipeline:_daily_report_loop:93 - Daily report loop started (bill generation + historical analysis)
+2026-11-24 17:57:42.787 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._signal_pipeline:_daily_report_loop:102 - Next daily report at 2026-11-25T03:00:00 (in 9.0h)
+2026-11-24 17:57:42.788 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for BTC-USDT-SWAP 1H (age=14s, ttl=60s)
+2026-11-24 17:57:42.790 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for BTC-USDT-SWAP 4H (age=20s, ttl=120s)
+2026-11-24 17:57:42.792 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for ETH-USDT-SWAP 1H (age=21s, ttl=60s)
+2026-11-24 17:57:42.794 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for ETH-USDT-SWAP 4H (age=13s, ttl=120s)
+2026-11-24 17:57:42.796 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for SOL-USDT-SWAP 1H (age=13s, ttl=60s)
+2026-11-24 17:57:42.797 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for SOL-USDT-SWAP 4H (age=13s, ttl=120s)
+2026-11-24 17:57:42.799 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for XRP-USDT-SWAP 1H (age=12s, ttl=60s)
+2026-11-24 17:57:42.801 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for XRP-USDT-SWAP 4H (age=12s, ttl=120s)
+2026-11-24 17:57:42.803 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for DOGE-USDT-SWAP 1H (age=11s, ttl=60s)
+2026-11-24 17:57:42.805 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for DOGE-USDT-SWAP 4H (age=10s, ttl=120s)
+2026-11-24 17:57:42.807 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for SUI-USDT-SWAP 1H (age=9s, ttl=60s)
+2026-11-24 17:57:42.809 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for SUI-USDT-SWAP 4H (age=10s, ttl=120s)
+2026-11-24 17:57:42.811 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for ARB-USDT-SWAP 1H (age=7s, ttl=60s)
+2026-11-24 17:57:42.812 | DEBUG    | engine    | pid=66360 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for ARB-USDT-SWAP 4H (age=8s, ttl=120s)
+2026-11-24 17:57:42.814 | WARNING  | engine    | pid=66360 | - | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=None main=extreme_volatility detector=reversal strategy=weighted resolved=extreme_volatility suppressed_repeats=0 arbitrations_total=5
+2026-11-24 17:57:42.818 | WARNING  | engine    | pid=66360 | - | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=BTC-USDT-SWAP main=extreme_volatility detector=reversal strategy=weighted resolved=extreme_volatility suppressed_repeats=1 arbitrations_total=7
+2026-11-24 17:57:42.820 | WARNING  | engine    | pid=66360 | - | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=SOL-USDT-SWAP main=range_bound detector=trending_down strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=9
+2026-11-24 17:57:42.821 | WARNING  | engine    | pid=66360 | - | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=DOGE-USDT-SWAP main=trend_bearish detector=reversal strategy=weighted resolved=trend_bearish suppressed_repeats=0 arbitrations_total=11
+2026-11-24 17:57:42.824 | WARNING  | engine    | pid=66360 | - | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=ARB-USDT-SWAP main=range_bound detector=trending_down strategy=weighted resolved=range_bound suppressed_repeats=0 arbitrations_total=13
+2026-11-24 17:57:44.254 | WARNING  | engine    | pid=66360 | - | analysis.strategy_optimizer:optimize_all_strategies:297 - OOS validation FAILED for grid: baseline_pnl=0.00, estimated_delta=0.00, test_n=52
+2026-11-24 17:57:45.177 | WARNING  | engine    | pid=66360 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.88s threshold=2.00s stalls=7 blocked_total=16.1s
+2026-11-24 17:57:45.189 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_intelligent_analysis_loop:286 - [智能分析] 市场=extreme_volatility 强度=0.6775 健康度=B 信号质量=C ADX确认=7币种
+2026-11-24 17:57:45.190 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_intelligent_analysis_loop:293 - [优化方向] 增仓=0 减仓=1 优先级行动=1
+2026-11-24 17:57:45.190 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_intelligent_analysis_loop:299 -   - [high] capital: 策略休眠 → 回收大部分资金到活跃策略
+2026-11-24 17:57:45.192 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_risk_budget_refresh_loop:1112 - RiskBudget refresh loop started (interval=300s)
+2026-11-24 17:57:45.192 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_decision_engine_loop:676 - DecisionEngine loop started (interval=60s)
+2026-11-24 17:57:45.193 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_decision_coordinator_loop:760 - DecisionCoordinator loop started (interval=5s)
+2026-11-24 17:57:45.194 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_rule_engine_maintenance_loop:840 - RuleEngine maintenance loop started (interval=300s)
+2026-11-24 17:57:45.195 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_ml_decision_maintenance_loop:928 - MLDecisionEngine maintenance loop started (interval=300s)
+2026-11-24 17:57:45.196 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_rl_agent_maintenance_loop:1019 - TradingRLAgent maintenance loop started (interval=120s)
+2026-11-24 17:57:45.197 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._decision_loops:_audit_chain_persist_loop:1079 - Audit chain persistence loop started (interval=300s)
+2026-11-24 17:57:45.198 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._signal_pipeline:_algo_orders_maintenance_loop:410 - Algo orders maintenance loop started (interval=60s)
+2026-11-24 17:57:45.199 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._agi_orchestrator:_debounce_stats_export_loop:19 - AntiDebounce stats export loop started (5s interval -> E:\新建文件夹\okx_quant_trading\orchestration\scheduler\..\data\debounce_status.json)
+2026-11-24 17:57:45.200 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._agi_orchestrator:_agi_orchestrator_loop:502 - QuantAGIOrchestrator loop started (interval=300s)
+2026-11-24 17:57:45.201 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._agi_orchestrator:_ops_self_heal_loop:556 - OpsSelfHeal loop started (interval=60s)
+2026-11-24 17:57:45.201 | INFO     | engine    | pid=66360 | - | orchestration.scheduler._agi_orchestrator:_top_level_agi_loop:586 - TopLevelAGI loop started (interval=60s)
+2026-11-24 17:57:45.355 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_action_clear_pending_orders:572 - Cleared 0 pending open orders total
+2026-11-24 17:57:45.356 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_execute_recovery_actions:282 - Executed recovery action: clear_pending_orders
+2026-11-24 17:57:45.363 | WARNING  | engine    | pid=66360 | - | services.trading_recovery:_detect_problems:126 - Detected 1 problems: ['no_trade_activity']
+2026-11-24 17:57:45.365 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_verify_recovery:694 - Recovery verified: drawdown 0.00% < threshold 6.00%
+2026-11-24 17:57:45.366 | INFO     | engine    | pid=66360 | - | services.trading_recovery:_trigger_recovery:171 - Trading recovery completed successfully
+2026-11-24 17:57:45.391 | INFO     | engine    | pid=66360 | - | risk.adaptive_controller:apply_contribution_feedback:953 - Contribution feedback applied: {'grid': 0.0, 'spot_grid': 0.16666666666666669, 'trend': 0.0, 'scalping': 0.0, 'ema_trend': 0.41666666666666663, 'donchian_breakout': 0.41666666666666663} -> {'grid': 0.0, 'spot_grid': 0.1877913112716101, 'trend': 0.0, 'scalping': 0.0, 'ema_trend': 0.34273041054936465, 'donchian_breakout': 0.46947827817902515}
+2026-11-24 17:57:45.400 | DEBUG    | engine    | pid=66360 | - | analysis.contribution_analyzer:persist_snapshot:1526 - Contribution snapshot persisted: data\contribution\contribution_latest.json
+2026-11-24 17:57:45.401 | DEBUG    | engine    | pid=66360 | - | orchestration.scheduler._analysis:_contribution_analysis_loop:112 - [CONTRIBUTION] Analysis complete: health=61.0, synergy=0.68, lifecycle={'newborn': 1, 'dormant': 5}
+2026-11-24 17:57:45.558 | WARNING  | engine    | pid=66360 | - | risk.global_risk:_check_alert_intervention:396 - [告警闭环] 已消费干预信号 global_pause，暂停开新仓: [干预·dashboard_web] operator_r76_restart_reassert
+2026-11-24 17:57:46.290 | DEBUG    | engine    | pid=66360 | - | core.state_manager:save_state:300 - Global state saved
+2026-11-24 17:57:47.905 | DEBUG    | engine    | pid=66360 | - | execution.order_executor._ghost_bill_backfill:_close_ghosts_with_bill_backfill:39 - Ghost bill backfill lookup skipped: min() iterable argument is empty

@@ -1,0 +1,289 @@
+# 第76轮 装载后只读 HTTP 取证 @ 2026-11-24T18:10:45
+[SELF] token 可用=True 长度=32（内容不回显） 基址=http://127.0.0.1:8080
+
+==== /api/regime_gate/arbiter ⇒ ok
+  -- #272 装载判据：fold.verdict / verdict.gaps 反向结论 --
+  readonly = True
+  pid = 79240
+  source = 'disk_tail'
+  generated_at = '2026-11-24T18:10:46'
+  [fold] dict[8]
+    distinct_keys_in_window = 5
+    max_repeat_in_suppress_window = 10
+    max_repeat_in_window = 284
+    reported_fold_keys = 5
+    suppress_source = "default"
+    suppress_window_seconds = 60.0
+    verdict = "repeat_inside_suppress_window"
+    worst_repeat_key = "symbol=None extreme_volatility/weighted→det=reversal/resolved=extreme_volatility 跨度 50.4 s"
+  [verdict] dict[3]
+    evidence_empty = false
+    gaps = list[3]
+      [0] 只读了尾部 4000000 B（文件 11478238 B）⇒ 窗外冲突不在本读数内，行数不是当日全量（#238）
+      [1] 窗内 29.6% 的冲突行 symbol=None ⇒ 冲突无法归到具体标的，减仓/门控归因会落空（#269 归因面）
+      [2] 同一折叠键在 60.0 s 抑制窗内落盘 10 次（symbol=None extreme_volatility/weighted→det=reversal/resolved=extreme_volatility 跨度 50.4 s） ⇒ 同状态重复未被抑制，「每键每窗一条」未兑现（#271/#287）
+    headline = "窗 3600 s 内 797 行冲突；自启动冲突率（磁盘）0.5989"
+  [denominators] dict[3]
+    coverage_pct = 100.0
+    rows_total = 8512
+    rows_with = 8512
+  [boot_since_disk] dict[7]
+    arbitrations_total = 1269
+    conflict_rate_since_boot = 0.5989
+    conflicts_logged = 41
+    conflicts_total = 760
+    from_row = true
+    row_ts = "2026-11-24T18:10:37.581543"
+    suppressed_repeats_last_row = 4
+  [log] dict[10]
+    age_seconds = 8.4
+    error = null
+    mtime = "2026-11-24T18:10:37"
+    path = "E:\\新建文件夹\\okx_quant_trading\\data\\regime_arbiter\\conflicts.jsonl"
+    rows_scanned = 8512
+    rows_unparseable = 0
+    size_bytes = 11478238
+    status = "ok"
+    tail_bytes_read = 4000000
+    tail_truncated = true
+  [in_process] dict[7]
+    agreement = null
+    available = false
+    delta_conflicts = null
+    excess_conflicts = null
+    note = "进程内 arbiter 不可用＝生产常态（引擎写盘、看板独立进程读盘），磁盘口径仍是完备答案"
+    pending_unemitted = null
+    stats = null
+  [in_process_history] dict[11]
+    available = false
+    conflict_rows = 0
+    covers_window = false
+    non_conflict_rows = 0
+    ring_capacity = null
+    ring_conflict_rate = null
+    ring_reach_seconds = null
+    rows = 0
+    rows_in_window = null
+    span_seconds = null
+    window_seconds = 3600
+  [evidence_paths] dict[2]
+    conflict_log = "E:\\新建文件夹\\okx_quant_trading\\data\\regime_arbiter\\conflicts.jsonl"
+    rotated = list[1]
+      [0] {"mtime": "2026-11-24T01:03:07", "path": "E:\\新建文件夹\\okx_quant_trading\\data\\regime_arbiter\\conflicts.jsonl.1", "size_bytes": 335098554}
+  [window] dict[11]
+    regime_pairs = list[3]
+      [0] ["extreme_volatility→reversal", 511]
+      [1] ["range_bound→trending_down", 285]
+      [2] ["trend_bearish→reversal", 1]
+    resolved_distribution = list[3]
+      [0] ["extreme_volatility", 511]
+      [1] ["range_bound", 285]
+      [2] ["trend_bearish", 1]
+    rows = 797
+    rows_no_ts = 0
+    rows_outside_window = 7715
+    seconds = 3600
+    strategy_distribution = list[1]
+      [0] ["weighted", 797]
+    symbol_none_pct = 29.6
+    symbol_none_rows = 236
+    symbols_distinct = 4
+    top_symbols = list[5]
+      [0] ["ARB-USDT-SWAP", 284]
+      [1] ["BTC-USDT-SWAP", 275]
+      [2] ["None", 236]
+      [3] ["DOGE-USDT-SWAP", 1]
+      [4] ["SOL-USDT-SWAP", 1]
+
+==== /api/config/file_status ⇒ ok
+  -- #318/B1 装载判据：四态 state --
+  checked_at = "2026-11-24T18:10:46"
+  config_yaml = dict[6]
+    age_s = 184886.57536959648
+    exists = true
+    mtime = "2026-11-22T14:49:19"
+    mtime_ns = 1795330159660277300
+    path = "E:\\新建文件夹\\okx_quant_trading\\config.yaml"
+    size_bytes = 84826
+  gaps = list[0]
+  state = "ok"
+  versions = dict[6]
+    age_s = 3024086.805332184
+    count = 94
+    exists = true
+    newest = "config_20261020_191934.yaml"
+    newest_mtime_ns = 1792490959430314800
+    path = "E:\\新建文件夹\\okx_quant_trading\\config_versions"
+  writable_evidence = "read-only: no open(w)/makedirs/unlink in this module"
+
+==== /api/adaptive_tuning/audit ⇒ ok
+  -- #284 装载判据：sizing_config.shape --
+  [sizing_config] dict[12]
+    amplify_readable = true
+    collected_at = "2026-11-24T18:10:22"
+    effective_semantics = "禁用：regime 乘数被钳在 unknown 基线之下，Kelly 只可能缩小"
+    field_present = true
+    gaps = list[0]
+    kelly = dict[0]
+    path = "E:\\新建文件夹\\okx_quant_trading\\data\\capital_utilization_state.json"
+    regime_amplify_allowed = false
+    risk_fraction = dict[4]
+      default = 0.15
+      max = 0.3
+      min = 0.15
+      min_notional_usd = 5.0
+    state_status = "ok"
+    status = "ok"
+    writer = dict[4]
+      claimed = true
+      entry = "main.py"
+      pid = 66360
+      role = "engine"
+  [pause_criterion] dict[4]
+    dispatch = dict[5]
+      criterion = null
+      criterion_field_present = false
+      history = dict[5]
+        error = null
+        last_rows = list[3]
+          [0] {"action": "global_pause", "criterion_present": false, "denominator": null, "dispatched_by": null, "numerator": null, "risk_status_age_seconds": null, "timestamp": "2026-11-24T10:24:21.661717", "value": null}
+          [1] {"action": "global_pause", "criterion_present": false, "denominator": null, "dispatched_by": null, "numerator": null, "risk_status_age_seconds": null, "timestamp": "2026-11-24T10:54:18.160535", "value": null}
+          [2] {"action": "global_pause", "criterion_present": false, "denominator": null, "dispatched_by": null, "numerator": null, "risk_status_age_seconds": null, "timestamp": "2026-11-24T17:57:35.054171", "value": null}
+        path = "E:\\新建文件夹\\okx_quant_trading\\data\\intervention_history.json"
+        rows_total = 100
+        status = "ok"
+      signal = dict[4]
+        error = null
+        path = "E:\\新建文件夹\\okx_quant_trading\\data\\intervention_signal.json"
+        payload = dict[3]
+          action = "global_pause"
+          reason = "operator_r76_restart_reassert"
+          timestamp = "2026-11-24T17:57:35.054171"
+        status = "missing"
+      source = "intervention_history.json 末行（信号文件已被消费删除，属常态）"
+    gaps = list[1]
+      [0] 暂停下发只带了 value（operator_r76_restart_reassert），没有 criterion 块 ⇒ #298 未装载，分子/分母/来源/新鲜度在磁盘上不可读，只能靠反推算术复核
+    requested = true
+    risk_status = dict[9]
+      age_seconds = 8.2
+      denominators = dict[3]
+        effective_peak = 29.65605802231273
+        initial_capital = 29.654723533112616
+        peak_equity = 156.97316417947096
+      error = null
+      fields = dict[9]
+        current_drawdown = -4.03913746227528e-05
+        current_equity = 29.657255871262144
+        effective_peak = 29.65605802231273
+        initial_capital = 29.654723533112616
+        is_paused = true
+        last_update = "2026-11-24T18:10:38.023468"
+        pause_reason = "[干预·dashboard_web] operator_r76_restart_reassert"
+        pause_time = "2026-11-24T17:57:45.558171"
+        peak_equity = 156.97316417947096
+      path = "E:\\新建文件夹\\okx_quant_trading\\data\\risk_status.json"
+      recomputed_drawdown = -4e-05
+      status = "ok"
+      writer = dict[4]
+        claimed = true
+        entry = "main.py"
+        pid = 66360
+        role = "engine"
+      writer_field_present = true
+  [verdict] dict[8]
+    dispatch_receipt_coverage_pct = 0.0
+    evidence_empty = false
+    gaps = list[2]
+      [0] #252 runtime 回执覆盖率 0.0%（0/52 行）⇒ 本次读数里没有带回执的新行；装载与否须看 stats/进程内指纹，账本 mtime=2026-11-24T17:14:48（历史行无回执属常态）
+      [1] 暂停下发只带了 value（operator_r76_restart_reassert），没有 criterion 块 ⇒ #298 未装载，分子/分母/来源/新鲜度在磁盘上不可读，只能靠反推算术复核
+    headline = "缺口 2 项；账本 52 行/断裂 0 行；阈值放松 evaluated"
+    ledger_present = true
+    loop_stale = false
+    threshold_counts_reconcile = true
+    threshold_snapshot_visible = true
+  [顶层键] ['evidence_paths', 'generated_at', 'in_process', 'ledger', 'pause_criterion', 'pid', 'readonly', 'sizing_config', 'success', 'threshold_adaptation', 'utilization_loop', 'verdict']
+
+==== /api/capital_utilization ⇒ ok
+  account_tier = "nano"
+  available_balance = 22.117960063878993
+  capital_efficiency = 0.0
+  capital_efficiency_valid = false
+  dynamic_allocation_enabled = true
+  equity_mode = "normal"
+  equity_position_multiplier = 1.0
+  idle_cash_enabled = true
+  idle_ratio = 0.746547392368724
+  margin_reconciliation_delta = 0.0
+  margin_reconciliation_ok = true
+  position_boost = 1.0
+  recommended_action = "boost_aggressive"
+  reset_at = null
+  reset_source = null
+  session = "european"
+  status = "low"
+  strategy_used_margin = 0
+  target_utilization = 0.6516519978913378
+  timestamp = "2026-11-24T18:10:21.951337"
+  total_equity = 29.627000629793645
+  used_margin = 7.509040565914653
+  utilization_rate = 0.2534526076312759
+  utilization_tier = "critical_low"
+  utilization_trend = 0.0
+  utilization_volatility = 0.0
+  volatility_regime = "high"
+  [base_allocations] dict[6] 键=['arbitrage', 'grid', 'scalping', 'spot_grid', 'spot_martingale', 'trend']
+  [strategy_targets] dict[6] 键=['arbitrage', 'grid', 'scalping', 'spot_grid', 'spot_martingale', 'trend']
+  [strategy_usage] dict[0] 键=[]
+
+==== /api/intervention/status ⇒ ok
+  -- #286 装载判据：暂停状态逐字段（不折叠） --
+  global_paused = true
+  intervention_history = list[20]
+    [0] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T09:19:10.985721"}
+    [1] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T09:30:07.770662"}
+    [2] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T09:41:08.425593"}
+    [3] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T09:52:07.005431"}
+    [4] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T10:03:03.860285"}
+    [5] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T10:14:01.380712"}
+    [6] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T10:25:01.045425"}
+    [7] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T10:35:58.745045"}
+    [8] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T10:46:56.246706"}
+    [9] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T10:57:52.685964"}
+    [10] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T11:08:48.256539"}
+    [11] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9957, threshold=0.25)", "timestamp": "2026-11-23T11:19:46.011351"}
+    [12] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9947, threshold=0.25)", "timestamp": "2026-11-23T15:23:14.637227"}
+    [13] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9947, threshold=0.25)", "timestamp": "2026-11-23T16:04:11.126115"}
+    [14] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9947, threshold=0.25)", "timestamp": "2026-11-23T16:29:13.038275"}
+    [15] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9947, threshold=0.25)", "timestamp": "2026-11-23T17:28:36.455066"}
+    [16] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.9947, threshold=0.25)", "timestamp": "2026-11-23T20:50:25.796583"}
+    [17] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.7007, threshold=0.25)", "timestamp": "2026-11-24T10:24:21.661717"}
+    [18] {"action": "global_pause", "reason": "[自动告警] 最大回撤超过 25%，触发紧急熔断 (metric=drawdown_pct, value=0.7007, threshold=0.25)", "timestamp": "2026-11-24T10:54:18.160535"}
+    [19] {"action": "global_pause", "reason": "operator_r76_restart_reassert", "timestamp": "2026-11-24T17:57:35.054171"}
+  l4_paused = false
+  l4_state = dict[7]
+    consecutive_losses = 0
+    daily_pnl = 0
+    daily_trades = 0
+    leverage_reduction_active = false
+    pause_reason = ""
+    pause_started_at = 0.0
+    trading_paused = false
+  l5_state = dict[5]
+    cooldown_seconds = 300
+    emergency_reason = ""
+    emergency_triggered = false
+    last_data_age = 7.0
+    trigger_time = null
+  l5_triggered = false
+  risk_paused = true
+
+==== /api/health ⇒ ok
+  dashboard = "running"
+  heartbeat_age_seconds = 6
+  restart_count = 0
+  status = "ok"
+  timestamp = "2026-11-24T18:10:46.893283"
+  trading_engine = "healthy"
+  watchdog_phase = "running"
+
+[SELF] 路径总数=6 ok=6 非ok=0 明细={"/api/regime_gate/arbiter": "ok", "/api/config/file_status": "ok", "/api/adaptive_tuning/audit": "ok", "/api/capital_utilization": "ok", "/api/intervention/status": "ok", "/api/health": "ok"}

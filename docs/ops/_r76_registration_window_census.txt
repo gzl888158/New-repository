@@ -1,0 +1,10 @@
+[SELF] 文件=E:\新建文件夹\okx_quant_trading\logs\trading_2026-11-24.log
+[SELF] 总行=181172 无时间戳行=6571 可判行=174601
+[SELF] setup事件=2 publish总数=1456 redis不可用事件=2
+[SETUP] 08:11:22.216000 回看120s 窗内发布=1 最近redis不可用事件=无
+   EATEN 08:11:21.683000  距注册 533 ms
+[SETUP] 17:57:39.802000 回看120s 窗内发布=2 最近redis不可用事件=35176.0s 前
+   EATEN 17:57:39.296000  距注册 506 ms
+   EATEN 17:57:39.792000  距注册 10 ms
+[JUDGE] 注册前发布总数=3 / 当日发布总数=1456 = 0.2060%
+[SELF] 生产侧 reason 字面量='redis_unavailable_no_callback' 仅存在于 flow stats，日志无痕

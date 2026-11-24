@@ -282,3 +282,103 @@ boot 后 12 分钟实测：引擎 pid **65972**、heartbeat age **8.8 s**、upti
 
 工具与门禁批 **#222/#223/#236/#146 ＋ #262/#263/#264**，本轮实证使同批新增三项：**#288**（引擎身份认领，一行 `claim_process_identity` 加在 `main.py` 入口 ＋ 窗内 `unknown` 占比反证用例）、**#289**（三探针窗与判读修正）、**#285**（回归与测试不得触碰实盘 `conflicts.jsonl` 的隔离）；随后 **#272 ＋ #284 可见性批**（＋ **#290** 的 boot 指纹出口同批做）；再 **#257/#259 写点审计 ＋ #282 双写主协调设计**；**#283 归因**判据已具备（见第 4 节 sink 侧新读法）。**#287** 属仲裁器一行级修复，建议与可见性批同文件同批做，最省重启。
 **运营者待决项**：①~~重启授权~~（已执行）、②~~权益/峰值重锚与解除暂停~~（随 boot 落地，语义问题转 #286）；仍开放＝③ #275 未知币 fail-closed 签字；④ 告警送达凭据（#148/#241）；⑤ 回执账本瘦身（#139）；⑥ 历史决策 ③⑤⑦；⑦ 队列收益验证按注资后口径重述（#255 改判，本轮已给出「0 单不等于门控拒绝」的新读法）。
+
+## 九十二、第 70 轮·观察窗收口批（boot 08:10:55 → 08:52:17，窗 ≈42 min）：七条判据复测全部收敛，并**更正本轮自己两处读数**（#283 缺口不存在、#282 假干净），另发现生产侧 verdict 正在把「已装载」读成「未装载」
+
+只读，零资金动作，零 `.py` 生产改动 ⇒ `ecde5f2` 的 6825 份背书仍有效（仅新增两个未跟踪 ops 探针）。
+证据＝`docs/ops/_r70_observation_close.txt`（pass1）、`_r70_observation_close_pass2.txt`（pass2）、
+`_r70_observation_close_addendum.txt`（端点复核与更正口径）。
+
+### 1. 栈与观察窗基础读数（全部通过）
+
+心跳 pid=**65972** age 9.7 s uptime 1,962.9 s threads 23 status=running；`/api/health` `restart_count=0`；
+watchdog 窗内 6 行全是 08:10:56 的计划内拉起 ⇒ **无计划外重启**。进程树 6 个 PID 全部 boot 后创建，
+成对关系＝watchdog 桩 38624→64632、引擎桩 70016→真引擎 **65972**、看板桩 53704→真看板 66632
+（即 #184 既有词汇「桩 PID vs 真 PID」，不是双引擎；审计端点里 `pid=66632` 与 `ta.stats.pid=65972` 的差就是这一对）。
+
+### 2. **#283 更正**：所谓「41% 计数缺口」不存在，原判「每次冲突付两次开销」恢复为**成立**
+
+pass1 里我把 11-23 的 stderr arbiter 行数记为 38,723（→ 与 jsonl 65,526 差 41%），并据此**撤回**了 r70 前的双开销判定。
+本轮用四个谓词并排同文件复测（`main_stderr_20261123.log`，175,153 行 / 34.4 MB）：
+V1 任意 `RegimeArbiter`=**64,887**、V2 `[RegimeArbiter] conflict`=**64,873**、V3「`| WARNING |` loguru 格式」=**0**、
+V4「行首日期 + V2」=**0**。命中行原文是裸 print、**行首根本没有时间戳**：
+
+```
+[RegimeArbiter] conflict symbol=None main=unknown detector=reversal strategy=detector_reversal_override resolved=reversal
+```
+
+⇒ 两件事同时成立：① **同口径比值 = 65,526 / 64,873 = 1.010**，即 pre-r70 每次冲突确实付两趟写盘
+（jsonl 行 + stderr 行），≈131,052 行/日；② 该 sink 无时间戳 ⇒ 按日/按 boot 切窗在 stderr 上**结构性不可计算**，
+38,723 是对仍在增长的整文件做的一次部分读取，属 #245/#279 家族的错误谓词而不是真实缺口。
+§九十·6 与 §九十一·4 的「缺口/撤回」措辞以此节为准更正。
+r70 后的真实收益＝stderr 归零、app log 与 emitted 严格 1:1（窗内 829=829）⇒ 写盘量 73,166 行/日（−44%）；
+**#287**（每键独立窗）修好后按 emitted ≈5.8k 行/日计，可再降约 6×。
+
+### 3. **#282 复测**：暴露面 13.4% 不变，且 fail-open 形态第一次拿到逐样本证据
+
+pass1 的 20×3 s=60 s 采样给出 0/20 ENGINE，我据此差点写下「暴露面似已下降」——那是**假干净**：
+引擎的 `risk_budget_state.json` 全量覆盖周期是 300 s，短窗必然漏采。pass2 改采 336 s：
+**112 样本 = ADAPTIVE 97 / ENGINE 15 ⇒ 13.4%**（pre-r70 9/57 ≈15%，不变），mtime 变更 7 次。
+逐样本字段：`{'ADAPTIVE:False': 97, 'ENGINE:<ABSENT>': 15}` ⇒ **15/15 的 ENGINE 快照都不带 `streak_lock_active` 键**，
+即「重启/读取落在 ENGINE 快照上 ⇒ `state.get('streak_lock_active', False)` 读到默认 False ⇒ 连亏熔断锁被静默解除」
+这条危害路径不是推断，而是当前磁盘形状的直接结果。#282 反向危害仍未闭合（`Loaded 0 risk budget snapshots` 第 29 次）。
+
+### 4. **生产侧假缺席**：审计端点的 verdict 现在会把「已装载」判成「没生效」⇒ #290 实证升级
+
+`GET /api/adaptive_tuning/audit`（带 token 200）窗内原文：
+
+- `threshold_adaptation.stats = {evaluated:459, allowed:0, blocked:459,
+  by_reason:{non_relaxable_rejections_dominant:459}, pid:65972,
+  first_evaluated_at:08:11:09.778, last_evaluated_at:08:53:41.865}`、`status=evaluated`、`snapshot_nonempty=True`
+  ＝ r68 writer 装载的**正证**（42 min 内 459 次评估，boot 后 14 s 即开跑）；
+- `ledger = {rows:50, clean:50, chain_gap_rows:0, mtime:08:07:42（**早于 boot**）, age:2,782 s,
+  written_at:None, runtime:{coverage_pct:0.0, with_receipt:0, without_receipt:50}}`；
+- `verdict.gaps`（生产原文两条）：「账本缺少 written_at 字段 ⇒ 落盘方早于 #251（**改的码还没生效**）」、
+  「#252 runtime 回执覆盖率 0.0%（0/50 行）⇒ **#252 未激活**」。
+
+两条 gap 的因果在此处是反的：r67/r68 都已装载，账本之所以没有 `written_at`、回执覆盖率之所以是 0，
+是因为 **boot 后 459 次评估全被「放松拒绝」门挡住、一次阈值写都没发生**（mtime 停在 08:07:42 就是证据）。
+⇒ 运营者只读 verdict 会得出与 §九十一·2 判据 7 相反的装载结论。#290 因此从「判据不可达」升级为
+「**出口会输出反向结论**」：可见性批必须把「无写事件」与「writer 未装载」拆成两个可读值（boot 指纹 + 写事件计数），
+并把 `evidence_paths=None`（#264）同批改述。`in_process.available=false`（看板进程无 scheduler）说明这条出口天然只能靠磁盘，
+不能靠进程内计数器兜底。
+
+### 5. 判据 4/6 复测（#271/#287、#284/#267）与门控读数改述
+
+- **#271/#287**：窗内 emitted **829**（0.42/s ⇒ 36,583/日，pre-r70 65,526 的 56%）、suppressed **1,550**；
+  `829+1,550=2,379` vs `Δconflicts_total=2,378` ＝ ±1 边界闭合（首行自身已计入其基线）；
+  冲突率首次可在窗口径上算＝2,378/3,240=**0.734**（累计口径 0.733）；`symbol=None` **24.7%**（pre-r70 41.8%）；
+  **230/337 个覆盖秒出现同秒多行** ⇒ 单槽折叠在多键轮询下持续复现＝#287 判定不变，只是现在有逐秒直方图作证据。
+  事件量本身在涨（conflicts 1.20/s vs pre-r70 0.758/s，+59%）而写入在降（−44%），所以「行数下降」不能当「冲突缓解」读。
+- **#267/#284**：`/api/regime_gate/stats` 窗内 `rejected=49 errors=0`，`by_regime={extreme_volatility:49}`
+  ＝**仍是 100% 单一词表**（与 r66 的 rejected=158 同形）⇒ #273/#254 未受 r70 影响，r70 也没打算改它；
+  §九十一 在 T+12 min 读到的 `rejected=0` 是计数器从零起，本轮据 42 min 窗改述为「门在拒，且只认 extreme_volatility」。
+  `by_strategy={scalping:47, spot_grid:1, trend:1}`、`/api/perception/stats total=131 passed=82 reject_gate=49
+  reject_quality=0 degraded=0 quality_distribution={fair:131}` ⇒ 质量分恒落同一桶，属 #272 可见性批要读的形状。
+  Kelly 放大开关依旧**没有任何可读出口**（看板无该字段，`get_config_summary` 零消费者）＝#284 原样保留。
+- **#288**：窗内 `error_2026-11-24.log` 28/28 行仍 `unknown | pid=0`（pass1 11/11，窗拉长后比例不变）。
+  窗内告警族：`agi_alert_action 动作起效率偏低 0%（0/300 改善，阈值 30%）`×6 ＋ 配套「CRITICAL 告警无投递通道」×6
+  （≈5 min 一条，零成交日仍按 300 分母判起效率＝#132/#148 家族噪声，本轮只记录）；`#129 正解A` 豁免放开 ×8
+  （AZTEC/DGAI/HUMA/MMT/PIEVERSE/UP/ZHIPU ＋ 摘除摘要）；`#169 Reconciliation TimeoutError` ×2（消息完整）；
+  `Failed to sync positions: TimeoutError` ×1。无新增异常族。
+
+### 6. 资金面（只读复核，我未执行任何资金动作）
+
+`active_orders=0`；`trade_records` 今日 **0 笔**（分片 202607/08/09 同 0）；`order_attempts_today=5,077`；
+`risk_status` `is_paused=false`、`current_equity=30.0290`、`effective_peak=30.0284`、`peak_equity=156.9732`、
+`current_drawdown=-0.00010071`、`tier_triggered` 全 false；`kill_switch_state.json` `enabled=false`、
+mtime **11-23 14:25:37 未动**。未注资、未上膛、未做任何安全削弱类改动。
+（两处探针待办如实记下：`risk_events` 无 `ts` 列、`orders.db.orders` 无 `created_at` 列 ⇒ 我的一次性谓词写法不对，
+读数记为「不可得」而非 0。）
+
+### 7. 状态变更与下一轮
+
+登记/更正：**#283 改判**（缺口不存在，原判恢复为成立；证据＝V1–V4 对照 + 无时间戳原文）；
+**#282 危害确认加强**（15/15 ENGINE 缺 `streak_lock_active`，暴露 13.4% 不变）；
+**#290 升级为「出口反向结论」**；**#289 扩充三项**（psutil `create_time` 单位、采样窗短于 300 s 周期即假干净、
+无时间戳 sink 不可切窗）；#271/#287、#288、#284/#264、#273 判定不变；资金面运营者待决项②仍为「随 boot 落地」，
+语义问题留在 #286。
+下一轮顺序不变：**工具与门禁批 #222/#223/#236/#146 ＋ #262/#263/#264 ＋ #288/#289/#285** →
+**#272＋#284 可见性批（＋#290 boot 指纹出口，且必须把 verdict 两条 gap 的因果改对）** →
+**#257/#259 写点审计 ＋ #282 双写主协调设计** → #283 已闭合无需再动写侧。
+**#287**（`Dict[key, ts]` 每键窗，一行级）建议与任何 `services/regime_arbiter.py` 批次同做，最省重启。

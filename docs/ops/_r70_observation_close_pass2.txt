@@ -1,0 +1,32 @@
+START 2026-11-24 08:46:28 | BOOT_AT=2026-11-24 08:10:55
+
+======== B' 栈存活（时间单位修正）========
+  pid=38624  ppid=68780  WATCHDOG  create=2026-11-24 08:10:55 (boot 后) | python.exe
+  pid=53704  ppid=68780  DASH      create=2026-11-24 08:10:59 (boot 后) | python.exe
+  pid=64632  ppid=38624  WATCHDOG  create=2026-11-24 08:10:55 (boot 后) | Program
+  pid=65972  ppid=70016  ENGINE    create=2026-11-24 08:10:56 (boot 后) | Program
+  pid=66632  ppid=53704  DASH      create=2026-11-24 08:10:59 (boot 后) | Program
+  pid=70016  ppid=64632  ENGINE    create=2026-11-24 08:10:56 (boot 后) | python.exe
+
+======== D' 11-23 冲突告警谓词对照（#283 归因先决）========
+  main_stderr_20261123.log 总行数=175153 size=34.4 MB
+  V1 任意 RegimeArbiter          = 64887
+  V2 [RegimeArbiter] conflict  = 64873
+  V3 WARNING 级且 V2 命中          = 0
+  V4 行首紧凑日期+V2                 = 0
+  conflicts.jsonl.1: 11-23 行=65526 11-24 行=4070
+  conflicts.jsonl(主): 11-23 行=0 11-24 行=26344
+  11-23 jsonl 合计=65526 | 11-24 jsonl 合计=30414
+  主文件 conflicts.jsonl 内 11-23 行=0（轮转后应≈0）
+  ⇒ #283 比值（jsonl 11-23 vs stderr V2 11-23）= 65526 / 64873 = 1.010
+  ⇒ 与 V3(WARNING) 比 = NA
+  stderr 归档件=[]（若主文件被轮转须并扫 zip 才是全量）
+
+======== E' 双写主暴露（≥330s，覆盖引擎 300s 周期）========
+E'0 采样=112 时长=336s owner={'ADAPTIVE': 97, 'ENGINE': 15}
+E'1 lock 组合分布={'ADAPTIVE:False': 97, 'ENGINE:<ABSENT>': 15}
+E'2 mtime 变更次数=7（写事件计数）
+E'3 ENGINE 快照命中=15 次，时刻=['08:51:26', '08:51:29', '08:51:32', '08:51:35', '08:51:38', '08:51:41', '08:51:44', '08:51:47', '08:51:50', '08:51:53', '08:51:56', '08:51:59']
+E'4 判据：pre-r70 300s 窗 9/57（≈15%），本轮 336s 窗 15/112（≈13.4%）⇒ 暴露仍在
+E'5 risk_status 现值 current_drawdown=-0.00010071179939438583 is_paused=False tiers={'1': False, '2': False, '3': False}
+END 2026-11-24 08:52:17

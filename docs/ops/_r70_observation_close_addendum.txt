@@ -1,0 +1,91 @@
+第 70 轮·观察窗收口 pass1/pass2 证据（只读，boot 切窗 R70_BOOT_AT=2026-11-24 08:10:55）
+探针：scripts/ops/_r70_observation_close_probe.py（未跟踪）、scripts/ops/_r70_observation_close_probe2.py（未跟踪）
+原始输出：docs/ops/_r70_observation_close.txt、docs/ops/_r70_observation_close_pass2.txt
+采集时刻：pass1 08:43:52（窗 1,977 s）／pass2 08:46:28→08:52:17（窗 336 s 采样）／端点复核 08:53:41–08:55
+
+1) 存活与心跳
+  heartbeat pid=65972 age_s=9.7 uptime_s=1962.9 threads=23 status=running start=2026-11-24T08:10:59.700051
+  /api/health [200] restart_count=0  status=ok
+  watchdog 窗内命中 6 行，全部是 08:10:56 的计划内拉起（Restart on crash: True / Max restarts: 10/hour /
+    Heartbeat timeout: 60s with 120s grace / Trading system started, PID=70016）⇒ 无计划外重启
+
+2) 进程树（pass2 修正 create_time 单位后；pass1 把 6 个进程全打成 1970-01-22「陈旧」＝探针 bug）
+  pid=38624  ppid=68780 WATCHDOG 08:10:55  (venv 桩)
+  pid=64632  ppid=38624 WATCHDOG 08:10:55  (Program Files Python312)
+  pid=70016  ppid=64632 ENGINE   08:10:56  (venv 桩)
+  pid=65972  ppid=70016 ENGINE   08:10:56  (真引擎，与 heartbeat 一致)
+  pid=53704  ppid=68780 DASH     08:10:59  (venv 桩)
+  pid=66632  ppid=53704 DASH     08:10:59  (真看板，审计端点 pid 即此)
+  ⇒ 桩/子进程成对＝#184 既有词汇，非「双引擎」；6 个 PID 全部 boot 后创建
+
+3) 冲突账本（#269/#270/#271/#287）
+  主文件 scanned=26275 窗内=829 首行=2026-11-24 01:03:07（窗外，轮转残留今日段）size=6.8 MB
+  emitted=829 rate=0.42/s projected_day=36,583 | suppressed 窗内合计=1,550
+  Δarbitrations_total=3,240 Δconflicts_total=2,378 Δconflicts_logged=828 ⇒ 冲突率 2,378/3,240=0.734（累计口径 0.733）
+  闭合判据 829+1,550=2,379 vs Δconflicts 2,378 ⇒ ±1 边界（首行自身已计入其 conflicts_total 基线）＝闭合成立
+  symbol=None 占比=24.7%（pre-r70 41.8% / r70 首测 21.3%）
+  键分布 SUI 231 / None 205 / BTC 200 / ARB 193；同秒多行秒数=230 / 覆盖秒=337 ⇒ 单槽折叠仍在轮询＝#287 实盘复现
+  轮转件 conflicts.jsonl.1=319.6 MiB（11-23 行 65,526 ＋ 11-24 行 4,070）；主文件 11-23 行=0（轮转后应然）
+  今日写入量对比：pre-r70 conflicts 0.758/s → post-r70 conflicts 1.20/s（事件 +59%），emitted 0.419/s（行 −44%）
+  ⇒ #271 折叠实际省下 44% 写入；若 #287 改每键窗，emitted 可进一步降到 ~4 键 × 1,440 窗/日 ≈ 5.8k 行/日（再降 ~6×）
+
+4) sink 迁移自证（#289/#245/#266）＋ #283 更正
+  11-24 stderr [RegimeArbiter] conflict 命中 窗内=0 全量=0
+  11-24 app log trading_2026-11-24.log 命中 窗内=829 ＝ emitted 829（严格 1:1）
+  11-23 stderr（main_stderr_20261123.log，175,153 行 / 34.4 MB）谓词对照：
+    V1 任意 RegimeArbiter = 64,887 | V2 [RegimeArbiter] conflict = 64,873 | V3 「| WARNING |」格式 = 0 | V4 行首日期 = 0
+  命中行原文样例（无时间戳前缀，整行即裸 print）：
+    [RegimeArbiter] conflict symbol=None main=unknown detector=reversal strategy=detector_reversal_override resolved=reversal
+  ⇒ 该 sink 行首无日期 ⇒ 按日/按窗谓词在 stderr 上结构性不可计算；此前 #283 的「38,723 条」是对仍在增长的
+    整文件做过一次读取的部分计数（不是同一谓词的同口径读数）。
+  ⇒ 同口径实测比值 = 65,526(jsonl 11-23) / 64,873(stderr V2 11-23) = **1.010**
+  ⇒ 结论更正：r70 之前「每次冲突付两次开销」是**成立**的（jsonl 行 + stderr 行 ≈1:1，≈131,052 行/日）；
+     r70 之后 stderr 归零、app log 与 emitted 1:1 ⇒ 73,166 行/日（−44%）；#287 修好后再降至约 11.5k 行/日。
+  stderr 归档件=[]（无 .zip）⇒ 11-23 明文仍在，#238 类漏读不适用本读数
+
+5) #282 双写主暴露（pass2，336 s 覆盖引擎 300 s 周期；pass1 的 60 s 窗 0/20 是假干净）
+  采样=112 owner={'ADAPTIVE': 97, 'ENGINE': 15} ⇒ ENGINE 占比 13.4%（pre-r70 9/57 ≈15%，不变）
+  lock 组合={'ADAPTIVE:False': 97, 'ENGINE:<ABSENT>': 15} ⇒ **ENGINE 快照 15/15 都不带 streak_lock_active 字段**
+  ⇒ fail-open 形态实盘复现：若重启/读取落在 ENGINE 快照上，`state.get("streak_lock_active", False)` 必然读到默认 False
+  mtime 变更次数=7 / 336 s
+
+6) 错误日志族与身份（#288/#148/#129/#169）
+  error_2026-11-24.log scanned=357 窗内=28；身份分布 [(unknown,pid=0): 28] ⇒ 28/28 无进程身份＝#288 未闭
+  族（窗内）：agi_alert_action「动作起效率偏低 0%（0/300 改善，阈值 30%）」×6 ＋「CRITICAL 告警无投递通道」×6（≈5 min 一条）
+    #129 正解A 豁免放开 ×8（AZTEC/DGAI/HUMA/MMT/PIEVERSE/UP/ZHIPU ＋ 摘除摘要 1）
+    #169 Reconciliation: failed to fetch exchange positions: TimeoutError ×2（带完整类型消息）
+    Failed to sync positions: TimeoutError ×1
+  注：「0/300 改善」在零成交日仍按 300 分母判起效率＝CRITICAL 级噪声（#132/#148 家族，本轮仅记录不修）
+
+7) 资金面（只读）
+  trading.db active_orders=0 | order_attempts_today=5,077 | trade_records 今日成交=0
+  trade_records_202607/08/09 今日=0（分片同样 0）
+  risk_status: is_paused=false reason=None current_equity=30.0290 effective_peak=30.0284 peak=156.9732
+    current_drawdown=-0.00010071 tier_triggered={'1':False,'2':False,'3':False}
+  kill_switch_state.json enabled=false mtime=2026-11-23 14:25:37（未动）
+  risk_events 表无 ts 列（谓词需改列名，属探针待办，非「0 条」）；orders.db orders 无 created_at 列（同上）
+
+8) 看板只读出口（带 token，200）
+  /api/regime_gate/stats → rejected=49 errors=0 by_regime={extreme_volatility:49}（**100% 单一词表**，与 r66 的
+    rejected=158 100% extreme_volatility 同形＝#273/#254 未被 r70 改动）by_strategy={scalping:47, spot_grid:1, trend:1}
+    窗 42 min ⇒ 折算 ≈2,000 拒单/日（§九十一 在 T+12 min 读到 rejected=0 是计数器从零起，非「门控不拒单」）
+  /api/perception/stats → total=131 passed=82 reject_gate=49 reject_quality=0 degraded=0
+    quality_distribution={"fair":131} ⇒ 质量分 100% 落同一桶（#272 可见性批要读的形状）
+  /api/adaptive_tuning/audit → 顶层键=[evidence_paths, generated_at, in_process, ledger, pid, readonly,
+    threshold_adaptation, utilization_loop, verdict]；**顶层无 written_at 键**（此前读到的 written_at=None 实为
+    ledger.written_at）；pid=66632（看板进程），in_process.available=false「无进程内 scheduler（引擎写盘、看板读盘，属常态）」
+  audit.threshold_adaptation：status=evaluated evidence_paths=None snapshot_nonempty=True
+    stats={evaluated:459, allowed:0, blocked:459, by_reason:{non_relaxable_rejections_dominant:459},
+           first_evaluated_at:08:11:09.778, last_evaluated_at:08:53:41.865, pid:65972}
+    decisions 全部 allowed=false reason=non_relaxable_rejections_dominant
+    （scalping non_relaxable 7,015 / quality 23,695；ema_trend 3,468；grid 677/2；spot_grid 399；trend 139；donchian 25）
+  audit.ledger：rows=50 clean=50 chain_gap_rows=0 dropped_rows=0 mtime=2026-11-24T08:07:42 age=2,782 s
+    written_at=None by_source={auto_tune:22, execution_quality:28} by_status={audit:28, confirmed:22}
+    runtime={coverage_pct:0.0, with_receipt:0, without_receipt:50, reached:0, not_reached:0}
+  audit.verdict.gaps（生产原文）：
+    「#252 runtime 回执覆盖率 0.0%（0/50 行）⇒ #252 未激活，或写点绕开了权威设值口」
+    「账本缺少 written_at 字段 ⇒ 落盘方早于 #251（改的码还没生效）」
+  ⇒ **#290 的实证升级**：两条 gap 都是**生产侧假缺席**——r67/r68 已装载（ta.stats pid=65972、evaluated=459 为真证），
+     但账本自 boot 后无任何写事件（mtime 08:07:42 早于 boot 08:10:55，459 次评估全被放松拒绝门挡住），
+     于是「没有新行」被判成「代码没生效」。运营者若读这个 verdict，会得到与 §九十一 相反的装载结论。
+     evidence_paths 同为 None ⇒ #264 的判据同样依赖写事件，不是本轮新缺陷，但同一出口须一并改述。

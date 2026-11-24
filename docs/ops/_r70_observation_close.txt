@@ -1,0 +1,87 @@
+
+======== A 时钟/心跳 ========
+NOW 2026-11-24 08:43:52 | BOOT_AT=2026-11-24 08:10:55 | window_s=1977 (33.0 min)
+heartbeat pid=65972 age_s=9.7 uptime_s=1962.9 threads=23 status=running start=2026-11-24T08:10:59.700051
+
+======== B 栈存活（psutil，排除本探针自身） ========
+  DASH pid=53704 create=1970-01-22 02:44:39 | E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe dashboard_api.py
+  DASH pid=66632 create=1970-01-22 02:44:39 | C:\Program Files\Python312\python.exe dashboard_api.py
+  ENGINE pid=65972 create=1970-01-22 02:44:39 | C:\Program Files\Python312\python.exe E:\新建文件夹\okx_quant_trading\main.
+  ENGINE pid=70016 create=1970-01-22 02:44:39 | E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe E:\新建文件夹\okx_quant
+  WATCHDOG pid=38624 create=1970-01-22 02:44:39 | E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe watchdog.py
+  WATCHDOG pid=64632 create=1970-01-22 02:44:39 | C:\Program Files\Python312\python.exe watchdog.py
+  total=6  （boot 08:10 之前创建的陈旧进程需单列）
+  陈旧（早于 boot）: [('WATCHDOG', 38624, '1970-01-22 02:44:39', 'E:\\新建文件夹\\okx_quant_trading\\.venv\\Scripts\\python.exe watchdog.py'), ('DASH', 53704, '1970-01-22 02:44:39', 'E:\\新建文件夹\\okx_quant_trading\\.venv\\Scripts\\python.exe dashboard_api.py'), ('WATCHDOG', 64632, '1970-01-22 02:44:39', 'C:\\Program Files\\Python312\\python.exe watchdog.py'), ('ENGINE', 65972, '1970-01-22 02:44:39', 'C:\\Program Files\\Python312\\python.exe E:\\新建文件夹\\okx_quant_trading\\main.'), ('DASH', 66632, '1970-01-22 02:44:39', 'C:\\Program Files\\Python312\\python.exe dashboard_api.py'), ('ENGINE', 70016, '1970-01-22 02:44:39', 'E:\\新建文件夹\\okx_quant_trading\\.venv\\Scripts\\python.exe E:\\新建文件夹\\okx_quant')]
+
+======== C #269/#270/#271 冲突账本（窗内） ========
+C0 主文件 scanned=26275 in_window=829 首行=2026-11-24 01:03:07.630603 (窗外) size=6.8 MB
+C1 emitted=829 rate=0.42/s projected_day=36583 | suppressed窗内合计=1550
+C2 分母增量 arbitrations=3240 conflicts=2378 logged=828 ⇒ 冲突率=0.734
+C3 闭合判据 emitted+suppressed vs Δconflicts_total: 829+1550=2379 vs 2378 ⇒ match=False
+C4 symbol=None 占比=24.7%（pre-r70 41.8%，r70 首测 21.3%）
+C5 keys 分布=[('SUI-USDT-SWAP', 231), ('None', 205), ('BTC-USDT-SWAP', 200), ('ARB-USDT-SWAP', 193)]
+C6 同秒多行秒数=230 / 覆盖秒=337 ⇒ 单槽折叠仍在轮询（#287）
+C7 轮转件=['conflicts.jsonl.1'] sizes=[319.6]
+C8 conflicts.jsonl.1 内 11-24 行数=4070（日均须并扫 .1..3）
+
+======== D sink 迁移自证（#289/#245/#266：不只看 stderr） ========
+D stderr: main_stderr_20261124.log 命中窗内=0 窗外=829 全量=829
+D applog: trading_2026-11-24.log 命中窗内=829 窗外=0 全量=829
+D stderr_prev: main_stderr_20261123.log 命中窗内=64873 窗外=0 全量=64873
+  判读：11-24 stderr=0 而 applog>0 ⇒ sink 已迁 loguru，grep stderr 是假缺席
+
+======== E #282 双写主暴露（20×3s 采样） ========
+E0 采样=20 owner={'ADAPTIVE': 20}
+E1 streak_lock_active={False: 20} snapshots={'<ABSENT>': 20}
+E2 尾部序列=[('08:44:32', 'ADAPTIVE'), ('08:44:35', 'ADAPTIVE'), ('08:44:38', 'ADAPTIVE'), ('08:44:41', 'ADAPTIVE'), ('08:44:44', 'ADAPTIVE'), ('08:44:47', 'ADAPTIVE'), ('08:44:50', 'ADAPTIVE'), ('08:44:53', 'ADAPTIVE')]
+E3 判据：ENGINE 占比=0.0%（pre-r70 ≈15%）；若 >0 ⇒ #282 反向危害仍开放
+
+======== F 错误日志族（窗内）+ 进程身份（#288） ========
+F0 scanned=357 in_window=28
+F1 身份分布=[(('unknown', '0'), 28)] ⇒ #288 未闭
+F2 族（窗内）：
+        6  Alert [agi_alert_action]: 动作起效率偏低 N%（N/N 改善，阈值 N%）
+        6  [alert-delivery] CRITICAL 告警无投递通道（provider 未配置）: agi_alert_action: 动作起
+        2  #N Reconciliation: failed to fetch exchange positions: TimeoutError:
+        1  #N 正解A: 豁免 AZTEC-USDT-SWAP 连续 N 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；
+        1  #N 正解A: 豁免 DGAI-USDT-SWAP 连续 N 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；该
+        1  #N 正解A: 豁免 HUMA-USDT-SWAP 连续 N 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；该
+        1  #N 正解A: 豁免 MMT-USDT-SWAP 连续 N 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；该 
+        1  #N 正解A: 豁免 PIEVERSE-USDT-SWAP 连续 N 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未
+        1  #N 正解A: 豁免 UP-USDT-SWAP 连续 N 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；该 s
+        1  #N 正解A: 豁免 ZHIPU-USDT-SWAP 连续 N 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；
+        1  #N 正解A: 本次豁免发布摘除 N 个 symbol 的保护 ['AZTEC-USDT-SWAP', 'DGAI-USDT-SWAP', 
+        1  Failed to sync positions: TimeoutError:
+
+======== G 资金面（只读） ========
+G data/trading.db.active_orders = 0
+G data/trading.db.order_attempts_today = 5077
+G data/trading.db.risk_events_today FAIL (OperationalError('no such column: ts'))
+G data/trading.db.trade_records 今日成交=0
+G data/trading.db.trades 今日成交=FAIL OperationalError('no such column: close_time')
+G data/trading.db.trade_records_202607 今日成交=0
+G data/trading.db.trade_records_202608 今日成交=0
+G data/trading.db.trades_archive 今日成交=FAIL OperationalError('no such column: close_time')
+G data/trading.db.trade_records_202609 今日成交=0
+G data/orders.db.orders_today FAIL (OperationalError('no such column: created_at'))
+G risk_status is_paused=False reason=None drawdown_pct=None equity=30.02904776274712 effective_peak=30.028376772379342 peak=156.97316417947096
+G tiers={'1': False, '2': False, '3': False}
+G kill_switch enabled=False mtime=2026-11-23 14:25:37
+
+======== H 看板只读出口（带 token） ========
+H /api/health [200] {"restart_count": 0, "status": "ok"}
+H /api/adaptive_tuning/audit [200] {"written_at": "<ABSENT>", "threshold_adaptation": {"decisions": {"donchian_breakout": {"allowed": false, "evidence_scope": "strategy", "non_relaxable_rejections": 25, "quality_rejections": 0, "reason": "non_relaxable_rejections_dominant", "strategy": "donchian_breakout", "timestamp": "2026-11-24T08:44:51.916614", "total_rejections": 560}, "ema_trend": {"allowed": false, "evidence_scope": "strategy", "non_relaxable_rejections": 3468, "quality_rejections": 0, "reason": "non_relaxable_rejections_dominant", "strategy": "ema_trend", "timestamp": "2026-11-24T08:44:51.916614", "total_rejections": 11
+   audit.threshold_adaptation.status=evaluated evidence_paths=None
+   written_at=None ⇒ #290：null 仍不能区分「未装载」与「装载但无写事件」
+H /api/regime_gate/stats [200] {"rejected": 46, "reasons": "<ABSENT>", "total_evaluated": "<ABSENT>"}
+
+======== I 计划外重启检查 ========
+I watchdog 窗内命中=6
+   2026-11-24 08:10:56.039 | INFO     | watchdog  | pid=64632 | Trading Watchdog started
+   2026-11-24 08:10:56.039 | INFO     | watchdog  | pid=64632 |   Restart on crash: True
+   2026-11-24 08:10:56.039 | INFO     | watchdog  | pid=64632 |   Max restarts: 10/hour
+   2026-11-24 08:10:56.039 | INFO     | watchdog  | pid=64632 |   Heartbeat timeout: 60s (with 120s startup grace period)
+   2026-11-24 08:10:56.039 | INFO     | watchdog  | pid=64632 | Starting trading system: E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe main.py
+   2026-11-24 08:10:56.049 | INFO     | watchdog  | pid=64632 | Trading system started, PID=70016
+
+END 2026-11-24 08:44:53

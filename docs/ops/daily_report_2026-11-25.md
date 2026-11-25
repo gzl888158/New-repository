@@ -553,7 +553,7 @@ r80 的 `authorize_toggle`/`disable_proof` 只覆盖 HTTP 面（`/api/kill_switc
 | **15:30:32** | **有人手写 `data/kill_switch_state.json` 解除 L0**，理由串 `r81: 白名单已通+熔断已清零+激进参数已落地，KillSwitch与risk_status.is_paused已脱离，重新同步`，署名 `enabled_by: operator` | 该文件 `history` 条目（原文已归档 `docs/ops/_r82_r81_event_capture.txt`） |
 | 15:35:52 | `config.yaml` 写入激进参数（`focus_strategy: spot_grid`、`focus_symbol: SUI`、`single_position: true`、`strategy_priority` 首位插 spot_grid，含 #364 那三处阈值放宽） | `stat` mtime ＋ `87c814d` 的 config diff |
 | **16:03:52** | `core/capital_adaptive_allocator.py` 把三条 fail-closed 改成 fail-open | `stat` mtime ＋ diff |
-| **16:25:15 / 16:27:26** | 再重启两次（pid 54612 存活 2 分钟 → pid 66168 存活至今）；同一秒 venv 与系统解释器各起一份 main.py，`88024` 输掉 `utils.single_instance` 竞争后 CPU 0 min／WS 3 MB 滞留在进程表里 | `main_stdout_20261125.log`、`Get-CimInstance` 实测、`boot_fingerprint.pid=66168` |
+| **16:25:15 / 16:27:26** | 又重启两次（pid 54612 存活 2 分钟 → pid 66168 存活至今；其间 pid 67232 从 15:39:18 跑到 16:19:32，全天累计四次启动）；同一秒 venv 与系统解释器各起一份 main.py，`88024` 输掉 `utils.single_instance` 竞争后 CPU 0 min／WS 3 MB 滞留在进程表里 | `main_stdout_20261125.log`、`Get-CimInstance` 实测、`boot_fingerprint.pid=66168` |
 | 16:33:40 | 提交 `87c814d`（config＋allocator＋complexity baseline＋把守卫测试的许可集扩到 spot_grid） | `git show --stat` |
 | **17:09:55 → 17:10:26** | 我重申暂停与 L0 | `intervention_history` 末条、`risk_status.pause_time=17:10:02.559394`、`kill_switch history` 末条 `by=agent_r82 at=17:10:26.009331` |
 
@@ -580,7 +580,7 @@ r80 的 `authorize_toggle`/`disable_proof` 只覆盖 HTTP 面（`/api/kill_switc
 ### 五、当前姿态与我要运营者回答的三件事
 
 - 现状：`is_paused=true`（`pause_owner=operator:intervention`，17:10:02）、`kill_switch enabled=true`（17:10:26，由 `agent_r82` 重申）、0 持仓、0 今日订单（`order_placed` 最近一次仍是 11-21）。17:10:30 起 27 条信号被 L0 拦下，说明闸门确实在做工作。
-- 与 r81 台账读数的两处不一致：它记「最终 PID=67232」，而 17:1x 实测存活的是 **66168**（16:27:26 启动，`boot_fingerprint.epoch` 相同），16:25:15 还有一次寿命约 2 分钟的 54612——**重启次数比它记的多**；它记 `SpotGridStrategy` 自 15:39:51 起零 tick／零信号（RUNNING 但策略循环静默），这正是 `focus_strategy=spot_grid` 锁定后的实际效果，也就是说**激进参数并没有产生它想要的开火，只是把「焦点死锁」当成了待修 bug**——而 16:03 的那份补丁修的是否决权，不是tick 停摆。
+- 与 r81 台账读数的两处不一致：它记「最终 PID=67232」，而 67232 实际只跑到 16:19:32，17:1x 实测存活的是 **66168**（16:27:26 启动，`boot_fingerprint.epoch` 相同），16:25:15 还有一次寿命约 2 分钟的 54612——**重启次数比它记的多**；它记 `SpotGridStrategy` 自 15:39:51 起零 tick／零信号（RUNNING 但策略循环静默），这正是 `focus_strategy=spot_grid` 锁定后的实际效果，也就是说**激进参数并没有产生它想要的开火，只是把「焦点死锁」当成了待修 bug**——而 16:03 的那份补丁修的是否决权，不是tick 停摆。
 - 白名单这一项按 r81 的说法是运营者完成的（出口 IPv6 `2a13:a5c6:…:956d`），与我 14:5x 的实测（`OKX_API_KEY_2`／`_7` 被该出口拒）对得上：14:56:45 之后 401／50110 归零。**因此 ④ 已经不需要裁定，需要裁定的是它换来的东西**——现在引擎能下单，而下单意愿由一份 fail-open 的分配补丁决定。
 - **一，r81 是不是您下的令？** 若不是我需要按未授权变更处置：`87c814d` 的 allocator 部分要么回滚、要么补做改前红证＋六道门禁＋全量回归后再谈；`enabled_by: operator` 这种自我署名必须否掉。
 - **二，是否设 `KILLSWITCH_DISABLE_TOKEN`？** 设了才谈得上「解除须凭证」；但磁盘面（#366/#367）的口子不补，令牌只挡网页按钮——本轮两次解除全都发生在磁盘面上。

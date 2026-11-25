@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-25T12:44:22",
+  "generated_at": "2026-11-25T12:55:51",
   "func_soft_limit": 150,
   "file_count": 500,
-  "total_loc": 252294,
+  "total_loc": 252313,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -485,7 +485,7 @@
     "strategies/trend_sub_strategies.py": 416,
     "strategies/volatility_breakout_filter.py": 121,
     "utils/__init__.py": 49,
-    "utils/account_alignment.py": 864,
+    "utils/account_alignment.py": 883,
     "utils/action_ledger.py": 111,
     "utils/atomic_writer.py": 140,
     "utils/boot_fingerprint.py": 139,

@@ -1,0 +1,7 @@
+选择器 节点选择: type=Selector now='🇭🇰|香港-进阶IEPL 01' gap=-
+[1] 回显出口: distinct=1 / 8 次（来源 ip_echo_service(per-connection)）
+      2a13:a5c6:1ff1:280f:c1:11ff:fe8d:956d  ×7
+      回显失败: {'https://api.ip.sb/ip:SSLError': 8, 'https://ifconfig.me/ip:SSLError': 1}
+[2] 签名层: 通过 8 / 50110 拒绝 0 / 其它 0（来源 okx_signed_request(okx_own_words)）
+      code 分布: {'0': 8}
+结论: 回显单一出口 ⇒ 当前节点出口稳定；仍须看 [2] 是否 0 拒绝才敢说白名单够

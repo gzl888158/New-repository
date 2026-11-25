@@ -364,3 +364,121 @@ epoch；测得 `now=1795566258.80`），全表 13,392 行、`max(create_time)`=1
 - 实际出口（OKX 看到的）：IPv4 **206.237.119.244**（香港 Radish，3 次采样稳定）、IPv6 **2a13:a5c6:1ff1:280f:c1:11ff:fe8d:956d**；今日历史另有 144.48.80.226、89.36.162.39。
 - 逐个切换 5 个代表节点后出口不变 ⇒ rule 模式下业务流量走「自动节点」，`节点选择` 不决定出口；因此建议客户端切全局模式并固定节点后再定稿白名单。
 - 清单文件：`docs/ops/sakuracat_whitelist_2026-11-25.txt`；代理已在测试后恢复为 `香港-进阶IEPL 01` + rule。
+
+
+## 一〇三、第 80 轮·安全所有权批（② #354 暂停须**显式**解除 ＋ ③ #355/#356 人为解除 L0 的双点授权门 ＋ ⑤ #340 告警通道就绪性 ＋ ④ 出口/白名单实测收口）：**「修好鉴权＝自动恢复交易」这条静默通道被关掉了——但关它的代码还没装载，而装载动作本身又会丢掉暂停**
+
+运营者下令「①…⑤按序进行」，本轮按 **②→③→⑤→（一次重启装载 r79＋r80）→④** 执行：④ 需要 ③ 的归因材料先落地才谈得上「谁改的白名单」，而 ① 必须等 ② 修完，否则重启本身就会踩 #354 的静默解除。
+
+### 一、开工第一件事：r79 的两条判据被实盘盘态自己推翻（#338 第 4 次复发）
+
+第 80 轮第一次全量回归 **2 failed / 7232 passed**（`docs/ops/_regression_20261125_142218.txt`，两条 FAILED 在 `:649-650`）红的是**我自己前两轮写的断言**：
+
+- `tests/unit/test_r78_load_proof_330_326.py::test_338_the_accident_artifact_is_not_part_of_the_live_tree` 的前置「`data/clock_skew_status.json` 必须不存在」；
+- `tests/unit/test_ops_drift_and_backup_coverage.py::test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir` 的同类前置。
+
+原因不是代码坏了，是**盘态变了**：偏移读数从 r78 起有了合法写入者——运维在测试会话之外跑 `scripts/ops/exchange_drift_check.py` 就会留下读数（11-25 14:08:03 实测 pid 84412 / skew_ms 11730，见 §六）。于是「必须不存在」读的其实是**环境态**，和 #211/#301/#304/#338 同一族病。两条都按第 77 轮立的规矩改成自己拥有那份态：
+
+- 前者改成**判归属、不判存在**：文件在就要求 `pid != os.getpid()` 且自带 `source`（`test_r78_load_proof_330_326.py:125-133`）——与 `boot_fingerprint.json` 同一把尺；
+- 后者改成**前后对比**：`_state()` 抓字节 + `st_mtime_ns`，`finally` 里若本次真造出文件就还原（`test_ops_drift_and_backup_coverage.py:349-391`），并补一条「落盘被拒不得改变工具退出码」——判据面与取证面分开。
+
+诚实交代新尺的盲区：**过去**某次测试会话留下的文件与运维工具留下的文件在磁盘上同形（同 `source`、只有 pid 不同），所以现在这把尺只拦「本会话自己写实盘」；跨会话历史遗留仍由 conftest 守护在发生的那一次报 `created_not_removed`（r78 事故正是这么抓到的）。首轮回归按 #236 **归档不删除**。
+
+### 二、② #354：暂停的「所有权」与「解除资格」从字符串暗示变成显式量
+
+新模块 `utils/pause_ownership.py`（123 行，只依赖标准库）是唯一的尺：`PAUSE_OWNERS` 四值封闭集（`:45`）＝ `engine:equity_baseline` / `engine:other_reason` / `operator:intervention_claim` / `unknown:*`，谓词 `is_equity_self_lock`（`:71`）、`pause_owner`（`:81`）、`classify_resume`（`:97`）、`classify_pause_claim`（`:114`）。
+
+r79 只说对了前半段（自锁串既是暂停、又是自动解除的钥匙）。r80 复核发现**更硬的后半段**：`start()` 里 `_initialize_equity()` 先于 `_monitor_loop()` 跑完，boot 后引擎已经处于暂停态，而 `global_pause` 干预信号的旧谓词是「未暂停才生效」⇒ **运营者连接管自己命令的机会都没有**——这条不改，「重启后立即重申暂停」就是一次假干净。因此：
+
+- `risk/global_risk.py:206-211`（`start()`）基准可用时**只登记资格、不清暂停**；`:281-290` 监控循环重试成功同样只 `logger.warning`，绝不再 `_is_paused = False`；
+- `:408-420` `global_pause` 现在能从引擎手里**接管**所有权（`applied:took_ownership_from_engine`），但对破产/回撤类保护性暂停**不覆盖**（用例 `test_r80_explicit_resume_354.py:165-175` 钉死「硬暂停被干预信号解掉＝削弱安全」）；
+- `:421-430` `global_resume` 只在两种回执下生效：运营者自己按的（前缀 `[干预·`），或引擎自锁**且**权益基准此刻真可用；基准读不通就解除＝把风控算术交给空气（#352 同一课）；
+- `:477` `risk_status.json` 快照新增 `pause_owner` 与 `resume_receipt_if_requested`，运营者不必再靠反推字符串判断是谁按的暂停。
+
+结构闸门（`tests/unit/test_r80_explicit_resume_354.py:221-231`）：全文件 `_is_paused = False` 的行号集合必须归属一张**命名封闭清单** `{__init__, _check_manual_controls, _check_alert_intervention, _release_loss_pause, _check_circuit_breakers, reset}` 且**总数恒为 7**；`:233-242` 钉自锁串写入点恰好 2 处（`:216`/`:525`）且引擎内不得再有第二份手抄串。r79 那条「自动解除点仍在 `:271-274`」的用例被**反向改写**成「该处已无自动解除」（`tests/unit/test_341_account_alignment_reads.py`：删 1 条、加 2 条，收集数净 +1）——这正是本轮回归总数 7184→7234 的差额来源。
+
+### 三、③ #355/#356：13:09:15 那次人为解除 L0——归因补上，门也补上
+
+事实复核（不是推测）：`kill_switch_disabled` 只记 `by=dashboard`，唯一调用点是 `static/dashboard_v2.html:2674 toggleKillSwitch`（`onclick` + `confirm()` ⇒ 一定是**人**），告警级别是 INFO 且 `no_channel_configured` ⇒ 310.2 s 空窗无人知晓。三处一起改，且**两把彼此独立的门**共用 `core/operator_authorization.py` 这一把尺：
+
+1. **令牌门**：`ENV_TOKEN_KEY = "KILLSWITCH_DISABLE_TOKEN"`（`core/operator_authorization.py:38`）——`.env` 未设该键时**一律拒绝人为解除**（fail-closed：现状就是未设，所以「KillSwitch 不得由人解除」从今天起是代码事实而不是口头纪律）。
+2. **一次性证据门**：`disable_proof(token, request_id)`（`:60`）把「本次 HTTP 请求 id」与令牌绑成单向摘要，`verify_disable_proof`（`:71`）只在同一次请求内可比；令牌值**永不落盘、永不入日志**，只留 `sha256:` 前 8 位指纹（`actor_fingerprint`，`:94`）。
+3. **归因材料**：`actor_record(ip, user_agent, ...)`（`:116`）＋ `dashboard/risk_routes.py:280-331` 的路由改写——`/api/kill_switch/toggle` 走 `authorize_toggle`（`:101`），拒绝即返回结构化回执并给 `X-Request-Id`，通过才调 `risk_gate.disable_kill_switch`（`:324`），`send_command`（`:331`）把同一个 `rid` 下发给引擎侧。
+4. **级别与可见性**：`kill_switch_disabled` 升 **CRITICAL**，`core/kill_switch.py:138 disable()` 的落盘状态带上授权回执字段；前端 `toggleKillSwitch` 在被拒时显示拒绝原因而不是静默。
+
+未决的那一半仍是**人**：13:09:15 是谁点的，磁盘上永远查不出来了（当时只有 `by=dashboard`）。本轮能做到的是「下一次不再不可归因」。`KILLSWITCH_DISABLE_TOKEN` 我没有设，也不会在没有下令时设。
+
+### 四、⑤ #340：告警从「有人主动看板才知道」变成可判读的两面
+
+`utils/alert_channel_readiness.py::channel_readiness()`（`:66`）与只读 CLI `scripts/ops/alert_channel_status.py`（`main()` 在 `:32`）**共用 `AlertManager._collect_dispatch_targets` 的判据**，不是另写一份「看起来像配置检查」的东西；投递侧新增封闭词汇表回执账本 `data/alert_delivery.jsonl`（`delivery_tally()`，`:142` 按窗口计数，不给全表存量）。退出码语义：0 = 有通道被采纳，1 = 无通道，**2 = 问不了**（绝不把「无法判读」降级成 0）。
+
+11-25 14:45:28 实测（`docs/ops/_r80_alert_channel_status.txt`，窗口 24 h）：`notifications_enabled=True`，providers 列了 telegram/webhook/email，但 `webhook` 无凭证、`telegram` 无凭证、`email` **有凭证却 `enabled=False`**；`dingtalk`/`feishu` 的 `enabled=True` 是**假开关**（不在 AlertManager 的通道分支里，与 `providers_not_dispatchable=['console']` 同类）。verdict=`no_channel_configured`；账本窗内 **1,649 行** ＝ `no_channel_configured` 1,536 + `logged_only` 113，**CRITICAL/EMERGENCY 425 条，其中外部送达 0 条**，`last_ts=2026-11-25T14:44:38.618817`。端到端我用自己的 webhook 验过真投递成功（本机→外部 HTTPS 可达），所以缺的从来不是能力，是**没人在 `.env` 填 URL**。给运营者的最便宜路径：把 `channels.email.enabled` 翻 true（凭证已在 `.env`）或填 `ALERT_WEBHOOK`——两个都是要下令的动作，本轮没做。
+
+### 五、④ 出口稳定 ≠ 白名单够用：真正的堵点是「401 从不轮换」（新登 #361）
+
+- 出口稳定性（`docs/ops/_r80_egress_stability_probe.txt`）：`节点选择` 已钉在 `🇭🇰|香港-进阶IEPL 01`；per-connection 回显 **distinct=1 / 8 次**，签名层 **8/8 全部 `code 0`、0 条 50110**。附带测量：`api.ip.sb` 8 次采样 **SSLError 8/8**、`ifconfig.me` **SSLError 1/8** ⇒ 回显站本身不可靠，所以判据用的是 **OKX 自报 IP**，不是回显站。
+- 逐密钥（`docs/ops/_r80_key_pool_whitelist_probe.txt`，14:23:24，同一时刻/同一出口/同一 uid，每密钥 2 次采样，只打印尾 4 位）：池 7 把，**PASS 5 / REJECT 2**——被拒的是 `idx2:OKX_API_KEY_2`（尾 3447）与 `idx7:OKX_API_KEY_7`（尾 09e8），OKX 自报被拒出口就是那条 IPv6。**同一出口对另外 5 把返回 code 0 ⇒ 差异只能来自各密钥自己的白名单条目，节点漂移解释不了它。**
+- 被拒量级（`docs/ops/_r80_50110_key_census.txt`，13:22:35→14:12:32 共 **49.95 min**）：50110 **7,292 条全部点名 `okx_api_key_7`**；被拒 IP 三种（`2a13:a5c6:…` 6,909 / `186.158.183.8` 200 / `2a06:f902:…` 183）；最近 15 分钟**每分钟 132–156 条**仍在持续。代码落点拆分：**6,297 条来自 `_make_request:1248`（同步）、995 条来自 `_async_make_request_inner:1023`（异步）**——两条路径都是「打完 DEBUG 直接 `return {"code": str(status)}`」。
+- **#361（本轮新登）**：`_rotate_key`（定义 `core/okx_client.py:297`）**只有两个调用点** `:1157` 与 `:1309`，都在 `except` 分支里；4xx 是**正常返回**路径（`:1024`/`:1046`/`:1249`），既不轮换也不 `mark_rate_limited` ⇒ 引擎会**永久停在一把没加白的密钥上**，7,292 次拒绝就是这么来的。重启（①）会把池指针放回 idx0（实测通过的默认密钥），但**不修 #361 仍会再次卡死**。另：引擎 `proxy_list` 长度只有 1（`core/okx_client.py:117-124`），代理侧轮换实际是**空转**。
+- 因此 ④ 的结论既不是「钉节点就够」，也不是「加白一个 IP 就够」：需要**运营者**在 OKX 侧给 `_2`/`_7` 补那条 IPv6，或把这两把摘出 `.env`（密钥池按环境里存在的键枚举，摘掉即少两个坑）。清单与三条可选路径写在 `docs/ops/sakuracat_whitelist_2026-11-25.txt`（本轮重写，含实测证据表）。
+
+### 六、#362 / #363：两条只在测量中才会出现的观察
+
+- **#362**：`data/clock_skew_status.json` 14:08:03 读数 **skew_ms=11,730**，而容差 `SKEW_TOLERANCE_MS=10_000`（`utils/clock_skew.py`）⇒ 本机时钟超差**已成立**，所有隐含「本机时钟可信」的跨源窗口判据（#238 窗谓词、bills 对账、r77 的启动窗）都要按 ±11.7 s 重新核对边界。这是 r78 把 #326 落盘之后第一次被真实数据打红。
+- **#363**：`tests/conftest.py` 的状态守护只打印**基名**并写「请人工确认」⇒ 警告本身不可复核。本轮逐个开盘核对那六个被点名的文件，值全是引擎量（不是 fixture 常量），`kill_switch_state.json` 自 13:14 未动；conftest 的会话镜像/日志在 `%TEMP%\pytest-of-A`。**结论：本次不是污染，但「靠人确认」这条判据必须改成带 pid／前后值／差异的归因输出**，否则下一次真污染仍会被读成噪音。
+
+### 七、本轮最后一次自捕：我 Edit 掉了台账行首，而结构门禁没变红（#358 第 2 次现场复发）
+
+插入 r80 台账行时，Edit 把 r79 行的行首 `| 2026-11-25 11:1x–13:2x | 第 79 轮·**账户数据对齐批` 一起吞了，r79 行从「（#341 可达性只读出口…」开始。`scripts/ledger_row_gate.py` 当时仍报 **109 条结构行 / 未转义竖线恒为 5**——**没变红**，因为该门禁只数以 `|` 开头的行：**丢掉行首的那一行既不计入分子也不计入分母**，正是 #358 记过的形状，这一次由我自己现场复现（新增 1 行 ＋ 消失 1 行 ⇒ 分母不动）。修复后重跑：`OK docs/ops_action_ledger.md: 结构行 110 条，列结构全部规范（未转义竖线恒为 5）`，rc=0，并用 `awk` 独立核对第 11/12 行的行首与轮次编号。**新增常驻规矩：改台账后必须独立重数 `grep -c '^| '` 并把「行数 == 预期」写成断言，不能把门禁 rc=0 当成行数没错。**
+
+### 八、背书与门禁（代码提交 `4f2515e`／判据尺提交 `eabe450`）
+
+- 全量回归：**`7234 passed / 0 failed / 48 warnings in 781.76s (0:13:01)`**（`docs/ops/_regression_20261125_144345.txt`），同批 `.err` **0 字节**；算术 `7184 + 15 + 14 + 20 + 1 = 7234`（三个 r80 新文件收集数实测 15/14/20，`test_341_account_alignment_reads.py` 净 +1）。
+- 变异标记：`{"started_at": "2026-11-25T14:43:45", "commit": "4f2515e", "file_count": 1063}`；`scripts/ops/py_mutation_guard.py --marker … check` **CLEAN rc=0**；独立 mtime 反查 **1062 个跟踪 `.py` 里 0 个**晚于 STAMP；复杂度基线 `generated_at=2026-11-25T14:20:28`（在 STAMP 之前重锚 ⇒ #236 干净），**503 文件 / 252,851 行 / 超长函数 101 不变**；环 1、反向边 0、blocking-rest 8/8。
+- 需要交代的褶皱：标记里的提交是 `4f2515e`，而回归跑在含 `eabe450` 的工作树上；两提交之间**只有那两个测试文件**变动，且变动发生在 STAMP 之前（mtime 反证），所以背书覆盖的内容与磁盘内容一致。
+- 台账：结构行 110 条、未转义竖线恒为 5；`--evidence` 点名引用 87 条、无法逐条核对的简写 0 条；此前未入库的 6 条证据（4 份探针原件 ＋ 两轮回归原始输出，含 `.err`/`.mutation-marker`）随本次文档提交补齐。
+- 资金安全侧：本轮**零下单、零阈值改动**，暂停与 L0 均未被本轮改动动过；备份 `pre_regression_r80*` VERIFY OK。
+
+### 九、装载状态与下一步
+
+**装载面没变**：`GET /api/system/boot_fingerprint` 仍是 11-25 11:23:24 引擎 pid 78012 落的 `44893e8` ⇒ 实盘跑的是 **r67–r78**，**r79＋r80 已提交未装载**。也就是说 §二/§三 的安全改动**此刻还不生效**——13:09:15 那类人为解除在装载前依旧只被一个网页按钮挡着。下一步严格是 ①（备份 → 停 → 台账轮转 → 启 → **立刻** `POST /api/intervention/global_pause` 重申，因为 #286：boot 不恢复 `is_paused`），装载后测：`boot_fingerprint == HEAD`、`/api/system/account_alignment` 与 CLI 字节相等、`data_source` 列出现后的 #342 来源分布、`by_strategy` 是否仍空、`/api/system/clock_skew`、以及 `risk_status.json` 的 `pause_owner`。运营者侧待决：`_2`/`_7` 白名单（或摘键）、⑤ 选 webhook 还是 email、是否给 `KILLSWITCH_DISABLE_TOKEN` 设值（设了＝**允许**人解除，与「不得由人解除」互斥，须明确下令）。队列旧项不变：#361 修复批、#321 拆分债（`register_routes` 482→515）、#312（运营者签）、#353 双写主收敛、#341/#358 清理、#346/#350/#351/#352 修复批、#296 CI。
+
+
+## 一〇四、第 80 轮·背书后补漏（#364）：**代码之外，`config.yaml` 也被人改了——① 重启会把三处未签字的阈值放宽一并装载**
+
+写日报时顺手 `git status` 抓到的，不是我去改的：`config.yaml` 处于 modified。这把它变成 ① 的前置问题，所以单独记一节。
+
+### 一、盘态事实
+
+- `GET /api/config/file_status`（r75 的只读出口，已装载）15:08:25 实测：`mtime=2026-11-25T15:05:57`、`mtime_ns=1795590357571216700`、`age_s=147.49`、`size_bytes=84827`、`gaps=[]`、`state=ok`。也就是说**在背书 STAMP（14:43:45）之后 22 分钟，这份配置被写过一次**。
+- `git diff` 只有 3 行、且都是**放宽方向**（三处全部指向「更少拦截、更多开单」，与运营者「激进交易」的意向同向，但**没有下令记录**）：
+  - `focused_allocation.focus_switch_unproductive_sec: 900.0 → 300.0`；
+  - `regime_gate.range_bound_min_volatility: 0.005 → 0.003`（`:489` 的判据：24h 振幅低于此值就 block 均值回归 ⇒ 调低＝block 更少）；
+  - `market_regime.extreme_vol_threshold: 0.6 → 0.75`（`services/market_regime_engine.py:952` 用；调高＝更难判成极端波动 regime ⇒ 回避更少）。
+- 对照基准：`git show 44893e8:config.yaml`（＝当前装载栈的提交）与 `git show HEAD:config.yaml` 三值**完全相同**（900／0.005／0.6）⇒ 磁盘值是新出现的，不是「一直如此、我没注意」。
+
+### 二、归属：不是代码写的（逐条排除）
+
+| 写主 | 锚点 | 为什么排除 |
+|---|---|---|
+| W1 优化器 | `analysis/strategy_optimizer.py:964 persist_config` | 它**必先**备份到 `config_versions/`，备份失败即中止写入；而 `config_versions/` 最新文件是 `config_20261020_191934.yaml`（`file_status` 报 age **3,099,545 s ≈ 35.9 天**）⇒ 10-20 之后 W1 从未成功写过 |
+| W3 策略管理器 | `core/strategy_manager.py:1339 persist_config_yaml` | 代码只回填 `raw["strategies"]`（`:1366`），三处改动全在 `focused_allocation`／`regime_gate`／`market_regime` 段 |
+| W5 看板路由 | `dashboard/system_routes.py:230 update_config` | 白名单 `allowed_prefixes`（`:238`）只有 `trading.*` 三项 ＋ `strategies.`／`currencies.`／`dashboard.`，这三个键**不在**其中；不在白名单会走 `rejected` 并留 WARNING |
+| 任何 `atomic_write_yaml` 再序列化 | `utils/atomic_writer.py` 系列 | 若发生，注释必然被 `yaml.safe_dump` 抹掉。实测**注释行数 72→72、总行数 2935→2935、diff 只有 3 行值变化** ⇒ 是**逐行文本编辑**，正是人手改（编辑器/脚本行替换）的指纹 |
+
+⇒ 结论：**要么是人直接编辑磁盘，要么是 HEAD 之外的工具**。两条都绕开了 #308 立的「权威路径 ＋ 原子门 ＋ 先备份」三条纪律，而且**没有留下任何审计行**——这与 #355/#356 那次 L0 人为解除是同一类事件（人从旁路改了安全参数），只是这次的旁路是**文件**而不是接口。
+
+### 三、为什么它必须在 ① 之前处置
+
+`44893e8` 装载的内存里仍是旧值，所以这三个放宽目前是**「已落盘、未装载」**——和 r79/r80 的代码改动**完全同一个形状**。重启（①）会一次性装载：r79 对齐批 ＋ r80 安全所有权批 ＋ **这三处未签字的保护阈值放宽**（`services/regime_gate.py:121`、`services/market_regime_engine.py:132`、`core/capital_adaptive_allocator.py:82` 都在 boot 期读盘取真值）。在「实盘资金安全 > 系统稳定性 > 策略收益」的排序下，**把一次代码装载和一次未授权的阈值放宽捆成同一个动作是不可接受的**，尤其 #354 之后系统里已经不存在「鉴权恢复即自动开仓」的静默通道，但**参数面自己放宽门槛**同样等于恢复更多交易。
+
+本轮动作（刻意的不作为）：**不提交、不还原** `config.yaml`——它可能是运营者的在制品，覆盖＝销毁他人工作；只做取证、登记 #364、并在 ① 之前上报。给运营者二选一：
+
+1. **确认这三行是你下的令** ⇒ 我把 `config.yaml` 作为一次**独立、签字、带备份**的提交入库（与代码装载分开），再重启；
+2. **不是** ⇒ 我先 `git checkout HEAD -- config.yaml` 把盘还原（还原前我会另存一份当前内容到 `docs/ops/` 留证），再执行 ①。
+
+### 四、门禁缺口与新增常驻判据
+
+- `file_status` 缺 `pid`／writer／diff ⇒ 配置改动不可归因（与 #353「状态文件无 pid ⇒ 不可归因」同病）；它的 `writable_evidence` 只声明**探针自己**只读，**不证明盘没被人写**——这条要在下一批补成「`git diff` 未提交面 ＋ 最近 N 次写的主张者」。
+- **常驻判据（本轮新增）：装载证明必须同时覆盖代码面与配置面。** `boot_fingerprint` 只钉 `.py` 树，工作树里未提交的 `config.yaml` 是第二个「重启即静默改变行为」的入口；今后每次执行重启前，必须先跑 `git status` ＋ `git diff -- config.yaml` 并把结果写进重启记录，否则「我装了 r79＋r80」这句话是不完整的。
+- 顺带第 2 次现场复发 **#358**：插入 r80 台账行时我的 Edit 吞掉了 r79 行首，`scripts/ledger_row_gate.py` 当时照旧报 109 行／rc=0（丢掉行首的那一行既不入分子也不入分母）。修复后独立重数 `grep -cE '^\| 2026-'` ＝ 111，与门禁报的 111 条结构行一致。规矩重申：**改完台账必须自己按行首竖线重数，不得拿门禁 rc=0 当行数证明。**

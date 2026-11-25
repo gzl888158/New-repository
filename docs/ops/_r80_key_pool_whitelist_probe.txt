@@ -1,0 +1,17 @@
+[32m2026-11-25 14:23:24.166[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1217[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-11-25 14:23:24.166[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1222[0m - [1mConfiguration loaded and validated successfully[0m
+# r80 ④ 逐密钥白名单实测  2026-11-25 14:23:24  代理=http://127.0.0.1:7897  每密钥采样=2
+# 池大小=7（与引擎 APIKeyPool 同序：config 默认键在 index 0）；只打印键尾 4 位，绝不打印明文
+# 请求=/api/v5/account/balance?ccy=USDT（私有签名读，零下单）
+
+key                      尾4     结果       okx_code  msg                                出口IP(OKX自报)
+idx0:default(config)     a294   PASS     0         {"code":"0","data":[{"adjEq":"","a -
+idx1:OKX_API_KEY_1       3569   PASS     0         {"code":"0","data":[{"adjEq":"","a -
+idx2:OKX_API_KEY_2       3447   REJECT   50110     Your IP 2a13:a5c6:1ff1:280f:c1:11f 2a13:a5c6:1ff1:280f:c1:11f
+idx3:OKX_API_KEY_3       e9ec   PASS     0         {"code":"0","data":[{"adjEq":"","a -
+idx6:OKX_API_KEY_6       11c8   PASS     0         {"code":"0","data":[{"adjEq":"","a -
+idx7:OKX_API_KEY_7       09e8   REJECT   50110     Your IP 2a13:a5c6:1ff1:280f:c1:11f 2a13:a5c6:1ff1:280f:c1:11f
+idx8:OKX_API_KEY_8       665b   PASS     0         {"code":"0","data":[{"adjEq":"","a -
+
+# 汇总：PASS 5 / REJECT 2 / 分母 7（同一时刻、同一出口、同一 uid 下的逐密钥结果）
+# 判读：若部分密钥 50110、部分 code 0，差异只能来自各密钥自己的 IP 白名单条目，不是节点漂移。

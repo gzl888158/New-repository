@@ -1,0 +1,16 @@
+[32m2026-11-25 14:45:28.144[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1217[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-11-25 14:45:28.144[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1222[0m - [1mConfiguration loaded and validated successfully[0m
+#340 告警通道就绪性  窗口=24h
+  notifications_enabled=True providers=['telegram', 'webhook', 'email']
+  webhook   listed=True cred=False enabled=False adopted=False
+  telegram  listed=True cred=False enabled=False adopted=False
+  email     listed=True cred=True enabled=False adopted=False
+  dingtalk  listed=False cred=False enabled=True adopted=False
+  feishu    listed=False cred=False enabled=True adopted=False
+  verdict=no_channel_configured adopted=[]
+  回执账本: 窗内 1649 行 by_verdict={'no_channel_configured': 1536, 'logged_only': 113}
+            CRITICAL/EMERGENCY 425 条，其中外部送达 0 条；last_ts=2026-11-25T14:44:38.618817
+  - providers_not_dispatchable=['console']（不在 AlertManager 的通道分支里，永远不会投递）
+  - ALERT_WEBHOOK 为空 ⇒ 在 .env 填 webhook URL（本工具只读其 host）
+  - TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID 缺一 ⇒ 填两条才采纳 telegram
+  - 注意：channels.webhook.enabled=false 对 webhook 采纳**无效**（引擎只看凭证），别把它当开关用

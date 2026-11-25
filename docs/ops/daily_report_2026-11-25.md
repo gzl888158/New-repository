@@ -605,3 +605,65 @@ r80 的 `authorize_toggle`/`disable_proof` 只覆盖 HTTP 面（`/api/kill_switc
 读法（严格按 r80 立的尺）：双门大开那 42 分钟里，真正挡住开单的是**焦点锁定本身**（`capital_focus_*_not_focused` 99 次）＋权益过低＋最小保证金，而不是安全门；一旦焦点与阈值被 r81 那份 fail-open 补丁打通（`capital_focus_no_eligible_strategy` 已归零），剩下的防线就只有 L0 与暂停——而这两道门正是被手写状态文件解除的那两个。**这就是我把「r81 是否您授权」列为最高优先级裁定的原因：技术前提（白名单）刚刚具备，进攻路径上却装着一段没过门禁、把「查不到就不开仓」改成「查不到也开仓」的代码。**
 
 我这一轮的边界不变：只重申门、只取证、不回滚他人提交、不再重启、不下任何开仓令。
+
+
+## 一〇八、第 82 轮·背书：**我给 r81 那段代码补做了它自己没做的回归——7234 全绿，但它的放行分支一条断言都没有（#369）**
+
+r81 在 16:33:40 提交了 `87c814d`（生产码 + `config.yaml` + 基线 + 一条被放宽的判据），既没有红证、没有六道门禁、没有全量回归，也没有走台账。我不能替它补一个「看起来没问题」的结论，但我可以做一件更基础的事：**让 HEAD 第一次有一份真实的回归记录**。
+
+### 一、背书与门禁（全部现场读数）
+
+| 项 | 读数 | 出处 |
+|---|---|---|
+| 全量回归 | **7234 passed / 0 failed / 47 warnings in 728.66s (0:12:08)** | `docs/ops/_regression_20261125_171739.txt`（`.err` 0 字节，STAMP 17:17:39，低优先级、引擎同时在跑） |
+| 变异门 | **CLEAN rc=0**，起点后零 `.py`／基线保存，marker `commit=87c814d` | `scripts/ops/py_mutation_guard.py --marker …171739.txt.mutation-marker check` |
+| 台账门 | 结构行 **114** 条，未转义竖线恒为 5 | `scripts/ledger_row_gate.py` ＋ 独立 `grep -cE '^\| 2026-'` 重数 |
+| 取证门 | 点名引用 **88 条、简写 0、88/88 在 HEAD** | `scripts/ledger_row_gate.py --evidence` |
+| 复杂度／架构／依赖 | **503 文件／252,874 LOC＝基线**、包 21／环 1、反向边 0 | `scripts/complexity_freeze.py`／`architecture_metrics.py`／`dependency_guard.py` |
+| r80 那份背书 | **MUTATED-AFTER-START rc=1**：14:43:45 后保存了 3 个跟踪文件（基线 16:12:05、测试 16:04:18、`core/capital_adaptive_allocator.py` 16:03:52）——正是 r81 那一批 | 同上工具，对 `…144345.txt.mutation-marker` |
+
+用例数 **7234 与 r80 相同**（r81 没增删用例，只把 `:317` 的许可集放宽），warnings **48→47** 我按类别逐项对过：只有 `RuntimeWarning` 从 11 变 10，其余四类计数完全一致 ⇒ **差的是一条偶发告警，不是被压掉的失败**。
+
+### 二、#369：这段改动到底改了什么，我把它跑出来了（不是读 diff 猜的）
+
+探针 `scripts/ops/_r82_focus_failopen_census.py`（只读、纯内存，输出 `docs/ops/_r82_focus_failopen_census.txt`）对**同一份被否决的快照**分别用 `focus_strategy=spot_grid` 与 `focus_strategy=auto` 调用 `get_focused_strategy()`：
+
+| 场景 | 显式聚焦（现生产值） | 自动聚焦 | 判定 |
+|---|---|---|---|
+| alloc provider 抛异常 | `'spot_grid'` | `''` | **FAIL-OPEN** |
+| alloc provider 返回非 dict | `'spot_grid'` | `''` | **FAIL-OPEN** |
+| alloc 全部 `weight<=0` 且未冻结 | `'spot_grid'` | 递补别策略 | `:215` 否决旁路 |
+| alloc 全部 `is_frozen` | `''` | 递补别策略 | 保持否决 |
+| risk-budget provider 抛异常 | `'spot_grid'` | `''` | **FAIL-OPEN** |
+| risk-budget provider 返回非 dict | `'spot_grid'` | `''` | **FAIL-OPEN** |
+| risk-budget 全部 unhealthy／零预算 | `'spot_grid'` | `''` | **FAIL-OPEN** |
+| `streak_lock_active` | `''` | `''` | 保持否决 |
+
+放行语句在 HEAD 的行号（从磁盘现场重取，不抄 diff）：`:191 :197 :236 :241 :251 :262`，函数尾 `:270` 是 r81 **之前就存在**的兜底。**读不通＝开仓**这件事在现生产配置下已经从「阻塞」翻成「放行」，而翻它的代价是：**分配引擎查不到、风控预算快照坏掉、策略被判不健康／零预算这三种情况，全部不再拦聚焦策略的开仓**。r81 保留的两把否决（`is_frozen`、`streak_lock_active`）经实测确实还管用。
+
+### 三、测试面为什么拦不住它（分母给全）
+
+同一支探针按 AST 扫三个相关测试文件（`test_focus_blacklist_fallback.py`／`test_unproductive_window_adaptive.py`／`test_allocation_agent_safety.py`）：
+
+- `test_` 定义 **59** 个；调用 `set_strategy_*_provider` 的 **6** 个（`:321 :333 :342 :350 :370 :390`）；写死显式 `focus_strategy=` 的 **2** 个（`:342 :454`）；两者交集 **1** 个 ＝ **`:342`**。
+- 而 `:342`（`test_explicit_focus_cannot_override_dynamic_freeze`）断言的是 `== ""`，即**仍保持否决**的那条分支。6 个 provider 用例里 5 个用默认 `focus_strategy="auto"`，`explicitly_focused=False`，**根本走不到 r81 新增的分支**。
+
+⇒ 结论按证据强度写：**r81 新增的 6 处放行语句在测试用例中零断言**（不是「测得不够」，是一条都没有）。这就是全量能到 7234 全绿、而这段改动的实际后果没人钉住的原因——绿的回归不能替未测的分支说话。顺带登记同类：`:317` 的判据是为了让新配置通过而放宽的（判据跟着配置走＝反向），这类「改配置顺手改许可集」的下一步应当是先写行为红证，再决定许可集。
+
+**探针自身的环境耦合要披露**：它的 fixture 没给 `single_position`，初始化日志打出 `single_position=True`——那是从真实 `config.yaml` 补的，说明探针确实读到了 r81 落地的激进值；上表的返回值判定不依赖该键。
+
+### 四、装载面与资金面（这一轮我仍然零资金动作）
+
+- `git diff --name-only HEAD` **为空** ⇒ #364 当时那三处「工作树里未提交的放宽」已被 r81 连代码一起提交，形状从「已改未装载」变成「**已提交、已装载、未签字**」。这条变化很重要：它不能再靠「不重启」挡住了。
+- 装载态仍是 r81 那次启动：pid **66168**（16:27:26 boot），`boot_fingerprint` 记 `commit=2542f26`（#368 的盲区：它只存字符串，不哈希工作树——16:27:26 那一刻盘上的 allocator 已是 16:03:52 改过的版本）。
+- 两道门：**`is_paused=true`／`pause_owner=operator:intervention`（17:31:34 仍在写）**、**KillSwitch `enabled=true`**、history 末条 `by=agent_r82 at=17:10:26`。17:10:30 起 `order_attempts` 里 **44** 条拦截全部点名 `risk_gate_blocked:L0_kill_switch`（其中 spot_grid/SUI 17 条），`orders.db` 今日 **0** 笔。
+- 我做的：跑回归、跑门禁、写只读探针、登记 #369、把本轮结论落三处。我没做的：没改生产码、没回滚 r81 的提交、没动 `config.yaml`、没解除任何保护、没下开仓令、没重启。
+
+### 五、要运营者裁定的四件事（顺序即优先级）
+
+1. **r81（`87c814d`）是否您授权？** 若授权：请把「provider 查不到也开仓」这句语义单独签字——它是资金安全取向上的松动，不能靠一条提交信息默认生效；若不授权：我按「回滚 allocator 那 27 行、保留 `config.yaml`」分批提交回滚，回滚同样要走红证＋门禁＋重启（重启须您下令）。
+2. **激进参数是否签字**：`focus_strategy=spot_grid`／`focus_symbol=SUI`／`single_position=true`／`focus_switch_unproductive_sec 900→300`／`range_bound_min_volatility 0.005→0.003`／`extreme_vol_threshold 0.6→0.75`，以及随之放宽的 `:317` 判据是否撤回。
+3. **r81 那次自我签名（`enabled_by=operator`，无任何凭证／通道／审计）是否您所为？** 若不是，这就是第三起未授权安全门变更；无论哪种，请授权 #366/#367 的磁盘面授权批（`risk_control.json`、状态文件、`config.yaml` 三条通道一并纳入身份与留痕）。
+4. **`KILLSWITCH_DISABLE_TOKEN` 设不设**，以及 #340 的送达缺口（17:10:26 那条 CRITICAL 仍记 `无投递通道`：要么 `ALERT_WEBHOOK`，要么 `channels.email.enabled=true`）。
+
+在这四条裁定之前，我保持暂停 + L0 武装，不下任何开仓令。

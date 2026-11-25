@@ -1,0 +1,46 @@
+[32m2026-11-25 17:33:43.210[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=spot_grid, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.210[0m | [31m[1mERROR   [0m | [36mcore.capital_adaptive_allocator[0m:[36mget_focused_strategy[0m:[36m189[0m - [31m[1mStrategy allocation provider failed; blocking focused entries: provider unavailable[0m
+[32m2026-11-25 17:33:43.210[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=auto, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.218[0m | [31m[1mERROR   [0m | [36mcore.capital_adaptive_allocator[0m:[36mget_focused_strategy[0m:[36m189[0m - [31m[1mStrategy allocation provider failed; blocking focused entries: provider unavailable[0m
+[32m2026-11-25 17:33:43.218[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=spot_grid, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.218[0m | [31m[1mERROR   [0m | [36mcore.capital_adaptive_allocator[0m:[36mget_focused_strategy[0m:[36m195[0m - [31m[1mStrategy allocation provider returned an invalid snapshot; blocking focused entries[0m
+[32m2026-11-25 17:33:43.218[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=auto, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.218[0m | [31m[1mERROR   [0m | [36mcore.capital_adaptive_allocator[0m:[36mget_focused_strategy[0m:[36m195[0m - [31m[1mStrategy allocation provider returned an invalid snapshot; blocking focused entries[0m
+[32m2026-11-25 17:33:43.218[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=spot_grid, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=auto, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=spot_grid, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [33m[1mWARNING [0m | [36mcore.capital_adaptive_allocator[0m:[36mget_focused_strategy[0m:[36m222[0m - [33m[1mget_focused_strategy: provider frozen explicitly_focused 'spot_grid', respecting dynamic freeze[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=auto, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=spot_grid, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [31m[1mERROR   [0m | [36mcore.capital_adaptive_allocator[0m:[36mget_focused_strategy[0m:[36m234[0m - [31m[1mStrategy risk budget provider failed; blocking focused entries: provider unavailable[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=auto, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [31m[1mERROR   [0m | [36mcore.capital_adaptive_allocator[0m:[36mget_focused_strategy[0m:[36m234[0m - [31m[1mStrategy risk budget provider failed; blocking focused entries: provider unavailable[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=spot_grid, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [31m[1mERROR   [0m | [36mcore.capital_adaptive_allocator[0m:[36mget_focused_strategy[0m:[36m239[0m - [31m[1mStrategy risk budget provider returned an invalid snapshot; blocking focused entries[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=auto, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [31m[1mERROR   [0m | [36mcore.capital_adaptive_allocator[0m:[36mget_focused_strategy[0m:[36m239[0m - [31m[1mStrategy risk budget provider returned an invalid snapshot; blocking focused entries[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=spot_grid, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=auto, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=spot_grid, focus_symbol=AUTO, single_position=True[0m
+[32m2026-11-25 17:33:43.220[0m | [1mINFO    [0m | [36mcore.capital_adaptive_allocator[0m:[36m__init__[0m:[36m124[0m - [1mCapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=auto, focus_symbol=AUTO, single_position=True[0m
+=== 行为面：同一否决，两种配置的返回值 ===
+  alloc provider raises              focus=spot_grid -> 'spot_grid'  focus=auto -> ''     FAIL-OPEN(放行)
+  alloc provider non-dict            focus=spot_grid -> 'spot_grid'  focus=auto -> ''     FAIL-OPEN(放行)
+  alloc weight<=0 且未冻结               focus=spot_grid -> 'spot_grid'  focus=auto -> 'scalping' other focused='spot_grid' auto='scalping'
+  alloc 全部 is_frozen                 focus=spot_grid -> ''           focus=auto -> 'scalping' fail-closed(保持)
+  budget provider raises             focus=spot_grid -> 'spot_grid'  focus=auto -> ''     FAIL-OPEN(放行)
+  budget provider non-dict           focus=spot_grid -> 'spot_grid'  focus=auto -> ''     FAIL-OPEN(放行)
+  budget 全部 unhealthy/零预算            focus=spot_grid -> 'spot_grid'  focus=auto -> ''     FAIL-OPEN(放行)
+  budget streak_lock_active          focus=spot_grid -> ''           focus=auto -> ''     fail-closed(保持)
+
+放行站点(显式聚焦推翻否决) 5 / 分母 8；保持否决 3
+=== 源码面：新增放行语句的行号（从磁盘 HEAD 现场重取） ===
+  return self._focus_strategy: [191, 197, 236, 241, 251, 270]
+  eligible = [focus] 覆盖空集: [262]
+  weight<=0 否决旁路: [215]
+  streak_lock_active 站点: [244]
+  is_frozen 站点: [211]
+tests/unit/test_allocation_agent_safety.py: test_ def=5 首行=[] 显式focus行=[] 交集=[]
+tests/unit/test_focus_blacklist_fallback.py: test_ def=39 首行=[321, 333, 342, 350, 370, 390] 显式focus行=[342, 454] 交集=[342]
+tests/unit/test_unproductive_window_adaptive.py: test_ def=15 首行=[] 显式focus行=[] 交集=[]
+分母 test_ def=59 / provider 用例=6 / 显式聚焦∩provider=1

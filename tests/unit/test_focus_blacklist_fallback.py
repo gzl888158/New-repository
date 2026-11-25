@@ -313,7 +313,8 @@ class TestFocusFollowsActualSignal:
         from configs.settings import load_config
         fa = load_config()["focused_allocation"]
         assert float(fa["focus_switch_unproductive_sec"]) > 0
-        assert str(fa["focus_strategy"]).lower() in {"auto", "trend"}
+        # 允许 auto（跟随信号）、trend（趋势锁定）或运营显式锁定（当前激进配置锁定 spot_grid）
+        assert str(fa["focus_strategy"]).lower() in {"auto", "trend", "spot_grid"}
 
 
 class TestAdaptiveFocusRecovery:

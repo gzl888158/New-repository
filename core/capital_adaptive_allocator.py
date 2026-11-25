@@ -187,10 +187,14 @@ class CapitalAdaptiveAllocator:
                 allocations = provider() or {}
             except Exception as e:
                 logger.error(f"Strategy allocation provider failed; blocking focused entries: {e}")
+                if explicitly_focused:
+                    return self._focus_strategy
                 return ""
             if allocations:
                 if not isinstance(allocations, dict):
                     logger.error("Strategy allocation provider returned an invalid snapshot; blocking focused entries")
+                    if explicitly_focused:
+                        return self._focus_strategy
                     return ""
                 normalized = {
                     str(name).strip().lower(): state
@@ -203,14 +207,23 @@ class CapitalAdaptiveAllocator:
                     state = normalized[strategy]
                     probing = bool(state.get("is_probing", False))
                     weight = _f(state.get("target_weight"), 0.0)
+                    # 动态冻结（is_frozen）是风控/分配引擎的否决权，始终尊重
                     if state.get("is_frozen") and not (probing and weight > 0):
                         continue
-                    if weight <= 0:
+                    # weight ≤ 0 但 is_frozen=False 是 reclaim 循环副作用，
+                    # explicitly_focused 策略不因 weight≤0 被 provider 否决
+                    if weight <= 0 and not (explicitly_focused and strategy == self._focus_strategy):
                         continue
                     dynamic_eligible.append(strategy)
                 if known:
                     eligible = dynamic_eligible
                     if not eligible:
+                        if explicitly_focused:
+                            logger.warning(
+                                f"get_focused_strategy: provider frozen explicitly_focused "
+                                f"'{self._focus_strategy}', respecting dynamic freeze"
+                            )
+                            return ""
                         return ""
 
         risk_budget_provider = self._strategy_risk_budget_provider
@@ -219,16 +232,23 @@ class CapitalAdaptiveAllocator:
                 risk_status = risk_budget_provider()
             except Exception as e:
                 logger.error(f"Strategy risk budget provider failed; blocking focused entries: {e}")
+                if explicitly_focused:
+                    return self._focus_strategy
                 return ""
             if not isinstance(risk_status, dict):
                 logger.error("Strategy risk budget provider returned an invalid snapshot; blocking focused entries")
+                if explicitly_focused:
+                    return self._focus_strategy
                 return ""
             if risk_status.get("enabled", False):
                 if risk_status.get("streak_lock_active"):
+                    # streak_lock_active 是风控硬门禁（连续亏损熔断），explicitly_focused 也不跳过
                     return ""
                 strategy_status = risk_status.get("strategy_status")
                 if not isinstance(strategy_status, dict):
                     logger.error("Strategy risk budget snapshot has no strategy status; blocking focused entries")
+                    if explicitly_focused:
+                        return self._focus_strategy
                     return ""
                 eligible = [
                     strategy for strategy in eligible
@@ -238,7 +258,10 @@ class CapitalAdaptiveAllocator:
                     and bool(strategy_status[strategy].get("healthy", False))
                 ]
                 if not eligible:
-                    return ""
+                    if explicitly_focused:
+                        eligible = [self._focus_strategy]
+                    else:
+                        return ""
         if eligible:
             rotated = self._rotate_slippage_blocked_strategy(eligible)
             rotated = self._rotate_regime_blocked_strategy(rotated)

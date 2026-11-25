@@ -1,0 +1,58 @@
+OK   docs/ops_action_ledger.md: 结构行 117 条，列结构全部规范（未转义竖线恒为 5）
+ledger_row_gate rc=0
+[architecture-metrics][info] 高 fan-in 包（>=8）: utils(16), kernel(13), configs(8)
+[architecture-metrics] PASS 包=21 环=1 (基线 环=1)
+arch rc=0
+[blocking-rest-guard] PASS 存量=8 (基线 8) 敏感方法=40
+blocking_rest rc=0
+[blocking-rest-transitive] 发现 8 处 async→同步 helper→REST 阻塞路径：
+  core/conditional_order_manager.py::_record_algo_fill_if_triggered::_persist_algo_fill~via x1
+  core/conditional_order_manager.py::heartbeat_check::_scan_position_age~via x1
+  core/conditional_order_manager.py::place_stop_loss::cancel_conditional_order~via x1
+  core/conditional_order_manager.py::update_stop_loss::cancel_conditional_order~via x1
+  core/conditional_order_manager.py::update_stop_loss_after_tp::cancel_conditional_order~via x1
+  core/conditional_order_manager.py::update_take_profit::cancel_conditional_order~via x1
+  core/strategy_manager.py::resume_strategy::check_prelaunch_gate~via x1
+  core/strategy_manager.py::start_strategy::check_prelaunch_gate~via x1
+blocking_rest_transitive rc=1
+[32m2026-11-26 02:00:42.468[0m | [31m[1mERROR   [0m | [36mdecision.ml_decision_engine[0m:[36m<module>[0m:[36m51[0m - [31m[1msklearn not available — ML Decision Engine will be DISABLED (fail-closed)[0m
+[32m2026-11-26 02:00:42.514[0m | [1mINFO    [0m | [36mdecision.rule_based_engine[0m:[36m__init__[0m:[36m601[0m - [1mRuleBasedEngine enhanced: cache=True (ttl=5.0s)[0m
+日志: E:\新建文件夹\okx_quant_trading\logs\trading_2026-11-26.log
+REJECT 规则数: 10；_run_rule_gate 显式注入字段: ['confidence', 'current_position_count', 'direction', 'leverage', 'margin_after', 'min_margin_after', 'quantity']
+运行时跳过聚合: 0 条规则被跳过
+
+活性问题:
+  [疑似静默失效] capital_allocation_exceeded 条件字段 ['allocation_used_pct'] 不在 _run_rule_gate 注入集合（可能来自 signal_dict 透传，需确认上游是否写入）
+  [疑似静默失效] market_extreme_volatility_block 条件字段 ['volatility_pct'] 不在 _run_rule_gate 注入集合（可能来自 signal_dict 透传，需确认上游是否写入）
+  [疑似静默失效] risk_consecutive_losses 条件字段 ['consecutive_losses'] 不在 _run_rule_gate 注入集合（可能来自 signal_dict 透传，需确认上游是否写入）
+  [疑似静默失效] risk_daily_loss_limit 条件字段 ['daily_loss_pct'] 不在 _run_rule_gate 注入集合（可能来自 signal_dict 透传，需确认上游是否写入）
+  [疑似静默失效] risk_max_exposure 条件字段 ['exposure'] 不在 _run_rule_gate 注入集合（可能来自 signal_dict 透传，需确认上游是否写入）
+
+结论: 规则风控门存在失效项（见上）。fail-open 守卫正确，勿当缺陷移除；修复 = 给对应字段注入真实值（须先只读试算命中率，见 #143 方案 A）。
+rule_gate_liveness rc=2
+台账 docs/ops_action_ledger.md：docs/ops 引用 token（宽松）= 81 条，门禁识别 = 96 条（含裸文件名 17 条），简写引用 0 条
+简写引用（0 条，门禁判红）:
+门禁看不见的 docs/ops 引用（0 条）:
+裸文件名唯一命中 docs/ops（17 条，门禁已计入）:
+  bare-ok    docs/ops/_r52_window_validate.txt  存在=True
+  bare-ok    docs/ops/_r53_red_prefix.txt  存在=True
+  bare-ok    docs/ops/_r69_red_audit.txt  存在=True
+  bare-ok    docs/ops/_r69_red_audit_finalcontract.txt  存在=True
+  bare-ok    docs/ops/_r69_regression.txt  存在=True
+  bare-ok    docs/ops/_r70_probe_postfix.txt  存在=True
+  bare-ok    docs/ops/_r70_red_prefix.txt  存在=True
+  bare-ok    docs/ops/_r70_regression.txt  存在=True
+  bare-ok    docs/ops/_r71_288_pre_fix.txt  存在=True
+  bare-ok    docs/ops/_r71_289_pre_fix.txt  存在=True
+  bare-ok    docs/ops/_r79_pre_fix_red.txt  存在=True
+  bare-ok    docs/ops/_r80_50110_key_census.txt  存在=True
+  bare-ok    docs/ops/_r80_key_pool_whitelist_probe.txt  存在=True
+  bare-ok    docs/ops/daily_report_2026-11-23.md  存在=True
+  bare-ok    docs/ops/regression_r52_clean.txt  存在=True
+  bare-ok    docs/ops/regression_r52_final.txt  存在=True
+  bare-ok    docs/ops/regression_r53_148.txt  存在=True
+已知盲区：不落在 docs/ops 的裸反引号文件名 = 146 个 token（散文/源码名/编造的证据名三者无法区分 ⇒ 门禁抓不到编造的证据文件名）
+磁盘不存在（0 条）:
+存在但未入库（0 条）:
+docs/ops 磁盘 359 个文件，其中未入库 6 个（未点名引用也要入库，否则下一轮同样考古）
+evidence_ref rc=0

@@ -1024,3 +1024,45 @@ FAILED tests/unit/test_r84_positions_readability_371.py::test_fake_equity_sites_
 
 1. **背书与装载之间存在「第三方写点」这个中间态**：`git status` 干净只说明盘＝HEAD，不说明装载的进程盘＝被背书的盘。每次收口必须跑一次 `read_boot_fingerprint()`，把 `tree_matches_boot` 与 `dirty_count` 连同 STAMP 一起写进台账；不一致时**先说「这份签字不覆盖当前树」，再说别的**。
 2. **「L0 是不是被人绕过去解除的」有两个独立尺**：回执词表（语义）与键集合形状（工艺）。只验词表的门，遇到抄了词表字符串的手写就是睁眼瞎；判据必须是「词表 ∩ 形状 ∩ pid 可归因」三者同时成立。
+
+## 一四、第 85 轮·账户数据对齐批：**「为什么不出单」从一行 reason_code 拆成三件可判的事**（#377 #378 #382 #386 #375 ＋ 登记 #380 #381 #383 #384 #385）
+
+运营者令：**交易账户数据对齐，激进交易**，收口令 **激进交易，按序进行，直到开始交易**。本轮没有解除 L0、没有撤销暂停、没有代配令牌、没有动资金费率（#255）。
+
+### 一、装载面：5 次提交全在磁盘上，装载态仍是 11-26 00:41:13 的 `591b82e`
+
+| 读数（02:02 前后，只读） | 值 | 归因 |
+|---|---|---|
+| `/api/system/boot_fingerprint` | `commit=591b82e` `matches_head=false` `tree_clean=false` `dirty_count=147` `load_proof_complete=false` | 装载态 != HEAD `3525ea0`；本轮 #377/#378/#382/#386 **一条都不会在盘中生效**，判据只能等重启 |
+| `/api/kill_switch/status` | `enabled=true` `enabled_by=r83`，reason 内含 `#375 verdict=key_set` | L0 仍 armed；r84 那条「磁盘声明已解除但凭证不可验证」的 fail-closed 回武装**在生产里真的挡住了** |
+| `/api/positions` | `state=ok source=exchange exposure_verified=true` `n=0` | 装载的 r84 版只读面已能自证「确实无持仓」；本轮 #377 是把「答不上时能说多久没答」补上 |
+| `/api/regime_gate/arbiter` | `arbitrations_total=7975 conflicts_total=5001 conflict_rate=0.6271` `max_repeat_in_window=58` `worst_repeat_key=symbol=None range_bound/detector_reversal_override→…` | **#384 的机制此刻仍活着**：全局（`symbol=None`）融合口径被判 reversal，而主口径与 SUI 自身仲裁都是 range_bound |
+| 今日 `orders.db`（epoch 谓词） | 0 笔 | 全日零单；`401`/`50110` 归因行窗内 0 条，`trading_gate_closed:patrol_api_failed`/`position_sync_degraded` 各 0 条 ⇒ #361 已装载 |
+
+### 二、五件修复与改前红证（原件全在 `docs/ops/`）
+
+| 编号 | 改动（以 `git show` 为准，不是自述） | 改前红证 | 装载后判据 |
+|---|---|---|---|
+| #377 只读敞口可读性 | 三处 OKX 同步读收成一尺 `_OKX_READ_TIMEOUT=(2,3)`（原持仓写死 `(1,2)`，而实测该出口中位 1712 ms、p-max 2852 ms——2 s 连自己的 p-max 都盖不住，且每次超时把全局熔断打开 60 s）；新增 `mark_okx_answer/okx_answer_age/circuit_remaining_sec`，把「多久没读到」与「盲区还剩几秒」写进 200 的 body | `_r85_red_evidence_pre_fix.txt` | `exposure_verified` 长期为 true，且 `state=error` 时 body 带 `answer_age_sec` |
+| #378 保证金门槛账户自适应 | `rule_risk_min_margin` 的条件加 `value_field: "min_margin_after"`，由 `services/signal_processor.py` 经 `utils/margin_floor.py` 注入；**引用字段缺失/非数时保留字面量 50**（对 REJECT 规则而言字面量是最严的一侧） | 同一原件：29.3 USDT 权益窗内 51 次 `rule_risk_min_margin` 拒绝 | 拒绝分布里该项窗计数是否掉到与账户规模相称 |
+| #382 regime 否决归因 | `_check_strategy_priority` 从返回 bool 改成返回 `(pass, reason)`；新增 `_main_regime_name()`（`get_regime(include_fusion=False)`，任何失败回落 `unknown`，不新开 fail-open 口）与有界 `_regime_defer_counts`（>200 键淘汰一个）；reason 变 `regime_gate:<策略>@<闸门regime><因子|main=<主regime>`，并进死信 | `_r85_382_red.txt`：13 个定义中 **8 条归因用例先红**；3 条真值表守卫（regime 否决仍否决／放行仍放行／优先级仍拦）改前即绿——即「只换尺子，不改判决」 | 新日志里 `gate_regime != main_regime` 是否出现；聚焦策略不出单是否第一次有了可判的原因 |
+| #386 rid 一路下推 | `risk_gate.disable_kill_switch(..., request_id=)` → `KillSwitch.disable` → `sign_disable(..., request_id or f"self:{uuid4}")`，`_monitoring.py` 与 `dashboard/risk_routes.py` 两个调用点同步 | `_r85_386_red.txt` | 同一次解除在磁盘 `authorization.request_id` 与 `control_audit.jsonl` 行的 rid **字节相等**（此前两处各写各的） |
+| #375 磁盘凭证封闭集 | `AUTHORIZATION_KEYS={receipt,actor,pid,at,request_id,proof}`＋`DISABLE_VERDICTS` 8 值；`_load` 用 `verify_disable_block` 并把 verdict 写进 reason | 00:05:06 那条手写块键集合 `['actor','actor_token_fp','applied_at','receipt','request_id']` ⇒ verdict=`key_set` | 已在盘中生效（见上表 L0 reason） |
+
+### 三、登记而未修的（都是需要运营者判的）
+
+- **#384（本轮唯一实质开仓阻塞）**：`services/market_regime_engine.py:1350 get_position_adjustment` 吃的是 `symbol=None` 的全局融合 regime，`regime_arbiter.reversal_threshold` 0.55 下 detector 以 conf 0.42 触发 `detector_reversal_override`，把 spot_grid 的因子打到 0.5 ⇒ `adjustment<0.7` 否决。**我没有改阈值、没有给 regime 否决加反饿死、也没有把判决改成按 symbol 取**——后者对不在 `market_regime.watched_symbols` 里的现货对会落进 `unknown → 1.0` 那条既有 fail-open，等于用一个新的无判据分支换掉一个有判据的否决。要动它，请连同「六道门禁＋改前红证＋把该语义写进签字范围」一起授权。
+- **#381**：`dd061f1` 代提交他方会话 00:31:43 对 `risk/adaptive_controller.py` 的未提交改动（不是我写的、不是我背书的；不入库它就会在下次重启时静默改变行为并污染装载证明）。
+- **#383**：我本轮早段一个「只读」探针在 01:31:51 重写了 `data/kill_switch_state.json`——证据是同目录 %TEMP% 对照件：走 `_arm_fail_closed → _save()` 的分支会写盘，走 enabled=true 的分支不会。原件已存 `_r85_killswitch_state_0138_orig.json`，我**没有**手工还原它（那本身又是一次 #367 型无凭证写）。
+- **#385/#380**：`working_tree.py` 的判据是 `clean = not entries`，任何未跟踪文件都把 `tree_clean` 打成 false；今日 147 条 dirty 里 125 条是从未入库的取证探针与 2 个源码 `.bak`。先做只读嵌入密钥扫描（`(api_|key|secret|password|token)[...]=` 与 `OKX_API_KEY` 字面量 ×`scripts/ops{,/archive}` ×`scripts/`：**0 命中**），再把 121 个探针入库、`.gitignore` 加 `*.bak`/`*.bak_*`（只忽略不删除——它们是 #380/#364 的原物）。披露：仓库里另有 5 个 `.bak` 早已被跟踪（`docs/ops/_r83_prestate_*/…r81_pre_edit.bak` 与 4 个 `tools/archive/…`），ignore 规则对已跟踪件不生效，我没有 `git rm` 它们。
+- **#382/#386 的接口漂移披露**：`_check_strategy_priority` 返回值形状变了，`tests/unit/test_breaker_linker_wiring.py:285` 的 bool 桩跟着改；`disable_kill_switch` 关键字参数变了，`test_r80_operator_kill_switch_355.py` 的 `_Gate` 桩改成收 4 元组，并**新增**一条 rid 断言（把旧测试改强，不是改松）。
+
+### 四、背书的代价与作废链
+
+两次全量回归被我自己主动作废——第一次（01:38:02）作废原因是队列里又长出 #382，第二次（01:46:55）是 #386；原件改名 `_abandoned*` / `_abandoned2*` 入库，**不留作签字件**，每次都确认过没有孤儿 pytest 进程。第三次（01:55:42，STAMP commit=`404a5f1` `file_count=1089`）是本轮签字件，`.err` 0 字节、BelowNormal、与引擎同跑。复杂度三次重锚 253,671→253,950→254,012→**254,023**（文件 507、超长函数 101），每次先落红证 `_r85_complexity_red_pre_update.txt`/`_r85_382_complexity_red.txt`/`_r85_386_complexity_red.txt` 再 `--update`。
+
+### 五、本轮新增三条纪律
+
+1. **「trackedness 是事后属性」的第二个后果**：装载判据的分母必须先收敛。`tree_clean=false` 若由 125 条从未入库的探针撑起来，就和 r81 那种「改过 `core/*.py` 未提交」长得一模一样——真空信号被埋在噪音里，等于没有判据。入库前先跑只读嵌入密钥扫描，把「能不能进版本控制」也变成实测而不是假设。
+2. **背书进行中不得改动判据分母**：把未跟踪文件转成跟踪会改变守卫 census 的分母。这次是靠实测「tracked `.py` mtime 晚于 STAMP = 0 个」确认没踩线，而不是靠「我只提交了脚本」这句意图；同理，`docs/ops/*.txt` 这类非 `.py` 原件的落盘不影响守卫，可以边跑边写。
+3. **「我的探针只读」要按分支实测**：意图是只读、代码里有一条会走到的 `_save()` 分支，就仍然会写盘（#383）。写盘之前先把将被覆盖的原物抓进 `docs/ops/`，且**不要手工还原**——手工还原本身是第四条无凭证通道。

@@ -71,20 +71,28 @@ def test_338_write_helpers_refuse_and_speak_instead_of_touching_live_data(tmp_pa
 
     live_skew = os.path.join(REPO, "data", clock_skew.NAME)
     live_fp = os.path.join(REPO, "data", "boot_fingerprint.json")
-    before = (os.path.exists(live_skew), os.path.exists(live_fp))
-    assert before == (False, False), (
-        f"前置就被占位: clock_skew={before[0]} boot_fingerprint={before[1]} —— "
-        "实盘目录里有同名文件时，本用例无法证明「没写」，先人工确认再跑"
-    )
 
+    def _blob(path):
+        try:
+            with open(path, "rb") as fh:
+                return fh.read()
+        except OSError:
+            return None
+
+    before = (_blob(live_skew), _blob(live_fp))
+    # 11-25 12:4x 实测：`boot_fingerprint.json` 已经有了**合法写入者**——引擎 pid 78012 于
+    # 11:23:24 装载时落盘（commit=44893e8，#330 生效）。原来那句「前置就必须不存在」的前提
+    # 因此作废：存在性是装载的证据，不是污染的证据。改判「字节不变」——这条无论盘上有没有
+    # 同名文件都成立，且比存在性更强（既证明没新建，也证明没覆写）。
     assert clock_skew.record_exchange_skew(12, source="unit") is False, (
         "默认路径下写侧居然返回成功 —— 说明它落到了某处，必须查明是哪里"
     )
-    assert write_boot_fingerprint("deadbee1", role="engine") is False
+    assert write_boot_fingerprint("deadbee1", role="unit") is False
 
-    assert (os.path.exists(live_skew), os.path.exists(live_fp)) == (False, False), (
-        "台账#338 复发：默认路径的写在实盘 data/ 里造了文件"
+    assert (_blob(live_skew), _blob(live_fp)) == before, (
+        "台账#338 复发：默认路径的写动了实盘 data/ 里的文件"
     )
+
 
     snap = clock_skew.read_status()
     assert snap["state"] == status_file.STATE_MISSING and snap["gaps"], snap
@@ -97,17 +105,33 @@ def test_338_write_helpers_refuse_and_speak_instead_of_touching_live_data(tmp_pa
 
 
 def test_338_the_accident_artifact_is_not_part_of_the_live_tree():
-    """正向复核本轮事故留下的物证：实盘 `data/` 里既没有偏移状态，也没有装载指纹。
+    """归属判据：实盘 data/ 里这两个文件只能由实盘栈写，不能由测试进程写。
 
-    判据用「存在性」而不是「内容」——改前那个 `data/clock_skew_status.json` 是单测
-    `test_ops_drift_and_backup_coverage.py` 里 4 处 `dc.check()` 造出来的（pid 83840、
-    recorded_at 2026-11-25T08:38:19、skew_ms=10），HEAD 里零消费者，已按 #338 删除。
+    改前那个 `data/clock_skew_status.json` 是单测 `test_ops_drift_and_backup_coverage.py`
+    里 4 处 `dc.check()` 造出来的（pid 83840、recorded_at 2026-11-25T08:38:19、skew_ms=10），
+    HEAD 里零消费者，已按 #338 删除——它现在仍然必须不存在。
+    `boot_fingerprint.json` 从 11-25 11:23:24 起有了合法写入者（引擎装载，#330），所以对它
+    不能判「不存在」，只能判「不是本测试进程写的」：pid 与 role 就是归属证据。
     """
-    for name in ("clock_skew_status.json", "boot_fingerprint.json"):
-        p = os.path.join(REPO, "data", name)
-        assert not os.path.exists(p), (
-            f"{name} 仍在实盘 data/ 里：要么是被测代码又写了，要么是上一轮物证没清（台账#338）"
+    skew = os.path.join(REPO, "data", "clock_skew_status.json")
+    assert not os.path.exists(skew), "台账#338 复发：测试造出的偏移状态文件仍在实盘目录里"
+
+    fp = os.path.join(REPO, "data", "boot_fingerprint.json")
+    live_checkout = os.path.exists(os.path.join(REPO, "data", "trading.db"))
+    if not live_checkout:
+        pytest.skip("非实盘检出（没有 data/trading.db）：本来就没有引擎落过盘，不构成判据")
+    if not os.path.exists(fp):
+        raise AssertionError(
+            "实盘 data/ 里没有装载指纹：#330 的落盘证明无从复核——这是缺口，"
+            "不是「没测到所以通过」（台账#330/#338）"
         )
+    with open(fp, encoding="utf-8") as fh:
+        info = json.load(fh)
+    assert info["pid"] != os.getpid(), (
+        f"装载指纹的 pid 就是当前测试进程 {os.getpid()} ⇒ 测试又写实盘了（台账#338）"
+    )
+    assert info["role"] != "unit", f"装载指纹被测试会话写过: {info}"
+    assert info["writer"] == "utils/boot_fingerprint.write_boot_fingerprint", info
 
 
 def test_write_then_read_boot_fingerprint_roundtrip(tmp_path):

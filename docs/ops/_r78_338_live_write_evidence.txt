@@ -1,0 +1,77 @@
+台账#338 改前实盘复现（第 78 轮自捕 · 2026-11-25 08:2x–08:4x · 只读为主，唯一动作是清掉本轮单测造出的物证）
+========================================================================================================
+
+结论一句话：本轮把「算完即落盘」接进 `scripts/ops/exchange_drift_check.py` 之后，
+**只读探针的既有单测在实盘 `data/` 里造出了一个真文件**，而没有任何一条断言因此变红。
+这就是 台账#211/#301/#304 一族（路径不可注入 ⇒ 测试会话写实盘）的第 4 次复发，
+区别只在于这次是**我自己这一轮写进去的**。
+
+
+一、两点取样：同一文件在 12 分钟内从「不存在」变成「存在」
+----------------------------------------------------------
+  08:2x  `ls -la data/ | grep -E "kill|fingerprint|clock_skew|signal_flow"`
+         → 命中 kill_switch_state.json / signal_flow_stats.json，**无 clock_skew_status.json**
+  08:38  邻居批（含 `test_ops_drift_and_backup_coverage.py`）跑完之后：
+         → `-rw-r--r-- 1 A A 321 Nov 25 08:38 data/clock_skew_status.json`
+  ⇒ 写入者只可能是那批测试；本仓库生产进程（pid 66360）跑的是 r67–r75，
+    那个提交里根本没有 `utils/clock_skew.py`（本轮新增，未提交），不可能写这个文件。
+
+二、物证内容（逐字，写入者自报了 pid 与来源）
+--------------------------------------------
+  {
+    "skew_ms": 10,
+    "rtt_ms": 19,
+    "server_ts_ms": 1795567099760,
+    "source": "exchange_drift_check",
+    "error": null,
+    "recorded_at": "2026-11-25T08:38:19",
+    "recorded_at_epoch": 1795567099.760909,
+    "pid": 83840,
+    "sign_convention": "local_minus_server",
+    "tolerance_ms": 10000,
+    "max_age_s": 86400
+  }
+  · `source="exchange_drift_check"` ⇒ 调用点就是本轮新接的那一行；
+  · `pid=83840` 不在交易栈里（栈＝66360 真身 / 63544 venv 桩 / 77788 watchdog / 79472 看板），
+    是一次 pytest 进程；
+  · `skew_ms=10` 与测试替身 `FakeOkx.public_time_ms()` 的构造完全一致
+    （`return int(now*1000), now, now+0.02, 200` ⇒ 往返中点比「交易所」快 10ms）。
+    ⇒ 这个数不是测出来的，是测试夹具喂出来的；它被当成一次「交易所读数」写进了实盘目录。
+
+三、conftest 守护同时出声（同一次运行的 warnings summary，逐字）
+--------------------------------------------------------------
+  tests/unit/test_bollinger_mean_reversion_strategy.py::TestCheckSignals::test_already_open_symbol_skipped
+    E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning:
+    [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理
+    （宁可留脏也不倒退实盘状态，请人工确认）: clock_skew_status.json<-created_not_removed
+  ⇒ 守护的判定是 `created_not_removed`（新建且未清理），与 #301 那次的 `polluted_not_restored`
+    是两种不同形态：这次不是改坏了状态，而是**凭空多了一个实盘文件**。
+
+四、消费者普查（谓词＝`git grep clock_skew_status HEAD`）
+--------------------------------------------------------
+  在 HEAD 里对 `clock_skew_status` 的命中数 = **0**（本轮改动尚未提交，读端只存在于工作树）。
+  ⇒ 该文件对生产无任何作用，删除不影响任何链路；已删除并在本节留痕。
+  判据：删一个实盘目录里的文件之前，先证明「零消费者」，而不是凭文件眼熟。
+
+五、同一缺陷形状的第二处（未等事故发生就先堵）
+--------------------------------------------
+  `utils/boot_fingerprint.py` 的默认路径与 `utils/clock_skew.py` 用的是同一个
+  `repo_root()/data/<NAME>` 解析。装载指纹的写点是 `start.py`/`main.py`（不在单测里跑），
+  本轮不构成事故，但构成同一把尺的第二个实例 ⇒ 一并按 default_data_path() 处理。
+
+六、常驻规则（本轮新增，写进 `utils/status_file.py::default_data_path` 文档串）
+----------------------------------------------------------------------------
+  「**任何默认落盘路径解析器，在测试会话里必须退让（返回 None），写侧退让时必须出声并退 False**。」
+  · 只读工具＝「不写」的承诺只覆盖了显式动作，不覆盖「顺手记一条状态」——接线时必须把它
+    当成写主来审查，否则「只读探测工具」这个词会骗过所有人（#73 的 drift 工具原本就以此为卖点）。
+  · 退让的两半都要测：`status_path() is None`（谓词）与「跑完 check() 盘上仍无文件」（结果）。
+    只测前者就漏掉了「返回值 False 但写到别处」这种形态。
+  · 两处拷贝（`utils/status_file.default_data_path` 与 `kernel/signal_funnel._default_persist_path`）
+    的判据逐字相同但**不合并**：`utils → kernel` 的边已由 `utils/helpers.py:20` 立着，
+    kernel 反向 import utils 会新增包级环（架构门禁 [A]）。登记 台账#339 为待解环债务。
+
+七、清理动作（本轮唯一一次写实盘目录之外的事，且是删除本轮自造文件）
+------------------------------------------------------------------
+  `rm data/clock_skew_status.json` —— 由本轮单测于 08:38:19 造出，HEAD 零消费者，
+  非实盘既有状态、非任何保护开关。KillSwitch（`data/kill_switch_state.json`）与
+  暂停态（`data/risk_status.json`）全程未动，见 _r78_blackout_incident.txt 第二、四节。

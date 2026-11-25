@@ -1,0 +1,132 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 19 items
+
+tests\unit\test_r78_funnel_scope_325.py FFFFFFF                          [ 36%]
+tests\unit\test_r78_load_proof_330_326.py FFFFFFFFFFFF                   [100%]
+
+================================== FAILURES ===================================
+_________ test_scope_literal_is_the_declared_one_not_current_process __________
+tests\unit\test_r78_funnel_scope_325.py:50: in test_scope_literal_is_the_declared_one_not_current_process
+    assert "SCOPE_LABEL" in vars(funnel), (
+E   AssertionError: 没有导出口径常量 ⇒ scope 是写死的字面量，判据无尺可量（#313 常驻规则）
+E   assert 'SCOPE_LABEL' in {'__name__': 'kernel.signal_funnel', '__doc__': '信号漏斗声明：有序闸门表 + 计数跨重启持久化。\n\nFUNNEL_STAGES / GATE_LAYERS 声明信号从候选到交易所落地...'__package__': 'kernel', '__loader__': <_frozen_importlib_external.SourceFileLoader object at 0x00000151D5EFAD50>, ...}
+E    +  where {'__name__': 'kernel.signal_funnel', '__doc__': '信号漏斗声明：有序闸门表 + 计数跨重启持久化。\n\nFUNNEL_STAGES / GATE_LAYERS 声明信号从候选到交易所落地...'__package__': 'kernel', '__loader__': <_frozen_importlib_external.SourceFileLoader object at 0x00000151D5EFAD50>, ...} = vars(funnel)
+_________ test_memory_only_instance_is_the_only_current_process_scope _________
+tests\unit\test_r78_funnel_scope_325.py:69: in test_memory_only_instance_is_the_only_current_process_scope
+    assert scopes["mem"] != scopes["disk"], f"两种口径共用同一个词，读数无法归因: {scopes}"
+E   AssertionError: 两种口径共用同一个词，读数无法归因: {'mem': 'current_process', 'disk': 'current_process'}
+E   assert 'current_process' != 'current_process'
+________________ test_since_boot_splits_stock_from_window_rate ________________
+tests\unit\test_r78_funnel_scope_325.py:92: in test_since_boot_splits_stock_from_window_rate
+    assert "since_boot" in snap, "没有 since_boot ⇒ 盘上只有存量，速率无从算起"
+E   AssertionError: 没有 since_boot ⇒ 盘上只有存量，速率无从算起
+E   assert 'since_boot' in {'scope': 'current_process', 'started_at': '2026-11-25T08:29:30.753442', 'updated_at': '2026-11-25T08:29:30.753851', 'totals': {'candidate': 4}, ...}
+_________ test_snapshot_exposes_writer_identity_and_flush_denominator _________
+tests\unit\test_r78_funnel_scope_325.py:110: in test_snapshot_exposes_writer_identity_and_flush_denominator
+    assert key in snap, f"缺 {key} ⇒ 读盘方无法判断这条读数是谁写的、多久才会再写"
+E   AssertionError: 缺 persist_path ⇒ 读盘方无法判断这条读数是谁写的、多久才会再写
+E   assert 'persist_path' in {'scope': 'current_process', 'started_at': '2026-11-25T08:29:30.770838', 'updated_at': '2026-11-25T08:29:30.770838', 'totals': {'candidate': 1}, ...}
+____________ test_reader_process_flush_does_not_clobber_newer_data ____________
+tests\unit\test_r78_funnel_scope_325.py:140: in test_reader_process_flush_does_not_clobber_newer_data
+    assert after["candidate"] == 10, (
+E   AssertionError: 只读进程把盘盖回旧存量，丢了 5 笔增量: {'candidate': 5}
+E   assert 5 == 10
+____________ test_strategy_key_resolution_covers_the_live_payload _____________
+tests\unit\test_r78_funnel_scope_325.py:174: in test_strategy_key_resolution_covers_the_live_payload
+    from data.redis_cache import resolve_signal_strategy
+E   ImportError: cannot import name 'resolve_signal_strategy' from 'data.redis_cache' (E:\新建文件夹\okx_quant_trading\data\redis_cache.py)
+________________ test_publish_candidate_event_carries_strategy ________________
+tests\unit\test_r78_funnel_scope_325.py:217: in test_publish_candidate_event_carries_strategy
+    assert all(e["strategy"] == "trend" for e in events), (
+E   AssertionError: 发布三段仍无策略归属（台账#333 未修）: [{'stage': 'candidate', 'strategy': '', 'reason': ''}, {'stage': 'publish_failed', 'strategy': '', 'reason': 'redis_unavailable_no_callback'}]
+E   assert False
+E    +  where False = all(<generator object test_publish_candidate_event_carries_strategy.<locals>.<genexpr> at 0x00000151E6A12190>)
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 08:29:31.418 | INFO     | data.redis_cache:__init__:77 - Redis disabled in config, using memory cache only
+2026-11-25 08:29:31.419 | WARNING  | data.redis_cache:_note_signal_drop:166 - 信号发布失败 publish_failed reason=redis_unavailable_no_callback signal_type=entry symbol=XRP-USDT-SWAP direction=none trace_id=t-r78 累计丢弃=1 本窗已抑制=0
+__________ test_boot_fingerprint_module_exists_and_path_is_absolute ___________
+tests\unit\test_r78_load_proof_330_326.py:32: in test_boot_fingerprint_module_exists_and_path_is_absolute
+    from utils.boot_fingerprint import fingerprint_path
+E   ModuleNotFoundError: No module named 'utils.boot_fingerprint'
+_______________ test_write_then_read_boot_fingerprint_roundtrip _______________
+tests\unit\test_r78_load_proof_330_326.py:45: in test_write_then_read_boot_fingerprint_roundtrip
+    from utils.boot_fingerprint import read_boot_fingerprint, write_boot_fingerprint
+E   ModuleNotFoundError: No module named 'utils.boot_fingerprint'
+_______ test_read_boot_fingerprint_states_are_distinct_never_collapsed ________
+tests\unit\test_r78_load_proof_330_326.py:63: in test_read_boot_fingerprint_states_are_distinct_never_collapsed
+    from utils.boot_fingerprint import read_boot_fingerprint
+E   ModuleNotFoundError: No module named 'utils.boot_fingerprint'
+______________ test_write_boot_fingerprint_uses_the_atomic_gate _______________
+tests\unit\test_r78_load_proof_330_326.py:85: in test_write_boot_fingerprint_uses_the_atomic_gate
+    src = open(os.path.join(REPO, "utils", "boot_fingerprint.py"), encoding="utf-8").read()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: 'E:\\新建文件夹\\okx_quant_trading\\utils\\boot_fingerprint.py'
+_________________ test_start_py_persists_the_commit_it_prints _________________
+tests\unit\test_r78_load_proof_330_326.py:94: in test_start_py_persists_the_commit_it_prints
+    assert "write_boot_fingerprint" in src, (
+E   AssertionError: 台账#330：只 print 不落盘，控制台缓冲一丢就无法事后复核装的是哪个提交
+E   assert 'write_boot_fingerprint' in '"""\nOKX 量化交易系统 - 核心启动编排器 v7\n取代 start.bat 中的所有复杂批处理逻辑，统一用 Python 实现。\n本机适配：Python 3.12.4 / Windows 10 / i7-1185G7 / ...nt_exc()\n        try:\n            input("\\n按 Enter 退出...")\n        except (EOFError, OSError):\n            pass\n'
+________________ test_clock_skew_module_records_and_reads_back ________________
+tests\unit\test_r78_load_proof_330_326.py:107: in test_clock_skew_module_records_and_reads_back
+    from utils.clock_skew import DEFAULT_MAX_AGE_S, read_status, record_exchange_skew
+E   ModuleNotFoundError: No module named 'utils.clock_skew'
+________________ test_clock_skew_stale_vs_missing_are_distinct ________________
+tests\unit\test_r78_load_proof_330_326.py:124: in test_clock_skew_stale_vs_missing_are_distinct
+    from utils.clock_skew import DEFAULT_MAX_AGE_S, read_status, record_exchange_skew
+E   ModuleNotFoundError: No module named 'utils.clock_skew'
+_________________ test_drift_tool_shares_the_clock_skew_ruler _________________
+tests\unit\test_r78_load_proof_330_326.py:146: in test_drift_tool_shares_the_clock_skew_ruler
+    from utils.clock_skew import SKEW_TOLERANCE_MS, skew_ms_from_roundtrip
+E   ModuleNotFoundError: No module named 'utils.clock_skew'
+_______________ test_clock_skew_never_raises_on_network_failure _______________
+tests\unit\test_r78_load_proof_330_326.py:172: in test_clock_skew_never_raises_on_network_failure
+    from utils.clock_skew import measure_once
+E   ModuleNotFoundError: No module named 'utils.clock_skew'
+____________ test_route_boot_fingerprint_reports_missing_honestly _____________
+tests\unit\test_r78_load_proof_330_326.py:215: in test_route_boot_fingerprint_reports_missing_honestly
+    import utils.boot_fingerprint as bp
+E   ModuleNotFoundError: No module named 'utils.boot_fingerprint'
+________________ test_route_clock_skew_answers_200_with_state _________________
+tests\unit\test_r78_load_proof_330_326.py:226: in test_route_clock_skew_answers_200_with_state
+    import utils.clock_skew as cs
+E   ModuleNotFoundError: No module named 'utils.clock_skew'
+___________________ test_git_commit_probe_is_the_same_ruler ___________________
+tests\unit\test_r78_load_proof_330_326.py:239: in test_git_commit_probe_is_the_same_ruler
+    src = open(os.path.join(REPO, "utils", "boot_fingerprint.py"), encoding="utf-8").read()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: 'E:\\新建文件夹\\okx_quant_trading\\utils\\boot_fingerprint.py'
+============================== warnings summary ===============================
+tests/unit/test_r78_funnel_scope_325.py::test_strategy_key_resolution_covers_the_live_payload
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r78_funnel_scope_325.py::test_scope_literal_is_the_declared_one_not_current_process
+FAILED tests/unit/test_r78_funnel_scope_325.py::test_memory_only_instance_is_the_only_current_process_scope
+FAILED tests/unit/test_r78_funnel_scope_325.py::test_since_boot_splits_stock_from_window_rate
+FAILED tests/unit/test_r78_funnel_scope_325.py::test_snapshot_exposes_writer_identity_and_flush_denominator
+FAILED tests/unit/test_r78_funnel_scope_325.py::test_reader_process_flush_does_not_clobber_newer_data
+FAILED tests/unit/test_r78_funnel_scope_325.py::test_strategy_key_resolution_covers_the_live_payload
+FAILED tests/unit/test_r78_funnel_scope_325.py::test_publish_candidate_event_carries_strategy
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_boot_fingerprint_module_exists_and_path_is_absolute
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_write_then_read_boot_fingerprint_roundtrip
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_read_boot_fingerprint_states_are_distinct_never_collapsed
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_write_boot_fingerprint_uses_the_atomic_gate
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_start_py_persists_the_commit_it_prints
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_clock_skew_module_records_and_reads_back
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_clock_skew_stale_vs_missing_are_distinct
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_drift_tool_shares_the_clock_skew_ruler
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_clock_skew_never_raises_on_network_failure
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_route_boot_fingerprint_reports_missing_honestly
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_route_clock_skew_answers_200_with_state
+FAILED tests/unit/test_r78_load_proof_330_326.py::test_git_commit_probe_is_the_same_ruler
+======================== 19 failed, 1 warning in 7.15s ========================

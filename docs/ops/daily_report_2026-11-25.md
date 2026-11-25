@@ -673,3 +673,84 @@ r81 在 16:33:40 提交了 `87c814d`（生产码 + `config.yaml` + 基线 + 一�
 4. **`KILLSWITCH_DISABLE_TOKEN` 设不设**，以及 #340 的送达缺口（17:10:26 那条 CRITICAL 仍记 `无投递通道`：要么 `ALERT_WEBHOOK`，要么 `channels.email.enabled=true`）。
 
 在这四条裁定之前，我保持暂停 + L0 武装，不下任何开仓令。
+
+## 一〇九、第 83 轮·**「开始激进交易」：我把能开的门开了，把挡下单的那个缺陷修了——#361 白名单拒绝不再锁死签名通道**
+
+### 〇、这一轮回答的问题
+
+运营者的指令是「开始激进交易」。要回答的不是「要不要买」，而是三个可核对的事实：
+
+1. 现在有什么拦着下单？（逐个门、逐条计数）
+2. 这些门里哪些是我有权开的？（授权面，不是胆量）
+3. 门开完还剩什么？（技术前提，尤其是**交易所通道本身是不是通的**）
+
+结论先放这里：**暂停我按令解除了（18:56:06），L0 我解不了也不该由我解（令牌不在 `.env`，这条令是「人不许解除」）；解除之后真正挡单的既不是资金也不是策略，而是 #361——一条长连接被一个未加白出口钉死，7 把密钥里有 5 把根本拿不到签名响应。本轮把 #361 修掉并全量背书，但没重启，所以它还在盘上、没进内存。**
+
+### 一、门与钱（窗口 19:01:08–19:31:04，30 分钟）
+
+| 事实 | 读数 | 谓词 |
+|---|---|---|
+| 全局暂停 | `is_paused=false`，`last_resume_time=2026-11-25T18:56:06.810235` | 走 `global_resume` 显式解除（#354 的语义：任何恢复鉴权动作都≠恢复交易，必须这一条） |
+| L0 KillSwitch | `enabled=true`，`enabled_by=agent_r82`，history 末条 `at=17:10:26` | 未解除；`.env` 无 `KILLSWITCH_DISABLE_TOKEN` ⇒ 授权判据返回 `denied:env_token_unset`（本轮核对键名清单，未读任何值） |
+| L0 拦下的信号 | **31** 条 `risk_gate_blocked:L0_kill_switch` | 这就是「解除 L0 之后会打到交易所的条数」——不是 0 |
+| 其他拦截 | `high_value_symbol_low_equity` **25** 次 | 权益 29.16 USDT、`effective_peak=29.2408`、回撤 0.27 % |
+| 今日成交／挂单 | `orders.db` 今日 **0** 笔、`order_placed` 0、交易所无本方挂单 | 用 epoch 谓词（`create_time>1795555200`），不用 `like '2026-11-25%'`（那是天天 0 的假干净） |
+| 50110 被拒 | **657** 次／窗，被拒出口 2 个 | IPv6 `2a13:…:fef4:52cf` 634、`206.237.119.242` 23 |
+
+`pause_owner=unknown:no_reason` 这一条我一度当成观测缺口，核对 `utils/pause_ownership.py:81` 后撤回：**未暂停时本就应该返回 unknown**，不是所有权丢失。判据先读再判，省下一条假台账。
+
+### 二、#361 的定性：用生产签名路径量出来的，不是读日志读出来的
+
+上一轮我把「引擎 49.95 分钟卡在同一把未加白密钥」记成 #361，但那时的证据只到「日志里有 50110」。本轮换尺子：
+
+- **同代理、同秒、新连接**：`scripts/ops/_r83_key_exit_matrix.py` 用 `OKXClient._make_request`（不是自己实现签名——自己签的那条路引擎不走）对 7 把密钥各打 3 轮 `/api/v5/account/config` ⇒ **21/21 全部 `code 0`**；对照不签名端点 `/api/v5/public/time` 也是 `code 0`。原件 `docs/ops/_r83_key_exit_matrix.txt`。
+- **引擎侧**：同一个出口，5.8 分钟被拒 562 次（19:0x 之后 30 分钟窗内累计 657 次），且**被拒 IP 固定**。
+
+⇒ 结论收敛到一处：**`requests.Session` 的长连接把出口钉死了，而 4xx 走的是正常返回分支——既不 `_rotate_key`（该方法过去只有 except 里两个调用点）、也不换连接、也不 `mark_rate_limited`，直接 `return`**。所以「密钥白名单不对称」（#357 的真事实）在引擎里被放大成「整条签名通道锁死」，而重启只能把它换到下一个坏出口。
+
+### 三、修法：新模块承载判据，客户端只留接线
+
+`kernel/ip_rejection_recovery.py`（212 行，含文档）：
+
+- `detect(status, body)`——**只认 401/403 且文案含 `50110` 或 `not included in your API key`**，其余一律返回空串。这条判据被放宽一次就收不回来（等于把整条重试面扩大），所以它写得比调用方需要的更窄。
+- `drop_pinned_connection(old, make_new)`——**先建新连接再尽力关旧**：只 `close()` 不重建等于继续复用同一对象，出口照旧，这是实测出来的。
+- `IpRejectionLedger`——按**出口**去重 WARNING（30 s，实测 97 次/分钟，逐条刷会淹掉取证面）、按**密钥**记忆（120 s TTL，避免跨小时累积成假的全拒）、整池在该出口全拒时给 300 s 去重的 CRITICAL，内容是「需运营者加白该出口或钉死代理节点（#357）」。
+- `IpRejectionRecoveryMixin` + `key_fingerprint()`——归因行只出 sha256 前 8 位，**密钥明文不进日志**（用例专门钉了这条）。
+
+客户端改动是接线级的：3 个调用点（同步 1＋异步 2）、1 行 ledger 初始化、类声明继承 Mixin。顺带把重复两次的 403 代理屏蔽去重告警抽成 `_warn_proxy_blocked`、把 `_make_request` 的 4xx 响应体读取抽成 `sync_error_body`。
+
+### 四、复杂度门禁：这次是按判据过的
+
+上一轮我给 r81 记的是「超长函数继续增长」。本轮我先把同样的三条尺子撞了一遍，第一次是 **FAIL**（[A] +111、[B] okx_client 3663→3774、[C] 三个函数变长），于是把逻辑整体搬到新模块并顺手抽掉两处重复：
+
+| 指标 | 基线 | 现在 |
+|---|---|---|
+| `core/okx_client.py` | 3663 | **3652（-11）** |
+| `_async_make_request_inner` | 268 | **256（-12）** |
+| `__init__` / `_make_request` | 197 / 151 | **持平** |
+| 新文件 `kernel/ip_rejection_recovery.py` | — | 212 |
+| 生产总 LOC | 252,874 | **253,075（+201）** |
+| 文件数 / 超长函数 | 503 / 101 | **504 / 101** |
+
+`[B]`／`[C]` 是**在不动判据的前提下**通过的；`[A]` 的 +201 走 `--update` 重锚，逐行数差写进提交信息 `6c255dc`。这不是把数字藏起来：新模块在 `kernel/`（生产口径内），且 `[D]` 口径自检同批 PASS。
+
+### 五、红证、背书与一次作废
+
+- **红证**：`git worktree add --detach`（共享 worktree 环境不用 `git stash`）到 `873ec68`，只拷入新模块与新用例 ⇒ **6 failed / 4 passed**。通过的 4 条是「通过型反向对照」（非白名单 4xx 行为不变 ×2、CRITICAL 去重 ≤1、日志无密钥明文）；红的是行为（旧连接被关闭、密钥被切换、重试落到新建连接对象、异步同形）。改后 **10 passed in 3.21s**。
+- **一次作废**：19:29:51 我先起了一轮全量回归，随后才按门禁重锚基线——`complexity_baseline.json` 在 mutation guard 的监视面内，那份跑完也背不了这棵树 ⇒ 当场中止、删掉那三份半成品原件（含 `.mutation-marker`），并在 `6c255dc` 的提交信息里写下删除动作与理由，另核无残留 pytest 子进程。
+- **背书**：**`7244 passed / 0 failed / 69 warnings in 825.69s (0:13:45)`**（`docs/ops/_regression_20261125_193053.txt`，`.err` **0 字节**，低优先级、引擎同跑）。算术 `7234＋10`＝新文件用例数；warnings `47→69` 按类别归因：只有我这份文件的 `datetime.utcnow()` DeprecationWarning 聚合块 +22，其余 Runtime 10／PytestReturnNotNone 6／Pyparsing 3／User 1／Warning 1 与 r82 逐项相同。
+- **完整性**：marker STAMP `19:30:53 commit=6c255dc file_count=1067`，`py_mutation_guard … check` **CLEAN rc=0**（19:45:38 与收口各读一次；读数时刻要一起记，r82 的自纠就是这条）；独立反查 **1066 个跟踪 `.py` 中晚于 STAMP 0 个**、基线 mtime 19:30:34 早于 STAMP；守卫自己的分母也对上了（1067＝1066 跟踪 `.py` ＋ 基线文件，见 `scripts/ops/py_mutation_guard.py:70-72`）——自证必须给出自己的分母。
+- **其余门禁**：架构 包 21／环 1、依赖 反向边 0、blocking-rest 8/8、`blocking_rest_transitive` rc=1（8 处全为存量，grep 本轮两个文件命中 0）、台账结构行 116、点名证据 93/93 在 HEAD。
+
+### 六、新登记 #370：删文件就能解除 L0
+
+`core/kill_switch.py:57-59` 在状态文件**不存在**时走的是「default disabled」，而 `_load()` 的 except 分支才是 fail-closed。临时目录探针实测：armed 的文件在 ⇒ `is_enabled=True`；把文件删掉 ⇒ `is_enabled=False`。
+
+⇒ **删 `data/kill_switch_state.json` 是第四条无身份、无审计、无日志的解除通道**，比 r81 手写 JSON 更省事，而且**连指纹都不留**（手写至少留下 `enabled_by`/`timestamp` 这种键集合差异让人当场识别，#367 用的正是这把尺）。归入 #366/#367 磁盘面授权批：解除/武装的封闭集必须包含「文件缺失」这一态。本轮只登记，未改——改它等于改启动语义（文件缺失即禁开仓），须与状态文件写入的 pid／哈希一起设计。
+
+### 七、要运营者做的两个动作（激进交易的真实前置）
+
+1. **重启装载 #361**（我不会自行重启）。装载判据本轮是干净的：工作树与 HEAD 一致，`git status --porcelain` 非未跟踪项为空——#368 那个「dirty tree 照样被装载」的坑这次不适用，且重启后 `boot_fingerprint.commit` 应等于新 HEAD。
+2. **L0 这一步只能由你做**：要么在 `.env` 里放 `KILLSWITCH_DISABLE_TOKEN`（重启后进程才读得到），再走 `POST /api/kill_switch/toggle` 带 `confirm_token` ⇒ 回执 `applied:proof_verified`；要么明确撤销「KillSwitch 不得由人解除」这条令并告诉我以什么身份解除。我给自己造令牌＝把这条令作废，那不做。
+
+另外仍挂着：**#369（r81 那 6 处把「查不到就不开仓」改成「查不到也开仓」的放行，装载态、零断言）**——`docs/ops/_r83_r81_allocator_diff.txt` 是 r81 改前原件与现文件的逐行差，裁定要不要退回 fail-closed 时用得上。在这两条落地之前，我保持 L0 武装、不下任何开仓令。

@@ -43,6 +43,10 @@ CLORD_PREFIX_DEFAULT = "okxqt"
 # ——常驻规则「门禁不得重写探针的谓词」，两处各写一份 `((t0+t1)/2)*1000 - srv_ms` 迟早分叉。
 from utils.clock_skew import (SKEW_TOLERANCE_MS, record_exchange_skew,  # noqa: E402
                               skew_ms_from_roundtrip)
+# 台账#341：可达性分级判定收编进 utils.exchange_reachability——本工具与 account_align
+# 共用同一把尺（门禁不得重写探针的谓词）。
+from utils.exchange_reachability import (  # noqa: E402
+    VERDICT_IP_NOT_WHITELISTED, probe_reachability, record_reachability, redact)
 
 
 def _resolve_env(value):
@@ -198,6 +202,24 @@ def check(baseline_equity=None):
     except Exception as e:
         direct = {"ok": False, "http_status": f"error {type(e).__name__}"}
     report["direct_without_proxy"] = direct
+    # 台账#341：本工具原先在 PROXY_DOWN 时提前 return，于是「管道通了但 API key 的 IP
+    # 白名单把这台出口拒了（code 50110）」这种形状在仓里没有任何出口能说出来——操作者
+    # 只能看到「不可达」，分不清该修代理还是该去控制台改白名单。这里补上分级判定并落盘。
+    reach = probe_reachability(st["base_url"], configured_proxy=st["proxy"],
+                               creds={"api_key": st["api_key"], "secret": st["secret"],
+                                      "passphrase": st["passphrase"]},
+                               is_testnet=st["is_testnet"])
+    report["reachability"] = {"verdict": reach["verdict"],
+                              "egress_path": reach["egress_path"],
+                              "denominator": reach["denominator"],
+                              "paths_attempted": reach["paths_attempted"],
+                              "paths_skipped": reach["paths_skipped"],
+                              "gaps": reach.get("gaps", [])}
+    report["reachability_persisted"] = record_reachability(reach)
+    if reach["verdict"] == VERDICT_IP_NOT_WHITELISTED:
+        report["flags"].append("API_KEY_IP_NOT_WHITELISTED")
+        report["errors"].append(redact(reach.get("auth_check", {}).get("okx_msg"),
+                                       (st["api_key"], st["secret"], st["passphrase"])))
 
     if st["proxy"] and not report["proxy_reachable"]:
         return report
@@ -308,6 +330,14 @@ def _text(r):
           f"  直连={r.get('direct_without_proxy', {}).get('http_status')}"
           f"  测试网={r['is_testnet']}"]
     ln.append(f"本地基线 since={r['local_baseline']['sources']}")
+    reach = r.get("reachability") or {}
+    if reach:
+        ln.append(f"可达性判定={reach.get('verdict')} 出口={reach.get('egress_path')} "
+                  f"分母=试了 {reach.get('denominator')} 条"
+                  f"（跳过 {len(reach.get('paths_skipped') or [])} 条）"
+                  f" 落盘={r.get('reachability_persisted')}（台账#341）")
+        for g in reach.get("gaps") or []:
+            ln.append(f"  - gap: {g}")
     if "clock_skew_ms" in r:
         ln.append(f"时钟偏移 {r['clock_skew_ms']}ms（代理往返 {r.get('proxy_rtt_ms')}ms，"
                   f"代理端口存活={r.get('proxy_port_open')}）")

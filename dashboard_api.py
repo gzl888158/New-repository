@@ -62,6 +62,7 @@ from dashboard.allocation_routes import register_routes as register_allocation_r
 from dashboard.auth_routes import register_routes as register_auth_routes
 from dashboard.core_data_routes import register_routes as register_core_data_routes
 from dashboard.system_routes import register_routes as register_system_routes
+from dashboard.alignment_routes import register_routes as register_alignment_routes
 from dashboard.execution_routes import register_routes as register_execution_routes
 from dashboard.report_routes import register_routes as register_report_routes
 from dashboard.risk_routes import register_routes as register_risk_routes
@@ -114,6 +115,7 @@ register_allocation_routes(app)
 register_auth_routes(app)
 register_core_data_routes(app)
 register_system_routes(app)
+register_alignment_routes(app)
 register_execution_routes(app)
 register_report_routes(app)
 register_risk_routes(app)

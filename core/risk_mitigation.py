@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from loguru import logger
 
+from core.risk_event_details import provenance_suffix  # #336: 武装原因须区分实测与 fail-closed 兜底
 from core.risk_exposure_ownership import (
     NOTIONAL_SHARE_DIMENSIONS,
     emergency_arm_allowed,
@@ -267,7 +268,8 @@ class RiskMitigationMixin:
                 return "skipped:foreign_only_exposure"
 
         reason = (
-            f"realtime_risk {event.event_type} value={event.value:.4f} "
+            f"realtime_risk {event.event_type} value={event.value:.4f}"
+            f"{provenance_suffix(getattr(event, 'details', None))} "  # #336: 兜底 1.0000 须自称未测得
             f"threshold={event.threshold:.4f} level={event.level.value}"
         )
         logger.info(

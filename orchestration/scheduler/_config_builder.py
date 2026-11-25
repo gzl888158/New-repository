@@ -307,6 +307,11 @@ class ConfigBuilderMixin:
         self.strategy_risk = StrategyRiskControl(self.config, self.account_manager)
         self.global_risk = GlobalRiskControl(self.config, self.redis_cache, self.okx_client, alert_manager=self.alert_manager)
         self.global_risk.set_account_manager(self.account_manager)  # P1-⑤：单一权益基准源
+        # #344: 下单链路走的是 global_risk._is_paused，state_manager 原先只在 init
+        # 写死 trading.paused=False 后再无人更新 → /api/global_state/summary 会对
+        # 操作者印出与真实闸门相反的 trading_paused:false。这里把权威源接上。
+        self.state_manager.set_pause_authority(
+            lambda: bool(getattr(self.global_risk, "_is_paused", False)))
         self.strategy_risk.set_global_risk(self.global_risk)
         self.notebook_fallback = NotebookFallbackControl(self.config, self.okx_client, self.redis_cache)
         self.profit_optimizer = ProfitOptimizer(self.config)

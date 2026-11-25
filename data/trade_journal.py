@@ -70,6 +70,9 @@ class EquityPoint:
     realized_pnl: float
     win_rate: float
     total_trades: int
+    # #342: 「这一行的可用余额是哪来的」必须随行落盘。断连期回退分支推导出的
+    # available_balance 与交易所真值可差数 USDT，无来源列时事后无法区分测得/推导。
+    data_source: str = "exchange"
 
 class TradeJournal:
     def __init__(self, config: Dict[str, Any], sqlite_storage: SQLiteStorage, redis_cache: RedisCache, okx_client=None):
@@ -249,6 +252,13 @@ class TradeJournal:
                 total_trades INTEGER
             )
         '''))
+
+        # #342 轻量迁移：老库补 data_source 列（幂等 ALTER 在 sqlite 里是纯元数据操作）
+        try:
+            conn.execute(text("ALTER TABLE equity_curve ADD COLUMN data_source TEXT "
+                              "DEFAULT 'exchange'"))
+        except Exception:
+            pass  # 列已存在
 
         conn.execute(text('''
             CREATE TABLE IF NOT EXISTS learning_state (
@@ -440,11 +450,24 @@ class TradeJournal:
                 win_rate=row[6],
                 total_trades=row[7]
             )
+            # 老库无第 9 列时只能标 legacy_unknown：宁可承认不知道来源，
+            # 也不要把历史行当作交易所测得值（#342）
+            try:
+                point.data_source = (row[8] if len(row) > 8 else None) or "legacy_unknown"
+            except Exception:
+                point.data_source = "legacy_unknown"
             self._equity_curve.append(point)
 
         if self._equity_curve:
             last_point = self._equity_curve[-1]
             self._current_equity = last_point.total_equity
+            # 重启落在断连窗内时，仍然要携带最后一次「交易所真读到」的可用余额，
+            # 否则回退分支会退化成凭空推导（#342）
+            for point in reversed(self._equity_curve):
+                if point.data_source == "exchange":
+                    self._last_exchange_avail_balance = point.available_balance
+                    self._last_exchange_equity_at = point.timestamp.isoformat()
+                    break
 
         # 恢复 open_positions 状态：从 trade_records 表加载 status='open' 的记录
         # 避免系统重启后 _open_positions 为空，导致平仓时走 _open_position 分支而非 _reduce_position
@@ -1230,11 +1253,23 @@ class TradeJournal:
             available_balance = okx_avail_balance if okx_avail_balance is not None else (self._current_equity - okx_used_margin + okx_unrealized_pnl)
             used_margin = okx_used_margin
             unrealized_pnl = okx_unrealized_pnl
+            data_source = "exchange"
+            if okx_avail_balance is not None:
+                # 记住最后一次「交易所真读到的可用余额」，供断连期回退携带（#342）
+                self._last_exchange_avail_balance = okx_avail_balance
+                self._last_exchange_equity_at = datetime.now().isoformat()
         else:
-            # 回退：使用本地数据
+            # 回退：可用余额不重新推导——推导值会把「保证金占用」凭空抹掉
+            # （11-25 断连窗实盘：真读 22.1180 vs 推导 29.3925，差 7.31 USDT）
             used_margin = sum(p.margin for p in self._open_positions.values())
             unrealized_pnl = sum(self._calculate_unrealized_pnl(p) for p in self._open_positions.values())
-            available_balance = self._current_equity - used_margin + unrealized_pnl
+            last_known = getattr(self, "_last_exchange_avail_balance", None)
+            if last_known is not None:
+                available_balance = last_known
+                data_source = "last_known_exchange_avail"
+            else:
+                available_balance = self._current_equity - used_margin + unrealized_pnl
+                data_source = "local_derived_no_exchange_seen"
             total_equity = self._current_equity + unrealized_pnl
 
         total_trades = self._wins + self._losses
@@ -1252,7 +1287,8 @@ class TradeJournal:
             unrealized_pnl=unrealized_pnl,
             realized_pnl=self._realized_pnl,
             win_rate=win_rate,
-            total_trades=total_trades
+            total_trades=total_trades,
+            data_source=data_source
         )
 
         self._equity_curve.append(point)
@@ -1374,9 +1410,9 @@ class TradeJournal:
         conn = self.sqlite_storage.get_connection()
 
         conn.execute(text('''
-            INSERT OR REPLACE INTO equity_curve 
-            (timestamp, total_equity, available_balance, used_margin, unrealized_pnl, realized_pnl, win_rate, total_trades)
-            VALUES (:timestamp, :total_equity, :available_balance, :used_margin, :unrealized_pnl, :realized_pnl, :win_rate, :total_trades)
+            INSERT OR REPLACE INTO equity_curve
+            (timestamp, total_equity, available_balance, used_margin, unrealized_pnl, realized_pnl, win_rate, total_trades, data_source)
+            VALUES (:timestamp, :total_equity, :available_balance, :used_margin, :unrealized_pnl, :realized_pnl, :win_rate, :total_trades, :data_source)
         '''), {
             "timestamp": point.timestamp.isoformat(),
             "total_equity": point.total_equity,
@@ -1385,11 +1421,35 @@ class TradeJournal:
             "unrealized_pnl": point.unrealized_pnl,
             "realized_pnl": point.realized_pnl,
             "win_rate": point.win_rate,
-            "total_trades": point.total_trades
+            "total_trades": point.total_trades,
+            "data_source": getattr(point, "data_source", "exchange")
         })
 
         conn.commit()
         conn.close()
+
+    def get_equity_data_freshness(self) -> Dict[str, Any]:
+        """#342 只读出口：最后一行权益点的来源，以及距交易所真读过了多久。
+
+        「mtime 在动 ≠ 数据在动」（承 #325/#337）——本模块的 60s 节拍在断连期照样
+        追加行，所以能证明新鲜度的只有 data_source 与最后一次交易所读的时刻。
+        """
+        import os
+        last = self._equity_curve[-1] if self._equity_curve else None
+        last_exchange_at = getattr(self, "_last_exchange_equity_at", None)
+        age = None
+        if last_exchange_at:
+            try:
+                age = (datetime.now() - datetime.fromisoformat(last_exchange_at)).total_seconds()
+            except Exception:
+                age = None
+        return {
+            "last_point_ts": last.timestamp.isoformat() if last else None,
+            "last_point_source": getattr(last, "data_source", None) if last else None,
+            "last_exchange_read_at": last_exchange_at,
+            "seconds_since_exchange_read": age,
+            "writer_pid": os.getpid(),
+        }
 
     def get_trade_stats(self) -> Dict[str, Any]:
         total_trades = self._wins + self._losses

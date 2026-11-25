@@ -1963,6 +1963,11 @@ class DashboardEngine:
     def _maybe_persist_snapshot(self, snapshot: AccountSnapshot) -> None:
         """定期持久化账户快照到DB"""
         try:
+            # #172: 回退快照本来就是从 account_history 读回来的（:467），再写一次
+            # 等于把主进程的行自我复制一遍——同刻两行、margin_rate 极性相反，
+            # 而多个 `ORDER BY timestamp DESC LIMIT 1` 读点取哪条不确定。
+            if getattr(snapshot, "is_stale", False):
+                return
             now = time.time()
             if now - self._last_snapshot_persist < self.SNAPSHOT_PERSIST_INTERVAL:
                 return
@@ -1975,12 +1980,23 @@ class DashboardEngine:
                 ts = (snapshot.timestamp or "").replace("T", " ")
                 if not ts:
                     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
+                # 主进程 ~15s 一笔，同刻可能已经写过（id 仍是 T 格式）：先问再插
+                if conn.execute(
+                    "SELECT 1 FROM account_history WHERE timestamp IN (?, ?) LIMIT 1",
+                    (ts, ts.replace(" ", "T"))
+                ).fetchone():
+                    conn.close()
+                    return
+                equity = float(snapshot.total_equity or 0)
+                # 列名 margin_rate 在主进程侧＝used_margin/total_equity（account_manager:216），
+                # 本模块的 margin_ratio 是它的补集，直接写会让同列出现两种极性。
+                margin_rate = (float(snapshot.used_margin or 0) / equity) if equity > 0 else 0.0
                 conn.execute(
                     "INSERT INTO account_history (id, timestamp, total_equity, available_balance, "
                     "used_margin, unrealized_pnl, margin_rate) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (ts, ts, snapshot.total_equity, snapshot.available_balance,
-                     snapshot.used_margin, snapshot.unrealized_pnl, snapshot.margin_ratio)
+                     snapshot.used_margin, snapshot.unrealized_pnl, margin_rate)
                 )
                 conn.commit()
                 conn.close()

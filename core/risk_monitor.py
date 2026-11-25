@@ -41,7 +41,7 @@ from core.risk_mitigation import (
     RiskMitigationMixin,
     _SESSION_BOUND_MITIGATIONS,  # noqa: F401  向后兼容：既有调用方从本模块引用
 )
-from core.risk_event_details import ledger_details  # #163 口径标记落盘白名单
+from core.risk_event_details import ledger_details, provenance_suffix  # #163 口径白名单 / #336 来源措辞
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -831,7 +831,8 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
             event_type=f"risk_{dim_key}",
             level=score.level,
             dimension=dimension,
-            message=f"{dimension.value} risk: {score.score:.2%} (threshold: {score.threshold:.2%})",
+            message=(f"{dimension.value} risk: {score.score:.2%} "
+                     f"(threshold: {score.threshold:.2%}){provenance_suffix(score.details)}"),  # #336
             value=score.score,
             threshold=score.threshold,
             timestamp=time.time(),

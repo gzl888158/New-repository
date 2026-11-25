@@ -71,6 +71,26 @@ def _ledger_safe(value: Any) -> Any:
     return str(value)[:120]
 
 
+def provenance_suffix(details: Any) -> str:
+    """#336：给运营者可见文案追加来源标记——兜底饱和必须自称「未测得」。
+
+    fail-closed 分支把 score 置成 1.0（risk_monitor.py:642-658）而 value=0.0、
+    details.unknown=True，但 :835 又把 event.value=score.score 抄成 1.0，于是
+    「账户数据不可达」和「测得保证金率 100%」在告警文案与 KillSwitch 武装原因里
+    完全同形。判据不变、阈值不变，只是让读者分得出这两件事。
+    """
+    if isinstance(details, dict) and details.get("unknown"):
+        return " [UNKNOWN: 数据不可达、按上限保守处理，非实测值 / not measured]"
+    return ""
+
+
+def value_provenance(details: Any) -> str:
+    """来源枚举值，供结构化字段使用（文案用 provenance_suffix）。"""
+    if isinstance(details, dict) and details.get("unknown"):
+        return "unknown_fail_closed"
+    return "measured"
+
+
 def ledger_details(details: Any) -> Dict[str, Any]:
     """维度评分 details → 账本行 `details` 字段（白名单、有界、原样搬运）。
 

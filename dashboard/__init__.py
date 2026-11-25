@@ -25,6 +25,7 @@ from .allocation_routes import register_routes as register_allocation_routes
 from .auth_routes import register_routes as register_auth_routes
 from .core_data_routes import register_routes as register_core_data_routes
 from .system_routes import register_routes as register_system_routes
+from .alignment_routes import register_routes as register_alignment_routes
 from .execution_routes import register_routes as register_execution_routes
 from .report_routes import register_routes as register_report_routes
 from .risk_routes import register_routes as register_risk_routes
@@ -54,6 +55,7 @@ __all__ = [
     "register_auth_routes",
     "register_core_data_routes",
     "register_system_routes",
+    "register_alignment_routes",
     "register_execution_routes",
     "register_report_routes",
     "register_risk_routes",

@@ -1066,3 +1066,35 @@ FAILED tests/unit/test_r84_positions_readability_371.py::test_fake_equity_sites_
 1. **「trackedness 是事后属性」的第二个后果**：装载判据的分母必须先收敛。`tree_clean=false` 若由 125 条从未入库的探针撑起来，就和 r81 那种「改过 `core/*.py` 未提交」长得一模一样——真空信号被埋在噪音里，等于没有判据。入库前先跑只读嵌入密钥扫描，把「能不能进版本控制」也变成实测而不是假设。
 2. **背书进行中不得改动判据分母**：把未跟踪文件转成跟踪会改变守卫 census 的分母。这次是靠实测「tracked `.py` mtime 晚于 STAMP = 0 个」确认没踩线，而不是靠「我只提交了脚本」这句意图；同理，`docs/ops/*.txt` 这类非 `.py` 原件的落盘不影响守卫，可以边跑边写。
 3. **「我的探针只读」要按分支实测**：意图是只读、代码里有一条会走到的 `_save()` 分支，就仍然会写盘（#383）。写盘之前先把将被覆盖的原物抓进 `docs/ops/`，且**不要手工还原**——手工还原本身是第四条无凭证通道。
+
+### 六、重启、装载证明与观察窗（02:12:34–02:26，原件 `docs/ops/_r85_post_boot_observation.md`）
+
+链：备份 `pre_restart_r85`（双库 integrity=ok、48 json、`VERIFY OK`）→ `stop.py` rc=0 →
+`rotate_contaminated_ledgers.py` `rotated=2`（轮转后 `risk_events.jsonl` **0 行**）→ `start.py`
+`Git 提交: 3546b76`、13 s。装载判据第一次完整：`commit=current=3546b76`、`tree_clean=true`、
+`tree_digest=clean`、`dirty_count=0`、`matches_head=true`、**`load_proof_complete=true` `gaps=[]`**。
+boot 期那条 CRITICAL「装载的是脏工作树」这次没有出现——因为它本来就是为这种时刻造的，
+这次没有可报的漂移。
+
+窗内 22 条 `[FUNNEL]`：9× ETH ema_trend 被 `risk_gate_blocked:L0_kill_switch` 挡住（**其余闸门全过**）、
+9× BTC 被 `high_value_symbol_low_equity`、4× spot_grid 被 `regime_gate reason=reversal|breakout`；
+`rule_risk_min_margin` **0 条**（#378 装载前同项窗内 51 次）；`/api/positions` 带回
+`last_answer_age_sec`（#377）；`/api/kill_switch/status` 的 reason 里带着 `#375 verdict=key_set`（磁盘面凭证在生产挡住了那条手写解除）；
+真 401/`50110` 0 条（`401` 的 505 次裸命中逐条复看全是 `815/201/395` 这类数字子串——又一次「计数要先证谓词」）。
+
+两处必须说清「装载 ≠ 见效」：
+
+1. **#382 装载了但没走到（登记 #387）**：我改的是 `_check_strategy_priority` 的 regime 尾检，
+   而实际否决发生在更上游的 `_run_perception_and_regime_gate`（`services/signal_processor.py:1293`
+   感知闭环 `reject_gate` 与 `:1339` `RegimeGate.evaluate`），reason 直接取 regime 名。
+   窗内我的新串 0 次命中 ⇒ 归因面要挪到真正开火的出口才算数，红证与绿灯都不能替代这一步。
+2. **#384 的性质改了**：自启动 28 行仲裁逐行读，`resolved` 全是 `breakout`（`main_conf` 0.63–0.95
+   压过 `det_conf` 0.37–0.41，`strategy=weighted`）。聚焦策略被否决不是「`symbol=None` 的
+   `detector_reversal_override` 越权」，而是 breakout 族下对网格/均值回归的按设计拒绝。
+   于是「直到开始交易」的真实含义变成：要么等市况，要么换聚焦策略，要么解除 L0——三者都是运营者的判，
+   不是我的判。我不改阈值、不改 `focus_strategy`。
+
+`KILLSWITCH_DISABLE_TOKEN` 已在 `.env`（11-25 23:59:44，长度 48；我只读键存在性，未取值、未自造），
+今日 `control_audit.jsonl` 0 行，`orders.db` 今日 0 笔。按现行令 **`KillSwitch 不得由人解除`**，
+我没有解除它；这 9 条只差这一步的信号会在我拿到授权后的第一个周期内直接变成订单，而 #386/#375
+会同时把「谁解除的」写成两处同源、带 verdict 的记录。

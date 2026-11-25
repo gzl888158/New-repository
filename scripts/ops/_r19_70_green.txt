@@ -1,0 +1,26 @@
+============================= test session starts =============================
+collected 12 items
+
+tests\unit\test_sync_idle_gap.py .........                               [ 75%]
+tests\unit\test_ghost_retry_offload.py F..                               [100%]
+
+================================== FAILURES ===================================
+E   AssertionError: ghost_close 二次确认 REST 跑在事件循环线程上（ident=39492），实盘今日 37 次停摆阻塞在此
+    assert 39492 != 39492
+     +  where 39492 = <test_ghost_retry_offload._Exec object at 0x00000193196EF890>.query_thread
+---------------------------- Captured stderr call -----------------------------
+2026-11-18 19:34:36.919 | ERROR    | execution.order_executor._ghost_cleanup:_cleanup_ghost_positions:54 - Ghost close check deferred: retry position query failed (candidates=['ETH-USDT-SWAP:long'])
+E:\新建文件夹\okx_quant_trading\tests\unit\test_ghost_retry_offload.py:64: AssertionError: ghost_close 二次确认 REST 跑在事件循环线程上（ident=39492），实盘今日 37 次停摆阻塞在此
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_sync_idle_gap.py::test_flat_event_channel_does_not_accumulate_gaps
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:446: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid11824_t1794928675455.json, journal_pid42572_t1794966588441.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_ghost_retry_offload.py::test_ghost_retry_query_runs_off_the_event_loop
+================== 1 failed, 11 passed, 2 warnings in 4.31s ===================

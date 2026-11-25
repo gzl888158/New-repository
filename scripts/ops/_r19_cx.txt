@@ -1,0 +1,2 @@
+[complexity-freeze][info] 新文件（总量未超，允许）: analysis/parameter_optimization/_offload.py
+[complexity-freeze] PASS  文件=439 LOC=227478 (基线 227491)

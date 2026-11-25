@@ -1,0 +1,2 @@
+[architecture-metrics][info] 高 fan-in 包（>=8）: utils(14), kernel(12)
+[architecture-metrics] PASS 包=19 环=0 (基线 环=0)

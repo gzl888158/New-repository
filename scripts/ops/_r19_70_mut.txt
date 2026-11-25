@@ -1,0 +1,177 @@
+[32m2026-11-18 19:35:02.419[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.419[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.421[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.421[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.423[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.423[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.423[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.423[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.428[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.428[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.428[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.428[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.428[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.428[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.428[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.434[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.435[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.435[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.435[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.435[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.435[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.438[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.438[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.438[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.438[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.444[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.444[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.444[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.444[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.444[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.448[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.448[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.454[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.454[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.454[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.454[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.461[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.461[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.461[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.461[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.461[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.465[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.466[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.467[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.467[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.469[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.469[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.469[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.469[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.469[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.469[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.469[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.469[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.475[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.475[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.475[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.475[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.475[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.480[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.480[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.483[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.483[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.485[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.485[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.485[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.485[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.485[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.490[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.490[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.490[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.490[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.490[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.490[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.495[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.495[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.495[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.500[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.501[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.501[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.501[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.506[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.506[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.506[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.511[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.511[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.511[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.511[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.518[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.518[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.518[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.521[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.521[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.521[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.521[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.527[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.527[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.527[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.531[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.533[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.533[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.534[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.538[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.538[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.541[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.542[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.542[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.542[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.542[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.548[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.548[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.550[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.552[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.553[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.553[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.555[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.555[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.555[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.555[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.558[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.558[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.562[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.567[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.567[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.569[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.569[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.569[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.569[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.569[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.574[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.574[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.574[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.574[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.574[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.579[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.579[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.579[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.579[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.579[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.579[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.583[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.584[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.584[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.584[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.584[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.584[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_rest' registered (interval=5.0s)[0m
+[32m2026-11-18 19:35:02.589[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_rest 600.0s (~120 missed)[0m
+[32m2026-11-18 19:35:02.589[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.589[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+[32m2026-11-18 19:35:02.589[0m | [34m[1mDEBUG   [0m | [36mkernel.enterprise_sync[0m:[36m_detect_gaps[0m:[36m911[0m - [34m[1mEnterpriseSync gap: position_ws 3600.0s (~3600 missed)[0m
+[32m2026-11-18 19:35:02.594[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36m__init__[0m:[36m697[0m - [1mEnterpriseSyncEngine initialized: auto_recovery=False, check_interval=3.0s[0m
+[32m2026-11-18 19:35:02.594[0m | [1mINFO    [0m | [36mkernel.enterprise_sync[0m:[36mregister_channel[0m:[36m777[0m - [1mEnterpriseSync: channel 'position_ws' registered (interval=1.0s)[0m
+=== 基线（未变异）===
+  失败 0/9 []
+=== M1 撤掉引擎侧 idle 短路 ===
+  被抓  失败 4/9
+    - test_flat_event_channel_does_not_accumulate_gaps (AssertionError)
+    - test_real_gap_not_evicted_by_idle_channel_flood (AssertionError)
+    - test_idle_flag_is_read_per_cycle_not_cached (AssertionError)
+    - test_real_manager_flat_and_fresh_suppresses_gap (AssertionError)
+=== M2 谓词忽略 REST streak ===
+  被抓  失败 2/9
+    - test_idle_predicate_truth_table (AssertionError)
+    - test_rest_failure_keeps_detection_even_when_flat (AssertionError)
+=== M3 谓词忽略解析脏标记 ===
+  被抓  失败 1/9
+    - test_idle_predicate_truth_table (AssertionError)
+=== M4 谓词恒 True ===
+  被抓  失败 3/9
+    - test_idle_predicate_truth_table (AssertionError)
+    - test_polling_channel_never_suppressed_even_when_flat (AssertionError)
+    - test_rest_failure_keeps_detection_even_when_flat (AssertionError)
+=== M5 谓词忽略通道名（抑制轮询通道） ===
+  被抓  失败 1/9
+    - test_polling_channel_never_suppressed_even_when_flat (AssertionError)
+
+变异反证: 5/5 被抓
+还原后复跑: 失败 0/9（须为 0，证明内存补丁已完全复原）

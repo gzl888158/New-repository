@@ -1,0 +1,26 @@
+exit= priority=BelowNormal
+    cursor.execute(statement, parameters)
+
+tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:506: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, enterprise_sync_state.json<-polluted_not_restored, metrics_latest.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/integration/test_margin_reconciliation_integration.py::test_unfilled_order_excluded_end_to_end
+FAILED tests/integration/test_margin_reconciliation_integration.py::test_placeholder_skipped_with_managed_same_key_end_to_end
+FAILED tests/integration/test_margin_reconciliation_integration.py::test_framework_external_sync_row_balances_reconciliation
+FAILED tests/integration/test_margin_reconciliation_integration.py::test_stale_sync_row_still_fails_closed
+FAILED tests/unit/test_margin_attribution_framework_external.py::test_framework_external_sync_margin_is_attributed
+FAILED tests/unit/test_margin_attribution_framework_external.py::test_framework_external_margin_never_enters_strategy_usage
+FAILED tests/unit/test_margin_attribution_framework_external.py::test_sync_placeholder_with_no_exchange_quantity_is_not_attributed
+FAILED tests/unit/test_margin_attribution_framework_external.py::test_pending_strategy_order_margin_still_excluded
+FAILED tests/unit/test_margin_attribution_framework_external.py::test_managed_record_supersedes_same_key_placeholder
+FAILED tests/unit/test_margin_attribution_framework_external.py::test_stale_oversized_external_row_still_fails_closed
+FAILED tests/unit/test_margin_attribution_framework_external.py::test_fail_closed_clears_report_and_boost_when_attribution_cannot_balance
+FAILED tests/unit/test_margin_attribution_framework_external.py::test_external_bucket_unblocks_offensive_optimization
+FAILED tests/unit/test_strategy_margin_reconciliation.py::test_unfilled_record_excluded_from_strategy_margin
+FAILED tests/unit/test_strategy_margin_reconciliation.py::test_all_unfilled_yields_zero_strategy_margin
+FAILED tests/unit/test_strategy_margin_reconciliation.py::test_placeholder_skipped_when_managed_same_key_exists
+FAILED tests/unit/test_strategy_margin_reconciliation.py::test_empty_positions
+========== 16 failed, 6064 passed, 46 warnings in 441.05s (0:07:21) ===========

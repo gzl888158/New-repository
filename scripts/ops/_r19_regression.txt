@@ -1,0 +1,519 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 6033 items
+
+tests\integration\test_anti_targeting_integration.py ................... [  0%]
+....                                                                     [  0%]
+tests\integration\test_e2e_smoke.py .................................... [  0%]
+..................................................                       [  1%]
+tests\integration\test_executor_contract.py ........                     [  1%]
+tests\integration\test_margin_reconciliation_integration.py .......      [  2%]
+tests\integration\test_trading_flow.py ...........                       [  2%]
+tests\parity\test_parity_grid.py .......                                 [  2%]
+tests\parity\test_parity_m3.py .............                             [  2%]
+tests\perf\test_performance.py ........                                  [  2%]
+tests\perf\test_stress_local_client.py ........                          [  2%]
+tests\stress\test_agi_failure_scenarios.py .....................         [  3%]
+tests\stress\test_guard_parameter_validation.py ......                   [  3%]
+tests\stress\test_orchestrator_guard_replay.py ....................      [  3%]
+tests\stress\test_parameter_grid_scan.py .........                       [  3%]
+tests\stress\test_real_kline_verification.py ......                      [  3%]
+tests\test_helpers.py .................................................. [  4%]
+.....                                                                    [  4%]
+tests\test_metrics_pipeline_rotation.py ....                             [  4%]
+tests\test_trend_context_provider.py ..............                      [  5%]
+tests\test_trend_filter.py ....................                          [  5%]
+tests\test_trend_phase.py ..........................                     [  5%]
+tests\unit\test_account_equity_basis.py .....                            [  5%]
+tests\unit\test_account_leverage_guard.py ...........                    [  6%]
+tests\unit\test_account_risk_blind_alert.py ......                       [  6%]
+tests\unit\test_adaptive_controller_drawdown.py ..                       [  6%]
+tests\unit\test_adaptive_controller_regime_scores.py ....                [  6%]
+tests\unit\test_adaptive_controller_streak_lock.py .....                 [  6%]
+tests\unit\test_adaptive_learning.py ................................... [  6%]
+....                                                                     [  7%]
+tests\unit\test_adaptive_position_sizer.py ............................. [  7%]
+.........                                                                [  7%]
+tests\unit\test_adaptive_strategy_deepening.py ..........                [  7%]
+tests\unit\test_adaptive_strategy_updates.py ..............              [  8%]
+tests\unit\test_adaptive_tp_sl_engine.py ............................... [  8%]
+...................................                                      [  9%]
+tests\unit\test_adaptive_tuning_closed_loop.py .......                   [  9%]
+tests\unit\test_agent_blacklist_symbols.py ....                          [  9%]
+tests\unit\test_agent_learning_memory.py .....                           [  9%]
+tests\unit\test_agent_learning_pseudo_sources.py ....                    [  9%]
+tests\unit\test_agent_system.py ................                         [  9%]
+tests\unit\test_agi_action_efficacy.py .........                         [  9%]
+tests\unit\test_agi_judgment_scoreboard.py ............................. [ 10%]
+......................                                                   [ 10%]
+tests\unit\test_agi_opening_readiness.py ...                             [ 10%]
+tests\unit\test_agi_reflection_persist_retry.py ......                   [ 10%]
+tests\unit\test_agi_self_learning.py ................................... [ 11%]
+.........                                                                [ 11%]
+tests\unit\test_alert_escalation.py .......                              [ 11%]
+tests\unit\test_alert_manager.py .............................           [ 12%]
+tests\unit\test_alert_notification_loop.py .....                         [ 12%]
+tests\unit\test_algo_order_scope.py ...........                          [ 12%]
+tests\unit\test_algo_orders.py ..............                            [ 12%]
+tests\unit\test_allocation_agent_safety.py ..........                    [ 12%]
+tests\unit\test_anti_debounce_engine.py ................................ [ 13%]
+...............................                                          [ 13%]
+tests\unit\test_arbitrage_strategy.py .................................. [ 14%]
+.............................                                            [ 14%]
+tests\unit\test_architecture_metrics.py ................                 [ 15%]
+tests\unit\test_atomic_writer_retry.py ........                          [ 15%]
+tests\unit\test_auto_opt_robustness_gate.py ...........                  [ 15%]
+tests\unit\test_auto_optimization_loop.py ........                       [ 15%]
+tests\unit\test_auto_recovery.py .................................       [ 16%]
+tests\unit\test_auto_strategy_mode.py .................................. [ 16%]
+................................................                         [ 17%]
+tests\unit\test_backfill_cl_ord_id.py .......                            [ 17%]
+tests\unit\test_backtest_engine.py ...................                   [ 18%]
+tests\unit\test_backtest_simulation.py ........                          [ 18%]
+tests\unit\test_blacklist_policy.py ................                     [ 18%]
+tests\unit\test_blocking_rest_guard.py ............                      [ 18%]
+tests\unit\test_bollinger_mean_reversion_strategy.py ................... [ 18%]
+............................                                             [ 19%]
+tests\unit\test_breaker_linker_wiring.py .................               [ 19%]
+tests\unit\test_btc_threshold.py ..                                      [ 19%]
+tests\unit\test_capital_attrition.py ....................                [ 20%]
+tests\unit\test_capital_config.py .......                                [ 20%]
+tests\unit\test_capital_return_guard.py .....                            [ 20%]
+tests\unit\test_capital_utilization_engine.py .......................... [ 20%]
+........................................................................ [ 21%]
+........................................................................ [ 23%]
+...........................                                              [ 23%]
+tests\unit\test_churn_budget.py ...........................              [ 23%]
+tests\unit\test_close_qty_guard.py ..........                            [ 24%]
+tests\unit\test_close_qty_guard_spot.py ........                         [ 24%]
+tests\unit\test_complexity_freeze.py .............                       [ 24%]
+tests\unit\test_conditional_order_manager.py ........................... [ 24%]
+.............                                                            [ 25%]
+tests\unit\test_conditional_order_validation.py ........................ [ 25%]
+.............                                                            [ 25%]
+tests\unit\test_conditional_read_paths_off_loop.py .....                 [ 25%]
+tests\unit\test_confidence_adaptation.py .....                           [ 25%]
+tests\unit\test_confidence_calibrator.py ............                    [ 26%]
+tests\unit\test_config_consistency_guard.py ................             [ 26%]
+tests\unit\test_contribution_analyzer_fixes.py ...............           [ 26%]
+tests\unit\test_control_audit.py ....                                    [ 26%]
+tests\unit\test_control_channel.py ........                              [ 26%]
+tests\unit\test_core_models.py ....................                      [ 27%]
+tests\unit\test_core_modules.py ........................................ [ 27%]
+..                                                                       [ 27%]
+tests\unit\test_correlation_risk_pretrade.py .....                       [ 27%]
+tests\unit\test_cost_budget_adaptation.py ....                           [ 27%]
+tests\unit\test_cost_model.py .......                                    [ 28%]
+tests\unit\test_daily_check_agi_block.py ....                            [ 28%]
+tests\unit\test_daily_loss_pause_sticky.py ........                      [ 28%]
+tests\unit\test_dashboard.py ...................................         [ 28%]
+tests\unit\test_dashboard_sse_delta.py ....                              [ 28%]
+tests\unit\test_data_cleaner.py .....................................    [ 29%]
+tests\unit\test_data_cleaner_order_lifecycle.py ..                       [ 29%]
+tests\unit\test_data_persistence.py ..................                   [ 29%]
+tests\unit\test_data_quality.py ........                                 [ 30%]
+tests\unit\test_decide.py ......                                         [ 30%]
+tests\unit\test_decision_explainability.py ....                          [ 30%]
+tests\unit\test_decision_oscillation_guard.py .....                      [ 30%]
+tests\unit\test_decision_quality_guard.py ...........                    [ 30%]
+tests\unit\test_decision_validator_specs.py ...............              [ 30%]
+tests\unit\test_delta_pnl_guard.py .............                         [ 30%]
+tests\unit\test_dependency_guard.py ......                               [ 31%]
+tests\unit\test_deprecated_api_gone.py ...........                       [ 31%]
+tests\unit\test_di_container.py ................                         [ 31%]
+tests\unit\test_domain_events.py ....................                    [ 31%]
+tests\unit\test_drawdown_duration_guard.py ...........                   [ 31%]
+tests\unit\test_end_to_end_latency_trace.py ..........                   [ 32%]
+tests\unit\test_enhanced_stop_loss_persistence.py ...................... [ 32%]
+.                                                                        [ 32%]
+tests\unit\test_enterprise_hardening_round2.py ......                    [ 32%]
+tests\unit\test_enum_unification.py ...                                  [ 32%]
+tests\unit\test_epoch_baseline.py .......                                [ 32%]
+tests\unit\test_equity_monitor.py ..............................         [ 33%]
+tests\unit\test_event_bus_factory.py .......................             [ 33%]
+tests\unit\test_event_replay.py ......                                   [ 33%]
+tests\unit\test_event_store.py .........                                 [ 33%]
+tests\unit\test_event_store_enterprise.py .............                  [ 34%]
+tests\unit\test_execution.py .......                                     [ 34%]
+tests\unit\test_execution_cost_trend_guard.py .............              [ 34%]
+tests\unit\test_execution_position.py .................................. [ 35%]
+.......                                                                  [ 35%]
+tests\unit\test_execution_quality_loop.py ..........                     [ 35%]
+tests\unit\test_exit_reason_attribution.py ...                           [ 35%]
+tests\unit\test_experiment_tracker.py .....                              [ 35%]
+tests\unit\test_expired_residue_cleaner.py ............................. [ 35%]
+.                                                                        [ 35%]
+tests\unit\test_factor_decay_alert.py ........                           [ 36%]
+tests\unit\test_factor_metrics.py ..........                             [ 36%]
+tests\unit\test_factor_patrol.py ....                                    [ 36%]
+tests\unit\test_fail_closed_hardening.py ........                        [ 36%]
+tests\unit\test_fill_gate_no_ghost.py .......                            [ 36%]
+tests\unit\test_fill_receipt_recovery.py .......                         [ 36%]
+tests\unit\test_flat_drawdown_peak_reset.py .......                      [ 36%]
+tests\unit\test_focus_blacklist_fallback.py ............................ [ 37%]
+...........                                                              [ 37%]
+tests\unit\test_freeze_policy.py ...........                             [ 37%]
+tests\unit\test_funding_carry_samples.py ......                          [ 37%]
+tests\unit\test_funding_cost_trend_guard.py .............                [ 37%]
+tests\unit\test_ghost_position_cleanup.py .......                        [ 38%]
+tests\unit\test_global_risk_manual_override_guard.py .....               [ 38%]
+tests\unit\test_grid_adx_normalization.py ...........                    [ 38%]
+tests\unit\test_grid_anti_harvest_gate.py .......                        [ 38%]
+tests\unit\test_grid_decision_core.py .................................. [ 39%]
+...............................................                          [ 39%]
+tests\unit\test_grid_directional_bias.py ..........                      [ 39%]
+tests\unit\test_grid_low_profit_guard.py ...........                     [ 40%]
+tests\unit\test_grid_maker_only_entry.py .....                           [ 40%]
+tests\unit\test_grid_strategy_core.py .................................. [ 40%]
+.                                                                        [ 40%]
+tests\unit\test_grid_trend_pure_function.py ........                     [ 40%]
+tests\unit\test_health_checker.py ...................................... [ 41%]
+...............                                                          [ 41%]
+tests\unit\test_health_crash_guard.py ...........                        [ 41%]
+tests\unit\test_health_scorer.py ....................................... [ 42%]
+................                                                         [ 42%]
+tests\unit\test_hourly_pnl_guard.py ...........                          [ 43%]
+tests\unit\test_intelligent_agent_regime_consumption.py ..               [ 43%]
+tests\unit\test_intelligent_decision_engine.py ......................... [ 43%]
+.....................                                                    [ 43%]
+tests\unit\test_kernel_contracts.py .................................... [ 44%]
+.                                                                        [ 44%]
+tests\unit\test_kill_switch.py ...........                               [ 44%]
+tests\unit\test_kill_switch_alert.py ......                              [ 44%]
+tests\unit\test_l3_manual_override_race.py .......                       [ 44%]
+tests\unit\test_learning_settlement_ingestion.py .....                   [ 44%]
+tests\unit\test_lineage_capacity_and_io.py ..............                [ 45%]
+tests\unit\test_live_module.py ......................................... [ 45%]
+.....                                                                    [ 45%]
+tests\unit\test_local_client_determinism.py ........                     [ 46%]
+tests\unit\test_local_client_interface.py .........                      [ 46%]
+tests\unit\test_log_facade_unification.py ......                         [ 46%]
+tests\unit\test_log_persistence.py ........................              [ 46%]
+tests\unit\test_long_hold_floor_persistence.py ..............            [ 46%]
+tests\unit\test_long_hold_guard.py ..................................... [ 47%]
+...............                                                          [ 47%]
+tests\unit\test_loop_lag_monitor.py ..........                           [ 48%]
+tests\unit\test_manual_override_scope_wiring.py ............             [ 48%]
+tests\unit\test_manual_override_staleness.py ........                    [ 48%]
+tests\unit\test_manual_override_visibility.py ......................     [ 48%]
+tests\unit\test_manual_override_whitelist_path.py ......                 [ 48%]
+tests\unit\test_margin_attribution_check.py ......................       [ 49%]
+tests\unit\test_margin_attribution_framework_external.py .........       [ 49%]
+tests\unit\test_market_data_quality.py ....                              [ 49%]
+tests\unit\test_market_regime_engine.py ................................ [ 49%]
+.................                                                        [ 50%]
+tests\unit\test_max_drawdown_guard.py ............                       [ 50%]
+tests\unit\test_metrics_collector.py ................................... [ 50%]
+.....................                                                    [ 51%]
+tests\unit\test_ml_decision_ensemble.py .....                            [ 51%]
+tests\unit\test_net_exposure_guard.py ..........                         [ 51%]
+tests\unit\test_notification_channels.py ............................... [ 52%]
+..                                                                       [ 52%]
+tests\unit\test_notification_metrics.py ................................ [ 52%]
+...................                                                      [ 52%]
+tests\unit\test_offense_quality_and_winrate.py ...................       [ 53%]
+tests\unit\test_offensive_3_new_features.py ...............              [ 53%]
+tests\unit\test_offensive_5_features.py ..................               [ 53%]
+tests\unit\test_offensive_max_strength.py ....                           [ 53%]
+tests\unit\test_offensive_quality_score.py .........                     [ 54%]
+tests\unit\test_offensive_signal_quality_gate.py ....                    [ 54%]
+tests\unit\test_offensive_win_rate_scaling.py ........                   [ 54%]
+tests\unit\test_okx_client_disconnect_cancel_scope.py ...                [ 54%]
+tests\unit\test_okx_client_kline_cache.py .....                          [ 54%]
+tests\unit\test_okx_client_net_mode.py ........                          [ 54%]
+tests\unit\test_okx_client_proxy_fallback.py ...........                 [ 54%]
+tests\unit\test_okx_client_ticker_freshness.py ...........               [ 54%]
+tests\unit\test_open_chain_rejection_trace.py ........................   [ 55%]
+tests\unit\test_ops_drift_and_backup_coverage.py ................        [ 55%]
+tests\unit\test_ops_self_heal.py .........                               [ 55%]
+tests\unit\test_optimizer_ledger_bridge.py .......                       [ 55%]
+tests\unit\test_order_attempt_tracker.py ................                [ 56%]
+tests\unit\test_order_cl_ord_id_persist.py ......                        [ 56%]
+tests\unit\test_order_executor_background.py ......                      [ 56%]
+tests\unit\test_order_executor_init_residue.py ........                  [ 56%]
+tests\unit\test_order_executor_metrics.py ........                       [ 56%]
+tests\unit\test_order_executor_rejection.py ....                         [ 56%]
+tests\unit\test_order_intent.py .........                                [ 56%]
+tests\unit\test_order_mutation_audit_guard.py ...                        [ 56%]
+tests\unit\test_order_mutation_scope.py ..........                       [ 56%]
+tests\unit\test_order_patrol_recovery.py ...............                 [ 57%]
+tests\unit\test_order_persistence_proxy.py ....                          [ 57%]
+tests\unit\test_order_rounding.py ...........                            [ 57%]
+tests\unit\test_order_state_machine.py ................................. [ 57%]
+....                                                                     [ 58%]
+tests\unit\test_order_type_optimization.py .........                     [ 58%]
+tests\unit\test_orphan_stop_dedup.py ....                                [ 58%]
+tests\unit\test_orphan_stop_loss_safety.py ...........                   [ 58%]
+tests\unit\test_oscillation_harvest.py ...                               [ 58%]
+tests\unit\test_p0_slippage_and_fifo.py .........                        [ 58%]
+tests\unit\test_p2_defensive_regressions.py ............................ [ 59%]
+...                                                                      [ 59%]
+tests\unit\test_p3_new_modules.py ...................................... [ 59%]
+.....                                                                    [ 59%]
+tests\unit\test_p7_4_manual_override_adoption.py ......................  [ 60%]
+tests\unit\test_param_opt_loop_offload.py ........                       [ 60%]
+tests\unit\test_param_write_stop_bleeding.py ........                    [ 60%]
+tests\unit\test_parameter_rollback_guard.py ..............               [ 60%]
+tests\unit\test_parameter_write_gateway.py ..........                    [ 60%]
+tests\unit\test_pending_margin_guard.py ..........                       [ 61%]
+tests\unit\test_performance_monitor.py .............................     [ 61%]
+tests\unit\test_pnl_bill_size_cap.py .............                       [ 61%]
+tests\unit\test_pnl_momentum_guard.py .............                      [ 61%]
+tests\unit\test_pnl_per_trade_guard.py .............                     [ 62%]
+tests\unit\test_pnl_projection.py ...................................... [ 62%]
+..........................................                               [ 63%]
+tests\unit\test_pnl_reconciler_net_mode.py ...............               [ 63%]
+tests\unit\test_pnl_reconciler_open_positions.py ..............          [ 64%]
+tests\unit\test_pnl_reconciler_p0_fix.py ............................    [ 64%]
+tests\unit\test_portfolio_backtester.py ..............                   [ 64%]
+tests\unit\test_portfolio_stress_guard.py .......                        [ 64%]
+tests\unit\test_position_manager.py .................................... [ 65%]
+.....                                                                    [ 65%]
+tests\unit\test_position_query_fail_closed.py .....                      [ 65%]
+tests\unit\test_position_scope.py .............                          [ 65%]
+tests\unit\test_post_only_requote.py ................                    [ 66%]
+tests\unit\test_pretrade_guard.py .........................              [ 66%]
+tests\unit\test_process_scope.py .....................                   [ 66%]
+tests\unit\test_profit_factor_guard.py ............                      [ 67%]
+tests\unit\test_profit_lock_engine.py .................................. [ 67%]
+..................                                                       [ 67%]
+tests\unit\test_profit_sweep.py .......................                  [ 68%]
+tests\unit\test_quant_agi_orchestrator.py .............................. [ 68%]
+........................................................................ [ 69%]
+........................................................................ [ 71%]
+........................................................................ [ 72%]
+........................................................................ [ 73%]
+........................................................................ [ 74%]
+........................................................................ [ 75%]
+........................................................................ [ 77%]
+........................................................................ [ 78%]
+..........                                                               [ 78%]
+tests\unit\test_rate_limit_degradation.py ........................       [ 78%]
+tests\unit\test_realized_loss_guard.py ........                          [ 79%]
+tests\unit\test_reconciliation_drift_events.py ...                       [ 79%]
+tests\unit\test_recovery_cancel_scope.py .......                         [ 79%]
+tests\unit\test_recovery_offense.py ......                               [ 79%]
+tests\unit\test_reduce_only.py ............                              [ 79%]
+tests\unit\test_regime_arbiter.py ...................................... [ 80%]
+...                                                                      [ 80%]
+tests\unit\test_regime_factor_scores.py ...................              [ 80%]
+tests\unit\test_regime_gate_range_symbol_override.py ........            [ 80%]
+tests\unit\test_regime_gate_symbol_staleness.py ...............          [ 80%]
+tests\unit\test_regime_reversal_direction_gate.py ...........            [ 81%]
+tests\unit\test_restart_recovery_ownership_guard.py ..                   [ 81%]
+tests\unit\test_restricted_execution_channel.py ........................ [ 81%]
+.........................                                                [ 81%]
+tests\unit\test_reversal_take_profit_engine.py ......................... [ 82%]
+                                                                         [ 82%]
+tests\unit\test_reversal_take_profit_integration.py ........             [ 82%]
+tests\unit\test_risk.py ..........                                       [ 82%]
+tests\unit\test_risk_adjudicator.py ................                     [ 82%]
+tests\unit\test_risk_adjusted_contribution_guard.py ...........          [ 83%]
+tests\unit\test_risk_budget_engine.py ......................             [ 83%]
+tests\unit\test_rl_agent_experience.py ....                              [ 83%]
+tests\unit\test_rl_agent_safety.py .......                               [ 83%]
+tests\unit\test_roundtrip_cost.py ............                           [ 83%]
+tests\unit\test_rule_based_engine_audit.py .........                     [ 83%]
+tests\unit\test_safe_float_unification.py ..........                     [ 84%]
+tests\unit\test_scalping_di_fix.py ..                                    [ 84%]
+tests\unit\test_scalping_strategy.py ................................... [ 84%]
+...................................................                      [ 85%]
+tests\unit\test_shadow_deployment.py ..............                      [ 85%]
+tests\unit\test_sharpe_ratio_guard.py ...........                        [ 85%]
+tests\unit\test_signal_flow_stats.py ............                        [ 86%]
+tests\unit\test_signal_funnel_log.py .....                               [ 86%]
+tests\unit\test_signal_perception_loop.py ........                       [ 86%]
+tests\unit\test_signal_pre_filter.py ................................... [ 86%]
+.....................                                                    [ 87%]
+tests\unit\test_signal_quality_regime_alignment.py ............          [ 87%]
+tests\unit\test_signal_resonance.py ....                                 [ 87%]
+tests\unit\test_smart_order_router.py .................................. [ 88%]
+............................................................             [ 89%]
+tests\unit\test_sniper_strategy.py ........                              [ 89%]
+tests\unit\test_spot_balance_off_loop.py ......                          [ 89%]
+tests\unit\test_spot_funding_arb.py ..........................           [ 89%]
+tests\unit\test_spot_grid_strategy.py .................................. [ 90%]
+..................................                                       [ 90%]
+tests\unit\test_spot_hold_guard.py ...............                       [ 91%]
+tests\unit\test_spot_holdings_ghost_guard.py .....................       [ 91%]
+tests\unit\test_spot_loss_guard.py ....                                  [ 91%]
+tests\unit\test_spot_trend_hold.py ..................................... [ 92%]
+........                                                                 [ 92%]
+tests\unit\test_stale_detector_prune.py ....                             [ 92%]
+tests\unit\test_stale_order_manager_scope.py ............                [ 92%]
+tests\unit\test_start_liveness_gate.py ....                              [ 92%]
+tests\unit\test_state_guard.py ........................                  [ 93%]
+tests\unit\test_state_guard_journal.py ...............                   [ 93%]
+tests\unit\test_stop_bleeding_bugfixes.py ....                           [ 93%]
+tests\unit\test_stop_loss_audit_idempotent.py ...                        [ 93%]
+tests\unit\test_stop_loss_failure_escalation.py ..                       [ 93%]
+tests\unit\test_stop_loss_manager.py .........................           [ 93%]
+tests\unit\test_stop_scope.py ..                                         [ 93%]
+tests\unit\test_storage_sharding.py ..........                           [ 94%]
+tests\unit\test_strategy_base.py ..                                      [ 94%]
+tests\unit\test_strategy_direction_bias_guard.py .........               [ 94%]
+tests\unit\test_strategy_engine.py .......................               [ 94%]
+tests\unit\test_strategy_enterprise.py ................                  [ 94%]
+tests\unit\test_strategy_equity_reads_off_loop.py ..                     [ 94%]
+tests\unit\test_strategy_loader_discovery.py .                           [ 94%]
+tests\unit\test_strategy_margin_reconciliation.py ............           [ 95%]
+tests\unit\test_strategy_optimizer.py ................                   [ 95%]
+tests\unit\test_strategy_safety_acknowledgement.py ..........            [ 95%]
+tests\unit\test_strategy_staleness_guard.py ..........                   [ 95%]
+tests\unit\test_stress_scenario_diversification.py ...                   [ 95%]
+tests\unit\test_symbol_overrides.py .......                              [ 95%]
+tests\unit\test_symbol_param_guard.py ...........                        [ 96%]
+tests\unit\test_technical_factors.py ......                              [ 96%]
+tests\unit\test_top_level_agi.py .....................                   [ 96%]
+tests\unit\test_trade_cost_attrition_guard.py .......................... [ 96%]
+                                                                         [ 96%]
+tests\unit\test_trade_frequency_guard.py .........                       [ 97%]
+tests\unit\test_trade_journal_fill_recording.py ..                       [ 97%]
+tests\unit\test_trades_dedup_realized_pnl.py ...                         [ 97%]
+tests\unit\test_trading_core.py ...................................      [ 97%]
+tests\unit\test_trading_recovery_safety.py ...                           [ 97%]
+tests\unit\test_trend_confirmation.py ...                                [ 97%]
+tests\unit\test_trend_indicator_cache_keys.py ...                        [ 97%]
+tests\unit\test_trend_strategy_core.py ...................               [ 98%]
+tests\unit\test_unproductive_window_adaptive.py ...............          [ 98%]
+tests\unit\test_utils.py .......................................         [ 99%]
+tests\unit\test_volatility_budget_guard.py ........                      [ 99%]
+tests\unit\test_walk_forward.py .........                                [ 99%]
+tests\unit\test_weekly_loss_circuit_breaker.py ..................        [ 99%]
+tests\unit\test_win_rate_guard.py ............                           [ 99%]
+tests\unit\test_ws_data_stall_recovery.py ....                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/integration/test_anti_targeting_integration.py::test_signal_obfuscator_basic
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:446: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid11824_t1794928675455.json, journal_pid42572_t1794966588441.json
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_config_loading
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_analyzer_import_and_init
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_analyzer_import_and_init returned <class 'kernel.capital_attrition_analyzer.CapitalAttritionAnalyzer'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_capital_manager_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_capital_manager_integration returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_config_loading
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_capital_manager_import
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_capital_manager_import returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_dynamic_allocator_import
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_dynamic_allocator_import returned <class 'risk.dynamic_allocator.DynamicAllocator'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:206: RuntimeWarning: Degrees of freedom <= 0 for slice
+    ret = _var(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:198: RuntimeWarning: invalid value encountered in scalar divide
+    ret = ret.dtype.type(ret / rcount)
+
+tests/unit/test_dashboard.py::test_11_full_dashboard
+tests/unit/test_dashboard.py::test_11_full_dashboard
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:230: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:88: PyparsingDeprecationWarning: 'parseString' deprecated - use 'parse_string'
+    parse = parser.parseString(pattern)
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:92: PyparsingDeprecationWarning: 'resetCache' deprecated - use 'reset_cache'
+    parser.resetCache()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_mathtext.py:45: PyparsingDeprecationWarning: 'enablePackrat' deprecated - use 'enable_packrat'
+    ParserElement.enablePackrat()
+
+tests/unit/test_state_guard.py::test_live_mode_writes_nothing_at_all
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:506: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored, test_created.json<-created_not_removed
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_files_absent_while_live_are_not_recreated
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:506: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: kill_switch_state.json<-deleted_not_restored
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_new_file_created_while_live_is_not_deleted
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:506: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: profit_lock_state.json<-created_not_removed
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_restart_mid_session_is_flagged_not_replayed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:506: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_delete_batch_beyond_the_cap_is_suppressed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:497: RuntimeWarning: [state-guard] 快照缺失或与 C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-1702\test_delete_batch_beyond_the_c0\data 对不上，11 个 data/*.json 的"测试新建"判定不可信，已取消清理（宁可留脏也不误删实盘状态，请人工确认）: junk_0.json, junk_1.json, junk_10.json, junk_2.json, junk_3.json, junk_4.json, junk_5.json, junk_6.json, junk_7.json, junk_8.json, junk_9.json
+    warnings.warn(
+
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\sqlalchemy\engine\default.py:941: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:506: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: enterprise_sync_state.json<-polluted_not_restored, startup_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================ 6033 passed, 46 warnings in 428.99s (0:07:08) ================

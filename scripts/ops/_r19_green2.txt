@@ -1,0 +1,17 @@
+============================= test session starts =============================
+collected 12 items
+
+tests\unit\test_sync_idle_gap.py .........                               [ 75%]
+tests\unit\test_ghost_retry_offload.py ...                               [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_sync_idle_gap.py::test_flat_event_channel_does_not_accumulate_gaps
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:446: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid11824_t1794928675455.json, journal_pid42572_t1794966588441.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 12 passed, 2 warnings in 4.04s ========================

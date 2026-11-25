@@ -738,8 +738,8 @@ r81 在 16:33:40 提交了 `87c814d`（生产码 + `config.yaml` + 基线 + 一�
 
 - **红证**：`git worktree add --detach`（共享 worktree 环境不用 `git stash`）到 `873ec68`，只拷入新模块与新用例 ⇒ **6 failed / 4 passed**。通过的 4 条是「通过型反向对照」（非白名单 4xx 行为不变 ×2、CRITICAL 去重 ≤1、日志无密钥明文）；红的是行为（旧连接被关闭、密钥被切换、重试落到新建连接对象、异步同形）。改后 **10 passed in 3.21s**。
 - **一次作废**：19:29:51 我先起了一轮全量回归，随后才按门禁重锚基线——`complexity_baseline.json` 在 mutation guard 的监视面内，那份跑完也背不了这棵树 ⇒ 当场中止、删掉那三份半成品原件（含 `.mutation-marker`），并在 `6c255dc` 的提交信息里写下删除动作与理由，另核无残留 pytest 子进程。
-- **背书**：**`7244 passed / 0 failed / 69 warnings in 825.69s (0:13:45)`**（`docs/ops/_regression_20261125_193053.txt`，`.err` **0 字节**，低优先级、引擎同跑）。算术 `7234＋10`＝新文件用例数；warnings `47→69` 按类别归因：只有我这份文件的 `datetime.utcnow()` DeprecationWarning 聚合块 +22，其余 Runtime 10／PytestReturnNotNone 6／Pyparsing 3／User 1／Warning 1 与 r82 逐项相同。
-- **完整性**：marker STAMP `19:30:53 commit=6c255dc file_count=1067`，`py_mutation_guard … check` **CLEAN rc=0**（19:45:38 与收口各读一次；读数时刻要一起记，r82 的自纠就是这条）；独立反查 **1066 个跟踪 `.py` 中晚于 STAMP 0 个**、基线 mtime 19:30:34 早于 STAMP；守卫自己的分母也对上了（1067＝1066 跟踪 `.py` ＋ 基线文件，见 `scripts/ops/py_mutation_guard.py:70-72`）——自证必须给出自己的分母。
+- **背书（已被 §一一 复跑取代）**：**`7244 passed / 0 failed / 69 warnings in 825.69s (0:13:45)`**（`docs/ops/_regression_20261125_193053.txt`，`.err` **0 字节**，低优先级、引擎同跑）。算术 `7234＋10`＝新文件用例数；warnings `47→69` 按类别归因：只有我这份文件的 `datetime.utcnow()` DeprecationWarning 聚合块 +22，其余 Runtime 10／PytestReturnNotNone 6／Pyparsing 3／User 1／Warning 1 与 r82 逐项相同。
+- **完整性（当时成立、现已不成立——见 §一一）**：marker STAMP `19:30:53 commit=6c255dc file_count=1067`，`py_mutation_guard … check` **CLEAN rc=0**（19:45:38 与收口各读一次；读数时刻要一起记，r82 的自纠就是这条）；独立反查 **1066 个跟踪 `.py` 中晚于 STAMP 0 个**、基线 mtime 19:30:34 早于 STAMP；守卫自己的分母也对上了（1067＝1066 跟踪 `.py` ＋ 基线文件，见 `scripts/ops/py_mutation_guard.py:70-72`）——自证必须给出自己的分母。**这条「晚于 STAMP 0 个」的判词在 19:48:38 之后失效**：`git reset` 把基线按 HEAD 原样重写，mtime 落到 STAMP 之后 ⇒ 该背书不再是本轮签字件，复跑见 §一一（旧原件保留，不删）。
 - **其余门禁**：架构 包 21／环 1、依赖 反向边 0、blocking-rest 8/8、`blocking_rest_transitive` rc=1（8 处全为存量，grep 本轮两个文件命中 0）、台账结构行 116、点名证据 93/93 在 HEAD。
 
 ### 六、新登记 #370：删文件就能解除 L0
@@ -754,3 +754,85 @@ r81 在 16:33:40 提交了 `87c814d`（生产码 + `config.yaml` + 基线 + 一�
 2. **L0 这一步只能由你做**：要么在 `.env` 里放 `KILLSWITCH_DISABLE_TOKEN`（重启后进程才读得到），再走 `POST /api/kill_switch/toggle` 带 `confirm_token` ⇒ 回执 `applied:proof_verified`；要么明确撤销「KillSwitch 不得由人解除」这条令并告诉我以什么身份解除。我给自己造令牌＝把这条令作废，那不做。
 
 另外仍挂着：**#369（r81 那 6 处把「查不到就不开仓」改成「查不到也开仓」的放行，装载态、零断言）**——`docs/ops/_r83_r81_allocator_diff.txt` 是 r81 改前原件与现文件的逐行差，裁定要不要退回 fail-closed 时用得上。在这两条落地之前，我保持 L0 武装、不下任何开仓令。
+
+## 一一、第 83 轮·背书复跑 ＋ 看板只读面自纠：#361 装载前的最后一次核对
+
+### 一、为什么要复跑：19:48:38 那次 `git reset` 把守卫判红了
+
+- 收口后复跑 `py_mutation_guard` 对旧 marker 报 **rc=1 MUTATED-AFTER-START**，晚于 STAMP 被保存的跟踪文件只有 1 个＝`scripts/complexity_baseline.json`，mtime=**19:48:38**。
+- 归因不靠猜：`git reflog` 在 **19:48:38** 有一条 `reset: moving to HEAD`——那是我在 bash 反引号事故（含反引号的中文判词被 bash 当命令替换执行，把脚本源码灌进台账行）之后的恢复动作。它按 HEAD 把该文件原样重写：`git diff --name-only HEAD` 为空、JSON 解析后逐字段相等（504 文件／253,075 LOC／101 超长函数／`generated_at` 都是 `2026-11-25T19:30:34`），差别只剩 CRLF 归一化后的字节与 mtime。
+- 内容没变，但 #236 的尺子是 mtime 而不是语义。按守卫自己写的处置（「本份背书测的不是它声称的那份代码，必须复跑」）**复跑**；旧原件 `docs/ops/_regression_20261125_193053.txt`（7244/0，825.69s）**保留不删，标 superseded**（§一〇九 的背书条与完整性条已就地标注「当时成立、现已不成立」）。
+- 纪律：**「内容不变、只动 mtime」的动作（`git reset`、`git checkout -- <path>`）也算改动**；解释成本高于 13 分钟复跑。
+
+### 二、新背书（本轮签字件）
+
+- 原件：`docs/ops/_regression_20261125_195649.txt`；`.err` **0 字节**；BelowNormal 低优先级跑、引擎同跑。
+- 结果：**`7244 passed / 0 failed / 68 warnings in 850.78s (0:14:10)`**。
+- 用例数与旧背书同为 **7244**（本轮未增删用例）；时长 825.69s → 850.78s（+25.09s，同树同集合，属 CPU 争用波动——回归窗口内引擎仍在跑，且我在这窗口里做了日志扫描）。
+- marker：STAMP **19:56:50 commit=6374e83 file_count=1067**（起点晚于 19:48:38 那次重写，这正是复跑要买的东西）。
+- 守卫复判：**CLEAN rc=0**，读数时刻 **20:11:22**（复跑差：对旧 marker 在 19:48 之后复判为 rc=1；两条读数一起写，才是「时点属性」的记法）。
+- 六道门禁（读数时刻 **20:11:52–20:12:10**）：复杂度 **PASS 文件=504 LOC=253,075＝基线**、架构 **PASS 包=21 环=1（基线环=1）**、依赖 **PASS 反向边=0**、blocking-rest **PASS 存量=8（基线 8）敏感方法=40**、`blocking_rest_transitive` **rc=1**（列出 8 处全为存量：`conditional_order_manager` ×4、`strategy_manager` ×4；本轮新文件命中 **0**）。
+- 台账：结构行 **116**（`ledger_row_gate` 判语），独立重数 **116**——尺子必须是 `grep -c '^| 2026-'`（按日期起头的行）；用 `grep -c '^| '` 会得到 **180**，因为本文件另有「日期|概览」表头与队列表等 64 条竖线行。点名证据 **93 条 / 0 简写 / 93 of 93 已在 HEAD**（本轮把探针与原件一起入库后复跑）。
+- **warnings 69 → 68 未归因**：两份原件的 `Warning:` 明细行都是 **24 条**、来源文件分布逐类相同（conftest.py 8／python.py 6／sqlite_storage.py 2／_methods.py 2／_fontconfig_pattern.py 2／__init__.py 2），命名类别计数逐项相同（Deprecation 3、MovedIn20 1、Pyparsing 3、ReturnNotNone 6、Runtime 10、User 1）＝24；而 pytest 汇总行给 69/68。⇒ **差的 1 条在「未列出的重复发生次数」里，现有原件无法归因**。我不给它编一个原因；按「未解释 −1」登记，复跑时再看。（这条正是我自己写的「多源字面计数必须声明歧义」的适用面。）
+
+### 三、看板只读面：我先用错凭证，再用对凭证
+
+**1) 作废件。** `docs/ops/_r83_dashboard_reads_2002.txt` 用 `X-Dashboard-Token` 头＋`?token=` 查询参数，两者都不是 `dashboard_api.py:204-234 require_auth` 认可的形式（只认 `Authorization: Bearer`，`?token=` 仅服务 `/api/dashboard/stream`）⇒ 那份 8 条全是**本地看板发的 401**，是测量误差而不是系统状态。我在这轮口头汇报里据此说过「`/api/positions` 现在返 401」——**该判词没有原件支撑，撤回**：原件里没有这条，而且我把「看板发的 401」与「OKX 发的 401」混成了一件事。作废件不删，已在文件头加 VOID 注记并指向复测原件。
+
+**2) 复测件** `docs/ops/_r83_dashboard_reads_bearer_2005.txt`（20:05:35–20:05:37，同一 token、正确形式，探针 `scripts/ops/_r83_dashboard_reads_bearer.py`）：
+
+| 出口 | 读数 | 判语 |
+| --- | --- | --- |
+| `/api/system/boot_fingerprint` | `commit=2542f26` vs `current_commit=6374e83`、`matches_head=false`、`gaps=["head_mismatch:disk=2542f26 head=6374e83"]`、pid 66168、`recorded_at=16:27:21`、age 13,095 s | **装载态 ≠ 盘**；#361 未装载这件事现在有官方出口可问，不必再靠我读 JSON 文件 |
+| `/api/system/clock_skew` | `skew_ms=11730`、`tolerance_ms=10000`、`exceeds_tolerance=true`、`rtt_ms=493`、`recorded_at=14:08:03`、`age_s=21,452`、`max_age_s=86,400`、`state=ok` | #362 偏差仍在；**读数已 5.96 h 未刷新而 `state` 仍写 `ok`**（未到 24 h 上限）⇒ 跨源窗判据的边界仍要按 ±11.7 s 复核 |
+| `/api/config/file_status` | `config.yaml` `mtime=15:35:52`、84,845 B、age 16,183 s；`versions.count=94` 但 `newest=config_20261020_191934.yaml`、age **3,117,376 s ≈ 36 天** | 版本目录 36 天没吸收过任何一次改动 ⇒ r81 那次 15:35:52 的 `config.yaml` 手工改动**没有**进 `config_versions/`，#353/#308 要的「谁写的、改成什么」仍然拿不到 diff |
+| `/api/kill_switch/status` | `enabled=true`、`enabled_by=agent_r82`、`triggered_at=17:10:26`、`pending_signal=null` | L0 仍武装，署名是我 r82 的重申，不是我自造的令牌 |
+| `/api/positions` | HTTP 200 → `{"positions": []}` | **不能读成 0 持仓**，见 #371 |
+| `/api/positions/risk` | HTTP 200 → `{"positions": [], "total_equity": 29.099011}`（`docs/ops/_r83_positions_risk_bearer_2010.txt`） | 同一形状的第二个出口，同样塌成空 |
+| `/api/system/restart` | 405 | 路由存在（GET 不允许）；存在性判据用 405 vs 404 |
+| `/api/account`、`/api/risk/status`、`/api/system/positions_risk_state` | 404 | **路由不存在**——队列里凡按这些路径写的装载后验证判据都要改道（真出口是 `/api/system_status`、`/api/kill_switch/status`、`/api/system/account_alignment`、`/api/positions/risk`） |
+
+**3) 新登记 #371（诊断，未修）：只读出口把失败塌成空集。** `dashboard/core_data_routes.py:182-184` 的条件是「仅当 API 调用失败（**熔断打开**）时才回退到数据库」，而 `:227-229` 的 `except` 分支直接 `return jsonify({"positions": []})`，错误只进 `logger.error`、**不写进 body 的 `state`/`gaps`** ⇒「熔断没开＋调用失败」这一整类被渲染成「交易所确实无持仓」，与「交易所确实没有持仓」在响应上不可区分。今日实测：`Error getting positions` **12,850** 条（`logs/error_2026-11-25.log`；分类 **ProxyError 12,841**／401 白名单 5／其它 4），最后几条在 19:00:13、19:21:44，原因分别是 `ConnectionResetError(10054)` 与 `_ssl.c:983: The handshake operation timed out`。
+本地那一边也不能替代：`data/position_state.json`（20:10:30）写 `positions: {}`、`position_count: 0`、`total_equity 29.134`、`peak_equity 30.037`，而 `position_history` 的最大时间戳停在 **2026-11-23 01:17:18** ⇒ 本地账本的「无持仓」是陈旧快照。
+顺带把三个「峰值权益」摆在一起（同一棵树同时存在，互不相等）：`position_state.json 30.037`／`risk_status.effective_peak 29.2408`／`risk_status.peak_equity 156.973`。三个消费方各用一把尺，这是 #341/#334 族尚未收口的形状。
+**结论：今日交易所侧真实敞口无法证实**，这条必须写进「激进交易」的前置——在 #371 修好或能从交易所侧可归因地读到持仓之前，任何「敞口为零所以安全」的推理都不成立。
+
+**4) 一条我自己的假红要公开**：我第一次扫今日成交用了 `create_time >= <epoch 浮点>`，得到「`trade_records` 今日 **820** 笔」。实为该列是 **TEXT-ISO**，而 `orders.db.orders.create_time` 是 **epoch 数值**；SQLite 类型序里数字 < 文本，于是全表 820 行都被算成「今天」。按类型正确的尺子复测：**`trade_records` 今日 0 笔（max create_time＝2026-11-23 01:17:18）、`orders.db` 今日 0 笔（total 13,392）**。⇒ 判「今日 N 笔」必须先测列的存储类别；`like '2026-11-25%'` 在 epoch 列上是已知假绿，`>= epoch` 在文本列上是假红，同一条谓词在两把尺上方向相反。
+
+**5) 我引用过但落盘失败的数字，一并作废**：`positions_with_risk=5`、`net_exposure=103.96`、`positions_sync_failed=84`、「无合格信号 699 次」——本轮按 `grep -rn positions_with_risk --include=*.py`（生产码 0 命中）与日志重扫（`无合格信号` 今日 **0** 条）复核，**都取不到原件与来源**，因此不写进判据、也不当作已推翻；需要这类数时先用 `/api/positions/risk`、`/api/system/account_alignment`、`data/position_state.json` 这些可指名出口重测。旧台账与旧日报里没有这些字样（已 grep 核对），所以不涉及改史。
+
+### 四、#361 现场再核对：拒绝没停，只是代理在多个出口之间交替
+
+- 今天差点把「`50110` 文案 19:33–19:58 归零」读成「白名单问题自己好了」。反证（同树复扫，原件 `docs/ops/_r83_401_yourip_perminute_2015.txt`，20:15:05）：全天 `401` 行 **70,730**、带 `Your IP` 文案行 **34,502**；`Your IP` 在 **19:33–19:58 恰好 0 条**，随后 20:00 24、20:01 24、20:02 20、20:03 21、20:04 26、20:05 35、20:06 18、20:07 5、20:08 5、20:10 22 条回来，最后一条 **20:10:53** 打在 `/api/v5/account/config`、出口 `2a13:a5c6:1ff1:280f:be24:11ff:fef4:52cf` ⇒ **拒绝没停，那 25 分钟只是长连接落在已加白出口上**，不是修复，也不是门挡住。另有 `docs/ops/_r83_traderecords_50110_1958.txt` 给全天 `50110` **35,395** 条／252 个分钟桶（与 `Your IP` 34,502 是两个渲染口径，不互证）。
+- 上面那条判据的生产脚本当时在临时目录、没入库，所以我把同一谓词重建并复跑（`scripts/ops/_r83_401_yourip_perminute.py` → `docs/ops/_r83_401_yourip_perminute_2030.txt`，20:24:39）：`Your IP` **34,502 条**与 2015 那份**逐条相等**、`401` 70,752（比 70,730 多 22，是这 9 分钟新增的日志）⇒ 谓词复现成立，2015 原件不删。复跑还多给一个此前没说的细节：**19:33–19:58 并非完全无 401，而是 7 条含 `401` 但没有 `Your IP` 文案的行**（`gap_check_1933_to_1958_401=7`）——静默的是文案口径，不是请求结果；20:11 之后 401 降到每分钟 1–4 条但没归零。
+- 今日被拒出口排名：`2a13:...:956d` **30,729**、`2a13:...:52cf` 1,445、`2a06:a005:87f:ffff::102` 1,006、`144.48.80.226` 750、`103.76.86.99` 338、`186.158.183.8` 255、`2a06:f902:...` 217、`154.64.226.146` 195 ⇒ 出口远不止两个，「加白某一个 IP」挡不住；#357 的「钉节点 vs 整段加白」取舍不变。
+- 19:32:34.966 有一条 `core.okx_client:_mark_proxy_success:460 - Proxy http://127.0.0.1:7897 health restored (fail_count reset)`，紧接 19:32:35.234 最后一次带 IP 文案的 401（`docs/ops/_r83_50110_aftermath_1959.txt`）⇒ 「代理健康恢复」与「拒绝暂停」同时发生，是出口切换的指纹，不是白名单被改。
+- 接线复核（读 HEAD 而非日志）：三处 4xx 站点都在**归一化之前**调用恢复钩子——同步 `core/okx_client.py:1232`（`self._ip_reject_recover(response.status_code, error_body, path, use_direct)`）早于 `:1238` 的 `{"msg": f"HTTP {status}"}`；异步 `:1007`、`:1030` 分别早于 `:1013`、`:1035`，传的是 `error_body[:400]`（白名单文案在 body 前部，400 足够）。⇒ 归一化丢 IP 文案只影响调用方拿到的返回值，不影响 `detect()` 的判据。**钩子位置＝判据位置**：挪到归一化之后判据恒假、修复静默失效而测试仍绿（假绿第三型）。
+- 装载反证（比指纹文本硬）：实盘日志把 401 调试行归在 `core.okx_client:_make_request:1248`，而 HEAD 同一句在 `:1237`（HEAD 的 `:1248` 是 `logger.warning("Rate limited in async context…")`），11 行漂移＝跑的不是 HEAD；HEAD `core/okx_client.py` 共 3,652 行。
+
+### 五、门开着的那半边，压力到底多大（19:32:35 → 20:08）
+
+- L0 拦截**按策略**：`scalping 72`／`ema_trend 26`／`grid 6`／`spot_grid 6`／`trend 1` ＝ **111** 条 `layer=L0_kill_switch` 行；按 (分钟, 币, 策略, 动作) 去重至 20:00 为 **77** 个事件、94 条行（`docs/ops/_r83_l0_alerts_audit_1901.txt`）。两个分母不同（网格重试会在同一分钟重复触发行），不当一个数用。
+- 同期策略侧 `开仓信号` **45** 条；`Spot Grid BUY signal` **10** 条（BTC 3／ETH 5／XRP 2）；`high_value_symbol_low_equity` **24** 次（权益 29.12）；`regime_gate:market` 1 次；`order_placed` 今日 **0**。
+- **数量在被动过**：`Unified position sizing: XRP-USDT spot_grid qty 4.498344 -> 6.982064`（×1.55），另有 `0.0025 -> 0.0038` 同档 ⇒ 自适应 boost 现在作用在 `spot_grid` 上，「激进」不只是配置纸面。
+- **r81 遗留问题关闭**：`spot_grid` 在 15:39:51 之后「零 tick」的判据已过期——20:01–20:08 每分钟 5–18 条活动并产出真实 BUY 信号（`grep -c spot_grid` 今日 **11,169** 行）。
+- 告警投递面（原件 `docs/ops/_r83_critical_after_1925_2020.txt`，20:20；探针 `scripts/ops/_r83_critical_after_1925.py`）：`data/alert_delivery.jsonl` 今日 **1,677** 行，CRITICAL **412** ＋ EMERGENCY **1** ＝ **413** 条高危，`delivery` 只有 `no_channel_configured`（1,513）／`logged_only`（164），每行 `channels: []` ⇒ **外部送达 0**（#340 未修，本轮第三次实测）。
+- **我有两句关于高危告警的话要说谎，先撤回并改判**（原件 `docs/ops/_r83_critical_after_1925_2020.txt`，探针 `scripts/ops/_r83_critical_after_1925.py`）：
+  - 第一句：我口头说过「19:25 之后 `| CRITICAL` 日志行 0 条，说明没新增高危」。这句是把 `docs/ops/_r83_window_census_1900.txt:6` 的 `CRITICAL_lines_in_window=0` 读宽了——**该判据自己的窗是 19:32:35–19:59:31、且只扫 `logs/trading_2026-11-25.log` 一个文件**（探针 `:17-18`）。在那个窗内它没错；新增高危全落在窗开始**之前**。⇒ 判据没错，是我的引用错（窗与文件集都是它的一部分，不能摘出来当全天用）。
+  - 第二句：我重扫时先用 `glob(logs/*2026-11-25*.log)+glob(logs/*.log)` 得到 **45 条**，这句也不成立——两个模式**并列**时同一文件被扫两遍（`trading_2026-11-25.log`、`error_2026-11-25.log` 各计两次，`main_stderr_20261125.log` 无连字符只匹配一次，所以是 18/18/9）。按单一文件集重测：**每个镜像各 9 条**（`error`／`trading`／`main_stderr`＝27 条镜像行，19:29:23 起、20:04:34 止）。⇒ 分母只能用 `alert_id` 去重的投递台账给：**6 条**（`LOG_CRITICAL` 3／`agi_alert_action` 2／`position_sync_degraded` 1，`no_channel_configured` 3／`logged_only` 3，外部送达 0）。
+  - 真实的新增高危（这才是关键内容）：
+    - `19:29:23` `agi_alert_action`：**开仓执行链路不可用，AGI 保持开仓 fail-closed：`trading_gate_closed:patrol_api_failed`**（20:04:34 第二次）；
+    - `19:29:45` `position_sync_degraded`：**持仓同步连续 3 次失败，开仓闸门已关闭（最近错误 TimeoutError）**，同秒 `LOG_CRITICAL` 英文原文 `Position synchronization degraded after 3 consecutive failures; new entries must be blocked`；
+    - `19:31:01`／`20:02:01` `risk.adaptive_controller:_alert:1287`：**`account_unreachable: 无法获取账户信息`**（这两条只进日志、**没进投递台账** ⇒ 投递面自己也少算）。
+    ⇒ 结论变了：门开着的这段时间，**新增了两道与 #361 直接相关的 fail-closed 开仓闸门**（巡检 API 失败、持仓同步连续失败）。也就是说「激进交易」目前被挡的不止 L0——读不到账户／持仓，引擎自己把开仓门关了。这是 #361 未装载的下游后果。
+  - 判据纪律两条：**① 并列 glob 会让同一文件计数两次**（`logs/*2026-11-25*.log` 与 `logs/*.log` 的交集非空），分母要么用单一文件集、要么按事件去重；**② 摘用别篇判据的数字必须连它的窗和文件集一起摘**，`CRITICAL_lines_in_window=0` 里的 window 是探针自己的变量名，不是「今日」。
+- `data/control_audit.jsonl` **12** 行里只有最后一行（17:10:26，我 r82 重申 L0）带 `actor{actor_ip,actor_ua,actor_token_fp,actor_receipt}`＋`request_id`＋`disable_proof`；13:09:15／14:58:06 两次解除与 15:17:10 那次武装**一条归因字段都没有**，且 `source` 全是 `dashboard`——我用 `urllib` 打的 POST 也叫 `dashboard` ⇒ #355 的归因面只覆盖最新调用路径，「是谁」仍不可判。
+
+### 六、要运营者做的动作（不变，且更硬了）
+
+1. **重启装载 #361**（我不自行重启）。装载判据仍然干净：`git diff --name-only HEAD` 为空；重启后 `/api/system/boot_fingerprint` 的 `matches_head` 应变 `true`，且 `/api/v5/account/positions` 再遇 401 时应出现 `[OKX-50110] 出口 … 不在密钥指纹 … 的白名单内 … 已丢弃钉死的长连接并切换密钥（#361）` 的归因行。**行为判据（本轮新增，比文本硬）**：`trading_gate_closed:patrol_api_failed` 与 `position_sync_degraded` 这两个 reason 应在装载后消失；若仍出现，说明 #361 只换了连接而没换到已加白出口，就得回到 #357 的「钉节点 vs 整段加白」取舍。
+2. **L0 只能由你解除**：`.env` 放 `KILLSWITCH_DISABLE_TOKEN`（重启后进程才读得到）→ `POST /api/kill_switch/toggle` 带 `confirm_token` ⇒ 回执 `applied:proof_verified`；或明确撤销「KillSwitch 不得由人解除」并告诉我以什么身份解除。
+3. **#369 裁定**：`docs/ops/_r83_r81_allocator_diff.txt` 是 r81 改前原件与现文件的逐行差；`scripts/ops/_r82_focus_failopen_census.py` 那类放行分支实测目前 0 断言覆盖。
+4. **新增 #371 要不要与 #361 同批装载**：它不改交易语义，只把「读不到」写进 200 的 body，但它决定我能不能把「0 持仓」当安全判据。
+
+在这几条落地之前，我保持 L0 武装、不下任何开仓令。

@@ -1,0 +1,65 @@
+probe_at=2026-11-25 19:57:26
+repo=E:/新建文件夹/okx_quant_trading
+risk_status.json: mtime=19:57:24 size=2072
+  circuit_breakers = dict(keys=['cooldown', 'current_equity', 'data_points', 'has_data', 'last_drawdown_level_pct', 'volatility', 'warmup_remaining', 'window_drawdowns_pct'])
+  consecutive_losses = 0
+  current_drawdown = 0.003026783989657947
+  current_equity = 29.152338963977133
+  daily_max_loss = 0.03
+  daily_pnl = -0.08939558496786404
+  drawdown_basis = dict(keys=['dashboard_consumer', 'denominators', 'engine_denominator', 'engine_numerator'])
+  effective_peak = 29.24084468451229
+  hourly_max_loss = 0.01
+  hourly_pnl = -0.010047907670156064
+  initial_capital = 29.241734548944997
+  is_paused = False
+  last_resume_time = '2026-11-25T18:56:06.810235'
+  last_update = '2026-11-25T19:57:24.950744'
+  max_drawdown = 0.12
+  pause_owner = 'unknown:no_reason'
+  pause_reason = None
+  pause_time = '2026-11-25T17:10:02.559394'
+  peak_equity = 156.97316417947096
+  process_running = True
+  resume_receipt_if_requested = 'rejected:not_paused'
+  tier_thresholds = dict(keys=['tier1', 'tier2', 'tier3'])
+  tier_triggered = dict(keys=['1', '2', '3'])
+  weekly_max_loss = 0.08
+  weekly_pnl = -0.08939558496786404
+  writer = dict(keys=['claimed', 'entry', 'pid', 'role'])
+kill_switch_state.json: mtime=17:10:26 size=6956
+  enabled = True
+  enabled_by = 'agent_r82'
+  history = list(len=39)
+  reason = '[干预·值守] 15:30:32 无凭证解除后重申 L0（#367）'
+  saved_at = '2026-11-25T17:10:26.009331'
+  triggered_at = '2026-11-25T17:10:26.009331'
+risk_control.json: ABSENT
+pause_state.json: ABSENT
+kill_switch.history_len=39
+  keys=['action', 'at', 'by', 'reason']  {'action': 'disable', 'by': 'dashboard', 'at': '2026-11-23T14:25:37.327903', 'reason': 'dashboard_web'}
+  keys=['action', 'at', 'by', 'reason']  {'action': 'enable', 'by': 'risk_monitor:margin', 'at': '2026-11-25T04:38:59.464826', 'reason': 'realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency'}
+  keys=['action', 'at', 'by', 'reason']  {'action': 'disable', 'by': 'dashboard', 'at': '2026-11-25T13:09:15.145698', 'reason': 'dashboard_web'}
+  keys=['action', 'at', 'by', 'reason']  {'action': 'enable', 'by': 'risk_monitor:margin', 'at': '2026-11-25T13:14:25.357403', 'reason': 'realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency'}
+  keys=['action', 'at', 'by', 'reason']  {'action': 'disable', 'by': 'dashboard', 'at': '2026-11-25T14:58:06.204425', 'reason': 'dashboard_web'}
+  keys=['action', 'at', 'by', 'reason']  {'action': 'enable', 'by': 'agent_r80', 'at': '2026-11-25T15:17:10.128728', 'reason': '[干预·r80 值守] 14:58:06 人为解除后重申 L0（台账#355/#365）'}
+  keys=['action', 'enabled_by', 'reason', 'timestamp']  {'action': 'disable', 'reason': 'r81: 白名单已通+熔断已清零+激进参数已落地，KillSwitch与risk_status.is_paused已脱离，重新同步', 'enabled_by': 'operator', 'timestamp': '2026-11-25T15:30:32.000000'}
+  keys=['action', 'at', 'by', 'reason']  {'action': 'enable', 'by': 'agent_r82', 'at': '2026-11-25T17:10:26.009331', 'reason': '[干预·值守] 15:30:32 无凭证解除后重申 L0（#367）'}
+boot_fingerprint boot_fingerprint.json mtime=16:27:21
+  commit = '2542f26'
+  epoch = 1795595241.294998
+  pid = 66168
+  python = '3.12.4'
+  recorded_at = '2026-11-25T16:27:21'
+  role = 'engine'
+  writer = 'utils/boot_fingerprint.write_boot_fingerprint'
+logs_scanned=['main_stdout_20261125.log', 'error_2026-11-25.log', 'ops_watchdog.log', 'watchdog_2026-11-25.log', 'main_stderr_20261125.log', 'trading_2026-11-25.log']
+50110_first=2026-11-25 11:23:35 | WAR last=2026-11-25 19:32:35.234 |
+50110_total_in_scanned=35395
+50110_per_minute_tail=[('2026-', 35395)]
+50110_exits=[('2a13:a5c6:1ff1:280f:c1:11ff:fe8d:956d', 30729), ('2a13:a5c6:1ff1:280f:be24:11ff:fef4:52cf', 1445), ('2a06:a005:87f:ffff::102', 1006), ('144.48.80.226', 750), ('103.76.86.99', 338), ('186.158.183.8', 255), ('2a06:f902:4001:100::bf1d:aafe', 217), ('154.64.226.146', 195)]
+data/trading.db tables=['trade_records', 'position_history', 'account_history', 'risk_events', 'strategy_performance', 'trades', 'equity_curve', 'learning_state', 'fill_quality', 'sqlite_sequence', 'equity_curve_backup', 'alembic_version']
+  data/trading.db.trade_records today=820 total=820 (col=create_time)
+data/orders.db tables=['orders']
+  data/orders.db.orders today=0 total=13392 (col=create_time)
+alert_ledger import err=No module named 'scripts.alert_ledger'

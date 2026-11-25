@@ -1,0 +1,40 @@
+window_lines_19:25_onwards=5953
+counts={'ERROR': 141, 'grid': 300, 'Account updated': 53, 'risk_gate_blocked': 102, '50110': 113, 'CRITICAL': 6}
+last_50110_idx=1581 of 5953
+--- context around last 50110 ---
+  B 2026-11-25 19:32:34.966 | INFO     | engine    | pid=66168 | - | core.okx_client:_mark_proxy_success:460 - Proxy http://127.0.0.1:7897 health restored (fail_count reset)
+  B 2026-11-25 19:32:34.966 | DEBUG    | engine    | pid=66168 | - | core.okx_client:_make_request:1248 - HTTP 401 from /api/v5/account/balance: {'msg': "Your IP 2a13:a5c6:1ff1:280f:be24:11ff:fef4:52cf is
+  B 2026-11-25 19:32:34.966 | ERROR    | engine    | pid=66168 | - | core.okx_client:get_spot_balance:2091 - Failed to get spot balance: {'code': '401', 'data': {}, 'msg': 'HTTP 401'}
+  B 2026-11-25 19:32:35.234 | DEBUG    | engine    | pid=66168 | - | core.okx_client:_make_request:1248 - HTTP 401 from /api/v5/account/balance: {'msg': "Your IP 2a13:a5c6:1ff1:280f:be24:11ff:fef4:52cf is
+  A 2026-11-25 19:32:35.235 | ERROR    | engine    | pid=66168 | - | core.okx_client:get_spot_balance:2091 - Failed to get spot balance: {'code': '401', 'data': {}, 'msg': 'HTTP 401'}
+  A 2026-11-25 19:32:35.533 | WARNING  | engine    | pid=66168 | - | services.trading_recovery:_detect_problems:126 - Detected 1 problems: ['no_trade_activity']
+  A 2026-11-25 19:32:35.533 | DEBUG    | engine    | pid=66168 | - | services.trading_recovery:_trigger_recovery:152 - Recovery cooldown active, 0.0h since last recovery (cooldown=0.08h)
+  A 2026-11-25 19:32:36.068 | DEBUG    | engine    | pid=66168 | - | strategies.funding_rate_enhancer:adjust_entry_confidence:181 - [FundingRateEnhancer] ETH-USDT-SWAP short: rate=-0.000012 quality=0.49, 
+  A 2026-11-25 19:32:36.068 | INFO     | engine    | pid=66168 | - | strategies._trend_base:_calculate_quantity:268 - [ema_trend] ETH-USDT-SWAP: base_position 21.02 capped to 15.0 USDT (total_capital=22.1
+  A 2026-11-25 19:32:36.068 | INFO     | engine    | pid=66168 | - | strategies._trend_base:_publish_entry_signal:400 - [ema_trend] 开仓信号: short ETH-USDT-SWAP @ 1638.6800 qty=0.045000000000000005 conf=0.82
+  A 2026-11-25 19:32:36.068 | DEBUG    | engine    | pid=66168 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for BTC-USDT-SWAP 15m (age=23s, ttl=30s)
+  A 2026-11-25 19:32:36.068 | DEBUG    | engine    | pid=66168 | - | core.okx_client:get_kline_async:1491 - P0-118: Using cached kline for ETH-USDT-SWAP 15m (age=0s, ttl=30s)
+  A 2026-11-25 19:32:36.687 | WARNING  | engine    | pid=66168 | - | execution.order_persistence:_timed_call:1031 - [order_persistence] slow patrol I/O: operation=fetch_open_orders queue=0.000s run=6.453s
+  A 2026-11-25 19:32:38.069 | WARNING  | engine    | pid=66168 | - | kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=2.00s threshold=2.00s stalls=121 blocked_total=276.2s
+  A 2026-11-25 19:32:39.722 | DEBUG    | engine    | pid=66168 | - | orchestration.scheduler._risk_monitor:_compute_unified_position_size:199 - Unified sizing rejected for ETH-USDT-SWAP: below_min_notiona
+  A 2026-11-25 19:32:39.747 | DEBUG    | engine    | pid=66168 | - | monitoring.alert_manager:send_alert:98 - Alert content dedup: SYSTEM_API_LATENCY_WARNING:OKX API latency avg #ms exceeds warning thresh
+  A 2026-11-25 19:32:39.754 | WARNING  | engine    | pid=66168 | - | core.okx_client:get_ticker_async:1383 - Ignoring stale ticker response for ARB-USDT-SWAP
+  A 2026-11-25 19:32:39.757 | DEBUG    | engine    | pid=66168 | - | core.okx_client:get_ticker_async:1384 - Failed to get ticker for ARB-USDT-SWAP: 
+  A 2026-11-25 19:32:39.757 | DEBUG    | engine    | pid=66168 | - | strategies.grid_strategy._grid_strategy:_process_tick_legacy:1123 - Grid ARB-USDT-SWAP sell signal rejected: quality=0.42 penalty=0.00 
+  A 2026-11-25 19:32:39.758 | DEBUG    | engine    | pid=66168 | - | strategies.grid_strategy._rebalance:_check_volatility_adjust:139 - Low volatility detected for ETH-USDT-SWAP: 1.01%, contracting grid
+  A 2026-11-25 19:32:39.760 | WARNING  | engine    | pid=66168 | - | core.okx_client:get_ticker_async:1383 - Ignoring stale ticker response for XRP-USDT
+  A 2026-11-25 19:32:39.760 | DEBUG    | engine    | pid=66168 | - | core.okx_client:get_ticker_async:1384 - Failed to get ticker for XRP-USDT: 
+  A 2026-11-25 19:32:39.774 | INFO     | engine    | pid=66168 | - | orchestration.scheduler._agi_orchestrator:_top_level_agi_loop:595 - [TopAGI] cycle=166 linkage_actions=1
+  A 2026-11-25 19:32:40.307 | INFO     | engine    | pid=66168 | - | core.compute_scheduler:_adaptive_throttle_adjust:745 - Adaptive throttle: CPU trending up (+6.1%), skip_ratio increased 8 → 9
+  A 2026-11-25 19:32:40.448 | WARNING  | engine    | pid=66168 | - | services.signal_processor:_handle_risk_block:1667 - ⛔ RiskGate BLOCKED signal | layer=L0_kill_switch | action=freeze | strategy=ema_tre
+  A 2026-11-25 19:32:40.450 | INFO     | engine    | pid=66168 | - | services.signal_processor:_log_funnel:408 - [FUNNEL] reject symbol=ETH-USDT-SWAP strategy=ema_trend direction=short gate=risk_gate reas
+  A 2026-11-25 19:32:40.459 | WARNING  | engine    | pid=66168 | - | monitoring.alert_manager:send_alert:117 - Alert [RISK_L0_KILL_SWITCH]: 风控拦截: ema_trend ETH-USDT-SWAP ema_trend_entry - L0 KillSwitch 拦截
+  A 2026-11-25 19:32:40.467 | DEBUG    | engine    | pid=66168 | - | strategies.grid_strategy._grid_lifecycle:_contract_grid:284 - P13-wait: Grid ETH-USDT-SWAP empty but volatility 1.01% < spacing 1.14%, 
+--- first 10 lines AFTER last 50110 containing 'Account updated' or 'code' ---
+  2026-11-25 19:32:35.235 | ERROR    | engine    | pid=66168 | - | core.okx_client:get_spot_balance:2091 - Failed to get spot balance: {'code': '401', 'data': {}, 'msg': 'HTTP 401'}
+  2026-11-25 19:32:39.758 | DEBUG    | engine    | pid=66168 | - | strategies.grid_strategy._rebalance:_check_volatility_adjust:139 - Low volatility detected for ETH-USDT-SWAP: 1.01%, contracting grid
+  2026-11-25 19:32:40.721 | DEBUG    | engine    | pid=66168 | - | strategies.grid_strategy._rebalance:_check_volatility_adjust:139 - Low volatility detected for XRP-USDT-SWAP: 0.54%, contracting grid
+  2026-11-25 19:32:42.940 | DEBUG    | engine    | pid=66168 | - | strategies.grid_strategy._rebalance:_check_volatility_adjust:139 - Low volatility detected for ARB-USDT-SWAP: 1.20%, contracting grid
+  2026-11-25 19:32:46.039 | DEBUG    | engine    | pid=66168 | - | strategies.grid_strategy._rebalance:_check_volatility_adjust:139 - Low volatility detected for SUI-USDT-SWAP: 0.79%, contracting grid
+  2026-11-25 19:32:52.887 | DEBUG    | engine    | pid=66168 | - | core.account_manager:_update_account_status:172 - Account updated: margin=0.00, PnL=0.00, leverage=0.00x, net_exposure=0.00
+boot_like_lines=0

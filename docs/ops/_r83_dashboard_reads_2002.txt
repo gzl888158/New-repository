@@ -1,0 +1,15 @@
+# VOID（第 83 轮自纠）：本原件用的凭证是 `X-Dashboard-Token` 头 + `?token=` 查询参数，
+# 两者都不是 `dashboard_api.py:204-234 require_auth` 认可的表单（只认 `Authorization: Bearer`），
+# 所以整份读数是我自己的测量误差，不是系统状态；任何引用本文件的判词作废。
+# 复测原件：docs/ops/_r83_dashboard_reads_bearer_2005.txt（同一 token、正确凭证形式）。
+token_len=32 (值永不打印)
+credential_form=WRONG(X-Dashboard-Token + ?token=)  expected=Authorization: Bearer
+=== /api/system/account_alignment ERR HTTP Error 401: UNAUTHORIZED
+=== /api/system/clock_skew ERR HTTP Error 401: UNAUTHORIZED
+=== /api/positions ERR HTTP Error 401: UNAUTHORIZED
+=== /api/account ERR HTTP Error 401: UNAUTHORIZED
+=== /api/kill_switch/status ERR HTTP Error 401: UNAUTHORIZED
+=== /api/risk/status ERR HTTP Error 401: UNAUTHORIZED
+=== /api/config/file_status ERR HTTP Error 401: UNAUTHORIZED
+=== /api/system/boot_fingerprint ERR HTTP Error 401: UNAUTHORIZED
+probe_at=20:01:32

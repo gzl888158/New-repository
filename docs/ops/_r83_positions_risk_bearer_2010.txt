@@ -1,0 +1,6 @@
+=== /api/positions/risk HTTP 200 bytes=92
+{"positions":[],"timestamp":"2026-11-25T20:10:43.390463","total_equity":29.099011127692652}
+
+=== /api/system/positions_risk_state ERR HTTP Error 404: NOT FOUND
+=== /api/risk/positions ERR HTTP Error 404: NOT FOUND
+=== 无合格信号 lines today=0 distinct_min=0 tail=[]

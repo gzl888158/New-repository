@@ -1,0 +1,53 @@
+50110_total=35395 distinct_min=252
+50110_tail_20min:
+  2026-11-25 19:06   28  {'trading_2026-11-25.log': 28}
+  2026-11-25 19:07   24  {'trading_2026-11-25.log': 24}
+  2026-11-25 19:08   17  {'trading_2026-11-25.log': 17}
+  2026-11-25 19:09   29  {'trading_2026-11-25.log': 29}
+  2026-11-25 19:10   29  {'trading_2026-11-25.log': 29}
+  2026-11-25 19:11   39  {'trading_2026-11-25.log': 39}
+  2026-11-25 19:12   18  {'trading_2026-11-25.log': 18}
+  2026-11-25 19:13   26  {'trading_2026-11-25.log': 26}
+  2026-11-25 19:14   34  {'trading_2026-11-25.log': 34}
+  2026-11-25 19:15   22  {'trading_2026-11-25.log': 22}
+  2026-11-25 19:16   48  {'trading_2026-11-25.log': 48}
+  2026-11-25 19:17   12  {'trading_2026-11-25.log': 12}
+  2026-11-25 19:18    5  {'trading_2026-11-25.log': 5}
+  2026-11-25 19:19    1  {'trading_2026-11-25.log': 1}
+  2026-11-25 19:27   15  {'trading_2026-11-25.log': 15}
+  2026-11-25 19:28   30  {'trading_2026-11-25.log': 30}
+  2026-11-25 19:29   27  {'trading_2026-11-25.log': 27}
+  2026-11-25 19:30   16  {'trading_2026-11-25.log': 16}
+  2026-11-25 19:31   11  {'trading_2026-11-25.log': 11}
+  2026-11-25 19:32   14  {'trading_2026-11-25.log': 14}
+now=19:58:05
+trade_records cols=['id', 'symbol', 'strategy_name', 'side', 'order_type', 'quantity', 'price', 'filled_price', 'leverage', 'margin', 'pnl', 'pnl_percent', 'status', 'create_time', 'close_time', 'exit_reason', 'fees', 'signal_type', 'slippage_cost', 'funding_cost', 'spread_cost', 'trace_id']
+trade_records total=820
+create_time min=2026-09-27 00:55:40.413883 max=2026-11-23 01:17:18.869074
+n/a
+  row={'id': '81f84e3c-5de6-4c6a-b740-a20f86527f08', 'symbol': 'ZHIPU-USDT-SWAP', 'strategy_name': 'sync', 'side': 'long', 'order_type': '', 'quantity': 0.01, 'price': 39.41, 'filled_price': 39.4, 'leverage': 3, 'margin': 0.1313666666666667, 'pnl': -0.000297, 'pnl_percent': -0.22608475006343562, 'status': 'closed', 'create_time': '2026-11-23 01:17:18.869074', 'close_time': '2026-11-23 01:17:14.412000', 'exit_reason': 'recovered_close', 'fees': 0.000197, 'signal_type': 'unknown', 'slippage_cost': 9.999999999998011e-05, 'funding_cost': 0.0, 'spread_cost': 0.0, 'trace_id': ''}
+  row={'id': '4682cb70-9e38-4b1c-853f-622d049457ad', 'symbol': 'AKE-USDT-SWAP', 'strategy_name': 'sync', 'side': 'long', 'order_type': '', 'quantity': 67500.0, 'price': 0.005348, 'filled_price': 0.00536, 'leverage': 10, 'margin': 36.02427507, 'pnl': 0.7376400000000001, 'pnl_percent': 2.0476192749657462, 'status': 'closed', 'create_time': '2026-11-22 07:54:52.371741', 'close_time': '2026-11-22 07:59:18.206000', 'exit_reason': 'recovered_close', 'fees': 0.07236, 'signal_type': 'unknown', 'slippage_cost': 0.8099999999999904, 'funding_cost': 0.0, 'spread_cost': 0.0, 'trace_id': ''}
+  row={'id': '4117040181587718145', 'symbol': 'XRP-USDT-SWAP', 'strategy_name': 'scalping', 'side': 'long', 'order_type': 'limit', 'quantity': 28.799999999999997, 'price': 0.90992, 'filled_price': 0.9088, 'leverage': 5, 'margin': 8.735232, 'pnl': 0.02, 'pnl_percent': 0.0, 'status': 'closed', 'create_time': '2026-11-21 02:36:12.144636', 'close_time': '2026-11-21 02:37:31.599136', 'exit_reason': 'ghost_close', 'fees': 0.030909199999999998, 'signal_type': 'scalping_entry_mean_reversion', 'slippage_cost': 0.01605918719999906, 'funding_cost': 0.0, 'spread_cost': 0.0, 'trace_id': 'evt-mwpbkkd1-00686'}
+  row={'id': '4117037366437982209', 'symbol': 'XRP-USDT-SWAP', 'strategy_name': 'scalping', 'side': 'long', 'order_type': 'limit', 'quantity': 0.8000000000000043, 'price': 0.90855, 'filled_price': 0.9103611940298508, 'leverage': 5, 'margin': 12.17457, 'pnl': 0.0942029, 'pnl_percent': 0.7737677798887354, 'status': 'closed', 'create_time': '2026-11-21 02:34:46.366677', 'close_time': '2026-11-21 02:35:37.257000', 'exit_reason': 'recovered_close', 'fees': 0.0304971, 'signal_type': 'scalping_entry_mean_reversion', 'slippage_cost': 0.04854000000000305, 'funding_cost': 0.0, 'spread_cost': 0.0, 'trace_id': 'evt-mwpbiwhr-00677'}
+  row={'id': '4116611162807447553', 'symbol': 'ETH-USDT-SWAP', 'strategy_name': 'ema_trend', 'side': 'short', 'order_type': 'limit', 'quantity': 0.019000000000000003, 'price': 1733.29292, 'filled_price': 1679.7500000000002, 'leverage': 5, 'margin': 6.586513096000002, 'pnl': 1.007192375, 'pnl_percent': 15.29173874430872, 'status': 'closed', 'create_time': '2026-11-20 23:03:02.482610', 'close_time': '2026-11-20 23:35:20.035000', 'exit_reason': 'recovered_close', 'fees': 0.015957625, 'signal_type': 'ema_trend_entry', 'slippage_cost': 1.0173154799999977, 'funding_cost': 0.0, 'spread_cost': 0.0, 'trace_id': 'evt-mwp3yq0v-00140'}
+  asc={'id': '22c5c206-231f-443b-b28d-916fbf0a1d81', 'symbol': 'DOGE-USDT-SWAP', 'strategy_name': 'sync', 'side': 'long', 'order_type': '', 'quantity': 130.0, 'price': 0.09841, 'filled_price': 0.0, 'leverage': 5, 'margin': 2.55866, 'pnl': -0.16751605, 'pnl_percent': -6.54702266029875, 'status': 'closed', 'create_time': '2026-09-27 00:55:40.413883', 'close_time': '2026-09-27 02:40:41.034000', 'exit_reason': 'recovered_close', 'fees': 0.00631605, 'signal_type': 'unknown', 'slippage_cost': 0.0, 'funding_cost': 0.0, 'spread_cost': 0.0, 'trace_id': ''}
+  asc={'id': '93d75439-a345-4d44-b10f-6719f16b0d15', 'symbol': 'SOL-USDT-SWAP', 'strategy_name': 'sync', 'side': 'long', 'order_type': '', 'quantity': 0.43, 'price': 120.85953488372093, 'filled_price': 0.0, 'leverage': 5, 'margin': 10.39068925070475, 'pnl': -0.2980931, 'pnl_percent': -2.8688481852133325, 'status': 'closed', 'create_time': '2026-09-27 00:55:40.526384', 'close_time': '2026-09-27 04:41:04.899000', 'exit_reason': 'recovered_close', 'fees': 0.0294931, 'signal_type': 'unknown', 'slippage_cost': 0.0, 'funding_cost': 0.0, 'spread_cost': 0.0, 'trace_id': ''}
+distinct id=820
+position_history total=96155 min=2026-10-26 19:27:56.501182 max=2026-11-23 01:17:18.874216
+account_history total=104979 min=2026-10-27 00:00:04.376530 max=2026-11-25 19:58:01.174619
+risk_events total=7663 min=2026-10-27 07:05:20.496850 max=2026-11-25 19:57:52.661240
+equity_curve total=58812 min=2026-09-26T19:28:25.561599 max=2026-11-25T19:57:40.744325
+resume_lines_by_min_tail:
+  2026-11-25 14:56 3 | 2026-11-25 14:56:18 | INFO     | core.position_manager:_record_sync_success:467 | - | Position synchronization recovered; new entries may resume
+  2026-11-25 18:34 3 | 2026-11-25 18:34:45 | INFO     | core.position_manager:_record_sync_success:467 | - | Position synchronization recovered; new entries may resume
+  2026-11-25 18:56 3 | 2026-11-25 18:56:06 | WARNING  | risk.global_risk:_check_alert_intervention:429 | - | [告警闭环] global_resume 生效(applied:intervention_claim)，恢复交易｜解除前原因='[干预·dashbo
+  2026-11-25 19:02 3 | 2026-11-25 19:02:05 | INFO     | core.position_manager:_record_sync_success:467 | - | Position synchronization recovered; new entries may resume
+  2026-11-25 19:10 3 | 2026-11-25 19:10:28 | INFO     | core.position_manager:_record_sync_success:467 | - | Position synchronization recovered; new entries may resume
+  2026-11-25 19:12 3 | 2026-11-25 19:12:38 | INFO     | core.position_manager:_record_sync_success:467 | - | Position synchronization recovered; new entries may resume
+  2026-11-25 19:15 3 | 2026-11-25 19:15:02 | INFO     | core.position_manager:_record_sync_success:467 | - | Position synchronization recovered; new entries may resume
+  2026-11-25 19:17 3 | 2026-11-25 19:17:02 | INFO     | core.position_manager:_record_sync_success:467 | - | Position synchronization recovered; new entries may resume
+  2026-11-25 19:30 3 | 2026-11-25 19:30:00 | INFO     | core.position_manager:_record_sync_success:467 | - | Position synchronization recovered; new entries may resume
+writer={'role': 'engine', 'pid': 66168, 'claimed': True, 'entry': 'main.py'}
+resume_receipt_if_requested=rejected:not_paused
+is_paused=False pause_owner=unknown:no_reason last_resume_time=2026-11-25T18:56:06.810235
+drawdown_basis={'engine_denominator': 'effective_peak', 'engine_numerator': 'current_equity', 'denominators': {'effective_peak': 29.24084468451229, 'peak_equity': 156.97316417947096, 'initial_capital': 29.241734548944997}, 'dashboard_consumer': 'denominator=this file effective_peak, numerator=dashboard own snapshot total_equity'}

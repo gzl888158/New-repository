@@ -1,0 +1,35 @@
+probe_at=2026-11-25 19:59:31
+window_lines_since_1932_35=4504
+reject_reasons=[('L0', 93), ('risk_gate_blocked', 93), ('high_value_symbol_low_equity', 24), ('market', 1)]
+gates=[('layer:L0_kill_switch', 93), ('risk_gate', 93), ('signal_processor', 24), ('regime_gate', 1)]
+L0_block_lines=186
+CRITICAL_lines_in_window=0
+--- sample L0 blocks (first/last) ---
+  2026-11-25 19:32:40.448 | WARNING  | engine    | pid=66168 | - | services.signal_processor:_handle_risk_block:1667 - ⛔ RiskGate BLOCKED signal | layer=L0_kill_switch | action=freeze | strate
+  2026-11-25 19:32:40.450 | INFO     | engine    | pid=66168 | - | services.signal_processor:_log_funnel:408 - [FUNNEL] reject symbol=ETH-USDT-SWAP strategy=ema_trend direction=short gate=risk
+  2026-11-25 19:33:49.361 | WARNING  | engine    | pid=66168 | - | services.signal_processor:_handle_risk_block:1667 - ⛔ RiskGate BLOCKED signal | layer=L0_kill_switch | action=freeze | strate
+  2026-11-25 19:37:29.072 | INFO     | engine    | pid=66168 | - | services.signal_processor:_log_funnel:408 - [FUNNEL] reject symbol=ETH-USDT-SWAP strategy=ema_trend direction=short gate=risk
+  2026-11-25 19:38:39.171 | WARNING  | engine    | pid=66168 | - | services.signal_processor:_handle_risk_block:1667 - ⛔ RiskGate BLOCKED signal | layer=L0_kill_switch | action=freeze | strate
+  2026-11-25 19:38:39.171 | INFO     | engine    | pid=66168 | - | services.signal_processor:_log_funnel:408 - [FUNNEL] reject symbol=ETH-USDT-SWAP strategy=ema_trend direction=short gate=risk
+entry_signals_since_1932=45 first=2026-11-25 19:32:36 last=2026-11-25 19:58:36
+alert_delivery total=7465 today=1645
+  today_by_severity={'INFO': 57, 'WARNING': 1004, 'CRITICAL': 410, 'ERROR': 173, 'EMERGENCY': 1}
+  ('WARNING', '?') -> 1004
+  ('CRITICAL', '?') -> 410
+  ('ERROR', '?') -> 173
+  ('INFO', '?') -> 57
+  ('EMERGENCY', '?') -> 1
+  last_row={"ts": "2026-11-25T19:59:33.172823", "pid": 66168, "origin": "alert_manager", "alert_id": "agi_alert_action:2026-11-25T19:59:33.171812", "alert_type": "agi_alert_action", "severity": "WARNING", "symbol": "", "message": "现货持币种类 74 超过上限 3，收敛现
+control_audit rows=12 mtime=17:10:26
+  keys=['action', 'payload', 'request_id', 'result', 'source', 'ts']
+   {'ts': 1795269309.6436493, 'action': 'kill_switch_toggle', 'request_id': '5090a7bf60844c8f8b8c92c497287460', 'result': 'disabled'}
+  keys=['action', 'payload', 'request_id', 'result', 'source', 'ts']
+   {'ts': 1795415137.3324552, 'action': 'kill_switch_toggle', 'request_id': 'c9ff6eeef5c741769c6c8f7de376ffda', 'result': 'disabled'}
+  keys=['action', 'payload', 'request_id', 'result', 'source', 'ts']
+   {'ts': 1795583355.145698, 'action': 'kill_switch_toggle', 'request_id': '2814d2ed9cfd48c898f5123f0ae7c377', 'result': 'disabled'}
+  keys=['action', 'payload', 'request_id', 'result', 'source', 'ts']
+   {'ts': 1795589886.2110045, 'action': 'kill_switch_toggle', 'request_id': '7fbe2d9d9a8f41678fd48b52aafc920b', 'result': 'disabled'}
+  keys=['action', 'payload', 'request_id', 'result', 'source', 'ts']
+   {'ts': 1795591030.1310763, 'action': 'kill_switch_toggle', 'request_id': 'fcd0647ca4c34cccb7e6ab8bc3e4ef9d', 'result': 'enabled'}
+  keys=['action', 'payload', 'request_id', 'result', 'source', 'ts']
+   {'ts': 1795597826.0198438, 'action': 'kill_switch_toggle', 'request_id': '49f61f3ea9534f7697af2eb77af410df', 'result': 'enabled'}

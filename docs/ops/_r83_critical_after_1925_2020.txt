@@ -1,0 +1,29 @@
+delivery_ledger_today_rows=1677
+delivery_ledger_today_pairs=[(('WARNING', 'no_channel_configured'), 1032), (('CRITICAL', 'no_channel_configured'), 248), (('ERROR', 'no_channel_configured'), 175), (('CRITICAL', 'logged_only'), 164), (('INFO', 'no_channel_configured'), 57), (('EMERGENCY', 'no_channel_configured'), 1)]
+delivery_ledger_today_sum_pairs=1677
+delivery_ledger_today_CRIT=412 EMERG=1
+delivery_ledger_channels_seen={'[]': 1677}
+window_rows_all=92 window_CRIT_EMERG=6
+window_by_type=[(('CRITICAL', 'LOG_CRITICAL'), 3), (('CRITICAL', 'agi_alert_action'), 2), (('CRITICAL', 'position_sync_degraded'), 1)]
+window_distinct_alert_ids=6
+window_delivery={'no_channel_configured': 3, 'logged_only': 3}
+  row ts=2026-11-25 19:29:23.903990 type=agi_alert_action delivery=no_channel_configured msg=开仓执行链路不可用，AGI 保持开仓 fail-closed：trading_gate_closed:patrol_api_failed
+  row ts=2026-11-25 19:29:45.017728 type=LOG_CRITICAL delivery=logged_only msg=Position synchronization degraded after 3 consecutive failures; new entries must be blocked
+  row ts=2026-11-25 19:29:45.017728 type=position_sync_degraded delivery=no_channel_configured msg=持仓同步连续 3 次失败，开仓闸门已关闭（最近错误：TimeoutError: ）
+  row ts=2026-11-25 19:31:01.322213 type=LOG_CRITICAL delivery=logged_only msg=[ALERT-CRITICAL] account_unreachable: 无法获取账户信息
+  row ts=2026-11-25 20:02:01.807735 type=LOG_CRITICAL delivery=logged_only msg=[ALERT-CRITICAL] account_unreachable: 无法获取账户信息
+  row ts=2026-11-25 20:04:34.155386 type=agi_alert_action delivery=no_channel_configured msg=开仓执行链路不可用，AGI 保持开仓 fail-closed：trading_gate_closed:patrol_api_failed
+log_CRIT_lines_in_window_by_file={'error_2026-11-25.log': 9, 'main_stderr_20261125.log': 9, 'trading_2026-11-25.log': 9}
+log_CRIT_lines_in_window_total=27  (同一事件镜像到多个文件，不作单一分母)
+log_CRIT_distinct_normalized=10
+  error_2026-11-25.log :: 2026-11-25 19:29:23.901 | CRITICAL | engine    | pid=66168 | - | monitoring.alert_manager:send_alert:117 - Alert [agi_alert_action]: 开仓执行链路不可用，AGI 保持开仓 fail-closed：trading_gate_clo
+  error_2026-11-25.log :: 2026-11-25 19:29:23.902 | CRITICAL | engine    | pid=66168 | - | monitoring.alert_manager:send_alert:144 - [alert-delivery] CRITICAL 告警无投递通道（provider 未配置）: agi_alert_action: 开仓执行链路
+  error_2026-11-25.log :: 2026-11-25 19:29:45.016 | CRITICAL | engine    | pid=66168 | - | core.position_manager:_record_sync_failure:445 - Position synchronization degraded after 3 consecutive failures; ne
+  error_2026-11-25.log :: 2026-11-25 19:29:45.017 | CRITICAL | engine    | pid=66168 | - | monitoring.alert_manager:send_alert:117 - Alert [position_sync_degraded]: 持仓同步连续 3 次失败，开仓闸门已关闭（最近错误：TimeoutError: ）
+  error_2026-11-25.log :: 2026-11-25 19:31:01.322 | CRITICAL | engine    | pid=66168 | - | risk.adaptive_controller:_alert:1287 - [ALERT-CRITICAL] account_unreachable: 无法获取账户信息
+  main_stderr_20261125.log :: 2026-11-25 19:29:23 | CRITICAL | monitoring.alert_manager:send_alert:117 | - | Alert [agi_alert_action]: 开仓执行链路不可用，AGI 保持开仓 fail-closed：trading_gate_closed:patrol_api_failed
+  main_stderr_20261125.log :: 2026-11-25 19:29:23 | CRITICAL | monitoring.alert_manager:send_alert:144 | - | [alert-delivery] CRITICAL 告警无投递通道（provider 未配置）: agi_alert_action: 开仓执行链路不可用，AGI 保持开仓 fail-closed：tra
+  main_stderr_20261125.log :: 2026-11-25 19:29:45 | CRITICAL | core.position_manager:_record_sync_failure:445 | - | Position synchronization degraded after 3 consecutive failures; new entries must be blocked
+  main_stderr_20261125.log :: 2026-11-25 19:29:45 | CRITICAL | monitoring.alert_manager:send_alert:117 | - | Alert [position_sync_degraded]: 持仓同步连续 3 次失败，开仓闸门已关闭（最近错误：TimeoutError: ）
+  main_stderr_20261125.log :: 2026-11-25 19:31:01 | CRITICAL | risk.adaptive_controller:_alert:1287 | - | [ALERT-CRITICAL] account_unreachable: 无法获取账户信息
+repo=E:\新建文件夹\okx_quant_trading

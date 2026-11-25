@@ -284,10 +284,16 @@ def test_only_the_cli_and_the_consumers_reference_the_channel():
 
     分母按**生产树**算（`tests/` 排除）：本文件自己是这条通道的判据，把它算进闭集会让
     「新加一个测试」变成门禁漂移，而 trackedness 本身是事后属性。
+    `utils/manual_control_gate.py` 是键集合/回执词表的**定义处**（只在文档串里提到文件名，
+    本身不读写磁盘），它是这条闭集的第三条腿；缺了它，闭集就退化成「只有调用方、没有尺」。
     """
     out = subprocess.run(["git", "-C", ROOT, "grep", "-l", "risk_control.json", "--", "*.py"],
                          capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
     files = sorted(f for f in out.split() if not f.startswith("tests/"))
     assert files == ["risk/global_risk.py",                  # 唯一消费点
                      "scripts/ops/_r83_livestate_probe.py",  # 只读枚举，不写
-                     "scripts/reset_trading.py"], files       # 唯一带令牌的写侧
+                     "scripts/reset_trading.py",             # 唯一带令牌的写侧
+                     "utils/manual_control_gate.py"], files   # 判据定义处（无磁盘读写）
+    with open(os.path.join(ROOT, "utils", "manual_control_gate.py"), encoding="utf-8") as f:
+        gate_src = f.read()
+    assert "open(" not in gate_src and "makedirs" not in gate_src, "尺子自己会写盘＝第二个写点"

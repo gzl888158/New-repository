@@ -326,10 +326,21 @@ ENGINE_FAKE_EQUITY = '            total_equity = float(account_data.get("totalEq
 
 
 def test_fake_equity_sites_are_a_declared_closed_set():
+    """假分母站点是封闭集，且**分母口径**必须写明（#374）。
+
+    `git grep` 只搜已入库文件：本文件为了红证把那行源码原样抄成 `ENGINE_FAKE_EQUITY`，
+    未入库时它恒不在分母里 ⇒ 判据「恒绿」，`1ec7fd2` 入库当天立刻自指（21:59 全量回归实测）。
+    所以这里不悄悄排除，而是把两侧各钉死：生产面只许 `dashboard/engine.py`，
+    测试面只许本文件——再有人抄这行，就会顶到 `measured` 这条断言上。
+    """
     out = subprocess.run(["git", "-C", ROOT, "grep", "-l", 'get("totalEq", 1)', "--", "*.py"],
                          capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
-    files = sorted(out.split())
-    assert files == ["dashboard/engine.py"], f"假分母站点集合变了：{files}"
+    hits = sorted(out.split())
+    prod = [f for f in hits if not f.startswith("tests/")]
+    measured = [f for f in hits if f.startswith("tests/")]
+    this_file = os.path.relpath(__file__, ROOT).replace(os.sep, "/")
+    assert prod == ["dashboard/engine.py"], f"假分母生产站点集合变了：{prod}"
+    assert measured == [this_file], f"测试面自指集合变了（新抄这行的文件要在此披露）：{measured}"
     assert ENGINE_FAKE_EQUITY in _src("dashboard/engine.py"), \
         "engine.py 那行已被改动，请把 #371 的披露一并更新"
 

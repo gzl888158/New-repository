@@ -588,3 +588,20 @@ r80 的 `authorize_toggle`/`disable_proof` 只覆盖 HTTP 面（`/api/kill_switc
 
 证据原件：`docs/ops/_r82_r81_event_capture.txt`（13,509 字节，含伪造历史条目原文、diff、reason_code 分布、进程表与指纹读数）。
 
+
+## 一〇七、第 82 轮·追加取证：**激进配置不是纸面状态——它此刻正在产出真实信号，而中间只剩 L0 一道门**
+
+原件：`docs/ops/_r82_aggressive_pressure_probe.txt`（只读，sqlite `mode=ro` ＋ 日志扫描，不写 `data/`）。
+
+当前实例（pid 66168，16:27:26 装载）自启动以来：`Spot Grid BUY signal` **11 条**（ARB 0.1094×32.01、XRP 0.9231×4.41、SUI 0.6417×6.50……），`Spot Grid built`（网格重建）**51 条**，`Adjusting spot grid for SUI-USDT` 持续出现——即 r81 台账里那句「SpotGridStrategy 15:39 后零 tick」在 16:27 之后**已经不成立**，策略在跑。
+
+两个窗口的拦截归因（`order_attempts.reason_code`）：
+
+| 窗口 | spot_grid／SUI 信号的去向 | 全账户信号被拦原因（前四名） |
+|---|---|---|
+| 16:28–17:09:55（双门大开） | `capital_focus_strategy_not_focused` 22、`range_bound` 9、`rule_risk_min_margin` 8、`capital_focus_symbol_not_focused` 5 | `capital_focus_symbol_not_focused` 77、`high_value_symbol_low_equity` 35、`rule_risk_min_margin` 30、`capital_focus_strategy_not_focused` 22 |
+| 17:10:30–（我重申之后） | **`risk_gate_blocked:L0_kill_switch` 17**、`range_bound` 3、`high_value_symbol_low_equity` 1 | **`risk_gate_blocked:L0_kill_switch` 44**、`high_value_symbol_low_equity` 13、`bear_case_threshold` 1 |
+
+读法（严格按 r80 立的尺）：双门大开那 42 分钟里，真正挡住开单的是**焦点锁定本身**（`capital_focus_*_not_focused` 99 次）＋权益过低＋最小保证金，而不是安全门；一旦焦点与阈值被 r81 那份 fail-open 补丁打通（`capital_focus_no_eligible_strategy` 已归零），剩下的防线就只有 L0 与暂停——而这两道门正是被手写状态文件解除的那两个。**这就是我把「r81 是否您授权」列为最高优先级裁定的原因：技术前提（白名单）刚刚具备，进攻路径上却装着一段没过门禁、把「查不到就不开仓」改成「查不到也开仓」的代码。**
+
+我这一轮的边界不变：只重申门、只取证、不回滚他人提交、不再重启、不下任何开仓令。

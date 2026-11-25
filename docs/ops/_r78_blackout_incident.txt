@@ -163,3 +163,38 @@
    （≈36 笔/分钟，明显不是本次启动的量）。r78 的 scope 常量 + since-boot 出口装载后，
    这一处与 `signal_flow_stats.json` 同时受益；**装载前任何盘上 totals 都不得按本次启动解读**
    ——这正是 r77 队列 ① 要的归因出口，本轮靠 60 s 源做了差值，但差值只在两源同源时成立。
+
+──────────────────────────────────────────────────────────────────────
+六、09:28:47 收口前复测（只读，零动作；同一探针第 5 次采样）
+──────────────────────────────────────────────────────────────────────
+探针 `r78_close_probe.py`（临时目录，不入库；DB 走 mode=ro URI）测得：
+
+  KILLSWITCH mtime 11-25 04:38:59 enabled=True by=risk_monitor:margin   ← 与第二节同值，未动
+  RISK       mtime 11-25 09:28:27 is_paused=True dd=0.007797388714021966（引擎周期写＝存活）
+  HEARTBEAT  mtime 11-25 09:28:44
+  FUNNEL-DISK mtime 11-25 04:33:36 totals candidate=32,479 published=32,365 publish_failed=108
+  OBS60S      updated_at 11-25 09:27:19 totals candidate=32,480 published=32,366 publish_failed=108
+              source_rejected 160,806（disk 160,788）received 33,895 signal_rejected 31,933
+              executor_queued 1,891 order_rejected 1,396 exchange_open_accepted 125 全部未变
+  DELIVERY    mtime 09:28:42 全文件 6,544 行（09:0x 时 6,509）窗内(≥04:33) 498 行（前值 463）
+              no_channel_configured 439（前值 408）／logged_only 59（前值 55）⇒ 外部送达仍 **0**
+  ORDERS      orders.db 今日 0 笔（epoch 谓词 >=1795536000，now=1795570127）全表 13,392 行
+              max(create_time)=1795229768.32 ⇒ 11-21 10:56:08；trading.db.active_orders 0 行
+  REACH       env_proxy → URLError timed out；7897 → SSL UNEXPECTED_EOF_WHILE_READING；
+              direct → URLError timed out  ⇒ 09:28 仍三路全废，且失败形态由「TLS 被重置」
+              变成「连接超时」（7897 仍 EOF）——两种形态都指向出口，不指向本仓库代码路径
+
+三条判读收紧（不改判据，只把窗口延长）：
+
+  1) 漏斗：04:33:36 → 09:27:19 跨 **293.7 min**，candidate 仍 **+1**／published **+1**／
+     publish_failed **+0**。第五节说「≈0.23 笔/小时」是用到 08:59:54 的；本窗延到 09:27:19 后
+     ≈**0.20 笔/小时**，且**最近 27.4 分钟增量为 0**（32,480→32,480）。
+     ⇒ 第三节那个「mtime 停更只给上界」的教训在这里反向起作用：60 s 源证明的不是「<25 笔」，
+       是**实测 0 笔**（该源每 60 s 无条件重写，无 dirty 阈值），这条比第五节更强。
+  2) 送达：窗内留痕由 463 → **498** 条（+35/28 min，≈75 条/小时），外部送达连续两次采样均为 **0**
+     ⇒ #340 的口径成立且不是偶发读数；同时说明「留痕面」在按节拍增长，缺的只有通道。
+  3) 断连时长：按 trading sink 起点 00:12:40 计 ≈**9.3 h**，按 system sink 起点 04:33:57 计 ≈**4.9 h**，
+     两者都「仍在发生」⇒ 歧义照旧登记，不作单一结论。
+
+资金面结论不变：`is_paused=true` ＋ KillSwitch armed 双保险在位，本窗订单 **0**，
+r77/r78 的提交（`5a2ce68`／`f286807`／`13fd09e`／`a4b9233`）**仍未装载**。

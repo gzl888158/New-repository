@@ -1,0 +1,54 @@
+OKX 出口/鉴权分段 + KillSwitch 解除回滚实测  2026-11-25T13:22:16+0800
+取证方式：curl 公端点、只读扫日志、只读 JSON/DB 读数；零写盘、零下单、未改动任何闸门
+
+--- 1) 传输层（公端点，无需签名）---
+  via 127.0.0.1:7897   code=000 time=5.011483
+  direct               code=200 time=0.708159
+
+--- 2) 鉴权层（私端点：50110 = 出口 IP 不在 API key 白名单）---
+  扫描窗口=末尾 38 MB（185k+ 行），被拒 IP 分布（多源字面量，按 IP 拆开报，不取其一）：
+    2a13:a5c6:1ff1:280f:c1:11ff:fe8d:956d      次=15525  首=2026-11-25 11:18:32.701 末=2026-11-25 13:22:22.392
+    2a06:a005:87f:ffff::102                    次=920    首=2026-11-25 11:33:04.698 末=2026-11-25 13:21:34.869
+    144.48.80.226                              次=676    首=2026-11-25 11:20:31.965 末=2026-11-25 13:15:16.781
+    103.76.86.99                               次=322    首=2026-11-25 11:20:15.874 末=2026-11-25 13:11:28.668
+    154.64.226.146                             次=181    首=2026-11-25 11:19:46.264 末=2026-11-25 13:09:17.642
+    112.120.14.36                              次=162    首=2026-11-25 11:18:18.262 末=2026-11-25 11:23:41.409
+    2401:ce20:6::5                             次=72     首=2026-11-25 11:21:25.406 末=2026-11-25 11:22:06.556
+    186.158.183.8                              次=46     首=2026-11-25 13:20:48.984 末=2026-11-25 13:22:04.292
+    2a06:f902:4001:100::bf1d:aafe              次=26     首=2026-11-25 13:21:39.230 末=2026-11-25 13:22:21.504
+    155.254.124.201                            次=16     首=2026-11-25 11:37:07.362 末=2026-11-25 11:39:35.438
+  涉及的 key 名：{'***okx_api_key_6***': 595, '***okx_api_key***': 15717, '***okx_api_key_1***': 3, '***okx_api_key_2***': 9, '***okx_api_key_7***': 1622}
+  ⇒ 出口不是单一 IP：引擎自带代理轮换（日志字面量 `Proxy http://127.0.0.1:7897 disabled for 60.0s (cycle=1, fail_count=3, hard_fail=False), switching to next proxy`），加白名单一个 IP 不收敛。
+  最早一条 50110（含 pid）：2026-11-25 11:18:18.262 | DEBUG    | engine    | pid=66360 | - | core.okx_client:_make_request:1248 - HTTP 401 from /api/v5/trade/orders-algo-pending?ordType=conditional:
+
+--- 3) 引擎侧后果（#354 引信）---
+  _initialize_equity 失败行=202  Initial equity: 成功行=0
+  重试节拍：risk/global_risk.py:205 设 `_equity_init_retry_at = monotonic() + 30`，:268-274 监视循环内重试 ⇒ 白名单一旦放行，暂停在 <=30 s 内被自动解除（#354）
+  risk_status: is_paused=True pause_reason='Equity baseline unavailable; trading remains paused' current_equity=0.0 peak=0 effective_peak=0 age=2.3s
+
+--- 4) KillSwitch 解除→回滚全链（本轮实盘事件，非我发起）---
+  现态 enabled=True enabled_by='risk_monitor:margin' triggered_at='2026-11-25T13:14:25.357403' mtime=13:14:25
+    2026-11-23T14:25:37.327903 disable by=dashboard        dashboard_web
+    2026-11-25T04:38:59.464826 enable  by=risk_monitor:margin realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency
+    2026-11-25T13:09:15.145698 disable by=dashboard        dashboard_web
+    2026-11-25T13:14:25.357403 enable  by=risk_monitor:margin realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency
+  data/control_commands.jsonl 末行 request_id=2814d2ed9cfd48c898f5123f0ae7c377 action=kill_switch_toggle ts=13:08:44 result=- payload={"enable": false, "reason": "dashboard_web", "by": "dashboard", "requested_at": "2026-11-25T13:08:44.634661", "timestamp": 1795583324.634662}
+  data/control_audit.jsonl 末行 request_id=2814d2ed9cfd48c898f5123f0ae7c377 action=kill_switch_toggle ts=13:09:15 result=disabled payload={"enable": false, "reason": "dashboard_web", "by": "dashboard", "requested_at": "2026-11-25T13:08:44.634661", "timestamp": 1795583324.634662}
+  唯一发起方：static/dashboard_v2.html:2674 `toggleKillSwitch(btn)`（onclick + confirm 弹窗）⇒ 无自动调用路径；13:08:44 的 disable 需要人在浏览器点两下（按钮＋确认）
+  解除生效 2026-11-25T13:09:15.145698 → 引擎回武装 2026-11-25T13:14:25.357403 ＝ **310.2 s 空窗**；期间 risk_margin 告警 hits=1/2 被去抖
+
+--- 5) 空窗内资金面（只读）---
+  orders 今日(>=1795536000)=0 全表=13392 max=11-21 10:56:08
+  order_attempts 空窗内(13:08:44→13:14:25)=0 今日=0
+  active_orders=0  equity_curve 末行=2026-11-25T13:21:26.757394
+  ⇒ 310 s 里拦住开仓的是引擎自按的权益基准暂停（#354 的 is_paused=true），不是 KillSwitch
+
+--- 6) 告警投递（今日；谓词按实际渲染 `"ts": "2026-11-25T...` 取，不带闭引号）---
+  今日行数=1066 投递分布={'no_channel_configured': 968, 'logged_only': 98} 外部送达=0
+  CRITICAL=279；其中 KillSwitch 相关=3
+  order_api_patrol_failed=130  reconciliation_mismatch=109
+  样例（解除/回武装各一条）：
+    2026-11-25T04:38:59.474425 CRITICAL ⛔ KillSwitch 已启用 — 所有开仓已暂停｜全局开仓暂停开关已启用（平仓照常放行）。原因: realtime_risk risk_ delivery=no_channel_configured
+    2026-11-25T13:09:15.181941 INFO ✅ KillSwitch 已解除 — 开仓恢复｜全局开仓暂停开关已解除。原因: dashboard_web，操作者: dashboard delivery=no_channel_configured
+    2026-11-25T13:14:25.371607 CRITICAL ⛔ KillSwitch 已启用 — 所有开仓已暂停｜全局开仓暂停开关已启用（平仓照常放行）。原因: realtime_risk risk_ delivery=no_channel_configured
+  （先前一版把整行按 `"2026-11-25"` 精确匹配，得到 今日行数=0 —— 那是假干净，真实渲染是 `"ts": "2026-11-25T…"`；已按 startswith 重测）

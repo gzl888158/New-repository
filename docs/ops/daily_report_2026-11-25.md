@@ -283,6 +283,80 @@ epoch；测得 `now=1795566258.80`），全表 13,392 行、`max(create_time)`=1
 
 ### 7. 附带风险
 - `logs/trading_2026-11-25.log` 已达 **101,838,182 字节 / 463,501 行**，其中 401 重复刷屏占主导；出口不修复时磁盘与日志可读性会继续恶化。
+- **本节 §5 的「把 144.48.80.226 加入白名单」已被下面第 79 轮 §3 证伪并作废**：同一时刻被拒的出口 IP 有 10 个，单加一个不收敛。请以 §3 的结论为准。
+
+## 一〇二、第 79 轮·账户数据对齐批（#341 可达性出口 ＋ #342 来源列 ＋ #344/#345/#346/#347/#350/#351/#352/#353 一把尺 ＋ #354 暂停所有权）：**对齐的堵点不是代理死了，是签名请求的出口 IP 不在白名单——而白名单一放行，交易就会自己恢复**
+
+> **并发说明（须先读）**：本节与上面 §一〇一（另一会话于 13:16／13:26 提交 `58596b6`／`3511e07`）是**同一轮的两条工作面**，不重复：那一节做的是「长期无开单的根因＝私有接口 401」与出口 IP 采样清单（`docs/ops/sakuracat_whitelist_2026-11-25.txt`），本节做的是**判据、只读出口、装载证明与 #354 的暂停所有权**。两份数字有一处**必须对齐**：那份清单按「连续 3 次采样稳定」给出当前出口 2 个（`206.237.119.244`／`2a13:a5c6:…:956d`）＋历史 2 个（`144.48.80.226`／`89.36.162.39`），而本节 §3 从 11:18 起 38 MB 引擎日志里数出**被拒出口 10 个**、涉及 key 名 5 个——两者不矛盾（3 次采样是瞬时快照，日志是全天普查），但**结论不同**：按 2 个 IP 加白名单会重新漂回来。取舍见 §3 末（#357）。那两份提交只动 `docs/`，未动任何 `.py`（`git diff --name-only d81d190..3511e07` 全为 docs），故本节 §6 的背书仍对生产树成立。
+
+
+### 1. 结论（三句话）
+1. **装载栈首次可事后复核**：`GET /api/system/boot_fingerprint` 实盘回 `disk=44893e8 / current=d81d190 / matches_head=false`，r78 的两条只读出口 200、r79 的两条 404 ⇒ **r77＋r78 已装载**（boot 11:23:24.240，engine pid **78012**），**r79 已提交未装载**。#330 补的正是 r76 三类装载证明里唯一不可事后复核的 A 类，本轮第一次真正用上。
+2. **#354（本轮最重）**：现行 `is_paused=true` 的理由串是引擎自锁串 `Equity baseline unavailable; trading remains paused`，而解除条件写死在 `risk/global_risk.py:196-199` 与 `:271-274`——账户权益一读通就 `_is_paused=False`、理由清空，重试节拍 `:205` 是 **30 s** ⇒ **「保持暂停」这条命令会在鉴权恢复的那一刻静默失效，且没人下过这道令**。本批只让它可见，不改行为（改行为属安全取向变更，须运营者下令）。
+3. **对齐差最后一段路，而那一段在运营者手里**：传输层已恢复（代理 200），签名层 401/50110；被拒出口 IP 有 10 个、涉及 5 个 key 名 ⇒ 不是「加一个 IP」能解决的。
+
+### 2. 事件（不是我的动作，须运营者知情）
+13:08:44 有人从看板网页解除了 L0 KillSwitch，13:14:25 引擎自行回武装。全链留痕 `docs/ops/_r79_egress_auth_probe.txt` §4：
+- `data/control_commands.jsonl` 末行 `request_id=2814d2ed9cfd48c898f5123f0ae7c377 ts=13:08:44.634661 payload={"enable": false, "reason": "dashboard_web", "by": "dashboard"}`；`control_audit.jsonl` 同 request_id `result=disabled ts=13:09:15`（**30.5 s** ＝ 引擎控制面轮询节拍）。
+- 唯一发起方是 `static/dashboard_v2.html:2674 toggleKillSwitch(btn)`——`onclick` ＋ `confirm()` 弹窗，**没有自动调用路径**，即这是人在浏览器点了两下。这与现行令「KillSwitch 不得由人解除」冲突。
+- 空窗 **310.2 s**（13:09:15.145698 → 13:14:25.357403）；期间 `Risk alert: margin = 100.00% [emergency]` 在 13:09:23 被去抖（`hits=1/2`），13:14:25 满足去抖后 `Mitigation dispatch: emergency_stop for risk_margin -> L0 KillSwitch 冻结新开仓`。
+- **空窗内资金面为零**：`orders` 今日 0（epoch 谓词 `>=1795536000`，全表 13,392，max 11-21 10:56:08）、`order_attempts` 空窗内 **0**、今日 **0**、`active_orders` **0** 行。
+- **但拦住开仓的不是 KillSwitch**：那一刻 KillSwitch 是关的。真正拦住的是 #354 说的引擎自按权益基准暂停（`is_paused=true` 全程成立）。⇒ 「零下单」不能归因给「闸门完好」；这条已进谓词规则。
+- 事件的可观测性：`kill_switch_disabled` 告警只有 **INFO** 级，投递 `no_channel_configured`（登记 **#356**）——削弱安全的动作既不升格、也无通道、审计里也只有字面量 `by=dashboard` 不含真实身份 ⇒ 事后无法归因到人。
+
+### 3. 出口/鉴权分段实测（#341 的第一次实盘读数）
+- 传输层：`config_okx_proxy` **200 / 516.7 ms**、`env_https_proxy` **200 / 598.5 ms**、`direct` **ConnectTimeout** ⇒ 分母 3、`egress_reachable=true`、`egress_path=config_okx_proxy`（`data/exchange_reachability_status.json`，recorded_at 13:24:12，writer_pid 82812）。
+- 签名层：`auth_check` = HTTP **401** / code **50110** / `Your IP 2a13:a5c6:1ff1:280f:c1:11ff:fe8d:956d is not included in your API key's *** IP whitelist` ⇒ `verdict=ip_not_whitelisted`。
+- **多出口，不是一口**（38 MB 窗＝185,791 行内按 IP×key 拆开统计）：`2a13:a5c6…:956d` **15,525** 次（首 11:18:32.701 末 13:22:22.392）、`2a06:a005:87f:ffff::102` 920、`144.48.80.226` 676、`103.76.86.99` 322、`154.64.226.146` 181、`112.120.14.36` 162、`2401:ce20:6::5` 72、`186.158.183.8` 46（首 13:20:48，新出现的节点）、`2a06:f902:4001:100::bf1d:aafe` 26、`155.254.124.201` 16；涉及 key 名 `okx_api_key` 15,717 / `okx_api_key_7` 1,622 / `_6` 595 / `_2` 9 / `_1` 3。
+- **最早一条 50110 在 11:18:18.262、pid=66360（重启前的引擎）** ⇒ 白名单拒绝早于本轮任何节点操作，不是切节点切出来的。
+- **引擎自己的代理轮换是空转的**：`config.yaml` `okx.proxy_list` 长度 **1**（`http://127.0.0.1:7897`），`core/okx_client.py:117-124` 只在 `len>1` 时才换索引 ⇒ 多出口来自 mihomo 在同一个 7897 监听器上**按连接选节点**，不是引擎行为。实证：`curl -x 7897 https://api.ipify.org` 三次都是 IPv4 `206.237.119.244`，而同一时刻签名请求从 IPv6 `2a13:…` 出去。
+- ⇒ 运营者侧可执行的两条路（登记 **#357**）：① 把看板「节点选择」钉到**单个**节点，再用签名请求（不是 ipify）复核实际出口，把 v4/v6 都加进白名单；② 或者维持轮换、按整段加白。**必须知悉的副作用**：鉴权一旦通过，#354 会在 ≤30 s 内静默解除暂停——想继续暂停就得同时重申运营者暂停，否则「保持暂停」与「对齐」在当前代码下互斥。
+- 引擎侧代理健康：今日 `Proxy http://127.0.0.1:7897 disabled for 60.0s (cycle=1, fail_count=3, hard_fail=False), switching to next proxy` **56** 次——`hard_fail=False` 说明是超时类软故障，不是端口死亡。
+
+### 4. 一把尺的量出来的账户对齐形状（`docs/ops/_r79_account_align_probe5.txt`，exit=1，缺口 4，分歧 9）
+- **#342** `equity_curve` 末行 13:18:20 `source=None`、`data_source_column_absent` ⇒ r79 未装载，来源不可判（装载后该列才存在）。
+- **#172** 同刻多写 10 组、rate 口径不同 **10** 组（04:33:49.023710 两行 `rate=1.0` 看板 / `rate=0.0` 引擎）。
+- **#344/#298** 一致性**不可判**：可比 1/2 张，`risk_status=True`(age 5.5 s) vs `global_state=False`(15.1 s, authority=None)，KillSwitch 武装另计 True。
+- **#345** 预算分母 `total_equity=52.0` ＝ config 常量（`matches_configured_capital=True`），实测基准 29.4297 ⇒ 比值 **1.7669**，单笔上限 1.04 USDT。
+- **#350** 划转 118 次合计 −1023.113389；**未吸收流出 −121.726892 / 流入 ＋299.431912**（已吸收 −1200.818409），72 h 窗内 2 次；基准原地不动最长 **13** 行。逐条可核：11-22 22:28:13 那笔 −121.726892 后基准 163.52326069808933→**纹丝不动**，而该行 `okx_total_pnl=-162.99435`。
+- **#351** `initial_capital` 在 1,243 行里换 **134** 次值，其中 **26** 次资金流解释不了（最近 11-24 08:16:11：0.5288→30.0284）。
+- **#346** 峰值锚点 **0** 而 72 h 窗内 **4,021** 行交易所实测（最大 **124.52690089245334**）、同窗未吸收流出 −121.726892 ⇒ 回撤阶梯此刻是瞎的。
+- **#347** `account_history` 末行停在 04:33:49.023710，比 `equity_curve` 落后 **31,471 s**（门槛 300 s）＝冻结。
+- **#352** 权益基准**从未建立**：`current_equity=0.0 / peak=effective_peak=0 / available_balance=None / pause_reason=自锁串`；同窗 `_initialize_equity` 失败 **202** 行、`Initial equity:` 成功 **0** 行。
+- **#353** `risk_budget_state.json` 形状 = `adaptive_risk_budget`（记录 13:18:08），另一写主 `risk_budget_engine` 的 snapshots 此刻缺席 ⇒ 两个写主交替覆盖的风险仍在（`risk/adaptive_controller.py:194`、`risk/risk_budget_engine.py:1589/1623`、看板读侧 `dashboard/risk_budget_routes.py:626` 用 CWD 相对 `./data/…`）。
+- 本窗实测还抓到一条 **conftest 归因缺口**：`risk_budget_state.json` 在测试会话里被报 `polluted_not_restored`，但该文件**不含 pid 字段** ⇒ 无法区分「测试写的」与「引擎周期写的」。这是 #353 的实盘延伸，登记入队列。
+
+### 5. 本轮交付
+- **一把尺、两个渲染面**：`utils/account_alignment.py::alignment_report()` 同时供 `scripts/ops/account_align.py` 与 `dashboard/alignment_routes.py` 两条只读出口（`GET /api/system/account_alignment`、`GET /api/system/exchange_reachability`），测试 `test_exit_and_cli_share_one_ruler` 用整份 JSON `sort_keys` 字节级相等钉住「同一把尺」；出口契约与 #272/#318/#330 同形（读不到也回 200 并写进 `gaps`）。
+- 架构收敛：新增出口**没有**塞进 `dashboard/system_routes.py`（该文件 `register_routes` 行数回到 HEAD 原样），而是按 #321 方向新起模块；`utils` 不 import `configs`（路径由渲染侧注入），反向边保持 0。
+- **#354 判据**：`EQUITY_SELF_PAUSE_REASON` 常量、`equity_baseline_state` 新增 `is_paused`／`pause_owner`（`engine:equity_baseline`／`engine:other_reason`／`unknown:no_reason`）、`alignment_gaps` 的 #354 分歧行。
+- **#350 口径**：未吸收流按方向拆分（流出/流入分别报），并带 72 h 窗事件数；`capital_peak_reanchor` 把窗内实测/资金流测量提到 `peak=0` 早退之前（否则 #346 的「窗内有量而锚点为 0」永远报不出）。
+- **红证**（改前必红）：`docs/ops/_r79_pre_fix_red.txt`（#336/#342/#344 11/12）、`_r79_pre_fix_red2.txt`（9 failed ＋ 2 errors）、`_r79_pre_fix_red3.txt`（7 collection errors）；`test_341` 侧四条新反证（未注入常量不得写 `matches_configured_capital=False`、无路径时分母是缺口不是 `None`、锚点为 0 且窗内有量是独立分歧、窗计数是真数不是全表）。
+- 提交链：生产 `72ee95a` ＋ #354 `042c793` ＋ 基线重锚 `45f2b72` ＋ 引用更正 `d81d190`；测试 `3d5f33c` ＋ `a60edda`。
+
+### 6. 门禁与背书
+- 背书 **`7184 passed / 0 failed / 48 warnings in 727.49s (0:12:07)`**，`.err` **0 字节**，原件 `docs/ops/_regression_20261125_130201.txt`；marker `commit=d81d190`／`file_count=1055`，STAMP 13:02:02。
+- **算术自证**：上轮 7125 ＋ 本轮新增 **59** ＝ 7184。59 拆到文件：`test_172`＋3、`test_336_failclosed_reason_honesty`＋3、`test_341_account_alignment_reads`＋33、`test_341_exchange_reachability_exit`＋7、`test_342_equity_curve_provenance`＋3、`test_344_global_state_authority`＋4、`test_r79_alignment_exits_341_350`＋6；同批被改写的 `test_r78_load_proof_330_326.py` 用例数 **15→15 不变**（改的是前提，不是数量）。
+- `py_mutation_guard.py --marker … check` **CLEAN rc=0**；独立 mtime 反查：跟踪 `.py` 分母 **1054**、晚于 13:02:02 的 **0** 个；基线 mtime 12:55:51（早于起点）。
+- 四道门禁 PASS：复杂度 **500 文件／252,313 LOC**（基线在 `45f2b72` 内 12:55:51 重锚，早于 STAMP ⇒ 未违 #236）、超长函数 **101 不变**、包 **21／环 1**、反向边 **0**、blocking-rest **8/8**（敏感方法 40）。
+- **作废的两份回归（不是背书）**：12:47:56 那份 `NO-SUMMARY`（停在 51%，runner 自己声明不能当通过，且我在其运行期间保存过测试文件）；12:56:53 那份停在 41%，是**我自己叫停**——因为我发现 `EQUITY_SELF_PAUSE_REASON` 注释把理由串写入点写成 `:275`，而实测只有 `:203` 与 `:488`（`:275` 是初始化成功的 `logger.info`）。**宁可重跑 12 分钟，也不背书一份自己知道引用错了的树**；`d81d190` 顺带把「行号还在」从 `count>=2` 升级成逐行相邻断言 ＋ 写入点列表 `== [203, 488]`，行号漂移时测试自己变红。
+- 备份 `backup/pre_regression_r79c_20261125_125646` **VERIFY OK**（trading.db 93,474,816 B integrity ok／orders.db 13,392 行／json 47）。
+
+### 7. 本轮自捕（假干净第 5 形态）
+第一版取证把告警行按整串 `"2026-11-25"` 精确匹配，得到 **今日行数=0** ——真实渲染是 `"ts": "2026-11-25T…"`（引号后还有时分秒），于是那条谓词天天为 0。改成 `startswith` 后实数：**1066 行**＝`no_channel_configured` **968** ＋ `logged_only` **98**，**外部送达 0**，CRITICAL **279**，`order_api_patrol_failed` 130，`reconciliation_mismatch` **109**（内容形如「对账发现差异: 订单1个, 持仓1个」——在签名请求全 401 的现在，这个"对上了/没对上"的对手方数据根本读不到，告警却照常每几分钟刷一条）。作废的读数没有被删，改写规则已入谓词库。
+
+### 8. 本轮新增编号
+- **#355** 人为解除 L0（13:09:15）与引擎 310.2 s 后自行回武装——**事件登记，不改代码**；现行令「KillSwitch 不得由人解除」需运营者重申或撤回。
+- **#356** 解除动作仅 INFO 级、`no_channel_configured`、审计 `by=dashboard` 无真实身份 ⇒ 削弱安全的动作既不可见也不可归因（#340/#241 族）。
+- **#357** 白名单在多出口下不收敛（10 IP／5 key 实测），且 ipify 出口 ≠ 签名请求出口；修法在运营者侧（钉节点或整段加白），并须与 #354 一起决策。
+- **#354** 暂停所有权在引擎（判据已修，行为待令）。
+
+### 9. 队列
+1. **r79 装载**：仍建议**延后到鉴权问题解决之后**，且理由变了——不再是「boot 取不到账户数据」，而是「boot 取到账户数据的瞬间 #354 会静默解除暂停」。若要在 r79 装载后保持暂停，必须重启后立即重申运营者暂停（r76 于 17:57:35.054 就是这么做的）。
+2. 装载后要测：`GET /api/system/account_alignment` 与 CLI 字节级相等、`data_source` 列存在后 #342 的来源分布、`by_strategy` 是否仍空、`/api/system/boot_fingerprint` 是否等于 HEAD。
+3. #353 双写主收敛 ＋ 该文件加 `pid` 归因；#341 的 `direct` 路径在境内被墙时应记 `skipped` 而非失败（分母诚实）；#321 拆分债；B2/B3 仍未签。
+4. 激进交易：**本批零阈值改动**，队列与 §一〇〇·6 一致（先对齐、再谈放大），但**前置条件新增一条**：#354 与 #355 未决之前，「解除暂停」这件事的代码路径不该只有一条静默自动通道和一个网页按钮。
+
 
 ### 8. 附：SakuraCat 节点出口 IP 实测（2026-11-25 13:2x，只读/可恢复）
 - 控制口 `127.0.0.1:39797`（`com.vortex.helper`），`mixed-port=7897`，`mode=rule`（API 改 global 被客户端强制回 rule）。

@@ -1,0 +1,63 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\r79_red_wt3
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 6 items / 1 error
+
+tests\unit\test_r79_alignment_exits_341_350.py EEEEEE                    [100%]
+
+=================================== ERRORS ====================================
+_______ ERROR collecting tests/unit/test_341_account_alignment_reads.py _______
+ImportError while importing test module 'E:\新建文件夹\r79_red_wt3\tests\unit\test_341_account_alignment_reads.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Program Files\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_341_account_alignment_reads.py:19: in <module>
+    from utils.account_alignment import (account_history_writer_dedup,  # noqa: E402
+E   ModuleNotFoundError: No module named 'utils.account_alignment'
+_______ ERROR at setup of test_both_r79_exits_are_registered_on_the_app _______
+tests\unit\test_r79_alignment_exits_341_350.py:30: in client
+    import dashboard.alignment_routes as module
+E   ModuleNotFoundError: No module named 'dashboard.alignment_routes'
+_ ERROR at setup of test_route_account_alignment_answers_200_with_every_section _
+tests\unit\test_r79_alignment_exits_341_350.py:30: in client
+    import dashboard.alignment_routes as module
+E   ModuleNotFoundError: No module named 'dashboard.alignment_routes'
+_ ERROR at setup of test_route_account_alignment_on_an_unopenable_db_is_200_not_500 _
+tests\unit\test_r79_alignment_exits_341_350.py:30: in client
+    import dashboard.alignment_routes as module
+E   ModuleNotFoundError: No module named 'dashboard.alignment_routes'
+_ ERROR at setup of test_route_exchange_reachability_answers_without_touching_network _
+tests\unit\test_r79_alignment_exits_341_350.py:30: in client
+    import dashboard.alignment_routes as module
+E   ModuleNotFoundError: No module named 'dashboard.alignment_routes'
+_____________ ERROR at setup of test_exit_and_cli_share_one_ruler _____________
+tests\unit\test_r79_alignment_exits_341_350.py:30: in client
+    import dashboard.alignment_routes as module
+E   ModuleNotFoundError: No module named 'dashboard.alignment_routes'
+_ ERROR at setup of test_alignment_report_carries_no_credentials_in_its_gaps __
+tests\unit\test_r79_alignment_exits_341_350.py:30: in client
+    import dashboard.alignment_routes as module
+E   ModuleNotFoundError: No module named 'dashboard.alignment_routes'
+============================== warnings summary ===============================
+tests/unit/test_r79_alignment_exits_341_350.py::test_both_r79_exits_are_registered_on_the_app
+  E:\新建文件夹\r79_red_wt3\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+ERROR tests/unit/test_341_account_alignment_reads.py
+ERROR tests/unit/test_r79_alignment_exits_341_350.py::test_both_r79_exits_are_registered_on_the_app
+ERROR tests/unit/test_r79_alignment_exits_341_350.py::test_route_account_alignment_answers_200_with_every_section
+ERROR tests/unit/test_r79_alignment_exits_341_350.py::test_route_account_alignment_on_an_unopenable_db_is_200_not_500
+ERROR tests/unit/test_r79_alignment_exits_341_350.py::test_route_exchange_reachability_answers_without_touching_network
+ERROR tests/unit/test_r79_alignment_exits_341_350.py::test_exit_and_cli_share_one_ruler
+ERROR tests/unit/test_r79_alignment_exits_341_350.py::test_alignment_report_carries_no_credentials_in_its_gaps
+======================== 1 warning, 7 errors in 4.21s =========================

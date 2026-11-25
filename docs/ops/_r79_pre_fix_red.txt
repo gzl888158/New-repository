@@ -1,0 +1,151 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 12 items
+
+tests\unit\test_342_equity_curve_provenance.py FFF                       [ 25%]
+tests\unit\test_172_account_history_writer_dedup.py FFF                  [ 50%]
+tests\unit\test_344_global_state_authority.py FFF                        [ 75%]
+tests\unit\test_336_failclosed_reason_honesty.py .FF                     [100%]
+
+================================== FAILURES ===================================
+__________________ test_exchange_read_is_tagged_as_measured ___________________
+tests\unit\test_342_equity_curve_provenance.py:65: in test_exchange_read_is_tagged_as_measured
+    assert "data_source" in sql, "落盘 SQL 不带来源列（#342 未修）"
+E   AssertionError: 落盘 SQL 不带来源列（#342 未修）
+E   assert 'data_source' in '\n            INSERT OR REPLACE INTO equity_curve \n            (timestamp, total_equity, available_balance, used_mar..., :total_equity, :available_balance, :used_margin, :unrealized_pnl, :realized_pnl, :win_rate, :total_trades)\n        '
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:32.666 | WARNING  | data.trade_journal:_load_epoch_baseline:310 - _load_epoch_baseline 失败，降级为无过滤: the JSON object must be str, bytes or bytearray, not MagicMock
+2026-11-25 11:35:32.666 | INFO     | data.trade_journal:_load_history:485 - Loaded 0 historical trades, 0 equity points
+2026-11-25 11:35:32.666 | INFO     | data.trade_journal:_initialize_strategy_allocations:504 - Initialized strategy allocations: {'grid': 28.5}
+___________ test_fallback_carries_last_known_avail_not_a_derivation ___________
+tests\unit\test_342_equity_curve_provenance.py:81: in test_fallback_carries_last_known_avail_not_a_derivation
+    assert params["available_balance"] == pytest.approx(22.1180), (
+E   AssertionError: 回退行把可用余额推导成了 29.3925（与最后真读 22.1180 差 7.31，#342 未修）
+E   assert 29.3925 == 22.118 ± 2.2e-05
+E     
+E     comparison failed
+E     Obtained: 29.3925
+E     Expected: 22.118 ± 2.2e-05
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.208 | WARNING  | data.trade_journal:_load_epoch_baseline:310 - _load_epoch_baseline 失败，降级为无过滤: the JSON object must be str, bytes or bytearray, not MagicMock
+2026-11-25 11:35:33.210 | INFO     | data.trade_journal:_load_history:485 - Loaded 0 historical trades, 0 equity points
+2026-11-25 11:35:33.210 | INFO     | data.trade_journal:_initialize_strategy_allocations:504 - Initialized strategy allocations: {'grid': 28.5}
+_____________________ test_schema_adds_data_source_column _____________________
+tests\unit\test_342_equity_curve_provenance.py:95: in test_schema_adds_data_source_column
+    assert any("data_source" in a for a in alters), \
+E   AssertionError: equity_curve 无 data_source 迁移，历史行永远无法区分来源（#342 未修）
+E   assert False
+E    +  where False = any(<generator object test_schema_adds_data_source_column.<locals>.<genexpr> at 0x000001E7CE637850>)
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.224 | WARNING  | data.trade_journal:_load_epoch_baseline:310 - _load_epoch_baseline 失败，降级为无过滤: the JSON object must be str, bytes or bytearray, not MagicMock
+2026-11-25 11:35:33.224 | INFO     | data.trade_journal:_load_history:485 - Loaded 0 historical trades, 0 equity points
+2026-11-25 11:35:33.224 | INFO     | data.trade_journal:_initialize_strategy_allocations:504 - Initialized strategy allocations: {'grid': 28.5}
+_______________ test_stale_fallback_snapshot_is_not_reinserted ________________
+tests\unit\test_172_account_history_writer_dedup.py:82: in test_stale_fallback_snapshot_is_not_reinserted
+    assert conn.inserts() == [], "看板把 DB 回退快照又插回了主进程账本表（#172 未修）"
+E   AssertionError: 看板把 DB 回退快照又插回了主进程账本表（#172 未修）
+E   assert [('INSERT INT...7, 0.0, ...))] == []
+E     
+E     Left contains one more item: ('INSERT INTO account_history (id, timestamp, total_equity, available_balance, used_margin, unrealized_pnl, margin_rat...?, ?, ?, ?, ?, ?, ?)', ('2026-11-25 11:35:33.242742', '2026-11-25 11:35:33.242742', 29.4297, 22.118, 7.3117, 0.0, ...))
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.242 | DEBUG    | dashboard.engine:_maybe_persist_snapshot:1987 - Snapshot persisted: equity=29.43
+_______________ test_margin_rate_polarity_matches_main_process ________________
+tests\unit\test_172_account_history_writer_dedup.py:94: in test_margin_rate_polarity_matches_main_process
+    assert written == pytest.approx(7.3117 / 29.4297, abs=1e-6), (
+E   AssertionError: 写出的 margin_rate=0.7515537025521838 是反极性未用比率（#172 未修）
+E   assert 0.7515537025521838 == 0.24844629744781632 ± 1.0e-06
+E     
+E     comparison failed
+E     Obtained: 0.7515537025521838
+E     Expected: 0.24844629744781632 ± 1.0e-06
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.249 | DEBUG    | dashboard.engine:_maybe_persist_snapshot:1987 - Snapshot persisted: equity=29.43
+__________________ test_existing_timestamp_is_not_duplicated __________________
+tests\unit\test_172_account_history_writer_dedup.py:104: in test_existing_timestamp_is_not_duplicated
+    assert conn.inserts() == [], \
+E   AssertionError: 同 timestamp 2026-11-25 11:35:33.257705 已存在仍重复 INSERT（#172 去重未修）
+E   assert [('INSERT INT...7, 0.0, ...))] == []
+E     
+E     Left contains one more item: ('INSERT INTO account_history (id, timestamp, total_equity, available_balance, used_margin, unrealized_pnl, margin_rat...?, ?, ?, ?, ?, ?, ?)', ('2026-11-25 11:35:33.257705', '2026-11-25 11:35:33.257705', 29.4297, 22.118, 7.3117, 0.0, ...))
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.257 | DEBUG    | dashboard.engine:_maybe_persist_snapshot:1987 - Snapshot persisted: equity=29.43
+_______________ test_load_does_not_resurrect_boot_scoped_uptime _______________
+tests\unit\test_344_global_state_authority.py:54: in test_load_does_not_resurrect_boot_scoped_uptime
+    assert mgr.get(StateKey.SYSTEM_UPTIME) == boot_uptime, \
+E   AssertionError: load_state 把 uptime 回退成了 2026-07-22T13:23:00.239363（#344 未修）
+E   assert '2026-07-22T13:23:00.239363' == '2026-11-25T11:35:33.286754'
+E     
+E     - 2026-11-25T11:35:33.286754
+E     + 2026-07-22T13:23:00.239363
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.286 | INFO     | core.state_manager:__init__:122 - GlobalStateManager initialized
+2026-11-25 11:35:33.288 | INFO     | core.state_manager:load_state:317 - Global state loaded
+_________________ test_pause_authority_overrides_init_default _________________
+tests\unit\test_344_global_state_authority.py:61: in test_pause_authority_overrides_init_default
+    assert hasattr(GlobalStateManager, "set_pause_authority"), \
+E   AssertionError: 没有权威源注入入口，trading.paused 只能永远是默认值（#344 未修）
+E   assert False
+E    +  where False = hasattr(GlobalStateManager, 'set_pause_authority')
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.295 | INFO     | core.state_manager:__init__:122 - GlobalStateManager initialized
+__________________ test_unowned_key_is_not_asserted_as_fact ___________________
+tests\unit\test_344_global_state_authority.py:82: in test_unowned_key_is_not_asserted_as_fact
+    assert state.get(StateKey.TRADING_PAUSED) is None or StateKey.TRADING_PAUSED in unowned, \
+E   AssertionError: 无写主的 trading.paused 仍以确定值落盘，读者无法知道它是化石（#344 未修）
+E   assert (False is None or 'trading.paused' in set())
+E    +  where False = <built-in method get of dict object at 0x000001E7CE5D4980>('trading.paused')
+E    +    where <built-in method get of dict object at 0x000001E7CE5D4980> = {'system.health': 'healthy', 'system.uptime': '2026-07-22T13:23:00.239363', 'trading.enabled': True, 'trading.paused': False, ...}.get
+E    +    and   'trading.paused' = StateKey.TRADING_PAUSED
+E    +  and   'trading.paused' = StateKey.TRADING_PAUSED
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.301 | INFO     | core.state_manager:__init__:122 - GlobalStateManager initialized
+2026-11-25 11:35:33.304 | INFO     | core.state_manager:load_state:317 - Global state loaded
+2026-11-25 11:35:33.305 | DEBUG    | core.state_manager:save_state:300 - Global state saved
+_________ test_alert_message_distinguishes_unmeasured_from_saturated __________
+tests\unit\test_336_failclosed_reason_honesty.py:64: in test_alert_message_distinguishes_unmeasured_from_saturated
+    assert "未知" in event.message or "unknown" in event.message.lower(), (
+E   AssertionError: 文案仍印 'margin risk: 100.00% (threshold: 70.00%)'，与真饱和不可区分（#336 未修）
+E   assert ('未知' in 'margin risk: 100.00% (threshold: 70.00%)' or 'unknown' in 'margin risk: 100.00% (threshold: 70.00%)')
+E    +  where 'margin risk: 100.00% (threshold: 70.00%)' = RiskEvent(event_id='risk_margin_1795577733', event_type='risk_margin', level=<RiskAlertLevel.EMERGENCY: 'emergency'>, ...', timestamp=1795577733.316127, resolved_at=None, details={'margin_ratio': None, 'total_margin': 0.0, 'unknown': True}).message
+E    +  and   'margin risk: 100.00% (threshold: 70.00%)' = <built-in method lower of str object at 0x000001E7CE585890>()
+E    +    where <built-in method lower of str object at 0x000001E7CE585890> = 'margin risk: 100.00% (threshold: 70.00%)'.lower
+E    +      where 'margin risk: 100.00% (threshold: 70.00%)' = RiskEvent(event_id='risk_margin_1795577733', event_type='risk_margin', level=<RiskAlertLevel.EMERGENCY: 'emergency'>, ...', timestamp=1795577733.316127, resolved_at=None, details={'margin_ratio': None, 'total_margin': 0.0, 'unknown': True}).message
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.316 | WARNING  | core.risk_monitor:_handle_risk_alert:856 - Risk alert: margin = 100.00% [emergency] -> emergency_stop
+________________ test_kill_switch_reason_names_the_provenance _________________
+tests\unit\test_336_failclosed_reason_honesty.py:101: in test_kill_switch_reason_names_the_provenance
+    assert "unknown" in reason.lower() or "未知" in reason, (
+E   AssertionError: reason='realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency' 让兜底 1.0000 看起来像测得值（#336 未修）
+E   assert ('unknown' in 'realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency' or '未知' in 'realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency')
+E    +  where 'realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency' = <built-in method lower of str object at 0x000001E7CE71B910>()
+E    +    where <built-in method lower of str object at 0x000001E7CE71B910> = 'realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency'.lower
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 11:35:33.326 | INFO     | core.risk_mitigation:_mitigate_emergency_stop:273 - Mitigation dispatch: emergency_stop for risk_margin -> L0 KillSwitch 冻结新开仓
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_342_equity_curve_provenance.py::test_exchange_read_is_tagged_as_measured
+FAILED tests/unit/test_342_equity_curve_provenance.py::test_fallback_carries_last_known_avail_not_a_derivation
+FAILED tests/unit/test_342_equity_curve_provenance.py::test_schema_adds_data_source_column
+FAILED tests/unit/test_172_account_history_writer_dedup.py::test_stale_fallback_snapshot_is_not_reinserted
+FAILED tests/unit/test_172_account_history_writer_dedup.py::test_margin_rate_polarity_matches_main_process
+FAILED tests/unit/test_172_account_history_writer_dedup.py::test_existing_timestamp_is_not_duplicated
+FAILED tests/unit/test_344_global_state_authority.py::test_load_does_not_resurrect_boot_scoped_uptime
+FAILED tests/unit/test_344_global_state_authority.py::test_pause_authority_overrides_init_default
+FAILED tests/unit/test_344_global_state_authority.py::test_unowned_key_is_not_asserted_as_fact
+FAILED tests/unit/test_336_failclosed_reason_honesty.py::test_alert_message_distinguishes_unmeasured_from_saturated
+FAILED tests/unit/test_336_failclosed_reason_honesty.py::test_kill_switch_reason_names_the_provenance
+=================== 11 failed, 1 passed, 1 warning in 6.05s ===================

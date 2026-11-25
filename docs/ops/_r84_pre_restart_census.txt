@@ -1,0 +1,27 @@
+probe_at=2026-11-25 21:00:21
+HEAD=ref: refs/heads/master
+--- data/kill_switch_state.json mtime 17:10:26 size 6956
+--- data/risk_status.json mtime 21:00:11 size 2055
+--- data/heartbeat.json mtime 21:00:11 size 171
+--- data/boot_fingerprint.json mtime 16:27:21 size 222
+--- data/position_state.json mtime 20:59:35 size 427
+ks_enabled True rows 6   # 修正：这里的 6 是顶层键数，history 实际 39 条（独立复核 21:01，文件 mtime 仍 17:10:26＝无人动过）
+  ks_last ['action', 'enabled_by', 'reason', 'timestamp'] {'action': 'disable', 'by': None, 'at': None, 'enabled_by': 'operator', 'timestamp': '2026-11-25T15:30:32.000000'}
+  ks_last ['action', 'at', 'by', 'reason'] {'action': 'enable', 'by': 'agent_r82', 'at': '2026-11-25T17:10:26.009331', 'enabled_by': None, 'timestamp': None}
+risk {'is_paused': False, 'pause_owner': 'unknown:no_reason', 'last_pause_time': None, 'last_resume_time': '2026-11-25T18:56:06.810235', 'effective_peak': 29.24084468451229, 'peak_equity': 156.97316417947096}
+hb {'pid': 66168, 'status': 'running', 'last_update': '2026-11-25T21:00:11.091110', 'uptime_seconds': 16368.7}
+boot_fp {'commit': '2542f26', 'pid': 66168, 'recorded_at': '2026-11-25T16:27:21', 'matches_head': None, 'gaps': None}
+orders_today 0
+orders_total 13392
+init_pending 0
+trade_records_total 820 max_ct 2026-11-23 01:17:18.869074
+pre_restart_window_since 2026-11-25 20:35:21 lines 3767
+  401_line                    13 first=20:36:45 last=20:58:21
+  YourIP                       0 first=- last=-
+  50110                        0 first=- last=-
+  patrol_api_failed            1 first=20:36:02 last=20:36:02
+  position_sync_degraded       0 first=- last=-
+  Error_getting_positions      0 first=- last=-
+  entry_signals               18 first=20:36:02 last=20:59:16
+  L0_block                    62 first=20:37:25 last=20:59:17
+  account_unreachable          0 first=- last=-

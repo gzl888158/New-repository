@@ -482,3 +482,44 @@ r79 只说对了前半段（自锁串既是暂停、又是自动解除的钥匙�
 - `file_status` 缺 `pid`／writer／diff ⇒ 配置改动不可归因（与 #353「状态文件无 pid ⇒ 不可归因」同病）；它的 `writable_evidence` 只声明**探针自己**只读，**不证明盘没被人写**——这条要在下一批补成「`git diff` 未提交面 ＋ 最近 N 次写的主张者」。
 - **常驻判据（本轮新增）：装载证明必须同时覆盖代码面与配置面。** `boot_fingerprint` 只钉 `.py` 树，工作树里未提交的 `config.yaml` 是第二个「重启即静默改变行为」的入口；今后每次执行重启前，必须先跑 `git status` ＋ `git diff -- config.yaml` 并把结果写进重启记录，否则「我装了 r79＋r80」这句话是不完整的。
 - 顺带第 2 次现场复发 **#358**：插入 r80 台账行时我的 Edit 吞掉了 r79 行首，`scripts/ledger_row_gate.py` 当时照旧报 109 行／rc=0（丢掉行首的那一行既不入分子也不入分母）。修复后独立重数 `grep -cE '^\| 2026-'` ＝ 111，与门禁报的 111 条结构行一致。规矩重申：**改完台账必须自己按行首竖线重数，不得拿门禁 rc=0 当行数证明。**
+
+
+## 一〇五、第 80 轮·值守自捕（#365 第二次人为解除 L0 ＋ #366 `risk_control.json` 无身份旁路）：**我在写背书的时候，有人把两道安全门先后打开了**
+
+收口台账之后我例行读盘核对，发现 `data/risk_status.json` 的 `is_paused` 是 **false**（`last_update=15:15:10`）。这不是判据问题，是实盘事件。
+
+### 一、时间线（逐条来自日志与磁盘，可复核）
+
+| 时刻 | 事件 | 证据 |
+|---|---|---|
+| 14:56:41.779 | RiskGate 正常拦截：`layer=L0_kill_switch action=freeze`（ema_trend ETH-USDT-SWAP short） | `services.signal_processor:_handle_risk_block:1667` ＋ `Alert [RISK_L0_KILL_SWITCH]` |
+| **14:57:01.757** | **引擎自己按下暂停**：`Trading paused: Circuit breaker: rapid_drawdown (extreme)` | `risk.global_risk:_check_circuit_breakers:1171`；`risk_status.json.pause_time=14:57:01.757417` 逐位相同 |
+| **14:58:06.204** | **人从网页解除 L0**（暂停后仅 64.4 s） | `core.kill_switch:disable:148 ✅ Global KillSwitch DISABLED: dashboard_web`；`kill_switch_state.json` `history` 末条 `by=dashboard`；告警 `kill_switch_disabled` 仍是 INFO 级（旧代码） |
+| 15:02:37.418 | 引擎再次暂停开新仓：`CPU严重过载: 99.6%` | `orchestration.scheduler._signal_pipeline:_on_risk_pause_new:239` |
+| **15:05:37.999** | **人写 `data/risk_control.json` 走 `reset_pause` 把暂停整条清除** | `risk.global_risk:_check_manual_controls:338 Manual reset: pause cleared via risk_control.json`；文件已被引擎消费删除（现 `absent`） |
+| 15:05:57.571 | 同一分钟，`config.yaml` 三处保护阈值被放宽（见 §一〇四） | `GET /api/config/file_status` mtime |
+| **15:16:27.717** | 我重申暂停（值守） | `POST /api/intervention/global_pause` 200，`pause_reason=[干预·dashboard_web] …` |
+| **15:17:10.128** | L0 重新武装 | `kill_switch_state.json` `history` 末条 `action=enable by=agent_r80` |
+
+**双门同开空窗＝649.7 s**（15:05:37.999 → 15:16:27.717）；L0 单独解除状态持续 1,143.9 s（14:58:06.204 → 15:17:10.128）。
+
+### 二、为什么这 650 秒仍然没有一笔单——而且这不是好消息
+
+`orders.db` 今日 **0 笔**（全时 13,392，最大 `1795229768.32` → 11-21 10:56:08）。挡住开单的**不是门**，是两件系统外/系统边缘的偶然：
+
+1. OKX 签名请求仍然 **HTTP 401 / code 50110**（出口 IP 不在密钥白名单，#341/#361）；
+2. 策略级 global breaker 在 15:16:00.513 拒掉了一个**已经生成的真实信号**：`Grid signal: buy XRP-USDT-SWAP @ 0.9069, qty: 14.6000` → `Signal rejected: strategy breaker blocked - grid (Global breaker active)`。
+
+⇒ 换句话说：**引擎在这 650 秒里是有下单意图并且已经产出信号的**。运营者一旦按 ④ 把白名单放行，账户就会在「L0 已解除＋暂停已清除＋三处入场阈值已放宽」的状态下直接开火。这也是我把 ④ 和 ① 都停在裁定之前的原因。
+
+### 三、#366：`risk_control.json` 是一条**无身份**的暂停清除通道（r80 的门挡不住它）
+
+r80 的 `authorize_toggle`/`disable_proof` 只覆盖 HTTP 面（`/api/kill_switch/toggle`）。而 `_check_manual_controls`（`risk/global_risk.py:336`；日志里那行 `:338` 是**装载态 r78** 的行号，HEAD 的对应语句在 `:355`）读的是一个**磁盘 JSON 文件**：谁写都行、不校验令牌、不留操作者、消费即删除（`os.remove`），所以事后**连"发生过"都只能靠一行 INFO 日志**。更要紧的是 `reset_peak` 分支（HEAD `:360`）还会顺手把 `_peak_equity`/`_effective_peak` 重锚——**当前盘上 `peak_equity=156.97` 而 `effective_peak=29.341`（≈ 当前权益 29.325）**，回撤阶梯的基准被压到接近零基数，`max_drawdown` 阈值算术从此以自身为峰。
+
+**待下令的修复批（本轮未做，因为改行为须签字）**：① `_check_manual_controls` 的两个 action 都要要求与 HTTP 面同一把 `operator_authorization` 尺（同一 `KILLSWITCH_DISABLE_TOKEN`/一次性 proof），并把 `by`/`ip`/`ua` 落进审计；② `reset_peak` 与 `reset_pause` 分离授权（重锚峰值＝改风险基准，比解除暂停更重）；③ `risk_control.json` 写入即留痕（谁写、写了什么、消费前后状态差）。
+
+### 四、本轮的处置边界
+
+- 我做的两件事都是**收紧**：重申暂停、重新武装 L0，且理由串带 `[干预·` 前缀（装载 r80 后即读得出运营者所有权）。
+- 我**没有**做的：没有解除任何保护、没有改 `config.yaml`、没有设 `KILLSWITCH_DISABLE_TOKEN`、没有重启。
+- 值守不是修复：装载 r79＋r80 之前，网页按钮仍然只靠纪律挡着，而 `risk_control.json` 这条旁路**在任何版本下都无身份**。请运营者明确：14:58 与 15:05 这两次是否您本人的动作——若是，请改成下达给我（我会走带回执的通道）；若不是，这是第二起未授权的安全门变更，需要按 #355/#365/#366 一起处置。

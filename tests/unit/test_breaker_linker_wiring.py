@@ -282,7 +282,7 @@ def _mk_signal_processor():
     sp._check_blacklist_symbol = lambda *a, **k: True
     sp._reject_bear_case_open_signal = lambda *a, **k: False
     sp._evaluate_signal_quality = lambda d: (True, {"overall_score": 0.9})
-    sp._check_strategy_priority = lambda *a, **k: True
+    sp._check_strategy_priority = lambda *a, **k: (True, "")  # r85 #382: 门改为返回 (放行, 归因)
     sp._apply_dynamic_sizing = lambda d: d  # 隔离下游仓位计算
     sp._account_manager = None  # 隔离保证金占用门禁（master 新增，与本测试无关）
     sp._order_executor.handle_signal = AsyncMock(return_value={"status": "ok"})

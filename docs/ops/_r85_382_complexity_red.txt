@@ -1,0 +1,4 @@
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +62 (253950 -> 254012)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 services/signal_processor.py: 2171 -> 2233 行 (+62)；存量文件已冻结，请把新逻辑放到新模块
+  [C] 超长函数继续增长 services/signal_processor.py::_process_signal: 453 -> 457 行；请先拆分而非加长

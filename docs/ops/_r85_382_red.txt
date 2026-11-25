@@ -1,0 +1,14 @@
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，6 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid54052_t1795582098111.json, journal_pid63952_t1795606209452.json, journal_pid74728_t1795614883206.json, journal_pid79800_t1795590892498.json, journal_pid87912_t1795582630925.json, journal_pid91216_t1795628291133.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r85_regime_defer_attribution_382.py::test_returns_reason_pair
+FAILED tests/unit/test_r85_regime_defer_attribution_382.py::test_regime_veto_attributed_to_regime_gate
+FAILED tests/unit/test_r85_regime_defer_attribution_382.py::test_regime_veto_reason_carries_both_regimes
+FAILED tests/unit/test_r85_regime_defer_attribution_382.py::test_priority_veto_reason_unchanged
+FAILED tests/unit/test_r85_regime_defer_attribution_382.py::test_pass_carries_empty_reason
+FAILED tests/unit/test_r85_regime_defer_attribution_382.py::test_regime_engine_failure_is_attributed_and_blocks
+FAILED tests/unit/test_r85_regime_defer_attribution_382.py::test_regime_defer_is_countable
+FAILED tests/unit/test_r85_regime_defer_attribution_382.py::test_dead_letter_uses_returned_reason
+=================== 8 failed, 5 passed, 1 warning in 2.53s ====================

@@ -108,6 +108,9 @@ class SignalProcessor:
         # P2: 防饥饿计数器 - 记录每个策略被连续阻塞的次数
         self._consecutive_blocks: Dict[str, int] = {}
         self._max_consecutive_blocks = 5  # 连续阻塞5次后强制放行
+        # #382：regime 否决不走 `_consecutive_blocks`（防饥饿出口对它结构上无效），
+        # 单独计数，使「聚焦策略被 regime 长期否决」在进程内可查、在日报里可归因。
+        self._regime_defer_counts: Dict[str, int] = {}
 
         self._cooldown_map = {
             "scalping": 10,
@@ -1064,8 +1067,12 @@ class SignalProcessor:
             )
             return
 
-        if not self._check_strategy_priority(symbol, strategy_name, direction, confidence, quality_breakdown):
-            self._push_dead_letter(signal_dict, "strategy_priority_blocked")
+        priority_pass, priority_reason = self._check_strategy_priority(
+            symbol, strategy_name, direction, confidence, quality_breakdown)
+        if not priority_pass:
+            # #382：归因由门自己给出——优先级压制与市场状态否决是两个不同的门，
+            # 过去在门外写死 `strategy_priority_blocked`，让 regime 否决看起来像优先级问题。
+            self._push_dead_letter(signal_dict, priority_reason)
             return
 
         # ── 资金自适应分配引擎硬门控（专一分配：单一标的+单一策略+单持仓）──
@@ -1960,7 +1967,19 @@ class SignalProcessor:
 
     def _check_strategy_priority(self, symbol: str, strategy_name: str,
                                   direction: str, confidence: float,
-                                  quality_breakdown: Dict[str, Any] = None) -> bool:
+                                  quality_breakdown: Dict[str, Any] = None):
+        """返回 `(是否放行, 归因 reason_code)`。
+
+        #382：真值表与改前逐条一致（谁被挡、谁通过一字未改），只把「被哪个门挡」说清楚：
+        优先级压制记 `strategy_priority_blocked`，市场状态否决记 `regime_gate:...`
+        （`_classify_reject_reason` 已把该前缀归到 `regime_gate` 层）。
+        regime 尾检读的是 `get_position_adjustment()`，而它用的是 **arbiter 融合后** 的 regime，
+        与 `[REGIME]` 日志里主引擎自报的 regime 可以不一致（实例：main=range_bound、
+        detector=reversal → resolved=reversal，spot_grid 罚到 0.50）⇒ 归因串里两个 regime 并列。
+        另：`_consecutive_blocks` 只在优先级分支自增，防饥饿出口对 regime 否决**结构上永不生效**，
+        所以这里单独计 `_regime_defer_counts`，把「一直不出单」与「偶尔让路」区分开（要不要给
+        regime 否决也加防饥饿出口，属运营者裁量，本轮不自作放宽）。
+        """
         current_priority = self._priority_map.get(strategy_name, 0)
         quality_score = quality_breakdown.get("overall_score", 0.5) if quality_breakdown else 0.5
 
@@ -1973,7 +1992,7 @@ class SignalProcessor:
             logger.info(f"Anti-starvation: {strategy_name} {symbol} force-released after {consecutive} consecutive blocks")
             self._consecutive_blocks[block_key] = 0
             self._last_signal_time[f"{symbol}:{strategy_name}:{direction}"] = datetime.now()
-            return True
+            return True, ""
 
         # P2: 提高阻塞阈值从1.1到1.5，减少不必要的信号延迟
         priority_threshold = 1.5
@@ -2000,21 +2019,64 @@ class SignalProcessor:
                     logger.info(f"Signal deferred: {strategy_name} {symbol} "
                                f"(priority={adjusted_priority:.2f}) blocked by {s_name} "
                                f"(priority={other_adjusted:.2f}) [block #{consecutive + 1}]")
-                    return False
+                    return False, "strategy_priority_blocked"
 
         # 放行：重置阻塞计数
         self._consecutive_blocks[block_key] = 0
 
         if self._regime_engine:
-            recommendation = self._regime_engine.get_strategy_recommendation(strategy_name)
-            adjustment_factor = recommendation.get("adjustment_factor", 1.0)
+            try:
+                recommendation = self._regime_engine.get_strategy_recommendation(strategy_name)
+                if not isinstance(recommendation, dict):
+                    raise TypeError(f"recommendation 非字典: {type(recommendation).__name__}")
+                adjustment_factor = safe_float(recommendation.get("adjustment_factor", 1.0), 1.0)
+            except Exception as e:
+                # fail-closed：拿不到 regime 判据就不放行开仓，但必须**可归因**
+                # （改前这里是裸调用，异常直接抛给上层 ⇒ 信号消失且漏斗无声）。
+                logger.warning(f"Signal deferred: {strategy_name} {symbol} regime 判据不可得"
+                               f"（fail-closed 禁开仓）: {e!r}")
+                return False, "regime_gate:recommendation_unavailable"
 
             if adjustment_factor < 0.7:
-                logger.info(f"Signal deferred: {strategy_name} incompatible with current market regime "
-                           f"(adjustment={adjustment_factor:.2f})")
-                return False
+                gate_regime = str(recommendation.get("regime", "unknown"))
+                main_regime = self._main_regime_name()
+                counts = getattr(self, "_regime_defer_counts", None)
+                if not isinstance(counts, dict):
+                    counts = {}
+                    self._regime_defer_counts = counts
+                if len(counts) > 200 and block_key not in counts:
+                    counts.pop(next(iter(counts)), None)
+                counts[block_key] = int(counts.get(block_key, 0)) + 1
+                logger.info(f"Signal deferred: {strategy_name} {symbol} incompatible with market regime "
+                           f"(adjustment={adjustment_factor:.2f} gate_regime={gate_regime} "
+                           f"main_regime={main_regime} regime_defer#{counts[block_key]})")
+                return False, (f"regime_gate:{strategy_name}@{gate_regime}"
+                               f"<{adjustment_factor:.2f}|main={main_regime}")
 
-        return True
+        return True, ""
+
+    def _main_regime_name(self) -> str:
+        """取主引擎自报的 regime（不走 arbiter/detector 融合），供 #382 归因对照。
+
+        兼容不认 `include_fusion` 关键字的替身/旧引擎；任何异常都退化成 "unknown"，
+        本方法只用于日志与归因串，不参与判定。
+        """
+        engine = getattr(self, "_regime_engine", None)
+        getter = getattr(engine, "get_regime", None)
+        if not callable(getter):
+            return "unknown"
+        try:
+            info = getter(include_fusion=False)
+        except TypeError:
+            try:
+                info = getter()
+            except Exception:
+                return "unknown"
+        except Exception:
+            return "unknown"
+        if not isinstance(info, dict):
+            return "unknown"
+        return str(info.get("regime", "unknown"))
 
     def _apply_dynamic_sizing(self, signal_data: Dict[str, Any]) -> Dict[str, Any]:
         # 去重保护：统一仓位引擎已收敛仓位口径时，跳过旧 sizing，避免重复放大。

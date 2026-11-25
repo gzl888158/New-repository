@@ -1,0 +1,257 @@
+{
+  "enabled": true,
+  "reason": "磁盘状态声明已解除但凭证不可验证（#375 verdict=key_set）：reason=r83: 用户授权解决长期无交易根因——L0 系 r82 人为重申(#367)非真实风险触发；risk_status cooldown 全 inactive/drawdown<0.4%/无持仓，解除安全。带 applied:operator_token 回执，经 r84 fail-closed 校验通过 receipt=applied:operator_token keys=['actor', 'actor_token_fp', 'applied_at', 'receipt', 'request_id']",
+  "enabled_by": "r83",
+  "triggered_at": "2026-11-26T01:31:51.959498",
+  "history": [
+    {
+      "action": "enable",
+      "reason": "测试暂停",
+      "by": "",
+      "at": "2026-09-11T20:47:42.236103"
+    },
+    {
+      "action": "enable",
+      "reason": "测试暂停",
+      "by": "",
+      "at": "2026-09-11T20:47:42.239694"
+    },
+    {
+      "action": "disable",
+      "reason": "开启交易",
+      "by": "ops",
+      "at": "2026-09-11T21:15:08.317918"
+    },
+    {
+      "action": "enable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-09-14T15:17:48.106051"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-09-14T15:53:09.058744"
+    },
+    {
+      "action": "enable",
+      "reason": "auto_trip: equity_monitor_emergency",
+      "by": "auto",
+      "at": "2026-09-18T21:55:24.337951"
+    },
+    {
+      "action": "disable",
+      "reason": "手动解除（权益已恢复 NORMAL，恢复开仓）",
+      "by": "ops",
+      "at": "2026-09-19T01:09:30.000000"
+    },
+    {
+      "action": "enable",
+      "reason": "auto_trip: equity_monitor_emergency",
+      "by": "auto",
+      "at": "2026-09-19T09:03:26.394286"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-09-19T09:14:07.546140"
+    },
+    {
+      "action": "enable",
+      "reason": "auto_trip: equity_monitor_emergency",
+      "by": "auto",
+      "at": "2026-09-25T10:02:49.280503"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-09-25T11:48:01.455162"
+    },
+    {
+      "action": "enable",
+      "reason": "auto_trip: equity_monitor_emergency",
+      "by": "auto",
+      "at": "2026-09-25T11:48:01.457673"
+    },
+    {
+      "action": "enable",
+      "reason": "手动禁止开仓",
+      "by": "trae",
+      "at": "2026-09-25T12:03:49.735486"
+    },
+    {
+      "action": "disable",
+      "reason": "手动解除禁止开仓",
+      "by": "trae",
+      "at": "2026-09-25T12:04:51.518302"
+    },
+    {
+      "action": "enable",
+      "reason": "auto_trip: equity_monitor_emergency",
+      "by": "auto",
+      "at": "2026-09-25T12:04:51.521426"
+    },
+    {
+      "action": "disable",
+      "reason": "手动重置 equity_monitor 状态，强制恢复开仓",
+      "by": "trae",
+      "at": "2026-09-25T12:11:00.000000"
+    },
+    {
+      "action": "enable",
+      "reason": "auto_trip: equity_monitor_emergency",
+      "by": "auto",
+      "at": "2026-09-28T04:39:18.123447"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-09-28T08:26:58.070186"
+    },
+    {
+      "action": "enable",
+      "reason": "auto_trip: l5_emergency_circuit_breaker",
+      "by": "auto",
+      "at": "2026-11-02T11:43:49.600470"
+    },
+    {
+      "action": "disable",
+      "reason": "????:L5 ???(emergency_triggered=false),????,??????",
+      "by": "dashboard",
+      "at": "2026-11-02T13:17:43.297770"
+    },
+    {
+      "action": "enable",
+      "reason": "auto_trip: l5_emergency_circuit_breaker",
+      "by": "auto",
+      "at": "2026-11-10T13:50:34.049397"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-11-11T11:22:44.694313"
+    },
+    {
+      "action": "enable",
+      "reason": "ops_agent: unauthorized auto-restart at 09:39:19, re-enforcing standing stop-trading order",
+      "by": "ops_agent",
+      "at": "2026-11-17T09:45:56.287302"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-11-17T18:34:44.420354"
+    },
+    {
+      "action": "enable",
+      "reason": "realtime_risk risk_concentration value=0.8090 threshold=0.5000 level=emergency",
+      "by": "risk_monitor:concentration",
+      "at": "2026-11-19T22:16:47.901885"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-11-20T12:25:39.828735"
+    },
+    {
+      "action": "enable",
+      "reason": "realtime_risk risk_direction value=1.0000 threshold=0.6000 level=emergency",
+      "by": "risk_monitor:direction",
+      "at": "2026-11-21T03:14:36.017135"
+    },
+    {
+      "action": "disable",
+      "reason": "操作者命令解除：引擎 03:14:36 自武装 L0(#229)，账户已平仓 used=0，恢复开仓",
+      "by": "ops",
+      "at": "2026-11-21T21:55:09.640441"
+    },
+    {
+      "action": "enable",
+      "reason": "auto_trip: equity_monitor_emergency",
+      "by": "auto",
+      "at": "2026-11-22T09:31:11.244002"
+    },
+    {
+      "action": "disable",
+      "reason": "操作者授权A：清理过期豁免+重置回撤基准后恢复开单（2026-11-22）",
+      "by": "ops",
+      "at": "2026-11-22T13:13:31.189057"
+    },
+    {
+      "action": "enable",
+      "reason": "realtime_risk risk_volatility value=1.0000 threshold=0.6000 level=emergency",
+      "by": "risk_monitor:volatility",
+      "at": "2026-11-22T21:46:54.260579"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-11-23T14:25:37.327903"
+    },
+    {
+      "action": "enable",
+      "reason": "realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency",
+      "by": "risk_monitor:margin",
+      "at": "2026-11-25T04:38:59.464826"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-11-25T13:09:15.145698"
+    },
+    {
+      "action": "enable",
+      "reason": "realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency",
+      "by": "risk_monitor:margin",
+      "at": "2026-11-25T13:14:25.357403"
+    },
+    {
+      "action": "disable",
+      "reason": "dashboard_web",
+      "by": "dashboard",
+      "at": "2026-11-25T14:58:06.204425"
+    },
+    {
+      "action": "enable",
+      "reason": "[干预·r80 值守] 14:58:06 人为解除后重申 L0（台账#355/#365）",
+      "by": "agent_r80",
+      "at": "2026-11-25T15:17:10.128728"
+    },
+    {
+      "action": "disable",
+      "enabled_by": "operator",
+      "reason": "r81: 白名单已通+熔断已清零+激进参数已落地，KillSwitch与risk_status.is_paused已脱离，重新同步",
+      "timestamp": "2026-11-25T15:30:32.000000"
+    },
+    {
+      "action": "enable",
+      "reason": "[干预·值守] 15:30:32 无凭证解除后重申 L0（#367）",
+      "by": "agent_r82",
+      "at": "2026-11-25T17:10:26.009331"
+    },
+    {
+      "action": "disable",
+      "reason": "r83: 用户授权解决长期无交易根因——L0 系 r82 人为重申(#367)非真实风险触发；risk_status cooldown 全 inactive/drawdown<0.4%/无持仓，解除安全。带 applied:operator_token 回执，经 r84 fail-closed 校验通过",
+      "by": "r83",
+      "at": "2026-11-26T00:05:06.812407",
+      "receipt": "applied:operator_token"
+    },
+    {
+      "action": "enable",
+      "reason": "磁盘状态声明已解除但凭证不可验证（#375 verdict=key_set）：reason=r83: 用户授权解决长期无交易根因——L0 系 r82 人为重申(#367)非真实风险触发；risk_status cooldown 全 inactive/drawdown<0.4%/无持仓，解除安全。带 applied:operator_token 回执，经 r84 fail-closed 校验通过 receipt=applied:operator_token keys=['actor', 'actor_token_fp', 'applied_at', 'receipt', 'request_id']",
+      "by": "boot:unverifiable_disable",
+      "at": "2026-11-26T01:31:51.959498"
+    }
+  ],
+  "authorization": {},
+  "saved_at": "2026-11-26T01:31:51.959498"
+}

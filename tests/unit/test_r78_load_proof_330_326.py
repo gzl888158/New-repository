@@ -311,5 +311,6 @@ def test_git_commit_probe_is_the_same_ruler():
         "没有复用 utils/deploy_utils.get_git_commit ⇒ 第二把尺，且 #330 的现场值无从对齐"
     )
     head = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"],
-                          capture_output=True, text=True).stdout.strip()
+                          capture_output=True, text=True,
+                          encoding="utf-8", errors="replace").stdout.strip()
     assert head and get_git_commit(), "git 探针本身不可用 ⇒ 本用例分母为 0，判读无意义"

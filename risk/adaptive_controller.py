@@ -201,10 +201,10 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
         self._strategy_risk_limits: Dict[str, float] = {}
         strategy_budgets = risk_budget_cfg.get("strategy_budgets", {})
         for sname, budget_ratio in strategy_budgets.items():
-            self._strategy_risk_limits[sname] = float(budget_ratio)
-            self._risk_budget[sname] = float(budget_ratio)
+            self._strategy_risk_limits[sname] = self._risk_budget[sname] = float(budget_ratio)
         for sname in self._base_allocations:
             self._risk_budget.setdefault(sname, 0.2)
+            self._strategy_risk_limits.setdefault(sname, 0.2)  # r84: 同步登记，防 strategy_status 漏策略→allocation=0 零成交
         # 风险预算转移配置
         realloc_cfg = risk_budget_cfg.get("reallocation", {})
         self._rb_realloc_enabled = realloc_cfg.get("enabled", True)

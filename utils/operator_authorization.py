@@ -28,11 +28,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+from datetime import datetime, timedelta
 from typing import Any, Dict, Optional, Tuple
 
 __all__ = ["ENV_TOKEN_KEY", "TOGGLE_RECEIPTS", "authorize_toggle",
            "disable_proof", "verify_disable_proof",
-           "actor_fingerprint", "actor_record"]
+           "actor_fingerprint", "actor_record",
+           "AUTHORIZED_DISABLE_RECEIPTS", "AUTHORIZATION_KEYS", "DISABLE_VERDICTS",
+           "sign_disable", "verify_disable_block"]
 
 #: 运营者令牌的 `.env` 键名。本模块只按键名取值，绝不打印值。
 ENV_TOKEN_KEY = "KILLSWITCH_DISABLE_TOKEN"
@@ -122,3 +125,88 @@ def actor_record(ip: Optional[str], user_agent: Optional[str],
         "actor_token_fp": actor_fingerprint(supplied_token),
         "actor_receipt": receipt,
     }
+
+
+# ── #375：磁盘侧的解除凭证 ─────────────────────────────────────
+#
+# #367 只查 `authorization.receipt` 是否落在词表内，而词表字符串是写在源码注释里的公开文本；
+# `actor_token_fp` 又会在 `data/control_audit.jsonl` 与告警里明文出现（dashboard/risk_routes.py:307），
+# 于是「抄得到的字符串」被当成了「凭证」。11-26 00:05:06 的 L0 解除就是这么留下的：
+# 键集合 `receipt/actor(str)/actor_token_fp/request_id/applied_at` 与代码写出的
+# `receipt/actor(dict)/pid/at` 完全不同，却没有被判出来。
+#
+# 收紧成一条：**解除块里必须有一个只有持有令牌者算得出的 proof**。
+# proof = `disable_proof(token, request_id)`＝换 request_id 就换 proof（防重放），
+# 令牌明文永不落盘；读侧用同一个 `disable_proof` 现算现比。令牌不在环境里 ⇒ 无人能证明持有
+# ⇒ 磁盘声明的解除一律不成立（fail-closed，与「KillSwitch 不得由人解除」同向）。
+
+#: #367/#375：磁盘上「已解除」只认这两条授权回执。词表收在授权模块，执行侧 import，不再各写一份。
+AUTHORIZED_DISABLE_RECEIPTS: Tuple[str, ...] = (RECEIPT_APPLIED, RECEIPT_APPLIED_PROOF)
+
+#: 解除块的封闭键集：缺键＝不是代码写的，多键＝同样。
+AUTHORIZATION_KEYS: Tuple[str, ...] = ("receipt", "actor", "pid", "at", "request_id", "proof")
+
+#: `verify_disable_block` 的结论词表（""＝凭证成立）。判据必须可枚举，否则回武装原因不可复盘。
+DISABLE_VERDICTS: Tuple[str, ...] = ("", "key_set", "receipt", "pid", "at", "actor",
+                                     "proof", "token_env_unset")
+
+#: `at` 允许的未来偏移：实测跨源时钟 skew 11.7 s（#362），取整到 130 s，超过即视为伪造时间。
+_AT_FUTURE_TOLERANCE = timedelta(seconds=130)
+
+
+def sign_disable(receipt: str, actor: Optional[Dict[str, Any]], request_id: str,
+                 token: Optional[str], pid: Optional[int] = None,
+                 at: Optional[str] = None) -> Dict[str, Any]:
+    """写出可验证的解除凭证（键集合必须等于 `AUTHORIZATION_KEYS`）。
+
+    调用方没带 HTTP 归因记录时（CLI、控制通道裸指令）**合成**一条最小 actor 记录：
+    令牌指纹取写侧自己手里的令牌，`actor_receipt` 与执行回执一致——凭证的可验证性
+    由 proof 保证，不由「调用方记得传 actor」保证。
+    """
+    if not isinstance(actor, dict) or not actor:
+        actor = {
+            "actor_ip": "local", "actor_ua": "in-process",
+            "actor_token_fp": actor_fingerprint(token), "actor_receipt": receipt,
+        }
+    return {
+        "receipt": receipt,
+        "actor": actor,
+        "pid": int(pid) if isinstance(pid, int) and pid > 0 else 0,
+        "at": at or datetime.now().isoformat(),
+        "request_id": request_id or "",
+        "proof": disable_proof(token, request_id),
+    }
+
+
+def verify_disable_block(block: Optional[Dict[str, Any]],
+                         env_getter=os.environ.get) -> str:
+    """磁盘状态自称「已解除」时的唯一判据；返回 DISABLE_VERDICTS 之一，""＝成立。"""
+    if not isinstance(block, dict) or set(block.keys()) != set(AUTHORIZATION_KEYS):
+        return "key_set"
+    if block.get("receipt") not in AUTHORIZED_DISABLE_RECEIPTS:
+        return "receipt"
+    pid = block.get("pid")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return "pid"
+    try:
+        at = datetime.fromisoformat(str(block.get("at")))
+    except (TypeError, ValueError):
+        return "at"
+    now = datetime.now().astimezone() if at.tzinfo else datetime.now()
+    if at > now + _AT_FUTURE_TOLERANCE:
+        return "at"
+    actor = block.get("actor")
+    if not isinstance(actor, dict) or actor.get("actor_receipt") not in AUTHORIZED_DISABLE_RECEIPTS:
+        # 非授权记录形状的 actor（字符串、别的门的结论、没有）＝归因面不可信
+        return "actor"
+    if block["receipt"] == RECEIPT_APPLIED and str(actor.get("actor_token_fp", "none")) == "none":
+        # applied:operator_token 是「直接带令牌」那条路，指纹为 none 说明当时并没有令牌参与
+        return "actor"
+    token = (env_getter(ENV_TOKEN_KEY) or "") if callable(env_getter) else ""
+    if not token:
+        return "token_env_unset"
+    if not _const_eq(str(block.get("proof") or ""),
+                     disable_proof(token, block.get("request_id"))):
+        return "proof"
+    return ""
+

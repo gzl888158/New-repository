@@ -16,6 +16,7 @@
 import os
 import json
 import threading
+import uuid
 from datetime import datetime
 from typing import Optional
 
@@ -24,21 +25,25 @@ from loguru import logger
 from utils.atomic_writer import atomic_write_json
 
 from utils.operator_authorization import (
-    RECEIPT_APPLIED, RECEIPT_APPLIED_PROOF, RECEIPT_ENABLE_NOT_REQUIRED,
+    RECEIPT_APPLIED, RECEIPT_APPLIED_PROOF, RECEIPT_ENABLE_NOT_REQUIRED, ENV_TOKEN_KEY,
+    AUTHORIZED_DISABLE_RECEIPTS as _AUTHORIZED_RECEIPTS, sign_disable, verify_disable_block,
 )
 
 # 触发历史最大保留条数（FIFO，防状态文件无限膨胀）
 _MAX_HISTORY = 50
 
 #: #367：磁盘上「已解除」只认这两条授权回执（与 `utils.operator_authorization` 同一词表，
-#: 不在本文件另立一套字符串，否则又多一把可绕的尺）。
-AUTHORIZED_DISABLE_RECEIPTS = (RECEIPT_APPLIED, RECEIPT_APPLIED_PROOF)
+#: 不在本文件另立一套字符串，否则又多一把可绕的尺）。#375 起词表本体搬到授权模块，这里只留别名。
+AUTHORIZED_DISABLE_RECEIPTS = _AUTHORIZED_RECEIPTS
 
 
 class KillSwitch:
     """持久化全局开仓暂停开关（fail-closed / 重启保持 / 平仓穿透 / 触发历史审计）。"""
 
-    def __init__(self, state_file: Optional[str] = None):
+    def __init__(self, state_file: Optional[str] = None, env_getter=None):
+        # #375：读令牌的路子必须可注入（测试不许碰真实 .env／os.environ），且只按键名取值、
+        # 永不打印值。判据本体在 utils/operator_authorization.verify_disable_block。
+        self._env_getter = env_getter if callable(env_getter) else os.environ.get
         if state_file is None:
             state_file = os.path.join(
                 os.path.dirname(os.path.dirname(__file__)),
@@ -98,14 +103,21 @@ class KillSwitch:
                     self._triggered_at = None
             # #367：r81 手写的 `{"enabled": false, "enabled_by": "operator"}` 与代码写出的
             # 文件在旧版判据里同形。现在「已解除」必须带授权路径留下的回执。
-            if not self._enabled and \
-                    self._authorization.get("receipt") not in AUTHORIZED_DISABLE_RECEIPTS:
-                self._arm_fail_closed(
-                    f"磁盘状态声明已解除但无运营者凭证，回武装（#367）："
-                    f"reason={self._reason or '(空)'} "
-                    f"receipt={self._authorization.get('receipt') or '(无)'}",
-                    "boot:unauthorized_disable")
-                return
+            if not self._enabled:
+                # #367 只查了词表；#375 要求「只有持有令牌者算得出」的 proof ＋ 封闭键集
+                # ＋ 可归因 pid。11-26 00:05:06 那次手写的解除就是靠词表字符串混过关的。
+                verdict = verify_disable_block(self._authorization, self._env_getter)
+                if verdict:
+                    keys = (sorted(self._authorization)
+                            if isinstance(self._authorization, dict)
+                            else type(self._authorization).__name__)
+                    self._arm_fail_closed(
+                        f"磁盘状态声明已解除但凭证不可验证（#367/#375 verdict={verdict}）："
+                        f"reason={self._reason or '(空)'} "
+                        f"receipt={self._authorization.get('receipt') if isinstance(self._authorization, dict) else '(非字典)'} "
+                        f"keys={keys}",
+                        "boot:unverifiable_disable")
+                    return
             if self._enabled:
                 logger.warning(
                     f"KillSwitch restored as ENABLED from disk (fail-closed): {self._reason}"
@@ -176,27 +188,36 @@ class KillSwitch:
         self._notify_change_with(callbacks, "enable", reason, by)
 
     def disable(self, reason: str = "", by: str = "", receipt: str = "",
-                actor: Optional[dict] = None) -> bool:
+                actor: Optional[dict] = None, request_id: str = "") -> bool:
         """解除全局开关：恢复新开仓，并持久化。
 
         #367：`receipt` 必须是 `AUTHORIZED_DISABLE_RECEIPTS` 之一，即调用方**已经**走过
         `utils.operator_authorization` 的运营者授权门。词表外一律拒绝并留 CRITICAL——
         这样「谁能解除 L0」的判据收在状态层，磁盘手写与代码漏调用都过不去。
+
+        #375：写侧先自检——生成不出「读侧认得」的凭证（缺令牌、actor 不是授权记录）就当场拒绝，
+        而不是落一个下次启动会被回武装的**假解除**：静默延迟失败比立即失败更坏。
         """
         if receipt not in AUTHORIZED_DISABLE_RECEIPTS:
             logger.critical(
                 f"⛔ Global KillSwitch DISABLE 被拒（#367）: receipt={receipt or '(未提供)'} "
                 f"by={by or '未声明'} —— 解除须走运营者授权门并带其回执")
             return False
+        block = sign_disable(receipt, actor or {}, request_id or uuid.uuid4().hex,
+                             self._env_getter(ENV_TOKEN_KEY), os.getpid())
+        verdict = verify_disable_block(block, self._env_getter)
+        if verdict:
+            logger.critical(
+                f"⛔ Global KillSwitch DISABLE 被拒（#375 verdict={verdict}）: "
+                f"by={by or '未声明'} receipt={receipt} —— 凭证不可验证"
+                f"（KILLSWITCH_DISABLE_TOKEN 未配置，或 actor 不是授权门写出的记录）")
+            return False
         with self._lock:
             self._enabled = False
             self._reason = reason or "手动解除"
             self._enabled_by = by
             self._triggered_at = None
-            self._authorization = {
-                "receipt": receipt, "actor": actor or {}, "pid": os.getpid(),
-                "at": datetime.now().isoformat(),
-            }
+            self._authorization = block
             self._append_history("disable", self._reason, by)
             self._save()
             callbacks = list(self._on_change_callbacks)

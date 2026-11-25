@@ -45,6 +45,29 @@ def _positions_envelope(positions, *, state, source, gaps=(), error="", **extra)
     return envelope
 
 
+def _blindness_of(api, key, answered):
+    """#377：把「交易所上次真的答上是什么时候」与「熔断还剩多久」写进 200 的 body。
+
+    #371 让出口能诚实说「没读到」，但没说**瞎了多久**；一次超时会把全局熔断打开 60 s，
+    期间所有只读敞口判据都返回 error——盲区时长不落地，调用方就只能把「这次读不到」
+    当成「一直读不到」，或者反过来以为下一轮就能读到。
+    返回 (age_or_None, gaps)：答上了 ⇒ 年龄 0（就是这一刻）；从没答过 ⇒ None ＋ gap。
+    """
+    if answered:
+        return 0.0, []
+    gaps = []
+    getter = getattr(api, "okx_answer_age", None)
+    age = getter(key) if callable(getter) else None
+    if age is None:
+        gaps.append("answer_age_unknown")
+    remoter = getattr(api, "circuit_remaining_sec", None)
+    remaining = remoter() if callable(remoter) else 0.0
+    if remaining:
+        gaps.append(f"circuit_open:{remaining:.1f}s")
+    return age, gaps
+
+
+
 _POSITION_HISTORY_SQL = '''
                     SELECT ph.symbol, ph.side, ph.quantity, ph.avg_cost, ph.mark_price,
                            ph.unrealized_pnl, ph.margin, ph.leverage, ph.timestamp
@@ -267,16 +290,19 @@ def register_routes(app):
             # 「已核实空仓」；只有没读到的时候才回退库里 5 分钟内的行，且必须自称未核实。
             gaps = []
             state, source = ("ok", "exchange") if exchange_answered else ("error", "none")
+            answer_age, blind_gaps = _blindness_of(api, "positions", exchange_answered)
+            gaps.extend(blind_gaps)
             if not exchange_answered:
                 gaps.append("positions_unreadable")
                 conn = api.get_db_connection()
                 position_list = _db_position_rows(_recent_position_history(conn))
                 if position_list:
                     state, source = "degraded", "db"
-                    gaps = ["db_fallback:exchange_unreadable"]
+                    gaps.append("db_fallback:exchange_unreadable")
 
             return jsonify(_positions_envelope(
-                position_list, state=state, source=source, gaps=gaps))
+                position_list, state=state, source=source, gaps=gaps,
+                last_answer_age_sec=answer_age))
         except Exception as e:
             logger.error(f"Error getting positions: {e}")
             return jsonify(_positions_envelope(
@@ -408,12 +434,16 @@ def register_routes(app):
             gaps = [] if exchange_answered else ["positions_unreadable"]
             if not equity_known:
                 gaps.append("equity_unavailable")
+            # #377：两个持仓出口用同一把尺报盲区（否则「按哪个字段读盲区」又变回口头约定）
+            answer_age, blind_gaps = _blindness_of(api, "positions", exchange_answered)
+            gaps.extend(blind_gaps)
 
             return jsonify(_positions_envelope(
                 risk_list,
                 state="ok" if exchange_answered else "error",
                 source="exchange" if exchange_answered else "none",
                 gaps=gaps,
+                last_answer_age_sec=answer_age,
                 total_equity=total_equity,
                 equity_source="exchange" if equity_known else "unavailable",
                 timestamp=datetime.now().isoformat()

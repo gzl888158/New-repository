@@ -33,6 +33,7 @@ import json
 import os
 import subprocess
 import sys
+import time as _t
 import types
 
 import pytest
@@ -224,6 +225,7 @@ class _Resp:
 class _Ctx:
     def __init__(self, *, circuit=False, response=None, error=None):
         self.circuit, self.response, self.error = circuit, response, error
+        self._answers = {}
         self.cached = 0
         self.failed = 0
         self.requested = 0
@@ -244,6 +246,14 @@ class _Ctx:
 
     def open_okx_circuit(self):
         pass
+
+    # #377 起真实 DashboardContext 多了这两个方法；桩子必须跟着长，
+    # 否则被测函数会走进 except 把「答上了」读成「没读到」——接口漂移的信号，不是噪声。
+    def mark_okx_answer(self, key):
+        self._answers[key] = _t.time()
+
+    def get_okx_last_answer(self, key):
+        return getattr(self, "_answers", {}).get(key)
 
     def get_okx_session(self):
         outer = self

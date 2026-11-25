@@ -41,6 +41,8 @@ class DashboardContext:
         # OKX API 响应缓存（避免前端轮询触发 429 限流）
         self.okx_cache = {}
         self.okx_cache_lock = threading.Lock()
+        # #377：每个 key「交易所上次真的答上」的时刻（与 5 秒结果缓存分开计时）
+        self.okx_last_answer = {}
         # 全局 OKX 熔断：任一请求失败（代理/OKX 不可达）即短时跳过所有行情请求，
         # 避免 get_orderbook_summary 对每个持仓币种逐个发起会卡死数秒的同步请求
         self.okx_circuit_open_until = 0.0
@@ -154,6 +156,24 @@ class DashboardContext:
         """True=熔断打开（最近发生过失败，应跳过请求）"""
         with self.okx_circuit_lock:
             return time.time() < self.okx_circuit_open_until
+
+    def okx_circuit_remaining(self) -> float:
+        """#377：熔断剩余秒数（0=没开）。盲区时长必须是可数的数，不是「大概一分钟」。"""
+        with self.okx_circuit_lock:
+            return max(0.0, self.okx_circuit_open_until - time.time())
+
+    def mark_okx_answer(self, key):
+        """#377：记下「交易所这一次真的答上了」的时刻（与 5 秒结果缓存分开）。
+
+        缓存过期后读不到数，但「上次真实答复距今几秒」仍是我判断敞口盲区的唯一降级判据。
+        """
+        with self.okx_cache_lock:
+            self.okx_last_answer[key] = time.time()
+
+    def get_okx_last_answer(self, key):
+        """#377：上次真实答复时间戳；从没答过 ⇒ None（不是 0，0 会被读成「刚刚」）。"""
+        with self.okx_cache_lock:
+            return self.okx_last_answer.get(key)
 
     def open_okx_circuit(self):
         """打开熔断（记录到未来 60 秒）"""

@@ -22,6 +22,12 @@ from dashboard.context import get_dashboard_context, OKX_FAIL_CACHE_TTL
 
 _ctx = get_dashboard_context()  # 模块导入即加载配置并初始化 auth（时序与原模块级 load_config() 等价）
 
+# #377：三处 OKX 同步读共用一把超时尺。此前持仓读写死 `(1, 2)`，而 11-26 实测该出口
+# 中位 1712 ms、p-max 2852 ms（代理链路）——2 s 读预算连自己的 p-max 都盖不住，
+# 每次超时还会把全局熔断打开 60 s ⇒ 一次慢读放大成一分钟敞口盲区。
+# 取账户/权益两处已在用的 `(2, 3)`：覆盖实测 p-max 并留余量，仍是有界同步读，不会挂死看板。
+_OKX_READ_TIMEOUT = (2, 3)
+
 # 历史模块级符号委托到 DashboardContext（PEP 562，兼容全部延迟 import 调用点）
 _CTX_ATTR_ALIASES = {
     "_rate_limit_store": "rate_limit_store", "_rate_limit_lock": "rate_limit_lock",
@@ -266,7 +272,7 @@ def fetch_okx_account():
         rest_url = _ctx.config.get("okx", {}).get("rest_url", "https://www.okx.com")
         path = "/api/v5/account/balance"
         headers = get_okx_headers("GET", path)
-        response = _ctx.get_okx_session().get(f"{rest_url}{path}", headers=headers, timeout=(2, 3))
+        response = _ctx.get_okx_session().get(f"{rest_url}{path}", headers=headers, timeout=_OKX_READ_TIMEOUT)
         if response is None or response.status_code != 200:
             logger.warning(f"OKX account unexpected status: status={getattr(response, 'status_code', None)}")
             _ctx.set_cached_okx_fail("account")
@@ -281,6 +287,7 @@ def fetch_okx_account():
         if data.get("code") == "0":
             result = data["data"][0]
             _ctx.set_cached_okx("account", result)
+            _ctx.mark_okx_answer("account")  # #377：权益/敞口的真实答复时刻
             return result
         logger.warning(f"OKX account API error: code={data.get('code')}, msg={data.get('msg')}")
         _ctx.set_cached_okx_fail("account")
@@ -307,7 +314,7 @@ def fetch_okx_positions_checked():
         rest_url = _ctx.config.get("okx", {}).get("rest_url", "https://www.okx.com")
         path = "/api/v5/account/positions"
         headers = get_okx_headers("GET", path)
-        response = _ctx.get_okx_session().get(f"{rest_url}{path}", headers=headers, timeout=(1, 2))
+        response = _ctx.get_okx_session().get(f"{rest_url}{path}", headers=headers, timeout=_OKX_READ_TIMEOUT)
         if response is None or response.status_code != 200:
             logger.warning(f"OKX positions unexpected status: status={getattr(response, 'status_code', None)}")
             _ctx.set_cached_okx_fail("positions")
@@ -323,6 +330,7 @@ def fetch_okx_positions_checked():
             result = data.get("data")
             if isinstance(result, list):
                 _ctx.set_cached_okx("positions", result)
+                _ctx.mark_okx_answer("positions")  # #377：盲区计时从这次真实答复起算
                 return result
             logger.warning(f"OKX positions payload is not a list: type={type(result).__name__}")
             _ctx.set_cached_okx_fail("positions")
@@ -340,6 +348,21 @@ def fetch_okx_positions():
     """从OKX API获取持仓信息（带5秒缓存，避免前端轮询触发429）"""
     positions = fetch_okx_positions_checked()
     return [] if positions is None else positions
+
+
+def okx_answer_age(key: str):
+    """#377：交易所对 `key` 上次真实答复距今几秒；从没答过 ⇒ None（不是 0）。
+
+    只读出口在 `state=error` 时靠它把「盲区多久」写进 body——#371 让出口能说「没读到」，
+    这条让它能说「多久没读到」。缓存 TTL 与它无关：结果缓存过期不代表没答过。
+    """
+    ts = _ctx.get_okx_last_answer(key)
+    return None if ts is None else max(0.0, time.time() - ts)
+
+
+def circuit_remaining_sec() -> float:
+    """#377：全局 OKX 熔断剩余秒数（0=未开）。慢读放大成的 60 s 盲区必须可数。"""
+    return _ctx.okx_circuit_remaining()
 
 
 def _make_okx_request(method, path, body=""):
@@ -369,7 +392,7 @@ def _make_okx_request(method, path, body=""):
     try:
         rest_url = _ctx.config.get("okx", {}).get("rest_url", "https://www.okx.com")
         headers = get_okx_headers(method, path, body)
-        response = _ctx.get_okx_session().get(f"{rest_url}{path}", headers=headers, timeout=(2, 3))
+        response = _ctx.get_okx_session().get(f"{rest_url}{path}", headers=headers, timeout=_OKX_READ_TIMEOUT)
         if response is None or response.status_code != 200:
             logger.warning(f"OKX request failed: {path} status={getattr(response, 'status_code', None)}")
             _ctx.set_cached_okx_fail(cache_key)

@@ -1,0 +1,38 @@
+=== r85 改前红证 2026-11-26 01:22:17 装载态 boot 00:41:13 pid 69984 / commit 591b82e(生产树) ===
+--- #377 (7 failed / 7 collected, 断言级红) ---
+    assert read >= 3.0, f"读预算 {read}s 盖不住实测 p-max 2.852s（#377）"
+E   AssertionError: 读预算 2s 盖不住实测 p-max 2.852s（#377）
+E   assert 2 >= 3.0
+    assert src.count("timeout=_OKX_READ_TIMEOUT") == 3, "OKX 同步读没全用同一把尺"
+E   AssertionError: OKX 同步读没全用同一把尺
+E   assert 0 == 3
+E    +  where 0 = <built-in method count of str object at 0x000001A2B474D6D0>('timeout=_OKX_READ_TIMEOUT')
+E    +    where <built-in method count of str object at 0x000001A2B474D6D0> = '"""\n可视化客户端API服务\n提供交易系统数据的HTTP接口\n"""\nimport json\nimport os\nimport sys\nimport time\nfrom datetime import datetim...ing Dashboard API on http://0.0.0.0:8080")\n    app.run(host=\'0.0.0.0\', port=8080, debug=False, threaded=True)\n\n\n'.count
+    assert src.count("_OKX_READ_TIMEOUT = ") == 1
+E   assert 0 == 1
+E    +  where 0 = <built-in method count of str object at 0x000001A2B47227D0>('_OKX_READ_TIMEOUT = ')
+E    +    where <built-in method count of str object at 0x000001A2B47227D0> = '"""\n可视化客户端API服务\n提供交易系统数据的HTTP接口\n"""\nimport json\nimport os\nimport sys\nimport time\nfrom datetime import datetim...ing Dashboard API on http://0.0.0.0:8080")\n    app.run(host=\'0.0.0.0\', port=8080, debug=False, threaded=True)\n\n\n'.count
+    assert api.okx_answer_age("positions") is not None, "答上了却没留时间戳＝盲区时长不可测"
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+E   AttributeError: module 'dashboard_api' has no attribute 'okx_answer_age'
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+E   AttributeError: module 'dashboard_api' has no attribute 'okx_answer_age'
+    assert api.okx_answer_age("positions") is None, "没记录却回 0＝把「从没答过」说成「刚答过」"
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+E   AttributeError: module 'dashboard_api' has no attribute 'okx_answer_age'
+    assert any(g.startswith("circuit_open:") for g in body["gaps"]), body["gaps"]
+E   AssertionError: ['positions_unreadable']
+E   assert False
+E    +  where False = any(<generator object test_circuit_short_circuit_exposes_remaining_blind_window.<locals>.<genexpr> at 0x000001A2B5B6F100>)
+FAILED tests/unit/test_r85_positions_read_answerability_377.py::test_positions_read_budget_covers_the_measured_p_max
+FAILED tests/unit/test_r85_positions_read_answerability_377.py::test_all_okx_sync_reads_share_one_constant
+FAILED tests/unit/test_r85_positions_read_answerability_377.py::test_the_constant_is_declared_once_and_is_the_loosest_observed_need
+FAILED tests/unit/test_r85_positions_read_answerability_377.py::test_successful_answer_is_stamped
+FAILED tests/unit/test_r85_positions_read_answerability_377.py::test_answer_age_survives_a_later_failure
+FAILED tests/unit/test_r85_positions_read_answerability_377.py::test_missing_answer_record_is_reported_not_invented
+FAILED tests/unit/test_r85_positions_read_answerability_377.py::test_circuit_short_circuit_exposes_remaining_blind_window
+--- #375 / #378 (判据函数与尺子模块不存在＝收集级红) ---
+E   ImportError: cannot import name 'verify_disable_block' from 'utils.operator_authorization' (E:\新建文件夹\okx_quant_trading\utils\operator_authorization.py)
+E   ModuleNotFoundError: No module named 'utils.margin_floor'
+ERROR tests/unit/test_r85_killswitch_disk_proof_375.py
+ERROR tests/unit/test_r85_margin_floor_account_relative_378.py

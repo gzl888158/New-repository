@@ -300,6 +300,17 @@ class Rule:
         operator = RuleOperator(node["operator"])
         field = node["field"]
         value = node.get("value")
+        # #378: 门槛本身可以来自数据（账户自适应值由调用方算好放进 data）。
+        # 引用字段缺失/非数 ⇒ **保留字面量**：对 REJECT 规则而言字面量是最严的一侧，
+        # 读不到门槛只能更保守，不能更宽松。
+        ref = node.get("value_field")
+        if ref:
+            resolved = self._get_field_value(data, ref)
+            try:
+                if resolved is not None:
+                    value = float(resolved)
+            except (TypeError, ValueError):
+                pass
 
         field_value = self._get_field_value(data, field)
 
@@ -1075,11 +1086,16 @@ class RuleBasedEngine:
             Rule(
                 rule_id="risk_min_margin",
                 name="最低保证金要求",
-                condition={"field": "margin_after", "operator": "<", "value": 50},
+                # #378：50 是绝对值时对 nano 账户恒真＝永久停仓令。门槛改由
+                # `services/signal_processor.py` 注入 `min_margin_after`
+                # （`utils/margin_floor.py` 算），引用字段缺失时回落到这里的 50（最严）。
+                condition={"field": "margin_after", "operator": "<", "value": 50,
+                           "value_field": "min_margin_after"},
                 action=RuleActionType.REJECT,
                 priority=190,
                 group=RuleGroupCategory.RISK,
-                description="交易后可用保证金低于50USDT时拒绝",
+                description="交易后可用保证金低于账户自适应门槛时拒绝（默认上限 50USDT，"
+                            "小账户按可用资金留底，读不到账户时仍按 50USDT）",
                 tags=["risk", "margin"],
             ),
             Rule(

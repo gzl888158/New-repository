@@ -98,8 +98,10 @@ class TestAuthorizedDisableRoundTrip:
         ks1.enable(reason="武装", by="auto")
         assert ks1.disable(reason="运营者下令", by="ops",
                            receipt=RECEIPT_APPLIED_PROOF,
-                           actor={"actor_ip": "127.0.0.1",
-                                  "actor_token_fp": "sha256:deadbeef"}) is True
+                           # #375 起 actor 必须带授权门的结论，否则归因面不可信
+                           actor={"actor_ip": "127.0.0.1", "actor_ua": "pytest",
+                                  "actor_token_fp": "sha256:deadbeef",
+                                  "actor_receipt": RECEIPT_APPLIED_PROOF}) is True
         data = _state(path)
         auth = data["authorization"]
         assert auth["receipt"] == RECEIPT_APPLIED_PROOF

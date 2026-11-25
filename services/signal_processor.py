@@ -13,6 +13,7 @@ from kernel.unified_layer import Event, EventType
 from kernel.event_id import EventIDGenerator
 from services.regime_gate import GateAuthorization
 from utils.helpers import safe_float, safe_finite, safe_div
+from utils.margin_floor import min_margin_after_floor  # #378
 
 
 class SignalProcessor:
@@ -576,6 +577,8 @@ class SignalProcessor:
             except Exception:
                 pass
             # #143 A: 注入真实 margin_after（账户可用保证金 − 本单预计占用），使 risk_min_margin 生效
+            # #378: 一并注入账户自适应门槛值；公式在 utils/margin_floor.py，判决仍由规则做出，
+            #       调用方不再对单条规则写特判（两把尺＝下一个改门槛的人只会改其中一把）。
             try:
                 if getattr(self, "_account_manager", None) is not None:
                     summary = self._account_manager.get_account_summary() or {}
@@ -583,6 +586,7 @@ class SignalProcessor:
                     price = safe_float(enriched.get("price", 0) or enriched.get("entry_price", 0))
                     expected = safe_float(enriched.get("quantity", 0)) * price / max(safe_float(enriched.get("leverage", 5)), 1.0)
                     enriched["margin_after"] = available - expected
+                    enriched["min_margin_after"] = min_margin_after_floor(available, self.config)
             except Exception:
                 pass
 

@@ -51,10 +51,12 @@ def test_collect_condition_fields_nested_and_or_not():
 def test_gate_injected_fields_exact():
     # 与 services/signal_processor.py:_run_rule_gate 的显式注入保持一致；
     # 若有人新增/删除注入字段，这里会红——那是故意的（提示同步更新工具认知）。
-    # #143 A 起多注入 margin_after。
+    # #143 A 起多注入 margin_after；#378 起多注入 min_margin_after。
+    # 后者**不进** collect_condition_fields：fail-open 守卫若把它当必需字段，
+    # 「读不到门槛」就会变成「跳过 REJECT」＝放行开仓；引擎侧的回落是字面量 50（更严）。
     assert rgl.gate_injected_fields() == {
         "confidence", "leverage", "direction", "quantity", "current_position_count",
-        "margin_after"}
+        "margin_after", "min_margin_after"}
 
 
 # ── B 组：运行时跳过聚合 ───────────────────────────────────────

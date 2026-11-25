@@ -1,0 +1,29 @@
+[py-mutation-guard] STAMP 2026-11-25T21:54:34 files=1083 commit=1ec7fd2
+exit= priority=BelowNormal hasexited=True
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 7344 items
+
+tests\integration\test_anti_targeting_integration.py ................... [  0%]
+....                                                                     [  0%]
+tests\integration\test_e2e_smoke.py .................................... [  0%]
+..................................................                       [  1%]
+tests\integration\test_executor_contract.py ........                     [  1%]
+tests\integration\test_margin_reconciliation_integration.py .......      [  1%]
+tests\integration\test_trading_flow.py ...........                       [  1%]
+tests\parity\test_parity_grid.py .......                                 [  1%]
+tests\parity\test_parity_m3.py .............                             [  2%]
+tests\perf\test_performance.py ........                                  [  2%]
+tests\perf\test_stress_local_client.py ........                          [  2%]
+tests\stress\test_agi_failure_scenarios.py .....................         [  2%]
+tests\stress\test_guard_parameter_validation.py ......                   [  2%]
+tests\stress\test_orchestrator_guard_replay.py ....................      [  2%]
+tests\stress\test_parameter_grid_scan.py .........                       [  3%]
+tests\stress\test_real_kline_verification.py 
+select-string-failed: no-match
+NO-SUMMARY: pytest 未产出汇总行（回归被中断或未完成），不可背书通过

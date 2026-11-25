@@ -1,0 +1,3103 @@
+{
+ "/api/kill_switch/status": {
+  "enabled": false,
+  "enabled_by": "r83",
+  "pending_signal": null,
+  "reason": "r83: 用户授权解决长期无交易根因——L0 系 r82 人为重申(#367)非真实风险触发；risk_status cooldown 全 inactive/drawdown<0.4%/无持仓，解除安全。带 applied:operator_token 回执，经 r84 fail-closed 校验通过",
+  "success": true,
+  "triggered_at": "2026-11-26T00:05:06.812407"
+ },
+ "/api/system/boot_fingerprint": {
+  "age_s": 1269.0256810188293,
+  "checked_at": "2026-11-26T01:02:26",
+  "commit": "591b82e",
+  "config_dirty": [],
+  "current_commit": "591b82e",
+  "dirty_count": 147,
+  "dirty_py": [
+   "risk/adaptive_controller.py sha256:d69d719d0c8f3cf2",
+   "scripts/ops/_cancel_our_aztec_reduce.py sha256:d815ae8be57218bd",
+   "scripts/ops/_check_pre_boot_guard.py sha256:2d085e522aaac1d5",
+   "scripts/ops/_diag_128_t60.py sha256:c4bdff66357909f0",
+   "scripts/ops/_diag_recon.py sha256:0207f6f1172a3e74",
+   "scripts/ops/_diag_recon2.py sha256:3313e18e19513d58",
+   "scripts/ops/_diag_regime_accuracy_delta.py sha256:0208b6384c5699d7",
+   "scripts/ops/_fix_aztec_override_qty.py sha256:24b6aae7e468df6f",
+   "scripts/ops/_fix_ghost_opens.py sha256:25123f1cc9777275",
+   "scripts/ops/_inspect_20261119_exchange.py sha256:31815c729ad24cbb",
+   "scripts/ops/_inspect_20261119_orders.py sha256:6d2eebe9af1a6232",
+   "scripts/ops/_inspect_20261119_recon.py sha256:d138defa58b13a31",
+   "scripts/ops/_measure_r52_promise_baseline.py sha256:5a48b3bca2373d57",
+   "scripts/ops/_probe_117_counterproof.py sha256:3525eb5ffb10dd93",
+   "scripts/ops/_probe_122_counterproof.py sha256:fcc59d04cad84356",
+   "scripts/ops/_probe_124_counterproof.py sha256:a842fb7a635b0d0b",
+   "scripts/ops/_probe_124_state.py sha256:5e2b7639f433d5b1",
+   "scripts/ops/_probe_125_after_restart.py sha256:b84f4b5f7679413a",
+   "scripts/ops/_probe_161_mgnratio.py sha256:06fa2770a4514744",
+   "scripts/ops/_probe_166_after_restart.py sha256:fb54a951bffc4299",
+   "scripts/ops/_probe_166_replay.py sha256:298646d6adcc0304",
+   "scripts/ops/_probe_167_real_vol.py sha256:eaa49995ef999dec",
+   "scripts/ops/_probe_201_algo_ownership.py sha256:29f2a54991b2166b",
+   "scripts/ops/_probe_api.py sha256:5d853f679581ec67",
+   "scripts/ops/_probe_clordid_sources.py sha256:26f9ca8892a89bc2",
+   "scripts/ops/_probe_d5_counterproof.py sha256:c57dcee4d55b2576",
+   "scripts/ops/_probe_exposure.py sha256:614aec77f196e269",
+   "scripts/ops/_probe_fingerprint_124.py sha256:ef3f6d9c80e53a88",
+   "scripts/ops/_probe_guard97_counterfactual.py sha256:dedbb93be1df7116",
+   "scripts/ops/_probe_guard99_counterfactual.py sha256:2656dde0f1bdb5ae",
+   "scripts/ops/_probe_guard_counterfactual.py sha256:c06ce759326f12fe",
+   "scripts/ops/_probe_health.py sha256:50f418af1f0fb56d",
+   "scripts/ops/_probe_history_after.py sha256:85653bff5f022e98",
+   "scripts/ops/_probe_history_cover.py sha256:16d6eab8eec4855e",
+   "scripts/ops/_probe_history_paging.py sha256:076d7115c5a6a381",
+   "scripts/ops/_probe_phantom_procs.py sha256:fd4fe5802aa8062b",
+   "scripts/ops/_probe_r19_70_mutation.py sha256:7fea28df37af398f",
+   "scripts/ops/_probe_r19_gil.py sha256:72c2d60e565499ee",
+   "scripts/ops/_probe_r19_mutation.py sha256:e9afdb8d85652417",
+   "scripts/ops/_probe_r19_offload.py sha256:dc704cf22cf58762",
+   "scripts/ops/_probe_r19_positions.py sha256:527fe437b2eb8e2c",
+   "scripts/ops/_probe_r29_health.py sha256:5bd544c378796dbc",
+   "scripts/ops/_probe_r29_ledger_synthetic.py sha256:09faaedd5327363f",
+   "scripts/ops/_probe_r29_ledger_write_probe.py sha256:b34ce7bf62c4afe8",
+   "scripts/ops/_probe_r29_notif_attr.py sha256:b02fb697e8321b49",
+   "scripts/ops/_probe_r29_reject_attr.py sha256:a5abe82b2c18ea05",
+   "scripts/ops/_probe_r50_forensic_c.py sha256:43d589bd12dc1e75",
+   "scripts/ops/_probe_r50_liveness_universe.py sha256:50e39ada44f5eb6d",
+   "scripts/ops/_probe_r50_money_side.py sha256:67b6ff76e5ecf190",
+   "scripts/ops/_probe_r50_post_boot_window.py sha256:5ba1df8ff2689565",
+   "scripts/ops/_probe_spot.py sha256:e0b015db5e0c7d42",
+   "scripts/ops/_probe_stale_victim.py sha256:5fc3fcd1a9f54a5b",
+   "scripts/ops/_probe_stale_victim2.py sha256:eec47ae7f2fa6c20",
+   "scripts/ops/_probe_start_fail.py sha256:e05494d0d776915c",
+   "scripts/ops/_probe_xrp_flip.py sha256:b7146f884f265067",
+   "scripts/ops/_r52_health.py sha256:016fbce0d6b8fdd0",
+   "scripts/ops/_r52_window_levels.py sha256:a9b50c525abeb5fb",
+   "scripts/ops/_r53_money_probe.py sha256:d589a8493e67bcf7",
+   "scripts/ops/_r70_observation_close_probe2.py sha256:461544591ab2ac7e",
+   "scripts/ops/_register_aztec_override.py sha256:d9840fd5984b7342"
+  ],
+  "epoch": 1795624877.193866,
+  "gaps": [
+   "tree_drift_since_boot:boot=sha256:1cc0ff8b3a2211e0c8beae29763d3231 now=sha256:b9fdb4d4246ad5625a5315b3570355e9",
+   "dirty_tree_at_boot:count=147",
+   "matches_head_unreliable:dirty_tree_#368"
+  ],
+  "how_to_refresh": "python start.py  # 或 python main.py（role=engine 由引擎自报）",
+  "load_proof_complete": false,
+  "matches_head": true,
+  "path": "E:\\新建文件夹\\okx_quant_trading\\data\\boot_fingerprint.json",
+  "pid": 69984,
+  "recorded_at": "2026-11-26T00:41:17",
+  "role": "engine",
+  "state": "ok",
+  "tree_clean": false,
+  "tree_digest": "sha256:1cc0ff8b3a2211e0c8beae29763d3231",
+  "tree_matches_boot": false,
+  "tree_now_digest": "sha256:b9fdb4d4246ad5625a5315b3570355e9",
+  "writable_evidence": "read-only: no open(w)/makedirs/unlink in this module"
+ },
+ "/api/positions": {
+  "exposure_verified": false,
+  "gaps": [
+   "positions_unreadable"
+  ],
+  "positions": [],
+  "source": "none",
+  "state": "error"
+ },
+ "/api/positions/risk": {
+  "equity_source": "unavailable",
+  "exposure_verified": false,
+  "gaps": [
+   "positions_unreadable",
+   "equity_unavailable"
+  ],
+  "positions": [],
+  "source": "none",
+  "state": "error",
+  "timestamp": "2026-11-26T01:02:26.922332",
+  "total_equity": null
+ },
+ "/api/system/clock_skew": {
+  "age_s": 39262.99433803558,
+  "checked_at": "2026-11-26T01:02:26",
+  "error": null,
+  "exceeds_tolerance": true,
+  "gaps": [
+   "exceeds_tolerance:11730ms>10000ms"
+  ],
+  "how_to_refresh": "python scripts/ops/exchange_drift_check.py",
+  "max_age_s": 86400,
+  "path": "E:\\新建文件夹\\okx_quant_trading\\data\\clock_skew_status.json",
+  "recorded_at": "2026-11-25T14:08:03",
+  "recorded_at_epoch": 1795586883.932537,
+  "rtt_ms": 493,
+  "sign_convention": "local_minus_server",
+  "skew_ms": 11730,
+  "source": "exchange_drift_check",
+  "state": "ok",
+  "tolerance_ms": 10000,
+  "writable_evidence": "read-only: no open(w)/makedirs/unlink in this module"
+ },
+ "/api/system/account_alignment": {
+  "account_history": {
+   "checks": "account_history",
+   "divergent_rate_groups": 10,
+   "duplicate_timestamp_rows_last": [
+    {
+     "max_rate": 1.0,
+     "min_rate": 0.0,
+     "n": 2,
+     "timestamp": "2026-11-25 04:33:49.023710"
+    },
+    {
+     "max_rate": 1.0,
+     "min_rate": 0.0,
+     "n": 2,
+     "timestamp": "2026-11-24 02:46:15.132618"
+    },
+    {
+     "max_rate": 1.0,
+     "min_rate": 0.0,
+     "n": 2,
+     "timestamp": "2026-11-23 23:44:33.107151"
+    },
+    {
+     "max_rate": 1.0,
+     "min_rate": 0.0,
+     "n": 2,
+     "timestamp": "2026-11-23 15:12:48.563241"
+    },
+    {
+     "max_rate": 0.7515116750349485,
+     "min_rate": 0.24848832496505152,
+     "n": 2,
+     "timestamp": "2026-11-22 09:27:38.987859"
+    },
+    {
+     "max_rate": 1.0,
+     "min_rate": 0.0,
+     "n": 2,
+     "timestamp": "2026-11-22 00:49:26.033765"
+    },
+    {
+     "max_rate": 1.0,
+     "min_rate": 0.0,
+     "n": 2,
+     "timestamp": "2026-11-21 22:54:39.127023"
+    },
+    {
+     "max_rate": 0.7998951308600938,
+     "min_rate": 0.20010486913990627,
+     "n": 2,
+     "timestamp": "2026-11-21 17:46:08.709776"
+    },
+    {
+     "max_rate": 0.7984871736684014,
+     "min_rate": 0.20151282633159856,
+     "n": 2,
+     "timestamp": "2026-11-21 16:05:06.001805"
+    },
+    {
+     "max_rate": 0.9001062028404275,
+     "min_rate": 0.09989379715957249,
+     "n": 2,
+     "timestamp": "2026-11-20 22:19:57.828835"
+    }
+   ],
+   "gaps": [],
+   "last_rows": [
+    {
+     "available_balance": 22.117960063878993,
+     "id": "2026-11-26T01:02:26.186838",
+     "margin_rate": 0.0,
+     "timestamp": "2026-11-26 01:02:26.186838",
+     "total_equity": 28.932173983594446,
+     "used_margin": 0.0
+    },
+    {
+     "available_balance": 22.117960063878993,
+     "id": "2026-11-26T01:02:05.990045",
+     "margin_rate": 0.0,
+     "timestamp": "2026-11-26 01:02:05.990045",
+     "total_equity": 28.92192076402182,
+     "used_margin": 0.0
+    },
+    {
+     "available_balance": 22.117960063878993,
+     "id": "2026-11-26T01:01:52.252985",
+     "margin_rate": 0.0,
+     "timestamp": "2026-11-26 01:01:52.252985",
+     "total_equity": 28.913905066274104,
+     "used_margin": 0.0
+    },
+    {
+     "available_balance": 22.117960063878993,
+     "id": "2026-11-26T01:01:36.773526",
+     "margin_rate": 0.0,
+     "timestamp": "2026-11-26 01:01:36.773526",
+     "total_equity": 28.911689831086644,
+     "used_margin": 0.0
+    },
+    {
+     "available_balance": 22.117960063878993,
+     "id": "2026-11-26T01:01:15.611784",
+     "margin_rate": 0.0,
+     "timestamp": "2026-11-26 01:01:15.611784",
+     "total_equity": 28.91881845347803,
+     "used_margin": 0.0
+    }
+   ]
+  },
+  "account_history_lag": {
+   "account_history_last": "2026-11-26 01:02:26.186838",
+   "checks": "account_history_lag",
+   "equity_curve_last": "2026-11-26T01:01:50.297940",
+   "frozen": false,
+   "gaps": [],
+   "seconds_behind_equity_curve": -35.9
+  },
+  "capital_peak": {
+   "age_s": 2.17698073387146,
+   "checks": "capital_peak_reanchor",
+   "current_equity": 28.925932790516377,
+   "effective_peak": 28.899005961098627,
+   "fund_flow_events": 118,
+   "fund_flow_events_in_window": 1,
+   "gaps": [],
+   "implied_drawdown_pct": 0.815727,
+   "observed_max_equity": 30.006847575607228,
+   "observed_max_rows_scanned": 4001,
+   "peak_equity": 156.97316417947096,
+   "peak_exceeds_window_max": true,
+   "peak_over_window_max": 5.2312,
+   "stale_baseline_rows": 13,
+   "state": "ok",
+   "unabsorbed_flow_usdt": 177.70502,
+   "unabsorbed_outflow_usdt": -121.726892,
+   "window_h": 72
+  },
+  "db_path": "E:\\新建文件夹\\okx_quant_trading\\data\\trading.db",
+  "db_readable": true,
+  "equity_baseline": {
+   "age_s": 2.17698073387146,
+   "available_balance": null,
+   "baseline_established": true,
+   "checks": "equity_baseline",
+   "current_equity": 28.925932790516377,
+   "daily_pnl": 0.024700719927036374,
+   "drawdown": null,
+   "effective_peak": 28.899005961098627,
+   "evidence": [],
+   "gaps": [],
+   "is_paused": false,
+   "pause_owner": "unknown:no_reason",
+   "pause_reason": null,
+   "peak_equity": 156.97316417947096,
+   "resume_receipt_if_requested": "rejected:not_paused",
+   "resume_receipt_source": "engine_exported",
+   "state": "ok"
+  },
+  "equity_curve": {
+   "avail_gap_usdt": 0.0,
+   "checks": "equity_curve",
+   "data_source_column_present": true,
+   "gaps": [],
+   "last_exchange_row": {
+    "available_balance": 22.117960063878993,
+    "timestamp": "2026-11-26T01:01:50.297940"
+   },
+   "last_row": {
+    "available_balance": 22.117960063878993,
+    "data_source": "exchange",
+    "timestamp": "2026-11-26T01:01:50.297940",
+    "total_equity": 28.88581499377208,
+    "used_margin": 0.0
+   },
+   "seconds_since_exchange_read": 0.0,
+   "source_counts_last_60min": [
+    {
+     "data_source": "exchange",
+     "n": 44
+    }
+   ]
+  },
+  "fund_flow": {
+   "absorbed_total_usdt": -1200.818409,
+   "baseline_jump_count": 134,
+   "baseline_jumps": [
+    {
+     "delta": -0.751513,
+     "explained_by_flow": false,
+     "from": 232.39142878365706,
+     "timestamp": "2026-09-07 20:23:00.429629",
+     "to": 231.63991542275568
+    },
+    {
+     "delta": -50.991252,
+     "explained_by_flow": false,
+     "from": 231.63991542275568,
+     "timestamp": "2026-09-08 09:07:35.383253",
+     "to": 180.64866295894385
+    },
+    {
+     "delta": 7.434975,
+     "explained_by_flow": false,
+     "from": 180.64866295894385,
+     "timestamp": "2026-09-08 12:31:51.208511",
+     "to": 188.08363752694385
+    },
+    {
+     "delta": 0.07773,
+     "explained_by_flow": false,
+     "from": 188.08363752694385,
+     "timestamp": "2026-09-08 12:49:57.765629",
+     "to": 188.16136752694382
+    },
+    {
+     "delta": 26.610302,
+     "explained_by_flow": false,
+     "from": 188.16136752694382,
+     "timestamp": "2026-09-08 14:21:39.385289",
+     "to": 214.77166952694384
+    },
+    {
+     "delta": 41.956231,
+     "explained_by_flow": true,
+     "from": 214.77166952694384,
+     "timestamp": "2026-09-09 05:22:22.640512",
+     "to": 256.7279001611008
+    },
+    {
+     "delta": 2.200229,
+     "explained_by_flow": true,
+     "from": 256.7279001611008,
+     "timestamp": "2026-09-09 12:20:13.971087",
+     "to": 258.92812959726973
+    },
+    {
+     "delta": -8.762061,
+     "explained_by_flow": true,
+     "from": 258.92812959726973,
+     "timestamp": "2026-09-09 16:40:41.480145",
+     "to": 250.16606894029093
+    },
+    {
+     "delta": -54.932449,
+     "explained_by_flow": true,
+     "from": 250.16606894029093,
+     "timestamp": "2026-09-10 12:55:08.897571",
+     "to": 195.23361949286814
+    },
+    {
+     "delta": 10.541768,
+     "explained_by_flow": true,
+     "from": 195.23361949286814,
+     "timestamp": "2026-09-10 17:14:05.978548",
+     "to": 205.7753874565068
+    },
+    {
+     "delta": -877.879931,
+     "explained_by_flow": true,
+     "from": 205.7753874565068,
+     "timestamp": "2026-09-11 00:03:20.143802",
+     "to": -672.1045432562079
+    },
+    {
+     "delta": 3.468982,
+     "explained_by_flow": true,
+     "from": -672.1045432562079,
+     "timestamp": "2026-09-11 18:15:53.791769",
+     "to": -668.6355607923779
+    },
+    {
+     "delta": 30.66789,
+     "explained_by_flow": true,
+     "from": -668.6355607923779,
+     "timestamp": "2026-09-11 20:13:11.427372",
+     "to": -637.9676706271898
+    },
+    {
+     "delta": 24.257452,
+     "explained_by_flow": true,
+     "from": -637.9676706271898,
+     "timestamp": "2026-09-11 22:53:37.579721",
+     "to": -613.7102186182833
+    },
+    {
+     "delta": 845.420049,
+     "explained_by_flow": false,
+     "from": -613.7102186182833,
+     "timestamp": "2026-09-12 00:25:47.744604",
+     "to": 231.70983028176104
+    },
+    {
+     "delta": 1.171308,
+     "explained_by_flow": true,
+     "from": 231.70983028176104,
+     "timestamp": "2026-09-12 18:06:29.028873",
+     "to": 232.8811383832364
+    },
+    {
+     "delta": 21.781271,
+     "explained_by_flow": true,
+     "from": 232.8811383832364,
+     "timestamp": "2026-09-13 13:52:17.007876",
+     "to": 254.66240974392886
+    },
+    {
+     "delta": -2.723848,
+     "explained_by_flow": true,
+     "from": 254.66240974392886,
+     "timestamp": "2026-09-14 08:39:08.224090",
+     "to": 251.93856210289263
+    },
+    {
+     "delta": 2.54439,
+     "explained_by_flow": true,
+     "from": 251.93856210289263,
+     "timestamp": "2026-09-14 09:01:14.486585",
+     "to": 254.48295253620128
+    },
+    {
+     "delta": -1.963214,
+     "explained_by_flow": true,
+     "from": 254.48295253620128,
+     "timestamp": "2026-09-14 11:09:00.940112",
+     "to": 252.51973819533734
+    },
+    {
+     "delta": 12.017919,
+     "explained_by_flow": true,
+     "from": 252.51973819533734,
+     "timestamp": "2026-09-14 15:03:54.850834",
+     "to": 264.53765767589005
+    },
+    {
+     "delta": 23.299875,
+     "explained_by_flow": true,
+     "from": 264.53765767589005,
+     "timestamp": "2026-09-14 16:43:51.825267",
+     "to": 287.8375328584353
+    },
+    {
+     "delta": 2.088779,
+     "explained_by_flow": true,
+     "from": 287.8375328584353,
+     "timestamp": "2026-09-15 14:17:07.912426",
+     "to": 289.92631138850265
+    },
+    {
+     "delta": 5.547689,
+     "explained_by_flow": true,
+     "from": 289.92631138850265,
+     "timestamp": "2026-09-17 18:57:39.953157",
+     "to": 295.47400023235963
+    },
+    {
+     "delta": 7.977316,
+     "explained_by_flow": true,
+     "from": 295.47400023235963,
+     "timestamp": "2026-09-18 00:00:25.822200",
+     "to": 303.4513160624556
+    },
+    {
+     "delta": 2.897726,
+     "explained_by_flow": true,
+     "from": 303.4513160624556,
+     "timestamp": "2026-09-18 12:36:28.384144",
+     "to": 306.3490420687242
+    },
+    {
+     "delta": 2.658018,
+     "explained_by_flow": true,
+     "from": 306.3490420687242,
+     "timestamp": "2026-09-18 19:15:35.103159",
+     "to": 309.0070604031914
+    },
+    {
+     "delta": -8.231556,
+     "explained_by_flow": true,
+     "from": 309.0070604031914,
+     "timestamp": "2026-09-18 20:22:04.327734",
+     "to": 300.7755045659037
+    },
+    {
+     "delta": -22.685589,
+     "explained_by_flow": true,
+     "from": 300.7755045659037,
+     "timestamp": "2026-09-18 21:54:57.132614",
+     "to": 278.0899159736808
+    },
+    {
+     "delta": 9.066537,
+     "explained_by_flow": true,
+     "from": 278.0899159736808,
+     "timestamp": "2026-09-18 23:20:22.747610",
+     "to": 287.156453347335
+    },
+    {
+     "delta": -2.801347,
+     "explained_by_flow": true,
+     "from": 287.156453347335,
+     "timestamp": "2026-09-19 07:15:28.307074",
+     "to": 284.35510681425455
+    },
+    {
+     "delta": -9.726801,
+     "explained_by_flow": true,
+     "from": 284.35510681425455,
+     "timestamp": "2026-09-19 09:07:28.771957",
+     "to": 274.62830611730686
+    },
+    {
+     "delta": 14.490204,
+     "explained_by_flow": true,
+     "from": 274.62830611730686,
+     "timestamp": "2026-09-19 09:24:25.723889",
+     "to": 289.1185098215747
+    },
+    {
+     "delta": 18.739225,
+     "explained_by_flow": true,
+     "from": 289.1185098215747,
+     "timestamp": "2026-09-19 17:22:42.747831",
+     "to": 307.8577352544185
+    },
+    {
+     "delta": 1.769494,
+     "explained_by_flow": true,
+     "from": 307.8577352544185,
+     "timestamp": "2026-09-19 20:38:48.403340",
+     "to": 309.6272295089983
+    },
+    {
+     "delta": 11.26557,
+     "explained_by_flow": true,
+     "from": 309.6272295089983,
+     "timestamp": "2026-09-20 02:39:15.712272",
+     "to": 320.8927993482334
+    },
+    {
+     "delta": -9.705376,
+     "explained_by_flow": true,
+     "from": 320.8927993482334,
+     "timestamp": "2026-09-20 19:00:04.466620",
+     "to": 311.18742357993426
+    },
+    {
+     "delta": -131.766254,
+     "explained_by_flow": false,
+     "from": 311.18742357993426,
+     "timestamp": "2026-09-21 19:14:49.526422",
+     "to": 179.4211696377453
+    },
+    {
+     "delta": -78.596193,
+     "explained_by_flow": true,
+     "from": 179.4211696377453,
+     "timestamp": "2026-09-22 01:14:58.270953",
+     "to": 100.82497693480184
+    },
+    {
+     "delta": -41.869055,
+     "explained_by_flow": true,
+     "from": 100.82497693480184,
+     "timestamp": "2026-09-22 07:15:02.020056",
+     "to": 58.95592210970503
+    },
+    {
+     "delta": -2.188486,
+     "explained_by_flow": true,
+     "from": 58.95592210970503,
+     "timestamp": "2026-09-22 09:27:30.986446",
+     "to": 56.7674363603179
+    },
+    {
+     "delta": -3.531906,
+     "explained_by_flow": true,
+     "from": 56.7674363603179,
+     "timestamp": "2026-09-22 21:28:07.262546",
+     "to": 53.235529964463296
+    },
+    {
+     "delta": 7.713317,
+     "explained_by_flow": true,
+     "from": 53.235529964463296,
+     "timestamp": "2026-09-23 09:28:22.113797",
+     "to": 60.94884670364422
+    },
+    {
+     "delta": 1.499062,
+     "explained_by_flow": true,
+     "from": 60.94884670364422,
+     "timestamp": "2026-09-23 10:55:27.946066",
+     "to": 62.447908409674284
+    },
+    {
+     "delta": -1.235748,
+     "explained_by_flow": true,
+     "from": 62.447908409674284,
+     "timestamp": "2026-09-23 17:08:23.117956",
+     "to": 61.21216045093077
+    },
+    {
+     "delta": -6.811235,
+     "explained_by_flow": true,
+     "from": 61.21216045093077,
+     "timestamp": "2026-09-23 23:08:32.796355",
+     "to": 54.400925115453745
+    },
+    {
+     "delta": -6.23305,
+     "explained_by_flow": true,
+     "from": 54.400925115453745,
+     "timestamp": "2026-09-24 05:10:03.094858",
+     "to": 48.16787491932281
+    },
+    {
+     "delta": 2.887661,
+     "explained_by_flow": true,
+     "from": 48.16787491932281,
+     "timestamp": "2026-09-24 13:13:16.797851",
+     "to": 51.05553630142583
+    },
+    {
+     "delta": -3.922728,
+     "explained_by_flow": true,
+     "from": 51.05553630142583,
+     "timestamp": "2026-09-24 19:13:22.116957",
+     "to": 47.132808410746236
+    },
+    {
+     "delta": 5.236452,
+     "explained_by_flow": true,
+     "from": 47.132808410746236,
+     "timestamp": "2026-09-25 01:13:45.444604",
+     "to": 52.36926034613953
+    },
+    {
+     "delta": -1.972617,
+     "explained_by_flow": true,
+     "from": 52.36926034613953,
+     "timestamp": "2026-09-25 10:58:29.129250",
+     "to": 50.39664382039243
+    },
+    {
+     "delta": 4.407435,
+     "explained_by_flow": true,
+     "from": 50.39664382039243,
+     "timestamp": "2026-09-25 20:05:09.719305",
+     "to": 54.80407930024393
+    },
+    {
+     "delta": 3.205389,
+     "explained_by_flow": true,
+     "from": 54.80407930024393,
+     "timestamp": "2026-09-26 02:05:32.191988",
+     "to": 58.009467914100696
+    },
+    {
+     "delta": -2.623741,
+     "explained_by_flow": true,
+     "from": 58.009467914100696,
+     "timestamp": "2026-09-26 08:05:54.767583",
+     "to": 55.38572699892127
+    },
+    {
+     "delta": 69.140451,
+     "explained_by_flow": false,
+     "from": 55.38572699892127,
+     "timestamp": "2026-09-27 02:14:39.817896",
+     "to": 124.526178289884
+    },
+    {
+     "delta": -1.172631,
+     "explained_by_flow": true,
+     "from": 124.526178289884,
+     "timestamp": "2026-09-27 08:12:19.036715",
+     "to": 123.35354754220576
+    },
+    {
+     "delta": 40.327339,
+     "explained_by_flow": true,
+     "from": 123.35354754220576,
+     "timestamp": "2026-09-27 17:28:51.959387",
+     "to": 163.68088688630002
+    },
+    {
+     "delta": -4.141169,
+     "explained_by_flow": true,
+     "from": 163.68088688630002,
+     "timestamp": "2026-09-28 14:13:30.976904",
+     "to": 159.53971809618807
+    },
+    {
+     "delta": -3.963232,
+     "explained_by_flow": true,
+     "from": 159.53971809618807,
+     "timestamp": "2026-09-28 19:19:05.331603",
+     "to": 155.5764860271031
+    },
+    {
+     "delta": 9.868473,
+     "explained_by_flow": true,
+     "from": 155.5764860271031,
+     "timestamp": "2026-09-29 10:32:57.259169",
+     "to": 165.44495881179859
+    },
+    {
+     "delta": 2.574509,
+     "explained_by_flow": true,
+     "from": 165.44495881179859,
+     "timestamp": "2026-09-30 00:51:09.466684",
+     "to": 168.01946792011788
+    },
+    {
+     "delta": -1.478977,
+     "explained_by_flow": true,
+     "from": 168.01946792011788,
+     "timestamp": "2026-09-30 12:51:56.717074",
+     "to": 166.54049108570052
+    },
+    {
+     "delta": -6.778254,
+     "explained_by_flow": true,
+     "from": 166.54049108570052,
+     "timestamp": "2026-09-30 19:51:04.381240",
+     "to": 159.76223700193023
+    },
+    {
+     "delta": 4.392845,
+     "explained_by_flow": true,
+     "from": 159.76223700193023,
+     "timestamp": "2026-10-01 01:51:12.352119",
+     "to": 164.15508152349287
+    },
+    {
+     "delta": -1.889158,
+     "explained_by_flow": true,
+     "from": 164.15508152349287,
+     "timestamp": "2026-10-02 16:33:18.122098",
+     "to": 162.2659236051415
+    },
+    {
+     "delta": -76.038399,
+     "explained_by_flow": true,
+     "from": 162.2659236051415,
+     "timestamp": "2026-10-03 13:30:32.946436",
+     "to": 86.22752493690552
+    },
+    {
+     "delta": 135.920639,
+     "explained_by_flow": false,
+     "from": 86.22752493690552,
+     "timestamp": "2026-10-03 14:30:45.158522",
+     "to": 222.1481641445004
+    },
+    {
+     "delta": -2.080861,
+     "explained_by_flow": true,
+     "from": 222.1481641445004,
+     "timestamp": "2026-10-03 23:36:00.060421",
+     "to": 220.06730278380982
+    },
+    {
+     "delta": 1.165806,
+     "explained_by_flow": true,
+     "from": 220.06730278380982,
+     "timestamp": "2026-10-04 13:44:58.491750",
+     "to": 221.23310858682584
+    },
+    {
+     "delta": 1.136453,
+     "explained_by_flow": true,
+     "from": 221.23310858682584,
+     "timestamp": "2026-10-05 12:03:41.086137",
+     "to": 222.36956189392362
+    },
+    {
+     "delta": 1.116151,
+     "explained_by_flow": true,
+     "from": 222.36956189392362,
+     "timestamp": "2026-10-06 05:16:44.025028",
+     "to": 223.48571287743593
+    },
+    {
+     "delta": 1.716613,
+     "explained_by_flow": true,
+     "from": 223.48571287743593,
+     "timestamp": "2026-10-06 20:25:21.966541",
+     "to": 225.20232627131043
+    },
+    {
+     "delta": -17.115357,
+     "explained_by_flow": true,
+     "from": 225.20232627131043,
+     "timestamp": "2026-10-06 21:25:55.172488",
+     "to": 208.08696898668728
+    },
+    {
+     "delta": -83.005095,
+     "explained_by_flow": false,
+     "from": 208.08696898668728,
+     "timestamp": "2026-10-07 18:42:52.281136",
+     "to": 125.08187436420558
+    },
+    {
+     "delta": -2.79055,
+     "explained_by_flow": true,
+     "from": 125.08187436420558,
+     "timestamp": "2026-10-09 09:01:18.489589",
+     "to": 122.29132461311791
+    },
+    {
+     "delta": 2.744018,
+     "explained_by_flow": true,
+     "from": 122.29132461311791,
+     "timestamp": "2026-10-10 12:54:03.683311",
+     "to": 125.03534274886808
+    },
+    {
+     "delta": -1.294156,
+     "explained_by_flow": true,
+     "from": 125.03534274886808,
+     "timestamp": "2026-10-10 16:05:02.783161",
+     "to": 123.74118712173035
+    },
+    {
+     "delta": -8.389188,
+     "explained_by_flow": true,
+     "from": 123.74118712173035,
+     "timestamp": "2026-10-10 20:23:05.844937",
+     "to": 115.35199946431331
+    },
+    {
+     "delta": 8.744587,
+     "explained_by_flow": true,
+     "from": 115.35199946431331,
+     "timestamp": "2026-10-12 20:59:32.739430",
+     "to": 124.0965860535812
+    },
+    {
+     "delta": 5.002246,
+     "explained_by_flow": true,
+     "from": 124.0965860535812,
+     "timestamp": "2026-10-13 12:17:51.225973",
+     "to": 129.09883156307035
+    },
+    {
+     "delta": 1.602035,
+     "explained_by_flow": true,
+     "from": 129.09883156307035,
+     "timestamp": "2026-10-13 17:37:49.413957",
+     "to": 130.700866817357
+    },
+    {
+     "delta": 21.946389,
+     "explained_by_flow": true,
+     "from": 130.700866817357,
+     "timestamp": "2026-10-14 08:44:23.455977",
+     "to": 152.6472562925336
+    },
+    {
+     "delta": 1.417467,
+     "explained_by_flow": true,
+     "from": 152.6472562925336,
+     "timestamp": "2026-10-14 17:02:39.208639",
+     "to": 154.06472362000466
+    },
+    {
+     "delta": -25.639349,
+     "explained_by_flow": true,
+     "from": 154.06472362000466,
+     "timestamp": "2026-10-14 22:04:41.992776",
+     "to": 128.4253749735686
+    },
+    {
+     "delta": -3.007446,
+     "explained_by_flow": true,
+     "from": 128.4253749735686,
+     "timestamp": "2026-10-15 12:58:23.082041",
+     "to": 125.41792867417792
+    },
+    {
+     "delta": 6.47731,
+     "explained_by_flow": true,
+     "from": 125.41792867417792,
+     "timestamp": "2026-10-15 21:15:29.529703",
+     "to": 131.89523827775338
+    },
+    {
+     "delta": 2.509706,
+     "explained_by_flow": true,
+     "from": 131.89523827775338,
+     "timestamp": "2026-10-16 12:40:50.929521",
+     "to": 134.4049443136537
+    },
+    {
+     "delta": -1.055376,
+     "explained_by_flow": true,
+     "from": 134.4049443136537,
+     "timestamp": "2026-10-16 23:35:14.986188",
+     "to": 133.3495687511899
+    },
+    {
+     "delta": -1.017273,
+     "explained_by_flow": true,
+     "from": 133.3495687511899,
+     "timestamp": "2026-10-17 01:36:55.034095",
+     "to": 132.3322958399859
+    },
+    {
+     "delta": -2.924295,
+     "explained_by_flow": true,
+     "from": 132.3322958399859,
+     "timestamp": "2026-10-18 05:54:03.142511",
+     "to": 129.4080009333655
+    },
+    {
+     "delta": 331.872666,
+     "explained_by_flow": false,
+     "from": 129.4080009333655,
+     "timestamp": "2026-10-18 17:43:19.878089",
+     "to": 461.28066697984366
+    },
+    {
+     "delta": 75.008335,
+     "explained_by_flow": true,
+     "from": 461.28066697984366,
+     "timestamp": "2026-10-18 19:44:13.512344",
+     "to": 536.289001681663
+    },
+    {
+     "delta": -3.559813,
+     "explained_by_flow": true,
+     "from": 536.289001681663,
+     "timestamp": "2026-10-19 01:16:12.844336",
+     "to": 532.7291883440071
+    },
+    {
+     "delta": -9.156165,
+     "explained_by_flow": true,
+     "from": 532.7291883440071,
+     "timestamp": "2026-10-20 22:23:45.380643",
+     "to": 523.5730232225275
+    },
+    {
+     "delta": -523.545577,
+     "explained_by_flow": false,
+     "from": 523.5730232225275,
+     "timestamp": "2026-10-23 12:52:22.055754",
+     "to": 0.0274465457619533
+    },
+    {
+     "delta": 149.786101,
+     "explained_by_flow": false,
+     "from": 0.0274465457619533,
+     "timestamp": "2026-10-23 13:36:39.191337",
+     "to": 149.81354724106956
+    },
+    {
+     "delta": -74.853547,
+     "explained_by_flow": false,
+     "from": 149.81354724106956,
+     "timestamp": "2026-10-23 13:53:42.610884",
+     "to": 74.96
+    },
+    {
+     "delta": -1.604265,
+     "explained_by_flow": true,
+     "from": 74.96,
+     "timestamp": "2026-10-26 17:00:58.303786",
+     "to": 73.35573524057789
+    },
+    {
+     "delta": -1.144076,
+     "explained_by_flow": true,
+     "from": 73.35573524057789,
+     "timestamp": "2026-10-29 04:21:36.447442",
+     "to": 72.21165876756851
+    },
+    {
+     "delta": -16.211823,
+     "explained_by_flow": true,
+     "from": 72.21165876756851,
+     "timestamp": "2026-10-29 14:51:57.475704",
+     "to": 55.9998362469119
+    },
+    {
+     "delta": -54.935954,
+     "explained_by_flow": false,
+     "from": 55.9998362469119,
+     "timestamp": "2026-10-29 15:47:59.239911",
+     "to": 1.0638820398095916
+    },
+    {
+     "delta": 28.546354,
+     "explained_by_flow": false,
+     "from": 1.0638820398095916,
+     "timestamp": "2026-10-29 16:50:53.882599",
+     "to": 29.61023598952558
+    },
+    {
+     "delta": -7.141454,
+     "explained_by_flow": true,
+     "from": 29.61023598952558,
+     "timestamp": "2026-10-29 23:49:21.494333",
+     "to": 22.46878189637597
+    },
+    {
+     "delta": -22.468782,
+     "explained_by_flow": false,
+     "from": 22.46878189637597,
+     "timestamp": "2026-10-30 00:26:41.657421",
+     "to": 0.0
+    },
+    {
+     "delta": 2.9e-05,
+     "explained_by_flow": true,
+     "from": 0.0,
+     "timestamp": "2026-10-30 01:26:52.983767",
+     "to": 2.91695256625e-05
+    },
+    {
+     "delta": 150.727262,
+     "explained_by_flow": false,
+     "from": 2.91695256625e-05,
+     "timestamp": "2026-11-02 01:18:04.264744",
+     "to": 150.72729138298976
+    },
+    {
+     "delta": -75.333699,
+     "explained_by_flow": false,
+     "from": 150.72729138298976,
+     "timestamp": "2026-11-02 01:36:36.945359",
+     "to": 75.39359228952566
+    },
+    {
+     "delta": 16.710484,
+     "explained_by_flow": true,
+     "from": 75.39359228952566,
+     "timestamp": "2026-11-02 12:39:16.289724",
+     "to": 92.1040764596679
+    },
+    {
+     "delta": -89.87836,
+     "explained_by_flow": true,
+     "from": 92.1040764596679,
+     "timestamp": "2026-11-02 19:36:59.755502",
+     "to": 2.2257169458692516
+    },
+    {
+     "delta": 89.327854,
+     "explained_by_flow": false,
+     "from": 2.2257169458692516,
+     "timestamp": "2026-11-02 20:37:07.751948",
+     "to": 91.5535709635614
+    },
+    {
+     "delta": 89.880021,
+     "explained_by_flow": true,
+     "from": 91.5535709635614,
+     "timestamp": "2026-11-03 01:37:40.207598",
+     "to": 181.4335914773077
+    },
+    {
+     "delta": -89.880021,
+     "explained_by_flow": false,
+     "from": 181.4335914773077,
+     "timestamp": "2026-11-03 02:37:45.059219",
+     "to": 91.5535709635614
+    },
+    {
+     "delta": -1.68425,
+     "explained_by_flow": true,
+     "from": 91.5535709635614,
+     "timestamp": "2026-11-03 19:53:18.356229",
+     "to": 89.8693212305845
+    },
+    {
+     "delta": -3.059763,
+     "explained_by_flow": true,
+     "from": 89.8693212305845,
+     "timestamp": "2026-11-04 23:05:24.176068",
+     "to": 86.80955847565195
+    },
+    {
+     "delta": 31.584166,
+     "explained_by_flow": true,
+     "from": 86.80955847565195,
+     "timestamp": "2026-11-06 09:24:57.532644",
+     "to": 118.39372455088014
+    },
+    {
+     "delta": 15.631307,
+     "explained_by_flow": true,
+     "from": 118.39372455088014,
+     "timestamp": "2026-11-09 01:45:30.625088",
+     "to": 134.02503146757812
+    },
+    {
+     "delta": -1.803507,
+     "explained_by_flow": true,
+     "from": 134.02503146757812,
+     "timestamp": "2026-11-09 09:26:56.691001",
+     "to": 132.22152410023008
+    },
+    {
+     "delta": -25.615351,
+     "explained_by_flow": true,
+     "from": 132.22152410023008,
+     "timestamp": "2026-11-10 12:46:30.907913",
+     "to": 106.60617277901929
+    },
+    {
+     "delta": -8.801583,
+     "explained_by_flow": true,
+     "from": 106.60617277901929,
+     "timestamp": "2026-11-11 11:17:37.594832",
+     "to": 97.80458942447882
+    },
+    {
+     "delta": -1.2622,
+     "explained_by_flow": true,
+     "from": 97.80458942447882,
+     "timestamp": "2026-11-11 13:02:53.887103",
+     "to": 96.5423897429756
+    },
+    {
+     "delta": -47.301683,
+     "explained_by_flow": false,
+     "from": 96.5423897429756,
+     "timestamp": "2026-11-12 09:21:07.870100",
+     "to": 49.24070674456398
+    },
+    {
+     "delta": 64.913024,
+     "explained_by_flow": false,
+     "from": 49.24070674456398,
+     "timestamp": "2026-11-13 08:12:56.369571",
+     "to": 114.15373079888845
+    },
+    {
+     "delta": 13.832137,
+     "explained_by_flow": true,
+     "from": 114.15373079888845,
+     "timestamp": "2026-11-16 13:54:54.038648",
+     "to": 127.98586818900093
+    },
+    {
+     "delta": 3.199877,
+     "explained_by_flow": true,
+     "from": 127.98586818900093,
+     "timestamp": "2026-11-17 09:44:51.568608",
+     "to": 131.1857454136976
+    },
+    {
+     "delta": 2.672615,
+     "explained_by_flow": true,
+     "from": 131.1857454136976,
+     "timestamp": "2026-11-17 19:39:38.522378",
+     "to": 133.85836088850428
+    },
+    {
+     "delta": 7.281469,
+     "explained_by_flow": true,
+     "from": 133.85836088850428,
+     "timestamp": "2026-11-18 16:57:25.830464",
+     "to": 141.1398294895265
+    },
+    {
+     "delta": 1.401833,
+     "explained_by_flow": true,
+     "from": 141.1398294895265,
+     "timestamp": "2026-11-19 04:39:57.369709",
+     "to": 142.54166200611908
+    },
+    {
+     "delta": 10.684274,
+     "explained_by_flow": true,
+     "from": 142.54166200611908,
+     "timestamp": "2026-11-20 18:33:22.172568",
+     "to": 153.22593640109147
+    },
+    {
+     "delta": 1.434943,
+     "explained_by_flow": true,
+     "from": 153.22593640109147,
+     "timestamp": "2026-11-21 04:02:53.279312",
+     "to": 154.66087989921078
+    },
+    {
+     "delta": 8.862381,
+     "explained_by_flow": true,
+     "from": 154.66087989921078,
+     "timestamp": "2026-11-22 08:32:41.405054",
+     "to": 163.52326069808933
+    },
+    {
+     "delta": -162.994148,
+     "explained_by_flow": false,
+     "from": 163.52326069808933,
+     "timestamp": "2026-11-23 11:27:50.672882",
+     "to": 0.5291131401065781
+    },
+    {
+     "delta": 29.456908,
+     "explained_by_flow": true,
+     "from": 0.5291131401065781,
+     "timestamp": "2026-11-24 00:13:56.089969",
+     "to": 29.986020798778327
+    },
+    {
+     "delta": -29.457205,
+     "explained_by_flow": false,
+     "from": 29.986020798778327,
+     "timestamp": "2026-11-24 01:14:11.362351",
+     "to": 0.5288161220934567
+    },
+    {
+     "delta": 29.499558,
+     "explained_by_flow": false,
+     "from": 0.5288161220934567,
+     "timestamp": "2026-11-24 08:16:11.800808",
+     "to": 30.02837436625019
+    }
+   ],
+   "checks": "fund_flow",
+   "events": [
+    {
+     "absorbable": true,
+     "baseline_after": 256.7279001611008,
+     "baseline_before": 214.77166952694384,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 107.668645,
+     "external_flow_usdt": 41.956231,
+     "okx_equity": 215.33729,
+     "okx_total_pnl_at_row": -41.39061015898707,
+     "row_index": 18,
+     "timestamp": "2026-09-09 05:22:22.640512"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 258.92812959726973,
+     "baseline_before": 256.7279001611008,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 108.769788,
+     "external_flow_usdt": 2.200229,
+     "okx_equity": 217.539576,
+     "okx_total_pnl_at_row": -41.38855392895917,
+     "row_index": 20,
+     "timestamp": "2026-09-09 12:20:13.971087"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 250.16606894029093,
+     "baseline_before": 258.92812959726973,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 109.835367,
+     "external_flow_usdt": -8.762061,
+     "okx_equity": 219.670735,
+     "okx_total_pnl_at_row": -30.495334225075823,
+     "row_index": 21,
+     "timestamp": "2026-09-09 16:40:41.480145"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 195.23361949286814,
+     "baseline_before": 250.16606894029093,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -54.932449,
+     "okx_equity": 163.57576,
+     "okx_total_pnl_at_row": -31.65785902276565,
+     "row_index": 32,
+     "timestamp": "2026-09-10 12:55:08.897571"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 205.7753874565068,
+     "baseline_before": 195.23361949286814,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 10.541768,
+     "okx_equity": 174.117528,
+     "okx_total_pnl_at_row": -31.65785902276565,
+     "row_index": 33,
+     "timestamp": "2026-09-10 17:14:05.978548"
+    },
+    {
+     "absorbable": false,
+     "baseline_after": -672.1045432562079,
+     "baseline_before": 205.7753874565068,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -877.879931,
+     "okx_equity": 173.245825,
+     "okx_total_pnl_at_row": 845.3503681270315,
+     "row_index": 36,
+     "timestamp": "2026-09-11 00:03:20.143802"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": -668.6355607923779,
+     "baseline_before": -672.1045432562079,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 3.468982,
+     "okx_equity": 176.951309,
+     "okx_total_pnl_at_row": 845.5868695889839,
+     "row_index": 45,
+     "timestamp": "2026-09-11 18:15:53.791769"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": -637.9676706271898,
+     "baseline_before": -668.6355607923779,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 103.809599,
+     "external_flow_usdt": 30.66789,
+     "okx_equity": 207.619199,
+     "okx_total_pnl_at_row": 845.586869588984,
+     "row_index": 46,
+     "timestamp": "2026-09-11 20:13:11.427372"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": -613.7102186182833,
+     "baseline_before": -637.9676706271898,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 115.938503,
+     "external_flow_usdt": 24.257452,
+     "okx_equity": 231.877005,
+     "okx_total_pnl_at_row": 845.5872238057768,
+     "row_index": 48,
+     "timestamp": "2026-09-11 22:53:37.579721"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 232.8811383832364,
+     "baseline_before": 231.70983028176104,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 116.078021,
+     "external_flow_usdt": 1.171308,
+     "okx_equity": 232.156041,
+     "okx_total_pnl_at_row": -0.7250968884387987,
+     "row_index": 56,
+     "timestamp": "2026-09-12 18:06:29.028873"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 254.66240974392886,
+     "baseline_before": 232.8811383832364,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 126.6997,
+     "external_flow_usdt": 21.781271,
+     "okx_equity": 253.3994,
+     "okx_total_pnl_at_row": -1.2630101878834807,
+     "row_index": 62,
+     "timestamp": "2026-09-13 13:52:17.007876"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 251.93856210289263,
+     "baseline_before": 254.66240974392886,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 124.418702,
+     "external_flow_usdt": -2.723848,
+     "okx_equity": 248.837405,
+     "okx_total_pnl_at_row": -3.1011574438037712,
+     "row_index": 86,
+     "timestamp": "2026-09-14 08:39:08.224090"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 254.48295253620128,
+     "baseline_before": 251.93856210289263,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 124.419962,
+     "external_flow_usdt": 2.54439,
+     "okx_equity": 248.839925,
+     "okx_total_pnl_at_row": -5.643027693803759,
+     "row_index": 87,
+     "timestamp": "2026-09-14 09:01:14.486585"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 252.51973819533734,
+     "baseline_before": 254.48295253620128,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 122.830033,
+     "external_flow_usdt": -1.963214,
+     "okx_equity": 245.660066,
+     "okx_total_pnl_at_row": -6.859672675269991,
+     "row_index": 89,
+     "timestamp": "2026-09-14 11:09:00.940112"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 264.53765767589005,
+     "baseline_before": 252.51973819533734,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 129.014382,
+     "external_flow_usdt": 12.017919,
+     "okx_equity": 258.028764,
+     "okx_total_pnl_at_row": -6.508893815891838,
+     "row_index": 92,
+     "timestamp": "2026-09-14 15:03:54.850834"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 287.8375328584353,
+     "baseline_before": 264.53765767589005,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 140.64428,
+     "external_flow_usdt": 23.299875,
+     "okx_equity": 281.28856,
+     "okx_total_pnl_at_row": -6.54897245347388,
+     "row_index": 95,
+     "timestamp": "2026-09-14 16:43:51.825267"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 289.92631138850265,
+     "baseline_before": 287.8375328584353,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 139.079916,
+     "external_flow_usdt": 2.088779,
+     "okx_equity": 278.159831,
+     "okx_total_pnl_at_row": -11.766480034536528,
+     "row_index": 105,
+     "timestamp": "2026-09-15 14:17:07.912426"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 295.47400023235963,
+     "baseline_before": 289.92631138850265,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 142.869016,
+     "external_flow_usdt": 5.547689,
+     "okx_equity": 285.738032,
+     "okx_total_pnl_at_row": -9.735968507676489,
+     "row_index": 128,
+     "timestamp": "2026-09-17 18:57:39.953157"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 303.4513160624556,
+     "baseline_before": 295.47400023235963,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 145.181669,
+     "external_flow_usdt": 7.977316,
+     "okx_equity": 290.363338,
+     "okx_total_pnl_at_row": -13.087978114513703,
+     "row_index": 129,
+     "timestamp": "2026-09-18 00:00:25.822200"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 306.3490420687242,
+     "baseline_before": 303.4513160624556,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 146.120291,
+     "external_flow_usdt": 2.897726,
+     "okx_equity": 292.240581,
+     "okx_total_pnl_at_row": -14.108460731648393,
+     "row_index": 135,
+     "timestamp": "2026-09-18 12:36:28.384144"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 309.0070604031914,
+     "baseline_before": 306.3490420687242,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 147.989442,
+     "external_flow_usdt": 2.658018,
+     "okx_equity": 295.978884,
+     "okx_total_pnl_at_row": -13.028176254435209,
+     "row_index": 142,
+     "timestamp": "2026-09-18 19:15:35.103159"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 300.7755045659037,
+     "baseline_before": 309.0070604031914,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 143.874973,
+     "external_flow_usdt": -8.231556,
+     "okx_equity": 287.749945,
+     "okx_total_pnl_at_row": -13.02555937457106,
+     "row_index": 143,
+     "timestamp": "2026-09-18 20:22:04.327734"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 278.0899159736808,
+     "baseline_before": 300.7755045659037,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 132.536959,
+     "external_flow_usdt": -22.685589,
+     "okx_equity": 265.073918,
+     "okx_total_pnl_at_row": -13.015997654571038,
+     "row_index": 144,
+     "timestamp": "2026-09-18 21:54:57.132614"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 287.156453347335,
+     "baseline_before": 278.0899159736808,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 137.082846,
+     "external_flow_usdt": 9.066537,
+     "okx_equity": 274.165691,
+     "okx_total_pnl_at_row": -12.990761934571026,
+     "row_index": 145,
+     "timestamp": "2026-09-18 23:20:22.747610"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 284.35510681425455,
+     "baseline_before": 287.156453347335,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 136.7305,
+     "external_flow_usdt": -2.801347,
+     "okx_equity": 273.460999,
+     "okx_total_pnl_at_row": -10.894107641419339,
+     "row_index": 148,
+     "timestamp": "2026-09-19 07:15:28.307074"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 274.62830611730686,
+     "baseline_before": 284.35510681425455,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 131.867099,
+     "external_flow_usdt": -9.726801,
+     "okx_equity": 263.734198,
+     "okx_total_pnl_at_row": -10.894107641419339,
+     "row_index": 149,
+     "timestamp": "2026-09-19 09:07:28.771957"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 289.1185098215747,
+     "baseline_before": 274.62830611730686,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 139.112201,
+     "external_flow_usdt": 14.490204,
+     "okx_equity": 278.224402,
+     "okx_total_pnl_at_row": -10.894107641419339,
+     "row_index": 150,
+     "timestamp": "2026-09-19 09:24:25.723889"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 307.8577352544185,
+     "baseline_before": 289.1185098215747,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 148.597498,
+     "external_flow_usdt": 18.739225,
+     "okx_equity": 297.194997,
+     "okx_total_pnl_at_row": -10.66273856188593,
+     "row_index": 152,
+     "timestamp": "2026-09-19 17:22:42.747831"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 309.6272295089983,
+     "baseline_before": 307.8577352544185,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 149.471324,
+     "external_flow_usdt": 1.769494,
+     "okx_equity": 298.942648,
+     "okx_total_pnl_at_row": -10.684581469097338,
+     "row_index": 153,
+     "timestamp": "2026-09-19 20:38:48.403340"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 320.8927993482334,
+     "baseline_before": 309.6272295089983,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 155.104109,
+     "external_flow_usdt": 11.26557,
+     "okx_equity": 310.208218,
+     "okx_total_pnl_at_row": -10.684581469097338,
+     "row_index": 154,
+     "timestamp": "2026-09-20 02:39:15.712272"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 311.18742357993426,
+     "baseline_before": 320.8927993482334,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 149.474831,
+     "external_flow_usdt": -9.705376,
+     "okx_equity": 298.949663,
+     "okx_total_pnl_at_row": -12.237760961683477,
+     "row_index": 157,
+     "timestamp": "2026-09-20 19:00:04.466620"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 179.4211696377453,
+     "baseline_before": 311.18742357993426,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 150.72233,
+     "external_flow_usdt": 4.218621,
+     "okx_equity": 301.44466,
+     "okx_total_pnl_at_row": 122.02349079911912,
+     "row_index": 166,
+     "timestamp": "2026-09-21 19:14:49.526422"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 100.82497693480184,
+     "baseline_before": 179.4211696377453,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 111.424234,
+     "external_flow_usdt": -78.596193,
+     "okx_equity": 222.848468,
+     "okx_total_pnl_at_row": 122.02349079911912,
+     "row_index": 167,
+     "timestamp": "2026-09-22 01:14:58.270953"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 58.95592210970503,
+     "baseline_before": 100.82497693480184,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -41.869055,
+     "okx_equity": 180.979413,
+     "okx_total_pnl_at_row": 122.02349079911912,
+     "row_index": 168,
+     "timestamp": "2026-09-22 07:15:02.020056"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 56.7674363603179,
+     "baseline_before": 58.95592210970503,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -2.188486,
+     "okx_equity": 178.790927,
+     "okx_total_pnl_at_row": 122.02349079911912,
+     "row_index": 169,
+     "timestamp": "2026-09-22 09:27:30.986446"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 53.235529964463296,
+     "baseline_before": 56.7674363603179,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -3.531906,
+     "okx_equity": 175.413289,
+     "okx_total_pnl_at_row": 122.17775909409849,
+     "row_index": 171,
+     "timestamp": "2026-09-22 21:28:07.262546"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 60.94884670364422,
+     "baseline_before": 53.235529964463296,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 7.713317,
+     "okx_equity": 183.112835,
+     "okx_total_pnl_at_row": 122.16398856574625,
+     "row_index": 173,
+     "timestamp": "2026-09-23 09:28:22.113797"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 62.447908409674284,
+     "baseline_before": 60.94884670364422,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.499062,
+     "okx_equity": 184.611897,
+     "okx_total_pnl_at_row": 122.16398856574625,
+     "row_index": 174,
+     "timestamp": "2026-09-23 10:55:27.946066"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 61.21216045093077,
+     "baseline_before": 62.447908409674284,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.235748,
+     "okx_equity": 182.811485,
+     "okx_total_pnl_at_row": 121.59932467996673,
+     "row_index": 176,
+     "timestamp": "2026-09-23 17:08:23.117956"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 54.400925115453745,
+     "baseline_before": 61.21216045093077,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -6.811235,
+     "okx_equity": 176.00025,
+     "okx_total_pnl_at_row": 121.59932467996673,
+     "row_index": 177,
+     "timestamp": "2026-09-23 23:08:32.796355"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 48.16787491932281,
+     "baseline_before": 54.400925115453745,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -6.23305,
+     "okx_equity": 169.7672,
+     "okx_total_pnl_at_row": 121.59932467996673,
+     "row_index": 178,
+     "timestamp": "2026-09-24 05:10:03.094858"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 51.05553630142583,
+     "baseline_before": 48.16787491932281,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 2.887661,
+     "okx_equity": 173.380747,
+     "okx_total_pnl_at_row": 122.32521108976249,
+     "row_index": 182,
+     "timestamp": "2026-09-24 13:13:16.797851"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 47.132808410746236,
+     "baseline_before": 51.05553630142583,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -3.922728,
+     "okx_equity": 169.45802,
+     "okx_total_pnl_at_row": 122.32521108976249,
+     "row_index": 183,
+     "timestamp": "2026-09-24 19:13:22.116957"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 52.36926034613953,
+     "baseline_before": 47.132808410746236,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 5.236452,
+     "okx_equity": 174.694471,
+     "okx_total_pnl_at_row": 122.32521108976249,
+     "row_index": 184,
+     "timestamp": "2026-09-25 01:13:45.444604"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 50.39664382039243,
+     "baseline_before": 52.36926034613953,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.972617,
+     "okx_equity": 172.701916,
+     "okx_total_pnl_at_row": 122.30527199338715,
+     "row_index": 189,
+     "timestamp": "2026-09-25 10:58:29.129250"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 54.80407930024393,
+     "baseline_before": 50.39664382039243,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 4.407435,
+     "okx_equity": 177.088988,
+     "okx_total_pnl_at_row": 122.28490878045682,
+     "row_index": 200,
+     "timestamp": "2026-09-25 20:05:09.719305"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 58.009467914100696,
+     "baseline_before": 54.80407930024393,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 3.205389,
+     "okx_equity": 180.294377,
+     "okx_total_pnl_at_row": 122.28490878045682,
+     "row_index": 201,
+     "timestamp": "2026-09-26 02:05:32.191988"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 55.38572699892127,
+     "baseline_before": 58.009467914100696,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -2.623741,
+     "okx_equity": 179.593324,
+     "okx_total_pnl_at_row": 124.20759728045682,
+     "row_index": 202,
+     "timestamp": "2026-09-26 08:05:54.767583"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 123.35354754220576,
+     "baseline_before": 124.526178289884,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.172631,
+     "okx_equity": 178.847621,
+     "okx_total_pnl_at_row": 55.4940735765815,
+     "row_index": 208,
+     "timestamp": "2026-09-27 08:12:19.036715"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 163.68088688630002,
+     "baseline_before": 123.35354754220576,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 109.203231,
+     "external_flow_usdt": 40.327339,
+     "okx_equity": 218.406461,
+     "okx_total_pnl_at_row": 54.72557446227955,
+     "row_index": 210,
+     "timestamp": "2026-09-27 17:28:51.959387"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 159.53971809618807,
+     "baseline_before": 163.68088688630002,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 107.244263,
+     "external_flow_usdt": -4.141169,
+     "okx_equity": 214.488527,
+     "okx_total_pnl_at_row": 54.94880878195991,
+     "row_index": 214,
+     "timestamp": "2026-09-28 14:13:30.976904"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 155.5764860271031,
+     "baseline_before": 159.53971809618807,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 105.262647,
+     "external_flow_usdt": -3.963232,
+     "okx_equity": 210.525295,
+     "okx_total_pnl_at_row": 54.94880878195991,
+     "row_index": 215,
+     "timestamp": "2026-09-28 19:19:05.331603"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 165.44495881179859,
+     "baseline_before": 155.5764860271031,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 110.171451,
+     "external_flow_usdt": 9.868473,
+     "okx_equity": 220.342902,
+     "okx_total_pnl_at_row": 54.8979432048599,
+     "row_index": 216,
+     "timestamp": "2026-09-29 10:32:57.259169"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 168.01946792011788,
+     "baseline_before": 165.44495881179859,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 111.536818,
+     "external_flow_usdt": 2.574509,
+     "okx_equity": 223.073636,
+     "okx_total_pnl_at_row": 55.05416852664791,
+     "row_index": 220,
+     "timestamp": "2026-09-30 00:51:09.466684"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 166.54049108570052,
+     "baseline_before": 168.01946792011788,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 111.092062,
+     "external_flow_usdt": -1.478977,
+     "okx_equity": 222.184125,
+     "okx_total_pnl_at_row": 55.64363364421709,
+     "row_index": 222,
+     "timestamp": "2026-09-30 12:51:56.717074"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 159.76223700193023,
+     "baseline_before": 166.54049108570052,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 107.764765,
+     "external_flow_usdt": -6.778254,
+     "okx_equity": 215.529529,
+     "okx_total_pnl_at_row": 55.76729246257429,
+     "row_index": 224,
+     "timestamp": "2026-09-30 19:51:04.381240"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 164.15508152349287,
+     "baseline_before": 159.76223700193023,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 110.223443,
+     "external_flow_usdt": 4.392845,
+     "okx_equity": 220.446885,
+     "okx_total_pnl_at_row": 56.29180382324728,
+     "row_index": 225,
+     "timestamp": "2026-10-01 01:51:12.352119"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 162.2659236051415,
+     "baseline_before": 164.15508152349287,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 109.58629,
+     "external_flow_usdt": -1.889158,
+     "okx_equity": 219.17258,
+     "okx_total_pnl_at_row": 56.90665648012157,
+     "row_index": 233,
+     "timestamp": "2026-10-02 16:33:18.122098"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 86.22752493690552,
+     "baseline_before": 162.2659236051415,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -76.038399,
+     "okx_equity": 144.539786,
+     "okx_total_pnl_at_row": 58.31226122377251,
+     "row_index": 254,
+     "timestamp": "2026-10-03 13:30:32.946436"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 222.1481641445004,
+     "baseline_before": 86.22752493690552,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.506319,
+     "okx_equity": 146.036147,
+     "okx_total_pnl_at_row": -76.11201758932197,
+     "row_index": 255,
+     "timestamp": "2026-10-03 14:30:45.158522"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 220.06730278380982,
+     "baseline_before": 222.1481641445004,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -2.080861,
+     "okx_equity": 140.324254,
+     "okx_total_pnl_at_row": -79.7430486429665,
+     "row_index": 264,
+     "timestamp": "2026-10-03 23:36:00.060421"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 221.23310858682584,
+     "baseline_before": 220.06730278380982,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.165806,
+     "okx_equity": 141.288122,
+     "okx_total_pnl_at_row": -79.94498681481787,
+     "row_index": 278,
+     "timestamp": "2026-10-04 13:44:58.491750"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 222.36956189392362,
+     "baseline_before": 221.23310858682584,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.136453,
+     "okx_equity": 141.318633,
+     "okx_total_pnl_at_row": -81.0509285390336,
+     "row_index": 300,
+     "timestamp": "2026-10-05 12:03:41.086137"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 223.48571287743593,
+     "baseline_before": 222.36956189392362,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.116151,
+     "okx_equity": 141.20165,
+     "okx_total_pnl_at_row": -82.28406291762613,
+     "row_index": 317,
+     "timestamp": "2026-10-06 05:16:44.025028"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 225.20232627131043,
+     "baseline_before": 223.48571287743593,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.716613,
+     "okx_equity": 143.939777,
+     "okx_total_pnl_at_row": -81.26254936847067,
+     "row_index": 332,
+     "timestamp": "2026-10-06 20:25:21.966541"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 208.08696898668728,
+     "baseline_before": 225.20232627131043,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -17.115357,
+     "okx_equity": 126.82442,
+     "okx_total_pnl_at_row": -81.26254936847066,
+     "row_index": 333,
+     "timestamp": "2026-10-06 21:25:55.172488"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 122.29132461311791,
+     "baseline_before": 125.08187436420558,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -2.79055,
+     "okx_equity": 121.172518,
+     "okx_total_pnl_at_row": -1.118806509715597,
+     "row_index": 392,
+     "timestamp": "2026-10-09 09:01:18.489589"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 125.03534274886808,
+     "baseline_before": 122.29132461311791,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 2.744018,
+     "okx_equity": 123.871138,
+     "okx_total_pnl_at_row": -1.1642050395478236,
+     "row_index": 398,
+     "timestamp": "2026-10-10 12:54:03.683311"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 123.74118712173035,
+     "baseline_before": 125.03534274886808,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.294156,
+     "okx_equity": 123.315564,
+     "okx_total_pnl_at_row": -0.42562281169279,
+     "row_index": 403,
+     "timestamp": "2026-10-10 16:05:02.783161"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 115.35199946431331,
+     "baseline_before": 123.74118712173035,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -8.389188,
+     "okx_equity": 115.383138,
+     "okx_total_pnl_at_row": 0.031138827281168346,
+     "row_index": 409,
+     "timestamp": "2026-10-10 20:23:05.844937"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 124.0965860535812,
+     "baseline_before": 115.35199946431331,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 8.744587,
+     "okx_equity": 121.685238,
+     "okx_total_pnl_at_row": -2.411347846756655,
+     "row_index": 459,
+     "timestamp": "2026-10-12 20:59:32.739430"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 129.09883156307035,
+     "baseline_before": 124.0965860535812,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 5.002246,
+     "okx_equity": 126.248714,
+     "okx_total_pnl_at_row": -2.850117578207346,
+     "row_index": 463,
+     "timestamp": "2026-10-13 12:17:51.225973"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 130.700866817357,
+     "baseline_before": 129.09883156307035,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.602035,
+     "okx_equity": 127.848808,
+     "okx_total_pnl_at_row": -2.8520588197222736,
+     "row_index": 468,
+     "timestamp": "2026-10-13 17:37:49.413957"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 152.6472562925336,
+     "baseline_before": 130.700866817357,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 21.946389,
+     "okx_equity": 149.795197,
+     "okx_total_pnl_at_row": -2.852058819722288,
+     "row_index": 469,
+     "timestamp": "2026-10-14 08:44:23.455977"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 154.06472362000466,
+     "baseline_before": 152.6472562925336,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.417467,
+     "okx_equity": 151.192877,
+     "okx_total_pnl_at_row": -2.8718469439746457,
+     "row_index": 480,
+     "timestamp": "2026-10-14 17:02:39.208639"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 128.4253749735686,
+     "baseline_before": 154.06472362000466,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -25.639349,
+     "okx_equity": 152.648979,
+     "okx_total_pnl_at_row": 24.223604343745393,
+     "row_index": 485,
+     "timestamp": "2026-10-14 22:04:41.992776"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 125.41792867417792,
+     "baseline_before": 128.4253749735686,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -3.007446,
+     "okx_equity": 149.689285,
+     "okx_total_pnl_at_row": 24.27135664639769,
+     "row_index": 499,
+     "timestamp": "2026-10-15 12:58:23.082041"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 131.89523827775338,
+     "baseline_before": 125.41792867417792,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 6.47731,
+     "okx_equity": 156.178574,
+     "okx_total_pnl_at_row": 24.283335311766564,
+     "row_index": 511,
+     "timestamp": "2026-10-15 21:15:29.529703"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 134.4049443136537,
+     "baseline_before": 131.89523827775338,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 2.509706,
+     "okx_equity": 158.762229,
+     "okx_total_pnl_at_row": 24.357285005339577,
+     "row_index": 526,
+     "timestamp": "2026-10-16 12:40:50.929521"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 133.3495687511899,
+     "baseline_before": 134.4049443136537,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.055376,
+     "okx_equity": 159.416805,
+     "okx_total_pnl_at_row": 26.067236355138363,
+     "row_index": 539,
+     "timestamp": "2026-10-16 23:35:14.986188"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 132.3322958399859,
+     "baseline_before": 133.3495687511899,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.017273,
+     "okx_equity": 160.094873,
+     "okx_total_pnl_at_row": 27.762576954990152,
+     "row_index": 541,
+     "timestamp": "2026-10-17 01:36:55.034095"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 129.4080009333655,
+     "baseline_before": 132.3322958399859,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -2.924295,
+     "okx_equity": 160.833736,
+     "okx_total_pnl_at_row": 31.4257348553096,
+     "row_index": 569,
+     "timestamp": "2026-10-18 05:54:03.142511"
+    },
+    {
+     "absorbable": false,
+     "baseline_after": 129.4080009333655,
+     "baseline_before": 129.4080009333655,
+     "baseline_moved": false,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 230.364195,
+     "external_flow_usdt": 299.431912,
+     "okx_equity": 460.72839,
+     "okx_total_pnl_at_row": 331.32038864964363,
+     "row_index": 572,
+     "stale_baseline_rows": 9,
+     "timestamp": "2026-10-18 08:55:27.613314"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 536.289001681663,
+     "baseline_before": 461.28066697984366,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 267.853666,
+     "external_flow_usdt": 75.008335,
+     "okx_equity": 535.707331,
+     "okx_total_pnl_at_row": -0.581670572040025,
+     "row_index": 583,
+     "timestamp": "2026-10-18 19:44:13.512344"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 532.7291883440071,
+     "baseline_before": 536.289001681663,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 268.727151,
+     "external_flow_usdt": -3.559813,
+     "okx_equity": 537.454301,
+     "okx_total_pnl_at_row": 4.725113052569554,
+     "row_index": 589,
+     "timestamp": "2026-10-19 01:16:12.844336"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 523.5730232225275,
+     "baseline_before": 532.7291883440071,
+     "baseline_moved": true,
+     "cap_basis": "equity_ratio",
+     "cap_usdt": 265.212466,
+     "external_flow_usdt": -9.156165,
+     "okx_equity": 530.424932,
+     "okx_total_pnl_at_row": 6.851908352380747,
+     "row_index": 641,
+     "timestamp": "2026-10-20 22:23:45.380643"
+    },
+    {
+     "absorbable": false,
+     "baseline_after": 0.0274465457619533,
+     "baseline_before": 523.5730232225275,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -530.293077,
+     "okx_equity": 0.027455,
+     "okx_total_pnl_at_row": 7.992949847702296e-06,
+     "row_index": 642,
+     "timestamp": "2026-10-23 12:52:22.055754"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 149.81354724106956,
+     "baseline_before": 0.0274465457619533,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 74.853547,
+     "okx_equity": 74.881095,
+     "okx_total_pnl_at_row": -74.93245267063703,
+     "row_index": 644,
+     "timestamp": "2026-10-23 13:36:39.191337"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 73.35573524057789,
+     "baseline_before": 74.96,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.604265,
+     "okx_equity": 76.240202,
+     "okx_total_pnl_at_row": 2.884467034840185,
+     "row_index": 731,
+     "timestamp": "2026-10-26 17:00:58.303786"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 72.21165876756851,
+     "baseline_before": 73.35573524057789,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.144076,
+     "okx_equity": 74.051739,
+     "okx_total_pnl_at_row": 1.840080493284546,
+     "row_index": 792,
+     "timestamp": "2026-10-29 04:21:36.447442"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 55.9998362469119,
+     "baseline_before": 72.21165876756851,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -16.211823,
+     "okx_equity": 58.144124,
+     "okx_total_pnl_at_row": 2.1442878213372794,
+     "row_index": 804,
+     "timestamp": "2026-10-29 14:51:57.475704"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 1.0638820398095916,
+     "baseline_before": 55.9998362469119,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -28.546354,
+     "okx_equity": 29.59777,
+     "okx_total_pnl_at_row": 28.533888078723596,
+     "row_index": 805,
+     "timestamp": "2026-10-29 15:47:59.239911"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 22.46878189637597,
+     "baseline_before": 29.61023598952558,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -7.141454,
+     "okx_equity": 22.647474,
+     "okx_total_pnl_at_row": 0.17869172111457488,
+     "row_index": 813,
+     "timestamp": "2026-10-29 23:49:21.494333"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 0.0,
+     "baseline_before": 22.46878189637597,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -22.620473,
+     "okx_equity": 0.027001,
+     "okx_total_pnl_at_row": 0.0270009349549453,
+     "row_index": 814,
+     "timestamp": "2026-10-30 00:26:41.657421"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 150.72729138298976,
+     "baseline_before": 2.91695256625e-05,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 75.317262,
+     "okx_equity": 75.342789,
+     "okx_total_pnl_at_row": -75.38450282391017,
+     "row_index": 834,
+     "timestamp": "2026-11-02 01:18:04.264744"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 92.1040764596679,
+     "baseline_before": 75.39359228952566,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 16.710484,
+     "okx_equity": 91.45633,
+     "okx_total_pnl_at_row": -0.6477469563398728,
+     "row_index": 849,
+     "timestamp": "2026-11-02 12:39:16.289724"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 2.2257169458692516,
+     "baseline_before": 92.1040764596679,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -89.87836,
+     "okx_equity": 1.576704,
+     "okx_total_pnl_at_row": -0.6490131495033487,
+     "row_index": 858,
+     "timestamp": "2026-11-02 19:36:59.755502"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 181.4335914773077,
+     "baseline_before": 91.5535709635614,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 89.880021,
+     "okx_equity": 91.456603,
+     "okx_total_pnl_at_row": -89.97698888697289,
+     "row_index": 864,
+     "timestamp": "2026-11-03 01:37:40.207598"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 89.8693212305845,
+     "baseline_before": 91.5535709635614,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.68425,
+     "okx_equity": 88.196182,
+     "okx_total_pnl_at_row": -1.6731388117753596,
+     "row_index": 887,
+     "timestamp": "2026-11-03 19:53:18.356229"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 86.80955847565195,
+     "baseline_before": 89.8693212305845,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -3.059763,
+     "okx_equity": 82.577192,
+     "okx_total_pnl_at_row": -4.232366439947967,
+     "row_index": 916,
+     "timestamp": "2026-11-04 23:05:24.176068"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 118.39372455088014,
+     "baseline_before": 86.80955847565195,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 31.584166,
+     "okx_equity": 115.227539,
+     "okx_total_pnl_at_row": -3.166185580718164,
+     "row_index": 937,
+     "timestamp": "2026-11-06 09:24:57.532644"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 134.02503146757812,
+     "baseline_before": 118.39372455088014,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 15.631307,
+     "okx_equity": 130.857883,
+     "okx_total_pnl_at_row": -3.1671488098123746,
+     "row_index": 939,
+     "timestamp": "2026-11-09 01:45:30.625088"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 132.22152410023008,
+     "baseline_before": 134.02503146757812,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.803507,
+     "okx_equity": 129.53444,
+     "okx_total_pnl_at_row": -2.6870843174315837,
+     "row_index": 947,
+     "timestamp": "2026-11-09 09:26:56.691001"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 106.60617277901929,
+     "baseline_before": 132.22152410023008,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -25.615351,
+     "okx_equity": 103.943488,
+     "okx_total_pnl_at_row": -2.6626843174315837,
+     "row_index": 948,
+     "timestamp": "2026-11-10 12:46:30.907913"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 97.80458942447882,
+     "baseline_before": 106.60617277901929,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -8.801583,
+     "okx_equity": 95.171003,
+     "okx_total_pnl_at_row": -2.633586243349953,
+     "row_index": 950,
+     "timestamp": "2026-11-11 11:17:37.594832"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 96.5423897429756,
+     "baseline_before": 97.80458942447882,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -1.2622,
+     "okx_equity": 93.908724,
+     "okx_total_pnl_at_row": -2.6336654113053015,
+     "row_index": 953,
+     "timestamp": "2026-11-11 13:02:53.887103"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 49.24070674456398,
+     "baseline_before": 96.5423897429756,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -3.016425,
+     "okx_equity": 90.981734,
+     "okx_total_pnl_at_row": 41.74102739036826,
+     "row_index": 965,
+     "timestamp": "2026-11-12 09:21:07.870100"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 114.15373079888845,
+     "baseline_before": 49.24070674456398,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 12.117497,
+     "okx_equity": 101.762658,
+     "okx_total_pnl_at_row": -12.391072539055429,
+     "row_index": 977,
+     "timestamp": "2026-11-13 08:12:56.369571"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 127.98586818900093,
+     "baseline_before": 114.15373079888845,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 13.832137,
+     "okx_equity": 114.263546,
+     "okx_total_pnl_at_row": -13.722322316019259,
+     "row_index": 1039,
+     "timestamp": "2026-11-16 13:54:54.038648"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 131.1857454136976,
+     "baseline_before": 127.98586818900093,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 3.199877,
+     "okx_equity": 119.859708,
+     "okx_total_pnl_at_row": -11.32603754436387,
+     "row_index": 1041,
+     "timestamp": "2026-11-17 09:44:51.568608"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 133.85836088850428,
+     "baseline_before": 131.1857454136976,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 2.672615,
+     "okx_equity": 121.593312,
+     "okx_total_pnl_at_row": -12.265049382877692,
+     "row_index": 1051,
+     "timestamp": "2026-11-17 19:39:38.522378"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 141.1398294895265,
+     "baseline_before": 133.85836088850428,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 7.281469,
+     "okx_equity": 128.762777,
+     "okx_total_pnl_at_row": -12.377052455462973,
+     "row_index": 1072,
+     "timestamp": "2026-11-18 16:57:25.830464"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 142.54166200611908,
+     "baseline_before": 141.1398294895265,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.401833,
+     "okx_equity": 130.127193,
+     "okx_total_pnl_at_row": -12.414468939045918,
+     "row_index": 1084,
+     "timestamp": "2026-11-19 04:39:57.369709"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 153.22593640109147,
+     "baseline_before": 142.54166200611908,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 10.684274,
+     "okx_equity": 143.026504,
+     "okx_total_pnl_at_row": -10.199432201073506,
+     "row_index": 1127,
+     "timestamp": "2026-11-20 18:33:22.172568"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 154.66087989921078,
+     "baseline_before": 153.22593640109147,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 1.434943,
+     "okx_equity": 144.409238,
+     "okx_total_pnl_at_row": -10.251641433539447,
+     "row_index": 1138,
+     "timestamp": "2026-11-21 04:02:53.279312"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 163.52326069808933,
+     "baseline_before": 154.66087989921078,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 8.862381,
+     "okx_equity": 154.515337,
+     "okx_total_pnl_at_row": -9.007923693264814,
+     "row_index": 1168,
+     "timestamp": "2026-11-22 08:32:41.405054"
+    },
+    {
+     "absorbable": false,
+     "baseline_after": 163.52326069808933,
+     "baseline_before": 163.52326069808933,
+     "baseline_moved": false,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": -121.726892,
+     "okx_equity": 0.528909,
+     "okx_total_pnl_at_row": -162.99435133851804,
+     "row_index": 1183,
+     "stale_baseline_rows": 13,
+     "timestamp": "2026-11-22 22:28:13.826410"
+    },
+    {
+     "absorbable": true,
+     "baseline_after": 29.986020798778327,
+     "baseline_before": 0.5291131401065781,
+     "baseline_moved": true,
+     "cap_basis": "post_event_equity",
+     "cap_usdt": 100.0,
+     "external_flow_usdt": 29.456908,
+     "okx_equity": 29.998963,
+     "okx_total_pnl_at_row": 0.012941874931133412,
+     "row_index": 1214,
+     "timestamp": "2026-11-24 00:13:56.089969"
+    }
+   ],
+   "events_in_window": 1,
+   "first_ts": "2026-09-07 14:24:09.245741",
+   "flow_total_usdt": -1023.113389,
+   "gaps": [],
+   "last_ts": "2026-11-26 00:46:47.035027",
+   "rows_scanned": 1254,
+   "stale_baseline_rows_max": 13,
+   "unabsorbed_inflow_usdt": 299.431912,
+   "unabsorbed_outflow_usdt": -121.726892,
+   "unabsorbed_total_usdt": 177.70502,
+   "unexplained_baseline_jumps": [
+    {
+     "delta": -0.751513,
+     "explained_by_flow": false,
+     "from": 232.39142878365706,
+     "timestamp": "2026-09-07 20:23:00.429629",
+     "to": 231.63991542275568
+    },
+    {
+     "delta": -50.991252,
+     "explained_by_flow": false,
+     "from": 231.63991542275568,
+     "timestamp": "2026-09-08 09:07:35.383253",
+     "to": 180.64866295894385
+    },
+    {
+     "delta": 7.434975,
+     "explained_by_flow": false,
+     "from": 180.64866295894385,
+     "timestamp": "2026-09-08 12:31:51.208511",
+     "to": 188.08363752694385
+    },
+    {
+     "delta": 0.07773,
+     "explained_by_flow": false,
+     "from": 188.08363752694385,
+     "timestamp": "2026-09-08 12:49:57.765629",
+     "to": 188.16136752694382
+    },
+    {
+     "delta": 26.610302,
+     "explained_by_flow": false,
+     "from": 188.16136752694382,
+     "timestamp": "2026-09-08 14:21:39.385289",
+     "to": 214.77166952694384
+    },
+    {
+     "delta": 845.420049,
+     "explained_by_flow": false,
+     "from": -613.7102186182833,
+     "timestamp": "2026-09-12 00:25:47.744604",
+     "to": 231.70983028176104
+    },
+    {
+     "delta": -131.766254,
+     "explained_by_flow": false,
+     "from": 311.18742357993426,
+     "timestamp": "2026-09-21 19:14:49.526422",
+     "to": 179.4211696377453
+    },
+    {
+     "delta": 69.140451,
+     "explained_by_flow": false,
+     "from": 55.38572699892127,
+     "timestamp": "2026-09-27 02:14:39.817896",
+     "to": 124.526178289884
+    },
+    {
+     "delta": 135.920639,
+     "explained_by_flow": false,
+     "from": 86.22752493690552,
+     "timestamp": "2026-10-03 14:30:45.158522",
+     "to": 222.1481641445004
+    },
+    {
+     "delta": -83.005095,
+     "explained_by_flow": false,
+     "from": 208.08696898668728,
+     "timestamp": "2026-10-07 18:42:52.281136",
+     "to": 125.08187436420558
+    },
+    {
+     "delta": 331.872666,
+     "explained_by_flow": false,
+     "from": 129.4080009333655,
+     "timestamp": "2026-10-18 17:43:19.878089",
+     "to": 461.28066697984366
+    },
+    {
+     "delta": -523.545577,
+     "explained_by_flow": false,
+     "from": 523.5730232225275,
+     "timestamp": "2026-10-23 12:52:22.055754",
+     "to": 0.0274465457619533
+    },
+    {
+     "delta": 149.786101,
+     "explained_by_flow": false,
+     "from": 0.0274465457619533,
+     "timestamp": "2026-10-23 13:36:39.191337",
+     "to": 149.81354724106956
+    },
+    {
+     "delta": -74.853547,
+     "explained_by_flow": false,
+     "from": 149.81354724106956,
+     "timestamp": "2026-10-23 13:53:42.610884",
+     "to": 74.96
+    },
+    {
+     "delta": -54.935954,
+     "explained_by_flow": false,
+     "from": 55.9998362469119,
+     "timestamp": "2026-10-29 15:47:59.239911",
+     "to": 1.0638820398095916
+    },
+    {
+     "delta": 28.546354,
+     "explained_by_flow": false,
+     "from": 1.0638820398095916,
+     "timestamp": "2026-10-29 16:50:53.882599",
+     "to": 29.61023598952558
+    },
+    {
+     "delta": -22.468782,
+     "explained_by_flow": false,
+     "from": 22.46878189637597,
+     "timestamp": "2026-10-30 00:26:41.657421",
+     "to": 0.0
+    },
+    {
+     "delta": 150.727262,
+     "explained_by_flow": false,
+     "from": 2.91695256625e-05,
+     "timestamp": "2026-11-02 01:18:04.264744",
+     "to": 150.72729138298976
+    },
+    {
+     "delta": -75.333699,
+     "explained_by_flow": false,
+     "from": 150.72729138298976,
+     "timestamp": "2026-11-02 01:36:36.945359",
+     "to": 75.39359228952566
+    },
+    {
+     "delta": 89.327854,
+     "explained_by_flow": false,
+     "from": 2.2257169458692516,
+     "timestamp": "2026-11-02 20:37:07.751948",
+     "to": 91.5535709635614
+    },
+    {
+     "delta": -89.880021,
+     "explained_by_flow": false,
+     "from": 181.4335914773077,
+     "timestamp": "2026-11-03 02:37:45.059219",
+     "to": 91.5535709635614
+    },
+    {
+     "delta": -47.301683,
+     "explained_by_flow": false,
+     "from": 96.5423897429756,
+     "timestamp": "2026-11-12 09:21:07.870100",
+     "to": 49.24070674456398
+    },
+    {
+     "delta": 64.913024,
+     "explained_by_flow": false,
+     "from": 49.24070674456398,
+     "timestamp": "2026-11-13 08:12:56.369571",
+     "to": 114.15373079888845
+    },
+    {
+     "delta": -162.994148,
+     "explained_by_flow": false,
+     "from": 163.52326069808933,
+     "timestamp": "2026-11-23 11:27:50.672882",
+     "to": 0.5291131401065781
+    },
+    {
+     "delta": -29.457205,
+     "explained_by_flow": false,
+     "from": 29.986020798778327,
+     "timestamp": "2026-11-24 01:14:11.362351",
+     "to": 0.5288161220934567
+    },
+    {
+     "delta": 29.499558,
+     "explained_by_flow": false,
+     "from": 0.5288161220934567,
+     "timestamp": "2026-11-24 08:16:11.800808",
+     "to": 30.02837436625019
+    }
+   ],
+   "window_h": 72
+  },
+  "pause_surfaces": {
+   "checks": "pause_surfaces",
+   "gaps": [],
+   "global_state": {
+    "age_s": 19.61009407043457,
+    "file_timestamp": "2026-11-26T01:02:07.345483",
+    "gap": "",
+    "pause_authority": "registered",
+    "state": "ok",
+    "trading_paused": false
+   },
+   "kill_switch": {
+    "age_s": 3440.1466448307037,
+    "enabled": false,
+    "enabled_by": "r83",
+    "gap": "",
+    "reason": "r83: 用户授权解决长期无交易根因——L0 系 r82 人为重申(#367)非真实风险触发；risk_status cooldown 全 inactive/drawdown<0.4%/无持仓，解除安全。带 applied:operator_token 回执，经 r84 fail-closed 校验通过",
+    "state": "ok"
+   },
+   "kill_switch_enabled": false,
+   "pause_faces_denominator": 2,
+   "pause_faces_known": 2,
+   "risk_status": {
+    "age_s": 2.17698073387146,
+    "gap": "",
+    "is_paused": false,
+    "pause_reason": null,
+    "state": "ok"
+   },
+   "surfaces_agree": true
+  },
+  "risk_budget_basis": {
+   "age_s": 25.4467511177063,
+   "baseline_gap_vs_exchange_avail": 0.0,
+   "baseline_source": "risk_status:current_equity",
+   "basis_matches_account": true,
+   "basis_ratio": 0.9995,
+   "checks": "risk_budget_basis",
+   "current_equity": 28.925932790516377,
+   "daily_total_budget": 0.87,
+   "exchange_equity_baseline": 28.925932790516377,
+   "file_shape": "risk_budget_engine_snapshots",
+   "gap": "",
+   "gaps": [],
+   "matches_configured_capital": false,
+   "max_per_trade_risk": null,
+   "record_timestamp": "2026-11-26T01:02:01.509758",
+   "snapshot_count": 4,
+   "state": "ok",
+   "total_equity": 28.912135575324708
+  }
+ },
+ "/api/config/file_status": {
+  "checked_at": "2026-11-26T01:02:28",
+  "config_yaml": {
+   "age_s": 33995.7437877655,
+   "exists": true,
+   "mtime": "2026-11-25T15:35:52",
+   "mtime_ns": 1795592152509462100,
+   "path": "E:\\新建文件夹\\okx_quant_trading\\config.yaml",
+   "size_bytes": 84845
+  },
+  "gaps": [],
+  "state": "ok",
+  "versions": {
+   "age_s": 3135188.8229351044,
+   "count": 94,
+   "exists": true,
+   "newest": "config_20261020_191934.yaml",
+   "newest_mtime_ns": 1792490959430314800,
+   "path": "E:\\新建文件夹\\okx_quant_trading\\config_versions"
+  },
+  "writable_evidence": "read-only: no open(w)/makedirs/unlink in this module"
+ },
+ "/api/system_status": {
+  "api_latency_avg_ms": 2568.346953392029,
+  "api_latency_ms": 8192.6,
+  "cpu": {
+   "cores": 8,
+   "process": 0.0,
+   "system": 46.7
+  },
+  "dashboard_process": true,
+  "last_update": "2026-11-26 01:02:26.186838",
+  "memory": {
+   "available": 15.844894409179688,
+   "process": 0.736725979409179,
+   "system": 50.0
+  },
+  "redis": {
+   "available": false,
+   "configured": false,
+   "degraded_to_memory": true,
+   "memory_cache_size": 6
+  },
+  "status": "running",
+  "trading_process": true,
+  "uptime": 1263.391336,
+  "ws_connected": true
+ }
+}

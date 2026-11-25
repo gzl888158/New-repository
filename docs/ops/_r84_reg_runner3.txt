@@ -1,0 +1,29 @@
+[py-mutation-guard] STAMP 2026-11-25T22:15:34 files=1083 commit=591b82e
+exit= priority=BelowNormal hasexited=True
+  E:\ĞÂ½¨ÎÄ¼ş¼Ğ\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] ÊµÅÌÔÚÔËĞĞ£¬1 ¸ö data/*.json Óë¿ìÕÕ²»Ò»ÖÂµ«Î´»ØĞ´/Î´ÇåÀí£¨Äş¿ÉÁôÔàÒ²²»µ¹ÍËÊµÅÌ×´Ì¬£¬ÇëÈË¹¤È·ÈÏ£©: profit_lock_state.json<-created_not_removed
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_restart_mid_session_is_flagged_not_replayed
+  E:\ĞÂ½¨ÎÄ¼ş¼Ğ\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] ÊµÅÌÔÚÔËĞĞ£¬1 ¸ö data/*.json Óë¿ìÕÕ²»Ò»ÖÂµ«Î´»ØĞ´/Î´ÇåÀí£¨Äş¿ÉÁôÔàÒ²²»µ¹ÍËÊµÅÌ×´Ì¬£¬ÇëÈË¹¤È·ÈÏ£©: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_delete_batch_beyond_the_cap_is_suppressed
+  E:\ĞÂ½¨ÎÄ¼ş¼Ğ\okx_quant_trading\tests\conftest.py:624: RuntimeWarning: [state-guard] ¿ìÕÕÈ±Ê§»òÓë C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-2284\test_delete_batch_beyond_the_c0\data ¶Ô²»ÉÏ£¬11 ¸ö data/*.json µÄ"²âÊÔĞÂ½¨"ÅĞ¶¨²»¿ÉĞÅ£¬ÒÑÈ¡ÏûÇåÀí£¨Äş¿ÉÁôÔàÒ²²»ÎóÉ¾ÊµÅÌ×´Ì¬£¬ÇëÈË¹¤È·ÈÏ£©: junk_0.json, junk_1.json, junk_10.json, junk_2.json, junk_3.json, junk_4.json, junk_5.json, junk_6.json, junk_7.json, junk_8.json, junk_9.json
+    warnings.warn(
+
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+  E:\ĞÂ½¨ÎÄ¼ş¼Ğ\okx_quant_trading\.venv\Lib\site-packages\sqlalchemy\engine\default.py:941: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================ 7344 passed, 68 warnings in 865.54s (0:14:25) ================
+SUMMARY: ================ 7344 passed, 68 warnings in 865.54s (0:14:25) ================
+[py-mutation-guard] CLEAN å¯åŠ¨åé›¶ .py/åŸºçº¿ä¿å­˜ï¼ˆèµ·ç‚¹ 2026-11-25T22:15:34 commit=591b82eï¼‰

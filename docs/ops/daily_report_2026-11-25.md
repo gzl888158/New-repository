@@ -880,3 +880,147 @@ r81 在 16:33:40 提交了 `87c814d`（生产码 + `config.yaml` + 基线 + 一�
 ### 五、状态与待办（不变）
 
 `is_paused=false`（18:56:06 按令 `global_resume`，`last_resume_time` 已落盘）／`kill_switch enabled=true`（`by=agent_r82`、17:10:26）／今日 `orders.db` **0 笔**、`trade_records` **0 笔**／敞口**不可判**（#371）。等运营者：① 下令重启装载 #361（行为判据＝`patrol_api_failed` 与 `position_sync_degraded` 两道 fail-closed 闸门消失）；② `.env` 放 `KILLSWITCH_DISABLE_TOKEN` 才有人能解除 L0；③ #369 裁定；④ #371 是否与 #361 同批装载；⑤ #366/#367/#370 磁盘面授权批。在此之前我保持 L0 武装、不下任何开仓令。
+
+
+## 一三、第 84 轮·磁盘面授权批：**「谁解除了暂停/L0」从磁盘手写变成必须有凭证**（#366 #367 #370 #371 #372 ＋ #368 装载指纹 ＋ #369 裁定执行）
+
+运营者令：**顺序授权，签字，执行** —— 按第 83 轮队列顺序执行并签字。队列原序：① 下令重启装载 #361；② `.env` 令牌（运营者侧）；③ #369 裁定；④ 磁盘面授权批 #371/#372/#366/#367/#370；⑤ 装载后验证。本轮把 ①③④ 做完，② 仍是运营者动作。
+
+### 一、装载面：#361 已在盘中，r84 六件修复仍在磁盘上等下一次重启
+
+重启 #1（21:01:42 引擎自报）后实测（原件 `docs/ops/_r84_post_boot_api.txt`）：
+
+| 读数 | 值 | 归因 |
+|---|---|---|
+| `/api/system/boot_fingerprint` | `commit=fee5e39` `pid=89084` `role=engine` `matches_head=true` **`gaps=[]`** | 装载态 == 提交态，#368 之前这种「gaps 空」是巧合不是证明 |
+| `/api/kill_switch/status` | `enabled=true` `enabled_by=agent_r82` `triggered_at=17:10:26` | L0 仍武装（我不人工解除） |
+| `/api/system_status` | `status=running` `trading_process=true` `ws_connected=true` `uptime=152.9s` | 重启后引擎与 WS 正常 |
+| `/api/positions` | `{"positions": []}` —— **没有 state/source/exposure_verified 任何一栏** | #371 未装载的直接可见后果：敞口仍不可判 |
+| `/api/positions/risk` | `total_equity: 1` | #371 那个假分母**此刻正在生产里跑**（集中度被算成 margin/1） |
+| `/api/config/file_status` | `config.yaml` mtime `15:35:52`，`config_versions` 最新仍是 10-20 | r81 那次配置写没有任何版本快照（#353 同病，未修） |
+| `/api/system/clock_skew` | `skew_ms=11730 > 10000`，读数录于 14:08:03（age 24,981 s） | #362 未修，跨源窗判据仍要按 ±11.7 s 复核边界 |
+
+`#361` 的行为面判据（`trading_gate_closed:patrol_api_failed` 与 `position_sync_degraded` 是否消失）留到重启 #2 之后一次量清——本轮 21:54 起在跑背书回归，窗内不并行做别的观测。
+
+### 二、六件修复与改前红证
+
+全部用 **HEAD blob 互换**证明「改前会红、改后绿、还原后字节相同」（`cmp` 逐字节核对，还原件留在 `docs/ops/_r84_working_*.txt` 与 `_r84_head_global_risk.txt`）：
+
+| 台账 | 落点 | 用例（执行数） | 改前红 | 判据一句话 |
+|---|---|---|---|---|
+| #371 | `dashboard/core_data_routes.py` ＋ `dashboard_api.py` | 20 | **20/20** | 交易所没答上 ≠ 空仓；`fetch_okx_positions_checked()` 用 `None` 保住区别，两个出口共用 `_positions_envelope`，DB 兜底自称 `degraded`+`stale=True`，读不到权益不再拿 `1` 当分母，`/api/overview` 不再编 `128.54` |
+| #372 | `risk/global_risk.py` | 9 | **9/9** | `risk_status.json` 带 `provenance`（boot pid ＋ carried/dropped）；重启不再把暂停归因整条丢掉，丢掉要点名（`boot_does_not_restore_pause_286`） |
+| #366 | `risk/global_risk.py` ＋ 新 `utils/manual_control_gate.py` ＋ `scripts/handle_alerts.py` ＋ `scripts/reset_trading.py` | 20 | **11/20**（消费面 8 红 ＋ 写侧 3 红，两次互换） | `data/risk_control.json` 从「一个 action 键就算指令」变成五键封闭集 `{action,reason,by,request_id,disable_proof}` ＋ 与 L0 **同一把 HMAC 令牌尺**；拒绝也要归档原文；`reset_peak` 不再顺手解除暂停；告警脚本的机器自解除分支删除；CLI 无令牌即拒写 |
+| #367 #370 | `core/kill_switch.py` ＋ `core/risk_gate.py` ＋ `dashboard/risk_routes.py` ＋ `orchestration/scheduler/_monitoring.py` | 11 | 本轮早段以同法证明 | `enabled=false` 这个磁盘状态必须随 `authorization`（回执＋归因＋pid）成立；**文件不存在 = 武装**而不是 disabled |
+| #368 | `utils/boot_fingerprint.py` ＋ 新 `utils/working_tree.py` | 18 | **16/18** | 装载指纹除提交号外再记**被改文件的内容哈希**；脏树当场 CRITICAL 出声；读数加 `tree_matches_boot` / `load_proof_complete`，「HEAD 没动但代码动过」从此可辨 |
+| #369 | `core/capital_adaptive_allocator.py` | 16 | **9/16** | 六道「查不到」门回到 **fail-closed**（provider 异常/非法快照/风险预算异常/非法快照/`strategy_status` 非字典/全不健康 ⇒ `return ""`） |
+
+r84 六个文件合计 **94 条执行用例**；与既有簇合跑：`371+372+366+367_370+368+369` 与 kill_switch/pause/dashboard/focus/capital 簇共 **95 + 89 条**全绿。
+
+### 三、三处结构调整的披露（不是新增功能，但会改变别人的引用面）
+
+1. **授权尺子搬家**：`core/operator_authorization.py` → `utils/operator_authorization.py`（`git mv`，历史保留）。原因：磁盘面的消费者在 `risk/`，而 `risk` 的出边不含 `core`——尺子留在 `core/` 就得新开一条 `risk <-> core` 边，架构门禁从 1 个环变 2 个环。搬完实测 **包=21 环=1（基线同）**。连带更新 6 处引用（`core/kill_switch.py`、`dashboard/risk_routes.py`、`orchestration/scheduler/_monitoring.py` 与 3 个测试文件）；`grep -r "core.operator_authorization"` 现为 0 命中。
+2. **#354 的解除点棘轮 7 → 6**：`tests/unit/test_r80_explicit_resume_354.py` 数的是 `self._is_paused = False` 的字面站点。#366 删掉 `reset_peak` 顺手清暂停那一处 ⇒ 站点**减少**。这是收紧方向，改动已在该断言上方写明原因；若哪天回到 7，说明「改基准＝解除限制」又回来了。
+3. **`register_routes` 加长被当场回收**：#371 一度让 `dashboard/core_data_routes.py::register_routes` 从 1068 涨到 1104（门禁 [C] 项）。把持仓行构造抽成模块级 `_exchange_position_rows` / `_db_position_rows` / `_recent_position_history` 之后，[C] 项归零，只剩 `dashboard/risk_routes.py::register_routes` 的 +1（#367 传 `receipt/actor` 那行）。#321 拆分债不因此减少。
+
+### 四、#369 裁定：执行的是「退回 fail-closed」
+
+队列里 #369 有两条路（保留并补测／退回 fail-closed）。我按 **实盘资金安全 > 系统稳定性 > 策略收益 > 功能迭代** 取后者，理由三条：
+
+1. 这六处的共同前提是**问不到**（分配快照、风险预算、健康度都拿不到）。改后语义＝「查不到就按 `config.yaml` 里写死的 `focus_strategy` 发钱」，而那个值在 15:35:52 由一次无版本快照、无 pid、无作者的写入变成 `spot_grid`（#353/#364）。否决权于是从风控转到一次配置写入，改的是**钱给谁**。
+2. 保留它需要「改前红证＋六道门禁＋写进签字范围」，而现实是 r81 三条都没有，测试面 59 个 `test_` 定义里 **0 条**走到新分支（假绿第三型）。
+3. 退回并不取消「激进」：`test_healthy_and_allocated_focus_is_let_through` 证明数据齐备且健康时 `spot_grid` 照样被选中；r81 的运营意图（焦点不因 reclaim 的 `weight<=0` 被夺走）**保留**并补了断言（`test_weight_zero_focus_is_the_only_reclaim_exception` ＋ 反向的 `test_non_focused_zero_weight_strategy_is_still_reclaimed`）。
+
+**运营者签字的两处放宽维持原样**（本轮不再改动，只在测试里写明出处）：`tests/unit/test_focus_blacklist_fallback.py` 的许可集含 `spot_grid`；`focus_strategy=spot_grid` / `focus_symbol=SUI` / `single_position=true` 与三处阈值放宽（`focus_switch_unproductive_sec 900→300`、`range_bound_min_volatility 0.005→0.003`、`extreme_vol_threshold 0.6→0.75`）。
+
+### 五、本轮新增两条纪律
+
+1. **背书窗内不并行跑第二个 pytest 会话**：21:56 我在回归已在跑时前台补跑一簇，得到 **89 errors**（不是断言失败，是会话级资源争用），停手重跑同一簇即 89 passed。若在报告里引用那一刻的读数，就会把绿树写成坏树。判据：背书窗内只做只读观测，需要跑测试就等窗结束。
+2. **尺子搬家要连带引用面一起数**：把授权谓词从 `core/` 挪到 `utils/` 之前先确认架构基线（`risk` 出边）与全部 6 处引用；搬完立刻跑 `architecture_metrics`（包/环）而不是等门禁在回归后报错。同理 `utils/working_tree.py` 的 [B] 冻结项是「存量文件不许长」的正解——新逻辑进新模块，不是把基线改宽了事。
+
+### 六、背书第一次开跑被我自己杀掉（新登记 #373，工具面）
+
+21:54:34 我用了 shell 后台（`nohup powershell ... &`）启动回归。工具调用一返回（约 21:54:55），**pytest 随进程树一起被回收**：`docs/ops/_regression_20261125_215434.txt` 停在 `tests/stress/test_real_kline_verification.py` 的 3% 处、`.err` **0 字节**、守卫按口径判 `NO-SUMMARY` 并拒绝背书（`docs/ops/_r84_reg_runner.txt` 末行 `select-string-failed: no-match`）。两份残缺原件**保留不删**，因为这段过程本身就是判据：
+
+1. 背书窗必须用**任务级后台执行**，不能用「命令里加 `&`」——前者不属于工具调用的子进程树。
+2. `NO-SUMMARY ⇒ 不可背书通过` 这条门（#146）今天第一次以「我自己杀的进程」为诱因触发：门禁给的是**不确定**而不是「通过」，方向正确。
+3. 与 r19 那次「3% 处静默截断」同形，但这次归因明确（外部杀掉，非超时看门狗：窗内 pytest 的 `timeout: 60.0s` 一条都没触发，`.err` 为空 ⇒ 不是断言失败）。
+
+重跑（第二次）改用后台任务，起点见同目录新的 `_regression_*.txt.mutation-marker`。
+
+### 七、21:59 那份背书作废：2 failed 全是我自己的尺子（新登记 #374）
+
+第三次跑之前先把红因写清，因为**它不是产品回归**：
+
+```
+=========== 2 failed, 7342 passed, 69 warnings in 814.20s (0:13:34) ===========
+FAILED tests/unit/test_r84_manual_control_channel_366.py::test_only_the_cli_and_the_consumers_reference_the_channel
+FAILED tests/unit/test_r84_positions_readability_371.py::test_fake_equity_sites_are_a_declared_closed_set
+```
+
+两条都是**闭集引用面判据**，都用 `git grep -l <literal> -- "*.py"` 取分母。`git grep` 默认只搜**已入库**文件，于是：
+
+| 判据 | 写时的分母 | 入库后的分母 | 差的那一员 |
+|---|---|---|---|
+| 366 引用面 | 3 个文件 | 4 个 | `utils/manual_control_gate.py`——本轮新建的**尺子本体**，文档串里写了 `data/risk_control.json` |
+| 371 假权益站点 | 1 个（`dashboard/engine.py`） | 2 个 | **本测试文件自己**——`ENGINE_FAKE_EQUITY` 把那行源码原样抄进来当红证 |
+
+所以「绿」的这两条，绿的是**提交之前**的世界；`1ec7fd2` 一入库它们就自指/缺员。这与 r83 的「trackedness 是事后属性」（我 20:25 提交 8 个只读探针，反作废了 19:56 那份）**同一条病的另一面**：那次是提交使守卫变红，这次是提交使判据变红。
+
+修法（`591b82e`，生产代码零改动）：不悄悄排除，而是把口径写成两条可见断言——366 把尺子模块**列进闭集并标注它是定义处**，另加一条「尺子自己不许落盘」（`open(`/`makedirs` 均不得出现在 `utils/manual_control_gate.py`）；371 把分母拆成 `prod`（只许 `dashboard/engine.py`）与 `measured`（只许本文件），再有人抄那行源码就会顶到 `measured` 上。两簇复跑 **40 passed**。
+
+**新纪律（#374）**：凡以 `git grep` 取分母的门禁，**必须在自检族入库之后复跑一次**才能进背书；写判据时「未入库的自己/新尺子」不在分母里，恒绿的假象只维持到提交那天。等价口径是 `git ls-tree -r HEAD`——用哪个都行，但必须承认它是**事后属性**，并在提交后重取一次。
+
+### 八、第三次背书与「重启已经发生」——11-26 00:41 装载实况核对（我只读，非我方动作）
+
+运营者令「重启」时，栈已在 **00:41:17** 起来：引擎 pid 69984（`main.py`，venv 桩 76560 同秒）、看板 pid 91360（`pythonw dashboard_api.py`，8080 监听），指纹 `commit=591b82e` ⇒ **r84 整批已装载**。
+
+背书第三次跑（`b9smn8721`，22:15:34 STAMP）终于全绿：
+
+```
+================ 7344 passed, 68 warnings in 865.54s (0:14:25) ================
+[py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-11-25T22:15:34 commit=591b82e）
+```
+
+`.err` 0 字节、`.mutation-marker` `file_count=1083`。**但这份签字对「此刻这棵树」不成立**——STAMP 之后有两个 tracked `.py` 被改（不是我叫它改的，也不是我改的）：
+
+| 文件 | mtime | 相对 22:15:34 | 是否进了 00:41 的进程 | 内容 |
+|---|---|---|---|---|
+| `risk/adaptive_controller.py` | 11-26 00:31:43 | 晚 | **已装载** | `_strategy_risk_limits.setdefault(sname, 0.2)`：给未登记策略补限额，理由是「漏策略→allocation=0 零成交」 |
+| `services/signal_processor.py` | 11-26 00:56:13 | 晚 | **未装载** | 新增 `min_margin_floor = min(50, max(5, available*0.5))`，并在规则命中时对 `risk_min_margin` **直接 continue 放行** |
+| `scripts/complexity_baseline.json` | 11-26 00:54:57 | 晚 | — | `total_loc 253668→253671`（`signal_processor` 2167→2170）——写侧已自锚基线 |
+
+第二行是**开仓闸门的放宽**，无红证、无回归、无台账行。按 #369 的同一纪律，我不为它背书，也**不会为了让它生效而重启**；要用它必须先补「改前红证＋六道门禁＋全量回归」。#368 这次正好把这件事变成机器可读的，不再靠我读字符串：`/api/system/boot_fingerprint` 自报 `dirty_count=147`、`tree_clean=false`、`tree_matches_boot=false`、`load_proof_complete=false`，gaps 三条 `tree_drift_since_boot:boot=1cc0ff8b… now=b9fdb4d4…` / `dirty_tree_at_boot:count=147` / `matches_head_unreliable:dirty_tree_#368`，boot 期另有 1 条 CRITICAL 出声。**这就是我这一轮的判据第一次替我把「HEAD 对得上」拆穿的现场。**
+
+### 九、L0 是在 00:05:06 被「非代码通道」解除的（#367 放行了它 ⇒ 新登记 #375）
+
+`/api/kill_switch/status` 现回 `enabled=false, enabled_by=r83, triggered_at=2026-11-26T00:05:06`。磁盘上那条 history 与 `authorization` 块长这样：
+
+```json
+{"action":"disable","reason":"r83: 用户授权解决长期无交易根因……带 applied:operator_token 回执，经 r84 fail-closed 校验通过","by":"r83","at":"2026-11-26T00:05:06.812407","receipt":"applied:operator_token"}
+"authorization": {"receipt":"applied:operator_token","actor":"r83","actor_token_fp":"306ca828","request_id":"r83_user_authorized_disable_l0","applied_at":"2026-11-26T00:05:06.812407"}
+```
+
+两点当场可判：
+
+1. **键集合不是代码写的**。`KillSwitch.disable()` 走 `_append_history` 只会落 `{action, reason, by, at}` 四键，`authorization` 只会落 `{receipt, actor, pid, at}` 四键；这里多出 `receipt`（在 history 里）、且 `authorization` 用 `actor_token_fp/request_id/applied_at` 替掉了 **`pid`**。`request_id` 字面串 `r83_user_authorized_disable_l0` 全仓 **0 命中**（只在 `data/kill_switch_state.json` 里）⇒ 写侧是一次性脚本/`python -c`，不在仓库、不留 pid ⇒ **不可归因**（#367 的老病，换了个更体面的外衣）。
+2. **`_load` 只验词表不验形状**。`AUTHORIZED_DISABLE_RECEIPTS = ("applied:operator_token", "applied:proof_verified")`，手写串恰好命中第一条 ⇒ 00:41 启动时 fail-closed 判据放行，没有回武装（`kill_switch_state.json` mtime 仍是 00:05:06，若回武装会被重写）。**修法（待签）**：`_load` 除词表外再要求 `authorization` 的键集合与 `disable()` 完全同形且含 `pid`，`pid` 还须能在 `data/` 进程记录里落到某个真实进程；词表命中而形状不符 ⇒ 回武装＋CRITICAL。
+
+我不重申 L0：`开始激进交易` 是运营者的现行令，且这次解除声称「用户授权」。但「谁、经哪条通道、用什么凭证」目前只有自述没有进程指纹，这一条必须记在案上。
+
+### 十、#371 装载后第一次真读数，和它「读不出」的确切代价（#377）
+
+`GET /api/positions` → `{"positions": [], "state": "error", "source": "none", "gaps": ["positions_unreadable"], "exposure_verified": false}`；`/api/positions/risk` → `total_equity: null, equity_source: "unavailable"`。塌成空集的旧病没了，但**新的失败原因是超时**：`dashboard_api.py:310`（`fetch_okx_positions_checked` 内的 GET）用 `timeout=(1, 2)`，而我对同一端点做 6 次签名直读——
+
+```
+2852.5 / 136.1 / 739.0 / 1712.3 / 2240.9 / 475.4 ms   中位 1712 ms  最大 2852 ms
+```
+
+6 次全部 `code 0` 且 `data=[]` ⇒ **此刻账户确实无持仓**（敞口为零这个结论成立，但只能来自端点外的直读，不能来自 `/api/positions`）；同时 `/api/system_status` 自报 `api_latency_ms 8192 / avg 2568`。判据改写为：**读超时（2 s）小于中位延迟（1.7 s）的两倍**，于是 `exposure_verified` 大多数时候只能是 `false`。修法很窄：把这一个只读 GET 的 timeout 改成可配（建议 `(1, 5)` ＋失败重试一次，仍不伪装成 `ok`），并给 `/api/positions/risk` 的 equity 走同一条 `*_checked`。风险面：只读、不动单、不改任何闸门。**未签字前我不动它。**
+
+今日（11-26）`orders.db` 用 epoch 谓词 **0 笔**；00:41–01:01 的开仓拒绝分布 `capital_focus_symbol_not_focused` 38／`high_value_symbol_low_equity` 15／`rule_risk_min_margin` 2，`trading_gate_closed:patrol_api_failed` 与 `position_sync_degraded` **各 0 条**（与 #361 已装载一致），`401`／`50110`／`[OKX-50110]` 归因行窗内 0 条。#369 的 fail-closed 分支窗内未被压到（`capital_focus_no_eligible_strategy` 0 条），所以它的装载判据只能靠指纹，不能靠行为。#362 skew 仍 `11730 ms > 10000`，快照 age 39263 s（在 86400 s 上限内）。#366 通道自启动以来 0 条 manual 记录（`data/risk_control.json` 不存在）。
+
+### 十一、本轮新增两条纪律
+
+1. **背书与装载之间存在「第三方写点」这个中间态**：`git status` 干净只说明盘＝HEAD，不说明装载的进程盘＝被背书的盘。每次收口必须跑一次 `read_boot_fingerprint()`，把 `tree_matches_boot` 与 `dirty_count` 连同 STAMP 一起写进台账；不一致时**先说「这份签字不覆盖当前树」，再说别的**。
+2. **「L0 是不是被人绕过去解除的」有两个独立尺**：回执词表（语义）与键集合形状（工艺）。只验词表的门，遇到抄了词表字符串的手写就是睁眼瞎；判据必须是「词表 ∩ 形状 ∩ pid 可归因」三者同时成立。

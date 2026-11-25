@@ -105,16 +105,31 @@ def test_338_write_helpers_refuse_and_speak_instead_of_touching_live_data(tmp_pa
 
 
 def test_338_the_accident_artifact_is_not_part_of_the_live_tree():
-    """归属判据：实盘 data/ 里这两个文件只能由实盘栈写，不能由测试进程写。
+    """归属判据：实盘 data/ 里这两个文件只能由实盘栈/运维工具写，不能由测试进程写。
 
     改前那个 `data/clock_skew_status.json` 是单测 `test_ops_drift_and_backup_coverage.py`
     里 4 处 `dc.check()` 造出来的（pid 83840、recorded_at 2026-11-25T08:38:19、skew_ms=10），
-    HEAD 里零消费者，已按 #338 删除——它现在仍然必须不存在。
-    `boot_fingerprint.json` 从 11-25 11:23:24 起有了合法写入者（引擎装载，#330），所以对它
-    不能判「不存在」，只能判「不是本测试进程写的」：pid 与 role 就是归属证据。
+    HEAD 里零消费者，已按 #338 删除。
+    第 80 轮它**又出现了，但不是测试造的**：14:08:03 由 `scripts/ops/exchange_drift_check.py`
+    在测试会话之外写下（pid 84412、source=exchange_drift_check、skew_ms=11730）——偏移落盘
+    从 r78 起就有了合法写入者，和 #330 的装载指纹同一形状。于是「必须不存在」这条断言
+    读的其实是环境态（判据第 4 次复发：#211/#301/#304/#338），第 80 轮回归实测撞红
+    （`docs/ops/_regression_20261125_142218.txt`）。改成与 `boot_fingerprint.json` 同一把尺：
+    **判归属（pid + 自带写入者），不判存在**。
+    诚实交代这把尺的盲区：**过去**某次测试会话留下的文件与运维工具留下的文件在磁盘上同形
+    （同一 `source`、只有 pid 不同），所以本用例只拦「本会话自己写实盘」这一种；跨会话的历史
+    遗留不靠时间戳判——那会把「回归进行中恰好有人跑了 drift 工具」误判成红，而对要拦的那一类
+    它并不比 pid 多给任何权力。历史遗留由 conftest 守护在它发生的那一次会话里报
+    `created_not_removed`（r78 事故正是这么抓到的）。
     """
     skew = os.path.join(REPO, "data", "clock_skew_status.json")
-    assert not os.path.exists(skew), "台账#338 复发：测试造出的偏移状态文件仍在实盘目录里"
+    if os.path.exists(skew):
+        with open(skew, encoding="utf-8") as fh:
+            info = json.load(fh)
+        assert info.get("pid") != os.getpid(), (
+            f"偏移状态文件的 pid 就是当前测试进程 {os.getpid()} ⇒ 测试又写实盘了（台账#338）: {info}"
+        )
+        assert info.get("source"), f"偏移读数必须自带写入者，否则归属无法复核: {info}"
 
     fp = os.path.join(REPO, "data", "boot_fingerprint.json")
     live_checkout = os.path.exists(os.path.join(REPO, "data", "trading.db"))

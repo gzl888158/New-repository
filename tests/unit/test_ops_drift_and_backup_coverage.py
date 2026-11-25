@@ -347,6 +347,15 @@ def test_clean_account_exits_zero(monkeypatch, drift_env):
 # 「只读探测工具」的副作用写进实盘目录，且**没有任何一条断言会因此变红**——
 # 这正是 台账#211/#301/#304 一族的复发形态：路径不可注入 ⇒ 测试会话写实盘。
 def test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir(monkeypatch, drift_env):
+    """「没写实盘」必须有分母——所以本用例自己拥有那份盘态，而不是假定它不存在。
+
+    第 80 轮回归实测（`docs/ops/_regression_20261125_142218.txt`）撞红的那条前置
+    `assert not os.path.exists(live)` 读的是环境态：`data/clock_skew_status.json` 从 r78 起
+    有了合法写入者（运维在测试会话之外跑 `exchange_drift_check.py` 就会留下读数，
+    11-25 14:08:03 实测 pid 84412 / skew_ms 11730）。按第 77 轮立的规矩
+    「判读环境态的测试必须自己拥有该态或还原它」，改成**前后对比**：
+    字节内容与 mtime_ns 都必须一动不动，无论进来时它在不在。
+    """
     import os
     import sys
 
@@ -354,16 +363,30 @@ def test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir(monkey
     payloads["/api/v5/market/ticker"] = [{"last": "1.0"}]
     monkeypatch.setattr(dc, "Okx", lambda st: FakeOkx(st, payloads))
     live = os.path.join(dc.ROOT, "data", "clock_skew_status.json")
-    assert not os.path.exists(live), "前置：盘上有同名文件时本用例的「没写」没有分母"
 
-    r = dc.check()
-    # 正证 1：确实走到了落盘这一步（否则「没写」只是因为没执行到）
-    assert "clock_skew_ms" in r, r
-    assert r["clock_skew_persisted"] is False, (
-        f"偏移读数应当被拒绝落盘，实际 persisted={r['clock_skew_persisted']}（台账#338）"
-    )
-    # 正证 2：拒绝的代价是「这条记录不落盘」，不是「工具报错」——只读探针不该因写失败退 2
-    assert not os.path.exists(live), "check() 又在实盘 data/ 里造了偏移状态文件（台账#338）"
-    monkeypatch.setattr(sys, "argv", ["exchange_drift_check.py"])
-    assert dc.main() == 0, "落盘被拒不得改变工具退出码：判据面与取证面要分开"
+    def _state():
+        if not os.path.exists(live):
+            return (None, None)
+        with open(live, "rb") as fh:
+            return (fh.read(), os.stat(live).st_mtime_ns)
+
+    before = _state()
+    try:
+        r = dc.check()
+        # 正证 1：确实走到了落盘这一步（否则「没写」只是因为没执行到）
+        assert "clock_skew_ms" in r, r
+        assert r["clock_skew_persisted"] is False, (
+            f"偏移读数应当被拒绝落盘，实际 persisted={r['clock_skew_persisted']}（台账#338）"
+        )
+        # 正证 2：拒绝的代价是「这条记录不落盘」，不是「工具报错」——只读探针不该因写失败退 2
+        monkeypatch.setattr(sys, "argv", ["exchange_drift_check.py"])
+        assert dc.main() == 0, "落盘被拒不得改变工具退出码：判据面与取证面要分开"
+        assert _state() == before, (
+            f"check()/main() 在实盘 data/ 里改写了偏移状态文件（进来时 "
+            f"{'存在' if before[0] is not None else '不存在'}，台账#338）"
+        )
+    finally:
+        # 还原：若本次真造出了文件（退让谓词失效），把它请回去，别把事故留给下一条判据
+        if before[0] is None and os.path.exists(live):
+            os.remove(live)
 

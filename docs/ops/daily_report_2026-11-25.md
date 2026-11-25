@@ -764,13 +764,13 @@ r81 在 16:33:40 提交了 `87c814d`（生产码 + `config.yaml` + 基线 + 一�
 - 内容没变，但 #236 的尺子是 mtime 而不是语义。按守卫自己写的处置（「本份背书测的不是它声称的那份代码，必须复跑」）**复跑**；旧原件 `docs/ops/_regression_20261125_193053.txt`（7244/0，825.69s）**保留不删，标 superseded**（§一〇九 的背书条与完整性条已就地标注「当时成立、现已不成立」）。
 - 纪律：**「内容不变、只动 mtime」的动作（`git reset`、`git checkout -- <path>`）也算改动**；解释成本高于 13 分钟复跑。
 
-### 二、新背书（本轮签字件）
+### 二、复跑背书（**当时**是本轮签字件；已被 §一二 的第三次复跑取代——作废原因是我自己把 8 个取证探针提交进跟踪面，使守卫对这份 marker 复判 rc=1）
 
 - 原件：`docs/ops/_regression_20261125_195649.txt`；`.err` **0 字节**；BelowNormal 低优先级跑、引擎同跑。
 - 结果：**`7244 passed / 0 failed / 68 warnings in 850.78s (0:14:10)`**。
 - 用例数与旧背书同为 **7244**（本轮未增删用例）；时长 825.69s → 850.78s（+25.09s，同树同集合，属 CPU 争用波动——回归窗口内引擎仍在跑，且我在这窗口里做了日志扫描）。
 - marker：STAMP **19:56:50 commit=6374e83 file_count=1067**（起点晚于 19:48:38 那次重写，这正是复跑要买的东西）。
-- 守卫复判：**CLEAN rc=0**，读数时刻 **20:11:22**（复跑差：对旧 marker 在 19:48 之后复判为 rc=1；两条读数一起写，才是「时点属性」的记法）。
+- 守卫复判三连读（这才是「时点属性」的完整记法）：**20:11:22 CLEAN rc=0** → **20:19:40 CLEAN rc=0**（并独立反查 1066 个跟踪 `.py` 晚于 STAMP 0 个）→ **20:25:58 rc=1 MUTATED-AFTER-START**，晚于 STAMP 的正是我这 3 分钟里提交的 8 个 `scripts/ops/_r83_*.py` 取证探针（mtime 20:13:21–20:24:35）——它们跑回归时不在跟踪面，提交后回填进分母。⇒ 对旧 19:30 marker 的 rc=1 是 `git reset` 造成的，对这份 19:56 marker 的 rc=1 是我提交探针造成的；两次都不是别人动了生产码，但两次都足以让背书作废（判据见 §一二 四）。
 - 六道门禁（读数时刻 **20:11:52–20:12:10**）：复杂度 **PASS 文件=504 LOC=253,075＝基线**、架构 **PASS 包=21 环=1（基线环=1）**、依赖 **PASS 反向边=0**、blocking-rest **PASS 存量=8（基线 8）敏感方法=40**、`blocking_rest_transitive` **rc=1**（列出 8 处全为存量：`conditional_order_manager` ×4、`strategy_manager` ×4；本轮新文件命中 **0**）。
 - 台账：结构行 **116**（`ledger_row_gate` 判语），独立重数 **116**——尺子必须是 `grep -c '^| 2026-'`（按日期起头的行）；用 `grep -c '^| '` 会得到 **180**，因为本文件另有「日期|概览」表头与队列表等 64 条竖线行。点名证据 **93 条 / 0 简写 / 93 of 93 已在 HEAD**（本轮把探针与原件一起入库后复跑）。
 - **warnings 69 → 68 未归因**：两份原件的 `Warning:` 明细行都是 **24 条**、来源文件分布逐类相同（conftest.py 8／python.py 6／sqlite_storage.py 2／_methods.py 2／_fontconfig_pattern.py 2／__init__.py 2），命名类别计数逐项相同（Deprecation 3、MovedIn20 1、Pyparsing 3、ReturnNotNone 6、Runtime 10、User 1）＝24；而 pytest 汇总行给 69/68。⇒ **差的 1 条在「未列出的重复发生次数」里，现有原件无法归因**。我不给它编一个原因；按「未解释 −1」登记，复跑时再看。（这条正是我自己写的「多源字面计数必须声明歧义」的适用面。）
@@ -836,3 +836,46 @@ r81 在 16:33:40 提交了 `87c814d`（生产码 + `config.yaml` + 基线 + 一�
 4. **新增 #371 要不要与 #361 同批装载**：它不改交易语义，只把「读不到」写进 200 的 body，但它决定我能不能把「0 持仓」当安全判据。
 
 在这几条落地之前，我保持 L0 武装、不下任何开仓令。
+
+
+## 一二、第 83 轮·背书第三次复跑：把我的取证脚本算进分母之后
+
+### 一、原因不是别人，是我
+
+- 19:56 那份复跑（7244/0/68，850.78s）在 **20:11:22** 与 **20:19:40** 两次读 **CLEAN rc=0**，独立反查 1066 个跟踪 `.py` 晚于 STAMP **0 个**——那时它确实是本轮签字件。
+- 20:25 我把 §一一 与 8 个取证探针一起提交（`041653a`），20:25:58 对同一 marker 复判 **rc=1 MUTATED-AFTER-START**，点名的 8 个文件全是 `scripts/ops/_r83_*.py`（mtime 20:13:21–20:24:35）。
+- 机理：`py_mutation_guard` 的分母是 `git ls-files` 里的 `.py` ＋ `scripts/complexity_baseline.json`（`scripts/ops/py_mutation_guard.py:70-72`）。**跑回归时这 8 个文件不在跟踪面**，所以「CLEAN」不是假话；提交之后它们的 mtime 被回填到 STAMP 之前不存在的位置（晚于 STAMP），同一份 marker 从此永久判红。
+- ⇒ **取证脚本的 trackedness 是事后属性，会反向作废背书**。出路两条：(a) 探针先入库再跑回归；(b) 为它们复跑一次。我选 (b)，因为 (a) 要求我在背书之前就预知本轮会写几个探针——这不现实。
+- 引用面核对（`git diff --name-only 6374e83..041653a` ＝ 25 文件）：17 份 `docs/ops/*` 原件 ＋ `docs/ops_action_ledger.md` ＋ `docs/ops/daily_report_2026-11-25.md` ＋ 8 个 `scripts/ops/_r83_*.py`。`core/`、`services/`、`dashboard/`、`kernel/`、`risk/`、`utils/`、`tests/` **一个字节都没动** ⇒ 生产树与测试面仍与 `6374e83` 逐字节相同。这条我写出来不是为了让 rc=1 显得没关系，而是让「作废的是形式判据还是被测对象」在事后可以分开判。
+
+### 二、第三次背书（本轮最终签字件）
+
+- 原件：`docs/ops/_regression_20261125_202630.txt`；`.err` **0 字节**；`.mutation-marker` STAMP **20:26:30 commit=041653a file_count=1075**（1075＝1074 跟踪 `.py` ＋ 基线文件）；BelowNormal 低优先级、引擎同跑。
+- 结果：**`7244 passed / 0 failed / 68 warnings in 857.87s (0:14:17)`**。
+- 用例数与 19:56 那份同为 **7244**（本轮零增删，只提交文档与探针）；时长 850.78s → 857.87s（＋7.09s，同树同集合，属同窗 CPU 争用波动）。warnings **68 与上一跑相同**（未再变动，所以 §一一 二里那条「69→68 未归因」不需要第三次解释）。
+- 守卫：**runner 内收尾读 CLEAN rc=0**，我另跑一次独立复核 **20:41:09 CLEAN rc=0**；同时用 `git ls-files` ＋ `os.stat` 逐文件反查：**1074 个跟踪 `.py` 中晚于 STAMP 0 个**，最新的是 `scripts/ops/_r83_401_yourip_perminute.py` 20:24:35（＝提交在跑回归之前），基线 mtime 19:48:38（早于 STAMP，19:48 那次 `git reset` 现在被这份背书覆盖了）。
+- 六道门禁（脚本与读数时刻 **20:41:15–20:43:42**）：复杂度 `scripts/complexity_freeze.py` **PASS 文件=504 LOC=253,075＝基线**（20:41:15）、架构 `scripts/architecture_metrics.py` **PASS 包=21 环=1**（20:41:19；基线包数同为 21 ⇒ 本轮无口径扩面，唯一的环是冻结的 `core <-> dashboard`，不是新增）、依赖方向 `scripts/dependency_guard.py` **PASS 反向边=0（基线 0）**（20:43:42，补读：我先前按 `dependency_direction_gate.py` 找脚本没找到，说明队列里凡按臆想文件名写的判据都要以 `ls scripts/` 为准）、blocking-rest `scripts/blocking_rest_guard.py` **PASS 存量=8（基线 8）敏感方法=40**（20:42:06）、`scripts/blocking_rest_transitive.py` **rc=1**（列出的 8 处全为存量：`conditional_order_manager` ×4、`strategy_manager` ×4；本轮新增文件命中 0）、台账 `scripts/ledger_row_gate.py` 结构行 **116**（rc=0；独立 `grep -c '^| 2026-'`＝116）、点名证据 **95 条／0 简写／95 of 95 已在 HEAD**（rc=0，20:27 复跑）。
+- 三份原件并存，前两份标 superseded，都不删：**19:30（被 `git reset` 作废）→ 19:56（被我提交探针作废）→ 20:26（本轮签字件）**。
+
+### 三、这一跑对实盘的影响（不写「零影响」）
+
+按 `scripts/ops/run_regression_lowprio.ps1` 头注第 19 轮的更正：**BelowNormal 与实盘是同级竞争，不是「让路」**，所以只给实测计数。尺子＝`kernel.loop_lag_monitor:_report_stall:80` 的行（阈值 2.00 s），并用两个等长非回归窗做对照：
+
+| 窗口 | `_report_stall` 告警 | `blocked_total` 增量 | lag 峰值 |
+| --- | --- | --- | --- |
+| **20:26:30–20:42:30（回归在跑）** | **23** | **+50.0 s** | 2.92 s |
+| 20:00:00–20:16:00（对照） | 5 | +9.4 s | 2.95 s |
+| 19:35:00–19:51:00（对照） | 12 | +25.0 s | 2.94 s |
+
+- 同窗其他实测：`patrol_api_failed` **1** 次（20:36:02）、`position_sync` TimeoutError **0**、`Error getting positions` **0**、`account_unreachable` **0**；引擎照常产出：`开仓信号` **15** 条、`layer=L0_kill_switch` 拦截 **32** 条。
+- 进程面：**pid 66168 未重启**（StartTime 16:27:17，CPU 2,710 s → 2,777 s），看板 pid 77220 未重启；`data/heartbeat.json` 20:42:29 新鲜、`status=running`、age 2.0 s。⇒ 阻塞时间涨了，但没有失能、没有看门狗重启、没有新增下单（今日 `orders.db` 仍 0 笔）。
+- 纪律：`stalls=152 → 174` 是**累计存量计数器**，不能当窗内速率引用；窗内增量只能取 `blocked_total` 的差或行数（本轮＝23 行／+50.0 s）。
+
+### 四、本轮新增两条判据
+
+1. **凡本轮新建的 `.py`（哪怕只是只读探针），要么先入库再跑回归，要么准备好为它复跑一次**；不要用「它不是生产码」解释守卫的 rc=1——守卫的面就是跟踪 `.py`，不看角色。登记背书时必须连「作废原因」一起写，否则事后看不出这份是被谁作废的。
+2. **回归的代价要拿对照窗口量**，不能只写「跑完了、没重启」：同一把尺（`_report_stall` 行）在三个等长窗口里给 23/5/12，才能说清「同级竞争」涨到哪一档；同时区分累计计数器（`stalls=`）与窗内增量（行数、`blocked_total` 差）。
+
+### 五、状态与待办（不变）
+
+`is_paused=false`（18:56:06 按令 `global_resume`，`last_resume_time` 已落盘）／`kill_switch enabled=true`（`by=agent_r82`、17:10:26）／今日 `orders.db` **0 笔**、`trade_records` **0 笔**／敞口**不可判**（#371）。等运营者：① 下令重启装载 #361（行为判据＝`patrol_api_failed` 与 `position_sync_degraded` 两道 fail-closed 闸门消失）；② `.env` 放 `KILLSWITCH_DISABLE_TOKEN` 才有人能解除 L0；③ #369 裁定；④ #371 是否与 #361 同批装载；⑤ #366/#367/#370 磁盘面授权批。在此之前我保持 L0 武装、不下任何开仓令。

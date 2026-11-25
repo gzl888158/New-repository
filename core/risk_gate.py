@@ -1974,12 +1974,16 @@ class RiskGate:
         self._kill_switch.enable(reason=reason, by=by)
 
     def disable_kill_switch(self, reason: str = "", by: str = "", receipt: str = "",
-                            actor: Optional[dict] = None) -> bool:
+                            actor: Optional[dict] = None,
+                            request_id: str = "") -> bool:
         """解除全局 Kill Switch（恢复新开仓）。
 
         #367：授权回执沿调用链下推到状态层，`KillSwitch` 自己拒收无凭证的解除。
+        #386：`request_id` 同月下推——磁盘块的 rid 与控制审计行的 rid 必须是同一个值，
+        否则「同一次解除」只能靠时间戳近似对齐（本机 #362 实测 skew 11,730 ms）。
         """
-        return self._kill_switch.disable(reason=reason, by=by, receipt=receipt, actor=actor)
+        return self._kill_switch.disable(reason=reason, by=by, receipt=receipt, actor=actor,
+                                         request_id=request_id)
 
     def is_kill_switch_enabled(self) -> bool:
         """全局 Kill Switch 是否已启用。"""

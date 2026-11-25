@@ -1,0 +1,50 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 5 items
+
+tests\unit\test_r85_release_request_id_linkage_386.py .FF.F              [100%]
+
+================================== FAILURES ===================================
+_____________________ test_risk_gate_forwards_request_id ______________________
+tests\unit\test_r85_release_request_id_linkage_386.py:63: in test_risk_gate_forwards_request_id
+    ok = rg.disable_kill_switch(reason="unit", by="unit:r85", receipt=RECEIPT_APPLIED_PROOF,
+E   TypeError: RiskGate.disable_kill_switch() got an unexpected keyword argument 'request_id'
+---------------------------- Captured stderr call -----------------------------
+2026-11-26 01:52:01.508 | CRITICAL | core.kill_switch:_arm_fail_closed:77 - ⛔ KillSwitch 回武装（fail-closed）: 状态文件缺失，保守禁开仓（#370）
+2026-11-26 01:52:01.515 | CRITICAL | core.kill_switch:enable:185 - ⛔ Global KillSwitch ENABLED (新开仓已禁止，平仓照常): unit: arm
+___________ test_control_channel_handler_passes_payload_request_id ____________
+tests\unit\test_r85_release_request_id_linkage_386.py:82: in test_control_channel_handler_passes_payload_request_id
+    assert 'request_id=payload.get("request_id"' in call, \
+E   AssertionError: #386：rid 在控制通道被丢弃 ⇒ 磁盘块与审计行只能靠时间戳近似对齐：
+E     disable_kill_switch(reason=reason, by=by, receipt=receipt,
+E                                                     actor=payload.get("actor"
+E   assert 'request_id=payload.get("request_id"' in 'disable_kill_switch(reason=reason, by=by, receipt=receipt,\n                                                actor=payload.get("actor"'
+_________________ test_missing_request_id_still_attributable __________________
+tests\unit\test_r85_release_request_id_linkage_386.py:107: in test_missing_request_id_still_attributable
+    assert rid.startswith("self:"), f"自造 rid 必须与转 rid 可区分，实际 {rid}"
+E   AssertionError: 自造 rid 必须与转 rid 可区分，实际 a1c5ef1a9da8430e9391f5a162f97dc3
+E   assert False
+E    +  where False = <built-in method startswith of str object at 0x00000181FF848B70>('self:')
+E    +    where <built-in method startswith of str object at 0x00000181FF848B70> = 'a1c5ef1a9da8430e9391f5a162f97dc3'.startswith
+---------------------------- Captured stderr call -----------------------------
+2026-11-26 01:52:01.788 | CRITICAL | core.kill_switch:_arm_fail_closed:77 - ⛔ KillSwitch 回武装（fail-closed）: 状态文件缺失，保守禁开仓（#370）
+2026-11-26 01:52:01.791 | CRITICAL | core.kill_switch:enable:185 - ⛔ Global KillSwitch ENABLED (新开仓已禁止，平仓照常): unit: arm
+2026-11-26 01:52:01.791 | WARNING  | core.kill_switch:disable:224 - ⚠️ Global KillSwitch DISABLED (开仓恢复，须运营者授权): unit by=unit:r85 receipt=applied:proof_verified
+============================== warnings summary ===============================
+tests/unit/test_r85_release_request_id_linkage_386.py::test_disable_honors_given_request_id
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，7 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid54052_t1795582098111.json, journal_pid63952_t1795606209452.json, journal_pid66540_t1795628833692.json, journal_pid74728_t1795614883206.json, journal_pid79800_t1795590892498.json, journal_pid87912_t1795582630925.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r85_release_request_id_linkage_386.py::test_risk_gate_forwards_request_id
+FAILED tests/unit/test_r85_release_request_id_linkage_386.py::test_control_channel_handler_passes_payload_request_id
+FAILED tests/unit/test_r85_release_request_id_linkage_386.py::test_missing_request_id_still_attributable
+=================== 3 failed, 2 passed, 1 warning in 1.32s ====================

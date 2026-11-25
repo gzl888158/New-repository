@@ -458,7 +458,9 @@ class MonitoringMixin:
                 )
                 return receipt
             self.risk_gate.disable_kill_switch(reason=reason, by=by, receipt=receipt,
-                                                actor=payload.get("actor"))
+                                                actor=payload.get("actor"),
+                                                # #386：rid 原样下推，磁盘块与 control_audit 同源
+                                                request_id=payload.get("request_id", ""))
             logger.critical(f"[KILL_SWITCH] DISABLED（运营者令牌核验通过）: by={by} reason={reason}")
             return RECEIPT_APPLIED_PROOF
 

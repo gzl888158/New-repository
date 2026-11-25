@@ -322,7 +322,9 @@ def register_routes(app):
                         risk_gate.enable_kill_switch(reason=reason, by=by)
                     else:
                         risk_gate.disable_kill_switch(reason=reason, by=payload["by"],
-                                                      receipt=receipt, actor=actor)
+                                                      receipt=receipt, actor=actor,
+                                                      # #386：与 send_command 用同一个 rid
+                                                      request_id=rid)
                     immediate = True
             except Exception as ie:
                 logger.debug(f"In-process kill switch toggle skipped: {ie}")

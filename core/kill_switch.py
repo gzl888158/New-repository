@@ -203,7 +203,10 @@ class KillSwitch:
                 f"⛔ Global KillSwitch DISABLE 被拒（#367）: receipt={receipt or '(未提供)'} "
                 f"by={by or '未声明'} —— 解除须走运营者授权门并带其回执")
             return False
-        block = sign_disable(receipt, actor or {}, request_id or uuid.uuid4().hex,
+        block = sign_disable(receipt, actor or {},
+                             # #386：给了 rid 就原样落盘（与 control_audit 同源）；没给才自造，
+                             # 且加 `self:` 前缀，让事后能看出这条链缺了哪一段。
+                             request_id or f"self:{uuid.uuid4().hex}",
                              self._env_getter(ENV_TOKEN_KEY), os.getpid())
         verdict = verify_disable_block(block, self._env_getter)
         if verdict:

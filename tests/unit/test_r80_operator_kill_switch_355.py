@@ -125,9 +125,10 @@ class _Gate:
     def enable_kill_switch(self, reason="", by=""):
         self.enabled.append((reason, by))
 
-    def disable_kill_switch(self, reason="", by="", receipt="", actor=None):
+    def disable_kill_switch(self, reason="", by="", receipt="", actor=None, request_id=""):
         # #367：授权回执必须沿调用链下推到状态层，所以桩子把它记下来。
-        self.disabled.append((reason, by, receipt))
+        # #386：request_id 同样下推（磁盘块与 control_audit 必须同源），一并记录。
+        self.disabled.append((reason, by, receipt, request_id))
 
 
 def _toggle_handler(tmp_path, monkeypatch):
@@ -171,6 +172,7 @@ def test_engine_applies_disable_only_with_the_matching_proof(tmp_path, monkeypat
     assert receipt == RECEIPT_APPLIED_PROOF, receipt
     assert len(gate.disabled) == 1 and gate.disabled[0][0] == "运营者下令解除"
     assert gate.disabled[0][2] == RECEIPT_APPLIED_PROOF, "#367：回执没下推到状态层"
+    assert gate.disabled[0][3] == rid, "#386：rid 没下推 ⇒ 磁盘 authorization.request_id 与 control_audit 行不同源"
 
 
 def test_engine_handler_survives_a_garbage_proof(tmp_path, monkeypatch):

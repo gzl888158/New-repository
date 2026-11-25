@@ -156,16 +156,28 @@ def test_reset_clears_weekly_pnl():
     assert risk._is_paused is False
 
 
-def test_manual_reset_clears_weekly_pnl():
+def test_manual_reset_clears_weekly_pnl(monkeypatch):
     risk = _make_risk()
     risk._weekly_pnl = -4.0
     risk._daily_pnl = -2.0
     risk._hourly_pnl = -1.0
 
     import json, os
+    from utils.manual_control_gate import REQUIRED_KEYS
+    from utils.operator_authorization import ENV_TOKEN_KEY, disable_proof
+
+    # #366 之后：裸 `{"action":"reset_pause"}` 会被拒绝（该负向判据在
+    # tests/unit/test_r84_manual_control_channel_366.py 里），这里走授权形状。
+    token = "r84-周亏损测试令牌"
+    monkeypatch.setenv(ENV_TOKEN_KEY, token)
+    rid = "weekly-test-req"
+    control = {"action": "reset_pause", "reason": "测试", "by": "test:weekly",
+               "request_id": rid, "disable_proof": disable_proof(token, rid)}
+    assert frozenset(control) == REQUIRED_KEYS
+
     os.makedirs("./data", exist_ok=True)
     with open("./data/risk_control.json", "w", encoding="utf-8") as f:
-        json.dump({"action": "reset_pause"}, f)
+        json.dump(control, f)
 
     risk._check_manual_controls()
 
@@ -173,10 +185,11 @@ def test_manual_reset_clears_weekly_pnl():
     assert risk._daily_pnl == 0
     assert risk._hourly_pnl == 0
 
-    try:
-        os.remove("./data/risk_control.json")
-    except OSError:
-        pass
+    for leftover in os.listdir("./data"):
+        try:
+            os.remove(os.path.join("./data", leftover))
+        except OSError:
+            pass
 
 
 # ========== 日亏损熔断（P1 增强：平仓 + 暂停） ==========

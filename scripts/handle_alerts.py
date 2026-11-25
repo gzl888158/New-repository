@@ -170,15 +170,18 @@ class AlertHandler:
                 })
             
             elif alert_id == "TRADING_PAUSED":
+                # #366：暂停/解除是**人的**决定，机器不许自己发。
                 solutions.append({
                     "alert_id": alert_id,
                     "action": "RESET_TRADING_PAUSE",
                     "description": "Reset trading pause state",
                     "commands": [
-                        "# Run: python scripts/reset_trading.py",
+                        "# 需要 .env 里的 KILLSWITCH_DISABLE_TOKEN，再跑:",
+                        "# python scripts/reset_trading.py",
                     ],
-                    "auto_fix": True,
+                    "auto_fix": False,
                     "impact": "Resumes trading operations",
+                    "requires": "KILLSWITCH_DISABLE_TOKEN",
                 })
         
         return solutions
@@ -197,21 +200,6 @@ class AlertHandler:
                         "alert_id": alert_id,
                         "status": "AUTO_FIX_APPLIED",
                         "message": "WebSocket auto-reconnect is enabled",
-                    })
-                
-                elif alert_id == "TRADING_PAUSED":
-                    # 重置交易暂停状态
-                    control_path = "./data/risk_control.json"
-                    with open(control_path, "w", encoding="utf-8") as f:
-                        json.dump({
-                            "action": "reset_pause",
-                            "timestamp": datetime.now().isoformat(),
-                        }, f, indent=2)
-                    
-                    applied.append({
-                        "alert_id": alert_id,
-                        "status": "AUTO_FIX_APPLIED",
-                        "message": "Trading pause reset instruction created",
                     })
         
         return applied

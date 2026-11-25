@@ -7,6 +7,11 @@ import os
 import sys
 from datetime import datetime
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from utils.manual_control_gate import REQUIRED_KEYS  # noqa: E402
+from utils.operator_authorization import ENV_TOKEN_KEY, disable_proof  # noqa: E402
+
 
 def reset_strategy_states():
     """重置所有策略状态"""
@@ -66,19 +71,36 @@ def reset_strategy_states():
 
 
 def create_risk_control_reset():
-    """创建风控重置指令"""
+    """#366：写一条**有身份、带授权证明**的风控重置指令。
+
+    旧版只写 `{action, timestamp, reason}`——引擎消费点除 action 外什么都不问，于是这条
+    通道等于「谁都能替运营者解除暂停，且事后查不到是谁」。现在指令必须带
+    `by/request_id/disable_proof`，令牌只从 `.env` 的 `KILLSWITCH_DISABLE_TOKEN` 取；
+    没有令牌就拒绝生成指令（解除暂停请走带授权门的看板/控制通道出口）。
+    """
     control_path = "./data/risk_control.json"
-    
+    token = os.environ.get(ENV_TOKEN_KEY) or ""
+    if not token:
+        print(f"[DENY] {ENV_TOKEN_KEY} 未设置 ⇒ 本脚本不再生成 pause 解除指令（#366）。")
+        print("       令牌放 .env 后重跑，或由运营者在看板带令牌解除。")
+        return False
+
+    request_id = f"reset_trading-{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     control_data = {
         "action": "reset_pause",
-        "timestamp": datetime.now().isoformat(),
-        "reason": "manual reset via reset_trading.py"
+        "reason": "manual reset via reset_trading.py",
+        "by": f"cli:reset_trading.py:pid{os.getpid()}",
+        "request_id": request_id,
+        "disable_proof": disable_proof(token, request_id),
     }
-    
+    assert frozenset(control_data) == REQUIRED_KEYS, sorted(control_data)
+
+    os.makedirs(os.path.dirname(control_path), exist_ok=True)
     with open(control_path, "w", encoding="utf-8") as f:
         json.dump(control_data, f, ensure_ascii=False, indent=2)
-    
-    print(f"[INFO] Created risk control reset at {control_path}")
+
+    print(f"[INFO] Created authorized risk control reset at {control_path} (request_id={request_id})")
+    return True
 
 
 def check_current_status():
@@ -138,11 +160,14 @@ def main():
     print("="*60)
     
     reset_strategy_states()
-    create_risk_control_reset()
+    pause_release_queued = create_risk_control_reset()
     
     print("\n" + "="*60)
-    print("RESET COMPLETE")
+    print("RESET COMPLETE" if pause_release_queued else "PARTIAL RESET")
     print("="*60)
+    if not pause_release_queued:
+        print("[WARN] 暂停解除**未**入队：#366 之后这条指令必须有运营者令牌。")
+        print("       策略状态已复位，但引擎仍按原暂停运行（fail-closed）。")
     print("\nNext steps:")
     print("1. Restart the trading system")
     print("2. Monitor the logs for any issues")

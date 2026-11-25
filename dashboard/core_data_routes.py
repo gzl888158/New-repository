@@ -19,6 +19,115 @@ _batch_cache = {"data": None, "timestamp": 0}
 _batch_lock = threading.Lock()
 
 
+# ═══════════════════════════════════════════════════════════════════════
+# #371：持仓出口的敞口谓词
+# 交易所答上了（state=ok 且 source=exchange）才允许把「positions 为空」读成
+# 「确实清仓」；DB 兜底与取数异常都必须自报未核实——否则调用方只能靠空集猜，
+# 而「敞口未知」被当成「敞口为零」正是 11-25 那次误判的来源。
+# ═══════════════════════════════════════════════════════════════════════
+POSITION_EXIT_STATES = ("ok", "degraded", "error")
+POSITION_EXIT_SOURCES = ("exchange", "db", "none")
+
+
+def _positions_envelope(positions, *, state, source, gaps=(), error="", **extra):
+    if state not in POSITION_EXIT_STATES or source not in POSITION_EXIT_SOURCES:
+        raise ValueError(f"非法持仓出口判据: state={state!r} source={source!r}")
+    envelope = {
+        "positions": positions,
+        "state": state,
+        "source": source,
+        "gaps": list(gaps),
+        "exposure_verified": state == "ok" and source == "exchange",
+    }
+    if error:
+        envelope["error"] = error
+    envelope.update(extra)
+    return envelope
+
+
+_POSITION_HISTORY_SQL = '''
+                    SELECT ph.symbol, ph.side, ph.quantity, ph.avg_cost, ph.mark_price,
+                           ph.unrealized_pnl, ph.margin, ph.leverage, ph.timestamp
+                    FROM position_history ph
+                    INNER JOIN (
+                        SELECT symbol, side, MAX(timestamp) as max_time
+                        FROM position_history
+                        WHERE timestamp > datetime('now', 'localtime', '-5 minutes')
+                        GROUP BY symbol, side
+                    ) latest ON ph.symbol = latest.symbol
+                            AND ph.side = latest.side
+                            AND ph.timestamp = latest.max_time
+                    WHERE ph.quantity > 0
+                '''
+
+
+def _recent_position_history(conn):
+    """交易所没答上时才查库里 5 分钟内的行（#371：兜底必须自称 degraded/db，不许冒充实时）。"""
+    cursor = conn.cursor()
+    cursor.execute(_POSITION_HISTORY_SQL)
+    records = cursor.fetchall()
+    cursor.close()
+    return records
+
+
+def _exchange_position_rows(positions_data):
+    """OKX 持仓行 → 出口行（`stale=False`）。pos 是合约张数，前端数量用币数。"""
+    rows = []
+    for pos in positions_data or []:
+        pos_qty = float(pos.get("pos", 0))
+        if pos_qty == 0:
+            continue
+
+        avg_px = float(pos.get("avgPx", 0))
+        mark_px = float(pos.get("markPx", 0))
+        upl = float(pos.get("upl", 0))
+        margin = float(pos.get("margin", 0))
+        notional = float(pos.get("notionalUsd", 0) or 0)
+
+        # 线性U本位：币数 = 名义价值 / 标记价，等价于 pos × ctVal。
+        coin_qty = abs(notional) / mark_px if mark_px > 0 else abs(pos_qty)
+        rows.append({
+            "symbol": pos.get("instId", ""),
+            "side": pos.get("posSide", ""),
+            "quantity": round(coin_qty, 8),
+            "avg_cost": avg_px,
+            "mark_price": mark_px,
+            "unrealized_pnl": upl,
+            "margin": margin,
+            "leverage": int(pos.get("lever", 1)),
+            "pnl_percent": (upl / margin * 100) if margin > 0 else 0,
+            "timestamp": datetime.now().isoformat(),
+            "stale": False,
+        })
+    return rows
+
+
+def _db_position_rows(records):
+    """库里 5 分钟内的持仓行 → 出口行（`stale=True`，#371：兜底数据必须自称过期）。"""
+    rows = []
+    for pos in records:
+        margin = float(pos['margin'] or 0)
+        lever = float(pos['leverage'] or 1)
+        mark = float(pos['mark_price'] or 0)
+        unrealized = pos['unrealized_pnl']
+        # position_history.quantity 是合约张数，转回币数（名义价值≈margin×杠杆）
+        coin_qty = (margin * lever) / mark if mark > 0 else float(pos['quantity'] or 0)
+        rows.append({
+            "symbol": pos['symbol'],
+            "side": pos['side'],
+            "quantity": round(coin_qty, 8),
+            "avg_cost": pos['avg_cost'],
+            "mark_price": pos['mark_price'],
+            "unrealized_pnl": unrealized,
+            "margin": pos['margin'],
+            "leverage": pos['leverage'],
+            "pnl_percent": (unrealized / margin * 100) if margin > 0 else 0,
+            "timestamp": pos['timestamp'],
+            "stale": True,
+        })
+    return rows
+
+
 def register_routes(app):
     """Register core dashboard data routes"""
 
@@ -76,6 +185,7 @@ def register_routes(app):
                     "timestamp": datetime.now().isoformat(),
                     "account": {
                         "total_equity": total_equity,
+                        "data_available": True,
                         "available_balance": available_balance,
                         "used_margin": used_margin,
                         "unrealized_pnl": 0.0,
@@ -109,7 +219,10 @@ def register_routes(app):
                 overview = {
                     "timestamp": account['timestamp'] if account and 'timestamp' in account.keys() else datetime.now().isoformat(),
                     "account": {
-                        "total_equity": account['total_equity'] if account else 128.54,
+                        # #371：库里没有权益行时回 0 并自称 data_available=False，
+                        # 旧代码在这里回的是一个写死的假权益。
+                        "total_equity": (account['total_equity'] or 0) if account else 0,
+                        "data_available": account is not None,
                         "available_balance": account['available_balance'] if account else 0,
                         "used_margin": account['used_margin'] if account else 0,
                         "unrealized_pnl": account['unrealized_pnl'] if account else 0,
@@ -144,88 +257,31 @@ def register_routes(app):
         api = _api()
         conn = None
         try:
-            # 从OKX API获取实时持仓数据
-            positions_data = api.fetch_okx_positions()
+            # 从OKX API获取实时持仓数据（#371：None=没读到，[]=交易所确认空仓）
+            positions_data = api.fetch_okx_positions_checked()
+            exchange_answered = positions_data is not None
 
-            position_list = []
-            for pos in positions_data:
-                pos_qty = float(pos.get("pos", 0))
-                if pos_qty == 0:
-                    continue
+            position_list = _exchange_position_rows(positions_data)
 
-                pos_side = pos.get("posSide", "")
-                avg_px = float(pos.get("avgPx", 0))
-                mark_px = float(pos.get("markPx", 0))
-                upl = float(pos.get("upl", 0))
-                margin = float(pos.get("margin", 0))
-                lever = int(pos.get("lever", 1))
-                notional = float(pos.get("notionalUsd", 0) or 0)
-
-                # pos 字段是合约张数，前端"数量"需展示币数（与 trade_records 口径一致）。
-                # 线性U本位：币数 = 名义价值 / 标记价，等价于 pos × ctVal。
-                coin_qty = abs(notional) / mark_px if mark_px > 0 else abs(pos_qty)
-
-                pnl_percent = (upl / margin * 100) if margin > 0 else 0
-
-                position_list.append({
-                    "symbol": pos.get("instId", ""),
-                    "side": pos_side,
-                    "quantity": round(coin_qty, 8),
-                    "avg_cost": avg_px,
-                    "mark_price": mark_px,
-                    "unrealized_pnl": upl,
-                    "margin": margin,
-                    "leverage": lever,
-                    "pnl_percent": pnl_percent,
-                    "timestamp": datetime.now().isoformat()
-                })
-
-            # 仅当 API 调用失败（熔断打开）时才回退到数据库；
-            # API 成功返回空列表（交易所确实无持仓）时直接返回空，避免展示过期 DB 数据。
-            if not position_list and api._okx_circuit_open():
+            # #371：交易所答上了（含合法空仓）就到此为止——绝不拿过期 DB 行去污染
+            # 「已核实空仓」；只有没读到的时候才回退库里 5 分钟内的行，且必须自称未核实。
+            gaps = []
+            state, source = ("ok", "exchange") if exchange_answered else ("error", "none")
+            if not exchange_answered:
+                gaps.append("positions_unreadable")
                 conn = api.get_db_connection()
-                cursor = conn.cursor()
+                position_list = _db_position_rows(_recent_position_history(conn))
+                if position_list:
+                    state, source = "degraded", "db"
+                    gaps = ["db_fallback:exchange_unreadable"]
 
-                cursor.execute('''
-                    SELECT ph.symbol, ph.side, ph.quantity, ph.avg_cost, ph.mark_price,
-                           ph.unrealized_pnl, ph.margin, ph.leverage, ph.timestamp
-                    FROM position_history ph
-                    INNER JOIN (
-                        SELECT symbol, side, MAX(timestamp) as max_time
-                        FROM position_history
-                        WHERE timestamp > datetime('now', 'localtime', '-5 minutes')
-                        GROUP BY symbol, side
-                    ) latest ON ph.symbol = latest.symbol
-                            AND ph.side = latest.side
-                            AND ph.timestamp = latest.max_time
-                    WHERE ph.quantity > 0
-                ''')
-                positions = cursor.fetchall()
-
-                for pos in positions:
-                    pnl_percent = (pos['unrealized_pnl'] / pos['margin'] * 100) if pos['margin'] > 0 else 0
-                    # position_history.quantity 是合约张数，转回币数（名义价值≈margin×杠杆）
-                    _margin = float(pos['margin'] or 0)
-                    _lever = float(pos['leverage'] or 1)
-                    _mark = float(pos['mark_price'] or 0)
-                    _coin_qty = (_margin * _lever) / _mark if _mark > 0 else float(pos['quantity'] or 0)
-                    position_list.append({
-                        "symbol": pos['symbol'],
-                        "side": pos['side'],
-                        "quantity": round(_coin_qty, 8),
-                        "avg_cost": pos['avg_cost'],
-                        "mark_price": pos['mark_price'],
-                        "unrealized_pnl": pos['unrealized_pnl'],
-                        "margin": pos['margin'],
-                        "leverage": pos['leverage'],
-                        "pnl_percent": pnl_percent,
-                        "timestamp": pos['timestamp']
-                    })
-
-            return jsonify({"positions": position_list})
+            return jsonify(_positions_envelope(
+                position_list, state=state, source=source, gaps=gaps))
         except Exception as e:
             logger.error(f"Error getting positions: {e}")
-            return jsonify({"positions": []})
+            return jsonify(_positions_envelope(
+                [], state="error", source="none",
+                gaps=[f"read_failed:{type(e).__name__}"], error=str(e)))
         finally:
             if conn:
                 conn.close()
@@ -235,12 +291,20 @@ def register_routes(app):
         """获取持仓风险评分（0-100，越高越危险）"""
         api = _api()
         try:
-            positions_data = api.fetch_okx_positions()
+            positions_data = api.fetch_okx_positions_checked()
+            exchange_answered = positions_data is not None
             account = api.fetch_okx_account()
-            total_equity = float(account.get("totalEq", 1)) if account else 1
+            # #371：读不到账户不等于「权益等于 1」——那个假分母会把集中度算成 margin/1。
+            total_equity = None
+            if account and account.get("totalEq") not in (None, ""):
+                try:
+                    total_equity = float(account["totalEq"])
+                except (TypeError, ValueError):
+                    total_equity = None
+            equity_known = total_equity is not None
 
             risk_list = []
-            for pos in positions_data:
+            for pos in positions_data or []:
                 pos_qty = float(pos.get("pos", 0))
                 if pos_qty == 0:
                     continue
@@ -270,7 +334,7 @@ def register_routes(app):
                     liq_dist = 0
 
                 # 2. 仓位集中度评分 (0-30分)：单品种保证金/总权益
-                concentration = margin / total_equity if total_equity > 0 else 0
+                concentration = margin / total_equity if equity_known and total_equity > 0 else 0
                 if concentration > 0.25:
                     conc_score = 30
                 elif concentration > 0.15:
@@ -327,7 +391,8 @@ def register_routes(app):
                     "risk_level": level,
                     "breakdown": {
                         "liquidation_distance": {"score": liq_score, "value": f"{liq_dist*100:.1f}%"},
-                        "concentration": {"score": conc_score, "value": f"{concentration*100:.1f}%"},
+                        "concentration": {"score": conc_score,
+                                          "value": f"{concentration*100:.1f}%" if equity_known else "n/a"},
                         "pnl": {"score": pnl_score, "value": f"{pnl_pct:+.1f}%"},
                         "leverage": {"score": lev_score, "value": f"{lever}x"},
                     },
@@ -340,14 +405,25 @@ def register_routes(app):
             # 按风险评分降序排列
             risk_list.sort(key=lambda x: x["risk_score"], reverse=True)
 
-            return jsonify({
-                "positions": risk_list,
-                "total_equity": total_equity,
-                "timestamp": datetime.now().isoformat()
-            })
+            gaps = [] if exchange_answered else ["positions_unreadable"]
+            if not equity_known:
+                gaps.append("equity_unavailable")
+
+            return jsonify(_positions_envelope(
+                risk_list,
+                state="ok" if exchange_answered else "error",
+                source="exchange" if exchange_answered else "none",
+                gaps=gaps,
+                total_equity=total_equity,
+                equity_source="exchange" if equity_known else "unavailable",
+                timestamp=datetime.now().isoformat()
+            ))
         except Exception as e:
             logger.error(f"Error calculating risk scores: {e}")
-            return jsonify({"positions": [], "error": str(e)})
+            return jsonify(_positions_envelope(
+                [], state="error", source="none",
+                gaps=[f"read_failed:{type(e).__name__}"], error=str(e),
+                total_equity=None, equity_source="unavailable"))
 
     @app.route('/api/trades', methods=['GET'])
     def get_trades():

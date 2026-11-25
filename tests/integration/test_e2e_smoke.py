@@ -248,7 +248,9 @@ class TestComponentInitSmoke:
         try:
             ks = KillSwitch(state_file=state_file)
             assert ks is not None
-            assert ks.is_enabled() is False
+            # #367：磁盘上裸写 `enabled:false`（无授权回执）不再等于解除 L0。
+            assert ks.is_enabled() is True
+            assert "#367" in ks.get_reason()
         finally:
             import os
             os.unlink(state_file)

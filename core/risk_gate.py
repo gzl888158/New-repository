@@ -1973,9 +1973,13 @@ class RiskGate:
         """启用全局 Kill Switch（禁止新开仓，平仓放行，重启保持）。"""
         self._kill_switch.enable(reason=reason, by=by)
 
-    def disable_kill_switch(self, reason: str = "", by: str = "") -> None:
-        """解除全局 Kill Switch（恢复新开仓）。"""
-        self._kill_switch.disable(reason=reason, by=by)
+    def disable_kill_switch(self, reason: str = "", by: str = "", receipt: str = "",
+                            actor: Optional[dict] = None) -> bool:
+        """解除全局 Kill Switch（恢复新开仓）。
+
+        #367：授权回执沿调用链下推到状态层，`KillSwitch` 自己拒收无凭证的解除。
+        """
+        return self._kill_switch.disable(reason=reason, by=by, receipt=receipt, actor=actor)
 
     def is_kill_switch_enabled(self) -> bool:
         """全局 Kill Switch 是否已启用。"""

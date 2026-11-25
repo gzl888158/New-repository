@@ -26,7 +26,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
-from core.operator_authorization import (  # noqa: E402
+from utils.operator_authorization import (  # noqa: E402
     ENV_TOKEN_KEY,
     RECEIPT_APPLIED,
     RECEIPT_APPLIED_PROOF,
@@ -125,8 +125,9 @@ class _Gate:
     def enable_kill_switch(self, reason="", by=""):
         self.enabled.append((reason, by))
 
-    def disable_kill_switch(self, reason="", by=""):
-        self.disabled.append((reason, by))
+    def disable_kill_switch(self, reason="", by="", receipt="", actor=None):
+        # #367：授权回执必须沿调用链下推到状态层，所以桩子把它记下来。
+        self.disabled.append((reason, by, receipt))
 
 
 def _toggle_handler(tmp_path, monkeypatch):
@@ -169,6 +170,7 @@ def test_engine_applies_disable_only_with_the_matching_proof(tmp_path, monkeypat
                        "reason": "运营者下令解除", "by": "dashboard:sha256:abcd"})
     assert receipt == RECEIPT_APPLIED_PROOF, receipt
     assert len(gate.disabled) == 1 and gate.disabled[0][0] == "运营者下令解除"
+    assert gate.disabled[0][2] == RECEIPT_APPLIED_PROOF, "#367：回执没下推到状态层"
 
 
 def test_engine_handler_survives_a_garbage_proof(tmp_path, monkeypatch):

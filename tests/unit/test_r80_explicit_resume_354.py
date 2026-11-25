@@ -226,8 +226,10 @@ def test_no_auto_clear_left_in_start_or_monitor_loop():
         f"#354 回来了：权益基准恢复处又能清暂停（行号 {sorted(i + 1 for i in clear_sites)}）")
     assert owners == {"__init__", "_check_manual_controls", "_check_alert_intervention",
                       "_release_loss_pause", "_check_circuit_breakers", "reset"}, owners
-    assert len(clear_sites) == 7, (
-        f"解除点清单从 7 变成了 {len(clear_sites)}：新增的每一处都要写进本文件的封闭集")
+    # r84/#366 之前是 7：`_check_manual_controls` 的 `reset_peak` 分支在改基准时顺手清暂停。
+    # 该分支被删 ⇒ 站点**减少**是收紧，不是漂移；若哪天又回到 7，说明「改基准＝解除限制」回来了。
+    assert len(clear_sites) == 6, (
+        f"解除点清单从 6 变成了 {len(clear_sites)}：新增的每一处都要写进本文件的封闭集")
 
 
 def test_self_lock_string_has_exactly_two_write_sites_and_no_copy():

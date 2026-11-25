@@ -307,13 +307,16 @@ class TestFocusFollowsActualSignal:
     def test_production_config_enables_following(self):
         """生产配置必须允许可部署策略驱动小账户聚焦。
 
-        focus_strategy 允许「auto」（跟随实际有信号策略）或显式锁定某策略
-        （生产当前锁定 trend）；两者都必须保留标的跟随窗口，避免聚焦币死锁。
+        focus_strategy 允许「auto」（跟随实际有信号策略）或显式锁定某策略。许可集在第 81 轮
+        被扩到含 `spot_grid`（当时是「为了让配置过判据而放宽判据」，无红证 ⇒ 台账#369 登记）；
+        第 84 轮运营者对 `focus_strategy=spot_grid` + `focus_symbol=SUI` + `single_position=true`
+        连同三处阈值放宽一并签字，该许可集据此**保留**，但显式锁定的语义收紧为 fail-closed：
+        provider/风险预算查不到时不再放行焦点（判据在 tests/unit/test_r84_focus_fail_closed_369.py）。
         """
         from configs.settings import load_config
         fa = load_config()["focused_allocation"]
         assert float(fa["focus_switch_unproductive_sec"]) > 0
-        # 允许 auto（跟随信号）、trend（趋势锁定）或运营显式锁定（当前激进配置锁定 spot_grid）
+        # 封闭许可集：auto（跟随信号）/ trend / spot_grid（r84 运营签字的显式锁定）
         assert str(fa["focus_strategy"]).lower() in {"auto", "trend", "spot_grid"}
 
 

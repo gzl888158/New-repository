@@ -186,15 +186,13 @@ class CapitalAdaptiveAllocator:
             try:
                 allocations = provider() or {}
             except Exception as e:
+                # #369：查不到分配快照 ⇒ 不发钱给焦点（r81 曾改成返回 focus_strategy，
+                # 等于「provider 坏了就按配置硬开」，而它改的是钱给谁）。
                 logger.error(f"Strategy allocation provider failed; blocking focused entries: {e}")
-                if explicitly_focused:
-                    return self._focus_strategy
                 return ""
             if allocations:
                 if not isinstance(allocations, dict):
                     logger.error("Strategy allocation provider returned an invalid snapshot; blocking focused entries")
-                    if explicitly_focused:
-                        return self._focus_strategy
                     return ""
                 normalized = {
                     str(name).strip().lower(): state
@@ -232,13 +230,9 @@ class CapitalAdaptiveAllocator:
                 risk_status = risk_budget_provider()
             except Exception as e:
                 logger.error(f"Strategy risk budget provider failed; blocking focused entries: {e}")
-                if explicitly_focused:
-                    return self._focus_strategy
                 return ""
             if not isinstance(risk_status, dict):
                 logger.error("Strategy risk budget provider returned an invalid snapshot; blocking focused entries")
-                if explicitly_focused:
-                    return self._focus_strategy
                 return ""
             if risk_status.get("enabled", False):
                 if risk_status.get("streak_lock_active"):
@@ -247,8 +241,6 @@ class CapitalAdaptiveAllocator:
                 strategy_status = risk_status.get("strategy_status")
                 if not isinstance(strategy_status, dict):
                     logger.error("Strategy risk budget snapshot has no strategy status; blocking focused entries")
-                    if explicitly_focused:
-                        return self._focus_strategy
                     return ""
                 eligible = [
                     strategy for strategy in eligible
@@ -258,10 +250,9 @@ class CapitalAdaptiveAllocator:
                     and bool(strategy_status[strategy].get("healthy", False))
                 ]
                 if not eligible:
-                    if explicitly_focused:
-                        eligible = [self._focus_strategy]
-                    else:
-                        return ""
+                    # #369：预算为 0 / remaining=0 / healthy=False 是风控否决项，
+                    # explicitly_focused 不越过它发钱（r81 曾在此回填 focus_strategy）。
+                    return ""
         if eligible:
             rotated = self._rotate_slippage_blocked_strategy(eligible)
             rotated = self._rotate_regime_blocked_strategy(rotated)

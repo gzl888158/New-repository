@@ -31,6 +31,30 @@ def _writer_identity() -> Dict[str, Any]:
     return writer_identity()
 
 
+# #372：导出与重启回捞必须同指一个路径（一把尺子，不许长第二个写点）。
+RISK_STATUS_PATH = "./data/risk_status.json"
+# #366：磁盘手动控制指令 + 它的处置台账与原文归档（三条通道都要有名有姓）。
+RISK_CONTROL_PATH = "./data/risk_control.json"
+RISK_CONTROL_JOURNAL_PATH = "./data/risk_control_journal.jsonl"
+
+# 本版本 boot 不按磁盘的 is_paused 启动（#286，未授权恢复交易权限）；因此磁盘上的暂停态
+# 字段是被「丢弃」的，丢弃必须是写得出来的事实，而不是让字段静默消失。
+PROVENANCE_DROP_BOOT = "boot_does_not_restore_pause_286"
+PROVENANCE_DROP_FILE = "file_absent"
+PROVENANCE_DROP_UNDECODABLE = "undecodable_snapshot"
+PROVENANCE_DROP_BAD_VALUE = "value_not_iso_string"
+
+
+def _parse_provenance_ts(value):
+    """档案时间戳：只认 isoformat 字符串，其余一律 None（不替磁盘猜时刻）。"""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
 class GlobalRiskControl:
     def __init__(self, config: Dict[str, Any], redis_cache, okx_client, alert_manager=None):
         self.config = config
@@ -85,6 +109,13 @@ class GlobalRiskControl:
         self._pause_reason = None
         self._pause_time = None  # 暂停开始时间（用于自动恢复计时）
         self._last_resume_time = None  # 上次恢复时间
+        # #372：`_export_risk_status` 是整文件 dump，boot 起成 None 就等于把上一进程的
+        # 档案事实覆盖掉 ⇒ 先把能带走的带走，带不走的写明丢弃回执。
+        self._provenance_carried: List[str] = []
+        self._provenance_dropped: List[Dict[str, Any]] = []
+        # #366：磁盘手动控制指令的 request_id 集合（None=尚未从台账回放）
+        self._manual_request_ids = None
+        self._restore_provenance()
 
         # 阶梯式风控状态：记录已触发的阶梯，避免重复触发
         # 阶梯1: 回撤>=10% → 减仓20%
@@ -333,52 +364,151 @@ class GlobalRiskControl:
             )
             await asyncio.sleep(5)
 
-    def _check_manual_controls(self):
-        """检查手动控制指令文件（如重置暂停、重置峰值）"""
+    def _manual_journal(self, record: Dict[str, Any]) -> None:
+        """#366：磁盘通道的每一次处置（含拒绝）都进台账；写失败不许吞掉结论。"""
+        import json
+        import os
+
         try:
-            control_path = "./data/risk_control.json"
-            import os
-            import json
-            if not os.path.exists(control_path):
-                return
-            with open(control_path, "r", encoding="utf-8") as f:
-                control = json.load(f)
-            action = control.get("action")
-            if action == "reset_pause":
-                self._is_paused = False
-                self._pause_reason = None
-                self._consecutive_losses = 0
-                self._daily_pnl = 0
-                self._hourly_pnl = 0
-                self._weekly_pnl = 0
-                self._tier_triggered = {1: False, 2: False, 3: False}
-                logger.info("Manual reset: pause cleared via risk_control.json")
-                try:
-                    os.remove(control_path)
-                except OSError:
-                    pass
-            elif action == "reset_peak":
-                old_peak = self._peak_equity
-                old_effective = self._effective_peak
-                new_peak = control.get("new_peak", None)
-                if new_peak and new_peak > 0:
-                    self._peak_equity = float(new_peak)
-                    self._effective_peak = float(new_peak)
-                else:
-                    self._peak_equity = self._current_equity
-                    self._effective_peak = self._current_equity
-                self._tier_triggered = {1: False, 2: False, 3: False}
-                self._is_paused = False
-                self._pause_reason = None
-                self._consecutive_losses = 0
-                logger.info(f"Manual peak reset: {old_peak:.2f} -> {self._peak_equity:.2f} "
-                           f"(effective: {old_effective:.2f} -> {self._effective_peak:.2f})")
-                try:
-                    os.remove(control_path)
-                except OSError:
-                    pass
-        except Exception as e:
-            logger.debug(f"Failed to check manual controls: {e}")
+            os.makedirs(os.path.dirname(RISK_CONTROL_JOURNAL_PATH), exist_ok=True)
+            with open(RISK_CONTROL_JOURNAL_PATH, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError as e:
+            logger.error(f"[#366] 手动控制台账写不进去（结论仍按拒绝执行）: {e}")
+
+    def _manual_seen_request_ids(self) -> set:
+        """重放保护集合：进程内记着，重启后从台账里回放（与 ControlCommandGate 同一读法）。"""
+        if self._manual_request_ids is None:
+            self._manual_request_ids = set()
+            try:
+                import json
+                with open(RISK_CONTROL_JOURNAL_PATH, encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            rec = json.loads(line)
+                        except ValueError:
+                            continue
+                        rid = rec.get("request_id")
+                        if rid and str(rec.get("result", "")).startswith("applied:"):
+                            self._manual_request_ids.add(str(rid))
+            except OSError:
+                pass
+        return self._manual_request_ids
+
+    def _dispose_manual_control(self, raw: str, control: Dict[str, Any], result: str,
+                                detail: Dict[str, Any]) -> None:
+        """先归档原文再取走 pending：拒绝与应用都不许让指令凭空消失（#366 毁证面）。"""
+        import os
+
+        from utils.manual_control_gate import archive_name, journal_record
+
+        request_id = control.get("request_id") if isinstance(control, dict) else None
+        record = journal_record(
+            str(control.get("action")) if isinstance(control, dict) else "unknown",
+            {
+                "by": control.get("by") if isinstance(control, dict) else None,
+                "reason": control.get("reason") if isinstance(control, dict) else None,
+                # 一次性证明（sha256 前 32 位，绑定 request_id）落台账：事后能离线复核
+                # 「这条解除确实是持令牌的人授权的」，而令牌明文仍然不落盘。
+                "disable_proof": control.get("disable_proof") if isinstance(control, dict) else None,
+                "writer_pid": os.getpid(),
+                "detail": detail,
+            },
+            result,
+            request_id=request_id,
+        )
+        self._manual_journal(record)
+        archived = os.path.join(os.path.dirname(RISK_CONTROL_PATH),
+                                archive_name(result, datetime.now().isoformat()))
+        try:
+            with open(archived, "w", encoding="utf-8") as f:
+                f.write(raw)
+            os.remove(RISK_CONTROL_PATH)
+        except OSError as e:
+            logger.error(f"[#366] 手动控制指令归档失败，pending 保留待人工处置: {e}")
+
+    def _check_manual_controls(self):
+        """#366：磁盘手动控制指令必须有身份、有授权证明、有留痕，且不再顺手解除暂停。
+
+        旧版只认一个 `action` 键：谁写都行、不问是谁、吃完 `os.remove`，所以 15:05:37.999
+        那次 `reset_pause` 既无法归因也无法复原；r80 的授权门只挡 HTTP 面，挡不到这里。
+        """
+        import json
+        import os
+
+        from utils.manual_control_gate import (
+            RECEIPT_REPLAY,
+            RECEIPT_WELL_FORMED,
+            classify_instruction,
+            describe_key_gap,
+        )
+        from utils.operator_authorization import RECEIPT_APPLIED_PROOF, verify_disable_proof
+
+        if not os.path.exists(RISK_CONTROL_PATH):
+            return
+        raw = ""
+        try:
+            with open(RISK_CONTROL_PATH, "r", encoding="utf-8") as f:
+                raw = f.read()
+            control = json.loads(raw)
+        except (OSError, ValueError) as e:
+            control, shape = {}, "denied:not_dict"
+            detail = {"error": f"{type(e).__name__}: {e}"[:200]}
+        else:
+            shape = classify_instruction(control)
+            detail = {} if shape == RECEIPT_WELL_FORMED else describe_key_gap(control)
+
+        if shape != RECEIPT_WELL_FORMED:
+            logger.critical(f"[#366] 手动控制指令被拒绝({shape}): "
+                            f"{json.dumps(detail, ensure_ascii=False)[:300]}")
+            self._dispose_manual_control(raw, control, shape, detail)
+            return
+
+        action = str(control.get("action"))
+        request_id = str(control.get("request_id"))
+        if request_id in self._manual_seen_request_ids():
+            logger.critical(f"[#366] 手动控制指令重放被跳过: request_id={request_id}")
+            self._dispose_manual_control(raw, control, RECEIPT_REPLAY,
+                                         {"already_applied": True})
+            return
+
+        receipt = verify_disable_proof(control.get("disable_proof"), request_id)
+        if receipt != RECEIPT_APPLIED_PROOF:
+            logger.critical(f"[#366] 手动控制({action}) 授权未通过({receipt}) "
+                           f"by={control.get('by')!r} request_id={request_id}")
+            self._dispose_manual_control(raw, control, receipt, {"action": action})
+            return
+
+        if action == "reset_pause":
+            self._is_paused = False
+            self._pause_reason = None
+            self._consecutive_losses = 0
+            self._daily_pnl = 0
+            self._hourly_pnl = 0
+            self._weekly_pnl = 0
+            self._tier_triggered = {1: False, 2: False, 3: False}
+            logger.critical(f"[#366] 暂停已由授权指令清除: by={control.get('by')} "
+                           f"reason={control.get('reason')} request_id={request_id}")
+        elif action == "reset_peak":
+            old_peak, old_effective = self._peak_equity, self._effective_peak
+            new_peak = control.get("new_peak")
+            if new_peak and float(new_peak) > 0:
+                self._peak_equity = float(new_peak)
+                self._effective_peak = float(new_peak)
+            else:
+                self._peak_equity = self._current_equity
+                self._effective_peak = self._current_equity
+            self._tier_triggered = {1: False, 2: False, 3: False}
+            # #366：基准重锚不等于解除交易限制——旧分支在这里顺手 `_is_paused = False`。
+            logger.critical(f"[#366] 回撤基准重锚 {old_peak:.2f} -> {self._peak_equity:.2f} "
+                           f"(effective {old_effective:.2f} -> {self._effective_peak:.2f}) "
+                           f"by={control.get('by')} is_paused 保持 {self._is_paused}")
+        self._manual_seen_request_ids().add(request_id)
+        self._dispose_manual_control(raw, control, receipt, {"action": action,
+                                                            "new_peak": control.get("new_peak")})
 
     def _check_alert_intervention(self):
         """消费干预信号文件，形成「告警 → 交易动作」完整闭环。
@@ -450,6 +580,61 @@ class GlobalRiskControl:
         except Exception as e:
             logger.debug(f"Failed to check alert intervention: {e}")
 
+    def _restore_provenance(self):
+        """#372：把上一进程留在 `risk_status.json` 里的**档案事实**接过来。
+
+        只读不回写、也不改任何交易权限：`last_resume_time` 在本模块只被导出读（不参与计时），
+        而磁盘上的 `is_paused`/`pause_time`/`pause_reason` 属于 #286（boot 不恢复暂停态），
+        本版本不承接，但必须逐条写进 `provenance.dropped`——否则「重启毁证」又是不可归因的。
+        """
+        import json
+        import os
+
+        if not os.path.exists(RISK_STATUS_PATH):
+            self._provenance_dropped.append({"field": "risk_status.json", "receipt": PROVENANCE_DROP_FILE})
+            return
+        try:
+            with open(RISK_STATUS_PATH, "r", encoding="utf-8") as f:
+                prev = json.load(f)
+        except (OSError, ValueError) as e:
+            self._provenance_dropped.append({
+                "field": "risk_status.json", "receipt": PROVENANCE_DROP_UNDECODABLE,
+                "error": f"{type(e).__name__}: {e}"[:200],
+            })
+            return
+        if not isinstance(prev, dict):
+            self._provenance_dropped.append({
+                "field": "risk_status.json", "receipt": PROVENANCE_DROP_UNDECODABLE,
+                "error": f"snapshot is {type(prev).__name__}, not a dict",
+            })
+            return
+
+        resume_ts = prev.get("last_resume_time")
+        if isinstance(resume_ts, str) and resume_ts:
+            parsed = _parse_provenance_ts(resume_ts)
+            if parsed is not None:
+                self._last_resume_time = parsed
+                self._provenance_carried.append("last_resume_time")
+            else:
+                self._provenance_dropped.append({"field": "last_resume_time",
+                                                 "disk_value": resume_ts,
+                                                 "receipt": PROVENANCE_DROP_UNDECODABLE})
+        elif resume_ts is not None:
+            self._provenance_dropped.append({"field": "last_resume_time",
+                                             "disk_value": resume_ts,
+                                             "receipt": PROVENANCE_DROP_BAD_VALUE})
+
+        for field in ("is_paused", "pause_time", "pause_reason"):
+            if prev.get(field) in (None, False, ""):
+                continue
+            self._provenance_dropped.append({"field": field, "disk_value": prev.get(field),
+                                             "receipt": PROVENANCE_DROP_BOOT})
+        if any(d["receipt"] == PROVENANCE_DROP_BOOT for d in self._provenance_dropped):
+            logger.warning(
+                f"[#372] 上一进程的暂停态未被本次 boot 承接（#286 未授权恢复交易权限）："
+                f"{[d['field'] for d in self._provenance_dropped if d['receipt'] == PROVENANCE_DROP_BOOT]}"
+            )
+
     def _export_risk_status(self):
         """导出当前风控状态到JSON文件，供dashboard实时读取"""
         try:
@@ -479,6 +664,12 @@ class GlobalRiskControl:
                     self._pause_reason, self._is_paused, self._equity_initialized),
                 "pause_time": self._pause_time.isoformat() if self._pause_time else None,
                 "last_resume_time": self._last_resume_time.isoformat() if self._last_resume_time else None,
+                # #372：本次 boot 从上一进程档案里带走了什么、又按 #286 丢弃了什么。
+                "provenance": {
+                    "boot_writer_pid": os.getpid(),
+                    "carried": list(self._provenance_carried),
+                    "dropped": list(self._provenance_dropped),
+                },
                 "tier_triggered": self._tier_triggered,
                 "tier_thresholds": {
                     "tier1": self._tier1_threshold,
@@ -509,9 +700,8 @@ class GlobalRiskControl:
                                           "numerator=dashboard own snapshot total_equity",
                 },
             }
-            status_path = "./data/risk_status.json"
-            os.makedirs(os.path.dirname(status_path), exist_ok=True)
-            with open(status_path, "w", encoding="utf-8") as f:
+            os.makedirs(os.path.dirname(RISK_STATUS_PATH), exist_ok=True)
+            with open(RISK_STATUS_PATH, "w", encoding="utf-8") as f:
                 json.dump(status, f, ensure_ascii=False, indent=2)
         except Exception as e:
             logger.debug(f"Failed to export risk status: {e}")

@@ -276,7 +276,7 @@ def register_routes(app):
             else:
                 enable = not current["enabled"]
 
-            from core.operator_authorization import (
+            from utils.operator_authorization import (
                 RECEIPT_APPLIED, actor_record, authorize_toggle, disable_proof,
             )
             rid = data.get("request_id") or uuid.uuid4().hex
@@ -321,7 +321,8 @@ def register_routes(app):
                     if enable:
                         risk_gate.enable_kill_switch(reason=reason, by=by)
                     else:
-                        risk_gate.disable_kill_switch(reason=reason, by=payload["by"])
+                        risk_gate.disable_kill_switch(reason=reason, by=payload["by"],
+                                                      receipt=receipt, actor=actor)
                     immediate = True
             except Exception as ie:
                 logger.debug(f"In-process kill switch toggle skipped: {ie}")

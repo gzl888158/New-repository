@@ -290,14 +290,19 @@ def fetch_okx_account():
         _ctx.open_okx_circuit()
     return None
 
-def fetch_okx_positions():
-    """从OKX API获取持仓信息（带5秒缓存，避免前端轮询触发429）"""
+def fetch_okx_positions_checked():
+    """从OKX API获取持仓（带5秒缓存），并保留「没读到」与「确实空仓」的区别（#371）。
+
+    返回 None = 请求没成功（熔断跳过 / 非 200 / code!=0 / 异常）；
+    返回 list（含空列表）= 交易所确实答复了。旧 `fetch_okx_positions` 把前者塌成 []，
+    于是 `/api/positions` 的「0 持仓」永远无法当安全判据用。
+    """
     cached = _ctx.get_cached_okx("positions")
     if cached is not None:
         return cached
     # 全局熔断：代理/OKX 不可达时直接跳过，避免同步卡死
     if _ctx.okx_circuit_open():
-        return []
+        return None
     try:
         rest_url = _ctx.config.get("okx", {}).get("rest_url", "https://www.okx.com")
         path = "/api/v5/account/positions"
@@ -307,24 +312,34 @@ def fetch_okx_positions():
             logger.warning(f"OKX positions unexpected status: status={getattr(response, 'status_code', None)}")
             _ctx.set_cached_okx_fail("positions")
             _ctx.open_okx_circuit()
-            return []
+            return None
         data = response.json()
         if not isinstance(data, dict):
             logger.warning(f"OKX positions returned non-dict: status={response.status_code}, text={str(response.text)[:200]!r}")
             _ctx.set_cached_okx_fail("positions")
             _ctx.open_okx_circuit()
-            return []
+            return None
         if data.get("code") == "0":
-            result = data["data"]
-            _ctx.set_cached_okx("positions", result)
-            return result
+            result = data.get("data")
+            if isinstance(result, list):
+                _ctx.set_cached_okx("positions", result)
+                return result
+            logger.warning(f"OKX positions payload is not a list: type={type(result).__name__}")
+            _ctx.set_cached_okx_fail("positions")
+            return None
         logger.warning(f"OKX positions API error: code={data.get('code')}, msg={data.get('msg')}")
         _ctx.set_cached_okx_fail("positions")
     except Exception as e:
         logger.warning(f"Error fetching OKX positions: {e}")
         _ctx.set_cached_okx_fail("positions")
         _ctx.open_okx_circuit()
-    return []
+    return None
+
+
+def fetch_okx_positions():
+    """从OKX API获取持仓信息（带5秒缓存，避免前端轮询触发429）"""
+    positions = fetch_okx_positions_checked()
+    return [] if positions is None else positions
 
 
 def _make_okx_request(method, path, body=""):

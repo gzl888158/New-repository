@@ -436,7 +436,7 @@ class MonitoringMixin:
             """全局 Kill Switch 一键开关（dashboard /api/kill_switch/toggle 下发）。
 
             #355：解除方向（enable=false）在这里再判一次——看板出口拒了不等于通道里进不来，
-            运营者现行令「KillSwitch 不得由人解除」由 `core.operator_authorization` 这把尺执行。
+            运营者现行令「KillSwitch 不得由人解除」由 `utils.operator_authorization` 这把尺执行。
             """
             if self.risk_gate is None:
                 return "no_risk_gate"
@@ -446,7 +446,7 @@ class MonitoringMixin:
             if enable:
                 self.risk_gate.enable_kill_switch(reason=reason, by=by)
                 return "enabled"
-            from core.operator_authorization import (
+            from utils.operator_authorization import (
                 RECEIPT_APPLIED_PROOF, verify_disable_proof,
             )
             receipt = verify_disable_proof(payload.get("disable_proof"),
@@ -457,7 +457,8 @@ class MonitoringMixin:
                     f"(by={by} actor={payload.get('actor', {})})"
                 )
                 return receipt
-            self.risk_gate.disable_kill_switch(reason=reason, by=by)
+            self.risk_gate.disable_kill_switch(reason=reason, by=by, receipt=receipt,
+                                                actor=payload.get("actor"))
             logger.critical(f"[KILL_SWITCH] DISABLED（运营者令牌核验通过）: by={by} reason={reason}")
             return RECEIPT_APPLIED_PROOF
 

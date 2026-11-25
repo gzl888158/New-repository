@@ -39,6 +39,10 @@ except Exception:
     pass
 
 CLORD_PREFIX_DEFAULT = "okxqt"
+# 台账#326（第 78 轮）：偏移算法与告警阈值收编进 utils.clock_skew，本工具改为 import 使用
+# ——常驻规则「门禁不得重写探针的谓词」，两处各写一份 `((t0+t1)/2)*1000 - srv_ms` 迟早分叉。
+from utils.clock_skew import (SKEW_TOLERANCE_MS, record_exchange_skew,  # noqa: E402
+                              skew_ms_from_roundtrip)
 
 
 def _resolve_env(value):
@@ -164,11 +168,18 @@ def check(baseline_equity=None):
         srv_ms, t0, t1, _ = okx.public_time_ms(use_proxy=True)
         report["proxy_reachable"] = True
         report["proxy_rtt_ms"] = int((t1 - t0) * 1000)
-        skew = int(((t0 + t1) / 2) * 1000 - srv_ms)
+        skew = skew_ms_from_roundtrip(t0, t1, srv_ms)
         report["clock_skew_ms"] = skew
-        if abs(skew) > 10000:
+        if abs(skew) > SKEW_TOLERANCE_MS:
             report["flags"].append("CLOCK_SKEW")
+        # 台账#326：算完即落盘。这条偏移以前只活在本报告的文本里，而本仓所有跨源时间窗
+        # 判据都隐含「本机时钟可信」——前提错了 10 秒，窗口两端就都被挪动 10 秒。
+        report["clock_skew_persisted"] = record_exchange_skew(
+            skew, rtt_ms=report["proxy_rtt_ms"], source="exchange_drift_check",
+            server_ts_ms=srv_ms)
     except Exception as e:
+        # 代理不可达不是「时钟结论」，所以不写失败记录去覆盖上一次的有效读数；
+        # 读数有多旧由 utils.clock_skew.read_status() 的 `stale` 态表达。
         report["proxy_reachable"] = False
         report["errors"].append(f"proxy {st['proxy']} unreachable: {e}")
         report["flags"].append("PROXY_DOWN")
@@ -300,6 +311,8 @@ def _text(r):
     if "clock_skew_ms" in r:
         ln.append(f"时钟偏移 {r['clock_skew_ms']}ms（代理往返 {r.get('proxy_rtt_ms')}ms，"
                   f"代理端口存活={r.get('proxy_port_open')}）")
+        ln.append(f"  偏移落盘={r.get('clock_skew_persisted')} → data/clock_skew_status.json"
+                  f"（台账#326：正数＝本机比交易所快）")
     if "equity" in r:
         ln.append(f"交易所权益 totalEq={r['equity']['totalEq']} upl={r['equity']['upl']} "
                   f"USDT 可用={r['usdt']['availBal']} 冻结={r['usdt']['frozenBal']} "

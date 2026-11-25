@@ -330,6 +330,17 @@ async def main():
         # 配置日志持久化
         setup_logging()
 
+        # 台账#330（第 78 轮）：引擎自报装载指纹——`start.py` 记的是启动器，真正 import 了
+        # 策略与风控代码的是本进程，所以 `role="engine"` + 本 pid 才是可事后复核的那份证据。
+        # 与 #288 同一纪律：落盘失败只告警，绝不挡引擎启动。
+        try:
+            from utils.boot_fingerprint import write_boot_fingerprint
+            from utils.deploy_utils import get_git_commit
+
+            write_boot_fingerprint(get_git_commit() or "", role="engine")
+        except Exception as fp_err:
+            logger.warning(f"#330 引擎装载指纹落盘失败: {type(fp_err).__name__}: {fp_err}")
+
         # P0 修复：安装全局异常处理器（sys.excepthook + asyncio loop 双兜底）
         # 必须在事件循环运行中调用，才能拿到 running loop 设置 asyncio 异常处理器
         try:

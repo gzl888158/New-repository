@@ -336,3 +336,34 @@ def test_clean_account_exits_zero(monkeypatch, drift_env):
     import sys
     monkeypatch.setattr(sys, "argv", ["exchange_drift_check.py"])
     assert dc.main() == 0
+
+
+# ── 台账#338（第 78 轮自捕）：本文件的 check() 用例就是事故现场 ──────────────
+# FakeOkx.public_time_ms 的往返中点比交易所快 ≈10ms，所以第 78 轮之前的每一轮
+# `dc.check()` 都会走 `record_exchange_skew(...)`（不带 path）→ 默认路径解析到
+# **仓库绝对 data/** → 单测在实盘目录里造出 `clock_skew_status.json`。
+# 物证（改前实测）：pid 83840 / recorded_at 2026-11-25T08:38:19 / skew_ms=10，
+# conftest 守护同一会话报 `clock_skew_status.json<-created_not_removed`。
+# 「只读探测工具」的副作用写进实盘目录，且**没有任何一条断言会因此变红**——
+# 这正是 台账#211/#301/#304 一族的复发形态：路径不可注入 ⇒ 测试会话写实盘。
+def test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir(monkeypatch, drift_env):
+    import os
+    import sys
+
+    payloads = _payloads([_pending("SUI-USDT", "okxqtgridSUI1")], [], [])
+    payloads["/api/v5/market/ticker"] = [{"last": "1.0"}]
+    monkeypatch.setattr(dc, "Okx", lambda st: FakeOkx(st, payloads))
+    live = os.path.join(dc.ROOT, "data", "clock_skew_status.json")
+    assert not os.path.exists(live), "前置：盘上有同名文件时本用例的「没写」没有分母"
+
+    r = dc.check()
+    # 正证 1：确实走到了落盘这一步（否则「没写」只是因为没执行到）
+    assert "clock_skew_ms" in r, r
+    assert r["clock_skew_persisted"] is False, (
+        f"偏移读数应当被拒绝落盘，实际 persisted={r['clock_skew_persisted']}（台账#338）"
+    )
+    # 正证 2：拒绝的代价是「这条记录不落盘」，不是「工具报错」——只读探针不该因写失败退 2
+    assert not os.path.exists(live), "check() 又在实盘 data/ 里造了偏移状态文件（台账#338）"
+    monkeypatch.setattr(sys, "argv", ["exchange_drift_check.py"])
+    assert dc.main() == 0, "落盘被拒不得改变工具退出码：判据面与取证面要分开"
+

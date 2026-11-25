@@ -380,6 +380,16 @@ def main():
             commit = get_git_commit()
             if commit:
                 log(f"  Git 提交: {commit}")
+            # 台账#330（第 78 轮）：印出来的提交必须同时落盘。r76 印的 `Git 提交: 2cff46a`
+            # 只存在于控制台缓冲里，磁盘上无从复核「这台机器此刻跑的是哪个提交」，
+            # 装载证明因此只剩路由存在性一类探针。写失败只告警，绝不挡启动——
+            # 指纹是取证面，不是交易面（#288 同一纪律）。
+            try:
+                from utils.boot_fingerprint import write_boot_fingerprint
+
+                write_boot_fingerprint(commit or "", role="launcher")
+            except Exception as fp_err:
+                log(f"  [WARN] 装载指纹落盘失败（不影响启动）: {type(fp_err).__name__}: {fp_err}")
         else:
             log(f"  [FAIL] 配置验证失败:\n{r.stderr}")
             try: input("\n按 Enter 退出...")

@@ -4,6 +4,16 @@ FUNNEL_STAGES / GATE_LAYERS 声明信号从候选到交易所落地的完整管�
 SignalFlowStats 在进程内计数之上增加 JSON 原子落盘与启动回放，snapshot()
 在原有字段上新增按声明顺序排列的 funnel 段（向后兼容，仅新增 key）。
 落盘/回放异常一律静默降级：指标链路不得影响交易链路。
+
+口径诚实化（第 78 轮 台账#325）：`_load()` 会把磁盘旧计数回放进 `self._totals`，
+所以带 persist_path 的实例**不是**「本进程」口径，原先恒印 `scope:"current_process"`
+是假字段——实盘反证见 `docs/ops/_r77_323_live_window_proof.txt` §3（本进程上线 2h32m
+应持 ≈465 笔 candidate，盘上 30,800，差 66 倍）。现在：
+  · `scope` 由模块常量声明，落盘实例 = `SCOPE_LABEL_REPLAYED`，纯内存 = `SCOPE_LABEL_PROCESS`；
+  · `since_boot` 给出本进程窗口的增量（`replayed_from_disk` 标出是否回放过），
+    存量与速率从此在磁盘上就可分——第 77 轮我正是把存量比当成了窗速率；
+  · `writer_pid` / `persist_path` / `flush_threshold` 随读数一起落盘，
+    读盘方才能判断「mtime 停更」意味着 < 阈值笔而不是链路死了（台账#337）。
 """
 
 from collections import Counter, defaultdict
@@ -60,6 +70,10 @@ GATE_LAYERS = (
 _FLUSH_EVERY = 25      # 每 N 条记录触发一次落盘
 _FLUSH_MIN_GAP = 10.0  # 两次落盘最小间隔（秒，monotonic）
 
+# 口径词表（判据必须引用常量，不得在调用点重写第二把尺——常驻规则）
+SCOPE_LABEL_REPLAYED = "cumulative_replayed_from_disk"  # 带 persist_path：跨重启累积
+SCOPE_LABEL_PROCESS = "current_process"                 # 纯内存：真的只算本进程
+
 
 class SignalFlowStats:
     """Thread-safe process-local counters for the strategy-to-exchange signal path.
@@ -80,15 +94,25 @@ class SignalFlowStats:
         self._persist_path = persist_path
         self._dirty = 0
         self._last_flush = 0.0
+        self._replayed = False
+        self._replayed_started_at: Optional[str] = None
+        self._boot_totals: Counter = Counter()
         if persist_path:
             self._load()
+            self._boot_totals = Counter(self._totals)
             atexit.register(self.flush)
 
     def _load(self) -> None:
-        """启动回放历史计数；文件缺失/损坏/类型错误一律从空计数开始。"""
+        """启动回放历史计数；文件缺失/损坏/类型错误一律从空计数开始。
+
+        `replayed` 只在**真的解析成功**时置真：把「没有盘」和「读到了盘」混成一个状态，
+        就等于让读盘方无法判断存量从哪来（#263/#265 同族病）。
+        """
         try:
             with open(self._persist_path, encoding="utf-8") as f:
                 data = json.load(f)
+            self._replayed = True
+            self._replayed_started_at = data.get("started_at")
             for k, v in data.get("totals", {}).items():
                 self._totals[k] += int(v)
             for s, stages in data.get("by_strategy", {}).items():
@@ -134,6 +158,12 @@ class SignalFlowStats:
                 self._flush_locked()
 
     def _flush_locked(self) -> None:
+        if self._dirty <= 0:
+            # 本进程自上次落盘以来一笔没记 ⇒ 它的 payload 只是「启动那一刻回放到的存量」。
+            # 无条件盖盘会让**只读进程**（如看板）在 atexit 时把引擎之后写的增量整份吃掉，
+            # 这是真丢数（台账#325 第 2 条；改前红证 `docs/ops/_r78_pre_fix_red.txt` 丢 5 笔）。
+            # 残留边界：两个都有增量的进程仍是后写覆盖前写，属 B2 写主收敛，本批不修。
+            return
         try:
             payload = self._snapshot_locked()
             payload.pop("updated_at", None)
@@ -159,9 +189,18 @@ class SignalFlowStats:
         layers = [x for x in GATE_LAYERS if x in self._rejects_by_layer]
         layers += sorted(x for x in self._rejects_by_layer if x not in GATE_LAYERS)
         return {
-            "scope": "current_process",
+            "scope": (SCOPE_LABEL_REPLAYED if self._persist_path else SCOPE_LABEL_PROCESS),
             "started_at": self._started_at,
             "updated_at": datetime.now().isoformat(),
+            # 存量与本窗增量同框：totals 是跨重启累积，since_boot 才是本次启动的贡献
+            "since_boot": {k: v - self._boot_totals.get(k, 0) for k, v in totals.items()},
+            "since_boot_scope": "totals",     # 仅此维度；by_strategy/rejections 仍是存量
+            "replayed_from_disk": self._replayed,
+            "replayed_started_at": self._replayed_started_at,
+            "persist_path": self._persist_path,
+            "writer_pid": os.getpid(),
+            "flush_threshold": _FLUSH_EVERY,   # mtime 停更只证明「少于这个笔数」（#337）
+            "flush_min_gap_s": _FLUSH_MIN_GAP,
             "totals": totals,
             "by_strategy": {s: dict(c) for s, c in self._by_strategy.items()},
             "rejections": {

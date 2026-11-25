@@ -193,6 +193,39 @@ def register_routes(app):
                             "gaps": [f"reader_error:{type(e).__name__}"]})
 
 
+    @app.route('/api/system/boot_fingerprint', methods=['GET'])
+    def get_system_boot_fingerprint():
+        """只读出口：磁盘上的装载指纹 + 与当前 HEAD 的比对（第 78 轮 台账#330）。
+
+        契约与 #272/#318 同形：读不到也回 200，并把「读不到」写进 `state`/`gaps`。
+        存在理由：`start.py` 印的 `Git 提交` 过去只活在控制台缓冲里，装载证明
+        事后无从复核；本端点把「盘上指纹 == 当前 HEAD」变成一条可随时问的判据。
+        """
+        try:
+            from utils.boot_fingerprint import read_boot_fingerprint
+            return jsonify(read_boot_fingerprint())
+        except Exception as e:
+            logger.error("Error reading boot fingerprint: {}", e)
+            return jsonify({"state": "stat_error", "error": str(e),
+                            "gaps": [f"reader_error:{type(e).__name__}"]})
+
+
+    @app.route('/api/system/clock_skew', methods=['GET'])
+    def get_system_clock_skew():
+        """只读出口：本机与交易所的时钟偏移读数（第 78 轮 台账#326）。
+
+        读侧**不联网**（看板每次刷新不该打交易所 API），只读 `exchange_drift_check`
+        落过盘的那次测量；没测过/太旧/上次失败是三种不同的 `state`，不塌成同一个 0。
+        """
+        try:
+            from utils.clock_skew import read_status
+            return jsonify(read_status())
+        except Exception as e:
+            logger.error("Error reading clock skew status: {}", e)
+            return jsonify({"state": "stat_error", "error": str(e), "skew_ms": None,
+                            "gaps": [f"reader_error:{type(e).__name__}"]})
+
+
     @app.route('/api/config/update', methods=['POST'])
     def update_config():
         api = _api()

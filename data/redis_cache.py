@@ -12,6 +12,25 @@ from loguru import logger
 from kernel.models import TickData, BarData, Position, AccountInfo
 from utils.helpers import safe_float, safe_int
 
+
+def resolve_signal_strategy(signal_data: Dict[str, Any]) -> str:
+    """从信号载荷解析策略名，供漏斗计数归属用（第 78 轮 台账#333）。
+
+    键序即语义，三键同源：`strategy_name` 是下游/账本词表（`core/signal_generator.py:1410`
+    就写 `strategy_name = signal.strategy_id or ...`），`strategy` 是历史别名，
+    `strategy_id` 是**实盘调度器实际下发的键**
+    （`orchestration/scheduler/_signal_pipeline.py:466-479` 的载荷里没有 `strategy_name`）。
+    原先只认前两个键 ⇒ 发布三段（candidate/published/publish_failed）的 `by_strategy`
+    归属率实测 **0.0%**（32,479/32,365/108 三阶段全空），而下游六阶段是 100.0%。
+    解析不出就退化成空串：宁可归属未知，也不编一个策略名进账本。
+    """
+    for key in ("strategy_name", "strategy", "strategy_id"):
+        value = signal_data.get(key)
+        if value:
+            return str(value)
+    return ""
+
+
 class RedisCache:
     #: 同一原因的丢弃在窗内只出声一次；首笔必出声（边沿触发），窗内后续只累计数（#232 同族的噪声纪律）。
     _DROP_LOG_INTERVAL = 300.0
@@ -507,7 +526,7 @@ class RedisCache:
         fail-closed：返回 True 表示信号已成功发布/回调，False 表示信号被丢弃
         （Redis 不可用且无回调），调用方据此可观测到信号丢失而非静默吞掉。
         """
-        strategy = str(signal_data.get("strategy_name", signal_data.get("strategy", "")) or "")
+        strategy = resolve_signal_strategy(signal_data)
         from kernel.signal_flow_stats import record_signal_flow_event
         record_signal_flow_event("candidate", strategy=strategy)
 

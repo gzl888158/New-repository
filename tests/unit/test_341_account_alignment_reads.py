@@ -753,8 +753,17 @@ def test_the_auto_clear_site_still_exists_where_the_judgment_claims_it():
     这不是「文本匹配凑数」——`alignment_gaps` 的措辞把解除路径说成 `:196-199/:271-274`，
     如果哪天改成需要显式 resume，那句话就是错的，而读的人无从发现。
     """
-    src = open(os.path.join(REPO, "risk", "global_risk.py"), encoding="utf-8").read()
-    assert 'if self._pause_reason == "Equity baseline unavailable; trading remains paused":' in src
-    assert src.count("self._is_paused = False") >= 2, (
-        "自动解除的落点数量变了——#354 的措辞需要随之改写，不能留着旧行号唬人"
+    src = open(os.path.join(REPO, "risk", "global_risk.py"), encoding="utf-8").read().splitlines()
+    sentinel = 'if self._pause_reason == "Equity baseline unavailable; trading remains paused":'
+    hits = [i for i, l in enumerate(src) if l.strip() == sentinel]
+    assert len(hits) == 2, (
+        f"自锁串的自动解除落点数变了（实测 {len(hits)} 处，行号 {[i + 1 for i in hits]}）"
+        "⇒ #354 的措辞必须同步改写，不能留着旧行号唬人"
     )
+    for i in hits:
+        assert src[i + 1].strip() == "self._is_paused = False", src[i + 1]
+        assert src[i + 2].strip() == "self._pause_reason = None", src[i + 2]
+    # 理由串的落盘点同样要钉住：判据靠「读到这条串」判定所有权
+    set_sites = [i + 1 for i, l in enumerate(src)
+                 if l.strip() == 'self._pause_reason = "Equity baseline unavailable; trading remains paused"']
+    assert set_sites == [203, 488], f"理由串写盘点行号已漂移：{set_sites}"

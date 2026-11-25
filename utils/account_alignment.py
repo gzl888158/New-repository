@@ -57,7 +57,7 @@ __all__ = ["open_readonly_db", "equity_curve_alignment", "account_history_writer
            "EQUITY_SELF_PAUSE_REASON",
            "alignment_report", "exchange_equity_baseline", "configured_total_capital"]
 
-#: 引擎自按下暂停时写死的理由串（`risk/global_risk.py:203/:275`）。
+#: 引擎自按下暂停时写死的理由串（`risk/global_risk.py:203/:488`）。
 #: 这条串同时是**自动解除的钥匙**：`:196-199` 与 `:271-274` 一旦看到账户权益初始化成功，
 #: 就把 `_is_paused` 置回 False 并清空理由——也就是说这份暂停的所有权在引擎手里，
 #: 不在操作者手里（台账#354）。判据只描述这个形状，不改它。

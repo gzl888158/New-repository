@@ -246,3 +246,40 @@ epoch；测得 `now=1795566258.80`），全表 13,392 行、`max(create_time)`=1
 
 运维陷阱补一条：`.env` 的 `HTTPS_PROXY` 为空而引擎仍在用某个代理 ⇒ 代理配置不来自 `.env`，
 按 `.env` 判「引擎走哪个出口」会得出错误的可达性结论（本轮复测第一条就是这么废的）。
+
+## 一〇一、第 79 轮·「长期无开单」复核：不是策略保守，是 **OKX 私有接口 HTTP 401（出口 IP 不在 API Key 白名单）**
+
+### 1. 结论
+- 今日订单 **0 笔**，全表最后一笔为 **11-21 10:56:08**（且状态为 `rejected`）。系统不是「信号不够激进」，而是**根本读不到账户**。
+- `GET /api/v5/account/balance`、`/api/v5/account/positions` 等私有接口持续返回
+  `HTTP 401: "Your IP 144.48.80.226 is not included in your API key whitelist"`。
+- 今日日志内该 401 共 **16,902 行**（首 11:18:18，末 13:15:07 仍在发生）；引擎因此取不到权益/持仓，
+  `risk_status.json` 为 `current_equity=0.0 / is_paused=true / pause_reason="Equity baseline unavailable; trading remains paused"`。
+
+### 2. 出口实测（只读）
+- 直连出口 IP：**144.48.80.226**；经 `127.0.0.1:7897` 代理出口 IP：**144.48.80.226**（两者相同 ⇒ 代理当前未改变 OKX 出口）。
+- `config.yaml:305` 的代理配置为 `http://127.0.0.1:7897`，端口在听，但出口仍是不在白名单的 IP。
+- 公网连通性本身正常（`/api/v5/public/time` 返回 `code:0`，1.35s），**只有签名私有接口被 401 拒绝**。
+
+### 3. 状态链
+- 04:38:59 引擎因 `risk_margin value=1.0000`（权益不可读时饱和值）自动武装 L0 KillSwitch；
+  13:09:15 由看板执行 `disable`（`kill_switch_state.json` 现 `enabled=false`）。
+- 但 `is_paused=true` 仍在：该暂停由引擎自持，`risk/global_risk.py:196-199` 在权益初始化成功后会自动解除 ⇒ **API 恢复即可自愈，无需人工解除**。
+
+### 4. 本轮动作
+- 仅只读诊断：未改配置、未改风险阈值、未重启、未下单、未解除任何门禁。
+- 未把「信号生成/拦截变化」写成成交；当前真实成交仍为 0。
+
+### 5. 需要运营者完成的一步（外部依赖，我无权限代做）
+1. 在 OKX → API 管理里把 **144.48.80.226** 加入该 API Key 的 IP 白名单；或
+2. 把代理切到出口 IP 已在白名单内的节点（切换后用 `api.ipify.org` 经代理复核出口 IP）。
+
+### 6. 激进交易方案（待出口恢复后执行，暂不落地）
+- 先确认可读权益（风控基准当前为 ≈**29.65 USDT**，与 11-22 的 121.83 差异较大，须以交易所实读为准）。
+- 建议「增加成交频次、不放大单笔」：① `market_regime.extreme_vol_threshold` 0.6→0.75（属保护阈值，按 #312 须运营者签字）；
+  ② `regime_gate.range_bound_min_volatility` 0.005→0.003；③ `focused_allocation.focus_switch_unproductive_sec` 900→300 加快轮换。
+- `spot_grid.max_order_usdt=8` 与统一开仓 `max_order_usdt=10` 暂不放大：在 ≈29.65 USDT 权益下已属高占比。
+- 任何上述改动仍走：备份 → 红证 → 语法/门禁 → 全量回归 → 重启确认 → 观察真实首单。
+
+### 7. 附带风险
+- `logs/trading_2026-11-25.log` 已达 **101,838,182 字节 / 463,501 行**，其中 401 重复刷屏占主导；出口不修复时磁盘与日志可读性会继续恶化。

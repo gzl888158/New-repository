@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from utils.account_alignment import (account_history_writer_dedup,  # noqa: E402
                                      alignment_gaps, capital_peak_reanchor,
@@ -706,3 +707,54 @@ def test_flow_window_counter_is_a_real_count_not_the_whole_table(tmp_path):
         f"200 天前那次被算进了 72h 窗：{out['events_in_window']}"
     )
     assert out["window_h"] == EQUITY_WINDOW_H
+
+
+# ====================================================================
+# 台账#354：暂停的所有权——现在这份暂停会在账户读通时自己解除
+# ====================================================================
+
+def _risk_with_pause(tmp_path, reason, paused=True):
+    paths = {k: str(tmp_path / f"{k}.json") for k in ("risk_status", "global_state", "kill_switch")}
+    _write(paths["risk_status"], {"is_paused": paused, "pause_reason": reason,
+                                  "current_equity": 0.0, "peak_equity": 0,
+                                  "effective_peak": 0, "daily_pnl": 0.0})
+    return paths
+
+
+def test_engine_self_pause_is_named_as_engine_owned(tmp_path):
+    """`pause_reason` 是权益基准缺失的自锁串 ⇒ 所有权必须写成 engine，不是 operator。
+
+    实盘 11-25 12:4x：`risk_status.json` 里 `is_paused=true` 而理由正是这条串，
+    也就是说 11-24 17:57:35 那次操作者下令的暂停，在这一次 boot 之后**已经不再由任何
+    操作者态承接**（#286：boot 不恢复 `is_paused`）。
+    """
+    paths = _risk_with_pause(tmp_path, "Equity baseline unavailable; trading remains paused")
+    out = equity_baseline_state(now=time.time(), paths=paths)
+    assert out["pause_owner"] == "engine:equity_baseline", out
+    assert out["is_paused"] is True
+    merged = alignment_gaps({"equity_baseline": out, "fund_flow": {"events": []}})
+    hits = [d for d in merged["divergences"] if "#354" in d]
+    assert len(hits) == 1, merged["divergences"]
+    assert "自动解除" in hits[0] or "静默失效" in hits[0], hits[0]
+
+
+def test_operator_pause_does_not_get_mislabeled_as_self_clearing(tmp_path):
+    """反证：理由是操作者文案时不得喊 #354——否则这条判据永远在响，等于没有。"""
+    paths = _risk_with_pause(tmp_path, "operator: 保持暂停（11-24 下令）")
+    out = equity_baseline_state(now=time.time(), paths=paths)
+    assert out["pause_owner"] == "engine:other_reason", out
+    merged = alignment_gaps({"equity_baseline": out, "fund_flow": {"events": []}})
+    assert not [d for d in merged["divergences"] if "#354" in d], merged["divergences"]
+
+
+def test_the_auto_clear_site_still_exists_where_the_judgment_claims_it():
+    """判据引用了具体行号就必须钉住那处代码还在：删掉自动解除 ⇒ #354 同时失效。
+
+    这不是「文本匹配凑数」——`alignment_gaps` 的措辞把解除路径说成 `:196-199/:271-274`，
+    如果哪天改成需要显式 resume，那句话就是错的，而读的人无从发现。
+    """
+    src = open(os.path.join(REPO, "risk", "global_risk.py"), encoding="utf-8").read()
+    assert 'if self._pause_reason == "Equity baseline unavailable; trading remains paused":' in src
+    assert src.count("self._is_paused = False") >= 2, (
+        "自动解除的落点数量变了——#354 的措辞需要随之改写，不能留着旧行号唬人"
+    )

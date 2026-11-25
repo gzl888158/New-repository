@@ -2676,8 +2676,16 @@ async function toggleKillSwitch(btn) {
     const actionText = target ? '启用（禁止新开仓）' : '解除（恢复新开仓）';
     const detailText = target
         ? '启用后仅禁止新开仓，平仓/止损/止盈照常放行，且重启后保持。'
-        : '解除后恢复新开仓。';
+        : '解除后恢复新开仓。#355：解除是削弱安全的动作，须运营者授权令牌（.env 的 KILLSWITCH_DISABLE_TOKEN），令牌缺失或不符一律拒绝并落审计。';
     if (!confirm(`确认${actionText}全局 Kill Switch？\n\n${detailText}`)) return;
+
+    const body = { enable: target, reason: 'dashboard_web', by: 'dashboard' };
+    if (!target) {
+        // 令牌只走到本机看板：看板把它压成绑定 request_id 的一次性证明再进控制通道（明文不落盘）
+        const token = prompt('输入运营者授权令牌以解除（本次解除将记入 control_audit，含你的 IP/UA/令牌指纹）：');
+        if (token === null) return;
+        body.confirm_token = token;
+    }
 
     if (btn) { btn.disabled = true; }
 
@@ -2685,7 +2693,7 @@ async function toggleKillSwitch(btn) {
         const resp = await fetch(`${API_BASE}/api/kill_switch/toggle`, {
             method: 'POST',
             headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-            body: JSON.stringify({ enable: target, reason: 'dashboard_web', by: 'dashboard' })
+            body: JSON.stringify(body)
         });
         if (resp.status === 401) {
             showToast('未授权，请先设置访问 Token', 'warning');
@@ -2698,6 +2706,9 @@ async function toggleKillSwitch(btn) {
             renderKillSwitchBtn();
             showToast(data.message || (target ? 'Kill Switch 已启用' : 'Kill Switch 已解除'), 'success');
             setTimeout(() => refresh(), 800);
+        } else if (resp.status === 403 && data.denied) {
+            const fp = (data.actor && data.actor.actor_token_fp) || 'none';
+            showToast(`拒绝解除 KillSwitch：${data.denied}（身份 ${fp}，回执已入 control_audit）`, 'error');
         } else {
             showToast('切换失败：' + (data.error || data.message || ('HTTP ' + resp.status)), 'warning');
         }

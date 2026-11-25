@@ -57,11 +57,18 @@ __all__ = ["open_readonly_db", "equity_curve_alignment", "account_history_writer
            "EQUITY_SELF_PAUSE_REASON",
            "alignment_report", "exchange_equity_baseline", "configured_total_capital"]
 
-#: 引擎自按下暂停时写死的理由串（`risk/global_risk.py:203/:488`）。
-#: 这条串同时是**自动解除的钥匙**：`:196-199` 与 `:271-274` 一旦看到账户权益初始化成功，
-#: 就把 `_is_paused` 置回 False 并清空理由——也就是说这份暂停的所有权在引擎手里，
-#: 不在操作者手里（台账#354）。判据只描述这个形状，不改它。
-EQUITY_SELF_PAUSE_REASON = "Equity baseline unavailable"
+#: 引擎自按下暂停时写死的理由串前缀（引擎写侧用 `utils.pause_ownership` 的完整串）。
+#: r80 起这条串不再是「自动解除的钥匙」——`risk/global_risk.py` 的 `start()`/重试分支已按
+#: 运营者下令改成**须显式 global_resume**（台账#354 的修复面）。判据继续报告所有权，
+#: 因为「这份暂停是引擎按的、不是运营者按的」本身仍是需要一眼看得见的事实。
+#: 前缀与完整串、以及所有权四值，唯一源在 `utils/pause_ownership.py`，此处只复用不复制语义。
+from utils.pause_ownership import (  # noqa: E402
+    EQUITY_SELF_PAUSE_PREFIX,
+    classify_resume,
+    pause_owner as _shared_pause_owner,
+)
+
+EQUITY_SELF_PAUSE_REASON = EQUITY_SELF_PAUSE_PREFIX
 
 #: #347 的「冻结」门槛：`equity_curve` 每分钟追加一行，`account_history` 落后超过 5 分钟
 #: 就说明写它的那条路已经不活了。这不是精度偏好，是给「另一张表还在动」留的余量。
@@ -306,8 +313,8 @@ def equity_baseline_state(now: Optional[float] = None,
     available_balance=None / drawdown=None / daily_pnl=0.0 /
     pause_reason="Equity baseline unavailable; trading remains paused"`。
 
-    方向是安全的——`risk/global_risk.py:482-488` fail-closed 强制暂停，所以现在的暂停
-    是**引擎自己按的**，不只是操作者按的。但读侧分不出「权益真的是 0」与「从没读到过」：
+    方向是安全的——`risk/global_risk.py::_check_account_risk` fail-closed 强制暂停，所以现在的
+    暂停是**引擎自己按的**，不只是操作者按的。但读侧分不出「权益真的是 0」与「从没读到过」：
     前者是灾难、后者是未知，而 `daily_pnl=0.0` 会被任何下游当成「今天没亏」。
     本批只让它可见（承 #263/#336 的「不折叠缺测」规则）。
     """
@@ -337,9 +344,8 @@ def equity_baseline_state(now: Optional[float] = None,
     zero_peak = peak in (0, 0.0) and effective in (0, 0.0)
     engine_says_unavailable = str(data.get("pause_reason") or "").startswith(
         EQUITY_SELF_PAUSE_REASON)
-    out["pause_owner"] = ("engine:equity_baseline" if engine_says_unavailable
-                          else ("engine:other_reason" if data.get("pause_reason")
-                                else "unknown:no_reason"))
+    out["pause_owner"] = _shared_pause_owner(
+        data.get("pause_reason"), data.get("is_paused") is not False)
     if zero_equity and (zero_peak or avail is None or engine_says_unavailable):
         # 三件同时成立才判「从未建立」：单看 current_equity=0 可能是真爆仓
         out["baseline_established"] = False
@@ -353,6 +359,13 @@ def equity_baseline_state(now: Optional[float] = None,
         out["gaps"].append("equity_baseline_never_established:账户数字全是占位 0，不是读数")
     else:
         out["baseline_established"] = True
+    # 解除资格优先复述引擎自己的导出（同一把尺）；装载版本（r67–r78）不导出这条时，
+    # 由读侧用**同一个谓词**现算，并标明来源——不静默留 None，也不另起一把尺（#263/#354）。
+    engine_receipt = data.get("resume_receipt_if_requested")
+    out["resume_receipt_if_requested"] = engine_receipt or classify_resume(
+        data.get("pause_reason"), data.get("is_paused") is not False,
+        out["baseline_established"] is True)
+    out["resume_receipt_source"] = "engine_exported" if engine_receipt else "read_side_same_ruler"
     return out
 
 
@@ -851,13 +864,14 @@ def alignment_gaps(report: Dict[str, Any]) -> Dict[str, Any]:
             f"（{cp.get('peak_over_window_max')}×），回撤 {cp.get('implied_drawdown_pct')}")
     eb = report.get("equity_baseline") or {}
     if eb.get("pause_owner") == "engine:equity_baseline" and eb.get("is_paused") is not False:
-        # 台账#354：现在生效的这份暂停是引擎自己按的，而它的解除条件写死在同一处代码里——
-        # 账户权益一旦读通（例如操作者把 50110 白名单修好），`risk/global_risk.py:196-199`
-        # 会把 `_is_paused` 置回 False 并清空理由。**没人下令，交易就自己恢复了。**
+        # 台账#354：现在生效的这份暂停是引擎自己按的（权益基准读不通的 fail-closed）。
+        # r80 起它不再因为基准可用而自动解除，解除只认运营者的显式 global_resume；
+        # 但所有权仍在引擎手里，所以这条分歧继续报——它回答的是「谁在替我守着暂停」。
         divergences.append(
-            "#354 暂停所有权在引擎而不在操作者：pause_reason 是权益基准缺失的自锁串，"
-            "账户一读通 `risk/global_risk.py:196-199/:271-274` 就自动解除 ⇒ "
-            "「保持暂停」这条命令会在出口恢复的那一刻静默失效（须运营者下令才改行为）")
+            "#354 暂停所有权在引擎而不在操作者：pause_reason 是权益基准缺失的自锁串"
+            f"（若此刻下令解除，回执={eb.get('resume_receipt_if_requested')}"
+            f"，来源={eb.get('resume_receipt_source') or 'no_field'}）"
+            "⇒ 保持暂停靠这条串撑着，须运营者 global_pause 接管或显式 global_resume 解除")
     if eb.get("baseline_established") is False:
         divergences.append(
             "#352 引擎从未建立权益基准，盘上账户数字是占位 0 而非读数："

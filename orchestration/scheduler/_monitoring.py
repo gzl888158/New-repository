@@ -433,7 +433,11 @@ class MonitoringMixin:
             return f"applied:{result}"
 
         def _handle_kill_switch_toggle(self, payload) -> str:
-            """全局 Kill Switch 一键开关（dashboard /api/kill_switch/toggle 下发）。"""
+            """全局 Kill Switch 一键开关（dashboard /api/kill_switch/toggle 下发）。
+
+            #355：解除方向（enable=false）在这里再判一次——看板出口拒了不等于通道里进不来，
+            运营者现行令「KillSwitch 不得由人解除」由 `core.operator_authorization` 这把尺执行。
+            """
             if self.risk_gate is None:
                 return "no_risk_gate"
             enable = bool(payload.get("enable", False))
@@ -441,10 +445,21 @@ class MonitoringMixin:
             by = payload.get("by", "dashboard")
             if enable:
                 self.risk_gate.enable_kill_switch(reason=reason, by=by)
-            else:
-                self.risk_gate.disable_kill_switch(reason=reason, by=by)
-            logger.warning( f"Kill Switch {'ENABLED' if enable else 'DISABLED'} via control channel: {reason}" )
-            return "enabled" if enable else "disabled"
+                return "enabled"
+            from core.operator_authorization import (
+                RECEIPT_APPLIED_PROOF, verify_disable_proof,
+            )
+            receipt = verify_disable_proof(payload.get("disable_proof"),
+                                           payload.get("request_id"))
+            if receipt != RECEIPT_APPLIED_PROOF:
+                logger.warning(
+                    f"[KILL_SWITCH] DISABLE 被运营者授权门拒绝: {receipt} "
+                    f"(by={by} actor={payload.get('actor', {})})"
+                )
+                return receipt
+            self.risk_gate.disable_kill_switch(reason=reason, by=by)
+            logger.critical(f"[KILL_SWITCH] DISABLED（运营者令牌核验通过）: by={by} reason={reason}")
+            return RECEIPT_APPLIED_PROOF
 
         def _handle_capital_utilization_reset(self, payload) -> str:
             """资金利用率完整重置（dashboard /api/capital_utilization/reset 下发）。"""

@@ -710,10 +710,11 @@ def test_flow_window_counter_is_a_real_count_not_the_whole_table(tmp_path):
 
 
 # ====================================================================
-# 台账#354：暂停的所有权——现在这份暂停会在账户读通时自己解除
+# 台账#354：暂停的所有权——r80 起「基准读通了」不再等于「暂停自动解除」
 # ====================================================================
 
 def _risk_with_pause(tmp_path, reason, paused=True):
+    os.makedirs(str(tmp_path), exist_ok=True)
     paths = {k: str(tmp_path / f"{k}.json") for k in ("risk_status", "global_state", "kill_switch")}
     _write(paths["risk_status"], {"is_paused": paused, "pause_reason": reason,
                                   "current_equity": 0.0, "peak_equity": 0,
@@ -727,6 +728,8 @@ def test_engine_self_pause_is_named_as_engine_owned(tmp_path):
     实盘 11-25 12:4x：`risk_status.json` 里 `is_paused=true` 而理由正是这条串，
     也就是说 11-24 17:57:35 那次操作者下令的暂停，在这一次 boot 之后**已经不再由任何
     操作者态承接**（#286：boot 不恢复 `is_paused`）。
+    r80 措辞翻转：这条分歧继续报「所有权在引擎」，但不再宣称基准可用就会自动解除——
+    自动解除已在 `risk/global_risk.py` 被改成须运营者显式 `global_resume`。
     """
     paths = _risk_with_pause(tmp_path, "Equity baseline unavailable; trading remains paused")
     out = equity_baseline_state(now=time.time(), paths=paths)
@@ -735,11 +738,16 @@ def test_engine_self_pause_is_named_as_engine_owned(tmp_path):
     merged = alignment_gaps({"equity_baseline": out, "fund_flow": {"events": []}})
     hits = [d for d in merged["divergences"] if "#354" in d]
     assert len(hits) == 1, merged["divergences"]
-    assert "自动解除" in hits[0] or "静默失效" in hits[0], hits[0]
+    assert "global_resume" in hits[0], hits[0]
+    assert "自动解除" not in hits[0], f"#354 修复后措辞仍把自动解除说成现状：{hits[0]}"
 
 
 def test_operator_pause_does_not_get_mislabeled_as_self_clearing(tmp_path):
-    """反证：理由是操作者文案时不得喊 #354——否则这条判据永远在响，等于没有。"""
+    """反证：理由是操作者文案时不得喊 #354——否则这条判据永远在响，等于没有。
+
+    裸文案（不是 `[干预·…]` 前缀）在所有权四值里归 `engine:other_reason`：看板手打的
+    reason 不等于接管，接管必须走 `global_pause` 干预信号——这条区分正是 r80 的判据。
+    """
     paths = _risk_with_pause(tmp_path, "operator: 保持暂停（11-24 下令）")
     out = equity_baseline_state(now=time.time(), paths=paths)
     assert out["pause_owner"] == "engine:other_reason", out
@@ -747,23 +755,51 @@ def test_operator_pause_does_not_get_mislabeled_as_self_clearing(tmp_path):
     assert not [d for d in merged["divergences"] if "#354" in d], merged["divergences"]
 
 
-def test_the_auto_clear_site_still_exists_where_the_judgment_claims_it():
-    """判据引用了具体行号就必须钉住那处代码还在：删掉自动解除 ⇒ #354 同时失效。
+def test_resume_receipt_uses_the_engine_ruler_and_says_where_it_came_from(tmp_path):
+    """装载版本（r67–r78）不导出解除回执：读侧用**同一个谓词**现算，并标明来源。"""
+    from utils.pause_ownership import operator_claim
 
-    这不是「文本匹配凑数」——`alignment_gaps` 的措辞把解除路径说成 `:196-199/:271-274`，
-    如果哪天改成需要显式 resume，那句话就是错的，而读的人无从发现。
+    paths = _risk_with_pause(tmp_path, "Equity baseline unavailable; trading remains paused")
+    out = equity_baseline_state(now=time.time(), paths=paths)
+    assert out["baseline_established"] is False
+    assert out["resume_receipt_if_requested"] == "rejected:baseline_unavailable", out
+    assert out["resume_receipt_source"] == "read_side_same_ruler"
+
+    # 引擎导出优先：读侧不许替引擎改结论
+    paths2 = _risk_with_pause(tmp_path / "e", "Equity baseline unavailable; trading remains paused")
+    _write(paths2["risk_status"], {
+        "is_paused": True, "pause_reason": "Equity baseline unavailable; trading remains paused",
+        "resume_receipt_if_requested": "applied:equity_self_lock",
+        "current_equity": 52.0, "peak_equity": 52.0, "effective_peak": 52.0,
+        "available_balance": 10.0, "daily_pnl": 0.0})
+    out2 = equity_baseline_state(now=time.time(), paths=paths2)
+    assert out2["resume_receipt_if_requested"] == "applied:equity_self_lock", out2
+    assert out2["resume_receipt_source"] == "engine_exported"
+
+    # 运营者接管的暂停：所有权归 operator，回执天然是 applied:intervention_claim，#354 不再喊
+    paths3 = _risk_with_pause(tmp_path / "o", operator_claim("dashboard_http", "保持暂停"))
+    out3 = equity_baseline_state(now=time.time(), paths=paths3)
+    assert out3["pause_owner"] == "operator:intervention", out3
+    assert out3["resume_receipt_if_requested"] == "applied:intervention_claim"
+    merged3 = alignment_gaps({"equity_baseline": out3, "fund_flow": {"events": []}})
+    assert not [d for d in merged3["divergences"] if "#354" in d], merged3["divergences"]
+
+
+def test_the_auto_clear_is_gone_where_the_judgment_no_longer_claims_it():
+    """判据改了口，代码就得改了形：r79 那处「基准可用即自动解除」必须已经消失。
+
+    这不是文本匹配凑数——`alignment_gaps` 的措辞从前指着 `start()`/`_monitor_loop` 的自动
+    解除；如果哪天有人把它加回来，那句话又会变成假的，而读的人无从发现。
     """
     src = open(os.path.join(REPO, "risk", "global_risk.py"), encoding="utf-8").read().splitlines()
     sentinel = 'if self._pause_reason == "Equity baseline unavailable; trading remains paused":'
-    hits = [i for i, l in enumerate(src) if l.strip() == sentinel]
-    assert len(hits) == 2, (
-        f"自锁串的自动解除落点数变了（实测 {len(hits)} 处，行号 {[i + 1 for i in hits]}）"
-        "⇒ #354 的措辞必须同步改写，不能留着旧行号唬人"
-    )
-    for i in hits:
-        assert src[i + 1].strip() == "self._is_paused = False", src[i + 1]
-        assert src[i + 2].strip() == "self._pause_reason = None", src[i + 2]
-    # 理由串的落盘点同样要钉住：判据靠「读到这条串」判定所有权
-    set_sites = [i + 1 for i, l in enumerate(src)
-                 if l.strip() == 'self._pause_reason = "Equity baseline unavailable; trading remains paused"']
-    assert set_sites == [203, 488], f"理由串写盘点行号已漂移：{set_sites}"
+    assert [i for i, l in enumerate(src) if l.strip() == sentinel] == [], (
+        "自锁串又被当成「自动解除的钥匙」 ⇒ #354 的措辞必须改回去，这条闸门与那句话只能一起动")
+    # 理由串只能由常量写入（手抄一份就是第二把尺），且写点各 1 处、写在 `_is_paused = True` 之后
+    set_sites = [i for i, l in enumerate(src)
+                 if l.strip() == "self._pause_reason = EQUITY_SELF_PAUSE_REASON"]
+    assert len(set_sites) == 2, f"理由串写盘点数量漂移：{[i + 1 for i in set_sites]}"
+    for i in set_sites:
+        assert src[i - 1].strip() == "if not self._pause_reason:", src[i - 1]  # 不覆盖运营者接管
+        assert "self._is_paused = False" not in "\n".join(src[i + 1:i + 4]), (
+            f"global_risk.py:{i + 1} 之后又出现自动解除")

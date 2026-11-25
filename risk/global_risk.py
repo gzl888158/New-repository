@@ -9,6 +9,15 @@ from loguru import logger
 from kernel.models import Position, Signal
 from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
 from kernel.order_ownership import build_own_clordid
+# #354：暂停所有权与解除资格是行为契约，字符串与谓词只允许一把尺子（utils 不反向依赖 risk）。
+from utils.pause_ownership import (  # noqa: E402
+    EQUITY_SELF_PAUSE_REASON,
+    classify_pause_claim,
+    classify_resume,
+    is_equity_self_lock,
+    operator_claim,
+    pause_owner,
+)
 
 # #230 处置回执的封闭词汇表：只有 `submitted:` 算真动作（与 #180 缓解预算、#142 拒单归因
 # 同一把尺子），`skipped/rejected/failed` 都必须逐条留痕，不许再发明「成功」的同义词（③ 口径）。
@@ -194,13 +203,17 @@ class GlobalRiskControl:
             initialized = False
             logger.error(f"Failed to initialize global risk equity baseline: {e}")
         if initialized:
-            if self._pause_reason == "Equity baseline unavailable; trading remains paused":
-                self._is_paused = False
-                self._pause_reason = None
+            # #354：基准可用不再等于运营者放行。若此前已有暂停（含本进程早一步按下的自锁），
+            # 只登记「可以显式解除了」，绝不自动解除——解除是运营者的动作，不是数据的副作用。
+            if self._is_paused:
+                logger.warning(
+                    f"#354 权益基准已可用，但暂停保持（所有权={pause_owner(self._pause_reason, True)}，"
+                    f"须运营者显式 global_resume）: {self._pause_reason!r}"
+                )
         else:
             self._is_paused = True
             if not self._pause_reason:
-                self._pause_reason = "Equity baseline unavailable; trading remains paused"
+                self._pause_reason = EQUITY_SELF_PAUSE_REASON
             self._equity_init_retry_at = time.monotonic() + 30
             logger.critical("Global risk equity baseline unavailable; trading is fail-closed")
         self._monitor_task = asyncio.create_task(self._monitor_loop())
@@ -269,9 +282,13 @@ class GlobalRiskControl:
                 self._equity_init_retry_at = time.monotonic() + 30
                 try:
                     if await self._initialize_equity():
-                        if self._pause_reason == "Equity baseline unavailable; trading remains paused":
-                            self._is_paused = False
-                            self._pause_reason = None
+                        # #354：重试成功同样**不**自动解除暂停。这条分支正是 11-25 那次
+                        # 「鉴权一恢复就静默开仓」的入口，按运营者下令改成只提示资格。
+                        if is_equity_self_lock(self._pause_reason):
+                            logger.warning(
+                                "#354 权益基准重试成功，暂停保持：解除须运营者显式 "
+                                f"global_resume（当前原因串={self._pause_reason!r}）"
+                            )
                         logger.info("Global risk equity baseline initialized; normal risk monitoring enabled")
                 except Exception as e:
                     logger.error(f"Failed to retry global risk equity initialization: {e}")
@@ -389,21 +406,37 @@ class GlobalRiskControl:
             reason = sig.get("reason", "") or "干预信号"
 
             if action == "global_pause":
-                if not self._is_paused:
+                claim = classify_pause_claim(self._pause_reason, self._is_paused)
+                if claim in ("applied:not_paused", "applied:took_ownership_from_engine"):
+                    before = self._pause_reason
                     self._is_paused = True
-                    self._pause_reason = f"[干预·{source}] {reason}"
+                    self._pause_reason = operator_claim(source, reason)
                     self._pause_time = datetime.now()
-                    logger.warning(f"[告警闭环] 已消费干预信号 global_pause，暂停开新仓: {self._pause_reason}")
+                    logger.warning(
+                        f"[告警闭环] global_pause 生效({claim})，暂停开新仓: {self._pause_reason}"
+                        + (f"｜接管前={before!r}" if claim.endswith("from_engine") else "")
+                    )
                 else:
-                    logger.debug(f"[告警闭环] global_pause 信号已消费，但系统已暂停（当前原因: {self._pause_reason}）")
+                    logger.warning(f"[告警闭环] global_pause 未改写暂停所有权({claim})，当前原因: {self._pause_reason}")
             elif action == "global_resume":
-                if self._is_paused and self._pause_reason and str(self._pause_reason).startswith("[干预·"):
+                receipt = classify_resume(self._pause_reason, self._is_paused,
+                                          self._equity_initialized)
+                if receipt.startswith("applied:"):
+                    before = self._pause_reason
                     self._is_paused = False
                     self._last_resume_time = datetime.now()
                     self._pause_reason = None
-                    logger.info("[告警闭环] 已消费干预信号 global_resume，恢复交易")
+                    logger.warning(
+                        f"[告警闭环] global_resume 生效({receipt})，恢复交易"
+                        f"｜解除前原因={before!r}｜下令来源={source or '未声明'}"
+                    )
                 else:
-                    logger.warning( f"[告警闭环] global_resume 被拒绝：当前暂停原因非干预信号 " f"(reason={self._pause_reason})"
+                    logger.warning(
+                        f"[告警闭环] global_resume 被拒绝({receipt})："
+                        f"暂停所有权不被运营者解除条件覆盖"
+                        f"(reason={self._pause_reason!r} "
+                        f"baseline_available={self._equity_initialized} "
+                        f"下令来源={source or '未声明'})"
                     )
             else:
                 # emergency_close_all / cancel_all_orders 已由 dashboard 直接执行，不重复执行
@@ -440,6 +473,10 @@ class GlobalRiskControl:
                 "weekly_max_loss": self._weekly_max_loss,
                 "is_paused": self._is_paused,
                 "pause_reason": self._pause_reason,
+                # #354：所有权与「能不能解除」必须从磁盘就读得出来，不能靠运营者反推字符串。
+                "pause_owner": pause_owner(self._pause_reason, self._is_paused),
+                "resume_receipt_if_requested": classify_resume(
+                    self._pause_reason, self._is_paused, self._equity_initialized),
                 "pause_time": self._pause_time.isoformat() if self._pause_time else None,
                 "last_resume_time": self._last_resume_time.isoformat() if self._last_resume_time else None,
                 "tier_triggered": self._tier_triggered,
@@ -485,7 +522,7 @@ class GlobalRiskControl:
                 logger.critical("Skipping account risk calculation because the equity baseline is unavailable")
             self._is_paused = True
             if not self._pause_reason:
-                self._pause_reason = "Equity baseline unavailable; trading remains paused"
+                self._pause_reason = EQUITY_SELF_PAUSE_REASON
             return
 
         # 单一权益基准源（P1-⑤）：优先从 AccountManager 读取当前权益，消除多源分歧。

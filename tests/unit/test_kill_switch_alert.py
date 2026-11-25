@@ -52,13 +52,20 @@ async def test_enable_is_delivered_as_critical():
     assert calls[0]["metadata"] == {"reason": "外部自愈未授权拉起实盘", "by": "ops_agent"}
 
 
-async def test_disable_is_delivered_as_info():
+async def test_disable_is_delivered_as_critical():
+    """#356：解除是**削弱安全**的动作，从前只发 INFO ⇒ 13:09:15 那次人为解除在告警面上没发生。
+
+    本条是 r80 的改前红证落点：装载版本（r67–r78）里这条断言为 `severity == "INFO"` 且绿，
+    说明「INFO」是既有契约而不是偶然；本轮把它翻成 CRITICAL，并要求文案直说开仓恢复。
+    """
     host = _host(_RecordingAlertManager())
     host._on_kill_switch_change("disable", "人工确认恢复交易", "owner")
     await asyncio.sleep(0)
     assert len(host.alert_manager.calls) == 1
     assert host.alert_manager.calls[0]["alert_type"] == "kill_switch_disabled"
-    assert host.alert_manager.calls[0]["severity"] == "INFO"
+    assert host.alert_manager.calls[0]["severity"] == "CRITICAL", \
+        "解除 KillSwitch 仍是 INFO ⇒ 高危削弱安全的动作在投递面上隐身（#356 未修）"
+    assert "开仓恢复" in host.alert_manager.calls[0]["message"]
 
 
 async def test_unknown_action_is_not_silently_alerted():

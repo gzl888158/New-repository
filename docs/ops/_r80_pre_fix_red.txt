@@ -1,0 +1,182 @@
+# r80 改前红证 — 新测试跑在 HEAD(dc102d0) 工作树上
+# worktree: E:/新建文件夹/r80_red_head  (仅拷入 r80 新增的纯函数库 utils/pause_ownership.py, core/operator_authorization.py, utils/alert_channel_readiness.py, scripts/ops/alert_channel_status.py；行为文件全部保持 HEAD)
+# 生成时间: 2026-11-25 14:15:18
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\r80_red_head
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 89 items
+
+tests\unit\test_r80_explicit_resume_354.py ...FF...FFF.FFF               [ 16%]
+tests\unit\test_r80_operator_kill_switch_355.py .......FFF.FFF           [ 32%]
+tests\unit\test_r80_alert_channel_340.py ....................            [ 55%]
+tests\unit\test_341_account_alignment_reads.py ......................... [ 83%]
+.....F.FF                                                                [ 93%]
+tests\unit\test_kill_switch_alert.py .F....                              [100%]
+
+================================== FAILURES ===================================
+___________ test_operator_can_take_ownership_from_engine_self_lock ____________
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_explicit_resume_354.py:143: in test_operator_can_take_ownership_from_engine_self_lock
+    assert r._pause_reason.startswith(OPERATOR_CLAIM_PREFIX), r._pause_reason
+E   AssertionError: Equity baseline unavailable; trading remains paused
+E   assert False
+E    +  where False = <built-in method startswith of str object at 0x000001B0D1F72DF0>('[干预·')
+E    +    where <built-in method startswith of str object at 0x000001B0D1F72DF0> = 'Equity baseline unavailable; trading remains paused'.startswith
+E    +      where 'Equity baseline unavailable; trading remains paused' = <risk.global_risk.GlobalRiskControl object at 0x000001B0E76D1760>._pause_reason
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 14:15:28.650 | DEBUG    | risk.global_risk:_check_alert_intervention:398 - [告警闭环] global_pause 信号已消费，但系统已暂停（当前原因: Equity baseline unavailable; trading remains paused）
+______ test_engine_self_lock_is_not_auto_cleared_when_baseline_recovers _______
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_explicit_resume_354.py:161: in test_engine_self_lock_is_not_auto_cleared_when_baseline_recovers
+    assert r._is_paused is False
+E   assert True is False
+E    +  where True = <risk.global_risk.GlobalRiskControl object at 0x000001B0E77F4200>._is_paused
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 14:15:30.171 | WARNING  | risk.global_risk:_check_alert_intervention:406 - [告警闭环] global_resume 被拒绝：当前暂停原因非干预信号 (reason=Equity baseline unavailable; trading remains paused)
+2026-11-25 14:15:30.175 | WARNING  | risk.global_risk:_check_alert_intervention:406 - [告警闭环] global_resume 被拒绝：当前暂停原因非干预信号 (reason=Equity baseline unavailable; trading remains paused)
+__________ test_risk_status_snapshot_names_owner_and_resume_receipt ___________
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_explicit_resume_354.py:201: in test_risk_status_snapshot_names_owner_and_resume_receipt
+    assert snap["pause_owner"] == OWNER_ENGINE_EQUITY, sorted(snap)
+           ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'pause_owner'
+______________ test_no_auto_clear_left_in_start_or_monitor_loop _______________
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_explicit_resume_354.py:225: in test_no_auto_clear_left_in_start_or_monitor_loop
+    assert "start" not in owners and "_monitor_loop" not in owners, (
+E   AssertionError: #354 回来了：权益基准恢复处又能清暂停（行号 [75, 198, 273, 331, 354, 401, 821, 1207, 1264]）
+E   assert ('start' not in {'__init__', '_check_alert_intervention', '_check_circuit_breakers', '_check_manual_controls', '_monitor_loop', '_release_loss_pause', ...})
+________ test_self_lock_string_has_exactly_two_write_sites_and_no_copy ________
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_explicit_resume_354.py:238: in test_self_lock_string_has_exactly_two_write_sites_and_no_copy
+    assert literal == [], f"引擎里又出现手抄的自锁串（行号 {literal}）⇒ 一把尺分叉"
+E   AssertionError: 引擎里又出现手抄的自锁串（行号 [197, 203, 272, 488]）⇒ 一把尺分叉
+E   assert [197, 203, 272, 488] == []
+E     
+E     Left contains 4 more items, first extra item: 197
+E     Use -v to get more diff
+_ test_alignment_pause_owner_uses_shared_predicate[Equity baseline unavailable; trading remains paused-engine:equity_baseline] _
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_explicit_resume_354.py:271: in test_alignment_pause_owner_uses_shared_predicate
+    assert out["resume_receipt_if_requested"] == "rejected:baseline_unavailable"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'resume_receipt_if_requested'
+_ test_alignment_pause_owner_uses_shared_predicate[[\u5e72\u9884\xb7dashboard_web] \u4fdd\u6301\u6682\u505c-operator:intervention] _
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_explicit_resume_354.py:270: in test_alignment_pause_owner_uses_shared_predicate
+    assert out["pause_owner"] == expected, out
+E   AssertionError: {'checks': 'equity_baseline', 'gaps': [], 'evidence': [], 'state': 'ok', ...}
+E   assert 'engine:other_reason' == 'operator:intervention'
+E     
+E     - operator:intervention
+E     + engine:other_reason
+_ test_alignment_pause_owner_uses_shared_predicate[\u7834\u4ea7-engine:other_reason] _
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_explicit_resume_354.py:271: in test_alignment_pause_owner_uses_shared_predicate
+    assert out["resume_receipt_if_requested"] == "rejected:baseline_unavailable"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'resume_receipt_if_requested'
+____________ test_engine_refuses_disable_without_a_verified_proof _____________
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_operator_kill_switch_355.py:152: in test_engine_refuses_disable_without_a_verified_proof
+    assert receipt == RECEIPT_DENIED_PROOF_UNSET, receipt
+E   AssertionError: disabled
+E   assert 'disabled' == 'denied:proof_env_unset'
+E     
+E     - denied:proof_env_unset
+E     + disabled
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 14:15:30.504 | WARNING  | orchestration.scheduler._monitoring:_handle_kill_switch_toggle:446 - Kill Switch DISABLED via control channel: dashboard_web
+__________ test_engine_applies_disable_only_with_the_matching_proof ___________
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_operator_kill_switch_355.py:170: in test_engine_applies_disable_only_with_the_matching_proof
+    assert receipt == RECEIPT_APPLIED_PROOF, receipt
+E   AssertionError: disabled
+E   assert 'disabled' == 'applied:proof_verified'
+E     
+E     - applied:proof_verified
+E     + disabled
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 14:15:30.536 | WARNING  | orchestration.scheduler._monitoring:_handle_kill_switch_toggle:446 - Kill Switch DISABLED via control channel: 运营者下令解除
+________________ test_engine_handler_survives_a_garbage_proof _________________
+E:\新建文件夹\r80_red_head\tests\unit\test_r80_operator_kill_switch_355.py:180: in test_engine_handler_survives_a_garbage_proof
+    assert receipt == RECEIPT_DENIED_PROOF_MISMATCH, (junk, receipt)
+E   AssertionError: ('乱写-中文', 'disabled')
+E   assert 'disabled' == 'denied:proof_mismatch'
+E     
+E     - denied:proof_mismatch
+E     + disabled
+---------------------------- Captured stderr call -----------------------------
+2026-11-25 14:15:30.572 | WARNING  | orchestration.scheduler._monitoring:_handle_kill_switch_toggle:446 - Kill Switch DISABLED via control channel: dashboard_manual
+________ test_dashboard_exit_gates_disable_before_touching_the_engine _________
+tests\unit\test_r80_operator_kill_switch_355.py:202: in test_dashboard_exit_gates_disable_before_touching_the_engine
+    gate_at = body.index("authorize_toggle(")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ValueError: substring not found
+___________ test_dashboard_ui_asks_for_the_token_and_shows_the_deny ___________
+tests\unit\test_r80_operator_kill_switch_355.py:220: in test_dashboard_ui_asks_for_the_token_and_shows_the_deny
+    assert "confirm_token" in fn, "看板解除路径不收集运营者令牌 ⇒ 授权门永远 403，令变成按钮坏"
+E   AssertionError: 看板解除路径不收集运营者令牌 ⇒ 授权门永远 403，令变成按钮坏
+E   assert 'confirm_token' in "async function toggleKillSwitch(btn) {\n    const target = !killSwitchEnabled;\n    const actionText = target ? '启用（禁...      showToast('切换请求失败：' + e.message, 'warning');\n    } finally {\n        if (btn) { btn.disabled = false; }\n    }"
+_______________ test_disable_event_is_now_visible_not_info_only _______________
+tests\unit\test_r80_operator_kill_switch_355.py:232: in test_disable_event_is_now_visible_not_info_only
+    assert "severity = \"INFO\"" not in src[src.index("def _on_kill_switch_change"):
+E   assert 'severity = "INFO"' not in 'def _on_kil...rride 等占位标签不'
+E     
+E     'severity = "INFO"' is contained here:
+E                 severity = "INFO"
+E                           alert_type = "kill_switch_disabled"
+E                           title = "✅ KillSwitch 已解除 — 开仓恢复"
+E                           msg = f"全局开仓暂停开关已解除。原因: {reason or '未说明'}，操作者: {by or '未知'}"
+E                       coro = am.send_alert(alert_type, f"{title}｜{msg}", severity=severity,...
+E     
+E     ...Full output truncated (17 lines hidden), use '-vv' to show
+_______________ test_engine_self_pause_is_named_as_engine_owned _______________
+tests\unit\test_341_account_alignment_reads.py:741: in test_engine_self_pause_is_named_as_engine_owned
+    assert "global_resume" in hits[0], hits[0]
+E   AssertionError: #354 暂停所有权在引擎而不在操作者：pause_reason 是权益基准缺失的自锁串，账户一读通 `risk/global_risk.py:196-199/:271-274` 就自动解除 ⇒ 「保持暂停」这条命令会在出口恢复的那一刻静默失效（须运营者下令才改行为）
+E   assert 'global_resume' in '#354 暂停所有权在引擎而不在操作者：pause_reason 是权益基准缺失的自锁串，账户一读通 `risk/global_risk.py:196-199/:271-274` 就自动解除 ⇒ 「保持暂停」这条命令会在出口恢复的那一刻静默失效（须运营者下令才改行为）'
+____ test_resume_receipt_uses_the_engine_ruler_and_says_where_it_came_from ____
+tests\unit\test_341_account_alignment_reads.py:765: in test_resume_receipt_uses_the_engine_ruler_and_says_where_it_came_from
+    assert out["resume_receipt_if_requested"] == "rejected:baseline_unavailable", out
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'resume_receipt_if_requested'
+_____ test_the_auto_clear_is_gone_where_the_judgment_no_longer_claims_it ______
+tests\unit\test_341_account_alignment_reads.py:796: in test_the_auto_clear_is_gone_where_the_judgment_no_longer_claims_it
+    assert [i for i, l in enumerate(src) if l.strip() == sentinel] == [], (
+E   AssertionError: 自锁串又被当成「自动解除的钥匙」 ⇒ #354 的措辞必须改回去，这条闸门与那句话只能一起动
+E   assert [196, 271] == []
+E     
+E     Left contains 2 more items, first extra item: 196
+E     Use -v to get more diff
+____________________ test_disable_is_delivered_as_critical ____________________
+tests\unit\test_kill_switch_alert.py:66: in test_disable_is_delivered_as_critical
+    assert host.alert_manager.calls[0]["severity"] == "CRITICAL", \
+E   AssertionError: 解除 KillSwitch 仍是 INFO ⇒ 高危削弱安全的动作在投递面上隐身（#356 未修）
+E   assert 'INFO' == 'CRITICAL'
+E     
+E     - CRITICAL
+E     + INFO
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\r80_red_head\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r80_explicit_resume_354.py::test_operator_can_take_ownership_from_engine_self_lock
+FAILED tests/unit/test_r80_explicit_resume_354.py::test_engine_self_lock_is_not_auto_cleared_when_baseline_recovers
+FAILED tests/unit/test_r80_explicit_resume_354.py::test_risk_status_snapshot_names_owner_and_resume_receipt
+FAILED tests/unit/test_r80_explicit_resume_354.py::test_no_auto_clear_left_in_start_or_monitor_loop
+FAILED tests/unit/test_r80_explicit_resume_354.py::test_self_lock_string_has_exactly_two_write_sites_and_no_copy
+FAILED tests/unit/test_r80_explicit_resume_354.py::test_alignment_pause_owner_uses_shared_predicate[Equity baseline unavailable; trading remains paused-engine:equity_baseline]
+FAILED tests/unit/test_r80_explicit_resume_354.py::test_alignment_pause_owner_uses_shared_predicate[[\u5e72\u9884\xb7dashboard_web] \u4fdd\u6301\u6682\u505c-operator:intervention]
+FAILED tests/unit/test_r80_explicit_resume_354.py::test_alignment_pause_owner_uses_shared_predicate[\u7834\u4ea7-engine:other_reason]
+FAILED tests/unit/test_r80_operator_kill_switch_355.py::test_engine_refuses_disable_without_a_verified_proof
+FAILED tests/unit/test_r80_operator_kill_switch_355.py::test_engine_applies_disable_only_with_the_matching_proof
+FAILED tests/unit/test_r80_operator_kill_switch_355.py::test_engine_handler_survives_a_garbage_proof
+FAILED tests/unit/test_r80_operator_kill_switch_355.py::test_dashboard_exit_gates_disable_before_touching_the_engine
+FAILED tests/unit/test_r80_operator_kill_switch_355.py::test_dashboard_ui_asks_for_the_token_and_shows_the_deny
+FAILED tests/unit/test_r80_operator_kill_switch_355.py::test_disable_event_is_now_visible_not_info_only
+FAILED tests/unit/test_341_account_alignment_reads.py::test_engine_self_pause_is_named_as_engine_owned
+FAILED tests/unit/test_341_account_alignment_reads.py::test_resume_receipt_uses_the_engine_ruler_and_says_where_it_came_from
+FAILED tests/unit/test_341_account_alignment_reads.py::test_the_auto_clear_is_gone_where_the_judgment_no_longer_claims_it
+FAILED tests/unit/test_kill_switch_alert.py::test_disable_is_delivered_as_critical
+================== 18 failed, 71 passed, 1 warning in 13.43s ==================

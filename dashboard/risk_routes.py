@@ -9,6 +9,7 @@ stress_gate/status.
 import json
 import os
 import time
+import uuid
 import numpy as np
 from datetime import datetime
 from flask import jsonify, request
@@ -259,7 +260,11 @@ def register_routes(app):
 
     @app.route('/api/kill_switch/toggle', methods=['POST'])
     def toggle_kill_switch():
-        """一键切换全局 Kill Switch"""
+        """一键切换全局 Kill Switch
+
+        #355/#356：解除（enable=false）是削弱安全的动作，须运营者令牌；武装不受限。
+        拒绝时既不进程内切换、也不下发控制命令，并且当场落一条带归因材料的审计行。
+        """
         api = _api()
         try:
             data = request.get_json(silent=True) or {}
@@ -271,10 +276,39 @@ def register_routes(app):
             else:
                 enable = not current["enabled"]
 
+            from core.operator_authorization import (
+                RECEIPT_APPLIED, actor_record, authorize_toggle, disable_proof,
+            )
+            rid = data.get("request_id") or uuid.uuid4().hex
+            supplied = data.get("confirm_token")
+            receipt = authorize_toggle(enable, supplied)
+            actor = actor_record(
+                request.headers.get("X-Forwarded-For") or request.remote_addr,
+                request.headers.get("User-Agent"), receipt, supplied,
+            )
+            if receipt != RECEIPT_APPLIED and not enable:
+                from core.control_audit import append_control_audit
+                append_control_audit(
+                    "kill_switch_toggle",
+                    {"enable": enable, "reason": reason, "by": by, "actor": actor},
+                    receipt, request_id=rid, source="dashboard_http",
+                )
+                logger.warning(f"Kill switch DISABLE denied by operator-authorization gate: "
+                               f"{receipt} actor={actor}")
+                return jsonify({
+                    "success": False, "denied": receipt, "enabled": current["enabled"],
+                    "error": f"解除 KillSwitch 需运营者授权（{receipt}）",
+                    "actor": actor,
+                }), 403
+
             payload = {
                 "enable": enable,
                 "reason": reason,
-                "by": by,
+                "by": f"{by}:{actor['actor_token_fp']}" if not enable else by,
+                "actor": actor,
+                "request_id": rid,
+                # 令牌明文不进通道、不进磁盘：只进绑定本次请求的一次性证明。
+                "disable_proof": disable_proof(supplied, rid) if not enable else "",
                 "requested_at": datetime.now().isoformat(),
                 "timestamp": time.time(),
             }
@@ -287,7 +321,7 @@ def register_routes(app):
                     if enable:
                         risk_gate.enable_kill_switch(reason=reason, by=by)
                     else:
-                        risk_gate.disable_kill_switch(reason=reason, by=by)
+                        risk_gate.disable_kill_switch(reason=reason, by=payload["by"])
                     immediate = True
             except Exception as ie:
                 logger.debug(f"In-process kill switch toggle skipped: {ie}")
@@ -295,7 +329,7 @@ def register_routes(app):
             # 单一控制命令通道（2-4 第三步：替换信号文件总线，带请求 ID 幂等 + 审计）
             from core.control_channel import send_command
             rid = send_command("kill_switch_toggle", payload,
-                               request_id=data.get("request_id"), source="dashboard")
+                               request_id=rid, source="dashboard")
 
             logger.warning(
                 f"Kill switch toggle requested: enable={enable}, reason={reason}, immediate={immediate}"

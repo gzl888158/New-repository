@@ -232,9 +232,11 @@ class AGIOrchestratorMixin:
                     title = "⛔ KillSwitch 已启用 — 所有开仓已暂停"
                     msg = f"全局开仓暂停开关已启用（平仓照常放行）。原因: {reason or '未说明'}，操作者: {by or '未知'}"
                 else:
-                    severity = "INFO"
+                    # #356：削弱安全的动作不能只留一行 INFO——13:09:15 那次人为解除就是
+                    # 这样在告警面上「没发生」的（当时外部投递通道 0 条，INFO 连日志桥都不进）。
+                    severity = "CRITICAL"
                     alert_type = "kill_switch_disabled"
-                    title = "✅ KillSwitch 已解除 — 开仓恢复"
+                    title = "⚠️ KillSwitch 已解除 — 开仓恢复"
                     msg = f"全局开仓暂停开关已解除。原因: {reason or '未说明'}，操作者: {by or '未知'}"
                 coro = am.send_alert(alert_type, f"{title}｜{msg}", severity=severity,
                                      metadata={"reason": reason, "by": by})

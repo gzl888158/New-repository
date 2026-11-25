@@ -145,7 +145,8 @@ class KillSwitch:
             self._append_history("disable", self._reason, by)
             self._save()
             callbacks = list(self._on_change_callbacks)
-        logger.info(f"✅ Global KillSwitch DISABLED: {self._reason}")
+        logger.warning(f"⚠️ Global KillSwitch DISABLED (开仓恢复，须运营者授权): {self._reason}"
+                       f" by={by or '未声明'}")
         self._notify_change_with(callbacks, "disable", self._reason, by)
 
     @staticmethod

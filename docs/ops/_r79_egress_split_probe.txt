@@ -1,0 +1,133 @@
+==============================================================================
+[0] 探针时刻 2026-11-25 10:53:22  epoch 1795575202.210
+==============================================================================
+
+[1] mihomo 运行态
+  GET /configs -> 200  {"port":0,"socks-port":0,"redir-port":0,"tproxy-port":0,"mixed-port":7897,"tun":{"enable":false,"device":"","stack":"gVisor","dns-hijack":["0.0.0.0:53"],"auto-route":true,"auto-detect-interface":true,"inet4-address":["198.18.0.1/30"],"file-descriptor":0},"tuic-server":{"enable":false,"listen":"","certificate":"","private-key":"","ech-key":"","mux-option":{"brutal":{"enabled":false}}},"ss-config":"
+
+[2] 逐节点「节点→OKX /api/v5/public/time」测活（url 覆盖，不改选择）
+  去重后物理节点 105 个
+  DIRECT                     gstatic=34ms    okx_http=504   okx_delay=- {"message":"Timeout"} 
+  REJECT                     gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇭🇰|香港-中转 01                gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇭🇰|香港-中转 02                gstatic=1058ms  okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇭🇰|香港-直连                   gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇭🇰|香港家宽-中转 01              gstatic=232ms   okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇭🇰|香港家宽-中转 02              gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇭🇰|香港家宽-直连                 gstatic=DEAD    okx_http=200   okx_delay=216 
+  🇭🇰|香港-IEPL 01              gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇭🇰|香港-IEPL 02              gstatic=43ms    okx_http=200   okx_delay=592 
+  🇭🇰|香港-IEPL 03              gstatic=62ms    okx_http=200   okx_delay=139 
+  🇭🇰|香港家宽-IEPL 01            gstatic=57ms    okx_http=200   okx_delay=115 
+  🇭🇰|香港家宽-IEPL 02            gstatic=50ms    okx_http=200   okx_delay=115 
+  🇭🇰|香港-进阶IEPL 01            gstatic=45ms    okx_http=200   okx_delay=105 
+  🇭🇰|香港-进阶IEPL 02            gstatic=45ms    okx_http=200   okx_delay=110 
+  🇭🇰|香港-进阶IEPL 03            gstatic=47ms    okx_http=200   okx_delay=106 
+  🇸🇬|新加坡-IEPL 01             gstatic=118ms   okx_http=200   okx_delay=189 
+  🇸🇬|新加坡-IEPL 02             gstatic=92ms    okx_http=200   okx_delay=224 
+  🇸🇬|新加坡-IEPL 03             gstatic=110ms   okx_http=200   okx_delay=192 
+  🇸🇬|新加坡-进阶IEPL 01           gstatic=78ms    okx_http=200   okx_delay=173 
+  🇸🇬|新加坡-进阶IEPL 02           gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇸🇬|新加坡-进阶IEPL 03           gstatic=121ms   okx_http=200   okx_delay=235 
+  🇸🇬|新加坡-进阶IEPL 04           gstatic=76ms    okx_http=200   okx_delay=204 
+  🇸🇬|新加坡-直连                  gstatic=158ms   okx_http=200   okx_delay=248 
+  🇸🇬|新加坡-中转 01               gstatic=210ms   okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇸🇬|新加坡-中转 02               gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇹🇼|台湾-IEPL 01              gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇹🇼|台湾-IEPL 02              gstatic=52ms    okx_http=200   okx_delay=104 
+  🇹🇼|台湾-IEPL 03              gstatic=84ms    okx_http=200   okx_delay=119 
+  🇹🇼|台湾-进阶IEPL 01            gstatic=72ms    okx_http=200   okx_delay=104 
+  🇹🇼|台湾-进阶IEPL 02            gstatic=58ms    okx_http=200   okx_delay=144 
+  🇹🇼|台湾家宽-IEPL 01            gstatic=83ms    okx_http=200   okx_delay=172 
+  🇹🇼|台湾家宽-IEPL 02            gstatic=70ms    okx_http=200   okx_delay=148 
+  🇹🇼|台湾-直连                   gstatic=432ms   okx_http=200   okx_delay=180 
+  🇹🇼|台湾-中转 01                gstatic=DEAD    okx_http=None  okx_delay=- [WinError 10054] 远程主机强迫关闭了一个现有的连接。
+  🇹🇼|台湾-中转 02                gstatic=305ms   okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇯🇵|日本-IEPL 01              gstatic=100ms   okx_http=200   okx_delay=530 
+  🇯🇵|日本-IEPL 02              gstatic=99ms    okx_http=200   okx_delay=117 
+  🇯🇵|日本-中转 01                gstatic=DEAD    okx_http=200   okx_delay=178 
+  🇯🇵|日本-中转 02                gstatic=DEAD    okx_http=200   okx_delay=163 
+  🇯🇵|日本原生-IEPL 01            gstatic=99ms    okx_http=200   okx_delay=113 
+  🇯🇵|日本原生-IEPL 02            gstatic=94ms    okx_http=200   okx_delay=113 
+  🇯🇵|日本星链家宽-IEPL 01          gstatic=274ms   okx_http=200   okx_delay=476 
+  🇯🇵|日本星链家宽-IEPL 02          gstatic=193ms   okx_http=200   okx_delay=204 
+  🇯🇵|日本原生-中转 01              gstatic=255ms   okx_http=200   okx_delay=313 
+  🇯🇵|日本原生-中转 02              gstatic=222ms   okx_http=200   okx_delay=172 
+  🇯🇵|日本原生-直连                 gstatic=664ms   okx_http=200   okx_delay=123 
+  🇰🇷|韩国家宽-IEPL 01            gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇰🇷|韩国家宽-IEPL 02            gstatic=147ms   okx_http=200   okx_delay=148 
+  🇰🇷|韩国家宽-IEPL 03            gstatic=135ms   okx_http=200   okx_delay=162 
+  🇰🇷|韩国家宽-中转 01              gstatic=DEAD    okx_http=200   okx_delay=480 
+  🇰🇷|韩国家宽-中转 02              gstatic=383ms   okx_http=200   okx_delay=259 
+  🇲🇴|澳门-IEPL                 gstatic=45ms    okx_http=200   okx_delay=121 
+  🇬🇧|英国-IEPL 01              gstatic=227ms   okx_http=200   okx_delay=469 
+  🇬🇧|英国-IEPL 02              gstatic=DEAD    okx_http=200   okx_delay=459 
+  🇫🇷|法国-IEPL 01              gstatic=230ms   okx_http=200   okx_delay=453 
+  🇫🇷|法国-IEPL 02              gstatic=222ms   okx_http=200   okx_delay=469 
+  🇩🇪|德国-IEPL 01              gstatic=208ms   okx_http=200   okx_delay=447 
+  🇩🇪|德国-IEPL 02              gstatic=204ms   okx_http=200   okx_delay=444 
+  🇩🇪|德国-IEPL 03              gstatic=212ms   okx_http=200   okx_delay=459 
+  🇮🇹|意大利-IEPL 01             gstatic=DEAD    okx_http=200   okx_delay=534 
+  🇮🇹|意大利-IEPL 02             gstatic=304ms   okx_http=200   okx_delay=538 
+  🇳🇴|挪威-IEPL 01              gstatic=279ms   okx_http=200   okx_delay=513 
+  🇳🇴|挪威-IEPL 02              gstatic=280ms   okx_http=200   okx_delay=510 
+  🇺🇸|美国-IEPL 01              gstatic=217ms   okx_http=200   okx_delay=323 
+  🇺🇸|美国-IEPL 02              gstatic=207ms   okx_http=200   okx_delay=421 
+  🇺🇸|美国-直连                   gstatic=225ms   okx_http=200   okx_delay=343 
+  🇺🇸|美国-中转 01                gstatic=248ms   okx_http=200   okx_delay=381 
+  🇺🇸|美国-中转 02                gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇺🇸|美国-家宽 01 5倍消耗           gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇺🇸|美国-家宽 02 5倍消耗           gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇺🇸|美国-进阶中转 01              gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇺🇸|美国-进阶中转 02              gstatic=DEAD    okx_http=200   okx_delay=805 
+  🇺🇸|美国-进阶IEPL 01            gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇺🇸|美国-进阶IEPL 02            gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇨🇦|加拿大-IEPL 01             gstatic=253ms   okx_http=200   okx_delay=414 
+  🇨🇦|加拿大-IEPL 02             gstatic=912ms   okx_http=200   okx_delay=413 
+  🇦🇺|澳洲 IEPL 01              gstatic=175ms   okx_http=200   okx_delay=290 
+  🇦🇺|澳洲 IEPL 02              gstatic=172ms   okx_http=200   okx_delay=292 
+  🇺🇦|乌克兰-IEPL 01             gstatic=309ms   okx_http=200   okx_delay=526 
+  🇺🇦|乌克兰-IEPL 02             gstatic=295ms   okx_http=200   okx_delay=552 
+  🇹🇷|土耳其-IEPL 01             gstatic=259ms   okx_http=200   okx_delay=498 
+  🇹🇷|土耳其-IEPL 02             gstatic=252ms   okx_http=200   okx_delay=519 
+  🇦🇪|阿联酋-IEPL 01             gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇦🇪|阿联酋-IEPL 02             gstatic=195ms   okx_http=200   okx_delay=359 
+  🇳🇬|尼日利亚-IEPL 01            gstatic=319ms   okx_http=200   okx_delay=633 
+  🇳🇬|尼日利亚-IEPL 02            gstatic=312ms   okx_http=200   okx_delay=607 
+  🇵🇭|菲律宾-IEPL 01 5倍消耗        gstatic=110ms   okx_http=200   okx_delay=185 
+  🇵🇭|菲律宾-IEPL 02 5倍消耗        gstatic=75ms    okx_http=200   okx_delay=146 
+  🇹🇭|泰国-IEPL 01              gstatic=127ms   okx_http=200   okx_delay=234 
+  🇹🇭|泰国-IEPL 02              gstatic=126ms   okx_http=200   okx_delay=211 
+  🇻🇳|越南-IEPL 01              gstatic=DEAD    okx_http=503   okx_delay=- {"message":"An error occurred in the delay test"} 
+  🇻🇳|越南-IEPL 02              gstatic=234ms   okx_http=200   okx_delay=170 
+  🇻🇳|越南家宽-IEPL 01            gstatic=111ms   okx_http=200   okx_delay=175 
+  🇻🇳|越南家宽-IEPL 02            gstatic=122ms   okx_http=200   okx_delay=177 
+  🇲🇾|马来西亚-IEPL 01            gstatic=84ms    okx_http=200   okx_delay=212 
+  🇲🇾|马来西亚-IEPL 02            gstatic=83ms    okx_http=200   okx_delay=206 
+  🇮🇳|印度-IEPL 01              gstatic=145ms   okx_http=200   okx_delay=283 
+  🇮🇳|印度-IEPL 02              gstatic=509ms   okx_http=200   okx_delay=420 
+  🇮🇩|印度尼西亚-IEPL 01           gstatic=136ms   okx_http=200   okx_delay=236 
+  🇮🇩|印度尼西亚-IEPL 02           gstatic=128ms   okx_http=200   okx_delay=501 
+  🇦🇷|阿根廷-IEPL 01             gstatic=DEAD    okx_http=200   okx_delay=706 
+  🇦🇷|阿根廷-IEPL 02             gstatic=450ms   okx_http=200   okx_delay=767 
+  🇧🇷|巴西-IEPL 01              gstatic=360ms   okx_http=200   okx_delay=639 
+  🇧🇷|巴西-IEPL 02              gstatic=363ms   okx_http=200   okx_delay=632 
+  小结：gstatic 可用 79/105；节点→OKX 可用 82 个 ['🇭🇰|香港家宽-直连', '🇭🇰|香港-IEPL 02', '🇭🇰|香港-IEPL 03', '🇭🇰|香港家宽-IEPL 01', '🇭🇰|香港家宽-IEPL 02', '🇭🇰|香港-进阶IEPL 01']
+
+[3] 本机 → 7897 → OKX（当前出口选择的实际效果）
+  rest     via7897 http=None t=4.8 URLError: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1000)> 
+Traceback (most recent call last):
+  File "C:\Users\A\AppData\Local\Temp\r79_egress_split_probe.py", line 104, in <module>
+    st, b, t, e = get(url, proxy=MIXED, timeout=15)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\A\AppData\Local\Temp\r79_egress_split_probe.py", line 28, in get
+    req = urllib.request.Request(url, headers=headers or {})
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\urllib\request.py", line 318, in __init__
+    self.full_url = url
+    ^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\urllib\request.py", line 344, in full_url
+    self._parse()
+  File "C:\Program Files\Python312\Lib\urllib\request.py", line 373, in _parse
+    raise ValueError("unknown url type: %r" % self.full_url)
+ValueError: unknown url type: '/api/v5/public/instruments?instType=SPOT&instId=BTC-USDT'

@@ -1,0 +1,63 @@
+==============================================================================
+[0] 探针时刻 2026-11-25 11:00:25
+==============================================================================
+
+[1] 本机 DNS 现状（复测污染是否仍在）
+  www.okx.com  -> ['169.254.0.2']
+  ws.okx.com   -> ['104.18.43.174', '172.64.144.82']
+  api.okx.com  -> gaierror:[Errno 11001] getaddrinfo failed
+
+[2] 逐节点 okx 测活（复用 provider 自己的 delay 探针，取样 6 个已判 OK 的节点）
+  🇭🇰|香港-进阶IEPL 01        http=200 {"delay":112}
+
+  🇭🇰|香港-IEPL 03          http=200 {"delay":166}
+
+  🇸🇬|新加坡-IEPL 01         http=200 {"delay":206}
+
+  🇯🇵|日本-IEPL 02          http=200 {"delay":111}
+
+  🇺🇸|美国-IEPL 01          http=200 {"delay":334}
+
+  🇹🇼|台湾-进阶IEPL 01        http=200 {"delay":108}
+
+
+[3] 绕过被污染 DNS：直连真 IP + SNI（本机出网，不走 7897）
+  104.18.43.174    SNI=on  FAIL 0.07s ConnectionResetError: [WinError 10054] 远程主机强迫关闭了一个现有的连接。
+  104.18.43.174    SNI=off FAIL 0.05s ValueError: check_hostname requires server_hostname
+  172.64.144.82    SNI=on  FAIL 0.09s ConnectionResetError: [WinError 10054] 远程主机强迫关闭了一个现有的连接。
+  172.64.144.82    SNI=off FAIL 0.24s ValueError: check_hostname requires server_hostname
+  169.254.0.2      污染 IP  FAIL 12.01s TimeoutError: timed out
+
+[4] curl 经 7897 的 CONNECT 原文（区分代理侧 vs 节点侧）
+  rc=35
+    * CONNECT tunnel: HTTP/1.1 negotiated
+    * allocate connect buffer
+    * Establish HTTP proxy tunnel to www.okx.com:443
+    > CONNECT www.okx.com:443 HTTP/1.1
+    > Host: www.okx.com:443
+    > User-Agent: curl/8.13.0
+    > Proxy-Connection: Keep-Alive
+    > 
+    < HTTP/1.1 200 Connection established
+    < 
+    * CONNECT phase completed
+    * CONNECT tunnel established, response 200
+    * schannel: disabled automatic use of client certificate
+    * ALPN: curl offers http/1.1
+    * schannel: failed to receive handshake, SSL/TLS connection failed
+    * closing connection #0
+
+[5] curl 直连 + --resolve 覆盖真 IP（本机真 IP 路径）
+  rc=35 
+[http=000 t=3.242066]
+
+
+[6] mihomo 策略组当前选择 对 okx 的实测（组级 delay，不改选择）
+  组 日本自动           now=🇯🇵|日本原生-IEPL 02        okx组测 http=200 delay=104
+  组 自动节点           now=🇭🇰|香港-IEPL 02          okx组测 http=200 delay=109
+  组 节点选择           now=🇭🇰|香港-IEPL 01          okx组测 http=503 delay=None
+  组 香港自动           now=🇭🇰|香港-IEPL 02          okx组测 http=200 delay=113
+
+[7] 本机监听端口（是否有其它可用代理入口，只列端口不判）
+
+本脚本零写入、不改选择、不改配置。

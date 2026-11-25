@@ -1,0 +1,24 @@
+账户数据对齐 2026-11-25T12:23:30+08:00  库=E:\新建文件夹\okx_quant_trading\data\trading.db 可读=True
+#342 equity_curve 末行=2026-11-25T12:23:11.836292 source=None avail=29.392522943201083
+      最后交易所实测=None avail=None 缺口=None USDT 距今=Nones
+      近 60min 来源分布=None gaps=['data_source_column_absent:实盘旧库未迁移，来源不可判']
+#172 account_history 同刻多写组=10 其中 rate 不同=10 gaps=[]
+      2026-11-25 04:33:49.023710 eq=29.42972295774041 rate=1.0 id=2026-11-25 04:33:49.0237
+      2026-11-25 04:33:49.023710 eq=29.42972295774041 rate=0.0 id=2026-11-25T04:33:49.0237
+      2026-11-25 04:33:34.942698 eq=29.42749606021334 rate=0.0 id=2026-11-25T04:33:34.9426
+#344 暂停面一致=None（可比 1/2 张，KillSwitch 武装另计＝True）
+      risk_status=True (ok, 3.814546585083008s) global_state=False (ok, 20.393209218978882s, authority=None) kill_switch=True (ok, 27870.591997623444s)
+#341 可达性判定=ip_not_whitelisted 出口=config_okx_proxy 分母=3 试=['config_okx_proxy', 'env_https_proxy', 'direct'] 上次落盘（1819.0078394412994s 前） gaps=['api_key_ip_whitelist_rejected:50110 on config_okx_proxy']
+#345 预算分母=52.0 基准=29.42972295774041（account_history:2026-11-25 04:33:49.023710）比值=1.7669 ＝config常量=True 单笔上限=1.04 gaps=[]
+#350 资金流事件=118 次 合计=-1023.113389 未吸收=177.70502（已吸收=-1200.818409）基准原地不动最长=13 行 扫描=1243 行（2026-09-07 14:24:09.245741→2026-11-25 04:04:25.412421） gaps=[]
+      2026-11-21 04:02:53.279312 flow=1.434943 equity=144.409238 上限=100.0(post_event_equity) 可吸收=True 基准 153.22593640109147→154.66087989921078 该行 okx_total_pnl=-10.251641433539447
+      2026-11-22 08:32:41.405054 flow=8.862381 equity=154.515337 上限=100.0(post_event_equity) 可吸收=True 基准 154.66087989921078→163.52326069808933 该行 okx_total_pnl=-9.007923693264814
+      2026-11-22 22:28:13.826410 flow=-121.726892 equity=0.528909 上限=100.0(post_event_equity) 可吸收=False 基准 163.52326069808933→163.52326069808933 该行 okx_total_pnl=-162.99435133851804
+      2026-11-24 00:13:56.089969 flow=29.456908 equity=29.998963 上限=100.0(post_event_equity) 可吸收=True 基准 0.5291131401065781→29.986020798778327 该行 okx_total_pnl=0.012941874931133412
+#351 基准跳变=134 次 无解释=26 次 ['2026-11-13 08:12:56.369571', '2026-11-23 11:27:50.672882', '2026-11-24 01:14:11.362351', '2026-11-24 08:16:11.800808']
+#346 peak=0 回撤=None 窗内(72h)最大实测=None 超窗界=None 扫描=None 行 未吸收资金流=None gaps=['peak_equity_zero:锚点未建立，回撤不可判']
+#347 account_history 末行=2026-11-25 04:33:49.023710 equity_curve 末行=2026-11-25T12:23:11.836292 滞后=28162.8s 冻结=True 门槛=300.0s gaps=[]
+#352 权益基准已建立=False 证据=['current_equity=0.0', 'peak_equity=effective_peak=0', 'available_balance=None', "pause_reason='Equity baseline unavailable; trading remains paused'"] 文件龄=3.814546585083008s gaps=['equity_baseline_never_established:账户数字全是占位 0，不是读数']
+#353 risk_budget_state 形状=adaptive_risk_budget snapshots=None 记录时戳=2026-11-25T12:23:16.417355
+缺口计数=4
+分歧：#172 同刻双写且 rate 口径不同：10 组；#344/#298 一致性不可判：global_state 落盘值与 risk_status 相反且无权威源（global_state=False risk_status=True）；#341 出口可达但 API key IP 白名单拒绝：只有操作者能在控制台解；#345 风险预算分母与账户不符：state total_equity=52.0 实测=29.42972295774041（比值 1.7669），单笔上限=1.04 USDT；#350 外部资金流未被对账基准吸收：未吸收合计 177.70502 USDT（事件 118 次，基准原地不动最长 13 行），这段时间的 okx_total_pnl 里含着本金；#351 对账基准 initial_capital 在 1243 行里换了 134 次值，其中 26 次资金流解释不了（最近一次 2026-11-24 08:16:11.800808：0.5288161220934567 → 30.02837436625019）；#352 引擎从未建立权益基准，盘上账户数字是占位 0 而非读数：current_equity=0.0 peak=0 daily_pnl=0.0（文件 3.814546585083008s 前）；#347 account_history 已冻结：末行比 equity_curve 落后 28162.8s（门槛 300.0s）

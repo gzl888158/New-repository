@@ -1,0 +1,164 @@
+==============================================================================
+账户数据对齐 / 激进交易前置体检   本地时刻 2026-11-25 10:48:36   epoch 1795574916.693
+==============================================================================
+
+[1] 状态文件新鲜度（mtime / 距今秒 / 字节）
+    kill_switch_state.json             11-25 04:38:59     22177s      5807
+    risk_status.json                   11-25 10:48:31         4s      1976
+    risk_gate_status.json              11-25 10:48:13        23s       375
+    global_state.json                  11-25 10:48:34         1s       643
+    position_state.json                11-25 10:48:13        23s       428
+    heartbeat.json                     11-25 10:48:29         7s       171
+    health_status.json                 11-25 10:48:36         0s      1057
+    enterprise_sync_state.json         11-25 10:46:38       118s      3790
+    equity_monitor_state.json          11-25 10:48:27         8s      4504
+    risk_budget_state.json             11-25 10:48:08        28s      1175
+    capital_utilization_state.json     11-25 10:48:17        19s      3800
+    utilization_engine_state.json      11-25 10:48:22        14s       355
+    observability_stats.json           11-25 10:48:13        23s    160764
+    signal_flow_stats.json             11-25 04:33:36     22500s     22239
+    account_status.json                ABSENT                -1s         0
+    startup_status.json                11-25 10:47:11        85s       128
+    intervention_history.json          11-24 17:57:35     60661s     19419
+
+[1b] 存活 ≠ 可用：心跳 / 同步健康 / 进程内信号计数
+    heartbeat.json      {"pid": 66360, "start_time": "2026-11-24T17:57:09.470523", "last_update": "2026-11-25T10:48:29.186573", "uptime_seconds": 60679.7, "thread_count": 24, "status": "running"}
+    startup_status.json {"phase": "running", "time": "2026-11-25 10:47:11", "pid": 63544, "restart_count": 0, "uptime_seconds": 60607}
+    health_status.json  {"overall_score": 69.4, "overall_level": "warning", "timestamp": "2026-11-25T10:48:36.345364", "components": {"cpu": {"score": 0}, "memory": {"score": 46.8}, "api": {"score": 100.0}, "redis": {"score": 100}, "data_cleaner": {"score": 100.0}}, "data_cleaner": {"status": "healthy", "db_size_mb": 90.1, "total_runs": 120, "total_deleted_rows": 56453, "total_archived_rows": 4, "total_freed_bytes": 290816, "last_tier_runs": {"tier1": {"last_run": "2026-11-25T10:42:29.254594", "overdue": false}, "tier2": {"last_run": "2026-11-25T10:27:28.838741", "overdue": false}, "tier3": {"last_run": "2026-11-25T0
+    enterprise_sync     {"version_map": {"4122679864153845761": 878, "4122679346845167617": 878, "4122256524192755713": 878, "4122234701933686785": 878, "4121565613641150466": 878, "4121500573139447809": 878, "4120843552866152450": 878, "4120745803638353921": 878, "4120581173783801857": 878, "4120580203825836033": 878, "4118863096000000007": 878, "4118614981208682497": 878, "4117157638004518913": 878, "4117155090719813633": 878, "4117145096666460161": 878, "4117141538084728841": 878, "4117134207246643202": 878, "4117105685744562177": 878, "4117043029922787329": 878, "4117042892416724993": 878, "4117040181587718145": 878, "4117039459597004801": 878, "4117039048857202689": 878, "4117037366437982209": 878, "4116676493856976898": 878, "4116632300388331521": 878, "4116611162807447553": 878, "4116577229311029249": 878, "4116522236113563651": 878, "4116517331395129345": 878, "4116487931035365377": 878, "41164651464016
+    equity_monitor      {"peak_equity": 30.037272419744397, "peak_equity_time": "2026-11-24T07:56:43.259332", "trough_equity": 29.334681033683975, "max_drawdown_pct": 0.02339065199537187, "last_known_equity": 29.42481821018717, "last_known_upl": 0.0, "sma_short": 29.424818210187173, "sma_long": 29.424818210187173, "ema": 29.42481821018908, "current_mode": "normal", "mode_start_time": "2026-11-22T22:02:41.385332", "emergency_low_watermark": 0.0, "account_tier": "nano", "crossed_milestones": [50, 100, 200], "last_milesto
+    observability 顶层键: ['last_update', 'signal_flow', 'regime_gate', 'perception', 'ops_self_heal', 'auto_optimization', 'top_level_agi', 'agi_orchestrator', 'agi_decision_history']
+
+[2] 交易闸门（当前是否允许下单）
+    KillSwitch 原文: {"enabled": true, "reason": "realtime_risk risk_margin value=1.0000 threshold=0.7000 level=emergency", "enabled_by": "risk_monitor:margin", "triggered_at": "2026-11-25T04:38:59.464826", "history": [{"action": "enable", "reason": "测试暂停", "by": "", "at": "2026-09-11T20:47:42.236103"}, {"action": "enable", "reason": "测试暂停", "by": "", "at": "2026-09-11T20:47:42.239694"}, {"action": "disable", "reason": "开启交易", "by": "ops", "at": "2026-09-11T21:15:08.317918"}, {"action": "enable", "reason": "dashboard_web", "by": "dashboard", "at": "2026-09-14T15:17:48.106051"}, {"action": "disable", "reason": "dashboard_web", "by": "dashboard", "at": "2026-09-14T15:53:09.058744"}, {"action": "enable", "reason": "auto_trip: equity_monitor_emergency", "by": "auto", "at": "2026-09-18T21:55:24.337951"}, {"action": "disable", "reason": "手动解除（权益已恢复 NORMAL，恢复开仓）", "by": "ops", "at": "2026-09-19T01:09:30.000000"}, {
+    risk_status 原文: {"current_equity": 29.42481821018717, "peak_equity": 156.97316417947096, "effective_peak": 29.65605802231273, "initial_capital": 29.654723533112616, "max_drawdown": 0.12, "daily_max_loss": 0.03, "hourly_max_loss": 0.01, "weekly_max_loss": 0.08, "is_paused": true, "pause_reason": "[干预·dashboard_web] operator_r76_restart_reassert", "pause_time": "2026-11-24T17:57:45.558171", "last_resume_time": null, "tier_triggered": {"1": false, "2": false, "3": false}, "tier_thresholds": {"tier1": 0.1, "tier2": 0.15, "tier3": 0.2}, "consecutive_losses": 0, "daily_pnl": 0.021569428498899867, "hourly_pnl": 0.0, "weekly_pnl": -0.22990532292544685, "current_drawdown": 0.007797388714021966, "last_update": "2026-
+    KillSwitch   enabled=True  since=?  enabled_by=risk_monitor:margin
+    risk_status  is_paused=True  drawdown=0.007797388714021966  peak=29.65605802231273  updated=?
+    global_state {"state": {"system.health": "healthy", "system.uptime": "2026-07-22T13:23:00.239363", "trading.enabled": true, "trading.paused": false, "trading.total_positions": 0, "trading.active_symbols": [], "risk.level": "NORMAL", "risk.drawdown_pct": 0.0, "risk.circuit_breaker_active": false, "account.equity"
+    risk_gate    {"l4": {"daily_trades": 0, "daily_pnl": 0, "consecutive_losses": 0, "leverage_reduction_active": false, "trading_paused": false, "pause_reason": "", "pause_started_at": 0.0}, "l5": {"emergency_triggered": false, "emergency_reason": "", "trigger_time": null, "cooldown_seconds": 300, "last_data_age": 
+
+[3] 本地声称（这些是要和交易所对齐的对象）
+    position_state.json 持仓 0 个
+
+    account_history 最近 5 行:
+       {"id": "2026-11-25 04:33:49.023710", "total_equity": 29.42972295774041, "available_balance": 22.117960063878993, "used_margin": 0.0, "unrealized_pnl": 0.0, "margin_rate": 1.0, "timestamp": "2026-11-25 04:33:49.023710"}
+       {"id": "2026-11-25T04:33:49.023710", "total_equity": 29.42972295774041, "available_balance": 22.117960063878993, "used_margin": 0.0, "unrealized_pnl": 0.0, "margin_rate": 0.0, "timestamp": "2026-11-25 04:33:49.023710"}
+       {"id": "2026-11-25T04:33:34.942698", "total_equity": 29.42749606021334, "available_balance": 22.117960063878993, "used_margin": 0.0, "unrealized_pnl": 0.0, "margin_rate": 0.0, "timestamp": "2026-11-25 04:33:34.942698"}
+       {"id": "2026-11-25T04:33:09.537742", "total_equity": 29.423930568772924, "available_balance": 22.117960063878993, "used_margin": 0.0, "unrealized_pnl": 0.0, "margin_rate": 0.0, "timestamp": "2026-11-25 04:33:09.537742"}
+       {"id": "2026-11-25T04:32:53.151124", "total_equity": 29.427495292811535, "available_balance": 22.117960063878993, "used_margin": 0.0, "unrealized_pnl": 0.0, "margin_rate": 0.0, "timestamp": "2026-11-25 04:32:53.151124"}
+
+    equity_curve 最近 3 行:
+       {"timestamp": "2026-11-25T10:47:50.311274", "total_equity": 29.392522943201083, "available_balance": 29.392522943201083, "used_margin": 0.0, "unrealized_pnl": 0.0, "realized_pnl": 20.655757926282153, "win_rate": 0.5741626794258373, "total_trades": 209}
+       {"timestamp": "2026-11-25T10:46:46.213673", "total_equity": 29.392522943201083, "available_balance": 29.392522943201083, "used_margin": 0.0, "unrealized_pnl": 0.0, "realized_pnl": 20.655757926282153, "win_rate": 0.5741626794258373, "total_trades": 209}
+       {"timestamp": "2026-11-25T10:45:39.778192", "total_equity": 29.392522943201083, "available_balance": 29.392522943201083, "used_margin": 0.0, "unrealized_pnl": 0.0, "realized_pnl": 20.655757926282153, "win_rate": 0.5741626794258373, "total_trades": 209}
+
+    position_history 最近 6 行:
+       {"id": "ZHIPU-USDT-SWAP:long:2026-11-23T01:17:18.874216", "symbol": "ZHIPU-USDT-SWAP", "side": "long", "quantity": 0.01, "avg_cost": 39.41, "mark_price": 39.4, "unrealized_pnl": -0.0001, "margin": 0.1313666666666667, "leverage": 3, "timestamp": "2026-11-23 01:17:18.874216"}
+       {"id": "PIEVERSE-USDT-SWAP:long:2026-11-22T21:46:55.211985", "symbol": "PIEVERSE-USDT-SWAP", "side": "long", "quantity": 10.0, "avg_cost": 3.2, "mark_price": 2.9667, "unrealized_pnl": -23.330000000000027, "margin": 14.811546419999999, "leverage": 20, "timestamp": "2026-11-22 21:46:55.211985"}
+       {"id": "PIEVERSE-USDT-SWAP:long:2026-11-22T21:46:39.337312", "symbol": "PIEVERSE-USDT-SWAP", "side": "long", "quantity": 10.0, "avg_cost": 3.2, "mark_price": 3.0265, "unrealized_pnl": -17.350000000000023, "margin": 15.110103899999999, "leverage": 20, "timestamp": "2026-11-22 21:46:39.337312"}
+       {"id": "PIEVERSE-USDT-SWAP:long:2026-11-22T21:46:15.308244", "symbol": "PIEVERSE-USDT-SWAP", "side": "long", "quantity": 10.0, "avg_cost": 3.2, "mark_price": 3.1674, "unrealized_pnl": -3.2599999999999962, "margin": 15.81403635, "leverage": 20, "timestamp": "2026-11-22 21:46:15.308244"}
+       {"id": "PIEVERSE-USDT-SWAP:long:2026-11-22T21:45:57.438676", "symbol": "PIEVERSE-USDT-SWAP", "side": "long", "quantity": 10.0, "avg_cost": 3.2, "mark_price": 3.1883, "unrealized_pnl": -1.1700000000000266, "margin": 15.918065995000001, "leverage": 20, "timestamp": "2026-11-22 21:45:57.438676"}
+       {"id": "PIEVERSE-USDT-SWAP:long:2026-11-22T21:45:38.586697", "symbol": "PIEVERSE-USDT-SWAP", "side": "long", "quantity": 10.0, "avg_cost": 3.2, "mark_price": 3.1878, "unrealized_pnl": -1.2199999999999989, "margin": 15.91541028, "leverage": 20, "timestamp": "2026-11-22 21:45:38.586697"}
+
+    active_orders: [{"n": 0}]
+    stop_loss_state: [{"strategy_name": "trend", "symbol": "ETH-USDT-SWAP", "state_json": "{\"entry_price\": 1733.6, \"direction\": \"short\", \"quantity\": 0.019000000000000003, \"entry_time\": {\"__dt__\": \"2026-11-20T23:03:13.229338\"}, \"initial_stop\": 1768.272, \"current_stop\": 1768.272, \"peak_price\": 1733.6, \"trough_price\": 1733.6, \"breakeven_activated\": false, \"trailing_activated\": false, \"tp_target
+    profit_lock_state: []
+    pnl_reconciliation 最近 4 行:
+       {"id": "d34d2764-422b-4272-87c1-dd53957f9470", "initial_capital": 30.02837436625019, "okx_equity": 29.368542353069223, "okx_total_pnl": -0.6598320131809672, "db_realized_pnl": 0.04424850544870296, "unrealized_pnl": 0.0, "discrepancy": -0.7040805186296701, "unattributed": -0.7040805186296701, "timest
+       {"id": "80f96cb9-a852-4407-8333-fdc327045c5e", "initial_capital": 30.02837436625019, "okx_equity": 29.42075104484493, "okx_total_pnl": -0.60762332140526, "db_realized_pnl": 0.04424850544870296, "unrealized_pnl": 0.0, "discrepancy": -0.6518718268539629, "unattributed": -0.6518718268539629, "timestamp
+       {"id": "76e22199-563a-4675-9c0a-471c27715aa5", "initial_capital": 30.02837436625019, "okx_equity": 29.41595891182961, "okx_total_pnl": -0.6124154544205815, "db_realized_pnl": 0.04424850544870296, "unrealized_pnl": 0.0, "discrepancy": -0.6566639598692845, "unattributed": -0.6566639598692845, "timesta
+       {"id": "feb14a05-e324-41f0-b511-c31e92d90ca9", "initial_capital": 30.02837436625019, "okx_equity": 29.333543317494414, "okx_total_pnl": -0.694831048755777, "db_realized_pnl": 0.04424850544870296, "unrealized_pnl": 0.0, "discrepancy": -0.7390795542044799, "unattributed": -0.7390795542044799, "timesta
+
+    trade_records 最后一笔 / 今日笔数:
+       [{"id": "81f84e3c-5de6-4c6a-b740-a20f86527f08", "symbol": "ZHIPU-USDT-SWAP", "strategy_name": "sync", "side": "long", "order_type": "", "quantity": 0.01, "price": 39.41, "filled_price": 39.4, "leverage": 3, "margin": 0.1313666666666667, "pnl": -0.000297, "pnl_percent": -0.22608475006343562, "status"
+       今日(date 谓词)=[{"n": 0}]  昨日=[{"n": 0}]  最后时间戳=[{"last": "2026-11-23 01:17:18.869074"}]
+       create_time 列型样例=[{"create_time": "2026-11-23 01:17:18.869074", "t": "text"}, {"create_time": "2026-11-22 07:54:52.371741", "t": "text"}, {"create_time": "2026-11-21 02:36:12.144636", "t": "text"}]
+
+    orders.db 状态分布: [{"status": "rejected", "n": 11129}, {"status": "filled", "n": 1739}, {"status": "cancelled", "n": 524}]
+    orders.db 非终态挂单: []
+    orders.db 最后一笔: [{"last": "2026-11-21 10:56:08", "n": 13392}]
+
+[4] 看板 :8080 只读出口
+    /api/dashboard/health              HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+    /api/dashboard/account             HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+    /api/system/health_status          HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+    /api/risk/status                   HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+    /api/positions                     HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+    /api/orders/open                   HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+    /api/system/boot_fingerprint       HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+    /api/system/clock_skew             HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+    /api/config/file_status            HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+    /api/adaptive_tuning/audit         HTTP 401 {"error":"Missing or invalid Authorization header"}
+
+
+[5] 交易所可达性（DNS / TCP / TLS / HTTP 分态）  探针时刻 2026-11-25 10:48:36 (epoch 1795574916.846)
+    okx rest   dns=['169.254.0.2']
+       via 7897  http=000 t=4.312540  rc=35 
+       direct    http=000 t=10.016690  rc=28 
+    ws host    dns=['104.18.43.174', '172.64.144.82']
+       via 7897  http=000 t=3.359874  rc=35 
+       direct    http=000 t=0.283437  rc=35 
+
+[6] 进攻性相关配置现值（config.yaml，只读）
+    risk.max_single_order_usd = 100
+    关键词扫描命中 134 个：
+       currencies.tier1_settings.leverage_min                         2
+       currencies.tier1_settings.leverage_max                         5
+       currencies.tier1_settings.leverage_default                     3
+       currencies.tier2_settings.leverage_min                         3
+       currencies.tier2_settings.leverage_max                         5
+       currencies.tier2_settings.leverage_default                     5
+       currencies.tier3_settings.leverage_min                         2
+       currencies.tier3_settings.leverage_max                         5
+       currencies.tier3_settings.leverage_default                     3
+       currencies.symbol_overrides.ARB.leverage_min                   3
+       currencies.symbol_overrides.ARB.leverage_max                   5
+       currencies.symbol_overrides.ARB.leverage_default               4
+       trade_cost.default_level                                       "Lv1"
+       execution.leverage_cache_ttl_sec                               1800
+       strategy_engine.market_drawdown_aggressive                     0.05
+       strategy_engine.vol_calm_to_aggressive                         0.25
+       risk.max_single_order_usd                                      100
+       risk.max_single_order_ratio                                    0.8
+       strategies.arbitrage.leverage                                  5
+       strategies.arbitrage.hedge_leverage                            5
+       strategies.arbitrage.min_signal_quality                        0.45
+       strategies.arbitrage.kelly_enabled                             true
+       strategies.arbitrage.kelly_fraction                            0.25
+       strategies.arbitrage.risk_lock_quality_boost                   0.1
+       strategies.grid.min_signal_quality                             0.45
+       strategies.grid.min_signal_interval                            30
+       strategies.grid.leverage                                       1.0
+       strategies.scalping.min_signal_quality                         0.35
+       strategies.scalping.risk_lock_quality_boost                    0.1
+       strategies.scalping.max_single_trade_loss_usdt                 0.5
+       strategies.scalping.max_single_position_margin_pct             0.25
+       strategies.spot_grid.min_signal_quality                        0.2
+       strategies.spot_martingale.min_signal_quality                  0.3
+       strategies.trend.min_signal_quality                            0.4
+       strategies.ema_trend.min_signal_quality                        0.35
+       strategies.ema_trend.leverage                                  5
+       strategies.donchian_breakout.min_signal_quality                0.35
+       strategies.donchian_breakout.leverage                          5
+       strategies.donchian_breakout.risk_lock_quality_boost           0.1
+       strategies.sniper.min_signal_quality                           0.35
+       strategies.sniper.leverage                                     5
+       strategies.momentum_rotation.min_signal_quality                0.35
+       strategies.momentum_rotation.leverage                          5
+       strategies.bollinger_mean_reversion.min_signal_quality         0.35
+       strategies.bollinger_mean_reversion.leverage                   3
+
+[7] 本轮探针自证：写入者计数应为 0
+    data/ 目录 60 秒内新建文件检查（只报不判）
+    60s 内被改动的文件 31 个: alert_delivery.jsonl, algo_orders\algo_monitor.json, capital_utilization_state.json, coordination\state.json, equity_monitor_state.json, global_state.json, grid_adaptive_state.json, health_status.json, heartbeat.json, logs\system_2026-11-25.log, metric_snapshots\snapshot_1795574862.json, metrics_pipeline.jsonl, monitor_status.json, observability_stats.json
+
+探针结束（本脚本自身不写任何文件）

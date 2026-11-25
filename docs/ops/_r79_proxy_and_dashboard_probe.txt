@@ -1,0 +1,31 @@
+========================================================================
+[A] 本机代理控制器 127.0.0.1:39797（mihomo）出口健康，只读
+    /versions -> 404 "404 page not found\n"
+    策略组 5 个：
+       GLOBAL                     now=节点选择               all=                           成员=109
+       日本自动                       now=🇯🇵|日本原生-直连         all=                           成员=11
+       自动节点                       now=🇭🇰|香港-进阶IEPL 02    all=                           成员=103
+       节点选择                       now=🇭🇰|香港-IEPL 01      all=                           成员=106
+       香港自动                       now=🇭🇰|香港-进阶IEPL 02    all=                           成员=14
+    对 4 个当前选中节点做 http://www.gstatic.com/generate_204 测活：
+       节点选择                   http=503 "{\"message\":\"An error occurred in the delay test\"}\n"
+       🇭🇰|香港-IEPL 01          http=503 "{\"message\":\"An error occurred in the delay test\"}\n"
+       🇭🇰|香港-进阶IEPL 02        http=503 "{\"message\":\"An error occurred in the delay test\"}\n"
+       🇯🇵|日本原生-直连             http=503 "{\"message\":\"An error occurred in the delay test\"}\n"
+    经 PROXY 组走 https://www.okx.com/api/v5/public/time 的结果由上一轮 curl 给出（rc=35）
+
+[B] 看板 :8080 带鉴权只读出口
+    从 config.yaml 取到 token（键名 notification.channels.telegram.auth_token，长度 21，值不打印）
+    鉴权头是否可用: True
+    /api/dashboard/health            401 {"error":"Invalid token"} 
+    /api/dashboard/account           401 {"error":"Invalid token"} 
+    /api/system/health_status        401 {"error":"Invalid token"} 
+    /api/risk/status                 401 {"error":"Invalid token"} 
+    /api/positions                   401 {"error":"Invalid token"} 
+    /api/orders/open                 401 {"error":"Invalid token"} 
+    /api/system/boot_fingerprint     401 {"error":"Invalid token"} 
+    /api/system/clock_skew           401 {"error":"Invalid token"} 
+    /api/config/file_status          401 {"error":"Invalid token"} 
+    /api/adaptive_tuning/audit       401 {"error":"Invalid token"} 
+    /api/account/positions           401 {"error":"Invalid token"} 
+    /api/dashboard/risk              401 {"error":"Invalid token"} 

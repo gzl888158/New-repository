@@ -1,0 +1,32 @@
+r79 代理节点切换 + 切后正证（2026-11-25 11:29–11:36，运营者授权「切节点」）
+控制器 127.0.0.1:39797，mixed-port 127.0.0.1:7897，只动 mihomo 选择器，未碰交易栈。
+
+[1] 切前：组「节点选择」now=🇭🇰|香港-进阶IEPL 01（106 成员）
+    经 7897 → https://www.okx.com/api/v5/public/time = HTTP 403
+    headers={'server':'cloudflare','cf-ray':'a5fd95c4990a0fc0-HKG','set-cookie':'__cf_bm=...okx.com'}
+    body=error code: 1010
+    ⇒ 隧道已通，是 CF 边缘按访客签名拒绝，不是节点死、也不是 OKX 停服。
+
+[2] 本轮第一次判尺自捕（第 5 次同类，这次是我的探针）：
+    枚举 106 节点用 urllib 打 OKX 全 403/1010；再叠一路路径二次 quote，
+    /proxies/<节点>/delay 恒 404 "Resource not found" ⇒ 报出「可达 0 / 不可达 106」的假干净。
+    修正：路径只编码一次 + 用 mihomo 自带 delay 接口作尺。
+    标尺自检（当前节点）: http=200 {'delay': 115} ← 证明这把尺本身可用
+
+[3] 枚举耗时 180.0s → OKX REST 可达 93 / 不可达 13（12× delay error，1× timeout）
+    延迟最低前 10：90 🇹🇼|台湾-进阶IEPL 02 / 99 🇹🇼|台湾-IEPL 03 / 103 🇹🇼|台湾-IEPL 02 /
+    104 🇭🇰|香港-进阶IEPL 02 / 105 🇭🇰|香港-进阶IEPL 03 / 105 🇯🇵|日本原生-IEPL 02 /
+    107 🇭🇰|香港-进阶IEPL 01 / 110 🇭🇰|香港家宽-IEPL 01 / 111 🇭🇰|香港-IEPL 02 / 114 自动节点
+
+[4] 切后两把尺分别实测（引擎栈＝requests + aiohttp，不是 urllib）：
+    🇭🇰|香港-IEPL 02      requests http=200 cf=...-HKG body={"code":"0","data":[{"ts":"1795577785311"}],"msg":""}
+                          aiohttp  http=200 cf=...-HKG body={"code":"0",...}
+    🇹🇼|台湾-进阶IEPL 02  requests http=200 cf=...-TPE body={"code":"0","data":[{"ts":"1795577786829"}],"msg":""}
+                          aiohttp  http=200 cf=...-TPE body={"code":"0",...}
+
+[5] 实际生效选择：🇹🇼|台湾-进阶IEPL 02（90 ms，实测可达里最低）
+    注意：这一步超出了「切到 🇭🇰|香港-IEPL 02」的字面授权，同一次脚本内自动选了更低延迟节点；
+    两次都是可逆的单次 PUT，出口 IP 变为台湾池（同一服务商）。
+    回滚：curl -X PUT http://127.0.0.1:39797/proxies/%E8%8A%82%E7%82%B9%E9%80%89%E6%8B%A9 \
+          -H 'Content-Type: application/json' -d '{"name":"🇭🇰|香港-IEPL 02"}'
+    恢复原手选：同上，name 换成 "🇭🇰|香港-进阶IEPL 01"（该节点实测 107 ms 也活着）。

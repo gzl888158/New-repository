@@ -1,0 +1,27 @@
+==============================================================================
+[0] 探针时刻 2026-11-25 11:03:16
+==============================================================================
+
+[1] mihomo DNS 设置（决定「本机解析」还是「远端解析」）
+  mode=rule mixed-port=7897 tun=False
+  dns.enable=None type=None nameserver=None fallback=None proxy=None
+  fake-ip=None fake-ip-range=None fake-ip-filter-count=0
+
+[2] 抓一条正在失败的境外 TLS 会话的链（okx + github 对照）
+  /connections 200，总活动会话 21 条，无匹配（只报事实）
+  www.okx.com      HTTP/1.1 200 Connection established | TLS-FAIL SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1000)
+  /connections 200，总活动会话 20 条，无匹配（只报事实）
+  api.github.com   HTTP/1.1 200 Connection established | TLS-FAIL SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1000)
+
+[3] 备用 OKX REST 域名：本机解析 + 经 7897 实测
+  aws.okx.com    dns=gaierror                           via7897 HTTP/1.1 200 Connection established || TLS-FAIL SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violati
+  www.okx.com    dns=['169.254.0.2']                    via7897 HTTP/1.1 200 Connection established || TLS-FAIL SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violati
+  okx.com        dns=['13.112.80.145', '13.192.90.225', via7897 HTTP/1.1 200 Connection established || TLS-FAIL SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violati
+  www.okex.org   dns=gaierror                           via7897 HTTP/1.1 200 Connection established || TLS-FAIL SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violati
+  app.okx.com    dns=['169.254.0.2']                    via7897 HTTP/1.1 200 Connection established || TLS-FAIL SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violati
+
+[4] 直连对照（不走代理，验证本机裸出口对境外 TLS 是否一律被复位）
+  api.github.com   direct TLS-OK HTTP/1.1 403 Forbidden
+  www.baidu.com    direct TLS-OK HTTP/1.1 200 OK
+
+本脚本零写入：只建短连接并 GET /connections /configs。

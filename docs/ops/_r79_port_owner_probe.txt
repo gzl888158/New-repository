@@ -1,0 +1,23 @@
+==============================================================================
+[0] 探针时刻 2026-11-25 11:05:10
+==============================================================================
+
+[1] 本机 127.0.0.1 监听端口 → PID → 进程名（找 7897 的属主，以及候选代理口）
+   :0      1032/services.exe,1040/lsass.exe,1348/svchost.exe,1620/svchost.exe,2628/svchost.exe,36032/spoolsv.ex
+
+[2] 7897 的失败形态：HTTP 明文 vs HTTPS 隧道（境外 + 境内对照）
+   7897 境外 HTTP     http=204 t=0.2s
+   7897 境外 HTTPS    FAIL t=4.0s URLError: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of 
+   7897 境内 HTTPS    http=200 t=0.1s
+
+[3] 其它候选代理口逐个测（只测本机监听中的疑似端口，不猜端口）
+   疑似代理属主端口: [0]
+   :0      境外HTTPS FAIL t=0.0s URLError: <urlopen error [WinError 10049] 在其上下文中，该请求的地址无效。>
+
+[4] 39797 控制器身份与 DNS/嗅探开关（/configs 全量里筛关键词）
+   /version: {"meta":true,"version":"1.10.0"}
+
+   mode=rule  mixed-port=7897  port=0  socks-port=0  redir-port=0  tproxy-port=0  allow-lan=True  log-level=info  unified-delay=True  tcp-concurrent=False
+   sniffing = false
+
+本脚本零写入、不改选择。

@@ -1,0 +1,65 @@
+DASHBOARD_TOKEN 取自 .env，长度 32（值不打印）
+
+========================================================================
+[A] 看板 :8080 鉴权只读读数   2026-11-25 10:50:56
+========================================================================
+
+  /api/dashboard/account           200
+     {"available_balance":22.12,"data_age_seconds":22631.126046,"equity_change_24h":-0.54,"equity_change_24h_pct":-0.0182,"frozen_balance":0.0,"health_level":"normal","is_stale":true,"maintenance_margin":0.0,"margin_ratio":1.0,"margin_utilization":0.0,"realized_pnl_today":0.0,"timestamp":"2026-11-25 04:33:49.023710","total_equity":29.43,"total_pnl_pct":0.0,"unrealized_pnl":0.0,"used_margin":0.0} 
+
+  /api/dashboard/positions         200
+     {"distribution":{"by_leverage":{},"by_risk_level":{},"by_side":{},"by_strategy":{},"by_symbol":{}},"positions":[],"spot_holdings":[],"summary":{"avg_leverage":0.0,"concentration_ratio":0.0,"danger_positions":0,"dust_count":0,"dust_notional":0,"long_count":0,"short_count":0,"spot_notional":0,"spot_positions":0,"total_margin":0,"total_notional":0,"total_positions":0,"total_unrealized_pnl":0,"warning_positions":0},"timestamp":"2026-11-25T10:51:00.490589"} 
+
+  /api/dashboard/risk              200
+     {"account_health":{"available_balance":22.12,"level":"normal","margin_ratio":1.0,"total_equity":29.43},"gauges":{"concentration":{"danger":50,"label":"\u6301\u4ed3\u96c6\u4e2d\u5ea6","max":100,"value":0.0,"warning":30},"drawdown":{"danger":25,"label":"\u5f53\u524d\u56de\u64a4","max":100,"value":0.8,"warning":15},"liquidation":{"danger":60,"label":"\u6e05\u7b97\u98ce\u9669","max":100,"value":0.0,"warning":40},"margin":{"danger":85,"label":"\u4fdd\u8bc1\u91d1\u4f7f\u7528\u7387","max":100,"value":0.0,"warning":70},"risk_score":{"danger":70,"label":"\u7efc\u5408\u98ce\u9669\u8bc4\u5206","max":100,"value":0.4,"warning":45},"volatility":{"danger":120,"label":"\u5e74\u5316\u6ce2\u52a8\u7387","max":
+
+  /api/dashboard/health            200
+     {"engine":"DashboardEngine v2.1","status":"ok","timestamp":"2026-11-25T10:51:07.692806"} 
+
+  /api/dashboard/full              200
+     {"account":{"available_balance":22.12,"data_age_seconds":22638.745154,"equity_change_24h":-0.54,"equity_change_24h_pct":-0.0182,"frozen_balance":0.0,"health_level":"normal","is_stale":true,"maintenance_margin":0.0,"margin_ratio":1.0,"margin_utilization":0.0,"realized_pnl_today":0.0,"timestamp":"2026-11-25 04:33:49.023710","total_equity":29.43,"total_pnl_pct":0.0,"unrealized_pnl":0.0,"used_margin":0.0},"active_alerts":{"alerts":[],"summary":{"critical":0,"info":0,"total":0,"warning":0},"timestamp":"2026-11-25T10:51:09.394640"},"capital_efficiency":{"add_pool_usage":0.0,"base_pool_usage":0.0,"deployed_capital":0.0,"efficiency_ratio":0.0,"idle_capital":22.12,"idle_capital_cost":0.0111,"last_reb
+
+  /api/config/file_status          200
+     {"checked_at":"2026-11-25T10:51:09","config_yaml":{"age_s":244909.87927865982,"exists":true,"mtime":"2026-11-22T14:49:19","mtime_ns":1795330159660277300,"path":"E:\\\u65b0\u5efa\u6587\u4ef6\u5939\\okx_quant_trading\\config.yaml","size_bytes":84826},"gaps":[],"state":"ok","versions":{"age_s":3084110.109241247,"count":94,"exists":true,"newest":"config_20261020_191934.yaml","newest_mtime_ns":1792490959430314800,"path":"E:\\\u65b0\u5efa\u6587\u4ef6\u5939\\okx_quant_trading\\config_versions"},"writable_evidence":"read-only: no open(w)/makedirs/unlink in this module"} 
+
+  /api/adaptive_tuning/audit       200
+     {"evidence_paths":{"intervention_history":"E:\\\u65b0\u5efa\u6587\u4ef6\u5939\\okx_quant_trading\\data\\intervention_history.json","intervention_signal":"E:\\\u65b0\u5efa\u6587\u4ef6\u5939\\okx_quant_trading\\data\\intervention_signal.json","ledger":"E:\\\u65b0\u5efa\u6587\u4ef6\u5939\\okx_quant_trading\\data\\adaptive_tuning_ledger.json","risk_status":"E:\\\u65b0\u5efa\u6587\u4ef6\u5939\\okx_quant_trading\\data\\risk_status.json","state":"E:\\\u65b0\u5efa\u6587\u4ef6\u5939\\okx_quant_trading\\data\\capital_utilization_state.json"},"generated_at":"2026-11-25T10:51:09","in_process":{"available":false,"closure":{},"match":null,"note":"\u65e0\u8fdb\u7a0b\u5185 scheduler\uff08\u751f\u4ea7\uff1d\
+
+  /api/system/boot_fingerprint     404
+     <!doctype html> <html lang=en> <title>404 Not Found</title> <h1>Not Found</h1> <p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p> 
+
+  /api/system/clock_skew           404
+     <!doctype html> <html lang=en> <title>404 Not Found</title> <h1>Not Found</h1> <p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p> 
+
+  /api/system/status               404
+     <!doctype html> <html lang=en> <title>404 Not Found</title> <h1>Not Found</h1> <p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p> 
+
+  /api/risk/kill_switch            404
+     <!doctype html> <html lang=en> <title>404 Not Found</title> <h1>Not Found</h1> <p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p> 
+
+  /api/orders/pending              404
+     <!doctype html> <html lang=en> <title>404 Not Found</title> <h1>Not Found</h1> <p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p> 
+
+========================================================================
+[B] mihomo 出口健康：策略组自动测活（只报延迟/成败，不报地址）
+========================================================================
+  组 日本自动           type=URLTest    now=🇯🇵|日本-IEPL 02          组内测活 http=200 delay=214 
+  组 自动节点           type=URLTest    now=🇭🇰|香港-进阶IEPL 01        组内测活 http=200 delay=46 
+  组 节点选择           type=Selector   now=🇭🇰|香港-IEPL 01          组内测活 http=503 delay=None err={"message":"An error occurred in the delay test"} 
+  组 香港自动           type=URLTest    now=🇭🇰|香港-进阶IEPL 01        组内测活 http=200 delay=46 
+     节点 OK  delay=49ms -> 自动节点
+     节点 OK  delay=44ms -> 香港自动
+     节点 OK  delay=102ms -> 日本自动
+     节点 DEAD -> 🇭🇰|香港-中转 01
+     节点 OK  delay=232ms -> 🇭🇰|香港-中转 02
+     节点 DEAD -> 🇭🇰|香港-直连
+     节点 OK  delay=271ms -> 🇭🇰|香港家宽-中转 01
+     节点 OK  delay=253ms -> 🇭🇰|香港家宽-中转 02
+     节点 OK  delay=153ms -> 🇭🇰|香港家宽-直连
+     节点 DEAD -> 🇭🇰|香港-IEPL 01
+     节点 OK  delay=43ms -> 🇭🇰|香港-IEPL 02
+     节点 OK  delay=52ms -> 🇭🇰|香港-IEPL 03
+  抽样 12 个节点：可用 9 / 不可用 3
+
+[C] 探针自证：本脚本零写入（data/ 无新建，只报事实）
+  最近 120s 内【新建】的文件 13 个: capital_utilization_state.json, health_status.json, heartbeat.json, metrics_latest.json, monitor_status.json, ops\watchdog_state.json, position_state.json, strategy_state\donchian_breakout.json, strategy_state\ema_trend.json, strategy_state\grid.json

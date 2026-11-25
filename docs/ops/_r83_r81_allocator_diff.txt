@@ -1,0 +1,30 @@
+--- r81_pre_edit(15:52:44)
++++ HEAD_loaded(16:03:52)
+@@ -208,7 +208,10 @@
+                     probing = bool(state.get("is_probing", False))
+                     weight = _f(state.get("target_weight"), 0.0)
++                    # 动态冻结（is_frozen）是风控/分配引擎的否决权，始终尊重
+                     if state.get("is_frozen") and not (probing and weight > 0):
+                         continue
+-                    if weight <= 0:
++                    # weight ≤ 0 但 is_frozen=False 是 reclaim 循环副作用，
++                    # explicitly_focused 策略不因 weight≤0 被 provider 否决
++                    if weight <= 0 and not (explicitly_focused and strategy == self._focus_strategy):
+                         continue
+                     dynamic_eligible.append(strategy)
+@@ -217,12 +220,10 @@
+                     if not eligible:
+                         if explicitly_focused:
+-                            # 显式指定策略被 provider 过滤掉（weight≤0 / frozen），跳过 provider 否决
+                             logger.warning(
+-                                f"get_focused_strategy: provider filtered explicitly_focused "
+-                                f"'{self._focus_strategy}' (weight/frozen), bypassing provider veto"
++                                f"get_focused_strategy: provider frozen explicitly_focused "
++                                f"'{self._focus_strategy}', respecting dynamic freeze"
+                             )
+-                            eligible = [self._focus_strategy]
+-                        else:
+                             return ""
++                        return ""
+ 
+         risk_budget_provider = self._strategy_risk_budget_provider

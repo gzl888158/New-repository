@@ -1,0 +1,77 @@
+{
+  "current_equity": 29.16238687164729,
+  "peak_equity": 156.97316417947096,
+  "effective_peak": 29.24084468451229,
+  "initial_capital": 29.241734548944997,
+  "max_drawdown": 0.12,
+  "daily_max_loss": 0.03,
+  "hourly_max_loss": 0.01,
+  "weekly_max_loss": 0.08,
+  "is_paused": true,
+  "pause_reason": "[干预·dashboard_web] [干预·值守] 17:09 复核：r81 重启后 KillSwitch 与暂停双脱开，按「保持暂停」重申（台账#365/#366/#367）",
+  "pause_owner": "operator:intervention",
+  "resume_receipt_if_requested": "applied:intervention_claim",
+  "pause_time": "2026-11-25T17:10:02.559394",
+  "last_resume_time": null,
+  "tier_triggered": {
+    "1": false,
+    "2": false,
+    "3": false
+  },
+  "tier_thresholds": {
+    "tier1": 0.1,
+    "tier2": 0.15,
+    "tier3": 0.2
+  },
+  "consecutive_losses": 0,
+  "daily_pnl": -0.07934767729770797,
+  "hourly_pnl": 0.006509731408645081,
+  "weekly_pnl": -0.07934767729770797,
+  "current_drawdown": 0.002683158223078159,
+  "last_update": "2026-11-25T18:55:00.664842",
+  "process_running": true,
+  "circuit_breakers": {
+    "has_data": true,
+    "current_equity": 29.16238687164729,
+    "data_points": 670,
+    "window_drawdowns_pct": {
+      "5min": 0.0,
+      "15min": 0.0,
+      "1hour": 0.01,
+      "4hour": 0.48
+    },
+    "volatility": 0.008,
+    "last_drawdown_level_pct": 0.0,
+    "cooldown": {
+      "minor": {
+        "active": false,
+        "remaining_seconds": 0
+      },
+      "major": {
+        "active": false,
+        "remaining_seconds": 0
+      },
+      "extreme": {
+        "active": false,
+        "remaining_seconds": 0
+      }
+    },
+    "warmup_remaining": 0
+  },
+  "writer": {
+    "role": "engine",
+    "pid": 66168,
+    "claimed": true,
+    "entry": "main.py"
+  },
+  "drawdown_basis": {
+    "engine_denominator": "effective_peak",
+    "engine_numerator": "current_equity",
+    "denominators": {
+      "effective_peak": 29.24084468451229,
+      "peak_equity": 156.97316417947096,
+      "initial_capital": 29.241734548944997
+    },
+    "dashboard_consumer": "denominator=this file effective_peak, numerator=dashboard own snapshot total_equity"
+  }
+}

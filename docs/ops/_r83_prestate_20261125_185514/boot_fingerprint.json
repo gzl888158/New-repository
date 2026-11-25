@@ -1,0 +1,9 @@
+{
+  "commit": "2542f26",
+  "role": "engine",
+  "pid": 66168,
+  "epoch": 1795595241.294998,
+  "recorded_at": "2026-11-25T16:27:21",
+  "python": "3.12.4",
+  "writer": "utils/boot_fingerprint.write_boot_fingerprint"
+}

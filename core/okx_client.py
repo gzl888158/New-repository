@@ -29,6 +29,7 @@ except ImportError:
 
 from core.models import TickData, BarData, Position, AccountInfo, FundingRate
 from kernel.order_ownership import is_own_order, prefix_from_config
+from kernel import ip_rejection_recovery as ip_recovery
 from kernel.algo_order_scope import algo_client_id, is_own_algo_id
 from core.account_equity import parse_equity_breakdown
 
@@ -79,7 +80,7 @@ class APIKeyPool:
             self._rate_limited.clear()
 
 
-class OKXClient:
+class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
     _POS_MODE_TTL_SEC = 600.0   # posMode 成功值的复用窗口，超时后重查以感知账户切换（#81）
     _POS_MODE_RETRY_SEC = 60.0  # posMode 查询失败后的重试间隔，避免逐单打爆 /account/config
 
@@ -134,24 +135,24 @@ class OKXClient:
         self._proxy_disable_duration = 60.0  # 单代理禁用基础时长（秒）
         self._proxy_max_disable = 600.0  # 单代理禁用上限（秒）
 
-        self._session = requests.Session()
+        self._session = self._new_proxied_session()
         self._async_session: Optional[aiohttp.ClientSession] = None
         self._async_session_direct: Optional[aiohttp.ClientSession] = None  # 直连备用 async session（代理故障降级）
         self._timeout = 15  # 全局请求超时15秒
         self._connect_timeout = 5  # 连接(含TLS握手)超时5秒：代理故障时快速失败并降级直连
         if self.proxy:
-            self._session.proxies = {"http": self.proxy, "https": self.proxy}
             logger.info(f"Using proxy: {self.proxy}")
         # 直连备用session（代理故障时降级使用，显式清除代理防止环境变量干扰）
-        self._session_direct = requests.Session()
-        self._session_direct.proxies = {"http": None, "https": None}
-        self._session_direct.trust_env = False  # 禁用系统代理环境变量
+        self._session_direct = self._new_direct_session()
         # 代理恢复探测：代理被禁用后主动探测其是否恢复，避免半死代理被盲目重连
         self._proxy_probe_path = "/api/v5/public/time"  # 轻量探测端点（OKX服务器时间）
         self._proxy_probe_interval = 30.0  # 代理禁用期间每隔30秒探测一次
         self._proxy_probe_timeout = 3.0  # 探测超时（轻量探测，快速失败，不阻塞交易核心）
         self._proxy_last_probe_ts = 0.0  # 上次探测时间戳
         self._proxy_probe_in_progress = False  # 探测去重标志，防止并发重复探测
+
+        # #361: 白名单拒绝（50110）归因账本（出口不唯一 ⇒ 按出口去重；判据见 kernel/ip_rejection_recovery）
+        self._ip_ledger = ip_recovery.new_ledger(self)
 
         # P5: API延迟韧性 - 自适应超时和延迟熔断
         self._latency_ema = 0.0  # 延迟指数移动平均（ms）
@@ -924,23 +925,7 @@ class OKXClient:
 
         # 确保 async session 已初始化
         if self._async_session is None or self._async_session.closed:
-            # P7: 优化连接池 - 增加连接数上限，添加keep-alive
-            connector = aiohttp.TCPConnector(
-                limit=50,           # P7: 总连接数50（原20）
-                limit_per_host=25,  # P7: 单host连接数25（原10）
-                ttl_dns_cache=300,  # P7: DNS缓存5分钟
-                force_close=False,  # P7: 启用keep-alive连接复用
-                enable_cleanup_closed=True,
-            )
-            timeout = aiohttp.ClientTimeout(total=adaptive_timeout)
-            # P6: aiohttp需要代理配置，否则异步请求直连OKX会失败
-            # aiohttp通过环境变量HTTP_PROXY/HTTPS_PROXY使用代理
-            session_kwargs = {"connector": connector, "timeout": timeout, "trust_env": True}
-            if self.proxy:
-                os.environ.setdefault("HTTP_PROXY", self.proxy)
-                os.environ.setdefault("HTTPS_PROXY", self.proxy)
-                logger.debug(f"P6: aiohttp proxy set via env: {self.proxy}")
-            self._async_session = aiohttp.ClientSession(**session_kwargs)
+            self._async_session = self._build_async_session(adaptive_timeout)
         else:
             # P5: 动态更新超时
             try:
@@ -994,6 +979,10 @@ class OKXClient:
                         current_proxy = self._get_active_proxy()
                         use_direct = current_proxy is None
             session = self._async_session_direct if use_direct else self._async_session
+            if not use_direct and (session is None or session.closed):
+                # #361：本轮内因 50110 丢弃过长连接后，重试必须落在新建 session 上，
+                # 否则等于拿着一个 closed 的 session 发请求（旧出口照旧、失败照旧）。
+                session = self._async_session = self._build_async_session(adaptive_timeout)
 
             try:
                 headers = self._get_headers(method, path, body)
@@ -1014,12 +1003,12 @@ class OKXClient:
                             return {"code": "429", "data": {}, "msg": "HTTP 429"}
                         if resp.status >= 400:
                             error_body = await resp.text()
-                            # 403 且走代理：代理节点可能被 OKX 屏蔽，5 分钟去重告警（直连环境无意义降级）
-                            if resp.status == 403 and current_proxy and not use_direct:
-                                _now = time.time()
-                                if _now - getattr(self, "_last_proxy_403_warn_ts", 0.0) > 300:
-                                    self._last_proxy_403_warn_ts = _now
-                                    logger.warning(f"HTTP 403 from {path}: 代理节点 {current_proxy} 可能被 OKX 屏蔽，建议更换节点或检查代理配置")
+                            self._warn_proxy_blocked(resp.status, current_proxy, use_direct, path)
+                            # #361：白名单类拒绝＝出口/密钥问题 ⇒ 换连接+换密钥+本轮重试
+                            if await self._ip_reject_recover_async(resp.status, error_body[:400], path, use_direct):
+                                if attempt < api_attempts - 1:
+                                    await asyncio.sleep(ip_recovery.RETRY_BACKOFF_SEC)
+                                    continue
                             logger.debug(f"HTTP {resp.status} from {path}: {error_body[:200]}")
                             return {"code": str(resp.status), "data": {}, "msg": f"HTTP {resp.status}"}
                         data = await resp.json()
@@ -1036,12 +1025,12 @@ class OKXClient:
                             return {"code": "429", "data": {}, "msg": "HTTP 429"}
                         if resp.status >= 400:
                             error_body = await resp.text()
-                            # 403 且走代理：代理节点可能被 OKX 屏蔽，5 分钟去重告警（直连环境无意义降级）
-                            if resp.status == 403 and current_proxy and not use_direct:
-                                _now = time.time()
-                                if _now - getattr(self, "_last_proxy_403_warn_ts", 0.0) > 300:
-                                    self._last_proxy_403_warn_ts = _now
-                                    logger.warning(f"HTTP 403 from {path}: 代理节点 {current_proxy} 可能被 OKX 屏蔽，建议更换节点或检查代理配置")
+                            self._warn_proxy_blocked(resp.status, current_proxy, use_direct, path)
+                            # #361：白名单类拒绝＝出口/密钥问题 ⇒ 换连接+换密钥+本轮重试
+                            if await self._ip_reject_recover_async(resp.status, error_body[:400], path, use_direct):
+                                if attempt < api_attempts - 1:
+                                    await asyncio.sleep(ip_recovery.RETRY_BACKOFF_SEC)
+                                    continue
                             logger.debug(f"HTTP {resp.status} from {path}: {error_body[:200]}")
                             return {"code": str(resp.status), "data": {}, "msg": f"HTTP {resp.status}"}
                         data = await resp.json()
@@ -1231,11 +1220,7 @@ class OKXClient:
 
                 # 检查 HTTP 状态码，4xx/5xx 直接返回错误信息
                 if response.status_code >= 400:
-                    error_body = None
-                    try:
-                        error_body = response.json()
-                    except Exception:
-                        error_body = response.text[:200]
+                    error_body = self.sync_error_body(response)
                     # P5-1: 429限流处理
                     if response.status_code == 429:
                         logger.warning(f"HTTP 429 rate limited on {path} (sync)")
@@ -1245,6 +1230,10 @@ class OKXClient:
                             time.sleep(self._get_rate_limit_backoff())
                             continue
                         return {"code": "429", "data": {}, "msg": "HTTP 429"}
+                    if self._ip_reject_recover(response.status_code, error_body, path, use_direct):
+                        if attempt < api_attempts - 1:
+                            time.sleep(ip_recovery.RETRY_BACKOFF_SEC)
+                            continue
                     logger.debug(f"HTTP {response.status_code} from {path}: {error_body}")
                     return {"code": str(response.status_code), "data": {}, "msg": f"HTTP {response.status_code}"}
 

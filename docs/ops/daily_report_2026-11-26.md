@@ -253,3 +253,45 @@ ERROR | monitoring.alert_manager:send_alert:117 - Alert [order_api_patrol_failed
 把那次 604 s 的自伤本身算进去是 **10.73 %**。也就是说**随机时刻停栈，约每 17 次就会撞上 1 次**
 「停在在途瞬间」——而代价每次是 9 分钟零出单。这不是运气问题，是 #396 那条
 「先写 INIT 再在执行层拒」的形态把窗口每天撑开 20 多分钟：修掉 #396，#395 的暴露窗自己就缩掉一大半。
+
+## 十一、背书回笼 ＋ 状态守卫一条误报的取证（**登记 #398**，未修）
+
+**背书（`5b9bca4` 的生产树）**：`docs/ops/_regression_20261126_111730.txt` ＝
+**7508 passed / 0 failed / 69 warnings in 762.92s (0:12:42)**，`.err` **0 字节**，
+marker STAMP **11:17:30**／`commit=5b9bca4`／`file_count=1167`。三道独立复核：
+
+1. `py_mutation_guard check --marker …` → **CLEAN rc=0**；
+2. 自行 `git ls-files -z` 反查：**1166 个跟踪 `.py` 中晚于 STAMP 的 0 个**，基线 mtime **11:16:52** 早于起点；
+3. 引用面 `git diff --name-only 5b9bca4..HEAD` ＝ 只有 2 个 docs 文件、**`.py` 0 个**
+   ⇒ **被测生产树与 `5b9bca4` 逐字节相同**，这份背书覆盖现在要装载的代码。
+
+签字件复跑 **106 passed**（#392 的 14 ＋ #394 的 5 ＋ #395 的 13 ＋ r86 的 22＋23＋29）。
+
+**一个必须记下来的shell 陷阱**：守卫第一次跑我按 `… | tail -8; echo rc=$?` 取码——
+`$?` 拿到的是 **`tail` 的 0**，不是守卫的。加上守卫自己在非 `-X utf8` 子进程下会先打一行
+`FAIL-LOUD 子进程未开启 UTF-8 模式`（GBK 控制台里还是乱码），**这一行紧跟 CLEAN 之前**，
+很容易被读成「守卫判红」。第二次用 `-X utf8` 且不接管道，才拿到干净的 `CLEAN rc=0`＋退出码。
+判据：取守卫/门禁的退出码必须**单独 `rc=$?`，不接管道**。
+
+### #398 守卫误报 `conditional_orders.json polluted_not_restored`（短会话专属）
+
+复跑签字件时状态守卫出声（`tests/conftest.py:481`）。**这条不是测试污染**，取证如下：
+
+- 静置不跑任何东西，`data/conditional_orders.json` 的 mtime 自己在走：11:32:07 → 11:32:23 → 11:32:55
+  （大小恒 138 B）⇒ **写主是实盘引擎 pid 86740**，不是 pytest；
+- 两次引擎自写相隔 40 s 做 `diff`，唯一差异是 `"saved_at"` 一行 ⇒
+  `collect_persistent_state()`（`core/conditional_order_manager.py:265-293`）把**挂钟写进了 blob**，
+  而守卫比的是**内容字节**（`current[path] != blob`）——只要引擎在会话中途刷一次，内容就必然不等；
+- 为什么全量回归从没报过：`_LIVE_SAMPLE_INTERVAL=1.0` 的判据是「会话内 mtime 前进 **≥2 次** ⇒ `live_owned`（跳过）」，
+  而引擎的刷新周期实测 **16–30 s**。12 分钟的回归里它前进几十次 ⇒ 归 `live_owned`；
+  我这次 **9.75 s** 的定向复跑只前进 1 次 ⇒ 掉进 `polluted_not_restored`。
+
+**为什么不直接塞进 `_NEVER_TOUCH`**：那个集合的语义是「回写会倒退实盘」，进去之后守卫**对这个文件彻底失明**；
+而 `conditional_orders.json` 装的正是跨 boot 有意义的止盈止损条件单——真被测试写坏时必须能红。
+`conftest.py:146-148` 给 monitor/enterprise_sync/startup/metrics 开这个口子是同样的代价，不该继续扩大。
+
+**登记不修**（修它要动 `tests/conftest.py`，`.py` 一改这份 `5b9bca4` 背书当场作废，
+而装载 #392/#394/#395 的优先级高于消一条误报）。修法候选，按危害从小到大：
+①守卫对「写主是实盘」的文件先剥掉**已知时戳键**（`saved_at`/`updated_at`/`ts`）再比内容，
+比的是状态而不是钟；②`live_owned` 的「≥2 次」改成按**该文件实测刷新周期**折算，
+而不是按固定 1 s 采样；③定向复跑（<60 s）时把这类文件标 `short_session_inconclusive` 而不是 `dirty`。

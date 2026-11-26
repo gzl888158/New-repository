@@ -724,3 +724,38 @@ if regime_str != prev_regime:                              # ← 对没有条目
 **装载计划更正（重要）**：因生产码要再改一版（谓词数据源＋测试夹具），**`965f564` 的背书回归不足以支撑装载**
 ⇒ 本次 13:39 起跑的全量回归只作为「A案结构无回归」的证据保留；#405 修完须**重跑一次全量背书**再谈重启，
 一次重启同时带上两件事（不占用额外重启次数）。在此之前运行中的引擎仍是 `57a0351`（不含 A案），行为与昨天一致。
+
+
+### 16.9 A案数据源更正已交付（`2b64de3`，未装载）——谓词改吃**活的** regime 引擎读数
+
+按 §16.8 的结论重做数据源，改动只在 `core/_agent_market.py:396` 一个方法内部（＋`risk/adaptive_controller.py:987` 一句过时注释）：
+
+| 环节 | 现口径 | 为什么是它 |
+|---|---|---|
+| 币种级读数 | `engine.get_symbol_regime(symbol)`，且须 `symbol_specific=True` **且** `data_stale=False` 才算该币证据 | 与 `core/_agent_market.py:117` Hygiene-1 同一姿态：未跟踪币/陈旧币的「全局冒充值」不得当币种证据（真引擎 `services/market_regime_engine.py:1294` 回退分支就把 `symbol_specific` 置 False） |
+| 全局回退 | 币种级不可用 ⇒ `engine.get_regime()`；**它自己优先 `_get_fused_regime()`**（detector/arbiter 融合，`:1217`） | 这正是 `services/regime_gate.py:_resolve_regime_info` 的主链，也是今日 34 条 `spot_grid × regime_gate` 拒绝用的那把尺 |
+| 全局也陈旧 | `data_stale=True` ⇒ 不算证据，返回 False | 「无证据⇒不拦」是本闸的既定不变式，宁可退回改动前行为，也不拿过期 regime 归零可部署性 |
+| 词表与归一化 | `from services.regime_gate import BREAKOUT_REGIMES, REGIME_ALIASES`，先 `strip().lower()` 再过别名表 | 一把尺：不在 core 另立口径；`trending_down`／`high_vol` 这类别名必须先归一 |
+
+**新数据源是活的（实证，非推理）**：`data/regime_arbiter/conflicts.jsonl` mtime **14:01:26**（引擎正在写），
+今日 **2757** 条 conflict 里 `main_regime` 取值分布为 `range_bound 2117 / breakout 488 / trend_bullish 119 / reversal 32 / unknown 1`
+⇒ 全局尺确实会进 breakout 族（≈18.9 % 的取样时刻），不像 `_regime_confirmed` 那样恒空。
+此刻（14:0x）实况为 `main=range_bound, detector=reversal` ⇒ A案装载后**不会**立刻归零 spot_grid，判定要等下一次真实 breakout 取样。
+
+**证据与门禁**：改前红证 `docs/ops/_r89c_red.txt`＝**13 failed／26 passed**（首跑 15F 中 2 条是我夹具自己写错，
+已按红证第 1 节「夹具自纠」记录；后补的 stale-全局特征测试改前后都通过，不计入红证）；
+改后本文件 **40 passed**，关联批 64 个文件 **1524 passed／1 failed**（唯一那条＝r74 普查分母钉基线，属重锚范畴），
+`complexity_freeze` 重锚 **513 文件／256,141 LOC（较 `965f564` +12）／超长函数 101 不变** 并 **PASS**，
+`architecture_metrics` **环=1**（仍是 `core<->dashboard` 基线）、`dependency_guard` **PASS 反向边=0**
+（谓词仍在 core 内部延迟 import services，`risk` 侧一律走 `getattr` 鸭子调用，未新增 risk→services 边）。
+
+**仍存的边界（不再用「已接」含糊过去）**：
+① #405 本体未修——`_apply_regime_hysteresis` 的 180 s 确认窗仍是死的，A案刻意不依赖它，
+   `TestHysteresisDeadCode405` 按现状钉住，将来真去修会转红逼回看切换时序（grid/trend 会被推迟最多 3 min＝资金面，须签字）。
+② 引擎只 watch 7 个 **-SWAP** 币，现货对 `SUI-USDT` 没有自己的 regime ⇒ 对在焦组合本闸只能吃全局尺；
+   要 per-spot-symbol 判定得先把现货对纳入 `_symbol_regimes`（登记候选 **#406**，不在本轮）。
+③ 本闸只动 deployability／allocation，不动入场阈值、不动 `focus_strategy`、不动任何超时（签字范围守恒）。
+
+**装载计划**：`2b64de3` 的背书全量回归 **14:02:55** 起跑（BelowNormal，`docs/ops/_regression_20261126_140254.txt`）；
+`965f564` 那份只作「结构无回归」的历史证据保留。背书 0 failed＋守卫 CLEAN＋分母复核通过后，
+经运营者确认再走 backup→stop→ledger-rotate→start 一次装载。

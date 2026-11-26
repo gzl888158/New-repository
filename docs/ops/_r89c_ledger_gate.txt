@@ -1,0 +1,1 @@
+OK   docs/ops_action_ledger.md: 结构行 131 条，列结构全部规范（未转义竖线恒为 5）

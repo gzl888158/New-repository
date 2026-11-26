@@ -53,10 +53,55 @@ $pi = Start-Process -FilePath $py `
 try {
     $pi.PriorityClass = 'BelowNormal'
 } catch {
-    Write-Output "priority-set-failed: $($_.Exception.Message)"
+    Write-Output "priority-set-failed: root $($_.Exception.Message)"
 }
+
+# #425（2026-11-27 00:37 实测）：上面那一行只降级了 `.venv\Scripts\python.exe` 这个
+# **转接桩**。它会把真正的 pytest 交给 base 解释器（`C:\Program Files\Python312\python.exe`）
+# 作子进程跑（本轮父 57852／子 62272，同一条 cmdline），子进程在 Start-Process 返回后
+# 数毫秒内创建、继承 Normal ⇒ 历轮「BelowNormal 背书」其实一直在与实盘**同优先级**抢 CPU，
+# #141 当年量到的回归窗卡顿由此解释。手工把子进程设成 BelowNormal 后，同一窗内
+# 事件循环停滞从当日累计 25 次降到 0 次。
+# 修＝启动后轮询整棵后代树逐个降级（先快后慢：前 60 s 每 500 ms，之后每 5 s，
+# 因为测试自身也会短促拉起 python 子进程），并把命中的 pid 打进取证面。
+function Set-SubtreeBelowNormal {
+    param([int]$RootPid, $Done)
+    $byParent = @{}
+    foreach ($p in Get-CimInstance Win32_Process -ErrorAction SilentlyContinue) {
+        $ppid = [int]$p.ParentProcessId
+        if (-not $byParent.ContainsKey($ppid)) { $byParent[$ppid] = New-Object System.Collections.ArrayList }
+        [void]$byParent[$ppid].Add($p)
+    }
+    $queue = New-Object System.Collections.Queue
+    $queue.Enqueue($RootPid)
+    while ($queue.Count -gt 0) {
+        $cur = [int]$queue.Dequeue()
+        if (-not $byParent.ContainsKey($cur)) { continue }
+        foreach ($c in $byParent[$cur]) {
+            $cid = [int]$c.ProcessId
+            $queue.Enqueue($cid)
+            if ($Done.Contains($cid)) { continue }
+            try {
+                $np = Get-Process -Id $cid -ErrorAction Stop
+                $np.PriorityClass = 'BelowNormal'
+                [void]$Done.Add($cid)
+                Write-Output "priority-set: pid=$cid name=$($c.Name) parent=$cur class=BelowNormal"
+            } catch {
+                Write-Output "priority-set-failed: pid=$cid $($_.Exception.Message)"
+            }
+        }
+    }
+}
+
+$_demoted = New-Object 'System.Collections.Generic.HashSet[int]'
+$_t0 = Get-Date
+while (-not $pi.HasExited) {
+    Set-SubtreeBelowNormal -RootPid $pi.Id -Done $_demoted
+    if (((Get-Date) - $_t0).TotalSeconds -lt 60) { Start-Sleep -Milliseconds 500 } else { Start-Sleep -Seconds 5 }
+}
+Set-SubtreeBelowNormal -RootPid $pi.Id -Done $_demoted
 $pi.WaitForExit()
-Write-Output "exit=$($pi.ExitCode) priority=$($pi.PriorityClass) hasexited=$($pi.HasExited)"
+Write-Output "exit=$($pi.ExitCode) priority=$($pi.PriorityClass) hasexited=$($pi.HasExited) descendants-demoted=$($_demoted.Count)"
 Get-Content $Out -Tail 25
 # #137：$pi.ExitCode 在 RedirectStandardOutput 下恒为空，不能背书回归通过。
 # 权威判据只能是 pytest 汇总行（'===== N passed[, M failed]... ====='）。

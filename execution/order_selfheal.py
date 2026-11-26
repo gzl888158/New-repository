@@ -30,6 +30,14 @@ GATE_REOPEN_REASONS: FrozenSet[str] = frozenset({
     "dirty_orders",
 })
 
+# #397：硬锁类原因——只有对应链路自己（启动同步/完整性校验）能解除；
+# 巡检关闸不得覆盖它，否则一次 API 瞬断就把硬锁「洗白」成可重开原因。
+GATE_HARD_LOCK_REASONS: FrozenSet[str] = frozenset({
+    "not_synced",
+    "db_integrity_failed",
+    "order_api_failed",
+})
+
 
 def is_init_residue(status: Any, exchange_order_id: Any, create_time: Any,
                     now: float, grace_seconds: float = INIT_RESIDUE_GRACE_SECONDS) -> bool:
@@ -107,7 +115,7 @@ class OrderSelfHealMixin:
             await self._alert("order_state_mismatch",
                               f"巡检发现 {len(mismatches)} 个订单状态不一致",
                               "WARNING", metadata={"mismatches": mismatches})
-            self.gate.close("patrol_mismatch")
+            self.gate.close("patrol_mismatch", by_patrol=True)
             return
         if in_flight:
             # 在途单尚未拿到交易所 order_id：本轮不算干净，等宽限期到点由残留规则处置

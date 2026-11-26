@@ -559,7 +559,8 @@ class SignalProcessor:
                 fields |= SignalProcessor._collect_condition_fields(node)
         return fields
 
-    def _run_rule_gate(self, signal_dict: Dict[str, Any], confidence: float) -> str:
+    def _run_rule_gate(self, signal_dict: Dict[str, Any], confidence: float,
+                       position_count: Optional[int] = None) -> str:
         """规则引擎门控：评估规则，REJECT 命中则返回拒绝原因，否则返回空串。
 
         fail-open 守卫：仅当规则条件引用的字段全部存在（非 None）时才采纳 REJECT，
@@ -575,14 +576,9 @@ class SignalProcessor:
             enriched.setdefault("leverage", signal_dict.get("leverage", 5))
             enriched.setdefault("direction", self._normalize_direction(signal_dict.get("direction", "")))
             enriched.setdefault("quantity", signal_dict.get("quantity", 0.0))
-            # 注入真实持仓数（若可获取），使 position_max_count 规则生效
-            try:
-                if getattr(self, "_risk_gate", None) is not None:
-                    cnt = self._risk_gate.get_active_position_count()
-                    if cnt is not None:
-                        enriched["current_position_count"] = int(cnt)
-            except Exception:
-                pass
+            # 注入真实持仓数（#400：取数已移出事件循环，由调用方在 loop 外预取）
+            if position_count is not None:
+                enriched["current_position_count"] = int(position_count)
             # #143 A: 注入真实 margin_after（账户可用保证金 − 本单预计占用），使 risk_min_margin 生效
             # #378: 一并注入账户自适应门槛值；公式在 utils/margin_floor.py，判决仍由规则做出，
             #       调用方不再对单条规则写特判（两把尺＝下一个改门槛的人只会改其中一把）。
@@ -675,6 +671,7 @@ class SignalProcessor:
         signal_dict: Dict[str, Any],
         confidence: float,
         ml_prediction=None,
+        position_count: Optional[int] = None,
     ) -> Tuple[bool, float, str]:
         """决策集成仲裁：规则引擎门控 + ML 决策置信度修正（均 fail-open）。
 
@@ -688,7 +685,7 @@ class SignalProcessor:
         direction = self._normalize_direction(signal_dict.get("direction", ""))
 
         # ── 1. 规则引擎门控 ──
-        reject_reason = self._run_rule_gate(signal_dict, confidence)
+        reject_reason = self._run_rule_gate(signal_dict, confidence, position_count)
         if reject_reason:
             self._publish_decision_event(signal_dict, EventType.DECISION_REJECTED, reject_reason)
             return False, confidence, reject_reason
@@ -957,10 +954,14 @@ class SignalProcessor:
             except Exception as e:
                 logger.debug(f"Strategy breaker check error (fail-open): {e}")
 
+        # #400：持仓查询是同步 REST，必须在事件循环外取数（容量预检与规则门共用）
+        position_count: Optional[int] = None
         # P5: 仓位容量预检查 - 开仓信号在满载时前置拦截，避免执行层拒绝
         if not is_close_sig and self._risk_gate is not None:
             try:
-                current_positions = self._risk_gate.get_active_position_count()
+                current_positions = await asyncio.to_thread(
+                    self._risk_gate.get_active_position_count)
+                position_count = current_positions
                 if current_positions is None:
                     # fail-closed：容量查询失败（未知），按保守满载拒绝开仓，避免满载时误判为未满载
                     logger.warning(
@@ -1186,9 +1187,17 @@ class SignalProcessor:
             if not ide_passed:
                 return
 
+        # #400：规则门所需持仓数复用容量预检索取值；平仓等未取过的在 loop 外补取一次
+        if (position_count is None and getattr(self, "_rule_engine", None) is not None
+                and self._risk_gate is not None):
+            try:
+                position_count = await asyncio.to_thread(
+                    self._risk_gate.get_active_position_count)
+            except Exception as e:
+                logger.debug(f"Position count query error: {e}")
         # ── 决策集成仲裁：规则引擎门控 + ML 置信度修正（均 fail-open）──
         ensemble_pass, confidence, ensemble_reason = self._decision_ensemble_gate(
-            signal_dict, confidence, ml_prediction
+            signal_dict, confidence, ml_prediction, position_count
         )
         if not ensemble_pass:
             self._push_dead_letter(signal_dict, ensemble_reason)

@@ -38,6 +38,8 @@ from kernel.contracts import contracts_to_coins, parse_face_value
 from utils.helpers import safe_float as _safe_float  # noqa: F401  唯一源（None/NaN/Inf/非法 → 0.0）
 from execution.order_selfheal import (  # noqa: F401  INIT 残留与闸门自愈口径唯一源
     INIT_RESIDUE_GRACE_SECONDS,
+    GATE_HARD_LOCK_REASONS,
+    GATE_REOPEN_REASONS,
     OrderSelfHealMixin,
     is_init_residue,
 )
@@ -624,11 +626,28 @@ class TradingGate:
         self._reason = ""
         logger.info("[order_persistence] trading gate OPENED")
 
-    def close(self, reason: str) -> None:
+    def close(self, reason: str, *, by_patrol: bool = False) -> None:
+        reason = reason or "unknown"
+        # #397：巡检关闸不得把硬锁降级为可重开原因（启动硬锁只能由原链路解除）；
+        # 启动同步自己的关闸（如 dirty_orders）不受此限。
+        if (by_patrol and not self._open and self._reason in GATE_HARD_LOCK_REASONS
+                and reason not in GATE_HARD_LOCK_REASONS):
+            logger.info(
+                f"[order_persistence] gate close suppressed: {reason} "
+                f"(hard lock kept: {self._reason})")
+            return
         self._open = False
-        self._reason = reason or "unknown"
+        self._reason = reason
         self._closed_at = time.time()
-        logger.warning(f"[order_persistence] trading gate CLOSED: {self._reason}")
+        logger.warning(f"[order_persistence] trading gate CLOSED: {self._reason} ({self.reason_class()})")
+
+    def reason_class(self) -> str:
+        """#397 关闸归因：hard＝只有原链路能解，patrol＝巡检可自愈，空串＝闸门已开。"""
+        if self._open:
+            return ""
+        if self._reason in GATE_HARD_LOCK_REASONS:
+            return "hard"
+        return "patrol" if self._reason in GATE_REOPEN_REASONS else "unknown"
 
     def is_open(self) -> bool:
         return self._open
@@ -640,6 +659,7 @@ class TradingGate:
         return {
             "open": self._open,
             "reason": self._reason,
+            "reason_class": self.reason_class(),
             "closed_at": self._closed_at,
         }
 
@@ -997,7 +1017,7 @@ class OrderPatrolService(OrderSelfHealMixin):
                     f"[order_persistence] patrol error ({type(e).__name__}): {e}"
                 )
                 self._successful_clean_patrols = 0
-                self.gate.close("patrol_reconciliation_failed")
+                self.gate.close("patrol_reconciliation_failed", by_patrol=True)
 
     async def stop(self):
         self._running = False
@@ -1081,7 +1101,7 @@ class OrderPatrolService(OrderSelfHealMixin):
             logger.error(f"[order_persistence] patrol pull {'timed out after' if to else 'failed:'} {detail}")
             await self._alert("order_api_patrol_failed", f"巡检拉取挂单{'超时' if to else '失败'}: {detail}", "ERROR")
             self._successful_clean_patrols = 0
-            self.gate.close("patrol_api_failed")
+            self.gate.close("patrol_api_failed", by_patrol=True)
             return
         exchange_by_ord = {od.get("ordId"): od for od in exchange_orders if od.get("ordId")}
         try:
@@ -1095,7 +1115,7 @@ class OrderPatrolService(OrderSelfHealMixin):
             logger.error(f"[order_persistence] patrol db timed out after {self._db_io_timeout}s")
             await self._alert("order_db_patrol_failed", f"巡检读取本地订单超时: {self._db_io_timeout}s", "ERROR")
             self._successful_clean_patrols = 0
-            self.gate.close("patrol_reconciliation_failed")
+            self.gate.close("patrol_reconciliation_failed", by_patrol=True)
             return
         mismatches: List[Dict[str, Any]] = []
         in_flight = 0

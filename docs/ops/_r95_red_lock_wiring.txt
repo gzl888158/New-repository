@@ -1,0 +1,91 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r422red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 18 items
+
+tests\unit\test_capital_lock_wiring_r95.py .FFFFFFFFFFF..FFFF            [100%]
+
+================================== FAILURES ===================================
+E   AttributeError: '_Shim' object has no attribute '_capital_lock_api'
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 00:31:01.738 | INFO     | core.capital_manager:__init__:146 - CapitalPoolController initialized: base=60%, add_reserve=25%, risk_isolation=15%
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:93: AttributeError: '_Shim' object has no attribute '_capital_lock_api'
+E   AttributeError: '_Shim' object has no attribute '_capital_lock_api'
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:99: AttributeError: '_Shim' object has no attribute '_capital_lock_api'
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 00:31:01.747 | INFO     | core.capital_manager:__init__:146 - CapitalPoolController initialized: base=60%, add_reserve=25%, risk_isolation=15%
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:107: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 00:31:01.758 | INFO     | core.capital_manager:__init__:146 - CapitalPoolController initialized: base=60%, add_reserve=25%, risk_isolation=15%
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:120: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:127: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 00:31:01.768 | INFO     | core.capital_manager:__init__:146 - CapitalPoolController initialized: base=60%, add_reserve=25%, risk_isolation=15%
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:137: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 00:31:01.778 | INFO     | core.capital_manager:__init__:146 - CapitalPoolController initialized: base=60%, add_reserve=25%, risk_isolation=15%
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:144: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 00:31:01.778 | INFO     | core.capital_manager:__init__:146 - CapitalPoolController initialized: base=60%, add_reserve=25%, risk_isolation=15%
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:158: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 00:31:01.789 | INFO     | core.capital_manager:__init__:146 - CapitalPoolController initialized: base=60%, add_reserve=25%, risk_isolation=15%
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:166: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:176: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AssertionError: assert {} == {'base': 5.0 ± 5.0e-06}
+      
+      Right contains 1 more item:
+      {'base': 5.0 ± 5.0e-06}
+      Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 00:31:01.799 | INFO     | core.capital_manager:__init__:146 - CapitalPoolController initialized: base=60%, add_reserve=25%, risk_isolation=15%
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:190: AssertionError: assert {} == {'base': 5.0 ± 5.0e-06}
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:221: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:242: AttributeError: '_Shim' object has no attribute '_record_order_lock'
+E   AssertionError: 执行器直接向 CapitalManager 调用锁资金 API（AttributeError 家族）：
+      _capital_checks.py:57: self._capital_manager.unlock_funds(sym, locked_amt)
+      _executor.py:1091: locked = self._capital_manager.lock_funds(symbol, margin_used)
+      _order_tracking.py:275: self._capital_manager.convert_locked_to_used(symbol, locked_amt)
+    assert not ['_capital_checks.py:57: self._capital_manager.unlock_funds(sym, locked_amt)', '_executor.py:1091: locked = self._capi...unds(symbol, margin_used)', '_order_tracking.py:275: self._capital_manager.convert_locked_to_used(symbol, locked_amt)']
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:261: AssertionError: 执行器直接向 CapitalManager 调用锁资金 API（AttributeError 家族）：
+E   assert '_record_order_lock(' in '"""负责订单的提交执行、限流重试、滑点控制与多策略止损管理。"""\nimport asyncio\nimport os\nimport threading\nimport time\nfrom collections import...return\n        # Stage 3+4: OrderSubmission + PostTrade\n        await self._submit_and_finalize(order_data, ctx)\n\n'
+E:\新建文件夹\_r422red\tests\unit\test_capital_lock_wiring_r95.py:266: assert '_record_order_lock(' in '"""负责订单的提交执行、限流重试、滑点控制与多策略止损管理。"""\nimport asyncio\nimport os\nimport threading\nimport time\nfrom collections import...return\n        # Stage 3+4: OrderSubmission + PostTrade\n        await self._submit_and_finalize(order_data, ctx)\n\n'
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r422red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_lock_api_resolves_to_capital_pool
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_lock_api_is_none_when_owner_unresolvable
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_record_order_lock_populates_ledger_and_pool
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_record_order_lock_survives_pool_refusal
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_record_order_lock_survives_unresolvable_owner
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_record_order_lock_ignores_nonpositive_amount
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_fill_settlement_converts_locked_to_used_once
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_fill_settlement_without_pool_lock_does_not_invent_usage
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_unlock_releases_only_pool_locked_entries
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_unlock_of_refunded_entry_never_drives_pool_negative
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_reconcile_runs_from_pool_state_when_ledger_empty
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_wiring_failure_logs_warning_not_debug
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_warning_is_throttled
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_source_gate_executor_never_calls_lock_api_on_manager
+FAILED tests/unit/test_capital_lock_wiring_r95.py::test_executor_lock_block_uses_helpers
+=================== 15 failed, 3 passed, 1 warning in 2.18s ===================

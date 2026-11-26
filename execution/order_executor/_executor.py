@@ -1087,15 +1087,9 @@ class OrderExecutor(
             self._account_manager.notify_order_placed(strategy_name, margin_used)
 
         if self._capital_manager is not None and margin_used > 0:
-            try:
-                locked = self._capital_manager.lock_funds(symbol, margin_used)
-                if locked:
-                    self._order_locked_amounts[exchange_order_id] = {
-                        "amount": margin_used,
-                        "symbol": symbol,
-                    }
-            except Exception as _lock_err:
-                logger.debug(f"lock_funds error for {exchange_order_id}: {_lock_err}")
+            # P0-2 / 台账 #422: 订单此刻已在交易所挂着，账本必须记账；
+            # 池侧锁定由 _capital_lock_api() 解析到真正的持有者（capital_pool）。
+            self._record_order_lock(symbol, margin_used, exchange_order_id)
 
         if self._risk_gate is not None:
             try:

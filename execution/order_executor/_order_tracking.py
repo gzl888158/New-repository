@@ -265,16 +265,9 @@ class OrderTrackingMixin:
                             if self._account_manager:
                                 self._account_manager.notify_order_filled(strategy_name, margin_used)
 
-                            # P0-2: 成交后锁定资金转为已用
+                            # P0-2 / 台账 #422: 成交后锁定资金转为已用（走解析器；池侧未加锁则不虚增 used）
                             if self._capital_manager is not None:
-                                entry = self._order_locked_amounts.pop(exchange_order_id, None)
-                                if entry is not None:
-                                    locked_amt = entry.get("amount", 0.0)
-                                    if locked_amt > 0:
-                                        try:
-                                            self._capital_manager.convert_locked_to_used(symbol, locked_amt)
-                                        except Exception as _conv_err:
-                                            logger.debug(f"convert_locked_to_used error for {exchange_order_id}: {_conv_err}")
+                                self._settle_order_lock_on_fill(exchange_order_id, symbol)
 
                             # 记录成交质量（滑点统计）
                             if self._fill_quality_tracker:

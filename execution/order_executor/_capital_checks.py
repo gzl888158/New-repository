@@ -4,8 +4,10 @@ import time
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
+from ._capital_lock import CapitalLockMixin
 
-class CapitalChecksMixin:
+
+class CapitalChecksMixin(CapitalLockMixin):
     """Position checks, capital reconciliation, margin validation, symbol blocking."""
 
     def _get_positions_checked(self) -> Optional[List[Dict[str, Any]]]:
@@ -42,57 +44,6 @@ class CapitalChecksMixin:
         self._positions_cache = positions
         self._positions_cache_time = now
         return positions
-
-    def _unlock_order_locked_funds(self, exchange_order_id: str, symbol: str = ""):
-        """P0-2: 撤单/过期时解锁锁定资金"""
-        if self._capital_manager is None:
-            return
-        entry = self._order_locked_amounts.pop(exchange_order_id, None)
-        if entry is None:
-            return
-        locked_amt = entry.get("amount", 0.0)
-        sym = symbol or entry.get("symbol", "")
-        if locked_amt > 0 and sym:
-            try:
-                self._capital_manager.unlock_funds(sym, locked_amt)
-            except Exception as _unlock_err:
-                logger.debug(f"unlock_funds error for {exchange_order_id}: {_unlock_err}")
-
-    async def reconcile_locked_capital(self) -> Dict[str, float]:
-        """P0-2: 对账锁定资金 — 比较内部跟踪 vs 交易所实际挂单保证金。
-
-        清理不再活跃的订单锁定记录，并用交易所实际挂单保证金修正内部偏差。
-        """
-        if self._capital_manager is None or not self._order_locked_amounts:
-            return {}
-
-        # 清理已不在活跃订单中的锁定记录（防止泄漏）
-        stale_ids = [
-            oid for oid in self._order_locked_amounts
-            if oid not in self._active_orders
-        ]
-        for oid in stale_ids:
-            self._unlock_order_locked_funds(oid)
-
-        # 查询交易所实际挂单保证金
-        actual_by_pool = {"base": 0.0}
-        try:
-            open_orders = await asyncio.wait_for(
-                asyncio.to_thread(self.okx_client.get_open_orders),
-                timeout=self._exchange_api_timeout
-            )
-            if isinstance(open_orders, list):
-                for order in open_orders:
-                    sz = float(order.get("sz", 0) or 0)
-                    px = float(order.get("px", 0) or 0)
-                    lev = max(1.0, float(order.get("lever", 1) or 1))
-                    if sz > 0 and px > 0:
-                        actual_by_pool["base"] += sz * px / lev
-        except Exception as e:
-            logger.debug(f"reconcile_locked_capital: exchange query failed: {e}")
-            return {}
-
-        return await asyncio.to_thread(self._capital_manager.reconcile_locked_capital, actual_by_pool)
 
     def _invalidate_positions_cache(self):
         """P0-9: 持仓变更后清除缓存，确保下次查询获取最新数据。"""

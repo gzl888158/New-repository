@@ -1008,7 +1008,8 @@ class SignalProcessor:
             self._push_dead_letter(signal_dict, "cooldown")
             return
 
-        # ── 统一自适应仓位 + 策略帽（#409；实现与口径见 services/signal_sizing_gate）──
+        # ── 统一自适应仓位 + 策略帽（#409）+ 信号阶段最小名义额预检（#396）──
+        #    实现与口径见 services/signal_sizing_gate
         if not await apply_signal_sizing(
                 signal_dict, is_close_sig=is_close_sig,
                 provider=self._position_sizing_provider, executor=self._order_executor,

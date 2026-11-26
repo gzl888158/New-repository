@@ -1,0 +1,186 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 25 items
+
+tests\unit\test_freshness_signed_r87.py FFFFFFFFFFF..F                   [ 56%]
+tests\unit\test_bear_case_reason_r87.py F...F                            [ 76%]
+tests\unit\test_stop_inflight_census_r87.py FFFFFF                       [100%]
+
+================================== FAILURES ===================================
+___________ test_01_ticker_freshness_exists_and_is_the_single_ruler ___________
+tests\unit\test_freshness_signed_r87.py:50: in test_01_ticker_freshness_exists_and_is_the_single_ruler
+    assert hasattr(clock_skew, "ticker_freshness"), "跨交易所时间戳年龄必须只有一个出处"
+E   AssertionError: 跨交易所时间戳年龄必须只有一个出处
+E   assert False
+E    +  where False = hasattr(clock_skew, 'ticker_freshness')
+___________ test_02_correct_compensation_still_passes_fresh_ticker ____________
+tests\unit\test_freshness_signed_r87.py:60: in test_02_correct_compensation_still_passes_fresh_ticker
+    out = clock_skew.ticker_freshness(server_now * 1000, max_age_s=10.0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'utils.clock_skew' has no attribute 'ticker_freshness'
+__________ test_03_clock_corrected_with_stale_reading_must_not_block __________
+tests\unit\test_freshness_signed_r87.py:76: in test_03_clock_corrected_with_stale_reading_must_not_block
+    out = clock_skew.ticker_freshness(ts_ms, max_age_s=10.0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'utils.clock_skew' has no attribute 'ticker_freshness'
+________________ test_04_genuinely_stale_ticker_still_rejects _________________
+tests\unit\test_freshness_signed_r87.py:88: in test_04_genuinely_stale_ticker_still_rejects
+    out = clock_skew.ticker_freshness(ts_ms, max_age_s=10.0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'utils.clock_skew' has no attribute 'ticker_freshness'
+_____________ test_05_uncompensated_paths_keep_pre_r87_behaviour ______________
+tests\unit\test_freshness_signed_r87.py:100: in test_05_uncompensated_paths_keep_pre_r87_behaviour
+    out = clock_skew.ticker_freshness(ts_ms, max_age_s=10.0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'utils.clock_skew' has no attribute 'ticker_freshness'
+_________________ test_06_future_beyond_small_tolerance_only __________________
+tests\unit\test_freshness_signed_r87.py:109: in test_06_future_beyond_small_tolerance_only
+    assert clock_skew.FUTURE_TOLERANCE_S >= 1.0
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'utils.clock_skew' has no attribute 'FUTURE_TOLERANCE_S'
+__________________ test_07_missing_ts_is_structured_not_zero __________________
+tests\unit\test_freshness_signed_r87.py:114: in test_07_missing_ts_is_structured_not_zero
+    out = clock_skew.ticker_freshness(None, max_age_s=10.0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'utils.clock_skew' has no attribute 'ticker_freshness'
+_____________________ test_08_seconds_unit_ts_normalized ______________________
+tests\unit\test_freshness_signed_r87.py:125: in test_08_seconds_unit_ts_normalized
+    out = clock_skew.ticker_freshness(ts_s, max_age_s=10.0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'utils.clock_skew' has no attribute 'ticker_freshness'
+_________ test_09_basis_vocabulary_is_closed_and_includes_new_member __________
+tests\unit\test_freshness_signed_r87.py:131: in test_09_basis_vocabulary_is_closed_and_includes_new_member
+    assert "offset_inconsistent" in clock_skew.COMPENSATION_BASES
+E   AssertionError: assert 'offset_inconsistent' in ('applied', 'path_unavailable', 'no_verified_reading', 'measurement_failed', 'stale_reading', 'cap_exceeded')
+E    +  where ('applied', 'path_unavailable', 'no_verified_reading', 'measurement_failed', 'stale_reading', 'cap_exceeded') = clock_skew.COMPENSATION_BASES
+___________________ test_10_refresh_loop_interval_tightened ___________________
+tests\unit\test_freshness_signed_r87.py:139: in test_10_refresh_loop_interval_tightened
+    assert '"clock_skew_refresh", 600' in body
+E   assert '"clock_skew_refresh", 600' in '"""Monitoring mixin — health scoring, auto-recovery, compliance, observability, risk gate sync."""\nimport asyncio\ni...subscribe_market_data(symbols)\n\n            logger.info(f"Subscribed to market data for {len(symbols)} symbols")\n\n'
+_________________ test_11_eviction_gate_opens_after_clock_fix _________________
+tests\unit\test_freshness_signed_r87.py:157: in test_11_eviction_gate_opens_after_clock_fix
+    assert _run_eviction_check(monkeypatch, ts_ms) is True
+E   assert False is True
+E    +  where False = _run_eviction_check(<_pytest.monkeypatch.MonkeyPatch object at 0x00000208EC740A70>, 1795661814349)
+---------------------------- Captured stderr call -----------------------------
+2026-11-26 10:56:55.549 | WARNING  | execution.order_executor._position_eviction:_check_price_freshness:56 - Price stale for SUI-USDT-SWAP: ticker age 11.8s > 10.0s (clock_basis=applied)
+_____________ test_14_source_gate_both_sites_use_the_single_ruler _____________
+tests\unit\test_freshness_signed_r87.py:181: in test_14_source_gate_both_sites_use_the_single_ruler
+    assert "ticker_freshness(" in body, f"{rel} 必须调用 utils.clock_skew.ticker_freshness()"
+E   AssertionError: execution\order_executor\_position_eviction.py 必须调用 utils.clock_skew.ticker_freshness()
+E   assert 'ticker_freshness(' in '"""Position verification, eviction, orphan cleanup, leverage, order type determination."""\nimport asyncio\nimport ti...={spread_pct:.4%} > 3x max={max_spread:.4%}"\n            )\n            return "market"\n\n        return "limit"\n\n'
+________ test_01_execution_unavailable_is_no_longer_labelled_bear_case ________
+tests\unit\test_bear_case_reason_r87.py:46: in test_01_execution_unavailable_is_no_longer_labelled_bear_case
+    assert got["reason_code"] != "bear_case_threshold", "关闸不能被判成下行投影否决"
+E   AssertionError: 关闸不能被判成下行投影否决
+E   assert 'bear_case_threshold' != 'bear_case_threshold'
+__________________ test_05_classifier_maps_the_new_layer_too __________________
+tests\unit\test_bear_case_reason_r87.py:86: in test_05_classifier_maps_the_new_layer_too
+    assert layer == "execution_gate"
+E   AssertionError: assert 'signal_processor' == 'execution_gate'
+E     
+E     - execution_gate
+E     + signal_processor
+______________ test_01_inflight_statuses_are_a_closed_vocabulary ______________
+tests\unit\test_stop_inflight_census_r87.py:39: in test_01_inflight_statuses_are_a_closed_vocabulary
+    got = stop_mod.INFLIGHT_STATUSES
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'stop' has no attribute 'INFLIGHT_STATUSES'
+__________ test_02_detects_fresh_init_residue_and_ignores_terminals ___________
+tests\unit\test_stop_inflight_census_r87.py:55: in test_02_detects_fresh_init_residue_and_ignores_terminals
+    out = stop_mod.find_inflight_orders(str(db), now=now)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'stop' has no attribute 'find_inflight_orders'
+_________________ test_03_missing_db_is_structured_not_crash __________________
+tests\unit\test_stop_inflight_census_r87.py:63: in test_03_missing_db_is_structured_not_crash
+    out = stop_mod.find_inflight_orders(str(tmp_path / "nope.db"), now=time.time())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'stop' has no attribute 'find_inflight_orders'
+__________ test_04_stop_records_a_readable_marker_for_the_next_boot ___________
+tests\unit\test_stop_inflight_census_r87.py:73: in test_04_stop_records_a_readable_marker_for_the_next_boot
+    info = stop_mod.note_inflight_before_stop(str(db), str(marker), now=now)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'stop' has no attribute 'note_inflight_before_stop'
+_________________ test_05_clean_stop_writes_zero_count_marker _________________
+tests\unit\test_stop_inflight_census_r87.py:85: in test_05_clean_stop_writes_zero_count_marker
+    info = stop_mod.note_inflight_before_stop(str(db), str(marker), now=time.time())
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'stop' has no attribute 'note_inflight_before_stop'
+____________ test_06_main_wires_the_census_before_killing_anything ____________
+tests\unit\test_stop_inflight_census_r87.py:94: in test_06_main_wires_the_census_before_killing_anything
+    assert "note_inflight_before_stop(" in body
+E   assert 'note_inflight_before_stop(' in 'def main():\n    print("=" * 60)\n    print("  OKX 量化交易系统 - 停止脚本")\n    print(f"  时间: {datetime.now().strftime(\'%Y-%...   finally:\n        try:\n            input("按 Enter 退出...")\n        except (EOFError, OSError):\n            pass\n'
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_freshness_signed_r87.py::test_01_ticker_freshness_exists_and_is_the_single_ruler
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，7 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid54052_t1795582098111.json, journal_pid63952_t1795606209452.json, journal_pid66540_t1795628833692.json, journal_pid74728_t1795614883206.json, journal_pid79800_t1795590892498.json, journal_pid87912_t1795582630925.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_freshness_signed_r87.py::test_01_ticker_freshness_exists_and_is_the_single_ruler
+FAILED tests/unit/test_freshness_signed_r87.py::test_02_correct_compensation_still_passes_fresh_ticker
+FAILED tests/unit/test_freshness_signed_r87.py::test_03_clock_corrected_with_stale_reading_must_not_block
+FAILED tests/unit/test_freshness_signed_r87.py::test_04_genuinely_stale_ticker_still_rejects
+FAILED tests/unit/test_freshness_signed_r87.py::test_05_uncompensated_paths_keep_pre_r87_behaviour
+FAILED tests/unit/test_freshness_signed_r87.py::test_06_future_beyond_small_tolerance_only
+FAILED tests/unit/test_freshness_signed_r87.py::test_07_missing_ts_is_structured_not_zero
+FAILED tests/unit/test_freshness_signed_r87.py::test_08_seconds_unit_ts_normalized
+FAILED tests/unit/test_freshness_signed_r87.py::test_09_basis_vocabulary_is_closed_and_includes_new_member
+FAILED tests/unit/test_freshness_signed_r87.py::test_10_refresh_loop_interval_tightened
+FAILED tests/unit/test_freshness_signed_r87.py::test_11_eviction_gate_opens_after_clock_fix
+FAILED tests/unit/test_freshness_signed_r87.py::test_14_source_gate_both_sites_use_the_single_ruler
+FAILED tests/unit/test_bear_case_reason_r87.py::test_01_execution_unavailable_is_no_longer_labelled_bear_case
+FAILED tests/unit/test_bear_case_reason_r87.py::test_05_classifier_maps_the_new_layer_too
+FAILED tests/unit/test_stop_inflight_census_r87.py::test_01_inflight_statuses_are_a_closed_vocabulary
+FAILED tests/unit/test_stop_inflight_census_r87.py::test_02_detects_fresh_init_residue_and_ignores_terminals
+FAILED tests/unit/test_stop_inflight_census_r87.py::test_03_missing_db_is_structured_not_crash
+FAILED tests/unit/test_stop_inflight_census_r87.py::test_04_stop_records_a_readable_marker_for_the_next_boot
+FAILED tests/unit/test_stop_inflight_census_r87.py::test_05_clean_stop_writes_zero_count_marker
+FAILED tests/unit/test_stop_inflight_census_r87.py::test_06_main_wires_the_census_before_killing_anything
+================== 20 failed, 5 passed, 3 warnings in 4.43s ===================
+
+── 第二次红证（改前，11-26 11:0x）：test_14 源码门禁扩到第三处判据 ──
+$ pytest tests/unit/test_freshness_signed_r87.py -q
+FAILED tests/unit/test_freshness_signed_r87.py::test_14_source_gate_both_sites_use_the_single_ruler
+1 failed, 13 passed, 2 warnings in 2.00s
+红因：`execution/order_executor/_executor.py:972` 仍是
+      `age = abs(_aligned - int(ts) / 1000.0)`（3 s 预下单校验），没走唯一尺子。
+
+── 首证之后的夹具更正（诚实留痕）──
+`test_02/03/04/11/12` 首版夹具把「ticker 滞后 1.2 s」相对**本机裸钟**造数据，
+而 `ts` 是交易所自己的钟，参照系应是补偿后的 `aligned_now`——写错的结果是
+test_02 落在 `offset_inconsistent` 支、test_03 的 `future_dated` 恒为 False。
+这是**我的夹具错误**，不是实现放水：更正后这些用例在 `ticker_freshness()`
+缺失时（首证）依然红，且逐条对齐 §文档里的物理形态。`test_04` 的期望从
+30.0/31.2 的自相矛盾改为「ts = aligned − 30.0 ⇒ age=30.0」。
+
+── 第三次红证（改前，11-26 11:1x）：#395 的读侧与模块拆分 ──
+$ git show HEAD:utils/boot_fingerprint.py | grep -c note_stop_inflight_for_boot
+0                       ← 读侧函数在 HEAD 里根本不存在 ⇒ test_07/08/09 必然红
+$ git show HEAD:utils/stop_inflight_census.py
+fatal: path 'utils/stop_inflight_census.py' exists on disk, but not in 'HEAD'
+                          ← 普查判据模块本轮新建 ⇒ test_01..05 在 HEAD 上无处可导
+复杂度门禁（首跑，拆分前）实录：
+  [A] 生产总 LOC 净增长 +231 (255783 -> 256014)
+  [B] 文件膨胀 stop.py: 229 -> 352 (+123) / utils/clock_skew.py: 294 -> 359 (+65) /
+      start.py: 523 -> 540 (+17) / signal_processor.py +15 / _position_eviction.py +7 /
+      _executor.py +2 / _monitoring.py +2
+  [C] 超长函数继续增长 start.py::main: 276 -> 293
+处置（不是重锚了事）：`stop.py` 与 `start.py` 是存量冻结文件，按 [B]/[C] 的要求把新逻辑
+搬出去——判据 → 新文件 `utils/stop_inflight_census.py`（112 行），启动回读 →
+`utils/boot_fingerprint.py::note_stop_inflight_for_boot`；`stop.py` 只剩一条 import +
+一次调用（229→242），`start.py::main` 回到 276→278。留在冻结文件里的增量只有
+`utils/clock_skew.py`（唯一尺子必须与 `exchange_aligned_status`/`COMPENSATION_BASES` 同处一室）。

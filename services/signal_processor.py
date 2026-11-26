@@ -489,6 +489,8 @@ class SignalProcessor:
         reason = reject_reason or ""
         # 前缀包含匹配（顺序敏感），未命中回退 signal_processor
         mapping = [
+            # 台账#394：执行链路不可用排在最前，别让它落到 pnl_projection 那一支
+            ("execution_unavailable", "execution_gate"),
             ("regime_gate:", "regime_gate"),
             ("signal_quality", "signal_quality"),
             ("strategy_priority", "strategy_priority"),
@@ -1649,6 +1651,19 @@ class SignalProcessor:
             return True
         if not block_reason:
             return False
+
+        # 台账#394：探针的两种否决因果相反，词表必须分开——
+        #   execution_unavailable:* = 发单通道自己关着（今天 42/42 全是这一支）；
+        #   bear_case_horizon=...   = 投影真的算出悲观场景超阈。
+        # 折叠成一个 reason_code 会把「闸门关着」洗成「AGI 不看好」，归因直接指向错的地方。
+        if block_reason.startswith("execution_unavailable"):
+            self._push_dead_letter(
+                signal_dict,
+                f"bear_case_projection:{block_reason}",
+                layer="execution_gate",
+                reason_code=block_reason[:120],
+            )
+            return True
 
         self._push_dead_letter(
             signal_dict,

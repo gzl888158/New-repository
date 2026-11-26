@@ -12,6 +12,10 @@ from datetime import datetime
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 os.chdir(BASE_DIR)
 
+# 台账#395：停栈前的在途单普查——判据与落盘都在 utils/stop_inflight_census.py，
+# 存量文件冻结，这里只留一条入口调用。
+from utils.stop_inflight_census import note_inflight_before_stop
+
 # ── 工具函数 ──
 
 def run_ps(script, timeout=15):
@@ -84,6 +88,18 @@ def main():
     print("  OKX 量化交易系统 - 停止脚本")
     print(f"  时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 60)
+    print()
+
+    # ── [0/4] 在途单普查（台账#395）──
+    # 必须排在任何停止动作之前：进程一停，「已记账未回执」的那笔就已经留下了。
+    print("[0/4] 停栈前在途单普查...")
+    try:
+        # 宽限期取真值注入（`utils` 不许 import `execution`，架构门禁 [A] 防成环）
+        from execution.order_selfheal import INIT_RESIDUE_GRACE_SECONDS
+
+        note_inflight_before_stop(grace_s=INIT_RESIDUE_GRACE_SECONDS)
+    except Exception as exc:
+        print(f"      [WARN] 普查异常（不影响停栈流程）: {type(exc).__name__}: {exc}")
     print()
 
     # ── [1/4] 优雅关闭 ──

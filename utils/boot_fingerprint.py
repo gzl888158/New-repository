@@ -91,6 +91,17 @@ def write_boot_fingerprint(commit: str, path: Optional[str] = None,
         # 只接受标量：状态文件里塞进对象/闭包，下次读的人只能看到一个 repr 字符串
         payload.update({k: v for k, v in extra.items()
                         if isinstance(v, (str, int, float, bool)) or v is None})
+    # 台账#395：停栈那一刻的在途单普查跟着指纹一起落盘并当场出声——「装载后 X 分钟不出单」
+    # 的归因必须在启动时就有原文，而不是事后翻 `orders.db` 反推（读侧自带新鲜度门）。
+    from utils.stop_inflight_census import read_stop_inflight_note
+
+    stop_note = read_stop_inflight_note()
+    if stop_note:
+        payload["stop_inflight_count"] = stop_note.get("inflight_count")
+        payload["stop_inflight_residue_count"] = stop_note.get("residue_count")
+        payload["stop_inflight_worst_trace"] = stop_note.get("worst_trace_id")
+        payload["stop_inflight_expected_selfheal_s"] = stop_note.get("expected_selfheal_s")
+        payload["stopped_at"] = stop_note.get("at")
     target = fingerprint_path(path)
     if target is None:
         logger.warning("启动装载指纹未落盘：默认路径在测试会话中被禁用（台账#338），"

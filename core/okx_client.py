@@ -32,8 +32,9 @@ from kernel.order_ownership import is_own_order, prefix_from_config
 from kernel import ip_rejection_recovery as ip_recovery
 from kernel.algo_order_scope import algo_client_id, is_own_algo_id
 from core.account_equity import parse_equity_breakdown
-# 台账#362：交易所时间戳与本机时钟的差由 utils.clock_skew 统一折算（一把尺，不在此重写）
-from utils.clock_skew import exchange_aligned_now
+# 台账#362/#392：交易所时间戳与本机时钟的差由 utils.clock_skew 统一折算
+# （一把尺：年龄判据只在 clock_skew.ticker_freshness() 里写一次，不在此重写）
+from utils import clock_skew
 
 class APIKeyPool:
     """API密钥池 - 轮询多个密钥解决限流问题"""
@@ -1312,17 +1313,16 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
         return None
 
     def _ticker_server_age_seconds(self, ticker: Any) -> tuple:
-        """(与交易所对齐时钟的秒差, 补偿依据)；拿不到 ts 时回 (None, 'no_ts')。"""
+        """(与交易所对齐时钟的秒差, 补偿依据)；拿不到 ts 时回 (None, 'no_ts')。
+
+        台账#392：年龄判据整体交给 `utils.clock_skew.ticker_freshness`——本文件不再
+        自己写「对齐后时间 - ts」，否则 5 s 这道门会在补偿可疑时（例如 OS 时钟修好后
+        盘上仍是旧的 +13 s）把**全部**行情判成陈旧，比挡单更糟。
+        """
         if not isinstance(ticker, dict):
             return None, "no_ts"
-        try:
-            server_ts = float(ticker["ts"])
-        except (KeyError, TypeError, ValueError):
-            return None, "no_ts"
-        if server_ts > 1e11:
-            server_ts /= 1000.0
-        aligned_now, basis = exchange_aligned_now()
-        return abs(aligned_now - server_ts), basis
+        out = clock_skew.ticker_freshness(ticker.get("ts"), max_age_s=self._ticker_max_server_age_seconds)
+        return out["age_s"], out["basis"]
 
     def _is_ticker_server_fresh(self, ticker: Any) -> bool:
         if not isinstance(ticker, dict):

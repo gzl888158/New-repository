@@ -43,14 +43,22 @@ COMPENSATION_BASES: Tuple[str, ...] = (
     "measurement_failed",   # 上次测量失败（error 或无 skew_ms）
     "stale_reading",        # 读数超过 TRADING_MAX_AGE_S，只能算历史值
     "cap_exceeded",         # |skew| 超过 COMPENSATION_CAP_S，可疑不当尺子
+    "offset_inconsistent",  # 台账#392：补偿把数据推到「未来」⇒ 读数本身可疑，退回裸比较
+    "no_ts",                # 台账#392：行情连 ts 都没有，年龄无从谈起（绝不塌成 0）
 )
+
+#: 台账#392：`signed = aligned_now - server_ts` 允许的最小负值（秒）。
+#: 网络抖动与取整能把 signed 推到 −0.5 s 量级，容差取 2 s 把噪声挡在判据之外；
+#: 真出现「比对齐后的现在还新 2 s 以上」，只能是偏移方向/大小错了或时间戳被污染。
+FUTURE_TOLERANCE_S = 2.0
 
 __all__ = ["NAME", "SIGN_CONVENTION", "SKEW_TOLERANCE_MS", "DEFAULT_MAX_AGE_S",
            "TRADING_MAX_AGE_S", "COMPENSATION_CAP_S", "COMPENSATION_BASES",
+           "FUTURE_TOLERANCE_S",
            "status_path", "skew_ms_from_roundtrip", "record_exchange_skew",
            "read_status", "measure_once",
-           "exchange_aligned_status", "exchange_aligned_now", "refresh_measured_skew",
-           "reset_offset_memo"]
+           "exchange_aligned_status", "exchange_aligned_now", "ticker_freshness",
+           "refresh_measured_skew", "reset_offset_memo"]
 
 
 def repo_root() -> str:
@@ -261,6 +269,63 @@ def exchange_aligned_now(path: Optional[str] = None, max_age_s: float = TRADING_
     """`(对齐后的当前时间, basis)`——调用点只需一行，日志里必须带上 basis。"""
     st = exchange_aligned_status(path=path, max_age_s=max_age_s, cap_s=cap_s, now=now)
     return float(st["aligned_now"]), str(st["basis"])
+
+
+def _normalize_ts_seconds(ts: Any) -> Optional[float]:
+    """把行情时间戳归一到「秒」：OKX 既可能给毫秒（>1e11）也可能给秒。"""
+    try:
+        val = float(ts)
+    except (TypeError, ValueError):
+        return None
+    if val <= 0:
+        return None
+    return val / 1000.0 if val > 1e11 else val
+
+
+def ticker_freshness(ts: Any, max_age_s: float, path: Optional[str] = None,
+                     now: Optional[float] = None) -> Dict[str, Any]:
+    """台账#392：**唯一**的「这条行情多久了」判据——带符号，且只读盘不联网。
+
+    #362 把年龄从裸本机时间换成对齐交易所时间，但留了 `abs()`：偏移读数一旦过期或
+    方向不对（运营者修好 OS 时钟后盘上还是旧的 +13 s），真 ticker 会被推到
+    「对齐后的未来」，`abs()` 把 −11.8 s 折成 +11.8 s，两道新鲜度门双双重新关死，
+    而且日志里看不出是补偿在杀人。所以：
+
+      · `signed = aligned_now - server_ts` 显著为负 ⇒ 补偿可疑 ⇒ **basis 改记
+        `offset_inconsistent` 并退回裸比较**（宁可少补，不可错挡）；
+      · 其余情形按 `|signed|` 与阈值比，与 #362 逐字相同；
+      · 阈值由调用点给（执行侧 10 s、`okx_client` 5 s），本函数不含任何阈值。
+
+    返回 `{age_s, raw_age_s, signed_age_s, basis, applied, future_dated, fresh,
+    max_age_s, server_ts}`；无 ts ⇒ `age_s=None / basis="no_ts" / fresh=False`。
+    """
+    import time as _t
+
+    now = _t.time() if now is None else float(now)
+    server_ts = _normalize_ts_seconds(ts)
+    out: Dict[str, Any] = {"server_ts": server_ts, "max_age_s": float(max_age_s),
+                           "raw_age_s": None, "signed_age_s": None, "age_s": None,
+                           "applied": False, "basis": "no_ts", "future_dated": False,
+                           "fresh": False}
+    if server_ts is None:
+        return out
+    out["raw_age_s"] = now - server_ts
+    st = exchange_aligned_status(path=path, now=now)
+    aligned_now = float(st["aligned_now"])
+    signed = aligned_now - server_ts
+    out["signed_age_s"] = signed
+    out["applied"] = bool(st["applied"])
+    basis = str(st["basis"])
+    if out["applied"] and signed < -FUTURE_TOLERANCE_S:
+        # 补偿把数据推到未来＝这把尺子可疑：退回裸比较，并让调用点把 basis 打进日志。
+        basis = "offset_inconsistent"
+        out["future_dated"] = True
+        out["age_s"] = abs(out["raw_age_s"])
+    else:
+        out["age_s"] = abs(signed)
+    out["basis"] = basis
+    out["fresh"] = bool(out["age_s"] is not None and out["age_s"] <= float(max_age_s))
+    return out
 
 
 def refresh_measured_skew(proxy: str = "", source: str = "clock_skew.refresh",

@@ -89,10 +89,14 @@ def _fresh(host):
 
 
 def _patch_skew(monkeypatch, path):
-    """调用点仍走默认路径；测试把默认路径指向 tmp 里的那份读数。"""
-    import execution.order_executor._position_eviction as mod
-    monkeypatch.setattr(mod, "exchange_aligned_now",
-                        lambda **kw: exchange_aligned_now(path=path, **kw))
+    """调用点仍走默认路径；测试把默认路径指向 tmp 里的那份读数。
+
+    台账#392（第 87 轮）之后，消费点从「各文件自己调 `exchange_aligned_now`」改成
+    统一调 `clock_skew.ticker_freshness()`，所以夹具改钉**路径解析**这一层
+    （`status_path`）而不是消费点的函数名：判据本身一个字没动——仍是真实消费点
+    读 tmp 里那份偏移读数，只是不再依赖调用点怎么 import。
+    """
+    monkeypatch.setattr(clock_skew, "status_path", lambda _path=None: path)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -203,8 +207,7 @@ def _bare_client():
 
 def test_client_server_fresh_compensates_skew(monkeypatch, tmp_path):
     path = _write_status(tmp_path, 13045)
-    monkeypatch.setattr("core.okx_client.exchange_aligned_now",
-                        lambda **kw: exchange_aligned_now(path=path, **kw))
+    _patch_skew(monkeypatch, path)
     client = _bare_client()
     ticker = {"ts": str(_exchange_ts_ms(real_age_s=0.4, local_skew_s=13.045)), "last": "100"}
     assert client._is_ticker_server_fresh(ticker) is True
@@ -212,8 +215,7 @@ def test_client_server_fresh_compensates_skew(monkeypatch, tmp_path):
 
 def test_client_server_fresh_still_rejects_real_staleness(monkeypatch, tmp_path):
     path = _write_status(tmp_path, 13045)
-    monkeypatch.setattr("core.okx_client.exchange_aligned_now",
-                        lambda **kw: exchange_aligned_now(path=path, **kw))
+    _patch_skew(monkeypatch, path)
     client = _bare_client()
     ticker = {"ts": str(_exchange_ts_ms(real_age_s=20.0, local_skew_s=13.045)), "last": "100"}
     assert client._is_ticker_server_fresh(ticker) is False
@@ -229,8 +231,7 @@ def test_client_server_fresh_without_skew_reading_is_unchanged():
 def test_client_pre_cache_hit_no_longer_blocks_fresh_ws_ticker(monkeypatch, tmp_path):
     """今天的连带伤害：+13 s 偏移让 WS 写入的 ticker 在缓存命中判据上也被丢掉。"""
     path = _write_status(tmp_path, 13045)
-    monkeypatch.setattr("core.okx_client.exchange_aligned_now",
-                        lambda **kw: exchange_aligned_now(path=path, **kw))
+    _patch_skew(monkeypatch, path)
     client = _bare_client()
     ticker = {"ts": str(_exchange_ts_ms(real_age_s=0.4, local_skew_s=13.045)), "last": "100"}
     client._ticker_cache["SUI-USDT-SWAP"] = {"data": ticker, "ts": time.time()}

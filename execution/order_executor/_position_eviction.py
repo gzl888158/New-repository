@@ -4,7 +4,7 @@ import time
 from datetime import datetime
 from typing import Dict, Any, Optional, List
 from loguru import logger
-from utils.clock_skew import exchange_aligned_now
+from utils import clock_skew
 from kernel.direction_unifier import DirectionUnifier
 from kernel.domain_events import EventType
 
@@ -49,13 +49,20 @@ class PositionEvictionMixin:
                     return False
             # 台账#362：年龄必须是「交易所时间」的年龄。本机比交易所快 13 s 时，
             # 裸 time.time() 会把 0.8 s 的新数据读成 13.8 s 并把每一笔开仓挡掉。
-            # 补偿只在读数可信时发生（basis 非 applied 时与今天逐字相同），阈值不放宽。
-            aligned_now, skew_basis = exchange_aligned_now()
-            age = abs(aligned_now - int(ts) / 1000.0)
+            # 台账#392：这把尺由 utils.clock_skew.ticker_freshness 独家提供——
+            # 带符号，补偿把数据推到「未来」时退回裸比较（basis=offset_inconsistent），
+            # 于是修好 OS 时钟反而不出单的自伤形态不会重演。阈值不放宽。
+            fresh = clock_skew.ticker_freshness(ts, max_age_s=max_age)
+            age = fresh["age_s"]
+            skew_basis = fresh["basis"]
+            if age is None:
+                logger.warning(f"Price freshness check failed for {symbol}: no usable ts "
+                               f"(clock_basis={skew_basis})")
+                return False
             if age > max_age:
                 logger.warning(
                     f"Price stale for {symbol}: ticker age {age:.1f}s > {max_age:.1f}s "
-                    f"(clock_basis={skew_basis})"
+                    f"(raw_age={fresh['raw_age_s']:.1f}s clock_basis={skew_basis})"
                 )
                 return False
             return True

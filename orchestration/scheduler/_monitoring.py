@@ -536,6 +536,8 @@ class MonitoringMixin:
 
             方向性说明：测量失败时**不抹掉**旧读数（`record_exchange_skew` 会写 error 记录，
             读侧据此停止补偿 ⇒ 开仓重新被挡住），所以最坏情况退回「挡住」，不会退回「放过」。
+            台账#392：重测环 1800→600 s——运营者修好 OS 时钟后，盘上那份旧偏移最长能污染
+            新鲜度判据 30 分钟（`TRADING_MAX_AGE_S=6h` 不会让它失效），600 s 是暴露窗上限。
             """
             from utils.clock_skew import refresh_measured_skew
 
@@ -558,7 +560,7 @@ class MonitoringMixin:
                             f"重新挡住开仓（fail-closed）: {res.get('detail')}")
                 except Exception as e:
                     logger.warning(f"[CLOCK-SKEW] 刷新循环异常（不致命）: {type(e).__name__}: {e}")
-                await asyncio.sleep(self._get_loop_interval("clock_skew_refresh", 1800))
+                await asyncio.sleep(self._get_loop_interval("clock_skew_refresh", 600))
 
         async def _auto_recovery_loop(self):
             """自动恢复检测循环（带防抖：避免每分钟重复日志轰炸）"""

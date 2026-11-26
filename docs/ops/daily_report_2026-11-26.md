@@ -1,0 +1,122 @@
+# 运维日报 2026-11-26
+
+> 第 85 轮的装载与观察窗、以及 07:50 的 `KillSwitch 解除` 留痕，见 `docs/ops/daily_report_2026-11-25.md` §一四／§一五 与台账 11-26 行；本文件从第 86 轮起笔。
+> 依据 `docs/ops_agent_charter.md` §5.5：每轮结论三处落地（本日报 ＋ `docs/ops_action_ledger.md` 顶部摘要 ＋ 完整回复）。
+
+## 一、第 86 轮·把运营者那条链路从纸面接成代码：L0 → 授权窗口 → 待授权队列 → 超时回武装（**#388 #389 #390**）
+
+运营者给的链路五步里，第 1 步（信号依次过全部闸门）与第 3 步（regime 同步）此前已在，第 **2/4/5** 步（无窗口即入队告警等待授权、全部结论写 `control_audit.jsonl`、窗口超时立刻停止消费并重启 L0 阻断）在 HEAD 之前**一条都不存在**——此前 L0 拦到的信号是**直接丢弃**的：`core/risk_gate.py::validate` 在 `is_enabled()` 为真时返回 `passed=False`，`services/signal_processor.py::_handle_risk_block` 记一条 `risk_gate_blocked:L0_kill_switch` 后 `push_dead_letter`，没有任何「等授权」的状态。本轮把它接成可治理的三件东西。
+
+**① #388 授权窗口 `core/authorization_window.py`（441 行，新）**。一份 `data/authorization_window.json` 描述「谁、在什么范围内、到什么时候、最多几笔、多少名义」可以放行：
+
+- 封闭键集 `WINDOW_KEYS`＋封闭结论集 `WINDOW_VERDICTS`（含本轮新增的 `audit_unavailable`）——词表外即缺陷，读侧不许把「不认识」塌成「通过」；
+- 证明绑定本次窗口：`proof = disable_proof(token, f"{window_id}|{expires_at}")`，**改有效期即毁掉验证**，与 r85 的 `#375` 磁盘凭证同源同尺；
+- **已用量存在窗口文件内部**（`usage`），不是另开一本账 ⇒ 重启不会把额度重新填满；
+- 默认 `DEFAULT_MAX_DURATION_S=3600`、硬上限 `HARD_MAX_DURATION_S=4h`、`DEFAULT_MAX_ORDERS=10`、`DEFAULT_MAX_NOTIONAL_USDT=10`，越界即拒；
+- 显式范围才生效：`--symbols/--strategies` 缺省即拒签发（不给「无限范围」留后门）。
+
+**② #389 待授权队列 `core/deferred_signal_queue.py`（325 行，新）**。**只有「等授权」这一类结论才可排队**：`DEFERRABLE_VERDICTS = ("no_window","expired","not_started")`；其余 verdict 一律走 `signal_archived` 审计行、不入队——把「被风控实质否决」的信号攒起来等窗口，等于攒一批等着被越权放行的单子。队列是 append-only JSONL，`ENTRY_STATES = ("queued","dispatched","expired","denied","voided_overflow","voided_restart")` 封闭、`max_entries=500`、`max_age_s=120`、2 MB 轮转；**`push()` 写盘失败返回 None，绝不把「写失败」解释成「已放行」**（落盘优先）。
+
+**③ #390 编排环 `orchestration/scheduler/_authorization_chain.py`（300 行，新）**。5 s 一拍：窗口有效 → 把到期条目**交回 `signal_processor._process_signal` 重过全链**（判据 2：排队时的结论不算数，本环自己不判该不该下）；窗口失效的**沿上**（`_authz_last_active` 记录上一拍结论）只做一次「停止消费 ＋ 回武装 L0 ＋ CRITICAL ＋ `authorization_window_lapsed` 审计」，否则每 5 s 刷一条 CRITICAL 会把历史冲干净；队列里有人在等而窗口没开 ⇒ 120 s 节流告警 `deferred_signals_waiting`，把「有多少信号在等授权」说出来。回武装用 `by="authorization_window"`，经 `derive_arm_class` 归为 `policy_expiry`——**新窗口能覆盖它，而 `risk_auto`/`boot_fail_closed` 永远盖不过**。
+
+**接线面（生产其余文件）**：`core/risk_gate.py` 的 `RiskGateResult` 加 `deferred`／`authorization` 两字段并 `to_dict()` 带出，`validate` 里 L0 分支改走 `_evaluate_l0_branch`；L0 分支本体拆进新模块 `core/risk_gate_l0_chain.py`（247 行 mixin，含 `set_authorization_chain()`、`_authz_audit` 失败即让放行 fail-closed、`_arm_class`、每 `(symbol,verdict)` 60 s 去重告警）；`core/kill_switch.py` 加 `ARM_CLASSES` 封闭集与 `policy_expiry` 判定；`services/signal_processor.py::_handle_risk_block` 把 `deferred`/`authorization` 带进 `[FUNNEL]` 告警与 `_risk_interceptions`；看板 `/api/kill_switch/status` 现回 `arm_class`，`toggle_kill_switch` 的成功回执统一由 `_audit_toggle_success` 写；只读出口＋签发/撤销/查询队列四个路由在新 `dashboard/authorization_routes.py`（126 行，`register_routes(app)` 由 `dashboard_api.py` 注册）；CLI `scripts/ops/issue_authorization_window.py`（136 行，令牌只经 `ENV_TOKEN_KEY` 读键存在性、**永不打印值**）。
+
+**安全单调性（本轮的取向）**：窗口永远盖不过真实风控熔断或开机 fail-closed；审计写不进去 ⇒ 放行不成立；没接授权链的 gate 行为与今天逐字相同（旧 reason 串不变）；队列写失败不等于允许；窗口过期 L0 自动回武装。**这条链是收紧不是放宽**——它把「人可以解除 L0」改成「放行必须有范围、有期限、有额度、有 rid 同源审计，且到期自动回到阻断」。
+
+**测试与门禁**：改前红证 `docs/ops/_r86_red_evidence.txt`——在 HEAD 的独立 worktree 上跑新用例 **23 failed / 0 passed**（红的是行为，不是 import）；改后三份合计 **74 passed**（`test_l0_deferral_chain_r86.py` 23 ＋ `test_authorization_window_r86.py` 29 ＋ `test_clock_skew_freshness_r86.py` 22），定向引用面 310 passed；复杂度红证 `docs/ops/_r86_complexity_red.txt`（13–14 项，含 `core/risk_gate.py` +230、`register_routes` 518→631）⇒ 按判据把 L0 分支与看板路由**拆成新模块**而不是就地加长，再重锚基线（披露本轮新增约 +1,759 LOC）。同批改写 `test_r85_killswitch_disk_proof_375.py` 的读侧名单，把新的合法只读站点 `dashboard/authorization_routes.py` 登记进去（`readers == ["dashboard/authorization_routes.py","dashboard/risk_routes.py","live/runner.py","utils/account_alignment.py"]`）。另自捕一条判据形状：`test_only_the_kill_switch_class_writes_the_state_file` 曾报 `writers == ['core/authorization_window.py','core/kill_switch.py']`——文件级谓词把「docstring 里提到 `kill_switch_state.json` ＋ 模块里有 `atomic_write_json`」算成写主；**不是给判据加例外，而是把那句 docstring 改写为不点文件名**（零功能改动），避免写侧口径被一个字符串提及污染。
+
+## 二、39 笔订单 39 笔同因：把「不出单」从闸门改判为时钟（**#362 的实盘闭环**）
+
+本轮最硬的产出不是代码，是一处归因改判。**今天进入 `executing` 的订单（08:53 前 37 笔、09:07 累计 39 笔）全部失败，且失败原因 100% 是同一条**：
+
+```
+2026-11-26 08:52:55 | WARNING | execution.order_executor._position_eviction:_check_price_freshness:49
+  Price stale for SUI-USDT-SWAP: ticker age 14.1s > 10.0s
+2026-11-26 08:52:55 | WARNING | execution.order_executor._executor:_determine_market_data:1835
+  Price stale for SUI-USDT-SWAP (scalping_entry_mean_reversion), rejecting open order
+```
+
+按 event_id 关联 `executing -> failed` 与它的 reject 行，37 笔逐笔归因：SUI-SWAP 19、XRP-SWAP 10、XRP 现货 3、ETH 现货 2、ARB-SWAP 1、SUI 现货 1、ETH-SWAP 1 —— **全部**是这一条，没有第二种死法。而 `data/clock_skew_status.json` 记的偏移正是 **13,045 ms（`sign_convention=local_minus_server`，07:59:20 由 `exchange_drift_check` 写下）**；我在 08:5x 用 `/api/v5/public/time` 独立复核得 **13.049 s**，与盘上一致（差 4 ms）。公盘 ticker 现场对表：
+
+| 标的 | 裸本机时间算出的 age | 扣 13.045 s 后 | 阈值 |
+|---|---|---|---|
+| SUI-USDT-SWAP | 14.10 s | **1.05 s** | 10.0 s |
+| XRP-USDT-SWAP | 13.94 s | 0.90 s | 10.0 s |
+| XRP-USDT | 13.71 s | 0.66 s | 10.0 s |
+| SUI-USDT | 13.64 s | 0.59 s | 10.0 s |
+
+`5c58792` 改的就是开火那一行（`_position_eviction._check_price_freshness` 换用 `utils.clock_skew.exchange_aligned_now()`，并给每条 reject 追加 `clock_basis=`），**阈值 10 s 一字未放宽**。同源的还有 `core/okx_client._is_ticker_server_fresh`（5 s 判据，今日 `Ignoring stale ticker response` 421 条）与 `_executor` 的下单前预检。
+
+**读侧判据核对（不看代码看判据）**：`utils/clock_skew.py` 的 `_offset_decision` 只在 `state ∈ {failed, stale}`、`skew is None`、或 `|skew| > COMPENSATION_CAP_S(60 s)` 时拒补偿；`read_status` 里 `exceeds_tolerance` 只追加进 `gaps`、**不降级 state**——否则「偏移大到必须补偿」恰好会撞上「偏移大到不许补偿」的自我否定。盘上这份：error 为 null、age 未超 `TRADING_MAX_AGE_S=6h`、13.045 s < 60 s ⇒ `applied=True offset_s=13.045 basis="applied"`。所以「装载即见效」这条不是推测，是逐判据走出来的。
+
+**同时必须承认：08:40:39→09:04:07 这段 `[FUNNEL]` 普查（共 97 行）是** 54 条 `gate=capital_allocation` ＋ 27 条 `gate=signal_processor` ＋ **13 条 `pass`** ＋ 2 条 `threshold` ＋ 1 条 `pnl_projection`——**L0 与 regime_gate 各 0 条**；按 reason 细分聚焦类 54 条（`capital_focus_symbol_not_focused` 21／`capital_focus_strategy_not_focused` 2）、`high_value_symbol_low_equity` 13、`rule_risk_min_margin` 4，全打在**非焦点标的**上（焦点是 `spot_grid`/`SUI`）。**而漏斗放行的那 13 条，与执行器 `executing -> failed` 的 13 笔（08:48:22→08:52:55）一比一配对**——焦点单一路畅通走到执行器才死于新鲜度。这与 r85 段内的判断相反——r85 说「出单只差运营者推 L0」，那是对的（那时 L0 是武装的），但没看到 L0 之后还有这一层。**教训归位：`Price stale` 不在 `[FUNNEL]` 词表里，它是执行器 reject，不是漏斗 reject**——我先前按「窗内 freshness reject = 0」下过「新鲜度已不是卡点」的结论，错在用了不含该站的尺子。
+
+**这条死法在重启前一刻仍是活的（不是早晨的快照）**：09:06:57 `evt-mwwur4zd-01078`（SUI-SWAP buy，`Price stale ... 13.9s > 10.0s`）与 09:07:09 `evt-mwwure5l-01080`（ETH-USDT 现货 buy，`ticker age 14.0s`）两笔照样 `executing -> failed`，09:07:33 第三笔 `evt-mwwurwwa-01082` 正卡在 `init`。`orders.db` 用 `create_time`（**real 型 epoch**，不是 ISO 串——我第一次按 `like '2026-11-26%'` 查得到 0 行，是尺子错了）按当日零点重算：**今日 40 行＝39 `rejected`＋1 `init`，`reject_reason` 39 条全是 `failed`，无一例外**。交易所侧只读对表（签名走 `.env` 凭证＋`127.0.0.1:7897`）：`/trade/orders-pending` **0 条**、`/account/positions` **0 条**、`/account/balance` USDT `availBal=22.169136863878993`——与 `data/position_state.json` 分毫不差。⇒ 重启不会留下任何未跟踪的在途委托，本地那条 `init` 从未提交到交易所（新鲜度 reject 发生在提交之前）。
+
+## 三、背书自捕：我把复杂度基线锚在了最后两次 `.py` 保存之前（**#236 一族第 6 形态**）
+
+第一份全量回归（`docs/ops/_regression_20261126_084656.txt`，STAMP **08:46:56 commit=0501726 file_count=1163**，`.err` **0 字节**，BelowNormal 与引擎同跑）结果：
+
+```
+============ 2 failed, 7474 passed, 69 warnings in 761.78s (0:12:41) ============
+FAILED tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline
+FAILED tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+```
+
+**这份不作背书**。守卫 `py_mutation_guard.py check --marker …` 复跑 **CLEAN rc=0**（起点后零 `.py`/基线保存），工作树 `git status --porcelain` 除台账/回归原件外无一个 `.py` 改动，HEAD 仍是 `0501726` ⇒ 被测树就是提交的那棵树，红因在提交之前：**我 08:44:02 跑 `--update` 锚基线，之后又保存了两个跟踪 `.py`——`tests/unit/test_r85_killswitch_disk_proof_375.py`（08:45:55）与 `core/authorization_window.py`（08:46:17）**，然后才提交。逐文件对账精确命中：`[('core/authorization_window.py', 440, 441)]`——就是我为躲开写主谓词而改写的那句 docstring 多出一行，`file_count`/超长函数不变，只有 `total_loc` 差 1（盘上 255,783 vs 基线 255,782）。
+
+处置：09:01:11 重锚基线（512 文件／**255,783**／超长函数 101），两条原红用例定向复跑 **50 passed**，然后重跑全量作为本轮唯一签字件。红的那份原件**保留不删、不改名**，只在本节声明它不作背书——它是「基线必须在最后一次 `.py` 保存之后锚」这条判据的实物证据。
+
+**新谓词规则入库**：`--update` 不是收尾动作而是**收尾之后的动作**——凡是「改代码 + 重锚基线 + 跑背书」三连，锚基线必须排在最后一次 `.py` 保存之后；守卫只能证明「STAMP 之后没人动」，**不能证明「STAMP 之前那次锚动在了正确的时点」**。#236 前五种形态是「STAMP 后保存」，这第六种是「STAMP 前锚早」，形状不同、后果相同。
+
+## 四、装载语义：L0 此刻是解除态 ⇒ r86 整条链装载后是休眠的（**装载 ≠ 见效，本轮是反向**）
+
+`core/risk_gate.py::validate` 里 L0 分支的位置是 `if self._kill_switch.is_enabled() and not is_close:`，**窗口/队列/编排环全在它里面**。而运行盘 `data/kill_switch_state.json` 现态是顶层 `enabled=false`／`reason=dashboard_web`／`enabled_by=dashboard:sha256:306ca828`，解除凭据在 **`authorization` 子字典**里（可复现取法：`json.load(...)["authorization"]`）：`receipt=applied:proof_verified`／`at=2026-11-26T08:40:39.602490`／`request_id=55ab104462e44e99879392606b38b4f7`／`proof=sha256:17236fec08ede46376f52c50e4bf57fc`／`pid=90016`／`actor.actor_token_fp=sha256:306ca828`／`actor.actor_receipt=applied:operator_token`——运营者本人第二次经看板凭证解除（这是 r85 段内那条「唯一签字件」之后的新事件，且**无论顶层还是 `authorization` 里都没有 `arm_class` 字段**，证明它是 r86 代码之前写的；装载后 `KillSwitch._load` 会用 `verify_disable_block(authorization)` 复核这条凭证，凭证有效 ⇒ 解除态跨重启保留）。
+
+所以：
+
+1. 装载 `0501726` 之后，若 L0 仍解除，`_authorization_chain_tick` 每 5 s 会跑，但因为闸门不走 L0 分支，**队列里不会有条目、不会有告警、不会有窗口消费**——看板 `/api/kill_switch/authorization_window` 会回 `verdict=no_window` 而 `deferred_queue.pending=0`，这是**正常**而不是「没生效」；
+2. 第一笔真实下单会走「L0 已解除」的老路，**不经过**本轮那条链；
+3. 要让链路第 2/4/5 步真正工作，需要 L0 处于武装态——武装是**收紧**方向（`enable` 不需要令牌），可以由我做，但做完之后不出单，直到运营者下发窗口（`scripts/ops/issue_authorization_window.py` 或 `POST /api/kill_switch/authorization_window`，令牌取 `.env`，我不自造）。
+
+`utils/clock_skew.py` 的周期重测环（`clock_skew_refresh`，1800 s）则相反：装载即生效，且是 #362 长期成立的前提——盘上那份读数一旦超过 `TRADING_MAX_AGE_S=6h`，`basis` 会变成 `stale_reading`、补偿停止、37 笔那种死法就会回来（fail-closed 方向正确，但不该靠人记得跑工具，这也是我把环接上的原因）。
+
+## 五、新登记与待运营者决策
+
+**#391（链路第 3 步未实现，登记未修）**。`core/capital_adaptive_allocator.py` 里确实有 regime 驱动的聚焦轮换 `_rotate_regime_blocked_strategy`（`:334`），但它的生效前提是候选列表长度 > 1：显式聚焦时 `enabled = [self._focus_strategy]`（`:182`），生产配置 `focused_allocation.focus_strategy: spot_grid`＋`focus_symbol: SUI`＋`single_position: true` ⇒ 单元素列表，`_rotate_unproductive_strategy` 在 `len(eligible)<=1` 早退，regime/slippage 轮换的 `return remaining or eligible` 又把它回填成原列表 ⇒ **轮换恒为 no-op**，聚焦只能靠 `kernel/focus_starvation.py::FocusStarvationBreaker`（900 s idle → 300 s 旁路）周期性泄压，今日已触发 **7 次**（最近 08:48:01）。链路第 3 步要的是「仲裁说 breakout 就切趋势、退出就切回 spot_grid」，需要一个新的运行期聚焦覆盖层（读 `regime_gate._resolve_regime_info` 同源的仲裁结论、带滞回与到期、每次切换写 `control_audit.jsonl`），并受复杂度门禁约束（新模块，不在存量文件里加长）。**取证已说明它不是当前卡点**，排在装载 #362 之后。
+
+**待运营者**：① **重启装载 `5c58792`＋`0501726`——运营者已于 09:07 选定 A 案：直接重启装载、沿用 08:40:39 那条已验证的解除令**（不预先武装 L0）。含义按第四节：装载即出单，走「L0 已解除」的老路；本轮那条窗口/队列链装载后仍是休眠态，要让它承重需要一次**收紧**动作（武装 L0）＋运营者下发窗口。② 若之后走窗口，签发命令是 `python scripts/ops/issue_authorization_window.py --minutes 30 --symbols SUI,XRP --strategies spot_grid,scalping --max-orders 10 --max-notional 60 --reason "..."`（实参名逐条核过：`--minutes/--start-in/--symbols/--strategies/--allow-all-symbols/--allow-all-strategies/--max-orders/--max-notional/--reason/--revoke/--request-id`；令牌只读 `.env` 键，我不打印也不自造）。③ **#340 告警投递通道**在本轮之后变成链路的承重件——链路第 2 步写着「告警」，而今日 `data/alert_delivery.jsonl`（截至 09:03）564 行＝`no_channel_configured` **534** ＋ `logged_only` **30**、**外部送达 0**，其中 CRITICAL **64** 条（`agi_alert_action` 31／`LOG_CRITICAL` 30／**`kill_switch_disabled` 2**／`orphan_position` 1；`channels` 字段 564 行全为空数组）；`ALERT_WEBHOOK`/`TELEGRAM_BOT_TOKEN` 为空、email 有凭证但 `channels.email.enabled=false`。顺带这条 `kill_switch_disabled` CRITICAL **2 次**正是 r80 升级＋今日两次人工解除（07:50、08:40:39）留下的回执——**解除是有声的，只是声音出不了本机**。④ 旧队列不变：#387（regime 归因挪到真正开火的 `signal_processor:1293/:1339`）、#384 的三个出口、#381/#383、#363、#353、#369 正证、#321、#312、#332/#334、B2/B3、#296、#341、#346/#350/#351/#352/#357。
+
+**资金面（本轮只读零动作）**：`risk_status.json` 的字段名是 **`current_equity`**（不是 `equity`）：**09:03 读 29.402365506409154、09:06 读 29.39154698441579**（同为 mark-to-market 抖动，非成交——`orders.db` 期间零新单）；peak 156.97316417947096、`initial_capital` 29.116986242906133、`is_paused=false`、三档 tier 全 false、`consecutive_losses=0`、`daily_pnl` 0.285379263503021 → 0.2745607415096565、`current_drawdown` −0.009785601684097086 → −0.009414053764321008。`position_state.json`（08:56:30）**`positions={}`、`position_count=0`、`used_margin=0.0`、`available_balance=22.169136863878993`**；`orders.db` 今日 **67 笔全 `rejected`（10:35 定稿，见第二节）**、在途 0；拟下单名义逐笔核过 **≤6.4 USDT**（SUI-SWAP short 3.92@0.6706＝2.63、XRP-SWAP short 1.58@0.9396＝1.49、XRP 现货 buy 6.80@0.9404＝6.39），无放大。引擎 pid **90016** 与看板同栈仍是 02:12:41 那一代 ⇒ 本轮无非计划重启；我未解除任何保护、未下任何开仓令、未动 `config.yaml`。
+
+## 六、不开单根因链（10:35 定稿，运营者令「分析不开单根因」）
+
+**一句话**：今天 0 笔成交与「交易所从未收到过我们任何一张单」是同一件事——**本机时钟比 OKX 快 ≈12.8 s，而价格新鲜度门的阈值是 10 s，于是 67 笔走到执行器的订单 67 笔必死**。根因不在任何一道安全闸门里。
+
+**因果链（每一层都有盘上实物，不是推断）**
+
+| 层 | 事实 | 取证 |
+|---|---|---|
+| ① 终端现象 | 今日 67 笔订单 67 笔 `rejected`，`cl_ord_id` 里 **`okxqt` 前缀 0 条** ⇒ 交易所侧从未收到本系统任何委托 | `orders.db` 按 `create_time>=当日零点` 实查 |
+| ② 死因唯一 | 67 笔逐笔按 `trace_id` 关联到 `Price stale`——**交集 67、订单里没有一笔不带这条** | `evt-*` 关联集合运算 |
+| ③ 数值机制 | 裸本机算出的 ticker age **13.20／13.90／15.00 s**（min/中位/max），阈值 `config.yaml:93 price_freshness_max_age_sec: 10.0` ⇒ **恒真**；扣掉实测偏移 12.751 s 后 **0.45／1.15／2.25 s**，全部 >0 且全部 <10 ⇒ 数据其实新鲜，且 `local_minus_server` 的符号方向被这批正数反向验证（方向反了会得到 ≈26 s） | 同一批 reject 行的数字 + 现场 `measure_once()` |
+| ④ 偏移从哪来 | **`W32Time` 服务 `Status=Stopped / StartType=Manual`，而机器 `LastBootUpTime=2026-10-15 11:01:54`**——开机 42 天零时间同步，实时钟自由漂移出来的 ≈13 s（≈9 s/月量级） | `Get-Service W32Time`、`Win32_OperatingSystem` |
+| ⑤ 为什么没人知道 | 三处观测面同时失灵：`orders.db.reject_reason` 只有裸 `failed`（无机器码，#142 家族）；`Price stale` 是**执行器 reject，不在 `[FUNNEL]` 词表**里（漏斗 67 条全 `pass`，看板看着一路绿灯）；`alert_delivery.jsonl` 564 行 **外部送达 0**（#340）——所以「闸门在拦」是唯一能被看见的叙事，而它在拦的其实都是非焦点标的 | 见第二、五节 |
+
+**同源的第二个受害者（比 67 笔更大）**：`core/okx_client._is_ticker_server_fresh` 用同一把被污染的尺子做 **5 s** 判据，今日 **`Ignoring stale ticker response` 625 条**——行情被当成过期丢掉，喂给 regime/决策的数据质量同时在掉。这不是「挡住开仓」的代价，是纯粹的数据浪费。
+
+**排除清单（今天不是这些造成的，逐条给反证）**
+- **L0 熔断**：`risk_gate_blocked:L0_kill_switch` 全天 288 条，但 **08:40:39 之后 0 条**（解除态，`authorization.receipt=applied:proof_verified`）。
+- **regime 门**：全天 241＋59＋35＋4＋1 条，**08:40:39 之后 0 条**。
+- **权益/暂停/档位**：`is_paused=false`、三档 tier 全 false、`consecutive_losses=0`、equity 29.39。
+- **交易所可达**：公盘 `/public/time` 与私盘 `/account/balance`、`/positions`、`/trade/orders-pending` 全部 `code=0`（09:08 实测，0 挂单 0 持仓）。
+- **签名时间窗**：`core/okx_client.py:864` 用 `datetime.utcnow()`（同样受污染）签 REST，但**今日零条时间窗报错**——OKX 的时间容差比 10 s 新鲜度阈值宽，所以「先坏的是新鲜度门，不是鉴权」。（今天 12 条 `50110` 是**出口 IP 不在密钥白名单**（IPv6 漂移，#341/#381 一族），与偏移无关，我当时误把它当时间戳证据，已推翻。）
+- **#391 焦点死锁**：它是 `pass` 只有 67 条的原因（全天漏斗 1,759 行＝488 `high_value_symbol_low_equity`／288 L0／241+59+35+4+1 regime／198+63+57 聚焦／180 优先级／67 pass），但它**不是 0 笔的原因**——因为 67 条 pass 全死在同一个地方。
+
+**残余缺陷（本轮新登记 #392）**：新鲜度判据是 `abs(本机 now - ticker ts)`——**带符号的信息被 `abs()` 吃掉了**。偏移为正（本机快）时它挡住一切，偏移为负（本机慢）时它会把 26 s 的真过期行情算成 ≈0 s 一路放行。#362 补的是「量级」，`abs()` 的「方向盲区」还在：应额外断言 `ticker ts <= aligned_now + 容差`（未来时间戳＝异常，必须 fail-closed 报警），并把 `skew_ms` 与 `basis` 落进每笔 reject 的机器可读字段。
+
+**处置顺序（谁修什么）**
+1. **装载 `5c58792`（#362）**：让系统在**任何**时钟状态下都按交易所时间判新鲜度——不依赖 OS 修好，这是它必须先行的理由。
+2. **修 OS**（需运营者点头）：`net start W32Time && w32tm /resync`。⚠️ 一次性 −12.8 s 阶跃落在跑了 42 天的实盘进程上会牵动日志时序、WS 重连与所有 `time.time()` 差值，**建议放在装载后的下一个自然停栈点**，而不是此刻。
+3. `clock_skew_refresh` 环（1800 s）保证 6 h 后读数不失效（失效方向是 fail-closed，会重新变成「不出单」）。
+4. 修完之后的**可证伪预测**：reject 行带 `clock_basis=applied`；`Price stale` 从 67/日 掉到 ≈0；`Ignoring stale ticker` 从 625/日 显著下降；`orders.db` 今日首次出现 `okxqt` 前缀与 `submitted`/`filled` 状态。若装载后这些预测不成立，说明还有第二层卡点，按 #392/#340 继续挖。

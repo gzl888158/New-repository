@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-26T14:02:05",
+  "generated_at": "2026-11-26T14:25:27",
   "func_soft_limit": 150,
   "file_count": 513,
-  "total_loc": 256141,
+  "total_loc": 256245,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -496,7 +496,7 @@
     "utils/alert_channel_readiness.py": 189,
     "utils/atomic_writer.py": 140,
     "utils/boot_fingerprint.py": 215,
-    "utils/clock_skew.py": 359,
+    "utils/clock_skew.py": 463,
     "utils/connection_pool.py": 393,
     "utils/deploy_utils.py": 126,
     "utils/exchange_reachability.py": 298,

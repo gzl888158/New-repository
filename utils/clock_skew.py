@@ -30,6 +30,12 @@ DEFAULT_MAX_AGE_S = 24 * 3600                # 超过 24h 的读数只能算「�
 TRADING_MAX_AGE_S = 6 * 3600                 # 台账#362：参与交易判据的读数最多允许 6h 老
 COMPENSATION_CAP_S = 60.0                   # 台账#362：量级离谱的读数不当尺子用（宁可挡住）
 MEMO_TTL_S = 5.0                            # 台账#362：偏移是「钟对钟」的属性，5s 内不必重读盘
+#: 台账#403：一次刷新失败**不该把上次好读数冲掉**——11-26 13:19–13:28 就是这件事让
+#: 34 条真 ticker 被裸本机钟判成过期（实盘失明 9 分钟）。允许沿用的连续失败周期数；
+#: 超界即回到 #362 的原行为（不补偿＝挡住），因为那时「上次好读数」已经不是现状了。
+FAILURE_REUSE_CYCLES = 3
+REUSE_ALERT_S = 300.0                       # 沿用告警限流：判据在下单热路径上，不许每单一条
+
 BASE_URL = "https://www.okx.com"
 TIME_PATH = "/api/v5/public/time"
 REFRESH_HINT = "python scripts/ops/exchange_drift_check.py"
@@ -41,6 +47,7 @@ COMPENSATION_BASES: Tuple[str, ...] = (
     "path_unavailable",     # #338：pytest 会话里没有默认 data 路径
     "no_verified_reading",  # 从没测过 / 文件不存在
     "measurement_failed",   # 上次测量失败（error 或无 skew_ms）
+    "stale_offset_applied",  # 台账#403：测量失败但沿用上次好读数（有界），仍补偿、仍如实报失败
     "stale_reading",        # 读数超过 TRADING_MAX_AGE_S，只能算历史值
     "cap_exceeded",         # |skew| 超过 COMPENSATION_CAP_S，可疑不当尺子
     "offset_inconsistent",  # 台账#392：补偿把数据推到「未来」⇒ 读数本身可疑，退回裸比较
@@ -54,7 +61,7 @@ FUTURE_TOLERANCE_S = 2.0
 
 __all__ = ["NAME", "SIGN_CONVENTION", "SKEW_TOLERANCE_MS", "DEFAULT_MAX_AGE_S",
            "TRADING_MAX_AGE_S", "COMPENSATION_CAP_S", "COMPENSATION_BASES",
-           "FUTURE_TOLERANCE_S",
+           "FAILURE_REUSE_CYCLES", "FUTURE_TOLERANCE_S",
            "status_path", "skew_ms_from_roundtrip", "record_exchange_skew",
            "read_status", "measure_once",
            "exchange_aligned_status", "exchange_aligned_now", "ticker_freshness",
@@ -83,14 +90,54 @@ def skew_ms_from_roundtrip(t0: float, t1: float, server_ms: int) -> int:
     return int(((t0 + t1) / 2) * 1000 - int(server_ms))
 
 
+def _carry_forward(target: Optional[str], now_epoch: float) -> Dict[str, Any]:
+    """台账#403：把「最后一次成功读数」与连续失败次数抄进新记录。
+
+    存在的原因是一条实盘事故：探测连续失败时 `record_exchange_skew(None, error=...)`
+    会把盘上那份好读数整体覆盖成 `skew_ms=None`，新鲜度尺于是退回裸本机钟——
+    「测不到」被实现成了「从没测过」。失败记录仍要如实写 `skew_ms=None`＋`error`
+    （不把失败洗成成功），只是别再把已知事实丢掉。
+    """
+    from utils import status_file as sf
+
+    good_ms, good_epoch, failures = None, None, 0
+    if target:
+        state, data, _gap = sf.read_json_status(target, now_epoch)
+        if state == sf.STATE_OK and data:
+            prev_ms = data.get("skew_ms")
+            if prev_ms is not None and not data.get("error"):
+                good_ms, good_epoch, failures = int(prev_ms), data.get("recorded_at_epoch"), 0
+            else:
+                prev_good = data.get("last_good_skew_ms")
+                good_ms = int(prev_good) if prev_good is not None else None
+                good_epoch = data.get("last_good_epoch")
+                try:
+                    failures = int(data.get("consecutive_failures") or 0)
+                except (TypeError, ValueError):
+                    failures = 0
+    return {"last_good_skew_ms": good_ms, "last_good_epoch": good_epoch,
+            "consecutive_failures": failures}
+
+
 def record_exchange_skew(skew_ms: Optional[int], rtt_ms: Optional[int] = None,
                          source: str = "", path: Optional[str] = None,
                          error: Optional[str] = None,
                          server_ts_ms: Optional[int] = None) -> bool:
-    """把一次测量结果落到磁盘；`skew_ms=None` + `error` 就是「测过但失败了」的记录。"""
+    """把一次测量结果落到磁盘；`skew_ms=None` + `error` 就是「测过但失败了」的记录。
+
+    台账#403：失败记录额外携带 `last_good_*`/`consecutive_failures`——
+    沿用与否由读侧判定，写侧只负责不把上次好读数洗掉。
+    """
     from utils.atomic_writer import atomic_write_json
 
     now = datetime.now()
+    target = status_path(path)
+    carried = _carry_forward(target, now.timestamp())
+    if skew_ms is not None and not error:
+        carried = {"last_good_skew_ms": int(skew_ms),
+                   "last_good_epoch": now.timestamp(), "consecutive_failures": 0}
+    else:
+        carried["consecutive_failures"] = int(carried["consecutive_failures"] or 0) + 1
     payload: Dict[str, Any] = {
         "skew_ms": int(skew_ms) if skew_ms is not None else None,
         "rtt_ms": int(rtt_ms) if rtt_ms is not None else None,
@@ -103,8 +150,8 @@ def record_exchange_skew(skew_ms: Optional[int], rtt_ms: Optional[int] = None,
         "sign_convention": SIGN_CONVENTION,
         "tolerance_ms": SKEW_TOLERANCE_MS,
         "max_age_s": DEFAULT_MAX_AGE_S,
+        **carried,
     }
-    target = status_path(path)
     if target is None:
         # 台账#338：宁可这条记录不落盘，也不让只读探针在实盘 data/ 里造真文件。
         logger.warning("时钟偏移状态未落盘：默认路径在测试会话中被禁用（台账#338），"
@@ -127,6 +174,7 @@ def read_status(path: Optional[str] = None, max_age_s: Optional[float] = None,
     out: Dict[str, Any] = {
         "state": sf.STATE_OK, "path": target, "skew_ms": None, "rtt_ms": None,
         "source": None, "error": None, "recorded_at": None, "recorded_at_epoch": None,
+        "last_good_skew_ms": None, "last_good_epoch": None, "consecutive_failures": 0,
         "age_s": None, "max_age_s": limit, "tolerance_ms": SKEW_TOLERANCE_MS,
         "sign_convention": SIGN_CONVENTION, "exceeds_tolerance": None,
         "gaps": [], "how_to_refresh": REFRESH_HINT,
@@ -150,7 +198,10 @@ def read_status(path: Optional[str] = None, max_age_s: Optional[float] = None,
     skew = data.get("skew_ms")
     out.update(skew_ms=skew, rtt_ms=data.get("rtt_ms"), source=data.get("source"),
                error=data.get("error"), recorded_at=data.get("recorded_at"),
-               recorded_at_epoch=epoch, age_s=sf.age_s(epoch, now))
+               recorded_at_epoch=epoch, age_s=sf.age_s(epoch, now),
+               last_good_skew_ms=data.get("last_good_skew_ms"),
+               last_good_epoch=data.get("last_good_epoch"),
+               consecutive_failures=int(data.get("consecutive_failures") or 0))
 
     if skew is None or data.get("error"):
         out["state"] = sf.STATE_FAILED
@@ -195,11 +246,60 @@ def measure_once(base_url: str = BASE_URL, timeout: float = 6.0,
 
 #: 台账#362：偏移决定的短缓存 `{path: (bucket, decision)}`——读盘不该每笔订单都来一次。
 _OFFSET_MEMO: Dict[str, Any] = {}
+#: 台账#403：沿用告警限流 `{path: 上次出声的墙上时间}`。
+_REUSE_ALERT_AT: Dict[str, float] = {}
 
 
 def reset_offset_memo() -> None:
     """台账#362：清掉偏移决定的短缓存（测试/换读数后用，不留跨场景污染）。"""
     _OFFSET_MEMO.clear()
+    _REUSE_ALERT_AT.clear()
+
+
+def _reuse_after_failure(st: Dict[str, Any], max_age_s: float, cap_s: float,
+                         now: float) -> Tuple[Optional[int], str]:
+    """台账#403：测量失败时能否沿用上次好读数——三道界，任一不过即回到 #362 原行为。
+
+    返回 `(可沿用的 skew_ms, basis)`。刻意不把「沿用」做成新的信任级：
+    超界、超龄、量级离谱三种情况各归各自的原 basis，运营者看得见是哪一道拦的。
+    """
+    good = st.get("last_good_skew_ms")
+    if good is None:
+        return None, "measurement_failed"          # 从没测成功过＝与今天逐字节一致，绝不无中生有
+    try:
+        good = int(good)
+    except (TypeError, ValueError):
+        return None, "measurement_failed"
+    try:
+        failures = int(st.get("consecutive_failures") or 0)
+    except (TypeError, ValueError):
+        failures = FAILURE_REUSE_CYCLES + 1
+    if failures > FAILURE_REUSE_CYCLES:
+        return None, "measurement_failed"          # 沿用有界：超周期就不再当现状用
+    epoch = st.get("last_good_epoch")
+    if not isinstance(epoch, (int, float)):
+        return None, "stale_reading"
+    if now - float(epoch) > max_age_s:
+        return None, "stale_reading"               # 超龄读数不能因「至少比没有强」而复活
+    if abs(good) > cap_s * 1000.0:
+        return None, "cap_exceeded"                # 量级护栏在沿用路径上同样成立
+    return good, "stale_offset_applied"
+
+
+def _alert_reuse(resolved: Optional[str], good: int, st: Dict[str, Any], now: float) -> None:
+    """出声一次（限流）：新鲜度挡住出单时，日志里必须看得见「此刻在沿用上次的偏移」。"""
+    key = resolved or "<none>"
+    last = _REUSE_ALERT_AT.get(key)
+    if last is not None and now - last < REUSE_ALERT_S:
+        return
+    _REUSE_ALERT_AT[key] = now
+    epoch = st.get("last_good_epoch")
+    age_s = now - float(epoch) if isinstance(epoch, (int, float)) else -1
+    logger.warning(
+        f"[CLOCK_SKEW_STALE_REUSE] 探测失败但沿用上次好 skew={good}ms"
+        f"（连续失败 {st.get('consecutive_failures')}/{FAILURE_REUSE_CYCLES} 周期，"
+        f"该读数已老 {age_s:.0f}s）——台账#403：修复 OS 时钟或代理后此 basis 自动消失"
+    )
 
 
 def _offset_decision(resolved: Optional[str], max_age_s: float, cap_s: float,
@@ -215,8 +315,16 @@ def _offset_decision(resolved: Optional[str], max_age_s: float, cap_s: float,
     skew = st.get("skew_ms")
     state = st.get("state")
     if state == sf.STATE_FAILED:
-        basis, val = "measurement_failed", skew
-    elif state == sf.STATE_STALE:
+        good, basis = _reuse_after_failure(st, max_age_s, cap_s, now)
+        if basis == "stale_offset_applied":
+            _alert_reuse(resolved, good, st, now)
+            return {"applied": True, "offset_s": good / 1000.0, "basis": basis,
+                    "skew_ms": good,
+                    "detail": (f"consecutive_failures={st.get('consecutive_failures')};"
+                               f"last_measurement_failed:{st.get('error')}")}
+        return {"applied": False, "offset_s": 0.0, "basis": basis, "skew_ms": None,
+                "detail": ";".join(str(g) for g in (st.get("gaps") or [])) or "n/a"}
+    if state == sf.STATE_STALE:
         basis, val = "stale_reading", skew
     elif state != sf.STATE_OK or skew is None:
         basis, val = "no_verified_reading", skew
@@ -339,16 +447,12 @@ def refresh_measured_skew(proxy: str = "", source: str = "clock_skew.refresh",
     res = measure_once(proxy=proxy, persist=True, source=source, path=path, timeout=timeout)
     out: Dict[str, Any] = {"ok": bool(res.get("ok")), "skew_ms": res.get("skew_ms"),
                            "rtt_ms": res.get("rtt_ms"), "detail": res.get("error") or ""}
-    if out["ok"]:
-        import time as _t
+    import time as _t
 
-        decision = _offset_decision(status_path(path), TRADING_MAX_AGE_S,
-                                    COMPENSATION_CAP_S, _t.time())
-        out["basis"] = decision["basis"]
-        out["offset_s"] = decision["offset_s"]
-    else:
-        out["basis"] = "measurement_failed"
-        out["offset_s"] = 0.0
+    decision = _offset_decision(status_path(path), TRADING_MAX_AGE_S,
+                                COMPENSATION_CAP_S, _t.time())
+    out["basis"] = decision["basis"]
+    out["offset_s"] = decision["offset_s"]
     return out
 
 

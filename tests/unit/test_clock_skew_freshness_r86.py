@@ -15,8 +15,10 @@
 
   1. 新鲜度必须量「数据的真实年龄」，做法是减去**已验证**的时钟偏移（补偿的是测量，不是阈值）；
      `price_freshness_max_age_sec=10` / `ticker_max_server_age_seconds=5` 一个字都不放宽。
-  2. 偏移读数**只在可信时参与**：读不到 / 上次测量失败 / 超龄 / 量级离谱 ⇒ 一律不补偿，
+  2. 偏移读数**只在可信时参与**：读不到 / 超龄 / 量级离谱 ⇒ 一律不补偿，
      行为退回今天（fail-closed：宁可挡住，也不靠一个可疑数字放行）。
+     台账#403 更正其中一支：「上次测量失败」不再等于失忆——盘上若还有 **≤ `FAILURE_REUSE_CYCLES`
+     个周期**的好读数，以 `basis=stale_offset_applied` 继续沿用（超龄/超界/离谱仍不补偿）。
   3. 一把尺：跨交易所时间戳的年龄只能由 `utils.clock_skew` 提供，执行侧不得再写
      `time.time() - ts`（第 4 组是源码级门禁，防的就是下一个补丁又把窗口两端各挪一次）。
 """
@@ -24,6 +26,7 @@ import asyncio
 import json
 import os
 import time
+from datetime import datetime
 
 import pytest
 
@@ -35,9 +38,11 @@ from utils.clock_skew import (COMPENSATION_BASES, DEFAULT_MAX_AGE_S,
 
 
 # ── 夹具：偏移读数写在 tmp（实盘 data/ 一个字节都不碰，#338） ──────────────
-# 锚点用**真实历元量级**（11-26 07:59 实测）：合成一个 2027 年的 now 会让「读数年龄」
-# 判据先失败，测的就不是补偿逻辑了。
-NOW = 1_795_651_287.0
+# 台账#408：锚点**必须取活的墙上时间**。`_write_status` 把它写进 `recorded_at_epoch`，
+# 而新鲜度尺的 6 h 超龄判据 `TRADING_MAX_AGE_S` 是拿真实 now 去比这个数——历元一写死，
+# 本文件就在那一刻 + 6 h 之后整片转红（11-26 实测 14:01:27 起爆），红的是夹具的日历而不是逻辑。
+# 取活的 now 同时满足原注释的顾虑：量级是真历元，不会让「读数年龄」判据抢在补偿逻辑之前失败。
+NOW = time.time()
 
 
 def _write_status(tmp_path, skew_ms, *, recorded_ago_s=0.0, error=None, anchor=NOW):
@@ -47,7 +52,7 @@ def _write_status(tmp_path, skew_ms, *, recorded_ago_s=0.0, error=None, anchor=N
         "server_ts_ms": int((anchor - (skew_ms or 0) / 1000.0) * 1000),
         "source": "test_r86",
         "error": error,
-        "recorded_at": "2026-11-26T07:59:18",
+        "recorded_at": datetime.fromtimestamp(anchor - recorded_ago_s).isoformat(timespec="seconds"),
         "recorded_at_epoch": anchor - recorded_ago_s,
         "pid": os.getpid(),
         "sign_convention": clock_skew.SIGN_CONVENTION,
@@ -173,6 +178,21 @@ def test_fresh_ticker_survives_fast_local_clock(monkeypatch, tmp_path):
     assert _fresh(host) is True
 
 
+def test_fixture_anchor_must_age_with_real_clock():
+    """台账#408：夹具锚点**不得写死历元**。
+
+    `_write_status` 把 `recorded_at_epoch` 写成 `anchor - recorded_ago_s`，而新鲜度尺的
+    6 h 超龄判据（`TRADING_MAX_AGE_S`）是拿**真实墙上时间**去比这个数的：锚点一旦写死，
+    本文件就在「写完 6 h 之后」整片转红——红的是夹具的日历，不是被测逻辑。
+    这条测试是那颗定时炸弹本身的门禁：写死即红。
+    """
+    age = time.time() - NOW
+    assert age < TRADING_MAX_AGE_S, (
+        f"#408 复发：夹具锚点已老 {age:.0f}s > TRADING_MAX_AGE_S={TRADING_MAX_AGE_S}s "
+        f"⇒ 所有『读数新鲜』的用例会先被判 stale，测不到补偿逻辑"
+    )
+
+
 def test_genuinely_stale_ticker_still_rejected_with_compensation(monkeypatch, tmp_path):
     host = _Host(_exchange_ts_ms(real_age_s=25.0, local_skew_s=13.045))
     _patch_skew(monkeypatch, _write_status(tmp_path, 13045))
@@ -270,7 +290,7 @@ def test_no_second_ruler_for_exchange_timestamp_age(rel):
 
 
 # ══════════════════════════════════════════════════════════════════
-# 5. 补偿依赖的那份读数必须自己保持新鲜：刷新失败时方向仍是「挡住」，不是「放过」
+# 5. 补偿依赖的那份读数必须自己保持新鲜：刷新失败＝**有界沿用**上次好读数（#403），超界才回到「挡住」
 # ══════════════════════════════════════════════════════════════════
 def _persisting_fake_measure(skew_ms, error=""):
     """替身：不联网，但照真实实现把结果落盘（persist 那一步是本函数的职责）。"""
@@ -304,16 +324,30 @@ def test_refresh_persists_and_the_reader_immediately_uses_it(tmp_path, monkeypat
     assert basis == "applied" and aligned == pytest.approx(time.time() - 13.045, abs=0.5)
 
 
-def test_refresh_failure_stops_compensation_without_erasing_the_value(tmp_path, monkeypatch):
+def test_refresh_failure_keeps_the_value_and_reuses_it_bounded(tmp_path, monkeypatch):
+    """台账#403 更正本用例原口径：一次失败**不再等于**立刻停止补偿。
+
+    原来钉的是「失败即停补偿」（fail-closed 方向），代价是 11-26 13:19–13:28 那 9 分钟实盘失明：
+    盘上有可信读数，判据却退回裸本机钟，把 0.5 s 的行情量成 12 s。签字后的口径＝
+    **有界沿用**（≤ `FAILURE_REUSE_CYCLES` 个刷新周期），超界照旧停止补偿。
+    本用例原样保留它真正在保的两件事：失败如实写盘（`error` ＋ `skew_ms=None`）＋好读数不被抹掉。
+    """
     path = _write_status(tmp_path, 13045)
     assert exchange_aligned_now(path=path, now=NOW)[1] == "applied"
 
     monkeypatch.setattr(clock_skew, "measure_once",
                         lambda *a, **kw: _persisting_fake_measure(None, "ConnectTimeout: proxy down")(**kw))
     out = clock_skew.refresh_measured_skew(path=path)
-    assert out["ok"] is False and out["basis"] == "measurement_failed"
+    assert out["ok"] is False
+    assert out["basis"] == "stale_offset_applied"          # 第 1 个周期：沿用，不再失明
     raw = json.load(open(path, encoding="utf-8"))
-    assert raw["error"] and raw["skew_ms"] is None
+    assert raw["error"] and raw["skew_ms"] is None         # 失败事实仍然可见（没洗成成功）
+    assert raw["last_good_skew_ms"] == 13045               # 好读数没被覆盖掉
+    aligned, basis = exchange_aligned_now(path=path, now=NOW)
+    assert basis == "stale_offset_applied" and aligned == pytest.approx(NOW - 13.045)
+
+    for _ in range(clock_skew.FAILURE_REUSE_CYCLES):       # 超界⇒回到原行为：不补偿＝挡住
+        clock_skew.refresh_measured_skew(path=path)
     aligned, basis = exchange_aligned_now(path=path, now=NOW)
     assert basis == "measurement_failed" and aligned == pytest.approx(NOW)
 

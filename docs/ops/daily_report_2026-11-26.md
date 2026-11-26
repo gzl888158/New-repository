@@ -578,7 +578,7 @@ boot 后 32 分钟：委托 **0 笔**，拒单 47 条 **100 %** 落在
 |---|---|---|---|
 | 1 | `core/intelligent_agent.py:196` | `_strategy_active` 词表加 `"spot_grid": False`（写在同一行，`__init__` 长度不变） | 词表缺键＝对在焦策略永远取不到值（关节 b） |
 | 2 | `core/_agent_market.py:364` | `_commit_strategy_weights` 首行镜像 `active["spot_grid"] = bool(active.get("grid", False))` | 映射 grid 的同一判定；每轮重建 active ⇒ 离开 breakout 族自动恢复，无需人工复位 |
-| 3 | `core/_agent_market.py:399` | 新谓词 `is_spot_grid_regime_blocked(symbol=None)`：只读 `_regime_confirmed`（180 s 确认窗）∈ `services.regime_gate.BREAKOUT_REGIMES` | 不用 `_strategy_active` 做门：它的初值与「未刷新 symbol」都是 False（fail-closed），拿它当门会新造永久零放行＝`enabled:'auto'` 禁忌的翻版 |
+| 3 | `core/_agent_market.py:399` | 新谓词 `is_spot_grid_regime_blocked(symbol=None)`：只读 `_regime_confirmed`（180 s 确认窗）∈ `services.regime_gate.BREAKOUT_REGIMES` | 不用 `_strategy_active` 做门：它的初值与「未刷新 symbol」都是 False（fail-closed），拿它当门会新造永久零放行＝`enabled:'auto'` 禁忌的翻版。**【§16.8 作废此行的数据源**：`_regime_confirmed` 全仓无可达写点⇒谓词在生产恒 False＝#405；须改读同源 fused 读数后重新背书】 |
 | 4 | `risk/adaptive_controller.py:985`＋`strategies/spot_grid_strategy.py:183/735` | `_strategy_deployability` 步骤 0（仅 `strategy_name=="spot_grid"` 且谓词为真时返回 0.0）；`_get_allocation` 透传 `symbol` | 谓词用 `getattr` 鸭子调用，**不 import core** ⇒ 不新增 risk→core 反向边（`risk` 的 fan_out 基线只有 configs/kernel/monitoring/utils，加 core 即造 `core<->risk` 新环） |
 
 刻意不做：`_strategy_weights` 不加 `spot_grid` 键——加键会让 `_normalize_weights` 重归一化，
@@ -613,6 +613,11 @@ boot 后 32 分钟：委托 **0 笔**，拒单 47 条 **100 %** 落在
 
 `#394` 词表拆因果在本窗口继续成立：`trading_gate_closed:patrol_api_failed` 记的是
 `execution_gate`（3 条），没再被标成 pnl_projection。`#397` 照旧复现（6 次关闸＝巡逻拉取超时）。
+
+**背书回归窗内实况（13:39:08 起，BelowNormal，只读旁证）**：`data/heartbeat.json` mtime age **7.5 s**、
+`logs/ops_watchdog.log` 最近 40 条 decision **全 noop**、`Event loop blocked` **0 条**（13:39 之后；
+13:33:45/13:38:02/13:38:37 三条在回归开始前）。**但不等于零影响**：13:41:23 回归窗内仍出现一次
+`patrol I/O timed out: fetch_open_orders timeout=10.0s running_for>=10.062s` ⇒ 13:41:24 关闸 8 s（#397）。
 
 ### 16.4 新登记 #403：时钟读数超龄后退回「裸尺」，把行情全判成过期（实盘失明 9 分钟）
 
@@ -679,3 +684,43 @@ focus_strategy: spot_grid` 使 `explicitly_focused=True`，`core/capital_adaptiv
    timeout=10.0s running_for>=10.062s` → 13:41:24 闸门 CLOSED（`patrol_api_failed`）→ 13:41:32 OPENED
    （8 s）。即「巡逻拉取挂单」一次 10 s 超时＝停单 8 s；本窗共 6 次、合计 94.0 s。
    这条与 16.4 的 skew 刷新 SSL 失败是**同一个网络面**（代理链路抖动 + 同步 REST 跑在主线程，见 #400）。
+
+
+### 16.8 #405：AGI-Enh3 regime 滞后稳定器是死代码 —— 连带使 `965f564` 的 A案谓词**在实盘永不触发**（未修）
+
+**发现方式**：跑完 A案后想做「今日 breakout 族窗口有多长」的旁证，去捞 `AGI-Enh3: Regime confirmed` 举证行 ⇒ **全天 0 条**，
+而同一条调用链（`_select_active_strategies_impl:227 → _apply_regime_hysteresis`）的 `P32: Strategy switch` INFO 有 **329 条**
+⇒ 不是日志级别吞了，是那一支根本没走到。逐行核静态逻辑即得证：
+
+```python
+# core/_agent_market.py:289-294（未改动，非本轮引入）
+_regime_confirmed = getattr(self, '_regime_confirmed', None) or {}
+prev_regime = _regime_confirmed.get(symbol, regime_str)   # ← 缺键时默认值＝「当前读数本身」
+if regime_str != prev_regime:                              # ← 对没有条目的 symbol 恒 False
+```
+
+`_regime_confirmed` 全仓只有一个写点（`:313`，在「差异成立且已持续 180 s」的分支里），而 `:293` 的默认值就是拿来比较的
+`regime_str` ⇒ **「与自身的差异」不可能成立** ⇒ 写点不可达 ⇒ 该 dict 永远是 `{}`（`core/intelligent_agent.py:219` 初始化后再无人填）。
+连带后果三条，按危害排序：
+
+1. **#391 A案（`965f564`）的谓词读的就是这个 dict ⇒ `is_spot_grid_regime_blocked()` 在生产恒 False ⇒ 已提交的门禁是空的。**
+   我原先在 §16.1 写的「只读 180 s 确认窗、防噪声跳变」这条理由**不成立**（确认窗本身从不生效），必须更正。
+2. AGI-Enh3 号称的「新 regime 需持续 3 分钟才切换」从未生效：`:310` 的 `regime_str = prev_regime` 也走不到 ⇒
+   `_select_regime_target_weights` 每次拿到的都是**即时原始读数** ⇒ 今日 `active["grid"]=False` / `active["scalping"]=False`
+   全部由未防抖的 regime 直接驱动（防抖缺失＝抖动方向，不是放行方向，故不构成新风险，但文档与实现不符）。
+3. 反向证明 A案确有可拦之物：今日 `P32: Strategy switch -> breakout|reversal` **207 条**
+   （breakout 154 ＋ reversal 53，覆盖 SUI/XRP/ARB/ETH/BTC 五个 swap 币，02:03:03–08:20:24）
+   ⇒ 若谓词接的是活尺，这些窗口内 spot_grid 的 deployability 会被归零；接死尺则一次都不会。
+
+**修法（A案范围内的最小更正，不动阈值、不动稳定器本身）**：谓词改读**与 `active["grid"]=False` 同源**的即时 fused 读数
+`self._get_fused_regime_data(symbol)["regime_str"]`（`core/_agent_market.py:101`，自带 Hygiene-1 新鲜度守卫，
+词表与 `services/regime_gate.BREAKOUT_REGIMES` 一致：`services/market_regime_engine.py:26 MarketRegime.BREAKOUT = "breakout"`）；
+`symbol=None` 退化为「已评估过的 symbol 集合（`_strategy_active_by_symbol` 键）任一命中」；fused 缺失/None/stale ⇒ False＝改动前行为。
+
+**为什么本轮不顺手修 #405 本体**：修它＝给 `:293` 加种子（`_regime_confirmed.setdefault(symbol, regime_str)`），
+一旦生效就会把 grid/trend 的切换推迟最多 180 s —— 那是**在焦策略的资金面行为改变**，超出「仅动 spot_grid 可部署性」的签字范围，
+须单独取证＋签字。A案刻意改成不依赖它，故 #405 留在台账不阻塞装载。
+
+**装载计划更正（重要）**：因生产码要再改一版（谓词数据源＋测试夹具），**`965f564` 的背书回归不足以支撑装载**
+⇒ 本次 13:39 起跑的全量回归只作为「A案结构无回归」的证据保留；#405 修完须**重跑一次全量背书**再谈重启，
+一次重启同时带上两件事（不占用额外重启次数）。在此之前运行中的引擎仍是 `57a0351`（不含 A案），行为与昨天一致。

@@ -1720,3 +1720,37 @@ base 解释学子进程（`C:\Program Files\Python312\python.exe`），仍是 No
    出现才有信息）。
 4. 重启后账本清空、池有残留时新触发条件是否真的走到对账（`_capital_lock.py:166`）。
 
+### 28.6 背书窗内的实盘旁证（窗内只读，未动任何文件）
+
+- **零事件循环停滞**：`logs/trading_2026-11-27.log` 里 `event loop stall` 计数＝**0**，而 00:39:4x 之前当日已累计 25 次。
+  差别正好落在手工把 pid 62272 设成 BelowNormal 的那一刻之后 ⇒ #425 的因果不是推测而是同窗对照。
+- 窗内仍有一次完整往返：00:46:47 `order_placed`（is_close=0）→ 00:46:50 `order_filled` → 00:47:15 `order_placed`（is_close=1）
+  → 00:47:25 `order_filled`（`order_attempts`，SUI-USDT-SWAP scalping）。这几行 `layer/reason` 为空是正常的
+  （placed/filled 不是拒绝），不要读成漏记。
+- 00:55:32 一次 `trading gate CLOSED: patrol_api_failed` → 00:55:45 OPENED（13 s），同刻 `order_attempts` 落
+  `execution_gate / execution_unavailable:trading_gate_closed:patrol_api_failed` ＝ **#394 的第 4 个样本**；
+  根因仍是 #397（`fetch_open_orders` 超时），装载与它无关。
+- **#407 的首个实盘正样本**：00:49:55.533 WARNING `Decision validation failed for scalping SUI-USDT-SWAP:
+  ['CHURN_BUDGET_BUCKET_HOUR...']` ＋同刻漏斗 `gate=decision_validation reason=decision_validation:churn_budget_bucket_hour`。
+  修前这里只会写桶名 `decision_validation_invalid`，看板与实况的错位（§18.4）到此闭环。
+- 心跳 age 6.7 s／pid 55404／uptime 4,207 s；equity 178.77（peak 178.96）；KillSwitch 未触碰。
+- 窗后跑 `test_r71_tooling_gates_*` 时 state-guard 报 7 个 `polluted_not_restored`，逐个复核为 **#398 家族的误报**：
+  文件内容全是新鲜实盘值（`risk_status.current_equity 178.77`、`global_state.uptime 2026-11-26T23:48:29`、
+  mtime 0–27 s），不是测试残值。未据此改 `tests/conftest.py`。
+
+### 28.7 #425 窗后即修（`640545e`，只动脚本，不动生产 `.py`）
+
+`scripts/ops/run_regression_lowprio.ps1` 原来是 `Start-Process -PassThru` 后给 `$pi.PriorityClass` 赋值，
+而 `.venv\Scripts\python.exe` 只是转接桩：它 re-exec base 解释器作**子进程**跑 pytest，子进程在返回后数毫秒内创建并
+继承 Normal。改后＝启动后轮询整棵后代树（按 `Win32_Process.ParentProcessId` 建图，BFS 到孙进程）逐个设 BelowNormal，
+前 60 s 每 500 ms、之后每 5 s（测试自身也会短促拉起 python），并把每个命中的
+`priority-set: pid=… name=… parent=… class=BelowNormal` 与收尾的 `descendants-demoted=N` 打进取证面——
+以后"是否真降了级"不再靠推断。
+
+验证：`[PSParser]::Tokenize` 0 错误、UTF-8 BOM 保留（#291 要求含非 ASCII 的 `.ps1` 必须带 BOM，
+否则 Windows PowerShell 5.1 按 cp936 解码会造出 `字符串缺少终止符` 而 pytest 从未启动）、
+`tests/unit/test_r71_tooling_gates_222_223_236_262.py` **23 passed**（其中 test_222 钉收集口径、
+test_236 钉 `stamp < Start-Process < SUMMARY: < check` 的前后置顺序）、复杂度冻结 517 文件／256,584 LOC 与
+架构门禁（21 包／环=1）均 PASS。遗留：脚本自身与 `Get-CimInstance` 仍在 Normal（每 5 s 一次枚举，代价可忽略），
+且**降级子进程会让个别计时类用例更慢**——本轮 848 s 与历轮 905 s 同量级，未见新增超时型失败。
+

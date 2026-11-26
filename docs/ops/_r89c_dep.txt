@@ -1,0 +1,1 @@
+[dependency-guard] PASS 反向边=0 (基线 0)

@@ -984,7 +984,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
             return 1.0
 
         # 0. #391 A案：spot_grid 在 config 里硬开（不走 'auto'），步骤 1-3 的 grid 判定
-        #    过去打不到它。仅在已确认 regime ∈ BREAKOUT_REGIMES 时归零，退出即自动恢复。
+        #    过去打不到它。仅在当前 regime 读数 ∈ BREAKOUT_REGIMES 时归零，退出即自动恢复。
         if strategy_name == "spot_grid" and self._spot_grid_regime_blocked(symbol):
             return 0.0
 

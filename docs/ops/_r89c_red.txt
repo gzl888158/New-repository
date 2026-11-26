@@ -1,0 +1,132 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 39 items
+
+tests\unit\test_r89_spot_grid_arbitration_391.py ...FFF.......FFF.F.F..F [ 58%]
+F.F.FF..........                                                         [100%]
+
+================================== FAILURES ===================================
+____ TestRegimeBlockPredicate.test_blocks_only_the_three_regimes[breakout] ____
+tests\unit\test_r89_spot_grid_arbitration_391.py:141: in test_blocks_only_the_three_regimes
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is True
+E   AssertionError: assert False is True
+E    +  where False = is_spot_grid_regime_blocked('SUI-USDT-SWAP')
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x000002314D85D1F0>.is_spot_grid_regime_blocked
+___ TestRegimeBlockPredicate.test_blocks_only_the_three_regimes[breakdown] ____
+tests\unit\test_r89_spot_grid_arbitration_391.py:141: in test_blocks_only_the_three_regimes
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is True
+E   AssertionError: assert False is True
+E    +  where False = is_spot_grid_regime_blocked('SUI-USDT-SWAP')
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x00000231601DF3B0>.is_spot_grid_regime_blocked
+____ TestRegimeBlockPredicate.test_blocks_only_the_three_regimes[reversal] ____
+tests\unit\test_r89_spot_grid_arbitration_391.py:141: in test_blocks_only_the_three_regimes
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is True
+E   AssertionError: assert False is True
+E    +  where False = is_spot_grid_regime_blocked('SUI-USDT-SWAP')
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x00000231603CAB10>.is_spot_grid_regime_blocked
+_____ TestRegimeBlockPredicate.test_vocabulary_is_shared_with_regime_gate _____
+tests\unit\test_r89_spot_grid_arbitration_391.py:162: in test_vocabulary_is_shared_with_regime_gate
+    assert "BREAKOUT_REGIMES" in body and "REGIME_ALIASES" in body
+E   assert ('BREAKOUT_REGIMES' in 'def is_spot_grid_regime_blocked(self, symbol: str = None) -> bool:\n        """#391 A案谓词：现货网格在当前**已确认** regime 下是否应停手...med.get(symbol) in BREAKOUT_REGIMES\n        return any(regime in BREAKOUT_REGIMES for regime in confirmed.values())\n' and 'REGIME_ALIASES' in 'def is_spot_grid_regime_blocked(self, symbol: str = None) -> bool:\n        """#391 A案谓词：现货网格在当前**已确认** regime 下是否应停手...med.get(symbol) in BREAKOUT_REGIMES\n        return any(regime in BREAKOUT_REGIMES for regime in confirmed.values())\n')
+___ TestRegimeBlockPredicate.test_alias_and_case_normalized_before_compare ____
+tests\unit\test_r89_spot_grid_arbitration_391.py:167: in test_alias_and_case_normalized_before_compare
+    assert _agent(_Engine({"SUI-USDT": "BREAKOUT"})).is_spot_grid_regime_blocked("SUI-USDT") is True
+E   AssertionError: assert False is True
+E    +  where False = is_spot_grid_regime_blocked('SUI-USDT')
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x00000231604E9370>.is_spot_grid_regime_blocked
+E    +      where <core.intelligent_agent.IntelligentTradingAgent object at 0x00000231604E9370> = _agent(<test_r89_spot_grid_arbitration_391._Engine object at 0x00000231604E9280>)
+E    +        where <test_r89_spot_grid_arbitration_391._Engine object at 0x00000231604E9280> = _Engine({'SUI-USDT': 'BREAKOUT'})
+__ TestRegimeBlockPredicate.test_untracked_symbol_falls_back_to_global_ruler __
+tests\unit\test_r89_spot_grid_arbitration_391.py:175: in test_untracked_symbol_falls_back_to_global_ruler
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT") is True
+E   AssertionError: assert False is True
+E    +  where False = is_spot_grid_regime_blocked('SUI-USDT')
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x000002314D945700>.is_spot_grid_regime_blocked
+_ TestRegimeBlockPredicate.test_fresh_symbol_reading_used_even_when_global_differs _
+tests\unit\test_r89_spot_grid_arbitration_391.py:185: in test_fresh_symbol_reading_used_even_when_global_differs
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is True
+E   AssertionError: assert False is True
+E    +  where False = is_spot_grid_regime_blocked('SUI-USDT-SWAP')
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x00000231603CB0B0>.is_spot_grid_regime_blocked
+_ TestRegimeBlockPredicate.test_engine_without_symbol_api_degrades_to_global __
+tests\unit\test_r89_spot_grid_arbitration_391.py:197: in test_engine_without_symbol_api_degrades_to_global
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT") is True
+E   AssertionError: assert False is True
+E    +  where False = is_spot_grid_regime_blocked('SUI-USDT')
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x00000231604E8C50>.is_spot_grid_regime_blocked
+__________ TestRegimeBlockPredicate.test_exit_restores_automatically __________
+tests\unit\test_r89_spot_grid_arbitration_391.py:216: in test_exit_restores_automatically
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT") is True
+E   AssertionError: assert False is True
+E    +  where False = is_spot_grid_regime_blocked('SUI-USDT')
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x00000231604EAA80>.is_spot_grid_regime_blocked
+______ TestRegimeBlockPredicate.test_symbol_none_uses_global_ruler_only _______
+tests\unit\test_r89_spot_grid_arbitration_391.py:226: in test_symbol_none_uses_global_ruler_only
+    assert agent2.is_spot_grid_regime_blocked() is True
+E   assert False is True
+E    +  where False = is_spot_grid_regime_blocked()
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x00000231604EB980>.is_spot_grid_regime_blocked
+___ TestRegimeBlockPredicate.test_predicate_ignores_the_dead_confirmed_dict ___
+tests\unit\test_r89_spot_grid_arbitration_391.py:240: in test_predicate_ignores_the_dead_confirmed_dict
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AssertionError: assert True is False
+E    +  where True = is_spot_grid_regime_blocked('SUI-USDT-SWAP')
+E    +    where is_spot_grid_regime_blocked = <core.intelligent_agent.IntelligentTradingAgent object at 0x00000231604DC260>.is_spot_grid_regime_blocked
+____ TestDeployabilityWiring.test_spot_grid_allocation_zeroed_in_breakout _____
+tests\unit\test_r89_spot_grid_arbitration_391.py:288: in test_spot_grid_allocation_zeroed_in_breakout
+    assert ctrl.get_allocation("spot_grid", symbol="SUI-USDT-SWAP") == 0.0
+E   AssertionError: assert 0.2 == 0.0
+E    +  where 0.2 = get_allocation('spot_grid', symbol='SUI-USDT-SWAP')
+E    +    where get_allocation = <risk.adaptive_controller.AdaptiveController object at 0x00000231604DCFE0>.get_allocation
+_ TestDeployabilityWiring.test_spot_grid_allocation_zeroed_via_global_fallback _
+tests\unit\test_r89_spot_grid_arbitration_391.py:293: in test_spot_grid_allocation_zeroed_via_global_fallback
+    assert ctrl.get_allocation("spot_grid", symbol="SUI-USDT") == 0.0
+E   AssertionError: assert 0.2 == 0.0
+E    +  where 0.2 = get_allocation('spot_grid', symbol='SUI-USDT')
+E    +    where get_allocation = <risk.adaptive_controller.AdaptiveController object at 0x00000231604DDB20>.get_allocation
+============================== warnings summary ===============================
+tests/unit/test_r89_spot_grid_arbitration_391.py::TestVocabulary::test_initial_vocabulary_contains_spot_grid
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，5 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid63952_t1795606209452.json, journal_pid66540_t1795628833692.json, journal_pid74728_t1795614883206.json, journal_pid79800_t1795590892498.json, journal_pid91216_t1795628291133.json
+    warnings.warn(
+
+tests/unit/test_r89_spot_grid_arbitration_391.py::TestSpotGridPassesSymbol::test_get_allocation_forwards_symbol
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r89_spot_grid_arbitration_391.py::TestSpotGridPassesSymbol::test_default_symbol_still_supported
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_blocks_only_the_three_regimes[breakout]
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_blocks_only_the_three_regimes[breakdown]
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_blocks_only_the_three_regimes[reversal]
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_vocabulary_is_shared_with_regime_gate
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_alias_and_case_normalized_before_compare
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_untracked_symbol_falls_back_to_global_ruler
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_fresh_symbol_reading_used_even_when_global_differs
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_engine_without_symbol_api_degrades_to_global
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_exit_restores_automatically
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_symbol_none_uses_global_ruler_only
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_predicate_ignores_the_dead_confirmed_dict
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestDeployabilityWiring::test_spot_grid_allocation_zeroed_in_breakout
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestDeployabilityWiring::test_spot_grid_allocation_zeroed_via_global_fallback
+================== 13 failed, 26 passed, 3 warnings in 4.86s ==================
+
+--- 夹具自纠与后补测试说明（写在红证之后，不改上面 13 条红的事实）---
+1) 首跑 15F 里有 2 条是**我自己夹具写错**，已改后重跑得上表 13F/26P：
+   - `test_other_strategies_unaffected` 原断言 `grid==0.20`，但 `grid.enabled="auto"` 在本替身下
+     经 `_auto_strategy_active` 本就是 0.0 ⇒ 改为「breakout 与 range 两个对照取值一字不差」（真正的不变式）。
+   - `test_block_evidence_line_is_not_funnel` 原用 `"[FUNNEL]" not in src`，而该函数的 **docstring**
+     里就写着「刻意不用 `[FUNNEL]` 前缀」⇒ 假红；改成断言日志字面量 `'"[FUNNEL]'` 不存在。
+2) 后补 `test_stale_global_reading_is_not_evidence`（全局读数 data_stale ⇒ 不算证据）在**改前也通过**
+   （旧实现读空 dict 恒 False），属**特征测试**而非红证，不计入 13 条。
+3) 改后全绿：**40 passed**（本文件），关联批 64 文件 **1524 passed**（含 r74 普查门禁，须先重锚基线）。

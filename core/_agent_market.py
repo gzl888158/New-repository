@@ -394,24 +394,36 @@ class AgentMarketMixin:
             self._strategy_weights = _normalize_weights(self._strategy_weights)
 
     def is_spot_grid_regime_blocked(self, symbol: str = None) -> bool:
-        """#391 A案谓词：现货网格在当前**已确认** regime 下是否应停手。
+        """#391 A案谓词：现货网格在**当前 regime 读数**下是否应停手（数据源更正见 §16.8／#405）。
 
-        只认 `services/regime_gate.py:33` 的 `BREAKOUT_REGIMES`（breakout/breakdown/reversal），
-        且只读 `_apply_regime_hysteresis` 已确认的 regime（180 s 确认窗，防噪声跳变）：
-        · 该 symbol 无确认记录 ⇒ False（冷启动/未取证币不新增拦截，行为与改动前一致）；
-        · `symbol=None` ⇒ 任一已确认 symbol 处于该族即 True（供不带币种的调用路径用）。
-        极端 regime（funding_crush 等）不在此拦——那里已由 `_check_regime_compatibility`
-        的 grid 子串规则与紧急路径负责，重复拦会超出签字范围。
+        尺子＝agent 已注入的 `MarketRegimeEngine`，回退链与 `services/regime_gate.py` 的
+        `_resolve_regime_info` 同向：币种级读数须 `symbol_specific and not data_stale` 才算该币的证据，
+        否则退全局（引擎今日只 watch 7 个 -SWAP 币，现货对靠全局尺才看得见 regime）；词表与归一化取自
+        同模块 `BREAKOUT_REGIMES`／`REGIME_ALIASES`＝一把尺，不在 core 另立口径。**不读 `_regime_confirmed`**：
+        `_apply_regime_hysteresis:293` 的缺键默认值就是拿来比较的对象本身 ⇒ 该 dict 无可达写点（#405），
+        读它即本闸恒假。尺子缺失或任何一环异常一律 False＝改动前行为（不新造永久零放行）。
         """
         try:
-            from services.regime_gate import BREAKOUT_REGIMES
-        except Exception as e:  # 举证/接线失败不得影响交易面
-            logger.debug(f"is_spot_grid_regime_blocked: BREAKOUT_REGIMES unavailable: {e}")
+            from services.regime_gate import BREAKOUT_REGIMES, REGIME_ALIASES
+            engine = getattr(self, "_regime_engine", None)
+            if engine is None:
+                return False
+            info = {}
+            if symbol:
+                try:
+                    cand = engine.get_symbol_regime(symbol) or {}
+                    info = cand if cand.get("symbol_specific") and not cand.get("data_stale") else {}
+                except Exception as e:
+                    logger.debug(f"is_spot_grid_regime_blocked({symbol}): per-symbol read failed: {e}")
+            if not info:
+                info = engine.get_regime() or {}       # 币种级不可用（未跟踪/陈旧）⇒ 退全局，与 RegimeGate 同向
+            if info.get("data_stale"):
+                return False                           # 陈旧读数不算证据：与币种级同一口径，宁可退回改动前行为
+            raw = str(info.get("regime") or "").strip().lower()
+            return REGIME_ALIASES.get(raw, raw) in BREAKOUT_REGIMES
+        except Exception as e:  # 词表/尺子任何一环失败都不得影响交易面
+            logger.debug(f"is_spot_grid_regime_blocked: regime ruler unavailable: {e}")
             return False
-        confirmed = getattr(self, "_regime_confirmed", None) or {}
-        if symbol:
-            return confirmed.get(symbol) in BREAKOUT_REGIMES
-        return any(regime in BREAKOUT_REGIMES for regime in confirmed.values())
 
     def get_active_strategies(self) -> Dict[str, bool]:
         """获取当前活跃策略（全局聚合视图）"""

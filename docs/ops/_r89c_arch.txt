@@ -1,0 +1,28 @@
+包数: 21
+环数: 1
+
+包级依赖矩阵（fan-out / fan-in）：
+  analysis       out= 6 in= 4  -> backtest, configs, data, kernel, services, utils
+  app            out= 5 in= 1  -> decision, kernel, monitoring, strategies, utils
+  backtest       out= 4 in= 3  -> configs, execution, strategies, utils
+  configs        out= 0 in= 8  -> 
+  core           out=10 in= 6  -> analysis, configs, dashboard, data, execution, kernel, monitoring, risk, services, utils
+  dashboard      out=15 in= 1  -> analysis, backtest, configs, core, data, decision, eval, execution, kernel, monitoring, orchestration, review, risk, sandbox, utils
+  data           out= 2 in= 6  -> kernel, utils
+  decision       out= 4 in= 4  -> core, eval, kernel, utils
+  eval           out= 6 in= 4  -> analysis, data, kernel, monitoring, strategies, utils
+  execution      out= 5 in= 6  -> configs, data, kernel, monitoring, utils
+  kernel         out= 0 in=13  -> 
+  live           out= 3 in= 0  -> core, orchestration, utils
+  monitoring     out= 2 in= 7  -> services, utils
+  orchestration  out=15 in= 2  -> analysis, app, backtest, configs, core, data, decision, eval, execution, kernel, monitoring, review, risk, services, utils
+  review         out= 1 in= 2  -> eval
+  risk           out= 4 in= 4  -> configs, kernel, monitoring, utils
+  sandbox        out= 1 in= 1  -> core
+  services       out= 4 in= 5  -> decision, execution, kernel, utils
+  strategies     out= 7 in= 3  -> configs, core, execution, kernel, risk, services, utils
+  utils          out= 1 in=16  -> kernel
+  visualize      out= 1 in= 0  -> utils
+
+环:
+  core <-> dashboard

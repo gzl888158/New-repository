@@ -667,3 +667,15 @@ focus_strategy: spot_grid` 使 `explicitly_focused=True`，`core/capital_adaptiv
 恒等回落，`[FOCUS-ROTATE]` 轮换打不出去。**净效果＝breakout 期间整本书零新单**（方向保护，
 但「自动切为趋势」仍未发生）。要让第 3 步真的切过去，得单独签字动关节 (b)（B案
 `focus_strategy: auto`，或把 `spot_grid` 纳入轮换词表并让回落分支排除在焦策略）。
+
+### 16.7 观察窗内的另外两条实盘事实（只登记，未改）
+
+1. **#340 复现且规模已量出**：今日 **90 条 CRITICAL 告警「无投递通道（provider 未配置）」**
+   （`monitoring.alert_manager:send_alert:144`），其中 **86 条 `agi_alert_action`**、3 条
+   `trading_gate_closed`；12:27:50 装载后本窗 **9 条**。也就是说 `agi_alert_action:
+   动作起效率偏低 0%（0/300 改善，阈值 30%）` 这条 CRITICAL 反复触达 13:38/13:43 却**没人收到**
+   ——运营者看到的「安静」不等于系统安静。修 #340 的优先级因此高于功能迭代（资金安全 > 稳定性 > 收益）。
+2. **#397/#400 的现场铁证**：13:41:23 `patrol I/O timed out: operation=fetch_open_orders
+   timeout=10.0s running_for>=10.062s` → 13:41:24 闸门 CLOSED（`patrol_api_failed`）→ 13:41:32 OPENED
+   （8 s）。即「巡逻拉取挂单」一次 10 s 超时＝停单 8 s；本窗共 6 次、合计 94.0 s。
+   这条与 16.4 的 skew 刷新 SSL 失败是**同一个网络面**（代理链路抖动 + 同步 REST 跑在主线程，见 #400）。

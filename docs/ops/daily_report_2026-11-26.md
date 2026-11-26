@@ -619,6 +619,15 @@ boot 后 32 分钟：委托 **0 笔**，拒单 47 条 **100 %** 落在
 13:33:45/13:38:02/13:38:37 三条在回归开始前）。**但不等于零影响**：13:41:23 回归窗内仍出现一次
 `patrol I/O timed out: fetch_open_orders timeout=10.0s running_for>=10.062s` ⇒ 13:41:24 关闸 8 s（#397）。
 
+**观察窗更正（14:0x 只读，把「boot 后 stale=0」这句彻底改掉）**：boot 12:27:50→14:05 共 **35 条**新鲜度丢弃 ＝
+**34 条 `clock_basis=measurement_failed`**（13:19:30–13:28:32，#403 那次刷新失败覆盖好读数所致）＋
+**1 条 `clock_basis=applied`**（13:56:07 `ARB-USDT age=18.5s > 15.0s`）——后者是**尺子正常工作**的正证：
+偏移确实补偿了（盘上 `skew_ms=12330`、13:58:36 刷新成功但 `rtt_ms=2274`＝代理往返 2.3 s），
+被丢的是**真过期**的现货 ticker，不是被折成未来的好 ticker。⇒ #392 的实盘判据应从「stale 条数＝0」改为
+**「`basis=applied` 的丢弃只对应真过期，且 `basis=measurement_failed` 不再成批出现」**。
+另 `REGIME_SWITCH` 取证 99 条（boot 后）**全部 `regime=range_bound`** 且 **trace_id 99/99 为 `None`**（#401-b 实盘复现）
+⇒ 今日此刻 A案无 breakout 样本可验，与 §16.9 的前瞻判定一致。
+
 ### 16.4 新登记 #403：时钟读数超龄后退回「裸尺」，把行情全判成过期（实盘失明 9 分钟）
 
 - 13:18:28 `[CLOCK-SKEW] 偏移刷新失败，沿用上一次读数`：`SSLError ... /api/v5/public/time

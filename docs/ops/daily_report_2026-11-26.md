@@ -370,3 +370,10 @@ main.py:413 <module> → runners.py:194 run → core/okx_client.py:_make_request
 本轮不动超时值也不动关闸条件；候选改法按危害排序：①把这三处同步调用改走已有 executor（收紧而非放宽护栏）；
 ②`_get_effective_capital` 的 30 s TTL 已经有效，但首次与过期后的那一次仍会冻 loop，值得预热；
 ③loop_lag 的 `threshold=2.00s` 与 patrol 的 4.0 s 节拍之间没有任何关系约束，值得在报告里并排显示而非各自为政。
+
+补一条 #391 的代码级实证（12:42 复核，只读）：`core/capital_adaptive_allocator.py:332` 与 `:375` 两处轮换都以
+`return remaining or eligible` 收尾。`explicitly_focused`（生产）时 `eligible` 只剩聚焦策略本身，
+把它轮换出去后 `remaining == []` ⇒ 表达式回落成原列表，**焦点一秒都没挪过**；而日志却已经打了
+`[FOCUS-ROTATE] spot_grid regime_gate rejections +N → out of focus for …s`（今日 16 条，全部集中在
+05:08 之前的旧 pid，之后 0 条）。也就是说这条「第 3 步」在显式聚焦配置下既不打真轮换、也不打假日志，
+现场只剩 `FocusStarvationBreaker` 的 900/300 s 泄压在原地循环。

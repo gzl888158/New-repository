@@ -13,7 +13,7 @@
 
 设计原则：
 - 所有操作保证订单最终可成交（不因混淆导致滑点过大）
-- 拆分后的总数量等于原始数量（不改变仓位敞口）
+- 数量只许向下：拆分后总量与任何路径的输出都不得超过原量（#411：12:08 现货单被 min_qty 地板放大 6.64×）
 - 风控单（止损/紧急平仓）不参与拆分，保证执行速度
 """
 
@@ -275,13 +275,14 @@ class OrderFingerprintMasker:
 
         new_qty = quantity * (1.0 + jitter_pct)
 
-        # 精度对齐
+        # 精度对齐只许向下（#411）：旧 max(min_qty, round(...)) 把 0.001505 补成 0.01（6.64×）；
+        # 对齐会压到最小量以下或越过原量时退回原量——原量已过风控与交易所 lot 校验。
         step = precision["qty_step"]
         min_qty = precision["min_qty"]
-        new_qty = round(new_qty / step) * step
-        new_qty = max(min_qty, new_qty)
-
-        return new_qty
+        aligned = round(new_qty / step) * step
+        if aligned <= 0 or aligned < min_qty or aligned > quantity:
+            return quantity
+        return aligned
 
     def _jitter_price(self, price: float, side: str, precision: Dict[str, float]) -> float:
         """对价格进行随机抖动"""
@@ -359,13 +360,11 @@ class OrderFingerprintMasker:
         allocated = 0.0
 
         for i, ratio in enumerate(ratios):
-            sub_qty = round(quantity * ratio / step) * step
-            sub_qty = max(min_qty, sub_qty)
-
-            # 调整最后一个子订单使总量精确
-            if i == len(ratios) - 1:
-                sub_qty = round((quantity - allocated) / step) * step
-                sub_qty = max(min_qty, sub_qty)
+            # #411：向下对齐、末片吸收余量；拆不出合法子单即放弃拆分、退回单笔原量
+            base = (quantity - allocated) if i == len(ratios) - 1 else quantity * ratio
+            sub_qty = int(base / step + 1e-9) * step
+            if sub_qty < min_qty:
+                return [self._create_order(symbol, side, order_type, price, quantity)]
 
             allocated += sub_qty
 

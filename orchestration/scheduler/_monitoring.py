@@ -534,8 +534,8 @@ class MonitoringMixin:
         async def _clock_skew_refresh_loop(self):
             """台账#362：本机↔交易所时钟偏移的周期刷新——新鲜度补偿的唯一数据源。
 
-            方向性说明：测量失败时**不抹掉**旧读数（`record_exchange_skew` 会写 error 记录，
-            读侧据此停止补偿 ⇒ 开仓重新被挡住），所以最坏情况退回「挡住」，不会退回「放过」。
+            方向性说明：测量失败的记录保留上一次好读数（#403-①），读侧在 FAILURE_REUSE_CYCLES／
+            TRADING_MAX_AGE_S／COMPENSATION_CAP_S 三条界内沿用并标 basis=stale_offset_applied。
             台账#392：重测环 1800→600 s——运营者修好 OS 时钟后，盘上那份旧偏移最长能污染
             新鲜度判据 30 分钟（`TRADING_MAX_AGE_S=6h` 不会让它失效），600 s 是暴露窗上限。
             """
@@ -556,8 +556,8 @@ class MonitoringMixin:
                             f"egress={'proxy' if proxy else 'direct'}")
                     else:
                         logger.warning(
-                            f"[CLOCK-SKEW] 偏移刷新失败，沿用上一次读数；读数超龄后新鲜度门会"
-                            f"重新挡住开仓（fail-closed）: {res.get('detail')}")
+                            f"[CLOCK-SKEW] 偏移刷新失败，按有界沿用（#403-①）；超出沿用界后退回"
+                            f"改动前口径（裸本机比较）: {res.get('detail')}")
                 except Exception as e:
                     logger.warning(f"[CLOCK-SKEW] 刷新循环异常（不致命）: {type(e).__name__}: {e}")
                 await asyncio.sleep(self._get_loop_interval("clock_skew_refresh", 600))

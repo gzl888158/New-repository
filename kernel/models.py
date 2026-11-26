@@ -90,6 +90,7 @@ class Signal:
     pending_price: float = 0.0  # 等位挂单价：>0 表示挂在支撑/压力位等回踩/反弹（post_only 时生效），0 表示正常下单
     pending_spread_multiplier: float = 1.0  # 等位挂单间距乘数：震荡期边缘=2.0 翻倍间距，正常=1.0
     timestamp: datetime = field(default_factory=datetime.now)
+    max_notional_usdt: Optional[float] = None  # #409-B 策略帽：信号阶段约束最终数量，None=不约束
 
     def __post_init__(self):
         # 防御显式传入 None 的历史调用，避免下游 .isoformat() 崩溃

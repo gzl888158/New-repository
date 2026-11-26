@@ -12,6 +12,7 @@ from decision.intelligent_decision_engine import DecisionUrgency, MetaDecisionVe
 from kernel.unified_layer import Event, EventType
 from kernel.event_id import EventIDGenerator
 from services.regime_gate import GateAuthorization
+from services.signal_sizing_gate import apply_signal_sizing
 from utils.helpers import safe_float, safe_finite, safe_div
 from utils.margin_floor import min_margin_after_floor  # #378
 
@@ -313,6 +314,7 @@ class SignalProcessor:
                     "take_profit": getattr(signal_data, 'take_profit', None),
                     "confidence": getattr(signal_data, 'confidence', 0.5),
                     "timestamp": getattr(signal_data, 'timestamp', datetime.now()),
+                    "max_notional_usdt": getattr(signal_data, 'max_notional_usdt', None),
                 }
                 return (await self._process_signal(signal_dict)) is True
             elif isinstance(signal_data, str):
@@ -1005,24 +1007,12 @@ class SignalProcessor:
             self._push_dead_letter(signal_dict, "cooldown")
             return
 
-        # ── 统一自适应仓位计算（开仓信号，收敛仓位口径）──
-        # 必须在 RiskGate 之前执行：让风控基于收敛后的仓位判断，
-        # 否则 trend 等原始大 qty 信号会被「单币种仓位超限/可用保证金不足」误拦。
-        # 仅开仓信号参与；平仓/减仓/止损止盈保持策略原 quantity 不变。
-        # fail-open：provider 未注入/计算失败/返回 None 时保持原 quantity。
-        if not is_close_sig and self._position_sizing_provider is not None:
-            try:
-                unified_qty = self._position_sizing_provider(signal_dict)
-                if unified_qty is not None and safe_float(unified_qty, 0.0) > 0:
-                    old_qty = safe_float(signal_dict.get("quantity"), 0.0)
-                    signal_dict["quantity"] = safe_float(unified_qty, 0.0)
-                    signal_dict["position_sizing"] = "unified"
-                    logger.debug(
-                        f"Unified position sizing: {symbol} {strategy_name} "
-                        f"qty {old_qty:.6f} -> {safe_float(unified_qty, 0.0):.6f}"
-                    )
-            except Exception as e:
-                logger.debug(f"Unified position sizing error (fail-open, keep original): {e}")
+        # ── 统一自适应仓位 + 策略帽（#409；实现与口径见 services/signal_sizing_gate）──
+        if not await apply_signal_sizing(
+                signal_dict, is_close_sig=is_close_sig,
+                provider=self._position_sizing_provider, executor=self._order_executor,
+                reject=self._push_dead_letter):
+            return
         _pipe_ctx.end_stage("quality_assessment")
 
         # ============ 五层风控串行校验（核心拦截层）============

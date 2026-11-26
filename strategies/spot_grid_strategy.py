@@ -19,7 +19,7 @@ from services.spot_trend_hold import (
 )
 from utils.helpers import get_price_precision
 from strategies.state_persistence import PersistentStrategy
-from strategies.spot_grid_dust import dust_adjusted_exposure
+from strategies.spot_grid_capital import effective_capital, buy_exposure_headroom
 
 
 class SpotGridStrategy(PersistentStrategy):
@@ -191,32 +191,8 @@ class SpotGridStrategy(PersistentStrategy):
         return self.config["trading"].get("spot_grid_allocation", 0.20)
 
     def _get_effective_capital(self) -> float:
-        """获取有效资金：优先使用实际账户权益，失败时 fail-closed 返回 0。30s TTL 缓存。"""
-        import time
-        now = time.time()
-        if self._capital_cache_value > 0 and (now - self._capital_cache_ts) < self._capital_cache_ttl:
-            return self._capital_cache_value
-        try:
-            account_info = self.okx_client.get_account_info()
-            if account_info:
-                details = account_info.get("details", [])
-                for detail in details:
-                    if detail.get("ccy") == "USDT":
-                        eq = float(detail.get("eq", 0))
-                        if eq > 0:
-                            self._capital_cache_value = eq
-                            self._capital_cache_ts = now
-                            return eq
-                total_eq = float(account_info.get("totalEq", 0))
-                if total_eq > 0:
-                    self._capital_cache_value = total_eq
-                    self._capital_cache_ts = now
-                    return total_eq
-        except Exception as e:
-            logger.warning(f"[spot_grid] get_account_info failed: {e}")
-        # fail-closed: 账户权益查询失败时返回 0，避免用静态 total_capital 兜底导致仓位失真
-        logger.warning("[spot_grid] 账户权益查询失败，返回 0（fail-closed）")
-        return 0.0
+        """资金基数（#409：totalEq 优先，USDT 现金腿回退，fail-closed 0）；实现见 spot_grid_capital。"""
+        return effective_capital(self)
 
     def apply_param_update(self, params: Dict[str, Any]):
         applied = []
@@ -746,36 +722,12 @@ class SpotGridStrategy(PersistentStrategy):
                 logger.debug(f"[spot_grid] get_position_boost failed: {e}")
         max_order_usdt = max(0.0, self._safe_float(self.config["strategies"]["spot_grid"].get("max_order_usdt", 0.0), 0.0))
         base_position = min(base_position, max_order_usdt or float("inf"))
-        # === 优化：单币种与全策略仓位上限（小账户需要更集中的资金利用）===
+        remaining_cap: Optional[float] = None  # #409-B：剩余策略帽，随信号交给 signal_processor 钳制
+        # === 优化：单币种与全策略仓位上限（小账户需要更集中的资金利用；实现见 spot_grid_capital）===
         if side == "buy":
-            # 单币种最多使用 100% 策略配额，避免小账户因 cap 过低无法交易高价币
-            max_symbol_exposure = trading_capital * allocation * 1.0
-            # 放大乘数不得把单笔撑过策略配额（否则首单必被自家上限拦截）
-            base_position = min(base_position, max_symbol_exposure)
-            current_holdings = await self._get_current_holdings(symbol)
-            ticker = await self.okx_client.get_ticker_async(symbol)
-            current_holdings_value = await dust_adjusted_exposure(self.okx_client, symbol, current_holdings, float(ticker["last"]) if ticker else price)
-            if current_holdings_value + base_position > max_symbol_exposure + 1e-9:
-                logger.debug(f"Spot Grid {symbol}: skip buy, symbol exposure {current_holdings_value:.2f} + {base_position:.2f} > cap {max_symbol_exposure:.2f}")
-                return
-
-            # 全策略总持仓上限：累计 <= 100% 策略配额
-            total_exposure = 0.0
-            for sym, pos in self._active_positions.items():
-                pos_qty = float(pos.get("quantity", 0))
-                if pos_qty <= 0:
-                    continue
-                if sym == symbol:
-                    # 同币种用上面已查的实时价
-                    pos_price = ref_price
-                else:
-                    t = await self.okx_client.get_ticker_async(sym)
-                    pos_price = float(t["last"]) if t else float(pos.get("avg_price", 0))
-                total_exposure += pos_qty * pos_price
-            if total_exposure + base_position > trading_capital * allocation * 1.0 + 1e-9:
-                logger.debug(
-                    f"Spot Grid {symbol}: skip buy, total exposure {total_exposure:.2f} + {base_position:.2f} > strategy cap {trading_capital * allocation * 1.0:.2f}"
-                )
+            ok, base_position, remaining_cap = await buy_exposure_headroom(
+                self, symbol, base_position, price, trading_capital, allocation)
+            if not ok:
                 return
 
         quantity = base_position / price
@@ -827,7 +779,8 @@ class SpotGridStrategy(PersistentStrategy):
             stop_loss=None,
             take_profit=None,
             confidence=0.95 - layer * 0.05,
-            timestamp=datetime.now()
+            timestamp=datetime.now(),
+            max_notional_usdt=remaining_cap,
         )
 
         if self._signal_callback:

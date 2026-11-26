@@ -16,6 +16,7 @@ from core._agent_shared import (
     _safe_finite,
     _normalize_weights,
 )
+from core._regime_twin import twin_breakout_evidence
 
 
 class AgentMarketMixin:
@@ -396,12 +397,11 @@ class AgentMarketMixin:
     def is_spot_grid_regime_blocked(self, symbol: str = None) -> bool:
         """#391 A案谓词：现货网格在**当前 regime 读数**下是否应停手（数据源更正见 §16.8／#405）。
 
-        尺子＝agent 已注入的 `MarketRegimeEngine`，回退链与 `services/regime_gate.py` 的
-        `_resolve_regime_info` 同向：币种级读数须 `symbol_specific and not data_stale` 才算该币的证据，
-        否则退全局（引擎今日只 watch 7 个 -SWAP 币，现货对靠全局尺才看得见 regime）；词表与归一化取自
-        同模块 `BREAKOUT_REGIMES`／`REGIME_ALIASES`＝一把尺，不在 core 另立口径。**不读 `_regime_confirmed`**：
+        尺子＝agent 已注入的 `MarketRegimeEngine`，回退链：币种级读数须 `symbol_specific and not data_stale`
+        才算该币的证据；现货对无读数时先查同名 `-SWAP` 孪生（#410／#406，只加拦截），仍无才退全局；
+        词表与归一化取自同模块 `BREAKOUT_REGIMES`／`REGIME_ALIASES`＝一把尺。**不读 `_regime_confirmed`**：
         `_apply_regime_hysteresis:293` 的缺键默认值就是拿来比较的对象本身 ⇒ 该 dict 无可达写点（#405），
-        读它即本闸恒假。尺子缺失或任何一环异常一律 False＝改动前行为（不新造永久零放行）。
+        读它即本闸恒假。任何一环异常一律 False＝改动前行为。
         """
         try:
             from services.regime_gate import BREAKOUT_REGIMES, REGIME_ALIASES
@@ -415,8 +415,8 @@ class AgentMarketMixin:
                     info = cand if cand.get("symbol_specific") and not cand.get("data_stale") else {}
                 except Exception as e:
                     logger.debug(f"is_spot_grid_regime_blocked({symbol}): per-symbol read failed: {e}")
-            if not info:
-                info = engine.get_regime() or {}       # 币种级不可用（未跟踪/陈旧）⇒ 退全局，与 RegimeGate 同向
+            info = info or twin_breakout_evidence(engine, symbol, BREAKOUT_REGIMES, REGIME_ALIASES)  # #410：只加拦截（纯收紧）
+            info = info or engine.get_regime() or {}   # 币种级不可用（未跟踪/陈旧）⇒ 退全局，与 RegimeGate 同向
             if info.get("data_stale"):
                 return False                           # 陈旧读数不算证据：与币种级同一口径，宁可退回改动前行为
             raw = str(info.get("regime") or "").strip().lower()

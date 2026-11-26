@@ -1051,3 +1051,104 @@ trading_capital_ratio = 0.95
 | 委托 | orders.db 装载后 **0 笔**（最新一笔 14:07:07＝装载前） | 卡点在钱，不在尺 |
 | 持仓 | `trade_records` open **1** 笔 ETH-USDT 现货；`Spot ghost kept open by cash balance check` 每 ~15–20 s 一次 | #399 未修，交易所侧保护单仍 0 张 |
 | L0／暂停 | `enabled=false`（08:40:39 凭证跨重启有效）；`is_paused=false` | 运营者 08:40 的解除仍生效 |
+
+## 二十一、第 91 轮：「签字执行」交付——#409-a/b、#410 落地，12:08 写点结案并登记 #411/#412（16:5x，运行件仍 `3a2d372`，**未装载、未重启**）
+
+签字范围：运营者「签字执行」＝#410（孪生纯收紧）＋#409 两条修向（资金基数口径／`strategy cap <
+min_notional` 进漏斗）。取证过程中在同一笔 12:08 订单上又坐实两个缺陷 #411/#412，按「实盘资金安全」
+优先级随批交付（均为收紧方向、未动任何阈值）。**装载须另行下令**——本节所有推演都基于源码，不代表
+盘上行为已改变。
+
+### 21.1 12:08 那笔 17.02 的写点结案：不是策略帽漏的，是 FingerprintMasker 把量放大 6.64 倍（#411）
+
+§20.1 留了一个「未解释项」：17.02 名义需要 `alloc ≥ 0.81`，与当时 0.82 的帽算式不相容。按单事件
+`evt-mwx17svr-00269` 把全天日志串起来后，完整链路如下（全部同一 evt id）：
+
+```
+12:07:48.784  Unified position sizing: ETH-USDT spot_grid qty 0.002458 -> 0.003764   （4.18 → 6.41 USDT）
+12:07:52.311  建单 ORD00000028 → INIT
+12:08:05.367  P30: Min profit ok ETH-USDT spot_grid notional=6.4071                  （=0.003764×1702.38）
+12:08:05.367  IntelligentAgent REDUCED ETH-USDT: 0.0038 -> 0.0015（高风险时段，40%）
+12:08:07.961  FingerprintMasker: ETH-USDT qty 0.001505->0.010000, price 1702.3828->1702.1800
+12:08:15.549  place_order {"instId":"ETH-USDT","sz":"0.01","px":"1702.18","clOrdId":"okxqtspotETH…"}
+12:08:19.384  fill 0.01 @ 1701.58 → margin_used=17.02；12:08:19.682 "Open position with overdrawn capital"
+```
+
+**根因（#411）**：`kernel/order_fingerprint_masker.py:88-103` 的 `SYMBOL_PRECISION` 全部是 `-SWAP`
+键，现货对 `ETH-USDT` 落到 `DEFAULT_PRECISION{qty_step=0.01, min_qty=0.01}`；旧 `_jitter_quantity`
+末两行 `round(0.001505/0.01)*0.01 = 0.0` → `max(min_qty, 0) = 0.01` ⇒ **被最小量地板放大 6.64 倍**。
+掩盖发生在执行器内部（`_executor.py:932-952`）、即**所有风控与 IntelligentAgent 减仓之后**，所以
+17.02 完全绕过策略帽与减仓结论。这也解释了 12:08 当时并不存在「帽 0.82」：按交易时段推算
+`trading_capital=USDT_eq×0.95 ≈ 21.1`、`alloc≈0.20` ⇒ 帽 ≈ 4.21，4.18 的信号本来就过帽；
+0.82 是这笔买入把钱花掉之后（USDT 现金腿 5.15）的帽——**#409 的「帽被覆盖」与 #411 的「放大」是两件事，
+同一笔单两件都发生了**。
+
+修法（`kernel/order_fingerprint_masker.py`）：数量对齐**只许向下**，`aligned <= 0`／`< min_qty`／
+`> 原量` 任一成立即退回原量（原量已过风控与交易所 lot 校验）；拆分路径同步改为逐片向下取整、末片
+吸收余量，任何一片低于 `min_qty` 即放弃拆分、退回单笔原量。签字件
+`tests/unit/test_r91_masker_no_inflate_411.py`（4 条，含「任何路径输出 ≤ 原量」与拆分不变式）。
+
+### 21.2 #409 两条修向交付（a 资金基数＝totalEq；b 策略帽随信号走并进漏斗）
+
+a) **资金基数**（`strategies/spot_grid_capital.py:effective_capital`，原 `_get_effective_capital` 的
+机械搬移＋口径修正）：先取 `totalEq`（今日 29.1118），USDT 现金腿只作回退，失败 fail-closed 0；
+可买性仍由执行器 `_get_available_usdt_balance` 在出价前把关，两者口径不混用。**未改任何
+`trading_capital_ratio`／`allocation`／`min_notional` 阈值**。
+
+b) **策略帽随信号走**：`kernel/models.py` 的 `Signal` 新增 `max_notional_usdt`；策略买入分支把
+`remaining_cap = max(0, trading_capital×alloc − 已持币市值)` 挂到信号上；
+`services/signal_sizing_gate.py:enforce_strategy_cap` 在**统一仓位之后**执行：帽 < 执行器同一把尺
+`_get_min_notional`（`execution/order_executor/_dependency_setup.py:199`，含 5.0 下限）时**在写 INIT
+之前**拒绝并落 `layer=execution_gate, reason_code=strategy_cap_below_min_notional`（同时进漏斗与
+`order_attempts`，堵住 #395 的「烧订单槽」窗）；否则把数量钳到 `cap/price`。尺子取数失败 fail-open
+但钳制照做。**今日若已装载**：`29.1118×0.95×0.16667 = 4.61 < 5.00` ⇒ 现货网格新买单会以明确
+原因被拒（不再静默 DEBUG），帽要抬到 ≥5.0 需 `alloc ≥ 0.181`；12:08 那笔在当天条件下同样会先被
+钳到 5.60 再吃减仓，masker 修复后不会再放大。
+
+### 21.3 #412：`ref_price` 从未定义——名存实亡的一行打断整条下单
+
+`strategies/spot_grid_strategy.py` 旧买入分支 `pos_price = ref_price` 在一个 `_active_positions`
+含本币种、但已持币市值读数为 0 的窗口里必 `NameError`，直接把 `_trigger_grid_order` 抛断（被外层
+吞掉＝静默不出价）。修复＝`pos_price = float(ticker["last"]) if ticker else price`（ticker 上几行
+已取过，见 `strategies/spot_grid_capital.py:70-72`），并由 `test_r91_spot_grid_signal_cap_409.py`
+的接线用例钉住。
+
+### 21.4 #410 交付：A案谓词接同名 `-SWAP` 孪生（**只加拦截**，纯收紧）
+
+新模块 `core/_regime_twin.py:twin_breakout_evidence`：仅当查询对象是现货对（无 `-SWAP` 后缀）、
+孪生读数 `symbol_specific and not data_stale`、且归一化后 regime ∈ `BREAKOUT_REGIMES` 时返回孪生
+读数；其余一律返回空、由调用方照旧回退全局尺。接线在 `core/_agent_market.py:419`：
+`info = info or twin_breakout_evidence(...)`。**孪生不得取消全局拦截**——这是签字里的「纯收紧」，
+第一条实现让 `range_bound` 孪生抵消了全局 `breakout` 拦截，被既有 r89 用例
+`test_untracked_symbol_falls_back_to_global_ruler` 判红后改正，并新增
+`test_twin_cannot_cancel_global_block` 把它钉死。签字件 `tests/unit/test_r91_regime_swap_twin_410.py`
+（8 条）。今日 14:49 的 `SUI-USDT-SWAP main=reversal` 样本在装载后应首次触发
+`[SPOT_GRID_REGIME_BLOCK]`。
+
+### 21.5 同批附带：`_monitoring.py` 的 #403-① 文字对齐（零行为）
+
+`orchestration/scheduler/_monitoring.py:537-538/557-559` 的 docstring 与告警文案仍写着签字前的
+「失败即抹掉读数」口径，改成实现语义（三条界内有界沿用、超界退回改动前口径）。纯文字，无逻辑变更
+（r90 台账已预告「随下一次 `.py` 改动同批修正」）。
+
+### 21.6 门禁与测试
+
+- **改前红证**：临时 worktree `../_r91red`（HEAD=`02a914a`）内跑三份签字件 **13 failed／9 passed**
+  （9 条过的是「不得改变今天行为」的不变式），生产树全程未动，worktree 已删除。
+- **改后**：R91 三份＋r89 仲裁 = **63 passed**；更宽的关联批（spot_grid／models／漏斗／
+  order_attempts／anti-targeting 集成）= **200 passed**。
+- **复杂度冻结**：先按门禁要求把新增逻辑拆进三个新文件（`strategies/spot_grid_capital.py`、
+  `services/signal_sizing_gate.py`、`core/_regime_twin.py`），再把 `core/_agent_market.py` 压回
+  505 行基线（原 507，压 docstring 并合并一行分支）；残余 [A] 总 LOC +123（全部来自三个新模块）与
+  `kernel/models.py` +1（单个 dataclass 字段，无法再拆）按门禁提示执行 `--update` 显式接受，
+  新基线 516 文件／256368 行。
+- **架构**：`architecture_metrics` PASS 21 包／环 1（未新增）；`dependency_guard` PASS 反向边 0。
+
+### 21.7 边界与下一步
+
+- 本轮**未装载**：盘上引擎仍是 `3a2d372`（pid 90360，booot 14:42:09），装载要单独下令。
+- **未动**：任何阈值／护栏（`min_notional` 5.0、`trading_capital_ratio`、焦点白名单、L0 授权窗）、
+  下单路径本身（仅新增「钳制＋拒绝」与「量只许向下」）、#399 三个签字点、#410 之后仍存在的
+  #406（孪生只是代读，引擎 watch 列表未扩）。
+- 提交后跑 **BelowNormal 全量回归背书**（绝不全量高优），三件套核完再报，等装载令。
+  队列不变：#399 ＞ #400/#397 ＞ #396 ＞ #407 ＞ #405 本体/#406 ＞ #398 ＞ 其余；w32tm 提权仍待运营者。

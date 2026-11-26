@@ -403,8 +403,9 @@ main.py:413 <module> → runners.py:194 run → core/okx_client.py:_make_request
 观察窗补充（12:4x）：boot 后闸门仅 12:29:37 因 `patrol_api_failed` 关 11 s；
 `Focused allocation blocked` 自 12:27:52 起共 21 次（12:31:12→12:41:08 连续），
 `[FUNNEL] pass` **0 次**，委托 **0 笔**，`Price stale`／`Ignoring stale ticker` **0 条**；
-`FOCUS-STARVE` 在 12:42:52（boot+900 s）之后仍未打点，因为计时只在 `evaluate_open` 被调用时评估，
-而 12:41:08 之后暂无信号——这是**判据的正确行为**，不是泄压阀失效（先前若据此判定「旁路停了」即为误诊）。
+`FOCUS-STARVE` 在 **12:47:01** 打点（boot+1151 s；计时只在 `evaluate_open` 被调用时评估，12:41:08 之后暂无信号，
+所以没在 boot+900 s 整点点上——若据此判定「泄压阀停了」即为误诊）。另 12:49:02／12:49:16 两次
+`patrol_api_failed` 关闸（#397 照旧），`Price stale` 仍 0 条，12:54:25 `orders_since_boot=0`。
 
 ## 十四、指令第 3 步的接线审计：机制都在，断在一个布尔上（运营者指正「已实现，只是没接」后复核）
 

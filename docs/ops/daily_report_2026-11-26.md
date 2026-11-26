@@ -1179,3 +1179,103 @@ L0 `enabled=false`（08:40:39 dashboard_web 的 proof_verified 解除跨重启�
 `execution_gate／strategy_cap_below_min_notional` 漏斗行且**不写 INIT**；②首个币种级
 breakout/reversal 应首现 `[SPOT_GRID_REGIME_BLOCK]`（#410 孪生）；③任何 masker 日志的
 输出量必须 ≤ 输入量（#411）。
+
+## 二十二、第 92 轮：「自动运维深化」——#400 持仓 REST 移出事件循环＋#397 巡检关闸不得洗白启动硬锁（18:2x–19:0x，运行件仍 `eac03c2`，**未装载、未重启**）
+
+### 22.1 本轮范围（队列 ②）
+
+上一轮装载后的观察窗先验（见 22.6），随后执行队列 ②：#400（同步 REST 走 executor）＋
+#397（两类关闸分开归因）。两件都在「系统稳定性」优先级内、方向均为**收紧**，无阈值改动。
+
+### 22.2 #400：每开仓信号 2 次同步 REST 跑在事件循环上
+
+根因（逐点核过）：`core/risk_gate.py:2005-2035` 的 `get_active_position_count` 本有
+「L1 缓存优先」分支，但全仓没有任何 `get_cached_positions` 定义 ⇒ 该分支是**死代码**，
+每次都是 `get_positions_checked()` 同步 REST。两个热调用点都在事件循环线程上：
+`_process_signal` 的容量预检（`services/signal_processor.py:959` 一带）与 `_run_rule_gate`
+的持仓数注入（`:578-586`）。栈 dump 佐证：`loop_lag_monitor._report_stall` 抓到的
+MainThread 反复停在 `core/okx_client.py:_make_request → urllib3 → socket.readinto`，
+外层帧 `get_active_position_count`（26）／`get_positions`（17）／`_get_effective_capital`（16）。
+
+修法（语义不变，只挪线程）：
+- `_process_signal` 在容量预检处 `await asyncio.to_thread(self._risk_gate.get_active_position_count)`
+  取一次，`position_count` 向后传给规则门复用；开仓每信号 **2→1 次**，平仓 **1→1 次**
+  （平仓无容量预检，规则门存在且 `_risk_gate` 存在时在 loop 外补取一次——与原触发条件一致）。
+- `_run_rule_gate` 删除 REST 调用，只消费注入值：`position_count is None` 时不注入
+  `current_position_count`＝原「取数失败不注入」的 fail-open 语义；开仓取数失败仍走
+  原有 `position_capacity_unknown` fail-closed 拒绝，未动。
+- `kernel/loop_lag_monitor.py`：`MAX_FRAMES_PER_THREAD` 15→30（15 帧在 urllib3/ssl 内截断，
+  外层协程帧取不到＝今天定位 #400 的实际障碍）。
+
+**未动**：`get_active_position_count` 的缓存死分支本身（修它会改变风控读数的刷新语义，
+资金面，另登记）、巡检节拍、任何超时。
+
+### 22.3 #397：巡检关闸能把启动硬锁「洗白」成可重开原因
+
+根因：`TradingGate.close(reason)` 无条件覆盖 `_reason`。启动同步因 `not_synced`／
+`db_integrity_failed`／`order_api_failed` 关闸（硬锁，只有对应链路自己能解）后，
+巡检任何一次 `patrol_api_failed` 都把原因覆写成可重开原因 ⇒ 两次干净巡检（`_reopen_successes=2`）
+即重开一个**启动同步从未成功**的闸门。这是 fail-open 的洗白路径，不是理论风险：
+巡检拉取超时今日仍在高频发生（22.6）。
+
+修法：
+- `execution/order_selfheal.py` 新增封闭词表 `GATE_HARD_LOCK_REASONS`
+  （`not_synced`／`db_integrity_failed`／`order_api_failed`），与既有 `GATE_REOPEN_REASONS`
+  同处一源。
+- `TradingGate.close(reason, *, by_patrol=False)`：`by_patrol=True` 且当前是硬锁且新原因不是硬锁
+  ⇒ 抑制并留 INFO（硬锁保持）；`reason_class()` 归因进 `get_state()`（hard／patrol／unknown）。
+- 只给**四个巡检关闸点**打 `by_patrol=True`（`run_loop` 异常、`_patrol_once` 拉取失败、
+  db 超时、`apply_patrol_gate` 的 mismatch）。启动同步自己的关闸（含初始 `not_synced` 之后的
+  `dirty_orders`）**不受限**——首版曾做成「任何非硬锁原因都不得覆盖硬锁」，会把启动同步的
+  `dirty_orders` 关闸也拦掉、永久打断 #38/#395 自愈链，被 r92 用例判红后改为显式归因。
+- `_reopen_successes=2` **一字未动**（收紧重开条件＝另一件事，须签字）。
+
+### 22.4 红证与关联批
+
+- 改前红证：worktree `../_r92red`（HEAD `62e1e02`）跑 `tests/unit/test_r92_gate_attribution_400.py`
+  **9F**（AST 两条用例因 `inspect.getsource` 缩进先红一次，加 `textwrap.dedent` 后为真实断言失败）。
+- 改后：本文件 10 passed；`test_order_patrol_recovery + test_loop_lag_monitor + test_patrol_timeout_scope`
+  = 38 passed；`test_rule_gate_liveness + test_rule_gate_margin_after + test_r85_margin_floor_account_relative_378
+  + test_238_log_rotation_zip` = 36 passed；signal_processor 关联批 20 文件 = 325 passed。
+- 门禁：`complexity_freeze --update` 显式接受（[A] +37 行全在四处生产改动；新基线 516 文件／256,405 行）；
+  `architecture_metrics` PASS 21 包／环 1；`dependency_guard` PASS 反向边 0。
+
+### 22.5 背书：一个测试基建假红，定因后第二场转绿
+
+- 第一场（18:21，`docs/ops/_regression_20261126_182129.txt`）：**1 failed／7614 passed／798.98 s**。
+  唯一失败 `test_r47_db_gate_211.py::test_c6_test_named_db_is_redirected`＝
+  `CREATE TABLE probe` 撞表。定因：该用例把 `data/*test*.db` 经 #211 门禁重定向到
+  `%TEMP%/okq_test_dbs_<pid>/`，目录**从不清理**，而 Windows 会复用 pid——本场进程 pid=71532
+  正是 **14:26 场**（r90 背书）的 pid，撞上那场留下的探测库。与 r92 生产改动无关（该文件 11-20 起未动、
+  单跑 6 passed）。确定性复现：同 pid harness 先造残留 ⇒ 旧版 1F（即回归所见）、新版 1P。
+  修：该用例连接前清自己的探测库（测试自有产物，不动 conftest）。失败场三件原件原样入库
+  （`b0dd4ac`），不冒充背书。
+- 第二场（18:37，终树 `b0dd4ac`）：`docs/ops/_regression_20261126_183753.txt`＝
+  **7615 passed／0 failed／70 warnings／757.47 s**，`.err` 0 字节，marker 18:37:53／commit `b0dd4ac`。
+  三件套：`py_mutation_guard check --marker` **CLEAN rc=0**（`-X utf8`、不接管道）；
+  独立反查 1178 个跟踪 `.py` 晚于 STAMP **0 个**；`git diff b0dd4ac..HEAD` 空。
+  ⇒ 被测树与 `b0dd4ac` 逐字节相同，**代码与背书齐备，待装载令**。
+
+### 22.6 观察窗（`eac03c2`，17:35:27 boot，本轮全程只读）
+
+- **#394 实盘样本首获**：18:15:43 `patrol_api_failed` 关闸，7 s 后 18:15:50 一笔
+  `scalping long SUI-USDT-SWAP` 被拒——`[FUNNEL] gate=execution_gate
+  reason=execution_unavailable:trading_gate_closed:patrol_api_failed`，`order_attempts` 同刻同码
+  （修复前会误记为 `pnl_projection`）。r89 起挂的判据闭合。
+- **#397 照旧复现**：`patrol_api_failed` 关闸 3 次（17:45:16／17:48:01／18:15:43）；
+  `fetch_open_orders` 慢日志 374 条——r92 未装载，即应如此。
+- **#400 照旧**：`Event loop blocked` 20 次／47 min。
+- 漏斗 76 条：32 `capital_focus_symbol_not_focused`＋22 `regime_gate/reversal`
+  ＋11 `capital_focus_strategy_not_focused`＋10 `decision_validation_invalid`＋1 `execution_gate`。
+- 观察项①②③（r91 装载）：首个现货买单落 `strategy_cap_below_min_notional`、
+  首个币种级 breakout/reversal 首现 `[SPOT_GRID_REGIME_BLOCK]`、masker 输出量 ≤ 输入量——
+  **仍无样本（各 0 条）**，判据继续前瞻。
+
+### 22.7 边界与下一步
+
+- **未装载**：盘上引擎仍 `eac03c2`（pid 85600，boot 17:35:27），装载要运营者下令。
+- **未动**：任何阈值／护栏／重开次数／下单路径；`get_active_position_count` 的缓存死分支、
+  #405 本体、#396 阈值、#399 三个签字点均原样。
+- 队列不变：#399（三签字点）＞ #396 ＞ #407 ＞ #405 本体/#406 ＞ #398 ＞ 其余；
+  w32tm 提权仍待运营者。新增登记：**#413**＝本次测试基建假红（`test_c6` 探测库跨会话
+  pid 复用撞表，已修）；**#414**＝`get_active_position_count` 的 L1 缓存死分支（未修）。

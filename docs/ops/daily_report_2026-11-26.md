@@ -120,3 +120,15 @@ FAILED tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denomin
 2. **修 OS**（需运营者点头）：`net start W32Time && w32tm /resync`。⚠️ 一次性 −12.8 s 阶跃落在跑了 42 天的实盘进程上会牵动日志时序、WS 重连与所有 `time.time()` 差值，**建议放在装载后的下一个自然停栈点**，而不是此刻。
 3. `clock_skew_refresh` 环（1800 s）保证 6 h 后读数不失效（失效方向是 fail-closed，会重新变成「不出单」）。
 4. 修完之后的**可证伪预测**：reject 行带 `clock_basis=applied`；`Price stale` 从 67/日 掉到 ≈0；`Ignoring stale ticker` 从 625/日 显著下降；`orders.db` 今日首次出现 `okxqt` 前缀与 `submitted`/`filled` 状态。若装载后这些预测不成立，说明还有第二层卡点，按 #392/#340 继续挖。
+
+## 七、装载后验证（10:37:30–10:50，A 案执行完毕）
+
+**装载证明**：`stop.py`（10:37:30，端口 8080 释放、零残留进程）→ `rotate_contaminated_ledgers.py`（rc=0）→ `start.py`（10:38:00，`Git 提交: 7d07e3e`，引擎 PID 86740、看板 62076、看门狗 56852，总耗时 22 s）。`read_boot_fingerprint()`＝**`commit=7d07e3e / tree_clean=true / tree_matches_boot=true / dirty_count=0 / matches_head=true / load_proof_complete=true / state=ok / gaps=[]`**——`5c58792`(#362) 与 `0501726`(r86) **自此为运行码**。L0 仍解除：`enabled=false`、`authorization.receipt=applied:proof_verified`、`at=08:40:39`、`pid=90016`——**旧栈签发的解除凭证跨重启被 `_load` 复核通过并保留**（第四节预测成立，我未自造窗口、未自解除任何保护）。
+
+**#362 的预测逐条命中（窗 10:38→10:50，只读）**：`Price stale` **0 条**（装载前今日 67 条）、`Ignoring stale ticker` **0 条**（装载前 625 条）。因为已无新鲜度 reject，`clock_basis=` 自然也是 0 条——这条要等下一次真出现 reject 才能正证，我不把它记成「已验证」。
+
+**但重启本身制造了第二个（临时的）卡点，且是我造成的**：`stop.py` 落在 10:37:24 那笔 ETH-USDT 的在途瞬间——`orders.db` 留了一条 `status=init`、`exchange_order_id=NULL`、`cl_ord_id=NULL` 的残留（`evt-mwwxzghl-01382`）。新栈 10:38:36 启动同步按 fail-closed 判脏：`ALERT [order_dirty]` → **`trading gate CLOSED: dirty_orders`** → `暂停新委托`。自愈链按 `execution/order_selfheal.py` 的设计走完：`INIT_RESIDUE_GRACE_SECONDS=600`（10:37:24＋600 s＝10:47:24）→ **10:47:28 `init residue -> rejected`** → `patrol_reopen_successes=2`×`patrol_interval=4 s` → **10:47:32 `trading gate OPENED`**。全程 8 分 56 秒，**我没有绕过闸门、没有手改数据库**——这是 #38＋#49 那条「巡检是唯一还能自愈的地方」的第一次实盘正证。（中途 10:44:07 还有一次 `patrol_api_failed` 短关，属交易所 API 抖动。）
+
+**归因新缺陷 #394（本轮由它把结论带偏过一次）**：装载后头 9 分钟漏斗 31 行全是 reject、0 个 `pass`，其中 19 行标着 `gate=pnl_projection reason=bear_case_threshold`，看起来像「AGI 下行投影否决」。取 `data/events/events_2026-11-26.jsonl` 的原文才发现**今日 42 条 bear_case 事件 100% 是 `bear_case_projection:execution_unavailable:trading_gate_closed:*`（35 条 `patrol_api_failed`＋7 条 `dirty_orders`），真·下行投影否决 0 条**——`_reject_bear_case_open_signal` 把「执行链路不可用」和「投影超阈」折叠进同一个 `reason_code`，看板/漏斗上就再也分不开。闸门 10:47:32 重开后这类事件立刻归零，因果闭合。修法：拆 `reason_code`（`execution_unavailable` vs `bear_case_threshold`）并把 `reason` 原文带进 `[FUNNEL]` 行——登记 **#394**，与 #392（`abs()` 符号盲区）、#395（**重启链应在停栈前确认在途单归零/落终态**，否则自伤 600 s＋两轮巡检）同批。
+
+**10:47:32 之后的实况**：窗内 9 行漏斗＝7 `capital_focus_symbol_not_focused`＋2 `high_value_symbol_low_equity`，**焦点标的 SUI 在 10:45:43 之后再没有产生过信号**——也就是说新鲜度这道墙已经拆掉，眼下等的是焦点信号本身；这与 #391（显式聚焦时候选列表恒长 1、轮换 no-op）直接相关，链路第 3 步不实现，焦点就只能等市场自己送 SUI 信号或等 900 s 的 `FocusStarvationBreaker` 泄压。观察窗继续。

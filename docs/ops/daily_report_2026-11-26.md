@@ -377,3 +377,73 @@ main.py:413 <module> → runners.py:194 run → core/okx_client.py:_make_request
 `[FOCUS-ROTATE] spot_grid regime_gate rejections +N → out of focus for …s`（今日 16 条，全部集中在
 05:08 之前的旧 pid，之后 0 条）。也就是说这条「第 3 步」在显式聚焦配置下既不打真轮换、也不打假日志，
 现场只剩 `FocusStarvationBreaker` 的 900/300 s 泄压在原地循环。
+
+## 十三、链路指令逐条对账（对照运营者下发的 5 步，全部以运行码 `5b9bca4` 为准）
+
+| 指令 | 实况 | 证据 |
+| --- | --- | --- |
+| 1 信号生成依次过全部风控闸门 | **成立** | 漏斗按 `signal_processor → regime_gate → threshold → risk_gate → strategy_priority → decision_validation → pnl_projection → capital_allocation` 分层记因，今日 1 939 条拒绝每条都有 `gate/reason` |
+| 2 其余闸门全过 → 进 L0 熔断判断（窗口／入队＋告警／#386 rid 同源／#375 proof） | **代码成立、实盘未取样** | boot 12:28:15 `[AUTHZ-CHAIN] L0 授权链路接线完成 window=有 queue=有 alerts=有`，12:28:17 循环以 5.0 s 起；因 L0 自 08:40 起 `enabled=false`（运营者解除令），队列 `signal_deferred/signal_deferred_state` 今日 **0 条**、`kill_switch_toggle` 末条仍是 08:40:39 `applied:proof_verified` |
+| 3 同步监测仲裁状态：breakout→趋势、退出→spot_grid | **机制与「拦」的一半已接线；「换」的一半没接（#391）** | 已接：`core/_agent_signal_checks.py:205-213` 用**子串**判定（`"grid" in "spot_grid"` 为真）⇒ 现货网格在强趋势/高波动/breakout 下确实被拒，今日 `spot_grid` 的 `gate=regime_gate` 拒绝 **34 条**（02:03–05:29）；`grid/scalping/trend` 配 `enabled: 'auto'` ⇒ `risk/adaptive_controller.py:965 _auto_strategy_active` 会读仲裁激活位。没接：`core/_agent_market.py`／`core/intelligent_agent.py:192` 的仲裁词表**根本没有 `spot_grid`**（只有 `{grid,trend,scalping,arbitrage}`），且 `core/capital_adaptive_allocator.py:182` 在 `focus_strategy` 显式时把候选集钉成 1 个 ⇒ 详见第十四节 |
+| 4 切换／放行／下单／拒绝全部落 `control_audit.jsonl` | **半成立（登记 #401）** | 现有出口只覆盖 L0 与队列：`authorization_window_issue/_revoke`、`signal_deferred(_state)`、`kill_switch_toggle`、`risk_gate_reset`；文件今日仅 **14 行**（13＋1），最后一条 08:40:39，boot 后 **0 行**。**没有**任何逐信号审计 |
+| 5 窗口超时立即停消费队列＋重启 L0 阻断 | **成立** | `orchestration/scheduler/_authorization_chain.py:177-184`：`was_active and not active → _lapse_rearm()`，且 `if not active: return` 早于 `q.due()` ⇒ 非激活态根本不取队列；`q.due()` 再把 `age > max_age` 的条目当场判 `expired`（旧信号不能靠窗口打开那一刻的结论下单） |
+
+**#401 登记（未修）**：指令第 4 步要求「可随时导出举证」，而举证现在分在**三处**——
+漏斗行（`logs/trading_*.log`）、委托终态（`data/orders.db`）、L0 决策（`data/control_audit.jsonl`）。
+只读导出工具已具备原料：`utils/signal_flow_census.census()` 能吃日志路径并产漏斗计数。
+修法候选（不动任何护栏，属加记不属加闸）：在 `services/signal_processor.py` 的
+`_log_funnel` / `_push_dead_letter` 同一处补一行 `append_control_audit("signal_verdict", …)`
+（带 `symbol/strategy/direction/gate/reason` ＋既有 `trace_id`），使举证**单一出口、可一键导出**；
+代价是磁盘写放大，需要限流（如仅 open 类信号或按 秒 去重）。
+**#391 修法候选**（同样须签字，因为它改变「谁可以下单」）：把
+`return remaining or eligible` 改成「全被轮换出去时**返回空并触发降级告警**」，
+或让 `explicitly_focused` 在 `regime_gate` 连续否决达阈值时**显式跨策略轮换焦点**，
+并在 `control_audit.jsonl` 落一行 `focus_switch`——正好同时补上指令第 3 步与第 4 步。
+
+观察窗补充（12:4x）：boot 后闸门仅 12:29:37 因 `patrol_api_failed` 关 11 s；
+`Focused allocation blocked` 自 12:27:52 起共 21 次（12:31:12→12:41:08 连续），
+`[FUNNEL] pass` **0 次**，委托 **0 笔**，`Price stale`／`Ignoring stale ticker` **0 条**；
+`FOCUS-STARVE` 在 12:42:52（boot+900 s）之后仍未打点，因为计时只在 `evaluate_open` 被调用时评估，
+而 12:41:08 之后暂无信号——这是**判据的正确行为**，不是泄压阀失效（先前若据此判定「旁路停了」即为误诊）。
+
+## 十四、指令第 3 步的接线审计：机制都在，断在一个布尔上（运营者指正「已实现，只是没接」后复核）
+
+逐个调用点核实，**仲裁本体确实在跑**：`core/_agent_market.py:334-340` 的 `breakout/breakdown/reversal`
+分支把 `grid`/`scalping` 置 `False`、`trend` 提到 0.55（"trend-led"），极端态另有一支（`:326-332`）；
+今日 316 次 `P32: Strategy switch`，boot 后 5 次全为 `GRID mode`。消费侧也只有一条路：
+`risk/adaptive_controller.py:965-975 _auto_strategy_active()` → `:910 _strategy_deployability()<=0 即拒`
+→ 而 `_auto_strategy_active` **只在 `strategies.<name>.enabled == "auto"` 时才被调用**（`:958-963`）。
+
+断点有两处，都不在仲裁逻辑里：
+
+1. **配置把聚焦点钉死成单元素列表**：`core/capital_adaptive_allocator.py:182`
+   `explicitly_focused = self._focus_strategy and self._focus_strategy != "auto"`，
+   `config.yaml:1099 focused_allocation.focus_strategy: spot_grid` ⇒ `enabled = [focus_strategy]`，
+   `_enabled_strategies()`（那个按 `strategy_priority` 与各自 `enabled` 过滤的多策略入口）**永不调用**。
+   于是三个轮换函数 `:332 / :375 / :330`（slippage／regime／unproductive）都只剩
+   `return remaining or eligible` 这一条出口恒等回落——**代码全在，输入集合长度恒为 1**。
+2. **在焦策略根本不在仲裁词表里**：`core/intelligent_agent.py:192-196` 的
+   `_strategy_weights/_strategy_active` 只有 `{grid, trend, scalping, arbitrage}`；
+   `config.yaml` 里 `spot_grid / ema_trend / donchian_breakout = enabled: true`（硬开），
+   只有 `grid / scalping / trend = 'auto'`。⇒ `active.get("spot_grid", False)` 永远取不到，
+   即使把 `spot_grid` 改成 `'auto'` 也只会得到**恒 False＝永久零放行**（fail-closed 方向，绝不能这么改）。
+
+所以「breakout→趋势／退出 breakout→spot_grid」这半句要成立，缺的是**把 spot_grid 纳入仲裁词表**，
+再让 focus 走 `auto`。两条候选，都需要签字（它们改变「谁可以下单」＝资金面）：
+
+- **A 案（窄）**：`_strategy_active/_strategy_weights` 增补 `spot_grid`（映射到 `grid` 的同一判定），
+  `focused_allocation.focus_strategy` 保持 `spot_grid` 不动；只在 regime 处于
+  `breakout/breakdown/reversal` 时把 spot_grid 的 deployability 降为 0，退出后自动恢复。
+  影响面＝现货网格在突破行情里不出手（正是指令要的），不动任何阈值。
+- **B 案（宽）**：`focus_strategy: auto` ＋ A 案词表补全，让 `_rotate_*` 三件套真正生效，
+  焦点按 regime/盈亏在 `strategy_priority` 上移动。这与 r5x 定下的「收紧入场、宁零单不追」
+  方向相反（`project-strategy-core-falsification`：1614 回合无选股边际，成本 3.46×毛收益），
+  **本轮不推荐**，除非同时给出焦点移动的额度上限与告警。
+
+举证侧顺带补齐：新增 `scripts/export_evidence.py`（只读，签字件 `tests/unit/test_r88_evidence_export_401.py`
+**8 passed**），一条命令把三处证据合成一个 dossier：
+`./.venv/Scripts/python.exe scripts/export_evidence.py --since 12:27:50 --out docs/ops/evidence_2026-11-26_r87_load.json`
+boot 后窗口实测：漏斗拒 22／放行 0、闸门关 1 次（`patrol_api_failed` 11.0 s）、陈旧价行 0、委托 0 笔、
+审计行 9（全是 08:40 之前的 L0 记录）。它同时把 #395 那条容易被读反的语义写进注释：
+干净停栈时 `boot_fingerprint.json` **不带** `stop_inflight_*` 字段（`utils/stop_inflight_census.py:159`
+对 `inflight_count==0` 刻意静默），普查的正证是 `data/stop_inflight.json` 本身。

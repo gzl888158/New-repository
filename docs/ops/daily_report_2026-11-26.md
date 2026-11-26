@@ -295,3 +295,78 @@ marker STAMP **11:17:30**／`commit=5b9bca4`／`file_count=1167`。三道独立�
 ①守卫对「写主是实盘」的文件先剥掉**已知时戳键**（`saved_at`/`updated_at`/`ts`）再比内容，
 比的是状态而不是钟；②`live_owned` 的「≥2 次」改成按**该文件实测刷新周期**折算，
 而不是按固定 1 s 采样；③定向复跑（<60 s）时把这类文件标 `short_session_inconclusive` 而不是 `dirty`。
+
+## 十二、装载实况与观察窗（12:27:50 boot，运营者令「现在重启装载」）
+
+**装载证据**：boot `12:27:50.045` / `role=engine` / `pid=50268` / `commit=57a0351`
+`matches_head=True` `dirty_py=[]` `config_dirty=[]` `tree_matches_boot=True`；
+生产 `.py` 与背书件 `5b9bca4` 逐字节相同（`git diff 5b9bca4..HEAD -- '*.py'` 为空），
+HEAD 之后只多了两个取证 txt（`f8b6f34`）。心跳 `uptime=661s / threads=23 / running`，
+`current_equity=29.4567`、`is_paused=False`、L0 仍 `enabled=false`（08:40 解除令经 `_load`
+的 `verify_disable_block` 活过重启），启动至今 0 条 Traceback、无 watchdog 计划外拉起。
+
+| 判据 | 装载前（旧运行件 `7d07e3e`） | 装载后（`5b9bca4` 生产码） |
+| --- | --- | --- |
+| 交易闸门 OPENED | 停栈后自愈 **8 min 56 s**，关因 `dirty_orders` | boot 后 **12 s**（12:28:02），**全程没有 `dirty_orders` 关闸** |
+| `Price stale` / `Ignoring stale ticker` | 10:37:20 之后 0 条 | 0 条（此时 `skew_ms=12340` 仍未修） |
+| #395 停栈普查 | 无此文件 | `data/stop_inflight.json`：`inflight_count=0`、`residue_count=0`、`expected_selfheal_s=608.0` |
+| boot 指纹 `stop_inflight_count` | 字段不存在 | `None` —— **这是 PASS**（干净停栈读侧必须静默，test_09 定的就是这个） |
+| #394 漏斗层归属 | 42/42 误记 `pnl_projection/bear_case_threshold` | boot 后 `trading_gate_closed` 拒绝 **0 条** ⇒ 无样本，**本次不得据此判定** |
+
+### 全天委托实况（更正第九节的「74 笔全拒」）
+
+按 `create_time`（epoch 列，不是文本列）重算：今日 **99 笔 = 98 `rejected` + 1 `filled`**。
+唯一成交 **12:08:19 ETH-USDT buy 0.01 @ 1701.58（spot_grid，名义 17.02）** —— 它同时证明两件事：
+链路第 1–2 步在实盘能走通；以及 #396 的 5.0 硬下限不是「一律必死」，17.02 就活了下来。
+装载后（≥12:27:50）新增委托 **0 笔**。
+
+### 卡点的当前位置：不在尺子，也不在闸门，在「钱」与「谁该出信号」
+
+boot 后 6 条漏斗拒绝 **100 % 落在** `capital_allocation/capital_focus_*`
+（SUI-USDT-SWAP×4 `strategy_not_focused`、ARB/XRP-SWAP 各 1 `symbol_not_focused`）。
+全天 1 939 条拒绝里，被显式聚焦的 `spot_grid × SUI-USDT` 只有 **13 条**，且**最后一条停在 07:06:57**
+——之后这个组合一条信号都没再进过漏斗。与之同向的是 `kernel.focus_starvation` 今天泄压 **20 次**
+（「focus gate idle 900 s without allow → bypass 300 s」，约每 15 min 一次，最近一次 12:22:38）。
+`spot_grid` 自己的信号大头死在 `signal_processor/high_value_symbol_low_equity`（55 条，全是 BTC-USDT：
+equity 29.46 < `trading.high_value_equity_threshold` 默认 **2000**，`services/signal_processor.py:356-385`）。
+这两条都是**设计内护栏**，本轮不动阈值；要动的是 #391 那句「链路第 3 步没实现」——
+聚焦组合饿死时，`_rotate_regime_blocked_strategy` 在 `focus_strategy` 显式（生产＝spot_grid/SUI/single_position=true）
+时列表长度恒为 1，永远是 no-op，现场只剩 900/300 s 的泄压阀在原地打转。
+
+### 登记 #399：现货成交后的保护单全部空转，出场只剩进程内的软件止损
+
+12:08:19 那笔 ETH 现货成交后，`#219` 保护单登记**逐条失败**：
+
+```
+12:08:19.743 WARNING core.conditional_order_manager:place_take_profit:946 - #219 ETH-USDT TP 净仓 0.0 < 层尺寸 0.004
+12:08:20.261 WARNING core.conditional_order_manager:place_stop_loss:787  - #219 ETH-USDT SL 净仓 0.0 < 层尺寸 0.01
+12:08:26.446 WARNING core.okx_client:_place_conditional_order:2425 - Conditional orders are not supported for spot trading: ETH-USDT
+```
+
+现状核查：`data/conditional_orders.json` 的 `active_orders/pending_orders/failed_orders` **全为空**
+（`saved_at=12:38:50`），而 `trade_records` 里这笔仍是 `status='open'`、`close_time=None`；
+`kernel.spot_holdings.filter_spot_ghost_groups` 每 ~15 s 报一次
+「Spot ghost kept open by **cash balance** check: ETH-USDT:long」——交易所持仓接口对这笔现货给的是 0，
+是现金余额校验把它救回来的。真实保护来自 `strategies/spot_grid_strategy.py:1123-1143`
+（`_monitor_ticks` → `_process_tick` 里 ATR/配置 `sl_pct` 的软件止损）与 9 层卖出网格。
+**结论：仓位不是裸奔，但保护是进程内的**——引擎一死，交易所侧没有任何止盈止损接管这笔 17 USDT 现货。
+登记不修：改它要动下单/保护单接线（涉实盘下单语义），且「净仓 0.0」这一半属 #144 家族的读回缺口，须先取证再定改法。
+
+### 登记 #400：asyncio 事件循环被主线程上的同步 REST 卡住
+
+`kernel.loop_lag_monitor:_report_stall:80` 今日报 **199 次**「Event loop blocked」，
+boot 后 11 分钟内 10 次，`lag` 2.0–2.5 s（今日最大 3.62 s），`blocked_total` 在 uptime 661 s 里已累计 23.3 s（≈3.5 %）。
+随每条报告打出的线程快照里，**MainThread**（跑 `asyncio.run` 的那个）反复停在同一条链上：
+
+```
+main.py:413 <module> → runners.py:194 run → core/okx_client.py:_make_request:1211
+  → requests/sessions.py:602 → urllib3/connectionpool → http/client.py:_read_status → socket.readinto   （阻塞在 SSL 读）
+```
+
+按线程快照里 MainThread 的最外层帧统计：`get_active_position_count` 26 次、`get_positions` 17 次、
+`_get_effective_capital` 16 次。也就是说这些「看起来该在 executor 里」的同步 REST 调用直接在事件循环线程上发请求，
+一次慢响应就把整个 loop 冻住。这与 #397 量到的 `fetch_open_orders` `run=4.203s`（`execution.order_persistence:_timed_call:1031`）
+是同一台机器的两面：**节拍 4.0 s 的巡逻之所以超窗，是因为它和被它卡住的循环共用一条主线程**。
+本轮不动超时值也不动关闸条件；候选改法按危害排序：①把这三处同步调用改走已有 executor（收紧而非放宽护栏）；
+②`_get_effective_capital` 的 30 s TTL 已经有效，但首次与过期后的那一次仍会冻 loop，值得预热；
+③loop_lag 的 `threshold=2.00s` 与 patrol 的 4.0 s 节拍之间没有任何关系约束，值得在报告里并排显示而非各自为政。

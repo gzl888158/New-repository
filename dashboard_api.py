@@ -72,6 +72,7 @@ from dashboard.alignment_routes import register_routes as register_alignment_rou
 from dashboard.execution_routes import register_routes as register_execution_routes
 from dashboard.report_routes import register_routes as register_report_routes
 from dashboard.risk_routes import register_routes as register_risk_routes
+from dashboard.authorization_routes import register_routes as register_authorization_routes
 from dashboard.ops_routes import register_routes as register_ops_routes
 from dashboard.tp_sl_routes import register_routes as register_tp_sl_routes
 from dashboard.alerts_routes import register_routes as register_alerts_routes
@@ -125,6 +126,8 @@ register_alignment_routes(app)
 register_execution_routes(app)
 register_report_routes(app)
 register_risk_routes(app)
+# 台账#388/#389：授权窗口/待授权队列的运营者出入口（新模块，不再加长 risk_routes）
+register_authorization_routes(app)
 register_ops_routes(app)
 register_tp_sl_routes(app)
 register_alerts_routes(app)

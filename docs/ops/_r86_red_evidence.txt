@@ -1,0 +1,193 @@
+第 86 轮 改前红证：tests/unit/test_l0_deferral_chain_r86.py 跑在 HEAD(5c58792) 的独立 worktree
+E:/新建文件夹/_r86_red（仅额外放入 core/authorization_window.py、core/deferred_signal_queue.py、
+utils/operator_authorization.py 三个「原语层」文件，用于证明缺的是接线而不是数据结构）。
+结论 23 failed / 0 passed：闸门无窗口可问、结果无 deferred 字段、调度器无链路环、看板无出入口、
+处理器无 AUTHZ-CHAIN 归因。
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r86_red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 23 items
+
+tests\unit\test_l0_deferral_chain_r86.py FFFFFFFFFFFFFFFFFFFFFFF         [100%]
+
+================================== FAILURES ===================================
+__________________ test_l0_without_window_defers_the_signal ___________________
+tests\unit\test_l0_deferral_chain_r86.py:121: in test_l0_without_window_defers_the_signal
+    gate.set_authorization_chain(window=win, queue=queue, alerts=audit)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'set_authorization_chain'
+_____________ test_deferred_entry_keeps_the_rid_for_later_binding _____________
+tests\unit\test_l0_deferral_chain_r86.py:139: in test_deferred_entry_keeps_the_rid_for_later_binding
+    gate.set_authorization_chain(window=win, queue=queue, alerts=audit)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'set_authorization_chain'
+_______________ test_deferral_still_alerts_even_with_no_channel _______________
+tests\unit\test_l0_deferral_chain_r86.py:151: in test_deferral_still_alerts_even_with_no_channel
+    gate.set_authorization_chain(
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'set_authorization_chain'
+_____________ test_queue_write_failure_does_not_execute_anything ______________
+tests\unit\test_l0_deferral_chain_r86.py:167: in test_queue_write_failure_does_not_execute_anything
+    gate.set_authorization_chain(
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'set_authorization_chain'
+_____________ test_valid_window_releases_l0_and_stamps_the_grant ______________
+tests\unit\test_l0_deferral_chain_r86.py:186: in test_valid_window_releases_l0_and_stamps_the_grant
+    gate.set_authorization_chain(window=win,
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'set_authorization_chain'
+---------------------------- Captured stderr call -----------------------------
+2026-11-26 08:41:37.746 | WARNING  | core.authorization_window:issue:235 - 🔓 [AUTHZ-WINDOW] 运营者下发开仓授权窗口 wid=0eeebf3d3b1545b7ab0afaf0ba11b0c8 起=2026-11-26T08:41:37.743873 止=2026-11-26T08:51:37.743873 scope={'symbols': ['SUI-USDT-SWAP'], 'strategies': ['scalping'], 'allow_all_symbols': False, 'allow_all_strategies': False} limits={'max_orders': 10, 'max_notional_usdt': 10.0} actor=sha256:ce2fb69e rid=8a4ebbc7219c4d50bf584f46bb3417e0
+_______________ test_window_denial_archives_instead_of_queueing _______________
+tests\unit\test_l0_deferral_chain_r86.py:209: in test_window_denial_archives_instead_of_queueing
+    gate.set_authorization_chain(window=win, queue=queue, alerts=audit)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'set_authorization_chain'
+---------------------------- Captured stderr call -----------------------------
+2026-11-26 08:41:37.780 | WARNING  | core.authorization_window:issue:235 - 🔓 [AUTHZ-WINDOW] 运营者下发开仓授权窗口 wid=e6ef6407fc254196a054d20ea0245813 起=2026-11-26T08:41:37.778268 止=2026-11-26T08:51:37.778268 scope={'symbols': ['SUI-USDT-SWAP'], 'strategies': ['scalping'], 'allow_all_symbols': False, 'allow_all_strategies': False} limits={'max_orders': 1, 'max_notional_usdt': 99.0} actor=sha256:ce2fb69e rid=aa6407a653434ebf8fa027232cd24967
+______________ test_risk_auto_trip_is_never_covered_by_a_window _______________
+tests\unit\test_l0_deferral_chain_r86.py:226: in test_risk_auto_trip_is_never_covered_by_a_window
+    gate.set_authorization_chain(window=win,
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'set_authorization_chain'
+---------------------------- Captured stderr call -----------------------------
+2026-11-26 08:41:37.809 | WARNING  | core.authorization_window:issue:235 - 🔓 [AUTHZ-WINDOW] 运营者下发开仓授权窗口 wid=024577cfc648490d8024e059365290c4 起=2026-11-26T08:41:37.806393 止=2026-11-26T08:51:37.806393 scope={'symbols': ['SUI-USDT-SWAP'], 'strategies': ['scalping'], 'allow_all_symbols': True, 'allow_all_strategies': True} limits={'max_orders': 10, 'max_notional_usdt': 10.0} actor=sha256:ce2fb69e rid=f2f620b0a4234c8e8a90480edfc2e966
+__________________ test_close_signals_never_touch_the_window __________________
+tests\unit\test_l0_deferral_chain_r86.py:239: in test_close_signals_never_touch_the_window
+    gate.set_authorization_chain(
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'set_authorization_chain'
+___________________ test_l0_disarmed_needs_no_window_at_all ___________________
+tests\unit\test_l0_deferral_chain_r86.py:253: in test_l0_disarmed_needs_no_window_at_all
+    res = _l0_only(gate, _signal())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_l0_deferral_chain_r86.py:109: in _l0_only
+    return gate._evaluate_l0_branch(sig, is_close=bool(is_close))
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute '_evaluate_l0_branch'
+_____________ test_window_opens_then_queued_signals_are_consumed ______________
+tests\unit\test_l0_deferral_chain_r86.py:295: in test_window_opens_then_queued_signals_are_consumed
+    host = _ChainHost(tmp_path)
+           ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_l0_deferral_chain_r86.py:264: in __init__
+    from orchestration.scheduler._authorization_chain import AuthorizationChainMixin
+E   ModuleNotFoundError: No module named 'orchestration.scheduler._authorization_chain'
+___________ test_window_expiry_stops_consumption_and_rearms_l0_once ___________
+tests\unit\test_l0_deferral_chain_r86.py:310: in test_window_expiry_stops_consumption_and_rearms_l0_once
+    host = _ChainHost(tmp_path)
+           ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_l0_deferral_chain_r86.py:264: in __init__
+    from orchestration.scheduler._authorization_chain import AuthorizationChainMixin
+E   ModuleNotFoundError: No module named 'orchestration.scheduler._authorization_chain'
+__________________ test_expired_entries_are_never_dispatched __________________
+tests\unit\test_l0_deferral_chain_r86.py:341: in test_expired_entries_are_never_dispatched
+    host = _ChainHost(tmp_path)
+           ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_l0_deferral_chain_r86.py:264: in __init__
+    from orchestration.scheduler._authorization_chain import AuthorizationChainMixin
+E   ModuleNotFoundError: No module named 'orchestration.scheduler._authorization_chain'
+_________ test_chain_wiring_is_registered_on_the_gate_and_idempotent __________
+tests\unit\test_l0_deferral_chain_r86.py:353: in test_chain_wiring_is_registered_on_the_gate_and_idempotent
+    host = _ChainHost(tmp_path)
+           ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_l0_deferral_chain_r86.py:264: in __init__
+    from orchestration.scheduler._authorization_chain import AuthorizationChainMixin
+E   ModuleNotFoundError: No module named 'orchestration.scheduler._authorization_chain'
+__________________ test_risk_gate_without_chain_is_unchanged __________________
+tests\unit\test_l0_deferral_chain_r86.py:363: in test_risk_gate_without_chain_is_unchanged
+    res = _l0_only(gate, _signal())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_l0_deferral_chain_r86.py:109: in _l0_only
+    return gate._evaluate_l0_branch(sig, is_close=bool(is_close))
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute '_evaluate_l0_branch'
+_____________ test_riskgate_result_fields_are_backward_compatible _____________
+tests\unit\test_l0_deferral_chain_r86.py:370: in test_riskgate_result_fields_are_backward_compatible
+    assert r.deferred is False and r.authorization == {}
+           ^^^^^^^^^^
+E   AttributeError: 'RiskGateResult' object has no attribute 'deferred'
+_____________ test_dashboard_exposes_a_window_exit_and_queue_read _____________
+tests\unit\test_l0_deferral_chain_r86.py:390: in test_dashboard_exposes_a_window_exit_and_queue_read
+    src = _source(AUTHZ_ROUTES)
+          ^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_l0_deferral_chain_r86.py:384: in _source
+    with open(path, "r", encoding="utf-8") as fh:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: 'E:\\新建文件夹\\_r86_red\\dashboard\\authorization_routes.py'
+_______________ test_dashboard_toggle_success_path_is_auditable _______________
+tests\unit\test_l0_deferral_chain_r86.py:404: in test_dashboard_toggle_success_path_is_auditable
+    assert "applied:in_process" in src and "queued:control_channel" in src
+E   assert ('applied:in_process' in '"""\nRisk monitoring routes for dashboard API.\n\nExtracted from dashboard_api.py to reduce God Object complexity.\nI...          logger.error(f"Error getting stress gate status: {e}")\n            return jsonify({"error": str(e)}), 500\n')
+_______ test_readonly_arm_class_adapter_does_not_construct_kill_switch ________
+tests\unit\test_l0_deferral_chain_r86.py:410: in test_readonly_arm_class_adapter_does_not_construct_kill_switch
+    for src in (_source(AUTHZ_ROUTES), _source(RISK_ROUTES)):
+                ^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_l0_deferral_chain_r86.py:384: in _source
+    with open(path, "r", encoding="utf-8") as fh:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: 'E:\\新建文件夹\\_r86_red\\dashboard\\authorization_routes.py'
+__________ test_window_routes_reject_without_token_and_report_state ___________
+tests\unit\test_l0_deferral_chain_r86.py:421: in test_window_routes_reject_without_token_and_report_state
+    from dashboard.authorization_routes import register_routes
+E   ModuleNotFoundError: No module named 'dashboard.authorization_routes'
+_______________________ test_cli_never_prints_the_token _______________________
+tests\unit\test_l0_deferral_chain_r86.py:451: in test_cli_never_prints_the_token
+    src = _source(CLI_PATH)
+          ^^^^^^^^^^^^^^^^^
+tests\unit\test_l0_deferral_chain_r86.py:384: in _source
+    with open(path, "r", encoding="utf-8") as fh:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: 'E:\\新建文件夹\\_r86_red\\scripts\\ops\\issue_authorization_window.py'
+__________________ test_cli_help_runs_without_touching_state __________________
+tests\unit\test_l0_deferral_chain_r86.py:465: in test_cli_help_runs_without_touching_state
+    assert proc.returncode == 0, proc.stderr[-400:]
+E   AssertionError: C:\Program Files\Python312\python.exe: can't open file 'E:\\新建文件夹\\_r86_red\\scripts\\ops\\issue_authorization_window.py': [Errno 2] No such file or directory
+E     
+E   assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['E:\\新建文件夹\\okx_quant_trading\\.venv\\Scripts\\python.exe', 'E:\\新建文件夹\\_r86_red\\scripts\\ops\...e 'E:\\\\新建文件夹\\\\_r86_red\\\\scripts\\\\ops\\\\issue_authorization_window.py': [Errno 2] No such file or directory\n").returncode
+___________________ test_scheduler_registers_the_chain_loop ___________________
+tests\unit\test_l0_deferral_chain_r86.py:472: in test_scheduler_registers_the_chain_loop
+    assert "wire_authorization_chain()" in src
+E   assert 'wire_authorization_chain()' in '"""Monitoring mixin — health scoring, auto-recovery, compliance, observability, risk gate sync."""\nimport asyncio\ni...subscribe_market_data(symbols)\n\n            logger.info(f"Subscribed to market data for {len(symbols)} symbols")\n\n'
+________________ test_processor_surfaces_the_deferral_verdict _________________
+tests\unit\test_l0_deferral_chain_r86.py:481: in test_processor_surfaces_the_deferral_verdict
+    assert "[AUTHZ-CHAIN]" in src and "entry_id=" in src and "verdict=" in src
+E   assert ('[AUTHZ-CHAIN]' in '"""\n交易信号处理器，负责信号的优先级调度、幂等去重及风控与执行流程编排。\n"""\nimport asyncio\nfrom datetime import datetime\nfrom typing import Dict,...symbol} conflicts with existing {existing_direction} position")\n                return False\n\n        return True\n')
+============================== warnings summary ===============================
+tests/unit/test_l0_deferral_chain_r86.py::test_window_opens_then_queued_signals_are_consumed
+  E:\新建文件夹\_r86_red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_l0_without_window_defers_the_signal
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_deferred_entry_keeps_the_rid_for_later_binding
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_deferral_still_alerts_even_with_no_channel
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_queue_write_failure_does_not_execute_anything
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_valid_window_releases_l0_and_stamps_the_grant
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_window_denial_archives_instead_of_queueing
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_risk_auto_trip_is_never_covered_by_a_window
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_close_signals_never_touch_the_window
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_l0_disarmed_needs_no_window_at_all
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_window_opens_then_queued_signals_are_consumed
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_window_expiry_stops_consumption_and_rearms_l0_once
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_expired_entries_are_never_dispatched
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_chain_wiring_is_registered_on_the_gate_and_idempotent
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_risk_gate_without_chain_is_unchanged
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_riskgate_result_fields_are_backward_compatible
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_dashboard_exposes_a_window_exit_and_queue_read
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_dashboard_toggle_success_path_is_auditable
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_readonly_arm_class_adapter_does_not_construct_kill_switch
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_window_routes_reject_without_token_and_report_state
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_cli_never_prints_the_token
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_cli_help_runs_without_touching_state
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_scheduler_registers_the_chain_loop
+FAILED tests/unit/test_l0_deferral_chain_r86.py::test_processor_surfaces_the_deferral_verdict
+======================= 23 failed, 1 warning in 10.77s ========================

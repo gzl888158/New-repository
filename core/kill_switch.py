@@ -36,6 +36,30 @@ _MAX_HISTORY = 50
 #: 不在本文件另立一套字符串，否则又多一把可绕的尺）。#375 起词表本体搬到授权模块，这里只留别名。
 AUTHORIZED_DISABLE_RECEIPTS = _AUTHORIZED_RECEIPTS
 
+#: #388：武装**类别**的封闭词表。L0 的 `by` 是自由文本，而授权窗口必须区分
+#: 「人为了交易按下的暂停键」与「刚刚爆掉的风险闸门」——后者任何窗口都不得压过。
+ARM_CLASSES: tuple = ("risk_auto", "operator", "boot_fail_closed", "policy_expiry", "unknown")
+
+
+def derive_arm_class(by: str) -> str:
+    """从武装来源推出类别；认不出的来源一律 `unknown`（窗口侧按保守方向处理）。
+
+    `policy_expiry` 是台账#388 的第 5 类：授权窗口到期后由链路自己重新按下的暂停键
+    （`by=authorization_window*`）。它**不是**风险事件，所以新窗口可以覆盖它；
+    而 `risk_auto` / `boot_fail_closed` 任何窗口都压不过（见
+    `core/authorization_window.py:BLOCKING_ARM_CLASSES`）。
+    """
+    b = str(by or "").strip().lower()
+    if b == "auto" or b.startswith("auto:"):
+        return "risk_auto"
+    if b.startswith("boot:"):
+        return "boot_fail_closed"
+    if b.startswith("authorization_window") or b in ("window_expiry", "policy_expiry"):
+        return "policy_expiry"
+    if b.startswith("operator") or b in ("dashboard", "cli", "manual", "agi", "web"):
+        return "operator"
+    return "unknown"
+
 
 class KillSwitch:
     """持久化全局开仓暂停开关（fail-closed / 重启保持 / 平仓穿透 / 触发历史审计）。"""
@@ -58,6 +82,9 @@ class KillSwitch:
         self._triggered_at: Optional[datetime] = None
         self._history: list = []
         self._authorization: dict = {}
+        # #388：武装类别——授权窗口只能覆盖「人按下的暂停键」，不能覆盖风险自动武装或
+        # 启动时的凭证失效（后者是篡改信号）。
+        self._arm_class = "unknown"
 
         # P0: 状态变更通知回调（可选注入，不破坏零依赖设计）
         # 由 scheduler 注入 alert_manager 发送告警，运营者能感知 KillSwitch 被开启/关闭
@@ -71,6 +98,8 @@ class KillSwitch:
         """#367/#370 共用出口：磁盘状态不可信时回武装，并把这次判定本身留进历史。"""
         self._enabled = True
         self._reason = reason
+        self._enabled_by = by
+        self._arm_class = derive_arm_class(by)
         self._triggered_at = datetime.now()
         self._authorization = {}
         self._append_history("enable", reason, by)
@@ -90,6 +119,8 @@ class KillSwitch:
             self._enabled = bool(data.get("enabled", False))
             self._reason = data.get("reason", "") or ""
             self._enabled_by = data.get("enabled_by", "") or ""
+            cls = str(data.get("arm_class") or "").strip().lower()
+            self._arm_class = cls if cls in ARM_CLASSES else derive_arm_class(self._enabled_by)
             self._history = data.get("history", []) or []
             if not isinstance(self._history, list):
                 self._history = []
@@ -159,6 +190,8 @@ class KillSwitch:
             "enabled": self._enabled,
             "reason": self._reason,
             "enabled_by": self._enabled_by,
+            # #388：类别随状态落盘，否则重启后窗口无从知道「这颗键是谁按下的」
+            "arm_class": self._arm_class,
             "triggered_at": self._triggered_at.isoformat() if self._triggered_at else None,
             "history": self._history,
             # #367：解除必须随状态带凭证落盘（回执 + 归因 + pid），否则 `_load` 不认这个 `false`。
@@ -175,6 +208,7 @@ class KillSwitch:
             self._enabled = True
             self._reason = reason
             self._enabled_by = by
+            self._arm_class = derive_arm_class(by)
             self._triggered_at = datetime.now()
             # 武装之后，上一次的解除凭证不再有意义（否则删文件/改 enabled 仍能蒙混过关）。
             self._authorization = {"receipt": RECEIPT_ENABLE_NOT_REQUIRED,
@@ -219,6 +253,7 @@ class KillSwitch:
             self._enabled = False
             self._reason = reason or "手动解除"
             self._enabled_by = by
+            self._arm_class = "unknown"   # #388：未武装时类别无意义，清空免得被窗口侧误用
             self._triggered_at = None
             self._authorization = block
             self._append_history("disable", self._reason, by)
@@ -246,6 +281,11 @@ class KillSwitch:
     def is_enabled(self) -> bool:
         with self._lock:
             return self._enabled
+
+    def get_arm_class(self) -> str:
+        """#388：当前武装类别（risk_auto / operator / boot_fail_closed / unknown）。"""
+        with self._lock:
+            return self._arm_class if self._enabled else "unknown"
 
     def get_reason(self) -> str:
         with self._lock:

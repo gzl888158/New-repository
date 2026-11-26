@@ -13,6 +13,7 @@ from orchestration.scheduler._decision_loops import DecisionLoopsMixin
 from orchestration.scheduler._agi_orchestrator import AGIOrchestratorMixin
 
 from orchestration.scheduler._config_builder import ConfigBuilderMixin
+from orchestration.scheduler._authorization_chain import AuthorizationChainMixin
 
 
 class TradingScheduler(
@@ -25,6 +26,7 @@ class TradingScheduler(
     AnalysisMixin,
     DecisionLoopsMixin,
     AGIOrchestratorMixin,
+    AuthorizationChainMixin,
 ):
     def __init__(self, config: Dict[str, Any]):
         self.config = config

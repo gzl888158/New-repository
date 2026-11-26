@@ -45,6 +45,19 @@ class MonitoringMixin:
             except Exception as e:
                 logger.warning(f"Failed to start ClockSkew refresh loop: {e}")
 
+            try:
+                # 台账#388/#389/#390：L0 → 运营者授权窗口 → 待授权队列 的编排环。
+                # 没接上也只是「没有窗口可走」——L0 本体的 fail-closed 结论一字不变。
+                if self.wire_authorization_chain():
+                    self._register_task("authorization_chain",
+                                        self._authorization_chain_loop())
+                    logger.info("AuthorizationChain loop started")
+                else:
+                    logger.warning("AuthorizationChain 未接线（risk_gate 不支持），"
+                                   "L0 拦截的信号仍按老语义丢弃")
+            except Exception as e:
+                logger.warning(f"Failed to start AuthorizationChain loop: {e}")
+
             # P1 重放恢复：启动后立即对账一次（回溯最近 24h 事件，发现崩溃窗口悬单）
             try:
                 from datetime import timedelta as _td

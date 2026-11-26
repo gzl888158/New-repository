@@ -1,0 +1,53 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 13 items
+
+tests\unit\test_complexity_freeze.py ............F                       [100%]
+
+================================== FAILURES ===================================
+__________________ test_live_repo_matches_committed_baseline __________________
+tests\unit\test_complexity_freeze.py:195: in test_live_repo_matches_committed_baseline
+    assert violations == [], (
+E   AssertionError: 复杂度冻结门禁未通过：
+E     [A] 生产总 LOC 净增长 +1759 (254023 -> 255782)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+E     [B] 文件膨胀 utils/clock_skew.py: 174 -> 294 行 (+120)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 816 -> 867 行 (+51)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 core/kill_switch.py: 267 -> 307 行 (+40)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 core/okx_client.py: 3652 -> 3684 行 (+32)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 dashboard/risk_routes.py: 572 -> 599 行 (+27)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 services/signal_processor.py: 2233 -> 2247 行 (+14)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 core/risk_gate.py: 2123 -> 2133 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 execution/order_executor/_position_eviction.py: 635 -> 645 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 utils/operator_authorization.py: 212 -> 221 行 (+9)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 dashboard_api.py: 636 -> 639 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 execution/order_executor/_executor.py: 2277 -> 2280 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+E     [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 614 -> 616 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+E     [C] 超长函数继续增长 dashboard/risk_routes.py::register_routes: 518 -> 523 行；请先拆分而非加长
+E     
+E     如确认接受增长，执行 python scripts/complexity_freeze.py --update 并在汇报中说明净增行数与理由
+E   assert ['[A] 生产总 LOC...逻辑放到新模块', ...] == []
+E     
+E     Left contains 14 more items, first extra item: '[A] 生产总 LOC 净增长 +1759 (254023 -> 255782)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线'
+E     Use -v to get more diff
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+tests/unit/test_complexity_freeze.py::test_scan_excludes_non_production_paths
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，7 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid54052_t1795582098111.json, journal_pid63952_t1795606209452.json, journal_pid66540_t1795628833692.json, journal_pid74728_t1795614883206.json, journal_pid79800_t1795590892498.json, journal_pid87912_t1795582630925.json
+    warnings.warn(
+
+tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline
+================== 1 failed, 12 passed, 3 warnings in 6.13s ===================

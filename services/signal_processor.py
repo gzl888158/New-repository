@@ -1673,6 +1673,9 @@ class SignalProcessor:
         blocked_layer = risk_result.blocked_layer.value if risk_result.blocked_layer else "unknown"
         action = risk_result.action.value if hasattr(risk_result.action, 'value') else str(risk_result.action)
         reason = risk_result.summary or "unknown"
+        # 台账#388/#389：L0 拦截不再只有一句「拦截」——排队/归档/窗口结论要能在日志里直接读出
+        deferred = bool(getattr(risk_result, "deferred", False))
+        authz = dict(getattr(risk_result, "authorization", {}) or {})
 
         # 1. 记录拦截原因（结构化日志）
         logger.warning(
@@ -1682,8 +1685,15 @@ class SignalProcessor:
             f"signal_type={signal_type} | direction={direction} | "
             f"reason={reason}"
         )
+        if authz or deferred:
+            logger.warning(
+                f"[AUTHZ-CHAIN] {strategy_name}/{symbol} L0 结论 "
+                f"deferred={deferred} verdict={authz.get('verdict', '')} "
+                f"window_id={authz.get('window_id', '')} entry_id={authz.get('entry_id', '')} "
+                f"arm_class={authz.get('arm_class', '')} rid={authz.get('request_id', '')}"
+            )
 
-        # 1.5 推入死信队列
+        # 1.5 推入死信队列（内存，上限 100，仅作事后线索；持久队列在闸门里已落盘）
         self._push_dead_letter(signal_data, f"risk_gate_blocked:{blocked_layer}")
 
         # 2. 记录到信号历史（便于 Dashboard 查询拦截统计）
@@ -1696,6 +1706,8 @@ class SignalProcessor:
                 "blocked_layer": blocked_layer,
                 "action": action,
                 "reason": reason,
+                "deferred": deferred,
+                "authorization": authz,
                 "results": [r.to_dict() for r in risk_result.results] if risk_result.results else [],
                 "timestamp": datetime.now().isoformat(),
             }
@@ -1713,6 +1725,8 @@ class SignalProcessor:
                 metadata = {
                     "blocked_layer": blocked_layer,
                     "action": action,
+                    "deferred": deferred,
+                    "authorization": authz,
                     "strategy_name": strategy_name,
                     "signal_type": signal_type,
                     "direction": direction,

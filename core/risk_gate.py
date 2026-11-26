@@ -25,6 +25,7 @@ from loguru import logger
 from core.direction_unifier import DirectionUnifier
 # P0: 持久化全局 Kill Switch（fail-closed，仅禁开仓、平仓穿透）
 from core.kill_switch import KillSwitch
+from core.risk_gate_l0_chain import RiskGateAuthorizationMixin
 from utils.helpers import safe_float, safe_finite, safe_div
 
 
@@ -81,14 +82,20 @@ class RiskGateResult:
     blocked_layer: Optional[RiskLayer]
     results: List[RiskCheckResult] = field(default_factory=list)
     summary: str = ""
+    # 台账#388/#389（第 86 轮）：L0 与授权窗口的结论必须随结果一起传下去，
+    # 否则「L0 挡住了」和「L0 挡住了、信号已进队列等授权」在看板与审计里是同一个字符串。
+    deferred: bool = False
+    authorization: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "passed": self.passed,
-            "action": self.action.value,
+            "action": self.action.value if self.action else None,
             "blocked_layer": self.blocked_layer.value if self.blocked_layer else None,
             "results": [r.to_dict() for r in self.results],
-            "summary": self.summary
+            "summary": self.summary,
+            "deferred": self.deferred,
+            "authorization": dict(self.authorization or {}),
         }
 
 
@@ -1524,7 +1531,7 @@ class EmergencyCircuitBreaker:
 # 五层风控拦截器统一入口
 # ============================================================================
 
-class RiskGate:
+class RiskGate(RiskGateAuthorizationMixin):
     """
     多层级风控拦截器
     
@@ -1551,6 +1558,17 @@ class RiskGate:
 
         # P0: 全局 Kill Switch（L0 检查，先于 L5，仅禁开仓、平仓穿透，重启保持）
         self._kill_switch = KillSwitch()
+
+        # 台账#388/#389（第 86 轮）：L0 → 授权窗口 → 持久队列 的接线由运营侧注入
+        # （`set_authorization_chain`）。**未接线时 L0 行为与今天逐字相同**：挡住、不排队——
+        # 这样老配置、离线工具、单测都不会因为多了这条链路而改变风险结论。
+        self._authorization_window = None
+        self._deferred_queue = None
+        self._authz_alert_sink = None
+        self._authz_audit_sink = None
+        self._authz_released = 0
+        self._authz_deferred_count = 0
+        self._authz_alert_at: Dict[tuple, float] = {}
 
         # P5: 注入 OKX 客户端用于仓位容量查询；缺失时 get_active_position_count 会
         # 因两通道均失败而 fail-closed 拒绝所有开仓信号（历史上「一直没开单」根因）
@@ -1676,22 +1694,14 @@ class RiskGate:
 
         # L0 全局 Kill Switch（最高优先级，先于 L5）
         # fail-closed：仅禁止开仓，平仓/减仓/止损/止盈等降风险信号穿透放行
-        if self._kill_switch.is_enabled():
-            if not is_close:
-                l0_result = RiskCheckResult(
-                    RiskLayer.L0_KILL_SWITCH, False, RiskAction.FREEZE,
-                    f"全局 Kill Switch 已启用，禁止开仓: {self._kill_switch.get_reason()}",
-                    {"kill_switch": True}
-                )
-                results.append(l0_result)
-                self._total_rejections += 1
-                self._rejections_by_layer[RiskLayer.L0_KILL_SWITCH.value] += 1
-                self._record_interception(RiskLayer.L0_KILL_SWITCH.value, l0_result.action, l0_result.reason, _symbol)
-                return RiskGateResult(
-                    passed=False, action=l0_result.action,
-                    blocked_layer=RiskLayer.L0_KILL_SWITCH, results=results,
-                    summary=f"L0 KillSwitch 拦截: {l0_result.reason}"
-                )
+        # 台账#388/#389：判据连同授权窗口/待授权队列收进 `_evaluate_l0_branch`，
+        # 这里只保留「拦下即早退」的既有语义；未接线时结论与今天逐字相同。
+        if self._kill_switch.is_enabled() and not is_close:
+            l0_outcome = self._evaluate_l0_branch(signal, is_close=False)
+            if not l0_outcome.passed:
+                return l0_outcome
+            if l0_outcome.authorization:
+                results.extend(l0_outcome.results)
 
         if (
             not is_close

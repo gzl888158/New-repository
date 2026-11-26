@@ -220,5 +220,8 @@ def test_only_the_kill_switch_class_writes_the_state_file():
             src = f.read()
         (writers if "atomic_write_json" in src else readers).append(rel)
     assert writers == ["core/kill_switch.py"], f"多了一个写 L0 状态文件的站点：{writers}"
-    assert readers == ["dashboard/risk_routes.py", "live/runner.py",
-                       "utils/account_alignment.py"], f"只读面集合变了：{readers}"
+    # 第 86 轮登记：`dashboard/authorization_routes.py` 是**只读**新增站点（授权窗口的 GET 要
+    # 读 arm_class 判「风险在位」），它 import `_read_kill_switch_state` 因而命中关键词。
+    # 写侧仍只有 `core/kill_switch.py` 一处——判据没被第二把尺复制。
+    assert readers == ["dashboard/authorization_routes.py", "dashboard/risk_routes.py",
+                       "live/runner.py", "utils/account_alignment.py"], f"只读面集合变了：{readers}"

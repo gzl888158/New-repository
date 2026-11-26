@@ -21,7 +21,8 @@ KILL_SWITCH_STATE_PATH = "./data/kill_switch_state.json"
 
 def _read_kill_switch_state() -> dict:
     """读取 Kill Switch 持久化状态（SSOT：data/kill_switch_state.json）。"""
-    state = {"enabled": False, "reason": "", "enabled_by": "", "triggered_at": None}
+    state = {"enabled": False, "reason": "", "enabled_by": "", "triggered_at": None,
+             "arm_class": "unknown"}
     try:
         if os.path.exists(KILL_SWITCH_STATE_PATH):
             with open(KILL_SWITCH_STATE_PATH, "r", encoding="utf-8") as f:
@@ -30,12 +31,33 @@ def _read_kill_switch_state() -> dict:
             state["reason"] = data.get("reason", "") or ""
             state["enabled_by"] = data.get("enabled_by", "") or ""
             state["triggered_at"] = data.get("triggered_at")
+            # 台账#388 判据 3 的看板侧只读影子：risk_auto / boot_fail_closed 的武装
+            # 任何授权窗口都压不过。这里只读数，不构造 KillSwitch——看板的 GET 不该写盘。
+            state["arm_class"] = str(data.get("arm_class") or "unknown")
     except Exception as e:
         logger.warning(f"Failed to read kill switch state, defaulting to ENABLED (fail-closed): {e}")
         state["enabled"] = True
         state["reason"] = f"状态读取失败，保守禁开仓: {e}"
+        state["arm_class"] = "boot_fail_closed"
     return state
 
+
+
+def _audit_toggle_success(enable: bool, reason: str, by: str, actor: dict, immediate: bool,
+                          receipt: str, rid: str) -> None:
+    """成功路径的举证行（模块级函数：`register_routes` 已是超长函数，只加一行调用）。"""
+    try:
+        from core.control_audit import append_control_audit
+        append_control_audit(
+            "kill_switch_toggle",
+            {"enable": enable, "reason": reason, "by": by, "actor": actor,
+             "immediate": immediate},
+            ("applied:in_process" if immediate else "queued:control_channel")
+            + ("" if enable else f":{receipt}"),
+            request_id=rid, source="dashboard_http",
+        )
+    except Exception as ae:
+        logger.error(f"Kill switch toggle 成功路径审计写入失败: {ae}")
 
 def _load_persisted_stress_gate_result():
     """读取主交易进程落盘的最新压测门禁结果（跨进程）。"""
@@ -251,6 +273,7 @@ def register_routes(app):
                 "enabled": state["enabled"],
                 "reason": state["reason"],
                 "enabled_by": state["enabled_by"],
+                "arm_class": state["arm_class"],
                 "triggered_at": state["triggered_at"],
                 "pending_signal": pending,
             })
@@ -333,6 +356,10 @@ def register_routes(app):
             from core.control_channel import send_command
             rid = send_command("kill_switch_toggle", payload,
                                request_id=rid, source="dashboard")
+
+            # #367/#375 的补口：拒绝路径早有审计行，成功路径一直没有——「谁在什么时候
+            # 解除了 L0」必须与「谁被拒绝了」记在同一张台账上，rid 同源（#386 同一纪律）。
+            _audit_toggle_success(enable, reason, payload["by"], actor, immediate, receipt, rid)
 
             logger.warning(
                 f"Kill switch toggle requested: enable={enable}, reason={reason}, immediate={immediate}"

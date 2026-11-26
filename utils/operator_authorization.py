@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, Optional, Tuple
 
 __all__ = ["ENV_TOKEN_KEY", "TOGGLE_RECEIPTS", "authorize_toggle",
-           "disable_proof", "verify_disable_proof",
+           "disable_proof", "verify_disable_proof", "constant_time_equals",
            "actor_fingerprint", "actor_record",
            "AUTHORIZED_DISABLE_RECEIPTS", "AUTHORIZATION_KEYS", "DISABLE_VERDICTS",
            "sign_disable", "verify_disable_block"]
@@ -92,6 +92,15 @@ def _const_eq(left: Any, right: Any) -> bool:
     `denied:*` 而不是 500。
     """
     return hmac.compare_digest(str(left).encode("utf-8"), str(right).encode("utf-8"))
+
+
+def constant_time_equals(left: Any, right: Any) -> bool:
+    """`_const_eq` 的公开别名：授权比较必须定长时间且对非 ASCII 返回 False 而非抛异常。
+
+    #388 的窗口验签要与 #375 的解除验签用**同一把尺**，所以这里导出别名，
+    而不是让新模块自己再写一次 `hmac.compare_digest`。
+    """
+    return _const_eq(left, right)
 
 
 def actor_fingerprint(token: Optional[str]) -> str:

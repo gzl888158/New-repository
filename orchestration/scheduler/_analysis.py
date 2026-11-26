@@ -61,7 +61,7 @@ class AnalysisMixin:
 
                     # P2: 贡献度分析结果回传调整策略权重（闭环反馈）
                     try:
-                        suggestions = self.contribution_analyzer.get_capital_reallocation_suggestions(snapshot=snapshot)
+                        suggestions = await asyncio.to_thread(self.contribution_analyzer.get_capital_reallocation_suggestions, snapshot=snapshot)  # #416
                         if suggestions and hasattr(self.adaptive_controller, 'apply_contribution_feedback'):
                             self.adaptive_controller.apply_contribution_feedback(suggestions)
                     except Exception as fb_err:
@@ -106,7 +106,7 @@ class AnalysisMixin:
                     # 持久化快照（按独立间隔）
                     now = datetime.now()
                     if (now - last_persist).total_seconds() >= persist_interval:
-                        self.contribution_analyzer.persist_snapshot(snapshot)
+                        await asyncio.to_thread(self.contribution_analyzer.persist_snapshot, snapshot)  # #416 两份 JSON 落盘
                         last_persist = now
 
                     logger.debug(

@@ -274,7 +274,7 @@ class GridOrderMixin:
         # （阈值与 risk/global_risk.py 的 0.25 保持一致，从源头封顶，不增加风险）
         single_symbol_ratio = 0.25
         cumulative_margin_cap = total_capital * single_symbol_ratio
-        existing_margin = self._get_existing_symbol_margin(symbol)
+        existing_margin = await asyncio.to_thread(self._get_existing_symbol_margin, symbol)  # #415 跨 mixin 同步 REST（定义在 _config_init.py，规则 D 看不见）
         if existing_margin is None:
             logger.warning(f"Grid {symbol}: current position margin unavailable, skip new layer")
             return

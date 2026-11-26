@@ -299,7 +299,7 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
                 self._record_filter(symbol, "tp_sl_validation_failed")
                 continue
 
-            quantity, base_position = self._calculate_quantity(symbol, price)
+            quantity, base_position = await asyncio.to_thread(self._calculate_quantity, symbol, price)  # #417
             if quantity <= 0:
                 logger.debug(f"[{self._strategy_name}] {symbol} 数量不足，跳过")
                 self._record_filter(symbol, "quantity_below_threshold")

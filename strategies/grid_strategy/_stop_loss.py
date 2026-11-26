@@ -193,7 +193,7 @@ class StopLossMixin:
         _sl_dir = str(sl_order.get("direction", "") or "").lower()
         if _sl_dir in ("long", "short") and hasattr(self, "_get_symbol_side_position"):
             try:
-                _leg = self._get_symbol_side_position(symbol, _sl_dir)
+                _leg = await asyncio.to_thread(self._get_symbol_side_position, symbol, _sl_dir)  # #415
                 if not _leg:
                     logger.debug(
                         f"P1-A: skip grid stop_loss_audit for {symbol} {_sl_dir}: "

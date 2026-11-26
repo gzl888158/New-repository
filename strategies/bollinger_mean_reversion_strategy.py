@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -139,7 +140,7 @@ class BollingerMeanReversionStrategy(TrendStrategyBase):
             if not self._validate_tp_sl(price, direction, stop_loss, take_profit):
                 continue
 
-            quantity, _ = self._calculate_quantity(symbol, price)
+            quantity, _ = await asyncio.to_thread(self._calculate_quantity, symbol, price)  # #417
             if quantity <= 0:
                 continue
 

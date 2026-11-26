@@ -477,7 +477,7 @@ class OscillationHarvestStrategy(TrendStrategyBase):
                 self._record_filter(symbol, "invalid_tp_sl")
                 continue
 
-            quantity, _ = self._calculate_quantity(symbol, price)
+            quantity, _ = await asyncio.to_thread(self._calculate_quantity, symbol, price)  # #417
             if quantity <= 0:
                 self._record_filter(symbol, "zero_quantity")
                 continue

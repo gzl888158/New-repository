@@ -112,7 +112,7 @@ class MomentumRotationStrategy(TrendStrategyBase):
             if confidence < self._min_signal_quality:
                 continue
             self._rotation_count = max(len(longs), 1)
-            quantity, _ = self._calculate_quantity(symbol, price)
+            quantity, _ = await asyncio.to_thread(self._calculate_quantity, symbol, price)  # #417
             if quantity <= 0:
                 continue
             self._publish_entry_signal(symbol, "long", price, quantity, None, None, confidence)
@@ -133,7 +133,7 @@ class MomentumRotationStrategy(TrendStrategyBase):
             if confidence < self._min_signal_quality:
                 continue
             self._rotation_count = max(len(shorts), 1)
-            quantity, _ = self._calculate_quantity(symbol, price)
+            quantity, _ = await asyncio.to_thread(self._calculate_quantity, symbol, price)  # #417
             if quantity <= 0:
                 continue
             self._publish_entry_signal(symbol, "short", price, quantity, None, None, confidence)

@@ -1,6 +1,7 @@
 """
 基于历史交易分析优化各策略参数，支持参数热更新与优化记录。
 """
+import asyncio
 import math
 from datetime import datetime
 from typing import Dict, Any, Optional, List
@@ -272,7 +273,7 @@ class StrategyOptimizer(OptimizerLedgerBridgeMixin):
         await self.trade_journal.persist_learning_state("strategy_optimizer_state", state)
 
     async def optimize_all_strategies(self, since: Optional[datetime] = None) -> Dict[str, Any]:
-        analysis = self.analyzer.analyze_all_strategies(since)
+        analysis = await asyncio.to_thread(self.analyzer.analyze_all_strategies, since)  # #418 7 天全量重算（热点叶 _calculate_max_drawdown）
 
         recommendations = {
             "grid": await self._optimize_grid(analysis),

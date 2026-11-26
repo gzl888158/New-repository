@@ -230,7 +230,7 @@ class SniperStrategy(TrendStrategyBase):
                 self._record_filter(symbol, "tp_sl_validation_failed")
                 continue
 
-            quantity, _ = self._calculate_quantity(symbol, price)
+            quantity, _ = await asyncio.to_thread(self._calculate_quantity, symbol, price)  # #417
             if quantity <= 0:
                 self._record_filter(symbol, "quantity_below_threshold")
                 continue

@@ -716,7 +716,7 @@ class GridStrategy(
         P14: 接受current_price参数，避免使用过期缓存ticker导致重建到错误价格。
         """
         try:
-            if self._get_symbol_net_position(symbol):
+            if await asyncio.to_thread(self._get_symbol_net_position, symbol):  # #415 内含 time.sleep(0.1) 重试，整段曾冻结循环
                 return  # 管辖权(复盘): 有持仓不得重建——清态丢弃已成交层与在途单(ETH重建十余次、orphan之源), 仓位交网格自身SL/TP
             logger.info(f"P10: Rebuilding stale grid for {symbol}")
 

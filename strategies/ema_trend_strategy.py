@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict
 
 from loguru import logger
@@ -99,7 +100,7 @@ class EmaTrendStrategy(TrendStrategyBase):
             if not self._validate_tp_sl(price, direction, stop_loss, take_profit):
                 continue
 
-            quantity, base_position = self._calculate_quantity(symbol, price)
+            quantity, base_position = await asyncio.to_thread(self._calculate_quantity, symbol, price)  # #417 _get_effective_capital→get_account_info
             if quantity <= 0:
                 logger.debug(f"[{self._strategy_name}] {symbol} 数量不足，跳过")
                 continue

@@ -1,0 +1,139 @@
+# r97 改前红证（一次性 worktree E:\新建文件夹\_r415red @ a16c2b4＝改前树；测试文件与交付版逐字节相同，交付树 29 passed）
+tested-tree: E:\新建文件夹\_r415red\strategies\_trend_base.py
+command: E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe -X utf8 -m pytest tests/unit/test_r97_blocking_reads_off_loop.py -q   (cwd = worktree)
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r415red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 29 items
+tests\unit\test_r97_blocking_reads_off_loop.py .FFFFFFFFFFFFFFFFFFF..... [ 86%]
+....                                                                     [100%]
+================================== FAILURES ===================================
+_ test_blocking_helper_call_is_offloaded[strategies/grid_strategy/_grid_order.py-_trigger_grid_order-_get_existing_symbol_margin-#415] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/grid_strategy/_grid_order.py:_trigger_grid_order() 已不再调用 _get_existing_symbol_margin() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[strategies/grid_strategy/_grid_strategy.py-_rebuild_stale_grid-_get_symbol_net_position-#415] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/grid_strategy/_grid_strategy.py:_rebuild_stale_grid() 已不再调用 _get_symbol_net_position() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[strategies/grid_strategy/_stop_loss.py-_trigger_stop_loss-_get_symbol_side_position-#415] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/grid_strategy/_stop_loss.py:_trigger_stop_loss() 已不再调用 _get_symbol_side_position() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[strategies/grid_strategy/_trend_mode.py-_switch_to_trend_mode-_get_effective_capital-#415] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/grid_strategy/_trend_mode.py:_switch_to_trend_mode() 已不再调用 _get_effective_capital() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[orchestration/quant_agi_orchestrator/_perception.py-_perceive-analyze-#416] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: orchestration/quant_agi_orchestrator/_perception.py:_perceive() 已不再调用 analyze() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[orchestration/scheduler/_analysis.py-_contribution_analysis_loop-get_capital_reallocation_suggestions-#416] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: orchestration/scheduler/_analysis.py:_contribution_analysis_loop() 已不再调用 get_capital_reallocation_suggestions() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[orchestration/scheduler/_analysis.py-_contribution_analysis_loop-persist_snapshot-#416] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: orchestration/scheduler/_analysis.py:_contribution_analysis_loop() 已不再调用 persist_snapshot() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[analysis/intelligent_analysis_agent.py-generate_optimization_report-get_capital_reallocation_suggestions-#416] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: analysis/intelligent_analysis_agent.py:generate_optimization_report() 已不再调用 get_capital_reallocation_suggestions() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[analysis/intelligent_analysis_agent.py-generate_analysis_report-analyze_strategy_direction-#416] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: analysis/intelligent_analysis_agent.py:generate_analysis_report() 已不再调用 analyze_strategy_direction() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[analysis/strategy_optimizer.py-optimize_all_strategies-analyze_all_strategies-#418] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: analysis/strategy_optimizer.py:optimize_all_strategies() 已不再调用 analyze_all_strategies() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[strategies/ema_trend_strategy.py-_check_signals-_calculate_quantity-#417] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/ema_trend_strategy.py:_check_signals() 已不再调用 _calculate_quantity() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[strategies/donchian_breakout_strategy.py-_check_signals-_calculate_quantity-#417] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/donchian_breakout_strategy.py:_check_signals() 已不再调用 _calculate_quantity() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[strategies/momentum_rotation_strategy.py-_check_signals-_calculate_quantity-#417] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/momentum_rotation_strategy.py:_check_signals() 已不再调用 _calculate_quantity() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[strategies/sniper_strategy.py-_check_signals-_calculate_quantity-#417] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/sniper_strategy.py:_check_signals() 已不再调用 _calculate_quantity() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[strategies/bollinger_mean_reversion_strategy.py-_check_signals-_calculate_quantity-#417] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/bollinger_mean_reversion_strategy.py:_check_signals() 已不再调用 _calculate_quantity() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[strategies/oscillation_harvest_strategy.py-_check_signals-_calculate_quantity-#417] _
+tests\unit\test_r97_blocking_reads_off_loop.py:141: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: strategies/oscillation_harvest_strategy.py:_check_signals() 已不再调用 _calculate_quantity() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+________________ test_grid_rebuild_reads_net_position_off_loop ________________
+tests\unit\test_r97_blocking_reads_off_loop.py:173: in test_grid_rebuild_reads_net_position_off_loop
+    assert seen["ident"] != _main_ident(), "#415：_get_symbol_net_position 仍跑在事件循环线程上"
+E   AssertionError: #415：_get_symbol_net_position 仍跑在事件循环线程上
+E   assert 83256 != 83256
+E    +  where 83256 = _main_ident()
+__________________ test_agi_perception_analyze_runs_off_loop __________________
+tests\unit\test_r97_blocking_reads_off_loop.py:197: in test_agi_perception_analyze_runs_off_loop
+    assert seen["ident"] != _main_ident(), "#416：contribution_analyzer.analyze 仍跑在事件循环线程上"
+E   AssertionError: #416：contribution_analyzer.analyze 仍跑在事件循环线程上
+E   assert 83256 != 83256
+E    +  where 83256 = _main_ident()
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 07:47:48.228 | DEBUG    | orchestration.quant_agi_orchestrator._perception:_perceive:180 - [AGI-Perceive] no regime_engine; skipping
+____________________ test_optimizer_analysis_runs_off_loop ____________________
+tests\unit\test_r97_blocking_reads_off_loop.py:217: in test_optimizer_analysis_runs_off_loop
+    assert seen["ident"] != _main_ident(), "#418：7 天全量重算仍跑在事件循环线程上"
+E   AssertionError: #418：7 天全量重算仍跑在事件循环线程上
+E   assert 83256 != 83256
+E    +  where 83256 = _main_ident()
+tests/unit/test_r97_blocking_reads_off_loop.py::test_grid_rebuild_reads_net_position_off_loop
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/grid_strategy/_grid_order.py-_trigger_grid_order-_get_existing_symbol_margin-#415]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/grid_strategy/_grid_strategy.py-_rebuild_stale_grid-_get_symbol_net_position-#415]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/grid_strategy/_stop_loss.py-_trigger_stop_loss-_get_symbol_side_position-#415]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/grid_strategy/_trend_mode.py-_switch_to_trend_mode-_get_effective_capital-#415]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/quant_agi_orchestrator/_perception.py-_perceive-analyze-#416]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_analysis.py-_contribution_analysis_loop-get_capital_reallocation_suggestions-#416]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_analysis.py-_contribution_analysis_loop-persist_snapshot-#416]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[analysis/intelligent_analysis_agent.py-generate_optimization_report-get_capital_reallocation_suggestions-#416]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[analysis/intelligent_analysis_agent.py-generate_analysis_report-analyze_strategy_direction-#416]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[analysis/strategy_optimizer.py-optimize_all_strategies-analyze_all_strategies-#418]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/ema_trend_strategy.py-_check_signals-_calculate_quantity-#417]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/donchian_breakout_strategy.py-_check_signals-_calculate_quantity-#417]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/momentum_rotation_strategy.py-_check_signals-_calculate_quantity-#417]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/sniper_strategy.py-_check_signals-_calculate_quantity-#417]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/bollinger_mean_reversion_strategy.py-_check_signals-_calculate_quantity-#417]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/oscillation_harvest_strategy.py-_check_signals-_calculate_quantity-#417]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_grid_rebuild_reads_net_position_off_loop
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_agi_perception_analyze_runs_off_loop
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_optimizer_analysis_runs_off_loop
+================== 19 failed, 10 passed, 1 warning in 5.80s ===================

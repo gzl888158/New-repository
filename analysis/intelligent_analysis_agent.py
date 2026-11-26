@@ -649,7 +649,7 @@ class IntelligentAnalysisAgent:
             "analysis_timeline": self._timeline_info(),
             "market_state": self.analyze_market_state(),
             "adx_confirmation": adx_confirmation,
-            "strategy_direction": self.analyze_strategy_direction(),
+            "strategy_direction": await asyncio.to_thread(self.analyze_strategy_direction),  # #416 内部三处贡献度分析＝同步 REST＋DB
             "signal_quality": self.analyze_signal_quality(),
             "trade_record_analysis": self.analyze_trade_records(),
         }
@@ -671,9 +671,10 @@ class IntelligentAnalysisAgent:
         reallocations = []
         if self.contribution_analyzer is not None:
             try:
-                reallocations = self.contribution_analyzer.get_capital_reallocation_suggestions(
-                    since_override=self._analysis_since
-                )
+                reallocations = await asyncio.to_thread(
+                    self.contribution_analyzer.get_capital_reallocation_suggestions,
+                    since_override=self._analysis_since,
+                )  # #416 无 snapshot ⇒ 内部 analyze() 打同步 REST（#140 只收了 _analysis.py:59 那一处）
             except Exception as e:
                 logger.warning(f"capital reallocation failed: {e}")
 

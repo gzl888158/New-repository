@@ -1,5 +1,6 @@
 """Mixin module for QuantAGIOrchestrator - auto-decomposed."""
 
+import asyncio
 import copy
 from typing import Any, Dict, Optional
 
@@ -184,7 +185,7 @@ class PerceptionMixin:
             try:
                 analyze = getattr(self.contribution_analyzer, "analyze", None)
                 if callable(analyze):
-                    snapshot = analyze(window="24h")
+                    snapshot = await asyncio.to_thread(analyze, window="24h")  # #416 analyze→get_positions 同步 REST 压在循环上
                     self._last_snapshot = snapshot  # 保留原始快照供决策复用（口径一致）
                     perception["contribution"] = snapshot_to_dict(snapshot)
                     contrib = perception["contribution"]

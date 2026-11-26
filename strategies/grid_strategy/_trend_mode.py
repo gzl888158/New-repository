@@ -65,7 +65,7 @@ class TrendModeMixin:
         min_lot_size = self._safe_float((await self.okx_client.get_instrument_info_async(symbol) or {}).get("lotSz", "1"), 1.0)
         margin_needed_for_min_lot = current_price * min_lot_size / leverage
 
-        effective_capital = self._get_effective_capital()
+        effective_capital = await asyncio.to_thread(self._get_effective_capital)  # #415 get_account_info 同步 REST
         if margin_needed_for_min_lot > effective_capital * self.config["trading"]["trading_capital_ratio"] * 0.1:
             logger.warning(f"Insufficient capital for trend switch {symbol}: need {margin_needed_for_min_lot:.2f} USDT. Skipping.")
             return

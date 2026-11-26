@@ -2,10 +2,13 @@
 r"""一键导出「信号→闸门→委托→L0」举证（只读，不改任何状态）。
 
 = 为什么要它 =
-链路指令第 4 步要求「所有切换、放行、下单、拒绝全部可导出举证」。实况是举证分在
-三处：漏斗行在 `logs/trading_*.log`、委托终态在 `data/orders.db`、L0/授权决策在
-`data/control_audit.jsonl`。逐信号写审计要动 `signal_processor` 热路径（#401，须签字），
-本文件先把「导出」这一步做成一条命令，不动任何判据。
+链路指令第 4 步要求「所有切换、放行、下单、拒绝全部可导出举证」。实况是举证分在四处，
+每一处只有半条链：逐信号决策在 `data/trading.db:order_attempts`（REGIME_SWITCH／
+signal_rejected／order_placed／order_rejected／order_filled，带 trace_id，早已在写）、
+漏斗行在 `logs/trading_*.log`、委托终态在 `data/orders.db`、人工控制命令在
+`data/control_audit.jsonl`。缺的不是「写」而是「一条命令把它们拼成可举证的时序」——
+本文件做这一步，不动任何判据。（#401 剩余项：逐信号行未镜像进 control_audit.jsonl，
+那要改 `signal_processor` 热路径＋签字，见 daily_report §十三。）
 
 = 只读纪律 =
 DB 一律 `file:...?mode=ro`；输出只写到 `--out`（默认 `docs/ops/evidence_<date>.json`），
@@ -15,6 +18,12 @@ DB 一律 `file:...?mode=ro`；输出只写到 `--out`（默认 `docs/ops/eviden
     ./.venv/Scripts/python.exe scripts/export_evidence.py
     ./.venv/Scripts/python.exe scripts/export_evidence.py --since 12:27:50 --until 13:30:00
     ./.venv/Scripts/python.exe scripts/export_evidence.py --date 2026-11-25 --out /tmp/e.json
+
+= 时间列陷阱（两种都踩过，别再踩）=
+`orders.db.create_time` 是 epoch 数值：绑 `'2026-11-26 12:27:50'` 这种字符串比较会得到
+假的 0 笔。`trading.db:order_attempts.ts` 反过来是 ISO 文本（日期与时刻之间是 `T`）：
+绑带空格的 `'2026-11-26 12:27:50'` 因 `'T' > ' '` 会整天全中，看着像窗口内 1,969 条、
+其实是当天 00:00 起的所有行。两侧边界一律由 `_epoch_of()`／`_iso_of()` 生成，不手拼。
 """
 from __future__ import annotations
 
@@ -30,6 +39,11 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# `python scripts/export_evidence.py` 时 sys.path[0] 是 scripts/，`utils` 根本 import 不到，
+# 装载证明会静默降级成 {"error": "ModuleNotFoundError"}——举证包最容易读错的一处假空值。
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
 _RE_FUNNEL = re.compile(
     r"(?P<t>\d\d:\d\d:\d\d)\.\d+.*?\[FUNNEL\] (?P<kind>pass|reject)"
     r"(?: symbol=(?P<symbol>\S+))?(?: strategy=(?P<strategy>\S+))?"
@@ -43,6 +57,11 @@ _RE_STALE = re.compile(r"Price stale|Ignoring stale ticker")
 
 def _epoch_of(day: str, hms: str) -> float:
     return _dt.datetime.strptime(f"{day} {hms}", "%Y-%m-%d %H:%M:%S").timestamp()
+
+
+def _iso_of(day: str, hms: str) -> str:
+    """`order_attempts.ts` 是 ISO 文本列，分隔符必须是 `T`（见模块头「时间列陷阱」）。"""
+    return f"{day}T{hms}"
 
 
 def _read_lines(paths):
@@ -148,10 +167,71 @@ def orders(db_path, day, since, until):
     return out
 
 
-def jsonl_rows(path, since, until):
+def attempts(db_path, day, since, until, max_traces=40):
+    """逐信号决策链（`data/trading.db:order_attempts`＝#401 说的「已实现只是没接」的那一半）。
+
+    给出：①各 event_type 计数；②拒绝按 (layer, reason_code) 归因——这张表就是「为什么
+    不开单」的第一手证据，比日志逐行 grep 更准；③带 trace_id 的时序链（同一 trace 的
+    多步才输出，能直接看出信号死在哪一步）。
+    """
+    out = {"available": os.path.exists(db_path), "by_event": {}, "reject_reasons": {},
+           "switches": [], "traces": [], "trace_count": 0}
+    if not out["available"]:
+        return out
+    lo, hi = _iso_of(day, since), _iso_of(day, until)
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        for ev, cnt in con.execute(
+            "select event_type, count(*) from order_attempts where ts between ? and ? group by 1 order by 2 desc",
+            (lo, hi),
+        ):
+            out["by_event"][ev] = cnt
+        for layer, code, cnt in con.execute(
+            "select layer, reason_code, count(*) from order_attempts"
+            " where ts between ? and ? and event_type in ('signal_rejected','order_rejected') group by 1,2 order by 3 desc",
+            (lo, hi),
+        ):
+            out["reject_reasons"][f"{layer}:{code}"] = cnt
+        for ts, sym, reason, conf in con.execute(
+            "select ts, symbol, reason, regime_confidence from order_attempts"
+            " where ts between ? and ? and event_type='REGIME_SWITCH' order by ts",
+            (lo, hi),
+        ):
+            out["switches"].append({"t": (ts or "")[11:19], "symbol": sym,
+                                    "regime": reason, "confidence": conf})
+        grouped = collections.OrderedDict()
+        for ts, ev, tid, sym, strat, layer, code in con.execute(
+            "select ts, event_type, trace_id, symbol, strategy, layer, reason_code"
+            " from order_attempts where ts between ? and ? and trace_id<>'' order by ts",
+            (lo, hi),
+        ):
+            grouped.setdefault(tid, []).append({"t": (ts or "")[11:19], "event": ev,
+                                                "symbol": sym, "strategy": strat,
+                                                "layer": layer, "reason": code})
+        out["trace_count"] = len(grouped)
+        for tid, steps in grouped.items():
+            interesting = len(steps) > 1 or any(
+                s["event"] in ("order_placed", "order_filled") for s in steps)
+            if interesting:
+                out["traces"].append({"trace_id": tid, "steps": steps})
+            if len(out["traces"]) >= max_traces:
+                break
+    finally:
+        con.close()
+    return out
+
+
+def jsonl_rows(path, since, until, day=""):
+    """按「日期＋时刻」筛 JSONL 行。
+
+    `day` 缺省为 ""（只按时刻，兼容旧调用）。**必须传 day**：`control_audit.jsonl` 是跨天
+    追加的，只比 `%H:%M:%S` 会把「昨天 13:09」当成「今天 12:27 之后」，凭空多算 9 条 L0 记录。
+    """
     rows = []
     if not os.path.exists(path):
         return rows
+    lo = f"{day} {since}" if day else since
+    hi = f"{day} {until}" if day else until
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             line = line.strip()
@@ -163,9 +243,10 @@ def jsonl_rows(path, since, until):
                 continue
             ts = row.get("ts")
             if isinstance(ts, (int, float)):
-                t = _dt.datetime.fromtimestamp(ts).strftime("%H:%M:%S")
-                if since <= t <= until:
-                    row["t"] = t
+                stamp = _dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+                key = stamp if day else stamp[11:]
+                if lo <= key <= hi:
+                    row["t"] = stamp[11:]
                     rows.append(row)
     return rows
 
@@ -203,7 +284,8 @@ def build(date, since, until, root=ROOT):
     data = os.path.join(root, "data")
     boot = _load_json(os.path.join(data, "boot_fingerprint.json")) or {}
     census = _load_json(os.path.join(data, "stop_inflight.json")) or {}
-    audit = jsonl_rows(os.path.join(data, "control_audit.jsonl"), since, until)
+    audit = jsonl_rows(os.path.join(data, "control_audit.jsonl"), since, until, day)
+    att = attempts(os.path.join(data, "trading.db"), day, since, until)
     return {
         "meta": {
             "generated_at": _dt.datetime.now().isoformat(timespec="seconds"),
@@ -218,6 +300,7 @@ def build(date, since, until, root=ROOT):
         "trading_gate": gate(logs, since, until, day),
         "stale_ticker_lines": stale(logs, since, until),
         "orders": orders(os.path.join(data, "orders.db"), day, since, until),
+        "signal_chain": att,
         "control_audit": {"count": len(audit), "by_action": dict(collections.Counter(
             r.get("action", "?") for r in audit)), "rows": audit},
     }
@@ -249,6 +332,13 @@ def main(argv=None):
           f"；闸门关 {dossier['trading_gate']['close_count']} 次"
           f"；陈旧价行 {dossier['stale_ticker_lines']}")
     print(f"  委托：{dossier['orders']['by_status']}；审计行 {dossier['control_audit']['count']}")
+    ch = dossier["signal_chain"]
+    if ch["available"]:
+        print(f"  逐信号链（order_attempts）：{ch['by_event']}；trace {ch['trace_count']} 条"
+              f"（多步/成单 {len(ch['traces'])} 条入件）")
+        print(f"  死因 Top5：{list(ch['reject_reasons'].items())[:5]}")
+    else:
+        print("  逐信号链：trading.db 不可用（降级，不影响其余举证）")
     return 0
 
 

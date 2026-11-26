@@ -1,0 +1,240 @@
+{
+  "meta": {
+    "generated_at": "2026-11-26T12:48:45",
+    "date": "2026-11-26",
+    "window": [
+      "12:27:50",
+      "23:59:59"
+    ],
+    "log_files": [
+      "trading_2026-11-26.log"
+    ],
+    "git_head": "dfec722",
+    "read_only": true,
+    "directive_note": "链路指令第 4 步举证导出；未改动任何闸门/阈值/超时"
+  },
+  "boot_fingerprint": {
+    "commit": "57a0351",
+    "role": "engine",
+    "pid": 50268,
+    "epoch": 1795667269.435601,
+    "recorded_at": "2026-11-26T12:27:49",
+    "python": "3.12.4",
+    "writer": "utils/boot_fingerprint.write_boot_fingerprint",
+    "tree_clean": false,
+    "tree_digest": "sha256:044e85693b1e86fbbbd2f9562cd0056e",
+    "dirty_count": 2,
+    "dirty_py": [],
+    "dirty_py_truncated": 0,
+    "config_dirty": [],
+    "tree_gaps": []
+  },
+  "stop_inflight_census": {
+    "at": "2026-11-26T12:27:16",
+    "written_at_epoch": 1795667236.8430054,
+    "pid": 83972,
+    "db_path": "E:\\新建文件夹\\okx_quant_trading\\data\\orders.db",
+    "inflight_count": 0,
+    "residue_count": 0,
+    "worst_trace_id": "",
+    "worst_status": "",
+    "worst_age_s": null,
+    "expected_selfheal_s": 608.0,
+    "inflight": []
+  },
+  "funnel": {
+    "reject_total": 22,
+    "pass_total": 0,
+    "by_gate_reason": {
+      "capital_allocation/capital_focus_strategy_not_focused": 17,
+      "capital_allocation/capital_focus_symbol_not_focused": 4,
+      "decision_validation/decision_validation_invalid": 1
+    },
+    "by_strategy": {
+      "scalping": 15,
+      "grid": 6,
+      "trend": 1
+    },
+    "events": []
+  },
+  "trading_gate": {
+    "events": [
+      {
+        "t": "12:28:02",
+        "state": "OPENED",
+        "reason": ""
+      },
+      {
+        "t": "12:29:37",
+        "state": "CLOSED",
+        "reason": "patrol_api_failed"
+      },
+      {
+        "t": "12:29:48",
+        "state": "OPENED",
+        "reason": ""
+      }
+    ],
+    "close_count": 1,
+    "closed_by_reason": {
+      "patrol_api_failed": 1
+    },
+    "closed_seconds_by_reason": {
+      "patrol_api_failed": 11.0
+    }
+  },
+  "stale_ticker_lines": 0,
+  "orders": {
+    "available": true,
+    "by_status": {},
+    "rows": []
+  },
+  "control_audit": {
+    "count": 9,
+    "by_action": {
+      "kill_switch_toggle": 8,
+      "risk_gate_reset": 1
+    },
+    "rows": [
+      {
+        "ts": 1793596663.3027694,
+        "action": "kill_switch_toggle",
+        "request_id": "7ed7dbd2843b4254a2e7cef70e05e3a1",
+        "source": "dashboard",
+        "result": "disabled",
+        "payload": {
+          "enable": false,
+          "reason": "????:L5 ???(emergency_triggered=false),????,??????",
+          "by": "dashboard",
+          "requested_at": "2026-11-02T13:17:08.217812",
+          "timestamp": 1793596628.2178125
+        },
+        "t": "13:17:43"
+      },
+      {
+        "ts": 1793597328.1389115,
+        "action": "risk_gate_reset",
+        "request_id": "d9d3c8c62da54881b32ccf9aefaedc32",
+        "source": "ops",
+        "result": "applied",
+        "payload": {
+          "reason": "manual reset after L5 cooldown"
+        },
+        "t": "13:28:48"
+      },
+      {
+        "ts": 1794911684.4254785,
+        "action": "kill_switch_toggle",
+        "request_id": "bc7cec363c3d4b1fa61cab92dc25dffe",
+        "source": "dashboard",
+        "result": "disabled",
+        "payload": {
+          "enable": false,
+          "reason": "dashboard_web",
+          "by": "dashboard",
+          "requested_at": "2026-11-17T18:33:13.383040",
+          "timestamp": 1794911593.3830402
+        },
+        "t": "18:34:44"
+      },
+      {
+        "ts": 1795269309.6436493,
+        "action": "kill_switch_toggle",
+        "request_id": "5090a7bf60844c8f8b8c92c497287460",
+        "source": "dashboard",
+        "result": "disabled",
+        "payload": {
+          "enable": false,
+          "reason": "操作者命令解除：引擎 03:14:36 自武装 L0(#229)，账户已平仓 used=0，恢复开仓",
+          "by": "ops",
+          "requested_at": "2026-11-21T21:54:50.663020",
+          "timestamp": 1795269290.6630206
+        },
+        "t": "21:55:09"
+      },
+      {
+        "ts": 1795415137.3324552,
+        "action": "kill_switch_toggle",
+        "request_id": "c9ff6eeef5c741769c6c8f7de376ffda",
+        "source": "dashboard",
+        "result": "disabled",
+        "payload": {
+          "enable": false,
+          "reason": "dashboard_web",
+          "by": "dashboard",
+          "requested_at": "2026-11-23T14:24:52.360512",
+          "timestamp": 1795415092.3605123
+        },
+        "t": "14:25:37"
+      },
+      {
+        "ts": 1795583355.145698,
+        "action": "kill_switch_toggle",
+        "request_id": "2814d2ed9cfd48c898f5123f0ae7c377",
+        "source": "dashboard",
+        "result": "disabled",
+        "payload": {
+          "enable": false,
+          "reason": "dashboard_web",
+          "by": "dashboard",
+          "requested_at": "2026-11-25T13:08:44.634661",
+          "timestamp": 1795583324.634662
+        },
+        "t": "13:09:15"
+      },
+      {
+        "ts": 1795589886.2110045,
+        "action": "kill_switch_toggle",
+        "request_id": "7fbe2d9d9a8f41678fd48b52aafc920b",
+        "source": "dashboard",
+        "result": "disabled",
+        "payload": {
+          "enable": false,
+          "reason": "dashboard_web",
+          "by": "dashboard",
+          "requested_at": "2026-11-25T14:57:35.096489",
+          "timestamp": 1795589855.0964897
+        },
+        "t": "14:58:06"
+      },
+      {
+        "ts": 1795591030.1310763,
+        "action": "kill_switch_toggle",
+        "request_id": "fcd0647ca4c34cccb7e6ab8bc3e4ef9d",
+        "source": "dashboard",
+        "result": "enabled",
+        "payload": {
+          "enable": true,
+          "reason": "[干预·r80 值守] 14:58:06 人为解除后重申 L0（台账#355/#365）",
+          "by": "agent_r80",
+          "requested_at": "2026-11-25T15:16:25.128577",
+          "timestamp": 1795590985.1285772
+        },
+        "t": "15:17:10"
+      },
+      {
+        "ts": 1795597826.0198438,
+        "action": "kill_switch_toggle",
+        "request_id": "49f61f3ea9534f7697af2eb77af410df",
+        "source": "dashboard",
+        "result": "enabled",
+        "payload": {
+          "enable": true,
+          "reason": "[干预·值守] 15:30:32 无凭证解除后重申 L0（#367）",
+          "by": "agent_r82",
+          "actor": {
+            "actor_ip": "127.0.0.1",
+            "actor_ua": "Python-urllib/3.12",
+            "actor_token_fp": "none",
+            "actor_receipt": "not_required:enable"
+          },
+          "request_id": "49f61f3ea9534f7697af2eb77af410df",
+          "disable_proof": "",
+          "requested_at": "2026-11-25T17:09:55.464592",
+          "timestamp": 1795597795.4645925
+        },
+        "t": "17:10:26"
+      }
+    ]
+  }
+}

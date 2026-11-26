@@ -1,0 +1,65 @@
+# r89 改前红证（#401 逐信号举证链导出 ＋ 两处假空值）
+
+生成时间：2026-11-26 13:0x–13:1x（实盘引擎 pid=50268 运行中，全程只读）
+
+## 红证 1：`order_attempts.ts` 是 ISO 文本列——空格边界＝窗口完全失效
+
+装载时刻 12:27:50，用空格分隔的边界去筛「装载后」的决策行：
+
+```
+  空格边界（错）  ts>='2026-11-26 12:27:50'  ->  2839 行  {'REGIME_SWITCH': 771, 'order_filled': 1, 'order_placed': 1, 'order_rejected': 97, 'signal_rejected': 1969}
+  T 边界（对）    ts>='2026-11-26T12:27:50'  ->    77 行  {'REGIME_SWITCH': 35, 'signal_rejected': 42}
+  当天真实首末行: ('2026-11-26T00:02:44', '2026-11-26T13:00:39')
+```
+
+`'T' (0x54) > ' ' (0x20)` ⇒ 当天所有 `2026-11-26T…` 行都 ≥ `'2026-11-26 12:27:50'`，
+于是「装载后 1,969 条拒单」是假的，真值 42 条（现窗口已走到 53 条）。
+它与 r87 那条「绑字符串比较 epoch 列得到假 0 笔」是同一坑的镜像面（一个拿文本比数值列，
+一个拿错分隔符比文本列）。⇒ 新增 `_iso_of()` 统一生成边界，模块头写下两条陷阱，
+用例 `test_iso_window_bound_excludes_early_morning_rows` 钉住它。
+
+## 红证 2：`control_audit.jsonl` 只比时刻 ⇒ 人工控制命令凭空多 9 条（实盘文件上真踩）
+
+```
+旧口径(只比时刻, --since 12:27:50) = 9 行
+新口径(按 2026-11-26 日筛)         = 0 行
+全天(00:00→23:59, 按日筛)          = 2 行   ← 07:52:26 与 08:40:39，两次运营者解除令
+```
+
+那 9 行是 11-11／11-17／11-20／11-23／11-25 的 `kill_switch_toggle`，时刻恰好都落在
+12:27:50 之后。若不做日筛，举证包会写「本次装载后出现 9 条人工控制命令」——**凭空造出
+运营者动过控制面的假证据**，比漏证据更坏。⇒ `jsonl_rows(..., day=)`，用例
+`test_jsonl_rows_day_filter_excludes_other_days` 同时钉住新口径（1 行）与旧口径（2 行）。
+
+## 红证 3：脚本式调用下 `load_proof()` 静默变成假空值
+
+```
+$ ./.venv/Scripts/python.exe scripts/export_evidence.py --since 12:27:50 --out docs/ops/evidence_2026-11-26_postload.json
+（改前）"load_proof": {"error": "ModuleNotFoundError: No module named 'utils'"}
+（改后）"load_proof": {"commit":"57a0351","current_commit":"dc4974f","matches_head":false,
+                      "state":"ok","dirty_py":[],"gaps":["head_mismatch:disk=57a0351 head=dc4974f", ...]}
+```
+
+原因：`python scripts/xxx.py` 时 `sys.path[0]` 是 `scripts/`，而该函数把异常吞成 `{"error":…}`
+后举证包照样写盘——读的人会当成「装载证明没问题、只是没数据」。改后这一段还顺带成为
+**装载 lineage 的正证**（`dirty_py=[]` ⇒ `57a0351` 之后的提交全是 docs）。
+验证方式：`test_load_proof_resolves_when_invoked_as_script` 用子进程复现真实调用形态
+（走 `EVIDENCE_MOD_PATH` 复现不了，故该条在“改前”跑也是绿的，本条以实盘改前/改后输出为红证）。
+
+## 红证 4：签字件对「改前」的导出件跑必红
+
+```
+$ git show dc4974f:scripts/export_evidence.py | grep -c "def attempts("     -> 0
+$ EVIDENCE_MOD_PATH=<改前副本> pytest tests/unit/test_r89_evidence_chain_401.py -q
+7 failed, 1 passed
+```
+
+失败原因均为 `AttributeError: module has no attribute 'attempts'`／`jsonl_rows() takes 3 positional arguments`
+⇒ 用例不是自证摆设：导出件缺这一环时链路第 4 步确实举证不出来。
+另把 r88 的 8 条在**恢复到 `dc4974f` 原样**的导出件上跑出 **8 passed**，
+排除「新用例是被旧实现的巧合撑绿的」。
+
+## 本次改动范围
+
+只动 `scripts/export_evidence.py`（举证面）＋新增 `tests/unit/test_r89_evidence_chain_401.py`＋文档。
+**未动任何判据**：闸门、阈值、超时、词表、下单路径零改动；DB 一律 `mode=ro`；**不需要重启**。

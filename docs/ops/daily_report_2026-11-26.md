@@ -305,13 +305,13 @@ HEAD 之后只多了两个取证 txt（`f8b6f34`）。心跳 `uptime=661s / thre
 `current_equity=29.4567`、`is_paused=False`、L0 仍 `enabled=false`（08:40 解除令经 `_load`
 的 `verify_disable_block` 活过重启），启动至今 0 条 Traceback、无 watchdog 计划外拉起。
 
-| 判据 | 装载前（旧运行件 `7d07e3e`） | 装载后（`5b9bca4` 生产码） |
+| 判据 | 装载前（旧运行件 `7d07e3e`） | 装载后（运行件 `57a0351`，含 `5b9bca4` 生产码 ⇒ #392/#394/#395 已装载，见 §15.1） |
 | --- | --- | --- |
 | 交易闸门 OPENED | 停栈后自愈 **8 min 56 s**，关因 `dirty_orders` | boot 后 **12 s**（12:28:02），**全程没有 `dirty_orders` 关闸** |
 | `Price stale` / `Ignoring stale ticker` | 10:37:20 之后 0 条 | 0 条（此时 `skew_ms=12340` 仍未修） |
 | #395 停栈普查 | 无此文件 | `data/stop_inflight.json`：`inflight_count=0`、`residue_count=0`、`expected_selfheal_s=608.0` |
 | boot 指纹 `stop_inflight_count` | 字段不存在 | `None` —— **这是 PASS**（干净停栈读侧必须静默，test_09 定的就是这个） |
-| #394 漏斗层归属 | 42/42 误记 `pnl_projection/bear_case_threshold` | boot 后 `trading_gate_closed` 拒绝 **0 条** ⇒ 无样本，**本次不得据此判定** |
+| #394 漏斗层归属 | 42/42 误记 `pnl_projection/bear_case_threshold` | 写作当时 boot 后 `trading_gate_closed` 拒绝 **0 条** ⇒ 无样本，**本次不得据此判定**（**13:0x 更正：样本已到，判定为「已生效」，见 §15.2**） |
 
 ### 全天委托实况（更正第九节的「74 笔全拒」）
 
@@ -423,7 +423,7 @@ main.py:413 <module> → runners.py:194 run → core/okx_client.py:_make_request
    `_enabled_strategies()`（那个按 `strategy_priority` 与各自 `enabled` 过滤的多策略入口）**永不调用**。
    于是三个轮换函数 `:332 / :375 / :330`（slippage／regime／unproductive）都只剩
    `return remaining or eligible` 这一条出口恒等回落——**代码全在，输入集合长度恒为 1**。
-2. **在焦策略根本不在仲裁词表里**：`core/intelligent_agent.py:196-196` 的
+2. **在焦策略根本不在仲裁词表里**：`core/intelligent_agent.py:192-196` 的
    `_strategy_weights/_strategy_active` 只有 `{grid, trend, scalping, arbitrage}`；
    `config.yaml` 里 `spot_grid / ema_trend / donchian_breakout = enabled: true`（硬开），
    只有 `grid / scalping / trend = 'auto'`。⇒ `active.get("spot_grid", False)` 永远取不到，
@@ -448,3 +448,117 @@ boot 后窗口实测：漏斗拒 22／放行 0、闸门关 1 次（`patrol_api_f
 审计行 9（全是 08:40 之前的 L0 记录）。它同时把 #395 那条容易被读反的语义写进注释：
 干净停栈时 `boot_fingerprint.json` **不带** `stop_inflight_*` 字段（`utils/stop_inflight_census.py:159`
 对 `inflight_count==0` 刻意静默），普查的正证是 `data/stop_inflight.json` 本身。
+
+---
+
+## 十五、装载 lineage 更正 ＋ #394 拿到实盘样本 ＋ #401「已实现只是没接」定位（13:0x，只读＋举证面改动）
+
+### 15.1 先更正上一节的一条过期事实
+
+`data/boot_fingerprint.json` 的运行件是 **`57a0351`**，而
+`git merge-base --is-ancestor 5b9bca4 57a0351` ⇒ **0（是祖先）**。
+所以 §十二 里那句「`5b9bca4`/`38b9db7` NOT loaded，#392/#394/#395 不得用本次 boot 的日志判定」
+是 12:27:50 重启**之前**写的，已失效：**#392／#394／#395 自 12:27:50 起已装载**，
+本次 boot 的日志与 `order_attempts` 对三者**可判**。`stop_inflight.json` 也已落盘（写侧正证）。
+
+### 15.2 #394 词表拆分：实盘证实（此前记「无样本，不判定」）
+
+12:29:37 那次关闸窗口里，`order_attempts` 记入
+
+```
+layer='execution_gate'  reason_code='execution_unavailable:trading_gate_closed:patrol_api_failed'   1 条
+```
+
+改前这条会被归成 `pnl_projection/bear_case_threshold`（r87 量出的 42/42 全错标）。
+⇒ **#394 LOADED ＆ 生效**，不再需要「等样本」。
+
+### 15.3 #401 定位更正：指令第 4 步的账**早就在写**，缺的是导出与 join
+
+`data/trading.db:order_attempts` 当天实况（只读统计）：
+
+| event_type | 当天条数 | trace_id 非空 |
+| --- | --- | --- |
+| signal_rejected | 1,969 | 1,969（全部） |
+| order_rejected | 97 | 97 |
+| order_placed / order_filled | 1 / 1 | 1 / 1 |
+| REGIME_SWITCH | 771 | **0** |
+
+而 `data/control_audit.jsonl` 只有 14 行，且只有 `kill_switch_toggle`／`risk_gate_reset`
+两类**人工**命令（最后一行 08:40）。⇒ 它是「人工控制面」账本，不是逐信号账本；
+链路指令要的「切换／放行／下单／拒绝可举证」实体在 `order_attempts`。
+**所以 #401 不是「没有审计」，是「三处账本没拼起来」**——正好是运营者那句
+「链路指令已实现，只是没接」的第二个实例。接法选导出侧（零风险、不需重启），
+而不是往 `signal_processor` 热路径加写。
+
+**新的未接点登记为 #401-b**：`execution/order_attempt_tracker.py:149-156` 写 REGIME_SWITCH 时
+trace_id 传的是 `None` ⇒ 第 3 步（切换）与第 1/2 步（信号／下单）**无法按 trace 关联**，
+举证时只能按时间轴对齐。修法很小（把当次 fused 的 trace_id 带进去），但属生产码，待排期。
+
+### 15.4 本次接上的导出（`scripts/export_evidence.py`，只读）
+
+新增 `_iso_of()` ＋ `attempts()` ＋ dossier 里的 `signal_chain` 段。boot 后窗口实测：
+
+```
+$ ./.venv/Scripts/python.exe -X utf8 scripts/export_evidence.py --since 12:27:50 --until 13:05:00
+  漏斗：拒 47 / 放行 0；闸门关 2 次；陈旧价行 0
+  委托：{}；审计行 0
+  逐信号链（order_attempts）：{'signal_rejected': 47, 'REGIME_SWITCH': 35}；trace 47 条
+  死因 Top5：capital_allocation:capital_focus_strategy_not_focused 25 /
+             capital_allocation:capital_focus_symbol_not_focused 13 /
+             decision_validation:decision_validation_invalid 8 /
+             execution_gate:execution_unavailable:trading_gate_closed:patrol_api_failed 1
+```
+
+两个互相独立的源（`logs/*.log` 的 `[FUNNEL]` 行 与 SQL `order_attempts`）**同窗同为 47 条**
+⇒ 导出不是把日志换个说法，而是交叉验证。产物：`docs/ops/evidence_2026-11-26_postload.json`。
+
+### 15.5 零单根因再确认（本轮不动任何阈值）
+
+boot 后 32 分钟：委托 **0 笔**，拒单 47 条 **100 %** 落在
+`capital_allocation` 38 ＋ `decision_validation` 8 ＋ `execution_gate` 1。
+⇒ 卡点既不是新鲜度尺（#392 已证 stale=0）也不是 L0（无 `risk_gate_blocked:L0_kill_switch` 今日新增），
+而是 §十四 的 #391 词表没接 ＋ #396 的 `min_notional=5.0` 硬下限。
+
+### 15.6 时间列这条坑（写进模块头，别再踩）
+
+`orders.db.create_time` 是 epoch 数值，`order_attempts.ts` 是 ISO 文本（`T` 分隔）。
+绑成 `'2026-11-26 12:27:50'`（空格）时 `'T' > ' '` ⇒ 当天所有行 ≥ 下界，
+「装载后 1,969 条拒单」是假的，真值 42→47 条。红证：`docs/ops/_r89_iso_window_red.txt`。
+
+### 15.7 签字件
+
+- `tests/unit/test_r89_evidence_chain_401.py` **6 passed**；改前对 `60ba8fe` 版导出件跑 ⇒ **6 failed**
+  （`AttributeError: ... has no attribute 'attempts'`），另把 r88 的 8 条在**恢复原样**的导出件上跑出
+  **8 passed**，排除「新用例被旧实现的巧合撑绿」。
+- r88 ＋ r89 合跑 **14 passed in 1.12s**。
+- 本轮生产码零改动（只动 `scripts/export_evidence.py` ＋ 新增测试/文档），**不需要重启**。
+
+### 15.8 顺手抓出举证面自己的两处「假空值」（比缺证据更危险）
+
+导出件是我上一轮写的，这一轮第一次真跑就露出两个洞——都记进 `_r89_red_evidence.txt`：
+
+1. **`control_audit.jsonl` 只比时刻、不比日期**：`--since 12:27:50` 报「审计行 9」，
+   逐行看全是 11-11／11-17／11-20／11-23／11-25 的 `kill_switch_toggle`（时刻恰好都在下午）。
+   按日筛后＝**0 行**（今日全天只有 07:52:26、08:40:39 两条解除令）。
+   ⇒ 这个 bug 的方向是**凭空造出「运营者动过控制面」的假证据**，比漏证据更坏，必须留红证。
+2. **脚本式调用下 `load_proof()` 静默降级**为 `{"error": "ModuleNotFoundError: No module named 'utils'}`
+   （`python scripts/…` 时 `sys.path[0]=scripts/`），而举证包照样写盘。修法＝模块头把
+   `ROOT` 放进 `sys.path`，并用**子进程**复现真实调用形态来签字。
+   修好后这一段正好成了 lineage 的正证：`commit=57a0351 / current_commit=dc4974f /
+   matches_head=False / dirty_py=[]` ⇒ 装载件与 HEAD 的差异**全是文档**，生产码即 `5b9bca4` 那批。
+
+最终实盘 dossier（13:1x，窗口 12:27:50→）：
+
+```
+漏斗：拒 53 / 放行 0；闸门关 2 次（均 patrol_api_failed，合计 36.0 s）；陈旧价行 0
+委托：{}（0 笔）；人工控制命令 0 行
+逐信号链（order_attempts）：signal_rejected 53 / REGIME_SWITCH 40，trace 53 条（无一条跨阶段）
+死因：capital_focus_strategy_not_focused 25 / capital_focus_symbol_not_focused 13 /
+      decision_validation_invalid 14 / execution_gate:trading_gate_closed:patrol_api_failed 1
+按策略：scalping 42 / grid 8 / trend 1
+```
+
+`trace 53 条、跨阶段 0 条`＝**#401-b 的量化**：逐信号有 trace，但它在「拒」这一步就断了，
+既不上连 REGIME_SWITCH（trace_id 写的是 `None`），也不下连委托。
+签字件现为 r89 **8 条**＋r88 **8 条**＝**16 passed**。
+

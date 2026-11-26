@@ -1,0 +1,389 @@
+{
+  "meta": {
+    "generated_at": "2026-11-26T13:06:36",
+    "date": "2026-11-26",
+    "window": [
+      "12:27:50",
+      "23:59:59"
+    ],
+    "log_files": [
+      "trading_2026-11-26.log"
+    ],
+    "git_head": "dc4974f",
+    "read_only": true,
+    "directive_note": "链路指令第 4 步举证导出；未改动任何闸门/阈值/超时"
+  },
+  "boot_fingerprint": {
+    "commit": "57a0351",
+    "role": "engine",
+    "pid": 50268,
+    "epoch": 1795667269.435601,
+    "recorded_at": "2026-11-26T12:27:49",
+    "python": "3.12.4",
+    "writer": "utils/boot_fingerprint.write_boot_fingerprint",
+    "tree_clean": false,
+    "tree_digest": "sha256:044e85693b1e86fbbbd2f9562cd0056e",
+    "dirty_count": 2,
+    "dirty_py": [],
+    "dirty_py_truncated": 0,
+    "config_dirty": [],
+    "tree_gaps": []
+  },
+  "load_proof": {
+    "commit": "57a0351",
+    "current_commit": "dc4974f",
+    "matches_head": false,
+    "tree_clean": false,
+    "tree_digest": "sha256:044e85693b1e86fbbbd2f9562cd0056e",
+    "tree_now_digest": "sha256:aaff03244b13aca3e7cc6de03f0eb266",
+    "tree_matches_boot": false,
+    "dirty_count": 2,
+    "dirty_py": [],
+    "config_dirty": [],
+    "load_proof_complete": false,
+    "gaps": [
+      "head_mismatch:disk=57a0351 head=dc4974f",
+      "tree_drift_since_boot:boot=sha256:044e85693b1e86fbbbd2f9562cd0056e now=sha256:aaff03244b13aca3e7cc6de03f0eb266",
+      "dirty_tree_at_boot:count=2"
+    ],
+    "state": "ok"
+  },
+  "stop_inflight_census": {
+    "at": "2026-11-26T12:27:16",
+    "written_at_epoch": 1795667236.8430054,
+    "pid": 83972,
+    "db_path": "E:\\新建文件夹\\okx_quant_trading\\data\\orders.db",
+    "inflight_count": 0,
+    "residue_count": 0,
+    "worst_trace_id": "",
+    "worst_status": "",
+    "worst_age_s": null,
+    "expected_selfheal_s": 608.0,
+    "inflight": []
+  },
+  "funnel": {
+    "reject_total": 53,
+    "pass_total": 0,
+    "by_gate_reason": {
+      "capital_allocation/capital_focus_strategy_not_focused": 25,
+      "decision_validation/decision_validation_invalid": 14,
+      "capital_allocation/capital_focus_symbol_not_focused": 13,
+      "execution_gate/execution_unavailable:trading_gate_closed:patrol_api_failed": 1
+    },
+    "by_strategy": {
+      "scalping": 44,
+      "grid": 8,
+      "trend": 1
+    },
+    "events": []
+  },
+  "trading_gate": {
+    "events": [
+      {
+        "t": "12:28:02",
+        "state": "OPENED",
+        "reason": ""
+      },
+      {
+        "t": "12:29:37",
+        "state": "CLOSED",
+        "reason": "patrol_api_failed"
+      },
+      {
+        "t": "12:29:48",
+        "state": "OPENED",
+        "reason": ""
+      },
+      {
+        "t": "12:49:02",
+        "state": "CLOSED",
+        "reason": "patrol_api_failed"
+      },
+      {
+        "t": "12:49:16",
+        "state": "CLOSED",
+        "reason": "patrol_api_failed"
+      },
+      {
+        "t": "12:49:27",
+        "state": "OPENED",
+        "reason": ""
+      }
+    ],
+    "close_count": 2,
+    "closed_by_reason": {
+      "patrol_api_failed": 2
+    },
+    "closed_seconds_by_reason": {
+      "patrol_api_failed": 36.0
+    }
+  },
+  "stale_ticker_lines": 0,
+  "orders": {
+    "available": true,
+    "by_status": {},
+    "rows": []
+  },
+  "signal_chain": {
+    "available": true,
+    "by_event": {
+      "signal_rejected": 53,
+      "REGIME_SWITCH": 40
+    },
+    "reject_reasons": {
+      "capital_allocation:capital_focus_strategy_not_focused": 25,
+      "decision_validation:decision_validation_invalid": 14,
+      "capital_allocation:capital_focus_symbol_not_focused": 13,
+      "execution_gate:execution_unavailable:trading_gate_closed:patrol_api_failed": 1
+    },
+    "switches": [
+      {
+        "t": "12:28:28",
+        "symbol": "BTC-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.46 phase=",
+        "confidence": 0.46235200915417474
+      },
+      {
+        "t": "12:28:28",
+        "symbol": "ETH-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.51 phase=",
+        "confidence": 0.5088277591472167
+      },
+      {
+        "t": "12:28:28",
+        "symbol": "XRP-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.55 phase=",
+        "confidence": 0.5521559300217966
+      },
+      {
+        "t": "12:28:28",
+        "symbol": "ARB-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.51 phase=",
+        "confidence": 0.5064551572591528
+      },
+      {
+        "t": "12:28:28",
+        "symbol": "SUI-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.47 phase=",
+        "confidence": 0.47423480389860795
+      },
+      {
+        "t": "12:33:33",
+        "symbol": "BTC-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.46 phase=",
+        "confidence": 0.46172940279145125
+      },
+      {
+        "t": "12:33:33",
+        "symbol": "ETH-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.51 phase=",
+        "confidence": 0.5109596191454225
+      },
+      {
+        "t": "12:33:33",
+        "symbol": "XRP-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.55 phase=",
+        "confidence": 0.5490916033306309
+      },
+      {
+        "t": "12:33:33",
+        "symbol": "ARB-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.50 phase=",
+        "confidence": 0.5049288996229097
+      },
+      {
+        "t": "12:33:33",
+        "symbol": "SUI-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.47 phase=",
+        "confidence": 0.47339584417052094
+      },
+      {
+        "t": "12:38:38",
+        "symbol": "BTC-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.46 phase=",
+        "confidence": 0.4612108377931381
+      },
+      {
+        "t": "12:38:38",
+        "symbol": "ETH-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.51 phase=",
+        "confidence": 0.5084452636717821
+      },
+      {
+        "t": "12:38:38",
+        "symbol": "XRP-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.55 phase=",
+        "confidence": 0.5489561718670538
+      },
+      {
+        "t": "12:38:38",
+        "symbol": "ARB-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.51 phase=",
+        "confidence": 0.5120590474608574
+      },
+      {
+        "t": "12:38:38",
+        "symbol": "SUI-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.47 phase=",
+        "confidence": 0.4731004895284675
+      },
+      {
+        "t": "12:43:39",
+        "symbol": "BTC-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.46 phase=",
+        "confidence": 0.46251008135331356
+      },
+      {
+        "t": "12:43:39",
+        "symbol": "ETH-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.52 phase=",
+        "confidence": 0.5231946721311476
+      },
+      {
+        "t": "12:43:39",
+        "symbol": "XRP-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.55 phase=",
+        "confidence": 0.5517651702586163
+      },
+      {
+        "t": "12:43:39",
+        "symbol": "ARB-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.51 phase=",
+        "confidence": 0.5141386353926557
+      },
+      {
+        "t": "12:43:39",
+        "symbol": "SUI-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.47 phase=",
+        "confidence": 0.47345154058460837
+      },
+      {
+        "t": "12:48:40",
+        "symbol": "BTC-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.46 phase=",
+        "confidence": 0.4614477798227072
+      },
+      {
+        "t": "12:48:40",
+        "symbol": "ETH-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.51 phase=",
+        "confidence": 0.5076297335914871
+      },
+      {
+        "t": "12:48:40",
+        "symbol": "XRP-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.55 phase=",
+        "confidence": 0.5499419181881203
+      },
+      {
+        "t": "12:48:40",
+        "symbol": "ARB-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.51 phase=",
+        "confidence": 0.5088263792520062
+      },
+      {
+        "t": "12:48:40",
+        "symbol": "SUI-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.47 phase=",
+        "confidence": 0.4727238064239879
+      },
+      {
+        "t": "12:53:50",
+        "symbol": "BTC-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.46 phase=",
+        "confidence": 0.46071814880729806
+      },
+      {
+        "t": "12:53:50",
+        "symbol": "ETH-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.51 phase=",
+        "confidence": 0.5098418013273817
+      },
+      {
+        "t": "12:53:51",
+        "symbol": "XRP-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.55 phase=",
+        "confidence": 0.5519639223376697
+      },
+      {
+        "t": "12:53:51",
+        "symbol": "ARB-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.50 phase=",
+        "confidence": 0.5046166853280217
+      },
+      {
+        "t": "12:53:52",
+        "symbol": "SUI-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.47 phase=",
+        "confidence": 0.4715739279503832
+      },
+      {
+        "t": "12:58:59",
+        "symbol": "BTC-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.46 phase=",
+        "confidence": 0.459734242826533
+      },
+      {
+        "t": "12:58:59",
+        "symbol": "ETH-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.52 phase=",
+        "confidence": 0.5163715423037737
+      },
+      {
+        "t": "12:58:59",
+        "symbol": "XRP-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.55 phase=",
+        "confidence": 0.5500346675741021
+      },
+      {
+        "t": "12:58:59",
+        "symbol": "ARB-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.50 phase=",
+        "confidence": 0.5022105292481471
+      },
+      {
+        "t": "12:58:59",
+        "symbol": "SUI-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.47 phase=",
+        "confidence": 0.4689948892501692
+      },
+      {
+        "t": "13:04:01",
+        "symbol": "BTC-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.46 phase=",
+        "confidence": 0.4598233443016266
+      },
+      {
+        "t": "13:04:01",
+        "symbol": "ETH-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.55 phase=",
+        "confidence": 0.5471995897924228
+      },
+      {
+        "t": "13:04:01",
+        "symbol": "XRP-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.54 phase=",
+        "confidence": 0.5418742035438777
+      },
+      {
+        "t": "13:04:01",
+        "symbol": "ARB-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.48 phase=",
+        "confidence": 0.47797606017749017
+      },
+      {
+        "t": "13:04:01",
+        "symbol": "SUI-USDT-SWAP",
+        "regime": "regime=range_bound confidence=0.47 phase=",
+        "confidence": 0.4712479180331973
+      }
+    ],
+    "traces": [],
+    "trace_count": 53
+  },
+  "control_audit": {
+    "count": 0,
+    "by_action": {},
+    "rows": []
+  }
+}

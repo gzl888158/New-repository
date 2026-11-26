@@ -1,0 +1,33 @@
+# #420 红证：在 pre-fix 树（HEAD 4e8b63e）上跑第 96 轮判据用例
+# worktree: E:/新建文件夹/_r420red  commit: 4e8b63e70d8aca219a8fc25fa25f58326a4057d2
+# tested-tree: E:\新建文件夹\_r420red\execution\order_executor\_idempotency.py
+tests\unit\test_submit_error_codes_r96.py:265: in test_official_meanings_are_recorded_in_evidence
+    assert f.exists(), "缺官方错误码取证件"
+E   AssertionError: 缺官方错误码取证件
+E   assert False
+E    +  where False = exists()
+E    +    where exists = WindowsPath('E:/新建文件夹/_r420red/docs/ops/_r96_okx_error_codes.md').exists
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r420red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_submit_error_codes_r96.py::test_real_rate_limits_are_now_retryable
+FAILED tests/unit/test_submit_error_codes_r96.py::test_http_status_codes_keep_working
+FAILED tests/unit/test_submit_error_codes_r96.py::test_deterministic_business_rejects_are_not_rate_limits
+FAILED tests/unit/test_submit_error_codes_r96.py::test_existing_non_retryable_family_survives
+FAILED tests/unit/test_submit_error_codes_r96.py::test_classify_deterministic_returns_none
+FAILED tests/unit/test_submit_error_codes_r96.py::test_classify_rate_limit_and_transport
+FAILED tests/unit/test_submit_error_codes_r96.py::test_classify_unknown_code_stays_unknown
+FAILED tests/unit/test_submit_error_codes_r96.py::test_parse_price_band_reads_official_template
+FAILED tests/unit/test_submit_error_codes_r96.py::test_parse_price_band_needs_a_51006
+FAILED tests/unit/test_submit_error_codes_r96.py::test_51006_is_not_retried_and_is_recorded_failed
+FAILED tests/unit/test_submit_error_codes_r96.py::test_51006_caches_band_and_throttles_the_warning
+FAILED tests/unit/test_submit_error_codes_r96.py::test_rate_limit_50011_retries_with_rate_limit_backoff
+FAILED tests/unit/test_submit_error_codes_r96.py::test_executor_no_longer_marks_business_codes_retryable
+FAILED tests/unit/test_submit_error_codes_r96.py::test_non_retryable_set_is_a_single_source
+FAILED tests/unit/test_submit_error_codes_r96.py::test_mixin_classify_delegates_to_shared_table
+FAILED tests/unit/test_submit_error_codes_r96.py::test_official_meanings_are_recorded_in_evidence
+=================== 16 failed, 2 passed, 1 warning in 2.37s ===================

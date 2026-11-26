@@ -285,8 +285,13 @@ class TestExecutionEngineV2(unittest.TestCase):
             self.executor._classify_error("", "timeout"),
             RetryableError.NETWORK_ERROR
         )
+        self.assertIsNone(
+            # #420：51000 官方语义是 Parameter {param0} error（确定性业务拒绝），
+            # 原先断言成 RATE_LIMIT 照的是 `_executor.py` 的错注释。
+            self.executor._classify_error("51000", "")
+        )
         self.assertEqual(
-            self.executor._classify_error("51000", ""),
+            self.executor._classify_error("50011", ""),
             RetryableError.RATE_LIMIT
         )
         self.assertIsNone(

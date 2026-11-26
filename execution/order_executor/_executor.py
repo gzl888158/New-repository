@@ -38,7 +38,11 @@ from ._execution_stats import ExecutionStatsMixin
 from ._fill_gate import FillGateMixin
 from ._ghost_bill_backfill import GhostBillBackfillMixin
 from ._ghost_cleanup import GhostCleanupMixin
-from ._idempotency import IdempotencyMixin
+from ._idempotency import (
+    DETERMINISTIC_REJECT_CODES,
+    IdempotencyMixin,
+    RETRYABLE_ERROR_CODES,
+)
 from ._order_persistence_mixin import OrderPersistenceMixin
 from ._order_placement import OrderPlacementMixin
 from ._order_tracking import OrderTrackingMixin
@@ -314,16 +318,16 @@ class OrderExecutor(
         self._retry_multiplier = exec_cfg.get("retry_multiplier", 2.0)
         self._max_retry_attempts = exec_cfg.get("retry_attempts", 3)
         # 可重试错误码映射
-        self._retryable_error_codes: Dict[str, RetryableError] = {
-            "429": RetryableError.RATE_LIMIT,
-            "500": RetryableError.SERVER_ERROR,
-            "502": RetryableError.SERVER_ERROR,
-            "503": RetryableError.SERVER_ERROR,
-            "504": RetryableError.SERVER_ERROR,
-            "51000": RetryableError.RATE_LIMIT,  # OKX 请求频率限制
-            "51001": RetryableError.RATE_LIMIT,  # OKX 请求次数超限
-            "51006": RetryableError.RATE_LIMIT,  # OKX 接口限频
-        }
+        # #420：唯一判据在 `_idempotency.RETRYABLE_ERROR_CODES`（官方语义见
+        # docs/ops/_r96_okx_error_codes.md）。原先这里把 51000/51001/51006 三个
+        # **确定性业务拒绝**当限频（注释写的"频率限制/次数超限/接口限频"与官方无关），
+        # 而真正的限频 50011/50013 不在表里。本实例字典只是给旧调用点／仪表用的镜像，
+        # 分类本身不读它。
+        self._retryable_error_codes: Dict[str, RetryableError] = dict(RETRYABLE_ERROR_CODES)
+        # #420 取证面：币种级交易所价格带（来自 51006 的 sMsg）＋告警节流时间戳。
+        # 只写不读——任何定价/下单路径消费它都算资金面改动，须另案另签（有源码门禁）。
+        self._price_band_cache: Dict[str, Dict[str, Any]] = {}
+        self._price_band_warned: Dict[str, float] = {}
 
         # ── 重试全局限频保护 ──
         self._retry_rate_window = exec_cfg.get("retry_rate_window_sec", 60.0)
@@ -1445,8 +1449,11 @@ class OrderExecutor(
                                     strategy_name: str, error_code: str, error_msg: str,
                                     order_id: str, retryable: bool):
         """下单失败后的不可重试/可重试退避/默认退避处理；总是已处理（调用方应 return）。"""
-        non_retryable_codes = {"51008", "51121", "51100", "51101", "51102", "51103", "51104", "51105", "51106", "51169"}
-        if error_code in non_retryable_codes:
+        # #420：确定性业务拒绝（同参数重投必再拒）不再原地烧配额。判据是
+        # `_idempotency.DETERMINISTIC_REJECT_CODES` 这一把尺，本函数不得再内联第二张表。
+        if error_code in DETERMINISTIC_REJECT_CODES:
+            # 51006 的 sMsg 自带交易所价格带 ⇒ 顺手取证（不改价、不消费）
+            self._note_price_band(symbol, error_code, error_msg)
             logger.warning(f"Non-retryable error {error_code} for {symbol}, skipping retry")
             self._record_symbol_fail(symbol, f"error_{error_code}", strategy_name)
             await self._lifecycle_manager.record_error(order_id, error_code, error_msg)

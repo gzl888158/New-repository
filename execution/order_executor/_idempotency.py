@@ -1,9 +1,103 @@
 """Idempotency keys, rate limiting, circuit breaker, error classification."""
 import random
+import re
 import time
-from typing import Optional
+from typing import Dict, Optional
 from loguru import logger
 from ._enums import RetryableError
+
+# ───────────────────────── #420：唯一的提交错误码分类尺 ─────────────────────────
+# 第 96 轮。判据来自官方原文，逐条抄在 docs/ops/_r96_okx_error_codes.md（含抓取时间、
+# 页面 URL、原文行号），**不得**再照 `_executor.py` 里那三行注释猜语义——
+# 原注释把 51000/51001/51006 写成"OKX 请求频率限制/请求次数超限/接口限频"，
+# 而官方分别是 Parameter error / Instrument doesn't exist / price not within limit，
+# 三条都是确定性业务拒绝：同参数重投必再拒（`_retry_order` 连价都不重新取）。
+#
+# 任何调用方都不得自带第二张表（源码门禁 test_submit_error_codes_r96.py 钉住）。
+
+RETRYABLE_ERROR_CODES: Dict[str, RetryableError] = {
+    # HTTP 层
+    "429": RetryableError.RATE_LIMIT,
+    "500": RetryableError.SERVER_ERROR,
+    "502": RetryableError.SERVER_ERROR,
+    "503": RetryableError.SERVER_ERROR,
+    "504": RetryableError.SERVER_ERROR,
+    # OKX 真限频／服务端繁忙（官方明说"try again later"）
+    "50011": RetryableError.RATE_LIMIT,
+    "50013": RetryableError.RATE_LIMIT,
+}
+
+# 确定性拒绝＝同一份 order_data 重投必然得到同一个码 ⇒ 不重投，直接落 FAILED＋拒单记录。
+# 原 `_executor.py:1448` 内联集合的十个码一字不少地搬进来（少一个＝凭空给它加上重投），
+# 再补 51000/51001/51006（原被误当限频）。51169 平仓侧另有 `_handle_close_failure` 清理链，未动。
+DETERMINISTIC_REJECT_CODES = frozenset({
+    "51000",  # Parameter {param0} error
+    "51001",  # Instrument ID, Instrument ID code or Spread ID doesn't exist.
+    "51006",  # Order price is not within the price limit (max buy/min sell)
+    "51008",
+    "51100", "51101", "51102", "51103", "51104", "51105", "51106",
+    "51121",  # Order quantity must be a multiple of the lot size.
+    "51169",  # ... you don't have any positions in this direction ... to reduce or close.
+})
+
+# 51006 的 sMsg 自带当次价格带；官方模板与实盘文本的逗号／空格不一致，
+# 故用 `.*?` 跨接（实盘样例见取证件 1779/2126 行）。
+_PRICE_BAND_RE = re.compile(
+    r"max\s+buy\s+price\s*:\s*(\d+(?:\.\d+)?).*?min\s+sell\s+price\s*:\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+
+# 价格带告警节流（同一币种）：首次必报，之后每 300 s 最多一次
+_PRICE_BAND_WARN_THROTTLE_S = 300.0
+
+
+def parse_price_band(error_code: str, error_msg: str) -> Optional[Dict[str, float]]:
+    """从 51006 的 sMsg 里取出交易所当次给出的价格带；非 51006 或取不到⇒None。
+
+    纯取证：返回值只进 `_note_price_band` 的缓存，**不得**被定价／下单路径消费。
+    """
+    if str(error_code or "") != "51006":
+        return None
+    m = _PRICE_BAND_RE.search(error_msg or "")
+    if not m:
+        return None
+    try:
+        buy_max = float(m.group(1))
+        sell_min = float(m.group(2))
+    except (TypeError, ValueError):
+        return None
+    if buy_max <= 0 or sell_min <= 0:
+        return None
+    return {"buy_max": buy_max, "sell_min": sell_min}
+
+
+def classify_submit_error(error_code: str, error_msg: str = "") -> Optional[RetryableError]:
+    """把 place/cancel 返回的 sCode 分类成可重试类型；None＝不重投。
+
+    顺序即判据：确定性拒绝优先于可重试表（同名码不得既"必再拒"又"值得重投"），
+    未列出的码保持既有兜底语义（3 位 5xx＝服务端、超时词＝网络、其余＝None＝默认重投）。
+    """
+    code = str(error_code or "")
+    if not code:
+        # 网络异常（无错误码）= 可重试
+        return RetryableError.NETWORK_ERROR
+
+    if code in DETERMINISTIC_REJECT_CODES:
+        return None
+
+    hit = RETRYABLE_ERROR_CODES.get(code)
+    if hit is not None:
+        return hit
+
+    # HTTP 状态码模式匹配（仅3位HTTP状态码，排除OKX 5位业务错误码）
+    if len(code) == 3 and code.startswith("5"):
+        return RetryableError.SERVER_ERROR
+
+    msg_lower = (error_msg or "").lower()
+    if any(kw in msg_lower for kw in ["timeout", "timed out", "connection reset"]):
+        return RetryableError.NETWORK_ERROR
+
+    return None  # 未知码：交由 `_handle_submit_failure` 的默认退避重投处理
 
 
 class IdempotencyMixin:
@@ -212,25 +306,50 @@ class IdempotencyMixin:
         return backoff
 
     def _classify_error(self, error_code: str, error_msg: str = "") -> Optional[RetryableError]:
-        """分类错误类型，判断是否可重试"""
-        if not error_code:
-            # 网络异常（无错误码）= 可重试
-            return RetryableError.NETWORK_ERROR
+        """分类错误类型，判断是否可重试。
 
-        # 精确匹配可重试错误码
-        if error_code in self._retryable_error_codes:
-            return self._retryable_error_codes[error_code]
+        #420：判据已全部收敛到模块级 `classify_submit_error`
+        （`RETRYABLE_ERROR_CODES`／`DETERMINISTIC_REJECT_CODES`，官方语义见
+        docs/ops/_r96_okx_error_codes.md）。本方法只保留薄封装，
+        不再读实例上的 `_retryable_error_codes` 镜像——否则每个执行器实例都是一把独立的尺。
+        """
+        return classify_submit_error(error_code, error_msg)
 
-        # HTTP 状态码模式匹配（仅3位HTTP状态码，排除OKX 5位业务错误码）
-        if len(error_code) == 3 and error_code.startswith("5"):
-            return RetryableError.SERVER_ERROR
-        if error_code == "429":
-            return RetryableError.RATE_LIMIT
+    def _note_price_band(self, symbol: str, error_code: str, error_msg: str) -> bool:
+        """51006 附带价格带取证：缓存＋首见告警（同币种 300 s 节流）。返回是否记录到带。
 
-        # 消息中包含超时关键词
-        msg_lower = error_msg.lower()
-        if any(kw in msg_lower for kw in ["timeout", "timed out", "connection reset"]):
-            return RetryableError.NETWORK_ERROR
+        刻意只是取证：不消费、不改价、不下单（门禁 test_price_band_is_not_consumed_by_any_pricing_path）。
+        """
+        band = parse_price_band(error_code, error_msg)
+        if not band:
+            return False
 
-        return None  # 不可重试
+        now = time.time()
+        cache = getattr(self, "_price_band_cache", None)
+        if cache is None:
+            cache = {}
+            self._price_band_cache = cache
+        entry = cache.get(symbol)
+        if not isinstance(entry, dict):
+            cache[symbol] = dict(band, seen=1, first_ts=now, last_ts=now)
+            entry = cache[symbol]
+        else:
+            entry["seen"] = int(entry.get("seen", 0)) + 1
+            entry.update(band)
+            entry["last_ts"] = now
+
+        warned = getattr(self, "_price_band_warned", None)
+        if warned is None:
+            warned = {}
+            self._price_band_warned = warned
+        if now - float(warned.get(symbol, 0.0)) >= _PRICE_BAND_WARN_THROTTLE_S:
+            warned[symbol] = now
+            logger.warning(
+                f"[PRICE_BAND] {symbol} 交易所价格带 buy_max={band['buy_max']} "
+                f"sell_min={band['sell_min']}（51006 第 {entry['seen']} 次，"
+                f"距首见 {now - float(entry.get('first_ts', now)):.1f}s）；"
+                f"仅取证，不参与定价与下单"
+            )
+        return True
+
 

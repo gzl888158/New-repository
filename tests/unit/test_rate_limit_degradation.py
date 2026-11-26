@@ -5,7 +5,10 @@
 补充现有 test_execution_position.py 未覆盖的精确行为：
 
 _classify_error：
-- OKX 业务限频码 51000 / 51001 / 51006 → RATE_LIMIT（真实限流码，比 HTTP 429 更重要）
+- HTTP 429 与 OKX 真限频码 50011 / 50013 → RATE_LIMIT
+  （第 96 轮 #420 更正：本文件原先断言 51000/51001/51006 是限频，照的是
+   `_executor.py` 里那三行错注释；官方语义是参数错／标的不存在／报价出价格带，
+   属确定性业务拒绝⇒不重投。原文见 docs/ops/_r96_okx_error_codes.md）
 - 3 位 5xx 兜底（520 / 599 等未显式列出的服务端错误）→ SERVER_ERROR
 - 空错误码 / 超时关键词 → NETWORK_ERROR
 - 不可重试业务错误 → None
@@ -28,19 +31,11 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from execution.order_executor import OrderExecutor, RetryableError
+from execution.order_executor._idempotency import RETRYABLE_ERROR_CODES
 
 
-# 与生产 __init__ 一致的可重试错误码映射
-_RETRYABLE_CODES = {
-    "429": RetryableError.RATE_LIMIT,
-    "500": RetryableError.SERVER_ERROR,
-    "502": RetryableError.SERVER_ERROR,
-    "503": RetryableError.SERVER_ERROR,
-    "504": RetryableError.SERVER_ERROR,
-    "51000": RetryableError.RATE_LIMIT,
-    "51001": RetryableError.RATE_LIMIT,
-    "51006": RetryableError.RATE_LIMIT,
-}
+# #420：与生产同一把尺（直接引用共享常量，不再在本文件抄一份第二表）
+_RETRYABLE_CODES = RETRYABLE_ERROR_CODES
 
 
 def _build(base_delay=1.0, max_delay=60.0, jitter_pct=0.0, multiplier=2.0):
@@ -54,9 +49,10 @@ def _build(base_delay=1.0, max_delay=60.0, jitter_pct=0.0, multiplier=2.0):
 
 
 class TestClassifyError:
-    @pytest.mark.parametrize("code", ["429", "51000", "51001", "51006"])
+    @pytest.mark.parametrize("code", ["429", "50011", "50013"])
     def test_rate_limit_codes(self, code):
-        """HTTP 429 与 OKX 业务限频码均归为 RATE_LIMIT"""
+        """HTTP 429 与 OKX 官方限频/繁忙码归为 RATE_LIMIT（50011 原文"Rate limit reached…"、
+        50013＝HTTP 429 "Systems are busy. Please try again later."）"""
         assert _build()._classify_error(code, "") == RetryableError.RATE_LIMIT
 
     @pytest.mark.parametrize("code", ["500", "502", "503", "504"])
@@ -75,8 +71,10 @@ class TestClassifyError:
     def test_timeout_keyword_is_network_error(self, msg):
         assert _build()._classify_error("", msg) == RetryableError.NETWORK_ERROR
 
-    @pytest.mark.parametrize("code", ["51008", "51121", "51169"])
+    @pytest.mark.parametrize("code", ["51000", "51001", "51006", "51008", "51121", "51169"])
     def test_non_retryable_business_errors(self, code):
+        """#420：确定性业务拒绝不得被判成可重试——`_retry_order` 用同一份 order_data
+        原样再投（不重新取价），这类码重投必再拒，只烧 REST 配额。"""
         assert _build()._classify_error(code, "") is None
 
 

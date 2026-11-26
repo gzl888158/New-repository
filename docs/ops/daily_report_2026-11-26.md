@@ -1487,3 +1487,56 @@ MainThread 反复停在 `core/okx_client.py:_make_request → urllib3 → socket
   ③按队列，#416/#417/#418 同族下线优先。
 - 修法候选（待签）：把「名义为 0」与「名义>0 但低于下限」拆成两个码（`zero_notional_from_risk_sizing` vs
   `below_min_notional`），只改分类与文案、阈值 `_min_notional_usd` 与判据不动。
+
+
+## 二十六、00:05–00:10 **运行制度变化**：注资后引擎开始真实出单（跨零点续观，只读）
+
+### 26.1 事实（`logs/trading_2026-11-27.log` ＋ 只读探针 #201 两次）
+
+- **00:04:29→00:05:12 第一笔真实开仓**：scalping `evt-mwxqtdm6-00037` SUI-USDT-SWAP buy 27 limit，
+  提交价 0.6642，成交 0.6641（`ordId=4134130615359090689`，margin 3.59，fee 0.00896），
+  `Position opened: long SUI-USDT-SWAP @ 0.6641 qty 27.0000 strategy=scalping`。
+- **保护单确实落到交易所**（与 #399 的现货侧不同，本笔是 SWAP）：分段 TP 0.6843(40 %)/0.6977(50 %)/0.7145(10 %)
+  ＋SL 0.6616（`algoId=4134131544749748225`，00:05:35 `confirmed live after 2s`）。
+- **00:06:31→00:06:42 全仓市价平**：`signal_type=dynamic_tp1_breakeven_stop` sell 27 reduceOnly
+  → filled 0.6639，`trade_records` 落 `pnl=-0.0054 fees=0.008962 slippage_cost=0.0108`，`exit_reason=dynamic_tp1_breakeven_stop`。
+- 第二笔 XRP-USDT-SWAP long 4 @0.949（00:08:28 开）→ 00:09:42 同因平 `pnl=-0.0008 fees=0.0019`。
+- **只读探针（00:08:37／00:10:0x）**：00:08:37 交易所 1 仓（XRP long）＋1 张自有 live 限价＋**2 张自有条件单**
+  （`takeprofitXRP…`/`stoplossXRP…`，本地 `active_orders=2` 同步）；00:10:0x **0 仓／0 条件单／2 张自有 live 限价**
+  （SUI buy 29 与 22，`okxqt` 前缀）⇒ **平仓后条件单确被撤销，无孤儿保护单、无幽灵登记**。
+- 归属核对：**外部有标识 0／空前缀无标识 0** ⇒ 未触碰任何非本引擎委托（`okxqt` 自律仍成立）。
+- 闸与 KillSwitch：00:05:22 `CLOSED: patrol_mismatch **(patrol)**`、00:05:51 `patrol_api_failed (patrol)`、
+  00:06:59 OPENED；L0 仍 `enabled=false reason=dashboard_web`（**未由本会话触碰**）；equity 178.94→178.88。
+
+### 26.2 新登记 #420／#421／#422／#423（均**未修**，方向＝取证已完成）
+
+- **#420 网格底层价落在交易所价格带之外**：`okxqtgridARBSWA…grid` sell sz=8.7／5.6 `px="0.11"`
+  → `sCode=51006 Order price is not within the price limit (max buy 0.11397, **min sell 0.11058**)`（00:05:28 与 00:06:08 两次）。
+  同刻 `_grid_lifecycle:_contract_grid:413` 报 ARB 区间 `[0.1104, 0.1145]` ⇒ **网格下边界价＝带内不可卖价**，
+  该层注定被拒；与 tick／价格带（`tickSz` 驱动的 band）不同源。影响＝拒单噪声＋该层永不成交流水，
+  未损资金（限价未成交即拒）。修法候选＝建格前用价格带裁边界（须红证＋签字，动网格构造）。
+- **#421 分段 TP 与动态保本停赛跑**：00:06:27/31 生成 `tp_tp1`(16.2) 与 `tp_tp2`(10.8) 市价 reduceOnly，
+  00:06:33 `dynamic_tp1_breakeven_stop` 市价 27 先全平 → 两张 TP 于 00:06:37 吃
+  `sCode=51169 you don't have any positions in this direction … to reduce or close`（`status=rejected`）。
+  reduceOnly 决定了它**不可能**开新仓＝资金面安全，但同一触发条件被两套出口重复申报＝出口归属不清。
+- **#422 每笔下单的锁资金静默失效**：`execution/order_executor/_executor.py:1091`（及
+  `_capital_checks.py:57` 的解锁）调 `self._capital_manager.lock_funds(...)`，但注入的类
+  `core/capital_manager.py:1653 CapitalManager` **没有 `lock_funds`/`unlock_funds`**
+  （它们属于 `:80 CapitalPoolController:299/314`）⇒ 每次必抛 `AttributeError`，
+  被 `except Exception` 降级成一行 DEBUG：`lock_funds error for 4134130615359090689: 'CapitalManager' object has no attribute 'lock_funds'`
+  （00:05:08 与 00:06:35 两笔均现）。⇒ `_order_locked_amounts` **恒空**＝执行器内的"在途占用"账从不记，
+  解锁路径同死。属资金面，修它＝接线或补方法，须红证＋签字。
+- **#423 开仓→保护单落交易所 22.5 s 窗口；整笔 `execute_order` 43.2 s 触发 `patrol_mismatch`**：
+  成交 00:05:12.578 → SL 落交易所 00:05:35.101＝**22.5 s 裸仓**；`EVENT_END … completed in 43224ms`
+  ⇒ 巡检 `resolve_missing timed out … after 10.0s`（`_patrol_once:1145`）→ `apply_patrol_gate:114` → 关闸 16 s。
+  即"下单链路太长"现在会**自己制造关闸**（#397 超时家族的下游新表现，装载前不会发生：那时根本没有真实出单）。
+
+### 26.3 口径与下一步
+
+- 本节结论**只在"注资后"成立**：equity 178.88 使 `totalEq*0.25≈44.7` 与 5.0 硬下限同时不再紧，
+  被挡了三天的 scalping 通道一次性打开（00:04–00:09 内 4 笔进入下单链路、2 笔成交并平）。
+- 两笔平仓都是 `dynamic_tp1_breakeven_stop`＝保本停，净额 -0.0062＋手续费 -0.0109 ≈ **-0.017 USDT**；
+  这是**制度变化的第一手证据**，不是收益结论（样本 2 笔）。
+- 队列更新：**#420/#421/#422/#423（新，注资后才暴露）** 与 #416/#417/#418 同批考虑；
+  #399 三签字仍未给；#419 保持登记。观察项改为「**真实出单期的保护链**」：
+  裸仓时长（#423）、条件单撤销是否始终跟上（今晚 2/2 跟上）、`lock_funds` 恒空是否造成重复占用（#422）。

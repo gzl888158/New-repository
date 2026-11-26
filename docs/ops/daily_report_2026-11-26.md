@@ -211,3 +211,45 @@ r86 的 22 条因消费点改走统一尺，把注入层从「模块函数名」
 `refresh_measured_skew(proxy="http://127.0.0.1:7897")` 重测；#392 装载后即使忘了重测，
 最坏也只是退回裸比较（`basis=offset_inconsistent` 会印在日志里），不会再变成零出单。
 ③ #391（链路第 3 步 breakout→趋势／退出→spot_grid）与 ④ #396 依次排在装载之后。
+
+## 十、11:24 追加取证：闸门今天关了 **49 次**，其中 48 次不是停栈造成的（**登记 #397**）
+
+装载后观察窗继续读到一条 §九 没覆盖的事实。把 `execution.order_persistence` 的
+`trading gate CLOSED/OPENED` 全量成对统计（脚本口径：正则取时间戳＋reason，CLOSED→OPENED 配对累加）：
+
+| 关闸原因 | 次数 | 累计停单 | 说明 |
+|---|---|---|---|
+| `patrol_api_failed` | **49** | **9.9 min** | 中位每 **416 s** 关一次，最近 11:23:53 |
+| `dirty_orders` | 1 | **8.9 min** | 就是 §五 那次停栈自伤（8 min 56 s，与 #395 的读数逐位相同） |
+
+**根因不是策略、不是任何安全阈值，是巡检 REST 挂到 10 s 超时**（11:23:53.854 原文）：
+
+```
+ERROR | execution.order_persistence:_run_patrol_io:1063 - patrol I/O timed out: operation=fetch_open_orders timeout=10.0s
+ERROR | execution.order_persistence:_patrol_once:1081 - patrol pull timed out after 10.0s
+ERROR | execution.order_persistence:_alert:1214 - ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 10.0s
+ERROR | monitoring.alert_manager:send_alert:117 - Alert [order_api_patrol_failed] ...   ← 且无投递通道（#340）
+```
+
+同一出口同一天 `slow patrol I/O` **5,460** 行，`fetch_open_orders` 的耗时分布是
+**中位 1.53 s／p90 4.17 s／最大 19.36 s**——而 `config.yaml:365` 的 `patrol_interval` 是 **4.0 s**。
+**p90 已经大于节拍**，所以巡检环常态性追不上自己的调度周期，10 s 超只是这条右尾的必然出口。
+
+`49` 次关闸 × `patrol_reopen_successes=2 × 4.0 s` 的重开代价，就是那 9.9 分钟的零出单。
+方向上这是**对的**（拉不到交易所挂单＝不知道外面有什么单＝fail-closed 停手），
+所以本轮**不动超时、不动重开条件**（那两道都是护栏，放宽须签字），只做登记与归因：
+
+- **#397（登记不修）**：交易闸门的可用性现在直接绑在一个中位 1.5 s、p90 4.2 s 的 REST 调用上，
+  且**每次关闸都发一条无投递通道的 CRITICAL**（同一条错误今天既停过 15 s 的单、也贡献过 412 条高危零送达）。
+  修法候选，按危害从小到大：①把 `patrol_api_failed` 与 `dirty_orders` 两类关闸**分开归因**——
+  前者重开只需要「一次拉通」而不是「两次连续干净巡检」，因为它没有需要等自愈的 INIT 残留（这是**收紧语义**
+  不是放宽：脏单类仍走 600 s 宽限）；②巡检改用更小的载荷／独立会话，避开代理右尾；
+  ③节点侧（运营者早前已「授权我切节点」）把 `fetch_open_orders` 的 p90 打回 4 s 以内。
+- 归因纪律：本轮我先看到 11:23:53 那次关闸、**差点**把它记成「又一次停栈自伤」——
+  它是 `patrol_api_failed`，与 #395 无关。**同一个观测量、不同 reason_code，就是不同的病**（#394 的同族教训）。
+
+顺带把 #395 的概率说清楚（`orders.db` 今日 80 笔、活跃窗 3.49 h 实测）：每笔从写 INIT 到落终态
+**中位 9.0 s、p90 21.2 s**，合计 **12.5 min** 的「在途可见窗」÷ 3.49 h ⇒ **≈5.96 %**；
+把那次 604 s 的自伤本身算进去是 **10.73 %**。也就是说**随机时刻停栈，约每 17 次就会撞上 1 次**
+「停在在途瞬间」——而代价每次是 9 分钟零出单。这不是运气问题，是 #396 那条
+「先写 INIT 再在执行层拒」的形态把窗口每天撑开 20 多分钟：修掉 #396，#395 的暴露窗自己就缩掉一大半。

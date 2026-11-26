@@ -1161,3 +1161,21 @@ b) **策略帽随信号走**：`kernel/models.py` 的 `Signal` 新增 `max_notio
 唯一 state-guard 警告是 `clock_skew_status.json<-polluted_not_restored`——实盘引擎每 600 s 自己写该文件，
 属守卫对「实盘在写」的既定告警（与 #398 同族），非回归红。⇒ 本批（#409-a/b＋#410＋#411＋#412）
 **代码与背书齐备，待装载令**；盘上仍 `3a2d372`（pid 90360）。
+
+### 21.9 装载（17:35，运营者令「装载」）
+
+分批链一次成功：`backup_state.py --label pre_restart_r91` **VERIFY OK**（`backup/pre_restart_r91_20261126_173457`，
+trading.db 92,626,944 B 逐表行数＋integrity=ok，orders.db 13,494 行）→ `stack_pids_to_kill()` 4 pid
+逐个核命令行（main ×2 含被 `app.lock` 挡住的第二实例、watchdog、dashboard）→ `stop.py`
+「停栈前在途单普查：**0 笔（干净）**」、锁清理、8080 释放 → `rotate_contaminated_ledgers.py`
+rotated=2 → `start.py` **13 s**，引擎 `pid=85600`、dashboard 75004。
+
+boot 核对：`data/boot_fingerprint.json` = `commit=eac03c2 role=engine pid=85600 tree_clean=True
+dirty_count=0`；`startup_status` phase=running（main_ready／dashboard_ready，elapsed 12 s）；
+heartbeat age 4–5 s；`trading gate OPENED 17:35:41`；`Spot Grid state restored: grids=5, positions=1`；
+L0 `enabled=false`（08:40:39 dashboard_web 的 proof_verified 解除跨重启保持，boot 未重申）、
+`is_paused=false`；boot 窗无 Traceback（仅两条 CRITICAL 字样＝告警桥安装 INFO）。
+**观察项**：①首个 spot_grid 买单在今日帽口径（4.61 < 5.00）下应落
+`execution_gate／strategy_cap_below_min_notional` 漏斗行且**不写 INIT**；②首个币种级
+breakout/reversal 应首现 `[SPOT_GRID_REGIME_BLOCK]`（#410 孪生）；③任何 masker 日志的
+输出量必须 ≤ 输入量（#411）。

@@ -1450,3 +1450,40 @@ MainThread 反复停在 `core/okx_client.py:_make_request → urllib3 → socket
 - **注资后的新风险面须另开一轮**：equity 178.86 使此前「规模太小被挡」的路径重新可达
   （底仓/网格层名义上移），`high_value_equity_threshold`、`position_boost=2.0`（#250）
   与 L0 自武装判据都需在新分母下重测；提权（w32tm）仍未做，盘上 skew 读数继续靠符号尺补偿。
+
+
+## 二十五、第 94 轮续观（跨零点 23:48:27→00:02:10，同一 boot，只读取证）
+
+### 25.1 闸与节拍
+
+- 装载后 14 分钟内 gate 两次巡检关闸：23:51:39.917 `patrol_api_failed **(patrol)**` → 23:51:57.394 OPENED（16.2 s）；
+  23:59:56.085 同因 → **00:00:12.046** OPENED（15.2 s，跨零点一次）。当前 **OPENED**。
+  两次的 `reason_class()` 后缀 `(patrol)` 均在，且两次都在 `order_attempts` 落
+  `layer=execution_gate`＋`reason_code=execution_unavailable:trading_gate_closed:patrol_api_failed`
+  （**#394 取得第 2、3 个样本**，与 #397 超时根因同窗复现）。
+- `Event loop blocked` 累计 **27 次／60.2 s**（末次 00:00:32，lag 2.17 s），全部落在 boot 重建＋#416/#417/#418 站点，
+  无新增站点。
+
+### 25.2 新件仍零样本（不记成生效）
+
+- **#396**：`below_min_notional_at_signal` **0 条**；`Rejected micro-trade` **0 条**；`orders` 装载后 0 笔
+  （今日 11-27 亦 0 笔）。⇒ 上节「注资解释」结论不变。
+- **#407**：post-boot `Decision validation failed` **0 条**、`decision_validation*` 漏斗 **0 条**
+  （改前桶名累计行只到 23:41:53，即 boot 前）⇒ 词表已上线但无流量可验。
+- 漏斗 post-boot 拒 25 条：`capital_focus_symbol_not_focused` 17／`capital_focus_strategy_not_focused` 6／
+  `execution_gate` 2（即上面两次关闸）；`[FUNNEL] pass` **0** 条。equity 178.94／peak 178.96。
+
+### 25.3 新登记 #419：统一算仓把「名义 0」报成「低于最小名义额」
+
+- 现场：post-boot **26 条** DEBUG `Unified sizing rejected for {ETH,SUI,XRP,ARB}-USDT-SWAP: below_min_notional: **0.0000 < 5.00**`
+  （`orchestration/scheduler/_risk_monitor.py:199` 只是转印），写点＝
+  `core/adaptive_position_sizer.py:374-379`：`notional = min(notional_raw, max_notional)` 先算、
+  `quantity = notional / price` 再舍入，最后才和 `self._min_notional_usd` 比。
+- 全天基线（11-26）：`Unified sizing rejected` **1,925** 条／`Unified sizing OK` **63** 条 ⇒ **96.8 % 的调用死在这一步**，
+  且 post-boot 26/26 全为 `0.0000`——**不是「单太小」而是风险法算出的名义为 0**（`risk_amount`／`stop_distance`／
+  `risk_fraction` 上游归零），文案与 #396、执行器 `_validate_quantity_and_notional` 三处同名不同义。
+- 为什么现在登记不现在修：①**与 #396 严格区分**，防止后续把 `0.0000 < 5.00` 读成 #396 生效；
+  ②修它要动 `core/adaptive_position_sizer.py` 的判定顺序或文案＝资金面＋词表面，须红证＋签字；
+  ③按队列，#416/#417/#418 同族下线优先。
+- 修法候选（待签）：把「名义为 0」与「名义>0 但低于下限」拆成两个码（`zero_notional_from_risk_sizing` vs
+  `below_min_notional`），只改分类与文案、阈值 `_min_notional_usd` 与判据不动。

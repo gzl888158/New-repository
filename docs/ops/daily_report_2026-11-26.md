@@ -1180,7 +1180,7 @@ L0 `enabled=false`（08:40:39 dashboard_web 的 proof_verified 解除跨重启�
 breakout/reversal 应首现 `[SPOT_GRID_REGIME_BLOCK]`（#410 孪生）；③任何 masker 日志的
 输出量必须 ≤ 输入量（#411）。
 
-## 二十二、第 92 轮：「自动运维深化」——#400 持仓 REST 移出事件循环＋#397 巡检关闸不得洗白启动硬锁（18:2x–19:0x，运行件仍 `eac03c2`，**未装载、未重启**）
+## 二十二、第 92 轮：「自动运维深化」——#400 持仓 REST 移出事件循环＋#397 巡检关闸不得洗白启动硬锁（18:2x–19:0x 交付；**21:18 已装载**，见 22.8）
 
 ### 22.1 本轮范围（队列 ②）
 
@@ -1279,3 +1279,95 @@ MainThread 反复停在 `core/okx_client.py:_make_request → urllib3 → socket
 - 队列不变：#399（三签字点）＞ #396 ＞ #407 ＞ #405 本体/#406 ＞ #398 ＞ 其余；
   w32tm 提权仍待运营者。新增登记：**#413**＝本次测试基建假红（`test_c6` 探测库跨会话
   pid 复用撞表，已修）；**#414**＝`get_active_position_count` 的 L1 缓存死分支（未修）。
+
+### 22.8 装载记录（21:18–21:19，`a71491a` 上线）
+
+- 备份 `backups/trading_20261126_211814.db`（`backup_state.py` VERIFY OK）＋
+  `data/backups/order_store_20261126_211859.db`；`stop.py` 停栈前在途普查 **0 笔**；
+  `rotate_contaminated_ledgers.py` rotated=2；`start.py` 13 s。
+- boot 指纹 `data/boot_fingerprint.json`：commit **`a71491a`**、pid **84908**、21:18:14、
+  `tree_clean=true dirty_count=0` ⇒ 运行树与背书树（`a71491a`）逐字节相同。
+- 21:19:03 `trading gate OPENED`；21:19:03 `Spot Grid state restored: grids=5, positions=1`；
+  L0 `kill_switch_state.json` `enabled=false`（`reason=dashboard_web`、`is_paused=false`）保持解除。
+- boot 窗异常（启动突刺，随后未复现）：21:18:51 `SYSTEM_API_LATENCY_CRITICAL`（avg 12,748 ms）、
+  21:18:53 `core.position_manager._check_account_risk` TimeoutError；`Traceback` 0。
+- 已知桩进程（#184）：`startup_status.json` 记 stub pid 85304，实引擎 84908 写心跳。
+
+### 22.9 观察窗（装载后至 21:30，新码行为）
+
+- gate：**零关闸**（0 `CLOSED`、0 抑制行）⇒ r92 的 `(patrol)` 后缀与「巡检不得洗白硬锁」
+  路径暂无实盘样本，判据继续前瞻（下一次 `patrol_api_failed` 关闸即可验）。
+- **#400 目标路径消失**：post-boot 7 份 MainThread dump 内 `get_active_position_count` **0 次**；
+  残余 `Event loop blocked` 23 次／50.6 s（boot 重建为主，21:24 后仅 1 次），归因见 22.10。
+- `fetch_open_orders` n=91：p50 1.81／p90 **5.58**／max 9.30 s（vs 节拍 4.0 s）＝#397 根因照旧
+  （r92 只防洗白，不改超时）。
+- 漏斗 19 条＝13 `capital_focus_strategy_not_focused`＋6 `capital_focus_symbol_not_focused`；
+  `Rejected micro-trade` 0；`orders.db` 装载后 **0 笔**；`Traceback` 0。
+- 观察项①②③（r91）仍 0 样本（`strategy_cap_below_min_notional` 0、`[SPOT_GRID_REGIME_BLOCK]` 0、
+  masker 0）；#394 样本待下一次关闸。
+
+### 22.10 新登记 #415：网格自身同步 REST 仍在主线程（#140 家族）
+
+- 21:20:44／21:23:11：`_dynamic_adjust_loop → _check_volatility_adjust → _contract_grid →
+  _rebuild_stale_grid → _config_init.py:254/259 _get_symbol_net_position → okx_client.get_positions
+  → _make_request → urllib3/ssl.read`。
+- 21:21:34／21:29:34：`_tick_one → _process_tick → _process_tick_legacy → _trigger_grid_order →
+  _config_init.py:191 _get_existing_symbol_margin → get_positions → …`。
+- 21:24:21：AGI `run_cycle → _persist_state → atomic_write_json`（短 I/O，非 REST）。
+- 定性：**#140 家族**、网格自身调用，不是 #400 回归（该路径 dump 内已 0 次）。修法候选＝同形
+  `asyncio.to_thread`（解阻方向，须改前红证＋签字）。
+
+## 二十三、第 93 轮：#396 信号阶段最小名义额预检（21:3x–21:5x，运行件仍 `a71491a`，**未装载**）
+
+### 23.1 根因（「为什么拒单都死在执行层」）
+
+- 执行器判据（`execution/order_executor/_executor.py:599-625`）：`notional = quantity * price`，
+  `min_notional = await asyncio.to_thread(self._get_min_notional, symbol, price, strategy_name)`，
+  `notional < min_notional` ⇒ `_reject_attempt(order_data, "min_notional", "micro_trade", …)`。
+- 尺子本体（`_dependency_setup.py:199-236`）：
+  `max(min(手续费*3/目标利润率≈3.0, totalEq*0.25≈7.35), 5.0)`（`except` 同返 5.0）。
+- 实盘单笔规模 1.5–2.6（#409 实参 0.82–2.6）**恒低于 5.0 硬下限** ⇒ 每条注定被拒，却先写
+  INIT、占订单槽、落 rejected 行（今日 `order_attempts` **45 条** `min_notional/micro_trade`；
+  日志 33 条 `Rejected micro-trade`）。#395 的「烧订单槽」窗即由此而来
+  （80 笔中位 9.0 s／p90 21.2 s ≈5.96 %）。
+
+### 23.2 修法（只收紧；阈值一字未动）
+
+- `services/signal_sizing_gate.enforce_strategy_cap` 扩展为「统一仓位＋策略帽＋**信号阶段
+  最小名义额预检**」：开仓信号在写 INIT 之前按 `executor._get_min_notional`（**同一把尺**，
+  `asyncio.to_thread`）比对 `quantity * price`（与执行器同式、同输入、未取整数量）；
+  低于下限 ⇒ `reject(layer="execution_gate", reason_code="below_min_notional_at_signal")`
+  ⇒ `[FUNNEL] reject … gate=execution_gate reason=below_min_notional_at_signal`。
+- 平仓信号不查尺（与执行器 `is_close_signal` 分支一致）；尺子不可得＝fail-open 保持原行为
+  （执行器仍兜底）；#409 帽码 `strategy_cap_below_min_notional` 先判，两码互不吞并。
+- **不可能误杀**：执行器在失败侧用的是同式同输入，预检只在同一判据为真时拒绝。
+
+### 23.3 红证与测试
+
+- worktree `../_r396red`（HEAD `a71491a`）：新用例 **6F／6P**——6 条红＝「低于下限拒绝」
+  「平仓豁免且不查尺」「帽 ≥ 下限但数量不足落 #396 码」「尺子走 to_thread」「apply 透传
+  close 标志」「死信＋漏斗码落点」；6 条绿全是「不得改变今天行为」锚点（恰等下限放行、
+  高于下限不动、尺子失败 fail-open、无效价量、帽码、执行器同式门禁）。
+- 本树：新用例 12 passed；`test_r91_spot_grid_signal_cap_409` 邻接批 37 全绿。
+
+### 23.4 门禁与背书
+
+- 复杂度 `--update` 显式接受（+18 行；516 文件／256,405→**256,423** 行；
+  `_process_signal` 457→458 为注释行）；架构环 1、依赖 0。
+- `docs/ops/_regression_20261126_213041.txt`＝**7627 passed／0 failed／75 warnings／870.71 s**
+  （marker 21:30:41／commit **`f100be7`**）；guard **CLEAN rc=0**（`-X utf8`、不接管道）；
+  1179 个跟踪 `.py` 晚于 STAMP **0 个**；`git diff f100be7..HEAD` 空。
+- 唯一告警 `clock_skew_status.json<-polluted_not_restored`＝#398 同族短会话误报
+  （引擎 21:39:24 自写 `skew_ms=12735`，内容正常），非缺陷、不夹带修。
+
+### 23.5 边界与下一步
+
+- **未装载**：盘上引擎仍 `a71491a`（pid 84908），装载要运营者令。
+- 未动：5.0 硬下限、`totalEq*0.25`、任何阈值/护栏、下单路径；#399 三个签字点原样。
+- 队列：#399（三签字点）＞ #407 ＞ #405 本体/#406 ＞ **#415（新）** ＞ #398 ＞
+  #387/#384/#340/#381/#383 ＞ 旧队列。
+- **提权（w32tm）仍卡运营者**：本会话非管理员（`net session` rc=2），`w32tm /config` 返
+  0x80070005、`net start W32Time` 报系统错误 5，UAC 弹窗被取消。需在管理员终端执行
+  `w32tm /config /manualpeerlist:"ntp.aliyun.com,0x1 pool.ntp.org,0x1" /syncfromflags:manual /update`
+  → `net start W32Time` → `w32tm /resync /force`，随后 `refresh_measured_skew(proxy="http://127.0.0.1:7897")`
+  （盘上 skew 仍 ≈12.6–12.7 s，[#392] 的符号尺已把影响挡在日志可见面）。

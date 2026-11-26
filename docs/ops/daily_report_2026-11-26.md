@@ -1152,3 +1152,12 @@ b) **策略帽随信号走**：`kernel/models.py` 的 `Signal` 新增 `max_notio
   #406（孪生只是代读，引擎 watch 列表未扩）。
 - 提交后跑 **BelowNormal 全量回归背书**（绝不全量高优），三件套核完再报，等装载令。
   队列不变：#399 ＞ #400/#397 ＞ #396 ＞ #407 ＞ #405 本体/#406 ＞ #398 ＞ 其余；w32tm 提权仍待运营者。
+
+### 21.8 背书结果（17:09 收工）
+
+`docs/ops/_regression_20261126_165601.txt`＝**7605 passed／0 failed／69 warnings／758.91 s**，
+`.err` 0 字节；marker 16:56:02／commit **`b3e8f39`**；`py_mutation_guard check --marker` **CLEAN rc=0**；
+独立反查 1177 个跟踪 `.py` 晚于 STAMP **0 个**；`git diff b3e8f39..HEAD` 空（HEAD 即被测件）。
+唯一 state-guard 警告是 `clock_skew_status.json<-polluted_not_restored`——实盘引擎每 600 s 自己写该文件，
+属守卫对「实盘在写」的既定告警（与 #398 同族），非回归红。⇒ 本批（#409-a/b＋#410＋#411＋#412）
+**代码与背书齐备，待装载令**；盘上仍 `3a2d372`（pid 90360）。

@@ -1754,3 +1754,127 @@ test_236 钉 `stamp < Start-Process < SUMMARY: < check` 的前后置顺序）、
 架构门禁（21 包／环=1）均 PASS。遗留：脚本自身与 `Get-CimInstance` 仍在 Normal（每 5 s 一次枚举，代价可忽略），
 且**降级子进程会让个别计时类用例更慢**——本轮 848 s 与历轮 905 s 同量级，未见新增超时型失败。
 
+## 二十九、第 96 轮：#420 提交错误码按官方语义重分类＋51006 价格带取证（01:17–01:32 背书，运行件仍 `90752d4`，**未装载**）
+
+### 29.1 判据从哪来
+
+第 95 轮把 #420 记成「注释与官方语义无关」，本轮先把它钉成**可复核的原文**。取证件
+`docs/ops/_r96_okx_error_codes.md` 逐字抄自官方 v5 错误码页
+（https://www.okx.com/docs-v5/en/#error-code-rest-api-public-data ，2026-11-26T17:06:18Z 抓取，
+存证文件 114,044 行，页内表格在纯文本里拆成「码／HTTP 状态／原文」三行一组，故证件标了行号）：
+
+| sCode | HTTP | 官方原文 | 该不该重投 |
+|---|---|---|---|
+| 50011 | 200 与 429（文档里出现两次） | `Rate limit reached. Please refer to API documentation and throttle requests accordingly.` ／ `Too Many Requests` | 该（真限频；**修前不在表里＝被当硬失败一次不重试**） |
+| 50013 | 429 | `Systems are busy. Please try again later.` | 该（官方明说稍后再试；**修前同样缺席**） |
+| 51000 | 400 | `Parameter {param0} error` | 不该（参数错，同参数必同果） |
+| 51001 | 200 | `Instrument ID, Instrument ID code or Spread ID doesn't exist.` | 不该（标的都不存在） |
+| 51006 | 200 | `Order price is not within the price limit (max buy price: {param0} , min sell price: {param1} )` | 不该（报价出带；**sMsg 自带当次价格带**） |
+| 51121 | 200 | `Order quantity must be a multiple of the lot size.` | 不该（原内联集合已有） |
+| 51169 | 200 | `Order failed because you don't have any positions in this direction for this contract to reduce or close.` | 不该（平仓侧另有清理链） |
+
+### 29.2 危害定量：不是"可能浪费"，是"确证重复"
+
+`logs/trading_2026-11-27.log` 里今日 51006 命中 2 次，而 `_retry_order … error_type=rate_limit` 也恰好 2 条，
+同一条 trace `evt-mwxqtsyq-00041`、**同一个 `clOrdId=okxqtgridARBSWA1795709111740grid`**、同一个报价：
+
+- 00:05:28.409 交易所拒（带＝`[0.11058, 0.11397]`）→ 00:05:28.414 `Retrying order in 1.8s (attempt 1/3, error_type=rate_limit)`
+  → 00:05:30.273 重新写 INIT 并原样再投 → 00:06:08.292 再拒（带已移到 `[0.11057, 0.11395]`，旧价仍出带）。
+
+`_reconciliation.py:42` 的重投是 `await self._execute_order(order_data)`——**不重新取价**，所以"当限频重试"
+对这类码的全部产出就是多烧一次 REST 配额＋把链路拖长约 38 s（#423 的分母）。11-25 那两个码 0 命中，
+说明危害是事件性而非持续性的，这一点也写进证件，免得夸大成"每天白烧"。
+
+### 29.3 改动：一把尺，外加一条只记不用的取证面
+
+- `execution/order_executor/_idempotency.py` 新增模块级 `RETRYABLE_ERROR_CODES`、`DETERMINISTIC_REJECT_CODES`、
+  纯函数 `classify_submit_error()`／`parse_price_band()` 与 mixin 侧 `_note_price_band()`
+  （币种级缓存 `{buy_max, sell_min, seen, first_ts, last_ts}`＋首见 300 s 节流的 `[PRICE_BAND]` WARNING）。
+- `_classify_error` 收敛成薄封装，**不再读 `self._retryable_error_codes`**（实例镜像表只保留给旧调用点与仪表，
+  否则每个执行器实例都是一把独立的尺——这是 #392 同一族的"两把尺"病）。
+- `_handle_submit_failure` 删掉内联 `non_retryable_codes`，改判共享集合，并在确定性分支里顺带取证价格带。
+  原内联十个码一个不少地搬进共享集合：**少一个＝凭空给它加上重投＝资金风险**。
+- 刻意不动：未知码的"默认退避重投"兜底（收紧它＝削弱保障，须另签）、平仓 51169 的 `_handle_close_failure`
+  清理链、重投次数与退避参数、`config.yaml`、任何阈值。
+
+### 29.4 两处老判据的更正（测试把缺陷钉成了规范）
+
+`tests/unit/test_rate_limit_degradation.py` 与 `tests/unit/test_execution_position.py:288` 原本断言
+51000／51001／51006 → `RATE_LIMIT`——照的就是 `_executor.py` 那三行错注释。本轮把它们改判为
+确定性拒绝，并把 50011／50013 纳入限频断言；`test_rate_limit_degradation.py` 里那份本地 `_RETRYABLE_CODES`
+副本改为直接引用共享常量（不留第二张表）。改判依据写进 docstring 并指向取证件，
+不是"为了让测试变绿"。
+
+### 29.5 门禁、红证与三件套
+
+- 用例：新文件 `tests/unit/test_submit_error_codes_r96.py` **18 passed**（含 5 条源码/取证面门禁）；
+  改动两文件 26 passed；邻接批 124 passed（`test_execution_position`／`test_conditional_order_manager`／
+  `test_r52_disposition_receipt_230`／`test_r40_reconcile_fail_closed_182`，全部 0 failed）。
+- 复杂度门禁先 **FAIL**（[A] +126 LOC、[B] `_idempotency.py` 236→355、`_executor.py` +7），
+  按门禁自身给出的路径显式 `--update` 重锚（517 文件／256,710）后复验 PASS；架构门禁 PASS（21 包／环=1＝基线）；
+  台账结构行门禁 OK（144 条）。新增模块而非塞进 `_executor.py` 是 #422 的做法，本轮判据与它唯一的消费者
+  （`_classify_error`）同处一个 236 行小文件，且 [A] 的总 LOC 增长在任何拆分方案下都要重锚，故选前者并在此留痕。
+- 红证：一次性 worktree `../_r420red`（HEAD `4e8b63e`＝改前树）跑同一文件 **16 failed／2 passed**，
+  原件 `docs/ops/_r96_red_error_codes.txt` 头部带 `tested-tree` 自证行（指向 worktree 内的
+  `_idempotency.py`，防止"红在改后树"的假象）；过的 2 条正是两条"不得收紧"锚。生产树全程未动。
+- 背书：`docs/ops/_regression_20261127_011717.txt`＝**7675 passed／0 failed／74 warnings／852.96 s**，
+  `.err` 0 字节；marker STAMP 01:17:17／commit `e7a5cc7`／file_count 1,184。三件套独立复核＝
+  guard **CLEAN rc=0**（`-X utf8` 且不接管道）＋跟踪 `.py` 晚于 STAMP＝**0**＋`git diff e7a5cc7..HEAD`＝**空**。
+  计数闭合：7655（r95）＋18（新文件）＋2（参数化净增，`test_non_retryable_business_errors` 3→6、
+  `test_rate_limit_codes` 4→3）＝**7675**，逐项对得上，不是"莫名其妙多了几个"。
+
+### 29.6 #425 的定量复核（更正我上一轮自己写的话）
+
+第 95 轮我写下"手工把子进程设成 BelowNormal 后，同一窗内事件循环停滞从当日累计 25 次降到 **0** 次"。
+本轮第一次用**修好的启动器**跑背书，拿到 `descendants-demoted=5`（真跑 pytest 的子进程 89760／88360 等确被降级），
+但窗内停滞并不为 0。三段对照（`kernel.loop_lag_monitor` 的 `stalls=` 计数与 `lag` 求和）：
+
+| 窗口 | 时长 | 停滞次数 | 窗内 lag 合计 |
+|---|---|---|---|
+| r95 背书窗（#425 未修＝与实盘同优先级） | 14.2 min | 9 | 20.3 s |
+| r96 背书窗（已修，整棵后代树 BelowNormal） | 15.0 min | 7 | 16.1 s |
+| 两窗之间**没有任何回归**的空档 | 24.0 min | 7 | 17.1 s |
+
+诚实结论：#425 的修复有效（同等优先级→更低优先级，窗内密度从 0.63/min 降到 0.47/min），
+但"0 次"是单样本偶然；更关键的是**没有回归的 24 分钟里也有 7 次停滞**，
+说明停滞的主源是盘上自身的阻塞 I/O（#400 家族的 #415–#418 与 #397），不是回归抢占 CPU。
+这条更正直接把 #415–#418 的优先级抬到 #424 之前。
+
+### 29.7 新登记 #427（未修，今日不影响资金）
+
+`execution/order_lifecycle_manager.py:444` 内联着一份与旧执行器**逐字相同**的十字码 `non_retryable` 集合
+（不含 51000／51001／51006），用在 `check_recovery()` 的"最后一个错误是否可重试"判断上——
+这是第三把尺的候选。但 grep 全仓（排除 tests 与 docs 快照）显示 **`check_recovery()` 没有任何生产调用点**，
+只有定义本身 ⇒ 它今天决定不了任何一次重投，故不改本轮代码、不与 #420 混批。修法＝并入共享表＋补红证＋
+顺带确认它是否该被接进恢复循环（接它＝新增一条重投路径，须另签）。
+
+### 29.8 盘上血统更正与观察项的两种读法
+
+boot 指纹 `data/boot_fingerprint.json`＝`commit 90752d4`（23:48:27，pid 55404，`tree_clean=true`），
+`git merge-base --is-ancestor` 正证 `a71491a`／`f100be7`(#396)／`e0d4276`(#407) 均 **IN-BOOT**，
+而 `9a653f3`(#422)／`e7a5cc7`(#420)／`640545e`(#425) **NOT-in-boot**。
+所以"盘上只有 r92"的旧记忆是 stale：**#396 与 #407 已在跑**，待装载只剩 #422＋#420
+（#425 属启动器侧，下一份背书已按新逻辑跑，无需重启）。
+
+观察项自 boot（23:48:27→01:32）：`below_min_notional_at_signal` **0**、`[SPOT_GRID_REGIME_BLOCK]` **0**、
+`[FUNNEL] … strategy=spot_grid` **0**、`CAPITAL_LOCK_WIRING` **0**。四种沉默有三种不同含义，
+不得打包成"全部正常"：① #396 已装载但注资后名义普遍 ≥5.0，路径不可达 ⇒ 沉默＝**没样本**不是生效；
+② #410 的"该响没响"疑点仍未闭合；③ 网格不经 `signal_processor`（#404 结构性盲区）；
+④ #422 未装载 ⇒ 本就该沉默。
+其余窗内实况：出单 10／成交 8（全在 00:05–00:47，其后无新单）、`order_rejected` 里
+`insufficient_volatility` 15＋`agent_rejected` 5＋`agent_blacklist_or_pause` 3＋`agent_timeout` 1＋
+`stale_price_drift` **1**（单条，不构成模式）；`patrol_api_failed` 关闸 16 条＝#397 根因照旧；
+盘上 skew 升到 **13,313 ms**（tolerance 10,000 ms，rtt 1,375 ms）——⑧ 的 w32tm 提权仍卡在运营者；
+`orders.db` 残留 1 笔 `init`（#395 家族，非新增在途）。
+
+### 29.9 队列与下一步
+
+装载（须运营者确认重启链）＝**#422 `9a653f3` ＋ #420 `e7a5cc7` 同批一次 boot**，
+装载后按 §27.7 四项验证，另加 #420 的两项：确定性拒绝不再出现 `error_type=rate_limit` 重投、
+`[PRICE_BAND]` 首见告警（无 51006 时保持沉默＝没样本）。
+其后排：#415/#416/#417/#418（#400 方案，同族下线，§29.6 已把它们抬级）＞ #424（实盘接 `order_callback`，
+改变成交探测时序，须红证）＞ #426（成交分支回填 `filled_quantity`，纯举证面）＞ #421 ＞ #399
+（三签字现可给）＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419。
+
+
+

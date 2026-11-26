@@ -960,3 +960,94 @@ boot 后 `[SPOT_GRID_REGIME_BLOCK]` **0 条**，同时全局 `[REGIME]` 自 14:4
 | 委托 | orders.db 装载后 **0 笔** | 卡点仍在钱上（#396／#409），不在尺上 |
 | L0／暂停 | `kill_switch_state.json enabled=false`（08:40:39 跨重启保留）；`is_paused=false` | 运营者 08:40 的解除仍然有效 |
 | 账户 | equity 29.11；持仓 1 笔 ETH-USDT 现货 0.01 @1702.18；交易所侧保护单 **0** 张 | #399 未修，敞口 ≈58 % 权益裸奔（出场仅进程内软件止损） |
+
+
+---
+
+## 二十、#409 算术更正＋A案首样本反证（15:0x，运行件 `3a2d372`，全程只读）
+
+### 20.1 §19.4 的算术是错的，错在资金基数取错了字段
+
+§19.4 写的是 `trading_capital = equity 29.11 × 0.95 = 27.65`，`× 0.1667 = 4.61 < 5.00`。
+真实字段在 `strategies/spot_grid_strategy.py:193-219`：`_get_effective_capital()` **优先返回
+`get_account_info().details[ccy=="USDT"].eq`（USDT 现金腿）**，只有该值 ≤0 时才回退 `totalEq`。
+只读复核（15:0x，代理 `127.0.0.1:7897`）：
+
+```
+totalEq        = 29.1118      ← §19.4 误用此值
+USDT eq        = 5.1533       ← 代码实际取此值
+ETH  eq        = 0.00999      （= 16.84 USDT 名义，即日志里的 total exposure）
+trading_capital_ratio = 0.95
+```
+
+⇒ `strategy cap = 5.1533 × 0.95 × 0.16667 = 0.8165`，与 `skip buy ... > strategy cap 0.82`
+逐位吻合（`logs/trading_2026-11-26.log` 14:43:25.602 ARB-USDT、14:44:38.467 SUI-USDT、
+14:49:26.468 ARB-USDT，三行 `pid=90360`＝装载件）。**真实缺口不是 4.61 vs 5.00（差 0.39），
+而是 0.82 vs 5.00（差 6.1 倍）**。§19.4 的结论方向没错，量级低估了 5.6 倍。
+
+更要紧的是**同一笔买入被扣了两次**：`:752` 的分母是「剩余 USDT 现金」，`:763-774` 的分子是
+「已持币种的市值」——买入既让分母缩小又让分子增大，所以**只要有一张现货成交，该策略的总仓帽
+必然被自己撑破**。ETH 那 16.84 已 > 任何可达 cap，故现货网格在卖出之前数学上不可能再买。
+
+可达性边界（不涉阈值改动，纯算术）：
+- 需要 `allocation ≥ 5.00 / (5.1533 × 0.95) = 1.0213` 才容得下一层——**> 1，不存在**。
+- 即便 `allocation = max_alloc 0.60`（`_apply_allocation_shift` 上界），cap 也只有 **2.94 < 5.00**。
+- 要恢复可行性需 **自由 USDT ≥ 5.00/(0.95×0.60) = 8.77**，而当前 5.15——**卖出 ETH 腿之前无解**。
+
+**未解释项（取证子项，不做推断）**：12:08:19 那笔 `ETH-USDT 0.01 @1701.58`（名义 17.02）
+与本节公式不相容——`:754` 把买单的 `base_position` 硬夹在 `trading_capital × allocation`，
+17.02 需要 `alloc ≥ 0.81`（超 `max_alloc 0.60`）。它走的不是这条路径（`boost` 也过不去 `:754`
+的钳位），下一轮须先定位写点再谈 #409 的修法，否则会把「已成交的那条路」和「被帽挡住的路」混成一条。
+
+### 20.2 A案的首个 live reversal 样本没有触发——原因是 #406，已登记 #410
+
+装载后终于出现币种级 `reversal`（`BREAKOUT_REGIMES = {"breakout","breakdown","reversal"}`，
+`services/regime_gate.py:33`），且正好在**焦点币种**上：
+
+```
+14:49:03 起  [RegimeArbiter] conflict symbol=SUI-USDT-SWAP main=reversal ...（14:50/51/52/53/54/55/56/57/58 持续）
+14:53:02／14:58:03  P32: Strategy switch -> reversal for SUI-USDT-SWAP (grid/scalping off, trend-led)
+同期全局尺    [REGIME] range_bound | moderate | strength=0.34 | confidence=0.52 | stable=True | age 0→898s
+```
+
+`regime_arbiter.py:187` 的 `main=` 取自 `get_symbol_regime(symbol)`＝**symbol_specific 读数**，
+所以币种级 reversal 是引擎真读到的，不是我推测的。但 A案谓词 `core/_agent_market.py:412-419`
+查的是**现货对 `SUI-USDT`**，引擎只 watch 7 个 `-SWAP`（boot 行 `watching 7 symbols`，#406）
+⇒ `symbol_specific` 为假 ⇒ 退全局 `range_bound` ⇒ **不拦**，`[SPOT_GRID_REGIME_BLOCK]` 装载后仍 **0 条**。
+
+⇒ **判定更正**：§19.3/19.6 写的「0 条＝符合预期」只在「没有样本」的意义上成立；现在有了样本，
+样本给出的答案是**闸门该响而没响**。方向＝保护缺失（fail-open），不是误拦。
+**登记 #410**：A案在现货对上吃不到币种级读数，导致 swap 孪生已 `reversal` 时现货网格不被降 0。
+修法候选＝`is_spot_grid_regime_blocked` 在币种级缺失时**先查同名 swap 孪生（`SUI-USDT` →
+`SUI-USDT-SWAP`）的 symbol_specific 读数，再退全局**（纯收紧、只读，不动阈值），须先出改前红证＋签字。
+今日**实际危害被 #409 掩盖**：cap 0.82 本来就让网格买不进，所以 #410 今天没有额外敞口——
+但一旦资金面松动，#410 就是那条静默失效的保护，优先级按「资金安全 > 稳定性」排在 #409 之后、其余之前。
+
+### 20.3 AGI 减仓动作的两条代码路径口径不一致（供 #409 取证）
+
+同一个 5 min 决策周期里两行并存：
+- `orchestration/scheduler/_agi_orchestrator.py:277` `[AGI] reallocate deploy: spot_grid -> target 0.1000 (shift -0.0667)`——点名 **spot_grid**（14:47:48／14:52:50／14:57:51，装载后 3 次，全日 105 次）。
+- `_guard_actions.py:1403` `[AGI-Act] spot hold reallocation skipped for strategies outside the active allocation plan: ['spot_martingale']`——点名 **spot_martingale**（装载后 3 次，全日 172 次）。
+
+⇒ 守卫的「降现货」动作在部署层落到 `spot_grid`，在动作层却把目标解析成不在计划内的
+`spot_martingale` 并跳过；同时 `_apply_allocation_shift:541` 报 `suppressed for spot_grid (grace 900s)`。
+装载后 `spot_grid` 实际在 0.1258–0.1784 之间摆（等权 1/6＝0.1667 是稳态），**没有真的降到 0.1**。
+本节只登记矛盾，不改代码。
+
+### 20.4 观察窗读数（14:42:09→15:00:40，只读，`pid=90360`）
+
+| 判据 | 读数 | 结论 |
+|---|---|---|
+| `Price stale`／`Ignoring stale ticker` | **0 / 0** | 装载后持续成立 |
+| `[CLOCK-SKEW]` 刷新 | 14:42:46 `skew_ms=12640 basis=applied rtt=1700`；14:52:50 `skew_ms=11966 basis=applied rtt=2852` | 节拍 ≈604 s 符合 600 s；**两次都成功⇒`stale_offset_applied` 分支尚未在实盘出现**（复用误差预算实测：604 s 内 skew 漂 −674 ms） |
+| `[CLOCK_SKEW_STALE_REUSE]` | 0 条 | 与上一条同源，非缺陷 |
+| 漏斗 | **21 条**＝8 `capital_focus_*`＋7 `regime_gate reason=reversal confirmation insufficient`＋4 `decision_validation_invalid`＋2 其他 | 现货网格仍 **0 条**＝#409 的举证缺口在装载件上复现 |
+| 关闸窗 | 14:49:53 `patrol_api_failed` 关 → 14:50:07 开（**14 s**）；窗内拒绝 **0 条** | **#394 的实盘样本仍未取得**（继续等一次「关闸窗内有信号」） |
+| `fetch_open_orders` 慢日志 | n=128，p50 **1.75 s**／p90 **4.16 s**／max **13.47 s**，`patrol_interval=4.0 s` | #397 在装载件上原样复现（p90 > 节拍），13.47 s 那次即 14:49:53 关闸主因 |
+| `Event loop blocked` | 16.5 min 内 **14 次**，`blocked_total=33.8 s` ≈ **3.4 %** 占空 | #400 未修，速率与装载前同量级 |
+| `[FOCUS-STARVE]` | 14:57:17 `focus gate idle 900s without allow -> bypass 300s (#1)` | 恰在闸门开启后 900 s＝#391 关节 (b) 的确定性现场 |
+| `skip buy … strategy cap` | 装载后 **3 条**（14:43:25 ARB、14:44:38 SUI、14:49:26 ARB，cap 全 0.82） | 见 20.1；全日 36 条只在 `logs/trading_*.log`（DEBUG），不进漏斗 |
+| 网格状态 | boot 后建 5 档：BTC 6／ETH 9／XRP 8／ARB 7／SUI 5 层，`Spot Grid state restored: grids=5, positions=1` | 网格在跑，出价全被自家帽吃掉 |
+| 委托 | orders.db 装载后 **0 笔**（最新一笔 14:07:07＝装载前） | 卡点在钱，不在尺 |
+| 持仓 | `trade_records` open **1** 笔 ETH-USDT 现货；`Spot ghost kept open by cash balance check` 每 ~15–20 s 一次 | #399 未修，交易所侧保护单仍 0 张 |
+| L0／暂停 | `enabled=false`（08:40:39 凭证跨重启有效）；`is_paused=false` | 运营者 08:40 的解除仍生效 |

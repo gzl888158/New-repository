@@ -442,7 +442,8 @@ main.py:413 <module> → runners.py:194 run → core/okx_client.py:_make_request
   **本轮不推荐**，除非同时给出焦点移动的额度上限与告警。
 
 举证侧顺带补齐：新增 `scripts/export_evidence.py`（只读，签字件 `tests/unit/test_r88_evidence_export_401.py`
-**8 passed**），一条命令把三处证据合成一个 dossier：
+**8 passed**），一条命令把证据合成一个 dossier（**13:1x 更新：已接上第四源 `order_attempts`，
+见 §15.4；该段当时报的「审计行 9」是 §15.8 的日筛 bug，真值 0**）：
 `./.venv/Scripts/python.exe scripts/export_evidence.py --since 12:27:50 --out docs/ops/evidence_2026-11-26_r87_load.json`
 boot 后窗口实测：漏斗拒 22／放行 0、闸门关 1 次（`patrol_api_failed` 11.0 s）、陈旧价行 0、委托 0 笔、
 审计行 9（全是 08:40 之前的 L0 记录）。它同时把 #395 那条容易被读反的语义写进注释：

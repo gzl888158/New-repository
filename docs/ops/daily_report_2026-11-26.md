@@ -524,7 +524,7 @@ boot 后 32 分钟：委托 **0 笔**，拒单 47 条 **100 %** 落在
 
 `orders.db.create_time` 是 epoch 数值，`order_attempts.ts` 是 ISO 文本（`T` 分隔）。
 绑成 `'2026-11-26 12:27:50'`（空格）时 `'T' > ' '` ⇒ 当天所有行 ≥ 下界，
-「装载后 1,969 条拒单」是假的，真值 42→47 条。红证：`docs/ops/_r89_iso_window_red.txt`。
+「装载后 1,969 条拒单」是假的，真值 42→47 条。红证：`docs/ops/_r89_red_evidence.txt`（同文件 `:16` 已把「现窗口已走到 53 条」一起记下）。
 
 ### 15.7 签字件
 
@@ -884,3 +884,79 @@ sizing 已经算出 0.0000 却仍允许下游下单，说明「预检」缺的�
 真码只存在于同一时刻的 WARNING 行（`services/signal_processor.py:1132` 的 `[e.code for e in validation_errors]`），
 举证面（`scripts/export_evidence.py`／漏斗汇总）读不到 ⇒ 与 #394 同族的因果错位：**看板说「决策无效」，实况是「钱太小」**。
 修法＝`reason` 带上码（`decision_validation:notional_too_small` 等），纯读侧词表，不动任何阈值。排在 #396 之后。
+
+## 十九、第 90 轮：#403-① 交付、#408 拆弹、r90 背书转绿并装载（14:2x–14:5x）
+
+### 19.1 交付与装载 lineage（运营者指令「背书绿了就直接重启装载」）
+
+| 件 | commit | 内容 |
+|---|---|---|
+| #403-① 生产码＋#408 拆弹 | `a9c35aa` | `utils/clock_skew.py` 有界沿用＋`stale_offset_applied` 入词表；r86 夹具锚点改活钟＋新增自钉门禁 |
+| 红证＋背书判红原件 | `1f5deaa` | `docs/ops/_r90_endorse_red.txt`（5F 隔离复跑＋#408 历元算术＋#403-① 改前 13F／4P） |
+| 签字件补入库＋r90 背书原件 | `3a2d372` | `tests/unit/test_r90_skew_stale_reuse_403.py`（17 条）原漏在工作区未 `git add`；`.txt`／`.err`／marker 一并入库 |
+
+**背书（有效）**：`docs/ops/_regression_20261126_142656.txt` ＝ **7582 passed／0 failed／68 warnings／786.26 s**；
+`.txt.err` **0 字节**；marker STAMP `14:26:56`／commit `1f5deaa`／file_count 1171。
+三道反查：`py_mutation_guard check --marker` **CLEAN rc=0**（`-X utf8`，且**不接管道**取码——`… | tail; echo $?` 拿的是 tail 的 0）；
+独立反查 **1170 个跟踪 `.py` 晚于 STAMP 的 0 个**；`git diff 1f5deaa..HEAD` 空 ⇒ 被测树与 marker commit 逐字节相同。
+**一条如实说明**：`3a2d372` 相对 `1f5deaa` 只多了一个**磁盘上早已存在并已被本次回归执行**的测试文件与 5 个取证原件（该文件 mtime `14:20:18`，早于 STAMP），故这份背书对被装载的树成立；但「签字件没入库」本身就是缺陷——干净克隆里 #403-① 的 17 条纪律一条都测不到。
+
+**分批链实况**（一次成功，无返工）：`backup_state.py --label pre_restart_r90` → `VERIFY OK`（`backup/pre_restart_r90_20261126_144113`，trading.db 92,839,936 B integrity=ok）→ 重读 `stack_pids_to_kill()` ＝ 6 个 pid（2× watchdog、2× main.py、2× dashboard_api.py，逐个核过命令行）→ `stop.py`：「停栈前在途单普查：0 笔（干净）」＋全部优雅退出＋`app.lock`/`heartbeat.json`/`startup_status.json` 清理＋8080 释放 → `rotate_contaminated_ledgers.py`：rotated=2 → `start.py`：13 s，**`Git 提交: 3a2d372`**。
+
+**装载证明**：`data/boot_fingerprint.json` ＝ `commit=3a2d372 role=engine pid=90360 recorded_at=14:42:09 tree_clean=True dirty_count=0 config_dirty=[]`。
+`git grep` 直查 HEAD：`core/_agent_market.py` 含 `is_spot_grid_regime_blocked`（3 处）、`utils/clock_skew.py` 含 `stale_offset_applied`（3 处）⇒ **#391 A案与 #403-① 均已 LOADED**，boot 后日志可直接用于判定。
+
+### 19.2 #403 的实盘因果闭合（修的就是这一段）
+
+`_clock_skew_refresh_loop` 13:18:28 报一次刷新失败 → 盘上记录被整体覆盖成 `skew_ms=None`＋`error` →
+**13:19–13:28 的 34 条新鲜度丢弃 100 % 带 `clock_basis=measurement_failed`**（按分钟：13:19×5、13:20×4、13:21×10、13:24×1、13:25×5、13:26×2、13:27×3、13:28×4）→
+13:28:32 刷新恢复 `basis=applied`，丢弃同时归零。⇒ 「测不到」被实现成「从没测过」，**一次失败＝一个 600 s 周期的实盘失明**，且与行情、与风控都无关。
+
+装载后新盘载荷首跑成立：`data/clock_skew_status.json` 现有 `skew_ms=12640, error=None, last_good_skew_ms=12640, consecutive_failures=0`（写侧字段全部到位）；
+boot 后 14:42:46 一条 `[CLOCK-SKEW] 偏移刷新 skew_ms=12640 basis=applied rtt_ms=1700 egress=proxy`。OS 时钟仍未修（skew 仍 ≈12.6 s），运营者提权动作仍在队列第④项。
+
+### 19.3 A案装载后的判定：此刻「没有拦截行」才是正确结果
+
+boot 后 `[SPOT_GRID_REGIME_BLOCK]` **0 条**，同时全局 `[REGIME]` 自 14:42:09 起**没有任何离开 `range_bound` 的转换**。
+14:49:29/14:49:38/14:49:57 三条 `[FUNNEL] ... gate=regime_gate reason=reversal confirmation insufficient` 是 **RegimeGate 对 `direction=short` 的「反转需确认」拒单**，不是全局尺进了 breakout 族 ⇒ 不能拿它们当 A案的正证或反证。
+接线链逐点核过（这是「已实现只是没接」纪律的正面样本）：`_config_builder.py:496` 构造 `MarketRegimeEngine` → `:503` 注入 `intelligent_agent` → `_agent_market.py:412-419` 币种级不可用即退 `get_regime()` → `adaptive_controller.py:988` deployability 归零 → `get_allocation` 返回 0 → `signal_processor.py:628/2162` 拒。**#406（现货对不进币种级 watch）不削弱 A案**：全局回退就是给它留的路。
+
+### 19.4 登记 #409（未修，本轮最强的「为什么不出单」证据）：焦点策略被自己的资金帽挡住，且漏斗看不见它
+
+`strategies/spot_grid_strategy.py:775` 的买入前置是 `total_exposure + base_position > trading_capital × allocation`。今日实况：
+
+```
+14:49:26 Spot Grid ARB-USDT: skip buy, total exposure 16.84 + 0.82 > strategy cap 0.82
+```
+
+今日该条 **27 次**（00/01/02 时各 1，07 时 3，08 时 3，09 时 4，12 时 5，13 时 1，**14 时 8**；其中装载后 14:47–14:49 有 5 次），
+`strategy cap` 取值同日漂移过 **0.82／0.95／0.97／0.98／2.34／3.50／4.09／4.22**。
+算术闭合：`trading_capital = equity 29.11 × trading_capital_ratio 0.95 = 27.65`，日志转储 `_dynamic_allocations` 里 `spot_grid: 0.1667` ⇒ cap ＝ **4.61 USDT ＜ `min_notional` 5.00**。
+即：**在当前权益下，现货网格按定义就开不出任何一张合规单**，而现有一笔 ETH 现货（17.02 名义）已超过所有 cap 变体 ⇒ 焦点策略数学上不可能加腿。
+
+两个施压者（都在 AGI 侧，都不是风控）：
+1. `spot_hold_guard`（`config.yaml:2402-2407` `enabled: true`，`max_spot_currencies: 3`，`reduce_target: 0.1`）：判据是**持币种类数**，`diagnose_spot_hold_guard` 读到 `perception["spot_holdings"]["count"]=74` ⇒ 每 5 min 生成 `reallocate decrease → target 0.1`（`_guard_actions.py:1408-1416`），落地行 `[AGI] reallocate deploy: spot_grid -> target 0.1000 (shift -0.0970/-0.0998/-0.1104)`。一个 29 USDT 的账户里 74 个「币」绝大多数是碎币——**种类数不是资金占用**，这条前提在这账户上恒真。
+2. `dynamic_allocator._reclaim_underutilized:1528` 每周期报 `Reclaim PARTIAL: spot_grid 0 USDT (utilization=0.0%, opportunity_cost=0.00/day)`。
+
+`_apply_allocation_shift` 的 `min_alloc=0.02 / max_alloc=0.60 / max_shift_ratio=0.15` 使「降到 0.1」永不收敛：每轮被 `_adaptive_sizing` 归一化拉回 ≈0.2，再被拖一把——AGI 自己的监控也承认无效：`动作起效率偏低 0%（0/300 改善，阈值 30%）`。
+**举证面缺口**：这些 skip 只打 DEBUG，不进漏斗 ⇒ 今日装载后 190 条漏斗里现货网格 0 条，看板读起来像「焦点没轮换」（#391），真相还包括「焦点的资金帽低于最小名义额」。与 #396 同一堵墙的另一面：#396 是「sizing 已知太小仍下单」，#409 是「连单都不生成，且不计入拒绝」。
+
+修向（两条都要签字，都动资金分配方向）：(a) 守卫判据由「持币种类数」改为「现货资金占用／占比」，碎币不进分母；(b) `strategy cap < min_notional` 时记一条 `execution_gate/strategy_cap_below_min_notional` 进漏斗并停止逐币重复 DEBUG。本轮**一个字未改**。
+
+### 19.5 一条过时文字（登记，随下一次 `.py` 改动同批处理）
+
+`orchestration/scheduler/_monitoring.py:537-538` 与 `:557-559` 仍写「测量失败 ⇒ 读侧停止补偿＝挡住（fail-closed）」，这是 #403-① 签字**之前**的口径。
+没有任何测试钉这段文字，为它单独跑一次全量背书不值当 ⇒ 与 #399 码同批改，改的是文字与注释，不是行为。
+
+### 19.6 装载后观察窗读数（14:42:09→14:5x，只读）
+
+| 判据 | 读数 | 结论 |
+|---|---|---|
+| `Price stale`／`Ignoring stale ticker` | **0 条** | #362＋#392＋#403 三层补偿在实盘一致工作 |
+| `[SPOT_GRID_REGIME_BLOCK]` | 0 条（regime 全程 range_bound） | 与预期一致，非反证；须等真实 breakout 样本 |
+| 漏斗 | 9 条＝6 `capital_focus_*`＋3 `regime_gate/reversal` | #391 现场证据继续加长；现货网格 0 条＝#409 的举证缺口 |
+| 交易闸门 | 14:42:27 开；14:49:53 `patrol_api_failed` 关一次 | #397 与装载无关，照旧复现 |
+| `dirty_orders` | **0 次** | #395 停栈自伤未复现 |
+| 委托 | orders.db 装载后 **0 笔** | 卡点仍在钱上（#396／#409），不在尺上 |
+| L0／暂停 | `kill_switch_state.json enabled=false`（08:40:39 跨重启保留）；`is_paused=false` | 运营者 08:40 的解除仍然有效 |
+| 账户 | equity 29.11；持仓 1 笔 ETH-USDT 现货 0.01 @1702.18；交易所侧保护单 **0** 张 | #399 未修，敞口 ≈58 % 权益裸奔（出场仅进程内软件止损） |

@@ -1540,3 +1540,183 @@ MainThread 反复停在 `core/okx_client.py:_make_request → urllib3 → socket
 - 队列更新：**#420/#421/#422/#423（新，注资后才暴露）** 与 #416/#417/#418 同批考虑；
   #399 三签字仍未给；#419 保持登记。观察项改为「**真实出单期的保护链**」：
   裸仓时长（#423）、条件单撤销是否始终跟上（今晚 2/2 跟上）、`lock_funds` 恒空是否造成重复占用（#422）。
+
+## 二十七、第 95 轮：「授权自主签字」后首件——#422 资金锁定接线交付（00:2x–00:5x，运行件仍 `90752d4`，**未装载**）
+
+### 27.1 授权语义与自我边界
+
+运营者令「**授权自主签字**」＝把原先须逐次请示的**资金面签字**（#405 本体/#406/#410/#420/#421/#422/#423
+与 §17.5 三签字）交给我判。三条边界我没有顺手扩：
+① **装载/重启仍须运营者令**（红线「实盘重启与安全削弱类改动仍须确认」）；② 签字只放宽**我这边是否动手**，
+不放宽**护栏数值**（5.0 最小名义、`totalEq*0.25`、新鲜度 10/5/3 s、巡检 2 次重开阈值一字未动）；
+③ KillSwitch 仍不得由我解除（盘上 `enabled=false reason=dashboard_web` 是运营者此前动作，本轮零触碰）。
+
+### 27.2 #422 根因（已核实，非推断）
+
+`execution/order_executor/_executor.py:1091` 调 `self._capital_manager.lock_funds(...)`，
+`_capital_checks.py:57` 调 `unlock_funds`，`_order_tracking.py:275` 调 `convert_locked_to_used`，
+而注入对象 `core/capital_manager.py:1653 CapitalManager` **四个方法一个都没有**
+（实测 `[n for n in ("lock_funds","reconcile_locked_capital") if hasattr(CapitalManager,n)] == []`）——
+它们属于 `CapitalManager.capital_pool`（`CapitalPoolController`，`:299/:314/:328/:619`）。
+于是每笔锁资金必抛 `AttributeError` → 被 `except` 吞成一行 DEBUG → `_order_locked_amounts` 恒空 →
+`reconcile_locked_capital()` 首行 `if ... or not self._order_locked_amounts: return {}` 恒早退。
+**整套 P0-2 锁定资金机制（含其交易所对账）从写下那天起就未在实盘运行过**，且第 96 行的
+`self._capital_manager.reconcile_locked_capital(...)` 同样接错对象（真到那步也是 AttributeError）。
+
+### 27.3 修法（提交 `9a653f3`）
+
+新增 `execution/order_executor/_capital_lock.py`（`CapitalLockMixin`，198 行）：
+
+- `_capital_lock_api()` / `_capital_reconcile_api()`：先看 manager，再退到 `capital_pool`，两边都不满足才判失败；
+- `_record_order_lock()`：**账本必记**——订单此刻已在交易所挂着是既成事实，池侧拒锁（`available < amount`）
+  或解析失败都不能让账本失明；是否真加锁记进 `pool_locked`，`_unlock_order_locked_funds` /
+  `_settle_order_lock_on_fill` 只在 `pool_locked=True` 时动池，保证加/解锁严格对称、池侧 `locked_amount` 永不转负；
+- 接线失败从 DEBUG 抬到 `[CAPITAL_LOCK_WIRING]` **节流 WARNING**（300 s）——静默是 #422 能活这么久唯一的养分；
+- `reconcile_locked_capital()` 触发条件改为「账本非空 **或** 池侧仍有锁定」，补上重启后账本清空、
+  池侧留痕的那段失明（此前池侧恒 0 所以从未暴露）。
+
+调用点收敛：`_capital_checks.py` 541→359 行（回到冻结值 408 以下），`_executor.py`/`_order_tracking.py`
+各减 8/9 行。门禁 `test_source_gate_executor_never_calls_lock_api_on_manager` 禁止再写
+`self._capital_manager.lock_funds(` 这类形态（#392 同一手法）。
+
+### 27.4 资金面定性＝纯记账（这是本轮敢自己签字的依据）
+
+实盘额度与开仓门径全部来自 `AccountManager.get_available_capital`/`can_open_position`、
+`capital_adaptive_allocator.evaluate_open`、`decision_coordinator` 用的交易所 `availBal`，
+**没有一处读 `CapitalPool.available`**。逐一 grep 调用方（排除 tests 与 `core/capital_manager.py` 自身）：
+`allocate_capital(` `.allocate(` `get_symbol_usage(` `release_funds(` `get_symbol_capital`
+`get_symbol_weight` `get_capital_allocation` `update_capital` `assign_leverage` `check_leverage`
+`get_total_available` → **全部零命中**。⇒ 本改动只改「账面」，不可能改变下单尺寸或门闸；
+副产物是登记 **#424′（观察）**：`CapitalPoolController` 三池设计在实盘是纯报表子系统，无任何资金决策消费方。
+
+### 27.5 取证与门禁链
+
+- 红证（改前，一次性 worktree `E:\新建文件夹\_r422red` @ `e54a831`，生产树全程未动）：
+  **15 failed / 3 passed in 2.18s**，原件 `docs/ops/_r95_red_lock_wiring.txt`。
+  过的 3 条正是「不得改变今天行为」的钉（空账本早退、交易所查询失败 fail-open、`CapitalManager` 无锁 API 的事实锚点）。
+- 改后定向：新例 18/18 ＋ `test_p2_defensive_regressions`/`test_order_executor_metrics`/
+  `test_fill_quantity_correction`/`test_capital_integration` **73 passed**；执行器＋集成族 **177 passed**；
+  `test_ghost_retry_offload` 3 passed。`OrderExecutor.__mro__` 含 `CapitalLockMixin`，
+  五个 helper 全部可达（运行时验证，非静态推断）。
+- 门禁：complexity 重锚 **256,584 LOC / 517 文件**（+136＝新模块 198 − 调用点 62；超长函数集合不变）、
+  architecture PASS（21 包 1 环＝基线）、dependency-guard PASS（反向边 0）、blocking-rest-guard PASS（存量 8，
+  新代码的 `get_open_orders` 仍走 `to_thread`）。
+- 备份 `backup/r95_pre_regress_20261127_003718` **VERIFY OK**（trade_records 809／order_attempts 134,412／
+  orders.db 13,532／active_orders **0**／49 json）→ 提交 `9a653f3` → 全量回归 BelowNormal（00:37:35 起，marker `9a653f3`）。
+
+### 27.6 本轮顺带挖到的两件更大的事
+
+**(1) #420 的根因不是网格，是错误码分类表。** 对照官方 v5 错误码原文：
+`51000`=Parameter {param0} error、`51001`=Instrument ID ... doesn't exist、
+`51006`=Order price is not within the price limit (max buy price/min sell price)、
+`51169`=没有该方向持仓不能 reduce/close，而**真正的限频是 `50011`/`50013`**。
+`_executor.py:323-325` 却把 51000/51001/51006 全标成 `RetryableError.RATE_LIMIT`，
+且 `_handle_submit_failure:1470-1475` 的默认分支对**任何**未列白名单的失败都再 `_retry_order` 一次——
+即「价格越界／合约不存在」这类**重下必败**的委托照样吃满退避重试（3 次上限），
+只放大 REST 压力与 `retry_count` 指标，永不换来成交。修法＝按官方语义重分类＋把确定性业务拒绝并入
+`non_retryable_codes`＋把 sMsg 里的 `max buy/min sell` 解析成币种级价格带缓存（`GET /public/price-limit`
+存在但需要新 REST；从拒绝回执学带＝零额外调用，是本案更优解）。**纯收紧**：交易所已拒的单不可能因重试变成交，
+网格本身每 tick 仍在重新出价（00:05:28 与 00:06:08 同一 clOrdId 两次被拒即证）。
+
+**(2) #425 背书回归的 BelowNormal 一直是空的。** `run_regression_lowprio.ps1` 把优先级设在
+`.venv\Scripts\python.exe` 上，而它是 venv trampoline，真正跑 pytest 的是它 re-exec 的子进程
+`C:\Program Files\Python312\python.exe`（实测 pid 57852 BelowNormal → 子 62272 **Normal**，
+同一命令行）。⇒ 历轮「BelowNormal 背书」实际与实盘同优先级竞争（#141 的实测现象由此解释），
+本轮我手工把 62272 降到 BelowNormal 后，00:39:4x–00:41:52 窗内**事件循环停摆 0 起**（同日前段有 25 起）。
+修脚本（遍历后代设优先级）留到背书窗之后，窗内不动任何文件。
+
+### 27.7 装载窗口与观察项
+
+装载须运营者令。装载后看四件事：① `[CAPITAL_LOCK_WIRING]` 是否出现（出现＝还有一层没解析到）；
+② `_order_locked_amounts` 是否随挂单变非空（指标 `order_executor.locked_capital_usd`>0）；
+③ 首条 `Locked capital discrepancy` WARNING 的 internal vs exchange 差值＝账实不符的真实幅度；
+④ 重启后账本清空时，池侧读数是否仍能触发对账（新触发条件的正证）。
+
+---
+
+## 二十八、第 95 轮收口：#422 背书闭合、#424/#425/#426 登记、#423 危害值更正
+
+### 28.1 背书闭合（三件套，全部照 r93 的坑做）
+
+- 全量回归 `docs/ops/_regression_20261127_003734.txt`：**7655 passed／0 failed／98 warnings／848.26 s**，
+  stderr 原件 0 B。相比 r94 的 7637 条，＋18＝本轮新增 `tests/unit/test_capital_lock_wiring_r95.py` 的用例数，
+  数目对得上才算「新测试真进了集合」。
+- `scripts/ops/py_mutation_guard.py check --marker **docs/ops/_regression_20261127_003734.txt.mutation-marker**`
+  ⇒ **CLEAN，rc=0**（原件 `docs/ops/_r95_mutation_guard.txt`）。两处踩坑实录：① `--marker` 收的是
+  **marker 文件路径**，不是 commit——传 commit 会得到 `FAIL-LOUD 标记缺失 …\9a653f3`，那是工具在说
+  「没有起点」，不是「有改动」；② 取码必须 `-X utf8` 且**不接管道**（`… | tail; echo $?` 拿到的是 tail 的 0）。
+- 自跑反查：跟踪文件中 mtime>STAMP(00:37:35) 的只有 `docs/ops/daily_report_2026-11-26.md`（00:43:51 的 §二十七 追加），
+  **`.py` 计 0**；`git diff 9a653f3..HEAD` 为空 ⇒ 被测树与 marker 提交逐字节相同。
+- 窗内唯一告警＝state-guard 的 `intelligent_agent_state.json<-polluted_not_restored`，即 **#398** 已知的短会话误报，
+  未据此改任何文件。
+
+### 28.2 #422 的资金面定性：本轮把「谁读池」查到底
+
+上一节（§27.4）用「零调用者」证明池 API 不参与钱的决策。本轮补上**属性级**消费者，因为
+`lock_funds()` 改的是 `pool.locked_amount` 字段，只 grep 方法名会漏掉直接读字段的地方：
+
+- `core/capital_manager.py:59`（`available = total − used − locked`）与 `:66`（utilization）是**池自己的属性**，
+  实盘无人调用（`get_total_available(` 零调用者，本轮复核）。
+- 读 `locked_amount` 字段的地方只有两处：`core/capital_manager.py:2251` 的 `_check_utilization_anomaly()`
+  （纯告警文本：LOW/HIGH 利用率提醒，不下单、不设闸）与 `to_dict()` 报表。
+- `decision/rl_agent.py:508` 与 `kernel/capital_utilization_engine.py:887` 的 `utilization_rate` 来自
+  `UtilizationSnapshot`（`kernel/capital_utilization_engine.py:382`，由 total_equity／used_margin／available 算出），
+  **与 `CapitalPoolController` 的池无关**；`StateEncoding` 两个构造点（`decision/rl_agent.py:493`、
+  `orchestration/quant_agi_orchestrator/_action_dispatch.py:946`）都不取池字段。
+
+结论保持：**修 #422 不改任何一单的大小、不改任何一道闸**，改的是「账上是否记得哪些挂单占着钱」。
+唯一可见的文本变化＝`[CapitalUtilization]` 告警里的 `locked=` 从此可能是非零（以前恒 0，是假的）。
+
+### 28.3 新登记三件（均未修）
+
+**#424＝私有 WS 的 orders 推送在实盘全丢。** `core/okx_client.py:2880` 订阅 `{"channel":"orders","instType":"SWAP"}`，
+`:3356` 处分发进 `_dispatch_order_callback`（`:3378`），而该函数要求 `self.order_callback` 非空——`order_callback`
+在 `:201` 初始化为 `None`，全仓只有 `run_local.py:46` 与 `scripts/run_local.py:43` 会赋值，**实盘 `main.py` 链上没人赋**。
+后果＝成交确认只剩轮询节拍，这也是 #423 那个「裸仓」窗口的直接机制。修法属读侧接线，不碰下单，但会**改变成交探测时序**，
+须红证。
+
+**#425＝历轮「BelowNormal 背书」其实没降优先级。** `scripts/ops/run_regression_lowprio.ps1` 里
+`$pi.PriorityClass='BelowNormal'` 设的是 venv 的 trampoline 进程；真正跑 pytest 的是它 re-exec 的
+base 解释学子进程（`C:\Program Files\Python312\python.exe`），仍是 Normal。本轮实测：父 57852／子 62272 同 cmdline，
+手工把 62272 设 BelowNormal 后，**窗内事件循环停滞 0 次**（此前当日累计 25 次）。这解释了 #141 当年「回归期间实盘卡顿」的
+测量，也说明以后每轮背书都得**显式设到后代进程**。脚本改动留到窗后（窗内不动任何文件），本轮未动。
+
+**#426＝`orders.filled_quantity` 对成交行结构性为 0。** 普查（`data/orders.db`，13,532 行）：
+`status='filled'` 共 1,748 行，其中 **1,325 行（75.8 %）`filled_quantity=0`**；今日 9 笔 filled 里 7 笔为 0。
+机制＝`_order_tracking.py:927` 交给 `_persist_order_terminal` 的是内存里的 `order_info`，而全仓**没有任何一处**写
+`order_info["filled_quantity"]`（`:204` 只写 `filled_price`），于是 `_dependency_setup.py:131` 的
+`float(... or ... or 0)` 把「未知」塌成 0 写进列——顺带违反 #206 自己定的规矩（None＝本次不携带，不得覆盖原值）。
+消费者普查＝只有 `scripts/ops/_probe_r50_*`、`_inspect_20261119_*` 这类取证脚本，**不在资金路径**，
+所以它是「举证面失真」而不是「钱算错」。修法＝在成交分支把 `accFillSz` 经 `#212` 的张→币换算写入
+`order_info["filled_quantity"]`，并把 `or 0` 改成 `None` 保持。
+
+### 28.4 #423 的危害值更正（作废 22.5 s 那个读数）
+
+台账 r94 行写的是「成交→SL 落交易所 **22.5 s 裸仓**」。本轮把 `orders.db` 与日志对齐后，正确的读数是：
+
+- 00:04:29 SUI-USDT-SWAP buy limit（`…scal`，0.6644）落 INIT → **00:05:22 终态落盘**（`update_time`，即本地探测到成交）；
+- 00:05:22.362 `place_conditional_order` TP 0.6843（`algoClOrdId=takeprofitSUIUSDTSWAPlong0684372`）→ 00:05:25 `Take profit placed`
+  → 00:05:28.247 `Validated take_profit … active on exchange`；
+- 00:05:28.910 `place_conditional_order` SL `slTriggerPx=0.6427`（`algoClOrdId=stoplossSUIUSDTSWAPlong0642772c6`）。
+
+⇒ **本地探测到成交 → 保护挂上 ≈ 6 s**，不是 22.5 s；22.5 s 是整笔 `execute_order` 的耗时，被误当成裸仓窗口。
+00:05:33 那条 `Restored missing SL` 是心跳在**确认**，不是首次挂单（同日 ETH 00:24:38 成交→00:24:56 同理 18 s，
+仍远小于 22.5 s 的指控）。诚实的边界：因为 **#424** 推送丢失，「真实成交时刻」本地无法确证，
+所以裸仓窗口的**下界**是 6 s、真值只能落在 `[交易所成交时刻, 6 s + 探测延迟]` 区间内——要钉死它得先接上 `order_callback`。
+今日全天 `TP/SL deferred` 2 条／`TP/SL flushed` 0 条，说明延后载荷那条路当日没有承担保护职责（保护都由
+`conditional_order_manager` 心跳与成交分支挂上），这一点也支持把 #423 从「资金安全级」下调为「时序效率级」。
+
+### 28.5 装载窗口（未做，等运营者令）
+
+`_order_tracking.py` 的成交分支不动，装载后按 §27.7 四项验证，但把证明逻辑说清楚，免得下轮误读：
+
+1. **静默＝成功**：三个失败分支现在都会打 `[CAPITAL_LOCK_WIRING]`（节流 300 s），修前的失败是**必然发生且无声**的，
+   所以「有出单且该词 0 次」本身就是正证。
+2. 指标 `order_executor.locked_capital_usd`（`execution/order_executor/_signal_handling.py:580`，
+   经 `monitoring/metrics_collector` 落 `data/metrics_latest.json`）今日 51 个样本**全为 0**＝修前基线。
+   ⚠ 该量表约 60–75 s 采一次，而挂单只活 10–50 s，存在**采样混叠**：修后仍可能读到 0，
+   所以它不能作为「装载失败」的证据，只能作为命中时的正证。
+3. 首条 `Locked capital discrepancy` WARNING 的 internal vs exchange 差值＝账实不符真实幅度（可能长期不出现，
+   出现才有信息）。
+4. 重启后账本清空、池有残留时新触发条件是否真的走到对账（`_capital_lock.py:166`）。
+

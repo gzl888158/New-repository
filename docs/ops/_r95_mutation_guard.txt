@@ -1,0 +1,1 @@
+[py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-11-27T00:37:35 commit=9a653f3）

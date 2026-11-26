@@ -618,17 +618,27 @@ boot 后 32 分钟：委托 **0 笔**，拒单 47 条 **100 %** 落在
 
 - 13:18:28 `[CLOCK-SKEW] 偏移刷新失败，沿用上一次读数`：`SSLError ... /api/v5/public/time
   (UNEXPECTED_EOF_WHILE_READING)`（代理链路抖动，与 #397/#400 同源）。
-- 刷新失败本身不致命——致命的是**读数超龄之后 `ticker_freshness()` 走 `basis=measurement_failed`
-  分支退回裸本机比较**（`utils/clock_skew.py:313-325`），而本机时钟此刻快 **+13.4 s**
-  （盘上 `data/clock_skew_status.json`：12:28 12,340 → 13:28 13,406 → 13:38 13,002 ms，在漂）。
+- 机制（13:5x 二次取证更正了首稿的「读数超龄」说法）：**不是超龄**——`TRADING_MAX_AGE_S=6h`、
+  `DEFAULT_MAX_AGE_S=24h`，10 分钟前的读数远未过期。真机制是 `measure_once(persist=True)` 在失败分支
+  照样落盘（`utils/clock_skew.py:188-191`），把那份好读数**覆盖成 `skew_ms: null` + `error`**，
+  读侧据此判 `STATE_FAILED` ⇒ `_offset_decision` 返回 `basis="measurement_failed"`、`offset_s=0`
+  （`utils/clock_skew.py:216-221`）⇒ `ticker_freshness()` 退回裸本机比较（`:313-325`），而本机快 **+13.4 s**
+  （盘上 `data/clock_skew_status.json`：12:28 12,340 → 12:38 11,925 → 13:28 13,406 → 13:38 13,002 ms，
+  70 min 净漂 +662 ms、抖动 ±740 ms——**这就是「复用旧偏移」方案的误差预算**）。
 - 后果：`age=15.9s > 15.0s`、`age=16.2s > 15.0s` 这类**看着像行情迟到、其实是尺子没补偿**。
   13:19:30–13:28:32 共 **34 条** `Ignoring stale ticker`（`clock_basis=measurement_failed`，
   今日该 basis 仅此 34 条），覆盖 BTC/ETH/SUI 的现货与合约；13:28:32 刷新成功后自动归零。
+- **登记 #403-b（同一处的文案说谎）**：`orchestration/scheduler/_monitoring.py:558` 打的是
+  「偏移刷新失败，**沿用上一次读数**」，而 `utils/clock_skew.py:190` 的 `persist=True` 已经把盘上
+  那份读数替换成 `skew_ms=null` 的错误记录——日志与磁盘不一致，事后取证会误判「旧偏移还在用」。
+  模块 docstring（`_monitoring.py:537-541`）也写的是「不抹掉旧读数（会写 error 记录）」，
+  括号里的实现恰恰就是抹掉数值、只留 error。**本轮只登记不改**（改它＝改降级方向，须签字）。
 - 方向是 fail-closed（宁可丢行情不乱下单），但代价是整段行情失明；**修它=改降级方向＝须签字**。
-  候选修法（推荐前者，均不改任何标称阈值）：
-  ① **有界沿用**：读数超龄但 ≤ N 个刷新周期时仍按旧 offset 补偿，basis 记
-     `stale_offset_applied` 并告警；实测漂移 ≈1 s/30 min，取 N=3（1,800 s）引入的误差 ≤2 s。
-  ② 超龄时把阈值按 `|last_skew|` 加宽（等于放宽，不推荐）。
+  候选修法（推荐①，均不改任何标称阈值）：
+  ① **失败时保留上一次的好 `skew_ms`**（读-改-写），读侧把「有 error 但 skew 仍在 N 个刷新周期内」
+     判成 `basis="stale_offset_applied"` 继续补偿并告警；N=3（1,800 s）时由 662 ms 净漂＋740 ms
+     抖动给出的误差 ≤1.5 s ⇒ 15 s 门实际 ≥13.5 s，而不是今天的 ~2 s。
+  ② 失败时把阈值按 `|last_skew|` 加宽（等于放宽，不推荐）。
 - 根因侧仍是那件交回运营者的事：OS 时钟没同步（`W32Time` 非提权起不来）。**修好 OS 时钟，
   #403 的杀伤力立刻从 13 s 降到 0**——这也是 #392 带符号尺要保护的场景。
 

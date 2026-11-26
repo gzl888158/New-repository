@@ -384,7 +384,7 @@ main.py:413 <module> → runners.py:194 run → core/okx_client.py:_make_request
 | --- | --- | --- |
 | 1 信号生成依次过全部风控闸门 | **成立** | 漏斗按 `signal_processor → regime_gate → threshold → risk_gate → strategy_priority → decision_validation → pnl_projection → capital_allocation` 分层记因，今日 1 939 条拒绝每条都有 `gate/reason` |
 | 2 其余闸门全过 → 进 L0 熔断判断（窗口／入队＋告警／#386 rid 同源／#375 proof） | **代码成立、实盘未取样** | boot 12:28:15 `[AUTHZ-CHAIN] L0 授权链路接线完成 window=有 queue=有 alerts=有`，12:28:17 循环以 5.0 s 起；因 L0 自 08:40 起 `enabled=false`（运营者解除令），队列 `signal_deferred/signal_deferred_state` 今日 **0 条**、`kill_switch_toggle` 末条仍是 08:40:39 `applied:proof_verified` |
-| 3 同步监测仲裁状态：breakout→趋势、退出→spot_grid | **机制与「拦」的一半已接线；「换」的一半没接（#391）** | 已接：`core/_agent_signal_checks.py:205-213` 用**子串**判定（`"grid" in "spot_grid"` 为真）⇒ 现货网格在强趋势/高波动/breakout 下确实被拒，今日 `spot_grid` 的 `gate=regime_gate` 拒绝 **34 条**（02:03–05:29）；`grid/scalping/trend` 配 `enabled: 'auto'` ⇒ `risk/adaptive_controller.py:965 _auto_strategy_active` 会读仲裁激活位。没接：`core/_agent_market.py`／`core/intelligent_agent.py:192` 的仲裁词表**根本没有 `spot_grid`**（只有 `{grid,trend,scalping,arbitrage}`），且 `core/capital_adaptive_allocator.py:182` 在 `focus_strategy` 显式时把候选集钉成 1 个 ⇒ 详见第十四节 |
+| 3 同步监测仲裁状态：breakout→趋势、退出→spot_grid | **机制与「拦」的一半已接线；「换」的一半没接（#391）** | 已接：`core/_agent_signal_checks.py:207-213` 用**子串**判定（`"grid" in "spot_grid"` 为真）⇒ 现货网格在强趋势/高波动/breakout 下确实被拒，今日 `spot_grid` 的 `gate=regime_gate` 拒绝 **34 条**（02:03–05:29）；`grid/scalping/trend` 配 `enabled: 'auto'` ⇒ `risk/adaptive_controller.py:965 _auto_strategy_active` 会读仲裁激活位。没接：`core/_agent_market.py`／`core/intelligent_agent.py:196` 的仲裁词表**根本没有 `spot_grid`**（只有 `{grid,trend,scalping,arbitrage}`），且 `core/capital_adaptive_allocator.py:181` 在 `focus_strategy` 显式时把候选集钉成 1 个 ⇒ 详见第十四节 |
 | 4 切换／放行／下单／拒绝全部落 `control_audit.jsonl` | **半成立（登记 #401）** | 现有出口只覆盖 L0 与队列：`authorization_window_issue/_revoke`、`signal_deferred(_state)`、`kill_switch_toggle`、`risk_gate_reset`；文件今日仅 **14 行**（13＋1），最后一条 08:40:39，boot 后 **0 行**。**没有**任何逐信号审计 |
 | 5 窗口超时立即停消费队列＋重启 L0 阻断 | **成立** | `orchestration/scheduler/_authorization_chain.py:177-184`：`was_active and not active → _lapse_rearm()`，且 `if not active: return` 早于 `q.due()` ⇒ 非激活态根本不取队列；`q.due()` 再把 `age > max_age` 的条目当场判 `expired`（旧信号不能靠窗口打开那一刻的结论下单） |
 
@@ -417,13 +417,13 @@ main.py:413 <module> → runners.py:194 run → core/okx_client.py:_make_request
 
 断点有两处，都不在仲裁逻辑里：
 
-1. **配置把聚焦点钉死成单元素列表**：`core/capital_adaptive_allocator.py:182`
+1. **配置把聚焦点钉死成单元素列表**：`core/capital_adaptive_allocator.py:181`
    `explicitly_focused = self._focus_strategy and self._focus_strategy != "auto"`，
    `config.yaml:1099 focused_allocation.focus_strategy: spot_grid` ⇒ `enabled = [focus_strategy]`，
    `_enabled_strategies()`（那个按 `strategy_priority` 与各自 `enabled` 过滤的多策略入口）**永不调用**。
    于是三个轮换函数 `:332 / :375 / :330`（slippage／regime／unproductive）都只剩
    `return remaining or eligible` 这一条出口恒等回落——**代码全在，输入集合长度恒为 1**。
-2. **在焦策略根本不在仲裁词表里**：`core/intelligent_agent.py:192-196` 的
+2. **在焦策略根本不在仲裁词表里**：`core/intelligent_agent.py:196-196` 的
    `_strategy_weights/_strategy_active` 只有 `{grid, trend, scalping, arbitrage}`；
    `config.yaml` 里 `spot_grid / ema_trend / donchian_breakout = enabled: true`（硬开），
    只有 `grid / scalping / trend = 'auto'`。⇒ `active.get("spot_grid", False)` 永远取不到，

@@ -768,3 +768,119 @@ if regime_str != prev_regime:                              # ← 对没有条目
 **装载计划**：`2b64de3` 的背书全量回归 **14:02:55** 起跑（BelowNormal，`docs/ops/_regression_20261126_140254.txt`）；
 `965f564` 那份只作「结构无回归」的历史证据保留。背书 0 failed＋守卫 CLEAN＋分母复核通过后，
 经运营者确认再走 backup→stop→ledger-rotate→start 一次装载。
+
+## 十七、#399 修法设计（**只有设计与取证，未写一行 `.py`，须签字**）
+
+**为什么排在最前**：这是当前唯一「实盘资金」级敞口。`data/trading.db` 此刻仍有 **1 笔 `status='open'`**
+＝`ETH-USDT / long / 0.01 / 1702.18`（现货，12:08:19 成交，名义 ≈17.02 USDT ≈ equity 29.45 的 **58 %**），
+而交易所侧对它的保护单数量是 **0**。裸仓的唯一下行防线是 `strategies/spot_grid_strategy.py:1123-1143`
+的**进程内**软件止损（ATR→fallback `sl_pct=0.08`）＋9 层卖出网格——**引擎进程一死（或被停）即无人接管**。
+
+### 17.1 三段断点（逐条读过，14:1x，运行码 `57a0351`）
+
+| 环节 | 位置 | 现状 | 单独修的后果 |
+|---|---|---|---|
+| 尺子 | `core/conditional_order_manager.py:199-230` | `_get_net_position_for_symbol` 只调 `get_positions()`（衍生品持仓接口），现货对匹配不到 ⇒ 走到 `:229 return 0.0`，**不是 `None`** | 0.0 与「查询失败 None」语义相反：调用方把「尺子看不见现货」当成「确实没仓」 |
+| 消费 | 同文件 `:781-794`（SL）、`:940` 附近（TP） | `if net_pos < quantity: quantity = net_pos` → `if quantity <= 0: ... 跳过注册` | 即便尺子修好，这两处仍会把量校成 0（12:08 的两条 `#219 ... 净仓 0.0 < 层尺寸` 日志即此） |
+| 写侧 | `core/okx_client.py:2422-2426` | `is_spot = "-SWAP" not in symbol` ⇒ 直接 `logger.warning("Conditional orders are not supported for spot trading")` + `return None` | 前两段全修好也下不出单——本条是硬拒，且**这句话本身与 OKX v5 现状不符** |
+
+⇒ 三段必须同一批改；少任一段＝仍零保护。补两条取证边界（避免把结论说过头）：
+① 全仓 grep 无 `attachAlgoOrds` 实现 ⇒ 「随下单附带 TP/SL」这条路从未存在；
+② **读侧/撤侧其实早就认识 `oco`**——`core/okx_client.py:2586` 与 `dashboard/ops_data_routes.py:293`
+都在 `("conditional","oco","trigger","move_order_stop")` 四类里枚举算法单并过 `is_own_algo_id`／`own_algos` 归属过滤，
+但**没有任何生产调用点把 `algo_type="oco"` 传进 `_place_conditional_order`**（默认 `"conditional"`，另一支是 `"move_stop"`）
+⇒ A3 的「按归属安全撤单」已现成，缺的只有「下得出单」和「一条 algoId 盖两条腿的登记形状」。
+
+### 17.2 交易所能力（14:1x 复核官方 v5 文档原文，非推测）
+
+| 事实 | 出处口径 | 对本设计的约束 |
+|---|---|---|
+| `POST /api/v5/trade/order-algo` 的 `tdMode` 支持 `cash`（非保证金＝现货），`ordType` 含 `oco`（one-cancels-the-other）与 `conditional` | 文档 `tdMode`: "Non-Margin mode `cash`"；`ordType` 枚举含 `oco` | 现货**能**挂独立于父单的 TP/SL；现注释那句「not supported」是过时判断 |
+| 与父单无关的 TP/SL 走 `order-algo`；`attachAlgoOrds` 只在父单成交后生效，且**不支持** market buy(`tgtCcy=base_ccy`)／market sell(`tgtCcy=quote_ccy`) | 文档 Place order 段注 1/2 | 不能用「下单时附带」这条捷径；必须在**成交后**补挂，`order-algo` 是唯一路径 |
+| `closeFraction=1`（整仓平掉）**仅适用 FUTURES/SWAP** | 文档 `closeFraction`: "only applicable to `FUTURES` or `SWAP`" | 现货必填 `sz`，得自己算量并取整 |
+| 现货卖单 `sz` 默认以 **base_ccy** 计（买单默认 quote_ccy） | 文档 `tgtCcy`: "Default is `quote_ccy` for buy, `base_ccy` for sell" | 卖 0.01 ETH 就填 `sz="0.01"`，无需 `coin_to_contracts`（那是 swap 的张数换算，`:2429`） |
+| `tpOrdPx`/`slOrdPx` = `-1` ⇒ 触发后市价 | 文档 "If the price is `-1`, take-profit will be executed at the market price." | 与 swap 现路径 `:2470-2478` 同口径，不引入新行为 |
+| `algoClOrdId` ≤32 位字母数字 | 文档 `algoClOrdId` | 归属标签必须走它，接 `kernel/algo_order_scope.py` 的自有判据 |
+
+### 17.3 A案设计（3 个改动点，全在写侧；不改任何阈值/超时/配置）
+
+1. **A1 尺子改接现货现金**（读侧）：`_get_net_position_for_symbol` 加现货分支，复用**已存在且有测试**的
+   `kernel/spot_holdings.py`（`is_spot_symbol` / `spot_base_currency` / `fetch_spot_holdings` / `spot_quantity_held`）——
+   也就是今天每 ~15 s 把这笔仓从「幽灵」里救回来的那把尺。**`None`（尺子坏）与 `0.0`（真没仓）的分工保持不变**，
+   失败仍然 fail-closed 跳过注册。
+2. **A2 现货写侧改单请求 OCO**：spot 分支不再 `return None`，构造
+   `{"instId","tdMode":"cash","side":"sell","ordType":"oco","sz","tpTriggerPx","tpOrdPx":"-1","slTriggerPx","slOrdPx":"-1","algoClOrdId"}`，
+   `sz` 按现货 stepSz **向下**取整（与 swap `:2435 round_up=False` 同向，宁少卖不超卖）。
+   **刻意不沿用 swap 的「TP、SL 各一张 conditional」**：现货无 `reduceOnly` 语义，两腿各自触发＝重复卖出或下单失败；
+   OCO 的「一撤另一」正是现货要的语义。
+3. **A3 登记与生命周期**：一张 algoId 盖两条腿 ⇒ `ConditionalOrderManager` 现在的 `_active_orders`（TP/SL 分开记、
+   分别撤）要能表达「同一单的两侧」；撤/换一律先过 `kernel/algo_order_scope.own_algos`，只碰带我们 `algoClOrdId` 标签的；
+   `#144` 那套读回缺口在这条路上必须一次做对（挂完就回读确认，别只信 200）。
+
+### 17.4 明确排除的做法
+
+- **B：只加强软件止损**（引擎退出前强制平仓／把止损持久化后由别的进程跑）——被 SIGKILL、断电、OOM 时同样裸仓，
+  等于没解决；且给停栈链塞进一条市价下单路径，风险大于收益。
+- **C：手工给这笔 0.01 ETH 补一张保护单**——违反「绝不动 bot 未下的单」（`okxqt` 归属律），
+  造的账外单还会与 spot_grid 的 9 层卖出网格形成双卖；**不做**。
+
+### 17.5 三个签字点（确认后才写码）
+
+| 签字点 | 为什么必须问 |
+|---|---|
+| 新增一条**现货下单**路径 | 资金面写操作，历史上任何新下单路径都要单独签字 |
+| `algoClOrdId` 词表（拟 `okxqt` + `spotoco`，≤32 字符）＋ `kernel/algo_order_scope.py:20 ALGO_OWN_PREFIXES` 增项 | 归属判据一旦写歪，轻则清不掉自己的单，重则误撤用户条件单 |
+| OCO 与网格卖出层的互斥规则 | 最危险的双卖窗口：卖出层成交后 OCO 仍在场＝下一层会被同价再卖一次；拟「层成交即撤 OCO，撤成再挂下一层」，需认可 |
+
+### 17.6 改前红证计划（写码前先立，遵 #236 与红-绿次序）
+
+夹具＝`trade_records` 一笔现货 `status='open'` ＋ `spot_holdings` 返回该 base 量 ＋ `okx_client` 网络层替身。
+改前必须为红的三条断言：
+① `_get_net_position_for_symbol("ETH-USDT","sell")` 现值 `0.0`（应为现金尺给的 0.01）；
+② `_place_conditional_order("ETH-USDT", ...)` 现返回 `None`（应发出 `ordType="oco"` 请求并落登记）；
+③ 写侧从未构造过 OCO：`_place_conditional_order` 的 body 里 `"ordType"` 只会是 `conditional`/`move_stop`
+（生产调用点无人传 `algo_type="oco"`），且 spot 分支在进入 body 构造前就 `return None`。
+
+## 十八、装载后观察窗续（14:1x，运行码仍是 `57a0351`，全程只读）
+
+### 18.1 #394 判定：**实盘证实，可关闭**
+
+| 窗口 | `trading_gate_closed` 漏斗行 | 落在哪一层 |
+|---|---|---|
+| 装载前（00:21:07 起，旧码 `7d07e3e`） | 49 | **全部** `gate=pnl_projection reason=...:bear_case_threshold`＝因果错位 |
+| 装载后（12:49:21 起，`57a0351` 含 #394） | 7 | **全部** `gate=execution_gate reason=...:patrol_api_failed`；旧标签 0 条 |
+
+拆分前后同一件事（巡逻拉不通⇒停单）不再被读成「PnL 预测走熊」，词表改动本身零阈值变动。
+`services/signal_processor.py:490-506` 的前缀表把 `execution_unavailable` 排在第一支，实测生效。
+
+### 18.2 装载后漏斗 159 行的分布（#391 的现场证据继续加长）
+
+| 层/原因 | 条数 | 归属 |
+|---|---|---|
+| `capital_allocation / capital_focus_strategy_not_focused` | 69 | #391：焦点恒为 `spot_grid`，其余策略在仲裁眼里不存在 |
+| `capital_allocation / capital_focus_symbol_not_focused` | 41 | 同上（只放行聚焦币） |
+| `decision_validation / decision_validation_invalid` | 40 | **全部含 `NOTIONAL_TOO_SMALL`**＝#396 的另一层投影（见 18.3） |
+| `execution_gate / trading_gate_closed:patrol_api_failed` | 7 | #397 |
+| `regime_gate / trend` | 2 | 既有按设计拦截 |
+
+### 18.3 #396 复现两次，并量出「三把尺三种答案＋一条先后次序错」
+
+14:05:22 ARB-USDT-SWAP 与 14:07:07 XRP-USDT-SWAP 各一笔 `trend_entry` 写成 INIT 后被执行层拒；
+同一条链在三个位置对「名义额」给出三个不同答案（14:0x 逐行取证）：
+
+| 位置 | 读数 | 之后发生了什么 |
+|---|---|---|
+| `orchestration/scheduler/_risk_monitor.py:199`（`_compute_unified_position_size`） | `below_min_notional: 0.0000 < 5.00` | **只记 DEBUG，没拦住**：5 s 后仍写出 INIT |
+| `services/signal_processor.py:1132`（决策校验器） | 代码 `NOTIONAL_TOO_SMALL` 今日 56 次出现（33 单独＋13 伴 churn＋10 伴方向连发＋4 三者） | 拦下了，但漏斗只写 `decision_validation_invalid`，把码丢了 |
+| `execution/order_executor/_executor.py:618` | `Rejected micro-trade: notional=1.63 / 2.02 < min=5.00` | 烧掉订单槽→写 INIT→落 `rejected`＝#395 在途残留的来源 |
+
+⇒ #396 的正确修法不变（信号阶段只读预检＋漏斗按原因拆桶），但**新增一条次序结论**：
+sizing 已经算出 0.0000 却仍允许下游下单，说明「预检」缺的不是尺子，是把 sizing 的拒绝变成硬闸。
+今日委托 101 笔＝100 `rejected` + 1 `filled`；装载后新增 2 笔，死因均为微单名义额，**无一笔与新鲜度有关**（#392/#362 继续成立）。
+
+### 18.4 登记 #407（未修）：决策校验的码在漏斗里丢了
+
+`decision_validation_invalid` 是今日装载后第二大拒绝桶（40 条），但漏斗只记桶名；
+真码只存在于同一时刻的 WARNING 行（`services/signal_processor.py:1132` 的 `[e.code for e in validation_errors]`），
+举证面（`scripts/export_evidence.py`／漏斗汇总）读不到 ⇒ 与 #394 同族的因果错位：**看板说「决策无效」，实况是「钱太小」**。
+修法＝`reason` 带上码（`decision_validation:notional_too_small` 等），纯读侧词表，不动任何阈值。排在 #396 之后。

@@ -515,6 +515,33 @@ class SignalProcessor:
                 return layer, reason
         return "signal_processor", reason
 
+    # ── #407：决策校验拒绝词带码（纯读侧词表，阈值零改动）──
+    @staticmethod
+    def _decision_validation_reason(validation_errors) -> str:
+        """把校验错误码编入拒绝词：`decision_validation:notional_too_small[,code…]`。
+
+        #407：此前漏斗/死信/DECISION_REJECTED 只记桶名 `decision_validation_invalid`，
+        真码只在同刻 WARNING——举证面读不到（看板说「决策无效」，实况「钱太小」）。
+        码按首见顺序去重、小写；无码可编时回退原桶名，拒绝行为不变。
+        """
+        codes = []
+        for err in validation_errors or []:
+            code = str(getattr(err, "code", "") or "").strip().lower()
+            if code and code not in codes:
+                codes.append(code)
+        if not codes:
+            return "decision_validation_invalid"
+        return "decision_validation:" + ",".join(codes)
+
+    def _reject_invalid_decision(self, signal_dict: Dict[str, Any], strategy_name: str,
+                                 symbol: str, validation_errors) -> str:
+        """决策校验拒绝统一出口：警告行保持原样，拒绝词带码，漏斗/事件/死信同源（#407）。"""
+        logger.warning(f"Decision validation failed for {strategy_name} {symbol}: {[e.code for e in validation_errors]}")
+        reject_reason = self._decision_validation_reason(validation_errors)
+        self._publish_decision_event(signal_dict, EventType.DECISION_REJECTED, reject_reason)
+        self._push_dead_letter(signal_dict, reject_reason)
+        return reject_reason
+
     def _publish_decision_event(self, signal_dict: Dict[str, Any], event_type: EventType,
                                 reason: str = ""):
         """发布决策层正向事件（DECISION_VALIDATED / DECISION_APPROVED / DECISION_REJECTED）。
@@ -1121,9 +1148,7 @@ class SignalProcessor:
             validation_result, validation_errors = await self._decision_validator.validate(decision)
 
             if validation_result.value == "invalid":
-                logger.warning(f"Decision validation failed for {strategy_name} {symbol}: {[e.code for e in validation_errors]}")
-                self._publish_decision_event(signal_dict, EventType.DECISION_REJECTED, "decision_validation_invalid")
-                self._push_dead_letter(signal_dict, "decision_validation_invalid")
+                self._reject_invalid_decision(signal_dict, strategy_name, symbol, validation_errors)
                 return
             elif validation_result.value == "warning":
                 logger.info(f"Decision validation warnings for {strategy_name} {symbol}: {[e.code for e in validation_errors]}")

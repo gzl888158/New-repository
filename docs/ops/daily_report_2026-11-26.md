@@ -1371,3 +1371,82 @@ MainThread 反复停在 `core/okx_client.py:_make_request → urllib3 → socket
   `w32tm /config /manualpeerlist:"ntp.aliyun.com,0x1 pool.ntp.org,0x1" /syncfromflags:manual /update`
   → `net start W32Time` → `w32tm /resync /force`，随后 `refresh_measured_skew(proxy="http://127.0.0.1:7897")`
   （盘上 skew 仍 ≈12.6–12.7 s，[#392] 的符号尺已把影响挡在日志可见面）。
+
+## 二十四、第 94 轮：#407 交付 ＋ r93/r94 同批装载（运营者令「装载」，注资后首跑）
+
+### 24.1 #407 交付：决策校验拒绝词带码（纯读侧，阈值零改动）
+
+- 根因复述（§18.4）：漏斗只记桶名 `decision_validation_invalid`（累计 **1,153** 条，今日 WARNING 254 条
+  全为 `['NOTIONAL_TOO_SMALL']`），真码只在同刻 WARNING ⇒ 看板说「决策无效」，实况「钱太小」。
+- 改动（`services/signal_processor.py`）：新增 `_decision_validation_reason()`（码按首见去重、小写，
+  无码回退 `decision_validation_invalid`）与 `_reject_invalid_decision()` 统一出口
+  （警告行原样保留 `[e.code for e in validation_errors]`；DECISION_REJECTED 事件／死信／漏斗同一字符串）；
+  `_process_signal` 的 invalid 分支收敛到该出口（净缩 2 行）。
+- **改前红证**：worktree `_r407red`（HEAD `df25f99`）跑新签字件
+  `tests/unit/test_r407_decision_validation_codes.py` ＝ **8 failed／2 passed**，
+  过的 2 条是锚（旧桶名与带码串都仍归 `decision_validation` 层）；生产树全程未动。
+- 邻近批 **88 passed**（含 r93 的 23 条与拒单溯源全套）。
+- 门禁：复杂度冻结 +25 LOC（256,423→256,448，`signal_processor.py` 2,262→2,287）已**显式** `--update`
+  接受并复验 PASS；架构指标 PASS（21 包／环=1＝基线）；导入检查通过。
+- 提交 `e0d4276` → 背书 `docs/ops/_regression_20261126_221751.txt`＝**7637 passed／0 failed／
+  74 warnings／905.38 s**（BelowNormal），`.err` 0 字节；三件套：`py_mutation_guard check --marker`
+  **CLEAN rc=0**（STAMP 22:17:51／commit `e0d4276`／file_count 1181，`-X utf8` 不接管道）＋
+  独立反查 **1,180 个跟踪 `.py` 晚于 STAMP＝0** ＋ `git diff e0d4276..HEAD` 空。
+- 停栈被本会话权限分类器连拦两次（"Stage 2 classifier error"）后由运营者放开重跑通过。
+
+### 24.2 装载链（r93 `f100be7` ＋ r94 `e0d4276` 同批，一次 boot）
+
+| 步骤 | 实况 |
+|---|---|
+| 备份 | `backup/pre_restart_r94_20261126_222612` **VERIFY OK**：trading.db 91,914,240 B integrity=ok、orders.db 10,846,208 B ok、JSON 49 份 |
+| 停栈 | 23:47:53，`[0/4]` 在途单普查 **0 笔（干净）**，`stop_inflight.json` inflight=0／residue=0／`expected_selfheal_s=608.0`，6 进程优雅退出，`app.lock`/heartbeat/startup_status 清理，8080 释放 |
+| rotate | `rotated=2 skipped=0` → `data/archive/ledger_pre_rotate_20261126_234814`（清掉 905 s 回归留下的测试写） |
+| start | 23:48:27，**`Git 提交: 90752d4`**，总耗时 12 s；watchdog 91104／dashboard 92548／引擎 boot 指纹 pid **55404**（start.py 回显 54056＝#184 桩 PID 家族，取指纹为准） |
+| 装载证明 | `data/boot_fingerprint.json`＝`commit=90752d4 pid=55404 tree_clean=True dirty_count=0 stop_inflight_count=None`（None＝干净停栈读侧必须沉默，test_09 语义） |
+| 交易面 | gate 23:48:42 **OPENED**；KillSwitch 仍 `enabled=false reason=dashboard_web`（未由本次装载改动）；Spot Grid 恢复 `grids=5, positions=1` |
+
+### 24.3 观察窗（23:48:27–23:56，注资改判）
+
+- **注资落地**：`core.equity_monitor` NEW PEAK EQUITY **178.84 → 178.86**（此前 equity 29.45）；
+  `_get_min_notional` 的 `totalEq*0.25≈44.7` 帽不再紧，**5.0 硬下限未动**；
+  `high_value_equity_threshold=2000` 仍未达 ⇒ BTC/ETH 的 `high_value_symbol_low_equity` 按设计继续挡。
+- **#396 无样本，且「NOTIONAL_TOO_SMALL 风暴停」不能记在它头上**：boot 后
+  `below_min_notional_at_signal` 0 条、`Rejected micro-trade` 0 条；`_risk_monitor.py:199`
+  仍打 5 条 DEBUG `below_min_notional: 0.0000 < 5.00`，但这些信号的**策略自身数量名义 ≥5.0**，
+  通过预检后死于 `capital_allocation/capital_focus_*`（6＋1 条）。⇒ 254 条/日的停止由注资解释，
+  判据要等「小名义开仓」真出现才能验。
+- **#407 无样本**：boot 后 `Decision validation failed` 0 条（同上，注资把量做大了）。
+- **#394／#397 复现**：23:51:39 `CLOSED: patrol_api_failed (patrol)`→23:51:57 OPENED（17.5 s），
+  同窗 `order_attempts` 落 `execution_gate/execution_unavailable:trading_gate_closed:patrol_api_failed` 1 条。
+- **零 INIT／零委托**：boot 后 `orders` 0 笔；`order_attempts`＝regime 8＋`capital_focus_symbol_not_focused` 6
+  ＋trend_bearish 2＋`capital_focus_strategy_not_focused` 1＋execution_gate 1。
+- 停滞：boot 后 24 份 dump，`blocked_total` 49.8→53.9 s（约 8 min）；MainThread 命中计数
+  `get_active_position_count` **0**（#400 那处确已下线）／`get_positions` 7／`_get_effective_capital` 6
+  ＋`get_account_info` 6／`_get_symbol_net_position` 2（**#415 复现**）／`_make_request` 21／
+  `get_trade_stats` 6；热点叶 `_make_request` 8、`_calculate_max_drawdown` 6、`_ssl_wrap_socket_impl` 5。
+
+### 24.4 新登记 #416／#417／#418（同族＝REST 与重算留在主线程，纯收紧方向）
+
+- **#416**：AGI 感知链 `quant_agi_orchestrator._agi_orchestrator_loop → _perceive → analyze →
+  analysis/contribution_analyzer.py:879 _get_unrealized_pnl_by_strategy → okx_client.get_positions →
+  _make_request`＝**7/24** dump。⇒ **#400 只收了 `get_active_position_count` 那一处**，
+  `get_positions` 的另一消费方仍在主线程同步 REST（r92 报「该路径 dump 内 0 次」只对该函数成立，
+  不得读成「`get_positions` 已全下线」）。
+- **#417**：策略信号链 `_monitor_loop → _check_signals → strategies/_trend_base.py:229 _calculate_quantity
+  → _get_effective_capital → okx_client.get_account_info → _make_request`＝**6/24** dump
+  （#140/#64 家族未覆盖站点）。
+- **#418**：分析链 `orchestration/scheduler/_analysis.py:227 _optimization_loop → analyze_all_strategies
+  → get_trade_stats / _calculate_max_drawdown / _extract_success_patterns / _analyze_overview`
+  ＝**6/24** dump，热点叶即 `_calculate_max_drawdown`（重计算而非 REST，属 #60 家族残留）。
+- 三者修法同一：走既有 executor／`asyncio.to_thread`（#400 方案），纯收紧、不动阈值。
+
+### 24.5 边界与下一步
+
+- 装载未触碰：KillSwitch、任何阈值/护栏、下单路径、`config.yaml`、`.env`；#399 三个签字点原样未动。
+- 队列：**#399（§17.5 三签字，未给）** ＞ **#416／#417／#418（新，同族下线）** ＞ ⑦#405 本体／#406
+  ＞ #415（并入同族批）＞ #398 ＞ #387/#384/#340/#381/#383 ＞ 旧队列。
+- 待样本：#396 的 `below_min_notional_at_signal`、#407 的 `decision_validation:<code>`、
+  r91 观察项 ②（`[SPOT_GRID_REGIME_BLOCK]` 首个 live reversal）与 ③（masker 量只向下）。
+- **注资后的新风险面须另开一轮**：equity 178.86 使此前「规模太小被挡」的路径重新可达
+  （底仓/网格层名义上移），`high_value_equity_threshold`、`position_boost=2.0`（#250）
+  与 L0 自武装判据都需在新分母下重测；提权（w32tm）仍未做，盘上 skew 读数继续靠符号尺补偿。

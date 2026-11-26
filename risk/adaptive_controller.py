@@ -983,6 +983,11 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
         if self._intelligent_agent is None:
             return 1.0
 
+        # 0. #391 A案：spot_grid 在 config 里硬开（不走 'auto'），步骤 1-3 的 grid 判定
+        #    过去打不到它。仅在已确认 regime ∈ BREAKOUT_REGIMES 时归零，退出即自动恢复。
+        if strategy_name == "spot_grid" and self._spot_grid_regime_blocked(symbol):
+            return 0.0
+
         # 1. 策略永久退出 → 完全无法开单
         try:
             if self._intelligent_agent.is_strategy_exited(strategy_name):
@@ -1011,6 +1016,31 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
             logger.debug(f"Deployability blacklist check error for {strategy_name}: {e}")
 
         return 1.0
+
+    def _spot_grid_regime_blocked(self, symbol: str = None) -> bool:
+        """把 agent 的 regime 谓词接到可部署性上；谓词缺失或异常一律按「不拦」降级。
+
+        「不拦」＝保持改动前行为（可部署性由原有 1-3 步决定），不把 #391 的接线
+        变成新的 fail-closed 零放行路径。证据行节流 60 s，且刻意不用 `[FUNNEL]` 前缀
+        （漏斗计数只由 signal_processor 一个写主产生，否则举证会双计）。
+        """
+        checker = getattr(self._intelligent_agent, "is_spot_grid_regime_blocked", None)
+        if checker is None:
+            return False
+        try:
+            blocked = bool(checker(symbol))
+        except Exception as e:
+            logger.debug(f"_spot_grid_regime_blocked({symbol}) failed: {e}")
+            return False
+        if blocked:
+            now = datetime.now().timestamp()
+            if now - getattr(self, "_spot_grid_block_log_ts", 0.0) >= 60.0:
+                self._spot_grid_block_log_ts = now
+                logger.info(
+                    "[SPOT_GRID_REGIME_BLOCK] strategy=spot_grid gate=regime_gate "
+                    f"reason=spot_grid_breakout_regime symbol={symbol or 'any'}"
+                )
+        return blocked
 
     # ===================== 自动调优 =====================
 

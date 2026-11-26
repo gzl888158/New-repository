@@ -194,7 +194,7 @@ class IntelligentTradingAgent(AgentBlacklistMixin, AgentStrategyLifecycleMixin, 
         }
         # P2-fix-2026-10-12: 初值全 False 强制首跑刷新（原全 True 会在无 regime 数据时全放行——fail-closed）
         self._strategy_active: Dict[str, bool] = {
-            "grid": False, "trend": False, "scalping": False, "arbitrage": False
+            "grid": False, "trend": False, "scalping": False, "arbitrage": False, "spot_grid": False,
         }
         self._last_strategy_switch = datetime.min
         self._strategy_switch_cooldown = 300  # 5分钟冷却

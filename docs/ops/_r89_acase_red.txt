@@ -1,0 +1,58 @@
+# r89 A案（#391）改前红证 2026-11-26 13:26:52：18 failed / 6 passed
+# 通过的 6 条全是「不得改变今天行为」的反向不变式（无证据不拦／其它策略不受影响／默认 symbol），
+# 失败的 18 条才是本次要接的关节。
+    assert "spot_grid" in agent.get_active_strategies(),             f"仲裁词表仍无 spot_grid：{agent.get_active_strategies()}"
+E   assert 'spot_grid' in {'grid': True, 'trend': True, 'scalping': True, 'arbitrage': True}
+    assert view["spot_grid"] == view["grid"] is False
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is True
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is True
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is True
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is True
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert ctrl.get_allocation("spot_grid", symbol="SUI-USDT-SWAP") == 0.0
+E   AssertionError: assert 0.2 == 0.0
+E   AttributeError: 'IntelligentTradingAgent' object has no attribute 'is_spot_grid_regime_blocked'
+    assert inst._get_allocation("SUI-USDT-SWAP") == 0.2
+E   TypeError: SpotGridStrategy._get_allocation() takes 1 positional argument but 2 were given
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestVocabulary::test_initial_vocabulary_contains_spot_grid
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestVocabulary::test_commit_mirrors_grid_verdict_onto_spot_grid
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_blocks_only_the_three_confirmed_regimes[breakout]
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_blocks_only_the_three_confirmed_regimes[breakdown]
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_blocks_only_the_three_confirmed_regimes[reversal]
+FAILED tests/unit/test_r89_spot_grid_arbitration_391.py::TestRegimeBlockPredicate::test_everything_else_does_not_block[range_bound]
+
+=== 追加：装载前红证改用「HEAD 纯净 worktree」重跑（13:5x，零风险取证法）===
+  worktree: E:/新建文件夹/_r89red @ 3cb99a6（生产树未动、生产 venv 复用，取证后已删除）
+  命令: python -X utf8 -m pytest tests/unit/test_r89_spot_grid_arbitration_391.py -q -p no:cacheprovider
+  结果: 18 failed / 7 passed  ← 与首版红证同数（首版靠临时还原原件取证，本次不碰工作树）
+  通过的 7 条全部是「不得改变今天行为」的反向不变式：
+    test_weights_vocabulary_untouched / test_initial_vocabulary_contains_spot_grid(初值键)
+    test_other_strategies_unaffected / test_no_evidence_keeps_today_behaviour(0.20)
+    test_predicate_failure_does_not_break_sizing / test_agent_without_predicate_keeps_behaviour
+    TestSpotGridPassesSymbol::test_default_symbol_still_supported
+  红证的三条主锚（缺即＝没接）：
+    TestRegimeBlockPredicate::* 13 条 → AttributeError: is_spot_grid_regime_blocked
+    TestDeployabilityWiring::test_spot_grid_allocation_zeroed_in_breakout → 0.20 ≠ 0.0
+    TestDeployabilityWiring::test_missing_predicate_on_real_agent_is_reachable → 谓词未定义
+  改动后：25 passed（新增 1 条正向锚）。

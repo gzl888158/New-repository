@@ -362,6 +362,7 @@ class AgentMarketMixin:
         return target
 
     def _commit_strategy_weights(self, symbol: str, now, weights, active) -> None:
+        active["spot_grid"] = bool(active.get("grid", False))  # #391 A案：镜像 grid 判定，硬开的 spot_grid 自此有仲裁通道
         self._strategy_weights = _normalize_weights(weights)
         self._strategy_active = active
         self._last_strategy_switch = now
@@ -391,6 +392,26 @@ class AgentMarketMixin:
                 total = sum(sw.get(k, 0.0) for sw in self._strategy_weights_by_symbol.values())
                 self._strategy_weights[k] = total / n if n > 0 else 0.0
             self._strategy_weights = _normalize_weights(self._strategy_weights)
+
+    def is_spot_grid_regime_blocked(self, symbol: str = None) -> bool:
+        """#391 A案谓词：现货网格在当前**已确认** regime 下是否应停手。
+
+        只认 `services/regime_gate.py:33` 的 `BREAKOUT_REGIMES`（breakout/breakdown/reversal），
+        且只读 `_apply_regime_hysteresis` 已确认的 regime（180 s 确认窗，防噪声跳变）：
+        · 该 symbol 无确认记录 ⇒ False（冷启动/未取证币不新增拦截，行为与改动前一致）；
+        · `symbol=None` ⇒ 任一已确认 symbol 处于该族即 True（供不带币种的调用路径用）。
+        极端 regime（funding_crush 等）不在此拦——那里已由 `_check_regime_compatibility`
+        的 grid 子串规则与紧急路径负责，重复拦会超出签字范围。
+        """
+        try:
+            from services.regime_gate import BREAKOUT_REGIMES
+        except Exception as e:  # 举证/接线失败不得影响交易面
+            logger.debug(f"is_spot_grid_regime_blocked: BREAKOUT_REGIMES unavailable: {e}")
+            return False
+        confirmed = getattr(self, "_regime_confirmed", None) or {}
+        if symbol:
+            return confirmed.get(symbol) in BREAKOUT_REGIMES
+        return any(regime in BREAKOUT_REGIMES for regime in confirmed.values())
 
     def get_active_strategies(self) -> Dict[str, bool]:
         """获取当前活跃策略（全局聚合视图）"""

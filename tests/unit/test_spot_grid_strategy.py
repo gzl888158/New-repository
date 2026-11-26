@@ -834,7 +834,7 @@ class TestDustExposureFirstBuy:
     def _arm_buy(self, s, holdings, price):
         from types import SimpleNamespace
         s._get_effective_capital = lambda: 1000.0   # trading_capital=800
-        s._get_allocation = lambda: 0.2             # base=160 == cap（复现生产形态）
+        s._get_allocation = lambda *a: 0.2           # base=160 == cap（复现生产形态；#391 后带 symbol 形参）
         s._grid_trend_decision = AsyncMock(return_value=SimpleNamespace(allow_new_entry=True, core_ratio=0))
         s._get_current_holdings = AsyncMock(return_value=holdings)
         s._get_available_usdt_balance = AsyncMock(return_value=10000.0)

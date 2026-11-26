@@ -180,10 +180,10 @@ class SpotGridStrategy(PersistentStrategy):
     def set_signal_callback(self, callback):
         self._signal_callback = callback
 
-    def _get_allocation(self) -> float:
+    def _get_allocation(self, symbol: str = None) -> float:  # #391 A案：透传 symbol 才吃得到 per-symbol 仲裁；缺省 None＝旧行为
         if self._adaptive_controller:
             try:
-                return self._adaptive_controller.get_allocation("spot_grid")
+                return self._adaptive_controller.get_allocation("spot_grid", symbol=symbol)
             except Exception as e:
                 # fail-closed: 资金分配查询失败时返回 0，拒绝开仓
                 logger.warning(f"SpotGrid 资金分配查询失败，返回 0（fail-closed）: {e}")
@@ -732,7 +732,7 @@ class SpotGridStrategy(PersistentStrategy):
 
         total_capital = await asyncio.to_thread(self._get_effective_capital)
         trading_capital = total_capital * self.config["trading"]["trading_capital_ratio"]
-        allocation = self._get_allocation()
+        allocation = self._get_allocation(symbol)
         position_limit = tier_settings["position_limit"]
 
         base_position = trading_capital * min(allocation, position_limit)

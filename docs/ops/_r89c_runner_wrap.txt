@@ -1,0 +1,29 @@
+[py-mutation-guard] STAMP 2026-11-26T14:02:55 files=1171 commit=2b64de3
+exit= priority=BelowNormal hasexited=True
+
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\sqlalchemy\engine\default.py:941: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: clock_skew_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_clock_skew_freshness_r86.py::test_fresh_ticker_survives_fast_local_clock
+FAILED tests/unit/test_clock_skew_freshness_r86.py::test_client_server_fresh_compensates_skew
+FAILED tests/unit/test_clock_skew_freshness_r86.py::test_client_pre_cache_hit_no_longer_blocks_fresh_ws_ticker
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_live_ledger_evidence_surface_is_closed
+FAILED tests/unit/test_r49_ledger_row_gate_217.py::test_299_outside_scope_is_reported_while_staying_green
+=========== 5 failed, 7559 passed, 70 warnings in 794.24s (0:13:14) ===========
+SUMMARY: =========== 5 failed, 7559 passed, 70 warnings in 794.24s (0:13:14) ===========
+REGRESSION-FAILED

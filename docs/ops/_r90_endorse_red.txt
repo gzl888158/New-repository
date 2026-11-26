@@ -1,0 +1,40 @@
+# r90 背书红证（2026-11-26 14:2x，改码前）
+
+## 0. 背书回归本体（_regression_20261126_140254.txt，794.24s）：5 failed / 7559 passed
+   隔离复跑同一批 6.87s 同样 5 failed ⇒ 确定性，不是全量跑串扰
+
+=========================== short test summary info ===========================
+FAILED tests/unit/test_clock_skew_freshness_r86.py::test_fresh_ticker_survives_fast_local_clock
+FAILED tests/unit/test_clock_skew_freshness_r86.py::test_fixture_anchor_must_age_with_real_clock
+FAILED tests/unit/test_clock_skew_freshness_r86.py::test_client_server_fresh_compensates_skew
+FAILED tests/unit/test_clock_skew_freshness_r86.py::test_client_pre_cache_hit_no_longer_blocks_fresh_ws_ticker
+================== 4 failed, 19 passed, 3 warnings in 3.77s ===================
+
+## 1. 算术证明（夹具日历炸弹 #408）
+NOW anchor      = 1795651287.0 = 2026-11-26 08:01:27
+real now        = 1795673923.3 = 14:18:43
+fixture age     = 22636.3 s   TRADING_MAX_AGE_S = 21600
+炸弹起爆墙上时刻 = 14:01:27 （965f564 背书 13:52 收工＝绿；2b64de3 背书 14:03 起跑＝红，两棵树此文件逐字节相同）
+
+## 2. #403-① 签字件改前红（tests/unit/test_r90_skew_stale_reuse_403.py）
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestVocabulary::test_new_basis_is_in_closed_vocabulary
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestVocabulary::test_reuse_bound_constant_is_public
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestVocabulary::test_source_gate_no_silence_path
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestBoundedReuse::test_failed_refresh_reuses_last_good_offset
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestBoundedReuse::test_reuse_survives_up_to_three_failures
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestBoundedReuse::test_fourth_consecutive_failure_stops_reuse
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestBoundedReuse::test_success_clears_the_failure_streak
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestBoundedReuse::test_alternating_success_failure_never_exceeds_one
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestReuseDoesNotBypassExistingGates::test_absurd_last_good_is_not_reused
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestFailureStaysVisible::test_read_status_still_reports_the_failure
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestFailureStaysVisible::test_success_record_keeps_last_good_in_sync
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestLiveSymptom::test_real_fresh_ticker_survives_a_failed_refresh
+FAILED tests/unit/test_r90_skew_stale_reuse_403.py::TestLiveSymptom::test_refresh_result_reports_the_reuse_basis
+================== 13 failed, 4 passed, 2 warnings in 1.62s ===================
+
+### 其中 4 条改前后都绿（刻意如此＝它们是「别过度纠正」的反向钉）
+  test_stale_last_good_is_not_reused / test_no_prior_good_reading_stays_fail_closed /
+  test_path_unavailable_is_untouched / test_real_stale_ticker_is_still_rejected_during_reuse
+  —— 这四条钉的是「沿用不得绕过超龄、量级、路径缺失、真过期」，改前之所以绿是因为那时根本没有沿用（不补偿＝挡住）；改后仍须绿才算没削弱护栏。

@@ -36,6 +36,15 @@ class MonitoringMixin:
             except Exception as e:
                 logger.warning(f"Failed to start AutoRecovery: {e}")
 
+            try:
+                # 台账#362：价格新鲜度补偿依赖盘上那份时钟偏移读数，读数超龄即自动失效并
+                # 挡住开仓（fail-closed 方向没错，但不该靠人记得手动跑工具）——开机即测、
+                # 之后周期重测；联网放在线程里，不占事件循环。
+                self._register_task("clock_skew_refresh", self._clock_skew_refresh_loop())
+                logger.info("ClockSkew refresh loop started")
+            except Exception as e:
+                logger.warning(f"Failed to start ClockSkew refresh loop: {e}")
+
             # P1 重放恢复：启动后立即对账一次（回溯最近 24h 事件，发现崩溃窗口悬单）
             try:
                 from datetime import timedelta as _td
@@ -508,6 +517,35 @@ class MonitoringMixin:
                     logger.warning(f"[KILL_SWITCH] auto fail-closed triggered: {reason}")
             except Exception as e:
                 logger.debug(f"Kill switch auto trip check error: {e}")
+
+        async def _clock_skew_refresh_loop(self):
+            """台账#362：本机↔交易所时钟偏移的周期刷新——新鲜度补偿的唯一数据源。
+
+            方向性说明：测量失败时**不抹掉**旧读数（`record_exchange_skew` 会写 error 记录，
+            读侧据此停止补偿 ⇒ 开仓重新被挡住），所以最坏情况退回「挡住」，不会退回「放过」。
+            """
+            from utils.clock_skew import refresh_measured_skew
+
+            while True:
+                try:
+                    proxy = ""
+                    client = getattr(self, "okx_client", None)
+                    if client is not None and hasattr(client, "active_proxy"):
+                        proxy = client.active_proxy()
+                    res = await asyncio.to_thread(
+                        refresh_measured_skew, proxy, "scheduler.clock_skew_refresh")
+                    if res.get("ok"):
+                        logger.info(
+                            f"[CLOCK-SKEW] 偏移刷新 skew_ms={res.get('skew_ms')} "
+                            f"basis={res.get('basis')} rtt_ms={res.get('rtt_ms')} "
+                            f"egress={'proxy' if proxy else 'direct'}")
+                    else:
+                        logger.warning(
+                            f"[CLOCK-SKEW] 偏移刷新失败，沿用上一次读数；读数超龄后新鲜度门会"
+                            f"重新挡住开仓（fail-closed）: {res.get('detail')}")
+                except Exception as e:
+                    logger.warning(f"[CLOCK-SKEW] 刷新循环异常（不致命）: {type(e).__name__}: {e}")
+                await asyncio.sleep(self._get_loop_interval("clock_skew_refresh", 1800))
 
         async def _auto_recovery_loop(self):
             """自动恢复检测循环（带防抖：避免每分钟重复日志轰炸）"""

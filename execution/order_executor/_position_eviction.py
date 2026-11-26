@@ -4,6 +4,7 @@ import time
 from datetime import datetime
 from typing import Dict, Any, Optional, List
 from loguru import logger
+from utils.clock_skew import exchange_aligned_now
 from kernel.direction_unifier import DirectionUnifier
 from kernel.domain_events import EventType
 
@@ -23,10 +24,12 @@ class PositionEvictionMixin:
         return 0.0
 
     async def _check_price_freshness(self, symbol: str, ticker: Dict[str, Any] = None) -> bool:
-        """下单前价格新鲜度校验：ticker 交易所时间戳与本地时间偏差超阈值则视为过期。
+        """下单前价格新鲜度校验：ticker 交易所时间戳与**交易所对齐后**的时间偏差超阈值则视为过期。
 
         OKX ticker 返回 ts（毫秒时间戳）。网络健康时 get_ticker 缓存 ttl 2s，
         网络降级时缓存 ttl 30s，陈旧缓存会拿到与盘口严重偏离的 last 价。
+        台账#362：与 ts 比的是 `utils.clock_skew.exchange_aligned_now()`（已验证时钟偏移被拨掉），
+        不是裸本机时间——本机快 13 s 时裸比较会把新鲜数据判成过期，阈值本身不放宽。
         返回 False 表示价格过期，应拒绝下单；异常时 fail-closed 返回 False。
         若提供预取 ticker 则直接复用，避免重复 API 调用。
         """
@@ -44,9 +47,16 @@ class PositionEvictionMixin:
                     return float(ticker.get("last", 0) or 0) > 0
                 except (TypeError, ValueError):
                     return False
-            age = abs(time.time() - int(ts) / 1000.0)
+            # 台账#362：年龄必须是「交易所时间」的年龄。本机比交易所快 13 s 时，
+            # 裸 time.time() 会把 0.8 s 的新数据读成 13.8 s 并把每一笔开仓挡掉。
+            # 补偿只在读数可信时发生（basis 非 applied 时与今天逐字相同），阈值不放宽。
+            aligned_now, skew_basis = exchange_aligned_now()
+            age = abs(aligned_now - int(ts) / 1000.0)
             if age > max_age:
-                logger.warning( f"Price stale for {symbol}: ticker age {age:.1f}s > {max_age:.1f}s" )
+                logger.warning(
+                    f"Price stale for {symbol}: ticker age {age:.1f}s > {max_age:.1f}s "
+                    f"(clock_basis={skew_basis})"
+                )
                 return False
             return True
         except Exception as e:

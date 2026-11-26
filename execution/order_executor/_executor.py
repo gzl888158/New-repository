@@ -16,6 +16,7 @@ from kernel.order_fingerprint_masker import OrderFingerprintMasker
 from kernel.unified_layer import EventType
 from kernel.profit_optimizer import EnhancedStopLoss, ProfitOptimizer
 from utils.helpers import get_price_precision
+from utils.clock_skew import exchange_aligned_now
 
 from ..order_intent import OrderIntentGuard, build_intent_key
 from ..order_lifecycle_manager import OrderLifecycleManager, OrderPhase, OrderStatus
@@ -967,11 +968,13 @@ class OrderExecutor(
                     price = order_data["price"] = _rq
                 ts = fresh_ticker.get("ts")
                 if ts:
-                    age = abs(time.time() - int(ts) / 1000.0)
+                    # 台账#362：同一条尺——跨源年龄用交易所对齐时间，3s 阈值不动
+                    _aligned, _basis = exchange_aligned_now()
+                    age = abs(_aligned - int(ts) / 1000.0)
                     if age > 3.0:
                         logger.warning(
-                            f"Pre-placement price stale for {symbol}: ticker age {age:.1f}s > 3s, "
-                            f"refreshing price and slippage optimizer"
+                            f"Pre-placement price stale for {symbol}: ticker age {age:.1f}s > 3s "
+                            f"(clock_basis={_basis}), refreshing price and slippage optimizer"
                         )
                         fresh_price = float(fresh_ticker.get("last", 0) or 0)
                         if fresh_price > 0:

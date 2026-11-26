@@ -32,6 +32,8 @@ from kernel.order_ownership import is_own_order, prefix_from_config
 from kernel import ip_rejection_recovery as ip_recovery
 from kernel.algo_order_scope import algo_client_id, is_own_algo_id
 from core.account_equity import parse_equity_breakdown
+# 台账#362：交易所时间戳与本机时钟的差由 utils.clock_skew 统一折算（一把尺，不在此重写）
+from utils.clock_skew import exchange_aligned_now
 
 class APIKeyPool:
     """API密钥池 - 轮询多个密钥解决限流问题"""
@@ -329,6 +331,14 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
     # 多代理源自动切换：代理获取 / 失败标记 / 成功标记
     # 设计原则：代理获取、失败判定、回退策略解耦；回退（切换代理）只在编排层发生。
     # ──────────────────────────────────────────────────────────
+
+    def active_proxy(self) -> str:
+        """台账#362：给编排层的公开只读出口——当前实际使用的代理 URL（直连时为空串）。
+
+        周期刷新时钟偏移要用**与行情同一出口**去探测，否则测出来的偏移与真实数据路径
+        不同源（代理往返 0.8–1.5 s 正好落在新鲜度阈值的量级上）。
+        """
+        return self._get_active_proxy() or ""
 
     def _get_active_proxy(self) -> Optional[str]:
         """返回当前可用的代理 URL（跳过被禁用的代理，轮询切换）。
@@ -1301,16 +1311,28 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
         return None
 
-    def _is_ticker_server_fresh(self, ticker: Any) -> bool:
+    def _ticker_server_age_seconds(self, ticker: Any) -> tuple:
+        """(与交易所对齐时钟的秒差, 补偿依据)；拿不到 ts 时回 (None, 'no_ts')。"""
         if not isinstance(ticker, dict):
-            return False
+            return None, "no_ts"
         try:
             server_ts = float(ticker["ts"])
         except (KeyError, TypeError, ValueError):
-            return False
+            return None, "no_ts"
         if server_ts > 1e11:
             server_ts /= 1000.0
-        return abs(time.time() - server_ts) <= self._ticker_max_server_age_seconds
+        aligned_now, basis = exchange_aligned_now()
+        return abs(aligned_now - server_ts), basis
+
+    def _is_ticker_server_fresh(self, ticker: Any) -> bool:
+        if not isinstance(ticker, dict):
+            return False
+        age, _basis = self._ticker_server_age_seconds(ticker)
+        if age is None:
+            return False
+        # 台账#362：与 OKX 时间戳比的是**对齐后的**本机时间——裸 time.time() 在实测
+        # +13 045 ms 偏移下会把每个真 ticker 判成陈旧（一天 387 次丢弃）。阈值不动。
+        return age <= self._ticker_max_server_age_seconds
 
     def update_ticker_from_ws(self, symbol: str, data: Dict[str, Any]) -> None:
         """R4: WS tick 数据写入 ticker 缓存，供 get_ticker(_async) 命中缓存跳过 REST。"""
@@ -1337,7 +1359,12 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                 if self._is_ticker_server_fresh(ticker):
                     self._ticker_cache[symbol] = {"data": ticker, "ts": time.time()}
                     return ticker
-                logger.warning(f"Ignoring stale ticker response for {symbol}")
+                _age, _basis = self._ticker_server_age_seconds(ticker)
+                _age_txt = "n/a" if _age is None else f"{_age:.1f}"
+                logger.warning(
+                    f"Ignoring stale ticker response for {symbol}: age={_age_txt}s > "
+                    f"{self._ticker_max_server_age_seconds:.1f}s (clock_basis={_basis})"
+                )
             logger.debug(f"Failed to get ticker for {symbol}: {data.get('msg', '') if data else ''}")
             if cache_entry and self._is_ticker_server_fresh(cache_entry.get("data")):
                 return cache_entry["data"]
@@ -1369,7 +1396,12 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                 if self._is_ticker_server_fresh(ticker):
                     self._ticker_cache[symbol] = {"data": ticker, "ts": time.time()}
                     return ticker
-                logger.warning(f"Ignoring stale ticker response for {symbol}")
+                _age, _basis = self._ticker_server_age_seconds(ticker)
+                _age_txt = "n/a" if _age is None else f"{_age:.1f}"
+                logger.warning(
+                    f"Ignoring stale ticker response for {symbol}: age={_age_txt}s > "
+                    f"{self._ticker_max_server_age_seconds:.1f}s (clock_basis={_basis})"
+                )
             logger.debug(f"Failed to get ticker for {symbol}: {data.get('msg', '') if data else ''}")
             if cache_entry and self._is_ticker_server_fresh(cache_entry.get("data")):
                 return cache_entry["data"]

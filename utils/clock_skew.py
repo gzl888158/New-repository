@@ -19,7 +19,7 @@
 import os
 import sys
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from loguru import logger
 
@@ -27,13 +27,30 @@ NAME = "clock_skew_status.json"
 SIGN_CONVENTION = "local_minus_server"      # 正数＝本机比交易所快
 SKEW_TOLERANCE_MS = 10000                    # 原 exchange_drift_check.py:169 的字面量，收编为唯一出处
 DEFAULT_MAX_AGE_S = 24 * 3600                # 超过 24h 的读数只能算「历史值」，不能当现状
+TRADING_MAX_AGE_S = 6 * 3600                 # 台账#362：参与交易判据的读数最多允许 6h 老
+COMPENSATION_CAP_S = 60.0                   # 台账#362：量级离谱的读数不当尺子用（宁可挡住）
+MEMO_TTL_S = 5.0                            # 台账#362：偏移是「钟对钟」的属性，5s 内不必重读盘
 BASE_URL = "https://www.okx.com"
 TIME_PATH = "/api/v5/public/time"
 REFRESH_HINT = "python scripts/ops/exchange_drift_check.py"
 
+#: 台账#362：补偿结论的封闭词表。词表外的结论＝缺陷（与 #148/#230/#354 同一纪律）。
+#: 「为什么没补偿」必须可枚举，否则新鲜度挡住出单时又一次只能靠猜。
+COMPENSATION_BASES: Tuple[str, ...] = (
+    "applied",              # 读数可信，已按符号约定拨回交易所时间
+    "path_unavailable",     # #338：pytest 会话里没有默认 data 路径
+    "no_verified_reading",  # 从没测过 / 文件不存在
+    "measurement_failed",   # 上次测量失败（error 或无 skew_ms）
+    "stale_reading",        # 读数超过 TRADING_MAX_AGE_S，只能算历史值
+    "cap_exceeded",         # |skew| 超过 COMPENSATION_CAP_S，可疑不当尺子
+)
+
 __all__ = ["NAME", "SIGN_CONVENTION", "SKEW_TOLERANCE_MS", "DEFAULT_MAX_AGE_S",
+           "TRADING_MAX_AGE_S", "COMPENSATION_CAP_S", "COMPENSATION_BASES",
            "status_path", "skew_ms_from_roundtrip", "record_exchange_skew",
-           "read_status", "measure_once"]
+           "read_status", "measure_once",
+           "exchange_aligned_status", "exchange_aligned_now", "refresh_measured_skew",
+           "reset_offset_memo"]
 
 
 def repo_root() -> str:
@@ -168,7 +185,110 @@ def measure_once(base_url: str = BASE_URL, timeout: float = 6.0,
     return result
 
 
+#: 台账#362：偏移决定的短缓存 `{path: (bucket, decision)}`——读盘不该每笔订单都来一次。
+_OFFSET_MEMO: Dict[str, Any] = {}
+
+
+def reset_offset_memo() -> None:
+    """台账#362：清掉偏移决定的短缓存（测试/换读数后用，不留跨场景污染）。"""
+    _OFFSET_MEMO.clear()
+
+
+def _offset_decision(resolved: Optional[str], max_age_s: float, cap_s: float,
+                     now: float) -> Dict[str, Any]:
+    """读一次盘，得出「该拨多少秒、为什么」。纯读，绝不联网（读侧不联网是本模块的口径）。"""
+    from utils import status_file as sf
+
+    if resolved is None:
+        return {"applied": False, "offset_s": 0.0, "basis": "path_unavailable",
+                "skew_ms": None, "detail": "no_default_path_in_test_session"}
+
+    st = read_status(path=resolved, max_age_s=max_age_s, now=now)
+    skew = st.get("skew_ms")
+    state = st.get("state")
+    if state == sf.STATE_FAILED:
+        basis, val = "measurement_failed", skew
+    elif state == sf.STATE_STALE:
+        basis, val = "stale_reading", skew
+    elif state != sf.STATE_OK or skew is None:
+        basis, val = "no_verified_reading", skew
+    elif abs(int(skew)) > cap_s * 1000.0:
+        basis, val = "cap_exceeded", skew
+    else:
+        # 符号约定 local_minus_server：正数＝本机快 ⇒ 拨回交易所时间要减
+        return {"applied": True, "offset_s": int(skew) / 1000.0, "basis": "applied",
+                "skew_ms": int(skew), "detail": f"age_s={st.get('age_s')}"}
+    return {"applied": False, "offset_s": 0.0, "basis": basis, "skew_ms": val,
+            "detail": ";".join(str(g) for g in (st.get("gaps") or [])) or "n/a"}
+
+
+def exchange_aligned_status(path: Optional[str] = None, max_age_s: float = TRADING_MAX_AGE_S,
+                           cap_s: float = COMPENSATION_CAP_S,
+                           now: Optional[float] = None) -> Dict[str, Any]:
+    """台账#362 唯一的「对齐到交易所时间」出口：把已验证的时钟偏移从本机读数里拨掉。
+
+    存在的原因是一条实盘事实：11-26 07:59 本机比 OKX 快 13 045 ms，而 `abs(time.time() -
+    ticker["ts"])` 这类**跨源时间窗**把两端各挪了 13 s——新鲜数据被判过期，开仓被 10 s
+    新鲜度门全部拒掉。补偿的是**测量**，不是阈值：阈值一个字节都不动，读数不可信时行为
+    与今天完全一致（fail-closed，挡住而不是放过）。
+
+    返回 `{"aligned_now","offset_s","applied","basis","skew_ms","detail","path"}`；
+    `basis` 只能落在 `COMPENSATION_BASES` 里，「没补偿」永远带着原因。
+    """
+    import time as _t
+
+    now = _t.time() if now is None else float(now)
+    resolved = status_path(path)
+    memo_key = resolved or "<none>"
+    bucket = int(now // MEMO_TTL_S)
+    cached = _OFFSET_MEMO.get(memo_key)
+    if cached and cached[0] == bucket:
+        decision = cached[1]
+    else:
+        decision = _offset_decision(resolved, max_age_s, cap_s, now)
+        if path is None:
+            _OFFSET_MEMO[memo_key] = (bucket, decision)
+    out = dict(decision)
+    out["aligned_now"] = now - out["offset_s"]
+    out["path"] = resolved
+    out["queried_at"] = datetime.fromtimestamp(now).isoformat(timespec="seconds")
+    return out
+
+
+def exchange_aligned_now(path: Optional[str] = None, max_age_s: float = TRADING_MAX_AGE_S,
+                         cap_s: float = COMPENSATION_CAP_S,
+                         now: Optional[float] = None) -> Tuple[float, str]:
+    """`(对齐后的当前时间, basis)`——调用点只需一行，日志里必须带上 basis。"""
+    st = exchange_aligned_status(path=path, max_age_s=max_age_s, cap_s=cap_s, now=now)
+    return float(st["aligned_now"]), str(st["basis"])
+
+
+def refresh_measured_skew(proxy: str = "", source: str = "clock_skew.refresh",
+                          path: Optional[str] = None, timeout: float = 6.0) -> Dict[str, Any]:
+    """台账#362：现场测一次并落盘，返回 `{ok, skew_ms, basis, detail}`（唯一会联网的出口）。
+
+    存在的原因是补偿依赖盘上那份读数，而读数一旦超过 `TRADING_MAX_AGE_S` 就**自动失效**
+    ——失效方向是 fail-closed（挡住开仓），但「六小时后再也没下过单」这种事故不该靠人记得
+    手动跑工具。引擎侧周期调用本函数即可；任何异常都转成结构化结果，绝不抛（#309）。
+    """
+    res = measure_once(proxy=proxy, persist=True, source=source, path=path, timeout=timeout)
+    out: Dict[str, Any] = {"ok": bool(res.get("ok")), "skew_ms": res.get("skew_ms"),
+                           "rtt_ms": res.get("rtt_ms"), "detail": res.get("error") or ""}
+    if out["ok"]:
+        import time as _t
+
+        decision = _offset_decision(status_path(path), TRADING_MAX_AGE_S,
+                                    COMPENSATION_CAP_S, _t.time())
+        out["basis"] = decision["basis"]
+        out["offset_s"] = decision["offset_s"]
+    else:
+        out["basis"] = "measurement_failed"
+        out["offset_s"] = 0.0
+    return out
+
+
 if __name__ == "__main__":
     res = measure_once(persist="--record" in sys.argv)
     print(f"[clock_skew] {res}")
     print(f"[clock_skew] status {read_status()}")
+    print(f"[clock_skew] aligned {exchange_aligned_status()}")

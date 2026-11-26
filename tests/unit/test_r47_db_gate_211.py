@@ -77,6 +77,11 @@ def test_b5_tmp_path_db_still_works(tmp_path):
 def test_c6_test_named_db_is_redirected():
     name = "zz_r47_gate_probe_test.db"
     live = _live_path(name)
+    fresh = os.path.join(tempfile.gettempdir(), f"okq_test_dbs_{os.getpid()}", name)
+    # r92 实证：Windows 复用 pid（18:21 场回归 pid=71532 = 14:26 场的），上一场留下的
+    # 同名探测库让 CREATE TABLE 撞表。探测库是本用例自有产物，连接前先清掉。
+    if os.path.exists(fresh):
+        os.remove(fresh)
     assert not os.path.exists(live)
     with pytest.warns(RuntimeWarning) as rec:
         conn = sqlite3.connect(live)
@@ -89,5 +94,4 @@ def test_c6_test_named_db_is_redirected():
         conn.close()
     assert "#211" in str(rec.list[0].message), str(rec.list[0].message)
     assert not os.path.exists(live), f"门禁失效：实盘 data/ 里出现了 {live}"
-    fresh = os.path.join(tempfile.gettempdir(), f"okq_test_dbs_{os.getpid()}", name)
     assert os.path.exists(fresh), f"改指后写入应落在会话 tmp：{fresh}"

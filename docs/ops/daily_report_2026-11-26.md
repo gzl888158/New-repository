@@ -563,3 +563,97 @@ boot 后 32 分钟：委托 **0 笔**，拒单 47 条 **100 %** 落在
 既不上连 REGIME_SWITCH（trace_id 写的是 `None`），也不下连委托。
 签字件现为 r89 **8 条**＋r88 **8 条**＝**16 passed**。
 
+
+---
+
+## 十六、第 89 轮下半：#391 A案落地（把 spot_grid 接进仲裁）
+
+### 16.1 签字口径与实现
+
+运营者签字：「把 `spot_grid` 纳入仲裁词表（映射到 `grid` 的同一判定），`focus_strategy` 保持
+`spot_grid` 不动，仅在 breakout/breakdown/reversal 时把 `spot_grid` 的 deployability 降 0，
+退出后自动恢复，不动任何阈值」。落四处接线，提交 `965f564`：
+
+| # | 文件:行 | 改动 | 为什么这样接 |
+|---|---|---|---|
+| 1 | `core/intelligent_agent.py:196` | `_strategy_active` 词表加 `"spot_grid": False`（写在同一行，`__init__` 长度不变） | 词表缺键＝对在焦策略永远取不到值（关节 b） |
+| 2 | `core/_agent_market.py:364` | `_commit_strategy_weights` 首行镜像 `active["spot_grid"] = bool(active.get("grid", False))` | 映射 grid 的同一判定；每轮重建 active ⇒ 离开 breakout 族自动恢复，无需人工复位 |
+| 3 | `core/_agent_market.py:399` | 新谓词 `is_spot_grid_regime_blocked(symbol=None)`：只读 `_regime_confirmed`（180 s 确认窗）∈ `services.regime_gate.BREAKOUT_REGIMES` | 不用 `_strategy_active` 做门：它的初值与「未刷新 symbol」都是 False（fail-closed），拿它当门会新造永久零放行＝`enabled:'auto'` 禁忌的翻版 |
+| 4 | `risk/adaptive_controller.py:985`＋`strategies/spot_grid_strategy.py:183/735` | `_strategy_deployability` 步骤 0（仅 `strategy_name=="spot_grid"` 且谓词为真时返回 0.0）；`_get_allocation` 透传 `symbol` | 谓词用 `getattr` 鸭子调用，**不 import core** ⇒ 不新增 risk→core 反向边（`risk` 的 fan_out 基线只有 configs/kernel/monitoring/utils，加 core 即造 `core<->risk` 新环） |
+
+刻意不做：`_strategy_weights` 不加 `spot_grid` 键——加键会让 `_normalize_weights` 重归一化，
+静默改掉其余四策略权重＝资金面，超出签字范围（已由签字件反向钉住）。
+
+### 16.2 红证与门禁
+
+- **改前红证**：把 HEAD 拉成纯净 worktree（`E:/新建文件夹/_r89red` @ `3cb99a6`，用完已删）跑
+  `tests/unit/test_r89_spot_grid_arbitration_391.py` → **18 failed / 7 passed**；通过的 7 条
+  全是「不得改变今天行为」的反向不变式（无证据仍 0.20、其他策略不受影响、老 agent 缺谓词仍 0.20、
+  无 symbol 调用点仍可用）。取证 `docs/ops/_r89_acase_red.txt`。生产树全程未被改动。
+- 改动后 **25 passed**（新增 `test_missing_predicate_on_real_agent_is_reachable` 正向锚）。
+- 顺带修一处测试替身：`tests/unit/test_spot_grid_strategy.py:837` 的 `_get_allocation` 桩是零参
+  lambda，透传 symbol 后 `TypeError` ⇒ 改 `lambda *a`（4 条 dust 用例先红后绿）。
+- 复杂度冻结：`intelligent_agent` / `spot_grid_strategy` 两处改成**行中性**，`__init__` 不再增长；
+  剩余增长集中在 `risk/adaptive_controller.py +30`、`core/_agent_market.py +21`，
+  按既有轮次惯例 `--update` 重锚 **513 文件／256,129 LOC（+51）／超长函数 101（不变）**。
+- 架构门禁 **PASS**：包=21 环=1（基线 环=1）——谓词不 import、regime 词表用惰性 import，
+  `core→services` 是既有边。
+
+### 16.3 装载后观察窗（13:4x，窗口 12:27:50→13:45:00，运行件仍是 `57a0351`＝A案未装载）
+
+```
+漏斗：拒 106 / 放行 0；闸门关 6 次（全 patrol_api_failed，合计 94.0 s）；陈旧价行 34（见 16.4）
+委托：{}（0 笔）；人工控制命令 0 行；停栈在途普查 0 笔（12:27:16 那份，干净）
+逐信号链：signal_rejected 106 / REGIME_SWITCH 69，trace 106 条（跨阶段仍 0 条＝#401-b）
+死因：capital_focus_strategy_not_focused 43 / decision_validation_invalid 30 /
+      capital_focus_symbol_not_focused 28 / execution_gate:trading_gate_closed 3 / regime_gate 2
+按策略：scalping 92 / grid 13 / trend 1
+装载证明：commit=57a0351 current_commit=965f564 matches_head=False dirty_py=[]（正证未装载）
+```
+
+`#394` 词表拆因果在本窗口继续成立：`trading_gate_closed:patrol_api_failed` 记的是
+`execution_gate`（3 条），没再被标成 pnl_projection。`#397` 照旧复现（6 次关闸＝巡逻拉取超时）。
+
+### 16.4 新登记 #403：时钟读数超龄后退回「裸尺」，把行情全判成过期（实盘失明 9 分钟）
+
+- 13:18:28 `[CLOCK-SKEW] 偏移刷新失败，沿用上一次读数`：`SSLError ... /api/v5/public/time
+  (UNEXPECTED_EOF_WHILE_READING)`（代理链路抖动，与 #397/#400 同源）。
+- 刷新失败本身不致命——致命的是**读数超龄之后 `ticker_freshness()` 走 `basis=measurement_failed`
+  分支退回裸本机比较**（`utils/clock_skew.py:313-325`），而本机时钟此刻快 **+13.4 s**
+  （盘上 `data/clock_skew_status.json`：12:28 12,340 → 13:28 13,406 → 13:38 13,002 ms，在漂）。
+- 后果：`age=15.9s > 15.0s`、`age=16.2s > 15.0s` 这类**看着像行情迟到、其实是尺子没补偿**。
+  13:19:30–13:28:32 共 **34 条** `Ignoring stale ticker`（`clock_basis=measurement_failed`，
+  今日该 basis 仅此 34 条），覆盖 BTC/ETH/SUI 的现货与合约；13:28:32 刷新成功后自动归零。
+- 方向是 fail-closed（宁可丢行情不乱下单），但代价是整段行情失明；**修它=改降级方向＝须签字**。
+  候选修法（推荐前者，均不改任何标称阈值）：
+  ① **有界沿用**：读数超龄但 ≤ N 个刷新周期时仍按旧 offset 补偿，basis 记
+     `stale_offset_applied` 并告警；实测漂移 ≈1 s/30 min，取 N=3（1,800 s）引入的误差 ≤2 s。
+  ② 超龄时把阈值按 `|last_skew|` 加宽（等于放宽，不推荐）。
+- 根因侧仍是那件交回运营者的事：OS 时钟没同步（`W32Time` 非提权起不来）。**修好 OS 时钟，
+  #403 的杀伤力立刻从 13 s 降到 0**——这也是 #392 带符号尺要保护的场景。
+
+### 16.5 新登记 #404：spot_grid 自 12:07 起漏斗零流量 ⇒ A案今日无样本可验
+
+- `[FUNNEL] ... strategy=spot_grid` 今日 168 条，按小时 24/11/15/12/19/9/8/15/25/14/8/5/3，
+  **最后一条 12:07:52（还是 pass）**；12:27:50 装载后 **0 条**。
+- 不是「被拦了不记」：`strategies/spot_grid_strategy.py` 里没有任何 `_log_funnel`/`_push_dead_letter`
+  写点——网格层出价不经 `signal_processor`，所以漏斗天然看不见它。同期网格仍在建
+  （13:40:50 `Spot Grid built for XRP-USDT: 7 levels`），`Reclaim PARTIAL: spot_grid 0 USDT
+  (utilization=0.0%)`（`risk/dynamic_allocator.py:1529`，reclaim 金额＝0，小账户下符合设计），
+  `Signal-threshold relaxation skipped: reason=non_relaxable_rejections_dominant 702/1654`
+  （`risk/_adaptive_signal_relaxation.py:307`，即 #248 家族「拒得不可放宽就拒不放宽」成立）。
+- 结论：A案的实盘判据只能前瞻——首次出现**已确认** breakout/breakdown/reversal 且 spot_grid 有
+  信号时，应看到 `risk` 侧 `[SPOT_GRID_REGIME_BLOCK]` 证据行（节流 60 s，刻意不加 `[FUNNEL]`
+  前缀，避免漏斗双计）＋该币 `get_allocation("spot_grid", symbol)`＝0；退出后无新行、分配回升。
+- 今日真正卡住开单的仍是 **#396**（`_get_min_notional` 硬下限 5.0 vs 层名义 0.4–2.6）
+  与 #391 的关节 (b)：见 16.6。
+
+### 16.6 A案之后仍存在的互动（重要，别把 A案读成「链路第 3 步已通」）
+
+已确认 breakout 期间：spot_grid 被本闸降 0（新），而 trend 仍被焦点门
+`capital_focus_strategy_not_focused`（本窗 43 条）挡住——因为 `config.yaml:1099
+focus_strategy: spot_grid` 使 `explicitly_focused=True`，`core/capital_adaptive_allocator.py:182`
+起 `enabled=[focus_strategy]` 恒 1 个元素，`:330/:332/:375` 三处 `return remaining or eligible`
+恒等回落，`[FOCUS-ROTATE]` 轮换打不出去。**净效果＝breakout 期间整本书零新单**（方向保护，
+但「自动切为趋势」仍未发生）。要让第 3 步真的切过去，得单独签字动关节 (b)（B案
+`focus_strategy: auto`，或把 `spot_grid` 纳入轮换词表并让回落分支排除在焦策略）。

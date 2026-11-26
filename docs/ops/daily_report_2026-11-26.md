@@ -132,3 +132,82 @@ FAILED tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denomin
 **归因新缺陷 #394（本轮由它把结论带偏过一次）**：装载后头 9 分钟漏斗 31 行全是 reject、0 个 `pass`，其中 19 行标着 `gate=pnl_projection reason=bear_case_threshold`，看起来像「AGI 下行投影否决」。取 `data/events/events_2026-11-26.jsonl` 的原文才发现**今日 42 条 bear_case 事件 100% 是 `bear_case_projection:execution_unavailable:trading_gate_closed:*`（35 条 `patrol_api_failed`＋7 条 `dirty_orders`），真·下行投影否决 0 条**——`_reject_bear_case_open_signal` 把「执行链路不可用」和「投影超阈」折叠进同一个 `reason_code`，看板/漏斗上就再也分不开。闸门 10:47:32 重开后这类事件立刻归零，因果闭合。修法：拆 `reason_code`（`execution_unavailable` vs `bear_case_threshold`）并把 `reason` 原文带进 `[FUNNEL]` 行——登记 **#394**，与 #392（`abs()` 符号盲区）、#395（**重启链应在停栈前确认在途单归零/落终态**，否则自伤 600 s＋两轮巡检）同批。
 
 **10:47:32 之后的实况**：窗内 9 行漏斗＝7 `capital_focus_symbol_not_focused`＋2 `high_value_symbol_low_equity`，**焦点标的 SUI 在 10:45:43 之后再没有产生过信号**——也就是说新鲜度这道墙已经拆掉，眼下等的是焦点信号本身；这与 #391（显式聚焦时候选列表恒长 1、轮换 no-op）直接相关，链路第 3 步不实现，焦点就只能等市场自己送 SUI 信号或等 900 s 的 `FocusStarvationBreaker` 泄压。观察窗继续。
+
+## 八、第 87 轮：把「判据骗自己」的三处一次改掉（#392／#394／#395，生产 `5b9bca4`，未装载）
+
+运营者令「按待办与建议执行」→ §七 待办的三件登记项本轮做成交付。OS 时钟本身仍修不了：
+`net start W32Time` 在非提权 shell 里返回拒绝访问，`w32tm /query /status` 报服务未启动
+（0x80070426），10:38:51 现场读数 **skew_ms=12778**——机器照旧快 12.8 s。正因如此 #392
+从「nice to have」升格成 **修时钟的前置安全网**：不先给它带符号，OS 一 resync 就会把
+系统打回零出单（盘上旧读数 `TRADING_MAX_AGE_S=6h`、重测环原为 1800 s 都不会立刻失效）。
+
+**#392 一把尺、带符号**。新增 `utils/clock_skew.ticker_freshness(ts, max_age_s)`：
+`signed = aligned_now - server_ts`，只在 `applied` 且 `signed < -FUTURE_TOLERANCE_S(2.0)`
+时改记 `basis=offset_inconsistent` 并**退回裸比较**（方向是「不让一把可疑的尺子挡住真数据」，
+与 #362 同源心法）；无 ts 记 `no_ts`、`age_s=None`，绝不塌成「0 秒所以新鲜」。三个消费点
+全部改走它——`_position_eviction`（10 s 开仓门）、`core/okx_client._ticker_server_age_seconds`
+（5 s 数据门，今日 625 条丢弃的来源）、`_executor` 的 3 s 预下单校验；**阈值一个字节没动**。
+`COMPENSATION_BASES` 封闭词表补 `offset_inconsistent`/`no_ts`（#148/#230 纪律）。
+重测环 `clock_skew_refresh` 1800→600 s，把错读数的最大暴露窗压到十分钟级。
+源码门禁（test_14）禁止任何消费点再自写 `abs(aligned…)`／`abs(_aligned…)`。
+
+**#394 漏斗词表不再折叠因果**。`_reject_bear_case_open_signal` 过去把
+`execution_unavailable:trading_gate_closed:*`（发单通道关着）与
+`bear_case_horizon=… below_threshold=…`（AGI 真否决）都打成
+`layer=pnl_projection reason_code=bear_case_threshold`——今日 **42/42 全是前者**，
+我据此差点去查投影阈值。现在执行链路不可用走 `layer=execution_gate` 且 `reason_code`
+带真实尾串，`_classify_reject_reason` 补 `execution_unavailable → execution_gate` 前缀映射。
+
+**#395 停栈自伤变得可见**。判据与落盘放进新模块 `utils/stop_inflight_census.py`
+（在途词表从 `kernel.order_state_machine` 的非终态推导，并上账本侧的 `init`/`partial_filled`）；
+`stop.py` 在 [0/4] 步、任何 kill 之前普查一次并写 `data/stop_inflight.json`；
+读侧 `read_stop_inflight_note()` 由 `write_boot_fingerprint()` 调用，把
+`stop_inflight_count/worst_trace/expected_selfheal_s` 一并写进装载指纹并当场出声
+（2 h 以上的旧标记不再报，免得制造新的误导）。**宽限期由 `stop.py` 注入真值**：
+`utils` 一旦 import `execution` 就会新增包级依赖环（架构门禁 [A] 首次跑出
+`execution <-> utils` 即为此），改注入后环数回到基线 1、`dependency_guard` 反向边 0。
+
+**门禁与签字件**：改前三段红证 `docs/ops/_r87_red_evidence.txt`（首证 **20 failed／5 passed**；
+第二段是 test_14 扩到第三处判据；第三段是 #395 读侧与模块拆分——`git show HEAD:utils/boot_fingerprint.py
+| grep -c note_stop_inflight_for_boot`＝0，普查模块在 HEAD 里不存在）。首证之后我更正了自己的
+夹具错误（把「ticker 滞后 1.2 s」相对本机裸钟造数据，参照系应是补偿后的 `aligned_now`），
+更正记录原样写在红证文件里，没有借此删掉任何断言。签字件 32 条（14＋5＋13）全绿；
+r86 的 22 条因消费点改走统一尺，把注入层从「模块函数名」下移到 `clock_skew.status_path`，
+判据本体未动。复杂度按 [B]/[C] 的要求先把新逻辑搬出冻结文件（`stop.py` 229→242、
+`start.py::main` 回到 276→不增）再重锚：**513 文件／256,078 LOC／超长函数仍 101**；
+架构、依赖、阻塞 REST（8／40）、INIT 残留（0）、台账列结构（123 行）五门禁 PASS。
+
+## 九、装载后观察窗（10:47:32 重开 → 11:25，只读）＋ 新登记 #396
+
+`Price stale` 自 10:37:20（旧栈 pid 90016）之后 **0 条**；新栈 86740 心跳 11:17:39 年龄 0 s、
+`status=running`、23 线程。闸门重开后 `orders.db` 今日新增 **5 笔**（全天 74 笔，全 `rejected`），
+逐笔到日志里对上了死因，**没有一笔是新鲜度**：
+
+| 时间 | 标的 | 策略 | 死因（原文） |
+|---|---|---|---|
+| 10:53:45 | SUI-USDT-SWAP | scalping | `Rejected micro-trade: notional=2.56 < min=5.00` |
+| 10:54:48 | ARB-USDT-SWAP | grid | `Rejected micro-trade: notional=1.54 < min=5.00` |
+| 10:55:46 | SUI-USDT-SWAP | scalping | `Rejected micro-trade: notional=2.18 < min=5.00` |
+| 10:56:11 | SUI-USDT-SWAP | scalping | `Rejected micro-trade: notional=2.15 < min=5.00` |
+| 11:04:29 | SUI-USDT | spot_grid | `Order blocked: 24h volatility 11.5% > threshold 10%`（`config.yaml:73`） |
+
+结论：**#362 之后链路的卡点已经从「尺子」挪到「钱」**。`_get_min_notional`
+（`execution/order_executor/_dependency_setup.py:199-236`）在 `equity≈29.4` 下取
+`max(min(手续费反算≈3.0, totalEq*0.25≈7.35), 5.0) = 5.0` USDT 硬下限（注释自称「全链路统一开仓下限」，
+`except` 分支也返回 5.0），而定单规模算出来只有 1.5–2.6 USDT——**下限与规模互斥，4/5 必死**。
+这不是阈值该不该放宽的问题（放宽＝削弱护栏，须运营者签字），而是两件事：
+
+- **#396（本轮登记）**：5.0 USDT 下限与实际下单规模没有闭环校验。规模侧（focus 分配 ×
+  `position_boost` × 名义上限）应在**信号阶段**就判「这笔够不够下限」并把结论写进漏斗，
+  而不是烧掉一个订单槽、写一条 INIT 行、再在执行层拒——后者还顺带把 #395 的残留形态
+  每天复制 74 次。修法方向：`signal_processor` 侧只读预检（复用同一个 `_get_min_notional`
+  的尺，不新造常量）＋ 漏斗新增 `execution_gate/below_min_notional_at_signal`；
+  规模本身若需上调，属另一件需签字的事。
+- 11:04 那笔（现货网格、24 h 波动 11.5%）是**按设计否决**，与 §六 的结论一致：门槛在的时候它就该挡。
+
+**待办更新**：① 等本轮背书回归（`docs/ops/_regression_20261126_111730.txt`）跑完 → 验签字件 →
+**请求重启确认** → 装载 `5b9bca4`（#392/#394/#395）；装载前先手查 `orders.db` 在途归零，
+不再重演 10:37 那次自伤。② 提权后由运营者执行 OS 校时，随后立刻
+`refresh_measured_skew(proxy="http://127.0.0.1:7897")` 重测；#392 装载后即使忘了重测，
+最坏也只是退回裸比较（`basis=offset_inconsistent` 会印在日志里），不会再变成零出单。
+③ #391（链路第 3 步 breakout→趋势／退出→spot_grid）与 ④ #396 依次排在装载之后。

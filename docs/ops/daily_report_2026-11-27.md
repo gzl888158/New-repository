@@ -79,3 +79,68 @@
 运行件仍 `90752d4`／pid 55404／boot 23:48:27；`equity 178.68`（peak 178.96）；`clock_skew 13,882 ms` **仍超 tolerance 10,000 ms**（rtt 1,014 ms），运营者 ⑧ 未做。今日账：`orders.db` 94 rejected／23 filled／10 cancelled；`order_attempts` 850 signal_rejected／469 REGIME_SWITCH／70 order_rejected／33 placed／24 filled／13 cancelled。装载后应见的样本：#407 `decision_validation:` 今日已有 13 条（首条 00:49:55 在 r94 窗）、#396 `below_min_notional_at_signal` 仍 0（名义 ≥5 路径可达性未变）、`Rejected micro-trade` 1 条。
 
 **装载状态**：`b98be65` 已把 **#422（`9a653f3`）＋#420（`e7a5cc7`）＋r97** 全部收进同一条祖先链（`git merge-base --is-ancestor` 三者均为 `b98be65` 祖先；`git diff --name-only 90752d4..b98be65`＝24 个 .py）⇒ **一次 boot 即装载三件**，不再需要分两批。**重启链须运营者签字**，未签不动。装载后验证＝§27.7 四项 ＋ #420 两项（确定性拒绝不再出现 `error_type=rate_limit` 重投、`[PRICE_BAND]` 首见 WARNING）＋ r97 一项（停摆分钟数与 142.5 s 那一段应显著收缩；#428 的 82.9 s 与 #431 的关闸不会因本轮变化）。
+
+## 四、装载 `b98be65` 执行记录（08:54:41 boot，运行件 `8975cf2`／pid 90064）
+
+「按序进行」理解为对上一节重启链的确认，按 runbook 验证过的批次链执行：链备份 → `stop.py`（`[0/4]` 打印在途 **0 笔**＋落 `data/stop_inflight.json{expected_selfheal_s:608.0}`）→ ledger rotate **2** → `start.py` **13 s** 起栈 → `start.py` 回显 `Git 提交: 8975cf2`。血统正证：`git merge-base --is-ancestor b98be65 8975cf2` 为真（**#422＋#420＋r97 三件同批上盘**）；`data/conditional_orders.json` 侧交易所面复核＝`active_orders 20 / pending_orders 0 / failed_orders 0`，20 条全带 `okxqt` 前缀、幽灵登记 0 条（未碰他方委托）。09:31 实况：heartbeat age 4.9 s、watchdog `noop/alive`、`restart_count 0`、equity 178.84。
+
+装载后三项验证的结论必须写成「无样本」而不是「已通过」：
+
+| 验证项 | 08:54:41 之后实测 | 判读 |
+|---|---|---|
+| §27.7 ① `[CAPITAL_LOCK_WIRING]` | **0 条** | 符合预期（该告警的语义是「还有一层没解析到」） |
+| §27.7 ② `order_executor.locked_capital_usd` | 28 个样本**全 0**（08:56:03–09:25:16） | **无样本**：`active_orders` 表 0 行＝没有在途普通挂单可锁；不能读成「接线失效」也不能读成「已生效」 |
+| §27.7 ③ `Locked capital discrepancy` | **0 条** | 同上，分母为 0 |
+| §27.7 ④ 账本清空后池侧对账 | 未触发（boot 后账本未清空） | 待自然样本 |
+| #420-a `error_type=rate_limit` 重投 | **0 条**（改前今日 7 条，且与 7 笔 `sCode=51006` 逐条同 trace 配对） | **无样本**：boot 后 `sCode=51006` 也是 **0 笔**＝没遇到，不是修好了 |
+| #420-b `[PRICE_BAND]` 首见 WARNING | **0 条** | 同上，触发条件从未出现 |
+| #407 `decision_validation:` 新词 | **3 条**（09:11:11／09:15:19／09:28:54，`churn_budget_bucket_day`） | 正证：三 sink 同一词在盘上生效 |
+| **r97 停摆收缩** | **22 次／50.4 s**（vs 改前 00:00–08:0x 的 145 次／337.6 s），其中 6 份带栈 | **这是本轮唯一的硬正证**，见 §六 |
+
+## 五、r98 交付（`5f77d2c`，已背书**未装载**）
+
+六个调用点全部 `await asyncio.to_thread(...)`，helper 本体一律保持同步，零阈值／零护栏／零 config 改动：
+
+- **#428** `risk/notebook_fallback.py`：`_check_battery` 改调新 helper `_laptop_probe_cached()`（类级 TTL **3600 s**），`_sleep_prevention_loop` 的 `_prevent_sleep()` 卸载。裸 `except: return True` 的 fail-open **逐字保留**——把它改成 fail-closed＝把台式机判成非笔记本＝关掉电量降级，属削弱护栏，须另签。
+- **#429** `orchestration/scheduler/_monitoring.py:64/:606` 两处 `_reconcile_event_order_state(...)`。
+- **#430** `core/okx_client.py` `get_positions_async` 内 `_is_net_mode()`（名字带 `_async` 却打同步 REST 的那半）。
+- **#433** `risk/contract_risk_analyzer.py:770` `check_compute()`（`psutil.cpu_percent(interval=…)` 语义＝睡够再返回）。
+- **#437** `risk/pnl_reconciler.py:266-268`：优先 `get_positions_checked`、getattr 鸭子取名（`blocking_rest_guard` 的 `RECEIVER_NAMES` 只认 `okx_client`／`_okx_client`，动态取名是它的盲区）。
+- **#438** `core/okx_client.py` `get_kline_async` 的**同步回退支**——只在 `_async_make_request` 返回 `None` 时才走到，红证夹具必须让桩函数返回 `None`，否则测的是另一条路。
+- **#435（自我更正）**：红证测试 `:141` 先 `assert off` 后 `assert not direct`，会把「未卸载」报成「站点表过期」（改前 19 条红全是后者）；两行换序后红证才指向真实病因。
+
+门禁 `tests/unit/test_r97_blocking_reads_off_loop.py` 由 29 → **52 用例**（新增两行站点表指向此前两把尺都看不见的形态：动态取名、客户端类内部 `self.`；新增 6 项「线程 ident ≠ 事件循环 ident」实证与「helper 仍同步」「重试语义钉」）。红证＝worktree `_r428red` @ `8975cf2` 跑**逐字节相同**的最终测试文件：**16 failed／36 passed**（`docs/ops/_r98_red_blocking_sites.txt`，含 `tested-tree:` 自证行）。背书＝**7727 passed／0 failed／860.51 s**（`docs/ops/_regression_20261127_091509.txt`，marker STAMP 09:15:09／commit `5f77d2c`／file_count 1,185，`.err` 0 B）；三件套：guard **CLEAN rc=0**（`--marker` 传**文件路径**、`-X utf8`、不接管道）、跟踪 .py＋baseline mtime>STAMP **0**、`git diff 5f77d2c..HEAD` 空。定向回归 557 passed；`complexity_baseline.json` 重锚（517 文件／256,734 行／101 长函数）后三处读基线的门禁复绿。背书末条告警含 `[state-guard] clock_skew_status.json<-polluted_not_restored`，09:33 跑台账门禁的另一次运行又抓到 **`global_state.json`** 同形态＝#398 的第三个短会话误报文件（写主是引擎自写、比的是内容字节），仍是 warning 非 failed，**不得**为此把它塞进 `_NEVER_TOUCH`。
+
+## 六、装载后停栈普查（08:54:41–09:31，只读）
+
+6 份带栈的停摆，按「宿主协程帧 → 阻塞点」归族（`notebook_fallback` 那条最深帧仍是 `threading.py:_wait_for_tstate_lock`）：
+
+| 时刻 | lag | 宿主 → 阻塞点 | 归属 |
+|---|---|---|---|
+| 08:54:43 | 2.02 s | `_config_builder.py:271 __init__` → `concurrent.futures.result` | boot 一次性，不进队列 |
+| 08:55:19 | 2.70 s | `_monitoring.py:64 _start_monitoring_components` → `event_store.py:451 _read_file_into` | **#429（`5f77d2c` 已修，未装载）** |
+| 08:59:53 | 2.81 s | `pnl_reconciler.py:267 _reconcile_open_positions` → `_make_request:1211` | **#437（已修，未装载）** |
+| 09:04:37 | 3.12 s | `notebook_fallback.py:101 _check_battery` → `:359 _is_laptop` → `subprocess.run` | **#428（已修，未装载）**——盘上第三次抓到 |
+| 09:05:08 | 2.09 s | `_grid_strategy.py:1182 _dynamic_adjust_loop` → `get_kline_async:1548` → `_make_request:1198` → `_probe_proxy_recovery` | **#438（已修，未装载）** |
+| 09:21:37 | 2.36 s | `spot_grid_strategy.py:1045 _check_position_pnl` → `get_ticker_async` → `_on_network_success:506` → **`_cancel_all_orders_after_disconnect:529`** → `get_orders` → `_make_request` | **新登记 #441（未修）** |
+
+**r97 的正证在这里**：改前全天两条最大的宿主线——`_trend_base.py:229 _calculate_quantity → _get_effective_capital`（**62.1 s／22 份栈**）与 `_grid_order.py:277 _trigger_grid_order → _config_init.py:191 _get_existing_symbol_margin`（**38.2 s／16 份栈**），装载后 **0 份栈**；第三大 `contribution_analyzer.py:233 analyze → _get_unrealized_pnl_by_strategy`（19.3 s）与 `_monitoring.py:606`（13.9 s）同样归零。合计 **133.5 s／56 份栈的族在盘上消失**，剩下的秒数全部落在 §五 那五个已修未装载的站点加 #441。样本量纪律：boot 后 22 次停摆只有 6 份栈（`dump_min_interval=30 s` 节流），所以「r97 族 0 份」＝**6 份栈里 0 命中**，配合总停摆秒数 337.6→50.4 一起看才成立，单看任何一条都不成立。
+
+**代理外因**：09:04:32–09:05:03 与 09:18:21、09:21:34 共 4 波 `[NETWORK-DOWN]`（`ProxyError`/10054/10053，`proxy=http://127.0.0.1:7897`），今日 `DISCONNECT-CANCEL` **23 次**、`NETWORK-RECOVERED` 25 次。09:04/09:05 那 14 次停摆与这波**同时刻**，属外部网络而非代码；巡检关闸的归因仍按 r97 的更正走「外部 REST 延迟」。TCP 连 7897 现在返回 0（代理进程活着，上游在抖）——运营者面。
+
+## 七、Dashboard 单侧失联事故（09:07–09:21，已恢复）＋ 新登记 #439/#440/#441
+
+事实链：`ops_watchdog` 09:07:01 仍 `port_8080:true`，09:09:02 变 `false` 而 **`pid_alive:true`、heartbeat age 6.8 s**＝引擎侧全绿；09:11:02 判「stack down」并拉起 `start.py pid=74644`，09:13:38 报 `recovery FAILED`，09:17:02 又拉一次（pid 16644），09:19:39 再报 FAILED。引擎 90064 全程未重启（heartbeat `start_time 08:54:41.563373` 连续，uptime 一路涨到 1623 s）。我核过进程表：dashboard 那对 PID（87912/85180，venv launcher＋base python）**已从枚举里消失**，8080 拒绝连接。
+
+`start.py` 不可能是凶手：引擎存活时 `live_stack_pids()` 让 `[1/5]` 清理根本走不到（`stdin=DEVNULL` → `input()` EOF → `choice="0"` → `sys.exit(0)`），内层 `watchdog.py` 只管 `main.py`，`external_watchdog` 只 spawn 不 kill，`data/control_audit.jsonl` 今日 09:0x 无人工命令。Windows 应用日志在 09:05–09:12 无任何 python 相关的 1000/1001 事件＝**不是原生崩溃**。结论只能写成：与 09:04–09:05 那波代理风暴同时刻死亡，**死因不可取证**。
+
+- **#439（未修，举证面）**：`start.py:419/447` 用 `stdout=DEVNULL, stderr=DEVNULL` 拉起 watchdog 与 dashboard，而 dashboard 侧没有任何 loguru 文件 sink（`logs/error_2026-11-27.log` 今日只有 `pid=55404/90064` 两个引擎进程写过，`component="dashboard"` 0 条）⇒ **它怎么死的永远查不到**。修法候选＝stderr 落 `logs/dashboard_stderr_<日>.log`＋给 dashboard 装文件 sink；纯取证面，不动逻辑。
+- **#440（未修，稳定性面）**：`external_watchdog.probe()` 的 `healthy = 心跳新鲜 ∧ port_8080`，于是「只有看板死了」会被判成整栈 down：本轮打了 3 条 CRITICAL 告警（`交易栈自动拉起失败`）并两次空跑 `start.py`，而引擎一直健康。更危险的镜像情形：若哪天 `main.py` 真死、8080 还活着，同一把尺会判 healthy＝**失明**。修法候选＝拆成 `engine_ok`／`dashboard_ok` 两栏，只有引擎侧异常才拉 `start.py`，看板侧单独重启。
+- **#441（未修，资金安全级，下批队列头）**：`_async_make_request_inner:1076 → _on_network_success:506 → _cancel_all_orders_after_disconnect:529` 是**在 async 请求路径里直接调同步撤单**：先同步 `get_orders()`，再对每张本系统挂单**逐条同步** `cancel_order()`。今日 23 次触发，因 `active_orders` 为 0 只付了 `get_orders()` 一次（09:21:37 那份栈就是它，2.36 s）；一旦网格有 N 张普通挂单，按 #431 实测的 REST 分布（中位 2.08 s／p90 6.58 s／max 32.42 s）单次恢复事件就能冻循环 **N×2 s 量级**——而且冻的正是「断连恢复后撤单」这个保护动作本身。两把尺都看不见它：接收者是 `self`、且全在 `core/okx_client.py` 单文件内（规则 D 在类体内展开时会把它算进存量 8，不是新增）。修法候选＝`_cancel_all_orders_after_disconnect` 改异步＋整体 `to_thread`，并给撤单循环加并发上限；**改的是撤单时序，须红证＋签字**。
+- **装载面偏差（记录，不是缺陷）**：09:21:45 我按 `start.py` 的原配方单独重启了 dashboard（`.venv/Scripts/python.exe dashboard_api.py`，DETACHED｜NEW_PROCESS_GROUP｜NO_WINDOW，4 s 内 `/api/health` 200，launcher 50780＋base 94196）。新进程读的是**工作树代码**（含 `5f77d2c` 的 r98 改动），而引擎仍是 boot 件 `8975cf2` ⇒ 两进程代码版本自此不同；看板侧只读 REST、不出单，故可接受，但装载判定一律以**引擎 boot 件**为准。
+
+## 八、门禁自身的假失败（#442，登记未修）
+
+`tests/unit/test_r49_ledger_row_gate_217.py` 的 `test_299_live_ledger_evidence_surface_is_closed` 用子进程跑取证脚本核对整本台账的点名引用，但**当它排在 `test_process_scope.py` 之前单独成对运行时**会把 **99 条**引用全报成 `missing docs/ops/_r55_regression_v2.txt` 这类根本存在的文件——`test_299_outside_scope_is_reported_while_staying_green` 同时红。**正证它与我本轮的台账行无关**：把台账回退到 `HEAD` 版本、用同一条命令（r49 在前）再跑＝同样 2 failed／48 passed；把顺序换成 process_scope 在前＝50 passed；只跑 r49＝21 passed；整轮背书全量＝7727 passed／0 failed。⇒ 这是「引用根目录靠某个先跑的测试副作用设定」的**假失败夹具**，与 #436（`test_dashboard.py::test_07_equity_curve` 顺序残留）同族：**判红前先跑一次全量或用 `-k` 复现，别拿一对文件的颜色当结论**；修法候选＝取证脚本自己从 `__file__` 反推仓库根，不依赖 cwd（纯测试面，但动 `tests/` ＝作废背书，须与下批 .py 同批）。
+
+## 九、队列（r98 背书后）**装载 `5f77d2c`＝#428/#429/#430/#433/#437/#438 六站＋#435 一次 boot（须运营者确认重启链；装载后应见＝§六 表格里那 4 行「已修未装载」归零，而 #441 与代理外因的秒数不变）** ＞ **#441**（撤单扇出，须红证＋签字）＞ **#439＋#440**（取证面＋探针拆分，纯收紧可同批）＞ **#434 长尾**（`metrics_collector.py:272`、`execution_quality_monitor.py:361`、`spot_martingale_strategy.py:596`、`stop_loss_manager.py:839`、websockets decode）＞ **#424**（接 `order_callback`，改成交探测时序，须红证）＞ **#426＋#432** ＞ #399（三签字现可给）＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ 未知码重投收紧 ＞ **#431 巡检 15 s/4 s 放宽（须签字）**。⑧ 运营者：w32tm 提权 → `refresh_measured_skew`；另需**看一眼代理 7897 的上游**（今日 4 波 NETWORK-DOWN）。注资后风险面另开一轮（equity 178.84，`high_value_equity_threshold=2000` 未达，`position_boost=2.0`／#250 与 L0 自武装判据要在新分母下重测）。

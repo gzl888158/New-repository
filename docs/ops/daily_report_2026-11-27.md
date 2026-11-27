@@ -146,3 +146,77 @@
 ## 九、队列（r98 背书后）
 
 **装载 `5f77d2c`＝#428/#429/#430/#433/#437/#438 六站＋#435 一次 boot（须运营者确认重启链；装载后应见＝§六 表格里那 4 行「已修未装载」归零，而 #441 与代理外因的秒数不变）** ＞ **#441**（撤单扇出，须红证＋签字）＞ **#439＋#440**（取证面＋探针拆分，纯收紧可同批）＞ **#434 长尾**（`metrics_collector.py:272`、`execution_quality_monitor.py:361`、`spot_martingale_strategy.py:596`、`stop_loss_manager.py:839`、websockets decode）＞ **#424**（接 `order_callback`，改成交探测时序，须红证）＞ **#426＋#432** ＞ #399（三签字现可给）＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ 未知码重投收紧 ＞ **#431 巡检 15 s/4 s 放宽（须签字）**。⑧ 运营者：w32tm 提权 → `refresh_measured_skew`；另需**看一眼代理 7897 的上游**（今日 4 波 NETWORK-DOWN）。注资后风险面另开一轮（equity 178.84，`high_value_equity_threshold=2000` 未达，`position_boost=2.0`／#250 与 L0 自武装判据要在新分母下重测）。
+
+## 十、第 99 轮三段交付＋装载 `94de5e1`（11:40:40 boot，运行件 `9486b01`／引擎 pid 73588）
+
+### 10.1 交付与背书
+
+| 提交 | 内容 | 红证 |
+|---|---|---|
+| `4392cf0` | **#441** 撤单扇出移出循环＋**#439** 子进程 DEVNULL→`logs/`＋**#440** 看板／引擎分栏＋**#442** 门禁与根解耦 | 改前 worktree `_r99red` |
+| `2de7667` | **#441 改回单一接缝名**（r99 首版另立 `_on_network_success_async` ⇒ 背书 2 failed） | `_r99bred`＠`4392cf0`＝5 failed／41 passed |
+| `ab1a663` | 复杂度基线重锚（生产 LOC 256,786→256,780，`core/okx_client.py` 3714→3708） | 首跑 census 红（256,780≠256,786） |
+| `94de5e1` | **r99c 自我更正**：我自己的新测试把伪造判词写进实盘 `logs/ops_watchdog.log` | `_r99cred`＝两道锁各自首跑红 |
+| `9486b01` | 背书原件入库 | **7760 passed／0 failed／810.18 s**，STAMP 11:25:30 |
+
+三件套齐：guard `--marker …112530.txt.mutation-marker` 回 `CLEAN（起点 11:25:30 commit=94de5e1）` rc=0；`git ls-files` 反查 STAMP 之后被改的跟踪 .py／基线 **0 个**；`git diff 94de5e1..HEAD` 空＝被测树与 marker 逐字节相同；`.err` 0 B。
+
+### 10.2 装载执行记录（运营者签「授权签字及装载」）
+
+`backup_state.py --label pre_restart_r99`（trading.db 92 MB／orders.db 11 MB 两库 `integrity=ok`、json 50 → `backup/pre_restart_r99_20261127_113946`）→ `stack_pids_to_kill()` 复预览＝**恰 6 个栈内 pid**（watchdog 93752/85112、main 84904/94168、dashboard 90540/61500，无 pytest／无探针）→ `stop.py` **在途 0 笔／残留 0**（`data/stop_inflight.json`）→ rotate **2** → `start.py` **13 s**，`Git 提交: 9486b01`。
+
+装载正证＝`git merge-base --is-ancestor`：`94de5e1`／`2de7667`／`ab1a663`／`4392cf0`／`5f77d2c`／`b98be65`／`28e3cce`／`8975cf2` **全部 OK**＝#441＋#439/#440/#442＋r98 六站＋r97 十六站同批在盘。boot 指纹 `commit=9486b01 tree_clean=true dirty_count=0`。
+
+### 10.3 boot 后体检（全绿）
+
+`11:40:51 OrderPersistence initialized: gate=closed (fail-closed)` → `11:41:08 startup sync: local=0 exchange=0 dirty=0 ok=True` → `trading gate OPENED` → `OrderPatrolService started`；`logs/error_2026-11-27.log` boot 后 ERROR **0 条**；`orders.db` init／pending **0 行**、boot 后新行 0；看门狗 2 min 节拍连续（11:41:01 起 pid 已切 73588、`engine_ok/dashboard_ok` 两栏俱在）。
+
+**重启不脱保（交易所面复核）**：`/api/v5/trade/orders-algo-pending?ordType=conditional`＝**14 条 `state=live`**（SUI 空 11＋ETH 多 3，全 `okxqt` 前缀）、`orders-pending` **0 条**、`positions` ETH-USDT-SWAP net 0.08／SUI-USDT-SWAP net −26 未动、equity ≈179.5。⇒ 本次两笔持仓的保护都在交易所侧，**但 #399 的「引擎死即无接管」只对现货成立，不得外推**。
+
+### 10.4 停摆普查（最内层自身帧；尺子先验证字符串存在）
+
+本轮先踩到一个量尺错误：**`MAIN-THREAD STALL` 这个字符串在实盘日志里根本不存在**（全 0 命中），真判词是 `kernel.loop_lag_monitor:_report_stall:80 - Event loop blocked: lag=…s stalls=… blocked_total=…s`。改尺后＝今日 187 条判词／434.3 s。
+
+| 窗口 | 次数／秒数 | 最大灶 |
+|---|---|---|
+| 全天 | 187／434.3 s | `_make_request:1211` 50 次 122.6 s、`:1184` 18 次 41.9 s、`_is_laptop` 8 次 21.4 s |
+| 改前件 pid 94168（09:45:07–11:40） | 13／30.4 s | `_make_request:1211` 3 次 7.6 s＋`apm_monitor:365` 1 次 2.8 s（**新站 #443**）＋boot 一次性 1 |
+
+- **#428 `_is_laptop` 装载后 0 命中**：改前 8 次／21.4 s（末次 09:04:37，仍落在未装载的 pid 90064 窗内），r98 装载后 100 min 0 次。按 r96 教训只报**窗密度 vs 背景密度**（背景 ≈1 次/68 min），不写「已验通」。
+- **`_make_request` 家族密度**：pid 55404 窗 64 次（至 08:42）→ 90064 窗 4 次 → 94168 窗 5 次／115 min，即 1/8 min → 1/20 min，**缩小但未归零**。
+- **装载后新尺（下一批栈若再出现 `_make_request`，行号必须是 HEAD 的 1219／1233／1235／1276／1314；旧件是 1211／1184／1213）**——本轮 boot 后暂未出现新栈，此尺留待观察期。
+
+### 10.5 新登记 #443–#451（均未修）
+
+- **#443 采样器把循环当睡眠用**：`kernel/apm_monitor.py:361/365` 在 `async monitor_loop`（:393）里直调 `psutil.cpu_percent(interval=0.1)`，`_monitor_interval=5`；10:26:35 现场 2.8 s。同族 `monitoring/metrics_collector.py:261 async _collection_loop → :281`。
+- **#444 三个 async 站点仍是同步 REST**：`execution/order_executor/_order_tracking.py:809 async _track_active_orders()`、`execution/order_executor/_position_eviction.py:81 async _verify_position_exists()`、`execution/order_executor/_post_order_ops.py:157 async _retry_conditional_orders_background()`。9 个兄弟站点早已 `to_thread`。⇒ 不动 `_position_eviction.py:167/195`：它们在同步 `_get_dynamic_max_positions` 里，唯一 async 调用方 `_executor.py:1687` 已卸载。
+- **#445 维护循环内两层同步**：`execution/order_executor/_signal_pipeline.py:438/441`（`async _algo_orders_maintenance_loop()` ＠405–447）。
+- **#446 #441 的撤单扇出对现货结构性失明**：`core/okx_client.py:2673 get_orders(inst_type="SWAP")` 是默认值，`_cancel_all_orders_after_disconnect` 不传参⇒断连恢复只撤 SWAP，`spot_grid` 的挂单**永不进入**这条保护动作。今日 25 次扇出全为 `cancelled=0`（普通挂单 0 只），故暂无实盘后果，但这是资金安全面，须与「撤哪些单」一起判（只撤 `okxqt` 前缀的原则不变）。
+- **#447 撤回登记（不是缺陷）**：见 §10.6 第 2 条＝我对一次未复核 `ls` 输出的过度推断，实盘 `heartbeat.json` 早被 `tests/conftest.py:141` 列入 `_NEVER_TOUCH`。留号是为了钉住「查不实的推断不得进台账」这条规矩。
+- **#448 告警通道全瞎**：今日 1,161 条投递回执＝`no_channel_configured` 1,125＋`logged_only` 36，**真投递 0 条**，其中 CRITICAL/EMERGENCY 166 条一条也没到人手里。⑧ 属运营者侧配置（webhook/密钥），代码面只能保证「死信可见」。
+- **#449 单位错配把 WARNING 永久升成 CRITICAL**：`dashboard/engine.py:815` 产 `pnl_pct=upl/margin*100`（**百分数**，877 行原样入 `positions`），`eval/alert_evaluator.py:313-320` 取 `abs(pnl_pct)` 供数，而 `monitoring/alert_registry.py:270` 写 `threshold=0.5` 且描述「超过 **50%**」＝按**小数**理解。⇒「超过 0.5%」即触发：今日 **121 条**（113 CRITICAL／8 WARNING），`value` 分布 1.85–7.69（现算 SUI 空 `upl=-0.441/margin=5.77=-7.6%` 与告警值 7.69 吻合），按小时 6–28 条＝`cooldown_seconds=300` 的节拍器。再叠 `alert_registry.py:825`「窗口内 ≥3 次升一级」⇒ 300 s 冷却必然满足 3 次/3600 s，`WARNING→CRITICAL` **永久成立**，把真 CRITICAL 挤成噪声。同一 `alert_evaluator` 里 `daily_loss_pct`（:330）与 `drawdown_pct`（:338）都是小数且与阈值同单位＝只有这一条错配；`memory_usage_pct/cpu_usage_pct` 是另一族（0–100），**不得借本轮统一改口径**。
+- **#450 #62 的 15 s 巡检超时从未生效**：`execution/order_persistence.py:999-1000` 写成 `config.get("execution", {}).get(...)`，而调用方 `orchestration/scheduler/_config_builder.py:372` 递进来的 `config` 已是 `config["order_persistence"]` 子字典⇒两把尺（`patrol_api_timeout` 与 `exchange_api_timeout`）永远查不到，恒回落硬编码 **10.0 s**；实盘日志逐条打 `patrol I/O timed out: operation=fetch_open_orders timeout=10.0s`（今日 222 次，含 boot 后 11:4x 复现＝新件同病）。门禁 `tests/unit/test_patrol_timeout_scope.py:33-34` 用**根形** config（`{"execution": {...}}`）断言 15.0 通过＝夹具形状与生产调用方不一致，**恒绿而生产恒 10 s**（#408/#442 同族，方向是「假绿」而非「假红」）。后果计量：今日关闸 **227 次／锁死 4,647 s＝11.6 h 的 11.1%**；慢样本 n=5,277 中位 2.12／p90 6.77／p95 9.23／p99 15.30／max 32.42 s，≥10 s 4.0%／≥15 s 1.1%／≥20 s 0.4%；`queue` 等待 max 0.156 s＝执行器从不排队，纯外部尾延迟。#431 的原口径（「15 s 超时」）据此更正为 **10 s**。
+
+- **#451 网格自己的持仓监控循环每轮付一次同步 REST**（装载后第一份新栈就是它，见 §10.7）：`strategies/spot_grid_strategy.py:943` 的 `await self._check_position_pnl(symbol)` 内部，`:1053` 直接调**同步** `_reconcile_entry_price()`，后者 `:976` 再调**同步** `_fetch_recent_fills_from_okx()`，`:956` 就是 `make_req("GET", path)`。⇒ 与 #441 同一条 `_check_position_pnl` 入口：#441 收掉的是 ticker 分支（异步路径），**成交回读分支仍在循环线程上**，实测 2.36 s。该循环是 `spot_grid` 唯一的现货侧软件止损探测路径（#399 关联），被冻期间同一循环里的 ATR／fallback `sl_pct=0.08` 判据一并延迟。修法与其它调用点卸载同形：把 `:956` 的取数挪进 `to_thread`，**不改**判据、日志文案与 7 天窗口参数。
+
+### 10.6 我自己的两处失真（都要留在台账里）
+
+1. **r99 首版夹具越界写实盘取证面**（已由 `94de5e1` 修）：`tests/unit/test_r99_dashboard_probe_split.py` 桩了 `STATE_FILE/probe/_spawn/push_alert` 却漏了 `LOG_FILE`，于是 `wd.run()` 的判词直接落进 `logs/ops_watchdog.log`，伪造 5 条「看板自愈」记录（**09:59:46／10:22:48／10:23:49／10:46:21／11:13:19**，判据一律 `heartbeat_age:5.0, pid:90064`、spawn pid=4242）。没有真 spawn（`_spawn` 是桩），但审计者读到会以为看门狗今天真做过 5 次看板自愈。修法＝autouse 夹具桩 `LOG_FILE`＋teardown 用 `(exists, mtime_ns, size)` 正证实盘日志没动＋一条「`_log` 现读 `LOG_FILE`」的可桩性用例（worktree 里文件不存在时也必须红，防静默空跑＝#53 家族），两道锁各自首跑红（`docs/ops/_r99c_red_fixture_bomb.txt`）。实盘日志只做**追加**更正：11:24:01 写入 `[AUDIT-NOTE r99c]` 点名那 5 条并声明真事件仍是 §七 的 09:07–09:21。
+2. **我上一段话里说错的两件事**（本轮用证据更正，不删不改口）：① 我把伪造窗口说成「11:24:47–11:25:27」，实测是 **09:59:46–11:13:19**，全部早于修复提交 `94de5e1`（11:22:47），**定稿背书窗（11:25:30–11:39:00）内 0 条伪造**＝修复有效的正证，而不是「仍在发生」；② 我猜「pytest 通过状态守卫回写污染了 `data/heartbeat.json`」，实际 `tests/conftest.py:141` 早已把 `heartbeat.json` 放进 `_NEVER_TOUCH`（2026-11-14 那次回写导致凭空强杀实盘的事故换来的规矩），现文件 `pid=73588 start_time=11:40:41 mtime=11:45:51`＝引擎自写。**结论：#447 不是一条新缺陷，而是我对一次未复核的 `ls` 输出的过度推断**，登记在此只为把「查不实的推断不得进台账」再钉一遍。
+
+### 10.7 装载后观察窗（11:40:40–11:48，只读）
+
+**装载正证拿到的是行号尺，不是「Git 提交」一句话**：11:47:59 那份 MainThread 栈打在 `core/okx_client.py:1233 in _make_request`。**1233 只存在于 HEAD**（旧件 `28e3cce` 的同一句在 1211／1184／1213，boot 前 50 次命中全是旧行号）⇒ 解释器加载的就是 `94de5e1` 的树，与 §10.2 的 `--is-ancestor` 互为独立两证。
+
+| 项 | 窗内实测 | 对照 |
+|---|---|---|
+| 停摆 | 9 次／19.7 s（其中 8 次全在 11:40:43–11:41:11 的 boot 预热段，帧停在 `_config_builder:271 _init_accounting_and_alerting`＝一次性） | 背景＝改前件 13 次／115 min |
+| 预热段之外的唯一新栈 | `strategies/spot_grid_strategy.py:943 _position_monitor_loop → :1053 → :976 → :956 → okx_client:1233` 2.36 s ⇒ **新登记 #451** | 属 #434 调用点卸载族 |
+| 巡检关闸 | 5 次／锁死 56 s，超时打印值**全部 `timeout=10.0s`**＝#450 在新件上逐条复现 | 背景 19.6 次/h，窗内 41 次/h（n=5，不外推） |
+| 外因 | 11:35 后 `NETWORK-DOWN` **0 次**，但 `fetch_open_orders` 慢样本 n=109 中位 1.95／max 18.33 s、`run≥10s` 7 条 | 尾延迟来自代理／交易所侧，不记入装载功劳也不记入装载过错 |
+| 告警 | `below_min_notional`（#419 口径）持续出现＝预期未修；`position_loss_warning` 未再进本窗（等价于 SUI 空单 −7.6% 仍满足 #449 的 0.5 尺，须盯） | — |
+| 台账 | `polluted_not_restored` 8 个＋5 份未收口会话镜像＝#398 已知短会话误报族，非新问题 | — |
+
+### 10.8 队列（装载 `94de5e1` 之后，且 #431／#446／#449 已获签字）
+
+**#450＋#431 同批**（先修 #450 的读取路径，让 `patrol_api_timeout` 真的生效，再在同一把尺下决定超时值；改前红证须包含「生产形 config」夹具，否则又是假绿）＞ **#449**（单位对齐＋升级面，红证：现算 SUI −7.6% 不得触发「>50%」；注意它抑制 ≈111/121 条告警＝削弱类，已签）＞ **#446**（扇出是否覆盖 SPOT＝撤单范围变化，须红证＋逐条 `okxqt` 判据不变）＞ **#434 长尾＋#443＋#444＋#445**（都是调用点卸载，可一批背书）＞ **#424**（接 `order_callback`＝改成交探测时序）＞ **#426＋#432**（`accFillSz` 写回＋`or 0`→`None`）＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ 未知码重投收紧 ＞ #431 巡检节拍放宽 ＞ 旧队列。⑧ 运营者：w32tm 提权链 → `refresh_measured_skew(proxy=…)`（盘上 skew 13,882 ms > tolerance 10,000）；**#448 需配告警通道**；注资后风险面另开一轮。

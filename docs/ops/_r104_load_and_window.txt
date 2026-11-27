@@ -1,0 +1,191 @@
+r104 装载链＋装载窗原件（2026-11-27 18:31–19:0x，实盘重启＝运营者 18:3x 签字「现在装载」）
+boot-commit: 0b1dedf（docs 件；`git diff f39af1e..0b1dedf -- '*.py'` 为空 ⇒ 盘上代码＝f39af1e）
+code-commit: f39af1e（#467 两把尺）
+endorsement: docs/ops/_regression_20261127_175449.txt（7851 passed／0 failed／850.69 s，marker f39af1e）
+red-proof:   docs/ops/_r104_red_stress_opening_block.txt（改前树 2102927＝13 failed／2 passed）
+model-probe: docs/ops/_r104_stress_model_probe.txt（#470 尺子四条实证）
+
+======================================================================
+一、装载链（逐步 rc）
+======================================================================
+18:31:22  scripts/ops/backup_state.py --label pre_restart_r104        rc=0
+          trading.db src=92,913,664 B integrity=ok（trade_records 841／order_attempts 137,472／
+          pnl_reconciliation 1,299／stop_loss_audit 100／active_orders 0／pending_stop_losses 0）
+          orders.db  src=11,116,544 B integrity=ok（orders 13,845）
+          json files=51 → backup/pre_restart_r104_20261127_183122      VERIFY OK
+18:31:3x  kernel.process_scope.stack_pids_to_kill() 重读              [78012, 86776, 90740, 91812, 93076, 93088]
+18:31:32  stop.py                                                     rc=0
+          [0/4] 停栈前在途单普查：**0 笔（干净）**
+          [1/4] 通知 6 个进程退出 → 全部已退出；[2/4] 无残留；
+          [3/4] 清理 data/app.lock／heartbeat.json／startup_status.json；[4/4] 8080 已释放
+18:31:47  scripts/ops/rotate_contaminated_ledgers.py                  rc=0 rotated=2
+          risk_events.jsonl＋notification_log.jsonl → data/archive/ledger_pre_rotate_20261127_183147
+18:31:5x  start.py                                                    rc=0 总耗时 14 s
+          配置预检 14 个策略，`Git 提交: 0b1dedf`
+          Watchdog PID 71964／交易引擎 stub 92320（真实 worker **86640**，2 s 就绪）／Dashboard 84076
+
+======================================================================
+二、装载正证（三把尺全过）
+======================================================================
+尺一 lineage：`git merge-base --is-ancestor f39af1e HEAD` ⇒ f39af1e IS ancestor of boot 0b1dedf
+尺二 行号：装门点新串落在 `orchestration.scheduler._task_infra:_setup_signal_routing:36`
+          （改前该函数第 36 行不是这条；本轮追加块刻意放函数末尾以保持既有行号不动）
+尺三 行为（唯一不可伪造的一把）：
+  2026-11-27 18:32:32.345 | INFO | orchestration.scheduler._task_infra:_setup_signal_routing:36
+      - Stress opening-block gate installed into SignalProcessor (#467)
+  ⇒ 模块＋函数＋行号三样都是新增件（`services/signal_opening_block.py` 本轮才存在）
+
+======================================================================
+三、装载后即时读数（18:32:15–18:33）
+======================================================================
+`core.strategy_manager:start_strategy:730` 18:32:15.979/.989/.992 起 `started -> RUNNING`
+`AUDIT [prelaunch_allow] ... reason=门禁通过 {'exited': False, 'paused': False, 'str...'` 三条（首屏时刻）
+`data/strategy_manager/state.json` lifecycle_states：六项**全部 running**
+  {donchian_breakout, ema_trend, grid, scalping, spot_grid, trend}
+`startup sync: local=0 exchange=1 aligned=0 inserted=1 dirty=0 ok=True`（18:32:14）
+`trading gate OPENED` 18:32:14／`OrderPatrolService started` 18:32:14
+heartbeat pid=86640，age 2.9 s（装载后 60 s 内核跳正常）
+
+boot 窗（18:31:40 起）关键串计数：
+  `压力测试门禁未通过`（旧串，本轮已从代码里移除该否决路径）＝**0 条**
+  `[STRESS-OPEN-BLOCK]`＝**0 条**、`[STRESS-OPEN-RELEASE]`＝**0 条**
+  漏斗侧 `stress_open_block`／`stress_gate_open_block`＝**0 条**
+  `retrying start for N prepared strategies`＝**0 条**
+⇒ **本轮 0 样本＝未记通过**：盘上压测判词装载后 18:32:15 重评＝**rating=good／blocked=False**，
+   落盘原件 `data/strategy_manager/stress_gate_result.json` 实测 **score=0.86／max_drawdown=0.522／
+   failed_scenarios=1**（r103 同一把尺曾判 poor／0.43／2.954／失败 4）。
+   没有受封账可撞，所以尺二（开仓封锁）在本窗**只能证明"门装上了"（尺三）＋单元测试＋红证**，
+   不能证明"判差时确实只拦开仓"。该判据留到下一次 poor 判词出现时再读（不人为造：造＝改阈值＝削弱护栏）。
+   顺带记录：**同一条腿集合在 15:21 判 excellent、18:32 判 good**＝尺子对输入的敏感性再次印证 #470。
+
+======================================================================
+四、本窗另见两条与本轮无关的既有事实（不得记成 r104 后果）
+======================================================================
+1) `startup sync inserted=1` 那一条＝**交易所侧外部委托**，已被引擎如实标成 `strategy='exchange_orphan'`：
+   SOL-USDT-SWAP buy limit px=71 sz=1.35 lever=3 tdMode=cross，`clOrdId=""`（本系统前缀是 `okxqt`），
+   ordId 4136135121424855043，cTime 16:40:32＝**装载前 1 h 52 min 就挂着**，`state=live`。
+   ⇒ 按「不碰 bot 未下之单」原则**不撤不改**；它进本地表只为让账对得上（#144 读回缺口同族）。
+2) `kernel.manual_override_scope:is_protected_symbol:75` 18:32:09 CRITICAL＝**按设计**：
+   ZHIPU-USDT-SWAP 是手动开单白名单持仓，本系统不撤/不改/不碰，风险由操作者自担（#129 正解 A 的豁免发布）。
+3) `monitoring.alert_manager:send_alert:117` 18:32:32 ERROR＝`deferred_signals_waiting`：
+   待授权队列 **268 条**（verdict=no_window，最旧 **12,398 s ≈ 3.4 h**），L0 仍在阻断开仓。
+   这条**早于本轮**（no_window 属 L0 regime gate 的既有状态），队列面上归 #391／#405 焦点配额一族。
+
+======================================================================
+五、31.6 min 观察窗读数（18:31:40 → 19:03:16 收口，pid 86640，窗内日志 6,435 条）
+======================================================================
+取证脚本＝docs/ops/_r104_window_probe.py.txt，输出原件＝docs/ops/_r104_window_probe_output.txt
+（上一版后台探针因内嵌 f-string 转义写坏而 SyntaxError 退出，未产出任何读数；本节是重跑后的真实结果。
+ ⚠ 18:59:38 曾先读一次＝order_attempts 76／sizing 拒 31／OK 9，窗还在长；本节一律用 19:03:16 收口值。）
+
+5.1 装载前声明的判据，逐条对账
+----------------------------------------------------------------------
+判据                                          实测        判定
+#467 装门正证串（_task_infra:36）               1 条        PASS（18:32:32.345）
+旧串「压力测试门禁未通过」                       0 条        PASS（r103 同窗 51 条 deny）
+六策略 RUNNING                                6/6         PASS
+  donchian_breakout 18:32:15.979／ema_trend 18:32:15.989／spot_grid 18:32:32.341
+  grid 18:34:00.810／scalping 18:34:03.034／trend 18:34:05.033
+  ⇒ 进程起 18:32:01 到最后一个 RUNNING ＝ **124 s**（r103＝344 s 且六串判词全同）
+  ⚠ grid/scalping/trend 晚 65–124 s **不是门禁**：那 65 s 里有 708 条记录，
+    是 recovery/reconcile（clear_pending_orders、event replay 28 op、position reconciliation）在跑，
+    期间 stall 计数为 0 ⇒ 不得记成 r104 的残留危害。
+[STRESS-OPEN-BLOCK] / [STRESS-OPEN-*]          0 条        **0 样本＝未记通过**
+order_attempts.reason_code=stress_gate_open_block  0 条   **0 样本＝未记通过**
+六条 prelaunch_allow 审计                      6 条        rating=good／stress blocked=False
+  ⇒ 第二把尺（新增开仓封锁）本窗**没有被行使过一次**：盘上判词 good/blocked=False，
+    没有受封账可撞。按 r96 教训，「0 样本」一律不得写成「又验一次」。
+
+5.2 两把尺分工的实盘旁证（不是压测尺的样本，别混记）
+----------------------------------------------------------------------
+18:34:19.694／18:35:31.609 `strategies.grid_strategy._performance:_log_cost_veto:177`
+  ＝`AGI-Enh1: Grid XRP-USDT-SWAP open vetoed (negative_net_expectancy)`
+⇒ 新增开仓的否决现在落在**成本/期望值层**，而策略本体照常 RUNNING、既有持仓的止盈止损照跑。
+这正是 #467 想要的形状（生命周期与新增敞口分开），但**它证明的是分工，不是封锁尺生效**。
+
+5.3 窗内委托与账本
+----------------------------------------------------------------------
+data/trading.db:order_attempts（按 ISO ts，T 分隔）＝**82 条**
+  risk_gate        risk_gate_blocked:L0_kill_switch        45
+  regime           range_bound                            24
+  regime           trend_bearish                           6
+  signal_processor high_value_symbol_low_equity            7
+  stress_gate_open_block                                   0
+data/orders.db（按历元 create_time，单位＝秒）＝窗内 **0 笔新单**
+  今日合计 338 笔；max(create_time)=1795768832＝16:40:32＝那笔外部 SOL（§四.1）
+  今日 filled 行的 `filled_quantity` **仍全为 0.0**（6 条抽样：XRP-USDT-SWAP buy 15.5、
+  XRP-USDT sell 6.7446、ETH-USDT sell 0.027642、ETH-USDT-SWAP sell 0.0048／buy 0.009／sell 0.004）
+  ⇒ #426／#432 活样本继续成立，本窗无新样本（因为没出单）。
+本地账 open 仓＝**1 条**：XRP-USDT-SWAP grid short quantity=19.0 filled_price=0.9660607843
+  margin=3.68714 create_time=14:00:30.658453；**现货 open＝0**（r103 两腿已真实平掉，
+  两笔 sell 的 exchange_order_id 非空＝真金到过交易所）。
+data/conditional_orders.json：active=**4**／pending=0／failed=0
+  4135888816089837571 XRP-USDT-SWAP short stop_loss px=0.9981 sz=0.62 algo=True confirmed 14:38:26
+  4135889003558449153 XRP-USDT-SWAP short take_profit px=0.918 sz=0.62 algo=True state=None placed_ts=**0**
+  4136134040032620545 ZHIPU-USDT-SWAP long stop_loss px=42.8481 sz=1.91 algo=True confirmed 16:40:15
+  4136134253673689089 ZHIPU-USDT-SWAP long take_profit px=47.1341 sz=0.955 algo=True state=None placed_ts=**0**
+  ⇒ ZHIPU 属手动白名单（#129），**不撤不改**；两条 take_profit 的 placed_ts=0 被渲染成 08:00:00
+    ＝时间戳缺失（新登记，见 5.6）。
+  ⚠ **单位未解释项（不下结论）**：保护单 sz=0.62 与本地账 quantity=19.0 不是同一把尺
+    （r104 已证 XRP-USDT-SWAP 1 张=100 XRP）。19.0 若读作币数≈18.4 USDT／margin 3.687≈5×，
+    与条件单 leverage=5 相容；0.62 若读作张＝62 XRP。两种读法给出相反的「保护覆盖率」
+    ⇒ 先核交易所侧真实 pos 再判，归 #426／#432＋#470 族，本轮不动。
+
+5.4 停摆与巡检（窗内）
+----------------------------------------------------------------------
+stall **4 条，全部挤在 boot 后 18 s 内**，blocked_total 从 2.0 → 8.4 s：
+  18:32:03 lag=2.02 → 带帧：`_config_builder.py:283 _init_accounting_and_alerting`（＝新 #471）
+  18:32:05 lag=2.12 → 无帧（dump 节流）
+  18:32:16 lag=2.22 → 无帧；VACUUM 正在 18:32:16.271–18:32:18.251（#468，同秒强相关，非正证）
+  18:32:19 lag=2.05 → 无帧
+**18:32:19 之后到 19:03:16（30.9 min）零 stall**。
+VACUUM 实测：88.6→88.4 MB，freed **240.0 KB**，同步段 **1.980 s**（＝每次 boot 必付，#468）。
+巡检一次真实超时（**#431／#450 在 r104 构建上的新运行时正证**）：
+  18:52:05.946 `patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.016s`
+  18:52:05.947 `trading gate CLOSED: patrol_api_failed (patrol)`
+  18:52:20.539 `trading gate OPENED`
+  ⇒ 锁死 **14.59 s**＝窗长 31.6 min（1,896 s）的 **0.77%**（r103 同日早先＝11.6%）；
+    `timeout=20.0s` 逐字出现＝旋钮确被读到（不是 10.0 s 旧值）。
+  ⚠ 单样本，不得据此宣称「巡检问题已解决」；#431 的节拍/超时放宽仍未签字。
+
+5.5 新发现：unified sizing 的判词全天只有一种（新登记 #475）
+----------------------------------------------------------------------
+`orchestration.scheduler._risk_monitor:_compute_unified_position_size:199`
+  窗内 **34 条拒绝／11 条 OK**；全天拒绝 **1,160 条，reason 只有 `below_min_notional` 一种**，
+  且文本恒为 `below_min_notional: 0.0000 < 5.00`（notional＝**0.0000**，不是「小额」而是「零」）。
+  窗内 34 条按币：XRP-USDT-SWAP 14／SUI-USDT-SWAP 12／ARB-USDT-SWAP 8（**全是 -SWAP**）；
+  11 条 OK 全是现货 `spot_grid`（XRP-USDT／ARB-USDT／ETH-USDT）。
+  同窗另有 `[RESTRICTED-EXEC] kill_switch active, reject autonomous reallocation` 30 条、
+  `risk.dynamic_allocator:_reclaim_underutilized` 每策略 52 条（utilization=0.0%）。
+⇒ 判词**不带 allocation／price／account_balance 三个入参**，无法区分「焦点配额为 0」
+  「余额为 0」「价格为 0」三种成因；而 memory 里「卡点从尺子挪到钱」的旧结论正是靠这类判词下的，
+  现在必须收回半步：**至少这 1,160 条不能读成「钱不够」**。修法＝把入参与中间量打进判词（纯举证面）。
+
+5.6 本轮新登记（只登记，未动 .py）
+----------------------------------------------------------------------
+- **#474（扩面）**＝r104 的封锁状态在**三个持久面都不可见**：
+  ① `data/strategy_manager/stress_gate_result.json` 实测 keys＝
+     blocked/failed_scenarios/max_drawdown/rating/reason/recommendations/scenarios/score/skipped，
+     **无 opening_blocks**（`_persist_stress_gate_result` 只落 result）；
+  ② dashboard 是独立进程，`dashboard_api.py:587 _get_scheduler_attr` 拿到的是它自己新建的
+     StrategyManager ⇒ `_opening_blocks` 恒空，面板只会从①补 `latest_result`；
+  ③ `prelaunch_allow` 审计只打 `result['checks']`，**`opening_blocked` 全天出现 0 次**（实测六条全缺席）。
+  ⇒ 唯一凭证仍是引擎日志 `[STRESS-OPEN-BLOCK]`＋`order_attempts.reason_code`，本窗两者皆 0。
+- **#475**＝见 5.5（判词失真，举证面）。
+- **#476**＝`conditional_orders.json` 两条 take_profit 的 `placed_ts=0`（渲染成 08:00:00）
+  ⇒ 任何按年龄做的判断都会把新下的止盈当成「上古单」；与 #469／#470-b 同族（判词/记录不带数）。
+- **#471／#472／#473** 见 docs/ops/_stall_attr_20261127_tables.txt §十一（boot 阻塞等 REST／
+  event_store 循环上撞锁／cancel_conditional_order 受守卫显式决策管辖）。
+
+5.7 时钟（运营者项，仍未做）
+----------------------------------------------------------------------
+18:32:33.995 `[CLOCK-SKEW] 偏移刷新 skew_ms=14285`（> tolerance 10,000）
+  比今日早先的 13,882 ms 继续走高 ⇒ ⑧ w32tm 提权＋`refresh_measured_skew(proxy=...)` 仍卡着。
+  ⚠ #392 的新鲜度尺必须带符号这条已装载，**不得**因为 skew 变大就去改阈值（那是削弱护栏）。
+
+5.8 本窗结论（一句话，供台账引用）
+----------------------------------------------------------------------
+r104 的**危害面已消除**：0 条 deny、六策略 124 s 内全部 RUNNING、既有持仓管理未被停；
+但**第二把尺本窗 0 样本＝不得记通过**，且 #474 证明它当前在三个持久面都看不见
+⇒ 下一批（#464／#465／#466／#468／#471）之外，须把 #474／#475／#476 的举证面补齐，
+否则「封锁生效」这件事永远只能靠一次偶然的受封账来验。

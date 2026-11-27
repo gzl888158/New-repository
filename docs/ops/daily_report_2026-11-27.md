@@ -594,3 +594,106 @@ SWAP 腿判据一字不动——它是收窄一个「防误卖」护栏，判据
 压过一切举证面与循环卸载长尾。其余次序不变：#461 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞
 #398 ＞ #419 ＞ #453＋#454（须签字）＞ #460／#459（须红证＋签字，#459 现为 #461 的前置）＞ #455（须先定接缝）＞
 #434 长尾 ＞ #442 ＞ ⑧ 运营者面（#448 今日 boot 窗内仍有 15 条 `no_channel_configured`⇒真投递仍 0、w32tm 提权、注资后风险面复测）。
+
+## 十五、第 103 轮（r103）：#461 现货出口 ＋ #459 清账 ＋ #463 扇出判词；r102 观察窗补判
+
+### 15.1 两把尺互相矛盾（这是 #461 的真正形状）
+
+同一笔现货，两条代码路径给出**相反**的答案（2026-11-27 实盘，件 `c8a908b`）：
+
+| 尺子 | 出处 | 它对 ETH-USDT／XRP-USDT 的判词 | 今日条数 |
+|---|---|---|---|
+| 衍生品端点当唯一凭证 | `execution/order_executor/_executor.py:1886` `get_positions_checked` → `/api/v5/account/positions` | 「交易所无持仓」⇒ ghost | `P10 ghost position skip` 144（ETH 141／SUI-SWAP 3） |
+| 现金余额当凭证 | `execution/order_executor/_ghost_cleanup.py:94` → `kernel/spot_holdings.fetch_spot_holdings` | 「余额还在，不许判死」⇒ keep open | 「Spot ghost kept open by cash balance check」今日 **3,416 条**（ETH-USDT 2,669／XRP-USDT 747） |
+
+交易所只读实测（`docs/ops/_r102b_load_and_window.txt` §4 已入库）：`/api/v5/account/balance` 给
+**ETH cashBal=0.0276424548／XRP 6.7446**，而 `/api/v5/account/positions` 只回 2 行且全是 `-SWAP`。
+本地账这边：`data/trading.db:trade_records` 有 **XRP-USDT `spot_grid` long 6.75 @0.96／margin 6.48
+自 10:51:46 open 至今**（ETH-USDT 没有 open 行，是策略内存里的网格仓位）。
+
+被挡掉的出口比 r102 记的更宽：`strategies/spot_grid_strategy.py:1090`（止盈）与 `:1098`（软件止损）
+共用 `:1100-1138` 同一条 close，两条腿都在交易所受理之前死掉；`data/orders.db` 今日 ETH-USDT sell
+`rejected` 142 条、`exchange_order_id` **全 NULL**、数量恒 0.027642（`distinct quantity = 1`）、末次 14:53:16。
+再叠 #399（现货拿不到交易所侧条件单）＝**现货持仓既无保护也出不去**。
+
+### 15.2 改动面：现货腿换尺，SWAP 腿一字不动
+
+新模块 `execution/order_executor/_spot_close_guard.py`（44 行，规则 B 要求新逻辑另立件）：
+
+- `spot_leg_holding(symbol)`：非现货符号直接 `(None, False)`＝不参与、不多打一次 REST；
+  现货符号才用 `fetch_spot_holdings`（`asyncio.to_thread` 包裹，沿用 #140 纪律）折出本位币数量，
+  返回 `(可提交的最小持仓行, 无法核验标志)`。
+- 三态口径完全沿用 `kernel/spot_holdings` 的既有契约：余额>0＝不是幻影（放行平仓）、
+  余额=0＝真幻影（照旧 skip＋清账）、**读失败＝无法核验＝保持 skip 且不动本地账**（P7-4「宁可不清理」）。
+- `close_ghost_open_record(symbol)`：#459 的落点（见 15.3）。
+
+宿主 `execution/order_executor/_executor.py` 只长 7 行（一次 `spot_leg_holding` 接线＋一次清账调用改写＋
+`spot_unverifiable` 一位），`_check_close_ghost_position` 的其余判据（SL 豁免、pos_side 纠正、
+`exchange_positions is None` 两支）逐条由测试钉住不动。
+
+### 15.3 #459 与 #463：一个是「账清不掉」，一个是「读不出来」
+
+- **#459**：原调用 `sqlite_storage.delete_open_record(symbol, pos_side)`——`SQLiteStorage` 没有这个方法，
+  真实 API 是 `data/sqlite_storage.py:609 close_open_record(symbol, strategy_name=None, exit_reason=...)`，
+  位次还错（`pos_side` 会绑进 `strategy_name`）。今日 **123/123** 次清理全部抛 `AttributeError`，
+  并被 `except Exception` 的 **DEBUG** 判词 `f"...: {e}"` 吞掉类型——日志里 `AttributeError` 一词出现 **0 次**。
+  现改调真实 API（`strategy_name=None`＝按符号清，判据本身是账户级的），判词升为 WARNING 且打 `类型名: 消息`。
+- **#463（举证面）**：`[DISCONNECT-CANCEL]` 今日 32 次**全部**只打「撤销普通挂单 0 单」，
+  于是「SWAP＋SPOT 两腿都枚举」与「只枚举 SWAP」在日志里**一模一样**——#446 连续两轮只能记
+  「无样本，不记通过」。判词现按腿点名：`撤销普通挂单 n 单（枚举挂单 SWAP a／SPOT b，…）`。
+  撤单范围、`okxqt` 归属判据、不碰 algo 条件单三件事**一字未动**（`test_r101_disconnect_cancel_covers_spot.py`
+  的 8 条与 `test_r99_disconnect_cancel_off_loop.py` 的 9 条全绿）。
+
+### 15.4 r102 观察窗延长到 60.7 min：三笔补判
+
+| 判据 | r102 的读数（9.3 min 窗） | 本轮补判（60.7 min 窗，13:44:32–14:41:53） |
+|---|---|---|
+| **#431／#450** 20 s 旋钮 | 「一次超时都没发生⇒运行时未读到，不得记通过」 | **读到**：`operation=fetch_open_orders timeout=20.0s` 12 条（首条 14:17:00）；**同一条语句改前 266 条全打 `timeout=10.0s`**——正负两侧同尺对照＝旋钮真被读到 |
+| #431 另一半 | — | `resolve_missing` 仍 10.0 s＝它读 `exchange_api_timeout`（未写进 `config.yaml`，默认 10.0），与 `config.yaml:66` 注释口径一致，**不是回归**；今日 8 次、窗内 1 次 |
+| **#449** 单位对齐 | 窗内 0 条（全天 145 条） | 窗内仍 **0 条**（全天 145、末条 13:41:09＝全在旧件上） |
+| **#446** 两腿扇出 | 0 断连样本⇒不记通过 | 窗内 **7 次真实扇出**，但全是「0 单」＝判据仍无法区分 ⇒ 由 #463 负责让它下次可读 |
+| **#451** 站点卸载 | 帧 0 份＋站点 5 次样本 | 帧仍 **0 份**，站点本窗 **28 次**样本（`reconciled entry price from fills`）＝判据成立且有样本 |
+
+### 15.5 停摆与关闸：14:30–14:37 的代理风暴（不记入本轮功劳）
+
+窗内 49 条停摆行、`blocked_total` +106.2 s、max lag 3.98 s，其中 **29 条挤在 14:30:31–14:37:23**；
+同窗 `fetch_open_orders` 慢样本 n=392、p50 2.485／p90 8.000／**p99 28.031**／max 31.093 s（全天 n=6,681、
+p99 16.281／max 45.453 s），≥15 s 有 17 条、≥20 s 有 11 条——**这些在旧的 10 s 预算下每一条都会关闸**。
+关闸按状态机合并后＝**5 段／543 s＝窗长的 14.9%**，最长一段 419 s（14:30:31–14:37:30）；
+全天 CLOSED 306 次（`patrol_api_failed` 298／`patrol_mismatch` 8）。同一时段日志里是
+`[NETWORK-DOWN] 连续 5 次网络断连 … proxy=http://127.0.0.1:7897` 与 `Failed to get pending orders: {'code': '401'}`
+交替出现＝**外部网络与代理，不是代码回归**（r96「归因停滞须配对照空档」的同一课）。
+
+### 15.6 新登记 #464／#465／#466（只登记，本轮不动）
+
+- **#464**：`_capital_checks.py:241 _get_effective_min_margin`／`:339 _get_effective_profit_cost_ratio`
+  在**信号热路径**上就地同步 `get_account_info:2051 → _make_request`
+  （`signal_processor.py:1798 _route_signal → _signal_handling.py:124/:172 handle_signal`），
+  两份 MainThread dump 现场 14:30:50／14:31:22。这是每笔出单都会走的路径。
+- **#465**：`_decision_loops.py:1088 _audit_chain_persist_loop → intelligent_decision_engine.py:1340
+  _write_audit_json → atomic_writer.py:32 atomic_write_json`＝循环内同步落盘（14:36:39／14:37:23）。
+- **#466**：启动期 `strategy_manager.py:490 _get_positions_for_stress_test → get_positions` 同步 REST
+  （13:45:05，一次性，属启动付账而非稳态）。
+- ⚠ 14:31:22 那份 dump 里嵌套的 `_on_network_success:506 → _cancel_all_orders_after_disconnect:556`
+  **不是回归**：`test_r99_disconnect_cancel_off_loop.py::test_sync_caller_still_cancels_inline`
+  钉的就是「同步调用者就地撤单」这条设计；`blocking_rest_guard` 的头也写明 `cancel_conditional_order`
+  是**故意**留在循环上（要与 `_active_orders` 的遍历并发，须先加串行化＝任务 #57）。
+
+### 15.7 工程闭环与队列变更
+
+红证＝`docs/ops/_r103_red_spot_ghost.txt`：worktree @ `5ae7b4b` 跑**逐字节相同**的两份新测试＝
+**8 failed／6 passed**（判据面 #461 四条＋#463 四条红；护栏面六条绿：0 余额仍是幻影、读失败仍 skip 且不动账、
+SWAP 腿不碰余额尺、SL 豁免不变、`positions is None` 两支不变、两腿各查一次）。
+改后：两份新测试 14 passed；断连／撤单邻族 5 文件 47 passed；close 路径邻族 8 文件 62 passed。
+门禁：`complexity_freeze`（**第三次 `--update`**，518 文件／256,867 LOC＝+69，超长函数 101 未变）、
+`blocking_rest_guard` 存量=8、`dependency_guard` 反向边=0、`order_mutation_audit --check` 62 站点 0 待处置、
+`init_residue_guard` 违规=0、`ledger_row_gate` 结构＋`--evidence` 双 rc=0。
+背书＝`docs/ops/_regression_20261127_145241.txt`（起点 `80cf13f`）。
+
+**队列**：装载 r103 件（代码 `80cf13f`，boot 件随本轮 docs 提交；重启链须运营者确认）＞ #424 ＞ #426＋#432 ＞ **#399**（装载 r103 后现货能出门，
+但交易所侧仍无 TP/SL 接管，这一条的资金安全等级因此**上升**而非下降）＞ #421 ＞ #405 本体／#406／#410／#427 ＞
+#398 ＞ #419 ＞ #453＋#454（须签字）＞ #460（#461 修好后死循环的门挡消失，但「委托未成交就删内存账」仍在）＞
+#459 余部（其余调点）＞ **#464／#465／#466（新，调用点卸载一族，可一批背书）** ＞ #455（须先定接缝）＞
+#434 长尾 ＞ #442 ＞ ⑧ 运营者面：**#448**（装载窗内 132 条 `no_channel_configured`＋13 条 `logged_only`＝
+真投递仍 0，全天告警 1,530 条）、w32tm 提权 → `refresh_measured_skew(proxy="http://127.0.0.1:7897")`、
+注资后风险面复测。

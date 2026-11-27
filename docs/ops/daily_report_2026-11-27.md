@@ -1035,3 +1035,91 @@ r104 装载须运营者确认（实盘重启按既定规矩不自动做）。装
 #455 ＞ #434 ＞ #442 ＞ #446／#463（等一次真实断连）＞ **#469／#470-b**（两条同属「判词不带数」，可并一批）＞
 ⑧ 运营者：**#448**（装载窗 64 条 `no_channel_configured`＋14 `logged_only`＝真投递仍 0，全天 1,644 条）、
 w32tm 提权 → `refresh_measured_skew(proxy="http://127.0.0.1:7897")`（skew 13,882 ms > 10,000）、注资后风险面另开一轮。
+
+### 17.7 装载窗收口（运营者答「现在装载」→ 18:31:40 停栈 / 18:32:01 boot `0b1dedf` / pid 86640）
+
+原件＝[docs/ops/_r104_load_and_window.txt](file:///E:/新建文件夹/okx_quant_trading/docs/ops/_r104_load_and_window.txt)
+＋取证脚本 `_r104_window_probe.py.txt` ＋输出原件 `_r104_window_probe_output.txt`（窗＝18:31:40→**19:03:16**，31.6 min）。
+
+**装载链**：backup VERIFY OK（`backup/pre_restart_r104_20261127_183122`）→ stop **在途 0 笔（干净）**
+→ ledger-rotate `rotated=2`（`data/archive/ledger_pre_rotate_20261127_183147`）→ start 14 s，`Git 提交: 0b1dedf`。
+**三把尺**：lineage `git merge-base --is-ancestor f39af1e 0b1dedf` rc=0；行号尺＝新装门行只在改后存在；
+行为尺＝18:32:32.345 `orchestration.scheduler._task_infra:_setup_signal_routing:36 - Stress opening-block gate installed into SignalProcessor (#467)` **1 条**。
+
+| 17.6 声明的判据 | 实测 | 判定 |
+|---|---|---|
+| 装门正证串 | 1 条 | PASS |
+| 旧串 `压力测试门禁未通过` | **0 条**（r103 同窗 51 条 deny） | PASS＝危害面消除 |
+| 六策略 `-> RUNNING` | 6/6，18:32:15.979／15.989／32.341、18:34:00.810／03.034／05.033 | PASS，进程起→最后一个 **124 s**（r103＝344 s） |
+| `[STRESS-OPEN-BLOCK]`／`stress_gate_open_block` | **0／0** | **0 样本＝未记通过** |
+| `opening_blocks` | 落盘件里**根本没有这个键** | 见 #474 |
+
+⚠ grid/scalping/trend 晚 65–124 s **不是门禁**：那 65 s 内 708 条记录全是 recovery/reconcile
+（`clear_pending_orders`、event replay 28 op、position reconciliation），期间 stall＝0 ⇒ 不得记成 r104 残留危害。
+⚠ 盘上判词 18:32:15 重评＝`rating=good／blocked=False／score=0.86／max_dd=0.522／failed=1`
+（15:21 曾判 excellent、r103 判 poor/0.43/2.954/失败 4）⇒ **无受封账可撞**，尺二只能靠装门串＋单元测试＋红证成立，
+留到下一次 poor 判词再读，**不人为造样本**（造＝改阈值＝削弱护栏）。
+
+**窗内其余读数**：`order_attempts` **82 条**＝risk_gate `L0_kill_switch` 45／regime `range_bound` 24＋`trend_bearish` 6／
+signal_processor `high_value_symbol_low_equity` 7／`stress_gate_open_block` **0**；
+`orders.db` 窗内 **0 笔新单**（今日 338 笔，max create_time=16:40:32＝外部 SOL）；
+今日 filled 行 `filled_quantity` **仍全 0.0**（#426／#432 活样本）；本地账 open 仅 **1 条**
+XRP-USDT-SWAP grid short 19.0 @0.9660607843 margin 3.68714（14:00:30），**现货 open＝0**；
+`conditional_orders` active=**4**（XRP short SL/TP＋ZHIPU long SL/TP，ZHIPU 属手动白名单**不碰**）。
+两把尺分工的旁证＝18:34:19／18:35:31 `AGI-Enh1: Grid XRP-USDT-SWAP open vetoed (negative_net_expectancy)`
+⇒ 新增开仓的否决落在成本层，策略本体照常 RUNNING（**这证明分工，不证明封锁尺生效**）。
+
+**停摆／巡检**：窗内 stall **4 条全在 boot 后 18 s**（18:32:03/05/16/19，blocked_total 8.4 s），
+带帧那条＝`_config_builder.py:283`（新 #471）；18:32:16 与 VACUUM 同秒（#468，实测 88.6→88.4 MB／freed 240 KB／**1.980 s**）；
+**18:32:19→19:03:16（30.9 min）零 stall**。一次真实巡检超时＝**#431／#450 在 r104 构建上的新运行时正证**：
+18:52:05.946 `fetch_open_orders timeout=20.0s running_for>=20.016s` → gate CLOSED `patrol_api_failed` → 18:52:20.539 OPENED
+＝锁死 **14.59 s／窗长 0.77%**（r103 早先 11.6%）；单样本，不得宣称巡检问题已解决，节拍/超时放宽仍未签字。
+时钟 18:32:33 `skew_ms=14285`（>10,000，较早先 13,882 继续走高）⇒ ⑧ 提权项仍卡着。
+
+**本轮新登记（只登记，未动 .py）**
+
+- **#471**＝boot 权益同步 `_config_builder.py:271-283` 用 `future.result(timeout=10)` **在循环线程上阻塞等 REST**
+  （注释「带超时保护」只防永久挂死、不防占循环）；今日 **3/3 次 boot 各命中一次**（13:44:35／15:15:20／18:32:03）。
+  链路已逐点核实：`main.py:413 asyncio.run` → `:395 TradingScheduler(config)` → `_scheduler.py:37` → 该行。
+- **#472**＝`core/event_store.py:242 append` 在循环上撞 `self._lock`（锁内 `open('a')+write`＋周期 flush）；
+  两个调用方 `agent_learning_memory.py:117 record`／`restricted_execution_channel.py:474 _publish_event` 皆同步且整件无 `to_thread`。
+- **#473**＝`conditional_order_manager.py:1176 cancel_conditional_order` 就地同步撤单 REST（全天 4 dump／10.4 s），
+  **受 `scripts/blocking_rest_guard.py` 头部「这 8 处故意留循环」的显式决策管辖**（改写 `_active_orders` 等共享字典，
+  挪线程会与循环上的遍历并发）⇒ 须先加串行化，且它动撤单时序＝资金安全面，本批不动。
+- **#474**＝r104 的封锁状态在**三个持久面都不可见**：①落盘件 keys 无 `opening_blocks`；
+  ②dashboard 独立进程经 `dashboard_api.py:587 _get_scheduler_attr` 拿到的是**自己新建的** StrategyManager ⇒ 内存快照恒空；
+  ③`prelaunch_allow` 审计只打 `result['checks']`，`opening_blocked` **全天出现 0 次**（六条实测全缺席）。
+  ⇒ 唯一凭证仍是引擎日志＋`order_attempts.reason_code`，本窗两者皆 0。
+- **#475**＝`_compute_unified_position_size:199` 的拒绝判词全天 **1,160 条只有一种 reason**、notional 恒 **0.0000**
+  （窗内 34 拒／11 OK，拒的全是 -SWAP：XRP 14／SUI 12／ARB 8；OK 的全是现货 spot_grid）
+  ⇒ 判词不带 allocation／price／account_balance，无法区分「配额 0／余额 0／价格 0」。
+  **自我更正**：memory 里「卡点早已从尺子挪到钱」这句要收回半步——至少这 1,160 条不能读成「钱不够」。
+- **#476**＝`conditional_orders.json` 两条 take_profit 的 `placed_ts=0`（渲染成 08:00:00）⇒ 按年龄做的判断会把新止盈当上古单。
+
+**#464 的机理被取证纠正（别照 r103 叙述修）**：`okx_client.py:2054 get_account_info` **永不抛出**
+（`except: return None`）⇒ `_signal_handling.py:120` 的 except 是死代码（今日该 DEBUG 串 **0 次**，而 DEBUG 确实入库＝全天 117,446 条）；
+真入口＝**返回值就是 None** → `_capital_checks.py:241/:339` 的 `if account_info is None` 就地重取
+＝把刚失败的那次 REST **原地、无退避、在循环上再打一遍**，且这条路径零日志。
+可数代理指标＝`get account info` 失败行今日 **53 条**（06 时 2／11 时 9／**14 时 42**，14:32:23–14:37:00 连片）。
+方向核验：两 helper 的动态分支只**放松**阈值 ⇒ 拿不到账户即回 base＝**更严**＝纯收紧，不需签字；
+幅度先算过＝盘上 `min_margin_per_trade: 0.3`／权益≈179 落 `>=100` 档 ⇒ 动态 0.1、改后失败时 0.3（正常路径不变），
+`min_profit_cost_ratio: 2.5` 在 `<200` 档＝max(1.5,2.5)＝**与 base 同值**⇒ 比率侧零行为差。
+
+**r97/r99 那批 to_thread 的装载边界正证（本轮最干净的一条因果）**：#415/#417 两个热点
+`_trend_base.py:184 _get_effective_capital`（25 dump／62.1 s）与 `_config_init.py:191 _get_existing_symbol_margin`（16／38.2 s）
+**全部落在 pid 55404（00:00–08:54）**；装载后的 90064/94168/73588/88804/90740/86640 合计 123 条带帧 dump **0 命中**，
+源码也确实包好了（`ema_trend_strategy.py:103 (#417)`、`_grid_order.py:197/277 (#415)` 等 10 处）。
+⚠ 口径：`lag` 是「距上次 tick 的整个间隔」不是被抓那行的耗时，且 dump 有节流（全天 274 条 stall 只有 116 条带帧）
+⇒ 归因是**抽样**，秒数不得读成「省下来的钱」。取证表与可复现脚本＝`_stall_attr_20261127_tables.txt`／`_stall_attr_query.py.txt`。
+
+**工程面自我更正**：我挂的 25 min 后台探针**因内嵌 f-string 转义写坏而 SyntaxError 退出（exit 1）**，没产出任何读数；
+发现后重写为独立脚本 `_r104_window_probe.py.txt` 并跑通，本节数字全部来自它的输出原件。
+教训＝后台取证脚本要先跑一次短窗验证语法，别等 25 min 后才发现它根本没跑。
+背书三件套在 docs 提交后复验仍全绿：`py_mutation_guard` CLEAN（起点 `f39af1e`／17:54:49）、
+`git ls-files` 反查跟踪 `.py` 晚于 STAMP＝**0**（1,196 件）、`git diff f39af1e..HEAD` 全 docs／`.py` **0** 件。
+
+**队列（r104 收口后）**：**#464／#465／#466／#468／#471（调用点卸载一批，可同份背书；#466 须绕开守卫的「故意留循环」决策，
+只把只读取数挪出循环）** ＞ #474／#475／#476（举证面一批，与 #469／#470-b 同族）＞ #424 ＞ #426＋#432 ＞ **#399** ＞
+#421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ #453＋#454（须签字）＞ #460／#459 余部 ＞ #455 ＞ #434 ＞ #442 ＞
+#472／#473（须先定串行化）＞ #446／#463（等一次真实断连）＞ #469／#470-b ＞ #470 尺子本体（换评级口径＝资金面，须签字）＞
+⑧ 运营者：#448 告警通道、w32tm 提权（skew 已 14,285 ms）、注资后风险面另开一轮。

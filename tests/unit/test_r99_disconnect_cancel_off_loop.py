@@ -17,7 +17,16 @@
 （只撤 `okxqt` 前缀、跳过非本系统单、不碰 algo 条件单）、日志文案、`_disconnect_cancel_*`
 两个标志的含义一字不改；同步调用方（`_make_request` 常在执行器线程里跑）必须继续就地撤单——
 在没有运行中循环的线程里 `create_task` 会抛 `no running event loop`（#166 现场过同类错误），
-所以入口按调用方分两个，而不是在同步方法里猜有没有循环。
+所以异步侧靠 `to_thread` 换线程，而不是靠换一个方法名。
+
+**只有一个接缝名（第 99 轮改前红证换来的结论）**：异步侧写
+`await asyncio.to_thread(self._on_network_success)`，与 `_on_network_failure`（同步／异步两侧
+同名调用）同形，**不再**另立 `_on_network_success_async`。第一次交付正是另立了名字，代价当场兑现：
+`tests/unit/test_okx_client_proxy_fallback.py:171` 的夹具用 `object.__new__(OKXClient)` ＋
+`c._on_network_success = MagicMock()` 把「网络恢复」钉成**一个**可观察接缝，新名字绕开了桩、
+走到真方法、去读夹具根本没设的 `_consecutive_net_fail` ⇒ AttributeError 被宽 `except` 吞成 `None`，
+背书回归 2 failed（红证 docs/ops/_r99b_red_stub_seam.txt）。一个事件两个入口＝接缝分裂，
+按名字打桩的测试只覆盖其中一个 ⇒ 本文件末尾把「不得再长出第二个入口名」也钉住。
 """
 from __future__ import annotations
 
@@ -101,7 +110,7 @@ def test_disconnect_cancel_fan_out_runs_off_the_event_loop():
     async def main():
         nonlocal loop_ident
         loop_ident = threading.get_ident()
-        await c._on_network_success_async()
+        await asyncio.to_thread(c._on_network_success)   # 与 `_async_make_request_inner` 的写法同形
 
     asyncio.run(main())
     assert seen["cancelled"], "撤单根本没发生＝测了个空分支"
@@ -123,7 +132,7 @@ def test_event_loop_keeps_responding_during_fan_out():
             await asyncio.sleep(0.05)
 
     async def main():
-        await asyncio.gather(c._on_network_success_async(), ticker())
+        await asyncio.gather(asyncio.to_thread(c._on_network_success), ticker())
 
     started = time.monotonic()
     asyncio.run(main())
@@ -186,36 +195,71 @@ def _fn(tree: ast.Module, name: str) -> Optional[ast.AST]:
     return None
 
 
-def _success_calls(fn: ast.AST) -> list:
-    out = []
+def _to_thread_subtrees(fn: ast.AST) -> set:
+    off = set()
     for node in ast.walk(fn):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and node.func.attr in ("_on_network_success", "_on_network_success_async"):
-            parent_await = None
-            for cand in ast.walk(fn):
-                if isinstance(cand, ast.Await) and cand.value is node:
-                    parent_await = cand
-            out.append((node.func.attr, node.lineno, parent_await is not None))
-    return out
+                and node.func.attr == "to_thread":
+            off.update(id(sub) for sub in ast.walk(node))
+    return off
 
 
-def test_async_request_path_awaits_the_offloading_entry():
+def _success_sites(fn: ast.AST) -> list:
+    """每个 `_on_network_success` 引用点 → (行号, 就地调用, 被 await, 被 to_thread 包住)。"""
+    parents = {}
+    for node in ast.walk(fn):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    off = _to_thread_subtrees(fn)
+    sites = []
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Attribute) and node.attr == "_on_network_success":
+            call = parents.get(node)
+            invoked = isinstance(call, ast.Call) and call.func is node
+            awaited = invoked and isinstance(parents.get(call), ast.Await)
+            sites.append({"line": node.lineno, "invoked": invoked,
+                          "awaited": awaited, "offloaded": id(node) in off})
+    return sites
+
+
+def test_async_request_path_offloads_the_recovery_seam():
     tree = ast.parse((_REPO / "core/okx_client.py").read_text(encoding="utf-8-sig"))
     fn = _fn(tree, "_async_make_request_inner")
     assert fn is not None, "_async_make_request_inner 不在了＝站点表已过期"
-    calls = _success_calls(fn)
-    assert calls, "异步请求路径不再走恢复入口，请先同步本表"
-    sync_left = [(n, ln) for n, ln, awaited in calls if not awaited or n == "_on_network_success"]
-    assert not sync_left, (
-        f"#441 回归：`_async_make_request_inner` 第 {[l for _, l in sync_left]} 行仍在循环线程上"
-        f"直接调恢复入口（N+1 次同步撤单会冻住心跳）")
+    sites = _success_sites(fn)
+    assert len(sites) >= 3, (
+        f"异步请求路径只剩 {len(sites)} 个恢复接缝引用（改前三处：代理成功／直连 GET／直连 POST）"
+        "＝站点表需同步更新，门禁不得静默空跑")
+    on_loop = [s["line"] for s in sites if not s["offloaded"] or s["invoked"]]
+    assert not on_loop, (
+        f"#441 回归：`_async_make_request_inner` 第 {on_loop} 行仍在事件循环线程上直接跑恢复入口"
+        f"（N+1 次同步撤单会冻住心跳与止损）")
 
 
-def test_sync_request_path_is_not_awaited():
+def test_sync_request_path_stays_inline():
     tree = ast.parse((_REPO / "core/okx_client.py").read_text(encoding="utf-8-sig"))
     fn = _fn(tree, "_make_request")
     assert fn is not None
     assert isinstance(fn, ast.FunctionDef), "_make_request 被改成 async＝所有同步调用方全部报错"
-    for name, lineno, awaited in _success_calls(fn):
-        assert name == "_on_network_success" and not awaited, (
-            f"第 {lineno} 行：同步请求路径被接成了异步入口（无运行中的循环会抛 no running event loop）")
+    sites = _success_sites(fn)
+    assert sites, "同步请求路径不再走恢复入口＝站点表已过期"
+    for s in sites:
+        assert s["invoked"] and not s["awaited"] and not s["offloaded"], (
+            f"第 {s['line']} 行：同步请求路径的恢复入口被挪走了——`_make_request` 常跑在执行器线程里，"
+            f"那里没有运行中的事件循环，改异步＝`no running event loop`（#166 同类现场）")
+
+
+def test_the_recovery_seam_has_exactly_one_name():
+    """第 99 轮 2 failed 的根因锁定：一个事件只允许一个入口名。
+
+    按名字打桩的夹具（`test_okx_client_proxy_fallback.py:171`）只能覆盖它认识的那个名字；
+    多长一个 `_on_network_success_async`，异步路径就从桩底下溜过去跑真方法。
+    """
+    tree = ast.parse((_REPO / "core/okx_client.py").read_text(encoding="utf-8-sig"))
+    names = sorted({n.name for n in ast.walk(tree)
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and "_on_network_success" in n.name})
+    assert names == ["_on_network_success"], (
+        f"网络恢复出现了第 2 个入口名 {names}＝接缝分裂，按名字打桩的测试只覆盖其中一个；"
+        f"异步侧请写 `await asyncio.to_thread(self._on_network_success)`")
+

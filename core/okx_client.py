@@ -491,25 +491,19 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                 logger.error(f"[NETWORK-DOWN] 连续 {self._consecutive_net_fail} 次网络断连，无法访问 OKX，无法开单/平仓，请检查网络与代理 (proxy={self.proxy})。")
 
     def _on_network_success(self):
-        """网络恢复（同步入口）：状态复位后**就地**撤销断连期间遗留的挂单。
+        """网络恢复：状态复位，并**就地**撤销断连期间遗留的挂单（同步 REST 扇出）。
 
-        供同步 `_make_request` 调用——它常跑在执行器线程里，那里没有运行中的事件循环，
-        `asyncio.create_task` 会直接抛 `no running event loop`（#166 的同类现场）。
-        异步请求路径请用 `_on_network_success_async`。
+        只有一个入口名，与 `_on_network_failure` 同形；差别在调用方怎么用它：
+        - 同步 `_make_request` 就地调用——它常跑在执行器线程里，那里没有运行中的事件循环，
+          `asyncio.create_task` 会直接抛 `no running event loop`（#166 的同类现场）。
+        - 异步 `_async_make_request_inner` 必须 `await asyncio.to_thread(self._on_network_success)`
+          ——扇出是 `get_orders()` ＋ 每张挂单一次 `cancel_order()` 的同步 REST（#441）：09:21:37
+          那份 dump 就是在 async 请求路径里就地跑它，当时在途单为 0 只付了一次查单就冻了 2.36 s，
+          网格有 N 张挂单时按 #431 实测分布（中位 2.08 s／p90 6.58 s）会冻住 N×2 s 量级——
+          被冻住的正是同循环上的心跳、止损与后续撤单本身。
         """
         if self._begin_disconnect_cancel():
             self._cancel_all_orders_after_disconnect()
-
-    async def _on_network_success_async(self):
-        """网络恢复（异步入口）：状态复位同 `_on_network_success`，撤单扇出整段卸载到工作线程。
-
-        扇出是 `get_orders()` ＋ 每张挂单一次 `cancel_order()` 的同步 REST（#441）：09:21:37
-        那份 dump 就是在 async 请求路径里就地跑它，当时在途单为 0 只付了一次查单就冻了 2.36 s，
-        网格有 N 张挂单时按 #431 实测分布（中位 2.08 s／p90 6.58 s）会冻住 N×2 s 量级——
-        被冻住的正是同循环上的心跳、止损与后续撤单本身。
-        """
-        if self._begin_disconnect_cancel():
-            await asyncio.to_thread(self._cancel_all_orders_after_disconnect)
 
     def _begin_disconnect_cancel(self) -> bool:
         """复位断连计数/告警，并判定本次调用方是否应执行断连撤单。
@@ -1101,7 +1095,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                 # 代理成功：重置该代理的失败计数
                 if current_proxy:
                     self._mark_proxy_success(current_proxy)
-                await self._on_network_success_async()
+                await asyncio.to_thread(self._on_network_success)
                 return data
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 self._on_network_failure()
@@ -1131,14 +1125,14 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                                 if resp.status < 400:
                                     data = await resp.json()
                                     if data.get("code") == "0":
-                                        await self._on_network_success_async()
+                                        await asyncio.to_thread(self._on_network_success)
                                         return data
                         else:
                             async with _direct_session.post(url, headers=headers, data=body) as resp:
                                 if resp.status < 400:
                                     data = await resp.json()
                                     if data.get("code") == "0":
-                                        await self._on_network_success_async()
+                                        await asyncio.to_thread(self._on_network_success)
                                         return data
                         logger.warning(f"Async direct connection also failed for {path}")
                     except Exception as direct_e:

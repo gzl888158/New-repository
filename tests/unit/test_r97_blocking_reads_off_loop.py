@@ -95,8 +95,11 @@ BLOCKING_SITES = [
     # 它在 `core/okx_client.py` 内部隔了三跳（`_async_make_request_inner → _on_network_success
     # → _cancel_all_orders_after_disconnect → get_orders/cancel_order`）且接收者全是 `self`，
     # 规则 D 只展开一层、`blocking_rest_guard` 只认字面属性调用 ⇒ 两把尺同时隐身。
-    ("core/okx_client.py", "_on_network_success_async",
-     "_cancel_all_orders_after_disconnect", "#441"),
+    # 表钉在**调用点**（`_async_make_request_inner` 里的 `to_thread(self._on_network_success)`）
+    # 而不是恢复入口内部：入口只有一个名字、同步路径必须就地调用，把 async def 写进表就等于
+    # 允许再长出一个「异步入口」——第 99 轮那对代理降级用例正是因为桩只认 `_on_network_success`
+    # 这一个接缝而被新名字绕过（接缝分裂的代价，见 docs/ops/_r99b_red_stub_seam.txt）。
+    ("core/okx_client.py", "_async_make_request_inner", "_on_network_success", "#441"),
 ]
 
 

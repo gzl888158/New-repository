@@ -1,0 +1,33 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 87 items
+
+tests\unit\test_r99_disconnect_cancel_off_loop.py ..........             [ 11%]
+tests\unit\test_okx_client_proxy_fallback.py ...........                 [ 24%]
+tests\unit\test_okx_client_disconnect_cancel_scope.py ...                [ 27%]
+tests\unit\test_okx_client_net_mode.py ........                          [ 36%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 65%]
+..............................                                           [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_r99_disconnect_cancel_off_loop.py::test_disconnect_cancel_fan_out_runs_off_the_event_loop
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，4 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid68932_t1795745487071.json, journal_pid79888_t1795745319375.json, journal_pid85600_t1795746355947.json, journal_pid87472_t1795745380818.json
+    warnings.warn(
+
+tests/unit/test_r97_blocking_reads_off_loop.py::test_grid_rebuild_reads_net_position_off_loop
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r97_blocking_reads_off_loop.py::test_laptop_probe_cached_across_battery_checks
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，7 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, global_state.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 87 passed, 3 warnings in 21.13s =======================

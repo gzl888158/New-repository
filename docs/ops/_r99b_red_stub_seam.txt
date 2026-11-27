@@ -1,0 +1,96 @@
+# r99b 改前红证 —— 第 99 轮背书回归 2 failed 的根因与锁定
+#
+# tested-tree: 4392cf0 (r99 首次交付，生产码原样，含被拆开的两个接缝名)
+# worktree   : E:/新建文件夹/_r99bred  (git worktree add -f ../_r99bred 4392cf0)
+# 测试文件与生产树最终版逐字节相同（cmp 通过）：
+#   tests/unit/test_r99_disconnect_cancel_off_loop.py
+#   tests/unit/test_r97_blocking_reads_off_loop.py
+# 命令: .venv/.../python.exe -X utf8 -m pytest -q <上面两个文件> tests/unit/test_okx_client_proxy_fallback.py
+#        test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded
+# 结果: 5 failed / 41 passed in 12.19s (rc=1)
+# 生产树全程未动。
+#
+# 根因（不是夹具缺属性那么轻，是接缝分裂）：
+#   1) 4392cf0 把「网络恢复」写成两个入口：同步 _on_network_success ＋ 异步 _on_network_success_async。
+#   2) tests/unit/test_okx_client_proxy_fallback.py:171 用 object.__new__(OKXClient) 造客户端，
+#      只把 _on_network_success 换成 MagicMock —— 那正是本仓库给「网络恢复」这个事件钉的**一个**接缝。
+#   3) 异步路径改叫新名字后从桩底下溜过去跑**真方法**，读到夹具没设的 _consecutive_net_fail
+#      → AttributeError 被 _async_make_request_inner 的宽 except 吞掉 → 返回 None → assert result is not None 红。
+#      真方法被调用的现场见下方第 1058:12.789 两行日志（ERROR ... has no attribute _consecutive_net_fail）。
+#   4) 第 99 轮背书 2 failed（7756 passed / 958.71s）＝这同一条，不是偶发。
+#
+# 本轮五条红各自的意义：
+#   - test_async_request_path_offloads_the_recovery_seam  ：接缝引用 0 处（异步侧认的是旧名字）
+#   - test_the_recovery_seam_has_exactly_one_name        ：直接钉「不得再长出第 2 个入口名」
+#   - test_async_proxy_failure_falls_back_to_direct / _hard_proxy_failure_...：既有契约被破坏的原始现场
+#   - test_blocking_helper_call_is_offloaded[#441]        ：站点表钉在调用点后，旧写法不再被误判为已修
+#
+# 修完（生产树 to_thread(self._on_network_success)，接缝合一）后同五类全绿，见 docs/ops/_r99b_local_green.txt：
+#   87 passed / 0 failed（五个文件：r99 / proxy_fallback / disconnect_cancel_scope / net_mode / r97）
+#
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r99bred
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 46 items
+
+tests\unit\test_r99_disconnect_cancel_off_loop.py .......F.F             [ 21%]
+tests\unit\test_okx_client_proxy_fallback.py F....F.....                 [ 45%]
+tests\unit\test_r97_blocking_reads_off_loop.py ........................F [100%]
+
+================================== FAILURES ===================================
+_____________ test_async_request_path_offloads_the_recovery_seam ______________
+tests\unit\test_r99_disconnect_cancel_off_loop.py:230: in test_async_request_path_offloads_the_recovery_seam
+    assert len(sites) >= 3, (
+E   AssertionError: 异步请求路径只剩 0 个恢复接缝引用（改前三处：代理成功／直连 GET／直连 POST）＝站点表需同步更新，门禁不得静默空跑
+E   assert 0 >= 3
+E    +  where 0 = len([])
+_________________ test_the_recovery_seam_has_exactly_one_name _________________
+tests\unit\test_r99_disconnect_cancel_off_loop.py:262: in test_the_recovery_seam_has_exactly_one_name
+    assert names == ["_on_network_success"], (
+E   AssertionError: 网络恢复出现了第 2 个入口名 ['_on_network_success', '_on_network_success_async']＝接缝分裂，按名字打桩的测试只覆盖其中一个；异步侧请写 `await asyncio.to_thread(self._on_network_success)`
+E   assert ['_on_network...uccess_async'] == ['_on_network_success']
+E     
+E     Left contains one more item: '_on_network_success_async'
+E     Use -v to get more diff
+________________ test_async_proxy_failure_falls_back_to_direct ________________
+tests\unit\test_okx_client_proxy_fallback.py:197: in test_async_proxy_failure_falls_back_to_direct
+    assert result is not None
+E   assert None is not None
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 10:58:06.525 | WARNING  | core.okx_client:_async_make_request_inner:1116 - Proxy http://127.0.0.1:7897 failed for /api/v5/market/ticker?instId=BTC-USDT-SWAP: proxy timeout, retrying direct...
+2026-11-27 10:58:06.525 | WARNING  | core.okx_client:_async_make_request_inner:1145 - Async direct connection failed for /api/v5/market/ticker?instId=BTC-USDT-SWAP: 'OKXClient' object has no attribute '_consecutive_net_fail'
+2026-11-27 10:58:06.525 | DEBUG    | core.okx_client:_async_make_request_inner:1164 - Async request failed for /api/v5/market/ticker?instId=BTC-USDT-SWAP: ClientError: proxy timeout
+2026-11-27 10:58:07.269 | WARNING  | core.okx_client:_async_make_request_inner:1116 - Proxy http://127.0.0.1:7897 failed for /api/v5/market/ticker?instId=BTC-USDT-SWAP: proxy timeout, retrying direct...
+2026-11-27 10:58:07.269 | WARNING  | core.okx_client:_async_make_request_inner:1145 - Async direct connection failed for /api/v5/market/ticker?instId=BTC-USDT-SWAP: 'OKXClient' object has no attribute '_consecutive_net_fail'
+2026-11-27 10:58:07.269 | DEBUG    | core.okx_client:_async_make_request_inner:1164 - Async request failed for /api/v5/market/ticker?instId=BTC-USDT-SWAP: ClientError: proxy timeout
+2026-11-27 10:58:08.739 | WARNING  | core.okx_client:_mark_proxy_failed:456 - Proxy http://127.0.0.1:7897 disabled for 60.0s (cycle=1, fail_count=3, hard_fail=False), switching to next proxy
+2026-11-27 10:58:08.739 | WARNING  | core.okx_client:_async_make_request_inner:1116 - Proxy http://127.0.0.1:7897 failed for /api/v5/market/ticker?instId=BTC-USDT-SWAP: proxy timeout, retrying direct...
+2026-11-27 10:58:08.739 | WARNING  | core.okx_client:_async_make_request_inner:1145 - Async direct connection failed for /api/v5/market/ticker?instId=BTC-USDT-SWAP: 'OKXClient' object has no attribute '_consecutive_net_fail'
+2026-11-27 10:58:08.739 | DEBUG    | core.okx_client:_async_make_request_inner:1164 - Async request failed for /api/v5/market/ticker?instId=BTC-USDT-SWAP: ClientError: proxy timeout
+2026-11-27 10:58:08.739 | WARNING  | core.okx_client:_async_make_request_inner:1179 - Async request exhausted retries for /api/v5/market/ticker?instId=BTC-USDT-SWAP: ClientError
+________ test_async_hard_proxy_failure_fails_over_with_single_api_key _________
+tests\unit\test_okx_client_proxy_fallback.py:310: in test_async_hard_proxy_failure_fails_over_with_single_api_key
+    assert result is not None
+E   assert None is not None
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 10:58:12.789 | WARNING  | core.okx_client:_mark_proxy_failed:456 - Proxy http://127.0.0.1:7898 disabled for 600.0s (cycle=1, fail_count=1, hard_fail=True), switching to next proxy
+2026-11-27 10:58:12.789 | DEBUG    | core.okx_client:_async_make_request_inner:1164 - Async request failed for /api/v5/account/positions: ClientError: proxy timeout
+2026-11-27 10:58:12.789 | ERROR    | core.okx_client:_async_make_request_inner:1182 - Async request error for /api/v5/account/positions: 'OKXClient' object has no attribute '_consecutive_net_fail'
+_ test_blocking_helper_call_is_offloaded[core/okx_client.py-_async_make_request_inner-_on_network_success-#441] _
+tests\unit\test_r97_blocking_reads_off_loop.py:187: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: core/okx_client.py:_async_make_request_inner() 已不再调用 _on_network_success() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r99_disconnect_cancel_off_loop.py::test_async_request_path_offloads_the_recovery_seam
+FAILED tests/unit/test_r99_disconnect_cancel_off_loop.py::test_the_recovery_seam_has_exactly_one_name
+FAILED tests/unit/test_okx_client_proxy_fallback.py::test_async_proxy_failure_falls_back_to_direct
+FAILED tests/unit/test_okx_client_proxy_fallback.py::test_async_hard_proxy_failure_fails_over_with_single_api_key
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[core/okx_client.py-_async_make_request_inner-_on_network_success-#441]
+======================== 5 failed, 41 passed in 12.19s ========================

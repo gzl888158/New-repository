@@ -4,6 +4,7 @@
 装配逻辑集中于 ConfigBuilderMixin，分段可测、启动可观测。
 """
 import asyncio
+import concurrent.futures
 import os
 from datetime import datetime
 from typing import Dict, Any
@@ -166,6 +167,9 @@ from app.services.adaptive_learning import (
     MetaLearner,
 )
 
+from ._boot_equity import apply_boot_equity
+
+
 def build_order_persistence_config(root_config):
     """装配巡检/启动同步的 config —— 必须带上 `execution` 段（#450）。
 
@@ -246,8 +250,12 @@ class ConfigBuilderMixin:
         self.sqlite_storage = SQLiteStorage(self.config)
         logger.info("SQLiteStorage initialized")
 
-    def _init_accounting_and_alerting(self):
-        """初始化健康计数/冷却、利润锁定引擎、账户权益同步、告警/账户/资金/记账组件。"""
+    def _init_accounting_and_alerting(self, boot_account_info=None):
+        """初始化健康计数/冷却、利润锁定引擎、账户权益同步、告警/账户/资金/记账组件。
+
+        #471：`boot_account_info` 由 main() 在循环外预取后注入（dict；取数失败时为 `{}`）。
+        注入即不再就地发 REST；未注入的入口（live/runner、scripts/*）保持原路径。
+        """
         # 健康检查失败抑制：连续失败 N 次后不再重复 ERROR 日志
         self._health_fail_count: Dict[str, int] = {}
         self._health_suppressed: Dict[str, bool] = {}
@@ -275,18 +283,16 @@ class ConfigBuilderMixin:
         self._load_profit_lock_states()
 
         # 同步实际账户权益到配置：解决策略仍按初始小资金计算仓位导致资金利用率低的问题
-        # 带超时保护，避免OKX API延迟导致启动卡住
+        # #471：live 入口已在循环外预取（main.py 的 to_thread），这里只做赋值；
+        # 未注入的入口保留原就地取数路径（带 10 s 超时）。
         try:
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(self.okx_client.get_account_info)
-                account_info = future.result(timeout=10)  # 10秒超时
-            if account_info:
-                parsed = self.okx_client._parse_account_info(account_info)
-                equity = float(parsed.total_equity) if parsed else 0.0
-                if equity > 0:
-                    self.config["trading"]["total_capital"] = equity
-                    logger.info(f"Updated trading.total_capital to actual USDT equity: {equity:.2f} USDT")
+            if boot_account_info is not None:
+                account_info = boot_account_info or None
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(self.okx_client.get_account_info)
+                    account_info = future.result(timeout=10)  # 10秒超时
+            apply_boot_equity(self.config, self.okx_client, account_info)
         except concurrent.futures.TimeoutError:
             logger.warning("Timeout fetching account equity for capital config, using configured value")
         except Exception as e:

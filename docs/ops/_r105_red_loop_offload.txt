@@ -1,0 +1,175 @@
+r105 改前红证（#464/#465/#466/#468/#471）——最终测试文件版（run3，权威）
+worktree: E:/新建文件夹/_r105red @ e533eaf（＝生产树改前 HEAD；生产树全程未动）
+命令: "E:/新建文件夹/okx_quant_trading/.venv/Scripts/python.exe" -X utf8 -m pytest tests/unit/test_r105_loop_offload_batch.py tests/unit/test_r97_blocking_reads_off_loop.py -q -p no:cacheprovider
+      （cwd＝worktree；worktree 无自带 venv，解释器借生产树的，被测代码取 worktree 的）
+结果: 18 failed / 67 passed（改前必红）；改后同一份测试在生产树 85 passed / 0 failed。
+测试同一性: 两份测试文件由生产树 cp 进 worktree，逐字节相同。
+      历史：run1＝17F/67P（#471 尚未拆出 `_boot_equity.py`、#468 尚未加 busy_timeout 用例时的版本），
+      run2＝17F/67P（拆模块后），run3＝18F/67P（＋test_468_vacuum_connection_declares_busy_timeout）。
+      以 run3 为准，因为它与入库测试逐字节相同。
+红的性质（不许把结构性红读成行为红）:
+  - 16 条＝行为/AST 红：#464 就地重取（client.calls==1）、#466 门禁不接受注入取数／预取不在循环外、
+    #468 VACUUM 在循环线程＋抛异常漏连接＋连接不带 busy 等待（assert 'timeout' in {}）、
+    #471 main() 无预取／init 不收注入值，以及站点表 4 行（#465/#468/#466/#471）在改前树上全部判红
+    ＝门禁不空跑。
+  - 2 条＝结构性红（ModuleNotFoundError: orchestration.scheduler._boot_equity）：
+    test_471_apply_boot_equity_sets_capital / _noop_on_empty。新模块改前不存在，
+    这两条只证明「拆分尚未发生」，**不**单独构成 #471 的行为红证；#471 的行为红由
+    test_471_main_prefetches_before_constructing_scheduler（AST 顺序）与
+    test_471_scheduler_uses_injected_value_without_refetch 承担。
+改前即绿（钉「不许越界」的那一半）: test_464_normal_path_dynamic_tier_unchanged、
+      test_468_small_db_still_skipped、test_466_gate_body_stays_on_loop。
+#468 的桩只替掉 sqlite3.connect，_vacuum_blocking 用真实实现（线程 ident 与 finally 是被测语义）。
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r105red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 85 items
+
+tests\unit\test_r105_loop_offload_batch.py FF.FFFF.FFF.FFFFF             [ 20%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 49%]
+..........FFFF.............................                              [100%]
+
+================================== FAILURES ===================================
+___________ test_464_min_margin_no_inline_refetch_when_account_none ___________
+tests\unit\test_r105_loop_offload_batch.py:83: in test_464_min_margin_no_inline_refetch_when_account_none
+    assert client.calls == 0, "account_info=None 时不得在循环上就地重取 REST（#464）"
+E   AssertionError: account_info=None 时不得在循环上就地重取 REST（#464）
+E   assert 1 == 0
+E    +  where 1 = <test_r105_loop_offload_batch._RecordingClient object at 0x00000244BA96D880>.calls
+__________ test_464_profit_ratio_no_inline_refetch_when_account_none __________
+tests\unit\test_r105_loop_offload_batch.py:94: in test_464_profit_ratio_no_inline_refetch_when_account_none
+    assert client.calls == 0, "account_info=None 时不得就地重取 REST（#464）"
+E   AssertionError: account_info=None 时不得就地重取 REST（#464）
+E   assert 1 == 0
+E    +  where 1 = <test_r105_loop_offload_batch._RecordingClient object at 0x00000244CB9839E0>.calls
+____________________ test_464_source_has_no_inline_refetch ____________________
+tests\unit\test_r105_loop_offload_batch.py:124: in test_464_source_has_no_inline_refetch
+    pytest.fail(f"{name} 内仍有就地 get_account_info 调用（#464）")
+E   Failed: _get_effective_min_margin 内仍有就地 get_account_info 调用（#464）
+_____________ test_466_run_stress_gate_accepts_prefetched_inputs ______________
+tests\unit\test_r105_loop_offload_batch.py:174: in test_466_run_stress_gate_accepts_prefetched_inputs
+    result = StrategyManager._run_stress_gate(
+E   TypeError: StrategyManager._run_stress_gate() got an unexpected keyword argument 'stress_inputs'
+_____________ test_466_prefetch_is_off_loop_and_collector_is_sync _____________
+tests\unit\test_r105_loop_offload_batch.py:186: in test_466_prefetch_is_off_loop_and_collector_is_sync
+    assert not asyncio.iscoroutinefunction(StressOpeningGateMixin._collect_stress_gate_inputs)
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: type object 'StressOpeningGateMixin' has no attribute '_collect_stress_gate_inputs'
+____________ test_466_prefetch_skips_when_cache_fresh_or_disabled _____________
+tests\unit\test_r105_loop_offload_batch.py:230: in test_466_prefetch_skips_when_cache_fresh_or_disabled
+    assert asyncio.run(_run()) is None
+           ^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:194: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+tests\unit\test_r105_loop_offload_batch.py:228: in _run
+    return await _Holder()._prefetch_stress_gate_inputs()
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: '_Holder' object has no attribute '_prefetch_stress_gate_inputs'. Did you mean: '_collect_stress_gate_inputs'?
+________________________ test_468_vacuum_runs_off_loop ________________________
+tests\unit\test_r105_loop_offload_batch.py:323: in test_468_vacuum_runs_off_loop
+    assert rec["vacuum_thread"] != threading.get_ident(), "VACUUM 必须离开循环线程（#468）"
+E   AssertionError: VACUUM 必须离开循环线程（#468）
+E   assert 72152 != 72152
+E    +  where 72152 = <built-in function get_ident>()
+E    +    where <built-in function get_ident> = threading.get_ident
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 19:29:26.278 | INFO     | core.data_cleaner:_maybe_vacuum:1165 - DataCleaner: starting VACUUM (db size: 11.0 MB)...
+2026-11-27 19:29:26.278 | INFO     | core.data_cleaner:_maybe_vacuum:1178 - DataCleaner: VACUUM completed, 11.0MB → 11.0MB (freed 0.0 KB)
+_____________ test_468_connection_closed_even_when_vacuum_raises ______________
+tests\unit\test_r105_loop_offload_batch.py:335: in test_468_connection_closed_even_when_vacuum_raises
+    assert rec["closed"] is True, "conn.close() 必须在 finally（#468）"
+E   AssertionError: conn.close() 必须在 finally（#468）
+E   assert False is True
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 19:29:26.298 | INFO     | core.data_cleaner:_maybe_vacuum:1165 - DataCleaner: starting VACUUM (db size: 11.0 MB)...
+2026-11-27 19:29:26.298 | ERROR    | core.data_cleaner:_maybe_vacuum:1181 - DataCleaner VACUUM error: vacuum boom
+______________ test_468_vacuum_connection_declares_busy_timeout _______________
+tests\unit\test_r105_loop_offload_batch.py:359: in test_468_vacuum_connection_declares_busy_timeout
+    assert "timeout" in kw and float(kw["timeout"]) >= 5.0, \
+E   AssertionError: VACUUM 连接必须显式声明 busy 等待（#468：卸载后与写侧并发）
+E   assert ('timeout' in {})
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 19:29:26.329 | INFO     | core.data_cleaner:_maybe_vacuum:1165 - DataCleaner: starting VACUUM (db size: 11.0 MB)...
+2026-11-27 19:29:26.329 | INFO     | core.data_cleaner:_maybe_vacuum:1178 - DataCleaner: VACUUM completed, 11.0MB → 11.0MB (freed 0.0 KB)
+___________________ test_471_apply_boot_equity_sets_capital ___________________
+tests\unit\test_r105_loop_offload_batch.py:379: in test_471_apply_boot_equity_sets_capital
+    from orchestration.scheduler._boot_equity import apply_boot_equity
+E   ModuleNotFoundError: No module named 'orchestration.scheduler._boot_equity'
+__________________ test_471_apply_boot_equity_noop_on_empty ___________________
+tests\unit\test_r105_loop_offload_batch.py:391: in test_471_apply_boot_equity_noop_on_empty
+    from orchestration.scheduler._boot_equity import apply_boot_equity
+E   ModuleNotFoundError: No module named 'orchestration.scheduler._boot_equity'
+_________ test_471_blocking_fetch_closes_client_and_swallows_failure __________
+tests\unit\test_r105_loop_offload_batch.py:405: in test_471_blocking_fetch_closes_client_and_swallows_failure
+    from orchestration.scheduler import _boot_equity as mod
+E   ImportError: cannot import name '_boot_equity' from 'orchestration.scheduler' (E:\新建文件夹\_r105red\orchestration\scheduler\__init__.py)
+___________ test_471_main_prefetches_before_constructing_scheduler ____________
+tests\unit\test_r105_loop_offload_batch.py:450: in test_471_main_prefetches_before_constructing_scheduler
+    assert prefetch_line is not None, "main() 必须用 to_thread 预取 boot 权益（#471）"
+E   AssertionError: main() 必须用 to_thread 预取 boot 权益（#471）
+E   assert None is not None
+___________ test_471_scheduler_uses_injected_value_without_refetch ____________
+tests\unit\test_r105_loop_offload_batch.py:463: in test_471_scheduler_uses_injected_value_without_refetch
+    assert "boot_account_info" in args, "init 必须能接收预取结果（#471）"
+E   AssertionError: init 必须能接收预取结果（#471）
+E   assert 'boot_account_info' in ['self']
+_ test_blocking_helper_call_is_offloaded[orchestration/scheduler/_decision_loops.py-_audit_chain_persist_loop-persist_audit_chain-#465] _
+tests\unit\test_r97_blocking_reads_off_loop.py:221: in test_blocking_helper_call_is_offloaded
+    assert not direct, (
+E   AssertionError: #465 回归：orchestration/scheduler/_decision_loops.py:_audit_chain_persist_loop() 第 [1088] 行又在事件循环线程上直接调用同步 helper persist_audit_chain()（跨 mixin，规则 D 看不见）
+E   assert not [<ast.Call object at 0x00000244E0133D50>]
+_ test_blocking_helper_call_is_offloaded[core/data_cleaner.py-_maybe_vacuum-_vacuum_blocking-#468] _
+tests\unit\test_r97_blocking_reads_off_loop.py:224: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: core/data_cleaner.py:_maybe_vacuum() 已不再调用 _vacuum_blocking() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+_ test_blocking_helper_call_is_offloaded[core/strategy_stress_opening_gate.py-_prefetch_stress_gate_inputs-_collect_stress_gate_inputs-#466] _
+tests\unit\test_r97_blocking_reads_off_loop.py:217: in test_blocking_helper_call_is_offloaded
+    assert fn is not None, f"{rel} 里找不到 async def {fn_name} ⇒ 站点表已过期，请先修表"
+E   AssertionError: core/strategy_stress_opening_gate.py 里找不到 async def _prefetch_stress_gate_inputs ⇒ 站点表已过期，请先修表
+E   assert None is not None
+_ test_blocking_helper_call_is_offloaded[main.py-main-fetch_boot_account_info_blocking-#471] _
+tests\unit\test_r97_blocking_reads_off_loop.py:224: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+E   AssertionError: main.py:main() 已不再调用 fetch_boot_account_info_blocking() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   assert []
+============================== warnings summary ===============================
+tests/unit/test_r105_loop_offload_batch.py::test_464_min_margin_no_inline_refetch_when_account_none
+  E:\新建文件夹\_r105red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_464_min_margin_no_inline_refetch_when_account_none
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_464_profit_ratio_no_inline_refetch_when_account_none
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_464_source_has_no_inline_refetch
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_466_run_stress_gate_accepts_prefetched_inputs
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_466_prefetch_is_off_loop_and_collector_is_sync
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_466_prefetch_skips_when_cache_fresh_or_disabled
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_468_vacuum_runs_off_loop
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_468_connection_closed_even_when_vacuum_raises
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_468_vacuum_connection_declares_busy_timeout
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_471_apply_boot_equity_sets_capital
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_471_apply_boot_equity_noop_on_empty
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_471_blocking_fetch_closes_client_and_swallows_failure
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_471_main_prefetches_before_constructing_scheduler
+FAILED tests/unit/test_r105_loop_offload_batch.py::test_471_scheduler_uses_injected_value_without_refetch
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_decision_loops.py-_audit_chain_persist_loop-persist_audit_chain-#465]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[core/data_cleaner.py-_maybe_vacuum-_vacuum_blocking-#468]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[core/strategy_stress_opening_gate.py-_prefetch_stress_gate_inputs-_collect_stress_gate_inputs-#466]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[main.py-main-fetch_boot_account_info_blocking-#471]
+================== 18 failed, 67 passed, 1 warning in 5.53s ===================

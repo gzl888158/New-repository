@@ -234,11 +234,20 @@ class CapitalChecksMixin(CapitalLockMixin):
             return False  # fail-closed：异常阻塞下单
 
     def _get_effective_min_margin(self, account_info=None) -> float:
-        """获取有效的最小保证金：根据实际账户资金动态调整，小资金降低门槛"""
+        """获取有效的最小保证金：根据实际账户资金动态调整，小资金降低门槛
+
+        #464：None 就是「取数失败」（get_account_info 永不抛出），不再就地重取 REST——
+        那等于把刚失败的请求在循环上无退避再打一遍且零日志。动态分支只会放松阈值
+        ⇒ 回 base ＝更严（纯收紧）。
+        """
         base_min = self.config.get("trading", {}).get("min_margin_per_trade", 0.5)
+        if account_info is None:
+            logger.warning(
+                f"[SIZING-NO-ACCOUNT] _get_effective_min_margin: 账户信息缺失，"
+                f"回 base_min={base_min}（不就地重取 REST，#464）"
+            )
+            return base_min
         try:
-            if account_info is None:
-                account_info = self.okx_client.get_account_info()
             if account_info:
                 total_equity = 0.0
                 details = account_info.get("details", [])
@@ -334,9 +343,15 @@ class CapitalChecksMixin(CapitalLockMixin):
         """
         base_ratio = self.config.get("trading", {}).get("min_profit_cost_ratio", 2.0)
 
+        # #464：同 _get_effective_min_margin——None 就是取数失败，不就地重取 REST。
+        # 动态分支只会 <= base_ratio ⇒ 回 base ＝更严（纯收紧）。
+        if account_info is None:
+            logger.warning(
+                f"[SIZING-NO-ACCOUNT] _get_effective_profit_cost_ratio: 账户信息缺失，"
+                f"回 base_ratio={base_ratio}（不就地重取 REST，#464）"
+            )
+            return base_ratio
         try:
-            if account_info is None:
-                account_info = self.okx_client.get_account_info()
             if account_info:
                 total_equity = 0.0
                 details = account_info.get("details", [])

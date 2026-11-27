@@ -392,7 +392,13 @@ async def main():
         asyncio.create_task(_run_connectivity_check(diag))
         # ============================================================
 
-        scheduler = TradingScheduler(config)
+        # #471：boot 权益取数整段离开事件循环（原本在 TradingScheduler.__init__ 里
+        # future.result(timeout=10) 阻塞等 REST，今日 3/3 次 boot 各把循环按住 ~2 s）。
+        # 顺序不变：先定好 total_capital，再构造依赖它的组件。
+        from orchestration.scheduler._boot_equity import fetch_boot_account_info_blocking
+        boot_account_info = await asyncio.to_thread(fetch_boot_account_info_blocking, config)
+
+        scheduler = TradingScheduler(config, boot_account_info=boot_account_info or {})
 
         # 启动每日维护任务
         maintenance_task = asyncio.create_task(daily_maintenance())

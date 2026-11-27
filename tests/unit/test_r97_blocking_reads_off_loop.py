@@ -121,6 +121,22 @@ BLOCKING_SITES = [
     # #443：`psutil.cpu_percent(interval=0.1)`／`virtual_memory()` 的语义就是睡够再返回。
     ("kernel/apm_monitor.py", "monitor_loop", "_update_resource_metrics", "#443"),
     ("monitoring/metrics_collector.py", "_collect_system_metrics", "virtual_memory", "#443"),
+    # ---- r105 追加（预取证 docs/ops/_stall_attr_20261127_tables.txt §四–§八／§十一）----
+    # #465：300 s 审计链落盘循环裸调 persist_audit_chain（open('w')+json.dump(indent=2)，
+    # 盘上 5,485,221 B／3,687 条，满 cap 10,000 时离线量到 ≈0.49 s/tick）。
+    ("orchestration/scheduler/_decision_loops.py", "_audit_chain_persist_loop",
+     "persist_audit_chain", "#465"),
+    # #468：async def _maybe_vacuum 里 sqlite3.connect/PRAGMA/cursor.execute("VACUUM") 全同步，
+    # 四次实测 1.75–2.46 s 只回收 156–240 KB；表钉在新 helper `_vacuum_blocking` 的卸载点。
+    ("core/data_cleaner.py", "_maybe_vacuum", "_vacuum_blocking", "#468"),
+    # #466：只卸载**只读取数**（equity/positions），门禁本体 check_prelaunch_gate 仍留循环
+    # ＝blocking_rest_guard 头部「这 8 处故意留着」的显式决策；反向约束钉在
+    # tests/unit/test_r105_loop_offload_batch.py::test_466_gate_body_stays_on_loop。
+    ("core/strategy_stress_opening_gate.py", "_prefetch_stress_gate_inputs",
+     "_collect_stress_gate_inputs", "#466"),
+    # #471：boot 权益同步 future.result(timeout=10) 在循环线程上阻塞等 REST（3/3 次 boot 命中），
+    # 整段挪到 main() 的 to_thread；顺序（预取先于 TradingScheduler 构造）另钉在 r105 用例里。
+    ("main.py", "main", "fetch_boot_account_info_blocking", "#471"),
 ]
 
 

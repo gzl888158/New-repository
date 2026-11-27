@@ -1084,8 +1084,10 @@ class DecisionLoopsMixin:
                     if not self.intelligent_decision_engine:
                         continue
 
-                    # 持久化审计链
-                    self.intelligent_decision_engine.persist_audit_chain()
+                    # 持久化审计链（#465：整段落盘走 to_thread，不占事件循环）
+                    await asyncio.to_thread(
+                        self.intelligent_decision_engine.persist_audit_chain
+                    )
                     logger.debug("Audit chain persisted to disk")
 
                 except asyncio.CancelledError:

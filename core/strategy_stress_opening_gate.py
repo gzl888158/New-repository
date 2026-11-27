@@ -73,6 +73,35 @@ class StressOpeningGateMixin:
             for name, entry in self._opening_blocks().items()
         }
 
+    def _collect_stress_gate_inputs(self) -> Dict[str, Any]:
+        """#466：压测的**只读取数**（同步；只由 _prefetch_stress_gate_inputs 经 to_thread 调用）。
+
+        两个 getter 自己吞异常并回退（equity→config、positions→None），所以这里不抛。
+        """
+        return {
+            "equity": self._get_equity_for_stress_test(),
+            "positions": self._get_positions_for_stress_test(),
+        }
+
+    async def _prefetch_stress_gate_inputs(self) -> Optional[Dict[str, Any]]:
+        """#466：把只读取数挪出事件循环，供 check_prelaunch_gate 注入。
+
+        门禁本体写共享状态，必须留在循环线程上（blocking_rest_guard 头部的显式决策），
+        所以**只**卸载取数。返回 None ＝ 本次不需要取数（未启用／引擎未注入／缓存命中），
+        调用方走原路径、不新增 REST。取数异常返回空输入让门禁 fail-open 跳过，
+        **不**回退成就地重取（那正是 #464 的形状）。
+        """
+        if not self._stress_gate_enabled or self._stress_test_engine is None:
+            return None
+        cache = self._stress_gate_cache
+        if cache["result"] is not None and (time.time() - cache["ts"]) < self._stress_gate_cache_ttl:
+            return None
+        try:
+            return await asyncio.to_thread(self._collect_stress_gate_inputs)
+        except Exception as exc:
+            logger.error(f"Stress gate input prefetch failed: {type(exc).__name__}: {exc}")
+            return {"equity": 0.0, "positions": None}
+
     async def _refresh_opening_blocks_async(self) -> None:
         """60 秒健康循环钩子：只在存在封锁时复核；压测读不到（skipped）就维持现状。"""
         blocks = self._opening_blocks()

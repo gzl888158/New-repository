@@ -302,13 +302,18 @@ class StrategyManager(StressOpeningGateMixin):
                      f"stoploss={self._stop_loss_manager is not None})")
 
 
-    def check_prelaunch_gate(self, name: str) -> Dict[str, Any]:
+    def check_prelaunch_gate(self, name: str,
+                             stress_inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """策略上线/恢复前的三重门禁检查。
 
         门禁顺序（任一拦截即拒绝，不再继续）：
         1. 永久退出检查 — 已退出策略必须人工 reinstate，禁止自动恢复
         2. 自动暂停检查 — 处于冷却期内的策略禁止启动
         3. 迷你回测健康检查 — 滚动回测判定 CRITICAL/FROZEN 的策略禁止启动
+
+        #466：`stress_inputs` 是 async 侧预取好的只读输入（equity/positions）。本方法
+        **仍是同步、仍在循环线程上跑**（它写审计门禁与封锁表＝blocking_rest_guard
+        「故意留循环」管辖的形状），只有取数被挪出去；不传时行为与改前一致。
 
         返回：
             {"allowed": bool, "reason": str, "checks": {...}}
@@ -364,7 +369,7 @@ class StrategyManager(StressOpeningGateMixin):
 
         # 门禁4：压力测试（账户级）。#467：只封锁新增开仓，不再否决启动/恢复——
         # 被拦在 PREPARED 的策略连自己的软件止盈止损都跑不起来（r103 实盘 344 秒）。
-        stress_check = self._run_stress_gate()
+        stress_check = self._run_stress_gate(stress_inputs=stress_inputs)
         result["checks"]["stress_test"] = stress_check
         self._apply_stress_gate_semantics(name, stress_check)
         result["opening_blocked"] = bool(self.get_opening_block_reason(name))
@@ -376,7 +381,7 @@ class StrategyManager(StressOpeningGateMixin):
             )
         return result
 
-    def _run_stress_gate(self) -> Dict[str, Any]:
+    def _run_stress_gate(self, stress_inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """执行压力测试门禁（账户级极端行情回撤评估）。
 
         设计原则：
@@ -408,8 +413,14 @@ class StrategyManager(StressOpeningGateMixin):
             return cache["result"]
 
         # 获取权益 + 持仓（任一失败则 fail-open 跳过）
-        initial_capital = self._get_equity_for_stress_test()
-        positions = self._get_positions_for_stress_test()
+        # #466：async 侧预取过就用注入值，不在循环线程上发 REST；
+        # 同步调用方（get_stress_gate_status／60 s 刷新已在 to_thread 里）走原路径。
+        if stress_inputs is not None:
+            initial_capital = float(stress_inputs.get("equity") or 0.0)
+            positions = stress_inputs.get("positions")
+        else:
+            initial_capital = self._get_equity_for_stress_test()
+            positions = self._get_positions_for_stress_test()
         if initial_capital <= 0 or positions is None:
             result["reason"] = "无法获取账户权益/持仓，压测门禁跳过（fail-open）"
             logger.warning(f"StrategyManager: stress gate skipped: capital={initial_capital}, positions={positions}")
@@ -705,7 +716,9 @@ class StrategyManager(StressOpeningGateMixin):
                 return True  # 已经在运行
 
             # P2-12: 上线前门禁（退出/暂停/迷你回测健康）
-            gate = self.check_prelaunch_gate(name)
+            # #466：只把压测的**只读取数**预取到线程里；门禁本体（写共享状态）仍在循环线程上。
+            stress_inputs = await self._prefetch_stress_gate_inputs()
+            gate = self.check_prelaunch_gate(name, stress_inputs=stress_inputs)
             if not gate["allowed"]:
                 logger.warning(f"P2-12: Strategy '{name}' start blocked by prelaunch gate: {gate['reason']}")
                 return False
@@ -775,7 +788,9 @@ class StrategyManager(StressOpeningGateMixin):
 
         async with self._lock:
             # P2-12: 上线前门禁（退出/暂停/迷你回测健康）
-            gate = self.check_prelaunch_gate(name)
+            # #466：同 start_strategy——只预取只读取数，门禁本体留在循环线程上。
+            stress_inputs = await self._prefetch_stress_gate_inputs()
+            gate = self.check_prelaunch_gate(name, stress_inputs=stress_inputs)
             if not gate["allowed"]:
                 logger.warning(f"P2-12: Strategy '{name}' resume blocked by prelaunch gate: {gate['reason']}")
                 return False

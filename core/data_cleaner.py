@@ -1164,11 +1164,10 @@ class DataCleaner:
 
             logger.info(f"DataCleaner: starting VACUUM (db size: {file_size / 1024 / 1024:.1f} MB)...")
 
-            conn = sqlite3.connect(db_path)
-            conn.execute("PRAGMA journal_mode=WAL")
-            cursor = conn.cursor()
-            cursor.execute("VACUUM")
-            conn.close()
+            # #468：VACUUM 是同步重活（四次实测 1.75–2.46 s 锁住 ~88 MB 库，只回收 156–240 KB），
+            # 原本整段坐在事件循环上。主账本写侧 busy_timeout=30 s（data/sqlite_storage.py:225）
+            # ⇒ 卸载后写侧是等待而非报错；_last_vacuum_time 与 stats 语义保持不变。
+            await asyncio.to_thread(self._vacuum_blocking, db_path)
 
             new_size = os.path.getsize(db_path)
             freed = file_size - new_size
@@ -1180,6 +1179,19 @@ class DataCleaner:
         except Exception as e:
             logger.error(f"DataCleaner VACUUM error: {e}")
             self.stats.errors.append(str(e))
+
+    def _vacuum_blocking(self, db_path: str) -> None:
+        """同步 VACUUM（#468：只由 _maybe_vacuum 经 to_thread 调用）。
+
+        conn.close() 放 finally：原本 VACUUM 抛异常即漏连接。
+        """
+        conn = sqlite3.connect(db_path, timeout=30)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            cursor = conn.cursor()
+            cursor.execute("VACUUM")
+        finally:
+            conn.close()
 
     # ==================== 清理建议 ====================
 

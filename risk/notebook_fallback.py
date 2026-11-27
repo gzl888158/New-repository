@@ -4,6 +4,7 @@ import math
 import psutil
 import platform
 import subprocess
+import time
 from datetime import datetime
 from typing import Dict, Any, List
 from loguru import logger
@@ -39,6 +40,12 @@ def _position_pos_side(position) -> str:
 
 
 class NotebookFallbackControl:
+    # #428：机型判定要靠 powercfg 子进程，结果本身几乎不会变 ⇒ 类级缓存兜住 TTL，
+    # 循环侧只能通过 _laptop_probe_cached()（且只在 asyncio.to_thread 里）取用。
+    _LAPTOP_TTL_SEC = 3600.0
+    _laptop_verdict: bool = None
+    _laptop_verdict_ts: float = 0.0
+
     def __init__(self, config: Dict[str, Any], okx_client, redis_cache):
         self.config = config
         self.okx_client = okx_client
@@ -98,7 +105,7 @@ class NotebookFallbackControl:
             await asyncio.sleep(10)
 
     async def _check_battery(self):
-        if not self._is_laptop():
+        if not await asyncio.to_thread(self._laptop_probe_cached):
             return
 
         battery = psutil.sensors_battery()
@@ -279,7 +286,7 @@ class NotebookFallbackControl:
     async def _sleep_prevention_loop(self):
         while self._sleep_prevention_active and self._running:
             try:
-                self._prevent_sleep()
+                await asyncio.to_thread(self._prevent_sleep)
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -351,6 +358,14 @@ class NotebookFallbackControl:
             return False
 
         return True
+
+    def _laptop_probe_cached(self) -> bool:
+        """带 TTL 的机型判定：判定值与 `_is_laptop()` 逐次一致，只是不再每 10 s spawn 子进程。"""
+        now = time.monotonic()
+        if self._laptop_verdict is None or (now - self._laptop_verdict_ts) >= self._LAPTOP_TTL_SEC:
+            self._laptop_verdict = self._is_laptop()
+            self._laptop_verdict_ts = now
+        return self._laptop_verdict
 
     def _is_laptop(self) -> bool:
         system = platform.system()

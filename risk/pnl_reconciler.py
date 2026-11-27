@@ -264,7 +264,7 @@ class PnLReconciler:
         try:
             # fail-closed：API 失败/None 时绝不动库，否则空结果会把 open 记录误判为幽灵仓
             checked_query = getattr(self.okx_client, "get_positions_checked", None)
-            okx_positions = (checked_query() if callable(checked_query)
+            okx_positions = (await asyncio.to_thread(checked_query) if callable(checked_query)
                              else await asyncio.to_thread(self.okx_client.get_positions))
             if okx_positions is None:
                 logger.error("Failed to fetch OKX positions for reconciliation, abort ghost cleanup")

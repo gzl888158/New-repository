@@ -61,7 +61,8 @@ class MonitoringMixin:
             # P1 重放恢复：启动后立即对账一次（回溯最近 24h 事件，发现崩溃窗口悬单）
             try:
                 from datetime import timedelta as _td
-                self._reconcile_event_order_state(
+                await asyncio.to_thread(
+                    self._reconcile_event_order_state,
                     from_ts=datetime.now() - _td(hours=24),
                 )
                 logger.info("Event order state reconcile completed at startup")
@@ -603,7 +604,8 @@ class MonitoringMixin:
                     try:
                         from datetime import timedelta as _td
                         if (datetime.now() - self._last_event_reconcile_ts).total_seconds() >= 900:
-                            self._reconcile_event_order_state(
+                            await asyncio.to_thread(
+                                self._reconcile_event_order_state,
                                 from_ts=datetime.now() - _td(hours=24),
                             )
                             self._last_event_reconcile_ts = datetime.now()

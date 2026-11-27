@@ -767,7 +767,7 @@ class ContractRiskAnalyzer:
         alerts = []
 
         # 算力检测
-        alert = self._technical.check_compute()
+        alert = await asyncio.to_thread(self._technical.check_compute)
         if alert:
             alerts.append(alert)
 

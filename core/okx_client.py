@@ -1545,7 +1545,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                         logger.warning(f"P0-1: Discarding stale kline cache for {symbol} {bar} (age={time.time()-cached['ts']:.0f}s > limit={max_stale_cache:.0f}s, network degraded)")
                     return []
                 logger.debug(f"Async kline failed for {symbol}, falling back to sync request")
-                data = self._make_request("GET", path)
+                data = await asyncio.to_thread(self._make_request, "GET", path)
                 if data and data.get("code") == "0":
                     self._kline_cache[cache_key] = {"data": data["data"], "ts": time.time()}
                     return data["data"]
@@ -1971,7 +1971,9 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                 data = await self._async_make_request("GET", path)
                 if data and data["code"] == "0":
                     # P25: 缓存成功结果，用于网络异常时回退；net_mode 持仓归一化（v5）
-                    self._positions_cache = self._normalize_net_positions(data["data"]) if self._is_net_mode() else data["data"]
+                    # #430：`_is_net_mode` TTL 过期时会打同步 REST，卸载到线程执行、结果原样使用
+                    net_mode = await asyncio.to_thread(self._is_net_mode)
+                    self._positions_cache = self._normalize_net_positions(data["data"]) if net_mode else data["data"]
                     self._positions_cache_ts = time.time()
                     # P26: 网络健康追踪 - 成功时恢复计数
                     with self._network_health_lock:

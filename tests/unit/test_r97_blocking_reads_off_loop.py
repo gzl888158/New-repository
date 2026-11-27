@@ -17,11 +17,23 @@
 
 **修法的边界（不许越界）**：只把调用点搬进 `asyncio.to_thread`，helper 本体一字不改、
 **仍是同步函数**（同步调用方含非 asyncio 路径要照常工作），不动任何阈值／护栏／下单参数。
+
+**r98 追加（#428/#429/#430/#433/#437/#438，见 docs/ops/daily_report_2026-11-27.md §三）**：
+装载 `b98be65` 后的观察窗里又抓到两份 MainThread dump——08:59:53 落在
+`pnl_reconciler.py:267` 的 `checked_query()`，09:04:37 落在 `notebook_fallback.py:101` 的
+`_is_laptop()`，09:05:08 落在 `get_kline_async` 的同步降级。两处新盲区一并钉住：
+①**动态取名**——`getattr(self.okx_client, "get_positions_checked", None)` 之后再调用，
+   `blocking_rest_guard` 的接收者白名单只有 `okx_client`/`_okx_client`（RECEIVER_NAMES），
+   变量名一变即隐身；
+②**客户端类内部**——同一个原因，`core/okx_client.py` 里 `async def get_kline_async` 的
+   `self._make_request(...)` 同步降级、`get_positions_async` 的 `self._is_net_mode()`
+   都以 `self` 为接收者，两把尺都不认，于是 3 处从未被登记。
 """
 from __future__ import annotations
 
 import ast
 import asyncio
+import subprocess
 import threading
 from pathlib import Path
 from typing import Optional
@@ -59,6 +71,25 @@ BLOCKING_SITES = [
     ("strategies/bollinger_mean_reversion_strategy.py", "_check_signals",
      "_calculate_quantity", "#417"),
     ("strategies/oscillation_harvest_strategy.py", "_check_signals", "_calculate_quantity", "#417"),
+    # ---- r98 追加（装载 b98be65 后仍在盘上抓到的停摆，详 docs/ops/daily_report_2026-11-27.md §三）----
+    # #428：06:30–06:35 那波 64 次／146 s 突发的栈顶就是 notebook_fallback.py:359 → subprocess.run
+    ("risk/notebook_fallback.py", "_check_battery", "_laptop_probe_cached", "#428"),
+    ("risk/notebook_fallback.py", "_sleep_prevention_loop", "_prevent_sleep", "#428"),
+    # #437：`getattr(self.okx_client, "get_positions_checked", None)` 再 `checked_query()`——
+    # 两把旧尺都只认 `self.okx_client.<method>` 的字面属性调用，动态取名 100% 隐身。
+    ("risk/pnl_reconciler.py", "_reconcile_open_positions", "checked_query", "#437"),
+    # #429：同一个宿主函数在启动路径（_monitoring.py:64）和 15 min 自动恢复循环（:606）各调一次
+    ("orchestration/scheduler/_monitoring.py", "_start_monitoring_components",
+     "_reconcile_event_order_state", "#429"),
+    ("orchestration/scheduler/_monitoring.py", "_auto_recovery_loop",
+     "_reconcile_event_order_state", "#429"),
+    # #430：名字带 `_async` 的 get_positions_async 内部打同步 `_is_net_mode → _make_request`
+    ("core/okx_client.py", "get_positions_async", "_is_net_mode", "#430"),
+    # #438：同族第二处——`get_kline_async` 的「异步失败后降级到同步请求」直接坐在循环上，
+    # 09:05:08 那份 dump 的叶子是 `_make_request → _probe_proxy_recovery → requests.get`。
+    ("core/okx_client.py", "get_kline_async", "_make_request", "#438"),
+    # #433：`psutil.cpu_percent(interval=0.5)` 的语义就是「睡够 0.5 s 再返回」
+    ("risk/contract_risk_analyzer.py", "scan_technical_risks", "check_compute", "#433"),
 ]
 
 
@@ -138,10 +169,12 @@ def test_blocking_helper_call_is_offloaded(rel, fn_name, helper, item):
     fn = _async_fn(tree, fn_name)
     assert fn is not None, f"{rel} 里找不到 async def {fn_name} ⇒ 站点表已过期，请先修表"
     direct, off = _classify(fn, helper)
-    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
+    # #435：先判「有没有直接调用」，再判「站点还在不在」。原顺序会把「未卸载」报成
+    # 「站点表已过期」（改前红证 19 条全是后者），误导下轮把修好的表再改一遍。
     assert not direct, (
         f"{item} 回归：{rel}:{fn_name}() 第 {[c.lineno for c in direct]} 行又在事件循环线程上"
         f"直接调用同步 helper {helper}()（跨 mixin，规则 D 看不见）")
+    assert off, f"{rel}:{fn_name}() 已不再调用 {helper}() ⇒ 站点表需同步更新（门禁不得静默空跑）"
 
 
 # --------------------------------------------------------------------------
@@ -288,6 +321,14 @@ def test_calculate_quantity_result_identical_on_and_off_loop():
     ("strategies.grid_strategy._config_init", "ConfigInitMixin", "_get_symbol_side_position"),
     ("analysis.contribution_analyzer", "ContributionAnalyzer", "analyze"),
     ("analysis.historical_analyzer", "HistoricalAnalyzer", "analyze_all_strategies"),
+    ("risk.notebook_fallback", "NotebookFallbackControl", "_is_laptop"),
+    ("risk.notebook_fallback", "NotebookFallbackControl", "_laptop_probe_cached"),
+    ("risk.notebook_fallback", "NotebookFallbackControl", "_prevent_sleep"),
+    ("orchestration.scheduler._monitoring", "MonitoringMixin", "_reconcile_event_order_state"),
+    ("core.okx_client", "OKXClient", "_is_net_mode"),
+    ("core.okx_client", "OKXClient", "_make_request"),
+    ("core.okx_client", "OKXClient", "get_positions_checked"),
+    ("risk.contract_risk_analyzer", "TechnicalRiskDetector", "check_compute"),
 ])
 def test_helpers_stayed_sync(host_and_name):
     """卸载发生在调用点：helper 本体不得被改成 async（否则同步调用方全炸）。"""
@@ -308,3 +349,171 @@ def test_grid_net_position_retry_semantics_untouched():
               and isinstance(n.func, ast.Attribute) and n.func.attr == "sleep"]
     assert len(client_calls) == 2 and len(sleeps) == 1, \
         f"重试语义被改动：get_positions×{len(client_calls)} sleep×{len(sleeps)}"
+
+
+# --------------------------------------------------------------------------
+# r98 追加：运行时正证 + 「只搬线程/加缓存，不改判定」语义钉
+# --------------------------------------------------------------------------
+def test_battery_probe_runs_off_loop():
+    """#428：`_check_battery` 的笔记本探测（powercfg 子进程）必须离开事件循环线程。"""
+    from risk.notebook_fallback import NotebookFallbackControl
+
+    seen = {}
+
+    def _probe():
+        seen["ident"] = threading.get_ident()
+        raise _Probe("stop inside the laptop probe")
+
+    host = NotebookFallbackControl.__new__(NotebookFallbackControl)
+    host._is_laptop = _probe
+    with pytest.raises(_Probe):
+        asyncio.run(host._check_battery())
+    assert seen.get("ident") is not None, "电池探测没被调用＝探针失去判别力"
+    assert seen["ident"] != _main_ident(), "#428：_is_laptop 仍跑在事件循环线程上"
+
+
+def test_sleep_prevention_runs_off_loop():
+    """#428：`_prevent_sleep` 的三次 powercfg 同样不得压在循环上（每 60 s 一轮）。"""
+    from risk.notebook_fallback import NotebookFallbackControl
+
+    seen = {}
+
+    def _probe():
+        seen["ident"] = threading.get_ident()
+        raise _Probe("stop inside prevent-sleep")
+
+    host = NotebookFallbackControl.__new__(NotebookFallbackControl)
+    host._prevent_sleep = _probe
+    host._sleep_prevention_active = True
+    host._running = True
+    with pytest.raises(_Probe):
+        asyncio.run(host._sleep_prevention_loop())
+    assert seen.get("ident") is not None, "防休眠没被调用＝探针失去判别力"
+    assert seen["ident"] != _main_ident(), "#428：_prevent_sleep 仍跑在事件循环线程上"
+
+
+def test_pnl_reconciler_positions_query_runs_off_loop():
+    """#437：`getattr(self.okx_client,'get_positions_checked')` 之后再调用——旧尺看不见，本轮钉住。"""
+    from risk.pnl_reconciler import PnLReconciler
+
+    seen = {}
+
+    def _checked():
+        seen["ident"] = threading.get_ident()
+        raise _Probe("stop inside the checked positions query")
+
+    class _Client:
+        get_positions_checked = staticmethod(_checked)
+
+    host = PnLReconciler.__new__(PnLReconciler)
+    host.okx_client = _Client()
+    with pytest.raises(_Probe):
+        asyncio.run(host._reconcile_open_positions())
+    assert seen.get("ident") is not None, "对账没走持仓查询＝探针失去判别力"
+    assert seen["ident"] != _main_ident(), "#437：get_positions_checked 仍跑在事件循环线程上"
+
+
+def test_net_mode_query_runs_off_loop():
+    """#430：`get_positions_async` 里的 `_is_net_mode` 会打同步 REST，TTL 过期即冻循环。"""
+    from core.okx_client import OKXClient
+
+    class _Stub:
+        def __init__(self):
+            self.ident = None
+
+        async def _async_make_request(self, method, path, params=None, body=None):
+            return {"code": "0", "data": [{"pos": "1"}]}
+
+        def _is_net_mode(self):
+            self.ident = threading.get_ident()
+            raise _Probe("stop inside the posMode query")
+
+        def _normalize_net_positions(self, rows):
+            return rows
+
+    stub = _Stub()
+    with pytest.raises(_Probe):
+        asyncio.run(OKXClient.get_positions_async(stub))
+    assert stub.ident is not None, "净仓模式判定没被调用＝探针失去判别力"
+    assert stub.ident != _main_ident(), "#430：_is_net_mode 仍跑在事件循环线程上"
+
+
+def test_kline_sync_fallback_runs_off_loop():
+    """#438：`get_kline_async` 的同步降级（09:05:08 那份 dump 的现场）必须整段离开循环。"""
+    from core.okx_client import OKXClient
+
+    class _Stub:
+        def __init__(self):
+            self.ident = None
+            self._kline_cache = {}
+            self._network_healthy = True
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+        async def _async_make_request(self, method, path, params=None, body=None):
+            return None  # 与 09:05:08 那份 dump 同形：异步请求返回 None 才触发同步降级
+
+        def _make_request(self, method, path, params=None, body=None):
+            self.ident = threading.get_ident()
+            raise _Probe("stop inside the sync kline fallback")
+
+    stub = _Stub()
+    with pytest.raises(_Probe):
+        asyncio.run(OKXClient.get_kline_async(stub, "BTC-USDT-SWAP", "5m", 100))
+    assert stub.ident is not None, "异步失败后没走同步降级＝探针失去判别力"
+    assert stub.ident != _main_ident(), "#438：_make_request 同步降级仍跑在事件循环线程上"
+
+
+def test_laptop_probe_only_reachable_via_cache():
+    """#428 的收口点：`_is_laptop` 只允许被 `_laptop_probe_cached` 调用，别处再调即红。"""
+    tree = _parse("risk/notebook_fallback.py")
+    callers = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for call in ast.walk(node):
+                if isinstance(call, ast.Call) and _call_name(call) == "_is_laptop" \
+                        and node.name != "_is_laptop":
+                    callers.append(node.name)
+    assert callers == ["_laptop_probe_cached"], f"_is_laptop 出现新调用点：{callers}"
+
+
+def test_laptop_probe_cached_across_battery_checks(monkeypatch):
+    """#428 的缓存只是「别每次都 spawn 子进程」：判定值必须与直调一致，且失败仍按原样回 True。"""
+    import risk.notebook_fallback as nb
+
+    calls = []
+
+    def _fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, stdout="Scheme Aliases\n", stderr="")
+
+    monkeypatch.setattr(nb.subprocess, "run", _fake_run)
+    monkeypatch.setattr(nb.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(nb.psutil, "sensors_battery", lambda: None)
+
+    host = nb.NotebookFallbackControl.__new__(nb.NotebookFallbackControl)
+    host._battery_critical, host._battery_warning, host._battery_normal = 10, 30, 50
+    host._is_battery_mode, host._battery_level = False, 100
+
+    direct = host._is_laptop()
+    calls.clear()  # 只计「循环侧」的 spawn：两轮 _check_battery 合计必须 ≤1 次
+    asyncio.run(host._check_battery())
+    asyncio.run(host._check_battery())
+    assert direct is False, "无 Battery 字样应判非笔记本（本轮不得改判定）"
+    assert host._laptop_probe_cached() is direct, "缓存值与直调不一致＝判定被改动"
+    assert len([c for c in calls if c[:2] == ["powercfg", "/query"]]) == 1, \
+        f"#428：电池探测每 10 s 重复 spawn 子进程（本轮共 {len(calls)} 次）"
+
+    boom = []
+
+    def _raise(cmd, **kwargs):
+        boom.append(list(cmd))
+        raise OSError("powercfg unavailable")
+
+    host2 = nb.NotebookFallbackControl.__new__(nb.NotebookFallbackControl)
+    host2._battery_critical, host2._battery_warning, host2._battery_normal = 10, 30, 50
+    host2._is_battery_mode, host2._battery_level = False, 100
+    monkeypatch.setattr(nb.subprocess, "run", _raise)
+    assert host2._is_laptop() is True, "探测失败必须仍按笔记本处理（fail-open，不得借本轮削弱）"
+

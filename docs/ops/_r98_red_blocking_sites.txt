@@ -1,0 +1,98 @@
+# r98 改前红证（一次性 worktree E:\新建文件夹\_r428red @ 8975cf2＝改前树；测试文件与交付版逐字节相同，交付树 52 passed）
+tested-tree: /e/新建文件夹/_r428red\risk\notebook_fallback.py
+command: E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe -X utf8 -m pytest tests/unit/test_r97_blocking_reads_off_loop.py -q --tb=line -p no:cacheprovider   (cwd = worktree)
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r428red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 52 items
+
+tests\unit\test_r97_blocking_reads_off_loop.py .................FFFFFFFF [ 48%]
+............F.......FFFFFFF                                              [100%]
+
+================================== FAILURES ===================================
+E   AssertionError: risk/notebook_fallback.py:_check_battery() 已不再调用 _laptop_probe_cached() ⇒ 站点表需同步更新（门禁不得静默空跑）
+    assert []
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:177: AssertionError: risk/notebook_fallback.py:_check_battery() 已不再调用 _laptop_probe_cached() ⇒ 站点表需同步更新（门禁不得静默空跑）
+E   AssertionError: #428 回归：risk/notebook_fallback.py:_sleep_prevention_loop() 第 [282] 行又在事件循环线程上直接调用同步 helper _prevent_sleep()（跨 mixin，规则 D 看不见）
+    assert not [<ast.Call object at 0x000001D5E1EC8B90>]
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:174: AssertionError: #428 回归：risk/notebook_fallback.py:_sleep_prevention_loop() 第 [282] 行又在事件循环线程上直接调用同步 helper _prevent_sleep()（跨 mixin，规则 D 看不见）
+E   AssertionError: #437 回归：risk/pnl_reconciler.py:_reconcile_open_positions() 第 [267] 行又在事件循环线程上直接调用同步 helper checked_query()（跨 mixin，规则 D 看不见）
+    assert not [<ast.Call object at 0x000001D5E1F2EED0>]
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:174: AssertionError: #437 回归：risk/pnl_reconciler.py:_reconcile_open_positions() 第 [267] 行又在事件循环线程上直接调用同步 helper checked_query()（跨 mixin，规则 D 看不见）
+E   AssertionError: #429 回归：orchestration/scheduler/_monitoring.py:_start_monitoring_components() 第 [64] 行又在事件循环线程上直接调用同步 helper _reconcile_event_order_state()（跨 mixin，规则 D 看不见）
+    assert not [<ast.Call object at 0x000001D5E1E982D0>]
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:174: AssertionError: #429 回归：orchestration/scheduler/_monitoring.py:_start_monitoring_components() 第 [64] 行又在事件循环线程上直接调用同步 helper _reconcile_event_order_state()（跨 mixin，规则 D 看不见）
+E   AssertionError: #429 回归：orchestration/scheduler/_monitoring.py:_auto_recovery_loop() 第 [606] 行又在事件循环线程上直接调用同步 helper _reconcile_event_order_state()（跨 mixin，规则 D 看不见）
+    assert not [<ast.Call object at 0x000001D5E1FF8450>]
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:174: AssertionError: #429 回归：orchestration/scheduler/_monitoring.py:_auto_recovery_loop() 第 [606] 行又在事件循环线程上直接调用同步 helper _reconcile_event_order_state()（跨 mixin，规则 D 看不见）
+E   AssertionError: #430 回归：core/okx_client.py:get_positions_async() 第 [1974] 行又在事件循环线程上直接调用同步 helper _is_net_mode()（跨 mixin，规则 D 看不见）
+    assert not [<ast.Call object at 0x000001D5E245BDD0>]
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:174: AssertionError: #430 回归：core/okx_client.py:get_positions_async() 第 [1974] 行又在事件循环线程上直接调用同步 helper _is_net_mode()（跨 mixin，规则 D 看不见）
+E   AssertionError: #438 回归：core/okx_client.py:get_kline_async() 第 [1548] 行又在事件循环线程上直接调用同步 helper _make_request()（跨 mixin，规则 D 看不见）
+    assert not [<ast.Call object at 0x000001D5E28E5E90>]
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:174: AssertionError: #438 回归：core/okx_client.py:get_kline_async() 第 [1548] 行又在事件循环线程上直接调用同步 helper _make_request()（跨 mixin，规则 D 看不见）
+E   AssertionError: #433 回归：risk/contract_risk_analyzer.py:scan_technical_risks() 第 [770] 行又在事件循环线程上直接调用同步 helper check_compute()（跨 mixin，规则 D 看不见）
+    assert not [<ast.Call object at 0x000001D5E2115E10>]
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:174: AssertionError: #433 回归：risk/contract_risk_analyzer.py:scan_technical_risks() 第 [770] 行又在事件循环线程上直接调用同步 helper check_compute()（跨 mixin，规则 D 看不见）
+E   AttributeError: type object 'NotebookFallbackControl' has no attribute '_laptop_probe_cached'
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:337: AttributeError: type object 'NotebookFallbackControl' has no attribute '_laptop_probe_cached'
+E   AssertionError: #428：_is_laptop 仍跑在事件循环线程上
+    assert 54092 != 54092
+     +  where 54092 = _main_ident()
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:372: AssertionError: #428：_is_laptop 仍跑在事件循环线程上
+E   AssertionError: #428：_prevent_sleep 仍跑在事件循环线程上
+    assert 54092 != 54092
+     +  where 54092 = _main_ident()
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:392: AssertionError: #428：_prevent_sleep 仍跑在事件循环线程上
+E   AssertionError: #437：get_positions_checked 仍跑在事件循环线程上
+    assert 54092 != 54092
+     +  where 54092 = _main_ident()
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:413: AssertionError: #437：get_positions_checked 仍跑在事件循环线程上
+E   AssertionError: #430：_is_net_mode 仍跑在事件循环线程上
+    assert 54092 != 54092
+     +  where 54092 = <test_r97_blocking_reads_off_loop.test_net_mode_query_runs_off_loop.<locals>._Stub object at 0x000001D5F7AF6060>.ident
+     +  and   54092 = _main_ident()
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:438: AssertionError: #430：_is_net_mode 仍跑在事件循环线程上
+E   AssertionError: #438：_make_request 同步降级仍跑在事件循环线程上
+    assert 54092 != 54092
+     +  where 54092 = <test_r97_blocking_reads_off_loop.test_kline_sync_fallback_runs_off_loop.<locals>._Stub object at 0x000001D5F7C6D370>.ident
+     +  and   54092 = _main_ident()
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 09:12:52.373 | DEBUG    | core.okx_client:get_kline_async:1547 - Async kline failed for BTC-USDT-SWAP, falling back to sync request
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:465: AssertionError: #438：_make_request 同步降级仍跑在事件循环线程上
+E   AssertionError: _is_laptop 出现新调用点：['_check_battery']
+    assert ['_check_battery'] == ['_laptop_probe_cached']
+      
+      At index 0 diff: '_check_battery' != '_laptop_probe_cached'
+      Use -v to get more diff
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:478: AssertionError: _is_laptop 出现新调用点：['_check_battery']
+E   AttributeError: 'NotebookFallbackControl' object has no attribute '_laptop_probe_cached'
+E:\新建文件夹\_r428red\tests\unit\test_r97_blocking_reads_off_loop.py:504: AttributeError: 'NotebookFallbackControl' object has no attribute '_laptop_probe_cached'
+============================== warnings summary ===============================
+tests/unit/test_r97_blocking_reads_off_loop.py::test_grid_rebuild_reads_net_position_off_loop
+
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[risk/notebook_fallback.py-_check_battery-_laptop_probe_cached-#428]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[risk/notebook_fallback.py-_sleep_prevention_loop-_prevent_sleep-#428]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[risk/pnl_reconciler.py-_reconcile_open_positions-checked_query-#437]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_monitoring.py-_start_monitoring_components-_reconcile_event_order_state-#429]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_monitoring.py-_auto_recovery_loop-_reconcile_event_order_state-#429]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[core/okx_client.py-get_positions_async-_is_net_mode-#430]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[core/okx_client.py-get_kline_async-_make_request-#438]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[risk/contract_risk_analyzer.py-scan_technical_risks-check_compute-#433]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_helpers_stayed_sync[host_and_name8]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_battery_probe_runs_off_loop
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_sleep_prevention_runs_off_loop
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_pnl_reconciler_positions_query_runs_off_loop
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_net_mode_query_runs_off_loop
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_kline_sync_fallback_runs_off_loop
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_laptop_probe_only_reachable_via_cache
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_laptop_probe_cached_across_battery_checks
+================== 16 failed, 36 passed, 1 warning in 4.45s ===================

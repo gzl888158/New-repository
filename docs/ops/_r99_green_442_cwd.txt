@@ -1,0 +1,41 @@
+#442 绿证（改后生产树，与红证同一份最终文件）
+tree: 工作树（r99 未提交批次）＝HEAD 28e3cce + 本批改动
+gate 版本：`scripts/ledger_row_gate.py` 含 `_citation_root()` + CLI 进 `main()` 先钉根
+测试版本：`tests/unit/test_r49_ledger_row_gate_217.py`（含 5 条 #442 新锁）
+          `tests/unit/test_process_scope.py`（含按绝对路径加载 launcher + 2 条锁）
+          `tests/unit/test_start_liveness_gate.py`（同上，改 importlib）
+
+════════════════════════════════════════════════════════════════════════
+一、三个文件同跑（红证里那对文件的顺序）
+════════════════════════════════════════════════════════════════════════
+$ python -X utf8 -m pytest tests/unit/test_r49_ledger_row_gate_217.py \
+      tests/unit/test_process_scope.py tests/unit/test_start_liveness_gate.py -q --timeout=60
+63 passed, 2 warnings in 10.73s
+
+$ python -X utf8 -m pytest tests/unit/test_process_scope.py \
+      tests/unit/test_r49_ledger_row_gate_217.py -q --timeout=60     # 反序
+59 passed, 2 warnings in 9.83s
+
+改前同一条命令（红证第三节）＝2 failed / 48 passed，且判词把 99 条真实引用报成 missing。
+
+════════════════════════════════════════════════════════════════════════
+二、CLI 从仓库外目录调用也答同一份事实
+════════════════════════════════════════════════════════════════════════
+$ cd C:\Users\A && E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe -X utf8 \
+      E:\新建文件夹\okx_quant_trading\scripts\ledger_row_gate.py --evidence
+OK   E:\新建文件夹\okx_quant_trading\docs\ops_action_ledger.md: 115 条点名证据全部存在、
+     已被 git 跟踪（index 口径）、可逐条核对（且已在 HEAD 中的条数＝115）
+边界（只报不判…）：台账引用 `scripts/ops/` 探针 41 条，其中磁盘不存在 2 条：
+     scripts/ops/_fix_125_cancel_manual_algos.py, scripts/ops/stop.py
+
+改前同一条命令＝`FAIL git 不可用 ⇒ 入库状态无法核对: git ls-files rc=128: fatal: not a git repository`
+（即「换个目录问，门禁就说自己没法问」）。
+
+════════════════════════════════════════════════════════════════════════
+三、计数指纹（假红的可机检特征）
+════════════════════════════════════════════════════════════════════════
+点名引用 115 条 = 严格式全限定 + 裸文件名唯一命中那一侧。
+裸文件名那一侧需要 `os.listdir("docs/ops")`：根被搬走时它**静默归零**，
+于是引用数从 115 掉到 99 而 missing 报满 99——这个「总数变小、missing 变大」的组合
+就是 cwd 被劫持的指纹，比单看 rc 更早暴露问题。下一轮若再见到 99/115 这类落差，
+先查调用方 cwd，再查台账。

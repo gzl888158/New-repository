@@ -1,0 +1,80 @@
+#442 红证（改前树，逐字节复制的最终测试文件）
+tested-tree: 28e3cce
+worktree: E:\新建文件夹\_r442red  (`git worktree add -f ../_r442red HEAD`)
+生产树全程未动；只把改后的 `tests/unit/test_r49_ledger_row_gate_217.py` 复制进去当尺子。
+
+════════════════════════════════════════════════════════════════════════
+一、根因正证：`start` 被同名模块遮蔽，且它的 import 期 chdir 外溢
+════════════════════════════════════════════════════════════════════════
+
+$ ./.venv/Scripts/python.exe -X utf8 -c "
+  import sys; from pathlib import Path; R=Path('.').resolve()
+  sys.path.insert(0,str(R/'scripts')); sys.path.insert(0,str(R/'scripts'/'ops'))
+  import start; print('start=',start.__file__); import os; print('cwd=',os.getcwd())"
+start= E:\新建文件夹\okx_quant_trading\scripts\start.py      ← 不是仓库根那个 launcher
+cwd= E:\新建文件夹\okx_quant_trading\scripts                  ← 整个进程的 cwd 被搬走
+
+`tests/unit/test_r49_ledger_row_gate_217.py` 收集期执行 `sys.path.insert(0, str(GATE.parent))`
+（= `scripts/`），随后 `tests/unit/test_process_scope.py` 收集期执行 `from start import BASE_DIR`
+⇒ 命中 `scripts/start.py`；该文件第 11 行 `os.chdir(BASE_DIR)` 里 BASE_DIR=`…/okx_quant_trading/scripts`。
+两个后果：
+  · 取证 CLI 把 **99 条磁盘上真实存在**的点名引用报成 `missing`（假红），
+    同时裸文件名那一侧 `os.listdir("docs/ops")` 静默归零 ⇒ 引用总数从 115 掉到 99（指纹）；
+  · `test_process_scope.py` 每一条 `project_dir=BASE_DIR` 断言都在验**错的工程根**（假绿，#132 同族）。
+
+════════════════════════════════════════════════════════════════════════
+二、红：新加的 4 条 #442 锁在改前门禁上全部失败
+════════════════════════════════════════════════════════════════════════
+
+$ python -X utf8 -m pytest tests/unit/test_r49_ledger_row_gate_217.py -k 299 -q
+FAILED ...::test_299_cli_answer_does_not_depend_on_the_callers_cwd[scripts]
+FAILED ...::test_299_cli_answer_does_not_depend_on_the_callers_cwd[outside]
+FAILED ...::test_299_cli_answer_does_not_depend_on_the_callers_cwd[tmp]
+FAILED ...::test_299_default_path_points_at_the_repo_ledger_not_the_callers_cwd
+4 failed, 15 passed, 6 deselected in 3.30s
+其中默认路径那条的判词＝`FAIL 读不到 docs/ops_action_ledger.md: FileNotFoundError`
+（改前 `--path` 的默认值是纯相对字符串，跟着调用方目录走）。
+
+════════════════════════════════════════════════════════════════════════
+三、红：本轮登记的那对文件顺序，在改前树上原样复现
+════════════════════════════════════════════════════════════════════════
+
+$ python -X utf8 -m pytest tests/unit/test_r49_ledger_row_gate_217.py tests/unit/test_process_scope.py -q -k "299_live or 299_outside"
+E   取证面 E:\新建文件夹\_r442red\docs\ops_action_ledger.md: 点名引用 99 条（无法逐条核对的简写引用 0 条）
+E   FAIL 引用了不存在的证据 99 条:
+E     missing  docs/ops/_r55_regression_v2.txt
+E     ...
+2 failed, 52 deselected in 1.52s
+
+（生产树上同一条命令改前＝2 failed / 48 passed，改后见 `_r99_green_442_cwd.txt`。）
+
+════════════════════════════════════════════════════════════════════════
+四、修法（纯取证面/测试面，零生产行为改动）
+════════════════════════════════════════════════════════════════════════
+1. `scripts/ledger_row_gate.py`：CLI 进 `main()` 先把根钉死——`_citation_root(target)`
+   从目标文件往上找第一个含 `docs/` 的目录，兜底 `REPO_ROOT`（由 `__file__` 反推），
+   再 `os.chdir(root)`；没传 `--path` 时默认值按仓库根解析。谓词函数本身**仍按 CWD 解析**
+   （沙箱测试靠它换根，那侧语义不动）。
+2. `tests/unit/test_process_scope.py` / `tests/unit/test_start_liveness_gate.py`：
+   改 `importlib.util.spec_from_file_location` 按绝对路径加载**仓库根** `start.py`，
+   并在 finally 里还原 cwd；另加两条锁（BASE_DIR 必须是仓库根、重新加载后 cwd 必须不变）。
+3. `tests/unit/test_r49_ledger_row_gate_217.py`：加 4 条 cwd 无关性锁（仓库内目录／仓库外／
+   pytest 临时目录三个方向 + 默认路径），并钉「不同目录调用必须逐字节同答案」。
+
+════════════════════════════════════════════════════════════════════════
+五、本轮自造缺陷（同一份红证里必须记下）
+════════════════════════════════════════════════════════════════════════
+我第一版 `_citation_root()` 写了 `while True` 却漏掉 `cur = parent`
+⇒ 门禁 CLI **既不答也不退**：`--evidence` 卡死、`--check-file` 卡死（rc=124，零输出）。
+这比判错更坏——「跑不起来的门禁」伪装成「跑过的门禁」（#53/#182/#218 同族），
+而它当时是**我自己唯一的红证来源**。
+
+发现方式＝不是靠眼睛，是靠 `test_299_citation_root_returns_instead_of_spinning`：
+把 `_citation_root` 放进 daemon 线程 + `join(5)`，「没返回」直接判红。
+在故意还原 bug 的副本上（worktree `_r442red`，只删掉那一行）实测：
+$ python -X utf8 -m pytest tests/unit/test_r49_ledger_row_gate_217.py -k citation_root_returns -q --timeout=30
+FAILED ...::test_299_citation_root_returns_instead_of_spinning[...\sub\dir\row.txt]
+FAILED ...::test_299_citation_root_returns_instead_of_spinning[...\docs\ops_action_ledger.md]
+2 failed, 1 passed, 25 deselected in 11.15s
+（第 3 条 passed＝目标目录自身含 `docs/`，首轮即返回，本来就不该走循环——
+ 这正说明该锁只对「会走上分支」的输入有效，不给假绿留位置。）

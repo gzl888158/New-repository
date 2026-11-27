@@ -34,6 +34,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 GATE = ROOT / "scripts" / "ledger_row_gate.py"
 LEDGER = ROOT / "docs" / "ops_action_ledger.md"
@@ -316,6 +318,58 @@ def test_299_live_ledger_evidence_surface_is_closed():
     res = _run("--evidence", "--path", str(LEDGER))
     assert res.returncode == 0, f"取证面不闭合：\n{res.stdout}\n{res.stderr}"
     assert "可逐条核对" in res.stdout
+
+
+@pytest.mark.parametrize("where", ["scripts", "outside", "tmp"])
+def test_299_cli_answer_does_not_depend_on_the_callers_cwd(tmp_path, where):
+    """#442：CLI 不得回答「恰好从调用方目录看」的那份事实。
+
+    假红现场：`tests/unit/test_process_scope.py` 在收集期被 `scripts/start.py` 遮蔽了根
+    launcher，那个模块 import 期 `os.chdir(…/scripts)` 把整个 pytest 进程搬走，随后这条棘轮
+    把 **99 条磁盘上真实存在**的点名引用报成 `missing`，同时裸文件名那一侧（`os.listdir("docs/ops")`）
+    静默归零——引用数从 115 掉到 99 就是它的指纹。根因不是台账、也不是本轮任何 .py 改动，
+    是「谓词按 CWD 解析 + 调用方目录被第三方搬走」这两件事叠在一起。
+    三个方向都要钉：仓库内的另一个目录、仓库外的目录、以及 pytest 临时目录（那里连 git 都没有）。
+    """
+    cwd = {"scripts": ROOT / "scripts",
+           "outside": Path(os.path.abspath(os.sep)),
+           "tmp": tmp_path}[where]
+    res = _run_in(cwd, "--evidence", "--path", str(LEDGER))
+    assert res.returncode == 0, f"从 {cwd} 调用竟换了答案：\n{res.stdout}\n{res.stderr}"
+    assert "可逐条核对" in res.stdout
+    baseline = _run("--evidence", "--path", str(LEDGER))
+    assert res.stdout == baseline.stdout, (
+        f"同一份台账从 {cwd} 与从仓库根读出不同答案：\n"
+        f"--- root ---\n{baseline.stdout}\n--- {cwd} ---\n{res.stdout}")
+
+
+def test_299_default_path_points_at_the_repo_ledger_not_the_callers_cwd(tmp_path):
+    """不带 `--path` 时，默认值指的是**本仓库**的台账，不该按调用方目录猜。"""
+    res = _run_in(tmp_path, "--evidence")
+    assert res.returncode == 0, f"默认台账路径被调用方目录带偏：\n{res.stdout}\n{res.stderr}"
+    assert str(LEDGER) in res.stdout
+
+
+@pytest.mark.parametrize("probe", [
+    str(ROOT / "sub" / "dir" / "row.txt"),          # 仓库里不存在的深处
+    os.path.join(os.path.abspath(os.sep), "x.txt"),  # 盘根旁边，往上没有 `docs/`
+    str(Path.cwd() / "docs" / "ops_action_ledger.md"),
+])
+def test_299_citation_root_returns_instead_of_spinning(probe):
+    """#442 的**自造缺陷**钉子：我第一版把 `cur = parent` 漏写，CLI 既不答也不退。
+
+    挂死的比错误的判词更坏——`--evidence` 卡住时调用方拿到的是超时/空输出，
+    「跑不起来的门禁」又伪装成「跑过的门禁」（#53/#182/#218 同族）。所以这里用线程 + join
+    把「没返回」直接判成红，而不是靠 pytest-timeout 兜（整轮回归被拖 60 s 也是一种伪装）。
+    """
+    import threading
+
+    done: list[str] = []
+    th = threading.Thread(target=lambda: done.append(gate._citation_root(probe)), daemon=True)
+    th.start()
+    th.join(5)
+    assert done, f"`_citation_root({probe})` 5 s 内没返回＝无上界循环"
+    assert os.path.isdir(done[0]), f"解析出的根不是目录：{done[0]}"
 
 
 # ── #299 作用域边界：`scripts/ops` 只进「新增行」那一侧，整本台账只报不判 ──

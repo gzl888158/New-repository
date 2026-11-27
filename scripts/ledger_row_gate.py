@@ -69,9 +69,31 @@ import re
 import sys
 
 LEDGER = "docs/ops_action_ledger.md"
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXPECTED_PIPES = 5           # 4 列 ⇒ 首 + 3 个分隔 + 尾
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 ROW_START = re.compile(r"^\|\s*2026-", re.M)
+
+
+def _citation_root(target: str) -> str:
+    """相对引用（`docs/ops/…`）的解析根＝从目标文件往上第一个含 `docs/` 的目录，兜底仓库根。
+
+    #442：谓词一直按 **CWD** 解析相对引用（in-process 测试靠这个换沙箱根，那侧不改），
+    于是「从哪个目录调用 CLI」会改变门禁的答案而不是改变事实。实盘现场：
+    `tests/unit/test_process_scope.py` 收集期 `from start import BASE_DIR` 被
+    `scripts/start.py` 同名抢走（本文件把 `scripts/ops` 放进 sys.path，命中谁取决于收集顺序），
+    那个 launcher 的 import 期 `os.chdir` 把整个 pytest 进程搬进 `…/okx_quant_trading/scripts`，
+    随后 `--evidence` 把 **99 条磁盘上真实存在**的引用全报成 `missing`＝假红，
+    而 `--check-file` 那一侧同根，同样会答非所问。
+    """
+    cur = os.path.dirname(os.path.abspath(target))
+    while True:
+        if os.path.isdir(os.path.join(cur, "docs")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return REPO_ROOT
+        cur = parent
 
 
 def audit_row(line: str) -> str | None:
@@ -251,7 +273,15 @@ def main(argv=None) -> int:
                     help="只查 #299 取证面闭合（引用存在 ∧ 已入库），不查列结构")
     args = ap.parse_args(argv)
 
-    target = args.check_file or args.path
+    # #442：先把根钉死再干活——CLI 不得回答「恰好从当前目录看」的那份事实。
+    raw = args.check_file or args.path
+    # 没传 `--path` 时那个默认值指的就是本仓库的台账，不该按调用方目录猜。
+    target = os.path.join(REPO_ROOT, LEDGER) if raw == LEDGER else os.path.abspath(raw)
+    target = os.path.normpath(target)   # 判词里印的是读者要照抄的路径，别留混合分隔符
+    try:
+        os.chdir(_citation_root(target))
+    except OSError:
+        pass          # 根目录都进不去＝后面的读取自己会报「读不到」，不在这里吞掉判据
     try:
         with io.open(target, encoding="utf-8") as fh:
             text = fh.read()

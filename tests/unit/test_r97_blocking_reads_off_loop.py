@@ -90,6 +90,13 @@ BLOCKING_SITES = [
     ("core/okx_client.py", "get_kline_async", "_make_request", "#438"),
     # #433：`psutil.cpu_percent(interval=0.5)` 的语义就是「睡够 0.5 s 再返回」
     ("risk/contract_risk_analyzer.py", "scan_technical_risks", "check_compute", "#433"),
+    # ---- r99 追加 ----
+    # #441：断连恢复后的撤单扇出＝`get_orders()` ＋ 每张挂单一次 `cancel_order()` 的同步 REST。
+    # 它在 `core/okx_client.py` 内部隔了三跳（`_async_make_request_inner → _on_network_success
+    # → _cancel_all_orders_after_disconnect → get_orders/cancel_order`）且接收者全是 `self`，
+    # 规则 D 只展开一层、`blocking_rest_guard` 只认字面属性调用 ⇒ 两把尺同时隐身。
+    ("core/okx_client.py", "_on_network_success_async",
+     "_cancel_all_orders_after_disconnect", "#441"),
 ]
 
 
@@ -329,6 +336,9 @@ def test_calculate_quantity_result_identical_on_and_off_loop():
     ("core.okx_client", "OKXClient", "_make_request"),
     ("core.okx_client", "OKXClient", "get_positions_checked"),
     ("risk.contract_risk_analyzer", "TechnicalRiskDetector", "check_compute"),
+    # r99 #441：入口按调用方分两个（同步就地撤／异步卸载），两个 helper 本体都得留在同步形态
+    ("core.okx_client", "OKXClient", "_on_network_success"),
+    ("core.okx_client", "OKXClient", "_cancel_all_orders_after_disconnect"),
 ])
 def test_helpers_stayed_sync(host_and_name):
     """卸载发生在调用点：helper 本体不得被改成 async（否则同步调用方全炸）。"""

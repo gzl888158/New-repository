@@ -10,6 +10,8 @@
 本文件把「什么算栈进程」和「自愈必须先留痕」两件事钉死。
 """
 
+import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -25,7 +27,29 @@ from kernel.process_scope import (  # noqa: E402
     select_stack_pids,
     stack_pids_to_kill,
 )
-from start import BASE_DIR  # noqa: E402
+
+
+def _load_repo_launcher():
+    """按**绝对路径**加载仓库根那个 `start.py`（#442）。
+
+    `from start import BASE_DIR` 命中谁取决于收集顺序：本文件把 `scripts/ops` 放进 sys.path，
+    而别的测试文件（如 `tests/unit/test_r49_ledger_row_gate_217.py`）把 `scripts` 也放了进去，
+    `scripts/start.py` 于是把根 launcher 遮掉——下面每条 `project_dir=BASE_DIR` 就都在验
+    **错的工程根**（假绿，#132 同族）。根 launcher 还在 import 期 `os.chdir(BASE_DIR)`，
+    会把整个 pytest 进程的 cwd 搬走：2026-11-27 那次「取证门禁把 99 条真实引用报成
+    missing」的假红就是它（#442）。这里显式还原 cwd，让导入不再外溢。
+    """
+    spec = importlib.util.spec_from_file_location("okx_root_launcher", REPO / "start.py")
+    module = importlib.util.module_from_spec(spec)
+    cwd_before = os.getcwd()
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        os.chdir(cwd_before)
+    return module
+
+
+BASE_DIR = _load_repo_launcher().BASE_DIR  # noqa: E402
 
 VENV = "E:\\新建文件夹\\okx_quant_trading\\.venv\\Scripts\\python.exe"
 BASE_PY = "C:\\Python312\\python.exe"
@@ -33,6 +57,28 @@ BASE_PY = "C:\\Python312\\python.exe"
 
 def _rows(*specs):
     return [(pid, ppid, cmd) for pid, ppid, cmd in specs]
+
+
+# ── #442：本文件的根必须是仓库根，且导入不得外溢 ────────────────────────────
+
+def test_launcher_module_is_the_repo_root_start_py():
+    """`scripts/start.py` 一旦被 sys.path 抢先命中，这里就红，而不是让断言悄悄换根。"""
+    assert Path(BASE_DIR).resolve() == REPO, (
+        f"BASE_DIR 指向 {BASE_DIR}，不是仓库根 {REPO} ⇒ `start` 被同名模块遮蔽，"
+        f"本文件所有 project_dir 断言都在验错的根")
+
+
+def test_importing_the_launcher_leaves_the_process_cwd_alone():
+    """launcher 的 import 期 chdir 必须被还原：它是 #442 那条假红的真因。
+
+    不写成「断言当前 cwd」——那只在本文件排在别人后面时才偶然成立；这里**重新加载一次**，
+    让 chdir 外溢无论收集顺序如何都当场红。
+    """
+    before = os.getcwd()
+    _load_repo_launcher()
+    assert os.getcwd() == before, (
+        f"import 根 start.py 把 cwd 从 {before} 搬到了 {os.getcwd()}："
+        f"同进程里任何按 CWD 解析相对路径的门禁从此答非所问")
 
 
 # ── 判据：只有栈入口算栈 ─────────────────────────────────────────────────────

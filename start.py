@@ -218,6 +218,42 @@ def clean_lock_files():
 
 # ── 主流程 ──────────────────────────────────────────────
 
+_CHILD_IO_HANDLES = []
+
+
+def _child_io(tag):
+    """#439：子进程的 stdout/stderr 落进 logs/<tag>_<日>.log，而不是 DEVNULL。
+
+    09:07–09:21 那次看板单侧死亡永远查不到死因，就是因为 `dashboard_api.py` 的两个句柄都是
+    DEVNULL，而它自己没有任何 loguru 文件 sink（`logs/error_*.log` 里 `component="dashboard"` 0 条）。
+    打不开文件时退回 DEVNULL——取证面不得反过来阻断启动链。
+    """
+    path = os.path.join(BASE_DIR, "logs", "%s_%s.log" % (tag, datetime.now().strftime("%Y%m%d")))
+    try:
+        fh = open(path, "ab", buffering=0)
+        fh.write(("\n=== %s launched by start.py %s ===\n"
+                  % (tag, datetime.now().strftime("%Y-%m-%d %H:%M:%S"))).encode("utf-8", "replace"))
+        _CHILD_IO_HANDLES.append(fh)  # 句柄由子进程复制，父进程退出前留着即可
+        return fh
+    except OSError:
+        return subprocess.DEVNULL
+
+
+def _launch(script, tag):
+    """以分离方式拉起栈内组件，并把它的 stdout/stderr 接到 `logs/<tag>_<日>.log`（#439）。
+
+    留在 main() 之外是有意的：`main()` 早就是超长函数（复杂度冻结门禁 [C] 只许缩不许涨）。
+    """
+    io_handle = _child_io(tag)
+    return subprocess.Popen(
+        [sys.executable, script],
+        cwd=BASE_DIR,
+        stdout=io_handle,
+        stderr=io_handle,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
+
+
 def live_stack_pids(running_pids, engine_pid, dashboard_alive):
     """真存活栈 = 交易引擎进程 ∪ Dashboard 端口。
 
@@ -416,13 +452,7 @@ def main():
 
     # 启动 watchdog
     log("  启动 Watchdog...")
-    wd = subprocess.Popen(
-        [sys.executable, "watchdog.py"],
-        cwd=BASE_DIR,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-    )
+    wd = _launch("watchdog.py", "watchdog_run")
     log(f"  Watchdog PID: {wd.pid}")
 
     # 轮询等待 main.py 进程出现（批量检测，一次 PowerShell 调用）
@@ -444,13 +474,7 @@ def main():
     log("[5/5] 启动 Dashboard")
     wait_port_free(8080, timeout=15)
 
-    dash = subprocess.Popen(
-        [sys.executable, "dashboard_api.py"],
-        cwd=BASE_DIR,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-    )
+    dash = _launch("dashboard_api.py", "dashboard_run")
     log(f"  Dashboard PID: {dash.pid}")
 
     log("  等待 Dashboard HTTP 就绪（最长 90 秒）...")

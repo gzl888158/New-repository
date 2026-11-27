@@ -1,0 +1,124 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r441red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 19 items
+
+tests\unit\test_r99_dashboard_probe_split.py F.FF.FFFFF                  [ 52%]
+tests\unit\test_r99_disconnect_cancel_off_loop.py FF....FF.              [100%]
+
+================================== FAILURES ===================================
+__________ test_dashboard_only_outage_does_not_take_down_the_engine ___________
+tests\unit\test_r99_dashboard_probe_split.py:47: in test_dashboard_only_outage_does_not_take_down_the_engine
+    assert plan["action"] == "dashboard_restart", (
+E   AssertionError: #440 回归：引擎全绿、只有看板掉了，却判成 start——这正是 09:11/09:17 两次空跑 start.py 的判据
+E   assert 'start' == 'dashboard_restart'
+E     
+E     - dashboard_restart
+E     + start
+_____________ test_dashboard_restart_consumes_its_own_budget_only _____________
+tests\unit\test_r99_dashboard_probe_split.py:70: in test_dashboard_restart_consumes_its_own_budget_only
+    assert plan["action"] == "dashboard_restart", "引擎额度里有记录，就把看板自愈一起限频了"
+E   AssertionError: 引擎额度里有记录，就把看板自愈一起限频了
+E   assert 'suspect' == 'dashboard_restart'
+E     
+E     - dashboard_restart
+E     + suspect
+_________ test_probe_reports_two_columns_and_keeps_healthy_as_the_and _________
+tests\unit\test_r99_dashboard_probe_split.py:86: in test_probe_reports_two_columns_and_keeps_healthy_as_the_and
+    assert snap["engine_ok"] is True and snap["dashboard_ok"] is False
+           ^^^^^^^^^^^^^^^^^
+E   KeyError: 'engine_ok'
+______________ test_dashboard_only_action_does_not_call_start_py ______________
+tests\unit\test_r99_dashboard_probe_split.py:120: in test_dashboard_only_action_does_not_call_start_py
+    monkeypatch.setattr(wd, "_spawn", _fake_spawn)
+E   AttributeError: <module 'external_watchdog' from 'E:\\新建文件夹\\_r441red\\scripts\\ops\\external_watchdog.py'> has no attribute '_spawn'
+______ test_launcher_captures_child_stderr_instead_of_devnull[start.py] _______
+tests\unit\test_r99_dashboard_probe_split.py:151: in test_launcher_captures_child_stderr_instead_of_devnull
+    assert not bad, f"{rel} 仍把子进程输出丢进 DEVNULL：{bad}"
+E   AssertionError: start.py 仍把子进程输出丢进 DEVNULL：[('stdout', 419, 'subprocess.DEVNULL'), ('stderr', 419, 'subprocess.DEVNULL'), ('stdout', 447, 'subprocess.DEVNULL'), ('stderr', 447, 'subprocess.DEVNULL')]
+E   assert not [('stdout', 419, 'subprocess.DEVNULL'), ('stderr', 419, 'subprocess.DEVNULL'), ('stdout', 447, 'subprocess.DEVNULL'), ('stderr', 447, 'subprocess.DEVNULL')]
+_ test_launcher_captures_child_stderr_instead_of_devnull[scripts/ops/external_watchdog.py] _
+tests\unit\test_r99_dashboard_probe_split.py:151: in test_launcher_captures_child_stderr_instead_of_devnull
+    assert not bad, f"{rel} 仍把子进程输出丢进 DEVNULL：{bad}"
+E   AssertionError: scripts/ops/external_watchdog.py 仍把子进程输出丢进 DEVNULL：[('stdout', 140, 'subprocess.DEVNULL'), ('stderr', 140, 'subprocess.DEVNULL')]
+E   assert not [('stdout', 140, 'subprocess.DEVNULL'), ('stderr', 140, 'subprocess.DEVNULL')]
+______________ test_child_io_falls_back_to_devnull_never_raises _______________
+tests\unit\test_r99_dashboard_probe_split.py:165: in test_child_io_falls_back_to_devnull_never_raises
+    assert wd._child_io("probe_tag") is subprocess.DEVNULL
+           ^^^^^^^^^^^^
+E   AttributeError: module 'external_watchdog' has no attribute '_child_io'
+____________________ test_start_py_child_io_helper_exists _____________________
+tests\unit\test_r99_dashboard_probe_split.py:171: in test_start_py_child_io_helper_exists
+    assert "_child_io" in names, "start.py 没有 stderr 落盘 helper＝#439 只修了一半"
+E   AssertionError: start.py 没有 stderr 落盘 helper＝#439 只修了一半
+E   assert '_child_io' in {'check_port', 'clean_lock_files', 'get_project_processes', 'hard_stop', 'is_main_py_alive', 'kill_old_processes', ...}
+___________ test_disconnect_cancel_fan_out_runs_off_the_event_loop ____________
+tests\unit\test_r99_disconnect_cancel_off_loop.py:106: in test_disconnect_cancel_fan_out_runs_off_the_event_loop
+    asyncio.run(main())
+C:\Program Files\Python312\Lib\asyncio\runners.py:194: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+tests\unit\test_r99_disconnect_cancel_off_loop.py:104: in main
+    await c._on_network_success_async()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'OKXClient' object has no attribute '_on_network_success_async'. Did you mean: '_on_network_success'?
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 09:59:59.418 | INFO     | core.okx_client:__init__:147 - Using proxy: http://127.0.0.1:1
+_______________ test_event_loop_keeps_responding_during_fan_out _______________
+tests\unit\test_r99_disconnect_cancel_off_loop.py:129: in test_event_loop_keeps_responding_during_fan_out
+    asyncio.run(main())
+C:\Program Files\Python312\Lib\asyncio\runners.py:194: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+tests\unit\test_r99_disconnect_cancel_off_loop.py:126: in main
+    await asyncio.gather(c._on_network_success_async(), ticker())
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'OKXClient' object has no attribute '_on_network_success_async'. Did you mean: '_on_network_success'?
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 09:59:59.480 | INFO     | core.okx_client:__init__:147 - Using proxy: http://127.0.0.1:1
+____________ test_in_flight_fan_out_does_not_drop_the_next_request ____________
+tests\unit\test_r99_disconnect_cancel_off_loop.py:175: in test_in_flight_fan_out_does_not_drop_the_next_request
+    assert c._disconnect_cancel_needed is True, (
+E   AssertionError: #441-b 回归：在途撤单期间到达的第二次恢复被静默吞掉，这批挂单再也没人撤
+E   assert False is True
+E    +  where False = <core.okx_client.OKXClient object at 0x0000012601543F50>._disconnect_cancel_needed
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 09:59:59.563 | INFO     | core.okx_client:__init__:147 - Using proxy: http://127.0.0.1:1
+_____________ test_async_request_path_awaits_the_offloading_entry _____________
+tests\unit\test_r99_disconnect_cancel_off_loop.py:209: in test_async_request_path_awaits_the_offloading_entry
+    assert not sync_left, (
+E   AssertionError: #441 回归：`_async_make_request_inner` 第 [1076, 1106, 1113] 行仍在循环线程上直接调恢复入口（N+1 次同步撤单会冻住心跳）
+E   assert not [('_on_network_success', 1076), ('_on_network_success', 1106), ('_on_network_success', 1113)]
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r99_dashboard_probe_split.py::test_dashboard_only_outage_does_not_take_down_the_engine
+FAILED tests/unit/test_r99_dashboard_probe_split.py::test_dashboard_restart_consumes_its_own_budget_only
+FAILED tests/unit/test_r99_dashboard_probe_split.py::test_probe_reports_two_columns_and_keeps_healthy_as_the_and
+FAILED tests/unit/test_r99_dashboard_probe_split.py::test_dashboard_only_action_does_not_call_start_py
+FAILED tests/unit/test_r99_dashboard_probe_split.py::test_launcher_captures_child_stderr_instead_of_devnull[start.py]
+FAILED tests/unit/test_r99_dashboard_probe_split.py::test_launcher_captures_child_stderr_instead_of_devnull[scripts/ops/external_watchdog.py]
+FAILED tests/unit/test_r99_dashboard_probe_split.py::test_child_io_falls_back_to_devnull_never_raises
+FAILED tests/unit/test_r99_dashboard_probe_split.py::test_start_py_child_io_helper_exists
+FAILED tests/unit/test_r99_disconnect_cancel_off_loop.py::test_disconnect_cancel_fan_out_runs_off_the_event_loop
+FAILED tests/unit/test_r99_disconnect_cancel_off_loop.py::test_event_loop_keeps_responding_during_fan_out
+FAILED tests/unit/test_r99_disconnect_cancel_off_loop.py::test_in_flight_fan_out_does_not_drop_the_next_request
+FAILED tests/unit/test_r99_disconnect_cancel_off_loop.py::test_async_request_path_awaits_the_offloading_entry
+======================== 12 failed, 7 passed in 2.14s =========================
+tested-tree: 28e3cce

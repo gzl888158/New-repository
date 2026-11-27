@@ -5,7 +5,32 @@
 `stdin=DEVNULL` 拉起 start.py，input() 抛 EOFError → choice="0" → sys.exit(0)，
 6 次自愈全部空转，账户停摆 85 分钟且无人察觉。
 """
-from start import live_stack_pids
+import importlib.util
+import os
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _load_root_launcher():
+    """#442：按绝对路径取**仓库根**那个 start.py。
+
+    `from start import live_stack_pids` 命中的是 sys.path 上第一个 `start`——只要有别的测试
+    先把 `scripts/` 插进路径（`scripts/start.py` 确实存在），这里就会撞到没有该函数的兄弟文件，
+    而那次 chdir 还会把同进程后续测试的 cwd 搬走。
+    """
+    spec = importlib.util.spec_from_file_location("okx_root_launcher_for_liveness",
+                                                 REPO / "start.py")
+    module = importlib.util.module_from_spec(spec)
+    cwd_before = os.getcwd()
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        os.chdir(cwd_before)
+    return module
+
+
+live_stack_pids = _load_root_launcher().live_stack_pids
 
 
 def test_phantom_processes_do_not_count_as_alive_stack():

@@ -805,3 +805,29 @@ P2-12: Strategy 'spot_grid' start blocked by prelaunch gate: 压力测试门禁�
 #459 余部 ＞ #455（须先定接缝）＞ #434 长尾 ＞ #442 ＞ #446／#463 的下一次实盘读取（等一次真实断连）＞
 ⑧ 运营者面：**#448**（装载窗内 64 条 `no_channel_configured`＋14 条 `logged_only`＝真投递仍 0，全天 1,644 条）、
 w32tm 提权 → `refresh_measured_skew(proxy="http://127.0.0.1:7897")`、注资后风险面另开一轮。
+### 16.7 追加读数（提交后的同一引擎续观，15:4x–15:5x）：一条 CRITICAL 每 5 分钟重发，但**判词不带数**
+
+引擎装载后连续 39 min 无重启（`heartbeat.uptime_seconds=2343.4`）、六个策略全 `running`、`ghost skip` 仍 0 条。
+窗内 26 条 CRITICAL 分两类：
+
+| 源 | 条数 | 性质 |
+|---|---|---|
+| `kernel.manual_override_liveness:144` | 8 | #129 正解 A 的豁免发布（8 个 symbol），**按设计**，LOG_CRITICAL/logged_only |
+| `agi_alert_action: 账户保证金与策略账本对账失败；禁止进攻性资金调配…` | 8（每 ≈5 min 一条） | **真实风险状态**：`orchestration/quant_agi_orchestrator/_diagnosis.py:202` 的 `margin_reconciliation_ok is False` |
+
+这条对账失败**不是本轮造成的**——全天 16 条日志里装载前 8 条、装载后 8 条（首现 00:09:23），
+但装载后密度变成每 5 min 一条＝AGI 每个周期都在报。它拦的是「进攻性资金调配」＝保守方向，符合设计。
+
+**#469（新登记，举证面）**：判词本身带不起来的数，落盘也查不到。`_diagnosis.py:202-217` 构造的 alert dict 里有
+`account_used_margin`／`strategy_used_margin`／`delta` 三个量，而 `data/alert_delivery.jsonl` 里这 45 条记录
+（`alert_type=agi_alert_action`，`delivery=no_channel_configured`）**只有 message 文本，三个量一个都没落盘**：
+
+```
+{"ts":"2026-11-27T15:36:26.322918","alert_type":"agi_alert_action","severity":"CRITICAL","symbol":"",
+ "message":"账户保证金与策略账本对账失败；禁止进攻性资金调配，等待权威暴露状态恢复一致",
+ "delivery":"no_channel_configured","channels":[],"error":""}
+```
+
+⇒ 事后既无法知道偏差是 0.3 USDT 还是 30 USDT，也无法判断它是否因本轮两笔现货平仓而变大（#248「记录被丢掉」与
+#401「已实现只是没接」的同族）。修法方向＝delivery 落盘时带上 `details`／payload 数值（纯举证面，不碰任何阈值），
+红证方式＝构造一条 `margin_reconciliation_ok=False` 的 perception，断言 jsonl 行里三个量在位。

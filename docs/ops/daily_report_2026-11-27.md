@@ -764,9 +764,16 @@ P2-12: Strategy 'spot_grid' start blocked by prelaunch gate: 压力测试门禁�
 ```
 
 三个事实使这条判词不可信：①**六个策略拿到同一串数字**＝它是账户级压测（用 equity＋positions 跑 `run_all_tests`），
-与策略各自表现无关；②**现货多头在数学上不可能回撤 >100%**，295.4% 只能来自尺子；
-③同一份账 61 s 后（15:21:12）又判 `excellent/1.00/18.2%`（`data/strategy_manager/stress_gate_result.json`），
-而这两次判定之间六个策略全在 PREPARED、现货 15:22 才卖＝**账户持仓集没有变化**。
+与策略各自表现无关；②~~现货多头在数学上不可能回撤 >100%~~；③~~同一份账 61 s 后（15:21:12）又判
+`excellent/1.00/18.2%`，而这两次判定之间账户持仓集没有变化~~。
+
+> ⚠ **r104 更正（详见 §17.5）**：②③ 两条理由**作废**——③ 实为间隔 **309 s**、仓位数 **2 → 1**
+> （15:16:03.918 `run_all_tests:384 - Running full stress test suite with 2 positions` vs
+> 15:21:12.984 同函数 `with 1 position`；中间 15:15:43 TIER 3、15:15:48 EMERGENCY LIQUIDATION、
+> 15:16:11-19 两条腿各减 50%、15:16:19.857 TIER 3 RECOVERY＝账在动）；② 的输入集根本不是现货
+> （`:488` 只读 `okx_client.get_positions()`＝衍生品端点，现货在该端点恒 0＝#399 那把矛盾的尺）。
+> **结论不变、理由换掉**：尺子不可信由探针件三条实证支撑＝295.4% 是 seed-42 单条随机游走的产物、
+> 该数对杠杆完全不敏感、`notional = pos × avgPx` 把交易所张数当币数。原件 `docs/ops/_r104_stress_model_probe.txt`。
 
 但后果是真的：15:16:04 首拦 → 15:21:48 最后放行＝**344 秒**里 `spot_grid／grid／ema_trend／trend／scalping／donchian_breakout`
 全部停在 PREPARED，期间现货 6.7446 XRP＋0.027642 ETH **没有任何软件止盈止损在管**（#399 已证现货拿不到交易所侧条件单）。
@@ -831,3 +838,200 @@ w32tm 提权 → `refresh_measured_skew(proxy="http://127.0.0.1:7897")`、注资
 ⇒ 事后既无法知道偏差是 0.3 USDT 还是 30 USDT，也无法判断它是否因本轮两笔现货平仓而变大（#248「记录被丢掉」与
 #401「已实现只是没接」的同族）。修法方向＝delivery 落盘时带上 `details`／payload 数值（纯举证面，不碰任何阈值），
 红证方式＝构造一条 `margin_reconciliation_ok=False` 的 perception，断言 jsonl 行里三个量在位。
+
+---
+
+## 十七、第 104 轮（r104）：#467 压测门禁拆成两把尺
+
+本轮动的是 r103 装载窗新登记的 **#467**（账户级压力门禁把六个持有真金的策略拦在 PREPARED）。
+方向按 r103 结尾定的那句执行：把「可否新增开仓」与「是否管理既有持仓」拆成两把尺。
+**本轮未动任何阈值、未动评级口径、未新增拒绝事件类型或漏斗层**；须签字面见 17.4。
+
+### 17.1 危害形状：一次判词被 300 s 缓存摊成 5.7 分钟
+
+`core/strategy_manager.py` 门禁4 的旧行为＝压测不通过 ⇒ `check_prelaunch_gate` 直接 `return result`
+⇒ `start_strategy` 返回 False ⇒ 策略停在 **PREPARED** ⇒ 策略自己那条 `asyncio` 主循环从没起来
+⇒ **进程内软件止盈止损（`strategies/spot_grid_strategy.py:1123-1143` 那唯一的真实保护）整段不存在**。
+
+r103 装载窗逐条实测（`logs/trading_2026-11-27.log`，pid 90740）：
+
+```
+15:16:03.918 backtest.stress_test:run_all_tests:384 - Running full stress test suite with 2 positions
+15:16:03.924 core.strategy_manager:_run_stress_gate:448 - stress gate BLOCKED (评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%)
+15:16:04.098 start_strategy:712 - P2-12: Strategy 'donchian_breakout' start blocked by prelaunch gate: 压力测试门禁未通过: 评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%
+15:16:04.109 ... 'spot_grid' ...（同一串数字，逐字相同）
+15:17:11 / 15:18:11 / 15:19:11 / 15:20:11  retrying start for 6 prepared strategies（四次，全部再撞同一份缓存判词）
+15:21:12.984 run_all_tests:384 - Running full stress test suite with 1 positions → 15:21:13 起六策略连续 -> RUNNING
+```
+
+| 量 | 值 |
+|---|---|
+| deny 行 | **51 条**＝`donchian_breakout`／`ema_trend`／`spot_grid` 各 9、`grid`／`scalping`／`trend` 各 8 |
+| 首拦 → 最后放行 | 15:16:04 → 15:21:48＝**344 秒** |
+| 六策略 `-> RUNNING` | 15:21:13／15:21:13／15:21:29／15:21:31／15:21:45／15:21:48 |
+| 一次判词的放大倍率 | 判词只打过 **1 次**（15:16:03.924），300 s 缓存把这一份摊给 15:17:11–15:20:11 四次重试＝**5.7 min** |
+| 期间无人管理的真金 | 6.7446 XRP＋0.027642 ETH（#399：现货拿不到交易所侧条件单，全引擎唯一保护是进程内软件止损） |
+
+自愈路径是 60 s 健康环重试，所以后果是 5.7 min 而不是永久——但**没有任何尺子保证自愈**：
+只要那份 poor 判词还挂在缓存里，六策略就一直停在 PREPARED。
+
+### 17.2 改动面：两把尺各自成立，平仓侧一律穿透
+
+**尺一（生命周期）＝新 `core/strategy_stress_opening_gate.py`（`StressOpeningGateMixin`）**
+
+| 方法 | 语义 |
+|---|---|
+| `_apply_stress_gate_semantics(name, stress_check)` | 压测判差 ⇒ 记入 `self._opening_blocks[name]`＋**只在状态翻转时**打一条 `[STRESS-OPEN-BLOCK]`；判好 ⇒ 弹出＋`[STRESS-OPEN-RELEASE]`（带 `held=…s`）。**不再返回否决** |
+| `get_opening_block_reason(name)` | 供漏斗逐信号查询；无封＝`None` |
+| `get_opening_blocks_snapshot()` | 供 `get_stress_gate_status()` 跨进程读（dashboard 原样透传新键） |
+| `_refresh_opening_blocks_async()` | 60 s 释放路径：`asyncio.to_thread(self._run_stress_gate)`（不压事件循环）；读不到（异常／非 dict／`skipped`）＝**维持现状**，既不解除也不加封 |
+
+`core/strategy_manager.py:403-410` 门禁4 由「否决启动」改为「记账」：
+
+```python
+stress_check = self._run_stress_gate()
+result["checks"]["stress_test"] = stress_check
+self._apply_stress_gate_semantics(name, stress_check)
+result["opening_blocked"] = bool(self.get_opening_block_reason(name))
+```
+
+`check_all_health` 在 `return` 前接一行 `await self._refresh_opening_blocks_async()`。
+**门禁1（永久退出）与门禁3（回测 CRITICAL）一字未改**＝它们仍然直接否决启动。
+
+**尺二（新增开仓）＝新 `services/signal_opening_block.py`＋漏斗内侧一处插入**
+
+`services/signal_processor.py:959`（紧跟 `is_close_sig` 之后、熊市开门判定之前）：
+
+```python
+if reject_opening_block(self, signal_dict, is_close_sig):
+    return
+```
+
+装门点在 `orchestration/scheduler/_task_infra.py` 的 `_setup_signal_routing` **末尾**
+（`install_opening_block_gate(self.signal_processor, self.strategy_manager.get_opening_block_reason)`），
+放末尾是为了不改前面那些行的行号（r103 用行号尺证过装载，行号是资产）。
+六策略的下单路径全部经过 `_process_signal`，所以一处插入即覆盖全书。
+
+穿透表（`is_opening_signal`，纯 stdlib 不 import core＝dependency_guard 0 环）：
+
+| 信号 | 判定 | 依据 |
+|---|---|---|
+| `is_close_sig=True` | 放行＝管理 | 上游已按持仓净额判定 |
+| `reduce_only`／`close_position` 为真 | 放行＝管理 | 显式减仓标志 |
+| `direction ∈ {close, reduce, reduce_only}` | 放行＝管理 | 内侧防御：上游分类变了也不误封平仓 |
+| 现货（instId 无 `-SWAP`）的 `sell` | 放行＝管理 | 现货卖出只可能是减已有敞口 |
+| 衍生品 `sell`／一切开向 | **受封** | 合约空头开仓＝新增风险 |
+| 未装门／门抛异常 | 放行＋DEBUG 日志（fail-open） | 保持改动前行为，不新增失明 |
+
+**回执链**＝`_push_dead_letter(signal, "stress_open_block:{reason}", layer="risk_gate",
+reason_code="stress_gate_open_block")` ⇒ 自动产出 `[FUNNEL] reject` INFO 行＋`signal_flow_stats`
+计数＋SIGNAL_REJECTED 事件。**未新增 `GATE_LAYERS`（`risk_gate` 本就在位）、未新增
+`_VALID_EVENT_TYPES`（`kernel/strategy_audit.py` 那个封闭集一字未动）**＝取证面复用既有三条通道。
+
+### 17.3 工程闭环
+
+| 件 | 结果 |
+|---|---|
+| 红证（改前树） | `git worktree add -f ../_r104red 2102927` 内跑**逐字节相同**的 `tests/unit/test_r104_stress_gate_opening_only_467.py`＝**13 failed／2 passed**；那两条绿正是**不许变**的两件事＝门禁1（永久退出仍硬拦）与门禁3（回测 CRITICAL 仍硬拦）。原件 `docs/ops/_r104_red_stress_opening_block.txt`（tested-tree `21029274e7f3…`／code-commit `f39af1e00f75…`，均为 `git show` blob sha1） |
+| 新测试件防改前崩溃 | 模块不存在时用 `_require_mixin()`／`_opening_block_mod()` 抛 `pytest.fail`，不产生 import／collection 错误＝红证是「断言判红」不是「跑不起来」 |
+| 背书 | `docs/ops/_regression_20261127_175449.txt`＝**7851 passed／0 failed／74 warnings／850.69 s**，`.err` 0 B，marker `f39af1e`／`file_count 1197`／`started_at 2026-11-27T17:54:49`；7851−7836＝**15**＝本轮新测试条数，逐条对得上 |
+| 三件套 | `-X utf8` 且不接管道跑 `py_mutation_guard check --marker <marker 文件路径>`＝CLEAN；自跑 `git ls-files` 反查「跟踪 `.py` 晚于 STAMP＝0」；`git diff f39af1e..HEAD` 仅 docs |
+| 次序 | **代码先提交（`f39af1e`）再起背书**——r103 我栽过的坑（先跑后提交 ⇒ `git diff marker..HEAD` 含代码 ⇒ 三件套作废）本轮已按教训反过来 |
+| 复杂度 | `complexity_freeze.py --update` 重锚：520 文件／257,031 LOC（**+164**＝新模块 151＋冻结件 +11＋`check_prelaunch_gate` 净减）／长函数 101，留 diff |
+| 其余门禁 | `blocking_rest_guard` 基线 8 未动（`check_prelaunch_gate` 的写路径刻意仍留在循环上）；`dependency_guard`（services 不得 import core）＝所以尺二是纯逻辑件；AST 源码门禁新增钉「`_process_signal` 内必须有 `reject_opening_block`」 |
+| 本轮两次判红即修 | ①`direction="close"` 曾被我分类成开仓 ⇒ `is_opening_signal` 加内侧防御；②`test_complexity_freeze` 判 +167 ⇒ 把 `_task_infra` 追加块从 +8 压到 +5，仍超 ⇒ 走 `--update` 通道（先例 r100 +6／r103 +7） |
+| worktree 清理 | `git worktree remove --force ../_r104red` 因 pytest 句柄退 255（目录未删成）⇒ `git worktree prune`＋复查目录已消失、`git worktree list` 干净 |
+
+提交链：`f39af1e`（代码）→ `b808de7`（红证＋背书＋探针原件）→ 本轮 docs（§十七＋台账行＋`docs/ops/_r104_ledger_row.txt`）。
+
+### 17.4 安全削弱分析与签字（本轮签字面）
+
+**改动的性质＝削弱**：旧行为是「压测判差 → 整个策略不许启动」，新行为是「压测判差 → 策略照常跑，只拦新增开仓」。
+这两件事**不等价**，必须写清差在哪：
+
+1. **压测判差期间策略会真实下单**——但只下**平仓／减仓／现货卖出**方向的单（穿透表）。
+   这正是本轮要买回来的东西：r103 那 344 秒里 6.7446 XRP＋0.027642 ETH 无人管理。
+2. **合约网格的阶梯卖出被算作「新增开仓」而受封**（穿透表第 5 行）⇒ 压测判差期间网格不再补仓。
+   方向＝偏保守（少一层敞口），代价＝网格可能在判差期间错过补仓，把已有那几层孤零零留着。
+   这是本轮**已知边界**，已写进 `core/strategy_stress_opening_gate.py` 模块头。
+3. **现货策略拿到的是衍生品尺子**（#470-a）：`_get_positions_for_stress_test:488` 只读
+   `okx_client.get_positions()`＝衍生品端点，纯现货账 ⇒ `positions=[]` ⇒ 全场景 0 亏损 ⇒
+   `excellent`＝**现货策略的开仓封锁实际恒不生效**。这一点旧行为里同样存在且方向相反
+   （旧行为下现货策略白拿 excellent 所以从不被拦）⇒ 本轮**没有新增**风险，但必须说明：
+   尺二对 spot_grid 目前是一把空尺，真正在保护现货的是 17.2 那条「现货 sell 穿透」＝管理永不受封。
+
+**未削弱清单**（逐条可核）：
+
+| 项 | 状态 |
+|---|---|
+| `_stress_gate_min_score`／`_stress_gate_block_ratings` 阈值 | 一字未动（与 r103 同一立场：本轮不碰阈值） |
+| 门禁1（永久退出）、门禁3（回测 CRITICAL） | 仍直接否决启动；红证里唯一两条绿就是它们 |
+| 压测场景与阈值（10%／25%／20%／30%／5%） | `backtest/stress_test.py` 完全未改＝本轮只改「判词怎么用」，不改「怎么算」 |
+| 其他任何门禁（新鲜度 10／5／3 s、#396 名义下限、#431 巡检 15／4 s、`high_value_equity_threshold=2000`、`position_boost=2.0`） | 全未触碰 |
+| 新增拒绝码／事件类型／漏斗层 | 无（复用 `risk_gate` 层＋SIGNAL_REJECTED） |
+| 既有持仓的管理连续性 | **由构造保证**：策略只要 RUNNING，软件止盈止损环就在跑；压测判词最坏只影响开仓 |
+
+**签字问题**（须运营者定的就一件）：是否接受「压测 poor 期间策略仍在跑、继续下平仓单，衍生品开向单被拦」这一新语义，
+并接受第 2、3 两条已知边界。我的判断＝**接受**：旧语义的实盘代价已经量到（344 秒真金无人管理），
+而尺子本身按 17.5 的探针件证明它连自己量的什么都不对（张数当币数、杠杆不敏感、单条种子路径）。
+若不接受，退回路径＝把 `_refresh_opening_blocks_async` 的 `skipped` 分支改成「维持封锁」，
+但那会让 REST 抖动直接冻结既有持仓管理——**比现状更危险，不建议**。
+
+### 17.5 自我更正＋新登记 #470（压测尺子的量化证伪）
+
+写 §十七时回查日志与代码，发现 r103 §16.4 我给出的三条理由里有**两条是错的**（已在 §16.4 就地标注作废）：
+
+| 原话 | 事实 | 后果 |
+|---|---|---|
+| 「同一份账 **61 s** 后又判 excellent／两次之间账户持仓集没有变化」 | 间隔 **309 s**；`run_all_tests:384` 自报 **2 positions → 1 positions**；中间 15:15:43 TIER 3、15:15:48 EMERGENCY LIQUIDATION、15:16:11-19 两条腿各减 50%、15:16:19.857 TIER 3 RECOVERY | 「同一份账给出两个互斥判词」这个论证**不成立**。真相更平淡也更麻烦：账在 5 min 内被风控改了两次，尺子每次都重新量 |
+| 「现货多头在数学上不可能回撤 >100%」 | 输入集根本不是现货：`:488` 只读衍生品端点，那两条腿是 ETH-USDT-SWAP 多头＋XRP-USDT-SWAP 空头 | 理由错。真正的「不可能」在别处（下面第 1 条） |
+
+**尺子不可信的新证据**（`docs/ops/_r104_stress_model_probe.txt`，离线只读探针，零生产码、零 `data/` 写入）：
+
+1. **295.4% 是 seed-42 单条随机游走的产物**。`simulate_volatility_spike:203` 开局 `np.random.seed(42)`、
+   `:216` 每条腿从抽象指数 100 起步、`:225` `period_pnl=(Δp/p)×lev×margin`、`:237` 回撤＝|Σ|／equity，
+   **没有强平截断**（`:155` 只数爆仓个数、不封顶损失）。实测 seed-42 第一条腿 48 期 Σ(Δp/p)＝**−1.3022**
+   （终值 27.19）＝给单条腿记 **130.2% 名义**的亏损——保证金内的亏损上限是 margin，模型直接越过它。
+2. **可精确复现**：单条多头腿、`pos × avgPx ≈ 477 USDT`、equity 179.04 ⇒
+   `poor / 0.43 / 失败 4 / maxDD 2.9534`＝与 15:16:03 判词**逐字对上**；N=460／470／475／480／490 单调可查。
+3. **该数对杠杆完全不敏感**：@N=477，lev=1／2／10／50／100 五次输出**完全相同**（2.9534）——
+   因为 `:507 margin = notional / leverage` 与 `:225 ×lev` 恰好抵消。一把号称测「杠杆极端行情」的尺子，读数与杠杆无关。
+4. **张数被当币数用（倍率来源）**：`:506 notional = pos × avgPx` 中 `pos` 是交易所**张数**。
+   同机日志自证规格：15:16:11「ETH-USDT-SWAP 0.04 张（=0.004 币）」⇒ 1 张=0.1 ETH；
+   15:16:17「XRP-USDT-SWAP 0.31 张（=31.0 币）」⇒ 1 张=100 XRP。
+   ⇒ ETH 名义放大 **10×**、XRP 缩小 **100×**（ctVal 从未参与）。凑出 295.4% 只需 pos≈0.276 张
+   ＝0.0276 ETH≈**48 USDT** 真实敞口（权益的 27%）——一条 48 USDT 的多头被记成账户级 295% 回撤，倍率就是那个 10×。
+5. **excellent 那一侧同样不是测量**：盘上现存 15:21 那份里四个崩盘场景全为 **0.0**（剩余腿是空头，
+   下跌＝盈利，`:152` 只累加亏损），唯一非零的 18.21% 来自 `simulate_consecutive_losses`——
+   它**根本不读 positions**（1−0.99²⁰＝0.18206 恒定）。
+
+**#470（新登记，未修，举证面＋尺子面）**：
+
+- **(a) 衍生品端点唯一决定六策略**：纯现货账 ⇒ `positions=[]` ⇒ 全场景 0 亏损 ⇒ 恒 `excellent`；
+  含一条杠杆腿 ⇒ 该腿的抽象随机游走决定六个策略的封锁状态（含从不欠保证金的 spot_grid）。
+  这是 #399 那把矛盾的尺（衍生品端点判无仓 vs 现金余额判不许死）在压测面的复发。
+- **(b) 判词输入不落盘**：`_persist_stress_gate_result:459` 每次覆盖同一个
+  `data/strategy_manager/stress_gate_result.json` ⇒ 15:16:03 那份 poor 的 equity／positions／逐场景数值
+  **已不可恢复**（本轮能重建全靠日志里那行 `with 2 positions`＋离线复算，而复算只能给「区间」不是「当时值」）。
+  修法方向＝按 ts 追加而非覆盖（或落 `details` 摘要），与 #469（CRITICAL 判词不带数）同族。
+- 本轮**未动尺子本身**：`backtest/stress_test.py` 一字未改。理由＝修它＝换评级口径＝资金面，
+  且它现在只是「开仓封锁」的输入（17.4 已把持仓管理从它身上摘开），危害面已从「停掉保护」降为「少开仓」。
+  优先级排在调用点卸载批之后。
+
+### 17.6 队列变更
+
+r104 装载须运营者确认（实盘重启按既定规矩不自动做）。装载后本窗预期正证与判据：
+
+| 判据 | 预期 | 读不到时 |
+|---|---|---|
+| `Stress opening-block gate installed into SignalProcessor (#467)` | ≥1 条（`_task_infra.py` 新增串，改前不存在）＝**行为尺正证** | 装载失败，立即回查 |
+| 六策略 boot 即 `-> RUNNING` | 全部 | 说明另有门禁（1／3）在拦，属正常，须逐条读 reason |
+| `start blocked by prelaunch gate: 压力测试门禁未通过` | **0 条**（旧串已不存在） | 出现＝改动未装载，回滚 |
+| `[STRESS-OPEN-BLOCK]`／`stress_gate_open_block` | 预计 **0 样本**（盘上判词现为 excellent＝无受封账可撞） | **0 样本不得记成已验**＝本轮该判词只能靠上表第一条串＋单元测试＋红证成立 |
+| `opening_blocks` | `{}` | 非空＝当前确有封锁，是尺二的活样本，须记 reason 与 held |
+
+队列：**装载 r104** ＞ #464／#465／#466／#468（调用点卸载一批，可同份背书）＞ #424 ＞ #426＋#432 ＞
+**#399** ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ #453＋#454（须签字）＞ #460／#459 余部 ＞
+#455 ＞ #434 ＞ #442 ＞ #446／#463（等一次真实断连）＞ **#469／#470-b**（两条同属「判词不带数」，可并一批）＞
+⑧ 运营者：**#448**（装载窗 64 条 `no_channel_configured`＋14 `logged_only`＝真投递仍 0，全天 1,644 条）、
+w32tm 提权 → `refresh_measured_skew(proxy="http://127.0.0.1:7897")`（skew 13,882 ms > 10,000）、注资后风险面另开一轮。

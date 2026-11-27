@@ -520,7 +520,7 @@ class SpotMartingaleStrategy(PersistentStrategy):
                 continue
 
             # 2) 未恢复 -> 从 fills-history 反推
-            reconciled = self._reconcile_position_from_fills(symbol, holdings, current_price)
+            reconciled = await asyncio.to_thread(self._reconcile_position_from_fills, symbol, holdings, current_price)
             if reconciled:
                 self._active_positions[symbol] = {
                     "current_layers": reconciled["current_layers"],

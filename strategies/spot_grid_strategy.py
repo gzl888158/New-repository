@@ -1050,7 +1050,7 @@ class SpotGridStrategy(PersistentStrategy):
 
         # === P0-1: 首次检测到持仓时尝试反推真实入场价 ===
         if symbol not in self._active_positions:
-            avg_price, unreconciled = self._reconcile_entry_price(symbol, holdings, current_price)
+            avg_price, unreconciled = await asyncio.to_thread(self._reconcile_entry_price, symbol, holdings, current_price)
             self._active_positions[symbol] = {
                 "avg_price": avg_price,
                 "quantity": holdings,

@@ -806,7 +806,7 @@ class OrderTrackingMixin:
                                 # 避免本地filled_price与交易所实际均价不同步
                                 try:
                                     await asyncio.sleep(0.3)  # 等待OKX持仓数据更新
-                                    okx_positions = self._get_positions_checked()
+                                    okx_positions = await asyncio.to_thread(self._get_positions_checked)
                                     if okx_positions is None:
                                         logger.error(
                                             f"Exchange position query failed after fill for "

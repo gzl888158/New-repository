@@ -390,7 +390,7 @@ class APMMonitor:
 
         async def monitor_loop():
             while True:
-                self._update_resource_metrics()
+                await asyncio.to_thread(self._update_resource_metrics)  # #443: cpu_percent(interval=0.1) 语义就是睡够再返回
                 await asyncio.sleep(self._monitor_interval)
 
         self._monitor_task = asyncio.create_task(monitor_loop())

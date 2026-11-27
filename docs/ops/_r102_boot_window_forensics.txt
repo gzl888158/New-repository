@@ -1,0 +1,63 @@
+# r102 boot 窗停摆普查（boot 件 9486b01／pid 73588／窗 11:40:41–13:15:51，95 min）
+# 探针: E:/新建文件夹/_tmp_r102_probe.py（本轮临时件，不入库）；数据源 logs/trading_2026-11-27.log + data/alert_delivery.jsonl
+# dump 谓词: '--- thread <Name>#<tid> ---' 分栏，只取 MainThread；帧格式 'path:line in func'
+# 注意: logs/trading_2026-11-27.log 自 00:00 起，前一日的尾部在 logs/trading_2026-11-26.log.zip
+
+log last_ts=13:15:51 boot_first_ts=11:40:41
+MainThread dump sections: total=103 boot-window=10
+  11:40:43 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- main.py:395:main <- _scheduler.py:37:__init__ <- _config_builder.py:271:_init_accounting_and_alerting
+  11:47:59 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- spot_grid_strategy.py:943:_position_monitor_loop <- spot_grid_strategy.py:1053:_check_position_pnl <- spot_grid_strategy.py:976:_reconcile_entry_price <- spot_grid_strategy.py:956:_fetch_recent_fills_from_okx <- okx_client.py:1233:_make_request
+  11:55:21 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- spot_grid_strategy.py:943:_position_monitor_loop <- spot_grid_strategy.py:1053:_check_position_pnl <- spot_grid_strategy.py:976:_reconcile_entry_price <- spot_grid_strategy.py:956:_fetch_recent_fills_from_okx <- okx_client.py:1233:_make_request
+  12:27:24 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- spot_grid_strategy.py:943:_position_monitor_loop <- spot_grid_strategy.py:1053:_check_position_pnl <- spot_grid_strategy.py:976:_reconcile_entry_price <- spot_grid_strategy.py:956:_fetch_recent_fills_from_okx <- okx_client.py:1233:_make_request
+  12:31:30 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- spot_grid_strategy.py:943:_position_monitor_loop <- spot_grid_strategy.py:1053:_check_position_pnl <- spot_grid_strategy.py:976:_reconcile_entry_price <- spot_grid_strategy.py:956:_fetch_recent_fills_from_okx <- okx_client.py:1233:_make_request
+  12:33:12 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- spot_grid_strategy.py:943:_position_monitor_loop <- spot_grid_strategy.py:1053:_check_position_pnl <- spot_grid_strategy.py:976:_reconcile_entry_price <- spot_grid_strategy.py:956:_fetch_recent_fills_from_okx <- okx_client.py:1233:_make_request
+  12:34:50 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- spot_grid_strategy.py:943:_position_monitor_loop <- spot_grid_strategy.py:1053:_check_position_pnl <- spot_grid_strategy.py:976:_reconcile_entry_price <- spot_grid_strategy.py:956:_fetch_recent_fills_from_okx <- okx_client.py:1233:_make_request
+  12:42:16 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- _trend_base.py:601:_monitor_loop <- ema_trend_strategy.py:98:_check_signals <- _trend_base.py:332:_round_price <- okx_client.py:1874:round_price_to_tick <- okx_client.py:1748:get_instrument_info
+  12:44:16 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- spot_grid_strategy.py:943:_position_monitor_loop <- spot_grid_strategy.py:1053:_check_position_pnl <- spot_grid_strategy.py:976:_reconcile_entry_price <- spot_grid_strategy.py:956:_fetch_recent_fills_from_okx <- okx_client.py:1233:_make_request
+  13:05:07 innermost=E:\新建文件夹\okx_quant_trading\main.py:413 <module>
+      main.py:413:<module> <- spot_grid_strategy.py:943:_position_monitor_loop <- spot_grid_strategy.py:1053:_check_position_pnl <- spot_grid_strategy.py:976:_reconcile_entry_price <- spot_grid_strategy.py:956:_fetch_recent_fills_from_okx <- okx_client.py:1233:_make_request
+
+stall lines: all-day=208 boot-window=20
+  first=('11:40:43', 2.02, 1, 2.0)
+  last =('13:05:09', 2.02, 20, 45.6)
+  max_lag=3.00 blocked_delta=43.6s stalls_delta=19
+
+reconcile OK: all-day=97 boot-window=51
+  top symbol/px: [(('ETH-USDT', '1699.0667'), 95), (('ETH-USDT', '1701.8258'), 1), (('XRP-USDT', '0.9600'), 1)]
+  boot timestamps: ['11:42:25', '11:44:14', '11:46:16', '11:48:00', '11:49:50', '11:51:41', '11:53:30', '11:55:22', '11:57:15', '11:59:05', '12:01:12', '12:02:39', '12:04:19', '12:05:53', '12:07:34', '12:10:11', '12:11:54', '12:13:24', '12:14:47', '12:16:55']
+  distinct symbols all-day: ['ETH-USDT', 'XRP-USDT']
+no fills data: all-day=0 boot=0
+
+patrol timeout= counts all-day: {'10.0': 260}  boot: {'10.0': 37}
+gate CLOSED all-day=272 boot-window=37 OPENED all-day=239
+  closed reasons boot: [('[order_persistence] trading gate CLOSED: patr', 37)]
+  boot-window locked = 664 s over 37 closures (unresolved=0) longest=[(51, '12:45:20'), (48, '12:11:10'), (43, '12:08:39'), (39, '13:14:19'), (32, '11:57:58')]
+
+POSITION_LOSS_WARNING all-day=0 boot=0
+
+=== #460 TP churn 本体 ===
+take profit triggered: ETH-USDT = 95
+close position (take_profit): ETH-USDT = 95
+reconciled entry price from fills = 97  (ETH 1699.0667 x93 / ETH 1701.8258 x1 / XRP 0.9600 x1)
+no fills data for reconciliation = 0
+P10 ghost position skip = 98  (ETH-USDT 95 / SUI-USDT-SWAP 3)  boot窗 51
+
+=== #459 ghost 清理死调用 ===
+     98 Ghost position cleanup failed: 'SQLiteStorage' object has no attribute 'delete_open_record'
+写点 execution/order_executor/_executor.py:1919 -> self.sqlite_storage.delete_open_record(symbol, pos_side)
+真实 API data/sqlite_storage.py:609 close_open_record(symbol, strategy_name=None, exit_reason='ghost_close')  => delete_open_record 全仓 0 处定义
+
+=== #449 装载前实况（data/alert_delivery.jsonl，今日） ===
+ALERT_POSITION_LOSS_WARNING 139 条（CRITICAL 129 / WARNING 10），boot 窗 17，每小时 ≈11 条，首 00:05:23 末 13:08:08
+metric=position_loss_pct value=0.6000 threshold=0.5 => 单位口径错位＝百分数当小数
+=== #448 投递面（今日） ===
+今日告警 1,329 条：no_channel_configured 1,293 + logged_only 36 = 真投递 0；severity CRITICAL 222 / ERROR 105

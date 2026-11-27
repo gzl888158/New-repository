@@ -378,3 +378,107 @@ FAIL 简写引用 1 处（既无法打开，门禁也无法证明其存在；r71
 （调用点卸载批）＞ #424 ＞ #426＋#432 ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞
 **#453＋#454（新，须签字）** ＞ #442 ＞ ⑧ 运营者面：#448 告警通道未配置（今日 131 条 `no_channel_configured`）、
 w32tm 提权 → `refresh_measured_skew(proxy=...)`、注资后风险面复测。
+
+
+## 十三、第 102 轮（r102）：调用点卸载批 ＋ 撤回 #452 ＋ 新登记 #455／#459／#460
+
+### 13.1 boot 窗停摆普查（11:40:41–13:15:51，95 min，只读）
+
+原件 `docs/ops/_r102_boot_window_forensics.txt`。谓词＝`--- thread <Name>#<tid> ---` 分栏后只取
+**MainThread**，帧格式是 `path:line in func`（不是 `File "…", line N`），行首无时间戳的段落须挂
+上一条带时间戳日志的时刻。结果：
+
+| 归族 | 份数 | 链（装载件 `9486b01` 行号） |
+|---|---|---|
+| **#451 网格入场价对账** | **8/10** | `spot_grid_strategy.py:943 _position_monitor_loop → :1053 _check_position_pnl → :976 _reconcile_entry_price → :956 _fetch_recent_fills_from_okx → okx_client.py:1233 session.get` |
+| boot 一次性 | 1 | `_config_builder.py:271`（11:40:43，非本轮对象） |
+| **#455 限速器就地睡** | 1 | `_trend_base.py:601 → ema_trend:98 → :332 _round_price → okx_client.py:1874 round_price_to_tick → :1748 get_instrument_info → :1206 time.sleep`（12:42:16） |
+
+同窗另两把尺：**20 条停摆行**、`blocked_total` **+43.6 s**、`stalls` 计数 **+19**、max lag **3.00 s**。
+dump 受 `dump_min_interval=30 s` 节流，所以「份数」与「秒数」永远成对引用（r96 教训的延续）。
+
+### 13.2 两处取证自我更正
+
+1. **#452 撤回**：r99 收尾把 11:55:21 那次记成 `spot_grid_strategy.py:195 _get_effective_capital →
+   spot_grid_capital.py:25 → get_account_info:2045` 的 MainThread 停摆。按线程分栏重算后该链在
+   **`asyncio_8` 工作线程**＝早已卸载；MainThread 上的 `_trend_base.py:184` 25 份全在 boot 前的旧件，
+   boot 窗 0 份。这与 **#447** 同族＝我自己的取证口径错误，不是生产缺陷。
+2. **#451 的重复付账机制换证据**：先前写「fills-history 今日 0 次成功对账、`no fills data` 全天 44 条／
+   boot 窗 17 条、6 个币」——**全错**。实测 `no fills data for reconciliation` 全天 **0 条**，
+   `reconciled entry price from fills` 全天 **97 条**，其中 **ETH-USDT 同一个值 1699.0667 占 93 条**，
+   只涉及 ETH-USDT／XRP-USDT 两个币。重复付账的正证是「同值 93 次、boot 窗 51 次、间隔 ≈110 s＝
+   `_position_check_interval` 节拍」，不是失败重试。方向不变、量级变小。
+3. **行号尺必须按 commit 校准**（同一个 `_make_request` 在三个树上差 6–7 行）：装载件 `9486b01` ⇒
+   `session.get:1233 / session.post:1235 / time.sleep:1206`；HEAD `8ce2829` ⇒ 1239 / 1241 / 1212；
+   boot 前旧件 ⇒ 1211。引用栈时不注明是哪个树，下一轮就会把「命中 0」读成「已修」。
+
+### 13.3 九站点（只搬线程，helper 一律仍是同步）
+
+- #451 `strategies/spot_grid_strategy.py:1053`（宿主 `async _check_position_pnl`）
+- #456 `strategies/spot_martingale_strategy.py:523`（宿主 `async _load_active_positions`，@473；
+  helper `_reconcile_position_from_fills` @429 今日 MainThread **0 命中**＝消掉同一颗雷，**不得记成「已验通」**）
+- #444 `execution/order_executor/_order_tracking.py:809`、`_position_eviction.py:81`、`_post_order_ops.py:157`
+  （同一个 `self._get_positions_checked()`；#140 当年只收了 `_ghost_cleanup.py:52`。
+  `_position_eviction.py:167/:195` **刻意不动**＝宿主是同步 `_get_dynamic_max_positions`，
+  由 `test_position_eviction_sync_sites_untouched` 钉住，顺手卸载即红）
+- #445 `orchestration/scheduler/_signal_pipeline.py:439/:441`（宿主 `async _algo_orders_maintenance_loop` @405）
+- #443 `kernel/apm_monitor.py:393`（嵌套 `async def monitor_loop` @391，节拍 `_monitor_interval=5` s，
+  `_update_resource_metrics` @361 → `psutil.cpu_percent(interval=0.1)` @365）＋
+  `monitoring/metrics_collector.py:281 psutil.virtual_memory`（@278 的 cpu_percent 早已卸载）
+
+判据全部是**线程 ident ≠ 事件循环线程**，不用耗时阈值（#140 教训：耗时法在快机器上假绿）。
+哨兵类 `_Probe(BaseException)` 必须逃过生产码里的 `except Exception` 才能停在被卸载的那一行。
+
+### 13.4 门禁与红绿证
+
+- 常驻站点表 `tests/unit/test_r97_blocking_reads_off_loop.py` 追加 9 行（r102 段）；
+  新文件 `tests/unit/test_r102_call_sites_off_loop.py` 另含一条**谓词自身可证伪**测试：
+  裸调用 → `(1,0)`、`to_thread(self.helper)` 首参 → `(0,1)`、缺站点 → `(0,0)`。
+  这条是被自己咬出来的——`to_thread(self.helper)` 里 helper 是 **Attribute 实参**而不是 `ast.Call`，
+  只按 Call 找会把刚修好的站点读成「表已过期」（#442 假红族的反向形态）。
+- 红证：worktree `../_r102red3` @ `8ce2829`，跑与生产树逐字节相同的最终测试文件 ⇒
+  **13 failed／66 passed**（原件 `docs/ops/_r102_red_call_sites.txt`，含 `tested-tree:` 与两个 sha1）；
+  生产树全程未动。
+- 改后：file-scoped **79 passed**；定向 24 个引用到这些模块的测试文件 **564 passed**；
+  `scripts/complexity_freeze.py` **PASS 517 文件／256,798 行＝基线未动**（本轮每站点只改 1 行，
+  多余的注释已删回，无需 `--update`）；`scripts/blocking_rest_guard.py` **PASS 存量=8**。
+- `tests/conftest.py` 的 state-guard 报 **12 个 `polluted_not_restored`**：逐个查过 mtime 都落在
+  引擎写入时刻、值也是活值 ⇒ 这是 **#398 的同一机制**（引擎自写 mtime 与 `_LIVE_SAMPLE_INTERVAL`
+  窗口错位），数量随墙钟增长而不是随用例数增长，**不是测试污染**，也不得为压告警把
+  `risk_status.json`／`conditional_orders.json` 塞进 `_NEVER_TOUCH`。
+
+### 13.5 新登记（三项，均未修）
+
+- **#455（须红证＋设计签字）**：`round_price_to_tick` 在未预热缓存时会走
+  `get_instrument_info → _make_request`，而限速器的 `time.sleep` 就睡在调用线程上。
+  修法有两个互斥接缝——把「价格取整」整体挪进 `to_thread`，或让限速器在 boot 预填 instrument 缓存
+  并把等待改成 `await`。**两处都改＝两把尺**（同 #447/#452 那一族自造分歧），所以本轮不动，先定接缝。
+- **#460（账实漂移，资金邻近）**：ETH-USDT 现货 **TP 死循环今日 95 次**。现场
+  （`grep ORD00000057` 的第 3 次复用，13:11:56→13:12:04）：
+  `:1090 take profit triggered` → `signal_processor` 路由 `spot_grid_take_profit` → `order_queue` →
+  `_executor.py:1912 P10 ghost position skip: ETH-USDT close signal … skipping order` →
+  `order_persistence transition init -> rejected` → `status executing -> failed`，`EVENT_END 7485ms`。
+  委托没落地，但 `_close_position:1132-1136` 已经把 `_active_positions` 与 `_reconciled_symbols` 清掉 ⇒
+  下一 tick 重新对账（每次 2–3 s 同步 REST，就是 13.1 那 8 份栈）再重新止盈，天天如此。
+  「引擎以为平了、交易所侧仓位未动」＝ #144 读回缺口与 #399「交易所侧无接管」的同族后果。
+- **#459（死调用）**：`_executor.py:1919` 调 `self.sqlite_storage.delete_open_record(symbol, pos_side)`，
+  而 `data/sqlite_storage.py` **没有这个方法**（真实 API `:609 close_open_record(symbol,
+  strategy_name=None, exit_reason='ghost_close')`；位次也错——`pos_side` 会绑到 `strategy_name`）
+  ⇒ 今日 **98/98** 次 ghost 清理抛 `'SQLiteStorage' object has no attribute 'delete_open_record'`
+  并被 `except Exception` 降级成 DEBUG。`data/sqlite_storage.py:613-615` 的注释
+  （"历史事故：cleanup_position 调用本方法但方法缺失，异常被静默吞掉"）正是同一课的碑文，
+  换个方法名又踩了一次。**修法须先定「清理 open 记录」到底该关哪张表**（`trade_records.status='open'`
+  vs `active_orders`），盲改名＝把 #144 的账写花。
+
+### 13.6 装载面与本批队列
+
+盘上仍 `9486b01`（r99 件）：13:15:51 心跳 age 2.8 s、uptime 5,420 s、`tree_clean=True dirty_count=0`。
+r100（`67ed01f`＝#450＋#431）与 r101（`6d212e9`＝#449＋#446）与 r102 全部**已提交未装载**，
+判据仍按 §十二 的期望值清单等一次重启。
+
+**装载 r100＋r101＋r102 同一次 boot（须运营者确认重启链）**＞ #424 ＞ #426＋#432 ＞ **#399（资金安全级）**
+＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ #453＋#454（须签字）＞
+**#460／#459（新，须红证＋签字；#460 的资金面后果排在 #399 之后）**＞ #455（须先定接缝）＞
+#434 长尾 ＞ #442 ＞ ⑧ 运营者面：**#448 今日 1,329 条告警＝no_channel_configured 1,293＋logged_only 36，
+真投递 0 条，其中 CRITICAL 222／ERROR 105 一条也没到人手里**；w32tm 提权 →
+`refresh_measured_skew(proxy="http://127.0.0.1:7897")`；注资后风险面复测（#250／L0 判据）。

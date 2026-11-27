@@ -78,7 +78,7 @@ class PositionEvictionMixin:
             pos_side: 持仓方向（平仓订单时必传，用于精确定位目标仓位）
         """
         try:
-            positions = self._get_positions_checked()
+            positions = await asyncio.to_thread(self._get_positions_checked)
             if positions is None:
                 logger.error(
                     f"Position verification unavailable for {symbol}; "

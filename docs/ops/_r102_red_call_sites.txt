@@ -1,0 +1,31 @@
+tested-tree: 8ce2829  (r102 修复前＝HEAD 未含卸载批)
+command: python -X utf8 -m pytest tests/unit/test_r102_call_sites_off_loop.py tests/unit/test_r97_blocking_reads_off_loop.py -q
+worktree: ../_r102red3 (git worktree add -f)  生产树全程未动
+date: 2026-11-27 13:16:34
+final-test-files: test_r102_call_sites_off_loop.py sha1=48b742524bf2 test_r97_blocking_reads_off_loop.py sha1=b8a8bf297582
+---
+tests\unit\test_r97_blocking_reads_off_loop.py:205: in test_blocking_helper_call_is_offloaded
+    assert not direct, (
+E   AssertionError: #443 回归：monitoring/metrics_collector.py:_collect_system_metrics() 第 [281] 行又在事件循环线程上直接调用同步 helper virtual_memory()（跨 mixin，规则 D 看不见）
+E   assert not [<ast.Call object at 0x00000185BF54C3D0>]
+============================== warnings summary ===============================
+tests/unit/test_r102_call_sites_off_loop.py::test_spot_grid_entry_price_reconcile_runs_off_loop
+  E:\新建文件夹\_r102red3\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r102_call_sites_off_loop.py::test_spot_grid_entry_price_reconcile_runs_off_loop
+FAILED tests/unit/test_r102_call_sites_off_loop.py::test_martingale_fills_reconcile_site_is_the_async_one
+FAILED tests/unit/test_r102_call_sites_off_loop.py::test_apm_sampler_runs_off_loop
+FAILED tests/unit/test_r102_call_sites_off_loop.py::test_maintenance_loop_persist_sites_both_offloaded
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/spot_grid_strategy.py-_check_position_pnl-_reconcile_entry_price-#451]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[strategies/spot_martingale_strategy.py-_load_active_positions-_reconcile_position_from_fills-#456]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[execution/order_executor/_order_tracking.py-_track_active_orders-_get_positions_checked-#444]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[execution/order_executor/_position_eviction.py-_verify_position_exists-_get_positions_checked-#444]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[execution/order_executor/_post_order_ops.py-_retry_conditional_orders_background-_get_positions_checked-#444]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_signal_pipeline.py-_algo_orders_maintenance_loop-persist_monitor_state-#445]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_signal_pipeline.py-_algo_orders_maintenance_loop-_persist_quality_monitor_state-#445]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[kernel/apm_monitor.py-monitor_loop-_update_resource_metrics-#443]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[monitoring/metrics_collector.py-_collect_system_metrics-virtual_memory-#443]
+================== 13 failed, 66 passed, 1 warning in 5.61s ===================

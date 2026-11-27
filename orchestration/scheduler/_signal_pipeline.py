@@ -434,11 +434,11 @@ class SignalPipelineMixin:
 
                     self._algo_maintenance_count = getattr(self, '_algo_maintenance_count', 0) + 1
 
-                    # 3. 持久化执行监控数据到文件（供 Dashboard 读取）
+                    # 3. 持久化执行监控数据到文件（供 Dashboard 读取）——#445：同步文件写不得坐在维护循环上
                     if self.algo_execution_engine:
-                        self.algo_execution_engine.persist_monitor_state()
+                        await asyncio.to_thread(self.algo_execution_engine.persist_monitor_state)
                     if self.execution_quality_monitor:
-                        self._persist_quality_monitor_state()
+                        await asyncio.to_thread(self._persist_quality_monitor_state)
 
                 except asyncio.CancelledError:
                     break

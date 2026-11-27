@@ -278,7 +278,7 @@ class MetricsCollector:
             cpu_percent = await asyncio.to_thread(psutil.cpu_percent, 1)
             self.record("system_cpu_usage", cpu_percent)
 
-            memory = psutil.virtual_memory()
+            memory = await asyncio.to_thread(psutil.virtual_memory)
             self.record("system_memory_usage", memory.used / (1024 * 1024))
 
         except ImportError:

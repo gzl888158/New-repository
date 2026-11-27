@@ -100,6 +100,27 @@ BLOCKING_SITES = [
     # 允许再长出一个「异步入口」——第 99 轮那对代理降级用例正是因为桩只认 `_on_network_success`
     # 这一个接缝而被新名字绕过（接缝分裂的代价，见 docs/ops/_r99b_red_stub_seam.txt）。
     ("core/okx_client.py", "_async_make_request_inner", "_on_network_success", "#441"),
+    # ---- r102 追加（boot `9486b01` 后 95 min 窗内 10 份 MainThread dump 实测，详日报 §十三）----
+    # #451：8/10 份栈都是网格 fills-history，一次对账把循环按住 2.0–3.0 s（12:27:24/12:31:30 等同族连报）。
+    ("strategies/spot_grid_strategy.py", "_check_position_pnl", "_reconcile_entry_price", "#451"),
+    # #456：同一个 helper 的现货马丁孪生——今日 MainThread 0 命中＝消雷，不得记成「已验通」。
+    ("strategies/spot_martingale_strategy.py", "_load_active_positions",
+     "_reconcile_position_from_fills", "#456"),
+    # #444：#140 只收了 `_ghost_cleanup.py:52`，同一个 `_get_positions_checked` 还漏三处 async 宿主。
+    ("execution/order_executor/_order_tracking.py", "_track_active_orders",
+     "_get_positions_checked", "#444"),
+    ("execution/order_executor/_position_eviction.py", "_verify_position_exists",
+     "_get_positions_checked", "#444"),
+    ("execution/order_executor/_post_order_ops.py", "_retry_conditional_orders_background",
+     "_get_positions_checked", "#444"),
+    # #445：维护循环里两个同步持久化。
+    ("orchestration/scheduler/_signal_pipeline.py", "_algo_orders_maintenance_loop",
+     "persist_monitor_state", "#445"),
+    ("orchestration/scheduler/_signal_pipeline.py", "_algo_orders_maintenance_loop",
+     "_persist_quality_monitor_state", "#445"),
+    # #443：`psutil.cpu_percent(interval=0.1)`／`virtual_memory()` 的语义就是睡够再返回。
+    ("kernel/apm_monitor.py", "monitor_loop", "_update_resource_metrics", "#443"),
+    ("monitoring/metrics_collector.py", "_collect_system_metrics", "virtual_memory", "#443"),
 ]
 
 

@@ -154,7 +154,7 @@ class PostOrderOpsMixin:
                     f"(SL={failed_sl}, TP={failed_tp})"
                 )
 
-                exchange_positions = self._get_positions_checked()
+                exchange_positions = await asyncio.to_thread(self._get_positions_checked)
                 position_exists = False
                 if exchange_positions is not None:
                     for p in exchange_positions:

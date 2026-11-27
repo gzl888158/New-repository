@@ -1,0 +1,96 @@
+窗口 18:31:40 → 18:33:40（2.0 min），取数时刻 19:32:41
+窗口内日志记录 1428 条；boot 后 120 s 内 1428 条
+
+== 窗口内计数 ==
+#471 权益赋值正证                                  1
+#464 新告警 [SIZING-NO-ACCOUNT]                 0
+#464 旧就地重取失败串                                0
+#468 VACUUM 起                                1
+#468 VACUUM 止                                1
+#468 VACUUM 异常                               0
+#465 审计链落盘 debug                             0
+#467 装门串（r104 已在）                            1
+旧串 压力测试门禁未通过                                 0
+[STRESS-OPEN-BLOCK]                          0
+[STRESS-OPEN-RELEASE]                        0
+Event loop blocked                           4
+database is locked                           0
+trading gate CLOSED                          0
+trading gate OPENED                          1
+patrol I/O timed out                         0
+patrol_api_failed                            0
+Rejected micro-trade                         0
+below_min_notional                           0
+Spot ghost kept open by cash balance         0
+Conditional orders are not supported for spot 0
+
+== boot 后 120 s 内 stall 明细（改前基线＝r104 boot 18 s 内 4 条）==
+  2026-11-27 18:32:03 lag=2.02 stalls=1 blocked_total=2.0 | orchestration/scheduler/_config_builder.py:283 in _init_accounting_and_alerting
+  2026-11-27 18:32:05 lag=2.12 stalls=2 blocked_total=4.1 | no-frames(throttled)
+  2026-11-27 18:32:16 lag=2.22 stalls=3 blocked_total=6.4 | no-frames(throttled)
+  2026-11-27 18:32:19 lag=2.05 stalls=4 blocked_total=8.4 | no-frames(throttled)
+  boot 窗 stall 合计 4 条
+
+== 全窗 stall 明细 ==
+  2026-11-27 18:32:03 lag=2.02 stalls=1 blocked_total=2.0 | orchestration/scheduler/_config_builder.py:283 in _init_accounting_and_alerting
+  2026-11-27 18:32:05 lag=2.12 stalls=2 blocked_total=4.1 | no-frames(throttled)
+  2026-11-27 18:32:16 lag=2.22 stalls=3 blocked_total=6.4 | no-frames(throttled)
+  2026-11-27 18:32:19 lag=2.05 stalls=4 blocked_total=8.4 | no-frames(throttled)
+  全窗 stall 合计 4 条
+
+== 五个已修站点在带帧 dump 里的命中（期望 0）==
+  #471 boot 权益           _init_accounting_and_alerting      1 ['18:32:03']
+  #468 VACUUM            _maybe_vacuum                      0 []
+  #465 审计链落盘             _write_audit_json                  0 []
+  #465 审计链落盘             persist_audit_chain                0 []
+  #464 min_margin        _get_effective_min_margin          0 []
+  #464 profit_ratio      _get_effective_profit_cost_ratio   0 []
+  #466 压测取数              _get_positions_for_stress_test     0 []
+  #466 压测取数              _get_equity_for_stress_test        0 []
+  带帧 dump 1 / stall 4（节流＝抽样）
+
+== 故意留循环的站点（出现＝符合守卫决策）==
+  cancel_conditional_order     0 []
+  _persist_algo_fill           0 []
+  _scan_position_age           0 []
+  check_prelaunch_gate         0 []
+
+== #468 VACUUM 起止配对（时长／回收量）==
+  18:32:16.271 → 18:32:18.251 ＝ 1.980 s | DataCleaner: VACUUM completed, 88.6MB → 88.4MB (freed 240.0 KB)
+
+== #471 权益赋值行（须在 boot 早期、且只一次）==
+  2026-11-27 18:32:04.524 | INFO     | engine    | pid=86640 | - | orchestration.scheduler._config_builder:_init_accounting_and_alerting:289 - Updated trading.total_capital to actual USDT equi
+
+== 策略生命周期（窗口内 RUNNING）==
+  2026-11-27 18:32:15.979 | INFO     | engine    | pid=86640 | - | core.strategy_manager:start_strategy:730 - Strategy 'donchian_breakout' started -> RUNNING
+  2026-11-27 18:32:15.989 | INFO     | engine    | pid=86640 | - | core.strategy_manager:start_strategy:730 - Strategy 'ema_trend' started -> RUNNING
+  2026-11-27 18:32:32.341 | INFO     | engine    | pid=86640 | - | core.strategy_manager:start_strategy:730 - Strategy 'spot_grid' started -> RUNNING
+
+== data/trading.db:order_attempts（窗口内，按 ISO ts）==
+  regime                 range_bound                                    4
+  regime                 trend_bearish                                  1
+  risk_gate              risk_gate_blocked:L0_kill_switch               1
+  合计：6
+
+== data/orders.db（窗口内，按历元 create_time）==
+
+== 状态件 ==
+  stress_gate: ts=18:32:15 rating=good blocked=False score=0.86 max_dd=0.522 failed=1
+     opening_blocks 落盘？False（#474 未修＝期望 False）
+  boot_fingerprint: commit=0b1dedf started=None stop_inflight=None
+  conditional_orders: active=4 pending=0 failed=0
+     4135888816089837571 XRP-USDT-SWAP short stop_loss px=0.9981 sz=0.62 state=confirmed placed=14:38:26
+     4135889003558449153 XRP-USDT-SWAP short take_profit px=0.918 sz=0.62 state=None placed=08:00:00
+     4136134040032620545 ZHIPU-USDT-SWAP long stop_loss px=42.8481 sz=1.91 state=confirmed placed=16:40:15
+     4136134253673689089 ZHIPU-USDT-SWAP long take_profit px=47.1341 sz=0.955 state=None placed=08:00:00
+  data/stop_inflight.json: {"at": "2026-11-27T18:31:33", "written_at_epoch": 1795775493.2503667, "pid": 94096, "db_path": "E:\\新建文件夹\\okx_quant_trading\\data\\orders.db", "inflight_count": 0, "residue_count": 0, "worst_trace_id
+
+== 本地账 open 仓（data/trading.db:trade_records）==
+    ('XRP-USDT-SWAP', 'grid', 'short', 19.0, 0.9660607843137256, 3.6871400000000003, 'open', '2026-11-27 14:00:30.658453')
+
+== unified sizing（#475）与时钟 ==
+  窗内 rejected=0 OK=1
+  2026-11-27 18:32:33.995 | INFO     | engine    | pid=86640 | - | orchestration.scheduler._monitoring:_clock_skew_refresh_loop:554 - [CLOCK-SKEW] 偏移刷新 skew_ms=14285 basis=
+
+== 巡检关闸时长（#431/#450）==
+  2026-11-27 18:32:14.790 | | execution.order_persistence:open:627 - [order_persistence] trading gate OPENED

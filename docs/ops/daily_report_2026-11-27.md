@@ -1123,3 +1123,112 @@ XRP-USDT-SWAP grid short 19.0 @0.9660607843 margin 3.68714（14:00:30），**现
 #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ #453＋#454（须签字）＞ #460／#459 余部 ＞ #455 ＞ #434 ＞ #442 ＞
 #472／#473（须先定串行化）＞ #446／#463（等一次真实断连）＞ #469／#470-b ＞ #470 尺子本体（换评级口径＝资金面，须签字）＞
 ⑧ 运营者：#448 告警通道、w32tm 提权（skew 已 14,285 ms）、注资后风险面另开一轮。
+
+## 十八、第 105 轮（r105）：调用点卸载批 #464／#465／#466／#468／#471（代码 `fd5445d`，已背书**未装载**）
+
+预取证原件＝[_stall_attr_20261127_tables.txt](file:///E:/新建文件夹/okx_quant_trading/docs/ops/_stall_attr_20261127_tables.txt)
+（§二／§三 归因表、§四 #464 机理纠正、§五 #465 规模、§六 #468 四次样本、§八 守卫硬边界、§十 boot 窗基线）。
+**本轮未动任何阈值／评级词表／超时口径／节拍**；五项都是「把循环上的同步活儿挪走或删掉」，方向逐项核验见下。
+
+### 18.1 五项修法与各自的硬边界
+
+| 项 | 改前形状 | 改后（已核行号） | 边界／不许越界的那一半 |
+|---|---|---|---|
+| **#464** | `_capital_checks.py:241/:339` 的 `if account_info is None:` **就地重取** `okx_client.get_account_info()` | 同文件 :244／:348 早退 base 并打 `[SIZING-NO-ACCOUNT]`；两个 helper 内**再无任何** `get_account_info` 调用（AST 用例钉） | 动态分支只会**放松**阈值 ⇒ 回 base ＝**更严＝纯收紧**，不需签字；`account_info` 有值的正常路径**一字未动**（用例钉 0.1／2.5） |
+| **#465** | `_decision_loops.py:1088` 在 300 s 循环里裸调 `persist_audit_chain()` | 同址 `await asyncio.to_thread(...)` | `persist_audit_chain`（`decision/intelligent_decision_engine.py:1320`）**只读** `_audit_chain`／`_last_audit_hash`、不写共享状态 ⇒ 不属守卫「故意留循环」形状；`_audit_chain` 是 `List`（:300），GIL 下迭代与追加并发安全，最坏快照多/少一条 entry，300 s 后下一次落盘纠正 |
+| **#466** | `start_strategy`／`resume_strategy` 裸调同步 `check_prelaunch_gate` → `strategy_manager.py:488 get_positions()` 在循环上发 REST | `strategy_manager.py:720/721`、`792/793`＝先 `await self._prefetch_stress_gate_inputs()` 再 `check_prelaunch_gate(name, stress_inputs=…)`；新 `_collect_stress_gate_inputs`（同步，`strategy_stress_opening_gate.py:76`）＋`_prefetch_stress_gate_inputs`（:86，`to_thread`） | **门禁本体仍在循环线程上**（它写审计门禁与封锁表＝守卫头部显式决策管辖）；反向 AST 用例 `test_466_gate_body_stays_on_loop` 钉「不得整个 to_thread」。预取失败＝`{"equity":0.0,"positions":None}` ⇒ 门禁 **fail-open 跳过**，**刻意不**回退成就地重取（那正是 #464 的形状）。缓存命中／未启用／引擎未注入 ⇒ 返回 None＝**不新增 REST** |
+| **#468** | `async def _maybe_vacuum` 里 `sqlite3.connect／PRAGMA／cursor.execute("VACUUM")／conn.close()` 全同步，且 `close()` 不在 finally | `data_cleaner.py:1170` `to_thread(self._vacuum_blocking, db_path)`；新同步 helper :1183，`connect(..., timeout=30)`（:1188）＋`close()` 进 finally | 卸载后 VACUUM 与写侧**真并发**：同库裸连接（`core/stop_loss_manager.py:98` 等，同一个 `data/trading.db`）吃 sqlite3 默认 **5 s**，主账本写侧 **30 s**（`data/sqlite_storage.py:217/225`）⇒ VACUUM 侧显式 30 s 让它**等写侧**而不是自己报错；实测 VACUUM 1.75–2.46 s < 5 s，写侧是等待不是失败。`_last_vacuum_time`／stats 语义不变（失败不置位＝下个 T4 重试），小库跳过分支不变 |
+| **#471** | `_config_builder.py:271-283` 在 `__init__`（循环线程）里 `future.result(timeout=10)` 阻塞等 REST；`with ThreadPoolExecutor` 退出还要等 worker ⇒ 那个 10 s 连挂死都防不住 | 新模块 [_boot_equity.py](file:///E:/新建文件夹/okx_quant_trading/orchestration/scheduler/_boot_equity.py)：`apply_boot_equity`（:19，**纯赋值**）＋`fetch_boot_account_info_blocking`（:30，**阻塞取数**）；`main.py:399` `await asyncio.to_thread(...)` → `:401 TradingScheduler(config, boot_account_info=… or {})`；`_config_builder.py:295` 只赋值 | **顺序即资金基准**：预取必须早于 `TradingScheduler(`（AST 用例钉行号先后），延后赋值＝动资金基准须签字，本批不做。`{}` 哨兵＝「预取过但失败」⇒ init 内 `boot_account_info or None` ⇒ **不再就地补一次 REST**；未注入的入口（`live/runner.py:318`、`scripts/main.py:220`、`scripts/run_live.py:96`）保持原路径原超时 |
+
+### 18.2 方向与幅度的先算（#464 为什么不需签字）
+
+盘上 `min_margin_per_trade: 0.3`／`min_profit_cost_ratio: 2.5`，今日权益 ≈179 USDT 落 `>=100` 档
+⇒ 动态 min_margin = max(0.1, 0.3×0.2) = **0.1**，改后**仅在取数失败时**回 base = **0.3**（正常路径两者都是 0.1）；
+动态 ratio 在 `<200` 档 = max(1.5, 2.5) = **2.5** = base **同值** ⇒ 比率侧改前改后同一把尺、零行为差。
+对照样本＝r94 那笔真实成交 SUI margin 3.59 USDT ≫ 0.3 ⇒ 0.1→0.3 的差别在当前仓位尺寸下摸不到边。
+机理按 §四 的纠正修（`get_account_info` **永不抛出** ⇒ `_signal_handling.py:120` 的 except 是死代码，真入口是**返回 None**），
+不照 r103 的叙述修。改后这条路径**不再零日志**：`[SIZING-NO-ACCOUNT]` 是新的可数代理指标。
+
+### 18.3 #468 的余部（本批**未**修，仍在循环上）
+
+同一条 T4 里的 `_refresh_strategy_performance`（`data_cleaner.py:287`）、`_run_order_sharding`（:293）、
+`_run_wal_checkpoint`（:294，`PRAGMA wal_checkpoint(TRUNCATE)`）与 `_run_integrity_check`（:704）
+**仍是裸同步调用**（#468 登记时就写明了这几处）。本批只卸载 VACUUM 段＝危害最大且边界最清楚的一段；
+余部留在 #468 名下，下一批再动（WAL checkpoint 同样锁库，须按同一套并发边界核）。
+另：§三 表里 `utils/atomic_writer.py:32 atomic_write_json`（14:37:23，1 dump／2.5 s）是**另一条落盘路径**，
+`_write_audit_json` 用的是 `open('w')+json.dump` 而非 atomic_writer ⇒ **本批不覆盖它**，不得记成已修。
+
+### 18.4 红证（改前必红，且红的性质分开写）
+
+原件＝[_r105_red_loop_offload.txt](file:///E:/新建文件夹/okx_quant_trading/docs/ops/_r105_red_loop_offload.txt)。
+worktree `E:/新建文件夹/_r105red @ e533eaf`（＝生产树改前 HEAD，生产树全程未动），
+两份测试文件由生产树 `cp` 进去＝**逐字节相同**；解释器借生产树 `.venv`（worktree 无自带 venv），被测代码取 worktree 的。
+结果 **18 failed / 67 passed**；改后同一份测试在生产树 **85 passed / 0 failed**。
+
+- **16 条行为／AST 红**：#464 就地重取（`client.calls == 1`）、#466 门禁不接受注入取数／预取不在循环外、
+  #468 VACUUM 在循环线程＋抛异常漏连接＋连接不带 busy 等待（`assert 'timeout' in {}`）、
+  #471 `main()` 无预取／init 不收注入值，以及站点表新增 4 行（#465／#468／#466／#471）在改前树上全部判红＝**门禁不空跑**。
+- **2 条结构性红**（`ModuleNotFoundError: orchestration.scheduler._boot_equity`）＝`test_471_apply_boot_equity_sets_capital`／`_noop_on_empty`。
+  新模块改前不存在，这两条只证明「拆分尚未发生」，**不单独构成 #471 的行为红证**；#471 的行为红由
+  `test_471_main_prefetches_before_constructing_scheduler`（AST 顺序）与 `test_471_scheduler_uses_injected_value_without_refetch` 承担。
+- **改前即绿**（钉「不许越界」的那一半）：`test_464_normal_path_dynamic_tier_unchanged`、`test_468_small_db_still_skipped`、
+  `test_466_gate_body_stays_on_loop`。
+- 版本对账：run1＝17F/67P（#471 尚未拆模块、#468 尚未加 busy_timeout 用例）、run2＝17F/67P（拆模块后）、
+  **run3＝18F/67P＝入库版本**。以 run3 为准。worktree 取证后已 `git worktree remove --force` 回收。
+
+### 18.5 门禁与背书（三件套全绿）
+
+- 源码门禁：`blocking_rest_guard` **PASS 存量=8（基线 8）／敏感方法=40**；`dependency_guard` **PASS 反向边=0**；
+  `init_residue_guard` **PASS 违规=0**；`order_mutation_audit` **rc=0／有结论 62／待处置(unguarded) 0**；
+  `blocking_rest_transitive` **rc=1 但它是 report-only**，8 条路径与改前**逐字相同**（`cancel_conditional_order`×4、
+  `_persist_algo_fill`、`_scan_position_age`、`check_prelaunch_gate`×2）＝基线由主守卫 holds，不是回归。
+- `complexity_freeze`：改后净增 **+133 LOC** ⇒ 按脚本自己的指示**显式刷新基线** `--update`＝**521 文件／257,164 LOC／超长函数 101**，
+  复跑 **PASS**。（#471 拆新模块后 `_config_builder.py` 的膨胀从 +39 降到 **+6**；其余 7 个存量文件的 +1…+29 是
+  「同类里加同步 helper＋`to_thread` 包装」的不可避免形状，逐项记在刷新记录里。）
+- 全量背书＝[_regression_20261127_193102.txt](file:///E:/新建文件夹/okx_quant_trading/docs/ops/_regression_20261127_193102.txt)
+  **7872 passed / 0 failed / 900.11 s**，`BelowNormal`（整棵后代树逐个降级，#425 的转接桩陷阱已由脚本处理）。
+  **增量对账**：上一份 7851（r104）＋本轮新增 **21** 条＝7872，逐条对得上＝新文件 17 条＋`test_r97` 站点表 34→38 行（+4 参数化用例）。
+- **背书三件套**：①`py_mutation_guard check --marker docs/ops/_regression_20261127_193102.txt.mutation-marker`
+  ＝**CLEAN rc=0**（起点 19:31:02／commit `fd5445d`／file_count 1199）；②`git ls-files '*.py'` 反查＝**1198 件，晚于 STAMP 的 0 件**；
+  ③`git diff fd5445d..HEAD` ＝**空**（背书跑完时 HEAD 就是代码提交）。`.err` **0 字节**。
+- **流程纪律（r103 的教训已落实）**：**先提交代码再起背书**——本轮 `fd5445d` 落库后才 stamp／开跑，
+  背书期间只写 `.py.txt`／`.txt`／`.md`（不触发守卫），未保存任何 `.py` 或基线。
+
+### 18.6 装载后判据（**每次 boot 自证**，不像 r104 尺二要有受封账才有样本）
+
+改前基线已用**同一个探针**在 r104 boot 窗复现并入库＝
+[_r105_probe_prefix_baseline.txt](file:///E:/新建文件夹/okx_quant_trading/docs/ops/_r105_probe_prefix_baseline.txt)
+（探针 [_r105_window_probe.py.txt](file:///E:/新建文件夹/okx_quant_trading/docs/ops/_r105_window_probe.py.txt)，先跑 2 min 短窗验语法）：
+18:31:40→18:33:40 窗内 stall **4 条全在 boot 后 18 s**（18:32:03/05/16/19，blocked_total 8.4 s），
+带帧那条＝`_config_builder.py:283 _init_accounting_and_alerting`；VACUUM 18:32:16.271→18:32:18.251＝**1.980 s／freed 240 KB**。
+
+| 判据 | 期望 | 读不到时怎么记 |
+|---|---|---|
+| lineage | `git merge-base --is-ancestor fd5445d <boot>` rc=0 | 不 rc=0 ＝没装载，其余判据一律不读 |
+| #471 行为正证 | `Updated trading.total_capital to actual USDT equity: …` **1 条**，且时刻在 boot 早期、早于策略 RUNNING | 0 条＝权益没同步（资金基准退回 config 值）＝**判红**，不是「无样本」 |
+| #471／#468 站点消失 | boot 后 120 s 带帧 dump 里 `_init_accounting_and_alerting`／`_maybe_vacuum` **0 命中** | 命中＝卸载没生效或另有同名站点，须逐帧核 |
+| boot 窗 stall 条数 | **< 4**（改前基线 4 条／18 s） | 单窗计数须配「无回归对照空档」的背景密度（r96 教训），不得只比累计 |
+| #468 仍会跑 | `starting VACUUM`→`VACUUM completed` 配对仍在（boot 后 ~45 s），时长同量级 | 消失＝T4 没跑（另一回事）；`database is locked` **>0 ＝判红**（并发边界被突破） |
+| #464 新告警 | `[SIZING-NO-ACCOUNT]` 条数 ≈ `get account info` 失败条数（今日 53／14 时 42） | **0 条且失败也 0 条＝无样本**，不得记成已验；>0 而失败 0＝另有入口，须查 |
+| #466 | 六策略 `-> RUNNING` 仍 6/6；`压力测试门禁未通过` 仍 **0 条**（r104 已消除） | 压测判词若转 poor，则 `[STRESS-OPEN-BLOCK]`／`stress_gate_open_block` 才有活样本（**不人为造样本**） |
+| #465 | `Audit chain persisted to disk` 仍每 300 s 一条（DEBUG） | 0 条＝落盘循环没跑，须查（卸载不得把活儿卸掉） |
+| 护栏不动 | `min_margin_per_trade`／`min_profit_cost_ratio`／`min_notional_usd`／巡检超时与节拍／压测阈值与评级词表 | 任何一项变化＝越界，须回滚 |
+
+⚠ 口径不变：`lag` 是**整个 tick 间隔**、dump 有节流（全天 274 条 stall 只有 116 条带帧）⇒ 归因是**抽样**，
+秒数不得读成「省下来的钱」；#465 的纯 CPU 成本实测 ≈0.18 s/tick（满 cap ≈0.49 s），**不得**把 4.9 s 记成收益。
+
+### 18.7 已知缺口（诚实登记，不当已覆盖）
+
+- **#466 预取异常 → fail-open** 那条分支（`_prefetch_stress_gate_inputs` 的 `except`）**没有行为用例**：
+  它只在模块 docstring 与本节写明「刻意不回退成就地重取」。补它要动 `.py` ⇒ 会作废本份背书，故留到下一批同批补。
+- **#465 的 atomic_writer 同族站点**未覆盖（见 18.3）。
+- **#474／#475／#476** 本批未动（举证面一批，队列在下一位）；`opening_blocks` 落盘仍缺 ⇒ 面板仍读不到封锁状态。
+- **#472／#473** 未动：#473 受守卫「故意留循环」决策管辖，须先定串行化，且动撤单时序＝资金安全面。
+
+### 18.8 队列（r105 背书后）
+
+**装载 r105（须运营者确认重启链）** ＞ #474／#475／#476（举证面一批，与 #469／#470-b 同族）＞ #424 ＞ #426＋#432 ＞
+**#399** ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ #453＋#454（须签字）＞ #460／#459 余部 ＞ #455 ＞ #434 ＞ #442 ＞
+#468 余部（WAL checkpoint／integrity／refresh／sharding）＋#465 atomic_writer 同族 ＞ #472／#473（须先定串行化）＞
+#446／#463（等一次真实断连）＞ #469／#470-b ＞ #470 尺子本体（换评级口径＝资金面，须签字）＞
+⑧ 运营者：#448 告警通道、w32tm 提权（skew 已 14,285 ms）、注资后风险面另开一轮。

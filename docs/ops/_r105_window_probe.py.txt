@@ -1,0 +1,244 @@
+"""r105 装载窗取证（#464/#465/#466/#468/#471）。
+用法：python -X utf8 docs/ops/_r105_window_probe.py.txt 19:5x:xx [窗长分钟，默认 30]
+存成 .py.txt 以免被复杂度/AST 门禁当成生产 .py。
+⚠ order_attempts.ts 是 ISO 文本（T 分隔），orders.db.create_time 是数值历元——两条尺不能互换。
+⚠ lag 是「距上次 tick 的整个间隔」，dump 有节流 ⇒ 归因是抽样，秒数不得读成「省下来的钱」。
+本探针只读：不发 REST、不改状态件、不下单撤单。
+"""
+import collections
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+
+ROOT = os.path.abspath(".")
+DAY = "2026-11-27"
+START = sys.argv[1] if len(sys.argv) > 1 else "19:00:00"
+MINUTES = float(sys.argv[2]) if len(sys.argv) > 2 else 30.0
+WIN_START = "%sT%s" % (DAY, START)
+WIN_EPOCH = time.mktime(time.strptime("%s %s" % (DAY, START), "%Y-%m-%d %H:%M:%S"))
+END_EPOCH = WIN_EPOCH + MINUTES * 60
+END_HMS = time.strftime("%H:%M:%S", time.localtime(END_EPOCH))
+LOG = os.path.join(ROOT, "logs", "trading_%s.log" % DAY)
+
+# 本批修掉的五个站点（改后不应再出现在带帧 dump 的 MainThread  deepest 业务帧里）
+FIXED = [
+    ("#471 boot 权益", "_config_builder.py", "_init_accounting_and_alerting"),
+    ("#468 VACUUM", "data_cleaner.py", "_maybe_vacuum"),
+    ("#465 审计链落盘", "intelligent_decision_engine.py", "_write_audit_json"),
+    ("#465 审计链落盘", "intelligent_decision_engine.py", "persist_audit_chain"),
+    ("#464 min_margin", "_capital_checks.py", "_get_effective_min_margin"),
+    ("#464 profit_ratio", "_capital_checks.py", "_get_effective_profit_cost_ratio"),
+    ("#466 压测取数", "strategy_manager.py", "_get_positions_for_stress_test"),
+    ("#466 压测取数", "strategy_manager.py", "_get_equity_for_stress_test"),
+]
+# 故意留循环的（出现＝符合守卫决策，不是回归）
+DELIBERATE = ["cancel_conditional_order", "_persist_algo_fill", "_scan_position_age", "check_prelaunch_gate"]
+
+print("窗口 %s → %s（%.1f min），取数时刻 %s" % (START, END_HMS, MINUTES, time.strftime("%H:%M:%S")))
+
+with open(LOG, encoding="utf-8", errors="replace") as f:
+    txt = f.read()
+recs = re.split(r"(?=^%s )" % DAY, txt, flags=re.M)
+win = [r for r in recs if len(r) > 19 and START <= r[11:19] <= END_HMS]
+boot = [r for r in recs if len(r) > 19 and START <= r[11:19]
+        and time.mktime(time.strptime(r[:19], "%Y-%m-%d %H:%M:%S")) <= WIN_EPOCH + 120]
+print("窗口内日志记录 %d 条；boot 后 120 s 内 %d 条" % (len(win), len(boot)))
+
+WANT = [
+    ("#471 权益赋值正证", "Updated trading.total_capital to actual USDT equity"),
+    ("#464 新告警 [SIZING-NO-ACCOUNT]", "[SIZING-NO-ACCOUNT]"),
+    ("#464 旧就地重取失败串", "get account info"),
+    ("#468 VACUUM 起", "starting VACUUM"),
+    ("#468 VACUUM 止", "VACUUM completed"),
+    ("#468 VACUUM 异常", "VACUUM error"),
+    ("#465 审计链落盘 debug", "Audit chain persisted to disk"),
+    ("#467 装门串（r104 已在）", "Stress opening-block gate installed into SignalProcessor"),
+    ("旧串 压力测试门禁未通过", "压力测试门禁未通过"),
+    ("[STRESS-OPEN-BLOCK]", "[STRESS-OPEN-BLOCK]"),
+    ("[STRESS-OPEN-RELEASE]", "[STRESS-OPEN-RELEASE]"),
+    ("Event loop blocked", "Event loop blocked:"),
+    ("database is locked", "database is locked"),
+    ("trading gate CLOSED", "trading gate CLOSED"),
+    ("trading gate OPENED", "trading gate OPENED"),
+    ("patrol I/O timed out", "patrol I/O timed out"),
+    ("patrol_api_failed", "patrol_api_failed"),
+    ("Rejected micro-trade", "Rejected micro-trade"),
+    ("below_min_notional", "below_min_notional"),
+    ("Spot ghost kept open by cash balance", "Spot ghost kept open by cash balance"),
+    ("Conditional orders are not supported for spot", "Conditional orders are not supported for spot"),
+]
+print("\n== 窗口内计数 ==")
+for label, needle in WANT:
+    print("%-44s %d" % (label, sum(1 for r in win if needle in r)))
+
+
+def deepest_biz(rec):
+    frames = re.search(r"--- thread MainThread#\d+ ---(.*?)(?:--- thread|\Z)", rec, re.S)
+    if not frames:
+        return None
+    fr = [x.strip().replace("\\", "/").lower()
+          for x in frames.group(1).strip().split("\n") if x.strip()]
+    biz = [x for x in fr if ROOT.lower().replace("\\", "/") in x and "/.venv/" not in x
+           and "core/okx_client.py" not in x and "/main.py" not in x]
+    return biz[-1].split("okx_quant_trading/")[-1] if biz else "(only okx_client/main)"
+
+
+def stall_rows(rows):
+    out = []
+    for r in rows:
+        if "Event loop blocked:" not in r:
+            continue
+        m = re.search(r"lag=([\d.]+)s.*?stalls=(\d+) blocked_total=([\d.]+)s", r, re.S)
+        out.append((r[:19], m.group(1) if m else "?", m.group(2) if m else "?",
+                    m.group(3) if m else "?", deepest_biz(r) or "no-frames(throttled)"))
+    return out
+
+
+print("\n== boot 后 120 s 内 stall 明细（改前基线＝r104 boot 18 s 内 4 条）==")
+brows = stall_rows(boot)
+for t, lag, n, tot, site in brows:
+    print("  %s lag=%s stalls=%s blocked_total=%s | %s" % (t, lag, n, tot, site))
+print("  boot 窗 stall 合计 %d 条" % len(brows))
+
+print("\n== 全窗 stall 明细 ==")
+wrows = stall_rows(win)
+for t, lag, n, tot, site in wrows:
+    print("  %s lag=%s stalls=%s blocked_total=%s | %s" % (t, lag, n, tot, site))
+print("  全窗 stall 合计 %d 条" % len(wrows))
+
+print("\n== 五个已修站点在带帧 dump 里的命中（期望 0）==")
+framed = [s for s in wrows if s[4] not in ("no-frames(throttled)",)]
+for label, filepart, funcpart in FIXED:
+    hits = [s for s in framed if filepart in s[4] and funcpart in s[4]]
+    print("  %-22s %-34s %d %s" % (label, funcpart, len(hits), [h[0][11:] for h in hits]))
+print("  带帧 dump %d / stall %d（节流＝抽样）" % (len(framed), len(wrows)))
+print("\n== 故意留循环的站点（出现＝符合守卫决策）==")
+for name in DELIBERATE:
+    hits = [s for s in framed if name in s[4]]
+    print("  %-28s %d %s" % (name, len(hits), [h[0][11:] for h in hits]))
+
+print("\n== #468 VACUUM 起止配对（时长／回收量）==")
+starts = [r for r in win if "starting VACUUM" in r]
+dones = [r for r in win if "VACUUM completed" in r]
+for s in starts:
+    t0 = time.mktime(time.strptime(s[:19], "%Y-%m-%d %H:%M:%S")) + float(s[20:23]) / 1000
+    later = [d for d in dones if d[:19] >= s[:19]]
+    if later:
+        d = later[0]
+        t1 = time.mktime(time.strptime(d[:19], "%Y-%m-%d %H:%M:%S")) + float(d[20:23]) / 1000
+        print("  %s → %s ＝ %.3f s | %s" % (s[11:23], d[11:23], t1 - t0, d.split(" - ")[-1].strip()[:120]))
+    else:
+        print("  %s 起，窗内无完成行" % s[11:23])
+
+print("\n== #471 权益赋值行（须在 boot 早期、且只一次）==")
+for r in win:
+    if "Updated trading.total_capital" in r:
+        print("  " + r.split("\n")[0][:190])
+
+print("\n== 策略生命周期（窗口内 RUNNING）==")
+for r in win:
+    if "RUNNING" in r and "strategy" in r.lower():
+        print("  " + r.split("\n")[0][:190])
+
+print("\n== data/trading.db:order_attempts（窗口内，按 ISO ts）==")
+try:
+    con = sqlite3.connect(os.path.join(ROOT, "data", "trading.db"))
+    for a, b, c in con.execute(
+            "select layer, reason_code, count(*) from order_attempts where ts>=? and ts<=? "
+            "group by layer, reason_code order by 3 desc", (WIN_START, DAY + "T" + END_HMS)).fetchall():
+        print("  %-22s %-46s %d" % (str(a), str(b), c))
+    print("  合计：%d" % con.execute("select count(*) from order_attempts where ts>=? and ts<=?",
+                                    (WIN_START, DAY + "T" + END_HMS)).fetchone()[0])
+    con.close()
+except Exception as e:
+    print("  ERR %s" % e)
+
+print("\n== data/orders.db（窗口内，按历元 create_time）==")
+try:
+    con = sqlite3.connect(os.path.join(ROOT, "data", "orders.db"))
+    unit = 1000.0 if max(x[0] or 0 for x in con.execute("select max(create_time) from orders")) > 1e11 else 1.0
+    lo, hi = WIN_EPOCH * unit, END_EPOCH * unit
+    for a, b, c in con.execute(
+            "select status, count(*), sum(case when exchange_order_id is not null and exchange_order_id<>'' "
+            "then 1 else 0 end) from orders where create_time>=? and create_time<=? group by status",
+            (lo, hi)).fetchall():
+        print("  %-12s n=%-4d 带 exchange_order_id=%d" % (str(a), b, c))
+    for r in con.execute(
+            "select trace_id,symbol,side,status,price,quantity,filled_quantity,create_time,exchange_order_id "
+            "from orders where create_time>=? and create_time<=? order by create_time", (lo, hi)).fetchall():
+        print("   ", r)
+    con.close()
+except Exception as e:
+    print("  ERR %s" % e)
+
+print("\n== 状态件 ==")
+for p in ("data/strategy_manager/stress_gate_result.json", "data/boot_fingerprint.json",
+          "data/conditional_orders.json", "data/stop_inflight.json"):
+    fp = os.path.join(ROOT, p)
+    if not os.path.exists(fp):
+        print("  %s: 缺失" % p)
+        continue
+    try:
+        d = json.load(open(fp, encoding="utf-8"))
+        if p.endswith("stress_gate_result.json"):
+            res = d.get("result", d)
+            print("  stress_gate: ts=%s rating=%s blocked=%s score=%s max_dd=%s failed=%s" % (
+                time.strftime("%H:%M:%S", time.localtime(d.get("ts", 0))) if d.get("ts") else "?",
+                res.get("rating"), res.get("blocked"), res.get("score"),
+                res.get("max_drawdown"), res.get("failed_scenarios")))
+            print("     opening_blocks 落盘？%s（#474 未修＝期望 False）" % ("opening_blocks" in res or "opening_blocks" in d))
+        elif p.endswith("conditional_orders.json"):
+            ao = d.get("active_orders") or {}
+            items = ao.items() if isinstance(ao, dict) else enumerate(ao)
+            print("  conditional_orders: active=%d pending=%d failed=%d" % (
+                len(ao), len(d.get("pending_orders", []) or []), len(d.get("failed_orders", []) or [])))
+            for oid, o in items:
+                print("     %s %s %s %s px=%s sz=%s state=%s placed=%s" % (
+                    oid, o.get("symbol"), o.get("side"), o.get("type"), o.get("price"),
+                    o.get("quantity"), o.get("validation_state"),
+                    time.strftime("%H:%M:%S", time.localtime(o.get("placed_ts") or 0))))
+        elif p.endswith("boot_fingerprint.json"):
+            print("  boot_fingerprint: commit=%s started=%s stop_inflight=%s" % (
+                d.get("commit"), d.get("started_at") or d.get("start_ts"), d.get("stop_inflight_count")))
+        else:
+            print("  %s: %s" % (p, json.dumps(d, ensure_ascii=False)[:200]))
+    except Exception as e:
+        print("  %s ERR %s" % (p, e))
+
+print("\n== 本地账 open 仓（data/trading.db:trade_records）==")
+try:
+    con = sqlite3.connect(os.path.join(ROOT, "data", "trading.db"))
+    cols = [d[1] for d in con.execute("PRAGMA table_info(trade_records)").fetchall()]
+    st = [c for c in ("status", "state") if c in cols]
+    if st:
+        for r in con.execute(
+                "select symbol,strategy_name,side,quantity,filled_price,margin,status,create_time "
+                "from trade_records where %s='open'" % st[0]).fetchall():
+            print("   ", r)
+    con.close()
+except Exception as e:
+    print("  ERR %s" % e)
+
+print("\n== unified sizing（#475）与时钟 ==")
+rej = [r for r in win if "Unified sizing rejected" in r]
+ok = [r for r in win if "Unified sizing OK" in r]
+print("  窗内 rejected=%d OK=%d" % (len(rej), len(ok)))
+cc = collections.Counter()
+for r in rej:
+    m = re.search(r"rejected for ([^:]+): (.*)", r.split("\n")[0])
+    if m:
+        cc[(m.group(1), m.group(2)[:52])] += 1
+for k, v in cc.most_common(10):
+    print("   %d %s" % (v, k))
+for r in win:
+    if "CLOCK-SKEW" in r:
+        print("  " + r.split("\n")[0][:170])
+        break
+
+print("\n== 巡检关闸时长（#431/#450）==")
+for r in win:
+    if "patrol I/O timed out" in r or "trading gate CLOSED" in r or "trading gate OPENED" in r:
+        print("  %s | %s" % (r[:23], re.sub(r"^.*? - ", "", r.split("\n")[0])[:150]))

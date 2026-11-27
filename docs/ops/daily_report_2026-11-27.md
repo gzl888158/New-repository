@@ -275,7 +275,18 @@ collected 0 items
 ============================ no tests ran in 0.01s ============================
 ```
 
-`rc=` 空＋`no tests ran` 我却按「跑过了」引用过一次「装载后门禁 144 passed」。**该数作废**：修好脚本后重跑同一批＝**119 passed／0 failed**（`docs/ops/_r100_gates_20261127_120653.txt`），另一组 patrol 相关 **41 passed**（`_r100_targeted_*.txt`）；作废原件留在 `docs/ops/_r100_badrunner_*.txt`。教训同 §10.6：**判绿前先看 collected 计数，不看 tail 有没有红字**。
+`rc=` 空＋`no tests ran` 我却按「跑过了」引用过一次「装载后门禁 144 passed」。**该数作废**：修好脚本后重跑同一批＝**119 passed／0 failed**（`docs/ops/_r100_gates_20261127_120653.txt`），另一组 patrol 相关 **41 passed**（`docs/ops/_r100_targeted_20261127_120653.txt`）；作废原件留在 `docs/ops/_r100_badrunner_20261127_120653.txt`。教训同 §10.6：**判绿前先看 collected 计数，不看 tail 有没有红字**。
+
+### 11.7 第一次背书被我自己判红（6 failed，全是同一句话）
+
+`docs/ops/_regression_20261127_120811.txt`＝**7762 passed／6 failed／850.12 s**，六条全在 `test_r49_ledger_row_gate_217.py`，且失败消息逐字相同：
+
+```
+FAIL 简写引用 1 处（既无法打开，门禁也无法证明其存在；r71 的 brace 展
+开只认真实文件名）:  unresolvable docs/ops/_r100_gates_*.txt
+```
+
+**这是我的真红，不是 #442 那种排序假红**：我在台账里用通配 `_r100_gates_*.txt` 指代取证原件，而 r71 立的规则是「引用必须可展开成真实文件」——写通配等于让门禁无法证明证据存在。修法＝台账与日报里的三处引用全部换成带时间戳的确切文件名，重跑 `test_r49_ledger_row_gate_217.py`＝**28 passed**。**这条同时说明门禁有效**：它拦下的正是「引用一个不存在的原件」这种最容易凭空造证的形式。定稿背书另跑。
 
 ### 11.6 队列（r100 之后）
 

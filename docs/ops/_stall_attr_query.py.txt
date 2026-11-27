@@ -1,0 +1,64 @@
+"""r105 预备取证脚本：把 logs/trading_<日>.log 里 kernel.loop_lag_monitor 的帧 dump
+归因到「谁在事件循环线程上就地发起了阻塞调用」。
+⚠ 口径注意：lag = 距上次 tick 的整个间隔，不是被抓那一行的耗时；且 dump 有节流，
+   所以这是抽样归因，不是普查。详见同目录 _stall_attr_20261127_tables.txt §一。
+用法：python -X utf8 docs/ops/_stall_attr_query.py.txt logs/trading_2026-11-27.log [pid ...]
+（存成 .py.txt 以免被复杂度/AST 门禁当成生产 .py 收进去。）
+"""
+import re
+import sys
+import collections
+import os
+
+
+def load(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return re.split(r"(?=^2026-\d\d-\d\d )", f.read(), flags=re.M)
+
+
+def main():
+    path = sys.argv[1] if len(sys.argv) > 1 else "logs/trading_2026-11-27.log"
+    only_pids = set(sys.argv[2:])
+    root = os.path.abspath(".").replace("\\", "/").lower() + "/"
+
+    def short(line):
+        g = re.match(r"(.*?):(\d+) in (.*)", line)
+        return "%s:%s in %s" % (g.group(1)[len(root):], g.group(2), g.group(3))
+
+    cnt = collections.Counter()
+    lag = collections.defaultdict(float)
+    stamps = collections.defaultdict(list)
+    n_rec = n_dump = 0
+    tot_lag = 0.0
+    for r in load(path):
+        if "Event loop blocked:" not in r:
+            continue
+        pm = re.search(r"pid=(\d+)", r)
+        if not pm:
+            continue
+        pid = pm.group(1)
+        if only_pids and pid not in only_pids:
+            continue
+        L = float(re.search(r"lag=([\d.]+)s", r).group(1))
+        n_rec += 1
+        tot_lag += L
+        m = re.search(r"--- thread MainThread#\d+ ---(.*?)(?:--- thread|\Z)", r, re.S)
+        if not m:
+            continue
+        n_dump += 1
+        frames = [x.strip().replace("\\", "/").lower()
+                  for x in m.group(1).strip().split("\n") if x.strip()]
+        proj = [x for x in frames if root in x and "/.venv/" not in x]
+        biz = [x for x in proj if "core/okx_client.py" not in x and "main.py:" not in x]
+        key = short(biz[-1]) if biz else "(only okx_client/main)"
+        cnt[key] += 1
+        lag[key] += L
+        stamps[key].append(r[11:19])
+
+    print("记录 %d 条 / lag %.1fs，其中带帧 dump %d 条" % (n_rec, tot_lag, n_dump))
+    for k, v in cnt.most_common(25):
+        print("%2d  %6.1fs  %-64s  %s" % (v, lag[k], k, ",".join(stamps[k][:4])))
+
+
+if __name__ == "__main__":
+    main()

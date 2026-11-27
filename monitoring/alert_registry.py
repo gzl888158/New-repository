@@ -267,7 +267,7 @@ class AlertRegistry:
                 category=AlertCategory.RISK,
                 severity=AlertSeverity.WARNING,
                 metric="position_loss_pct",
-                threshold=0.5,
+                threshold=50.0,  # #449: 供数是百分数（engine.py:815 upl/margin*100），原 0.5 把尺子缩到 0.5%
                 comparison="gte",
                 description="单仓位亏损超过 50%",
                 cooldown_seconds=300,

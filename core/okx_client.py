@@ -548,7 +548,13 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             errors: list = []
             # 仅撤销普通挂单，不撤销 algo 条件单（TP/SL 保护单）
             try:
-                pending = self.get_orders()
+                # #446: `get_orders()` 默认只给 SWAP 腿，现货网格的等位限价单（`okxqtspot…`，
+                # 今日实测存活 26.5–322.2 s）从未被这条扇出扫到；按 ordId 去重防重复撤单。
+                pending = list({
+                    str(o.get("ordId") or ""): o
+                    for leg in ("SWAP", "SPOT")
+                    for o in (self.get_orders(inst_type=leg) or [])
+                }.values())
                 for order in pending:
                     inst_id = order.get("instId", "")
                     ord_id = order.get("ordId", "")

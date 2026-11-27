@@ -546,14 +546,16 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             cancelled_orders = 0
             foreign_orders: list = []
             errors: list = []
+            legs: dict = {}
             # 仅撤销普通挂单，不撤销 algo 条件单（TP/SL 保护单）
             try:
                 # #446: `get_orders()` 默认只给 SWAP 腿，现货网格的等位限价单（`okxqtspot…`，
                 # 今日实测存活 26.5–322.2 s）从未被这条扇出扫到；按 ordId 去重防重复撤单。
+                legs = {leg: (self.get_orders(inst_type=leg) or []) for leg in ("SWAP", "SPOT")}
                 pending = list({
                     str(o.get("ordId") or ""): o
-                    for leg in ("SWAP", "SPOT")
-                    for o in (self.get_orders(inst_type=leg) or [])
+                    for rows in legs.values()
+                    for o in rows
                 }.values())
                 for order in pending:
                     inst_id = order.get("instId", "")
@@ -570,7 +572,11 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             except Exception as e:
                 errors.append(f"撤销普通挂单异常: {e}")
 
-            logger.warning(f"[DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 {cancelled_orders} 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响）"
+            # #463: 判词必须点名两条腿各自查到几条——只有 `0 单` 时，「两腿都枚举了」与
+            # 「只枚举了 SWAP」在日志里一模一样，#446 的验收因此永远读不到（今日 32 次扇出全是 0 单）。
+            logger.warning(f"[DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 {cancelled_orders} 单"
+                           f"（枚举挂单 SWAP {len(legs.get('SWAP', []))}／SPOT {len(legs.get('SPOT', []))}，"
+                           "algo 条件单已跳过，保护持仓 TP/SL 不受影响）"
                            + (f"，跳过非本系统挂单 {len(foreign_orders)} 单: {foreign_orders[:10]}" if foreign_orders else "")
                            + (f"，错误: {errors}" if errors else ""))
         except Exception as e:

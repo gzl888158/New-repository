@@ -52,6 +52,7 @@ from ._position_eviction import PositionEvictionMixin
 from ._post_order_ops import PostOrderOpsMixin
 from ._reconciliation import ReconciliationMixin
 from ._signal_handling import SignalHandlingMixin
+from ._spot_close_guard import SpotCloseGuardMixin
 from ._stoploss_reconcile import StopLossReconcileMixin
 from ._tp_sl_management import TpSlManagementMixin
 from kernel.manual_override_scope import is_unowned_risk_order, manual_override_whitelist_path
@@ -68,6 +69,7 @@ class OrderExecutor(
     FillGateMixin,
     GhostBillBackfillMixin,
     GhostCleanupMixin,
+    SpotCloseGuardMixin,
     PostOnlyRequoteMixin,
     ExecutionStatsMixin,
     PositionEvictionMixin,
@@ -1896,12 +1898,15 @@ class OrderExecutor(
             target_pos = None
         else:
             target_pos = None
+            spot_unverifiable = False
             for p in exchange_positions:
                 if p.get("instId", "") == symbol:
                     pos_qty = abs(float(p.get("pos", 0) or 0))
                     if pos_qty > 0:
                         target_pos = p
                         break
+            if target_pos is None:
+                target_pos, spot_unverifiable = await self.spot_leg_holding(symbol)
 
         sig_lower = str(signal_type).lower()
         sl_exempt = "stop_loss" in sig_lower or sig_lower in ("stop", "sl")
@@ -1915,10 +1920,8 @@ class OrderExecutor(
                 )
                 with self._stats_lock:
                     self._execution_stats["ghost_close_skipped"] = self._execution_stats.get("ghost_close_skipped", 0) + 1
-                try:
-                    await asyncio.to_thread(self.sqlite_storage.delete_open_record, symbol, pos_side)
-                except Exception as e:
-                    logger.debug(f"Ghost position cleanup failed: {e}")
+                if not spot_unverifiable:
+                    await self.close_ghost_open_record(symbol)  # #459
                 await self._reject_order_async(order_id, order_data, status="failed")
                 return True, pos_side, side
 

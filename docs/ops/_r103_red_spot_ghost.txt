@@ -1,0 +1,101 @@
+# r103 #461／#459 改前红证（生产码＝未改动件 5ae7b4b；测试文件＝本轮定稿那一版）
+tested-tree: 5ae7b4b49465a4c5d93a73a5fe3a99286b945c96
+test-file sha1: 2850a04312ac758d8e8cae1eb25d72815e6e00e6; 0a863d2f32f68bb1521b7f4a2581501b1bce050e
+pre-fix _executor.py sha1: c6986376580da0496ad901cdcc1b7a3d664f283c
+post-fix _executor.py sha1: 21caa29bbf18fa43047e1c9b77f986e83417a55b
+pre/post-fix okx_client.py sha1: 566c9bf233196ebb948abf984bdeea3e1712a4cc / 4239c2bdee6dcd39e37784de6697e610b8257da0
+# 红证方式＝`git worktree add -f ../_r103red HEAD` 内跑逐字节相同的测试文件，生产树全程未动；新模块 `_spot_close_guard.py` 与 `spot_leg_holding`／`close_ghost_open_record` 在改前树上不存在
+# 命令: python -X utf8 -m pytest tests/unit/test_r103_spot_ghost_gate_461.py tests/unit/test_r103_disconnect_leg_counts_463.py -q -p no:cacheprovider --no-header
+# 判据面＝红：#461 ghost 门放行（真金被判幻影）/ #140 余额 REST 的线程 ident 尺 / #459 真实存储 API（delete_open_record 不存在）/ AST 源码门禁（禁再出现该属性访问）
+# 护栏面＝改前改后都必须绿：0 余额仍是幻影、余额读失败仍 skip 且不动本地账、SWAP 腿不碰余额尺、SL 豁免不变、positions=None 两支不变
+# 改后同一文件在 E:/新建文件夹/okx_quant_trading 跑＝9 passed；连四个邻族文件共 55 passed
+
+============================= test session starts =============================
+collected 14 items
+
+tests\unit\test_r103_spot_ghost_gate_461.py FF..F...F                    [ 64%]
+tests\unit\test_r103_disconnect_leg_counts_463.py FFF.F                  [100%]
+
+================================== FAILURES ===================================
+____________ test_spot_close_with_real_cash_balance_is_not_a_ghost ____________
+tests\unit\test_r103_spot_ghost_gate_461.py:113: in test_spot_close_with_real_cash_balance_is_not_a_ghost
+    assert rejected is False, (
+E   AssertionError: 现货持币 0.0276424548 ETH 仍被 ghost 门挡死＝实盘今日 115 笔 51169 式本地拒单的机制
+E   assert True is False
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 14:52:05.868 | WARNING  | execution.order_executor._executor:_check_close_ghost_position:1912 - P10 ghost position skip: ETH-USDT close signal from spot_grid but no exchange position found, skipping order
+2026-11-27 14:52:05.869 | DEBUG    | execution.order_executor._executor:_check_close_ghost_position:1921 - Ghost position cleanup failed: sqlite_storage.delete_open_record 不存在（真实 API 是 close_open_record）
+____________ test_spot_cash_balance_query_runs_off_the_event_loop _____________
+tests\unit\test_r103_spot_ghost_gate_461.py:123: in test_spot_cash_balance_query_runs_off_the_event_loop
+    assert fake.okx_client.thread is not None, "余额根本没被查＝判据没被走到"
+E   AssertionError: 余额根本没被查＝判据没被走到
+E   assert None is not None
+E    +  where None = <test_r103_spot_ghost_gate_461._Client object at 0x0000021B32DA9460>.thread
+E    +    where <test_r103_spot_ghost_gate_461._Client object at 0x0000021B32DA9460> = <test_r103_spot_ghost_gate_461._Fake object at 0x0000021B32DA92E0>.okx_client
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 14:52:06.105 | WARNING  | execution.order_executor._executor:_check_close_ghost_position:1912 - P10 ghost position skip: ETH-USDT close signal from spot_grid but no exchange position found, skipping order
+2026-11-27 14:52:06.105 | DEBUG    | execution.order_executor._executor:_check_close_ghost_position:1921 - Ghost position cleanup failed: sqlite_storage.delete_open_record 不存在（真实 API 是 close_open_record）
+____________ test_genuine_ghost_cleanup_uses_the_real_storage_api _____________
+tests\unit\test_r103_spot_ghost_gate_461.py:149: in test_genuine_ghost_cleanup_uses_the_real_storage_api
+    assert fake.sqlite_storage.calls == [(
+E   AssertionError: 清理调用没有正确落到 close_open_record：[]
+E   assert [] == [('close_open...ghost_close')]
+E     
+E     Right contains one more item: ('close_open_record', 'ETH-USDT', None, 'ghost_close')
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 14:52:06.119 | WARNING  | execution.order_executor._executor:_check_close_ghost_position:1912 - P10 ghost position skip: ETH-USDT close signal from spot_grid but no exchange position found, skipping order
+2026-11-27 14:52:06.119 | DEBUG    | execution.order_executor._executor:_check_close_ghost_position:1921 - Ghost position cleanup failed: sqlite_storage.delete_open_record 不存在（真实 API 是 close_open_record）
+____________ test_executor_no_longer_calls_the_nonexistent_method _____________
+tests\unit\test_r103_spot_ghost_gate_461.py:187: in test_executor_no_longer_calls_the_nonexistent_method
+    assert not hits, (
+E   AssertionError: _executor.py:[1919] 仍在调 SQLiteStorage 没有的方法；真实 API 是 close_open_record(symbol, strategy_name=None, exit_reason='ghost_close')
+E   assert not [1919]
+_______ test_the_receipt_names_both_legs_even_when_nothing_is_cancelled _______
+tests\unit\test_r103_disconnect_leg_counts_463.py:63: in test_the_receipt_names_both_legs_even_when_nothing_is_cancelled
+    assert m, f"判词没有按腿点名：{msg}"
+E   AssertionError: 判词没有按腿点名：[DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 0 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响）
+E     
+E   assert None
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 14:52:06.215 | WARNING  | core.okx_client:_cancel_all_orders_after_disconnect:573 - [DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 0 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响）
+______ test_leg_counts_tell_the_two_legs_apart_when_only_spot_has_orders ______
+tests\unit\test_r103_disconnect_leg_counts_463.py:71: in test_leg_counts_tell_the_two_legs_apart_when_only_spot_has_orders
+    assert m, f"判词没有按腿点名：{msg}"
+E   AssertionError: 判词没有按腿点名：[DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 1 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响）
+E     
+E   assert None
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 14:52:06.218 | WARNING  | core.okx_client:_cancel_all_orders_after_disconnect:573 - [DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 1 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响）
+______________ test_counts_reflect_enumeration_not_cancellation _______________
+tests\unit\test_r103_disconnect_leg_counts_463.py:79: in test_counts_reflect_enumeration_not_cancellation
+    assert m, f"判词没有按腿点名：{msg}"
+E   AssertionError: 判词没有按腿点名：[DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 1 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响），跳过非本系统挂单 1 单: ['ETH-USDT:2002']
+E     
+E   assert None
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 14:52:06.229 | WARNING  | core.okx_client:_cancel_all_orders_after_disconnect:573 - [DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 1 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响），跳过非本系统挂单 1 单: ['ETH-USDT:2002']
+______________ test_missing_leg_keys_do_not_raise_in_the_receipt ______________
+tests\unit\test_r103_disconnect_leg_counts_463.py:103: in test_missing_leg_keys_do_not_raise_in_the_receipt
+    assert "撤销普通挂单 0 单（枚举挂单 SWAP 0／SPOT 0" in msg, msg
+E   AssertionError: [DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 0 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响），错误: ['撤销普通挂单异常: boom']
+E     
+E   assert '撤销普通挂单 0 单（枚举挂单 SWAP 0／SPOT 0' in "[DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 0 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响），错误: ['撤销普通挂单异常: boom']\n"
+---------------------------- Captured stderr call -----------------------------
+2026-11-27 14:52:06.248 | WARNING  | core.okx_client:_cancel_all_orders_after_disconnect:573 - [DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 0 单（algo 条件单已跳过，保护持仓 TP/SL 不受影响），错误: ['撤销普通挂单异常: boom']
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r103red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r103_spot_ghost_gate_461.py::test_spot_close_with_real_cash_balance_is_not_a_ghost
+FAILED tests/unit/test_r103_spot_ghost_gate_461.py::test_spot_cash_balance_query_runs_off_the_event_loop
+FAILED tests/unit/test_r103_spot_ghost_gate_461.py::test_genuine_ghost_cleanup_uses_the_real_storage_api
+FAILED tests/unit/test_r103_spot_ghost_gate_461.py::test_executor_no_longer_calls_the_nonexistent_method
+FAILED tests/unit/test_r103_disconnect_leg_counts_463.py::test_the_receipt_names_both_legs_even_when_nothing_is_cancelled
+FAILED tests/unit/test_r103_disconnect_leg_counts_463.py::test_leg_counts_tell_the_two_legs_apart_when_only_spot_has_orders
+FAILED tests/unit/test_r103_disconnect_leg_counts_463.py::test_counts_reflect_enumeration_not_cancellation
+FAILED tests/unit/test_r103_disconnect_leg_counts_463.py::test_missing_leg_keys_do_not_raise_in_the_receipt
+=================== 8 failed, 6 passed, 1 warning in 3.25s ====================

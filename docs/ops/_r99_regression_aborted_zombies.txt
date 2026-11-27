@@ -1,0 +1,136 @@
+# 本份不是背书：2026-11-27 10:24:51 起跑，跑到 ~2% 时单测 60s 超时中断
+# 起因＝我自己在 10:08–10:11 留下的 4 个 `ledger_row_gate.py` 死循环进程（`_citation_root()` 漏写
+#   `cur = parent`）各烧 1000+ CPU 秒，把笔记本 4 个核钉满 ⇒ BelowNormal 的回归与实盘平级竞争（#141）
+#   之下，`backtest/backtest_engine.py:490 _calc_bb_position_series` 这种纯 Python 慢测先撞超时。
+#   同一争用也压在实盘引擎 pid=94168 上——这不是「测试环境小事」。
+# 处置：`Stop-Process -Id 89300,93280,93484,88900 -Force` 后重跑（见当轮 `_regression_<新时间戳>.txt`）。
+# 教训入册：背书被中断时**先看有没有自己留下的进程**，再怀疑被测代码。
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\�½��ļ���\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 7758 items
+
+tests\integration\test_anti_targeting_integration.py ................... [  0%]
+....                                                                     [  0%]
+tests\integration\test_e2e_smoke.py .................................... [  0%]
+..................................................                       [  1%]
+tests\integration\test_executor_contract.py ........                     [  1%]
+tests\integration\test_margin_reconciliation_integration.py .......      [  1%]
+tests\integration\test_trading_flow.py ...........                       [  1%]
+tests\parity\test_parity_grid.py .......                                 [  1%]
+tests\parity\test_parity_m3.py .............                             [  1%]
+tests\perf\test_performance.py .....F..                                  [  2%]
+tests\perf\test_stress_local_client.py ........                          [  2%]
+tests\stress\test_agi_failure_scenarios.py .....................         [  2%]
+tests\stress\test_guard_parameter_validation.py ......                   [  2%]
+tests\stress\test_orchestrator_guard_replay.py ....................      [  2%]
+tests\stress\test_parameter_grid_scan.py .........                       [  2%]
+tests\stress\test_real_kline_verification.py +++++++++++++++++++++++++++++++++++ Timeout +++++++++++++++++++++++++++++++++++
+~~~~~~~~~~~~~~~~~~~~ Stack of state-guard-sampler (86724) ~~~~~~~~~~~~~~~~~~~~~
+  File "C:\Program Files\Python312\Lib\threading.py", line 1030, in _bootstrap
+    self._bootstrap_inner()
+  File "C:\Program Files\Python312\Lib\threading.py", line 1073, in _bootstrap_inner
+    self.run()
+  File "C:\Program Files\Python312\Lib\threading.py", line 1010, in run
+    self._target(*self._args, **self._kwargs)
+  File "E:\�½��ļ���\okx_quant_trading\tests\conftest.py", line 243, in _run
+    while not self._stop.wait(self._interval):
+  File "C:\Program Files\Python312\Lib\threading.py", line 655, in wait
+    signaled = self._cond.wait(timeout)
+  File "C:\Program Files\Python312\Lib\threading.py", line 359, in wait
+    gotit = waiter.acquire(True, timeout)
+~~~~~~~~~~~~~~~~~~~~~~~~~ Stack of MainThread (22160) ~~~~~~~~~~~~~~~~~~~~~~~~~
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pytest\__main__.py", line 9, in <module>
+    raise SystemExit(_console_main())
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\config\__init__.py", line 253, in _console_main
+    code = _main(prog=_get_prog_name(sys.argv))
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\config\__init__.py", line 229, in _main
+    ret: ExitCode | int = config.hook.pytest_cmdline_main(config=config)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_hooks.py", line 512, in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_manager.py", line 120, in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_callers.py", line 121, in _multicall
+    res = hook_impl.function(*args)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\main.py", line 377, in pytest_cmdline_main
+    return wrap_session(config, _main)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\main.py", line 330, in wrap_session
+    session.exitstatus = doit(config, session) or 0
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\main.py", line 384, in _main
+    config.hook.pytest_runtestloop(session=session)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_hooks.py", line 512, in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_manager.py", line 120, in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_callers.py", line 121, in _multicall
+    res = hook_impl.function(*args)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\main.py", line 408, in pytest_runtestloop
+    item.config.hook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_hooks.py", line 512, in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_manager.py", line 120, in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_callers.py", line 121, in _multicall
+    res = hook_impl.function(*args)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\runner.py", line 118, in pytest_runtest_protocol
+    runtestprotocol(item, nextitem=nextitem)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\runner.py", line 132, in runtestprotocol
+    rep = call_and_report(item, "setup", log)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\runner.py", line 249, in call_and_report
+    call = CallInfo.from_call(
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\runner.py", line 361, in from_call
+    result: TResult | None = func()
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\runner.py", line 250, in <lambda>
+    lambda: runtest_hook(item=item, **kwds),
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_hooks.py", line 512, in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_manager.py", line 120, in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_callers.py", line 121, in _multicall
+    res = hook_impl.function(*args)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\runner.py", line 170, in pytest_runtest_setup
+    item.session._setupstate.setup(item)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\runner.py", line 536, in setup
+    col.setup()
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py", line 1710, in setup
+    self._request._fillfixtures()
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\fixtures.py", line 806, in _fillfixtures
+    item.funcargs[argname] = self.getfixturevalue(argname)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\fixtures.py", line 630, in getfixturevalue
+    fixturedef = self._get_active_fixturedef(argname)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\fixtures.py", line 726, in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\fixtures.py", line 1232, in execute
+    result: FixtureValue = ihook.pytest_fixture_setup(
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_hooks.py", line 512, in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_manager.py", line 120, in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\pluggy\_callers.py", line 121, in _multicall
+    res = hook_impl.function(*args)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\fixtures.py", line 1328, in pytest_fixture_setup
+    result = call_fixture_func(fixturefunc, request, kwargs)
+  File "E:\�½��ļ���\okx_quant_trading\.venv\Lib\site-packages\_pytest\fixtures.py", line 1005, in call_fixture_func
+    fixture_result = fixturefunc(**kwargs)
+  File "E:\�½��ļ���\okx_quant_trading\tests\stress\test_real_kline_verification.py", line 144, in real_scan
+    scan = _scan_all(0.0)
+  File "E:\�½��ļ���\okx_quant_trading\tests\stress\test_real_kline_verification.py", line 130, in _scan_all
+    m = _run_one(eng, candles, gs, tp, sl, min_q)
+  File "E:\�½��ļ���\okx_quant_trading\tests\stress\test_real_kline_verification.py", line 106, in _run_one
+    return {
+  File "E:\�½��ļ���\okx_quant_trading\backtest\backtest_engine.py", line 931, in run_grid_with_candles
+    return result
+  File "E:\�½��ļ���\okx_quant_trading\backtest\backtest_engine.py", line 496, in _calc_bb_position_series
+    return pos
+  File "E:\�½��ļ���\okx_quant_trading\backtest\backtest_engine.py", line 490, in <genexpr>
+    var = sum((x - mean) ** 2 for x in window) / period
++++++++++++++++++++++++++++++++++++ Timeout +++++++++++++++++++++++++++++++++++

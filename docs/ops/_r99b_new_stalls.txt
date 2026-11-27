@@ -1,0 +1,56 @@
+==================== 10:07:49 2.81s
+    main.py:413 in <module>
+    C:\Program Files\Python312\Lib\asyncio\runners.py:194 in run
+    C:\Program Files\Python312\Lib\asyncio\runners.py:118 in run
+    C:\Program Files\Python312\Lib\asyncio\base_events.py:674 in run_until_complete
+    C:\Program Files\Python312\Lib\asyncio\windows_events.py:322 in run_forever
+    C:\Program Files\Python312\Lib\asyncio\base_events.py:641 in run_forever
+    C:\Program Files\Python312\Lib\asyncio\base_events.py:1987 in _run_once
+    C:\Program Files\Python312\Lib\asyncio\events.py:88 in _run
+    execution\order_executor\_signal_handling.py:356 in _dynamic_stop_loss_loop
+    execution\order_executor\_signal_handling.py:420 in _check_dynamic_stop_loss
+    execution\order_executor\_signal_handling.py:531 in _handle_take_profit_action
+    core\conditional_order_manager.py:2032 in update_stop_loss_after_tp
+    core\conditional_order_manager.py:758 in place_stop_loss
+    core\conditional_order_manager.py:1176 in cancel_conditional_order
+    core\okx_client.py:2743 in cancel_algo_order
+    core\okx_client.py:1213 in _make_request
+    .venv\Lib\site-packages\requests\sessions.py:637 in post
+    .venv\Lib\site-packages\requests\sessions.py:589 in request
+    .venv\Lib\site-packages\requests\sessions.py:703 in send
+    .venv\Lib\site-packages\requests\adapters.py:486 in send
+    .venv\Lib\site-packages\urllib3\connectionpool.py:703 in urlopen
+    .venv\Lib\site-packages\urllib3\connectionpool.py:444 in _make_request
+    C:\Program Files\Python312\Lib\http\client.py:1428 in getresponse
+    C:\Program Files\Python312\Lib\http\client.py:331 in begin
+    C:\Program Files\Python312\Lib\http\client.py:292 in _read_status
+    C:\Program Files\Python312\Lib\socket.py:708 in readinto
+    C:\Program Files\Python312\Lib\ssl.py:1252 in recv_into
+    C:\Program Files\Python312\Lib\ssl.py:1104 in read
+==================== 10:26:35 2.78s
+    main.py:413 in <module>
+    C:\Program Files\Python312\Lib\asyncio\runners.py:194 in run
+    C:\Program Files\Python312\Lib\asyncio\runners.py:118 in run
+    C:\Program Files\Python312\Lib\asyncio\base_events.py:674 in run_until_complete
+    C:\Program Files\Python312\Lib\asyncio\windows_events.py:322 in run_forever
+    C:\Program Files\Python312\Lib\asyncio\base_events.py:641 in run_forever
+    C:\Program Files\Python312\Lib\asyncio\base_events.py:1987 in _run_once
+    C:\Program Files\Python312\Lib\asyncio\events.py:88 in _run
+    kernel\apm_monitor.py:393 in monitor_loop
+    kernel\apm_monitor.py:365 in _update_resource_metrics
+    .venv\Lib\site-packages\psutil\__init__.py:1814 in cpu_percent
+==================== 10:54:30 2.09s
+    main.py:413 in <module>
+    C:\Program Files\Python312\Lib\asyncio\runners.py:194 in run
+    C:\Program Files\Python312\Lib\asyncio\runners.py:118 in run
+    C:\Program Files\Python312\Lib\asyncio\base_events.py:674 in run_until_complete
+    C:\Program Files\Python312\Lib\asyncio\windows_events.py:322 in run_forever
+    C:\Program Files\Python312\Lib\asyncio\base_events.py:641 in run_forever
+    C:\Program Files\Python312\Lib\asyncio\base_events.py:1987 in _run_once
+    C:\Program Files\Python312\Lib\asyncio\events.py:88 in _run
+    execution\order_executor\_reconciliation.py:443 in _order_tracking_loop
+    execution\order_executor\_order_tracking.py:809 in _track_active_orders
+    execution\order_executor\_capital_checks.py:28 in _get_positions_checked
+    core\okx_client.py:1924 in get_positions_checked
+    core\okx_client.py:1184 in _make_request
+==================== 10:54:52 2.14s

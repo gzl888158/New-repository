@@ -1,0 +1,197 @@
+# r104 #467 改前红证（生产码＝未改动件 2102927；测试文件＝本轮定稿那一版）
+tested-tree: 21029274e7f3000278759c984dc88e1ceb4dba25
+code-commit: f39af1e00f75a595c73fa33fae47ac82ac39e2c8
+worktree: E:/新建文件夹/_r104red（`git worktree add -f ../_r104red HEAD`，跑完即删）
+hashes: 全部为 `git show <rev>:<path>` 的 blob sha1（LF 口径），与工作区 `sha1sum`（CRLF）不同属正常。
+test-file sha1(pre-copy==post-commit): 224f3fea30c1f0a5ebe9677342474e8b06a66440
+red 判据：13 failed／2 passed——两条绿＝门禁1（永久退出）与门禁3（回测 CRITICAL）在改前改后都必须硬拦，
+         用来证明本轮没有把别的门禁一起放宽。失败信息两类：`StrategyManager 缺少 #467 新方法 [...]`
+         与 `services.signal_opening_block 不存在（#467 未修）`，均为断言式 pytest.fail，不是收集错误。
+
+pre-fix  core/strategy_manager.py sha1: 3ad5518dd6e8a89065addcf1937e3a4de7dff8d0
+post-fix core/strategy_manager.py sha1: f76524bf600bf143be86cb39152b7093bd284810
+pre-fix  services/signal_processor.py sha1: 1c8a70c90ad42c78e39aa9cef02f28acb86bbfde
+post-fix services/signal_processor.py sha1: a315731899bd0115e975cd0b74cd9cccf222681f
+pre-fix  orchestration/scheduler/_task_infra.py sha1: 4f27ed0e0814e5dcd77332ed5a4bbd14a0aee876
+post-fix orchestration/scheduler/_task_infra.py sha1: 66f7918c97ba0681a9fbcc6e565617eac811757a
+new-file core/strategy_stress_opening_gate.py sha1: 3955f2fe7359cae42280ce5eb88901a6b3ad13db（改前该路径不存在）
+new-file services/signal_opening_block.py sha1: 07cd975f67fb8a3078d91808bd6abc858ac6f493（改前该路径不存在）
+===== pytest 原始输出 =====
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r104red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 15 items
+
+tests\unit\test_r104_stress_gate_opening_only_467.py FF..FFFFFFFFFFF     [100%]
+
+================================== FAILURES ===================================
+______________ test_stress_block_no_longer_denies_prelaunch_gate ______________
+tests\unit\test_r104_stress_gate_opening_only_467.py:107: in test_stress_block_no_longer_denies_prelaunch_gate
+    _require_mixin(mgr)
+tests\unit\test_r104_stress_gate_opening_only_467.py:75: in _require_mixin
+    pytest.fail(f"StrategyManager 缺少 #467 新方法 {missing}（修复前红证位置）")
+E   Failed: StrategyManager 缺少 #467 新方法 ['_apply_stress_gate_semantics', 'get_opening_block_reason', 'get_opening_blocks_snapshot', '_refresh_opening_blocks_async']（修复前红证位置）
+---------------------------- Captured stderr setup ----------------------------
+2026-11-27 17:50:42.434 | ERROR    | decision.ml_decision_engine:<module>:51 - sklearn not available — ML Decision Engine will be DISABLED (fail-closed)
+2026-11-27 17:50:44.084 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-27 17:50:44.102 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-27 17:50:44.104 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+__________________ test_blocked_stress_still_starts_strategy __________________
+tests\unit\test_r104_stress_gate_opening_only_467.py:118: in test_blocked_stress_still_starts_strategy
+    _require_mixin(mgr)
+tests\unit\test_r104_stress_gate_opening_only_467.py:75: in _require_mixin
+    pytest.fail(f"StrategyManager 缺少 #467 新方法 {missing}（修复前红证位置）")
+E   Failed: StrategyManager 缺少 #467 新方法 ['_apply_stress_gate_semantics', 'get_opening_block_reason', 'get_opening_blocks_snapshot', '_refresh_opening_blocks_async']（修复前红证位置）
+---------------------------- Captured stderr setup ----------------------------
+2026-11-27 17:50:44.446 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-27 17:50:44.448 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-27 17:50:44.448 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+_____________________ test_passing_stress_leaves_no_block _____________________
+tests\unit\test_r104_stress_gate_opening_only_467.py:160: in test_passing_stress_leaves_no_block
+    _require_mixin(mgr)
+tests\unit\test_r104_stress_gate_opening_only_467.py:75: in _require_mixin
+    pytest.fail(f"StrategyManager 缺少 #467 新方法 {missing}（修复前红证位置）")
+E   Failed: StrategyManager 缺少 #467 新方法 ['_apply_stress_gate_semantics', 'get_opening_block_reason', 'get_opening_blocks_snapshot', '_refresh_opening_blocks_async']（修复前红证位置）
+---------------------------- Captured stderr setup ----------------------------
+2026-11-27 17:50:44.469 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-27 17:50:44.469 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-27 17:50:44.469 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+__________________ test_funnel_rejects_new_open_when_blocked __________________
+tests\unit\test_r104_stress_gate_opening_only_467.py:80: in _opening_block_mod
+    from services import signal_opening_block as mod
+E   ImportError: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_r104_stress_gate_opening_only_467.py:180: in test_funnel_rejects_new_open_when_blocked
+    mod = _opening_block_mod()
+          ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r104_stress_gate_opening_only_467.py:82: in _opening_block_mod
+    pytest.fail(f"services.signal_opening_block 不存在（#467 未修）: {exc}")
+E   Failed: services.signal_opening_block 不存在（#467 未修）: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+____________________ test_funnel_passes_exits_and_reduces _____________________
+tests\unit\test_r104_stress_gate_opening_only_467.py:80: in _opening_block_mod
+    from services import signal_opening_block as mod
+E   ImportError: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_r104_stress_gate_opening_only_467.py:189: in test_funnel_passes_exits_and_reduces
+    mod = _opening_block_mod()
+          ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r104_stress_gate_opening_only_467.py:82: in _opening_block_mod
+    pytest.fail(f"services.signal_opening_block 不存在（#467 未修）: {exc}")
+E   Failed: services.signal_opening_block 不存在（#467 未修）: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+____________ test_funnel_passes_spot_sell_but_blocks_contract_sell ____________
+tests\unit\test_r104_stress_gate_opening_only_467.py:80: in _opening_block_mod
+    from services import signal_opening_block as mod
+E   ImportError: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_r104_stress_gate_opening_only_467.py:202: in test_funnel_passes_spot_sell_but_blocks_contract_sell
+    mod = _opening_block_mod()
+          ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r104_stress_gate_opening_only_467.py:82: in _opening_block_mod
+    pytest.fail(f"services.signal_opening_block 不存在（#467 未修）: {exc}")
+E   Failed: services.signal_opening_block 不存在（#467 未修）: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+___ test_funnel_passes_when_strategy_not_blocked_or_no_gate_or_gate_raises ____
+tests\unit\test_r104_stress_gate_opening_only_467.py:80: in _opening_block_mod
+    from services import signal_opening_block as mod
+E   ImportError: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_r104_stress_gate_opening_only_467.py:213: in test_funnel_passes_when_strategy_not_blocked_or_no_gate_or_gate_raises
+    mod = _opening_block_mod()
+          ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r104_stress_gate_opening_only_467.py:82: in _opening_block_mod
+    pytest.fail(f"services.signal_opening_block 不存在（#467 未修）: {exc}")
+E   Failed: services.signal_opening_block 不存在（#467 未修）: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+______________________ test_install_gate_wires_callable _______________________
+tests\unit\test_r104_stress_gate_opening_only_467.py:80: in _opening_block_mod
+    from services import signal_opening_block as mod
+E   ImportError: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_r104_stress_gate_opening_only_467.py:228: in test_install_gate_wires_callable
+    mod = _opening_block_mod()
+          ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r104_stress_gate_opening_only_467.py:82: in _opening_block_mod
+    pytest.fail(f"services.signal_opening_block 不存在（#467 未修）: {exc}")
+E   Failed: services.signal_opening_block 不存在（#467 未修）: cannot import name 'signal_opening_block' from 'services' (E:\新建文件夹\_r104red\services\__init__.py)
+_________________ test_refresh_releases_when_stress_recovers __________________
+tests\unit\test_r104_stress_gate_opening_only_467.py:238: in test_refresh_releases_when_stress_recovers
+    _require_mixin(mgr)
+tests\unit\test_r104_stress_gate_opening_only_467.py:75: in _require_mixin
+    pytest.fail(f"StrategyManager 缺少 #467 新方法 {missing}（修复前红证位置）")
+E   Failed: StrategyManager 缺少 #467 新方法 ['_apply_stress_gate_semantics', 'get_opening_block_reason', 'get_opening_blocks_snapshot', '_refresh_opening_blocks_async']（修复前红证位置）
+---------------------------- Captured stderr setup ----------------------------
+2026-11-27 17:50:44.573 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-27 17:50:44.573 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-27 17:50:44.573 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+______________ test_refresh_keeps_block_on_skip_or_still_blocked ______________
+tests\unit\test_r104_stress_gate_opening_only_467.py:250: in test_refresh_keeps_block_on_skip_or_still_blocked
+    _require_mixin(mgr)
+tests\unit\test_r104_stress_gate_opening_only_467.py:75: in _require_mixin
+    pytest.fail(f"StrategyManager 缺少 #467 新方法 {missing}（修复前红证位置）")
+E   Failed: StrategyManager 缺少 #467 新方法 ['_apply_stress_gate_semantics', 'get_opening_block_reason', 'get_opening_blocks_snapshot', '_refresh_opening_blocks_async']（修复前红证位置）
+---------------------------- Captured stderr setup ----------------------------
+2026-11-27 17:50:44.584 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-27 17:50:44.584 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-27 17:50:44.584 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+______________________ test_refresh_runs_off_event_loop _______________________
+tests\unit\test_r104_stress_gate_opening_only_467.py:265: in test_refresh_runs_off_event_loop
+    _require_mixin(mgr)
+tests\unit\test_r104_stress_gate_opening_only_467.py:75: in _require_mixin
+    pytest.fail(f"StrategyManager 缺少 #467 新方法 {missing}（修复前红证位置）")
+E   Failed: StrategyManager 缺少 #467 新方法 ['_apply_stress_gate_semantics', 'get_opening_block_reason', 'get_opening_blocks_snapshot', '_refresh_opening_blocks_async']（修复前红证位置）
+---------------------------- Captured stderr setup ----------------------------
+2026-11-27 17:50:44.593 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-27 17:50:44.593 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-27 17:50:44.593 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+_____________________ test_health_cycle_refreshes_blocks ______________________
+tests\unit\test_r104_stress_gate_opening_only_467.py:287: in test_health_cycle_refreshes_blocks
+    _require_mixin(mgr)
+tests\unit\test_r104_stress_gate_opening_only_467.py:75: in _require_mixin
+    pytest.fail(f"StrategyManager 缺少 #467 新方法 {missing}（修复前红证位置）")
+E   Failed: StrategyManager 缺少 #467 新方法 ['_apply_stress_gate_semantics', 'get_opening_block_reason', 'get_opening_blocks_snapshot', '_refresh_opening_blocks_async']（修复前红证位置）
+---------------------------- Captured stderr setup ----------------------------
+2026-11-27 17:50:44.604 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-27 17:50:44.612 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-27 17:50:44.612 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+_____________________ test_status_reports_opening_blocks ______________________
+tests\unit\test_r104_stress_gate_opening_only_467.py:295: in test_status_reports_opening_blocks
+    _require_mixin(mgr)
+tests\unit\test_r104_stress_gate_opening_only_467.py:75: in _require_mixin
+    pytest.fail(f"StrategyManager 缺少 #467 新方法 {missing}（修复前红证位置）")
+E   Failed: StrategyManager 缺少 #467 新方法 ['_apply_stress_gate_semantics', 'get_opening_block_reason', 'get_opening_blocks_snapshot', '_refresh_opening_blocks_async']（修复前红证位置）
+---------------------------- Captured stderr setup ----------------------------
+2026-11-27 17:50:44.625 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-27 17:50:44.625 | INFO     | core.strategy_manager:_init_descriptor_registry:232 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-27 17:50:44.625 | INFO     | core.strategy_manager:__init__:211 - StrategyManager initialized: 12 strategies registered
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+tests/unit/test_r104_stress_gate_opening_only_467.py::test_stress_block_no_longer_denies_prelaunch_gate
+  E:\新建文件夹\_r104red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_stress_block_no_longer_denies_prelaunch_gate
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_blocked_stress_still_starts_strategy
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_passing_stress_leaves_no_block
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_funnel_rejects_new_open_when_blocked
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_funnel_passes_exits_and_reduces
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_funnel_passes_spot_sell_but_blocks_contract_sell
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_funnel_passes_when_strategy_not_blocked_or_no_gate_or_gate_raises
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_install_gate_wires_callable
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_refresh_releases_when_stress_recovers
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_refresh_keeps_block_on_skip_or_still_blocked
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_refresh_runs_off_event_loop
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_health_cycle_refreshes_blocks
+FAILED tests/unit/test_r104_stress_gate_opening_only_467.py::test_status_reports_opening_blocks
+================== 13 failed, 2 passed, 2 warnings in 4.46s ===================

@@ -70,6 +70,12 @@ r103 登记写的是「热路径就地同步 get_account_info」，但真凶不�
   拿不到账户信息时 return base ＝**更严** ⇒ 去掉就地重取＝纯收紧，不需要签字。
 - ⚠ 同一件 `_capital_checks.py:26 _get_positions_checked` 也是就地同步 REST（1 dump），
   但 `_check_margin_sufficient:210` 的唯一调用者 `_executor.py:1757` 已 `to_thread` ⇒ **不得记它**。
+- **收紧幅度先算过（免得装载后才发现挡了单）**：盘上 config.yaml:1385-1387
+  ＝ `min_margin_per_trade: 0.3`／`min_profit_cost_ratio: 2.5`／`min_notional_usd: 5.0`，
+  今日权益 ≈179 USDT 落 `>=100` 档 ⇒ 动态 min_margin = max(0.1, 0.3*0.2)=**0.1**，
+  改后拿不到账户即回 base=**0.3**（仅**取数失败时**更严；正常路径两者都是 0.1）；
+  动态 min_ratio：`<200` 档＝max(1.5, 2.5)=**2.5**＝base **一模一样** ⇒ 比率侧本批改前改后同一把尺，零行为差。
+  对照样本＝r94 那笔真实成交 SUI margin 3.59 USDT ≫ 0.3 ⇒ 0.1→0.3 的差别在当前仓位尺寸下摸不到边。
 
 五、#465 的规模被实测夹住了（别按 dump 秒数吹）
 ────────────────────────────────────────
@@ -153,8 +159,11 @@ core.data_cleaner:_maybe_vacuum:1165/1178 的起止行，实测同步段时长�
   今日 3/3 次 boot 各命中一次（13:44:35／15:15:20／18:32:03）。修法须保持「先设好 total_capital 再启动策略」
   ＝语义等价改造（把整段挪到 `main()` 里 `await asyncio.to_thread(...)`，或给 init 加显式串行化）；
   改成后台任务延后赋值＝动资金基准，须签字。
-- **#472**＝`core/event_store.py:242 append` 在循环上撞 `self._lock`（锁持有段含文件写）——1 dump／2.3 s；
-  须先确认调用方是否 async（`agent_learning_memory.py:153`／`restricted_execution_channel.py:479`）再定性。
+- **#472**＝`core/event_store.py:242 append` 在循环上撞 `self._lock`（锁持有段含 `open(path,'a')+write`
+  与每 `_flush_every` 次一次的 flush）——1 dump／2.3 s（14:32:56）。已查：两个调用方
+  `agent_learning_memory.py:117 record`、`restricted_execution_channel.py:474 _publish_event`
+  **都是同步方法且整件里没有一个 to_thread**，所以只要上层是 async 就直接压在循环上（dump 已抓到一次即实证）。
+  修法＝写侧 off-loop 或把 flush 拆出锁；上层 async 调用链尚未逐跳追完（登记已够，本批未必动）。
 - **#473**＝`core/conditional_order_manager.py:1176 cancel_conditional_order` 就地同步撤单 REST——
   4 dump／10.4 s，**但被 §八 的显式决策管着**，须先加串行化才好动，且它改的是撤单时序＝资金安全面。
 - **#474**＝r104 的 `opening_blocks` 快照只在**引擎进程内存**里：`dashboard/risk_routes.py:570`

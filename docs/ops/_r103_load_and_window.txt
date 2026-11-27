@@ -1,0 +1,125 @@
+# r103 装载链＋装载后观察窗取证（boot 件 d40ec97／engine pid 90740／窗 15:15:17–15:44:20）
+# 临时探针：E:/新建文件夹/_tmp_r103_loadwin.py、_tmp_r103_gate.py、_tmp_r103_evidence.py、_tmp_r103_dumps.py、_tmp_r103_legs.py、_tmp_r102b_client_probe.py、_tmp_r102b_bal2.py（本轮临时件，永不入库）
+# 数据源：logs/trading_2026-11-27.log（剥 ANSI）＋ data/orders.db ＋ data/trading.db ＋ data/alert_delivery.jsonl ＋ data/strategy_manager/*.json ＋ 交易所只读 GET
+
+## 1. 装载链（备份→停栈→轮转→启动，全部只用既有脚本）
+  15:14:19 `backup_state.py --label pre_restart_r103` -> VERIFY OK
+           backup/pre_restart_r103_20261127_151419：trading.db 92,524,544→92,545,024 B integrity=ok／orders.db 11,116,544→11,165,696 B integrity=ok／json 51 份
+  15:14:36 `stop.py`：停栈前在途单普查 `data/stop_inflight.json`＝**inflight_count 0／residue_count 0／expected_selfheal_s 608.0**
+           通知 6 进程全部退出（10 s 内）→ 无残留 → 8080 释放 → app.lock／heartbeat.json／startup_status.json 已清理
+           停栈前 kill 预览＝[65544, 70764, 76640, 82272, 88804, 93268]＝watchdog×2／main.py×2／dashboard_api×2，无任何 pytest／探针 PID 混入
+  15:14:57 `rotate_contaminated_ledgers.py`：SUMMARY ok rotated=2 skipped=0（risk_events.jsonl、notification_log.jsonl）
+           -> data/archive/ledger_pre_rotate_20261127_151459
+  15:15:08 `start.py`（未重定向 stdin）：`[3/5] Git 提交: d40ec97`／系统版本 v2.0.0／14 个策略；
+           Watchdog PID 78012、引擎 PID 93088(stub)→**90740**（boot 指纹里的真实 worker）；Dashboard PID 91812；总耗时 14 秒
+           startup_status：main_ready=true／dashboard_ready=true／elapsed 14 s；心跳 age<1 s
+
+## 2. 装载正证（两把尺＋一条行为尺）
+  git merge-base --is-ancestor 80cf13f d40ec97 -> rc=0 （r103 #461＋#459＋#463 代码件）
+  git merge-base --is-ancestor ab6cbd2 d40ec97 -> rc=0 （r102 九站点）
+  git merge-base --is-ancestor 1184c2a d40ec97 -> rc=0 （r101 #449＋#446）
+  git merge-base --is-ancestor 393ae54 d40ec97 -> rc=0 （r100 #450＋#431）
+  data/boot_fingerprint.json：commit=d40ec97 role=engine pid=90740 recorded_at=2026-11-27T15:15:17 tree_clean=True dirty_py=[]
+  行号尺（旧件里这两行**根本不存在**，故新帧号只能来自新件）：
+    _executor.py @ c8a908b：文件 2284 行；`spot_leg_holding(` 出现行＝无此件；`close_ghost_open_record(` 出现行＝无
+    _executor.py @ d40ec97：文件 2287 行；`spot_leg_holding(` 出现行＝[1909]；`close_ghost_open_record(` 出现行＝[1924]
+  **行为尺（最强）**：判词本身带新模块名，旧件不可能打出——
+    15:22:29 `execution.order_executor._spot_close_guard:spot_leg_holding:41 - P10 spot holding confirmed for ETH-USDT …`
+    ⇒ 文件、函数、行号三样都是 r103 新增的，装载成立。
+
+## 3. 观察窗读数（窗 15:15:17–15:44:22＝29.1 min）
+  #467 判据：压力门禁拦截行（P2-12）                                   窗内 51 条，首末 15:16:04/15:20:11
+        15:16:04 P2-12: Strategy 'donchian_breakout' start blocked by prelaunch gate: 压力测试门禁未通过: 评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%
+        15:16:04 P2-12: Strategy 'ema_trend' start blocked by prelaunch gate: 压力测试门禁未通过: 评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%
+        15:16:04 P2-12: Strategy 'spot_grid' start blocked by prelaunch gate: 压力测试门禁未通过: 评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%
+        15:17:11 P2-12: Strategy 'donchian_breakout' start blocked by prelaunch gate: 压力测试门禁未通过: 评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%
+  #461 上游：Spot Grid 止盈触发                                   窗内  2 条，首末 15:22:01/15:23:13
+        15:22:01 Spot Grid take profit triggered: ETH-USDT profit=2.07% (tp_pct=0.0117)
+        15:23:13 Spot Grid take profit triggered: XRP-USDT profit=1.11% (tp_pct=0.0108)
+  #461 上游：`_close_position` 卖出信号                           窗内  2 条，首末 15:22:02/15:23:15
+        15:22:02 Spot Grid close position (take_profit): ETH-USDT @ 1735.8800 x 0.027642
+        15:23:15 Spot Grid close position (take_profit): XRP-USDT @ 0.9775 x 6.744600
+  **#461 正证**：`P10 spot holding confirmed`                 窗内  2 条，首末 15:22:29/15:23:30
+        15:22:29 P10 spot holding confirmed for ETH-USDT: cash balance 0.0276425 > 0, not a ghost — submitting the close
+        15:23:30 P10 spot holding confirmed for XRP-USDT: cash balance 6.7446 > 0, not a ghost — submitting the close
+  **#461 判据**：`P10 ghost position skip`（应归零）               窗内  0 条
+  #461 fail-closed 支路：`unverifiable`                       窗内  0 条
+  **#459**：`Ghost position cleanup failed`（应带类型名）          窗内  0 条
+  SL 豁免仍在跑（不应消失）                                           窗内  0 条
+  **#463**：`[DISCONNECT-CANCEL]` 判词（应带腿计数）                 窗内  0 条
+  **#431／#450**：`patrol I/O timed out`（应打 20.0s）           窗内  0 条
+  #431 关闸：`patrol_api_failed`                              窗内  0 条
+  **#449**：POSITION_LOSS 类告警（应为 0）                         窗内  0 条
+  #451 站点样本：`reconciled entry price from fills`            窗内  0 条
+  **#451 判据**：窗内 MainThread dump 2 份／含 `_reconcile_entry_price`–`_fetch_recent_fills` 链＝**0 份**（全天 dump 分栏共 115 份 MainThread）
+    15:15:20  main.py:413:<module> <- main.py:395:main <- _scheduler.py:37:__init__ <- _config_builder.py:283:_init_accounting_and_alerting
+    15:16:05  main.py:413:<module> <- data_cleaner.py:262:_tier_loop <- data_cleaner.py:289:_run_tier <- data_cleaner.py:1170:_maybe_vacuum
+  停摆行窗内 12 条（全天 270 条）；max lag 2.77 s；blocked_total 增量 23.4 s
+  关闸：窗内事件 2（CLOSED 1／OPENED 1）；合并后 1 段／锁死 27 s＝窗长 1.5%；末段仍未开＝False
+        段 15:16:02–15:16:29＝27 s
+
+### 3.1 本窗**读不到**的判据（一律不得记已通过）
+  ①**#451 站点本窗 0 样本**＝`reconciled entry price from fills` 窗内 0 条。原因不是回归，而是**本轮修好了驱动它的仓位**：该站点由 `_check_position_pnl` 每 ≈110 s 跑一次，而 ETH-USDT／XRP-USDT 两笔现货分别在 15:22:02／15:23:15 **真实平仓**，平仓后 `spot_grid_strategy.py:1132-1138` 删内存账 ⇒ 监控循环不再对这两笔对账。**装载结论仍只此两次读数**（装载前 95 min 窗 8 份→装载后 0 份；60.7 min 窗 0 份且站点有 28 次样本）＝#451 成立；本窗属「无样本」，**不能记成又验一次**。
+  ②**#459 本窗 0 样本**＝`Ghost position cleanup failed` 窗内 0 条，而同窗 `P10 ghost position skip` 也是 0 条＝**清账分支整条未被走到** ⇒ #459 的运行时兑现**未验**，只有单元面（`test_genuine_ghost_cleanup_uses_the_real_storage_api`＋AST 源码门禁）。下一次真幻影（衍生品与余额都为 0）出现才会读到，届时判词应带 `类型名: 消息`。
+  ③**#463 本窗 0 样本**＝`[DISCONNECT-CANCEL]` 窗内 0 条＝这 16.5 min 里代理没有断连（装载前那 60.7 min 窗有 7 条）；带腿计数的新判词**尚未在实盘读到**，仅由 5 条构造用例钉住。
+  ④**#449 本窗 0 条**＝0 是期望值，但装载前 60 min 窗同样是 0 ⇒ 本轮只是**没有复发**，不构成新的正证。
+  ⑤**#431／#450 本窗 0 条超时**＝正证在装载前那窗（12 条全打 `timeout=20.0s`，对照改前 266 条全打 `10.0s`）；本窗无超时＝无样本，且关闸仅 1 段 27 s（窗长 2.7%）＝外部 REST 这段恢复正常。
+
+## 4. #461 的实盘兑现（这是本轮唯一要紧的判据）
+  装载后现货卖单（`data/orders.db`）：
+    15:22:02 ETH-USDT sell **filled** px=1735.88 qty=0.027642 filled_quantity=0.0 exchange_order_id='4135977536222638081' reason=None
+    15:23:15 XRP-USDT sell **filled** px=0.9775 qty=6.7446 filled_quantity=0.0 exchange_order_id='4135979635656339457' reason=None
+  对照全天（同一查询按 status 分组，第三列＝非 NULL `exchange_order_id` 条数）：
+    ETH-USDT   filled       4 条／带交易所单号   4 条
+    ETH-USDT   rejected   153 条／带交易所单号   0 条
+    XRP-USDT   cancelled    1 条／带交易所单号   1 条
+    XRP-USDT   filled       2 条／带交易所单号   2 条
+    XRP-USDT   rejected     2 条／带交易所单号   0 条
+  ⇒ 装载前 153 条 ETH-USDT sell **全部** `exchange_order_id IS NULL`（交易所从未受理）；装载后两笔卖单**第一次**拿到真实单号＝`4135977536222638081`／`4135979635656339457`，status=filled。
+  本地账：现货 `trade_records` 现有 open 行数＝0（XRP-USDT 那笔 10:51:46 建的账已在 15:24:57 收口）
+    收口 10:51:46→15:24:57 XRP-USDT qty=0.005399999999999849 px=0.96 closed reason=ghost_close pnl=0.1107 (1.71%)
+  交易所只读实测（一次性 GET，无任何写操作；凭据只从 .env 读、不打印值）：
+    装载前 15:14（本轮停栈前）：USDT eq 117.49129273495268 avail 103.00170073495268 frozen 14.489592／ETH eq **0.0276424548** avail 0.0276424548 frozen 0／XRP eq **6.744600001889666** avail 6.744600001889666 frozen 0／SUI eq 0.000004
+    == /api/v5/account/balance?ccy=ETH,USDT,XRP,SUI code 0 rows 1
+    {"upl": ""}
+    == /api/v5/account/positions code 0 rows 1
+    {"availPos": "", "ccy": "USDT", "instId": "XRP-USDT-SWAP", "instType": "SWAP", "last": "0.9743", "margin": "5.99512", "pos": "-0.31", "posSide": "net", "upl": "-0.2277000000000002"}
+    == /api/v5/trade/orders-pending?instType=SPOT&limit=20 code 0 rows 0
+    == /api/v5/trade/orders-pending?instType=SWAP&limit=20 code 0 rows 0
+    acct eq None ccy None
+    USDT eq 171.7844601799967 avail 166.01084017999668 frozen 5.773620000000003 loan None
+    ETH eq 0.0000004548 avail 0.0000004548 frozen 0 loan None
+    SUI eq 0.000004 avail 0.000004 frozen 0 loan None
+    XRP eq 0.0000000018896663 avail 0.0000000018896663 frozen 0 loan None
+    algo-conditional pending rows 2
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135889003558449153
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135888816089837571
+    装载后：ETH eq 0.0276424548 → **0.0000004548**（卖光，只剩粉尘）、XRP eq 6.744600001889666 → **0.0000000018896663**（卖光）、USDT eq 117.49129273495268 → **171.69146017999668**（+54.20 USDT）
+  结论＝**#461 兑现**：两笔被 ghost 门挡了一整天的现货持仓（ETH 0.027642≈47.98 USDT、XRP 6.7446≈6.59 USDT）在装载后 7 分钟内各自走到交易所并成交（止盈 2.07%／1.11%），本地账同步收口，`P10 ghost position skip` 窗内归零（全天曾 144 条）。
+  ⚠ 两条读数缺口（不得当作已修）：①两笔 `status=filled` 的行里 `filled_quantity` 仍是 **0.0**＝**#426／#432** 的活样本（成交回写没落到本地量）；②收口 XRP 账行的 `exit_reason` 是 `ghost_close` 而 pnl=0.1107/1.71%＝**判词用的分类与实际发生的止盈不同源**，该行数量还是 0.0054 的残层而非 6.75 的主层——账实口径问题留在 #460／#462 一族。
+
+## 5. #467（新登记，本轮未修）：压力门禁在启动窗里给出 295.4% 回撤并拦掉全部六个策略
+  拦截行窗内 51 条，按策略：[('donchian_breakout', 9), ('ema_trend', 9), ('spot_grid', 9), ('grid', 8), ('scalping', 8), ('trend', 8)]；判词恒为「评级=poor, 评分=0.43, 失败场景=4, 最大回撤=**295.4%**」＝**六个策略同一串数字**
+  ⇒ 这是**账户级**压测（`core/strategy_manager.py:381 _run_stress_gate` 用 equity＋positions 跑 `run_all_tests`），与策略各自的表现无关，所以六个策略拿到同一个判词；而现货多头仓位在数学上不可能回撤 >100%，295.4% 只能来自尺子本身。
+  ⇒ 同一份账在相隔 61 s 的两次判定里给出 **poor/0.43/295.4% → excellent/1.00/18.2%**＝**尺子不稳定，不是风险变大**：两次判定之间六个策略全都还在 PREPARED（最后一个 15:21:48 才 RUNNING），现货那两笔 15:22／15:23 才卖，所以账户持仓集在 15:20:11 与 15:21:12 之间**没有任何策略驱动的变化**。未验证的候选机制（留待红证）＝启动期 equity／positions 快照与 WS／EnterpriseSync 尚未对齐，`_get_positions_for_stress_test` 拿到空表或残表；本轮不据此改任何阈值。
+  15:21:13–15:21:48 六个策略陆续 `started -> RUNNING`（`data/strategy_manager/state.json` 在 15:20:11 还全是 prepared）＝自动重试把它救回来了，无需人工放宽任何阈值。
+  危害（本轮实测时长）＝从首条拦截 **15:16:04** 到六个策略里最后一个 `started -> RUNNING` **15:21:48**＝**344 秒**：期间 spot_grid／grid／ema_trend／trend／scalping／donchian_breakout 全在 PREPARED（`data/strategy_manager/state.json` 15:20:11 那份快照六个全 `prepared`），**现货 6.7446 XRP＋0.027642 ETH 没有任何软件止盈止损在管**（#399 已证现货拿不到交易所侧条件单），而门禁的设计意图（docstring 自述）只是「阻止**新增开仓**」＝它顺手把**已持仓的管理**也停了。
+  修法方向（须红证＋签字）：门禁语义应拆成「可否新增开仓」与「是否管理既有持仓」两把，后者不该被账户级压测拦死；本轮不动阈值、不动评级口径。
+
+### 5.1 新登记 #468：T4 清理把 VACUUM／WAL checkpoint／integrity check 全压在事件循环上
+  现场（装载窗内逐行照抄）：
+    15:16:04 `core.data_cleaner:_maybe_vacuum:1165 - DataCleaner: starting VACUUM (db size: 88.3 MB)...`
+    15:16:05 `Event loop blocked: lag=2.77s threshold=2.00s stalls=10`＋同一秒 MainThread dump 帧＝`core/data_cleaner.py:262:_tier_loop ← :289:_run_tier ← :1170:_maybe_vacuum`
+    15:16:07 `Event loop blocked: lag=2.09s stalls=11`；同秒 `VACUUM completed, 88.3MB → 88.1MB (freed 188.0 KB)`
+    15:16:08 `_run_integrity_check:704 DB integrity check passed` → `_run_wal_checkpoint:621 WAL checkpoint (TRUNCATE) completed`
+    15:16:11 又一条 `Event loop blocked: lag=2.36s stalls=12`
+  ⇒ `_maybe_vacuum`（`core/data_cleaner.py:1149`）是 `async def`，却直接 `sqlite3.connect` ＋ `cursor.execute("VACUUM")`（:1163-1171），既没有 `to_thread` 也没有独立执行器；同一条 T4 链上的 `_run_integrity_check`／`_run_wal_checkpoint(TRUNCATE)`／`_run_order_sharding`／`_record_db_size` 同理（`_run_tier` 里 :287 与 :293-295 四处**连 `await` 都没有**＝同步函数直接压在循环线程上调用）。T2／T3 也是同一形状（`_cleanup_db_light:323`、`_cleanup_db_full:416`、`_refresh_strategy_performance:681` 在 15:16:04 同一秒里连排打出）。
+  收益/代价实测＝这次 VACUUM 只回收 **188.0 KB／88.3 MB**，换来的是**连续 3 条停摆行（lag 2.77／2.09／2.36 s）＝≥ 5 s 的事件循环冻结**；而 24 h 一次的 T4 恰好在启动后 45 s 就触发（`_last_vacuum_time` 是进程内初值，重启即视为过期），所以每次装载都会付一次这个账。
+  ⚠ 归因边界：本窗那条 27 s 关闸（15:16:02–15:16:29）的**判词原因是 `dirty_orders`（启动同步判出的脏单，patrol 类可自愈）**，与 VACUUM 只是时间重叠，**不得记成 VACUUM 导致关闸**；本轮只登记停摆事实与同步形状，因果留给红证。
+
+## 6. 装载后仍在跑的其它面（只报不判）
+  告警面（#448 仍未配通道）：全天 1644 条／窗内 78 条；投递 [('no_channel_configured', 64), ('logged_only', 14)] ⇒ 真投递仍 0
+  #449 复核：POSITION_LOSS 类全天 145 条／窗内 **0 条**
+  #462 复核：`data/trading.db:order_attempts` 今日 ETH-USDT 行数 (25, '2026-11-27T15:43:25')＝装载前那 153 条拒绝仍不在表内（缺口未修，只是不再新增）
+  #431／#450：窗内巡检超时行 0 条，判词 timeout 值分布 无超时样本＝**仍是 20.0 s 那条预算**
+  交易所侧 algo 条件单：装载前 15:19 探针＝**6 条**（ETH-USDT-SWAP 卖 4＋XRP-USDT-SWAP 买 2），本窗探针＝**2 条**（XRP-USDT-SWAP 买 2）＝ETH-USDT-SWAP 多头被策略平掉后其 4 条保护单随之撤销（15:19 探针该仓位 pos=0.08，本次 `account/positions` 只剩 XRP-USDT-SWAP pos=-0.31）；**现货腿交易所侧保护仍为 0＝#399 不变**。本轮**没有**手补任何保护单，也没有碰他方委托（#135 镜像原则：两只腿 `orders-pending` 均 0 行）。

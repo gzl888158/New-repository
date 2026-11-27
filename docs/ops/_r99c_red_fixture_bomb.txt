@@ -1,0 +1,66 @@
+# r99c 改前红证 —— 我自己这一轮的夹具越界写盘（#408 同族，方向更坏：写的是取证面）
+#
+# tested-tree : ab1a663 的 worktree E:/新建文件夹/_r99cred（生产码原样）
+# 用例文件    : 与生产树最终版逐字节相同（cp＋cmp），只摘掉夹具里这一行：
+#               monkeypatch.setattr(wd, "LOG_FILE", tmp_path / "ops_watchdog.log")
+# 结果        : 1 failed / 10 passed / 1 error（rc=1）——两道锁各自独立变红：
+#   (a) 用例内 `forged in tmp 日志` → FileNotFoundError（判词没进 tmp）
+#   (b) 夹具 teardown `(存在性, mtime_ns, size)` → (True,·,2224) → (True,·,2780)＝556 B 伪造行写进日志文件
+#
+# 为什么要单独记：第 99 轮首版 tests/unit/test_r99_dashboard_probe_split.py 把 STATE_FILE/STATE_DIR/
+# _load_state/probe/_spawn/push_alert 全桩了，唯独漏 LOG_FILE ⇒ wd.run() 的判词直接落进**实盘**
+# logs/ops_watchdog.log，伪造出 5 条「看板自愈已执行」运营记录（09:59:46／10:22:48／10:23:49／
+# 10:46:21／11:13:19，签名＝heartbeat_age 恒 5.0、pid 恒 90064、spawn pid 恒 4242）。
+# `_spawn` 是假的＝**没有任何进程被真拉起**，实盘栈未受影响；被污染的是取证面：读日志的人会以为
+# 看门狗今天做过 5 次看板自愈，而真实的只有 09:09–09:21 那一串（pid=90064 当时是活引擎、age 各不相同）。
+# 已在 11:24:01 往同一文件追加 [AUDIT-NOTE r99c] 原地标注（只增不删），并在 §十 留档。
+#
+# 绿：docs/ops/_r99c_green_fixture_bomb.txt ＝ 11 passed，且实盘 logs/ops_watchdog.log 的
+#     (mtime, size) 跑前跑后逐字节相同（1795749661:1681105 → 未变）。
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r99cred
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 11 items
+
+tests\unit\test_r99_dashboard_probe_split.py .....FE.....                [100%]
+
+=================================== ERRORS ====================================
+___ ERROR at teardown of test_dashboard_only_action_does_not_call_start_py ____
+tests\unit\test_r99_dashboard_probe_split.py:56: in _never_touch_the_live_ops_log
+    assert after == before, (
+E   AssertionError: #408 家族回归：本文件的某个用例又把判词写进实盘日志 E:\新建文件夹\_r99cred\logs\ops_watchdog.log（(False, 0, -1) → (True, 1795749853058294900, 556)）——请给它也补 LOG_FILE 桩，别把断言改成忽略
+E   assert (True, 179574...58294900, 556) == (False, 0, -1)
+E     
+E     At index 0 diff: True != False
+E     Use -v to get more diff
+---------------------------- Captured stdout call -----------------------------
+2026-11-27 11:24:12 | probe={"heartbeat_age": 5.0, "pid": 90064, "pid_alive": true, "port_8080": false, "engine_ok": true, "dashboard_ok": false, "healthy": false} decision={"action": "dashboard_restart", "reason": "engine alive, dashboard port closed", "streak": 0}
+2026-11-27 11:24:12 | dashboard down while engine healthy -> started dashboard_api.py pid=4242
+2026-11-27 11:24:13 | dashboard recovery FAILED: probe={"heartbeat_age": 5.0, "pid": 90064, "pid_alive": true, "port_8080": false, "engine_ok": true, "dashboard_ok": false, "healthy": false}
+================================== FAILURES ===================================
+______________ test_dashboard_only_action_does_not_call_start_py ______________
+tests\unit\test_r99_dashboard_probe_split.py:161: in test_dashboard_only_action_does_not_call_start_py
+    forged = (tmp_path / "ops_watchdog.log").read_text(encoding="utf-8")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\pathlib.py:1027: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\pathlib.py:1013: in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\A\\AppData\\Local\\Temp\\pytest-of-A\\pytest-2471\\test_dashboard_only_action_doe0\\ops_watchdog.log'
+---------------------------- Captured stdout call -----------------------------
+2026-11-27 11:24:12 | probe={"heartbeat_age": 5.0, "pid": 90064, "pid_alive": true, "port_8080": false, "engine_ok": true, "dashboard_ok": false, "healthy": false} decision={"action": "dashboard_restart", "reason": "engine alive, dashboard port closed", "streak": 0}
+2026-11-27 11:24:12 | dashboard down while engine healthy -> started dashboard_api.py pid=4242
+2026-11-27 11:24:13 | dashboard recovery FAILED: probe={"heartbeat_age": 5.0, "pid": 90064, "pid_alive": true, "port_8080": false, "engine_ok": true, "dashboard_ok": false, "healthy": false}
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r99_dashboard_probe_split.py::test_dashboard_only_action_does_not_call_start_py
+ERROR tests/unit/test_r99_dashboard_probe_split.py::test_dashboard_only_action_does_not_call_start_py
+==================== 1 failed, 10 passed, 1 error in 2.13s ====================

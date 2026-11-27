@@ -1,0 +1,20 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 11 items
+
+tests\unit\test_r99_dashboard_probe_split.py ...........                 [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_r99_dashboard_probe_split.py::test_dashboard_only_outage_does_not_take_down_the_engine
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，5 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid68932_t1795745487071.json, journal_pid79888_t1795745319375.json, journal_pid85600_t1795746355947.json, journal_pid87472_t1795745380818.json, journal_pid92232_t1795749507878.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 11 passed, 1 warning in 5.19s ========================

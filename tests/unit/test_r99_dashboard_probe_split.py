@@ -27,6 +27,39 @@ if str(_REPO / "scripts" / "ops") not in sys.path:
     sys.path.insert(0, str(_REPO / "scripts" / "ops"))
 
 
+@pytest.fixture(autouse=True)
+def _never_touch_the_live_ops_log(tmp_path, monkeypatch):
+    """本文件的每一条判词都必须落在 tmp，实盘 `logs/ops_watchdog.log` 一个字节都不许多。
+
+    第 99 轮首版漏了这一条：`test_dashboard_only_action_does_not_call_start_py` 把
+    `STATE_FILE/STATE_DIR/_load_state/probe/_spawn/push_alert` 全桩了，唯独没桩 `LOG_FILE`，
+    于是 `wd.run()` 里 `_log(f"probe=…")` 与 `_log(f"… started {DASHBOARD_SCRIPT} pid=4242")`
+    直接写进**实盘**运维日志。没有真 spawn（`_spawn` 是假的），但伪造了 5 条运营记录
+    （09:59:46／10:22:48／10:23:49／10:46:21／11:13:19，判据一律 `heartbeat_age:5.0, pid:90064,
+    pid=4242`）——审计者读到会以为看门狗今天真做过 5 次看板自愈。#408 同族（夹具越界写盘），
+    方向更坏：写的是取证面本身。⇒ 桩住 LOG_FILE，并在 teardown 用 (mtime_ns, size) 正证实盘日志没动。
+    """
+    import external_watchdog as wd
+
+    live = wd.LOG_FILE
+
+    def _sig(path: Path) -> tuple:
+        """存在性也要进指纹：worktree 里没有这个文件，若只比 (mtime,size) 就会静默空跑（#53 同族）。"""
+        if not path.exists():
+            return (False, 0, -1)
+        st = path.stat()
+        return (True, st.st_mtime_ns, st.st_size)
+
+    before = _sig(live)
+    monkeypatch.setattr(wd, "LOG_FILE", tmp_path / "ops_watchdog.log")
+    yield wd
+    after = _sig(live)
+    assert after == before, (
+        f"#408 家族回归：本文件的某个用例又把判词写进实盘日志 {live}（"
+        f"{before} → {after}）——请给它也补 LOG_FILE 桩，别把断言改成忽略")
+
+
+
 def _snap(**over):
     base = {"heartbeat_age": 5.0, "pid": 90064, "pid_alive": True, "port_8080": True,
             "engine_ok": True, "dashboard_ok": True, "healthy": True}
@@ -126,6 +159,24 @@ def test_dashboard_only_action_does_not_call_start_py(monkeypatch, tmp_path):
     assert spawned == [wd.DASHBOARD_SCRIPT], f"拉起脚本清单被越界：{spawned}"
     assert wd.START_SCRIPT not in spawned
     assert rc in (0, 1)
+    forged = (tmp_path / "ops_watchdog.log").read_text(encoding="utf-8")
+    assert "started dashboard_api.py pid=4242" in forged, (
+        "判词没落进 tmp＝`_log` 走的是别的文件，本用例的越界桩形同虚设")
+
+
+def test_log_file_is_patchable_to_a_sandbox_path(tmp_path):
+    """夹具能生效的前提：`_log` 每次调用都现读 `LOG_FILE`，而不是在导入期把路径烘死。"""
+    import external_watchdog as wd
+
+    target = tmp_path / "sandbox" / "ops_watchdog.log"
+    original = wd.LOG_FILE
+    wd.LOG_FILE = target
+    try:
+        wd._log("sandbox probe line")
+    finally:
+        wd.LOG_FILE = original
+    assert target.exists(), "_log 写不到被改写的 LOG_FILE＝夹具拦不住越界，实盘日志还会被污染"
+    assert "sandbox probe line" in target.read_text(encoding="utf-8")
 
 
 # ── #439 取证面 ─────────────────────────────────────────────────────────────

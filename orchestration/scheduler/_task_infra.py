@@ -29,6 +29,11 @@ class TaskInfraMixin:
         ]
         self.signal_processor.setup_signal_routing(strategies, self.redis_cache)
         logger.info("Signal routing configured via SignalProcessor service")
+        # #467：压测只封锁新增开仓；策略照常启动，既有持仓的止盈止损不停。
+        if getattr(self, "strategy_manager", None) is not None:
+            from services.signal_opening_block import install_opening_block_gate
+            install_opening_block_gate(self.signal_processor, self.strategy_manager.get_opening_block_reason)
+            logger.info("Stress opening-block gate installed into SignalProcessor (#467)")
 
     def _register_task(self, name: str, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)

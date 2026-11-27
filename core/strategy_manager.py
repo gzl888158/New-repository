@@ -19,6 +19,7 @@ from loguru import logger
 from core.parameter_rollback_guard import ParameterRollbackGuard
 from core.parameter_write_gateway import ParameterWriteGateway
 from core.strategy_audit import get_strategy_audit_logger
+from core.strategy_stress_opening_gate import StressOpeningGateMixin
 
 if TYPE_CHECKING:
     from core.strategy_loader import LoadReport
@@ -130,7 +131,7 @@ def _param_value_equal(old: Any, new: Any) -> bool:
     except (TypeError, ValueError): return old == new
 
 
-class StrategyManager:
+class StrategyManager(StressOpeningGateMixin):
     """统一策略管理器"""
 
     # 策略注册表: 名称 -> 描述符
@@ -361,15 +362,12 @@ class StrategyManager:
             except Exception as e:
                 logger.debug(f"Prelaunch gate: backtest check error for {name}: {e}")
 
-        # 门禁4：压力测试（账户级极端行情回撤评估，带缓存）
+        # 门禁4：压力测试（账户级）。#467：只封锁新增开仓，不再否决启动/恢复——
+        # 被拦在 PREPARED 的策略连自己的软件止盈止损都跑不起来（r103 实盘 344 秒）。
         stress_check = self._run_stress_gate()
-        if stress_check["blocked"]:
-            result["allowed"] = False
-            result["reason"] = f"压力测试门禁未通过: {stress_check['reason']}"
-            result["checks"]["stress_test"] = stress_check
-            self._audit_deny(name, f"stress_{stress_check.get('rating', 'unknown')}")
-            return result
         result["checks"]["stress_test"] = stress_check
+        self._apply_stress_gate_semantics(name, stress_check)
+        result["opening_blocked"] = bool(self.get_opening_block_reason(name))
 
         if result["allowed"]:
             get_strategy_audit_logger().log(
@@ -1446,6 +1444,7 @@ class StrategyManager:
             elif health == StrategyHealth.WARNING and overall != StrategyHealth.CRITICAL:
                 overall = StrategyHealth.WARNING
 
+        await self._refresh_opening_blocks_async()
         return {
             "overall_health": overall.value,
             "strategies": results,
@@ -1583,6 +1582,7 @@ class StrategyManager:
             "cache_ttl_seconds": self._stress_gate_cache_ttl,
             "latest_result": result,
             "cache_age_seconds": cache_age,
+            "opening_blocks": self.get_opening_blocks_snapshot(),
             "timestamp": datetime.now().isoformat(),
         }
 

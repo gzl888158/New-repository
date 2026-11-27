@@ -12,6 +12,7 @@ from decision.intelligent_decision_engine import DecisionUrgency, MetaDecisionVe
 from kernel.unified_layer import Event, EventType
 from kernel.event_id import EventIDGenerator
 from services.regime_gate import GateAuthorization
+from services.signal_opening_block import reject_opening_block  # #467
 from services.signal_sizing_gate import apply_signal_sizing
 from utils.helpers import safe_float, safe_finite, safe_div
 from utils.margin_floor import min_margin_after_floor  # #378
@@ -86,6 +87,8 @@ class SignalProcessor:
         self._breaker_linker = None
         # AGI bear-case projection gate; return a rejection reason for blocked strategies.
         self._bear_case_open_gate: Optional[Callable[[str], Optional[str]]] = None
+        # #467 账户级压测开仓封锁：callable(strategy)->reason|None，由 scheduler 注入
+        self._opening_block_gate: Optional[Callable[[str], Optional[str]]] = None
 
         self._signal_callback = None
         self._last_signal_time: Dict[str, datetime] = {}
@@ -956,6 +959,9 @@ class SignalProcessor:
             or direction_lower in {"close", "reduce", "reduce_only"}
             or bool(signal_dict.get("reduce_only"))
         )
+        # #467：账户级压测只封锁新增开仓；平仓/减仓/现货卖出在判定内侧穿透
+        if reject_opening_block(self, signal_dict, is_close_sig):
+            return
         if self._reject_bear_case_open_signal(signal_dict, is_close_sig):
             return
 

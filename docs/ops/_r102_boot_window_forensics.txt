@@ -61,3 +61,18 @@ ALERT_POSITION_LOSS_WARNING 139 条（CRITICAL 129 / WARNING 10），boot 窗 17
 metric=position_loss_pct value=0.6000 threshold=0.5 => 单位口径错位＝百分数当小数
 === #448 投递面（今日） ===
 今日告警 1,329 条：no_channel_configured 1,293 + logged_only 36 = 真投递 0；severity CRITICAL 222 / ERROR 105
+
+=== 13.7 背书窗 vs 无回归空档的停摆密度（r96 口径：只报密度，不报「0 次」） ===
+背书＝docs/ops/_regression_20261127_132137.txt  7822 passed / 0 failed / 960.33 s
+起点 ab6cbd2 / STAMP 13:21:37 / file_count 1191；guard check --marker = CLEAN rc=0
+跟踪 .py 1190 个里晚于 STAMP = 0 个；complexity_baseline.json mtime 12:43:15 早于 STAMP
+git diff ab6cbd2..HEAD = 空（被测树逐字节 = ab6cbd2）；.txt.err = 0 字节；入库 0e36c4d
+
+B 无回归空档 13:00:10-13:21:30 (21.3 min): 停摆行 2 条 / blocked_total +4.7 s / max lag 2.69 s / 密度 0.94 次每 10 min
+C 背书窗      13:21:37-13:40:08 (18.5 min): 停摆行 1 条 / blocked_total +2.1 s / max lag 2.03 s / 密度 0.54 次每 10 min / MainThread dump 份数 1
+末个 marker 读数: 13:23:40 stalls=21 blocked_total=47.7 s（当日累计）=> 13:23:40 之后到 13:40:08 共 16.5 min 无新停摆报告（单样本断言，按 r96 只作旁证）
+同窗那 1 份 dump (13:23:40, lag 2.03 s) 的链仍是 #451 = spot_grid_strategy.py:943 -> :1053 -> :976 -> :956 -> okx_client.py:1233
+  => 装载前该链照旧复现（引擎仍 9486b01）；装载后同一判据若仍出份数即 #451 未生效，须按 §普查 的两把尺复算。
+  注: 上一版这里我写的是「份数 0」= 错的，dump 分栏重算后是 1 份；r102 的「72 min 9 份」同样被这次重算更新成「95 min 10 份」。
+结论: 背书窗停摆密度(0.54/10min) 低于无回归空档(0.94/10min) => BelowNormal + #425 子进程逐棵降级这轮没有把循环压出可测差异；
+      不得据此声称「回归对实盘零影响」：窗内仍有 1 份 dump，样本只有 18.5 min，且 B/C 两窗密度差(0.94 vs 0.54)在 n=1~2 的水平上不构成结论。

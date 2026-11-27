@@ -482,3 +482,25 @@ r100（`67ed01f`＝#450＋#431）与 r101（`6d212e9`＝#449＋#446）与 r102 �
 #434 长尾 ＞ #442 ＞ ⑧ 运营者面：**#448 今日 1,329 条告警＝no_channel_configured 1,293＋logged_only 36，
 真投递 0 条，其中 CRITICAL 222／ERROR 105 一条也没到人手里**；w32tm 提权 →
 `refresh_measured_skew(proxy="http://127.0.0.1:7897")`；注资后风险面复测（#250／L0 判据）。
+
+### 13.7 定稿背书＋背书窗停摆密度
+
+`scripts/ops/run_regression_lowprio.ps1` 于 13:21:37 起跑（BelowNormal，#425 的子进程逐棵降级轮询开着），
+**7822 passed／0 failed／960.33 s**，原件 `docs/ops/_regression_20261127_132137.txt` 三件（`.txt`／`.txt.err` 0 B／
+`.mutation-marker`）入库 `0e36c4d`。三件套：guard `check --marker` **CLEAN rc=0**（起点 commit `ab6cbd2`／
+file_count 1,191）；自跑 `git ls-files *.py` 反查 **1,190** 个跟踪 `.py` 里晚于 STAMP **0 个**；
+`complexity_baseline.json` mtime 12:43:15 早于 STAMP；`git diff ab6cbd2..HEAD` 空 ⇒ 被测树逐字节＝`ab6cbd2`。
+
+按 r96 的口径，「回归窗有没有把循环压停」只能拿**密度 vs 背景密度**说，不能拿单样本说：
+
+| 窗 | 长度 | 停摆行 | blocked_total 增量 | max lag | 密度（次／10 min） | MainThread dump 份数 |
+|---|---|---|---|---|---|---|
+| B 无回归空档 13:00:10–13:21:30 | 21.3 min | 2 | +4.7 s | 2.69 s | 0.94 | 0 |
+| C 背书窗 13:21:37–13:40:08 | 18.5 min | 1 | +2.1 s | 2.03 s | 0.54 | **1** |
+
+C 窗内那 1 份 dump（13:23:40，lag 2.03 s）的链**仍是 #451**：`spot_grid_strategy.py:943 → :1053 → :976 → :956 →
+okx_client.py:1233`＝装载前照旧复现（引擎仍 `9486b01`）。**这同时就是装载后的判据**：装载 `ab6cbd2` 之后同一
+判据若还出现该链的份数，即为「卸载没生效」，须按两把尺复算而不是只看秒数。
+
+两处自我更正一并写进原件：①我一度把 C 窗写成「份数 0」，按线程分栏重算后是 **1 份**；②本文件 §13.1 的
+「95 min 10 份」是对 §13.2 那句「72 min 9 份」的更新——同一个探针跑两次得到不同数字不是抖动，是窗在长。

@@ -291,3 +291,90 @@ FAIL 简写引用 1 处（既无法打开，门禁也无法证明其存在；r71
 ### 11.6 队列（r100 之后）
 
 **装载 r100 件**（须运营者确认重启链；应见＝关闸打印值变 `timeout=20.0s`、关闸频次从 28.8 次/h 掉到个位数）＞ **#449**（单位对齐＋升级面，红证：SUI −7.6% 不得触发「>50%」）＞ **#446**（扇出是否覆盖 SPOT）＞ **#434 长尾＋#443＋#444＋#445＋#451＋#452**（调用点卸载一批）＞ **#424** ＞ **#426＋#432** ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ 未知码重投收紧 ＞ 旧队列。⑧ 运营者：w32tm 提权链 → `refresh_measured_skew(proxy=…)`；**#448 需配告警通道**；注资后风险面另开一轮。
+
+---
+
+## 十二、第 101 轮（r101）：#449 单位对齐 ＋ #446 断连扇出补上现货腿
+
+### 12.1 先把 r100 收口：定稿背书 7768 passed
+
+`docs/ops/_regression_20261127_122415.txt`＝**7768 passed／0 failed／867.66 s**，起点 `393ae54`。三件套：
+`py_mutation_guard check --marker docs/ops/_regression_20261127_122415.txt.mutation-marker` → CLEAN rc=0；
+`git ls-files *.py` 反查跟踪 `.py` 晚于 STAMP（12:24:16）＝**0**；`.err` 0 B；`git diff 393ae54..HEAD` 仅 docs。
+原件入库两件：`7173f4a`（定稿）＋`aef34be`（首跑判红那次的 `.err` 与 marker）。
+
+### 12.2 #449：尺子错在两个数量级上
+
+告警文本与阈值各说各话，供数链四段全是实盘代码：
+
+| 段 | 位置 | 口径 |
+|---|---|---|
+| 出生 | `dashboard/engine.py:815` | `upl/(margin if margin>0 else notional…)*100` ⇒ 百分数 |
+| 透出 | `dashboard/engine.py:877` | `get_position_distribution().positions[].pnl_pct` 原样 |
+| 采集 | `eval/alert_evaluator.py:315/320` | `abs(pnl_pct)` 取最大 ⇒ `position_loss_pct` 仍是百分数 |
+| 判定 | `monitoring/alert_registry.py:270` | `threshold=0.5, gte, description="单仓位亏损超过 50%"` |
+
+⇒ 浮亏 ≥0.5% 就报「超过 50%」。今日实测（`data/alert_delivery.jsonl`）：**131 条**
+`ALERT_POSITION_LOSS_WARNING`，`value` 0.60–8.81（95 个不同值、中位 2.69），`threshold` 恒 0.5，
+**无一 ≥50**；稳定 11 条/小时＝300 s 冷却的封顶速率；121 条已升 CRITICAL（升级窗 3600 s/≥3 次
+的必然结果）；131 条 delivery 全是 `no_channel_configured`＝#448 那条运营者面。
+
+修法只动阈值侧 0.5→50.0：供数是 dashboard 持仓表共用的百分数字段，动它要连带动前端，
+而本规则是这条链上唯一按小数写阈值的。3x 杠杆下 50.0 ≈ 16.7% 价格逆行 ⇒ 规则仍在可达区间，
+只是定位从「有点亏」变成「接近强平」——这与 `margin_call_warning`（小数口径、`engine.py:459`
+的 `(equity-used_margin)/equity`）的分工更合理。`actions` 保持 `["notify_admin"]`，不接任何暂停动作。
+抑制面＝今日 131/131 条不再触发（削弱类，已签）。
+
+### 12.3 #446：断连恢复的撤单扇出看不见现货腿
+
+`core/okx_client.py:551` 裸调 `self.get_orders()`，而 `get_orders(self, inst_type="SWAP")`（`:2673`）
+经 `get_orders_checked`（`:2659`）把 `instType` 直接拼进 `/api/v5/trade/orders-pending`。
+全仓没有任何生产代码按 SPOT 查普通挂单（现货侧只有 `fills-history?instType=SPOT`）。
+
+| 量 | 今日实测 |
+|---|---|
+| `data/orders.db:orders` 今日 | 231 笔，其中前缀 `okxqtspot` **82 笔**（76 rejected／4 filled／2 cancelled） |
+| 交易所 `orders-history?instType=SPOT` | 11 笔，全部 `okxqt…` ⇒ 确属本系统所下 |
+| 真实存活的现货限价单 | 6 笔，存活 **26.5–322.2 s**（合计 958 s ≈ 全天 2.1%） |
+| `[DISCONNECT-CANCEL]`／`[NETWORK-RECOVERED]` | 31 次／35 次 ⇒ 单次恢复撞到存活现货挂单的先验 ≈2% |
+| 12:31 只读探针 | pending SWAP=0、SPOT=0 ⇒ **本窗 0 命中，不得记「已通过」** |
+
+改法＝两腿显式枚举并按 ordId 去重；`is_own_order`（`okxqt` 前缀）与「不撤 algo 条件单」一字未动，
+扇出已在 `asyncio.to_thread` 里（#441，已装载），多的一次 REST 按 #397 中位 2.08 s 计不占事件循环。
+
+### 12.4 红证与回归
+
+改前红证跑在 `git worktree add -f ../_r101red HEAD`（HEAD=`393ae54`）里，生产树全程未动：
+
+| 文件 | 未修树 | 修后 |
+|---|---|---|
+| `tests/unit/test_r101_position_loss_units.py` | 10 failed／12 passed | 22 passed |
+| `tests/unit/test_r101_disconnect_cancel_covers_spot.py` | 3 failed／5 passed | 8 passed |
+| 两文件合计 | 13 failed／17 passed | **30 passed** |
+
+定向回归 `-k "alert or disconnect or cancel or ownership or mutation"`＝**438 passed／0 failed**；
+`scripts/ops/order_mutation_audit.py` rc=0（有结论 62／待处置 0）；`blocking_rest_guard` PASS（存量 8）；
+`dependency_guard` PASS；复杂度基线第三次 `--update` 重锚（+6 LOC，`core/okx_client.py` 3708→3714）。
+
+### 12.5 新登记 #453／#454（同一条根，另两个出口）
+
+- **#453** `orchestration/scheduler/_monitoring.py:378`：悬单清理用 `get_orders()` 判断「订单是否仍在交易所活跃」，
+  现货腿失明 ⇒ 现货孤儿单被判「已不在」而**永不撤销**，这是 fail-open 方向。
+- **#454** `kernel/enterprise_sync.py:813`：活跃实体集合同样只见 SWAP ⇒ 现货挂单在同步侧不进集合。
+
+两处与 #446 同根不同出口，都涉及撤单/处置范围，须各自红证＋签字，不并入本轮。
+
+### 12.6 我自己取证脚本的一处失真
+
+先前那句「boot 窗 0 条停摆」是假的：`logs/main_stderr_20261127.log` 行首带 ANSI 色码，
+`l[11:19]` 取到的不是时间。剥色码后：boot 窗 11:40:41–12:33:12 停摆报告 **15 次**，
+`stalls=15／blocked_total=34.7 s`（max lag 3.00 s／中位 2.11 s）＝窗内 52.5 min 阻塞 1.1%。
+`_cancel_all_orders_after_disconnect` 栈命中 0、`NETWORK-DOWN` 0（装载正证仍成立），
+`patrol_api_failed` 32 次＝#450 未装载的预期值。
+
+### 12.7 队列（r101 之后）
+
+**装载 r100＋r101（`6d212e9`，同一次 boot；须运营者确认重启链）**＞ #434 长尾＋#443＋#444＋#445＋#451＋#452
+（调用点卸载批）＞ #424 ＞ #426＋#432 ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞
+**#453＋#454（新，须签字）** ＞ #442 ＞ ⑧ 运营者面：#448 告警通道未配置（今日 131 条 `no_channel_configured`）、
+w32tm 提权 → `refresh_measured_skew(proxy=...)`、注资后风险面复测。

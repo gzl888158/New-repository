@@ -504,3 +504,93 @@ okx_client.py:1233`＝装载前照旧复现（引擎仍 `9486b01`）。**这同�
 
 两处自我更正一并写进原件：①我一度把 C 窗写成「份数 0」，按线程分栏重算后是 **1 份**；②本文件 §13.1 的
 「95 min 10 份」是对 §13.2 那句「72 min 9 份」的更新——同一个探针跑两次得到不同数字不是抖动，是窗在长。
+
+---
+
+## 十四、r102 装载与装载后观察窗（13:41–13:5x）
+
+### 14.1 链与正证
+
+链序＝备份→停栈→轮转→启动，全部只用既有脚本，未手补任何委托：
+
+| 时刻 | 动作 | 读数 |
+|---|---|---|
+| 13:41:17 | `backup_state.py --label pre_restart_r102` | VERIFY OK：trading.db 92,393,472 B／orders.db 11,116,544 B 均 `integrity=ok`／json 51 份 → `backup/pre_restart_r102_20261127_134117` |
+| 13:42:57 | `stop.py` | **[0/4] 停栈前在途单普查：0 笔（干净）**；通知 6 进程，2 个未在 10 s 内退出 → 强杀 2 → 残留 0；8080 释放；lock／heartbeat／startup_status 清理 |
+| 13:43:54 | `rotate_contaminated_ledgers.py` | `SUMMARY: ok rotated=2 skipped=0`（risk_events.jsonl、notification_log.jsonl） |
+| 13:44:23 | `start.py` | `[3/5] Git 提交: c8a908b`／14 个策略／watchdog 65544／引擎 70764(stub)→**88804**／dashboard 93268→82272／总耗时 14 s |
+
+正证仍是**两把尺**，缺一不可：
+
+```
+git merge-base --is-ancestor ab6cbd2 c8a908b -> rc=0   （r102 九站点）
+git merge-base --is-ancestor 1184c2a c8a908b -> rc=0   （r101 #449＋#446）
+git merge-base --is-ancestor 393ae54 c8a908b -> rc=0   （r100 #450＋#431）
+```
+
+第二把是**行号尺**——boot 窗 13:44:35 的 MainThread 帧打在 `orchestration/scheduler/_config_builder.py:283`，
+而同一条语句 `account_info = future.result(timeout=10)` 在旧件 `9486b01` 位于 `:271`（`def _init_accounting_and_alerting`
+由 237 → 249）。同一个进程里的行号只可能来自磁盘上那份新文件，所以这条比 `matches_head` 硬。
+**但 #451 的站点不能用行号判**：`strategies/spot_grid_strategy.py:1053` 在两个 commit 里**同号不同文**
+（旧＝`avg_price, unreconciled = self._reconcile_entry_price(...)`，新＝`await asyncio.to_thread(...)`），
+号没挪、文变了。所以那一处的判据只能是「同一条链不再出现在 MainThread」。
+
+### 14.2 观察窗（9.3 min，13:44:32–13:53:51，原件 `docs/ops/_r102b_load_and_window.txt`）
+
+| 判据 | 装载前 | 装载窗 | 读法 |
+|---|---|---|---|
+| MainThread dump（含 `_reconcile_entry_price` 链） | 95 min 内 8 份 | **0 份**（boot 窗 2 份全是启动帧：`main.py:413 <module>`、`strategy_manager.py:414 _run_stress_gate`） | **#451 成立** |
+| 该站点是否有样本 | ≈110 s 节拍 | `reconciled entry price from fills` **5 次**（13:45:54／13:47:42／13:49:48／13:51:39／13:53:37） | 不是「0 样本冒充通过」（r92 教训） |
+| 停摆行 | boot 窗 20 条／+43.6 s | 16 条／+30.9 s，**全部落在启动 53 s 内**，启动期后 0 条 | 归＝import＋策略初始化，非稳态付账 |
+| `patrol I/O timed out`／`patrol_api_failed` | 全天 572／412 | **0／0**，gate CLOSED 0 次（全天 285／OPENED 250） | 慢巡检样本 0.546–3.641 s，均在 20 s 预算内 |
+| `timeout=20.0s` 打印 | 全天 273 条全是 `10.0` | **0 条**（因为一次都没超时） | ⚠ 「运行时已用 20 s」本窗**没读到**，只有静态面：`execution/order_persistence.py:1000` 读 `config["execution"]["patrol_api_timeout"]`＝`config.yaml:66` 的 20。等下一次超时打印再收，**不得记已通过** |
+| `ALERT_POSITION_LOSS_*` | 全天 145 条（末条 13:41:09＝旧件） | **0 条** | **#449 成立**（本窗有仓位、有亏损读数，只是不再跨错阈） |
+| DISCONNECT／NETWORK-RECOVERED 扇出 | 全天 25／28 | **0 条** | ⚠ **#446 无断连样本＝不记通过**；只记旁证：13:54 只读探针两腿 `orders-pending` SPOT 0／SWAP 0 |
+| `conditional_orders.json` vs 交易所 | — | 13 条 ↔ `orders-algo-pending` 13 条 `state=live`，**ordId 一一对应** | 重启既未造账外委托也未碰他方委托（#135 镜像原则） |
+
+### 14.3 新登记 #461（资金安全级）：现货止盈／止损被 ghost 门全数挡死
+
+装载窗里最值钱的一条不是「我的改动生效了」，而是**顺手撞见的实盘阻塞**：
+
+```
+13:54:49  _executor.py:1912  P10 ghost position skip: ETH-USDT close signal from spot_grid
+                              but no exchange position found, skipping order
+13:54:49  _executor.py:1921  Ghost position cleanup failed: SQLiteStorage object has no attribute delete_open_record
+orders.db 13:54:24           ETH-USDT sell 1742.21 x 0.027642 status=rejected reject_reason=failed exchange_order_id=NULL
+```
+
+今日实测：`P10 ghost position skip` **118 条**＝ETH-USDT 115／SUI-USDT-SWAP 3，首现 **00:06:47**，装载窗内仍 **5 条**；
+`data/orders.db` 今日 ETH-USDT sell `rejected` **115 条、`exchange_order_id` 全 NULL**＝交易所侧从未受理，数量恒 0.027642。
+
+只读 GET 把「是不是幻影」问清了：
+
+- `/api/v5/account/balance?ccy=ETH,…` → **ETH eq=0.0276424548、avail=0.0276424548、frozen=0**（≈48.1 USDT 真金，USDT eq 117.62）；
+- `/api/v5/account/positions` → 只有 2 行，全是 SWAP（XRP −0.32／ETH +0.04），**没有 ETH-USDT 现货行**。
+
+⇒ 根因不在「持仓是假的」，而在**门用的那把尺结构上看不见现货**：`core/okx_client.py:1948-1967 get_positions_checked`
+只打衍生品端点，`_executor.py:1886-1913` 拿它的空结果判 ghost，`:1923` 直接拒单。而**止盈（`spot_grid_strategy.py:1090`）
+与软件止损（`:1098`）共用同一条 `_close_position:1100-1138`** ⇒ 这个仓位唯一的两条出口都在交易所受理之前被挡掉，
+**引擎活着也出不去**；再叠 #459（`delete_open_record` 不存在，本地账清不掉，boot 窗 5 次）与 `:1132-1138` 的无条件
+`del _active_positions`＋`_build_grid` ⇒ ≈110 s 一次死循环。与 #399（现货无交易所侧接管，algo 单 13 条全是 SWAP）叠加
+＝现货 $48 名义处于「无保护且不可平仓」。
+
+**修法方向（下轮，须红证＋签字）**＝现货腿改读 `kernel/spot_holdings.py:57-104` 的现金余额真值，读失败 **fail-closed 保持 skip**，
+SWAP 腿判据一字不动——它是收窄一个「防误卖」护栏，判据必须同时钉住「余额读不到时仍然 skip」。
+附带记录：日志把异常渲染成 `str(e)`，`AttributeError` 一词全天 **0 次**＝异常类型在举证面丢失（#223 同族）。
+
+### 14.4 新登记 #462 ＋ #404 更正
+
+- **#462（举证面）**：这 115 条拒绝**没有一条**进 `order_attempts`（该表今日 ETH-USDT 只 20 行、最近 13:07:03），
+  而漏斗 `[FUNNEL] pass strategy=spot_grid` 全天 **126 条** ⇒ 「pass」与「orders.db rejected」之间的黑洞正是 ghost 门。
+  `scripts/export_evidence.py` 的 dossier 因此会漏掉整段出不了货的成交链（#401 同族）。
+- **#404 更正**：先前写的「`spot_grid_strategy.py` 里没有任何漏斗写点」只在**网格挂单**那一侧成立——
+  平仓腿确实过 `signal_processor`（现场 13:46:47.414 `_route_signal:1796 Routing signal: spot_grid_take_profit`，
+  同秒 `[FUNNEL] pass symbol=ETH-USDT strategy=spot_grid direction=short`）。下一轮再用「漏斗 0 条」当证据前，
+  必须先分清问的是挂单还是平仓。
+
+### 14.5 队列变更
+
+**#461 插到队列头**（在 #424 之前）：它不是性能项，是「已投入的钱出不来」，按优先级（实盘资金安全＞稳定性＞收益＞功能）
+压过一切举证面与循环卸载长尾。其余次序不变：#461 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞
+#398 ＞ #419 ＞ #453＋#454（须签字）＞ #460／#459（须红证＋签字，#459 现为 #461 的前置）＞ #455（须先定接缝）＞
+#434 长尾 ＞ #442 ＞ ⑧ 运营者面（#448 今日 boot 窗内仍有 15 条 `no_channel_configured`⇒真投递仍 0、w32tm 提权、注资后风险面复测）。

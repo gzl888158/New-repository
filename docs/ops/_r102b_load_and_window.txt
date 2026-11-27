@@ -1,0 +1,119 @@
+# r102 装载链＋装载后观察窗取证（boot 件 c8a908b／engine pid 88804／窗 13:44:32–13:54:59）
+# 探针: E:/新建文件夹/_tmp_r102b_probe.py、_tmp_r102b_client_probe.py、_tmp_r102b_bal2.py、_tmp_r102b_evidence.py（本轮临时件，永不入库）
+# 数据源: logs/trading_2026-11-27.log（剥 ANSI）＋ data/alert_delivery.jsonl ＋ data/trading.db:order_attempts ＋ data/orders.db ＋ 交易所只读 GET
+
+## 1. 装载链（时刻取自各脚本自身输出，链序＝备份→停栈→轮转→启动）
+  13:41:17 backup_state.py --label pre_restart_r102 -> VERIFY OK
+           backup/pre_restart_r102_20261127_134117：trading.db 92,393,472 B integrity=ok／orders.db 11,116,544 B integrity=ok／json files=51
+  13:42:57 stop.py: [0/4] 停栈前在途单普查：0 笔（干净）；通知 6 进程退出，2 个未在 10 s 内退出 -> 强杀 2 -> 残留 0；
+           端口 8080 已释放；app.lock／heartbeat.json／startup_status.json 已清理；六个已知 PID 事后逐一复核全部 dead
+  13:43:54 rotate_contaminated_ledgers.py: SUMMARY ok rotated=2 skipped=0（risk_events.jsonl、notification_log.jsonl）
+           -> data/archive/ledger_pre_rotate_20261127_134354
+  13:44:23 start.py: [3/5] Git 提交: c8a908b／系统版本 v2.0.0／14 个策略；[4/5] Watchdog PID 65544、引擎 PID 70764(stub)->88804；
+           [5/5] Dashboard PID 93268->82272；总耗时 14 秒；startup_status: main_ready=true、dashboard_ready=true、elapsed 13 s
+
+## 2. 装载正证（`--is-ancestor` ＋ 行号尺，两把都要）
+  git merge-base --is-ancestor ab6cbd2 c8a908b -> rc=0 （r102 九站点）
+  git merge-base --is-ancestor 1184c2a c8a908b -> rc=0 （r101 #449＋#446）
+  git merge-base --is-ancestor 393ae54 c8a908b -> rc=0 （r100 #450＋#431）
+  boot 件本身: c8a908bfa6f2aa633f5680ad0b649232d59fa717 13:41:13 docs(ops): r102 收口——背书 7822 passed／960.33 s 入台账＋日报 §13.7 背书窗密度
+
+  data/boot_fingerprint.json:
+    {
+      "commit": "c8a908b",
+      "role": "engine",
+      "pid": 88804,
+      "epoch": 1795758272.444266,
+      "recorded_at": "2026-11-27T13:44:32",
+      "python": "3.12.4",
+      "writer": "utils/boot_fingerprint.write_boot_fingerprint",
+      "tree_clean": true,
+      "tree_digest": "clean",
+      "dirty_count": 0,
+      "dirty_py": [],
+      "dirty_py_truncated": 0,
+      "config_dirty": [],
+
+  行号尺（同一语句在两个 commit 的行号差＝盘上执行的是新件的直接证据，不是 matches_head）:
+    _config_builder.py @ 9486b01（文件 1475 行）: 271=account_info = future.result(timeout=10)  # 10秒超时
+                                     283=self.alert_manager = AlertManager(self.config)
+    _config_builder.py @ c8a908b（文件 1487 行）: 271=self._profit_lock_db_path = self.config.get("sqlite", {}).get("db_path", "./data/tradi
+                                     283=account_info = future.result(timeout=10)  # 10秒超时
+    spot_grid_strategy.py:1053 @ 9486b01 = avg_price, unreconciled = self._reconcile_entry_price(symbol, holdings, current_price)
+    spot_grid_strategy.py:1053 @ c8a908b = avg_price, unreconciled = await asyncio.to_thread(self._reconcile_entry_price, symbol, holdings, c
+    实测 boot 窗 dump 帧 = _config_builder.py:283（旧件该行是 alert_manager，旧帧在 :271）⇒ 装载成立；
+    #451 站点 1053 两件同号不同文（旧＝同步调用、新＝await asyncio.to_thread），故该站点不能用行号区分，只能用「链不再出现在 MainThread」区分。
+
+## 3. 观察窗读数（窗 13:44:32–13:55:00＝10.5 min）
+  MainThread dump：全天 106 份，boot 窗 2 份
+    13:44:35  main.py:413:<module> <- main.py:395:main <- _scheduler.py:37:__init__ <- _config_builder.py:283:_init_accounting_and_alerting
+    13:45:05  main.py:413:<module> <- main.py:400:main <- _scheduler.py:153:start <- strategy_manager.py:1050:start_all <- strategy_manager.py:710:start_strategy <- strategy_manager.py:365:check_prelaunch_gate <- strategy_manager.py:414:_run_stress_gate
+  **#451 判据**：boot 窗内含 `_reconcile_entry_price`/`_fetch_recent_fills_from_okx` 的 MainThread 帧＝0 份（装载前同一判据 95 min 窗内 8 份）
+  停摆行：全天 225 条，boot 窗 16 条，全部落在 13:44:35–13:45:28（启动期，log 末 13:55:00）；启动期之后再无停摆行
+    boot 窗 blocked_total 增量 30.9 s／max lag 2.55 s ⇒ 归因为启动 import＋策略初始化（main.py:413 <module>、strategy_manager:414 _run_stress_gate），非稳态付账
+  #451 站点是否有样本（不得用「0 样本」充数）：boot 窗 `reconciled entry price from fills` 5 次 @ 13:45:54, 13:47:42, 13:49:48, 13:51:39, 13:53:37，≈110 s 节拍照旧
+  #431／#450：boot 窗 `timed out`／`patrol_api_failed` 行 0 条、trading gate CLOSED 0 次（全天 CLOSED 285／OPENED 250）；
+           boot 窗慢巡检样本 13:45:31 op=fetch_open_orders run=2.172s, 13:45:43 op=fetch_open_orders run=3.641s, 13:45:53 op=fetch_open_orders run=0.922s, 13:45:59 op=fetch_open_orders run=2.141s, 13:46:04 op=fetch_open_orders run=0.546s, 13:46:08 op=fetch_open_orders run=0.688s＝全部落在 20 s 预算内（`queue=` 恒 0 ⇒ 执行器不排队，与 r96 归因一致）。
+           **注意**：boot 窗内没有一条 `timeout=` 打印（因为一次都没超时），故「运行时已用 20.0s」本窗**未被直接读到**，不得记已通过；
+           静态面＝execution/order_persistence.py:1000 读 config["execution"]["patrol_api_timeout"]＝config.yaml:66 的 20，出现下一次超时时才会打印 20.0s
+  #449：boot 窗 POSITION_LOSS 类告警 0 条（全天 jsonl `ALERT_POSITION_LOSS_WARNING` 145 条，末条 13:41:09）
+  #446：boot 窗 DISCONNECT/NETWORK-RECOVERED 0 条＝**无断连样本，不得记已通过**；改后代码（SWAP/SPOT 显式枚举＋ordId 去重）已在盘上
+
+### 3.1 boot 窗巡检/告警明细
+  gate 13:44:59 OPENED [order_persistence] trading gate OPENED
+  boot 窗告警 25 条：类型 [('LOG_CRITICAL', 9), ('agi_alert_action', 3), ('SYSTEM_API_LATENCY_WARNING', 2), ('reconciliation_mismatch', 2), ('TRADE_SIGNAL', 2), ('SYSTEM_API_LATENCY_CRITICAL', 1), ('ALERT_LOW_WIN_RATE', 1), ('ALERT_LOW_PROFIT_FACTOR', 1)]／投递 [('no_channel_configured', 16), ('logged_only', 9)]
+  全日告警面（#448 仍未配通道）：boot 窗内 16 条 no_channel_configured ⇒ 真投递仍为 0
+
+## 4. 新登记 #461（资金安全级，实测）：现货持币被 ghost 门判成幻影 ⇒ 止盈卖单从未到达交易所
+  `P10 ghost position skip` 全天 118 条：ETH-USDT 115／SUI-USDT-SWAP 3；首现 00:06:47，末次 13:54:49；**装载窗内 5 条**（＝装载没改变它，本轮不修）
+    boot 窗样本 13:50:49 P10 ghost position skip: ETH-USDT close signal from spot_grid but no exchange position found, skipping order
+    boot 窗样本 13:52:59 P10 ghost position skip: ETH-USDT close signal from spot_grid but no exchange position found, skipping order
+    boot 窗样本 13:54:49 P10 ghost position skip: ETH-USDT close signal from spot_grid but no exchange position found, skipping order
+  **#459 装载窗复现**：`Ghost position cleanup failed` 全天 123 条、boot 窗 5 条，判词原文：Ghost position cleanup failed: 'SQLiteStorage' object has no attribute 'delete_open_record'
+  （注：`AttributeError` 这个词在日志里出现 0 次——判词把异常渲染成 `: <str(e)>`，丢失了异常类型，举证面同族缺陷）
+  data/orders.db（**只算今日**，create_time≥00:00）：ETH-USDT sell rejected 115 条，其中 exchange_order_id IS NULL 115 条（＝交易所侧从未受理）；首末 10:24:53 / 13:54:24；reject_reason [('failed', 115), ('', 1)]
+    最近样本 13:54:24 rejected px=1742.21 qty=0.027642 reject_reason='failed' filled=0.0
+    最近样本 13:52:50 rejected px=1741.37 qty=0.027642 reject_reason='failed' filled=0.0
+    最近样本 13:50:41 rejected px=1742.01 qty=0.027642 reject_reason='failed' filled=0.0
+  **#462（举证面）**：同一批被拒**没有一条**进 order_attempts——该表今日 ETH-USDT 只有 20 行、最近 2026-11-27T13:07:03；
+           而漏斗 [FUNNEL] pass strategy=spot_grid 全天 126 条 ⇒ 「pass」与「orders.db rejected」之间的黑洞正是 ghost 门（#401 同族）。
+  **#404 更正**：漏斗对 spot_grid 并非零可见——全天 pass 126／reject 41；缺写点的是**网格挂单**那一侧，止盈平仓走 services.signal_processor（现场 13:46:47.414 `_route_signal:1796 Routing signal: spot_grid_take_profit`）。
+  交易所只读实测（一次性 GET，无任何写操作；输出逐行照抄，凭据只从 .env 读、不打印）：
+    == /api/v5/account/balance?ccy=ETH,USDT,XRP,SUI code 0 rows 1
+    {"upl": ""}
+    == /api/v5/account/positions code 0 rows 2
+    {"availPos": "", "ccy": "USDT", "instId": "XRP-USDT-SWAP", "instType": "SWAP", "last": "0.9696", "margin": "6.16668", "pos": "-0.32", "posSide": "net", "upl": "-0.1905999999999999"}
+    {"availPos": "", "ccy": "USDT", "instId": "ETH-USDT-SWAP", "instType": "SWAP", "last": "1741.41", "margin": "1.38824", "pos": "0.04", "posSide": "net", "upl": "0.0242799999999997"}
+    == /api/v5/trade/orders-pending?instType=SPOT&limit=20 code 0 rows 0
+    == /api/v5/trade/orders-pending?instType=SWAP&limit=20 code 0 rows 0
+    acct eq None ccy None
+    USDT eq 117.62027972695267 avail 110.22383972695268 frozen 7.396440000000003 loan None
+    ETH eq 0.0276424548 avail 0.0276424548 frozen 0 loan None
+    XRP eq 6.744600001889666 avail 6.744600001889666 frozen 0 loan None
+    SUI eq 0.000004 avail 0.000004 frozen 0 loan None
+    algo-conditional pending rows 13
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135755116274495489
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135754777609613313
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135754442065293313
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135680769585295361
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135680473467432961
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135680033333948417
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135679964782243841
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135614599372976129
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135614187223887873
+    XRP-USDT-SWAP buy conditional 0.01 None live  4135613618241384449
+    ETH-USDT-SWAP sell conditional 0.01 None live  4135399732527476737
+    ETH-USDT-SWAP sell conditional 0.04 None live  4135399285314007041
+    ETH-USDT-SWAP sell conditional 0.08 None live  4135398836959686657
+      ⇒ 重启**没有**产生账外委托，也没有碰他方委托（#135 镜像原则）；现货腿交易所侧保护＝0（ETH-USDT 无任何 algo/conditional）
+  根因链：core/okx_client.py:1948-1967 get_positions_checked 只打 /api/v5/account/positions（衍生品端点）→ 现货恒空 →
+           execution/order_executor/_executor.py:1886-1913 把它当「交易所无持仓」→ :1923 _reject_order_async(status=failed) →
+           #459 delete_open_record AttributeError 让本地账清不掉 → spot_grid_strategy.py:1053 每 ≈110 s 重新对账、重新止盈、再被拒
+  危害：该仓位**唯一**的出口就是这条被拒的路径——止盈（:1090）与软件止损（:1098 `_close_position`）共用同一条 close（:1100-1138），两条腿都在交易所受理之前就被 ghost 门挡掉 ⇒ 引擎活着也出不去；
+           与 #399（现货无交易所侧接管）叠加＝现货 $48 名义处于「无保护且不可平仓」状态。修法（须红证＋签字）＝现货腿改读
+           kernel/spot_holdings.py:57-104 的现金余额真值，读失败 fail-closed 保持 skip；swap 腿判据不动。
+
+## 5. 装载后仍在跑的其它面（只报不判）
+  13:46:45 九条 `#129 正解A: 豁免 … 连续 2 次经交易所确认无持仓`＝豁免发布按设计工作（8 个 symbol），LOG_CRITICAL/logged_only；
+  13:44:49 SYSTEM_API_LATENCY_CRITICAL avg 9976 ms／13:46:55 slow patrol run=4.297 s＝外部 REST 延迟仍未变（#397 归因不变，非本轮功劳也非本轮回归）；
+  13:46:04 core.position_manager:_sync_positions:597 TimeoutError／13:47:08 _check_account_risk:882 TimeoutError＝同族外部超时，未触发关闸。

@@ -6,6 +6,12 @@
 
 改前必红：实现前 `OrderStartupSynchronizer` 没有 `_patrol_api_timeout` 属性，
 且 `_patrol_once` 的 fetch 超时用的是 `_exchange_api_timeout`。
+
+⚠ #450 更正：本文件原来直接喂**根形** config（`{"execution": {...}}`）给
+`OrderPatrolService`，而生产喂的是 `order_persistence` 子字典——夹具形状与生产不符，
+于是「15.0 生效」在门禁里恒绿、实盘却恒用 10.0。现改走装配函数 `_config_builder
+.build_order_persistence_config`，形状与 `_config_builder.py:375` 一致。
+端到端的送达证明在 `test_r100_patrol_timeout_reaches_config.py`。
 """
 import asyncio
 
@@ -13,6 +19,7 @@ import pytest
 
 import execution.order_persistence as op
 from execution.order_persistence import OrderPatrolService
+from orchestration.scheduler._config_builder import build_order_persistence_config
 
 
 class _Store:
@@ -20,7 +27,9 @@ class _Store:
         self.get_open_orders = lambda: []
 
 
-def _make(config=None):
+def _make(root_config=None):
+    """按生产形状造 config：根 config → 装配函数 → 巡检实例。"""
+    config = build_order_persistence_config(root_config or {})
     return OrderPatrolService(_Store(), op.TradingGate(), object(), config=config)
 
 

@@ -166,6 +166,18 @@ from app.services.adaptive_learning import (
     MetaLearner,
 )
 
+def build_order_persistence_config(root_config):
+    """装配巡检/启动同步的 config —— 必须带上 `execution` 段（#450）。
+
+    两个类的 `__init__` 按 `config["execution"]["patrol_api_timeout"]` 取超时，而这里原本
+    只递 `order_persistence` 子字典 ⇒ 取数恒空，`config.yaml` 的巡检超时旋钮从未生效。
+    """
+    root = root_config or {}
+    cfg = dict(root.get("order_persistence") or {})
+    cfg["execution"] = dict(root.get("execution") or {})
+    return cfg
+
+
 class ConfigBuilderMixin:
     """配置装配 mixin：按依赖顺序分段构建 TradingScheduler 的全部组件。"""
 
@@ -359,7 +371,7 @@ class ConfigBuilderMixin:
         logger.info("OrderStateSynchronizer initialized")
 
         # ── 重启挂单丢失修复：订单持久化 + 下单闸门 + 启动同步 + 后台巡检 ──
-        order_persistence_cfg = self.config.get("order_persistence", {})
+        order_persistence_cfg = build_order_persistence_config(self.config)
         if order_persistence_cfg.get("enabled", True):
             order_db_path = order_persistence_cfg.get("db_path", "data/orders.db")
             self.order_store = OrderStore(order_db_path)

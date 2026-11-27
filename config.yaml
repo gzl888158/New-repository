@@ -63,7 +63,7 @@ execution:
     websocket_requests_per_second: 10
   reconciliation_interval: 10
   retry_attempts: 3
-  patrol_api_timeout: 15  # #62：巡检拉取挂单超时独立于 exchange_api_timeout（10s），减少 patrol_api_failed 高频关闸；风控/执行器仍用 exchange_api_timeout
+  patrol_api_timeout: 20  # #62 立此旋钮、#431 由 15 上调：今日 fetch_open_orders 慢样本 n=5,277 中位 2.12/p90 6.77/p99 15.30/max 32.42 s，15s 正卡在 p99 ⇒ ~1% 的每次调用都能撞关闸；20s 在 p99 之上、实测上界之下。#450 修好读取路径后本值才真正生效（改前实盘恒用 10.0s）。风控/执行器仍用 exchange_api_timeout
   slippage_tolerance: 0.004
   orphan_position_auto_close: false  # 2026-11-16 重启窗口临时置 false（外部 AZTEC 多单未纳管），观察期结束后回 true
   orphan_stop_loss_enabled: true

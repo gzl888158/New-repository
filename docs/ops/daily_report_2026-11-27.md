@@ -204,19 +204,79 @@
 1. **r99 首版夹具越界写实盘取证面**（已由 `94de5e1` 修）：`tests/unit/test_r99_dashboard_probe_split.py` 桩了 `STATE_FILE/probe/_spawn/push_alert` 却漏了 `LOG_FILE`，于是 `wd.run()` 的判词直接落进 `logs/ops_watchdog.log`，伪造 5 条「看板自愈」记录（**09:59:46／10:22:48／10:23:49／10:46:21／11:13:19**，判据一律 `heartbeat_age:5.0, pid:90064`、spawn pid=4242）。没有真 spawn（`_spawn` 是桩），但审计者读到会以为看门狗今天真做过 5 次看板自愈。修法＝autouse 夹具桩 `LOG_FILE`＋teardown 用 `(exists, mtime_ns, size)` 正证实盘日志没动＋一条「`_log` 现读 `LOG_FILE`」的可桩性用例（worktree 里文件不存在时也必须红，防静默空跑＝#53 家族），两道锁各自首跑红（`docs/ops/_r99c_red_fixture_bomb.txt`）。实盘日志只做**追加**更正：11:24:01 写入 `[AUDIT-NOTE r99c]` 点名那 5 条并声明真事件仍是 §七 的 09:07–09:21。
 2. **我上一段话里说错的两件事**（本轮用证据更正，不删不改口）：① 我把伪造窗口说成「11:24:47–11:25:27」，实测是 **09:59:46–11:13:19**，全部早于修复提交 `94de5e1`（11:22:47），**定稿背书窗（11:25:30–11:39:00）内 0 条伪造**＝修复有效的正证，而不是「仍在发生」；② 我猜「pytest 通过状态守卫回写污染了 `data/heartbeat.json`」，实际 `tests/conftest.py:141` 早已把 `heartbeat.json` 放进 `_NEVER_TOUCH`（2026-11-14 那次回写导致凭空强杀实盘的事故换来的规矩），现文件 `pid=73588 start_time=11:40:41 mtime=11:45:51`＝引擎自写。**结论：#447 不是一条新缺陷，而是我对一次未复核的 `ls` 输出的过度推断**，登记在此只为把「查不实的推断不得进台账」再钉一遍。
 
-### 10.7 装载后观察窗（11:40:40–11:48，只读）
+### 10.7 装载后观察窗（11:40:40–11:55:21，只读，收口）
 
 **装载正证拿到的是行号尺，不是「Git 提交」一句话**：11:47:59 那份 MainThread 栈打在 `core/okx_client.py:1233 in _make_request`。**1233 只存在于 HEAD**（旧件 `28e3cce` 的同一句在 1211／1184／1213，boot 前 50 次命中全是旧行号）⇒ 解释器加载的就是 `94de5e1` 的树，与 §10.2 的 `--is-ancestor` 互为独立两证。
 
-| 项 | 窗内实测 | 对照 |
+**普查（窗内 MainThread 栈 2 份，全打在同步 REST 上）**：11:47:59 那份是 `spot_grid_strategy.py:943 _position_monitor_loop → :1053 → :976 → :956 → okx_client:1233`（2.36 s）＝**#451**；11:55:21 那份是**同族不同调用点** `spot_grid_strategy.py:195 _get_effective_capital → spot_grid_capital.py:25 effective_capital → okx_client:2045 get_account_info → :1233`（2.70 s）＝**新登记 #452**。r97/r98 那族最大灶（`_trend_base:229`＋`_grid_order:277`＋`contribution_analyzer:233`＋`_monitoring:606`，改前 133.5 s／56 栈）boot 后 **0 命中**——按 r96 教训这只说明「窗内密度 vs 背景密度」，不外推成永久结论。
+
+| 项 | 窗内实测（14.7 min） | 对照 |
 |---|---|---|
-| 停摆 | 9 次／19.7 s（其中 8 次全在 11:40:43–11:41:11 的 boot 预热段，帧停在 `_config_builder:271 _init_accounting_and_alerting`＝一次性） | 背景＝改前件 13 次／115 min |
-| 预热段之外的唯一新栈 | `strategies/spot_grid_strategy.py:943 _position_monitor_loop → :1053 → :976 → :956 → okx_client:1233` 2.36 s ⇒ **新登记 #451** | 属 #434 调用点卸载族 |
-| 巡检关闸 | 5 次／锁死 56 s，超时打印值**全部 `timeout=10.0s`**＝#450 在新件上逐条复现 | 背景 19.6 次/h，窗内 41 次/h（n=5，不外推） |
-| 外因 | 11:35 后 `NETWORK-DOWN` **0 次**，但 `fetch_open_orders` 慢样本 n=109 中位 1.95／max 18.33 s、`run≥10s` 7 条 | 尾延迟来自代理／交易所侧，不记入装载功劳也不记入装载过错 |
-| 告警 | `below_min_notional`（#419 口径）持续出现＝预期未修；`position_loss_warning` 未再进本窗（等价于 SUI 空单 −7.6% 仍满足 #449 的 0.5 尺，须盯） | — |
+| 停摆 | 累计 `stalls=10／blocked_total=22.4 s`，其中 8 次全在 11:40:43–11:41:11 的 boot 预热段（帧停在 `_config_builder:271 _init_accounting_and_alerting`＝一次性） | 背景＝改前件 13 次／115 min |
+| 预热段之外的新栈 | 2 份：2.36 s（#451 网格持仓监控）＋2.70 s（#452 网格资金取数）＝**均属 #434 调用点卸载族，且都是 `spot_grid` 侧** | 现货网格链路是装载后剩下的主灶 |
+| 巡检关闸 | **7 次／锁死 87.0 s**（单次 10.3–18.5 s），超时打印值**全部 `timeout=10.0s`**＝#450 在新件上逐条复现 | 背景 19.6 次/h，窗内 28.8 次/h（n=7，不外推） |
+| #441 接缝 | 窗内 `NETWORK-DOWN`／`_cancel_all_orders_after_disconnect` **0 条**＝无样本，**不得记「已通过」** | 外因面代理仍在，须等下一次断连 |
+| 外因 | 11:35 后 `NETWORK-DOWN` 0 次，但 `fetch_open_orders` 慢样本 n=109 中位 1.95／max 18.33 s、`run≥10s` 7 条 | 尾延迟来自代理／交易所侧，不记入装载功劳也不记入装载过错 |
+| 告警 | `below_min_notional`（#419 口径）持续出现＝预期未修；`position_loss_warning` 未再进本窗（SUI 空单 −7.6% 在 0.5 尺下不该响＝#449 待修） | — |
 | 台账 | `polluted_not_restored` 8 个＋5 份未收口会话镜像＝#398 已知短会话误报族，非新问题 | — |
+
+**#452（新登记，未修）**：`strategies/spot_grid_strategy.py:195` 在网格下单前的资金核算里同步调 `spot_grid_capital.effective_capital()` → `get_account_info()` → 裸 `_make_request`。与 #451 同一修法（取数进 `to_thread`），**不改**任何资金判据、阈值与除算口径；这两处是窗内唯一还在循环线程上的 REST，属队列里「#434 长尾」批。
 
 ### 10.8 队列（装载 `94de5e1` 之后，且 #431／#446／#449 已获签字）
 
-**#450＋#431 同批**（先修 #450 的读取路径，让 `patrol_api_timeout` 真的生效，再在同一把尺下决定超时值；改前红证须包含「生产形 config」夹具，否则又是假绿）＞ **#449**（单位对齐＋升级面，红证：现算 SUI −7.6% 不得触发「>50%」；注意它抑制 ≈111/121 条告警＝削弱类，已签）＞ **#446**（扇出是否覆盖 SPOT＝撤单范围变化，须红证＋逐条 `okxqt` 判据不变）＞ **#434 长尾＋#443＋#444＋#445**（都是调用点卸载，可一批背书）＞ **#424**（接 `order_callback`＝改成交探测时序）＞ **#426＋#432**（`accFillSz` 写回＋`or 0`→`None`）＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ 未知码重投收紧 ＞ #431 巡检节拍放宽 ＞ 旧队列。⑧ 运营者：w32tm 提权链 → `refresh_measured_skew(proxy=…)`（盘上 skew 13,882 ms > tolerance 10,000）；**#448 需配告警通道**；注资后风险面另开一轮。
+**#450＋#431 同批**（先修 #450 的读取路径，让 `patrol_api_timeout` 真的生效，再在同一把尺下决定超时值；改前红证须包含「生产形 config」夹具，否则又是假绿）＞ **#449**（单位对齐＋升级面，红证：现算 SUI −7.6% 不得触发「>50%」；注意它抑制 ≈111/121 条告警＝削弱类，已签）＞ **#446**（扇出是否覆盖 SPOT＝撤单范围变化，须红证＋逐条 `okxqt` 判据不变）＞ **#434 长尾＋#443＋#444＋#445＋#451＋#452**（都是调用点卸载，可一批背书）＞ **#424**（接 `order_callback`＝改成交探测时序）＞ **#426＋#432**（`accFillSz` 写回＋`or 0`→`None`）＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ 未知码重投收紧 ＞ #431 巡检节拍放宽 ＞ 旧队列。⑧ 运营者：w32tm 提权链 → `refresh_measured_skew(proxy=…)`（盘上 skew 13,882 ms > tolerance 10,000）；**#448 需配告警通道**；注资后风险面另开一轮。
+
+## 十一、第 100 轮（r100）：#450＋#431 同批动工
+
+### 11.1 改前红证（生产树全程未动）
+
+红证在 `git worktree add -f ../_r100red HEAD` 里跑，且**按生产的取数形状**造 config，不再用根形夹具：
+
+```
+imported from: E:\新建文件夹\_r100red\execution\order_persistence.py
+config.yaml declares patrol_api_timeout = 15.0s
+builder-shaped config actually yields    = 10.0s
+has 'execution' key? False
+AssertionError: RED: 旋钮从未生效（#450）
+```
+
+这与观察窗里 7 次关闸逐条打印的 `timeout=10.0s` 对得上＝**缺陷在实盘可见，不是纸面推断**。
+
+### 11.2 改法与取舍
+
+`_config_builder.py:362` 递的是 `self.config["order_persistence"]` 子字典，而 `execution/order_persistence.py:999-1000` 按**根** config 取 `config["execution"][…]`⇒两处恒落默认 10.0。修法＝新增装配函数 `build_order_persistence_config(root)`，把 `execution` 段以**带命名空间的键**（`cfg["execution"] = …`）带进去，调用点 `_config_builder.py:375` 改用它，`OrderPatrolService`／`OrderStartupSynchronizer` 一次修好。
+
+- **为什么不摊平**：把 44 个 `execution` 键并进 `order_persistence` 段，等于给「同键不同义」留坑（今日交集为空纯属巧合：`{api_retry_delay, api_retry_times, db_path, enabled, patrol_interval}`）。命名空间段＝一把尺。
+- **为什么不动类里的读法**：类文档与旧用例都以 `config["execution"]` 为契约；改读法会让 `exchange_api_timeout` 这条同样失明（它今日没进 `config.yaml`，所以没人发现——这正是同一个 bug 的成因）。
+
+### 11.3 #431 取值 20 s 的依据
+
+`fetch_open_orders` 慢样本 n=5,277：中位 2.12／p90 6.77／**p99 15.30**／max 32.42 s。
+
+| 预算 | 超阈比例 | 今日推算关闸 |
+|---|---|---|
+| 10 s（实盘现状） | 4.0% | 227 次／锁死 4,647 s（11.1%） |
+| 15 s（config 原本写的） | 1.1% | ≈ 60 次／≈840 s |
+| **20 s（本轮定值）** | 0.4% | ≈ 23 次／≈320 s |
+
+15 s 正卡在 p99＝每 ~1% 的调用就能关一次闸。代价＝「拉不到挂单就关闸」的保护动作最多推迟 10 s；而巡检是**串行**的（`run_loop` 里 sleep→await），超时后 `wait_for` 抛错但工作线程仍在跑，10 s 预算更容易在 `max_workers=2` 的网络池里留孤儿线程——放宽反而减少排队。真断连另有快速失败路径（连接错误立即返回，不等 20 s）。
+
+### 11.4 顺带收掉的假绿（#442 同族）
+
+`tests/unit/test_patrol_timeout_scope.py` 原来直接喂根形 `{"execution": {...}}` 断言 15.0——形状与生产不符⇒**门禁恒绿、实盘恒 10.0**。现改走同一装配函数，断言数值不变但路径与生产一致。新文件 `test_r100_patrol_timeout_reaches_config.py` 8 条：端到端送达／一层键（`patrol_interval`／`patrol_reopen_successes`）不被破坏／装配幂等且不修改根字典／`OrderStartupSynchronizer` 同段／**「裸子字典必然失明」的契约钉**（修复前后都应绿，防止下次有人只改数值以为旋钮活着）／AST 钉调用点不许退回裸子字典／AST 钉两个巡检对象都收装配结果／旋钮值不得掉回 10.0 也不得超过实测上界量级。
+
+### 11.5 我自己的一次作废计数
+
+定向门禁我用的是一个 scratch 低优先级跑测脚本，它把 `2>&1` 当成参数传给 pytest：
+
+```
+ERROR: file or directory not found: 2>&1
+collected 0 items
+============================ no tests ran in 0.01s ============================
+```
+
+`rc=` 空＋`no tests ran` 我却按「跑过了」引用过一次「装载后门禁 144 passed」。**该数作废**：修好脚本后重跑同一批＝**119 passed／0 failed**（`docs/ops/_r100_gates_20261127_120653.txt`），另一组 patrol 相关 **41 passed**（`_r100_targeted_*.txt`）；作废原件留在 `docs/ops/_r100_badrunner_*.txt`。教训同 §10.6：**判绿前先看 collected 计数，不看 tail 有没有红字**。
+
+### 11.6 队列（r100 之后）
+
+**装载 r100 件**（须运营者确认重启链；应见＝关闸打印值变 `timeout=20.0s`、关闸频次从 28.8 次/h 掉到个位数）＞ **#449**（单位对齐＋升级面，红证：SUI −7.6% 不得触发「>50%」）＞ **#446**（扇出是否覆盖 SPOT）＞ **#434 长尾＋#443＋#444＋#445＋#451＋#452**（调用点卸载一批）＞ **#424** ＞ **#426＋#432** ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ 未知码重投收紧 ＞ 旧队列。⑧ 运营者：w32tm 提权链 → `refresh_measured_skew(proxy=…)`；**#448 需配告警通道**；注资后风险面另开一轮。

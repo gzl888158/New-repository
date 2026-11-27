@@ -1,0 +1,32 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 900.0s
+timeout method: thread
+timeout func_only: False
+collected 41 items
+
+tests\unit\test_r100_patrol_timeout_reaches_config.py ........           [ 19%]
+tests\unit\test_patrol_timeout_scope.py ...                              [ 26%]
+tests\unit\test_order_patrol_recovery.py ...............                 [ 63%]
+tests\unit\test_r92_gate_attribution_400.py ..........                   [ 87%]
+tests\unit\test_197_execution_config_extra_keys.py .....                 [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r100_patrol_timeout_reaches_config.py::test_config_yaml_patrol_timeout_reaches_the_patrol_service
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，5 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid68932_t1795745487071.json, journal_pid79888_t1795745319375.json, journal_pid85600_t1795746355947.json, journal_pid87472_t1795745380818.json, journal_pid92232_t1795749507878.json
+    warnings.warn(
+
+tests/unit/test_197_execution_config_extra_keys.py::test_execution_config_backward_compatible
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 41 passed, 3 warnings in 19.05s =======================

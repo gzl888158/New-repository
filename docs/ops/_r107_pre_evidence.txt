@@ -167,3 +167,40 @@ idle 告警文案分列新鲜/陈旧并带 `max_age_s`；metadata 同步。
 **无回归对照**（非判据，但必须报）：6/6 策略 boot 后 RUNNING；`database is locked` 0；
 `[STRESS-OPEN-BLOCK]` 计数；本引擎自下单数与 `clOrdId` 前缀全为 `okxqt`（不碰他方委托）；
 boot 停摆起数/秒数与 r106 的 2 起 5.11 s 对照（本轮无卸载，**预期不收缩**，收缩也不记功劳）。
+
+──────────────────────────────────────────────────────
+§9 17:38 盘上复读（背书跑完后再读一次，**不沿用 12:07 那份**）
+──────────────────────────────────────────────────────
+原件 `_r107_pre_evidence_run3.txt`。与 12:07 相比盘上**变了三件大事**：
+
+1. **L0 又被武装了，这次是引擎自己**：`kill_switch_state.json` `enabled=true`，
+   `enabled_by=risk_monitor:margin`，`triggered_at=17:20:20.528`，判词
+   `realtime_risk risk_margin value=1.0000 [UNKNOWN: 数据不可达、按上限保守处理，非实测值]
+   threshold=0.7000 level=emergency` ⇒ **#336 再次实盘发生**（11-25 04:38:59 之后第二次）。
+   方向是**保护性 fail-closed**（数据不可达时按上限保守处理），不是误报阈值；
+   17:20:51 起 `[FUNNEL] reject … reason=risk_gate_blocked:L0_kill_switch` 连续命中。
+   ⚠ 12:07 那份「L0 已解除」的读数**到 17:20 已失效**——再次印证「每轮/每次动作前重读」。
+2. **今日真实出单大幅增加**：`orders.db` 今日 `filled 14／cancelled 2／rejected 81`
+   （12:07 时点是 2/2/6），最近两笔 17:12:09 `SUI-USDT buy filled spot_grid`、
+   17:12:10 `ARB-USDT-SWAP buy filled grid`。sizing OK 77 条全现货、rejected 995 条全 -SWAP
+   （判词仍 100% 同文本、仍 0 入参）⇒ #475 的改前负对照在更大样本上继续成立。
+3. **#478 首次出现新鲜样本**：queued 500 中**新鲜 3 条**（最年轻 28.2 s）／陈旧 497
+   （中位 35,134.2 s），`voided_overflow` 976（12:07 是 955）⇒ L0 武装后新信号真的在入队。
+   这给装载窗判据 [4] 提供了**正样本能力**：装载后告警应说「新鲜 3 条、陈旧 497 条」，
+   而不是笼统「500 条在等」。`expired` 仍 **0**（#485 未修）。
+   条件单账本 7 条 active：**5 条 TP 全无 `placed_ts`**、2 条 SL 有 ⇒ #476 负对照扩大。
+
+**外部可达性（先查可达性再归因代码，runbook 纪律）**：
+  · 17:10 起 `TimeoutError` 密集（`position_manager._sync_positions` / `order_synchronizer`
+    full sync / reconciliation），17:10–17:38 窗内 Timeout 92／Connection 94／
+    `patrol_api_failed` 8／gate CLOSED 8。
+  · 本机普通外网正常（`https://www.baidu.com` 200／0.11 s）；代理 7897 在听（pid 87552），
+    经代理取 `www.google.com/generate_204` **204**／6.07 s ⇒ **代理本身可用**。
+  · OKX 公共端点 `GET /api/v5/public/time` 经代理：先两次 **http=000／5.0 s 失败**，
+    随后 verbose 一次成功、再连测 **6/6 200**，但耗时 **1.90／3.53／3.66／3.93／4.21／4.81 s**
+    ⇒ **可达但严重高延迟**（不是不可达）。`aws.okx.com` 返回 **530**（不用于本系统）。
+  ⇒ 归因：**外部 REST 延迟**导致账户数据间歇取不到 → `risk_margin` 饱和 1.0000 → #336 自武装。
+    **不得**记成 r106/r107 的代码缺陷，也**不得**用「放宽阈值/超时」来消警（那是削弱护栏，须签字）。
+  ⇒ 对装载的影响：此刻 L0 已武装＝开仓已停，重启的**资金面风险较低**；但 API 高延迟会让
+    boot 期权益预取更容易走 `{}` 分支（#477 的保护方向：权益留 0、不就地重取）。
+    是否此刻装载由运营者定。

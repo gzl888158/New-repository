@@ -711,11 +711,13 @@ class DecisionLoopsMixin:
                         logger.debug(f"Decision threshold adaptation error: {e}")
 
                     # ── 2. 审计链持久化（每5次循环=5分钟）──
+                    # #479：5.5 MB 同步写盘整段离开循环（#481 已把两个写者串行化）
                     persist_counter += 1
                     if persist_counter >= 5:
                         try:
-                            ide.persist_audit_chain()
+                            await asyncio.to_thread(ide.persist_audit_chain)
                             persist_counter = 0
+                            logger.debug("Audit chain persisted to disk (decision loop)")
                         except Exception as e:
                             logger.debug(f"Audit chain persist error: {e}")
 

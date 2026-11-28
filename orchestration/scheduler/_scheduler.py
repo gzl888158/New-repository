@@ -28,7 +28,8 @@ class TradingScheduler(
     AGIOrchestratorMixin,
     AuthorizationChainMixin,
 ):
-    def __init__(self, config: Dict[str, Any], boot_account_info=None):
+    def __init__(self, config: Dict[str, Any], boot_account_info=None,
+                 risk_controls_account_info=None, risk_gate_account_info=None):
         self.config = config
         self.position_manager = None
 
@@ -37,7 +38,7 @@ class TradingScheduler(
         # #471：boot 权益由 main() 在循环外预取后注入，装配阶段不再阻塞等 REST
         self._init_accounting_and_alerting(boot_account_info=boot_account_info)
 
-        self._init_risk_controls()
+        self._init_risk_controls(account_info=risk_controls_account_info)
 
         self._init_order_execution()
 
@@ -51,7 +52,7 @@ class TradingScheduler(
 
         self._init_compute_and_capital()
 
-        self._init_risk_gate_and_positions()
+        self._init_risk_gate_and_positions(account_info=risk_gate_account_info)
 
         self._init_decision_engines()
 

@@ -301,6 +301,8 @@ class IntelligentDecisionEngine:
         self._last_audit_hash: str = "0" * 16  # 创世哈希
         self._max_audit_entries = 10000
         self._audit_persist_path: str = ""
+        # #481：审计链落盘有两个写者（循环线程 + to_thread worker），无锁时截断重写会互相撕裂
+        self._audit_persist_lock = threading.Lock()
 
         # ── 上下文缓存 ──
         self._market_contexts: Dict[str, DecisionContext] = {}
@@ -1318,17 +1320,18 @@ class IntelligentDecisionEngine:
     # ═══════════════════════════════════════════════════════════
 
     def persist_audit_chain(self) -> bool:
-        """持久化审计链到文件"""
+        """持久化审计链到文件（#481：快照与写入整段串行，避免旧快照盖掉新快照）"""
         if not self._audit_persist_path:
             return False
         try:
-            os.makedirs(os.path.dirname(self._audit_persist_path), exist_ok=True)
-            data = {
-                "last_hash": self._last_audit_hash,
-                "entries": [e.to_dict() for e in self._audit_chain],
-                "updated_at": datetime.now().isoformat(),
-            }
-            self._write_audit_json(data)
+            with self._audit_persist_lock:
+                os.makedirs(os.path.dirname(self._audit_persist_path), exist_ok=True)
+                data = {
+                    "last_hash": self._last_audit_hash,
+                    "entries": [e.to_dict() for e in self._audit_chain],
+                    "updated_at": datetime.now().isoformat(),
+                }
+                self._write_audit_json(data)
             return True
         except Exception as e:
             logger.warning(f"Failed to persist audit chain: {e}")

@@ -167,7 +167,7 @@ from app.services.adaptive_learning import (
     MetaLearner,
 )
 
-from ._boot_equity import apply_boot_equity
+from ._boot_equity import apply_boot_equity, resolve_boot_account_info
 
 
 def build_order_persistence_config(root_config):
@@ -320,8 +320,11 @@ class ConfigBuilderMixin:
         # P0-2 记账事件化：注入事件总线到 TradeJournal（开仓/平仓落账发布 POSITION_OPENED/TRADE_RECORDED）
         self.trade_journal.set_event_bus(self.unified_layer.event_bus)
 
-    def _init_risk_controls(self):
-        """初始化风控拦截器、利润优化器、自适应控制器、PnL对账、相关性风控 + 权益同步。"""
+    def _init_risk_controls(self, account_info=None):
+        """初始化风控拦截器、利润优化器、自适应控制器、PnL对账、相关性风控 + 权益同步。
+
+        #477：account_info 由 main() 在循环外预取后注入；未注入入口走 resolver 原路径。
+        """
         self.strategy_risk = StrategyRiskControl(self.config, self.account_manager)
         self.global_risk = GlobalRiskControl(self.config, self.redis_cache, self.okx_client, alert_manager=self.alert_manager)
         self.global_risk.set_account_manager(self.account_manager)  # P1-⑤：单一权益基准源
@@ -339,11 +342,12 @@ class ConfigBuilderMixin:
         self.pnl_reconciler = PnLReconciler(self.config, self.okx_client, self.sqlite_storage)
         self.correlation_risk = CorrelationRiskControl(self.config, self.okx_client, self.redis_cache)
 
-        # 初始化权益同步
+        # 初始化权益同步（#477：注入优先，未注入才由 resolver 就地取数）
         try:
-            account_info = self.okx_client.get_account_info()
-            if account_info:
-                equity = float(account_info.get("totalEq", 0))
+            info = resolve_boot_account_info(account_info, self.okx_client,
+                                             site="_init_risk_controls")
+            if info:
+                equity = float(info.get("totalEq", 0))
                 if equity > 0:
                     self.profit_optimizer.update_equity(equity)
                     self._reanchor_profit_optimizer_if_verified(equity)
@@ -712,8 +716,11 @@ class ConfigBuilderMixin:
         logger.info(f"CapitalManager initialized: {len(all_symbols)} symbols, "
                     f"capital={trading_capital:.2f} USDT")
 
-    def _init_risk_gate_and_positions(self):
-        """初始化五层风控闸门、持仓管理器、独立风控裁决器、实时风险监控。"""
+    def _init_risk_gate_and_positions(self, account_info=None):
+        """初始化五层风控闸门、持仓管理器、独立风控裁决器、实时风险监控。
+
+        #477：account_info 由 main() 在循环外预取后注入；未注入入口走 resolver 原路径。
+        """
         # P0: 初始化五层风控拦截器（事前/事中/持仓实时/单日/紧急熔断）
         self.risk_gate = get_risk_gate(self.config, okx_client=self.okx_client)
         logger.info("RiskGate initialized: 5-layer serial risk control")
@@ -788,12 +795,14 @@ class ConfigBuilderMixin:
         logger.info("StrategyEngine: RealTimeRiskMonitor injected for pre-trade risk gate")
 
         # 启动时立即同步账户权益到 RiskGate，避免 equity=0 导致首次下单误拦截
+        # #477：注入优先，未注入才由 resolver 就地取数
         try:
-            account_info = self.okx_client.get_account_info()
-            if account_info:
-                equity = float(account_info.get("totalEq", 0))
+            info = resolve_boot_account_info(account_info, self.okx_client,
+                                             site="_init_risk_gate_and_positions")
+            if info:
+                equity = float(info.get("totalEq", 0))
                 if equity > 0:
-                    account = self.okx_client._parse_account_info(account_info)
+                    account = self.okx_client._parse_account_info(info)
                     self.risk_gate.update_account_status(
                         equity=equity,
                         available_margin=float(account.available_balance),

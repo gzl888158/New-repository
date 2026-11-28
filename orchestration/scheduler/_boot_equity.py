@@ -27,6 +27,24 @@ def apply_boot_equity(config: Dict[str, Any], okx_client: Any, account_info: Any
         logger.info(f"Updated trading.total_capital to actual USDT equity: {equity:.2f} USDT")
 
 
+def resolve_boot_account_info(injected: Any, okx_client: Any, site: str = "") -> Any:
+    """装配期权益取数的唯一入口（#477）：注入优先，未注入才就地取数。
+
+    三态刻意分开：`None`＝该入口没预取（scripts/*、单测）⇒ 走原路径；
+    `{}`＝预取过但失败 ⇒ **不就地重取**（重取就是把 REST 搬回循环，#471 同一纪律）；
+    非空 dict ⇒ 直接用。
+    """
+    if injected is None:
+        return okx_client.get_account_info()
+    if not injected:
+        logger.warning(
+            f"[BOOT-EQUITY-NO-ACCOUNT] {site}: boot 权益预取无结果，"
+            f"跳过本次权益同步（不就地重取 REST，#477）"
+        )
+        return None
+    return injected
+
+
 def fetch_boot_account_info_blocking(config: Dict[str, Any]) -> Any:
     """boot 权益取数（**阻塞**，只由 main() 经 asyncio.to_thread 调用）。
 

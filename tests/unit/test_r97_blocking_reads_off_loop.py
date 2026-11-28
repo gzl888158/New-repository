@@ -137,6 +137,14 @@ BLOCKING_SITES = [
     # #471：boot 权益同步 future.result(timeout=10) 在循环线程上阻塞等 REST（3/3 次 boot 命中），
     # 整段挪到 main() 的 to_thread；顺序（预取先于 TradingScheduler 构造）另钉在 r105 用例里。
     ("main.py", "main", "fetch_boot_account_info_blocking", "#471"),
+    # ---- r106 追加（预取证 docs/ops/_r106_pre_evidence.txt §二／§三）----
+    # #479：persist_audit_chain 全仓三个调用点，r105 只卸载了 :1088 那一处。
+    # :717 在 async _decision_engine_loop 里每 300 s（60 s × persist_counter>=5）
+    # 于循环线程上写 5.5 MB（单线程实测 0.25 s），且成功时零日志。
+    # 卸载它的前置条件＝#481 先把两个写者串行化（无锁 open('w') 交错写，
+    # 载荷分歧 1 条即可复现坏文件 8/12，见 docs/ops/_r106_persist_race_probe.py.txt）。
+    ("orchestration/scheduler/_decision_loops.py", "_decision_engine_loop",
+     "persist_audit_chain", "#479"),
 ]
 
 

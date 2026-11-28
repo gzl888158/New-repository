@@ -1,0 +1,243 @@
+"""r107 装载窗探针（只读；判据在装载前已写死于 _r107_pre_evidence.txt §8）
+
+用法（仓库根）：
+    ./.venv/Scripts/python.exe -X utf8 docs/ops/_r107_window_probe.py.txt <boot_iso> [window_min]
+例：
+    ... docs/ops/_r107_window_probe.py.txt 2026-11-28T13:05:00 30
+
+纪律（历轮教训，逐条落实）：
+  · control_audit.jsonl.ts 是**数值历元**；strategy_manager/audit.jsonl 用 event_type + datetime(ISO)
+    ／timestamp(epoch)；orders.db.create_time 是 epoch；order_attempts.ts 是 ISO（'T' 分隔）。
+  · 日志零点被 zip ⇒ 跨零点须同时读 zip 尾＋新日文件（本探针按 boot 日期取文件，跨天会提示）。
+  · 「0 样本」必须先证明尺子能命中正样本：每条判据都同时报**装载前负/正对照**。
+  · 停摆栈归因以**函数名链**为准（#484：dump 非原子，行号会报到调用返回之后）；
+    取帧必须先定位 `--- thread MainThread` 段（第一个线程段是 heartbeat）。
+  · 本探针不写 data/、不发网络请求（看板读数若需鉴权则如实记未取到）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import sys
+from datetime import datetime, timedelta
+
+ROOT = os.path.abspath(os.path.dirname(__file__) + "/../..")
+
+
+def jload(path):
+    try:
+        with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception as e:
+        return {"_error": f"{type(e).__name__}: {e}"}
+
+
+def jlines(path):
+    out = []
+    try:
+        with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except Exception:
+                    continue
+                if isinstance(row, dict):
+                    out.append(row)
+    except Exception as e:
+        print(f"  [read-failed] {path}: {e}")
+    return out
+
+
+def epoch_of(row):
+    """control_audit 用 ts(epoch)；strategy_manager 用 timestamp(epoch)/datetime(ISO)。"""
+    for key in ("ts", "timestamp"):
+        v = row.get(key)
+        if isinstance(v, (int, float)) and v > 1_000_000_000:
+            return float(v)
+    for key in ("datetime", "ts"):
+        v = row.get(key)
+        if isinstance(v, str) and "T" in v:
+            try:
+                return datetime.fromisoformat(v).timestamp()
+            except Exception:
+                pass
+    return None
+
+
+def read_log(day):
+    path = os.path.join(ROOT, "logs", f"trading_{day}.log")
+    if not os.path.exists(path):
+        print(f"  [log-missing] {path}（零点被 zip？须同时读 zip 尾）")
+        return []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.read().splitlines()
+
+
+TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)")
+
+
+def log_ts(line):
+    m = TS_RE.match(line)
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S.%f").timestamp()
+    except Exception:
+        return None
+
+
+def main():
+    boot_iso = sys.argv[1]
+    minutes = float(sys.argv[2]) if len(sys.argv) > 2 else 30.0
+    boot = datetime.fromisoformat(boot_iso).timestamp()
+    end = boot + minutes * 60
+    day = boot_iso[:10]
+    lines = read_log(day)
+    pre = [l for l in lines if (log_ts(l) or 0) and log_ts(l) < boot]
+    win = [l for l in lines if (log_ts(l) or 0) and boot <= log_ts(l) <= end]
+    post = [l for l in lines if (log_ts(l) or 0) and log_ts(l) >= boot]
+    print(f"boot={boot_iso} window={minutes}min day={day} "
+          f"log_lines={len(lines)} pre={len(pre)} win={len(win)} post={len(post)}")
+
+    fp = jload("data/boot_fingerprint.json")
+    print(f"boot_fingerprint: commit={fp.get('commit')} recorded_at={fp.get('recorded_at')} "
+          f"pid={fp.get('pid')} tree_clean={fp.get('tree_clean')} "
+          f"stop_inflight_count={fp.get('stop_inflight_count')}")
+    ks = jload("data/kill_switch_state.json")
+    print(f"kill_switch: enabled={ks.get('enabled')} by={ks.get('enabled_by')} "
+          f"arm_class={ks.get('arm_class')}")
+
+    print("\n" + "=" * 78 + "\n[1] #474 三面可见\n" + "=" * 78)
+    st = jload("data/strategy_manager/state.json")
+    blocks = st.get("stress_opening_blocks")
+    print(f"state.json timestamp={st.get('timestamp')} "
+          f"含 stress_opening_blocks={'stress_opening_blocks' in st} "
+          f"type={type(blocks).__name__} n={len(blocks) if isinstance(blocks, dict) else 'n/a'}")
+    sm = jlines("data/strategy_manager/audit.jsonl")
+    pre_rows = [r for r in sm if (epoch_of(r) or 0) and epoch_of(r) < boot
+                and str(r.get("event_type", "")).startswith("prelaunch")]
+    post_rows = [r for r in sm if (epoch_of(r) or 0) and epoch_of(r) >= boot
+                 and str(r.get("event_type", "")).startswith("prelaunch")]
+    for label, rows in (("装载前", pre_rows), ("装载后", post_rows)):
+        hit = [r for r in rows if "opening_blocked=" in str(r.get("reason", ""))]
+        print(f"  {label} prelaunch {len(rows)} 条／含 opening_blocked= {len(hit)} 条")
+        for r in hit[:2]:
+            print(f"    {r.get('datetime')} {r.get('event_type')} {r.get('strategy')} "
+                  f"{str(r.get('reason'))[:160]}")
+    for tag in ("[STRESS-OPEN-BLOCK]", "[STRESS-OPEN-RELEASE]", "stress gate BLOCKED"):
+        print(f"  {tag}: 装载前 {sum(tag in l for l in pre)}／装载后 {sum(tag in l for l in post)}")
+    print("  看板读数：GET http://127.0.0.1:8080/api/stress_gate/status "
+          "（需鉴权则如实记未取到，不伪造）")
+
+    print("\n" + "=" * 78 + "\n[2] #475 判词带入参 + 零名义成因定性\n" + "=" * 78)
+    for label, subset in (("装载前", pre), ("装载后", post)):
+        rej = [l for l in subset if "Unified sizing rejected" in l]
+        ok = [l for l in subset if "Unified sizing OK" in l]
+        within = [l for l in rej if "[inputs]" in l]
+        print(f"  {label} rejected {len(rej)}／带 [inputs] {len(within)}／OK {len(ok)}")
+        for l in within[:3]:
+            print(f"    {l[l.find('Unified sizing'):][:220]}")
+        if ok:
+            print(f"    OK 样本（文案须与改前逐字同）: {ok[0][ok[0].find('Unified sizing'):][:160]}")
+    fields = ("strategy=", "dir=", "px=", "bal=", "alloc=", "boost=", "notional=", "qty=")
+    full = [l for l in post if "Unified sizing rejected" in l and all(f in l for f in fields)]
+    print(f"  八字段齐全的拒绝行: {len(full)}")
+    cause = {"alloc_zero": 0, "bal_zero": 0, "px_zero": 0, "other": 0}
+    for l in full:
+        def num(key):
+            m = re.search(rf"\b{key}=([0-9.]+)", l)
+            return float(m.group(1)) if m else None
+        a, b, p = num("alloc"), num("bal"), num("px")
+        if a == 0:
+            cause["alloc_zero"] += 1
+        elif b == 0:
+            cause["bal_zero"] += 1
+        elif p == 0:
+            cause["px_zero"] += 1
+        else:
+            cause["other"] += 1
+    print(f"  零名义成因分布（只定性，不改配额）: {cause}")
+
+    print("\n" + "=" * 78 + "\n[3] #476 新建条件单带 placed_ts\n" + "=" * 78)
+    co = jload("data/conditional_orders.json")
+    print(f"saved_at={co.get('saved_at')}")
+    for bucket in ("active_orders", "pending_orders", "failed_orders"):
+        items = co.get(bucket) or []
+        if isinstance(items, dict):
+            items = list(items.values())
+        print(f"  {bucket}: {len(items)} 条")
+        for o in items:
+            if not isinstance(o, dict):
+                continue
+            ts = o.get("placed_ts")
+            kind = o.get("order_type") or o.get("type")
+            when = (datetime.fromtimestamp(float(ts)).strftime("%m-%d %H:%M:%S")
+                    if isinstance(ts, (int, float)) and ts > 0 else "<缺失>")
+            inwin = isinstance(ts, (int, float)) and boot <= ts <= end
+            print(f"    {o.get('algo_id') or o.get('order_id')} {o.get('symbol')} {kind} "
+                  f"placed_ts={ts} -> {when} 窗内新建={inwin} "
+                  f"validation_state={o.get('validation_state')}")
+    print("  既有无键 TP 不回填（回填＝编造时间）；窗内 0 新建 ⇒ 记 0 样本，不得读成通过")
+
+    print("\n" + "=" * 78 + "\n[4] #478 告警分列新鲜/陈旧\n" + "=" * 78)
+    alerts = [l for l in post if "deferred_signals_waiting" in l and "Alert [" in l]
+    split = [l for l in alerts if "新鲜" in l and "陈旧" in l]
+    print(f"  装载后 deferred_signals_waiting {len(alerts)} 条／含新鲜+陈旧分列 {len(split)} 条")
+    for l in split[:3]:
+        print(f"    {l[l.find('Alert ['):][:240]}")
+    old = [l for l in pre if "deferred_signals_waiting" in l and "Alert [" in l]
+    print(f"  装载前同类告警 {len(old)} 条／含分列 {sum('新鲜' in l for l in old)} 条（负对照）")
+    q = jlines("data/deferred_signals.jsonl")
+    index = {}
+    for row in q:
+        eid = str(row.get("entry_id") or "")
+        if not eid:
+            continue
+        if row.get("event") == "push":
+            index[eid] = dict(row)
+        elif row.get("event") == "state":
+            if eid in index:
+                index[eid]["state"] = row.get("state")
+    queued = [e for e in index.values() if e.get("state") == "queued"]
+    now = datetime.now().timestamp()
+    fresh = [e for e in queued if now - float(e.get("queued_at_epoch") or 0) <= 120.0]
+    print(f"  queued={len(queued)} fresh(<=120s)={len(fresh)} stale={len(queued) - len(fresh)}")
+    print(f"  expired 迁移行数={sum(1 for r in q if r.get('event') == 'state' and r.get('state') == 'expired')}"
+          "（#485 未修，预期仍 0，不得记本轮功劳）")
+
+    print("\n" + "=" * 78 + "\n无回归对照（非判据，必须报）\n" + "=" * 78)
+    run = [l for l in post if "RUNNING" in l and log_ts(l) and log_ts(l) <= end]
+    print(f"  策略 RUNNING 行 {len(run)}（首/末时间戳）:")
+    for l in run[:8]:
+        print(f"    {l[:150]}")
+    for tag in ("database is locked", "[FUNNEL]", "[SIZING-NO-ACCOUNT]",
+                "[BOOT-EQUITY-NO-ACCOUNT]", "Failed to persist audit chain"):
+        print(f"  {tag}: 窗内 {sum(tag in l for l in win)}／装载后 {sum(tag in l for l in post)}")
+    lag = [l for l in win if "loop lag" in l.lower() or "事件循环" in l]
+    print(f"  窗内停摆/滞后行 {len(lag)}（归因以函数名链为准，#484）")
+    for l in lag[:6]:
+        print(f"    {l[:180]}")
+    try:
+        con = sqlite3.connect(os.path.join(ROOT, "data", "orders.db"))
+        rows = con.execute(
+            "SELECT status, COUNT(*) FROM orders WHERE create_time>=? AND create_time<=? "
+            "GROUP BY status", (boot, end)).fetchall()
+        print(f"  窗内 orders.db 按状态: {rows}")
+        det = con.execute(
+            "SELECT exchange_order_id, symbol, side, status, strategy, create_time FROM orders "
+            "WHERE create_time>=? AND create_time<=? ORDER BY create_time", (boot, end)).fetchall()
+        for r in det[:12]:
+            print(f"    {r[0]} {r[1]} {r[2]} {r[3]} {r[4]} "
+                  f"{datetime.fromtimestamp(r[5]).strftime('%H:%M:%S')}")
+        con.close()
+    except Exception as e:
+        print(f"  orders.db 读取失败: {e}")
+
+
+if __name__ == "__main__":
+    main()

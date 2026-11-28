@@ -467,3 +467,102 @@ r105 **3 起／6.79 s** → r106 **2 起／5.11 s** ＝ 收缩 **1 起／1.68 s*
 #442 ＞ #468 余部＋#465 同族 ＞ #472／#473 ＞ #446／#463 ＞ #469／#470-b ＞ #470 本体（签字）＞
 ⑧ 运营者：#448（真投递仍 0）、w32tm 提权 → `refresh_measured_skew`、#336 L0 解除（签字）、
 注资后风险面另开一轮。
+
+> **⚠ 队列更正（12:0x）**：上面 ⑧ 里的「#336 L0 解除（签字）」**已由运营者自行完成**
+> （11:26:37.702，`applied:proof_verified`，`by=dashboard:sha256:306ca828`）⇒ 该条目作废。
+> 注资后风险面另开一轮仍然有效，且现在**已经可达**（今日已有真实成交）。
+
+---
+
+## 十、第 107 轮（r107）：举证面一批（#474／#475 含 -b／#476／#478）
+
+方向＝**只改「事后能不能回答」**。四处都不动阈值、节拍、超时、闸门判据、资金参数。
+生产码 `7b27aac`（先提交代码，后起背书）。原件 `docs/ops/_r107_pre_evidence.txt`。
+
+### 10.1 开工先重读盘上状态（上一轮的教训）
+
+r106 收尾时把 r105 窗的「L0 武装／0 新单」搬进了结论＝伪证（见 §9.5 更正）。本轮先重读：
+L0 **已解除**；`orders.db` 今日 `filled 2／cancelled 2／rejected 6`（12:07 时点，含 12:03:03
+`SUI-USDT-SWAP sell filled grid`）；`control_audit.jsonl` 今日 **1849** 条、
+`strategy_manager/audit.jsonl` 今日 **13** 条。
+
+**epoch vs ISO 陷阱第三次**：探针首版把这两个 jsonl 的时间列当 ISO 筛 ⇒ 两个**假 0**。
+`control_audit.ts` 是数值历元；`strategy_manager/audit.jsonl` 用 `event_type`（不是 `action`）。
+假零原件 `_r107_pre_evidence_run1.txt` **留痕不删**，真值以 `_r107_pre_evidence_run2.txt` 为准。
+
+### 10.2 #474：开仓封锁在三个持久面都看不见
+
+改前实证：`stress_gate_result.json` 无 `opening_blocks`；`state.json` 顶层四键无
+`stress_opening_blocks`；今日 13 条 `prelaunch_allow` 里含 `opening_blocked` 字样 **0** 条。
+危害＝封锁表只活在引擎内存，**独立 dashboard 进程新建的 `StrategyManager` 恒空**
+⇒ 看板永远显示「无封锁」，运营者据看板判断「可以开仓」时读到假空。
+修法三处：状态文件落 `stress_opening_blocks`；prelaunch 审计行带 `opening_blocked=<bool>`；
+看板为空时从 `state.json` 读回并标 `opening_blocks_source=persisted:state.json` ＋ `saved_at`。
+**诚实边界**：本窗 `[STRESS-OPEN-BLOCK]`／`RELEASE`／`stress gate BLOCKED` 全 **0**
+⇒ 只能证明「字段从不落盘」这一结构事实，**不能**读成「封锁生效」。
+
+### 10.3 #475／-b：710 条拒绝只有一种判词，且不带入参
+
+今日 rejected **710**／OK **49**；710 条判词**文本完全相同** `below_min_notional: 0.0000 < 5.00`，
+**全是 `-SWAP`**（SUI 283／XRP 211／ETH 161／ARB 55），49 条 OK **全是现货**；
+判词里 `allocation`／`price`／`balance` 各 **0** 次。
+⇒ 零名义是 **swap 腿专属**，**不能**读成「钱不够」（权益 181.9，现货腿算得出 10.00 名义）。
+修法＝拒绝 debug 附 `strategy/dir/px/bal/alloc/boost/notional/qty`（4 行）。
+**本轮不判成因、不改配额**（资金面须签字）；OK 分支一字未动，由边界用例钉住。
+
+### 10.4 #476：条件单 `placed_ts` 缺失（活体样本）
+
+`conditional_orders.json`（12:07:38）5 条 active：2 条 SL 有 `placed_ts`，
+**3 条 TP 没有** ⇒ `.get(...,0)` 渲染成 **01-01 08:00:00**。7 个建记录站点只有 SL 主路径写了该键。
+修法＝TP 主路径／两处 51261 重试／`move_stop` 补 `placed_ts`，`_retry_order` 刷新为本次投递时刻；
+交易所认领的单用**交易所自己的 `cTime`**，缺失／非法／在未来 ⇒ **不写该键**（不编造时间）。
+**生产侧无 `placed_ts` 消费点** ⇒ 危害目前**只在举证面**，不得记成资金安全级。
+
+### 10.5 #478：「500 条在等授权」是假积压，并新登记 #485
+
+queued **500** 条按 drain 同一把尺（`age > 120 s`）：新鲜 **0**／陈旧 **500**，
+年龄中位 **17,042.7 s**；今日 `deferred_signals_waiting` 告警 **362** 条，文案一律
+「有 500 条信号在等…L0 仍在阻断开仓」——而此刻 L0 已解除、500 条全是几小时前的死信号。
+修法＝`stats()` 增 `fresh_pending`／`stale_pending`（谓词与 `due()` 逐字同源），告警文案分列。
+**阈值与 drain 谓词一字未动**（`DEFAULT_MAX_AGE_S=120.0` 由边界用例钉住）。
+
+**新登记 #485（未修）**：`expired` 分支今日走到 **0** 次——定性只发生在 `due()` 里，而 `due()`
+只在**窗口有效**时被调用。窗口从未下发 ⇒ 陈旧条目永远占着 500 上限，把后来的信号挤成
+`voided_overflow`（今日 **955** 条）。即「过期」依赖一个运营者动作才会发生。
+修法候选＝与窗口无关的定期清扫（纯收紧，须红证；本轮不做，避免把举证面批次扩成行为变更）。
+
+### 10.6 红证、门禁与背书
+
+**红证**＝worktree `../_r107red`（HEAD `708dc76`，生产码为改前态），测试逐字节拷入
+（md5 双向 SAME `bf03a89abe59b9ea35e091a492e9a6bd`），借生产 `.venv`：
+**19 failed／2 passed in 10.63 s，rc=1**（原件 `_r107_red_run1.txt`）。
+19 红＝14 行为/AST ＋ 5 结构性 AttributeError；**2 条改前即绿的是边界钉子**
+（OK 分支文案不许动／`DEFAULT_MAX_AGE_S==120.0` ＋ drain 谓词原文）——作用是防止本轮偷偷放宽护栏。
+生产树全程未动。
+
+**门禁**＝`blocking_rest_guard` PASS 8／40；`dependency_guard` 0 环；`init_residue_guard` 0；
+`blocking_rest_transitive` 8 处，与改前 worktree 输出**逐行相同** ⇒ 本轮新增 **0** 条阻塞路径；
+`complexity_freeze` 先 FAIL（压紧后仍 **+51 LOC**／6 文件膨胀／2 超长函数增长）
+⇒ 按 r106 先例**显式 `--update`** 刷新（257205→257256／521 文件／101 超长函数）后 PASS，
+理由＝四处都是既有函数内的判据字段，无新循环、无新闸门、无新线程。
+委托改动审计（本轮动了 `conditional_order_manager`）**13 全绿**；相关既有面 **263 全绿**。
+新增用例 `tests/unit/test_r107_evidence_face_batch.py` **21** 条（AST 口径，tmp 路径＋空审计，
+不写仓库 `data/`）。
+
+**背书**＝**7911 passed／0 failed／845.20 s（0:14:05）**，原件
+`docs/ops/_regression_20261128_121803.txt`；增量 **7911 − 7890 ＝ 21 ＝ 本轮新增用例数**（无站点表新行）。
+三件套＝guard `check --marker …_121803.txt.mutation-marker` **CLEAN rc=0**
+（起点 12:18:04／commit `7b27aac`）＋`git ls-files '*.py'` **1200 件／晚于 STAMP 0**
+＋`git diff 7b27aac..HEAD` **空**。
+
+### 10.7 结论与队列
+
+r107 四处举证面修复**已提交、已背书、尚未装载**（实盘仍在 r106 boot `31122b5`／pid 47928）。
+装载窗四条判据已在 `docs/ops/_r107_pre_evidence.txt` §8 **装载前写死**，探针
+`docs/ops/_r107_window_probe.py.txt` 只读、不写 `data/`。
+**队列（r107 后）**：**#480**（停栈链，须红证＋运营者知情）＞ **#482** ＞ **#483**（先判方向）＞
+**#484**（dump 原子性）＞ **#485**（队列过期依赖窗口下发）＞ #424 ＞ **#426＋#432（已有实盘正样本）** ＞
+**#399** ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ #453＋#454（签字）＞
+#460／#459 余部 ＞ #455 ＞ #434 ＞ #442 ＞ #468 余部＋#465 同族 ＞ #472／#473 ＞ #446／#463 ＞
+#469／#470-b ＞ #470 本体（签字）＞ ⑧ 运营者：#448（真投递仍 0）、w32tm 提权 →
+`refresh_measured_skew`、注资后风险面另开一轮（**现已可达**）。

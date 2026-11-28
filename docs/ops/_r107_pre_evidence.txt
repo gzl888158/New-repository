@@ -1,0 +1,169 @@
+第 107 轮：举证面一批（#474／#475 含 -b／#476／#478）
+======================================================
+盘上基线：boot `31122b5`／2026-11-28 11:27:27／worker pid 47928（r106 装载件）。
+本轮**只改「事后能不能回答」**：不动任何阈值、节拍、超时、闸门判据、资金参数。
+生产码提交＝`7b27aac`（先提交代码，后起背书）。
+
+──────────────────────────────────────────────────────
+§0 开工前活体状态（每轮重读，不沿用上一轮的盘上结论）
+──────────────────────────────────────────────────────
+r106 收尾时我把 r105 窗的「L0 武装／0 新单／open 仓 0」直接搬进了 r106 结论——那是**伪证**，
+已在 `_r106_load_and_window.txt` §六 更正。本轮开工先重读三个源：
+
+  · `data/kill_switch_state.json`：`enabled=false`，`enabled_by=dashboard:sha256:306ca828`；
+    `control_audit.jsonl` 里运营者 **11:26:37.702** `applied:proof_verified` 解除（boot 前 49.5 s）。
+    ⇒ **#336 L0 已解除**，队列里「L0 解除（签字）」条目作废。
+  · `orders.db` 今日（按 epoch 列筛）：`filled 2／cancelled 2／rejected 6`（12:07 时点）
+    ⇒ 引擎在真实出单，含 12:03:03 `SUI-USDT-SWAP sell filled grid`（交易所 id 4138475457727934465）。
+  · `control_audit.jsonl` 今日 **1849** 条、`strategy_manager/audit.jsonl` 今日 **13** 条。
+
+⚠ 探针第一版把这两个 jsonl 的时间列当 ISO 字符串筛，得到「今日 0 条」＝**假零**。
+   `control_audit.ts` 是**数值历元**；`strategy_manager/audit.jsonl` 用 `event_type`（不是 `action`）
+   ＋`datetime`(ISO)／`timestamp`(epoch)。这是 epoch/ISO 陷阱的**第三次**（前两次：
+   `orders.db.create_time` 数值、`order_attempts.ts` ISO）。
+   假零原件 `_r107_pre_evidence_run1.txt` 保留留痕，**真值以 `_r107_pre_evidence_run2.txt` 为准**；
+   探针源码 `_r107_pre_probe.py.txt`（只读，不写 `data/`）。
+
+──────────────────────────────────────────────────────
+§1 #474：开仓封锁在三个持久面都看不见（改前实证）
+──────────────────────────────────────────────────────
+① `data/stress_gate_result.json` 顶层只有 `ts/result`，`result` 12 键里**无** `opening_blocks`；
+② `data/strategy_manager/state.json` 顶层 `timestamp/lifecycle_states/start_order/config_versions`
+   ⇒ **无** `stress_opening_blocks`（12:07:20 那份，6/6 策略 running）；
+③ 今日 `prelaunch_allow` **13** 条／deny 0 条，其中含 `opening_blocked` 字样 **0** 条。
+④ 尺子正样本能力：`[STRESS-OPEN-BLOCK]`／`[STRESS-OPEN-RELEASE]`／`stress gate BLOCKED`
+   今日均 **0** 条 ⇒ **本窗无封锁样本**，所以 ①②③ 的 0 只能证明「字段从不落盘」这一结构事实
+   （字段名在改前的代码里根本不存在），**不能**读成「封锁生效」。
+
+危害：开仓封锁表只活在引擎内存；独立 dashboard 进程新建的 `StrategyManager` 恒空
+⇒ 看板永远显示「无封锁」，运营者据看板判断「可以开仓」时读到的是假空。
+
+修法（三处，纯举证）：
+  · `core/strategy_manager.py` 状态字典新增 `stress_opening_blocks=get_opening_blocks_snapshot()`；
+  · `check_prelaunch_gate` 的审计 `reason` 带上 `opening_blocked=<bool>`；
+  · `dashboard/risk_routes.py` 新增 `_load_persisted_opening_blocks()`，本进程 `opening_blocks`
+    为空时从 `state.json` 读回，并标 `opening_blocks_source=persisted:state.json` ＋
+    `opening_blocks_saved_at`（读不到只 debug，不抛、不编造）。
+
+──────────────────────────────────────────────────────
+§2 #475／#475-b：710 条拒绝只有一种判词，且不带入参
+──────────────────────────────────────────────────────
+今日 `Unified sizing rejected` **710** 条／`OK` **49** 条：
+  · 710 条判词**文本完全相同**：`below_min_notional: 0.0000 < 5.00`；
+  · 710 条**全是 `-SWAP`**（SUI 283／XRP 211／ETH 161／ARB 55），现货 0；
+  · 49 条 OK **全是现货**；
+  · 判词里 `allocation`／`price`／`balance` 字样各 **0** 次。
+
+⇒ 「零名义」是 **swap 腿专属**现象，**不能**读成「钱不够」（权益 181.9，现货腿算得出 10.00 名义）。
+   但改前的判词无法区分三种成因：焦点配额 0／可用余额 0／价格 0。
+修法：`orchestration/scheduler/_risk_monitor.py:199` 的拒绝 debug 附
+`strategy/dir/px/bal/alloc/boost/notional/qty`（4 行，OK 分支一字未动，已由边界用例钉住）。
+**本轮不判成因、不改配额**——那是资金面，须签字；本轮只让下一窗能判。
+
+──────────────────────────────────────────────────────
+§3 #476：条件单 `placed_ts` 缺失（活体样本）
+──────────────────────────────────────────────────────
+`data/conditional_orders.json`（saved_at 12:07:38）`active_orders` 5 条：
+  · 2 条 `stop_loss` 有 `placed_ts`（12:03:45／12:03:55，`validation_state=confirmed`）；
+  · 3 条 `take_profit` **无** `placed_ts`，`.get(...,0)` 渲染成 **01-01 08:00:00**（1970 本地时区）。
+7 个建记录站点里只有 SL 主路径写了该键 ⇒ TP 主路径／两处 51261 重试／`move_stop` 全缺。
+**生产侧无 `placed_ts` 消费点**（只有写点）⇒ 危害目前**只在举证面**（单龄、时序对账全失真），
+不得记成「资金安全级」。
+修法：四处补 `placed_ts=time.time()`；`_retry_order` 重投时刷新为本次投递时刻；
+交易所认领的单（两处）用**交易所自己的 `cTime`**（毫秒→秒），缺失／非法／在未来 ⇒ **不写该键**
+（`_exchange_placed_ts` 返回 None），绝不编造时间。
+
+──────────────────────────────────────────────────────
+§4 #478：「500 条在等授权」是假积压
+──────────────────────────────────────────────────────
+`data/deferred_signals.jsonl` 1,828,309 B；`by_state={queued:500, voided_overflow:955}`。
+queued 500 条按 **drain 同一把尺**（`age > max_age_s=120`）：新鲜 **0**／陈旧 **500**，
+年龄 min 2481.0 s／中位 **17,042.7 s**／max 34,103.6 s。
+今日 `deferred_signals_waiting` 告警 **362** 条，文案一律「有 500 条信号在等…L0 仍在阻断开仓」
+——而此刻 L0 已解除、500 条全是几小时前的死信号。
+修法：`stats()` 增 `fresh_pending`／`stale_pending`（谓词与 `due()` **逐字同源**），
+idle 告警文案分列新鲜/陈旧并带 `max_age_s`；metadata 同步。
+**阈值与 drain 谓词一字未动**（`DEFAULT_MAX_AGE_S=120.0` 已由边界用例钉住）。
+
+**新登记 #485（未修）**：`expired` 分支今日被走到 **0** 次——因为定性只发生在 `due()` 里，
+而 `due()` 只在**窗口有效**时被调用。窗口从未下发 ⇒ 陈旧条目永远占着 500 上限，
+把后来的信号挤成 `voided_overflow`（今日 955 条）。
+即「过期」这件事依赖一个运营者动作才会发生。修法候选＝与窗口无关的定期清扫（纯收紧，
+须红证；本轮不做，避免把举证面批次扩成行为变更）。
+
+──────────────────────────────────────────────────────
+§5 红证（改前必红）
+──────────────────────────────────────────────────────
+`git worktree add -f ../_r107red HEAD`（HEAD=`708dc76`，纯 docs 提交，生产码为改前态），
+测试文件逐字节拷入（md5 双向 SAME `bf03a89abe59b9ea35e091a492e9a6bd`），借生产 `.venv` 解释器跑：
+
+    19 failed / 2 passed in 10.63 s   rc=1     原件：_r107_red_run1.txt
+
+19 红＝14 条行为/AST 判据 ＋ 5 条结构性 AttributeError（改前无该属性/键）。
+2 条**改前就绿**的是**边界钉子**，故意如此：
+  · `test_475_ok_branch_unchanged`（OK 分支文案不许动）；
+  · `test_478_thresholds_and_drain_predicate_unchanged`（`DEFAULT_MAX_AGE_S==120.0`
+    ＋ drain 谓词原文）——它们的作用是**防止本轮偷偷放宽护栏**。
+生产树在红证期间**全程未动**。
+
+──────────────────────────────────────────────────────
+§6 门禁与相关面
+──────────────────────────────────────────────────────
+新增用例 `tests/unit/test_r107_evidence_face_batch.py` **21** 条（AST 口径，队列/manager
+一律 tmp 路径＋空审计，不写仓库 `data/`）。
+  · `blocking_rest_guard`      PASS 存量 8／敏感方法 40
+  · `dependency_guard`         0 环
+  · `init_residue_guard`       0
+  · `blocking_rest_transitive` 8 处 async→同步 helper→REST，与改前 worktree 输出**逐行相同**
+    ⇒ 本轮**新增 0 条**阻塞路径（这 8 处属既有欠账，report-only）
+  · `complexity_freeze`        改前 FAIL（+51 LOC／6 文件膨胀／2 超长函数增长）
+    ⇒ 先把新增压紧（内联字典键、walrus、4 行拒绝日志、5 行看板回落），仍 +51
+    ⇒ 按 r106 先例**显式 `--update` 刷新基线**（257205→257256，文件 521／超长函数 101），
+       刷新后 PASS。理由：四处都是既有函数内的判据字段，无新循环、无新闸门、无新线程。
+  · 委托改动审计 `test_order_mutation_audit_guard` ＋ `test_order_mutation_scope` **13 全绿**
+    （本轮动了 `conditional_order_manager`，属订单改动面，必跑）
+  · 相关既有面 **263 全绿**（conditional／dashboard／L0-deferral／r97／r99／r104／r105）
+
+──────────────────────────────────────────────────────
+§7 背书与完整性三件套
+──────────────────────────────────────────────────────
+（回归以 BelowNormal 起跑，代码先提交 `7b27aac` 后才 stamp）
+
+**7911 passed／0 failed／845.20 s（0:14:05）** ⇒ 原件 `docs/ops/_regression_20261128_121803.txt`。
+增量对账：**7911 − 7890 ＝ 21 ＝ 本轮新增用例数**（`test_r107_evidence_face_batch.py`），
+无常驻站点表新行，逐条对得上。
+
+三件套：
+1. `py_mutation_guard check --marker docs/ops/_regression_20261128_121803.txt.mutation-marker`
+   ⇒ **CLEAN，rc=0**（起点 2026-11-28T12:18:04，commit=`7b27aac`，stamp files=1201）。
+2. 自跑 `git ls-files '*.py'` 反查 mtime ⇒ **1200 件跟踪 `.py`，晚于 STAMP 者 0**
+   （1199→1200 ＝ 本轮新增测试文件）。
+3. `git diff 7b27aac..HEAD` ⇒ **空**（背书期间只写 docs，未提交任何代码）。
+
+──────────────────────────────────────────────────────
+§8 装载窗判据（**装载前写死**，30 min；不得事后改尺）
+──────────────────────────────────────────────────────
+[1] **#474 三面可见**：boot 后首份 `data/strategy_manager/state.json` 顶层出现
+    `stress_opening_blocks`（dict）；boot 后 `prelaunch_allow` 审计行 `reason` 含
+    `opening_blocked=`；看板 `GET /api/stress_gate/status`（`dashboard/risk_routes.py:582`）
+    在本进程 manager 为空时给出
+    `opening_blocks_source=persisted:state.json`。
+    看板进程＝`dashboard_api.py:637` `0.0.0.0:8080`；若该端点要鉴权而探针无票据，
+    **如实记「未取到看板读数」**，改以落盘件＋用例承担，不伪造 HTTP 结果。
+    **正样本能力**：字段名改前在代码里不存在 ⇒ 结构判据自带正/负对照；但「封锁事件」本身
+    若窗内仍 0 起，只记「字段可落盘/可读回」，**不得记「封锁生效」**。
+[2] **#475 判词带入参**：boot 后 `Unified sizing rejected` 行必须出现 `[inputs]` 且
+    `px/bal/alloc/notional/qty` 五字段齐全（改前 710 条**一条都没有**＝负对照已成立）。
+    达成后**用入参给零名义定成因**（焦点配额 0／余额 0／价格 0），只定性、**不改配额**。
+    OK 分支文案必须与改前**逐字相同**（`Unified sizing OK: … boost=… qty=…`）。
+[3] **#476 新记录带时刻**：boot 后**新建**的 TP/move_stop/重试记录 `placed_ts` 存在且落在窗内；
+    交易所认领的单其 `placed_ts` 必须等于 `cTime/1000`（不得等于本地 now）。
+    **既有 3 条无键 TP 不做回填**（回填＝编造时间）；窗内若无新建条件单 ⇒ 记 **0 样本**，
+    不得读成通过。
+[4] **#478 告警分列**：`deferred_signals_waiting` 文案含「新鲜（≤120.0s）N 条、陈旧 M 条」，
+    且 `fresh+stale==pending`；`DEFAULT_MAX_AGE_S` 仍 120.0、drain 谓词未动。
+    `expired` 分支预期仍 **0**（#485 本轮未修，不得记成本轮功劳）。
+
+**无回归对照**（非判据，但必须报）：6/6 策略 boot 后 RUNNING；`database is locked` 0；
+`[STRESS-OPEN-BLOCK]` 计数；本引擎自下单数与 `clOrdId` 前缀全为 `okxqt`（不碰他方委托）；
+boot 停摆起数/秒数与 r106 的 2 起 5.11 s 对照（本轮无卸载，**预期不收缩**，收缩也不记功劳）。

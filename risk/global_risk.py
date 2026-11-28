@@ -719,6 +719,17 @@ class GlobalRiskControl:
         if self._account_manager is not None:
             equity = self._account_manager.get_total_equity()
             upl = self._account_manager.get_total_unrealized_pnl()
+            # #486：权益未可信＝仍是 config 种子。种子 52.00 对磁盘峰值 184.54 会造出假回撤
+            # 71.8% 并真实市价平仓（11-28 18:15:20 现场）。数据不可信时不外动手：跳过本 tick。
+            verified = getattr(self._account_manager, "is_equity_verified", None)
+            if callable(verified) and not verified():
+                now_ts = time.time()
+                if now_ts - float(getattr(self, "_equity_unverified_notice_at", 0.0) or 0.0) >= 30.0:
+                    self._equity_unverified_notice_at = now_ts
+                    logger.critical(
+                        f"#486 权益未可信（{equity:.2f} 是 config 种子，未经账户确认），"
+                        "本 tick 跳过回撤/亏损类处置，等首次真实同步")
+                return
             if equity <= 0:
                 # 权益归零/爆仓：触发紧急平仓 + 暂停，而非静默短路放行
                 logger.critical(f"Account equity {equity} <= 0, triggering emergency liquidation")

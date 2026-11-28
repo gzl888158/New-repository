@@ -1,0 +1,95 @@
+🔴 r107 装载窗内的实盘资金事件：新登记 #486（P0）
+=====================================================
+**一句话**：boot 权益预取超时 ⇒ 资金使用 config 里的陈旧 `total_capital: 52.0`，
+而回撤峰值从磁盘恢复为 **184.54** ⇒ 算出**假回撤 71.82%** ⇒ TIER3 减仓 60% ＋ 紧急全平，
+**真实市价卖出 1.8 张 SUI-USDT-SWAP（18:15:20 filled）**。真实权益 181.48、真实回撤 **1.74%**。
+
+──────────────────────────────────────────────────────
+§1 时间线（全部取自 `logs/trading_2026-11-28.log`，worker pid 36492）
+──────────────────────────────────────────────────────
+18:14:31  boot（commit `30bf82a`，r107 代码件 `7b27aac` 为其祖先）
+18:14:47.488 WARNING `_boot_equity:fetch_boot_account_info_blocking:59`
+             「Timeout fetching account equity for capital config, using configured value」
+             ⇒ 三份 boot 预取里**这一份超时**（另两份成功：ProfitOptimizer 拿到 181.32）
+18:15:03.476 INFO  `capital_manager:update_total_capital:187` 「Capital updated: **52.00 -> 52.00**」
+18:15:05.644 INFO  `account_manager:start:82` AccountManager started
+18:15:05.644 INFO  `equity_monitor:_load_state:1122` equity=**181.41**, peak=184.20（磁盘口径，正确）
+18:15:05.644 WARN  `global_risk:_check_account_risk:815` 「TIER 3 RISK: Drawdown **71.82%** >= 20.00%,
+             reducing 60% positions」  ← **与 AccountManager started 同一毫秒**
+18:15:06.678 INFO  `global_risk:_disposition:219` DISPOSITION[reduce] SUI-USDT-SWAP submitted ratio=60%
+18:15:06.678 INFO  `global_risk:reduce_one:1193` tier3_drawdown reduced by 60% (qty=**1.8000**)
+18:15:06.678 ERROR `global_risk:_check_account_risk:852` 「Max drawdown 71.82% exceeded threshold 12.00%
+             (**effective_peak=184.54, current=52.00**)」
+18:15:06.678 CRIT  `global_risk:_handle_max_drawdown:1059` forcing full liquidation
+18:15:06.899 CRIT  `global_risk:_force_liquidation:1137` EMERGENCY LIQUIDATION: closing 1 positions
+18:15:06.904 INFO  `order_executor._signal_handling:handle_signal:43` 「Close signal **dedup**:
+             SUI-USDT-SWAP global_risk skipped (already closing within 3.0s)」← 100% 全平被去重吞掉
+18:15:07.202 CRIT  Emergency liquidation completed
+18:15:09.114 DEBUG `account_manager:_update_account_status:172` 首次真实账户同步完成
+18:15:20      **orders.db：`4139224883182415873 SUI-USDT-SWAP sell filled global_risk qty=1.8`**
+
+──────────────────────────────────────────────────────
+§2 机制（两个缺陷叠加，缺一不可）
+──────────────────────────────────────────────────────
+**[a] 陈旧 config 资金被当作真实权益**
+`config.yaml:1398 trading.total_capital: 52.0`（真实权益 181.48，差 3.5×）。
+`_config_builder.py:289-296`：`boot_account_info == {}`（预取超时）⇒ `account_info=None`
+⇒ `apply_boot_equity(..., None)` 不改 config ⇒ **静默保留 52.0**，
+只留一句「using configured value」，**没有** `[BOOT-EQUITY-NO-ACCOUNT]` 那种显式告警
+（该标记只存在于 r106 改造过的另两个站点 :347／:800）。
+`AccountManager.__init__:19` 直接 `self._total_capital = config["trading"]["total_capital"]`。
+
+**[b] 首次风险检查跑在首次真实同步之前（boot 顺序竞态）**
+`global_risk._check_account_risk:720` 用 `account_manager.get_total_equity()` 作「单一权益基准」，
+而 AccountManager 的真实权益要等 `_sync` 走到 `:113` 才写入（本次 18:15:09.114 才完成）。
+风险检查在 **18:15:05.644** 就跑了 ⇒ 拿到的是 config 种子 52.00。
+`_effective_peak` 却是从磁盘恢复的 184.54 ⇒ `(184.54-52.00)/184.54 = 71.82%`。
+`equity <= 0` 有爆仓保护分支，但**「正数却失真」的权益没有任何校验**。
+
+⇒ 方向是**破坏性 fail-open**：数据不可信时不是保守不动，而是**市价平仓**。
+这与 #336（数据不可达 ⇒ risk_margin 饱和 1.0 ⇒ 自武装 L0，保护方向）**恰好相反**。
+
+──────────────────────────────────────────────────────
+§3 实际后果（诚实计量，不夸大也不缩小）
+──────────────────────────────────────────────────────
+· 真实成交 **1 笔**：SUI-USDT-SWAP sell 1.8 张，18:15:20 filled，`strategy=global_risk`。
+  该持仓由本引擎 grid 建立（`okxqt` 归属）⇒ **没有动他方委托**，归属门禁成立。
+· 持仓从 2.8 张降到 **1.0 张**（`position_state.json` SUI-USDT-SWAP:long quantity=1.0）；
+  100% 全平那一腿被 3 s 去重吞掉 ⇒ **全平未完成**（这次反而减轻了损失）。
+  ⇒ 附带登记 **#486-c**：`reduce` 与紧随的 `close` 共用去重键，紧急全平会被自己的减仓吞掉。
+· ARB-USDT-SWAP:short 1.8 张**未动**（`_force_liquidation` 只处理了 1 个持仓）。
+· 名义规模很小（SUI 每张 ≈0.665 USDT ⇒ 1.8 张 ≈1.2 USDT 名义），
+  直接损失是手续费＋点差量级；**但机制本身在任何更大仓位上都会全平**。
+· 引擎随后 `is_paused=True`／`pause_reason='Max drawdown exceeded'`（`risk_status.json`），
+  L0 也仍武装（`risk_monitor:margin`，17:20:20 那次）⇒ **当前不会继续开仓，也不会重复触发**
+  （`_check_account_risk` 的各分支都带 `not self._is_paused`）。
+· ⚠ **暂停不跨重启保持**（#286）⇒ **再重启一次、且 boot 预取再超时，就会再演一次**。
+  本轮窗内**不得再重启**。
+
+──────────────────────────────────────────────────────
+§4 对 r106 结论的更正（必须写进台账）
+──────────────────────────────────────────────────────
+r106 §8.5 写「`{}` 失败方向**保护性**（权益留 0 ⇒ 首次下单被误拦，不是放宽）」。
+**该论断只对 r106 改造过的两个站点成立**（ProfitOptimizer :347／RiskGate :800）。
+**资金使用站点（:289）从未改造**：`{}` 在那里等于「沿用 config 陈旧值」，
+后果不是「误拦下单」而是**假回撤 → 真实平仓**＝破坏性。
+⇒ 更正：r106 的「保护方向」是**局部**结论，不能推广到全部 boot 权益消费点。
+（r106/r107 都**没有引入**本缺陷：config 种子与 boot 竞态是既有的；r106 只把取数挪出循环。）
+
+──────────────────────────────────────────────────────
+§5 修法候选（须红证＋背书；本轮窗内不动生产码）
+──────────────────────────────────────────────────────
+A（推荐，纯收紧）**权益可信度标记**：`AccountManager` 增 `equity_verified`（首次真实同步成功才 True，
+  `update_total_capital` 亦置 True）；`global_risk` 在**未可信**时**跳过一切破坏性处置**
+  （tier1/2/3 减仓、max_drawdown/daily/hourly/weekly 处置、emergency 全平），
+  改为发 CRITICAL ＋ 保持 L0 武装，等下一次真实同步。
+  ⇒ 数据不可信时「不动手」而不是「乱动手」，与 #336 的方向一致。
+B **峰值同源**：`_effective_peak` 与 equity 必须同源同代；权益来自 config 种子时不得与磁盘 peak 相减
+  （要么一起跳过，要么用同一次真实读数重锚）。
+C **资金使用站点显式化**：`_config_builder.py:289` 的 `{}` 分支补
+  `[BOOT-EQUITY-NO-ACCOUNT] capital_config` 告警 ＋ 把 config 值标记为 unverified（不再静默）。
+D #486-c：`reduce` 与 `close` 的去重键分离（紧急全平不得被自己的减仓吞掉）——
+  ⚠ 这条是**放宽去重**，方向上会让动单更多，须单独签字，不与 A/B/C 同批。
+
+**不做的**：不改 `config.yaml total_capital`（52→181 会放大下单量＝资金面放宽，须签字）；
+不清 `is_paused`（恢复交易须运营者签字）；不放宽任何回撤阈值；不跳过在途普查。

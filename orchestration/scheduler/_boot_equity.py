@@ -56,7 +56,10 @@ def fetch_boot_account_info_blocking(config: Dict[str, Any]) -> Any:
             future = executor.submit(client.get_account_info)
             return future.result(timeout=10)
     except concurrent.futures.TimeoutError:
-        logger.warning("Timeout fetching account equity for capital config, using configured value")
+        # #486：回落值不是账户读数而是 config 陈旧种子（实盘 52.0 vs 181.5）⇒ 必须言明 unverified，
+        # 否则风控会拿它与磁盘峰值相减造出假回撤（11-28 18:15:20 真实平仓现场）。
+        logger.warning("Timeout fetching account equity for capital config, using configured value "
+                       "(#486: unverified seed, not an account reading)")
         return None
     except Exception as e:
         logger.warning(f"Could not fetch account equity for capital config: {e}")

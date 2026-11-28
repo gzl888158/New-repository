@@ -288,13 +288,19 @@ class ConfigBuilderMixin:
         try:
             if boot_account_info is not None:
                 account_info = boot_account_info or None
+                if not account_info:
+                    # #486：{} ＝ 预取失败/超时 ⇒ 资金基准沿用 config 陈旧值（52.0 而实盘 181.5）。
+                    # 该值未经账户确认，风控侧按 is_equity_verified=False 跳过破坏性处置。
+                    logger.warning("[BOOT-EQUITY-NO-ACCOUNT] capital_config: boot 权益取数失败，"
+                                   "资金基准沿用 config 陈旧值（unverified，非账户读数）")
             else:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
                     future = executor.submit(self.okx_client.get_account_info)
                     account_info = future.result(timeout=10)  # 10秒超时
             apply_boot_equity(self.config, self.okx_client, account_info)
         except concurrent.futures.TimeoutError:
-            logger.warning("Timeout fetching account equity for capital config, using configured value")
+            logger.warning("Timeout fetching account equity for capital config, using configured value "
+                           "(#486: unverified seed, not an account reading)")
         except Exception as e:
             logger.warning(f"Could not fetch account equity for capital config: {e}")
 

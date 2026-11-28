@@ -17,6 +17,9 @@ class AccountManager:
         self.equity_monitor = equity_monitor
 
         self._total_capital = config["trading"]["total_capital"]
+        # #486：config 里的 total_capital 只是**种子**，不是账户读数。首次真实同步成功前，
+        # 风控不得用它与磁盘恢复的回撤峰值相减（18:15:05 假回撤 71.8% → 真实平仓现场）。
+        self._equity_verified = False
         self._trading_capital_ratio = config["trading"]["trading_capital_ratio"]
         self._max_total_leverage = config["trading"]["max_total_leverage"]
 
@@ -111,6 +114,7 @@ class AccountManager:
             # 用真实账户权益同步资金基准（替代失真的 config total_capital）
             if account.total_equity > 0:
                 self._total_capital = float(account.total_equity)
+                self._equity_verified = True
 
             self._strategy_margin = {}
             self._strategy_equity = {}
@@ -463,6 +467,11 @@ class AccountManager:
         """用真实权益更新资金基准（供外部同步）。"""
         if equity and equity > 0:
             self._total_capital = float(equity)
+            self._equity_verified = True
+
+    def is_equity_verified(self) -> bool:
+        """#486：权益是否已由真实账户读数确认；False = 仍是 config 种子，风控不得据此处置。"""
+        return bool(getattr(self, "_equity_verified", False))
 
     def get_open_position_count(self) -> int:
         """当前未平仓持仓数量（专一分配「单持仓」门控依据）。"""

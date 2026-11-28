@@ -1,0 +1,208 @@
+"""r107 改前举证（只读）：#474／#475（含 -b）／#476／#478 四条举证面缺陷。
+
+用法：python -X utf8 docs/ops/_r107_pre_probe.py.txt [day]
+纪律：全程只读——不写 data/、不发 REST、不动闸门；所有计数都给出「尺子能命中正样本」的对照。
+"""
+import collections
+import json
+import os
+import sqlite3
+import sys
+import time
+from datetime import date, datetime
+
+DAY = sys.argv[1] if len(sys.argv) > 1 else date.today().isoformat()
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def p(*a):
+    print(*a)
+
+
+def jload(rel):
+    path = os.path.join(ROOT, rel)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def sec(t):
+    p("\n" + "=" * 78)
+    p(t)
+    p("=" * 78)
+
+
+def log_lines():
+    path = os.path.join(ROOT, "logs", f"trading_{DAY}.log")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read().splitlines()
+
+
+def main():
+    lines = log_lines()
+    p(f"day={DAY} log_lines={len(lines)} now={datetime.now().isoformat()}")
+
+    sec("§0 盘上现状（本轮开工前的活体状态，只读）")
+    ks = jload("data/kill_switch_state.json")
+    p("kill_switch_state.json:", json.dumps(ks, ensure_ascii=False)[:400] if ks else "MISSING")
+    fp = jload("data/boot_fingerprint.json")
+    if fp:
+        p("boot_fingerprint: commit=", fp.get("commit"), "recorded_at=", fp.get("recorded_at"), "pid=", fp.get("pid"),
+          "tree_clean=", fp.get("tree_clean"), "stop_inflight_count=", fp.get("stop_inflight_count"))
+    ca = os.path.join(ROOT, "data", "control_audit.jsonl")
+    if os.path.exists(ca):
+        today = []
+        with open(ca, encoding="utf-8") as f:
+            for ln in f:
+                try:
+                    r = json.loads(ln)
+                except Exception:
+                    continue
+                # ts 是**数值历元**（不是 ISO）——绑字符串会得假 0（本轮踩过，见原件 §5）
+                try:
+                    if datetime.fromtimestamp(float(r.get("ts") or 0)).strftime("%Y-%m-%d") == DAY:
+                        today.append(r)
+                except (TypeError, ValueError, OSError):
+                    continue
+        p(f"control_audit 今日 {len(today)} 条（ts 是 epoch，按历元转日期筛）:")
+        for r in [x for x in today if "kill_switch" in str(x.get("action")) or "authorization_window" in str(x.get("action"))][-8:]:
+            p("   ", datetime.fromtimestamp(float(r["ts"])).strftime("%H:%M:%S.%f")[:-3], r.get("action"), r.get("result"), str(r.get("payload"))[:120])
+    orders = os.path.join(ROOT, "data", "orders.db")
+    if os.path.exists(orders):
+        con = sqlite3.connect(f"file:{orders}?mode=ro", uri=True)
+        try:
+            lo = datetime.fromisoformat(f"{DAY}T00:00:00").timestamp()
+            rows = con.execute(
+                "SELECT status, COUNT(*) FROM orders WHERE create_time >= ? GROUP BY status", (lo,)
+            ).fetchall()
+            p("orders.db 今日（按 epoch 列，不绑字符串）:", rows)
+            recent = con.execute(
+                "SELECT exchange_order_id, symbol, side, status, create_time, strategy FROM orders "
+                "WHERE create_time >= ? ORDER BY create_time DESC LIMIT 6", (lo,)
+            ).fetchall()
+            for r in recent:
+                p("   ", r[0], r[1], r[2], r[3], r[5], datetime.fromtimestamp(float(r[4]) / 1000 if float(r[4]) > 1e11 else float(r[4])).strftime("%H:%M:%S"))
+        finally:
+            con.close()
+
+    sec("§1 #474：开仓封锁状态在三个持久面都不可见")
+    sg = jload("data/strategy_manager/stress_gate_result.json")
+    p("① stress_gate_result.json 顶层 keys =", list(sg) if sg else "MISSING")
+    if sg:
+        p("   result keys =", list(sg.get("result", {})))
+        p("   ts =", sg.get("ts"), "rating =", sg["result"].get("rating"),
+          "blocked =", sg["result"].get("blocked"))
+        p("   含 opening_blocks ?", "opening_blocks" in sg)
+    st = jload("data/strategy_manager/state.json")
+    p("② state.json 顶层 keys =", list(st) if st else "MISSING")
+    if st:
+        p("   含 stress_opening_blocks ?", "stress_opening_blocks" in st)
+        p("   timestamp =", st.get("timestamp"), "lifecycle =", st.get("lifecycle_states"))
+    audit = os.path.join(ROOT, "data", "strategy_manager", "audit.jsonl")
+    if os.path.exists(audit):
+        allows, denies = [], []
+        with open(audit, encoding="utf-8") as f:
+            for ln in f:
+                try:
+                    r = json.loads(ln)
+                except Exception:
+                    continue
+                # 该账本用 event_type（不是 action）＋ datetime(ISO)/timestamp(epoch)
+                ts = str(r.get("datetime") or "")
+                if not ts.startswith(DAY):
+                    continue
+                act = r.get("event_type") or r.get("action") or ""
+                if act == "prelaunch_allow":
+                    allows.append(r)
+                elif "deny" in str(act):
+                    denies.append(r)
+        p(f"③ 今日 prelaunch_allow {len(allows)} 条／deny {len(denies)} 条")
+        hit = [r for r in allows if "opening_blocked" in json.dumps(r, ensure_ascii=False)]
+        p("   其中含 opening_blocked 字样:", len(hit), "（0＝该字段从不落审计）")
+        for r in allows[-3:]:
+            p("   样本:", json.dumps(r, ensure_ascii=False)[:300])
+    p("④ 引擎日志侧对照（尺子能命中正样本的证明）:")
+    for needle in ("[STRESS-OPEN-BLOCK]", "[STRESS-OPEN-RELEASE]", "stress gate BLOCKED"):
+        hits = [l[:23] for l in lines if needle in l]
+        p(f"   {needle}: {len(hits)} 条", hits[-3:] if hits else "")
+
+    sec("§2 #475／#475-b：统一 sizing 拒绝判词只有一种 reason，且不带入参")
+    rej = [l for l in lines if "Unified sizing rejected for" in l]
+    ok = [l for l in lines if "Unified sizing OK:" in l]
+    p(f"今日 rejected {len(rej)} 条／OK {len(ok)} 条")
+    reasons = collections.Counter(l.split(": ", 2)[-1] for l in rej)
+    p("reason 分布（去尾后文本）:")
+    for r, n in reasons.most_common(6):
+        p(f"   {n:5d}  {r[:110]}")
+    swap = sum(1 for l in rej if "-SWAP" in l)
+    p(f"rejected 中 -SWAP {swap}／现货 {len(rej) - swap}")
+    sym = collections.Counter(l.split("Unified sizing rejected for ", 1)[-1].split(":", 1)[0] for l in rej)
+    p("rejected 按标的:", dict(sym.most_common(8)))
+    okswap = sum(1 for l in ok if "-SWAP" in l)
+    p(f"OK 中 -SWAP {okswap}／现货 {len(ok) - okswap}")
+    p("判词是否带 allocation/price/balance 字样:",
+      sum(1 for l in rej if "allocation=" in l), sum(1 for l in rej if "price=" in l),
+      sum(1 for l in rej if "balance=" in l))
+    for l in rej[-2:]:
+        p("   样本:", l[:200])
+    for l in ok[-2:]:
+        p("   OK 样本:", l[:200])
+
+    sec("§3 #476：条件单本地账本的 placed_ts 缺失（活体样本）")
+    co = jload("data/conditional_orders.json")
+    if co:
+        p("saved_at =", co.get("saved_at"))
+        for bucket in ("active_orders", "pending_orders", "failed_orders"):
+            items = co.get(bucket) or {}
+            p(f"{bucket}: {len(items)} 条")
+            for oid, o in items.items():
+                ts = o.get("placed_ts")
+                rendered = (datetime.fromtimestamp(ts).strftime("%m-%d %H:%M:%S")
+                            if isinstance(ts, (int, float)) else "<缺失>")
+                zero = (datetime.fromtimestamp(o.get("placed_ts", 0)).strftime("%m-%d %H:%M:%S"))
+                p(f"   {oid} {o.get('symbol')} {o.get('type')} placed_ts={ts} -> {rendered}"
+                  f" ／ .get(...,0) 渲染={zero} validation_state={o.get('validation_state')}")
+    p("生产侧 placed_ts 读点（git grep 口径见原件）：仅写入点，无消费点 ⇒ 危害目前只在举证面")
+
+    sec("§4 #478：待授权队列「N 条在等」是假积压（新鲜度未分层）")
+    dq = os.path.join(ROOT, "data", "deferred_signals.jsonl")
+    if os.path.exists(dq):
+        p("size =", os.path.getsize(dq))
+        index = {}
+        with open(dq, encoding="utf-8") as f:
+            for ln in f:
+                try:
+                    r = json.loads(ln)
+                except Exception:
+                    continue
+                eid = r.get("entry_id")
+                if not eid:
+                    continue
+                if r.get("state"):
+                    index.setdefault(eid, {}).update(r)
+                else:
+                    index.setdefault(eid, {}).update(r)
+        states = collections.Counter(v.get("state", "?") for v in index.values())
+        p("by_state:", dict(states))
+        now = time.time()
+        MAX_AGE = 120.0
+        queued = [v for v in index.values() if v.get("state") == "queued"]
+        ages = sorted(now - float(v.get("queued_at_epoch") or 0.0) for v in queued)
+        fresh = [a for a in ages if a <= MAX_AGE]
+        p(f"queued {len(queued)} 条；新鲜（≤{MAX_AGE}s，与 drain 同一把尺）{len(fresh)} 条／"
+          f"陈旧 {len(ages) - len(fresh)} 条")
+        if ages:
+            p(f"   年龄 min={ages[0]:.1f}s 中位={ages[len(ages)//2]:.1f}s max={ages[-1]:.1f}s")
+    alerts = [l for l in lines if "deferred_signals_waiting" in l]
+    p(f"今日 deferred_signals_waiting 告警 {len(alerts)} 条")
+    for l in alerts[-2:]:
+        p("   ", l[:220])
+    p("expired 分支被走到的次数（日志 `> max_age`）:",
+      sum(1 for l in lines if "> max_age" in l))
+
+
+if __name__ == "__main__":
+    main()

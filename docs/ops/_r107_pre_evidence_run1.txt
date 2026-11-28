@@ -1,0 +1,73 @@
+day=2026-11-28 log_lines=157237 now=2026-11-28T12:06:48.702391
+
+==============================================================================
+§0 盘上现状（本轮开工前的活体状态，只读）
+==============================================================================
+kill_switch_state.json: {"enabled": false, "reason": "dashboard_web", "enabled_by": "dashboard:sha256:306ca828", "arm_class": "unknown", "triggered_at": null, "history": [{"action": "enable", "reason": "测试暂停", "by": "", "at": "2026-09-11T20:47:42.236103"}, {"action": "enable", "reason": "测试暂停", "by": "", "at": "2026-09-11T20:47:42.239694"}, {"action": "disable", "reason": "开启交易", "by": "ops", "at": "2026-09-11T21:15:08.3
+boot_fingerprint: commit= 31122b5 recorded_at= 2026-11-28T11:27:27 pid= 47928 tree_clean= True stop_inflight_count= None
+control_audit 今日 0 条（按日筛，避免跨天假证）:
+orders.db 今日（按 epoch 列，不绑字符串）: [('cancelled', 2), ('filled', 2), ('rejected', 5)]
+    None XRP-USDT-SWAP buy rejected scalping 12:06:27
+    None XRP-USDT-SWAP buy rejected scalping 12:05:56
+    None XRP-USDT-SWAP buy rejected scalping 12:05:24
+    None XRP-USDT-SWAP buy rejected scalping 12:04:53
+    4138475457727934465 SUI-USDT-SWAP sell filled grid 12:03:03
+    None XRP-USDT-SWAP buy rejected scalping 12:02:18
+
+==============================================================================
+§1 #474：开仓封锁状态在三个持久面都不可见
+==============================================================================
+① stress_gate_result.json 顶层 keys = ['ts', 'result']
+   result keys = ['blocked', 'reason', 'rating', 'score', 'skipped', 'failed_scenarios', 'max_drawdown', 'scenarios', 'recommendations']
+   ts = 1795836467.5746276 rating = excellent blocked = False
+   含 opening_blocks ? False
+② state.json 顶层 keys = ['timestamp', 'lifecycle_states', 'start_order', 'config_versions']
+   含 stress_opening_blocks ? False
+   timestamp = 2026-11-28T12:06:19.995526 lifecycle = {'donchian_breakout': 'running', 'ema_trend': 'running', 'grid': 'running', 'scalping': 'running', 'spot_grid': 'running', 'trend': 'running'}
+③ 今日 prelaunch_allow 0 条／deny 0 条
+   其中含 opening_blocked 字样: 0 （0＝该字段从不落审计）
+④ 引擎日志侧对照（尺子能命中正样本的证明）:
+   [STRESS-OPEN-BLOCK]: 0 条 
+   [STRESS-OPEN-RELEASE]: 0 条 
+   stress gate BLOCKED: 0 条 
+
+==============================================================================
+§2 #475／#475-b：统一 sizing 拒绝判词只有一种 reason，且不带入参
+==============================================================================
+今日 rejected 708 条／OK 49 条
+reason 分布（去尾后文本）:
+     708  0.0000 < 5.00
+rejected 中 -SWAP 708／现货 0
+rejected 按标的: {'SUI-USDT-SWAP': 283, 'XRP-USDT-SWAP': 209, 'ETH-USDT-SWAP': 161, 'ARB-USDT-SWAP': 55}
+OK 中 -SWAP 0／现货 49
+判词是否带 allocation/price/balance 字样: 0 0 0
+   样本: 2026-11-28 12:05:50.883 | DEBUG    | engine    | pid=47928 | - | orchestration.scheduler._risk_monitor:_compute_unified_position_size:199 - Unified sizing rejected for XRP-USDT-SWAP: below_min_notiona
+   样本: 2026-11-28 12:06:24.365 | DEBUG    | engine    | pid=47928 | - | orchestration.scheduler._risk_monitor:_compute_unified_position_size:199 - Unified sizing rejected for XRP-USDT-SWAP: below_min_notiona
+   OK 样本: 2026-11-28 11:42:03.883 | INFO     | engine    | pid=47928 | - | orchestration.scheduler._risk_monitor:_compute_unified_position_size:194 - Unified sizing OK: ARB-USDT spot_grid boost=1.00 qty=88.2612
+   OK 样本: 2026-11-28 11:47:04.186 | INFO     | engine    | pid=47928 | - | orchestration.scheduler._risk_monitor:_compute_unified_position_size:194 - Unified sizing OK: SUI-USDT spot_grid boost=1.00 qty=14.9075
+
+==============================================================================
+§3 #476：条件单本地账本的 placed_ts 缺失（活体样本）
+==============================================================================
+saved_at = 2026-11-28T12:06:43.594765
+active_orders: 5 条
+   4138476462683172865 SUI-USDT-SWAP stop_loss placed_ts=1795838625.7653935 -> 11-28 12:03:45 ／ .get(...,0) 渲染=11-28 12:03:45 validation_state=confirmed
+   4138476802522460161 SUI-USDT-SWAP stop_loss placed_ts=1795838635.817362 -> 11-28 12:03:55 ／ .get(...,0) 渲染=11-28 12:03:55 validation_state=confirmed
+   4138476923083534337 SUI-USDT-SWAP take_profit placed_ts=None -> <缺失> ／ .get(...,0) 渲染=01-01 08:00:00 validation_state=None
+   4138476951336366081 SUI-USDT-SWAP take_profit placed_ts=None -> <缺失> ／ .get(...,0) 渲染=01-01 08:00:00 validation_state=None
+   4138477402240823297 SUI-USDT-SWAP take_profit placed_ts=None -> <缺失> ／ .get(...,0) 渲染=01-01 08:00:00 validation_state=None
+pending_orders: 0 条
+failed_orders: 0 条
+生产侧 placed_ts 读点（git grep 口径见原件）：仅写入点，无消费点 ⇒ 危害目前只在举证面
+
+==============================================================================
+§4 #478：待授权队列「N 条在等」是假积压（新鲜度未分层）
+==============================================================================
+size = 1828309
+by_state: {'voided_overflow': 955, 'queued': 500}
+queued 500 条；新鲜（≤120.0s，与 drain 同一把尺）0 条／陈旧 500 条
+   年龄 min=2416.3s 中位=16977.9s max=34038.8s
+今日 deferred_signals_waiting 告警 362 条
+    2026-11-28 12:04:10.865 | ERROR    | engine    | pid=47928 | - | monitoring.alert_manager:send_alert:117 - Alert [deferred_signals_waiting]: 待授权队列有 500 条信号在等（verdict=no_window，最旧 33880.8s），L0 仍在阻断开仓
+    2026-11-28 12:06:11.509 | DEBUG    | engine    | pid=47928 | - | monitoring.alert_manager:send_alert:98 - Alert content dedup: deferred_signals_waiting:待授权队列有 # 条信号在等（verdict=no_window，最旧 #.#s），L# 仍在阻断开仓
+expired 分支被走到的次数（日志 `> max_age`）: 0

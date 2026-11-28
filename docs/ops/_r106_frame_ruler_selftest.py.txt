@@ -1,0 +1,77 @@
+"""尺子自检：`traceback.extract_stack` 跨线程抓栈，行号是否等于真实调用行？
+
+背景：r106 装载后 boot stall 的栈里，函数名链完全自洽
+（`_init_analysis_components → prefetch_fee → get_account_trade_fee → _make_request`），
+但**行号全部落在函数体内、却不是调用行**：
+  `_config_builder.py:491`（真调用行 485，:491 是 import）
+  `trade_cost_analyzer.py:224`（真调用行 221，:224 是 logger.info）
+  `okx_client.py:2120`（真调用行 2107，:2120 是 return {）
+  `okx_client.py:1304`（session.get 真调用行 1245/1288/1321/1326，:1304 是 return data）
+而同一份日志里 r105 的栈**逐行精确**（:344 / :2057 / :1245 都对得上）。
+`main.py:404` / `_scheduler.py:47` 在 r106 栈里也精确。
+
+本探针用同一条 `dump_stacks` 路径（`sys._current_frames` + `traceback.extract_stack`）
+在受控阻塞链上复现，判断「行号偏移」是尺子的性质还是引擎侧的事实。
+"""
+import os
+import sys
+import threading
+import time
+import traceback
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, ROOT)
+
+evt = threading.Event()
+started = threading.Event()
+
+
+def inner_block():
+    started.set()
+    evt.wait(30)          # LINE_INNER
+
+
+def middle_call():
+    inner_block()         # LINE_MIDDLE
+
+
+def outer_call():
+    middle_call()         # LINE_OUTER
+
+
+def main():
+    from kernel.loop_lag_monitor import dump_stacks
+    src = open(os.path.abspath(__file__), encoding="utf-8").read().splitlines()
+    expect = {}
+    for i, l in enumerate(src, 1):
+        if l.rstrip().endswith("# LINE_INNER"):
+            expect["inner_block"] = i
+        if l.rstrip().endswith("# LINE_MIDDLE"):
+            expect["middle_call"] = i
+        if l.rstrip().endswith("# LINE_OUTER"):
+            expect["outer_call"] = i
+    t = threading.Thread(target=outer_call, name="probe-target", daemon=True)
+    t.start()
+    started.wait(5)
+    time.sleep(0.2)
+    text = dump_stacks()
+    got = {}
+    for line in text.splitlines():
+        if os.path.basename(__file__) in line:
+            parts = line.strip().rsplit(":", 1)
+            ln = int(parts[1].split(" ")[0])
+            name = line.rsplit(" in ", 1)[1]
+            got[name] = ln
+    print("=== 受控阻塞链：期望行 vs dump 行 ===")
+    ok = True
+    for name, exp in expect.items():
+        g = got.get(name)
+        same = (g == exp)
+        ok = ok and same
+        print(f"  {name}: expect={exp} got={g} {'SAME' if same else 'OFFSET ' + str((g or 0) - exp)}")
+    print("VERDICT:", "尺子精确（偏移是引擎侧事实，须另查）" if ok else "尺子本身有偏移（归因只能用函数名）")
+    evt.set()
+
+
+if __name__ == "__main__":
+    main()

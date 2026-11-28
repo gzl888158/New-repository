@@ -1,0 +1,233 @@
+r106 装载与观察窗收口原件
+=====================================================================
+盘上：r105（boot `dc76596`／08:54:45／pid 58380）→ **r106（boot `31122b5`／11:27:27.156／worker pid 47928）**
+运营者授权：AskUserQuestion「现在装载（推荐）」。
+判据在**装载前**写死于 `docs/ops/_r106_window_probe.py.txt` 头部，装载后未改尺。
+代码件 `f1d8b9b`／举证与红证 `ca0e6d7`／背书与台账 `31122b5`。
+
+---------------------------------------------------------------------
+一、装载链（每步 rc=0）
+---------------------------------------------------------------------
+1. `scripts/ops/backup_state.py --label pre_restart_r106`
+   trading.db src=93,921,280 B → dst=93,954,048 B **integrity=ok**（31 张表，
+   `order_attempts` 140,332／`position_history` 78,378／`account_history` 98,692）；
+   orders.db src=11,116,544 → dst=11,173,888 **integrity=ok**（orders 13,851）；
+   json 51 件 → `backup/pre_restart_r106_20261128_112604`；**VERIFY OK**。
+2. 临杀前**只读**重读 `kernel.process_scope.stack_pids_to_kill()` ＝ **[2332, 16532, 58380, 93796]（4 个）**，
+   逐个 psutil 核命令行：`watchdog.py`／`dashboard_api.py`／`main.py`（base）／`main.py`（.venv 转接桩）
+   ⇒ **无 pytest／探针混入**（BAD=False ×4）。
+3. `stop.py`（仓库根，不是 `scripts/stop.py`）：**[0/4] 停栈前在途单普查：0 笔（干净）**，
+   落 `data/stop_inflight.json`（at=2026-11-28T11:26:40）；[1/4] 通知 4 个进程 → 全部已退出；
+   [2/4] 无残留；[3/4] 清理 app.lock／heartbeat.json／startup_status.json；[4/4] 8080 已释放。
+4. `scripts/ops/rotate_contaminated_ledgers.py`：**rotated=2**（risk_events.jsonl／notification_log.jsonl）
+   → `data/archive/ledger_pre_rotate_20261128_112658`，skipped=0。
+5. `start.py`：**`Git 提交: 31122b5`**，总耗时 23 s，交易引擎运行中，Dashboard 可访问。
+   ⚠ start.py 报的 PID 73676 是转接桩；**日志里的 worker pid＝47928**（按 pid 取串才取得到）。
+
+---------------------------------------------------------------------
+二、装载正证（四把尺）
+---------------------------------------------------------------------
+1. **lineage**：`git merge-base --is-ancestor f1d8b9b 31122b5` **rc=0**；
+   `git merge-base --is-ancestor ca0e6d7 31122b5` **rc=0**。
+   `data/boot_fingerprint.json`：commit=31122b5／**tree_clean=True**／**dirty_py=[]**／
+   `stop_inflight_count=None`（**PASS 语义**，test_09 钉过，不是缺失）。
+2. **行为串（改前不可能存在）**：`Audit chain persisted to disk (decision loop)`
+   首见 **11:33:00.228** ⇒ #479 的 `to_thread` 分支确已执行（该字符串是本轮新写的）。
+3. **行号位移（双向核对，`git show` 逐行）**：
+   · `main.py:401`（旧 `scheduler = TradingScheduler(config, boot_account_info=...)`）
+     → `main.py:404`（新 `scheduler = TradingScheduler(`）＝ **+3**；
+   · `main.py:419` → `:427` 两侧都是 `asyncio.run(main())` ＝ **+8**；
+   · `_scheduler.py:40`（旧 `self._init_risk_controls()`）→ `:47`（新 `self._init_analysis_components()`，
+     旧 :46）＝ **+1**。
+   ⇒ 装载后 stall 栈里出现的 `main.py:427 / :404 / _scheduler.py:47` **本身就是新代码的行号**，
+   构成第三条独立正证。
+   ⚠ **但行号这把尺有已知局限（见 §三-c #484）**：`dump_stacks` 抓活栈非原子，
+   外层帧可能报「调用返回之后」的行。上面三处之所以可信，是因为
+   `main.py:404` 的构造器整体尚未返回、`_scheduler.py:47` 的 `_init_analysis_components()` 仍在执行中，
+   且三处都用 `git show` 逐行对过源码内容（不是只比数字）。
+4. **节拍**：见 §四（须 ≥2 个样本才记）。
+
+---------------------------------------------------------------------
+三、boot 窗判据逐条（装载前声明的 ①②）
+---------------------------------------------------------------------
+**① #477 正证＝boot 窗 MainThread 栈不再出现装配期取数帧 —— 通过（尺子已验能命中正样本）**
+  同一次探针运行里：装载**前** 08:54:55 那条**仍被命中**
+  （`_config_builder.py:344 _init_risk_controls → get_account_info`），
+  装载**后**两条 stall **0 命中** ⇒ 不是「尺子坏了的 0」，是**真的没有**。
+  ⚠ 这正是本轮修掉的假 0（探针首版取 dump 第一个线程段＝heartbeat）。
+
+**② 三条权益串都在且量级同源 —— 通过**
+  11:27:31.850 `Updated trading.total_capital … 181.91 USDT`
+  11:27:32.284 `ProfitOptimizer initialized with equity: 181.72`
+  11:27:35.206 `RiskGate equity initialized: 181.72`
+  顺序未变（total_capital → ProfitOptimizer → RiskGate）；`[BOOT-EQUITY-NO-ACCOUNT]` **0 条**
+  ⇒ 三份预取都成功，`{}` 哨兵分支**无样本**（不记通过）。
+  ⚠ 181.91 vs 181.72 的差是**三份独立快照**的正常表现（改前 181.89／181.72／181.72 同形），
+  **不是**共享快照，也不是口径变化。
+
+**boot 停摆实测（诚实记账，不按上限记）**
+  | 窗 | stall 数 | 合计 lag | 帧证 |
+  |---|---|---|---|
+  | r105 boot（08:54:45） | 3 | 6.79 s | 1 条带帧（#477[a]），2 条无 dump |
+  | r106 boot（11:27:27） | **2** | **5.11 s** | 1 条带帧（**#483**，见下），1 条无 dump |
+  ⇒ 实测收缩 **1 条 / 1.68 s**，**低于**改前举证 §七 更正后的上限（2 条 / 4.7 s）。
+  **不得按上限记功劳**；差额的原因见 #483：#477 让开后，下一个循环上的 boot REST 立刻顶上来。
+
+**六策略启动**：11:27:47.744 donchian_breakout／:47.749 ema_trend／:56.533 spot_grid／
+  11:29:17.815 grid／:19.853 scalping／:19.858 trend ⇒ **6/6 于 boot 后 112.7 s**（r105 为 118 s）。
+  旧串「压力测试门禁未通过」**0**／`[STRESS-OPEN-BLOCK]` **0**（延续 r104/r105，仍**无样本**）／
+  `database is locked` **0**／`[SIZING-NO-ACCOUNT]` **0**（窄尺，无样本）。
+
+---------------------------------------------------------------------
+三-b、新登记 #483：#477 让开后顶上来的下一处 boot 循环 REST（未修）
+---------------------------------------------------------------------
+装载后唯一带帧的 boot stall（11:27:33.384，lag=2.80 s）MainThread **函数名链**：
+  `<module> → main → __init__ → _init_analysis_components →
+   prefetch_fee → get_account_trade_fee → _make_request → requests → ssl.read`
+  （dump 报的行号是 `_config_builder.py:491 / trade_cost_analyzer.py:224 /
+   okx_client.py:2120 / :1304`，**均不是调用行**——真实调用行分别是 485 / 221 / 2107 / 1245 等；
+   原因见 §三-c #484，**归因按函数名链成立，按行号不成立**。）
+
+⇒ **与 #477 同族、不同端点**（`/api/v5/account/trade-fee` 而非 `/account/balance`），
+  同样跨同步构造器 ⇒ `blocking_rest_transitive` 依旧看不见（仍 8 条）。
+  **修法候选**：与 #477 完全同形——`main()` 循环外预取手续费后注入，或把 `prefetch_fee` 整体
+  `to_thread` 化；须先取「调用点唯一性 + 是否有缓存 + 失败方向」三项证据（照 #477 的 §一 格式）。
+  **本轮已顺手取到的三项**（只读）：
+  · **调用点唯一**：全仓 `prefetch_fee` ＝ 定义 `core/trade_cost_analyzer.py:216` ＋
+    调用 `orchestration/scheduler/_config_builder.py:485`（tests 0 引用）；
+  · **有缓存**：`self._fee_cache[inst_type] = {"ts":…, "data":…}`（`:223`），
+    且入口有 `if not self._okx_client or not self.fetch_realtime_fee: return` 双闸
+    ⇒ 与 #477 的「无缓存」不同，**预取失败不会让后续每次调用都打 REST**；
+  · **失败方向**：`except` 只 `logger.warning("Fee prefetch failed")`，不抛
+    ⇒ 失败后走 `get_effective_fee_rates` 的兜底费率（**成本估计偏保守还是偏松，须下一轮取证再判**，
+    本轮不预判方向，故 #483 的修法**暂不定性为「纯收紧」**）。
+  ⚠ **这条不是本轮新增的危害**，它改前就在（r105 boot 的 stall #2/#3 无 dump，无法排除它）；
+  本轮只是**让它第一次拿到帧证**。登记为独立条目，避免记成「卸载反而变慢」。
+
+---------------------------------------------------------------------
+三-c、新登记 #484：`dump_stacks` 抓活栈**非原子** —— 行号归因尺的系统性局限（方法论级）
+---------------------------------------------------------------------
+**发现经过**：本轮装载后 stall 的函数名链完全自洽，但行号全部落在函数体内、**却不是调用行**：
+  | dump 报的 | 真实调用行 | dump 那行实际是什么 |
+  |---|---|---|
+  | `_config_builder.py:491` | 485 | `from core.trade_auditor import TradeAuditor`（下一句） |
+  | `trade_cost_analyzer.py:224` | 221 | `logger.info(`（费率取回之后的日志） |
+  | `okx_client.py:2120` | 2107 | `return {`（组装返回值） |
+  | `okx_client.py:1304` | 1245/1288/1321/1326 | `return data`（请求返回之后） |
+  偏移**全部指向调用之后**，且越外层偏得越多（+6／+3／+13／+59）。
+
+**逐一排除**（都做了，不是猜）：
+  · 源码 vs HEAD：`_config_builder.py` 归一化换行后**逐字节相同**，`git status` 干净；
+  · `.pyc` 头：五个相关模块的 (mtime, size) **全部 VALID**；
+  · **反编译 `.pyc` 自带的行号表**：`prefetch_fee` 调用在 **485**、费率调用在 **221**、
+    `_make_request` 调用在 **2107** ⇒ **磁盘字节码是对的**；
+  · 历史版本：`git log` 里 `trade_cost_analyzer.py` 的该调用行只出现过 221/219/218，**从未 224**
+    ⇒ 不是「跑了旧版本」；
+  · 无 `register_assert_rewrite`、无 `settrace`／import hook、无 legacy `.pyc`、无 `PYTHONPYCACHEPREFIX`。
+
+**两步受控实验（尺子自检）**：
+  1. `docs/ops/_r106_frame_ruler_selftest.py.txt`：静止阻塞链（内层 `Event.wait`）
+     ⇒ 三层行号 **expect==got 全 SAME** ⇒ **尺子在静止栈上精确**。
+  2. `docs/ops/_r106_frame_atomicity_probe.py.txt`：内层只睡 0.02 s，外层返回后立刻长阻塞
+     ⇒ **3/3 次** dump 报出的外层行号＝**长阻塞那一行（36）**，不是调用行（35）
+     ⇒ **非原子性成立**。
+
+**机制**：`kernel/loop_lag_monitor.py:62 dump_stacks` 用
+  `sys._current_frames()` + `traceback.extract_stack(frame, limit)`，
+  后者沿 `f_back` **由内向外逐帧读 `f_lineno`**。目标线程只在**内层**阻塞；
+  抓取途中它解除阻塞并继续跑，于是**外层帧读到的是「调用返回之后」的行**。
+  r105 那次 dump 之所以逐行精确，是因为当时卡在 **ssl handshake**（更久、更稳），
+  **不是尺子更准，是运气**。
+
+**结论与纪律（影响此前所有轮的帧归因）**：
+  1. **帧归因一律以「函数名链」为准**，行号只作辅助；
+     「第 X 行在函数 F 里」**不得**读成「F 的第 X 行发起了该调用」。
+  2. **最深的业务帧最可信**（最先被抓到）；越外层越可能已前进。
+  3. 要用行号当正证，必须像 §二.3 那样**用 `git show` 核对那一行的源码内容**，
+     并确认该帧当时确实还没返回（例如构造器整体仍在执行）。
+  4. 本轮判据 ① 用的是**函数名**（`_init_risk_controls`／`_init_risk_gate_and_positions`），
+     **不受此局限影响** ⇒ 判定仍然成立。
+  修法候选（未做，另批）：`dump_stacks` 先把整条链的 `(filename, lineno, name)` **一次性快照**
+  再格式化，或对目标线程短暂挂起；属纯举证面收紧，但会动监控热路径，须先量成本。
+
+================================================================================
+四、30 分钟观察窗判定（11:27:27 → 11:57:27）
+================================================================================
+原件＝`docs/ops/_r106_window_run1.txt`（rc=0）。
+尺子＝`docs/ops/_r106_window_probe.py.txt` 头部四条，**装载前写死、装载后未改**。
+
+[1] #477 装配帧消失 —— **PASS（尺子已证明能命中正样本）**
+  今日 7 起停摆 ＝ 装载前 5 起／装载后 2 起，**装载后两起都在 boot 窗内**。
+  `_init_risk_controls` / `_init_risk_gate_and_positions` / `_config_builder` 取数帧
+  命中 **1 起＝`2026-11-28 08:54:55`（r105 窗，装载前的正样本）**，装载后 **0 起**
+  ⇒ 不是「尺子瞎了报 0」，是帧真的不再出现。
+  装载后两起的归因（按 §三-c 纪律，以**函数名链**为准）：
+    · 11:27:33 lag **2.80 s** → `_init_analysis_components → prefetch_fee →
+      get_account_trade_fee → _make_request` ⇒ **#483**（不是 #477）；
+    · 11:27:35 lag **2.31 s** → `<no-MainThread-section>`（该次 dump 未抓到 MainThread 段）
+      ⇒ **无归因**，不得压给任何条目，也不得算作 #477 残留。
+
+[2] #477 三条 boot 权益 —— **PASS**
+  11:27:31 `Updated trading.total_capital` **181.91**
+  11:27:32 `ProfitOptimizer initialized with equity` **181.72**
+  11:27:35 `RiskGate equity initialized` **181.72**
+  三份独立快照、同量级、赋值顺序（total_capital→ProfitOptimizer→RiskGate）未动。
+  ⚠ `[BOOT-EQUITY-NO-ACCOUNT]` **0 条** ⇒ `{}` 失败分支**无样本**：
+    该分支的保护方向（权益留 0 ⇒ 误拦而非放宽）只有用例与 AST 门禁承担，本窗未验。
+
+[3] #479 落盘卸载 —— **PASS**
+  新 debug `Audit chain persisted to disk (decision loop)` **6 条**
+  （11:33:00 / 11:38:00 / 11:43:01 / 11:48:01 / 11:53:02 / 11:58:02；
+   窗内 5 条，第 6 条落在窗外 35 s，如实标注）。
+  节拍 n=6：min **300 s**／中位 **300 s**／max **301 s**（精确 300.310／300.627／300.542 s）
+  ⇒ 5×60 s 计数节拍未变，只是整段搬去线程。
+  停摆栈内 `persist_audit_chain` / `_write_audit_json` 帧 **0 起**。
+
+[4] #481 落盘锁 —— **无损坏 ＋ 链已活化；但「竞态交错」仍 0 样本**
+  · `json.load` OK／entries **3687 → 3690（+3）**／`updated_at 2026-11-28T11:58:02.352096`；
+    `Failed to persist audit chain` **0 条**。
+  · **与改前举证 §三 的休眠前提不同**：那时链自 11-27T15:23:13 静止在 3687 条；
+    本窗链**真的长了**，新增 3 条全为 SUI-USDT：
+    11:28:49.469627 / 11:34:53.236187 / 11:47:06.219235。
+  · 但 #481 的危害需要「新条目落在两个写者的快照→写入之间」。实测 6 对写者的间隔＝
+    **0.655 / 0.537 / 0.898 / 1.080 / 1.314 / 1.509 s**（min 0.537／max 1.509），
+    **3 条新条目全部落在对外的 5 min 安静段，0 条落在任一对之内**
+    ⇒ **分歧快照交错 = 0 样本**（逐条比对，非目测）。
+  · 判定措辞（按预声明约束原文：「若窗内 entries 不增长，[4] 只能记『无损坏』，
+    不得记『竞态已验证消除』」）：本轮 entries 虽已增长，**交错仍未发生**，
+    故同样只记「文件无损坏 ＋ 审计链已活化（+3）」，**不得记「竞态已验证消除」**。
+    锁的正确性由改前红证承担：计数锁并发用例（`enters==2` / `max==1`）＋
+    离线 Barrier 探针（相同 payload 0/12、差 1 条 **8/12**、差 40 条 **6/12** 损坏）。
+
+窗内其余对照（都不是本轮判据，只作回归观察）：
+  · **6/6 策略 RUNNING**，全部在 boot 后 **112.7 s** 内：
+    11:27:47.744 donchian_breakout／:47.749 ema_trend／:56.533 spot_grid／
+    11:29:17.815 grid／:19.853 scalping／:19.858 trend。
+  · 「压力测试门禁未通过」**0**、`[STRESS-OPEN-BLOCK]` **0**（#467 无样本）；
+    `database is locked` **0**；`[SIZING-NO-ACCOUNT]` **0**（无样本）；VACUUM **2**。
+
+================================================================================
+五、结论、诚实边界与队列
+================================================================================
+**装载成立**：lineage 双向 rc=0（`f1d8b9b`／`31122b5` 均为 boot 祖先）＋行为正证＋节拍正证。
+三条卸载在生产上按预期生效；boot 停摆 **3 起 6.79 s → 2 起 5.11 s ＝ 收缩 1 起 1.68 s**，
+**低于 §三 更正后的上限（2 起 4.7 s）**，差额原因＝#483 顶上来，**不按上限记功劳**。
+
+**诚实边界（四条，写进记忆）**：
+  1. `{}` 失败分支 0 样本；`[SIZING-NO-ACCOUNT]`／`[STRESS-OPEN-BLOCK]` 亦 0 样本。
+  2. #481 分歧快照交错 0 样本 ⇒ 只记无损坏，不记竞态消除。
+  3. 装载后第二起停摆无 MainThread 段 ⇒ 无归因。
+  4. 帧行号非原子（#484）⇒ 本轮所有归因以函数名链为准。
+
+**新登记**：**#482**（boot 循环上约 2 s 同步文件/模型加载）／
+  **#483**（`prefetch_fee` 仍在循环上，方向未判，不得自称纯收紧）／
+  **#484**（`dump_stacks` 非原子，影响此前所有轮的帧归因）。
+
+**队列（r106 后）**：#474／#475（含 -b）／#476／#478（举证面一批）＞
+  **#480**（`stop.py` Stop-Process＝TerminateProcess，须红证＋运营者知情）＞
+  **#482** ＞ **#483**（先判方向）＞ **#484**（dump 原子性）＞ #424 ＞ #426＋#432 ＞
+  #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ #453＋#454（签字）＞
+  #460／#459 余部 ＞ #455 ＞ #434 ＞ #442 ＞ #468 余部＋#465 同族（`utils/atomic_writer.py:32`）＞
+  #472／#473（先串行化）＞ #446／#463 ＞ #469／#470-b ＞ #470 本体（签字）＞
+  ⑧ 运营者：#448（真投递仍 0）、w32tm 提权→`refresh_measured_skew(proxy="http://127.0.0.1:7897")`、
+  #336 L0 解除（签字）、注资后风险面另开一轮。

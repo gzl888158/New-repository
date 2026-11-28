@@ -1,0 +1,68 @@
+"""尺子自检 2：`dump_stacks` 抓活栈是**非原子**的吗？外层帧会不会在抓取途中前进？
+
+假设：`traceback.extract_stack` 沿 `f_back` 逐帧读 `f_lineno`，由内向外。
+若目标线程在「内层已抓到、外层还没抓」的间隙里解除阻塞并继续跑，
+外层帧报出的行号就会是**调用返回之后**的语句，而不是调用行。
+
+r106 boot stall 的实测形态正好符合：偏移全部指向调用**之后**、且越外层偏得越多
+  `_make_request` +59（requests 返回后跑到 `return data`）
+  `get_account_trade_fee` +13（跑到 `return {`）
+  `prefetch_fee` +3（跑到 `logger.info(`）
+  `_init_analysis_components` +6（跑到下一句 import）
+而 `main.py` / `_scheduler.py` 仍精确（构造器整体还没返回）。
+
+做法：内层只阻塞极短时间（0.02 s），外层在返回后立刻进入一个长阻塞。
+若 dump 报出的外层行号是**长阻塞那一行**而不是调用行 ⇒ 非原子性成立。
+"""
+import os
+import sys
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, ROOT)
+
+started = threading.Event()
+release = threading.Event()
+
+
+def inner_short():
+    started.set()
+    time.sleep(0.02)          # LINE_SHORT
+
+
+def outer_after():
+    inner_short()             # LINE_CALL
+    release.wait(30)          # LINE_LONG
+
+
+def main():
+    from kernel.loop_lag_monitor import dump_stacks
+    src = open(os.path.abspath(__file__), encoding="utf-8").read().splitlines()
+    ln_call = ln_long = None
+    for i, l in enumerate(src, 1):
+        if l.rstrip().endswith("# LINE_CALL"):
+            ln_call = i
+        if l.rstrip().endswith("# LINE_LONG"):
+            ln_long = i
+    t = threading.Thread(target=outer_after, name="probe2", daemon=True)
+    t.start()
+    started.wait(5)
+    time.sleep(0.05)          # 让内层先返回、外层进入长阻塞
+    text = dump_stacks()
+    got = None
+    for line in text.splitlines():
+        if os.path.basename(__file__) in line and " in outer_after" in line:
+            got = int(line.strip().rsplit(":", 1)[1].split(" ")[0])
+    print(f"LINE_CALL={ln_call}  LINE_LONG={ln_long}  dump_outer={got}")
+    if got == ln_long:
+        print("VERDICT: 非原子性成立——外层帧报的是调用返回之后的行 ⇒ 行号不可当调用点读")
+    elif got == ln_call:
+        print("VERDICT: 本次抓到的是调用行（非原子性未在此形态下复现）")
+    else:
+        print(f"VERDICT: 其他行 {got}，需人工判读")
+    release.set()
+
+
+if __name__ == "__main__":
+    main()

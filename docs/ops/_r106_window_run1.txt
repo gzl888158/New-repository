@@ -1,0 +1,35 @@
+=== [2026-11-28] 停摆事件 7 起 ===
+  装载前 5 起 / 装载后 2 起（boot=2026-11-28 11:27:27）
+  [前]2026-11-28 00:33:51 pid=86640 lag=2.16s | main.py:413 in <module> <- strategies\_trend_base.py:601 in _monitor_loop <- strategies\ema_trend_strategy.py:98 in _check_signals <- strategies\_trend_base.py:332 in _round_price <- core\ok
+  [前]2026-11-28 02:35:47 pid=86640 lag=2.17s | main.py:413 in <module> <- strategies\_trend_base.py:601 in _monitor_loop <- strategies\ema_trend_strategy.py:98 in _check_signals <- strategies\_trend_base.py:332 in _round_price <- core\ok
+  [前]2026-11-28 08:54:55 pid=58380 lag=2.66s | main.py:419 in <module> <- main.py:401 in main <- orchestration\scheduler\_scheduler.py:40 in __init__ <- orchestration\scheduler\_config_builder.py:344 in _init_risk_controls <- core\okx_cl
+  [前]2026-11-28 08:54:57 pid=58380 lag=2.08s | <no-MainThread-section>
+  [前]2026-11-28 08:54:59 pid=58380 lag=2.05s | <no-MainThread-section>
+  [后]2026-11-28 11:27:33 pid=47928 lag=2.8s | main.py:427 in <module> <- main.py:404 in main <- orchestration\scheduler\_scheduler.py:47 in __init__ <- orchestration\scheduler\_config_builder.py:491 in _init_analysis_components <- core\
+  [后]2026-11-28 11:27:35 pid=47928 lag=2.31s | <no-MainThread-section>
+
+=== 停摆栈归因计数 ===
+  #477 装配帧（应消失）: 1 起 -> ['2026-11-28 08:54:55']
+  #479 落盘帧（应消失）: 0 起
+
+=== 行为计数（全天 / 装载后）===
+  total_capital 赋值: 2 / 后 1
+      ['2026-11-28 08:54:54', '2026-11-28 11:27:31']
+  ProfitOptimizer 权益: 2 / 后 1
+      ['2026-11-28 08:54:56', '2026-11-28 11:27:32']
+  RiskGate 权益: 2 / 后 1
+      ['2026-11-28 08:54:57', '2026-11-28 11:27:35']
+  #477 哨兵告警: 0 / 后 0
+  #479 新 debug: 6 / 后 6
+      ['2026-11-28 11:33:00', '2026-11-28 11:38:00', '2026-11-28 11:43:01', '2026-11-28 11:48:01', '2026-11-28 11:53:02', '2026-11-28 11:58:02']
+  #479 旧 debug: 149 / 后 12
+  #481 落盘失败: 0 / 后 0
+  boot 权益超时: 0 / 后 0
+
+=== #479 节拍（新 debug 行间隔）===
+  n=6 间隔 min=300s 中位=300s max=301s
+
+=== #481 审计链文件 ===
+  json.load OK / entries=3690 / updated_at=2026-11-28T11:58:02.352096
+  末条 timestamp=2026-11-28T11:47:06.219235
+  按日分布={'2026-10-23': 59, '2026-10-24': 112, '2026-10-25': 129, '2026-10-26': 148, '2026-10-27': 172, '2026-10-28': 208, '2026-10-29': 136, '2026-10-30': 8, '2026-11-02': 24, '2026-11-03': 44, '2026-11-04': 66, '2026-11-05': 69, '2026-11-09': 36, '2026-11-10': 5, '2026-11-11': 50, '2026-11-12': 70, '2026-11-13': 192, '2026-11-14': 391, '2026-11-15': 275, '2026-11-16': 7, '2026-11-17': 85, '2026-11-18': 439, '2026-11-19': 282, '2026-11-20': 105, '2026-11-21': 37, '2026-11-25': 52, '2026-11-26': 177, '2026-11-27': 309, '2026-11-28': 3}

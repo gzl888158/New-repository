@@ -1,0 +1,129 @@
+"""r106 预取证探针（只读生产数据；写只落临时目录）——#481 并发写重叠是否真实可复现。
+
+背景：r105 把 `_decision_loops.py:1088` 的审计链落盘挪进 to_thread 之后，
+`persist_audit_chain` 就有了「循环线程 + 工作线程」两个可能的执行者；
+本轮若再把 `:717` 也卸载，两个写者就都在工作线程里＝真并行。
+而 `decision/intelligent_decision_engine.py:1337 _write_audit_json` 是
+`open(path,'w') + json.dump(...)`，**没有任何锁**，两个句柄各自截断、各自偏移
+⇒ 交错写会产出坏 JSON。本探针用**真实文件的真实载荷**在临时路径上复现这件事。
+
+用法：python -X utf8 docs/ops/_r106_persist_race_probe.py.txt [轮数]
+"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from decision.intelligent_decision_engine import IntelligentDecisionEngine as IDE
+
+SRC = os.path.join(ROOT, "data", "decision_audit_chain.json")
+ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 12
+
+
+def payload():
+    with open(SRC, encoding="utf-8") as fh:
+        data = json.load(fh)
+    entries = data.get("entries", [])
+    # 用真实 entry dict 造 to_dict 桩：dump 成本与盘上一致（5.5 MB / indent=2）
+    chain = [SimpleNamespace(to_dict=lambda d=d: d) for d in entries]
+    return data.get("last_hash", "0" * 16), chain, len(entries), os.path.getsize(SRC)
+
+
+class _Holder:
+    """只带 persist 需要的三个属性 + **真实的** _write_audit_json（未绑定到实例会 AttributeError）。"""
+
+    _write_audit_json = IDE._write_audit_json
+
+    def __init__(self, path, last_hash, chain):
+        self._audit_persist_path = path
+        self._last_audit_hash = last_hash
+        self._audit_chain = chain
+
+
+def one_round(tmpdir, last_hash, chain, idx, chain_b=None):
+    """chain_b=None ⇒ 两个写者载荷完全相同；给 chain_b ⇒ 模拟两次快照之间链又长了。"""
+    path = os.path.join(tmpdir, f"race_{idx}.json")
+    holder = _Holder(path, last_hash, chain)
+    holder_b = _Holder(path, last_hash, chain_b if chain_b is not None else chain)
+    barrier = threading.Barrier(2)
+    errs = []
+
+    def worker(h):
+        try:
+            barrier.wait(timeout=10)
+            IDE.persist_audit_chain(h)
+        except Exception as e:
+            errs.append(f"{type(e).__name__}: {e}")
+
+    ts = [threading.Thread(target=worker, args=(h,)) for h in (holder, holder_b)]
+    t0 = time.perf_counter()
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(timeout=60)
+    dur = time.perf_counter() - t0
+    verdict, detail = "OK", ""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            got = json.load(fh)
+        n = len(got.get("entries", []))
+        if n not in (len(chain), len(holder_b._audit_chain)):
+            verdict, detail = "TRUNCATED", f"entries={n} expected={len(chain)}/{len(holder_b._audit_chain)}"
+    except Exception as e:
+        verdict, detail = "CORRUPT", f"{type(e).__name__}: {str(e)[:120]}"
+    size = os.path.getsize(path) if os.path.exists(path) else -1
+    return verdict, detail, dur, size, errs
+
+
+def main():
+    last_hash, chain, n, src_bytes = payload()
+    print(f"源文件 {SRC}")
+    print(f"  bytes={src_bytes} entries={n} last_hash={str(last_hash)[:16]}")
+    print(f"源文件 mtime={time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(os.path.getmtime(SRC)))}")
+    print()
+    print("=== 单线程基线（一次 persist 的真实成本）===")
+    with tempfile.TemporaryDirectory() as td:
+        for i in range(3):
+            v, d, dur, size, errs = one_round(td, last_hash, chain, f"base{i}")
+            # 基线轮里两个线程仍会并发，这里只取时长量级；真正的单线程见下
+            print(f"  round{i}: {v} {d} dur={dur:.3f}s bytes={size}")
+        path = os.path.join(td, "single.json")
+        holder = _Holder(path, last_hash, chain)
+        t0 = time.perf_counter()
+        ok = IDE.persist_audit_chain(holder)
+        print(f"  单线程: ok={ok} dur={time.perf_counter() - t0:.3f}s "
+              f"bytes={os.path.getsize(path)}")
+    print()
+    modes = [
+        ("A 载荷完全相同（两个写者读到同一份链）", chain, chain),
+        ("B 相差 1 条（两次快照之间链又 append 了一条）", chain, chain + [
+            SimpleNamespace(to_dict=lambda: dict(chain[-1].to_dict(), decision_id="extra-1"))]),
+        ("C 相差 40 条（停摆后补写／裁剪造成的大分歧）", chain, chain + [
+            SimpleNamespace(to_dict=lambda i=i: dict(chain[-1].to_dict(), decision_id=f"extra-{i}"))
+            for i in range(40)]),
+    ]
+    for label, ca, cb in modes:
+        print(f"=== 两线程并发 {ROUNDS} 轮 · {label} ===")
+        counts = {}
+        with tempfile.TemporaryDirectory() as td:
+            for i in range(ROUNDS):
+                v, d, dur, size, errs = one_round(td, last_hash, ca, i, chain_b=cb)
+                counts[v] = counts.get(v, 0) + 1
+                print(f"  round{i:02d}: {v:9s} dur={dur:.3f}s bytes={size} {d} {errs if errs else ''}")
+        bad = sum(c for v, c in counts.items() if v != "OK")
+        print(f"  汇总: {counts} ⇒ 坏文件 {bad}/{ROUNDS}")
+        print()
+    print("判读：任一模式 bad>0 ⇒ #481 是真实可复现的并发写危害，卸载 :717 之前必须先串行化；")
+    print("      全 0 ⇒ 本探针未能复现（不等于无危害，须写明样本量、对齐方式与载荷分歧幅度）。")
+    print("      模式 A 全 OK 是**探针假安全**：两个写者字节完全相同时交错写也看不出坏文件。")
+
+
+if __name__ == "__main__":
+    main()

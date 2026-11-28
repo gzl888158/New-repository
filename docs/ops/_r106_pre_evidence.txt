@@ -1,0 +1,173 @@
+r106 预取证（#477／#479／新登记 #481）——只读取证，生产树未动
+=====================================================================
+取数时刻：2026-11-28 09:33–09:40。盘上＝r105（boot `dc76596`／08:54:45／pid 58380），
+引擎健康（09:33:32 仍在正常出信号／巡检）。HEAD＝`81035d3`（r105 装载窗原件入库）。
+本轮方向＝**纯卸载＋纯收紧**，不动任何阈值／超时／节拍／评级词表／资金基准口径。
+
+---------------------------------------------------------------------
+一、#477：boot 路径上还有两处循环上的同步权益取数（r105 装载窗已登记，本轮补取证）
+---------------------------------------------------------------------
+现场与源码正证见 `docs/ops/_r105_load_and_window.txt` §三（08:54:55.526 stall 带帧
+deepest 业务帧＝`_config_builder.py:344 in _init_risk_controls`）。本轮补充四项：
+
+1. **调用点唯一**：`grep -rn "_init_risk_controls\|_init_risk_gate_and_positions" --include=*.py`
+   （排除 tests）＝定义 2 处（`_config_builder.py:323`／`:715`）＋调用 2 处
+   （`_scheduler.py:40`／`:54`），**tests 里 0 引用** ⇒ 给这两个方法加可选注入参数不会撞到别的调用方。
+2. **`get_account_info` 无缓存**（`core/okx_client.py:2054-2064`）：每次调用都是
+   `_make_request("GET","/api/v5/account/balance")`，函数体内没有任何 cache/TTL 分支
+   （对比 `:2040-2050` 的 `get_positions` 才有 P25/P26 缓存回退）。
+   ⇒ **三次取数＝三份独立快照**这一性质可以在「循环外预取」后原样保住，
+   不需要为了省 REST 去共享快照（共享＝候选 B＝资金面，须签字）。
+3. **多建 client 的成本可忽略**：离线实测 `OKXClient(load_config())` 构造＋close
+   三轮＝0.0006/0.0003/0.0002 s（构造）＋0.0 s（close）⇒ 预取三次＝多建两个一次性 client
+   合计 ≈1 ms，相对三次 REST（boot 窗实测每次 ~1 s）可忽略。
+   ⇒ 直接复用 #471 已背书的 `fetch_boot_account_info_blocking(config)` 调三次，
+   **不新增取数语义、不动 #471 的常驻 AST 站点表行**。
+4. **取数时刻前移的幅度**：改前 [a] 在 08:54:56.374、[b] 在 08:54:57.425 落值，
+   #471 的预取在 08:54:54.165 ⇒ 候选 A 把 [a]/[b] 的采样时刻前移约 **2–3 s**，
+   赋值顺序（先 total_capital，再 ProfitOptimizer，再 RiskGate）与 REST 次数（3）均不变。
+   这与 #471 已背书并装载的口径同类（取数提前、赋值顺序守住）。
+   ⚠ 诚实边界：采样时刻前移意味着 ProfitOptimizer/RiskGate 看到的权益快照可能与改前不同
+   （boot 窗实测同一 boot 内 181.89 vs 181.72，差 0.17 USDT＝0.09%）。
+   本轮**不共享快照、不改任何阈值**，并按 #471 先例归类为纯卸载；
+   若运营者认为「权益基准采样时刻」本身属资金面，则本项须退回签字流程。
+
+---------------------------------------------------------------------
+二、#479：`persist_audit_chain` 三个调用点只卸载了一个（r105 交付范围自我更正）
+---------------------------------------------------------------------
+定义点＝`decision/intelligent_decision_engine.py:1320`。全仓调用点（排除 tests）：
+  [1] `orchestration/scheduler/_decision_loops.py:1089`  host＝async `_audit_chain_persist_loop`(:1069)
+      → **r105 已卸载**（`await asyncio.to_thread(...)`），行为正证＝`Audit chain persisted to disk`
+        今日 **115** 条，末三条 09:25:22.067／09:30:22.345／09:35:22.611（间隔 300 s）。
+  [2] `orchestration/scheduler/_decision_loops.py:717`   host＝async `_decision_engine_loop`(:664)
+      → **仍在循环上**。interval=60 s、`persist_counter >= 5` ⇒ 每 300 s 一次。
+      可达性正证：`DecisionEngine loop started (interval=60s)` 08:55:19.613（今日 1 条）。
+      ⚠ 成功时**没有任何日志行**（只有 `:720` except 分支的 debug）⇒ 无法从日志面数它执行了几次。
+      今日 `Audit chain persist error` **0** 条、`Failed to persist audit chain` **0** 条。
+  [3] `orchestration/scheduler/_scheduler.py:387`        host＝async `shutdown`(:363)
+      → 仍在循环上，但 **#480 已证该路径从未执行**（graceful 五条标记两天全 0）＝死站点，本轮不动。
+读取点：`_config_builder.py:969 load_audit_chain()`（boot 一次，今日 `audit entries` 1 条 08:54:57.622）。
+载荷规模：`data/decision_audit_chain.json`＝**5,485,221 B／3,687 条**，cap 10,000。
+单线程 persist 真实成本（本轮离线实测，载荷取盘上真实文件）＝**0.246／0.255 s**
+（r105 离线估算 ≈0.18 s，本轮实测略高；满 cap 线性外推 ≈0.67 s）。
+
+---------------------------------------------------------------------
+三、新登记 #481：两个 300 s 写者无锁写同一个文件（r105 #465 装上的雷，当前因链静止而未响）
+---------------------------------------------------------------------
+**机理**：`_write_audit_json`（`:1337-1340`）＝`open(path,"w") + json.dump(...)`，
+`persist_audit_chain`（`:1320-1335`）**没有任何锁**。两个句柄各自截断、各自维护偏移
+⇒ 载荷不同则交错写产出坏 JSON。
+**r105 之前**：[1][2] 都在循环线程上 ⇒ 被事件循环天然串行化 ⇒ 无此危害。
+**r105 之后**：[1] 在工作线程、[2] 在循环线程 ⇒ **可以重叠**（危害已装上）。
+**本轮若再卸载 [2]**：两个写者都在工作线程 ⇒ 真并行，重叠概率上升。
+⇒ 卸载 [2] **必须同时串行化**，否则本轮是在扩大一个已存在的危害。
+
+**复现探针**＝`docs/ops/_r106_persist_race_probe.py.txt`（只读盘上真实载荷，写只落临时目录；
+用 `_Holder` 绑定**真实的** `IDE._write_audit_json`，两线程 barrier 对齐）。12 轮／模式：
+  模式 A 两个写者载荷**完全相同**        → OK 12／坏 **0**
+  模式 B 相差 **1 条**（快照之间 append）→ CORRUPT **8**／OK 4（66.7%）
+  模式 C 相差 **40 条**                  → CORRUPT **6**／OK 6（50.0%）
+  坏文件判词一律 `JSONDecodeError: Extra data: line 173295 column 2 (char 5311927)`，
+  且**字节数等于较长那份**（5,486,649／5,542,371）＝短写者的尾部残留在长写者文件里。
+  两线程并发一轮 0.54–0.83 s（单线程 0.25 s）。
+
+⚠ **方法教训（本轮新得，与 r105「双 0 先验尺子」同族）**：
+  模式 A 的 0/12 是**探针假安全**——两个写者字节完全相同时，交错写也看不出坏文件。
+  并发写探针**必须让两份载荷分歧**，否则量到的是「探针没造出分歧」而不是「代码安全」。
+  第一版探针只有模式 A，跑出 0/12 差点被记成「无危害」；加了 B/C 才现形。
+
+**为什么盘上至今没坏（诚实归因，不是「无危害」）**：
+  审计链**自 2026-11-27T15:23:13.483443 起静止**（末条 entry ts；3,687 条与 r105 昨夜量到的完全一致）。
+  按日分布：11-19＝282／11-20＝105／11-21＝37／11-25＝52／11-26＝177／11-27＝309／**11-28＝0**。
+  静止的时点正对上 L0 武装（`kill_switch_state.json` triggered_at=2026-11-27T15:05:37，#336）
+  ⇒ 决策不再产生新 entry ⇒ 两个写者载荷恒等 ⇒ 落在模式 A ⇒ 坏文件看不出来。
+  今日 115 次 [1] 落盘＋昨夜 161 次，`Failed to persist` 0、文件当前 **valid JSON**（3,687 条，
+  updated_at=2026-11-28T09:35:22.340591）。
+  ⇒ **#481 是「已装上的雷，当前因链静止而未响」**：一旦决策恢复（链开始 append），
+     模式 B 的 66.7% 坏文件率立刻可达。**不得记成「0 样本＝安全」**。
+  两个循环的相位：`DecisionEngine loop started` 08:55:19.613 与
+  `Audit chain persistence loop started` 08:55:19.615 **相差 2 ms**，
+  两者都是 300 s 一次 ⇒ 相位差只由各自循环体耗时漂移决定（boot 后 40 个周期漂到 ~3 s），
+  而单次 persist 0.25 s ⇒ 重叠窗口真实存在。
+
+**修法（纯收紧，本轮同批交付）**：`IntelligentDecisionEngine.__init__` 加
+  `self._audit_persist_lock = threading.Lock()`（`threading` 已在 `:19` 导入），
+  `persist_audit_chain` 全体包进 `with self._audit_persist_lock:`。
+  语义不变（仍是同一份快照、同一路径、同一 `open('w')` 写法），只是把两个写者串行化；
+  等待发生在工作线程（[1][2] 都卸载后）⇒ 循环不被钉住。
+  **不动** cap／路径／写法／节拍；不改成 atomic_writer（那是 #465 同族余部，另批）。
+  ⚠ [3]（shutdown）将来若被 #480 修活，也必须先卸载再取这把锁，否则停栈路径会在循环上等锁。
+
+---------------------------------------------------------------------
+四、本轮改动清单与「不许越界」的那一半
+---------------------------------------------------------------------
+改（5 个文件）：
+  1. `main.py`：#471 预取之后再加两次 `await asyncio.to_thread(fetch_boot_account_info_blocking, config)`，
+     三个结果分别注入 `TradingScheduler`。**REST 次数仍 3、顺序仍在构造之前**。
+  2. `orchestration/scheduler/_scheduler.py`：`__init__` 增两个可选参数并透传给对应 `_init_*`。
+  3. `orchestration/scheduler/_config_builder.py`：`_init_risk_controls(account_info=None)`／
+     `_init_risk_gate_and_positions(account_info=None)`——两处都改成调用**同一个** resolver
+     `resolve_boot_account_info(injected, okx_client, site=...)`（新增在 `_boot_equity.py`），
+     装配方法自身**不再有任何** `get_account_info` 调用点（AST 用例按「零处」钉，比「只许在 else 支」更紧）。
+     三态：非空 dict ⇒ 直接用；`None`（未注入）⇒ resolver 走原 `okx_client.get_account_info()`
+     ⇒ `live/runner.py`、`scripts/main.py`、`scripts/run_live.py` 行为不变；
+     `{}` 哨兵（预取过但失败）⇒ **不就地重取**（#464／#471 同一纪律）＋新告警 `[BOOT-EQUITY-NO-ACCOUNT]`。
+     `equity > 0` 才赋值、`_parse_account_info` 解析、日志文字与阈值全部不变。
+     ⚠ **诚实的时序位移**：两份快照的取数时刻由「构造中途」提前到「构造之前」（相差数秒级）。
+     这是卸载的必然代价，不是尺子变化——每处仍拿自己那一份独立快照，`total_capital` 先赋值的顺序未动。
+  4. `orchestration/scheduler/_decision_loops.py:717`：改 `await asyncio.to_thread(ide.persist_audit_chain)`，
+     并补一条与 `:1091` 同形的 debug（纯举证，填「成功无日志」缺口）。interval／persist_counter 语义不变。
+  5. `decision/intelligent_decision_engine.py`：#481 的持久化锁（见 §三）。
+不改：任何阈值／超时／节拍／评级词表／min_notional／资金基准共享方式；
+      `check_prelaunch_gate` 本体（守卫「故意留循环」）；`_scheduler.py:387`（死站点，待 #480）。
+新增常驻门禁：`tests/unit/test_r97_blocking_reads_off_loop.py` 站点表 +1 行（#479）；
+      新文件 `tests/unit/test_r106_boot_equity_and_persist_lock.py`（#477 注入/顺序/三份独立快照、
+      #479 卸载与日志、#481 并发写串行化的行为红证）。
+
+---------------------------------------------------------------------
+五、复现命令
+---------------------------------------------------------------------
+  python -X utf8 docs/ops/_r106_persist_race_probe.py.txt 12
+  grep -rn "_init_risk_controls\|_init_risk_gate_and_positions" --include=*.py .
+  grep -rn "persist_audit_chain\|_write_audit_json\|load_audit_chain" --include=*.py .
+  python -X utf8 -c "import json,collections; d=json.load(open('data/decision_audit_chain.json',encoding='utf-8'));
+    e=d['entries']; print(len(e), e[-1]['timestamp']);
+    print(collections.Counter(x['timestamp'][:10] for x in e))"
+
+---------------------------------------------------------------------
+六、改前红证 / 门禁 / 提交（实现后回填）
+---------------------------------------------------------------------
+红证（worktree `E:/新建文件夹/_r106red`，detached HEAD `81035d3`，生产树全程未动）：
+  两份测试文件逐字节拷入（md5 双向核过 SAME），借生产 `.venv/Scripts/python.exe` 跑：
+  **14 failed / 72 passed in 5.90 s，rc=1** ⇒ 原件 `docs/ops/_r106_red_run2.txt`。
+  分类（按 r105 纪律，结构性红与行为红分开写）：
+    · **3 条结构性红**＝`ImportError: cannot import name 'resolve_boot_account_info'`
+      （helper 尚未存在，只证明「新接口是新的」，**不算行为红证**）。
+    · **11 条行为／AST 红**（都打在存量代码上）：
+      #477 预取实测 1 次（应 3）／`TradingScheduler` 只收 `boot_account_info`／
+        `__init__` 参数表缺两项／两个 `_init_*` 参数表只有 `self`（×2）；
+      #479 `_decision_engine_loop` 里仍有 1 处 `persist_audit_chain` 坐在循环上／成功后无 debug 行；
+      #481 `persist_audit_chain` 无 `with _audit_persist_lock`／`__init__` 未建锁／
+        **并发计数锁实测 enters=0（应 2）**；
+      常驻站点表新行：`_decision_loops.py:_decision_engine_loop() 第 [717] 行`（跨 mixin，规则 D 看不见）。
+  ⚠ **一次自我更正**：首轮红证（run1，同为 14F/72P）用的是「注入分支 + else 支允许就地取数」版 AST 用例；
+    实现时改成「统一 resolver + 装配方法零取数点」这一更紧的设计，用例随之改写，
+    **红证以最终提交的用例重跑一遍**（run2），run1 已删除以免留下与提交件不一致的证据。
+  边界钉子用例（`test_477_capital_assignment_order_unchanged`／
+    `test_479_cadence_and_counter_semantics_unchanged`／`test_481_lock_does_not_change_payload`／
+    `test_481_empty_path_still_returns_false`）**改前即通过** ⇒ 它们钉的是「不许变」，不是本轮功劳。
+
+实现后（生产树）：
+  新测试 + 常驻站点表：**86 passed in 6.77 s**（新文件 17 条 + r97 文件 69 条）。
+  相关存量面 `-k "scheduler or boot_equity or audit_chain or decision_engine or config_builder or r105 or r104"`：
+    **124 passed / 7414 deselected in 10.46 s**。
+  常驻门禁：blocking_rest_guard **PASS 存量 8（基线 8）敏感方法 40**；
+    dependency_guard **PASS 反向边 0**；init_residue_guard **PASS 违规 0**；
+    order_mutation_audit **rc=0，有结论 62 / 待处置 0**；
+    blocking_rest_transitive（report-only）**仍 8 条、逐条同路径**
+    ⇒ 侧面印证 §一的判断：#477 那两处**门禁本来就看不见**（跨同步构造器），本轮靠 AST 用例补上。
+  complexity_freeze 先 **FAIL：净增 +41 LOC（257164→257205）**，6 个文件各自膨胀
+    （`_boot_equity` +18／`_config_builder` +9／`main` +8／`intelligent_decision_engine` +3／
+     `_decision_loops` +2／`_scheduler` +1），全部是本轮修法本体（resolver + 注入参数 + 预取行 + 锁），
+    按门禁自述路径 `--update` **显式刷新**后 PASS（521 文件 / 257205 LOC）。
+  提交：**`f1d8b9b`**（代码先提交，再起背书 ⇒ `git diff <marker>..HEAD` 只应是 docs）。

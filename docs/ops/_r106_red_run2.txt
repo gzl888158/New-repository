@@ -1,0 +1,108 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r106red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 86 items
+
+tests\unit\test_r106_boot_equity_and_persist_lock.py FFF.FFFFFFF.FFF..   [ 19%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 48%]
+..............F.............................                             [100%]
+
+================================== FAILURES ===================================
+__________ test_477_main_prefetches_three_snapshots_before_construct __________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:74: in test_477_main_prefetches_three_snapshots_before_construct
+    assert len(prefetch) == 3, \
+E   AssertionError: boot 权益必须预取三次（#471 一次 + #477 两次），实测 1
+E   assert 1 == 3
+E    +  where 1 = len([399])
+______________ test_477_three_injections_are_distinct_variables _______________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:89: in test_477_three_injections_are_distinct_variables
+    assert name in kw, f"TradingScheduler 必须接收 {name}（#477）"
+E   AssertionError: TradingScheduler 必须接收 risk_controls_account_info（#477）
+E   assert 'risk_controls_account_info' in {'boot_account_info': <ast.BoolOp object at 0x0000021D225FC610>}
+______________ test_477_scheduler_init_accepts_and_forwards_both ______________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:105: in test_477_scheduler_init_accepts_and_forwards_both
+    assert name in args, f"TradingScheduler.__init__ 必须能接收 {name}（#477）"
+E   AssertionError: TradingScheduler.__init__ 必须能接收 risk_controls_account_info（#477）
+E   assert 'risk_controls_account_info' in ['self', 'config', 'boot_account_info']
+_ test_477_init_delegates_to_resolver_and_has_no_inline_fetch[_init_risk_controls] _
+tests\unit\test_r106_boot_equity_and_persist_lock.py:138: in test_477_init_delegates_to_resolver_and_has_no_inline_fetch
+    assert "account_info" in [a.arg for a in fn.args.args], f"{site} 必须能接收注入值（#477）"
+E   AssertionError: _init_risk_controls 必须能接收注入值（#477）
+E   assert 'account_info' in ['self']
+_ test_477_init_delegates_to_resolver_and_has_no_inline_fetch[_init_risk_gate_and_positions] _
+tests\unit\test_r106_boot_equity_and_persist_lock.py:138: in test_477_init_delegates_to_resolver_and_has_no_inline_fetch
+    assert "account_info" in [a.arg for a in fn.args.args], f"{site} 必须能接收注入值（#477）"
+E   AssertionError: _init_risk_gate_and_positions 必须能接收注入值（#477）
+E   assert 'account_info' in ['self']
+_______________ test_477_resolve_helper_no_refetch_on_injected ________________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:154: in test_477_resolve_helper_no_refetch_on_injected
+    from orchestration.scheduler._boot_equity import resolve_boot_account_info
+E   ImportError: cannot import name 'resolve_boot_account_info' from 'orchestration.scheduler._boot_equity' (E:\新建文件夹\_r106red\orchestration\scheduler\_boot_equity.py)
+___________ test_477_resolve_helper_empty_sentinel_does_not_refetch ___________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:164: in test_477_resolve_helper_empty_sentinel_does_not_refetch
+    from orchestration.scheduler._boot_equity import resolve_boot_account_info
+E   ImportError: cannot import name 'resolve_boot_account_info' from 'orchestration.scheduler._boot_equity' (E:\新建文件夹\_r106red\orchestration\scheduler\_boot_equity.py)
+___________ test_477_resolve_helper_uninjected_keeps_original_path ____________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:173: in test_477_resolve_helper_uninjected_keeps_original_path
+    from orchestration.scheduler._boot_equity import resolve_boot_account_info
+E   ImportError: cannot import name 'resolve_boot_account_info' from 'orchestration.scheduler._boot_equity' (E:\新建文件夹\_r106red\orchestration\scheduler\_boot_equity.py)
+________________ test_479_decision_engine_persist_is_offloaded ________________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:201: in test_479_decision_engine_persist_is_offloaded
+    assert not direct, \
+E   AssertionError: _decision_engine_loop 里还有 1 处 persist_audit_chain 坐在循环上（#479）
+E   assert not [<ast.Call object at 0x0000021D38051AD0>]
+_________________ test_479_persist_success_leaves_a_log_line __________________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:220: in test_479_persist_success_leaves_a_log_line
+    assert any("Audit chain persisted" in t for t in texts), \
+E   AssertionError: _decision_engine_loop 的 persist 成功后必须留一行 debug（与 :1091 同形，#479）
+E   assert False
+E    +  where False = any(<generator object test_479_persist_success_leaves_a_log_line.<locals>.<genexpr> at 0x0000021D38315CB0>)
+____________________ test_481_persist_body_holds_the_lock _____________________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:268: in test_481_persist_body_holds_the_lock
+    assert held, "persist_audit_chain 必须持有 _audit_persist_lock（#481：两个写者无锁写同一文件）"
+E   AssertionError: persist_audit_chain 必须持有 _audit_persist_lock（#481：两个写者无锁写同一文件）
+E   assert []
+________________________ test_481_lock_is_initialized _________________________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:284: in test_481_lock_is_initialized
+    assert found, "__init__ 必须初始化 _audit_persist_lock（#481）"
+E   AssertionError: __init__ 必须初始化 _audit_persist_lock（#481）
+E   assert []
+_________________ test_481_concurrent_writers_are_serialized __________________
+tests\unit\test_r106_boot_equity_and_persist_lock.py:338: in test_481_concurrent_writers_are_serialized
+    assert counting.enters == 2, f"两个写者都必须经过这把锁，实测 {counting.enters}"
+E   AssertionError: 两个写者都必须经过这把锁，实测 0
+E   assert 0 == 2
+E    +  where 0 = <test_r106_boot_equity_and_persist_lock.test_481_concurrent_writers_are_serialized.<locals>._Counting object at 0x0000021D37ECA720>.enters
+_ test_blocking_helper_call_is_offloaded[orchestration/scheduler/_decision_loops.py-_decision_engine_loop-persist_audit_chain-#479] _
+tests\unit\test_r97_blocking_reads_off_loop.py:229: in test_blocking_helper_call_is_offloaded
+    assert not direct, (
+E   AssertionError: #479 回归：orchestration/scheduler/_decision_loops.py:_decision_engine_loop() 第 [717] 行又在事件循环线程上直接调用同步 helper persist_audit_chain()（跨 mixin，规则 D 看不见）
+E   assert not [<ast.Call object at 0x0000021D38946390>]
+============================== warnings summary ===============================
+tests/unit/test_r106_boot_equity_and_persist_lock.py::test_477_resolve_helper_no_refetch_on_injected
+  E:\新建文件夹\_r106red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_477_main_prefetches_three_snapshots_before_construct
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_477_three_injections_are_distinct_variables
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_477_scheduler_init_accepts_and_forwards_both
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_477_init_delegates_to_resolver_and_has_no_inline_fetch[_init_risk_controls]
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_477_init_delegates_to_resolver_and_has_no_inline_fetch[_init_risk_gate_and_positions]
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_477_resolve_helper_no_refetch_on_injected
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_477_resolve_helper_empty_sentinel_does_not_refetch
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_477_resolve_helper_uninjected_keeps_original_path
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_479_decision_engine_persist_is_offloaded
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_479_persist_success_leaves_a_log_line
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_481_persist_body_holds_the_lock
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_481_lock_is_initialized
+FAILED tests/unit/test_r106_boot_equity_and_persist_lock.py::test_481_concurrent_writers_are_serialized
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_decision_loops.py-_decision_engine_loop-persist_audit_chain-#479]
+================== 14 failed, 72 passed, 1 warning in 5.90s ===================

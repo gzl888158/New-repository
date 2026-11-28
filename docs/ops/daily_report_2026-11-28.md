@@ -1,0 +1,278 @@
+# 日报 2026-11-28
+
+> 口径：本文件只写**实测**与**源码正证**；「0 样本」一律记「无样本」，不记「通过」。
+> 取证三陷阱沿用：`order_attempts.ts` 是 ISO 文本（T 分隔）／`orders.db.create_time` 是数值历元／
+> `logs/trading_<日>.log` 零点被 zip（跨零点须同时读 zip 尾＋新日文件）。
+> `lag` 是「距上次 tick 的整个间隔」且 dump 有节流 ⇒ 归因是抽样，秒数不得读成「省下来的钱」。
+
+## 一、r105 装载（08:54:02 → 08:54:58，每步 rc=0）
+
+被装载件＝`fd5445d`（代码）／`dc76596`（docs，HEAD）；背书＝**7872 passed／0 failed／900.11 s**
+（`docs/ops/_regression_20261127_193102.txt`）；红证＝**18 failed／67 passed**（run3，2 条结构性红单列）。
+运营者授权＝AskUserQuestion「现在装载（推荐）」，范围＝backup→stop→ledger-rotate→start＋30 min 观察窗。
+原件＝`docs/ops/_r105_load_and_window.txt`。
+
+| 步 | 命令 | 实测 |
+|---|---|---|
+| 1 | `scripts/ops/backup_state.py --label pre_restart_r105` | trading.db 93,945,856 B integrity=ok／orders.db integrity=ok／json 51 件 → `backup/pre_restart_r105_20261128_085402`；**VERIFY OK** |
+| 2 | 临杀前只读重读 `stack_pids_to_kill()` | `[64964, 71964, 82856, 84076, 86640, 92320]`，逐个 psutil 核命令行＝dashboard_api×2／watchdog×2／main.py×2，**无 pytest／探针混入** |
+| 3 | `stop.py` | **[0/4] 在途单普查 0 笔（干净）**；6 进程全部退出；端口 8080 释放；落 `data/stop_inflight.json`（at=08:54:17，inflight_count=0，residue_count=0） |
+| 4 | `scripts/ops/rotate_contaminated_ledgers.py` | `SUMMARY: ok rotated=2 skipped=0` → `data/archive/ledger_pre_rotate_20261128_085432` |
+| 5 | `start.py` | `Git 提交: dc76596`／总耗时 13 秒／引擎 PID 93796（stub 侧）／Dashboard 可访问 |
+
+**装载正证（四把尺，全部独立）**
+
+1. lineage：`git merge-base --is-ancestor fd5445d dc76596` rc=0；`data/boot_fingerprint.json`
+   commit=`dc76596`／pid=58380／recorded_at=`2026-11-28T08:54:45`／`tree_clean=True`／`dirty_py=[]`；
+   `stop_inflight_count=None` ＝ **PASS 语义**（test_09 钉的），不是缺失。
+2. 行为：08:54:54.165 `orchestration.scheduler._boot_equity:apply_boot_equity:27`
+   `Updated trading.total_capital to actual USDT equity: 181.89 USDT`
+   ——**该模块改前不存在**，且赋值早于首条策略 RUNNING（08:55:10.819）⇒ #471 顺序即资金基准的口径守住。
+3. 行号（三处位移与 diff 逐行对得上）：
+
+   | 判词 | 改前 `fd5445d~1` | HEAD | 盘上印 |
+   |---|---|---|---|
+   | #465 `Audit chain persisted to disk` | :1089 | :1091 | **:1091** |
+   | #468 `VACUUM completed` | :1178 | :1177 | **:1177** |
+   | #466 `initialized -> PREPARED` | :682 | :693 | **:693** |
+   | #466 `started -> RUNNING` | :730 | :743 | **:743** |
+
+   （#468 `starting VACUUM` 两侧同 :1165＝无鉴别力，不单独当正证；#464 无样本，不伪造行号正证。）
+4. 节拍：#465 循环 08:55:19.615 起（interval=300 s）→ 首次落盘 09:00:20.153＝**300.538 s**，节拍未动。
+
+## 二、装载前 overnight 基线（r104 盘上 19:30 → 次日 08:54:45，约 13.4 h）
+
+取数＝`logs/trading_2026-11-27.log.zip` 尾（19:30 后 50,793 条）＋`logs/trading_2026-11-28.log`（124,343 条）。
+
+| 量 | 值 | 解读 |
+|---|---|---|
+| `Event loop blocked` | **5** | 带帧 4 条全部落在 `core/okx_client.py:1245/1247 _make_request`（#415 同族余部，未修） |
+| gate CLOSED／OPENED | 47／43 | #431 仍在（放宽须签字） |
+| `patrol I/O timed out` | 19 | 同上 |
+| `database is locked` | **0** | #468 卸载后不得 >0 的判据，改前基线也是 0 |
+| `starting VACUUM` | 0 | `_last_vacuum_time` 进程内初值 ⇒ 只在 boot+45 s 付一次 |
+| `Audit chain persisted to disk` | 161 | 13.4 h×3600/300≈161，节拍吻合 |
+| `[SIZING-NO-ACCOUNT]` | 0 | 改前该串不存在，0 是应然 |
+
+**由基线得出的诚实边界（装载前就写进判据解读，不事后放宽）**：本批五站点里 #471／#468／#466 是
+**boot 窗**站点，30 min 窗能直接判；#464（账户取不到才走）与 #465（300 s 节拍）不是 boot 站点——
+全夜 5 条 stall 无一落在它们身上，故「窗内 0 命中」对这两项只等于**无样本**。
+
+**overnight 真实成交**：4 笔止盈平掉 XRP-USDT-SWAP grid short，本地 open 仓归 0。
+
+| 时刻 | 方向/量 | 价 | 状态 | exchange_order_id | filled_quantity |
+|---|---|---|---|---|---|
+| 22:28:17 | buy 6.0 | 0.9636 | filled | 4136834944033599489 | 0.06 |
+| 22:42:14 | buy 4.5 | 0.9476157419354839 | filled | 4136863647400701953 | 0.05 |
+| 22:43:00 | buy 2.0 | 同上 | filled | 4136864460995014657 | **0.0** |
+| 22:43:18 | buy 1.0 | 同上 | filled | 4136865219358732290 | 0.01 |
+| 22:43:45 | buy 1.0 | 同上 | rejected | — | `reject_reason=duplicate_intent`（保护性去重，应然） |
+
+⇒ **#426／#432 再次现形**：4 笔全有 `exchange_order_id`，`filled_quantity` 却 3 笔明显小于 quantity（含 0.0）。
+四笔 `clOrdId` 全带 `okxqt` 前缀（`okxqtprof…`／`okxqtgrid…`）＝引擎自己的单，未碰他方委托。
+
+**overnight 保护动作（方向正确）**：23:03:23 MINOR rapid drawdown 2.38%／1h → 23:03:27 熔断暂停；
+23:04:17 MAJOR 2.59%／4h → 23:04:20 第二次熔断＋drawdown_acceleration(minor)；23:05:12 恢复
+（`risk_status.json`：pause_time=23:03:27.921375／last_resume_time=23:05:12.608219／is_paused=false）。
+
+**L0 现状（既有登记 #336，不是本轮引入）**：`data/kill_switch_state.json` enabled=true／
+enabled_by=`risk_monitor:margin`／arm_class=`unknown`／triggered_at=`2026-11-27T15:05:37`，
+reason 自述 `risk_margin value=1.0000 [UNKNOWN: 数据不可达、按上限保守处理，非实测值 / not measured] threshold=0.7000`。
+08:54:56.997 `core.kill_switch:_load:153` **restored as ENABLED from disk (fail-closed)** ⇒ 新 boot 正确承接武装态。
+后果＝新增开仓全被 L0 拦，故本窗 `[SIZING-NO-ACCOUNT]`／unified sizing 大概率 0 样本，按判据记「无样本」。
+**解除武装＝削弱护栏，须运营者签字，本轮不动。**
+
+## 三、新登记 #477：boot 路径上还有两处同步权益取数（未修）
+
+本窗带帧 dump 抓到第一处：08:54:55.526 `lag=2.66s stalls=1 blocked_total=2.7s`，
+deepest 业务帧＝`orchestration/scheduler/_config_builder.py:344 in _init_risk_controls`。
+
+| 站点 | 源码 | 下游 | 盘上时间戳 |
+|---|---|---|---|
+| [a] | `_config_builder.py:344` `self.okx_client.get_account_info()` | :348 `profit_optimizer.update_equity`／:349 `_reanchor_profit_optimizer_if_verified` | 08:54:56.374 `ProfitOptimizer initialized with equity: 181.72` |
+| [b] | `_config_builder.py:792` 同句 | :796 `_parse_account_info`／:797 `risk_gate.update_account_status(equity/available_margin/daily_pnl/…)` | 08:54:57.425 `RiskGate equity initialized: 181.72` |
+
+⚠ [b] **只有源码正证**；08:54:57.574 那条 stall 是 `no-frames(throttled)`，不得把 lag 归因给它。
+boot 窗三次权益取数＝三个不同快照：08:54:54.165→**181.89**（#471 循环外）／08:54:56.374→181.72／08:54:57.425→181.72。
+
+**为何门禁没抓**：`scripts/blocking_rest_transitive.py` 只走 async→同步 helper→REST；这两个 host 都是**同步**方法，
+由 `TradingScheduler.__init__`（同步构造）在 async `main()` 里调用，链路跨同步构造器 ⇒ 报告 8 条路径不含它们
+（本窗实测 rc=1／8 条，与改前逐字节相同）。
+
+**修法候选（下一批，须红证＋背书）**
+- A（纯卸载，保三次独立快照）：`main.py` 里 `await asyncio.to_thread` 各取一次再注入两个 `_init_*`；
+  REST 次数不变（3 次），只把取数时刻提前到构造之前——与 #471 已背书口径同一类。
+- B（复用一份快照）：三处共用 `boot_account_info` ⇒ 少 2 次 REST，但 ProfitOptimizer/RiskGate 的权益基准
+  由 181.72 变 181.89（含 available_margin/daily_pnl 同源）⇒ **资金面口径变化，须签字**，不得当纯收紧交付。
+- ⚠ **方法教训（本轮新得）**：`executor.submit(fn).result(timeout=…)` **不是卸载**——调用线程就是循环线程，
+  `future.result()` 照样把循环钉住。`_config_builder.py:293` 的遗留 executor 路径正是这个形状。
+  判「是否离开循环」只看**谁在等**，不看活儿在哪个线程干。
+- 边界：`{}` 哨兵（预取失败）时保持原路径或同一 fail-open 口径，不得就地重取。
+
+## 四、新登记 #478：待授权队列的「500 条在等」是假积压（纯举证面，未修）
+
+现场：08:55:18.084 ERROR `Alert [deferred_signals_waiting]: 待授权队列有 500 条信号在等（verdict=no_window，最旧 32005.3s）`。
+只读普查 `data/deferred_signals.jsonl`（1,588,470 B；push 1277 行／state 777 行）：
+
+- 终态分布：**queued 500／voided_overflow 777／dispatched 0／expired 0／denied 0**
+- queued 500 条里**新鲜（≤`DEFAULT_MAX_AGE_S`=120 s）只有 1 条**；中位年龄 19,532.9 s（5.4 h）、最旧 31,872.9 s（8.9 h）
+
+判词出处＝`orchestration/scheduler/_authorization_chain.py:257-261`：message 只印 `pending` 与
+`oldest_pending_age_s`；metadata 虽带 `by_state`／`max_age_s`，但标题「500 条信号在等」读起来＝500 条可执行积压，
+实际 **499 条早已过新鲜度、永不可能被放行**。两条后果（都是举证面失真，不是资金面）：
+
+1. 运营者看到的积压量级被放大 500 倍 ⇒ 无法据此判断「开窗能放多少」；
+2. `expired` 分支自队列建立以来 **0 次被走到**（只在 drain 时判新鲜度，而从未有窗口 ⇒ 从未 drain）
+   ⇒ 与 #459「清账分支整条未被走到」同族。
+
+修法候选：A（纯举证）message/metadata 增 `fresh_pending`／`stale_pending`，标题改「N 条在等（其中 M 条仍在新鲜度内）」；
+B（纯收紧，可选）周期清扫把过期 queued 标 `expired` 并留行 ⇒ 标题自然诚实且让 `expired` 可达
+（这些条目本来就不可能被放行，标 expired 不放松任何护栏，但改状态件语义须单独红证）。
+⚠ **不得顺手调大 `max_entries` 或 `max_age_s`**（放宽护栏须签字）。
+上游原因＝#336（L0 长期武装）；队列本身的交付轮次＝#389（判据原文 `core/deferred_signal_queue.py:17-25`）。
+
+## 五、新登记 #479 ＋ 对 r105 #465 交付范围的**自我更正**
+
+**更正**：r105 日报 §18 与台账行把 #465 写成「审计链落盘整段离开事件循环」。实测该 helper 全仓共 **3 个调用点**，
+本轮只卸载了 1 个：
+
+| # | 位置 | host | 状态 |
+|---|---|---|---|
+| 1 | `_decision_loops.py:1089` `await asyncio.to_thread(…persist_audit_chain)` | async `_audit_chain_persist_loop`(:1069) | **本轮已修** |
+| 2 | `_decision_loops.py:717` `ide.persist_audit_chain()` | async `_decision_engine_loop`(:664)，interval=60 s、`persist_counter>=5` ⇒ 每 300 s | **仍在循环上** |
+| 3 | `_scheduler.py:387` `…persist_audit_chain()` | async `shutdown`(:363) | **仍在循环上**，且属停栈死站点（见 #480） |
+
+定义点＝`decision/intelligent_decision_engine.py:1320`。正确表述应为
+「#465 卸载了 :1088 这一处；:717 同族未修，:387 属停栈死站点」。此前登记的余部只写了
+`utils/atomic_writer.py:32`，**漏了 :717**，本窗补登。
+
+[2] 的**可达性正证**（不是无样本）：08:55:19.613 `_decision_engine_loop:676 DecisionEngine loop started (interval=60s)`
+⇒ 09:00:19 前后应已执行第 5 次循环的 :717；`ide` 非 None（[1] 同期落盘成功）；
+`data/decision_audit_chain.json` mtime=09:00、**5,485,221 B（5.5 MB）**、`Audit chain persist error` 0 条。
+⚠ :717 成功时**没有任何日志行**（只有 except 分支的 debug）⇒ 无法从日志面数它执行了几次；
+这本身是举证面缺口，修它时应顺手补一条与 :1091 同形的 debug（纯举证）。
+
+修法候选：:717 改 `await asyncio.to_thread(ide.persist_audit_chain)`（与 #465 同形，纯卸载）；
+:387 待 #480 定性后再决定。不动 interval／不动阈值。
+
+## 六、新登记 #480：`stop.py` 的「优雅关闭」在 Windows 上不是信号（未修）
+
+源码＝`stop.py:113-117`：
+
+```
+# 先用 Stop-Process（无 -Force），相当于发送关闭信号   ← 这句注释与事实不符
+kill_script = ";".join(f"Stop-Process -Id {pid} -ErrorAction SilentlyContinue" …)
+```
+
+Windows 上 `Stop-Process`（含无 `-Force`）走 `TerminateProcess`，**不给 Python 投递 SIGTERM/SIGINT**；
+`main.py:321-326` 装的 SIGINT/SIGTERM/SIGBREAK 处理器因此永远不被 `stop.py` 触发。被跳过的整条链：
+
+```
+main.py:173 "Received termination signal…" → :174 _shutdown_event.set()
+  → :408 await _shutdown_event.wait() → :411 await shutdown(scheduler)
+  → :252 "Starting graceful shutdown..." → :254 await scheduler.shutdown() → :262 "Graceful shutdown complete"
+  → _scheduler.py:363 async shutdown → :380 RiskGate executor shutdown／:387 审计链落盘／:395 ML 模型注册表 persist
+```
+
+**实测（两天日志里全 0，11-27 含多次停栈 ⇒ 结构性从未走到，不是单次偶发）**
+
+| 标记 | 11-27 全天 | 11-28 |
+|---|---|---|
+| `Received termination signal` | 0 | 0 |
+| `Starting graceful shutdown` | 0 | 0 |
+| `Graceful shutdown complete` | 0 | 0 |
+| `IntelligentDecisionEngine audit chain persisted` | 0 | 0 |
+| `RiskGate executor shutdown` | 0 | 0 |
+
+本轮停栈现场对照：`stop.py` 08:54:15 发通知 → 引擎最后一条业务日志 **08:54:18.239**
+（grid ETH-USDT-SWAP sell signal rejected，正常交易行）→ **无任何关闭序列行**。
+
+后果（方向＝持久化/资源面，不是护栏放宽）：停栈时审计链不落盘（丢失窗口 ≤300 s，靠周期落盘兜着）；
+ML 模型注册表停栈不 persist；RiskGate 线程池不 shutdown；`main.py:248` 心跳收尾不写。
+⇒ **[0/4] 在途单普查是停栈唯一真实保护**，本轮实测 0 笔并落 `data/stop_inflight.json`。
+
+修法候选（须红证＋背书；纯收紧）：
+- A（推荐）`stop.py` 先写 `data/stop_requested.json`（带 ts/pid），`main.py` 既有循环每 tick 检查并
+  `set(_shutdown_event)` ⇒ 走真正的 graceful 链；`stop.py` 等完成标记或超时后才退回 `Stop-Process`。
+  新增状态件须评估 conftest 守卫口径。
+- B `ctypes GenerateConsoleCtrlEvent` 投递 CTRL_BREAK（需共享控制台，跨 stub/worker 两层脆弱）。
+- C 只补举证：把那句注释改成事实，并在日报写明「停栈＝硬终止，收尾靠周期落盘」。
+- ⚠ 不得用更强杀法「解决」，也不得因此跳过在途普查。
+
+## 七、r105 装载后 30 min 观察窗（08:54:45 → 09:24:45）：§18.6 判据逐条判定
+
+判据在装载前已声明（`daily_report_2026-11-27.md` §18.6），**未事后改尺**。探针原样输出见
+`docs/ops/_r105_load_and_window.txt` §四／四-c；窗内日志 5,910 条，boot 后 120 s 内 1,473 条。
+
+| # | 判据 | 实测 | 判定 |
+|---|---|---|---|
+| 1 | 权益赋值串恰 1 条且早于 RUNNING（0 条＝判红） | 1 条 08:54:54.165 ＜ 首条 RUNNING 08:55:10.819 | **通过** |
+| 2 | 两站点从带帧 dump 消失 | 8 个已修站点命中全 0；但带帧 dump 仅 **1／3**（节流），那 1 条落在 #477 | **弱正证**（不单独记通过） |
+| 3 | boot 窗 stall ＜4（基线 4） | **3**（08:54:55／57／59，blocked_total 6.8 s） | **通过，但收缩不全记本批**（3 条正压在 #477 上） |
+| 4 | VACUUM 配对仍在且 `database is locked`＝0（＞0 判红） | 1.405 s 配对、89.6→89.2 MB（freed 352 KB）；locked **0** | **通过** |
+| 5 | `[SIZING-NO-ACCOUNT]` ≈ 取数失败数 | 窄尺 **0**／宽尺 **2**（adaptive_controller）／margin 预检 **0** | **无样本** |
+| 6 | 六策略 6/6 RUNNING 且旧串 0 | 6/6 于 08:56:42.939＝boot 后 **118 s**（r104＝124 s）；旧串 **0** | **通过** |
+| 7 | 审计链仍每 300 s | **5** 条（09:00:20.153 起，间隔 300.538 s；第 6 条落窗外） | **通过** |
+| 8 | 未动阈值／超时／节拍 | patrol timeout=**20.0s**／stress 词表 excellent=1.0／interval 300 s、60 s 均未动 | **通过** |
+
+**合计：6 通过／1 弱正证／1 无样本，无一条判红。**
+
+### 7.1 尺子自身出过一次错（留痕，方法教训）
+
+首跑（09:25:10）宽尺 needle 写的是 `get account info`，而日志原文是 `Error getting account info`
+⇒ 子串不匹配、宽尺印 **0＝假 0**，与窄尺 0 一起会被误读成「双 0＝无样本」。实际客户端层取数错误窗内 **2** 条
+（08:57:51.532 ×2，调用方 `risk.adaptive_controller`，紧随 `[ALERT-CRITICAL] account_unreachable`）。
+已改 needle 为 `Error getting account info` 并于 09:25:41 重跑同一窗（记录数 5,910 不变）。
+**教训：「双 0」判据必须先验尺子能命中正样本**，否则两个 0 可能一个是真无样本、一个是尺子坏了。
+首跑输出保留在原件 §四，不删（假 0 本身是证据）。
+
+另：本节初次落盘时用 bash 双引号串传正文，正文里的反引号被 shell 当命令替换吃掉（多处判词变空）。
+已截断重写，改用编辑工具落盘；`git status` 复核只有预期的三个 docs 件变动，无附带损伤。
+**教训（Windows/Git-Bash 陷阱第 N 次）：含反引号的正文一律走编辑工具，不走 shell 字符串。**
+
+### 7.2 明确未记通过的
+
+- **尺二** `[STRESS-OPEN-BLOCK]`／`[STRESS-OPEN-RELEASE]`／`stress_gate_open_block` 本窗仍 **0 样本**
+  ⇒ r104「尺二未记通过」状态延续；不人为造样本（造即改阈值）。
+- **#464** 全批 0 样本（判据 5）；**#465** 的 `:717` 同族未修（#479）⇒「审计链落盘离开循环」只对 `:1088` 成立。
+- **#399** 驱动源消失：overnight 4 笔止盈平掉现货仓 ⇒ 本窗 open 仓 0、`conditional_orders` 0/0/0、
+  `Spot ghost kept open by cash balance` **0**＝无样本，不得记成「又验一次」。
+
+### 7.3 资金面（本窗无动作可判）
+
+`data/orders.db` 窗内**空**（0 新单）；`order_attempts` 82 条＝L0_kill_switch 51／range_bound 20／
+trend_bullish 10／execution_gate `patrol_api_failed` 1。`[FUNNEL]` 19 条全 reject，gate 全＝`risk_gate`、
+reason 全＝`risk_gate_blocked:L0_kill_switch`（scalping 12／spot_grid 4／grid 3）
+⇒ **sizing 出得了尺寸，下游 L0 全拦**（#336 既有武装态，本轮未动）。本地 open 仓 0；权益 181.89 USDT；
+skew **14,575 ms**（r104 窗 14,285）仍超 tolerance 10,000 ⇒ 运营者提权项未动。
+
+### 7.4 #475-b 精化（本窗新证据，未修）
+
+Unified sizing rejected **47**／OK **4**：47 条拒绝**全是 -SWAP 腿**（SUI-USDT-SWAP 33／XRP-USDT-SWAP 14），
+判词一律 `below_min_notional: 0.0000 < 5.00`；4 条 OK **全是现货腿**（SUI-USDT／ETH-USDT／ARB-USDT ×2，
+`spot_grid`，boost=1.00，notional=**10.00**，margin 3.33／2.00）。
+⇒ r104「那 1,160 条不能读成钱不够」得到更强证据：**零名义是 swap 腿专属，同窗现货腿正常出 10.00**。
+根因仍不可判，因为判词不带 allocation/price/balance——这正是 #475 要修的举证面。
+
+### 7.5 巡检关闸（#431 未修，不得记本批功劳）
+
+窗内 CLOSED 3／OPENED 4／`patrol I/O timed out` 1（timeout=20.0s）／`patrol_api_failed` 4。
+三次关闸：09:02:36.463→09:02:52.292＝15.829 s；09:09:46.639→09:09:56.697＝10.058 s；
+09:20:54.584→09:21:07.089＝12.505 s ⇒ 合计 **38.392 s＝30 min 的 2.13%**。
+对照历史 8 h 窗 11.6%（#431 登记值）、overnight 13.4 h 窗 CLOSED 47／timeout 19。
+本窗密度低是**背景波动**（r96 教训：写窗内密度 vs 背景密度，不写「某窗 0 次」式单样本断言）；
+#431 本体未修，放宽超时/节拍仍须签字。
+
+### 7.6 收口结论
+
+r105 **已装载**（boot `dc76596`／08:54:45／pid 58380）。本批真实收益面＝**boot 窗**
+（#471 取数离开循环＋赋值顺序守住、#468 VACUUM 离开循环、#466 只读预取），
+**不是**全窗停摆秒数——全窗 3 条 stall 全在 boot 后 15 s 内，归因指向未修的 #477。
+新登记 **#477／#478／#479／#480**，并对 r105 #465 交付范围做了一处自我更正（3 个调用点只修 1 个）。
+
+**队列（r105 装载后）**：**#477＋#479（纯卸载，可一批背书）** ＞ #474／#475（含 -b）／#476／#478（举证面批）
+＞ #480（停栈链，须红证＋运营者知情）＞ #424 ＞ #426＋#432 ＞ **#399** ＞ #421 ＞ #405 本体／#406／#410／#427
+＞ #398 ＞ #419 ＞ #453＋#454（签字）＞ #460／#459 余部 ＞ #455 ＞ #434 ＞ #442
+＞ #468 余部＋#465 同族（`atomic_writer.py:32`）＞ #472／#473（先串行化）＞ #446／#463 ＞ #469／#470-b
+＞ #470 本体（签字）＞ ⑧ 运营者：#448（真投递仍 0）、w32tm 提权→`refresh_measured_skew(proxy="http://127.0.0.1:7897")`、
+#336 L0 解除（须签字）、注资后风险面另开一轮。

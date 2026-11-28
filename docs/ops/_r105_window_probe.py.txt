@@ -1,8 +1,12 @@
 """r105 装载窗取证（#464/#465/#466/#468/#471）。
-用法：python -X utf8 docs/ops/_r105_window_probe.py.txt 19:5x:xx [窗长分钟，默认 30]
+用法：python -X utf8 docs/ops/_r105_window_probe.py.txt 08:54:45 [窗长分钟，默认 30] [日期，默认今天]
 存成 .py.txt 以免被复杂度/AST 门禁当成生产 .py。
 ⚠ order_attempts.ts 是 ISO 文本（T 分隔），orders.db.create_time 是数值历元——两条尺不能互换。
 ⚠ lag 是「距上次 tick 的整个间隔」，dump 有节流 ⇒ 归因是抽样，秒数不得读成「省下来的钱」。
+⚠ #464 有两把尺，别混：宽尺 "get account info" 数的是 okx_client 层错误（**任意调用方**，含
+  adaptive_controller／position_manager）；窄尺 "Shared account info query failed in sizing check"
+  （_signal_handling.py:119）才是唯一会把 None 传进那两个 helper 的路径。
+  判「[SIZING-NO-ACCOUNT] 该响没响」只能用窄尺；宽尺 >0 而窄尺 =0 ⇒ **无样本**，不是回归。
 本探针只读：不发 REST、不改状态件、不下单撤单。
 """
 import collections
@@ -14,7 +18,7 @@ import sys
 import time
 
 ROOT = os.path.abspath(".")
-DAY = "2026-11-27"
+DAY = sys.argv[3] if len(sys.argv) > 3 else time.strftime("%Y-%m-%d")
 START = sys.argv[1] if len(sys.argv) > 1 else "19:00:00"
 MINUTES = float(sys.argv[2]) if len(sys.argv) > 2 else 30.0
 WIN_START = "%sT%s" % (DAY, START)
@@ -50,7 +54,10 @@ print("窗口内日志记录 %d 条；boot 后 120 s 内 %d 条" % (len(win), le
 WANT = [
     ("#471 权益赋值正证", "Updated trading.total_capital to actual USDT equity"),
     ("#464 新告警 [SIZING-NO-ACCOUNT]", "[SIZING-NO-ACCOUNT]"),
-    ("#464 旧就地重取失败串", "get account info"),
+    ("#464 精确触发串（sizing 共享取数失败）", "Shared account info query failed in sizing check"),
+    ("#464 margin 预检 fail-closed", "Margin pre-check: account info unavailable"),
+    ("#464 客户端层取数错误（任意调用方，宽尺）", "Error getting account info"),
+    ("account_unreachable CRITICAL（adaptive_controller）", "account_unreachable"),
     ("#468 VACUUM 起", "starting VACUUM"),
     ("#468 VACUUM 止", "VACUUM completed"),
     ("#468 VACUUM 异常", "VACUUM error"),

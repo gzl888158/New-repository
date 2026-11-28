@@ -196,7 +196,11 @@ class RiskMonitorMixin:
                         f"qty={result.quantity:.6f} notional={result.notional:.2f} margin={result.margin:.2f}"
                     )
                     return result.quantity
-                logger.debug(f"Unified sizing rejected for {symbol}: {result.reject_reason}")
+                # #475：判词必须带入参，否则「零名义」无法区分焦点配额 0／余额 0／价格 0
+                logger.debug(f"Unified sizing rejected for {symbol}: {result.reject_reason} [inputs] "
+                             f"strategy={strategy_name} dir={direction} px={price:.8f} bal={account_balance:.4f} "
+                             f"alloc={dynamic_allocation} boost={position_boost:.2f} "
+                             f"notional={result.notional:.4f} qty={result.quantity:.8f}")
                 return None
             except Exception as e:
                 logger.debug(f"Unified position sizing provider error (fail-open): {e}")

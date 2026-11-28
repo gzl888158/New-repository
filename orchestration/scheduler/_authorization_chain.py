@@ -252,12 +252,16 @@ class AuthorizationChainMixin:
             return
         self._authz_idle_alert_at = now_ts
         stats = q.stats()
+        fresh = stats.get("fresh_pending")
+        stale = stats.get("stale_pending")
         self._chain_alert_sink()(
             alert_type="deferred_signals_waiting",
-            message=f"待授权队列有 {pending} 条信号在等（verdict={verdict}，最旧 "
+            message=f"待授权队列有 {pending} 条信号在等，其中新鲜（≤{stats.get('max_age_s')}s）"
+                    f"{fresh} 条、陈旧 {stale} 条（verdict={verdict}，最旧 "
                     f"{stats.get('oldest_pending_age_s')}s），L0 仍在阻断开仓",
             severity="ERROR", symbol="",
             metadata={"pending": pending, "verdict": verdict,
+                      "fresh_pending": fresh, "stale_pending": stale,
                       "by_state": stats.get("by_state"), "max_age_s": stats.get("max_age_s")})
 
     async def _dispatch_deferred_signal(self, entry: Dict[str, Any]) -> bool:

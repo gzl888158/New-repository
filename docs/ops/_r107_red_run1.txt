@@ -1,0 +1,160 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r107red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 21 items
+
+tests\unit\test_r107_evidence_face_batch.py FFFFFFFF.FFFFFFFFFFF.        [100%]
+
+================================== FAILURES ===================================
+________________ test_474_persist_state_carries_opening_blocks ________________
+E:\新建文件夹\_r107red\tests\unit\test_r107_evidence_face_batch.py:109: in test_474_persist_state_carries_opening_blocks
+    assert "stress_opening_blocks" in data, "#474①：state.json 无开仓封锁表"
+E   AssertionError: #474①：state.json 无开仓封锁表
+E   assert 'stress_opening_blocks' in {'timestamp': '2026-11-28T12:12:16.453127', 'lifecycle_states': {}, 'start_order': [], 'config_versions': {}}
+---------------------------- Captured stderr setup ----------------------------
+2026-11-28 12:12:16.422 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-28 12:12:16.442 | INFO     | core.strategy_manager:_init_descriptor_registry:233 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-28 12:12:16.442 | INFO     | core.strategy_manager:__init__:212 - StrategyManager initialized: 12 strategies registered
+---------------------------- Captured stderr call -----------------------------
+2026-11-28 12:12:16.450 | WARNING  | core.strategy_manager:_run_stress_gate:457 - StrategyManager: stress gate BLOCKED (评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%)
+2026-11-28 12:12:16.452 | WARNING  | core.strategy_stress_opening_gate:_apply_stress_gate_semantics:51 - [STRESS-OPEN-BLOCK] strategy=spot_grid 压测未通过（评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%）——只封锁新增开仓，策略照常启动以维持既有持仓的止盈止损（#467）
+2026-11-28 12:12:16.453 | DEBUG    | core.strategy_manager:persist_state:1631 - StrategyManager state persisted
+_______________________ test_474_persist_state_ast_key ________________________
+tests\unit\test_r107_evidence_face_batch.py:117: in test_474_persist_state_ast_key
+    assert "stress_opening_blocks" in keys
+E   AssertionError: assert 'stress_opening_blocks' in ['timestamp', 'lifecycle_states', 'start_order', 'config_versions', 'version', 'timestamp', ...]
+___________ test_474_prelaunch_allow_audit_mentions_opening_blocked ___________
+tests\unit\test_r107_evidence_face_batch.py:128: in test_474_prelaunch_allow_audit_mentions_opening_blocked
+    assert "opening_blocked=True" in rows[-1]["reason"], "#474③：放行审计不带开仓封锁态"
+E   AssertionError: #474③：放行审计不带开仓封锁态
+E   assert 'opening_blocked=True' in "门禁通过 {'stress_test': {'blocked': True, 'reason': '评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%', 'rating': 'poor', 'score': 0.43, 'skipped': False, 'failed_scenarios': 4, 'max_drawdown': 2.954, 'scenarios': [], 'recommendations': []}}"
+---------------------------- Captured stderr setup ----------------------------
+2026-11-28 12:12:16.997 | DEBUG    | core.strategy_loader:_extract_from_module:525 - Ignoring strategy base class without an inferred name: strategies.base.StrategyBase
+2026-11-28 12:12:16.999 | INFO     | core.strategy_manager:_init_descriptor_registry:233 - Descriptor registry populated from auto-discovery: ['arbitrage', 'bollinger_mean_reversion', 'donchian_breakout', 'ema_trend', 'grid', 'momentum_rotation', 'oscillation_harvest', 'scalping', 'sniper', 'spot_grid', 'spot_martingale', 'trend']
+2026-11-28 12:12:17.000 | INFO     | core.strategy_manager:__init__:212 - StrategyManager initialized: 12 strategies registered
+---------------------------- Captured stderr call -----------------------------
+2026-11-28 12:12:17.000 | WARNING  | core.strategy_manager:_run_stress_gate:457 - StrategyManager: stress gate BLOCKED (评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%)
+2026-11-28 12:12:17.000 | WARNING  | core.strategy_stress_opening_gate:_apply_stress_gate_semantics:51 - [STRESS-OPEN-BLOCK] strategy=spot_grid 压测未通过（评级=poor, 评分=0.43, 失败场景=4, 最大回撤=295.4%）——只封锁新增开仓，策略照常启动以维持既有持仓的止盈止损（#467）
+_____________________ test_474_prelaunch_allow_reason_ast _____________________
+tests\unit\test_r107_evidence_face_batch.py:134: in test_474_prelaunch_allow_reason_ast
+    assert "opening_blocked=" in text
+E   assert 'opening_blocked=' in "策略 '' 已永久退出，需人工 reinstate_strategy() 确认后恢复策略 '' 处于自动暂停冷却期门禁通过 Prelaunch gate: exited check error for : Prelaunch gate: paused check error for : 策略 '' 迷你回测健康状态为 : Prelaunch gate: backtest check error for : backtest_"
+______________ test_474_dashboard_helper_reads_persisted_blocks _______________
+tests\unit\test_r107_evidence_face_batch.py:141: in test_474_dashboard_helper_reads_persisted_blocks
+    assert callable(helper), "#474②：dashboard 无跨进程读回开仓封锁的入口"
+E   AssertionError: #474②：dashboard 无跨进程读回开仓封锁的入口
+E   assert False
+E    +  where False = callable(None)
+___________________ test_474_dashboard_helper_missing_file ____________________
+E:\新建文件夹\_r107red\tests\unit\test_r107_evidence_face_batch.py:158: in test_474_dashboard_helper_missing_file
+    assert risk_routes._load_persisted_opening_blocks() is None
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'dashboard.risk_routes' has no attribute '_load_persisted_opening_blocks'
+______________ test_474_dashboard_route_uses_persisted_fallback _______________
+tests\unit\test_r107_evidence_face_batch.py:163: in test_474_dashboard_route_uses_persisted_fallback
+    assert _calls(fn, "_load_persisted_opening_blocks") or [
+E   AssertionError: #474②：路由未接跨进程回退
+E   assert ([] or [])
+E    +  where [] = _calls(<ast.FunctionDef object at 0x000001C006C7EC50>, '_load_persisted_opening_blocks')
+_____________________ test_475_reject_log_carries_inputs ______________________
+tests\unit\test_r107_evidence_face_batch.py:180: in test_475_reject_log_carries_inputs
+    assert "[inputs]" in text, "#475：判词仍不带入参"
+E   AssertionError: #475：判词仍不带入参
+E   assert '[inputs]' in 'Unified sizing rejected for : '
+______________________ test_476_exchange_placed_ts_valid ______________________
+tests\unit\test_r107_evidence_face_batch.py:203: in test_476_exchange_placed_ts_valid
+    f = _com()._exchange_placed_ts
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: type object 'ConditionalOrderManager' has no attribute '_exchange_placed_ts'
+_________________ test_476_exchange_placed_ts_missing_is_none _________________
+tests\unit\test_r107_evidence_face_batch.py:211: in test_476_exchange_placed_ts_missing_is_none
+    f = _com()._exchange_placed_ts
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: type object 'ConditionalOrderManager' has no attribute '_exchange_placed_ts'
+_________________ test_476_exchange_placed_ts_garbage_is_none _________________
+tests\unit\test_r107_evidence_face_batch.py:218: in test_476_exchange_placed_ts_garbage_is_none
+    f = _com()._exchange_placed_ts
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: type object 'ConditionalOrderManager' has no attribute '_exchange_placed_ts'
+_________________ test_476_exchange_placed_ts_future_is_none __________________
+tests\unit\test_r107_evidence_face_batch.py:224: in test_476_exchange_placed_ts_future_is_none
+    f = _com()._exchange_placed_ts
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: type object 'ConditionalOrderManager' has no attribute '_exchange_placed_ts'
+_____________ test_476_engine_placement_dicts_all_have_placed_ts ______________
+tests\unit\test_r107_evidence_face_batch.py:242: in test_476_engine_placement_dicts_all_have_placed_ts
+    assert not missing, f"#476：这些挂单写点仍缺 placed_ts: {missing}"
+E   AssertionError: #476：这些挂单写点仍缺 placed_ts: [{'take_profit'}, {'move_stop'}, {'stop_loss'}, {'take_profit'}]
+E   assert not [{'take_profit'}, {'move_stop'}, {'stop_loss'}, {'take_profit'}]
+___________________ test_476_exchange_claim_sites_use_ctime ___________________
+tests\unit\test_r107_evidence_face_batch.py:249: in test_476_exchange_claim_sites_use_ctime
+    assert len(calls) >= 2, "#476：两处交易所认领未用交易所 cTime"
+E   AssertionError: #476：两处交易所认领未用交易所 cTime
+E   assert 0 >= 2
+E    +  where 0 = len([])
+__________________ test_476_retry_order_refreshes_placed_ts ___________________
+tests\unit\test_r107_evidence_face_batch.py:257: in test_476_retry_order_refreshes_placed_ts
+    assert hits, "#476：重试挂单未刷新 placed_ts（新 algoId＝新挂单时刻）"
+E   AssertionError: #476：重试挂单未刷新 placed_ts（新 algoId＝新挂单时刻）
+E   assert []
+____________________ test_478_stats_splits_fresh_and_stale ____________________
+tests\unit\test_r107_evidence_face_batch.py:276: in test_478_stats_splits_fresh_and_stale
+    assert st.get("fresh_pending") == 1, "#478：stats 未分层，标题会把陈旧积压当可执行"
+E   AssertionError: #478：stats 未分层，标题会把陈旧积压当可执行
+E   assert None == 1
+E    +  where None = <built-in method get of dict object at 0x000001C006C08F00>('fresh_pending')
+E    +    where <built-in method get of dict object at 0x000001C006C08F00> = {'pushed': 3, 'dispatched': 0, 'expired': 0, 'denied': 0, ...}.get
+---------------------------- Captured stderr call -----------------------------
+2026-11-28 12:12:18.409 | WARNING  | core.deferred_signal_queue:load:177 - [DEFER-QUEUE] 重启重建：仍有 3 条信号在等授权
+__________________________ test_478_pending_identity __________________________
+tests\unit\test_r107_evidence_face_batch.py:286: in test_478_pending_identity
+    assert st["fresh_pending"] + st["stale_pending"] == st["pending"]
+           ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'fresh_pending'
+---------------------------- Captured stderr call -----------------------------
+2026-11-28 12:12:18.433 | WARNING  | core.deferred_signal_queue:load:177 - [DEFER-QUEUE] 重启重建：仍有 4 条信号在等授权
+___________________ test_478_split_uses_same_ruler_as_drain ___________________
+tests\unit\test_r107_evidence_face_batch.py:298: in test_478_split_uses_same_ruler_as_drain
+    assert st["fresh_pending"] == len(due) == 2
+           ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'fresh_pending'
+---------------------------- Captured stderr call -----------------------------
+2026-11-28 12:12:18.449 | WARNING  | core.deferred_signal_queue:load:177 - [DEFER-QUEUE] 重启重建：仍有 3 条信号在等授权
+_____________________ test_478_idle_notice_reports_split ______________________
+tests\unit\test_r107_evidence_face_batch.py:306: in test_478_idle_notice_reports_split
+    assert "新鲜" in text and "陈旧" in text, "#478：告警标题仍只报总量"
+E   AssertionError: #478：告警标题仍只报总量
+E   assert ('新鲜' in '待授权队列有  条信号在等（verdict=，最旧 s），L0 仍在阻断开仓')
+============================== warnings summary ===============================
+tests/unit/test_r107_evidence_face_batch.py::test_474_persist_state_carries_opening_blocks
+  E:\新建文件夹\_r107red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_474_persist_state_carries_opening_blocks
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_474_persist_state_ast_key
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_474_prelaunch_allow_audit_mentions_opening_blocked
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_474_prelaunch_allow_reason_ast
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_474_dashboard_helper_reads_persisted_blocks
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_474_dashboard_helper_missing_file
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_474_dashboard_route_uses_persisted_fallback
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_475_reject_log_carries_inputs
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_476_exchange_placed_ts_valid
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_476_exchange_placed_ts_missing_is_none
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_476_exchange_placed_ts_garbage_is_none
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_476_exchange_placed_ts_future_is_none
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_476_engine_placement_dicts_all_have_placed_ts
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_476_exchange_claim_sites_use_ctime
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_476_retry_order_refreshes_placed_ts
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_478_stats_splits_fresh_and_stale
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_478_pending_identity
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_478_split_uses_same_ruler_as_drain
+FAILED tests/unit/test_r107_evidence_face_batch.py::test_478_idle_notice_reports_split
+================== 19 failed, 2 passed, 1 warning in 10.63s ===================

@@ -377,7 +377,7 @@ class StrategyManager(StressOpeningGateMixin):
         if result["allowed"]:
             get_strategy_audit_logger().log(
                 "prelaunch_allow", name,
-                reason=f"门禁通过 {result.get('checks', {})}",
+                reason=f"门禁通过 opening_blocked={result['opening_blocked']} {result.get('checks', {})}",
             )
         return result
 
@@ -1611,6 +1611,8 @@ class StrategyManager(StressOpeningGateMixin):
                 "timestamp": datetime.now().isoformat(),
                 "lifecycle_states": self.get_all_lifecycle_states(),
                 "start_order": self._start_order,
+                # #474：开仓封锁只在引擎内存里，独立 dashboard 进程新建的 manager 恒空
+                "stress_opening_blocks": self.get_opening_blocks_snapshot(),
                 "config_versions": {
                     name: [
                         {

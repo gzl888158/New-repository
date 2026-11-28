@@ -306,15 +306,22 @@ class DeferredSignalQueue:
         with self._lock:
             states: Dict[str, int] = {}
             oldest = None
+            fresh_pending = 0
+            now = time.time()
             for ent in self._index.values():
                 states[ent.get("state", "?")] = states.get(ent.get("state", "?"), 0) + 1
                 if ent.get("state") == "queued":
                     ep = float(ent.get("queued_at_epoch") or 0.0)
                     oldest = ep if oldest is None else min(oldest, ep)
+                    # #478：与 drain 同一把尺（age > max_age_s 即陈旧），否则标题会把积压放大
+                    if now - ep <= self._max_age_s:
+                        fresh_pending += 1
             out = dict(self._counters)
+            pending = int(states.get("queued", 0))
             out.update(index_size=len(self._index), by_state=states,
-                       pending=int(states.get("queued", 0)),
-                       oldest_pending_age_s=(round(time.time() - oldest, 1) if oldest else None),
+                       pending=pending,
+                       fresh_pending=fresh_pending, stale_pending=pending - fresh_pending,
+                       oldest_pending_age_s=(round(now - oldest, 1) if oldest else None),
                        max_entries=self._max_entries, max_age_s=self._max_age_s,
                        path=self.resolved_path())
             out["writable_evidence"] = "append-only jsonl; state rows are one-way"

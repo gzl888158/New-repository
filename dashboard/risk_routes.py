@@ -74,6 +74,19 @@ def _load_persisted_stress_gate_result():
     return None
 
 
+def _load_persisted_opening_blocks():
+    """#474：本进程新建的 StrategyManager 恒空，开仓封锁表只能从主进程落盘读回。"""
+    path = os.path.join("data", "strategy_manager", "state.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        logger.debug(f"Persisted opening blocks unavailable: {e}")
+        return None
+    blocks = data.get("stress_opening_blocks")
+    return (blocks, data.get("timestamp")) if isinstance(blocks, dict) else None
+
+
 def register_routes(app):
     """Register risk monitoring routes"""
 
@@ -592,6 +605,12 @@ def register_routes(app):
                     ts = persisted.get("ts")
                     if ts:
                         status["cache_age_seconds"] = round(time.time() - ts, 1)
+
+            if not status.get("opening_blocks"):
+                persisted_blocks = _load_persisted_opening_blocks()
+                if persisted_blocks:
+                    status["opening_blocks"], status["opening_blocks_saved_at"] = persisted_blocks
+                    status["opening_blocks_source"] = "persisted:state.json"
 
             return jsonify(status)
         except Exception as e:

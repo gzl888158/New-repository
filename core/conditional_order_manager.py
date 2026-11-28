@@ -391,6 +391,15 @@ class ConditionalOrderManager:
                 self._sync_operations_count += 1
             await asyncio.sleep(self._sync_interval_sec)
 
+    @staticmethod
+    def _exchange_placed_ts(order: Dict[str, Any]) -> Optional[float]:
+        """#476: 交易所认领的单用交易所自己的 cTime（毫秒）；缺失/非法/在未来返回 None ⇒ 不写该键。"""
+        try:
+            c_time = float(order.get("cTime", 0) or 0) / 1000.0
+        except (TypeError, ValueError):
+            return None
+        return c_time if 0 < c_time <= time.time() + 1.0 else None
+
     async def _sync_with_exchange(self):
         """与交易所同步条件单状态"""
         try:
@@ -483,6 +492,8 @@ class ConditionalOrderManager:
                         # 归属留痕：引擎条件单的 clOrdId 是空串，客户端标识在 algoClOrdId 上
                         "algo_cl_ord_id": algo_client_id(order),
                     }
+                    if (ex_ts := self._exchange_placed_ts(order)) is not None:
+                        order_info["placed_ts"] = ex_ts
                     self._active_orders[algo_id] = order_info
                     logger.info(f"Synchronized order from exchange: {algo_id} - {order_info['symbol']}")
 
@@ -671,6 +682,8 @@ class ConditionalOrderManager:
             if result and not result.get("_failed"):
                 new_order_id = result.get("algoId", "") or result.get("ordId", "")
                 if new_order_id:
+                    # #476: 新 algoId ＝ 新挂单时刻，不沿用首次挂单的 placed_ts
+                    order_info = dict(order_info, placed_ts=time.time())
                     self._active_orders[new_order_id] = order_info
                     self._save_active_orders()
                     return True
@@ -877,7 +890,7 @@ class ConditionalOrderManager:
                                     "symbol": symbol, "side": side, "type": "stop_loss",
                                     "price": trigger_price, "quantity": quantity,
                                     "leverage": leverage, "is_algo": True,
-                                    "is_new_position": is_new_position
+                                    "is_new_position": is_new_position, "placed_ts": time.time(),
                                 }
                                 self._save_active_orders()
                                 self._placed_count += 1
@@ -982,7 +995,7 @@ class ConditionalOrderManager:
                         "price": trigger_price,
                         "quantity": quantity,
                         "leverage": leverage,
-                        "is_algo": True
+                        "is_algo": True, "placed_ts": time.time(),   # #476: 与 SL 同口径
                     }
                     self._save_active_orders()
                     self._placed_count += 1
@@ -1031,7 +1044,7 @@ class ConditionalOrderManager:
                                 self._active_orders[order_id] = {
                                     "symbol": symbol, "side": side, "type": "take_profit",
                                     "price": trigger_price, "quantity": quantity,
-                                    "leverage": leverage, "is_algo": True
+                                    "leverage": leverage, "is_algo": True, "placed_ts": time.time(),
                                 }
                                 self._save_active_orders()
                                 self._placed_count += 1
@@ -1914,7 +1927,7 @@ class ConditionalOrderManager:
                         "callback_rate": callback_rate,
                         "quantity": quantity,
                         "leverage": leverage,
-                        "is_algo": True
+                        "is_algo": True, "placed_ts": time.time(),   # #476
                     }
                     self._save_active_orders()
                     self._placed_count += 1
@@ -1974,6 +1987,8 @@ class ConditionalOrderManager:
                                     "is_algo": True,
                                     "status": algo.get("state", "")
                                 }
+                                if (ex_ts := self._exchange_placed_ts(algo)) is not None:
+                                    self._active_orders[algo_id]["placed_ts"] = ex_ts
                                 sl_orders.append((algo_id, self._active_orders[algo_id]))
                                 logger.info(f"Recovered SL from exchange for {symbol}: algoId={algo_id}")
                                 break

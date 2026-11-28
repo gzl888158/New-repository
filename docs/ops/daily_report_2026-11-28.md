@@ -276,3 +276,107 @@ r105 **已装载**（boot `dc76596`／08:54:45／pid 58380）。本批真实收�
 ＞ #468 余部＋#465 同族（`atomic_writer.py:32`）＞ #472／#473（先串行化）＞ #446／#463 ＞ #469／#470-b
 ＞ #470 本体（签字）＞ ⑧ 运营者：#448（真投递仍 0）、w32tm 提权→`refresh_measured_skew(proxy="http://127.0.0.1:7897")`、
 #336 L0 解除（须签字）、注资后风险面另开一轮。
+
+---
+
+## 八、第 106 轮（r106）：装配期权益取数与审计链落盘离开循环（#477／#479），并先给落盘加锁（新登记 #481）
+
+方向＝**纯卸载＋纯收紧**。未动任何阈值／超时／节拍／评级词表／min_notional／资金基准共享方式。
+代码件 **`f1d8b9b`**，改前举证与红证原件 **`ca0e6d7`**。
+
+### 8.1 改了什么（6 个生产文件）
+
+| 缺陷 | 站点 | 修法 |
+|---|---|---|
+| #477 | `_config_builder.py:344`（ProfitOptimizer）／`:792`（RiskGate） | `main()` 循环外预取**三份独立快照**后注入；两处装配方法统一走新 helper `resolve_boot_account_info` |
+| #479 | `_decision_loops.py:717`（每 300 s 写 5.5 MB） | `await asyncio.to_thread(ide.persist_audit_chain)` ＋补一条成功 debug（填「成功无日志」缺口） |
+| #481 | `intelligent_decision_engine.py` `persist_audit_chain` | `threading.Lock` 串行化「快照＋写入」整段 |
+
+`_boot_equity.py` 新增 `resolve_boot_account_info(injected, okx_client, site)`：三态刻意分开——
+非空 dict 直接用；`None`（未注入）走原 `okx_client.get_account_info()`；`{}`（预取过但失败）
+**不就地重取**＋新告警 `[BOOT-EQUITY-NO-ACCOUNT]`。装配方法自身**零** `get_account_info` 调用点
+（AST 用例按「零处」钉，比「只许在 else 支」更紧）。
+
+### 8.2 #481 是本轮新登记，而且是 #479 的**前置**
+
+`persist_audit_chain` / `_write_audit_json` 原先**无锁**，而 r105 的 #465 卸载已经造出
+「循环线程（`:717`）＋ worker 线程（`:1089`）」两个写者。若本轮只卸载 `:717`，
+两个写者就变成**真并行** ⇒ 那是在扩大一个已存在的危害。
+
+离线竞态复现（`docs/ops/_r106_persist_race_probe.py.txt`，`threading.Barrier(2)`）：
+两份快照**完全相同**时 **0/12** 损坏；差 **1 条**时 **8/12**；差 **40 条**时 **6/12**。
+⇒ **一条通用教训**：并发写探针用**相同 payload** 是**假安全**——两个写者必须读到**分歧快照**，
+否则交错根本看不见。（探针第一版就踩了这个坑，0/12 差点被读成「无危害」。）
+
+同时必须说清：该危害当前**已武装但休眠**——审计链自 2026-11-27T15:23:13 起静止在 **3,687 条**
+（L0 自 15:05:37 武装，#336），今日 115 次＋overnight 161 次落盘全成功、文件可 `json.load`。
+**「0 损坏」不等于「竞态已消除」**，只等于「触发数据静止」。
+
+### 8.3 红证与门禁
+
+红证（worktree `_r106red`，detached HEAD `81035d3`，两份测试逐字节拷入 md5 双向核过，生产树全程未动）：
+**14 failed / 72 passed in 5.90 s，rc=1** ⇒ `docs/ops/_r106_red_run2.txt`。
+分类：**3 条结构性红**（`ImportError: resolve_boot_account_info`，只证明接口是新的，不算行为红证）
+＋**11 条行为／AST 红**（预取实测 1 次应 3／`TradingScheduler` 与两个 `_init_*` 参数表缺项／
+`:717` 仍坐循环／成功无 debug／无 `with` 锁／`__init__` 未建锁／**并发计数锁 enters=0 应 2**／常驻站点表新行）。
+四条「不许变」边界钉子用例**改前即通过** ⇒ 它们钉的是边界，不是本轮功劳。
+⚠ 自纠：首轮红证用的是旧版 AST 用例，实现时改成更紧的「统一 resolver」设计后**以最终提交件重跑**，run1 已删。
+
+实现后：新测试＋常驻站点表 **86 passed in 6.77 s**；相关存量面 **124 passed / 7414 deselected**。
+门禁：`blocking_rest_guard` **PASS 存量 8（基线 8）敏感方法 40**／`dependency_guard` **反向边 0**／
+`init_residue_guard` **违规 0**／`order_mutation_audit` **有结论 62 / 待处置 0**／
+`blocking_rest_transitive`（report-only）**仍 8 条、逐条同路径** ⇒ 侧面印证 #477 那两处
+**门禁本来就看不见**（跨同步构造器），本轮靠 AST 用例补上。
+`complexity_freeze` 先 FAIL（净增 **+41 LOC**，257164→257205，6 文件各自膨胀），
+按门禁自述路径 `--update` **显式刷新**后 PASS（521 文件 / 257205 LOC）。
+
+### 8.4 对 r105 装载窗结论的**自我更正**，并新登记 #482
+
+§7.6 写「全窗 3 条 stall……归因指向未修的 #477」——逐行排时间线后**这句高估了**：
+
+| stall | 时刻 | lag | 阻塞窗 | 归因 |
+|---|---|---|---|---|
+| #1 | 08:54:55.526 | 2.66 s | :52.87–:55.53 | **#477 站点 [a]，帧证成立**（`_config_builder.py:344 → get_account_info → ssl do_handshake`） |
+| #2 | 08:54:57.574 | 2.08 s | :55.49–:57.57 | **时间线相容，无帧证**（窗内走完 [a] 落值 :56.374 → [b] 落值 :57.425） |
+| #3 | 08:54:59.628 | 2.05 s | :57.58–:59.63 | **不是 #477**（两处取数 :57.425 已全部落值）；窗内是审计链 load ＋ ML/RL 模型 ＋ Dashboard 构造 |
+
+⇒ **#477 可收缩的上限 ≈ 2 条 / 4.7 s，不是 3 条 / 6.8 s**。#2/#3 **无 dump**（节流）⇒ 归因只到时间线级。
+
+**#482（新登记，未修）**：boot 循环上仍有约 2 s 同步文件／模型加载——
+`_config_builder.py:978 load_audit_chain()` 读 `data/decision_audit_chain.json`
+（实测 **5,485,221 B ＝ 5.23 MiB** / 3687 条）约 **147 ms**，其后 ML/RL/dashboard 吃掉其余。
+与 #479 是同一份文件的两端（写 0.25 s / 读 0.147 s），但 boot 只发生一次 ⇒ 优先级低于 #479；
+卸载时**必须仍在 IDE 交付给 SignalProcessor 之前完成**（顺序即审计链完整性）。
+
+**尺子自纠（同族第三次）**：新探针 `_r106_window_probe.py.txt` 第一版把 #477 装配帧报成 **0 起＝假 0**，
+因为 dump 里**第一个线程段是 heartbeat**，「取前 3 个非 loop_lag 帧」拿到的是 `_heartbeat_writer → wait`。
+修法＝先定位 `--- thread MainThread` 再取段内帧；修后同一份日志立刻报出 1 起。
+**「0 样本」必须先证明尺子能命中正样本。**
+
+### 8.5 不许越界的那一半（本轮明确不动）
+
+- **三份快照不得共享**（共享＝改资金基准，须签字）——已用 AST 用例钉死「三个注入必须是三个不同变量」。
+- **赋值顺序不动**：`total_capital` → ProfitOptimizer → RiskGate，AST 用例按行号先后钉。
+- **诚实的时序位移**：[a]/[b] 采样时刻前移约 **2–3 s**（卸载的必然代价，不是尺子变化）。
+- **失败方向是保护性的**：`{}` 时跳过权益同步 ⇒ 权益留 0 ⇒「首次下单被误拦」，**不是放宽**。
+- 其余三个入口 `live/runner.py:318`／`scripts/main.py:220`／`scripts/run_live.py:96` 实测只传 `config`
+  ⇒ 走 resolver 原路径，行为逐字不变。
+- **锁只盖写者不盖读者**：`load_audit_chain` 全仓一个调用点（装配期 :978，实测 08:54:57.622 完成），
+  两个 persist 循环 08:55:19.61x 才启动 ⇒ boot 读与运行时写天然不重叠。用普通 `Lock`（无嵌套取锁）。
+- `check_prelaunch_gate` 本体（守卫「故意留循环」）、`_scheduler.py:387`（停栈死站点，待 #480）均未动。
+
+### 8.6 背书与完整性三件套
+
+**7890 passed / 0 failed / 899.20 s（0:14:59）** ⇒ 原件 `docs/ops/_regression_20261128_094810.txt`。
+增量对账：**7890 − 7872 ＝ 18 ＝ 17 条新用例（`test_r106_boot_equity_and_persist_lock.py`）
+＋ 1 条常驻站点表新行（r97 文件 68→69）**，逐条对得上。
+
+三件套（ BelowNormal 起跑，代码先提交 `f1d8b9b`／`ca0e6d7` 后才 stamp）：
+1. `py_mutation_guard check --marker docs/ops/_regression_20261128_094810.txt.mutation-marker`
+   ⇒ **CLEAN，rc=0**（起点 2026-11-28T09:48:10，commit=`ca0e6d7`）。
+2. 自跑 `git ls-files '*.py'` 反查 mtime ⇒ **1199 件跟踪 `.py`，晚于 STAMP 者 0**
+   （1198→1199 ＝ 本轮新增测试文件）。
+3. `git diff ca0e6d7..HEAD` ⇒ 空（背书期间只改 docs，未提交任何代码）。
+
+⇒ 被测树与 marker 逐字节相同。**本轮尚未装载**——实盘仍在 r105（pid 58380），
+装载须运营者确认（活体重启）。

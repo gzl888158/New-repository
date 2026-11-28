@@ -1,0 +1,147 @@
+"""r106 装载窗取证：停摆归因 + 审计链落盘证据（只读）。
+
+用法：python -X utf8 docs/ops/_r106_window_probe.py.txt [day] [boot_ts]
+  day      默认今天（logs/trading_<day>.log）
+  boot_ts  装载时刻 'YYYY-MM-DD HH:MM:SS'，给了就分「装载前/后」两段
+
+尺子声明（装载前写死，装载后不改）：
+  [1] #477 正证＝boot 窗内 MainThread 栈**不再**出现 _init_risk_controls /
+      _init_risk_gate_and_positions / _config_builder 取数帧；
+      并出现 3 条 boot 权益取数在构造之前完成的痕迹（见 [2]）。
+  [2] #477 行为正证＝`Updated trading.total_capital`／`ProfitOptimizer initialized with equity`／
+      `RiskGate equity initialized` 三条都在，且数值同源同量级（三份独立快照）。
+  [3] #479 正证＝新 debug 行 `Audit chain persisted to disk (decision loop)` 出现，
+      且节拍仍 ~300 s；停摆栈里不再有 persist_audit_chain / _write_audit_json 帧。
+  [4] #481 正证＝审计链文件仍可 json.load、entries 单调不减、
+      `Failed to persist audit chain` 0 条。
+  ⚠ 「0 样本」≠通过：#481 的竞态在审计链静止时休眠（见改前举证 §三），
+     若窗内 entries 不增长，[4] 只能记「无损坏」，不得记「竞态已验证消除」。
+"""
+import collections
+import json
+import os
+import re
+import sys
+from datetime import date
+
+DAY = sys.argv[1] if len(sys.argv) > 1 else date.today().isoformat()
+BOOT = sys.argv[2] if len(sys.argv) > 2 else None
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LOG = os.path.join(ROOT, "logs", f"trading_{DAY}.log")
+
+
+def frames_after(lines, i, limit=200, want=6):
+    """只取 **MainThread** 段的栈帧。
+
+    ⚠ 尺子_bug_已修（本轮第二次踩同族）：dump 里第一个线程段是 heartbeat，
+    按「前 3 个非 loop_lag 帧」取会拿到 heartbeat 的 wait ⇒ #477 装配帧被报成 0（假 0）。
+    必须先定位 `--- thread MainThread`，再取到下一个 `--- thread ` 为止。
+    """
+    start = None
+    for j in range(i + 1, min(i + limit, len(lines))):
+        s = lines[j]
+        if s.startswith("--- thread "):
+            if "MainThread" in s:
+                start = j + 1
+                break
+            continue
+        if "Event loop blocked" in s:
+            break
+    if start is None:
+        return ["<no-MainThread-section>"]
+    out = []
+    for j in range(start, min(start + limit, len(lines))):
+        s = lines[j]
+        if s.startswith("--- thread ") or "Event loop blocked" in s:
+            break
+        if ".py:" in s and " in " in s and "okx_quant_trading" in s:
+            tail = s.split("okx_quant_trading", 1)[1].lstrip("\\/")
+            if "loop_lag_monitor" in tail or ".venv" in tail:
+                continue
+            out.append(tail.strip())
+            if len(out) >= want:
+                break
+    return out
+
+
+def main():
+    if not os.path.exists(LOG):
+        print(f"MISSING LOG: {LOG}")
+        return
+    lines = open(LOG, encoding="utf-8", errors="replace").read().splitlines()
+    stalls = []
+    for i, l in enumerate(lines):
+        if "_report_stall" in l and "Event loop blocked" in l:
+            pid = re.search(r"pid=(\d+)", l)
+            lag = re.search(r"lag=([\d.]+)s", l)
+            stalls.append({
+                "ts": l[:19], "pid": pid.group(1) if pid else "?",
+                "lag": float(lag.group(1)) if lag else 0.0,
+                "frames": frames_after(lines, i),
+            })
+    print(f"=== [{DAY}] 停摆事件 {len(stalls)} 起 ===")
+    if BOOT:
+        pre = [s for s in stalls if s["ts"] < BOOT]
+        post = [s for s in stalls if s["ts"] >= BOOT]
+        print(f"  装载前 {len(pre)} 起 / 装载后 {len(post)} 起（boot={BOOT}）")
+    for s in stalls:
+        seg = "" if not BOOT else ("[后]" if s["ts"] >= BOOT else "[前]")
+        print(f"  {seg}{s['ts']} pid={s['pid']} lag={s['lag']}s | " + " <- ".join(s["frames"])[:190])
+
+    needles = {
+        "#477 装配帧（应消失）": ["_init_risk_controls", "_init_risk_gate_and_positions"],
+        "#479 落盘帧（应消失）": ["persist_audit_chain", "_write_audit_json"],
+    }
+    print("\n=== 停摆栈归因计数 ===")
+    for label, keys in needles.items():
+        hit = [s for s in stalls if any(k in f for f in s["frames"] for k in keys)]
+        print(f"  {label}: {len(hit)} 起" + (f" -> {[s['ts'] for s in hit]}" if hit else ""))
+
+    pats = {
+        "total_capital 赋值": "Updated trading.total_capital",
+        "ProfitOptimizer 权益": "ProfitOptimizer initialized with equity",
+        "RiskGate 权益": "RiskGate equity initialized",
+        "#477 哨兵告警": "[BOOT-EQUITY-NO-ACCOUNT]",
+        "#479 新 debug": "Audit chain persisted to disk (decision loop)",
+        "#479 旧 debug": "Audit chain persisted to disk",
+        "#481 落盘失败": "Failed to persist audit chain",
+        "boot 权益超时": "Timeout fetching account equity",
+    }
+    print("\n=== 行为计数（全天 / 装载后）===")
+    for label, p in pats.items():
+        allhit = [l[:19] for l in lines if p in l]
+        post = [t for t in allhit if BOOT and t >= BOOT]
+        extra = f" / 后 {len(post)}" if BOOT else ""
+        print(f"  {label}: {len(allhit)}{extra}")
+        if allhit and len(allhit) <= 8:
+            print(f"      {allhit}")
+
+    print("\n=== #479 节拍（新 debug 行间隔）===")
+    ts = [l[:19] for l in lines if "Audit chain persisted to disk (decision loop)" in l]
+    if BOOT:
+        ts = [t for t in ts if t >= BOOT]
+    if len(ts) >= 2:
+        from datetime import datetime
+        d = [(datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds()
+             for a, b in zip(ts, ts[1:])]
+        d.sort()
+        print(f"  n={len(ts)} 间隔 min={d[0]:.0f}s 中位={d[len(d)//2]:.0f}s max={d[-1]:.0f}s")
+    else:
+        print(f"  样本不足（n={len(ts)}）⇒ 节拍无正证，不记通过")
+
+    print("\n=== #481 审计链文件 ===")
+    path = os.path.join(ROOT, "data", "decision_audit_chain.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        e = data.get("entries", [])
+        print(f"  json.load OK / entries={len(e)} / updated_at={data.get('updated_at')}")
+        if e:
+            print(f"  末条 timestamp={e[-1].get('timestamp')}")
+            print(f"  按日分布={dict(collections.Counter(x.get('timestamp', '')[:10] for x in e))}")
+    except Exception as ex:
+        print(f"  CORRUPT/UNREADABLE: {type(ex).__name__}: {ex}")
+
+
+if __name__ == "__main__":
+    main()

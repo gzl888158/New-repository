@@ -97,6 +97,11 @@ deepest 业务帧＝`_config_builder.py:344 in _init_risk_controls`）。本轮�
   等待发生在工作线程（[1][2] 都卸载后）⇒ 循环不被钉住。
   **不动** cap／路径／写法／节拍；不改成 atomic_writer（那是 #465 同族余部，另批）。
   ⚠ [3]（shutdown）将来若被 #480 修活，也必须先卸载再取这把锁，否则停栈路径会在循环上等锁。
+  **锁只盖写者，不盖读者**：`load_audit_chain` 全仓只有一个调用点
+  （`_config_builder.py:978`，装配期），实盘时间线证明它在 08:54:57.622 完成，
+  而两个 persist 循环 08:55:19.61x 才启动 ⇒ boot 读与运行时写天然不重叠，
+  给读者加锁属越界（本轮不做）。用普通 `Lock` 而非 `RLock`：
+  `persist_audit_chain → _write_audit_json` 无嵌套取锁，不存在自死锁。
 
 ---------------------------------------------------------------------
 四、本轮改动清单与「不许越界」的那一半
@@ -115,6 +120,10 @@ deepest 业务帧＝`_config_builder.py:344 in _init_risk_controls`）。本轮�
      `equity > 0` 才赋值、`_parse_account_info` 解析、日志文字与阈值全部不变。
      ⚠ **诚实的时序位移**：两份快照的取数时刻由「构造中途」提前到「构造之前」（相差数秒级）。
      这是卸载的必然代价，不是尺子变化——每处仍拿自己那一份独立快照，`total_capital` 先赋值的顺序未动。
+     ⚠ **失败方向是保护性的**：预取失败（`{}`）时跳过权益同步 ⇒ ProfitOptimizer/RiskGate 权益留 0，
+     后果是「首次下单被误拦」（源码注释自述），**不是放宽**。故本轮不含任何削弱护栏的改动。
+     其余三个入口 `live/runner.py:318`／`scripts/main.py:220`／`scripts/run_live.py:96`
+     实测都只传 `config` ⇒ `account_info=None` ⇒ resolver 走原就地取数，行为逐字不变。
   4. `orchestration/scheduler/_decision_loops.py:717`：改 `await asyncio.to_thread(ide.persist_audit_chain)`，
      并补一条与 `:1091` 同形的 debug（纯举证，填「成功无日志」缺口）。interval／persist_counter 语义不变。
   5. `decision/intelligent_decision_engine.py`：#481 的持久化锁（见 §三）。
@@ -171,3 +180,46 @@ deepest 业务帧＝`_config_builder.py:344 in _init_risk_controls`）。本轮�
      `_decision_loops` +2／`_scheduler` +1），全部是本轮修法本体（resolver + 注入参数 + 预取行 + 锁），
     按门禁自述路径 `--update` **显式刷新**后 PASS（521 文件 / 257205 LOC）。
   提交：**`f1d8b9b`**（代码先提交，再起背书 ⇒ `git diff <marker>..HEAD` 只应是 docs）。
+
+---------------------------------------------------------------------
+七、boot 三条停摆的逐条归因 —— 兼对 r105 装载窗结论的**自我更正**，并新登记 #482
+---------------------------------------------------------------------
+r105 装载窗写的是「boot stall 3＜基线 4，但**三条全压在未修的 #477 上**」。
+本轮把 08:54:4x–08:55:0x 的日志逐行排成时间线后，这句话**不成立**，更正如下。
+
+先说尺子：本轮新探针 `docs/ops/_r106_window_probe.py.txt` 第一版又把 #477 装配帧报成 **0 起**
+  —— **假 0**，同族第三次。原因＝dump 里**第一个线程段是 heartbeat**，
+  「取前 3 个非 loop_lag 帧」拿到的是 `main.py:215 _heartbeat_writer → threading.wait`。
+  修法＝先定位 `--- thread MainThread`，只取该段到下一个 `--- thread ` 为止。
+  修后同一份日志立刻报出 1 起。**「0 样本」必须先证明尺子能命中正样本**（本轮再次兑现）。
+
+boot 时间线（pid 58380，全部取自 `logs/trading_2026-11-28.log`）：
+  08:54:54.165  Updated trading.total_capital … 181.89   ← #471 已卸载的那一份（循环外）
+  08:54:55.526  stall #1  lag=2.66s  ⇒ 阻塞窗 ≈ :52.87–:55.53
+                **带帧**：`main.py:401 main → _scheduler.py:40 __init__ →
+                _config_builder.py:344 _init_risk_controls → okx_client.py:2057
+                get_account_info → :1245 _make_request → … → ssl.py:1320 do_handshake`
+  08:54:56.374  ProfitOptimizer initialized with equity: 181.72   ← #477 站点 [a] 落值
+  08:54:57.425  RiskGate equity initialized: 181.72               ← #477 站点 [b] 落值
+  08:54:57.574  stall #2  lag=2.08s  ⇒ 阻塞窗 ≈ :55.49–:57.57   **无 dump**
+  08:54:57.622  Loaded 3687 audit entries（IDE init :57.475 ⇒ 该 load 约 **147 ms**）
+  08:54:59.628  stall #3  lag=2.05s  ⇒ 阻塞窗 ≈ :57.58–:59.63   **无 dump**
+  08:54:59.663  DashboardEngine v3.0 initialized（其后 scheduler.start）
+
+逐条判定：
+  · stall #1 ＝ **#477 站点 [a]，帧证成立**（唯一一条有帧的）。
+  · stall #2 ＝ **时间线相容，无帧证**：阻塞窗内正好走完 [a] 落值→[b] 落值，
+    [b] 的 REST 取数在窗内 ⇒ 可归因但**不得写成帧证**。
+  · stall #3 ＝ **不是 #477**：两处取数在 :57.425 已全部落值，阻塞窗 :57.58 起才开始。
+    窗内是 `load_audit_chain`（5.23 MiB / 3687 条，约 147 ms）＋ ML/RL 模型加载 ＋ DashboardEngine 构造。
+  ⇒ 更正后的说法：**3 条 boot 停摆里，1 条帧证归 #477、1 条时间线相容归 #477、1 条属别的家族**。
+    r105 装载窗「三条全压 #477」高估了本轮可收缩的份额，**本轮预期收缩上限 ≈ 2 条 / 4.7 s，不是 3 条 / 6.8 s**。
+
+**新登记 #482（未修，纯卸载候选）**：boot 循环上仍有约 2 s 的**同步文件／模型加载**——
+  `orchestration/scheduler/_config_builder.py:978 intelligent_decision_engine.load_audit_chain()`
+  读 `data/decision_audit_chain.json`（实测 **5,485,221 B ＝ 5.23 MiB**，3687 条）约 147 ms，
+  其后 ML(`ml_decision_engine:_load_existing`)／RL(`rl_agent:_load`)／`dashboard.engine:__init__`
+  合计吃掉 stall #3 的其余时间。**无帧证（dump 节流）**，归因只到时间线级。
+  ⚠ 与 #479 是同一份文件的两端（写 0.25 s / 读 0.147 s），但 #482 在 boot 只发生一次，
+  优先级低于 #479；且 `load_audit_chain` 的返回值决定审计链连续性，卸载时**必须仍在
+  `intelligent_decision_engine` 交付给 SignalProcessor 之前完成**（顺序即审计链完整性）。

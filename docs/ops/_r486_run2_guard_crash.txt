@@ -1,0 +1,25 @@
+run2（run_id=20261128_184037）= 7920 errors / 943.51 s，全死在 conftest guard 首启。
+原始 7.2 MB 全错误转储留在盘上，未入库（体积）；本文摘录首个 setup 栈与 summary 行。
+
+=================================== ERRORS ====================================
+_______________ ERROR at setup of test_signal_obfuscator_basic ________________
+OSError: [WinError 87] ��������
+
+The above exception was the direct cause of the following exception:
+.venv\Lib\site-packages\pytest_asyncio\plugin.py:926: in pytest_fixture_setup
+    return (yield)
+            ^^^^^
+tests\conftest.py:674: in _guard_production_state
+    started = _guard_start()
+              ^^^^^^^^^^^^^^
+tests\conftest.py:552: in _guard_start
+    recovered, held = _recover_orphan_journals(tmp_dir, data_dir) if journaling else ([], [])
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\conftest.py:419: in _recover_orphan_journals
+    if not _pid_alive(payload.get("pid")):
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\conftest.py:315: in _pid_alive
+...
+ERROR tests/unit/test_ws_data_stall_recovery.py::test_stall_reconnect_threshold_configurable_and_earlier_than_legacy_120s
+ERROR tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+================ 2 warnings, 7920 errors in 943.51s (0:15:43) =================

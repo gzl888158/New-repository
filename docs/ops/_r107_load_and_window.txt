@@ -1,0 +1,181 @@
+r107 装载窗（r107-load）＋ #486 实盘事故与修复 ＋ 30 min 观察窗判定
+====================================================================
+窗口：2026-11-28T18:14:31 → 18:44:31（30 min）
+权威背书：_regression_20261128_191331.txt（7920 passed / 0 failed / 762.18 s）
+事故原件：_r107_incident_486.txt（f4b8053 入库）
+探针：_r107_window_probe.py.txt（r107 轮已入库）；判据 §8 装载前写死在
+      _r107_pre_evidence.txt（不得事后改尺）
+
+§一 装载链与正证
+--------------------------------------------------------------------
+运营者授权「现在装载 r107（推荐）」。装载链每步 rc=0：
+  scripts/ops/backup_state.py --label pre_restart_r107
+  → 临杀前只读重读 stack_pids_to_kill() 并逐个 psutil 核命令行
+  → stop.py（[0/4] 在途普查 0 笔；[1/4] 打印在途 0 笔落 data/stop_inflight.json）
+  → scripts/ops/rotate_contaminated_ledgers.py（rotated=2）
+  → start.py。
+boot 正证：
+  · boot_fingerprint: commit=30bf82a / recorded_at=2026-11-28T18:14:31 / pid=36492（engine）
+    tree_clean=True / dirty_py=[] / stop_inflight_count=None（PASS 语义，test_09 钉）
+  · lineage：git merge-base --is-ancestor 7b27aac 30bf82a ⇒ rc=0（r107 代码件确已装入）
+    （另核 30bf82a 为 f4b8053 的祖先 ⇒ #486 修复不在本 boot 内，见 §三/§四）
+  · 窗内日志行 win=6088 / post=6102（探针 run2 口径）
+
+§二 #486 实盘事故（18:14:47–18:15:20，详见 _r107_incident_486.txt）
+--------------------------------------------------------------------
+[a] boot 权益预取超时 → 资金基准沿用 config 种子 52.00（实盘 181.48）：
+    18:14:47.488 `_boot_equity.fetch_boot_account_info_blocking:59 Timeout fetching
+    account equity`（三份独立快照仅第 1 份超时）；无 `Updated trading.total_capital` 行；
+    18:15:03.476 `core.capital_manager.update_total_capital:187 Capital updated: 52.00 -> 52.00`。
+[b] 首次真实账户同步前的竞态：18:15:05.644 GlobalRiskControl 用 52.00 与磁盘恢复峰值
+    184.54 相减 ⇒ TIER 3 假回撤 71.82%（同毫秒 AccountManager.start 才开始）→
+    `effective_peak=184.54, current=52.00` → forcing full liquidation →
+    18:15:20 成交 4139224883182415873 SUI-USDT-SWAP sell filled global_risk qty=1.8。
+真实后果：真实权益 181.48、真实回撤 1.74%；SUI 多头 2.8→1.0 张、ARB 空头 1.8 张未动；
+名义小；is_paused=True（'Max drawdown exceeded'）保护了后续开仓，但**暂停态不跨重启**（#286）。
+
+§三 #486 修复（代码件 f4b8053，**未装载**）
+--------------------------------------------------------------------
+方向＝fail-closed：权益未可信（仍是 config 种子）时，风控整 tick 跳过回撤/亏损类处置。
+  · core/account_manager.py：新增 `_equity_verified`（仅首次真实读数/显式 update 置 True）
+    与 `is_equity_verified()`；
+  · risk/global_risk.py `_check_account_risk`：在 `equity <= 0` 判定之前加闸，未可信则
+    30 s 节流 critical 并 return；阈值/节拍一律未动；
+  · _config_builder.py / _boot_equity.py：三处「沿用 config 值」补 unverified 判词
+    （`[BOOT-EQUITY-NO-ACCOUNT] capital_config` 等）。
+改动面：7 文件 +351/−9（含测试与事故文档）。
+红证：worktree `../_r486red` @ HEAD 30bf82a（生产码改前态），测试逐字节拷入
+      md5 双向 SAME 236c96de99b388a8d6b7d51b0cb5439c ⇒ **7 failed / 2 passed in 2.07 s**
+      （_r486_red_run1.txt；2 绿为边界钉子：verified 仍会减仓 / 阈值未动——防偷放宽）。
+      （更早一版 4F/5P 用的是旧测试字节，被最终提交件重跑取代，未留件。）
+绿证：9 passed in 1.35 s（_r486_green_run1.txt）。
+相关面：委托改动审计 13 全绿；相关选择 172 passed（其中 test_dashboard::
+      test_07_equity_curve 为**改前即存在**的顺序依赖 flake，两树同现，如实报告）。
+门禁：blocking_rest 8/8、dependency 0、init_residue 0、complexity --update 257285
+      （+29 LOC / 4 文件 / _check_account_risk 152→163 行：均为既有函数内加闸，
+      无新循环/线程/节拍）。
+
+§四 背书历史（本轮四次尝试，只有 run4 是权威）
+--------------------------------------------------------------------
+run1 `_regression_20261128_182731.txt`：18:27:31 起，被本工具 10 min 上限中止在 74%
+     （18:37:20 输出冻结，无 summary 行）⇒ 作废（工具限制，非测试失败）。marker=f4b8053。
+run2 `_regression_20261128_184037.txt`（7.2 MB，未入库，摘要见 _r486_run2_guard_crash.txt）：
+     18:40:37 起，**7920 errors / 943.51 s 全红**，全死在 conftest 首启：
+     `_guard_production_state → _guard_start → _recover_orphan_journals → _pid_alive →
+     int(pid)`：`SystemError: <class 'int'> returned a result with an exception set`
+     （direct cause `OSError: [WinError 87] 参数错误`）⇒ 作废。
+     有效交叉验证：collected 7920 items ＝ 7911(r107) + 9(新用例) 逐条对上。
+     根因登记 **#488**（详见 §七）。
+run3 `_regression_20261128_185831.txt`：18:58:31 起，**1 failed / 7919 passed / 838.47 s**。
+     唯一失败 test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir
+     ＝**实盘引擎自写干扰的固有竞态**，与 #486 无关（三证）：
+       (i) 断言对象 data/clock_skew_status.json mtime 19:05:50、内容
+           source=scheduler.clock_skew_refresh + ProxyError(10054)；引擎日志 19:05:50.226
+           `_monitoring:_clock_skew_refresh_loop:559 [CLOCK-SKEW] 偏移刷新失败…`
+           ⇒ 写入者是引擎，且落在测试 19:05:46 起的前后字节比较窗内；
+       (ii) 单跑同一用例 1 passed / 16.75 s；
+       (iii) #486 改动面（account_manager/global_risk/_config_builder/_boot_equity）
+           与本用例走的 exchange_drift_check + utils.clock_skew pytest 拒写路径不相交。
+     ⇒ 环境性 1 红；登记 **#489**（该用例对「实盘在跑」无退让谓词）。
+run4 `_regression_20261128_191331.txt`：19:13:31 起（marker commit=f4b8053），
+     **7920 passed / 0 failed / 72 warnings / 762.18 s（0:12:42）** ＝权威背书。
+     增量 7920 − 7911(r107 背书) ＝ **9 ＝ 本轮新增用例数**，无站点表新行，逐条对上。
+三件套（run4 口径）：
+  · py_mutation_guard check --marker docs/ops/_regression_20261128_191331.txt.mutation-marker
+    ⇒ rc=0 `CLEAN 启动后零 .py/基线保存（起点 2026-11-28T19:13:31 commit=f4b8053）`
+  · git ls-files '*.py' ⇒ 1201 件（1200→1201＝新增测试文件）/ 晚于 STAMP（19:13:31）＝ **0**
+  · git diff f4b8053..HEAD ⇒ **空**（背书期间零代码提交）
+
+§五 装载窗四判据（§8 装载前写死，逐条按原文判）
+--------------------------------------------------------------------
+[1] #474 三面可见 —— **部分**（两正、一面未取到；封锁事件 0 样本）
+  a) state.json 落盘面：boot 后两版实测（18:28:00 / 18:44:00）顶层均含
+     stress_opening_blocks（type=dict，n=0 空）；boot 前 18:13:37 版**不含**该键。
+     「首份」无法回看更早被覆盖版本，如实标注为「boot 后实测两版均含」。
+  b) 审计面：装载后 prelaunch_allow 6 条 / 含 opening_blocked= 6 条（全 False；
+     6 策略启动各 1 条，18:15:28–18:16:57）；装载前 6020 条含 0 条（负对照成立）。
+  c) 看板面：GET http://127.0.0.1:8080/api/stress_gate/status → **401 Missing or
+     invalid Authorization header**（18:29 实测）⇒ 如实记「未取到看板读数」，不伪造。
+  d) 封锁事件：[STRESS-OPEN-BLOCK] 0 / [STRESS-OPEN-RELEASE] 0 / stress gate BLOCKED 0
+     （装载前后均 0）⇒ **封锁事件 0 样本**，只记「字段可落盘/可读回」，不得记「封锁生效」。
+
+[2] #475 判词带入参 + 零名义定性 —— **通过（首次有行为样本）**
+  装载后 Unified sizing rejected **31** 条 / 带 [inputs] **31** 条 / 八字段齐全 **31** 条；
+  OK 分支装载后 0 条（0 样本；文案由用例钉住 + 装载前样本留档：
+  `Unified sizing OK: SUI-USDT spot_grid boost=1.00 qty=14.821402 notional=10.00 margin=3.33`）。
+  样例：SUI-USDT-SWAP scalping dir=long px=0.6647 bal=181.4148 alloc=0.0 boost=1.00
+        notional=0.0000 qty=0.00000000（below_min_notional: 0.0000 < 5.00）
+  零名义成因分布：**alloc_zero 31 / bal_zero 0 / px_zero 0 / other 0**
+  ⇒ 零名义＝**焦点配额 0**（#405 家族焦点门），不是钱不够（bal≈181.4）；只定性，未改配额。
+
+[3] #476 新记录带 placed_ts —— **0 样本（不得读成通过）**
+  窗内新建条件单 0 条（引擎暂停态无新开仓）；active 7 条：5 条 TP 仍无 placed_ts
+  （**不回填**），2 条 SL 有（12:50:28 / 13:49:30，均在装载前）。pending 0 / failed 0。
+
+[4] #478 告警分列 —— **通过**
+  装载后 deferred_signals_waiting 5 条 / 含分列 5 条；抽 3 条等式成立：
+  0+500 / 2+498 / 3+497 ＝ 500（fresh+stale==pending）。
+  装载前同类告警 182 条 / 含分列 0 条（负对照成立）。
+  DEFAULT_MAX_AGE_S=120.0 未动（用例钉）；`expired` 迁移仍 0（#485 未修，**不记本轮功劳**）。
+  窗末读数（18:44:49）queued=500 fresh 0 / stale 500（那 3 条新鲜已老化）。
+
+判定汇总：[1] 部分 / [2] 通过 / [3] 0 样本 / [4] 通过 ⇒ **2 通过 + 1 部分 + 1 无样本，0 判红**。
+
+无回归对照（非判据，必须报）
+  · 6/6 策略 RUNNING：donchian 18:15:28.242 / ema_trend :28.263 / spot_grid :33.486 /
+    grid 18:16:53.970 / scalping :57.500 / trend 18:17:00.708 ⇒ boot 后 57–149 s。
+    r106 为 112.7 s 内 6/6 ⇒ 本 boot 末位晚约 36 s，如实在账，不记回归。
+  · database is locked 0；Failed to persist audit chain 0；[SIZING-NO-ACCOUNT] 0＝无样本。
+  · [BOOT-EQUITY-NO-ACCOUNT] 0 —— **但超时确实发生**（18:14:47.488，§二[a]）。
+    该 0 是**装载版证据缺口**：资本站点当时没有该判词；resolve_boot_account_info 的
+    两个站点(:353/:806)拿到的是另两份成功快照 ⇒ 不会命中。#486 已给资本站点补判词（未装载）。
+  · boot 停摆 **3 起 6.38 s**（18:15:00.112 lag2.23 / 18:15:02.137 lag2.09 /
+    18:15:04.206 lag2.06）vs r106 2 起 5.11 s ⇒ **不收缩（r107 无卸载，预期）**。
+    帧归因按函数名链（#484）：起 1 ＝ `_init_infrastructure → AgentLearningMemory.__init__
+    → _restore → core.event_store.replay → _read_file_into`（同步文件读在循环上，属 #482 家族）；
+    起 2/3 无 dump（节流）⇒ **无归因，不压条目**。
+  · 本引擎自下单＝窗内 orders.db：filled 1（4139224883182415873 SUI-USDT-SWAP sell
+    global_risk 18:15:20＝#486 事故平仓）+ rejected 5（XRP-USDT-SWAP scalping sell
+    18:30:56–18:32:55，sizing 拒）⇒ 全为本引擎（okxqt 前缀），**无他方委托**。
+
+§六 窗内外部事件与噪声（如实入账，不并入判据）
+--------------------------------------------------------------------
+· L0 由运营者 18:30:25 经 dashboard_http 请求、18:30:36 applied:proof_verified **解除**
+  （enable:false / reason=dashboard_web / by=dashboard:sha256:306ca828 /
+  disable_proof=sha256:c71a918… / actor_ip=127.0.0.1 / UA Edge）⇒ 窗前 16 min L0 武装
+  （17:20:20 引擎自武装 #336），窗后 14 min 已解除。**非本会话动作**。
+· 假回撤暂停（#486 事故，18:15:05）贯穿全窗：is_paused=True / 'Max drawdown exceeded'；
+  盘上真实值（19:26）：drawdown 1.68% / equity 181.45 / peak 184.54。
+· 19:05:50 引擎时钟偏移刷新 ProxyError(10054)（#403 有界沿用生效），并造成 run3 那条
+  环境性 1 红（§四）。
+
+§七 本轮新登记
+--------------------------------------------------------------------
+#487 举证面：`_authorization_chain.py:261` 的「L0 仍在阻断开仓」为硬编码短语，不随
+     kill_switch 状态变化 ⇒ 18:30:36 解除后 18:33:37/18:39:39 告警仍在断言 L0 阻断。
+     修法方向＝组装时读 kill_switch 实况或去掉该断言（未修，另轮）。
+#488 测试基建：`tests/conftest.py:312-332 _pid_alive` 的 `os.kill(pid, 0)` 在本机
+     CPython 3.12/Windows 上对**特定已死 pid** 会抛
+     `SystemError("<class 'OSError'> returned a result with an exception set")` 并遗留
+     未清除异常态（pid 79800 两次独立进程实证）；遗留态在**下一次 C 调用**（下一轮
+     `int(pid)`，:315 的 except 只接 TypeError/ValueError）浮出并击穿整场 setup
+     （run2：7920 errors / 943 s）。隔离复现 5×26 次全过 ⇒ **间歇/状态依赖**（与 pid 回收有关，
+     未完全复现）。另实测 os.kill(live_pid,0) 不杀进程（受控子进程存活）；死 pid 上多表现
+     为 OSError 87。现场处置＝清空 `%TEMP%\okxqt_state_guard_mirror`（26 份 journal +
+     2 个镜像目录，全部为已死 pytest 会话遗留，含 run1 自己 pid93056_t1795861672551；
+     TTL 语义本就只丢镜像不删 journal，实盘在跑时这些镜像只 held 不回写，清空不违其契约）。
+     **未改 conftest**（改 tests/ ＝换被测树，须另轮红证）。修法候选：先按 TTL 过滤再探 pid、
+     或改用 psutil.pid_exists、或把 int(pid) 也纳入 SystemError 兜底。
+#489 测试基建：`test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir`
+     对「实盘在跑」无退让谓词——引擎每 ~604 s 自写 data/clock_skew_status.json，比较窗内
+     撞上即红（run3 现场）。修法须动 tests/（另轮）。
+另：**装载版证据缺口**已在 §五记录（[BOOT-EQUITY-NO-ACCOUNT]=0 不代表未超时），
+     #486 已在资本站点补判词；装载后应可在下一窗观察到该判词。
+
+§八 队列（r107-load 后）
+--------------------------------------------------------------------
+#486（已修未装载，待运营者签字装载）＞ #480 ＞ #482 ＞ #483（先判方向）＞ #484 ＞
+#485 ＞ #488 ＞ #489 ＞ #487 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ … ＞ ⑧ 运营者：
+#448（真投递仍 0）、w32tm 提权 → refresh_measured_skew(proxy)、注资后风险面另开一轮。
+⚠ 当前实盘：暂停态（假回撤遗留）＋ L0 已解除；暂停不跨重启（#286）⇒ 不装载 #486 就重启，
+   假回撤风险原样存在。装载决定待运营者。

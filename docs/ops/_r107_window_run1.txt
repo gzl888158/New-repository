@@ -1,0 +1,60 @@
+boot=2026-11-28T18:14:31 window=30.0min day=2026-11-28 log_lines=219620 pre=218292 win=50 post=50
+boot_fingerprint: commit=30bf82a recorded_at=2026-11-28T18:14:31 pid=36492 tree_clean=True stop_inflight_count=None
+kill_switch: enabled=True by=risk_monitor:margin arm_class=unknown
+
+==============================================================================
+[1] #474 三面可见
+==============================================================================
+state.json timestamp=2026-11-28T18:13:37.365369 含 stress_opening_blocks=False type=NoneType n=n/a
+  装载前 prelaunch 6020 条／含 opening_blocked= 0 条
+  装载后 prelaunch 0 条／含 opening_blocked= 0 条
+  [STRESS-OPEN-BLOCK]: 装载前 0／装载后 0
+  [STRESS-OPEN-RELEASE]: 装载前 0／装载后 0
+  stress gate BLOCKED: 装载前 0／装载后 0
+  看板读数：GET http://127.0.0.1:8080/api/stress_gate/status （需鉴权则如实记未取到，不伪造）
+
+==============================================================================
+[2] #475 判词带入参 + 零名义成因定性
+==============================================================================
+  装载前 rejected 1015／带 [inputs] 0／OK 77
+    OK 样本（文案须与改前逐字同）: Unified sizing OK: SUI-USDT spot_grid boost=1.00 qty=14.821402 notional=10.00 margin=3.33
+  装载后 rejected 0／带 [inputs] 0／OK 0
+  八字段齐全的拒绝行: 0
+  零名义成因分布（只定性，不改配额）: {'alloc_zero': 0, 'bal_zero': 0, 'px_zero': 0, 'other': 0}
+
+==============================================================================
+[3] #476 新建条件单带 placed_ts
+==============================================================================
+saved_at=2026-11-28T18:13:59.505002
+  active_orders: 7 条
+    None SUI-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+    None SUI-USDT-SWAP stop_loss placed_ts=1795841428.9807575 -> 11-28 12:50:28 窗内新建=False validation_state=confirmed
+    None SUI-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+    None SUI-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+    None ARB-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+    None ARB-USDT-SWAP stop_loss placed_ts=1795844970.5385563 -> 11-28 13:49:30 窗内新建=False validation_state=confirmed
+    None ARB-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+  pending_orders: 0 条
+  failed_orders: 0 条
+  既有无键 TP 不回填（回填＝编造时间）；窗内 0 新建 ⇒ 记 0 样本，不得读成通过
+
+==============================================================================
+[4] #478 告警分列新鲜/陈旧
+==============================================================================
+  装载后 deferred_signals_waiting 0 条／含新鲜+陈旧分列 0 条
+  装载前同类告警 182 条／含分列 0 条（负对照）
+  queued=500 fresh(<=120s)=1 stale=499
+  expired 迁移行数=0（#485 未修，预期仍 0，不得记本轮功劳）
+
+==============================================================================
+无回归对照（非判据，必须报）
+==============================================================================
+  策略 RUNNING 行 0（首/末时间戳）:
+  database is locked: 窗内 0／装载后 0
+  [FUNNEL]: 窗内 0／装载后 0
+  [SIZING-NO-ACCOUNT]: 窗内 0／装载后 0
+  [BOOT-EQUITY-NO-ACCOUNT]: 窗内 0／装载后 0
+  Failed to persist audit chain: 窗内 0／装载后 0
+  窗内停摆/滞后行 1（归因以函数名链为准，#484）
+    2026-11-28 18:14:31.694 | INFO     | engine    | pid=36492 | - | kernel.loop_lag_monitor:start_loop_lag_monitor:136 - Event loop lag monitor started (threshold=2.00s, tick=0.050s, 
+  窗内 orders.db 按状态: []

@@ -1,0 +1,85 @@
+boot=2026-11-28T18:14:31 window=30.0min day=2026-11-28 log_lines=225694 pre=218292 win=6088 post=6102
+boot_fingerprint: commit=30bf82a recorded_at=2026-11-28T18:14:31 pid=36492 tree_clean=True stop_inflight_count=None
+kill_switch: enabled=False by=dashboard:sha256:306ca828 arm_class=unknown
+
+==============================================================================
+[1] #474 三面可见
+==============================================================================
+state.json timestamp=2026-11-28T18:44:00.948699 含 stress_opening_blocks=True type=dict n=0
+  装载前 prelaunch 6020 条／含 opening_blocked= 0 条
+  装载后 prelaunch 6 条／含 opening_blocked= 6 条
+    2026-11-28T18:15:28.242750 prelaunch_allow donchian_breakout 门禁通过 opening_blocked=False {'exited': False, 'paused': False, 'stress_test': {'blocked': False, 'reason': '评级=excellent, 评分=1.00, 最大回撤=18.2%', 'rating': 'excell
+    2026-11-28T18:15:28.256950 prelaunch_allow ema_trend 门禁通过 opening_blocked=False {'exited': False, 'paused': False, 'stress_test': {'blocked': False, 'reason': '评级=excellent, 评分=1.00, 最大回撤=18.2%', 'rating': 'excell
+  [STRESS-OPEN-BLOCK]: 装载前 0／装载后 0
+  [STRESS-OPEN-RELEASE]: 装载前 0／装载后 0
+  stress gate BLOCKED: 装载前 0／装载后 0
+  看板读数：GET http://127.0.0.1:8080/api/stress_gate/status （需鉴权则如实记未取到，不伪造）
+
+==============================================================================
+[2] #475 判词带入参 + 零名义成因定性
+==============================================================================
+  装载前 rejected 1015／带 [inputs] 0／OK 77
+    OK 样本（文案须与改前逐字同）: Unified sizing OK: SUI-USDT spot_grid boost=1.00 qty=14.821402 notional=10.00 margin=3.33
+  装载后 rejected 31／带 [inputs] 31／OK 0
+    Unified sizing rejected for SUI-USDT-SWAP: below_min_notional: 0.0000 < 5.00 [inputs] strategy=scalping dir=long px=0.66470000 bal=181.4148 alloc=0.0 boost=1.00 notional=0.0000 qty=0.00000000
+    Unified sizing rejected for SUI-USDT-SWAP: below_min_notional: 0.0000 < 5.00 [inputs] strategy=scalping dir=long px=0.66480000 bal=181.4072 alloc=0.0 boost=1.00 notional=0.0000 qty=0.00000000
+    Unified sizing rejected for SUI-USDT-SWAP: below_min_notional: 0.0000 < 5.00 [inputs] strategy=scalping dir=long px=0.66520000 bal=181.4245 alloc=0.0 boost=1.00 notional=0.0000 qty=0.00000000
+  八字段齐全的拒绝行: 31
+  零名义成因分布（只定性，不改配额）: {'alloc_zero': 31, 'bal_zero': 0, 'px_zero': 0, 'other': 0}
+
+==============================================================================
+[3] #476 新建条件单带 placed_ts
+==============================================================================
+saved_at=2026-11-28T18:44:49.495791
+  active_orders: 7 条
+    None SUI-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+    None SUI-USDT-SWAP stop_loss placed_ts=1795841428.9807575 -> 11-28 12:50:28 窗内新建=False validation_state=confirmed
+    None SUI-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+    None SUI-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+    None ARB-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+    None ARB-USDT-SWAP stop_loss placed_ts=1795844970.5385563 -> 11-28 13:49:30 窗内新建=False validation_state=confirmed
+    None ARB-USDT-SWAP take_profit placed_ts=None -> <缺失> 窗内新建=False validation_state=None
+  pending_orders: 0 条
+  failed_orders: 0 条
+  既有无键 TP 不回填（回填＝编造时间）；窗内 0 新建 ⇒ 记 0 样本，不得读成通过
+
+==============================================================================
+[4] #478 告警分列新鲜/陈旧
+==============================================================================
+  装载后 deferred_signals_waiting 5 条／含新鲜+陈旧分列 5 条
+    Alert [deferred_signals_waiting]: 待授权队列有 500 条信号在等，其中新鲜（≤120.0s）0 条、陈旧 500 条（verdict=no_window，最旧 54459.0s），L0 仍在阻断开仓
+    Alert [deferred_signals_waiting]: 待授权队列有 500 条信号在等，其中新鲜（≤120.0s）2 条、陈旧 498 条（verdict=no_window，最旧 54760.6s），L0 仍在阻断开仓
+    Alert [deferred_signals_waiting]: 待授权队列有 500 条信号在等，其中新鲜（≤120.0s）3 条、陈旧 497 条（verdict=no_window，最旧 54391.1s），L0 仍在阻断开仓
+  装载前同类告警 182 条／含分列 0 条（负对照）
+  queued=500 fresh(<=120s)=0 stale=500
+  expired 迁移行数=0（#485 未修，预期仍 0，不得记本轮功劳）
+
+==============================================================================
+无回归对照（非判据，必须报）
+==============================================================================
+  策略 RUNNING 行 6（首/末时间戳）:
+    2026-11-28 18:15:28.242 | INFO     | engine    | pid=36492 | - | core.strategy_manager:start_strategy:743 - Strategy 'donchian_breakout' started -> RU
+    2026-11-28 18:15:28.263 | INFO     | engine    | pid=36492 | - | core.strategy_manager:start_strategy:743 - Strategy 'ema_trend' started -> RUNNING
+    2026-11-28 18:15:33.486 | INFO     | engine    | pid=36492 | - | core.strategy_manager:start_strategy:743 - Strategy 'spot_grid' started -> RUNNING
+    2026-11-28 18:16:53.970 | INFO     | engine    | pid=36492 | - | core.strategy_manager:start_strategy:743 - Strategy 'grid' started -> RUNNING
+    2026-11-28 18:16:57.500 | INFO     | engine    | pid=36492 | - | core.strategy_manager:start_strategy:743 - Strategy 'scalping' started -> RUNNING
+    2026-11-28 18:17:00.708 | INFO     | engine    | pid=36492 | - | core.strategy_manager:start_strategy:743 - Strategy 'trend' started -> RUNNING
+  database is locked: 窗内 0／装载后 0
+  [FUNNEL]: 窗内 31／装载后 31
+  [SIZING-NO-ACCOUNT]: 窗内 0／装载后 0
+  [BOOT-EQUITY-NO-ACCOUNT]: 窗内 0／装载后 0
+  Failed to persist audit chain: 窗内 0／装载后 0
+  窗内停摆/滞后行 11（归因以函数名链为准，#484）
+    2026-11-28 18:14:31.694 | INFO     | engine    | pid=36492 | - | kernel.loop_lag_monitor:start_loop_lag_monitor:136 - Event loop lag monitor started (threshold=2.00s, tick=0.050s, 
+    2026-11-28 18:20:50.215 | WARNING  | engine    | pid=36492 | - | orchestration.scheduler._authorization_chain:_sink:136 - [AUTHZ-CHAIN][ERROR] signal_deferred_waiting_authorization
+    2026-11-28 18:22:04.450 | WARNING  | engine    | pid=36492 | - | orchestration.scheduler._authorization_chain:_sink:136 - [AUTHZ-CHAIN][ERROR] signal_deferred_waiting_authorization
+    2026-11-28 18:23:12.063 | WARNING  | engine    | pid=36492 | - | orchestration.scheduler._authorization_chain:_sink:136 - [AUTHZ-CHAIN][ERROR] signal_deferred_waiting_authorization
+    2026-11-28 18:24:27.301 | WARNING  | engine    | pid=36492 | - | orchestration.scheduler._authorization_chain:_sink:136 - [AUTHZ-CHAIN][ERROR] signal_deferred_waiting_authorization
+    2026-11-28 18:24:27.334 | WARNING  | engine    | pid=36492 | - | orchestration.scheduler._authorization_chain:_sink:136 - [AUTHZ-CHAIN][ERROR] signal_deferred_waiting_authorization
+  窗内 orders.db 按状态: [('filled', 1), ('rejected', 5)]
+    4139224883182415873 SUI-USDT-SWAP sell filled global_risk 18:15:20
+    None XRP-USDT-SWAP sell rejected scalping 18:30:56
+    None XRP-USDT-SWAP sell rejected scalping 18:31:17
+    None XRP-USDT-SWAP sell rejected scalping 18:31:48
+    None XRP-USDT-SWAP sell rejected scalping 18:32:18
+    None XRP-USDT-SWAP sell rejected scalping 18:32:55

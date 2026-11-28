@@ -565,4 +565,105 @@ r107 四处举证面修复**已提交、已背书、尚未装载**（实盘仍�
 **#399** ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞ #453＋#454（签字）＞
 #460／#459 余部 ＞ #455 ＞ #434 ＞ #442 ＞ #468 余部＋#465 同族 ＞ #472／#473 ＞ #446／#463 ＞
 #469／#470-b ＞ #470 本体（签字）＞ ⑧ 运营者：#448（真投递仍 0）、w32tm 提权 →
+
+## 十一、装载 r107 与 #486 实盘事故：首份权益预取超时 ⇒ config 种子造出假回撤 71.8% ⇒ 真实平仓；修 fail-closed（已背书，未装载）
+
+### 11.1 装载链（运营者授权「现在装载 r107（推荐）」）
+
+装载前复读 `30bf82a`（17:38 盘上复读件已先行入库）。链每步 rc=0：
+backup `pre_restart_r107` → 只读重读 `stack_pids_to_kill()` **逐个核命令行** → `stop.py`
+（**[0/4] 在途普查 0 笔**）→ `rotate_contaminated_ledgers.py`（rotate 2）→ `start.py`。
+boot `30bf82a`／18:14:31／worker pid **36492**（`tree_clean=True`／`dirty_py=[]`／
+`stop_inflight_count=None`＝PASS 语义）；lineage `7b27aac→30bf82a` `merge-base --is-ancestor` rc=0。
+
+### 11.2 #486 事故（18:14:47 → 18:15:20，约 33 秒）
+
+- [a] 三份**独立**权益预取（r106 #477 的装配期改造）中**第 1 份超时**：
+  18:14:47.488 `fetch_boot_account_info_blocking` 10 s 超时（**恰 1 次**），资本基准沿用
+  config **种子 52.00**（实盘 181.48），日志无 `Updated trading.total_capital`；
+  18:15:03.476 `capital_manager Capital updated: 52.00 -> 52.00`（空更新，种子原样留着）。
+- [b] **首次真实同步的竞态**：18:15:05.644 GlobalRisk 拿 52.00 与磁盘峰值 **184.54** 相减
+  ⇒ TIER 3 **假回撤 71.82%**（同毫秒 AccountManager.start 才刚开始取真实读数）
+  → 18:15:20 **市价卖 1.8 张 SUI-USDT-SWAP 成交**（ordId 4139224883182415873）。
+  真实权益 181.48／真实回撤 1.74%；SUI 2.8→1.0、ARB 1.8 未动。
+- `is_paused=True`（'Max drawdown exceeded'）保护了后续出单，但**暂停不跨重启**（#286）
+  ⇒ 此刻若直接重启，种子-峰值的假回撤路径原样存在。
+
+### 11.3 修法（fail-closed：数据不可信时**不动手**）
+
+`AccountManager._equity_verified`（`__init__` False）＋`is_equity_verified()`；
+仅在**首次真实读数**写入与显式 `update_total_capital` 时置 True。
+`GlobalRisk._check_account_risk` 在 `equity<=0` 分支前加闸：未可信 ⇒ **整 tick 跳过
+回撤/亏损处置**＋30 s 节流 critical（'equity unverified'）。三处「沿用 config 值」补
+unverified 判词（含 `[BOOT-EQUITY-NO-ACCOUNT] capital_config`）。
+**阈值、节拍、超时、资金参数一律未动。** 事故原件 `docs/ops/_r107_incident_486.txt`。
+
+### 11.4 红证、绿证、门禁
+
+**红证**＝worktree `_r486red`@`30bf82a`（生产码改前态），测试逐字节拷入
+（md5 双向 SAME `236c96de…`）⇒ **7 failed／2 passed in 2.07 s**（原件 `_r486_red_run1.txt`）。
+2 绿＝边界钉子（已验证后的减仓仍触发／阈值未动）——防本轮把「未可信」扩成「永不动手」。
+**绿证**＝9 passed in 1.35 s（原件 `_r486_green_run1.txt`）。
+**门禁**＝`blocking_rest_guard` 8/8、`dependency_guard` 0 环、`init_residue_guard` 0、
+`complexity_freeze` 显式 `--update` 257256→257285（+29／4 文件；`_check_account_risk`
+152→163，均为既有函数内加闸）；委托审计 **13 全绿**；相关选择 **172 绿**
+（`test_dashboard::test_07_equity_curve` 为**改前即存在**的顺序依赖 flake，两树同现，如实记）。
+
+### 11.5 背书四次尝试（run2 全红、run3 单红均为环境，run4 权威）
+
+- run1 `_regression_20261128_182731.txt`：被工具 10 min 上限中止在 **74%**（无 summary）⇒ 作废留痕。
+- run2 原始 7.2 MB（未入库）：**7920 errors／943.51 s 全红**＝conftest 首启
+  `_pid_alive→int(pid)` 抛 `SystemError("<class 'OSError'> returned a result with an exception set")`
+  （direct cause OSError 87）——`os.kill(dead_pid, 0)` 在 CPython 3.12/Windows 留下的
+  pending error state 漏出保护。作废；collected 7920＝7911+9 交叉验证有效。摘要
+  `_r486_run2_guard_crash.txt`。现场处置＝清空 `%TEMP%\okxqt_state_guard_mirror`
+  （26 份死会话 journal＋2 镜像目录，含 run1 自身 pid93056）；**未改 conftest**
+  （改 tests/＝换被测树须另轮红证）。登记 **#488**。
+- run3 `_regression_20261128_185831.txt`：**1F／7919P／838.47 s**，唯一失败
+  `test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir`＝实盘引擎自写干扰
+  （三证：文件 19:05:50 内容 `source=scheduler.clock_skew_refresh`＋引擎日志 19:05:50.226 同刻写；
+  单跑 1 passed；#486 改动面与该用例路径不相交）。登记 **#489**。
+- run4 `_regression_20261128_191331.txt`＝**权威 7920 passed／0 failed／762.18 s**，
+  增量 **9 ＝ 本轮新用例数**逐条对上。三件套＝guard `check --marker …191331.txt.mutation-marker`
+  **CLEAN rc=0**（起点 19:13:31／`f4b8053`）＋`git ls-files '*.py'` **1201 件／晚于 STAMP 0**
+  （1200→1201＝新增测试）＋`git diff f4b8053..HEAD` **空**。
+
+### 11.6 装载窗四判据（§8 装载前写死）：2 通过＋1 部分＋1 无样本，0 判红
+
+- [1] **部分**：state.json boot 后两版（18:28／18:44）含 `stress_opening_blocks`（dict 空）；
+  prelaunch 装载后 6 条含 `opening_blocked=` 6 条（全 False；装载前 6020 含 0＝负对照）；
+  **看板 401 未取到**（如实记）；`[STRESS-OPEN-BLOCK]／RELEASE／BLOCKED` 0／0／0＝**0 样本**
+  ⇒ 只记「字段可落盘/可读回」，不得记封锁生效。
+- [2] **通过（首次行为样本）**：装载后 rejected **31／[inputs] 31／八字段齐 31**；
+  成因 **alloc_zero 31／bal_zero 0／px_zero 0** ⇒ 零名义＝**焦点配额 0（#405 家族）不是钱不够**
+  （bal≈181.4）。只定性，未改配额；OK 分支 0 样本。
+- [3] **0 样本**：窗内新建条件单 0 条；5 条旧 TP 仍无 `placed_ts`（不回填）。
+- [4] **通过**：5 条分列告警 0+500／2+498／3+497 等式成立；装载前 182 条含 0（负对照）；
+  `expired` 仍 0（#485 未修，不记本轮功劳）。
+
+**无回归对照**：6/6 策略 RUNNING 18:15:28–18:17:00（57–149 s；r106 为 112.7 s 内，
+末位晚约 36 s 如实在账）；`database is locked` 0；`[BOOT-EQUITY-NO-ACCOUNT]` **0 ≠ 未超时**
+（超时已在 §11.2 实证＝装载版判词缺口，#486 未装载）；boot 停摆 **3 起 6.38 s** vs r106
+2 起 5.11 s＝不收缩（预期，r106 只卸载了取数）；起 1 帧证
+`_init_infrastructure→AgentLearningMemory._restore→EventStore.replay→_read_file_into`
+（#482 家族），起 2/3 无 dump 不归因；窗内本引擎 orders.db **filled 1（事故平仓）＋
+rejected 5（XRP sizing 拒）**，无他方委托。
+
+### 11.7 窗内外部事件与新登记
+
+运营者 18:30:25→18:30:36 经 dashboard **解除 L0**（`enable:false`／
+`by=dashboard:sha256:306ca828`／`applied:proof_verified`／`disable_proof=sha256:c71a918…`／UA Edge）
+＝**非本会话动作**。解除后 18:33:37／18:39:39 告警仍写「L0 仍在阻断开仓」⇒ 登记 **#487**
+（`_authorization_chain.py:261` 硬编码短语，未修）。
+
+### 11.8 结论与队列
+
+#486 **已修、已背书（`f4b8053`）、未装载**；实盘仍 `30bf82a`／pid 36492 且暂停态。
+**不装载 #486 就重启，假回撤风险原样存在**；装载决定待运营者。
+**队列（r107-load 后）**：**#486（待签字装载）** ＞ **#480**（停栈链，须红证＋运营者知情）＞
+**#482** ＞ **#483**（先判方向）＞ **#484** ＞ **#485** ＞ **#488** ＞ **#489** ＞ **#487** ＞
+#424 ＞ **#426＋#432** ＞ **#399** ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ #398 ＞ #419 ＞
+#453＋#454（签字）＞ #460／#459 余部 ＞ #455 ＞ #434 ＞ #442 ＞ #468 余部＋#465 同族 ＞
+#472／#473 ＞ #446／#463 ＞ #469／#470-b ＞ #470 本体（签字）＞ ⑧ 运营者：**#448**（真投递仍 0）、
+w32tm 提权 → `refresh_measured_skew(proxy="http://127.0.0.1:7897")`、注资后风险面另开一轮。
 `refresh_measured_skew`、注资后风险面另开一轮（**现已可达**）。

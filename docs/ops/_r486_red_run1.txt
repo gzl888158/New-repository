@@ -1,0 +1,66 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r486red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 9 items
+
+tests\unit\test_r486_equity_verified.py FFFFF..FF                        [100%]
+
+================================== FAILURES ===================================
+_________ test_486_account_manager_has_verified_flag_initially_false __________
+tests\unit\test_r486_equity_verified.py:58: in test_486_account_manager_has_verified_flag_initially_false
+    assert hasattr(mgr, "is_equity_verified"), "#486: 必须提供 is_equity_verified() 给风控判定"
+E   AssertionError: #486: 必须提供 is_equity_verified() 给风控判定
+E   assert False
+E    +  where False = hasattr(<core.account_manager.AccountManager object at 0x0000023ACF2C2780>, 'is_equity_verified')
+________________ test_486_update_total_capital_marks_verified _________________
+tests\unit\test_r486_equity_verified.py:69: in test_486_update_total_capital_marks_verified
+    assert mgr.is_equity_verified() is True
+           ^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'AccountManager' object has no attribute 'is_equity_verified'
+___________ test_486_sync_marks_verified_where_real_equity_applied ____________
+tests\unit\test_r486_equity_verified.py:82: in test_486_sync_marks_verified_where_real_equity_applied
+    assert "_equity_verified = True" in window, (
+E   AssertionError: #486: 真实权益落地的同一分支必须置 _equity_verified = True（否则风控永远以为未可信）
+E   assert '_equity_verified = True' in 'self._total_capital = float(account.total_equity) self._strategy_margin = {} self._strategy_equity = {}'
+___________ test_486_unverified_equity_does_not_reduce_or_liquidate ___________
+tests\unit\test_r486_equity_verified.py:170: in test_486_unverified_equity_does_not_reduce_or_liquidate
+    assert risk._reduce_calls == [], f"未可信权益不得触发减仓，实测 {risk._reduce_calls}"
+E   AssertionError: 未可信权益不得触发减仓，实测 [(0.6, 'tier3_drawdown')]
+E   assert [(0.6, 'tier3_drawdown')] == []
+E     
+E     Left contains one more item: (0.6, 'tier3_drawdown')
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-11-28 18:23:23.654 | WARNING  | risk.global_risk:_check_account_risk:815 - TIER 3 RISK: Drawdown 71.82% >= 20.00%, reducing 60% positions
+2026-11-28 18:23:23.654 | ERROR    | risk.global_risk:_check_account_risk:852 - Max drawdown 71.82% exceeded threshold 12.00% (effective_peak=184.54, current=52.00)
+2026-11-28 18:23:23.654 | CRITICAL | risk.global_risk:_handle_max_drawdown:1059 - Max drawdown exceeded, forcing full liquidation
+__________________ test_486_unverified_equity_logs_critical ___________________
+tests\unit\test_r486_equity_verified.py:181: in test_486_unverified_equity_logs_critical
+    assert "is_equity_verified" in seg, "#486: _check_account_risk 必须询问可信度"
+E   AssertionError: #486: _check_account_risk 必须询问可信度
+E   assert 'is_equity_verified' in 'async def _check_account_risk(self):\n        if not self._equity_initialized or self._effective_peak <= 0:\n        ...            self._is_paused = True\n            self._pause_reason = f"Emergency drawdown protection ({drawdown:.2%})"'
+_________________ test_486_capital_config_fallback_has_marker _________________
+tests\unit\test_r486_equity_verified.py:208: in test_486_capital_config_fallback_has_marker
+    assert "[BOOT-EQUITY-NO-ACCOUNT] capital_config" in src, (
+E   AssertionError: #486: 资金使用站点 boot 权益取不到时，必须显式留痕（改前只有一句 using configured value）
+E   assert '[BOOT-EQUITY-NO-ACCOUNT] capital_config' in '"""调度器配置装配层（Config Builder）。\n\n从 _scheduler.py 拆出的 17 个分段装配方法：TradingScheduler.__init__ 仅按序调用，\n装配逻辑集中于 ConfigBuilde...ed): {e}")\n        else:\n            logger.debug("TopLevelAGICoordinator disabled (top_level_agi.enabled=false)")\n'
+_________________ test_486_timeout_fallback_wording_is_honest _________________
+tests\unit\test_r486_equity_verified.py:216: in test_486_timeout_fallback_wording_is_honest
+    assert "unverified" in src or "不可信" in src or "陈旧" in src, (
+E   AssertionError: #486: 回落 config 时须说明这是未经验证的陈旧值，不是账户读数
+E   assert ('unverified' in '"""boot 权益同步（#471）：取数与赋值分开，取数整段离开事件循环。\n\n现场：`TradingScheduler.__init__` 跑在循环线程上（`main.py:413 asyncio.run` → `:395`），...(f"Could not fetch account equity for capital config: {e}")\n        return None\n    finally:\n        client.close()' or '不可信' in '"""boot 权益同步（#471）：取数与赋值分开，取数整段离开事件循环。\n\n现场：`TradingScheduler.__init__` 跑在循环线程上（`main.py:413 asyncio.run` → `:395`），...(f"Could not fetch account equity for capital config: {e}")\n        return None\n    finally:\n        client.close()' or '陈旧' in '"""boot 权益同步（#471）：取数与赋值分开，取数整段离开事件循环。\n\n现场：`TradingScheduler.__init__` 跑在循环线程上（`main.py:413 asyncio.run` → `:395`），...(f"Could not fetch account equity for capital config: {e}")\n        return None\n    finally:\n        client.close()')
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r486_equity_verified.py::test_486_account_manager_has_verified_flag_initially_false
+FAILED tests/unit/test_r486_equity_verified.py::test_486_update_total_capital_marks_verified
+FAILED tests/unit/test_r486_equity_verified.py::test_486_sync_marks_verified_where_real_equity_applied
+FAILED tests/unit/test_r486_equity_verified.py::test_486_unverified_equity_does_not_reduce_or_liquidate
+FAILED tests/unit/test_r486_equity_verified.py::test_486_unverified_equity_logs_critical
+FAILED tests/unit/test_r486_equity_verified.py::test_486_capital_config_fallback_has_marker
+FAILED tests/unit/test_r486_equity_verified.py::test_486_timeout_fallback_wording_is_honest
+========================= 7 failed, 2 passed in 2.07s =========================

@@ -487,8 +487,7 @@ class ConfigBuilderMixin:
         # P0: 精准交易成本分析器 - 杜绝磨损型交易
         from core.trade_cost_analyzer import TradeCostAnalyzer
         self.trade_cost_analyzer = TradeCostAnalyzer(self.config.get("trade_cost", {}))
-        self.trade_cost_analyzer.set_okx_client(self.okx_client)
-        self.trade_cost_analyzer.prefetch_fee()
+        self.trade_cost_analyzer.set_okx_client(self.okx_client)  # #483：prefetch_fee 挪到 Scheduler.start() 首步 to_thread
         self.order_executor.set_trade_cost_analyzer(self.trade_cost_analyzer)
         self.trade_journal.set_trade_cost_analyzer(self.trade_cost_analyzer)
         logger.info("TradeCostAnalyzer initialized and injected into OrderExecutor and TradeJournal")
@@ -980,8 +979,7 @@ class ConfigBuilderMixin:
             self.config.get("data_dir", "./data"),
             self.config.get("decision", {}).get("audit_file", "decision_audit_chain.json")
         )
-        self.intelligent_decision_engine.set_audit_persist_path(audit_path)
-        self.intelligent_decision_engine.load_audit_chain()
+        self.intelligent_decision_engine.set_audit_persist_path(audit_path)  # #482：load_audit_chain 挪到 Scheduler.start() 首步 to_thread
         logger.info("IntelligentDecisionEngine initialized with audit chain support")
 
         # ── P0: 机器学习决策引擎 ──

@@ -152,6 +152,12 @@ BLOCKING_SITES = [
     # 与 #415 的「跨 mixin 看不见」是同一族盲区的又一档。
     ("orchestration/scheduler/_monitoring.py", "_start_monitoring_components",
      "_reconcile_stop_loss_states", "#490"),
+    # ---- r109 追加（#482/#483：r106 boot 11:27:33 起 14.38 s 窗口里的同步段）----
+    # #482：同步 __init__ 链上 load_audit_chain 读 5.2 MB／3,687 条（≈147 ms 构造）按住循环；
+    # #483：prefetch_fee→get_account_trade_fee→_make_request→proxy 同链（12:09:39 dump 的栈叶）。
+    # 两处都搬到 Scheduler.start() 首步 to_thread；helper 本体保持同步（test_helpers_stayed_sync 钉）。
+    ("orchestration/scheduler/_scheduler.py", "start", "load_audit_chain", "#482"),
+    ("orchestration/scheduler/_scheduler.py", "start", "prefetch_fee", "#483"),
 ]
 
 
@@ -395,6 +401,9 @@ def test_calculate_quantity_result_identical_on_and_off_loop():
     # r99 #441：入口按调用方分两个（同步就地撤／异步卸载），两个 helper 本体都得留在同步形态
     ("core.okx_client", "OKXClient", "_on_network_success"),
     ("core.okx_client", "OKXClient", "_cancel_all_orders_after_disconnect"),
+    # r109 #482/#483：两个 boot helper 本体保持同步（卸载只发生在 start() 调用点）
+    ("decision.intelligent_decision_engine", "IntelligentDecisionEngine", "load_audit_chain"),
+    ("core.trade_cost_analyzer", "TradeCostAnalyzer", "prefetch_fee"),
 ])
 def test_helpers_stayed_sync(host_and_name):
     """卸载发生在调用点：helper 本体不得被改成 async（否则同步调用方全炸）。"""

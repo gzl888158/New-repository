@@ -70,9 +70,9 @@ class TradingScheduler(
 
     async def start(self):
         logger.info("Initializing Trading Scheduler...")
-
+        await asyncio.to_thread(self.intelligent_decision_engine.load_audit_chain)  # #482：审计链 5.2 MB 读盘搬离循环
+        await asyncio.to_thread(self.trade_cost_analyzer.prefetch_fee)  # #483：费率预取 REST 搬离循环
         await self._health_check()
-
         # P2: 启动统一抽象层
         await self.unified_layer.start()
 

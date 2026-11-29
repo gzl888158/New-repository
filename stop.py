@@ -102,14 +102,14 @@ def main():
         print(f"      [WARN] 普查异常（不影响停栈流程）: {type(exc).__name__}: {exc}")
     print()
 
-    # ── [1/4] 优雅关闭 ──
-    print("[1/4] 优雅关闭（通知进程自行退出）...")
+    # ── [1/4] 请求退出（Windows 实为硬终止，#480） ──
+    print("[1/4] 请求退出（Windows 为硬终止）...")
     pids = get_project_pids()
     if not pids:
         print("      无运行中进程，跳过")
     else:
         print(f"      通知 {len(pids)} 个进程退出...")
-        # 先用 Stop-Process（无 -Force），相当于发送关闭信号
+        # #480：Stop-Process 在 Windows 上走 TerminateProcess＝硬杀、不投递任何信号；main.py 优雅链跨 console 不可达（日志 0 条标记），真实保护＝[0/4] 普查＋[3/4] 清理＋启动自愈
         kill_script = ";".join(
             f"Stop-Process -Id {pid} -ErrorAction SilentlyContinue"
             for pid in pids

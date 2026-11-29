@@ -170,21 +170,30 @@ class AuthorizationChainMixin:
         verdict = str(st.get("verdict") or "")
         window_id = str(st.get("window_id") or "")
         rid = str(st.get("request_id") or "")
-        # #485：陈旧清理不能依赖「窗口有效」——无窗口时陈旧条目也会占满上限并挤掉新信号。
-        # 每轮只清理一个有界批次，JSONL 落盘留在工作线程，避免授权环被同步写拖住。
-        expired = await asyncio.to_thread(q.expire_stale, limit=self._chain_drain_limit())
-        out.update(active=active, verdict=verdict, window_id=window_id, expired=expired,
-                   pending=q.pending_count())
-
+        # 窗口失效回武装是安全动作，必须先于任何队列操作；清理异常不能阻断 L0。
         was_active = bool(getattr(self, "_authz_last_active", False))
         if was_active and not active:
             out["rearmed"] = self._lapse_rearm(win, st)
         self._authz_last_active = active
 
+        # #485：陈旧清理不能依赖「窗口有效」——无窗口时陈旧条目也会占满上限并挤掉新信号。
+        # 每轮只清理一个有界批次，JSONL 落盘留在工作线程，避免授权环被同步写拖住。
+        expiry_ok = True
+        try:
+            expired = await asyncio.to_thread(q.expire_stale, limit=self._chain_drain_limit())
+        except Exception as e:
+            expiry_ok = False
+            expired = 0
+            logger.error(f"[AUTHZ-CHAIN] 陈旧信号清理失败（本 tick 不消费队列）: {e}")
+        out.update(active=active, verdict=verdict, window_id=window_id, expired=expired,
+                   pending=q.pending_count())
+
         if not active:
             if out["pending"]:
                 self._throttled_idle_notice(q, verdict, out["pending"])
             return out
+        if not expiry_ok:
+            return out                       # 新鲜度无法确认时 fail-closed，绝不重放旧信号
 
         entries: List[Dict[str, Any]] = q.due(limit=self._chain_drain_limit())
         for entry in entries:

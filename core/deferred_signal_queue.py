@@ -251,12 +251,19 @@ class DeferredSignalQueue:
         stale.sort(key=lambda item: item[0], reverse=True)
         if limit is not None:
             stale = stale[:max(0, int(limit))]
+        expired = 0
         for age, ent in stale:
-            self._set_state_locked(
+            previous = (ent.get("state"), ent.get("updated_at"), ent.get("detail"))
+            if self._set_state_locked(
                 ent["entry_id"], "expired",
                 detail=f"排队 {round(age, 1)}s > max_age {self._max_age_s}s",
-            )
-        return len(stale)
+            ):
+                expired += 1
+            else:
+                # 状态行没落盘就不能算清理成功；恢复内存快照，避免重启后“假过期”。
+                ent["state"], ent["updated_at"], ent["detail"] = previous
+                self._counters["expired"] = max(0, self._counters.get("expired", 0) - 1)
+        return expired
 
     def expire_stale(self, *, limit: int = DEFAULT_DRAIN_LIMIT,
                      now: Optional[float] = None) -> int:

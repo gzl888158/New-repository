@@ -157,6 +157,22 @@ def test_expired_state_survives_restart(tmp_path):
     assert restarted._index[fresh]["state"] == "queued"
 
 
+def test_expiry_write_failure_is_not_counted_as_success(tmp_path):
+    q = _queue(tmp_path)
+    old = _push(q, "old", BASE)
+    original_append = q._append_line
+    q._append_line = lambda row: False
+    try:
+        assert q.expire_stale(limit=10, now=BASE + 100.0) == 0
+    finally:
+        q._append_line = original_append
+    assert q._index[old]["state"] == "queued"
+    assert q._counters["expired"] == 0
+    restarted = _queue(tmp_path)
+    assert restarted.load() == 1
+    assert restarted._index[old]["state"] == "queued"
+
+
 def test_due_still_expires_all_stale_entries(tmp_path):
     q = _queue(tmp_path)
     old1 = _push(q, "old-1", BASE)
@@ -214,6 +230,41 @@ def test_active_window_tick_preserves_dispatch_and_never_replays_stale(tmp_path)
     assert q._index[old]["state"] == "expired"
     assert q._index[fresh]["state"] == "dispatched"
     assert host._authz_window.consumed[0]["dispatched"] == 1
+
+
+def test_expiry_failure_does_not_block_window_lapse_rearm(tmp_path):
+    q = _queue(tmp_path)
+    now = time.time()
+    old = _push(q, "old", now - 100.0)
+    q._index[old]["queued_at_epoch"] = "bad"
+    host = _Host(q, active=False, now=now)
+    host._authz_last_active = True
+    calls = []
+    host._lapse_rearm = lambda win, st: calls.append(st.get("verdict")) or True
+
+    out = asyncio.run(host._authorization_chain_tick())
+    assert calls == ["no_window"]
+    assert out["rearmed"] is True
+    assert out["active"] is False
+    assert out["expired"] == 0
+    assert host._authz_last_active is False
+    assert host.dispatched == []
+
+
+def test_active_window_expiry_failure_does_not_dispatch(tmp_path):
+    q = _queue(tmp_path)
+    now = time.time()
+    fresh = _push(q, "fresh", now - 50.0)
+    q._index[fresh]["queued_at_epoch"] = "bad"
+    host = _Host(q, active=True, now=now)
+
+    out = asyncio.run(host._authorization_chain_tick())
+    assert out["active"] is True
+    assert out["expired"] == 0
+    assert out["dispatched"] == 0
+    assert host.dispatched == []
+    assert host._authz_window.consumed == []
+    assert q._index[fresh]["state"] == "queued"
 
 
 def test_tick_offloads_expiry_to_thread_before_active_branch():

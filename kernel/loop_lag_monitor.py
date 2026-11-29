@@ -61,11 +61,25 @@ _thread = None
 
 def dump_stacks(limit_per_thread: int = MAX_FRAMES_PER_THREAD) -> str:
     """抓取全部 Python 线程栈，用于归因"谁把 loop 卡住了"。"""
+    #484：`sys._current_frames()` 与逐帧 `f_lineno` 读取不是原子操作；目标线程可在两步之间
+    # 继续运行。纯 Python 在不挂起交易线程、不改全局线程切换间隔的前提下无法消除该竞态，
+    # 因此输出首行明确证据契约：函数名链为准、行号仅辅助、抓取顺序由内向外，并给出抓取耗时。
+    started_ns = time.monotonic_ns()
     names = {t.ident: t.name for t in threading.enumerate() if t.ident}
-    return "\n".join(
-        f"--- thread {names.get(tid, '?')}#{tid} ---\n" + "\n".join(
-            f"    {fs.filename}:{fs.lineno} in {fs.name}" for fs in traceback.extract_stack(frame, limit_per_thread))
-        for tid, frame in sorted(sys._current_frames().items()))
+    captured = [
+        (tid, names.get(tid, '?'), traceback.extract_stack(frame, limit_per_thread))
+        for tid, frame in sorted(sys._current_frames().items())
+    ]
+    duration_us = (time.monotonic_ns() - started_ns) // 1000
+    frame_count = sum(len(frames) for _tid, _name, frames in captured)
+    receipt = (f"#484 capture=non-atomic authoritative=function-chain line-numbers=advisory "
+               f"capture-order=inner-to-outer frames={frame_count} capture-duration-us={duration_us}")
+    sections = [
+        f"--- thread {name}#{tid} ---\n" + "\n".join(
+            f"    {fs.filename}:{fs.lineno} in {fs.name}" for fs in frames)
+        for tid, name, frames in captured
+    ]
+    return "\n".join([receipt, *sections])
 
 
 def _report_stall(lag_seconds: float):

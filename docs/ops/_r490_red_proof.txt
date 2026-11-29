@@ -1,0 +1,62 @@
+#490 改前红证（r108，11-29 12:43–12:45）
+=========================================
+工作树：../_r490red（git worktree add -f HEAD，HEAD = aa348e7，生产码与 HEAD 逐字节相同）
+测试文件：tests/unit/test_r97_blocking_reads_off_loop.py
+  md5 双向一致：09d261883493159b02992bc1e4366393（主树 == worktree）
+生产树改动：无（全程未动，仅拷贝测试文件进 worktree）
+
+新增两条用例，在**未修**的生产码上应双双判红：
+  1) test_blocking_helper_call_is_offloaded[...-_start_monitoring_components-
+     _reconcile_stop_loss_states-#490]（AST 站点）
+  2) test_startup_stop_loss_reconcile_runs_off_loop（运行时线程探针）
+
+判定口径：
+  - AST 红＝_classify 在 async 宿主里找到对 _reconcile_stop_loss_states 的**直接调用**
+    （_monitoring.py:74），说明它坐在事件循环线程上；
+  - 探针红＝探针记录的 threading.get_ident() == 测试主线程（即 asyncio.run 的循环线程），
+    消息为「#490：_reconcile_stop_loss_states（get_positions）仍跑在事件循环线程上」；
+  - 只有两条都红才允许进入修复——任何一条绿都说明门禁失去判别力。
+
+------ pytest 原始输出（worktree 内运行，2026-11-29 12:45）------
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r490red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 2 items
+
+tests\unit\test_r97_blocking_reads_off_loop.py FF                        [100%]
+
+================================== FAILURES ===================================
+_ test_blocking_helper_call_is_offloaded[orchestration/scheduler/_monitoring.py-_start_monitoring_components-_reconcile_stop_loss_states-#490] _
+tests\unit\test_r97_blocking_reads_off_loop.py:236: in test_blocking_helper_call_is_offloaded
+    assert not direct, (
+E   AssertionError: #490 回归：orchestration/scheduler/_monitoring.py:_start_monitoring_components() 第 [74] 行又在事件循环线程上直接调用同步 helper _reconcile_stop_loss_states()（跨 mixin，规则 D 看不见）
+E   assert not [<ast.Call object at 0x0000026AC659B350>]
+_______________ test_startup_stop_loss_reconcile_runs_off_loop ________________
+tests\unit\test_r97_blocking_reads_off_loop.py:613: in test_startup_stop_loss_reconcile_runs_off_loop
+    assert seen["ident"] != _main_ident(), \
+E   AssertionError: #490：_reconcile_stop_loss_states（get_positions）仍跑在事件循环线程上
+E   assert 84620 != 84620
+E    +  where 84620 = _main_ident()
+---------------------------- Captured stderr call -----------------------------
+2026-11-29 12:46:23.918 | INFO     | orchestration.scheduler._monitoring:_start_monitoring_components:21 - MetricsCollector started
+2026-11-29 12:46:23.918 | INFO     | orchestration.scheduler._monitoring:_start_monitoring_components:28 - HealthScorer loop started
+2026-11-29 12:46:23.918 | INFO     | orchestration.scheduler._monitoring:_start_monitoring_components:35 - AutoRecovery loop started
+2026-11-29 12:46:23.918 | INFO     | orchestration.scheduler._monitoring:_start_monitoring_components:44 - ClockSkew refresh loop started
+2026-11-29 12:46:23.918 | WARNING  | orchestration.scheduler._monitoring:_start_monitoring_components:56 - AuthorizationChain 未接线（risk_gate 不支持），L0 拦截的信号仍按老语义丢弃
+2026-11-29 12:46:23.925 | INFO     | orchestration.scheduler._monitoring:_start_monitoring_components:68 - Event order state reconcile completed at startup
+============================== warnings summary ===============================
+tests/unit/test_r97_blocking_reads_off_loop.py::test_startup_stop_loss_reconcile_runs_off_loop
+  E:\新建文件夹\_r490red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_monitoring.py-_start_monitoring_components-_reconcile_stop_loss_states-#490]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_startup_stop_loss_reconcile_runs_off_loop
+======================== 2 failed, 1 warning in 4.05s =========================

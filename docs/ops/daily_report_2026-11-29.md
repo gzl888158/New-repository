@@ -67,3 +67,48 @@ worker pid=**39316**、`dirty_py=[]`（dirty_count=4 全为 docs/未跟踪件）
 权益 180.91／峰值 184.54；解除暂停或 L0 均须运营者显式动作。窗内无新委托、无平仓。
 **队列**：#490 ＞ #491 ＞ #480 ＞ #482 ＞ #483 ＞ #484 ＞ #485 ＞ #488 ＞ #489 ＞ #487 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ …
 （#486 已装载，移出队列）。
+
+## 二、r108：#490 启动对账同步 get_positions 搬离事件循环；新登记 #492（环境性 1 红的反证）
+
+### 2.1 修法（纯卸载，代码件 `daea703`）
+
+- `orchestration/scheduler/_monitoring.py:74`：`self._reconcile_stop_loss_states()` → `await asyncio.to_thread(...)`。
+  helper 本体仍是同步函数（同步调用方照常），判定／阈值／节拍／资金参数一字未动；complexity 注释压行保持净增 0。
+- **盲区**：`orchestration/` 不在 `blocking_rest_guard` 的 PRODUCTION_DIRS ⇒ 两把旧尺对整目录失明；
+  #490 站点钉进 `tests/unit/test_r97_blocking_reads_off_loop.py` 常驻表（站点参数化＋运行时线程探针＋stayed-sync 参数化，共 3 条）。
+
+### 2.2 改前红证与绿
+
+- worktree `../_r490red`@`aa348e7`，测试文件 md5 双向 SAME `09d261883493159b02992bc1e4366393` ⇒ **2 failed**（AST 命中 `:74` 直接调用；
+  运行时探针线程=循环线程），原件 `docs/ops/_r490_red_proof.txt`。
+- 修后：test_r97 全文件 **72 passed**；相邻 5 文件 86 passed；门禁 blocking_rest 8/8、transitive rc=0、complexity 257285、
+  dependency 0、init_residue 0。
+
+### 2.3 背书两次（run1 的 1 红＝环境性，带受控反证）
+
+- run1 `_regression_20261129_124705.txt`＝**1F／7922P／781.89 s**；唯一失败
+  `test_quant_agi_orchestrator.py::test_resonance_no_alert_single_decay`（与本轮改动面不相交）。
+  单跑 1 passed；**受控反证**：同一测试体在临时 cwd 放两版 `data/agi_orchestrator_state.json`——
+  win_hist `[0.4286,0.4167,0.4167]`→0 告警；`[0.55,0.5]`→resonance 1 条、decay_types 逐字等于失败现场
+  `['health_deteriorating','win_rate_deteriorating']` ⇒ 机制＝`QuantAGIOrchestrator.__init__→_load_learning_state`
+  读实盘在写的 `data/agi_orchestrator_state.json`（mtime 12:56，正在回归窗内）。登记 **#492**：`_resonance_orch` 未钉 `state_path`
+  （同文件 `_max_drawdown_trend_orch` 已有钉法，共振 8 用例未采用）——未热修（改测试树＝换被测树，须另轮红证）。
+- run2 `_regression_20261129_130116.txt`＝**权威 7923 passed／0 failed／840.21 s**，增量 3＝本轮新用例数逐条对上。
+- 三件套：guard CLEAN rc=0（起点 13:01:16／`daea703`／file_count 1202）；`git ls-files '*.py'` 1201 件、晚于 STAMP 0；
+  `git diff daea703..HEAD` 空。
+
+### 2.4 #491 调查结果（入队下一轮；修法已定、未实施）
+
+- `AccountManager._update_account_status` 在账户读为空时走 `_estimate_account_from_positions`，最终兜底
+  `self._total_capital`（种子 52.00）；该估算值在 `:115-117` 把 `_equity_verified` **置 True** ⇒ **#486 闸门前提可被种子自己抹掉**
+  （12:10:53 实测 verified 已 True；当时未酿处置只因 `_is_paused=True` 挡在所有 handler 前——#486 的「未验证⇒不动手」在该窗口实际是假的）。
+- 同一值 `feed()` 进 EquityMonitor 造出假提现 71.26%／假基线重锚与 12:12:22 假充值 247.95%；
+  `_check_account_risk` 的取值就是 `AccountManager.get_total_equity()`（种子分母）。
+- 修法：只有原始载荷 `totalEq>0` 的真读数才允许升 verified／喂 EquityMonitor（三处单行收紧、净增 0 行）；
+  `CapitalManager` 池接线（`update_capital` 生产调用点 0 → 52 vs 180.93 两分母）拆 **#491-b**，动 sizing 分母须签字。
+
+### 2.5 现状与队列
+
+盘上仍 `00a3f3c`／pid 39316／paused＋L0 双闸在位、零新单；装载 r108 须运营者确认（重启动作）。
+**队列**：#491（含 -b 分项）＞ #490 装载待确认（代码已在库）＞ #480 ＞ #482 ＞ #483 ＞ #484 ＞ #485 ＞ #488 ＞ #489 ＞
+#487 ＞ #492 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ …（#490 代码件已交付，装载窗另开）。

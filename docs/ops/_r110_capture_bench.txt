@@ -1,0 +1,19 @@
+{
+  "old": {
+    "n": 1000,
+    "min_ms": 0.0461,
+    "p50_ms": 0.0514,
+    "p95_ms": 0.0868,
+    "max_ms": 0.7596,
+    "mean_ms": 0.0577
+  },
+  "new": {
+    "n": 1000,
+    "min_ms": 0.0811,
+    "p50_ms": 0.098,
+    "p95_ms": 0.1565,
+    "max_ms": 0.615,
+    "mean_ms": 0.1058
+  },
+  "new_receipt": "#484 capture=non-atomic authoritative=function-chain line-numbers=advisory capture-order=inner-to-outer frames=2 capture-duration-us=0"
+}

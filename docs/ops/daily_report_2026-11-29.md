@@ -192,3 +192,59 @@ complexity 257285 净 0、dependency 0 环、init_residue 0。
 **诚实边界**：#482／#483 只证「搬线程」——审计链/费率失败的既有 warn 语义未变；#480 只改文案——Windows 停栈仍是硬终止，
 优雅停机**仍不存在**（要真优雅须另立 CTF 级改动，不在本轮）。
 
+## 五、r110：#484 栈抓取明示非原子证据契约（代码 `cb76a51`，背书 7945／0／775.10 s，未装载）
+
+### 5.1 缺陷与修法
+
+`kernel/loop_lag_monitor.py:dump_stacks()` 原先把 `sys._current_frames()` 与逐帧
+`traceback.extract_stack()` 分成两步；目标线程可在两步之间继续运行，因此**行号与函数链不保证来自同一瞬间**。
+纯 Python 在不挂起交易线程、不改进程全局线程切换间隔的前提下，无法把跨线程抓取变成真原子操作；
+`faulthandler.dump_traceback()` 也不是安全替代（落文件且 C 层抓取可能持 GIL，反而放大正在观测的停摆）。
+
+本轮不伪造原子性：`dump_stacks()` 先抓全部线程帧链再统一格式化，并在首行新增机器可解析回执——
+`capture=non-atomic`、`authoritative=function-chain`、`line-numbers=advisory`、
+`capture-order=inner-to-outer`、`frames=`、`capture-duration-us=`。原有
+`--- thread ... ---` 与 `file:line in function` 行逐字保留，旧解析器仍可读；判定以函数名链为准、行号仅辅助。
+监控仍只观测，不取消任务、不动闸门、不写库。
+
+### 5.2 改前红证与绿
+
+- worktree `E:\新建文件夹\_r110red`@`9223223`，测试文件 md5 双向 SAME
+  `f3320a3272fbb2e31cdde4d983d9e46f` ⇒ **4 failed／4 passed in 0.85 s**，失败分别钉住
+  「回执缺失」「旧行兼容」「帧数回执」「耗时回执」；4 绿＝既有 limit／日志／非挂起机制边界。
+  权威输出 `docs/ops/_r110_red_proof.txt`。
+- 修后新文件 **8 passed**；与 `tests/unit/test_loop_lag_monitor.py`、
+  `tests/unit/test_r92_gate_attribution_400.py` 合计 **28 passed／2 warnings**；
+  `tests/unit/test_r74_census_predicate_gate_309.py` **37 passed**。
+
+### 5.3 门禁与复杂度
+
+`blocking_rest_guard` 8/8、`dependency_guard` 0 反向边、`init_residue_guard` 0 违规。
+首次 complexity 判红：生产 LOC +14（`kernel/loop_lag_monitor.py` 160→174）；按 #309 审计例外路径执行
+`python -X utf8 scripts/complexity_freeze.py --update`，基线 `257283→257297`、file_count 521 不变，
+随后 complexity PASS。代码与基线同提交 `cb76a51`，没有把分母刷新留到回归后。
+
+### 5.4 抓取开销基准
+
+同进程交错采样 1000 次（探针 `docs/ops/_r110_capture_bench.py.txt`，输出
+`docs/ops/_r110_capture_bench.txt`）：旧实现 p50 **0.0514 ms**／mean **0.0577 ms**；
+新实现 p50 **0.0980 ms**／mean **0.1058 ms**，约 **1.8×**。绝对开销仍亚毫秒，且只在停摆 dump 路径触发；
+**不得记成提速**，代价是明确证据契约与统一格式化。
+
+### 5.5 背书与三件套
+
+`docs/ops/_regression_20261129_152811.txt`＝**7945 passed／0 failed／73 warnings／775.10 s（0:12:55）**；
+增量 `7945−7937＝8`＝本轮新用例数逐条对上。三件套：
+
+- `py_mutation_guard check --marker` **CLEAN rc=0**（起点 15:28:11／`cb76a51`／file_count 1205）；
+- `git ls-files '*.py'` **1204 件／晚于 STAMP 0**；
+- `git diff cb76a51..HEAD` **空**。
+
+### 5.6 现状与队列
+
+盘上仍 `00a3f3c`／pid 39316／paused＋L0 双闸在位、零新单；r110 未装载。
+**诚实边界**：回执只是把非原子事实显式化，**没有让抓取变原子**；函数链可信、行号辅助，跨线程时序仍不可重建。
+下一队列头 **#485**（无授权窗口时陈旧待授权信号不过期、占满上限挤掉新信号），其后
+#488 ＞ #489 ＞ #487 ＞ #492 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ …
+#491-b 仍待签字（动 sizing 分母）；装载 r108＋r109＋r110 须运营者确认。
+

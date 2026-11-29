@@ -1,0 +1,71 @@
+r110 / #484 改前红证（权威运行）
+================================
+
+worktree: E:\新建文件夹\_r110red
+HEAD: 9223223 (docs r109 收口；生产码为 #484 改前态)
+test: tests/unit/test_r110_stack_capture_contract_484.py
+md5(red) = f3320a3272fbb2e31cdde4d983d9e46f
+md5(main) = f3320a3272fbb2e31cdde4d983d9e46f
+命令: ../okx_quant_trading/.venv/Scripts/python.exe -X utf8 -m pytest -q --tb=short tests/unit/test_r110_stack_capture_contract_484.py
+
+预期红：4 条（缺抓取回执／回执帧数／回执耗时／日志未带回执）
+预期绿：4 条（旧帧格式仍可解析／limit 仍生效／原机制仍在／无挂起或全局调度改动）
+
+========================
+= 原始输出（rc=1） =
+========================
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r110red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 8 items
+
+tests\unit\test_r110_stack_capture_contract_484.py F.FF.F..              [100%]
+
+================================== FAILURES ===================================
+_________ test_484_dump_stacks_declares_non_atomic_evidence_contract __________
+tests\unit\test_r110_stack_capture_contract_484.py:28: in test_484_dump_stacks_declares_non_atomic_evidence_contract
+    receipt = _receipt(text)
+              ^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r110_stack_capture_contract_484.py:18: in _receipt
+    assert first.startswith("#484 "), f"缺少 #484 抓取回执：{first!r}"
+E   AssertionError: 缺少 #484 抓取回执：'--- thread MainThread#64148 ---'
+E   assert False
+E    +  where False = <built-in method startswith of str object at 0x00000201E3277140>('#484 ')
+E    +    where <built-in method startswith of str object at 0x00000201E3277140> = '--- thread MainThread#64148 ---'.startswith
+_____________ test_484_receipt_frame_count_matches_emitted_frames _____________
+tests\unit\test_r110_stack_capture_contract_484.py:46: in test_484_receipt_frame_count_matches_emitted_frames
+    assert int(_receipt(text)["frames"]) == len(_frame_lines(text))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r110_stack_capture_contract_484.py:18: in _receipt
+    assert first.startswith("#484 "), f"缺少 #484 抓取回执：{first!r}"
+E   AssertionError: 缺少 #484 抓取回执：'--- thread pytest_timeout tests/unit/test_r110_stack_capture_contract_484.py::test_484_receipt_frame_count_matches_emitted_frames#5008 ---'
+E   assert False
+E    +  where False = <built-in method startswith of str object at 0x00000201D3B58330>('#484 ')
+E    +    where <built-in method startswith of str object at 0x00000201D3B58330> = '--- thread pytest_timeout tests/unit/test_r110_stack_capture_contract_484.py::test_484_receipt_frame_count_matches_emitted_frames#5008 ---'.startswith
+_______________ test_484_receipt_duration_surrounds_the_capture _______________
+tests\unit\test_r110_stack_capture_contract_484.py:53: in test_484_receipt_duration_surrounds_the_capture
+    assert _receipt(text)["capture-duration-us"] == "234"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r110_stack_capture_contract_484.py:18: in _receipt
+    assert first.startswith("#484 "), f"缺少 #484 抓取回执：{first!r}"
+E   AssertionError: 缺少 #484 抓取回执：'--- thread MainThread#64148 ---'
+E   assert False
+E    +  where False = <built-in method startswith of str object at 0x00000201E3321520>('#484 ')
+E    +    where <built-in method startswith of str object at 0x00000201E3321520> = '--- thread MainThread#64148 ---'.startswith
+_____________ test_484_report_stall_keeps_the_receipt_in_the_log ______________
+tests\unit\test_r110_stack_capture_contract_484.py:71: in test_484_report_stall_keeps_the_receipt_in_the_log
+    assert "#484 capture=non-atomic" in messages[0]
+E   AssertionError: assert '#484 capture=non-atomic' in 'Event loop blocked: lag=5.00s threshold=2.00s stalls=0 blocked_total=0.0s\n--- thread pytest_timeout tests/unit/test_...ernel\\loop_lag_monitor.py:79 in _report_stall\n    E:\\新建文件夹\\_r110red\\kernel\\loop_lag_monitor.py:65 in dump_stacks'
+=========================== short test summary info ============================
+FAILED tests/unit/test_r110_stack_capture_contract_484.py::test_484_dump_stacks_declares_non_atomic_evidence_contract
+FAILED tests/unit/test_r110_stack_capture_contract_484.py::test_484_receipt_frame_count_matches_emitted_frames
+FAILED tests/unit/test_r110_stack_capture_contract_484.py::test_484_receipt_duration_surrounds_the_capture
+FAILED tests/unit/test_r110_stack_capture_contract_484.py::test_484_report_stall_keeps_the_receipt_in_the_log
+========================= 4 failed, 4 passed in 0.85s =========================

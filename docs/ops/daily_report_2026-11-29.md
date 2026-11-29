@@ -248,3 +248,64 @@ complexity 257285 净 0、dependency 0 环、init_residue 0。
 #488 ＞ #489 ＞ #487 ＞ #492 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ …
 #491-b 仍待签字（动 sizing 分母）；装载 r108＋r109＋r110 须运营者确认。
 
+## 六、r111：#485 无授权窗口时有界清理陈旧待授权信号（代码 `cfb48a9`＋`fe23ff5`＋`438ed3d`，背书 7959／0／756.01 s，未装载）
+
+### 6.1 缺陷与修法
+
+`core/deferred_signal_queue.py` 原先把过期清理只放在 `due()`；`due()` 仅在授权窗口有效时被调用。
+长时间没有授权窗口时，陈旧信号不会过期，永久占据默认 500 条容量上限，新信号只能写成
+`voided_overflow`。r107 现场已见 955 条该类拒单。
+
+本轮新增有界 `expire_stale(limit=10, now=None)`：按最旧优先清理，严格判据仍为
+`age > max_age_s`，等于 120 s 阈值仍算新鲜；`limit=None` 只供 `due()` 消费前全清。
+`push()` 先 `load()` 看见重启前的磁盘队列，再清理、去重、执行容量上限；授权链每个 tick
+无论窗口是否有效，都先通过 `asyncio.to_thread(q.expire_stale, ...)` 卸载磁盘清理。
+500 上限、120 s 阈值、10 条批量额度均未改变。
+
+安全边界同时收口：窗口失效时先完成 L0 回武装，再尝试清理；清理异常不阻断回武装。
+授权窗口有效但清理失败时直接返回，不调用 `due()`、不派发，新鲜度无法确认时 fail-closed。
+单条过期状态写盘失败时恢复内存快照并回退计数，不把未落盘状态报成清理成功。
+
+### 6.2 改前红证与改后绿
+
+- 原始改前态 worktree `E:\新建文件夹\_r111red`@`223622a`：**10 failed／1 passed／8.03 s**；
+  其中两条是 Windows `datetime.fromtimestamp(1100)` 测试夹具错误，不作为缺陷红。原始输出
+  `docs/ops/_r111_red_proof.txt`。
+- 首版修复后的安全边界改前态 `E:\新建文件夹\_r111edge`@`fe23ff5`：**3 failed／11 passed／8.50 s**，
+  三红分别为「写盘失败仍报成功」「清理异常阻断 L0 回武装」「active 窗口清理异常后仍派发」。
+  原始输出 `docs/ops/_r111_edge_red_proof.txt`。
+- 最终 14 条契约在 `E:\新建文件夹\_r111contractred`@`223622a` 补跑，生产码保持改前态，
+  仅 staged 测试文件：**13 failed／1 passed／9.34 s**。测试与主仓仅 CRLF／LF 差异，归一化后逐字相同。
+  原始输出 `docs/ops/_r111_contract_red_proof.txt`。
+- 改后安全边界聚焦测试 **87 passed／2 warnings／6.96 s**；complexity＋r111 **27 passed／3 warnings／7.93 s**。
+
+### 6.3 门禁与复杂度
+
+`blocking_rest_guard` 存量 8／基线 8、`dependency_guard` 反向边 0、`init_residue_guard` 违规 0。
+生产 LOC 净增 **+16**，按 #309 审计例外路径把复杂度基线 `257334→257350`，
+`core/deferred_signal_queue.py` 366→373、`orchestration/scheduler/_authorization_chain.py` 307→316，
+file_count 521 不变；基线与代码同窗提交，最终 complexity PASS。
+
+### 6.4 回归背书与三件套
+
+- run1 `docs/ops/_regression_20261129_155730.txt`：**1 failed／7955 passed／72 warnings／799.87 s**。
+  唯一失败是 `test_r107_evidence_face_batch.py` 仍按旧字面源码断言；改为 AST 检查严格
+  `age > self._max_age_s` 与 `due()` helper 复用，并补 120 s 边界行为测试，提交 `fe23ff5`。
+- run2 `docs/ops/_regression_20261129_161524.txt` 被 600 s 工具超时杀死，无 pytest 汇总，
+  `.err` 为空；只记「未完成」，不作背书。
+- 最终 `docs/ops/_regression_20261129_163500.txt`＝**7959 passed／0 failed／75 warnings／756.01 s（0:12:36）**，
+  增量 `7959−7945＝14`＝本轮 14 条新用例逐条对上。
+- 三件套：`py_mutation_guard check --marker` **CLEAN rc=0**（起点 16:34:21／`438ed3d`／file_count 1206）；
+  跟踪 `.py` 1205 件、晚于 STAMP **0**；写 docs 前 `git diff 438ed3d..HEAD` **空**。
+
+### 6.5 诚实边界与队列
+
+盘上仍 `00a3f3c`／pid 39316／paused＋L0 双闸在位；最终回归起点后 orders 0、control_audit 0，
+未重启、未恢复、未改资金、未动委托，r111 未装载。
+
+新登记 **#493**：`_set_state_locked()` 在 `_append_line()` 失败时仍先改内存并推进计数。
+#485 只在过期调用点回滚，没有静默扩修 `mark()`／`voided_overflow` 的通用持久化语义；
+#493 保持 pending，另轮红证。下一队列头 **#488**，其后 #489 ＞ #487 ＞ #492 ＞ #424 ＞
+#426＋#432 ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ …；#491-b 仍待签字。
+装载 r108＋r109＋r110＋r111 须运营者确认。
+

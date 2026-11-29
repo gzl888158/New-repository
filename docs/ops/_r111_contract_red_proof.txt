@@ -1,0 +1,127 @@
+r111 / #485 最终 14 条契约改前补红（权威运行）
+============================================
+
+worktree: E:\新建文件夹\_r111contractred
+HEAD: 223622a90e522c80a6568f8bdb135ac80f116de5（detached；生产码保持 #485 改前态）
+staged-only: tests/unit/test_r111_deferred_expiry_485.py
+test: tests/unit/test_r111_deferred_expiry_485.py
+md5(red CRLF) = aea490451d0fea5ad5aeaf5815bfcab4
+md5(main LF) = fa92033205036ddbe2e03ca955fc3b97
+normalized-newline-content: identical
+command: ../okx_quant_trading/.venv/Scripts/python.exe -X utf8 -m pytest -q --tb=short tests/unit/test_r111_deferred_expiry_485.py
+
+权威结果：13 failed / 1 passed / 1 warning / 9.34 s，rc=1。
+13 红覆盖：有界最旧优先、严格阈值、push 前清理、批量上限、跨重启装载、过期状态持久化、写盘失败不伪报、无窗口/有窗口 tick、异常不阻断回武装、异常不派发、AST to_thread 顺序。
+1 绿是旧实现的正常派发对照；它证明测试环境与调用链可用，不代表 #485 已实现。
+
+========================
+= 原始输出（rc=1） =
+========================
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r111contractred
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 14 items
+
+tests\unit\test_r111_deferred_expiry_485.py FFFFFFF.FFFFFF               [100%]
+
+================================== FAILURES ===================================
+__________ test_expire_stale_is_bounded_oldest_first_and_idempotent ___________
+tests\unit\test_r111_deferred_expiry_485.py:91: in test_expire_stale_is_bounded_oldest_first_and_idempotent
+    assert q.expire_stale(limit=2, now=BASE + 100.0) == 2
+           ^^^^^^^^^^^^^^
+E   AttributeError: 'DeferredSignalQueue' object has no attribute 'expire_stale'
+_________________ test_expire_stale_uses_strict_age_boundary __________________
+tests\unit\test_r111_deferred_expiry_485.py:106: in test_expire_stale_uses_strict_age_boundary
+    assert q.expire_stale(limit=10, now=BASE + 60.0) == 0
+           ^^^^^^^^^^^^^^
+E   AttributeError: 'DeferredSignalQueue' object has no attribute 'expire_stale'
+_________ test_push_expires_stale_before_cap_so_fresh_is_not_overflow _________
+tests\unit\test_r111_deferred_expiry_485.py:118: in test_push_expires_stale_before_cap_so_fresh_is_not_overflow
+    assert q._index[old1]["state"] == "expired"
+E   AssertionError: assert 'voided_overflow' == 'expired'
+E
+E     - expired
+E     + voided_overflow
+______________________ test_push_expiry_batch_is_bounded ______________________
+tests\unit\test_r111_deferred_expiry_485.py:131: in test_push_expiry_batch_is_bounded
+    assert q._counters["expired"] == 10
+E   assert 0 == 10
+________ test_push_loads_existing_queue_before_expiring_across_restart ________
+tests\unit\test_r111_deferred_expiry_485.py:143: in test_push_loads_existing_queue_before_expiring_across_restart
+    assert restarted._index[old]["state"] == "expired"
+           ^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: '976d485cfd7c4cc1b1e1'
+_____________________ test_expired_state_survives_restart _____________________
+tests\unit\test_r111_deferred_expiry_485.py:152: in test_expired_state_survives_restart
+    assert q.expire_stale(limit=10, now=BASE + 100.0) == 1
+           ^^^^^^^^^^^^^^
+E   AttributeError: 'DeferredSignalQueue' object has no attribute 'expire_stale'
+_____________ test_expiry_write_failure_is_not_counted_as_success _____________
+tests\unit\test_r111_deferred_expiry_485.py:166: in test_expiry_write_failure_is_not_counted_as_success
+    assert q.expire_stale(limit=10, now=BASE + 100.0) == 0
+           ^^^^^^^^^^^^^^
+E   AttributeError: 'DeferredSignalQueue' object has no attribute 'expire_stale'
+_________ test_inactive_window_tick_expires_stale_without_dispatching _________
+tests\unit\test_r111_deferred_expiry_485.py:198: in test_inactive_window_tick_expires_stale_without_dispatching
+    assert out["expired"] == 2
+           ^^^^^^^^^^^^^^
+E   KeyError: 'expired'
+____________ test_inactive_tick_expiry_respects_chain_drain_limit _____________
+tests\unit\test_r111_deferred_expiry_485.py:213: in test_inactive_tick_expiry_respects_chain_drain_limit
+    assert out["expired"] == 2
+           ^^^^^^^^^^^^^^
+E   KeyError: 'expired'
+_____ test_active_window_tick_preserves_dispatch_and_never_replays_stale ______
+tests\unit\test_r111_deferred_expiry_485.py:227: in test_active_window_tick_preserves_dispatch_and_never_replays_stale
+    assert out["expired"] == 1
+           ^^^^^^^^^^^^^^
+E   KeyError: 'expired'
+---------------------------- Captured stderr call -----------------------------
+2026-11-29 16:52:03.228 | WARNING  | core.deferred_signal_queue:load:177 - [DEFER-QUEUE] 重启重建：仍有 2 条信号在等授权
+2026-11-29 16:52:03.228 | INFO     | orchestration.scheduler._authorization_chain:_authorization_chain_tick:209 - [AUTHZ-CHAIN] 窗口消费 wid=wid-485 dispatched=1 denied=0 remaining=0
+____________ test_expiry_failure_does_not_block_window_lapse_rearm ____________
+tests\unit\test_r111_deferred_expiry_485.py:249: in test_expiry_failure_does_not_block_window_lapse_rearm
+    assert out["expired"] == 0
+           ^^^^^^^^^^^^^^
+E   KeyError: 'expired'
+_____________ test_active_window_expiry_failure_does_not_dispatch _____________
+tests\unit\test_r111_deferred_expiry_485.py:263: in test_active_window_expiry_failure_does_not_dispatch
+    assert out["expired"] == 0
+           ^^^^^^^^^^^^^^
+E   KeyError: 'expired'
+---------------------------- Captured stderr call -----------------------------
+2026-11-29 16:52:03.249 | WARNING  | core.deferred_signal_queue:load:177 - [DEFER-QUEUE] 重启重建：仍有 1 条信号在等授权
+2026-11-29 16:52:03.249 | INFO     | orchestration.scheduler._authorization_chain:_authorization_chain_tick:209 - [AUTHZ-CHAIN] 窗口消费 wid=wid-485 dispatched=1 denied=0 remaining=0
+__________ test_tick_offloads_expiry_to_thread_before_active_branch ___________
+tests\unit\test_r111_deferred_expiry_485.py:294: in test_tick_offloads_expiry_to_thread_before_active_branch
+    assert offloads, "授权链 tick 必须通过 asyncio.to_thread 调用 q.expire_stale"
+E   AssertionError: 授权链 tick 必须通过 asyncio.to_thread 调用 q.expire_stale
+E   assert []
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r111contractred\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expire_stale_is_bounded_oldest_first_and_idempotent
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expire_stale_uses_strict_age_boundary
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_push_expires_stale_before_cap_so_fresh_is_not_overflow
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_push_expiry_batch_is_bounded
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_push_loads_existing_queue_before_expiring_across_restart
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expired_state_survives_restart
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expiry_write_failure_is_not_counted_as_success
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_inactive_window_tick_expires_stale_without_dispatching
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_inactive_tick_expiry_respects_chain_drain_limit
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_active_window_tick_preserves_dispatch_and_never_replays_stale
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expiry_failure_does_not_block_window_lapse_rearm
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_active_window_expiry_failure_does_not_dispatch
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_tick_offloads_expiry_to_thread_before_active_branch
+=================== 13 failed, 1 passed, 1 warning in 9.34s ===================

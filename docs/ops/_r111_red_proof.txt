@@ -1,0 +1,134 @@
+r111 / #485 改前红证（权威运行）
+================================
+
+worktree: E:\新建文件夹\_r111red
+HEAD: 223622a90e522c80a6568f8bdb135ac80f116de5（docs r110 收口；生产码为 #485 改前态）
+test: tests/unit/test_r111_deferred_expiry_485.py
+md5(red) = fcb4ed2d276201752a46528af6fdbff2
+md5(main at red time) = fcb4ed2d276201752a46528af6fdbff2
+transcript tool_result: call_7ab13db614854ccd8bcc624d
+command: ../okx_quant_trading/.venv/Scripts/python.exe -X utf8 -m pytest -q --tb=short tests/unit/test_r111_deferred_expiry_485.py
+
+权威结果：10 failed / 1 passed / 1 warning / 8.03 s，rc=1。
+其中两条失败是 Windows datetime.fromtimestamp(1100) 测试夹具错误，不作为缺陷红。
+其余失败实证：#485 改前缺 expire_stale、push 不先清理、无窗口 tick 不清理、未卸载磁盘清理。
+后续最终 14 条契约已改用现代 epoch 夹具，并在同一改前态补跑，见 _r111_contract_red_proof.txt。
+
+========================
+= 原始输出（rc=1） =
+========================
+
+Exit code 1
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r111red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 11 items
+
+tests\unit\test_r111_deferred_expiry_485.py FFFFFF.FFFF                  [100%]
+
+================================== FAILURES ===================================
+__________ test_expire_stale_is_bounded_oldest_first_and_idempotent ___________
+tests\unit\test_r111_deferred_expiry_485.py:88: in test_expire_stale_is_bounded_oldest_first_and_idempotent
+    assert q.expire_stale(limit=2, now=1100.0) == 2
+           ^^^^^^^^^^^^^^
+E   AttributeError: 'DeferredSignalQueue' object has no attribute 'expire_stale'
+_________________ test_expire_stale_uses_strict_age_boundary __________________
+tests\unit\test_r111_deferred_expiry_485.py:103: in test_expire_stale_uses_strict_age_boundary
+    assert q.expire_stale(limit=10, now=1060.0) == 0
+           ^^^^^^^^^^^^^^
+E   AttributeError: 'DeferredSignalQueue' object has no attribute 'expire_stale'
+_________ test_push_expires_stale_before_cap_so_fresh_is_not_overflow _________
+tests\unit\test_r111_deferred_expiry_485.py:115: in test_push_expires_stale_before_cap_so_fresh_is_not_overflow
+    assert q._index[old1]["state"] == "expired"
+E   AssertionError: assert 'voided_overflow' == 'expired'
+E
+E     - expired
+E     + voided_overflow
+______________________ test_push_expiry_batch_is_bounded ______________________
+tests\unit\test_r111_deferred_expiry_485.py:128: in test_push_expiry_batch_is_bounded
+    assert q._counters["expired"] == 10
+E   assert 0 == 10
+________ test_push_loads_existing_queue_before_expiring_across_restart ________
+tests\unit\test_r111_deferred_expiry_485.py:140: in test_push_loads_existing_queue_before_expiring_across_restart
+    assert restarted._index[old]["state"] == "expired"
+           ^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: '92c6d82cdf7444f5b3d6'
+_____________________ test_expired_state_survives_restart _____________________
+tests\unit\test_r111_deferred_expiry_485.py:149: in test_expired_state_survives_restart
+    assert q.expire_stale(limit=10, now=1100.0) == 1
+           ^^^^^^^^^^^^^^
+E   AttributeError: 'DeferredSignalQueue' object has no attribute 'expire_stale'
+_________ test_inactive_window_tick_expires_stale_without_dispatching _________
+tests\unit\test_r111_deferred_expiry_485.py:176: in test_inactive_window_tick_expires_stale_without_dispatching
+    out = asyncio.run(host._authorization_chain_tick())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:194: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+orchestration\scheduler\_authorization_chain.py:183: in _authorization_chain_tick
+    self._throttled_idle_notice(q, verdict, out["pending"])
+orchestration\scheduler\_authorization_chain.py:249: in _throttled_idle_notice
+    now_ts = self._authz_now().timestamp()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OSError: [Errno 22] Invalid argument
+____________ test_inactive_tick_expiry_respects_chain_drain_limit _____________
+tests\unit\test_r111_deferred_expiry_485.py:191: in test_inactive_tick_expiry_respects_chain_drain_limit
+    out = asyncio.run(host._authorization_chain_tick())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:194: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+orchestration\scheduler\_authorization_chain.py:183: in _authorization_chain_tick
+    self._throttled_idle_notice(q, verdict, out["pending"])
+orchestration\scheduler\_authorization_chain.py:249: in _throttled_idle_notice
+    now_ts = self._authz_now().timestamp()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OSError: [Errno 22] Invalid argument
+_____ test_active_window_tick_preserves_dispatch_and_never_replays_stale ______
+tests\unit\test_r111_deferred_expiry_485.py:205: in test_active_window_tick_preserves_dispatch_and_never_replays_stale
+    assert out["expired"] == 1
+           ^^^^^^^^^^^^^^
+E   KeyError: 'expired'
+---------------------------- Captured stderr call -----------------------------
+2026-11-29 15:51:07.274 | WARNING  | core.deferred_signal_queue:load:177 - [DEFER-QUEUE] 重启重建：仍有 2 条信号在等授权
+__________ test_tick_offloads_expiry_to_thread_before_active_branch ___________
+tests\unit\test_r111_deferred_expiry_485.py:237: in test_tick_offloads_expiry_to_thread_before_active_branch
+    assert offloads, "授权链 tick 必须通过 asyncio.to_thread 调用 q.expire_stale"
+E   AssertionError: 授权链 tick 必须通过 asyncio.to_thread 调用 q.expire_stale
+E   assert []
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r111red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expire_stale_is_bounded_oldest_first_and_idempotent
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expire_stale_uses_strict_age_boundary
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_push_expires_stale_before_cap_so_fresh_is_not_overflow
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_push_expiry_batch_is_bounded
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_push_loads_existing_queue_before_expiring_across_restart
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expired_state_survives_restart
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_inactive_window_tick_expires_stale_without_dispatching
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_inactive_tick_expiry_respects_chain_drain_limit
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_active_window_tick_preserves_dispatch_and_never_replays_stale
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_tick_offloads_expiry_to_thread_before_active_branch
+=================== 10 failed, 1 passed, 1 warning in 8.03s ===================

@@ -1,0 +1,108 @@
+r111 / #485 安全边界改前红证（权威运行）
+======================================
+
+worktree: E:\新建文件夹\_r111edge
+HEAD: fe23ff555946ccbddae7f43c32adebdc73230cba（首版修复后、安全边界修复前）
+test: tests/unit/test_r111_deferred_expiry_485.py
+md5(red) = aea490451d0fea5ad5aeaf5815bfcab4
+transcript tool_result: call_e951867940d3430cb7b82c0e
+command: ../okx_quant_trading/.venv/Scripts/python.exe -X utf8 -m pytest -q --tb=short tests/unit/test_r111_deferred_expiry_485.py
+
+预期红 3 条：过期状态写盘失败仍报成功；清理异常阻断窗口失效后的 L0 回武装；active 窗口清理异常后仍派发。
+预期绿 11 条：既有清理、容量、重启、派发与 AST 契约。
+权威结果：3 failed / 11 passed / 1 warning / 8.50 s，rc=1。
+
+========================
+= 原始输出（rc=1） =
+========================
+
+Exit code 1
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r111edge
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 14 items
+
+tests\unit\test_r111_deferred_expiry_485.py ......F....FF.               [100%]
+
+================================== FAILURES ===================================
+_____________ test_expiry_write_failure_is_not_counted_as_success _____________
+tests\unit\test_r111_deferred_expiry_485.py:166: in test_expiry_write_failure_is_not_counted_as_success
+    assert q.expire_stale(limit=10, now=BASE + 100.0) == 0
+E   assert 1 == 0
+E    +  where 1 = expire_stale(limit=10, now=(1700000000.0 + 100.0))
+E    +    where expire_stale = <core.deferred_signal_queue.DeferredSignalQueue object at 0x0000019CEAFDD460>.expire_stale
+____________ test_expiry_failure_does_not_block_window_lapse_rearm ____________
+tests\unit\test_r111_deferred_expiry_485.py:245: in test_expiry_failure_does_not_block_window_lapse_rearm
+    out = asyncio.run(host._authorization_chain_tick())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:194: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+orchestration\scheduler\_authorization_chain.py:175: in _authorization_chain_tick
+    expired = await asyncio.to_thread(q.expire_stale, limit=self._chain_drain_limit())
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\threads.py:25: in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\concurrent\futures\thread.py:58: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+core\deferred_signal_queue.py:268: in expire_stale
+    return self._expire_stale_locked(now, limit)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+core\deferred_signal_queue.py:248: in _expire_stale_locked
+    age = now - float(ent.get("queued_at_epoch") or 0.0)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ValueError: could not convert string to float: 'bad'
+_____________ test_active_window_expiry_failure_does_not_dispatch _____________
+tests\unit\test_r111_deferred_expiry_485.py:261: in test_active_window_expiry_failure_does_not_dispatch
+    out = asyncio.run(host._authorization_chain_tick())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:194: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+orchestration\scheduler\_authorization_chain.py:175: in _authorization_chain_tick
+    expired = await asyncio.to_thread(q.expire_stale, limit=self._chain_drain_limit())
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\threads.py:25: in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\concurrent\futures\thread.py:58: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+core\deferred_signal_queue.py:268: in expire_stale
+    return self._expire_stale_locked(now, limit)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+core\deferred_signal_queue.py:248: in _expire_stale_locked
+    age = now - float(ent.get("queued_at_epoch") or 0.0)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ValueError: could not convert string to float: 'bad'
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r111edge\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expiry_write_failure_is_not_counted_as_success
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_expiry_failure_does_not_block_window_lapse_rearm
+FAILED tests/unit/test_r111_deferred_expiry_485.py::test_active_window_expiry_failure_does_not_dispatch
+=================== 3 failed, 11 passed, 1 warning in 8.50s ===================

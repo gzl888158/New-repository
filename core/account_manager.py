@@ -111,8 +111,8 @@ class AccountManager:
             self._total_unrealized_pnl = account.unrealized_pnl
             self._total_margin_used = account.used_margin
 
-            # 用真实账户权益同步资金基准（替代失真的 config total_capital）
-            if account.total_equity > 0:
+            # 用真实账户权益同步资金基准（#491：只认原始载荷 totalEq>0 的真读数，种子不许升格 verified）
+            if account.total_equity > 0 and safe_float((account_info or {}).get("totalEq")) > 0:
                 self._total_capital = float(account.total_equity)
                 self._equity_verified = True
 
@@ -161,8 +161,8 @@ class AccountManager:
             self.redis_cache.set_account_info(account)
             self._last_valid_account = account
 
-            # ── 喂入 EquityMonitor：企业级资金变动自适应检测 ──
-            if self.equity_monitor is not None and account.total_equity > 0:
+            # ── 喂入 EquityMonitor：企业级资金变动自适应检测（#491：种子不许喂，12:10:53 假提现即此来）──
+            if self.equity_monitor is not None and account.total_equity > 0 and safe_float((account_info or {}).get("totalEq")) > 0:
                 event = self.equity_monitor.feed(
                     equity=account.total_equity,
                     available=account.available_balance if hasattr(account, 'available_balance') else 0.0,

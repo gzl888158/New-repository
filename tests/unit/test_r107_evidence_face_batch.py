@@ -310,9 +310,29 @@ def test_478_idle_notice_reports_split():
     assert "fresh_pending" in keys and "stale_pending" in keys
 
 
-def test_478_thresholds_and_drain_predicate_unchanged():
-    """边界钉子（改前即通过）：120 s 阈值与 drain 判据不许动。"""
-    from core.deferred_signal_queue import DEFAULT_MAX_AGE_S
+def test_478_thresholds_and_drain_predicate_unchanged(tmp_path):
+    """边界钉子：120 s 阈值与 drain 严格「大于」判据不许动。"""
+    from core.deferred_signal_queue import DeferredSignalQueue, DEFAULT_MAX_AGE_S
     assert DEFAULT_MAX_AGE_S == 120.0
-    src = (ROOT / "core/deferred_signal_queue.py").read_text(encoding="utf-8")
-    assert "(stale if age > self._max_age_s else fresh)" in src
+    tree = _tree("core/deferred_signal_queue.py")
+    expire = _func(tree, "_expire_stale_locked")
+    strict = [n for n in ast.walk(expire) if isinstance(n, ast.Compare)
+              and isinstance(n.left, ast.Name) and n.left.id == "age"
+              and len(n.ops) == 1 and isinstance(n.ops[0], ast.Gt)
+              and len(n.comparators) == 1 and isinstance(n.comparators[0], ast.Attribute)
+              and n.comparators[0].attr == "_max_age_s"]
+    assert strict, "陈旧判据必须保持严格 age > self._max_age_s"
+    drain = _func(tree, "due")
+    assert any(len(call.args) >= 2 and isinstance(call.args[1], ast.Constant)
+               and call.args[1].value is None for call in _calls(drain, "_expire_stale_locked")), \
+        "due 必须复用同一判据并以 limit=None 清理全部陈旧项"
+
+    q = DeferredSignalQueue(path=tmp_path / "queue.jsonl", audit=_NullAudit())
+    base = 1_700_000_000.0
+    boundary = q.push({"signal_id": "boundary", "symbol": "X-USDT-SWAP",
+                       "side": "buy", "strategy": "test"}, verdict="no_window", now=base)
+    stale = q.push({"signal_id": "stale", "symbol": "X-USDT-SWAP",
+                    "side": "buy", "strategy": "test"}, verdict="no_window", now=base - 0.1)
+    due = q.due(limit=10, now=base + DEFAULT_MAX_AGE_S)
+    assert [entry["entry_id"] for entry in due] == [boundary]
+    assert q._index[stale]["state"] == "expired"

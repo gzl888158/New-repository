@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-28T18:25:59",
+  "generated_at": "2026-11-29T13:54:09",
   "func_soft_limit": 150,
   "file_count": 521,
-  "total_loc": 257285,
+  "total_loc": 257283,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -367,7 +367,7 @@
     "orchestration/scheduler/_analysis.py": 402,
     "orchestration/scheduler/_authorization_chain.py": 304,
     "orchestration/scheduler/_boot_equity.py": 68,
-    "orchestration/scheduler/_config_builder.py": 1507,
+    "orchestration/scheduler/_config_builder.py": 1505,
     "orchestration/scheduler/_decision_loops.py": 1261,
     "orchestration/scheduler/_monitoring.py": 871,
     "orchestration/scheduler/_override_liveness.py": 129,

@@ -147,3 +147,48 @@ complexity 257285 净 0、dependency 0 环、init_residue 0。
 重启须运营者确认。**队列**：#491-b（待签字，sizing 分母）＞ #480 ＞ #482 ＞ #483 ＞ #484 ＞ #485 ＞ #488 ＞ #489 ＞
 #487 ＞ #492 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ …；装载面：`daea703`＋`348eefc` 待运营者一次重启。
 **诚实边界**：guard 的行为实证仍靠 #486 红证 7F／绿 9——本次只堵「前提被种子抹掉」的旁路，不得据此记 guard 已被击中。
+
+## 四、r109：#482／#483 boot 同步段搬离事件循环＋#480 停栈注释求真（代码 `2027827`＋基线 `52c5726`，背书 7937／0／843.96 s，未装载）
+
+### 4.1 修法（纯卸载＋文档求真）
+
+- #482／#483：`_init_smart_decision_engines` 里 `load_audit_chain()` 每次 boot 在事件循环线程上读 5,485,221 B／3,687 条
+  并逐条构造（≈147 ms）；`_init_analysis_components` 里 `prefetch_fee()` 同步走 `get_account_trade_fee→_make_request→proxy`
+  （#486-load 窗 12:09:39 停摆 dump 的栈叶；方法 docstring 本就写「启动阶段预取账户费率（在事件循环外调用）」）。
+  两个调用点整体搬进 `TradingScheduler.start()` 首步 `await asyncio.to_thread(...)`（顺序 chain→fee，均在 `_health_check()` 之前）；
+  `start()` 为 292 行冻结函数 ⇒「两空白行换两 await」保 span／文件 618 行不变；`_config_builder` 两处删行＝**−2**，本轮唯一 LOC 变化。
+  helper 本体一字未改、保持同步（`test_helpers_stayed_sync` 新增 2 条钉子）。
+- #480：`stop.py` [1/4] 旧文案「优雅关闭（通知进程自行退出）」「先用 Stop-Process（无 -Force），相当于发送关闭信号」→
+  「请求退出（Windows 为硬终止）」＋单行 #480 注释（TerminateProcess＝硬杀不投递任何信号；main.py 优雅链跨 console 不可达、
+  两日日志 0 条 `Received termination signal`；真实保护面＝[0/4] 在途普查＋[3/4] 文件清理＋启动自愈），stop.py 行数不变。
+
+### 4.2 改前红证（worktree `../_r109red`@`50e9f8b`）
+
+测试件 md5 双向 SAME（`0674192ec807e4e3d420a40d9f7acc30`／`9257e1a6cada1d1aef17862f5a5d5780`）⇒ **7 failed／74 passed**：
+①#482 构造器钉（AST 行 984）②#482 运行时探针「start() 首步没有加载审计链（探针未被触发）」③#483 构造器钉（行 491）
+④#483 探针「start() 没有预取费率」⑤#480『相当于发送关闭信号』仍在 ⑥⑦站点表 #482／#483 两行零命中（门禁不得静默空跑）。
+原件 `docs/ops/_r109_red_proof.txt`。
+
+### 4.3 绿与门禁
+
+新文件 5＋test_r97 全文件 76（72＋4 新钉）＝81；邻域 71（r105／r106／r107／r108／symbol_param_guard）。
+门禁 blocking_rest 8/8、complexity 257283（−2）、dependency 0 环、init_residue 0。
+
+### 4.4 背书两次（run1 的 1 红＝#309 分母冻结棘轮，非环境性）
+
+- run1 `_regression_20261129_133931.txt`＝**1F／7936P／843.41 s**：唯一失败 `test_309_census_denominator_equals_the_frozen_baseline`
+  （普查 257283 ≠ 基线 257285）——坏因＝本轮合法净删 2 行，**不是环境性**。按 #309 设计走 `complexity_freeze.py --update`
+  **审计例外路径**显式刷分母（`52c5726`：仅 generated_at／total_loc／`_config_builder` 1507→1505 三行，file_count 521 不动），
+  test_r74 全文件 37 passed。
+- run2 `_regression_20261129_135437.txt`＝**权威 7937 passed／0 failed／843.96 s（0:14:03）**，增量 9＝本轮新用例数逐条对上。
+- 三件套：guard CLEAN rc=0（起点 13:54:38／`52c5726`／file_count 1204）；`git ls-files '*.py'` 1203 件、晚于 STAMP 0；
+  `git diff 52c5726..HEAD` 仅 docs。
+
+### 4.5 现状与队列
+
+盘上仍 `00a3f3c`／pid 39316／paused＋L0 双闸在位、零新单；r109（`2027827`＋`52c5726`）与 r108 两件（`daea703`＋`348eefc`）
+均未装载，一次重启装载须运营者确认。**队列**：#491-b（待签字，sizing 分母）＞ **#484** ＞ #485 ＞ #488 ＞ #489 ＞ #487 ＞ #492 ＞
+#424 ＞ #426＋#432 ＞ #399 ＞ #421 ＞ #405 本体／#406／#410／#427 ＞ …
+**诚实边界**：#482／#483 只证「搬线程」——审计链/费率失败的既有 warn 语义未变；#480 只改文案——Windows 停栈仍是硬终止，
+优雅停机**仍不存在**（要真优雅须另立 CTF 级改动，不在本轮）。
+

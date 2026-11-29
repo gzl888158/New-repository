@@ -1,0 +1,101 @@
+r109 改前红证（#482＋#483＋#480）
+================================
+worktree: ../_r109red @ 50e9f8b（生产树全程未动）
+测试件（双向 md5 SAME 纪律：主树落盘后需复校）:
+  tests/unit/test_r109_boot_offloads.py            md5 0674192ec807e4e3d420a40d9f7acc30
+  tests/unit/test_r97_blocking_reads_off_loop.py   md5 9257e1a6cada1d1aef17862f5a5d5780（r109 追加 2 站点行＋2 helper 钉子）
+
+期望（判据在写用例时写死）:
+  1. #482 构造器钉：AST 命中 _config_builder.py `_init_smart_decision_engines` 里 load_audit_chain（行 ~984）
+  2. #482 运行时探针：start() 首步未加载审计链 ⇒ 「探针未被触发」
+  3. #483 构造器钉：AST 命中 `_init_analysis_components` 里 prefetch_fee（行 ~491）
+  4. #483 运行时探针：start() 未预取费率 ⇒ 「探针未被触发」
+  5. #480 stop.py 钉：'相当于发送关闭信号' 仍在
+  6. 站点表 #482/#483 两行：start() 零命中（已不再调用）
+绿面（不得读成缺陷）: 其余 74 passed 含 test_r97 既有 72＋本轮 2 条 helper 钉子（helper 本体保持同步）
+
+实跑结果: 7 failed, 74 passed, 1 warning in 8.92s（rc=1）
+-------------------------------- 原始输出（GBK→UTF-8）--------------------------------
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r109red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 81 items
+
+tests\unit\test_r109_boot_offloads.py FFFFF                              [  6%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 37%]
+................FF.................................                      [100%]
+
+================================== FAILURES ===================================
+____________ test_482_sync_constructor_no_longer_loads_audit_chain ____________
+tests\unit\test_r109_boot_offloads.py:55: in test_482_sync_constructor_no_longer_loads_audit_chain
+    assert not calls, (
+E   AssertionError: #482：__init__ 同步链仍在读审计链（行 [984]）——5.2 MB×3,687 条在事件循环线程上构造，boot 期按住循环 ~0.15 s
+E   assert not [<ast.Call object at 0x000001D81D694850>]
+________________ test_482_boot_audit_chain_load_runs_off_loop _________________
+tests\unit\test_r109_boot_offloads.py:83: in test_482_boot_audit_chain_load_runs_off_loop
+    assert seen.get("ident") is not None, (
+E   AssertionError: #482：start() 首步没有加载审计链（探针未被触发）——5.2 MB 读盘+3,687 条构造会按住事件循环
+E   assert None is not None
+E    +  where None = <built-in method get of dict object at 0x000001D81D636180>('ident')
+E    +    where <built-in method get of dict object at 0x000001D81D636180> = {}.get
+---------------------------- Captured stderr call -----------------------------
+2026-11-29 13:37:40.665 | INFO     | orchestration.scheduler._scheduler:start:72 - Initializing Trading Scheduler...
+_____________ test_483_sync_constructor_no_longer_prefetches_fee ______________
+tests\unit\test_r109_boot_offloads.py:94: in test_483_sync_constructor_no_longer_prefetches_fee
+    assert not calls, (
+E   AssertionError: #483：__init__ 同步链仍在预取费率（行 [491]）——REST 链 prefetch_fee→get_account_trade_fee→_make_request→proxy 在循环线程上
+E   assert not [<ast.Call object at 0x000001D8341A2FD0>]
+__________________ test_483_boot_fee_prefetch_runs_off_loop ___________________
+tests\unit\test_r109_boot_offloads.py:129: in test_483_boot_fee_prefetch_runs_off_loop
+    assert seen.get("ident") is not None, (
+E   AssertionError: #483：start() 没有预取费率（探针未被触发）——同步 REST 会按住事件循环
+E   assert None is not None
+E    +  where None = <built-in method get of dict object at 0x000001D832F442C0>('ident')
+E    +    where <built-in method get of dict object at 0x000001D832F442C0> = {}.get
+---------------------------- Captured stderr call -----------------------------
+2026-11-29 13:37:40.696 | INFO     | orchestration.scheduler._scheduler:start:72 - Initializing Trading Scheduler...
+____________ test_480_stop_script_no_longer_claims_graceful_signal ____________
+tests\unit\test_r109_boot_offloads.py:140: in test_480_stop_script_no_longer_claims_graceful_signal
+    assert "相当于发送关闭信号" not in src, (
+E   AssertionError: #480：stop.py 仍把 Stop-Process 说成投递关闭信号——Windows 上它是 TerminateProcess 硬杀，main.py 的优雅链跨 console 不可达（日志 0 条标记）
+E   assert '相当于发送关闭信号' not in '"""\nOKX 量化...      pass\n'
+E     
+E     '相当于发送关闭信号' is contained here:
+E       无 -Force），相当于发送关闭信号
+E               kill_script = ";".join(
+E                   f"Stop-Process -Id {pid} -ErrorAction SilentlyContinue"
+E                   for pid in pids
+E               )...
+E     
+E     ...Full output truncated (129 lines hidden), use '-vv' to show
+_ test_blocking_helper_call_is_offloaded[orchestration/scheduler/_scheduler.py-start-load_audit_chain-#482] _
+tests\unit\test_r97_blocking_reads_off_loop.py:245: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() \u5df2\u4e0d\u518d\u8c03\u7528 {helper}() \u21d2 \u7ad9\u70b9\u8868\u9700\u540c\u6b65\u66f4\u65b0\uff08\u95e8\u7981\u4e0d\u5f97\u9759\u9ed8\u7a7a\u8dd1\uff09"
+E   AssertionError: orchestration/scheduler/_scheduler.py:start() \u5df2\u4e0d\u518d\u8c03\u7528 load_audit_chain() \u21d2 \u7ad9\u70b9\u8868\u9700\u540c\u6b65\u66f4\u65b0\uff08\u95e8\u7981\u4e0d\u5f97\u9759\u9ed8\u7a7a\u8dd1\uff09
+E   assert []
+_ test_blocking_helper_call_is_offloaded[orchestration/scheduler/_scheduler.py-start-prefetch_fee-#483] _
+tests\unit\test_r97_blocking_reads_off_loop.py:245: in test_blocking_helper_call_is_offloaded
+    assert off, f"{rel}:{fn_name}() \u5df2\u4e0d\u518d\u8c03\u7528 {helper}() \u21d2 \u7ad9\u70b9\u8868\u9700\u540c\u6b65\u66f4\u65b0\uff08\u95e8\u7981\u4e0d\u5f97\u9759\u9ed8\u7a7a\u8dd1\uff09"
+E   AssertionError: orchestration/scheduler/_scheduler.py:start() \u5df2\u4e0d\u518d\u8c03\u7528 prefetch_fee() \u21d2 \u7ad9\u70b9\u8868\u9700\u540c\u6b65\u66f4\u65b0\uff08\u95e8\u7981\u4e0d\u5f97\u9759\u9ed8\u7a7a\u8dd1\uff09
+E   assert []
+============================== warnings summary ===============================
+tests/unit/test_r109_boot_offloads.py::test_482_boot_audit_chain_load_runs_off_loop
+  E:\新建文件夹\_r109red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r109_boot_offloads.py::test_482_sync_constructor_no_longer_loads_audit_chain
+FAILED tests/unit/test_r109_boot_offloads.py::test_482_boot_audit_chain_load_runs_off_loop
+FAILED tests/unit/test_r109_boot_offloads.py::test_483_sync_constructor_no_longer_prefetches_fee
+FAILED tests/unit/test_r109_boot_offloads.py::test_483_boot_fee_prefetch_runs_off_loop
+FAILED tests/unit/test_r109_boot_offloads.py::test_480_stop_script_no_longer_claims_graceful_signal
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_scheduler.py-start-load_audit_chain-#482]
+FAILED tests/unit/test_r97_blocking_reads_off_loop.py::test_blocking_helper_call_is_offloaded[orchestration/scheduler/_scheduler.py-start-prefetch_fee-#483]
+=================== 7 failed, 74 passed, 1 warning in 8.92s ===================

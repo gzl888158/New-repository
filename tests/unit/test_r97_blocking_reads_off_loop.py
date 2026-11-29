@@ -145,6 +145,13 @@ BLOCKING_SITES = [
     # 载荷分歧 1 条即可复现坏文件 8/12，见 docs/ops/_r106_persist_race_probe.py.txt）。
     ("orchestration/scheduler/_decision_loops.py", "_decision_engine_loop",
      "persist_audit_chain", "#479"),
+    # ---- r108 追加（#490：r486-load 装载窗 12:11:03 dump，boot `00a3f3c`）----
+    # 栈＝`Scheduler.start → _monitoring:74 _start_monitoring_components →
+    # _reconcile_stop_loss_states:89 → get_positions:1972 → _make_request`，同步 REST 按住循环 2.49 s。
+    # `orchestration/` 整个目录不在 blocking_rest_guard 的 PRODUCTION_DIRS 里——两把旧尺对这里失明，
+    # 与 #415 的「跨 mixin 看不见」是同一族盲区的又一档。
+    ("orchestration/scheduler/_monitoring.py", "_start_monitoring_components",
+     "_reconcile_stop_loss_states", "#490"),
 ]
 
 
@@ -380,6 +387,7 @@ def test_calculate_quantity_result_identical_on_and_off_loop():
     ("risk.notebook_fallback", "NotebookFallbackControl", "_laptop_probe_cached"),
     ("risk.notebook_fallback", "NotebookFallbackControl", "_prevent_sleep"),
     ("orchestration.scheduler._monitoring", "MonitoringMixin", "_reconcile_event_order_state"),
+    ("orchestration.scheduler._monitoring", "MonitoringMixin", "_reconcile_stop_loss_states"),
     ("core.okx_client", "OKXClient", "_is_net_mode"),
     ("core.okx_client", "OKXClient", "_make_request"),
     ("core.okx_client", "OKXClient", "get_positions_checked"),
@@ -574,4 +582,34 @@ def test_laptop_probe_cached_across_battery_checks(monkeypatch):
     host2._is_battery_mode, host2._battery_level = False, 100
     monkeypatch.setattr(nb.subprocess, "run", _raise)
     assert host2._is_laptop() is True, "探测失败必须仍按笔记本处理（fail-open，不得借本轮削弱）"
+
+
+# --------------------------------------------------------------------------
+# r108 追加：#490 启动对账的持仓查询必须离开事件循环线程
+# --------------------------------------------------------------------------
+def test_startup_stop_loss_reconcile_runs_off_loop():
+    """#490：boot 启动对账的 get_positions 是同步 REST（12:11:03 dump 按住循环 2.49 s）。"""
+    from orchestration.scheduler._monitoring import MonitoringMixin
+
+    seen = {}
+
+    def _probe():
+        seen["ident"] = threading.get_ident()
+        raise _Probe("stop inside the stop-loss reconcile")
+
+    class _Metrics:
+        def start_collection(self, interval_seconds=60):
+            pass
+
+    host = MonitoringMixin.__new__(MonitoringMixin)
+    host.metrics_collector = _Metrics()
+    host._register_task = lambda name, coro: coro.close()
+    host.wire_authorization_chain = lambda: False
+    host._reconcile_event_order_state = lambda from_ts=None: None
+    host._reconcile_stop_loss_states = _probe
+    with pytest.raises(_Probe):
+        asyncio.run(host._start_monitoring_components())
+    assert seen.get("ident") is not None, "启动对账没被调用＝探针失去判别力"
+    assert seen["ident"] != _main_ident(), \
+        "#490：_reconcile_stop_loss_states（get_positions）仍跑在事件循环线程上"
 

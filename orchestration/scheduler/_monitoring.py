@@ -69,9 +69,9 @@ class MonitoringMixin:
             except Exception as e:
                 logger.warning(f"Startup event replay reconcile failed: {e}")
 
-            # 启动对账：按交易所真实持仓清理 EnhancedStopLoss 幽灵止损/止盈状态
+            # 启动对账：按交易所真实持仓清理幽灵止损/止盈状态（台账#490：同步 REST 整段搬线程）
             try:
-                self._reconcile_stop_loss_states()
+                await asyncio.to_thread(self._reconcile_stop_loss_states)
             except Exception as e:
                 logger.warning(f"Startup stop-loss state reconcile failed: {e}")
 

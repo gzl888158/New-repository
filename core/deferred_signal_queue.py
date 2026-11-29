@@ -13,6 +13,8 @@
 
 本模块把这条改成可举证的持久队列：一个信号 = 一行 JSONL（push / 状态迁移各一行），
 状态词表封闭，重启后从磁盘重建，窗口打开时按**新鲜度**消费，过期的当场标 expired。
+无授权窗口时由调度环有界清理，`push()` 前也先清理，避免陈旧条目永久占满上限、把新信号
+挤成 `voided_overflow`（#485）。
 
 = 三条判据 =
 1. **落盘优先**：`push()` 写不进磁盘就返回 None，调用方按「没排上队」处理（宁可丢信号，
@@ -20,7 +22,8 @@
 2. **消费要重过全链**：队列只负责「留下并按时交出」，放行判断永远在下游
    `signal_processor._process_signal` 的闸门里重新发生——排了 90 秒的旧信号不能靠
    排队时的结论下单。
-3. **有界**：`max_entries` 截断最旧的 queued（标 `voided_overflow` 并留行），文件超过
+3. **有界**：`push()` 先按 `DEFAULT_DRAIN_LIMIT` 清理最旧陈旧条目，再用
+   `max_entries` 截断最旧的 queued（标 `voided_overflow` 并留行），文件超过
    `rotation_bytes` 折叠成「仅活跃条目 + 一行 rotation 记录」。无界增长的状态文件
    在这套系统里已经是第 N 次事故源（`control_audit.jsonl` 同理，见 #390）。
 
@@ -183,9 +186,12 @@ class DeferredSignalQueue:
              now: Optional[float] = None) -> Optional[str]:
         """L0 拦截且无有效窗口 ⇒ 入队。返回 entry_id；落盘失败返回 None（没排上队）。"""
         sig = dict(signal_dict or {})
+        if not self._loaded:
+            self.load()          # #485：重启后的首个 push 也必须先看见磁盘上的陈旧条目
         now = time.time() if now is None else float(now)
         sig_id = str(sig.get("signal_id") or "")
         with self._lock:
+            self._expire_stale_locked(now, DEFAULT_DRAIN_LIMIT)
             if sig_id:
                 for ent in self._index.values():
                     if ent.get("state") == "queued" and ent.get("signal_id") == sig_id:
@@ -232,6 +238,35 @@ class DeferredSignalQueue:
             self._set_state_locked(ent["entry_id"], "voided_overflow",
                                    detail=f"队列上限 {self._max_entries}，丢最旧的排队信号")
 
+    # ── 陈旧清理 ───────────────────────────────────────────
+    def _expire_stale_locked(self, now: float, limit: Optional[int] = None) -> int:
+        """持锁清理陈旧条目；``limit=None`` 表示全部，否则按最旧优先有界清理。"""
+        stale = []
+        for ent in self._index.values():
+            if ent.get("state") != "queued":
+                continue
+            age = now - float(ent.get("queued_at_epoch") or 0.0)
+            if age > self._max_age_s:
+                stale.append((age, ent))
+        stale.sort(key=lambda item: item[0], reverse=True)
+        if limit is not None:
+            stale = stale[:max(0, int(limit))]
+        for age, ent in stale:
+            self._set_state_locked(
+                ent["entry_id"], "expired",
+                detail=f"排队 {round(age, 1)}s > max_age {self._max_age_s}s",
+            )
+        return len(stale)
+
+    def expire_stale(self, *, limit: int = DEFAULT_DRAIN_LIMIT,
+                     now: Optional[float] = None) -> int:
+        """不依赖授权窗口的有界清理；返回本轮标为 expired 的条目数。"""
+        if not self._loaded:
+            self.load()
+        now = time.time() if now is None else float(now)
+        with self._lock:
+            return self._expire_stale_locked(now, limit)
+
     # ── 交出 ─────────────────────────────────────────────
     def due(self, *, limit: int = DEFAULT_DRAIN_LIMIT,
             now: Optional[float] = None) -> List[Dict[str, Any]]:
@@ -240,17 +275,16 @@ class DeferredSignalQueue:
             self.load()
         now = time.time() if now is None else float(now)
         with self._lock:
+            # 过期的当场定性：这是判据 2——旧信号不能靠窗口打开那一刻的结论下单
+            self._expire_stale_locked(now, None)
             candidates = [e for e in self._index.values() if e.get("state") == "queued"]
-        fresh, stale = [], []
-        for e in candidates:
-            age = now - float(e.get("queued_at_epoch") or 0.0)
-            (stale if age > self._max_age_s else fresh).append((age, e))
-        # 过期的当场定性：这是判据 2——旧信号不能靠窗口打开那一刻的结论下单
-        for _age, e in stale:
-            self.mark(e["entry_id"], "expired",
-                      detail=f"排队 {round(_age, 1)}s > max_age {self._max_age_s}s")
-        fresh.sort(key=lambda t: t[0])
-        return [e for _age, e in fresh[:max(0, int(limit or 0))]]
+        fresh = []
+        for ent in candidates:
+            age = now - float(ent.get("queued_at_epoch") or 0.0)
+            if age <= self._max_age_s:
+                fresh.append((age, ent))
+        fresh.sort(key=lambda item: item[0])
+        return [ent for _age, ent in fresh[:max(0, int(limit or 0))]]
 
     def mark(self, entry_id: str, state: str, *, detail: str = "",
               window_id: str = "", request_id: str = "") -> bool:

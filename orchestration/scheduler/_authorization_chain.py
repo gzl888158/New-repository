@@ -160,7 +160,7 @@ class AuthorizationChainMixin:
     async def _authorization_chain_tick(self) -> Dict[str, Any]:
         win, q = self._chain_window(), self._chain_queue()
         out: Dict[str, Any] = {"active": False, "verdict": "state_unreadable", "dispatched": 0,
-                               "denied": 0, "rearmed": False, "pending": 0}
+                               "denied": 0, "expired": 0, "rearmed": False, "pending": 0}
         if win is None or q is None:
             logger.warning("[AUTHZ-CHAIN] 窗口或队列不可用，本 tick 不消费队列")
             return out
@@ -170,7 +170,10 @@ class AuthorizationChainMixin:
         verdict = str(st.get("verdict") or "")
         window_id = str(st.get("window_id") or "")
         rid = str(st.get("request_id") or "")
-        out.update(active=active, verdict=verdict, window_id=window_id,
+        # #485：陈旧清理不能依赖「窗口有效」——无窗口时陈旧条目也会占满上限并挤掉新信号。
+        # 每轮只清理一个有界批次，JSONL 落盘留在工作线程，避免授权环被同步写拖住。
+        expired = await asyncio.to_thread(q.expire_stale, limit=self._chain_drain_limit())
+        out.update(active=active, verdict=verdict, window_id=window_id, expired=expired,
                    pending=q.pending_count())
 
         was_active = bool(getattr(self, "_authz_last_active", False))

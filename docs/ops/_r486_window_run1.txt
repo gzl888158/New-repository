@@ -1,0 +1,58 @@
+boot: 2026-11-29 12:08:40 | lines after: 12280
+boot_fingerprint: commit=00a3f3c pid=39316 tree_clean=False dirty_py=[] stop_inflight=None
+kill_switch: enabled=True by=risk_monitor:margin at=2026-11-29T04:26:34.031806
+
+[1] boot 权益
+  Updated trading.total_capital: 0
+  Timeout fetching account equity: 3
+    2026-11-29 12:08:56.744 | WARNING  | engine    | pid=39316 | - | orchestration.scheduler._boot_equity:fetch_boot_account_info_blocking:61 - Timeout fetching account equity for capital config
+    2026-11-29 12:09:11.804 | WARNING  | engine    | pid=39316 | - | orchestration.scheduler._boot_equity:fetch_boot_account_info_blocking:61 - Timeout fetching account equity for capital config
+    2026-11-29 12:09:26.902 | WARNING  | engine    | pid=39316 | - | orchestration.scheduler._boot_equity:fetch_boot_account_info_blocking:61 - Timeout fetching account equity for capital config
+  BOOT-EQUITY-NO-ACCOUNT: 3
+    2026-11-29 12:09:28.000 | WARNING  | engine    | pid=39316 | - | orchestration.scheduler._config_builder:_init_accounting_and_alerting:294 - [BOOT-EQUITY-NO-ACCOUNT] capital_config: boot 权益取
+    2026-11-29 12:09:28.378 | WARNING  | engine    | pid=39316 | - | orchestration.scheduler._boot_equity:resolve_boot_account_info:40 - [BOOT-EQUITY-NO-ACCOUNT] _init_risk_controls: boot 权益预取无结
+    2026-11-29 12:09:43.631 | WARNING  | engine    | pid=39316 | - | orchestration.scheduler._boot_equity:resolve_boot_account_info:40 - [BOOT-EQUITY-NO-ACCOUNT] _init_risk_gate_and_positions: b
+  Initial equity: 1
+    2026-11-29 12:12:11.416 | INFO     | engine    | pid=39316 | - | risk.global_risk:_initialize_equity:306 - Initial equity: 180.93, Peak equity: 184.54, Effective: 184.54
+  Capital updated: 1
+    2026-11-29 12:09:43.621 | INFO     | engine    | pid=39316 | - | core.capital_manager:update_total_capital:187 - Capital updated: 52.00 -> 52.00, pools rebalanced
+  CapitalManager initialized capital: 3
+    2026-11-29 12:09:43.621 | INFO     | engine    | pid=39316 | - | core.capital_manager:initialize:1716 - CapitalManager initialized: 5 symbols, capital=52.00 USDT
+    2026-11-29 12:09:43.621 | INFO     | engine    | pid=39316 | - | orchestration.scheduler._config_builder:_init_compute_and_capital:722 - CapitalManager initialized: 5 symbols, capital=52.00 
+    2026-11-29 12:09:44.550 | INFO     | engine    | pid=39316 | - | dashboard.engine:set_dependencies:361 - DashboardEngine dependencies set: okx=Y, capital=Y, state=Y, strategy=Y
+
+[2] fail-closed 处置面
+  Max drawdown exceeded: 0
+  TIER 3: 0
+  #486 权益未可信: 0
+  emergency liquidation: 0
+  emergency: 18
+    [parameters: ('risk_L0_kill_switch_20261129065352711970', 'risk_interception', 'CRITICAL', '[L0_kill_switch] 全局 Kill Switch 已启用: realtime_risk risk_margin value=1.0000 [UNKNOWN: 数据不可达、按上限保守处
+    2026-11-29 12:09:43.621 | WARNING  | engine    | pid=39316 | - | core.kill_switch:_load:153 - KillSwitch restored as ENABLED from disk (fail-closed): realtime_risk risk_margin value=1.0000 [
+    2026-11-29 12:09:43.630 | INFO     | engine    | pid=39316 | - | core.risk_monitor:__init__:261 - #126-b mitigation policy: emergency_stop->kill_switch (min_hits=2, window=600s)
+    2026-11-29 12:09:43.631 | INFO     | engine    | pid=39316 | - | orchestration.scheduler._config_builder:_init_risk_gate_and_positions:794 - RealTimeRiskMonitor initialized and dependencies 
+  forced liquidation: 0
+  EQUITY_BANKRUPT: 0
+
+[3] 事故签名重复
+  Capital updated lines: 1
+    2026-11-29 12:09:43.621 | INFO     | engine    | pid=39316 | - | core.capital_manager:update_total_capital:187 - Capital updated: 52.00 -> 52.00, pools rebalanc
+  trading.paused now: True | ts: 2026-11-29T12:38:15.246098
+  risk_status: is_paused=True reason=Equity baseline unavailable; trading remains paused eq=180.90987141151996 peak=184.54496680879402
+
+[4] 无回归对照
+  RUNNING lines: 6
+    2026-11-29 12:10:34.287 | INFO     | engine    | pid=39316 | - | core.strategy_manager:start_strategy:743 - Strategy 'do
+    2026-11-29 12:10:34.413 | INFO     | engine    | pid=39316 | - | core.strategy_manager:start_strategy:743 - Strategy 'em
+    2026-11-29 12:10:59.527 | INFO     | engine    | pid=39316 | - | core.strategy_manager:start_strategy:743 - Strategy 'sp
+    2026-11-29 12:12:21.996 | INFO     | engine    | pid=39316 | - | core.strategy_manager:start_strategy:743 - Strategy 'gr
+    2026-11-29 12:12:26.163 | INFO     | engine    | pid=39316 | - | core.strategy_manager:start_strategy:743 - Strategy 'sc
+    2026-11-29 12:12:26.181 | INFO     | engine    | pid=39316 | - | core.strategy_manager:start_strategy:743 - Strategy 'tr
+  database is locked: 0
+  Failed to persist audit chain: 0
+  [SIZING-NO-ACCOUNT]: 0
+  [STRESS-OPEN-BLOCK]: 0
+  [FUNNEL]: 5
+  Event loop blocked: 10
+  final stall counter: ('10', '21.6')
+  orders since boot: 0

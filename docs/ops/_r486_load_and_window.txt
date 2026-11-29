@@ -1,0 +1,96 @@
+#486 装载（r486-load）与 30 min 观察窗记录
+boot=2026-11-29 12:08:40 commit=00a3f3c（#486 代码件 `f4b8053` 为其祖先）worker pid=39316
+
+## 一、装载链（运营者 11-29 12:0x 授权「装载 #486（推荐）」）
+
+判据先写死：`docs/ops/_r486_load_pre_evidence.txt`（装载动作之前落盘）。
+- [0] 装载前复读：09…—12:06 盘上＝`30bf82a`／pid 36492（11-28 18:14:31 起在岗 17.9 h）；
+  `risk_status.is_paused=True`（'Max drawdown exceeded' 遗留）；**L0 已重新武装**
+  （`data/kill_switch_state.json` `enabled_by=risk_monitor:margin`／
+  `triggered_at=2026-11-29T04:26:34`／reason 含 `[UNKNOWN: 数据不可达、按上限保守处理]`＝#336 家族自动重新拉闸）；
+  今日 orders.db：filled 14／cancelled 4／rejected 47（末笔 05:34:31 ARB profit_lock）；权益 last_known 180.93、峰值 184.54。
+- [1] 备份：`backup_state.py --label pre_restart_r486` → `backup/pre_restart_r486_20261129_120755`，
+  `trading.db` 96,075,776 B integrity=ok（order_attempts 143,243 行）／`orders.db` 11,399,168 B（orders 14,096）／JSON 51 件，VERIFY OK。
+- [2] 只读预览进程：worker 36492（system python main.py）＋venv stub 59776；dashboard 66120/76612。
+- [3] `stop.py`：`[0/4] 停栈前在途单普查：0 笔（干净）`（落 `data/stop_inflight.json`，`inflight_count=0／residue_count=0`）；
+  五个进程全部退出；端口 8080 释放；app.lock/heartbeat/startup_status 清理。
+- [4] `rotate_contaminated_ledgers.py`：rotated risk_events.jsonl＋notification_log.jsonl（archive `ledger_pre_rotate_20261129_120828`）。
+- [5] `start.py`：rc=0，13 秒完成，Dashboard 可访问；**start.py 回显 pid 90064 是 venv stub**（教训延续）。
+- [6] boot 指纹：`data/boot_fingerprint.json` commit=**00a3f3c**／pid=**39316**／`tree_clean=false`（dirty_count=4，
+  **`dirty_py=[]`**＝4 件均为 docs/未跟踪件）／`python 3.12.4`。
+
+## 二、boot 时间线（#486 的负场景今晨完整复现，判据 [2] 因此只看「不动手」）
+
+REST 今晨极差（预取三连超时、WebSocket connect 失败、patrol slow I/O 频出）。**三份独立预取全部 10 s 超时**：
+- 12:08:56.744 / 12:09:11.804 / 12:09:26.902 `fetch_boot_account_info_blocking:61 - Timeout fetching account equity
+  for capital config, using configured value (#486: unverified seed, not an account reading)`
+- 12:09:28.000 `[BOOT-EQUITY-NO-ACCOUNT] capital_config`（_config_builder:294，**新判词首跑**）
+- 12:09:28.378 `[BOOT-EQUITY-NO-ACCOUNT] _init_risk_controls`（resolve_boot_account_info:40）
+- 12:09:43.631 `[BOOT-EQUITY-NO-ACCOUNT] _init_risk_gate_and_positions`（同函数；三消费点全部言明）
+- 12:09:43.621 `CapitalManager initialized ... capital=52.00 USDT` 与
+  `Capital updated: 52.00 -> 52.00, pools rebalanced`（资本基准沿用 config 种子＝**事故同一枚种子**）
+- 12:09:28.378 `[#372] 上一进程的暂停态未被本次 boot 承接（#286 未授权恢复交易权限）`
+- 12:10:02.900 `AccountManager started`；12:10:15–12:11:42 `get_account_info` 连续 10 次返回 None（REST 差）
+- 12:10:53.452 **种子流入 EquityMonitor**：`EquityMonitor event: withdrawal (equity=52.00, change=71.26%)` ⇒
+  `BASELINE RESET (withdrawal): equity→52.00`（**只是重锚基线，没有任何交易动作**）
+- 12:12:11.416 GlobalRisk 自己的 REST 读成功：`Initial equity: 180.93, Peak equity: 184.54, Effective: 184.54`
+- 12:12:11.417 `#354 权益基准重试成功，暂停保持：解除须运营者显式 global_resume`
+  （原因串='Equity baseline unavailable; trading remains paused'）
+- 12:12:22.304 `BASELINE RESET (deposit): equity→180.93`／`EquityMonitor event: deposit (change=247.95%)`（真实权益回归）
+- 12:12:44.605 `global_state.trading.paused=True`（**boot 后仍暂停**）；L0 仍武装（04:26 状态跨重启持久）
+
+## 三、四判据判定（判据原文见 `_r486_load_pre_evidence.txt` §2）
+
+**[1] boot 权益＝部分**
+- 新判词三站点全部首跑落盘（正样本：`[BOOT-EQUITY-NO-ACCOUNT]` ×3，含 capital_config）。
+- 但三份预取全败 ⇒ `Updated trading.total_capital` **0 条**；资金基准仍 52 种子；
+  真实权益由 AccountManager 12:12:22 接手（deposit reset 180.93）。按判据措辞（全败不得记通过）记**部分**。
+
+**[2] fail-closed 行为＝0 样本（不得记通过）**
+- `#486 权益未可信` critical **0 条**⇒ 闸门分支**未被击中**：今晨时序是
+  `_equity_initialized=False`（REST 差）直到 12:12:11，而此时 AccountManager 已有真实读数（verified=True）⇒
+  事故窗口（种子 52 参与 `_check_account_risk`）**没有出现**。
+- 处置面：`Max drawdown exceeded`／`TIER 3`／`emergency liquidation`／`EQUITY_BANKRUPT` 窗内 **0**。
+- 结论：本轮只证明「负场景下没有动手」，**不能**记「guard 已实证」；guard 的实证仍是红证 7F/绿 9 的注入样本。
+
+**[3] 事故签名＝判红（字面判据被触发，须分开读）**
+- `Capital updated: 52.00 -> 52.00` **再次出现**（12:09:43.621）——判据 [3] 原写「不得再出现」⇒ 字面判红；
+  但该行来自 **CapitalManager**（资金池重平衡），#486 保护的是 **AccountManager→GlobalRisk 处置面**，两者不是同一条链；
+  处置面本轮无动作（见 [2]）。⇒ 判定：**字面判红、钱袋面 0 动作**，并把「种子流入非风控面」登记 **#491**。
+- `trading.paused` boot 后 True，原因由 'Max drawdown exceeded' 变为 'Equity baseline unavailable; trading remains paused'，
+  系 `_check_account_risk` 在 `_equity_initialized=False` 期间的 fail-closed 自发暂停（+ #354 保持），已归因。
+
+**[4] 无回归对照**
+- 6/6 策略 RUNNING：12:10:34 donchian_breakout／12:10:34 ema_trend／12:10:59 spot_grid／
+  12:12:22 grid／12:12:26 scalping／12:12:26 trend（boot 后 114–226 s；r106 为 112.7 s 内，末位晚约 113 s **在账**，
+  与今晨 REST 极差同向）。
+- `database is locked` **0**；`Failed to persist audit chain` **0**。
+- boot 停摆：至 12:11:05 已 **10 起 21.6 s**（vs r106 3 起 6.38 s／r105 2 起 5.11 s＝**显著变差，不记通过**）。帧归因（函数名链）：
+  - 12:09:39 dump：`Scheduler.__init__→_config_builder:491 _init_analysis_components→trade_cost_analyzer.prefetch_fee:221→
+    okx_client.get_account_trade_fee:2107→_make_request:1245→proxy SSL handshake` ⇒ **#483 已有条目**（今日代理差放大）。
+  - 12:11:03 dump：`Scheduler.start→_monitoring:74 _start_monitoring_components→_reconcile_stop_loss_states:89→
+    okx_client.get_positions:1972→_make_request:1245→proxy` ⇒ **新站点，登记 #490**（同步 REST 在事件循环上）。
+- 窗内 orders.db **0 笔**（暂停＋L0 双闸）；`[STRESS-OPEN-BLOCK]` 0（无样本）；`[FUNNEL]` 5。
+- `[BOOT-EQUITY-NO-ACCOUNT]` 3 条＝三消费点各 1，**不是**三份预取各自的读数。
+- **窗末复读（12:40:30，原件 `docs/ops/_r486_window_run2.txt`；12:38:30 首跑 `_r486_window_run1.txt` 同值）**：
+  `Timeout fetching account equity` 3／`BOOT-EQUITY-NO-ACCOUNT` 3／`Updated trading.total_capital` 0／
+  `#486 权益未可信` 0／`Max drawdown exceeded` 0／`TIER 3` 0／`Capital updated` 仅 1 行（52→52）／
+  RUNNING 6／`database is locked` 0／`Failed to persist audit chain` 0／`[SIZING-NO-ACCOUNT]` 0／
+  `[FUNNEL]` 5／停摆**封顶 10 起 21.6 s（12:11:05 后无新增）**／orders since boot **0**／`trading.paused=True`。
+
+## 四、新登记
+
+- **#490**：`orchestration/scheduler/_monitoring.py:89 _reconcile_stop_loss_states` 在事件循环上同步调用
+  `okx_client.get_positions()`（boot 期；今日代理差时 2.49 s 挡循环，dump 实证）。修法候选＝`asyncio.to_thread`
+  （与 r97 #415–#418 同族），须红证。
+- **#491**：三份预取全败时，**种子流入非风控面**：`CapitalManager` 池按 52.00 建库（`Capital updated: 52.00 -> 52.00`
+  为今日唯一资本更新行；`CapitalManager.update_capital` **生产调用点 0**；AccountManager 12:12:22 拿到 180.93 后
+  池仍 52.00 ⇒ 两个分母并存）；`EquityMonitor` 亦吃到 52.00（withdrawal 71.26% 基线重锚，后 deposit 回归）。
+  是否影响 sizing 分母**未证**；今日唯一保护＝L0＋暂停。方向未判，先登记。
+
+## 五、盘上现状（12:30 复读）
+
+- `00a3f3c`／pid 39316；`trading.paused=True`（'Equity baseline unavailable; trading remains paused'）；
+  L0 **armed**（risk_monitor:margin，04:26 自动拉闸）；权益 180.93–180.96／峰值 184.54（GlobalRisk）＝真实回撤≈1.95%；
+  EquityMonitor 峰值被重锚到 180.96（历史 184.2 让位，见 #491 旁证）。
+- **解除暂停/L0 均须运营者显式动作**（#354 语义）；窗口期无任何新委托、无任何平仓动作。

@@ -1,0 +1,92 @@
+"""#486 装载窗探针（只读）：boot 后 30 min 判据。"""
+import json
+import re
+import sqlite3
+import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] if "__file__" in globals() else Path(".")
+ROOT = Path(r"E:\新建文件夹\okx_quant_trading")
+LOG = ROOT / "logs" / "trading_2026-11-29.log"
+BOOT = "2026-11-29 12:08:40"
+
+
+def jload(p):
+    p = ROOT / p
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def main():
+    text = LOG.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    after = [l for l in lines if l[:19] >= BOOT]
+
+    print("boot:", BOOT, "| lines after:", len(after))
+    fp = jload("data/boot_fingerprint.json")
+    print("boot_fingerprint: commit=%s pid=%s tree_clean=%s dirty_py=%s stop_inflight=%s"
+          % (fp.get("commit"), fp.get("pid"), fp.get("tree_clean"), fp.get("dirty_py"), fp.get("stop_inflight_count")))
+    ks = jload("data/kill_switch_state.json")
+    print("kill_switch: enabled=%s by=%s at=%s" % (ks.get("enabled"), ks.get("enabled_by"), ks.get("triggered_at")))
+
+    print("\n[1] boot 权益")
+    pats = {
+        "Updated trading.total_capital": "Updated trading.total_capital",
+        "Timeout fetching account equity": "Timeout fetching account equity",
+        "BOOT-EQUITY-NO-ACCOUNT": "[BOOT-EQUITY-NO-ACCOUNT]",
+        "Initial equity": "Initial equity:",
+        "Capital updated": "Capital updated:",
+        "CapitalManager initialized capital": "capital=",
+    }
+    for name, needle in pats.items():
+        hit = [l for l in after if needle in l]
+        print("  %s: %d" % (name, len(hit)))
+        for l in hit[:6]:
+            print("    " + l[:190])
+
+    print("\n[2] fail-closed 处置面")
+    for needle in ["Max drawdown exceeded", "TIER 3", "#486 权益未可信", "emergency liquidation",
+                   "emergency", "forced liquidation", "EQUITY_BANKRUPT"]:
+        hit = [l for l in after if needle in l]
+        print("  %s: %d" % (needle, len(hit)))
+        for l in hit[:4]:
+            print("    " + l[:190])
+
+    print("\n[3] 事故签名重复")
+    cu = [l for l in after if "Capital updated:" in l]
+    print("  Capital updated lines:", len(cu))
+    for l in cu:
+        print("    " + l[:160])
+    gs = jload("data/global_state.json")
+    print("  trading.paused now:", gs.get("state", {}).get("trading.paused"), "| ts:", gs.get("timestamp"))
+    rs = jload("data/risk_status.json")
+    print("  risk_status: is_paused=%s reason=%s eq=%s peak=%s"
+          % (rs.get("is_paused"), str(rs.get("pause_reason"))[:60], rs.get("current_equity"), rs.get("peak_equity")))
+
+    print("\n[4] 无回归对照")
+    run = [l for l in after if "started -> RUNNING" in l]
+    print("  RUNNING lines:", len(run))
+    for l in run:
+        print("    " + l[:120])
+    for needle in ["database is locked", "Failed to persist audit chain", "[SIZING-NO-ACCOUNT]",
+                   "[STRESS-OPEN-BLOCK]", "[FUNNEL]", "Event loop blocked"]:
+        hit = [l for l in after if needle in l]
+        print("  %s: %d" % (needle, len(hit)))
+    stalls = [l for l in after if "Event loop blocked" in l]
+    if stalls:
+        m = re.search(r"stalls=(\d+) blocked_total=([\d.]+)s", stalls[-1])
+        print("  final stall counter:", m.groups() if m else "?")
+
+    import sqlite3 as sq
+    con = sq.connect("file:%s?mode=ro" % (ROOT / "data" / "orders.db"), uri=True)
+    cur = con.cursor()
+    t0 = datetime.datetime(2026, 11, 29, 12, 8, 40).timestamp()
+    cur.execute("SELECT count(*) FROM orders WHERE create_time >= ?", (t0,))
+    print("  orders since boot:", cur.fetchone()[0])
+    cur.execute("SELECT status, symbol, side, strftime('%%H:%%M:%%S', create_time, 'unixepoch', 'localtime'), strategy, cl_ord_id FROM orders WHERE create_time >= ?", (t0,))
+    for r in cur.fetchall():
+        print("    ", r)
+    con.close()
+
+
+if __name__ == "__main__":
+    main()

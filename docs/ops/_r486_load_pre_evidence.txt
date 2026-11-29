@@ -1,0 +1,52 @@
+#486 装载前写死判据（2026-11-29 12:0x，装载动作之前）
+
+## 0. 装载前盘上实况（12:06–12:08 读）
+
+- 引擎：`30bf82a`／pid 36492（2026-11-28 18:14:31 起，至今约 17.9 h 在岗）。
+- **L0：已武装（True）**，`data/kill_switch_state.json`：
+  `by=risk_monitor:margin`／`triggered_at=2026-11-29T04:26:34.031806`／
+  reason=`realtime_risk risk_margin value=1.0000 [UNKNOWN: 数据不可达、按上限保守处理，非实测值] threshold=0.7000 level=emergency`
+  ＝#336 家族**自动重新武装**（11-28 18:30:36 运营者解除后，11-29 04:26 又被 margin 判据重新拉闸）。
+- 暂停：`risk_status.is_paused=True`／`pause_reason='Max drawdown exceeded'`（11-28 假回撤遗留）；
+  `global_state.trading.paused=True`（authority_owned，pause_authority=registered）。
+- 权益：last_known 180.93；峰值 184.54；真实回撤≈1.96%（远低于阈值）。
+- 今日（11-29）orders.db：**filled 14／cancelled 4／rejected 47**；末笔 filled `05:34:31 ARB-USDT-SWAP buy profit_lock`；
+  期间 grid／profit_lock 正常管理（L0 只挡新开仓）。skew 等其它面不属本轮判据。
+- 结论：装载前状态＝L0 武装＋暂停（都挡新开仓）；**L0 状态跨重启持久、暂停不跨重启（#286）**
+  ⇒ 重启后 L0 仍武装（预期零新开仓），暂停会消失。
+
+## 1. 本轮改动（#486，`f4b8053`）
+
+fail-closed：`AccountManager._equity_verified`＋`is_equity_verified()`；GlobalRisk 在 `equity<=0`
+分支前加闸——未可信则整 tick 跳过回撤/亏损处置＋30 s 节流 critical；
+三处「沿用 config 值」补 unverified 判词（含 `[BOOT-EQUITY-NO-ACCOUNT] capital_config`）。
+阈值/节拍/超时/资金参数零改动。
+
+## 2. 观察窗判据（装载前写死；窗＝boot 后 30 min）
+
+[1] **boot 权益**（正样本要求）：日志出现 `Updated trading.total_capital to actual USDT equity: <X>`，
+    X 与实盘（≈181）相符（±3 USDT）。若第 1/2/3 份预取有超时（`Timeout fetching account equity`），
+    逐次计数并证明**资本基准仍被成功份更新**；若出现 `[BOOT-EQUITY-NO-ACCOUNT] capital_config`
+    （＝三份全失败），则本轮**不得记通过**，只记「fail-closed 生效样本」（见 [2]）。
+
+[2] **fail-closed 行为**（#486 核心；只可为零样本或正向豁免样本，不可为负）：
+    - 窗内 `Max drawdown exceeded`／`TIER 3`／`equity unverified` 处置**必须为 0**（真实回撤≈2%，无合法触发）。
+    - 若 [1] 走了 unverified 分支：窗内**不得有任何 GlobalRisk 发起的平仓/减仓**（orders.db 新 sell/buy 的
+      strategy/reject_reason 链回溯到 global_risk 的条数＝0），且 `is_equity_verified` 在首份真实读数后为 True。
+    - 正样本前置：先证尺子能命中——`is_equity_verified()` 的 False→True 时序必须在日志可读（首次
+      `Updated trading.total_capital` 前无处置、后置 True）。
+
+[3] **事故复现面**：`Capital updated: 52.00 -> 52.00` **不得再出现**；若出现任何 `Capital updated: <X> -> <Y>`
+    行，X 必须≈实盘权益（≠52.00 种子）。`trading.paused` boot 后预期 False（#286 暂停不跨重启，
+    L0 仍武装挡新开仓）——如 boot 后立刻又被暂停，必须归因（不得当作 #486 失败或成功）。
+
+[4] **无回归对照**：6/6 策略 RUNNING（记秒数）；`database is locked` 0；`Failed to persist audit chain` 0；
+    boot 停摆行计数＋总秒（基线 r106 3 起 6.38 s／r105 2 起 5.11 s，帧归因按函数名链）；
+    窗内 orders.db 只允许本引擎 `clOrdId` 前缀 okxqt 的委托；`[BOOT-EQUITY-NO-ACCOUNT]` 若 0，
+    必须同时报「本轮三份预取是否超时」——超时数 0 才能读成「不需要该判词」。
+
+## 3. 判定纪律
+
+- 每判据三态：通过／部分／0 样本／判红（打红＝回滚讨论）。0 样本≠通过。
+- L0 若在窗内被解除，只记外部事件（非本会话动作），不据此判任何判据。
+- 窗内如发生任何真实平仓，先查归因（global_risk or strategy），再谈判据。

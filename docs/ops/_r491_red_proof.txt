@@ -1,0 +1,69 @@
+#491 改前红证（r108，11-29 13:17–13:18）
+=========================================
+工作树：../_r491red（git worktree add -f HEAD，HEAD = cc9c3fe，生产码与 HEAD 逐字节相同）
+测试文件：tests/unit/test_r108_seed_not_verified_491.py
+  md5 双向一致：b2196ea0aae20aba9ecfdd1a78960482（草稿 == worktree == 主树）
+
+新增 5 条用例，在**未修**的生产码上预期 3 红 2 绿：
+  红 1) test_491_seed_estimate_does_not_mark_verified
+        —— 账户读为空+空持仓 ⇒ 估算兜底种子 52.00 后 `_equity_verified` 被置 True（#486 闸门前提被抹掉）
+  红 2) test_491_seed_estimate_is_not_fed_to_equity_monitor
+        —— 同一值 feed() 进 EquityMonitor（12:10:53 假提现 71.26% 的机制）
+  红 3) test_491_zero_equity_payload_does_not_verify
+        —— 载荷真但 totalEq=0：解析后仍回落种子，同样不许升格
+  绿（边界钉，改前即绿且改后必须仍绿）
+  绿 1) test_491_real_read_marks_verified_and_feeds —— 真读数（totalEq>0）照旧升格并喂入
+  绿 2) test_491_partial_real_equity_still_verified —— 零保证金的部分真读数仍算真
+反例纪律：「3 红」必须逐条命中上述断言（不得是 ImportError/AttributeError 形状的红）。
+
+------ pytest 原始输出（worktree 内运行，2026-11-29 13:18，../_r491red/_r491_red_raw.txt）------
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r491red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 5 items
+
+tests\unit\test_r108_seed_not_verified_491.py FFF..                      [100%]
+
+================================== FAILURES ===================================
+________________ test_491_seed_estimate_does_not_mark_verified ________________
+tests\unit\test_r108_seed_not_verified_491.py:77: in test_491_seed_estimate_does_not_mark_verified
+    assert mgr.is_equity_verified() is False, \
+E   AssertionError: #491：种子 52.00 沿估算兜底把 _equity_verified 置 True，#486 guard 被绕过
+E   assert True is False
+E    +  where True = is_equity_verified()
+E    +    where is_equity_verified = <core.account_manager.AccountManager object at 0x00000237D4C3E900>.is_equity_verified
+---------------------------- Captured stderr call -----------------------------
+2026-11-29 13:18:43.821 | DEBUG    | core.account_manager:_update_account_status:176 - Account updated: margin=0.00, PnL=0.00, leverage=0.00x, net_exposure=0.00
+_____________ test_491_seed_estimate_is_not_fed_to_equity_monitor _____________
+tests\unit\test_r108_seed_not_verified_491.py:87: in test_491_seed_estimate_is_not_fed_to_equity_monitor
+    assert mon.feeds == [], f"#491：种子进了 EquityMonitor（{mon.feeds}）——假提现/假基线重锚"
+E   AssertionError: #491：种子进了 EquityMonitor（[{'equity': 52.0, 'available': 52.0, 'margin': 0.0, 'upl': 0.0}]）——假提现/假基线重锚
+E   assert [{'equity': 5..., 'upl': 0.0}] == []
+E     
+E     Left contains one more item: {'equity': 52.0, 'available': 52.0, 'margin': 0.0, 'upl': 0.0}
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-11-29 13:18:44.073 | DEBUG    | core.account_manager:_update_account_status:176 - Account updated: margin=0.00, PnL=0.00, leverage=0.00x, net_exposure=0.00
+________________ test_491_zero_equity_payload_does_not_verify _________________
+tests\unit\test_r108_seed_not_verified_491.py:95: in test_491_zero_equity_payload_does_not_verify
+    assert mgr.is_equity_verified() is False
+E   assert True is False
+E    +  where True = is_equity_verified()
+E    +    where is_equity_verified = <core.account_manager.AccountManager object at 0x00000237E49F76B0>.is_equity_verified
+---------------------------- Captured stderr call -----------------------------
+2026-11-29 13:18:44.078 | DEBUG    | core.account_manager:_update_account_status:176 - Account updated: margin=0.00, PnL=0.00, leverage=0.00x, net_exposure=0.00
+=========================== short test summary info ============================
+FAILED tests/unit/test_r108_seed_not_verified_491.py::test_491_seed_estimate_does_not_mark_verified
+FAILED tests/unit/test_r108_seed_not_verified_491.py::test_491_seed_estimate_is_not_fed_to_equity_monitor
+FAILED tests/unit/test_r108_seed_not_verified_491.py::test_491_zero_equity_payload_does_not_verify
+========================= 3 failed, 2 passed in 1.31s =========================
+
+------ 改后（生产树 348eefc + 同文件）------
+5 passed（test_r108_seed_not_verified_491.py）
+相邻回归：#486 文件 9 passed、#341 相关 34 passed，邻域 7 文件 100 passed

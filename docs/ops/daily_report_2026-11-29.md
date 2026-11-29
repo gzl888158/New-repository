@@ -112,3 +112,38 @@ worker pid=**39316**、`dirty_py=[]`（dirty_count=4 全为 docs/未跟踪件）
 盘上仍 `00a3f3c`／pid 39316／paused＋L0 双闸在位、零新单；装载 r108 须运营者确认（重启动作）。
 **队列**：#491（含 -b 分项）＞ #490 装载待确认（代码已在库）＞ #480 ＞ #482 ＞ #483 ＞ #484 ＞ #485 ＞ #488 ＞ #489 ＞
 #487 ＞ #492 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ …（#490 代码件已交付，装载窗另开）。
+
+## 三、r108-b：#491 种子不得升格已验证或喂入 EquityMonitor（代码 `348eefc`，背书 7928／0／843.35 s，未装载）
+
+### 3.1 缺陷与修法
+
+- §2.4 调查的落地：`_update_account_status` 两处单行谓词追加 `safe_float((account_info or {}).get("totalEq")) > 0`——
+  ①`_equity_verified = True` 只认**原始载荷**真读数（种子沿 `_estimate_account_from_positions` 兜底进来也不许升格）；
+  ②`equity_monitor.feed(...)` 喂入门同样只看原始载荷（堵住 12:10:53 假提现 71.26%／12:12:22 假充值 247.95% 的机制）。
+- 纯收紧：`_estimate_account_from_positions` 本体、阈值／节拍／资金参数一字未动；`update_total_capital`（休眠 API、
+  生产调用点 0）行为未改；`CapitalManager` 两分母拆 **#491-b**（待签字，本轮不碰）。
+
+### 3.2 改前红证（worktree `../_r491red`@`cc9c3fe`）
+
+测试 `tests/unit/test_r108_seed_not_verified_491.py`（md5 双向 SAME `b2196ea0…`）⇒ **3 failed／2 passed**：
+①种子估算后 `is_equity_verified()` 仍 True（`assert True is False`）；②种子被 `feed()` 进 EquityMonitor；
+③载荷真但 totalEq=0 仍升格。2 绿＝边界钉子（真读数照旧升格并喂入／零保证金的部分真读数仍算真）。
+原件 `docs/ops/_r491_red_proof.txt`。
+
+### 3.3 绿与门禁
+
+新文件 5 passed＋#486 文件 9＋#341 相关 34＝48；邻域 7 文件 100 passed。门禁 blocking_rest 8/8、
+complexity 257285 净 0、dependency 0 环、init_residue 0。
+
+### 3.4 背书与三件套
+
+`_regression_20261129_131941.txt`＝**7928 passed／0 failed／843.35 s（0:14:03）**，增量 5＝本轮新用例数逐条对上；
+本窗一次即清、无环境性红。三件套：guard CLEAN rc=0（起点 13:19:41／`348eefc`／file_count 1203）；
+`git ls-files '*.py'` 1202 件、晚于 STAMP 0；`git diff 348eefc..HEAD` 空。
+
+### 3.5 现状与队列
+
+盘上仍 `00a3f3c`／pid 39316／paused＋L0 双闸在位、零新单；r108 两件代码（`daea703` #490、`348eefc` #491）均**未装载**，
+重启须运营者确认。**队列**：#491-b（待签字，sizing 分母）＞ #480 ＞ #482 ＞ #483 ＞ #484 ＞ #485 ＞ #488 ＞ #489 ＞
+#487 ＞ #492 ＞ #424 ＞ #426＋#432 ＞ #399 ＞ …；装载面：`daea703`＋`348eefc` 待运营者一次重启。
+**诚实边界**：guard 的行为实证仍靠 #486 红证 7F／绿 9——本次只堵「前提被种子抹掉」的旁路，不得据此记 guard 已被击中。

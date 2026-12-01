@@ -85,6 +85,7 @@ from dashboard.ops_data_routes import register_routes as register_ops_data_route
 from dashboard.adaptive_audit_routes import register_routes as register_adaptive_audit_routes
 from dashboard.regime_arbiter_routes import register_routes as register_regime_arbiter_routes
 from dashboard.static_routes import register_routes as register_static_routes
+from dashboard.orbit_routes import register_routes as register_orbit_routes
 # Re-export public API for backward compatibility
 from dashboard.dashboard_routes import (
     inject_dashboard_dependencies,
@@ -140,6 +141,8 @@ register_ops_data_routes(app)
 register_adaptive_audit_routes(app)
 register_regime_arbiter_routes(app)
 register_static_routes(app)
+# OKX 星球（Orbit）只读采集：/api/orbit/profile、/api/orbit/feed
+register_orbit_routes(app)
 
 # ============================================================
 # 生产级安全头（CSP, X-Content-Type-Options, X-Frame-Options 等）

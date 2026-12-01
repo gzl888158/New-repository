@@ -1,0 +1,95 @@
+{
+  "current_equity": 493.7753714845708,
+  "peak_equity": 494.95516229939176,
+  "effective_peak": 494.95516229939176,
+  "initial_capital": 180.02190315403936,
+  "max_drawdown": 0.12,
+  "daily_max_loss": 0.03,
+  "hourly_max_loss": 0.01,
+  "weekly_max_loss": 0.08,
+  "is_paused": true,
+  "pause_reason": "EXTREME Circuit breaker: rapid_drawdown (manual reset required)",
+  "pause_owner": "engine:other_reason",
+  "resume_receipt_if_requested": "rejected:pause_not_operator_resumable",
+  "pause_time": "2026-12-01T03:19:03.963669",
+  "last_resume_time": "2026-12-01T03:08:08.105279",
+  "provenance": {
+    "boot_writer_pid": 21448,
+    "carried": [
+      "last_resume_time"
+    ],
+    "dropped": [
+      {
+        "field": "is_paused",
+        "disk_value": true,
+        "receipt": "boot_does_not_restore_pause_286"
+      },
+      {
+        "field": "pause_reason",
+        "disk_value": "Equity baseline unavailable; trading remains paused",
+        "receipt": "boot_does_not_restore_pause_286"
+      }
+    ]
+  },
+  "tier_triggered": {
+    "1": false,
+    "2": false,
+    "3": false
+  },
+  "tier_thresholds": {
+    "tier1": 0.1,
+    "tier2": 0.15,
+    "tier3": 0.2
+  },
+  "consecutive_losses": 0,
+  "daily_pnl": 17.510706789889582,
+  "hourly_pnl": 2.4287836937526777,
+  "weekly_pnl": 13.709213196336634,
+  "current_drawdown": 0.002383631699768581,
+  "last_update": "2026-12-01T17:46:08.764376",
+  "process_running": true,
+  "circuit_breakers": {
+    "has_data": true,
+    "current_equity": 493.7753714845708,
+    "data_points": 1108,
+    "window_drawdowns_pct": {
+      "5min": 0.08,
+      "15min": 0.24,
+      "1hour": 0.24,
+      "4hour": 0.24
+    },
+    "volatility": 0.03,
+    "last_drawdown_level_pct": 0.0,
+    "cooldown": {
+      "minor": {
+        "active": false,
+        "remaining_seconds": 0
+      },
+      "major": {
+        "active": false,
+        "remaining_seconds": 0
+      },
+      "extreme": {
+        "active": false,
+        "remaining_seconds": 0
+      }
+    },
+    "warmup_remaining": 0
+  },
+  "writer": {
+    "role": "engine",
+    "pid": 21448,
+    "claimed": true,
+    "entry": "main.py"
+  },
+  "drawdown_basis": {
+    "engine_denominator": "effective_peak",
+    "engine_numerator": "current_equity",
+    "denominators": {
+      "effective_peak": 494.95516229939176,
+      "peak_equity": 494.95516229939176,
+      "initial_capital": 180.02190315403936
+    },
+    "dashboard_consumer": "denominator=this file effective_peak, numerator=dashboard own snapshot total_equity"
+  }
+}

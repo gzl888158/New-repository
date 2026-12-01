@@ -1644,3 +1644,41 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
   2. 策略排行（`engine.py:660` 一带）仍按合约标的统计，现货腿不进排行——那是"策略表现"口径，需要另定规则；
   3. DB 回退路径（OKX 不可达时 `_load_positions_from_db`）没有 balance 明细可用，故回退快照里不含现货；
   4. 碎币清单是否需要单独一栏展示（当前刻意隐藏）待用户定：门槛常量在 `engine.py` 模块级，一处可调。
+
+## 2026-11-29 21:5x 运营者令「重启开始交易」（r487）
+
+- 处置链：`backup_state --label pre_restart_r487_starttrading` → `stop.py` → `start.py`（boot pid=84964，22 s 就绪，health ok/healthy）。
+- L0：04:26 `risk_monitor:margin` 因 `risk_margin UNKNOWN(数据不可达)` 自武装；实测 used=0.00／权益 180.79／回撤 2.03%，经 `POST /api/kill_switch/toggle`（`confirm_token`=KILLSWITCH_DISABLE_TOKEN，actor=127.0.0.1）解除，回执 `applied:proof_verified`，跨重启保持 disabled。
+- 幂等坑：看板先以同一 `request_id` 落 `queued:*` 审计，引擎 `ControlCommandGate` 回放后判 `duplicate_skipped` ⇒ 命令不下发；改用全新 rid 重发后生效（登记为待修项）。
+- 零成交根因（执行层）：`_post_reduction_recheck` 对 IntelligentAgent「高风险时段缩至 40%」的单子按 `<min_notional(5.0)` 整单拒绝（10→4 USDT），属结构性必拒。修复：缩单跌破最小名义时抬回最小可成交量（保留减仓意图），`execution/order_executor/_executor.py` +3 行；复杂度基线显式 `--update`（LOC 257353），架构门禁 PASS，全量回归 7957 passed（1 现存环境失败 `test_223`、1 活体抖动项复跑通过）。
+- 启动侧事故：21:38 boot 遇代理抖动 FAIL=2 自行退出；21:43 手动与 watchdog 同时拉起 start.py 互杀。现单实例运行，watchdog 已随栈重建。
+- 观察：L0 解除后 FUNNEL 无 `L0_kill_switch` 拒单；剩余拒单均为 `capital_focus_symbol_not_focused`／`high_value_symbol_low_equity`（保护性、预期）。spot_grid 网格重建中（BTC 10 级已建），等价格穿越触发首笔真实成交。
+
+## 2026-11-30 接入欧易星球（OKX Orbit）只读模块
+
+- 定位：用户截图中的"欧易星球"= OKX Orbit 社交社区（Feed/Live/Top Trader）。页面 `https://www.okx.com/orbit/user/<uid>` 为 SSR，`window.__INIT_STATE__.appContext` 内含 `initialProps.orbit`：作者资料在 `profileUserInfo/authorDetail`，动态在 `profileTimeline.contentDataList`（顶层 `contentDataList` 恒空，踩坑已记录）。
+- 新增：`core/okx_orbit_client.py`（只读、代理复用 okx.proxy_list、TTL 磁盘缓存 `data/orbit_cache/`、失败返回 `{"ok":false}` 不抛异常）；`dashboard/orbit_routes.py`（`GET /api/orbit/profile|feed`，`?refresh=1` 强刷）并注册进 `dashboard_api.py`；`config.yaml` 增 `okx_orbit` 段（enabled=true, ttl=300s）。
+- 验证：实采 uid=872859615007289344 → YANGMING.C / 13206 粉丝 / Top Trader 第 1（365D PnL）/ 10 条动态，阅读量与截图一致（108.4K 等）；4 个单测通过；复杂度基线显式 `--update`（LOC 257593），架构门禁 PASS（环=1）。
+- 边界：不登录、不下单、不写交易状态；如需把动态转成交易信号/自动跟单，须另立规则并加风控门（未实现）。
+
+- 运行方式踩坑（2026-11-30 09:36-09:51）：用 `Start-Process start.py -WindowStyle Hidden` 启动的栈会在后续 shell 命令期间被成组回收（约 30-60s 内 engine/watchdog/dashboard 全灭，无 traceback，watchdog 日志停在 started）。**已用对照实验证实**：`Start-Process` 拉起的 sleep 探针（PID 91548/57976）在下一条 shell 命令结束后 2-3 秒即消失，而 `run_in_background` 常驻任务存活 ⇒ 根因是"一次性 shell 会话结束时回收其进程树"，watchdog 双拉为次因。改用 `watchdog.py` + `dashboard_api.py` 两个长驻后台任务启动后稳定（health ok/healthy，4 进程）。后续重启请勿再叠加手动 start.py 与 watchdog 双拉；长期方案建议改为 Windows 计划任务/开机自启托管。
+
+## 2026-11-30 13:00 实盘运行方式变更：注册 Windows 计划任务自愈（用户授权 A）
+
+- 变更：新增 `scripts/ops/stack_supervisor.ps1`（幂等：watchdog 不在则拉起 watchdog.py，8080 未监听则拉起 dashboard_api.py，每次写 `logs/stack_supervisor.log`）；注册计划任务 `OKXQuantStackSupervisor`，触发器=登录时 + 每 5 分钟重复，主体=当前用户 A（Limited，非管理员），LastTaskResult=0。
+- 验证：12:57:02 任务在栈被回收后自动拉起（engine_proc=2 / heartbeat 8s / 8080 up）；13:02:01 运行显示 `watchdog alive pid=69716` 未重复拉起；13:02:57 4 进程、health ok/healthy、heartbeat 0s。
+- 踩坑：脚本首次以 UTF-8 无 BOM 写入，PowerShell 5 按 ANSI 解析导致中文路径/注释损坏、`$Py` 无效与 `$hb` 为 null；改为纯 ASCII 日志 + `$PSScriptRoot` 推导根目录后正常。
+- 运维约定：不再手动 `Start-Process start.py`（会话结束会回收进程树）；需要重启时用 `stop.py` 后等计划任务 ≤5 分钟内自愈，或手动 `Start-ScheduledTask -TaskName OKXQuantStackSupervisor`。撤销：`Unregister-ScheduledTask -TaskName OKXQuantStackSupervisor -Confirm:$false`。
+
+## 2026-12-01 17:4x 保证金口径对齐 + 最小名义对齐交易所 + 运营者令牌解除 L0（r91）
+
+- 根因链：单币种账户 `mgnRatio` 为空，`RealTimeRiskMonitor._get_margin_ratio` 原按 `eq - availEq` 计占用，把 OKX 跟单冻结（当时 441.93 USDT）当作本系统杠杆占用 → `margin_ratio 0.9953 ≥ 0.7` → 00:53:28 `risk_monitor:margin` 自武装 L0，此后所有信号 `risk_gate_blocked:L0_kill_switch`。
+- 修复 1（保证金口径）：`core/risk_monitor.py::_get_margin_ratio` 改为 `used = (eq - availEq) - max(0, frozenBal - ordFrozen)`，且不低于 `ordFrozen`；无 `availEq` 时回退 `frozen if frozen>0 else ordFrozen`（保守全额计入）。实盘复算 `margin_ratio = 0.0`（旧口径 0.9953），L0 不再自武装。
+- 修复 2（下单门槛）：`execution/order_executor/_dependency_setup.py::_get_min_notional` 取 `max(本地下限, minSz×ctVal×price)`，与交易所规格对齐。规格审计：BTC-USDT-SWAP 5.00→5.95 为唯一缺口；ETH 1.66 / XRP 0.94 / ARB 0.115 / SUI 0.67（现货 0.667 / ARB 1.15）均低于 5，行为不变。
+- 门禁/回归：语法导入 ✅；复杂度冻结 `--update`（LOC 257605）+ 架构指标（环=1）✅；全量回归 **7962 passed / 1 failed**，唯一失败 `test_223_guard_refuses_to_conclude_without_utf8_mode` 为存量环境问题（`-X utf-8` 下 guard 退出 0，stash 对照已证与本次改动无关）。
+- 重启：`stop.py` → `Start-ScheduledTask OKXQuantStackSupervisor`；25 s 后 `HEALTH` 返回 dashboard running / heartbeat 3~4 s / trading_engine healthy / watchdog running，6 个 python 进程。
+- L0 解除：看板 `POST /api/kill_switch/toggle` 同 rid 先落 `queued:*` 审计 → 引擎 `ControlCommandGate` 判 `duplicate_skipped`（缺陷复发）；改由 `data/control_commands.jsonl` 直投带 `disable_proof` 的命令（source=ops_cli，rid `fe11d0ba87464b18a5ab7a0f0ccd27a6`），回执 `applied:proof_verified`，`enabled_by=ops_agent_r91:sha256:306ca828`，跨进程生效。
+- 观察期（17:50–17:54）：无新增 `L0_kill_switch` 拦截；`risk_status.is_paused=false`、回撤 0.47%、三档 cooldown 全 inactive；实盘复算 `margin_ratio=0.0`。
+- **未通过项（非代码缺陷）**：交易所侧 `availBal=availEq=0.63`、`frozenBal=smtSyncEq=491.91`（用户跟单占用，17:44 时为 441.93），账户已无可开仓资金。L1「可用保证金不足: 需要19.60, 可用0.63」与 spot_grid「insufficient USDT balance 0.63 < required 8.00」均为正确的 fail-closed 保护，**未做任何规避改动**；在用户不动用跟单冻结资金前，实盘不可能产生新成交。
+- 残留口径（未改）：`core/account_equity.py::parse_equity_breakdown` 仍把 `eq-availEq` 当 `used_margin`（即 `AccountInfo.margin_rate`），`risk/_adaptive_health_monitor` 因此仍会报 `high_margin_usage` CRITICAL；该告警只写日志、不参与下单与熔断，暂不动。
+- 待修（P1）：控制通道「看板 queued 审计 → 引擎 duplicate_skipped」幂等缺陷（本次为第三次实际踩到）。

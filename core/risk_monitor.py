@@ -1048,10 +1048,10 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
         OKX 单币种 USDT 合约账户的 account/balance 顶层 `mgnRatio` 字段为空
         （该字段仅跨币种/组合保证金模式启用，单币种账户返回空字符串），
         直接读取会误判为未知 → fail-closed 误触发 EMERGENCY。
-        改用 per-currency details 字段计算占用率，口径与
-        okx_client._parse_account_info 完全一致：
-            used_margin = eq - availEq（可用保证金扣除法，主口径）
-                          回退 frozenBal，且不低于 ordFrozen
+        改用 per-currency details，对齐 OKX「保证金」语义：
+            eq - availEq = 持仓保证金 + frozenBal；剔除 OKX 跟单/网格/理财等
+            非本系统冻结（不构成爆仓风险，且本就不可用于开仓，交易所会拒单）：
+            used_margin = (eq - availEq) - (frozenBal - ordFrozen)，不低于 ordFrozen
             margin_ratio = used_margin / eq
         查询失败/权益未知/字段缺失返回 None（未知），按 fail-closed 保守处理。
         """
@@ -1071,11 +1071,9 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
                 frozen = self._to_float(detail.get("frozenBal"))
                 ord_frozen = self._to_float(detail.get("ordFrozen"))
                 if equity > 0 and avail_eq > 0:
-                    calc_used_margin = equity - avail_eq
-                elif frozen > 0:
-                    calc_used_margin = frozen
+                    calc_used_margin = max(0.0, equity - avail_eq - max(0.0, frozen - ord_frozen))
                 else:
-                    calc_used_margin = 0.0
+                    calc_used_margin = frozen if frozen > 0 else ord_frozen
                 used_margin = max(calc_used_margin, ord_frozen)
                 break
             if equity <= 0:

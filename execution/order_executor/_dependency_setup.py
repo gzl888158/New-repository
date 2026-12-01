@@ -229,11 +229,23 @@ class DependencySetupMixin:
                 # 每笔交易占用不超过总资金的 25%（小资金场景放宽）
                 max_per_trade = total_eq * 0.25
                 # 但不低于 5 USDT（全链路统一开仓下限）
-                return max(min(min_notional, max_per_trade), 5.0)
-
-            return max(min_notional, 5.0)  # 统一 5.0 下限
+                local_floor = max(min(min_notional, max_per_trade), 5.0)
+            else:
+                local_floor = max(min_notional, 5.0)  # 统一 5.0 下限
+            # 与欧易最小下单量对齐：minSz 换算的名义可能高于本地下限（如 BTC-USDT-SWAP≈5.95）
+            info = self.okx_client.get_instrument_info(symbol) or {}
+            min_sz = self._to_float_safe(info.get("minSz"))
+            ct_val = self._to_float_safe(info.get("ctVal")) if info.get("instType") == "SWAP" else 1.0
+            return max(local_floor, min_sz * ct_val * (price or 0.0))
         except Exception:
             return 5.0  # 统一 5.0 下限
+
+    @staticmethod
+    def _to_float_safe(value: Any, default: float = 0.0) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
 
     def set_profit_optimizer(self, profit_optimizer: ProfitOptimizer):
         self._profit_optimizer = profit_optimizer

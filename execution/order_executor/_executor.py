@@ -1020,9 +1020,13 @@ class OrderExecutor(
         _reduced_contracts = await asyncio.to_thread(self._round_quantity_to_lot_checked, symbol, quantity, False)
         _min_notional = await asyncio.to_thread(self._get_min_notional, symbol, price, strategy_name)
         if _reduced_contracts <= 0 or (quantity * price) < _min_notional:
+            # r487：缩单跌破最小名义 → 抬回最小可成交量（原单已过 min_notional 校验），否则高风险时段按 40% 缩仓必然拒单
+            _reduced_contracts = await asyncio.to_thread(self._round_quantity_to_lot_checked, symbol, (_min_notional / price) if price > 0 else 0.0, True)
+        new_quantity = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, _reduced_contracts) if _reduced_contracts > 0 else 0.0
+        if _reduced_contracts <= 0 or new_quantity <= 0 or (new_quantity * price) < _min_notional:
             logger.warning(
-                f"Post-reduction recheck rejected {symbol}: qty={quantity:.6f} "
-                f"contracts={_reduced_contracts} notional={quantity * price:.2f} "
+                f"Post-reduction recheck rejected {symbol}: qty={new_quantity:.6f} "
+                f"contracts={_reduced_contracts} notional={new_quantity * price:.2f} "
                 f"min_notional={_min_notional:.2f} (strategy={strategy_name})"
             )
             if order_id:
@@ -1030,7 +1034,6 @@ class OrderExecutor(
             self._persist_order_rejected(order_data)
             await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
             return None
-        new_quantity = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, _reduced_contracts)
         order_data["quantity"] = new_quantity
         return new_quantity
 

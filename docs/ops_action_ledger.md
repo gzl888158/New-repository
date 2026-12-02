@@ -1687,7 +1687,7 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 
 - 新增 `core/okx_copy_client.py`（只读）：白名单 6 个 copytrading GET（带单员榜单/公开当前持仓/公开历史带单/周收益/我的跟随/我的跟单持仓），越界路径抛 `okx_copy_read_only_violation`；TTL 磁盘缓存 `data/copy_cache/`，失败回退 stale，不向上抛异常。
 - 自动分析口径：周收益按 beginTs 升序复利 → 累计收益/最大回撤/波动/正收益周占比；历史带单 → 胜率/总盈亏/单笔极值；持仓 → 多空计数、保证金合计、`upl_to_margin_pct`、`gross_notional_usdt`、最大杠杆。事实性标记：`max_drawdown_over_30pct`、`closed_trades_below_20`、`leverage_at_least_20x`、`more_than_10_open_positions`、`open_book_loss_over_10pct_of_margin`、`winner_only_closure_bias`、`directional_concentration_long/short`。
-- 路由（看板 Bearer 鉴权）：`GET /api/copy/leaders`、`/api/copy/leader?code=<uniqueCode>`、`/api/copy/my`；`config.yaml` 增 `okx_copy` 段。边界：只读，不下单/不平仓/不自动跟单。
+- 路由（看板 Bearer 鉴权）：`GET /api/copy/leaders`、`/api/copy/leader?code=<uniqueCode>`、`/api/copy/my`；`config.yaml` 增 `okx_copy` 段。看板新增「策略跟单」tab（Ctrl+8）：我的跟单 + 带单员体检（持仓/浮亏/胜率/风险标记）+ 榜单，纯只读。边界：只读，不下单/不平仓/不自动跟单。
 - 实测（08:44–08:55）：
   - 跟随对象「想挣300W」（uniqueCode 886933533615552724）：copyTotalAmt=0、upl 约 -4.6、我的跟单持仓 0。
   - 该带单员：100 个未平仓（98 多/2 空），保证金 2987.48 U，浮亏 -592.18 U（-19.82%），总名义 79,359 U，40 个仓位 ≥50x、最大 100x；已平仓 50 笔胜率 98%、均值 +448.34%；近 12 周复利 +687.48%、周波动 43.64%。

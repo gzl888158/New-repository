@@ -610,6 +610,7 @@
                 <span class="tab-btn" data-tab="strategy"><span class="tab-icon">📈</span>策略分析</span>
                 <span class="tab-btn" data-tab="capital"><span class="tab-icon">💰</span>资金效率</span>
                 <span class="tab-btn" data-tab="market"><span class="tab-icon">🌐</span>市场数据</span>
+                <span class="tab-btn" data-tab="copy"><span class="tab-icon">🤝</span>策略跟单</span>
             </div>
             <div class="sidebar-group">
                 <div class="sidebar-group-title">审计</div>
@@ -818,6 +819,60 @@
             <div class="panel">
                 <div class="panel-header"><span class="panel-title">订单簿流动性</span></div>
                 <div class="panel-body"><canvas id="liquidityChart"></canvas></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 8: 策略跟单（只读） -->
+    <div class="tab-content" id="tab-copy">
+        <div class="grid-rows-2">
+            <div class="grid-2-1">
+                <div class="panel">
+                    <div class="panel-header">
+                        <span class="panel-title">🤝 我的跟单</span>
+                        <span class="panel-badge blue" id="copyMyBadge">--</span>
+                    </div>
+                    <div class="panel-body">
+                        <div class="stats-grid" id="copyMyStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                        <div class="table-wrapper" style="margin-top:8px; max-height:180px;">
+                            <table class="data-table">
+                                <thead><tr><th>带单员</th><th>跟单金额</th><th>累计盈亏</th><th>今日</th><th>浮盈</th><th>分润</th></tr></thead>
+                                <tbody id="copyMyTable"><tr><td colspan="6" class="empty-state">加载中…</td></tr></tbody>
+                            </table>
+                        </div>
+                        <div class="query-note">只读数据：来自 OKX copytrading 私有只读接口，不会下单或平仓。</div>
+                    </div>
+                </div>
+                <div class="panel">
+                    <div class="panel-header"><span class="panel-title">🩺 带单员体检</span><span class="panel-badge" id="copyLeaderBadge">--</span></div>
+                    <div class="panel-body">
+                        <div class="query-controls" style="margin-bottom:8px;">
+                            <input class="query-input symbol" id="copyCodeInput" placeholder="uniqueCode e.g. 886933533615552724">
+                            <button class="top-btn primary" onclick="loadCopyLeader()">体检</button>
+                            <button class="top-btn" onclick="loadCopyTab()">刷新</button>
+                        </div>
+                        <div class="stats-grid cols-3" id="copyLeaderStats"><div class="empty-state" style="grid-column:1/-1;">输入 uniqueCode 后点击体检</div></div>
+                        <div id="copyLeaderFlags" style="margin-top:8px;"></div>
+                        <div class="table-wrapper" style="margin-top:8px; max-height:220px;">
+                            <table class="data-table">
+                                <thead><tr><th>币种</th><th>方向</th><th>杠杆</th><th>保证金</th><th>浮盈</th><th>浮盈%</th></tr></thead>
+                                <tbody id="copyLeaderPositions"><tr><td colspan="6" class="empty-state">--</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="panel-header"><span class="panel-title">🏆 带单员榜单（按累计收益）</span><span class="panel-badge cyan" id="copyLeaderListBadge">--</span></div>
+                <div class="panel-body">
+                    <div class="table-wrapper" style="max-height:420px;">
+                        <table class="data-table">
+                            <thead><tr><th>#</th><th>昵称</th><th>累计收益</th><th>峰值</th><th>距峰值回撤</th><th>跟单人数</th><th>带单天数</th></tr></thead>
+                            <tbody id="copyLeadersTable"><tr><td colspan="7" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">榜单接口不返回 uniqueCode；体检请从「我的跟单」或欧易页面复制 uniqueCode。</div>
+                </div>
             </div>
         </div>
     </div>
@@ -1255,6 +1310,10 @@ function switchTab(tab) {
     if (tab === 'rejections') {
         loadRejectionStats();
     }
+    // 策略跟单 tab：切过去时加载我的跟单 + 榜单（有缓存代码则自动体检）
+    if (tab === 'copy') {
+        loadCopyTab();
+    }
 }
 
 // ─── Refresh Control ───
@@ -1332,6 +1391,139 @@ function fmtAge(sec) {
     const hr = Math.floor(min / 60);
     if (hr < 24) return `${hr}小时${min % 60}分前`;
     return `${Math.floor(hr / 24)}天前`;
+}
+
+// ─── 策略跟单（只读体检） ───
+function escCopy(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
+}
+function copyStat(label, value, sub, color) {
+    const style = color ? ` style="color:var(--${color})"` : '';
+    return `<div class="stat-card"><div class="stat-label">${label}</div>` +
+        `<div class="stat-value"${style}>${value}</div>` +
+        (sub ? `<div class="stat-sub">${sub}</div>` : '') + `</div>`;
+}
+function loadCopyTab() {
+    loadCopyMy();
+    loadCopyLeaders();
+    const input = document.getElementById('copyCodeInput');
+    const saved = localStorage.getItem('copyLeaderCode');
+    if (input && !input.value && saved) input.value = saved;
+    if (input && input.value.trim()) loadCopyLeader();
+}
+async function loadCopyMy() {
+    const statsEl = document.getElementById('copyMyStats');
+    const tbody = document.getElementById('copyMyTable');
+    const badge = document.getElementById('copyMyBadge');
+    const data = await fetchAPI('/api/copy/my');
+    if (!data || data.ok === false) {
+        badge.textContent = '不可用';
+        statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(data && data.error || '加载失败')}</div>`;
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">--</td></tr>';
+        return;
+    }
+    const follows = data.follows || [];
+    const ps = data.position_summary || {};
+    badge.textContent = `跟随 ${follows.length} · 持仓 ${ps.count || 0}`;
+    statsEl.innerHTML = [
+        copyStat('跟随带单员', follows.length),
+        copyStat('跟单持仓', ps.count || 0, `名义 $${(ps.gross_notional_usdt || 0).toFixed(2)}`),
+        copyStat('跟单浮盈', `$${(ps.total_upl || 0).toFixed(2)}`,
+            `保证金 $${(ps.total_margin_usdt || 0).toFixed(2)}`,
+            (ps.total_upl || 0) >= 0 ? 'green' : 'red'),
+    ].join('');
+    tbody.innerHTML = follows.length ? follows.map(f => `
+        <tr onclick="selectCopyLeader('${escCopy(f.unique_code)}')" style="cursor:pointer;" title="点击体检">
+            <td>${escCopy(f.nickname)}</td>
+            <td>$${(f.copy_total_amt || 0).toFixed(2)}</td>
+            <td style="color:var(--${(f.copy_total_pnl || 0) >= 0 ? 'green' : 'red'})">$${(f.copy_total_pnl || 0).toFixed(2)}</td>
+            <td style="color:var(--${(f.today_pnl || 0) >= 0 ? 'green' : 'red'})">$${(f.today_pnl || 0).toFixed(2)}</td>
+            <td style="color:var(--${(f.upl || 0) >= 0 ? 'green' : 'red'})">$${(f.upl || 0).toFixed(2)}</td>
+            <td>${((f.profit_sharing_ratio || 0) * 100).toFixed(0)}%</td>
+        </tr>`).join('') : '<tr><td colspan="6" class="empty-state">暂无跟单关系</td></tr>';
+}
+function selectCopyLeader(code) {
+    const input = document.getElementById('copyCodeInput');
+    if (input && code) {
+        input.value = code;
+        loadCopyLeader();
+    }
+}
+async function loadCopyLeaders() {
+    const tbody = document.getElementById('copyLeadersTable');
+    const badge = document.getElementById('copyLeaderListBadge');
+    const data = await fetchAPI('/api/copy/leaders?limit=20');
+    if (!data || data.ok === false) {
+        badge.textContent = '--';
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-state">${escCopy(data && data.error || '加载失败')}</td></tr>`;
+        return;
+    }
+    const rows = data.leaders || [];
+    badge.textContent = `${rows.length} 位`;
+    tbody.innerHTML = rows.length ? rows.map((r, i) => `
+        <tr>
+            <td>${i + 1}</td>
+            <td>${escCopy(r.nickname)}</td>
+            <td style="color:var(--${(r.pnl_ratio_pct || 0) >= 0 ? 'green' : 'red'})">${(r.pnl_ratio_pct || 0).toFixed(2)}%</td>
+            <td>${(r.peak_pnl_ratio_pct || 0).toFixed(2)}%</td>
+            <td style="color:var(--${(r.drawdown_from_peak_pct || 0) >= 30 ? 'red' : 'text-muted'})">${(r.drawdown_from_peak_pct || 0).toFixed(2)}%</td>
+            <td>${r.copy_trader_count || 0}</td>
+            <td>${r.lead_days || 0}</td>
+        </tr>`).join('') : '<tr><td colspan="7" class="empty-state">暂无数据</td></tr>';
+}
+async function loadCopyLeader() {
+    const input = document.getElementById('copyCodeInput');
+    const code = (input && input.value || '').trim();
+    const statsEl = document.getElementById('copyLeaderStats');
+    const flagsEl = document.getElementById('copyLeaderFlags');
+    const tbody = document.getElementById('copyLeaderPositions');
+    const badge = document.getElementById('copyLeaderBadge');
+    if (!code) {
+        statsEl.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">请输入 uniqueCode</div>';
+        return;
+    }
+    localStorage.setItem('copyLeaderCode', code);
+    badge.textContent = '加载中…';
+    const d = await fetchAPI(`/api/copy/leader?code=${encodeURIComponent(code)}`);
+    if (!d || d.ok === false) {
+        badge.textContent = '不可用';
+        statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(d && d.error || '查询失败')}</div>`;
+        flagsEl.innerHTML = '';
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">--</td></tr>';
+        return;
+    }
+    const ps = d.position_summary || {};
+    const hm = d.history_metrics || {};
+    const wm = d.weekly_metrics || {};
+    badge.textContent = d.source === 'live' ? '实时' : (d.source === 'cache' ? '缓存' : '过期缓存');
+    statsEl.innerHTML = [
+        copyStat('未平仓', ps.count || 0, `${ps.long_count || 0}多 / ${ps.short_count || 0}空`),
+        copyStat('浮盈亏/保证金', `${(ps.upl_to_margin_pct || 0).toFixed(2)}%`,
+            `$${(ps.total_upl || 0).toFixed(2)} / $${(ps.total_margin_usdt || 0).toFixed(2)}`,
+            (ps.upl_to_margin_pct || 0) >= 0 ? 'green' : 'red'),
+        copyStat('总名义敞口', `$${(ps.gross_notional_usdt || 0).toFixed(0)}`, `最大杠杆 ${ps.max_leverage || 0}x`),
+        copyStat('已平仓胜率', `${(hm.win_rate_pct || 0).toFixed(1)}%`,
+            `${hm.closed_trades || 0} 笔 · 均值 ${(hm.avg_pnl_ratio_pct || 0).toFixed(1)}%`),
+        copyStat('近12周收益', `${(wm.total_return_pct || 0).toFixed(1)}%`,
+            `最大回撤 ${(wm.max_drawdown_pct || 0).toFixed(1)}% · 波动 ${(wm.weekly_volatility_pct || 0).toFixed(1)}%`),
+        copyStat('单周胜率', `${(wm.positive_week_ratio_pct || 0).toFixed(0)}%`, `${wm.weeks || 0} 周样本`),
+    ].join('');
+    const flags = d.risk_flags || [];
+    flagsEl.innerHTML = flags.length
+        ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">${flags.map(f => `<span class="panel-badge red" style="font-size:11px;">${escCopy(f)}</span>`).join('')}</div>`
+        : '<span class="panel-badge green" style="font-size:11px;">无风险标记</span>';
+    const positions = (d.positions || []).slice(0, 60);
+    tbody.innerHTML = positions.length ? positions.map(p => `
+        <tr>
+            <td>${escCopy(p.inst_id)}</td>
+            <td style="color:var(--${p.side === 'long' ? 'green' : 'red'})">${escCopy(p.side)}</td>
+            <td>${(p.leverage || 0).toFixed(0)}x</td>
+            <td>$${(p.margin_usdt || 0).toFixed(2)}</td>
+            <td style="color:var(--${(p.upl || 0) >= 0 ? 'green' : 'red'})">$${(p.upl || 0).toFixed(2)}</td>
+            <td style="color:var(--${(p.upl_ratio || 0) >= 0 ? 'green' : 'red'})">${((p.upl_ratio || 0) * 100).toFixed(2)}%</td>
+        </tr>`).join('') : '<tr><td colspan="6" class="empty-state">当前无持仓</td></tr>';
 }
 
 // ─── Main Render ───
@@ -3145,6 +3337,7 @@ document.addEventListener('keydown', function(e) {
             case '5': e.preventDefault(); switchTab('capital'); break;
             case '6': e.preventDefault(); switchTab('market'); break;
             case '7': e.preventDefault(); switchTab('events'); break;
+            case '8': e.preventDefault(); switchTab('copy'); break;
             case 'e': e.preventDefault(); exportData('csv'); break;
             case 'j': e.preventDefault(); exportData('json'); break;
         }

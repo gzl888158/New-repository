@@ -1405,12 +1405,16 @@ function copyStat(label, value, sub, color) {
         `<div class="stat-value"${style}>${value}</div>` +
         (sub ? `<div class="stat-sub">${sub}</div>` : '') + `</div>`;
 }
-function loadCopyTab() {
-    loadCopyMy();
+async function loadCopyTab() {
     loadCopyLeaders();
+    const my = await loadCopyMy();
     const input = document.getElementById('copyCodeInput');
     const saved = localStorage.getItem('copyLeaderCode');
-    if (input && !input.value && saved) input.value = saved;
+    if (input && !input.value) {
+        // 优先用上次体检的代码；没有则自动带上「我的跟单」第一位，避免用户猜 uniqueCode
+        if (saved && /^\d+$/.test(saved)) input.value = saved;
+        else if (my && my.follows && my.follows.length) input.value = my.follows[0].unique_code || '';
+    }
     if (input && input.value.trim()) loadCopyLeader();
 }
 async function loadCopyMy() {
@@ -1422,7 +1426,7 @@ async function loadCopyMy() {
         badge.textContent = '不可用';
         statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(data && data.error || '加载失败')}</div>`;
         tbody.innerHTML = '<tr><td colspan="6" class="empty-state">--</td></tr>';
-        return;
+        return null;
     }
     const follows = data.follows || [];
     const ps = data.position_summary || {};
@@ -1443,6 +1447,7 @@ async function loadCopyMy() {
             <td style="color:var(--${(f.upl || 0) >= 0 ? 'green' : 'red'})">$${(f.upl || 0).toFixed(2)}</td>
             <td>${((f.profit_sharing_ratio || 0) * 100).toFixed(0)}%</td>
         </tr>`).join('') : '<tr><td colspan="6" class="empty-state">暂无跟单关系</td></tr>';
+    return data;
 }
 function selectCopyLeader(code) {
     const input = document.getElementById('copyCodeInput');
@@ -1484,12 +1489,23 @@ async function loadCopyLeader() {
         statsEl.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">请输入 uniqueCode</div>';
         return;
     }
+    if (!/^\d+$/.test(code)) {
+        badge.textContent = '需数字代码';
+        statsEl.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">uniqueCode 必须是纯数字（如 886933533615552724）。昵称不能直接体检：请点「我的跟单」里的行自动填入，或在欧易带单员主页地址中复制。</div>';
+        flagsEl.innerHTML = '';
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">--</td></tr>';
+        return;
+    }
     localStorage.setItem('copyLeaderCode', code);
     badge.textContent = '加载中…';
     const d = await fetchAPI(`/api/copy/leader?code=${encodeURIComponent(code)}`);
     if (!d || d.ok === false) {
+        const raw = (d && d.error) || '查询失败';
+        const err = raw.indexOf('59269') >= 0
+            ? '该 uniqueCode 在合约带单员中不存在（或已关闭公开持仓）。请确认复制的是欧易带单员主页地址里的数字代码。'
+            : raw;
         badge.textContent = '不可用';
-        statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(d && d.error || '查询失败')}</div>`;
+        statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(err)}</div>`;
         flagsEl.innerHTML = '';
         tbody.innerHTML = '<tr><td colspan="6" class="empty-state">--</td></tr>';
         return;

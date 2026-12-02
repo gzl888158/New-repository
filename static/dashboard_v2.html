@@ -848,8 +848,8 @@
                     <div class="panel-body">
                         <div class="query-controls" style="margin-bottom:8px;">
                             <input class="query-input symbol" id="copyCodeInput" placeholder="uniqueCode e.g. 886933533615552724">
-                            <button class="top-btn primary" onclick="loadCopyLeader()">体检</button>
-                            <button class="top-btn" onclick="loadCopyTab()">刷新</button>
+                            <button class="top-btn primary" onclick="loadCopyLeader(true)">体检</button>
+                            <button class="top-btn" onclick="loadCopyTab(true)">刷新</button>
                         </div>
                         <div class="stats-grid cols-3" id="copyLeaderStats"><div class="empty-state" style="grid-column:1/-1;">输入 uniqueCode 后点击体检</div></div>
                         <div id="copyLeaderFlags" style="margin-top:8px;"></div>
@@ -1405,23 +1405,24 @@ function copyStat(label, value, sub, color) {
         `<div class="stat-value"${style}>${value}</div>` +
         (sub ? `<div class="stat-sub">${sub}</div>` : '') + `</div>`;
 }
-async function loadCopyTab() {
-    loadCopyLeaders();
-    const my = await loadCopyMy();
+async function loadCopyTab(forceAll) {
+    loadCopyLeaders(!!forceAll);
+    // 「我的跟单」永远强制绕过服务端缓存，避免新跟随/新持仓不刷新
+    const my = await loadCopyMy(true);
     const input = document.getElementById('copyCodeInput');
     const saved = localStorage.getItem('copyLeaderCode');
     if (input && !input.value) {
         // 优先用上次体检的代码；没有则自动带上「我的跟单」第一位，避免用户猜 uniqueCode
-        if (saved && /^\d+$/.test(saved)) input.value = saved;
+        if (saved && /^[0-9A-Za-z]{6,40}$/.test(saved)) input.value = saved;
         else if (my && my.follows && my.follows.length) input.value = my.follows[0].unique_code || '';
     }
-    if (input && input.value.trim()) loadCopyLeader();
+    if (input && input.value.trim()) loadCopyLeader(!!forceAll);
 }
-async function loadCopyMy() {
+async function loadCopyMy(force) {
     const statsEl = document.getElementById('copyMyStats');
     const tbody = document.getElementById('copyMyTable');
     const badge = document.getElementById('copyMyBadge');
-    const data = await fetchAPI('/api/copy/my');
+    const data = await fetchAPI('/api/copy/my' + (force ? '?refresh=1' : ''));
     if (!data || data.ok === false) {
         badge.textContent = '不可用';
         statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(data && data.error || '加载失败')}</div>`;
@@ -1430,7 +1431,8 @@ async function loadCopyMy() {
     }
     const follows = data.follows || [];
     const ps = data.position_summary || {};
-    badge.textContent = `跟随 ${follows.length} · 持仓 ${ps.count || 0}`;
+    const stamp = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    badge.textContent = `跟随 ${follows.length} · 持仓 ${ps.count || 0} · ${stamp}`;
     statsEl.innerHTML = [
         copyStat('跟随带单员', follows.length),
         copyStat('跟单持仓', ps.count || 0, `名义 $${(ps.gross_notional_usdt || 0).toFixed(2)}`),
@@ -1453,13 +1455,13 @@ function selectCopyLeader(code) {
     const input = document.getElementById('copyCodeInput');
     if (input && code) {
         input.value = code;
-        loadCopyLeader();
+        loadCopyLeader(true);
     }
 }
-async function loadCopyLeaders() {
+async function loadCopyLeaders(force) {
     const tbody = document.getElementById('copyLeadersTable');
     const badge = document.getElementById('copyLeaderListBadge');
-    const data = await fetchAPI('/api/copy/leaders?limit=20');
+    const data = await fetchAPI('/api/copy/leaders?limit=20' + (force ? '&refresh=1' : ''));
     if (!data || data.ok === false) {
         badge.textContent = '--';
         tbody.innerHTML = `<tr><td colspan="7" class="empty-state">${escCopy(data && data.error || '加载失败')}</td></tr>`;
@@ -1478,7 +1480,7 @@ async function loadCopyLeaders() {
             <td>${r.lead_days || 0}</td>
         </tr>`).join('') : '<tr><td colspan="7" class="empty-state">暂无数据</td></tr>';
 }
-async function loadCopyLeader() {
+async function loadCopyLeader(force) {
     const input = document.getElementById('copyCodeInput');
     const code = (input && input.value || '').trim();
     const statsEl = document.getElementById('copyLeaderStats');
@@ -1489,16 +1491,16 @@ async function loadCopyLeader() {
         statsEl.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">请输入 uniqueCode</div>';
         return;
     }
-    if (!/^\d+$/.test(code)) {
-        badge.textContent = '需数字代码';
-        statsEl.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">uniqueCode 必须是纯数字（如 886933533615552724）。昵称不能直接体检：请点「我的跟单」里的行自动填入，或在欧易带单员主页地址中复制。</div>';
+    if (!/^[0-9A-Za-z]{6,40}$/.test(code)) {
+        badge.textContent = '代码不合法';
+        statsEl.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">uniqueCode 由 6–40 位字母/数字组成（如 886933533615552724 或 CEB867A1A00B6682）。昵称不能直接体检：请点「我的跟单」里的行自动填入，或在欧易带单员主页地址中复制。</div>';
         flagsEl.innerHTML = '';
         tbody.innerHTML = '<tr><td colspan="6" class="empty-state">--</td></tr>';
         return;
     }
     localStorage.setItem('copyLeaderCode', code);
     badge.textContent = '加载中…';
-    const d = await fetchAPI(`/api/copy/leader?code=${encodeURIComponent(code)}`);
+    const d = await fetchAPI(`/api/copy/leader?code=${encodeURIComponent(code)}` + (force ? '&refresh=1' : ''));
     if (!d || d.ok === false) {
         const raw = (d && d.error) || '查询失败';
         const err = raw.indexOf('59269') >= 0

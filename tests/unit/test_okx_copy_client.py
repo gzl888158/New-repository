@@ -195,3 +195,6 @@ def test_disabled_and_invalid_code(tmp_path):
 
     client = OkxCopyClient(_cfg(tmp_path), okx_client=_FakeOkx({}))
     assert client.get_leader("not-a-number")["error"] == "invalid_unique_code"
+    # 字母+数字形态的 uniqueCode 实际存在（如 CEB867A1A00B6682），必须放行
+    alnum = client.get_leader("CEB867A1A00B6682")
+    assert alnum["ok"] is True and alnum["unique_code"] == "CEB867A1A00B6682"

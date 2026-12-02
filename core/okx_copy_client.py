@@ -40,6 +40,9 @@ _READ_PATHS = frozenset({
 
 _DISCLAIMER = "只读体检：数据来自欧易公开/自查接口，不构成跟单建议，也不会产生任何下单。"
 
+# uniqueCode：纯数字或大写字母+数字两种形态都实际存在
+_UNIQUE_CODE_RE = re.compile(r"^[0-9A-Za-z]{6,40}$")
+
 
 def _f(value: Any, default: float = 0.0) -> float:
     try:
@@ -257,7 +260,9 @@ class OkxCopyClient:
         if not self.enabled:
             return {"ok": False, "error": "disabled"}
         code = str(unique_code or "").strip()
-        if not code.isdigit():
+        # uniqueCode 既可能是纯数字（886933533615552724），也可能是大写字母+数字
+        # （如 CEB867A1A00B6682）；只挡明显非法输入。
+        if not _UNIQUE_CODE_RE.match(code):
             return {"ok": False, "error": "invalid_unique_code"}
         inst_type = str(inst_type or "SWAP").upper()
         key = f"leader_{code}_{inst_type}"

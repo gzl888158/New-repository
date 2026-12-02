@@ -1682,3 +1682,17 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **未通过项（非代码缺陷）**：交易所侧 `availBal=availEq=0.63`、`frozenBal=smtSyncEq=491.91`（用户跟单占用，17:44 时为 441.93），账户已无可开仓资金。L1「可用保证金不足: 需要19.60, 可用0.63」与 spot_grid「insufficient USDT balance 0.63 < required 8.00」均为正确的 fail-closed 保护，**未做任何规避改动**；在用户不动用跟单冻结资金前，实盘不可能产生新成交。
 - 残留口径（未改）：`core/account_equity.py::parse_equity_breakdown` 仍把 `eq-availEq` 当 `used_margin`（即 `AccountInfo.margin_rate`），`risk/_adaptive_health_monitor` 因此仍会报 `high_margin_usage` CRITICAL；该告警只写日志、不参与下单与熔断，暂不动。
 - 待修（P1）：控制通道「看板 queued 审计 → 引擎 duplicate_skipped」幂等缺陷（本次为第三次实际踩到）。
+
+## 2026-12-02 08:3x–08:5x 策略跟单模块深化：只读体检 + 自动数据分析（r92）
+
+- 新增 `core/okx_copy_client.py`（只读）：白名单 6 个 copytrading GET（带单员榜单/公开当前持仓/公开历史带单/周收益/我的跟随/我的跟单持仓），越界路径抛 `okx_copy_read_only_violation`；TTL 磁盘缓存 `data/copy_cache/`，失败回退 stale，不向上抛异常。
+- 自动分析口径：周收益按 beginTs 升序复利 → 累计收益/最大回撤/波动/正收益周占比；历史带单 → 胜率/总盈亏/单笔极值；持仓 → 多空计数、保证金合计、`upl_to_margin_pct`、`gross_notional_usdt`、最大杠杆。事实性标记：`max_drawdown_over_30pct`、`closed_trades_below_20`、`leverage_at_least_20x`、`more_than_10_open_positions`、`open_book_loss_over_10pct_of_margin`、`winner_only_closure_bias`、`directional_concentration_long/short`。
+- 路由（看板 Bearer 鉴权）：`GET /api/copy/leaders`、`/api/copy/leader?code=<uniqueCode>`、`/api/copy/my`；`config.yaml` 增 `okx_copy` 段。边界：只读，不下单/不平仓/不自动跟单。
+- 实测（08:44–08:55）：
+  - 跟随对象「想挣300W」（uniqueCode 886933533615552724）：copyTotalAmt=0、upl 约 -4.6、我的跟单持仓 0。
+  - 该带单员：100 个未平仓（98 多/2 空），保证金 2987.48 U，浮亏 -592.18 U（-19.82%），总名义 79,359 U，40 个仓位 ≥50x、最大 100x；已平仓 50 笔胜率 98%、均值 +448.34%；近 12 周复利 +687.48%、周波动 43.64%。
+  - 结论：**不建议自动跟单**。`winner_only_closure_bias` 与 `directional_concentration_long` 同时命中，是"只结盈利、亏损挂着 + 单边梭哈"的典型形态；榜单 Top20 回撤中位仅 0.69%（幸存者偏差），不能作为跟单依据。
+- 门禁/回归：复杂度 `--update`（LOC 258059，+454）；架构门禁环=1；单测 8 passed；全量回归 **7970 passed / 1 failed**（唯一失败仍为存量 `test_223`，与本次改动无关）。
+- 重启：`stop.py` 干净停栈（在途单 0）→ `Start-ScheduledTask OKXQuantStackSupervisor` → engine/dashboard/watchdog 就绪，health `ok/healthy`、心跳 pid=7792。
+- L0：重启时磁盘状态为 12-02T05:47:54 `risk_monitor:margin` 的 UNKNOWN 自武装（数据瞬断，非实测高占用）；实测 `margin_ratio=0.0` 后经控制通道带 `disable_proof` 解除（rid `dcb2ec71a7e64a20837f523dfb615772`，回执 `applied:proof_verified`，`enabled_by=ops_agent_r92:sha256:306ca828`）。
+- 残留：`#368 脏工作树`为提交前状态；`high_margin_usage 99.96%` 仍出自 `account_equity` 旧口径（只写日志、不参与下单与熔断）；重启后日志无 Traceback。

@@ -2966,3 +2966,10 @@ okx_spot:
   dust_threshold_usd: 0.01
   cache_dir: data/spot
 
+okx_contract:
+  # OKX 合约模块同步（只读）：SWAP 永续 + FUTURES 交割目录、行情、持仓
+  enabled: true
+  cache_ttl_sec: 300
+  quote_ttl_sec: 30
+  cache_dir: data/contracts
+

@@ -619,6 +619,7 @@
                 <span class="tab-btn" data-tab="copy"><span class="tab-icon">🤝</span>策略跟单</span>
                 <span class="tab-btn" data-tab="tradfi"><span class="tab-icon">🏦</span>TradFi</span>
                 <span class="tab-btn" data-tab="spot"><span class="tab-icon">💰</span>现货</span>
+                <span class="tab-btn" data-tab="contracts"><span class="tab-icon">📊</span>合约</span>
             </div>
             <div class="sidebar-group">
                 <div class="sidebar-group-title">审计</div>
@@ -977,6 +978,55 @@
                         </table>
                     </div>
                     <div class="query-note">统一账户资产可能同时被合约、跟单或策略占用；“可用”才是当前可自由支配部分。</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 11: 合约模块同步（只读） -->
+    <div class="tab-content" id="tab-contracts">
+        <div class="grid-rows-2">
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">📊 永续 / 交割合约</span>
+                    <span class="panel-badge blue" id="contractsBadge">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="query-controls" style="margin-bottom:8px;">
+                        <input class="query-input symbol" id="contractSearch" placeholder="搜索合约，如 BTC-USDT-SWAP" oninput="renderContractInstruments()">
+                        <select class="query-select" id="contractType" onchange="renderContractInstruments()">
+                            <option value="">全部类型</option>
+                            <option value="SWAP">永续合约</option>
+                            <option value="FUTURES">交割合约</option>
+                        </select>
+                        <select class="query-select" id="contractCategory" onchange="renderContractInstruments()">
+                            <option value="">全部类别</option>
+                            <option value="1">加密资产</option>
+                            <option value="3">股票/ETF/指数</option>
+                            <option value="4">大宗商品</option>
+                        </select>
+                        <button class="top-btn primary" onclick="loadContractsTab(true)">立即同步</button>
+                    </div>
+                    <div class="stats-grid cols-5" id="contractSummary"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div class="table-wrapper" style="margin-top:8px; max-height:360px;">
+                        <table class="data-table">
+                            <thead><tr><th>类型</th><th>合约</th><th>类别</th><th>最新价</th><th>24h涨跌</th><th>24h量</th><th>面值</th><th>最小下单</th><th>最大杠杆</th><th>状态</th></tr></thead>
+                            <tbody id="contractTable"><tr><td colspan="10" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">同步 OKX SWAP 与 FUTURES 全部目录和行情；只读展示，<b>不加入交易池、不下单</b>。</div>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="panel-header"><span class="panel-title">📌 我的合约持仓</span><span class="panel-badge" id="contractPosBadge">--</span></div>
+                <div class="panel-body">
+                    <div class="stats-grid" id="contractPosStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div class="table-wrapper" style="margin-top:8px; max-height:260px;">
+                        <table class="data-table">
+                            <thead><tr><th>类型</th><th>合约</th><th>类别</th><th>方向</th><th>数量</th><th>开仓价</th><th>标记价</th><th>保证金</th><th>浮盈</th><th>杠杆</th><th>强平价</th></tr></thead>
+                            <tbody id="contractPosTable"><tr><td colspan="11" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1426,6 +1476,10 @@ function switchTab(tab) {
     // 现货 tab：切过去时同步目录 + 行情 + 统一账户币种资产（只读）
     if (tab === 'spot') {
         loadSpotTab();
+    }
+    // 合约 tab：切过去时同步永续/交割目录 + 行情 + 持仓（只读）
+    if (tab === 'contracts') {
+        loadContractsTab();
     }
 }
 
@@ -1906,6 +1960,120 @@ function renderSpotBalances() {
         <td>${spotNum(b.copy_sync_eq, 4)}</td>
         <td>${spotNum(b.strategy_eq, 4)}</td>
     </tr>`).join('') : '<tr><td colspan="8" class="empty-state">无符合条件的资产</td></tr>';
+}
+
+// ─── 合约模块（只读同步） ───
+let _contractInstruments = [];
+let _contractQuoteMap = {};
+
+async function loadContractsTab(force) {
+    const badge = document.getElementById('contractsBadge');
+    if (badge) badge.textContent = '同步中…';
+    const q = force ? 'refresh=1' : 'refresh=0';
+    const [inst, quotes, positions] = await Promise.all([
+        fetchAPI('/api/contracts/instruments?limit=2000&' + q),
+        fetchAPI('/api/contracts/quotes?limit=2000&sort=id&' + q),
+        fetchAPI('/api/contracts/positions?' + q),
+    ]);
+    if (!inst || inst.ok === false) {
+        if (badge) badge.textContent = '不可用';
+        document.getElementById('contractSummary').innerHTML =
+            `<div class="empty-state" style="grid-column:1/-1;">${escCopy(inst && inst.error || '同步失败')}</div>`;
+        return;
+    }
+    _contractInstruments = inst.instruments || [];
+    _contractQuoteMap = {};
+    ((quotes && quotes.quotes) || []).forEach(x => { _contractQuoteMap[x.inst_id] = x; });
+    renderContractSummary(inst, quotes, positions);
+    renderContractInstruments();
+    renderContractPositions(positions);
+    if (badge) badge.textContent = `同步于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+}
+
+function renderContractSummary(inst, quotes, positions) {
+    const typeCounts = inst.type_counts || {};
+    const up = (quotes && quotes.up) || 0;
+    const down = (quotes && quotes.down) || 0;
+    const avg = (quotes && quotes.avg_chg24h_pct) || 0;
+    const count = (positions && positions.count) || 0;
+    const longCount = (positions && positions.long_count) || 0;
+    const shortCount = (positions && positions.short_count) || 0;
+    const margin = (positions && positions.total_margin_usdt) || 0;
+    const upl = (positions && positions.total_upl) || 0;
+    document.getElementById('contractSummary').innerHTML = [
+        copyStat('合约总数', inst.count || 0,
+            Object.entries(typeCounts).map(([k, v]) => `${k} ${v}`).join(' · ')),
+        copyStat('24h 涨/跌', `${up} / ${down}`, `均值 ${avg >= 0 ? '+' : ''}${avg.toFixed(2)}%`),
+        copyStat('持仓数量', count, `多 ${longCount} / 空 ${shortCount}`),
+        copyStat('持仓保证金', `$${margin.toFixed(2)}`),
+        copyStat('未实现盈亏', `$${upl.toFixed(2)}`, '', upl >= 0 ? 'green' : 'red'),
+    ].join('');
+}
+
+function renderContractInstruments() {
+    const tbody = document.getElementById('contractTable');
+    if (!tbody) return;
+    const kw = ((document.getElementById('contractSearch') || {}).value || '').trim().toUpperCase();
+    const type = ((document.getElementById('contractType') || {}).value || '');
+    const cat = ((document.getElementById('contractCategory') || {}).value || '');
+    const rows = _contractInstruments.filter(i =>
+        (!type || i.inst_type === type) && (!cat || String(i.category) === cat) &&
+        (!kw || (i.inst_id || '').toUpperCase().includes(kw) || (i.inst_family || '').toUpperCase().includes(kw))
+    ).slice(0, 300);
+    tbody.innerHTML = rows.length ? rows.map(i => {
+        const q = _contractQuoteMap[i.inst_id] || {};
+        const chg = q.chg24h_pct || 0;
+        return `<tr>
+            <td><span class="panel-badge ${i.inst_type === 'SWAP' ? 'cyan' : 'purple'}" style="font-size:10px;">${escCopy(i.contract_label)}</span></td>
+            <td>${escCopy(i.inst_id)}</td>
+            <td>${escCopy(i.category_label)}</td>
+            <td>${q.last ? spotNum(q.last) : '--'}</td>
+            <td style="color:var(--${chg >= 0 ? 'green' : 'red'})">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</td>
+            <td>${q.vol_ccy24h ? spotNum(q.vol_ccy24h, 0) : '--'}</td>
+            <td>${spotNum(i.ct_val)} ${escCopy(i.ct_val_ccy)}</td>
+            <td>${spotNum(i.min_sz)}</td>
+            <td>${i.max_lever || 0}x</td>
+            <td>${escCopy(i.state)}</td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="10" class="empty-state">无匹配合约</td></tr>';
+}
+
+function renderContractPositions(data) {
+    const badge = document.getElementById('contractPosBadge');
+    const statsEl = document.getElementById('contractPosStats');
+    const tbody = document.getElementById('contractPosTable');
+    if (!data || data.ok === false) {
+        if (badge) badge.textContent = '不可用';
+        if (statsEl) statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(data && data.error || '加载失败')}</div>`;
+        if (tbody) tbody.innerHTML = '<tr><td colspan="11" class="empty-state">--</td></tr>';
+        return;
+    }
+    const upl = data.total_upl || 0;
+    if (badge) badge.textContent = `${data.count || 0} 个仓位`;
+    if (statsEl) statsEl.innerHTML = [
+        copyStat('多 / 空', `${data.long_count || 0} / ${data.short_count || 0}`),
+        copyStat('名义敞口', `$${(data.gross_notional_usdt || 0).toFixed(0)}`),
+        copyStat('保证金', `$${(data.total_margin_usdt || 0).toFixed(2)}`),
+        copyStat('未实现盈亏', `$${upl.toFixed(2)}`, `占保证金 ${(data.upl_to_margin_pct || 0).toFixed(2)}%`, upl >= 0 ? 'green' : 'red'),
+    ].join('');
+    const positions = data.positions || [];
+    if (!tbody) return;
+    tbody.innerHTML = positions.length ? positions.map(p => {
+        const isShort = ['short', 'sell'].includes(String(p.side).toLowerCase()) || p.pos < 0;
+        return `<tr>
+            <td>${escCopy(p.contract_label)}</td>
+            <td>${escCopy(p.inst_id)}</td>
+            <td>${escCopy(p.category_label)}</td>
+            <td style="color:var(--${isShort ? 'red' : 'green'})">${escCopy(p.side)}</td>
+            <td>${spotNum(p.pos)}</td>
+            <td>${spotNum(p.avg_px)}</td>
+            <td>${spotNum(p.mark_px)}</td>
+            <td>$${(p.margin_usdt || 0).toFixed(2)}</td>
+            <td style="color:var(--${(p.upl || 0) >= 0 ? 'green' : 'red'})">$${(p.upl || 0).toFixed(2)}</td>
+            <td>${p.leverage || 0}x</td>
+            <td>${spotNum(p.liq_px)}</td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="11" class="empty-state">当前无合约持仓</td></tr>';
 }
 
 // ─── Main Render ───

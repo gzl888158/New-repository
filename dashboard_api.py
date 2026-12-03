@@ -89,6 +89,7 @@ from dashboard.orbit_routes import register_routes as register_orbit_routes
 from dashboard.copy_routes import register_routes as register_copy_routes
 from dashboard.tradfi_routes import register_routes as register_tradfi_routes
 from dashboard.spot_routes import register_routes as register_spot_routes
+from dashboard.contract_routes import register_routes as register_contract_routes
 # Re-export public API for backward compatibility
 from dashboard.dashboard_routes import (
     inject_dashboard_dependencies,
@@ -152,6 +153,8 @@ register_copy_routes(app)
 register_tradfi_routes(app)
 # OKX 现货模块同步（只读）：/api/spot/summary、/instruments、/quotes、/balances、/sync
 register_spot_routes(app)
+# OKX 永续/交割合约同步（只读）：/api/contracts/summary、/instruments、/quotes、/positions、/sync
+register_contract_routes(app)
 
 # ============================================================
 # 生产级安全头（CSP, X-Content-Type-Options, X-Frame-Options 等）

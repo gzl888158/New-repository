@@ -1722,4 +1722,5 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - 新增 `dashboard/contract_routes.py`：`GET /api/contracts/summary|sync|instruments|quotes|positions`；`config.yaml` 增 `okx_contract` 段。看板新增「📊 合约」tab：类型/类别筛选、合约搜索、面值/最小下单/最大杠杆、持倉方向/保证金/浮盈/杠杆/强平价。
 - 实采：合约 **852**（永续 558、交割 294；加密 496、股票/ETF/指数 339、大宗商品 17），24h 涨 450 / 跌 382 / 平 20，均值 +0.9851%；账户当前合约持仓 0。
 - 门禁/回归：单测 7 passed；JS 语法通过；复杂度 `--update`（LOC 259332）；架构环=1；全量回归 **7991 passed / 1 failed**（唯一失败仍为存量 `test_223` 环境问题）。
-- 边界：只同步目录/行情/持仓，**不加入交易池、不下单、不改风控**；`/api/contracts/*` 待用户确认重启后生效。
+- 边界：只同步目录/行情/持仓，**不加入交易池、不下单、不改风控**。
+- 重启核验（12:26）：停栈在途单 0、8 进程全退；health `ok/healthy/running`，心跳 PID **22512**；五个接口均 HTTP 200，目录同步 12:26:05，852 合约、24h 涨 416 / 跌 419、持仓 0；重启后无 Traceback。

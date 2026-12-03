@@ -1706,3 +1706,12 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - 边界：只同步目录/行情/持仓，**不加入交易池、不下单、不改风控阈值**；交易 TradFi 需另立策略与门禁（美股时段、流动性、最小名义）。
 - 门禁/回归：单测 7 passed；复杂度 `--update`（LOC 258485）；架构门禁环=1；全量回归 **7977 passed / 1 failed**（唯一失败仍为存量 `test_223` 环境问题，与本次无关）。
 - 待办：看板需重启后 `/api/tradfi/*` 生效（等用户确认）。
+
+## 2026-12-03 11:57 现货模块同步（只读）+ 看板现货 tab（r94）
+
+- 新增 `core/okx_spot_client.py`：只读白名单（`public/instruments`、`market/tickers`、`account/balance`），同步 SPOT 目录、24h 行情、统一账户币种资产；TTL 磁盘缓存 `data/spot/`，失败回退 stale，越界路径抛 `okx_spot_read_only_violation`。
+- 新增 `dashboard/spot_routes.py`：`GET /api/spot/summary|sync|instruments|quotes|balances`；`config.yaml` 增 `okx_spot` 段。资产明细保留 `availEq/frozenBal/eqUsd/spotUpl/smtSyncEq/stgyEq`，避免把合约/跟单/策略占用误认为可用现货。
+- 看板新增「💰 现货」tab（Ctrl+0）：交易对搜索、类别/报价币筛选、24h 行情、统一账户资产、默认隐藏估值 < $0.01 的灰尘币种。
+- 实采/重启核验：SPOT **1252**（加密 1016、股票/ETF/指数 232、大宗商品 4），24h 涨 536 / 跌 579；五个接口均 HTTP 200，目录同步时间 11:57:08；健康 `status=ok / trading_engine=healthy / watchdog_phase=running`，心跳 PID **9332**；停栈在途单 0、6 进程全退，重启后无 Traceback。
+- 门禁/回归：单测 7 passed；JS 语法通过；复杂度 `--update`（LOC 258906）；架构环=1；全量回归 **7984 passed / 1 failed**（唯一失败仍为存量 `test_223` 环境问题）。
+- 边界：只同步目录/行情/资产，**不加入交易池、不下单、不改风控**。

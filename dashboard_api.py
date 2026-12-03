@@ -87,6 +87,7 @@ from dashboard.regime_arbiter_routes import register_routes as register_regime_a
 from dashboard.static_routes import register_routes as register_static_routes
 from dashboard.orbit_routes import register_routes as register_orbit_routes
 from dashboard.copy_routes import register_routes as register_copy_routes
+from dashboard.tradfi_routes import register_routes as register_tradfi_routes
 # Re-export public API for backward compatibility
 from dashboard.dashboard_routes import (
     inject_dashboard_dependencies,
@@ -146,6 +147,8 @@ register_static_routes(app)
 register_orbit_routes(app)
 # OKX 跟单只读体检：/api/copy/leaders、/api/copy/leader、/api/copy/my
 register_copy_routes(app)
+# OKX TradFi 品种同步（只读）：/api/tradfi/summary、/instruments、/quotes、/positions、/sync
+register_tradfi_routes(app)
 
 # ============================================================
 # 生产级安全头（CSP, X-Content-Type-Options, X-Frame-Options 等）

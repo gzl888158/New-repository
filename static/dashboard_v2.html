@@ -27,6 +27,10 @@
             --amber: #F59E0B;
             --amber-bg: rgba(245,158,11,0.15);
             --amber-glow: rgba(245,158,11,0.25);
+            --orange: #F97316;
+            --orange-bg: rgba(249,115,22,0.15);
+            --yellow: #EAB308;
+            --yellow-bg: rgba(234,179,8,0.15);
             --blue: #3B82F6;
             --blue-bg: rgba(59,130,246,0.15);
             --blue-glow: rgba(59,130,246,0.25);
@@ -256,6 +260,8 @@
         }
         .panel-badge.green { background: var(--green-bg); color: var(--green); }
         .panel-badge.red { background: var(--red-bg); color: var(--red); }
+        .panel-badge.orange { background: var(--orange-bg); color: var(--orange); }
+        .panel-badge.yellow { background: var(--yellow-bg); color: var(--yellow); }
         .panel-badge.amber { background: var(--amber-bg); color: var(--amber); }
         .panel-badge.blue { background: var(--blue-bg); color: var(--blue); }
         .panel-badge.purple { background: var(--purple-bg); color: var(--purple); }
@@ -611,6 +617,7 @@
                 <span class="tab-btn" data-tab="capital"><span class="tab-icon">💰</span>资金效率</span>
                 <span class="tab-btn" data-tab="market"><span class="tab-icon">🌐</span>市场数据</span>
                 <span class="tab-btn" data-tab="copy"><span class="tab-icon">🤝</span>策略跟单</span>
+                <span class="tab-btn" data-tab="tradfi"><span class="tab-icon">🏦</span>TradFi</span>
             </div>
             <div class="sidebar-group">
                 <div class="sidebar-group-title">审计</div>
@@ -872,6 +879,49 @@
                         </table>
                     </div>
                     <div class="query-note">榜单接口不返回 uniqueCode；体检请从「我的跟单」或欧易页面复制 uniqueCode。</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 9: TradFi 品种同步（只读） -->
+    <div class="tab-content" id="tab-tradfi">
+        <div class="grid-rows-2">
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">🏦 TradFi 品种同步</span>
+                    <span class="panel-badge blue" id="tradfiBadge">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="query-controls" style="margin-bottom:8px;">
+                        <input class="query-input symbol" id="tradfiSearch" placeholder="搜索代码，如 AAPL / XAU" oninput="renderTradfiInstruments()">
+                        <select class="query-select" id="tradfiCategory" onchange="renderTradfiInstruments()">
+                            <option value="">全部类别</option>
+                            <option value="3">股票/ETF/指数</option>
+                            <option value="4">大宗商品</option>
+                        </select>
+                        <button class="top-btn primary" onclick="loadTradfiTab(true)">立即同步</button>
+                    </div>
+                    <div class="stats-grid cols-5" id="tradfiSummary"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div class="table-wrapper" style="margin-top:8px; max-height:360px;">
+                        <table class="data-table">
+                            <thead><tr><th>代码</th><th>类别</th><th>最新价</th><th>24h涨跌</th><th>24h量</th><th>最小下单</th><th>最大杠杆</th><th>状态</th></tr></thead>
+                            <tbody id="tradfiTable"><tr><td colspan="8" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">数据来自 OKX <code>instCategory=3/4</code>（3=股票/ETF/指数，4=大宗商品）。只同步目录与行情，<b>不加入交易池、不下单</b>。</div>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="panel-header"><span class="panel-title">💼 我的 TradFi 持仓</span><span class="panel-badge" id="tradfiPosBadge">--</span></div>
+                <div class="panel-body">
+                    <div class="stats-grid cols-4" id="tradfiPosStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div class="table-wrapper" style="margin-top:8px; max-height:240px;">
+                        <table class="data-table">
+                            <thead><tr><th>代码</th><th>类别</th><th>方向</th><th>数量</th><th>开仓价</th><th>标记价</th><th>保证金</th><th>浮盈</th><th>杠杆</th></tr></thead>
+                            <tbody id="tradfiPosTable"><tr><td colspan="9" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1314,6 +1364,10 @@ function switchTab(tab) {
     if (tab === 'copy') {
         loadCopyTab();
     }
+    // TradFi tab：切过去时同步目录 + 行情 + 持仓（只读）
+    if (tab === 'tradfi') {
+        loadTradfiTab();
+    }
 }
 
 // ─── Refresh Control ───
@@ -1480,6 +1534,20 @@ async function loadCopyLeaders(force) {
             <td>${r.lead_days || 0}</td>
         </tr>`).join('') : '<tr><td colspan="7" class="empty-state">暂无数据</td></tr>';
 }
+// 跟单风险标记分级：红色=高风险，橙色=警告，黄色=提示；未知标记默认琥珀色。
+const COPY_RISK_COLORS = {
+    max_drawdown_over_30pct: 'red',
+    open_book_loss_over_10pct_of_margin: 'red',
+    winner_only_closure_bias: 'red',
+    leverage_at_least_20x: 'orange',
+    win_rate_below_45pct: 'orange',
+    directional_concentration_long: 'orange',
+    directional_concentration_short: 'orange',
+    weekly_sample_below_4_weeks: 'yellow',
+    closed_trades_below_20: 'yellow',
+    more_than_10_open_positions: 'yellow',
+};
+const COPY_RISK_LEVEL_NAMES = { red: '高风险', orange: '警告', yellow: '提示', amber: '提示' };
 async function loadCopyLeader(force) {
     const input = document.getElementById('copyCodeInput');
     const code = (input && input.value || '').trim();
@@ -1530,7 +1598,10 @@ async function loadCopyLeader(force) {
     ].join('');
     const flags = d.risk_flags || [];
     flagsEl.innerHTML = flags.length
-        ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">${flags.map(f => `<span class="panel-badge red" style="font-size:11px;">${escCopy(f)}</span>`).join('')}</div>`
+        ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">${flags.map(f => {
+            const color = COPY_RISK_COLORS[f] || 'amber';
+            return `<span class="panel-badge ${color}" style="font-size:11px;" title="${COPY_RISK_LEVEL_NAMES[color]}">${escCopy(f)}</span>`;
+        }).join('')}</div>`
         : '<span class="panel-badge green" style="font-size:11px;">无风险标记</span>';
     const positions = (d.positions || []).slice(0, 60);
     tbody.innerHTML = positions.length ? positions.map(p => `
@@ -1542,6 +1613,118 @@ async function loadCopyLeader(force) {
             <td style="color:var(--${(p.upl || 0) >= 0 ? 'green' : 'red'})">$${(p.upl || 0).toFixed(2)}</td>
             <td style="color:var(--${(p.upl_ratio || 0) >= 0 ? 'green' : 'red'})">${((p.upl_ratio || 0) * 100).toFixed(2)}%</td>
         </tr>`).join('') : '<tr><td colspan="6" class="empty-state">当前无持仓</td></tr>';
+}
+
+// ─── TradFi（只读同步） ───
+let _tradfiInstruments = [];
+let _tradfiQuoteMap = {};
+
+async function loadTradfiTab(force) {
+    const badge = document.getElementById('tradfiBadge');
+    if (badge) badge.textContent = '同步中…';
+    const q = force ? 'refresh=1' : 'refresh=0';
+    const [inst, quotes, positions] = await Promise.all([
+        fetchAPI('/api/tradfi/instruments?limit=500&' + q),
+        fetchAPI('/api/tradfi/quotes?limit=500&sort=id&' + q),
+        fetchAPI('/api/tradfi/positions?' + q),
+    ]);
+    if (!inst || inst.ok === false) {
+        if (badge) badge.textContent = '不可用';
+        document.getElementById('tradfiSummary').innerHTML =
+            `<div class="empty-state" style="grid-column:1/-1;">${escCopy(inst && inst.error || '同步失败')}</div>`;
+        return;
+    }
+    _tradfiInstruments = inst.instruments || [];
+    _tradfiQuoteMap = {};
+    ((quotes && quotes.quotes) || []).forEach(x => { _tradfiQuoteMap[x.inst_id] = x; });
+    renderTradfiSummary(inst, quotes, positions);
+    renderTradfiInstruments();
+    renderTradfiPositions(positions);
+    if (badge) badge.textContent = `同步于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+}
+
+function renderTradfiSummary(inst, quotes, positions) {
+    const counts = inst.counts || {};
+    const up = (quotes && quotes.up) || 0;
+    const down = (quotes && quotes.down) || 0;
+    const avg = (quotes && quotes.avg_chg24h_pct) || 0;
+    const cnt = (positions && positions.count) || 0;
+    const margin = (positions && positions.total_margin_usdt) || 0;
+    const upl = (positions && positions.total_upl) || 0;
+    const notional = (positions && positions.gross_notional_usdt) || 0;
+    document.getElementById('tradfiSummary').innerHTML = [
+        copyStat('品种总数', inst.count || 0,
+            Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(' · ')),
+        copyStat('24h 涨/跌', `${up} / ${down}`, `均值 ${avg >= 0 ? '+' : ''}${avg.toFixed(2)}%`),
+        copyStat('TradFi 持仓', cnt, `名义 $${notional.toFixed(0)}`),
+        copyStat('持仓保证金', `$${margin.toFixed(2)}`),
+        copyStat('未实现盈亏', `$${upl.toFixed(2)}`, '', upl >= 0 ? 'green' : 'red'),
+    ].join('');
+}
+
+function renderTradfiInstruments() {
+    const tbody = document.getElementById('tradfiTable');
+    if (!tbody) return;
+    const searchEl = document.getElementById('tradfiSearch');
+    const catEl = document.getElementById('tradfiCategory');
+    const kw = ((searchEl && searchEl.value) || '').trim().toUpperCase();
+    const cat = (catEl && catEl.value) || '';
+    const rows = _tradfiInstruments.filter(i =>
+        (!cat || String(i.category) === cat) &&
+        (!kw || (i.inst_id || '').toUpperCase().includes(kw) || (i.base || '').toUpperCase().includes(kw))
+    ).slice(0, 300);
+    tbody.innerHTML = rows.length ? rows.map(i => {
+        const q = _tradfiQuoteMap[i.inst_id] || {};
+        const chg = q.chg24h_pct || 0;
+        const price = q.last ? `$${q.last}` : '--';
+        const vol = q.vol_ccy24h ? Number(q.vol_ccy24h).toLocaleString(undefined, { maximumFractionDigits: 0 }) : '--';
+        return `<tr>
+            <td>${escCopy(i.inst_id)}</td>
+            <td><span class="panel-badge ${i.category === 4 ? 'amber' : 'blue'}" style="font-size:10px;">${escCopy(i.category_label)}</span></td>
+            <td>${price}</td>
+            <td style="color:var(--${chg >= 0 ? 'green' : 'red'})">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</td>
+            <td>${vol}</td>
+            <td>${i.min_sz || 0}</td>
+            <td>${i.max_lever || 0}x</td>
+            <td>${escCopy(i.state)}</td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="8" class="empty-state">无匹配品种</td></tr>';
+}
+
+function renderTradfiPositions(data) {
+    const badge = document.getElementById('tradfiPosBadge');
+    const statsEl = document.getElementById('tradfiPosStats');
+    const tbody = document.getElementById('tradfiPosTable');
+    if (!data || data.ok === false) {
+        if (badge) badge.textContent = '不可用';
+        if (statsEl) statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(data && data.error || '加载失败')}</div>`;
+        if (tbody) tbody.innerHTML = '<tr><td colspan="9" class="empty-state">--</td></tr>';
+        return;
+    }
+    const upl = data.total_upl || 0;
+    if (badge) badge.textContent = `${data.count || 0} 个仓位`;
+    if (statsEl) statsEl.innerHTML = [
+        copyStat('保证金', `$${(data.total_margin_usdt || 0).toFixed(2)}`),
+        copyStat('名义敞口', `$${(data.gross_notional_usdt || 0).toFixed(0)}`),
+        copyStat('未实现盈亏', `$${upl.toFixed(2)}`, `占保证金 ${(data.upl_to_margin_pct || 0).toFixed(2)}%`, upl >= 0 ? 'green' : 'red'),
+        copyStat('仓位数量', data.count || 0),
+    ].join('');
+    const positions = data.positions || [];
+    if (!tbody) return;
+    tbody.innerHTML = positions.length ? positions.map(p => {
+        const isShort = ['short', 'sell'].includes(String(p.side).toLowerCase());
+        return `<tr>
+            <td>${escCopy(p.inst_id)}</td>
+            <td>${escCopy(p.category_label)}</td>
+            <td style="color:var(--${isShort ? 'red' : 'green'})">${escCopy(p.side)}</td>
+            <td>${p.pos}</td>
+            <td>$${p.avg_px}</td>
+            <td>$${p.mark_px}</td>
+            <td>$${(p.margin_usdt || 0).toFixed(2)}</td>
+            <td style="color:var(--${(p.upl || 0) >= 0 ? 'green' : 'red'})">$${(p.upl || 0).toFixed(2)}</td>
+            <td>${p.leverage || 0}x</td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="9" class="empty-state">当前无 TradFi 持仓</td></tr>';
 }
 
 // ─── Main Render ───
@@ -3356,6 +3539,7 @@ document.addEventListener('keydown', function(e) {
             case '6': e.preventDefault(); switchTab('market'); break;
             case '7': e.preventDefault(); switchTab('events'); break;
             case '8': e.preventDefault(); switchTab('copy'); break;
+            case '9': e.preventDefault(); switchTab('tradfi'); break;
             case 'e': e.preventDefault(); exportData('csv'); break;
             case 'j': e.preventDefault(); exportData('json'); break;
         }

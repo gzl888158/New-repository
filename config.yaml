@@ -2949,3 +2949,11 @@ okx_copy:
   cache_dir: data/copy_cache
   history_limit: 50
 
+okx_tradfi:
+  # OKX TradFi 品种同步（只读）：instCategory=3 股票/ETF/指数、4 大宗商品
+  # 只同步目录/行情/持仓，不加入交易池、不下单
+  enabled: true
+  cache_ttl_sec: 300
+  quote_ttl_sec: 30
+  cache_dir: data/tradfi
+

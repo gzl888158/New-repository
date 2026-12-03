@@ -23,6 +23,12 @@ from strategies.atr_trend_runner_strategy import (
 from strategies.trend_sub_strategies import evaluate_donchian
 
 
+def _interval_ms(candles: List[Dict[str, Any]]) -> int:
+    """由相邻 K 线时间戳推断周期毫秒数。"""
+    stamps = [int(row["timestamp"].timestamp() * 1000) for row in (candles or [])[:3]]
+    return stamps[1] - stamps[0] if len(stamps) >= 2 and stamps[1] > stamps[0] else 0
+
+
 def _raw(candles: List[Dict[str, Any]]) -> List[List[Any]]:
     """BacktestEngine 字典 K 线 → 已收盘 OKX 原始结构。"""
     return [[int(row["timestamp"].timestamp() * 1000), row["open"], row["high"],
@@ -70,11 +76,12 @@ class AtrTrendRunnerReplay:
         self.params = (config.get("strategies", {}).get("atr_trend_runner") or {}).copy()
         self.params.setdefault("min_bars", 60)
 
-    def fetch(self, symbol: str, days: int = 90):
-        """复用统一历史加载；返回 (15m, 4H) 已收盘字典 K 线。"""
+    def fetch(self, symbol: str, days: int = 90, entry_bar: str = "15m",
+              regime_bar: str = "4H"):
+        """复用统一历史加载；返回 (入场周期, regime 周期) 已收盘字典 K 线。"""
         engine = BacktestEngine(self.config)
-        return (engine.fetch_historical_klines(symbol, "15m", days),
-                engine.fetch_historical_klines(symbol, "4H", days))
+        return (engine.fetch_historical_klines(symbol, entry_bar, days),
+                engine.fetch_historical_klines(symbol, regime_bar, days))
 
     def run(self, candles_15m: List[Dict[str, Any]], candles_4h: List[Dict[str, Any]],
             symbol: str, initial_capital: float = 858.0,
@@ -91,7 +98,8 @@ class AtrTrendRunnerReplay:
         trades: List[Dict[str, Any]] = []
         curve: List[float] = []
         regime_count = 0
-        bar_ms, regime_ms = 15 * 60 * 1000, 4 * 60 * 60 * 1000
+        bar_ms = _interval_ms(entry)
+        regime_ms = _interval_ms(regime) or 4 * 60 * 60 * 1000
 
         for index in range(min_bars, len(entry)):
             candle = entry[index]

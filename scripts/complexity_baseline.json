@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-03T18:08:07",
+  "generated_at": "2026-12-03T18:39:32",
   "func_soft_limit": 150,
   "file_count": 533,
-  "total_loc": 260013,
+  "total_loc": 260021,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -54,7 +54,7 @@
     "app/services/trading_pipeline/recovery_handler.py": 370,
     "app/services/trading_pipeline/signal_processor_pipeline.py": 287,
     "backtest/__init__.py": 4,
-    "backtest/atr_trend_runner_replay.py": 248,
+    "backtest/atr_trend_runner_replay.py": 256,
     "backtest/backtest_engine.py": 1287,
     "backtest/bias_prevention.py": 402,
     "backtest/decision_driver.py": 462,

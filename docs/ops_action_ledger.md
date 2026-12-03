@@ -1696,3 +1696,13 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - 重启：`stop.py` 干净停栈（在途单 0）→ `Start-ScheduledTask OKXQuantStackSupervisor` → engine/dashboard/watchdog 就绪，health `ok/healthy`、心跳 pid=7792。
 - L0：重启时磁盘状态为 12-02T05:47:54 `risk_monitor:margin` 的 UNKNOWN 自武装（数据瞬断，非实测高占用）；实测 `margin_ratio=0.0` 后经控制通道带 `disable_proof` 解除（rid `dcb2ec71a7e64a20837f523dfb615772`，回执 `applied:proof_verified`，`enabled_by=ops_agent_r92:sha256:306ca828`）。
 - 残留：`#368 脏工作树`为提交前状态；`high_margin_usage 99.96%` 仍出自 `account_equity` 旧口径（只写日志、不参与下单与熔断）；重启后日志无 Traceback。
+
+## 2026-12-03 09:3x TradFi 品种同步（只读）+ 看板 TradFi tab（r93）
+
+- 结论先行：OKX 的 TradFi（美股/ETF/指数/大宗商品）没有独立 `instType`，而是以 USDT 永续挂在 `instType=SWAP` 下，用 `instCategory` 区分：**1=加密、3=股票/ETF/指数、4=大宗商品**。跟单接口不接受 `instType=TRADFI`（`51000 Parameter instType error`），`FUTURES/MARGIN/OPTION` 同样不支持。
+- 新增 `core/okx_tradfi_client.py`（只读白名单：`/api/v5/public/instruments`、`/api/v5/market/tickers`、`/api/v5/account/positions`）：`sync_instruments` 过滤 3/4 类并落盘 `data/tradfi/instruments.json`（TTL≥6h）；`get_quotes` 计算 24h 涨跌幅/量（TTL 30s）；`get_positions` 把账户持仓按 TradFi 目录过滤并汇总保证金/浮盈/名义；`get_summary` 聚合。越界路径抛 `okx_tradfi_read_only_violation`，失败回退 stale cache。
+- 路由：`GET /api/tradfi/summary|sync|instruments|quotes|positions`（`refresh=1` 强刷）；`config.yaml` 增 `okx_tradfi` 段（enabled/ttl/quote_ttl/cache_dir）。看板新增「🏦 TradFi」tab（Ctrl+9）：目录搜索与分类筛选、最新价/24h 涨跌/24h 量、最小下单/最大杠杆/状态、我的 TradFi 持仓，含「立即同步」。
+- 实测（2026-12-03 09:39）：**254 个品种**（股票/ETF/指数 245、大宗商品 9）；24h 涨 148 / 跌 105 / 平 1，均值 +0.86%；Top 波动 MVLL +16.80%、INFQ +14.82%、GTLB -12.19%；账户 TradFi 持仓 0。
+- 边界：只同步目录/行情/持仓，**不加入交易池、不下单、不改风控阈值**；交易 TradFi 需另立策略与门禁（美股时段、流动性、最小名义）。
+- 门禁/回归：单测 7 passed；复杂度 `--update`（LOC 258485）；架构门禁环=1；全量回归 **7977 passed / 1 failed**（唯一失败仍为存量 `test_223` 环境问题，与本次无关）。
+- 待办：看板需重启后 `/api/tradfi/*` 生效（等用户确认）。

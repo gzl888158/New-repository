@@ -766,6 +766,33 @@ strategies:
     adx_period: 14
     symbol_pnl_cap_enabled: true
     symbol_pnl_cap_ratio: 0.15
+  atr_trend_runner:
+    # 榜单研究合成：只取顺势/盈亏比/盈利保护，不复制高杠杆、逆势加仓或实时带单仓位。
+    # 默认关闭；后续 shadow 启用也须用户单独确认，shadow 不发布真实 Redis 信号。
+    enabled: false
+    mode: shadow
+    timeframe: 15m
+    regime_bar: 4H
+    min_bars: 60
+    adx_floor: 25.0
+    adx_saturation: 40.0
+    regime_direction_floor: 0.35
+    donchian_period: 20
+    volume_period: 20
+    volume_ratio_floor: 1.2
+    min_signal_quality: 0.65
+    leverage: 2
+    risk_per_trade: 0.005
+    margin_fraction: 0.10
+    max_concurrent_positions: 1
+    capital_allocation: 0.10
+    atr_sl_mult: 2.0
+    reward_r: 3.0
+    stagnation_hours: 24
+    max_hold_hours: 96
+    post_exit_cooldown: 3600
+    loop_interval_seconds: 60
+    slippage_rate: 0.0002
   sniper:
     enabled: false
     timeframe: 5m

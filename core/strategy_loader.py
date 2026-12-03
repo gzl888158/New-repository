@@ -426,6 +426,15 @@ class StrategyDiscovery:
             "enabled_by_default": False,
             "config_schema_keys": ["donchian_period", "min_signal_quality", "risk_lock_quality_boost"],
         },
+        "atr_trend_runner": {
+            "class_path": "strategies.atr_trend_runner_strategy.AtrTrendRunnerStrategy",
+            "display_name": "ATR趋势Runner",
+            "category": "contract",
+            "description": "4H趋势regime+15m突破，ATR风险预算与时间退出；默认关闭",
+            "enabled_by_default": False,
+            "config_schema_keys": ["donchian_period", "adx_floor", "volume_ratio_floor",
+                                    "risk_per_trade", "margin_fraction", "min_signal_quality"],
+        },
         "momentum_rotation": {
             "class_path": "strategies.momentum_rotation_strategy.MomentumRotationStrategy",
             "display_name": "多币种动量轮动",

@@ -1715,3 +1715,11 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - 实采/重启核验：SPOT **1252**（加密 1016、股票/ETF/指数 232、大宗商品 4），24h 涨 536 / 跌 579；五个接口均 HTTP 200，目录同步时间 11:57:08；健康 `status=ok / trading_engine=healthy / watchdog_phase=running`，心跳 PID **9332**；停栈在途单 0、6 进程全退，重启后无 Traceback。
 - 门禁/回归：单测 7 passed；JS 语法通过；复杂度 `--update`（LOC 258906）；架构环=1；全量回归 **7984 passed / 1 failed**（唯一失败仍为存量 `test_223` 环境问题）。
 - 边界：只同步目录/行情/资产，**不加入交易池、不下单、不改风控**。
+
+## 2026-12-03 12:18 永续/交割合约模块同步（只读）+ 看板合约 tab（r95）
+
+- 新增 `core/okx_contract_client.py`：只读白名单（`public/instruments`、`market/tickers`、`account/positions`），同步 SWAP 永续与 FUTURES 交割目录、24h 行情、账户合约持仓；保留 `instCategory` 区分加密/股票/大宗商品，缓存 `data/contracts/`，失败回退 stale。
+- 新增 `dashboard/contract_routes.py`：`GET /api/contracts/summary|sync|instruments|quotes|positions`；`config.yaml` 增 `okx_contract` 段。看板新增「📊 合约」tab：类型/类别筛选、合约搜索、面值/最小下单/最大杠杆、持倉方向/保证金/浮盈/杠杆/强平价。
+- 实采：合约 **852**（永续 558、交割 294；加密 496、股票/ETF/指数 339、大宗商品 17），24h 涨 450 / 跌 382 / 平 20，均值 +0.9851%；账户当前合约持仓 0。
+- 门禁/回归：单测 7 passed；JS 语法通过；复杂度 `--update`（LOC 259332）；架构环=1；全量回归 **7991 passed / 1 failed**（唯一失败仍为存量 `test_223` 环境问题）。
+- 边界：只同步目录/行情/持仓，**不加入交易池、不下单、不改风控**；`/api/contracts/*` 待用户确认重启后生效。

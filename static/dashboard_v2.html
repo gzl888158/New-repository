@@ -618,6 +618,7 @@
                 <span class="tab-btn" data-tab="market"><span class="tab-icon">🌐</span>市场数据</span>
                 <span class="tab-btn" data-tab="copy"><span class="tab-icon">🤝</span>策略跟单</span>
                 <span class="tab-btn" data-tab="tradfi"><span class="tab-icon">🏦</span>TradFi</span>
+                <span class="tab-btn" data-tab="spot"><span class="tab-icon">💰</span>现货</span>
             </div>
             <div class="sidebar-group">
                 <div class="sidebar-group-title">审计</div>
@@ -922,6 +923,60 @@
                             <tbody id="tradfiPosTable"><tr><td colspan="9" class="empty-state">加载中…</td></tr></tbody>
                         </table>
                     </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 10: 现货模块同步（只读） -->
+    <div class="tab-content" id="tab-spot">
+        <div class="grid-rows-2">
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">💰 现货交易对与行情</span>
+                    <span class="panel-badge blue" id="spotBadge">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="query-controls" style="margin-bottom:8px;">
+                        <input class="query-input symbol" id="spotSearch" placeholder="搜索交易对，如 BTC-USDT" oninput="renderSpotInstruments()">
+                        <input class="query-input symbol" id="spotQuote" placeholder="报价币，如 USDT" oninput="renderSpotInstruments()">
+                        <select class="query-select" id="spotCategory" onchange="renderSpotInstruments()">
+                            <option value="">全部类别</option>
+                            <option value="1">加密资产</option>
+                            <option value="3">股票/ETF/指数</option>
+                            <option value="4">大宗商品</option>
+                        </select>
+                        <button class="top-btn primary" onclick="loadSpotTab(true)">立即同步</button>
+                    </div>
+                    <div class="stats-grid cols-5" id="spotSummary"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div class="table-wrapper" style="margin-top:8px; max-height:360px;">
+                        <table class="data-table">
+                            <thead><tr><th>交易对</th><th>类别</th><th>最新价</th><th>24h涨跌</th><th>24h量</th><th>报价币</th><th>最小下单</th><th>状态</th></tr></thead>
+                            <tbody id="spotTable"><tr><td colspan="8" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">同步 OKX 全部 SPOT 交易对与行情；只读展示，<b>不加入交易池、不下单</b>。</div>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">👛 账户币种资产（统一账户）</span>
+                    <span class="panel-badge" id="spotAssetBadge">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="query-controls" style="margin-bottom:8px;">
+                        <label style="font-size:11px; color:var(--text-secondary);">
+                            <input type="checkbox" id="spotHideDust" checked onchange="renderSpotBalances()"> 隐藏估值 &lt; $0.01 的灰尘资产
+                        </label>
+                    </div>
+                    <div class="stats-grid" id="spotAssetStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div class="table-wrapper" style="margin-top:8px; max-height:260px;">
+                        <table class="data-table">
+                            <thead><tr><th>币种</th><th>权益数量</th><th>可用</th><th>冻结</th><th>估值 USD</th><th>现货浮盈</th><th>跟单冻结</th><th>策略占用</th></tr></thead>
+                            <tbody id="spotAssetTable"><tr><td colspan="8" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">统一账户资产可能同时被合约、跟单或策略占用；“可用”才是当前可自由支配部分。</div>
                 </div>
             </div>
         </div>
@@ -1368,6 +1423,10 @@ function switchTab(tab) {
     if (tab === 'tradfi') {
         loadTradfiTab();
     }
+    // 现货 tab：切过去时同步目录 + 行情 + 统一账户币种资产（只读）
+    if (tab === 'spot') {
+        loadSpotTab();
+    }
 }
 
 // ─── Refresh Control ───
@@ -1725,6 +1784,128 @@ function renderTradfiPositions(data) {
             <td>${p.leverage || 0}x</td>
         </tr>`;
     }).join('') : '<tr><td colspan="9" class="empty-state">当前无 TradFi 持仓</td></tr>';
+}
+
+// ─── 现货模块（只读同步） ───
+let _spotInstruments = [];
+let _spotQuoteMap = {};
+let _spotBalancesData = null;
+
+function spotNum(value, digits = 8) {
+    return Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+function spotUsd(value) {
+    const n = Number(value || 0);
+    return Math.abs(n) > 0 && Math.abs(n) < 0.01 ? `$${n.toExponential(2)}` : `$${n.toFixed(2)}`;
+}
+
+async function loadSpotTab(force) {
+    const badge = document.getElementById('spotBadge');
+    if (badge) badge.textContent = '同步中…';
+    const q = force ? 'refresh=1' : 'refresh=0';
+    const [inst, quotes, balances] = await Promise.all([
+        fetchAPI('/api/spot/instruments?limit=2000&' + q),
+        fetchAPI('/api/spot/quotes?limit=2000&sort=id&' + q),
+        fetchAPI('/api/spot/balances?' + q),
+    ]);
+    if (!inst || inst.ok === false) {
+        if (badge) badge.textContent = '不可用';
+        document.getElementById('spotSummary').innerHTML =
+            `<div class="empty-state" style="grid-column:1/-1;">${escCopy(inst && inst.error || '同步失败')}</div>`;
+        return;
+    }
+    _spotInstruments = inst.instruments || [];
+    _spotQuoteMap = {};
+    ((quotes && quotes.quotes) || []).forEach(x => { _spotQuoteMap[x.inst_id] = x; });
+    _spotBalancesData = balances;
+    renderSpotSummary(inst, quotes, balances);
+    renderSpotInstruments();
+    renderSpotBalances();
+    if (badge) badge.textContent = `同步于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+}
+
+function renderSpotSummary(inst, quotes, balances) {
+    const counts = inst.counts || {};
+    const up = (quotes && quotes.up) || 0;
+    const down = (quotes && quotes.down) || 0;
+    const avg = (quotes && quotes.avg_chg24h_pct) || 0;
+    const usdt = (balances && balances.usdt) || {};
+    const totalEq = (balances && balances.total_eq_usdt) || 0;
+    const assetCount = (balances && balances.asset_count) || 0;
+    const dustCount = (balances && balances.dust_count) || 0;
+    document.getElementById('spotSummary').innerHTML = [
+        copyStat('交易对总数', inst.count || 0,
+            Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(' · ')),
+        copyStat('24h 涨/跌', `${up} / ${down}`, `均值 ${avg >= 0 ? '+' : ''}${avg.toFixed(2)}%`),
+        copyStat('统一账户权益', `$${totalEq.toFixed(2)}`, '含合约/跟单/策略占用'),
+        copyStat('USDT 可用', spotNum(usdt.avail_eq, 4), `冻结 ${spotNum(usdt.frozen_bal, 2)}`),
+        copyStat('资产币种', assetCount, `另有 ${dustCount} 个灰尘币种`),
+    ].join('');
+}
+
+function renderSpotInstruments() {
+    const tbody = document.getElementById('spotTable');
+    if (!tbody) return;
+    const kw = ((document.getElementById('spotSearch') || {}).value || '').trim().toUpperCase();
+    const quote = ((document.getElementById('spotQuote') || {}).value || '').trim().toUpperCase();
+    const cat = ((document.getElementById('spotCategory') || {}).value || '');
+    const rows = _spotInstruments.filter(i =>
+        (!cat || String(i.category) === cat) &&
+        (!quote || i.quote === quote) &&
+        (!kw || (i.inst_id || '').toUpperCase().includes(kw) || (i.base || '').toUpperCase().includes(kw))
+    ).slice(0, 300);
+    tbody.innerHTML = rows.length ? rows.map(i => {
+        const q = _spotQuoteMap[i.inst_id] || {};
+        const chg = q.chg24h_pct || 0;
+        const badgeColor = i.category === 4 ? 'amber' : (i.category === 3 ? 'purple' : 'blue');
+        return `<tr>
+            <td>${escCopy(i.inst_id)}</td>
+            <td><span class="panel-badge ${badgeColor}" style="font-size:10px;">${escCopy(i.category_label)}</span></td>
+            <td>${q.last ? spotNum(q.last) : '--'}</td>
+            <td style="color:var(--${chg >= 0 ? 'green' : 'red'})">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</td>
+            <td>${q.vol_ccy24h ? spotNum(q.vol_ccy24h, 0) : '--'}</td>
+            <td>${escCopy(i.quote)}</td>
+            <td>${spotNum(i.min_sz)}</td>
+            <td>${escCopy(i.state)}</td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="8" class="empty-state">无匹配交易对</td></tr>';
+}
+
+function renderSpotBalances() {
+    const data = _spotBalancesData;
+    const badge = document.getElementById('spotAssetBadge');
+    const statsEl = document.getElementById('spotAssetStats');
+    const tbody = document.getElementById('spotAssetTable');
+    if (!data || data.ok === false) {
+        if (badge) badge.textContent = '不可用';
+        if (statsEl) statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(data && data.error || '加载失败')}</div>`;
+        if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="empty-state">--</td></tr>';
+        return;
+    }
+    const hideDust = !!((document.getElementById('spotHideDust') || {}).checked);
+    const threshold = data.dust_threshold_usd || 0.01;
+    const rows = (data.balances || []).filter(b => !hideDust || Math.abs(b.eq_usd || 0) >= threshold);
+    const spotUpl = data.total_spot_upl || 0;
+    const usdt = data.usdt || {};
+    if (badge) badge.textContent = `${rows.length} / ${data.count || 0} 个币种`;
+    if (statsEl) statsEl.innerHTML = [
+        copyStat('资产估值合计', spotUsd(data.total_eq_usd), `含 ${data.dust_count || 0} 个灰尘币种`),
+        copyStat('现货浮盈', spotUsd(spotUpl), '', spotUpl >= 0 ? 'green' : 'red'),
+        copyStat('USDT 可用', spotNum(usdt.avail_eq, 4), `权益 ${spotNum(usdt.eq, 2)}`),
+        copyStat('USDT 跟单冻结', spotNum(usdt.copy_sync_eq, 2), `策略占用 ${spotNum(usdt.strategy_eq, 2)}`),
+    ].join('');
+    if (!tbody) return;
+    tbody.innerHTML = rows.length ? rows.map(b => `<tr>
+        <td><b>${escCopy(b.ccy)}</b></td>
+        <td>${spotNum(b.eq)}</td>
+        <td>${spotNum(b.avail_eq)}</td>
+        <td>${spotNum(b.frozen_bal)}</td>
+        <td>${spotUsd(b.eq_usd)}</td>
+        <td style="color:var(--${(b.spot_upl || 0) >= 0 ? 'green' : 'red'})">${spotUsd(b.spot_upl)}</td>
+        <td>${spotNum(b.copy_sync_eq, 4)}</td>
+        <td>${spotNum(b.strategy_eq, 4)}</td>
+    </tr>`).join('') : '<tr><td colspan="8" class="empty-state">无符合条件的资产</td></tr>';
 }
 
 // ─── Main Render ───
@@ -3540,6 +3721,7 @@ document.addEventListener('keydown', function(e) {
             case '7': e.preventDefault(); switchTab('events'); break;
             case '8': e.preventDefault(); switchTab('copy'); break;
             case '9': e.preventDefault(); switchTab('tradfi'); break;
+            case '0': e.preventDefault(); switchTab('spot'); break;
             case 'e': e.preventDefault(); exportData('csv'); break;
             case 'j': e.preventDefault(); exportData('json'); break;
         }

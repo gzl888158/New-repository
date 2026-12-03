@@ -2957,3 +2957,12 @@ okx_tradfi:
   quote_ttl_sec: 30
   cache_dir: data/tradfi
 
+okx_spot:
+  # OKX 现货模块同步（只读）：SPOT 交易对、行情、统一账户币种资产
+  # 资产包含合约/跟单/策略占用；只同步，不加入交易池、不下单
+  enabled: true
+  cache_ttl_sec: 300
+  quote_ttl_sec: 30
+  dust_threshold_usd: 0.01
+  cache_dir: data/spot
+

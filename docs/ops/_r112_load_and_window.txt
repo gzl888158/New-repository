@@ -1,0 +1,192 @@
+r112 装载窗（r112-load）＋ #494 登记 ＋ 20 min 观察窗判定
+====================================================================
+窗口：2026-12-04T11:01:10（boot）→ 11:24:28（观察窗 11:04:28 起 20 min）
+权威背书：_regression_20261204_103137.txt（8136 passed / 3 failed / 747.02 s）
+代码件：59958b4 fix(regime): 高风险 regime 放行趋势类信号（#351/r112）
+红证：_r112_red_proof.txt（18 failed / 25 passed）
+观察探针：%TEMP%\okxqt_observe_r112.py（只读；每 20 s 采样，任务 b65xti22d）
+说明：本轮未另写判据文件；观察口径在重启前会话确定并固化在探针里
+      （allowance 正证、均值回归反证、无新暂停/L0、无异常 CRITICAL/
+      Traceback、无交易所委托、权益稳定）。
+
+§一 装载链与 boot 正证
+--------------------------------------------------------------------
+运营者授权「允许重启（推荐）」。装载链：
+  scripts/ops/backup_state.py --label pre_restart_r112  → VERIFY OK
+  → 临杀前只读重读 stack_pids_to_kill() 并逐个核命令行
+  → stop.py（11:00:38 落 data/stop_inflight.json：inflight_count=0 /
+    residue_count=0；6 进程全部退出，8080 释放）
+  → scripts/ops/rotate_contaminated_ledgers.py（rotated=2）
+  → start.py（rc=0，约 23 s；startup 进程 20128，engine pid 24000）。
+boot 指纹（data/boot_fingerprint.json）：
+  commit=59958b4 / role=engine / pid=24000 / recorded_at=2026-12-04T11:01:10
+  tree_clean=false / dirty_count=56 / config_dirty=["config.yaml"]
+  tree_digest=sha256:2ec0ce337eb51adc3c274e960921a638
+  dirty_py 含 services/signal_processor.py sha256:c96b345208ea4a4f
+  （含未提交 AGI bridge 接线；HEAD 不等于运行码）。
+lineage：git merge-base --is-ancestor 59958b4 HEAD ⇒ 0；运行码由
+  boot 指纹＋主树文件哈希核验（git diff 59958b4 -- services/
+  signal_processor.py 为 3+/4-，即 AGI 接线）。
+心跳（11:16:12.971）：pid=24000 / status=running / uptime=901 s。
+health（11:15 / 11:17 实测）：HTTP 200 / status=ok /
+  trading_engine=healthy / watchdog_phase=running / restart_count=0。
+
+§二 重启前暂停事件（非运营者解除，非本会话动作）
+--------------------------------------------------------------------
+旧引擎 pid 23392：
+  10:37:29.275 `Hourly max loss exceeded, pausing aggressive strategies`
+    （Hourly loss -1.57% 超 1.00% 阈值）；
+  11:00:12.972 `Trading resumed: Hourly max loss pause released on new
+    period`（系统自身在新小时段释放）。
+本次重启发生在释放之后（stop 11:00:38 / boot 11:01:10），不是运营者
+从暂停恢复；未修改任何暂停/风控阈值。
+
+#486 首个实盘正样本：
+  11:01:23.919 CRITICAL `#486 权益未可信（748.37 是 config 种子，未经
+  账户确认），本 tick 跳过回撤/亏损类处置`；11:01:40.417 恢复
+  `verified`。boot 后仅 1 条；证明 guard 路径被击中，**不证明阻止了
+  错误种子**（值恰好等于真实权益）。
+
+§三 r112 代码与改前红证
+--------------------------------------------------------------------
+提交 59958b4：4 files +403/−10（含红证 +223、测试 +150、conftest 2 行、
+signal_processor 38 行）。
+判据：adjustment_factor < 0.7 时，仅
+  HIGH_RISK_REGIMES × TREND_FOLLOWING_STRATEGIES 放行，记
+  `trend-following allowance`；均值回归、未知策略、非高风险 regime 继续
+  拒；缩量仍在 `_apply_dynamic_sizing`。
+共享词表（RegimeGate）：
+  HIGH_RISK_REGIMES={extreme_volatility,funding_crush,liquidity_crisis}
+  TREND_FOLLOWING_STRATEGIES={trend,ema_trend,donchian_breakout,
+  momentum_rotation,arbitrage}；REGIME_ALIASES 含 high_vol。
+红证：`_r112_red_proof.txt` 最终 18 failed / 25 passed / 2.57 s；
+  失败集恰为新放行口径（15 组合＋1 实际低罚分＋1 别名归一＋1 AST
+  共享表门禁），25 绿为控制组（均值回归/未知/非高风险/优先级压制）。
+绿证：focused 43 passed；neighbor 204 passed。
+测试守护修补：conftest `_pid_alive` 的 `int(pid)` 捕获扩到
+  (TypeError, ValueError, SystemError, OverflowError)，是测试基建，
+  不是生产码。
+
+§四 门禁与全量回归
+--------------------------------------------------------------------
+源码门禁：
+  blocking_rest_guard PASS（存量 8）
+  dependency_guard PASS（反向边 0）
+  init_residue_guard PASS（违规 0）
+  architecture_metrics PASS（包 21 / 环 1=基线）
+  complexity_freeze **rc=1**：[A] 生产总 LOC +1897（260021→261918）；
+    [B] core/equity_monitor.py +24、services/signal_processor.py +19、
+    core/account_manager.py +13。
+  未执行 `--update`：会给未提交的 AGI/copy/划转提取改动背书。
+全量回归（BelowNormal，marker=59958b4）：
+  `_regression_20261204_103137.txt` = **3 failed / 8136 passed /
+  747.02 s**；3 条均为既知复杂度分母门（test_complexity_freeze::
+  test_live_repo_matches_committed_baseline、test_r74::
+  test_309_census_denominator_equals_the_frozen_baseline、test_r77::
+  test_census_denominator_self_proves），非功能回归。
+背书三件套（收口时复跑）：
+  · py_mutation_guard check --marker
+    docs/ops/_regression_20261204_103137.txt.mutation-marker
+    ⇒ rc=0 `CLEAN 启动后零 .py/基线保存（起点 2026-12-04T10:31:37
+    commit=59958b4）`
+  · git ls-files '*.py' ⇒ 1224 件，晚于 STAMP＝0
+  · git diff 59958b4..HEAD ⇒ **空**
+  ⇒ 被测树与 marker 逐字节相同。
+
+§五 观察窗结果（11:04:28 → 11:24:28）
+--------------------------------------------------------------------
+[T+5m 11:09:28] pid=24000 uptime=491 eq=748.374 pos=0 cond=0
+  new_orders=0 allowance=13 regime_rej=871 decision_rej=12
+  paused=False l0=False
+[T+10m 11:14:28] pid=24000 uptime=791 eq=748.373 pos=0 cond=0
+  new_orders=1 allowance=22 regime_rej=874 decision_rej=20
+  paused=False l0=False
+[T+15m 11:19:28] pid=24000 uptime=1091 eq=748.373 pos=0 cond=0
+  new_orders=1 allowance=30 regime_rej=876 decision_rej=28
+  paused=False l0=False
+[T+20m 11:24:28] pid=24000 uptime=1392 eq=748.373 pos=0 cond=0
+  new_orders=1 allowance=37 regime_rej=877 decision_rej=35
+  paused=False l0=False
+  （探针 OBSERVE_END 11:24:29；末次人工快照 11:24:37：uptime=1401.5 /
+  eq=748.3734856 / peak=748.3734440 / dd=-5.56e-08）
+风险面（11:14:29 实测）：is_paused=False / pause_reason=None /
+  current_equity=748.3734876 / effective_peak=748.3734439 /
+  initial_capital=748.3734443 / drawdown≈-5.8e-08 /
+  tier1/2/3=false；kill_switch.enabled=false（L0 未武装）。
+
+r112 正证（pid=24000，boot 后至观察窗末）：
+  `trend-following allowance` **37** 条，全部
+  gate_regime=extreme_volatility；ema_trend **33** / trend **4**；
+  首条 11:02:56.499、末条 11:23:55.787；
+  样例：11:02:56.499 ema_trend BTC adjustment=0.63；
+        11:14:02.483 trend SUI adjustment=0.31。
+反证（均值回归未被误放行）：
+  scalping regime_gate 拒 29 条（其中 `incompatible with market regime`
+  14 条、`trend regime blocks counter-trend` 15 条）；
+  spot_grid `high-risk regime extreme_volatility blocks` 10 条；
+  grid regime_gate 拒 4 条（counter-trend 3 条＋reversal confirmation
+  insufficient 1 条）。以上均为 pid=24000 日志计数。
+漏斗（pid=24000，全窗）：83 条，其中 regime_gate 43、decision_validation
+  35、strategy_priority 3、pass 2；2 条 pass 即 XRP 11:04:14 与 SUI
+  11:14:02 的 trend 信号，均在执行器被 24h 波动率门拦下（见下）。
+
+成交与委托：orders.db 最大 rowid **14459**；boot 后新增仅 2 条，均本地
+  `rejected`、`exchange_order_id=None`、`reject_reason='failed'`：
+  · rowid 14458 XRP-USDT-SWAP sell qty=11.75917215 px=0.8504
+    trace=evt-mx8egg7i-00009 create=11:04:14.122
+    → 11:04:26.842 `24h volatility 11.6% > threshold 10%`；
+  · rowid 14459 SUI-USDT-SWAP sell qty=15.37751807 px=0.6503
+    trace=evt-mx8et81n-00051 create=11:14:02.935
+    → 11:14:07.044 `24h volatility 13.1% > threshold 10%`。
+order_attempts（trading.db，pid 对应窗口）：layer=volatility_24h 2 条、
+  reason_code=volatility_block；**无任何 OKX 委托、无成交**。
+波动率门为设计内护栏（config.yaml:73 `no_trade_volatility_threshold: 0.1`；
+  executor `:670-697`），未改；放宽须运营者签字。
+
+#494（P1，未修）＝BTC/ETH 下游假拒：
+  decision/decision_validator.py `:305-317` 已算 ctVal/minSz，
+  但 `:373-380` 直接把 base 币数量与合约 min_qty（minSz，单位「张」）
+  比较。BTC 动态规格 min_qty=0.01 / ctVal=0.01（日志 11:02:56.500）；
+  BTC 实际 base 数量约 0.00019、ETH 约 0.00627，均 < 0.01 ⇒ 假
+  QUANTITY_TOO_SMALL（真实最小 base：BTC 0.0001、ETH 0.001）。
+  boot 后 `Decision validation failed` 35 条（均含
+  decision_validation:quantity_too_small；部分叠加 CONSECUTIVE_DIRECTION），
+  一条交易所委托都没有产生。修法方向＝按 ctVal 折算成张或折算 min base
+  后比较；须改前红证＋批准，**不得把「数量单位」修成放宽其他护栏**。
+
+无回归对照：
+  · 6/6 策略 RUNNING：donchian 11:01:34.285 / ema_trend :34.301 /
+    spot_grid 11:01:40.161 / grid 11:03:01.629 / scalping 11:03:09.808 /
+    trend 11:03:09.819（boot 后 24–119 s）。
+  · CRITICAL 17 条：15 条 #129 豁免放开（既有）、1 条 #368 脏树提示、
+    1 条 #486 首 tick；0 Traceback。
+  · 启动窗停摆 3 起 / 6.6 s（11:01:18–22，属启动文件读突发，家族
+    #482）；观察窗（11:04:28 后）0 起。
+  · 启动期 #323：11:01:38–39 两条 `publish_failed
+    reason=redis_unavailable_no_callback`（ema_trend BTC/ETH），
+    未记持仓，后续周期重发；已知启动窗。
+  · position_state.positions={}；conditional_orders active/pending/
+    failed=0/0/0；0 交易所委托、0 成交。
+
+§六 判定汇总
+--------------------------------------------------------------------
+[1] r112 放行正证成立（allowance 多条、跨 ema_trend/trend）。
+[2] 均值回归反证成立（scalping/spot_grid/grid 继续拒）。
+[3] 0 成交不是 r112 失效：BTC/ETH 死于 #494 数量单位缺陷；XRP/SUI
+    已通过 r112 与决策校验，死于设计内 10% 24h 波动率门。
+[4] 观察窗无新暂停/L0、无持仓/条件单、无异常 CRITICAL/Traceback、
+    无交易所委托；权益 748.3735 稳定。
+[5] 门禁 4 PASS＋complexity rc=1（如实记录，未刷新基线）；回归
+    3F/8136P（3 条均为既有复杂度分母门）。
+⇒ 装载成功，r112 行为符合判据；**0 成交，策略收益面未验证**。
+
+§七 本轮新登记与队列
+--------------------------------------------------------------------
+#494 P1：决策校验器把 base 数量与合约 minSz（张）直接比较，BTC/ETH
+  ~10 USDT 名义的开仓被假拒。未修；修前须红证＋运营者批准。
+#493 P2（既有，未修）：队列状态机落盘失败仍先改内存并推进计数。
+队列（r112 后）：#494 ＞ #493 ＞ #488 ＞ #489 ＞ #487 ＞ #492 ＞
+  #424 ＞ #426+#432 ＞ #399 ＞ #421 ＞ #405 本体 / #406 / #410 / #427 ＞
+  #398 ＞ #419 ＞ #453+#454（签字）＞ #460/#459 余部 ＞ #455 ＞
+  #434 ＞ #442 ＞ #468 余部＋#465 同族 ＞ #472/#473 ＞ #446/#463 ＞
+  #469/#470-b ＞ #470 本体（签字）＞ #491-b（签字）＞ ⑧ 运营者事项。

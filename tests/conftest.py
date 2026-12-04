@@ -313,7 +313,7 @@ def _pid_alive(pid) -> bool:
     """日志属主进程是否还活着（还活着就不是孤儿日志，绝不能动它正在用的镜像）。"""
     try:
         pid = int(pid)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, SystemError, OverflowError):
         return False
     if pid <= 0:
         return False

@@ -1,0 +1,223 @@
+# r112 改前红证（#351：第二道 regime 罚分门与 RegimeGate 高风险政策对齐）
+
+- 时间：2026-12-04 10:25–10:34 +0800
+- 被测树：主工作树（实盘 pid 23392 自 09:52 运行的同一份源码；生产 .py 尚未修改）
+- HEAD：`2acf7e85a0c86f5c795980bb77306c0bac548dc0`
+- 改前 `services/signal_processor.py` SHA256：`9e148f308e9051f7ff35315f371784c8bcbd071cc3fbe7d4a8d212911bac509d`
+- 新测试文件 SHA256：`21d681d1188650bf629098a17a408e0e8990306babca6b13e7658da4848f6da5`
+- 测试守护修补后 `tests/conftest.py` SHA256：`213147b9d72618ec242d569df109d7c6d03383309c256bc625f64d0513cabcce`
+  - 唯一改动：`_pid_alive` 的 `int(pid)` 捕获扩到 `(TypeError, ValueError, SystemError, OverflowError)`。首跑 43 个用例全部在 fixture setup 阶段 E（`OSError WinError 87 → int(pid) SystemError`，来自 `%TEMP%\okxqt_state_guard_mirror` 的孤儿 journal；`os.kill(pid, 0)` 的 Windows 双异常形态残留到下一次 `int`），未进入任何断言。这是测试守护修复，不是生产码。
+- 说明：当前工作树含有未提交的 AGI 信号链接线（`services/agi_signal_processor_bridge.py` 等未跟踪文件），其 diff 不触及 `_check_strategy_priority`；因此红证在主树直接跑改前源码，而不是在 HEAD worktree 里跑（HEAD 不含这份运行中的接线，worktree 只能证明另一份代码）。
+- 预期/实际：**18 failed / 25 passed**。失败集恰为新增放行口径——15 个「高风险 regime × 趋势策略」组合、1 个实际观测低罚分（trend@0.31）、1 个别名/空白归一化、1 个 AST 共享政策表门禁；余下 25 个控制组（18 个高风险均值回归、1 个未知策略、4 个非高风险 regime、优先级压制、判据异常）在改前全绿，用来证明尺子本身能区分「该放行的」与「该继续否决的」。
+- 守护副作用：测试会话检测到实盘在跑，仅以 RuntimeWarning 留痕，未回写/清理 `data/*.json`（`capital_utilization_state.json<-polluted_not_restored` 1 条，属既有 #312 家族；实盘 pid 未变）。
+
+## pytest 输出（改前，第二次运行；第一次被守护 setup 崩溃阻断，未计入）
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 43 items
+
+tests\unit\test_r112_high_risk_trend_allow.py FFFFFFFFFFFFFFFFF......... [ 60%]
+................F                                                        [100%]
+
+================================== FAILURES ===================================
+____ test_high_risk_trend_following_allowed[arbitrage-extreme_volatility] _____
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...e_volatility') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:42.931 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: arbitrage BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=extreme_volatility main_regime=extreme_volatility regime_defer#1)
+_______ test_high_risk_trend_following_allowed[arbitrage-funding_crush] _______
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...unding_crush') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.217 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: arbitrage BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=funding_crush main_regime=funding_crush regime_defer#1)
+_____ test_high_risk_trend_following_allowed[arbitrage-liquidity_crisis] ______
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...idity_crisis') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.224 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: arbitrage BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=liquidity_crisis main_regime=liquidity_crisis regime_defer#1)
+_ test_high_risk_trend_following_allowed[donchian_breakout-extreme_volatility] _
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...e_volatility') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.229 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: donchian_breakout BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=extreme_volatility main_regime=extreme_volatility regime_defer#1)
+___ test_high_risk_trend_following_allowed[donchian_breakout-funding_crush] ___
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...unding_crush') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.235 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: donchian_breakout BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=funding_crush main_regime=funding_crush regime_defer#1)
+_ test_high_risk_trend_following_allowed[donchian_breakout-liquidity_crisis] __
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...idity_crisis') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.240 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: donchian_breakout BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=liquidity_crisis main_regime=liquidity_crisis regime_defer#1)
+____ test_high_risk_trend_following_allowed[ema_trend-extreme_volatility] _____
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...e_volatility') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.246 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: ema_trend BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=extreme_volatility main_regime=extreme_volatility regime_defer#1)
+_______ test_high_risk_trend_following_allowed[ema_trend-funding_crush] _______
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...unding_crush') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.252 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: ema_trend BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=funding_crush main_regime=funding_crush regime_defer#1)
+_____ test_high_risk_trend_following_allowed[ema_trend-liquidity_crisis] ______
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...idity_crisis') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.259 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: ema_trend BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=liquidity_crisis main_regime=liquidity_crisis regime_defer#1)
+_ test_high_risk_trend_following_allowed[momentum_rotation-extreme_volatility] _
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...e_volatility') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.264 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: momentum_rotation BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=extreme_volatility main_regime=extreme_volatility regime_defer#1)
+___ test_high_risk_trend_following_allowed[momentum_rotation-funding_crush] ___
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...unding_crush') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.269 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: momentum_rotation BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=funding_crush main_regime=funding_crush regime_defer#1)
+_ test_high_risk_trend_following_allowed[momentum_rotation-liquidity_crisis] __
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...idity_crisis') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.275 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: momentum_rotation BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=liquidity_crisis main_regime=liquidity_crisis regime_defer#1)
+______ test_high_risk_trend_following_allowed[trend-extreme_volatility] _______
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...e_volatility') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.281 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: trend BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=extreme_volatility main_regime=extreme_volatility regime_defer#1)
+_________ test_high_risk_trend_following_allowed[trend-funding_crush] _________
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...unding_crush') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.287 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: trend BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=funding_crush main_regime=funding_crush regime_defer#1)
+_______ test_high_risk_trend_following_allowed[trend-liquidity_crisis] ________
+tests\unit\test_r112_high_risk_trend_allow.py:76: in test_high_risk_trend_following_allowed
+    assert _check(engine, strategy=strategy) == (True, "")
+E   AssertionError: assert (False, 'regi...idity_crisis') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.293 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: trend BTC-USDT-SWAP incompatible with market regime (adjustment=0.63 gate_regime=liquidity_crisis main_regime=liquidity_crisis regime_defer#1)
+_____________ test_high_risk_trend_allowed_at_observed_low_factor _____________
+tests\unit\test_r112_high_risk_trend_allow.py:82: in test_high_risk_trend_allowed_at_observed_low_factor
+    assert _check(engine, strategy="trend") == (True, "")
+E   AssertionError: assert (False, 'regi...e_volatility') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.299 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred: trend BTC-USDT-SWAP incompatible with market regime (adjustment=0.31 gate_regime=extreme_volatility main_regime=extreme_volatility regime_defer#1)
+______________ test_high_risk_trend_alias_and_whitespace_allowed ______________
+tests\unit\test_r112_high_risk_trend_allow.py:87: in test_high_risk_trend_alias_and_whitespace_allowed
+    assert _check(engine, strategy=" EMA_TREND ") == (True, "")
+E   AssertionError: assert (False, 'regi...n= HIGH_VOL ') == (True, '')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 10:26:43.305 | INFO     | services.signal_processor:_check_strategy_priority:2109 - Signal deferred:  EMA_TREND  BTC-USDT-SWAP incompatible with market regime (adjustment=0.31 gate_regime= HIGH_VOL  main_regime= HIGH_VOL  regime_defer#1)
+_________________ test_source_gate_uses_shared_policy_tables __________________
+tests\unit\test_r112_high_risk_trend_allow.py:141: in test_source_gate_uses_shared_policy_tables
+    assert POLICY_NAMES <= imported, f"缺少共享政策表导入: {POLICY_NAMES - imported}"
+E   AssertionError: 缺少共享政策表导入: {'HIGH_RISK_REGIMES', 'REGIME_ALIASES', 'TREND_FOLLOWING_STRATEGIES'}
+E   assert {'HIGH_RISK_R...G_STRATEGIES'} <= {'GateAuthorization'}
+E     
+E     Extra items in the left set:
+E     'HIGH_RISK_REGIMES'
+E     'REGIME_ALIASES'
+E     'TREND_FOLLOWING_STRATEGIES'
+============================== warnings summary ===============================
+tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[arbitrage-extreme_volatility]
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid8932_t1796350864007.json
+    warnings.warn(
+
+tests/unit/test_r112_high_risk_trend_allow.py::test_source_gate_uses_shared_policy_tables
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[arbitrage-extreme_volatility]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[arbitrage-funding_crush]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[arbitrage-liquidity_crisis]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[donchian_breakout-extreme_volatility]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[donchian_breakout-funding_crush]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[donchian_breakout-liquidity_crisis]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[ema_trend-extreme_volatility]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[ema_trend-funding_crush]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[ema_trend-liquidity_crisis]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[momentum_rotation-extreme_volatility]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[momentum_rotation-funding_crush]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[momentum_rotation-liquidity_crisis]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[trend-extreme_volatility]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[trend-funding_crush]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_following_allowed[trend-liquidity_crisis]
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_allowed_at_observed_low_factor
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_high_risk_trend_alias_and_whitespace_allowed
+FAILED tests/unit/test_r112_high_risk_trend_allow.py::test_source_gate_uses_shared_policy_tables
+================== 18 failed, 25 passed, 2 warnings in 2.57s ==================

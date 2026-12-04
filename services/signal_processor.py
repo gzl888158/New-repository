@@ -11,7 +11,12 @@ import time
 from decision.intelligent_decision_engine import DecisionUrgency, MetaDecisionVerdict
 from kernel.unified_layer import Event, EventType
 from kernel.event_id import EventIDGenerator
-from services.regime_gate import GateAuthorization
+from services.regime_gate import (
+    GateAuthorization,
+    HIGH_RISK_REGIMES,
+    REGIME_ALIASES,
+    TREND_FOLLOWING_STRATEGIES,
+)
 from services.signal_opening_block import reject_opening_block  # #467
 from services.signal_sizing_gate import apply_signal_sizing
 from utils.helpers import safe_float, safe_finite, safe_div
@@ -2030,15 +2035,20 @@ class SignalProcessor:
                                   quality_breakdown: Dict[str, Any] = None):
         """返回 `(是否放行, 归因 reason_code)`。
 
-        #382：真值表与改前逐条一致（谁被挡、谁通过一字未改），只把「被哪个门挡」说清楚：
-        优先级压制记 `strategy_priority_blocked`，市场状态否决记 `regime_gate:...`
-        （`_classify_reject_reason` 已把该前缀归到 `regime_gate` 层）。
-        regime 尾检读的是 `get_position_adjustment()`，而它用的是 **arbiter 融合后** 的 regime，
-        与 `[REGIME]` 日志里主引擎自报的 regime 可以不一致（实例：main=range_bound、
-        detector=reversal → resolved=reversal，spot_grid 罚到 0.50）⇒ 归因串里两个 regime 并列。
+        #382：把「被哪个门挡」说清楚：优先级压制记 `strategy_priority_blocked`，
+        市场状态否决记 `regime_gate:...`（`_classify_reject_reason` 已把该前缀归到
+        `regime_gate` 层）。regime 尾检读的是 `get_position_adjustment()`，而它用的是
+        **arbiter 融合后** 的 regime，与 `[REGIME]` 日志里主引擎自报的 regime 可以不一致
+        （实例：main=range_bound、detector=reversal → resolved=reversal，spot_grid 罚到 0.50）
+        ⇒ 归因串里两个 regime 并列。
+
+        r112：0.7 罚分门与 `services.regime_gate` 的高风险政策对齐——仅当 gate_regime
+        属于 `HIGH_RISK_REGIMES` 且策略属于 `TREND_FOLLOWING_STRATEGIES` 时放行；均值回归、
+        未知策略、非高风险 regime 的否决路径不变。放行只解除优先级否决，仓位仍由
+        `_apply_dynamic_sizing` 按 regime 矩阵缩量。
+
         另：`_consecutive_blocks` 只在优先级分支自增，防饥饿出口对 regime 否决**结构上永不生效**，
-        所以这里单独计 `_regime_defer_counts`，把「一直不出单」与「偶尔让路」区分开（要不要给
-        regime 否决也加防饥饿出口，属运营者裁量，本轮不自作放宽）。
+        所以这里单独计 `_regime_defer_counts`，把「一直不出单」与「偶尔让路」区分开。
         """
         current_priority = self._priority_map.get(strategy_name, 0)
         quality_score = quality_breakdown.get("overall_score", 0.5) if quality_breakdown else 0.5
@@ -2099,6 +2109,16 @@ class SignalProcessor:
 
             if adjustment_factor < 0.7:
                 gate_regime = str(recommendation.get("regime", "unknown"))
+                regime_key = REGIME_ALIASES.get(
+                    gate_regime.strip().lower(), gate_regime.strip().lower())
+                strategy_key = (strategy_name or "").strip().lower()
+                if regime_key in HIGH_RISK_REGIMES and strategy_key in TREND_FOLLOWING_STRATEGIES:
+                    logger.info(
+                        f"Signal allowed: {strategy_name} {symbol} high-risk regime "
+                        f"{gate_regime} trend-following allowance "
+                        f"(adjustment={adjustment_factor:.2f})"
+                    )
+                    return True, ""
                 main_regime = self._main_regime_name()
                 counts = getattr(self, "_regime_defer_counts", None)
                 if not isinstance(counts, dict):

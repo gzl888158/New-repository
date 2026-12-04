@@ -1170,12 +1170,12 @@ class RuleBasedEngine:
             # ── 订单规则 ──
             Rule(
                 rule_id="order_min_quantity",
-                name="最小交易量检查",
-                condition={"field": "quantity", "operator": "<", "value": 0.001},
+                name="非正交易量检查",
+                condition={"field": "quantity", "operator": "<=", "value": 0},
                 action=RuleActionType.REJECT,
                 priority=210,
                 group=RuleGroupCategory.ORDER,
-                description="交易量低于最小单位时拒绝",
+                description="数量非正时拒绝；品种最小量由决策校验器按 ctVal 折算执行",
                 tags=["order", "quantity"],
             ),
             Rule(

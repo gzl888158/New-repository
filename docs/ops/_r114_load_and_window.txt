@@ -1,0 +1,79 @@
+r114 装载与观察窗（#495 规则门最小数量降级为结构校验，签字件）
+================================================================
+
+时间线
+------
+- 签字①：运营者「签字开工」——#495 修复（放松规则门＝护栏放宽，签字在案）。
+- 签字②（AskUserQuestion）：「允许重启（推荐）」——备份→预览停栈→stop→rotate→start→观察窗。
+- 代码件 376e4c5（+64/−3，2 文件）：decision/rule_based_engine.py 规则 order_min_quantity
+  由 quantity < 0.001（最小交易量检查）降级为 quantity <= 0（非正交易量检查）；
+  品种最小量归口 decision_validator（#494 修后按 ctVal 折算 min_base_qty = min_qty × ct_val）。
+  新增 tests/unit/test_r114_min_quantity_rule_495.py（4 用例）。
+- 红证 docs/ops/_r114_red_proof.txt：修复前树 607d1eb（worktree ../_r114red，生产树未动）
+  2 failed / 2 passed（BTC 0.00019、0.0005 两「应通过」用例红；0.0／−1.0 拒绝用例绿）；
+  修复树同文件 4 passed。
+- 背书 docs/ops/_regression_20261204_131726.txt：3 failed / 8156 passed / 715.58 s；
+  3 红与 r113 同名（冻结分母复杂度门 test_live_repo_matches_committed_baseline /
+  test_309 census / test_324 census_denominator_self_proves）；
+  三件套 CLEAN（marker=376e4c5：guard CLEAN、tracked .py 晚于 STAMP=0、diff 376e4c5..HEAD 空）。
+- 停栈 ~13:32（在途 0）→ rotate → boot 13:32:41（boot 指纹 recorded_at；engine pid 21872）；
+  boot 指纹 commit=376e4c5、dirty_count=56、config_dirty=[config.yaml]、
+  stop_inflight_count=None(PASS)；21 件 AGI/copy/外部划转 WIP 未触碰、未提交。
+
+#495 链实盘正证
+---------------
+1) 规则门（order_attempts）：今日 rule_order_min_quantity 共 50 条（全 BTC ema_trend、
+   最后一条 13:32:03，boot 前）→ boot 后 0 条。
+2) 26 笔新单中 BTC 13 笔 qty 0.00019269–0.00019407 币（旧 0.001 硬底必拒值）全部通过规则门，
+   经决策校验器（#494 ctVal 折算）、成本分析直达 executor。
+3) 波动率豁免（r113 链延续）：Volatility gate waived: BTC-USDT-SWAP 24h volatility 13.7%
+   > threshold ×1（13:33:28.945）——BTC 信号首次走到 executor 波动率门并放行。
+4) 最终闸门（新登记 #496）：26/26 单 status=rejected_by_agent，0 成交：
+   - BTC ×14「紧急 regime (extreme_volatility) 不放行趋势策略（fail-closed）」
+   - ETH ×11「未知 regime 不放行 ema_trend（fail-closed）」＋×1「未知 regime 不放行 trend」
+   判据 core/_agent_signal_checks.py:213-218（HIGH_VOLATILITY × _EMERGENCY_REGIMES 趋势硬拒）
+   与 :201-203（UNKNOWN fail-closed）；落账 execution/order_executor/_executor.py:824-833
+   （_reject_order_async(status="rejected_by_agent")）。既有 deep3 政策
+   （d16b3e14／c556fd40，2026-10 起），boot 前已有先例（SUI 13:18:55）⇒ 非 #495 回归。
+
+订单与保护面（boot 后 13:32:37–13:52:37）
+-----------------------------------------
+- orders.db 26 行全 sell、全 rejected/rejected_by_agent、非终态 0、filled 0；
+  BTC ×13 qty≈0.0001927–0.00019407 / ETH ×13 qty≈0.0063694–0.0063856（15 USDT 帽内）。
+- 无成交 ⇒ 无持仓：position_state 持仓 0、used_margin 0、equity 727.19；
+  conditional_orders.json active/pending/failed 全空；无保护单缺口、无账外委托。
+
+漏斗（boot 后）
+---------------
+- rule_order_min_quantity 0（boot 前对照 50）。
+- [FUNNEL] 67 行：breakdown 锁 scalping 均回归 22、breakdown 锁 grid 5、
+  trend 锁逆势回归 5、high-risk spot_grid 4、execution_gate patrol_api_failed 3、
+  strategy_priority 2。
+- AGI 审计拒 26 条（＝全部新单）。
+
+观察窗（13:32:37–13:52:37，20 min）
+-----------------------------------
+- is_paused=False 全程；KillSwitch enabled=False（02:11:14 后未变）；0 新 L0；equity 727.19 平稳。
+- 停摆 1 起 3.0 s（boot 突发，#128 型），其后 0。
+- CRITICAL 18 = #368 dirty tree ×1（13:32:41）＋#486 equity seed ×1（13:32:50，一次后自清）
+  ＋#129 liveness 族 ×16（boot 释放阈值内，13:34:49）。
+- REST 极端延迟延续（#397 家族）：trading_gate OPEN→CLOSED(13:34:52 patrol_api_failed)
+  →OPEN(13:35:46)→CLOSED(13:38:24)→OPEN(13:38:41)→CLOSED(13:44:27)→OPEN(13:45:10)；
+  窗末 OPEN；漏斗中 3 条 execution_unavailable:trading_gate_closed:patrol_api_failed 与之对应。
+- 心跳正常（13:51:23 running）；#486 守卫一次后不再告警（equity 已确认）。
+
+新发现 / 登记
+-------------
+- #496（P1 候选，未修，须签字）：AGI 深三层 regime 兼容门在 HIGH_VOLATILITY×extreme_volatility／
+  UNKNOWN 下硬拒全部趋势单（core/_agent_signal_checks.py:213-218／:201-203）。#495 与 r113 豁免
+  都通过后，它是入口链上仅剩的拒单墙（本窗 26/26 全灭于此）。放松＝安全弱化，须签字。
+- #495-b 续记：per-symbol min_order_quantity 注入点仍在 WIP 面 services/signal_processor.py
+  （_run_rule_gate value_field），未动；待 WIP 落地后接。
+- 观察项 A：每轮信号全链重试（含豁免戳与 AGI 审计）产出 26 条 ORDER_REJECTED，
+  CPU/日志成本可接受，无资金动作。
+- 观察项 B：UNKNOWN regime 12 条集中 ETH ⇒ regime 融合对 ETH 的未知判定率偏高
+  （#405／#410 家族），待普查。
+
+结论：#495 已实盘成立（规则门 BTC 拒单 50→0，13 笔旧必拒量级全部过门）；r113 波动率豁免链
+再证（BTC 13.7% 放行 1 条）；26/26 单止于 AGI 深三层政策门（#496），0 成交为政策结果非故障；
+观察窗干净、零暂停/零 L0、零持仓零保护缺口。

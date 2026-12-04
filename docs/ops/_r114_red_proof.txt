@@ -1,0 +1,15 @@
+#495 红证：新用例对修复前树 607d1eb（worktree E:/新建文件夹/_r114red，生产树未动）
+命令: .venv/Scripts/python.exe -X utf8 -m pytest tests/unit/test_r114_min_quantity_rule_495.py -q
+时间: 2026-12-04 13:53:12
+------------------------------------------------------------------------
+tests/unit/test_r114_min_quantity_rule_495.py::test_btc_like_small_base_qty_passes_the_rule FAILED [ 25%]
+tests/unit/test_r114_min_quantity_rule_495.py::test_half_milli_boundary_passes_the_rule FAILED [ 50%]
+tests/unit/test_r114_min_quantity_rule_495.py::test_zero_quantity_still_rejected PASSED [ 75%]
+tests/unit/test_r114_min_quantity_rule_495.py::test_negative_quantity_still_rejected PASSED [100%]
+FAILED tests/unit/test_r114_min_quantity_rule_495.py::test_btc_like_small_base_qty_passes_the_rule - AssertionError: 0.001 绝对硬底仍在＝BTC 结构性无法开仓（#495 未修）；品种最小量应由校验器按 ctVal 折算
+FAILED tests/unit/test_r114_min_quantity_rule_495.py::test_half_milli_boundary_passes_the_rule - AssertionError: 0.0005 仍被规则层拒＝绝对底线未降级为结构校验
+========================= 2 failed, 2 passed in 3.79s =========================
+------------------------------------------------------------------------
+解读: 2 failed = BTC 0.00019 / 0.0005 被旧规则(quantity<0.001)拒（#495 现场）；
+      2 passed = 0.0 / -1.0 拒绝用例在旧规则下同样成立（结构校验语义不变）。
+修复树 376e4c5 上同文件 4 passed（随背书 8156P 通过）。

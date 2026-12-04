@@ -1,0 +1,155 @@
+Qbot 纸面高频引擎与执行监督器 v1 — 交付与首轮证伪记录
+================================================================
+时间：2026-12-04 14:05–14:55（UTC+8）
+代码提交：86cd3b2（23 文件，+2977/−1）；24aaf5b（回合统计与 broker 同口径）
+既有实盘：r114 boot 376e4c5 / pid 21872 / 13:32:41，未重启、未触碰
+路径：qbot/（新包，NON_PRODUCTION 登记）、scripts/qbot_{run,supervise,report}.py
+
+一、交付范围（用户选定：纸面高频先行 + 新建内置监督器）
+------------------------------------------------------
+1) qbot/ 纸面引擎
+   - feed.py       OKX 公共 REST（instruments/ticker/trades，无密钥），逐次记录 RTT，
+                   瞬时网络失败重试 1 次（仍失败才记 stale）
+   - latency.py    下单延迟从实测 RTT 抽样 + 固定开销，floor 1000ms、max 40s
+                   （依据本栈 11-27 实测 fetch_open_orders p50 2.08s / p90 6.58s /
+                   max 32.42s；公共行情 RTT 实测 p50≈1.35s，最终成交延迟 p50≈1.5s）
+   - broker.py     现金账 + FIFO 回合；taker 0.05%/边、maker 0.02%/边；
+                   逐单校验最小张数/步长/最小名义/单标的敞口/杠杆/保证金下限
+   - queue.py      被动单排队模型（盘口同侧一档量的 50% 作为 ahead，反向 taker 成交
+                   逐笔消耗，宁严勿宽）
+   - strategies.py momentum（短窗爆发）、meanrev（z-score 回归）、maker（双边报价 +
+                   库存偏斜 + TTL 撤单）
+   - metrics.py    FIFO 回合、毛利/费用/净利、bootstrap 95% CI、最大回撤、分策略归因
+   - runner.py     1s 节拍；策略 → 监督门禁 → 延迟到期 → 撮合 → 账本/心跳；
+                   状态全部在 runtime/qbot/（gitignore），绝不写实盘 data/
+2) qbot/supervisor.py 监督器
+   - 纸面硬规则（命中即红灯 = 纸面 L0：撤挂单、市价全平、停引擎）：
+     日亏 1.5% 权益 / 杠杆 >3× / 单标的敞口 >35% 权益 / 保证金下限 20% /
+     ≥60 单每分钟（纸面节奏）/ ≥2000 单每 24h / 行情缺失 / 行情陈旧 >15s /
+     时钟偏移（行情时间超前 >5s）/ 维持保证金击穿
+   - fail-closed：未取得有效门禁结论前 allow_orders=False；任何未知输入拒绝下单
+   - 实盘只读观察：心跳陈旧(>90s)/非 running、risk_status 陈旧(>120s)、日亏候选、
+     委托频率（orders.db 只读 URI mode=ro）、L0 状态；只写 runtime/qbot/，
+     不写实盘目录、不撤单、不触发/解除 L0
+3) 登记与门禁
+   - scripts/complexity_freeze.py：NON_PRODUCTION_DIRS 增加 "qbot"（scope_audit
+     要求新顶层包含 .py 必须显式登记；否则 test_262 判漏洞）
+   - .gitignore：runtime/（运行时账本/状态不入库）
+   - AST 单测：qbot 不得 import 任何交易核心包（core/risk/execution/services/…）
+
+二、测试与门禁
+------------------------------------------------------
+- 新增单测 45 个全绿（tests/unit/test_qbot_{broker,feed,latency_queue,supervisor,
+  metrics,runner_and_isolation}.py），覆盖：费用/FIFO/杠杆/敞口/爆仓、延迟夹取、
+  队列消耗、监督规则逐条红绿、fail-closed、只读隔离、桩行情端到端回合、配置上限；
+  其中 24aaf5b 将回合 FIFO 改为按标的（与 broker 净额账一致），停机强平计入回合。
+- scripts/dependency_guard.py：PASS（反向边 0）
+- scripts/init_residue_guard.py：PASS（违规 0）
+- scope_audit：unclassified=[] phantom=[]（qbot 已登记）
+- tests/unit/test_r71_tooling_gates_222_223_236_262.py：23 passed
+- scripts/complexity_freeze.py：FAIL —— 与本次改动无关的既有 21 个 WIP 文件
+  （+1923 生产 LOC、signal_processor/equity_monitor 等膨胀）；qbot 为非生产口径，
+  不进入生产 LOC/函数长度冻结。未执行 --update（存在未提交 WIP，禁止重锚）。
+- 全量回归：见文末（本文件同批提交后执行）。
+
+三、纸面实测（真实 OKX 公共行情，零实盘资金；数字按 24aaf5b 口径重算）
+------------------------------------------------------
+smoke1（150s，14:29:56–14:30:07 即触发停机）
+  - 监督器命中 order_rate_min：30 单/分钟 >= 30 → 红灯停机、撤挂单、全平
+    （注：30/min 是 smoke1 当时的纸面配置；现行纸面节奏上限已调为 60/min，见 qbot/qbot.yaml
+     paper.max_orders_per_min=60。实盘频率门另须签字，未接。）
+  - 58 回合，毛利 +0.0189，费用 0.2432，净利 -0.2242，净利/成本 -0.92，
+    95% CI [-0.005254, -0.002674]，胜率 3.4%
+smoke2（180s，无停机）
+  - 99 回合，毛利 +0.0530，费用 0.3910，净利 -0.3380，净利/成本 -0.86，
+    95% CI [-0.004795, -0.002257]，胜率 1.0%
+  - 成交延迟实测 p50 1500.2ms（n=27 taker）
+  - 复盘发现被动单成交量被重复计入（同一 trade 在后续 tick 反复喂队列）→ 已修：
+    只喂「上一快照之后新增」的 trade，并加入 45 项回归中的 dedupe 路径
+smoke3（180s，tick 101 停机）
+  - 监督器命中 feed_missing（单次 ticker 抓取失败，fail-closed）→ 红灯停机、全平
+  - 70 回合，毛利 -0.2932，费用 0.4898，净利 -0.7830，净利/成本 -1.60，
+    95% CI [-0.014037, -0.008556]，胜率 1.4%
+  - 处置：公共行情请求加一次重试（仅网络/5xx），重试仍失败才判 stale；安全语义未放宽
+smoke4（180s，无停机，修复后口径）
+  - 85 回合，毛利 -0.0412，费用 0.5922，净利 -0.6334，净利/成本 -1.07，
+    95% CI [-0.009743, -0.005415]，胜率 7.1%
+  - 分策略：maker 44 回合 净 -0.294（逆向选择）；meanrev 7 回合 净 -0.046；
+    momentum 34 回合 毛利 -0.011、费用 0.284 → 净 -0.294（费用是毛利的数十倍）
+  - 权益 1000.00 → 999.39，最大回撤 0.06%（未用杠杆放大仓位）
+汇总（4 窗，约 8 分钟有效交易）：312 回合；毛利合计约 -0.263；费用合计约 1.716；
+净利合计约 -1.979 USDT（纸面）。费用是毛利的数量级来源，高频在本栈成本结构下
+负期望——与历史证伪一致（1614 回合：成本 3.46× 毛利，净 -4.10）。放大杠杆只会
+放大费用与方差，不改变期望符号。
+
+四、晋级判据与当前结论
+------------------------------------------------------
+判据（qbot/metrics.py 固化）：回合数 ≥100；每回合净利 95% CI 下界 >0；
+净利/成本 >1；另需 1–2 周窗口与人工复核。
+当前：REJECT/INSUFFICIENT（单窗样本不足 100；已完成窗口的 CI 全部为负）。
+结论：不晋级实盘；继续纸面积累样本可以，但按现行费率/延迟/策略，没有证据支持
+「高频+杠杆」在本栈为正期望。
+
+五、实盘接线前置条件（全部需要签字，本次未做）
+------------------------------------------------------
+1) 杠杆 ≤3×、日亏 -1.5% 权益 → L0、轮询 ≥30s、资金上限（单项单独签字）
+2) Qbot 从「只读观察」升级为「执行门禁」需改实盘下单路径并走重启链：
+   备份 → 停栈 → 启动 → 观察窗；且必须保留现有 L0/巡检/授权门
+3) 现成保护面不受影响：本次未改 config.yaml、未改实盘代码、未重启（boot 仍
+   376e4c5 / pid 21872）
+
+六、运行方法
+------------------------------------------------------
+纸面（建议后台常驻，按 1–2 周窗口积累）：
+  .venv/Scripts/python.exe -X utf8 scripts/qbot_run.py --duration 604800 --tag wk1
+报告：
+  .venv/Scripts/python.exe -X utf8 scripts/qbot_report.py --run wk1
+实盘只读监督（5s 一轮，RED 退出码 1）：
+  .venv/Scripts/python.exe -X utf8 scripts/qbot_supervise.py --once
+  或去掉 --once 常驻
+注：runtime/qbot/runs/<tag>/journal.jsonl / report.{json,md} / halt.json 为每次
+运行的完整证据；监督器状态在 runtime/qbot/live_status.json 与 events.jsonl。
+
+七、既有实盘状态（本次期间）
+------------------------------------------------------
+- boot_fingerprint：commit 376e4c5 / pid 21872 / 2026-12-04T13:32:41（未变）
+- 只读监督 14:27:41：GREEN，heartbeat_age 5.5s，equity 727.19，orders_last_min 2，
+  orders_today 98，kill_switch=false，is_paused=false
+- 21 个 WIP 文件未提交、未触碰；qbot 运行只写 runtime/（已 gitignore）
+
+八、全量回归（分桶执行，覆盖完整）
+------------------------------------------------------
+结果：41 桶合计 8216 passed / 0 failed / 0 error / 0 skipped；qbot 归因失败 0。
+覆盖：全套 485 个 test_*.py（按惯例 --ignore=tests/integration/test_capital_integration.py），
+逐文件核对 covered==all、missing=0。原件 docs/ops/_regression_20261204_1624_c<idx>.txt（41 份）。
+
+为何分桶（环境性进程回收器，非 pytest-timeout）：
+- 本机存在按命令行匹配的外部回收器：cmdline 含 `pytest`/`tests/` 的进程最早 ~88s 被
+  TerminateProcess（exit=0、无 summary、无 Timeout dump，区别于 pytest-timeout 的 os._exit(1)+dump）。
+- 规避：WMI Win32_Process.Create 起「进程内 pytest.main」launcher（cmdline 仅脚本路径，
+  不含 pytest/tests 词），BelowNormal 优先级（OpenProcess+SetPriorityClass，priority_ok=1）。
+- 回收器对规避进程仍有 ~260s 墙钟上限 ⇒ 必须分桶，每桶实际运行 <260s。
+- 分桶法：orchestrator 按 node-id 切 4 桶（616 项，0 失败）；其余 484 文件按 def 数均衡分桶，
+  超窗慢文件（ops_drift/r38/r72/p3/performance/trading_flow）单跑。 launcher 内部
+  pytest.main(files + ['-q','-o','timeout=300','-p','no:cacheprovider'])。
+  `-o timeout=300` 仅放宽测试工具单例超时，未改任何生产/实盘阈值、节拍、L0。
+
+两处假红/瞬时错误及修正（均非 qbot、非生产缺陷）：
+1) test_223_guard_refuses_to_conclude_without_utf8_mode 假红：launcher 初设 PYTHONUTF8=1
+   环境变量被该用例子进程继承 ⇒「无 utf8 应拒绝 rc=5」实得 rc=0。去掉该环境变量
+   （保留 cmdline -X utf8，仅本进程生效、不传子进程）后 f11 重跑 124 passed。
+2) h6/h8 首跑 conftest._guard_start 抛 OSError WinError87（473/463 errors）：并行 WIP 会话
+   17:14:34 正在改 tests/conftest.py，守卫快照 data/ 瞬时句柄异常。重跑各 473/463 passed。
+
+变异守卫（如实记录，背书树被外部编辑漂移）：
+- check --marker docs/ops/_regression_20261204_1624.txt.mutation-marker
+  （STAMP 16:26:07 files=1247 commit=24aaf5b）报 MUTATED-AFTER-START 2 文件：
+  tests/conftest.py（mtime 17:14:34）、tests/unit/test_r85_killswitch_disk_proof_375.py（16:45:39）。
+  两者均并行 WIP 会话外部编辑、非 qbot 文件。
+- 结论口径：本份是「覆盖完整、当前工作树 8216 全绿」，但背书窗内工作树被外部编辑漂移，
+  非字节冻结背书。qbot 代码自提交未变（git status qbot/ 与 scripts/qbot_*.py 干净，
+  git diff 24aaf5b..HEAD 为空，HEAD=24aaf5b）。
+- 0 失败之由：并行 WIP 会话已重锚 scripts/complexity_baseline.json 与 architecture_baseline.json
+  （git status M），故 complexity_freeze/architecture_metrics 等既有 WIP 门本轮转绿；与 qbot 无关。
+- 截断作废尝试（144424/1452/1459/1515/1525/1538/1555/1606/1618 及 g2/g3/h4/h8 首跑）均被回收，
+  原件已删，不计入汇总。

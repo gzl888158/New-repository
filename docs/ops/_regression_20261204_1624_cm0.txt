@@ -1,0 +1,27 @@
+================================================= test session starts =================================================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 300.0s
+timeout method: thread
+timeout func_only: False
+collected 33 items
+
+tests\integration\test_executor_contract.py ........                                                             [ 24%]
+tests\unit\test_219_net_position_reduce_only.py ...........                                                      [ 57%]
+tests\unit\test_account_risk_blind_alert.py ......                                                               [ 75%]
+tests\unit\test_auto_optimization_loop.py ........                                                               [100%]
+
+================================================== warnings summary ===================================================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_auto_optimization_loop.py::test_stats_and_summary_json_safe
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，3 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: equity_monitor_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================================== 33 passed, 2 warnings in 15.17s ===========================================

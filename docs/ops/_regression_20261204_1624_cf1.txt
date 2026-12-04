@@ -1,0 +1,27 @@
+================================================= test session starts =================================================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 300.0s
+timeout method: thread
+timeout func_only: False
+collected 83 items
+
+tests\unit\test_250_position_boost_disabled.py ......                                                            [  7%]
+tests\unit\test_252_dispatch_receipt.py ............                                                             [ 21%]
+tests\unit\test_341_account_alignment_reads.py ..................................                                [ 62%]
+tests\unit\test_341_exchange_reachability_exit.py .......                                                        [ 71%]
+tests\unit\test_361_ip_whitelist_rotation.py ..........                                                          [ 83%]
+tests\unit\test_adaptive_controller_drawdown.py ..                                                               [ 85%]
+tests\unit\test_adaptive_tuning_closed_loop.py .......                                                           [ 93%]
+tests\unit\test_agent_learning_memory.py .....                                                                   [100%]
+
+================================================== warnings summary ===================================================
+tests/unit/test_361_ip_whitelist_rotation.py: 22 warnings
+  E:\新建文件夹\okx_quant_trading\core\okx_client.py:899: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================================== 83 passed, 22 warnings in 14.41s ===========================================

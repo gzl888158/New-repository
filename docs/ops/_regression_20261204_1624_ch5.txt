@@ -1,0 +1,57 @@
+================================================= test session starts =================================================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 300.0s
+timeout method: thread
+timeout func_only: False
+collected 512 items
+
+tests\integration\test_e2e_smoke.py ............................................................................ [ 14%]
+..........                                                                                                       [ 16%]
+tests\perf\test_stress_local_client.py ........                                                                  [ 18%]
+tests\unit\test_adaptive_tp_sl_engine.py ..................................................................      [ 31%]
+tests\unit\test_auto_opt_robustness_gate.py ...........                                                          [ 33%]
+tests\unit\test_complexity_freeze.py .............                                                               [ 35%]
+tests\unit\test_contribution_analyzer_fixes.py ...............                                                   [ 38%]
+tests\unit\test_cost_budget_adaptation.py ....                                                                   [ 39%]
+tests\unit\test_deprecated_api_gone.py ...........                                                               [ 41%]
+tests\unit\test_domain_events.py ....................                                                            [ 45%]
+tests\unit\test_end_to_end_latency_trace.py ..........                                                           [ 47%]
+tests\unit\test_event_replay.py ......                                                                           [ 48%]
+tests\unit\test_expired_residue_cleaner.py ..............................                                        [ 54%]
+tests\unit\test_learned_param_key.py .....                                                                       [ 55%]
+tests\unit\test_local_client_determinism.py ........                                                             [ 57%]
+tests\unit\test_okx_client_proxy_fallback.py ...........                                                         [ 59%]
+tests\unit\test_patrol_timeout_scope.py ...                                                                      [ 59%]
+tests\unit\test_pnl_momentum_guard.py .............                                                              [ 62%]
+tests\unit\test_profit_sweep.py .......................                                                          [ 66%]
+tests\unit\test_qbot_broker.py .........                                                                         [ 68%]
+tests\unit\test_r71_probe_window_kit_289.py .........................................                            [ 76%]
+tests\unit\test_r78_funnel_scope_325.py .......                                                                  [ 78%]
+tests\unit\test_r85_release_request_id_linkage_386.py ......                                                     [ 79%]
+tests\unit\test_r99_dashboard_probe_split.py ...........                                                         [ 81%]
+tests\unit\test_regime_gate_range_symbol_override.py ........                                                    [ 83%]
+tests\unit\test_rl_agent_experience.py ....                                                                      [ 83%]
+tests\unit\test_rule_gate_margin_after.py ..                                                                     [ 84%]
+tests\unit\test_spot_hold_guard.py ...............                                                               [ 87%]
+tests\unit\test_spot_holdings_ghost_guard.py .....................                                               [ 91%]
+tests\unit\test_spot_trend_hold.py .............................................                                 [100%]
+
+================================================== warnings summary ===================================================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_e2e_smoke.py::TestImportSmoke::test_module_importable[orchestration.scheduler]
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，21 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid10456_t1796374212979.json, journal_pid11948_t1796373338903.json, journal_pid14108_t1796369911276.json, journal_pid15444_t1796368507658.json, journal_pid16280_t1796369873520.json, journal_pid20016_t1796369068176.json
+    warnings.warn(
+
+tests/unit/test_spot_trend_hold.py::test_grid_buy_never_reads_carry
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，7 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================================== 512 passed, 3 warnings in 59.81s ===========================================

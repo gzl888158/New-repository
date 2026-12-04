@@ -1,0 +1,99 @@
+================================================= test session starts =================================================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 300.0s
+timeout method: thread
+timeout func_only: False
+collected 959 items
+
+tests\stress\test_guard_parameter_validation.py ......                                                           [  0%]
+tests\stress\test_real_kline_verification.py ......                                                              [  1%]
+tests\test_trend_context_provider.py ..............                                                              [  2%]
+tests\test_trend_filter.py ....................                                                                  [  4%]
+tests\unit\test_239_beta_baseline.py ....                                                                        [  5%]
+tests\unit\test_258_adaptive_audit.py ...........................                                                [  8%]
+tests\unit\test_account_leverage_guard.py ...........                                                            [  9%]
+tests\unit\test_algo_order_scope.py ...........                                                                  [ 10%]
+tests\unit\test_bollinger_mean_reversion_strategy.py ...............................................             [ 15%]
+tests\unit\test_capital_utilization_engine.py .................................................................. [ 22%]
+................................................................................................................ [ 33%]
+...................                                                                                              [ 35%]
+tests\unit\test_control_audit.py ....                                                                            [ 36%]
+tests\unit\test_copy_position_analysis.py ........                                                               [ 37%]
+tests\unit\test_decide.py ......                                                                                 [ 37%]
+tests\unit\test_decision_quality_guard.py ..............                                                         [ 39%]
+tests\unit\test_di_container.py ................                                                                 [ 40%]
+tests\unit\test_execution_cost_trend_guard.py .............                                                      [ 42%]
+tests\unit\test_exit_reason_attribution.py ...                                                                   [ 42%]
+tests\unit\test_experiment_tracker.py .....                                                                      [ 42%]
+tests\unit\test_external_transfer_bills.py ....                                                                  [ 43%]
+tests\unit\test_fill_receipt_recovery.py .......                                                                 [ 44%]
+tests\unit\test_focus_blacklist_fallback.py .......................................                              [ 48%]
+tests\unit\test_grid_low_profit_guard.py ...........                                                             [ 49%]
+tests\unit\test_intelligent_agent_regime_consumption.py ..                                                       [ 49%]
+tests\unit\test_margin_attribution_framework_external.py .........                                               [ 50%]
+tests\unit\test_offensive_win_rate_scaling.py ........                                                           [ 51%]
+tests\unit\test_okx_orbit_client.py ....                                                                         [ 51%]
+tests\unit\test_order_cl_ord_id_persist.py ......                                                                [ 52%]
+tests\unit\test_p7_4_manual_override_adoption.py ......................                                          [ 54%]
+tests\unit\test_pnl_bill_size_cap.py .............                                                               [ 55%]
+tests\unit\test_qbot_feed.py ..                                                                                  [ 56%]
+tests\unit\test_r103_disconnect_leg_counts_463.py .....                                                          [ 56%]
+tests\unit\test_r103_spot_ghost_gate_461.py .........                                                            [ 57%]
+tests\unit\test_r104_stress_gate_opening_only_467.py ...............                                             [ 59%]
+tests\unit\test_r105_loop_offload_batch.py .................                                                     [ 61%]
+tests\unit\test_r110_stack_capture_contract_484.py ........                                                      [ 61%]
+tests\unit\test_r32_metric_falsifiability.py ..............                                                      [ 63%]
+tests\unit\test_r37_position_sync_fields_161.py .........                                                        [ 64%]
+tests\unit\test_r47_close_qty_ledger_206.py ........                                                             [ 65%]
+tests\unit\test_r49_ledger_row_gate_217.py ............................                                          [ 67%]
+tests\unit\test_r49_recovery_loop_and_circuit_throttle_218_220.py ..............                                 [ 69%]
+tests\unit\test_r52_disposition_receipt_230.py ...............                                                   [ 71%]
+tests\unit\test_r75_config_writer_b1.py ...............                                                          [ 72%]
+tests\unit\test_r84_positions_readability_371.py ....................                                            [ 74%]
+tests\unit\test_r91_masker_no_inflate_411.py ....                                                                [ 75%]
+tests\unit\test_r92_gate_attribution_400.py ..........                                                           [ 76%]
+tests\unit\test_r97_blocking_reads_off_loop.py ................................................................. [ 82%]
+...........                                                                                                      [ 84%]
+tests\unit\test_rate_limit_degradation.py ..........................                                             [ 86%]
+tests\unit\test_recovery_offense.py ......                                                                       [ 87%]
+tests\unit\test_start_liveness_gate.py ....                                                                      [ 87%]
+tests\unit\test_storage_sharding.py ..........                                                                   [ 88%]
+tests\unit\test_strategy_base.py ..                                                                              [ 89%]
+tests\unit\test_top_level_agi.py .....................                                                           [ 91%]
+tests\unit\test_trading_core.py ....................................                                             [ 94%]
+tests\unit\test_trend_indicator_cache_keys.py ...                                                                [ 95%]
+tests\unit\test_trend_strategy_core.py ...................                                                       [ 97%]
+tests\unit\test_volatility_budget_guard.py ........                                                              [ 98%]
+tests\unit\test_weekly_loss_circuit_breaker.py ..................                                                [100%]
+
+================================================== warnings summary ===================================================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/stress/test_guard_parameter_validation.py::TestSignalQualityGuard::test_guard_never_increases_trades
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，13 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid14108_t1796369911276.json, journal_pid15444_t1796368507658.json, journal_pid16280_t1796369873520.json, journal_pid20016_t1796369068176.json, journal_pid21448_t1796366493256.json, journal_pid21904_t1796372225615.json
+    warnings.warn(
+
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\sqlalchemy\engine\default.py:941: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+tests/unit/test_weekly_loss_circuit_breaker.py::test_daily_loss_within_threshold
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_orchestrator_state.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, position_state.json<-polluted_not_restored, trend_phase_cache.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+==================================== 959 passed, 12 warnings in 215.30s (0:03:35) =====================================

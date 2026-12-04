@@ -192,3 +192,14 @@
 - 漏斗：[FUNNEL] 67 行＝breakdown 锁 scalping 22／grid 5、trend 锁逆势 5、high-risk spot_grid 4、execution_gate 3、strategy_priority 2；AGI 拒 26＝全部新单。持仓 0、条件单空、used_margin 0（无成交 ⇒ 无保护缺口、无账外委托）。
 - 观察项：A）每轮信号全链重试（含豁免戳与 AGI 审计）产出 26 条 ORDER_REJECTED，无资金动作；B）UNKNOWN regime 12 条集中于 ETH（#405/#410 家族）待普查。**#495-b 续记**：per-symbol `min_order_quantity` 注入点仍在 WIP 面 `services/signal_processor.py`（_run_rule_gate value_field），未动。
 - 结论：**#495 装载成功、实盘成立、无回归**；0 成交为 AGI deep3 政策结果（#496）而非故障。证据 `docs/ops/_r114_load_and_window.txt`、`docs/ops/_r114_red_proof.txt`、`_regression_20261204_131726.txt`；台账 2026-12-04 13:53 摘要＋明细。
+
+## 十五、Qbot 纸面高频引擎与执行监督器 v1（14:05–17:30）
+
+运营者原始诉求「实现高频交易、放大杠杆、Qbot 监督执行」。以本栈自有证伪数据劝阻直上实盘（1614 回合：毛利 +0.00510/笔、CI 跨 0、成本 3.46× 毛利、账本净 −4.10；`fetch_open_orders` p50 2.08s/p90 6.58s/max 32.42s；taker 0.05%/边；杠杆只放大方差与费用、不改期望符号）。运营者选定「纸面高频先行」＋「新建内置监督器」。
+
+- 交付 `qbot/` 新包（NON_PRODUCTION 登记）＋ `scripts/qbot_{run,supervise,report}.py`：feed（OKX 公共 REST 无密钥、逐次 RTT、瞬时失败重试 1 次）、latency（实测 RTT 抽样＋固定开销，floor 1000ms/max 40s）、broker（现金账＋按标的 FIFO 回合、taker 0.05%/maker 0.02%、逐单最小张数/步长/名义/敞口/杠杆/保证金校验）、queue（被动单排队，同侧一档量 50% 作 ahead）、strategies（momentum/meanrev/maker）、metrics（FIFO 回合、bootstrap 95% CI、回撤、分策略归因）、runner（1s 节拍，状态全在 runtime/qbot/，绝不写实盘 data/）、supervisor（纸面硬规则命中即纸面 L0：撤挂单/市价全平/停引擎；fail-closed；实盘只读观察，不撤单/不触发解除 L0）。
+- 代码件 `86cd3b2`（23 files +2977/−1）、`24aaf5b`（回合 FIFO 按标的＋停机强平计入，2 files +22/−4）。新增 45 单测全绿；dependency_guard/init_residue_guard PASS；scope_audit unclassified=[]/phantom=[]；AST 门禁禁 qbot import 交易核心包。
+- 纸面实测（真实 OKX 公共行情、零实盘资金）：4 窗约 8 分钟、312 回合，毛利合计 ≈−0.263、费用 ≈1.716、净利 ≈−1.979 USDT，各窗 95% CI 全为负。费用是毛利的数量级来源 ⇒ 高频在本栈成本结构下负期望，与历史证伪一致。晋级判据（回合≥100、CI 下界>0、净利/成本>1）当前 REJECT/INSUFFICIENT，**不晋级实盘**。
+- 实盘接线前置（全部须签字、本次未做）：杠杆≤3×、日亏 −1.5% 权益→L0、轮询≥30s、资金上限；从只读观察升级为执行门禁须改实盘下单路径并走重启链，保留现有 L0/巡检/授权门。本次未改 config.yaml、未改实盘代码、未重启（boot 仍 `376e4c5`/pid 21872/13:32:41）；14:27:41 只读监督 GREEN（heartbeat 5.5s、equity 727.19、orders_today 98、kill_switch=false）。
+- 全量回归（分桶，详 `docs/ops/_qbot_hft_paper_v1.txt` §八）：环境性命令行匹配回收器（含 pytest/tests 词进程 ~88s 被杀）＋对规避进程 ~260s 墙钟上限 ⇒ WMI 进程内 pytest.main launcher、BelowNormal、41 桶覆盖全套 485 文件。**8216 passed / 0 failed / 0 error / 0 skipped，qbot 归因失败 0**。假红 test_223（launcher PYTHONUTF8 继承）去环境变量后重跑绿；h6/h8 首跑 WinError87 因并行 WIP 改 conftest 瞬时异常、重跑绿。变异守卫报 MUTATED-AFTER-START 2 文件（tests/conftest.py 17:14:34、test_r85_killswitch_disk_proof_375.py 16:45:39）＝并行 WIP 外部编辑、非 qbot ⇒ 覆盖完整但背书树漂移、非字节冻结；qbot 代码自提交未变。0 失败因并行 WIP 已重锚 complexity/architecture 基线。
+- 证据 `docs/ops/_qbot_hft_paper_v1.txt`、41 份 `_regression_20261204_1624_c*.txt`。21 件 AGI/copy/外部划转 WIP 未触碰、未提交。

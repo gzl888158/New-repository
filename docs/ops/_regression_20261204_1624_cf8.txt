@@ -1,0 +1,31 @@
+================================================= test session starts =================================================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 300.0s
+timeout method: thread
+timeout func_only: False
+collected 95 items
+
+tests\unit\test_offensive_signal_quality_gate.py ....                                                            [  4%]
+tests\unit\test_okx_client_kline_cache.py .....                                                                  [  9%]
+tests\unit\test_open_chain_rejection_trace.py ........................                                           [ 34%]
+tests\unit\test_order_executor_metrics.py ........                                                               [ 43%]
+tests\unit\test_order_mutation_scope.py ..........                                                               [ 53%]
+tests\unit\test_order_persistence_proxy.py ....                                                                  [ 57%]
+tests\unit\test_order_state_machine.py .....................................                                     [ 96%]
+tests\unit\test_oscillation_harvest.py ...                                                                       [100%]
+
+================================================== warnings summary ===================================================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_oscillation_harvest.py::test_range_verified_normal_entry
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================================== 95 passed, 2 warnings in 15.58s ===========================================

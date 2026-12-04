@@ -1,0 +1,31 @@
+================================================= test session starts =================================================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 300.0s
+timeout method: thread
+timeout func_only: False
+collected 139 items
+
+tests\unit\test_r77_reverse_conclusion_322.py .........                                                          [  6%]
+tests\unit\test_r79_alignment_exits_341_350.py ......                                                            [ 10%]
+tests\unit\test_r80_alert_channel_340.py ....................                                                    [ 25%]
+tests\unit\test_r84_focus_fail_closed_369.py ................                                                    [ 36%]
+tests\unit\test_r84_kill_switch_disk_plane_367_370.py ................                                           [ 48%]
+tests\unit\test_r85_killswitch_disk_proof_375.py .............                                                   [ 57%]
+tests\unit\test_r85_margin_floor_account_relative_378.py ...................                                     [ 71%]
+tests\unit\test_r89_spot_grid_arbitration_391.py ........................................                        [100%]
+
+================================================== warnings summary ===================================================
+tests/unit/test_r79_alignment_exits_341_350.py::test_both_r79_exits_are_registered_on_the_app
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r89_spot_grid_arbitration_391.py::TestSpotGridPassesSymbol::test_default_symbol_still_supported
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: grid_adaptive_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================================== 139 passed, 2 warnings in 18.73s ===========================================

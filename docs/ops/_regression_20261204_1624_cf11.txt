@@ -1,0 +1,31 @@
+================================================= test session starts =================================================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 300.0s
+timeout method: thread
+timeout func_only: False
+collected 124 items
+
+tests\unit\test_r40_reconcile_fail_closed_182.py ............................                                    [ 22%]
+tests\unit\test_r45_log_dir_marker_208_and_blacklist_notice_207.py .........                                     [ 29%]
+tests\unit\test_r486_equity_verified.py .........                                                                [ 37%]
+tests\unit\test_r51_margin_attribution_manual_snapshot_233.py .........                                          [ 44%]
+tests\unit\test_r71_arbiter_isolation_and_fold_285_287.py ...................                                    [ 59%]
+tests\unit\test_r71_tooling_gates_222_223_236_262.py .......................                                     [ 78%]
+tests\unit\test_r72_pause_criterion_visibility_298.py ...................                                        [ 93%]
+tests\unit\test_r74_calendar_coupling_gate_311.py ........                                                       [100%]
+
+================================================== warnings summary ===================================================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r74_calendar_coupling_gate_311.py::test_311_wall_clock_route_registry_is_closed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+===================================== 124 passed, 2 warnings in 79.70s (0:01:19) ======================================

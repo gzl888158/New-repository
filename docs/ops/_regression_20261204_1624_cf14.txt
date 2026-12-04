@@ -1,0 +1,31 @@
+================================================= test session starts =================================================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 300.0s
+timeout method: thread
+timeout func_only: False
+collected 122 items
+
+tests\unit\test_rl_agent_safety.py .......                                                                       [  5%]
+tests\unit\test_rule_gate_liveness.py ..........                                                                 [ 13%]
+tests\unit\test_signal_pre_filter.py ........................................................                    [ 59%]
+tests\unit\test_spot_loss_guard.py ....                                                                          [ 63%]
+tests\unit\test_stale_detector_prune.py ....                                                                     [ 66%]
+tests\unit\test_stop_scope.py ..                                                                                 [ 68%]
+tests\unit\test_strategy_engine.py .......................                                                       [ 86%]
+tests\unit\test_strategy_enterprise.py ................                                                          [100%]
+
+================================================== warnings summary ===================================================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_strategy_enterprise.py::TestAnalyzePeriodWithIndicators::test_no_clear_direction
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored, trend_phase_cache.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================================== 122 passed, 2 warnings in 11.38s ===========================================

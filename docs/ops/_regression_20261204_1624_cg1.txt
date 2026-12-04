@@ -1,0 +1,115 @@
+================================================= test session starts =================================================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 300.0s
+timeout method: thread
+timeout func_only: False
+collected 1013 items
+
+tests\integration\test_anti_targeting_integration.py .......................                                     [  2%]
+tests\integration\test_margin_reconciliation_integration.py .......                                              [  2%]
+tests\test_trend_phase.py ..........................                                                             [  5%]
+tests\unit\test_237_guard_disposition_receipt.py ........................                                        [  7%]
+tests\unit\test_245_window_scan_gate.py ......                                                                   [  8%]
+tests\unit\test_251_tuning_ledger_closure.py .....................                                               [ 10%]
+tests\unit\test_344_global_state_authority.py ....                                                               [ 10%]
+tests\unit\test_adaptive_strategy_updates.py ..............                                                      [ 12%]
+tests\unit\test_agi_signal_context_service.py ..........                                                         [ 13%]
+tests\unit\test_backtest_simulation.py ........                                                                  [ 14%]
+tests\unit\test_breaker_linker_wiring.py .................                                                       [ 15%]
+tests\unit\test_copy_analysis_routes.py ....                                                                     [ 16%]
+tests\unit\test_core_modules.py ..........................................                                       [ 20%]
+tests\unit\test_dashboard.py ...................................                                                 [ 23%]
+tests\unit\test_data_quality.py ........                                                                         [ 24%]
+tests\unit\test_dependency_guard.py ......                                                                       [ 25%]
+tests\unit\test_drawdown_duration_guard.py ...........                                                           [ 26%]
+tests\unit\test_factor_patrol.py ....                                                                            [ 26%]
+tests\unit\test_freshness_signed_r87.py ..............                                                           [ 28%]
+tests\unit\test_funding_cost_trend_guard.py .............                                                        [ 29%]
+tests\unit\test_ghost_position_cleanup.py .......                                                                [ 30%]
+tests\unit\test_ghost_retry_offload.py ...                                                                       [ 30%]
+tests\unit\test_global_risk_manual_override_guard.py .....                                                       [ 30%]
+tests\unit\test_grid_directional_bias.py ..........                                                              [ 31%]
+tests\unit\test_health_crash_guard.py ...........                                                                [ 32%]
+tests\unit\test_kernel_contracts.py .....................................                                        [ 36%]
+tests\unit\test_manual_override_expiry.py ..                                                                     [ 36%]
+tests\unit\test_okx_client_net_mode.py ........                                                                  [ 37%]
+tests\unit\test_order_executor_init_residue.py ........                                                          [ 38%]
+tests\unit\test_portfolio_stress_guard.py .......                                                                [ 38%]
+tests\unit\test_process_scope.py ...............................                                                 [ 42%]
+tests\unit\test_profit_lock_engine.py ....................................................                       [ 47%]
+tests\unit\test_r108_seed_not_verified_491.py .....                                                              [ 47%]
+tests\unit\test_r112_high_risk_trend_allow.py ...........................................                        [ 51%]
+tests\unit\test_r407_decision_validation_codes.py ..........                                                     [ 52%]
+tests\unit\test_r41_sl_re_registration_log_183.py ......                                                         [ 53%]
+tests\unit\test_r44_algo_intake_ownership_205.py .............                                                   [ 54%]
+tests\unit\test_r74_census_predicate_gate_309.py .....................................                           [ 58%]
+tests\unit\test_r77_drop_visibility_323.py ......................                                                [ 60%]
+tests\unit\test_r78_load_proof_330_326.py ...............                                                        [ 62%]
+tests\unit\test_r80_operator_kill_switch_355.py ..............                                                   [ 63%]
+tests\unit\test_r85_regime_defer_attribution_382.py .............                                                [ 64%]
+tests\unit\test_r88_evidence_export_401.py ........                                                              [ 65%]
+tests\unit\test_r90_skew_stale_reuse_403.py .................                                                    [ 67%]
+tests\unit\test_reconciliation_drift_events.py ...                                                               [ 67%]
+tests\unit\test_regime_arbiter.py .........................................                                      [ 71%]
+tests\unit\test_regime_vocabulary_r70.py .............................................................           [ 77%]
+tests\unit\test_restricted_execution_channel.py .................................................                [ 82%]
+tests\unit\test_rule_based_engine_audit.py .........                                                             [ 83%]
+tests\unit\test_smart_order_router.py .......................................................................... [ 90%]
+....................                                                                                             [ 92%]
+tests\unit\test_stale_order_manager_scope.py ............                                                        [ 93%]
+tests\unit\test_stop_bleeding_bugfixes.py ....                                                                   [ 94%]
+tests\unit\test_stop_inflight_census_r87.py .............                                                        [ 95%]
+tests\unit\test_stop_loss_manager.py .........................                                                   [ 97%]
+tests\unit\test_strategy_equity_reads_off_loop.py ..                                                             [ 98%]
+tests\unit\test_strategy_staleness_guard.py ..........                                                           [ 99%]
+tests\unit\test_technical_factors.py ......                                                                      [ 99%]
+tests\unit\test_utilization_spot_counting.py ...                                                                 [100%]
+
+================================================== warnings summary ===================================================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/integration/test_anti_targeting_integration.py::test_signal_obfuscator_basic
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，13 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid14108_t1796369911276.json, journal_pid15444_t1796368507658.json, journal_pid16280_t1796369873520.json, journal_pid20016_t1796369068176.json, journal_pid21448_t1796366493256.json, journal_pid21904_t1796372225615.json
+    warnings.warn(
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:206: RuntimeWarning: Degrees of freedom <= 0 for slice
+    ret = _var(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:198: RuntimeWarning: invalid value encountered in scalar divide
+    ret = ret.dtype.type(ret / rcount)
+
+tests/unit/test_dashboard.py::test_01_engine_initialization
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:121: RuntimeWarning: [#211] 测试库 test_dashboard_v3.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_17560\test_dashboard_v3.db（实盘 data/ 只有实盘进程可写）
+    warnings.warn(
+
+tests/unit/test_dashboard.py::test_11_full_dashboard
+tests/unit/test_dashboard.py::test_11_full_dashboard
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:268: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_dashboard.py::test_12_edge_cases
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:121: RuntimeWarning: [#211] 测试库 nonexistent_test.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_17560\nonexistent_test.db（实盘 data/ 只有实盘进程可写）
+    warnings.warn(
+
+tests/unit/test_utilization_spot_counting.py::test_spot_deployment_empty_when_no_store
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: equity_monitor_state.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+==================================== 1013 passed, 14 warnings in 115.06s (0:01:55) ====================================

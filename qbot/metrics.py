@@ -23,6 +23,7 @@ class _Lot:
     px: float
     fee_per_unit: float
     ts: float
+    strategy: str = ""
 
 
 @dataclass
@@ -72,7 +73,12 @@ def _collect_fills(journal_path: Path) -> Tuple[List[dict], List[dict]]:
 
 
 def _round_trips(fills: List[dict]) -> List[Trip]:
-    lots: Dict[Tuple[str, str], Deque[_Lot]] = {}
+    """按标的（而非按策略）做 FIFO，与 broker 的净额账一致。
+
+    回合归因给「开仓腿」的策略；停机强平（qbot_l0）只作为平仓腿，
+    因此停机窗的损失同样进入回合统计，不会被漏掉。
+    """
+    lots: Dict[str, Deque[_Lot]] = {}
     trips: List[Trip] = []
     for f in fills:
         symbol = str(f.get("symbol"))
@@ -85,7 +91,7 @@ def _round_trips(fills: List[dict]) -> List[Trip]:
             continue
         signed = qty if f.get("side") == "buy" else -qty
         fee_per_unit = fee / qty if qty else 0.0
-        book = lots.setdefault((symbol, strategy), deque())
+        book = lots.setdefault(symbol, deque())
         remaining = signed
         while remaining and book and (book[0].qty > 0) != (remaining > 0):
             lot = book[0]
@@ -93,7 +99,7 @@ def _round_trips(fills: List[dict]) -> List[Trip]:
             direction = 1 if lot.qty > 0 else -1
             gross = (px - lot.px) * matched * direction
             fees = matched * (lot.fee_per_unit + fee_per_unit)
-            trips.append(Trip(symbol, strategy, direction, matched, gross, fees,
+            trips.append(Trip(symbol, lot.strategy, direction, matched, gross, fees,
                               gross - fees, lot.ts, ts))
             if abs(lot.qty) <= matched + 1e-12:
                 book.popleft()
@@ -101,7 +107,8 @@ def _round_trips(fills: List[dict]) -> List[Trip]:
                 lot.qty -= matched * direction
             remaining += matched * direction
         if abs(remaining) > 1e-12:
-            book.append(_Lot(qty=remaining, px=px, fee_per_unit=fee_per_unit, ts=ts))
+            book.append(_Lot(qty=remaining, px=px, fee_per_unit=fee_per_unit,
+                             ts=ts, strategy=strategy))
     return trips
 
 

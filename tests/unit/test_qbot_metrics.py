@@ -79,3 +79,14 @@ def test_drawdown_and_strategy_breakdown(tmp_path):
     assert report.max_drawdown == pytest.approx(0.05)
     md = render_markdown(report, "unit")
     assert "Qbot" in md and "| a |" in md
+
+
+def test_forced_close_counts_against_opening_strategy(tmp_path):
+    path = _journal(tmp_path, [
+        _fill(1.0, "buy", 0.01, 100.0, fee=0.0005, strategy="meanrev"),
+        _fill(2.0, "sell", 0.01, 99.0, fee=0.0005, strategy="qbot_l0"),
+    ])
+    report = build_report(path, min_round_trips=1)
+    assert report.round_trips == 1
+    assert report.per_strategy["meanrev"]["net"] < 0
+    assert "qbot_l0" not in report.per_strategy

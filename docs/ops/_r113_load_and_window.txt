@@ -1,0 +1,87 @@
+r113 装载与观察窗（#494 修数量单位 + 高风险 regime 趋势单 24h 波动率门豁免，签字件）
+================================================================================
+
+时间线
+------
+- 签字①（AskUserQuestion）：仅对 HIGH_RISK_REGIMES × 趋势类策略豁免 24h 波动率门；
+  均值回归/网格仍受 10% 限制；#494 照修照回归。
+- 签字②（AskUserQuestion）：允许重启（备份→预览停栈→stop→rotate→start→观察窗）。
+- 代码件 abf66e1（+403/−10 于 r112 之上；本批 2 文件：decision/decision_validator.py、
+  services/signal_processor.py、execution/order_executor/_executor.py、_signal_handling.py、
+  tests/unit/test_r113_vol_gate_trend_allowance.py、tests/unit/test_decision_validator_specs.py）。
+- 红证 docs/ops/_r113_red_proof.txt：12 failed / 19 passed（3 校验器 + 9 豁免用例）。
+- 背书 docs/ops/_regression_20261204_120305.txt：3 failed / 8152 passed / 722.79 s；
+  3 红均为既有复杂度分母门；三件套 CLEAN（mutation marker = abf66e1）。
+- 停栈 ~12:29（在途 0）→ rotate 2 → boot 12:29:47/58，engine pid 22212；
+  boot 指纹 commit=abf66e1、dirty_count=55、tree_clean=False、stop_inflight_count=None(PASS)。
+- 旧引擎 pid 24000 于 12:16:31 因 rapid_drawdown 2.84%/1h 自动暂停（12:25:51 major 冷却），
+  暂停不跨重启继承（#372）；boot 后 tier2 重锚，effective peak=727.14。
+
+r113 链实盘正证
+---------------
+1) #494（校验器单位）：ETH 首单 qty=0.0063041 币通过 Validation（改前死于
+   QUANTITY_TOO_SMALL）；BTC 0.000192 币亦通过校验器（其后死于 #495 规则门）。
+   窗内 QUANTITY_TOO_SMALL 0 条。
+2) r113 豁免戳（signal 级）：_check_strategy_priority 铸 `trend-following allowance`
+   19 条（12:31:31 – 12:48:57，全部 extreme_volatility / ema_trend，adjustment=0.63）。
+3) 波动率门豁免（executor 级）：`Volatility gate waived` ×3，全部 ETH-USDT-SWAP：
+   12:31:40（evt-mx8hkvpp-00005，随后死于余额检查 TIMEOUT fail-closed）、
+   12:33:07（evt-mx8hmjok-00008）、12:34:33（evt-mx8ho8zv-00014）。
+   ETH 24h 波动率 ~12.6% > 10%：改前必拒，改后按签字口径放行。
+   BTC 信号全部止于规则门（#495），未到 executor，故无 BTC waiver 样本。
+
+成交与保护（唯一成交）
+----------------------
+- ORD00000002 / 交易所 4155934026870009858：ETH-USDT-SWAP sell short 0.04 张
+  @1584.74 成交（12:34:47 partial-fill state=filled；12:35:17 tracking 确认）。
+  journal: `Position opened: short ETH-USDT-SWAP @ 1584.7400, qty 0.0040, margin 1.27,
+  fee 0.0032, strategy ema_trend`（qty 是币数=0.04 张；ctVal=0.1）。
+- ORD00000001 / 4155931443950497793：0.04 张 @1586.64 挂单 12:33:29 起未成交；
+  12:38:06 `Order ORD00000001 timed out (pending -> timeout, ws_connected=True)`；
+  之前 12:38:05 `Remaining order cancelled ... ordId=4155931443950497793`（交易所侧撤单
+  已确认）+ `margin_released=1.27`。filled=0，无二次仓位。
+  ⇒ 持仓 = 单笔 0.04 张（非双份）；SL 0.04 张 = 全覆盖。
+- 保护（全部 reduceOnly=true，exchange 侧）：
+  SL 1605.46（algoId 4155934562029645825，sz 0.04，触发 last，P1-5 confirmed live after 2s）
+  TP1 1536.68（algoId 4155934493108842497，sz 0.04，40% near）
+  TP2 1504.64（algoId 4155935354149122049，sz 0.02，50% mid）
+  TP3 1464.59（algoId 4155937627663216641，sz 0.01，10% far）
+- 账户口径：持仓 0.04 张、notional 6.33、margin 1.2678、liq 1893.16。
+  used_margin 在 12:37 快照 2.5355 = 持仓 1.27 + 挂单冻结 1.27；撤单后回落 1.3034。
+
+漏斗（boot 后 12:29–12:49，order_attempts 99 条抽样）
+-----------------------------------------------------
+- ema_trend BTC rule_order_min_quantity ×7（#495 规则门，见下）
+- scalping regime_gate(extreme_volatility<0.50) ×10；grid ×2
+- signal_conflict ×5（ETH scalping 与既有 ema_trend 空头冲突 → 重复保护生效）
+- risk_gate L1_pre_trade ×1（12:35:04 跨策略重复持仓）
+- spot_grid high-risk blocks ×3（r112 政策面，保护方向）
+- REGIME_SWITCH ×55（extreme_volatility / range_bound 边缘刷新，非缺陷）
+
+观察窗（12:29:58–12:49:58，20 min）
+-----------------------------------
+- is_paused=False 全程；KillSwitch 未武装（state 仍为 02:11:14 enabled=False）；0 新 L0。
+- 停摆 1 起 2.38 s（12:29:58 boot 突发，已知 #128 型），其后 0。
+- 12:38:06 后 0 新委托；持仓浮盈 +0.034（12:49:27 mark 1576.25）。
+- REST 极端延迟日延续：position sync TimeoutError 数起（12:35:17/12:36:32/12:38:06）、
+  EnterpriseSync position_rest 18.4 s gap 后自愈；fail-closed 行为正确（首单余额检查
+  TIMEOUT 拒单，重试成功）。EnterpriseSync 对已撤 ID 的 stale≥3 cycles 告警持续（噪声）。
+
+新发现 / 登记
+-------------
+- #495（P1 候选，未修，须签字）：规则引擎 `order_min_quantity` 硬编码 quantity<0.001
+  即 REJECT（decision/rule_based_engine.py:1171-1180），经信号处理器规则门接线
+  （services/signal_processor.py:_run_rule_gate ~:597-646）。BTC 在 15 USDT 帽下
+  qty≈0.00016-0.00019 币 < 0.001，被结构性挡死（交易所 minSz 0.0001 币）。修法方向与
+  #494 同：min 对齐 minSz×ctVal 或按张比较；放松规则门 = 护栏放宽，须签字。
+- 观察项 A：AGI 于 12:40:35 暂停 ema_trend 策略，告警理由「利润从峰值 0.04 回吐至
+  0.00（超 20%）」——4 分钱级分母的假触发（#132/#248 家族）；策略级暂停，账户级未动。
+- 观察项 B：分段落袋 TP 实挂 0.04+0.02+0.01=0.07 张 > 持仓 0.04 张，
+  而 allocate_staged_quantities 契约是「合计==总张数」；全部 reduceOnly ⇒ 无反向开仓风险，
+  超挂档位触发时按无仓拒绝。待查调用侧 total_quantity 口径（#219 家族）。
+- 观察项 C：`ensure_all_positions_have_stops` 零调用者，且 has_stop 只查「存在」不查
+  「覆盖量」，skip_existing=True 下永不补挂 ⇒ 引擎无「SL 覆盖量随仓位增长补齐」路径
+  （本窗未成灾：单笔 0.04 张与 SL 0.04 张一致）。
+
+结论：r113 两签字项均已实盘成立（#494 不再拦 BTC/ETH 数量；豁免戳→豁免日志→成交
+链路全通）；观察窗干净、零新暂停/零 L0、单笔成交全保护、无叠加失控。

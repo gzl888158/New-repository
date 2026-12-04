@@ -1,0 +1,103 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r113red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 31 items
+
+tests\unit\test_decision_validator_specs.py .FFF.............            [ 54%]
+tests\unit\test_r113_vol_gate_trend_allowance.py F....FFFFF.FFF          [100%]
+
+================================== FAILURES ===================================
+___________ test_swap_minimum_is_minsz_times_ctval_not_minsz_alone ____________
+tests\unit\test_decision_validator_specs.py:75: in test_swap_minimum_is_minsz_times_ctval_not_minsz_alone
+    assert "QUANTITY_TOO_SMALL" not in _codes(ok)
+E   AssertionError: assert 'QUANTITY_TOO_SMALL' not in ['QUANTITY_TOO_SMALL']
+E    +  where ['QUANTITY_TOO_SMALL'] = _codes([<decision.decision_validator.ValidationError object at 0x000001E8DC974D10>])
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 11:57:44.239 | DEBUG    | decision.decision_validator:_fetch_contract_specs_dynamic:321 - Dynamic contract specs for ETH-USDT-SWAP: min_qty=0.01, tick=0.01, lot=0.01, ctVal=0.1 (ETH)
+_____________________ test_swap_btc_live_quantity_passes ______________________
+tests\unit\test_decision_validator_specs.py:88: in test_swap_btc_live_quantity_passes
+    assert "QUANTITY_TOO_SMALL" not in _codes(errors)
+E   AssertionError: assert 'QUANTITY_TOO_SMALL' not in ['QUANTITY_TOO_SMALL']
+E    +  where ['QUANTITY_TOO_SMALL'] = _codes([<decision.decision_validator.ValidationError object at 0x000001E8DC975F40>])
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 11:57:44.598 | DEBUG    | decision.decision_validator:_fetch_contract_specs_dynamic:321 - Dynamic contract specs for BTC-USDT-SWAP: min_qty=0.01, tick=0.1, lot=0.01, ctVal=0.01 (BTC)
+______________ test_swap_xrp_ctval_100_defines_one_coin_minimum _______________
+tests\unit\test_decision_validator_specs.py:99: in test_swap_xrp_ctval_100_defines_one_coin_minimum
+    assert "QUANTITY_TOO_SMALL" in _codes(too_small)
+E   AssertionError: assert 'QUANTITY_TOO_SMALL' in ['NOTIONAL_TOO_SMALL']
+E    +  where ['NOTIONAL_TOO_SMALL'] = _codes([<decision.decision_validator.ValidationError object at 0x000001E8DC977740>])
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 11:57:44.606 | DEBUG    | decision.decision_validator:_fetch_contract_specs_dynamic:321 - Dynamic contract specs for XRP-USDT-SWAP: min_qty=0.01, tick=0.0001, lot=0.01, ctVal=100.0 (XRP)
+_________________ test_trend_allowance_stamp_waives_vol_gate __________________
+tests\unit\test_r113_vol_gate_trend_allowance.py:86: in test_trend_allowance_stamp_waives_vol_gate
+    assert blocked is False
+E   assert True is False
+---------------------------- Captured stderr call -----------------------------
+2026-12-04 11:57:44.641 | INFO     | execution.order_executor._executor:_check_no_trade_volatility:686 - Order blocked: BTC-USDT-SWAP 24h volatility 17.0% > threshold 10%, skipping ema_trend open
+_________________ test_allowance_stamps_regime_for_downstream _________________
+tests\unit\test_r113_vol_gate_trend_allowance.py:139: in test_allowance_stamps_regime_for_downstream
+    out = sp._check_strategy_priority("BTC-USDT-SWAP", "ema_trend", "long", 0.9, None, sig)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: SignalProcessor._check_strategy_priority() takes from 5 to 6 positional arguments but 7 were given
+__________________ test_alias_regime_is_normalized_in_stamp ___________________
+tests\unit\test_r113_vol_gate_trend_allowance.py:149: in test_alias_regime_is_normalized_in_stamp
+    ok, _ = sp._check_strategy_priority("BTC-USDT-SWAP", " EMA_TREND ", "long", 0.9, None, sig)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: SignalProcessor._check_strategy_priority() takes from 5 to 6 positional arguments but 7 were given
+____________ test_stamp_minted_even_when_factor_above_penalty_gate ____________
+tests\unit\test_r113_vol_gate_trend_allowance.py:160: in test_stamp_minted_even_when_factor_above_penalty_gate
+    ok, reason = sp._check_strategy_priority("BTC-USDT-SWAP", "trend", "long", 0.9, None, sig)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: SignalProcessor._check_strategy_priority() takes from 5 to 6 positional arguments but 7 were given
+_________________ test_mean_reversion_not_stamped_and_blocked _________________
+tests\unit\test_r113_vol_gate_trend_allowance.py:170: in test_mean_reversion_not_stamped_and_blocked
+    ok, reason = sp._check_strategy_priority("SUI-USDT", "spot_grid", "long", 0.6, None, sig)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: SignalProcessor._check_strategy_priority() takes from 5 to 6 positional arguments but 7 were given
+____________________ test_non_high_risk_trend_not_stamped _____________________
+tests\unit\test_r113_vol_gate_trend_allowance.py:181: in test_non_high_risk_trend_not_stamped
+    ok, reason = sp._check_strategy_priority("BTC-USDT-SWAP", "ema_trend", "long", 0.9, None, sig)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: SignalProcessor._check_strategy_priority() takes from 5 to 6 positional arguments but 7 were given
+_____________ test_call_site_passes_signal_dict_to_priority_gate ______________
+tests\unit\test_r113_vol_gate_trend_allowance.py:211: in test_call_site_passes_signal_dict_to_priority_gate
+    assert any(len(c.args) >= 6 and isinstance(c.args[5], ast.Name) and c.args[5].id == "signal_dict"
+E   AssertionError: 调用点未把 signal_dict 传给罚分门，戳无法落到信号上
+E   assert False
+E    +  where False = any(<generator object test_call_site_passes_signal_dict_to_priority_gate.<locals>.<genexpr> at 0x000001E8DB5DB060>)
+__________________ test_order_data_carries_stamp_to_executor __________________
+tests\unit\test_r113_vol_gate_trend_allowance.py:220: in test_order_data_carries_stamp_to_executor
+    assert "regime_trend_allowance" in keys, "order_data 未透传 regime_trend_allowance 戳"
+E   AssertionError: order_data 未透传 regime_trend_allowance 戳
+E   assert 'regime_trend_allowance' in ['symbol', 'direction', 'price', 'quantity', 'leverage', 'strategy_name', ...]
+__________________ test_vol_gate_reads_stamp_from_order_data __________________
+tests\unit\test_r113_vol_gate_trend_allowance.py:230: in test_vol_gate_reads_stamp_from_order_data
+    assert reads, "波动率门未读取 regime_trend_allowance 戳"
+E   AssertionError: 波动率门未读取 regime_trend_allowance 戳
+E   assert []
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r113red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_decision_validator_specs.py::test_swap_minimum_is_minsz_times_ctval_not_minsz_alone
+FAILED tests/unit/test_decision_validator_specs.py::test_swap_btc_live_quantity_passes
+FAILED tests/unit/test_decision_validator_specs.py::test_swap_xrp_ctval_100_defines_one_coin_minimum
+FAILED tests/unit/test_r113_vol_gate_trend_allowance.py::test_trend_allowance_stamp_waives_vol_gate
+FAILED tests/unit/test_r113_vol_gate_trend_allowance.py::test_allowance_stamps_regime_for_downstream
+FAILED tests/unit/test_r113_vol_gate_trend_allowance.py::test_alias_regime_is_normalized_in_stamp
+FAILED tests/unit/test_r113_vol_gate_trend_allowance.py::test_stamp_minted_even_when_factor_above_penalty_gate
+FAILED tests/unit/test_r113_vol_gate_trend_allowance.py::test_mean_reversion_not_stamped_and_blocked
+FAILED tests/unit/test_r113_vol_gate_trend_allowance.py::test_non_high_risk_trend_not_stamped
+FAILED tests/unit/test_r113_vol_gate_trend_allowance.py::test_call_site_passes_signal_dict_to_priority_gate
+FAILED tests/unit/test_r113_vol_gate_trend_allowance.py::test_order_data_carries_stamp_to_executor
+FAILED tests/unit/test_r113_vol_gate_trend_allowance.py::test_vol_gate_reads_stamp_from_order_data
+================== 12 failed, 19 passed, 1 warning in 3.92s ===================

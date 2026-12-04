@@ -201,7 +201,8 @@
         #tab-capital,
         #tab-market,
         #tab-events,
-        #tab-rejections {
+        #tab-rejections,
+        #tab-copy {
             flex: 1 1 0%;
             min-height: 0;
             flex-direction: column;
@@ -215,7 +216,8 @@
         #tab-positions > .grid-2x2,
         #tab-capital > .grid-2x2,
         #tab-market > .grid-2x2,
-        #tab-events > .grid-rows-2 {
+        #tab-events > .grid-rows-2,
+        #tab-copy > .grid-rows-2 {
             flex: 0 0 auto;
             /* 改为 visible：允许内部 panel/grid 的内容超出时由 #tab-* 容器统一滚动，
                避免 grid 自身裁剪掉首屏外的内容（综合概览/历史表现等被截断）。 */
@@ -869,6 +871,19 @@
                             </table>
                         </div>
                     </div>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="panel-header"><span class="panel-title">带单持仓共识</span><span class="panel-badge cyan" id="copyAnalysisBadge">--</span></div>
+                <div class="panel-body">
+                    <div class="stats-grid cols-3" id="copyAnalysisStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div class="table-wrapper" style="margin-top:8px; max-height:260px;">
+                        <table class="data-table">
+                            <thead><tr><th>币种</th><th>方向</th><th>多/空保证金</th><th>带单员一致度</th><th>杠杆</th><th>仓龄中位/最大</th><th>原因码</th></tr></thead>
+                            <tbody id="copyAnalysisSymbols"><tr><td colspan="7" class="empty-state">--</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">只读辅助，不自动跟单；不参与方向、概率、EV、仓位、杠杆或风控拦截。收益与胜率仅展示，不作为权重。</div>
                 </div>
             </div>
             <div class="panel">
@@ -1572,7 +1587,60 @@ function copyStat(label, value, sub, color) {
         `<div class="stat-value"${style}>${value}</div>` +
         (sub ? `<div class="stat-sub">${sub}</div>` : '') + `</div>`;
 }
+function copyHours(value) {
+    return value == null || !Number.isFinite(Number(value)) ? '--' : `${Number(value).toFixed(1)}h`;
+}
+async function loadCopyAnalysis() {
+    const statsEl = document.getElementById('copyAnalysisStats');
+    const tbody = document.getElementById('copyAnalysisSymbols');
+    const badge = document.getElementById('copyAnalysisBadge');
+    if (!statsEl || !tbody || !badge) return;
+    const d = await fetchAPI('/api/copy/analysis/latest');
+    if (!d || d.ok === false) {
+        badge.className = 'panel-badge red';
+        badge.textContent = '不可用';
+        statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(d && d.error || '加载失败')}</div>`;
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">--</td></tr>';
+        return;
+    }
+    badge.className = `panel-badge ${d.stale ? 'red' : (d.available ? 'green' : 'amber')}`;
+    badge.textContent = d.stale ? `过期 ${Math.round((d.age_seconds || 0) / 60)} 分钟` : (d.available ? '有效快照' : '暂无快照');
+    if (!d.available) {
+        const reason = (d.reason_codes || []).join(', ') || 'no_snapshot';
+        statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escCopy(reason)}</div>`;
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">等待后台只读采集</td></tr>';
+        return;
+    }
+    const t = d.totals || {};
+    const observed = d.observed_at ? new Date(d.observed_at * 1000) : null;
+    const observedTime = observed ? observed.toLocaleTimeString('zh-CN', { hour12: false }) : '--';
+    const observedDate = observed ? observed.toLocaleDateString('zh-CN') : '--';
+    statsEl.innerHTML = [
+        copyStat('总保证金', `$${(t.total_margin_usdt || 0).toFixed(2)}`,
+            `多 $${(t.long_margin_usdt || 0).toFixed(2)} / 空 $${(t.short_margin_usdt || 0).toFixed(2)}`),
+        copyStat('加权杠杆', `${(t.weighted_leverage || 0).toFixed(2)}x`, `最大 ${(t.max_leverage || 0).toFixed(2)}x`),
+        copyStat('币种集中度 HHI', (t.symbol_concentration_hhi || 0).toFixed(3),
+            `带单员 HHI ${(t.leader_concentration_hhi || 0).toFixed(3)}`),
+        copyStat('仓龄中位数', copyHours(t.age_median_hours), `最大 ${copyHours(t.age_max_hours)}`),
+        copyStat('观测时间', observedTime, `${observedDate} · ${Math.round((d.age_seconds || 0) / 60)} 分钟前`),
+    ].join('');
+    const rows = Object.values(d.symbols || {}).sort((a, b) => (b.total_margin_usdt || 0) - (a.total_margin_usdt || 0));
+    tbody.innerHTML = rows.length ? rows.map(s => {
+        const direction = s.direction === 'long' ? '多' : (s.direction === 'short' ? '空' : '中性');
+        const color = s.direction === 'long' ? 'green' : (s.direction === 'short' ? 'red' : 'amber');
+        return `<tr>
+            <td>${escCopy(s.symbol)}</td>
+            <td style="color:var(--${color})">${direction}</td>
+            <td>$${(s.long_margin_usdt || 0).toFixed(2)} / $${(s.short_margin_usdt || 0).toFixed(2)}</td>
+            <td>${((s.leader_consensus || 0) * 100).toFixed(0)}% (${s.long_leader_count || 0}多/${s.short_leader_count || 0}空)</td>
+            <td>${(s.weighted_leverage || 0).toFixed(2)}x / ${(s.max_leverage || 0).toFixed(2)}x</td>
+            <td>${copyHours(s.age_median_hours)} / ${copyHours(s.age_max_hours)}</td>
+            <td>${escCopy((s.reason_codes || []).join(', ') || '--')}</td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="7" class="empty-state">本轮带单员无持仓</td></tr>';
+}
 async function loadCopyTab(forceAll) {
+    loadCopyAnalysis();
     loadCopyLeaders(!!forceAll);
     // 「我的跟单」永远强制绕过服务端缓存，避免新跟随/新持仓不刷新
     const my = await loadCopyMy(true);

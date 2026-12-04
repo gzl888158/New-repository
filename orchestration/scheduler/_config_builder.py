@@ -87,9 +87,10 @@ from analysis.parameter_optimization import (
     ParameterOptimizationOrchestrator,
 )
 from backtest.backtest_engine import BacktestEngine
-
 from services.signal_processor import SignalProcessor
 from services.signal_normalizer import SignalNormalizer
+from services.agi_signal_wiring import wire_agi_signal_chain
+from orchestration.copy_position_wiring import build_copy_position_analysis
 from services.market_regime_engine import MarketRegimeEngine
 from services.signal_quality_engine import SignalQualityEngine
 from services.strategy_coordinator import (
@@ -945,7 +946,7 @@ class ConfigBuilderMixin:
         # 激活 DecisionValidator._validate_circuit_breaker（原 set_circuit_breaker_state 零调用方死代码）
         self.breaker_linker.register_state_listener(self.decision_validator.set_circuit_breaker_state)
 
-        self.decision_evaluator = DecisionQualityEvaluator()
+        self.decision_evaluator = DecisionQualityEvaluator(self.config)
         logger.info("DecisionQualityEvaluator initialized for performance tracking")
 
     def _init_smart_decision_engines(self):
@@ -966,7 +967,6 @@ class ConfigBuilderMixin:
 
         self.confidence_calibrator = ConfidenceCalibrator()
         self.trade_journal.set_confidence_calibrator(self.confidence_calibrator)
-        logger.info("ConfidenceCalibrator initialized for probability calibration")
 
         # ── P0: 智能决策核心引擎 ──
         self.intelligent_decision_engine = get_intelligent_decision_engine(self.config)
@@ -1234,11 +1234,11 @@ class ConfigBuilderMixin:
 
         self.signal_normalizer = SignalNormalizer(self.config)
         logger.info("SignalNormalizer initialized for signal standardization")
-
         self.signal_processor.set_regime_engine(self.market_regime_engine)
         self.signal_processor.set_quality_engine(self.signal_quality_engine)
         self.signal_processor.set_coordinator(self.strategy_coordinator)
         self.signal_processor.set_normalizer(self.signal_normalizer)
+        wire_agi_signal_chain(self, build_copy_position_analysis(self))
         # P1-① 熔断读路径接线：linker 阻断状态在信号入口消费（开仓阻断、平仓穿透）
         self.signal_processor.set_breaker_linker(self.breaker_linker)
 

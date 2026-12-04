@@ -105,9 +105,11 @@ class _FakeAccountManager:
 
 def _make_risk(account_manager):
     """最小 GlobalRiskControl 壳：只装 _check_account_risk 走到处置分支所需的属性。"""
+    from kernel.external_flow import PeriodBaselineReanchor
     from risk.global_risk import GlobalRiskControl
 
     obj = object.__new__(GlobalRiskControl)
+    obj._external_flow_reanchor = PeriodBaselineReanchor(0.5)
     obj._account_manager = account_manager
     obj._equity_initialized = True
     obj._effective_peak = 184.54

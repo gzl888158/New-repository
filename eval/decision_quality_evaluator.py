@@ -14,6 +14,7 @@ from loguru import logger
 import statistics
 
 from eval._base import safe_float, safe_div
+from eval import agi_decision_feedback as _agi_feedback
 
 
 class DecisionQualityEvaluator:
@@ -203,7 +204,11 @@ class DecisionQualityEvaluator:
             "last_24h": self.get_time_based_metrics(24),
         }
 
-    # ── Decision Quality Score (DQS) ──────────────────────────────
+    def evaluate_agi_decision_samples(self, samples: List[Dict[str, Any]]) -> Dict[str, Any]:
+        return _agi_feedback.evaluate_agi_decision_samples(samples)
+
+    def build_leverage_promotion_report(self, samples: List[Dict[str, Any]], **evidence) -> Dict[str, Any]:
+        return _agi_feedback.build_leverage_promotion_report(self.config, samples, **evidence)
 
     def compute_dqs(self, decision_record: Dict[str, Any]) -> float:
         """计算复合质量评分 [0-100]
@@ -252,8 +257,6 @@ class DecisionQualityEvaluator:
         if not self._dqs_history:
             return 0.0
         return round(safe_div(sum(self._dqs_history), len(self._dqs_history), 0.0), 2)
-
-    # ── Rolling Performance Windows ───────────────────────────────
 
     _WINDOW_PRESETS: Dict[str, int] = {
         "1h": 60,
@@ -309,8 +312,6 @@ class DecisionQualityEvaluator:
             result[label] = self.get_rolling_metrics(minutes)
         return result
 
-    # ── Expectancy Ratio ──────────────────────────────────────────
-
     def get_expectancy(self) -> float:
         """计算每笔交易的期望值: avg_win * win_rate - avg_loss * loss_rate"""
         if not self._decisions:
@@ -329,7 +330,6 @@ class DecisionQualityEvaluator:
         expectancy = avg_win * win_rate - avg_loss * loss_rate
         return round(expectancy, 4)
 
-    # ── PnL Attribution ───────────────────────────────────────────
 
     def get_pnl_attribution(self) -> Dict[str, Any]:
         """按来源和小时分解 PnL"""

@@ -11,7 +11,7 @@ trend_allocation=0 -> _strategy_allocations 无 "trend" 键 -> reserve_capital_f
 import os
 import sys
 from datetime import datetime
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -20,12 +20,12 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
 from core.trade_journal import TradeJournal
 
 
-def _make_journal(trend_allocation: float = 0.0):
+def _make_journal(trend_allocation: float = 0.0, open_records=None):
     storage = MagicMock()
     conn = MagicMock()
     conn.execute.return_value.fetchall.return_value = []
     storage.get_connection.return_value = conn
-    storage.get_all_open_records.return_value = []
+    storage.get_all_open_records.return_value = open_records or []
     storage.get_latest_open_record.return_value = None
 
     config = {
@@ -83,3 +83,90 @@ async def test_close_of_unregistered_position_falls_back_to_orm_records():
     assert args[1]["status"] == "closed"
     assert args[1]["pnl"] == pytest.approx(rec.pnl_usdt, rel=1e-6)
     assert args[1]["filled_price"] == pytest.approx(1.20)
+
+
+def _agi_context():
+    return {
+        "schema_version": "agi_signal.v1", "trace_id": "trace-agi", "signal_id": "signal-agi",
+        "symbol": "BTC-USDT-SWAP", "strategy": "trend",
+        "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-01T00:02:00Z",
+        "requested_direction": "long", "direction": "long", "direction_accepted": True,
+        "direction_reasons": [], "regime": "trend_bullish", "raw_confidence": 0.7,
+        "timeframe_evidence": {"1H": {"direction": 0.8}, "4H": {"direction": 0.8}},
+        "calibration_status": "insufficient_samples", "calibration_score": 0.62,
+        "calibrated_probability": None, "net_ev_usdt": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_agi_position_tracks_excursions_and_partial_close_feeds_only_final_outcome():
+    journal, _ = _make_journal(trend_allocation=1.0)
+    direction_calibrator = MagicMock()
+    direction_calibrator.add_sample = AsyncMock()
+    journal.set_direction_calibrator(direction_calibrator)
+    context = _agi_context()
+    await journal.record_fill({
+        "trade_id": "agi-open", "symbol": "BTC-USDT-SWAP", "strategy_name": "trend",
+        "direction": "long", "price": 100.0, "quantity": 2.0, "leverage": 1,
+        "fees": 0.0, "signal_type": "trend_entry", "trace_id": "trace-agi",
+        "signal_id": "signal-agi", "decision_context": context,
+    })
+    snapshot = journal._open_positions["BTC-USDT-SWAP"]
+    journal._update_position_mark(snapshot, 105.0)
+    journal._update_position_mark(snapshot, 97.0)
+
+    assert snapshot.mfe_usdt == pytest.approx(10.0)
+    assert snapshot.mae_usdt == pytest.approx(6.0)
+
+    await journal.record_fill({
+        "trade_id": "agi-close-1", "symbol": "BTC-USDT-SWAP", "strategy_name": "trend",
+        "direction": "short", "price": 106.0, "quantity": 1.0, "leverage": 1,
+        "fees": 0.1, "signal_type": "take_profit", "exit_reason": "take_profit",
+        "trace_id": "trace-close-1",
+    })
+    direction_calibrator.add_sample.assert_not_awaited()
+    assert "BTC-USDT-SWAP" in journal._open_positions
+
+    await journal.record_fill({
+        "trade_id": "agi-close-2", "symbol": "BTC-USDT-SWAP", "strategy_name": "trend",
+        "direction": "short", "price": 104.0, "quantity": 1.0, "leverage": 1,
+        "fees": 0.1, "signal_type": "take_profit", "exit_reason": "take_profit",
+        "trace_id": "trace-close-2",
+    })
+
+    direction_calibrator.add_sample.assert_awaited_once_with(0.62, True)
+    trade = next(iter(journal._trades.values()))
+    assert trade.trace_id == "trace-agi"
+    assert trade.signal_id == "signal-agi"
+    assert trade.direction_gross_pnl_usdt == pytest.approx(10.0)
+    assert trade.pnl_usdt == pytest.approx(9.8)
+    assert trade.direction_realized is True
+    sample = journal.get_agi_decision_samples()[0]
+    assert sample["chain_complete"] is True
+    assert sample["mfe_usdt"] == pytest.approx(10.0)
+    assert sample["mae_usdt"] == pytest.approx(6.0)
+
+
+@pytest.mark.asyncio
+async def test_restored_legacy_position_can_close_but_never_enters_agi_calibration():
+    journal, _ = _make_journal(trend_allocation=1.0, open_records=[{
+        "id": "legacy-open", "symbol": "ETH-USDT-SWAP", "strategy_name": "trend",
+        "side": "long", "signal_type": "trend_entry", "quantity": 1.0,
+        "price": 100.0, "filled_price": 100.0, "leverage": 1,
+        "create_time": datetime.now(), "trace_id": "legacy-trace",
+    }])
+    direction_calibrator = MagicMock()
+    direction_calibrator.add_sample = AsyncMock()
+    journal.set_direction_calibrator(direction_calibrator)
+    assert journal._open_positions["ETH-USDT-SWAP"].decision_context == {}
+
+    await journal.record_fill({
+        "trade_id": "legacy-close", "symbol": "ETH-USDT-SWAP", "strategy_name": "trend",
+        "direction": "short", "price": 101.0, "quantity": 1.0, "leverage": 1,
+        "fees": 0.0, "signal_type": "take_profit", "exit_reason": "take_profit",
+    })
+
+    assert "ETH-USDT-SWAP" not in journal._open_positions
+    assert journal._trades
+    direction_calibrator.add_sample.assert_not_awaited()
+    assert journal.get_agi_decision_samples() == []

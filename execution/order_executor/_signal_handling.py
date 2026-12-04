@@ -4,9 +4,9 @@ import time
 from datetime import datetime
 from typing import Dict, Any
 from loguru import logger
+from execution.agi_signal_guard import agi_order_context, reject_invalid_agi_context
 from kernel.direction_unifier import DirectionUnifier
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
-
 
 class SignalHandlingMixin:
     """Signal handling, orphan risk management, dynamic stop loss, take profit actions, metrics export."""
@@ -49,7 +49,7 @@ class SignalHandlingMixin:
             stale_cutoff = now - self._close_signal_guard_ttl * 3
             for k in [k for k, v in self._close_signal_guard.items() if v < stale_cutoff]:
                 self._close_signal_guard.pop(k, None)
-
+        if reject_invalid_agi_context(self, signal_data, is_close_signal): return False
         if not is_close_signal:
             # 信号质量阈值
             min_quality = self.config.get("strategies", {}).get(strategy_name, {}).get("min_signal_quality", 0.20)
@@ -261,7 +261,7 @@ class SignalHandlingMixin:
             "stop_loss": signal_data.get("stop_loss"),
             "take_profit": signal_data.get("take_profit"),
             "expected_hold_hours": signal_data.get("expected_hold_hours"),
-            "confidence": signal_data.get("confidence", 0.0),
+            **agi_order_context(signal_data),
             "timestamp": datetime.fromisoformat(signal_data["timestamp"]),
             # 透传平仓标记和持仓方向（_handle_take_profit_action / _check_dynamic_stop_loss 会显式传入）
             "reduce_only": signal_data.get("reduce_only", False),

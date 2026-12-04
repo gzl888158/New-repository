@@ -23,13 +23,11 @@ def _build_client():
         logger.debug(f"okx_copy reuse engine client skipped: {exc}")
     return OkxCopyClient(cfg, okx_client=okx_client)
 
-
 def _client():
     global _CLIENT
     if _CLIENT is None:
         _CLIENT = _build_client()
     return _CLIENT
-
 
 def _refresh_flag() -> bool:
     return (request.args.get("refresh") or "").lower() in ("1", "true", "yes")
@@ -41,6 +39,8 @@ def _inst_type() -> str:
 
 def register_routes(app):
     """注册跟单只读路由"""
+    from dashboard.copy_analysis_routes import register_analysis_routes
+    register_analysis_routes(app)
 
     @app.route("/api/copy/leaders", methods=["GET"])
     def get_copy_leaders():

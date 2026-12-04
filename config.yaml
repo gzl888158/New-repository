@@ -1423,7 +1423,7 @@ trading:
   target_return: 1.5
   target_utilization: 0.85
   total_capital: 52.0
-  high_value_equity_threshold: 2000.0
+  high_value_equity_threshold: 1.0  # 解除 2000 门槛；0/空会回退 2000，故用 1.0（仅保留 dust 账户守卫）
   trading_capital_ratio: 0.95
   trailing_profit_lock: 0.04
   trend_allocation: 0.3
@@ -2077,6 +2077,26 @@ regime_gate:
   per_symbol_staleness_reject_enabled: true
 regime_arbiter:
   reversal_threshold: 0.55
+# 逐信号 AGI 决策证据：默认 shadow 只记录，不拦截；enforce 须逐策略另行确认。
+agi_signal:
+  enabled: true
+  mode: shadow
+  enforce_strategies: []
+  required_timeframes: [1H, 4H]
+  min_direction_score: 0.35
+  min_adx: 25.0
+  max_evidence_age_seconds: 900
+  context_ttl_seconds: 120
+  rule_version: rules.v1
+  calibration:
+    min_samples: 100
+    max_samples: 2000
+    isotonic_enabled: true
+    isotonic_min_samples: 100
+  promotion:
+    min_samples: 100
+    min_bucket_samples: 20
+    max_pbo: 0.5
 market_regime:
   watched_symbols:
   - BTC-USDT-SWAP
@@ -2975,6 +2995,18 @@ okx_copy:
   cache_ttl_sec: 120
   cache_dir: data/copy_cache
   history_limit: 50
+  analysis:
+    # 只读 shadow：周期聚合带单员当前持仓，不自动跟单、不改仓位/杠杆、不参与拦截。
+    enabled: true
+    mode: shadow
+    inst_type: SWAP
+    leader_codes: []
+    use_followed_if_empty: true
+    max_leaders: 3
+    interval_seconds: 300
+    stale_after_seconds: 900
+    directory: data/copy_analysis
+    retention_days: 7
 
 okx_tradfi:
   # OKX TradFi 品种同步（只读）：instCategory=3 股票/ETF/指数、4 大宗商品

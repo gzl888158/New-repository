@@ -1,0 +1,73 @@
+# Qbot 纸面高频引擎 + 监督器配置（v1）
+# 实盘写入一律不经本文件：live 段只读观察；实盘执行需另行签字接线。
+
+feed:
+  base_url: "https://www.okx.com"
+  proxy: "http://127.0.0.1:7897"
+  timeout_s: 10.0
+  symbols:
+    - BTC-USDT-SWAP
+    - ETH-USDT-SWAP
+
+paper:
+  poll_interval_s: 1.0
+  initial_equity_usdt: 1000.0
+  taker_fee: 0.0005        # 0.05%/边（OKX taker 档）
+  maker_fee: 0.0002        # 0.02%/边（被动成交假设）
+  min_notional_usdt: 5.0
+  maintenance_margin_rate: 0.005
+  state_dir: "runtime/qbot"
+
+latency:
+  # measured: 用本次运行实测的公共行情 RTT 采样；static: 用 fallback 分布
+  mode: "measured"
+  scale: 1.0
+  fixed_overhead_ms: 150.0
+  floor_ms: 1000.0         # 下单路径下限：本栈实测 fetch_open_orders p50 2.08s，取保守下限
+  max_ms: 40000.0
+  fallback_ms: [2080, 3000, 4500, 6580, 10000, 32420]
+
+strategies:
+  momentum:
+    enabled: true
+    qty_usdt: 25.0
+    lookback_ticks: 5
+    threshold_bps: 8.0
+    take_profit_bps: 10.0
+    stop_bps: 8.0
+    max_hold_ticks: 20
+  meanrev:
+    enabled: true
+    qty_usdt: 25.0
+    window: 30
+    z_entry: 2.0
+    exit_z: 0.5
+    max_hold_ticks: 60
+  maker:
+    enabled: true
+    qty_usdt: 20.0
+    offset_bps: 1.0
+    ttl_ticks: 10
+    inventory_skew: 0.5
+
+supervisor:
+  check_interval_s: 5.0
+  fail_closed: true
+  paper:
+    daily_loss_pct: 0.015          # 日亏 1.5% 权益 → 纸面 L0（停引擎、平纸面仓）
+    leverage_cap: 3.0              # 与将来实盘签字上限一致：≤3×
+    symbol_notional_cap_pct: 0.35  # 单标的敞口 ≤ 35% 权益
+    max_orders_per_min: 60         # 纸面报价节奏上限（实盘上限另按签字口径，轮询≥30s）
+    max_orders_per_day: 2000
+    min_free_margin_pct: 0.20
+    data_stale_after_s: 15.0
+    max_future_s: 5.0              # 行情时间戳超出本机时钟过多 → 时钟偏移，fail-closed
+  live:
+    enabled: true                  # 只读观察，不写实盘、不撤单、不解除/触发 L0
+    data_dir: "data"
+    heartbeat_stale_after_s: 90.0
+    risk_status_stale_after_s: 120.0
+    daily_loss_pct: 0.015
+    max_orders_per_min: 30
+    max_orders_per_day: 2000
+    tz_offset_hours: 8

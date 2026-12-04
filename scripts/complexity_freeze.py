@@ -42,7 +42,7 @@ PRODUCTION_DIRS = [
     "utils", "visualize",
 ]
 # 非生产目录必须显式登记：新增顶层包若两边都没列，scope_audit() 会把它判为漏洞
-NON_PRODUCTION_DIRS = ["alembic", "examples", "scripts", "tests", "tools"]
+NON_PRODUCTION_DIRS = ["alembic", "examples", "scripts", "tests", "tools", "qbot"]
 # 根目录生产入口（下划线前缀的临时探查脚本自动排除）
 ROOT_ENTRY_GLOB = "*.py"
 ROOT_ENTRY_EXCLUDE_PREFIX = "_"

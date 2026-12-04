@@ -371,10 +371,15 @@ class DecisionValidator:
             spec = self._resolve_contract_spec(base_symbol, symbol)
             if spec:
                 qty = float(data.get("quantity", 0))
-                if spec.get("min_qty") and qty < spec["min_qty"]:
+                # #494：信号数量是 base 币，合约 minSz 单位是「张」；最小币数 = minSz × ctVal。
+                # 回退表没有 ct_val（按 1.0 处理），保持原有保守拦截。
+                min_qty = spec.get("min_qty") or 0
+                min_base_qty = min_qty * spec.get("ct_val", 1.0)
+                if min_base_qty and qty < min_base_qty:
                     errors.append(ValidationError(
                         code="QUANTITY_TOO_SMALL",
-                        message=f"Quantity {qty} below minimum {spec['min_qty']} for {symbol}",
+                        message=f"Quantity {qty} below minimum {min_base_qty} for {symbol} "
+                                f"(minSz={min_qty} x ctVal={spec.get('ct_val', 1.0)})",
                         severity="error",
                         field="data.quantity"
                     ))

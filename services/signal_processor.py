@@ -1100,7 +1100,7 @@ class SignalProcessor:
             return
 
         priority_pass, priority_reason = self._check_strategy_priority(
-            symbol, strategy_name, direction, confidence, quality_breakdown)
+            symbol, strategy_name, direction, confidence, quality_breakdown, signal_dict)
         if not priority_pass:
             # #382：归因由门自己给出——优先级压制与市场状态否决是两个不同的门，
             # 过去在门外写死 `strategy_priority_blocked`，让 regime 否决看起来像优先级问题。
@@ -2032,7 +2032,8 @@ class SignalProcessor:
 
     def _check_strategy_priority(self, symbol: str, strategy_name: str,
                                   direction: str, confidence: float,
-                                  quality_breakdown: Dict[str, Any] = None):
+                                  quality_breakdown: Dict[str, Any] = None,
+                                  signal_dict: Dict[str, Any] = None):
         """返回 `(是否放行, 归因 reason_code)`。
 
         #382：把「被哪个门挡」说清楚：优先级压制记 `strategy_priority_blocked`，
@@ -2046,6 +2047,10 @@ class SignalProcessor:
         属于 `HIGH_RISK_REGIMES` 且策略属于 `TREND_FOLLOWING_STRATEGIES` 时放行；均值回归、
         未知策略、非高风险 regime 的否决路径不变。放行只解除优先级否决，仓位仍由
         `_apply_dynamic_sizing` 按 regime 矩阵缩量。
+
+        r113：同一政策面的放行会把 `regime_trend_allowance=<归一化 regime>` 盖到
+        `signal_dict` 上（传入时），供执行器 24h 波动率门做定向豁免（运营者签字）；
+        盖戳只看政策表，不取决于 0.7 罚分是否实际触发。
 
         另：`_consecutive_blocks` 只在优先级分支自增，防饥饿出口对 regime 否决**结构上永不生效**，
         所以这里单独计 `_regime_defer_counts`，把「一直不出单」与「偶尔让路」区分开。
@@ -2107,18 +2112,22 @@ class SignalProcessor:
                                f"（fail-closed 禁开仓）: {e!r}")
                 return False, "regime_gate:recommendation_unavailable"
 
-            if adjustment_factor < 0.7:
-                gate_regime = str(recommendation.get("regime", "unknown"))
-                regime_key = REGIME_ALIASES.get(
-                    gate_regime.strip().lower(), gate_regime.strip().lower())
-                strategy_key = (strategy_name or "").strip().lower()
-                if regime_key in HIGH_RISK_REGIMES and strategy_key in TREND_FOLLOWING_STRATEGIES:
+            gate_regime = str(recommendation.get("regime", "unknown"))
+            regime_key = REGIME_ALIASES.get(
+                gate_regime.strip().lower(), gate_regime.strip().lower())
+            strategy_key = (strategy_name or "").strip().lower()
+            if regime_key in HIGH_RISK_REGIMES and strategy_key in TREND_FOLLOWING_STRATEGIES:
+                # r113：政策放行结果随信号下传，执行器波动率门按同一政策面豁免
+                if signal_dict is not None:
+                    signal_dict["regime_trend_allowance"] = regime_key
+                if adjustment_factor < 0.7:
                     logger.info(
                         f"Signal allowed: {strategy_name} {symbol} high-risk regime "
                         f"{gate_regime} trend-following allowance "
                         f"(adjustment={adjustment_factor:.2f})"
                     )
-                    return True, ""
+                return True, ""
+            if adjustment_factor < 0.7:
                 main_regime = self._main_regime_name()
                 counts = getattr(self, "_regime_defer_counts", None)
                 if not isinstance(counts, dict):

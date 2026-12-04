@@ -270,6 +270,8 @@ class SignalHandlingMixin:
             "reason": signal_data.get("reason", ""),
             # 透传离场原因，供平仓时回写到 trade_records.exit_reason（避免复盘时 exit_reason=None）
             "exit_reason": signal_data.get("exit_reason", ""),
+            # r113：信号层盖的高风险趋势豁免戳，供波动率门按同一政策面定向放行
+            "regime_trend_allowance": signal_data.get("regime_trend_allowance", ""),
         }
 
         order_id = await self._order_queue.add_order(order_data)

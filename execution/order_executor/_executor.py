@@ -683,6 +683,16 @@ class OrderExecutor(
                 if low_24h > 0:
                     volatility = (high_24h - low_24h) / low_24h
                     if volatility > self._no_trade_volatility_threshold:
+                        allowance = order_data.get("regime_trend_allowance")
+                        if allowance:
+                            # r113（运营者签字）：仅 policy 面（高风险 regime × 趋势类）盖戳的信号放行
+                            logger.info(
+                                f"Volatility gate waived: {symbol} 24h volatility {volatility:.1%} "
+                                f"> threshold {self._no_trade_volatility_threshold:.0%}, "
+                                f"{strategy_name} {signal_type} allowed by high-risk "
+                                f"trend allowance (regime={allowance})"
+                            )
+                            return False
                         logger.info(
                             f"Order blocked: {symbol} 24h volatility {volatility:.1%} "
                             f"> threshold {self._no_trade_volatility_threshold:.0%}, "

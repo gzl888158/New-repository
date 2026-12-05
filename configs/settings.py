@@ -554,6 +554,10 @@ class RiskConfig(BaseModel):
     price_anomaly_threshold: float = Field(ge=0, default=0.10)
     emergency_cooldown_seconds: int = Field(gt=0, default=3600)
     contract_risk: Optional[Dict[str, Any]] = None  # 激进合约专属风险分析框架配置
+    # #499（r116b）：跟单/框架外盈亏隔离开关。必须显式声明，否则
+    # AppConfig(**config).model_dump() 会把 config.yaml 里的块静默丢弃
+    # （与 #158 system.data_dir 同族），risk/global_risk.py 端永远读到空。
+    external_pnl_exclusion: Optional[Dict[str, Any]] = None
 
     @model_validator(mode="after")
     def check_margin_thresholds(self) -> "RiskConfig":

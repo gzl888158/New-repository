@@ -172,5 +172,16 @@ class TestCorrelationRiskPreTrade:
         assert call_args[0][1] == "long"  # Second positional arg is the side
 
 
+class TestRiskGateFailClosedDefaults:
+    """#P0：配置缺失时不得回退到比 config 更宽松的兜底值（此前 2000/20/0.04）。"""
+
+    def test_empty_config_uses_conservative_defaults(self):
+        checker = PreTradeRiskChecker({})
+        assert checker._max_single_order_usd == 100.0
+        assert checker._max_total_leverage == 5.0
+        assert checker._daily_max_loss == 0.03
+        assert checker._max_symbol_position_ratio == 0.25
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

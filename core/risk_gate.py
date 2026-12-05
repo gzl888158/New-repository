@@ -121,11 +121,17 @@ class PreTradeRiskChecker:
         trading = self.config.get("trading", {})
         risk = self.config.get("risk", {})
 
-        self._max_single_order_usd = risk.get("max_single_order_usd") or trading.get("max_single_order_usd") or 2000.0
+        self._max_single_order_usd = risk.get("max_single_order_usd") or trading.get("max_single_order_usd") or 100.0
         self._max_symbol_position_ratio = risk.get("max_symbol_position_ratio") or 0.25
-        self._max_total_leverage = trading.get("max_total_leverage") or 20
-        self._daily_max_loss = trading.get("daily_max_loss") or 0.04
+        self._max_total_leverage = trading.get("max_total_leverage") or 5.0
+        self._daily_max_loss = trading.get("daily_max_loss") or 0.03
         self._min_balance = trading.get("min_balance") or 5.0
+        # fail-closed：配置缺失时不得悄悄放宽到更宽松的兜底值（此前的 2000/20/0.04 比 config 更松）。
+        # 此处回退到与 config.yaml 一致的保守默认，并在缺失时显式告警。
+        if not (risk.get("max_single_order_usd") or trading.get("max_single_order_usd")):
+            logger.warning("risk.max_single_order_usd 未配置，回退保守默认 100.0")
+        if not trading.get("max_total_leverage"):
+            logger.warning("trading.max_total_leverage 未配置，回退保守默认 5.0")
 
         self._symbol_positions: Dict[str, float] = {}
         self._daily_pnl: float = 0.0

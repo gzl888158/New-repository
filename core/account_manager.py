@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 from loguru import logger
 
+from kernel.external_flow import ExternalTransferTracker
 from utils.helpers import safe_float
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 from kernel.order_ownership import build_own_clordid
@@ -66,6 +67,13 @@ class AccountManager:
         self._rebalance_interval = timedelta(hours=4)
 
         self._monitor_task = None
+
+        # 账户间划转流水识别（资金账户 ↔ 交易账户），逻辑见 kernel/external_flow.py
+        self._external_flow_tracker = ExternalTransferTracker(okx_client)
+
+    def consume_external_flow_delta(self) -> float:
+        """取走并清零待消费的划转权益增量（供 GlobalRisk 平移日/时/周起始权益）。"""
+        return self._external_flow_tracker.consume_risk_delta()
 
     def get_account_info(self) -> Optional[Dict[str, Any]]:
         """获取账户信息（供 signal_processor 等调用）"""
@@ -161,13 +169,18 @@ class AccountManager:
             self.redis_cache.set_account_info(account)
             self._last_valid_account = account
 
+            # ── 账户间划转流水：小额划转低于百分比阈值时的精确识别 ──
+            await self._external_flow_tracker.poll()
+
             # ── 喂入 EquityMonitor：企业级资金变动自适应检测（#491：种子不许喂，12:10:53 假提现即此来）──
             if self.equity_monitor is not None and account.total_equity > 0 and safe_float((account_info or {}).get("totalEq")) > 0:
+                flow = self._external_flow_tracker.consume_equity_delta()
                 event = self.equity_monitor.feed(
                     equity=account.total_equity,
                     available=account.available_balance if hasattr(account, 'available_balance') else 0.0,
                     margin=account.used_margin,
                     upl=account.unrealized_pnl,
+                    external_flow=flow,
                 )
                 if event:
                     logger.info(f"EquityMonitor event: {event.event_type.value} "

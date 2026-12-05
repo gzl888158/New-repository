@@ -55,6 +55,45 @@ def test_deposit_resets_baseline():
     assert m._max_drawdown_pct == 0.0
 
 
+def test_external_flow_bill_below_pct_threshold_is_detected():
+    """账单流水兜底：1.17% 小额划转低于 5% 阈值，普通检测漏判，external_flow 必须重锚。"""
+    m = EquityMonitor(None)
+    m.feed(equity=719.0, available=600.0, margin=100.0, upl=0.0)
+
+    # 无账单流水时，同样的 1.17% 变化不会触发任何外部资金事件（里程碑事件不算）
+    plain_event = m.feed(equity=727.44, available=608.44, margin=100.0, upl=0.0)
+    assert plain_event is None or plain_event.event_type not in (
+        EquityEventType.DEPOSIT, EquityEventType.WITHDRAWAL)
+
+    # 有账单流水时，按精确增量识别并重建基准
+    event = m.feed(equity=727.44, available=608.44, margin=100.0, upl=0.0,
+                   external_flow=8.44)
+
+    assert event is not None
+    assert event.event_type == EquityEventType.DEPOSIT
+    assert event.details["amount"] == pytest.approx(8.44)
+    assert event.details["source"] == "transfer_bill"
+    assert m._peak_equity == pytest.approx(727.44)
+    assert m._max_drawdown_pct == 0.0
+    assert m._recent_external_flows[-1]["amount"] == pytest.approx(8.44)
+
+
+def test_external_flow_negative_is_withdrawal():
+    """划出交易账户（bill delta 为负）按 WITHDRAWAL 处理，不触发 EMERGENCY。"""
+    m = EquityMonitor(None)
+    m.feed(equity=727.44, available=600.0, margin=100.0, upl=0.0)
+    m._current_mode = EquityMode.EMERGENCY
+    m._adaptive_params["position_multiplier"] = 0.0
+
+    event = m.feed(equity=719.0, available=591.56, margin=100.0, upl=0.0,
+                   external_flow=-8.44)
+
+    assert event is not None
+    assert event.event_type == EquityEventType.WITHDRAWAL
+    assert m._current_mode == EquityMode.NORMAL
+    assert m.get_adaptive_params()["position_multiplier"] == 1.0
+
+
 # ═══════════════════════════════════════════════════════════════
 # 2. 提现不触发 EMERGENCY
 # ═══════════════════════════════════════════════════════════════

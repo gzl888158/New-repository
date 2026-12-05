@@ -283,3 +283,42 @@ class TestBaselineResetUsesEngineEquity:
         global_risk._roll_period_baselines(engine_equity, current_time)
 
         assert global_risk._hourly_start_equity == 10150.0
+
+
+class TestExternalTransferBillDelta:
+    """账户间划转账单（130/131）低于 5% 阈值时，仍需平移日/时/周起始权益。"""
+
+    @pytest.mark.asyncio
+    async def test_bill_delta_reanchors_period_baselines(self, global_risk):
+        am = MagicMock()
+        am.get_total_equity.return_value = 10008.44
+        am.get_total_unrealized_pnl.return_value = 0.0
+        am.consume_external_flow_delta.return_value = 8.44  # 0.08%，启发式不触发
+        global_risk.set_account_manager(am)
+        global_risk._last_known_equity = 10000.0
+        global_risk._last_known_upl = 0.0
+
+        await global_risk._check_account_risk()
+
+        assert global_risk._daily_start_equity == pytest.approx(10008.44)
+        assert global_risk._hourly_start_equity == pytest.approx(10008.44)
+        assert global_risk._weekly_start_equity == pytest.approx(10008.44)
+
+    @pytest.mark.asyncio
+    async def test_heuristic_then_bill_does_not_double_shift(self, global_risk):
+        """同一划转先被百分比启发式识别、账单后到：只补差额，不重复平移。"""
+        am = MagicMock()
+        am.get_total_equity.return_value = 10600.0
+        am.get_total_unrealized_pnl.return_value = 0.0
+        am.consume_external_flow_delta.return_value = 0.0
+        global_risk.set_account_manager(am)
+        global_risk._last_known_equity = 10000.0
+        global_risk._last_known_upl = 0.0
+
+        await global_risk._check_account_risk()  # 启发式先平移 +600（6%）
+        assert global_risk._daily_start_equity == pytest.approx(10600.0)
+
+        am.consume_external_flow_delta.return_value = 600.0  # 账单随后到
+        await global_risk._check_account_risk()
+
+        assert global_risk._daily_start_equity == pytest.approx(10600.0)

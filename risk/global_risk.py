@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List
 from loguru import logger
 
+from kernel.external_flow import PeriodBaselineReanchor
 from kernel.models import Position, Signal
 from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
 from kernel.order_ownership import build_own_clordid
@@ -102,6 +103,7 @@ class GlobalRiskControl:
         self._last_known_equity = 0.0
         self._last_known_upl = 0.0
         self._transfer_detect_threshold = float(config.get("risk", {}).get("transfer_detect_pct", 0.05))
+        self._external_flow_reanchor = PeriodBaselineReanchor(self._transfer_detect_threshold)
 
         self._consecutive_losses = 0
         self._last_loss_time = None
@@ -751,21 +753,8 @@ class GlobalRiskControl:
             equity = account.total_equity
             upl = account.unrealized_pnl
 
-        # 1-1: 外部划转（充值/提现）检测 → 重建日/时/周起始权益，避免划转误触发日亏/回撤。
-        # 判据与 EquityMonitor 一致：权益变化中排除未实现盈亏（upl）后的「非盈亏变化」超阈值。
-        if self._last_known_equity > 0:
-            equity_change = equity - self._last_known_equity
-            upl_change = upl - self._last_known_upl
-            non_pnl_change = equity_change - upl_change
-            if abs(non_pnl_change) / self._last_known_equity >= self._transfer_detect_threshold:
-                logger.warning(
-                    f"External transfer detected: equity {self._last_known_equity:.2f} -> {equity:.2f} "
-                    f"(non-pnl {non_pnl_change:+.2f} USDT), re-anchoring daily/hourly/weekly baseline"
-                )
-                for _attr in ("_daily_start_equity", "_hourly_start_equity", "_weekly_start_equity"):
-                    _cur = getattr(self, _attr)
-                    if _cur is not None:
-                        setattr(self, _attr, _cur + non_pnl_change)
+        # 1-1: 外部划转（账单流水/百分比启发式）→ 平移日/时/周起始权益，避免误触发日亏/回撤。
+        self._external_flow_reanchor.apply(self, equity, upl)
         self._last_known_equity = equity
         self._last_known_upl = upl
 

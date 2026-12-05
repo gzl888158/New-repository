@@ -274,7 +274,8 @@ class EquityMonitor:
     # ═══════════════════════════════════════════════════════════════
 
     def feed(self, equity: float, available: float = 0.0,
-             margin: float = 0.0, upl: float = 0.0) -> Optional[EquityEvent]:
+             margin: float = 0.0, upl: float = 0.0,
+             external_flow: float = 0.0) -> Optional[EquityEvent]:
         """喂入一次权益数据，返回检测到的事件（如有）。
 
         Args:
@@ -282,6 +283,8 @@ class EquityMonitor:
             available: 可用余额
             margin: 已用保证金
             upl: 未实现盈亏
+            external_flow: 账单流水识别的账户间划转增量（USDT）。非 0 时直接按
+                外部资金变动重锚基准，跳过百分比阈值检测——小额划转（<5%）不会漏判。
         """
         if equity <= 0:
             return None
@@ -292,8 +295,29 @@ class EquityMonitor:
         now = datetime.now()
         event: Optional[EquityEvent] = None
 
+        # ── 0. 账单流水的精确外部划转（小额划转低于百分比阈值时由此兜底）──
+        if external_flow != 0:
+            equity_before = self._last_known_equity
+            change_pct = abs(external_flow) / equity_before if equity_before > 0 else 0.0
+            event_type = (EquityEventType.DEPOSIT if external_flow > 0
+                          else EquityEventType.WITHDRAWAL)
+            logger.warning(
+                f"EXTERNAL TRANSFER (bill): equity {equity_before:.2f} → {equity:.2f} "
+                f"({external_flow:+.2f} USDT, {change_pct:.2%})"
+            )
+            self._account_tier = self._detect_account_tier()
+            event = EquityEvent(
+                event_type=event_type,
+                timestamp=now,
+                equity_before=equity_before,
+                equity_after=equity,
+                change_pct=change_pct,
+                details={"amount": external_flow, "source": "transfer_bill"},
+            )
+
         # ── 1. 充值/提现检测 ──
-        event = self._detect_deposit_withdrawal(now, equity, upl)
+        if event is None:
+            event = self._detect_deposit_withdrawal(now, equity, upl)
         if event:
             self._events.append(event)
             # 记录外部资金变动（用于重启自愈：识别资金规模变化而非交易回撤）

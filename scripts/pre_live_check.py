@@ -8,7 +8,12 @@ import yaml
 from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+# 脚本被 `python scripts/pre_live_check.py` 直接执行时 sys.path 只含 scripts/，
+# 导致 `import configs` 失败（No module named 'configs'）。补上项目根目录并定位 .env。
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+load_dotenv(PROJECT_ROOT / ".env")
 
 
 def check_env_variables():
@@ -119,12 +124,14 @@ def check_config():
     max_positions = trading.get("max_concurrent_positions", 100)
     print(f"  [PASS] 最大持仓数: {max_positions}")
 
-    # 策略分配总和校验
+    # 策略分配总和校验（spot_grid / spot_martingale 也是 trading 分配项，必须计入）
     alloc_sum = (
         trading.get("grid_allocation", 0)
         + trading.get("trend_allocation", 0)
         + trading.get("scalping_allocation", 0)
+        + trading.get("spot_grid_allocation", 0)
         + trading.get("arbitrage_allocation", 0)
+        + trading.get("spot_martingale_allocation", 0)
     )
     if abs(alloc_sum - 1.0) < 1e-6:
         print(f"  [PASS] 策略分配总和: {alloc_sum:.4f}")
@@ -181,12 +188,14 @@ def check_risk_params():
     issues = []
     warnings = []
 
-    # 检查资金分配总和
+    # 检查资金分配总和（spot_grid / spot_martingale 计入）
     allocations = [
         trading.get("grid_allocation", 0),
         trading.get("trend_allocation", 0),
         trading.get("scalping_allocation", 0),
+        trading.get("spot_grid_allocation", 0),
         trading.get("arbitrage_allocation", 0),
+        trading.get("spot_martingale_allocation", 0),
     ]
     total_alloc = sum(allocations)
     if abs(total_alloc - 1.0) > 1e-6:

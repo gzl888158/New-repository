@@ -1,0 +1,61 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 625 items
+
+tests\unit\test_172_account_history_writer_dedup.py ...                  [  0%]
+tests\unit\test_account_equity_basis.py .....                            [  1%]
+tests\unit\test_account_leverage_guard.py ...........                    [  3%]
+tests\unit\test_algo_order_scope.py ...........                          [  4%]
+tests\unit\test_blacklist_policy.py ................                     [  7%]
+tests\unit\test_capital_utilization_engine.py .......................... [ 11%]
+........................................................................ [ 23%]
+........................................................................ [ 34%]
+...........................                                              [ 38%]
+tests\unit\test_clock_skew_freshness_r86.py .......................      [ 42%]
+tests\unit\test_dependency_guard.py ......                               [ 43%]
+tests\unit\test_emergency_regime_alert_dedup.py .............            [ 45%]
+tests\unit\test_enhanced_stop_loss_persistence.py ...................... [ 49%]
+.                                                                        [ 49%]
+tests\unit\test_event_bus_factory.py .......................             [ 52%]
+tests\unit\test_exit_reason_attribution.py ...                           [ 53%]
+tests\unit\test_freeze_policy.py ...........                             [ 55%]
+tests\unit\test_grid_anti_harvest_gate.py .......                        [ 56%]
+tests\unit\test_lineage_capacity_and_io.py ..............                [ 58%]
+tests\unit\test_offensive_signal_quality_gate.py ....                    [ 59%]
+tests\unit\test_ops_self_heal.py .........                               [ 60%]
+tests\unit\test_order_executor_init_residue.py ........                  [ 61%]
+tests\unit\test_order_executor_rejection.py ....                         [ 62%]
+tests\unit\test_order_state_machine.py ................................. [ 67%]
+....                                                                     [ 68%]
+tests\unit\test_p0_slippage_and_fifo.py .........                        [ 69%]
+tests\unit\test_p7_4_manual_override_adoption.py ......................  [ 73%]
+tests\unit\test_pending_margin_guard.py ..........                       [ 75%]
+tests\unit\test_pnl_momentum_guard.py .............                      [ 77%]
+tests\unit\test_process_scope.py ...............................         [ 82%]
+tests\unit\test_profit_lock_engine.py .................................. [ 87%]
+..................                                                       [ 90%]
+tests\unit\test_qbot_supervisor.py .................                     [ 93%]
+tests\unit\test_r104_stress_gate_opening_only_467.py ...............     [ 95%]
+tests\unit\test_r85_margin_floor_account_relative_378.py ............... [ 97%]
+....                                                                     [ 98%]
+tests\unit\test_signal_funnel_log.py .....                               [ 99%]
+tests\unit\test_spot_loss_guard.py ....                                  [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_spot_loss_guard.py::test_spot_profit_still_works
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，7 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, clock_skew_status.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 625 passed, 2 warnings in 57.22s =======================

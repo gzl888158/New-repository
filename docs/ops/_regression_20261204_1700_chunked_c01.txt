@@ -1,0 +1,64 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 434 items
+
+tests\integration\test_margin_reconciliation_integration.py .......      [  1%]
+tests\parity\test_parity_m3.py .............                             [  4%]
+tests\unit\test_244_ledger_detail_keys_completeness.py ................  [  8%]
+tests\unit\test_252_dispatch_receipt.py ............                     [ 11%]
+tests\unit\test_258_adaptive_audit.py ...........................        [ 17%]
+tests\unit\test_344_global_state_authority.py ....                       [ 18%]
+tests\unit\test_361_ip_whitelist_rotation.py ..........                  [ 20%]
+tests\unit\test_adaptive_strategy_deepening.py ..........                [ 22%]
+tests\unit\test_agi_opening_readiness.py ...                             [ 23%]
+tests\unit\test_auto_strategy_mode.py .................................. [ 31%]
+................................................                         [ 42%]
+tests\unit\test_data_cleaner_order_lifecycle.py ..                       [ 42%]
+tests\unit\test_end_to_end_latency_trace.py ..........                   [ 45%]
+tests\unit\test_offensive_3_new_features.py ...............              [ 48%]
+tests\unit\test_offensive_win_rate_scaling.py ........                   [ 50%]
+tests\unit\test_okx_client_disconnect_cancel_scope.py ...                [ 51%]
+tests\unit\test_okx_orbit_client.py ....                                 [ 52%]
+tests\unit\test_order_cl_ord_id_persist.py ......                        [ 53%]
+tests\unit\test_order_executor_metrics.py ........                       [ 55%]
+tests\unit\test_parameter_rollback_guard.py ..............               [ 58%]
+tests\unit\test_position_scope.py .............                          [ 61%]
+tests\unit\test_qbot_latency_queue.py ........                           [ 63%]
+tests\unit\test_r102_call_sites_off_loop.py ...............              [ 66%]
+tests\unit\test_r30_alert_and_datadir.py ............                    [ 69%]
+tests\unit\test_r40_reconcile_fail_closed_182.py ....................... [ 74%]
+.....                                                                    [ 76%]
+tests\unit\test_r47_close_qty_ledger_206.py ........                     [ 77%]
+tests\unit\test_r49_ledger_row_gate_217.py ............................  [ 84%]
+tests\unit\test_r84_kill_switch_disk_plane_367_370.py ................   [ 88%]
+tests\unit\test_reconciliation_drift_events.py ...                       [ 88%]
+tests\unit\test_regime_arbiter_evidence_r70.py ....................      [ 93%]
+tests\unit\test_spot_funding_arb.py ..........................           [ 99%]
+tests\unit\test_trend_confirmation.py ...                                [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_margin_reconciliation_integration.py::test_unfilled_order_excluded_end_to_end
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，23 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid10456_t1796374212979.json, journal_pid11948_t1796373338903.json, journal_pid14108_t1796369911276.json, journal_pid15444_t1796368507658.json, journal_pid16280_t1796369873520.json, journal_pid19980_t1796374588348.json
+    warnings.warn(
+
+tests/unit/test_361_ip_whitelist_rotation.py: 22 warnings
+  E:\新建文件夹\okx_quant_trading\core\okx_client.py:899: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+tests/unit/test_trend_confirmation.py::test_trend_confirmation_disabled_allows_immediate
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, health_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 434 passed, 25 warnings in 44.96s ======================

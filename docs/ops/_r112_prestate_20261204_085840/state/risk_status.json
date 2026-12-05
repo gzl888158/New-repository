@@ -1,0 +1,95 @@
+{
+  "current_equity": 727.7362114484287,
+  "peak_equity": 883.4755904622956,
+  "effective_peak": 701.7876693081454,
+  "initial_capital": 693.3476683,
+  "max_drawdown": 0.12,
+  "daily_max_loss": 0.03,
+  "hourly_max_loss": 0.01,
+  "weekly_max_loss": 0.08,
+  "is_paused": false,
+  "pause_reason": null,
+  "pause_owner": "unknown:no_reason",
+  "resume_receipt_if_requested": "rejected:not_paused",
+  "pause_time": null,
+  "last_resume_time": "2026-12-03T13:24:46.620976",
+  "provenance": {
+    "boot_writer_pid": 3296,
+    "carried": [
+      "last_resume_time"
+    ],
+    "dropped": [
+      {
+        "field": "is_paused",
+        "disk_value": true,
+        "receipt": "boot_does_not_restore_pause_286"
+      },
+      {
+        "field": "pause_reason",
+        "disk_value": "Max drawdown exceeded",
+        "receipt": "boot_does_not_restore_pause_286"
+      }
+    ]
+  },
+  "tier_triggered": {
+    "1": false,
+    "2": false,
+    "3": false
+  },
+  "tier_thresholds": {
+    "tier1": 0.1,
+    "tier2": 0.15,
+    "tier3": 0.2
+  },
+  "consecutive_losses": 0,
+  "daily_pnl": 25.948542001452097,
+  "hourly_pnl": 8.440104383018706,
+  "weekly_pnl": 25.948542001452097,
+  "current_drawdown": -0.03697491887519846,
+  "last_update": "2026-12-04T09:13:51.853985",
+  "process_running": true,
+  "circuit_breakers": {
+    "has_data": true,
+    "current_equity": 727.7362311005332,
+    "data_points": 1264,
+    "window_drawdowns_pct": {
+      "5min": 0.0,
+      "15min": 0.0,
+      "1hour": 0.0,
+      "4hour": 0.0
+    },
+    "volatility": 0.068,
+    "last_drawdown_level_pct": 0.0,
+    "cooldown": {
+      "minor": {
+        "active": false,
+        "remaining_seconds": 0
+      },
+      "major": {
+        "active": false,
+        "remaining_seconds": 0
+      },
+      "extreme": {
+        "active": false,
+        "remaining_seconds": 0
+      }
+    },
+    "warmup_remaining": 0
+  },
+  "writer": {
+    "role": "engine",
+    "pid": 3296,
+    "claimed": true,
+    "entry": "main.py"
+  },
+  "drawdown_basis": {
+    "engine_denominator": "effective_peak",
+    "engine_numerator": "current_equity",
+    "denominators": {
+      "effective_peak": 701.7876693081454,
+      "peak_equity": 883.4755904622956,
+      "initial_capital": 693.3476683
+    },
+    "dashboard_consumer": "denominator=this file effective_peak, numerator=dashboard own snapshot total_equity"
+  }
+}

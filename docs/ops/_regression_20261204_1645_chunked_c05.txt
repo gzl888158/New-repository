@@ -1,0 +1,69 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 480 items
+
+tests\integration\test_trading_flow.py ...........                       [  2%]
+tests\stress\test_orchestrator_guard_replay.py ....................      [  6%]
+tests\stress\test_real_kline_verification.py ......                      [  7%]
+tests\test_metrics_pipeline_rotation.py ....                             [  8%]
+tests\unit\test_agi_action_efficacy.py .........                         [ 10%]
+tests\unit\test_alert_delivery_receipt.py ...                            [ 11%]
+tests\unit\test_alert_manager.py ..................................      [ 18%]
+tests\unit\test_capital_lock_wiring_r95.py ..................            [ 21%]
+tests\unit\test_conditional_read_paths_off_loop.py .....                 [ 22%]
+tests\unit\test_confidence_calibrator.py ...................             [ 26%]
+tests\unit\test_contribution_analysis_offload.py .                       [ 27%]
+tests\unit\test_control_channel.py ........                              [ 28%]
+tests\unit\test_decision_oscillation_guard.py .....                      [ 29%]
+tests\unit\test_decision_validator_specs.py .................            [ 33%]
+tests\unit\test_di_container.py ................                         [ 36%]
+tests\unit\test_ghost_position_cleanup.py .......                        [ 38%]
+tests\unit\test_ghost_retry_offload.py ...                               [ 38%]
+tests\unit\test_intelligent_decision_engine.py ......................... [ 43%]
+.....................                                                    [ 48%]
+tests\unit\test_offensive_5_features.py ..................               [ 52%]
+tests\unit\test_okx_tradfi_client.py .......                             [ 53%]
+tests\unit\test_r107_evidence_face_batch.py .....................        [ 57%]
+tests\unit\test_r44_algo_intake_ownership_205.py .............           [ 60%]
+tests\unit\test_r46_live_log_sink_refusal_209.py ......                  [ 61%]
+tests\unit\test_rl_agent_safety.py .......                               [ 63%]
+tests\unit\test_smart_order_router.py .................................. [ 70%]
+............................................................             [ 82%]
+tests\unit\test_spot_hold_guard.py ...............                       [ 86%]
+tests\unit\test_stop_loss_audit_idempotent.py ...                        [ 86%]
+tests\unit\test_strategy_direction_bias_guard.py .........               [ 88%]
+tests\unit\test_stress_scenario_diversification.py ...                   [ 89%]
+tests\unit\test_trading_core.py ....................................     [ 96%]
+tests\unit\test_win_rate_guard.py ............                           [ 99%]
+tests\unit\test_ws_data_stall_recovery.py ....                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_full_entry_signal_flow
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:573: RuntimeWarning: [state-guard] 实盘在运行，16 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid11948_t1796373338903.json, journal_pid14108_t1796369911276.json, journal_pid15444_t1796368507658.json, journal_pid16280_t1796369873520.json, journal_pid20016_t1796369068176.json, journal_pid21448_t1796366493256.json
+    warnings.warn(
+
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_full_entry_signal_flow
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_signal_cooldown_blocks_duplicate
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_risk_pause_blocks_all_signals
+  C:\Program Files\Python312\Lib\asyncio\base_events.py:1988: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    handle = None  # Needed to break cycles when an exception occurs.
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:633: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_orchestrator_state.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 480 passed, 6 warnings in 134.06s (0:02:14) =================

@@ -1,0 +1,70 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 468 items
+
+tests\perf\test_performance.py ........                                  [  1%]
+tests\test_trend_filter.py ....................                          [  5%]
+tests\unit\test_237_guard_disposition_receipt.py ....................... [ 10%]
+.                                                                        [ 11%]
+tests\unit\test_341_exchange_reachability_exit.py .......                [ 12%]
+tests\unit\test_adaptive_controller_streak_lock.py .....                 [ 13%]
+tests\unit\test_adaptive_position_sizer.py ............................. [ 19%]
+..........                                                               [ 22%]
+tests\unit\test_alert_escalation.py .......                              [ 23%]
+tests\unit\test_atomic_writer_retry.py ........                          [ 25%]
+tests\unit\test_copy_position_analysis.py ........                       [ 26%]
+tests\unit\test_dashboard_sse_delta.py ....                              [ 27%]
+tests\unit\test_factor_patrol.py ....                                    [ 28%]
+tests\unit\test_hourly_pnl_guard.py ...........                          [ 30%]
+tests\unit\test_kill_switch_alert.py ......                              [ 32%]
+tests\unit\test_log_persistence.py ........................              [ 37%]
+tests\unit\test_manual_override_whitelist_path.py ......                 [ 38%]
+tests\unit\test_margin_attribution_spot_exclusion.py ....                [ 39%]
+tests\unit\test_mitigation_wiring_126b.py .......................        [ 44%]
+tests\unit\test_notification_metrics.py ................................ [ 51%]
+...................                                                      [ 55%]
+tests\unit\test_offensive_quality_score.py .........                     [ 57%]
+tests\unit\test_okx_spot_client.py .......                               [ 58%]
+tests\unit\test_order_mutation_audit_guard.py ...                        [ 59%]
+tests\unit\test_order_mutation_scope.py ..........                       [ 61%]
+tests\unit\test_orphan_stop_dedup.py ....                                [ 62%]
+tests\unit\test_performance_monitor.py .............................     [ 68%]
+tests\unit\test_pretrade_guard.py .........................              [ 73%]
+tests\unit\test_qbot_metrics.py .....                                    [ 75%]
+tests\unit\test_r33_notional_units.py .................                  [ 78%]
+tests\unit\test_r39_mitigation_budget_details_163_169_181.py ........... [ 80%]
+................................                                         [ 87%]
+tests\unit\test_r80_explicit_resume_354.py ...............               [ 91%]
+tests\unit\test_r80_operator_kill_switch_355.py ..............           [ 94%]
+tests\unit\test_r99_dashboard_probe_split.py ...........                 [ 96%]
+tests\unit\test_rl_agent_experience.py ....                              [ 97%]
+tests\unit\test_strategy_safety_acknowledgement.py .............         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/perf/test_performance.py::TestSignalProcessorPerformance::test_signal_throughput
+  C:\Program Files\Python312\Lib\asyncio\base_events.py:1988: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    handle = None  # Needed to break cycles when an exception occurs.
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/unit/test_strategy_safety_acknowledgement.py::test_enforce_execution_does_not_block_close_without_context
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，8 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 468 passed, 4 warnings in 61.69s (0:01:01) ==================

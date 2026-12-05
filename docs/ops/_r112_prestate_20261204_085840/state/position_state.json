@@ -1,0 +1,16 @@
+{
+  "positions": {},
+  "account_risk": {
+    "total_equity": 727.7362115201731,
+    "available_balance": 727.7147557171211,
+    "used_margin": 0.0,
+    "margin_ratio": 0.0,
+    "unrealized_pnl": 0.0,
+    "drawdown_pct": 0.029873748656087253,
+    "risk_level": "normal",
+    "position_count": 0
+  },
+  "peak_equity": 750.1458810253228,
+  "drawdown_high_since": 0.0,
+  "timestamp": "2026-12-04T09:13:23.366474"
+}

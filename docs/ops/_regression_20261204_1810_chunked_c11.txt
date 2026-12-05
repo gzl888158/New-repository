@@ -1,0 +1,66 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 598 items
+
+tests\parity\test_parity_grid.py .......                                 [  1%]
+tests\test_trend_phase.py ..........................                     [  5%]
+tests\unit\test_239_beta_baseline.py ....                                [  6%]
+tests\unit\test_250_position_boost_disabled.py ......                    [  7%]
+tests\unit\test_adaptive_tp_sl_engine.py ............................... [ 12%]
+...................................                                      [ 18%]
+tests\unit\test_alert_notification_loop.py .....                         [ 19%]
+tests\unit\test_algo_orders.py ..............                            [ 21%]
+tests\unit\test_allocation_agent_safety.py ..........                    [ 23%]
+tests\unit\test_authorization_window_r86.py ............................ [ 27%]
+.                                                                        [ 27%]
+tests\unit\test_backtest_engine.py ...................                   [ 31%]
+tests\unit\test_backtest_simulation.py ........                          [ 32%]
+tests\unit\test_complexity_freeze.py .............                       [ 34%]
+tests\unit\test_enterprise_hardening_round2.py ......                    [ 35%]
+tests\unit\test_execution.py .......                                     [ 36%]
+tests\unit\test_long_hold_floor_persistence.py ..............            [ 39%]
+tests\unit\test_manual_override_expiry.py ..                             [ 39%]
+tests\unit\test_mitigation_honesty.py ..............................     [ 44%]
+tests\unit\test_net_exposure_guard.py ..........                         [ 46%]
+tests\unit\test_p2_defensive_regressions.py ............................ [ 50%]
+...                                                                      [ 51%]
+tests\unit\test_r71_probe_window_kit_289.py ............................ [ 56%]
+.............                                                            [ 58%]
+tests\unit\test_r71_process_identity_288.py ......                       [ 59%]
+tests\unit\test_r74_census_predicate_gate_309.py ....................... [ 63%]
+..............                                                           [ 65%]
+tests\unit\test_r84_provenance_across_restart_372.py .........           [ 66%]
+tests\unit\test_r89_spot_grid_arbitration_391.py ....................... [ 70%]
+.................                                                        [ 73%]
+tests\unit\test_r90_skew_stale_reuse_403.py .................            [ 76%]
+tests\unit\test_realized_loss_guard.py ........                          [ 77%]
+tests\unit\test_recovery_cancel_scope.py .......                         [ 78%]
+tests\unit\test_regime_arbiter.py ...................................... [ 85%]
+...                                                                      [ 85%]
+tests\unit\test_regime_factor_scores.py ...................              [ 88%]
+tests\unit\test_technical_factors.py ......                              [ 89%]
+tests\unit\test_top_level_agi.py .....................                   [ 93%]
+tests\unit\test_utils.py .......................................         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/unit/test_utils.py::TestPartialClose::test_calculate_partial_close_quantity
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 598 passed, 3 warnings in 70.01s (0:01:10) ==================

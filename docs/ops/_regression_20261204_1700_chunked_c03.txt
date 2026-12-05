@@ -1,0 +1,26 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 410 items
+
+tests\unit\test_219_net_position_reduce_only.py ...........              [  2%]
+tests\unit\test_251_tuning_ledger_closure.py .....................       [  7%]
+tests\unit\test_342_equity_curve_provenance.py ...                       [  8%]
+tests\unit\test_adaptive_tuning_closed_loop.py .......                   [ 10%]
+tests\unit\test_agent_learning_memory.py .....                           [ 11%]
+tests\unit\test_control_audit.py ....                                    [ 12%]
+tests\unit\test_enum_unification.py ...                                  [ 13%]
+tests\unit\test_event_replay.py ......                                   [ 14%]
+tests\unit\test_event_store.py .........                                 [ 16%]
+tests\unit\test_grid_trend_pure_function.py ........                     [ 18%]
+tests\unit\test_l0_deferral_chain_r86.py .......................         [ 24%]
+tests\unit\test_offense_quality_and_winrate.py ...................       [ 29%]
+tests\unit\test_okx_contract_client.py .......                           [ 30%]
+tests\unit\test_open_chain_rejection_trace.py ........................   [ 36%]
+tests\unit\test_ops_drift_and_backup_coverage.py ................

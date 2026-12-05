@@ -1,0 +1,86 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 534 items
+
+tests\unit\test_reconciliation_drift_events.py ...                       [  0%]
+tests\unit\test_recovery_cancel_scope.py .......                         [  1%]
+tests\unit\test_recovery_offense.py ......                               [  2%]
+tests\unit\test_reduce_only.py ............                              [  5%]
+tests\unit\test_reduce_units_202.py ...................                  [  8%]
+tests\unit\test_regime_arbiter.py ...................................... [ 15%]
+...                                                                      [ 16%]
+tests\unit\test_regime_arbiter_evidence_r70.py ....................      [ 20%]
+tests\unit\test_regime_factor_scores.py ...................              [ 23%]
+tests\unit\test_regime_gate_range_symbol_override.py ........            [ 25%]
+tests\unit\test_regime_gate_symbol_staleness.py ...............          [ 28%]
+tests\unit\test_regime_reversal_direction_gate.py ...........            [ 30%]
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 35%]
+..............................                                           [ 41%]
+tests\unit\test_reject_reason_persistence.py ..                          [ 41%]
+tests\unit\test_restart_recovery_ownership_guard.py ..                   [ 42%]
+tests\unit\test_restricted_execution_channel.py ........................ [ 46%]
+.........................                                                [ 51%]
+tests\unit\test_reversal_take_profit_engine.py ......................... [ 56%]
+                                                                         [ 56%]
+tests\unit\test_reversal_take_profit_integration.py ........             [ 57%]
+tests\unit\test_risk.py ..........                                       [ 59%]
+tests\unit\test_risk_adjudicator.py ................                     [ 62%]
+tests\unit\test_risk_adjusted_contribution_guard.py ...........          [ 64%]
+tests\unit\test_risk_budget_engine.py ......................             [ 68%]
+tests\unit\test_rl_agent_experience.py ....                              [ 69%]
+tests\unit\test_rl_agent_safety.py .......                               [ 70%]
+tests\unit\test_roundtrip_cost.py ............                           [ 73%]
+tests\unit\test_rule_based_engine_audit.py .........                     [ 74%]
+tests\unit\test_rule_gate_liveness.py ..........                         [ 76%]
+tests\unit\test_rule_gate_margin_after.py ..                             [ 76%]
+tests\unit\test_safe_float_unification.py ..........                     [ 78%]
+tests\unit\test_scalping_di_fix.py ..                                    [ 79%]
+tests\unit\test_scalping_strategy.py ................................... [ 85%]
+...................................................                      [ 95%]
+tests\unit\test_shadow_deployment.py ..............                      [ 97%]
+tests\unit\test_sharpe_ratio_guard.py ...........                        [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_reconciliation_drift_events.py::test_orphan_cleanup_publishes_reconciliation_drift
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:88: PyparsingDeprecationWarning: 'parseString' deprecated - use 'parse_string'
+    parse = parser.parseString(pattern)
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:92: PyparsingDeprecationWarning: 'resetCache' deprecated - use 'reset_cache'
+    parser.resetCache()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_mathtext.py:45: PyparsingDeprecationWarning: 'enablePackrat' deprecated - use 'enable_packrat'
+    ParserElement.enablePackrat()
+
+tests/unit/test_sharpe_ratio_guard.py::test_guard_disabled
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 534 passed, 16 warnings in 34.63s ======================

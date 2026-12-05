@@ -1,0 +1,62 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 474 items
+
+tests\unit\test_account_risk_blind_alert.py ......                       [  1%]
+tests\unit\test_blocking_rest_guard.py ............                      [  3%]
+tests\unit\test_close_qty_guard.py ..........                            [  5%]
+tests\unit\test_correlation_risk_pretrade.py ......                      [  7%]
+tests\unit\test_cost_model.py .......                                    [  8%]
+tests\unit\test_daily_loss_pause_sticky.py ........                      [ 10%]
+tests\unit\test_emergency_close_all_166.py .........                     [ 12%]
+tests\unit\test_factor_metrics.py ..........                             [ 14%]
+tests\unit\test_fill_quantity_correction.py ..                           [ 14%]
+tests\unit\test_funding_cost_trend_guard.py .............                [ 17%]
+tests\unit\test_health_crash_guard.py ...........                        [ 19%]
+tests\unit\test_okx_client_kline_cache.py .....                          [ 20%]
+tests\unit\test_param_write_stop_bleeding.py ........                    [ 22%]
+tests\unit\test_pnl_per_trade_guard.py .............                     [ 25%]
+tests\unit\test_pnl_reconciler_p0_fix.py ............................    [ 31%]
+tests\unit\test_portfolio_stress_guard.py .......                        [ 32%]
+tests\unit\test_position_manager.py .................................... [ 40%]
+.....                                                                    [ 41%]
+tests\unit\test_r32_metric_falsifiability.py ..............              [ 44%]
+tests\unit\test_r396_signal_min_notional_precheck.py ............        [ 46%]
+tests\unit\test_r72_pause_criterion_visibility_298.py .................. [ 50%]
+.                                                                        [ 50%]
+tests\unit\test_r75_config_writer_b1.py ...............                  [ 54%]
+tests\unit\test_r84_manual_control_channel_366.py ....................   [ 58%]
+tests\unit\test_reduce_units_202.py ...................                  [ 62%]
+tests\unit\test_regime_gate_symbol_staleness.py ...............          [ 65%]
+tests\unit\test_regime_reversal_direction_gate.py ...........            [ 67%]
+tests\unit\test_rule_gate_margin_after.py ..                             [ 68%]
+tests\unit\test_scalping_strategy.py ................................... [ 75%]
+...................................................                      [ 86%]
+tests\unit\test_signal_flow_stats.py ............                        [ 88%]
+tests\unit\test_state_guard_journal.py ...............                   [ 91%]
+tests\unit\test_submit_error_codes_r96.py ..................             [ 95%]
+tests\unit\test_sync_idle_gap.py .........                               [ 97%]
+tests\unit\test_trading_session_drain_164.py ...........                 [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/unit/test_trading_session_drain_164.py::test_receipt_counts_dedup_rejection
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 474 passed, 3 warnings in 152.55s (0:02:32) =================

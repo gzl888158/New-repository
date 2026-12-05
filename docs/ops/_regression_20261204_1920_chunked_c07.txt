@@ -1,0 +1,81 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 461 items
+
+tests\stress\test_agi_failure_scenarios.py .....................         [  4%]
+tests\test_helpers.py .................................................. [ 15%]
+.....                                                                    [ 16%]
+tests\unit\test_234_ghost_close_termination.py .....                     [ 17%]
+tests\unit\test_238_log_rotation_zip.py .....                            [ 18%]
+tests\unit\test_336_failclosed_reason_honesty.py ...                     [ 19%]
+tests\unit\test_341_account_alignment_reads.py ......................... [ 24%]
+.........                                                                [ 26%]
+tests\unit\test_adaptive_controller_drawdown.py ..                       [ 27%]
+tests\unit\test_agi_reflection_persist_retry.py ......                   [ 28%]
+tests\unit\test_agi_self_learning.py ................................... [ 36%]
+.........                                                                [ 37%]
+tests\unit\test_bear_case_reason_r87.py .....                            [ 39%]
+tests\unit\test_capital_config.py .......                                [ 40%]
+tests\unit\test_confidence_adaptation.py .....                           [ 41%]
+tests\unit\test_daily_check_agi_block.py ....                            [ 42%]
+tests\unit\test_framework_external_no_autoclose.py ..                    [ 42%]
+tests\unit\test_grid_adx_normalization.py ...........                    [ 45%]
+tests\unit\test_health_checker.py ...................................... [ 53%]
+...............                                                          [ 56%]
+tests\unit\test_margin_attribution_framework_external.py .........       [ 58%]
+tests\unit\test_okx_client_ticker_freshness.py ...........               [ 61%]
+tests\unit\test_r111_deferred_expiry_485.py ..............               [ 64%]
+tests\unit\test_r41_recovery_drawdown_gate_193_190.py .................. [ 68%]
+........                                                                 [ 69%]
+tests\unit\test_r42_config_schema_log_isolation_158_196.py ..........    [ 72%]
+tests\unit\test_r486_equity_verified.py .........                        [ 73%]
+tests\unit\test_r71_arbiter_isolation_and_fold_285_287.py .............. [ 77%]
+.....                                                                    [ 78%]
+tests\unit\test_r71_tooling_gates_222_223_236_262.py ................... [ 82%]
+....                                                                     [ 83%]
+tests\unit\test_r77_publish_fail_closed_324.py ................          [ 86%]
+tests\unit\test_r79_alignment_exits_341_350.py ......                    [ 87%]
+tests\unit\test_r85_regime_defer_attribution_382.py .............        [ 90%]
+tests\unit\test_r91_regime_swap_twin_410.py ........                     [ 92%]
+tests\unit\test_r92_gate_attribution_400.py ..........                   [ 94%]
+tests\unit\test_reversal_take_profit_integration.py ........             [ 96%]
+tests\unit\test_signal_quality_regime_alignment.py ............          [ 98%]
+tests\unit\test_tier_cooldown_grading.py ..                              [ 99%]
+tests\unit\test_trend_indicator_cache_keys.py ...                        [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_capital_config.py::test_config_loading
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_capital_manager_import
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_capital_manager_import returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_dynamic_allocator_import
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_dynamic_allocator_import returned <class 'risk.dynamic_allocator.DynamicAllocator'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_trend_indicator_cache_keys.py::test_oscillation_adx_zero_only_when_cache_absent
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，7 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_orchestrator_state.json<-polluted_not_restored, capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, position_state.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 461 passed, 5 warnings in 67.54s (0:01:07) ==================

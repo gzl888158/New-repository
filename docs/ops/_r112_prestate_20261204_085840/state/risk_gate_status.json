@@ -1,0 +1,1 @@
+{"l4": {"daily_trades": 0, "daily_pnl": 0, "consecutive_losses": 0, "leverage_reduction_active": false, "trading_paused": false, "pause_reason": "", "pause_started_at": 0.0}, "l5": {"emergency_triggered": false, "emergency_reason": "", "trigger_time": null, "cooldown_seconds": 300, "last_data_age": 3.0}, "trading_paused": false, "last_update": "2026-12-04T09:13:58.452180"}

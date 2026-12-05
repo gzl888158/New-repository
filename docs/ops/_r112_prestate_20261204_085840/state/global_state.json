@@ -1,0 +1,68 @@
+{
+  "state": {
+    "system.health": "healthy",
+    "system.uptime": "2026-12-04T00:47:11.873595",
+    "trading.enabled": true,
+    "trading.total_positions": 0,
+    "trading.active_symbols": [],
+    "risk.level": "NORMAL",
+    "risk.drawdown_pct": 0.0,
+    "risk.circuit_breaker_active": false,
+    "account.equity": 0.0,
+    "account.available_balance": 0.0,
+    "account.used_margin": 0.0,
+    "account.margin_level": 0.0,
+    "execution.queue_size": 0,
+    "execution.latency": 0.0,
+    "execution.order_count_today": 0,
+    "trading.paused": false
+  },
+  "timestamp": "2026-12-04T09:13:32.956644",
+  "version": "1.1",
+  "provenance": {
+    "live_written_by_this_process": [
+      "trading.paused"
+    ],
+    "never_written_by_live_code": [
+      "account.available_balance",
+      "account.equity",
+      "account.margin_level",
+      "account.used_margin",
+      "execution.latency",
+      "execution.order_count_today",
+      "execution.queue_size",
+      "risk.circuit_breaker_active",
+      "risk.drawdown_pct",
+      "risk.level",
+      "system.health",
+      "system.uptime",
+      "trading.active_symbols",
+      "trading.enabled",
+      "trading.total_positions"
+    ],
+    "loaded_from_disk": [
+      "account.available_balance",
+      "account.equity",
+      "account.margin_level",
+      "account.used_margin",
+      "execution.latency",
+      "execution.order_count_today",
+      "execution.queue_size",
+      "risk.circuit_breaker_active",
+      "risk.drawdown_pct",
+      "risk.level",
+      "system.health",
+      "trading.active_symbols",
+      "trading.enabled",
+      "trading.total_positions"
+    ],
+    "boot_scoped_keys": [
+      "system.uptime"
+    ],
+    "authority_owned_keys": [
+      "trading.paused"
+    ],
+    "pause_authority": "registered",
+    "gaps": []
+  }
+}

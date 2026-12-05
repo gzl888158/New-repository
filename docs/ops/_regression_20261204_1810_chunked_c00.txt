@@ -1,0 +1,29 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 616 items
+
+tests\unit\test_quant_agi_orchestrator.py .............................. [  4%]
+........................................................................ [ 16%]
+........................................................................ [ 28%]
+........................................................................ [ 39%]
+........................................................................ [ 51%]
+........................................................................ [ 63%]
+........................................................................ [ 75%]
+........................................................................ [ 86%]
+........................................................................ [ 98%]
+..........                                                               [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_quant_agi_orchestrator.py::test_offensive_suppressed_by_stop_loss_frequency
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，3 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 616 passed, 1 warning in 22.92s =======================

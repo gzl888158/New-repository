@@ -1,0 +1,70 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 494 items
+
+tests\unit\test_251_tuning_ledger_closure.py .....................       [  4%]
+tests\unit\test_252_dispatch_receipt.py ............                     [  6%]
+tests\unit\test_254_regime_volatility_log_saturation.py ..........       [  8%]
+tests\unit\test_258_adaptive_audit.py ...........................        [ 14%]
+tests\unit\test_336_failclosed_reason_honesty.py ...                     [ 14%]
+tests\unit\test_341_account_alignment_reads.py ......................... [ 19%]
+.........                                                                [ 21%]
+tests\unit\test_341_exchange_reachability_exit.py .......                [ 23%]
+tests\unit\test_342_equity_curve_provenance.py ...                       [ 23%]
+tests\unit\test_344_global_state_authority.py ....                       [ 24%]
+tests\unit\test_361_ip_whitelist_rotation.py ..........                  [ 26%]
+tests\unit\test_account_equity_basis.py .....                            [ 27%]
+tests\unit\test_account_leverage_guard.py ...........                    [ 29%]
+tests\unit\test_account_risk_blind_alert.py ......                       [ 30%]
+tests\unit\test_adaptive_controller_drawdown.py ..                       [ 31%]
+tests\unit\test_adaptive_controller_regime_scores.py ....                [ 32%]
+tests\unit\test_adaptive_controller_streak_lock.py .....                 [ 33%]
+tests\unit\test_adaptive_learning.py ................................... [ 40%]
+....                                                                     [ 41%]
+tests\unit\test_adaptive_position_sizer.py ............................. [ 46%]
+..........                                                               [ 48%]
+tests\unit\test_adaptive_strategy_deepening.py ..........                [ 51%]
+tests\unit\test_adaptive_strategy_updates.py ..............              [ 53%]
+tests\unit\test_adaptive_tp_sl_engine.py ............................... [ 60%]
+...................................                                      [ 67%]
+tests\unit\test_adaptive_tuning_closed_loop.py .......                   [ 68%]
+tests\unit\test_agent_blacklist_symbols.py ....                          [ 69%]
+tests\unit\test_agent_learning_memory.py .....                           [ 70%]
+tests\unit\test_agent_learning_pseudo_sources.py ....                    [ 71%]
+tests\unit\test_agent_system.py ................                         [ 74%]
+tests\unit\test_agi_action_efficacy.py .........                         [ 76%]
+tests\unit\test_agi_judgment_scoreboard.py ............................. [ 82%]
+......................                                                   [ 86%]
+tests\unit\test_agi_opening_readiness.py ...                             [ 87%]
+tests\unit\test_agi_reflection_persist_retry.py ......                   [ 88%]
+tests\unit\test_agi_self_learning.py ................................... [ 95%]
+.........                                                                [ 97%]
+tests\unit\test_agi_signal_context_service.py ..........                 [ 99%]
+tests\unit\test_alert_delivery_receipt.py ...                            [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_251_tuning_ledger_closure.py::TestEveryWriterIsReceipted::test_engine_tighten_is_receipted
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_361_ip_whitelist_rotation.py: 22 warnings
+  E:\新建文件夹\okx_quant_trading\core\okx_client.py:899: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+tests/unit/test_alert_delivery_receipt.py::test_info_alert_delivery_failure_not_critical
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 494 passed, 25 warnings in 39.78s ======================

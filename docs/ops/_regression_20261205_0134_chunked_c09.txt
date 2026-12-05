@@ -1,0 +1,72 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 620 items
+
+tests\unit\test_orphan_stop_loss_safety.py ...........                   [  1%]
+tests\unit\test_oscillation_harvest.py ...                               [  2%]
+tests\unit\test_p0_slippage_and_fifo.py .........                        [  3%]
+tests\unit\test_p2_defensive_regressions.py ............................ [  8%]
+...                                                                      [  8%]
+tests\unit\test_p3_new_modules.py ...................................... [ 14%]
+.....                                                                    [ 15%]
+tests\unit\test_p7_4_manual_override_adoption.py ......................  [ 19%]
+tests\unit\test_param_opt_loop_offload.py ........                       [ 20%]
+tests\unit\test_param_write_stop_bleeding.py ........                    [ 21%]
+tests\unit\test_parameter_rollback_guard.py ..............               [ 24%]
+tests\unit\test_parameter_write_gateway.py ..........                    [ 25%]
+tests\unit\test_patrol_timeout_scope.py ...                              [ 26%]
+tests\unit\test_pending_margin_guard.py ..........                       [ 27%]
+tests\unit\test_performance_monitor.py .............................     [ 32%]
+tests\unit\test_pnl_bill_size_cap.py .............                       [ 34%]
+tests\unit\test_pnl_momentum_guard.py .............                      [ 36%]
+tests\unit\test_pnl_per_trade_guard.py .............                     [ 38%]
+tests\unit\test_pnl_projection.py ...................................... [ 44%]
+..........................................                               [ 51%]
+tests\unit\test_pnl_reconciler_net_mode.py ...............               [ 54%]
+tests\unit\test_pnl_reconciler_open_positions.py ..............          [ 56%]
+tests\unit\test_pnl_reconciler_p0_fix.py ............................    [ 60%]
+tests\unit\test_portfolio_backtester.py ..............                   [ 63%]
+tests\unit\test_portfolio_stress_guard.py .......                        [ 64%]
+tests\unit\test_position_manager.py .................................... [ 70%]
+.....                                                                    [ 70%]
+tests\unit\test_position_query_fail_closed.py .....                      [ 71%]
+tests\unit\test_position_scope.py .............                          [ 73%]
+tests\unit\test_position_strategy_attribution.py ....                    [ 74%]
+tests\unit\test_post_only_requote.py ................                    [ 76%]
+tests\unit\test_pretrade_guard.py .........................              [ 80%]
+tests\unit\test_process_scope.py ...............................         [ 85%]
+tests\unit\test_profit_factor_guard.py ............                      [ 87%]
+tests\unit\test_profit_lock_engine.py .................................. [ 93%]
+..................                                                       [ 96%]
+tests\unit\test_profit_sweep.py .......................                  [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_orphan_stop_loss_safety.py::test_stop_order_lookup_failure_does_not_place_duplicate
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:268: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_profit_sweep.py::test_transfer_caps_to_available_and_degrades_58350
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，8 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 620 passed, 8 warnings in 48.08s =======================

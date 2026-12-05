@@ -1,0 +1,79 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 303 items
+
+tests\unit\test_offensive_max_strength.py ....                           [  1%]
+tests\unit\test_offensive_quality_score.py .........                     [  4%]
+tests\unit\test_offensive_signal_quality_gate.py ....                    [  5%]
+tests\unit\test_offensive_win_rate_scaling.py ........                   [  8%]
+tests\unit\test_okx_client_disconnect_cancel_scope.py ...                [  9%]
+tests\unit\test_okx_client_kline_cache.py .....                          [ 10%]
+tests\unit\test_okx_client_net_mode.py ........                          [ 13%]
+tests\unit\test_okx_client_proxy_fallback.py ...........                 [ 17%]
+tests\unit\test_okx_client_ticker_freshness.py ...........               [ 20%]
+tests\unit\test_okx_contract_client.py .......                           [ 23%]
+tests\unit\test_okx_copy_client.py ........                              [ 25%]
+tests\unit\test_okx_orbit_client.py ....                                 [ 27%]
+tests\unit\test_okx_spot_client.py .......                               [ 29%]
+tests\unit\test_okx_tradfi_client.py .......                             [ 31%]
+tests\unit\test_open_chain_rejection_trace.py ........................   [ 39%]
+tests\unit\test_ops_drift_and_backup_coverage.py .................       [ 45%]
+tests\unit\test_ops_self_heal.py .........                               [ 48%]
+tests\unit\test_optimizer_ledger_bridge.py .......                       [ 50%]
+tests\unit\test_order_attempt_tracker.py ................                [ 55%]
+tests\unit\test_order_cl_ord_id_persist.py ......                        [ 57%]
+tests\unit\test_order_executor_background.py ......                      [ 59%]
+tests\unit\test_order_executor_init_residue.py ........                  [ 62%]
+tests\unit\test_order_executor_metrics.py ........                       [ 65%]
+tests\unit\test_order_executor_rejection.py ....                         [ 66%]
+tests\unit\test_order_intent.py .........                                [ 69%]
+tests\unit\test_order_mutation_audit_guard.py ...                        [ 70%]
+tests\unit\test_order_mutation_scope.py ..........                       [ 73%]
+tests\unit\test_order_patrol_recovery.py ...............                 [ 78%]
+tests\unit\test_order_persistence_proxy.py ....                          [ 79%]
+tests\unit\test_order_rounding.py ...........                            [ 83%]
+tests\unit\test_order_state_machine.py ................................. [ 94%]
+....                                                                     [ 95%]
+tests\unit\test_order_type_optimization.py .........                     [ 98%]
+tests\unit\test_orphan_stop_dedup.py ....                                [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_offensive_max_strength.py::test_extreme_strength_blocked_by_max
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_order_mutation_audit_guard.py::test_every_mutation_site_is_registered_with_a_verdict
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-223 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "C:\Program Files\Python312\Lib\threading.py", line 1073, in _bootstrap_inner
+      self.run()
+    File "C:\Program Files\Python312\Lib\threading.py", line 1010, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Program Files\Python312\Lib\subprocess.py", line 1599, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb3 in position 23: invalid start byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/unit/test_orphan_stop_dedup.py::test_active_stop_matches_net_mode_and_client_id
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: position_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 303 passed, 4 warnings in 131.96s (0:02:11) =================

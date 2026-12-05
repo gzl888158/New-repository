@@ -1,0 +1,60 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 484 items
+
+tests\test_trend_context_provider.py ..............                      [  2%]
+tests\unit\test_agent_system.py ................                         [  6%]
+tests\unit\test_agi_judgment_scoreboard.py ............................. [ 12%]
+......................                                                   [ 16%]
+tests\unit\test_arbitrage_strategy.py .................................. [ 23%]
+.............................                                            [ 29%]
+tests\unit\test_auto_opt_robustness_gate.py ...........                  [ 32%]
+tests\unit\test_bollinger_mean_reversion_strategy.py ................... [ 35%]
+............................                                             [ 41%]
+tests\unit\test_breaker_linker_wiring.py .................               [ 45%]
+tests\unit\test_capital_return_guard.py .....                            [ 46%]
+tests\unit\test_cost_budget_adaptation.py ....                           [ 47%]
+tests\unit\test_event_store_enterprise.py .............                  [ 49%]
+tests\unit\test_experiment_tracker.py .....                              [ 50%]
+tests\unit\test_external_transfer_bills.py ....                          [ 51%]
+tests\unit\test_fill_receipt_recovery.py .......                         [ 53%]
+tests\unit\test_freshness_signed_r87.py ..............                   [ 55%]
+tests\unit\test_global_risk_manual_override_guard.py .....               [ 57%]
+tests\unit\test_grid_maker_only_entry.py .....                           [ 58%]
+tests\unit\test_grid_strategy_core.py .................................. [ 65%]
+.                                                                        [ 65%]
+tests\unit\test_local_client_interface.py .........                      [ 67%]
+tests\unit\test_ml_decision_ensemble.py .....                            [ 68%]
+tests\unit\test_pnl_reconciler_net_mode.py ...............               [ 71%]
+tests\unit\test_qbot_broker.py .........                                 [ 73%]
+tests\unit\test_r101_position_loss_units.py ......................       [ 77%]
+tests\unit\test_r109_boot_offloads.py .....                              [ 78%]
+tests\unit\test_r31_override_merge.py .....                              [ 79%]
+tests\unit\test_r38_override_liveness_129.py ................            [ 83%]
+tests\unit\test_r407_decision_validation_codes.py ..........             [ 85%]
+tests\unit\test_r51_margin_attribution_manual_snapshot_233.py .........  [ 86%]
+tests\unit\test_r72_arbiter_visibility_272.py .......................... [ 92%]
+............                                                             [ 94%]
+tests\unit\test_r72_live_state_writer_isolation_301.py ....              [ 95%]
+tests\unit\test_r99_disconnect_cancel_off_loop.py ..........             [ 97%]
+tests\unit\test_signal_perception_loop.py ........                       [ 99%]
+tests\unit\test_trades_dedup_realized_pnl.py ...                         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_trades_dedup_realized_pnl.py::test_recent_strategy_pnl_also_deduped
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_orchestrator_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, trend_phase_cache.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 484 passed, 2 warnings in 39.00s =======================

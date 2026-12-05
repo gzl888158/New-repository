@@ -1,0 +1,85 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 472 items
+
+tests\integration\test_anti_targeting_integration.py ................... [  4%]
+....                                                                     [  4%]
+tests\integration\test_capital_integration.py ..............             [  7%]
+tests\integration\test_e2e_smoke.py .................................... [ 15%]
+..................................................                       [ 26%]
+tests\integration\test_executor_contract.py ........                     [ 27%]
+tests\integration\test_margin_reconciliation_integration.py .......      [ 29%]
+tests\integration\test_trading_flow.py ...........                       [ 31%]
+tests\parity\test_parity_grid.py .......                                 [ 33%]
+tests\parity\test_parity_m3.py .............                             [ 35%]
+tests\perf\test_performance.py ........                                  [ 37%]
+tests\perf\test_stress_local_client.py ........                          [ 39%]
+tests\stress\test_agi_failure_scenarios.py .....................         [ 43%]
+tests\stress\test_guard_parameter_validation.py ......                   [ 44%]
+tests\stress\test_orchestrator_guard_replay.py ....................      [ 49%]
+tests\stress\test_parameter_grid_scan.py .........                       [ 51%]
+tests\stress\test_real_kline_verification.py ......                      [ 52%]
+tests\test_helpers.py .................................................. [ 62%]
+.....                                                                    [ 63%]
+tests\test_metrics_pipeline_rotation.py ....                             [ 64%]
+tests\test_trend_context_provider.py ..............                      [ 67%]
+tests\test_trend_filter.py ....................                          [ 72%]
+tests\test_trend_phase.py ..........................                     [ 77%]
+tests\unit\test_172_account_history_writer_dedup.py ...                  [ 78%]
+tests\unit\test_197_execution_config_extra_keys.py .....                 [ 79%]
+tests\unit\test_210_log_process_identity.py .......                      [ 80%]
+tests\unit\test_212_filled_quantity_unit.py .....                        [ 81%]
+tests\unit\test_219_net_position_reduce_only.py ...........              [ 84%]
+tests\unit\test_234_ghost_close_termination.py .....                     [ 85%]
+tests\unit\test_237_guard_disposition_receipt.py ....................... [ 90%]
+.                                                                        [ 90%]
+tests\unit\test_238_log_rotation_zip.py .....                            [ 91%]
+tests\unit\test_239_beta_baseline.py ....                                [ 92%]
+tests\unit\test_243_volatility_log_saturation.py .........               [ 94%]
+tests\unit\test_244_ledger_detail_keys_completeness.py ................  [ 97%]
+tests\unit\test_245_window_scan_gate.py ......                           [ 98%]
+tests\unit\test_250_position_boost_disabled.py ......                    [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_anti_targeting_integration.py::test_signal_obfuscator_basic
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/integration/test_capital_integration.py::test_pool_flows
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/integration/test_capital_integration.py::test_pool_flows returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_full_entry_signal_flow
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_signal_cooldown_blocks_duplicate
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_risk_pause_blocks_all_signals
+tests/perf/test_performance.py::TestSignalProcessorPerformance::test_signal_throughput
+  C:\Program Files\Python312\Lib\asyncio\base_events.py:1988: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    handle = None  # Needed to break cycles when an exception occurs.
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/perf/test_performance.py::TestSignalProcessorPerformance::test_signal_throughput
+  C:\Program Files\Python312\Lib\concurrent\futures\thread.py:94: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    del work_item
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/unit/test_250_position_boost_disabled.py::TestIdleCashBoostBypass::test_apply_position_size_boost_zero_severity_still_one
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, clock_skew_status.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, trend_phase_cache.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 472 passed, 9 warnings in 140.12s (0:02:20) =================

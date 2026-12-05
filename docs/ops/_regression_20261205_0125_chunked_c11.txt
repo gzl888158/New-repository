@@ -1,0 +1,79 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 536 items
+
+tests\unit\test_r396_signal_min_notional_precheck.py ............        [  2%]
+tests\unit\test_r39_mitigation_budget_details_163_169_181.py ........... [  4%]
+................................                                         [ 10%]
+tests\unit\test_r407_decision_validation_codes.py ..........             [ 12%]
+tests\unit\test_r40_reconcile_fail_closed_182.py ....................... [ 16%]
+.....                                                                    [ 17%]
+tests\unit\test_r41_recovery_drawdown_gate_193_190.py .................. [ 20%]
+........                                                                 [ 22%]
+tests\unit\test_r41_sl_re_registration_log_183.py ......                 [ 23%]
+tests\unit\test_r42_config_schema_log_isolation_158_196.py ..........    [ 25%]
+tests\unit\test_r42_residual_sweep_gate_191.py .........                 [ 26%]
+tests\unit\test_r44_algo_intake_ownership_205.py .............           [ 29%]
+tests\unit\test_r45_log_dir_marker_208_and_blacklist_notice_207.py ..... [ 30%]
+....                                                                     [ 30%]
+tests\unit\test_r46_live_log_sink_refusal_209.py ......                  [ 32%]
+tests\unit\test_r47_close_qty_ledger_206.py ........                     [ 33%]
+tests\unit\test_r47_db_gate_211.py ......                                [ 34%]
+tests\unit\test_r486_equity_verified.py .........                        [ 36%]
+tests\unit\test_r48_recovery_circuit_and_ws_status.py .................. [ 39%]
+....                                                                     [ 40%]
+tests\unit\test_r49_ledger_row_gate_217.py ............................  [ 45%]
+tests\unit\test_r49_recovery_loop_and_circuit_throttle_218_220.py ...... [ 46%]
+........                                                                 [ 48%]
+tests\unit\test_r50_override_disposition_224.py ......                   [ 49%]
+tests\unit\test_r51_emergency_arm_ownership_229.py ...............       [ 52%]
+tests\unit\test_r51_margin_attribution_manual_snapshot_233.py .........  [ 53%]
+tests\unit\test_r52_disposition_receipt_230.py ...............           [ 56%]
+tests\unit\test_r71_arbiter_isolation_and_fold_285_287.py .............. [ 59%]
+.....                                                                    [ 60%]
+tests\unit\test_r71_probe_window_kit_289.py ............................ [ 65%]
+.............                                                            [ 67%]
+tests\unit\test_r71_process_identity_288.py ......                       [ 69%]
+tests\unit\test_r71_tooling_gates_222_223_236_262.py ................... [ 72%]
+....                                                                     [ 73%]
+tests\unit\test_r72_arbiter_visibility_272.py .......................... [ 78%]
+............                                                             [ 80%]
+tests\unit\test_r72_live_state_writer_isolation_301.py ....              [ 81%]
+tests\unit\test_r72_pause_criterion_visibility_298.py .................. [ 84%]
+.                                                                        [ 84%]
+tests\unit\test_r74_calendar_coupling_gate_311.py ........               [ 86%]
+tests\unit\test_r74_census_predicate_gate_309.py .F..................... [ 90%]
+..............                                                           [ 93%]
+tests\unit\test_r75_config_writer_b1.py ...............                  [ 95%]
+tests\unit\test_r77_drop_visibility_323.py ......................        [100%]
+
+================================== FAILURES ===================================
+___________ test_309_census_denominator_equals_the_frozen_baseline ____________
+tests\unit\test_r74_census_predicate_gate_309.py:157: in test_309_census_denominator_equals_the_frozen_baseline
+    assert den["lines"] == base["total_loc"], (
+E   AssertionError: 普查行数(262097) ≠ 基线(262053)（#306 同族：行数口径必须逐字节对齐，count('\n')+1 与 splitlines() 差的就是缺尾换行的文件数）
+E   assert 262097 == 262053
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r396_signal_min_notional_precheck.py::test_open_signal_below_min_notional_rejected_with_signal_code
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json
+    warnings.warn(
+
+tests/unit/test_r77_drop_visibility_323.py::test_note_helper_is_bare_statement_never_controls_flow
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_orchestrator_state.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, clock_skew_status.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+============ 1 failed, 535 passed, 3 warnings in 205.82s (0:03:25) ============

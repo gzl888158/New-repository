@@ -1,0 +1,82 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 544 items
+
+tests\integration\test_executor_contract.py ........                     [  1%]
+tests\unit\test_adaptive_learning.py ................................... [  7%]
+....                                                                     [  8%]
+tests\unit\test_alert_delivery_receipt_ledger.py ..............          [ 11%]
+tests\unit\test_conditional_order_manager.py ........................... [ 16%]
+.............                                                            [ 18%]
+tests\unit\test_config_consistency_guard.py ................             [ 21%]
+tests\unit\test_data_persistence.py ..................                   [ 24%]
+tests\unit\test_delta_pnl_guard.py .............                         [ 27%]
+tests\unit\test_deprecated_api_gone.py ...........                       [ 29%]
+tests\unit\test_execution_cost_trend_guard.py .............              [ 31%]
+tests\unit\test_focus_blacklist_fallback.py ............................ [ 36%]
+...........                                                              [ 38%]
+tests\unit\test_margin_attribution_check.py ......................       [ 42%]
+tests\unit\test_max_drawdown_guard.py ............                       [ 45%]
+tests\unit\test_order_patrol_recovery.py ...............                 [ 47%]
+tests\unit\test_r106_boot_equity_and_persist_lock.py .................   [ 50%]
+tests\unit\test_r42_residual_sweep_gate_191.py .........                 [ 52%]
+tests\unit\test_r50_override_disposition_224.py ......                   [ 53%]
+tests\unit\test_r91_masker_no_inflate_411.py ....                        [ 54%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 59%]
+...................................................                      [ 68%]
+tests\unit\test_reduce_only.py ............                              [ 70%]
+tests\unit\test_risk.py ..........                                       [ 72%]
+tests\unit\test_rule_based_engine_audit.py .........                     [ 74%]
+tests\unit\test_safe_float_unification.py ..........                     [ 75%]
+tests\unit\test_signal_pre_filter.py ................................... [ 82%]
+.....................                                                    [ 86%]
+tests\unit\test_sniper_strategy.py ........                              [ 87%]
+tests\unit\test_spot_holdings_ghost_guard.py .....................       [ 91%]
+tests\unit\test_stale_detector_prune.py ....                             [ 92%]
+tests\unit\test_stale_order_manager_scope.py ............                [ 94%]
+tests\unit\test_stop_bleeding_bugfixes.py ....                           [ 95%]
+tests\unit\test_stop_scope.py ..                                         [ 95%]
+tests\unit\test_strategy_equity_reads_off_loop.py ..                     [ 95%]
+tests\unit\test_trading_recovery_safety.py ...                           [ 96%]
+tests\unit\test_trend_strategy_core.py ...................               [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:88: PyparsingDeprecationWarning: 'parseString' deprecated - use 'parse_string'
+    parse = parser.parseString(pattern)
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:92: PyparsingDeprecationWarning: 'resetCache' deprecated - use 'reset_cache'
+    parser.resetCache()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_mathtext.py:45: PyparsingDeprecationWarning: 'enablePackrat' deprecated - use 'enable_packrat'
+    ParserElement.enablePackrat()
+
+tests/unit/test_trend_strategy_core.py::TestLearnFromTradeResult::test_multiple_trades_accumulate
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 544 passed, 15 warnings in 51.29s ======================

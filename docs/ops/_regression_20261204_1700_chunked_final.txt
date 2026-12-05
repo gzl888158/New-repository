@@ -1,0 +1,13 @@
+# chunked full regression 20261204_1700_chunked
+started: 2026-12-04T16:55:12
+total wall: 820s | files=160 | dup=0
+mutation-guard check rc=0 (0=clean)
+c00: rc=0 dur=28s files=1 system='616 passed, 2 warnings'
+c01: rc=0 dur=48s files=31 system='434 passed, 25 warnings'
+c02: rc=0 dur=62s files=31 system='625 passed, 3 warnings'
+c03r2: rc=1 dur=62s files=32 system='1 warning, 410 errors'
+c04: rc=0 dur=85s files=33 system='402 passed, 14 warnings'
+c05r5: rc=0 dur=64s files=32 system=None
+AGGREGATE: passed=2077 failed=0 error=410 skipped=0
+BAD-CHUNKS: ['c05r5']
+VERDICT: FAIL

@@ -1,0 +1,3 @@
+# chunk_01 bound to final tree (daemon v2 + spawn-failure)
+rc=0 dur=49s files=33
+====================== 455 passed, 25 warnings in 46.52s ======================

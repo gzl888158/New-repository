@@ -1,0 +1,67 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 566 items
+
+tests\unit\test_fill_gate_no_ghost.py .......                            [  1%]
+tests\unit\test_fill_quantity_correction.py ..                           [  1%]
+tests\unit\test_fill_receipt_recovery.py .......                         [  2%]
+tests\unit\test_flat_drawdown_peak_reset.py .......                      [  4%]
+tests\unit\test_focus_blacklist_fallback.py ............................ [  9%]
+...........                                                              [ 10%]
+tests\unit\test_framework_external_no_autoclose.py ..                    [ 11%]
+tests\unit\test_freeze_policy.py ...........                             [ 13%]
+tests\unit\test_freshness_signed_r87.py ..............                   [ 15%]
+tests\unit\test_funding_carry_samples.py ......                          [ 16%]
+tests\unit\test_funding_cost_trend_guard.py .............                [ 19%]
+tests\unit\test_ghost_position_cleanup.py .......                        [ 20%]
+tests\unit\test_ghost_retry_offload.py ...                               [ 20%]
+tests\unit\test_global_risk_231_foreign_upl_isolation.py .............   [ 23%]
+tests\unit\test_global_risk_manual_override_guard.py .....               [ 24%]
+tests\unit\test_grid_adx_normalization.py ...........                    [ 25%]
+tests\unit\test_grid_anti_harvest_gate.py .......                        [ 27%]
+tests\unit\test_grid_decision_core.py .................................. [ 33%]
+...............................................                          [ 41%]
+tests\unit\test_grid_directional_bias.py ..........                      [ 43%]
+tests\unit\test_grid_low_profit_guard.py ...........                     [ 45%]
+tests\unit\test_grid_maker_only_entry.py .....                           [ 46%]
+tests\unit\test_grid_strategy_core.py .................................. [ 52%]
+.                                                                        [ 52%]
+tests\unit\test_grid_trend_pure_function.py ........                     [ 53%]
+tests\unit\test_health_checker.py ...................................... [ 60%]
+...............                                                          [ 63%]
+tests\unit\test_health_crash_guard.py ...........                        [ 65%]
+tests\unit\test_health_scorer.py ....................................... [ 71%]
+................                                                         [ 74%]
+tests\unit\test_hourly_pnl_guard.py ...........                          [ 76%]
+tests\unit\test_intelligent_agent_regime_consumption.py ..               [ 77%]
+tests\unit\test_intelligent_decision_engine.py ......................... [ 81%]
+.....................                                                    [ 85%]
+tests\unit\test_kernel_contracts.py .................................... [ 91%]
+.                                                                        [ 91%]
+tests\unit\test_kill_switch.py ...........                               [ 93%]
+tests\unit\test_kill_switch_alert.py ......                              [ 94%]
+tests\unit\test_l0_deferral_chain_r86.py .......................         [ 98%]
+tests\unit\test_l3_manual_override_race.py .......                       [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_fill_gate_no_ghost.py::TestFillGateNoGhost::test_unfilled_entry_not_open
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json
+    warnings.warn(
+
+tests/unit/test_l3_manual_override_race.py::test_global_risk_reports_skip_instead_of_fake_reduction
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, global_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 566 passed, 3 warnings in 42.11s =======================

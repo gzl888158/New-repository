@@ -1,0 +1,23 @@
+# chunked full regression 20261205_0125_chunked
+started: 2026-12-05T01:01:04
+c00: rc=0 dur=26s files=1 system='====================== 616 passed, 2 warnings in 24.54s ======================='
+c01: rc=0 dur=143s files=33 system='================= 472 passed, 8 warnings in 140.68s (0:02:20) ================='
+c02: rc=0 dur=36s files=33 system='====================== 494 passed, 25 warnings in 33.34s ======================'
+c03: rc=0 dur=82s files=33 system='================= 832 passed, 9 warnings in 79.47s (0:01:19) =================='
+c04: rc=1 dur=69s files=33 system='============ 1 failed, 437 passed, 13 warnings in 67.06s (0:01:07) ============'
+c05: rc=0 dur=38s files=33 system='====================== 410 passed, 4 warnings in 35.94s ======================='
+c06: rc=0 dur=44s files=33 system='====================== 566 passed, 3 warnings in 42.11s ======================='
+c07: rc=0 dur=63s files=33 system='================= 613 passed, 3 warnings in 61.25s (0:01:01) =================='
+c08: rc=0 dur=134s files=33 system='================= 303 passed, 4 warnings in 131.94s (0:02:11) ================='
+c09: rc=0 dur=47s files=32 system='====================== 620 passed, 8 warnings in 45.06s ======================='
+c10: rc=0 dur=37s files=32 system='====================== 398 passed, 3 warnings in 35.07s ======================='
+c11: rc=1 dur=208s files=32 system='============ 1 failed, 535 passed, 3 warnings in 205.82s (0:03:25) ============'
+c12: rc=0 dur=47s files=32 system='====================== 497 passed, 3 warnings in 44.94s ======================='
+c13: rc=0 dur=37s files=32 system='====================== 534 passed, 16 warnings in 34.90s ======================'
+c14: rc=0 dur=42s files=32 system='====================== 595 passed, 17 warnings in 39.57s ======================'
+c15: rc=0 dur=73s files=32 system='================= 356 passed, 4 warnings in 70.61s (0:01:10) =================='
+total wall: 1134s | files=489 dup=0
+mutation-guard check rc=0 (0=clean)
+AGGREGATE: passed=8278 failed=2 error=0 skipped=0
+BAD-CHUNKS: ['c04', 'c11']
+VERDICT: FAIL

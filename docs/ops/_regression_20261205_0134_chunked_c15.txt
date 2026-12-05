@@ -1,0 +1,64 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 356 items
+
+tests\unit\test_strategy_equity_reads_off_loop.py ..                     [  0%]
+tests\unit\test_strategy_loader_discovery.py .                           [  0%]
+tests\unit\test_strategy_margin_reconciliation.py ............           [  4%]
+tests\unit\test_strategy_optimizer.py ................                   [  8%]
+tests\unit\test_strategy_safety_acknowledgement.py .............         [ 12%]
+tests\unit\test_strategy_staleness_guard.py ..........                   [ 15%]
+tests\unit\test_stress_scenario_diversification.py ...                   [ 16%]
+tests\unit\test_submit_error_codes_r96.py ..................             [ 21%]
+tests\unit\test_symbol_overrides.py .......                              [ 23%]
+tests\unit\test_symbol_param_guard.py ...........                        [ 26%]
+tests\unit\test_sync_idle_gap.py .........                               [ 28%]
+tests\unit\test_technical_factors.py ......                              [ 30%]
+tests\unit\test_tier_cooldown_grading.py ..                              [ 30%]
+tests\unit\test_top_level_agi.py .....................                   [ 36%]
+tests\unit\test_trade_cost_attrition_guard.py .......................... [ 44%]
+                                                                         [ 44%]
+tests\unit\test_trade_frequency_guard.py .........                       [ 46%]
+tests\unit\test_trade_journal_fill_recording.py ....                     [ 47%]
+tests\unit\test_trades_dedup_realized_pnl.py ...                         [ 48%]
+tests\unit\test_trading_core.py ....................................     [ 58%]
+tests\unit\test_trading_recovery_safety.py ...                           [ 59%]
+tests\unit\test_trading_session_drain_164.py ...........                 [ 62%]
+tests\unit\test_trend_confirmation.py ...                                [ 63%]
+tests\unit\test_trend_indicator_cache_keys.py ...                        [ 64%]
+tests\unit\test_trend_strategy_core.py ...................               [ 69%]
+tests\unit\test_unproductive_window_adaptive.py ...............          [ 73%]
+tests\unit\test_utilization_spot_counting.py ...                         [ 74%]
+tests\unit\test_utils.py .......................................         [ 85%]
+tests\unit\test_volatility_budget_guard.py ........                      [ 87%]
+tests\unit\test_walk_forward.py .........                                [ 90%]
+tests\unit\test_weekly_loss_circuit_breaker.py ..................        [ 95%]
+tests\unit\test_win_rate_guard.py ............                           [ 98%]
+tests\unit\test_ws_data_stall_recovery.py ....                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/unit/test_strategy_equity_reads_off_loop.py::test_live_strategy_async_paths_do_not_call_sync_equity_helpers
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 356 passed, 4 warnings in 70.95s (0:01:10) ==================

@@ -1,0 +1,161 @@
+{
+  "peak_equity": 727.7362517052691,
+  "peak_equity_time": "2026-12-04T09:09:36.811591",
+  "trough_equity": 698.8086208898326,
+  "max_drawdown_pct": 0.012679947487142218,
+  "last_known_equity": 727.7362114484287,
+  "last_known_upl": 0.0,
+  "sma_short": 722.9534889151511,
+  "sma_long": 720.21049814475,
+  "ema": 723.4035693316101,
+  "current_mode": "normal",
+  "mode_start_time": "2026-12-04T00:47:14.200243",
+  "emergency_low_watermark": 0.0,
+  "account_tier": "medium",
+  "crossed_milestones": [
+    50,
+    100,
+    200,
+    500
+  ],
+  "last_milestone": 500,
+  "consecutive_up": 0,
+  "consecutive_down": 0,
+  "adaptive_params": {
+    "position_multiplier": 0.7,
+    "signal_quality_offset": 0.0,
+    "risk_budget_ratio": 1.0,
+    "max_leverage": 5,
+    "max_positions": 10,
+    "strategy_allocation_modifier": {},
+    "mode": "normal",
+    "mode_confidence": 0.0,
+    "account_tier": "medium"
+  },
+  "recent_external_flows": [
+    {
+      "type": "withdrawal",
+      "timestamp": "2026-11-10T12:41:23.902786",
+      "amount": -25.681805122355087,
+      "equity_after": 104.03092237406432
+    },
+    {
+      "type": "withdrawal",
+      "timestamp": "2026-11-11T10:56:33.250781",
+      "amount": -6.590482727898449,
+      "equity_after": 95.27757964616588
+    },
+    {
+      "type": "withdrawal",
+      "timestamp": "2026-11-12T09:16:00.225003",
+      "amount": -41.81998585000001,
+      "equity_after": 52.25713138616587
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-12T09:42:53.813710",
+      "amount": 38.92350450116002,
+      "equity_after": 91.17675268732589
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-16T13:49:30.736211",
+      "amount": 14.002017674304929,
+      "equity_after": 114.36988285381767
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-17T09:39:28.675944",
+      "amount": 7.438598435017412,
+      "equity_after": 121.31963571728686
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-18T16:50:23.811438",
+      "amount": 7.350832311113254,
+      "equity_after": 128.84896076500732
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-20T18:32:10.187579",
+      "amount": 10.586476518190162,
+      "equity_after": 143.17006458619738
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-22T07:56:01.495599",
+      "amount": 9.67049735263831,
+      "equity_after": 154.33875355087898
+    },
+    {
+      "type": "withdrawal",
+      "timestamp": "2026-11-22T10:05:29.211879",
+      "amount": -32.936086255217546,
+      "equity_after": 121.82580170879172
+    },
+    {
+      "type": "withdrawal",
+      "timestamp": "2026-11-22T22:02:41.385332",
+      "amount": -95.29000753945395,
+      "equity_after": 0.5297115558028472
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-24T00:13:30.403421",
+      "amount": 29.490597723161816,
+      "equity_after": 30.028451629156006
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-25T11:23:43.112538",
+      "amount": 22.57518178981283,
+      "equity_after": 52.0
+    },
+    {
+      "type": "withdrawal",
+      "timestamp": "2026-11-25T14:56:52.010688",
+      "amount": -22.659350116671703,
+      "equity_after": 29.340649883328297
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-26T23:46:41.572251",
+      "amount": 149.69053381456308,
+      "equity_after": 178.8354166594885
+    },
+    {
+      "type": "withdrawal",
+      "timestamp": "2026-11-29T12:10:53.452922",
+      "amount": -128.93095065031432,
+      "equity_after": 52.0
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-11-29T12:12:22.304735",
+      "amount": 128.93326459878958,
+      "equity_after": 180.93326459878958
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-12-01T08:02:32.798849",
+      "amount": 300.06431930880836,
+      "equity_after": 484.005850429685
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-12-01T21:57:16.311623",
+      "amount": 301.5488140822736,
+      "equity_after": 797.8057964304359
+    },
+    {
+      "type": "deposit",
+      "timestamp": "2026-12-02T16:59:27.179941",
+      "amount": 89.95505084274475,
+      "equity_after": 872.7120530715207
+    }
+  ],
+  "baseline_equity": 701.7876917267029,
+  "baseline_updated_at": "2026-12-04T00:47:14.200243",
+  "profit_reserve_baseline": 278.5638889878604,
+  "saved_at": "2026-12-04T09:13:40.005501"
+}

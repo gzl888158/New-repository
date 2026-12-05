@@ -1,0 +1,64 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 563 items
+
+tests\integration\test_e2e_smoke.py .................................... [  6%]
+..................................................                       [ 15%]
+tests\stress\test_parameter_grid_scan.py .........                       [ 16%]
+tests\unit\test_212_filled_quantity_unit.py .....                        [ 17%]
+tests\unit\test_adaptive_strategy_updates.py ..............              [ 20%]
+tests\unit\test_backfill_cl_ord_id.py .......                            [ 21%]
+tests\unit\test_btc_threshold.py ..                                      [ 21%]
+tests\unit\test_copy_position_metrics.py ......                          [ 22%]
+tests\unit\test_core_models.py ....................                      [ 26%]
+tests\unit\test_dashboard_risk_metrics_167.py ...........                [ 28%]
+tests\unit\test_data_quality.py ........                                 [ 29%]
+tests\unit\test_execution_position.py .................................. [ 35%]
+.......                                                                  [ 37%]
+tests\unit\test_execution_quality_loop.py ..........                     [ 38%]
+tests\unit\test_expired_residue_cleaner.py ............................. [ 44%]
+.                                                                        [ 44%]
+tests\unit\test_fail_closed_hardening.py ........                        [ 45%]
+tests\unit\test_global_risk_231_foreign_upl_isolation.py .............   [ 47%]
+tests\unit\test_local_client_determinism.py ........                     [ 49%]
+tests\unit\test_market_data_quality.py ....                              [ 50%]
+tests\unit\test_market_regime_engine.py ................................ [ 55%]
+.................                                                        [ 58%]
+tests\unit\test_offensive_max_strength.py ....                           [ 59%]
+tests\unit\test_r100_patrol_timeout_reaches_config.py ........           [ 60%]
+tests\unit\test_r103_disconnect_leg_counts_463.py .....                  [ 61%]
+tests\unit\test_r112_high_risk_trend_allow.py .......................... [ 66%]
+.................                                                        [ 69%]
+tests\unit\test_r113_vol_gate_trend_allowance.py ..............          [ 71%]
+tests\unit\test_r41_sl_re_registration_log_183.py ......                 [ 73%]
+tests\unit\test_r45_log_dir_marker_208_and_blacklist_notice_207.py ..... [ 73%]
+....                                                                     [ 74%]
+tests\unit\test_r48_recovery_circuit_and_ws_status.py .................. [ 77%]
+....                                                                     [ 78%]
+tests\unit\test_r80_alert_channel_340.py ....................            [ 82%]
+tests\unit\test_r84_focus_fail_closed_369.py ................            [ 84%]
+tests\unit\test_r88_evidence_export_401.py ........                      [ 86%]
+tests\unit\test_restricted_execution_channel.py ........................ [ 90%]
+.........................                                                [ 95%]
+tests\unit\test_trade_journal_fill_recording.py ....                     [ 95%]
+tests\unit\test_unproductive_window_adaptive.py ...............          [ 98%]
+tests\unit\test_walk_forward.py .........                                [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_walk_forward.py::TestRun::test_no_tracker_no_logging
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, clock_skew_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 563 passed, 2 warnings in 61.65s (0:01:01) ==================

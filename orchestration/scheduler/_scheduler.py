@@ -108,10 +108,10 @@ class TradingScheduler(
         # 启动协调循环（问题检测与自动修复）
         await self.strategy_coordinator.start_coordination_loop()
         logger.info("StrategyCoordinator coordination loop started for automatic issue detection and resolution")
-
         self._register_task("pnl_reconciler", self.pnl_reconciler.start())
         self._register_task("correlation_risk", self.correlation_risk.start())
-
+        from services.copy_position_analysis import register_copy_position_task
+        register_copy_position_task(self)
         await self.black_swan_protection.start()
         logger.info("BlackSwanProtection started for extreme market monitoring")
 

@@ -22,10 +22,10 @@
    作用域只限**名义占比族**（direction/concentration/correlation，即 #145 那条
    `min(1, 名义/权益)` 算术）；margin/drawdown/liquidity 量的是账户级资金状态，
    volatility/leverage 取的是持仓 max——拦掉它们就是凭空削防线，方向比 03:14:36 更坏。
-3. **正面证据优先**：仓在豁免表内但账本证明它是引擎自己开的（`strategy_name` 非占位值）⇒
-   算自有。依据 #170/#224：豁免粒度是 symbol，同合约可以同时有手动仓与引擎仓；
-   而 `strategy_name == ""` 不等于「不是我们的」（#86），所以只在「在豁免表内**且**无正面
-   归属证据」时才判外部。
+3. **r117d 起豁免表即外部（12-05 升级）**：交易所按 instId 聚合持仓，`strategy_name` 只能
+   证明「该品种有引擎记录」，不能证明聚合名义的份额归属；22:33 跟单 ETH 9,455 名义因此被
+   整本记成 ema_trend。豁免表内 symbol 一律判外部，与 `AccountManager.foreign_upl` 的 OR
+   口径一致；未登记品种仍按自有（fail-open 到保护侧）。
 4. **拿不到就放行**：持仓管理器缺失/异常 ⇒ 照旧武装（保守侧＝多做一次保护），并把原因写进
    回执说明，不留静默。
 """
@@ -199,9 +199,11 @@ async def test_scoring_is_untouched_by_the_gate(tmp_path):
 
 # ═══════════════ 反向边界：该武装的仍然要武装 ═══════════════
 
-async def test_unregistered_book_arms_exactly_as_before(tmp_path):
-    """豁免表为空时行为与改前逐字一致（`manual_override_scope` 的既有契约：未登记＝不改变语义）。"""
-    mon, gate = _monitor(tmp_path, positions=FakePositionManager([_pos(UP, UP_NOTIONAL)]))
+async def test_unregistered_engine_book_arms_exactly_as_before(tmp_path):
+    """豁免表为空 + 真实引擎署名 ⇒ 行为与改前逐字一致（未登记＝不改变语义）。"""
+    mon, gate = _monitor(tmp_path, positions=FakePositionManager([
+        _pos(UP, UP_NOTIONAL, strategy_name="grid"),
+    ]))
 
     await mon._execute_mitigation(_event())
 
@@ -221,16 +223,22 @@ async def test_mixed_book_arms_when_engine_share_is_material(tmp_path):
     assert len(gate.enable_calls) == 1, "自有敞口已经是实质风险来源，不该被同簿的手动仓豁免掉"
 
 
-async def test_engine_position_on_a_protected_symbol_counts_as_own(tmp_path):
-    """#170/#224 语义：豁免表按 symbol，同合约的引擎自有仓不能被手动仓一起豁免掉保护动作。"""
+async def test_engine_position_on_a_protected_symbol_is_foreign_after_r117d(tmp_path):
+    """12-05 升级：同一 instId 的引擎记录不能证明聚合名义归属 ⇒ 豁免表内一律外部。
+
+    22:33 实盘：跟单 ETH 空单 9,455 名义（exposure_equity_ratio 12.27）因 22:01 引擎
+    ema_trend 空单仍在账本里被整本署名，旧 AND 口径把 99.9% 外部名义算成自有 ⇒ L0。
+    """
     mos.set_protected_symbols({ETH})
     mon, gate = _monitor(tmp_path, positions=FakePositionManager([
         _pos(ETH, ETH_NOTIONAL, strategy_name="grid"),
     ]))
+    event = _event()
 
-    await mon._execute_mitigation(_event())
+    await mon._execute_mitigation(event)
 
-    assert len(gate.enable_calls) == 1
+    assert gate.enable_calls == []
+    assert event.mitigation_result == "skipped:foreign_only_exposure"
 
 
 async def test_fail_open_when_the_book_is_unavailable(tmp_path):
@@ -262,28 +270,28 @@ def test_gate_scope_is_exactly_the_notional_share_family():
         assert account_level not in owner.NOTIONAL_SHARE_DIMENSIONS
 
 
-def test_ownership_split_uses_positive_engine_evidence():
+def test_ownership_split_matches_r117d_or_rule():
     from core.risk_exposure_ownership import classify_exposure_ownership
 
     XRP = "XRP-USDT-SWAP"
     SOL = "SOL-USDT-SWAP"
     book = [
-        _pos(UP, UP_NOTIONAL),                              # 豁免内 + 无正面归属证据 → 外部
-        _pos(ETH, ETH_NOTIONAL, strategy_name="grid"),      # 未登记 → 自有（豁免表只管到它头上的仓）
-        _pos(XRP, 50.0, strategy_name="sync"),              # 豁免内 + 占位行 → 外部（#116 D5 语义）
-        _pos(SOL, 100.0, strategy_name="sync"),             # 未登记 + 占位行 → 按自有（分不清就保守）
+        _pos(UP, UP_NOTIONAL),                              # 豁免内 → 外部
+        _pos(ETH, ETH_NOTIONAL, strategy_name="grid"),      # 未登记 + 真实归属 → 自有
+        _pos(XRP, 50.0, strategy_name="sync"),              # 豁免内 + 占位行 → 外部
+        _pos(SOL, 100.0, strategy_name="sync"),             # 未登记 + sync 占位行 → 外部（r117d）
     ]
     mos.set_protected_symbols({UP, XRP})
     own = classify_exposure_ownership(
         book, notional_of=lambda p: p.notional_usd, protected=mos.protected_symbols())
 
-    assert own.foreign_notional == pytest.approx(UP_NOTIONAL + 50.0)
-    assert own.own_notional == pytest.approx(ETH_NOTIONAL + 100.0)
+    assert own.foreign_notional == pytest.approx(UP_NOTIONAL + 50.0 + 100.0)
+    assert own.own_notional == pytest.approx(ETH_NOTIONAL)
     assert own.total_notional == pytest.approx(UP_NOTIONAL + ETH_NOTIONAL + 50.0 + 100.0)
-    assert own.foreign_symbols == (UP, XRP)
-    # 已知局限（记录在案，不假装没有）：未登记的手动仓与 `strategy_name == ""` 的引擎仓
-    # （#86）在结构上无法区分，所以未登记的仓一律按自有算——门禁只覆盖已登记的手动仓，
-    # 也就是 03:14:36 那一类。#129 正解A 的 liveness 与豁免表登记是这条边界的前置。
+    assert own.foreign_symbols == (SOL, UP, XRP)
+    # 边界：未登记 + 真实策略署名 = 自有（豁免表未登记不改变语义）；空/sync 占位行一律
+    # 外部——引擎台账里没有它的开仓记录（#116 D5/#86）。#129 liveness 与豁免表登记是
+    # 「登记过的手动仓」这半边的前置条件。
 
 
 def test_arm_gate_requires_material_engine_share_of_the_same_book():

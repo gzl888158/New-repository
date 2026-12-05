@@ -21,12 +21,12 @@
   correlation）：margin/drawdown/liquidity 量的是账户级资金状态，volatility/leverage 取的是
   持仓的 max，都与「这笔名义是谁开的」无关；把它们一起拦下来等于凭空削掉一条防线——
   那是比 03:14:36 更坏的方向。
-- **正面证据优先**：仓在豁免表内但账本证明是引擎自己开的（`strategy_name` 非占位值）⇒ 算
-  自有。依据 #170/#224：豁免粒度是 symbol，同合约可以同时有手动仓与引擎仓。
+- **r117d 起豁免表即外部**：交易所按 instId 聚合持仓，策略归属拆不出引擎份额（12-05 22:33
+  跟单 ETH 9,455 名义被整笔记成 ema_trend ⇒ L0 误武装）；与 foreign_upl 的 OR 同尺。
 - `sync` 占位行**不是**正面证据（它就是「交易所存在、账本原本没有」的外仓，#116 D5）。
-- 分不清就算自有（fail-open 到保护动作的一侧）：未登记的手动仓与 `strategy_name == ""`
-  的引擎仓结构上不可区分，所以本门禁只覆盖**已登记**的手动仓；豁免表登记与 #129 liveness
-  是它的边界前置条件，这条局限记录在案。
+- **自有需要正面证据（r117d）**：未登记 symbol 必须带真实策略署名才算自有；空/sync/unknown/
+  manual_override 一律判外部（与 `foreign_upl` 同尺）。`strategy_name == ""` 的引擎仓（#86 回查
+  失败）因此也会被当外部——孤儿行与跟单仓结构上不可区分，宁可少冻一次也不重演 17h 停摆。
 
 判据放这里、动作留在 `RiskMitigationMixin`，是为了让「谁的钱」这件事可单测：不碰交易所、
 不碰数据库、输入输出全显式（同 `risk/p7_4_adoption.py`、`risk/margin_attribution.py`）。
@@ -52,9 +52,9 @@ ENGINE_OWNED_MIN_SHARE_TO_ARM = 0.15
 # 与归属无关。把这些一起拦下来等于凭空削掉防线，方向比 03:14:36 更坏。
 NOTIONAL_SHARE_DIMENSIONS = frozenset({"direction", "concentration", "correlation"})
 
-# 不是「引擎自己开的」正面证据的策略署名：空（#86 引擎仓也可能为空，但只有它在豁免表内时
-# 才据此判外部）、sync（#116 D5 的外仓占位行）、unknown。
-_NON_ENGINE_STRATEGIES = ("", "sync", "unknown")
+# 不是「引擎自己开的」正面证据的策略署名：空（#86）、sync（#116 D5 外仓占位行）、unknown、
+# manual_override（r117d #503 同义）。豁免表内 symbol 无论署名如何一律判外部。
+_NON_ENGINE_STRATEGIES = ("", "sync", "unknown", "manual_override")
 
 # 拦截提示限频：direction 在饱和簿上每 60s 触发一次，无限频就会把 WARNING 通道变成
 # 第二个 #232（≈3080 行/日的 CRITICAL 噪声让真信号失去权重）。回执每次都落账本。
@@ -111,7 +111,7 @@ def classify_exposure_ownership(positions: Iterable[Any], *,
             continue
         symbol = str(getattr(pos, "symbol", "") or "")
         strategy = str(getattr(pos, "strategy_name", "") or "").strip().lower()
-        if symbol in protected_keys and strategy in _NON_ENGINE_STRATEGIES:
+        if symbol in protected_keys or strategy in _NON_ENGINE_STRATEGIES:
             foreign += notional
             if symbol:
                 foreign_symbols.add(symbol)

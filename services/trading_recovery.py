@@ -154,6 +154,7 @@ class TradingRecoveryService:
                 return
 
         self._status = RecoveryStatus.RECOVERING
+        self._last_recovery_time = datetime.now()
         self._recovery_actions = []
 
         logger.info("Starting trading recovery process")
@@ -167,7 +168,6 @@ class TradingRecoveryService:
             await self._verify_recovery()
 
             if self._status == RecoveryStatus.RECOVERED:
-                self._last_recovery_time = datetime.now()
                 logger.info("Trading recovery completed successfully")
 
         except Exception as e:
@@ -697,25 +697,25 @@ class TradingRecoveryService:
             logger.warning(f"Recovery not fully verified")
 
     async def _get_current_drawdown(self) -> Optional[float]:
-        """获取当前回撤"""
-        risk_path = "./data/risk_status.json"
-        if os.path.exists(risk_path):
+        """获取当前回撤；r117d 引擎归属快照可用时只读引擎口径（#506）"""
+        if os.path.exists("./data/risk_status.json"):
             try:
-                with open(risk_path, "r", encoding="utf-8") as f:
+                with open("./data/risk_status.json", "r", encoding="utf-8") as f:
                     data = json.load(f)
+                excl = data.get("external_pnl_exclusion") or {}
+                peak, engine = float(excl.get("engine_peak_equity") or 0), float(excl.get("engine_equity") or 0)
+                if excl.get("enabled") and peak > 0 and engine > 0:
+                    return max(0.0, (peak - engine) / peak)
                 return data.get("current_drawdown")
             except Exception:
                 pass
-
-        scalping_state = "./data/strategy_state/scalping_strategy.json"
-        if os.path.exists(scalping_state):
+        if os.path.exists("./data/strategy_state/scalping_strategy.json"):
             try:
-                with open(scalping_state, "r", encoding="utf-8") as f:
+                with open("./data/strategy_state/scalping_strategy.json", "r", encoding="utf-8") as f:
                     data = json.load(f)
                 return data.get("current_drawdown") or data.get("_current_drawdown")
             except Exception:
                 pass
-
         return None
 
     async def _get_last_trade_time(self) -> Optional[datetime]:

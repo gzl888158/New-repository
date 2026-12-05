@@ -1,0 +1,22 @@
+# r119 红证（#506/#507 资金利用率自锁环）
+
+## 改前代码（worktree = HEAD 4aad2120）跑新测试
+命令：python -X utf8 -m pytest tests/unit/test_r51_emergency_arm_ownership_229.py tests/unit/test_r119_utilization_unblock.py -q
+结果：8 failed, 15 passed
+红项：
+- test_r51::test_engine_position_on_a_protected_symbol_is_foreign_after_r117d（旧 AND 口径整本署名 ema_trend ⇒ 武装）
+- test_r51::test_ownership_split_matches_r117d_or_rule（sync 占位行旧口径按自有）
+- test_r119::test_2233_replay_aggregated_short_on_registered_symbol_is_foreign（22:33 重放 ⇒ L0）
+- test_r119::test_unregistered_position_without_engine_evidence_is_foreign（空署名旧口径按自有）
+- test_r119::test_manual_override_ledger_rows_are_never_engine_evidence（manual_override 旧口径按自有）
+- test_r119::test_drawdown_reads_engine_caliber_when_snapshot_is_available（旧读 10.73% 幻影回撤）
+- test_r119::test_drawdown_never_negative_when_engine_equity_is_above_peak（旧返回 0.5）
+- test_r119::test_recovery_cooldown_is_written_even_when_verification_never_passes（旧冷却只写 RECOVERED ⇒ 二次执行）
+
+## 修复后（主树）
+命令：同上
+结果：23 passed
+
+## 生产改动 LOC 中性
+git diff --numstat：core/risk_exposure_ownership.py 9/9；services/trading_recovery.py 10/10
+（test_309/complexity_freeze 分母不动）

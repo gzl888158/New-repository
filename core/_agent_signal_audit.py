@@ -26,13 +26,19 @@ class AgentSignalAuditMixin:
         quantity: float,
         confidence: float,
         is_close: bool = False,
+        regime_trend_allowance: str = "",
     ) -> AgentDecision:
         """审核交易信号，多维度判断是否应该执行
+
+        r115: regime_trend_allowance 为 r112/r113 签字政策盖在信号上的豁免戳
+        （HIGH_RISK regime 名）；仅在紧急 regime 下对趋势类解除 deep3 硬拒，
+        其余维度照常审核。无戳调用方保持原 fail-closed 行为。
 
         Returns:
             AgentDecision with action: approve/reject/reduce/delay
         """
         decision_id = f"audit_{int(time.time()*1000)}_{symbol}"
+        trend_emergency_allowance = self._trend_emergency_allowance(regime_trend_allowance)
 
         # deep2: 持续刷新策略权重——原冷启动只在首次触发，之后 regime 变化时 per-symbol 状态永不更新，
         # 导致资金分配基于过期 regime。改为每次 audit_signal 都调（内部 300s 冷却节流，紧急 regime 绕过）。
@@ -51,6 +57,7 @@ class AgentSignalAuditMixin:
                 return self._audit_via_chain(
                     decision_id, symbol, strategy_name, signal_type,
                     direction, price, quantity, confidence, is_close,
+                    trend_emergency_allowance=trend_emergency_allowance,
                 )
             except Exception as e:
                 logger.warning(f"SignalPreFilterChain failed, falling back to legacy audit_signal: {e}")
@@ -68,7 +75,10 @@ class AgentSignalAuditMixin:
         decision = self._audit_dim_confidence(decision_id, symbol, strategy_name, confidence, adaptive_threshold)
         if decision is not None:
             return decision
-        decision = self._audit_dim_regime_active(decision_id, symbol, strategy_name, direction, confidence, is_close, regime)
+        decision = self._audit_dim_regime_active(
+            decision_id, symbol, strategy_name, direction, confidence, is_close, regime,
+            trend_emergency_allowance=trend_emergency_allowance,
+        )
         if decision is not None:
             return decision
         decision = self._audit_dim_trend_alignment(decision_id, symbol, strategy_name, direction, quantity, confidence, is_close)
@@ -180,10 +190,14 @@ class AgentSignalAuditMixin:
             return decision
         return None
 
-    def _audit_dim_regime_active(self, decision_id, symbol, strategy_name, direction, confidence, is_close, regime) -> Optional[AgentDecision]:
+    def _audit_dim_regime_active(self, decision_id, symbol, strategy_name, direction, confidence, is_close, regime,
+                                 trend_emergency_allowance: bool = False) -> Optional[AgentDecision]:
         # 维度2: 市场状态适配
         if not is_close:
-            regime_ok, regime_reason = self._check_regime_compatibility(strategy_name, regime, direction, symbol)
+            regime_ok, regime_reason = self._check_regime_compatibility(
+                strategy_name, regime, direction, symbol,
+                trend_emergency_allowance=trend_emergency_allowance,
+            )
             if not regime_ok:
                 decision = AgentDecision(
                     decision_id=decision_id,
@@ -414,7 +428,8 @@ class AgentSignalAuditMixin:
     # ========== 企业级：统一多层前置过滤链桥接 ==========
 
     def _audit_via_chain(self, decision_id, symbol, strategy_name, signal_type,
-                         direction, price, quantity, confidence, is_close) -> AgentDecision:
+                         direction, price, quantity, confidence, is_close,
+                         trend_emergency_allowance: bool = False) -> AgentDecision:
         """走统一过滤器框架，把 FilterChainResult 映射回 AgentDecision。"""
         from core.signal_pre_filter import SignalContext
 
@@ -423,7 +438,10 @@ class AgentSignalAuditMixin:
             direction=direction, price=price, quantity=quantity,
             confidence=confidence, is_close=is_close,
         )
-        state = self._build_pre_filter_state(symbol, strategy_name, signal_type, direction, price, quantity, is_close)
+        state = self._build_pre_filter_state(
+            symbol, strategy_name, signal_type, direction, price, quantity, is_close,
+            trend_emergency_allowance=trend_emergency_allowance,
+        )
         result = self._signal_pre_filter_chain.evaluate(ctx, state)
         decision = self._chain_result_to_decision(decision_id, symbol, strategy_name, confidence, result)
 
@@ -446,7 +464,8 @@ class AgentSignalAuditMixin:
             self._attach_emergency_close_advisory(decision, symbol)  # debt3: 不阻断，仅附加 WARNING 建议
         return decision
 
-    def _build_pre_filter_state(self, symbol, strategy_name, signal_type, direction, price, quantity, is_close) -> Dict[str, Any]:
+    def _build_pre_filter_state(self, symbol, strategy_name, signal_type, direction, price, quantity, is_close,
+                                trend_emergency_allowance: bool = False) -> Dict[str, Any]:
         """把智能体内部状态组装为过滤链所需 state（重字段惰性求值，保持短路性能）。"""
         state: Dict[str, Any] = {}
 
@@ -466,7 +485,10 @@ class AgentSignalAuditMixin:
             state["regime_ok"] = True
             state["regime_reason"] = "OK"
         else:
-            ok, reason = self._check_regime_compatibility(strategy_name, regime, direction, symbol)
+            ok, reason = self._check_regime_compatibility(
+                strategy_name, regime, direction, symbol,
+                trend_emergency_allowance=trend_emergency_allowance,
+            )
             state["regime_ok"] = ok
             state["regime_reason"] = reason
 
@@ -524,6 +546,14 @@ class AgentSignalAuditMixin:
             return True, f"策略 {strategy_name} 已暂停: {pause_reason}"
 
         return False, ""
+
+    def _trend_emergency_allowance(self, regime_trend_allowance: str) -> bool:
+        """r115: 签字豁免戳归一化——仅 HIGH_RISK 集合内的 regime 名生效。
+
+        戳由 services.signal_processor（r112）在 HIGH_RISK regime × 趋势类信号上盖出，
+        经 order_data 透传（r113）。未知/空/非高风险值一律不生效，保持 fail-closed。
+        """
+        return str(regime_trend_allowance or "") in self._EMERGENCY_REGIMES
 
     def _resolve_blacklist_hit(self, symbol, strategy_name):
         """查询黑名单（复合键优先，回退全局键），过期自动清理。"""

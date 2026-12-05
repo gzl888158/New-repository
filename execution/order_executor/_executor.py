@@ -815,6 +815,8 @@ class OrderExecutor(
                 symbol=symbol, strategy_name=strategy_name, signal_type=signal_type,
                 direction=direction, price=price, quantity=quantity,
                 confidence=order_data.get("confidence", 0.5),
+                # r115: 透传 r112/r113 签字豁免戳，紧急 regime 下仅对趋势单解除 deep3 硬拒
+                regime_trend_allowance=order_data.get("regime_trend_allowance", ""),
             ))
             try:
                 agent_decision = await asyncio.wait_for(agent_task, timeout=2.0)

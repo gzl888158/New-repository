@@ -185,6 +185,7 @@ class AgentSignalChecksMixin:
     def _check_regime_compatibility(
         self, strategy_name: str, regime: MarketRegime, direction: str,
         symbol: str = "",
+        trend_emergency_allowance: bool = False,
     ) -> Tuple[bool, str]:
         """检查策略与市场状态的兼容性
 
@@ -194,6 +195,9 @@ class AgentSignalChecksMixin:
         P2-fix-2026-10-12-deep: UNKNOWN regime fail-closed——不放行 grid/trend 激进敞口，
         剥头皮/套利小仓位可放行（高风险可控）。
         P2-fix-2026-10-12-deep3: 紧急 regime 映射到 HIGH_VOL 后 trend 硬拒（普通 HIGH_VOL 不硬拒，reduce only）。
+        r115: 携带签字豁免戳（regime_trend_allowance ∈ HIGH_RISK，由 r112/r113 政策盖戳）
+        的趋势单在紧急 regime 放行，与 L0 services.regime_gate 高风险政策对齐；
+        无戳信号保持 fail-closed，仓位仍由 _apply_dynamic_sizing 按 regime 矩阵缩量。
         """
         strategy_lower = strategy_name.lower()
 
@@ -215,6 +219,14 @@ class AgentSignalChecksMixin:
             if regime == MarketRegime.HIGH_VOLATILITY:
                 fused = self._get_fused_regime_data(symbol) if symbol else None
                 if fused and fused.get("regime_str", "") in self._EMERGENCY_REGIMES:
+                    if trend_emergency_allowance:
+                        # r115: 签字豁免戳（r112/r113）生效，与 L0 regime_gate 高风险政策对齐。
+                        # 只解除审计硬拒；仓位缩量、成本门、置信度门等其余维度不变。
+                        logger.info(
+                            f"r115: 紧急 regime ({fused['regime_str']}) 趋势签字放行 "
+                            f"{strategy_name} {symbol}"
+                        )
+                        return True, f"紧急 regime ({fused['regime_str']}) 趋势签字放行（r115）"
                     return False, f"紧急 regime ({fused['regime_str']}) 不放行趋势策略（fail-closed）"
             # SIDEWAYS/LOW_VOLATILITY 统一高置信度放行（阈值可配，默认 0.60 对齐 RegimeGate）
             if regime in (MarketRegime.SIDEWAYS, MarketRegime.LOW_VOLATILITY):

@@ -1,0 +1,16 @@
+=== r115 red proof（修复前，2026-12-05 00:55:01）===
+命令: .venv/Scripts/python.exe -m pytest tests/unit/test_r115_agent_signed_trend_allowance.py -q
+说明: 红灯采集时该测试文件名为 test_r114_agent_signed_trend_allowance.py（与既有 #495
+      轮次 r114 撞号后改名为 r115，内容未变）。生产树当时为「r112/r113 已入、r115 未入」。
+
+针对未修复代码的全部失败点:
+- TypeError: _check_regime_compatibility() got an unexpected keyword argument 'trend_emergency_allowance'
+- TypeError: _build_pre_filter_state() got an unexpected keyword argument 'trend_emergency_allowance'
+- AssertionError: audit_signal 未接收 regime_trend_allowance
+- AssertionError: 执行器未读取 order_data 的 regime_trend_allowance 戳
+
+结果: 9 failed, 1 passed
+唯一通过者为「无戳 → 紧急 regime 继续 fail-closed」基线用例——证明旧行为
+（硬拒）本身正确，红灯只指向缺失的签字豁免接线。
+
+修复后同一文件全绿（10 passed，见本次全量回归分块输出）。

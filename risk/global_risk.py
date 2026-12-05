@@ -133,6 +133,11 @@ class GlobalRiskControl:
             enabled=self._external_pnl_exclusion_enabled,
         )
         self._foreign_symbols_logged = set()
+        # r117（#500）：圈存跟单权益（smtSyncEq/spotCopyTradingEq，由 AccountManager
+        # 每 30s 从原始载荷解析）+ 引擎自己的权益峰值（阶梯/最大回撤判据用引擎口径）。
+        self._ringfenced_strategy_equity = 0.0
+        self._engine_peak_equity = 0.0
+        self._equity_monitor = None
 
         self._consecutive_losses = 0
         self._last_loss_time = None
@@ -201,6 +206,14 @@ class GlobalRiskControl:
         if hasattr(self._circuit_breakers, "set_account_manager"):
             self._circuit_breakers.set_account_manager(account_manager)
         logger.info("AccountManager injected into GlobalRiskControl as single equity benchmark")
+
+    def set_equity_monitor(self, equity_monitor):
+        """r117（#500）：注入 EquityMonitor——L0 自动触发的判据源。
+
+        圈存跟单权益从账户总权益中扣除后再喂监视器，跟单暴跌不再把
+        EMERGENCY→L0 反复武装；引擎自身回撤照旧触发（监管口径未放宽）。
+        """
+        self._equity_monitor = equity_monitor
 
     def set_breaker_linker(self, breaker_linker):
         """注入 CircuitBreakerLinker，统一熔断写路径（P1-⑥）。
@@ -334,6 +347,17 @@ class GlobalRiskControl:
             self._effective_peak = self._peak_equity
 
         self._equity_initialized = True
+        # r117（#500）：引擎口径峰值跨 boot 延续（写入点见 _export_risk_status）。
+        # 读不到就按 0 起步，首个 tick 以当时的引擎权益为锚，不制造假回撤。
+        try:
+            import json as _json
+            with open(RISK_STATUS_PATH, "r", encoding="utf-8") as f:
+                _prev = _json.load(f) or {}
+            _v = float(_prev.get("engine_peak_equity") or 0.0)
+            if math.isfinite(_v) and _v > 0:
+                self._engine_peak_equity = _v
+        except Exception:
+            pass
         logger.info(f"Initial equity: {self._initial_equity:.2f}, Peak equity: {self._peak_equity:.2f}, Effective: {self._effective_peak:.2f}")
         return True
 
@@ -686,6 +710,11 @@ class GlobalRiskControl:
             diag["error"] = str(e)
         diag["foreign_unrealized_pnl"] = round(
             getattr(self, "_foreign_unrealized_pnl", 0.0), 6)
+        # r117（#500）：圈存跟单权益（smtSyncEq）= 跟单盈亏的权威通道读数。
+        diag["ringfenced_equity"] = round(
+            getattr(self, "_ringfenced_strategy_equity", 0.0), 6)
+        diag["engine_peak_equity"] = round(
+            getattr(self, "_engine_peak_equity", 0.0), 6)
         try:
             reader = getattr(self, "_engine_book", None)
             diag["engine_book_symbols"] = sorted(reader.symbols() or []) \
@@ -710,6 +739,8 @@ class GlobalRiskControl:
                 "current_equity": self._current_equity,
                 "peak_equity": self._peak_equity,
                 "effective_peak": self._effective_peak,
+                # r117（#500）：引擎口径峰值（隔离开启时阶梯/最大回撤的实际分母）。
+                "engine_peak_equity": getattr(self, "_engine_peak_equity", 0.0),
                 "initial_capital": self.config.get("trading", {}).get("total_capital", 100),
                 "max_drawdown": self._max_drawdown,
                 "daily_max_loss": self._daily_max_loss,
@@ -832,15 +863,39 @@ class GlobalRiskControl:
             tracker = getattr(self, "_external_trade_tracker", None)
             if tracker is not None:
                 external_realized = tracker.external_realized_since_boot()
+        # r117（#500）：圈存跟单权益（smtSyncEq）——跟单盈亏的权威通道。
+        # 交易所把跟单策略权益按市价重估并圈存（frozenBal==smtSyncEq），它不进
+        # /trade/fills 也不出现在 /account/positions，#497 的 fills/book 归因
+        # 对此结构性失明（15:57 时亏 −1.09% 的现场）。读不到/为 0 ⇒ 0（旧行为）。
+        ringfenced = 0.0
+        if getattr(self, "_external_pnl_exclusion_enabled", False):
+            am = getattr(self, "_account_manager", None)
+            getter = getattr(am, "get_ringfenced_strategy_equity", None) if am is not None else None
+            if callable(getter):
+                try:
+                    ringfenced = max(0.0, float(getter() or 0.0))
+                except (TypeError, ValueError):
+                    ringfenced = 0.0
+        self._ringfenced_strategy_equity = ringfenced
+        total_adjustment = self._foreign_unrealized_pnl + ringfenced + external_realized
         engine_equity = engine_attributed_equity(
-            equity, self._foreign_unrealized_pnl, external_realized)
+            equity, self._foreign_unrealized_pnl + ringfenced, external_realized)
         # #497：断路器按同一口径看权益（drawdown 历史里不再混入跟单摆动）。
-        # 开关关闭时调整量恒为 0 —— 与旧行为完全一致。
+        # r117：圈存权益同样计入调整量。开关关闭时调整量恒为 0 —— 与旧行为完全一致。
         breakers = getattr(self, "_circuit_breakers", None)
         if breakers is not None:
             breakers.set_equity_adjustment(
-                (self._foreign_unrealized_pnl + external_realized)
+                total_adjustment
                 if getattr(self, "_external_pnl_exclusion_enabled", False) else 0.0)
+        # r117：EquityMonitor（EMERGENCY→L0 自动触发的判据源）同一口径。
+        em = getattr(self, "_equity_monitor", None)
+        push = getattr(em, "set_equity_adjustment", None) if em is not None else None
+        if callable(push):
+            try:
+                push(total_adjustment
+                     if getattr(self, "_external_pnl_exclusion_enabled", False) else 0.0)
+            except Exception as e:  # noqa: BLE001
+                logger.debug(f"EquityMonitor adjustment push failed: {e}")
 
         current_time = datetime.now()
         self._roll_period_baselines(engine_equity, current_time)
@@ -857,7 +912,15 @@ class GlobalRiskControl:
             self._effective_peak = equity
 
         # 回撤计算：从effective_peak计算（注入资金后不会误触发，亏损时正确反应）
-        drawdown = (self._effective_peak - equity) / self._effective_peak if self._effective_peak > 0 else 0
+        # r117（#500）：隔离开启时阶梯/最大回撤一律按引擎归属权益与引擎峰值判定——
+        # 否则 DB 里含跟单权益的裸峰值（727 vs 引擎 ~579）会让 TIER1 在引擎无亏时误触发减仓。
+        if getattr(self, "_external_pnl_exclusion_enabled", False):
+            if self._engine_peak_equity <= 0 or engine_equity > self._engine_peak_equity:
+                self._engine_peak_equity = max(self._engine_peak_equity, engine_equity)
+            drawdown = ((self._engine_peak_equity - engine_equity) / self._engine_peak_equity
+                        if self._engine_peak_equity > 0 else 0)
+        else:
+            drawdown = (self._effective_peak - equity) / self._effective_peak if self._effective_peak > 0 else 0
 
         # ============ 阶梯式风控：分级减仓 + 分级恢复 ============
         # 分级恢复阈值：回撤回落时逐步恢复仓位（每次恢复一级）

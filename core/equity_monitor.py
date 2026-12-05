@@ -148,6 +148,13 @@ class EquityMonitor:
         self._emergency_recovery_threshold: float = self._eq_cfg.get("emergency_recovery_pct", 0.05)  # 从低点恢复 5%
         self._emergency_low_watermark: float = 0.0
 
+        # ── r117（#500）：跟单/框架外权益调整量（GlobalRiskControl 每周期推送）──
+        # feed 内部一律按「账户权益 − 调整量」计算（峰值/回撤/EMERGENCY/里程碑）；
+        # 调整量从 0 变为非 0（或归零）时重锚一次基准——口径切换不是撤资/暴跌。
+        # 日常随行情的调整量变化由 totalEq 同向抵消，无需重锚（有效权益本身是平滑的）。
+        self._equity_adjustment: float = 0.0
+        self._adjustment_boot_pending: bool = False
+
         # ── 分级回撤护栏（在 EMERGENCY 冻结前渐进降风险，避免回撤一次性累积到硬冻结）──
         tg_cfg = self._eq_cfg.get("tiered_drawdown_guard", {}) or {}
         self._tiered_guard_enabled = bool(tg_cfg.get("enabled", False))
@@ -273,6 +280,22 @@ class EquityMonitor:
     # 核心：数据喂入 + 事件检测
     # ═══════════════════════════════════════════════════════════════
 
+    def set_equity_adjustment(self, adjustment: float) -> None:
+        """r117（#500）：推送跟单/框架外权益调整量（≥0，USDT）。
+
+        只影响本监视器的内部判据（峰值/回撤/EMERGENCY/里程碑），不改变任何
+        交易权限的直接开关；调用方（GlobalRiskControl）已按同一口径隔离
+        时亏/日亏与熔断。0→非 0 / 非 0→0 的口径切换会在下一次 feed 重锚基准。
+        """
+        try:
+            adj = max(0.0, float(adjustment or 0.0))
+        except (TypeError, ValueError):
+            adj = 0.0
+        was_active = float(getattr(self, "_equity_adjustment", 0.0) or 0.0) > 0.0
+        self._equity_adjustment = adj
+        if was_active != (adj > 0.0):
+            self._adjustment_boot_pending = True
+
     def feed(self, equity: float, available: float = 0.0,
              margin: float = 0.0, upl: float = 0.0,
              external_flow: float = 0.0) -> Optional[EquityEvent]:
@@ -288,6 +311,15 @@ class EquityMonitor:
         """
         if equity <= 0:
             return None
+
+        # r117（#500）：按引擎归属口径喂入（账户权益 − 圈存/框架外调整量）。
+        equity = max(0.0, float(equity) - float(getattr(self, "_equity_adjustment", 0.0) or 0.0))
+        if equity <= 0:
+            return None
+        if getattr(self, "_adjustment_boot_pending", False):
+            # 口径切换（首次生效/归零）：重锚基准，不把 88 USDT 的圈存差算成回撤/撤资。
+            self._reset_baseline(equity, "equity_adjustment_switch")
+            self._adjustment_boot_pending = False
 
         if self._profit_reserve_enabled and self._profit_reserve_baseline <= 0:
             self._profit_reserve_baseline = equity

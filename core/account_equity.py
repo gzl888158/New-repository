@@ -17,6 +17,11 @@ class EquityBreakdown:
     available_balance: float
     used_margin: float
     unrealized_pnl: float
+    # r117（#500）：交易所侧圈存（ring-fenced）的跟单/策略权益合计。
+    # 现场（2026-12-05 16:00）：totalEq 恒等于 cashBal(577.46) + frozenBal(≈89)，
+    # 而 frozenBal 恒等于 smtSyncEq——跟单策略的权益在交易所内部圈存、按市价重估，
+    # 不进 /trade/fills（本键为 0 时退回 #497 的 fills/book 归因路径）。
+    ringfenced_equity: float = 0.0
 
 
 def _to_float(value: Any) -> float:
@@ -35,10 +40,15 @@ def parse_equity_breakdown(raw_data: Dict[str, Any]) -> EquityBreakdown:
     available_balance = 0.0
     used_margin = 0.0
     unrealized_pnl = 0.0
+    ringfenced_equity = 0.0
 
     for detail in (raw_data or {}).get("details") or []:
         if not isinstance(detail, dict):
             continue
+        # r117（#500）：跟单/策略圈存权益按币种行累加（smtSyncEq 合约跟单、
+        # spotCopyTradingEq 现货跟单）。无此键 ⇒ 0，行为与旧版逐字节一致。
+        ringfenced_equity += _to_float(detail.get("smtSyncEq"))
+        ringfenced_equity += _to_float(detail.get("spotCopyTradingEq"))
         if detail.get("ccy") != "USDT":
             spot_eq = _to_float(detail.get("eqUsd"))
             if spot_eq > 0:
@@ -76,4 +86,5 @@ def parse_equity_breakdown(raw_data: Dict[str, Any]) -> EquityBreakdown:
         available_balance=available_balance,
         used_margin=max(0.0, used_margin),
         unrealized_pnl=unrealized_pnl,
+        ringfenced_equity=max(0.0, ringfenced_equity),
     )

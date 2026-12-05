@@ -21,6 +21,8 @@ class AccountManager:
         # #486：config 里的 total_capital 只是**种子**，不是账户读数。首次真实同步成功前，
         # 风控不得用它与磁盘恢复的回撤峰值相减（18:15:05 假回撤 71.8% → 真实平仓现场）。
         self._equity_verified = False
+        # r117（#500）：圈存跟单权益，未知时为 0（不隔离，与旧行为一致）。
+        self._ringfenced_strategy_equity = 0.0
         self._trading_capital_ratio = config["trading"]["trading_capital_ratio"]
         self._max_total_leverage = config["trading"]["max_total_leverage"]
 
@@ -107,6 +109,14 @@ class AccountManager:
             if account_info:
                 account = self.okx_client._parse_account_info(account_info)
                 self._spot_holdings = self._extract_spot_holdings(account_info)
+                # r117（#500）：跟单/策略圈存权益（smtSyncEq/spotCopyTradingEq）。
+                # 只认原始载荷；载荷缺失时保留上一次读数（0 = 未知，按旧行为不隔离）。
+                try:
+                    from core.account_equity import parse_equity_breakdown
+                    self._ringfenced_strategy_equity = float(
+                        parse_equity_breakdown(account_info).ringfenced_equity)
+                except Exception as e:
+                    logger.debug(f"ringfenced equity parse failed: {e}")
 
             positions = await self.okx_client.get_positions_async()
             if not positions:
@@ -485,6 +495,15 @@ class AccountManager:
     def is_equity_verified(self) -> bool:
         """#486：权益是否已由真实账户读数确认；False = 仍是 config 种子，风控不得据此处置。"""
         return bool(getattr(self, "_equity_verified", False))
+
+    def get_ringfenced_strategy_equity(self) -> float:
+        """r117（#500）：交易所侧圈存的跟单/策略权益（smtSyncEq+spotCopyTradingEq）。
+
+        这是跟单盈亏的唯一权威通道：圈存权益按市价重估、不进 /trade/fills，
+        也不出现在 /account/positions——frozenBal==smtSyncEq 现场见
+        core.account_equity 模块注释。读不到（0）⇒ 调用方退回旧口径（fail-safe）。
+        """
+        return float(getattr(self, "_ringfenced_strategy_equity", 0.0) or 0.0)
 
     def get_open_position_count(self) -> int:
         """当前未平仓持仓数量（专一分配「单持仓」门控依据）。"""

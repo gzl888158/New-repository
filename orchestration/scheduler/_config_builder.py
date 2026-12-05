@@ -335,6 +335,9 @@ class ConfigBuilderMixin:
         self.strategy_risk = StrategyRiskControl(self.config, self.account_manager)
         self.global_risk = GlobalRiskControl(self.config, self.redis_cache, self.okx_client, alert_manager=self.alert_manager)
         self.global_risk.set_account_manager(self.account_manager)  # P1-⑤：单一权益基准源
+        # r117d（#503）：账户 tick 内的引擎归属计算与风控共用同一本持仓台账
+        # （EngineBookReader，30s TTL）——foreign_upl/raw/ring 必须同段同源。
+        self.account_manager.set_engine_book_provider(self.global_risk.engine_book_symbols)
         # r117（#500）：EquityMonitor 与风控同一权益口径（圈存跟单权益扣除后判定），
         # 否则跟单暴跌仍会把 EMERGENCY→L0 自动武装（15:37 现场）。
         self.global_risk.set_equity_monitor(self.equity_monitor)

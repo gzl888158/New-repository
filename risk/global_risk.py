@@ -16,7 +16,11 @@ from kernel.external_trade_flow import (
     is_foreign_position,
 )
 from kernel.models import Position, Signal
-from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
+from kernel.manual_override_scope import (
+    is_protected_symbol,
+    protected_symbols,
+    set_protected_symbols,
+)
 from kernel.order_ownership import build_own_clordid
 # #354：暂停所有权与解除资格是行为契约，字符串与谓词只允许一把尺子（utils 不反向依赖 risk）。
 from utils.pause_ownership import (  # noqa: E402
@@ -137,6 +141,9 @@ class GlobalRiskControl:
         # 每 30s 从原始载荷解析）+ 引擎自己的权益峰值（阶梯/最大回撤判据用引擎口径）。
         self._ringfenced_strategy_equity = 0.0
         self._engine_peak_equity = 0.0
+        # r117d（#503）：本 tick 实际采用的引擎权益与 foreign 来源（诊断/导出用）。
+        self._engine_equity = 0.0
+        self._foreign_upl_source = "position_loop"
         self._equity_monitor = None
 
         self._consecutive_losses = 0
@@ -215,6 +222,20 @@ class GlobalRiskControl:
         """
         self._equity_monitor = equity_monitor
 
+    def engine_book_symbols(self):
+        """r117d（#503）：引擎持仓台账品种集（供 AccountManager 同段归属计算）。
+
+        与 `_check_position_risk` 用的是同一个 EngineBookReader（30s TTL），
+        保证账户 tick 与 5s 持仓环看到的是同一本台账。
+        """
+        reader = getattr(self, "_engine_book", None)
+        if reader is None:
+            return None
+        try:
+            return reader.symbols()
+        except Exception:  # noqa: BLE001
+            return None
+
     def set_breaker_linker(self, breaker_linker):
         """注入 CircuitBreakerLinker，统一熔断写路径（P1-⑥）。
 
@@ -236,6 +257,27 @@ class GlobalRiskControl:
         而不是加在各调用分支——新增调用点不可能"忘记"检查。
         """
         return is_protected_symbol(symbol, "全局风控减仓/平仓")
+
+    def _is_foreign_symbol(self, symbol: str) -> bool:
+        """r117d（#503）：该品种只由框架外（跟单）持仓持有时为 True。
+
+        判据与 #497 权益归属同源：引擎台账（r117d 起含策略归属过滤）里没有它，
+        且不在手动白名单里。台账不可读 ⇒ False（fail-safe：不新增跳过类别，
+        维持旧行为）。18:06:06 risk_l3 对跟单 ETH 市价减仓（−1.85 USDT）
+        就是缺这道守卫：台账把跟单仓收编成「引擎自己的仓」。
+        """
+        if symbol in protected_symbols():
+            return False  # 白名单路径由 _is_manual_override 负责回执
+        # 归属隔离关闭时台账不具权威性（#497 开关语义）：维持旧行为，不新增跳过类别。
+        if not getattr(self, "_external_pnl_exclusion_enabled", False):
+            return False
+        reader = getattr(self, "_engine_book", None)
+        if reader is None:
+            return False
+        book = reader.symbols()
+        if book is None:
+            return False
+        return is_foreign_position(symbol, book)
 
     def _disposition(self, action: str, position: Position, verdict: str,
                      ratio: float | None = None) -> str:
@@ -710,6 +752,10 @@ class GlobalRiskControl:
             diag["error"] = str(e)
         diag["foreign_unrealized_pnl"] = round(
             getattr(self, "_foreign_unrealized_pnl", 0.0), 6)
+        # r117d（#503）：本 tick 实际采用的引擎权益与 foreign 来源。
+        # account_tick = 30s 同段快照（r117d 主口径）；position_loop = 5s 环回退口径。
+        diag["engine_equity"] = round(getattr(self, "_engine_equity", 0.0), 6)
+        diag["foreign_upl_source"] = getattr(self, "_foreign_upl_source", "position_loop")
         # r117（#500）：圈存跟单权益（smtSyncEq）= 跟单盈亏的权威通道读数。
         diag["ringfenced_equity"] = round(
             getattr(self, "_ringfenced_strategy_equity", 0.0), 6)
@@ -741,6 +787,8 @@ class GlobalRiskControl:
                 "effective_peak": self._effective_peak,
                 # r117（#500）：引擎口径峰值（隔离开启时阶梯/最大回撤的实际分母）。
                 "engine_peak_equity": getattr(self, "_engine_peak_equity", 0.0),
+                # r117d（#503）：本 tick 采用的引擎权益（跨源核对用）。
+                "engine_equity": getattr(self, "_engine_equity", 0.0),
                 "initial_capital": self.config.get("trading", {}).get("total_capital", 100),
                 "max_drawdown": self._max_drawdown,
                 "daily_max_loss": self._daily_max_loss,
@@ -867,7 +915,15 @@ class GlobalRiskControl:
         # 交易所把跟单策略权益按市价重估并圈存（frozenBal==smtSyncEq），它不进
         # /trade/fills 也不出现在 /account/positions，#497 的 fills/book 归因
         # 对此结构性失明（15:57 时亏 −1.09% 的现场）。读不到/为 0 ⇒ 0（旧行为）。
+        #
+        # r117d（#503）：优先用 AccountManager 同一 30s 同步段的快照——
+        #   am_engine = raw − ring − foreign_upl（三项同段写，无跨 tick 混搭）。
+        # 旧口径（5s 持仓环的 foreign + 30s 的 raw/ring）在跟单快速重估时会
+        # 拼出幻影：18:06–18:11 实测 engine 577→545（−32 USDT）随后回升，
+        # 期间 1% 时亏门与 rapid_drawdown 被幻影击穿。快照不可用 ⇒ 回退旧口径。
         ringfenced = 0.0
+        am_engine_equity = 0.0
+        account_tick_foreign = None
         if getattr(self, "_external_pnl_exclusion_enabled", False):
             am = getattr(self, "_account_manager", None)
             getter = getattr(am, "get_ringfenced_strategy_equity", None) if am is not None else None
@@ -876,10 +932,41 @@ class GlobalRiskControl:
                     ringfenced = max(0.0, float(getter() or 0.0))
                 except (TypeError, ValueError):
                     ringfenced = 0.0
+            engine_getter = getattr(am, "get_engine_equity", None) if am is not None else None
+            if callable(engine_getter):
+                try:
+                    _am_engine = float(engine_getter() or 0.0)
+                except (TypeError, ValueError):
+                    _am_engine = 0.0
+                # 0 = 首次同步前/账户读取失败 ⇒ 回退旧口径（fail-safe 不变）
+                if _am_engine > 0:
+                    am_engine_equity = _am_engine
+            foreign_getter = getattr(am, "get_foreign_unrealized_pnl", None) if am is not None else None
+            if am_engine_equity > 0 and callable(foreign_getter):
+                try:
+                    _tick_foreign = foreign_getter()
+                    if _tick_foreign is not None:
+                        account_tick_foreign = float(_tick_foreign)
+                except (TypeError, ValueError):
+                    account_tick_foreign = None
         self._ringfenced_strategy_equity = ringfenced
-        total_adjustment = self._foreign_unrealized_pnl + ringfenced + external_realized
-        engine_equity = engine_attributed_equity(
-            equity, self._foreign_unrealized_pnl + ringfenced, external_realized)
+        if am_engine_equity > 0:
+            # 引擎口径：am 快照 − 本 boot 框架外已实现。调整量 = raw − am_engine + ext，
+            # 使断路器/监视器在 raw 基准上落到同一引擎口径（含已实现项）。
+            equity_foreign_upl = (account_tick_foreign
+                                  if account_tick_foreign is not None
+                                  else self._foreign_unrealized_pnl)
+            self._foreign_unrealized_pnl = equity_foreign_upl
+            self._foreign_upl_source = "account_tick"
+            total_adjustment = (equity - am_engine_equity) + external_realized
+            engine_equity = max(0.0, am_engine_equity - external_realized)
+        else:
+            equity_foreign_upl = self._foreign_unrealized_pnl
+            self._foreign_upl_source = "position_loop"
+            total_adjustment = equity_foreign_upl + ringfenced + external_realized
+            engine_equity = engine_attributed_equity(
+                equity, equity_foreign_upl + ringfenced, external_realized)
+        self._engine_equity = engine_equity
         # #497：断路器按同一口径看权益（drawdown 历史里不再混入跟单摆动）。
         # r117：圈存权益同样计入调整量。开关关闭时调整量恒为 0 —— 与旧行为完全一致。
         breakers = getattr(self, "_circuit_breakers", None)
@@ -888,12 +975,17 @@ class GlobalRiskControl:
                 total_adjustment
                 if getattr(self, "_external_pnl_exclusion_enabled", False) else 0.0)
         # r117：EquityMonitor（EMERGENCY→L0 自动触发的判据源）同一口径。
+        # r117d：engine 模式下 AccountManager 直接喂引擎口径，这里推 0 ——
+        # 两处都减会双重扣减（monitor 的 feed 内部还会减 _equity_adjustment）。
         em = getattr(self, "_equity_monitor", None)
         push = getattr(em, "set_equity_adjustment", None) if em is not None else None
         if callable(push):
             try:
-                push(total_adjustment
-                     if getattr(self, "_external_pnl_exclusion_enabled", False) else 0.0)
+                if am_engine_equity > 0:
+                    push(0.0)
+                else:
+                    push(total_adjustment
+                         if getattr(self, "_external_pnl_exclusion_enabled", False) else 0.0)
             except Exception as e:  # noqa: BLE001
                 logger.debug(f"EquityMonitor adjustment push failed: {e}")
 
@@ -1372,6 +1464,8 @@ class GlobalRiskControl:
             return self._disposition("close", position, "skipped:zero_quantity", ratio=ratio)
         if self._is_manual_override(position.symbol):
             return self._disposition("close", position, "skipped:manual_override", ratio=ratio)
+        if self._is_foreign_symbol(position.symbol):
+            return self._disposition("close", position, "skipped:foreign_position", ratio=ratio)
         # #202: position.quantity 是交易所「张数」，而下单入口（executor 信号与 place_order）
         # 一律要「币数」。直接喂张数时：executor 侧会被平仓裁剪夹成全平（ratio 语义消失），
         # 回退侧则超量拒单。换算只在 ctVal 已知时改变数值，缺失时 parse_face_value 退化为 1。
@@ -1449,6 +1543,9 @@ class GlobalRiskControl:
         """
         if self._is_manual_override(position.symbol):
             self._disposition("reduce", position, "skipped:manual_override", ratio=ratio)
+            return False
+        if self._is_foreign_symbol(position.symbol):
+            self._disposition("reduce", position, "skipped:foreign_position", ratio=ratio)
             return False
         side = "sell" if position.side == "long" else "buy"
         pos_contracts = abs(float(position.quantity))

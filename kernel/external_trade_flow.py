@@ -10,7 +10,9 @@
 - clOrdId 以 okxqt 开头 ⇒ 引擎（#190 归属前缀，kernel/order_ownership.py）。
 - 品种在引擎自己的持仓台账（data/position_state.json）里 ⇒ 引擎
   （引擎条件单触发后的成交 clOrdId 是空串，归属只能靠台账兜底；
-  core/conditional_order_manager.py:492 已注明该事实）。
+  core/conditional_order_manager.py:492 已注明该事实）。r117d 起台账条目
+  必须带策略归属才算数：strategy_name 为空/sync/unknown/manual_override
+  的条目是同步收编的外部仓残影，不计入（#503）。
 - 台账不可读 ⇒ 一律按引擎处理（fail-safe：不隔离，维持旧行为）。
 - 其余 ⇒ 外部（跟单）。
 
@@ -96,11 +98,22 @@ def engine_attributed_equity(raw_equity: float,
             - float(external_realized_since_boot))
 
 
+# r117d（#503）：没有策略归属的台账条目不算引擎仓。position_manager 的
+# sync_from_exchange 会把交易所全量持仓同步进 data/position_state.json，
+# 空 strategy_name 的条目实际是跟单/外部仓被「收编」后的残影（12-05
+# ETH-USDT-SWAP short strategy_name='' 即跟单仓）。若把它算进引擎台账，
+# is_foreign_position/classify_fill 会把外部仓当引擎自己人 ⇒ 风控对它
+# 出手。'manual_override' 同义：白名单保护仓，绝不由归属判据放行。
+NON_ENGINE_STRATEGIES = frozenset({"", "sync", "unknown", "manual_override"})
+
+
 class EngineBookReader:
     """读引擎持仓台账（core/position_manager.py::_save_state 写出的 JSON）。
 
     - 只取 status != 'closed' 的持仓品种（closed 的会在 PositionManager 里被
       弹出，但文件里可能短暂残留）。
+    - r117d：strategy_name 落在 NON_ENGINE_STRATEGIES 的条目跳过——它们没有
+      策略归属，是同步收编的外部仓，不是引擎自己的仓。
     - 任何读取/解析失败 ⇒ 返回 None（调用方按 fail-safe 处理），并缓存失败
       ttl 秒，避免 5s 循环反复打盘。
     """
@@ -122,6 +135,9 @@ class EngineBookReader:
             for pos in (state.get("positions") or {}).values():
                 status = str((pos or {}).get("status") or "").lower()
                 if status == "closed":
+                    continue
+                strategy = str((pos or {}).get("strategy_name") or "").strip().lower()
+                if strategy in NON_ENGINE_STRATEGIES:
                     continue
                 sym = (pos or {}).get("symbol")
                 if sym:

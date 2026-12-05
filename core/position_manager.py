@@ -46,6 +46,7 @@ from loguru import logger
 
 from core.account_equity import parse_equity_breakdown
 from core.position_caliber import comparable_margin_ratio, position_notional
+from kernel.external_trade_flow import NON_ENGINE_STRATEGIES
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 from kernel.order_ownership import build_own_clordid
 from utils.helpers import resolve_data_dir
@@ -1065,6 +1066,15 @@ class PositionManager:
                 continue
             if is_protected_symbol(p.symbol, "回撤逐档减仓"):
                 guard_skip_receipt(p.symbol, "回撤逐档减仓")
+                continue
+            # r117d（#503）：无策略归属的持仓是 sync_from_exchange 收编的外部仓
+            # （空/sync/unknown/manual_override）。18:05:10 跟单重新开 ETH，白名单
+            # 重保护滞后 32s，本循环（当时 peak 按裸权益记）对跟单仓市价减仓
+            # 25.06 张（−1.85 USDT）——归属不明就不是引擎的仓，绝不砍。
+            if str(p.strategy_name or "").strip().lower() in NON_ENGINE_STRATEGIES:
+                logger.warning(
+                    f"[#503] 回撤减仓跳过无策略归属持仓 {p.symbol} "
+                    f"(strategy_name={p.strategy_name!r})")
                 continue
             _filtered_positions.append((k, p))
         sorted_positions = sorted(

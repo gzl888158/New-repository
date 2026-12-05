@@ -159,8 +159,13 @@ def test_tracker_disabled_does_nothing():
 def test_engine_book_reader_parses_open_symbols_and_failsafe(tmp_path):
     p = tmp_path / "position_state.json"
     p.write_text(json.dumps({"positions": {
-        "BTC-USDT-SWAP_long": {"symbol": "BTC-USDT-SWAP", "status": "open"},
-        "ETH-USDT-SWAP_short": {"symbol": "ETH-USDT-SWAP", "status": "closed"},
+        "BTC-USDT-SWAP_long": {"symbol": "BTC-USDT-SWAP", "status": "open",
+                               "strategy_name": "grid"},
+        "ETH-USDT-SWAP_short": {"symbol": "ETH-USDT-SWAP", "status": "closed",
+                                "strategy_name": "trend"},
+        # r117d（#503）：sync_from_exchange 收编的外部仓（无策略归属）不算引擎台账
+        "XRP-USDT-SWAP_short": {"symbol": "XRP-USDT-SWAP", "status": "active",
+                                "strategy_name": ""},
     }}), encoding="utf-8")
     r = EngineBookReader(str(p), ttl=0.0)
     assert r.symbols() == {"BTC-USDT-SWAP"}

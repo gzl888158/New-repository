@@ -5,8 +5,13 @@ from typing import Dict, Any, Optional
 from loguru import logger
 
 from kernel.external_flow import ExternalTransferTracker
+from kernel.external_trade_flow import is_foreign_position
 from utils.helpers import safe_float
-from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
+from kernel.manual_override_scope import (
+    guard_skip_receipt,
+    is_protected_symbol,
+    protected_symbols,
+)
 from kernel.order_ownership import build_own_clordid
 
 
@@ -23,6 +28,13 @@ class AccountManager:
         self._equity_verified = False
         # r117（#500）：圈存跟单权益，未知时为 0（不隔离，与旧行为一致）。
         self._ringfenced_strategy_equity = 0.0
+        # r117d（#503）：引擎归属权益的账户级快照。foreign_upl 与 raw/ring 在同一个
+        # 30s 同步段内算出——绝不让 5s 持仓环的 foreign 和 30s 的 raw 混搭，
+        # 那是 18:06–18:11 幻影 10~30 USDT（engine 577→545）的来源。
+        self._engine_book_provider = None
+        self._foreign_unrealized_pnl = 0.0
+        self._engine_equity = 0.0
+        self._equity_tick = 0
         self._trading_capital_ratio = config["trading"]["trading_capital_ratio"]
         self._max_total_leverage = config["trading"]["max_total_leverage"]
 
@@ -122,9 +134,11 @@ class AccountManager:
             self._total_margin_used = account.used_margin
 
             # 用真实账户权益同步资金基准（#491：只认原始载荷 totalEq>0 的真读数，种子不许升格 verified）
+            equity_write_ok = False
             if account.total_equity > 0 and safe_float((account_info or {}).get("totalEq")) > 0:
                 self._total_capital = float(account.total_equity)
                 self._equity_verified = True
+                equity_write_ok = True
 
             # r117（#500/r117c）：跟单/策略圈存权益（smtSyncEq/spotCopyTradingEq）。
             # ⚠ 必须与 `_total_capital` 写点同处一个同步段（中间不得有 await）：
@@ -147,9 +161,17 @@ class AccountManager:
             self._symbol_unrealized_pnl = {}
             open_count = 0
 
+            # r117d（#503）：foreign_upl 与 raw/ring 同一同步段计算。
+            book = self.get_engine_book_symbols()
+            protected = protected_symbols()
+            foreign_upl = 0.0
+
             for pos_data in positions:
                 position = self.okx_client._parse_position(pos_data)
                 if position:
+                    if (is_foreign_position(position.symbol, book)
+                            or position.symbol in protected):
+                        foreign_upl += float(position.unrealized_pnl)
                     if abs(float(position.quantity)) > 0:
                         open_count += 1
                     strategy = self._infer_strategy_from_symbol(position.symbol)
@@ -173,6 +195,16 @@ class AccountManager:
             self._open_position_count = open_count
             self._net_exposure = abs(self._long_exposure - self._short_exposure)
 
+            # r117d（#503）：引擎归属权益快照与 raw/ring 同段提交（无 await）。
+            # 5s 持仓环的 foreign 只做诊断与回退，不再混入本快照的算术。
+            if equity_write_ok:
+                self._foreign_unrealized_pnl = foreign_upl
+                self._engine_equity = max(
+                    0.0,
+                    self._total_capital - self._ringfenced_strategy_equity - foreign_upl,
+                )
+                self._equity_tick += 1
+
             trading_capital = self._total_capital * self._trading_capital_ratio
             for strategy, allocation in self._strategy_allocations.items():
                 allocated = trading_capital * allocation
@@ -191,16 +223,29 @@ class AccountManager:
             # ── 喂入 EquityMonitor：企业级资金变动自适应检测（#491：种子不许喂，12:10:53 假提现即此来）──
             if self.equity_monitor is not None and account.total_equity > 0 and safe_float((account_info or {}).get("totalEq")) > 0:
                 flow = self._external_flow_tracker.consume_equity_delta()
+                engine_feed = self.get_engine_equity() if equity_write_ok else 0.0
+                if engine_feed > 0:
+                    # r117d：监视器直接吃引擎口径，自身不再做外部减法（旧调整量退役）。
+                    # 与 GlobalRisk 的 push(0) 保持同一裁决：engine 模式调整量恒为 0。
+                    try:
+                        self.equity_monitor.set_equity_adjustment(0.0)
+                    except Exception as e:
+                        logger.debug(f"equity monitor adjustment reset failed: {e}")
+                    feed_equity = engine_feed
+                    feed_upl = account.unrealized_pnl - self.get_foreign_unrealized_pnl()
+                else:
+                    feed_equity = account.total_equity
+                    feed_upl = account.unrealized_pnl
                 event = self.equity_monitor.feed(
-                    equity=account.total_equity,
+                    equity=feed_equity,
                     available=account.available_balance if hasattr(account, 'available_balance') else 0.0,
                     margin=account.used_margin,
-                    upl=account.unrealized_pnl,
+                    upl=feed_upl,
                     external_flow=flow,
                 )
                 if event:
                     logger.info(f"EquityMonitor event: {event.event_type.value} "
-                                f"(equity={account.total_equity:.2f}, change={event.change_pct:.2%})")
+                                f"(equity={feed_equity:.2f}, change={event.change_pct:.2%})")
 
             logger.debug(f"Account updated: margin={self._total_margin_used:.2f}, PnL={self._total_unrealized_pnl:.2f}, "
                         f"leverage={self._current_total_leverage:.2f}x, net_exposure={self._net_exposure:.2f}")
@@ -510,6 +555,38 @@ class AccountManager:
         core.account_equity 模块注释。读不到（0）⇒ 调用方退回旧口径（fail-safe）。
         """
         return float(getattr(self, "_ringfenced_strategy_equity", 0.0) or 0.0)
+
+    def set_engine_book_provider(self, provider) -> None:
+        """r117d：注入引擎持仓台账读取器（GlobalRisk.engine_book_symbols，带 TTL）。
+
+        台账判据与风险环共用同一份数据源（kernel.manual_override_scope /
+        external_trade_flow），避免两处各读一盘产生口径分裂。
+        """
+        self._engine_book_provider = provider
+
+    def get_engine_book_symbols(self):
+        provider = getattr(self, "_engine_book_provider", None)
+        if not callable(provider):
+            return None
+        try:
+            return provider()
+        except Exception:
+            return None
+
+    def get_foreign_unrealized_pnl(self) -> float:
+        """r117d：最近一次账户 tick 内计算的框架外未实现盈亏（同一快照段）。"""
+        return float(getattr(self, "_foreign_unrealized_pnl", 0.0) or 0.0)
+
+    def get_engine_equity(self) -> float:
+        """r117d：引擎归属权益（raw − ring − foreign_upl，30s 同段快照）。
+
+        0 = 尚无有效快照（首次 tick 前/账户读取失败），调用方回退旧口径。
+        """
+        return float(getattr(self, "_engine_equity", 0.0) or 0.0)
+
+    def get_equity_tick(self) -> int:
+        """r117d：权益快照序号（每次 raw/ring/foreign 同段提交 +1），供跨源校验。"""
+        return int(getattr(self, "_equity_tick", 0) or 0)
 
     def get_open_position_count(self) -> int:
         """当前未平仓持仓数量（专一分配「单持仓」门控依据）。"""

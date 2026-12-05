@@ -309,6 +309,36 @@ def _journals(tmp_dir: str) -> list:
         return []
 
 
+def _pid_alive_windows(pid: int) -> bool:
+    """Windows 判活：只 OpenProcess 查退出码，绝不投递信号。
+
+    #487（2026-12-04 实证）：原实现用 `os.kill(pid, 0)` 当作 POSIX 式存在性检查，
+    这在 Windows 上不成立——CPython 对 sig=0 没有 null-signal 语义（旧版本直接
+    `TerminateProcess(handle, 0)`＝以退出码 0 静默杀死目标；3.12 虽改为查句柄，
+    但对已回收 pid 会抛 WinError 87 并以"双异常"形态把异常状态泄漏给下一个
+    `dict.get`，导致整场会话所有 fixture setup error）。今天一整轮的"外部杀手"
+    悬案（pytest 进程 rc=0、输出截断、无 traceback）就是它：任何新 pytest 会话
+    启动时的 `_guard_start` 都会对孤儿 journal 里的 pid 逐个判活。
+    现在改为 OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + GetExitCodeProcess，
+    拿不到句柄＝进程不存在（或无权限，本就不该动它的镜像）⇒ 判死。
+    """
+    import ctypes
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    STILL_ACTIVE = 259
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        if not kernel32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code)):
+            return False
+        return code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
 def _pid_alive(pid) -> bool:
     """日志属主进程是否还活着（还活着就不是孤儿日志，绝不能动它正在用的镜像）。"""
     try:
@@ -319,15 +349,15 @@ def _pid_alive(pid) -> bool:
         return False
     if pid == os.getpid():
         return True
+    if os.name == "nt":
+        return _pid_alive_windows(pid)
     try:
-        os.kill(pid, 0)  # Windows 上 signal 0 只做存在性检查，不会真杀进程
+        os.kill(pid, 0)  # POSIX：signal 0 是纯存在性检查
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
     except (OSError, SystemError):
-        # WinError 87 / "OSError returned a result with an exception set"：pid 已回收
-        # 或非法（CPython 在 Windows 对 signal 0 的已知双异常形态），视为不存活。
         return False
     return True
 

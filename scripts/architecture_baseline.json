@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-11-26T14:25:32",
+  "generated_at": "2026-12-04T16:15:53",
   "cycles": [
     "core <-> dashboard"
   ],
@@ -84,6 +84,7 @@
     "kernel": [],
     "live": [
       "core",
+      "monitoring",
       "orchestration",
       "utils"
     ],
@@ -228,6 +229,7 @@
       "dashboard",
       "eval",
       "execution",
+      "live",
       "orchestration",
       "risk"
     ],

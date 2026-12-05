@@ -202,6 +202,30 @@ def test_authorization_key_set_is_declared_once():
     assert "def verify_disable_block(" in text and text.count("def verify_disable_block(") == 1
 
 
+def _readonly_exemption_holds(rel: str) -> bool:
+    """文件级谓词把「只读 L0 判据 ＋ 用 atomic_write_json 写自有产物」的文件误归入写侧。
+
+    对登记豁免的文件，用 AST 证明 `kill_switch_state.json` 字面量只作为
+    `_read_live_json(...)` 的参数出现（即只读），否则豁免不成立、门禁照红。
+    """
+    import ast as _ast
+    path = os.path.join(ROOT, rel.replace("/", os.sep))
+    with open(path, encoding="utf-8") as f:
+        tree = _ast.parse(f.read())
+    mentioned_in_read_call = False
+    for node in _ast.walk(tree):
+        if not isinstance(node, _ast.Call):
+            continue
+        args = list(node.args) + [kw.value for kw in node.keywords]
+        for arg in args:
+            if isinstance(arg, _ast.Constant) and arg.value == "kill_switch_state.json":
+                fn = node.func
+                if not (isinstance(fn, _ast.Attribute) and fn.attr == "_read_live_json"):
+                    return False
+                mentioned_in_read_call = True
+    return mentioned_in_read_call
+
+
 def test_only_the_kill_switch_class_writes_the_state_file():
     """写 L0 状态文件的站点是封闭集（谓词＝同文件里同时出现状态文件名与 `atomic_write_json`）。
 
@@ -219,6 +243,20 @@ def test_only_the_kill_switch_class_writes_the_state_file():
         with open(os.path.join(ROOT, rel.replace("/", os.sep)), encoding="utf-8") as f:
             src = f.read()
         (writers if "atomic_write_json" in src else readers).append(rel)
+    # 第 115 轮登记（qbot 纸面引擎，commit 86cd3b2/24aaf5b）：`qbot/supervisor.py` 以
+    # `_read_live_json("kill_switch_state.json")` 只读 L0 判据做护栏检查，同文件 import
+    # `atomic_write_json` 仅用于写 qbot 自有巡检产物（supervisor.py:249/307 的
+    # `_live_state_path`/`_live_status_path`）。文件级谓词将其误归写侧；豁免以 AST 谓词
+    # 为条件（字面量必须只出现在 `_read_live_json` 调用参数中），不成立即红。
+    registered_readonly = {
+        "qbot/supervisor.py": "只读 L0 判据；atomic_write_json 仅写 qbot 自有产物（AST 为证）",
+    }
+    for rel in list(writers):
+        if rel in registered_readonly:
+            assert _readonly_exemption_holds(rel), (
+                f"{rel} 登记为只读豁免，但 AST 谓词不成立（理由：{registered_readonly[rel]}）"
+            )
+            writers.remove(rel)
     assert writers == ["core/kill_switch.py"], f"多了一个写 L0 状态文件的站点：{writers}"
     # 第 86 轮登记：`dashboard/authorization_routes.py` 是**只读**新增站点（授权窗口的 GET 要
     # 读 arm_class 判「风险在位」），它 import `_read_kill_switch_state` 因而命中关键词。

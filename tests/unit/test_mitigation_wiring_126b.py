@@ -90,12 +90,14 @@ class FakeGlobalRisk:
 
 
 def _pos(symbol="ETH-USDT-SWAP", side="short", quantity=1.0, mark=3000.0,
-         leverage=3.0, notional_usd=0.0):
+         leverage=3.0, notional_usd=0.0, strategy_name="grid"):
+    # r119：本文件的持仓簿代表**引擎自有仓**；#229 归属门禁要求自有仓带真实策略署名
+    # （空/sync/unknown/manual_override 在 r117d 起一律判外部）。故意测外部簿的用例请显式覆盖。
     from types import SimpleNamespace
     return SimpleNamespace(symbol=symbol, side=side, quantity=quantity,
                            mark_price=mark, leverage=leverage,
                            margin=(notional_usd or quantity * mark) / leverage,
-                           notional_usd=notional_usd)
+                           notional_usd=notional_usd, strategy_name=strategy_name)
 
 
 class FakePositionManager:

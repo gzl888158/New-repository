@@ -1,0 +1,44 @@
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+........................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................................................ [ 93%]
+........................                                                 [100%]
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_ops_drift_and_backup_coverage.py::test_online_backup_keeps_wal_rows_while_plain_copy_loses_them
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，3 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid10732_t1796474909810.json, journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_order_mutation_audit_guard.py::test_every_mutation_site_is_registered_with_a_verdict
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-10 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "C:\Program Files\Python312\Lib\threading.py", line 1073, in _bootstrap_inner
+      self.run()
+    File "C:\Program Files\Python312\Lib\threading.py", line 1010, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Program Files\Python312\Lib\subprocess.py", line 1599, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb3 in position 23: invalid start byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/unit/test_performance_monitor.py::TestPerformanceMonitorExport::test_export_monitor_status
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_orchestrator_state.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, position_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+384 passed, 5 warnings in 141.96s (0:02:21)

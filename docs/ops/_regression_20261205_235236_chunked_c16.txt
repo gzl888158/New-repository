@@ -1,0 +1,102 @@
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+........................................................................ [ 56%]
+........................................................................ [ 75%]
+.....................................................................F.. [ 93%]
+........................                                                 [100%]
+================================== FAILURES ===================================
+____________ test_only_the_kill_switch_class_writes_the_state_file ____________
+
+    def test_only_the_kill_switch_class_writes_the_state_file():
+        """写 L0 状态文件的站点是封闭集（谓词＝同文件里同时出现状态文件名与 `atomic_write_json`）。
+    
+        披露：这是**文件级**谓词，不是调用点级——新增写侧必须在这里显式登记角色，
+        否则 `writers` 这条断言就红。只读侧（看板状态读取、runner 镜像、对齐探针）另计，
+        它们能把「已解除」读出来给人看，但改不了判据。
+        """
+        import subprocess
+        out = subprocess.run(["git", "-C", ROOT, "grep", "-l", "kill_switch_state", "--", "*.py"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+        writers, readers = [], []
+        for rel in sorted(out.split()):
+            if rel.startswith(("tests/", "scripts/")):
+                continue
+            with open(os.path.join(ROOT, rel.replace("/", os.sep)), encoding="utf-8") as f:
+                src = f.read()
+            (writers if "atomic_write_json" in src else readers).append(rel)
+        # 第 115 轮登记（qbot 纸面引擎，commit 86cd3b2/24aaf5b）：`qbot/supervisor.py` 以
+        # `_read_live_json("kill_switch_state.json")` 只读 L0 判据做护栏检查，同文件 import
+        # `atomic_write_json` 仅用于写 qbot 自有巡检产物（supervisor.py:249/307 的
+        # `_live_state_path`/`_live_status_path`）。文件级谓词将其误归写侧；豁免以 AST 谓词
+        # 为条件（字面量必须只出现在 `_read_live_json` 调用参数中），不成立即红。
+        registered_readonly = {
+            "qbot/supervisor.py": "只读 L0 判据；atomic_write_json 仅写 qbot 自有产物（AST 为证）",
+        }
+        for rel in list(writers):
+            if rel in registered_readonly:
+                assert _readonly_exemption_holds(rel), (
+                    f"{rel} 登记为只读豁免，但 AST 谓词不成立（理由：{registered_readonly[rel]}）"
+                )
+                writers.remove(rel)
+>       assert writers == ["core/kill_switch.py"], f"多了一个写 L0 状态文件的站点：{writers}"
+E       AssertionError: 多了一个写 L0 状态文件的站点：['core/kill_switch.py', 'qbot/live_runner.py']
+E       assert ['core/kill_s...ve_runner.py'] == ['core/kill_switch.py']
+E         
+E         Left contains one more item: 'qbot/live_runner.py'
+E         Use -v to get more diff
+
+tests\unit\test_r85_killswitch_disk_proof_375.py:260: AssertionError
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+tests\unit\test_r74_census_predicate_gate_309.py:150
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:150: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:164
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:164: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:178
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:178: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:196
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:196: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:211
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:211: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:220
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:220: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:262
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:262: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:280
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:280: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r72_arbiter_visibility_272.py::test_272_disk_tail_yields_conflict_rate
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，3 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid10732_t1796474909810.json, journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_r85_positions_read_answerability_377.py::test_circuit_short_circuit_exposes_remaining_blind_window
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_orchestrator_state.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, position_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+1 failed, 383 passed, 12 warnings in 166.28s (0:02:46)

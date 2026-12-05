@@ -106,3 +106,11 @@
 - 窗内 3 笔成交：ETH ema_trend 空 0.007 @1290.19（22:01:32）、XRP trend 空 13 @0.7292（22:05:03）、XRP trend buy 5.2 @0.729024（22:05:23）；XRP 平仓 +0.00686145（recovered_close）。24 条 rejected。
 - **新登记 #506（P1，须签字）**：trading_recovery 每 60 s 读 risk_status.current_drawdown＝12.30%（分母 effective_peak 883.48；r117d boot 的 `_restore_state` 回退，r117c 时为 653.77/负值），高于 trading.max_drawdown 0.12 ⇒ 每轮执行 reduce_positions 50%（22:05:06 XRP 实证）＋reset_drawdown/reset_strategy_states/clear_pending_orders；verify 永不过（同分母）⇒ 无冷却。r117d 的 foreign 守卫不在本路径；ETH 未被减只因白名单恰有 ETH-USDT-SWAP:short。修法须签字（engine 口径或 foreign 守卫或启动不回退 effective_peak）。未修、未动阈值/资金/委托。
 - 观察窗限制：跟单全平（ring=0）⇒ #503 同段快照与 foreign 跳过无触发样本，仅红证 8/8＋回归背书；待跟单重开复验。
+
+## 九、r119（23:2x–00:1x）资金利用率低根因与两条自锁环修复（已提交，未装载）
+
+- 指令「分析资金利用率低根因，解决」。现场：total_used=0.0、equity 788.66、target 46.98%；L0 armed（22:33:26 concentration 100%）＋EXTREME rapid_drawdown 暂停（23:28:35，manual reset required）＋空仓。
+- 根因一 **#507**：跟单 ETH 9,455.49 名义与引擎 0.007 币 ema_trend 空单同 instId 聚合被整本署名 ⇒ #229 旧 AND 口径全算自有 ⇒ L0 误武装。修复：归属判据改 OR（与 foreign_upl / EngineBookReader 同尺），评分不动。
+- 根因二 **#506**：恢复服务读 effective_peak 883.48 遗留分母 10.73%（引擎口径 1.87%）⇒ 6% 验证门永不过＋冷却只写 RECOVERED ⇒ 每 ~60s 50% 市价减仓环（今日 218 次 recovery、68+ 次减仓）。修复：回撤优先读引擎快照；进入 RECOVERING 即写冷却。
+- 验证：红证 8/8（worktree `_r119red`）→ 修复树 23/23；LOC 中性；`test_complexity_freeze`＋`test_309` 50 passed；回归 8334P/1F（唯一 #498）marker CLEAN。证据：`docs/ops/_r119_red_proof.txt`、`docs/ops/_regression_20261206_001247_chunked_final.txt`。
+- 未动阈值/资金/委托；config.yaml 因 r118 WIP 占用未改。待签字：L0 解除＋重启装载＋观察窗；扩容选项 A/B/C（A 不动资金；B 60/单≈30%；C 92/单≈47%，须等 r118 落地）。

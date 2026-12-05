@@ -1,0 +1,57 @@
+........................................................................ [ 18%]
+..............................F......................................... [ 36%]
+........................................................................ [ 55%]
+........................................................................ [ 73%]
+........................................................................ [ 91%]
+................................                                         [100%]
+================================== FAILURES ===================================
+__________________ test_emergency_stop_never_closes_anything __________________
+
+tmp_path = WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-3169/test_emergency_stop_never_clos0')
+
+    async def test_emergency_stop_never_closes_anything(tmp_path):
+        """核心安全断言：紧急停止＝不再加风险，而不是市价清仓。"""
+        session = AsyncMock()
+        global_risk = FakeGlobalRisk()
+        pos_manager = FakePositionManager([_pos(notional_usd=500.0)])
+        gate = FakeRiskGate()
+        mon = _monitor(tmp_path, risk_gate=gate, global_risk=global_risk,
+                       positions=pos_manager, session_manager=session)
+    
+        await mon._execute_mitigation(_event())
+    
+>       assert gate.enable_calls, "应通过 KillSwitch 冻结开仓"
+E       AssertionError: 应通过 KillSwitch 冻结开仓
+E       assert []
+E        +  where [] = <test_mitigation_wiring_126b.FakeRiskGate object at 0x000001D1F04DBF50>.enable_calls
+
+tests\unit\test_mitigation_wiring_126b.py:227: AssertionError
+---------------------------- Captured stderr call -----------------------------
+2026-12-06 00:00:47.129 | INFO     | core.risk_monitor:__init__:255 - RealTimeRiskMonitor initialized: check_interval=3s, auto_mitigation=True
+2026-12-06 00:00:47.129 | INFO     | core.risk_monitor:__init__:261 - #126-b mitigation policy: emergency_stop->kill_switch (min_hits=1, window=600s)
+2026-12-06 00:00:47.129 | INFO     | core.risk_monitor:__init__:261 - #126-b mitigation policy: reduce_position=True ratio=0.20
+2026-12-06 00:00:47.129 | INFO     | core.risk_monitor:__init__:261 - #126-b mitigation policy: per_dimension_cooldown=True
+2026-12-06 00:00:47.129 | INFO     | core.risk_monitor:inject_dependencies:286 - RealTimeRiskMonitor dependencies injected
+2026-12-06 00:00:47.129 | WARNING  | core.risk_exposure_ownership:note_emergency_arm_suppressed:158 - Mitigation NOT executed: emergency_stop for risk_direction -> own=0.00 foreign=500.00 share=0.000 min=0.15 foreign_symbols=['ETH-USDT-SWAP']；框架外名义未冻结开仓
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+tests/unit/test_max_drawdown_guard.py::test_snapshot_exposes_max_drawdown
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，3 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid10732_t1796474909810.json, journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_open_chain_rejection_trace.py::test_order_executor_publishes_order_rejected
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_open_chain_rejection_trace.py::test_order_executor_publish_skips_when_no_bus
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_mitigation_wiring_126b.py::test_emergency_stop_never_closes_anything
+1 failed, 391 passed, 4 warnings in 31.05s

@@ -81,8 +81,9 @@ in-flight 0 → rotate 2 → start.py。
   141 断崖到 122（跟单扩仓/重估）；18:06:14 engine_equity 开始漂移
   （575.66→568.62→573.09→564.85→557.48→545.0@18:10:14→554.07@18:11:14），
   engine_peak 586.08→603.06@18:11:14（当前落盘 727.58）；18:06:39
-  「Hourly max loss exceeded」（18:07:14 起采样 is_paused=True；risk_status
-  至 18:58:58 仍 is_paused=true，须签字解除）。
+  「Hourly max loss exceeded」（18:07:14 起采样 is_paused=True；19:00:08
+  _release_loss_pause:1203 按新周期自动解除，非运营者动作；19:20:52
+  is_paused=false）。
 * 现场伤害：18:05:21 L3 Position Risk「距强平 7.65%，减仓 50%」→ 18:05:23
   risk_l3 市价减仓 ORD00000004（reduceOnly 买平）2.5055 ETH＝25.06 张
   @1401.37（orders.db filled_price；exchange_order_id 4159499525948157953；
@@ -121,10 +122,14 @@ in-flight 0 → rotate 2 → start.py。
   1F＝#498 预存；marker CLEAN。修复后二跑
   _regression_20261205_1857_chunked（2c8f959）：8303P/1F（唯一 #498），
   marker CLEAN。
-* 装载须运营者签字（重启按 #372 不承接暂停＝同批解除 18:06 暂停；当前空仓、
-  跟单已平；#505 见下）。
+* 装载须运营者签字（18:06 暂停已于 19:00:08 按新周期自动解除，重启不再涉及
+  解除动作；当前空仓、跟单已平；#505 见下）。
 * #505（登记，须签字）：跟单已实现 ~159 USDT 无归因烘进引擎基准——本 boot
   eq 568.58→774.28（Δ+205.7）vs ext tracker 46.77（5 fills）；18:34–18:35
-  跟单全平（smtSyncEq=0、frozenBal=0、无持仓、cash 774.2836）。百分比门在
+  跟单全平（smtSyncEq=0、frozenBal=0、无持仓、cash 774.2836）。另 18:29:48
+  external_flow 检测到 equity 711.18→765.51（flow +68.96）并重锚日/时/周
+  基线——跟单资金划入被记成外部注资（#505 同族现场）。百分比门在
   绝对额上变松（3% 日亏 ≈23 vs ~17 USDT）；修法＝持久外部账本设计。
   engine_peak 727.58 相应虚高。
+* 19:00 自动解除后（19:00–19:22）：attempts 216 全拒绝（regime_gate /
+  decision_validation 等），position_state {}、orders.db 在途 0、无新仓。

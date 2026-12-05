@@ -2,7 +2,7 @@
 
 ## 一、结论摘要
 
-全天主线是「跟单（copy trading）盈亏污染引擎风控」的处置闭环。上午跟单暴跌把账户权益从 ~727 拉到 ~665，触发多次熔断与 L0 自动武装（11:03、15:32、15:34、15:37），期间两度解除均被立即重新武装。下午实现并装载三层隔离：r116（#497/#499，已实现/未实现盈亏隔离）→ r117（#500，smtSyncEq 圈存权益并入调整量）→ r117c（4d41d49，ring 与资金基准同一同步段）。**r117c 的「21 分钟无暂停」判定于 18:02 起被击穿**：18:02:09 rapid_drawdown(minor) → 18:06:39 Hourly max loss（至 18:58 未解除），engine_equity 漂到 545.0、engine_peak 棘轮至 727.58，18:05–18:06 risk_l3 市价减仓跟单名下 ETH 25.06 张（fillPnl −1.854）。根因 #503（跨 tick 混搭＋台账吸跟单仓）与 #504（白名单重保护滞后＋position_manager 裸权益回撤环）；修复 r117d（`3a01258`＋基线 `2c8f959`）已提交、红证 8/8、回归 8303P/1F（唯一 #498），**装载待签字**。
+全天主线是「跟单（copy trading）盈亏污染引擎风控」的处置闭环。上午跟单暴跌把账户权益从 ~727 拉到 ~665，触发多次熔断与 L0 自动武装（11:03、15:32、15:34、15:37），期间两度解除均被立即重新武装。下午实现并装载三层隔离：r116（#497/#499，已实现/未实现盈亏隔离）→ r117（#500，smtSyncEq 圈存权益并入调整量）→ r117c（4d41d49，ring 与资金基准同一同步段）。**r117c 的「21 分钟无暂停」判定于 18:02 起被击穿**：18:02:09 rapid_drawdown(minor) → 18:06:39 Hourly max loss（19:00:08 按新周期自动解除，非运营者动作），engine_equity 漂到 545.0、engine_peak 棘轮至 727.58，18:05–18:06 risk_l3 市价减仓跟单名下 ETH 25.06 张（fillPnl −1.854）。根因 #503（跨 tick 混搭＋台账吸跟单仓）与 #504（白名单重保护滞后＋position_manager 裸权益回撤环）；修复 r117d（`3a01258`＋基线 `2c8f959`）已提交、红证 8/8、回归 8303P/1F（唯一 #498），**装载待签字**。
 
 今日引擎自身成交 28 笔（14 笔平仓，`trade_records` 净 **−6.57 USDT**，全部发生在 14:48 之前）；跟单造成的权益波动不计入引擎口径。全量回归四套有效背书：r116b 8283P/1F、r117 8293P/2F（#498＋#501）、r117c 8295P/1F、r117d 8303P/1F（`2c8f959`），mutation marker 三件套全部 CLEAN。跟单已于 18:34–18:35 全平（smtSyncEq=0、空仓、cash 774.2836），但跟单已实现 ~159 USDT 无归因烘进引擎基准（**#505，须签字修正**）。
 
@@ -27,8 +27,10 @@
 | 18:05:14 | ring 141→122（跟单扩仓/重估）——#503 幻影起点 |
 | 18:05:23–18:06:06 | L3「距强平 7.65%」→ risk_l3 市价减仓跟单 ETH 2.5055 ETH＝25.06 张 @1401.37（fillPnl −1.854）；18:05:42 第二单被 manual_override 拦下 |
 | 18:06:14–18:11:14 | engine_equity 漂移 575.66→545.0；engine_peak 586.08→603.06（现 727.58） |
-| 18:06:39 | Hourly max loss exceeded → 暂停（至 18:58 未解除，须签字） |
+| 18:06:39 | Hourly max loss exceeded → 暂停 |
+| 18:29:48 | external_flow：equity 711.18→765.51（flow +68.96），重锚日/时/周基线（跟单划入被记成外部注资，#505 同族） |
 | 18:34–18:35 | 跟单全部平仓：smtSyncEq=0、frozenBal=0、无持仓、cash 774.2836 |
+| 19:00:08 | `_release_loss_pause:1203`「Trading resumed: Hourly max loss pause released on new period」（自动，非运营者动作） |
 
 ## 三、代码与红证
 
@@ -62,10 +64,12 @@
 - r117 观察窗（16:48–17:47）：attempts 588 全拒绝；orders 表末行 16:51:05 亦 rejected——零新仓、零成交。
 - r117c boot 后（17:47:39–17:52）：attempts 28 全拒绝（extreme_volatility 等）；空仓、无在途。
 - 18:05:23 risk_l3 市价减仓 ORD00000004（reduceOnly 买平 ETH）2.5055 ETH＝25.06 张 @1401.37 成交（fillPnl −1.854）——本轮唯一非拒单成交；标的为跟单名下 ETH 空；18:05:42 第二单被 manual_override 拦下。
+- 19:00:08 暂停自动解除后（19:00–19:22）：attempts 216 全拒绝（regime_gate / decision_validation 等），position_state 为空、orders.db 在途 0、无新仓。
 
 ## 六、权益与跟单隔离
 
-- r117c 观察窗失败（17:50–18:11 采样，`C:/Users/A/AppData/Local/Temp/r117c_observe.log`）：18:02:09 rapid_drawdown(minor)（2.14%/1h）→ 90 s 自动恢复；18:05:14 ring 141→122；18:06:14 起 engine_equity 漂移 575.66→545.0；engine_peak 586.08→603.06→727.58；18:06:39 Hourly max loss（至 18:58 仍暂停）。
+- r117c 观察窗失败（17:50–18:11 采样，`C:/Users/A/AppData/Local/Temp/r117c_observe.log`）：18:02:09 rapid_drawdown(minor)（2.14%/1h）→ 90 s 自动恢复；18:05:14 ring 141→122；18:06:14 起 engine_equity 漂移 575.66→545.0；engine_peak 586.08→603.06→727.58；18:06:39 Hourly max loss，19:00:08 按新周期自动解除。
+- 18:29:48 external_flow：equity 711.18→765.51（flow +68.96 USDT），重锚日/时/周基线——跟单资金划入被记成外部注资。
 - 伤害：18:05–18:06 risk_l3 减仓跟单 ETH 2.5055 ETH（25.06 张）@1401.37，fillPnl −1.854；白名单重保护滞后窗口（18:05:42 第二单被拦）。
 - 根因 #503（跨 tick 混搭＋台账污染）与 #504（重保护滞后＋position_manager 裸权益环）；修复 r117d，细节见 `docs/ops/_r117_load_and_window.txt`。
 - **#505（须签字）**：跟单已实现 ~159 USDT 无归因烘进基准（Δeq +205.7 vs ext tracker 46.77；18:34 跟单全平：smtSyncEq=0、frozenBal=0、无持仓、cash 774.2836）。百分比门在绝对额上变松（3% 日亏 ≈23 vs ~17 USDT）；修正需持久外部账本＋签字。engine_peak 727.58 相应虚高。
@@ -82,6 +86,7 @@
 
 ## 八、当前状态（截至 19:2x）
 
-- 盘上：4d41d49，pid 7432，boot 17:47:39；heartbeat running；gate OPENED；KillSwitch enabled=false；**is_paused=true「Hourly max loss exceeded」（18:06:39 起，pause_owner engine:other_reason）**；空仓；跟单已平（smtSyncEq=0、frozenBal=0、cash 774.2836）。
-- r117d（`3a01258`＋`2c8f959`）已提交、红证 8/8、回归 8303P/1F（唯一 #498）、marker CLEAN；**装载须运营者签字**（重启按 #372 不承接暂停＝同批解除 18:06 暂停）。
+- 盘上：4d41d49，pid 7432，boot 17:47:39；heartbeat running；gate OPENED；KillSwitch enabled=false；**is_paused=false（19:00:08 按新周期自动解除，非运营者动作）**；空仓（position_state {}）、orders.db 在途 0、equity 774.30；跟单已平（smtSyncEq=0、frozenBal=0、cash 774.2836）。
+- 19:00–19:22 attempts 216 全拒绝（regime_gate / decision_validation 等），无新仓——解除后引擎仍在筛选、未成交。
+- r117d（`3a01258`＋`2c8f959`）已提交、红证 8/8、回归 8303P/1F（唯一 #498）、marker CLEAN；**装载须运营者签字**（当前空仓、0 在途，属低风险窗口）。
 - 观察窗判定线不变：engine_equity 恒 ±0.10 / engine_peak 不棘轮 / 无暂停、无 L0、无 EMERGENCY；r117c 窗因 #503 失败，r117d 装载后重新观察 ≥30 min。

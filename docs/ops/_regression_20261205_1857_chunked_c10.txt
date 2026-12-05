@@ -1,0 +1,45 @@
+============================= test session starts =============================
+collected 275 items
+
+tests\stress\test_guard_parameter_validation.py ......                   [  2%]
+tests\unit\test_245_window_scan_gate.py ......                           [  4%]
+tests\unit\test_adaptive_strategy_deepening.py ..........                [  8%]
+tests\unit\test_algo_orders.py ..............                            [ 13%]
+tests\unit\test_btc_threshold.py ..                                      [ 13%]
+tests\unit\test_control_audit.py ....                                    [ 15%]
+tests\unit\test_decision_explainability.py ....                          [ 16%]
+tests\unit\test_event_store.py .........                                 [ 20%]
+tests\unit\test_freeze_policy.py ...........                             [ 24%]
+tests\unit\test_intelligent_agent_regime_consumption.py ..               [ 24%]
+tests\unit\test_manual_override_scope_wiring.py ............             [ 29%]
+tests\unit\test_offensive_max_strength.py ....                           [ 30%]
+tests\unit\test_order_executor_background.py ......                      [ 32%]
+tests\unit\test_param_write_stop_bleeding.py ........                    [ 35%]
+tests\unit\test_pretrade_guard.py .........................              [ 44%]
+tests\unit\test_r104_stress_gate_opening_only_467.py ...............     [ 50%]
+tests\unit\test_r37_position_sync_fields_161.py .........                [ 53%]
+tests\unit\test_r51_emergency_arm_ownership_229.py ...............       [ 58%]
+tests\unit\test_r80_explicit_resume_354.py ...............               [ 64%]
+tests\unit\test_r92_gate_attribution_400.py ..........                   [ 68%]
+tests\unit\test_restricted_execution_channel.py ........................ [ 76%]
+.........................                                                [ 85%]
+tests\unit\test_signal_funnel_log.py .....                               [ 87%]
+tests\unit\test_stop_inflight_census_r87.py .............                [ 92%]
+tests\unit\test_sync_idle_gap.py .........                               [ 95%]
+tests\unit\test_win_rate_guard.py ............                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/stress/test_guard_parameter_validation.py::TestSignalQualityGuard::test_guard_never_increases_trades
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_win_rate_guard.py::test_guard_disabled
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，7 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 275 passed, 3 warnings in 41.29s =======================

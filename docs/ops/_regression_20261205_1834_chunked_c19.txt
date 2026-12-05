@@ -1,0 +1,56 @@
+============================= test session starts =============================
+collected 438 items
+
+tests\unit\test_172_account_history_writer_dedup.py ...                  [  0%]
+tests\unit\test_342_equity_curve_provenance.py ...                       [  1%]
+tests\unit\test_agi_judgment_scoreboard.py ............................. [  7%]
+......................                                                   [ 13%]
+tests\unit\test_auto_optimization_loop.py ........                       [ 14%]
+tests\unit\test_close_qty_guard.py ..........                            [ 17%]
+tests\unit\test_cost_model.py .......                                    [ 18%]
+tests\unit\test_drawdown_duration_guard.py ...........                   [ 21%]
+tests\unit\test_external_transfer_bills.py ....                          [ 22%]
+tests\unit\test_grid_anti_harvest_gate.py .......                        [ 23%]
+tests\unit\test_lineage_capacity_and_io.py ..............                [ 26%]
+tests\unit\test_max_drawdown_guard.py ............                       [ 29%]
+tests\unit\test_okx_contract_client.py .......                           [ 31%]
+tests\unit\test_order_rounding.py ...........                            [ 33%]
+tests\unit\test_pnl_projection.py ...................................... [ 42%]
+..........................................                               [ 52%]
+tests\unit\test_qbot_live_wiring.py .................................    [ 59%]
+tests\unit\test_r113_vol_gate_trend_allowance.py ..............          [ 62%]
+tests\unit\test_r42_residual_sweep_gate_191.py .........                 [ 64%]
+tests\unit\test_r72_pause_criterion_visibility_298.py .................. [ 68%]
+.                                                                        [ 69%]
+tests\unit\test_r85_margin_floor_account_relative_378.py ............... [ 72%]
+....                                                                     [ 73%]
+tests\unit\test_reduce_only.py ............                              [ 76%]
+tests\unit\test_roundtrip_cost.py ............                           [ 78%]
+tests\unit\test_spot_grid_strategy.py .................................. [ 86%]
+.......................................                                  [ 95%]
+tests\unit\test_strategy_enterprise.py ................                  [ 99%]
+tests\unit\test_trading_recovery_safety.py ...                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_172_account_history_writer_dedup.py::test_stale_fallback_snapshot_is_not_reinserted
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:268: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_trading_recovery_safety.py::test_recovery_verification_fails_when_drawdown_is_unavailable
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 438 passed, 8 warnings in 61.20s (0:01:01) ==================

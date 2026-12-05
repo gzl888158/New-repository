@@ -1,0 +1,78 @@
+============================= test session starts =============================
+collected 954 items
+
+tests\integration\test_margin_reconciliation_integration.py .......      [  0%]
+tests\unit\test_219_net_position_reduce_only.py ...........              [  1%]
+tests\unit\test_account_leverage_guard.py ...........                    [  3%]
+tests\unit\test_agi_signal_context_service.py ..........                 [  4%]
+tests\unit\test_backtest_engine.py ...................                   [  6%]
+tests\unit\test_conditional_order_validation.py ........................ [  8%]
+.............                                                            [  9%]
+tests\unit\test_dashboard_risk_metrics_167.py ...........                [ 11%]
+tests\unit\test_enhanced_stop_loss_persistence.py ...................... [ 13%]
+.                                                                        [ 13%]
+tests\unit\test_fail_closed_hardening.py ........                        [ 14%]
+tests\unit\test_grid_maker_only_entry.py .....                           [ 14%]
+tests\unit\test_local_client_interface.py .........                      [ 15%]
+tests\unit\test_ml_decision_ensemble.py .....                            [ 16%]
+tests\unit\test_okx_tradfi_client.py .......                             [ 17%]
+tests\unit\test_orphan_stop_loss_safety.py ...........                   [ 18%]
+tests\unit\test_portfolio_backtester.py ..............                   [ 19%]
+tests\unit\test_quant_agi_orchestrator.py .............................. [ 22%]
+........................................................................ [ 30%]
+........................................................................ [ 37%]
+........................................................................ [ 45%]
+........................................................................ [ 53%]
+........................................................................ [ 60%]
+........................................................................ [ 68%]
+........................................................................ [ 75%]
+........................................................................ [ 83%]
+..........                                                               [ 84%]
+tests\unit\test_r116b_external_pnl_schema.py ...                         [ 84%]
+tests\unit\test_r47_close_qty_ledger_206.py ........                     [ 85%]
+tests\unit\test_r77_drop_visibility_323.py ......................        [ 87%]
+tests\unit\test_r88_evidence_export_401.py ........                      [ 88%]
+tests\unit\test_regime_factor_scores.py ...................              [ 90%]
+tests\unit\test_safe_float_unification.py ..........                     [ 91%]
+tests\unit\test_spot_trend_hold.py ..................................... [ 95%]
+........                                                                 [ 96%]
+tests\unit\test_strategy_optimizer.py ................                   [ 98%]
+tests\unit\test_trend_strategy_core.py ...................               [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_margin_reconciliation_integration.py::test_unfilled_order_excluded_end_to_end
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:88: PyparsingDeprecationWarning: 'parseString' deprecated - use 'parse_string'
+    parse = parser.parseString(pattern)
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:92: PyparsingDeprecationWarning: 'resetCache' deprecated - use 'reset_cache'
+    parser.resetCache()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_mathtext.py:45: PyparsingDeprecationWarning: 'enablePackrat' deprecated - use 'enable_packrat'
+    ParserElement.enablePackrat()
+
+tests/unit/test_trend_strategy_core.py::TestLearnFromTradeResult::test_multiple_trades_accumulate
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，9 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 954 passed, 16 warnings in 57.53s ======================

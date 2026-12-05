@@ -1,0 +1,69 @@
+============================= test session starts =============================
+collected 404 items
+
+tests\stress\test_orchestrator_guard_replay.py ....................      [  4%]
+tests\unit\test_250_position_boost_disabled.py ......                    [  6%]
+tests\unit\test_adaptive_strategy_updates.py ..............              [  9%]
+tests\unit\test_allocation_agent_safety.py ..........                    [ 12%]
+tests\unit\test_capital_attrition.py ....................                [ 17%]
+tests\unit\test_control_channel.py ........                              [ 19%]
+tests\unit\test_decision_oscillation_guard.py .....                      [ 20%]
+tests\unit\test_event_store_enterprise.py .............                  [ 23%]
+tests\unit\test_freshness_signed_r87.py ..............                   [ 27%]
+tests\unit\test_intelligent_decision_engine.py ......................... [ 33%]
+.....................                                                    [ 38%]
+tests\unit\test_manual_override_staleness.py ........                    [ 40%]
+tests\unit\test_offensive_quality_score.py .........                     [ 42%]
+tests\unit\test_order_executor_init_residue.py ........                  [ 44%]
+tests\unit\test_parameter_rollback_guard.py ..............               [ 48%]
+tests\unit\test_process_scope.py ...............................         [ 55%]
+tests\unit\test_r105_loop_offload_batch.py .................             [ 60%]
+tests\unit\test_r38_override_liveness_129.py ................            [ 64%]
+tests\unit\test_r51_margin_attribution_manual_snapshot_233.py .........  [ 66%]
+tests\unit\test_r80_operator_kill_switch_355.py ..............           [ 69%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 75%]
+...................................................                      [ 88%]
+tests\unit\test_reversal_take_profit_engine.py ......................... [ 94%]
+                                                                         [ 94%]
+tests\unit\test_signal_perception_loop.py ........                       [ 96%]
+tests\unit\test_stop_loss_audit_idempotent.py ...                        [ 97%]
+tests\unit\test_technical_factors.py ......                              [ 99%]
+tests\unit\test_ws_data_stall_recovery.py ....                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/stress/test_orchestrator_guard_replay.py::TestTrendConfirmationReplay::test_cycles_delay_offense
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_config_loading
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_analyzer_import_and_init
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_analyzer_import_and_init returned <class 'kernel.capital_attrition_analyzer.CapitalAttritionAnalyzer'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_capital_manager_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_capital_manager_integration returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 404 passed, 7 warnings in 57.94s =======================

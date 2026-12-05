@@ -1,0 +1,50 @@
+============================= test session starts =============================
+collected 418 items
+
+tests\perf\test_stress_local_client.py ........                          [  1%]
+tests\unit\test_243_volatility_log_saturation.py .........               [  4%]
+tests\unit\test_adaptive_learning.py ................................... [ 12%]
+....                                                                     [ 13%]
+tests\unit\test_alert_notification_loop.py .....                         [ 14%]
+tests\unit\test_bollinger_mean_reversion_strategy.py ................... [ 19%]
+............................                                             [ 25%]
+tests\unit\test_contribution_analysis_offload.py .                       [ 26%]
+tests\unit\test_data_quality.py ........                                 [ 27%]
+tests\unit\test_event_bus_factory.py .......................             [ 33%]
+tests\unit\test_focus_blacklist_fallback.py ............................ [ 40%]
+...........                                                              [ 42%]
+tests\unit\test_health_scorer.py ....................................... [ 52%]
+................                                                         [ 55%]
+tests\unit\test_loop_lag_monitor.py ..........                           [ 58%]
+tests\unit\test_offensive_3_new_features.py ...............              [ 61%]
+tests\unit\test_order_attempt_tracker.py ................                [ 65%]
+tests\unit\test_p7_4_manual_override_adoption.py ......................  [ 71%]
+tests\unit\test_position_strategy_attribution.py ....                    [ 72%]
+tests\unit\test_r103_disconnect_leg_counts_463.py .....                  [ 73%]
+tests\unit\test_r32_metric_falsifiability.py ..............              [ 76%]
+tests\unit\test_r49_recovery_loop_and_circuit_throttle_218_220.py ...... [ 77%]
+........                                                                 [ 79%]
+tests\unit\test_r79_alignment_exits_341_350.py ......                    [ 81%]
+tests\unit\test_r91_regime_swap_twin_410.py ........                     [ 83%]
+tests\unit\test_reject_reason_persistence.py ..                          [ 83%]
+tests\unit\test_signal_decision_context.py ............................. [ 90%]
+........                                                                 [ 92%]
+tests\unit\test_state_guard_journal.py ...............                   [ 96%]
+tests\unit\test_symbol_overrides.py .......                              [ 97%]
+tests\unit\test_walk_forward.py .........                                [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/perf/test_stress_local_client.py::TestLocalClientStress::test_01_ticker_throughput
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_walk_forward.py::TestRun::test_no_tracker_no_logging
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 418 passed, 3 warnings in 47.95s =======================

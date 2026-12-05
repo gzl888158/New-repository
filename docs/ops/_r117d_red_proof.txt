@@ -1,0 +1,19 @@
+r117d 红证（#503／#504）——2026-12-05
+
+= 方法 =
+git worktree add -f ../_r117d_red 9efa30a（r117d 之前的 HEAD）。
+worktree 内临时注入常量 NON_ENGINE_STRATEGIES = frozenset({"", "sync",
+"unknown", "manual_override"})，仅越过模块级导入，行为断言不变；运行
+tests/unit/test_r117d_engine_attribution.py。
+
+= 结果 =
+* worktree（9efa30a + shim）：8 failed / 0 passed —— 8 条行为断言全部红：
+  台账过滤缺失、账户 tick 同段快照缺失、GlobalRisk 未优先 am 快照、
+  foreign 仓守卫缺失（平仓/减仓原语仍动作）、position_manager 未跳过
+  无归属持仓、builder 未接线。
+* 生产树（3a01258）：8 passed / 0 failed。
+* worktree 已删除（git worktree remove --force 与锁竞争，rm -rf 后复核消失）。
+
+= 说明 =
+首次尝试不注入 shim 直接跑，得到模块级 ImportError（HEAD 无该常量）——
+红得太粗，不能冒充行为红证；改用 shim 后落点在行为层，8 条断言逐条红。

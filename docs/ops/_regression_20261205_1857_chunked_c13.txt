@@ -1,0 +1,46 @@
+============================= test session starts =============================
+collected 400 items
+
+tests\stress\test_real_kline_verification.py ......                      [  1%]
+tests\unit\test_252_dispatch_receipt.py ............                     [  4%]
+tests\unit\test_adaptive_tuning_closed_loop.py .......                   [  6%]
+tests\unit\test_arbitrage_strategy.py .................................. [ 14%]
+.............................                                            [ 22%]
+tests\unit\test_copy_position_analysis.py ........                       [ 24%]
+tests\unit\test_decision_validator_specs.py .................            [ 28%]
+tests\unit\test_execution_cost_trend_guard.py .............              [ 31%]
+tests\unit\test_funding_cost_trend_guard.py .............                [ 34%]
+tests\unit\test_kill_switch.py ...........                               [ 37%]
+tests\unit\test_manual_override_whitelist_path.py ......                 [ 39%]
+tests\unit\test_offensive_win_rate_scaling.py ........                   [ 41%]
+tests\unit\test_order_executor_rejection.py ....                         [ 42%]
+tests\unit\test_patrol_timeout_scope.py ...                              [ 42%]
+tests\unit\test_profit_lock_engine.py .................................. [ 51%]
+..................                                                       [ 55%]
+tests\unit\test_r107_evidence_face_batch.py .....................        [ 61%]
+tests\unit\test_r39_mitigation_budget_details_163_169_181.py ........... [ 63%]
+................................                                         [ 71%]
+tests\unit\test_r71_arbiter_isolation_and_fold_285_287.py .............. [ 75%]
+.....                                                                    [ 76%]
+tests\unit\test_r84_focus_fail_closed_369.py ................            [ 80%]
+tests\unit\test_r99_disconnect_cancel_off_loop.py ..........             [ 83%]
+tests\unit\test_risk.py ..........                                       [ 85%]
+tests\unit\test_signal_quality_regime_alignment.py ............          [ 88%]
+tests\unit\test_stop_loss_manager.py .........................           [ 94%]
+tests\unit\test_top_level_agi.py .....................                   [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/stress/test_real_kline_verification.py::TestWideGridRobustOnRealData::test_wide_grid_wins_majority_on_real_data
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_top_level_agi.py::test_risk_findings_defer_conflicting_optimization_and_order_plan
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，9 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 400 passed, 3 warnings in 78.39s (0:01:18) ==================

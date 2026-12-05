@@ -1,0 +1,57 @@
+============================= test session starts =============================
+collected 399 items
+
+tests\test_trend_phase.py ..........................                     [  6%]
+tests\unit\test_341_exchange_reachability_exit.py .......                [  8%]
+tests\unit\test_agi_action_efficacy.py .........                         [ 10%]
+tests\unit\test_auto_opt_robustness_gate.py ...........                  [ 13%]
+tests\unit\test_clock_skew_freshness_r86.py .......................      [ 19%]
+tests\unit\test_cost_budget_adaptation.py ....                           [ 20%]
+tests\unit\test_domain_events.py ....................                    [ 25%]
+tests\unit\test_expired_residue_cleaner.py ............................. [ 32%]
+.                                                                        [ 32%]
+tests\unit\test_grid_adx_normalization.py ...........                    [ 35%]
+tests\unit\test_learning_settlement_ingestion.py .....                   [ 36%]
+tests\unit\test_market_regime_engine.py ................................ [ 44%]
+.................                                                        [ 48%]
+tests\unit\test_okx_client_ticker_freshness.py ...........               [ 51%]
+tests\unit\test_order_persistence_proxy.py ....                          [ 52%]
+tests\unit\test_pnl_per_trade_guard.py .............                     [ 55%]
+tests\unit\test_qbot_latency_queue.py ........                           [ 57%]
+tests\unit\test_r112_high_risk_trend_allow.py .......................... [ 64%]
+.................                                                        [ 68%]
+tests\unit\test_r42_config_schema_log_isolation_158_196.py ..........    [ 71%]
+tests\unit\test_r72_live_state_writer_isolation_301.py ....              [ 72%]
+tests\unit\test_r85_killswitch_disk_proof_375.py ............F           [ 75%]
+tests\unit\test_recovery_offense.py ......                               [ 76%]
+tests\unit\test_rl_agent_safety.py .......                               [ 78%]
+tests\unit\test_spot_funding_arb.py ..........................           [ 85%]
+tests\unit\test_strategy_engine.py .......................               [ 90%]
+tests\unit\test_trading_core.py ....................................     [100%]
+
+================================== FAILURES ===================================
+____________ test_only_the_kill_switch_class_writes_the_state_file ____________
+tests\unit\test_r85_killswitch_disk_proof_375.py:260: in test_only_the_kill_switch_class_writes_the_state_file
+    assert writers == ["core/kill_switch.py"], f"多了一个写 L0 状态文件的站点：{writers}"
+E   AssertionError: 多了一个写 L0 状态文件的站点：['core/kill_switch.py', 'qbot/live_runner.py']
+E   assert ['core/kill_s...ve_runner.py'] == ['core/kill_switch.py']
+E     
+E     Left contains one more item: 'qbot/live_runner.py'
+E     Use -v to get more diff
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/test_trend_phase.py::TestAdxTurning::test_turning_down
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_trading_core.py::TestIntegration::test_35_session_state_coverage
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，8 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, clock_skew_status.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, trend_phase_cache.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+================= 1 failed, 398 passed, 3 warnings in 45.27s ==================

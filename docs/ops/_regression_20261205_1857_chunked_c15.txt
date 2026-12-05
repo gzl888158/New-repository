@@ -1,0 +1,75 @@
+============================= test session starts =============================
+collected 357 items
+
+tests\test_metrics_pipeline_rotation.py ....                             [  1%]
+tests\unit\test_258_adaptive_audit.py ...........................        [  8%]
+tests\unit\test_agent_learning_memory.py .....                           [ 10%]
+tests\unit\test_atomic_writer_retry.py ........                          [ 12%]
+tests\unit\test_capital_return_guard.py .....                            [ 13%]
+tests\unit\test_core_models.py ....................                      [ 19%]
+tests\unit\test_dependency_guard.py ......                               [ 21%]
+tests\unit\test_execution_quality_loop.py ..........                     [ 23%]
+tests\unit\test_ghost_retry_offload.py ...                               [ 24%]
+tests\unit\test_l0_deferral_chain_r86.py .......................         [ 31%]
+tests\unit\test_margin_attribution_framework_external.py .........       [ 33%]
+tests\unit\test_okx_client_kline_cache.py .....                          [ 35%]
+tests\unit\test_order_mutation_audit_guard.py ...                        [ 35%]
+tests\unit\test_performance_monitor.py .............................     [ 43%]
+tests\unit\test_qbot_broker.py .........                                 [ 46%]
+tests\unit\test_r109_boot_offloads.py .....                              [ 47%]
+tests\unit\test_r40_reconcile_fail_closed_182.py ....................... [ 54%]
+.....                                                                    [ 55%]
+tests\unit\test_r71_process_identity_288.py ......                       [ 57%]
+tests\unit\test_r84_manual_control_channel_366.py ....................   [ 63%]
+tests\unit\test_realized_loss_guard.py ........                          [ 65%]
+tests\unit\test_risk_adjusted_contribution_guard.py ...........          [ 68%]
+tests\unit\test_smart_order_router.py .................................. [ 77%]
+............................................................             [ 94%]
+tests\unit\test_storage_sharding.py ..........                           [ 97%]
+tests\unit\test_trade_frequency_guard.py .........                       [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/test_metrics_pipeline_rotation.py::test_small_file_not_rotated
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_order_mutation_audit_guard.py::test_every_mutation_site_is_registered_with_a_verdict
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-139 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "C:\Program Files\Python312\Lib\threading.py", line 1073, in _bootstrap_inner
+      self.run()
+    File "C:\Program Files\Python312\Lib\threading.py", line 1010, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Program Files\Python312\Lib\subprocess.py", line 1599, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb3 in position 23: invalid start byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\sqlalchemy\engine\default.py:941: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+tests/unit/test_trade_frequency_guard.py::test_trade_frequency_guard_disabled
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，9 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 357 passed, 13 warnings in 54.36s ======================

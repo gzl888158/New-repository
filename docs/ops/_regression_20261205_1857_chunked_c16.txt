@@ -1,0 +1,61 @@
+============================= test session starts =============================
+collected 468 items
+
+tests\test_trend_context_provider.py ..............                      [  2%]
+tests\unit\test_336_failclosed_reason_honesty.py ...                     [  3%]
+tests\unit\test_agent_learning_pseudo_sources.py ....                    [  4%]
+tests\unit\test_atr_trend_runner_strategy.py ................            [  7%]
+tests\unit\test_capital_utilization_engine.py .......................... [ 13%]
+........................................................................ [ 28%]
+........................................................................ [ 44%]
+...........................                                              [ 50%]
+tests\unit\test_core_modules.py ........................................ [ 58%]
+..                                                                       [ 58%]
+tests\unit\test_deprecated_api_gone.py ...........                       [ 61%]
+tests\unit\test_exit_reason_attribution.py ...                           [ 61%]
+tests\unit\test_global_risk_231_foreign_upl_isolation.py .............   [ 64%]
+tests\unit\test_l3_manual_override_race.py .......                       [ 66%]
+tests\unit\test_margin_attribution_spot_exclusion.py ....                [ 67%]
+tests\unit\test_okx_client_net_mode.py ........                          [ 68%]
+tests\unit\test_order_mutation_scope.py ..........                       [ 70%]
+tests\unit\test_pnl_bill_size_cap.py .............                       [ 73%]
+tests\unit\test_qbot_daemon.py .......                                   [ 75%]
+tests\unit\test_r110_stack_capture_contract_484.py ........              [ 76%]
+tests\unit\test_r41_recovery_drawdown_gate_193_190.py .................. [ 80%]
+........                                                                 [ 82%]
+tests\unit\test_r71_tooling_gates_222_223_236_262.py ................... [ 86%]
+....                                                                     [ 87%]
+tests\unit\test_r84_positions_readability_371.py ....................    [ 91%]
+tests\unit\test_reconciliation_drift_events.py ...                       [ 92%]
+tests\unit\test_risk_budget_engine.py ......................             [ 97%]
+tests\unit\test_sniper_strategy.py ........                              [ 98%]
+tests\unit\test_strategy_base.py ..                                      [ 99%]
+tests\unit\test_trade_journal_fill_recording.py ....                     [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/test_trend_context_provider.py::TestComputeTrendPhase::test_first_call_returns_phase
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:206: RuntimeWarning: Degrees of freedom <= 0 for slice
+    ret = _var(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:198: RuntimeWarning: invalid value encountered in scalar divide
+    ret = ret.dtype.type(ret / rcount)
+
+tests/unit/test_trade_journal_fill_recording.py::test_restored_legacy_position_can_close_but_never_enters_agi_calibration
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，8 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, trend_phase_cache.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 468 passed, 9 warnings in 56.62s =======================

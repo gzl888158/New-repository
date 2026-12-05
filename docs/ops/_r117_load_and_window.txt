@@ -71,3 +71,60 @@ in-flight 0 → rotate 2 → start.py。
   引擎两套分母文本不一致（#502 候选）。
 * EquityMonitor 的 feed 权益与 risk 环推的调整量是两个采样时刻；ring 跳变
   边界仍有 ~0.7% 过渡（当前无害；若 ring 波幅增大需改同一写点供数）。
+
+= r117c 观察窗（17:47–18:11 采样，至 18:58 仍暂停）= 失败，及 r117d（#503/#504）=
+* 采样出处 C:/Users/A/AppData/Local/Temp/r117c_observe.log（30s 一拍，18:11 收口）：
+  17:50–18:01 engine_equity 恒 577.48、paused=False；18:02:09 rapid_drawdown(minor)
+  （18:02:04 报 drawdown=2.14% window=1hour，vol_mult=0.70）→ 暂停
+  （18:02:14–18:03:14 采样 is_paused=True）；18:03:39「Circuit breaker cleared
+  after 90s (2 confirmations), resuming trading」自动恢复。18:05:14 起 ring 由
+  141 断崖到 122（跟单扩仓/重估）；18:06:14 engine_equity 开始漂移
+  （575.66→568.62→573.09→564.85→557.48→545.0@18:10:14→554.07@18:11:14），
+  engine_peak 586.08→603.06@18:11:14（当前落盘 727.58）；18:06:39
+  「Hourly max loss exceeded」（18:07:14 起采样 is_paused=True；risk_status
+  至 18:58:58 仍 is_paused=true，须签字解除）。
+* 现场伤害：18:05:21 L3 Position Risk「距强平 7.65%，减仓 50%」→ 18:05:23
+  risk_l3 市价减仓 ORD00000004（reduceOnly 买平）2.5055 ETH＝25.06 张
+  @1401.37（orders.db filled_price；exchange_order_id 4159499525948157953；
+  标的＝跟单名下 ETH 空 50.11 张，entry 1400.76），18:06:06 成交，
+  fillPnl −1.854（OKX fills）。18:05:42 第二次尝试（evt-mxa8ynes-00065）
+  被「Risk order dropped at submit exit (manual_override)」正确拦下。
+* 根因（#503/#504）：
+  1) #503 跨 tick 混搭：foreign_upl 来自 5s 持仓环、raw/ring 来自 30s 账户
+     tick，跟单扩仓/重估时拼出幻影（engine_equity 漂移 32 USDT）；且
+     PositionManager.sync_from_exchange 把交易所全量持仓同步进台账，跟单
+     ETH（strategy_name=''）被 EngineBookReader 当成引擎仓（同窗
+     [agi_alert_action] 账户保证金与策略账本对账失败 每 ~5 min 一条）。
+  2) #504 白名单活性：跟单重开后的重保护滞后——18:05:23 首个减仓通过、
+     18:05:42 第二个才被 manual_override 拦下；position_manager 回撤环按
+     裸权益峰值（boot _restore_state peak_equity=772.76；18:04:55
+     _check_flat_drawdown_peak_reset 772.76→701.78）且
+     _trigger_drawdown_reduce 只看 strategy_name=="grid" 与白名单
+     （18:09:17/18:09:39 EMERGENCY 8.62%/9.02% 对 BTC 减仓 0.01 张）。
+
+= r117d（3a01258，已提交未装载；基线 2c8f959）=
+* kernel/external_trade_flow.NON_ENGINE_STRATEGIES={'', 'sync', 'unknown',
+  'manual_override'}：无策略归属的台账条目不算引擎仓；
+* AccountManager._update_account_status 在 _total_capital 写点同一同步段算
+  foreign_upl（台账∪白名单）与 engine_equity=max(0, raw−ring−foreign)，
+  _equity_tick 自增；EquityMonitor 直接吃引擎口径（调整量恒 0，不再双扣）；
+* GlobalRisk._check_account_risk 优先 am 快照：engine_equity=am_engine−ext，
+  断路器 adjustment=raw−am_engine+ext；快照缺失回退旧口径（fail-safe 不变）；
+* _close_position/_reduce_position 对只由框架外持有的品种跳过
+  （skipped:foreign_position）；position_manager 回撤减仓跳过无归属持仓；
+* 归属开关关闭时守卫不生效（旧行为逐字不变）。
+* 红证：worktree _r117d_red（9efa30a＋常量 shim）8/8 行为红 → 修复树 8/8 绿
+  （docs/ops/_r117d_red_proof.txt）。
+* 回归：_regression_20261205_1834_chunked（3a01258）8301P/3F——2F 自伤
+  （基线在最后一次 --update 后又落地 +3 行：risk/global_risk.py 2206→2209，
+  test_complexity_freeze＋test_309 同根；修法 2c8f959 刷新基线 262833），
+  1F＝#498 预存；marker CLEAN。修复后二跑
+  _regression_20261205_1857_chunked（2c8f959）：8303P/1F（唯一 #498），
+  marker CLEAN。
+* 装载须运营者签字（重启按 #372 不承接暂停＝同批解除 18:06 暂停；当前空仓、
+  跟单已平；#505 见下）。
+* #505（登记，须签字）：跟单已实现 ~159 USDT 无归因烘进引擎基准——本 boot
+  eq 568.58→774.28（Δ+205.7）vs ext tracker 46.77（5 fills）；18:34–18:35
+  跟单全平（smtSyncEq=0、frozenBal=0、无持仓、cash 774.2836）。百分比门在
+  绝对额上变松（3% 日亏 ≈23 vs ~17 USDT）；修法＝持久外部账本设计。
+  engine_peak 727.58 相应虚高。

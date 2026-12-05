@@ -355,6 +355,14 @@ risk:
   network_timeout_threshold: 300
   emergency_cooldown_seconds: 300
   position_loss_threshold: 0.1
+  # #497（r116）：跟单/框架外成交盈亏隔离——运营者 2026-12-05 指令
+  # 「跟单浮亏不算入，防止反复上锁」。只隔离非引擎成交（clOrdId 不以 okxqt
+  # 开头且不在引擎持仓台账 data/position_state.json 里的 SWAP 成交）；
+  # 引擎自己的成交盈亏仍全额计入时亏/日亏/周亏与回撤熔断。
+  external_pnl_exclusion:
+    enabled: true
+    poll_interval: 20.0
+    retention_days: 8
 sqlite:
   db_path: data/trading.db
 order_persistence:

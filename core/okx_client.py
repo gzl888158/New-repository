@@ -2703,6 +2703,27 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             logger.error(f"Error getting order history: {e}")
             return []
 
+    def get_fills(self, limit: int = 100, inst_type: str = "SWAP") -> Optional[List[Dict[str, Any]]]:
+        """最近成交明细（/trade/fills，交易所只保留近 3 天）。
+
+        #497：跟单/框架外成交归因用。None=请求失败（调用方 fail-safe 不隔离），
+        []=成功但无成交。fields: instId, side, posSide, fillPx, fillSz,
+        fillPnl（仅平仓非空）, fee（负数）, ts(ms), ordId, clOrdId, billId, tradeId。
+        """
+        try:
+            params = [f"instType={inst_type}", f"limit={min(limit, 100)}"]
+            path = "/api/v5/trade/fills?" + "&".join(params)
+            data = self._make_request("GET", path)
+            if data is None:
+                return None
+            if data and data["code"] == "0":
+                return data.get("data", [])
+            logger.error(f"Failed to get fills: {data}")
+            return []
+        except Exception as e:
+            logger.error(f"Error getting fills: {e}")
+            return None
+
     def get_bills(self, symbol: str = None, bill_type: str = None, limit: int = 50,
                   before: str = None, after: str = None) -> List[Dict[str, Any]]:
         """获取账户账单（成交记录），用于PnL对账

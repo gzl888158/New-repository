@@ -7,6 +7,14 @@ from typing import Dict, Any, List
 from loguru import logger
 
 from kernel.external_flow import PeriodBaselineReanchor
+# #497：跟单/框架外成交盈亏隔离（运营者 2026-12-05「跟单浮亏不算入，防止反复上锁」）。
+from kernel.external_trade_flow import (
+    EngineBookReader,
+    ExternalTradeTracker,
+    DEFAULT_POSITION_STATE_PATH,
+    engine_attributed_equity,
+    is_foreign_position,
+)
 from kernel.models import Position, Signal
 from kernel.manual_override_scope import is_protected_symbol, set_protected_symbols
 from kernel.order_ownership import build_own_clordid
@@ -104,6 +112,27 @@ class GlobalRiskControl:
         self._last_known_upl = 0.0
         self._transfer_detect_threshold = float(config.get("risk", {}).get("transfer_detect_pct", 0.05))
         self._external_flow_reanchor = PeriodBaselineReanchor(self._transfer_detect_threshold)
+
+        # #497：跟单/框架外成交盈亏隔离。运营者 2026-12-05 指令「跟单浮亏不算入，
+        # 防止反复上锁」——跟单（clOrdId 空串，非引擎下单）的已实现/未实现盈亏
+        # 不再计入引擎的时亏/日亏/周亏与回撤熔断；引擎自己的成交不受影响。
+        # 口径与 fail-safe 方向见 kernel/external_trade_flow.py 模块头。
+        _ext_cfg = config.get("risk", {}).get("external_pnl_exclusion", {}) or {}
+        self._external_pnl_exclusion_enabled = bool(_ext_cfg.get("enabled", False))
+        self._boot_ts = time.time()
+        self._engine_book = EngineBookReader(
+            str(_ext_cfg.get("position_state_path", DEFAULT_POSITION_STATE_PATH)),
+            ttl=30.0,
+        )
+        self._external_trade_tracker = ExternalTradeTracker(
+            okx_client,
+            boot_ts=self._boot_ts,
+            book_provider=self._engine_book.symbols,
+            poll_interval=float(_ext_cfg.get("poll_interval", 20.0)),
+            retention_days=int(_ext_cfg.get("retention_days", 8)),
+            enabled=self._external_pnl_exclusion_enabled,
+        )
+        self._foreign_symbols_logged = set()
 
         self._consecutive_losses = 0
         self._last_loss_time = None
@@ -325,6 +354,14 @@ class GlobalRiskControl:
                         logger.info("Global risk equity baseline initialized; normal risk monitoring enabled")
                 except Exception as e:
                     logger.error(f"Failed to retry global risk equity initialization: {e}")
+            try:
+                # #497：先补框架外成交台账，再算权益口径（本轮窗口 20s 节流，见 tracker）。
+                if self._external_pnl_exclusion_enabled:
+                    await asyncio.to_thread(self._external_trade_tracker.maybe_poll)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"Error in external trade flow poll: {e}")
             try:
                 await self._check_account_risk()
             except asyncio.CancelledError:
@@ -637,6 +674,21 @@ class GlobalRiskControl:
                 f"{[d['field'] for d in self._provenance_dropped if d['receipt'] == PROVENANCE_DROP_BOOT]}"
             )
 
+    def _external_pnl_diagnostics(self) -> Dict[str, Any]:
+        """#497：隔离机制的实时读数（导出给 dashboard/排障，不许打断导出）。"""
+        try:
+            diag = self._external_trade_tracker.diagnostics()
+        except Exception as e:  # noqa: BLE001
+            diag = {"enabled": self._external_pnl_exclusion_enabled, "error": str(e)}
+        diag["foreign_unrealized_pnl"] = round(self._foreign_unrealized_pnl, 6)
+        try:
+            diag["engine_book_symbols"] = sorted(
+                self._engine_book.symbols() or []) \
+                if self._external_pnl_exclusion_enabled else []
+        except Exception:  # noqa: BLE001
+            diag["engine_book_symbols"] = []
+        return diag
+
     def _export_risk_status(self):
         """导出当前风控状态到JSON文件，供dashboard实时读取"""
         try:
@@ -686,6 +738,8 @@ class GlobalRiskControl:
                 "last_update": datetime.now().isoformat(),
                 "process_running": True,
                 "circuit_breakers": cb_status,
+                # #497：跟单/框架外成交隔离的现场读数（enabled/累计/轮询/错误）。
+                "external_pnl_exclusion": self._external_pnl_diagnostics(),
                 # #298/#288: 写主与分母口径必须随文件落盘——`current_drawdown` 在引擎与看板两条链上
                 # 分母不同（#301 就是被 fixture 分母 100.0 顶掉后让告警环下发了 global_pause），读磁盘即可归因。
                 # #303: 本文件有按平台默认编码打开的读点（第 72 轮回归实测 cp936 崩）⇒ 磁盘只留标识符与数值。
@@ -764,7 +818,20 @@ class GlobalRiskControl:
         # #231：引擎自有权益 = 账户总权益 - 框架外持仓未实现盈亏。
         # 手动仓浮亏不进入引擎的日亏/时亏/周亏判据，避免「别人亏钱、引擎停摆」。
         # _foreign_unrealized_pnl 由同循环的 _check_position_risk 缓存，滞后最多 5s。
-        engine_equity = equity - self._foreign_unrealized_pnl
+        # #497：再扣除本次 boot 以来框架外已实现盈亏（跟单平仓的落袋盈亏同样
+        # 不是引擎的钱）。周期起始权益也锚在该口径上，故时/日/周盈亏自动只反映
+        # 引擎自己的成交；两项调整均失败封闭（拿不到就当 0，维持旧行为）。
+        external_realized = (
+            self._external_trade_tracker.external_realized_since_boot()
+            if self._external_pnl_exclusion_enabled else 0.0
+        )
+        engine_equity = engine_attributed_equity(
+            equity, self._foreign_unrealized_pnl, external_realized)
+        # #497：断路器按同一口径看权益（drawdown 历史里不再混入跟单摆动）。
+        # 开关关闭时调整量恒为 0 —— 与旧行为完全一致。
+        self._circuit_breakers.set_equity_adjustment(
+            (self._foreign_unrealized_pnl + external_realized)
+            if self._external_pnl_exclusion_enabled else 0.0)
 
         current_time = datetime.now()
         self._roll_period_baselines(engine_equity, current_time)
@@ -878,6 +945,9 @@ class GlobalRiskControl:
         parsed_positions = []
         # #231：累计框架外持仓的未实现盈亏，用于从权益中扣除
         foreign_upl = 0.0
+        # #497：引擎自己的持仓台账（跟单仓不在里面）；台账不可读 ⇒ None ⇒ fail-safe
+        engine_book = (self._engine_book.symbols()
+                       if self._external_pnl_exclusion_enabled else None)
 
         for pos_data in positions:
             position = self.okx_client._parse_position(pos_data)
@@ -891,9 +961,16 @@ class GlobalRiskControl:
             # 避免因 DB 恢复仓位或 cross-margin 模式下 margin 估算失真导致的误报
             margin_too_small = position.margin < 1.0
 
-            # #231：累计框架外持仓的未实现盈亏
-            if self._is_manual_override(position.symbol):
+            # #231/#497：累计框架外持仓的未实现盈亏（手动白名单 ∪ 不在引擎台账里的品种）
+            if self._is_manual_override(position.symbol) or is_foreign_position(
+                    position.symbol, engine_book):
                 foreign_upl += position.unrealized_pnl
+                if position.symbol not in self._foreign_symbols_logged:
+                    self._foreign_symbols_logged.add(position.symbol)
+                    logger.info(
+                        f"[#497] 框架外持仓识别 {position.symbol} "
+                        f"upl={position.unrealized_pnl:+.4f}（不计入引擎盈亏判据）"
+                    )
 
             parsed_positions.append(position)
             self.redis_cache.set_position(position)
@@ -1544,6 +1621,9 @@ class CircuitBreakers:
         self._liquidation_counts: List[int] = []
         self._liquidation_timestamps: List[datetime] = []
         self._equity_history: List[Dict[str, Any]] = []
+        # #497：权益调整量（= 框架外未实现 + 本 boot 框架外已实现），由 GlobalRisk 每轮下发；
+        # 断路器与亏损判据看同一口径，跟单摆动不再改写回撤历史。
+        self._equity_adjustment = 0.0
         self._last_api_check = datetime.now()
         self._last_network_check = datetime.now()
         self._last_equity_check = datetime.now()
@@ -1555,18 +1635,29 @@ class CircuitBreakers:
         """注入 AccountManager 作为单一权益基准源（P1-⑤）。"""
         self._account_manager = account_manager
 
+    def set_equity_adjustment(self, adjustment: float) -> None:
+        """#497：从权益基准里扣除的框架外部分（非引擎的浮盈亏 + 已实现盈亏）。"""
+        self._equity_adjustment = float(adjustment or 0.0)
+
     def _current_equity_source(self) -> float:
-        """单一权益基准源（P1-⑤）：优先 AccountManager 当前权益，回退 okx_client。"""
+        """单一权益基准源（P1-⑤）：优先 AccountManager 当前权益，回退 okx_client。
+
+        #497：返回值 = 原始权益 − 框架外调整量（下限 0），与亏损判据同一口径。
+        """
+        raw = 0.0
         if self._account_manager is not None:
             eq = self._account_manager.get_total_equity()
             if eq and eq > 0:
-                return float(eq)
-        account_info = self.okx_client.get_account_info()
-        if account_info:
-            account = self.okx_client._parse_account_info(account_info)
-            if account and account.total_equity > 0:
-                return account.total_equity
-        return 0.0
+                raw = float(eq)
+        if raw <= 0:
+            account_info = self.okx_client.get_account_info() if self.okx_client else None
+            if account_info:
+                account = self.okx_client._parse_account_info(account_info)
+                if account and account.total_equity > 0:
+                    raw = account.total_equity
+        if raw <= 0:
+            return 0.0
+        return max(0.0, raw - self._equity_adjustment)
 
     async def check_all(self) -> Dict[str, Any]:
         """返回触发详情，包含 severity 级别：minor/major/extreme

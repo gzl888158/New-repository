@@ -625,21 +625,17 @@ if __name__ == '__main__':
             return True
         finally:
             _s.close()
-    if _port_in_use('0.0.0.0', 8080):
-        logger.warning("Port 8080 already in use by another dashboard process. "
+    host = os.environ.get("DASHBOARD_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    port = int(os.environ.get("DASHBOARD_PORT", "8080") or "8080")
+    if _port_in_use(host, port):
+        logger.warning(f"Port {port} already in use by another dashboard process. "
                        "Exiting to enforce single-instance (prevent orphan process burn).")
         sys.exit(0)
-    # 启用 SO_REUSEADDR 避免 TIME_WAIT 延迟绑定
-    import socket
-    _original_socket = socket.socket
-    def _reuse_socket(*args, **kwargs):
-        sock = _original_socket(*args, **kwargs)
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        except Exception:
-            pass
-        return sock
-    socket.socket = _reuse_socket
+    # SO_REUSEADDR 不需要在这里做：Werkzeug BaseWSGIServer.allow_reuse_address=True
+    # 已由服务端设置。此处曾把 socket.socket 全局替换为工厂函数，后果（2026-12-04 实证）：
+    # asyncio proactor 事件循环的 isinstance(conn, socket.socket) 抛 TypeError，评估线程
+    # 里的 asyncio.run(send_alert) 在真正需要投递（webhook 已配置）时永久挂起——回执不写、
+    # 告警不外发、60s 评估循环停摆（18:49:31 之后零评估）。全局 monkeypatch 已删除。
 
     # 初始化配置
     _ctx.load_config()
@@ -648,7 +644,7 @@ if __name__ == '__main__':
         start_alert_evaluator(interval=60)
     except Exception as e:
         logger.error(f"启动告警自动评估失败: {e}")
-    logger.info("Starting Dashboard API on http://0.0.0.0:8080")
-    app.run(host='0.0.0.0', port=8080, debug=False, threaded=True)
+    logger.info(f"Starting Dashboard API on http://{host}:{port}")
+    app.run(host=host, port=port, debug=False, threaded=True)
 
 

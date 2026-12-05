@@ -109,14 +109,6 @@ class AccountManager:
             if account_info:
                 account = self.okx_client._parse_account_info(account_info)
                 self._spot_holdings = self._extract_spot_holdings(account_info)
-                # r117（#500）：跟单/策略圈存权益（smtSyncEq/spotCopyTradingEq）。
-                # 只认原始载荷；载荷缺失时保留上一次读数（0 = 未知，按旧行为不隔离）。
-                try:
-                    from core.account_equity import parse_equity_breakdown
-                    self._ringfenced_strategy_equity = float(
-                        parse_equity_breakdown(account_info).ringfenced_equity)
-                except Exception as e:
-                    logger.debug(f"ringfenced equity parse failed: {e}")
 
             positions = await self.okx_client.get_positions_async()
             if not positions:
@@ -133,6 +125,20 @@ class AccountManager:
             if account.total_equity > 0 and safe_float((account_info or {}).get("totalEq")) > 0:
                 self._total_capital = float(account.total_equity)
                 self._equity_verified = True
+
+            # r117（#500/r117c）：跟单/策略圈存权益（smtSyncEq/spotCopyTradingEq）。
+            # ⚠ 必须与 `_total_capital` 写点同处一个同步段（中间不得有 await）：
+            # 若在 get_positions_async 之前写 ring，每次 30s 刷新都有一段
+            # 「新 ring + 旧 raw」窗口，风险环读到会造出 ±Δring（实测 5.4 USDT
+            # ≈0.93%）的幻影引擎权益——正对着 1% 的 hourly 门与 rapid_drawdown。
+            # 只认原始载荷；载荷缺失时保留上一次读数（0 = 未知，按旧行为不隔离）。
+            if account_info:
+                try:
+                    from core.account_equity import parse_equity_breakdown
+                    self._ringfenced_strategy_equity = float(
+                        parse_equity_breakdown(account_info).ringfenced_equity)
+                except Exception as e:
+                    logger.debug(f"ringfenced equity parse failed: {e}")
 
             self._strategy_margin = {}
             self._strategy_equity = {}

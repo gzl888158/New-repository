@@ -172,3 +172,40 @@ def test_equity_monitor_applies_adjustment_inside_feed():
     body = _function_source(EQUITY_MONITOR_PATH, "feed")
     assert "_equity_adjustment" in body
     assert "_adjustment_boot_pending" in body
+
+
+def test_ring_parse_is_atomic_with_equity_write():
+    """r117c：ring 与 _total_capital 必须同处一个同步段（中间无 await）。
+
+    否则每次 30s 刷新存在「新 ring + 旧 raw」读窗口：实测 engine_equity
+    在 577.48↔582.88 间跳变（≈0.93%），正对 1% hourly 门/rapid_drawdown。
+    """
+    src = open(ACCOUNT_MANAGER_PATH, encoding="utf-8").read()
+    tree = ast.parse(src)
+    fn = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name == "_update_account_status":
+            fn = node
+            break
+    assert fn is not None
+    positions_await = None
+    parse_line = None
+    capital_line = None
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr == "get_positions_async":
+            positions_await = node.lineno
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                and node.func.id == "parse_equity_breakdown":
+            parse_line = node.lineno
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Attribute) and t.attr == "_total_capital":
+                    capital_line = node.lineno
+    assert positions_await and parse_line and capital_line
+    assert positions_await < parse_line, "ring 必须先于/同于权益写点，不得在 await 前"
+    lo, hi = sorted((parse_line, capital_line))
+    between = [n.lineno for n in ast.walk(fn)
+               if isinstance(n, ast.Await) and lo < n.lineno < hi]
+    assert not between, f"ring 与 _total_capital 之间存在 await（行 {between}）"

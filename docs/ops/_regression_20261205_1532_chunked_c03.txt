@@ -1,0 +1,57 @@
+============================= test session starts =============================
+collected 991 items
+
+tests\integration\test_margin_reconciliation_integration.py .......      [  0%]
+tests\unit\test_219_net_position_reduce_only.py ...........              [  1%]
+tests\unit\test_account_leverage_guard.py ...........                    [  2%]
+tests\unit\test_agi_signal_context_service.py ..........                 [  3%]
+tests\unit\test_backtest_engine.py ...................                   [  5%]
+tests\unit\test_conditional_order_validation.py ........................ [  8%]
+.............                                                            [  9%]
+tests\unit\test_dashboard_risk_metrics_167.py ...........                [ 10%]
+tests\unit\test_enhanced_stop_loss_persistence.py ...................... [ 12%]
+.                                                                        [ 13%]
+tests\unit\test_fail_closed_hardening.py ........                        [ 13%]
+tests\unit\test_grid_maker_only_entry.py .....                           [ 14%]
+tests\unit\test_local_client_interface.py .........                      [ 15%]
+tests\unit\test_ml_decision_ensemble.py .....                            [ 15%]
+tests\unit\test_okx_tradfi_client.py .......                             [ 16%]
+tests\unit\test_orphan_stop_loss_safety.py ...........                   [ 17%]
+tests\unit\test_portfolio_backtester.py ..............                   [ 18%]
+tests\unit\test_quant_agi_orchestrator.py .............................. [ 21%]
+........................................................................ [ 29%]
+........................................................................ [ 36%]
+........................................................................ [ 43%]
+........................................................................ [ 51%]
+........................................................................ [ 58%]
+........................................................................ [ 65%]
+........................................................................ [ 72%]
+........................................................................ [ 80%]
+..........                                                               [ 81%]
+tests\unit\test_r116b_external_pnl_schema.py ...                         [ 81%]
+tests\unit\test_r486_equity_verified.py .........                        [ 82%]
+tests\unit\test_r77_reverse_conclusion_322.py .........                  [ 83%]
+tests\unit\test_r89_spot_grid_arbitration_391.py ....................... [ 85%]
+.................                                                        [ 87%]
+tests\unit\test_regime_gate_symbol_staleness.py ...............          [ 88%]
+tests\unit\test_scalping_strategy.py ................................... [ 92%]
+...................................................                      [ 97%]
+tests\unit\test_stale_order_manager_scope.py ............                [ 98%]
+tests\unit\test_strategy_staleness_guard.py ..........                   [ 99%]
+tests\unit\test_utilization_spot_counting.py ...                         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_margin_reconciliation_integration.py::test_unfilled_order_excluded_end_to_end
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_utilization_spot_counting.py::test_spot_deployment_empty_when_no_store
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 991 passed, 3 warnings in 55.01s =======================

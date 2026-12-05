@@ -1,0 +1,31 @@
+# r116 全量回归归因（2026-12-05 14:56–15:16，commit `13a18af`）
+
+## 结论
+- 分桶全量回归 **20 桶 / 489 文件（= git 跟踪测试全集 − AGENTS.md 指定的
+  `tests/integration/test_capital_integration.py`）**：**8280 passed / 1 failed /
+  0 error / 0 skipped**，总墙钟 1195 s，单桶最长 128 s（远低于 260 s 回收器窗口）。
+- 唯一失败 **不是本轮引入**：`tests/unit/test_r85_killswitch_disk_proof_375.py::
+  test_only_the_kill_switch_class_writes_the_state_file`（写入站点多出
+  `qbot/live_runner.py`）。
+  - 正证：boot 提交 worktree `../_r115red`（`79475b5`）同一用例单跑 = **1 failed**；
+    生产树单跑同文件 = **1 failed / 12 passed**（顺序无关、确定性）。
+  - 来源：qbot 实盘执行接线提交 `a388651`（12-05 之前入树），**早于本 boot**；
+    r114/r115 全量回归窗内该用例未红是因为当时文件集/时序不同——本轮首次撞到。
+  - 新登记 **#498（P2，未修）**：qbot/live_runner.py 写 `kill_switch_state.json`
+    绕过 `core/kill_switch.py` 的单一写点门（#375 磁盘证据链）；修法候选＝qbot
+    改走 KillSwitch 类，或在该判据登记「qbot 已武装时属合法第二写点」——两条都
+    是安全面，须单独一轮 + 红证，不得顺手改。
+- 背书完整性：`py_mutation_guard check` **CLEAN rc=0**（启动后零 .py/基线保存；
+  起点 2026-12-05T14:56:01 commit=13a18af）。测试树与提交逐字节相同。
+- 门禁：复杂度冻结 `--update` 后 PASS（548 文件 / 262,492 LOC；净增 +14 行＝
+  r116 隔离逻辑接线 + get_fills 注释，已在提交 `8a7ef6b`+`13a18af` 披露）；
+  架构指标 PASS（21 包 / 环=1 = 基线）；r116 单测 15/15；风险邻接 50/50。
+
+## 复跑命令（照抄）
+    # 分桶驱动为会话临时件（不入库），每桶等价于：
+    .venv\Scripts\python.exe -X utf8 -m pytest <24-25 个文件> -q --no-header -p no:cacheprovider
+    # 汇总在原文件 docs/ops/_regression_20261205_1456_chunked_final.txt
+
+## 待办（须签字）
+- `#498`（qbot 第二写点）＝安全面，单独立项。
+- r116 装载 = 重启激活（本文件日期内已向运营者申请，回复见台账行）。

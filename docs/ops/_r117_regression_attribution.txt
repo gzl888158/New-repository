@@ -1,0 +1,38 @@
+r117（f12ba06）全量回归归因 —— 两次红均非本批回归
+
+= 背书原件 =
+* 权威集：`docs/ops/_regression_20261205_1625_chunked`（c00–c19 + _final.txt，
+  marker `f12ba06`，guard 三件套 CLEAN）
+  AGGREGATE: passed=8293 failed=2 error=0 skipped=0；BAD-CHUNKS [17, 18]。
+* 作废集：`docs/ops/_regression_20261205_1606_chunked`（同 commit；因驱动带
+  `PYTHONUTF8=1` 环境变量造成 test_223 假红，整集不作背书，仅留作复现记录）。
+
+= 红 1：test_r85_killswitch_disk_proof_375（c17）—— 预存 #498 =
+`test_only_the_kill_switch_class_writes_the_state_file`：qbot/live_runner.py
+是 kill_switch 状态文件的第二个写点。该红在 boot 79475b5 已复现（登记
+#498，P2，未签字），与本批 diff 无关。
+
+= 红 2：test_learning_settlement_ingestion（c18）—— 既有概率性 flake =
+`test_strategy_evolution_result_is_candidate_only` 断言
+candidate_status == pending_validation 得到 rejected。
+* 机制：`_random_params` 在 [0.01, 0.02] 均匀取 spacing；`_gradient_descent`
+  首轮 best=-inf ⇒ 必选上探 original+0.001；当 original>0.019（≈10% 概率）
+  时上探值 > max(0.02)，`_build_candidate` 的区间校验返回 None ⇒ rejected。
+* 实证：同一 c18 组合（24 文件）单进程原位重跑 437 passed；单测独立 25 次
+  → 2 failed（8%，与理论上沿概率一致）。本批 diff 未触碰
+  app/services/adaptive_learning/strategy_evolver.py。
+* 两次运行对照：1606 集 c18 绿、1625 集 c18 红——与随机种子一致，非环境变量
+  依赖。
+* 登记 **#501**（P3，测试稳定性，无实盘风险；修法候选＝把初始参数钳到
+  [min+step, max-step] 或对越界上探不更新 best_params）。
+
+= test_223 假红说明（1606 集作废原因）=
+`PYTHONUTF8=1` 经环境继承进入 test_223 拉起的守卫子进程（sys.flags.utf8_mode
+被 env 置位），使「无 utf8 模式必须拒答 rc=5」的断言失配。同测试
+`-X utf8`（无 env）通过、`PYTHONUTF8=1`（无 -X）失败——已进常驻教训；
+权威集已去掉该环境变量，c15 全绿（279 passed）。
+
+= 结论 =
+本批代码（f12ba06：7 文件 +314/−12，含新测 11 条）无新增回归；8293 passed
+覆盖 491 个测试文件。两红分别归属 #498（预存）与 #501（既有 flake）。
+按运营者 2026-12-05 批准执行 r117 装载链。

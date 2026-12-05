@@ -1,0 +1,46 @@
+============================= test session starts =============================
+collected 331 items
+
+tests\test_helpers.py .................................................. [ 15%]
+.....                                                                    [ 16%]
+tests\unit\test_254_regime_volatility_log_saturation.py ..........       [ 19%]
+tests\unit\test_agent_blacklist_symbols.py ....                          [ 20%]
+tests\unit\test_architecture_metrics.py .................                [ 25%]
+tests\unit\test_capital_lock_wiring_r95.py ..................            [ 31%]
+tests\unit\test_copy_position_metrics.py ......                          [ 33%]
+tests\unit\test_delta_pnl_guard.py .............                         [ 37%]
+tests\unit\test_execution_position.py .................................. [ 47%]
+.......                                                                  [ 49%]
+tests\unit\test_ghost_position_cleanup.py .......                        [ 51%]
+tests\unit\test_kill_switch_alert.py ......                              [ 53%]
+tests\unit\test_margin_attribution_check.py ......................       [ 60%]
+tests\unit\test_okx_client_disconnect_cancel_scope.py ...                [ 61%]
+tests\unit\test_order_intent.py .........                                [ 63%]
+tests\unit\test_pending_margin_guard.py ..........                       [ 66%]
+tests\unit\test_profit_sweep.py .......................                  [ 73%]
+tests\unit\test_r108_seed_not_verified_491.py .....                      [ 75%]
+tests\unit\test_r41_sl_re_registration_log_183.py ......                 [ 77%]
+tests\unit\test_r72_arbiter_visibility_272.py .......................... [ 84%]
+............                                                             [ 88%]
+tests\unit\test_r84_provenance_across_restart_372.py .........           [ 91%]
+tests\unit\test_recovery_cancel_scope.py .......                         [ 93%]
+tests\unit\test_rl_agent_experience.py ....                              [ 94%]
+tests\unit\test_spot_balance_off_loop.py ......                          [ 96%]
+tests\unit\test_strategy_direction_bias_guard.py .........               [ 99%]
+tests\unit\test_trades_dedup_realized_pnl.py ...                         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/test_helpers.py::TestPositionCalculations::test_calculate_position_size_normal
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json
+    warnings.warn(
+
+tests/unit/test_trades_dedup_realized_pnl.py::test_recent_strategy_pnl_also_deduped
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，3 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, position_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 331 passed, 3 warnings in 39.85s =======================

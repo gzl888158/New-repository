@@ -1,0 +1,66 @@
+r116 / #497（＋r116b / #499）—— 跟单/框架外盈亏隔离：装载与观察窗
+
+= 运营者指令（2026-12-05）=
+「跟单浮亏不算入，防止反复上锁」——账户里的跟单程序（clOrdId 空串的大仓
+SWAP 成交）不是引擎下单，其已实现/未实现盈亏不得驱动引擎的时亏/日亏/周亏
+与回撤熔断（14:10 解除后 5s 即被 Hourly max loss 重锁的现场）。
+
+= 代码两件 =
+* 8a7ef6b（r116，#497）：engine_attributed_equity = raw − foreign_upl −
+  ext_realized；周期基线锚在引擎口径；CircuitBreakers.set_equity_adjustment；
+  SWAP fills 跟踪器（billId 去重、ledger 保留；读不出来整段不隔离=fail-safe）。
+* 13a18af（r116 补丁）：隔离接线对半成品对象 getattr 兜底（test_486 冻结夹具）。
+* 322b842（r116b，#499）：pydantic RiskConfig 显式声明 external_pnl_exclusion
+  —— AppConfig(**config).model_dump() 会静默丢弃未声明块（#158 system.data_dir
+  同族）。激活时读到 enabled:false 的根因就是 schema 吞键；修复后 loader 返回
+  {'enabled': True, ...}。红证 2F/1P → 修复树 18/18。
+
+= 回归背书 =
+* `docs/ops/_regression_20261205_1456_chunked_final.txt`（13a18af）：
+  8280 passed / 1 failed / 0 error；marker 三件套 CLEAN。
+* `docs/ops/_regression_20261205_1532_chunked_final.txt`（322b842）：
+  8283 passed / 1 failed / 0 error；marker 三件套 CLEAN。
+* 唯一失败两次同为 `test_r85_killswitch_disk_proof_375`：qbot/live_runner.py
+  第二写点 = 预存 #498（boot 79475b5 上已复现，非本批回归；P2 未签字）。
+
+= 装载 =
+boot 2026-12-05 15:53:10（start_time 15:53:18）、pid 28184、commit 322b842
+（start.py 打印 `Git 提交: 322b842`）。boot 时 KillSwitch 从盘上恢复为
+ENABLED（15:37 auto_trip: equity_monitor_emergency 的延续，fail-closed 正确），
+15:57:46 运营者令牌通道解除（control_audit applied:proof_verified，
+request_id l0release-20261205_155656）。
+
+= 观察窗（15:53–16:13，20 min）=
+* 跟踪器：poll_count 30→38 持续推进；fills_since_boot 0、realized_since_boot 0、
+  last_error None —— 跟单成交确实不出现在 /trade/fills（结构性盲区现场）。
+* 订单面：order_attempts 172 条（全 signal_rejected / REGIME_SWITCH，BTC
+  extreme_volatility 主因）；L0 拒绝 5 条全部 ≤15:57:31（解除前），解除后 0；
+  最近尝试 16:12:02（引擎在持续筛选，未停摆）。
+* 风控：无新 L0 武装；kill_switch_state enabled=false。**窗口末期出现 1 次
+  暂停（16:14:30，见下行「窗口补充」），是本轮最重要现场。**
+* 权益：raw 668→697→681（smtSyncEq 随跟单按市价重估，±~30 摆动），
+  enabled=true 但 foreign_upl/realized 为 0 —— r116 的成交流归因对圈存
+  通道结构性失明（见下行）。
+
+= 窗口补充（16:14:30，20 min 标记后 68 s）=
+* `risk.global_risk:_check_rapid_drawdown:1806 - EXTREME rapid drawdown:
+  drawdown=3.50% window=4hour vol_mult=0.70` → `check_all:1696` →
+  `_check_circuit_breakers:1487 Trading paused: Circuit breaker:
+  rapid_drawdown (extreme)`，pause_reason「EXTREME Circuit breaker:
+  rapid_drawdown (manual reset required)」，随后
+  `_check_circuit_breakers:1499 EXTREME circuit breaker ... force liquidating
+  ALL positions` → `_force_liquidation:1213 No positions to liquidate`
+  （空仓，无单发出，order_attempts 无 force 单）。
+* 归因：r116 的 `breakers.set_equity_adjustment` 只扣 foreign_upl+realized
+  （本窗两者均为 0）；3.50% 的「快速回撤」来自 smtSyncEq 的跟单市价重估，
+  圈存通道不在 r116 口径内 —— 即运营者「防止反复上锁」指令尚未覆盖的
+  rapid_drawdown/断路器路径，由 r117/#500 把 ringfenced 并入同一调整量修复。
+* 旁注：本次暂停的「manual reset」会随重启 boot 清空（#372：上一进程暂停态
+  不被承接）；重启为运营者已批准的 r117 装载链动作。
+
+= 关键发现（驱动 r117/#500）=
+统一账户 USDT 行 eq = cashBal(577.46) + frozenBal(≈89)，frozenBal 恒等于
+smtSyncEq（跟单策略圈存权益，按市价重估；另有 spotCopyTradingEq 键）。
+跟单盈亏既不进 /trade/fills，也不出现在 /account/positions —— r116 的成交流
+归因看不见它。唯一权威通道是 smtSyncEq 圈存值；EquityMonitor 以 raw totalEq
+判 EMERGENCY（15:37 自动武装 L0 的直接机制），故必须同口径隔离 → r117。

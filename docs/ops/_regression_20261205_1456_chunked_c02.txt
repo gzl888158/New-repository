@@ -1,0 +1,65 @@
+============================= test session starts =============================
+collected 455 items
+
+tests\integration\test_executor_contract.py ........                     [  1%]
+tests\unit\test_212_filled_quantity_unit.py .....                        [  2%]
+tests\unit\test_account_equity_basis.py .....                            [  3%]
+tests\unit\test_agi_self_learning.py ................................... [ 11%]
+.........                                                                [ 13%]
+tests\unit\test_backfill_cl_ord_id.py .......                            [ 15%]
+tests\unit\test_conditional_order_manager.py ........................... [ 21%]
+.............                                                            [ 23%]
+tests\unit\test_dashboard.py ...................................         [ 31%]
+tests\unit\test_end_to_end_latency_trace.py ..........                   [ 33%]
+tests\unit\test_factor_patrol.py ....                                    [ 34%]
+tests\unit\test_grid_low_profit_guard.py ...........                     [ 37%]
+tests\unit\test_local_client_determinism.py ........                     [ 38%]
+tests\unit\test_mitigation_wiring_126b.py .......................        [ 43%]
+tests\unit\test_okx_spot_client.py .......                               [ 45%]
+tests\unit\test_orphan_stop_dedup.py ....                                [ 46%]
+tests\unit\test_pnl_reconciler_p0_fix.py ............................    [ 52%]
+tests\unit\test_qbot_supervisor.py .................                     [ 56%]
+tests\unit\test_r116_external_pnl_exclusion.py ...............           [ 59%]
+tests\unit\test_r486_equity_verified.py .........                        [ 61%]
+tests\unit\test_r77_reverse_conclusion_322.py .........                  [ 63%]
+tests\unit\test_r89_spot_grid_arbitration_391.py ....................... [ 68%]
+.................                                                        [ 72%]
+tests\unit\test_regime_gate_symbol_staleness.py ...............          [ 75%]
+tests\unit\test_scalping_strategy.py ................................... [ 83%]
+...................................................                      [ 94%]
+tests\unit\test_stale_order_manager_scope.py ............                [ 97%]
+tests\unit\test_strategy_staleness_guard.py ..........                   [ 99%]
+tests\unit\test_utilization_spot_counting.py ...                         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/integration/test_executor_contract.py::test_market_open_order_reaches_fake_exchange
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json
+    warnings.warn(
+
+tests/unit/test_dashboard.py::test_01_engine_initialization
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:121: RuntimeWarning: [#211] 测试库 test_dashboard_v3.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_19040\test_dashboard_v3.db（实盘 data/ 只有实盘进程可写）
+    warnings.warn(
+
+tests/unit/test_dashboard.py::test_11_full_dashboard
+tests/unit/test_dashboard.py::test_11_full_dashboard
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:268: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_dashboard.py::test_12_edge_cases
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:121: RuntimeWarning: [#211] 测试库 nonexistent_test.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_19040\nonexistent_test.db（实盘 data/ 只有实盘进程可写）
+    warnings.warn(
+
+tests/unit/test_utilization_spot_counting.py::test_spot_deployment_empty_when_no_store
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 455 passed, 8 warnings in 30.55s =======================

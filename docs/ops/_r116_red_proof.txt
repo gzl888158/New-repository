@@ -1,0 +1,26 @@
+# r116（台账 #497）红证：跟单/框架外成交盈亏隔离
+
+日期：2026-12-05
+方法：`git worktree add -f ../_r115red 79475b5`（= 盘上 boot 提交），拷入
+`tests/unit/test_r116_external_pnl_exclusion.py`，生产树全程未动。
+
+命令（worktree 内）：
+    ../okx_quant_trading/.venv/Scripts/python.exe -X utf8 -m pytest \
+        tests/unit/test_r116_external_pnl_exclusion.py -q --no-header
+
+结果（原文）：
+    ERROR collecting tests/unit/test_r116_external_pnl_exclusion.py
+    ImportError while importing test module
+      ... tests\unit\test_r116_external_pnl_exclusion.py:27: in <module>
+        from kernel.external_trade_flow import (  # noqa: E402
+    E   ModuleNotFoundError: No module named 'kernel.external_trade_flow'
+    =========================== short test summary info ===========================
+    ERROR tests/unit/test_r116_external_pnl_exclusion.py
+    !!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+    ============================== 1 error in 0.52s ===============================
+
+说明：红灯采集时测试文件名尚为 test_r115_external_pnl_exclusion.py（与既有
+r115 轮次撞号后改名 r116，内容未变）；worktree 内跑的是同一份内容。
+
+结论：boot 提交上不存在隔离机制（模块缺失 ⇒ 全部用例红），符合「先红后绿」。
+修复树（生产树）同一文件 15/15 全绿。

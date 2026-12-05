@@ -1,0 +1,52 @@
+============================= test session starts =============================
+collected 375 items
+
+tests\integration\test_anti_targeting_integration.py ................... [  5%]
+....                                                                     [  6%]
+tests\unit\test_197_execution_config_extra_keys.py .....                 [  7%]
+tests\unit\test_344_global_state_authority.py ....                       [  8%]
+tests\unit\test_agi_opening_readiness.py ...                             [  9%]
+tests\unit\test_auto_recovery.py .................................       [ 18%]
+tests\unit\test_close_qty_guard_spot.py ........                         [ 20%]
+tests\unit\test_daily_check_agi_block.py ....                            [ 21%]
+tests\unit\test_emergency_close_all_166.py .........                     [ 23%]
+tests\unit\test_factor_decay_alert.py ........                           [ 25%]
+tests\unit\test_grid_decision_core.py .................................. [ 34%]
+...............................................                          [ 47%]
+tests\unit\test_live_ledger_isolation.py ....                            [ 48%]
+tests\unit\test_metrics_collector.py ................................... [ 57%]
+.....................                                                    [ 63%]
+tests\unit\test_okx_copy_client.py ........                              [ 65%]
+tests\unit\test_order_state_machine.py ................................. [ 74%]
+....                                                                     [ 75%]
+tests\unit\test_pnl_reconciler_net_mode.py ...............               [ 79%]
+tests\unit\test_qbot_metrics.py .....                                    [ 80%]
+tests\unit\test_r114_min_quantity_rule_495.py ....                       [ 81%]
+tests\unit\test_r46_live_log_sink_refusal_209.py ......                  [ 83%]
+tests\unit\test_r75_config_writer_b1.py ...............                  [ 87%]
+tests\unit\test_r85_release_request_id_linkage_386.py ......             [ 89%]
+tests\unit\test_regime_arbiter_evidence_r70.py ....................      [ 94%]
+tests\unit\test_rule_gate_margin_after.py ..                             [ 94%]
+tests\unit\test_spot_loss_guard.py ....                                  [ 96%]
+tests\unit\test_strategy_margin_reconciliation.py ............           [ 99%]
+tests\unit\test_trend_indicator_cache_keys.py ...                        [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/integration/test_anti_targeting_integration.py::test_signal_obfuscator_basic
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_trend_indicator_cache_keys.py::test_oscillation_adx_zero_only_when_cache_absent
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，3 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: control_channel_offset.json<-polluted_not_restored, kill_switch_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 375 passed, 4 warnings in 111.87s (0:01:51) =================

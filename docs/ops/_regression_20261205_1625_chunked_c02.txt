@@ -1,0 +1,86 @@
+============================= test session starts =============================
+collected 418 items
+
+tests\integration\test_executor_contract.py ........                     [  1%]
+tests\unit\test_212_filled_quantity_unit.py .....                        [  3%]
+tests\unit\test_account_equity_basis.py .....                            [  4%]
+tests\unit\test_agi_self_learning.py ................................... [ 12%]
+.........                                                                [ 14%]
+tests\unit\test_backfill_cl_ord_id.py .......                            [ 16%]
+tests\unit\test_conditional_order_manager.py ........................... [ 22%]
+.............                                                            [ 26%]
+tests\unit\test_dashboard.py ...................................         [ 34%]
+tests\unit\test_end_to_end_latency_trace.py ..........                   [ 36%]
+tests\unit\test_factor_patrol.py ....                                    [ 37%]
+tests\unit\test_grid_low_profit_guard.py ...........                     [ 40%]
+tests\unit\test_local_client_determinism.py ........                     [ 42%]
+tests\unit\test_mitigation_wiring_126b.py .......................        [ 47%]
+tests\unit\test_okx_spot_client.py .......                               [ 49%]
+tests\unit\test_orphan_stop_dedup.py ....                                [ 50%]
+tests\unit\test_pnl_reconciler_p0_fix.py ............................    [ 57%]
+tests\unit\test_qbot_supervisor.py .................                     [ 61%]
+tests\unit\test_r116_external_pnl_exclusion.py ...............           [ 64%]
+tests\unit\test_r47_close_qty_ledger_206.py ........                     [ 66%]
+tests\unit\test_r77_drop_visibility_323.py ......................        [ 72%]
+tests\unit\test_r88_evidence_export_401.py ........                      [ 73%]
+tests\unit\test_regime_factor_scores.py ...................              [ 78%]
+tests\unit\test_safe_float_unification.py ..........                     [ 80%]
+tests\unit\test_spot_trend_hold.py ..................................... [ 89%]
+........                                                                 [ 91%]
+tests\unit\test_strategy_optimizer.py ................                   [ 95%]
+tests\unit\test_trend_strategy_core.py ...................               [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/integration/test_executor_contract.py::test_market_open_order_reaches_fake_exchange
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_dashboard.py::test_01_engine_initialization
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:121: RuntimeWarning: [#211] 测试库 test_dashboard_v3.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_4316\test_dashboard_v3.db（实盘 data/ 只有实盘进程可写）
+    warnings.warn(
+
+tests/unit/test_dashboard.py::test_11_full_dashboard
+tests/unit/test_dashboard.py::test_11_full_dashboard
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:268: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_dashboard.py::test_12_edge_cases
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:121: RuntimeWarning: [#211] 测试库 nonexistent_test.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_4316\nonexistent_test.db（实盘 data/ 只有实盘进程可写）
+    warnings.warn(
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:88: PyparsingDeprecationWarning: 'parseString' deprecated - use 'parse_string'
+    parse = parser.parseString(pattern)
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:92: PyparsingDeprecationWarning: 'resetCache' deprecated - use 'reset_cache'
+    parser.resetCache()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_mathtext.py:45: PyparsingDeprecationWarning: 'enablePackrat' deprecated - use 'enable_packrat'
+    ParserElement.enablePackrat()
+
+tests/unit/test_trend_strategy_core.py::TestLearnFromTradeResult::test_multiple_trades_accumulate
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: agi_decision_lineage.json<-polluted_not_restored, agi_orchestrator_state.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 418 passed, 21 warnings in 31.54s ======================

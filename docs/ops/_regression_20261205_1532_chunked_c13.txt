@@ -1,0 +1,58 @@
+============================= test session starts =============================
+collected 430 items
+
+tests\stress\test_real_kline_verification.py ......                      [  1%]
+tests\unit\test_252_dispatch_receipt.py ............                     [  4%]
+tests\unit\test_adaptive_tuning_closed_loop.py .......                   [  5%]
+tests\unit\test_arbitrage_strategy.py .................................. [ 13%]
+.............................                                            [ 20%]
+tests\unit\test_copy_position_analysis.py ........                       [ 22%]
+tests\unit\test_decision_validator_specs.py .................            [ 26%]
+tests\unit\test_execution_cost_trend_guard.py .............              [ 29%]
+tests\unit\test_funding_cost_trend_guard.py .............                [ 32%]
+tests\unit\test_kill_switch.py ...........                               [ 34%]
+tests\unit\test_manual_override_whitelist_path.py ......                 [ 36%]
+tests\unit\test_offensive_win_rate_scaling.py ........                   [ 38%]
+tests\unit\test_order_executor_rejection.py ....                         [ 39%]
+tests\unit\test_patrol_timeout_scope.py ...                              [ 39%]
+tests\unit\test_profit_lock_engine.py .................................. [ 47%]
+..................                                                       [ 51%]
+tests\unit\test_r107_evidence_face_batch.py .....................        [ 56%]
+tests\unit\test_r40_reconcile_fail_closed_182.py ....................... [ 62%]
+.....                                                                    [ 63%]
+tests\unit\test_r71_process_identity_288.py ......                       [ 64%]
+tests\unit\test_r84_manual_control_channel_366.py ....................   [ 69%]
+tests\unit\test_realized_loss_guard.py ........                          [ 71%]
+tests\unit\test_risk_adjusted_contribution_guard.py ...........          [ 73%]
+tests\unit\test_smart_order_router.py .................................. [ 81%]
+............................................................             [ 95%]
+tests\unit\test_storage_sharding.py ..........                           [ 97%]
+tests\unit\test_trade_frequency_guard.py .........                       [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/stress/test_real_kline_verification.py::TestWideGridRobustOnRealData::test_wide_grid_wins_majority_on_real_data
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\sqlalchemy\engine\default.py:941: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+tests/unit/test_trade_frequency_guard.py::test_trade_frequency_guard_disabled
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: equity_monitor_state.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 430 passed, 12 warnings in 74.09s (0:01:14) =================

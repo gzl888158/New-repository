@@ -1,0 +1,53 @@
+============================= test session starts =============================
+collected 359 items
+
+tests\unit\test_172_account_history_writer_dedup.py ...                  [  0%]
+tests\unit\test_342_equity_curve_provenance.py ...                       [  1%]
+tests\unit\test_agi_judgment_scoreboard.py ............................. [  9%]
+......................                                                   [ 15%]
+tests\unit\test_auto_optimization_loop.py ........                       [ 18%]
+tests\unit\test_close_qty_guard.py ..........                            [ 20%]
+tests\unit\test_cost_model.py .......                                    [ 22%]
+tests\unit\test_drawdown_duration_guard.py ...........                   [ 25%]
+tests\unit\test_external_transfer_bills.py ....                          [ 27%]
+tests\unit\test_grid_anti_harvest_gate.py .......                        [ 28%]
+tests\unit\test_lineage_capacity_and_io.py ..............                [ 32%]
+tests\unit\test_max_drawdown_guard.py ............                       [ 36%]
+tests\unit\test_okx_contract_client.py .......                           [ 38%]
+tests\unit\test_order_rounding.py ...........                            [ 41%]
+tests\unit\test_pnl_projection.py ...................................... [ 51%]
+..........................................                               [ 63%]
+tests\unit\test_qbot_live_wiring.py .................................    [ 72%]
+tests\unit\test_r113_vol_gate_trend_allowance.py ..............          [ 76%]
+tests\unit\test_r44_algo_intake_ownership_205.py .............           [ 80%]
+tests\unit\test_r74_calendar_coupling_gate_311.py ........               [ 82%]
+tests\unit\test_r85_positions_read_answerability_377.py .......          [ 84%]
+tests\unit\test_reduce_units_202.py ...................                  [ 89%]
+tests\unit\test_rule_based_engine_audit.py .........                     [ 92%]
+tests\unit\test_spot_hold_guard.py ...............                       [ 96%]
+tests\unit\test_strategy_equity_reads_off_loop.py ..                     [ 96%]
+tests\unit\test_trading_session_drain_164.py ...........                 [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_172_account_history_writer_dedup.py::test_stale_fallback_snapshot_is_not_reinserted
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:268: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_trading_session_drain_164.py::test_receipt_counts_dedup_rejection
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，8 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 359 passed, 8 warnings in 71.99s (0:01:11) ==================

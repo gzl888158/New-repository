@@ -1,0 +1,62 @@
+============================= test session starts =============================
+collected 253 items
+
+tests\test_metrics_pipeline_rotation.py ....                             [  1%]
+tests\unit\test_258_adaptive_audit.py ...........................        [ 12%]
+tests\unit\test_agent_learning_memory.py .....                           [ 14%]
+tests\unit\test_atomic_writer_retry.py ........                          [ 17%]
+tests\unit\test_capital_return_guard.py .....                            [ 19%]
+tests\unit\test_core_models.py ....................                      [ 27%]
+tests\unit\test_dependency_guard.py ......                               [ 29%]
+tests\unit\test_execution_quality_loop.py ..........                     [ 33%]
+tests\unit\test_ghost_retry_offload.py ...                               [ 34%]
+tests\unit\test_l0_deferral_chain_r86.py .......................         [ 43%]
+tests\unit\test_margin_attribution_framework_external.py .........       [ 47%]
+tests\unit\test_okx_client_kline_cache.py .....                          [ 49%]
+tests\unit\test_order_mutation_audit_guard.py ...                        [ 50%]
+tests\unit\test_performance_monitor.py .............................     [ 62%]
+tests\unit\test_qbot_broker.py .........                                 [ 65%]
+tests\unit\test_r109_boot_offloads.py .....                              [ 67%]
+tests\unit\test_r41_sl_re_registration_log_183.py ......                 [ 69%]
+tests\unit\test_r72_arbiter_visibility_272.py .......................... [ 80%]
+............                                                             [ 84%]
+tests\unit\test_r84_provenance_across_restart_372.py .........           [ 88%]
+tests\unit\test_recovery_cancel_scope.py .......                         [ 91%]
+tests\unit\test_rl_agent_experience.py ....                              [ 92%]
+tests\unit\test_spot_balance_off_loop.py ......                          [ 95%]
+tests\unit\test_strategy_direction_bias_guard.py .........               [ 98%]
+tests\unit\test_trades_dedup_realized_pnl.py ...                         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/test_metrics_pipeline_rotation.py::test_small_file_not_rotated
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_order_mutation_audit_guard.py::test_every_mutation_site_is_registered_with_a_verdict
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-139 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "C:\Program Files\Python312\Lib\threading.py", line 1073, in _bootstrap_inner
+      self.run()
+    File "C:\Program Files\Python312\Lib\threading.py", line 1010, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Program Files\Python312\Lib\subprocess.py", line 1599, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb3 in position 23: invalid start byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/unit/test_trades_dedup_realized_pnl.py::test_recent_strategy_pnl_also_deduped
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，7 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 253 passed, 4 warnings in 47.17s =======================

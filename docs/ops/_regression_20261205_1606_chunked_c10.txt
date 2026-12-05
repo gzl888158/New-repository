@@ -1,0 +1,50 @@
+============================= test session starts =============================
+collected 299 items
+
+tests\stress\test_guard_parameter_validation.py ......                   [  2%]
+tests\unit\test_245_window_scan_gate.py ......                           [  4%]
+tests\unit\test_adaptive_strategy_deepening.py ..........                [  7%]
+tests\unit\test_algo_orders.py ..............                            [ 12%]
+tests\unit\test_btc_threshold.py ..                                      [ 12%]
+tests\unit\test_control_audit.py ....                                    [ 14%]
+tests\unit\test_decision_explainability.py ....                          [ 15%]
+tests\unit\test_event_store.py .........                                 [ 18%]
+tests\unit\test_freeze_policy.py ...........                             [ 22%]
+tests\unit\test_intelligent_agent_regime_consumption.py ..               [ 22%]
+tests\unit\test_manual_override_scope_wiring.py ............             [ 26%]
+tests\unit\test_offensive_max_strength.py ....                           [ 28%]
+tests\unit\test_order_executor_background.py ......                      [ 30%]
+tests\unit\test_param_write_stop_bleeding.py ........                    [ 32%]
+tests\unit\test_pretrade_guard.py .........................              [ 41%]
+tests\unit\test_r104_stress_gate_opening_only_467.py ...............     [ 46%]
+tests\unit\test_r38_override_liveness_129.py ................            [ 51%]
+tests\unit\test_r51_margin_attribution_manual_snapshot_233.py .........  [ 54%]
+tests\unit\test_r80_operator_kill_switch_355.py ..............           [ 59%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 67%]
+...................................................                      [ 84%]
+tests\unit\test_reversal_take_profit_engine.py ......................... [ 92%]
+                                                                         [ 92%]
+tests\unit\test_signal_perception_loop.py ........                       [ 95%]
+tests\unit\test_stop_loss_audit_idempotent.py ...                        [ 96%]
+tests\unit\test_technical_factors.py ......                              [ 98%]
+tests\unit\test_ws_data_stall_recovery.py ....                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/stress/test_guard_parameter_validation.py::TestSignalQualityGuard::test_guard_never_increases_trades
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_ws_data_stall_recovery.py::test_rest_fallback_triggers_on_data_stale
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，8 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 299 passed, 4 warnings in 61.97s (0:01:01) ==================

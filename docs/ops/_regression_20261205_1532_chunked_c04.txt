@@ -1,0 +1,54 @@
+============================= test session starts =============================
+collected 277 items
+
+tests\integration\test_trading_flow.py ...........                       [  3%]
+tests\unit\test_234_ghost_close_termination.py .....                     [  5%]
+tests\unit\test_account_risk_blind_alert.py ......                       [  7%]
+tests\unit\test_alert_delivery_receipt.py ...                            [  9%]
+tests\unit\test_backtest_simulation.py ........                          [ 11%]
+tests\unit\test_conditional_read_paths_off_loop.py .....                 [ 13%]
+tests\unit\test_dashboard_sse_delta.py ....                              [ 15%]
+tests\unit\test_enterprise_hardening_round2.py ......                    [ 17%]
+tests\unit\test_fill_gate_no_ghost.py .......                            [ 19%]
+tests\unit\test_grid_strategy_core.py .................................. [ 32%]
+.                                                                        [ 32%]
+tests\unit\test_log_facade_unification.py ......                         [ 34%]
+tests\unit\test_net_exposure_guard.py ..........                         [ 38%]
+tests\unit\test_open_chain_rejection_trace.py ........................   [ 46%]
+tests\unit\test_oscillation_harvest.py ...                               [ 48%]
+tests\unit\test_portfolio_stress_guard.py .......                        [ 50%]
+tests\unit\test_r100_patrol_timeout_reaches_config.py ........           [ 53%]
+tests\unit\test_r30_alert_and_datadir.py ............                    [ 57%]
+tests\unit\test_r48_recovery_circuit_and_ws_status.py .................. [ 64%]
+....                                                                     [ 65%]
+tests\unit\test_r78_funnel_scope_325.py .......                          [ 68%]
+tests\unit\test_r90_skew_stale_reuse_403.py .................            [ 74%]
+tests\unit\test_regime_reversal_direction_gate.py ...........            [ 78%]
+tests\unit\test_shadow_deployment.py ..............                      [ 83%]
+tests\unit\test_start_liveness_gate.py ....                              [ 84%]
+tests\unit\test_stress_scenario_diversification.py ...                   [ 85%]
+tests\unit\test_utils.py .......................................         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_full_entry_signal_flow
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_full_entry_signal_flow
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_signal_cooldown_blocks_duplicate
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_risk_pause_blocks_all_signals
+  C:\Program Files\Python312\Lib\asyncio\base_events.py:1988: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    handle = None  # Needed to break cycles when an exception occurs.
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/unit/test_utils.py::TestPartialClose::test_calculate_partial_close_quantity
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，5 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 277 passed, 6 warnings in 52.24s =======================

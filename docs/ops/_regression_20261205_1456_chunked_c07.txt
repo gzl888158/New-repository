@@ -1,0 +1,59 @@
+============================= test session starts =============================
+collected 433 items
+
+tests\perf\test_performance.py ........                                  [  1%]
+tests\unit\test_239_beta_baseline.py ....                                [  2%]
+tests\unit\test_adaptive_controller_streak_lock.py .....                 [  3%]
+tests\unit\test_alert_manager.py ..................................      [ 11%]
+tests\unit\test_blocking_rest_guard.py ............                      [ 14%]
+tests\unit\test_config_consistency_guard.py ................             [ 18%]
+tests\unit\test_data_persistence.py ..................                   [ 22%]
+tests\unit\test_equity_monitor.py ................................       [ 29%]
+tests\unit\test_flat_drawdown_peak_reset.py .......                      [ 31%]
+tests\unit\test_health_crash_guard.py ...........                        [ 33%]
+tests\unit\test_long_hold_guard.py ..................................... [ 42%]
+...............                                                          [ 45%]
+tests\unit\test_offense_quality_and_winrate.py ...................       [ 50%]
+tests\unit\test_optimizer_ledger_bridge.py .......                       [ 51%]
+tests\unit\test_p3_new_modules.py ...................................... [ 60%]
+.....                                                                    [ 61%]
+tests\unit\test_position_scope.py .............                          [ 64%]
+tests\unit\test_r102_call_sites_off_loop.py ...............              [ 68%]
+tests\unit\test_r37_position_sync_fields_161.py .........                [ 70%]
+tests\unit\test_r51_emergency_arm_ownership_229.py ...............       [ 73%]
+tests\unit\test_r80_explicit_resume_354.py ...............               [ 77%]
+tests\unit\test_r92_gate_attribution_400.py ..........                   [ 79%]
+tests\unit\test_restricted_execution_channel.py ........................ [ 85%]
+.........................                                                [ 90%]
+tests\unit\test_signal_funnel_log.py .....                               [ 92%]
+tests\unit\test_stop_inflight_census_r87.py .............                [ 95%]
+tests\unit\test_sync_idle_gap.py .........                               [ 97%]
+tests\unit\test_win_rate_guard.py ............                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/perf/test_performance.py::TestOrderQueuePerformance::test_add_order_throughput
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json
+    warnings.warn(
+
+tests/perf/test_performance.py::TestSignalProcessorPerformance::test_signal_throughput
+  C:\Program Files\Python312\Lib\asyncio\base_events.py:1988: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    handle = None  # Needed to break cycles when an exception occurs.
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/perf/test_performance.py::TestSignalProcessorPerformance::test_signal_throughput
+  C:\Program Files\Python312\Lib\concurrent\futures\thread.py:94: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    del work_item
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/unit/test_win_rate_guard.py::test_guard_disabled
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, position_state.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 433 passed, 5 warnings in 54.84s =======================

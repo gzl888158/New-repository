@@ -1,0 +1,49 @@
+============================= test session starts =============================
+collected 409 items
+
+tests\test_trend_phase.py ..........................                     [  6%]
+tests\unit\test_341_exchange_reachability_exit.py .......                [  8%]
+tests\unit\test_agi_action_efficacy.py .........                         [ 10%]
+tests\unit\test_auto_opt_robustness_gate.py ...........                  [ 12%]
+tests\unit\test_clock_skew_freshness_r86.py .......................      [ 18%]
+tests\unit\test_cost_budget_adaptation.py ....                           [ 19%]
+tests\unit\test_domain_events.py ....................                    [ 24%]
+tests\unit\test_expired_residue_cleaner.py ............................. [ 31%]
+.                                                                        [ 31%]
+tests\unit\test_grid_adx_normalization.py ...........                    [ 34%]
+tests\unit\test_learning_settlement_ingestion.py .....                   [ 35%]
+tests\unit\test_market_regime_engine.py ................................ [ 43%]
+.................                                                        [ 47%]
+tests\unit\test_okx_client_ticker_freshness.py ...........               [ 50%]
+tests\unit\test_order_persistence_proxy.py ....                          [ 51%]
+tests\unit\test_pnl_per_trade_guard.py .............                     [ 54%]
+tests\unit\test_qbot_latency_queue.py ........                           [ 56%]
+tests\unit\test_r112_high_risk_trend_allow.py .......................... [ 62%]
+.................                                                        [ 66%]
+tests\unit\test_r45_log_dir_marker_208_and_blacklist_notice_207.py ..... [ 68%]
+....                                                                     [ 69%]
+tests\unit\test_r74_census_predicate_gate_309.py ....................... [ 74%]
+..............                                                           [ 78%]
+tests\unit\test_r85_regime_defer_attribution_382.py .............        [ 81%]
+tests\unit\test_regime_arbiter.py ...................................... [ 90%]
+...                                                                      [ 91%]
+tests\unit\test_rule_gate_liveness.py ..........                         [ 93%]
+tests\unit\test_spot_holdings_ghost_guard.py .....................       [ 99%]
+tests\unit\test_strategy_loader_discovery.py .                           [ 99%]
+tests\unit\test_trend_confirmation.py ...                                [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/test_trend_phase.py::TestAdxTurning::test_turning_down
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json
+    warnings.warn(
+
+tests/unit/test_trend_confirmation.py::test_trend_confirmation_disabled_allows_immediate
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, position_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 409 passed, 3 warnings in 54.35s =======================

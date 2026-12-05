@@ -1,0 +1,56 @@
+r117 / 台账#500 —— 圈存跟单权益隔离 + L0 自动触发同口径（红证 / 绿钉）
+
+= 现场（2026-12-05）=
+* 15:37 EquityMonitor 以账户总权益 totalEq（含跟单圈存 smtSyncEq ≈89 USDT）
+  判定 EMERGENCY（raw 从 727 滑到 ~640），_kill_switch_auto_trip_check 随即
+  自动武装 L0（reason=auto_trip: equity_monitor_emergency, by=auto，risk_auto
+  永久锁，只能运营者 .env 令牌解除）。
+* 跟单盈亏三条通道全盲：
+  1) 不进 /api/v5/trade/fills（r116/#497 的成交流归因看不见）；
+  2) 不进 /api/v5/account/positions（引擎台账空、交易所持仓空）；
+  3) 统一账户 USDT 行：eq = cashBal(577.46) + frozenBal(≈89)，frozenBal 恒等
+     smtSyncEq（跟单策略圈存权益，按市价重估），另有 spotCopyTradingEq。
+* 运营者 2026-12-05 签字：「隔离 L0 自动触发」+「现在解除」。
+  L0 已按令牌通道解除（15:57:46 applied:proof_verified, request_id
+  l0release-20261205_155656）。
+
+= 修法 =
+* 引擎归属权益 = totalEq − (框架外未实现盈亏 + 圈存权益) − 框架外已实现盈亏；
+  圈存权益 = Σ smtSyncEq + Σ spotCopyTradingEq（交易所权威口径，无需解析成交）。
+* core/account_equity.py：EquityBreakdown.ringfenced_equity。
+* core/account_manager.py：_update_account_status 每轮解析进
+  _ringfenced_strategy_equity；get_ringfenced_strategy_equity() fail-safe 0。
+* core/equity_monitor.py：set_equity_adjustment(adj)；feed 内按
+  equity−adj 计算峰值/回撤/EMERGENCY/里程碑；adj 0↔非0 切换时一次性
+  _reset_baseline（口径切换不是撤资/暴跌）；adj 随行情连续变化不重锚
+  （totalEq 与 smtSyncEq 同向移动，有效权益本身平滑）。
+* risk/global_risk.py：_check_account_risk 把 ringfenced 并入 total_adjustment，
+  推给 CircuitBreakers.set_equity_adjustment 与 EquityMonitor.set_equity_adjustment；
+  启用隔离时 tier/最大回撤改用持久化的 engine_peak_equity（raw DB 峰值 727
+  对引擎口径 ~579 是 20% 幻影回撤＝TIER3 减仓危险）。getattr 鸭子调用，
+  risk 不 import core（架构边门禁）。
+* orchestration/scheduler/_config_builder.py：global_risk.set_equity_monitor(
+  self.equity_monitor) 接线。
+
+= 红证（fix 前，commit 322b842 的独立 worktree，测试文件原样拷入）=
+python -m pytest tests/unit/test_r117_ringfenced_copy_equity.py -q
+=> 11 failed（全数红）：ringfenced_equity 属性不存在、set_equity_adjustment
+   不存在、接线缺失。
+
+= 绿钉（fix 后，生产树）=
+python -m pytest tests/unit/test_r117_ringfenced_copy_equity.py -q
+=> 11 passed
+边界用例：
+* 口径切换（adj 0→89，同 raw 668）不触发 EMERGENCY，峰值重锚 579；
+* 切换后跟单浮亏 10（raw 658、adj 79）回撤恒 0；
+* 引擎自己渐进亏 10%（579→521）仍触发 EMERGENCY 冻结（绿钉，保护方向）；
+* adj 归零（跟单关闭）再次重锚，不产生幻影回撤；
+* AccountManager 裸实例 getter = 0（未初始化/解析失败退回旧行为）；
+* AST 门禁：_check_account_risk 必须含 get_ringfenced_strategy_equity /
+  set_equity_adjustment；builder 必须有 set_equity_monitor 接线；
+  account_manager 必须 parse_equity_breakdown；feed 必须应用 _equity_adjustment。
+
+= 同步调整（随本批，不属红证）=
+* test_engine_own_loss_still_trips_emergency 用渐进下跌喂入：
+  单步 ≥5% 的下跌会被既有 _detect_deposit_withdrawal 判成提现并重锚
+  （deposit_detect_pct=0.05，旧行为，不属本轮口径）。

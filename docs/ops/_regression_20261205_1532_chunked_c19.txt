@@ -1,0 +1,56 @@
+============================= test session starts =============================
+collected 410 items
+
+tests\unit\test_172_account_history_writer_dedup.py ...                  [  0%]
+tests\unit\test_342_equity_curve_provenance.py ...                       [  1%]
+tests\unit\test_agi_judgment_scoreboard.py ............................. [  8%]
+......................                                                   [ 13%]
+tests\unit\test_auto_optimization_loop.py ........                       [ 15%]
+tests\unit\test_close_qty_guard.py ..........                            [ 18%]
+tests\unit\test_cost_model.py .......                                    [ 20%]
+tests\unit\test_drawdown_duration_guard.py ...........                   [ 22%]
+tests\unit\test_external_transfer_bills.py ....                          [ 23%]
+tests\unit\test_grid_anti_harvest_gate.py .......                        [ 25%]
+tests\unit\test_lineage_capacity_and_io.py ..............                [ 28%]
+tests\unit\test_max_drawdown_guard.py ............                       [ 31%]
+tests\unit\test_okx_contract_client.py .......                           [ 33%]
+tests\unit\test_order_rounding.py ...........                            [ 36%]
+tests\unit\test_pnl_projection.py ...................................... [ 45%]
+..........................................                               [ 55%]
+tests\unit\test_qbot_live_wiring.py .................................    [ 63%]
+tests\unit\test_r113_vol_gate_trend_allowance.py ..............          [ 67%]
+tests\unit\test_r45_log_dir_marker_208_and_blacklist_notice_207.py ..... [ 68%]
+....                                                                     [ 69%]
+tests\unit\test_r74_census_predicate_gate_309.py ....................... [ 74%]
+..............                                                           [ 78%]
+tests\unit\test_r85_regime_defer_attribution_382.py .............        [ 81%]
+tests\unit\test_regime_arbiter.py ...................................... [ 90%]
+...                                                                      [ 91%]
+tests\unit\test_rule_gate_liveness.py ..........                         [ 93%]
+tests\unit\test_spot_holdings_ghost_guard.py .....................       [ 99%]
+tests\unit\test_strategy_loader_discovery.py .                           [ 99%]
+tests\unit\test_trend_confirmation.py ...                                [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_172_account_history_writer_dedup.py::test_stale_fallback_snapshot_is_not_reinserted
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:268: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_trend_confirmation.py::test_trend_confirmation_disabled_allows_immediate
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: equity_monitor_state.json<-polluted_not_restored, grid_adaptive_state.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 410 passed, 8 warnings in 80.12s (0:01:20) ==================

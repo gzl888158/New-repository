@@ -1,0 +1,73 @@
+r117 / #500（＋r117c / #502 现场修复）—— 跟单圈存权益隔离：装载与观察窗
+
+= 承接关系 =
+r116/r116b（#497/#499）只扣 foreign_upl+ext_realized，对 smtSyncEq 圈存通道
+结构性失明（见 _r116_load_and_window.txt 窗口补充 16:14:30）。r117 把
+ringfenced（Σ smtSyncEq ＋ Σ spotCopyTradingEq）并入同一调整量，让
+CircuitBreakers 与 EquityMonitor 与主回撤判据共用**引擎口径权益**。
+
+= 代码三件 =
+* f12ba06（r117，#500）：
+  - core/account_equity.py：EquityBreakdown.ringfenced_equity 解析
+    smtSyncEq＋spotCopyTradingEq（实测 smtSyncEq == frozenBal，逐字相等）；
+  - core/account_manager.py：get_ringfenced_strategy_equity()（鸭子取值）；
+  - risk/global_risk.py：engine_equity = totalEq − foreign_upl − ringfenced
+    − ext_realized；持久化 engine_peak_equity；启用时回撤分子分母都换引擎口径；
+    breakers.set_equity_adjustment 与 equity_monitor.set_equity_adjustment
+    同传 total_adjustment（risk 包不 import core，走 getattr）；
+  - orchestration/scheduler/_config_builder.py：set_equity_monitor 接线；
+  - tests/unit/test_r117_ringfenced_copy_equity.py 12 用例（含 AST 门禁）。
+* 4d41d49（r117c）：圈存解析从 `await get_positions_async()` **之前**移到
+  `_total_capital` 写点**同一同步段**。r117 原写法在 await 两侧各写一半，
+  过渡读数 = 「新 ring ＋ 旧 raw」→ 幻影 engine_equity。
+* 红证：worktree `_r117c_red`（f12ba06）单跑 1F（test_ring_parse_is_atomic_
+  with_equity_write），修复树 12/12 绿。证据 `_r117_red_proof.txt`。
+
+= 回归背书 =
+* `_regression_20261205_1656_chunked_final.txt`（4d41d49）：8295 passed /
+  1 failed / 0 error；mutation marker 4d41d49、三件套 CLEAN。唯一失败 =
+  `test_r85_killswitch_disk_proof_375`（#498 预存 qbot 第二写点，P2 未签）。
+* `_regression_20261205_1625_chunked_final.txt`（f12ba06）：8293 passed /
+  2 failed（#498 ＋ #501 概率性 flake，机制与 2/25 复现见
+  `_r117_regression_attribution.txt`）。
+* `_regression_20261205_1606_chunked_*` **作废**：带 PYTHONUTF8=1 导致
+  test_223 子进程假红（环境变量被守卫子进程继承），非代码红。
+
+= r117 首装（f12ba06）与 21 分钟观察窗（16:48–17:16）=
+boot start_time 16:47:59、pid 28832、commit f12ba06；gate OPENED 16:48:12；
+KillSwitch enabled=false；空仓。
+* 现场：ring 74.98→91.60→155.49 摆动（跟单市值重估，约 +80 USDT/小时），
+  raw 653→733；2s 采样 engine_equity = raw−ring 在 **577.48↔582.88** 抖动
+  （Δ5.4 ≈0.93%），engine_peak 由 577.48 被抬到 586.08（幻影棘轮 ~1.5%）。
+* 后果：16:56:41 rapid_drawdown(minor 2.05%)、17:05:39 rapid_drawdown
+  (major 2.65%/2.98%)、17:16:54 rapid_drawdown(minor)、17:18:28
+  Hourly max loss exceeded —— 权限被**反复上锁**，与运营者指令相反。
+* 根因（r117c 修复对象）：account_manager._update_account_status 先写
+  ring、再 await 取仓、后写 _total_capital；过渡段读数 = 新 ring + 旧 raw
+  → 幻影权益显著且可重复（不是偶发噪声）。对 1% 时亏门/多窗熔断是现实威胁。
+* 窗口订单面：order_attempts 588 条全部拒绝（regime 382 / regime_gate 152 /
+  decision_validation 45 / signal_processor 7）；orders 表末行 16:51:05
+  BTC trend close 亦 rejected —— 全程零新仓、零成交。
+
+= r117c 重装（4d41d49）与行为验证（17:47:39 起）=
+backup `pre_restart_r117c_20261205_174618` → 6 PID 预览 → stop.py
+in-flight 0 → rotate 2 → start.py。
+* boot 17:47:39 commit=4d41d49 pid 7432（dirty=217 全为未跟踪证据件，
+  config_dirty=[]；tracked-dirty=0）；gate OPENED 17:47:52；
+  `_restore_provenance:696` 按 #372 不承接上一进程暂停（is_paused=false）。
+* 2s 采样 60 s：**engine_equity 恒定 577.48**（= cashBal），同期 ring
+  158.32→153.90（Δ4.4 USDT）—— 修复前同幅摆动会推 engine_equity ±4.4；
+  engine_peak 不再棘轮（停在上窗遗留 586.0759）。
+* EquityMonitor（577.19 重锚）：peak 577.19、trough 573.06（0.72% 边界过渡，
+  低于 5% 出入金识别与 10% EMERGENCY 门），mode=normal。
+* 订单面：boot 后 28 条 attempts 全拒绝（extreme_volatility 等），空仓。
+
+= 已知残留（登记，不在本轮动） =
+* engine_peak_equity 586.0759 是上窗幻影棘轮的遗留种子 ⇒ 引擎口径仍有
+  ~1.47% 慢性回撤底噪（低于 tier1 10%，无行为影响；重置它=动风控种子，
+  须另行签字）。
+* risk_status 落盘 `current_drawdown` 与 `drawdown_basis.engine_denominator`
+  仍按 effective_peak/raw 书写（风险判据本身已用 engine_peak）——看板与
+  引擎两套分母文本不一致（#502 候选）。
+* EquityMonitor 的 feed 权益与 risk 环推的调整量是两个采样时刻；ring 跳变
+  边界仍有 ~0.7% 过渡（当前无害；若 ring 波幅增大需改同一写点供数）。

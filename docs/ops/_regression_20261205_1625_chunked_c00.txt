@@ -1,0 +1,55 @@
+============================= test session starts =============================
+collected 442 items
+
+tests\integration\test_anti_targeting_integration.py ................... [  4%]
+....                                                                     [  5%]
+tests\unit\test_197_execution_config_extra_keys.py .....                 [  6%]
+tests\unit\test_344_global_state_authority.py ....                       [  7%]
+tests\unit\test_agi_opening_readiness.py ...                             [  7%]
+tests\unit\test_auto_recovery.py .................................       [ 15%]
+tests\unit\test_close_qty_guard_spot.py ........                         [ 17%]
+tests\unit\test_daily_check_agi_block.py ....                            [ 18%]
+tests\unit\test_emergency_close_all_166.py .........                     [ 20%]
+tests\unit\test_factor_decay_alert.py ........                           [ 21%]
+tests\unit\test_grid_decision_core.py .................................. [ 29%]
+...............................................                          [ 40%]
+tests\unit\test_live_ledger_isolation.py ....                            [ 41%]
+tests\unit\test_metrics_collector.py ................................... [ 49%]
+.....................                                                    [ 53%]
+tests\unit\test_okx_copy_client.py ........                              [ 55%]
+tests\unit\test_order_state_machine.py ................................. [ 63%]
+....                                                                     [ 64%]
+tests\unit\test_pnl_reconciler_net_mode.py ...............               [ 67%]
+tests\unit\test_qbot_metrics.py .....                                    [ 68%]
+tests\unit\test_r114_min_quantity_rule_495.py ....                       [ 69%]
+tests\unit\test_r45_log_dir_marker_208_and_blacklist_notice_207.py ..... [ 70%]
+....                                                                     [ 71%]
+tests\unit\test_r74_census_predicate_gate_309.py ....................... [ 76%]
+..............                                                           [ 79%]
+tests\unit\test_r85_regime_defer_attribution_382.py .............        [ 82%]
+tests\unit\test_regime_arbiter.py ...................................... [ 91%]
+...                                                                      [ 92%]
+tests\unit\test_rule_gate_liveness.py ..........                         [ 94%]
+tests\unit\test_spot_holdings_ghost_guard.py .....................       [ 99%]
+tests\unit\test_strategy_loader_discovery.py .                           [ 99%]
+tests\unit\test_trend_confirmation.py ...                                [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+tests/integration/test_anti_targeting_integration.py::test_signal_obfuscator_basic
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_trend_confirmation.py::test_trend_confirmation_disabled_allows_immediate
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 442 passed, 4 warnings in 62.26s (0:01:02) ==================

@@ -1,0 +1,46 @@
+# r116b（#499）改前红证：risk.external_pnl_exclusion 被 pydantic schema 吞键
+
+## 现场（2026-12-05 15:30 r116 重启装载后）
+
+boot `13a18af` / pid 18808 装载成功（`Git 提交: 13a18af`、startup sync ok=True、
+gate OPENED、risk_status.json 出现 `external_pnl_exclusion` 字段——新代码确实在跑），
+但读数为：
+
+```
+external_pnl_exclusion: {"enabled": false, "poll_count": 0, ...}
+```
+
+而盘上 config.yaml `risk.external_pnl_exclusion.enabled: true`。定位：
+
+- 直接 yaml: `{'enabled': True, 'poll_interval': 20.0, 'retention_days': 8}`
+- `SecureConfigLoader.load_config_with_secrets(raw)` 后：仍在
+- 引擎实际入口 `configs/settings.py::load_config()` 后：**None**
+  —— `AppConfig(**config).model_dump()` 按 RiskConfig 字段白名单重建，
+  未声明的键被静默丢弃（与 #158 `system.data_dir` 同族）。
+
+模型级复现（改前）：
+
+```
+RiskConfig(**raw['risk'], external_pnl_exclusion={...}).model_dump(exclude_none=True)
+=> 'external_pnl_exclusion' in d: False
+```
+
+## 改前红（tests/unit/test_r116b_external_pnl_schema.py，未修时）
+
+```
+FAILED test_risk_config_declares_external_pnl_exclusion
+FAILED test_risk_config_preserves_block_through_model_dump
+1 passed (disk-config gate: config.yaml enabled=true)
+=> 2 failed, 1 passed
+```
+
+## 修
+
+`configs/settings.py::RiskConfig` 显式声明：
+
+```python
+external_pnl_exclusion: Optional[Dict[str, Any]] = None
+```
+
+复跑：18 passed（本文件 3 + r116 原生 15）。
+`load_config()['risk']['external_pnl_exclusion'] == {'enabled': True, ...}` 恢复。

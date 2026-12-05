@@ -1,0 +1,44 @@
+============================= test session starts =============================
+collected 263 items
+
+tests\stress\test_guard_parameter_validation.py ......                   [  2%]
+tests\unit\test_245_window_scan_gate.py ......                           [  4%]
+tests\unit\test_adaptive_strategy_deepening.py ..........                [  8%]
+tests\unit\test_algo_orders.py ..............                            [ 13%]
+tests\unit\test_btc_threshold.py ..                                      [ 14%]
+tests\unit\test_control_audit.py ....                                    [ 15%]
+tests\unit\test_decision_explainability.py ....                          [ 17%]
+tests\unit\test_event_store.py .........                                 [ 20%]
+tests\unit\test_freeze_policy.py ...........                             [ 25%]
+tests\unit\test_intelligent_agent_regime_consumption.py ..               [ 25%]
+tests\unit\test_manual_override_scope_wiring.py ............             [ 30%]
+tests\unit\test_offensive_max_strength.py ....                           [ 31%]
+tests\unit\test_order_executor_background.py ......                      [ 34%]
+tests\unit\test_param_write_stop_bleeding.py ........                    [ 37%]
+tests\unit\test_pretrade_guard.py .........................              [ 46%]
+tests\unit\test_r104_stress_gate_opening_only_467.py ...............     [ 52%]
+tests\unit\test_r396_signal_min_notional_precheck.py ............        [ 57%]
+tests\unit\test_r52_disposition_receipt_230.py ...............           [ 62%]
+tests\unit\test_r84_dirty_tree_load_proof_368.py ...................     [ 69%]
+tests\unit\test_r99_dashboard_probe_split.py ...........                 [ 74%]
+tests\unit\test_reversal_take_profit_integration.py ........             [ 77%]
+tests\unit\test_signal_pre_filter.py ................................... [ 90%]
+.....................                                                    [ 98%]
+tests\unit\test_stop_loss_failure_escalation.py ..                       [ 99%]
+tests\unit\test_tier_cooldown_grading.py ..                              [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/stress/test_guard_parameter_validation.py::TestSignalQualityGuard::test_guard_never_increases_trades
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_tier_cooldown_grading.py::test_tier_fault_scope_classification
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, global_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 263 passed, 3 warnings in 32.15s =======================

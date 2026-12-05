@@ -1,0 +1,64 @@
+============================= test session starts =============================
+collected 399 items
+
+tests\stress\test_orchestrator_guard_replay.py ....................      [  5%]
+tests\unit\test_250_position_boost_disabled.py ......                    [  6%]
+tests\unit\test_adaptive_strategy_updates.py ..............              [ 10%]
+tests\unit\test_allocation_agent_safety.py ..........                    [ 12%]
+tests\unit\test_capital_attrition.py ....................                [ 17%]
+tests\unit\test_control_channel.py ........                              [ 19%]
+tests\unit\test_decision_oscillation_guard.py .....                      [ 20%]
+tests\unit\test_event_store_enterprise.py .............                  [ 24%]
+tests\unit\test_freshness_signed_r87.py ..............                   [ 27%]
+tests\unit\test_intelligent_decision_engine.py ......................... [ 33%]
+.....................                                                    [ 39%]
+tests\unit\test_manual_override_staleness.py ........                    [ 41%]
+tests\unit\test_offensive_quality_score.py .........                     [ 43%]
+tests\unit\test_order_executor_init_residue.py ........                  [ 45%]
+tests\unit\test_parameter_rollback_guard.py ..............               [ 48%]
+tests\unit\test_process_scope.py ...............................         [ 56%]
+tests\unit\test_r105_loop_offload_batch.py .................             [ 60%]
+tests\unit\test_r39_mitigation_budget_details_163_169_181.py ........... [ 63%]
+................................                                         [ 71%]
+tests\unit\test_r71_arbiter_isolation_and_fold_285_287.py .............. [ 75%]
+.....                                                                    [ 76%]
+tests\unit\test_r84_focus_fail_closed_369.py ................            [ 80%]
+tests\unit\test_r99_disconnect_cancel_off_loop.py ..........             [ 82%]
+tests\unit\test_risk.py ..........                                       [ 85%]
+tests\unit\test_signal_quality_regime_alignment.py ............          [ 88%]
+tests\unit\test_stop_loss_manager.py .........................           [ 94%]
+tests\unit\test_top_level_agi.py .....................                   [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/stress/test_orchestrator_guard_replay.py::TestTrendConfirmationReplay::test_cycles_delay_offense
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_config_loading
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_analyzer_import_and_init
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_analyzer_import_and_init returned <class 'kernel.capital_attrition_analyzer.CapitalAttritionAnalyzer'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_capital_manager_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_capital_manager_integration returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_top_level_agi.py::test_risk_findings_defer_conflicting_optimization_and_order_plan
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 399 passed, 6 warnings in 29.63s =======================

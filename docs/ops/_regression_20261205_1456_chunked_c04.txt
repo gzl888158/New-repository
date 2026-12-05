@@ -1,0 +1,74 @@
+============================= test session starts =============================
+collected 323 items
+
+tests\integration\test_trading_flow.py ...........                       [  3%]
+tests\unit\test_234_ghost_close_termination.py .....                     [  4%]
+tests\unit\test_account_risk_blind_alert.py ......                       [  6%]
+tests\unit\test_alert_delivery_receipt.py ...                            [  7%]
+tests\unit\test_backtest_simulation.py ........                          [ 10%]
+tests\unit\test_conditional_read_paths_off_loop.py .....                 [ 11%]
+tests\unit\test_dashboard_sse_delta.py ....                              [ 13%]
+tests\unit\test_enterprise_hardening_round2.py ......                    [ 14%]
+tests\unit\test_fill_gate_no_ghost.py .......                            [ 17%]
+tests\unit\test_grid_strategy_core.py .................................. [ 27%]
+.                                                                        [ 27%]
+tests\unit\test_log_facade_unification.py ......                         [ 29%]
+tests\unit\test_net_exposure_guard.py ..........                         [ 32%]
+tests\unit\test_open_chain_rejection_trace.py ........................   [ 40%]
+tests\unit\test_oscillation_harvest.py ...                               [ 41%]
+tests\unit\test_portfolio_stress_guard.py .......                        [ 43%]
+tests\unit\test_r100_patrol_timeout_reaches_config.py ........           [ 45%]
+tests\unit\test_r31_override_merge.py .....                              [ 47%]
+tests\unit\test_r49_ledger_row_gate_217.py ............................  [ 56%]
+tests\unit\test_r78_load_proof_330_326.py ...............                [ 60%]
+tests\unit\test_r91_masker_no_inflate_411.py ....                        [ 61%]
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 71%]
+..............................                                           [ 80%]
+tests\unit\test_sharpe_ratio_guard.py ...........                        [ 84%]
+tests\unit\test_state_guard.py .........................                 [ 91%]
+tests\unit\test_submit_error_codes_r96.py ..................             [ 97%]
+tests\unit\test_volatility_budget_guard.py ........                      [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_full_entry_signal_flow
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json
+    warnings.warn(
+
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_full_entry_signal_flow
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_signal_cooldown_blocks_duplicate
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_risk_pause_blocks_all_signals
+  C:\Program Files\Python312\Lib\asyncio\base_events.py:1988: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    handle = None  # Needed to break cycles when an exception occurs.
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/unit/test_state_guard.py::test_live_mode_writes_nothing_at_all
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored, test_created.json<-created_not_removed
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_files_absent_while_live_are_not_recreated
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: kill_switch_state.json<-deleted_not_restored
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_new_file_created_while_live_is_not_deleted
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: profit_lock_state.json<-created_not_removed
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_restart_mid_session_is_flagged_not_replayed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_delete_batch_beyond_the_cap_is_suppressed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:654: RuntimeWarning: [state-guard] 快照缺失或与 C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-2939\test_delete_batch_beyond_the_c0\data 对不上，11 个 data/*.json 的"测试新建"判定不可信，已取消清理（宁可留脏也不误删实盘状态，请人工确认）: junk_0.json, junk_1.json, junk_10.json, junk_2.json, junk_3.json, junk_4.json, junk_5.json, junk_6.json, junk_7.json, junk_8.json, junk_9.json
+    warnings.warn(
+
+tests/unit/test_volatility_budget_guard.py::test_guard_disabled
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，7 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 323 passed, 11 warnings in 52.41s ======================

@@ -1,0 +1,56 @@
+============================= test session starts =============================
+collected 933 items
+
+tests\integration\test_margin_reconciliation_integration.py .......      [  0%]
+tests\unit\test_219_net_position_reduce_only.py ...........              [  1%]
+tests\unit\test_account_leverage_guard.py ...........                    [  3%]
+tests\unit\test_agi_signal_context_service.py ..........                 [  4%]
+tests\unit\test_backtest_engine.py ...................                   [  6%]
+tests\unit\test_conditional_order_validation.py ........................ [  8%]
+.............                                                            [ 10%]
+tests\unit\test_dashboard_risk_metrics_167.py ...........                [ 11%]
+tests\unit\test_enhanced_stop_loss_persistence.py ...................... [ 13%]
+.                                                                        [ 13%]
+tests\unit\test_fail_closed_hardening.py ........                        [ 14%]
+tests\unit\test_grid_maker_only_entry.py .....                           [ 15%]
+tests\unit\test_local_client_interface.py .........                      [ 16%]
+tests\unit\test_ml_decision_ensemble.py .....                            [ 16%]
+tests\unit\test_okx_tradfi_client.py .......                             [ 17%]
+tests\unit\test_orphan_stop_loss_safety.py ...........                   [ 18%]
+tests\unit\test_portfolio_backtester.py ..............                   [ 20%]
+tests\unit\test_quant_agi_orchestrator.py .............................. [ 23%]
+........................................................................ [ 31%]
+........................................................................ [ 38%]
+........................................................................ [ 46%]
+........................................................................ [ 54%]
+........................................................................ [ 61%]
+........................................................................ [ 69%]
+........................................................................ [ 77%]
+........................................................................ [ 85%]
+..........                                                               [ 86%]
+tests\unit\test_r30_alert_and_datadir.py ............                    [ 87%]
+tests\unit\test_r48_recovery_circuit_and_ws_status.py .................. [ 89%]
+....                                                                     [ 89%]
+tests\unit\test_r78_funnel_scope_325.py .......                          [ 90%]
+tests\unit\test_r90_skew_stale_reuse_403.py .................            [ 92%]
+tests\unit\test_regime_reversal_direction_gate.py ...........            [ 93%]
+tests\unit\test_shadow_deployment.py ..............                      [ 95%]
+tests\unit\test_start_liveness_gate.py ....                              [ 95%]
+tests\unit\test_stress_scenario_diversification.py ...                   [ 95%]
+tests\unit\test_utils.py .......................................         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_margin_reconciliation_integration.py::test_unfilled_order_excluded_end_to_end
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json
+    warnings.warn(
+
+tests/unit/test_utils.py::TestPartialClose::test_calculate_partial_close_quantity
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 933 passed, 3 warnings in 42.66s =======================

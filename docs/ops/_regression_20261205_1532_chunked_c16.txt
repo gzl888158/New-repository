@@ -1,0 +1,70 @@
+============================= test session starts =============================
+collected 485 items
+
+tests\test_trend_context_provider.py ..............                      [  2%]
+tests\unit\test_336_failclosed_reason_honesty.py ...                     [  3%]
+tests\unit\test_agent_learning_pseudo_sources.py ....                    [  4%]
+tests\unit\test_atr_trend_runner_strategy.py ................            [  7%]
+tests\unit\test_capital_utilization_engine.py .......................... [ 12%]
+........................................................................ [ 27%]
+........................................................................ [ 42%]
+...........................                                              [ 48%]
+tests\unit\test_core_modules.py ........................................ [ 56%]
+..                                                                       [ 56%]
+tests\unit\test_deprecated_api_gone.py ...........                       [ 59%]
+tests\unit\test_exit_reason_attribution.py ...                           [ 59%]
+tests\unit\test_global_risk_231_foreign_upl_isolation.py .............   [ 62%]
+tests\unit\test_l3_manual_override_race.py .......                       [ 63%]
+tests\unit\test_margin_attribution_spot_exclusion.py ....                [ 64%]
+tests\unit\test_okx_client_net_mode.py ........                          [ 66%]
+tests\unit\test_order_mutation_scope.py ..........                       [ 68%]
+tests\unit\test_pnl_bill_size_cap.py .............                       [ 71%]
+tests\unit\test_qbot_daemon.py .......                                   [ 72%]
+tests\unit\test_r110_stack_capture_contract_484.py ........              [ 74%]
+tests\unit\test_r42_config_schema_log_isolation_158_196.py ..........    [ 76%]
+tests\unit\test_r72_live_state_writer_isolation_301.py ....              [ 77%]
+tests\unit\test_r85_killswitch_disk_proof_375.py ............F           [ 79%]
+tests\unit\test_recovery_offense.py ......                               [ 81%]
+tests\unit\test_rl_agent_safety.py .......                               [ 82%]
+tests\unit\test_spot_funding_arb.py ..........................           [ 87%]
+tests\unit\test_strategy_engine.py .......................               [ 92%]
+tests\unit\test_trading_core.py ....................................     [100%]
+
+================================== FAILURES ===================================
+____________ test_only_the_kill_switch_class_writes_the_state_file ____________
+tests\unit\test_r85_killswitch_disk_proof_375.py:260: in test_only_the_kill_switch_class_writes_the_state_file
+    assert writers == ["core/kill_switch.py"], f"多了一个写 L0 状态文件的站点：{writers}"
+E   AssertionError: 多了一个写 L0 状态文件的站点：['core/kill_switch.py', 'qbot/live_runner.py']
+E   assert ['core/kill_s...ve_runner.py'] == ['core/kill_switch.py']
+E     
+E     Left contains one more item: 'qbot/live_runner.py'
+E     Use -v to get more diff
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/test_trend_context_provider.py::TestComputeTrendPhase::test_first_call_returns_phase
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:603: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid23972_t1796403519816.json, journal_pid6140_t1796405481661.json
+    warnings.warn(
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:206: RuntimeWarning: Degrees of freedom <= 0 for slice
+    ret = _var(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:198: RuntimeWarning: invalid value encountered in scalar divide
+    ret = ret.dtype.type(ret / rcount)
+
+tests/unit/test_trading_core.py::TestIntegration::test_35_session_state_coverage
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+================= 1 failed, 484 passed, 9 warnings in 44.31s ==================

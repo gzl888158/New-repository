@@ -2,9 +2,9 @@
 
 ## 一、结论摘要
 
-全天主线是「跟单（copy trading）盈亏污染引擎风控」的处置闭环。上午跟单暴跌把账户权益从 ~727 拉到 ~665，触发多次熔断与 L0 自动武装（11:03、15:32、15:34、15:37），期间两度解除均被立即重新武装。下午实现并装载三层隔离：r116（#497/#499，已实现/未实现盈亏隔离）→ r117（#500，smtSyncEq 圈存权益并入调整量）→ r117c（4d41d49，ring 与资金基准同一同步段）。**r117c 的「21 分钟无暂停」判定于 18:02 起被击穿**：18:02:09 rapid_drawdown(minor) → 18:06:39 Hourly max loss（19:00:08 按新周期自动解除，非运营者动作），engine_equity 漂到 545.0、engine_peak 棘轮至 727.58，18:05–18:06 risk_l3 市价减仓跟单名下 ETH 25.06 张（fillPnl −1.854）。根因 #503（跨 tick 混搭＋台账吸跟单仓）与 #504（白名单重保护滞后＋position_manager 裸权益回撤环）；修复 r117d（`3a01258`＋基线 `2c8f959`）已提交、红证 8/8、回归 8303P/1F（唯一 #498），**装载待签字**。
+全天主线是「跟单（copy trading）盈亏污染引擎风控」的处置闭环。上午跟单暴跌把账户权益从 ~727 拉到 ~665，触发多次熔断与 L0 自动武装（11:03、15:32、15:34、15:37），期间两度解除均被立即重新武装。下午实现并装载三层隔离：r116（#497/#499，已实现/未实现盈亏隔离）→ r117（#500，smtSyncEq 圈存权益并入调整量）→ r117c（4d41d49，ring 与资金基准同一同步段）。**r117c 的「21 分钟无暂停」判定于 18:02 起被击穿**：18:02:09 rapid_drawdown(minor) → 18:06:39 Hourly max loss（19:00:08 按新周期自动解除，非运营者动作），engine_equity 漂到 545.0、engine_peak 棘轮至 727.58，18:05–18:06 risk_l3 市价减仓跟单名下 ETH 25.06 张（fillPnl −1.854）。根因 #503（跨 tick 混搭＋台账吸跟单仓）与 #504（白名单重保护滞后＋position_manager 裸权益回撤环）；修复 r117d（`3a01258`＋基线 `2c8f959`）红证 8/8、回归 8303P/1F（唯一 #498），**已于 21:33:54 随并行会话签字重启装载**（boot commit d074eea／pid 12052；`git merge-base --is-ancestor 3a01258 d074eea`＝true）；装载窗空仓、跟单已平（smtSyncEq=0）。21:37–22:12 35 min 观察窗目标判据全过（paused 70/70=False、零暂停/L0/EMERGENCY、engine_equity 774.804–774.956、engine_peak 只随新高）；窗内 22:01–22:05 恢复成交（ETH 空 0.07 张、XRP 一开一平 +0.0069），并暴露**新登记 #506（P1，须签字）**：trading_recovery 仍按 effective_peak 883.48 的 12.30% 回撤每分钟触发 50% 市价减仓（22:05:06 XRP 实证；ETH 仅因白名单未被减），r117d 的 foreign 守卫未接该路径。
 
-今日引擎自身成交 28 笔（14 笔平仓，`trade_records` 净 **−6.57 USDT**，全部发生在 14:48 之前）；跟单造成的权益波动不计入引擎口径。全量回归四套有效背书：r116b 8283P/1F、r117 8293P/2F（#498＋#501）、r117c 8295P/1F、r117d 8303P/1F（`2c8f959`），mutation marker 三件套全部 CLEAN。跟单已于 18:34–18:35 全平（smtSyncEq=0、空仓、cash 774.2836），但跟单已实现 ~159 USDT 无归因烘进引擎基准（**#505，须签字修正**）。
+今日 orders 成交 57 笔（trend 30、ema_trend 14、profit_lock 6、risk_l3 4、donchian_breakout 2、exchange_orphan 1）；`trade_records` 29 笔 closed 净 **−5.955 USDT**（ema_trend 13 笔 +1.044、trend 13 笔 +0.038、sync 3 笔 −7.037＝跟单镜像，按 #497/#500 不入引擎判据）＋1 open（ETH ema_trend 空）。全量回归四套有效背书：r116b 8283P/1F、r117 8293P/2F（#498＋#501）、r117c 8295P/1F、r117d 8303P/1F（`2c8f959`），mutation marker 三件套全部 CLEAN。跟单已于 18:34–18:35 全平（smtSyncEq=0、空仓、cash 774.2836），但跟单已实现 ~159 USDT 无归因烘进引擎基准（**#505，须签字修正**）。
 
 ## 二、装载时间线与 L0 处置
 
@@ -31,6 +31,11 @@
 | 18:29:48 | external_flow：equity 711.18→765.51（flow +68.96），重锚日/时/周基线（跟单划入被记成外部注资，#505 同族） |
 | 18:34–18:35 | 跟单全部平仓：smtSyncEq=0、frozenBal=0、无持仓、cash 774.2836 |
 | 19:00:08 | `_release_loss_pause:1203`「Trading resumed: Hourly max loss pause released on new period」（自动，非运营者动作） |
+| 21:33:41 | 并行会话签字「立即仅重启引擎」结束引擎 pid 7432（watchdog 记 exit_code=1、uptime 3:46:05）；旧栈 watchdog 24212 于 21:33:54 重生 shim 8824 → engine 12052（boot commit d074eea，含 r117d＋r118 未提交 WIP） |
+| 21:34:17 | trading gate OPENED；空仓、0 在途；KillSwitch disabled；engine_peak 重锚 774.937（非 727.58 遗留） |
+| 21:36:28 | 并行会话 21:22 起的第二看门狗链（13804→23484）10/10 放弃退出（幽灵子进程 35 s 死于单实例互斥、0 行交易日志 ⇒ 无双引擎） |
+| 22:01:32 | ETH-USDT-SWAP ema_trend 空 0.007 张 @1290.19 成交；22:01:46 起 trading_recovery 每 ~60 s 触发（#506：current_drawdown 12.30% vs 门限 12%） |
+| 22:05:03–22:05:23 | XRP trend 空 13 @0.7292 成交 → 22:05:06 trading_recovery 50% 市价减仓（0.07 张 buy）→ TP1 5.2 @0.729024；trade_records +0.00686145（recovered_close） |
 
 ## 三、代码与红证
 
@@ -40,6 +45,7 @@
 - **r117c（4d41d49）**：ring 解析与 `_total_capital` 写点同处一个同步段（原写法在 `await get_positions_async()` 两侧各写一半，过渡读数=新 ring＋旧 raw → 幻影权益 0.93%）；AST 门禁保证两写点之间无 await。
 - **r117d（#503/#504，3a01258）**：`NON_ENGINE_STRATEGIES` 过滤无归属台账条目；`AccountManager` 在 `_total_capital` 写点同一同步段快照 `engine_equity`（`_equity_tick`）；`GlobalRisk` 优先账户 tick 快照（adjustment=`raw−am_engine+ext`，EquityMonitor push 0）；`_close_position/_reduce_position` 对只由框架外持有的品种跳过（`skipped:foreign_position`）；`position_manager` 回撤减仓跳过无归属持仓；开关关闭时旧行为逐字不变。
 - 红证：r116 2F/1P→18/18；r117 11F→12/12；r117c 1F（f12ba06 worktree）→12/12；r117d 8/8 行为红（worktree `_r117d_red`，9efa30a＋常量 shim）→ 修复树 8/8 绿。证据：`_r116_red_proof.txt`、`_r116b_red_proof.txt`、`_r117_red_proof.txt`、`_r117d_red_proof.txt`。
+- **r117d 装载（21:33:54，签字件）**：并行会话签字「立即仅重启引擎」→ 21:33:41 结束 pid 7432 → 旧栈 watchdog 24212 重生 shim 8824 → engine 12052；boot fingerprint commit=d074eea／pid=12052／dirty=58（含 r118 WIP）；装载前空仓、0 在途，暂停已于 19:00:08 自动解除。boot 21:34:17 gate OPENED、KillSwitch enabled=false、engine_peak 重锚 774.937；首 3 分钟 attempts 18 全拒绝、零成交。boot 后 35 min 采样（21:37–22:12）目标判据全过；窗内暴露 #506（trading_recovery 以 effective_peak 883.48 的 12.30% 每分钟触发 50% 减仓环，须签字，见 §七/§八）。
 
 ## 四、回归背书
 
@@ -52,6 +58,7 @@
 | `_regression_20261205_1656_chunked` | 4d41d49 | 8295P / 1F | 1F=#498 预存；marker CLEAN |
 | `_regression_20261205_1834_chunked` | 3a01258 | 8301P / 3F | 2F=基线自伤（global_risk +3 行未随末次 --update 提交）、1F=#498；修复 2c8f959 |
 | `_regression_20261205_1857_chunked` | 2c8f959 | 8303P / 1F | 1F=#498 预存；marker CLEAN（r117d 背书） |
+| 2049 分桶（并行会话） | d074eea＋r118 WIP | 8303P / 1F | 1F=#498；20:49 跑、marker CLEAN；21:33:54 装载构建背书 |
 
 - **1834 的 2F 归因**：`test_complexity_freeze` 与 `test_309` 同根——最后一次 `--update` 之后 `risk/global_risk.py` 又落 3 行诊断字段（2206→2209），基线滞后；mutation guard CLEAN 证明非运行期漂移。修法 `2c8f959` 刷新基线 262833（548 文件）。
 - **#501（P3，新登记）**：`test_strategy_evolution_result_is_candidate_only` 概率性 flake（25 次单跑复现 2 次，~8%）：初始参数 >0.019 时首次上探超出上界 → `_build_candidate` 返回 None → 'rejected'。修法候选：初始参数钳制或上探越界不更新 best_params。与 r117 diff 无关（adaptive_learning 未动）。
@@ -59,12 +66,15 @@
 
 ## 五、订单与成交
 
-- 今日 orders：filled 28、rejected 801、cancelled 1。14 笔平仓（`trade_records`）净 **−6.57 USDT**；最后一笔引擎策略成交 14:48:45。14:48 后仅拒绝，无新仓。
+- 今日 orders（截至 22:21）：filled 57（trend 30、ema_trend 14、profit_lock 6、risk_l3 4、donchian_breakout 2、exchange_orphan 1）、rejected 844、cancelled 2。`trade_records`：29 closed 净 **−5.955059**（ema_trend 13 笔 +1.043867；trend 13 笔 +0.038386；sync 3 笔 −7.037313 为跟单镜像，不入引擎判据）＋1 open（ETH ema_trend 空，22:01:27）。
+- 更正：14:48 后并非全程仅拒绝——r117c 窗 17:53–21:04 有 26 笔 filled、14 笔 closed（XRP/SUI/ARB/BTC/ETH 小单，exit 多为 tp_tp1/tp_tp2/orphaned_cleanup/recovered_close/dynamic_tp1_breakeven_stop）；21:33 重启前已回空仓。旧句只对 14:48–17:47 成立。
 - 今日 attempts：regime 7179（extreme_volatility 6336 为主）、regime_gate 1696、intelligent_agent 707、risk_gate 219、signal_processor 216 等——引擎持续筛选，未停摆。
 - r117 观察窗（16:48–17:47）：attempts 588 全拒绝；orders 表末行 16:51:05 亦 rejected——零新仓、零成交。
 - r117c boot 后（17:47:39–17:52）：attempts 28 全拒绝（extreme_volatility 等）；空仓、无在途。
 - 18:05:23 risk_l3 市价减仓 ORD00000004（reduceOnly 买平 ETH）2.5055 ETH＝25.06 张 @1401.37 成交（fillPnl −1.854）——本轮唯一非拒单成交；标的为跟单名下 ETH 空；18:05:42 第二单被 manual_override 拦下。
 - 19:00:08 暂停自动解除后（19:00–19:22）：attempts 216 全拒绝（regime_gate / decision_validation 等），position_state 为空、orders.db 在途 0、无新仓。
+- 21:33:54 boot 后（至 22:21）：3 笔 filled——ETH-USDT-SWAP sell 0.007 @1290.19（ema_trend，22:01:32）、XRP-USDT-SWAP sell 13 @0.7292（trend，22:05:03）、XRP-USDT-SWAP buy 5.2 @0.729024（trend，22:05:23）；24 条 rejected（ema_trend 22、ARB `rejected_by_agent` 1、XRP `close_qty_zero_no_exchange_position` 1）。trade_records：ETH 开仓（avg 1294.61，仍 open）、XRP closed +0.00686145（recovered_close，22:05:12）。
+- **#506 现场**：22:05:06 trading_recovery 50% 市价减仓 XRP trend 空（0.07 张 buy，reason=trading_recovery）；22:01–22:12 每轮 recovery 以 `[guard-disposition] … skipped ETH-USDT-SWAP` 跳过 ETH（#190 白名单，非设计保护）。`#219` 条件单仍报 TP/SL 净仓<层尺寸（#399 族，未动）。
 
 ## 六、权益与跟单隔离
 
@@ -73,20 +83,26 @@
 - 伤害：18:05–18:06 risk_l3 减仓跟单 ETH 2.5055 ETH（25.06 张）@1401.37，fillPnl −1.854；白名单重保护滞后窗口（18:05:42 第二单被拦）。
 - 根因 #503（跨 tick 混搭＋台账污染）与 #504（重保护滞后＋position_manager 裸权益环）；修复 r117d，细节见 `docs/ops/_r117_load_and_window.txt`。
 - **#505（须签字）**：跟单已实现 ~159 USDT 无归因烘进基准（Δeq +205.7 vs ext tracker 46.77；18:34 跟单全平：smtSyncEq=0、frozenBal=0、无持仓、cash 774.2836）。百分比门在绝对额上变松（3% 日亏 ≈23 vs ~17 USDT）；修正需持久外部账本＋签字。engine_peak 727.58 相应虚高。
+- 21:33:54 boot：engine_peak 重锚 774.937（= boot 权益，727.58 遗留种子不再作分母）；21:39:37 只读 API 探针：USDT 行 cashBal=774.919、frozenBal=0、smtSyncEq=0、spotCopyTradingEq=0、upl=0 ⇒ 跟单保持全平，ring=0。
+- r117d 观察窗（21:37:33–22:12:03，70×30 s）：engine_equity 774.937→774.804/774.956（振幅 0.151 USDT＝0.019%）；engine_peak 774.946（只随真实新高）；EquityMonitor normal、dd ≤1.72e-5；paused=False 70/70、零暂停/L0/EMERGENCY。22:12 探针 smtSyncEq=0、spotCopyTradingEq=0、frozenBal=1.68（ETH 保证金）⇒ 跟单全平；#503 同段快照与 foreign 跳过本窗无样本，待跟单重开复验。
+- **#506 现场**：risk_status.current_drawdown 12.30% 的分母仍是 effective_peak 883.48（r117d boot 的 `_restore_state` 回退；r117c 时为 653.77 → 负值不触发），engine 口径（engine_equity vs engine_peak 774.949）仅 ~0.02%。trading_recovery 消费该字段 ⇒ 自 21:34:22 起每 ~60 s 执行 reset_drawdown＋reduce_positions 50%＋reset_strategy_states＋clear_pending_orders；无 foreign 守卫；verify 同分母永不过 ⇒ 无冷却（至 22:20:58 仍 12.31%）。
 - 未修改任何风控阈值、资金分配、杠杆、仓位模型、实盘状态或 API 密钥；除引擎自己的 risk_l3/orphan 平仓外无撤单/平仓/划转。
 
 ## 七、未决项（登记，未动）
 
 - #498 qbot 第二写点（P2 未签）；#501 测试 flake（P3）。
-- **#503（已修待装）**：跨 tick 归属幻影＋台账吸跟单仓（r117d）。
-- **#504（部分修待装）**：白名单重保护滞后（18:05 窗）仍待修；减仓/平仓跳过无归属已随 r117d。
+- **#503（已修已装载）**：跨 tick 归属幻影＋台账吸跟单仓（r117d 21:33:54 装载）；35 min 观察目标判据全过，但跟单全平 ⇒ 两条路无触发样本。
+- **#504（已装载，余部待修）**：减仓/平仓跳过无归属已随 r117d 装载；白名单重保护滞后（18:05 窗 ~32 s）仍待修。
+- **#506（P1，须签字）**：trading_recovery 按 effective_peak 883.48 的 12.30% 回撤每 60 s 触发 50% 市价减仓环；22:05:06 XRP 实证；foreign 守卫未接；修法 (a) foreign 守卫 / (b) engine 口径 / (c) 启动不回退 effective_peak / (d) #502 峰值重置（详见台账）。
 - **#505（须签字）**：跟单已实现 ~159 USDT 烘进引擎基准；修法=持久外部账本设计。
-- #502 候选（r117c 现场观察）：① risk_status 落盘 `current_drawdown`/`drawdown_basis` 仍按 effective_peak/raw 书写，与风险判据（engine_peak）两套分母；② EquityMonitor feed 与 risk 环调整量是两个采样时刻，ring 跳变边界 ~0.7% 过渡；③ engine_peak 遗留种子重置需签字（现值 727.58）。
-- 队列：**#496（须签字）**＞#493 ＞#498 ＞#501 ＞#502 候选 ＞#505（须签字）＞#504 余部 ＞#488 ＞#489 ＞#487 ＞#492 ＞#424 ＞#426+#432 ＞#399 ＞#421 ＞#405/#406/#410 ＞#398 ＞#419 ＞#453+#454（签字）＞#460/#459 余部 ＞#455 ＞#434 ＞#442 ＞#468 余部＋#465 ＞#472/#473 ＞#446/#463 ＞#469/#470-b ＞#470（签字）＞#491-b（签字）＞⑧ 运营者：w32tm 提权→`refresh_measured_skew(proxy="http://127.0.0.1:7897")`、#448。
+- #502 候选（r117c 现场观察）：① risk_status 落盘 `current_drawdown`/`drawdown_basis` 仍按 effective_peak/raw 书写，与风险判据（engine_peak）两套分母——r117d boot 后 effective_peak 回退 883.48、engine_peak 已重锚 774.949，#506 即其现场；② EquityMonitor feed 与 risk 环调整量是两个采样时刻，ring 跳变边界 ~0.7% 过渡；③ 峰值重置须签字（engine_peak 已重锚 774.937；effective_peak 883.48 仍为启动回退值）。
+- 队列：**#506（须签字，P1）**＞**#496（须签字）**＞#493 ＞#498 ＞#501 ＞#502 候选 ＞#505（须签字）＞#504 余部 ＞#488 ＞#489 ＞#487 ＞#492 ＞#424 ＞#426+#432 ＞#399 ＞#421 ＞#405/#406/#410 ＞#398 ＞#419 ＞#453+#454（签字）＞#460/#459 余部 ＞#455 ＞#434 ＞#442 ＞#468 余部＋#465 ＞#472/#473 ＞#446/#463 ＞#469/#470-b ＞#470（签字）＞#491-b（签字）＞⑧ 运营者：w32tm 提权→`refresh_measured_skew(proxy="http://127.0.0.1:7897")`、#448。
 
-## 八、当前状态（截至 19:2x）
+## 八、当前状态（截至 22:2x）
 
-- 盘上：4d41d49，pid 7432，boot 17:47:39；heartbeat running；gate OPENED；KillSwitch enabled=false；**is_paused=false（19:00:08 按新周期自动解除，非运营者动作）**；空仓（position_state {}）、orders.db 在途 0、equity 774.30；跟单已平（smtSyncEq=0、frozenBal=0、cash 774.2836）。
-- 19:00–19:22 attempts 216 全拒绝（regime_gate / decision_validation 等），无新仓——解除后引擎仍在筛选、未成交。
-- r117d（`3a01258`＋`2c8f959`）已提交、红证 8/8、回归 8303P/1F（唯一 #498）、marker CLEAN；**装载须运营者签字**（当前空仓、0 在途，属低风险窗口）。
-- 观察窗判定线不变：engine_equity 恒 ±0.10 / engine_peak 不棘轮 / 无暂停、无 L0、无 EMERGENCY；r117c 窗因 #503 失败，r117d 装载后重新观察 ≥30 min。
+- 盘上：d074eea（r117d＋r118 WIP），pid 12052，boot 21:33:54；heartbeat running；gate OPENED；KillSwitch enabled=false；is_paused=false；持仓 1（ETH-USDT-SWAP 空 0.07 张，ema_trend，5×，名义 ~9.2 USDT，22:12 uPL −0.15，entry 1294.61）；equity 774.81、engine_peak 774.946；跟单全平（smtSyncEq=0、spotCopyTradingEq=0）。
+- 装载正证：`git merge-base --is-ancestor 3a01258 d074eea`＝true；boot fingerprint commit=d074eea／pid 12052／recorded 21:33:58／dirty=58（含 r118 未提交 WIP）。重启由并行会话按「立即仅重启引擎」签字执行（21:33:41 停旧 pid 7432；旧栈 watchdog 24212 于 21:33:54 重生）。实际重生者不是 13804；13804→23484 为另一条 crash-loop 链，21:36:28 10/10 放弃（幽灵子 35 s 死于单实例互斥、0 行交易日志 ⇒ 无双引擎）。
+- 35 min 观察窗（21:37:33–22:12:03，70×30 s）目标判据全过：paused=False 70/70；零暂停/零 L0/零 EMERGENCY；engine_equity 774.937→774.804–774.956（振幅 0.151 USDT＝0.019%）；engine_peak 774.937→774.946（只随真实新高）；EquityMonitor normal、dd ≤1.72e-5。
+- 窗内 3 笔成交：ETH ema_trend 空 0.007 @1290.19（22:01:32）、XRP trend 空 13 @0.7292（22:05:03）、XRP trend buy 5.2 @0.729024（22:05:23）；XRP 平仓 +0.00686145（recovered_close）。24 条 rejected。
+- **新登记 #506（P1，须签字）**：trading_recovery 每 60 s 读 risk_status.current_drawdown＝12.30%（分母 effective_peak 883.48；r117d boot 的 `_restore_state` 回退，r117c 时为 653.77/负值），高于 trading.max_drawdown 0.12 ⇒ 每轮执行 reduce_positions 50%（22:05:06 XRP 实证）＋reset_drawdown/reset_strategy_states/clear_pending_orders；verify 永不过（同分母）⇒ 无冷却。r117d 的 foreign 守卫不在本路径；ETH 未被减只因白名单恰有 ETH-USDT-SWAP:short。修法须签字（engine 口径或 foreign 守卫或启动不回退 effective_peak）。未修、未动阈值/资金/委托。
+- 观察窗限制：跟单全平（ring=0）⇒ #503 同段快照与 foreign 跳过无触发样本，仅红证 8/8＋回归背书；待跟单重开复验。

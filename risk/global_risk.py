@@ -676,15 +676,20 @@ class GlobalRiskControl:
 
     def _external_pnl_diagnostics(self) -> Dict[str, Any]:
         """#497：隔离机制的实时读数（导出给 dashboard/排障，不许打断导出）。"""
+        enabled = getattr(self, "_external_pnl_exclusion_enabled", False)
+        diag = {"enabled": enabled}
         try:
-            diag = self._external_trade_tracker.diagnostics()
+            tracker = getattr(self, "_external_trade_tracker", None)
+            if tracker is not None:
+                diag.update(tracker.diagnostics())
         except Exception as e:  # noqa: BLE001
-            diag = {"enabled": self._external_pnl_exclusion_enabled, "error": str(e)}
-        diag["foreign_unrealized_pnl"] = round(self._foreign_unrealized_pnl, 6)
+            diag["error"] = str(e)
+        diag["foreign_unrealized_pnl"] = round(
+            getattr(self, "_foreign_unrealized_pnl", 0.0), 6)
         try:
-            diag["engine_book_symbols"] = sorted(
-                self._engine_book.symbols() or []) \
-                if self._external_pnl_exclusion_enabled else []
+            reader = getattr(self, "_engine_book", None)
+            diag["engine_book_symbols"] = sorted(reader.symbols() or []) \
+                if (enabled and reader is not None) else []
         except Exception:  # noqa: BLE001
             diag["engine_book_symbols"] = []
         return diag
@@ -821,17 +826,21 @@ class GlobalRiskControl:
         # #497：再扣除本次 boot 以来框架外已实现盈亏（跟单平仓的落袋盈亏同样
         # 不是引擎的钱）。周期起始权益也锚在该口径上，故时/日/周盈亏自动只反映
         # 引擎自己的成交；两项调整均失败封闭（拿不到就当 0，维持旧行为）。
-        external_realized = (
-            self._external_trade_tracker.external_realized_since_boot()
-            if self._external_pnl_exclusion_enabled else 0.0
-        )
+        # getattr 兜底：测试夹具用 object.__new__ 造半成品对象，缺新属性时退回旧行为。
+        external_realized = 0.0
+        if getattr(self, "_external_pnl_exclusion_enabled", False):
+            tracker = getattr(self, "_external_trade_tracker", None)
+            if tracker is not None:
+                external_realized = tracker.external_realized_since_boot()
         engine_equity = engine_attributed_equity(
             equity, self._foreign_unrealized_pnl, external_realized)
         # #497：断路器按同一口径看权益（drawdown 历史里不再混入跟单摆动）。
         # 开关关闭时调整量恒为 0 —— 与旧行为完全一致。
-        self._circuit_breakers.set_equity_adjustment(
-            (self._foreign_unrealized_pnl + external_realized)
-            if self._external_pnl_exclusion_enabled else 0.0)
+        breakers = getattr(self, "_circuit_breakers", None)
+        if breakers is not None:
+            breakers.set_equity_adjustment(
+                (self._foreign_unrealized_pnl + external_realized)
+                if getattr(self, "_external_pnl_exclusion_enabled", False) else 0.0)
 
         current_time = datetime.now()
         self._roll_period_baselines(engine_equity, current_time)
@@ -946,8 +955,11 @@ class GlobalRiskControl:
         # #231：累计框架外持仓的未实现盈亏，用于从权益中扣除
         foreign_upl = 0.0
         # #497：引擎自己的持仓台账（跟单仓不在里面）；台账不可读 ⇒ None ⇒ fail-safe
-        engine_book = (self._engine_book.symbols()
-                       if self._external_pnl_exclusion_enabled else None)
+        engine_book = None
+        if getattr(self, "_external_pnl_exclusion_enabled", False):
+            _reader = getattr(self, "_engine_book", None)
+            if _reader is not None:
+                engine_book = _reader.symbols()
 
         for pos_data in positions:
             position = self.okx_client._parse_position(pos_data)

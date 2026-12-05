@@ -110,6 +110,20 @@ def test_no_channel_alert_still_writes_durable_receipt(sandbox):
     assert row["origin"] == "alert_manager", row
 
 
+def test_no_channel_critical_alert_writes_fallback(sandbox):
+    """无通道时高危告警不能只打日志：必须落 alerts_failed/，供事后补发与审计（#148）。"""
+    manager = AlertManager(_cfg_in(sandbox, providers=["webhook", "telegram", "email"],
+                                   webhook_url=""))
+    _fire(manager, severity="CRITICAL")
+    files = glob.glob(os.path.join(sandbox, "alerts_failed", "alerts_*.jsonl"))
+    assert len(files) == 1, f"无通道 CRITICAL 未落 fallback：{files}"
+    with open(files[0], encoding="utf-8") as fh:
+        rows = [json.loads(line) for line in fh if line.strip()]
+    assert len(rows) == 1, rows
+    assert rows[0]["severity"] == "CRITICAL" and rows[0]["alert_type"] == "CPU_HIGH", rows[0]
+    assert rows[0]["pid"] == os.getpid(), rows[0]
+
+
 def test_each_provider_attempted_is_named_in_the_receipt(sandbox, monkeypatch):
     """有通道时：尝试过的通道名必须进回执，否则「投了哪些」与「投成没有」分不开。"""
     manager = AlertManager(_cfg_in(sandbox, providers=["webhook"],

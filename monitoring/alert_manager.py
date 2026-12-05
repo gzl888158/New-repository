@@ -56,6 +56,9 @@ class AlertManager:
         self._rate_limit_max_per_window = alert_limits.get("max_per_window", 3)
         self._retry_max = notif.get("alert_retry_max", 2)
         self._retry_delay = notif.get("alert_retry_delay_seconds", 1.0)
+        # 外部 webhook 最小严重级别（None/空 = 不过滤，保持原行为）。实盘把手机推送
+        # 通道留给需要即时处置的告警：INFO/WARNING 洪流（实测千条/日）不推到外部。
+        self._webhook_min_severity = str(notif.get("webhook_min_severity") or "").upper()
         # ── #148/#241 落盘目录 ─────────────────────────────────────────────
         # 运营者显式配置 alert_fallback_dir 时原样尊重（不做二次拼接）；缺省时走
         # resolve_data_dir（#147 的同一入口），这样测试传 system.data_dir 就能沙箱化。
@@ -144,6 +147,9 @@ class AlertManager:
                 logger.critical(
                     f"[alert-delivery] {severity} 告警无投递通道（provider 未配置）: "
                     f"{alert_type}: {message[:120]}")
+                # #148：无通道不是「无需投递」，高危告警必须落持久 fallback，
+                # 否则 alerts_failed/ 再次停更，事后无法补发或审计。
+                self._fallback_to_file(alert_data)
             delivery, error = "no_channel_configured", ""
 
         # #148：无论上面走了哪条分支，这条告警都必须留下一行可对账的投递回执。
@@ -154,6 +160,21 @@ class AlertManager:
         return (self.config.get("notification", {}).get("channels", {})
                 .get(provider) or {}).get("enabled", True)
 
+    _SEVERITY_RANK = {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3, "CRITICAL": 4, "EMERGENCY": 5}
+
+    def _webhook_allows_severity(self, severity: str) -> bool:
+        """webhook 是否投递该严重级别。
+
+        未配置阈值 = 不过滤；未知级别按 CRITICAL(4) 放行（宁可多推不可漏推）。
+        """
+        if not self._webhook_min_severity:
+            return True
+        threshold = self._SEVERITY_RANK.get(self._webhook_min_severity)
+        if threshold is None:
+            return True
+        rank = self._SEVERITY_RANK.get(str(severity).upper(), 4)
+        return rank >= threshold
+
     def _collect_dispatch_targets(self, alert_data):
         """返回 [(通道名, 协程)]，顺序与 attempted 一一对应。
 
@@ -163,6 +184,8 @@ class AlertManager:
         targets = []
         for provider in self._providers:
             if provider == "webhook" and self._webhook_url:
+                if not self._webhook_allows_severity(alert_data.get("severity", "INFO")):
+                    continue
                 name = "webhook"
             elif provider == "telegram" and self._telegram_token and self._telegram_chat_id:
                 name = "telegram"
@@ -353,6 +376,12 @@ class AlertManager:
             formatted_message = f"{severity_emoji.get(severity, '')} {message}"
 
             url = f"https://api.telegram.org/bot{self._telegram_token}/sendMessage"
+            # Telegram 在大陆网络直连不可达（本机实测 000）；复用 okx.proxy 走出海通道。
+            # webhook 多为国内端点，仍保持直连，不套用此代理。
+            proxies = None
+            proxy = (self.config.get("okx") or {}).get("proxy")
+            if proxy:
+                proxies = {"http": proxy, "https": proxy}
             start_time = time.monotonic()
             response = await asyncio.to_thread(lambda: requests.post(
                 url,
@@ -361,7 +390,8 @@ class AlertManager:
                     "text": formatted_message,
                     "parse_mode": "HTML"
                 },
-                timeout=5
+                timeout=5,
+                proxies=proxies
             ))
             latency_ms = (time.monotonic() - start_time) * 1000
             self._metrics.record("provider_latency_ms", latency_ms, labels={"provider": "telegram"})

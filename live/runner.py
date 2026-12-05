@@ -239,6 +239,30 @@ class LiveTradingRunner:
                 f"API 连通性检查失败: {e}",
             )
 
+    # ── 预检：外部告警通道 ──────────────────────────────────
+
+    def _check_alert_delivery(self) -> PreflightCheck:
+        """实盘必须有可用的外部告警通道；否则急停/追保/黑天鹅只能靠事后日志发现。"""
+        from monitoring.alert_delivery import has_external_delivery_channel
+
+        allow_without = bool(
+            self._cfg("notifications", "allow_live_without_delivery", default=False)
+        )
+        if has_external_delivery_channel(self._config):
+            return PreflightCheck("alert_delivery", True, "外部告警通道已配置")
+        if allow_without:
+            return PreflightCheck(
+                "alert_delivery", True,
+                "未配置外部告警通道，但 notifications.allow_live_without_delivery=true 显式放行",
+                {"override": True},
+            )
+        return PreflightCheck(
+            "alert_delivery", False,
+            "未配置外部告警通道（monitoring.alert_webhook / telegram.bot_token+chat_id 均无效）；"
+            "实盘 fail-closed 阻止启动。确需无告警运行，请显式设置 "
+            "notifications.allow_live_without_delivery=true",
+        )
+
     # ── 汇总预检 ────────────────────────────────────────────
 
     async def run_preflight(self) -> Dict[str, Any]:
@@ -248,6 +272,7 @@ class LiveTradingRunner:
             self._check_kill_switch(),
             self._check_single_instance(),
             self._check_risk_config(),
+            self._check_alert_delivery(),
             await self._check_api_connection(),
         ]
         all_passed = all(c.passed for c in checks)

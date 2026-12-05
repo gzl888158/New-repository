@@ -316,3 +316,46 @@ class TestLiveTradingRunner:
         runner = LiveTradingRunner({})
         check = runner._check_api_credentials()
         assert check.passed is True
+
+    def test_check_alert_delivery_missing_fails(self):
+        """无外部告警通道 ⇒ 实盘预检 fail-closed。"""
+        runner = LiveTradingRunner({
+            "notifications": {"enabled": True, "providers": ["webhook", "telegram"]},
+            "monitoring": {"alert_webhook": ""},
+            "telegram": {"bot_token": "", "chat_id": ""},
+        })
+        check = runner._check_alert_delivery()
+        assert check.passed is False
+        assert "allow_live_without_delivery" in check.message
+
+    def test_check_alert_delivery_webhook_passes(self):
+        runner = LiveTradingRunner({
+            "notifications": {"enabled": True, "providers": ["webhook"]},
+            "monitoring": {"alert_webhook": "https://example.com/hook"},
+        })
+        assert runner._check_alert_delivery().passed is True
+
+    def test_check_alert_delivery_telegram_passes(self):
+        runner = LiveTradingRunner({
+            "notifications": {"enabled": True, "providers": ["telegram"]},
+            "telegram": {"bot_token": "123:abc", "chat_id": "456"},
+        })
+        assert runner._check_alert_delivery().passed is True
+
+    def test_check_alert_delivery_placeholder_fails(self):
+        """未解析的 ${ENV} 占位符不能当成有效凭证。"""
+        runner = LiveTradingRunner({
+            "notifications": {"enabled": True, "providers": ["telegram"]},
+            "telegram": {"bot_token": "${TELEGRAM_BOT_TOKEN}", "chat_id": "${TELEGRAM_CHAT_ID}"},
+        })
+        assert runner._check_alert_delivery().passed is False
+
+    def test_check_alert_delivery_override_passes(self):
+        runner = LiveTradingRunner({
+            "notifications": {"enabled": True, "providers": ["webhook"],
+                              "allow_live_without_delivery": True},
+            "monitoring": {"alert_webhook": ""},
+        })
+        check = runner._check_alert_delivery()
+        assert check.passed is True
+        assert check.detail == {"override": True}

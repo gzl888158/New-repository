@@ -622,6 +622,12 @@ class NotificationsConfig(BaseModel):
     enabled: bool
     level: str
     providers: List[str]
+    # 实盘默认为 False：没有外部告警通道时 live/runner 预检 fail-closed。
+    # 仅在明确接受「无人值守告警」风险时显式置 True。
+    allow_live_without_delivery: bool = False
+    # 外部 webhook 最小严重级别（None/空 = 不过滤）。用于把有限的外部推送通道
+    # （手机/ntfy/Telegram）留给需要即时处置的告警，避免 INFO/WARNING 洪流。
+    webhook_min_severity: Optional[str] = None
 
     @field_validator("level")
     @classmethod
@@ -630,6 +636,16 @@ class NotificationsConfig(BaseModel):
         if v.upper() not in allowed:
             raise ValueError(f"notification level must be one of {allowed}")
         return v.upper()
+
+    @field_validator("webhook_min_severity")
+    @classmethod
+    def validate_webhook_min_severity(cls, v):
+        if v is None or str(v).strip() == "":
+            return None
+        allowed = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "EMERGENCY"]
+        if str(v).upper() not in allowed:
+            raise ValueError(f"webhook_min_severity must be one of {allowed}")
+        return str(v).upper()
 
 
 class TelegramConfig(BaseModel):

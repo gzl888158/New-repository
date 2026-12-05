@@ -330,6 +330,25 @@ class TestAlertManagerProviders:
             assert result is True
 
     @pytest.mark.asyncio
+    async def test_send_telegram_uses_okx_proxy(self):
+        """大陆网络直连 Telegram 不可达，必须复用 okx.proxy 出海。"""
+        config = {
+            "monitoring": {"alert_webhook": ""},
+            "notifications": {"enabled": True, "level": "INFO", "providers": ["telegram"]},
+            "telegram": {"bot_token": "test_token", "chat_id": "test_chat"},
+            "okx": {"proxy": "http://127.0.0.1:7897"},
+        }
+        manager = AlertManager(config)
+        with patch("requests.post") as mock_post:
+            mock_response = Mock()
+            mock_response.status_code = 200
+            mock_post.return_value = mock_response
+            await manager._send_telegram({"alert_type": "TEST", "message": "msg", "severity": "INFO"})
+            kwargs = mock_post.call_args.kwargs
+            assert kwargs.get("proxies") == {"http": "http://127.0.0.1:7897",
+                                             "https": "http://127.0.0.1:7897"}, kwargs
+
+    @pytest.mark.asyncio
     async def test_send_email_not_configured(self):
         """发送 email（未配置）"""
         config = {
@@ -339,6 +358,53 @@ class TestAlertManagerProviders:
         manager = AlertManager(config)
         result = await manager._send_email({"alert_type": "TEST", "message": "msg"})
         assert result is False
+
+
+class TestAlertManagerWebhookMinSeverity:
+    """webhook_min_severity：外部推送通道按严重级别过滤（INFO/WARNING 洪流不外推）。"""
+
+    @staticmethod
+    def _config(min_sev):
+        config = {
+            "monitoring": {"alert_webhook": "https://test.com/webhook"},
+            "notifications": {"enabled": True, "level": "INFO", "providers": ["webhook"]},
+        }
+        if min_sev is not None:
+            config["notifications"]["webhook_min_severity"] = min_sev
+        return config
+
+    def test_below_threshold_is_skipped(self):
+        manager = AlertManager(self._config("CRITICAL"))
+        targets = manager._collect_dispatch_targets({"severity": "WARNING", "alert_type": "T"})
+        assert targets == []
+
+    def test_at_threshold_is_dispatched(self):
+        manager = AlertManager(self._config("CRITICAL"))
+        targets = manager._collect_dispatch_targets({"severity": "CRITICAL", "alert_type": "T"})
+        try:
+            assert [name for name, _ in targets] == ["webhook"]
+        finally:
+            for _, coro in targets:
+                coro.close()
+
+    def test_default_no_filter(self):
+        manager = AlertManager(self._config(None))
+        targets = manager._collect_dispatch_targets({"severity": "INFO", "alert_type": "T"})
+        try:
+            assert [name for name, _ in targets] == ["webhook"]
+        finally:
+            for _, coro in targets:
+                coro.close()
+
+    def test_missing_threshold_falls_back_to_critical(self):
+        """未知级别按 CRITICAL 放行：宁可多推，不可漏推。"""
+        manager = AlertManager(self._config("CRITICAL"))
+        targets = manager._collect_dispatch_targets({"severity": "SOMETHING_NEW", "alert_type": "T"})
+        try:
+            assert [name for name, _ in targets] == ["webhook"]
+        finally:
+            for _, coro in targets:
+                coro.close()
 
 
 class TestAlertManagerFallback:

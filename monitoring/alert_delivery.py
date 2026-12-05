@@ -55,6 +55,42 @@ def assert_delivery_verdict(verdict: str) -> str:
     return verdict
 
 
+def has_external_delivery_channel(config: Dict[str, Any]) -> bool:
+    """是否存在可用的外部告警通道（webhook 或 telegram）。
+
+    与 AlertManager._collect_dispatch_targets 的判定保持同一口径：
+    - notifications.enabled=false ⇒ 无外部投递；
+    - providers 必须显式包含 webhook/telegram（默认 webhook）；
+    - 凭证为空或仍是 ``${ENV}`` 占位符 ⇒ 视为未配置。
+
+    该函数供实盘预检使用：没有外部通道时，实盘必须 fail-closed（除非运营者
+    显式设置 notifications.allow_live_without_delivery=true）。
+    """
+    notif = config.get("notifications") or {}
+    if not bool(notif.get("enabled", True)):
+        return False
+    providers = notif.get("providers")
+    if providers is None:
+        providers = ["webhook"]
+    providers = {str(p).strip().lower() for p in providers}
+
+    def _valid(value: Any) -> bool:
+        if not isinstance(value, str):
+            return False
+        v = value.strip()
+        return bool(v) and not (v.startswith("${") and v.endswith("}"))
+
+    if "webhook" in providers:
+        webhook = (config.get("monitoring") or {}).get("alert_webhook", "")
+        if _valid(webhook):
+            return True
+    if "telegram" in providers:
+        telegram = config.get("telegram") or {}
+        if _valid(telegram.get("bot_token")) and _valid(telegram.get("chat_id")):
+            return True
+    return False
+
+
 class DeliveryReceiptWriter:
     """一条被采纳的告警 ＝ 一行 append-only 回执（`data/alert_delivery.jsonl`）。
 

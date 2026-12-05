@@ -8,6 +8,7 @@ from collections import deque
 import pytest
 
 from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
+from eval.decision_quality_evaluator import DecisionQualityEvaluator
 
 
 def _config(**overrides):
@@ -63,6 +64,59 @@ def test_decision_quality_disabled():
     orch._decision_memory = _memory([-1.0, -2.0, -3.0])
     alerts = orch._diagnose({})
     assert not [a for a in alerts if a["type"] == "decision_quality_low"]
+
+
+def _agi_sample(index=0, complete=True):
+    won = index % 5 != 0
+    return {
+        "trade_id": f"agi-{index}", "symbol": "BTC-USDT-SWAP" if index % 2 == 0 else "ETH-USDT-SWAP",
+        "strategy": "trend" if index % 2 == 0 else "grid",
+        "regime": "trend_bullish" if index % 2 == 0 else "range_bound",
+        "direction": "long" if index % 2 == 0 else "short",
+        "timestamp": f"2026-01-01T00:{index // 60:02d}:{index % 60:02d}",
+        "chain_complete": complete, "direction_realized": won,
+        "calibrated_probability": 0.8 if won else 0.2,
+        "net_pnl_usdt": 1.0 if won else -0.2,
+        "net_ev_usdt": 0.5, "mfe_usdt": 1.2, "mae_usdt": 0.3,
+        "out_of_sample": True,
+    }
+
+
+def test_agi_feedback_excludes_incomplete_samples_from_performance():
+    evaluator = DecisionQualityEvaluator()
+
+    metrics = evaluator.evaluate_agi_decision_samples([_agi_sample(0), _agi_sample(1, complete=False)])
+
+    assert metrics["chain_total"] == 2
+    assert metrics["complete_samples"] == 1
+    assert metrics["chain_completeness"] == 0.5
+    assert metrics["overall"]["sample_count"] == 1
+    assert metrics["buckets"]["symbol"]["BTC-USDT-SWAP"]["sample_count"] == 1
+
+
+def test_leverage_promotion_defaults_to_not_eligible_and_read_only():
+    report = DecisionQualityEvaluator().build_leverage_promotion_report([])
+
+    assert report["status"] == "NOT_ELIGIBLE"
+    assert report["read_only"] is True
+    assert report["requires_user_confirmation"] is True
+    assert report["leverage_change"] is None
+    assert "INSUFFICIENT_COMPLETE_SAMPLES" in report["blockers"]
+
+
+def test_leverage_promotion_requires_all_frozen_evidence_even_for_good_samples():
+    samples = [_agi_sample(i) for i in range(100)]
+    evaluator = DecisionQualityEvaluator()
+    gates = {key: True for key in ("drawdown", "volatility", "l0_l1", "cost", "capital")}
+
+    blocked = evaluator.build_leverage_promotion_report(samples)
+    eligible = evaluator.build_leverage_promotion_report(
+        samples, risk_gates=gates, walk_forward_consistent=True,
+        calibration_not_worse=True, pbo=0.1, mfe_mae_not_worse=True)
+
+    assert blocked["status"] == "NOT_ELIGIBLE"
+    assert eligible["status"] == "ELIGIBLE_FOR_MANUAL_REVIEW", eligible["blockers"]
+    assert eligible["leverage_change"] is None
 
 
 # ── 死锁自愈：持续触发后允许最小试探开单 ──────────────────────────

@@ -1,14 +1,19 @@
 """交易日志模块，追踪成交记录、持仓快照、资金曲线与日度统计。"""
 import asyncio
+import json
 import numpy as np
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, List
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from loguru import logger
 from sqlalchemy import text
 
 from data.sqlite_storage import SQLiteStorage
 from data.redis_cache import RedisCache
+from data.agi_trade_feedback import (
+    agi_decision_samples, build_reduced_trade, decode_decision_context,
+    feed_direction_calibrator, save_trade,
+)
 from kernel.unified_layer import Event, EventType
 
 @dataclass
@@ -36,6 +41,12 @@ class TradeRecord:
     spread_cost: float = 0.0     # 点差成本（预估入账）
     trace_id: str = ""           # 全链路 traceID：信号→裁决→订单→记账同源追踪
     confidence: float = 0.0      # 开仓信号置信度（0~1），用于准确率回测分桶
+    signal_id: str = ""
+    decision_context: Dict[str, Any] = field(default_factory=dict)
+    mfe_usdt: float = 0.0
+    mae_usdt: float = 0.0
+    direction_gross_pnl_usdt: float = 0.0
+    direction_realized: Optional[bool] = None
 
 @dataclass
 class PositionSnapshot:
@@ -59,6 +70,11 @@ class PositionSnapshot:
     total_spread_cost: float = 0.0
     trace_id: str = ""
     confidence: float = 0.0
+    signal_id: str = ""
+    decision_context: Dict[str, Any] = field(default_factory=dict)
+    mfe_usdt: float = 0.0
+    mae_usdt: float = 0.0
+    direction_gross_pnl_usdt: float = 0.0
 
 @dataclass
 class EquityPoint:
@@ -82,6 +98,7 @@ class TradeJournal:
         self._okx_client = okx_client
         self._event_bus = None
         self._confidence_calibrator = None
+        self._direction_calibrator = None
 
         self._trades: Dict[str, TradeRecord] = {}
         self._open_positions: Dict[str, PositionSnapshot] = {}
@@ -144,6 +161,10 @@ class TradeJournal:
     def set_confidence_calibrator(self, calibrator):
         """注入置信度校准器，平仓时自动喂样 (predicted_confidence, actual_outcome)。"""
         self._confidence_calibrator = calibrator
+
+    def set_direction_calibrator(self, calibrator):
+        """注入独立方向校准器；仅完整 AGI 上下文的全平仓进入样本。"""
+        self._direction_calibrator = calibrator
 
     def _publish_event(self, event_type: EventType, data: Dict[str, Any]):
         """发布记账事件（带 trace_id）。失败不影响记账主流程（仅 DEBUG 记录）。"""
@@ -234,6 +255,12 @@ class TradeJournal:
             ("spread_cost", "REAL DEFAULT 0"),
             ("trace_id", "TEXT DEFAULT ''"),
             ("confidence", "REAL DEFAULT 0"),
+            ("signal_id", "TEXT DEFAULT ''"),
+            ("decision_context", "TEXT DEFAULT '{}'"),
+            ("mfe_usdt", "REAL DEFAULT 0"),
+            ("mae_usdt", "REAL DEFAULT 0"),
+            ("direction_gross_pnl_usdt", "REAL DEFAULT 0"),
+            ("direction_realized", "INTEGER"),
         ):
             try:
                 conn.execute(text(f"ALTER TABLE trades ADD COLUMN {col} {col_type}"))
@@ -394,6 +421,10 @@ class TradeJournal:
             if self._is_post_epoch(trade):
                 yield trade
 
+    def get_agi_decision_samples(self) -> List[Dict[str, Any]]:
+        """导出 AGI 平仓样本；不完整样本仅计入链路完整率分母。"""
+        return agi_decision_samples(self._trades.values())
+
     # ── Epoch 基线 END ────────────────────────────────────────────
 
     def _load_history(self):
@@ -426,6 +457,14 @@ class TradeJournal:
                 funding_cost=m.get("funding_cost", 0.0) or 0.0,
                 spread_cost=m.get("spread_cost", 0.0) or 0.0,
                 trace_id=m.get("trace_id", "") or "",
+                confidence=m.get("confidence", 0.0) or 0.0,
+                signal_id=m.get("signal_id", "") or "",
+                decision_context=decode_decision_context(m.get("decision_context")),
+                mfe_usdt=m.get("mfe_usdt", 0.0) or 0.0,
+                mae_usdt=m.get("mae_usdt", 0.0) or 0.0,
+                direction_gross_pnl_usdt=m.get("direction_gross_pnl_usdt", 0.0) or 0.0,
+                direction_realized=(None if m.get("direction_realized") is None
+                                    else bool(m.get("direction_realized"))),
             )
             self._trades[trade.trade_id] = trade
             # 累计器只算 epoch 后交易，防止修复前旧数据污染分析口径
@@ -496,7 +535,8 @@ class TradeJournal:
                     unrealized_pnl=0.0,
                     margin=qty * entry_price / leverage if leverage > 0 else 0.0,
                     leverage=leverage,
-                    signal_type=rec.get("signal_type", "") or "unknown"
+                    signal_type=rec.get("signal_type", "") or "unknown",
+                    trace_id=rec.get("trace_id", "") or "",
                 )
                 self._open_positions[symbol] = snapshot
             if self._open_positions:
@@ -764,6 +804,10 @@ class TradeJournal:
             exit_reason = self._infer_exit_reason(signal_type)
         trace_id = fill_data.get("trace_id", "")
         confidence = fill_data.get("confidence", 0.0)
+        signal_id = fill_data.get("signal_id", "")
+        decision_context = fill_data.get("decision_context")
+        if not isinstance(decision_context, dict):
+            decision_context = {}
 
         if symbol in self._open_positions:
             existing_position = self._open_positions[symbol]
@@ -779,13 +823,17 @@ class TradeJournal:
                 trade_id, symbol, direction, price, quantity, leverage, fees, signal_type, exit_reason, trace_id
             )
             if not close_detected:
-                await self._open_position(trade_id, symbol, strategy_name, direction, price, quantity, leverage, fees, signal_type, trace_id, confidence=confidence)
+                await self._open_position(
+                    trade_id, symbol, strategy_name, direction, price, quantity, leverage,
+                    fees, signal_type, trace_id, confidence=confidence, signal_id=signal_id,
+                    decision_context=decision_context)
 
         await self._update_equity_curve()
 
     async def _open_position(self, trade_id: str, symbol: str, strategy_name: str, direction: str,
                             price: float, quantity: float, leverage: int, fees: float, signal_type: str,
-                            trace_id: str = "", confidence: float = 0.0):
+                            trace_id: str = "", confidence: float = 0.0, signal_id: str = "",
+                            decision_context: Optional[Dict[str, Any]] = None):
         margin = quantity * price / leverage
         quantity * price
 
@@ -816,6 +864,8 @@ class TradeJournal:
             signal_type=signal_type,
             trace_id=trace_id,
             confidence=confidence,
+            signal_id=signal_id,
+            decision_context=dict(decision_context or {}),
         )
 
         self._open_positions[symbol] = snapshot
@@ -845,7 +895,10 @@ class TradeJournal:
     async def _add_to_position(self, symbol: str, price: float, quantity: float, leverage: int, fees: float, signal_type: str, trace_id: str = ""):
         snapshot = self._open_positions[symbol]
 
-        # traceID 贯穿：加仓若携带新 traceID 则更新快照（平仓落账时聚合到最新链路）
+        # 不同信号混合加仓后不再伪装成单一方向校准样本；同一 trace 的成交仍保留原上下文。
+        if trace_id and trace_id != snapshot.trace_id:
+            snapshot.decision_context = {}
+            snapshot.signal_id = ""
         if trace_id:
             snapshot.trace_id = trace_id
 
@@ -1039,59 +1092,12 @@ class TradeJournal:
         snapshot.total_slippage_cost = (snapshot.total_slippage_cost or 0.0) + slippage_cost
         snapshot.total_funding_cost = (snapshot.total_funding_cost or 0.0) + funding_cost
         snapshot.total_spread_cost = (snapshot.total_spread_cost or 0.0) + spread_cost
+        snapshot.direction_gross_pnl_usdt = (snapshot.direction_gross_pnl_usdt or 0.0) + gross_pnl
 
-        # A1: 从 open 记录回填权威 strategy_name / signal_type（消除 trend/grid 错乱）
-        # P0-3: 网格策略使用 FIFO（最早优先）匹配，与 _order_tracking.py 保持一致
-        if "grid" in (snapshot.strategy_name or "").lower():
-            open_rec = self.sqlite_storage.get_oldest_open_record(symbol, snapshot.strategy_name)
-            if not open_rec:
-                open_rec = self.sqlite_storage.get_oldest_open_record(symbol)
-        else:
-            open_rec = self.sqlite_storage.get_latest_open_record(symbol, snapshot.strategy_name)
-            if not open_rec:
-                open_rec = self.sqlite_storage.get_latest_open_record(symbol)
-
-        if open_rec:
-            strategy_name = open_rec.get("strategy_name") or snapshot.strategy_name
-            entry_signal_type = open_rec.get("signal_type") or snapshot.signal_type or "unknown"
-            # A2: 稳定 trade_id 优先复用 open 记录 id，聚合同一持仓的部分平仓
-            stable_trade_id = str(open_rec.get("id") or "")
-        else:
-            strategy_name = snapshot.strategy_name
-            entry_signal_type = snapshot.signal_type
-            stable_trade_id = ""
-
-        if not stable_trade_id:
-            # 回退：无 open 记录时用 symbol+direction+entry_time 派生稳定聚合键
-            stable_trade_id = f"{snapshot.symbol}_{snapshot.direction}_{snapshot.timestamp.strftime('%Y%m%d%H%M%S')}"
-
-        aggregated_win = snapshot.realized_pnl_usdt > 0
-
-        trade_record = TradeRecord(
-            trade_id=stable_trade_id,
-            symbol=snapshot.symbol,
-            strategy_name=strategy_name,
-            direction=snapshot.direction,
-            entry_price=snapshot.avg_cost,
-            exit_price=exit_price,
-            quantity=snapshot.closed_quantity,
-            leverage=snapshot.leverage,
-            entry_time=snapshot.timestamp,
-            exit_time=datetime.now(),
-            fees=snapshot.total_fees,
-            slippage_cost=snapshot.total_slippage_cost,
-            funding_cost=snapshot.total_funding_cost,
-            spread_cost=snapshot.total_spread_cost,
-            pnl_pct=pnl_per_unit,
-            pnl_usdt=snapshot.realized_pnl_usdt,
-            win=aggregated_win,
-            entry_signal_type=entry_signal_type,
-            exit_reason=exit_reason,
-            trace_id=trace_id,
-            confidence=snapshot.confidence,
-        )
-
-        self._trades[stable_trade_id] = trade_record
+        trade_record = build_reduced_trade(
+            TradeRecord, self.sqlite_storage, snapshot, exit_price, exit_reason,
+            pnl_per_unit, trace_id, remaining_qty)
+        self._trades[trade_record.trade_id] = trade_record
 
         # 现金流水：每次部分平仓都实现 pnl 与手续费
         self._realized_pnl += pnl_usdt
@@ -1102,7 +1108,7 @@ class TradeJournal:
 
         if remaining_qty <= 0:
             # 胜率统计：整个持仓平完时按聚合结果计一次（避免部分平仓被计为多笔盈亏）
-            if aggregated_win:
+            if trade_record.win:
                 self._wins += 1
             else:
                 self._losses += 1
@@ -1111,14 +1117,17 @@ class TradeJournal:
             calibrator = getattr(self, "_confidence_calibrator", None)
             if calibrator and snapshot.confidence > 0:
                 try:
-                    await calibrator.add_sample(snapshot.confidence, aggregated_win)
+                    await calibrator.add_sample(snapshot.confidence, trade_record.win)
                 except Exception as e:
                     logger.debug(f"Confidence calibrator feed failed: {e}")
+
+            await feed_direction_calibrator(
+                getattr(self, "_direction_calibrator", None), snapshot)
 
             self.release_capital_for_strategy(snapshot.strategy_name, snapshot.margin)
             del self._open_positions[symbol]
             logger.info(f"Position fully closed: {snapshot.symbol}, gross: {gross_pnl:.4f}, fee: {fees:.4f}, "
-                        f"net PnL: {pnl_usdt:.4f} USDT ({pnl_per_unit:.2%}), win: {aggregated_win}, reason: {exit_reason}")
+                        f"net PnL: {pnl_usdt:.4f} USDT ({pnl_per_unit:.2%}), win: {trade_record.win}, reason: {exit_reason}")
         else:
             released_margin = (snapshot.quantity - remaining_qty) * snapshot.avg_cost / snapshot.leverage
             self.release_capital_for_strategy(snapshot.strategy_name, released_margin)
@@ -1148,39 +1157,7 @@ class TradeJournal:
         def _do_save():
             conn = self.sqlite_storage.get_connection()
             try:
-                conn.execute(text('''
-                    INSERT OR REPLACE INTO trades 
-                    (trade_id, symbol, strategy_name, direction, entry_price, exit_price, quantity, leverage,
-                     entry_time, exit_time, fees, pnl, pnl_usdt, win, entry_signal_type, exit_reason,
-                     slippage_cost, funding_cost, spread_cost, trace_id, confidence, created_at)
-                    VALUES (:trade_id, :symbol, :strategy_name, :direction, :entry_price, :exit_price, :quantity, :leverage,
-                     :entry_time, :exit_time, :fees, :pnl, :pnl_usdt, :win, :entry_signal_type, :exit_reason,
-                     :slippage_cost, :funding_cost, :spread_cost, :trace_id, :confidence, :created_at)
-                '''), {
-                    "trade_id": trade.trade_id,
-                    "symbol": trade.symbol,
-                    "strategy_name": trade.strategy_name,
-                    "direction": trade.direction,
-                    "entry_price": trade.entry_price,
-                    "exit_price": trade.exit_price,
-                    "quantity": trade.quantity,
-                    "leverage": trade.leverage,
-                    "entry_time": trade.entry_time.isoformat(),
-                    "exit_time": trade.exit_time.isoformat(),
-                    "fees": trade.fees,
-                    "pnl": trade.pnl_pct,
-                    "pnl_usdt": trade.pnl_usdt,
-                    "win": int(trade.win),
-                    "entry_signal_type": trade.entry_signal_type,
-                    "exit_reason": trade.exit_reason,
-                    "slippage_cost": trade.slippage_cost,
-                    "funding_cost": trade.funding_cost,
-                    "spread_cost": trade.spread_cost,
-                    "trace_id": trade.trace_id,
-                    "confidence": trade.confidence,
-                    "created_at": datetime.now().isoformat()
-                })
-                conn.commit()
+                save_trade(conn, trade)
             finally:
                 conn.close()
 
@@ -1200,6 +1177,11 @@ class TradeJournal:
             "entry_signal_type": trade.entry_signal_type,
             "exit_reason": trade.exit_reason,
             "trace_id": trade.trace_id,
+            "signal_id": trade.signal_id,
+            "mfe_usdt": trade.mfe_usdt,
+            "mae_usdt": trade.mae_usdt,
+            "direction_gross_pnl_usdt": trade.direction_gross_pnl_usdt,
+            "direction_realized": trade.direction_realized,
         })
 
     async def _update_equity_curve(self):
@@ -1392,6 +1374,16 @@ class TradeJournal:
         else:
             return (snapshot.avg_cost - snapshot.mark_price) * snapshot.quantity
 
+    def _update_position_mark(self, snapshot: PositionSnapshot, mark_price: float) -> None:
+        """更新标记价及逐仓 MFE/MAE（MAE 以正数表示不利偏移）。"""
+        price = float(mark_price)
+        if not np.isfinite(price) or price <= 0:
+            return
+        snapshot.mark_price = price
+        snapshot.unrealized_pnl = self._calculate_unrealized_pnl(snapshot)
+        snapshot.mfe_usdt = max(snapshot.mfe_usdt, snapshot.unrealized_pnl, 0.0)
+        snapshot.mae_usdt = max(snapshot.mae_usdt, -snapshot.unrealized_pnl, 0.0)
+
     async def _mark_price_update_loop(self):
         while True:
             try:
@@ -1399,8 +1391,7 @@ class TradeJournal:
                     for symbol, snapshot in list(self._open_positions.items()):
                         ticker = await asyncio.to_thread(self._okx_client.get_ticker, symbol)
                         if ticker:
-                            snapshot.mark_price = float(ticker["last"])
-                            snapshot.unrealized_pnl = self._calculate_unrealized_pnl(snapshot)
+                            self._update_position_mark(snapshot, ticker["last"])
             except Exception as e:
                 logger.error(f"Error updating mark prices: {e}")
 

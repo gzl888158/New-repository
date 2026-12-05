@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from loguru import logger
 import math
 import statistics
+from decision.calibration_metadata import calibrate_with_metadata as _calibrate_with_metadata
 
 
 class ConfidenceCalibrator:
@@ -18,7 +19,7 @@ class ConfidenceCalibrator:
         self._calibration_data: List[Dict[str, Any]] = []
         self._calibration_map: Dict[float, float] = {}
         self._is_calibrated = False
-        self._min_samples = 50
+        self._min_samples = max(2, int((config or {}).get("confidence_calibrator", {}).get("min_samples", 50)))
         self._decay_factor = 0.95
         self._max_calibration_samples = (config or {}).get("confidence_calibrator", {}).get("max_samples", 2000)
 
@@ -50,7 +51,6 @@ class ConfidenceCalibrator:
         if len(self._calibration_data) > self._max_calibration_samples:
             del self._calibration_data[:-self._max_calibration_samples]
 
-        # Track Brier score for calibration quality monitoring
         brier = (predicted_confidence - sample["actual"]) ** 2
         self._brier_scores.append(brier)
 
@@ -150,6 +150,10 @@ class ConfidenceCalibrator:
 
         return self._bucket_calibrate(confidence)
 
+    def calibrate_with_metadata(self, confidence: float, use_platt: Optional[bool] = None,
+                                use_isotonic: bool = False) -> Dict[str, Any]:
+        return _calibrate_with_metadata(self, confidence, use_platt, use_isotonic)
+
     def _bucket_calibrate(self, confidence: float) -> Tuple[float, float]:
         """Original bucket-based calibration logic."""
         if not self._is_calibrated or not self._calibration_map:
@@ -186,10 +190,6 @@ class ConfidenceCalibrator:
 
     def calibrate_batch(self, confidences: List[float], use_platt: Optional[bool] = None) -> List[Tuple[float, float]]:
         return [self.calibrate(c, use_platt=use_platt) for c in confidences]
-
-    # ------------------------------------------------------------------
-    # Brier Score – calibration quality metric
-    # ------------------------------------------------------------------
 
     def get_brier_score(self) -> float:
         """Return mean Brier score over tracked samples (lower = better calibration)."""

@@ -11,6 +11,7 @@ import time
 from decision.intelligent_decision_engine import DecisionUrgency, MetaDecisionVerdict
 from kernel.unified_layer import Event, EventType
 from kernel.event_id import EventIDGenerator
+from services.agi_signal_processor_bridge import build_agi_context, finalize_agi_context
 from services.regime_gate import (
     GateAuthorization,
     HIGH_RISK_REGIMES,
@@ -21,7 +22,6 @@ from services.signal_opening_block import reject_opening_block  # #467
 from services.signal_sizing_gate import apply_signal_sizing
 from utils.helpers import safe_float, safe_finite, safe_div
 from utils.margin_floor import min_margin_after_floor  # #378
-
 
 class SignalProcessor:
     def __init__(self, config: Dict[str, Any], global_risk, strategy_risk,
@@ -932,7 +932,7 @@ class SignalProcessor:
             logger.info(f"Signal deduplicated (signal_id={signal_id}): {symbol} {strategy_name} {direction}")
             self._push_dead_letter(signal_dict, "duplicate_signal")
             return
-
+        if not build_agi_context(self, signal_dict, strategy_name): return
         if not self._check_high_value_symbol(symbol, signal_dict.get("signal_type", "")):
             self._push_dead_letter(signal_dict, "high_value_symbol_low_equity")
             return
@@ -1245,10 +1245,9 @@ class SignalProcessor:
         _pipe_ctx.begin_stage("sizing")
         adjusted_signal = self._apply_dynamic_sizing(signal_dict)
         adjusted_signal["signal_quality"] = quality_breakdown
+        if not finalize_agi_context(self, adjusted_signal): return
         _pipe_ctx.end_stage("sizing")
-
         _pipe_ctx.begin_stage("execution")
-
         # 决策层正向溯源：决策通过全部校验（验证+校准+智能决策），最终批准准备下单。
         self._publish_decision_event(signal_dict, EventType.DECISION_APPROVED, "approved")
 

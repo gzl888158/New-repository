@@ -159,3 +159,36 @@ def test_brier_score_tracked():
     cal = ConfidenceCalibrator()
     _run(cal.add_sample(0.9, True))   # brier = (0.9-1)^2 = 0.01
     assert cal.get_brier_score() == pytest.approx(0.01)
+
+
+def test_metadata_does_not_fake_probability_before_fitting():
+    cal = ConfidenceCalibrator()
+
+    result = cal.calibrate_with_metadata(0.8)
+
+    assert result["status"] == "insufficient_samples"
+    assert result["probability"] is None
+    assert result["reliability"] == 0.0
+    assert result["sample_count"] == 0
+
+
+def test_metadata_exposes_fitted_probability_and_version():
+    cal = ConfidenceCalibrator()
+    cal._min_samples = 2
+    for i in range(4):
+        _run(cal.add_sample(0.3 + i * 0.1, i % 2 == 0))
+
+    result = cal.calibrate_with_metadata(0.5)
+
+    assert result["status"] == "calibrated"
+    assert 0.0 <= result["probability"] <= 1.0
+    assert result["sample_count"] == 4
+    assert result["version"].startswith("bucket.v1:")
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -0.1, 1.1, None])
+def test_metadata_rejects_invalid_scores(value):
+    result = ConfidenceCalibrator().calibrate_with_metadata(value)
+
+    assert result["status"] == "invalid_input"
+    assert result["probability"] is None

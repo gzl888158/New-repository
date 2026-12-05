@@ -12,6 +12,7 @@ from kernel.direction_unifier import DirectionUnifier
 from kernel.mini_backtester import get_mini_backtester, TradeRecord as MiniTradeRecord
 from kernel.unified_layer import EventType
 from data.sqlite_storage import TradeRecord
+from execution.agi_signal_guard import agi_order_context
 from execution.order_lifecycle_manager import OrderPhase, OrderStatus
 
 
@@ -565,8 +566,7 @@ class OrderTrackingMixin:
                                         "fees": actual_fee,
                                         "signal_type": order_info.get("signal_type", "unknown"),
                                         "exit_reason": order_info.get("exit_reason", sig_type_lower),
-                                        "trace_id": order_info.get("trace_id", ""),
-                                        "confidence": order_info.get("confidence", 0.0),
+                                        **agi_order_context(order_info),
                                     }
                                     await self._trade_journal.record_fill(fill_data)
 
@@ -792,8 +792,7 @@ class OrderTrackingMixin:
                                         "fees": actual_fee,
                                         "signal_type": order_info.get("signal_type", "unknown"),
                                         "exit_reason": order_info.get("exit_reason", ""),
-                                        "trace_id": order_info.get("trace_id", ""),
-                                        "confidence": order_info.get("confidence", 0.0),
+                                        **agi_order_context(order_info),
                                     }
                                     await self._trade_journal.record_fill(fill_data)
 

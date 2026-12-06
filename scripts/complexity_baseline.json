@@ -1,14 +1,14 @@
 {
   "version": 1,
-  "generated_at": "2026-12-06T12:05:00",
+  "generated_at": "2026-12-06T12:20:00",
   "func_soft_limit": 150,
   "file_count": 548,
-  "total_loc": 262967,
+  "total_loc": 262972,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
     "analysis/ab_testing.py": 657,
-    "analysis/contribution_analyzer.py": 1755,
+    "analysis/contribution_analyzer.py": 1760,
     "analysis/copy_position_metrics.py": 184,
     "analysis/data_analysis_engine.py": 633,
     "analysis/experiment_tracker.py": 53,

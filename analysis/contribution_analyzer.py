@@ -51,6 +51,10 @@ def _safe_float(value, default=0.0):
 INTEGRITY_FEE_RATIO_MAX = 0.02      # 手续费 / 名义 上限
 INTEGRITY_FEE_MIN_ABS = 0.02        # 绝对额下限：微额交易只受比例噪声影响，不比绝对值
 INTEGRITY_IMPLIED_QTY_FACTOR = 10.0  # 隐含成交币数 / 记录数量 上限
+INTEGRITY_IMPLIED_FEE_RATIO_MIN = 0.005  # 隐含判据要求手续费本身也异常（>0.5% 名义）：
+# 部分平仓把多刀盈亏累加进记录、filled_price 只留最后一刀，会让隐含数量天然偏大；
+# 只有费用也异常（吸收必然带来别人的手续费）时才判定污染，避免误杀 tp_tp2 等正常累计。
+# 30 天回放：该门槛把仅凭隐含量的 21 条误报压到 10 条，5 条费用异常（含两笔 ETH 5.06%/7.55%）全保留。
 
 
 def pnl_integrity_violation(trade: Dict[str, Any]) -> Optional[str]:
@@ -66,9 +70,10 @@ def pnl_integrity_violation(trade: Dict[str, Any]) -> Optional[str]:
     if qty <= 0 or fill <= 0:
         return None
     notional = abs(fill * qty)
-    if notional > 0 and fee >= INTEGRITY_FEE_MIN_ABS and fee / notional > INTEGRITY_FEE_RATIO_MAX:
+    fee_ratio = fee / notional if notional > 0 else 0.0
+    if fee >= INTEGRITY_FEE_MIN_ABS and fee_ratio > INTEGRITY_FEE_RATIO_MAX:
         return "fee_to_notional"
-    if entry > 0 and abs(fill - entry) > 1e-9:
+    if entry > 0 and abs(fill - entry) > 1e-9 and fee_ratio > INTEGRITY_IMPLIED_FEE_RATIO_MIN:
         implied_qty = abs(pnl + fee) / abs(fill - entry)
         if implied_qty > qty * INTEGRITY_IMPLIED_QTY_FACTOR:
             return "implied_quantity"

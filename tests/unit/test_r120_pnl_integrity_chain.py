@@ -165,11 +165,27 @@ def test_integrity_predicate_flags_both_real_cases():
     assert pnl_integrity_violation({"pnl": 5.0, "fees": 0.5}) is None
 
 
-def test_implicit_quantity_rule_catches_absorptions_without_fee_signal():
-    """费用信号缺失时，按盈亏反推的成交币数 > 记录数量 10 倍仍可识别污染。"""
-    rec = {"pnl": 5.0, "fees": 0.0001, "quantity": 0.01, "price": 1000.0,
-           "filled_price": 1001.0, "status": "closed"}
-    assert pnl_integrity_violation(rec) == "implied_quantity"
+def test_implicit_quantity_rule_requires_anomalous_fee_ratio():
+    """隐含量超 10 倍只是必要条件：吸收必带别人的手续费，费用正常时可能是多刀累计。"""
+    absorbed = {"pnl": 5.0, "fees": 0.06, "quantity": 0.01, "price": 1000.0,
+                "filled_price": 1001.0, "status": "closed"}
+    assert pnl_integrity_violation(absorbed) == "implied_quantity"
+
+    accumulated = {"pnl": 0.0058, "fees": 0.0101, "quantity": 17.2, "price": 0.69765,
+                   "filled_price": 0.6977, "status": "closed"}
+    assert pnl_integrity_violation(accumulated) is None
+
+
+def test_partial_close_accumulation_is_not_excluded():
+    """tp_tp2 现场（4115650332284661761）：多刀累计 pnl、fee/名义 0.08%，隐含量 18× 但干净。"""
+    rec = _trade("tp-accumulated", 0.0058, 0.0101, 0.69765, 0.6977, 17.2,
+                 strategy="scalping")
+    snapshot = _analyzer([rec]).analyze(window="24h", include_trend=False,
+                                        include_lifecycle=False, include_health=False)
+    scalping = snapshot.strategies["scalping"]
+    assert scalping.total_trades == 1
+    assert scalping.integrity_excluded_trades == 0
+    assert scalping.total_pnl == pytest.approx(0.0058)
 
 
 def test_contribution_excludes_contaminated_records_but_surfaces_them():

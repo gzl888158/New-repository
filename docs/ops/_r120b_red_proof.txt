@@ -1,0 +1,42 @@
+# r120b 红证（#508 收益口径收尾：时间线／健康摘要／归因顶层同尺）
+
+## 改前代码（worktree `_r120bred` = HEAD baba8e8，复制最终测试文件）
+
+命令：cd ../_r120bred && python -X utf8 -m pytest tests/unit/test_r120_pnl_integrity_chain.py -q -k "top_level_exclusion_totals or health_summary_surfaces or timeline_applies"
+
+结果：3 failed, 13 deselected
+
+- test_attribution_exposes_top_level_exclusion_totals → KeyError: 'excluded_trades'
+  （_attribute_pnl 顶层只有逐策略明细，无合计字段）
+- test_health_summary_surfaces_integrity_totals → KeyError: 'integrity_excluded_trades'
+  （健康摘要不透出排除量，逐策略与顶层都缺）
+- test_timeline_applies_integrity_filter_and_keeps_excluded_only_hours → KeyError: 'excluded_trades'
+  （时间线是分析器内最后一处裸 PnL 聚合：污染记录直接 sum 进 strategies/total_pnl）
+
+## 修复后（77ce73f）
+
+- 工作树 test_r120_pnl_integrity_chain.py：16 passed（13＋3 新）
+- test_r74_census_predicate_gate_309.py：37 passed；test_complexity_freeze.py：13 passed
+- 消费面四文件（contribution_analyzer_fixes／quant_agi_orchestrator／r120／r97 off-loop）：723 passed
+- pnl projection 套件：80 passed
+- 干净 worktree `_r120bverify`（77ce73f）：complexity-freeze PASS 文件=548 LOC=262992
+  （基线 262992）；r120＋test_309 53 passed
+- 全量分桶回归（22 桶 8353 items，+3＝新用例）：
+  `docs/ops/_regression_20261206_133237_chunked_final.txt`（77ce73f）
+  8352P/1F＝唯一 #498（qbot/live_runner.py 第二写点，P2 未签），marker CLEAN
+  （起点 13:32:37 commit=77ce73f）
+
+## LOC 说明（scoped baseline 补丁，未执行 --update）
+
+- +20 LOC：analysis/contribution_analyzer.py 1760→1774（时间线过滤＋小时排除量、
+  健康摘要透出）；_pnl_attribution.py 663→669（顶层合计，_attribute_pnl 184→190）
+- 纯「口径可观察性」，无新增业务逻辑
+- 工作树 baseline 263387→263407（含 r118 合并值）；HEAD blob 262972→262992
+  （git show HEAD + JSON 增量 + hash-object + update-index --cacheinfo）；
+  r118 WIP 的 baseline 部分未入库
+
+## 只读回放（30 天，当前判据）
+
+- timeline 173 行；排除 14 条（pnl 3.9809），两笔 ETH 污染在内
+  （2026-12-05T22:00 +5.0938 / 2026-12-06T10:00 +4.5499）；干净 PnL 13.1432
+- health summary（7d）：排除 4 条 pnl 9.8781；7d 干净 pnl −16.1563

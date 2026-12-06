@@ -54,3 +54,23 @@
 - `docs/ops/_regression_20261206_120139_chunked_final.txt`
 - `docs/ops/_regression_20261206_122319_chunked_final.txt`
 - `docs/ops/_regression_20261206_124517_chunked_final.txt`
+
+---
+
+## 六、r120b #508 收益口径收尾：时间线／健康摘要／归因顶层同尺（已提交 77ce73f，未装载）
+
+- 运营者指令「完善」。把 r120 的完整性判据补齐到分析器内仅剩的裸聚合与两处消费面透出。
+- ① `get_contribution_timeline`：原先直接查库后 `sum(pnl)`。改为与 `analyze()` 同尺——`_filter_bill_contaminated` 过滤并告警；干净记录按小时聚合 `strategies`／`total_pnl`；污染记录按小时累计 `excluded_trades`／`excluded_pnl`；输出小时集合＝两者并集，排除-only 的小时保留条目（图上看得到污染位置，不静默改数）。消费者 `/api/contribution/timeline` 为 jsonify 透传，新增字段向后兼容。
+- ② `get_health_summary`：逐策略与顶层透出 `integrity_excluded_trades／integrity_excluded_pnl`。
+- ③ `_attribute_pnl`：顶层 `excluded_trades／excluded_pnl` 合计（contribution 不可用时契约补 0）。
+- 红证：worktree `_r120bred`（baba8e8）新用例 3 failed——attribution 顶层 `KeyError: 'excluded_trades'`、health `KeyError: 'integrity_excluded_trades'`、timeline `KeyError: 'excluded_trades'`。详见 `docs/ops/_r120b_red_proof.txt`。
+- 绿证：工作树 test_r120 16 passed（13＋3）；test_309 37；complexity 13；消费面 723＋pnl_projection 80 passed；干净 worktree `_r120bverify`（77ce73f）complexity-freeze PASS（548 文件／LOC 262992＝基线）。
+- 回归：`docs/ops/_regression_20261206_133237_chunked_final.txt`（77ce73f，22 桶 8353 items）**8352P/1F＝唯一 #498**（qbot/live_runner.py 第二写点，P2 未签），marker CLEAN。
+- LOC：+20（1774／669，`_attribute_pnl` 184→190），纯口径可观察性；scoped 手工补基线双端（工作树 263407 含 r118 合并值；HEAD blob 262992），未执行 `--update`，r118 WIP 未碰。
+- 只读回放（30 天）：timeline 173 行、排除 14 条 pnl 3.9809（两笔 ETH 在内：12-05T22:00 +5.0938／12-06T10:00 +4.5499）、干净 PnL 13.1432；health 7d 排除 4 条 9.8781、7d 干净 pnl −16.1563。
+- 盘上：代码 HEAD=77ce73f，运行引擎仍 284ba83／pid 29472（**r120／r120b 未装载，装载须运营者另签**）。阈值／资金／委托未动。
+
+## r120b 证据
+
+- `docs/ops/_r120b_red_proof.txt`
+- `docs/ops/_regression_20261206_133237_chunked_final.txt`

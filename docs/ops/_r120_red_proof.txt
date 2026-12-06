@@ -1,0 +1,45 @@
+# r120 红证（#508 AGI 智能收益口径＋开单→结单链路）
+
+## 改前代码（worktree `_r120red` = HEAD fb5dd7e）跑新测试/探针
+
+探针 `_red_probe.py`（只读 Mock，不触实盘）：
+
+    [RED-1] executor ghost backfill: exit_reason=recovered_close pnl=5.0937912 fees=0.4702888 (expect leak +5.09)
+    [RED-2] reconciler never-filled: checked=1 corrected=1 failed=0 update_called=True (expect absorbed)
+    [RED-3] _merge_close_totals missing on HEAD -> terminal close overwrites partial totals
+
+- RED-1 执行器幽灵回填把跟单整仓平仓账单（17.72 张）塞进 0.007 ETH 记录：pnl/fees 与
+  data/trading.db 污染行 4159973918172229633 完全一致（两笔合计虚增 +9.64 USDT）。
+- RED-2 对账器把 cancelled 记录当可回填（账单 12 分钟前落在窗内）：corrected=1、
+  update_trade_in_shard 被调用。
+- RED-3 HEAD 无 _merge_close_totals：全平结单只写最后一刀，部分平仓累计丢失。
+
+命令：cd ../_r120red && python -m pytest tests/unit/test_pnl_bill_size_cap.py -q --no-header -p no:cacheprovider
+结果：2 failed, 13 passed（RED-4）
+- test_oversized_single_bill_is_rejected_as_foreign（旧语义整笔认领 50 张 >> target 10）
+- test_oversized_bill_is_skipped_while_legit_neighbor_is_taken（assert idxs == [1] 实得 [0]）
+
+## 零收益口径红证（worktree `_r120red2` = 4b162f7，复制最终测试文件）
+
+命令：python -m pytest tests/unit/test_r120_pnl_integrity_chain.py::test_zero_pnl_record_is_not_flagged_by_implied_rule -x -q
+结果：1 failed
+- AssertionError: assert 'implied_quantity' is None
+  现场 ARB-USDT spot orphaned_cleanup 4143096527328096257：pnl=0、fees=0.0886、
+  |filled−entry|=0.00001 ⇒ implied 8860 仅由噪声价差放大（RED-5）。
+
+## 修复后（最终树 59aaad4）
+
+- 工作树 tests/unit/test_r120_pnl_integrity_chain.py：13 passed
+- tests/unit/test_r74_census_predicate_gate_309.py：37 passed
+- 干净 worktree `_r120verify2`（59aaad4）：complexity-freeze PASS 文件=548 LOC=262972
+  （基线 262972）；r120＋size-cap 28 passed
+- 全量分桶回归（22 桶）：
+  - docs/ops/_regression_20261206_120139_chunked_final.txt（4b162f7）8348P/1F（唯一 #498）marker CLEAN
+  - docs/ops/_regression_20261206_122319_chunked_final.txt（59aaad4）8348P/2F（#498＋#509 环境 flake）marker CLEAN
+  - docs/ops/_regression_20261206_124517_chunked_final.txt（59aaad4 终跑）8349P/1F（唯一 #498）marker CLEAN
+
+## 只读回放（30 天，当前判据）
+
+- closed 391；排除 14 条（fee_to_notional 4＋implied_quantity 10），pnl 合计 3.9808
+- 两笔 ETH 污染在内（4159973918172229633 +5.0938 / 4161467142506262531 +4.5499）
+- 零 pnl 清理单不再标记（收紧前 15 → 14）

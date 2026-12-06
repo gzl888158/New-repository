@@ -30,3 +30,27 @@
 
 - `docs/ops/_r119_load_observation.md`
 - `docs/ops/_r119_observe_20261206.tsv`
+
+---
+
+## 五、r120 #508 AGI 智能收益口径＋开单→结单链路深化（已提交 59aaad4，未装载）
+
+- 运营者指令「深化AGI智能收益计算，开单结单链路」。三个提交：5a09e69（主修复）／4b162f7（隐含量判据补费用前提）／59aaad4（零收益记录不参与隐含量判定）。
+- ① 账单归属上限（kernel/pnl_bill_matching.py）：`_take_to_size` 由「至少吞一张」改为 `limit=target_sz×3.0+0.05 张`，超限账单跳过；全跳过返回 `bill_size_mismatch`（target=None 仍 fail-open）。执行器幽灵回填与对账器共用一把尺。实锤污染：两笔 `recovered_close` 吞跟单整仓平仓账单（253×／151×）——4159973918172229633（0.007 ETH → pnl 5.0938／fees 0.4703）与 4161467142506262531（0.005 ETH → 4.5499／0.5161），合计虚增 +9.64 USDT；真实方向应约 −0.26／+0.03。
+- ② 结单累计（execution/order_executor/_order_tracking.py）：部分平仓把 pnl／fees／slippage／spread 累计进 open 记录并减 quantity；全平经 `_merge_close_totals` 合并累计值，pnl_percent 用整仓 margin 作分母（缺 open 记录退化为最后一刀语义）。
+- ③ AGI 收益口径（analysis/contribution_analyzer.py）：`pnl_integrity_violation` 两条硬判据——fee/名义>2%（且 fee≥0.02）或（pnl≠0 且 fee/名义>0.5% 且 implied_qty=|pnl+fee|/|fill−entry|>qty×10）；排除量单列 integrity_excluded_trades／integrity_excluded_pnl，snapshot（_serialization.py）与 attribution（_pnl_attribution.py）透出 excluded 字段，7d／30d 趋势窗口同尺过滤；不静默改历史数据。对账器（risk/pnl_reconciler.py）整单跳过 cancelled／failed／superseded_sync_placeholder。
+- 红证：worktree `_r120red`（fb5dd7e）5 组——RED-1 精确复刻污染 pnl=5.0937912／fees=0.4702888；RED-2 cancelled 被回填 corrected=1／update_called=True；RED-3 `_merge_close_totals` 缺失；RED-4 size-cap 旧语义 2F（超大整笔认领、邻居期望 1 实得 0）；RED-5（worktree `_r120red2` @4b162f7）零收益清理单被 implied 误标（assert 'implied_quantity' is None）。详见 `docs/ops/_r120_red_proof.txt`。
+- 绿证：工作树 test_r120 13 passed、test_309 37 passed；committed tree 59aaad4 在干净 worktree `_r120verify2` 验收 complexity-freeze PASS（548 文件／LOC 262972＝基线 262972）＋ r120＋size-cap 28 passed。
+- 回归：`docs/ops/_regression_20261206_120139_chunked_final.txt`（4b162f7）8348P/1F（唯一 #498）marker CLEAN；`docs/ops/_regression_20261206_122319_chunked_final.txt`（59aaad4）8348P/2F＝#498＋#509（环境 flake，test_338 撞实盘每 10 分钟 clock_skew 写者，单跑 2/2 绿）；终跑 `docs/ops/_regression_20261206_124517_chunked_final.txt`（59aaad4）**8349P/1F（唯一 #498）marker CLEAN**，22 桶。
+- 只读回放（30 天，当前判据）：closed 391；排除 14 条（fee_to_notional 4＋implied_quantity 10），pnl 合计 3.9808，两笔 ETH 污染在内；零 pnl 清理单不再标记（收紧前 15 → 14）。
+- 历史污染 2 笔 +9.64 的 data/trading.db 数据手术须签字，本次未做；引擎侧口径已修正，历史行保持原样（排除量单列，不静默改数据）。
+- 新登记 **#509（P3，未修）**：`test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir` 与实盘每 10 分钟 `scheduler.clock_skew_refresh` 写 `data/clock_skew_status.json` 的前后对比竞态（12:35:09 现场 pid 29472）；#398 同根。修它要动 tests/conftest.py 或改判据，须另轮。
+- 现场环境观察（未动进程）：`logs/stack_supervisor.log` 每 ~15–30 分钟拉起新 watchdog 链（11:17／11:32／11:47／12:02；venv watchdog 16324→system 28784；12:02 尝试起 main PID 2688）；单实例互斥应挡第二引擎，活引擎仍 29472，未观测第二引擎成交。须运营者核实调度器重复注册。
+- 盘上：代码 HEAD=59aaad4，运行引擎仍 284ba83／pid 29472（**未装载**，装载须运营者另签）。阈值／资金／委托未动；r118 WIP（config.yaml＋9 文件＋baseline 合并值）未碰（baseline 以 scoped 手工补丁入库 262972）。
+
+## r120 证据
+
+- `docs/ops/_r120_red_proof.txt`
+- `docs/ops/_regression_20261206_120139_chunked_final.txt`
+- `docs/ops/_regression_20261206_122319_chunked_final.txt`
+- `docs/ops/_regression_20261206_124517_chunked_final.txt`

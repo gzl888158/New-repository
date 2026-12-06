@@ -30,6 +30,25 @@ function Test-Listening([int]$port) {
 $procs = Get-StackProcs
 $wd = @($procs | Where-Object { $_.CommandLine -like "*watchdog.py*" })
 if ($wd.Count -eq 0) {
+    # #512: start.py launches the watchdog with a relative script path ("watchdog.py")
+    # and cwd=repo root, so its CommandLine has no project path and the filter above
+    # misses it. Every 5 minutes this script then started another watchdog; the
+    # duplicate main.py cannot get the named mutex and dies after ~35s, forever.
+    # Fallback: when THIS project's heartbeat is fresh (<=120s), accept any live
+    # watchdog.py process as ours. When the heartbeat is stale (stack really down)
+    # the fallback stays off, so "missing -> start" semantics are unchanged.
+    $hbFile = Join-Path $Root "data\heartbeat.json"
+    $hbAgeSec = 99999
+    if (Test-Path $hbFile) { $hbAgeSec = ((Get-Date) - (Get-Item $hbFile).LastWriteTime).TotalSeconds }
+    if ($hbAgeSec -le 120) {
+        $allPy = Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue
+        $wd = @($allPy | Where-Object { $_.CommandLine -and $_.CommandLine -match "watchdog\.py" })
+        if ($wd.Count -gt 0) {
+            Write-SupLog ("watchdog matched via relative-path fallback pid={0}" -f ($wd[0].ProcessId))
+        }
+    }
+}
+if ($wd.Count -eq 0) {
     Start-Process -FilePath $Py -ArgumentList "watchdog.py" -WorkingDirectory $Root -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $LogDir "sv_watchdog_out.log") `
         -RedirectStandardError (Join-Path $LogDir "sv_watchdog_err.log")

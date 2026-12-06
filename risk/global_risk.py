@@ -116,6 +116,19 @@ class GlobalRiskControl:
         self._last_known_upl = 0.0
         self._transfer_detect_threshold = float(config.get("risk", {}).get("transfer_detect_pct", 0.05))
         self._external_flow_reanchor = PeriodBaselineReanchor(self._transfer_detect_threshold)
+        # r122：启动划转回放宽限——持久化峰值可能在引擎停机期间被提现"抬高"，
+        # 在首次划转轮询（回放停机期流水）完成前，高回撤类处置暂缓（上限 boot_grace_seconds）。
+        # 12-06 事故：22:37 提现 298.95，23:02 重启后 15.98% 假回撤触发 TIER2 强平。
+        _ef_gr_cfg = config.get("risk", {}).get("external_flow", {}) or {}
+        try:
+            _grace_s = float(_ef_gr_cfg.get("boot_grace_seconds", 90.0) or 0.0)
+        except (TypeError, ValueError):
+            _grace_s = 90.0
+        self._boot_flow_grace_seconds = max(0.0, _grace_s)
+        self._boot_flow_grace_until = (time.monotonic() + self._boot_flow_grace_seconds
+                                       if self._boot_flow_grace_seconds > 0 else 0.0)
+        self._boot_grace_notice_at = 0.0
+        self._boot_sanity_logged = False
 
         # #497：跟单/框架外成交盈亏隔离。运营者 2026-12-05 指令「跟单浮亏不算入，
         # 防止反复上锁」——跟单（clOrdId 空串，非引擎下单）的已实现/未实现盈亏
@@ -846,6 +859,37 @@ class GlobalRiskControl:
         except Exception as e:
             logger.debug(f"Failed to export risk status: {e}")
 
+    def _defer_drawdown_actions(self, drawdown: float) -> bool:
+        """r122：启动划转回放未完成时暂缓高回撤处置（只推迟，不改变判定口径）。
+
+        - 仅在回撤 ≥ tier1 时生效（低回撤本就不会触发处置）；
+        - 首次划转轮询（含跨停机流水回放）完成即解除；
+        - 账管不可用/异常时按宽限截止时间兜底（≤ boot_grace_seconds）；
+        - 任何异常一律返回 False（fail-open 到既有执行路径）。
+        """
+        try:
+            grace_until = float(getattr(self, "_boot_flow_grace_until", 0.0) or 0.0)
+            if grace_until <= 0 or time.monotonic() >= grace_until:
+                return False
+            if drawdown < float(getattr(self, "_tier1_threshold", 0.10) or 0.10):
+                return False
+            am = getattr(self, "_account_manager", None)
+            ready = getattr(am, "is_external_flow_baseline_ready", None)
+            if not callable(ready):
+                return False  # 无划转追踪能力（旧/桩账管）不参与暂缓
+            if ready():
+                return False
+            now_ts = time.time()
+            if now_ts - float(getattr(self, "_boot_grace_notice_at", 0.0) or 0.0) >= 30.0:
+                self._boot_grace_notice_at = now_ts
+                logger.warning(
+                    f"[r122] 启动划转回放窗口：回撤 {drawdown:.2%} ≥ tier1，但外部划转"
+                    f"基线未就绪，暂缓回撤类处置（≤{float(getattr(self, '_boot_flow_grace_seconds', 0.0) or 0.0):.0f}s，"
+                    f"回放完成即解除）")
+            return True
+        except Exception:
+            return False
+
     async def _check_account_risk(self):
         if not self._equity_initialized or self._effective_peak <= 0:
             if not self._is_paused:
@@ -1013,6 +1057,18 @@ class GlobalRiskControl:
                         if self._engine_peak_equity > 0 else 0)
         else:
             drawdown = (self._effective_peak - equity) / self._effective_peak if self._effective_peak > 0 else 0
+
+        # r122：回放窗口内暂缓回撤类处置（提现导致的假回撤；回放完成/超时即恢复）
+        if self._defer_drawdown_actions(drawdown):
+            return
+        # r122 启动 sanity：宽限结束后首个 tick 若回撤仍 ≥ tier1，明示按真实回撤处置
+        # （只告警不改峰值——改峰值会掩盖真实亏损，属安全削弱）。
+        if not getattr(self, "_boot_sanity_logged", False):
+            self._boot_sanity_logged = True
+            if drawdown >= self._tier1_threshold:
+                logger.critical(
+                    f"[r122] 启动 sanity：回放宽限结束/回放已完成后回撤仍 {drawdown:.2%} ≥ tier1 "
+                    f"({self._tier1_threshold:.2%})——按真实回撤处置（峰值不自动改写）")
 
         # ============ 阶梯式风控：分级减仓 + 分级恢复 ============
         # 分级恢复阈值：回撤回落时逐步恢复仓位（每次恢复一级）

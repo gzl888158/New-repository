@@ -1072,6 +1072,28 @@ class ConditionalOrderManager:
                                      {"_failed": True, "sCode": "exception", "sMsg": str(e)})
             return None
 
+    def _min_tp_stage_edge_pct(self) -> float:
+        """r122：单档 TP 的最小净边际（占价格比例）= N × 往返 taker 费。
+
+        背景：MFE p50 0.37%，taker 往返 ~0.1% 再叠加滑点 p90 0.17%/侧；
+        距离过近的 TP 档落袋即负期望。N 由 adaptive_tp_sl.min_tp_cost_mult 配置，
+        默认 0=关闭（保持旧行为），生产配置 3.0。
+        """
+        try:
+            cfg = (self.config or {}).get("adaptive_tp_sl", {}) or {}
+            mult = float(cfg.get("min_tp_cost_mult", 0.0) or 0.0)
+            fee = float((self.config or {}).get("execution", {}).get("taker_fee", 0.0005) or 0.0005)
+            return max(0.0, mult * 2.0 * fee)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _tp_stage_edge_ok(self, entry_price: float, tp_price: float) -> bool:
+        """r122：档位距离 < 最小净边际则不发单（费用/滑点会吃掉这类 TP）。"""
+        min_edge = self._min_tp_stage_edge_pct()
+        if min_edge <= 0 or entry_price <= 0:
+            return True
+        return abs(float(tp_price) - float(entry_price)) / float(entry_price) >= min_edge
+
     async def place_staged_take_profit(self, symbol: str, side: str, total_quantity: float,
                                        base_tp_price: float, entry_price: float, leverage: int) -> List[str]:
         """
@@ -1120,6 +1142,14 @@ class ConditionalOrderManager:
                     logger.warning(f"Staged TP {stage_name} price {tp_price:.4f} >= entry {entry_price:.4f}, skipping")
                     continue
 
+                # r122：TP 距离 < N×往返费 → 净期望为负，不挂该档（配置 0=关闭）
+                if not self._tp_stage_edge_ok(entry_price, tp_price):
+                    logger.warning(
+                        f"Staged TP {stage_name} edge "
+                        f"{abs(tp_price - entry_price) / entry_price:.4%} < min "
+                        f"{self._min_tp_stage_edge_pct():.4%} (费用门槛), skipping")
+                    continue
+
                 order_id = await self.place_take_profit(
                     symbol=symbol,
                     side=side,
@@ -1166,6 +1196,16 @@ class ConditionalOrderManager:
             )
         ))
         n = len(ratios)
+        total_lots = int((total_contracts / lot_sz).to_integral_value(rounding=ROUND_DOWN)) if lot_sz > 0 else 0
+
+        # r121: 小资金最小张数优先近档。
+        # 总张数 < 档位数时，40/50/10 会把近档（0.4 档）向下取整为 0 张而被整档跳过，
+        # 剩余量又全部堆到最远档——BTC 0.02 张即 near 被跳过、实际只剩 100%/150% 两档。
+        # 小资金没有分档冗余，先保证最近档能挂出：由近到远每档 1 张，其余档为 0。
+        if 0 < total_lots < n:
+            stage_lots = [lot_sz if i < total_lots else Decimal("0") for i in range(n)]
+            return [float(lots * ct_val) for lots in stage_lots]
+
         allocated = Decimal("0")
         coins = []
         for i, r in enumerate(ratios):

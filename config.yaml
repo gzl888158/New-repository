@@ -363,6 +363,11 @@ risk:
     enabled: true
     poll_interval: 20.0
     retention_days: 8
+  # r122：提现不计入（防止封控）——划转水位落盘跨停机回放 + 净流出按额下移峰值 +
+  # 启动回放上限（回放未完成时高回撤处置暂缓，完成即解除）。
+  external_flow:
+    state_path: data/external_flow_state.json
+    boot_grace_seconds: 90
 sqlite:
   db_path: data/trading.db
 order_persistence:
@@ -665,10 +670,11 @@ strategies:
     breakeven_stop_pct: 0.003
     max_stop_loss_pct: 0.03
     take_profit_enabled: true
+    # r122：tp1 2%→1.5%、tp2 4%→3%、最终目标 6%→3%（对齐 MFE p90）
     tp1_ratio: 0.4
-    tp1_pct: 0.02
+    tp1_pct: 0.015
     tp2_ratio: 0.4
-    tp2_pct: 0.04
+    tp2_pct: 0.03
     tp3_ratio: 0.2
     tp3_trailing_pct: 0.02
     time_exit_enabled: true
@@ -680,7 +686,8 @@ strategies:
     vol_stop_partial_pct: 0.3
     volatility_lockout_minutes: 30
     stop_loss_pct: 0.02
-    take_profit_pct: 0.06
+    # r122：6%→3%，与 tp2 对齐（MFE p90≈2.5%）
+    take_profit_pct: 0.03
     trailing_stop_pct: 0.04
     min_confirmation_count: 2
     confidence_threshold: 0.35
@@ -741,14 +748,15 @@ strategies:
     ema_slow: 21
     atr_pct_threshold: 0.004
     atr_sl_mult: 2.0
-    atr_tp_mult: 3.5
+    # r122：3.5→2.8，TP 上限 4%→3%（MFE p90≈2.5%，原 4% 目标基本不可达）
+    atr_tp_mult: 2.8
     min_signal_quality: 0.35
     leverage: 5
     max_concurrent_positions: 2
     capital_allocation: 0.1
     max_position_usdt: 15
     max_stop_loss_pct: 0.02
-    take_profit_pct: 0.04
+    take_profit_pct: 0.03
     loop_interval_seconds: 60
   donchian_breakout:
     enabled: true
@@ -757,7 +765,8 @@ strategies:
     # 30 让 trend 更灵敏地捕捉中期趋势反转，避免与 range_bound regime 长期矛盾。
     donchian_period: 30
     atr_sl_multiplier: 3.0
-    atr_tp_multiplier: 8.0
+    # r122：8×ATR→4.5×ATR，原目标在 265 笔里 ≥6% 到达率为 0
+    atr_tp_multiplier: 4.5
     atr_pct_threshold: 0.002
     min_signal_quality: 0.35
     leverage: 5
@@ -1344,11 +1353,13 @@ trailing_take_profit:
   min_notional_usd: 1.0
 profit_lock:
   enabled: true
-  breakeven_pct: 0.005
+  # r122：0.5%→0.9% 保本、0.4%→0.7% 移动——MFE p50 仅 0.37%，0.5%/0.4% 的
+  # 提前退出网络把大量单在费用前就洗出（profit_lock_partial 18 笔“胜但亏”）。
+  breakeven_pct: 0.009
   breakeven_exit_pct: 0.0
   partial_pct: 0.012
   partial_ratio: 0.5
-  trailing_distance_pct: 0.004
+  trailing_distance_pct: 0.007
   cooldown_seconds: 60
   breakeven_retrace_partial_enabled: true
   breakeven_retrace_partial_ratio: 0.4
@@ -1360,13 +1371,17 @@ profit_lock:
 adaptive_tp_sl:
   enabled: true
   base_sl_pct: 0.035
-  base_tp_pct: 0.06
+  # r122：TP 与真实 MFE 对齐（p90≈2.5%）。base 6%→4.8%、ATR TP 比 3.0→2.4、
+  # cap 30%→15%；原 6%~9% 的 mid/far 档在 265 笔里 ≥6% 到达率为 0。
+  base_tp_pct: 0.048
   atr_sl_multiplier: 1.5
-  atr_tp_ratio: 3.0
+  atr_tp_ratio: 2.4
   min_sl_pct: 0.01
   max_sl_pct: 0.08
   min_tp_pct: 0.01
-  max_tp_pct: 0.3
+  max_tp_pct: 0.15
+  # r122：单档 TP 距离 < 3×taker 往返费（≈0.3%）不发单（0=关闭）
+  min_tp_cost_mult: 3.0
   breakeven_safety_mult: 1.5
   breakeven_min_buffer: 0.001
   trailing_activation_pct: 0.015

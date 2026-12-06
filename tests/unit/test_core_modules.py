@@ -398,7 +398,11 @@ class TestConditionalOrderManager(unittest.TestCase):
         # Mock OKX client and redis
         self.mock_okx = MagicMock()
         self.mock_redis = MagicMock()
-        self.com = ConditionalOrderManager(self.config, self.mock_okx, self.mock_redis)
+        # 测试隔离：构造器会直接从 data/conditional_orders.json 回载订单；
+        # 实盘运行且持有活动条件单时（真实 SL/TP 持续写入该文件），断言会被污染。
+        # 仅在构造期屏蔽磁盘回载；需要验证回载逻辑的用例自行覆盖 _orders_file。
+        with patch.object(ConditionalOrderManager, "_load_active_orders", return_value=None):
+            self.com = ConditionalOrderManager(self.config, self.mock_okx, self.mock_redis)
 
     def test_20_initialization(self):
         """初始化检查"""

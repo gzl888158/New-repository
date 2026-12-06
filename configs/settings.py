@@ -558,6 +558,10 @@ class RiskConfig(BaseModel):
     # AppConfig(**config).model_dump() 会把 config.yaml 里的块静默丢弃
     # （与 #158 system.data_dir 同族），risk/global_risk.py 端永远读到空。
     external_pnl_exclusion: Optional[Dict[str, Any]] = None
+    # r122（提现不计入）：外部划转（asset/bills 130/131）跨停机回放与启动宽限配置。
+    # 与 #499/#158 同族——RiskConfig 未开 extra="allow"，不显式声明会被
+    # AppConfig(**config).model_dump() 静默丢弃，AccountManager 端 state_path 永远为 None。
+    external_flow: Optional[Dict[str, Any]] = None
 
     @model_validator(mode="after")
     def check_margin_thresholds(self) -> "RiskConfig":

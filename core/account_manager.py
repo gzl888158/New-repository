@@ -83,11 +83,18 @@ class AccountManager:
         self._monitor_task = None
 
         # 账户间划转流水识别（资金账户 ↔ 交易账户），逻辑见 kernel/external_flow.py
-        self._external_flow_tracker = ExternalTransferTracker(okx_client)
+        # r122：水位落盘路径（跨停机回放提现/入金）；配置缺失时不做持久化（旧行为）。
+        _ef_cfg = (config.get("risk", {}) or {}).get("external_flow", {}) or {}
+        self._external_flow_tracker = ExternalTransferTracker(
+            okx_client, state_path=_ef_cfg.get("state_path") or None)
 
     def consume_external_flow_delta(self) -> float:
         """取走并清零待消费的划转权益增量（供 GlobalRisk 平移日/时/周起始权益）。"""
         return self._external_flow_tracker.consume_risk_delta()
+
+    def is_external_flow_baseline_ready(self) -> bool:
+        """r122：首次轮询（含跨停机流水回放）是否完成，供风控启动宽限解除。"""
+        return self._external_flow_tracker.baseline_ready
 
     def get_account_info(self) -> Optional[Dict[str, Any]]:
         """获取账户信息（供 signal_processor 等调用）"""

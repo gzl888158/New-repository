@@ -74,3 +74,12 @@
 
 - `docs/ops/_r120b_red_proof.txt`
 - `docs/ops/_regression_20261206_133237_chunked_final.txt`
+
+---
+
+## 七、运营者指令「停止交易系统」（18:35，已执行）
+
+- `python stop.py`：在途单普查 0 笔（residue 0，落 `data/stop_inflight.json`）→ 6 个栈进程全部退出（engine pid 29472／watchdog 15116／dashboard 等）→ 无残留 → 8080 已释放。
+- 自动拉起任务已禁用：`OKXQuantStackSupervisor`、`OKXQT_ExternalWatchdog`（均每 5 分钟；18:32 现场还在 `watchdog missing -> started`）。`OKX_DailyCheck`（09:00 只读日报）保留。复查 18:38+ 无栈进程、端口空闲。
+- 停前状态：已处于暂停（10:08:36 起，drawdown 27.71%>25% 紧急熔断，operator:intervention）；引擎持仓 {}、条件单 active/pending/failed 全空；current_equity 573.27、engine_equity 628.71 vs engine_peak 789.67（≈20.4%）。
+- 未触碰外部跟单持仓与委托；未改阈值／资金。恢复：启用上述两任务或 `python start.py`（装载须另签）。

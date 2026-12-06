@@ -10,6 +10,11 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 TIME_BUFFER = timedelta(seconds=60)
+# 单笔账单相对记录张数的过冲上限：sz > target×3 + 0.05 张即视为「别人的整仓平仓」，不得整笔认领。
+# 实盘 2026-12-05/06 两笔 ETH：跟单平仓账单分别是记录张数的 253 倍 / 151 倍，被整笔吸进引擎
+# 账本，虚增已实现 +9.64 USDT（见 r120）。换算失败 target=None 时不设上限，保持旧 fail-open。
+BILL_OVERSHOOT_FACTOR = 3.0
+BILL_OVERSHOOT_ABS = 0.05
 CLOSE_LONG_SUBTYPES = frozenset({5, 100, 104, 112})   # 平多/强减/强平/交割
 CLOSE_SHORT_SUBTYPES = frozenset({6, 101, 105, 113})  # 平空/强减/强平/交割
 # 无 side/posSide 字段时 subType 仍是下单方向：buy(1) 平空、sell(2) 平多。
@@ -96,11 +101,19 @@ def contracts_per_coin(okx_client: Any, symbol: str) -> float:
 
 def _take_to_size(candidates: Sequence[Candidate], indices: List[int],
                   target_sz: float, ref: datetime) -> List[int]:
-    """按离 ref 由近及远累加账单，张数覆盖 target_sz 即停（至少一笔，窗口内全不够则全收）。"""
+    """按离 ref 由近及远累加账单，张数覆盖 target_sz 即停（至少一笔，窗口内全不够则全收）。
+
+    单笔 sz 超过 target×3+0.05 张的账单直接跳过：它是同一标的上的外部整仓（跟单/手动）
+    平仓，整笔认领会把别人的盈亏写进本记录（r120 两笔 ETH 实测 151×/253×）。全部被跳
+    过时返回空列表，调用方按「无法归因」处理，而不是退化为认领任意一笔。
+    """
+    limit = target_sz * BILL_OVERSHOOT_FACTOR + BILL_OVERSHOOT_ABS
     picked: List[int] = []
     total = 0.0
     for idx in sorted(indices, key=lambda i: (abs((candidates[i][2] - ref).total_seconds()),
                                               candidates[i][2])):
+        if candidates[idx][6] > limit:
+            continue
         picked.append(idx)
         total += candidates[idx][6]
         if total >= target_sz:
@@ -115,7 +128,8 @@ def match_bills(candidates: Sequence[Candidate], consumed: set, symbol: str, rec
     """时间窗内匹配同标的、同被平方向且未消费的账单；返回 (索引, 未匹配原因)。
 
     target_sz（张数）给定时只领走自己那部分平仓量：从离 anchor（默认 upper）最近的账单
-    开始累加，达到 target_sz 即停，余下的留给同组下一条记录。不给则窗口内全收。
+    开始累加，达到 target_sz 即停，余下的留给同组下一条记录；单笔远超 target_sz 的账单
+    视为外部整仓平仓而跳过（超限时返回 bill_size_mismatch）。不给 target 则窗口内全收。
     """
     matched = []
     opposite = False
@@ -130,7 +144,10 @@ def match_bills(candidates: Sequence[Candidate], consumed: set, symbol: str, rec
         return [], "direction_mismatch" if opposite else "no_bill_in_window"
     if not target_sz or target_sz <= 0:
         return matched, None
-    return _take_to_size(candidates, matched, target_sz, anchor or upper), None
+    picked = _take_to_size(candidates, matched, target_sz, anchor or upper)
+    if not picked:
+        return [], "bill_size_mismatch"
+    return picked, None
 
 
 def build_updates(rec: Dict[str, Any], candidates: Sequence[Candidate],

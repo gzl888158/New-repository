@@ -16,6 +16,30 @@ from execution.agi_signal_guard import agi_order_context
 from execution.order_lifecycle_manager import OrderPhase, OrderStatus
 
 
+def _merge_close_totals(open_rec, pnl: float, fee: float,
+                        slippage: float, spread: float):
+    """末次全平并入此前部分平仓的累计值，返回 (pnl, fees, slippage, spread, margin)。
+
+    P2-1 的部分平仓把已实现盈亏累加进 open 记录（quantity 递减），但旧的全平分支只写
+    最后一笔——前面各刀的 pnl/fees/滑点全部丢失（r120 结单链缺口）。此处按记录现值累加；
+    open_rec 为空时退化为本次切片值，margin 供 pnl_percent 用整仓保证金作分母。
+    """
+    def _num(value):
+        try:
+            return float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    if not open_rec:
+        return float(pnl), float(fee), float(slippage), float(spread), 0.0
+    return (float(pnl) + _num(open_rec.get("pnl")),
+            float(fee) + _num(open_rec.get("fees")),
+            float(slippage) + _num(open_rec.get("slippage_cost")),
+            float(spread) + _num(open_rec.get("spread_cost")),
+            _num(open_rec.get("margin")))
+
+
+
 class OrderTrackingMixin:
     """Entry price cache, active order tracking loop."""
 
@@ -668,22 +692,28 @@ class OrderTrackingMixin:
                                         )
                                         logger.info(f"Position partially closed: {symbol_order} closed {close_qty:.4f}, remaining {remaining_qty:.4f}, PnL: {pnl:.4f} (accumulated: {accumulated_pnl:.4f})")
                                     else:
+                                        # 全平：并入此前部分平仓的累计值，末次切片不得覆盖（r120）
+                                        final_pnl, final_fees, final_slip, final_spread, rec_margin = (
+                                            _merge_close_totals(open_rec, pnl, actual_fee,
+                                                                _slip_cost, _spread_cost))
+                                        final_percent = (final_pnl / rec_margin * 100
+                                                         if rec_margin > 0 else pnl_percent)
                                         # 全平：更新开仓记录为 closed 状态（保留entry_price在price字段）
                                         self.sqlite_storage.update_trade_record(
                                             open_trade_id,
                                             {
                                                 "filled_price": filled_price,
                                                 "status": "closed",
-                                                "pnl": pnl,
-                                                "pnl_percent": pnl_percent,
-                                                "fees": actual_fee,
+                                                "pnl": final_pnl,
+                                                "pnl_percent": final_percent,
+                                                "fees": final_fees,
                                                 "close_time": datetime.now().isoformat(),
                                                 "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close",
-                                                "slippage_cost": _slip_cost,
-                                                "spread_cost": _spread_cost,
+                                                "slippage_cost": final_slip,
+                                                "spread_cost": final_spread,
                                             }
                                         )
-                                        logger.info(f"Position closed: {symbol_order} entry={entry_price:.4f} exit={filled_price:.4f}, PnL: {pnl:.4f}, fee: {actual_fee:.4f} (updated open record {open_trade_id[:16]}...)")
+                                        logger.info(f"Position closed: {symbol_order} entry={entry_price:.4f} exit={filled_price:.4f}, PnL: {final_pnl:.4f}, fee: {final_fees:.4f} (updated open record {open_trade_id[:16]}...)")
                                     # 通过路径：记录平仓盈亏到五层风控（L4连续亏损降杠杆/暂停跟踪）
                                     if self._risk_gate is not None:
                                         try:

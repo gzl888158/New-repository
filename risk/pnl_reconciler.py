@@ -30,6 +30,9 @@ from kernel.spot_holdings import (
 class PnLReconciler:
     """PnL对账器：数据库 vs OKX实际账单"""
 
+    # 从未成交的终态记录不得用账单回填：窗口内同向账单属于别人（r120 实证 cancelled 43 条/30 天）。
+    _NEVER_FILLED_EXIT_REASONS = frozenset({"cancelled", "failed", "superseded_sync_placeholder"})
+
     def __init__(self, config: Dict[str, Any], okx_client, sqlite_storage):
         self.config = config
         self.okx_client = okx_client
@@ -163,6 +166,16 @@ class PnLReconciler:
         failures: Dict[str, int] = {}
         try:
             records = self.sqlite_storage.get_closed_records_missing_pnl(limit=500)
+            # 从未成交的终态记录不参与回填——它们没有真实平仓，窗口内任何同向账单都不属于它们。
+            skipped_unfilled = [r for r in records
+                                if str(r.get("exit_reason") or "").strip().lower()
+                                in self._NEVER_FILLED_EXIT_REASONS]
+            if skipped_unfilled:
+                records = [r for r in records
+                           if str(r.get("exit_reason") or "").strip().lower()
+                           not in self._NEVER_FILLED_EXIT_REASONS]
+                logger.info(f"Skipped {len(skipped_unfilled)} never-filled records "
+                            f"(cancelled/failed/superseded) from bill backfill")
             logger.info(f"Found {len(records)} closed records with pnl=0/null")
 
             # bills API 仅留 7 天账单，超窗历史无法回填，反复尝试只累积 failed，过滤避免噪音

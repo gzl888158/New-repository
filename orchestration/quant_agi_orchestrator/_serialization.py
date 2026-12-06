@@ -70,6 +70,9 @@ def snapshot_to_dict(snapshot: Any) -> Dict[str, Any]:
             "pnl_per_hour": safe_finite(getattr(c, "pnl_per_hour", 0.0), 0.0),
             "delta_pnl": safe_finite(getattr(c, "delta_pnl", 0.0), 0.0),
             "delta_health": safe_finite(getattr(c, "delta_health", 0.0), 0.0),
+            # r120: 账单吸收污染已被 ContributionAnalyzer 排除出绩效，这里只透出排除量
+            "integrity_excluded_trades": safe_int(getattr(c, "integrity_excluded_trades", 0), 0),
+            "integrity_excluded_pnl": safe_finite(getattr(c, "integrity_excluded_pnl", 0.0), 0.0),
         }
 
     return {

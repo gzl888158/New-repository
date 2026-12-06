@@ -189,6 +189,9 @@ class PnLAttributionMixin:
                     "risk_adjusted_share": risk_adj,
                     "health_score": hs,
                     "lifecycle": str(c.get("lifecycle", "unknown")),
+                    # r120: 该策略被账单吸收污染排除的样本量（pnl 已剔除，不静默混入归因）
+                    "excluded_trades": safe_int(c.get("integrity_excluded_trades"), 0),
+                    "excluded_pnl": safe_float(c.get("integrity_excluded_pnl"), 0.0),
                 }
             dominant = (
                 max(by_strategy, key=lambda k: by_strategy[k]["pnl"])

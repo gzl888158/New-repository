@@ -65,10 +65,29 @@ def test_partial_fills_still_aggregate_up_to_target():
     assert idxs == [0, 1, 2]
 
 
-def test_oversized_single_bill_is_still_taken():
-    """整仓一次性平仓（一笔 50 张 >> target 10 张）：至少领一笔，不能因超额而匹配不到。"""
+def test_oversized_single_bill_is_rejected_as_foreign():
+    """单笔 50 张 >> target 10 张：外部整仓平仓不得整笔认领（r120：实测 151×/253× 吞掉跟单盈亏）。
+
+    旧口径「至少领一笔」是 Task #37 为「记录数量陈旧」留的 fail-open，但它同时把别人的
+    整仓平仓账单吸进本记录（+9.64 USDT 虚增）。现在超限直接判无法归因，交对账兜底。
+    """
     idxs, reason = _match([_cand(0, 50)], target=10.0)
+    assert idxs == []
+    assert reason == "bill_size_mismatch"
+
+
+def test_mild_rounding_overshoot_is_tolerated():
+    """正常成交的取整偏差（10.05 张 vs target 10）仍在容差内，不得误杀。"""
+    idxs, reason = _match([_cand(0, 10.05)], target=10.0)
     assert idxs == [0]
+    assert reason is None
+
+
+def test_oversized_bill_is_skipped_while_legit_neighbor_is_taken():
+    """最近的一笔是外部整仓（50 张），稍远的合法账单（10 张）仍应被认领。"""
+    cands = [_cand(0, 50, pnl=9.9), _cand(5, 10, pnl=1.0)]
+    idxs, reason = _match(cands, target=10.0)
+    assert idxs == [1]
     assert reason is None
 
 

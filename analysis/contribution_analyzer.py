@@ -44,6 +44,37 @@ def _safe_float(value, default=0.0):
     return f
 
 
+# ── 账单吸收污染的完整性判据（r120）──────────────────────────────
+# 正常 taker 手续费 ≈ 名义的 0.05%、maker ≈ 0.02%；被外部/跟单整仓账单整笔吸收时
+# fee/名义 达 5–7.5%（两笔 ETH 实测 5.06%/7.55%），且按盈亏反推的隐含成交币数可达
+# 记录数量的 151–253 倍。命中任一即不进入策略绩效，单独计数上报（排除量必须可观察）。
+INTEGRITY_FEE_RATIO_MAX = 0.02      # 手续费 / 名义 上限
+INTEGRITY_FEE_MIN_ABS = 0.02        # 绝对额下限：微额交易只受比例噪声影响，不比绝对值
+INTEGRITY_IMPLIED_QTY_FACTOR = 10.0  # 隐含成交币数 / 记录数量 上限
+
+
+def pnl_integrity_violation(trade: Dict[str, Any]) -> Optional[str]:
+    """返回该记录被账单吸收污染的判据名；干净或字段不足（无法判定）返回 None。"""
+    try:
+        pnl = _safe_float(trade.get("pnl"))
+        fee = abs(_safe_float(trade.get("fee", trade.get("fees"))))
+        qty = _safe_float(trade.get("quantity"))
+        entry = _safe_float(trade.get("price"))
+        fill = _safe_float(trade.get("filled_price", trade.get("fill_price")))
+    except Exception:
+        return None
+    if qty <= 0 or fill <= 0:
+        return None
+    notional = abs(fill * qty)
+    if notional > 0 and fee >= INTEGRITY_FEE_MIN_ABS and fee / notional > INTEGRITY_FEE_RATIO_MAX:
+        return "fee_to_notional"
+    if entry > 0 and abs(fill - entry) > 1e-9:
+        implied_qty = abs(pnl + fee) / abs(fill - entry)
+        if implied_qty > qty * INTEGRITY_IMPLIED_QTY_FACTOR:
+            return "implied_quantity"
+    return None
+
+
 # ============================================================
 # 数据模型
 # ============================================================
@@ -112,6 +143,9 @@ class StrategyContribution:
     delta_pnl: float = 0.0
     delta_contribution_pct: float = 0.0
     delta_health: float = 0.0
+    # 账单吸收完整性（r120）：被排除出绩效的污染记录，单独上报而非静默改数
+    integrity_excluded_trades: int = 0
+    integrity_excluded_pnl: float = 0.0
 
 
 @dataclass
@@ -227,6 +261,9 @@ class ContributionAnalyzer:
         # 1. 从 SQLite 获取交易数据
         trades = self._get_trades_since(since)
         data_error = self._trade_query_error
+        # 1.5 PnL 完整性过滤（r120）：被外部/跟单整仓账单吸收污染的记录不进入策略绩效
+        trades, integrity_excluded = self._filter_bill_contaminated(trades)
+        self._log_integrity_exclusions(integrity_excluded)
         # 2. 按策略聚合
         strategy_data = self._aggregate_by_strategy(trades)
         # 3. 获取未实现盈亏（从持仓数据）
@@ -284,6 +321,8 @@ class ContributionAnalyzer:
                     data["risk_adjusted_contribution"], 4),
                 sharpe_ratio=round(data["sharpe_ratio"], 4),
                 volatility=round(data.get("volatility", 0), 4),
+                integrity_excluded_trades=integrity_excluded.get(sname, (0, 0.0))[0],
+                integrity_excluded_pnl=round(integrity_excluded.get(sname, (0, 0.0))[1], 4),
             )
             contributions[sname] = contrib
 
@@ -437,6 +476,34 @@ class ContributionAnalyzer:
         if "status" not in rec:
             rec["status"] = "closed"
         return rec
+
+    @staticmethod
+    def _log_integrity_exclusions(excluded: Dict[str, Tuple[int, float]]) -> None:
+        """排除量必须可观察：集中告警一行，避免逐策略刷屏。"""
+        if not excluded:
+            return
+        n = sum(v[0] for v in excluded.values())
+        pnl = sum(v[1] for v in excluded.values())
+        logger.warning(f"Contribution integrity: excluded {n} bill-contaminated "
+                       f"record(s), pnl={pnl:.4f} (not counted in strategy performance)")
+
+    @staticmethod
+    def _filter_bill_contaminated(trades: List[Dict[str, Any]]):
+        """剔除被账单吸收污染的记录；返回 (保留记录, {策略: (排除笔数, 排除pnl)})。
+
+        只按「无法用正常成交解释」的两条硬判据排除（见 pnl_integrity_violation），
+        字段不足时不判定；被排除的 pnl 单独计数上报，不静默改写任何历史记录。
+        """
+        kept: List[Dict[str, Any]] = []
+        excluded: Dict[str, Tuple[int, float]] = {}
+        for tr in trades:
+            if pnl_integrity_violation(tr) is None:
+                kept.append(tr)
+                continue
+            sname = tr.get("strategy_name") or tr.get("strategy") or "unknown"
+            n, pnl_sum = excluded.get(sname, (0, 0.0))
+            excluded[sname] = (n + 1, pnl_sum + _safe_float(tr.get("pnl")))
+        return kept, excluded
 
     @staticmethod
     def _dedup_trades(trades: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -738,8 +805,9 @@ class ContributionAnalyzer:
         window_7d = now - timedelta(days=7)
         window_30d = now - timedelta(days=30)
 
-        trades_7d = self._get_trades_since(window_7d)
-        trades_30d = self._get_trades_since(window_30d)
+        # 趋势窗口与主窗口同尺：先剔除账单吸收污染，避免 7d/30d 比值被同一批假盈亏拉动
+        trades_7d, _ = self._filter_bill_contaminated(self._get_trades_since(window_7d))
+        trades_30d, _ = self._filter_bill_contaminated(self._get_trades_since(window_30d))
 
         data_7d = self._aggregate_by_strategy(trades_7d)
         data_30d = self._aggregate_by_strategy(trades_30d)

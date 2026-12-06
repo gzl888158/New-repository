@@ -1315,6 +1315,9 @@ class ContributionAnalyzer:
                 "stop_loss_pnl": c.stop_loss_pnl,
                 "take_profit_count": c.take_profit_count,
                 "take_profit_pnl": c.take_profit_pnl,
+                # r120b：账单吸收污染排除量（不进绩效，但必须可观察）
+                "integrity_excluded_trades": c.integrity_excluded_trades,
+                "integrity_excluded_pnl": c.integrity_excluded_pnl,
             }
             strategies_health.append(health_entry)
 
@@ -1356,6 +1359,10 @@ class ContributionAnalyzer:
             "efficiency_score": snapshot.efficiency_score,
             "concentration": snapshot.concentration,
             "lifecycle_summary": snapshot.lifecycle_summary,
+            "integrity_excluded_trades": sum(
+                c.integrity_excluded_trades for c in snapshot.strategies.values()),
+            "integrity_excluded_pnl": round(sum(
+                c.integrity_excluded_pnl for c in snapshot.strategies.values()), 4),
             "strategies": strategies_health,
             "alerts": alerts,
             "top_performer": strategies_health[-1] if strategies_health else None,
@@ -1377,32 +1384,39 @@ class ContributionAnalyzer:
     def get_contribution_timeline(self, hours: int = 168) -> List[Dict[str, Any]]:
         """获取贡献度时间线（用于趋势图）
 
-        返回每个小时的各策略 PnL 贡献汇总
+        返回每个小时的各策略 PnL 贡献汇总。与 analyze() 同一完整性口径：
+        账单吸收污染记录不计入策略/总 PnL，按小时单列 excluded_*，不静默改数。
         """
         now = datetime.now()
         since = now - timedelta(hours=hours)
-        trades = self._get_trades_since(since)
+        raw_trades = self._get_trades_since(since)
+        _, integrity_excluded = self._filter_bill_contaminated(raw_trades)
+        self._log_integrity_exclusions(integrity_excluded)
 
-        # 按时段分组
+        # 按时段分组：干净记录进 strategies，污染记录只进 excluded_*
         hourly = defaultdict(lambda: defaultdict(float))
-        for tr in trades:
-            tr = self._normalize_trade_record(tr)
-            if not tr:
-                continue
+        excluded_hourly = defaultdict(lambda: [0, 0.0])
+        for tr in raw_trades:
             ts = self._parse_close_time(tr.get("close_time"))
             if ts is None:
                 continue
-
             hour_key = ts.strftime("%Y-%m-%dT%H:00")
-            sname = tr.get("strategy_name") or tr.get("strategy") or "unknown"
             pnl = _safe_float(tr.get("pnl"))
-            hourly[hour_key][sname] += pnl
+            if pnl_integrity_violation(tr) is None:
+                sname = tr.get("strategy_name") or tr.get("strategy") or "unknown"
+                hourly[hour_key][sname] += pnl
+            else:
+                excluded_hourly[hour_key][0] += 1
+                excluded_hourly[hour_key][1] += pnl
 
-        # 排序输出
+        # 排序输出（排除-only 的小时也保留条目，便于图上看清污染位置）
         timeline = []
-        for hour_key in sorted(hourly.keys()):
-            entry = {"hour": hour_key, "strategies": dict(hourly[hour_key])}
-            entry["total_pnl"] = round(sum(hourly[hour_key].values()), 4)
+        for hour_key in sorted(set(hourly) | set(excluded_hourly)):
+            entry = {"hour": hour_key, "strategies": dict(hourly.get(hour_key, {}))}
+            entry["total_pnl"] = round(sum(entry["strategies"].values()), 4)
+            n_excluded, excluded_pnl = excluded_hourly.get(hour_key, (0, 0.0))
+            entry["excluded_trades"] = n_excluded
+            entry["excluded_pnl"] = round(excluded_pnl, 4)
             timeline.append(entry)
 
         return timeline

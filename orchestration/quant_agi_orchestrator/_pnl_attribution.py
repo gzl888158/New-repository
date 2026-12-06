@@ -158,6 +158,7 @@ class PnLAttributionMixin:
         if not contrib.get("available"):
             return {"available": False, "total_pnl": 0.0, "by_strategy": {},
                     "by_regime": {}, "by_direction": {}, "by_exit_reason": {},
+                    "excluded_trades": 0, "excluded_pnl": 0.0,
                     "attribution_quality": 0.0, "dominant_strategy": None,
                     "worst_strategy": None, "timestamp": datetime.now().isoformat()}
 
@@ -318,6 +319,9 @@ class PnLAttributionMixin:
             degraded_dimensions.append("by_exit_reason")
 
         quality = min(1.0, total_trades / self._projection_min_attribution_trades)
+        # r120b：顶层排除合计（逐策略明细之外再给一个总口径，供快照/告警直接消费）
+        excluded_trades_total = sum(v["excluded_trades"] for v in by_strategy.values())
+        excluded_pnl_total = sum(v["excluded_pnl"] for v in by_strategy.values())
 
         return {
             "available": True,
@@ -326,6 +330,8 @@ class PnLAttributionMixin:
             "by_regime": by_regime,
             "by_direction": by_direction,
             "by_exit_reason": by_exit_reason,
+            "excluded_trades": excluded_trades_total,
+            "excluded_pnl": excluded_pnl_total,
             "attribution_quality": quality,
             "dominant_strategy": dominant,
             "worst_strategy": worst,

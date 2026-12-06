@@ -235,6 +235,55 @@ def test_snapshot_and_attribution_expose_exclusion_counts(tmp_path):
     assert attribution["by_strategy"]["ema_trend"]["pnl"] == pytest.approx(9.9)
 
 
+def test_attribution_exposes_top_level_exclusion_totals(tmp_path):
+    """r120b：顶层合计（不只是逐策略明细），contribution 不可用时契约稳定为 0。"""
+    snapshot = _analyzer([CONTAMINATED_A, CONTAMINATED_B, CLEAN]).analyze(window="24h")
+    orch = QuantAGIOrchestrator(config={"agi_orchestrator": {
+        "state_path": str(tmp_path / "agi_state.json"),
+        "pnl_projection": {"enabled": True, "min_attribution_trades": 20}}})
+    attribution = orch._attribute_pnl({"contribution": snapshot_to_dict(snapshot)})
+    assert attribution["excluded_trades"] == 2
+    assert attribution["excluded_pnl"] == pytest.approx(9.6437)
+
+    unavailable = orch._attribute_pnl({})
+    assert unavailable["available"] is False
+    assert unavailable["excluded_trades"] == 0
+    assert unavailable["excluded_pnl"] == 0.0
+
+
+def test_health_summary_surfaces_integrity_totals():
+    """r120b：健康摘要与 analyze() 同尺，排除量逐策略与顶层都可观察。"""
+    summary = _analyzer([CONTAMINATED_A, CONTAMINATED_B, CLEAN]).get_health_summary()
+    ema = next(s for s in summary["strategies"] if s["strategy"] == "ema_trend")
+    assert ema["total_pnl"] == pytest.approx(9.9)
+    assert ema["integrity_excluded_trades"] == 2
+    assert ema["integrity_excluded_pnl"] == pytest.approx(9.6437)
+    assert summary["integrity_excluded_trades"] == 2
+    assert summary["integrity_excluded_pnl"] == pytest.approx(9.6437)
+
+
+def test_timeline_applies_integrity_filter_and_keeps_excluded_only_hours():
+    """r120b：时间线是分析器内最后一处裸 PnL 聚合——污染记录不得贡献
+    strategies/total_pnl，只能按小时进入 excluded_*；排除-only 的小时也要
+    保留条目（否则图上污染位置直接消失，等于静默改数）。"""
+    contaminated = _trade("excl-only", 3.0, 0.3, 100.0, 130.0, 0.01, close_minutes_ago=55)
+    clean = _trade("clean-2", 9.9, 0.1, 100.0, 110.0, 1.0, close_minutes_ago=120)
+    timeline = _analyzer([contaminated, clean]).get_contribution_timeline(hours=24)
+
+    # 两条记录相隔 65 分钟，必落在两个不同的小时桶
+    assert len(timeline) == 2
+    excluded_rows = [r for r in timeline if r["excluded_trades"] == 1]
+    assert len(excluded_rows) == 1
+    assert excluded_rows[0]["strategies"] == {}
+    assert excluded_rows[0]["total_pnl"] == 0.0
+    assert excluded_rows[0]["excluded_pnl"] == pytest.approx(3.0)
+    clean_rows = [r for r in timeline if r["excluded_trades"] == 0]
+    assert len(clean_rows) == 1
+    assert clean_rows[0]["total_pnl"] == pytest.approx(9.9)
+    assert clean_rows[0]["strategies"]["ema_trend"] == pytest.approx(9.9)
+    assert clean_rows[0]["excluded_pnl"] == 0.0
+
+
 # ═══════════════════════════════════════════════════════════════
 # 4. 对账：从未成交的终态记录不得被账单回填
 # ═══════════════════════════════════════════════════════════════

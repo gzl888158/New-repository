@@ -1,0 +1,31 @@
+# r122 红证（#511 暂停不拦主链开仓）
+
+## 改前代码（worktree = HEAD 718d144）跑新测试
+命令：python -X utf8 -m pytest tests/unit/test_r122_pause_open_gate_511.py -q
+结果：2 failed, 4 passed
+红项：
+- test_paused_open_signal_rejected_before_adjudicator（paused 仍放行开仓：assert True is False）
+- test_running_state_open_signal_passes（主链从不问 can_trade：calls 0 != 1）
+其余 4 项是行为不变量（平仓放行/未注入/异常降级），改前改后都应绿。
+
+## 修复后（主树）
+命令：同上
+结果：6 passed
+
+## 生产现场（为什么必须修）
+- 12-05 22:37:40 `Max drawdown 15.97% exceeded threshold 12.00%` ⇒ `_is_paused=True`
+- 12-05 22:38:55 `Signal allowed: ...`（adjudicator/gate 主链，未问 can_trade）
+- 12-05 22:39:24 实际成交 —— 暂停没有拦住新开仓
+- 代码面：can_trade() 只存在于 `_run_risk_check` 的三条 legacy 降级分支（timeout/exception/未注入）；
+  adjudicator/gate 主路径直接放行。
+
+## 改动
+`services/signal_processor.py::_run_risk_check` 入口：非平仓信号先问 `global_risk.can_trade()`，
+未通过则 `_push_dead_letter(..., "trading_paused:global_risk:<pause_reason>")`
+（funnel/信号统计/SIGNAL_REJECTED 同一出口）。平仓放行；`_global_risk` 未注入保持原行为；
+can_trade() 自身异常记 warning 后降级到既有链（不新增"风控对象坏了就全锁死"的故障面）。
+
+## 复杂度基线
+signal_processor.py 2321 → 2340（+18 行新增注释/守卫，另 +1 行空行归位）= +19；
+`scripts/complexity_baseline.json` 同步 263417 → 263436（scoped 手工补丁，含并行会话
+r118/r121 WIP 已落盘的既有增量；complexity_freeze PASS）。

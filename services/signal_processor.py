@@ -1403,6 +1403,25 @@ class SignalProcessor:
 
         返回 True 表示通过，False 表示已拦截（dead letter 已写入，调用方应 return）。
         """
+        # #511：暂停/未初始化状态必须覆盖主链（adjudicator/gate 通过 ≠ 允许开仓）。
+        # 此前 can_trade() 只存在于三条 legacy 降级分支，主链在暂停期间仍放行开仓
+        # （12-05 22:37:40 暂停后 22:38:55 仍出 Signal allowed 并成交）。平仓放行；
+        # _global_risk 未注入保持原行为；状态查询异常按 fail-open 降级到既有链。
+        if not is_close_sig and self._global_risk is not None:
+            try:
+                _can_open = self._global_risk.can_trade()
+            except Exception as e:
+                _can_open = True
+                logger.warning(
+                    f"#511 global_risk.can_trade() error (degraded to legacy chain): {e}")
+            if not _can_open:
+                _pause_reason = getattr(self._global_risk, "_pause_reason", None) or "state unavailable"
+                logger.warning(
+                    f"Trading paused ({_pause_reason}), open signal rejected: "
+                    f"{signal_dict.get('symbol', '')} {signal_dict.get('strategy_name', '')}")
+                self._push_dead_letter(
+                    signal_dict, f"trading_paused:global_risk:{_pause_reason}")
+                return False
         if self._risk_adjudicator is not None or self._risk_gate is not None:
             try:
                 # P2: 独立风控裁决器优先（traceID 贯穿回写 signal + 裁决事件溯源），未注入回退 RiskGate

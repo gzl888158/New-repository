@@ -83,3 +83,16 @@
 - 自动拉起任务已禁用：`OKXQuantStackSupervisor`、`OKXQT_ExternalWatchdog`（均每 5 分钟；18:32 现场还在 `watchdog missing -> started`）。`OKX_DailyCheck`（09:00 只读日报）保留。复查 18:38+ 无栈进程、端口空闲。
 - 停前状态：已处于暂停（10:08:36 起，drawdown 27.71%>25% 紧急熔断，operator:intervention）；引擎持仓 {}、条件单 active/pending/failed 全空；current_equity 573.27、engine_equity 628.71 vs engine_peak 789.67（≈20.4%）。
 - 未触碰外部跟单持仓与委托；未改阈值／资金。恢复：启用上述两任务或 `python start.py`（装载须另签）。
+
+## 八、21:33–00:49 夜间装载链：r122 #511/#512 随并行重启装载＋观察窗（含 #510 上线、#513 更正、#514 候选）
+
+- 恢复与重启：21:33 恢复交易系统（r117d 盘上）；并行会话随后完成种子修复（12-07 00:0x 手工 peak_repair → 611.364271）与三次 engine-only 受控重启（23:15:37／23:36:25／00:23:23）。23:02:26／23:04:54 两次静默 exit_code=1 查明系并行受控重启，**#513 撤回**。
+- 本轮交付：`a5779c0` #511（`services/signal_processor.py` 暂停门覆盖 adjudicator/gate 主链——`can_trade()` 为假即拒开仓并 dead-letter `trading_paused:global_risk:<reason>`，平仓放行、异常 fail-open）；`6dd6236` #512（`scripts/ops/stack_supervisor.ps1` 无 cmdline 匹配 watchdog 时按任意 `watchdog.py`＋本项目新鲜心跳 ≤120s 判活）。红证 `docs/ops/_r122_pause_open_gate_511_red_proof.txt`（worktree 2F→主树 6P）。
+- 装载正证：`git merge-base --is-ancestor a5779c0 6dd6236`＝true；boot 00:23:23（stub 4276 → worker pid 28508）指纹 commit=6dd6236、digest sha256:76ce7188…、dirty=325、dirty_py 无 `signal_processor.py` ⇒ 该文件盘上装载字节＝HEAD blob；并行 `4b269fb` 随后把 boot 时在盘的 r121/r122 WIP 字节提交入库（提交不改盘上字节）。门禁跑 00:04:51→00:24 的 marker CLEAN **跨 boot** ⇒ 被测树＝boot 树。
+- 门禁与回归：`docs/ops/_regression_20261207_000450_chunked_final.txt` **8376P/1F/0E、guard CLEAN**（唯一红 #498，qbot 第二写点，P2 未签）；并行 00:24:20 跑 `docs/ops/_regression_20261207_0024_chunked_final.txt` 8353P/1F CLEAN、唯一红同为 #498（正交佐证）。作废跑 233720（guard MUTATED，并行 23:57:08 保存 `risk/global_risk.py` 在窗内）。
+- 观察窗 30×30s（00:26:20–00:41:18）：paused 30/30 False；hb pid 恒 28508；engine_equity 611.48116–611.48661（极差 0.0009%）；dd ≤3.8e-5、tier 全 False、kill_switch enabled=False；零真实风险动作（关键词假阳已逐族原文普查剔除）。⚠ #511 行为刺激缺席：窗内无「暂停中开仓信号」⇒ 只证未回归。
+- 交易所快照（00:20 只读）：引擎自 23:00 零成交/零新委托；外部 BTC 0.02 @46549.2（23:48:57–23:49:11 建仓）＋3 条件单在场（SL 45289.4×0.02、TP 48920.2×0.01、TP 47971.8×0.01）；无 okxqt 新单。
+- #510 交叉：并行 `kernel/external_flow.py`（水位落盘 `data/external_flow_state.json`）＋`risk/global_risk.py` boot 宽限（≤90s）同 boot 上线，已随 `4b269fb` 提交；本会话只纳入观察。
+- 新登记 **#514 候选（P3 环境 flake，未修）**：conftest 告警账本 teardown 按 pid 归因＋Windows pid 复用 ⇒ 旧行误判（实证：死 dashboard 23072 的 305 行留 tail-400 窗；23:37 我的 chunk 复用 23072 被判 +72 行）。修法＝归因加时间戳窗。
+- 边界：未改阈值/资金/杠杆；未撤改非 okxqt 委托；未手补保护单；未碰并行 WIP 字节；`data/trading.db` 两笔 +9.64 手术与扩容（A/B/C）均须签字、未做。
+- 证据：`docs/ops/_r122_pause_gate_load_observation.md`、`docs/ops/_r122_pause_gate_window_samples.jsonl`、`docs/ops/_regression_20261207_000450_chunked_final.txt`、`docs/ops/_regression_20261206_233720_chunked_final.txt`、`docs/ops/_regression_20261207_0024_chunked_final.txt`、`docs/ops/_regression_20261206_2334_chunked_final.txt`、`docs/ops/_r122_pause_open_gate_511_red_proof.txt`。

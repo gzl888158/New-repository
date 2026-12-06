@@ -176,6 +176,18 @@ def test_implicit_quantity_rule_requires_anomalous_fee_ratio():
     assert pnl_integrity_violation(accumulated) is None
 
 
+def test_zero_pnl_record_is_not_flagged_by_implied_rule():
+    """0 收益的现货清理单（4143096527328096257）：pnl=0 无「吸收」可言，隐含量会被
+    噪声差价放大（0.00001 的价差 ⇒ implied 8860），宁可不排除，也不凭空排除；
+    手续费本身超 2% 时仍由 fee_to_notional 抓住。"""
+    cleanup = {"pnl": 0.0, "fees": 0.0886, "quantity": 9.0, "price": 0.7300,
+               "filled_price": 0.73001, "status": "closed"}
+    assert pnl_integrity_violation(cleanup) is None
+    egregious = {"pnl": 0.0, "fees": 0.30, "quantity": 9.0, "price": 0.7300,
+                 "filled_price": 0.73001, "status": "closed"}
+    assert pnl_integrity_violation(egregious) == "fee_to_notional"
+
+
 def test_partial_close_accumulation_is_not_excluded():
     """tp_tp2 现场（4115650332284661761）：多刀累计 pnl、fee/名义 0.08%，隐含量 18× 但干净。"""
     rec = _trade("tp-accumulated", 0.0058, 0.0101, 0.69765, 0.6977, 17.2,

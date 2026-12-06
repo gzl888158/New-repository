@@ -73,7 +73,7 @@ def pnl_integrity_violation(trade: Dict[str, Any]) -> Optional[str]:
     fee_ratio = fee / notional if notional > 0 else 0.0
     if fee >= INTEGRITY_FEE_MIN_ABS and fee_ratio > INTEGRITY_FEE_RATIO_MAX:
         return "fee_to_notional"
-    if entry > 0 and abs(fill - entry) > 1e-9 and fee_ratio > INTEGRITY_IMPLIED_FEE_RATIO_MIN:
+    if pnl != 0 and entry > 0 and abs(fill - entry) > 1e-9 and fee_ratio > INTEGRITY_IMPLIED_FEE_RATIO_MIN:
         implied_qty = abs(pnl + fee) / abs(fill - entry)
         if implied_qty > qty * INTEGRITY_IMPLIED_QTY_FACTOR:
             return "implied_quantity"

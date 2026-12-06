@@ -1,0 +1,28 @@
+# chunked full regression _regression_20261206_2334_chunked
+started: 2026-12-06T23:34:43 commit=6dd6236 files=498 chunks=20
+c00: rc=0 dur=45s files=25 summary='====================== 448 passed, 4 warnings in 43.13s ======================='
+c01: rc=0 dur=54s files=25 summary='====================== 553 passed, 34 warnings in 51.46s ======================'
+c02: rc=0 dur=72s files=25 summary='================= 379 passed, 8 warnings in 70.70s (0:01:10) =================='
+c03: rc=0 dur=59s files=25 summary='====================== 889 passed, 3 warnings in 56.52s ======================='
+c04: rc=1 dur=78s files=25 summary='============ 1 failed, 284 passed, 6 warnings in 76.04s (0:01:16) ============='
+c05: rc=0 dur=122s files=25 summary='================ 410 passed, 27 warnings in 119.85s (0:01:59) ================='
+c06: rc=0 dur=55s files=25 summary='====================== 357 passed, 3 warnings in 53.25s ======================='
+c07: rc=0 dur=93s files=25 summary='================= 447 passed, 4 warnings in 91.43s (0:01:31) =================='
+c08: rc=0 dur=132s files=25 summary='================= 379 passed, 3 warnings in 129.84s (0:02:09) ================='
+c09: rc=0 dur=43s files=25 summary='====================== 356 passed, 16 warnings in 40.73s ======================'
+c10: rc=0 dur=41s files=25 summary='====================== 214 passed, 3 warnings in 39.28s ======================='
+c11: rc=1 dur=36s files=25 summary='================= 1 failed, 435 passed, 6 warnings in 34.23s =================='
+c12: rc=0 dur=73s files=25 summary='================= 437 passed, 6 warnings in 70.87s (0:01:10) =================='
+c13: rc=0 dur=98s files=25 summary='================= 419 passed, 8 warnings in 96.26s (0:01:36) =================='
+c14: rc=0 dur=44s files=25 summary='====================== 361 passed, 3 warnings in 41.95s ======================='
+c15: rc=0 dur=70s files=25 summary='================= 272 passed, 4 warnings in 67.91s (0:01:07) =================='
+c16: rc=1 dur=35s files=25 summary='================= 1 failed, 498 passed, 9 warnings in 32.97s =================='
+c17: rc=0 dur=62s files=25 summary='================= 383 passed, 4 warnings in 60.39s (0:01:00) =================='
+c18: rc=1 dur=28s files=24 summary='================= 1 failed, 398 passed, 3 warnings in 26.70s =================='
+c19: rc=0 dur=63s files=24 summary='================= 431 passed, 10 warnings in 61.56s (0:01:01) ================='
+total wall: 1312s | files=498 chunks=20
+mutation-guard check rc=0 (0=clean)
+guard-stdout: [py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-12-06T23:34:43 commit=6dd6236）
+AGGREGATE: passed=8350 failed=4 error=0 skipped=0
+BAD-CHUNKS: [4, 11, 16, 18]
+VERDICT: FAIL

@@ -1,0 +1,28 @@
+chunk 00: rc=0 items~383 142s P=383 F=0 E=0 S=0
+chunk 01: rc=0 items~407 47s P=407 F=0 E=0 S=0
+chunk 02: rc=0 items~383 21s P=383 F=0 E=0 S=0
+chunk 03: rc=0 items~382 70s P=382 F=0 E=0 S=0
+chunk 04: rc=0 items~389 47s P=389 F=0 E=0 S=0
+chunk 05: rc=1 items~380 41s P=379 F=1 E=0 S=0
+chunk 06: rc=0 items~383 42s P=383 F=0 E=0 S=0
+chunk 07: rc=0 items~407 24s P=407 F=0 E=0 S=0
+chunk 08: rc=0 items~425 59s P=425 F=0 E=0 S=0
+chunk 09: rc=0 items~392 31s P=392 F=0 E=0 S=0
+chunk 10: rc=0 items~384 149s P=384 F=0 E=0 S=0
+chunk 11: rc=1 items~398 29s P=398 F=0 E=1 S=0
+chunk 12: rc=0 items~108 12s P=108 F=0 E=0 S=0
+chunk 13: rc=0 items~616 30s P=616 F=0 E=0 S=0
+chunk 14: rc=0 items~380 34s P=380 F=0 E=0 S=0
+chunk 15: rc=1 items~406 35s P=405 F=1 E=0 S=0
+chunk 16: rc=1 items~387 213s P=386 F=1 E=0 S=0
+chunk 17: rc=0 items~390 35s P=390 F=0 E=0 S=0
+chunk 18: rc=0 items~401 27s P=401 F=0 E=0 S=0
+chunk 19: rc=0 items~381 18s P=381 F=0 E=0 S=0
+chunk 20: rc=0 items~396 45s P=396 F=0 E=0 S=0
+chunk 21: rc=0 items~199 61s P=199 F=0 E=0 S=0
+
+mutation-guard check rc=1 (0=clean)
+guard-stdout: 
+AGGREGATE: passed=8374 failed=3 error=1 skipped=0
+BAD-CHUNKS: [5, 11, 15, 16]
+VERDICT: FAIL

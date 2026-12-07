@@ -3,6 +3,10 @@
 同步永续（SWAP）与交割（FUTURES）合约目录、行情和账户持仓。
 保留 `instCategory`（1=加密、3=股票/ETF/指数、4=大宗商品），便于区分加密与 TradFi。
 不加入交易池、不下单、不改风控；缓存与 fail-safe 语义同现货/TradFi 模块。
+
+二期（#r123）在只读面补齐合约特有维度：交割到期分桶（kernel.contracts.contract_expiry
+一把尺）、SWAP 资金费率/年化/下次结算、FUTURES 基差（标记价 vs 指数）/年化、全市场
+标记价与持仓量（OI）。所有新增路径仍受 `_READ_PATHS` 白名单约束（只读）。
 """
 
 from __future__ import annotations
@@ -16,12 +20,18 @@ import time
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
+from kernel.contracts_expiry import EXPIRY_LABELS, contract_expiry
+
 logger = logging.getLogger(__name__)
 
 _READ_PATHS = frozenset({
     "/api/v5/public/instruments",
     "/api/v5/market/tickers",
     "/api/v5/account/positions",
+    "/api/v5/public/funding-rate",
+    "/api/v5/public/mark-price",
+    "/api/v5/public/open-interest",
+    "/api/v5/market/index-tickers",
 })
 
 CONTRACT_TYPES = ("SWAP", "FUTURES")
@@ -48,6 +58,7 @@ def _category(value: Any) -> int:
 def _normalize_instrument(row: Dict[str, Any]) -> Dict[str, Any]:
     inst_type = row.get("instType") or ""
     cat = _category(row.get("instCategory"))
+    expiry = contract_expiry(row.get("expTime"))
     return {
         "inst_id": row.get("instId") or "",
         "inst_type": inst_type,
@@ -68,6 +79,10 @@ def _normalize_instrument(row: Dict[str, Any]) -> Dict[str, Any]:
         "max_lever": _f(row.get("lever")),
         "list_time": row.get("listTime") or "",
         "exp_time": row.get("expTime") or "",
+        "expires_at": expiry["expires_at"],
+        "days_to_expiry": expiry["days_to_expiry"],
+        "expiry_bucket": expiry["expiry_bucket"],
+        "expiry_label": expiry["expiry_label"],
     }
 
 
@@ -107,6 +122,11 @@ class OkxContractClient:
         self.cache_ttl = float(cfg.get("cache_ttl_sec", 300))
         self.quote_ttl = float(cfg.get("quote_ttl_sec", 30))
         self.cache_dir = cfg.get("cache_dir") or os.path.join("data", "contracts")
+        # SWAP 资金费率关注列表（config.yaml: okx_contract.funding_watchlist，可选）。
+        # 缺省空列表：资金费率范围＝当前 SWAP 持仓，避免为全市场逐个 instId 发请求。
+        watchlist = cfg.get("funding_watchlist") or []
+        self.funding_watchlist = [
+            str(item).strip().upper() for item in watchlist if str(item).strip()]
         self._config = config or {}
         self._okx_client = okx_client
 
@@ -201,11 +221,25 @@ class OkxContractClient:
                 rows = self._request(f"/api/v5/account/positions?instType={inst_type}")
                 for row in rows:
                     inst_id = row.get("instId") or ""
-                    item = meta.get(inst_id)
-                    if not item or abs(_f(row.get("pos"))) <= 0:
+                    if abs(_f(row.get("pos"))) <= 0:
                         continue
                     pos = _normalize_position(row)
-                    pos["category_label"] = item["category_label"]
+                    # 目录缺条目（如已下架/已到期交割合约）不得静默丢仓——丢仓会让
+                    # 「我的合约持仓」与交易所真相不一致；降级标注而不是丢弃。
+                    item = meta.get(inst_id)
+                    if item:
+                        pos["category_label"] = item["category_label"]
+                        pos["expires_at"] = item.get("expires_at", "")
+                        pos["days_to_expiry"] = item.get("days_to_expiry")
+                        pos["expiry_bucket"] = item.get("expiry_bucket", "none")
+                        pos["expiry_label"] = item.get("expiry_label",
+                                                       EXPIRY_LABELS["none"])
+                    else:
+                        pos["category_label"] = "未知"
+                        pos["expires_at"] = ""
+                        pos["days_to_expiry"] = None
+                        pos["expiry_bucket"] = "none"
+                        pos["expiry_label"] = EXPIRY_LABELS["none"]
                     positions.append(pos)
             positions.sort(key=lambda p: abs(p["notional_usdt"]), reverse=True)
             margin = sum(p["margin_usdt"] for p in positions)
@@ -225,12 +259,46 @@ class OkxContractClient:
 
         return self._cached("positions", min(self.cache_ttl, 60.0), _load, refresh)
 
+    # ── 合约衍生指标（实现见 core/okx_contract_derivatives.py，本类只做委托） ──
+
+    def _derivatives(self) -> Any:
+        helper = getattr(self, "_derivatives_helper", None)
+        if helper is None:
+            from core.okx_contract_derivatives import ContractDerivatives
+            helper = ContractDerivatives(
+                self, watchlist=self.funding_watchlist,
+                ttl=min(self.quote_ttl, 60.0))
+            self._derivatives_helper = helper
+        return helper
+
+    def get_mark_prices(self, refresh: bool = False) -> Dict[str, Any]:
+        return self._derivatives().get_mark_prices(refresh)
+
+    def get_open_interest(self, refresh: bool = False) -> Dict[str, Any]:
+        return self._derivatives().get_open_interest(refresh)
+
+    def get_funding_rates(self, inst_ids: Optional[List[str]] = None,
+                          refresh: bool = False) -> Dict[str, Any]:
+        return self._derivatives().get_funding_rates(inst_ids, refresh)
+
+    def get_futures_basis(self, inst_ids: Optional[List[str]] = None,
+                          refresh: bool = False) -> Dict[str, Any]:
+        return self._derivatives().get_futures_basis(inst_ids, refresh)
+
+    def get_derivatives(self, inst_ids: Optional[List[str]] = None,
+                        refresh: bool = False) -> Dict[str, Any]:
+        return self._derivatives().get_derivatives(inst_ids, refresh)
+
     def get_summary(self, refresh: bool = False) -> Dict[str, Any]:
         if not self.enabled:
             return {"ok": False, "error": "disabled"}
         catalog = self.sync_instruments(refresh=False)
         quotes = self.get_quotes(refresh=refresh)
         positions = self.get_positions(refresh=refresh)
+        expiring_soon = sum(
+            1 for i in catalog.get("instruments", [])
+            if i.get("inst_type") == "FUTURES" and i.get("state") == "live"
+            and i.get("expiry_bucket") == "imminent")
         return {
             "ok": True,
             "enabled": True,
@@ -238,6 +306,7 @@ class OkxContractClient:
             "type_counts": catalog.get("type_counts") or {},
             "category_counts": catalog.get("category_counts") or {},
             "count": catalog.get("count") or 0,
+            "expiring_soon_count": expiring_soon,
             "quote_summary": {
                 "up": quotes.get("up", 0), "down": quotes.get("down", 0),
                 "flat": quotes.get("flat", 0),

@@ -66,6 +66,7 @@ def register_routes(app):
         category = (request.args.get("category") or "").strip()
         keyword = (request.args.get("q") or "").strip().upper()
         state = (request.args.get("state") or "").strip().lower()
+        expiring_within = _int_arg("expiring_within", 0, 3650)
         limit = _int_arg("limit", 500, 2000)
         items = data.get("instruments") or []
         if inst_type:
@@ -79,6 +80,12 @@ def register_routes(app):
                      or keyword in i.get("inst_family", "").upper()]
         if state:
             items = [i for i in items if i.get("state") == state]
+        if expiring_within:
+            # 仅交割合约：0 ≤ 剩余天数 ≤ N（已过期合约 days<0 不混入「即将到期」）
+            items = [i for i in items
+                     if i.get("inst_type") == "FUTURES"
+                     and isinstance(i.get("days_to_expiry"), (int, float))
+                     and 0 <= i["days_to_expiry"] <= expiring_within]
         return jsonify({
             "ok": True, "source": data.get("source"), "synced_at": data.get("synced_at"),
             "type_counts": data.get("type_counts"), "category_counts": data.get("category_counts"),

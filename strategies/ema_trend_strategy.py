@@ -14,7 +14,9 @@ from typing import Any, Dict
 
 from loguru import logger
 
+from analysis.trend_phase import TrendPhase
 from strategies._trend_base import TrendStrategyBase
+from strategies._trend_indicators import classify_entry_phase
 from strategies.trend_sub_strategies import evaluate_ema_trend
 
 
@@ -33,6 +35,9 @@ class EmaTrendStrategy(TrendStrategyBase):
         self._atr_pct_threshold = self._safe_float(self._cfg.get("atr_pct_threshold", 0.003), 0.003)
         self._atr_sl_mult = self._safe_float(self._cfg.get("atr_sl_mult", 2.0), 2.0)
         self._atr_tp_mult = self._safe_float(self._cfg.get("atr_tp_mult", 3.0), 3.0)
+        # P126: 趋势相位过滤 — 衰竭期（ADX 拐头 + RSI 背离）拒绝追单（只收紧，fail-open）
+        self._phase_filter_enabled = bool(self._cfg.get("phase_filter_enabled", True))
+        self._phase_reject_count = 0
 
     def _ema_params(self) -> Dict[str, Any]:
         return {
@@ -93,6 +98,20 @@ class EmaTrendStrategy(TrendStrategyBase):
             confidence = await self._funding_enhancer.adjust_entry_confidence(symbol, direction, confidence)
             if confidence < self._min_signal_quality:
                 continue
+
+            # P126: 趋势相位过滤 — 衰竭期（ADX 拐头 + RSI 背离）拒绝追单（只收紧，fail-open）
+            if self._phase_filter_enabled:
+                phase_info = classify_entry_phase(highs, lows, closes, direction)
+                if phase_info["phase"] == TrendPhase.EXHAUSTING:
+                    self._phase_reject_count += 1
+                    try:
+                        self._increment_metric(f"{self._strategy_name}_filter_total", 1.0,
+                                               {"reason": "phase_exhausting", "symbol": symbol})
+                    except Exception:
+                        pass
+                    logger.info(f"[{self._strategy_name}] {symbol} P126 相位过滤：EXHAUSTING "
+                                f"(ADX {phase_info['adx']:.1f}↓, RSI {phase_info['rsi']:.1f})，拒绝追单")
+                    continue
 
             price = float(closes[-1])
             stop_loss = self._round_price(symbol, result.get("stop_loss"))

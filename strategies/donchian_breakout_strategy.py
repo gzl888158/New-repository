@@ -15,7 +15,9 @@ from typing import Any, Dict
 import numpy as np
 from loguru import logger
 
+from analysis.trend_phase import TrendPhase
 from strategies._trend_base import TrendStrategyBase
+from strategies._trend_indicators import classify_entry_phase, wilder_adx
 from strategies.trend_sub_strategies import evaluate_donchian
 
 
@@ -42,6 +44,9 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
         self._adx_max_filter_enabled = bool(self._cfg.get("adx_max_filter_enabled", False))
         self._adx_max_threshold = self._safe_float(self._cfg.get("adx_max_threshold", 25.0), 25.0)
         self._adx_period = self._safe_int(self._cfg.get("adx_period", 14), 14)
+
+        # P126: 趋势相位过滤 — 衰竭期（ADX 拐头 + RSI 背离）拒绝追单（只收紧，fail-open）
+        self._phase_filter_enabled = bool(self._cfg.get("phase_filter_enabled", True))
 
         # 单币种收益贡献 cap（回测验证：cap=15% 可降低集中度并提升稳健性）
         # 默认关闭；启用后当某币种累计收益占总收益比例 >= cap 时暂停该币种开仓。
@@ -114,53 +119,8 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
     @staticmethod
     def _wilder_adx(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray,
                     period: int = 14) -> float:
-        """标准 Wilder ADX 最新值（与回测 _adx_series 同源）。数据不足返回 -1。"""
-        highs = np.asarray(highs, dtype=float)
-        lows = np.asarray(lows, dtype=float)
-        closes = np.asarray(closes, dtype=float)
-        n = len(closes)
-        if n <= 2 * period:
-            return -1.0
-        if np.any(np.isnan(highs)) or np.any(np.isnan(lows)) or np.any(np.isnan(closes)):
-            return -1.0
-
-        tr = np.zeros(n)
-        plus_dm = np.zeros(n)
-        minus_dm = np.zeros(n)
-        for i in range(1, n):
-            tr[i] = max(highs[i] - lows[i],
-                        abs(highs[i] - closes[i - 1]),
-                        abs(lows[i] - closes[i - 1]))
-            up = highs[i] - highs[i - 1]
-            down = lows[i - 1] - lows[i]
-            plus_dm[i] = up if (up > down and up > 0) else 0.0
-            minus_dm[i] = down if (down > up and down > 0) else 0.0
-
-        def _wilder(x: np.ndarray) -> np.ndarray:
-            s = np.zeros(n)
-            s[period] = float(np.sum(x[1:period + 1]))
-            for i in range(period + 1, n):
-                s[i] = s[i - 1] - s[i - 1] / period + x[i]
-            return s
-
-        atr = _wilder(tr)
-        s_plus = _wilder(plus_dm)
-        s_minus = _wilder(minus_dm)
-
-        dx = np.zeros(n)
-        for i in range(period, n):
-            if atr[i] <= 0:
-                continue
-            pdi = 100.0 * s_plus[i] / atr[i]
-            mdi = 100.0 * s_minus[i] / atr[i]
-            denom = pdi + mdi
-            dx[i] = 100.0 * abs(pdi - mdi) / denom if denom > 0 else 0.0
-
-        start = 2 * period
-        adx = float(np.mean(dx[period + 1:start + 1]))
-        for i in range(start + 1, n):
-            adx = (adx * (period - 1) + dx[i]) / period
-        return float(adx)
+        """标准 Wilder ADX 最新值（委托共享标尺，数据不足返回 -1）。"""
+        return float(wilder_adx(highs, lows, closes, period)["adx"])
 
     def _adx_allows_entry(self, highs: np.ndarray, lows: np.ndarray,
                           closes: np.ndarray) -> bool:
@@ -261,6 +221,16 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
                 logger.debug(f"[{self._strategy_name}] {symbol} ADX 低于阈值，跳过入场")
                 self._record_filter(symbol, "adx_below_threshold")
                 continue
+
+            # P126: 趋势相位过滤 — 衰竭期（ADX 拐头 + RSI 背离）拒绝追单（只收紧，fail-open）
+            if self._phase_filter_enabled:
+                phase_info = classify_entry_phase(highs, lows, closes, direction,
+                                                  adx_period=self._adx_period)
+                if phase_info["phase"] == TrendPhase.EXHAUSTING:
+                    logger.info(f"[{self._strategy_name}] {symbol} P126 相位过滤：EXHAUSTING "
+                                f"(ADX {phase_info['adx']:.1f}↓, RSI {phase_info['rsi']:.1f})，拒绝追单")
+                    self._record_filter(symbol, "phase_exhausting")
+                    continue
 
             # 趋势判定：震荡区间暂停（ATR% 过低）
             price = float(closes[-1])

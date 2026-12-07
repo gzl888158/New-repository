@@ -1,0 +1,2374 @@
+r125 现货交易对与行情补全 —— 实测证据（只读，未下单、未改配置）
+采集时间：2026-12-07 08:33–08:57 +08:00（UTC 00:33–00:57），经本机代理 http://127.0.0.1:7897
+采集方式：/api/v5/public/instruments?instType=SPOT、/api/v5/market/tickers?instType=SPOT、/api/v5/market/ticker、/api/v5/market/candles、/api/v5/market/history-candles、/api/v5/market/books、/api/v5/market/trades（公开端点，无密钥）
+
+==============================================================================
+[1] 目录探针 spot_probe_out.json（字段存在性 / 取值分布 / 端点可用性）
+==============================================================================
+{
+ "instruments_raw_count": 1258,
+ "instruments_raw_keys": [
+  [
+   "alias",
+   1258
+  ],
+  [
+   "auctionEndTime",
+   1258
+  ],
+  [
+   "baseCcy",
+   1258
+  ],
+  [
+   "category",
+   1258
+  ],
+  [
+   "contTdSwTime",
+   1258
+  ],
+  [
+   "ctMult",
+   1258
+  ],
+  [
+   "ctType",
+   1258
+  ],
+  [
+   "ctVal",
+   1258
+  ],
+  [
+   "ctValCcy",
+   1258
+  ],
+  [
+   "expTime",
+   1258
+  ],
+  [
+   "floatPxLmtPct",
+   1258
+  ],
+  [
+   "freq",
+   1258
+  ],
+  [
+   "futureSettlement",
+   1258
+  ],
+  [
+   "groupId",
+   1258
+  ],
+  [
+   "initPxLmtPct",
+   1258
+  ],
+  [
+   "instCategory",
+   1258
+  ],
+  [
+   "instFamily",
+   1258
+  ],
+  [
+   "instId",
+   1258
+  ],
+  [
+   "instIdCode",
+   1258
+  ],
+  [
+   "instType",
+   1258
+  ],
+  [
+   "lever",
+   1258
+  ],
+  [
+   "listTime",
+   1258
+  ],
+  [
+   "longPosRemainingQuota",
+   1258
+  ],
+  [
+   "lotSz",
+   1258
+  ],
+  [
+   "maxIcebergSz",
+   1258
+  ],
+  [
+   "maxLmtAmt",
+   1258
+  ],
+  [
+   "maxLmtSz",
+   1258
+  ],
+  [
+   "maxMktAmt",
+   1258
+  ],
+  [
+   "maxMktSz",
+   1258
+  ],
+  [
+   "maxPlatOICoinLmt",
+   1258
+  ],
+  [
+   "maxPlatOILmt",
+   1258
+  ],
+  [
+   "maxPxLmtPct",
+   1258
+  ],
+  [
+   "maxStopSz",
+   1258
+  ],
+  [
+   "maxTriggerSz",
+   1258
+  ],
+  [
+   "maxTwapSz",
+   1258
+  ],
+  [
+   "method",
+   1258
+  ],
+  [
+   "minSz",
+   1258
+  ],
+  [
+   "openType",
+   1258
+  ],
+  [
+   "optType",
+   1258
+  ],
+  [
+   "posLmtAmt",
+   1258
+  ],
+  [
+   "posLmtPct",
+   1258
+  ],
+  [
+   "preMktSwTime",
+   1258
+  ],
+  [
+   "quoteCcy",
+   1258
+  ],
+  [
+   "ruleType",
+   1258
+  ],
+  [
+   "seriesId",
+   1258
+  ],
+  [
+   "settleCcy",
+   1258
+  ],
+  [
+   "shortPosRemainingQuota",
+   1258
+  ],
+  [
+   "state",
+   1258
+  ],
+  [
+   "stk",
+   1258
+  ],
+  [
+   "tickSz",
+   1258
+  ],
+  [
+   "tradeQuoteCcyList",
+   1258
+  ],
+  [
+   "uly",
+   1258
+  ],
+  [
+   "upcChg",
+   1258
+  ],
+  [
+   "rpiMinLevel",
+   1112
+  ],
+  [
+   "rpiMinPxBand",
+   1112
+  ]
+ ],
+ "instruments_dropped_keys": [
+  "alias",
+  "auctionEndTime",
+  "category",
+  "contTdSwTime",
+  "ctMult",
+  "ctType",
+  "ctVal",
+  "ctValCcy",
+  "expTime",
+  "floatPxLmtPct",
+  "freq",
+  "futureSettlement",
+  "groupId",
+  "initPxLmtPct",
+  "instFamily",
+  "instIdCode",
+  "instType",
+  "lever",
+  "longPosRemainingQuota",
+  "maxIcebergSz",
+  "maxLmtAmt",
+  "maxLmtSz",
+  "maxMktSz",
+  "maxPlatOICoinLmt",
+  "maxPlatOILmt",
+  "maxPxLmtPct",
+  "maxStopSz",
+  "maxTriggerSz",
+  "maxTwapSz",
+  "method",
+  "openType",
+  "optType",
+  "posLmtAmt",
+  "posLmtPct",
+  "preMktSwTime",
+  "ruleType",
+  "seriesId",
+  "settleCcy",
+  "shortPosRemainingQuota",
+  "stk",
+  "tradeQuoteCcyList",
+  "uly",
+  "upcChg",
+  "rpiMinLevel",
+  "rpiMinPxBand"
+ ],
+ "instruments_instCategory": [
+  [
+   "1",
+   1016
+  ],
+  [
+   "3",
+   238
+  ],
+  [
+   "4",
+   4
+  ]
+ ],
+ "instruments_state": [
+  [
+   "live",
+   1258
+  ]
+ ],
+ "instruments_quote_top": [
+  [
+   "USDT",
+   498
+  ],
+  [
+   "USDC",
+   314
+  ],
+  [
+   "EUR",
+   273
+  ],
+  [
+   "TRY",
+   134
+  ],
+  [
+   "BRL",
+   11
+  ],
+  [
+   "AUD",
+   9
+  ],
+  [
+   "AED",
+   6
+  ],
+  [
+   "PLN",
+   3
+  ],
+  [
+   "SGD",
+   3
+  ],
+  [
+   "BTC",
+   3
+  ],
+  [
+   "ETH",
+   2
+  ],
+  [
+   "USD",
+   1
+  ],
+  [
+   "SOL",
+   1
+  ]
+ ],
+ "instruments_no_base": [],
+ "instruments_no_base_count": 0,
+ "instruments_empty_maxMktAmt": 0,
+ "instruments_sample_online_cat1": [],
+ "instruments_sample_cat3": [
+  {
+   "alias": "",
+   "auctionEndTime": "",
+   "baseCcy": "XAAPL",
+   "category": "1",
+   "contTdSwTime": "1784185200000",
+   "ctMult": "",
+   "ctType": "",
+   "ctVal": "",
+   "ctValCcy": "",
+   "expTime": "",
+   "floatPxLmtPct": "0.01",
+   "freq": "",
+   "futureSettlement": false,
+   "groupId": "12",
+   "initPxLmtPct": "0.02",
+   "instCategory": "3",
+   "instFamily": "",
+   "instId": "XAAPL-USDT",
+   "instIdCode": 362276,
+   "instType": "SPOT",
+   "lever": "10",
+   "listTime": "1784181600000",
+   "longPosRemainingQuota": "",
+   "lotSz": "0.00001",
+   "maxIcebergSz": "9999999999999.0000000000000000",
+   "maxLmtAmt": "20000000",
+   "maxLmtSz": "9999999999999",
+   "maxMktAmt": "33000",
+   "maxMktSz": "1000000",
+   "maxPlatOICoinLmt": "",
+   "maxPlatOILmt": "",
+   "maxPxLmtPct": "0.02",
+   "maxStopSz": "1000000",
+   "maxTriggerSz": "9999999999999.0000000000000000",
+   "maxTwapSz": "9999999999999.0000000000000000",
+   "method": "",
+   "minSz": "0.01",
+   "openType": "pre_quote",
+   "optType": "",
+   "posLmtAmt": "",
+   "posLmtPct": "",
+   "preMktSwTime": "",
+   "quoteCcy": "USDT",
+   "rpiMinLevel": "2",
+   "rpiMinPxBand": "20",
+   "ruleType": "normal",
+   "seriesId": "",
+   "settleCcy": "",
+   "shortPosRemainingQuota": "",
+   "state": "live",
+   "stk": "",
+   "tickSz": "0.01",
+   "tradeQuoteCcyList": [
+    "USDT"
+   ],
+   "uly": "",
+   "upcChg": []
+  }
+ ],
+ "instruments_sample_cat4": [
+  {
+   "alias": "",
+   "auctionEndTime": "",
+   "baseCcy": "PAXG",
+   "category": "1",
+   "contTdSwTime": "1773392400000",
+   "ctMult": "",
+   "ctType": "",
+   "ctVal": "",
+   "ctValCcy": "",
+   "expTime": "",
+   "floatPxLmtPct": "0.02",
+   "freq": "",
+   "futureSettlement": false,
+   "groupId": "3",
+   "initPxLmtPct": "0.1",
+   "instCategory": "4",
+   "instFamily": "",
+   "instId": "PAXG-TRY",
+   "instIdCode": 252680,
+   "instType": "SPOT",
+   "lever": "",
+   "listTime": "1773388800000",
+   "longPosRemainingQuota": "",
+   "lotSz": "0.00000001",
+   "maxIcebergSz": "9999999999.0000000000000000",
+   "maxLmtAmt": "20000000",
+   "maxLmtSz": "9999999999",
+   "maxMktAmt": "25000",
+   "maxMktSz": "1000000",
+   "maxPlatOICoinLmt": "",
+   "maxPlatOILmt": "",
+   "maxPxLmtPct": "0.05",
+   "maxStopSz": "1000000",
+   "maxTriggerSz": "9999999999.0000000000000000",
+   "maxTwapSz": "9999999999.0000000000000000",
+   "method": "",
+   "minSz": "0.0001",
+   "openType": "pre_quote",
+   "optType": "",
+   "posLmtAmt": "",
+   "posLmtPct": "",
+   "preMktSwTime": "",
+   "quoteCcy": "TRY",
+   "ruleType": "normal",
+   "seriesId": "",
+   "settleCcy": "",
+   "shortPosRemainingQuota": "",
+   "state": "live",
+   "stk": "",
+   "tickSz": "0.1",
+   "tradeQuoteCcyList": [
+    "TRY"
+   ],
+   "uly": "",
+   "upcChg": []
+  }
+ ],
+ "instruments_other_cats": [],
+ "tickers_raw_count": 1264,
+ "tickers_raw_keys": [
+  [
+   "instType",
+   1264
+  ],
+  [
+   "instId",
+   1264
+  ],
+  [
+   "last",
+   1264
+  ],
+  [
+   "lastSz",
+   1264
+  ],
+  [
+   "askPx",
+   1264
+  ],
+  [
+   "askSz",
+   1264
+  ],
+  [
+   "bidPx",
+   1264
+  ],
+  [
+   "bidSz",
+   1264
+  ],
+  [
+   "open24h",
+   1264
+  ],
+  [
+   "high24h",
+   1264
+  ],
+  [
+   "low24h",
+   1264
+  ],
+  [
+   "volCcy24h",
+   1264
+  ],
+  [
+   "vol24h",
+   1264
+  ],
+  [
+   "ts",
+   1264
+  ],
+  [
+   "sodUtc0",
+   1264
+  ],
+  [
+   "sodUtc8",
+   1264
+  ]
+ ],
+ "tickers_not_in_catalog": [
+  "TEST002-USDC",
+  "TEST002-USDT",
+  "TEST14-USDT",
+  "TEST14-USDC",
+  "XTESTA-USDC",
+  "XTESTA-USDT"
+ ],
+ "tickers_not_in_catalog_count": 6,
+ "online_without_ticker": [],
+ "online_without_ticker_count": 0,
+ "catalog_count": 1258,
+ "online_count": 0,
+ "tickers_zero_last_count": 0,
+ "tickers_zero_last_sample": [],
+ "tickers_with_bidask": 1246,
+ "candles_1H": {
+  "code": "0",
+  "count": 3,
+  "sample": {
+   "_len": 9,
+   "_row0": [
+    "1796601600000",
+    "46427.7",
+    "46698.4"
+   ]
+  }
+ },
+ "candles_1m": {
+  "code": "0",
+  "count": 3,
+  "sample": {
+   "_len": 9,
+   "_row0": [
+    "1796603640000",
+    "46521.7",
+    "46565"
+   ]
+  }
+ },
+ "history_candles": {
+  "code": "0",
+  "count": 3,
+  "sample": {
+   "_len": 9,
+   "_row0": [
+    "1796572800000",
+    "46415.9",
+    "47014.5"
+   ]
+  }
+ },
+ "book": {
+  "code": "404",
+  "count": 0,
+  "sample": null
+ },
+ "books_sz1": {
+  "code": "50014",
+  "count": 0,
+  "sample": null
+ },
+ "trades": {
+  "code": "0",
+  "count": 3,
+  "sample": {
+   "instId": "BTC-USDT",
+   "tradeId": "1101980183",
+   "px": "46581.7",
+   "sz": "0.000011",
+   "side": "buy",
+   "ts": "1796603646103",
+   "source": "0"
+  }
+ },
+ "spread": {
+  "code": "404",
+  "count": 0,
+  "sample": null
+ },
+ "index_tickers": {
+  "code": "50015",
+  "count": 0,
+  "sample": null
+ },
+ "tickers_sz": {
+  "code": "0",
+  "count": 1264,
+  "sample": {
+   "instType": "SPOT",
+   "instId": "PEOPLE-EUR",
+   "last": "0.00363",
+   "lastSz": "13617.84576",
+   "askPx": "0.00368",
+   "askSz": "71108.459716",
+   "bidPx": "0.003661",
+   "bidSz": "33337.607327",
+   "open24h": "0.003288",
+   "high24h": "0.003691",
+   "low24h": "0.003288",
+   "volCcy24h": "5249.514928178945",
+   "vol24h": "1465977.255398",
+   "ts": "1796603648383",
+   "sodUtc0": "0.00363",
+   "sodUtc8": "0.003623"
+  }
+ },
+ "cache_instruments": {
+  "error": "'quote_counts'"
+ },
+ "cache_instrument_keys": [
+  "base",
+  "category",
+  "category_label",
+  "inst_id",
+  "list_time",
+  "lot_sz",
+  "max_mkt_amt",
+  "min_sz",
+  "quote",
+  "state",
+  "tick_sz"
+ ],
+ "cache_quote_counts_top10": [
+  [
+   "USDT",
+   498
+  ],
+  [
+   "USDC",
+   314
+  ],
+  [
+   "EUR",
+   273
+  ],
+  [
+   "TRY",
+   134
+  ],
+  [
+   "BRL",
+   11
+  ],
+  [
+   "AUD",
+   9
+  ],
+  [
+   "AED",
+   6
+  ],
+  [
+   "BTC",
+   3
+  ],
+  [
+   "PLN",
+   3
+  ],
+  [
+   "SGD",
+   3
+  ]
+ ],
+ "cache_quotes": {
+  "keys": [
+   "avg_chg24h_pct",
+   "count",
+   "down",
+   "flat",
+   "quotes",
+   "up"
+  ],
+  "count": 1258,
+  "counts": null,
+  "quote_counts_top": {}
+ },
+ "cache_quotes_keys": [
+  "base",
+  "category_label",
+  "chg24h_pct",
+  "high24h",
+  "inst_id",
+  "last",
+  "low24h",
+  "open24h",
+  "quote",
+  "ts",
+  "vol_ccy24h"
+ ],
+ "cache_quotes_up_down": {
+  "up": 991,
+  "down": 161,
+  "flat": 106
+ },
+ "cache_balances": {
+  "keys": [
+   "account_time",
+   "asset_count",
+   "balances",
+   "count",
+   "disclaimer",
+   "dust_count",
+   "dust_threshold_usd",
+   "total_eq_usd",
+   "total_eq_usdt",
+   "total_spot_upl",
+   "usdt"
+  ],
+  "count": 75,
+  "counts": null,
+  "quote_counts_top": {}
+ }
+}
+
+
+==============================================================================
+[2] 目录探针 spot_probe2_out.json（openType/groupId/价格限制带/点差分布/盘口与K线样本）
+==============================================================================
+{
+ "openType": [
+  [
+   "pre_quote",
+   894
+  ],
+  [
+   "fix_price",
+   282
+  ],
+  [
+   "call_auction",
+   82
+  ]
+ ],
+ "lever_nonempty": 279,
+ "lever_dist": [
+  [
+   "",
+   979
+  ],
+  [
+   "10",
+   278
+  ],
+  [
+   "5",
+   1
+  ]
+ ],
+ "ruleType": [
+  [
+   "normal",
+   1258
+  ]
+ ],
+ "groupId": [
+  [
+   "12",
+   813
+  ],
+  [
+   "18",
+   272
+  ],
+  [
+   "3",
+   133
+  ],
+  [
+   "5",
+   11
+  ],
+  [
+   "8",
+   9
+  ],
+  [
+   "7",
+   6
+  ],
+  [
+   "11",
+   4
+  ],
+  [
+   "25",
+   3
+  ],
+  [
+   "10",
+   3
+  ],
+  [
+   "17",
+   3
+  ],
+  [
+   "15",
+   1
+  ]
+ ],
+ "alias_nonempty": 0,
+ "maxPxLmtPct_dist": [
+  [
+   "0.05",
+   960
+  ],
+  [
+   "0.02",
+   236
+  ],
+  [
+   "0.01",
+   57
+  ],
+  [
+   "0.3",
+   1
+  ],
+  [
+   "0.6",
+   1
+  ],
+  [
+   "0.04",
+   1
+  ],
+  [
+   "0.65",
+   1
+  ],
+  [
+   "0.015",
+   1
+  ]
+ ],
+ "initPxLmtPct_dist": [
+  [
+   "0.1",
+   852
+  ],
+  [
+   "0.02",
+   246
+  ],
+  [
+   "",
+   140
+  ],
+  [
+   "0.05",
+   15
+  ],
+  [
+   "0.01",
+   4
+  ],
+  [
+   "0.005",
+   1
+  ]
+ ],
+ "floatPxLmtPct_dist": [
+  [
+   "0.02",
+   803
+  ],
+  [
+   "0.01",
+   398
+  ],
+  [
+   "0.005",
+   57
+  ]
+ ],
+ "maxMktAmt_zero": null,
+ "maxMktAmt_empty": 0,
+ "maxLmtAmt_empty": 0,
+ "maxMktSz_empty": 0,
+ "tradeQuoteCcyList_multi": [
+  {
+   "instId": "BTC-EUR",
+   "list": [
+    "EURC",
+    "EUR"
+   ]
+  },
+  {
+   "instId": "ETH-EUR",
+   "list": [
+    "EURC",
+    "EUR"
+   ]
+  },
+  {
+   "instId": "OKB-EUR",
+   "list": [
+    "EURC",
+    "EUR"
+   ]
+  },
+  {
+   "instId": "SOL-EUR",
+   "list": [
+    "EURC",
+    "EUR"
+   ]
+  },
+  {
+   "instId": "DOGE-EUR",
+   "list": [
+    "EURC",
+    "EUR"
+   ]
+  },
+  {
+   "instId": "XRP-EUR",
+   "list": [
+    "EURC",
+    "EUR"
+   ]
+  },
+  {
+   "instId": "BCH-EUR",
+   "list": [
+    "EURC",
+    "EUR"
+   ]
+  },
+  {
+   "instId": "DOOD-EUR",
+   "list": [
+    "EURC",
+    "EUR"
+   ]
+  }
+ ],
+ "tradeQuoteCcyList_multi_count": 588,
+ "expTime_nonempty": 8,
+ "auctionEndTime_nonempty": 93,
+ "upcChg_nonempty": 68,
+ "listTime_top_new": [
+  [
+   1796380200000,
+   "XCSCO-USDC"
+  ],
+  [
+   1796378400000,
+   "XPLTR-USDC"
+  ],
+  [
+   1796376600000,
+   "XKO-USDC"
+  ],
+  [
+   1796292000000,
+   "XJNJ-USDC"
+  ],
+  [
+   1796290200000,
+   "XLLY-USDC"
+  ],
+  [
+   1796288400000,
+   "XTSM-USDC"
+  ]
+ ],
+ "tickers_no_bidask": [
+  "AUDM-AUD",
+  "XSECZ-USDT",
+  "AUDF-USDT",
+  "XGE-USDT",
+  "MMT-EUR",
+  "RVN-EUR",
+  "TEST002-USDC",
+  "AUDF-AUD",
+  "TEST002-USDT",
+  "XABBV-USDT",
+  "NEO-EUR",
+  "TRUMP-BRL"
+ ],
+ "tickers_no_bidask_count": 16,
+ "tickers_lowest_vol": [
+  {
+   "id": "LPT-EUR",
+   "volCcy": "0"
+  },
+  {
+   "id": "ILV-EUR",
+   "volCcy": "0"
+  },
+  {
+   "id": "AUDM-AUD",
+   "volCcy": "0"
+  }
+ ],
+ "spread_bp_min": [
+  [
+   0.02145648785156076,
+   "BTC-USDT"
+  ],
+  [
+   0.021471506773411145,
+   "BTC-USDC"
+  ],
+  [
+   0.0999235584762004,
+   "USDC-USDT"
+  ],
+  [
+   0.10009759515482085,
+   "USDT-USD"
+  ],
+  [
+   0.10818354420059922,
+   "USDC-EUR"
+  ]
+ ],
+ "spread_bp_max": [
+  [
+   8571.42857142857,
+   "TRUMP-AUD"
+  ],
+  [
+   15555.555555555557,
+   "XFWDI-USDT"
+  ],
+  [
+   16253.19281375432,
+   "XGILD-USDT"
+  ],
+  [
+   18285.435947394057,
+   "XTZ-USDC"
+  ],
+  [
+   19442.974516084112,
+   "XVICR-USDT"
+  ]
+ ],
+ "spread_bp_median": 42.03446826397649,
+ "spread_bp_p90": 185.0294365012613,
+ "spread_sample_pairs": [
+  {
+   "id": "BTC-USDT",
+   "spread_bp": 0.02
+  },
+  {
+   "id": "CRV-EUR",
+   "spread_bp": 42.03
+  },
+  {
+   "id": "XVICR-USDT",
+   "spread_bp": 19442.97
+  }
+ ],
+ "sod_vs_open24h_diff_count": 1153,
+ "books_btc": {
+  "code": "0",
+  "msg": "",
+  "count": 1,
+  "sample": {
+   "bids0": [
+    [
+     "46594.5",
+     "0.1294367",
+     "0",
+     "3"
+    ],
+    [
+     "46593.7",
+     "0.29046738",
+     "0",
+     "1"
+    ]
+   ],
+   "asks0": [
+    [
+     "46594.6",
+     "0.09989598",
+     "0",
+     "2"
+    ],
+    [
+     "46597.5",
+     "0.05",
+     "0",
+     "1"
+    ]
+   ],
+   "ts": "1796603766601",
+   "seqId": 86392480830,
+   "_bidlen": 5,
+   "_asklen": 5
+  }
+ },
+ "books_stock": {
+  "code": "0",
+  "msg": "",
+  "count": 1,
+  "sample": {
+   "bids0": [
+    [
+     "346.55",
+     "1.44408",
+     "0",
+     "1"
+    ],
+    [
+     "346.48",
+     "0.05685",
+     "0",
+     "1"
+    ]
+   ],
+   "asks0": [
+    [
+     "346.59",
+     "0.6587",
+     "0",
+     "1"
+    ],
+    [
+     "346.6",
+     "0.208",
+     "0",
+     "1"
+    ]
+   ],
+   "ts": "1796603767107",
+   "seqId": 244932652,
+   "_bidlen": 5,
+   "_asklen": 5
+  }
+ },
+ "candles_btc_1H": {
+  "code": "0",
+  "msg": "",
+  "count": 3,
+  "sample": {
+   "_len": 9,
+   "_head": [
+    "1796601600000",
+    "46427.7",
+    "46698.4",
+    "46370.1"
+   ]
+  }
+ },
+ "candles_stock": {
+  "code": "0",
+  "msg": "",
+  "count": 3,
+  "sample": {
+   "_len": 9,
+   "_head": [
+    "1796572800000",
+    "347.39",
+    "348.08",
+    "344.65"
+   ]
+  }
+ },
+ "history_btc_1D": {
+  "code": "0",
+  "msg": "",
+  "count": 3,
+  "sample": {
+   "_len": 9,
+   "_head": [
+    "1796572800000",
+    "46415.9",
+    "47014.5",
+    "45538.5"
+   ]
+  }
+ },
+ "candles_after": {
+  "code": "0",
+  "msg": "",
+  "count": 2,
+  "sample": {
+   "_len": 9,
+   "_head": [
+    "1796598000000",
+    "45808.5",
+    "46583.1",
+    "45777.8"
+   ]
+  }
+ },
+ "trades_btc": {
+  "code": "0",
+  "msg": "",
+  "count": 2,
+  "sample": {
+   "instId": "BTC-USDT",
+   "tradeId": "1101980725",
+   "px": "46597.9",
+   "sz": "0.00001",
+   "side": "buy",
+   "ts": "1796603767008",
+   "source": "0"
+  }
+ },
+ "tickers_one": {
+  "code": "50014",
+  "msg": "Parameter instType can not be empty.",
+  "count": 0,
+  "sample": null
+ }
+}
+
+
+==============================================================================
+[3] 新客户端离进程实测 r125_spot_verify.json（core/okx_spot_market.py 落地后的真实返回）
+==============================================================================
+{
+ "catalog": {
+  "ok": true,
+  "source": "live",
+  "count": 1258,
+  "counts": {
+   "加密资产": 1016,
+   "股票/ETF/指数": 238,
+   "大宗商品": 4
+  },
+  "quote_counts": {
+   "AED": 6,
+   "AUD": 9,
+   "BRL": 11,
+   "BTC": 3,
+   "ETH": 2,
+   "EUR": 273,
+   "PLN": 3,
+   "SGD": 3,
+   "SOL": 1,
+   "TRY": 134,
+   "USD": 1,
+   "USDC": 314,
+   "USDT": 498
+  },
+  "state_counts": {
+   "正常交易": 1258
+  },
+  "delisting_count": 8,
+  "delisting": [
+   [
+    "NAVX-EUR",
+    "2026-12-11 08:00:00 UTC",
+    4.29
+   ],
+   [
+    "NAVX-USDC",
+    "2026-12-11 08:00:00 UTC",
+    4.29
+   ],
+   [
+    "RVN-EUR",
+    "2026-12-11 08:00:00 UTC",
+    4.29
+   ],
+   [
+    "RVN-USDC",
+    "2026-12-11 08:00:00 UTC",
+    4.29
+   ],
+   [
+    "NAVX-USDT",
+    "2026-12-14 08:00:00 UTC",
+    7.29
+   ],
+   [
+    "RVN-USDT",
+    "2026-12-14 08:00:00 UTC",
+    7.29
+   ],
+   [
+    "SD-USDT",
+    "2026-12-14 08:00:00 UTC",
+    7.29
+   ],
+   [
+    "ZKJ-USDT",
+    "2026-12-14 08:00:00 UTC",
+    7.29
+   ]
+  ],
+  "pending_change_count": 68,
+  "pending_changes": [
+   [
+    "XRP-AED",
+    [
+     {
+      "param": "maxMktSz",
+      "new_value": "11000",
+      "effective_at": "2026-12-07 05:24:00 UTC"
+     }
+    ]
+   ],
+   [
+    "TRUMP-AUD",
+    [
+     {
+      "param": "minSz",
+      "new_value": "1",
+      "effective_at": "2026-12-09 06:40:00 UTC"
+     }
+    ]
+   ],
+   [
+    "TRUMP-BRL",
+    [
+     {
+      "param": "minSz",
+      "new_value": "1",
+      "effective_at": "2026-12-09 06:45:00 UTC"
+     }
+    ]
+   ],
+   [
+    "XRP-BRL",
+    [
+     {
+      "param": "minSz",
+      "new_value": "1",
+      "effective_at": "2026-12-09 05:20:00 UTC"
+     }
+    ]
+   ],
+   [
+    "STETH-ETH",
+    [
+     {
+      "param": "maxMktSz",
+      "new_value": "61000",
+      "effective_at": "2026-12-07 04:52:00 UTC"
+     }
+    ]
+   ]
+  ],
+  "new_listing_count": 8,
+  "new_listings": [
+   [
+    "XBRKB-USDC",
+    4.66
+   ],
+   [
+    "XCSCO-USDC",
+    2.6
+   ],
+   [
+    "XJNJ-USDC",
+    3.62
+   ],
+   [
+    "XKO-USDC",
+    2.64
+   ],
+   [
+    "XLLY-USDC",
+    3.64
+   ],
+   [
+    "XMSFT-USDC",
+    4.64
+   ],
+   [
+    "XPLTR-USDC",
+    2.62
+   ],
+   [
+    "XTSM-USDC",
+    3.66
+   ]
+  ],
+  "zero_fee_count": 4,
+  "multi_quote_count": 588,
+  "fee_groups": {
+   "7": "Spot AED",
+   "8": "Spot AUD",
+   "11": "Spot zero（零费率）",
+   "5": "Spot BRL",
+   "12": "Spot group one",
+   "18": "组 18（文档未列）",
+   "25": "组 25（文档未列）",
+   "10": "Spot SGD",
+   "3": "Spot TRY",
+   "15": "Spot special rule",
+   "17": "Spot stablecoin"
+  },
+  "newest": [
+   "XCSCO-USDC",
+   "XPLTR-USDC",
+   "XKO-USDC",
+   "XJNJ-USDC",
+   "XLLY-USDC",
+   "XTSM-USDC",
+   "XMSFT-USDC",
+   "XBRKB-USDC",
+   "XANT-USDC",
+   "XANT-USDT",
+   "XTLT-USDT",
+   "XSECZ-USDT"
+  ]
+ },
+ "btc_instrument": {
+  "inst_id": "BTC-USDT",
+  "base": "BTC",
+  "quote": "USDT",
+  "category": 1,
+  "category_label": "加密资产",
+  "state": "live",
+  "min_sz": 1e-05,
+  "lot_sz": 1e-08,
+  "tick_sz": 0.1,
+  "max_mkt_amt": 1000000.0,
+  "list_time": "1611907686000",
+  "state_label": "正常交易",
+  "open_type": "fix_price",
+  "open_type_label": "定价开盘",
+  "cont_td_sw_ms": 0,
+  "cont_td_sw_at": "",
+  "listed_ms": 1611907686000,
+  "listed_days": 2137.7,
+  "is_new_listing": false,
+  "delist_ms": 0,
+  "delist_at": "",
+  "delist_in_days": null,
+  "is_delisting": false,
+  "pending_changes": [],
+  "has_pending_changes": false,
+  "fee_group": "12",
+  "fee_group_label": "Spot group one",
+  "is_zero_fee": false,
+  "lever": 10.0,
+  "float_px_lmt_pct": 0.005,
+  "max_px_lmt_pct": 0.01,
+  "init_px_lmt_pct": null,
+  "max_lmt_amt": 20000000.0,
+  "max_mkt_sz": 1000000.0,
+  "max_lmt_sz": 9999999999.0,
+  "trade_quote_ccys": [
+   "USDT"
+  ],
+  "cross_quote_count": 0,
+  "rule_type": "normal",
+  "inst_family": ""
+ },
+ "instrument_keys": [
+  "base",
+  "category",
+  "category_label",
+  "cont_td_sw_at",
+  "cont_td_sw_ms",
+  "cross_quote_count",
+  "delist_at",
+  "delist_in_days",
+  "delist_ms",
+  "fee_group",
+  "fee_group_label",
+  "float_px_lmt_pct",
+  "has_pending_changes",
+  "init_px_lmt_pct",
+  "inst_family",
+  "inst_id",
+  "is_delisting",
+  "is_new_listing",
+  "is_zero_fee",
+  "lever",
+  "list_time",
+  "listed_days",
+  "listed_ms",
+  "lot_sz",
+  "max_lmt_amt",
+  "max_lmt_sz",
+  "max_mkt_amt",
+  "max_mkt_sz",
+  "max_px_lmt_pct",
+  "min_sz",
+  "open_type",
+  "open_type_label",
+  "pending_changes",
+  "quote",
+  "rule_type",
+  "state",
+  "state_label",
+  "tick_sz",
+  "trade_quote_ccys"
+ ],
+ "quotes": {
+  "ok": true,
+  "count": 1258,
+  "up": 985,
+  "down": 167,
+  "flat": 106,
+  "avg_chg24h_pct": 3.966,
+  "excluded_count": 6,
+  "excluded_sample": [
+   "TEST002-USDC",
+   "TEST002-USDT",
+   "TEST14-USDT",
+   "TEST14-USDC",
+   "XTESTA-USDC",
+   "XTESTA-USDT"
+  ],
+  "board": {
+   "count": 1258,
+   "book_count": 1246,
+   "no_book_count": 12,
+   "zero_vol_count": 100,
+   "median_spread_bp": 42.0641,
+   "p90_spread_bp": 183.4862,
+   "tiers": {
+    "主力": 117,
+    "活跃": 249,
+    "一般": 258,
+    "冷门": 634
+   },
+   "top_gainers": [
+    {
+     "inst_id": "ZKJ-USDT",
+     "chg24h_pct": 36.1611,
+     "spread_bp": 31.485,
+     "vol_ccy24h": 299040.3893792851
+    },
+    {
+     "inst_id": "WOO-USDC",
+     "chg24h_pct": 28.6404,
+     "spread_bp": 290.2012,
+     "vol_ccy24h": 11442.824578527749
+    },
+    {
+     "inst_id": "WOO-EUR",
+     "chg24h_pct": 27.5823,
+     "spread_bp": 175.4723,
+     "vol_ccy24h": 3728.363779884857
+    },
+    {
+     "inst_id": "WOO-USDT",
+     "chg24h_pct": 25.4086,
+     "spread_bp": 23.6686,
+     "vol_ccy24h": 372974.01727639395
+    },
+    {
+     "inst_id": "WIF-TRY",
+     "chg24h_pct": 21.3894,
+     "spread_bp": 106.7887,
+     "vol_ccy24h": 204199.716905
+    }
+   ],
+   "top_losers": [
+    {
+     "inst_id": "SLX-TRY",
+     "chg24h_pct": -28.8639,
+     "spread_bp": 122.4682,
+     "vol_ccy24h": 3929.373266
+    },
+    {
+     "inst_id": "NES-USDT",
+     "chg24h_pct": -21.2397,
+     "spread_bp": 28.9268,
+     "vol_ccy24h": 686586.167069
+    },
+    {
+     "inst_id": "NES-USDC",
+     "chg24h_pct": -20.4044,
+     "spread_bp": 98.2375,
+     "vol_ccy24h": 12331.551584
+    },
+    {
+     "inst_id": "NES-EUR",
+     "chg24h_pct": -19.604,
+     "spread_bp": 286.2477,
+     "vol_ccy24h": 1361.345032
+    },
+    {
+     "inst_id": "CORE-TRY",
+     "chg24h_pct": -19.2308,
+     "spread_bp": 97.8337,
+     "vol_ccy24h": 11769.4419103
+    }
+   ]
+  }
+ },
+ "btc_quote": {
+  "inst_id": "BTC-USDT",
+  "base": "BTC",
+  "quote": "USDT",
+  "bid_px": 46343.8,
+  "ask_px": 46343.9,
+  "bid_sz": 0.10326214,
+  "ask_sz": 0.51926818,
+  "mid_px": 46343.850000000006,
+  "spread_bp": 0.0216,
+  "has_book": true,
+  "last": 46343.9,
+  "open24h": 43259.6,
+  "high24h": 47312.4,
+  "low24h": 42938.7,
+  "chg24h_pct": 7.1297,
+  "sod_utc0": 46427.7,
+  "sod_utc8": 46415.9,
+  "chg_sod0_pct": -0.1805,
+  "chg_sod8_pct": -0.1551,
+  "amplitude_pct": 10.1859,
+  "pos_in_range_pct": 77.86,
+  "vol24h": 20139.52868361,
+  "vol_ccy24h": 916793409.9907701,
+  "last_sz": 1.001e-05,
+  "liquidity_tier": "主力",
+  "ts_ms": 1796604945266,
+  "ts": "1796604945266",
+  "is_delisting": false,
+  "has_pending_changes": false,
+  "is_new_listing": false,
+  "delist_in_days": null,
+  "fee_group_label": "Spot group one",
+  "state_label": "正常交易",
+  "category_label": "加密资产"
+ },
+ "quote_keys": [
+  "amplitude_pct",
+  "ask_px",
+  "ask_sz",
+  "base",
+  "bid_px",
+  "bid_sz",
+  "category_label",
+  "chg24h_pct",
+  "chg_sod0_pct",
+  "chg_sod8_pct",
+  "delist_in_days",
+  "fee_group_label",
+  "has_book",
+  "has_pending_changes",
+  "high24h",
+  "inst_id",
+  "is_delisting",
+  "is_new_listing",
+  "last",
+  "last_sz",
+  "liquidity_tier",
+  "low24h",
+  "mid_px",
+  "open24h",
+  "pos_in_range_pct",
+  "quote",
+  "sod_utc0",
+  "sod_utc8",
+  "spread_bp",
+  "state_label",
+  "ts",
+  "ts_ms",
+  "vol24h",
+  "vol_ccy24h"
+ ],
+ "candles_1H": {
+  "ok": true,
+  "error": null,
+  "bar": "1H",
+  "summary": {
+   "count": 5,
+   "first_ts_ms": 1796587200000,
+   "last_ts_ms": 1796601600000,
+   "first_at": "2026-12-06 20:00:00 UTC",
+   "last_at": "2026-12-07 00:00:00 UTC",
+   "open": 46697.3,
+   "last_close": 46344.3,
+   "high": 46988.8,
+   "low": 45538.5,
+   "chg_pct": -0.7559,
+   "amplitude_pct": 3.1848,
+   "avg_vol": 495.62200511,
+   "avg_vol_ccy": 23001941.12775011,
+   "atr_pct": 1.2603,
+   "open_bar": 1796601600000
+  },
+  "first": {
+   "ts_ms": 1796587200000,
+   "open": 46697.3,
+   "high": 46988.8,
+   "low": 46556.6,
+   "close": 46789.5,
+   "vol": 479.86772223,
+   "vol_ccy": 22429660.900779948,
+   "vol_usd": 22429660.900779948,
+   "closed": true
+  },
+  "rows": 5
+ },
+ "candles_1D": {
+  "ok": true,
+  "error": null,
+  "bar": "1D",
+  "summary": {
+   "count": 5,
+   "first_ts_ms": 1796227200000,
+   "last_ts_ms": 1796572800000,
+   "first_at": "2026-12-02 16:00:00 UTC",
+   "last_at": "2026-12-06 16:00:00 UTC",
+   "open": 59701.6,
+   "last_close": 46343.2,
+   "high": 60203.1,
+   "low": 40787.1,
+   "chg_pct": -22.3753,
+   "amplitude_pct": 47.6033,
+   "avg_vol": 33145.25028398,
+   "avg_vol_ccy": 1612802001.886029,
+   "atr_pct": 13.7117,
+   "open_bar": 1796572800000
+  },
+  "first": {
+   "ts_ms": 1796227200000,
+   "open": 59701.6,
+   "high": 60203.1,
+   "low": 50847.0,
+   "close": 54679.5,
+   "vol": 37365.62335152,
+   "vol_ccy": 2031810957.5721889,
+   "vol_usd": 2031810957.5721889,
+   "closed": true
+  },
+  "rows": 5
+ },
+ "candles_5m": {
+  "ok": true,
+  "error": null,
+  "bar": "5m",
+  "summary": {
+   "count": 5,
+   "first_ts_ms": 1796603700000,
+   "last_ts_ms": 1796604900000,
+   "first_at": "2026-12-07 00:35:00 UTC",
+   "last_at": "2026-12-07 00:55:00 UTC",
+   "open": 46608.1,
+   "last_close": 46344.3,
+   "high": 46697.4,
+   "low": 46344.3,
+   "chg_pct": -0.566,
+   "amplitude_pct": 0.7619,
+   "avg_vol": 70.04256421,
+   "avg_vol_ccy": 3263263.75639765,
+   "atr_pct": 0.3613,
+   "open_bar": 1796604900000
+  },
+  "first": {
+   "ts_ms": 1796603700000,
+   "open": 46608.1,
+   "high": 46697.4,
+   "low": 46519.7,
+   "close": 46536.1,
+   "vol": 200.1468222,
+   "vol_ccy": 9332860.711466487,
+   "vol_usd": 9332860.711466487,
+   "closed": true
+  },
+  "rows": 5
+ },
+ "history_1D": {
+  "ok": true,
+  "rows": 3,
+  "first": {
+   "ts_ms": 1796400000000,
+   "open": 51147.2,
+   "high": 51459.4,
+   "low": 40787.1,
+   "close": 42268.3,
+   "vol": 65164.35945587,
+   "vol_ccy": 2946912014.5176105,
+   "vol_usd": 2946912014.5176105,
+   "closed": true
+  }
+ },
+ "book": {
+  "ok": true,
+  "source": "live",
+  "inst_id": "",
+  "requested_depth": 5,
+  "best_bid": 46317.7,
+  "best_ask": 46317.8,
+  "spread_bp": 0.0216,
+  "bid_depth_usdt": 2439.9850402,
+  "ask_depth_usdt": 47210.92502373,
+  "imbalance": -0.9017,
+  "ts_ms": 1796604946602,
+  "ts": "2026-12-07 00:55:46 UTC"
+ },
+ "book_bids0": {
+  "px": 46312.1,
+  "sz": 1.003e-05,
+  "orders": 1
+ },
+ "book_thin": {
+  "ok": true,
+  "error": null,
+  "spread_bp": 19442.9745,
+  "bid_depth_usdt": 3.0,
+  "ask_depth_usdt": 33.755483,
+  "imbalance": -0.8368
+ },
+ "ticker": {
+  "inst_id": "BTC-USDT",
+  "base": "BTC",
+  "quote": "USDT",
+  "bid_px": 46319.9,
+  "ask_px": 46320.0,
+  "bid_sz": 0.0523,
+  "ask_sz": 0.12652815,
+  "mid_px": 46319.95,
+  "spread_bp": 0.0216,
+  "has_book": true,
+  "last": 46318.5,
+  "open24h": 43259.6,
+  "high24h": 47312.4,
+  "low24h": 42938.7,
+  "chg24h_pct": 7.071,
+  "sod_utc0": 46427.7,
+  "sod_utc8": 46415.9,
+  "chg_sod0_pct": -0.2352,
+  "chg_sod8_pct": -0.2098,
+  "amplitude_pct": 10.1859,
+  "pos_in_range_pct": 77.28,
+  "vol24h": 20139.5333699,
+  "vol_ccy24h": 916793627.168551,
+  "last_sz": 1e-05,
+  "liquidity_tier": "主力",
+  "ts_ms": 1796604946569,
+  "ts": "1796604946569",
+  "is_delisting": false,
+  "has_pending_changes": false,
+  "is_new_listing": false,
+  "delist_in_days": null,
+  "fee_group_label": "Spot group one",
+  "state_label": "正常交易",
+  "category_label": "加密资产"
+ },
+ "detail_btc": {
+  "ok": true,
+  "found": true,
+  "keys": [
+   "book",
+   "candles",
+   "catalog_source",
+   "disclaimer",
+   "found",
+   "inst_id",
+   "instrument",
+   "ok",
+   "quote",
+   "synced_at",
+   "warnings"
+  ],
+  "quote_spread_bp": 0.0216,
+  "book_depth": 30234.47206324,
+  "candles_count": 24,
+  "warnings": []
+ },
+ "detail_aapl": {
+  "ok": true,
+  "found": false,
+  "inst_found": false,
+  "quote_spread": null,
+  "book_ok": false,
+  "candles_ok": false
+ },
+ "bad_inst": {
+  "ok": false,
+  "error": "invalid_inst_id",
+  "inst_id": "BTC-USDT?limit=1"
+ },
+ "bad_bar": {
+  "ok": false,
+  "error": "unsupported_bar",
+  "inst_id": "BTC-USDT",
+  "bar": "7Q"
+ },
+ "summary": {
+  "ok": true,
+  "count": 1258,
+  "signals": {
+   "state_counts": {
+    "正常交易": 1258
+   },
+   "delisting_count": 8,
+   "delisting": [
+    "NAVX-EUR",
+    "NAVX-USDC",
+    "RVN-EUR",
+    "RVN-USDC",
+    "NAVX-USDT",
+    "RVN-USDT",
+    "SD-USDT",
+    "ZKJ-USDT"
+   ],
+   "pending_change_count": 68,
+   "pending_changes": [
+    "XRP-AED",
+    "TRUMP-AUD",
+    "TRUMP-BRL",
+    "XRP-BRL",
+    "STETH-ETH",
+    "BARD-EUR",
+    "BERA-EUR",
+    "BICO-EUR"
+   ],
+   "new_listing_count": 8,
+   "new_listings": [
+    "XBRKB-USDC",
+    "XCSCO-USDC",
+    "XJNJ-USDC",
+    "XKO-USDC",
+    "XLLY-USDC",
+    "XMSFT-USDC",
+    "XPLTR-USDC",
+    "XTSM-USDC"
+   ],
+   "zero_fee_count": 4,
+   "multi_quote_count": 588,
+   "fee_groups": {
+    "7": "Spot AED",
+    "8": "Spot AUD",
+    "11": "Spot zero（零费率）",
+    "5": "Spot BRL",
+    "12": "Spot group one",
+    "18": "组 18（文档未列）",
+    "25": "组 25（文档未列）",
+    "10": "Spot SGD",
+    "3": "Spot TRY",
+    "15": "Spot special rule",
+    "17": "Spot stablecoin"
+   }
+  },
+  "quote_summary": {
+   "up": 985,
+   "down": 167,
+   "flat": 106,
+   "avg_chg24h_pct": 3.9637,
+   "excluded_count": 6
+  },
+  "board": {
+   "count": 1258,
+   "book_count": 1245,
+   "no_book_count": 13,
+   "zero_vol_count": 100,
+   "median_spread_bp": 42.6803,
+   "p90_spread_bp": 180.5585,
+   "tiers": {
+    "主力": 117,
+    "活跃": 249,
+    "一般": 258,
+    "冷门": 634
+   },
+   "top_gainers": [
+    {
+     "inst_id": "ZKJ-USDT",
+     "chg24h_pct": 36.1611,
+     "spread_bp": 31.485,
+     "vol_ccy24h": 299040.3893792851
+    },
+    {
+     "inst_id": "WOO-USDC",
+     "chg24h_pct": 28.6404,
+     "spread_bp": 285.3561,
+     "vol_ccy24h": 11442.824578527749
+    },
+    {
+     "inst_id": "WOO-EUR",
+     "chg24h_pct": 27.5823,
+     "spread_bp": 175.4723,
+     "vol_ccy24h": 3728.363779884857
+    },
+    {
+     "inst_id": "WOO-USDT",
+     "chg24h_pct": 25.4086,
+     "spread_bp": 23.6686,
+     "vol_ccy24h": 372974.01727639395
+    },
+    {
+     "inst_id": "WIF-TRY",
+     "chg24h_pct": 21.3894,
+     "spread_bp": 106.7887,
+     "vol_ccy24h": 204199.716905
+    }
+   ],
+   "top_losers": [
+    {
+     "inst_id": "SLX-TRY",
+     "chg24h_pct": -28.8639,
+     "spread_bp": 122.4682,
+     "vol_ccy24h": 3929.373266
+    },
+    {
+     "inst_id": "NES-USDT",
+     "chg24h_pct": -21.2397,
+     "spread_bp": 28.9268,
+     "vol_ccy24h": 686586.167069
+    },
+    {
+     "inst_id": "NES-USDC",
+     "chg24h_pct": -20.4044,
+     "spread_bp": 98.2375,
+     "vol_ccy24h": 12331.551584
+    },
+    {
+     "inst_id": "NES-EUR",
+     "chg24h_pct": -19.604,
+     "spread_bp": 286.2477,
+     "vol_ccy24h": 1361.345032
+    },
+    {
+     "inst_id": "CORE-TRY",
+     "chg24h_pct": -19.2308,
+     "spread_bp": 97.8337,
+     "vol_ccy24h": 11769.4419103
+    }
+   ]
+  },
+  "has_balance": true
+ }
+}
+
+==============================================================================
+[4] 关键结论
+==============================================================================
+SPOT 目录 1258 行，state 只有 "live"（没有 online），原始返回 46 个键被旧实现丢弃。
+instCategory 实际出现 1/3/4（1016/238/4），文档另有 5=Forex、6=Bonds。
+openType：pre_quote 894 / fix_price 282 / call_auction 82；全部 contTdSwTime 已是过去时点
+  → openType 是「该对上线时的开盘方式」，不是「当前处于盘前」，UI 文案不得写成预热中。
+lever："" 979 / "10" 278 / "5" 1；ruleType 全 "normal"；alias 全空。
+groupId：12→813 18→272 3→133 5→11 8→9 7→6 11→4 25→3 10→3 17→3 15→1（11=Spot zero 零费率）。
+maxPxLmtPct：0.05×960 0.02×236 0.01×57；initPxLmtPct：0.1×852 0.02×246 ""×140；
+floatPxLmtPct：0.02×803 0.01×398 0.005×57 —— 现货不是「无价格限制」，限制带必须可见。
+8 个对有未来 expTime（NAVX-EUR/NAVX-USDC/RVN-EUR/RVN-USDC ≈12-11，NAVX-USDT/RVN-USDT/SD-USDT/ZKJ-USDT ≈12-14）
+  → 正在排期下架，目录 state 仍显示 live，旧实现完全看不见。
+68 个对有未来生效的 upcChg（minSz/tickSz/maxMktSz），例如 XRP-AED maxMktSz→11000。
+8 个对近 7 日新上币（全是 X*-USDC 代币股）；588 个对 tradeQuoteCcyList 多于一项。
+tickers?instType=SPOT 返回 1264 行，其中 6 行不在目录（TEST002-USDT/USDC、TEST14-USDT/USDC、XTESTA-USDT/USDC）
+  → 旧实现静默丢弃，看板无法知道「剔除了什么」；新实现返回 excluded_count/excluded_sample。
+16 行无 bidPx/askPx（目录内 12 个，例如 LPT-EUR/ILV-EUR/AUDM-AUD volCcy=0）
+  → 点差必须区分「0 点差」与「无盘口」，新实现 spread_bp=None + has_book=False + board.no_book_count。
+点差实测（(ask-bid)/mid×10000 bp）：BTC-USDT 0.0216、全场中位 42.03、p90 185.03、最差 19442.97（XVICR-USDT）。
+  与 r121/r122 成本口径对得上：12-06 统计「价差 + 滑点 ≈ 毛利的 44%」，点差是 TP 难触发的结构原因之一。
+sodUtc0 != open24h 的有 1153/1258 → 24h 滚动涨跌与「当日（UTC0/UTC8）开盘涨跌」是两个口径，必须并列。
+/api/v5/market/books 的 SPOT 行只有 asks/bids/seqId/ts，**没有 instId**
+  → 盘口结果的交易对标识必须回落到请求参数，否则前端拿到空串（新实现 normalize_book 第三参兜底）。
+端点可用性：/market/candles、/market/history-candles、/market/books、/market/ticker、/market/trades 可用（code=0）；
+  /market/book（单数）404、/market/history/trades 404、/market/spread-adjustment 404；
+  /market/tickers?instId=BTC-USDT → code 50014「Parameter instType can not be empty」；
+  /market/index-tickers?quote=USDT → code 50015。
+K线行为：OKX 返回新→旧，末行是未收盘的开市 bar（confirm=0）；归一后升序并保留 open_bar。
+流动性分层（按 24h 报价币成交额）：主力 117 / 活跃 249 / 一般 258 / 冷门 634（合计 1258）。
+
+==============================================================================
+[4] 路由下沉重构后的真实 API 复验（脚本 $TEMP/r123_spot_routes_verify.py，缓存在 %TEMP%/r123_spot_cache3）
+命令：Flask(register_routes) test_client 逐条打 8 个只读路由 + 两条非法参数
+要点：/api/spot/* 全部 GET（write_routes=[]）；book.inst_id 已回填；instruments?state=online 归一 live；
+      quotes?sort=spread&max_spread_bp=60&tier=主力 与 sort=sod 生效；bad_inst_id=400；
+      detail?bar=7m 仍 200（子块 candles.ok=false=unsupported_bar）；balances 75 币种。
+------------------------------------------------------------------------------
+"XRP-TRY",
+    0.6087,
+    5243668.9404872
+   ],
+   [
+    "EIGEN-TRY",
+    0.0,
+    1486344.540125
+   ],
+   [
+    "WLFI-TRY",
+    0.0,
+    1006101.495356
+   ]
+  ]
+ },
+ "candles": {
+  "ok": true,
+  "n": 5,
+  "summary": {
+   "amplitude_pct": 2.7759,
+   "atr_pct": 1.3193,
+   "avg_vol": 441.21194467,
+   "avg_vol_ccy": 20431604.36532686,
+   "chg_pct": -1.7739,
+   "count": 5,
+   "first_at": "2026-12-06 21:00:00 UTC",
+   "first_ts_ms": 1796590800000,
+   "high": 46802.6,
+   "last_at": "2026-12-07 01:00:00 UTC",
+   "last_close": 45959.5,
+   "last_ts_ms": 1796605200000,
+   "low": 45538.5,
+   "open": 46789.5,
+   "open_bar": 1796605200000
+  }
+ },
+ "book": {
+  "ok": true,
+  "inst_id": "BTC-USDT",
+  "best_bid": 45972.5,
+  "best_ask": 45972.6,
+  "spread_bp": 0.0218,
+  "imbalance": 0.6414,
+  "bid_depth_usdt": 35748.53208198,
+  "ask_depth_usdt": 7810.06447848
+ },
+ "detail": {
+  "ok": true,
+  "found": true,
+  "catalog_keys": [],
+  "candles": 8,
+  "book_inst": "RVN-USDT"
+ },
+ "bad_inst_id": {
+  "status": 400,
+  "error": "invalid_inst_id"
+ },
+ "bad_bar": {
+  "status": 200,
+  "error": null
+ },
+ "balances": {
+  "ok": true,
+  "count": 75,
+  "assets": [
+   "USDT",
+   "SOL",
+   "ZAMA",
+   "SKY",
+   "PAXG",
+   "NIGHT",
+   "KMNO",
+   "PUMP",
+   "ETH",
+   "ALLO"
+  ]
+ },
+ "write_routes": []
+}
+==============================================================================
+[5] 红证工作树输出全文（同 docs/ops/_r125_red_proof.txt）
+------------------------------------------------------------------------------
+r125 现货交易对与行情完善 —— 红证（先红后绿，可复现）
+基线提交: 1267fb8（feat(overview): ops row, engine equity basis, chart empty-state resilience (r124)）
+工作树: git worktree add --detach C:\Users\A\AppData\Local\Temp\r125_head_wt HEAD（生产树全程未改，未重启任何进程）
+复现: 仅把三个新测试文件拷进 HEAD 工作树 → python -m pytest <files> -q
+
+[worktree add] rc=0 les:  97% (2818/2905)
+Updating files:  98% (2847/2905)
+Updating files:  99% (2876/2905)
+Updating files: 100% (2905/2905)
+Updating files: 100% (2905/2905), done.
+[copy] tests/unit/test_r125_spot_catalog.py -> HEAD 工作树
+[copy] tests/unit/test_r125_spot_market.py -> HEAD 工作树
+[copy] tests/unit/test_r125_spot_routes.py -> HEAD 工作树
+[HEAD 树里 core/okx_spot_market.py 是否存在] False
+[HEAD 树里路由是否已有 /api/spot/candles] False
+
+$ python -m pytest tests/unit/test_r125_spot_catalog.py tests/unit/test_r125_spot_market.py tests/unit/test_r125_spot_routes.py -q --tb=line -p no:cacheprovider
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: C:\Users\A\AppData\Local\Temp\r125_head_wt
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 29 items
+
+tests\unit\test_r125_spot_catalog.py FFFFF                               [ 17%]
+tests\unit\test_r125_spot_market.py FFFFFFFFFFFFFF                       [ 65%]
+tests\unit\test_r125_spot_routes.py FFFFF.F.FF                           [100%]
+
+================================== FAILURES ===================================
+E   KeyError: 'open_type'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_catalog.py:80: KeyError: 'open_type'
+E   KeyError: 'state_label'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_catalog.py:95: KeyError: 'state_label'
+E   KeyError: 'is_delisting'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_catalog.py:105: KeyError: 'is_delisting'
+E   AssertionError: assert {'加密资产': 3, '...': 1, '其他': 1} == {'加密资产': 3, '...': 1, '外汇': 1}
+      
+      Omitting 2 identical items, use -vv to show
+      Left contains 1 more item:
+      {'其他': 1}
+      Right contains 1 more item:
+      {'外汇': 1}
+      Use -v to get more diff
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_catalog.py:127: AssertionError: assert {'加密资产': 3, '...': 1, '其他': 1} == {'加密资产': 3, '...': 1, '外汇': 1}
+E   KeyError: 'newest'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_catalog.py:143: KeyError: 'newest'
+E   KeyError: 'bid_px'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:109: KeyError: 'bid_px'
+E   KeyError: 'vol24h'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:122: KeyError: 'vol24h'
+E   KeyError: 'liquidity_tier'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:137: KeyError: 'liquidity_tier'
+E   KeyError: 'excluded_count'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:149: KeyError: 'excluded_count'
+E   KeyError: 'has_book'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:164: KeyError: 'has_book'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:173: AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:196: AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:203: AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_book'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:214: AttributeError: 'OkxSpotClient' object has no attribute 'get_book'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_book'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:228: AttributeError: 'OkxSpotClient' object has no attribute 'get_book'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_detail'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:238: AttributeError: 'OkxSpotClient' object has no attribute 'get_detail'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_detail'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:251: AttributeError: 'OkxSpotClient' object has no attribute 'get_detail'
+E   ValueError: okx_spot_read_only_violation: /api/v5/market/candles
+C:\Users\A\AppData\Local\Temp\r125_head_wt\core\okx_spot_client.py:244: ValueError: okx_spot_read_only_violation: /api/v5/market/candles
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_market.py:268: AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E   KeyError: 'delisting_count'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_routes.py:121: KeyError: 'delisting_count'
+E   AssertionError: assert ['BTC-USDT', ... 'XVICR-USDT'] == ['XVICR-USDT'...', 'BTC-USDT']
+      
+      At index 0 diff: 'BTC-USDT' != 'XVICR-USDT'
+      Use -v to get more diff
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_routes.py:140: AssertionError: assert ['BTC-USDT', ... 'XVICR-USDT'] == ['XVICR-USDT'...', 'BTC-USDT']
+E   assert 404 == 200
+     +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_routes.py:157: assert 404 == 200
+E   assert 404 == 200
+     +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_routes.py:172: assert 404 == 200
+E   AssertionError: assert 404 == 502
+     +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code
+     +    where <WrapperTestResponse streamed [404 NOT FOUND]> = get('/api/spot/candles?inst_id=BTC-USDT')
+     +      where get = <FlaskClient <Flask 'test_r125_spot_routes'>>.get
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_routes.py:189: AssertionError: assert 404 == 502
+E   KeyError: 'delisting_count'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_routes.py:217: KeyError: 'delisting_count'
+E   AssertionError: /api/spot/detail
+    assert '/api/spot/detail' in '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=de...5s 主循环）\nloadContributionAttribution();\nsetInterval(loadContributionAttribution, 60000);\n</script>\n</body>\n</html>'
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_routes.py:237: AssertionError: /api/spot/detail
+E   AssertionError: assert 404 == 405
+     +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code
+     +    where <WrapperTestResponse streamed [404 NOT FOUND]> = post('/api/spot/candles', json={'inst_id': 'BTC-USDT', 'sz': '1'})
+C:\Users\A\AppData\Local\Temp\r125_head_wt\tests\unit\test_r125_spot_routes.py:247: AssertionError: assert 404 == 405
+============================== warnings summary ===============================
+..\..\..\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  C:\Users\A\AppData\Local\Temp\r125_head_wt\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_keeps_trading_pair_rules
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_state_and_category_labels
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_flags_delist_and_pending_change_and_new
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_summary_counts - As...
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_lists_newest_pair_by_list_time
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_carry_best_bid_ask_and_spread
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_carry_base_volume_and_sod_change
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_tag_liquidity_and_catalog_signals
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_summary_reports_exclusion_and_spread_board
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_board_counts_missing_book_rows
+FAILED tests/unit/test_r125_spot_market.py::test_candles_normalized_ascending_with_summary
+FAILED tests/unit/test_r125_spot_market.py::test_candles_history_flag_uses_history_endpoint
+FAILED tests/unit/test_r125_spot_market.py::test_candles_rejects_unknown_bar_and_injected_inst_id
+FAILED tests/unit/test_r125_spot_market.py::test_book_exposes_depth_in_quote_terms
+FAILED tests/unit/test_r125_spot_market.py::test_book_failure_is_failsafe - A...
+FAILED tests/unit/test_r125_spot_market.py::test_detail_merges_catalog_ticker_book_and_candles
+FAILED tests/unit/test_r125_spot_market.py::test_detail_survives_partial_failure
+FAILED tests/unit/test_r125_spot_market.py::test_new_market_paths_are_read_only_whitelisted
+FAILED tests/unit/test_r125_spot_market.py::test_disabled_client_returns_error_for_new_endpoints
+FAILED tests/unit/test_r125_spot_routes.py::test_instruments_expose_signal_counts_and_filters
+FAILED tests/unit/test_r125_spot_routes.py::test_quotes_support_spread_sort_and_thresholds
+FAILED tests/unit/test_r125_spot_routes.py::test_candles_route_maps_validation_errors_to_400
+FAILED tests/unit/test_r125_spot_routes.py::test_book_and_detail_routes - ass...
+FAILED tests/unit/test_r125_spot_routes.py::test_disabled_module_returns_502
+FAILED tests/unit/test_r125_spot_routes.py::test_summary_flattens_nested_signals
+FAILED tests/unit/test_r125_spot_routes.py::test_dashboard_html_wires_spot_market_fields
+FAILED tests/unit/test_r125_spot_routes.py::test_no_write_routes_are_registered
+================== 27 failed, 2 passed, 2 warnings in 3.58s ===================
+
+[worktree remove] rc=0
+[生产树确认未动] git status 里 spot 相关文件仍为暂存态: M  core/okx_spot_client.py | A  core/okx_spot_market.py | M  dashboard/spot_routes.py
+结论：三个测试文件在 HEAD 基线上即红（缺派生模块与路由/字段），本次实现后转绿。summary: FAILED tests/unit/test_r125_spot_routes.py::test_candles_route_maps_validation_errors_to_400 / ================== 27 failed, 2 passed, 2 warnings in 3.58s ===================
+
+$6 · 2026-12-07 09:38 +08 信号键补齐复测（is_zero_fee，离进程真实 API，缓存 %TEMP%\r125_probe_cache，生产 data\spot 未写）
+
+背景：首轮实现里 quote_extras 只跟随 is_delisting / has_pending_changes / is_new_listing 三个目录信号，
+而 by_signal 的 SIGNAL_KEYS 认得四个 flag（delist/change/new/zero）→ /api/spot/quotes?flag=zero 静默返回空表，
+看起来像「没有零费率对」，实测目录里 4 个。修复方式不是补一行键，而是把行情行与信号词表绑成同一来源：
+
+    SIGNAL_KEYS = {"delist": "is_delisting", "change": "has_pending_changes",
+                   "new": "is_new_listing", "zero": "is_zero_fee"}
+    ...
+    # quote_extras 返回体尾部
+    **{k: bool(meta.get(k)) for k in SIGNAL_KEYS.values()},
+
+core/okx_spot_market.py 548 → 547 行（-3 个手写键，+2 行推导；SIGNAL_KEYS 上移到 quote_extras 之前）。
+结构测试 tests/unit/test_r125_spot_market.py::test_quote_rows_carry_every_signal_filter_quotes_accepts
+断言 set(SIGNAL_KEYS.values()) <= set(quote_extras(...))，今后新增 flag 自动覆盖，不需要再记得补字段。
+
+$ curl 等价：GET /api/spot/instruments?flag=zero / GET /api/spot/quotes?flag=zero（临时 Flask + 真盘）
+
+[instruments?flag=zero] rows=4 ['BRL1-BRL', 'USDC-EUR', 'PYUSD-USDT', 'USDC-USDT']   （= zero_fee_count=4）
+[client-side zero]     =['BRL1-BRL', 'USDC-EUR', 'PYUSD-USDT', 'USDC-USDT']  zero_fee_count=4
+[quotes?flag=zero]     rows=4 ['USDC-EUR', 'USDC-USDT', 'PYUSD-USDT', 'BRL1-BRL']
+[交叉验证] quotes 的 zero 集合 ⊆ 目录的 zero 集合: True
+[全量] 1258/1258 行情行都带 is_delisting/has_pending_changes/is_new_listing/is_zero_fee 四个键（缺键行数=0）
+
+其余 flag 同轮实测（1258 行情行）：
+[quotes?flag=delist] rows=8  ['ZKJ-USDT','RVN-USDT','NAVX-EUR','SD-USDT','RVN-USDC','NAVX-USDT', …]   （= 目录 8 个下架排期对）
+[quotes?flag=change] rows=68 ['WOO-USDC','WOO-USDT','WOO-EUR','CORE-TRY','XCH-EUR','DATA-TRY', …]     （= upcChg 68 个）
+[quotes?flag=new]    rows=8  ['XTSM-USDC','XLLY-USDC','XBRKB-USDC','XMSFT-USDC','XJNJ-USDC','XPLTR-USDC', …]
+[quotes?tier=主力&max_spread_bp=60] 104 行，点差最小端 BTC-USDT/BTC-USDC 0.0216bp、ETH-USDT 0.0696、USDC-USDT 0.0999、XQQQ-USDT 0.1529、USDT-TRY 0.1952；主力层最宽 56.99bp（XAUT-TRY）
+[quotes?sort=spread&limit=3] [('XVICR-USDT',19442.9745,'冷门'), ('XTZ-USDC',18118.3317,'冷门'), ('XGILD-USDT',16253.1928,'冷门')]
+[未知 flag 容错] /api/spot/quotes?flag=zeroes → 200 且不过滤（by_signal 对未知信号名放行，宁多不漏）
+
+注意点（非缺陷）：/api/spot/instruments 默认 limit=500，而零费率 4 个对按名称排序落在切片之外时，
+只取默认切片的调用方会以为「只有 2 个零费率对」——zero_fee_count 恒为全目录口径（4），看板取 limit=2000。
+
+红证复跑（HEAD=b470fa3 干净工作树 E:\新建文件夹\_r125red，只拷三个测试文件）：
+collected 30 items → 28 failed, 2 passed（行为级红，无收集期错误：market 测试的 market 模块 import 已下沉到用例内）
+证据 docs/ops\_r125_red_proof.txt（11,173 B）

@@ -1,0 +1,149 @@
+[cleanup] 旧工作树存在 -> git worktree remove --force rc=0
+r125 现货交易对与行情完善 —— 红证（先红后绿，可复现）
+生成时间: 2026-12-07 09:36:56
+基线提交: b470fa3（fix(ops): baseline total_loc 收敛到普查口径 263778（r121/r122 遗留 +415 通胀））
+工作树: git worktree add --detach E:\新建文件夹\_r125red HEAD  (rc=0)
+生产树全程未改，未重启任何进程。
+复现: 仅把三个新测试文件拷进 HEAD 工作树 -> .venv python -m pytest <files> -q --tb=line
+
+[copy] tests/unit/test_r125_spot_catalog.py -> HEAD 工作树
+[copy] tests/unit/test_r125_spot_market.py -> HEAD 工作树
+[copy] tests/unit/test_r125_spot_routes.py -> HEAD 工作树
+
+[HEAD 树里 core/okx_spot_market.py 是否存在] False
+[HEAD 树里路由是否已有 /api/spot/candles] False
+[HEAD 树里路由是否已有 /api/spot/book] False
+[HEAD 树里路由是否已有 /api/spot/detail] False
+[HEAD 树里 dashboard/spot_routes.py 行数] 131
+
+$ .venv\Scripts\python.exe -m pytest tests/unit/test_r125_spot_catalog.py tests/unit/test_r125_spot_market.py tests/unit/test_r125_spot_routes.py -q --tb=line -p no:cacheprovider
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r125red
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 30 items
+
+tests\unit\test_r125_spot_catalog.py FFFFF                               [ 16%]
+tests\unit\test_r125_spot_market.py FFFFFFFFFFFFFFF                      [ 66%]
+tests\unit\test_r125_spot_routes.py FFFFF.F.FF                           [100%]
+
+================================== FAILURES ===================================
+E   KeyError: 'open_type'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_catalog.py:80: KeyError: 'open_type'
+E   KeyError: 'state_label'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_catalog.py:95: KeyError: 'state_label'
+E   KeyError: 'is_delisting'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_catalog.py:105: KeyError: 'is_delisting'
+E   AssertionError: assert {'加密资产': 3, '...': 1, '其他': 1} == {'加密资产': 3, '...': 1, '外汇': 1}
+      
+      Omitting 2 identical items, use -vv to show
+      Left contains 1 more item:
+      {'其他': 1}
+      Right contains 1 more item:
+      {'外汇': 1}
+      Use -v to get more diff
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_catalog.py:127: AssertionError: assert {'加密资产': 3, '...': 1, '其他': 1} == {'加密资产': 3, '...': 1, '外汇': 1}
+E   KeyError: 'newest'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_catalog.py:143: KeyError: 'newest'
+E   KeyError: 'bid_px'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:109: KeyError: 'bid_px'
+E   KeyError: 'vol24h'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:122: KeyError: 'vol24h'
+E   KeyError: 'liquidity_tier'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:137: KeyError: 'liquidity_tier'
+E   ModuleNotFoundError: No module named 'core.okx_spot_market'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:153: ModuleNotFoundError: No module named 'core.okx_spot_market'
+E   KeyError: 'excluded_count'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:168: KeyError: 'excluded_count'
+E   KeyError: 'has_book'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:183: KeyError: 'has_book'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:192: AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:215: AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:222: AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_book'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:233: AttributeError: 'OkxSpotClient' object has no attribute 'get_book'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_book'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:247: AttributeError: 'OkxSpotClient' object has no attribute 'get_book'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_detail'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:257: AttributeError: 'OkxSpotClient' object has no attribute 'get_detail'
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_detail'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:270: AttributeError: 'OkxSpotClient' object has no attribute 'get_detail'
+E   ValueError: okx_spot_read_only_violation: /api/v5/market/candles
+E:\新建文件夹\_r125red\core\okx_spot_client.py:244: ValueError: okx_spot_read_only_violation: /api/v5/market/candles
+E   AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_market.py:287: AttributeError: 'OkxSpotClient' object has no attribute 'get_candles'
+E   KeyError: 'delisting_count'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_routes.py:121: KeyError: 'delisting_count'
+E   AssertionError: assert ['BTC-USDT', ... 'XVICR-USDT'] == ['XVICR-USDT'...', 'BTC-USDT']
+      
+      At index 0 diff: 'BTC-USDT' != 'XVICR-USDT'
+      Use -v to get more diff
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_routes.py:140: AssertionError: assert ['BTC-USDT', ... 'XVICR-USDT'] == ['XVICR-USDT'...', 'BTC-USDT']
+E   assert 404 == 200
+     +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_routes.py:157: assert 404 == 200
+E   assert 404 == 200
+     +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_routes.py:172: assert 404 == 200
+E   AssertionError: assert 404 == 502
+     +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code
+     +    where <WrapperTestResponse streamed [404 NOT FOUND]> = get('/api/spot/candles?inst_id=BTC-USDT')
+     +      where get = <FlaskClient <Flask 'test_r125_spot_routes'>>.get
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_routes.py:189: AssertionError: assert 404 == 502
+E   KeyError: 'delisting_count'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_routes.py:217: KeyError: 'delisting_count'
+E   AssertionError: /api/spot/detail
+    assert '/api/spot/detail' in '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=de...5s 主循环）\nloadContributionAttribution();\nsetInterval(loadContributionAttribution, 60000);\n</script>\n</body>\n</html>'
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_routes.py:237: AssertionError: /api/spot/detail
+E   AssertionError: assert 404 == 405
+     +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code
+     +    where <WrapperTestResponse streamed [404 NOT FOUND]> = post('/api/spot/candles', json={'inst_id': 'BTC-USDT', 'sz': '1'})
+E:\新建文件夹\_r125red\tests\unit\test_r125_spot_routes.py:247: AssertionError: assert 404 == 405
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r125red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_keeps_trading_pair_rules
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_state_and_category_labels
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_flags_delist_and_pending_change_and_new
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_summary_counts - As...
+FAILED tests/unit/test_r125_spot_catalog.py::test_catalog_lists_newest_pair_by_list_time
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_carry_best_bid_ask_and_spread
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_carry_base_volume_and_sod_change
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_tag_liquidity_and_catalog_signals
+FAILED tests/unit/test_r125_spot_market.py::test_quote_rows_carry_every_signal_filter_quotes_accepts
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_summary_reports_exclusion_and_spread_board
+FAILED tests/unit/test_r125_spot_market.py::test_quotes_board_counts_missing_book_rows
+FAILED tests/unit/test_r125_spot_market.py::test_candles_normalized_ascending_with_summary
+FAILED tests/unit/test_r125_spot_market.py::test_candles_history_flag_uses_history_endpoint
+FAILED tests/unit/test_r125_spot_market.py::test_candles_rejects_unknown_bar_and_injected_inst_id
+FAILED tests/unit/test_r125_spot_market.py::test_book_exposes_depth_in_quote_terms
+FAILED tests/unit/test_r125_spot_market.py::test_book_failure_is_failsafe - A...
+FAILED tests/unit/test_r125_spot_market.py::test_detail_merges_catalog_ticker_book_and_candles
+FAILED tests/unit/test_r125_spot_market.py::test_detail_survives_partial_failure
+FAILED tests/unit/test_r125_spot_market.py::test_new_market_paths_are_read_only_whitelisted
+FAILED tests/unit/test_r125_spot_market.py::test_disabled_client_returns_error_for_new_endpoints
+FAILED tests/unit/test_r125_spot_routes.py::test_instruments_expose_signal_counts_and_filters
+FAILED tests/unit/test_r125_spot_routes.py::test_quotes_support_spread_sort_and_thresholds
+FAILED tests/unit/test_r125_spot_routes.py::test_candles_route_maps_validation_errors_to_400
+FAILED tests/unit/test_r125_spot_routes.py::test_book_and_detail_routes - ass...
+FAILED tests/unit/test_r125_spot_routes.py::test_disabled_module_returns_502
+FAILED tests/unit/test_r125_spot_routes.py::test_summary_flattens_nested_signals
+FAILED tests/unit/test_r125_spot_routes.py::test_dashboard_html_wires_spot_market_fields
+FAILED tests/unit/test_r125_spot_routes.py::test_no_write_routes_are_registered
+=================== 28 failed, 2 passed, 1 warning in 6.70s ===================
+
+
+结论：三个测试文件在 HEAD 基线上即红（缺派生模块 core/okx_spot_market.py、缺 candles/book/detail 路由与行情派生字段），本次实现后转绿。
+summary: FAILED tests/unit/test_r125_spot_routes.py::test_candles_route_maps_validation_errors_to_400 | =================== 28 failed, 2 passed, 1 warning in 6.70s ===================

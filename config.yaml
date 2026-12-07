@@ -3050,6 +3050,8 @@ okx_spot:
   enabled: true
   cache_ttl_sec: 300
   quote_ttl_sec: 30
+  candle_ttl_sec: 60
+  book_ttl_sec: 10
   dust_threshold_usd: 0.01
   cache_dir: data/spot
 

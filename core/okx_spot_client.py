@@ -4,6 +4,9 @@
 现货没有永续式 positions 概念，持仓展示使用 `/account/balance` 的币种明细；
 该明细属于统一账户，USDT 等资产可能同时被合约、跟单或策略占用，页面须如实标注。
 
+交易对与行情的字段口径（点差/日内涨跌/流动性分层/K线/盘口/下架与变更预告）收在
+`core/okx_spot_market.py`，本文件只负责取数、缓存与聚合。
+
 设计约束与 okx_tradfi_client 一致：只读白名单、TTL 磁盘缓存、断网回退 stale、
 失败返回 `{"ok": False}`；不加入交易池、不下单、不改风控参数。
 """
@@ -12,12 +15,16 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import re
 import time
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
+
+from core.okx_spot_market import (
+    CATEGORY_LABELS, MARKET_READ_PATHS, SpotMarketMixin, board_stats,
+    catalog_signals, fnum as _f, instrument_extras, quote_extras,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,18 +32,9 @@ _READ_PATHS = frozenset({
     "/api/v5/public/instruments",
     "/api/v5/market/tickers",
     "/api/v5/account/balance",
-})
+}) | MARKET_READ_PATHS
 
-CATEGORY_LABELS = {1: "加密资产", 3: "股票/ETF/指数", 4: "大宗商品"}
 _DISCLAIMER = "只读同步：仅同步现货目录/行情和统一账户币种资产，不加入交易池、不下单。"
-
-
-def _f(value: Any, default: float = 0.0) -> float:
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        return default
-    return result if math.isfinite(result) else default
 
 
 def _category(value: Any) -> int:
@@ -47,8 +45,9 @@ def _category(value: Any) -> int:
 
 
 def _normalize_instrument(row: Dict[str, Any]) -> Dict[str, Any]:
+    """目录逐条 = 交易规格（原有字段）+ 交易对规则与上下架信号（r125 补全字段）。"""
     cat = _category(row.get("instCategory"))
-    return {
+    item = {
         "inst_id": row.get("instId") or "",
         "base": row.get("baseCcy") or "",
         "quote": row.get("quoteCcy") or "",
@@ -61,6 +60,8 @@ def _normalize_instrument(row: Dict[str, Any]) -> Dict[str, Any]:
         "max_mkt_amt": _f(row.get("maxMktAmt")),
         "list_time": row.get("listTime") or "",
     }
+    item.update(instrument_extras(row))
+    return item
 
 
 def _normalize_balance(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -83,8 +84,8 @@ def _normalize_balance(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-class OkxSpotClient:
-    """欧易现货只读同步客户端（目录 / 行情 / 统一账户币种资产）。"""
+class OkxSpotClient(SpotMarketMixin):
+    """欧易现货只读同步客户端（目录 / 行情 / 统一账户币种资产 + K线 / 盘口 / 详情）。"""
 
     def __init__(self, config: Optional[Dict[str, Any]] = None,
                  okx_client: Any = None):
@@ -92,6 +93,8 @@ class OkxSpotClient:
         self.enabled = bool(cfg.get("enabled", False))
         self.cache_ttl = float(cfg.get("cache_ttl_sec", 300))
         self.quote_ttl = float(cfg.get("quote_ttl_sec", 30))
+        self.candle_ttl = float(cfg.get("candle_ttl_sec", 60))
+        self.book_ttl = float(cfg.get("book_ttl_sec", 10))
         self.dust_threshold_usd = float(cfg.get("dust_threshold_usd", 0.01))
         self.cache_dir = cfg.get("cache_dir") or os.path.join("data", "spot")
         self._config = config or {}
@@ -111,7 +114,7 @@ class OkxSpotClient:
             for item in instruments:
                 counts[item["category_label"]] = counts.get(item["category_label"], 0) + 1
                 quotes[item["quote"]] = quotes.get(item["quote"], 0) + 1
-            return {
+            payload = {
                 "synced_at": datetime.now().isoformat(timespec="seconds"),
                 "counts": counts,
                 "quote_counts": quotes,
@@ -119,6 +122,8 @@ class OkxSpotClient:
                 "instruments": instruments,
                 "disclaimer": _DISCLAIMER,
             }
+            payload.update(catalog_signals(instruments))
+            return payload
 
         return self._cached("instruments", max(self.cache_ttl, 21600.0), _load, refresh)
 
@@ -134,27 +139,15 @@ class OkxSpotClient:
             meta = {i["inst_id"]: i for i in catalog.get("instruments", [])}
             rows = self._request("/api/v5/market/tickers?instType=SPOT")
             quotes = []
+            excluded: List[str] = []
             for row in rows:
                 inst_id = row.get("instId") or ""
                 item = meta.get(inst_id)
                 if not item:
+                    excluded.append(inst_id)
                     continue
-                last = _f(row.get("last"))
-                open24h = _f(row.get("open24h"))
-                chg = (last - open24h) / open24h * 100 if open24h > 0 else 0.0
-                quotes.append({
-                    "inst_id": inst_id,
-                    "base": item["base"],
-                    "quote": item["quote"],
-                    "category_label": item["category_label"],
-                    "last": last,
-                    "open24h": open24h,
-                    "high24h": _f(row.get("high24h")),
-                    "low24h": _f(row.get("low24h")),
-                    "chg24h_pct": round(chg, 4),
-                    "vol_ccy24h": _f(row.get("volCcy24h")),
-                    "ts": row.get("ts") or "",
-                })
+                quotes.append(quote_extras(row, item))
+            quotes.sort(key=lambda q: -(q["vol_ccy24h"] or 0.0))
             up = sum(1 for q in quotes if q["chg24h_pct"] > 0)
             down = sum(1 for q in quotes if q["chg24h_pct"] < 0)
             return {
@@ -164,6 +157,9 @@ class OkxSpotClient:
                 "flat": len(quotes) - up - down,
                 "avg_chg24h_pct": round(
                     sum(q["chg24h_pct"] for q in quotes) / len(quotes), 4) if quotes else 0.0,
+                "excluded_count": len(excluded),
+                "excluded_sample": excluded[:8],
+                "board": board_stats(quotes),
                 "quotes": quotes,
             }
 
@@ -215,11 +211,25 @@ class OkxSpotClient:
             "counts": catalog.get("counts") or {},
             "quote_counts": catalog.get("quote_counts") or {},
             "count": catalog.get("count") or 0,
+            "signals": {
+                "state_counts": catalog.get("state_counts") or {},
+                "delisting_count": catalog.get("delisting_count", 0),
+                "delisting": [d["inst_id"] for d in (catalog.get("delisting") or [])][:8],
+                "pending_change_count": catalog.get("pending_change_count", 0),
+                "pending_changes": [p["inst_id"] for p in (catalog.get("pending_changes") or [])][:8],
+                "new_listing_count": catalog.get("new_listing_count", 0),
+                "new_listings": [n["inst_id"] for n in (catalog.get("new_listings") or [])][:8],
+                "zero_fee_count": catalog.get("zero_fee_count", 0),
+                "multi_quote_count": catalog.get("multi_quote_count", 0),
+                "fee_groups": catalog.get("fee_groups") or {},
+            },
             "quote_summary": {
                 "up": quotes.get("up", 0),
                 "down": quotes.get("down", 0),
                 "flat": quotes.get("flat", 0),
                 "avg_chg24h_pct": quotes.get("avg_chg24h_pct", 0.0),
+                "excluded_count": quotes.get("excluded_count", 0),
+                "board": quotes.get("board") or {},
             },
             "balance_summary": {
                 "count": balances.get("count", 0),
@@ -239,6 +249,10 @@ class OkxSpotClient:
         return self._okx_client
 
     def _request(self, path: str) -> List[Dict[str, Any]]:
+        return [row for row in self._request_raw(path) if isinstance(row, dict)]
+
+    def _request_raw(self, path: str) -> List[Any]:
+        """K 线等端点返回的是数组行，需要原样透传；只读白名单与错误口径同 _request。"""
         base = path.split("?", 1)[0]
         if base not in _READ_PATHS:
             raise ValueError(f"okx_spot_read_only_violation: {base}")
@@ -246,7 +260,7 @@ class OkxSpotClient:
         if not isinstance(resp, dict) or str(resp.get("code")) != "0":
             raise RuntimeError(f"okx_spot_api_error: {str(resp)[:200]}")
         data = resp.get("data")
-        return [row for row in data if isinstance(row, dict)] if isinstance(data, list) else []
+        return data if isinstance(data, list) else []
 
     def _cached(self, key: str, ttl: float, loader: Callable[[], Dict[str, Any]],
                 refresh: bool) -> Dict[str, Any]:

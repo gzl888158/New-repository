@@ -976,16 +976,35 @@
                             <option value="3">股票/ETF/指数</option>
                             <option value="4">大宗商品</option>
                         </select>
+                        <select class="query-select" id="spotSort" onchange="renderSpotInstruments()">
+                            <option value="vol">按成交额</option>
+                            <option value="chg">按 24h 涨跌幅</option>
+                            <option value="sod">按日内涨跌</option>
+                            <option value="spread">按点差（宽→窄）</option>
+                            <option value="tight">按点差（窄→宽）</option>
+                            <option value="listed">按上线时间（新→旧）</option>
+                            <option value="id">按名称</option>
+                        </select>
+                        <select class="query-select" id="spotFlag" onchange="renderSpotInstruments()">
+                            <option value="">全部交易对</option>
+                            <option value="delist">仅即将下架</option>
+                            <option value="change">仅参数变更预告</option>
+                            <option value="new">仅新上币（7 日）</option>
+                            <option value="zero">仅零费率组</option>
+                        </select>
+                        <input class="query-input limit" id="spotMinVol" type="number" min="0" step="10000"
+                               placeholder="最小成交额" oninput="renderSpotInstruments()">
                         <button class="top-btn primary" onclick="loadSpotTab(true)">立即同步</button>
                     </div>
                     <div class="stats-grid cols-5" id="spotSummary"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
                     <div class="table-wrapper" style="margin-top:8px; max-height:360px;">
                         <table class="data-table">
-                            <thead><tr><th>交易对</th><th>类别</th><th>最新价</th><th>24h涨跌</th><th>24h量</th><th>报价币</th><th>最小下单</th><th>状态</th></tr></thead>
-                            <tbody id="spotTable"><tr><td colspan="8" class="empty-state">加载中…</td></tr></tbody>
+                            <thead><tr><th>交易对</th><th>类别</th><th>最新价</th><th>24h涨跌</th><th>日内(UTC0)</th><th>点差(bp)</th><th>振幅</th><th>区间位置</th><th>24h成交额</th><th>流动性</th><th>标记</th><th></th></tr></thead>
+                            <tbody id="spotTable"><tr><td colspan="12" class="empty-state">加载中…</td></tr></tbody>
                         </table>
                     </div>
-                    <div class="query-note">同步 OKX 全部 SPOT 交易对与行情；只读展示，<b>不加入交易池、不下单</b>。</div>
+                    <div id="spotDetail" style="display:none; margin-top:8px; border-top:1px solid var(--border); padding-top:8px;"></div>
+                    <div class="query-note">同步 OKX 全部 SPOT 交易对与行情；点差=买一/卖一中间价折算，日内涨跌以 UTC0 开盘价为基准。只读展示，<b>不加入交易池、不下单</b>。</div>
                 </div>
             </div>
             <div class="panel">
@@ -1960,6 +1979,8 @@ function renderTradfiPositions(data) {
 let _spotInstruments = [];
 let _spotQuoteMap = {};
 let _spotBalancesData = null;
+let _spotDetailId = '';
+let _spotLastPayload = {};
 
 function spotNum(value, digits = 8) {
     return Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: digits });
@@ -1968,6 +1989,23 @@ function spotNum(value, digits = 8) {
 function spotUsd(value) {
     const n = Number(value || 0);
     return Math.abs(n) > 0 && Math.abs(n) < 0.01 ? `$${n.toExponential(2)}` : `$${n.toFixed(2)}`;
+}
+
+// 点差按 bp 表达：宽点差（>100bp）取整数，BTC 这类要 3 位才看得出差别
+function spotBp(value) {
+    if (value === null || value === undefined) return '--';
+    const n = Number(value);
+    return n >= 100 ? n.toFixed(0) : n.toFixed(n >= 1 ? 2 : 3);
+}
+
+function spotPct(value, digits = 2) {
+    if (value === null || value === undefined) return '--';
+    const n = Number(value);
+    return `${n >= 0 ? '+' : ''}${n.toFixed(digits)}%`;
+}
+
+function spotChip(text, color) {
+    return `<span class="panel-badge ${color}" style="font-size:10px; margin-right:3px;">${escCopy(text)}</span>`;
 }
 
 async function loadSpotTab(force) {
@@ -1989,9 +2027,11 @@ async function loadSpotTab(force) {
     _spotQuoteMap = {};
     ((quotes && quotes.quotes) || []).forEach(x => { _spotQuoteMap[x.inst_id] = x; });
     _spotBalancesData = balances;
+    _spotLastPayload = { inst, quotes };
     renderSpotSummary(inst, quotes, balances);
     renderSpotInstruments();
     renderSpotBalances();
+    if (_spotDetailId) loadSpotDetail(_spotDetailId);
     if (badge) badge.textContent = `同步于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
 }
 
@@ -2000,46 +2040,181 @@ function renderSpotSummary(inst, quotes, balances) {
     const up = (quotes && quotes.up) || 0;
     const down = (quotes && quotes.down) || 0;
     const avg = (quotes && quotes.avg_chg24h_pct) || 0;
+    const board = (quotes && quotes.board) || {};
+    const tiers = board.tiers || {};
     const usdt = (balances && balances.usdt) || {};
     const totalEq = (balances && balances.total_eq_usdt) || 0;
     const assetCount = (balances && balances.asset_count) || 0;
     const dustCount = (balances && balances.dust_count) || 0;
+    const delistSample = (inst.delisting || []).map(d => d.inst_id).slice(0, 3).join(' · ');
     document.getElementById('spotSummary').innerHTML = [
         copyStat('交易对总数', inst.count || 0,
             Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(' · ')),
         copyStat('24h 涨/跌', `${up} / ${down}`, `均值 ${avg >= 0 ? '+' : ''}${avg.toFixed(2)}%`),
+        copyStat('中位点差', board.median_spread_bp ? `${board.median_spread_bp.toFixed(1)} bp` : '--',
+            `p90 ${board.p90_spread_bp ? board.p90_spread_bp.toFixed(0) : '--'} bp · 无买卖一档 ${board.no_book_count || 0}`,
+            (board.no_book_count || 0) > 0 ? 'amber' : ''),
+        copyStat('下架 / 变更预告', `${inst.delisting_count || 0} / ${inst.pending_change_count || 0}`,
+            delistSample || '无排期下架', (inst.delisting_count || 0) > 0 ? 'red' : ''),
+        copyStat('新上币 / 零费率', `${inst.new_listing_count || 0} / ${inst.zero_fee_count || 0}`,
+            `多报价币 ${inst.multi_quote_count || 0} 个`),
+        copyStat('流动性分层', `主力 ${tiers['主力'] || 0}`,
+            `活跃 ${tiers['活跃'] || 0} · 一般 ${tiers['一般'] || 0} · 冷门 ${tiers['冷门'] || 0}`),
+        copyStat('剔除非目录行情', (quotes && quotes.excluded_count) || 0,
+            ((quotes && quotes.excluded_sample) || []).slice(0, 3).join(' · ') || '无'),
         copyStat('统一账户权益', `$${totalEq.toFixed(2)}`, '含合约/跟单/策略占用'),
         copyStat('USDT 可用', spotNum(usdt.avail_eq, 4), `冻结 ${spotNum(usdt.frozen_bal, 2)}`),
         copyStat('资产币种', assetCount, `另有 ${dustCount} 个灰尘币种`),
     ].join('');
 }
 
-function renderSpotInstruments() {
-    const tbody = document.getElementById('spotTable');
-    if (!tbody) return;
+function spotRows() {
     const kw = ((document.getElementById('spotSearch') || {}).value || '').trim().toUpperCase();
     const quote = ((document.getElementById('spotQuote') || {}).value || '').trim().toUpperCase();
     const cat = ((document.getElementById('spotCategory') || {}).value || '');
-    const rows = _spotInstruments.filter(i =>
-        (!cat || String(i.category) === cat) &&
-        (!quote || i.quote === quote) &&
-        (!kw || (i.inst_id || '').toUpperCase().includes(kw) || (i.base || '').toUpperCase().includes(kw))
-    ).slice(0, 300);
+    const flag = ((document.getElementById('spotFlag') || {}).value || '');
+    const sort = ((document.getElementById('spotSort') || {}).value || 'vol');
+    const minVol = Number(((document.getElementById('spotMinVol') || {}).value || '').trim());
+    const qof = i => _spotQuoteMap[i.inst_id] || {};
+    const num = (v, dflt) => (v === null || v === undefined || isNaN(v) ? dflt : Number(v));
+    const rows = _spotInstruments.filter(i => {
+        const q = qof(i);
+        if (cat && String(i.category) !== cat) return false;
+        if (quote && i.quote !== quote) return false;
+        if (kw && !((i.inst_id || '').toUpperCase().includes(kw)
+            || (i.base || '').toUpperCase().includes(kw))) return false;
+        if (Number.isFinite(minVol) && minVol > 0 && !(q.vol_ccy24h >= minVol)) return false;
+        if (flag === 'delist') return !!i.is_delisting;
+        if (flag === 'change') return !!i.has_pending_changes;
+        if (flag === 'new') return !!i.is_new_listing;
+        if (flag === 'zero') return !!i.is_zero_fee;
+        return true;
+    });
+    if (sort === 'vol') rows.sort((a, b) => num(qof(b).vol_ccy24h, 0) - num(qof(a).vol_ccy24h, 0));
+    else if (sort === 'chg') rows.sort((a, b) => Math.abs(num(qof(b).chg24h_pct, 0)) - Math.abs(num(qof(a).chg24h_pct, 0)));
+    else if (sort === 'sod') rows.sort((a, b) => num(qof(b).chg_sod0_pct, -1e9) - num(qof(a).chg_sod0_pct, -1e9));
+    else if (sort === 'spread') rows.sort((a, b) => num(qof(b).spread_bp, -1) - num(qof(a).spread_bp, -1));
+    else if (sort === 'tight') rows.sort((a, b) => num(qof(a).spread_bp, 1e9) - num(qof(b).spread_bp, 1e9));
+    else if (sort === 'listed') rows.sort((a, b) => num(a.listed_days, 1e9) - num(b.listed_days, 1e9));
+    else rows.sort((a, b) => (a.inst_id || '').localeCompare(b.inst_id || ''));
+    return rows;
+}
+
+function renderSpotInstruments() {
+    const tbody = document.getElementById('spotTable');
+    if (!tbody) return;
+    const rows = spotRows().slice(0, 300);
     tbody.innerHTML = rows.length ? rows.map(i => {
         const q = _spotQuoteMap[i.inst_id] || {};
         const chg = q.chg24h_pct || 0;
+        const sod = q.chg_sod0_pct;
         const badgeColor = i.category === 4 ? 'amber' : (i.category === 3 ? 'purple' : 'blue');
+        const marks = [];
+        if (i.is_delisting) marks.push(spotChip(`下架${i.delist_in_days ? ' ' + i.delist_in_days.toFixed(1) + 'd' : ''}`, 'red'));
+        if (i.has_pending_changes) marks.push(spotChip('变更', 'amber'));
+        if (i.is_new_listing) marks.push(spotChip('新上', 'purple'));
+        if (i.is_zero_fee) marks.push(spotChip('零费率', 'green'));
         return `<tr>
             <td>${escCopy(i.inst_id)}</td>
             <td><span class="panel-badge ${badgeColor}" style="font-size:10px;">${escCopy(i.category_label)}</span></td>
             <td>${q.last ? spotNum(q.last) : '--'}</td>
-            <td style="color:var(--${chg >= 0 ? 'green' : 'red'})">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</td>
+            <td style="color:var(--${chg >= 0 ? 'green' : 'red'})">${spotPct(chg)}</td>
+            <td style="color:var(--${(sod || 0) >= 0 ? 'green' : 'red'})">${spotPct(sod)}</td>
+            <td>${spotBp(q.spread_bp)}${q.has_book === false ? ' <span style="font-size:9px;color:var(--text-muted)">无档</span>' : ''}</td>
+            <td>${q.amplitude_pct ? q.amplitude_pct.toFixed(2) + '%' : '--'}</td>
+            <td>${q.pos_in_range_pct === null || q.pos_in_range_pct === undefined ? '--' : q.pos_in_range_pct.toFixed(0) + '%'}</td>
             <td>${q.vol_ccy24h ? spotNum(q.vol_ccy24h, 0) : '--'}</td>
-            <td>${escCopy(i.quote)}</td>
-            <td>${spotNum(i.min_sz)}</td>
-            <td>${escCopy(i.state)}</td>
+            <td style="font-size:10px;">${escCopy(q.liquidity_tier || '--')}</td>
+            <td>${marks.join('') || '--'}</td>
+            <td><button class="top-btn" style="padding:1px 6px; font-size:10px;" onclick="loadSpotDetail('${escCopy(i.inst_id)}')">详情</button></td>
         </tr>`;
-    }).join('') : '<tr><td colspan="8" class="empty-state">无匹配交易对</td></tr>';
+    }).join('') : '<tr><td colspan="12" class="empty-state">无匹配交易对</td></tr>';
+}
+
+function spotSparkline(candles) {
+    const closes = (candles || []).map(c => c.close).filter(v => v !== null && v !== undefined);
+    if (closes.length < 2) return '';
+    const lo = Math.min(...closes), hi = Math.max(...closes), span = (hi - lo) || 1;
+    const pts = closes.map((v, k) =>
+        `${(k / (closes.length - 1) * 158 + 1).toFixed(1)},${(30 - (v - lo) / span * 28).toFixed(1)}`).join(' ');
+    const up = closes[closes.length - 1] >= closes[0];
+    return `<svg width="160" height="32" style="vertical-align:middle;"><polyline points="${pts}" fill="none"
+        stroke="var(--${up ? 'green' : 'red'})" stroke-width="1.5"/></svg>`;
+}
+
+function spotDetailCard(title, rows) {
+    return `<div style="flex:1 1 240px; border:1px solid var(--border); border-radius:6px; padding:6px 8px;">
+        <div style="font-size:11px; color:var(--text-secondary); margin-bottom:4px;">${title}</div>
+        <div style="font-size:11px; line-height:1.7;">${rows.map(([k, v]) =>
+            `<span style="color:var(--text-muted)">${escCopy(k)}</span> ${v}`).join('<br>')}</div>
+    </div>`;
+}
+
+async function loadSpotDetail(instId) {
+    const box = document.getElementById('spotDetail');
+    if (!box || !instId) return;
+    _spotDetailId = instId;
+    box.style.display = 'block';
+    box.innerHTML = `<div class="empty-state">${escCopy(instId)} 详情加载中…</div>`;
+    const data = await fetchAPI(`/api/spot/detail?inst_id=${encodeURIComponent(instId)}`
+        + '&bar=1H&limit=48&depth=10&refresh=1');
+    if (!data || data.ok === false) {
+        box.innerHTML = `<div class="empty-state">${escCopy((data && data.error) || '详情加载失败')}</div>`;
+        return;
+    }
+    const i = data.instrument || {};
+    const q = data.quote || {};
+    const bk = data.book || {};
+    const cd = data.candles || {};
+    const cs = cd.summary || {};
+    const changes = (i.pending_changes || []).map(p => `${p.param}→${p.new_value} @${p.effective_at}`).join(' / ') || '无';
+    box.innerHTML = `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start;">
+        ${spotDetailCard(`⚙️ ${escCopy(data.inst_id)} 规格`, [
+            ['状态', escCopy(i.state_label || i.state || '--')],
+            ['手续费组', escCopy(i.fee_group_label || '--')],
+            ['最小下单 / 步长', `${spotNum(i.min_sz)} / ${spotNum(i.lot_sz)}`],
+            ['价格精度 tickSz', spotNum(i.tick_sz)],
+            ['单笔上限 市价/限价', `${spotNum(i.max_mkt_sz)} / ${spotNum(i.max_lmt_sz)}`],
+            ['单笔上限金额', i.max_lmt_amt ? spotNum(i.max_lmt_amt, 0) : '--'],
+            ['价格限制带 浮动/硬上限', `${i.float_px_lmt_pct ?? '--'} / ${i.max_px_lmt_pct ?? '--'}（首 10 分钟 ${i.init_px_lmt_pct ?? '--'}）`],
+            ['开盘方式', escCopy(i.open_type_label || '--')],
+            ['已上线', (i.listed_days === null || i.listed_days === undefined) ? '--' : `${i.listed_days} 天`],
+            ['下架排期', i.delist_at ? `${escCopy(i.delist_at)}（${i.delist_in_days ?? '--'} 天）` : '无'],
+            ['可交易报价币', escCopy((i.trade_quote_ccys || []).join('/') || '--')],
+            ['参数变更预告', escCopy(changes)],
+        ])}
+        ${spotDetailCard('📈 行情', [
+            ['最新 / 中间价', `${spotNum(q.last)} / ${spotNum(q.mid_px)}`],
+            ['买一 / 卖一', `${spotNum(q.bid_px)} × ${spotNum(q.bid_sz, 4)} / ${spotNum(q.ask_px)} × ${spotNum(q.ask_sz, 4)}`],
+            ['点差', `${spotBp(q.spread_bp)} bp`],
+            ['24h 涨跌 / 日内', `${spotPct(q.chg24h_pct)} / ${spotPct(q.chg_sod0_pct)}`],
+            ['UTC0 / UTC8 开盘', `${spotNum(q.sod_utc0)} / ${spotNum(q.sod_utc8)}`],
+            ['24h 高 / 低', `${spotNum(q.high24h)} / ${spotNum(q.low24h)}`],
+            ['振幅 / 区间位置', `${q.amplitude_pct ? q.amplitude_pct.toFixed(2) + '%' : '--'} / ${q.pos_in_range_pct != null ? q.pos_in_range_pct.toFixed(0) + '%' : '--'}`],
+            ['24h 量（基础/报价）', `${spotNum(q.vol24h, 2)} / ${spotNum(q.vol_ccy24h, 0)}`],
+            ['流动性分层', escCopy(q.liquidity_tier || '--')],
+            ['行情时间', escCopy(q.ts || '--')],
+        ])}
+        ${spotDetailCard('📖 盘口深度（以报价币计）', bk.ok === false ? [['不可用', escCopy(bk.error || '--')]] : [
+            ['买一 / 卖一', `${spotNum(bk.best_bid)} / ${spotNum(bk.best_ask)}`],
+            ['点差', `${spotBp(bk.spread_bp)} bp`],
+            ['买盘深度', spotNum(bk.bid_depth_usdt, 2)],
+            ['卖盘深度', spotNum(bk.ask_depth_usdt, 2)],
+            ['失衡度', bk.imbalance != null ? bk.imbalance.toFixed(3) : '--'],
+            ['买前五档', (bk.bids || []).slice(0, 5).map(b => `${spotNum(b.px)}×${spotNum(b.sz, 3)}`).join(' ') || '--'],
+            ['卖前五档', (bk.asks || []).slice(0, 5).map(a => `${spotNum(a.px)}×${spotNum(a.sz, 3)}`).join(' ') || '--'],
+            ['快照时间', escCopy(bk.ts || '--')],
+        ])}
+        ${spotDetailCard(`🕯 K线 ${escCopy(cd.bar || '')}（${cs.count || 0} 根）`, cd.ok === false ? [['不可用', escCopy(cd.error || '--')]] : [
+            ['区间', `${escCopy(cs.first_at || '')} → ${escCopy(cs.last_at || '')}`],
+            ['开 / 收', `${spotNum(cs.open)} / ${spotNum(cs.last_close)}`],
+            ['高 / 低', `${spotNum(cs.high)} / ${spotNum(cs.low)}`],
+            ['涨跌 / 振幅', `${spotPct(cs.chg_pct)} / ${cs.amplitude_pct ? cs.amplitude_pct.toFixed(2) + '%' : '--'}`],
+            ['ATR%', cs.atr_pct != null ? cs.atr_pct.toFixed(3) : '--'],
+            ['均量（报价币）', spotNum(cs.avg_vol_ccy, 0)],
+            ['走势', spotSparkline(cd.candles)],
+        ])}
+    </div>`;
 }
 
 function renderSpotBalances() {

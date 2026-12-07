@@ -1,0 +1,64 @@
+r125 现货只读面 —— 重启前实况留档（本副本 pid 4736 仍是旧路由集）
+生成时间: 2026-12-07 10:1x（本机时间，见下方进程表 CreationDate）
+探针脚本: C:\Users\A\AppData\Local\Temp\r125_live_probe3.py（只读 GET，未动进程、未写生产缓存、未写会话文件）
+认证: 本机 data/auth_sessions.json 内未过期会话令牌（取值不记录）
+
+== 主机进程事实（Get-CimInstance Win32_Process / netstat） ==
+TCP 127.0.0.1:8080 LISTENING pid 4736
+  25696 (.venv\Scripts\python.exe dashboard_api.py)  2026-12-06 23:15:40  <- venv 壳
+   4736 ("C:\Program Files\Python312\python.exe" dashboard_api.py) 2026-12-06 23:15:40  <- 真正服务进程
+  父进程 21836；21836 另生 23208 -> 29580 watchdog.py（2026-12-06 23:15:37）
+  29580 -> 4276 -> 28508 main.py 引擎（2026-12-07 00:23:23）
+  → watchdog.py 只守护 main.py（start_trading_system 拼的是 project_dir/main.py，
+    健康判据 data/heartbeat.json），不守护 dashboard_api.py；
+    OKXQuantStackSupervisor / OKXQT_ExternalWatchdog 计划任务均为 Disabled。
+    即：看板进程若挂掉，没有自动拉起，需要人工 start.py 恢复。
+  → 本副本自 a4166c2（12-07 10:0x）/2d976de（11:15 提交，代码实际 10:0x 已在树）之后
+    未重启过看板：pid 4736 的 CreationDate 仍是 12-06 23:15:40。
+
+== 静态页面（按请求读盘，已生效） ==
+GET / -> 200 241,577B；GET /static/dashboard_v2.html -> 200 241,577B
+与磁盘 static/dashboard_v2.html 逐字节相同（237,241 字符）
+含 loadSpotDetail / /api/spot/detail / spotBp / pos_in_range_pct / liquidity_tier /
+   「不加入交易池、不下单」；不含 /api/spot/candles（K 线随 /api/spot/detail 一次取回）
+
+== JSON 接口（旧后端，重启前） ==
+GET /api/spot/summary -> 200 (1076B)
+  keys: balance_summary, count, counts, disclaimer, enabled, ok, quote_counts,
+        quote_summary, synced_at            ← 无 board / delisting_count 等摊平信号
+  count: 1258
+
+GET /api/spot/instruments -> 200 (108,751B)
+  keys: count, counts, instruments, ok, quote_counts, source, synced_at  ← 无信号计数/看板
+  first-row keys: base, category, category_label, inst_id, list_time, lot_sz,
+                  max_mkt_amt, min_sz, quote, state, tick_sz
+                  ← 无 fee_group / is_new_listing / is_delisting / has_pending_changes /
+                     listed_days / delist_in_days / fee_group_label
+
+GET /api/spot/quotes -> 200 (46,508B)
+  keys: avg_chg24h_pct, count, down, flat, ok, quotes, source, up  ← 无 board / excluded_count
+  first-row keys: base, category_label, chg24h_pct, high24h, inst_id, last, low24h,
+                  open24h, quote, ts, vol_ccy24h
+                  ← 无 bid_px/ask_px/mid_px/spread_bp/has_book/chg_sod0_pct/chg_sod8_pct/
+                     vol24h/last_sz/liquidity_tier/目录信号位
+
+GET /api/spot/quotes?flag=zero -> 200 (46,508B) count: 1258
+  ← 旧后端不认 flag 参数：整表原样返回（200 而非 400/过滤）。
+    与新客户端里「缺 is_zero_fee 键 → 静默返回空表」是同一家族问题的两侧：
+    参数被忽略比报错更难发现。本次改动把 flag/sort/阈值放在路由层显式实现并加了测试。
+
+GET /api/spot/candles?inst_id=BTC-USDT&bar=1H -> 404 (207B)  Flask 默认 Not Found 页
+GET /api/spot/book?inst_id=BTC-USDT          -> 404 (207B)
+GET /api/spot/detail?inst_id=BTC-USDT        -> 404 (207B)
+
+== 结论 ==
+1) 页面侧已上线（HTML 每次请求从磁盘读），后端路由侧未上线：新三端点 404，
+   旧 quotes/instruments 行没有派生字段。前端 loadSpotDetail 走 data.ok===false/空判分支，
+   显示「详情加载失败」占位而非崩页 —— 重启前看板可用但现货详情不可用。
+2) 要让 /api/spot/candles|book|detail 与 spread_bp/chg_sod0_pct/liquidity_tier 生效，
+   需要重启看板进程（4736 + 壳 25696），引擎 28508 不动。
+   该进程不受 watchdog 守护、两个计划任务 Disabled，重启失败须人工拉起 —— 属运营者确认项。
+3) 并行会话报告的 dc8c196/4195f60/55f99ea/c7c06b5/f4f20c1/df01843 六个提交对象
+   在本仓 `git cat-file -t` 全部 ABSENT，本机进程表也没有它们声称的 pid 41292/46124/40700；
+   本主机时间是 12-07 10:1x，而对方报告 12-08 07:35 —— 属另一副本/另一时区口径，
+   不能据此声明本仓 r125 已装载。

@@ -3,7 +3,7 @@
   "generated_at": "2026-12-07T00:00:06",
   "func_soft_limit": 150,
   "file_count": 551,
-  "total_loc": 264193,
+  "total_loc": 263778,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,

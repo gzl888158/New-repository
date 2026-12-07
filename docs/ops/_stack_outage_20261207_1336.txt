@@ -1,0 +1,55 @@
+# 实盘栈停摆取证（2026-12-07 13:12–14:55）——r125 第二次看板重启前置检查时发现
+
+性质：**只读取证**。本会话未重启引擎、未重启看板、未下单、未撤单、未改风控。
+取证时间：本机 2026-12-07 14:50–14:55（`Get-Date`；本会话 11:41 收口后与主机失联约 3 小时，期间事件全部来自日志与文件 mtime）。
+
+## 0. 当前状态（14:50–14:55）
+
+- **本机无任何 python 进程**：`tasklist` 无 python/pythonw；engine / watchdog / dashboard 全灭。
+- `127.0.0.1:8080` 无监听；`curl /api/health` = 连接失败；`data/heartbeat.json` **不存在**；`data/app.lock` 不存在。
+- 最后一次活动：engine 日志 pid=19260 最后一行 **13:35:58**；watchdog 最后一行 **13:32:26**（对 26208 心跳 uptime 0:15:05）；dashboard 日志最后 **13:13:46.579**（`dashboard.engine … Snapshot persiste…`）。
+- `data/` 目录 mtime 13:36；risk/observability 类文件最后写于 13:35。
+- HEAD = `6a1f76c`；工作树只剩外来在途（r118 `orchestration/*` 9 文件 +415、`config.yaml` `give_back` 22 行），本会话 r125 文件全部干净已入库。
+- 无 shutdown/traceback 收尾记录：main_stdout 仅三次 `RESTART` 横幅（13:16:13、13:17:21 等），无停止横幅；判定为**外部强停**（Stop-Process 级），不是代码崩溃退出。
+
+## 1. 只读交易所核对（14:52，GET `/api/v5/account/positions?instType=SWAP`，签名请求，只读）
+
+- 当前唯一持仓：**JCT-USDT-SWAP** short `pos=-203`（avgPx 0.00088、markPx 0.000874、uPnL **+1.218**、liqPx 0.00121、cross 10x）。该对不在 13:34 的本地快照里 ⇒ 13:36 之后新出现（人工操作侧）。
+- **STRK-USDT-SWAP 已不在持仓中**：13:35 本地快照仍是 short 33,723 张、entry 0.05495、mark 0.05892、uPnL −134.03、liq 0.06147（distance 4.68%）、margin 66.19；⇒ 13:36 之后已被人工平掉。
+- `GET /api/v5/trade/orders-algo-pending?ordType=conditional` = **0 条**（无遗留条件单/止盈止损单）。
+- 本地 `data/risk_status.json`（13:35 写）：`is_paused=true`、`pause_owner=operator:intervention`、`pause_time=2026-12-07T13:30:23`、原因「最大回撤超过 25%，触发紧急熔断（value=0.4193）」。
+
+## 2. 时间线（全部可在 `logs/watchdog_2026-12-07.log`、`logs/trading_2026-12-07.log`、`logs/main_stderr_20261207.log` 复核）
+
+- **10:46:52** 公共/私有 WebSocket 断链与数据停更 → watchdog `29580` 于 10:47:02 发 CTRL_BREAK，10s 未退 **10:47:12 强杀 engine `4276`** → 10:47:15 起 `23656`。之后 5 分钟一次心跳正常到 12:0x。
+- **12:08:40** STRK 保证金警告（CRITICAL，`risk.global_risk`）。
+- **13:12:38** 公共 WS 数据停更 3842s、私有 WS 心跳超时、`EMERGENCY REGIME DETECTED symbol=BTC-USDT-SWAP` → 13:12:58 watchdog 强杀 `23656` → 13:13:01 起 `22600`。
+- **13:14:27** 出现**第二个 watchdog `29688`** 并自行拉起 engine `8152`（与 `29580` 并存；两次整栈启停叠加）——与「有人在 13:14 前后手工整栈重启」一致；dashboard 进程 `7584` 此后再无日志输出。
+- **13:14:45** `[r122] 启动 sanity：回放宽限结束/回放已完成后回撤仍 37.87%`（CRITICAL）。
+- **13:15:12 / 13:16:10 / 13:17:18** 连续三次 attempt 1–3/10 均在同一点崩溃：
+  `AttributeError: 'OrderStartupSynchronizer' object has no attribute '_contracts_to_coins'`
+  （`main.py:414 → orchestration/scheduler/_scheduler.py:124 start() → order_startup_synchronizer.run() → execution/order_persistence.py:807`）。
+- **13:17:21** 第四次启动成功（PID 26208／真进程 19260），运行到 13:35:58。
+- **13:32:26** watchdog 最后一次心跳记录（此后再无任何 watchdog 行）。
+- **13:35:54** STRK 集中告警：`Position loss 192.96% exceeds threshold`、`MARGIN WARNING`、`LIQUIDATION WARNING … distance=4.68%, reducing 50%`——但所有 close/reduce 均为 `DISPOSITION … verdict=skipped:manual_override ratio=100%/50%/59%`；13:35:55 `drawdown_acceleration`（minor）熔断；13:35:57 `No trade activity for 179 minutes, triggering recovery check`。
+- **13:36 前后** 整栈静默消失（engine 19260、watchdog 29688，29580 此前已不在心跳序列），无退出记录。
+
+## 3. 现场发现的结构性缺陷（不修，待签字）
+
+`execution/order_persistence.py` 中 `class OrderStartupSynchronizer`（L671 起）在 `run()` 内两处调用 `self._contracts_to_coins(...)`（L807、L933），但该方法只定义在 **另一个类** `OrderPatrolService`（L1003，经 `OrderSelfHealMixin`）。文件当前**无本地改动**，最后一次提交是 `05de56b`（r92 #400）——属**已提交代码的潜伏崩溃点**：
+
+- 触发条件：引擎启动时本地存在 open 订单且能与交易所挂单匹配（`matched is not None` 且 `symbol` 非空）——恰是异常停摆后的恢复路径；
+- 后果：启动即崩溃、watchdog 重启循环（本次连崩 3 次），在挂单被清掉/成交后才可能自愈（第 4 次启动时该分支未命中）；
+- 最小修法（需单独签字，触碰执行/订单持久化）：把已有模块级 `_contracts_to_coins_helper(self.okx_client, symbol, contracts)`（L58）接入这两处，或让 `OrderStartupSynchronizer` 继承 `OrderSelfHealMixin`；并按红证先行补一条「有匹配挂单的启动同步」单测（现有测试未覆盖该分支）。
+
+## 4. r125 第二次看板重启的处置
+
+- 原计划（运营者「闭环」批准）：只杀 `dashboard_api.py`、裸起装载 `_CACHE_VERSION` 守卫。
+- 14:50 前置检查发现整栈已停（§0），前提变化：此刻单起看板只会展示 13:35 的旧本地快照（其中 STRK 仍显示为临近强平的在仓持仓，而交易所已平仓），误导大于价值；且看板与随后可能的整栈拉起存在 8080 端口冲突风险。
+- 因此**未执行**第二次看板重启。守卫已在 HEAD（`3f6188d`，红证＋干净树 152 passed＋终版全量回归背书），任何下一次启动（`start.py` 整栈或单侧裸起）都会自动装载——不再列为「待装载」事项。
+
+## 5. 待运营者决定
+
+1. 整栈是否/何时拉起（`start.py` 菜单 1？），以及 `is_paused=true`（operator:intervention）是否保持；
+2. 是否授权修复 §3 的 `OrderStartupSynchronizer` 崩溃点（执行路径，需单独签字与全量回归）；
+3. JCT-USDT-SWAP（−203 张，+1.2 USDT）是否为运营者手动仓位——本会话未触碰任何订单。

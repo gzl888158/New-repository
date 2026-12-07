@@ -659,6 +659,20 @@
                 <div class="panel"><div class="panel-header"><span class="panel-title">市场概览</span></div><div class="panel-body" id="marketOverviewPanel"></div></div>
             </div>
         </div>
+        <div class="grid-3" style="margin-top:10px;">
+            <div class="panel">
+                <div class="panel-header"><span class="panel-title">资金利用率</span><span class="panel-badge" id="ovUtilBadge">--</span></div>
+                <div class="panel-body"><div class="stats-grid" id="ovUtilStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div></div>
+            </div>
+            <div class="panel">
+                <div class="panel-header"><span class="panel-title">风控水位</span><span class="panel-badge" id="ovRiskBadge">--</span></div>
+                <div class="panel-body"><div class="stats-grid" id="ovRiskStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div></div>
+            </div>
+            <div class="panel">
+                <div class="panel-header"><span class="panel-title">引擎权益口径</span><span class="panel-badge" id="ovEqBadge">--</span></div>
+                <div class="panel-body"><div class="stats-grid" id="ovEqStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div></div>
+            </div>
+        </div>
     </div>
 
     <!-- Tab 2: 策略分析 -->
@@ -1279,6 +1293,7 @@ let alertHistory = [];
 let eventSource = null;
 let sseConnected = false;
 let _lastRenderHashes = {};
+let _sectionHashes = {};
 let _rafPending = false;
 
 // ─── Chart Performance Helper ───
@@ -1311,6 +1326,39 @@ function updateOrCreateChart(id, type, buildConfigFn, data) {
 
     charts[id] = new Chart(context, Object.assign({type: type}, buildConfigFn(null)));
     return charts[id];
+}
+
+// 正文区块级哈希跳过：数据未变时不重建 innerHTML（图表已有哈希跳过，文本区块此前每 tick 全量重写）
+function _sectionChanged(key, value) {
+    const hash = _hashData(value);
+    if (_sectionHashes[key] === hash) return false;
+    _sectionHashes[key] = hash;
+    return true;
+}
+
+// 图表空态：隐藏 canvas 而不是销毁它——销毁后 updateOrCreateChart 永远找不到锚点，
+// 数据恢复时该面板会永久停在「暂无数据」。
+function setChartEmpty(canvasId, message) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const body = canvas.parentElement;
+    canvas.style.display = 'none';
+    let empty = body.querySelector('.chart-empty[data-for="' + canvasId + '"]');
+    if (!empty) {
+        empty = document.createElement('div');
+        empty.className = 'empty-state chart-empty';
+        empty.dataset.for = canvasId;
+        body.appendChild(empty);
+    }
+    empty.textContent = message;
+}
+function clearChartEmpty(canvasId) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    canvas.style.display = '';
+    const empty = canvas.parentElement &&
+        canvas.parentElement.querySelector('.chart-empty[data-for="' + canvasId + '"]');
+    if (empty) empty.remove();
 }
 
 // ─── Auth ───
@@ -2201,6 +2249,7 @@ function _doRender(data) {
     renderMarketDetail(data.market_overview);
     renderCapitalEfficiency(data.capital_efficiency);
     renderCapitalUtilization(data.capital_utilization);
+    renderOverviewOperations(data.capital_utilization, data.risk_dashboard);
     renderRiskDashboard(data.risk_dashboard);
 
     // 图表类更新（重量级，通过 updateOrCreateChart 原地更新 + 哈希跳变）
@@ -2354,6 +2403,13 @@ function renderEquityCurve(data) {
 
     const badge = document.getElementById('badgeDD');
     const maxDD = summary.max_drawdown || 0;
+    if (points.length === 0) {
+        badge.textContent = '--';
+        badge.className = 'panel-badge';
+        setChartEmpty('equityChart', '暂无权益数据');
+        return;
+    }
+    clearChartEmpty('equityChart');
     badge.textContent = `最大回撤 ${(maxDD*100).toFixed(1)}%`;
     badge.className = 'panel-badge ' + (maxDD > 0.25 ? 'red' : maxDD > 0.15 ? 'amber' : 'green');
 
@@ -2389,6 +2445,7 @@ function renderHistoricalPerformance(data) {
         document.getElementById('histStats').innerHTML = '<div class="empty-state">暂无历史数据</div>';
         return;
     }
+    if (!_sectionChanged('histStats', data)) return;
     // 更新夏普比率
     document.getElementById('valSharpe').textContent = data.sharpe_ratio?.toFixed(3) || '--';
     document.getElementById('badgePeriod').textContent = data.period || '30日';
@@ -2419,7 +2476,8 @@ function renderHistoricalPerformance(data) {
 // ─── Overview: Strategy PnL ───
 function renderOverviewStrategy(data) {
     const strategies = data?.strategies || [];
-    if (strategies.length === 0) { document.getElementById('overviewStrategyChart').parentElement.innerHTML = '<div class="empty-state">暂无策略数据</div>'; return; }
+    if (strategies.length === 0) { setChartEmpty('overviewStrategyChart', '暂无策略数据'); return; }
+    clearChartEmpty('overviewStrategyChart');
 
     updateOrCreateChart('overviewStrategyChart', 'bar', function(existing) {
         return {
@@ -2450,7 +2508,8 @@ function renderOverviewPosition(data) {
     const values = Object.values(bySymbol).map(v => v.margin);
     const colors = ['#3B82F6','#22C55E','#F59E0B','#EF4444','#8B5CF6','#06B6D4','#EC4899','#94A3B8','#F97316','#10B981'];
 
-    if (labels.length === 0) { document.getElementById('overviewPositionChart').parentElement.innerHTML = '<div class="empty-state">暂无持仓</div>'; return; }
+    if (labels.length === 0) { setChartEmpty('overviewPositionChart', '暂无持仓'); return; }
+    clearChartEmpty('overviewPositionChart');
 
     updateOrCreateChart('overviewPositionChart', 'doughnut', function(existing) {
         return {
@@ -2475,6 +2534,7 @@ function renderOverviewMarket(data) {
         document.getElementById('marketOverviewPanel').innerHTML = '<div class="empty-state">暂无市场数据</div>';
         return;
     }
+    if (!_sectionChanged('ovMarket', data)) return;
     const regimeLabels = { bull: '牛市', bear: '熊市', neutral: '中性', volatile: '高波动' };
     const regimeColors = { bull: 'var(--green)', bear: 'var(--red)', neutral: 'var(--blue)', volatile: 'var(--amber)' };
     document.getElementById('marketOverviewPanel').innerHTML = `
@@ -2484,6 +2544,94 @@ function renderOverviewMarket(data) {
             <div class="ticker-row"><span class="ticker-symbol">市场状态</span><span class="ticker-change" style="color:${regimeColors[data.market_regime]||'var(--text)'}">${regimeLabels[data.market_regime]||data.market_regime}</span></div>
             <div class="ticker-row"><span class="ticker-symbol">波动率</span><span class="ticker-price">${fmtPctPlain(data.vix_like||0)}</span></div>
         </div>`;
+}
+
+// ─── Overview: 运行状态（资金利用率 / 风控水位 / 引擎权益口径） ───
+function renderOverviewOperations(cu, risk) {
+    if (!_sectionChanged('ovOps', [cu, risk])) return;
+    renderOverviewUtilization(cu || {});
+    renderOverviewRiskLevel(risk || {});
+    renderOverviewEngineEquity(risk || {});
+}
+
+function renderOverviewUtilization(cu) {
+    const badge = document.getElementById('ovUtilBadge');
+    const box = document.getElementById('ovUtilStats');
+    if (!box) return;
+    if (!cu || cu.error) {
+        if (badge) { badge.textContent = '不可用'; badge.className = 'panel-badge amber'; }
+        box.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">暂无资金利用率数据</div>';
+        return;
+    }
+    const CONF = {
+        normal: ['green', '正常'], low: ['amber', '偏低'], warming_up: ['blue', '观察期'],
+        high: ['amber', '偏高'], force_rebalance: ['red', '强制再平衡'], emergency_blocked: ['red', '冻结'],
+    };
+    const status = cu.status || 'normal';
+    const conf = CONF[status] || ['blue', status];
+    if (badge) { badge.textContent = conf[1]; badge.className = 'panel-badge ' + conf[0]; }
+    const rate = cu.utilization_rate || 0;
+    const target = cu.target_utilization ?? 0.85;
+    const boost = cu.position_boost ?? 1.0;
+    const mismatch = cu.margin_reconciliation_ok === false;
+    box.innerHTML = [
+        copyStat('利用率', fmtPctPlain(rate), `目标 ${fmtPctPlain(target)}`, rate >= target ? 'green' : 'amber'),
+        copyStat('仓位乘数', boost.toFixed(2), escCopy(cu.utilization_tier || ''), boost > 1 ? 'green' : 'blue'),
+        copyStat('闲置资金', `$${(cu.available_balance || 0).toFixed(2)}`,
+            cu.equity_mode && cu.equity_mode !== 'normal' ? `权益口径 ${escCopy(cu.equity_mode)}` : ''),
+        mismatch ? copyStat('保证金口径', '待核对', 'reconciliation_ok=false', 'red')
+                 : copyStat('推荐动作', escCopy(cu.recommended_action || 'none'), ''),
+    ].join('');
+}
+
+function renderOverviewRiskLevel(risk) {
+    const badge = document.getElementById('ovRiskBadge');
+    const box = document.getElementById('ovRiskStats');
+    if (!box) return;
+    const rm = risk.risk_metrics || {};
+    const ea = risk.engine_account || {};
+    const LEVELS = {
+        normal: ['green', '正常'], elevated: ['amber', '偏高'],
+        high: ['red', '高'], critical: ['red', '临界'],
+    };
+    const conf = LEVELS[rm.risk_level] || ['blue', rm.risk_level || '--'];
+    if (badge) { badge.textContent = conf[1]; badge.className = 'panel-badge ' + conf[0]; }
+    const paused = ea.is_paused === true;
+    box.innerHTML = [
+        copyStat('综合风险', (rm.total_risk_score ?? 0).toFixed(1), '0-100', conf[0]),
+        copyStat('当前回撤', fmtPctPlain(rm.current_drawdown || 0), 'effective_peak 口径',
+            (rm.current_drawdown || 0) > 0.15 ? 'red' : 'blue'),
+        copyStat('30日最大回撤', fmtPctPlain(rm.max_drawdown || 0), '剔除出入金',
+            (rm.max_drawdown || 0) > 0.25 ? 'red' : 'amber'),
+        copyStat('开仓状态', paused ? '已暂停' : '正常', paused ? escCopy(ea.pause_reason || '') : '',
+            paused ? 'red' : 'green'),
+    ].join('');
+}
+
+function renderOverviewEngineEquity(risk) {
+    const badge = document.getElementById('ovEqBadge');
+    const box = document.getElementById('ovEqStats');
+    if (!box) return;
+    const ea = risk.engine_account || {};
+    if (ea.fresh !== true) {
+        if (badge) {
+            badge.textContent = ea.age_seconds != null ? `快照 ${fmtAge(ea.age_seconds)}` : '不可用';
+            badge.className = 'panel-badge amber';
+        }
+        box.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">风控状态文件缺失或过期（不回落旧值）</div>';
+        return;
+    }
+    if (badge) { badge.textContent = `快照 ${fmtAge(ea.age_seconds)}`; badge.className = 'panel-badge green'; }
+    box.innerHTML = [
+        copyStat('引擎权益', ea.engine_equity != null ? `$${ea.engine_equity.toFixed(2)}` : '--',
+            '剔除跟单/外部', 'green'),
+        copyStat('引擎峰值', ea.engine_peak_equity != null ? `$${ea.engine_peak_equity.toFixed(2)}` : '--',
+            escCopy(ea.drawdown_basis || ''), 'blue'),
+        copyStat('外部已实现隔离', ea.external_realized != null ? `$${ea.external_realized.toFixed(2)}` : '--',
+            '不计入引擎基准', 'amber'),
+        copyStat('账户权益', ea.current_equity != null ? `$${ea.current_equity.toFixed(2)}` : '--',
+            ea.foreign_unrealized != null ? `外部浮动 ${ea.foreign_unrealized.toFixed(2)}` : '交易所口径'),
+    ].join('');
 }
 
 // ─── Strategy Comparison ───
@@ -2496,7 +2644,8 @@ function renderStrategyComparison(data) {
         badge.className = 'panel-badge green';
     } else { badge.textContent = '--'; }
 
-    if (strategies.length === 0) { document.getElementById('strategyBarChart').parentElement.innerHTML = '<div class="empty-state">暂无策略数据</div>'; return; }
+    if (strategies.length === 0) { setChartEmpty('strategyBarChart', '暂无策略数据'); return; }
+    clearChartEmpty('strategyBarChart');
 
     updateOrCreateChart('strategyBarChart', 'bar', function(existing) {
         return {
@@ -2565,7 +2714,8 @@ function renderStrategyDetail(data) {
 // ─── Strategy PnL Trend ───
 function renderStrategyPnlTrend(data) {
     const strategies = data?.strategies || [];
-    if (strategies.length === 0) { document.getElementById('strategyPnlTrend').parentElement.innerHTML = '<div class="empty-state">暂无数据</div>'; return; }
+    if (strategies.length === 0) { setChartEmpty('strategyPnlTrend', '暂无数据'); return; }
+    clearChartEmpty('strategyPnlTrend');
 
     updateOrCreateChart('strategyPnlTrend', 'bar', function(existing) {
         return {
@@ -3015,7 +3165,8 @@ function renderMarketDetail(data) {
 // ─── Funding Chart ───
 function renderFundingChart(data) {
     const items = data?.items || [];
-    if (items.length === 0) { document.getElementById('fundingChart').parentElement.innerHTML = '<div class="empty-state">暂无数据</div>'; return; }
+    if (items.length === 0) { setChartEmpty('fundingChart', '暂无数据'); return; }
+    clearChartEmpty('fundingChart');
 
     updateOrCreateChart('fundingChart', 'bar', function(existing) {
         return {
@@ -3038,7 +3189,8 @@ function renderFundingChart(data) {
 // ─── Liquidity Chart ───
 function renderLiquidityChart(data) {
     const items = data?.items || [];
-    if (items.length === 0) { document.getElementById('liquidityChart').parentElement.innerHTML = '<div class="empty-state">暂无数据</div>'; return; }
+    if (items.length === 0) { setChartEmpty('liquidityChart', '暂无数据'); return; }
+    clearChartEmpty('liquidityChart');
 
     updateOrCreateChart('liquidityChart', 'bar', function(existing) {
         return {

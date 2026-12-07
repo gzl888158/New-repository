@@ -1292,6 +1292,8 @@ class DashboardEngine:
                     "margin_ratio": round(snapshot.margin_ratio, 4),
                     "available_balance": round(snapshot.available_balance, 2),
                 },
+                # 引擎权益口径（跟单/外部隔离后的分子分母），只读展示
+                "engine_account": self._read_engine_account_display(),
                 "timestamp": datetime.now().isoformat(),
             }
 
@@ -1586,6 +1588,93 @@ class DashboardEngine:
         except Exception as e:
             logger.debug(f"read risk baseline failed: {type(e).__name__}: {e}")
             return 0.0, 0.0
+
+    @staticmethod
+    def _read_engine_account_display(max_age_seconds: float = 120.0) -> Dict[str, Any]:
+        """读取引擎权益口径（跟单/外部隔离后的分子分母）供综合概览展示。
+
+        数据源 ./data/risk_status.json（GlobalRiskControl 周期导出）：
+        - engine_equity / engine_peak_equity：隔离外部盈亏后的引擎权益与峰值
+        - external_pnl_exclusion：dict（realized_since_boot/foreign_unrealized_pnl）
+          或旧标量（仅已实现）；drawdown_basis：dict（engine_denominator）或标量
+        文件缺失/损坏/过期（>max_age_seconds）一律不回落旧值：
+        fresh=False 且数值全部置 None（#486/#491 陈旧种子教训）。
+        """
+        def _num(value):
+            try:
+                if isinstance(value, bool):
+                    return None
+                v = float(value)
+                return round(v, 2) if math.isfinite(v) else None
+            except (TypeError, ValueError):
+                return None
+
+        try:
+            path = "./data/risk_status.json"
+            if not os.path.exists(path):
+                return {}
+            with open(path, "r", encoding="utf-8") as f:
+                status = json.load(f)
+            if not isinstance(status, dict):
+                return {}
+
+            age = None
+            ts = status.get("last_update")
+            if ts:
+                try:
+                    age = (datetime.now() - datetime.fromisoformat(str(ts))).total_seconds()
+                except (TypeError, ValueError):
+                    age = None
+            fresh = age is not None and 0 <= age <= max_age_seconds
+
+            exclusion = status.get("external_pnl_exclusion")
+            external_realized = None
+            foreign_unrealized = None
+            if isinstance(exclusion, dict):
+                external_realized = _num(exclusion.get("realized_since_boot"))
+                foreign_unrealized = _num(exclusion.get("foreign_unrealized_pnl"))
+            elif exclusion is not None:
+                external_realized = _num(exclusion)
+
+            basis = status.get("drawdown_basis")
+            if isinstance(basis, dict):
+                drawdown_basis = str(basis.get("engine_denominator", ""))
+            elif basis is not None:
+                drawdown_basis = str(basis)
+            else:
+                drawdown_basis = ""
+
+            pause_reason = str(status.get("pause_reason") or "")
+
+            if not fresh:
+                return {
+                    "fresh": False,
+                    "age_seconds": round(age, 1) if age is not None else None,
+                    "engine_equity": None,
+                    "engine_peak_equity": None,
+                    "current_equity": None,
+                    "external_realized": None,
+                    "foreign_unrealized": None,
+                    "is_paused": None,
+                    "pause_reason": "",
+                    "drawdown_basis": "",
+                }
+
+            return {
+                "fresh": True,
+                "age_seconds": round(age, 1) if age is not None else None,
+                "engine_equity": _num(status.get("engine_equity")),
+                "engine_peak_equity": _num(status.get("engine_peak_equity")),
+                "current_equity": _num(status.get("current_equity")),
+                "external_realized": external_realized,
+                "foreign_unrealized": foreign_unrealized,
+                "is_paused": status.get("is_paused"),
+                "pause_reason": pause_reason,
+                "drawdown_basis": drawdown_basis,
+            }
+        except Exception as e:
+            logger.debug(f"read engine account display failed: {type(e).__name__}: {e}")
+            return {}
 
     def _get_cache(self, key: str) -> Optional[Any]:
         """获取缓存数据"""

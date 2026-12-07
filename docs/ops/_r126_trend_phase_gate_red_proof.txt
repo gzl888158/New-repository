@@ -1,0 +1,47 @@
+# r126 趋势相位门红证（EXHAUSTING 拒绝追单）
+
+- 改前树：`_r126red` worktree @ `1e2b222`（HEAD，生产树未动）
+- 测试文件 md5（提交版同字节）：`ed38ff4781a9f818c6a8c7d03f5a45b9`
+- 新模块 md5：`003832150af4cff6c00ad616f80760c4`
+
+## 阶段 1：仅拷测试（无任何实现）→ 收集期红
+
+```
+$ python -X utf8 -m pytest tests/unit/test_r126_trend_phase_gate.py -q
+ImportError while importing test module 'tests\unit\test_r126_trend_phase_gate.py'.
+E   ModuleNotFoundError: No module named 'strategies._trend_indicators'
+======================== 2 warnings, 1 error in 4.61s =========================
+```
+
+结论：测试面完全依赖本轮新增标尺，改前不可误绿。
+
+## 阶段 2：仅补纯增量模块（`strategies/_trend_indicators.py`），策略未接线 → 行为级红 5F/14P
+
+```
+$ python -X utf8 -m pytest tests/unit/test_r126_trend_phase_gate.py -q
+FAILED tests/unit/test_r126_trend_phase_gate.py::TestEmaTrendPhaseGate::test_exhausting_blocks_entry
+FAILED tests/unit/test_r126_trend_phase_gate.py::TestEmaTrendPhaseGate::test_unknown_phase_passes
+FAILED tests/unit/test_r126_trend_phase_gate.py::TestEmaTrendPhaseGate::test_disabled_config_bypasses_gate
+FAILED tests/unit/test_r126_trend_phase_gate.py::TestDonchianPhaseGate::test_exhausting_blocks_entry
+FAILED tests/unit/test_r126_trend_phase_gate.py::TestDonchianPhaseGate::test_unknown_phase_passes
+E   AttributeError: <module 'strategies.ema_trend_strategy' ...> has no attribute 'classify_entry_phase'
+E   AttributeError: <module 'strategies.donchian_breakout_strategy' ...> has no attribute 'classify_entry_phase'
+（5 条均为同一行为级缺口：策略入口没有相位门接线）
+================== 5 failed, 14 passed, 2 warnings in 2.69s ===================
+```
+
+结论：
+- 红不是「模块缺失」一种假象——把纯增量模块补进去后，缺口精确落在两组策略的入场门接线
+  （`_phase_filter_enabled` / `classify_entry_phase` 调用点），即本轮的「只收紧」行为本身。
+- 14 条通过与红线（golden ADX 13.6715726522、截断恒等、RSI 小样本）在旧树即成立：
+  它们钉的是「旧算法逐位不变 + 标尺数学正确」，属于防回归面，不承担红证。
+
+## 改动后（主树）
+
+```
+$ python -X utf8 -m pytest tests/unit/test_r126_trend_phase_gate.py -q
+19 passed
+```
+
+配套回归面：`tests/test_trend_phase.py`、`tests/unit/test_234_ghost_close_termination.py`、
+`tests/unit/test_sniper_strategy.py` 共 39 passed（改后主树）。

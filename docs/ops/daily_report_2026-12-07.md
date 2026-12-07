@@ -1,0 +1,46 @@
+# 日报 2026-12-07
+
+## 一、r123 永续/交割合约只读二期（已提交 `955ae36`，未装载看板）
+
+- 运营者指令「永续 / 交割合约模块完善」；范围限定只读面二期，写路径仍被 `_READ_PATHS` 白名单拒绝（只新增 4 个 GET 端点）。
+- 内容①到期分桶（新 `kernel/contracts_expiry.py` 76 行）：临交割 ≤3d / 交割周 ≤7d / 临近月 ≤30d；负天数不折 0（expired ≠ today）。
+- 内容②SWAP 资金费率（新 `core/okx_contract_derivatives.py` 277 行）：费率 / 年化（rate×3×365）/ 溢价 / 下次结算；范围＝持仓＋watchlist（watchlist 缺省空 ⇒ config.yaml 未改）。
+- 内容③FUTURES 基差：标记价 vs `index-tickers` idxPx；days≤0 不年化。④批量 mark-price / open-interest。⑤目录缺条目的持仓不再静默丢弃（降级「未知」保留，修长存缺陷类）。
+- 接口：`core/okx_contract_client.py` 310→379（`_derivatives()` 懒加载＋5 个委托）；改 `dashboard/contract_routes.py` 113→120、`dashboard_api.py` 650→653；新 `dashboard/contract_derivatives_routes.py` 40 行；`/api/contracts/instruments` 加 `expiring_within` 过滤＋`/api/contracts/derivatives` 聚合端点；`static/dashboard_v2.html` 到期/费率/基差/OI 列。
+- 红证：worktree `_r123red`（c6ca59a）终版 14 条测试 7F/7P 全为行为级红（ModuleNotFound `kernel.contracts_expiry`／`dashboard.contract_derivatives_routes`、KeyError `expiry_bucket`、assert 1==2 丢仓、AttributeError get_funding_rates/get_mark_prices/get_derivatives）；测试文件 md5 508632bb… 与提交版逐字节相同。证据 `docs/ops/_r123_contracts_phase2_red_proof.txt`。
+- 门禁：`test_complexity_freeze`＋`test_r74_census_predicate_gate_309`＋契约套件 64 passed（提交前定点）；全量回归 `docs/ops/_regression_20261207_084655_chunked_final.txt` 8409P/4F——4F 全数归因外来：3F＝并行会话现货 WIP 破坏 freeze（`dashboard/spot_routes.py` 131→250、`core/okx_spot_client.py` 287→297、生产总 LOC +602）与 census（新增生产 .py ⇒ files_scanned 552≠551），1F＝常驻 #498（qbot 第二写点，P2 未签）。mutation guard rc=1（MUTATED）复核：仅 `dashboard/spot_routes.py` 09:07:19 与 `core/okx_spot_client.py` 08:54:22 两文件，均为并行现货写、与本轮合约文件无交集 ⇒ 判外来漂移有效（r114/r122 同先例）；合约套件在 c09 桶内 399P/0F。
+- 装载：新路由/字段只在看板进程重启后生效；**引擎无需重启**（纯看板只读面）；静态 HTML 每请求读盘即时生效。未重启前不得声明「已装载」；重启属运营者确认项。
+
+## 二、r124 综合概览完善（已提交 `1267fb8`＋`b470fa3`，未装载看板）
+
+- 运营者指令「综合概览模块完善优化」；纯展示层，未动阈值/资金/杠杆/委托。
+- 修复①画布空态自毁（长存 UI 缺陷）：6 处图表（`equityChart`／`overviewStrategyChart`／`overviewPositionChart`／`strategyBarChart`／`strategyPnlTrend`／`fundingChart`／`liquidityChart`）空数据时曾把 `canvas.parentElement.innerHTML` 整体改写为「暂无…」，canvas 被销毁后 `updateOrCreateChart` 永远找不到锚点 ⇒ 数据恢复也永久停在空态。改为 `setChartEmpty()`（隐藏 canvas＋兄弟节点提示）与 `clearChartEmpty()`（恢复），数据恢复即可回图。
+- 修复②权益面板空数据时显示「最大回撤 0.0%」：`renderEquityCurve` 加空分支（badge `--`，不画图）。
+- 完善③综合概览新增 OPS 行（三卡）：资金利用率（`capital_utilization`：利用率/目标、仓位乘数/档位、闲置资金、保证金对账与推荐动作）、风控水位（`risk_dashboard`：综合风险分/等级、当前回撤（effective_peak 口径）、30 日最大回撤、开仓状态＋暂停原因）、引擎权益口径（引擎权益/引擎峰值/外部已实现隔离/账户权益＋外部浮动）。
+- 完善④引擎权益口径数据面：`dashboard/engine.py` 新增 `_read_engine_account_display()`（89 行，含注释），读 `data/risk_status.json` 并归一 dict/标量两种 schema（`external_pnl_exclusion.realized_since_boot`／`foreign_unrealized_pnl`、`drawdown_basis.engine_denominator`）；快照 >120s 判 stale，**数值全部置 None、不回落旧值**（#486/#491 陈旧种子教训），UI 显式提示「风控状态文件缺失或过期（不回落旧值）」；`get_risk_dashboard` 结果新增 `engine_account` 键（向后兼容，旧消费方无感）。
+- 性能⑤文本区块级哈希跳过：`_sectionHashes`＋`_sectionChanged()`，`renderHistoricalPerformance`／`renderOverviewMarket`／`renderOverviewOperations` 数据未变时不再每 tick 重建 innerHTML（图表原本已有 `_hashData` 跳过）。
+- 红证：worktree `_r124red`（955ae36，修复前）7F——每例均 `AttributeError: type object 'DashboardEngine' has no attribute '_read_engine_account_display'`；同树 HTML 中 `setChartEmpty/clearChartEmpty/renderOverviewOperations/ovUtilBadge` 出现次数 =0。证据 `docs/ops/_r124_overview_red_proof.txt`。
+- 门禁⑥基线修正 `b470fa3`：发现 r121/r122 轮（4b269fb）把 `scripts/complexity_baseline.json` 的 `total_loc` 从 262833 手补到 263632，而该树逐文件 `splitlines()` 实际合计 263217 ⇒ 普查等式 `den.lines == baseline.total_loc` 带 +415 通胀（`test_r74_census_predicate_gate_309` 在其后所有提交上必红，属遗留缺陷不是本轮引入）。本轮按逐字节口径收敛：`total_loc` = 263778（＝b470fa3 树 scan 实测，含本轮 engine.py +89），`dashboard/engine.py` 3097→3186，函数 `get_risk_dashboard` 155→157（加键 2 行，属有意增长）；file_count 551 不变。
+- 验证：干净 worktree `_r124verify`（b470fa3）133 passed＝`test_complexity_freeze`（PASS 551/263778）＋`test_r74_census_predicate_gate_309`（含 census 等式）＋`test_r77_publish_fail_closed_324`＋`test_r124_overview_engine_account`（7/7）＋`test_dashboard`＋`test_dashboard_risk_metrics_167`＋`test_okx_contract_client`。
+- 全量回归：见下节（干净 worktree `_r124verify` 内运行，被测树＝`b470fa3` 提交树）。
+
+## 三、门禁与全量回归
+
+- 最终运行：stamp `_regression_20261207_091855_chunked`，在干净 worktree `_r124verify`（检出 `b470fa3`，对共享树并行写免疫；498 files / 8368 items / 22 桶）执行。终判 **8351 passed / 13 failed / 0 error / 4 skipped**；mutation guard rc=0 `CLEAN`（起点 09:18:56 commit=b470fa3，启动后零 .py/基线保存 ⇒ 被测树与提交树逐字节相同）。`VERDICT: FAIL` 仅因 13 F，逐条归因如下——**无一是 r123/r124 代码回归**。
+- 7 F（chunk 08）＝干净树环境性：4×`test_kill_switch.py`（`disable` 走 `sign_disable`/`verify_disable_block`，要求 `.env` 的 `KILLSWITCH_DISABLE_TOKEN`；干净树只有 `.env.example` ⇒ fail-closed 拒绝）＋3×`test_manual_override_*`（运行期豁免表 `data/manual_override_positions.json` 为非跟踪文件，干净树缺失）。正证：同提交 `b470fa3` 主树（有 .env 与运行期 data）定向复跑这 3 个文件 **40 passed**。
+- 6 F（chunk 16）＝ 5 环境性＋1 已知项：4×`test_r84_kill_switch_disk_plane_367_370.py`（同令牌因，日志 `verdict=token_env_unset`；进程内置哑元 `KILLSWITCH_DISABLE_TOKEN` 后 **16 passed**）＋1×`test_r72_live_state_writer_isolation_301.py::test_301_live_risk_status_never_shows_fixture_shape_during_unit_run`（`NameError: name 'pytest' is not defined`——该用例仅在「实盘 risk_status.json 不存在」时走 `pytest.skip` 分支，而文件未 `import pytest`；干净树无实盘文件首次暴露，属潜伏测试缺陷，登记候选，非生产代码）＋1×`test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file`（写侧普查多出 `qbot/live_runner.py`＝**#498**，P2 未签、qbot 第二写点；084655 同红，非本轮引入）。
+- 基线门禁转绿：`test_complexity_freeze`（PASS 551/263778）、`test_r74_census_predicate_gate_309`、`test_r77_publish_fail_closed_324` 全过 ⇒ `b470fa3` 修复的 +415 手补膨胀已收敛，084655 的 3 条基线红不再出现。
+- 证据：`docs/ops/_regression_20261207_091855_chunked_final.txt`。
+
+## 四、装载说明与待办
+
+- r123＋r124 均为看板侧交付：**引擎不需要重启**；看板进程重启后新路由（`/api/contracts/derivatives`）与 `engine_account` 字段才生效；静态 HTML 即时生效。装载＝运营者确认项，本报告不声明已装载。
+- 队列不变：扩容 A/B/C（须签字）＞#496（须签字）＞#493＞#498（P2 未签）＞#501＞#502 候选＞#505（须签字）＞#504 余部……；#508（r120）已提交未装载。
+- 未动：阈值/资金/杠杆/委托；config.yaml 未碰；并行会话现货/编排 WIP 未碰（提交走 pathspec／隔离索引）。
+
+## 证据
+
+- `docs/ops/_r123_contracts_phase2_red_proof.txt`
+- `docs/ops/_r124_overview_red_proof.txt`
+- `docs/ops/_regression_20261207_084655_chunked_final.txt`
+- `docs/ops/_regression_20261207_091855_chunked_final.txt`

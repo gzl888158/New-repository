@@ -1,0 +1,182 @@
+r123 / 永续交割合约模块完善 改前补红（权威运行）
+================================================
+
+worktree: E:\新建文件夹\_r123red
+HEAD: c6ca59a8d859cc7d0142e84edb06e17b0ace136c（detached；生产树保持改前态，修复后代码为 955ae36 提交）
+test: tests/unit/test_okx_contract_client.py（最终版，14 条）
+command: python -X utf8 -m pytest -o addopts= -q tests/unit/test_okx_contract_client.py
+expect: 7 failed / 7 passed —— 新 7 条以行为级原因红，旧 7 条回归绿
+red reasons:
+  contract_expiry_buckets           ModuleNotFoundError: kernel.contracts_expiry（改前无此模块）
+  instruments_carry_expiry_fields  KeyError: 'expiry_bucket'
+  positions_keep_unknown_catalog    assert 1 == 2（目录缺条目持仓被静默丢弃）
+  funding_scope_annualized          AttributeError: get_funding_rates
+  marks_open_interest_and_basis     AttributeError: get_mark_prices
+  derivatives_aggregate_and_expiring AttributeError: get_derivatives
+  routes_expiring_filter            ModuleNotFoundError: dashboard.contract_derivatives_routes（路由面不存在）
+
+.......FFFFFFF                                                           [100%]
+================================== FAILURES ===================================
+________________________ test_contract_expiry_buckets _________________________
+
+    def test_contract_expiry_buckets():
+>       from kernel.contracts_expiry import contract_expiry
+E       ModuleNotFoundError: No module named 'kernel.contracts_expiry'
+
+tests\unit\test_okx_contract_client.py:169: ModuleNotFoundError
+____________________ test_instruments_carry_expiry_fields _____________________
+
+tmp_path = WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-3471/test_instruments_carry_expiry_0')
+
+    def test_instruments_carry_expiry_fields(tmp_path):
+        futures = [dict(_FUTURES[0], expTime=_ms(1.5)),
+                   dict(_FUTURES[1], expTime=_ms(40))]
+        fake = _FakeOkx({SWAP_INST: {"code": "0", "data": _SWAP},
+                         FUT_INST: {"code": "0", "data": futures}})
+        client = OkxContractClient(_cfg(tmp_path), okx_client=fake)
+        data = client.sync_instruments(refresh=True)
+        by_id = {i["inst_id"]: i for i in data["instruments"]}
+>       assert by_id["BTC-USDT-SWAP"]["expiry_bucket"] == "none"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'expiry_bucket'
+
+tests\unit\test_okx_contract_client.py:196: KeyError
+_______________ test_positions_keep_unknown_catalog_instruments _______________
+
+tmp_path = WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-3471/test_positions_keep_unknown_ca0')
+
+    def test_positions_keep_unknown_catalog_instruments(tmp_path):
+        # 交割合约已从目录下架/到期时，持仓不得因目录缺条目被静默丢弃
+        fake = _FakeOkx({
+            SWAP_INST: {"code": "0", "data": _SWAP}, FUT_INST: {"code": "0", "data": _FUTURES},
+            SWAP_POS: {"code": "0", "data": [
+                {"instId": "BTC-USDT-SWAP", "instType": "SWAP", "posSide": "long", "pos": "1",
+                 "avgPx": "100", "markPx": "110", "upl": "20", "margin": "40",
+                 "notionalUsd": "200", "lever": "5"},
+            ]},
+            FUT_POS: {"code": "0", "data": [
+                {"instId": "XYZ-USDT-261231", "instType": "FUTURES", "posSide": "short", "pos": "-2",
+                 "avgPx": "50", "markPx": "52", "upl": "-5", "imr": "20",
+                 "notionalUsd": "100", "lever": "5"},
+            ]},
+        })
+        client = OkxContractClient(_cfg(tmp_path), okx_client=fake)
+        result = client.get_positions()
+>       assert result["count"] == 2  # 不再 1
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert 1 == 2
+
+tests\unit\test_okx_contract_client.py:220: AssertionError
+______________ test_funding_scope_annualized_and_partial_failure ______________
+
+tmp_path = WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-3471/test_funding_scope_annualized_0')
+
+    def test_funding_scope_annualized_and_partial_failure(tmp_path):
+        fake = _FakeOkx({
+            SWAP_INST: {"code": "0", "data": _SWAP}, FUT_INST: {"code": "0", "data": _FUTURES},
+            SWAP_POS: {"code": "0", "data": [
+                {"instId": "BTC-USDT-SWAP", "instType": "SWAP", "posSide": "long", "pos": "1",
+                 "avgPx": "100", "markPx": "110", "upl": "20", "margin": "40",
+                 "notionalUsd": "200", "lever": "5"},
+            ]},
+            FUT_POS: {"code": "0", "data": []},
+            "/api/v5/public/funding-rate?instId=BTC-USDT-SWAP": {"code": "0", "data": [
+                {"instId": "BTC-USDT-SWAP", "fundingRate": "0.0001", "premium": "0.0002",
+                 "nextFundingTime": _ms(0.01)}]},
+            "/api/v5/public/funding-rate?instId=ETH-USDT-SWAP": RuntimeError("rate down"),
+        })
+        client = OkxContractClient(_cfg(tmp_path, funding_watchlist=["ETH-USDT-SWAP"]),
+                                   okx_client=fake)
+>       result = client.get_funding_rates()
+                 ^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'OkxContractClient' object has no attribute 'get_funding_rates'
+
+tests\unit\test_okx_contract_client.py:243: AttributeError
+_____________________ test_marks_open_interest_and_basis ______________________
+
+tmp_path = WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-3471/test_marks_open_interest_and_b0')
+
+    def test_marks_open_interest_and_basis(tmp_path):
+        futures = [dict(_FUTURES[0], expTime=_ms(10))]
+        fake = _FakeOkx({
+            SWAP_INST: {"code": "0", "data": _SWAP}, FUT_INST: {"code": "0", "data": futures},
+            FUT_POS: {"code": "0", "data": [
+                {"instId": "BTC-USDT-260626", "instType": "FUTURES", "posSide": "long", "pos": "1",
+                 "avgPx": "100", "markPx": "101", "upl": "1", "imr": "20",
+                 "notionalUsd": "101", "lever": "5"},
+            ]},
+            SWAP_POS: {"code": "0", "data": []},
+            SWAP_MARK: {"code": "0", "data": [
+                {"instId": "BTC-USDT-SWAP", "instType": "SWAP", "markPx": "100.5", "ts": "1"}]},
+            FUT_MARK: {"code": "0", "data": [
+                {"instId": "BTC-USDT-260626", "instType": "FUTURES", "markPx": "102", "ts": "1"}]},
+            SWAP_OI: {"code": "0", "data": [
+                {"instId": "BTC-USDT-SWAP", "instType": "SWAP", "oi": "10", "oiCcy": "1",
+                 "oiUsd": "1000", "ts": "1"}]},
+            FUT_OI: {"code": "0", "data": [
+                {"instId": "BTC-USDT-260626", "instType": "FUTURES", "oi": "5", "oiCcy": "0.5",
+                 "oiUsd": "500", "ts": "1"}]},
+            "/api/v5/market/index-tickers?instId=BTC-USDT": {"code": "0", "data": [
+                {"instId": "BTC-USDT", "idxPx": "100", "ts": "1"}]},
+        })
+        client = OkxContractClient(_cfg(tmp_path), okx_client=fake)
+    
+>       marks = client.get_mark_prices()
+                ^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'OkxContractClient' object has no attribute 'get_mark_prices'
+
+tests\unit\test_okx_contract_client.py:282: AttributeError
+___________________ test_derivatives_aggregate_and_expiring ___________________
+
+tmp_path = WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-3471/test_derivatives_aggregate_and0')
+
+    def test_derivatives_aggregate_and_expiring(tmp_path):
+        futures = [dict(_FUTURES[0], expTime=_ms(2)),   # imminent
+                   dict(_FUTURES[1], expTime=_ms(5)),   # near
+                   dict(_FUTURES[1], instId="XAU-USDT-270101", expTime=_ms(60))]  # normal 不入
+        fake = _FakeOkx({
+            SWAP_INST: {"code": "0", "data": _SWAP}, FUT_INST: {"code": "0", "data": futures},
+            SWAP_POS: {"code": "0", "data": []},
+            FUT_POS: {"code": "0", "data": []},
+            SWAP_MARK: {"code": "0", "data": []}, FUT_MARK: {"code": "0", "data": []},
+            SWAP_OI: {"code": "0", "data": []}, FUT_OI: {"code": "0", "data": []},
+        })
+        client = OkxContractClient(_cfg(tmp_path), okx_client=fake)
+>       data = client.get_derivatives()
+               ^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'OkxContractClient' object has no attribute 'get_derivatives'
+
+tests\unit\test_okx_contract_client.py:310: AttributeError
+_________________ test_routes_expiring_filter_and_derivatives _________________
+
+tmp_path = WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-3471/test_routes_expiring_filter_an0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000026B456BCD40>
+
+    def test_routes_expiring_filter_and_derivatives(tmp_path, monkeypatch):
+        import dashboard.contract_routes as cr
+>       import dashboard.contract_derivatives_routes as cdr
+E       ModuleNotFoundError: No module named 'dashboard.contract_derivatives_routes'
+
+tests\unit\test_okx_contract_client.py:321: ModuleNotFoundError
+---------------------------- Captured stderr call -----------------------------
+2026-12-07 08:43:43.292 | ERROR    | decision.ml_decision_engine:<module>:51 - sklearn not available — ML Decision Engine will be DISABLED (fail-closed)
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+tests/unit/test_okx_contract_client.py::test_routes_expiring_filter_and_derivatives
+  E:\新建文件夹\_r123red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_okx_contract_client.py::test_contract_expiry_buckets
+FAILED tests/unit/test_okx_contract_client.py::test_instruments_carry_expiry_fields
+FAILED tests/unit/test_okx_contract_client.py::test_positions_keep_unknown_catalog_instruments
+FAILED tests/unit/test_okx_contract_client.py::test_funding_scope_annualized_and_partial_failure
+FAILED tests/unit/test_okx_contract_client.py::test_marks_open_interest_and_basis
+FAILED tests/unit/test_okx_contract_client.py::test_derivatives_aggregate_and_expiring
+FAILED tests/unit/test_okx_contract_client.py::test_routes_expiring_filter_and_derivatives
+7 failed, 7 passed, 2 warnings in 1.87s

@@ -9,6 +9,7 @@
     upcChg（68 个对有 minSz/tickSz/maxMktSz 变更预告）、tradeQuoteCcyList（588 个对可多报价币）。
 验证：目录逐条补齐上述字段与中文口径，汇总给出「即将下架 / 变更预告 / 新上币 / 零费率」计数。
 """
+import json
 import time
 
 from core.okx_spot_client import OkxSpotClient
@@ -141,3 +142,36 @@ def test_catalog_lists_newest_pair_by_list_time(tmp_path):
     """新上币排序按 listTime 倒序，供「刚上线」观察位使用。"""
     data = _client(tmp_path).sync_instruments(refresh=True)
     assert data["newest"][:2] == ["XCSCO-USDC", "BTC-USDT"]
+
+
+def test_old_shape_catalog_cache_is_not_trusted(tmp_path):
+    """升级前形状的磁盘缓存必须作废重取，不得按 TTL 当新鲜返回。
+
+    12-07 10:36 重启实证：旧进程 08:30 写的 `data/spot/instruments.json` 只有 11 键（无
+    fee_group/expTime 派生位），新代码按「目录 6h」TTL 照单全收 → delisting/zero/new/pending
+    四个计数全静默归 0（看着像「现货没有下架排期、没有零费率对」），直到手工 `refresh=1`
+    才恢复 8/4/8/67。缓存层必须自己认出形状变了，而不是把「升级」这件事交给 6 小时。
+    """
+    cache_dir = tmp_path / "spot"
+    cache_dir.mkdir(parents=True)
+    old_rows = [{"inst_id": "BTC-USDT", "base": "BTC", "quote": "USDT", "category": 1,
+                 "category_label": "加密资产", "state": "live", "min_sz": 0.00001,
+                 "lot_sz": 0.00000001, "tick_sz": 0.1, "max_mkt_amt": 1000000.0,
+                 "list_time": 1611907686000}]
+    (cache_dir / "instruments.json").write_text(json.dumps(
+        {"_ts": time.time(), "data": {"synced_at": "2026-12-07T08:30:43", "count": 1,
+                                      "counts": {"加密资产": 1}, "quote_counts": {"USDT": 1},
+                                      "instruments": old_rows}}), encoding="utf-8")
+    fake = _FakeOkx({INSTRUMENTS: {"code": "0", "data": _ROWS}})
+    client = OkxSpotClient({"okx_spot": {"enabled": True, "cache_ttl_sec": 300,
+                                        "cache_dir": str(cache_dir)}}, okx_client=fake)
+    data = client.sync_instruments(refresh=False)
+    assert data["source"] == "live", data.get("source")
+    assert any(INSTRUMENTS in path for _, path in fake.calls)
+    assert data["count"] == 5
+    assert data["delisting_count"] == 2 and data["zero_fee_count"] == 1
+    text = (cache_dir / "instruments.json").read_text(encoding="utf-8")
+    assert '"_v": 2' in text                        # 重取后必须带形状版本回写
+    assert '"fee_group": "11"' in text              # 新形状字段确实落盘
+    again = client.sync_instruments(refresh=False)   # 新形状缓存这才允许命中
+    assert again["source"] == "cache" and again["delisting_count"] == 2

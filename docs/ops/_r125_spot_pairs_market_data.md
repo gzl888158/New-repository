@@ -76,6 +76,8 @@
 
 引擎不加载该模块，生效只需**看板进程单独重启**（需运营者确认）；磁盘缓存目录沿用 `data/spot`，缓存文件会因新字段变大（instruments 约 288KB → 含派生字段更大），旧字段全部保留，回滚不产生不兼容。提现、下单、杠杆、策略配置均未触及。本仓 `config.yaml` 里**没有 `withdraw_watcher` 这个键**（`grep -rn withdraw_watcher` 零命中），本轮的 config 改动只有 `okx_spot.candle_ttl_sec` / `book_ttl_sec` 两行。
 
+2026-12-07 10:36 运营者批准，看板已单独重启装载（引擎与 watchdog 未动，停机窗口 <6s，逐端点复测见 §7 与 `docs/ops/_r125_post_restart_probe.txt`）。
+
 ## 4.1 副本分叉（本轮核对出来的一件事，须运营者知晓）
 
 本轮收口时收到两条并行会话留痕，称其已在 `55f99ea` / `c7c06b5` / `f4f20c1` 提交并重启过实盘。在**本仓**逐条核对的结果是：这三个提交对象不存在（`git cat-file -t` 全部 `Not a valid object name`、`git log --all` 无此哈希），HEAD 仍是 `b470fa3`；他们描述的 `docs/ops/operational_ledger_2026-12-07.md` 本仓不存在（本仓账本是 `docs/ops_action_ledger.md`，顶部编号到 #514）；他们的 `dashboard_api.py` 是 3872 行（本仓同路径 653 行——本仓已把看板路由拆成 `dashboard/*_routes.py`）；本仓全树也没有 `withdraw_watcher`。他们的时间戳（12:0x–14:0x）比本机时钟（`date` = 09:34 +0800）晚约 4 小时。
@@ -87,3 +89,14 @@
 - 把 `spread_bp` 与 `board.p90_spread_bp` 接进 TP 触发门槛的候选评估（按对的流动性分层给不同最小止盈），而不是继续调全局参数。
 - `is_delisting`/`has_pending_changes` 目前是展示信号；若要接进选币池，需先确认「只读模块不得影响交易池」这条边界是否放开。
 - 手续费组 18/25 的实际费率文档未列，需要时再按账户 `fee-rate` 端点核对（属账户级只读，另开一轮）。
+
+## 7. 装载实证与缓存形状守卫（12-07 10:36 重启后补记）
+
+重启过程与逐端点结果留在 `docs/ops/_r125_post_restart_probe.txt`（预检 + 停机 + 拉起 + 复测全序）。要点三条：
+
+1. **装载确认**：`/api/spot/candles|book|detail` 从 400/404 变 200，`instruments` 行 11 键 → 41 键，`quotes` 行带上 `spread_bp`/`chg_sod0_pct`/`liquidity_tier`，写方法一律 405，`?flag=zero` 从「旧后端忽略参数吐 1258 行」变成「返回 4 个真零费率对」。引擎 `heartbeat.json` age 7.8s、pid 28508/29580 未动。
+2. **重启方式有讲究**：`.env` 是 `dashboard/context.py:23` / `configs/settings.py:12` 自己 `load_dotenv()` 的，所以只能裸起 `python dashboard_api.py`（包装脚本会改 `argv[0]`，#256 进程身份 `claim_process_identity("dashboard","dashboard_api.py")` 拒绝认领，日志归因错乱）；`start.py` 菜单的「[2] 重启系统」是 `hard_stop()` 杀整栈（含引擎），不能用于单侧重启。另证：`watchdog.py:start_trading_system()` 只拼 `project_dir/main.py`，**看板不在守护范围内**，挂了须人工拉起。
+3. **抓到的真缺陷（第三例静默归零）**：重启后第一分钟四个信号计数全 0、`flag=zero` 空表。根因不是派生层，而是磁盘缓存的形状信任——`data/spot/instruments.json` 是旧进程写的 11 键行，目录缓存 TTL = `max(cache_ttl_sec, 21600)` = 6h，新代码按 TTL 照单全收，从已剪枝行里推不出信号。`refresh=1` 立刻恢复 8/4/8/67（`pending` 67 vs 早上 68 是行情本身在动）。修复按红证先行：`test_old_shape_catalog_cache_is_not_trusted` 先红（`AssertionError: cache`），再给缓存加 `_CACHE_VERSION = 2` 封套（`_cache_store` 写 `_v`、`_cache_load` 只在形状版本相符时命中，live 失败时的 `stale_cache` 回退同样不接受错形状），现货四文件 **38 passed**。LOC 代价 `core/okx_spot_client.py` 301 → 306（+5），基线 re-anchor `264423 → 264428`（仍只算自己的增量，不 `--update`），门禁复跑只剩外来 [A] +415。
+
+这条守卫**要下一次看板重启才进活进程**（本次重启装载的是 `a4166c2`+`2d976de` 的形状）。当前活进程数据已经正确（缓存已被 `refresh=1` 刷成新形状，quotes 侧 30s 自愈），所以不是故障，只是「下次改形状时不会再静默 6 小时」。
+

@@ -1,0 +1,86 @@
+r125 看板单进程重启 + 重启后实况留档（运营者 12-07 批准「重启」）
+本机时间线（date 实测，非并行会话口径）：10:35:24 预检 → 10:36:32 停止 → 10:36:33 拉起 → 10:37:04 复测
+驱动脚本：C:\Users\A\AppData\Local\Temp\r125_restart_dashboard.py、r125_post_probe.py（只读 GET）
+
+== [0] 重启前预检（r125_preflight.py，不杀进程） ==
+把「新进程能否起来」先证明一遍，依据是本树有 9 个外来未提交的 orchestration/*.py（r118 在途）：
+  dotenv 注入：DASHBOARD_TOKEN=True DASHBOARD_HOST=False DASHBOARD_PORT=False
+               OKX_API_KEY=True ALERT_WEBHOOK=True（只打印布尔，不打印取值）
+  import dashboard_api -> OK（8 条 /api/spot 路由全在，全部仅 GET）
+  SIGNAL_KEYS={'delist':'is_delisting','change':'has_pending_changes',
+               'new':'is_new_listing','zero':'is_zero_fee'}
+  OkxSpotClient MRO=['OkxSpotClient','SpotMarketMixin','object']
+  PREFLIGHT: PASS
+另核：`.env` 由 dashboard/context.py:23 与 configs/settings.py:12 的 load_dotenv() 自行加载，
+      所以必须裸起 `python dashboard_api.py`（不能用包装脚本——argv[0] 一变，
+      StructuredLogger.claim_process_identity("dashboard","dashboard_api.py") 按 #256 拒绝认领，
+      日志进程归因会错乱）。预检里那句
+      「#256 进程身份认领被拒: role=dashboard 入口=r125_preflight.py ≠ dashboard_api.py」就是证据。
+再核：start.py 的交互菜单里「[2] 重启系统」走 hard_stop()=杀整栈（含引擎），
+      故看板单侧重启不能用 start.py，只能手工按 _launch() 同参拉起。
+
+== [1] 停止 + 拉起（只碰 dashboard_api） ==
+重启前：p=25696(venv 壳, pp=21836) / p=4736(真进程) 均起于 2026-12-06 23:15:40
+必须存活：23208->29580 watchdog.py（23:15:37）、4276->28508 main.py（12-07 00:23:23）
+脚本内置断言：targets ∩ must-survive = 空，否则拒绝执行
+  Stop-Process 25696 -> killed（venv 壳一死，真进程 4736 随 job object 一起消失：
+    再查 4736 时 Get-CimInstance 已无此进程，脚本按「命令行不匹配」跳过，并非漏杀）
+  netstat: 127.0.0.1:8080 released after 0.0s
+拉起（与 start.py:_launch 同参）：cwd=仓库、`.venv\Scripts\python.exe dashboard_api.py`、
+  stdout/stderr 追加 logs/dashboard_20261207.log、CREATE_NO_WINDOW|CREATE_NEW_PROCESS_GROUP
+  新进程：p=19480(壳, pp=17248=已退出的启动器) -> p=7584(真进程) 起于 2026-12-07 10:36:33
+  8080 重新监听：5s 内 ⇒ 停机窗口 <6s
+重启后复核：23208/29580/4276/28508 全部仍在，survivors intact=True；
+  data/heartbeat.json  age 7.8s（引擎心跳未断）
+  GET /api/system_status 200 (442B)、GET /api/health 200
+     {"dashboard":"running","heartbeat_age_seconds":8,"restart_count":2,"status":"ok"}
+     （restart_count=2 是引擎历史值，与本次看板重启无关）
+
+== [2] 重启后现货端点（全部 200，只读） ==
+/api/spot/summary     200 3635B  keys 含 board/delisting/pending_changes/new_listings/
+                                   fee_groups/state_counts/multi_quote_count/zero_fee_count
+/api/spot/instruments 200 110,084B rows=500（路由默认 limit=500，全量 1258 需翻页/放大 limit）
+/api/spot/quotes      200 147,211B count=1258 excluded_count=6
+                                   first spread_bp=22.96 chg_sod0_pct=-9.92
+/api/spot/quotes?sort=spread&max_spread_bp=100  200 rows=200 first spread_bp=99.96（排序+门槛生效）
+/api/spot/candles?inst_id=BTC-USDT&bar=1H&limit=48  200 rows=48
+      summary={'count':48,'high':47395.4,'low':40787.1,'chg_pct':6.7018,'atr_pct':2.0989}
+      首行 ts_ms=1796439600000 closed=True（升序＋收盘位正确）
+/api/spot/candles?bar=7Q                       400 unsupported_bar
+/api/spot/candles?inst_id=BTC-USDT%3Flimit%3D1  400 invalid_inst_id（注入被拦）
+/api/spot/book?inst_id=BTC-USDT&depth=5  200 bid_usdt=61,084 ask_usdt=11,524
+      spread_bp=0.0213 inst_id=BTC-USDT（上游不给 instId，回落请求参数生效）
+/api/spot/detail?inst_id=BTC-USDT&bar=1H&depth=5  200 19,809B（目录+行情+盘口+K 线聚合）
+只读承诺复测：POST/PUT/DELETE 一律 405
+页面复测：GET / 200 241,577B＝磁盘 static/dashboard_v2.html 字节数（文本比对差异来自 CRLF，
+      与重启前留档一致），含 loadSpotDetail/spotBp/pos_in_range_pct/「不加入交易池、不下单」
+全场点差看板（live 口径）：median 47.48bp、no_book 14、tiers 主力 121/活跃 242/一般 271/冷门 624
+  （与 12-07 08:33 探针的 42.03bp 有漂移，行情本身在动；分档口径未变）
+
+== [3] 重启后第一分钟抓到的真问题（已修，见 §4） ==
+现象：summary/instruments 的 delisting_count/zero_fee_count/new_listing_count/pending_change_count
+      全 = 0，/api/spot/quotes?flag=zero 返回 0 行；instruments 显示 source=cache、
+      synced_at=2026-12-07T08:30:43（2h07m 前）。
+根因：data/spot/instruments.json 是**旧进程**写的，行形状只有 11 键（无 fee_group/信号位）。
+      目录缓存 TTL 是 max(cache_ttl_sec, 21600)=6h（设计如此，目录变化慢），
+      新代码按 TTL 照单全收，派生层从已剪枝行里推不出任何信号 ⇒ 四个计数静默 0。
+      这正是本档 §「SIGNAL_KEYS 静默空表」的同族问题第三次出现，而且这次出现在生产路径上。
+处置：`/api/spot/instruments?refresh=1` 强制重取 → 立刻恢复
+      delisting 8 / zero 4 / new 8 / pending 67，行形状 41 键；
+      quotes 侧因其 TTL=30s，下一次 live 装载时与已刷新的目录 join，
+      35s 后复测 `flag=zero` = 4 行（USDC-EUR、PYUSD-USDT、USDC-USDT、BRL1-BRL）。
+      ⇒ 装载结果正确，但「升级后最多 6 小时静默归 0」不可接受。
+
+== [4] 修复（红证先行） ==
+红证：tests/unit/test_r125_spot_catalog.py::test_old_shape_catalog_cache_is_not_trusted
+      先跑 = FAILED `AssertionError: cache`（旧形状缓存被当新鲜返回，行为级红，非收集期错）
+修法：core/okx_spot_client.py 给磁盘缓存加形状版本封套
+      `_CACHE_VERSION = 2`；_cache_store 写 `_v`；_cache_load 仅在
+      `isinstance(data,dict) and payload["_v"] == _CACHE_VERSION` 时命中，
+      旧缓存（无 _v）与未来任何形状变更都自动作废重取；live 失败时的 stale_cache 回退
+      也不会再回吐错形状。
+绿证：4 个现货测试文件 38 passed（catalog 6 / market 15 / routes 10 / client 7）。
+LOC：core/okx_spot_client.py 301 -> 306（+5：封套常量 3 行＋_cache_load 拆 2 行），
+     scripts/complexity_baseline.json 同步 re-anchor 264423 -> 264428（只算我自己的 +5，
+     未用 --update 吞外来量），门禁复跑只剩外来 [A] +415，[B] 文件膨胀项消失。
+生效条件：该修复须在**下一次看板重启**后才进活进程；本次重启装载的是 a4166c2/2d976de 的代码。

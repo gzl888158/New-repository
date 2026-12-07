@@ -45,7 +45,7 @@
 - `docs/ops/_regression_20261207_084655_chunked_final.txt`
 - `docs/ops/_regression_20261207_091855_chunked_final.txt`
 
-## 五、r125 现货交易对与行情完善（本仓 `a4166c2`，未装载看板）
+## 五、r125 现货交易对与行情完善（本仓 `a4166c2`＋`9186cc0`，12-07 10:36 看板已装载）
 
 - 指令「现货交易对与行情完善」，边界＝只读：不进交易池、不下单、不改策略/杠杆/提现；写路径仍被白名单拒绝，`url_map` 里非 GET 的现货路由为 0。
 - 做了什么：目录侧把被丢弃的 46 个 instruments 键做成可用口径（下架排期 8、`upcChg` 变更预告 68、零费率 4、新上币 8、多报价币 588、三档价格限制带、单笔上限、开盘方式）；行情侧补点差与盘口感知（买一/卖一/`spread_bp`/`has_book`，实测 BTC-USDT 0.0216bp、全场中位 42.03bp、p90 185.03bp、最差 19442.97bp）与日内（UTC0/UTC8）涨跌、振幅、区间位置、流动性分层、`vol24h`/`last_sz`；新增 `/api/spot/candles`·`/api/spot/book`·`/api/spot/detail` 三只读端点与 `data/spot` TTL 缓存（candle 60s／book 10s）；现货页签重做（排序／筛选／标记列／详情卡）。
@@ -54,4 +54,6 @@
 - 修掉的静默缺陷：`/api/spot/quotes?flag=zero` 因 `quote_extras` 漏 `is_zero_fee` 而空表，改为由 `SIGNAL_KEYS` 反推＋结构断言，修后实测 4 行且与目录一致。
 - 全量分片回归：**8395 passed / 3 failed / 0 error**（起点 `787543a`、502 个 `git ls-files` 测试文件／20 桶轮转／墙钟 1429s／BelowNormal／mutation guard **CLEAN**：起点后零 .py 写）；三条红全数归因外来：c01 `test_live_repo_matches_committed_baseline` 与 c11 `test_309_census_denominator_equals_the_frozen_baseline` 同一根因＝主树未提交的 `orchestration/quant_agi_orchestrator/*` 净增恰好 +415（r118 在途，`git diff --numstat` 逐项核对：_diagnostic_account_plugins 210／_perception 57／_config_schema 55／_learning_state 39／_config_init 29／_action_dispatch 14／scheduler 8），与本轮文件无交集；c08 `test_r85_killswitch_disk_proof_375::test_only_the_kill_switch_class_writes_the_state_file`＝常驻 **#498**（`['core/kill_switch.py', 'qbot/live_runner.py']` 第二个 L0 状态写点，P2 未签）。本轮 30 例落在 c13/c14/c15，0 红。（`docs/ops/_regression_20261207_0943_chunked_final.txt`）。
 - 装载：本仓看板进程 pid 25696/4736 重启后新字段与新路由生效；引擎不加载该模块、无需重启；HTML 已即时生效（`curl :8080/` 与磁盘逐字节相同），未重启前现货新列为空、详情显示「详情加载失败」，无资损面。重启＝运营者确认项。
+- 装载执行（运营者批准）：10:36:32 只停 `dashboard_api.py` 的 25696/4736，10:36:33 按 `start.py:_launch` 同参裸起 19480/7584，8080 五秒内复听 ⇒ 停机 <6s；引擎 28508／watchdog 29580 与 `heartbeat.json`（age 7.8s）未受影响。复测 `candles·book·detail` 由 404→200、写方法 405、`?flag=zero` 出 4 个真零费率对，全场中位点差 47.48bp（早间 42.03bp，行情自身漂移）。
+- 装载即抓到的第三例静默归零：旧进程写的 11 键 `instruments.json` 被新代码按目录 6h TTL 照用，四个信号计数一度全 0，`refresh=1` 恢复 8/4/8/67；已加磁盘缓存形状版本封套 `_CACHE_VERSION=2`（红证先行：`test_old_shape_catalog_cache_is_not_trusted` 先红 `cache≠live`），`core/okx_spot_client.py` 301→306、基线 264423→264428（不吃外来 +415），现货四文件 38 passed。守卫待下一次看板重启进活进程，本次活进程数据已正确。
 - 提醒：并行会话工作在另一副本（`E:\新建文件夹\okx`），其 `withdraw_watcher` P0 修复与本仓 `config.yaml`（无该键）不同源；两副本合并前编号与基线不可互认。

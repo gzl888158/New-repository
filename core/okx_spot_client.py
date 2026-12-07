@@ -36,6 +36,10 @@ _READ_PATHS = frozenset({
 
 _DISCLAIMER = "只读同步：仅同步现货目录/行情和统一账户币种资产，不加入交易池、不下单。"
 
+# 缓存形状版本：行字段增删时 +1；旧形状（含升级前无 _v 的缓存）按未命中强制重取
+# ——12-07 重启实证：旧进程写的 11 键 instruments 缓存被新代码按 6h TTL 照用，四个信号计数静默归 0。
+_CACHE_VERSION = 2
+
 
 def _category(value: Any) -> int:
     try:
@@ -288,7 +292,8 @@ class OkxSpotClient(SpotMarketMixin):
         try:
             with open(path, encoding="utf-8") as fh:
                 payload = json.load(fh)
-            return payload if isinstance(payload.get("data"), dict) else None
+            shape_ok = isinstance(payload.get("data"), dict) and payload.get("_v") == _CACHE_VERSION
+            return payload if shape_ok else None
         except Exception:  # noqa: BLE001 - 缓存损坏按无缓存处理
             return None
 
@@ -296,6 +301,6 @@ class OkxSpotClient(SpotMarketMixin):
         try:
             os.makedirs(self.cache_dir, exist_ok=True)
             with open(self._cache_path(key), "w", encoding="utf-8") as fh:
-                json.dump({"_ts": time.time(), "data": data}, fh, ensure_ascii=False)
+                json.dump({"_ts": time.time(), "_v": _CACHE_VERSION, "data": data}, fh)
         except Exception as exc:  # noqa: BLE001 - 缓存写入失败不影响返回
             logger.debug(f"okx_spot cache save failed: {exc}")

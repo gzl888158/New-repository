@@ -92,11 +92,13 @@
 
 ## 7. 装载实证与缓存形状守卫（12-07 10:36 重启后补记）
 
-重启过程与逐端点结果留在 `docs/ops/_r125_post_restart_probe.txt`（预检 + 停机 + 拉起 + 复测全序）。要点三条：
+重启过程与逐端点结果留在 `docs/ops/_r125_post_restart_probe.txt`（预检 + 停机 + 拉起 + 复测全序）。要点四条：
 
 1. **装载确认**：`/api/spot/candles|book|detail` 从 400/404 变 200，`instruments` 行 11 键 → 41 键，`quotes` 行带上 `spread_bp`/`chg_sod0_pct`/`liquidity_tier`，写方法一律 405，`?flag=zero` 从「旧后端忽略参数吐 1258 行」变成「返回 4 个真零费率对」。引擎 `heartbeat.json` age 7.8s、pid 28508/29580 未动。
 2. **重启方式有讲究**：`.env` 是 `dashboard/context.py:23` / `configs/settings.py:12` 自己 `load_dotenv()` 的，所以只能裸起 `python dashboard_api.py`（包装脚本会改 `argv[0]`，#256 进程身份 `claim_process_identity("dashboard","dashboard_api.py")` 拒绝认领，日志归因错乱）；`start.py` 菜单的「[2] 重启系统」是 `hard_stop()` 杀整栈（含引擎），不能用于单侧重启。另证：`watchdog.py:start_trading_system()` 只拼 `project_dir/main.py`，**看板不在守护范围内**，挂了须人工拉起。
 3. **抓到的真缺陷（第三例静默归零）**：重启后第一分钟四个信号计数全 0、`flag=zero` 空表。根因不是派生层，而是磁盘缓存的形状信任——`data/spot/instruments.json` 是旧进程写的 11 键行，目录缓存 TTL = `max(cache_ttl_sec, 21600)` = 6h，新代码按 TTL 照单全收，从已剪枝行里推不出信号。`refresh=1` 立刻恢复 8/4/8/67（`pending` 67 vs 早上 68 是行情本身在动）。修复按红证先行：`test_old_shape_catalog_cache_is_not_trusted` 先红（`AssertionError: cache`），再给缓存加 `_CACHE_VERSION = 2` 封套（`_cache_store` 写 `_v`、`_cache_load` 只在形状版本相符时命中，live 失败时的 `stale_cache` 回退同样不接受错形状），现货四文件 **38 passed**。LOC 代价 `core/okx_spot_client.py` 301 → 306（+5），基线 re-anchor `264423 → 264428`（仍只算自己的增量，不 `--update`），门禁复跑只剩外来 [A] +415。
 
-这条守卫**要下一次看板重启才进活进程**（本次重启装载的是 `a4166c2`+`2d976de` 的形状）。当前活进程数据已经正确（缓存已被 `refresh=1` 刷成新形状，quotes 侧 30s 自愈），所以不是故障，只是「下次改形状时不会再静默 6 小时」。
+4. **回归覆盖（装载后两次）**：装载当刻那次起点 `3f6188d` 给出 **8389 passed / 10 failed**，其中六条红是我把另一副本独有的运营账本冠上本仓取证目录前缀写进 `docs/ops_action_ledger.md`，被 `scripts/ledger_row_gate.py --evidence` 判「引用了不存在的证据」而连带失败（`tests/unit/test_r49_ledger_row_gate_217.py`）；一条 `tests/unit/test_learning_settlement_ingestion.py::test_strategy_evolution_result_is_candidate_only` 属桶内进程级状态敏感（该桶 25 个文件里 r125/spot＝0，单跑与三文件组合跑均绿）；其余三条＝外来 +415 的冻结门＋普查门（同根因）＋常驻 **#498**。措辞订正入仓（`c4f42ac`）后终版复跑 **8396 passed / 3 failed / 0 error**、BAD-CHUNKS 只剩 `[1, 8, 11]`、guard **CLEAN**、墙钟 1394s——本轮代码面背书以终版为准。
+
+这条守卫**要下一次看板重启才进活进程**（本次 10:36 重启装载的是 `a4166c2`+`2d976de` 的形状）。当前活进程数据已经正确（缓存已被 `refresh=1` 刷成新形状，quotes 侧 30s 自愈），所以不是故障，只是「下次改形状时不会再静默 6 小时」。
 

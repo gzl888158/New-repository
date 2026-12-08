@@ -30,6 +30,7 @@ from utils.pause_ownership import (  # noqa: E402
     is_equity_self_lock,
     operator_claim,
     pause_owner,
+    risk_pause_subcode,
 )
 # r136（E5）：签字 peak_repair——历史峰值下移的唯一消费通道（提案/校验/归档见模块 docstring）。
 from risk.peak_repair import (
@@ -56,6 +57,9 @@ RISK_STATUS_PATH = "./data/risk_status.json"
 # #366：磁盘手动控制指令 + 它的处置台账与原文归档（三条通道都要有名有姓）。
 RISK_CONTROL_PATH = "./data/risk_control.json"
 RISK_CONTROL_JOURNAL_PATH = "./data/risk_control_journal.jsonl"
+# r137（E2）：暂停/恢复/升级账本——每次转换逐条记账（event/owner/subcode/理由/分母快照），
+# 只追加不裁决（bankruptcy/max_drawdown 等处置路径是唯一写侧；读侧见 aligned 审计）。
+PAUSE_JOURNAL_PATH = "./data/pause_journal.jsonl"
 
 # 本版本 boot 不按磁盘的 is_paused 启动（#286，未授权恢复交易权限）；因此磁盘上的暂停态
 # 字段是被「丢弃」的，丢弃必须是写得出来的事实，而不是让字段静默消失。
@@ -351,9 +355,14 @@ class GlobalRiskControl:
                     f"须运营者显式 global_resume）: {self._pause_reason!r}"
                 )
         else:
+            was_paused = self._is_paused
             self._is_paused = True
             if not self._pause_reason:
                 self._pause_reason = EQUITY_SELF_PAUSE_REASON
+            if self._pause_time is None:
+                self._pause_time = datetime.now()
+            if not was_paused:
+                self._journal_pause_event("pause", self._pause_reason, extra={"site": "start"})
             self._equity_init_retry_at = time.monotonic() + 30
             logger.critical("Global risk equity baseline unavailable; trading is fail-closed")
         self._monitor_task = asyncio.create_task(self._monitor_loop())
@@ -538,6 +547,41 @@ class GlobalRiskControl:
         except OSError as e:
             logger.error(f"[#366] 手动控制台账写不进去（结论仍按拒绝执行）: {e}")
 
+    def _journal_pause_event(self, event: str, reason, extra: Dict[str, Any] = None) -> None:
+        """r137（E2）：暂停/恢复账本的唯一写侧（best-effort，写不进去绝不影响风控主路径）。
+
+        `reason` 由调用方显式传入（恢复类事件必须传**被解除的那个理由**，不能读清零后的
+        `self._pause_reason`）；owner/subcode 一律经共享谓词从该理由推导，读侧不反推字符串。
+        """
+        try:
+            import json
+            import os
+            record = {
+                "schema": "pause_journal.v1",
+                "ts": datetime.now().isoformat(),
+                "event": event,
+                "owner": pause_owner(reason, True),
+                "subcode": risk_pause_subcode(reason),
+                "reason": reason,
+                "pid": os.getpid(),
+                "equity": {
+                    "current": round(float(getattr(self, "_current_equity", 0.0) or 0.0), 4),
+                    "engine": round(float(getattr(self, "_engine_equity", 0.0) or 0.0), 4),
+                    "peak": round(float(getattr(self, "_peak_equity", 0.0) or 0.0), 4),
+                    "effective_peak": round(float(getattr(self, "_effective_peak", 0.0) or 0.0), 4),
+                    "engine_peak": round(float(getattr(self, "_engine_peak_equity", 0.0) or 0.0), 4),
+                },
+            }
+            if extra:
+                record.update(extra)
+            dirname = os.path.dirname(PAUSE_JOURNAL_PATH)
+            if dirname:
+                os.makedirs(dirname, exist_ok=True)
+            with open(PAUSE_JOURNAL_PATH, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+        except Exception as e:
+            logger.debug(f"[r137] pause_journal 写入失败（best-effort）: {e}")
+
     def _manual_seen_request_ids(self) -> set:
         """重放保护集合：进程内记着，重启后从台账里回放（与 ControlCommandGate 同一读法）。"""
         if self._manual_request_ids is None:
@@ -645,6 +689,7 @@ class GlobalRiskControl:
             return
 
         if action == "reset_pause":
+            released_reason = self._pause_reason if self._is_paused else None
             self._is_paused = False
             self._pause_reason = None
             self._consecutive_losses = 0
@@ -652,6 +697,12 @@ class GlobalRiskControl:
             self._hourly_pnl = 0
             self._weekly_pnl = 0
             self._tier_triggered = {1: False, 2: False, 3: False}
+            if released_reason:
+                # r137（E2）：授权解除也进暂停账本（谁解除、解除的哪条理由）
+                self._journal_pause_event("resume", released_reason,
+                                          extra={"release": "manual_reset_pause",
+                                                 "by": control.get("by"),
+                                                 "request_id": request_id})
             logger.critical(f"[#366] 暂停已由授权指令清除: by={control.get('by')} "
                            f"reason={control.get('reason')} request_id={request_id}")
         elif action == "reset_peak":
@@ -704,6 +755,9 @@ class GlobalRiskControl:
                     self._is_paused = True
                     self._pause_reason = operator_claim(source, reason)
                     self._pause_time = datetime.now()
+                    self._journal_pause_event("pause", self._pause_reason,
+                                              extra={"site": "global_pause",
+                                                     "claim": claim, "source": source})
                     logger.warning(
                         f"[告警闭环] global_pause 生效({claim})，暂停开新仓: {self._pause_reason}"
                         + (f"｜接管前={before!r}" if claim.endswith("from_engine") else "")
@@ -718,6 +772,9 @@ class GlobalRiskControl:
                     self._is_paused = False
                     self._last_resume_time = datetime.now()
                     self._pause_reason = None
+                    self._journal_pause_event("resume", before,
+                                              extra={"release": "global_resume",
+                                                     "receipt": receipt, "source": source})
                     logger.warning(
                         f"[告警闭环] global_resume 生效({receipt})，恢复交易"
                         f"｜解除前原因={before!r}｜下令来源={source or '未声明'}"
@@ -939,11 +996,18 @@ class GlobalRiskControl:
 
     async def _check_account_risk(self):
         if not self._equity_initialized or self._effective_peak <= 0:
-            if not self._is_paused:
+            newly_paused = not self._is_paused
+            if newly_paused:
                 logger.critical("Skipping account risk calculation because the equity baseline is unavailable")
             self._is_paused = True
             if not self._pause_reason:
                 self._pause_reason = EQUITY_SELF_PAUSE_REASON
+            if self._pause_time is None:
+                self._pause_time = datetime.now()
+            if newly_paused:
+                # r137（E2）：重复 tick 只补时刻不重复记账（每 5s 一圈，journal 不许刷屏）
+                self._journal_pause_event("pause", self._pause_reason,
+                                          extra={"site": "_check_account_risk"})
             return
 
         # 单一权益基准源（P1-⑤）：优先从 AccountManager 读取当前权益，消除多源分歧。
@@ -965,8 +1029,17 @@ class GlobalRiskControl:
                 # 权益归零/爆仓：触发紧急平仓 + 暂停，而非静默短路放行
                 logger.critical(f"Account equity {equity} <= 0, triggering emergency liquidation")
                 await self._force_liquidation()
+                already_bankrupt_pause = (
+                    self._is_paused
+                    and str(self._pause_reason or "").startswith("Account equity"))
                 self._is_paused = True
                 self._pause_reason = f"Account equity {equity} <= 0 (bankruptcy protection)"
+                if self._pause_time is None:
+                    self._pause_time = datetime.now()
+                if not already_bankrupt_pause:
+                    # r137（E2）：破产保护落账（owner=engine:other_reason，硬暂停）
+                    self._journal_pause_event("pause", self._pause_reason,
+                                              extra={"site": "bankruptcy", "equity_raw": equity})
                 if self._alert_manager:
                     asyncio.create_task(self._alert_manager.send_alert(
                         "EQUITY_BANKRUPT", f"Account equity {equity} <= 0, forced liquidation",
@@ -1192,6 +1265,10 @@ class GlobalRiskControl:
             await self._force_liquidation()
             self._is_paused = True
             self._pause_reason = f"Emergency drawdown protection ({drawdown:.2%})"
+            self._pause_time = datetime.now()
+            self._journal_pause_event("pause", self._pause_reason,
+                                      extra={"site": "emergency_drawdown",
+                                             "drawdown": round(float(drawdown), 6)})
 
     async def _check_position_risk(self):
         positions = await asyncio.to_thread(self.okx_client.get_positions)
@@ -1392,9 +1469,14 @@ class GlobalRiskControl:
     def _release_loss_pause(self, reason_prefix: str) -> None:
         """统计周期翻篇：解除对应亏损限额的暂停（此类暂停已禁止 60s 自动复活）。"""
         if self._is_paused and str(self._pause_reason or "").startswith(reason_prefix):
+            released_reason = self._pause_reason
             self._is_paused = False
             self._pause_reason = None
             self._pause_time = None
+            # r137（E2）：恢复必须记「被解除的理由」（清零后的 None 不是事实）
+            self._journal_pause_event("resume", released_reason,
+                                      extra={"release": "period_rollover",
+                                             "prefix": reason_prefix})
             logger.info(f"Trading resumed: {reason_prefix} pause released on new period")
 
     async def _handle_max_drawdown(self):
@@ -1407,6 +1489,8 @@ class GlobalRiskControl:
         await self._force_liquidation()
         self._is_paused = True
         self._pause_reason = "Max drawdown exceeded"
+        self._pause_time = datetime.now()
+        self._journal_pause_event("pause", self._pause_reason, extra={"site": "max_drawdown"})
 
     async def _handle_daily_loss(self):
         if self._alert_manager:
@@ -1419,6 +1503,7 @@ class GlobalRiskControl:
         self._is_paused = True
         self._pause_reason = "Daily max loss exceeded"
         self._pause_time = datetime.now()
+        self._journal_pause_event("pause", self._pause_reason, extra={"site": "daily_loss"})
 
     async def _handle_hourly_loss(self):
         if self._alert_manager:
@@ -1429,6 +1514,8 @@ class GlobalRiskControl:
         logger.error("Hourly max loss exceeded, pausing aggressive strategies")
         self._is_paused = True
         self._pause_reason = "Hourly max loss exceeded"
+        self._pause_time = datetime.now()
+        self._journal_pause_event("pause", self._pause_reason, extra={"site": "hourly_loss"})
 
     async def _handle_weekly_loss(self):
         if self._alert_manager:
@@ -1440,6 +1527,7 @@ class GlobalRiskControl:
         self._is_paused = True
         self._pause_reason = "Weekly max loss exceeded"
         self._pause_time = datetime.now()
+        self._journal_pause_event("pause", self._pause_reason, extra={"site": "weekly_loss"})
 
     async def _handle_consecutive_losses(self):
         if self._alert_manager:
@@ -1450,6 +1538,9 @@ class GlobalRiskControl:
         logger.error("Consecutive losses exceeded, pausing trading")
         self._is_paused = True
         self._pause_reason = f"Consecutive losses ({self._consecutive_losses}) exceeded"
+        self._pause_time = datetime.now()
+        self._journal_pause_event("pause", self._pause_reason,
+                                  extra={"site": "consecutive_losses"})
 
     async def _handle_margin_call(self, position: Position):
         logger.error(f"Margin call on {position.symbol}, closing position")
@@ -1747,6 +1838,9 @@ class GlobalRiskControl:
                 self._is_paused = True
                 self._pause_reason = f"Circuit breaker: {cb_name} ({severity})"
                 self._pause_time = datetime.now()
+                self._journal_pause_event("pause", self._pause_reason,
+                                          extra={"site": "circuit_breaker",
+                                                 "breaker": cb_name, "severity": severity})
                 logger.error(f"Trading paused: {self._pause_reason}")
 
                 # P1-⑥：熔断统一 —— 同步通知策略协调层阻断策略
@@ -1762,16 +1856,21 @@ class GlobalRiskControl:
                     logger.critical(f"EXTREME circuit breaker ({cb_name}), force liquidating ALL positions")
                     await self._force_liquidation()
                     self._pause_reason = f"EXTREME Circuit breaker: {cb_name} (manual reset required)"
+                    self._journal_pause_event("escalate", self._pause_reason,
+                                              extra={"site": "circuit_breaker_extreme",
+                                                     "breaker": cb_name})
         else:
             # 仅minor/major级别的熔断暂停可自动恢复；extreme需手动reset
             # 干预信号（告警闭环）导致的暂停不在此自动恢复，需人工 global_resume / reset_pause
             # 亏损限额（日/小时/周）属资金级硬约束：禁止 60s 自动复活，必须人工 reset_pause
             # 或进入下一统计周期（否则会出现「触发→60s 复活→再触发」循环，熔断形同虚设）
+            # r137（E2）：风险类（回撤/日/时/周/连亏/紧急）与引擎自锁暂停一律不归本闸门管——
+            # 谓词判据取代旧的三个理由前缀（fail-closed 方向只许收紧，不许新增复活面）。
             if (self._is_paused and self._pause_reason
                     and "EXTREME" not in self._pause_reason
-                    and not str(self._pause_reason).startswith((
-                        "[干预·", "Daily max loss", "Hourly max loss", "Weekly max loss",
-                    ))):
+                    and not str(self._pause_reason).startswith(("[干预·",))
+                    and not is_equity_self_lock(self._pause_reason)
+                    and risk_pause_subcode(self._pause_reason) is None):
                 pause_time = self._pause_time or datetime.now()
                 pause_duration = (datetime.now() - pause_time).total_seconds()
                 # minor: 60秒恢复，major: 300秒恢复
@@ -1783,10 +1882,15 @@ class GlobalRiskControl:
                     self._recovery_confirmed_count = getattr(self, '_recovery_confirmed_count', 0) + 1
                     required_confirmations = 3 if is_major else 2
                     if self._recovery_confirmed_count >= required_confirmations:
+                        released_reason = self._pause_reason
                         self._is_paused = False
                         self._pause_reason = None
                         self._last_resume_time = datetime.now()
                         self._recovery_confirmed_count = 0
+                        # r137（E2）：CB 自动恢复只允许出现在自己的暂停上（上面谓词已挡风险类）
+                        self._journal_pause_event("resume", released_reason,
+                                                  extra={"release": "circuit_breaker_auto",
+                                                         "pause_duration_s": round(pause_duration, 1)})
                         logger.info(f"Circuit breaker cleared after {pause_duration:.0f}s "
                                    f"({required_confirmations} confirmations), resuming trading")
                         # P1-⑥：熔断恢复 —— 同步解除策略协调层阻断
@@ -1837,13 +1941,19 @@ class GlobalRiskControl:
         if not self._is_paused:
             self._is_paused = True
             self._pause_reason = reason
+            self._pause_time = datetime.now()
+            self._journal_pause_event("pause", reason, extra={"site": "pause_trading"})
             logger.warning(f"Trading paused via pause_trading(): {reason}")
 
     def reset(self):
+        released_reason = self._pause_reason if self._is_paused else None
         self._is_paused = False
         self._pause_reason = None
         self._consecutive_losses = 0
         self._weekly_pnl = 0.0
+        if released_reason:
+            # r137（E2）：reset 也是恢复事件（否则账本里会出现「只暂停、无恢复」的黑洞）
+            self._journal_pause_event("resume", released_reason, extra={"release": "reset"})
 
 
 class CircuitBreakers:

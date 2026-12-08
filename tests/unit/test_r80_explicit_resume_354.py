@@ -13,7 +13,7 @@
   「重启后立即重申暂停」就是一次假干净。
 
 = 本文件的判据 =
-* 所有权四值与解除/接管回执都是封闭集，词表外即缺陷。
+* 所有权五值与解除/接管回执都是封闭集，词表外即缺陷（r137/E2 起 risk_drawdown 独立成 owner）。
 * 运营者 `global_pause` 必须能从引擎手里接管所有权；但不得覆盖别的保护性暂停
   （破产/回撤类），fail-closed 的方向不能反。
 * `global_resume` 只在两种情况下生效：运营者自己按的（`[干预·`），或引擎自锁**且**权益
@@ -41,6 +41,7 @@ from utils.pause_ownership import (  # noqa: E402
     OPERATOR_CLAIM_PREFIX,
     OWNER_ENGINE_EQUITY,
     OWNER_ENGINE_OTHER,
+    OWNER_ENGINE_RISK,
     OWNER_OPERATOR,
     OWNER_UNKNOWN,
     PAUSE_OWNERS,
@@ -99,10 +100,12 @@ def _drain(r, tmp_path):
 # 谓词层：封闭集
 # ---------------------------------------------------------------------------
 def test_owner_vocabulary_is_closed_and_distinct():
-    assert len(set(PAUSE_OWNERS)) == 4, PAUSE_OWNERS
+    assert len(set(PAUSE_OWNERS)) == 5, PAUSE_OWNERS
     assert pause_owner(EQUITY_SELF_PAUSE_REASON, True) == OWNER_ENGINE_EQUITY
     assert pause_owner(f"{OPERATOR_CLAIM_PREFIX}dashboard_web] x", True) == OWNER_OPERATOR
     assert pause_owner("Account equity 0.0 <= 0 (bankruptcy protection)", True) == OWNER_ENGINE_OTHER
+    # r137（E2）：风险类处置必须有专属 owner，不许再混在 other_reason 里读成「未知类保护」
+    assert pause_owner("Max drawdown exceeded", True) == OWNER_ENGINE_RISK
     assert pause_owner(None, True) == OWNER_UNKNOWN
     # 未暂停时不许残留所有权结论：那会把「没在守的东西」读成「有人在守」
     assert pause_owner(EQUITY_SELF_PAUSE_REASON, False) == OWNER_UNKNOWN

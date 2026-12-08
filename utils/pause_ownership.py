@@ -16,17 +16,21 @@
 
 = 边界 =
 纯谓词：不读文件、不写文件、不碰事件循环（#338 族：只读工具接线时必须按写主审计它）。
-词表封闭：所有权四值、解除/接管回执各一集，词表外即缺陷（与 #148/#230 同一纪律）。
+词表封闭：所有权五值、解除/接管回执各一集，词表外即缺陷（与 #148/#230 同一纪律）。
+r137（E2）：风险类处置（回撤/日/时/周亏/连亏/紧急回撤）从 `engine:other_reason` 里
+拆出专属 owner `engine:risk_drawdown`，子码表封闭登记；本轮只拆所有权词表，
+**不开新解除通道**——风险类 resume/claim 仍是硬暂停回执（fail-closed 方向不变）。
 """
 from __future__ import annotations
 
-from typing import Tuple
+from typing import Dict, Optional, Tuple
 
 __all__ = [
     "EQUITY_SELF_PAUSE_REASON", "EQUITY_SELF_PAUSE_PREFIX", "OPERATOR_CLAIM_PREFIX",
-    "OWNER_ENGINE_EQUITY", "OWNER_OPERATOR", "OWNER_ENGINE_OTHER", "OWNER_UNKNOWN",
-    "PAUSE_OWNERS", "RESUME_RECEIPTS", "CLAIM_RECEIPTS",
-    "pause_owner", "is_equity_self_lock", "operator_claim",
+    "OWNER_ENGINE_EQUITY", "OWNER_ENGINE_RISK", "OWNER_OPERATOR", "OWNER_ENGINE_OTHER",
+    "OWNER_UNKNOWN", "PAUSE_OWNERS", "RISK_PAUSE_SUBCODES",
+    "RESUME_RECEIPTS", "CLAIM_RECEIPTS",
+    "pause_owner", "is_equity_self_lock", "operator_claim", "risk_pause_subcode",
     "classify_resume", "classify_pause_claim",
 ]
 
@@ -39,12 +43,24 @@ EQUITY_SELF_PAUSE_PREFIX = "Equity baseline unavailable"
 OPERATOR_CLAIM_PREFIX = "[干预·"
 
 OWNER_ENGINE_EQUITY = "engine:equity_baseline"
+OWNER_ENGINE_RISK = "engine:risk_drawdown"
 OWNER_OPERATOR = "operator:intervention"
 OWNER_ENGINE_OTHER = "engine:other_reason"
 OWNER_UNKNOWN = "unknown:no_reason"
 PAUSE_OWNERS: Tuple[str, ...] = (
-    OWNER_ENGINE_EQUITY, OWNER_OPERATOR, OWNER_ENGINE_OTHER, OWNER_UNKNOWN,
+    OWNER_ENGINE_EQUITY, OWNER_ENGINE_RISK, OWNER_OPERATOR, OWNER_ENGINE_OTHER, OWNER_UNKNOWN,
 )
+
+#: r137（E2）：风险类暂停的子码表（前缀匹配；引擎写侧的理由串是唯一写点，
+#: 这里只做只读分类——词表外的风险理由一律落回 other/unknown，不许临时发明子码）。
+RISK_PAUSE_SUBCODES: Dict[str, str] = {
+    "Max drawdown exceeded": "max_drawdown",
+    "Daily max loss exceeded": "daily_loss",
+    "Hourly max loss exceeded": "hourly_loss",
+    "Weekly max loss exceeded": "weekly_loss",
+    "Consecutive losses": "consecutive_losses",
+    "Emergency drawdown protection": "emergency_drawdown",
+}
 
 #: `global_resume` 的封闭回执集：`applied:` 之后才允许真的解除。
 RESUME_APPLIED_INTERVENTION = "applied:intervention_claim"
@@ -78,6 +94,17 @@ def is_operator_claim(pause_reason) -> bool:
     return str(pause_reason or "").startswith(OPERATOR_CLAIM_PREFIX)
 
 
+def risk_pause_subcode(pause_reason) -> Optional[str]:
+    """风险类暂停的子码（RISK_PAUSE_SUBCODES 封闭集）；非风险类返回 None，绝不吞并。"""
+    text = str(pause_reason or "")
+    if not text:
+        return None
+    for prefix, subcode in RISK_PAUSE_SUBCODES.items():
+        if text.startswith(prefix):
+            return subcode
+    return None
+
+
 def pause_owner(pause_reason, is_paused: bool = True) -> str:
     """返回 PAUSE_OWNERS 之一。未暂停时所有权无意义，也照样给封闭值。"""
     if not is_paused:
@@ -86,6 +113,8 @@ def pause_owner(pause_reason, is_paused: bool = True) -> str:
         return OWNER_OPERATOR
     if is_equity_self_lock(pause_reason):
         return OWNER_ENGINE_EQUITY
+    if risk_pause_subcode(pause_reason):
+        return OWNER_ENGINE_RISK
     return OWNER_ENGINE_OTHER if str(pause_reason or "") else OWNER_UNKNOWN
 
 

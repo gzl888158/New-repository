@@ -1,0 +1,63 @@
+r137（E2）红证：暂停恢复拆权（risk_drawdown owner ＋ pause_journal ＋ CB 自动恢复收紧 ＋ #523 对账）
+================================================================================
+测试面：tests/unit/test_r137_pause_ownership_risk.py（14 项）＋
+        tests/unit/test_r137_paused_strategies_reconcile.py（6 项，随附只读对账脚本）
+命令：  .venv/Scripts/python.exe -m pytest <files> -q   （cwd=仓库根）
+
+--------------------------------------------------------------------------------
+red#1  模块缺失态（vocabulary 尚未扩展）
+--------------------------------------------------------------------------------
+E   ImportError: cannot import name 'OWNER_ENGINE_RISK' from 'utils.pause_ownership'
+    （同时缺失：RISK_PAUSE_SUBCODES / risk_pause_subcode）
+结果：collection error（0 项可运行）
+说明：词表不先立起来，行为测试连判据都写不出来——与 r135 §2 E2 设计顺序一致。
+
+--------------------------------------------------------------------------------
+red#2  仅落词表（utils/pause_ownership.py 扩 5 owner ＋ 6 子码），引擎未接账本
+--------------------------------------------------------------------------------
+tests/unit/test_r80_explicit_resume_354.py ...............               [ 15P ]
+tests/unit/test_r137_pause_ownership_risk.py ...F...（共 11F/3P）
+FAILED test_max_drawdown_pause_writes_time_and_journal
+    E   AssertionError: max_drawdown 处置必须落暂停时刻（审计 pause_time_missing=0）
+    E   assert None is not None  （gr._pause_time）
+FAILED test_loss_handlers_write_time_and_journal[daily/hourly/weekly/consecutive ×4]
+FAILED test_account_risk_self_lock_journal_is_idempotent
+FAILED test_bankruptcy_branch_journaled
+FAILED test_pause_trading_and_reset_journaled
+FAILED test_release_loss_pause_journaled
+FAILED test_cb_recovery_must_not_clear_risk_or_self_lock_pauses
+FAILED test_cb_recovery_still_clears_own_breaker_pause
+3P＝词表三条判据（子码封闭分类／5 owner 兼容旧语义／风险类硬暂停收据不变）先绿，
+     行为面 11 红全部指向「引擎没接账本／CB 恢复没挡风险类」——红证证明测试真正咬住行为。
+
+--------------------------------------------------------------------------------
+green  引擎接线后（global_risk.py：pause_journal 唯一写侧 ＋ 全处置点落账 ＋ CB 谓词挡板）
+--------------------------------------------------------------------------------
+tests/unit/test_r80_explicit_resume_354.py ...............               [ 42%]
+tests/unit/test_r137_pause_ownership_risk.py ..............              [ 82%]
+tests/unit/test_r137_paused_strategies_reconcile.py ......               [100%]
+============================= 35 passed in 2.65s ==============================
+
+定向相邻（暂停/对齐/手动控制/权益口径 12 文件）：163 passed in 24.67s
+（test_341_account_alignment_reads / test_breaker_linker_wiring / test_daily_loss_pause_sticky /
+  test_r52_disposition_receipt_230 / test_r72_pause_criterion_visibility_298 /
+  test_r79_alignment_exits_341_350 / test_r84_manual_control_channel_366 /
+  test_r84_provenance_across_restart_372 / test_r117d_engine_attribution /
+  test_r122_withdrawal_exclusion / test_global_risk_231_foreign_upl_isolation /
+  test_global_risk_manual_override_guard）
+相邻二（r136 boot 挂钩/减仓接线/手动仓竞态/圈存/权益可信 5 文件）：61 passed in 4.86s
+
+--------------------------------------------------------------------------------
+关键行为断言（节选，green 侧）
+--------------------------------------------------------------------------------
+1) risk 子码前缀封闭：六理由 → 六子码；"Circuit breaker: btc (minor)"、自锁串、
+   破产串、None 一律不吞（is None）。
+2) r80 结构闸门原样通过：`self._is_paused = False` 仍是 6 个有名有姓的解除点
+   （未新增自动解除面）；自锁串写点仍恰好 2 处。
+3) max_drawdown/daily/hourly/weekly/consecutive 处理均落 _pause_time＋journal；
+   journal 行含 event/owner/subcode/reason/pid/equity{current,engine,peak,effective_peak,engine_peak}。
+4) _check_account_risk 自锁分支连续两 tick → 只记 1 行 pause（幂等，不刷屏）。
+5) CB 恢复 4 轮迭代：Max drawdown / Consecutive losses / 权益自锁 均保持暂停且零 resume 行；
+   自家 "Circuit breaker: btc (minor)" 2 次确认后照旧解除并落 resume 行。
+6) pause_trading→reset 与 _release_loss_pause 均落 resume 行，reason 为**被解除的原理由**
+   （清零后的 None 不进账本）。

@@ -1,0 +1,77 @@
+============================= test session starts =============================
+collected 328 items
+
+tests\test_metrics_pipeline_rotation.py ....                             [  1%]
+tests\unit\test_258_adaptive_audit.py ...........................        [  9%]
+tests\unit\test_agent_learning_memory.py .....                           [ 10%]
+tests\unit\test_atomic_writer_retry.py ........                          [ 13%]
+tests\unit\test_capital_return_guard.py .....                            [ 14%]
+tests\unit\test_core_models.py ....................                      [ 21%]
+tests\unit\test_dependency_guard.py ......                               [ 22%]
+tests\unit\test_execution_quality_loop.py ..........                     [ 25%]
+tests\unit\test_ghost_retry_offload.py ...                               [ 26%]
+tests\unit\test_l0_deferral_chain_r86.py .......................         [ 33%]
+tests\unit\test_margin_attribution_framework_external.py .........       [ 36%]
+tests\unit\test_okx_client_kline_cache.py .....                          [ 38%]
+tests\unit\test_order_mutation_audit_guard.py ...                        [ 39%]
+tests\unit\test_performance_monitor.py .............................     [ 47%]
+tests\unit\test_qbot_broker.py .........                                 [ 50%]
+tests\unit\test_r109_boot_offloads.py .....                              [ 52%]
+tests\unit\test_r125_spot_routes.py ..........                           [ 55%]
+tests\unit\test_r47_close_qty_ledger_206.py ........                     [ 57%]
+tests\unit\test_r77_drop_visibility_323.py ......................        [ 64%]
+tests\unit\test_r88_evidence_export_401.py ........                      [ 66%]
+tests\unit\test_regime_factor_scores.py ...................              [ 72%]
+tests\unit\test_safe_float_unification.py ..........                     [ 75%]
+tests\unit\test_spot_trend_hold.py ..................................... [ 86%]
+........                                                                 [ 89%]
+tests\unit\test_strategy_optimizer.py ................                   [ 94%]
+tests\unit\test_trend_strategy_core.py ...................               [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_order_mutation_audit_guard.py::test_every_mutation_site_is_registered_with_a_verdict
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-139 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "C:\Program Files\Python312\Lib\threading.py", line 1073, in _bootstrap_inner
+      self.run()
+    File "C:\Program Files\Python312\Lib\threading.py", line 1010, in run
+      self._target(*self._args, **self._kwargs)
+    File "C:\Program Files\Python312\Lib\subprocess.py", line 1599, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb3 in position 23: invalid start byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:88: PyparsingDeprecationWarning: 'parseString' deprecated - use 'parse_string'
+    parse = parser.parseString(pattern)
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_fontconfig_pattern.py:92: PyparsingDeprecationWarning: 'resetCache' deprecated - use 'reset_cache'
+    parser.resetCache()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\matplotlib\_mathtext.py:45: PyparsingDeprecationWarning: 'enablePackrat' deprecated - use 'enable_packrat'
+    ParserElement.enablePackrat()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 328 passed, 15 warnings in 56.31s ======================

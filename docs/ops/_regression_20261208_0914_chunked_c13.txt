@@ -1,0 +1,48 @@
+============================= test session starts =============================
+collected 385 items
+
+tests\stress\test_real_kline_verification.py ......                      [  1%]
+tests\unit\test_252_dispatch_receipt.py ............                     [  4%]
+tests\unit\test_adaptive_tuning_closed_loop.py .......                   [  6%]
+tests\unit\test_arbitrage_strategy.py .................................. [ 15%]
+.............................                                            [ 22%]
+tests\unit\test_copy_position_analysis.py ........                       [ 24%]
+tests\unit\test_decision_validator_specs.py .................            [ 29%]
+tests\unit\test_execution_cost_trend_guard.py .............              [ 32%]
+tests\unit\test_funding_cost_trend_guard.py .............                [ 36%]
+tests\unit\test_kill_switch.py ...........                               [ 38%]
+tests\unit\test_manual_override_whitelist_path.py ......                 [ 40%]
+tests\unit\test_offensive_win_rate_scaling.py ........                   [ 42%]
+tests\unit\test_order_executor_rejection.py ....                         [ 43%]
+tests\unit\test_patrol_timeout_scope.py ...                              [ 44%]
+tests\unit\test_profit_lock_engine.py .................................. [ 53%]
+..................                                                       [ 57%]
+tests\unit\test_r107_evidence_face_batch.py .....................        [ 63%]
+tests\unit\test_r125_spot_catalog.py ......                              [ 64%]
+tests\unit\test_r45_log_dir_marker_208_and_blacklist_notice_207.py ..... [ 66%]
+....                                                                     [ 67%]
+tests\unit\test_r74_census_predicate_gate_309.py .F..................... [ 73%]
+..............                                                           [ 76%]
+tests\unit\test_r85_regime_defer_attribution_382.py .............        [ 80%]
+tests\unit\test_regime_arbiter.py ...................................... [ 90%]
+...                                                                      [ 90%]
+tests\unit\test_rule_gate_liveness.py ..........                         [ 93%]
+tests\unit\test_spot_holdings_ghost_guard.py .....................       [ 98%]
+tests\unit\test_strategy_loader_discovery.py .                           [ 99%]
+tests\unit\test_trend_confirmation.py ...                                [100%]
+
+================================== FAILURES ===================================
+___________ test_309_census_denominator_equals_the_frozen_baseline ____________
+tests\unit\test_r74_census_predicate_gate_309.py:157: in test_309_census_denominator_equals_the_frozen_baseline
+    assert den["lines"] == base["total_loc"], (
+E   AssertionError: 普查行数(265012) ≠ 基线(264597)（#306 同族：行数口径必须逐字节对齐，count('\n')+1 与 splitlines() 差的就是缺尾换行的文件数）
+E   assert 265012 == 264597
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+============ 1 failed, 384 passed, 1 warning in 103.21s (0:01:43) =============

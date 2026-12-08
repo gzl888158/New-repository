@@ -1,0 +1,63 @@
+============================= test session starts =============================
+collected 457 items
+
+tests\unit\test_172_account_history_writer_dedup.py ...                  [  0%]
+tests\unit\test_342_equity_curve_provenance.py ...                       [  1%]
+tests\unit\test_agi_judgment_scoreboard.py ............................. [  7%]
+......................                                                   [ 12%]
+tests\unit\test_auto_optimization_loop.py ........                       [ 14%]
+tests\unit\test_close_qty_guard.py ..........                            [ 16%]
+tests\unit\test_cost_model.py .......                                    [ 17%]
+tests\unit\test_drawdown_duration_guard.py ...........                   [ 20%]
+tests\unit\test_external_transfer_bills.py ....                          [ 21%]
+tests\unit\test_grid_anti_harvest_gate.py .......                        [ 22%]
+tests\unit\test_lineage_capacity_and_io.py ..............                [ 25%]
+tests\unit\test_max_drawdown_guard.py ............                       [ 28%]
+tests\unit\test_okx_contract_client.py ..............                    [ 31%]
+tests\unit\test_order_rounding.py ...........                            [ 33%]
+tests\unit\test_pnl_projection.py ...................................... [ 42%]
+..........................................                               [ 51%]
+tests\unit\test_qbot_live_wiring.py .................................    [ 58%]
+tests\unit\test_r113_vol_gate_trend_allowance.py ..............          [ 61%]
+tests\unit\test_r31_override_merge.py .....                              [ 62%]
+tests\unit\test_r49_ledger_row_gate_217.py ............................  [ 68%]
+tests\unit\test_r78_load_proof_330_326.py ...............                [ 72%]
+tests\unit\test_r91_masker_no_inflate_411.py ....                        [ 73%]
+tests\unit\test_regime_vocabulary_r70.py ............................... [ 79%]
+..............................                                           [ 86%]
+tests\unit\test_sharpe_ratio_guard.py ...........                        [ 88%]
+tests\unit\test_state_guard.py .........................                 [ 94%]
+tests\unit\test_submit_error_codes_r96.py ..................             [ 98%]
+tests\unit\test_volatility_budget_guard.py ........                      [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:271: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+tests/unit/test_state_guard.py::test_live_mode_writes_nothing_at_all
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored, test_created.json<-created_not_removed
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_files_absent_while_live_are_not_recreated
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: kill_switch_state.json<-deleted_not_restored
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_new_file_created_while_live_is_not_deleted
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: profit_lock_state.json<-created_not_removed
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_restart_mid_session_is_flagged_not_replayed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+tests/unit/test_state_guard.py::test_delete_batch_beyond_the_cap_is_suppressed
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:654: RuntimeWarning: [state-guard] 快照缺失或与 C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-3708\test_delete_batch_beyond_the_c0\data 对不上，11 个 data/*.json 的"测试新建"判定不可信，已取消清理（宁可留脏也不误删实盘状态，请人工确认）: junk_0.json, junk_1.json, junk_10.json, junk_2.json, junk_3.json, junk_4.json, junk_5.json, junk_6.json, junk_7.json, junk_8.json, junk_9.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 457 passed, 7 warnings in 73.06s (0:01:13) ==================

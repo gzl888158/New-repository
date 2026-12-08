@@ -1,0 +1,38 @@
+============================= test session starts =============================
+collected 332 items
+
+tests\test_helpers.py .................................................. [ 15%]
+.....                                                                    [ 16%]
+tests\unit\test_254_regime_volatility_log_saturation.py ..........       [ 19%]
+tests\unit\test_agent_blacklist_symbols.py ....                          [ 20%]
+tests\unit\test_architecture_metrics.py .................                [ 25%]
+tests\unit\test_capital_lock_wiring_r95.py ..................            [ 31%]
+tests\unit\test_copy_position_metrics.py ......                          [ 33%]
+tests\unit\test_delta_pnl_guard.py .............                         [ 37%]
+tests\unit\test_execution_position.py .................................. [ 47%]
+.......                                                                  [ 49%]
+tests\unit\test_ghost_position_cleanup.py .......                        [ 51%]
+tests\unit\test_kill_switch_alert.py ......                              [ 53%]
+tests\unit\test_margin_attribution_check.py ......................       [ 59%]
+tests\unit\test_okx_client_disconnect_cancel_scope.py ...                [ 60%]
+tests\unit\test_order_intent.py .........                                [ 63%]
+tests\unit\test_pending_margin_guard.py ..........                       [ 66%]
+tests\unit\test_profit_sweep.py .......................                  [ 73%]
+tests\unit\test_r108_seed_not_verified_491.py .....                      [ 75%]
+tests\unit\test_r125_spot_market.py ...............                      [ 79%]
+tests\unit\test_r46_live_log_sink_refusal_209.py ......                  [ 81%]
+tests\unit\test_r75_config_writer_b1.py ...............                  [ 85%]
+tests\unit\test_r85_release_request_id_linkage_386.py ......             [ 87%]
+tests\unit\test_regime_arbiter_evidence_r70.py ....................      [ 93%]
+tests\unit\test_rule_gate_margin_after.py ..                             [ 94%]
+tests\unit\test_spot_loss_guard.py ....                                  [ 95%]
+tests\unit\test_strategy_margin_reconciliation.py ............           [ 99%]
+tests\unit\test_trend_indicator_cache_keys.py ...                        [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 332 passed, 1 warning in 111.81s (0:01:51) ==================

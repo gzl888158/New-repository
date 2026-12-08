@@ -1,0 +1,46 @@
+# r127 修复前后实况探针（只读）— 2026-12-08 09:15–09:16 本机时钟
+
+结论先行：本仓当前没有任何引擎/看板/守护进程在跑（8080 无监听、无 heartbeat/app.lock），
+但账户侧的操作者在**手工交易**（09:11 刚下 ETH 限价单），且风险状态已不是 12-07 停摆时的快照：
+JCT −203 已不在场，risk_status 在 12-07 15:03 被改写为 is_paused=false、equity≈611.5。
+→ 本回合只交付 r127 崩溃修复；整栈是否/何时拉起仍由操作者决定（见交付说明）。
+
+## 0. 本仓进程与端口
+
+- `netstat -ano | grep :8080` → 无输出（无监听）。
+- python 进程仅有本会话的全量回归驱动及其 pytest 子进程（09:14:45 起，driver pid 8824/29464）。
+- `data/heartbeat.json`、`data/app.lock` 均不存在（12-07 13:36 停摆后未恢复）。
+- `data/boot_fingerprint.json` 仍是停摆前记录：commit 718d144、pid 1352、recorded_at 2026-12-06T23:15:40。
+
+## 1. 交易所只读探针（OKXClient 只读方法，未下任何单）
+
+- 持仓（SWAP，非零）：**1 笔**
+  - `ETH-USDT-SWAP  pos=-1.73  posSide=short  avgPx=1432.19  upl=-0.71  mgnMode=cross  lever=50  liqPx=1542.9471`
+- 挂单（普通，SWAP）：**1 笔，外部单**
+  - `ETH-USDT-SWAP  ordId=4167120803781652481  side=buy  posSide=net  ordType=limit  px=1427  sz=1.73  reduceOnly=true  state=live  accFillSz=0  cTime=1796692277622(≈2026-12-08 09:11)  clOrdId=''`
+  - 与持仓同尺寸、reduce-only ⇒ 操作者手动的止盈平仓单；空 clOrdId ⇒ 非本系统订单。
+- 条件/算法单（conditional）：**0**。
+- 12-07 14:52 记录中的 `JCT-USDT-SWAP −203` 已不存在（操作者已手动平掉）。
+
+## 2. 本地运行状态文件（均为停摆/他方写入，非本回合产生）
+
+- `data/risk_status.json` mtime **2026-12-07 15:03:28**：is_paused=**false**、current_equity=611.51、
+  effective_peak≈611.40、initial_capital≈611.40（基线被重置过，与 12-07 13:34 的 equity=96.11、drawdown 41.93% 快照完全不同）。
+- `data/position_state.json` mtime 同上：仅 `BTC-USDT-SWAP:long 0.02 @45919, strategy=ema_trend`（本地台账，与交易所当前 ETH 空仓不一致）。
+- `data/orders.db` mtime 12-07 06:18；**本地未完结订单 0 行**（`status in init/pending/partial_filled`）。
+
+## 3. 对 r127 修复路径的含义
+
+- 本地 0 笔未完结订单 ⇒ 本次若启动，启动同步只走「交易所孤儿单补录」路径
+  （`_exchange_to_order` → 本就用对的 `_contracts_to_coins_helper`），不会命中 r127 修的匹配分支；
+  修复的实证以单测红证＋代码入库为准。
+- 交易所那笔 ETH 外部单在启动同步中会被补录为 `strategy=exchange_orphan`；
+  `cancel_all_orders` 仅由看板人工干预触发，启动路径无自动撤单（已核对调用点）。
+- 若启动：ETH 空仓会被 orphan 兜底识别（`orphan_position_auto_close=false`）并自动登记 manual_override、
+  跳过止损补挂、不自动平仓；但 `is_paused=false` ⇒ 若其他门禁通过，引擎会**真实开新仓**。
+  这与操作者正在手工交易的状态叠加，风险由操作者决定。
+
+## 4. 本回合对 `data/manual_override_positions.json` 的唯一写入
+
+- 09:14 按操作者口头确认追加 `JCT-USDT-SWAP:short`（qty=203，manual_override，禁止平/减/撤改）。
+  JCT 现已不在场，该条为惰性登记（引擎按键匹配当前持仓，无持仓则无效果）；如不需要可人工删除。

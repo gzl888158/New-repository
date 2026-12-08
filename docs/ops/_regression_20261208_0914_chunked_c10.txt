@@ -1,0 +1,47 @@
+============================= test session starts =============================
+collected 267 items
+
+tests\stress\test_guard_parameter_validation.py ......                   [  2%]
+tests\unit\test_245_window_scan_gate.py ......                           [  4%]
+tests\unit\test_adaptive_strategy_deepening.py ..........                [  8%]
+tests\unit\test_algo_orders.py ..............                            [ 13%]
+tests\unit\test_btc_threshold.py ..                                      [ 14%]
+tests\unit\test_control_audit.py ....                                    [ 15%]
+tests\unit\test_decision_explainability.py ....                          [ 17%]
+tests\unit\test_event_store.py .........                                 [ 20%]
+tests\unit\test_freeze_policy.py ...........                             [ 24%]
+tests\unit\test_intelligent_agent_regime_consumption.py ..               [ 25%]
+tests\unit\test_manual_override_scope_wiring.py ............             [ 29%]
+tests\unit\test_offensive_max_strength.py ....                           [ 31%]
+tests\unit\test_order_executor_background.py ......                      [ 33%]
+tests\unit\test_param_write_stop_bleeding.py ........                    [ 36%]
+tests\unit\test_pretrade_guard.py .........................              [ 46%]
+tests\unit\test_r104_stress_gate_opening_only_467.py ...............     [ 51%]
+tests\unit\test_r122_tp_min_edge.py ....                                 [ 53%]
+tests\unit\test_r42_config_schema_log_isolation_158_196.py ..........    [ 56%]
+tests\unit\test_r72_live_state_writer_isolation_301.py ....              [ 58%]
+tests\unit\test_r85_killswitch_disk_proof_375.py ............F           [ 63%]
+tests\unit\test_recovery_offense.py ......                               [ 65%]
+tests\unit\test_rl_agent_safety.py .......                               [ 68%]
+tests\unit\test_spot_funding_arb.py ..........................           [ 77%]
+tests\unit\test_strategy_engine.py .......................               [ 86%]
+tests\unit\test_trading_core.py ....................................     [100%]
+
+================================== FAILURES ===================================
+____________ test_only_the_kill_switch_class_writes_the_state_file ____________
+tests\unit\test_r85_killswitch_disk_proof_375.py:260: in test_only_the_kill_switch_class_writes_the_state_file
+    assert writers == ["core/kill_switch.py"], f"多了一个写 L0 状态文件的站点：{writers}"
+E   AssertionError: 多了一个写 L0 状态文件的站点：['core/kill_switch.py', 'qbot/live_runner.py']
+E   assert ['core/kill_s...ve_runner.py'] == ['core/kill_switch.py']
+E     
+E     Left contains one more item: 'qbot/live_runner.py'
+E     Use -v to get more diff
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+============= 1 failed, 266 passed, 1 warning in 63.47s (0:01:03) =============

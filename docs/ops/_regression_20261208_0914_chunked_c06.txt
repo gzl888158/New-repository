@@ -1,0 +1,40 @@
+============================= test session starts =============================
+collected 414 items
+
+tests\parity\test_parity_m3.py .............                             [  3%]
+tests\unit\test_238_log_rotation_zip.py .....                            [  4%]
+tests\unit\test_adaptive_controller_regime_scores.py ....                [  5%]
+tests\unit\test_alert_escalation.py .......                              [  7%]
+tests\unit\test_blacklist_policy.py ................                     [ 10%]
+tests\unit\test_confidence_calibrator.py ...................             [ 15%]
+tests\unit\test_data_cleaner_order_lifecycle.py ..                       [ 15%]
+tests\unit\test_epoch_baseline.py .......                                [ 17%]
+tests\unit\test_fill_receipt_recovery.py .......                         [ 19%]
+tests\unit\test_health_checker.py ...................................... [ 28%]
+...............                                                          [ 32%]
+tests\unit\test_long_hold_floor_persistence.py ..............            [ 35%]
+tests\unit\test_notification_metrics.py ................................ [ 43%]
+...................                                                      [ 47%]
+tests\unit\test_ops_self_heal.py .........                               [ 50%]
+tests\unit\test_p2_defensive_regressions.py ............................ [ 56%]
+...                                                                      [ 57%]
+tests\unit\test_position_query_fail_closed.py .....                      [ 58%]
+tests\unit\test_r101_position_loss_units.py ......................       [ 64%]
+tests\unit\test_r119_utilization_unblock.py ........                     [ 65%]
+tests\unit\test_r407_decision_validation_codes.py ..........             [ 68%]
+tests\unit\test_r71_probe_window_kit_289.py ............................ [ 75%]
+.............                                                            [ 78%]
+tests\unit\test_r84_kill_switch_disk_plane_367_370.py ................   [ 82%]
+tests\unit\test_rate_limit_degradation.py ..........................     [ 88%]
+tests\unit\test_risk_adjudicator.py ................                     [ 92%]
+tests\unit\test_signal_resonance.py ....                                 [ 93%]
+tests\unit\test_stop_scope.py ..                                         [ 93%]
+tests\unit\test_trade_cost_attrition_guard.py .......................... [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 414 passed, 1 warning in 32.99s =======================

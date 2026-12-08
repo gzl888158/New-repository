@@ -1,0 +1,58 @@
+============================= test session starts =============================
+collected 415 items
+
+tests\stress\test_orchestrator_guard_replay.py ....................      [  4%]
+tests\unit\test_250_position_boost_disabled.py ......                    [  6%]
+tests\unit\test_adaptive_strategy_updates.py ..............              [  9%]
+tests\unit\test_allocation_agent_safety.py ..........                    [ 12%]
+tests\unit\test_capital_attrition.py ....................                [ 16%]
+tests\unit\test_control_channel.py ........                              [ 18%]
+tests\unit\test_decision_oscillation_guard.py .....                      [ 20%]
+tests\unit\test_event_store_enterprise.py .............                  [ 23%]
+tests\unit\test_freshness_signed_r87.py ..............                   [ 26%]
+tests\unit\test_intelligent_decision_engine.py ......................... [ 32%]
+.....................                                                    [ 37%]
+tests\unit\test_manual_override_staleness.py ........                    [ 39%]
+tests\unit\test_offensive_quality_score.py .........                     [ 41%]
+tests\unit\test_order_executor_init_residue.py ........                  [ 43%]
+tests\unit\test_parameter_rollback_guard.py ..............               [ 46%]
+tests\unit\test_process_scope.py ...............................         [ 54%]
+tests\unit\test_r105_loop_offload_batch.py .................             [ 58%]
+tests\unit\test_r122_withdrawal_exclusion.py .........                   [ 60%]
+tests\unit\test_r42_residual_sweep_gate_191.py .........                 [ 62%]
+tests\unit\test_r72_pause_criterion_visibility_298.py .................. [ 67%]
+.                                                                        [ 67%]
+tests\unit\test_r85_margin_floor_account_relative_378.py ............... [ 71%]
+....                                                                     [ 72%]
+tests\unit\test_reduce_only.py ............                              [ 74%]
+tests\unit\test_roundtrip_cost.py ............                           [ 77%]
+tests\unit\test_spot_grid_strategy.py .................................. [ 86%]
+.......................................                                  [ 95%]
+tests\unit\test_strategy_enterprise.py ................                  [ 99%]
+tests\unit\test_trading_recovery_safety.py ...                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_capital_attrition.py::test_config_loading
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_analyzer_import_and_init
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_analyzer_import_and_init returned <class 'kernel.capital_attrition_analyzer.CapitalAttritionAnalyzer'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_capital_manager_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_capital_manager_integration returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 415 passed, 4 warnings in 43.78s =======================

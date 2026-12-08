@@ -1,0 +1,40 @@
+============================= test session starts =============================
+collected 403 items
+
+tests\test_trend_phase.py ..........................                     [  6%]
+tests\unit\test_341_exchange_reachability_exit.py .......                [  8%]
+tests\unit\test_agi_action_efficacy.py .........                         [ 10%]
+tests\unit\test_auto_opt_robustness_gate.py ...........                  [ 13%]
+tests\unit\test_clock_skew_freshness_r86.py .......................      [ 18%]
+tests\unit\test_cost_budget_adaptation.py ....                           [ 19%]
+tests\unit\test_domain_events.py ....................                    [ 24%]
+tests\unit\test_expired_residue_cleaner.py ............................. [ 32%]
+.                                                                        [ 32%]
+tests\unit\test_grid_adx_normalization.py ...........                    [ 34%]
+tests\unit\test_learning_settlement_ingestion.py .....                   [ 36%]
+tests\unit\test_market_regime_engine.py ................................ [ 44%]
+.................                                                        [ 48%]
+tests\unit\test_okx_client_ticker_freshness.py ...........               [ 51%]
+tests\unit\test_order_persistence_proxy.py ....                          [ 52%]
+tests\unit\test_pnl_per_trade_guard.py .............                     [ 55%]
+tests\unit\test_qbot_latency_queue.py ........                           [ 57%]
+tests\unit\test_r112_high_risk_trend_allow.py .......................... [ 63%]
+.................                                                        [ 67%]
+tests\unit\test_r30_alert_and_datadir.py ............                    [ 70%]
+tests\unit\test_r48_recovery_circuit_and_ws_status.py .................. [ 75%]
+....                                                                     [ 76%]
+tests\unit\test_r78_funnel_scope_325.py .......                          [ 78%]
+tests\unit\test_r90_skew_stale_reuse_403.py .................            [ 82%]
+tests\unit\test_regime_reversal_direction_gate.py ...........            [ 85%]
+tests\unit\test_shadow_deployment.py ..............                      [ 88%]
+tests\unit\test_start_liveness_gate.py ....                              [ 89%]
+tests\unit\test_stress_scenario_diversification.py ...                   [ 90%]
+tests\unit\test_utils.py .......................................         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 403 passed, 1 warning in 29.66s =======================

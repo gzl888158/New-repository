@@ -1,0 +1,38 @@
+============================= test session starts =============================
+collected 291 items
+
+tests\stress\test_agi_failure_scenarios.py .....................         [  7%]
+tests\unit\test_244_ledger_detail_keys_completeness.py ................  [ 12%]
+tests\unit\test_adaptive_position_sizer.py ............................. [ 22%]
+..........                                                               [ 26%]
+tests\unit\test_algo_order_scope.py ...........                          [ 29%]
+tests\unit\test_breaker_linker_wiring.py .................               [ 35%]
+tests\unit\test_contribution_analyzer_fixes.py ...............           [ 40%]
+tests\unit\test_decide.py ......                                         [ 42%]
+tests\unit\test_event_replay.py ......                                   [ 45%]
+tests\unit\test_framework_external_no_autoclose.py ..                    [ 45%]
+tests\unit\test_hourly_pnl_guard.py ...........                          [ 49%]
+tests\unit\test_manual_override_expiry.py ..                             [ 50%]
+tests\unit\test_offensive_5_features.py ..................               [ 56%]
+tests\unit\test_order_cl_ord_id_persist.py ......                        [ 58%]
+tests\unit\test_param_opt_loop_offload.py ........                       [ 61%]
+tests\unit\test_post_only_requote.py ................                    [ 66%]
+tests\unit\test_r103_spot_ghost_gate_461.py .........                    [ 69%]
+tests\unit\test_r122_pause_open_gate_511.py ......                       [ 71%]
+tests\unit\test_r41_sl_re_registration_log_183.py ......                 [ 73%]
+tests\unit\test_r72_arbiter_visibility_272.py .......................... [ 82%]
+............                                                             [ 86%]
+tests\unit\test_r84_provenance_across_restart_372.py .........           [ 90%]
+tests\unit\test_recovery_cancel_scope.py .......                         [ 92%]
+tests\unit\test_rl_agent_experience.py ....                              [ 93%]
+tests\unit\test_spot_balance_off_loop.py ......                          [ 95%]
+tests\unit\test_strategy_direction_bias_guard.py .........               [ 98%]
+tests\unit\test_trades_dedup_realized_pnl.py ...                         [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 291 passed, 1 warning in 43.36s =======================

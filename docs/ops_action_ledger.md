@@ -8,6 +8,7 @@
 
 | 日期 | 概览 | 关键动作 | 风险等级 |
 |---|---|---|---|
+| 2026-12-08 09:0x–09:5x | **r127 修复启动同步崩溃循环（已提交 `add7384`，未装载）：`OrderStartupSynchronizer` 两处 `_contracts_to_coins` 调用改为模块级 `_contracts_to_coins_helper`——12-07 13:15–13:17 三次启动崩溃循环的根因** | 红证 `docs/ops/_r127_startup_sync_red_proof.txt`（@`956991c` 修复前 **2 failed**：①run() 匹配分支 `AttributeError: 'OrderStartupSynchronizer' object has no attribute '_contracts_to_coins'`＝实盘同款直接抛出；②`_resolve_missing_local()` 同调用点被 except 吞掉→订单判 `unresolved_open_order`→`dirty_orders` 关闸的静默降级）；修复与同文件 L944 既有正确写法对齐，两处各 1 行，不动状态机/闸门/告警逻辑，复杂度**净增 0 行**（`git diff --numstat` 4/4）；定点 2 新＋相关 31 共 **33 passed**；全量分片 20 桶（起点 `add7384`、504 文件、墙钟 1278s、BelowNormal、mutation guard **CLEAN** 起点后零 .py 写）**8417 passed / 3 failed / 0 error / 0 skipped**，BAD-CHUNKS `[1,10,13]` 全数归因外来：c01 `test_complexity_freeze::test_live_repo_matches_committed_baseline`＋c13 `test_r74_census_predicate_gate_309` 同一根因＝并行 r118 未提交的 9 个 `orchestration/*` 文件净增恰好 **+415**（264597→265012，逐文件 numstat net 14/29/55/210/39/3/57/7/1 与门禁 [B] 完全一致，与本轮文件零交集；本轮自身 0 行，未 `--update`），c10 `test_r85_killswitch_disk_proof_375`＝常驻 **#498**（P2 未签）；本轮新测试落在 c17（408 passed 桶内已过）。边界＝只做该崩溃点最小修复，未触阈值/资金/杠杆/委托/`config.yaml`；整栈未拉起（运营者未点头，按保持现状），引擎代码待下次启动装载 | 低（缺陷修复，未装载） |
 | 2026-12-07 15:0x–15:4x | **r126 深化交易策略：趋势相位门（已提交 `b79eef7`＋`804e97d`，未装载）：共享 Wilder ADX/RSI 标尺＋ema_trend/donchian 衰竭期拒绝追单＋架构/复杂度基线收口** | 红证两段（`_r126red`@`1e2b222` 仅测试→ModuleNotFound；仅增纯模块→**5F/14P** 均为策略入口无 `classify_entry_phase` 接线）；干净树 `_r126verify`@`804e97d` 定点 **51 passed**；全量第一跑 **8399P/15F**（起点 `b79eef7`）抓到真实门红＝架构 `[B] strategies→analysis fan-out 7→8`（c03／c16 `test_292` 同因），按 `architecture_metrics.py --update` 重锚 `804e97d`；终版全量 `docs/ops/_regression_20261207_152942_chunked_final.txt` **8401P/13F/0E/4S**（guard **CLEAN**、被测树＝提交树、BAD-CHUNKS [8,16,17]）＝**零代码回归**：11F 环境性（7×kill_switch/manual_override＋4×r84，缺 `.env` 令牌/运行期 whitelist，哑元令牌主树复跑 **56P** 正证）＋1×**#515 候选**（r72 skip 分支缺 `import pytest`）＋1×常驻 **#498**；复杂度基线收口 **553/264597**（＝HEAD 264428＋本轮 +169）并把并行 r118 预提交垫入的 9 个 orchestration 条目回锚（消除 HEAD entries 合计 264843≠header 264428 的 +415 自相矛盾）；只收紧入场、UNKNOWN fail-open、`phase_filter_enabled` 默认 true、config.yaml 未改、不动阈值/资金/杠杆/委托；引擎代码须整栈重启生效——**当前整栈停摆未拉起 ⇒ 未装载** | 中（策略行为，未装载） |
 | 2026-12-07 08:3x–11:4x | **r125 现货交易对与行情完善（已提交 `a4166c2`＋`9186cc0`＋`3f6188d`＋`c4f42ac`，12-07 10:36 看板已单独重启装载）：目录 1258 对把 46 个被丢弃的 instruments 键做成派生口径（下架排期 8／`upcChg` 参数变更预告 68／零费率 4／近 7 日新上币 8／多报价币 588／三档价格限制带）＋行情补买一卖一点差（BTC-USDT 0.0216bp、全场中位 42.03bp、p90 185.03bp、最差 19442.97bp）与 UTC0/UTC8 日内涨跌、振幅、区间位置、流动性分层＋新 `/api/spot/candles`·`/api/spot/book`·`/api/spot/detail` 三只读端点＋现货页签重做（排序／信号筛选／详情卡）** | 红证 `E:\新建文件夹\_r125red`@`b470fa3` 只放三个新测试文件 → collected 30 ⇒ **28 failed / 2 passed**（行为级红，无收集期错误）；干净树 `E:\新建文件夹\_r125verify`@`a4166c2` **151 passed / 0 failed**，`complexity_freeze` PASS 552 文件／264423（＝HEAD 263778＋本轮 645 最小差分，**未** `--update`，不吃 r118 在途 +415）；主树只剩一条外来 [A]+415（逐项均为 `orchestration/quant_agi_orchestrator/*` 未提交，`git diff --numstat` 归因）⇒ `test_live_repo_matches_committed_baseline` 与 census #309 同根因红；实测抓到并修掉 `flag=zero` 静默空表（`quote_extras` 改由 `SIGNAL_KEYS` 反推）；全量分片回归 `_regression_20261207_0943_chunked_final.txt` **8395 passed / 3 failed / 0 error**（起点 `787543a`、502 个 `git ls-files` 测试文件／20 桶轮转／墙钟 1429s／BelowNormal／mutation guard **CLEAN**：起点后零 .py 写）；三条红全数归因外来：c01 `test_live_repo_matches_committed_baseline` 与 c11 `test_309_census_denominator_equals_the_frozen_baseline` 同一根因＝主树未提交的 `orchestration/quant_agi_orchestrator/*` 净增恰好 +415（r118 在途，`git diff --numstat` 逐项核对：_diagnostic_account_plugins 210／_perception 57／_config_schema 55／_learning_state 39／_config_init 29／_action_dispatch 14／scheduler 8），与本轮文件无交集；c08 `test_r85_killswitch_disk_proof_375::test_only_the_kill_switch_class_writes_the_state_file`＝常驻 **#498**（`['core/kill_switch.py', 'qbot/live_runner.py']` 第二个 L0 状态写点，P2 未签）。本轮 30 例落在 c13/c14/c15，0 红。装载＋引用写法订正后终版复跑 `_regression_20261207_1118_chunked_final.txt` **8396 passed / 3 failed / 0 error**（起点 `c4f42ac`、1394s、guard **CLEAN**、BAD-CHUNKS 只剩 [1,8,11]＝外来冻结/普查同根因 +415＋常驻 **#498**）⇒ 本轮代码面背书以该次为准；边界＝只读（`_READ_PATHS` 白名单外仍抛 `okx_spot_read_only_violation`、`url_map` 非 GET 现货路由＝0、不进交易池、不下单）、`config.yaml` 只 +2 行 TTL、未触提现／杠杆／策略／委托；引擎不加载本模块，生效＝看板进程单独重启（运营者确认项）——**已批准并执行**：10:36:32 停 25696/4736、10:36:33 起 19480/7584，停机 <6s，引擎 28508／watchdog 29580 未动，复测 `candles·book·detail` 由 404 转 200、写方法 405、`flag=zero` 由「旧后端忽略参数吐 1258 行」变「4 个真零费率对」。重启后第一分钟抓到第三例静默归零：旧进程写的 11 键 `instruments.json` 被新代码按目录 6h TTL 照用 → 四个信号计数全 0，`refresh=1` 即恢复 8/4/8/67；已按红证先行加 `_CACHE_VERSION=2` 缓存形状封套（`core/okx_spot_client.py` 301→306，基线 re-anchor 264423→264428，现货四文件 **38 passed**），该守卫待下一次看板重启进活进程。 | 低（只读面） |
 | 2026-12-07 09:0x–09:4x | **r124 综合概览完善（已提交 `1267fb8`＋`b470fa3`）：画布空态自毁修复（6 图）＋OPS 三卡（利用率/风控/引擎权益口径）＋区块哈希跳过；基线 total_loc 收敛 263778（修 r121/r122 遗留 +415 通胀）** | 红证 7F（helper 缺失、HTML 四符号=0）；干净 worktree 133 passed（freeze PASS 551/263778、census 等式恢复、新用例 7/7）；全量 8351P/13F（12 环境性＋#498，guard CLEAN）；纯展示＋门禁修正，未动阈值/资金/委托；看板重启后生效、引擎不受影响 | 低（纯展示） |
@@ -1997,3 +1998,37 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - 全量分片回归（干净树 `_r126verify`，BelowNormal，mutation guard **CLEAN**）：第一跑 `docs/ops/_regression_20261207_150904_chunked_final.txt`@`b79eef7`——**8399P/15F/0E/4S**（起点 15:09:05）；15F＝2F 架构门同一新边（真实门红，已收口）＋13F 同型环境/常驻。终版第二跑 `docs/ops/_regression_20261207_152942_chunked_final.txt`@`804e97d`——起点 15:29:43、被测树＝提交树，**8401P/13F/0E/4S**，BAD-CHUNKS `[8,16,17]`，**零代码回归**：11F 环境性（c08 7F＝4×`test_kill_switch` 缺 `.env` `KILLSWITCH_DISABLE_TOKEN`＋3×`test_manual_override_*` 缺运行期 `data/manual_override_positions.json`；c16 4F＝`test_r84` 同令牌因；同提交主树哑元令牌复跑 4 文件 **56 passed** 正证）；1F＝**#515 候选**（`tests/unit/test_r72_live_state_writer_isolation_301.py:104` skip 分支用 `pytest.skip` 但模块缺 `import pytest`，仅干净树无实盘 `data/risk_status.json` 时触发）；1F＝常驻 **#498**（`qbot/live_runner.py` 第二写点，P2 未签）。
 - 装载：引擎侧代码 ⇒ 须整栈重启生效；当前**整栈停摆未拉起**（13:36 外部强停后无 `data/heartbeat.json`、无 python 主进程、`boot_fingerprint` 停 12-06 23:15）⇒ **未装载**；重启属运营者确认项。
 - 未动：阈值／资金／杠杆／委托；`config.yaml`；并行 WIP。证据：`docs/ops/_r126_trend_phase_gate_red_proof.txt`、`docs/ops/_regression_20261207_150904_chunked_final.txt`、`docs/ops/_regression_20261207_152942_chunked_final.txt`、`docs/ops/daily_report_2026-12-07.md`。
+
+## 2026-12-08 09:0x–09:5x r127 启动同步成交张数崩溃修复（已提交 add7384，未装载）
+
+- 指令「授权执行，JCT −203是手动仓位」＝只授权①修 `OrderStartupSynchronizer` 崩溃点（红证先行＋定点＋全量回归）；整栈**未拉起**（引擎启动会恢复自动交易，属运营者单独确认项）。
+- 根因（实盘证据）：12-07 13:15:12／13:16:10／13:17:18 三次启动崩溃
+  `AttributeError: 'OrderStartupSynchronizer' object has no attribute '_contracts_to_coins'`——
+  该方法只定义在 `OrderPatrolService` 上（现 L1003），`OrderStartupSynchronizer` 在
+  ①run() 匹配分支（原 L807，异常直接抛出＝崩溃循环）与②`_resolve_missing_local()`（原 L933，
+  异常被 except 吞掉→订单判 `unresolved_open_order`→`dirty_orders` 关闸＝静默降级）两处误调。
+  触发条件＝本地未完结订单与交易所活跃挂单匹配/需 get_order 解析终态，正是非正常停机后的恢复路径。
+- 修复（`add7384`，`execution/order_persistence.py` 两处各 1 行）：改用同文件 L944 已有的模块级
+  `_contracts_to_coins_helper(self.okx_client, symbol, contracts)`（ctVal 查询失败按 1.0 兜底，不抛异常）；
+  状态机/闸门/告警/重试逻辑零改动；净增 **0 行**（4/4，复杂度基线 264597 不变，未 `--update`）。
+- 红证：`docs/ops/_r127_startup_sync_red_proof.txt`——修复前在 `956991c` 工作树
+  `tests/unit/test_r127_startup_sync_filled_qty.py` **2 failed**：匹配分支 AttributeError（实盘同款）；
+  解析分支脏单关闸（`assert result["ok"] is True` 失败）；修复后 2 passed。
+- 定点：新增 2＋相关旧面（#212／patrol recovery／patrol timeout／r100）31＝**33 passed**。
+- 全量分片回归：`docs/ops/_regression_20261208_0914_chunked_final.txt`——起点 `add7384`、
+  504 个 `git ls-files` 测试文件／20 桶、墙钟 1278s、BelowNormal、mutation guard **CLEAN**
+  （起点后零 .py 写）：**8417 passed / 3 failed / 0 error / 0 skipped**，BAD-CHUNKS `[1,10,13]`：
+  c01 `test_complexity_freeze::test_live_repo_matches_committed_baseline` 与 c13
+  `test_r74_census_predicate_gate_309` 同一外来根因＝并行 r118 未提交 9 个 `orchestration/*`
+  净增恰好 **+415**（门禁 264597→265012；`git diff --numstat` 逐文件 net 14/29/55/210/39/3/57/7/1
+  与 [B] 完全一致；本轮文件与其零交集）；c10 `test_r85_killswitch_disk_proof_375`＝常驻 **#498**
+  （`qbot/live_runner.py` 第二写点，P2 未签）。本轮测试落在 c17，408 passed 桶内 0 红。
+- 实况（12-08 09:15 只读探针，`docs/ops/_r127_live_probe_20261208.txt`）：本仓无任何引擎/看板进程；
+  交易所仅 1 笔持仓 `ETH-USDT-SWAP 空 1.73（cross 50x，均价 1432.19）`＋同尺寸 reduce-only 限价买 1427
+  （**09:11 外部单，clOrdId 空**，未触碰）；JCT −203 已不在场；`risk_status.json` 已于 12-07 15:03
+  被改写为 `is_paused=false`（equity≈611.5）；本地未完结订单 0 行（启动不会命中本次修复分支）。
+- 停摆成因追加取证（写入 `docs/ops/_stack_outage_20261207_1336.txt` §6）：13:36 停摆＝**人为 hard-stop**
+  （start.py 菜单 2 路径）：无重启（uptime 自 11-30）、System 日志无 1074/6006/6008/41、
+  13:35:54–13:36:0x PowerShell 控制台 5 秒内 ~10+ 密集启停＝四轮 Stop-Process 循环特征、
+  锁文件被清理、`data/stop_inflight.json` 无新记录（排除 stop.py）、计划任务均 Disabled/无关。
+- 未动：阈值／资金／杠杆／委托／`config.yaml`／用户手动仓位与挂单；并行 WIP 未提交。

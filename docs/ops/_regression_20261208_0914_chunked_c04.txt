@@ -1,0 +1,46 @@
+============================= test session starts =============================
+collected 285 items
+
+tests\integration\test_trading_flow.py ...........                       [  3%]
+tests\unit\test_234_ghost_close_termination.py .....                     [  5%]
+tests\unit\test_account_risk_blind_alert.py ......                       [  7%]
+tests\unit\test_alert_delivery_receipt.py ...                            [  8%]
+tests\unit\test_backtest_simulation.py ........                          [ 11%]
+tests\unit\test_conditional_read_paths_off_loop.py .....                 [ 13%]
+tests\unit\test_dashboard_sse_delta.py ....                              [ 14%]
+tests\unit\test_enterprise_hardening_round2.py ......                    [ 16%]
+tests\unit\test_fill_gate_no_ghost.py .......                            [ 19%]
+tests\unit\test_grid_strategy_core.py .................................. [ 31%]
+.                                                                        [ 31%]
+tests\unit\test_log_facade_unification.py ......                         [ 33%]
+tests\unit\test_net_exposure_guard.py ..........                         [ 37%]
+tests\unit\test_open_chain_rejection_trace.py ........................   [ 45%]
+tests\unit\test_oscillation_harvest.py ...                               [ 46%]
+tests\unit\test_portfolio_stress_guard.py .......                        [ 49%]
+tests\unit\test_r100_patrol_timeout_reaches_config.py ........           [ 51%]
+tests\unit\test_r117_ringfenced_copy_equity.py ............              [ 56%]
+tests\unit\test_r396_signal_min_notional_precheck.py ............        [ 60%]
+tests\unit\test_r52_disposition_receipt_230.py ...............           [ 65%]
+tests\unit\test_r84_dirty_tree_load_proof_368.py ...................     [ 72%]
+tests\unit\test_r99_dashboard_probe_split.py ...........                 [ 76%]
+tests\unit\test_reversal_take_profit_integration.py ........             [ 78%]
+tests\unit\test_signal_pre_filter.py ................................... [ 91%]
+.....................                                                    [ 98%]
+tests\unit\test_stop_loss_failure_escalation.py ..                       [ 99%]
+tests\unit\test_tier_cooldown_grading.py ..                              [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_full_entry_signal_flow
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_signal_cooldown_blocks_duplicate
+tests/integration/test_trading_flow.py::TestSignalToExecutionFlow::test_risk_pause_blocks_all_signals
+  C:\Program Files\Python312\Lib\asyncio\base_events.py:1988: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    handle = None  # Needed to break cycles when an exception occurs.
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 285 passed, 4 warnings in 48.40s =======================

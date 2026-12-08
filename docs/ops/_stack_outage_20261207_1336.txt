@@ -53,3 +53,34 @@
 1. 整栈是否/何时拉起（`start.py` 菜单 1？），以及 `is_paused=true`（operator:intervention）是否保持；
 2. 是否授权修复 §3 的 `OrderStartupSynchronizer` 崩溃点（执行路径，需单独签字与全量回归）；
 3. JCT-USDT-SWAP（−203 张，+1.2 USDT）是否为运营者手动仓位——本会话未触碰任何订单。
+
+## 6. 停摆成因追加取证（2026-12-08 09:35–09:45，只读）
+
+**结论：13:36 的整栈停摆是一次人为 hard-stop（start.py 菜单 2 / hard_stop() 路径），
+不是崩溃、不是系统关机/重启、不是计划任务。** 依据：
+
+1. **无系统级事件**：`(Get-CimInstance Win32_OperatingSystem).LastBootUpTime = 2026-11-30 15:21:30`
+   ⇒ 12-07 13:36 前后没有重启/关机；System 日志 13:30–13:45 只有 UserModePowerService(12)
+   例行事件与 13:35:56 Netwtw10(7003/7021) 无线网卡事件，无 1074/6006/6008/41（关机/意外断电）。
+   Application 日志 13:05–13:45 无 1000/1001 崩溃记录（仅 13:12–13:27 WER 信息）。
+2. **PowerShell 控制台启停序列 = 成批 Stop-Process 的特征**：
+   `Microsoft-Windows-PowerShell/Operational` 在 13:33:05／13:34:09／13:35:12 是每 ~63s 一次的
+   例行控制台；**13:35:54–13:36:0x 突然出现 ~10+ 个控制台在 5 秒内密集启停**——与
+   `start.py hard_stop()` 的四轮 `Stop-Process -Force` 循环（每个 pid 一次 PowerShell）同型。
+   引擎 stderr 最后一行 13:35:58、watchdog 最后一次心跳 13:32:26（下一条 13:37:26 缺失）对齐。
+3. **锁文件被清理 = hard_stop 的 clean_lock_files**：14:50 核验时 `data/app.lock`、`data/heartbeat.json`
+   均不存在；Stop-Process 硬杀本身不会删锁，删锁是 hard_stop 的显式步骤。
+4. **排除 stop.py**：stop.py 停栈前会写 `data/stop_inflight.json` 普查（#395）；
+   该文件最后写入停在 **2026-12-06 23:08:44**，12-07 13:35 无新记录 ⇒ 不是 stop.bat/stop.py 路径。
+5. **排除计划任务**：`OKXQT_ExternalWatchdog`/`OKXQuantStackSupervisor` 均 Disabled；
+   唯一 Ready 的 `OKX_DailyCheck` 是每日 09:00 跑 `scripts/daily_check.py`（12-08 09:00 结果 1、与停栈无关）。
+6. **上下文一致**：13:30:23 `is_paused=true, pause_owner=operator:intervention`（运营者干预）；
+   13:35:20–23 保证金率 33.8% 紧急告警、STRK −192.96%、距强平 4.68%；
+   ~13:36 停栈后 STRK 在交易所被手动平掉（12-07 14:52 只读核验 STRK 已不在，仅 JCT −203）。
+   停栈前 ~13:14 还有一次 start.py 启动痕迹（`logs/dashboard_run_20261207.log` 为 start.py
+   `_launch(..., "dashboard_run")` 命名，13:14–13:35:23 有日志）——同为人机操作链条。
+
+**无法从本机日志证明是哪个控制台/用户执行了 hard_stop**（无 4688 审计、无脚本块日志 4104）；
+但"人为 hard-stop + 随后手动平 STRK"的干预链完整，与"外部强停/崩溃"相比证据压倒性。
+对后续运行的直接启示：整栈停摆后**必须先看 `stop_inflight`/锁文件/日志尾再决定是否拉起**；
+watchdog 不守护 dashboard；拉起/停栈都属运营者动作，需单独签字。

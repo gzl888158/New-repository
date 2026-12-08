@@ -1,0 +1,52 @@
+============================= test session starts =============================
+collected 453 items
+
+tests\test_trend_context_provider.py ..............                      [  3%]
+tests\unit\test_336_failclosed_reason_honesty.py ...                     [  3%]
+tests\unit\test_agent_learning_pseudo_sources.py ....                    [  4%]
+tests\unit\test_atr_trend_runner_strategy.py ................            [  8%]
+tests\unit\test_capital_utilization_engine.py .......................... [ 13%]
+........................................................................ [ 29%]
+........................................................................ [ 45%]
+...........................                                              [ 51%]
+tests\unit\test_core_modules.py ........................................ [ 60%]
+..                                                                       [ 60%]
+tests\unit\test_deprecated_api_gone.py ...........                       [ 63%]
+tests\unit\test_exit_reason_attribution.py ...                           [ 64%]
+tests\unit\test_global_risk_231_foreign_upl_isolation.py .............   [ 66%]
+tests\unit\test_l3_manual_override_race.py .......                       [ 68%]
+tests\unit\test_margin_attribution_spot_exclusion.py ....                [ 69%]
+tests\unit\test_okx_client_net_mode.py ........                          [ 71%]
+tests\unit\test_order_mutation_scope.py ..........                       [ 73%]
+tests\unit\test_pnl_bill_size_cap.py ...............                     [ 76%]
+tests\unit\test_qbot_daemon.py .......                                   [ 78%]
+tests\unit\test_r110_stack_capture_contract_484.py ........              [ 79%]
+tests\unit\test_r126_trend_phase_gate.py ...................             [ 84%]
+tests\unit\test_r47_db_gate_211.py ......                                [ 85%]
+tests\unit\test_r77_publish_fail_closed_324.py ................          [ 88%]
+tests\unit\test_r89_evidence_chain_401.py ........                       [ 90%]
+tests\unit\test_regime_gate_range_symbol_override.py ........            [ 92%]
+tests\unit\test_scalping_di_fix.py ..                                    [ 92%]
+tests\unit\test_stale_detector_prune.py ....                             [ 93%]
+tests\unit\test_strategy_safety_acknowledgement.py .............         [ 96%]
+tests\unit\test_unproductive_window_adaptive.py ...............          [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:206: RuntimeWarning: Degrees of freedom <= 0 for slice
+    ret = _var(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:198: RuntimeWarning: invalid value encountered in scalar divide
+    ret = ret.dtype.type(ret / rcount)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 453 passed, 7 warnings in 33.44s =======================

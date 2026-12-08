@@ -1,0 +1,54 @@
+============================= test session starts =============================
+collected 968 items
+
+tests\integration\test_margin_reconciliation_integration.py .......      [  0%]
+tests\unit\test_219_net_position_reduce_only.py ...........              [  1%]
+tests\unit\test_account_leverage_guard.py ...........                    [  2%]
+tests\unit\test_agi_signal_context_service.py ..........                 [  4%]
+tests\unit\test_backtest_engine.py ...................                   [  5%]
+tests\unit\test_conditional_order_validation.py ........................ [  8%]
+.............                                                            [  9%]
+tests\unit\test_dashboard_risk_metrics_167.py ...........                [ 10%]
+tests\unit\test_enhanced_stop_loss_persistence.py ...................... [ 13%]
+.                                                                        [ 13%]
+tests\unit\test_fail_closed_hardening.py ........                        [ 14%]
+tests\unit\test_grid_maker_only_entry.py .....                           [ 14%]
+tests\unit\test_local_client_interface.py .........                      [ 15%]
+tests\unit\test_ml_decision_ensemble.py .....                            [ 16%]
+tests\unit\test_okx_tradfi_client.py .......                             [ 16%]
+tests\unit\test_orphan_stop_loss_safety.py ...........                   [ 17%]
+tests\unit\test_portfolio_backtester.py ..............                   [ 19%]
+tests\unit\test_quant_agi_orchestrator.py .............................. [ 22%]
+........................................................................ [ 29%]
+........................................................................ [ 37%]
+........................................................................ [ 44%]
+........................................................................ [ 52%]
+........................................................................ [ 59%]
+........................................................................ [ 67%]
+........................................................................ [ 74%]
+........................................................................ [ 82%]
+..........                                                               [ 83%]
+tests\unit\test_r116b_external_pnl_schema.py ...                         [ 83%]
+tests\unit\test_r38_override_liveness_129.py ................            [ 85%]
+tests\unit\test_r51_margin_attribution_manual_snapshot_233.py .........  [ 85%]
+tests\unit\test_r80_operator_kill_switch_355.py ..............           [ 87%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 89%]
+...................................................                      [ 95%]
+tests\unit\test_reversal_take_profit_engine.py ......................... [ 97%]
+                                                                         [ 97%]
+tests\unit\test_signal_perception_loop.py ........                       [ 98%]
+tests\unit\test_stop_loss_audit_idempotent.py ...                        [ 98%]
+tests\unit\test_technical_factors.py ......                              [ 99%]
+tests\unit\test_ws_data_stall_recovery.py ....                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+analysis\multi_factor\__init__.py:14
+  E:\新建文件夹\okx_quant_trading\analysis\multi_factor\__init__.py:14: UserWarning: AKShare not installed. Run: pip install akshare
+    from .factor_engine import FactorEngine, FactorCategory
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 968 passed, 2 warnings in 83.04s (0:01:23) ==================

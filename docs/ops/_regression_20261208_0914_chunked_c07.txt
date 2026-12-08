@@ -1,0 +1,64 @@
+============================= test session starts =============================
+collected 498 items
+
+tests\perf\test_performance.py ........                                  [  1%]
+tests\unit\test_239_beta_baseline.py ....                                [  2%]
+tests\unit\test_adaptive_controller_streak_lock.py .....                 [  3%]
+tests\unit\test_alert_manager.py ..................................      [ 10%]
+tests\unit\test_blocking_rest_guard.py ............                      [ 12%]
+tests\unit\test_config_consistency_guard.py ................             [ 15%]
+tests\unit\test_data_persistence.py ..................                   [ 19%]
+tests\unit\test_equity_monitor.py ................................       [ 25%]
+tests\unit\test_flat_drawdown_peak_reset.py .......                      [ 27%]
+tests\unit\test_health_crash_guard.py ...........                        [ 29%]
+tests\unit\test_long_hold_guard.py ..................................... [ 36%]
+...............                                                          [ 39%]
+tests\unit\test_offense_quality_and_winrate.py ...................       [ 43%]
+tests\unit\test_optimizer_ledger_bridge.py .......                       [ 45%]
+tests\unit\test_p3_new_modules.py ...................................... [ 52%]
+.....                                                                    [ 53%]
+tests\unit\test_position_scope.py .............                          [ 56%]
+tests\unit\test_r102_call_sites_off_loop.py ...............              [ 59%]
+tests\unit\test_r120_pnl_integrity_chain.py ................             [ 62%]
+tests\unit\test_r40_reconcile_fail_closed_182.py ....................... [ 67%]
+.....                                                                    [ 68%]
+tests\unit\test_r71_process_identity_288.py ......                       [ 69%]
+tests\unit\test_r84_manual_control_channel_366.py ....................   [ 73%]
+tests\unit\test_realized_loss_guard.py ........                          [ 75%]
+tests\unit\test_risk_adjusted_contribution_guard.py ...........          [ 77%]
+tests\unit\test_smart_order_router.py .................................. [ 84%]
+............................................................             [ 96%]
+tests\unit\test_storage_sharding.py ..........                           [ 98%]
+tests\unit\test_trade_frequency_guard.py .........                       [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/perf/test_performance.py::TestSignalProcessorPerformance::test_signal_throughput
+  C:\Program Files\Python312\Lib\asyncio\base_events.py:1988: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    handle = None  # Needed to break cycles when an exception occurs.
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/perf/test_performance.py::TestSignalProcessorPerformance::test_signal_throughput
+  C:\Program Files\Python312\Lib\concurrent\futures\thread.py:94: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    del work_item
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_10_archive_closed_trades
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_11_get_db_realized_pnl_cross_shard
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+tests/unit/test_storage_sharding.py::TestSQLiteOrderSharding::test_12_get_closed_records_missing_pnl_and_update
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\sqlalchemy\engine\default.py:941: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 498 passed, 12 warnings in 59.68s ======================

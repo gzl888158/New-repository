@@ -1,0 +1,57 @@
+============================= test session starts =============================
+collected 399 items
+
+tests\stress\test_parameter_grid_scan.py .........                       [  2%]
+tests\unit\test_251_tuning_ledger_closure.py .....................       [  7%]
+tests\unit\test_adaptive_tp_sl_engine.py ............................... [ 15%]
+...................................                                      [ 24%]
+tests\unit\test_anti_debounce_engine.py ................................ [ 32%]
+...............................                                          [ 39%]
+tests\unit\test_capital_config.py .......                                [ 41%]
+tests\unit\test_copy_analysis_routes.py ....                             [ 42%]
+tests\unit\test_decision_quality_guard.py ..............                 [ 46%]
+tests\unit\test_execution.py .......                                     [ 47%]
+tests\unit\test_funding_carry_samples.py ......                          [ 49%]
+tests\unit\test_kernel_contracts.py .................................... [ 58%]
+.                                                                        [ 58%]
+tests\unit\test_manual_override_visibility.py .......................    [ 64%]
+tests\unit\test_offensive_signal_quality_gate.py ....                    [ 65%]
+tests\unit\test_order_executor_metrics.py ........                       [ 67%]
+tests\unit\test_parameter_write_gateway.py ..........                    [ 69%]
+tests\unit\test_profit_factor_guard.py ............                      [ 72%]
+tests\unit\test_r106_boot_equity_and_persist_lock.py .................   [ 77%]
+tests\unit\test_r124_overview_engine_account.py .......                  [ 78%]
+tests\unit\test_r44_algo_intake_ownership_205.py .............           [ 82%]
+tests\unit\test_r74_calendar_coupling_gate_311.py ........               [ 84%]
+tests\unit\test_r85_positions_read_answerability_377.py .......          [ 85%]
+tests\unit\test_reduce_units_202.py ...................                  [ 90%]
+tests\unit\test_rule_based_engine_audit.py .........                     [ 92%]
+tests\unit\test_spot_hold_guard.py ...............                       [ 96%]
+tests\unit\test_strategy_equity_reads_off_loop.py ..                     [ 97%]
+tests\unit\test_trading_session_drain_164.py ...........                 [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_capital_config.py::test_config_loading
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_capital_manager_import
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_capital_manager_import returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_dynamic_allocator_import
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_dynamic_allocator_import returned <class 'risk.dynamic_allocator.DynamicAllocator'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 399 passed, 4 warnings in 81.54s (0:01:21) ==================

@@ -27,7 +27,7 @@
 - 代码面：r127 启动同步崩溃修复已入库未装载（`add7384`）；r121/r122（TP/SL 与提现不计入）已入库（`4b269fb`）并曾装载；r125 现货目录缓存形状守卫待下次看板重启；r126 趋势相位门已入库未装载（`b79eef7`）。
 - 工作树仍有并行 r118 未提交的 9 个 `orchestration/*`（净 +415 行，复杂度门禁已知外来红）＋ `config.yaml` give_back hunk。**本计划不 touch、不代提交。**
 - 数据面存量（`data/trading.db`、`data/orders.db`、`data/events/`）：
-  - `order_attempts` **210,981 行**（signal_rejected 83,060／order_rejected 4,995／order_placed 1,632／order_filled 1,128／order_cancelled 348／REGIME_SWITCH 119,818），15 个门禁层已可归因；
+  - `order_attempts` **210,981 行**（signal_rejected 83,060／order_rejected 4,995／order_placed 1,632／order_filled 1,128／order_cancelled 348／REGIME_SWITCH 119,818），18 个门禁层已可归因；
   - `fill_quality` 559 行（理论价 vs 成交价滑点）；
   - `trades` 266 行（含 trace_id 259 非空、signal_id 仅 16 非空、mfe_usdt/mae_usdt/decision_context 列已存在）；
   - `orders.db` 16,545 行，但 **filled 1,964 行里 1,520 行 `filled_quantity=0`（77%，#426/#432 仍在）**；
@@ -53,7 +53,7 @@
 
 ### 3.1 M1 执行链/订单生命周期
 
-**已有能力**：trace_id 全链路贯穿（信号层生成 → `agi_order_context()` 透传进 `order_data` → 执行器/订单库/事件总线同 ID，实测 12-07 09:09 一笔 ETH 空单的 9 条事件同 evt id）；15 个门禁层拒因结构化落 `order_attempts`；`pretrade_guard` 陈旧价重验（生产实测信号→报单 p50 4.2s/p90 13.3s，山寨漂移 0.58%–1.34% 超 grid 盈亏平衡 0.14%）＋post_only 穿越重挂；`OrderStartupSynchronizer` 启动恢复（r127 修复两处张数换算崩溃，未装载）；`OrderPatrolService` 巡检（patrol_api_timeout 20s，`gate CLOSED patrol_api_failed` 事件可观测）；`order_intent` 幂等键；`fill_quality` 滑点库；`execution_monitor` 阶段耗时。
+**已有能力**：trace_id 全链路贯穿（信号层生成 → `agi_order_context()` 透传进 `order_data` → 执行器/订单库/事件总线同 ID，实测 12-07 09:09 一笔 ETH 空单的 9 条事件同 evt id）；18 个门禁层拒因（919 个原因码）结构化落 `order_attempts`；`pretrade_guard` 陈旧价重验（生产实测信号→报单 p50 4.2s/p90 13.3s，山寨漂移 0.58%–1.34% 超 grid 盈亏平衡 0.14%）＋post_only 穿越重挂；`OrderStartupSynchronizer` 启动恢复（r127 修复两处张数换算崩溃，未装载）；`OrderPatrolService` 巡检（patrol_api_timeout 20s，`gate CLOSED patrol_api_failed` 事件可观测）；`order_intent` 幂等键；`fill_quality` 滑点库；`execution_monitor` 阶段耗时。
 
 **已知问题/技术债**：
 - **#426/#432**：`orders.db` filled 行 `filled_quantity` 仍大面积 0（1,520/1,964，77%）——本地账成交数量不可信，对账/验证必须绕道 `order_attempts`/交易所；P2 长期未修。
@@ -190,7 +190,7 @@
 
 **现有资产（已实证）**：
 - trace_id 从信号层贯穿到执行层（`agi_order_context()` 把 `trace_id`/`signal_id`/`decision_context` 注入 `order_data`，实测同一 evt id 出现在 decision_validated / decision_approved / risk_adjudicated / order_placed / order_filled / signal_rejected 事件与 `order_attempts`、`orders.db`、`trades.trace_id`）；
-- `order_attempts` 15 层拒因（regime_gate 20.5k、risk_gate 17.9k、signal_processor 16.7k、capital_allocation 13.6k、strategy_priority 6.1k、signal_conflict 3.7k、intelligent_agent 2.5k、decision_validation 1.7k、trade_cost 1.6k、pnl_projection 1.4k、execution_gate 1.3k、volatility/stale/min_notional/price_freshness…）；
+- `order_attempts` 18 层拒因（regime_gate 20.5k、risk_gate 17.9k、signal_processor 16.7k、capital_allocation 13.6k、strategy_priority 6.1k、signal_conflict 3.7k、intelligent_agent 2.5k、decision_validation 1.7k、trade_cost 1.6k、pnl_projection 1.4k、execution_gate 1.3k、volatility/stale/min_notional/price_freshness…）；
 - `fill_quality`（order_id=交易所单号 → orders.db.exchange_order_id → trace_id）；`trades.trace_id`（259/266）；`decision_audit_chain`（6,060 条，哈希链）；`data/events/events_YYYY-MM-DD.jsonl`（逐事件可 grep）。
 
 **已实证的三个断点**（B1 修复对象）：
@@ -199,7 +199,7 @@
 3. **成交数量口径不可信**：`orders.db` filled 行 77% `filled_quantity=0`（#426/#432）——验证页必须从 `order_attempts.order_filled`＋`fill_quality`＋交易所回读取数，同时把该缺陷列入 B2 修复。
 
 **设计（三层验证）**：
-- **事前"该不该开"**：决策链（信号来源/置信度/CTA 成本收益/异常检测/自适应阈值）＋门禁证据（15 层通过/拒绝摘要＋regime authorization）；
+- **事前"该不该开"**：决策链（信号来源/置信度/CTA 成本收益/异常检测/自适应阈值）＋门禁证据（18 层通过/拒绝摘要＋regime authorization）；
 - **事中"开得对不对"**：订单意图（方向/数量/价格/类型/杠杆/触发条件）vs 交易所回报（ordId/成交价/成交张数/滑点/延迟分段）；
 - **事后"结果如何"**：trades 的 pnl/费用/滑点/资金费/MFE/MAE＋exit_reason 归因。
 
@@ -218,7 +218,7 @@
 
 **1b 验收**：
 - 7 天窗内 **≥99% 的已成交订单**能用 trace_id 拉出完整时间线（缺环显式为 null 并注明来源缺失原因）；
-- 15 层拒因 100% 可在时间线归因（拒因/层/时间戳）；
+- 18 层拒因 100% 可在时间线归因（拒因/层/时间戳）；
 - 页面单笔时间线 p95 < 1s（本地 SQLite/JSON，10k 行量级）；
 - 不改任何交易判定：红证证明修复前"审计条目无 trace_id / executed 恒 false"，修复后新条目带 trace、拒单/成交后 `executed/outcome` 正确回写；
 - 全量回归无新增红（外来 +415 与 #498 照旧归因）。
@@ -290,4 +290,4 @@
 - 栈与持仓：`docs/ops/_r127_live_probe_20261208.txt`（无引擎进程；ETH 空 1.73＋外部 reduce-only 单；JCT 已不在场）。
 - 停摆成因：`docs/ops/_stack_outage_20261207_1336.txt` §6（人为 hard-stop）。
 - 回归/归因：`docs/ops/_regression_20261208_0914_chunked_final.txt`（8417P/3F，外来 +415＋#498）。
-- 本计划新建的数据查询（可复现）：`order_attempts` 事件分布/15 层拒因、`orders.db` filled_quantity 计数、`trades` trace/signal 覆盖、`fill_quality` 行数、审计链条目字段与 `record_decision_*` 零调用（grep 全仓＋测试引用）、`agi_order_context` 透传 trace_id/signal_id。
+- 本计划新建的数据查询（可复现）：`order_attempts` 事件分布/18 层拒因、`orders.db` filled_quantity 计数、`trades` trace/signal 覆盖、`fill_quality` 行数、审计链条目字段与 `record_decision_*` 零调用（grep 全仓＋测试引用）、`agi_order_context` 透传 trace_id/signal_id。

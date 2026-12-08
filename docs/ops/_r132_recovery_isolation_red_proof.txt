@@ -1,0 +1,26 @@
+r132 / #527 手动仓隔离修复 — 红证（修复前树）
+HEAD=adc5f2d85f8133c5e82aa2e77f226c34a7cd9f0f  date=2026-12-08T12:40:36+08:00
+cmd: .venv/Scripts/python.exe -m pytest tests/unit/test_r132_recovery_engine_ownership.py -q
+================================================================
+2026-12-08 12:40:40.744 | INFO     | services.trading_recovery:__init__:55 - TradingRecoveryService initialized
+2026-12-08 12:40:40.759 | INFO     | services.trading_recovery:_action_reduce_positions:376 - Reducing positions by 50%
+2026-12-08 12:40:40.760 | INFO     | core.okx_client:place_reduce_market:1924 - [#202] ETH-USDT-SWAP 减仓 sell: 持仓 0.4 张 → 目标 0.2 张 → 下单 0.2 张（=0.020000000000000004 币，lot=0.1，reason=trading_recovery reduce）
+2026-12-08 12:40:40.760 | INFO     | services.trading_recovery:_action_reduce_positions:421 - Reduced position ETH-USDT-SWAP long by 50%
+2026-12-08 12:40:40.760 | INFO     | core.okx_client:place_reduce_market:1924 - [#202] BTW-USDT-SWAP 减仓 buy: 持仓 24.0 张 → 目标 12.0 张 → 下单 12.0 张（=1.2000000000000002 币，lot=0.1，reason=trading_recovery reduce）
+2026-12-08 12:40:40.760 | INFO     | services.trading_recovery:_action_reduce_positions:421 - Reduced position BTW-USDT-SWAP short by 50%
+2026-12-08 12:40:40.760 | INFO     | services.trading_recovery:_action_reduce_positions:438 - Position reduction complete: 2 positions reduced（失败 0）
+============================== warnings summary ===============================
+tests/unit/test_r132_recovery_engine_ownership.py::test_book_is_consulted_exactly_once_per_action
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: equity_monitor_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r132_recovery_engine_ownership.py::test_external_symbol_must_not_be_reduced
+FAILED tests/unit/test_r132_recovery_engine_ownership.py::test_external_symbol_must_not_be_closed
+FAILED tests/unit/test_r132_recovery_engine_ownership.py::test_empty_engine_book_does_not_fall_back_to_exchange_book
+FAILED tests/unit/test_r132_recovery_engine_ownership.py::test_unreadable_book_fails_closed_reduce
+FAILED tests/unit/test_r132_recovery_engine_ownership.py::test_unreadable_book_fails_closed_close
+FAILED tests/unit/test_r132_recovery_engine_ownership.py::test_mixed_book_acts_only_on_engine_symbol
+FAILED tests/unit/test_r132_recovery_engine_ownership.py::test_book_is_consulted_exactly_once_per_action
+=================== 7 failed, 2 passed, 1 warning in 3.43s ====================

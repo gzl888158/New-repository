@@ -753,6 +753,22 @@
                 <div class="panel-body"><div class="gauges-grid cols-4" id="gaugesGrid"></div></div>
             </div>
         </div>
+        <!-- 告警投递账本（r132 · ledger_only 正式兜底通道：alert_delivery.jsonl + alerts_failed/） -->
+        <div class="panel">
+            <div class="panel-header">
+                <span class="panel-title">告警投递账本 · ledger_only 兜底</span>
+                <span class="panel-badge" id="deliveryLedgerBadge" style="background:var(--amber-bg);color:var(--amber)">加载中</span>
+            </div>
+            <div class="panel-body">
+                <div class="table-wrapper" style="max-height:200px;">
+                    <table class="data-table">
+                        <thead><tr><th>时间</th><th>级别</th><th>类型</th><th>投递</th><th>消息</th></tr></thead>
+                        <tbody id="deliveryLedgerTable"><tr><td colspan="5" class="empty-state">加载中…</td></tr></tbody>
+                    </table>
+                </div>
+                <div id="deliveryFailedSummary" style="font-size:11px;color:var(--text-muted);margin-top:6px;">--</div>
+            </div>
+        </div>
         <!-- 防抖动引擎（防频繁交易） -->
         <div class="panel">
             <div class="panel-header">
@@ -4623,6 +4639,51 @@ async function loadVerificationTrace(traceId) {
     }
 }
 
+// ─── r132 告警投递账本（ledger_only 正式兜底，60s 低频） ───
+async function loadDeliveryLedger() {
+    try {
+        const res = await fetch('/api/alerts/delivery_recent?limit=50');
+        if (!res.ok) return;
+        const body = await res.json();
+        const rows = body.recent_receipts || [];
+        const tbody = document.getElementById('deliveryLedgerTable');
+        if (!tbody) return;
+        tbody.innerHTML = rows.slice().reverse().map(r => {
+            const delivery = String(r.delivery || '');
+            const isBad = delivery !== 'delivered';
+            const ts = String(r.ts || '').replace('T', ' ').slice(0, 19);
+            return `<tr>
+                <td style="font-size:10px;white-space:nowrap;">${escHtml(ts)}</td>
+                <td style="font-size:11px;">${escHtml(r.severity || '')}</td>
+                <td style="font-size:11px;">${escHtml(r.alert_type || '')}</td>
+                <td style="font-size:11px;${isBad ? 'color:var(--amber);' : ''}">${escHtml(delivery)}</td>
+                <td style="font-size:11px;">${escHtml(r.message || '')}</td>
+            </tr>`;
+        }).join('') || '<tr><td colspan="5" class="empty-state">暂无投递回执</td></tr>';
+
+        const counts = body.delivery_counts || {};
+        const failed = body.failed_fallback || {};
+        const failedFiles = failed.files || [];
+        const bad = Object.entries(counts).some(([k, v]) => k !== 'delivered' && v > 0);
+        const badge = document.getElementById('deliveryLedgerBadge');
+        if (badge) {
+            badge.textContent = bad ? '含未投递' : '正常';
+            badge.style.background = bad ? 'var(--amber-bg)' : 'var(--green-bg)';
+            badge.style.color = bad ? 'var(--amber)' : 'var(--green)';
+        }
+        const summary = document.getElementById('deliveryFailedSummary');
+        if (summary) {
+            const latest = failedFiles[failedFiles.length - 1];
+            const countText = Object.entries(counts).map(([k, v]) => `${k}=${v}`).join('，') || '无';
+            summary.textContent = `近 ${rows.length} 条回执：${countText}；fallback 文件 ${failedFiles.length} 个`
+                + (latest ? `，最新 ${latest.file}（${latest.mtime}）` : '')
+                + '。正式兜底＝账本落盘＋本面板可见（2026-12-08 拍板 ledger_only）。';
+        }
+    } catch (e) {
+        console.error('loadDeliveryLedger failed', e);
+    }
+}
+
 // ─── Start ───
 refresh();
 refreshResetHistory();
@@ -4632,6 +4693,9 @@ window.addEventListener('resize', resizeAllCharts);
 // 策略归因数据低频刷新（分析窗口 7d，避免拖累 5s 主循环）
 loadContributionAttribution();
 setInterval(loadContributionAttribution, 60000);
+// r132 告警投递账本（60s 低频；只读接口，不触发投递）
+loadDeliveryLedger();
+setInterval(loadDeliveryLedger, 60000);
 </script>
 </body>
 </html>

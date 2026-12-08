@@ -17,6 +17,7 @@ from loguru import logger
 
 from utils.atomic_writer import atomic_write_json
 from kernel.order_ownership import own_orders, build_own_clordid
+from kernel.external_trade_flow import EngineBookReader
 from kernel.manual_override_scope import guard_skip_receipt, is_unowned_risk_order
 
 
@@ -32,9 +33,14 @@ class RecoveryStatus(Enum):
 class TradingRecoveryService:
     """交易恢复服务"""
 
-    def __init__(self, config: Dict[str, Any], okx_client=None):
+    def __init__(self, config: Dict[str, Any], okx_client=None, engine_book=None):
         self.config = config
         self._okx_client = okx_client
+        # #527: 正面归属台账（引擎自己的持仓，data/position_state.json，r117d 口径：
+        # 空/sync/unknown/manual_override 署名不算引擎仓）。负向白名单（#190）存在
+        # 登记晚于处置的竞态（实盘 0.4s，BTW 11:58:30 被减仓、11:58:31 才登记豁免），
+        # 这里改为"只有台账认领的 symbol 才允许处置"，台账不可读 ⇒ fail-closed。
+        self._engine_book = engine_book if engine_book is not None else EngineBookReader()
 
         self._status = RecoveryStatus.IDLE
         self._last_recovery_time = None
@@ -386,12 +392,33 @@ class TradingRecoveryService:
                 logger.info("No positions to reduce")
                 return
 
+            # #527: 读引擎持仓台账（fail-closed：不可读则整批不下单——宁可少处置，不碰外部仓）
+            engine_symbols = await asyncio.to_thread(self._engine_book.symbols)
+            if engine_symbols is None:
+                logger.error(
+                    "[#527] 引擎持仓台账不可读 → 减仓整体跳过（fail-closed，"
+                    "本系统无法区分自有仓与外部仓）"
+                )
+                return
+
             reduced_count = 0
             exempt_count = 0
+            external_count = 0
             failed_count = 0
             for pos_data in positions:
                 position = self._okx_client._parse_position(pos_data)
                 if not position or abs(position.quantity) == 0:
+                    continue
+
+                # #527: 正面归属先于一切。交易所全量持仓里只有引擎台账认领的
+                # symbol 才允许自动处置；外部/手动仓即使未被登记白名单也绕行
+                # （覆盖 #190 白名单登记晚于处置的竞态窗口）。
+                if position.symbol not in engine_symbols:
+                    external_count += 1
+                    logger.warning(
+                        f"[#527] trading_recovery 减仓跳过 {position.symbol} "
+                        f"{position.side}: 不在引擎持仓台账（外部/手动仓，本系统不碰）"
+                    )
                     continue
 
                 # #190: 这里按交易所全量持仓取数，绕开执行器 ⇒ 手动开单豁免必须自己问。
@@ -434,6 +461,10 @@ class TradingRecoveryService:
             if exempt_count:
                 logger.warning(
                     f"[#190] 减仓跳过 {exempt_count} 个手动开单豁免标的（本系统不碰，风险由操作者自担）"
+                )
+            if external_count:
+                logger.warning(
+                    f"[#527] 减仓跳过 {external_count} 个非引擎台账标的（外部/手动仓，本系统不碰）"
                 )
             logger.info(f"Position reduction complete: {reduced_count} positions reduced"
                         f"（失败 {failed_count}）")
@@ -588,12 +619,31 @@ class TradingRecoveryService:
                 logger.info("No positions to close")
                 return
 
+            # #527: 全平同样先读引擎台账；不可读 ⇒ fail-closed 整批跳过。
+            engine_symbols = await asyncio.to_thread(self._engine_book.symbols)
+            if engine_symbols is None:
+                logger.error(
+                    "[#527] 引擎持仓台账不可读 → 全平整体跳过（fail-closed，"
+                    "本系统无法区分自有仓与外部仓）"
+                )
+                return
+
             closed_count = 0
             exempt_count = 0
+            external_count = 0
             failed_count = 0
             for pos_data in positions:
                 position = self._okx_client._parse_position(pos_data)
                 if not position or abs(position.quantity) == 0:
+                    continue
+
+                # #527: 正面归属门——黑天鹅全平也不例外，外部仓一张不动。
+                if position.symbol not in engine_symbols:
+                    external_count += 1
+                    logger.warning(
+                        f"[#527] trading_recovery 全平跳过 {position.symbol} "
+                        f"{position.side}: 不在引擎持仓台账（外部/手动仓，本系统不碰）"
+                    )
                     continue
 
                 # #190: 与减仓同一条越权风险——全量持仓直接市价全平，且不经过执行器。
@@ -631,6 +681,10 @@ class TradingRecoveryService:
             if exempt_count:
                 logger.warning(
                     f"[#190] 全平跳过 {exempt_count} 个手动开单豁免标的（本系统不碰，风险由操作者自担）"
+                )
+            if external_count:
+                logger.warning(
+                    f"[#527] 全平跳过 {external_count} 个非引擎台账标的（外部/手动仓，本系统不碰）"
                 )
             logger.info(f"Close all positions complete: {closed_count} positions closed"
                         f"（失败 {failed_count}）")

@@ -4,10 +4,13 @@
 用途：验证趋势扫描口径（TrendState/score/rank）在近 N 天的方向命中率，
 产出 JSON 报告到 docs/ops/（供台账引用）。
 
-验收口径（plan §5.4）：
-- 方向命中 ≥ 55%（仅统计有方向判定 up/up_weak/down/down_weak 的样本）；
-- Top decile 的 24h 前瞻收益均值 − Bottom decile > 0；
-- 平均每币每日方向翻转 ≤ 6 次。
+验收口径（r132 拍板选项 A / 2026-12-08：rank/decile 正式验收）：
+- 方向命中 ≥ 55% 原为验收项；30 天回放实测 52.76%（strong 50.26%），判定为
+  口径错配（扫描器用途是"排序选币"，不是逐样本方向预言），经拍板降为**信息项**，
+  仅展示、不决定退出码（变更依据见 docs/ops/_core_trading_longterm_direction.md §6.1）；
+- 正式验收 = Top decile 的 24h 前瞻收益均值 − Bottom decile > 0（排序区分度）
+  且 平均每币每日方向翻转 ≤ 6 次（换手稳定性）；
+- 退出码：0 = 正式验收通过，2 = 不通过（hit_rate 不再是门槛）。
 
 数据：OKX /market/history-candles（1H/4H，after 分页，只读）。
 局限：历史时点无历史盘口/成交额，rank 的流动性/点差用当前值近似（报告标注）。
@@ -42,6 +45,23 @@ WARMUP_1H = 240      # EMA200 + ADX 预热
 WARMUP_4H = 60
 EVAL_STEP_H = 4      # 每 4h 评估一次状态
 FWD_H = 24           # 前瞻窗口
+
+
+def acceptance_verdict(hit_rate: float, strong_hit: float,
+                       decile_spread: float, avg_daily_flips: float) -> dict:
+    """验收判定（r132 选项 A）：rank/decile 为正式验收，方向命中率仅作信息项。
+
+    hit_rate_* 两个键保留是为了报告与历史对照可读，但 **不参与** acceptance_ok；
+    退出码只看 decile_spread_ok 与 flips_ok（30 天实测 52.76% 不再是失败依据）。
+    """
+    verdict = {
+        "hit_rate_all_ok": hit_rate >= 0.55,      # 信息项，不参与 acceptance_ok
+        "hit_rate_ok": strong_hit >= 0.55,        # 信息项，不参与 acceptance_ok
+        "decile_spread_ok": decile_spread > 0,
+        "flips_ok": avg_daily_flips <= 6.0,
+    }
+    verdict["acceptance_ok"] = verdict["decile_spread_ok"] and verdict["flips_ok"]
+    return verdict
 
 
 def _fetch_history(client: OKXClient, symbol: str, bar: str, total_bars: int) -> list:
@@ -234,14 +254,12 @@ def main() -> int:
         state_counts[r["state"]] += 1
 
     strong_hit = hit_strong["hit_rate"]
-    verdict = {
-        "hit_rate_all_ok": hit_rate >= 0.55,
-        "hit_rate_ok": strong_hit >= 0.55,
-        "decile_spread_ok": decile_spread > 0,
-        "flips_ok": avg_daily_flips <= 6.0,
-    }
+    verdict = acceptance_verdict(hit_rate, strong_hit, decile_spread, avg_daily_flips)
     report = {
         "schema": "trend_scan_replay_v1",
+        "acceptance": "rank_decile",
+        "acceptance_note": ("2026-12-08 拍板选项 A：正式验收=decile_spread_ok && flips_ok；"
+                            "hit_rate 为信息项，不再决定退出码"),
         "ts": datetime.now().isoformat(timespec="seconds"),
         "params": {
             "days": args.days, "top": args.top,
@@ -274,12 +292,13 @@ def main() -> int:
     }
     print("\n===== SUMMARY =====")
     print(f"samples={len(rows)} directional={len(directional)}")
-    print(f"hit_rate(all directional)={hit_rate:.2%}")
-    print(f"hit_rate(strong up/down)={strong_hit:.2%} (target >= 55%) -> {'PASS' if verdict['hit_rate_ok'] else 'FAIL'}")
+    print(f"hit_rate(all directional)={hit_rate:.2%}  [info]")
+    print(f"hit_rate(strong up/down)={strong_hit:.2%}  [info] (原目标 >= 55%，r132 起仅展示)")
     print(f"hit_by_state={hit_by_state}")
     print(f"hit_by_adx={{'25': {hit_adx25}, '20': {hit_adx20}, '15': {hit_adx15}}}")
     print(f"decile_spread_24h={decile_spread:.4%} (>0) -> {'PASS' if verdict['decile_spread_ok'] else 'FAIL'}")
     print(f"avg_daily_flips={avg_daily_flips:.2f} (<=6) -> {'PASS' if verdict['flips_ok'] else 'FAIL'}")
+    print(f"acceptance(rank_decile) -> {'PASS' if verdict['acceptance_ok'] else 'FAIL'}")
     print(f"errors={len(errors)}")
 
     if not args.no_write:
@@ -289,7 +308,7 @@ def main() -> int:
             json.dump(report, f, ensure_ascii=False, indent=1)
         print(f"report -> {path}")
 
-    return 0 if all(verdict.values()) else 2
+    return 0 if verdict["acceptance_ok"] else 2
 
 
 if __name__ == "__main__":

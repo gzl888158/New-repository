@@ -77,9 +77,25 @@ class FakeClient:
         return {"sCode": "0", "ordId": "1"}
 
 
+class _AllInBook:
+    """r132/#527：本文件考的是白名单/量纲/clOrdId，把被测持仓全部视为引擎台账内。
+
+    正面归属门本身的红绿证据在 `test_r132_recovery_engine_ownership.py`；
+    这里注入假台账只是让旧断言继续测它原本测的东西，不依赖 data/ 实盘文件。
+    """
+
+    def __init__(self, symbols):
+        self._symbols = set(symbols)
+
+    def symbols(self, now=None):
+        return self._symbols
+
+
 def _svc(positions):
     client = FakeClient(positions)
-    return TradingRecoveryService(dict(CONFIG), okx_client=client), client
+    svc = TradingRecoveryService(dict(CONFIG), okx_client=client)
+    svc._engine_book = _AllInBook(p.symbol for p in positions)
+    return svc, client
 
 
 def _call_for(client, symbol):

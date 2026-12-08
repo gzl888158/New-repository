@@ -12,6 +12,82 @@ from loguru import logger
 from datetime import datetime
 
 
+def _tail_jsonl(path: str, limit: int, max_bytes: int = 512 * 1024) -> list:
+    """读 JSONL 尾部 limit 条完整记录（大文件不整读；坏行跳过）。"""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            if size > max_bytes:
+                f.seek(size - max_bytes)
+                f.readline()  # 丢弃被截断的半行
+            raw = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return []
+    out = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out[-limit:]
+
+
+def _delivery_ledger_payload(data_dir: str, limit: int) -> dict:
+    """r132：告警投递两本账的只读汇总（`alert_delivery.jsonl` + `alerts_failed/`）。
+
+    拆成纯函数便于单测隔离（测试用 tmp 目录），路由只负责取参和定位 data 目录。
+    """
+    receipts = _tail_jsonl(os.path.join(data_dir, "alert_delivery.jsonl"), limit)
+    counts = {}
+    for r in receipts:
+        key = str(r.get("delivery") or "unknown")
+        counts[key] = counts.get(key, 0) + 1
+    slim = [{
+        "ts": r.get("ts"),
+        "severity": r.get("severity"),
+        "alert_type": r.get("alert_type"),
+        "symbol": r.get("symbol"),
+        "delivery": r.get("delivery"),
+        "channels": r.get("channels") or [],
+        "message": str(r.get("message") or "")[:160],
+    } for r in receipts]
+
+    failed_dir = os.path.join(data_dir, "alerts_failed")
+    try:
+        names = sorted(n for n in os.listdir(failed_dir) if n.endswith(".jsonl"))
+    except OSError:
+        names = []
+    files = []
+    for name in names[-10:]:
+        path = os.path.join(failed_dir, name)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        files.append({
+            "file": name,
+            "size": st.st_size,
+            "mtime": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+        })
+    recent_failed = _tail_jsonl(os.path.join(failed_dir, names[-1]), limit) if names else []
+    slim_failed = [{
+        "ts": r.get("timestamp") or r.get("ts"),
+        "severity": r.get("severity"),
+        "alert_type": r.get("alert_type"),
+        "message": str(r.get("message") or "")[:160],
+    } for r in recent_failed]
+
+    return {
+        "ledger": "alert_delivery.jsonl",
+        "recent_receipts": slim,
+        "delivery_counts": counts,
+        "failed_fallback": {"files": files, "recent": slim_failed},
+    }
+
+
 def register_routes(app):
     """Register alert management routes"""
 
@@ -257,3 +333,22 @@ def register_routes(app):
         except Exception as e:
             logger.error(f"Error getting enhanced alert list: {e}")
             return jsonify({"error": str(e)}), 500
+
+    # -------------------------------------------------------------------
+    # /api/alerts/delivery_recent  GET   （r132：ledger_only 兜底的看板可见面）
+    # -------------------------------------------------------------------
+    @app.route('/api/alerts/delivery_recent', methods=['GET'])
+    def get_alert_delivery_recent():
+        """告警投递账本只读视图（不触发任何投递）。
+
+        2026-12-08 运营者拍板（ledger_only）：暂不接 Telegram/企微，正式兜底
+        通道＝① data/alert_delivery.jsonl 逐条投递回执；② data/alerts_failed/
+        高危告警落盘（#148/#241）。本端点给看板提供这两本账的可见面。
+        参数：limit（默认 50，上限 500）。
+        """
+        try:
+            limit = max(1, min(int(request.args.get("limit", 50)), 500))
+        except (TypeError, ValueError):
+            limit = 50
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return jsonify(_delivery_ledger_payload(os.path.join(project_root, "data"), limit))

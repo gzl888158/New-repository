@@ -1,0 +1,29 @@
+# chunked full regression 20261208_1305_chunked
+started: 2026-12-08T12:44:55
+c00: rc=0 dur=26s files=1 system='======================= 616 passed, 1 warning in 24.55s ======================='
+c01: rc=0 dur=134s files=25 system='================= 397 passed, 8 warnings in 132.28s (0:02:12) ================='
+c02: rc=0 dur=47s files=25 system='====================== 278 passed, 24 warnings in 44.96s ======================'
+c03: rc=0 dur=28s files=25 system='====================== 512 passed, 2 warnings in 26.41s ======================='
+c04: rc=0 dur=78s files=25 system='================= 634 passed, 8 warnings in 76.05s (0:01:16) =================='
+c05: rc=1 dur=65s files=25 system='============ 1 failed, 335 passed, 12 warnings in 63.36s (0:01:03) ============'
+c06: rc=0 dur=35s files=25 system='====================== 318 passed, 2 warnings in 33.18s ======================='
+c07: rc=0 dur=32s files=24 system='====================== 266 passed, 3 warnings in 30.22s ======================='
+c08: rc=0 dur=32s files=24 system='====================== 471 passed, 2 warnings in 30.35s ======================='
+c09: rc=0 dur=51s files=24 system='====================== 409 passed, 2 warnings in 49.31s ======================='
+c10: rc=0 dur=31s files=24 system='====================== 331 passed, 2 warnings in 29.45s ======================='
+c11: rc=0 dur=122s files=24 system='================= 302 passed, 3 warnings in 120.84s (0:02:00) ================='
+c12: rc=0 dur=44s files=24 system='====================== 428 passed, 7 warnings in 42.43s ======================='
+c13: rc=0 dur=29s files=24 system='====================== 329 passed, 2 warnings in 27.26s ======================='
+c14: rc=0 dur=27s files=24 system='====================== 286 passed, 2 warnings in 24.94s ======================='
+c15: rc=0 dur=32s files=24 system='====================== 333 passed, 2 warnings in 30.72s ======================='
+c16: rc=1 dur=200s files=24 system='============ 2 failed, 391 passed, 2 warnings in 198.42s (0:03:18) ============'
+c17: rc=1 dur=39s files=24 system='================= 1 failed, 394 passed, 2 warnings in 36.43s =================='
+c18: rc=0 dur=31s files=24 system='====================== 390 passed, 2 warnings in 28.84s ======================='
+c19: rc=0 dur=30s files=24 system='====================== 570 passed, 14 warnings in 28.00s ======================'
+c20: rc=0 dur=39s files=24 system='====================== 244 passed, 16 warnings in 37.12s ======================'
+c21: rc=0 dur=68s files=24 system='================= 281 passed, 3 warnings in 66.03s (0:01:06) =================='
+total wall: 1235s | files=511 dup=0
+mutation-guard check rc=0 (0=clean)
+AGGREGATE: passed=8515 failed=4 error=0 skipped=0
+BAD-CHUNKS: ['c05', 'c16', 'c17']
+VERDICT: FAIL

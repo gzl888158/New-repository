@@ -1095,7 +1095,10 @@ notifications:
   enabled: true
   level: INFO
   # 实盘预检：无外部告警通道时 fail-closed。仅明确接受无人值守风险时才置 true。
-  allow_live_without_delivery: false
+  # 2026-12-08 运营者拍板（ledger_only）：正式告警兜底＝data/alerts_failed/ 落盘
+  # ＋看板"告警投递账本"面板（/api/alerts/delivery_recent）可见；暂不接入
+  # Telegram/企微（凭证不填，decision 入台账 r132）。据此显式放行无外部通道实盘。
+  allow_live_without_delivery: true
   # 外部 webhook 只投递 >= 该级别的告警（INFO/WARNING 千条/日，走控制台与 fallback 账本；
   # 手机推送通道留给 CRITICAL/EMERGENCY）。置空 = 不过滤。
   webhook_min_severity: CRITICAL

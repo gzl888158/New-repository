@@ -15,3 +15,11 @@
 - 结论：**人为 hard-stop（start.py 菜单 2 / hard_stop() 路径）**，非崩溃、非关机、非计划任务。
 - 证据：OS uptime 自 11-30（无重启）；System/Application 日志停栈时刻无关机/崩溃事件；13:35:54–13:36:0x PowerShell 控制台 5 秒内 10+ 密集启停＝四轮 `Stop-Process -Force` 循环特征；锁文件被清理（hard_stop 特有）；`data/stop_inflight.json` 无新记录（排除 stop.py）；两个 supervisor 计划任务 Disabled、`OKX_DailyCheck` 无关。
 - 上下文：13:30:23 运营者干预置 paused；13:35:20–23 保证金率 33.8% 紧急告警、STRK −192.96%；停栈后 STRK 在交易所被手动平掉。无法从本机日志定位具体控制台/用户（无 4688/4104 审计）。
+
+## 三、r128《核心交易模块深化》总体计划（只读分析＋文档，未启动引擎、未改交易代码）
+
+- 交付：`docs/ops/_core_trading_deepening_plan.md`。模块地图（执行链/TP-SL 出场/风控对账/信号调度/监控告警/行情感知）＋逐模块现状盘点（台账债务归并）＋B1–B5 批次路线＋第一批（1a 全局趋势扫描＋1b 开单全链路验证）详细设计与验收指标＋待拍板 5 项。
+- 新登记 **#520**（P2）：决策审计链因果回路断——`record_decision_execution`/`record_decision_outcome` 全仓零调用，6,060 条条目 `executed` 恒 false / `outcome` 恒 pending；条目无 trace_id；`trades.signal_id` 仅 16/266 非空。修法归入 B1/1b（context 增 trace_id＋事件侧回写）。
+- 只读证据：`order_attempts` 210,981 行（signal_rejected 83,060／order_rejected 4,995／placed 1,632／filled 1,128／cancelled 348，15 层拒因）；`orders.db` filled 1,964 行中 1,520 行 `filled_quantity=0`（77%，#426/#432 仍活）；`fill_quality` 559；`trades` 266（trace_id 259 非空）；trace_id 实链正证（12-07 09:09 ETH 单 9 条事件同 evt id，经 `agi_order_context()` 透传）。
+- 第一批验收要点：扫描 N=24 单轮 p95≤15s、周期 60s、覆盖率≥95%、30 天回放方向命中≥55%；验证 7 天窗≥99% 成交单有完整 trace 时间线、拒因 100% 可归因、页面 p95<1s；全量回归照常（外来 +415／#498 归因）。
+- 边界：引擎不启动（运营者未点头）；不动 ETH-USDT-SWAP 手动空单 1.73 与外部挂单；不改策略/杠杆；密钥红线；r118 外来 WIP 不触碰；计划待运营者审核后再启动 B1。

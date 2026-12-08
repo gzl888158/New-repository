@@ -182,6 +182,10 @@ class OrderTrackingMixin:
                                     # 终态未成交：清理 pending_fill 并丢弃延后载荷；若有成交则按成交量转正
                                     _acc_raw = float(order_status.get("accFillSz", "0") or 0)
                                     if _acc_raw > 0:
+                                        # #426: 超时撤单若已有部分成交，回写币数成交量供终态落盘
+                                        order_info["filled_quantity"] = await asyncio.to_thread(
+                                            self.okx_client.contracts_to_coins, symbol, _acc_raw
+                                        )
                                         self._promote_pending_fill_record(exchange_order_id, _acc_raw, float(order_status.get("avgPx", "0") or 0), order_info)
                                     else:
                                         self._close_pending_fill_record(exchange_order_id, timeout_reason)
@@ -196,6 +200,10 @@ class OrderTrackingMixin:
                             # OKX 累计成交量字段为 accFillSz（合约张数）；fillSz 非 get_order 返回字段，误用会恒为 0
                             filled_qty = float(order_status.get("accFillSz", "0") or 0)
                             filled_price = float(order_status.get("avgPx", "0") or 0)
+                            # #426: 部分成交即回写已成交币数，撤单/终止时终态落盘不丢成交量
+                            order_info["filled_quantity"] = await asyncio.to_thread(
+                                self.okx_client.contracts_to_coins, symbol, filled_qty
+                            )
                             # total_qty 必须与 filled_qty 同为合约张数（_handle_partial_fill 的 remaining_qty 按张数换算回币数）
                             _sz_raw = order_status.get("sz")
                             if _sz_raw:
@@ -268,6 +276,8 @@ class OrderTrackingMixin:
                             filled_qty = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, _acc_fill_full) if _acc_fill_full > 0 else 0.0
                             if filled_qty <= 0:
                                 filled_qty = quantity
+                            # #426: 币数成交量回写 order_info —— 终态落盘 _persist_order_terminal 从这里取数
+                            order_info["filled_quantity"] = filled_qty
                             self._notify_fill_callbacks({
                                 "symbol": order_info.get("symbol", ""),
                                 "direction": order_info.get("direction", ""),
@@ -900,6 +910,12 @@ class OrderTrackingMixin:
 
                         elif state in ("cancelled", "canceled", "mmp_canceled", "failed"):
                             # O4a: post_only 入场单被交易所秒撤（穿价）时按 fresh touch 重挂一次
+                            # #426: 先回写已知成交量（部分成交后撤单），终态落盘不丢
+                            _acc_cx = float(order_status.get("accFillSz", "0") or 0)
+                            if _acc_cx > 0:
+                                order_info["filled_quantity"] = await asyncio.to_thread(
+                                    self.okx_client.contracts_to_coins, symbol, _acc_cx
+                                )
                             if state != "failed" and await self._try_replace_post_only_on_instant_cancel(
                                     exchange_order_id, order_info, state):
                                 if self._account_manager:

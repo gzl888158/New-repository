@@ -1,0 +1,33 @@
+[32m2026-12-08 15:08:05.204[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-08 15:08:05.204[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-08 15:08:05.204[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPIÃÜÔ¿³ØÒÑ³õÊ¼»¯: 7¸öÃÜÔ¿[0m
+[32m2026-12-08 15:08:05.204[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+[32m2026-12-08 15:08:12.711[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m_mark_proxy_success[0m:[36m472[0m - [1mProxy http://127.0.0.1:7897 health restored (fail_count reset)[0m
+window: 2026-12-06 22:37:29 .. 2026-12-08 10:58:23
+gap to explain: -440.05 (equity 611.46 -> 171.41)
+account bills: total=200 in_window=86
+
+[account bills by type]  (pnl + fee = net)
+  type=2: n=84 pnl=-451.68 fee=-5.34 net=-457.02 subTypes={'2': 38, '1': 46}
+  type=8: n=2 pnl=+0.27 fee=+0.00 net=+0.27 subTypes={'174': 2}
+  TOTAL: pnl=-451.41 fee=-5.34 net=-456.75
+
+[account bills by symbol] (top by |net|)
+  STRK-USDT-SWAP: n=54 pnl=-312.93 fee=-3.06 net=-316.00
+  ETH-USDT-SWAP: n=8 pnl=-236.28 fee=-1.49 net=-237.78
+  PIEVERSE-USDT-SWAP: n=11 pnl=+59.74 fee=-0.39 net=+59.35
+  AZTEC-USDT-SWAP: n=2 pnl=+35.41 fee=-0.25 net=+35.16
+  JCT-USDT-SWAP: n=6 pnl=+2.65 fee=-0.12 net=+2.52
+  CP-USDT-SWAP: n=5 pnl=+0.00 fee=-0.02 net=-0.02
+
+[asset bills] total=74 in_window=4
+  2026-12-08 02:45:44 type=328 subType=None ccy=OKSOL amount=+0.00 bal=0.00015348 billId=105911674398
+  2026-12-08 00:20:18 type=116 subType=None ccy=USDT amount=+0.00 bal=0 billId=105910353787
+  2026-12-08 00:20:17 type=130 subType=None ccy=USDT amount=+0.00 bal=150.15 billId=105910353588
+  2026-12-07 00:46:14 type=328 subType=None ccy=OKSOL amount=+0.00 bal=0.00015346 billId=105896837583
+
+[attribution]
+  trading+fees net = -456.75
+  asset bills net  = +0.00
+  gap              = -440.05
+  residual         = +16.70

@@ -128,8 +128,12 @@ class DependencySetupMixin:
                 new_status = PersistedOrderStatus.FILLED
             else:
                 new_status = PersistedOrderStatus.CANCELLED
-            filled_qty = float(order_info.get("filled_quantity")
-                               or order_info.get("filled_qty") or 0)
+            filled_qty = order_info.get("filled_quantity")
+            if filled_qty is None:
+                filled_qty = order_info.get("filled_qty")
+            if filled_qty is not None:
+                filled_qty = float(filled_qty)
+            # #426/#206：未知成交量保持 None（本次不携带，不覆盖已有值），不得塌成 0
             self._order_store.transition_status(
                 trace_id, new_status, filled_quantity=filled_qty,
             )

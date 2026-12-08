@@ -26,6 +26,7 @@ from ..order_persistence import (
 )
 from ..order_queue import TokenBucket
 from ..pretrade_guard import requote_post_only, stale_drift_if_reject
+from ..shadow_mirror import load_shadow_mirror
 from ..slippage_optimizer import SlippageOptimizer
 from ._capital_checks import CapitalChecksMixin
 from ._cost_analysis import CostAnalysisMixin
@@ -232,6 +233,9 @@ class OrderExecutor(
         # 订单持久化存储 + 下单闸门（重启挂单丢失修复，由 scheduler 注入）
         self._order_store: Optional[OrderStore] = None
         self._trading_gate: Optional[TradingGate] = None
+
+        # r133 纸面镜像/干跑（默认 off；enabled 时 mirror=记录后照常下单，shadow=只记录不下单）
+        self._shadow_mirror = load_shadow_mirror(config)
 
         # 策略状态清理回调：symbol -> list of callables
         # 当订单失败（如51169无持仓）时，通知策略清理内部状态
@@ -1167,6 +1171,20 @@ class OrderExecutor(
         prefetched_ticker = ctx["prefetched_ticker"]
         clordid = ctx["clordid"]
         slippage_offset_applied = ctx["slippage_offset_applied"]
+
+        # r133 纸面镜像：mirror 记录后照常提交；shadow 只记录，不产生交易所委托
+        _shadow = getattr(self, "_shadow_mirror", None)
+        if _shadow is not None and _shadow.is_enabled():
+            _shadow.record(order_data, ctx)
+            if _shadow.is_shadow():
+                # INIT 残留守卫：影子拒单必须走统一终态入口（落库＋队列/生命周期联动），
+                # status=shadow_mode 即拒因，供 orders.db 与验收报告识别
+                await self._reject_order_async(order_id, order_data, status="shadow_mode")
+                logger.info(
+                    f"[shadow] suppressed live order: {symbol} {direction} qty={quantity} "
+                    f"px={price} type={order_type} trace={order_data.get('trace_id', '')}"
+                )
+                return
 
         try:
             result = await self._submit_order(

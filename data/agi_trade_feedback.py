@@ -2,7 +2,7 @@
 import json
 import math
 from datetime import datetime
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Optional
 
 from loguru import logger
 from sqlalchemy import text
@@ -78,7 +78,8 @@ def agi_decision_samples(trades: Iterable[Any]) -> List[Dict[str, Any]]:
 
 def build_reduced_trade(record_cls, storage, snapshot: Any, exit_price: float,
                         exit_reason: str, pnl_per_unit: float, trace_id: str,
-                        remaining_qty: float):
+                        remaining_qty: float, mfe_usdt: Optional[float] = None,
+                        mae_usdt: Optional[float] = None):
     """按原 open 记录聚合部分平仓，并携带完整 AGI 结果字段。"""
     if "grid" in (snapshot.strategy_name or "").lower():
         open_rec = storage.get_oldest_open_record(snapshot.symbol, snapshot.strategy_name)
@@ -110,8 +111,10 @@ def build_reduced_trade(record_cls, storage, snapshot: Any, exit_price: float,
         entry_signal_type=entry_signal_type, exit_reason=exit_reason,
         trace_id=str(snapshot.decision_context.get("trace_id") or trace_id),
         confidence=snapshot.confidence, signal_id=snapshot.signal_id,
-        decision_context=dict(snapshot.decision_context or {}), mfe_usdt=snapshot.mfe_usdt,
-        mae_usdt=snapshot.mae_usdt, direction_gross_pnl_usdt=snapshot.direction_gross_pnl_usdt,
+        decision_context=dict(snapshot.decision_context or {}),
+        mfe_usdt=snapshot.mfe_usdt if mfe_usdt is None else mfe_usdt,
+        mae_usdt=snapshot.mae_usdt if mae_usdt is None else mae_usdt,
+        direction_gross_pnl_usdt=snapshot.direction_gross_pnl_usdt,
         direction_realized=(snapshot.direction_gross_pnl_usdt > 0 if remaining_qty <= 0 else None),
     )
 

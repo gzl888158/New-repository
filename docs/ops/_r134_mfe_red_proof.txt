@@ -1,0 +1,13 @@
+r134 MFE/MAE 重建修复红证（修复前树，2026-12-08 16:03）
+命令: ./.venv/Scripts/python.exe -m pytest tests/unit/test_r134_mfe_reconstruct.py -q
+结论: 4F/1P —— 无快照平仓 mfe/mae=0、快照零值不兜底、存储窗口查询缺失；
+      「不覆盖既有峰值」1P 为现状即正确（无覆写路径）。
+
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r134_mfe_reconstruct.py::test_close_without_snapshot_reconstructs_excursions
+FAILED tests/unit/test_r134_mfe_reconstruct.py::test_reconstruct_failure_fails_open
+FAILED tests/unit/test_r134_mfe_reconstruct.py::test_reduce_with_zero_snapshot_marks_uses_history
+FAILED tests/unit/test_r134_mfe_reconstruct.py::test_storage_window_query_filters_and_orders
+=================== 4 failed, 1 passed, 1 warning in 1.39s ====================

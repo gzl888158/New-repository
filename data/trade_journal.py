@@ -524,8 +524,16 @@ class TradeJournal:
                 leverage = int(rec.get("leverage", 1) or 1)
                 if qty <= 0 or entry_price <= 0:
                     continue
+                # r134：create_time 可能是字符串（测试/旧数据），统一归一化为 datetime，
+                # 否则 build_reduced_trade 的 strftime 与快照重建的时间窗比较都会失真
+                raw_ts = rec.get("create_time")
+                if isinstance(raw_ts, str):
+                    try:
+                        raw_ts = datetime.fromisoformat(raw_ts)
+                    except ValueError:
+                        raw_ts = None
                 snapshot = PositionSnapshot(
-                    timestamp=rec.get("create_time") or datetime.now(),
+                    timestamp=raw_ts or datetime.now(),
                     symbol=symbol,
                     strategy_name=rec.get("strategy_name", ""),
                     direction=direction,
@@ -976,6 +984,9 @@ class TradeJournal:
             pnl_usdt = gross_pnl - fees - slippage_cost - funding_cost - spread_cost
             win = pnl_usdt > 0
 
+            # r134：无快照平仓路径从 position_history 采样重建 MFE/MAE（fail-open）
+            mfe_usdt, mae_usdt = self._reconstruct_excursions(symbol, entry_dt, exit_dt)
+
             trade_record = TradeRecord(
                 trade_id=trade_id,
                 symbol=symbol,
@@ -996,7 +1007,9 @@ class TradeJournal:
                 win=win,
                 entry_signal_type=matching_open.get("signal_type") or signal_type or "unknown",
                 exit_reason=exit_reason,
-                trace_id=trace_id or matching_open.get("trace_id", "") or ""
+                trace_id=trace_id or matching_open.get("trace_id", "") or "",
+                mfe_usdt=mfe_usdt,
+                mae_usdt=mae_usdt,
             )
 
             self._trades[trade_record.trade_id] = trade_record
@@ -1094,9 +1107,15 @@ class TradeJournal:
         snapshot.total_spread_cost = (snapshot.total_spread_cost or 0.0) + spread_cost
         snapshot.direction_gross_pnl_usdt = (snapshot.direction_gross_pnl_usdt or 0.0) + gross_pnl
 
+        # r134：快照双峰均为零（标记循环未覆盖）时用 position_history 采样重建
+        mfe_override = mae_override = None
+        if snapshot.mfe_usdt <= 0 and snapshot.mae_usdt <= 0:
+            mfe_override, mae_override = self._reconstruct_excursions(
+                snapshot.symbol, snapshot.timestamp, datetime.now())
         trade_record = build_reduced_trade(
             TradeRecord, self.sqlite_storage, snapshot, exit_price, exit_reason,
-            pnl_per_unit, trace_id, remaining_qty)
+            pnl_per_unit, trace_id, remaining_qty,
+            mfe_usdt=mfe_override, mae_usdt=mae_override)
         self._trades[trade_record.trade_id] = trade_record
 
         # 现金流水：每次部分平仓都实现 pnl 与手续费
@@ -1383,6 +1402,37 @@ class TradeJournal:
         snapshot.unrealized_pnl = self._calculate_unrealized_pnl(snapshot)
         snapshot.mfe_usdt = max(snapshot.mfe_usdt, snapshot.unrealized_pnl, 0.0)
         snapshot.mae_usdt = max(snapshot.mae_usdt, -snapshot.unrealized_pnl, 0.0)
+
+    def _reconstruct_excursions(self, symbol: str, entry_dt: datetime,
+                                exit_dt: datetime) -> tuple:
+        """r134：无实时快照时用 position_history 采样浮盈重建 MFE/MAE。
+
+        覆盖两条缺口路径：①重启后 `_open_positions` 为空（trade_records 兜底平仓，
+        无 snapshot）；②快照存在但标记循环未覆盖（极短持仓，双峰均为 0）。
+        查询失败 fail-open 返回 (0.0, 0.0)，绝不阻塞平仓记账；快照已有非零峰值
+        的场景由调用方跳过本方法，避免低精度采样覆盖 5s 精度峰值。
+        """
+        try:
+            rows = self.sqlite_storage.get_position_history_between(
+                symbol, entry_dt, exit_dt)
+        except Exception as e:
+            logger.debug(f"MFE reconstruct query failed for {symbol}: {e}")
+            return 0.0, 0.0
+        mfe = mae = 0.0
+        try:
+            for row in rows or []:
+                upl = (row.get("unrealized_pnl") if isinstance(row, dict)
+                       else getattr(row, "unrealized_pnl", None))
+                if upl is None:
+                    continue
+                upl = float(upl)
+                if upl > mfe:
+                    mfe = upl
+                if -upl > mae:
+                    mae = -upl
+        except (TypeError, ValueError):
+            pass
+        return mfe, mae
 
     async def _mark_price_update_loop(self):
         while True:

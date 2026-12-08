@@ -663,6 +663,37 @@ class SQLiteStorage:
         finally:
             session.close()
 
+    def get_position_history_between(self, symbol: str, start: datetime, end: datetime,
+                                     limit: int = 2000) -> List[Dict[str, Any]]:
+        """r134：查询 [start, end] 窗口内的持仓快照采样（MFE/MAE 重建用），时间升序。
+
+        无实时快照的平仓路径（重启后兜底平仓/标记循环未覆盖）用它从历史采样
+        重建峰值；调用方负责 fail-open 与「不覆盖既有非零峰值」。
+        """
+        session = self._Session()
+        try:
+            rows = (session.query(PositionHistory)
+                    .filter(PositionHistory.symbol == symbol)
+                    .filter(PositionHistory.timestamp >= start)
+                    .filter(PositionHistory.timestamp <= end)
+                    .order_by(PositionHistory.timestamp.asc())
+                    .limit(limit)
+                    .all())
+            return [
+                {
+                    "unrealized_pnl": r.unrealized_pnl,
+                    "mark_price": r.mark_price,
+                    "quantity": r.quantity,
+                    "timestamp": r.timestamp,
+                }
+                for r in rows
+            ]
+        except Exception as e:
+            logger.error(f"Failed to get position history between for {symbol}: {e}")
+            return []
+        finally:
+            session.close()
+
     def get_trade_summary(self, start_time: datetime = None, end_time: datetime = None) -> Dict[str, Any]:
         session = self._Session()
         try:

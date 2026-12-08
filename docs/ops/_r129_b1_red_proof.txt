@@ -1,0 +1,46 @@
+# r129 B1 红证（修复前）
+date: 2026-12-08 10:07:16  commit: 61f3ec7
+cmd: python -X utf8 -m pytest -o addopts= -q tests/unit/test_r129_trend_scan.py tests/unit/test_r129_order_verification.py
+
+___________ TestWritebackListener.test_order_rejected_marks_failed ____________
+    def test_order_rejected_marks_failed(self):
+___________ TestWritebackListener.test_signal_rejected_marks_failed ___________
+    def test_signal_rejected_marks_failed(self):
+FAILED tests/unit/test_r129_trend_scan.py::TestPureFunctions::test_ema_converges_on_constant
+FAILED tests/unit/test_r129_trend_scan.py::TestPureFunctions::test_wilder_adx_uptrend
+FAILED tests/unit/test_r129_trend_scan.py::TestPureFunctions::test_atr_positive
+FAILED tests/unit/test_r129_trend_scan.py::TestPureFunctions::test_trend_state_classification
+FAILED tests/unit/test_r129_trend_scan.py::TestPureFunctions::test_score_trend_bounds
+FAILED tests/unit/test_r129_trend_scan.py::TestPureFunctions::test_liquidity_tier
+FAILED tests/unit/test_r129_trend_scan.py::TestPureFunctions::test_rank_score_weights
+FAILED tests/unit/test_r129_trend_scan.py::TestUniverseSelection::test_filters_and_top_n
+FAILED tests/unit/test_r129_trend_scan.py::TestUniverseSelection::test_core_symbols_always_included
+FAILED tests/unit/test_r129_trend_scan.py::TestScanner::test_scan_snapshot_schema_and_file
+FAILED tests/unit/test_r129_trend_scan.py::TestScanner::test_scan_degrades_on_symbol_failure
+FAILED tests/unit/test_r129_trend_scan.py::TestScanner::test_disabled_scanner_does_not_start_loop
+FAILED tests/unit/test_r129_trend_scan.py::TestScanner::test_snapshot_params_defaults
+FAILED tests/unit/test_r129_trend_scan.py::TestClientAndReadOnly::test_client_bulk_methods_exist
+FAILED tests/unit/test_r129_trend_scan.py::TestClientAndReadOnly::test_scanner_source_has_no_trading_verbs
+FAILED tests/unit/test_r129_trend_scan.py::TestClientAndReadOnly::test_trend_routes_get_only
+FAILED tests/unit/test_r129_trend_scan.py::TestClientAndReadOnly::test_route_serves_snapshot
+FAILED tests/unit/test_r129_trend_scan.py::TestClientAndReadOnly::test_route_missing_snapshot_graceful
+FAILED tests/unit/test_r129_order_verification.py::TestAuditChainTrace::test_context_has_trace_id_default_empty
+FAILED tests/unit/test_r129_order_verification.py::TestAuditChainTrace::test_trace_id_changes_hash
+FAILED tests/unit/test_r129_order_verification.py::TestAuditChainTrace::test_old_entry_without_trace_unaffected
+FAILED tests/unit/test_r129_order_verification.py::TestExecutionWriteback::test_execution_updates_entry_without_runtime_state
+FAILED tests/unit/test_r129_order_verification.py::TestExecutionWriteback::test_reject_marks_not_executed
+FAILED tests/unit/test_r129_order_verification.py::TestExecutionWriteback::test_outcome_updates_entry_without_runtime_state
+FAILED tests/unit/test_r129_order_verification.py::TestExecutionWriteback::test_unknown_decision_is_noop
+FAILED tests/unit/test_r129_order_verification.py::TestWritebackListener::test_order_placed_marks_executed
+FAILED tests/unit/test_r129_order_verification.py::TestWritebackListener::test_order_rejected_marks_failed
+FAILED tests/unit/test_r129_order_verification.py::TestWritebackListener::test_signal_rejected_marks_failed
+FAILED tests/unit/test_r129_order_verification.py::TestWritebackListener::test_trade_recorded_writes_outcome
+FAILED tests/unit/test_r129_order_verification.py::TestWritebackListener::test_missing_signal_id_and_unknown_signal_silent
+FAILED tests/unit/test_r129_order_verification.py::TestWritebackListener::test_rejected_payload_carries_signal_id
+FAILED tests/unit/test_r129_order_verification.py::TestVerificationTimeline::test_timeline_merges_all_sources
+FAILED tests/unit/test_r129_order_verification.py::TestVerificationTimeline::test_timeline_missing_stages_explicit
+FAILED tests/unit/test_r129_order_verification.py::TestVerificationTimeline::test_recent_verifications
+FAILED tests/unit/test_r129_order_verification.py::TestVerificationTimeline::test_summary_counts_and_rejections
+FAILED tests/unit/test_r129_order_verification.py::TestVerificationTimeline::test_verification_routes_get_only
+FAILED tests/unit/test_r129_order_verification.py::TestVerificationTimeline::test_verification_route_end_to_end
+37 failed, 1 passed, 2 warnings in 3.37s

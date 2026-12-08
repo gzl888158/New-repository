@@ -1,0 +1,26 @@
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+......................................                                   [100%]
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_included_in_dashboard_full
+  E:\新建文件夹\okx_quant_trading\dashboard_api.py:278: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+398 passed, 7 warnings in 23.42s

@@ -1,0 +1,40 @@
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+........................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................................................ [ 94%]
+....................                                                     [100%]
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\matplotlib\_fontconfig_pattern.py:88: PyparsingDeprecationWarning: 'parseString' deprecated - use 'parse_string'
+    parse = parser.parseString(pattern)
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\matplotlib\_fontconfig_pattern.py:92: PyparsingDeprecationWarning: 'resetCache' deprecated - use 'reset_cache'
+    parser.resetCache()
+
+tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\matplotlib\_mathtext.py:45: PyparsingDeprecationWarning: 'enablePackrat' deprecated - use 'enable_packrat'
+    ParserElement.enablePackrat()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+380 passed, 15 warnings in 20.01s

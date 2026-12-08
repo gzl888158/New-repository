@@ -132,6 +132,8 @@ class CostBenefitAnalysis:
 class DecisionContext:
     """决策上下文"""
     symbol: str = ""
+    # r129: 全链路追踪 ID（入哈希；默认空串，旧条目无此字段不受影响）
+    trace_id: str = ""
     # 市场微观结构
     bid_ask_spread_pct: float = 0.0
     order_book_imbalance: float = 0.0    # 订单簿不平衡度 [-1, 1]
@@ -1265,8 +1267,39 @@ class IntelligentDecisionEngine:
         decision_id: str,
         latency_ms: float,
         success: bool,
+        update_runtime_state: bool = True,
     ):
-        """记录决策执行结果"""
+        """记录决策执行结果（r129：同时回写审计链 executed 观测字段）。
+
+        update_runtime_state=False 时仅做审计链观测回写（事件侧 fire-and-forget
+        接线使用），不触碰异常检测/元决策依赖的运行时状态（决策历史、延迟窗口、
+        最近决策时间），确保观测接线不改变交易判定。
+        """
+        # r129: 审计链观测回写（不纳入哈希，链完整性不受影响）
+        try:
+            with self._lock:
+                entry = None
+                for e in reversed(self._audit_chain):
+                    if e.decision_id == decision_id:
+                        entry = e
+                        break
+                if entry is not None:
+                    eff_latency = float(latency_ms or 0.0)
+                    if eff_latency <= 0:
+                        try:
+                            ts = datetime.fromisoformat(str(entry.timestamp))
+                            eff_latency = max(
+                                0.0, (datetime.now() - ts).total_seconds() * 1000.0)
+                        except Exception:
+                            eff_latency = 0.0
+                    entry.executed = bool(success)
+                    entry.execution_latency_ms = eff_latency
+        except Exception as e:
+            logger.debug(f"record_decision_execution audit writeback skipped: {e}")
+
+        if not update_runtime_state:
+            return
+
         self._decision_history.append({
             "decision_id": decision_id,
             "timestamp": datetime.now().isoformat(),
@@ -1277,18 +1310,22 @@ class IntelligentDecisionEngine:
         self._decision_count_1m.append(datetime.now())
         self._last_decision_time = datetime.now()
 
-    def record_decision_outcome(self, pnl: float, was_win: bool, decision_id: str = None):
+    def record_decision_outcome(self, pnl: float, was_win: bool, decision_id: str = None,
+                                update_runtime_state: bool = True):
         """
         记录决策盈亏结果，并回写结果到不可变因果链（结果闭环）
 
         结果字段（outcome / outcome_pnl）不纳入哈希，因此回写不会破坏链完整性。
+        update_runtime_state=False 时为纯观测回写（r129 事件侧接线），
+        不更新 _consecutive_wins/losses（不影响 meta_decide 连亏冷却等判定）。
         """
-        if was_win:
-            self._consecutive_wins += 1
-            self._consecutive_losses = 0
-        else:
-            self._consecutive_losses += 1
-            self._consecutive_wins = 0
+        if update_runtime_state:
+            if was_win:
+                self._consecutive_wins += 1
+                self._consecutive_losses = 0
+            else:
+                self._consecutive_losses += 1
+                self._consecutive_wins = 0
 
         # 回写结果到审计链（因果闭环：决策 -> 结果可回溯）
         if decision_id:

@@ -481,6 +481,7 @@ class SignalProcessor:
                             or "stop" in signal_type.lower())
                 self._event_bus.publish_sync(Event(EventType.SIGNAL_REJECTED, {
                     "trace_id": trace_id,
+                    "signal_id": str(signal_dict.get("signal_id", "") or ""),  # r129: 决策链回写关联键
                     "symbol": signal_dict.get("symbol", ""),
                     "strategy": signal_dict.get("strategy_name", signal_dict.get("strategy", "")),
                     "signal_type": signal_type,
@@ -1534,6 +1535,11 @@ class SignalProcessor:
                 "regime": regime_info,
             }
             context = ide.enrich_context(symbol, order_book=order_book, market_data=market_data)
+            # r129: trace_id 写入决策上下文（入哈希，支撑决策→执行→结果全链路回查）
+            try:
+                context.trace_id = str(signal_dict.get("trace_id") or "")
+            except Exception as _tid_err:
+                logger.debug(f"context.trace_id assignment skipped: {_tid_err}")
 
             # 2. 元决策：判断当前是否应该做决策
             verdict, reason, meta_details = await ide.meta_decide(

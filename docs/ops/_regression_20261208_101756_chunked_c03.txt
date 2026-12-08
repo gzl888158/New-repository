@@ -1,0 +1,54 @@
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+........................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................................................ [ 94%]
+......................                                                   [100%]
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_capital_attrition.py::test_config_loading
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_analyzer_import_and_init
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_analyzer_import_and_init returned <class 'kernel.capital_attrition_analyzer.CapitalAttritionAnalyzer'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_attrition.py::test_capital_manager_integration
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_attrition.py::test_capital_manager_integration returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_config_loading
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_config_loading returned <class 'dict'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_capital_manager_import
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_capital_manager_import returned <class 'core.capital_manager.CapitalManager'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+tests/unit/test_capital_config.py::test_dynamic_allocator_import
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\python.py:171: PytestReturnNotNoneWarning: Test functions should return None, but tests/unit/test_capital_config.py::test_dynamic_allocator_import returned <class 'risk.dynamic_allocator.DynamicAllocator'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+382 passed, 8 warnings in 69.38s (0:01:09)

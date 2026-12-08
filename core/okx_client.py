@@ -1607,6 +1607,58 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             logger.error(f"Error getting kline for {symbol}: {e}")
             return []
 
+    async def get_swap_tickers_async(self) -> List[Dict[str, Any]]:
+        """r129: 批量拉取全市场 SWAP tickers（只读公开行情，供全局趋势扫描）。
+
+        失败返回空列表（fail-empty），不抛异常；单次请求覆盖全市场，
+        避免 Top-N 扫描时按币种逐个请求造成限速压力。
+        """
+        try:
+            data = await self._async_make_request("GET", "/api/v5/market/tickers?instType=SWAP")
+            if data and data.get("code") == "0":
+                return data.get("data") or []
+            logger.debug(f"get_swap_tickers failed: {data.get('msg', '') if data else 'no response'}")
+            return []
+        except Exception as e:
+            logger.debug(f"Error getting swap tickers: {e}")
+            return []
+
+    async def get_swap_instruments_async(self) -> List[Dict[str, Any]]:
+        """r129: 批量拉取全市场 SWAP instruments（ctVal/lotSz/state，只读）。"""
+        try:
+            data = await self._async_make_request("GET", "/api/v5/public/instruments?instType=SWAP")
+            if data and data.get("code") == "0":
+                return data.get("data") or []
+            logger.debug(f"get_swap_instruments failed: {data.get('msg', '') if data else 'no response'}")
+            return []
+        except Exception as e:
+            logger.debug(f"Error getting swap instruments: {e}")
+            return []
+
+    async def get_candles_async(self, symbol: str, interval: str, limit: int = 300) -> List[Dict[str, Any]]:
+        """r129: 拉取最近 K 线（/market/candles，单次上限 300，供趋势扫描 EMA200 预热）。
+
+        与 get_kline_async（history-candles，上限 100）互补；返回 OKX 原始倒序数组，
+        不做缓存（扫描器按自身周期节流）。失败返回空列表。
+        """
+        try:
+            bar_map = {
+                "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m",
+                "1H": "1H", "2H": "2H", "4H": "4H", "6H": "6H",
+                "8H": "8H", "12H": "12H", "1D": "1D", "1W": "1W", "1M": "1M",
+                "1h": "1H", "4h": "4H", "1d": "1D",
+            }
+            bar = bar_map.get(interval, interval)
+            path = f"/api/v5/market/candles?instId={symbol}&bar={bar}&limit={limit}"
+            data = await self._async_make_request("GET", path)
+            if data and data.get("code") == "0":
+                return data.get("data") or []
+            logger.debug(f"get_candles failed for {symbol} {bar}: {data.get('msg', '') if data else 'no response'}")
+            return []
+        except Exception as e:
+            logger.debug(f"Error getting candles for {symbol}: {e}")
+            return []
+
     def get_klines(self, symbol: str, interval: str, limit: int = 100,
                    after: int = None) -> List[Dict[str, Any]]:
         """获取K线数据（支持 after 分页参数，供 historical_loader 等批量拉取使用）"""

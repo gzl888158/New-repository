@@ -91,6 +91,9 @@ from dashboard.tradfi_routes import register_routes as register_tradfi_routes
 from dashboard.spot_routes import register_routes as register_spot_routes
 from dashboard.contract_routes import register_routes as register_contract_routes
 from dashboard.contract_derivatives_routes import register_routes as register_contract_derivatives_routes
+# r129 B1：全局趋势扫描（只读 /api/trend/scan）+ 开单验证（只读 /api/verification/*）
+from dashboard.trend_scan_routes import register_routes as register_trend_scan_routes
+from dashboard.verification_routes import register_routes as register_verification_routes
 # Re-export public API for backward compatibility
 from dashboard.dashboard_routes import (
     inject_dashboard_dependencies,
@@ -158,6 +161,10 @@ register_spot_routes(app)
 register_contract_routes(app)
 # OKX 合约衍生指标（只读）：/api/contracts/derivatives、/open-interest
 register_contract_derivatives_routes(app)
+# r129 B1/1a：全局趋势扫描快照（只读）：/api/trend/scan
+register_trend_scan_routes(app)
+# r129 B1/1b：开单验证（只读）：/api/verification/trace/<id>、/recent、/summary
+register_verification_routes(app)
 
 # ============================================================
 # 生产级安全头（CSP, X-Content-Type-Options, X-Frame-Options 等）

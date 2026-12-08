@@ -627,6 +627,8 @@
                 <div class="sidebar-group-title">审计</div>
                 <span class="tab-btn" data-tab="events"><span class="tab-icon">🧾</span>事件溯源</span>
                 <span class="tab-btn" data-tab="rejections"><span class="tab-icon">🚫</span>拒单分析</span>
+                <span class="tab-btn" data-tab="trend"><span class="tab-icon">🌐</span>全局趋势</span>
+                <span class="tab-btn" data-tab="verification"><span class="tab-icon">🔍</span>开单验证</span>
             </div>
         </nav>
         <div class="main-area">
@@ -1075,6 +1077,103 @@
                             <tbody id="contractPosTable"><tr><td colspan="12" class="empty-state">加载中…</td></tr></tbody>
                         </table>
                     </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 12: 全局趋势扫描（只读，r129 B1/1a） -->
+    <div class="tab-content" id="tab-trend">
+        <div class="grid-rows-2">
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">🌐 Top-24 全局趋势（60s 周期）</span>
+                    <span class="panel-badge blue" id="trendBadge">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="query-controls" style="margin-bottom:8px;">
+                        <button class="top-btn" onclick="loadTrendTab(true)">刷新快照</button>
+                        <select class="query-select" id="trendStateFilter" onchange="renderTrendTable()">
+                            <option value="">全部趋势</option>
+                            <option value="up">上升</option>
+                            <option value="up_weak">弱上升</option>
+                            <option value="range">震荡</option>
+                            <option value="down_weak">弱下降</option>
+                            <option value="down">下降</option>
+                        </select>
+                    </div>
+                    <div class="stats-grid cols-5" id="trendSummary"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div class="table-wrapper" style="margin-top:8px; max-height:420px;">
+                        <table class="data-table">
+                            <thead><tr><th>#</th><th>币种</th><th>趋势</th><th>强度</th><th>ADX</th><th>ATR%</th><th>24h动量</th><th>点差(bp)</th><th>24h成交额</th><th>流动性</th><th>评分</th><th>状态</th></tr></thead>
+                            <tbody id="trendTable"><tr><td colspan="12" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">扫描器默认关闭（config: trend_scan.enabled）；只读展示 Top-24 USDT 永续趋势，<b>不接聚焦分配与 regime_gate、不下单</b>。</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 13: 开单验证（只读，r129 B1/1b） -->
+    <div class="tab-content" id="tab-verification">
+        <div class="grid-2x2">
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">📅 当日开单漏斗</span>
+                    <span class="panel-badge blue" id="verifDateBadge">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="query-controls" style="margin-bottom:8px;">
+                        <input class="query-input" id="verifDate" type="date" onchange="loadVerificationSummary()">
+                        <button class="top-btn" onclick="loadVerificationSummary()">刷新</button>
+                    </div>
+                    <div class="stats-grid" id="verifSummaryStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
+                        <div style="font-size:12px; font-weight:600; color:var(--text-muted); margin-bottom:6px;">Top 拒因层（signal/order rejected）</div>
+                        <div class="table-wrapper" style="max-height:170px;">
+                            <table class="data-table">
+                                <thead><tr><th>拒因层</th><th>次数</th></tr></thead>
+                                <tbody id="verifRejectTable"><tr><td colspan="2" class="empty-state">—</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="query-note">成交单 trace 覆盖率 = 当日平仓 trades 中带 trace_id 的比例；滑点为 fill_quality 实测（bp）。只读。</div>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">🧭 最近开单验证（7 天窗）</span>
+                    <span class="panel-badge" id="verifRecentBadge">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="table-wrapper" style="max-height:460px;">
+                        <table class="data-table">
+                            <thead><tr><th>trace_id</th><th>币种</th><th>策略</th><th>已下单</th><th>拒因</th><th>最近时间</th></tr></thead>
+                            <tbody id="verifRecentTable"><tr><td colspan="6" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">点击行加载单笔轨迹时间线。</div>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">🔍 单笔轨迹时间线</span>
+                    <span class="panel-badge" id="verifTraceBadge">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="query-controls" style="margin-bottom:8px;">
+                        <input class="query-input" id="verifTraceInput" placeholder="输入 trace_id，回车查询" onkeydown="if(event.key==='Enter')loadVerificationTrace()">
+                        <button class="top-btn primary" onclick="loadVerificationTrace()">查询</button>
+                    </div>
+                    <div id="verifTraceMissing" style="display:none; font-size:11px; color:var(--amber); margin-bottom:6px;"></div>
+                    <div class="table-wrapper" style="max-height:400px;">
+                        <table class="data-table">
+                            <thead><tr><th>时间</th><th>阶段</th><th>事件</th></tr></thead>
+                            <tbody id="verifTraceTable"><tr><td colspan="3" class="empty-state">—</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">聚合审计链决策、order_attempts、orders、fill_quality、trades 与 events 事件流；缺失阶段显式提示。只读。</div>
                 </div>
             </div>
         </div>
@@ -1562,6 +1661,14 @@ function switchTab(tab) {
     // 合约 tab：切过去时同步永续/交割目录 + 行情 + 持仓（只读）
     if (tab === 'contracts') {
         loadContractsTab();
+    }
+    // r129 B1/1a：全局趋势快照（只读）
+    if (tab === 'trend') {
+        loadTrendTab();
+    }
+    // r129 B1/1b：开单验证（只读：当日漏斗 + 最近验证）
+    if (tab === 'verification') {
+        loadVerificationTab();
     }
 }
 
@@ -4322,6 +4429,199 @@ document.addEventListener('keydown', function(e) {
         }
     }
 });
+
+// ─── r129 B1/1a: 全局趋势扫描（只读） ───
+let trendSnapshotCache = null;
+
+async function loadTrendTab(force) {
+    try {
+        const resp = await fetch('/api/trend/scan');
+        const body = await resp.json();
+        const badge = document.getElementById('trendBadge');
+        if (!body.available) {
+            trendSnapshotCache = null;
+            if (badge) badge.textContent = '未扫描';
+            document.getElementById('trendSummary').innerHTML =
+                '<div class="empty-state" style="grid-column:1/-1;">扫描器尚未运行（config: trend_scan.enabled=false 或引擎未启动）</div>';
+            document.getElementById('trendTable').innerHTML =
+                '<tr><td colspan="12" class="empty-state">暂无快照</td></tr>';
+            return;
+        }
+        trendSnapshotCache = body.snapshot;
+        renderTrendTab();
+    } catch (e) {
+        console.error('loadTrendTab failed', e);
+    }
+}
+
+function _fmtTurnover(v) {
+    const n = Number(v) || 0;
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return n.toFixed(0);
+}
+
+function _trendStateLabel(state) {
+    const map = {
+        up: ['上升', 'var(--green)'], up_weak: ['弱上升', 'var(--green)'],
+        range: ['震荡', 'var(--text-muted)'],
+        down_weak: ['弱下降', 'var(--red)'], down: ['下降', 'var(--red)'],
+        unknown: ['未知', 'var(--amber)'],
+    };
+    return map[state] || ['--', 'var(--text-muted)'];
+}
+
+function renderTrendTab() {
+    const snap = trendSnapshotCache;
+    if (!snap) return;
+    const u = snap.universe || {};
+    const rows = snap.rows || [];
+    const okRows = rows.filter(r => !r.stale);
+    const avgAdx = okRows.length ? okRows.reduce((s, r) => s + (Number(r.adx) || 0), 0) / okRows.length : 0;
+    const tierA = okRows.filter(r => r.liquidity_tier === 'A').length;
+    const badge = document.getElementById('trendBadge');
+    if (badge) badge.textContent = `${snap.ts || '--'} · 覆盖 ${u.coverage_pct ?? '--'}%`;
+    document.getElementById('trendSummary').innerHTML =
+        `<div class="stat-card"><div class="stat-label">入选币种</div><div class="stat-value">${u.selected ?? rows.length}</div></div>` +
+        `<div class="stat-card"><div class="stat-label">覆盖率</div><div class="stat-value ${((u.coverage_pct ?? 0) >= 95) ? 'green' : 'amber'}">${u.coverage_pct ?? '--'}%</div></div>` +
+        `<div class="stat-card"><div class="stat-label">平均ADX</div><div class="stat-value">${avgAdx.toFixed(1)}</div></div>` +
+        `<div class="stat-card"><div class="stat-label">A级流动性</div><div class="stat-value blue">${tierA}</div></div>` +
+        `<div class="stat-card"><div class="stat-label">扫描耗时</div><div class="stat-value">${snap.duration_sec ?? '--'}s</div></div>`;
+    renderTrendTable();
+}
+
+function renderTrendTable() {
+    const snap = trendSnapshotCache;
+    const tbody = document.getElementById('trendTable');
+    if (!tbody) return;
+    if (!snap || !(snap.rows || []).length) {
+        tbody.innerHTML = '<tr><td colspan="12" class="empty-state">暂无数据</td></tr>';
+        return;
+    }
+    const filter = document.getElementById('trendStateFilter')?.value || '';
+    let rows = snap.rows || [];
+    if (filter) rows = rows.filter(r => r.trend_state === filter);
+    if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="12" class="empty-state">无匹配趋势</td></tr>';
+        return;
+    }
+    tbody.innerHTML = rows.map((r, i) => {
+        const [label, color] = _trendStateLabel(r.trend_state);
+        const stale = r.stale ? `<span style="color:var(--amber);" title="${escHtml(r.error || '')}">stale</span>` : 'ok';
+        return `<tr>
+            <td>${i + 1}</td>
+            <td><b>${escHtml(r.symbol || '')}</b></td>
+            <td style="color:${color};">${label}</td>
+            <td>${fmtNum(Number(r.trend_score), 2)}</td>
+            <td>${fmtNum(Number(r.adx), 1)}</td>
+            <td>${fmtNum(Number(r.atr_pct), 2)}%</td>
+            <td style="color:${(Number(r.momentum_24h) >= 0) ? 'var(--green)' : 'var(--red)'};">${fmtPct(Number(r.momentum_24h) || 0)}</td>
+            <td>${fmtNum(Number(r.spread_bp), 1)}</td>
+            <td>${_fmtTurnover(r.turnover_24h)}</td>
+            <td>${escHtml(r.liquidity_tier || '--')}</td>
+            <td>${fmtNum(Number(r.rank_score), 3)}</td>
+            <td>${stale}</td>
+        </tr>`;
+    }).join('');
+}
+
+// ─── r129 B1/1b: 开单验证（只读） ───
+async function loadVerificationTab() {
+    await Promise.all([loadVerificationSummary(), loadVerificationRecent()]);
+}
+
+async function loadVerificationSummary() {
+    const dateInput = document.getElementById('verifDate');
+    if (dateInput && !dateInput.value) {
+        dateInput.value = new Date().toISOString().slice(0, 10);
+    }
+    const day = dateInput?.value || '';
+    try {
+        const resp = await fetch(`/api/verification/summary?date=${encodeURIComponent(day)}`);
+        const agg = await resp.json();
+        const badge = document.getElementById('verifDateBadge');
+        if (badge) badge.textContent = `${agg.date || day}${agg.window === 'latest' ? '（最近全量）' : ''}`;
+        const at = agg.attempts || {};
+        const slip = agg.slippage_bps || {};
+        const cov = agg.trade_trace_coverage || {};
+        const rejects = (Number(at.order_rejected) || 0) + (Number(at.signal_rejected) || 0);
+        document.getElementById('verifSummaryStats').innerHTML =
+            `<div class="stat-card"><div class="stat-label">已下单</div><div class="stat-value green">${at.order_placed ?? 0}</div></div>` +
+            `<div class="stat-card"><div class="stat-label">拒单（信号+订单）</div><div class="stat-value red">${rejects}</div></div>` +
+            `<div class="stat-card"><div class="stat-label">成交回报</div><div class="stat-value">${at.order_filled ?? 0}</div></div>` +
+            `<div class="stat-card"><div class="stat-label">滑点 p50/p90</div><div class="stat-value">${slip.p50 ?? '--'}/${slip.p90 ?? '--'} bp</div></div>` +
+            `<div class="stat-card"><div class="stat-label">成交 trace 覆盖</div><div class="stat-value ${((cov.pct ?? 0) >= 99) ? 'green' : 'amber'}">${cov.pct ?? 0}%</div><div class="stat-sub">${cov.with_trace ?? 0}/${cov.total ?? 0}</div></div>`;
+        const layers = agg.top_reject_layers || [];
+        document.getElementById('verifRejectTable').innerHTML = layers.length
+            ? layers.map(l => `<tr><td>${escHtml(l.layer || '')}</td><td>${l.count}</td></tr>`).join('')
+            : '<tr><td colspan="2" class="empty-state">无拒单记录</td></tr>';
+    } catch (e) {
+        console.error('loadVerificationSummary failed', e);
+    }
+}
+
+async function loadVerificationRecent() {
+    try {
+        const resp = await fetch('/api/verification/recent?limit=30&days=7');
+        const body = await resp.json();
+        const items = body.items || [];
+        const badge = document.getElementById('verifRecentBadge');
+        if (badge) badge.textContent = `${items.length} 条`;
+        document.getElementById('verifRecentTable').innerHTML = items.length
+            ? items.map(r => {
+                const placed = r.placed ? '<span style="color:var(--green);">✓</span>' : '—';
+                const rej = r.rejected ? escHtml((r.reject_layers || []).join(',')) : '';
+                return `<tr style="cursor:pointer;" onclick="loadVerificationTrace('${escHtml(r.trace_id || '')}')">
+                    <td style="font-size:10px;">${escHtml(r.trace_id || '')}</td>
+                    <td>${escHtml(r.symbol || '')}</td>
+                    <td>${escHtml(r.strategy || '')}</td>
+                    <td>${placed}</td>
+                    <td style="font-size:10px; color:var(--amber);">${rej}</td>
+                    <td style="font-size:10px;">${escHtml(r.last_ts || '')}</td>
+                </tr>`;
+            }).join('')
+            : '<tr><td colspan="6" class="empty-state">近 7 天无开单记录</td></tr>';
+    } catch (e) {
+        console.error('loadVerificationRecent failed', e);
+    }
+}
+
+async function loadVerificationTrace(traceId) {
+    const input = document.getElementById('verifTraceInput');
+    const id = traceId || (input?.value || '').trim();
+    if (!id) return;
+    if (input) input.value = id;
+    try {
+        const resp = await fetch(`/api/verification/trace/${encodeURIComponent(id)}`);
+        const body = await resp.json();
+        const badge = document.getElementById('verifTraceBadge');
+        if (badge) badge.textContent = body.found ? '已找到' : '未找到';
+        const missingEl = document.getElementById('verifTraceMissing');
+        const missingKeys = Object.keys(body.missing || {});
+        if (missingEl) {
+            if (missingKeys.length) {
+                missingEl.style.display = 'block';
+                missingEl.textContent = `缺失阶段：${missingKeys.join('、')}`;
+            } else {
+                missingEl.style.display = 'none';
+            }
+        }
+        const stageLabel = {
+            decision: '决策', event: '事件', attempt: '尝试', order: '订单', fill: '成交', trade: '交易',
+        };
+        const timeline = body.timeline || [];
+        document.getElementById('verifTraceTable').innerHTML = timeline.length
+            ? timeline.map(t => `<tr>
+                <td style="font-size:10px; white-space:nowrap;">${escHtml(t.ts || '')}</td>
+                <td style="font-size:11px;">${stageLabel[t.stage] || escHtml(t.stage || '')}</td>
+                <td style="font-size:11px;">${escHtml(t.summary || '')}</td>
+            </tr>`).join('')
+            : '<tr><td colspan="3" class="empty-state">无轨迹数据</td></tr>';
+    } catch (e) {
+        console.error('loadVerificationTrace failed', e);
+    }
+}
 
 // ─── Start ───
 refresh();

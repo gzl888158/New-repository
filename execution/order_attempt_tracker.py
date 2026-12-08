@@ -119,6 +119,7 @@ def build_rejected_payload(order_data: Dict[str, Any], *, layer: str,
     """执行器各拒绝出口统一构造 ORDER_REJECTED 载荷（保证漏斗字段一致）。"""
     return {
         "trace_id": order_data.get("trace_id", ""),
+        "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
         "symbol": order_data.get("symbol", ""),
         "strategy": order_data.get("strategy_name", ""),
         "signal_type": order_data.get("signal_type", ""),

@@ -102,6 +102,13 @@ class TradingScheduler(
         await self.market_regime_engine.start()
         logger.info("MarketRegimeEngine started for real-time market state monitoring")
 
+        # r129 B1/1a: 全局趋势扫描（默认 off；enabled 时启动 60s 只读扫描循环）
+        try:
+            if getattr(self, "market_trend_scanner", None) is not None:
+                await self.market_trend_scanner.start()
+        except Exception as _ts_err:
+            logger.warning(f"TrendScanner start failed (observation degraded): {_ts_err}")
+
         await self.strategy_coordinator.start()
         logger.info("StrategyCoordinator started for strategy collaboration")
 
@@ -422,6 +429,14 @@ class TradingScheduler(
                 logger.info("MarketRegimeEngine stopped")
         except Exception as e:
             logger.error(f"Error stopping MarketRegimeEngine: {e}")
+
+        # r129 B1/1a: 停止全局趋势扫描循环
+        try:
+            if getattr(self, "market_trend_scanner", None) is not None:
+                await self.market_trend_scanner.stop()
+                logger.info("MarketTrendScanner stopped")
+        except Exception as e:
+            logger.error(f"Error stopping MarketTrendScanner: {e}")
 
         # P0: 停止相关性风控监控循环
         try:

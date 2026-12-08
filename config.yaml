@@ -3062,3 +3062,22 @@ okx_contract:
   quote_ttl_sec: 30
   cache_dir: data/contracts
 
+
+trend_scan:
+  # r129 B1/1a：全局趋势扫描（只读公开行情；只展示，不接聚焦分配/regime_gate）
+  # 默认 off；启用需操作者签字后改 enabled: true 并随下次引擎重启加载
+  enabled: false
+  top_n: 24
+  interval_sec: 60
+  concurrency: 3
+  min_turnover_usdt: 5000000
+  max_spread_bp: 20
+  kline_1h_limit: 240
+  kline_4h_limit: 120
+  adx_floor: 15
+  adx_saturation: 60
+  snapshot_path: data/trend_scan_snapshot.json
+  rank_weights:
+    trend: 0.5
+    momentum: 0.2
+    liquidity: 0.3

@@ -1,0 +1,83 @@
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+............................................................F........... [ 54%]
+.......................................................................F [ 72%]
+........................................................................ [ 90%]
+......................................                                   [100%]
+================================== FAILURES ===================================
+___________ test_309_census_denominator_equals_the_frozen_baseline ____________
+
+    @pytest.mark.timeout(300)
+    def test_309_census_denominator_equals_the_frozen_baseline():
+        _hits, den = _census()
+        base = _baseline()
+>       assert den["files"] == base["file_count"], (
+            f"普查面({den['files']}) ≠ 复杂度基线({base['file_count']}) ⇒ 两者口径已经分叉，"
+            "普查计数不可与冻结门禁同读（#262：漏算整个 dashboard 包就是把分母说小）")
+E       AssertionError: 普查面(557) ≠ 复杂度基线(553) ⇒ 两者口径已经分叉，普查计数不可与冻结门禁同读（#262：漏算整个 dashboard 包就是把分母说小）
+E       assert 557 == 553
+
+tests\unit\test_r74_census_predicate_gate_309.py:154: AssertionError
+_____________________ test_census_denominator_self_proves _____________________
+
+census = {'files_scanned': 557, 'read_errors': [], 'parse_errors': [], 'bom_files': ['strategies/grid_strategy/_grid_strategy.py'], ...}
+probe = <module '_r77_publish_probe' from 'E:\\新建文件夹\\okx_quant_trading\\scripts\\ops\\_r77_publish_discard_census_probe.py'>
+
+    def test_census_denominator_self_proves(census, probe):
+        with open(BASELINE_PATH, "r", encoding="utf-8") as fh:
+            baseline = json.load(fh)
+>       assert census["files_scanned"] == baseline["file_count"], (
+            f"分母必须与冻结口径同源: 探针 {census['files_scanned']} vs "
+            f"complexity_baseline {baseline['file_count']}（#262/#309）"
+        )
+E       AssertionError: 分母必须与冻结口径同源: 探针 557 vs complexity_baseline 553（#262/#309）
+E       assert 557 == 553
+
+tests\unit\test_r77_publish_fail_closed_324.py:278: AssertionError
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+tests\unit\test_r74_census_predicate_gate_309.py:150
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:150: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:164
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:164: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:178
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:178: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:196
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:196: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:211
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:211: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:220
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:220: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:262
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:262: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+tests\unit\test_r74_census_predicate_gate_309.py:280
+  E:\新建文件夹\okx_quant_trading\tests\unit\test_r74_census_predicate_gate_309.py:280: PytestUnknownMarkWarning: Unknown pytest.mark.timeout - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.timeout(300)
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_census_denominator_self_proves
+2 failed, 396 passed, 10 warnings in 196.22s (0:03:16)

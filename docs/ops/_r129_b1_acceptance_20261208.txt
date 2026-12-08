@@ -1,0 +1,59 @@
+# r129 B1 验收证据 —— 1a 全局趋势扫描 / 1b 开单全链路验证
+date: 2026-12-08 10:30    commit: （本批提交，见 git log）
+引擎/看板进程：均未启动（按指令不重启、不装载；全部测量为本地只读/in-process）
+
+## 0. 红证先行
+- `docs/ops/_r129_b1_red_proof.txt`：@`61f3ec7` 仅新增两测试文件 → **37 failed / 1 passed**
+  （行为级红，无收集期错误；含 1a 纯函数/选币/快照/只读扫描、1b trace_id/回写/时间线/路由）。
+- 修复后复跑（10:23，5 文件：r129 两组＋邻接三组）：
+  `python -m pytest tests/unit/test_r129_trend_scan.py tests/unit/test_r129_order_verification.py tests/unit/test_intelligent_decision_engine.py tests/unit/test_order_attempt_tracker.py tests/unit/test_agi_signal_context_service.py -q`
+  → **110 passed / 0 failed**（5.43s）
+
+## 1. 1a 全局趋势扫描
+- **实跑性能**（真实 OKXClient + 代理，scan_once ×3）：duration = **9.16s / 10.36s / 10.17s**
+  （worst 10.36s ≤ 15s ✓；每轮 24/24 行、coverage **100%** ≥95% ✓、errors=0、stale=false）。
+- 快照 `data/trend_scan_snapshot.json`（schema_version=1，原子写）；路由 `GET /api/trend/scan`
+  → 200 `available=true` rows=24、534ms；**POST → 405**（只读✓）；快照缺失 → 200 `available=false`（单测覆盖）。
+- **30 天回放**（Top-24、1H/4H、4h 评估步长、24h 前瞻；报告 `docs/ops/trend_scan_backtest_20261208_1017.json` / `_1019.json`）：
+  - 样本 4200 / directional 2606；**hit_rate(all)=52.76% —— 未达 ≥55% 目标（FAIL，如实记录）**
+  - strong(up/down) 口径 **50.26%（FAIL）**；分桶：up 51.28%(n=390)、down 49.85%(n=981)、
+    up_weak 50.90%(n=556)、down_weak 59.35%(n=679)；ADX≥25 49.81%(n=1556)、≥20 52.23%(n=2016)、≥15 52.92%(n=2396)
+    —— 无「按 ADX 收紧即可达标」的证据，不指标购物、不改口径。
+  - decile_spread_24h=**+2.1603%**（>0 PASS）；avg_daily_flips=**1.10**（≤6 PASS）；errors=0。
+  - 结论：横截面排序有正信号（十分位差 +2.16%、翻转低），但方向命中未达标；扫描器维持**默认 off、只展示**，
+    模型迭代列入后续批次，启用需单独签字。
+- 只读证明：新模块源码禁 `place_order/cancel_order/transfer(/withdraw(`（单测源码扫描断言）；
+  客户端只调 GET 行情端点；不接交易门（config `trend_scan.enabled=false`，disabled 时 start() 不建 task，单测覆盖）。
+
+## 2. 1b 开单全链路验证（7 天窗，本地只读；cutoff 2026-12-01T10:23）
+- 成交单 trace 覆盖：**trades 28/28 = 100%**（≥99% ✓）
+- 事件侧覆盖（trace_id 非空）：order_placed 104/104、order_filled 100/100、order_cancelled 7/7、
+  order_rejected 1877/1877、signal_rejected 19961/19961（windows 边缘随采样时刻微动；REGIME_SWITCH 非订单事件不计）
+- 拒因可归因：layer+reason_code 双全 **21838/21838 = 100%** ✓
+- 审计链：`DecisionContext.trace_id` 入哈希（旧条目零影响，单测）；`record_decision_execution/outcome` 经
+  `DecisionAuditWriteback` 事件回写（SIGNAL_REJECTED/ORDER_REJECTED/ORDER_PLACED/TRADE_RECORDED →
+  executed/outcome/pnl），`update_runtime_state=False` 不触防抖/连亏冷却/异常检测（单测）。
+- 接口时延（Flask 测试客户端 in-process、带鉴权头；看板进程未启动）：
+  trace×8：**536–732ms（p95 659ms <1s ✓，8/8 found=true）**；recent(30)：85ms；summary：933ms
+  （当日无数据回退 latest 窗口，<1s ✓）；trend/scan：534ms。POST → 405。
+- 看板：新增「全局趋势」「开单验证」两页签（静态 SPA，复用既有模板）；id 唯一/script 配对/函数计数校验通过
+  （宿主无 node，未做 JS 语法机检；页面端到端时延待看板重启后浏览器复测——看板重启属用户签字项）。
+
+## 3. 全量回归（分片 22 桶；起点 `61f3ec7`、506 文件 / 8481 items、BelowNormal、墙钟≈1203s、
+##    mutation guard CLEAN＝起点后零 .py 写；报告 `docs/ops/_regression_20261208_101756_chunked_final.txt`）
+- AGGREGATE：**8477 passed / 4 failed / 0 error / 0 skipped**；BAD-CHUNKS [4, 16, 17]
+- c04 `test_complexity_freeze::test_live_repo_matches_committed_baseline`＝基线未重锚：
+  [A] 生产总 LOC 264597→266251（**+1654** ＝ r118 外来 414 ＋ 本批存量 161 ＋ 本批新文件 1079）；
+  [B] 16 文件（外来 8＋本批 8）；[C] `_scheduler.py::start/shutdown` 加长 7/8 行。
+  → 待 r118 入库后统一重锚（**未 `--update`**，基线重锚须各自理由支撑）。
+- c16 `test_r74_census_predicate_gate_309::test_309_census_denominator_equals_the_frozen_baseline`
+  ＋ `test_r77_publish_fail_closed_324::test_census_denominator_self_proves`＝普查分母
+  **557 vs 基线 553（+4）**＝本批 4 个新生产模块（scanner/verification/trend_routes/writeback）；
+  与 [A] 同根，同一重锚动作解决。
+- c17 `test_r85_killswitch_disk_proof_375`＝常驻 **#498**（`qbot/live_runner.py` 第二写点，P2 未签）。
+- 本批新增 38 例（r129 两组）在本次全量内 **0 红**；4 红全部为上述已知三类归因，无新增回归。
+
+## 4. 边界与未装载
+- 未重启引擎/看板/watchdog；未下单/撤单/划转；未碰 ETH-USDT-SWAP 手动空单 1.73（cross 50x）与外部 reduce-only 单；
+  未改策略/杠杆/风控参数；`config.yaml` 本批仅追加 `trend_scan:` 段（enabled=false；give_back 外来 hunk 未代提交）。
+- 装载：代码随**下次引擎重启**加载（用户另行签字）；trend_scan 启用亦为单独签字项。纸面镜像/干跑后移 B2。

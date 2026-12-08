@@ -531,6 +531,20 @@ class ConfigBuilderMixin:
         self.market_regime_engine.set_alert_manager(self.alert_manager)
         logger.info("MarketRegimeEngine initialized for unified market state fusion")
 
+        # r129 B1/1a: 全局趋势扫描器（只读公开行情；默认 off、不接交易门、不影响任何判定）
+        self.market_trend_scanner = None
+        try:
+            from services.market_trend_scanner import MarketTrendScanner
+            self.market_trend_scanner = MarketTrendScanner(self.config, self.okx_client)
+            _ts_cfg = self.config.get("trend_scan") or {}
+            logger.info(
+                f"MarketTrendScanner initialized "
+                f"(enabled={bool(_ts_cfg.get('enabled', False))}, "
+                f"top_n={_ts_cfg.get('top_n', 24)}, interval={_ts_cfg.get('interval_sec', 60)}s)"
+            )
+        except Exception as e:
+            logger.warning(f"MarketTrendScanner unavailable (disabled): {e}")
+
         # P0: 注入 MarketRegimeEngine 到智能体，让智能体的市场状态感知复用多因子融合结果，
         # 消除 get_market_regime 永远返回 UNKNOWN 的双套逻辑漂移（智能体旧版从未被喂数据）。
         if hasattr(self, 'intelligent_agent') and self.intelligent_agent:
@@ -988,6 +1002,20 @@ class ConfigBuilderMixin:
         self.intelligent_decision_engine.set_audit_persist_path(audit_path)  # #482：load_audit_chain 挪到 Scheduler.start() 首步 to_thread
         logger.info("IntelligentDecisionEngine initialized with audit chain support")
 
+        # r129 B1/1b: 决策审计链事件侧回写（观测语义；update_runtime_state=False，不改判定）
+        self.decision_audit_writeback = None
+        try:
+            from decision.audit_writeback import DecisionAuditWriteback
+            _bus = getattr(getattr(self, "unified_layer", None), "event_bus", None)
+            if _bus is not None:
+                self.decision_audit_writeback = DecisionAuditWriteback(
+                    _bus, self.intelligent_decision_engine)
+                logger.info("DecisionAuditWriteback subscribed (order/trade events → audit chain)")
+            else:
+                logger.warning("DecisionAuditWriteback skipped: event bus unavailable")
+        except Exception as e:
+            logger.warning(f"DecisionAuditWriteback unavailable (observation disabled): {e}")
+
         # ── P0: 机器学习决策引擎 ──
         ml_cfg = self.config.get("ml_decision", {})
         self.ml_decision_engine = MLDecisionEngine(self.config) if ml_cfg.get("enabled", True) else None
@@ -1438,6 +1466,7 @@ class ConfigBuilderMixin:
                     strategy_correlation=getattr(self, "strategy_correlation", None),
                     regime_arbiter=getattr(self, "regime_arbiter", None),
                     rl_agent=getattr(self, "rl_agent", None),
+                    okx_client=getattr(self, "okx_client", None),
                 )
                 if self.strategy_manager is not None:
                     self.agi_orchestrator.set_deployable_strategy_names_provider(

@@ -754,6 +754,7 @@ class OrderExecutor(
                 logger.warning(f"TradeCostAnalyzer BLOCKED {symbol}: {cost_reason}")
                 self._publish_event(EventType.ORDER_REJECTED, {
                     "trace_id": order_data.get("trace_id", ""),
+                    "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                     "symbol": symbol,
                     "strategy": strategy_name,
                     "signal_type": signal_type,
@@ -774,6 +775,7 @@ class OrderExecutor(
             logger.error(f"TradeCostAnalyzer error for {symbol}: {e}")
             self._publish_event(EventType.ORDER_REJECTED, {
                 "trace_id": order_data.get("trace_id", ""),
+                "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                 "symbol": symbol,
                 "strategy": strategy_name,
                 "signal_type": signal_type,
@@ -799,6 +801,7 @@ class OrderExecutor(
                 logger.warning(f"IntelligentAgent FAST-BLOCK {symbol}: {block_reason}")
                 self._publish_event(EventType.ORDER_REJECTED, {
                     "trace_id": order_data.get("trace_id", ""),
+                    "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                     "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
                     "direction": direction, "layer": "intelligent_agent_fast_path",
                     "reason_code": "agent_blacklist_or_pause", "reason": block_reason,
@@ -827,6 +830,7 @@ class OrderExecutor(
                 logger.warning(f"IntelligentAgent REJECTED {symbol}: {agent_decision.reason}")
                 self._publish_event(EventType.ORDER_REJECTED, {
                     "trace_id": order_data.get("trace_id", ""),
+                    "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                     "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
                     "direction": direction, "layer": "intelligent_agent",
                     "reason_code": "agent_rejected", "reason": agent_decision.reason,
@@ -846,6 +850,7 @@ class OrderExecutor(
             logger.error(f"IntelligentAgent audit_signal TIMEOUT for {symbol} (>2s)")
             self._publish_event(EventType.ORDER_REJECTED, {
                 "trace_id": order_data.get("trace_id", ""),
+                "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                 "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
                 "direction": direction, "layer": "intelligent_agent",
                 "reason_code": "agent_timeout",
@@ -858,6 +863,7 @@ class OrderExecutor(
             logger.error(f"IntelligentAgent error for {symbol}: {e}")
             self._publish_event(EventType.ORDER_REJECTED, {
                 "trace_id": order_data.get("trace_id", ""),
+                "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                 "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
                 "direction": direction, "layer": "intelligent_agent",
                 "reason_code": "agent_error", "reason": f"IntelligentAgent exception: {e}",
@@ -894,6 +900,7 @@ class OrderExecutor(
                 logger.warning(f"TradeAuditor BLOCKED {symbol} [{strategy_name}]: {audit_reason}")
                 self._publish_event(EventType.ORDER_REJECTED, {
                     "trace_id": order_data.get("trace_id", ""),
+                    "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                     "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
                     "direction": direction, "layer": "trade_auditor",
                     "reason_code": "audit_blocked", "reason": audit_reason,
@@ -911,6 +918,7 @@ class OrderExecutor(
             logger.error(f"TradeAuditor error for {symbol}: {e}")
             self._publish_event(EventType.ORDER_REJECTED, {
                 "trace_id": order_data.get("trace_id", ""),
+                "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                 "symbol": symbol, "strategy": strategy_name, "signal_type": signal_type,
                 "direction": direction, "layer": "trade_auditor",
                 "reason_code": "auditor_error", "reason": f"TradeAuditor exception: {e}",
@@ -1076,6 +1084,7 @@ class OrderExecutor(
             "leverage": leverage,
             "reduce_only": is_close_signal,
             "trace_id": order_data.get("trace_id", ""),
+            "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
         })
 
         if self._idempotency_enabled and clordid:
@@ -1392,6 +1401,7 @@ class OrderExecutor(
                 "exchange_order_id": exchange_order_id,
                 "warning": "post_order_timeout",
                 "trace_id": order_data.get("trace_id", ""),
+                "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
             })
         except Exception as post_ord_err:
             logger.error(f"Post-order update failed (order already placed): {post_ord_err}")
@@ -1614,6 +1624,7 @@ class OrderExecutor(
             self._publish_event(EventType.RISK_ALERT, {
                 "alert_type": "risk_gate_timeout",
                 "trace_id": order_data.get("trace_id", ""),
+                "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                 "symbol": symbol,
                 "strategy": strategy_name,
                 "timeout_seconds": self._risk_gate_timeout,
@@ -1634,6 +1645,7 @@ class OrderExecutor(
             self._publish_event(EventType.RISK_ALERT, {
                 "alert_type": "risk_gate_exception",
                 "trace_id": order_data.get("trace_id", ""),
+                "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                 "symbol": symbol,
                 "strategy": strategy_name,
                 "error": str(e),
@@ -1668,6 +1680,7 @@ class OrderExecutor(
                 self._publish_event(EventType.RISK_ALERT, {
                     "alert_type": "risk_gate_close_fail_open",
                     "trace_id": order_data.get("trace_id", ""),
+                    "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                     "symbol": symbol,
                     "strategy": strategy_name,
                     "signal_type": signal_type,
@@ -1678,6 +1691,7 @@ class OrderExecutor(
                 return False
             self._publish_event(EventType.ORDER_REJECTED, {
                 "trace_id": order_data.get("trace_id", ""),
+                "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
                 "symbol": symbol,
                 "strategy": strategy_name,
                 "signal_type": signal_type,

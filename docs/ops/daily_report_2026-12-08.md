@@ -40,3 +40,15 @@
 - **E2E 真实 HTTP**（Bearer 鉴权，不打印 token）：`/` 200 且两页签在；trend/scan 200/223ms rows=24；recent 39ms；summary 517ms；trace×8 全部 200 found=True **p95 431ms**；POST 405。全部 <1s。
 - **启动即被存量回撤口径自动暂停**（约 2 分钟后）：`Max drawdown 95.39% exceeded 12%`（risk_status 存量 `peak_equity=759.35` vs `current_equity=21.62`）→ `_handle_max_drawdown` 全平 **0 个引擎仓**后 `_is_paused=True` 已写盘；对手动 CP 仓的减仓处置全部 `skipped:manual_override`，**仓位/挂单零触碰**；引擎 0 订单 0 成交（仅 REGIME_SWITCH×5＋signal_rejected×2），错误日志 10:58:52 后停止增长，栈稳定运行。
 - 结论与待办：栈 UP 且安全（风控自动暂停、手动仓受保护、引擎不交易）；出金×峰值修复（4b269fb）已装载但**存量峰值 759 未校正⇒每次启动必暂停**；恢复交易需运营者先做历史峰值/出金对账后另行决定；trend_scan 仍为 off 展示态。证据并入 `docs/ops/_r129_b1_acceptance_20261208.txt` §5。
+
+## 六、r130 AGI 能力分析与强化方向（只读分析＋文档，未改代码、未启动/装载）
+
+- 指令「分析agi能力。深化分析强化方向」。交付 `docs/ops/_agi_capability_analysis_20261208.md`：四层能力地图（编排器 11 mixin/14,721 行、受限执行通道、信号侧审计代理、TopLevelAGI）＋逐层运行时证据＋资金链正证＋强化方向 S1–S6；新登记 **#521–#526**。
+- 关键数字（窗口 12-05T18:03→12-08T11:30）：动作历史 deployed 77＝reallocate 62／param_adjust 10／pause 3／resume 2；11:1x 窗 processing 205（14.5%，179 陈旧），11:30 一轮写入后文件滚动重写为 1,008 条、旧泄漏被截掉；pending 2 条自 **2026-10-16** 挂起 53 天。近 200 周期动作 2,623 alert_action（87.4%）。
+- 信号侧（7d）：`order_attempts` REGIME_SWITCH 37,226／signal_rejected 19,816／order_rejected 1,877（intelligent_agent **1,834**）／order_placed 104／order_filled 100／cancelled 7。Agent 1,834 拒因＝#496 组合 **1,185（64.6%）**（紧急 regime 845＋未知 regime 340）＋sideways conf<0.55 645＋超时 4；对 placed 104 的拦截比 17.6:1（非严格串行分母，见文档口径）。
+- 动作有效性：300 样本 improve 16%（48）；param_adjust **0/48 改善、18 恶化**；`param_restore suppressed: action efficacy too` 已实际拦截 restore，但生成端未限流。12-05 18:08–20:45 出现每 5 分钟 3–4 条同策略重复 param_adjust、全部未部署且失败原因不入账。
+- 资金链正证：`allocation` 乘入 `risk_fraction`（`core/adaptive_position_sizer.py:312`）路径成立；但 `config.yaml` `nano_equity_threshold: 500`＋AGI equity 读数 18.67 ⇒ 专一模式 ON，`_risk_monitor.py:160–165` 将 sizing allocation 覆盖为 spot_grid=1.0/其余=0 ⇒ AGI 权重当前不触达 sizing（#524）；`_dynamic_allocations` 内存态、重启归零（`risk/adaptive_controller.py:119/385`）。
+- 一致性问题（#523）：`agi_orchestrator_state.json` paused=['ema_trend']（10:57:06 恢复）vs `strategy_manager/state.json`（11:27）六策略全 running；pause 集合构造期 add 未与部署结果绑定（`_action_dispatch.py:841`／`_guard_actions.py:2511`），manager 生命周期 persist 只写不读；12-07 当日 pause/resume 5 次；今日 health_insufficient 告警在场却未发 resume。
+- 权益口径（#524/#502 族）：AGI 同源权益 12-06 23:31=611.51 → 12-08 11:03=20.92 → 11:25=18.67（停机期无成交，切换归因未做）；risk_status 同时存在 peak 759.35／engine_peak 461.22／effective_peak 21.33／current 19.81。
+- 安全偏离在册：实盘 `agi_orchestrator.autonomous: true`＋`always_require_confirmation: []` 使 HIGH 风险 reallocate 自动执行（代码缺省 `["reallocate"]`）；当前 77 次 deployed 全为降风险方向，增权另被 `capital_reconciliation_failed` 拦截。
+- 边界：只读（SQL/JSON/日志/源码走读），未改代码/配置/参数、未下单/撤单/划转、未触碰手动仓位与外部挂单、未重启；r118 外来 WIP 不触碰不代提交。r118 落地后需按文档口径复核 §3/§4。

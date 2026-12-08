@@ -23,3 +23,11 @@
 - 只读证据：`order_attempts` 210,981 行（signal_rejected 83,060／order_rejected 4,995／placed 1,632／filled 1,128／cancelled 348，18 层拒因）；`orders.db` filled 1,964 行中 1,520 行 `filled_quantity=0`（77%，#426/#432 仍活）；`fill_quality` 559；`trades` 266（trace_id 259 非空）；trace_id 实链正证（12-07 09:09 ETH 单 9 条事件同 evt id，经 `agi_order_context()` 透传）。
 - 第一批验收要点：扫描 N=24 单轮 p95≤15s、周期 60s、覆盖率≥95%、30 天回放方向命中≥55%；验证 7 天窗≥99% 成交单有完整 trace 时间线、拒因 100% 可归因、页面 p95<1s；全量回归照常（外来 +415／#498 归因）。
 - 边界：引擎不启动（运营者未点头）；不动 ETH-USDT-SWAP 手动空单 1.73 与外部挂单；不改策略/杠杆；密钥红线；r118 外来 WIP 不触碰；计划待运营者审核后再启动 B1。
+
+## 四、r129 B1 落地：1a 全局趋势扫描＋1b 开单全链路验证（已提交 `8520d1b`，未装载、默认 off）
+
+- 用户 12-08 拍板后当日完成：红证先行（@`61f3ec7` 仅测试 **37F/1P**）→ 修复（定点＋邻接 5 文件 **110 passed**）→ 全量回归（22 桶 **8477P/4F/0E/0S**，4F 全归因：c04 freeze＋c16 census×2＝复杂度基线未重锚（[A]+1654＝r118 外来 414＋本批 1240）、c17 #498；未 `--update`）→ 验收实测。
+- 1a：Top-24 USDT 永续 / 60s / 只读；实跑 3 轮 **9.16/10.36/10.17s**（≤15s ✓、每轮 24/24、coverage 100%）；快照 `data/trend_scan_snapshot.json`＋GET `/api/trend/scan`；30 天回放 directional 2606：方向命中 **52.76% 未达 55%（FAIL，如实入档，不指标购物）**、strong 50.26%，decile **+2.1603%** ✓、flips **1.10** ✓ → 排序有正信号、方向命中不足，扫描器维持 off 展示态，模型迭代列后续批次。
+- 1b：`DecisionContext.trace_id` 入哈希（旧链零影响）＋`record_decision_execution/outcome` 纯观测回写开关＋`decision/audit_writeback.py` 四事件回写＋`dashboard/verification_routes.py` trace/recent/summary 三 GET；7 天窗：trades **28/28**、placed 104/104、filled 100/100、cancelled 7/7、拒因 **21838/21838** 可归因；接口 p95：trace 659ms（8/8 found）/recent 85ms/summary 933ms/trend 534ms（全部 <1s）、POST 405。看板 SPA 加「全局趋势」「开单验证」两页签（结构校验过；JS 机检与浏览器端到端待看板重启）。
+- 证据：`docs/ops/_r129_b1_acceptance_20261208.txt`、`docs/ops/_r129_b1_red_proof.txt`、`docs/ops/_regression_20261208_101756_chunked_final.txt`、回放报告 `docs/ops/trend_scan_backtest_20261208_1017.json`／`_1019.json`。
+- 边界：未重启引擎/看板/watchdog、未下单/撤单/划转、未碰 ETH-USDT-SWAP 手动空单 1.73 与外部挂单、未改策略/杠杆/风控参数；`config.yaml` 仅追加 `trend_scan:` 段（enabled=false），外来 r118 9 文件＋give_back hunk 未代提交。待办：重启装载（用户签字）、trend_scan 启用单独签字、趋势模型迭代、r118 入库后基线重锚。

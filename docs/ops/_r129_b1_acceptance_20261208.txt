@@ -57,3 +57,22 @@ date: 2026-12-08 10:30    commit: （本批提交，见 git log）
 - 未重启引擎/看板/watchdog；未下单/撤单/划转；未碰 ETH-USDT-SWAP 手动空单 1.73（cross 50x）与外部 reduce-only 单；
   未改策略/杠杆/风控参数；`config.yaml` 本批仅追加 `trend_scan:` 段（enabled=false；give_back 外来 hunk 未代提交）。
 - 装载：代码随**下次引擎重启**加载（用户另行签字）；trend_scan 启用亦为单独签字项。纸面镜像/干跑后移 B2。
+
+## 5. 装载执行记录（2026-12-08 10:56，用户「按需要处理，授权执行」后）
+- 装前快照：无栈进程、8080 空闲、kill_switch=off、本地未完结单 0；交易所＝CP-USDT-SWAP 手动空 −61
+  （20x isolated，liq 距 3.9%）＋手动挂单（启动时 2 单；ETH 空 1.73 已不在场）、权益≈21.3 USDT。
+- `.venv/Scripts/python.exe start.py` 整栈启动 **18s**：watchdog 29428／引擎 27500（worker pid 24664）／
+  Dashboard 14364（:8080）；配置 15 策略、启用 8。
+- 启动同步：`local=0 exchange=2 aligned=0 inserted=2 dirty=0 ok=True`，下单闸门开放；
+  两个外部手动单补录为 `exchange_orphan`（只读、不撤不改）；**r127 崩溃点未复现**。
+- 运行时装载证明（引擎日志）：`MarketTrendScanner initialized (enabled=False, top_n=24, interval=60s)`、
+  `DecisionAuditWriteback subscribed (order/trade events → audit chain)`；boot_fingerprint commit=`29cddfc`
+  tree_digest=sha256:5dd0182f…（dirty=510＝外来 r118 工作区＋config，指纹如实标注 ≠HEAD 签字）。
+- E2E（真实 HTTP、带鉴权）：`/` 200 两页签在（tab-trend/全局趋势、tab-verification/开单验证）；
+  `/api/trend/scan` 200 223ms rows=24；`recent` 200 39ms；`summary` 200 517ms；trace×8 200 全 found=True
+  **p95 431ms**；POST 405。
+- **风控自动暂停**（启动后 ~2 分钟）：`Max drawdown 95.39% exceeded 12%`（存量峰值 759.35 vs 现值 21.62）
+  → 全平 0 个引擎仓、`is_paused=True`（risk_status 已写）；手动 CP 空仓的所有减仓处置均
+  `skipped:manual_override`，**仓位与挂单零触碰**；引擎 0 订单 0 成交。
+- 待用户：回撤口径/历史峰值与出金对账（出金×峰值修复已随本栈装载，但存量峰值 759 未校正→每次启动必暂停）；
+  恢复交易与否为该对账后的独立决定。

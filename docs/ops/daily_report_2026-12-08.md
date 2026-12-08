@@ -31,3 +31,12 @@
 - 1b：`DecisionContext.trace_id` 入哈希（旧链零影响）＋`record_decision_execution/outcome` 纯观测回写开关＋`decision/audit_writeback.py` 四事件回写＋`dashboard/verification_routes.py` trace/recent/summary 三 GET；7 天窗：trades **28/28**、placed 104/104、filled 100/100、cancelled 7/7、拒因 **21838/21838** 可归因；接口 p95：trace 659ms（8/8 found）/recent 85ms/summary 933ms/trend 534ms（全部 <1s）、POST 405。看板 SPA 加「全局趋势」「开单验证」两页签（结构校验过；JS 机检与浏览器端到端待看板重启）。
 - 证据：`docs/ops/_r129_b1_acceptance_20261208.txt`、`docs/ops/_r129_b1_red_proof.txt`、`docs/ops/_regression_20261208_101756_chunked_final.txt`、回放报告 `docs/ops/trend_scan_backtest_20261208_1017.json`／`_1019.json`。
 - 边界：未重启引擎/看板/watchdog、未下单/撤单/划转、未碰 ETH-USDT-SWAP 手动空单 1.73 与外部挂单、未改策略/杠杆/风控参数；`config.yaml` 仅追加 `trend_scan:` 段（enabled=false），外来 r118 9 文件＋give_back hunk 未代提交。待办：重启装载（用户签字）、trend_scan 启用单独签字、趋势模型迭代、r118 入库后基线重锚。
+
+## 五、r129 装载执行：整栈重启（用户「按需要处理，授权执行」）
+
+- 装前快照（只读交易所）：无栈进程、8080 空闲、kill_switch off、本地未完结单 0；**账户现场已与旧记录不同**——`CP-USDT-SWAP` 手动空 −61（20x isolated、liq 距现价约 3.9%）＋手动挂单 2 张（启动时），ETH-USDT-SWAP 空 1.73 已不在场；权益≈21.3 USDT（历史峰值曾 759/882）。全程未碰手动仓位与挂单。
+- 10:56:40 `.venv/Scripts/python.exe start.py` 固定五步，**18s 整栈就绪**：watchdog 29428／引擎 27500（worker 24664）／Dashboard 14364（:8080）。启动同步 `local=0 exchange=2 aligned=0 inserted=2 dirty=0 ok=True`，两个外部手动单补录 `exchange_orphan`（只读、不撤不改），r127 崩溃点未复现——r129＋r127＋r126＋r125 守卫首次全部进活进程。
+- **运行时装载证明**（引擎日志）：`MarketTrendScanner initialized (enabled=False, top_n=24, interval=60s)`、`DecisionAuditWriteback subscribed (order/trade events → audit chain)`；boot_fingerprint commit=`29cddfc`、role=engine、tree_digest=sha256:5dd0182f…（dirty=510＝外来 r118 工作区，指纹如实标注 ≠HEAD 签字）。
+- **E2E 真实 HTTP**（Bearer 鉴权，不打印 token）：`/` 200 且两页签在；trend/scan 200/223ms rows=24；recent 39ms；summary 517ms；trace×8 全部 200 found=True **p95 431ms**；POST 405。全部 <1s。
+- **启动即被存量回撤口径自动暂停**（约 2 分钟后）：`Max drawdown 95.39% exceeded 12%`（risk_status 存量 `peak_equity=759.35` vs `current_equity=21.62`）→ `_handle_max_drawdown` 全平 **0 个引擎仓**后 `_is_paused=True` 已写盘；对手动 CP 仓的减仓处置全部 `skipped:manual_override`，**仓位/挂单零触碰**；引擎 0 订单 0 成交（仅 REGIME_SWITCH×5＋signal_rejected×2），错误日志 10:58:52 后停止增长，栈稳定运行。
+- 结论与待办：栈 UP 且安全（风控自动暂停、手动仓受保护、引擎不交易）；出金×峰值修复（4b269fb）已装载但**存量峰值 759 未校正⇒每次启动必暂停**；恢复交易需运营者先做历史峰值/出金对账后另行决定；trend_scan 仍为 off 展示态。证据并入 `docs/ops/_r129_b1_acceptance_20261208.txt` §5。

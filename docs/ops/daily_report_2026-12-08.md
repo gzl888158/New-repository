@@ -52,3 +52,14 @@
 - 权益口径（#524/#502 族）：AGI 同源权益 12-06 23:31=611.51 → 12-08 11:03=20.92 → 11:25=18.67（停机期无成交，切换归因未做）；risk_status 同时存在 peak 759.35／engine_peak 461.22／effective_peak 21.33／current 19.81。
 - 安全偏离在册：实盘 `agi_orchestrator.autonomous: true`＋`always_require_confirmation: []` 使 HIGH 风险 reallocate 自动执行（代码缺省 `["reallocate"]`）；当前 77 次 deployed 全为降风险方向，增权另被 `capital_reconciliation_failed` 拦截。
 - 边界：只读（SQL/JSON/日志/源码走读），未改代码/配置/参数、未下单/撤单/划转、未触碰手动仓位与外部挂单、未重启；r118 外来 WIP 不触碰不代提交。r118 落地后需按文档口径复核 §3/§4。
+
+## 七、r131 长期强化方向（只读分析＋文档，未改代码、未重启、未改暂停/L0）
+
+- 指令「深化分析交易系统，给出长期强化方向」：交付 `docs/ops/_core_trading_longterm_direction.md`（六节：系统级诊断／弱点地图 W0–W12／长期方向 D1–D6／B1–B5 映射＋90 天双周路线／七项拍板／专项 6.1–6.3），原始统计与复现命令 `docs/ops/_core_trading_longterm_evidence_20261208.txt`。全程只读（sqlite `mode=ro`、日志 grep、12:28 交易所只读快照），未下单/撤单/划转、未改代码/配置/阈值、未重启。
+- 诊断口径（可复现）：order_attempts 211,723（REGIME_SWITCH 120,337＝56.8%／signal_rejected 83,280／order_rejected 4,995／placed 1,633／filled 1,129；近 7 天 placed 105/filled 101）；trades 266 笔净 +19.60、成本 15.46≈毛利 44.1%、MFE 有值 26/266＝9.8%；orders.db filled 1,965 中 `filled_quantity=0` 1,521（77.4%）、12-01 以来 93/102（91.2%）；pnl_reconciliation 1,543 行 gap_alert 933（60.5%）；alert_delivery 31,693 条 delivered 730（2.3%）/no_channel 27,711（87.4%）/failed_all_channels 66；decision_audit_chain 6,060 条 executed 全 false/outcome 全 pending/trace_id 0/末条 12-06T22:46；复杂度 557 文件/266,251 LOC/102 个 ≥150 行函数；最近全量回归 8,477P/4F 全归因；备份 45 份 4.2GB 全本地。
+- 外部资金流（11-22 起 20 条）：提现 −797.54、入金 +1,382.37、净 +584.83；同额一进一出（128.93/128.93、158.60/158.89、153.70 前后）疑为账户间划转；r122「出金×峰值」修复已装载，但峰值口径未收敛（909.50/759.35/461.22/21.33 并存）＝每次启动必暂停的根因。用户「提现/入金不计入 PnL 与回撤」约束已纳入方向 D1 设计（外部流永不计入、划转成对抵消、全部峰值同源、peak_repair 签字流程）。
+- **#527（P0 新登记）**：11:58 暂停态下 `trading_recovery` 把新出现的外部口径 BTW 空仓减半（24→12，市价买 12 张 ordId 4167457483147423745、trace `evt-mxe65zc7-00172`），manual_override 登记晚 0.4s（11:58:31.866）；与 AZTEC 11-16 误吃 24 张同族。交易所现全平（用户操作），但 recovery 不受 pause 阻断、新仓登记竞态仍在；隔离策略入 §5 待拍板。
+- 专项 6.1：B1 52.76% 判为验收口径错配＋五态标签未校准（strong 50.26%<weak 55.55%、ADX≥25 最低 49.81%、decile +2.16% 与 flips 1.10 已达标）；选项 A 改 rank/decile 验收（推荐）/B 90–120 天预注册 horizon 校准；扫描器维持 off。
+- 专项 6.2：95.39% 暂停＝提现口径与历史 engine 峰值未对账叠加（10:57 startup 97.67%→effective reset；10:58:23 提现 150.15；10:58:34 三峰下移；10:58:36 仍以 engine_peak 461.22 判定，而文案打印 effective 21.33 与之矛盾）。暂停保持不动；恢复前提＝峰值/外部流对账＋证据化 peak_repair（须签字）＋#527 修复或风险确认＋手动仓登记策略＋L0 决定＋签名回执。
+- 90 天路线：W1–2 口径矩阵＋外部流 v2 规格＋#527 红证；W3–4 Equity Ledger 设计＋对账消费者 MVP＋filled 红证；W5–6 filled 修复装载＋#520 首笔实盘正证＋B1 校准预注册；W7–8 延迟预算＋纸面镜像 MVP＋成本模型对齐；W9–10 恢复演练＋B2 收尾＋B3 TP/SL 方案；W11–12 季度 KPI 复盘＋异地备份演练。
+- 边界与现状：引擎运行中＋自动暂停、L0 操作者 11:21 武装，均未改；交易所 12:28 快照 POSITIONS []/PENDING []/ALGO []、totalEq 21.9538；外来 r118 WIP 与 r130 提交（a734461）不触碰不代提交。待拍板七项见文档 §5。

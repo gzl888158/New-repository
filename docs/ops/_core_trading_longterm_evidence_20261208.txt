@@ -1,0 +1,137 @@
+# r131 长期强化方向：只读证据与复现命令（2026-12-08）
+# 环境：E:\新建文件夹\okx_quant_trading  .venv\Scripts\python.exe  PYTHONIOENCODING=utf-8
+# 说明：全部只读；sqlite 以 mode=ro 打开；未改任何状态文件/配置/代码。
+
+## 1. order_attempts 漏斗（data/trading.db）
+SQL:
+  SELECT event_type, COUNT(*) FROM order_attempts GROUP BY 1 ORDER BY 2 DESC;
+结果（全史）:
+  REGIME_SWITCH 120337 | signal_rejected 83280 | order_rejected 4995 | order_placed 1633
+  order_filled 1129 | order_cancelled 348 | position_update 280 | signal_generated 63 ...
+近 7 天（ts >= '2026-12-01'）:
+  REGIME_SWITCH 38236 | signal_rejected 21961 | order_rejected 1877 | order_placed 105
+  order_filled 101 | order_cancelled 7
+近 7 天拒因 Top:
+  strategy_breaker:Global breaker active 3201 | L0_kill_switch 2894 | L1_pre_trade 2740
+  agent 拒 1830 | high_value_symbol_low_equity 1572 | regime 逆势 1521
+  极端波动 1061+824+473 | signal_conflict 825 | breakdown 656 | stress_gate_open_block 646
+  层数 18、原因码 919（r128）
+
+## 2. trades / 成本 / MFE
+SQL:
+  SELECT COUNT(*), SUM(pnl_usdt), AVG(CASE WHEN pnl_usdt>0 THEN 1.0 ELSE 0 END) FROM trades;
+  SELECT SUM(fees),SUM(slippage_cost),SUM(funding_cost),SUM(spread_cost) FROM trades;
+  SELECT SUM(CASE WHEN mfe_usdt IS NOT NULL AND mfe_usdt<>0 THEN 1 ELSE 0 END), COUNT(*) FROM trades;
+  SELECT pnl_usdt FROM trades WHERE ts>='2026-12-01';
+结果:
+  全史 266 笔 / 净 +19.596 / 胜率 55.6%（148/266）
+  成本：fees 6.45 + slippage 4.90 + funding 1.17 + spread 2.94 = 15.46
+  毛利 ≈ 35.06 → 成本占毛利 44.1%
+  MFE 有值 26/266 = 9.8%（MAE 266/266）；有值样本 p50 0.031 / p90 0.351
+  近 7 天 28 笔 / 净 −1.28 / 胜率 50%
+持仓时长：p50 115.9 min / p90 684.9 min
+出场结构：tp_tp1 66 | grid_layer_exit 44 | unknown 40 | stop_loss 34 | dynamic_tp1_breakeven_stop 26
+  | profit_lock_* 34 | take_profit 11 | risk_reduce 6
+
+## 3. filled_quantity=0（data/orders.db）
+SQL:
+  SELECT COUNT(*) FROM orders WHERE status='filled';
+  SELECT COUNT(*) FROM orders WHERE status='filled' AND CAST(filled_quantity AS REAL)=0;
+  SELECT COUNT(*) FROM orders WHERE status='filled' AND CAST(filled_quantity AS REAL)=0 AND created_at>='2026-12-01';
+  SELECT status, COUNT(*) FROM orders WHERE created_at>='2026-12-01' GROUP BY 1;
+结果:
+  filled 1965；量=0 1521（77.4%）
+  12-01 以来：filled 102 中量=0 93（91.2%）；同期全部 2091 单、rejected 1979（94.6%）
+今日实例：11:58:31 ordId 4167457483147423745（BTW 买 12 张，trace evt-mxe65zc7-00172）status=filled、filled_quantity=0
+
+## 4. 延迟 / TTL（order_attempts；日志）
+信号→报单（近 7 天 n=105）：p50 4.2s / p90 13.3s
+报单→成交（n=101）：p50 3–4s / p90 19–26s（秒级粒度）
+撤单时长（n=556 有 update_time）：p50 0.55 min / p90 5.19 min
+post_only_timeout_sec=60；延迟信号队列 max_age=120s（12-07 出现 127s–3958s 过期清理）
+日志：SYSTEM_API_LATENCY_WARNING 3009/3170/3435ms（阈值 3000）
+core.okx_client._timed_call: fetch_open_orders run=4.031s
+execution_quality_loop: mode=off, samples=0, entry_post_only 探针失败 1 次
+
+## 5. 权益 / 峰值 / 资金流
+data/risk_status.json（12:2x）:
+  current_equity 21.307 | peak_equity 759.347 | effective_peak 21.330
+  engine_peak_equity 461.217 | engine_equity 21.443 | initial_capital 21.534
+  is_paused=true | pause_reason "Max drawdown exceeded" | pause_owner engine
+  resume_receipt "rejected:pause_not_operator_resumable" | last_resume 2026-12-05T18:03:39
+equity_curve: 58,870 行；历史最高 882.30（另有日志 909.50）；最新 21.95（12-08 12:20）
+外部流（data/equity_monitor_state.json, 11-22 起 20 条）:
+  提现合计 −797.54 | 入金合计 +1382.37 | 净 +584.83
+  12-08 10:58 −150.15（bill type=130, replayed=True）；11:37 +0.8
+  同额成对嫌疑：128.93/128.93、158.60/158.89、153.70 前后
+pnl_reconciliation: 1,543 行 | gap_alert=1 933（60.5%）| 最新 12-08 12:02 discrepancy 56.28 / external_flow −0.0866
+
+## 6. 暂停序列（logs/trading_2026-12-08.log）
+10:57:12 Startup drawdown 97.67%（peak=909.50, current=21.19）effective peak reset
+10:58:19 [r122] 回放窗口暂缓处置
+10:58:23 withdrawal bill type=130 balChg=+150.15 → equity −150.15（171.41→21.26）
+10:58:34 峰值下移：_peak_equity 909.497→759.347；_engine_peak_equity 611.3669→461.2169；_effective_peak 21.1936→21.3298
+10:58:36.793 ERROR Max drawdown 95.39% exceeded 12%（(effective_peak=21.33, current=21.33)）→ 全平 0 仓 → _is_paused=True
+10:58:38 MAX_DRAWDOWN delivered:webhook
+
+## 7. BTW 事故链（同日日志 12410–12554 行）
+11:57:51 外部挂单出现
+11:58:16 外部 BTW short −24（距强平 7.9%）
+11:58:28 L3 判减仓 50%
+11:58:29 orphan 检测＋告警（delivered:webhook）
+11:58:30.193 trading_recovery reduce_positions（暂停态下）
+11:58:31.463 place_reduce_market BUY 12（ordId 4167457483147423745, trace evt-mxe65zc7-00172, risk_l3）
+11:58:31.866 登记 manual_override（晚 0.4s）
+12:00:39 交易所确认无持仓 → 自动释放豁免
+历史同族：AZTEC 2026-11-16 被 global_risk 亏损减仓误吃 24 张（527→503，data/manual_override_positions.json note）
+12:28 只读快照：POSITIONS [] / PENDING [] / ALGO [] / totalEq 21.9538
+
+## 8. 告警回执（data/alert_delivery.jsonl 31,693 行）
+delivered 730（2.3%）| no_channel_configured 27,711（87.4%）| logged_only 3,186 | failed_all_channels 66
+今日 160 条：真投递 32；引擎 135（delivered 13 / no_channel 76 / logged_only 46）
+MAX_DRAWDOWN、orphan_position 今日均 delivered:webhook
+alert_records 表 0 行；Telegram 凭证 ${ENV} 占位未设置；watchdog outbox 停在 12-03；无 ACK/升级/死人开关
+
+## 9. 审计链
+data/decision_audit_chain.json：6,060 条 | executed 全 false | outcome 全 pending | trace_id 0 | 末条 2026-12-06T22:46
+r129 装载证明：日志 "DecisionAuditWriteback subscribed"；因暂停无新决策，暂无实盘正证
+control_audit.jsonl：12,954 行（signal_deferred 4,802 / state 4,802 / waiting_authorization 3,306 / kill_switch_toggle 43）
+kill_switch_state.json：enabled=true，12-08 11:21:24 by dashboard（arm_class=operator, actor_receipt=not_required:enable）；history 50 条
+
+## 10. 工程质量 / 灾备
+scripts/complexity_baseline.json（12-07）：553 文件 / 264,597 LOC / func_soft_limit 150
+--report 当前：557 文件 / 266,251 LOC / ≥150 行函数 102
+Top 文件：core/okx_client.py 3793 | dashboard/engine.py 3186 | core/conditional_order_manager.py 3031
+  | orchestration/quant_agi_orchestrator/_guard_actions.py 2551 | execution/order_executor/_executor.py 2315
+  | dashboard/core_data_routes.py::register_routes 1042（单函数）
+编排器 11 mixin 共 14,721 行（r130）
+测试：488 unit 文件 + 6 integration、≈7,815 测试函数；最近全量 8,481 items / 22 桶 / ≈1,203s
+  → 8,477P / 4F / 0E / 0S；4 红全归因（c04 基线 +1,654 LOC、c16 分母 557 vs 553、c17 #498 ×2）
+备份：backups/ 45 份 / 4.2GB / 最新 12-08 10:56:53；未见异地/对象存储引用
+
+## 11. B1 回放 JSON（docs/ops/trend_scan_backtest_20261208_1019.json）
+窗口 30 天 / Top-24（109 候选）/ 4h 步长 / 24h 前瞻
+方向样本 2,606（strong 1,371 / weak 1,235）
+hit_rate 52.76% | strong 50.26% | weak 55.55%
+ADX ≥25 49.81% / ≥20 52.23% / ≥15 52.92%
+state_counts: down 981 / down_weak 679 / range 1594 / up_weak 556 / up 390
+decile spread +2.1603% | flips 1.10/日 | verdict hit_rate false
+
+## 12. 复现命令（只读）
+.\.venv\Scripts\python.exe -X utf8 - <<'PY'
+import sqlite3, json, pathlib
+db = sqlite3.connect('file:data/trading.db?mode=ro', uri=True)
+print(db.execute("SELECT event_type,COUNT(*) FROM order_attempts GROUP BY 1 ORDER BY 2 DESC").fetchall())
+print(db.execute("SELECT COUNT(*),SUM(pnl_usdt) FROM trades").fetchall())
+db2 = sqlite3.connect('file:data/orders.db?mode=ro', uri=True)
+print(db2.execute("SELECT COUNT(*) FROM orders WHERE status='filled' AND CAST(filled_quantity AS REAL)=0").fetchone())
+PY
+# 告警回执分布
+python - <<'PY'
+import json,collections,pathlib
+c=collections.Counter()
+for l in pathlib.Path('data/alert_delivery.jsonl').open(encoding='utf-8'):
+    try: c[json.loads(l)['result']]+=1
+    except: pass
+print(c)
+PY

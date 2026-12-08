@@ -1,0 +1,21 @@
+[calibers]
+       risk_status.current_equity               = 21.9721
+       risk_status.engine_equity                = 21.1864
+       risk_status.peak_equity                  = 759.3470
+       risk_status.effective_peak               = 21.3298
+       risk_status.engine_peak_equity           = 461.2169
+       risk_status.initial_capital              = 21.5341
+    equity_monitor.peak_equity                  = 22.0581
+    equity_monitor.last_known_equity            = 21.9721
+               agi.equity                       = 21.9721
+               agi.equity_status.peak_equity    = 22.0581
+   account_history.max                          = 909.4970
+   account_history.latest                       = 21.9721
+
+[account_history] n=50000 max=909.50@2026-12-06 22:37:14.960459 latest=21.97@2026-12-08 14:57:38.083982 formats=['space']
+
+[pause] is_paused=True owner=engine:other_reason reason='Max drawdown exceeded' pause_time=None resume=rejected:pause_not_operator_resumable
+
+[findings] n=2
+  [critical] stale_peak_blocks_resume: 陈旧峰值族 {'peak_equity': 759.35, 'engine_peak_equity': 461.22} 相对当前 21.97 超 5×，暂停 owner=engine:other_reason——每 boot 将按该分母重新触发回撤暂停，恢复须先走 peak_repair 签字流程（B4 设计 §5）
+  [ warning] pause_time_missing: is_paused=true 但 pause_time=null（owner=engine:other_reason）——部分处置路径未落暂停时刻，暂停账本不完整

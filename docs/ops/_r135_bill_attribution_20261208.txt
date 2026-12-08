@@ -1,0 +1,103 @@
+[32m2026-12-08 16:49:38.029[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-08 16:49:38.029[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-08 16:49:38.029[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPI密钥池已初始化: 7个密钥[0m
+[32m2026-12-08 16:49:38.029[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+[32m2026-12-08 16:49:39.755[0m | [33m[1mWARNING [0m | [36mcore.okx_client[0m:[36m_make_request[0m:[36m1271[0m - [33m[1mHTTP 429 rate limited on /api/v5/account/bills?begin=1796201967000&end=1796460526000&limit=100&after=4154153299069349895 (sync)[0m
+[32m2026-12-08 16:49:39.755[0m | [33m[1mWARNING [0m | [36mcore.okx_client[0m:[36m_handle_rate_limit[0m:[36m727[0m - [33m[1m触发限流，切换API密钥: b0034061... -> c55396d2... (退避10s)[0m
+[32m2026-12-08 16:49:39.755[0m | [34m[1mDEBUG   [0m | [36mcore.okx_client[0m:[36m_handle_429_rate_limit[0m:[36m688[0m - [34m[1mP5-1: 429 rate limited, backoff=10s, count=1[0m
+[32m2026-12-08 16:50:00.773[0m | [33m[1mWARNING [0m | [36mcore.okx_client[0m:[36m_make_request[0m:[36m1271[0m - [33m[1mHTTP 429 rate limited on /api/v5/account/bills?begin=1796201967000&end=1796460526000&limit=100&after=4153645217356689911 (sync)[0m
+[32m2026-12-08 16:50:00.773[0m | [33m[1mWARNING [0m | [36mcore.okx_client[0m:[36m_handle_rate_limit[0m:[36m727[0m - [33m[1m触发限流，切换API密钥: c55396d2... -> 54da0c1b... (退避40s)[0m
+[32m2026-12-08 16:50:00.773[0m | [34m[1mDEBUG   [0m | [36mcore.okx_client[0m:[36m_handle_429_rate_limit[0m:[36m688[0m - [34m[1mP5-1: 429 rate limited, backoff=10s, count=2[0m
+[32m2026-12-08 16:51:05.229[0m | [33m[1mWARNING [0m | [36mcore.okx_client[0m:[36m_make_request[0m:[36m1271[0m - [33m[1mHTTP 429 rate limited on /api/v5/account/bills?begin=1796201967000&end=1796460526000&limit=100&after=4153645217356689851 (sync)[0m
+[32m2026-12-08 16:51:05.229[0m | [33m[1mWARNING [0m | [36mcore.okx_client[0m:[36m_handle_rate_limit[0m:[36m727[0m - [33m[1m触发限流，切换API密钥: 54da0c1b... -> 4ff3848f... (退避60s)[0m
+[32m2026-12-08 16:51:05.229[0m | [34m[1mDEBUG   [0m | [36mcore.okx_client[0m:[36m_handle_429_rate_limit[0m:[36m688[0m - [34m[1mP5-1: 429 rate limited, backoff=10s, count=1[0m
+[32m2026-12-08 16:52:06.311[0m | [33m[1mWARNING [0m | [36mcore.okx_client[0m:[36m_make_request[0m:[36m1271[0m - [33m[1mHTTP 429 rate limited on /api/v5/account/bills?begin=1796201967000&end=1796460526000&limit=100&after=4153645217356689836 (sync)[0m
+[32m2026-12-08 16:52:06.311[0m | [33m[1mWARNING [0m | [36mcore.okx_client[0m:[36m_handle_rate_limit[0m:[36m727[0m - [33m[1m触发限流，切换API密钥: 4ff3848f... -> a18d5a85... (退避60s)[0m
+[32m2026-12-08 16:52:06.311[0m | [34m[1mDEBUG   [0m | [36mcore.okx_client[0m:[36m_handle_429_rate_limit[0m:[36m688[0m - [34m[1mP5-1: 429 rate limited, backoff=10s, count=1[0m
+window: 2026-12-02 16:59:27 .. 2026-12-05 16:48:46
+gap to explain: -218.98 (equity 872.71 -> 653.73)
+account bills(/account/bills, begin/end): total=618 in_window=618
+
+[account bills by type]  (net = pnl + fee)
+  type=1: n=35 pnl=+0.00 fee=+0.00 net=+0.00
+  type=10: n=1 pnl=+0.00 fee=+0.00 net=+0.00
+  type=2: n=397 pnl=+164.06 fee=-39.97 net=+124.09
+  type=250: n=45 pnl=+0.00 fee=+0.00 net=+0.00
+  type=251: n=2 pnl=+0.00 fee=+0.00 net=+0.00
+  type=5: n=133 pnl=-178.01 fee=-1.30 net=-179.31
+  type=6: n=2 pnl=+0.00 fee=+0.00 net=+0.00
+  type=8: n=3 pnl=-0.05 fee=+0.00 net=-0.05
+
+[account bills by symbol] (top by |net|)
+  BTC-USDT-SWAP: n=41 pnl=-34.33 fee=-9.91 net=-44.24
+  ETH-USDT-SWAP: n=279 pnl=+45.12 fee=-26.59 net=+18.53
+  ZEC-USDT-SWAP: n=13 pnl=-17.98 fee=-0.28 net=-18.26
+  NVDA-USDT-SWAP: n=7 pnl=+18.61 fee=-1.45 net=+17.17
+  MSTR-USDT-SWAP: n=1 pnl=-15.67 fee=-0.06 net=-15.73
+  UP-USDT-SWAP: n=9 pnl=+10.44 fee=-0.35 net=+10.09
+  SOL-USDT-SWAP: n=2 pnl=+5.53 fee=-0.02 net=+5.50
+  XRP-USDT-SWAP: n=25 pnl=+5.25 fee=-0.09 net=+5.16
+  SPCX-USDT-SWAP: n=4 pnl=-3.92 fee=-0.15 net=-4.07
+  KORU-USDT-SWAP: n=1 pnl=-1.67 fee=-0.01 net=-1.68
+  MEME-USDT-SWAP: n=1 pnl=+1.63 fee=-0.00 net=+1.62
+  ZRO-USDT-SWAP: n=1 pnl=-1.60 fee=-0.00 net=-1.61
+  SOXL-USDT-SWAP: n=1 pnl=+1.49 fee=-0.02 net=+1.47
+  PARTI-USDT-SWAP: n=1 pnl=-1.21 fee=-0.00 net=-1.21
+  GRASS-USDT-SWAP: n=1 pnl=-1.14 fee=-0.00 net=-1.14
+
+[transfer bills] (type=1/6, 金额在 sz, subType 1=转入/2=转出)
+  2026-12-05 13:04:27.443000 type=1 subType=286 sz=--47.79173066 ccy=USDT bal=0 billId=4158892915504689154
+  2026-12-05 13:04:27.443000 type=1 subType=284 sz=-47.79173066 ccy=USDT bal=550.9806453984781062 billId=4158892915504689153
+  2026-12-05 11:59:06.134000 type=1 subType=284 sz=-50 ccy=USDT bal=50 billId=4158761338208497666
+  2026-12-05 11:59:06.134000 type=1 subType=286 sz=--50 ccy=USDT bal=503.1889147384781062 billId=4158761338208497665
+  2026-12-05 11:06:35.586000 type=1 subType=286 sz=--100.28386686 ccy=USDT bal=0 billId=4158655623359868930
+  2026-12-05 11:06:35.586000 type=1 subType=284 sz=-100.28386686 ccy=USDT bal=553.1889147384781062 billId=4158655623359868929
+  2026-12-05 10:57:08.597000 type=1 subType=284 sz=-220 ccy=USDT bal=220 billId=4158636598366023684
+  2026-12-05 10:57:08.597000 type=1 subType=286 sz=--220 ccy=USDT bal=452.9050478784781062 billId=4158636598366023683
+  2026-12-05 10:56:09.409000 type=1 subType=286 sz=--220.63561204 ccy=USDT bal=0 billId=4158634612346302466
+  2026-12-05 10:56:09.409000 type=1 subType=284 sz=-220.63561204 ccy=USDT bal=672.9050478784781062 billId=4158634612346302465
+  2026-12-05 10:24:01.924000 type=1 subType=284 sz=-200 ccy=USDT bal=200 billId=4158569936681938946
+  2026-12-05 10:24:01.924000 type=1 subType=286 sz=--200 ccy=USDT bal=452.2694358384781062 billId=4158569936681938945
+  2026-12-05 10:22:48.780000 type=1 subType=286 sz=--200.00061724 ccy=USDT bal=0 billId=4158567482376564740
+  2026-12-05 10:22:48.780000 type=1 subType=284 sz=-200.00061724 ccy=USDT bal=652.2694358384781062 billId=4158567482376564739
+  2026-12-05 10:21:33.374000 type=1 subType=287 sz=-24.86 ccy=USDT bal=452.2688185984781062 billId=4158564952171065346
+  2026-12-05 10:21:33.374000 type=1 subType=285 sz=--24.86 ccy=USDT bal=200.00061724 billId=4158564952171065345
+  2026-12-05 10:18:47.247000 type=6 subType=160 sz=-0.0033907816697097 ccy=USDT bal=96.2596708183302903 billId=4158559377873940483
+  2026-12-05 10:17:17.624000 type=1 subType=284 sz=-100 ccy=USDT bal=100 billId=4158556370625081346
+  2026-12-05 10:17:17.624000 type=1 subType=286 sz=--100 ccy=USDT bal=427.4088185984781062 billId=4158556370625081345
+  2026-12-05 10:15:30.048000 type=1 subType=284 sz=-200 ccy=USDT bal=200 billId=4158552760973504514
+  2026-12-05 10:15:30.048000 type=1 subType=286 sz=--200 ccy=USDT bal=527.4088185984781062 billId=4158552760973504513
+  2026-12-04 11:59:38.959000 type=1 subType=286 sz=--50 ccy=USDT bal=0 billId=4155863336707928066
+  2026-12-04 11:59:38.959000 type=1 subType=284 sz=-50 ccy=USDT bal=727.1236613171211246 billId=4155863336707928065
+  2026-12-04 11:57:17.407000 type=1 subType=284 sz=-50 ccy=USDT bal=50 billId=4155858587010969602
+  2026-12-04 11:57:17.407000 type=1 subType=286 sz=--50 ccy=USDT bal=677.1236613171211246 billId=4155858587010969601
+  2026-12-04 09:05:09.442000 type=1 subType=11 sz=-8.44 ccy=USDT bal=727.7147557171211246 billId=4155512038011678721
+  2026-12-04 05:39:14.924000 type=1 subType=12 sz=--0.56 ccy=USDT bal=719.2747557171211246 billId=4155097489177554945
+  2026-12-04 04:39:06.547000 type=1 subType=12 sz=--1.13 ccy=USDT bal=719.8347557171211246 billId=4154976412136878083
+  2026-12-04 03:38:57.066000 type=1 subType=12 sz=--2.25 ccy=USDT bal=720.9647557171211246 billId=4154855298052108289
+  2026-12-04 02:38:44.553000 type=1 subType=12 sz=--4.5 ccy=USDT bal=723.2147557171211246 billId=4154734082230300675
+  2026-12-04 01:58:34.982000 type=6 subType=162 sz=-523.08168 ccy=USDT bal=4.3145635171211246 billId=4154653230444032001
+  2026-12-04 00:40:56.439000 type=1 subType=286 sz=--93.3080400243414507 ccy=USDT bal=0 billId=4154496915679719426
+  2026-12-04 00:40:56.439000 type=1 subType=284 sz=-93.3080400243414507 ccy=USDT bal=701.7663049571211246 billId=4154496915679719425
+  2026-12-04 00:40:55.696000 type=1 subType=286 sz=--0.45665645 ccy=USDT bal=0 billId=4154496890748776450
+  2026-12-04 00:40:55.696000 type=1 subType=284 sz=-0.45665645 ccy=USDT bal=608.4582649327796739 billId=4154496890748776449
+  2026-12-03 21:51:36.244000 type=1 subType=287 sz=-600 ccy=USDT bal=608.0016084827796739 billId=4154155996107485186
+  2026-12-03 21:51:36.244000 type=1 subType=285 sz=--600 ccy=USDT bal=96.62007689095115 billId=4154155996107485185
+  transfer_net = -523.09
+
+[asset bills] total=74 in_window=8
+  2026-12-04 21:45:28 type=328 subType=None ccy=OKSOL amount=+0.00 bal=0.00015342 billId=105865829053
+  2026-12-04 09:05:09 type=131 subType=None ccy=USDT amount=+0.00 bal=0 billId=105857473255
+  2026-12-04 05:39:15 type=130 subType=None ccy=USDT amount=+0.00 bal=8.44 billId=105855736180
+  2026-12-04 04:39:07 type=130 subType=None ccy=USDT amount=+0.00 bal=7.88 billId=105855182251
+  2026-12-04 03:38:57 type=130 subType=None ccy=USDT amount=+0.00 bal=6.75 billId=105854618945
+  2026-12-04 02:38:45 type=130 subType=None ccy=USDT amount=+0.00 bal=4.5 billId=105854050703
+  2026-12-03 19:00:05 type=328 subType=None ccy=OKSOL amount=+0.00 bal=0.0001534 billId=105848535977
+  2026-12-02 17:45:45 type=328 subType=None ccy=OKSOL amount=+0.00 bal=0.00015338 billId=105832824598
+
+[attribution]
+  trading+fees net = -55.27   (计入 explained)
+  transfer_net     = -523.09   (仅报告：内部零和转换，不计入)
+  asset bills net  = +0.00   (计入 explained)
+  gap              = -218.98
+  residual         = -163.71

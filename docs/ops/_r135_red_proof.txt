@@ -1,0 +1,29 @@
+# r135 red proof — 实现缺失时 9 tests failed (regenerated 2026-12-08 16:38:39)
+# target files temporarily renamed *.redproof
+
+<frozen importlib._bootstrap_external>:991: in exec_module
+    ???
+<frozen importlib._bootstrap_external>:1128: in get_code
+    ???
+<frozen importlib._bootstrap_external>:1186: in get_data
+    ???
+E   FileNotFoundError: [Errno 2] No such file or directory: 'E:\\�½��ļ���\\okx_quant_trading\\scripts\\ops\\_r135_bill_attribution.py'
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r135_equity_caliber_audit.py::test_current_equity_divergence_is_critical
+FAILED tests/unit/test_r135_equity_caliber_audit.py::test_consistent_snapshot_has_no_critical
+FAILED tests/unit/test_r135_equity_caliber_audit.py::test_stale_peak_stack_blocks_resume_when_paused
+FAILED tests/unit/test_r135_equity_caliber_audit.py::test_pause_time_missing_is_warning
+FAILED tests/unit/test_r135_equity_caliber_audit.py::test_mixed_account_history_timestamp_formats_flagged
+FAILED tests/unit/test_r135_equity_caliber_audit.py::test_report_lists_all_calibers
+FAILED tests/unit/test_r135_bill_attribution.py::test_summarize_aggregates_by_type_and_symbol
+FAILED tests/unit/test_r135_bill_attribution.py::test_attribution_residual_math
+FAILED tests/unit/test_r135_bill_attribution.py::test_empty_window_is_zero_safe
+============================== 9 failed in 1.33s ==============================
+
+# --- 补充红证（transfer_net 口径，2026-12-08 16:47）---
+# tests/unit/test_r135_bill_attribution.py::test_transfer_bills_signed_net_and_included_in_attribution
+# 实现前: 1 failed (KeyError: 'transfer_net'), 3 passed —— 见本批台账/提交说明
+# 语义修订红线（transfer 不入 explained，2026-12-08 16:53）:
+#   test_transfer_bills_signed_net_reported_but_excluded_from_explained
+#   修订测试先红: 1 failed (assert 50.0 == 0.0), 3 passed
+#   ——原因: 权益探针证实 type=1/6 为内部零和转换, 不计入归因

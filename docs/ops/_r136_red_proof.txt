@@ -1,0 +1,39 @@
+r136（E5）红证记录（2026-12-08，签字 peak_repair 流程）
+
+测试文件先行：tests/unit/test_r136_peak_repair.py（10 项）
+被测对象：risk/peak_repair.py（新）＋ risk/global_risk.py boot 消费钩子（改）
+
+[1] 模块未实现（红证）
+$ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/unit/test_r136_peak_repair.py -q
+  File "tests\unit\test_r136_peak_repair.py", line 21, in <module>
+    from risk import peak_repair as pr
+E   ImportError: cannot import name 'peak_repair' from 'risk'
+ERROR tests/unit/test_r136_peak_repair.py
+1 error in 1.07s（collection）
+
+[2] 模块已实现、boot 钩子未接线（红证）
+$ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/unit/test_r136_peak_repair.py -q
+E   AttributeError: <module 'risk.global_risk'> has no attribute 'apply_signed_repair'
+FAILED tests/unit/test_r136_peak_repair.py::test_initialize_equity_consumes_signed_repair
+FAILED tests/unit/test_r136_peak_repair.py::test_initialize_equity_without_signed_file_keeps_existing_behavior
+2 failed, 8 passed in 1.53s
+
+[3] 接线后（全绿）
+$ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/unit/test_r136_peak_repair.py -q
+10 passed in 1.44s
+
+[4] 真实提案文件端到端演练（临时目录，未触碰 data/ 与交易面）
+proposal = docs/ops/peak_repair_proposal_20261208.json（sha256=605a9d5a9a4ea38d7158b919aeaf97bcf6739dbfe7ead34875e3b0fcf79c3629）
+case1 未签字（提案原件，无 signature 块）
+  -> apply_signed_repair = None；文件隔离为 peak_repair.json.rejected_20261208T174754；
+     archive/journal 均未产生（0 消费）
+case2 合法签字（签字块仅加 signed_by/signed_at，数字不动）
+  -> APPLIED id=pr-605a9d5a9a4e values={peak/effective/engine_peak=21.9721×3}；
+     源文件消失；archive=peak_repair_pr-605a9d5a9a4e.json（含 applied{boot_pid,at,repair_id}）；
+     journal 1 行（repair_id/sha/values/superseded/note/evidence/archived_to）
+case3 签字后篡改（engine_peak_equity 21.9721→244.52）
+  -> apply_signed_repair = None；hash_mismatch 隔离留证（0 消费）
+
+[5] 提案幂等
+同一 risk_status/equity_monitor/equity_curve 输入两次生成（created_at 不同）：
+proposal_sha256 相同（True）；改 values ⇒ hash 变（test_hash_detects_value_change）。

@@ -31,6 +31,13 @@ from utils.pause_ownership import (  # noqa: E402
     operator_claim,
     pause_owner,
 )
+# r136（E5）：签字 peak_repair——历史峰值下移的唯一消费通道（提案/校验/归档见模块 docstring）。
+from risk.peak_repair import (
+    PEAK_REPAIR_ARCHIVE_DIR,
+    PEAK_REPAIR_JOURNAL_PATH,
+    PEAK_REPAIR_PATH,
+    apply_signed_repair,
+)
 
 # #230 处置回执的封闭词汇表：只有 `submitted:` 算真动作（与 #180 缓解预算、#142 拒单归因
 # 同一把尺子），`skipped/rejected/failed` 都必须逐条留痕，不许再发明「成功」的同义词（③ 口径）。
@@ -156,6 +163,9 @@ class GlobalRiskControl:
         self._engine_peak_equity = 0.0
         # r117d（#503）：本 tick 实际采用的引擎权益与 foreign 来源（诊断/导出用）。
         self._engine_equity = 0.0
+        # r136（E5）：签字 peak_repair 消费回执（repair_id/应用信息；boot 时 _initialize_equity 填充）。
+        self._peak_repair_id = None
+        self._peak_repair_info = None
         self._foreign_upl_source = "position_loop"
         self._equity_monitor = None
 
@@ -413,8 +423,42 @@ class GlobalRiskControl:
                 self._engine_peak_equity = _v
         except Exception:
             pass
+        # r136（E5）：签字 peak_repair 消费（无文件/未签字 ⇒ 零变化；修复只下移分母，
+        # 不解除暂停——解除仍是运营者动作 #354/#500）。
+        self._consume_peak_repair()
         logger.info(f"Initial equity: {self._initial_equity:.2f}, Peak equity: {self._peak_equity:.2f}, Effective: {self._effective_peak:.2f}")
         return True
+
+    def _consume_peak_repair(self):
+        """r136（E5）：消费签字 peak_repair 文件（hash 校验→峰值族统一下移→归档＋repair_id）。
+
+        无文件 ⇒ None（零行为变化）；未签字/哈希不符由 apply_signed_repair 隔离留证并返回 None。
+        消费失败不阻断 boot（fail-safe：修复通道故障不能把启动拖死）。
+        """
+        try:
+            applied = apply_signed_repair(
+                path=PEAK_REPAIR_PATH,
+                archive_dir=PEAK_REPAIR_ARCHIVE_DIR,
+                journal_path=PEAK_REPAIR_JOURNAL_PATH,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"r136 peak_repair consume failed: {e}")
+            return None
+        if not applied:
+            return None
+        values = applied["values"]
+        self._peak_equity = values["peak_equity"]
+        self._effective_peak = values["effective_peak"]
+        self._engine_peak_equity = values["engine_peak_equity"]
+        self._peak_repair_id = applied["repair_id"]
+        self._peak_repair_info = applied
+        logger.critical(
+            f"r136 PEAK REPAIR APPLIED id={applied['repair_id']} "
+            f"peak={self._peak_equity:.4f} effective={self._effective_peak:.4f} "
+            f"engine_peak={self._engine_peak_equity:.4f} "
+            f"superseded={applied.get('superseded')}"
+        )
+        return applied
 
     async def _monitor_loop(self):
         # 每个检查独立兜底：单个检查异常不能杀死整个风控监控循环（fail-safe）
@@ -800,6 +844,9 @@ class GlobalRiskControl:
                 "effective_peak": self._effective_peak,
                 # r117（#500）：引擎口径峰值（隔离开启时阶梯/最大回撤的实际分母）。
                 "engine_peak_equity": getattr(self, "_engine_peak_equity", 0.0),
+                # r136（E5）：签字 peak_repair 消费溯源（未消费=None；审计行在 peak_repair_journal.jsonl）。
+                "repair_id": getattr(self, "_peak_repair_id", None),
+                "peak_repair": getattr(self, "_peak_repair_info", None),
                 # r117d（#503）：本 tick 采用的引擎权益（跨源核对用）。
                 "engine_equity": getattr(self, "_engine_equity", 0.0),
                 "initial_capital": self.config.get("trading", {}).get("total_capital", 100),

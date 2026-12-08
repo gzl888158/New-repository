@@ -1,0 +1,37 @@
+{
+  "schema": "peak_repair_proposal.v1",
+  "created_at": "2026-12-08T17:47:26.512354",
+  "basis": "A_max_current_initial",
+  "values": {
+    "peak_equity": 21.9721,
+    "effective_peak": 21.9721,
+    "engine_peak_equity": 21.9721
+  },
+  "superseded": {
+    "peak_equity": 759.347,
+    "effective_peak": 21.3298,
+    "engine_peak_equity": 461.2169
+  },
+  "note": "2026-12-08 signed repair r136 (basis A=max(current,initial)): historical peaks (909.50/882.30/759.35/461.22) predate flow separation (11-22) and mix external principal/manual PnL; engine-attributed equity is above initial capital; flow-adjusted peak 244.52 kept display-only; evidence docs/ops/_r132_flow_peak_reconcile.md + _r135_b4_risk_treasury.md",
+  "evidence": "docs/ops/_r132_flow_peak_reconcile.md",
+  "inputs": {
+    "current_equity": 21.9721,
+    "initial_capital": 21.5341,
+    "equity_monitor_last_known": 21.9721,
+    "current_equity_sources": {
+      "risk_status": 21.9721,
+      "equity_monitor": 21.9721
+    }
+  },
+  "flow_adjusted": {
+    "peak": 244.5223,
+    "peak_ts": "2026-11-26T23:46:40.526978",
+    "peak_raw_equity": 178.6388,
+    "current_adjusted": -562.8778,
+    "net_flow": 584.8318,
+    "anchor": "2026-11-22T22:02:41.385332",
+    "flows_count": 20,
+    "flows_digest": "1a515d0ac46bb6105a3ddbc84fa676d7a09ea92f04a3f466ef1d8a7508b88b20"
+  },
+  "proposal_sha256": "605a9d5a9a4ea38d7158b919aeaf97bcf6739dbfe7ead34875e3b0fcf79c3629"
+}

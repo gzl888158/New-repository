@@ -18,6 +18,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -25,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 CURRENT_TOLERANCE = 0.005   # 当前权益多源分歧容忍 0.5%
 STALE_PEAK_RATIO = 5.0      # 峰值 > 当前权益 ×5 视为陈旧峰值族（死螺旋判据）
+LEDGER_STALE_S = 60.0       # r138（E1）：ledger 超过 60s 未更新 → stale warning
 
 
 def _f(v: Any, default: float = 0.0) -> float:
@@ -65,7 +67,8 @@ def collect_account_history_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 def build_report(risk_status: Dict[str, Any], equity_monitor: Dict[str, Any],
                  agi_state: Dict[str, Any],
-                 account_history: List[Dict[str, Any]]) -> Dict[str, Any]:
+                 account_history: List[Dict[str, Any]],
+                 ledger: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     perception = agi_state.get("perception") or {}
     eq_status = perception.get("equity_status") or {}
     hist = collect_account_history_stats(account_history)
@@ -85,6 +88,19 @@ def build_report(risk_status: Dict[str, Any], equity_monitor: Dict[str, Any],
         {"source": "account_history", "field": "latest", "value": hist["latest"]},
     ]
 
+    ledger_view: Dict[str, Any] = {"present": bool(isinstance(ledger, dict) and ledger)}
+    if ledger_view["present"]:
+        ledger_view.update({
+            "account_equity": _f(ledger.get("account_equity")),
+            "engine_equity": _f(ledger.get("engine_equity")),
+            "ts": ledger.get("ts"),
+            "revision": ledger.get("revision"),
+        })
+        calibers.append({"source": "ledger", "field": "account_equity",
+                         "value": ledger_view["account_equity"]})
+        calibers.append({"source": "ledger", "field": "engine_equity",
+                         "value": ledger_view["engine_equity"]})
+
     # engine_equity 按设计即与账户口径不同（外部资金流排除后的引擎基准），
     # 只作为 caliber 陈列，不参与「当前权益一致性」判定。
     currents = {
@@ -93,6 +109,8 @@ def build_report(risk_status: Dict[str, Any], equity_monitor: Dict[str, Any],
         "agi.equity": _f(perception.get("equity")),
         "account_history.latest": hist["latest"],
     }
+    if ledger_view["present"]:
+        currents["ledger.account_equity"] = ledger_view["account_equity"]
     currents = {k: v for k, v in currents.items() if v > 0}
 
     return {
@@ -100,6 +118,7 @@ def build_report(risk_status: Dict[str, Any], equity_monitor: Dict[str, Any],
         "calibers": calibers,
         "currents": currents,
         "account_history": hist,
+        "ledger": ledger_view,
         "pause": {
             "is_paused": bool(risk_status.get("is_paused")),
             "pause_reason": risk_status.get("pause_reason"),
@@ -156,6 +175,39 @@ def audit_findings(report: Dict[str, Any]) -> List[Dict[str, Any]]:
             "detail": f"account_history 时间戳混用格式 {hist['ts_formats']}（{hist['n']} 行）——"
                       f"时间窗查询/排序须先归一",
         })
+
+    # r138（E1）：单一 Equity Ledger 漂移监控——双写期读方全部 observe-only，
+    # 本组 findings 是「旧源 vs ledger」一致性的唯一告警出口。
+    ledger = report.get("ledger") or {}
+    risk_current = _f((report.get("currents") or {}).get("risk_status.current_equity"))
+    if ledger.get("present"):
+        led_eq = _f(ledger.get("account_equity"))
+        if risk_current > 0 and led_eq > 0:
+            drift = abs(led_eq - risk_current) / risk_current
+            if drift > CURRENT_TOLERANCE:
+                findings.append({
+                    "code": "equity_ledger_drift", "severity": "critical",
+                    "detail": f"ledger 双写漂移 {drift:.2%} > {CURRENT_TOLERANCE:.1%}："
+                              f"ledger.account_equity={led_eq:.4f} vs "
+                              f"risk_status.current_equity={risk_current:.4f}（rev={ledger.get('revision')}）",
+                })
+        age = None
+        try:
+            age = (datetime.now() - datetime.fromisoformat(str(ledger.get("ts")))).total_seconds()
+        except (ValueError, TypeError):
+            age = None
+        if age is None or age > LEDGER_STALE_S:
+            findings.append({
+                "code": "equity_ledger_stale", "severity": "warning",
+                "detail": f"ledger 超龄（age={age if age is None else round(age, 1)}s > "
+                          f"{LEDGER_STALE_S:g}s，ts={ledger.get('ts')}）——写方 tick 中断或未装载",
+            })
+    elif risk_current > 0:
+        findings.append({
+            "code": "equity_ledger_missing", "severity": "warning",
+            "detail": "risk_status 有当前权益但 data/equity_ledger.json 缺失——"
+                      "E1 双写未装载（装载后每 5s tick 应产出一行）",
+        })
     return findings
 
 
@@ -163,6 +215,7 @@ def _collect_live() -> tuple:
     risk = _load_json(ROOT / "data" / "risk_status.json")
     monitor = _load_json(ROOT / "data" / "equity_monitor_state.json")
     agi = _load_json(ROOT / "data" / "agi_orchestrator_state.json")
+    ledger = _load_json(ROOT / "data" / "equity_ledger.json")
     rows: List[Dict[str, Any]] = []
     try:
         conn = sqlite3.connect(f"file:{ROOT / 'data' / 'trading.db'}?mode=ro", uri=True)
@@ -173,7 +226,7 @@ def _collect_live() -> tuple:
         conn.close()
     except sqlite3.Error as e:
         print(f"account_history read failed: {e}", file=sys.stderr)
-    return risk, monitor, agi, rows
+    return risk, monitor, agi, rows, ledger
 
 
 def _print_text(report: Dict[str, Any], findings: List[Dict[str, Any]]) -> None:
@@ -187,6 +240,12 @@ def _print_text(report: Dict[str, Any], findings: List[Dict[str, Any]]) -> None:
     print(f"\n[pause] is_paused={pause['is_paused']} owner={pause['pause_owner']} "
           f"reason={pause['pause_reason']!r} pause_time={pause['pause_time']} "
           f"resume={pause['resume_receipt_if_requested']}")
+    led = report.get("ledger") or {}
+    if led.get("present"):
+        print(f"\n[ledger] account={led.get('account_equity'):.4f} "
+              f"engine={led.get('engine_equity'):.4f} rev={led.get('revision')} ts={led.get('ts')}")
+    else:
+        print("\n[ledger] absent（E1 双写未装载或尚未 tick）")
     print(f"\n[findings] n={len(findings)}")
     for f in findings:
         print(f"  [{f['severity']:>8}] {f['code']}: {f['detail']}")
@@ -197,8 +256,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args(argv)
 
-    risk, monitor, agi, rows = _collect_live()
-    report = build_report(risk, monitor, agi, rows)
+    risk, monitor, agi, rows, ledger = _collect_live()
+    report = build_report(risk, monitor, agi, rows, ledger=ledger)
     findings = audit_findings(report)
     if args.json:
         print(json.dumps({"report": report, "findings": findings},

@@ -1,0 +1,54 @@
+r138（E1 单一 Equity Ledger）红证 —— 2026-12-08 18:4x
+================================================================
+
+被测：tests/unit/test_r138_equity_ledger.py（18 项，判据见文件头）
+
+red#1（模块缺失态，2026-12-08 18:43 前后）
+----------------------------------------------------------------
+$ .venv/Scripts/python.exe -m pytest tests/unit/test_r138_equity_ledger.py -q
+tests\unit\test_r138_equity_ledger.py:23: in <module>
+    from risk.equity_ledger import (
+E   ModuleNotFoundError: No module named 'risk.equity_ledger'
+!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+============================== 1 error in 0.90s ===============================
+
+green（实现后，2026-12-08 18:44）
+----------------------------------------------------------------
+$ .venv/Scripts/python.exe -m pytest tests/unit/test_r138_equity_ledger.py -q
+.................F                                                 [100%]
+FAILED test_audit_consistent_ledger_clean（测试自身构造错误：对未落盘 payload 断言 revision；
+       builder 为纯函数、revision 由 atomic_write_ledger 落盘时赋值——修正测试后复跑）
+
+$ .venv/Scripts/python.exe -m pytest tests/unit/test_r138_equity_ledger.py -q
+18 passed
+
+相邻定点（同一实现态）
+----------------------------------------------------------------
+$ .venv/Scripts/python.exe -m pytest tests/unit/test_r138_equity_ledger.py \
+    tests/unit/test_r135_equity_caliber_audit.py tests/unit/test_equity_monitor.py -q
+56 passed in 2.34s
+
+$ .venv/Scripts/python.exe -m pytest tests/unit/test_r137_pause_ownership_risk.py \
+    tests/unit/test_r80_explicit_resume_354.py tests/unit/test_capital_func.py \
+    tests/unit/test_capital_config.py tests/unit/test_342_equity_curve_provenance.py \
+    tests/unit/test_account_equity_basis.py -q
+44 passed in 4.57s
+
+$ .venv/Scripts/python.exe -m pytest tests/unit/test_r136_peak_repair.py \
+    tests/unit/test_r486_equity_verified.py tests/unit/test_r72_live_state_writer_isolation_301.py \
+    tests/unit/test_r72_pause_criterion_visibility_298.py \
+    tests/unit/test_r84_provenance_across_restart_372.py \
+    tests/unit/test_weekly_loss_circuit_breaker.py -q
+69 passed in 14.79s
+
+关键行为断言（18 项内）
+----------------------------------------------------------------
+- schema/字段/回撤口径：drawdowns.account=(peak−current)/peak、(95−88)/95 引擎口径、分母 0 不炸
+- 原子写：roundtrip 完整、无 .tmp 残留、revision 1→2 单调
+- 读者：缺失/损坏/超龄 120s>30s → None；max_age_s=None 审计可读
+- 双写：_export_risk_status 后 risk_status.json 原样保留 + equity_ledger.json 同 tick 落地
+  （account 90/peaks/engine 88/pid/source=risk_global）；ledger 写失败 fail-open 不影响 risk_status
+- observe-only：allocator.get_equity 决策口径不变（44）、观察方法不切换；EquityMonitor
+  get_equity_status 增 ledger_observation 且既有键不变
+- 审计：漂移 >0.5% → critical equity_ledger_drift；缺失 → warning；超龄 120s → warning；
+  一致快照 → 三码全不出现且 ledger.account_equity 并入 currents

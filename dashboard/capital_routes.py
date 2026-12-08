@@ -262,6 +262,21 @@ def register_routes(app):
             if total_blend > 0:
                 blended_allocations = {k: round(v/total_blend, 4) for k, v in blended_allocations.items()}
 
+            # r138（E1）：observe-only——单一 Equity Ledger 快照（不参与任何判定；
+            # 账本缺失/超龄则为 null）。
+            try:
+                from risk.equity_ledger import ledger_drift_pct, read_ledger
+                _led = read_ledger()
+            except Exception:
+                _led = None
+            ledger_view = ({
+                "account_equity": _led.get("account_equity"),
+                "engine_equity": _led.get("engine_equity"),
+                "ts": _led.get("ts"),
+                "revision": _led.get("revision"),
+                "drift_pct_vs_history": ledger_drift_pct(_led, current_equity),
+            } if _led else None)
+
             return jsonify({
                 "timestamp": datetime.now().isoformat(),
                 "current_equity": current_equity,
@@ -288,6 +303,7 @@ def register_routes(app):
                 },
                 "idle_capital_optimization": idle_optimization,
                 "strategy_performance_summary": strategy_perf,
+                "equity_ledger": ledger_view,
             })
         except Exception as e:
             logger.error(f"Error getting capital allocation: {e}")

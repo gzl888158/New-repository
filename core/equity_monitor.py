@@ -98,6 +98,23 @@ class EquityEvent:
 # 核心模块
 # ═══════════════════════════════════════════════════════════════
 
+def _ledger_observation(reference_equity: float) -> Dict[str, Any]:
+    """r138（E1）：observe-only——单一 Equity Ledger 对读（不参与任何判定）。
+
+    ledger 缺失/超龄（>30s）→ fresh=False；drift=|ledger−reference|/reference。
+    """
+    try:
+        from risk.equity_ledger import ledger_drift_pct, read_ledger
+        led = read_ledger()
+    except Exception:
+        led = None
+    if not led:
+        return {"fresh": False, "ledger_equity": None, "drift_pct": None}
+    return {"fresh": True, "ledger_equity": led.get("account_equity"),
+            "engine_equity": led.get("engine_equity"), "ts": led.get("ts"),
+            "drift_pct": ledger_drift_pct(led, reference_equity)}
+
+
 class EquityMonitor:
     """企业级资金变动自适应检测器。
 
@@ -1000,6 +1017,8 @@ class EquityMonitor:
             "consecutive_down": self._consecutive_down,
             "snapshot_count": len(self._history),
             "event_count": len(self._events),
+            # r138（E1）：observe-only Equity Ledger 对读（不参与任何判定）。
+            "ledger_observation": _ledger_observation(self._last_known_equity),
         }
 
     def get_recent_events(self, limit: int = 20) -> List[Dict[str, Any]]:

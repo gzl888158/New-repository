@@ -960,6 +960,32 @@ class GlobalRiskControl:
             os.makedirs(os.path.dirname(RISK_STATUS_PATH), exist_ok=True)
             with open(RISK_STATUS_PATH, "w", encoding="utf-8") as f:
                 json.dump(status, f, ensure_ascii=False, indent=2)
+
+            # r138（E1）：单一 Equity Ledger 双写（W1–W2 迁移期）。RiskManager 唯一写者；
+            # 全部读者 observe-only，决策路径未切换（W3 读切换另行签字）。失败不影响上方的
+            # risk_status.json（best-effort）。
+            try:
+                from risk.equity_ledger import atomic_write_ledger, build_ledger_payload
+                atomic_write_ledger(build_ledger_payload(
+                    account_equity=self._current_equity,
+                    engine_equity=getattr(self, "_engine_equity", 0.0),
+                    peaks={
+                        "account": self._peak_equity,
+                        "effective": self._effective_peak,
+                        "engine": getattr(self, "_engine_peak_equity", 0.0),
+                    },
+                    initial_capital=self.config.get("trading", {}).get("total_capital", 100),
+                    tiers={
+                        "tier1": self._tier1_threshold,
+                        "tier2": self._tier2_threshold,
+                        "tier3": self._tier3_threshold,
+                        "triggered": self._tier_triggered,
+                    },
+                    writer_pid=os.getpid(),
+                    repair_id=getattr(self, "_peak_repair_id", None),
+                ))
+            except Exception as le:
+                logger.debug(f"[r138] equity_ledger 双写失败（best-effort）: {le}")
         except Exception as e:
             logger.debug(f"Failed to export risk status: {e}")
 

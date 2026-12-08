@@ -146,6 +146,26 @@ class CapitalAdaptiveAllocator:
     def get_total_capital(self) -> float:
         return self.get_equity()
 
+    def get_equity_ledger_observation(self) -> Dict[str, Any]:
+        """r138（E1）：observe-only——Equity Ledger 对读（不参与任何决策）。
+
+        决策口径仍是 `get_equity()`（AccountManager → config 回退）；ledger 缺失或
+        超龄（>30s）时 fresh=False。读切换（W3）另行签字，本方法仅供看板/审计观察。
+        """
+        decision = self.get_equity()
+        try:
+            from risk.equity_ledger import ledger_drift_pct, read_ledger
+            led = read_ledger()
+        except Exception:
+            led = None
+        if not led:
+            return {"fresh": False, "decision_equity": decision,
+                    "ledger_equity": None, "drift_pct": None}
+        return {"fresh": True, "decision_equity": decision,
+                "ledger_equity": led.get("account_equity"),
+                "ts": led.get("ts"),
+                "drift_pct": ledger_drift_pct(led, decision)}
+
     # ─────────────────────────────────────────────────────────────
     # 专一模式判定
     # ─────────────────────────────────────────────────────────────

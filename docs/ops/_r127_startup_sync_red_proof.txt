@@ -1,0 +1,42 @@
+# r127 红证（修复前，HEAD 956991c 工作树；round id 原拟 r126，因并行会话同日已占用，本回合改 r127，
+# 故捕获输出中的测试文件名仍是当时的 test_r126_startup_sync_filled_qty.py，内容逐字未改） 2026-12-08 09:12:32
+# 命令: .venv\Scripts\python.exe -m pytest tests/unit/test_r126_startup_sync_filled_qty.py -q
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 2 items
+tests\unit\test_r126_startup_sync_filled_qty.py FF                       [100%]
+================================== FAILURES ===================================
+_______ test_startup_sync_matched_open_order_converts_filled_contracts ________
+tests\unit\test_r126_startup_sync_filled_qty.py:94: in test_startup_sync_matched_open_order_converts_filled_contracts
+    result = await service.run()
+             ^^^^^^^^^^^^^^^^^^^
+execution\order_persistence.py:807: in run
+    filled_qty = self._contracts_to_coins(symbol, filled_contracts) if symbol else filled_contracts
+                 ^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'OrderStartupSynchronizer' object has no attribute '_contracts_to_coins'
+______ test_startup_sync_get_order_resolution_converts_filled_contracts _______
+tests\unit\test_r126_startup_sync_filled_qty.py:128: in test_startup_sync_get_order_resolution_converts_filled_contracts
+    assert result["ok"] is True and result["dirty"] == []
+E   assert (False is True)
+---------------------------- Captured stderr call -----------------------------
+2026-12-08 09:12:35.272 | WARNING  | execution.order_persistence:_resolve_missing_local:936 - [order_persistence] get_order(3112345678) failed: 'OrderStartupSynchronizer' object has no attribute '_contracts_to_coins'
+2026-12-08 09:12:35.272 | WARNING  | execution.order_persistence:close:642 - [order_persistence] trading gate CLOSED: dirty_orders (patrol)
+2026-12-08 09:12:35.272 | INFO     | execution.order_persistence:run:888 - [order_persistence] startup sync: local=1 exchange=0 aligned=0 inserted=0 dirty=1 ok=False
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+    Base = declarative_base()
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r126_startup_sync_filled_qty.py::test_startup_sync_matched_open_order_converts_filled_contracts
+FAILED tests/unit/test_r126_startup_sync_filled_qty.py::test_startup_sync_get_order_resolution_converts_filled_contracts
+======================== 2 failed, 1 warning in 1.85s =========================
+
+# 结论: 2 failed —— ①run() 匹配分支 AttributeError（实盘 13:15-13:17 崩溃循环同款）；
+# ②_resolve_missing_local 同调用点被 except 吞掉 → dirty_orders 关闸（静默降级）。

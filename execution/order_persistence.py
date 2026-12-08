@@ -801,10 +801,10 @@ class OrderStartupSynchronizer:
                 if oid:
                     matched_exchange_ids.add(oid)
                 new_status = map_okx_state(od.get("state", ""))
-                # #212: 交易所 accFillSz/fillSz 是张数，转成币数
+                # #212: 交易所 accFillSz/fillSz 是张数，转成币数（r127: 与 L944 同用 helper，本类无该方法）
                 filled_contracts = _safe_float(od.get("accFillSz") or od.get("fillSz"))
                 symbol = od.get("instId") or lo.get("symbol") or ""
-                filled_qty = self._contracts_to_coins(symbol, filled_contracts) if symbol else filled_contracts
+                filled_qty = _contracts_to_coins_helper(self.okx_client, symbol, filled_contracts) if symbol else filled_contracts
                 # 直接以交易所为准对齐（状态机裁决；非法则记录 dirty）
                 try:
                     assert_transition(lo.get("status", "init"), new_status)
@@ -928,9 +928,9 @@ class OrderStartupSynchronizer:
             if not detail:
                 return None
             status = map_okx_state(detail.get("state", ""))
-            # #212: 交易所 accFillSz/fillSz 是张数，转成币数
+            # #212: 交易所 accFillSz/fillSz 是张数，转成币数（r127: 本类无 _contracts_to_coins，用模块级 helper）
             filled_contracts = _safe_float(detail.get("accFillSz") or detail.get("fillSz"))
-            filled_qty = self._contracts_to_coins(symbol, filled_contracts)
+            filled_qty = _contracts_to_coins_helper(self.okx_client, symbol, filled_contracts)
             return status, filled_qty
         except Exception as e:
             logger.warning(f"[order_persistence] get_order({eid}) failed: {e}")

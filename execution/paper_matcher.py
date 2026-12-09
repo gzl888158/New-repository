@@ -86,9 +86,15 @@ def join_intents(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if r.get("event") == "verdict" and r.get("intent_id")
     }
     joined = []
+    seen_signals = set()
     for r in rows:
         if r.get("event") != "intent":
             continue
+        sid = r.get("signal_id")
+        if sid and sid in seen_signals:  # 预注册：同一 signal_id 只取首条 intent
+            continue
+        if sid:
+            seen_signals.add(sid)
         item = dict(r)
         v = verdicts.get(r.get("intent_id")) or {}
         item["verdict"] = v.get("verdict", "pending")
@@ -98,7 +104,9 @@ def join_intents(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def is_would_trade(intent: Dict[str, Any]) -> bool:
-    """合格口径：passed（含无裁决的裸意图）或仅被暂停拦下。"""
+    """合格口径：passed（含无裁决的裸意图）或仅被暂停拦下；平仓意图 v1 不入撮合。"""
+    if intent.get("is_close"):
+        return False
     verdict = intent.get("verdict") or "passed"
     if verdict == "passed":
         return True
@@ -117,11 +125,14 @@ def atr_sl_pct(klines_15m: Sequence[Any], price: float,
     if len(candles) < period + 1 or price <= 0:
         return sl_cap
     trs = []
-    for prev, cur in zip(candles[-period - 1:-1], candles[-period:]):
-        _, o, h, l, c = cur
+    for prev, cur in zip(candles[:-1], candles[1:]):
+        _, _o, h, l, _c = cur
         tr = max(h - l, abs(h - prev[4]), abs(l - prev[4]))
         trs.append(tr)
-    atr = sum(trs) / len(trs)
+    # Wilder ATR：前 period 根 TR 均值为种子，其后递推 a=(a*(n-1)+tr)/n
+    atr = sum(trs[:period]) / period
+    for tr in trs[period:]:
+        atr = (atr * (period - 1) + tr) / period
     return min(atr_mult * atr / price, sl_cap)
 
 
@@ -164,16 +175,14 @@ class PaperMatcher:
                 continue
             if ts >= window_end:
                 break
+            # 预注册口径：限价成交价=委托价（跳空更优价也按委托价保守入账）
             if direction == "long":
                 if l <= limit_price:
-                    price = min(limit_price, o)
-                    return {"ts": ts, "price": price, "fee_rate": self._fee_maker,
+                    return {"ts": ts, "price": limit_price, "fee_rate": self._fee_maker,
                             "slip_cost": 0.0}
             else:
-                high = _h
-                if high >= limit_price:
-                    price = max(limit_price, o)
-                    return {"ts": ts, "price": price, "fee_rate": self._fee_maker,
+                if _h >= limit_price:
+                    return {"ts": ts, "price": limit_price, "fee_rate": self._fee_maker,
                             "slip_cost": 0.0}
         return None
 
@@ -244,7 +253,9 @@ class PaperMatcher:
             symbol = str(intent.get("symbol") or "")
             quantity = _num(intent.get("quantity"), 0.0)
             direction = intent.get("direction")
-            if quantity <= 0 or direction not in ("long", "short") or not symbol:
+            order_type = str(intent.get("order_type") or "limit").lower()
+            if quantity <= 0 or direction not in ("long", "short") or not symbol \
+                    or (order_type != "market" and _num(intent.get("price"), 0.0) <= 0):
                 invalid += 1
                 continue
             candles = klines.get(symbol) or []

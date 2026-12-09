@@ -17,9 +17,11 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import sqlite3
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -73,43 +75,94 @@ def _parse_ts_sec(text):
 
 
 def _coverage(intents, attempts_db: Path):
-    """order_placed 中能在 ±2s + symbol 找到影子意图的比例（只读）。"""
+    """暂停期覆盖率（预注册口径）：order_attempts 中 layer=risk_gate 且 reason=trading_paused*
+    的行，能按 trace 或 时间±2s+symbol+strategy 对上 intent 的比例（只读）。"""
     if not attempts_db.exists():
         return {"attempts": 0, "matched": 0, "ratio": None, "note": "attempts db missing"}
+    entries = []
+    for it in intents:
+        ts = _parse_ts_sec(it.get("ts"))
+        if ts is not None:
+            entries.append((ts, str(it.get("symbol") or ""),
+                            str(it.get("strategy") or ""), str(it.get("trace_id") or "")))
+    if not entries:
+        return {"attempts": 0, "matched": 0, "ratio": None, "note": "no intents"}
+    entries.sort(key=lambda x: x[0])
+    times = [e[0] for e in entries]
+    start_iso = datetime.fromtimestamp(times[0] - 300).isoformat(timespec="seconds")
     try:
         con = sqlite3.connect(f"file:{attempts_db}?mode=ro", uri=True)
         rows = con.execute(
             "SELECT ts, trace_id, symbol, strategy FROM order_attempts "
-            "WHERE event_type='order_placed' ORDER BY id DESC LIMIT 5000"
+            "WHERE event_type='signal_rejected' AND layer='risk_gate' "
+            "AND (reason LIKE 'trading_paused%' OR reason_code LIKE 'trading_paused%' "
+            "OR reason LIKE 'risk_gate_timeout_trading_paused%') "
+            "AND ts >= ? ORDER BY id DESC LIMIT 20000",
+            (start_iso,),
         ).fetchall()
         con.close()
     except sqlite3.Error as exc:
         return {"attempts": 0, "matched": 0, "ratio": None, "note": f"db error: {exc}"}
     if not rows:
-        return {"attempts": 0, "matched": 0, "ratio": None, "note": "no order_placed"}
-    idx = []
-    for it in intents:
-        ts = _parse_ts_sec(it.get("ts"))
-        if ts is not None:
-            idx.append((ts, str(it.get("symbol") or ""), str(it.get("trace_id") or "")))
+        return {"attempts": 0, "matched": 0, "ratio": None, "note": "no paused rejects"}
     matched = 0
-    for ts_text, trace_id, symbol, _strategy in rows:
+    for ts_text, trace_id, symbol, strategy in rows:
         ts = _parse_ts_sec(ts_text)
         if ts is None:
             continue
+        lo = bisect.bisect_left(times, ts - 2.0)
+        hi = bisect.bisect_right(times, ts + 2.0)
         hit = False
-        for its, isym, itrace in idx:
+        for i in range(lo, hi):
+            its, isym, istrat, itrace = entries[i]
             if isym != str(symbol or ""):
                 continue
             if trace_id and itrace and trace_id == itrace:
                 hit = True
                 break
+            if strategy and istrat and strategy != istrat:
+                continue
             if abs(its - ts) <= 2.0:
                 hit = True
                 break
         matched += 1 if hit else 0
     return {"attempts": len(rows), "matched": matched,
-            "ratio": round(matched / len(rows), 4), "note": "time±2s+symbol(+trace)"}
+            "ratio": round(matched / len(rows), 4), "note": "paused rejects vs intents"}
+
+
+def _fetch_klines(symbols, start_ms, end_ms):
+    """OKX 公共 1m K 线（只读、零鉴权）：history-candles 按 after 游标向前翻页。"""
+    import urllib.parse
+    import urllib.request
+
+    base = "https://www.okx.com/api/v5/market/history-candles"
+    out = {}
+    for symbol in symbols:
+        rows = []
+        cursor = end_ms
+        try:
+            for _ in range(40):  # ≤4000 根，覆盖 ~2.7 天/标的
+                qs = urllib.parse.urlencode(
+                    {"instId": symbol, "bar": "1m", "after": cursor, "limit": "100"})
+                with urllib.request.urlopen(f"{base}?{qs}", timeout=10) as resp:
+                    payload = json.load(resp)
+                data = payload.get("data") or []
+                if not data:
+                    break
+                batch = [[int(d[0]), float(d[1]), float(d[2]), float(d[3]), float(d[4])]
+                         for d in data]
+                rows.extend(batch)
+                oldest = batch[-1][0]
+                if oldest <= start_ms:
+                    break
+                cursor = oldest
+        except Exception as exc:  # 公共取数失败不中断整体报告
+            print(f"[fetch] {symbol} skipped: {exc}", file=sys.stderr)
+            continue
+        rows = [r for r in rows if start_ms <= r[0] <= end_ms]
+        rows.sort(key=lambda r: r[0])
+        out[symbol] = rows
+    return out
 
 
 def _drift(intents, mirror_path: Path):
@@ -172,11 +225,25 @@ def main(argv=None):
     ap.add_argument("--mirror", default="data/shadow_mirror.jsonl")
     ap.add_argument("--base-capital", type=float, default=DEFAULT_BASE_CAPITAL)
     ap.add_argument("--out", default="data/shadow_paper_report.json")
+    ap.add_argument("--fetch", action="store_true",
+                    help="联网抓取 OKX 公共 1m K 线（只读），并回写 --klines 缓存文件")
     args = ap.parse_args(argv)
 
     rows = _load_jsonl(Path(args.intents))
     intents = join_intents(rows)
     klines = _load_klines(Path(args.klines))
+    if args.fetch and intents:
+        start_ms = min(
+            (int(_parse_ts_sec(it.get("ts")) * 1000) for it in intents
+             if _parse_ts_sec(it.get("ts")) is not None), default=None)
+        if start_ms is not None:
+            fetched = _fetch_klines(
+                sorted({str(it.get("symbol") or "") for it in intents if it.get("symbol")}),
+                start_ms - 60_000, int(time.time() * 1000))
+            klines.update({k: v for k, v in fetched.items() if v})
+            kpath = Path(args.klines)
+            kpath.parent.mkdir(parents=True, exist_ok=True)
+            kpath.write_text(json.dumps(klines), encoding="utf-8")
     result = PaperMatcher().simulate(intents, klines, base_capital=args.base_capital)
     coverage = _coverage(intents, Path(args.attempts_db))
     drift = _drift(intents, Path(args.mirror))

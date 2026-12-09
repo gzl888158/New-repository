@@ -66,6 +66,12 @@ class TestJoinAndEligibility:
         assert joined[0]["verdict"] == "passed"
         assert joined[0]["symbol"] == "ARB-USDT-SWAP"
 
+    def test_join_dedupes_same_signal_id(self):
+        from execution.paper_matcher import join_intents
+        rows = [_intent(), _intent(intent_id="SI00000009"), _verdict()]
+        joined = join_intents(rows)
+        assert len(joined) == 1  # 同一 signal_id 只取首条 intent
+
     def test_eligibility_rules(self):
         from execution.paper_matcher import is_would_trade
         assert is_would_trade({"verdict": "passed", "verdict_reason": ""})
@@ -77,6 +83,7 @@ class TestJoinAndEligibility:
                                    "verdict_reason": "risk_gate_blocked:l1_margin"})
         assert not is_would_trade({"verdict": "exception", "verdict_reason": "risk_check_raised"})
         assert not is_would_trade({"verdict": "blocked", "verdict_reason": ""})
+        assert not is_would_trade({"verdict": "passed", "verdict_reason": "", "is_close": True})
 
 
 class TestEntryFill:
@@ -104,6 +111,17 @@ class TestEntryFill:
         res = _simulate(m, [_intent()], klines)
         assert res["filled"] == 0
         assert res["unfilled"] == 1
+
+    def test_gap_open_below_limit_still_fills_at_limit_price(self):
+        """预注册口径：限价成交价=委托价（即便开盘跳空到更优价，仍按保守委托价入账）。"""
+        m = _matcher()
+        klines = {"ARB-USDT-SWAP": [
+            _k(0, 100, 100.5, 99.5, 100),
+            _k(1, 99.5, 99.9, 99.0, 99.4),  # open 99.5 < 100
+            _k(2, 99.4, 99.5, 99.2, 99.3),
+        ]}
+        res = _simulate(m, [_intent()], klines)
+        assert res["trades"][0]["entry_price"] == 100.0
 
     def test_market_fill_with_adverse_slippage(self):
         m = _matcher()
@@ -213,6 +231,14 @@ class TestMetrics:
         assert res["filled"] == 0
         assert res["invalid"] == 1
 
+    def test_invalid_limit_without_price(self):
+        m = _matcher()
+        from execution.paper_matcher import join_intents
+        rows = [_intent(price=0), _verdict()]
+        res = _simulate(m, join_intents(rows), {"ARB-USDT-SWAP": [_k(1, 100, 101, 99, 100)]})
+        assert res["invalid"] == 1
+        assert res["filled"] == 0
+
     def test_not_eligible_skipped(self):
         m = _matcher()
         rows = [_intent(), _verdict(verdict="blocked", reason="risk_gate_blocked:l1_margin")]
@@ -221,6 +247,26 @@ class TestMetrics:
         res = _simulate(m, join_intents(rows), klines)
         assert res["skipped_not_eligible"] == 1
         assert res["filled"] == 0
+
+
+class TestAtrSl:
+    def test_wilder_atr_recursion(self):
+        from execution.paper_matcher import atr_sl_pct
+        candles = []
+        price = 100.0
+        for i in range(21):
+            tr = 1.0 if i < 15 else 2.0  # 前 14 个 TR=1（种子），随后 6 个 TR=2
+            o = price
+            c = price
+            candles.append((i * 900_000, o, c + tr / 2, c - tr / 2, c))
+        # 前 14 根 TR=1（种子 ATR=1），后 6 根 TR=2，Wilder 递推
+        # a6 = 1.3589393（手算），price=100、mult=2 → 2.7179%，cap=5% 不截断
+        sl = atr_sl_pct(candles, price, atr_mult=2.0, sl_cap=0.05)
+        assert sl == pytest.approx(0.027179, rel=1e-4)
+
+    def test_atr_fallback_when_insufficient(self):
+        from execution.paper_matcher import atr_sl_pct
+        assert atr_sl_pct([(0, 100, 101, 99, 100)], 100, sl_cap=0.02) == 0.02
 
 
 class TestSourceGate:

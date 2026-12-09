@@ -40,7 +40,8 @@ REASON_LAYER_HINT = {
 }
 
 
-def _load_json(path: str, default: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _load_json(path: str) -> Optional[Dict[str, Any]]:
+    """读取 JSON 对象；缺失/损坏返回 None（绝不把「没读到盘」伪造成空基线）。"""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -48,7 +49,7 @@ def _load_json(path: str, default: Optional[Dict[str, Any]] = None) -> Dict[str,
             return data
     except Exception:
         pass
-    return dict(default or {})
+    return None
 
 
 def _rejections_of(payload: Dict[str, Any]) -> Dict[str, Dict[str, int]]:
@@ -93,7 +94,7 @@ def read_jsonl_counts(path: str) -> Tuple[int, int, Dict[str, int]]:
 
 def snapshot(stats_path: str, out_path: str) -> int:
     payload = _load_json(stats_path)
-    if not payload:
+    if payload is None:
         print(f"[allocation-audit] stats 不可读: {stats_path}", file=sys.stderr)
         return 2
     rej = _rejections_of(payload)
@@ -114,14 +115,17 @@ def verify(jsonl_path: str, stats_path: str, baseline_path: str,
     total, allowed, jsonl_rejects = read_jsonl_counts(jsonl_path)
     if total == 0:
         print(f"[allocation-audit] JSONL 无记录（{jsonl_path}）——若无装载窗口请先检查", file=sys.stderr)
-    now = _rejections_of(_load_json(stats_path))
-    base = _rejections_of(_load_json(baseline_path))
-    if not now:
+    now_payload = _load_json(stats_path)
+    if now_payload is None:
         print(f"[allocation-audit] stats 不可读: {stats_path}", file=sys.stderr)
         return 2
-    if not base:
-        print(f"[allocation-audit] baseline 不可读: {baseline_path}", file=sys.stderr)
+    base_payload = _load_json(baseline_path)
+    if base_payload is None:
+        print(f"[allocation-audit] baseline 不可读（先跑 snapshot）: {baseline_path}",
+              file=sys.stderr)
         return 2
+    now = _rejections_of(now_payload)
+    base = _rejections_of(base_payload)
 
     delta_layer = (now["by_layer"].get("capital_allocation", 0)
                    - base["by_layer"].get("capital_allocation", 0))

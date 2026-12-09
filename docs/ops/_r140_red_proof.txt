@@ -39,6 +39,13 @@ tests/unit/test_r140_e3_allocation_resolver.py，三个将改源文件均未动
   邻居批（19 文件：signal_processor/risk_monitor/sizing 相关）：
   → 299 passed, 2 warnings in 8.61s
 
+【修复轮 r140a（回归#1 后自查发现，红证先行）】
+  缺口：审计脚本 `_rejections_of({})` 把「baseline 缺失」伪造成零基线（fail-safe 方向=
+  误报错配 rc=1，不会漏放，但不诚实）；CLI 冒烟 `verify --baseline /nonexistent` 复现。
+  修复：`_load_json` 缺失/损坏返回 None（不再返回 {}）；verify/snapshot 对 None 显式
+  rc=2 并提示先跑 snapshot。钉测试 `test_allocation_audit_missing_baseline_fails_honest`
+  （baseline 缺失、stats 缺失双分支 → rc=2）。修复后 56 passed（17 新 +39 邻居）。
+
 【红→绿对应】
   · decision 日志：evaluate_open 包装拆分（_evaluate_open_core 判定 + _record_allocation_decision 旁路），
     全部 return 分支落 schema=allocation_decision.v1 的 JSONL 行；fail-open。

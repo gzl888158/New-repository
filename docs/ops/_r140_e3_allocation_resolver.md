@@ -13,7 +13,7 @@
 | 3 | `services/signal_processor.py` | `evaluate_open` 调用透传 `trace_id`（与死信/拒单事件逐笔互证） |
 | 4 | `scripts/ops/allocation_decision_audit.py` | 只读互证审计：`snapshot`（装载前抓 funnel 基线）/`verify`（JSONL 拒绝计数 vs stats 增量，rc 0/1/2） |
 | 5 | `config.yaml` | 漂移修正：`focused_allocation` 注释对齐现值 `spot_grid`（行为零改动） |
-| 6 | `tests/unit/test_r140_e3_allocation_resolver.py` | 16 测试（含行为等价矩阵、AST 源门禁、config 漂移门禁、审计脚本互证） |
+| 6 | `tests/unit/test_r140_e3_allocation_resolver.py` | 17 测试（含行为等价矩阵、AST 源门禁、config 漂移门禁、审计脚本互证＋基线缺失 rc=2 钉测试） |
 
 ## §2 分层预算口径（显式声明）
 
@@ -54,7 +54,7 @@
 ## §4 红证
 
 `docs/ops/_r140_red_proof.txt`：实现前 15 failed / 1 passed（fail-open 防护测试按设计
-先绿）；实现后 16/16 绿。红态覆盖：decision 日志缺失（3 例）、resolver 缺失（6 例）、
+先绿）；实现后 16/16 绿；修复轮 r140a 补基线缺失 fail-honest 钉测试后 17/17 绿。红态覆盖：decision 日志缺失（3 例）、resolver 缺失（6 例）、
 AST 门禁（1 例）、config 漂移（1 例）、审计脚本缺失（2 例）、高价门登记缺失（1 例）。
 
 ## §5 边界与装载

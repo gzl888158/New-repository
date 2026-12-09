@@ -392,6 +392,20 @@ def test_allocation_audit_flags_mismatch(tmp_path):
     assert rc == 1
 
 
+def test_allocation_audit_missing_baseline_fails_honest(tmp_path):
+    """基线缺失必须 rc=2（不得把「没读到盘」伪造成零基线放行）。"""
+    audit = _load_audit()
+    jsonl = tmp_path / "d.jsonl"
+    _write_jsonl(jsonl, [{"schema": "allocation_decision.v1", "allowed": True,
+                          "reason": "allow"}])
+    stats = tmp_path / "stats.json"
+    _write_stats(stats, {"capital_allocation": 0}, {})
+    assert audit.verify(jsonl_path=str(jsonl), stats_path=str(stats),
+                        baseline_path=str(tmp_path / "missing.json")) == 2
+    assert audit.verify(jsonl_path=str(jsonl), stats_path=str(tmp_path / "nope.json"),
+                        baseline_path=str(tmp_path / "missing.json")) == 2
+
+
 def test_high_value_gate_registered_as_independent_layer():
     """高价 BTC 门独立登记：文档写明 10,197 计数口径，且明确不混入 nano/capital 层。"""
     doc = REPO / "docs/ops/_r140_e3_allocation_resolver.md"

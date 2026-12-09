@@ -167,3 +167,14 @@
 - 取证：`docs/ops/_r141_load_and_window.txt`（全量时间线与探针输出摘要）。
 - 边界：零下单/零撤单/零划转；未触碰交易所挂单（本无）；未代签 peak_repair；未改阈值/杠杆/config；外来 r118 WIP 不触碰不代提交。观察窗≥30min（心跳/restart_count/error 三指标）。
 - 待办：① peak_repair 签章（#524 解除自锁）待运营者决定；② B3 P1 单一出场仲裁器（r140 结转）；③ r139 日对账 SLA 连续 7 覆盖日观测。
+
+## 十八、r141 B3-P1 批次：单一出场仲裁器（优先级仲裁＋60s 冷却＋安全旁路＋exit_decision 日志；代码提交 8e7de3e＋32c7926，未装载）
+
+- 指令：B3 第一项（用户口径：「下一项 B3 P1（单一出场仲裁器，early exits 46.2%→≤25%）开工——先做出场路径勘察与红证设计」）。命名说明：与同日 12:06「r141 全栈装载」轮同名不同批——装载轮＝r132–r140 积压签字装载（fce9dcc 树，12:07 重启），本批代码在其后提交，未进入该次装载。
+- **① 勘察＋红证**：16 条出场面（handle_signal 10 调用方＋动态止损/阶梯 TP 直排 _order_queue＋execute_order 两路＋条件单成交＋孤仓强平 documented）；基线 30d 54/117=46.15%（保本 30／分批 13／移动 11）；dup60 全史 15 对（14 对 tp_tp1→tp_tp1 直排 13–53s、1 对交易所成交不可达）。红证 35F/0P（`docs/ops/_r141_red_proof.txt`）。
+- **② 实施**：`kernel/exit_arbiter.py` 五级优先级＋safety 永久旁路设锚（止损不被延迟）＋(symbol:pos_side) 60s 冷却（首到先得、拒绝不移动锚、缺 pos_side 用 symbol:* 全挡）＋exit_decision.v1 JSONL 全量留痕＋全程 fail-open＋`enabled:false` 回滚杠杆（代码缺省 False、config.yaml true 仅装载后生效）。四闸门 G1 handle_signal／G2 动态止损直排／G3 阶梯 TP 直排（拒绝时 SL-uplift 联动一并跳过）／G4 execute_order＋O1 条件单成交换锚（set_exit_arbiter 注入）；初版误放 core/ 触发 execution→core 反向依赖＋包级环，修复提交 32c7926 下沉 kernel/（execution fan_out 已含 kernel，零新增边），依赖/架构门禁双绿。
+- **③ 验收对照（r134 §4 P1）**：审计脚本 `scripts/ops/exit_arbiter_audit.py` 就绪（baseline 在 live DB 只读复算 0.4615 与 r134 逐位一致，verify rc 0/1/2 已冒烟）；dup60 谓词内置（当前 30d＝0、全史 14 对直排已覆盖）；日志四类行 schema 100%＋fail-open 语义单测。未装载故零运行期样本，data/exit_decisions.jsonl 全程不存在（零污染）。
+- **全量回归（clean stamp at 32c7926）**：run_id `20261209_125420_chunked`（22 桶 8,649 items，mutation guard CLEAN at 32c7926）＝8,645P/4F/0E/0S；4 红全已知——c04 复杂度冻结（[A] +3,447＝264,597→268,044，本批 numstat +278 精确）／c16 普查（r74）／c17 普查（r77）＋#498（r85）；对比 r140 closing 8,610P：+35 全为本批新测试、零新红。首轮 run 20261209_121434（stamp 8e7de3e）的 4 新红已归因：3 处＝core/ 错放的真实架构违规（32c7926 下沉 kernel/ 修复转绿）、1 处＝c08 learning settlement 全局 RNG 顺序 flake（HEAD 单跑通过、numstat 未触碰该模块、closing run 未复现）。证据：`docs/ops/_regression_20261209_125420_chunked_final.txt`。
+- 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
+- 装载注意：装载即启用四闸门＋O1 成交换锚；运行期用 `exit_arbiter_audit.py baseline`（装前）→观察窗→`verify` 判 rc；回滚＝config `exit_arbiter.enabled:false` 或 revert 8e7de3e＋32c7926。
+- 待办：B3 P2（TP ladder：TP trigger 占比 20.5%→≥35%）。

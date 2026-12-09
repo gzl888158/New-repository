@@ -437,6 +437,9 @@ strategies:
     trailing_stop_pct: 0.010  # 原 0.025：grid 震荡市 peak 仅 ~1.6%，2.5% trailing 在 -0.9% 位置完全无意义；缩到 1.0% 让 trailing 能保护 TP1 落袋后的剩余仓位
     breakeven_trigger_pct: 0.012  # 原 0.025：TP1 在 1.6% 就落袋了，breakeven 要等 2.5% 永远轮不到；缩到 1.2% 让 breakeven 在 TP1 之前就能触发
     breakeven_stop_pct: 0.003  # 原 0.005：保本从 +0.5% 收紧到 +0.3%
+    # r143（B3-P3）：关闭保本（不再把 SL 抬到成本+0.3%），触发线只负责武装移动层；
+    # 剩余仓位由 trailing_stop_pct 1.0%（0.8–1.0% 带内）保护。
+    breakeven_enabled: false
     min_signal_quality: 0.45
     extreme_volatility_pause_minutes: 5
     max_stop_loss_pct: 0.035
@@ -668,6 +671,9 @@ strategies:
     market_state_lookback: 20
     breakeven_trigger_pct: 0.012
     breakeven_stop_pct: 0.003
+    # r143（B3-P3）：trend 保本层退场（tp1_breakeven 占 30d 出场 18.8% 且 MFE 捕获≈0），
+    # 剩余仓位由移动层在原保本触发点（1.2%）接管。
+    breakeven_enabled: false
     max_stop_loss_pct: 0.03
     take_profit_enabled: true
     # r122：tp1 2%→1.5%、tp2 4%→3%、最终目标 6%→3%（对齐 MFE p90）
@@ -688,7 +694,9 @@ strategies:
     stop_loss_pct: 0.02
     # r122：6%→3%，与 tp2 对齐（MFE p90≈2.5%）
     take_profit_pct: 0.03
-    trailing_stop_pct: 0.04
+    # r143（B3-P3）：4% 宽追踪→1.0%（替换保本层后承担保护职责）；移动层 1.2% 浮盈后才接管
+    trailing_stop_pct: 0.01
+    trailing_min_profit_pct: 0.012
     min_confirmation_count: 2
     confidence_threshold: 0.35
     detector_confidence_weight: 0.4
@@ -1365,14 +1373,16 @@ exit_arbiter:
   decision_log: data/exit_decisions.jsonl
 profit_lock:
   enabled: true
-  # r122：0.5%→0.9% 保本、0.4%→0.7% 移动——MFE p50 仅 0.37%，0.5%/0.4% 的
-  # 提前退出网络把大量单在费用前就洗出（profit_lock_partial 18 笔“胜但亏”）。
-  breakeven_pct: 0.009
+  # r143（B3-P3）：保本 0.9%→0.4%（带 0.35–0.5%）、移动 0.7%→0.5% 且仅在 MFE≥1%（到达率
+  # 38%）后激活、冷却 60→120s——r134 §4：保本族占出场 25.6%、MFE 捕获 p50 仅 9.8%，
+  # 小峰值噪声被提前落袋网络洗出；r122 的 0.9%/0.7% 为历史口径。
+  breakeven_pct: 0.004
   breakeven_exit_pct: 0.0
   partial_pct: 0.012
   partial_ratio: 0.5
-  trailing_distance_pct: 0.007
-  cooldown_seconds: 60
+  trailing_distance_pct: 0.005
+  cooldown_seconds: 120
+  trailing_activation_mfe_pct: 0.01
   breakeven_retrace_partial_enabled: true
   breakeven_retrace_partial_ratio: 0.4
   # 盈利深化（让利润奔跑）：部分落袋后，价格继续沿有利方向推进时放宽追踪距离

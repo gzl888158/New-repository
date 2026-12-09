@@ -107,6 +107,14 @@ class ProfitLockEngine:
         self._trailing_distance_pct = _finite(_f(cfg.get("trailing_distance_pct"), 0.006), 0.006)
         self._cooldown_seconds = _finite(_f(cfg.get("cooldown_seconds"), 120.0), 120.0)
 
+        # ── r143（B3-P3）：移动层 MFE 激活门 ──
+        # 紧追踪全平仅在持仓期最大有利偏移（MFE = peak vs entry）≥ 该阈值后生效，
+        # 防止「小峰值噪声」被 trailing 提前落袋（r134 §4：MFE≥1%，到达率 38%）。
+        # 0 = 关闭门（旧行为）。
+        self._trailing_activation_mfe_pct = _finite(
+            _f(cfg.get("trailing_activation_mfe_pct"), 0.0), 0.0)
+        self._trailing_activation_mfe_pct = max(0.0, self._trailing_activation_mfe_pct)
+
         # ── 保本阶段快速回撤落袋（增强收益落袋：捕捉 0.1%~0.4% 的小利润，
         #    避免其在到达 partial 线前回吐为亏损）──
         # 进入 breakeven 阶段后，若价格从峰值回撤 >= trailing_distance_pct，
@@ -149,7 +157,8 @@ class ProfitLockEngine:
             f"({self._breakeven_retrace_partial_ratio:.0%}), "
             f"deepen={'on' if self._deepen_enabled else 'off'}"
             f"(thr={self._deepen_threshold_pct:.2%},max={self._deepen_max_factor:.1f}x), "
-            f"cooldown={self._cooldown_seconds:.0f}s"
+            f"cooldown={self._cooldown_seconds:.0f}s, "
+            f"trail_mfe_gate={self._trailing_activation_mfe_pct:.2%}"
         )
 
     # ==================== 主入口 ====================
@@ -285,15 +294,22 @@ class ProfitLockEngine:
                     eff=(be_pct, partial_pct, trail_dist),
                 )
 
-        # ── 阶段 3：紧追踪（含盈利深化放宽 + S4 紧者优先仲裁）──
+        # ── 阶段 3：紧追踪（含盈利深化放宽 + S4 紧者优先仲裁 + r143 MFE 激活门）──
         if phase == "trailing":
-            decision = self._decide_trailing(
-                symbol, direction, st, pnl_pct, peak, retrace_pct,
-                trail_dist, sl_trailing_active, sl_trailing_stop_price,
-                eff=(be_pct, partial_pct, trail_dist),
-            )
-            if decision is not None:
-                return decision
+            mfe_pct = self._mfe_pct(direction, entry_price, peak)
+            if mfe_pct >= self._trailing_activation_mfe_pct:
+                decision = self._decide_trailing(
+                    symbol, direction, st, pnl_pct, peak, retrace_pct,
+                    trail_dist, sl_trailing_active, sl_trailing_stop_price,
+                    eff=(be_pct, partial_pct, trail_dist),
+                )
+                if decision is not None:
+                    return decision
+            else:
+                logger.debug(
+                    f"[PROFIT_LOCK] trailing gated (MFE gate): {symbol} {direction} "
+                    f"mfe={mfe_pct:.2%} < {self._trailing_activation_mfe_pct:.2%}"
+                )
 
         return self._decision(
             symbol, direction, "none", 0.0, "",
@@ -485,6 +501,15 @@ class ProfitLockEngine:
         if direction == "long":
             return max(0.0, (peak - current_price) / peak)
         return max(0.0, (current_price - peak) / peak)
+
+    @staticmethod
+    def _mfe_pct(direction: str, entry_price: float, peak: float) -> float:
+        """持仓期最大有利偏移（MFE，非负）：以峰值相对入场价计。"""
+        if entry_price <= 0 or peak <= 0:
+            return 0.0
+        if direction == "long":
+            return max(0.0, (peak - entry_price) / entry_price)
+        return max(0.0, (entry_price - peak) / entry_price)
 
     def _decision(
         self,

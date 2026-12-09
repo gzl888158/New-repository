@@ -445,6 +445,15 @@ class EnhancedStopLoss:
         self._trailing_enabled = strategy_cfg.get("trailing_stop_enabled", True)
         self._trailing_pct = strategy_cfg.get("trailing_stop_pct", 0.015)
 
+        # ── r143（B3-P3）保本/移动分层（按策略族）──
+        # breakeven_enabled=false：关闭本族全部保本抬升（tp1/外部落袋/盈利触发），
+        # 剩余仓位由移动止损层保护（r134 §4：grid 关闭保本、仅移动 0.8–1.0%）。
+        # trailing_min_profit_pct：移动止损仅在浮盈 ≥ 该阈值后开始更新止损，
+        # 让移动层在原保本触发点接管，避免移动线落在成本下方造成噪声平仓。
+        self._breakeven_enabled = bool(strategy_cfg.get("breakeven_enabled", True))
+        self._trailing_min_profit_pct = max(
+            0.0, _finite(strategy_cfg.get("trailing_min_profit_pct", 0.0), 0.0))
+
         # ── 分级止盈配置 ──
         self._tp_enabled = strategy_cfg.get("take_profit_enabled", True)
         self._take_profit_pct = strategy_cfg.get("take_profit_pct", 0.03)
@@ -665,8 +674,8 @@ class EnhancedStopLoss:
         new_stop = current_stop
         stop_type = "initial"
 
-        # 1. TP1 触发后止损上移到保本（分级止盈联动）
-        if state["tp1_filled"] and not state["breakeven_activated"]:
+        # 1. TP1 触发后止损上移到保本（分级止盈联动；r143 起受 breakeven_enabled 控制）
+        if self._breakeven_enabled and state["tp1_filled"] and not state["breakeven_activated"]:
             if direction == "long":
                 breakeven_price = entry * (1 + self._breakeven_stop)
             else:
@@ -693,14 +702,14 @@ class EnhancedStopLoss:
         # 2.5 外部落袋联动：利润锁定 partial 落袋后，剩余仓位止损上移到保本
         # （外部落袋只兑现部分利润，剩余仓位若仍挂原始止损，行情反转会把落袋利润
         #   反噬为全额止损亏损。record_partial_close 时已同步联动，此处为兑底分支。）
-        if state.get("external_partial_done") and not state["breakeven_activated"]:
+        if self._breakeven_enabled and state.get("external_partial_done") and not state["breakeven_activated"]:
             new_stop, uplifted = self._uplift_to_breakeven(direction, entry, new_stop)
             if uplifted:
                 state["breakeven_activated"] = True
                 stop_type = "partial_breakeven"
 
-        # 3. 保本止损：盈利达到触发阈值后，止损移到入场价附近
-        if profit_pct >= self._breakeven_trigger and not state["breakeven_activated"]:
+        # 3. 保本止损：盈利达到触发阈值后，止损移到入场价附近（r143 起受 breakeven_enabled 控制）
+        if self._breakeven_enabled and profit_pct >= self._breakeven_trigger and not state["breakeven_activated"]:
             if direction == "long":
                 breakeven_price = entry * (1 + self._breakeven_stop)
             else:
@@ -715,8 +724,9 @@ class EnhancedStopLoss:
                 state["breakeven_activated"] = True
                 stop_type = "breakeven"
 
-        # 4. 移动止损：盈利后跟踪价格移动止损（ATR + regime 动态调整）
-        if self._trailing_enabled and profit_pct > 0:
+        # 4. 移动止损：盈利后跟踪价格移动止损（ATR + regime 动态调整；r143 增加盈利门槛）
+        if (self._trailing_enabled and profit_pct > 0
+                and profit_pct >= self._trailing_min_profit_pct):
             if atr > 0 and current_price > 0:
                 atr_ratio = atr / current_price
                 if atr_ratio > 0.02:
@@ -1045,7 +1055,9 @@ class EnhancedStopLoss:
             entry = _finite(state.get("entry_price"), 0.0)
             direction = _normalize_direction(state.get("direction"))
             current_stop = _finite(state.get("current_stop"), 0.0)
-            if entry > 0 and not state.get("breakeven_activated", False):
+            # r143：breakeven_enabled=false 的族（grid/trend 分层后）不做保本抬升，
+            # 剩余仓位由 update_stop 的移动止损层接管。
+            if self._breakeven_enabled and entry > 0 and not state.get("breakeven_activated", False):
                 breakeven_price, uplifted = self._uplift_to_breakeven(direction, entry, current_stop)
                 if uplifted:
                     state["current_stop"] = breakeven_price

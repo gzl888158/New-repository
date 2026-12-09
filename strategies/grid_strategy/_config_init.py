@@ -327,6 +327,7 @@ class ConfigInitMixin:
             "trailing_stop_pct": "_trailing_stop_pct",
             "breakeven_trigger_pct": "_breakeven_trigger_pct",
             "breakeven_stop_pct": "_breakeven_stop_pct",
+            "breakeven_enabled": "_breakeven_enabled",
             "tp1_pct": "_tp1_pct",
             "tp2_pct": "_tp2_pct",
             "max_hold_hours": "_max_hold_hours",

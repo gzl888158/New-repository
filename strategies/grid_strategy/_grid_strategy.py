@@ -314,6 +314,8 @@ class GridStrategy(
         self._trailing_stop_pct = config["strategies"]["grid"].get("trailing_stop_pct", 0.018)
         self._breakeven_trigger_pct = config["strategies"]["grid"].get("breakeven_trigger_pct", 0.012)
         self._breakeven_stop_pct = config["strategies"]["grid"].get("breakeven_stop_pct", 0.003)
+        # r143（B3-P3）：grid 族关闭保本、仅移动（触发线只负责武装 trailing，不抬 SL 到成本）
+        self._breakeven_enabled = config["strategies"]["grid"].get("breakeven_enabled", True)
 
         # 时间止盈 {symbol: entry_timestamp}
         self._position_entry_time: Dict[str, float] = {}

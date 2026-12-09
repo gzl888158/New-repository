@@ -482,8 +482,11 @@ class TrendPositionMixin:
         profit = (current_price - entry_price) / entry_price if direction == "long" else (entry_price - current_price) / entry_price
         breakeven_trigger = self.config.get("strategies", {}).get("trend", {}).get("breakeven_trigger_pct", 0.015)
         breakeven_stop = self.config.get("strategies", {}).get("trend", {}).get("breakeven_stop_pct", 0.003)
+        # r143（B3-P3）：trend 族保本层退场（breakeven_enabled=false），
+        # 剩余仓位交给 EnhancedStopLoss 移动层（trailing_stop_pct 1.0%）保护。
+        breakeven_enabled = self.config.get("strategies", {}).get("trend", {}).get("breakeven_enabled", True)
 
-        if profit >= breakeven_trigger:
+        if breakeven_enabled and profit >= breakeven_trigger:
             if direction == "long":
                 breakeven_sl = entry_price * (1 + breakeven_stop)
                 if breakeven_sl > adjusted_sl:

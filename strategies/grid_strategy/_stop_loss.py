@@ -33,24 +33,26 @@ class StopLossMixin:
         entry_price = sl_order.get("entry_price")
         trailing_state = self._trailing_state.get(symbol, {})
 
-        # === 1. 保本止损（配置驱动） ===
+        # === 1. 保本止损（配置驱动；r143 可按族关闭 → 仅武装移动层） ===
         if entry_price and entry_price > 0:
             if direction == "long":
                 pnl_pct = (last_price - entry_price) / entry_price
                 if pnl_pct >= self._breakeven_trigger_pct:
-                    breakeven_sl = entry_price * (1 + self._breakeven_stop_pct)
-                    if breakeven_sl > sl_price:
-                        await self._update_stop_loss_order(symbol, breakeven_sl)
-                        sl_price = breakeven_sl
-                        trailing_state["trailing_activated"] = True
+                    if getattr(self, "_breakeven_enabled", True):
+                        breakeven_sl = entry_price * (1 + self._breakeven_stop_pct)
+                        if breakeven_sl > sl_price:
+                            await self._update_stop_loss_order(symbol, breakeven_sl)
+                            sl_price = breakeven_sl
+                    trailing_state["trailing_activated"] = True
             elif direction == "short":
                 pnl_pct = (entry_price - last_price) / entry_price
                 if pnl_pct >= self._breakeven_trigger_pct:
-                    breakeven_sl = entry_price * (1 - self._breakeven_stop_pct)
-                    if breakeven_sl < sl_price:
-                        await self._update_stop_loss_order(symbol, breakeven_sl)
-                        sl_price = breakeven_sl
-                        trailing_state["trailing_activated"] = True
+                    if getattr(self, "_breakeven_enabled", True):
+                        breakeven_sl = entry_price * (1 - self._breakeven_stop_pct)
+                        if breakeven_sl < sl_price:
+                            await self._update_stop_loss_order(symbol, breakeven_sl)
+                            sl_price = breakeven_sl
+                    trailing_state["trailing_activated"] = True
 
         # === 2. 移动止损 ===
         if self._trailing_stop_enabled and trailing_state:

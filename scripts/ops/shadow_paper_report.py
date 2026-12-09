@@ -165,22 +165,39 @@ def _fetch_klines(symbols, start_ms, end_ms):
     return out
 
 
-def _drift(intents, mirror_path: Path):
-    """mirror 模式：影子记录价 vs 真实 order_filled.filled_price（无样本 → None）。"""
+def _drift(attempts_db: Path, mirror_path: Path):
+    """mirror 模式：影子记录价 vs 真实成交（order_attempts.order_filled.filled_price，trace 对齐）。"""
     if not mirror_path.exists():
         return {"samples": 0, "p50_bp": None, "p90_bp": None, "note": "mirror file missing"}
+    if not attempts_db.exists():
+        return {"samples": 0, "p50_bp": None, "p90_bp": None, "note": "attempts db missing"}
     by_trace = {}
     for row in _load_jsonl(mirror_path):
         key = str(row.get("trace_id") or "")
         price = row.get("price")
         if key and price:
             by_trace[key] = float(price)
-    fills = [it for it in intents if it.get("filled_price") and it.get("trace_id") in by_trace]
+    if not by_trace:
+        return {"samples": 0, "p50_bp": None, "p90_bp": None, "note": "no mirror rows"}
+    try:
+        con = sqlite3.connect(f"file:{attempts_db}?mode=ro", uri=True)
+        fills = con.execute(
+            "SELECT trace_id, filled_price FROM order_attempts "
+            "WHERE event_type='order_filled' AND filled_price IS NOT NULL "
+            "ORDER BY id DESC LIMIT 20000"
+        ).fetchall()
+        con.close()
+    except sqlite3.Error as exc:
+        return {"samples": 0, "p50_bp": None, "p90_bp": None, "note": f"db error: {exc}"}
     drifts = []
-    for it in fills:
-        ref = by_trace[it["trace_id"]]
-        if ref > 0:
-            drifts.append(abs(float(it["filled_price"]) - ref) / ref * 10000.0)
+    for trace_id, filled_price in fills:
+        ref = by_trace.get(str(trace_id or ""))
+        try:
+            fp = float(filled_price)
+        except (TypeError, ValueError):
+            continue
+        if ref and ref > 0:
+            drifts.append(abs(fp - ref) / ref * 10000.0)
     if not drifts:
         return {"samples": 0, "p50_bp": None, "p90_bp": None, "note": "no paired fills"}
     drifts.sort()
@@ -246,7 +263,7 @@ def main(argv=None):
             kpath.write_text(json.dumps(klines), encoding="utf-8")
     result = PaperMatcher().simulate(intents, klines, base_capital=args.base_capital)
     coverage = _coverage(intents, Path(args.attempts_db))
-    drift = _drift(intents, Path(args.mirror))
+    drift = _drift(Path(args.attempts_db), Path(args.mirror))
     report = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "inputs": {

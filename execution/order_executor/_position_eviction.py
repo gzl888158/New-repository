@@ -726,7 +726,9 @@ class PositionEvictionMixin:
         quantity = float(order_data.get("quantity", 0) or 0)
         side = order_data.get("side", "buy")
         if prefetched_ticker is not None:
-            # r151 L2：小额名义由 _check_orderbook_depth 内部豁免；快照价随行传递
+            # r151 L2（r133 §2.3）：按名义额豁免盘口 REST——快照价有效且
+            # quantity×ref_price 低于阈值（默认 100.0 USD）时直接放行；
+            # 快照价缺失/0 不豁免（防误放行），落回 REST 兜底。
             ref_price = 0.0
             try:
                 ref_price = float(prefetched_ticker.get("last", 0) or 0)
@@ -737,9 +739,18 @@ class PositionEvictionMixin:
                     ref_price = float(order_data.get("price", 0) or 0)
                 except (TypeError, ValueError):
                     ref_price = 0.0
-            depth_ok = await self._check_orderbook_depth(
-                symbol, quantity, side, ref_price=ref_price or None
-            )
+            try:
+                exempt_usd = float(
+                    (self.config.get("execution", {}) or {}).get(
+                        "orderbook_depth_exempt_notional_usd", 100.0
+                    ) or 0.0
+                )
+            except (TypeError, ValueError, AttributeError):
+                exempt_usd = 100.0
+            if ref_price > 0 and exempt_usd > 0 and quantity * ref_price < exempt_usd:
+                depth_ok = True
+            else:
+                depth_ok = await self._check_orderbook_depth(symbol, quantity, side)
         else:
             # 兼容路径：未预取 ticker 时保持原三参调用（既有 patched 测试零扰动）
             depth_ok = await self._check_orderbook_depth(symbol, quantity, side)

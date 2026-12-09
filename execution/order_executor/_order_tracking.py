@@ -981,9 +981,9 @@ class OrderTrackingMixin:
 
             for order_id in orders_to_remove:
                 _oi = self._active_orders.get(order_id)
-                # 订单终态落盘（重启挂单丢失修复）
+                # 订单终态落盘（重启挂单丢失修复；r152/L3：走串行链，不阻塞循环）
                 if _oi is not None:
-                    self._persist_order_terminal(order_id, _oi)
+                    await self._persist_order_terminal_async(order_id, _oi)
                 self._active_orders.pop(order_id, None)
                 # 方案A：同步删除落盘记录（fill 回执丢失根因修复）
                 self._remove_active_order(order_id)

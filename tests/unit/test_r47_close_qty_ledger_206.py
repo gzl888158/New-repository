@@ -71,13 +71,13 @@ def _submit_host(store):
 
 def _record_submit(store, order_data, submitted_qty):
     host = _submit_host(store)
-    host._record_successful_submit(
+    # r152/L3：PENDING 落盘走串行链（同步上下文直调；异步上下文返回链任务，调用方 await）
+    return host, host._record_successful_submit(
         order_data, order_data["symbol"], order_data["direction"],
         order_data.get("pos_side", ""), "sell", "market", order_data["signal_type"],
         order_data["strategy_name"], submitted_qty, order_data["price"],
         order_data["leverage"], True, "", "7788", 0.0,
     )
-    return host
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -92,7 +92,9 @@ async def test_a1_submitted_quantity_is_backfilled(tmp_path):
     try:
         before = _init_row(store)
         assert float(before["quantity"]) == REQUESTED
-        _record_submit(store, _order_data(), SUBMITTED)
+        _, task = _record_submit(store, _order_data(), SUBMITTED)
+        if task is not None:
+            await task
         row = store.get(TRACE)
         assert float(row["quantity"]) == SUBMITTED, (
             f"#206 账本仍记请求量：quantity={row['quantity']} 实发={SUBMITTED}"

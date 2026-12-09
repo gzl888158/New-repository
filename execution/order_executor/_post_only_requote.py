@@ -112,7 +112,7 @@ class PostOnlyRequoteMixin:
             new_info["status"] = "pending"
             self._active_orders[new_id] = new_info
             self._persist_active_order(new_id, new_info)
-            self._persist_order_pending(new_info, new_id)
+            await asyncio.to_thread(self._persist_order_pending, new_info, new_id)  # r152/L3
             # 新订单登记延后 TP/SL 与 pending_fill 记录，与原下单链路一致
             self._defer_conditional(new_id, new_info, symbol)
             self._save_entry_trade_record({

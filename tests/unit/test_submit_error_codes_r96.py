@@ -152,6 +152,10 @@ class _Shim(idem.IdempotencyMixin):
     def _persist_order_rejected(self, order_data, reject_reason=""):
         self.calls.append(("persist_rejected", (order_data, reject_reason)))
 
+    async def _persist_order_rejected_async(self, order_data, reject_reason=""):
+        # r152/L3：生产实现为串行落盘链的 async 包装；shim 直连同步桩
+        self._persist_order_rejected(order_data, reject_reason)
+
     async def _handle_submit_failure(self, order_data, symbol, strategy_name,
                                      error_code, error_msg, order_id, retryable):
         return await OrderExecutor._handle_submit_failure(

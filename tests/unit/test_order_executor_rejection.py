@@ -152,6 +152,7 @@ async def test_prelude_keeps_order_open_when_it_passes(tmp_path):
     try:
         fields = await executor._prelude(_order_data())
         assert fields is not None and fields["quantity"] == 0.05
+        await executor.drain_persist_chains()  # r152/L3：INIT 先入队、异步落盘
         assert store.get("evt-test-0001")["status"] == PersistedOrderStatus.INIT.value
     finally:
         store.close()

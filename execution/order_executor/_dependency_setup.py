@@ -31,9 +31,12 @@ class DependencySetupMixin:
     # ── 订单持久化落盘（重启挂单丢失修复） ──────────────────
 
     def _persist_order_init(self, order_data: Dict[str, Any]):
-        """订单创建（INIT）立即落盘，保证重启后能识别「已创建未受理」的订单。"""
+        """订单创建（INIT）立即落盘，保证重启后能识别「已创建未受理」的订单。
+
+        r152/L3：返回 True/False 供串行落盘链识别失败（失败补写判据）。
+        """
         if self._order_store is None:
-            return
+            return True
         try:
             # 归一化方向字段：策略层常只传 direction（long/short），需推导标准 side(buy/sell)/pos_side(long/short)。
             # 否则 orders 表（历史委托）的 side/pos_side 会存脏数据（side=long、pos_side=""），污染对账与后续分析。
@@ -75,8 +78,10 @@ class DependencySetupMixin:
                 "cl_ord_id": order_data.get("clOrdId", ""),
                 "raw_json": order_data,
             })
+            return True
         except Exception as e:
             logger.warning(f"[order_persistence] init persist failed: {e}")
+            return False
 
     def _persist_order_client_id(self, order_data: Dict[str, Any]):
         """回填 clOrdId：INIT 落盘时它还没生成，生成后必须补写。
@@ -156,6 +161,98 @@ class DependencySetupMixin:
         except Exception as e:
             logger.warning(f"[order_persistence] rejected persist failed: {e}")
 
+    # ── r152/L3：per-trace 串行落盘链（门禁期零 SQLite 阻塞） ──────────
+
+    def _enqueue_persist(self, trace_id: str, fn, *args):
+        """把一次同步落盘追加到该 trace 的串行链，SQLite 永不跑在事件循环线程。
+
+        同 trace 严格 FIFO（节点先 await 前驱）：transition_status 撞「行不存在」
+        直接丢状态（#206 语义），INIT 未落地时后续落盘必须先排队。
+        无运行中事件循环（脚本/同步测试）退化为直接调用，保持旧语义。
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return fn(*args)
+        chains = getattr(self, "_persist_chains", None)
+        if chains is None:
+            chains = self._persist_chains = {}
+        key = str(trace_id or "")
+        task = loop.create_task(self._run_persist_node(chains.get(key), key, fn, args))
+        chains[key] = task
+        return task
+
+    async def _run_persist_node(self, prev, key: str, fn, args):
+        """串行链节点：await 前驱 → to_thread 落盘 → 失败补写一次 → 链尾自清理。"""
+        try:
+            if prev is not None:
+                try:
+                    await prev
+                except Exception:
+                    pass
+            ok = await asyncio.to_thread(fn, *args)
+            if ok is False:
+                logger.warning(
+                    f"[order_persistence] persist failed, retrying once: {getattr(fn, '__name__', '?')}"
+                )
+                await asyncio.sleep(0.2)
+                await asyncio.to_thread(fn, *args)
+        except Exception as e:
+            logger.warning(f"[order_persistence] async persist node failed: {e}")
+        finally:
+            chains = getattr(self, "_persist_chains", None)
+            if chains is not None and chains.get(key) is asyncio.current_task():
+                chains.pop(key, None)
+
+    def _persist_order_init_async(self, order_data: Dict[str, Any]):
+        """r152/L3：INIT 落盘入队即返（与内存生命周期解耦）；返回链任务供观测/测试。"""
+        return self._enqueue_persist(
+            order_data.get("trace_id", ""), self._persist_order_init, order_data
+        )
+
+    async def _persist_order_pending_async(self, order_data: Dict[str, Any],
+                                          exchange_order_id: str, quantity: float = None):
+        """PENDING 落盘走链并等待节点完成（不阻塞循环；同 trace 排在 INIT 之后）。"""
+        task = self._enqueue_persist(
+            order_data.get("trace_id", ""), self._persist_order_pending,
+            order_data, exchange_order_id, quantity,
+        )
+        if asyncio.isfuture(task):
+            await task
+
+    async def _persist_order_terminal_async(self, exchange_order_id: str,
+                                           order_info: Dict[str, Any]):
+        """终态落盘走链并等待节点完成（排在 PENDING/REJECTED 之后）。"""
+        task = self._enqueue_persist(
+            order_info.get("trace_id", ""), self._persist_order_terminal,
+            exchange_order_id, order_info,
+        )
+        if asyncio.isfuture(task):
+            await task
+
+    async def _persist_order_rejected_async(self, order_data: Dict[str, Any],
+                                           reject_reason: str = ""):
+        """拒单落盘走链并等待节点完成（排在 INIT 之后，避免撞「行不存在」）。"""
+        if reject_reason:
+            task = self._enqueue_persist(
+                order_data.get("trace_id", ""), self._persist_order_rejected,
+                order_data, reject_reason,
+            )
+        else:
+            task = self._enqueue_persist(
+                order_data.get("trace_id", ""), self._persist_order_rejected, order_data
+            )
+        if asyncio.isfuture(task):
+            await task
+
+    async def drain_persist_chains(self) -> None:
+        """排空所有 trace 的落盘链（优雅停机/测试取证用）；单节点失败不阻断。"""
+        for task in list(getattr(self, "_persist_chains", {}).values()):
+            try:
+                await task
+            except Exception:
+                pass
+
     def _record_close_reject_event(self, symbol: str, strategy_name: str, signal_type: str):
         """#234: 平仓拒绝事件落 JSONL，供策略侧 _sync_positions_with_exchange 读取。
 
@@ -188,8 +285,9 @@ class DependencySetupMixin:
         """统一异步拒绝路径 — 链路 await 模式深化。
 
         将 order_queue 状态更新、SQLite 拒绝落盘、生命周期 FAILED 三步聚合为
-        单一异步入口，所有同步 I/O（SQLite transition_status 等）走 to_thread，
-        避免在 _execute_order_impl 的 await 链路中阻塞事件循环。
+        单一异步入口，所有同步 I/O（SQLite transition_status 等）走 per-trace
+        串行落盘链（to_thread 执行），避免在 _execute_order_impl 的 await 链路中
+        阻塞事件循环，并保证同 trace 排在 INIT 落盘之后。
 
         与 _persist_order_rejected 的关系：本方法是它的 async 包装 + 队列/生命周期
         状态联动；调用方无需再单独调用 _persist_order_rejected。
@@ -197,7 +295,7 @@ class DependencySetupMixin:
         if order_id:
             await self._order_queue.update_order_status(order_id, status)
         # #142：status 即拒因（rejected_by_cost/agent/auditor/duplicate_intent 等），一并落库
-        await asyncio.to_thread(self._persist_order_rejected, order_data, status)
+        await self._persist_order_rejected_async(order_data, status)
         await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
 
     def _get_min_notional(self, symbol: str, price: float, strategy_name: str = "") -> float:

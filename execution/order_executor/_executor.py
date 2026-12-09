@@ -1111,7 +1111,7 @@ class OrderExecutor(
             )
             if order_id:
                 await self._order_queue.update_order_status(order_id, "failed")
-            self._persist_order_rejected(order_data)
+            await self._persist_order_rejected_async(order_data)
             await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
             return None
         order_data["quantity"] = new_quantity
@@ -1163,7 +1163,10 @@ class OrderExecutor(
         }
 
         self._persist_active_order(exchange_order_id, self._active_orders[exchange_order_id])
-        self._persist_order_pending(order_data, exchange_order_id, quantity)
+        return self._enqueue_persist(
+            order_data.get("trace_id", ""), self._persist_order_pending,
+            order_data, exchange_order_id, quantity,
+        )
 
     async def _record_post_submit_bookkeeping(self, symbol: str, strategy_name: str,
                                               quantity: float, price: float, leverage: int,
@@ -1506,7 +1509,7 @@ class OrderExecutor(
             await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
             if order_id:
                 await self._order_queue.update_order_status(order_id, "failed")
-            self._persist_order_rejected(order_data)
+            await self._persist_order_rejected_async(order_data)
             return True
 
         has_position = await self._verify_position_exists(symbol, direction, pos_side)
@@ -1517,7 +1520,7 @@ class OrderExecutor(
             await self._cleanup_orphaned_position(symbol, strategy_name)
             if order_id:
                 await self._order_queue.update_order_status(order_id, "failed")
-            self._persist_order_rejected(order_data)
+            await self._persist_order_rejected_async(order_data)
             return True
         return False
 
@@ -1539,7 +1542,7 @@ class OrderExecutor(
                     await self._order_queue.update_order_status(order_id, "failed")
                 except Exception:
                     pass
-            self._persist_order_rejected(order_data)
+            await self._persist_order_rejected_async(order_data)
             return True
         logger.info(
             f"Post-only rejected for {symbol} (error={error_code}), "
@@ -1572,7 +1575,7 @@ class OrderExecutor(
             await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
             if order_id:
                 await self._order_queue.update_order_status(order_id, "failed")
-            self._persist_order_rejected(order_data)
+            await self._persist_order_rejected_async(order_data)
             return
 
         if retryable:
@@ -1660,7 +1663,7 @@ class OrderExecutor(
         await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
         if order_id:
             await self._order_queue.update_order_status(order_id, "failed")
-        self._persist_order_rejected(order_data)
+        await self._persist_order_rejected_async(order_data)
 
     async def _handle_execution_exception(self, order_data: Dict[str, Any], symbol: str,
                                           strategy_name: str, order_id: str, e: Exception):
@@ -1991,7 +1994,7 @@ class OrderExecutor(
                 logger.error(f"Failed to ensure trading balance for {symbol}, required_margin={required_margin:.2f}")
                 if order_id:
                     await self._order_queue.update_order_status(order_id, "failed")
-                self._persist_order_rejected(order_data)
+                await self._persist_order_rejected_async(order_data)
                 await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
                 return True
         if self.config.get("execution", {}).get("acct_diag_enabled", False):
@@ -2092,7 +2095,7 @@ class OrderExecutor(
 
         await self._lifecycle_manager.create_order(order_data)
         await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.VALIDATION, OrderPhase.VALIDATION)
-        self._persist_order_init(order_data)
+        self._persist_order_init_async(order_data)  # r152/L3：INIT 入队即返，门禁不被 SQLite 阻塞
 
         # 账户级风控单在提交出口重问归属：决策→排队→提交实测隔 13s，豁免可能刚刚登记（#124）
         if is_unowned_risk_order(fields["strategy_name"], fields["symbol"]):
@@ -2101,7 +2104,7 @@ class OrderExecutor(
             if fields["order_id"]:
                 await self._order_queue.update_order_status(fields["order_id"], "cancelled")
             await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.CANCELLED)
-            self._persist_order_rejected(order_data)
+            await self._persist_order_rejected_async(order_data)
             return None
 
         fields["is_close_signal"] = is_close
@@ -2116,7 +2119,7 @@ class OrderExecutor(
                     await self._order_queue.update_order_status(fields["order_id"], "cancelled")
                     await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.CANCELLED)
                 # #142：这条出口也要可归因——只记 REJECTED 无法区分"交易所确无持仓"与其他拒单
-                self._persist_order_rejected(order_data, "close_qty_zero_no_exchange_position")
+                await self._persist_order_rejected_async(order_data, "close_qty_zero_no_exchange_position")
                 # #234: 写平仓拒绝事件，供策略侧同步读取并清理幽灵仓位
                 self._record_close_reject_event(fields["symbol"], fields["strategy_name"],
                                                 fields.get("signal_type", ""))
@@ -2129,7 +2132,7 @@ class OrderExecutor(
             if fields["order_id"]:
                 await self._order_queue.update_order_status(fields["order_id"], "failed")
             await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.FAILED)
-            self._persist_order_rejected(order_data)
+            await self._persist_order_rejected_async(order_data)
             return None
 
         if fields["order_id"]:

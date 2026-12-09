@@ -1,0 +1,66 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\_r152_base
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 8 items
+
+tests\unit\test_r152_l3_persist_async.py FFFFFF..                        [100%]
+
+================================== FAILURES ===================================
+________________ test_a1_prelude_init_never_blocks_event_loop _________________
+tests\unit\test_r152_l3_persist_async.py:130: in test_a1_prelude_init_never_blocks_event_loop
+    assert elapsed < 0.15, (
+E   AssertionError: INIT 落盘阻塞门禁：_prelude 耗时 0.250s（慢盘 0.25s 被同步执行）
+E   assert 0.25 < 0.15
+_________________ test_a2_same_trace_fifo_init_before_next_op _________________
+tests\unit\test_r152_l3_persist_async.py:154: in test_a2_same_trace_fifo_init_before_next_op
+    t1 = ex._enqueue_persist(TRACE, _slow_init, _order())
+         ^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'OrderExecutor' object has no attribute '_enqueue_persist'
+__________________ test_a3a_init_failure_is_compensated_once __________________
+tests\unit\test_r152_l3_persist_async.py:172: in test_a3a_init_failure_is_compensated_once
+    task = ex._enqueue_persist(TRACE, _flaky, _order())
+           ^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'OrderExecutor' object has no attribute '_enqueue_persist'
+____________________ test_a3b_persist_init_reports_failure ____________________
+tests\unit\test_r152_l3_persist_async.py:186: in test_a3b_persist_init_reports_failure
+    assert ex._persist_order_init(_order()) is False, "INIT 写库异常未上报失败"
+E   AssertionError: INIT 写库异常未上报失败
+E   assert None is False
+E    +  where None = _persist_order_init({'trace_id': 'trc_r152_l3', 'symbol': 'BTC-USDT-SWAP', 'direction': 'long', 'price': 50000.0, ...})
+E    +    where _persist_order_init = <execution.order_executor._executor.OrderExecutor object at 0x0000020D25BC5E50>._persist_order_init
+E    +    and   {'trace_id': 'trc_r152_l3', 'symbol': 'BTC-USDT-SWAP', 'direction': 'long', 'price': 50000.0, ...} = _order()
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 02:58:53.404 | WARNING  | execution.order_executor._dependency_setup:_persist_order_init:79 - [order_persistence] init persist failed: disk full
+_______________ test_b1_hot_path_has_no_bare_sync_persist_calls _______________
+tests\unit\test_r152_l3_persist_async.py:208: in test_b1_hot_path_has_no_bare_sync_persist_calls
+    assert offenders == [], f"热路径仍同步落盘（应走 _async 包装/链）：{offenders}"
+E   AssertionError: 热路径仍同步落盘（应走 _async 包装/链）：['_executor.py:1166:_persist_order_pending', '_executor.py:1663:_persist_order_rejected', '_executor.py:2095:_persist_order_init', '_executor.py:1114:_persist_order_rejected', '_executor.py:1509:_persist_order_rejected', '_executor.py:1520:_persist_order_rejected', '_executor.py:1542:_persist_order_rejected', '_executor.py:1575:_persist_order_rejected', '_executor.py:2104:_persist_order_rejected', '_executor.py:2132:_persist_order_rejected', '_executor.py:1994:_persist_order_rejected', '_executor.py:2119:_persist_order_rejected', '_order_tracking.py:986:_persist_order_terminal', '_post_only_requote.py:115:_persist_order_pending']
+E   assert ['_executor.p...ejected', ...] == []
+E     
+E     Left contains 14 more items, first extra item: '_executor.py:1166:_persist_order_pending'
+E     Use -v to get more diff
+_________________ test_b2_prelude_enqueues_init_without_await _________________
+tests\unit\test_r152_l3_persist_async.py:229: in test_b2_prelude_enqueues_init_without_await
+    assert enqueue_calls, "_prelude 未走 INIT 异步入队"
+E   AssertionError: _prelude 未走 INIT 异步入队
+E   assert []
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r152_base\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r152_l3_persist_async.py::test_a1_prelude_init_never_blocks_event_loop
+FAILED tests/unit/test_r152_l3_persist_async.py::test_a2_same_trace_fifo_init_before_next_op
+FAILED tests/unit/test_r152_l3_persist_async.py::test_a3a_init_failure_is_compensated_once
+FAILED tests/unit/test_r152_l3_persist_async.py::test_a3b_persist_init_reports_failure
+FAILED tests/unit/test_r152_l3_persist_async.py::test_b1_hot_path_has_no_bare_sync_persist_calls
+FAILED tests/unit/test_r152_l3_persist_async.py::test_b2_prelude_enqueues_init_without_await
+=================== 6 failed, 2 passed, 1 warning in 2.00s ====================

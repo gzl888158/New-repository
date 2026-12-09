@@ -36,8 +36,10 @@ from typing import List
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGETS = ["execution/order_executor"]
-TERMINAL_MARKERS = ("_persist_order_rejected", "_reject_order_async",
-                    "_persist_order_terminal", "transition_status")
+TERMINAL_MARKERS = ("_persist_order_rejected", "_persist_order_rejected_async",
+                    "_reject_order_async",
+                    "_persist_order_terminal", "_persist_order_terminal_async",
+                    "transition_status")
 RETRY_MARKERS = ("_retry_order",)
 # 重试驱动本体：它的「重试耗尽」拒绝分支落在 PENDING 之上会覆盖交易所回执，见规则 B(b)。
 RETRY_FUNCTIONS = {"_retry_order"}

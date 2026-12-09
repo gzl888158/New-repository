@@ -1,0 +1,45 @@
+# 日报 2026-12-10（跨夜窗口：12-09 23:0x–12-10 01:3x）
+
+- 窗口主题：影子信号镜两步（r147/r148）＋L1 杠杆缓存化（r149）三批收口；全部零交易所写、不装载，装载统一待用户指令。
+
+## 〇、前夜结转（台账/文档在案，一句带过）
+
+- r145 14U 增长方案（docs-only）：`docs/ops/_growth_plan_14u.md`——14.1354U 事实核对、成本/毛利 88.28%、SL 从未先盈利 80%、Stage 0–3 路线与一票否决清单。
+- r146 L8 延迟埋点（4f8c18b）：`execution/latency_trace.py`＋`order_attempts.latency_breakdown`（纯观测）；回归 12 env 补齐后 16 passed＋4 已知红；装载后看 `[LATENCY]` p50/p95。
+
+## 一、r147 影子信号镜 Step 1：risk_gate 前信号→意图落账（b88d0c3，不装载）
+
+- 背景：r133 影子挂全门禁之后，暂停期 0 样本（r146 实测 `data/shadow_mirror.jsonl` 不存在）；把影子入口前移到风控裁决之前。
+- 红证：11 用例，父提交 c4ae3e4 上 **9F/2P**（2 绿＝设计内 legacy 守卫），证据 `docs/ops/_r147_red_proof.txt`；b88d0c3 定向 11P＋相邻拒单溯源/暂停门 72P。
+- 实施（3 文件 +420）：`execution/shadow_intent.py`（intent/verdict 两行、fail-open、开关与 r133 同源）；`services/signal_processor.py` 观测包装（原风控体不动、死信回填 blocked、异常路径落 exception 后重抛）。
+- 回归（b88d0c3 隔离 worktree，env 对齐）：**8,714P/10F/3S/881.23s**。10F＝已知红 4（复杂冻结累计 +3,731/本批 numstat +183；r74/r77 普查 564≠553；r85 live_runner 写方）＋r49 取证面 6（两份 r146 证据未入库，git 状态判定；本批入库后主树 r49 复跑 28P 闭合）。零新增不可归因红。
+- 验收（装载后）：暂停期 intent/verdict 成对产生、phase=pre_risk_gate、每 intent 恰一条 verdict、零委托；装载前 0 样本。
+
+## 二、r148 影子信号镜 Step 2：虚拟撮合＋纸面绩效（afd6fba＋92a8dcc＋ac7d67c，不装载）
+
+- 预注册：`docs/ops/_r148_shadow_paper_design.md`（v1 先于数据定版，Stage 1 窗口不改口径）。
+- 交付：`execution/paper_matcher.py`（纯离线确定性撮合：下一整分钟起、限价=委托价 maker 0.02%、市价=下一根 open＋3.6bp taker 0.05%、15min 未触 unfilled、按策略括号退出同根先 SL、Wilder ATR SL、MFE 悲观口径、14.1354U 基准回撤）＋`scripts/ops/shadow_paper_report.py`（只读 CLI：join 账本/暂停覆盖率/漂移/Stage 1 九 flag → `data/shadow_paper_report.json`）。
+- 红证：19 用例父提交 c4ae3e4 上 **19F**；口径修正 5 断言在 afd6fba 上 **5F/14P**；证据 `docs/ops/_r148_red_proof.txt`、`docs/ops/_r148_fix_red_proof.txt`。
+- 回归（ac7d67c 隔离 worktree，env 对齐）：**8,748P/10F/3S/841.54s**（收集 8,761；10F 与 r147 同族：已知红 4＋r49 取证面 6；较 r147 树 +34 新用例全绿）。
+- 验收（装载后）：`shadow_intents.jsonl`→≥100 笔纸面成交→报告九 flag 全 true 进 Stage 2 评审。
+
+## 三、r149 L1 杠杆缓存化（838e343，不装载）
+
+- 口径（r133 §B2 L1）：`_set_leverage` 506s→≈0；缓存优先、缺失同步限时 2s、失败降级不阻塞、预热清单、成交后异步 verify。
+- 红证：15 用例，父提交 afd6fba 上 **11F/4P**（4 绿＝既有缓存行为基线守卫），证据 `docs/ops/_r149_red_proof.txt`；838e343 定向 15P，三批合计定向 118P。
+- 回归（838e343 隔离 worktree，env 对齐）：**8,743P/10F/3S/819.49s**（收集 8,756；10F 与 r147 同族；较 r147 树 +29 新用例全绿）。
+- 验收（装载后）：`[LATENCY]` prelude/pretrade 无杠杆 REST；无 `LEVERAGE_SETUP_FAILED` 中止；`_leverage_degraded` 可读；预热默认空清单＝启动不写交易所。
+
+## 四、影子 Stage 1 当前状态（四问口径）
+
+- 暂停＋L0 下能否产生样本：**代码就绪、当前 0 样本**（引擎仍 b296747/pid 28688；装载后即开始积累，无需解暂停/恢复实盘）。
+- 零委托 100%：结构＝shadow_intent/paper_matcher 无任何下单/撤单/划转/网络调用（AST 门禁锁定）；运行＝orders.db 自装载后 0 新单（max create_time 2026-12-09T14:32，total 16,550）。
+- 覆盖/漂移口径：预注册（trace 或 ±2s+symbol+strategy join；漂移=mirror 记录价 vs order_attempts 真实成交）；暂停期以触发后首根 1m 参考漂移仅观测不计否决。
+- 0 样本期：Stage 1 flag 中无样本项输出 null，不造假绿。
+
+## 五、待办
+
+- 三批装载待用户统一指令（保持暂停＋L0＋shadow=shadow；验收 boot 指纹/repair_id/零委托/影子样本可跑）。
+- 装载后按日跑 `python scripts/ops/shadow_paper_report.py --fetch`，≥100 笔纸面成交出第一份 Stage 1 预检。
+- 续接 L2（滑点取价禁同步 REST）→L3（门禁期零 SQLite 阻塞）→L4（风控/账户单次快照），各批红证＋回归＋不装载。
+- 风险边界：暂停/L0/手动仓/交易所条件单不动；零下单/撤单/划转；r118 WIP 不碰；`.env`/密钥不打印不提交。

@@ -1,0 +1,19 @@
+============================= test session starts =============================
+collected 16 items
+
+tests\unit\test_kill_switch.py ....                                      [ 25%]
+tests\unit\test_r84_kill_switch_disk_plane_367_370.py ........           [ 75%]
+tests\unit\test_manual_override_visibility.py .                          [ 81%]
+tests\unit\test_manual_override_whitelist_path.py ..                     [ 93%]
+tests\unit\test_r72_live_state_writer_isolation_301.py .                 [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r146_verify\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 16 passed, 1 warning in 3.60s ========================
+env_keys_injected=28 token_set=True
+data_files_copied=[]
+pytest_exit=0

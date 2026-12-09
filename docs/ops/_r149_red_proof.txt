@@ -1,0 +1,20 @@
+# r149 (L1) 红证：父提交 afd6fba + 最终版 test_r149_leverage_cache.py（旧版 _set_leverage 无降级/预热/verify）
+# 命令: python -m pytest tests/unit/test_r149_leverage_cache.py -q
+tests/unit/test_r149_leverage_cache.py::TestSetLeverageCached::test_cache_hit_skips_rest
+  E:\�½��ļ���\_r149_red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r149_leverage_cache.py::TestSetLeverageCached::test_rest_failure_non_blocking_and_degraded_recorded
+FAILED tests/unit/test_r149_leverage_cache.py::TestSetLeverageCached::test_timeout_is_capped_and_non_blocking
+FAILED tests/unit/test_r149_leverage_cache.py::TestSetLeverageCached::test_invalid_leverage_aborts_without_rest
+FAILED tests/unit/test_r149_leverage_cache.py::TestPrewarm::test_prewarm_specs_parse_and_ignore_invalid
+FAILED tests/unit/test_r149_leverage_cache.py::TestPrewarm::test_default_config_has_no_prewarm
+FAILED tests/unit/test_r149_leverage_cache.py::TestPrewarm::test_prewarm_populates_cache
+FAILED tests/unit/test_r149_leverage_cache.py::TestPrewarm::test_prewarm_skips_cached
+FAILED tests/unit/test_r149_leverage_cache.py::TestPrewarm::test_prewarm_failure_does_not_raise
+FAILED tests/unit/test_r149_leverage_cache.py::TestVerifyAfterFill::test_verify_refreshes_cache
+FAILED tests/unit/test_r149_leverage_cache.py::TestVerifyAfterFill::test_verify_failure_is_silent
+FAILED tests/unit/test_r149_leverage_cache.py::TestVerifyAfterFill::test_verify_due_throttle
+================== 11 failed, 4 passed, 2 warnings in 2.59s ===================

@@ -1,0 +1,8 @@
+# r148 红证：父提交 c4ae3e4 + 最终版 test_r148_paper_matcher.py（模块不存在；19 用例）
+# 命令: python -m pytest tests/unit/test_r148_paper_matcher.py -q
+FAILED tests/unit/test_r148_paper_matcher.py::TestMetrics::test_invalid_limit_without_price
+FAILED tests/unit/test_r148_paper_matcher.py::TestMetrics::test_not_eligible_skipped
+FAILED tests/unit/test_r148_paper_matcher.py::TestAtrSl::test_wilder_atr_recursion
+FAILED tests/unit/test_r148_paper_matcher.py::TestAtrSl::test_atr_fallback_when_insufficient
+FAILED tests/unit/test_r148_paper_matcher.py::TestSourceGate::test_module_has_no_order_or_network_calls
+======================= 19 failed, 2 warnings in 1.99s ========================

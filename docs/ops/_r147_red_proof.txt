@@ -1,0 +1,111 @@
+============================= test session starts =============================
+collected 11 items
+
+tests\unit\test_r147_shadow_intent_capture.py FFFFFFFFF..                [100%]
+
+================================== FAILURES ===================================
+_______________ TestRecorder.test_off_by_default_writes_nothing _______________
+tests\unit\test_r147_shadow_intent_capture.py:21: in _load_recorder_cls
+    from execution.shadow_intent import ShadowIntentRecorder
+E   ModuleNotFoundError: No module named 'execution.shadow_intent'
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_r147_shadow_intent_capture.py:103: in test_off_by_default_writes_nothing
+    Rec = _load_recorder_cls()
+          ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r147_shadow_intent_capture.py:23: in _load_recorder_cls
+    pytest.fail("红证：execution.shadow_intent.ShadowIntentRecorder 未实现")
+E   Failed: 红证：execution.shadow_intent.ShadowIntentRecorder 未实现
+_____________________ TestRecorder.test_intent_row_fields _____________________
+tests\unit\test_r147_shadow_intent_capture.py:21: in _load_recorder_cls
+    from execution.shadow_intent import ShadowIntentRecorder
+E   ModuleNotFoundError: No module named 'execution.shadow_intent'
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_r147_shadow_intent_capture.py:111: in test_intent_row_fields
+    Rec = _load_recorder_cls()
+          ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r147_shadow_intent_capture.py:23: in _load_recorder_cls
+    pytest.fail("红证：execution.shadow_intent.ShadowIntentRecorder 未实现")
+E   Failed: 红证：execution.shadow_intent.ShadowIntentRecorder 未实现
+________________ TestRecorder.test_verdict_row_carries_reason _________________
+tests\unit\test_r147_shadow_intent_capture.py:21: in _load_recorder_cls
+    from execution.shadow_intent import ShadowIntentRecorder
+E   ModuleNotFoundError: No module named 'execution.shadow_intent'
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_r147_shadow_intent_capture.py:133: in test_verdict_row_carries_reason
+    Rec = _load_recorder_cls()
+          ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r147_shadow_intent_capture.py:23: in _load_recorder_cls
+    pytest.fail("红证：execution.shadow_intent.ShadowIntentRecorder 未实现")
+E   Failed: 红证：execution.shadow_intent.ShadowIntentRecorder 未实现
+______________ TestRecorder.test_fail_open_when_path_unwritable _______________
+tests\unit\test_r147_shadow_intent_capture.py:21: in _load_recorder_cls
+    from execution.shadow_intent import ShadowIntentRecorder
+E   ModuleNotFoundError: No module named 'execution.shadow_intent'
+
+During handling of the above exception, another exception occurred:
+tests\unit\test_r147_shadow_intent_capture.py:146: in test_fail_open_when_path_unwritable
+    Rec = _load_recorder_cls()
+          ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r147_shadow_intent_capture.py:23: in _load_recorder_cls
+    pytest.fail("红证：execution.shadow_intent.ShadowIntentRecorder 未实现")
+E   Failed: 红证：execution.shadow_intent.ShadowIntentRecorder 未实现
+___________ TestRecorder.test_mode_resolution_env_overrides_config ____________
+tests\unit\test_r147_shadow_intent_capture.py:152: in test_mode_resolution_env_overrides_config
+    from execution.shadow_intent import load_shadow_intent
+E   ModuleNotFoundError: No module named 'execution.shadow_intent'
+__________ TestRiskCheckHook.test_intent_recorded_before_pause_check __________
+tests\unit\test_r147_shadow_intent_capture.py:176: in test_intent_recorded_before_pause_check
+    assert log[:2] == ["intent", "can_trade"], (
+E   AssertionError: intent 必须先于 risk_gate 判定落账；实际顺序=['can_trade']
+E   assert ['can_trade'] == ['intent', 'can_trade']
+E     
+E     At index 0 diff: 'can_trade' != 'intent'
+E     Right contains one more item: 'can_trade'
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 00:50:42.279 | WARNING  | services.signal_processor:_run_risk_check:1422 - Trading paused (state unavailable), open signal rejected: BTC-USDT-SWAP ema_trend
+2026-12-10 00:50:42.279 | INFO     | services.signal_processor:_log_funnel:422 - [FUNNEL] reject symbol=BTC-USDT-SWAP strategy=ema_trend direction=long gate=risk_gate reason=trading_paused:global_risk:state unavailable
+______ TestRiskCheckHook.test_blocked_verdict_carries_pause_reason_once _______
+tests\unit\test_r147_shadow_intent_capture.py:187: in test_blocked_verdict_carries_pause_reason_once
+    assert len(rec.verdicts) == 1, f"verdict 必须恰好一条；实际={rec.verdicts}"
+E   AssertionError: verdict 必须恰好一条；实际=[]
+E   assert 0 == 1
+E    +  where 0 = len([])
+E    +    where [] = <test_r147_shadow_intent_capture.FakeRecorder object at 0x0000019E45DEA3F0>.verdicts
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 00:50:42.302 | WARNING  | services.signal_processor:_run_risk_check:1422 - Trading paused (state unavailable), open signal rejected: BTC-USDT-SWAP ema_trend
+2026-12-10 00:50:42.302 | INFO     | services.signal_processor:_log_funnel:422 - [FUNNEL] reject symbol=BTC-USDT-SWAP strategy=ema_trend direction=long gate=risk_gate reason=trading_paused:global_risk:state unavailable
+________ TestRiskCheckHook.test_passed_verdict_and_zero_executor_touch ________
+tests\unit\test_r147_shadow_intent_capture.py:202: in test_passed_verdict_and_zero_executor_touch
+    assert rec.verdicts == [("SI00000001", "passed", "")]
+E   AssertionError: assert [] == [('SI00000001', 'passed', '')]
+E     
+E     Right contains one more item: ('SI00000001', 'passed', '')
+E     Use -v to get more diff
+___________ TestRiskCheckHook.test_close_signal_passes_while_paused ___________
+tests\unit\test_r147_shadow_intent_capture.py:214: in test_close_signal_passes_while_paused
+    assert rec.verdicts == [("SI00000001", "passed", "")]
+E   AssertionError: assert [] == [('SI00000001', 'passed', '')]
+E     
+E     Right contains one more item: ('SI00000001', 'passed', '')
+E     Use -v to get more diff
+============================== warnings summary ===============================
+tests/unit/test_r147_shadow_intent_capture.py::TestRecorder::test_off_by_default_writes_nothing
+  E:\新建文件夹\_r147_red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r147_shadow_intent_capture.py::TestRecorder::test_off_by_default_writes_nothing
+FAILED tests/unit/test_r147_shadow_intent_capture.py::TestRecorder::test_intent_row_fields
+FAILED tests/unit/test_r147_shadow_intent_capture.py::TestRecorder::test_verdict_row_carries_reason
+FAILED tests/unit/test_r147_shadow_intent_capture.py::TestRecorder::test_fail_open_when_path_unwritable
+FAILED tests/unit/test_r147_shadow_intent_capture.py::TestRecorder::test_mode_resolution_env_overrides_config
+FAILED tests/unit/test_r147_shadow_intent_capture.py::TestRiskCheckHook::test_intent_recorded_before_pause_check
+FAILED tests/unit/test_r147_shadow_intent_capture.py::TestRiskCheckHook::test_blocked_verdict_carries_pause_reason_once
+FAILED tests/unit/test_r147_shadow_intent_capture.py::TestRiskCheckHook::test_passed_verdict_and_zero_executor_touch
+FAILED tests/unit/test_r147_shadow_intent_capture.py::TestRiskCheckHook::test_close_signal_passes_while_paused
+=================== 9 failed, 2 passed, 1 warning in 4.60s ====================

@@ -1,0 +1,14 @@
+# r148 修正红证：afd6fba（旧口径 paper_matcher）+ 最终版 19 用例
+# 命令: python -m pytest tests/unit/test_r148_paper_matcher.py -q
+tests/unit/test_r148_paper_matcher.py::TestJoinAndEligibility::test_join_pairs_verdict
+  E:\�½��ļ���\_r149_red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r148_paper_matcher.py::TestJoinAndEligibility::test_join_dedupes_same_signal_id
+FAILED tests/unit/test_r148_paper_matcher.py::TestJoinAndEligibility::test_eligibility_rules
+FAILED tests/unit/test_r148_paper_matcher.py::TestEntryFill::test_gap_open_below_limit_still_fills_at_limit_price
+FAILED tests/unit/test_r148_paper_matcher.py::TestMetrics::test_invalid_limit_without_price
+FAILED tests/unit/test_r148_paper_matcher.py::TestAtrSl::test_wilder_atr_recursion
+================== 5 failed, 14 passed, 2 warnings in 2.27s ===================

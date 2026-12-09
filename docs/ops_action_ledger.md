@@ -2350,3 +2350,27 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **⑤ 不装载/实盘安全（23:42 复核）**：引擎仍 b296747/pid 28688（boot_fingerprint dirty_py=[]）；risk_status paused=True、DD 35.62%、repair_id=pr-605a9d5a9a4e；kill_switch enabled=dashboard_web；装载后 orders.db 新单 **0 行**；`data/shadow_mirror.jsonl` 不存在（**0 样本，shadow 问题另议未动代码**）。
 - 边界：引擎/看板/watchdog 未重启；零下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
 - 待办：L8 随下轮装载生效（验收看日志 `[LATENCY]` 与 `order_attempts.latency_breakdown` p50/p95，对照 §2.1 ≤5s/p50≤3s）；影子 0 样本方案待拍；周排期 L1→L2→L3→L4。
+
+## 2026-12-09 23:5x–2026-12-10 00:5x r147 影子信号镜 Step 1：risk_gate 前信号→意图落账（含将被拒的单，零委托，不装载）
+
+- **① 红证先行**：`tests/unit/test_r147_shadow_intent_capture.py` 11 用例（recorder off 零写/字段/裁决/fail-open/env 覆盖；挂钩：intent 先于暂停检查、blocked 恰一条且 reason 以 `trading_paused:` 开头、passed 裁决、平仓信号暂停下放行、坏 recorder 容错、无 recorder 向后兼容）；父提交 c4ae3e4 上 **9F/2P**（2 绿＝设计内 legacy 守卫），证据 `docs/ops/_r147_red_proof.txt`；b88d0c3 上定向 **11P**，相邻拒单溯源/暂停门套件 **72P**。
+- **② 实施（b88d0c3，3 文件 +420）**：`execution/shadow_intent.py` 新模块——每信号两行 intent/verdict（ts/seq/intent_id/phase=pre_risk_gate/trace_id/signal_id/symbol/strategy/direction/order_type/price/quantity/leverage/confidence/is_close），追加写、锁内自增、异常全吞，`load_shadow_intent` 与 r133 同源开关（off 默认零开销）；`services/signal_processor.py` `_run_risk_check` 观测包装（原体保为 inner、异常落 exception 裁决后重抛、`_push_dead_letter` 回填 blocked 保证每 intent 恰一条 verdict）。
+- **③ 回归与归因（b88d0c3，隔离 worktree，env 对齐）**：**8,714P/10F/3S/881.23s**（收集 8,727；`docs/ops/_r147_regression_full.out`）。10F 全归因、零新增不可归因红：已知红 4＝复杂度冻结（[A] 264,597→268,328＝累计 +3,731，本批 numstat 精确 **+183**＝shadow_intent +127/signal_processor +56，不 `--update`）／r74 普查 564≠553／r77 普查 564≠553／r85 `qbot/live_runner.py` 写方；r49 取证面 6＝ledger 引用的 `docs/ops/_r146_base_known_reds.txt`、`_r146_env_parity_rerun.txt` 此前未入库（门禁按 git 状态判定，worktree 必红）——本批 docs 将两份证据入库，`git add` 后主树复跑 **28P** 闭合，属证据面遗留、非代码回归。
+- **④ 验收对照（装载后）**：暂停期 intent/verdict 按信号节拍成对产生（无需解暂停）；`phase=pre_risk_gate`；每 intent_id 恰一条 verdict；零交易所委托（工具零下单 API＋orders.db 零 placed 双证）；Step 2 CLI `would_trade`>0。装载前现状：`data/shadow_intents.jsonl` 不存在＝**0 样本**（引擎仍跑 b296747），随装载开始积累。
+- 边界：不改任何风控判定/顺序；未重启/零下单/零划转；暂停、L0、手动仓、交易所条件单未动；r118 WIP 不触碰；`.env`/密钥不打印不提交；装载待签字。
+
+## 2026-12-10 00:5x–01:0x r148 影子信号镜 Step 2：虚拟撮合＋纸面绩效 CLI（afd6fba＋92a8dcc＋ac7d67c，不装载）
+
+- **① 红证先行**：预注册 `docs/ops/_r148_shadow_paper_design.md`（v1 先于数据定版，Stage 1 窗口不改口径）；19 用例父提交 c4ae3e4 上 **19F**，证据 `docs/ops/_r148_red_proof.txt`；口径修正 5 断言在 afd6fba 上 **5F/14P**（signal_id 去重/is_close 排除/缺价 invalid/委托价成交/Wilder ATR），证据 `docs/ops/_r148_fix_red_proof.txt`；ac7d67c 上定向 19P。
+- **② 实施（三提交）**：afd6fba——`execution/paper_matcher.py` 纯离线确定性撮合（下一整分钟起；限价=委托价 maker 0.02%；市价=下一根 open＋3.6bp taker 0.05%；15min 未触 unfilled；策略括号退出同根先 SL；Wilder ATR SL；MFE 悲观；14.1354U 基准回撤）＋`scripts/ops/shadow_paper_report.py` 只读 CLI（账本 join/暂停覆盖率/漂移/Stage 1 九 flag→`data/shadow_paper_report.json`）；92a8dcc 口径对齐修正；ac7d67c 漂移口径（mirror 记录价 vs order_attempts 真实成交，trace 对齐）。AST 门禁锁定零下单/撤单/网络调用。
+- **③ 回归与归因（ac7d67c，隔离 worktree，env 对齐）**：**8,748P/10F/3S/841.54s**（收集 8,761＝8748+10+3；`docs/ops/_r148_regression_full.out`）。10F 与 r147 同族、零新增不可归因红：已知红 4＝复杂度冻结（[A] 累计 +4,187；本批 paper_matcher 净 +343＋r149 净 +113，`scripts/` 不计入冻结算；不 `--update`）／r74 普查 565≠553／r77 普查 565≠553／r85 `qbot/live_runner.py` 写方；r49 取证面 6＝同 r147 根因（两份 r146 证据未入库，worktree 必红；本批 docs 入库后主树 28P 闭合）。较 r147 树 **+34 用例全绿**（r148 19＋r149 15）。
+- **④ 验收对照（装载后）**：`shadow_intents.jsonl` 积累→`python scripts/ops/shadow_paper_report.py --fetch`→九项 flag：filled≥100、mean_net>0、成本/毛利≤30%、SL 从未先盈利≤40%、coverage≥99%、drift p50≤10bp/p90≤30bp、影子 DD≤10%、零委托 100%（结构性）。0 样本期无样本项输出 null，不造假绿。
+- 边界：不改交易链路/执行器；不写回任何交易状态；`data/paper_klines.json`/报告 JSON 数据面 gitignored；未重启/零下单/零划转；暂停、L0、手动仓未动；r118 WIP 不触碰；装载待签字。
+
+## 2026-12-10 00:5x–01:0x r149 L1 延迟批次：杠杆设置完全缓存化（838e343，不装载）
+
+- **① 红证先行**：15 用例（缓存命中/不一致/过期/写回、失败降级、限时 2s（协程内计时）、非法入参中止、预热解析/填缓存/跳过命中/失败不抛、verify 刷新/静默/限流）；父提交 afd6fba 上 **11F/4P**（4 绿＝既有缓存行为的基线守卫），证据 `docs/ops/_r149_red_proof.txt`；838e343 上定向 **15P**。
+- **② 实施（838e343，4 文件 +288/−14）**：`_set_leverage` 缓存只读优先（symbol×posSide，TTL 1800s 命中零 REST）→缺失才同步设一次、限时 min(exchange_api_timeout, 2s)→失败/超时/返回 None 一律降级不阻塞（`_leverage_degraded` 记账＋ERROR，返回 True 交交易所按订单 lever 裁决），仅非法入参 False；`_prewarm_leverage` 按 `execution.leverage_prewarm` 显式清单预热（**默认空清单＝启动不写交易所**，相对 spec 的安全差异已注）；`_verify_leverage_after_fill` 成交后异步幂等重设＋刷新缓存（300s/key 限流，失败仅 WARNING）；`start()` 仅清单非空才后台派发。
+- **③ 回归与归因（838e343，隔离 worktree，env 对齐）**：**8,743P/10F/3S/819.49s**（收集 8,756＝8743+10+3；`docs/ops/_r149_regression_full.out`）。10F 与 r147 同族、零新增不可归因红：已知红 4＝复杂度冻结（[A] 累计 +4,176；L1 净 **+113** numstat 精确；不 `--update`）／r74 普查 565≠553／r77 普查 565≠553／r85 `qbot/live_runner.py` 写方；r49 取证面 6＝同根因（两份 r146 证据未入库；本批 docs 入库后主树 28P 闭合）。较 r147 树 **+29 用例全绿**（r148 14＋r149 15）。
+- **④ 验收对照（装载后）**：`[LATENCY]` prelude/pretrade 无杠杆 REST（缓存命中）；order_attempts 无 `LEVERAGE_SETUP_FAILED` 中止；`_leverage_degraded` 计数与 REST 失败率同量级；预热清单开启后启动 60s 内相关 symbol 首单无杠杆 REST 段；默认空清单＝装载窗口零交易所写。
+- 边界：不改交易判定/下单尺寸；未重启/零下单/零划转；暂停、L0、手动仓未动；无 config.yaml 变更；r118 WIP 不触碰；装载待签字。

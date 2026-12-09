@@ -1,0 +1,104 @@
+============================= test session starts =============================
+collected 5 items
+
+tests\unit\test_r146_latency_instrumentation.py FFFFF                    [100%]
+
+================================== FAILURES ===================================
+______ test_placed_order_carries_full_breakdown_to_event_and_order_data _______
+tests\unit\test_r146_latency_instrumentation.py:116: in test_placed_order_carries_full_breakdown_to_event_and_order_data
+    _assert_breakdown(executed.get("latency_breakdown"), require_submit=True)
+tests\unit\test_r146_latency_instrumentation.py:85: in _assert_breakdown
+    assert isinstance(breakdown, dict) and breakdown, "latency_breakdown 必须为非空 dict"
+E   AssertionError: latency_breakdown 必须为非空 dict
+E   assert (False)
+E    +  where False = isinstance(None, dict)
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 23:42:18.622 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-09 23:42:18.636 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 23 条生效，路径=E:\新建文件夹\_r146_base\data\manual_override_positions.json
+2026-12-09 23:42:18.637 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-09 23:42:18.639 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-09 23:42:18.641 | INFO     | kernel.unified_layer:_register_file_sink:221 - StructuredLogger 文件 sink: C:\Users\A\AppData\Local\Temp\okq_test_logs_12716\system_{time:YYYY-MM-DD}.log
+2026-12-09 23:42:18.647 | INFO     | kernel.unified_layer:__init__:126 - StructuredLogger initialized for event_bus
+2026-12-09 23:42:18.647 | INFO     | kernel.unified_layer:__init__:600 - LocalEventBus initialized
+2026-12-09 23:42:18.647 | INFO     | kernel.unified_layer:info:247 - Subscribed to order_placed
+2026-12-09 23:42:18.647 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-09 23:42:18.647 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-09 23:42:18.647 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [trc_r146_placed] execute_order BTC-USDT-SWAP
+2026-12-09 23:42:18.647 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-09 23:42:18.647 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-09 23:42:18.647 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-09 23:42:18.649 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-09 23:42:18.649 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:569 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-09 23:42:19.162 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-09 23:42:19.164 | INFO     | core.local_client:place_order:352 - Order placed: LOCAL17968309390001 buy BTC-USDT-SWAP @ 30000.0000, qty: 0.0100, status: filled
+2026-12-09 23:42:19.164 | INFO     | execution.order_executor._executor:_record_successful_submit:1086 - Order executed: LOCAL17968309390001, long BTC-USDT-SWAP @ 30000.0000
+2026-12-09 23:42:19.177 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> pending
+2026-12-09 23:42:19.177 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [trc_r146_placed] execute_order BTC-USDT-SWAP completed in 530ms
+________________ test_rejected_order_carries_partial_breakdown ________________
+tests\unit\test_r146_latency_instrumentation.py:135: in test_rejected_order_carries_partial_breakdown
+    _assert_breakdown(executed.get("latency_breakdown"), require_submit=False)
+tests\unit\test_r146_latency_instrumentation.py:85: in _assert_breakdown
+    assert isinstance(breakdown, dict) and breakdown, "latency_breakdown 必须为非空 dict"
+E   AssertionError: latency_breakdown 必须为非空 dict
+E   assert (False)
+E    +  where False = isinstance(None, dict)
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 23:42:19.366 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-09 23:42:19.381 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 23 条生效，路径=E:\新建文件夹\_r146_base\data\manual_override_positions.json
+2026-12-09 23:42:19.381 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-09 23:42:19.383 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-09 23:42:19.383 | INFO     | kernel.unified_layer:__init__:126 - StructuredLogger initialized for event_bus
+2026-12-09 23:42:19.383 | INFO     | kernel.unified_layer:__init__:600 - LocalEventBus initialized
+2026-12-09 23:42:19.383 | INFO     | kernel.unified_layer:info:247 - Subscribed to order_rejected
+2026-12-09 23:42:19.383 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-09 23:42:19.383 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-09 23:42:19.383 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [trc_r146_rej] execute_order BTC-USDT-SWAP
+2026-12-09 23:42:19.383 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-09 23:42:19.384 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-09 23:42:19.384 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-09 23:42:19.385 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-09 23:42:19.385 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:569 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-09 23:42:19.386 | WARNING  | execution.order_executor._executor:_validate_quantity_and_notional:634 - Quantity 1e-06 too small for BTC-USDT-SWAP lot size, skipping order
+2026-12-09 23:42:19.386 | WARNING  | execution.order_queue:_move_to_dead_letter_locked:251 - Order moved to dead-letter queue: ORD00000000 (max retries exceeded (1))
+2026-12-09 23:42:19.386 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-09 23:42:19.386 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [trc_r146_rej] execute_order BTC-USDT-SWAP completed in 3ms
+_______________ test_event_to_row_persists_compact_latency_json _______________
+tests\unit\test_r146_latency_instrumentation.py:147: in test_event_to_row_persists_compact_latency_json
+    assert len(row) == 20, "行元组应追加 latency_breakdown 列（末位）"
+E   AssertionError: 行元组应追加 latency_breakdown 列（末位）
+E   assert 19 == 20
+E    +  where 19 = len(('ts', 'order_placed', None, 'BTC-USDT-SWAP', '', '', ...))
+________________ test_build_rejected_payload_carries_breakdown ________________
+tests\unit\test_r146_latency_instrumentation.py:164: in test_build_rejected_payload_carries_breakdown
+    assert payload["latency_breakdown"]["total"] == 1.0
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'latency_breakdown'
+________ test_tracker_persists_latency_column_and_migrates_old_schema _________
+tests\unit\test_r146_latency_instrumentation.py:189: in test_tracker_persists_latency_column_and_migrates_old_schema
+    stored = _fetch_latency(db, "order_placed")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r146_latency_instrumentation.py:170: in _fetch_latency
+    row = conn.execute(
+E   sqlite3.OperationalError: no such column: latency_breakdown
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 23:42:19.420 | INFO     | kernel.unified_layer:__init__:126 - StructuredLogger initialized for event_bus
+2026-12-09 23:42:19.420 | INFO     | kernel.unified_layer:__init__:600 - LocalEventBus initialized
+2026-12-09 23:42:19.444 | INFO     | kernel.unified_layer:info:247 - Subscribed to signal_rejected
+2026-12-09 23:42:19.444 | INFO     | kernel.unified_layer:info:247 - Subscribed to order_rejected
+2026-12-09 23:42:19.444 | INFO     | kernel.unified_layer:info:247 - Subscribed to order_placed
+2026-12-09 23:42:19.444 | INFO     | kernel.unified_layer:info:247 - Subscribed to order_filled
+2026-12-09 23:42:19.444 | INFO     | kernel.unified_layer:info:247 - Subscribed to order_cancelled
+2026-12-09 23:42:19.444 | INFO     | execution.order_attempt_tracker:__init__:186 - OrderAttemptTracker subscribed -> new.db
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r146_base\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r146_latency_instrumentation.py::test_placed_order_carries_full_breakdown_to_event_and_order_data
+FAILED tests/unit/test_r146_latency_instrumentation.py::test_rejected_order_carries_partial_breakdown
+FAILED tests/unit/test_r146_latency_instrumentation.py::test_event_to_row_persists_compact_latency_json
+FAILED tests/unit/test_r146_latency_instrumentation.py::test_build_rejected_payload_carries_breakdown
+FAILED tests/unit/test_r146_latency_instrumentation.py::test_tracker_persists_latency_column_and_migrates_old_schema
+======================== 5 failed, 1 warning in 2.78s =========================

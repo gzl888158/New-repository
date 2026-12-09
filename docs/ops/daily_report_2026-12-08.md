@@ -214,3 +214,12 @@
 - **旁证**：17:24:12 explorer.exe 崩溃＋Winlogon 1002 shell 重启，疑控制台侧外部动作；本会话当时仅只读查询与回归收尾，未执行 taskkill/stop/start。
 - **影响**：17:15 后 0 新单；交易所探针 17:27:29 书平（totalEq=27.0274、持/挂/条件单全空）；暂停自锁在盘（risk_drawdown，global_state 17:24:35 trading.paused=True）。
 - **处置**：按现行约束未重启；待操作者确认。提示：栈从本树重启即装载已提交 r143/P3，装载口径需签字。
+
+## 二十三、r144 B3-P4 批次：成本前置期望门槛（期望<1.5×p90 成本拒绝/降档＋追价 mild 衰减；代码 3c0ffee＋6a1aae0 待装载）
+
+- **① 红证先行**：`tests/unit/test_r144_b3p4_ev_gate.py` 25 用例；HEAD d72ce7d 上 25F/1P（1 绿＝缺省不注册门的向后兼容断言），证据 `docs/ops/_r144_red_proof.txt`。
+- **② 实施（提交 3c0ffee 十文件 +987/−17）**：roundtrip_cost 增 `cost_rate_p90`＋`ev_gate_verdict` 三档梯（<0.5 拒绝／[0.5,1.5) 降档×0.5／≥1.5 放行，无数据/先验/样本<20 fail-open）；`decision/ev_gate.py` 公共闭包只拦开仓（平仓/伪来源豁免，`EV_COST_GATE` error 60s 限频）；工厂仅当 `anti_harvest.ev_gate.enabled` 注册（缺省零行为）；trend/scalping 策略层降档（scalping 与滑点降权取积）；追价分级 `_detect_chase_level`（hard 铁则原样／mild ×0.5）；审计 `ev-baseline`/`ev-verify`（schema `ev_gate_baseline.v1`，rc 0/1/2）；config 两处 hunk 选择性暂存（r118 WIP 未入）。设计：`docs/ops/_r144_b3p4_ev_gate.md`。
+- **③ 验收对照**：live 只读复算 n=117——成本/毛利 **0.8828**、SL 从未先盈利 **0.8000**，与 r134 逐位一致；基线 `data/_ev_gate_baseline.json`（gitignored），装载前 `ev-verify` rc=1 符合预期；装载后观察窗复测目标 ≤0.30／≤0.40。
+- **④ 测试与回归**：目标绿 25P＋邻接 193P（含 gates）；全量回归 `docs/ops/_regression_20261209_181046_chunked_final.txt`（23 桶 8,720 items，guard CLEAN at 6a1aae0）＝**8,715P/5F/0E/0S**。首跑（3c0ffee）8,711P/9F 中 c15 5F 新红＝新用例事件循环助手缺陷（`get_event_loop().run_until_complete` 跨用例耦合→协程泄漏→连带 r38 泄漏断言），改 `asyncio.run(coro)` 后同序复跑 41P 绿（6a1aae0，test-only）。复跑 5 红全归因——c04 复杂度冻结（[A] 264,597→268,408＝+3,811，本批 +288 numstat 精确；不 `--update`）／c10＝事件循环滞后 321.3ms>250ms 负载时序 flake（同桶首跑绿、单文件隔离 8 passed/15.41s）／c17＝r74/r77 普查＋r85 killswitch；对比 r143 8,690P：+25P 零新增不可归因红。
+- 边界：引擎/看板/watchdog 未重启（栈自 17:24 事件后离线待操作者确认）；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
+- 待办：B3 P1–P4 全部交付（均未装载）；装载签字后按观察窗复测四项验收；14U 增长方案（只读事实核对与外部研究）并行推进中。

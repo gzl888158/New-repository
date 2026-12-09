@@ -1,0 +1,48 @@
+# r150 装载记录：a4e97ce（r147/r148/r149 三批＋docs 收口）最小停机窗装载与观察窗
+
+- 装载对象：HEAD `a4e97ce`（= `ac7d67c` 已测代码树 ＋ docs-only 收口；`git diff ac7d67c..HEAD` 零非 docs 变更）。
+- 装载时间：2026-12-10 01:41:11–01:41:33（停机窗 22s）；观察窗起点 01:41:33，≥30min。
+- 约束执行：保持 L0＋is_paused、`OKXQT_SHADOW_MIRROR=shadow`（.env 追加一行，未打印/未提交）；零委托、不下单/撤单/划转；dashboard/watchdog 全程未动。
+
+## 1 预检
+
+- 栈拓扑（装载前）：watchdog venv 20200→base 32008（在跑）；engine venv 1388→base 28688；dashboard venv 30044→base 32608（未动）。
+- 树静止：无跟踪修改；`utils.working_tree_state` 预览 clean=False、modified=0、untracked=971（docs 证据惯例）、dirty_py=[]、config_dirty=[]（scratch 探针已移出仓库为 `E:/新建文件夹/_probe_147_apikey_perm.py.retired`）。
+- 备份：`scripts/ops/backup_state.py --label pre_r150_load` → `backup/pre_r150_load_20261210_014046`，sqlite 在线备份＋逐表行数比对＋integrity_check **VERIFY OK**。
+- 装前交易所只读探针（`E:/新建文件夹/_probe_150_exchange.py`，仓库外）：is_testnet=False、positions=0、pending=0、algo(conditional/oco/trigger) 全 0、totalEq=14.1394、PROBE_OK。
+- 装前风险面：kill_switch enabled=true（reason=dashboard_web）；risk_status is_paused=true、DD 35.62%（engine_peak=21.9721）、repair_id=pr-605a9d5a9a4e、owner=engine:risk_drawdown。
+- .env：追加 `OKXQT_SHADOW_MIRROR=shadow`（grep 计数 1；其余内容未打印、未提交；gitignored）。
+
+## 2 停机窗
+
+- 01:41:11 `taskkill //PID 28688 //F`（只杀引擎真实 pid；venv 父 1388 随之退出）。
+- 01:41:33 watchdog 轮询重拉：venv 33992→base **35492**（22s 窗口）。watchdog 20200/32008、dashboard 30044/32608 未动。
+
+## 3 boot 核验
+
+- `data/boot_fingerprint.json`：commit=**a4e97ce**、role=engine、pid=**35492**、tree_clean=false（未跟踪证据 971 项，与上版 966 同构）、dirty_count=971、dirty_py=[]、dirty_py_truncated=0、config_dirty=[] —— 符合「已测代码树＋未跟踪证据」预期。
+- 启动链（trading 日志 pid=35492）：全局状态回放（14 键，2 个 boot/authority 键屏蔽）→ `[#372]` 暂停态不承接（#286；dropped is_paused/pause_time/pause_reason，receipt=boot_does_not_restore_pause_286）→ `#486` 首 tick 权益未可信守卫（config 种子 14.14）→ `[r122]` 启动 sanity：回放宽限结束后回撤仍 **35.62%** ≥ tier1 ⇒ 按真实回撤处置（峰值不自动改写）→ `_initialize_equity` 启动回撤 98.44%（peak=909.50）⇒ effective peak reset 到当前权益（防死循环，历史峰值保留审计）→ TIER3/MAX_DRAWDOWN 处置：`_reduce_all_positions: No positions to reduce` / `_force_liquidation: No positions to liquidate`（无持仓 no-op）→ 自锁落盘（is_paused=true, pause_owner=engine:risk_drawdown, pause_time=2026-12-10T01:42:05）→ OrderPersistence gate OPENED（startup sync local=0 exchange=0 aligned=0 inserted=0 ok=True）→ ConditionalOrderManager/StaleOrderManager/DataCleaner/策略 PREPARED 全链启动。
+- 错误扫描（error/stderr，01:41:35 起）：#368 脏树 CRITICAL（预期行）、#486（预期守卫）、r122 sanity／MAX_DRAWDOWN 处置（预期族）、#129 正解A（既有）；无新增不可归因 ERROR/Traceback。
+
+## 4 装载后核对（对照验收清单）
+
+| 验收项 | 结果 |
+|---|---|
+| boot_fingerprint commit=a4e97ce | ✓ commit=a4e97ce, pid=35492 |
+| dirty 符合预期 | ✓ dirty_py=[]、config_dirty=[]；tree_clean=false（未跟踪证据 971，预期） |
+| risk_status 暂停成立 | ✓ is_paused=true、owner=engine:risk_drawdown、tier3=true、pause_time=01:42:05 |
+| DD 35.62% 成立 | ✓ 01:42:01 sanity 与 01:42:04 处置均按 35.62%（分母 engine_peak=21.9721，保留审计）；risk_status.current_drawdown≈0 系 effective_peak 按设计 reset 到当前权益（防死循环），非回撤消失 |
+| repair_id=pr-605a9d5a9a4e | △ 现为 null（差异说明：该 id 为 12-09 23:06 上一代引擎对**签字 peak_repair 文件**的一次性消费（r136）；签字文件已归档 `data/peak_repair_applied/peak_repair_pr-605a9d5a9a4e.json`，`data/peak_repair_journal.jsonl` 可溯源；boot 无文件可消费 ⇒ null 属幂等设计，非状态丢失） |
+| L0 保持 | ✓ kill_switch enabled=true、reason=dashboard_web、history 未新增 |
+| orders.db 零新单 | ✓ mtime 仍为 12-08 16:01（未写）；order_attempts since boot 仅 REGIME_SWITCH 105＋signal_rejected 335（观测行），非观测 0 |
+| 交易所探针全空 | ✓ 装后重跑：positions=0、pending=0、algo 三型全 0、totalEq=14.1395（装前 14.1394，正常浮动）、PROBE_OK |
+| shadow_intents 开始积累 | ✓ 22 行=11 intent＋11 verdict 全配对（unpaired=0）；mode=shadow、phase=pre_risk_gate；verdict 全 blocked、reason=trading_paused:global_risk:Max drawdown exceeded；首样本 01:43:34（BTC/ETH ema_trend）→最新 01:46:02（SUI scalping），按 K 线节奏推进 |
+| health/heartbeat 正常 | ✓ heartbeat pid=35492 running、uptime 推进（270s@01:46:10）；health overall=good（api/redis/cleaner 100）；DataCleaner 0 error |
+
+- 影子开关核验：引擎进程真实 env（PEB 只读探针）含 `OKXQT_SHADOW_MIRROR=shadow`；账本 `data/shadow_intents.jsonl` 惰性创建于首样本 01:43:34（gitignored 数据面）。
+
+## 5 边界
+
+- 不改 config.yaml（config_dirty=[]）；不改任何交易判定；.env 密钥不打印不提交；仓库外探针脚本不入库。
+- 观察窗指标（≥30min，至 ≈02:12+）：①heartbeat uptime 持续推进；②error 日志零新增不可归因项；③orders.db 零新单、非观测 order_attempts=0；④shadow_intents 成对样本持续累积。任一异常立即停手报告。
+- 回滚：`git checkout b296747`（旧装载树）后按同窗口重拉 watchdog 引擎；数据面无变更需回滚（备份在 `backup/pre_r150_load_20261210_014046`）。

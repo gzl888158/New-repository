@@ -1,0 +1,54 @@
+============================= test session starts =============================
+collected 14 items
+
+tests\unit\test_r151_l2_slippage_no_rest.py F.FF.FFF...FF.               [100%]
+
+================================== FAILURES ===================================
+_________________ test_spread_uses_prefetched_ticker_no_rest __________________
+tests\unit\test_r151_l2_slippage_no_rest.py:55: in test_spread_uses_prefetched_ticker_no_rest
+    assert _run(ex._determine_order_type(
+E   TypeError: PositionEvictionMixin._determine_order_type() got an unexpected keyword argument 'prefetched_ticker'
+_________________ test_depth_exempt_small_notional_zero_rest __________________
+tests\unit\test_r151_l2_slippage_no_rest.py:99: in test_depth_exempt_small_notional_zero_rest
+    assert _run(ex._determine_order_type(
+E   TypeError: PositionEvictionMixin._determine_order_type() got an unexpected keyword argument 'prefetched_ticker'
+_________________ test_depth_large_notional_calls_depth_once __________________
+tests\unit\test_r151_l2_slippage_no_rest.py:114: in test_depth_large_notional_calls_depth_once
+    assert _run(ex._determine_order_type(
+E   TypeError: PositionEvictionMixin._determine_order_type() got an unexpected keyword argument 'prefetched_ticker'
+___________________ test_depth_exempt_threshold_from_config ___________________
+tests\unit\test_r151_l2_slippage_no_rest.py:149: in test_depth_exempt_threshold_from_config
+    assert _run(ex._determine_order_type(
+E   TypeError: PositionEvictionMixin._determine_order_type() got an unexpected keyword argument 'prefetched_ticker'
+____________________ test_depth_insufficient_still_market _____________________
+tests\unit\test_r151_l2_slippage_no_rest.py:162: in test_depth_insufficient_still_market
+    assert _run(ex._determine_order_type(
+E   TypeError: PositionEvictionMixin._determine_order_type() got an unexpected keyword argument 'prefetched_ticker'
+_______ test_market_data_prefetches_before_determine_and_passes_ticker ________
+tests\unit\test_r151_l2_slippage_no_rest.py:204: in test_market_data_prefetches_before_determine_and_passes_ticker
+    assert events[0] == "prefetch"
+E   AssertionError: assert ('determine', None) == 'prefetch'
+___________ test_ast_determine_order_type_accepts_prefetched_ticker ___________
+tests\unit\test_r151_l2_slippage_no_rest.py:298: in test_ast_determine_order_type_accepts_prefetched_ticker
+    assert "prefetched_ticker" in names
+E   AssertionError: assert 'prefetched_ticker' in ['self', 'order_data']
+_________ test_ast_determine_order_type_reads_exempt_notional_config __________
+tests\unit\test_r151_l2_slippage_no_rest.py:305: in test_ast_determine_order_type_reads_exempt_notional_config
+    assert "orderbook_depth_exempt_notional_usd" in src
+E   assert 'orderbook_depth_exempt_notional_usd' in '    async def _determine_order_type(self, order_data: Dict[str, Any]) -> str:\n        """P22-7: 限价优先策略 - 智能选择订单类型\n ...ad={spread_pct:.4%} > 3x max={max_spread:.4%}"\n            )\n            return "market"\n\n        return "limit"\n'
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r151_cfbase\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r151_l2_slippage_no_rest.py::test_spread_uses_prefetched_ticker_no_rest
+FAILED tests/unit/test_r151_l2_slippage_no_rest.py::test_depth_exempt_small_notional_zero_rest
+FAILED tests/unit/test_r151_l2_slippage_no_rest.py::test_depth_large_notional_calls_depth_once
+FAILED tests/unit/test_r151_l2_slippage_no_rest.py::test_depth_exempt_threshold_from_config
+FAILED tests/unit/test_r151_l2_slippage_no_rest.py::test_depth_insufficient_still_market
+FAILED tests/unit/test_r151_l2_slippage_no_rest.py::test_market_data_prefetches_before_determine_and_passes_ticker
+FAILED tests/unit/test_r151_l2_slippage_no_rest.py::test_ast_determine_order_type_accepts_prefetched_ticker
+FAILED tests/unit/test_r151_l2_slippage_no_rest.py::test_ast_determine_order_type_reads_exempt_notional_config
+=================== 8 failed, 6 passed, 1 warning in 1.83s ====================

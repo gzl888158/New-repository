@@ -560,7 +560,10 @@ class PeriodBaselineReanchor:
                         ledger = None
                 if ledger is not None:
                     try:
-                        ledger_fresh = bool(ledger.is_fresh())
+                        # fail-closed：只有显式 bool True 才视为新鲜。MagicMock/
+                        # 鸭子类型垃圾接口的 is_fresh() 真值不算——否则会劫持
+                        # legacy 通道并清空未消费的 tracker 增量（r231 测试面）。
+                        ledger_fresh = ledger.is_fresh() is True
                     except Exception:
                         ledger_fresh = False
                     if ledger_fresh:
@@ -569,13 +572,15 @@ class PeriodBaselineReanchor:
                             if (isinstance(delta, (int, float))
                                     and not isinstance(delta, bool)):
                                 bill_flow = float(delta)
+                                # 防双计：数值增量已由 ledger 记账，清空 legacy
+                                # tracker 增量（同源流水）。消费异常/非法类型时
+                                # 不清空，保持回退通道完整。
+                                try:
+                                    am.consume_external_flow_delta()
+                                except Exception:
+                                    pass
                         except Exception as e:
                             logger.debug(f"Consume ledger flow delta failed: {e}")
-                        # 防双计：ledger 独占账单通道时清空 legacy tracker 增量。
-                        try:
-                            am.consume_external_flow_delta()
-                        except Exception:
-                            pass
                     else:
                         try:
                             ledger.emit_stale_alarm(

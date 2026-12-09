@@ -296,6 +296,37 @@ def test_reanchor_prefers_fresh_ledger_and_drains_tracker_no_double_count(tmp_pa
     assert stub.alarms == []
 
 
+class _TruthyLedgerStub:
+    """鸭子类型垃圾接口：is_fresh() 返回真值但非 bool（MagicMock 同族）。"""
+
+    def __init__(self, delta):
+        self._delta = delta
+        self.alarms = []
+
+    def is_fresh(self, max_age_s=120.0):
+        return "yes"  # 非 bool 真值 —— 必须 fail-closed
+
+    def consume_delta(self):
+        d, self._delta = self._delta, 0.0
+        return d
+
+    def emit_stale_alarm(self, reason, severity="warning", detail=""):
+        self.alarms.append((reason, severity))
+
+
+def test_reanchor_garbage_ledger_interface_fails_closed_to_legacy(tmp_path):
+    """r231 面回归钉：非 bool 的 is_fresh() 真值不得劫持通道（MagicMock 场景）。
+    修复前该套件唯一新红即此路径：mock ledger 被当新鲜，tracker 8.44 增量被清空。"""
+    from kernel.external_flow import PeriodBaselineReanchor
+
+    stub = _TruthyLedgerStub(-5.0)
+    am = _AM(tracker_delta=-150.0, ledger=stub)
+    risk = _Risk(am)
+    PeriodBaselineReanchor(0.05).apply(risk, equity=550.0, upl=0.0)
+    assert risk._peak_equity == pytest.approx(550.0)   # 回退 tracker 的 −150
+    assert stub.alarms and stub.alarms[0][0] == "reanchor_fallback"
+
+
 def test_reanchor_stale_ledger_alarms_and_falls_back(tmp_path):
     from kernel.external_flow import PeriodBaselineReanchor
 

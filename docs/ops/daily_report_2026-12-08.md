@@ -178,3 +178,13 @@
 - 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
 - 装载注意：装载即启用四闸门＋O1 成交换锚；运行期用 `exit_arbiter_audit.py baseline`（装前）→观察窗→`verify` 判 rc；回滚＝config `exit_arbiter.enabled:false` 或 revert 8e7de3e＋32c7926。
 - 待办：B3 P2（TP ladder：TP trigger 占比 20.5%→≥35%）。
+
+## 十九、r142 B3-P2 批次：阶梯 TP 对齐 MFE 分布（pct 固定档位＋小资金单档近 TP＋审计 tp 口径；代码 118dcc2 待装载）
+
+- **① 红证先行**：`tests/unit/test_r142_b3p2_tp_ladder.py`（21 用例）＋r121 2 张期望升级 [1,1,0]→[2,0,0]（注明局部替代）；HEAD 44484b3 上 19F/10P（10 通过＝向后兼容保留项），证据 `docs/ops/_r142_red_proof.txt`。
+- **② 实施（提交 118dcc2 九文件 +839/−81）**：config staged_tp 增 pct（near 0.6%／mid 1.35%／far 2.2%，ratio 回退旧口径；min_tp_cost_mult=3.0 保留）→引擎 pct 解析（旧 dict 等值语义不变）→管理器 `resolve_staged_tp_levels` 统一出档（place_staged 使用）→小资金 allocate 全部给近档（2 张 [2,0,0]，0 量档跳过＝单档近 TP 全量出）→包装层回退复用 resolver＋P17 通用逐档防护→审计脚本增 `tp-baseline`/`tp-verify`（schema `tp_ladder_baseline.v1`，tp_verify_rc rc 0/1/2，默认目标 0.35/0.45）。设计：`docs/ops/_r142_b3p2_tp_ladder.md`。
+- **③ 验收对照**：live DB 只读复算 tp_direct 24/117＝0.2051、TP 族 48/117＝0.4103（与 r134 逐位一致；装载前 tp-verify rc=1 符合预期，装载后观察窗复测目标 ≥0.35/≥0.45）；费用门槛 0.3% 语义保留（pin＋拦截/放行测试）；小资金 2 张单档近 TP（单测＋放置集成）。
+- **④ 测试与回归**：目标绿 29P＋邻接 187P；全量回归 run_id `20261209_142308_chunked`（23 桶 8,673 items，guard CLEAN at 118dcc2）＝8,669P/4F/0E/0S，4 红全已知——c04 冻结（[A]+3,478＝264,597→268,075，本批 +31 numstat 精确）／c17＝r74/r77 census＋r85 killswitch（新增测试文件使 r74 由 c16 移入 c17，c16 转绿）；对比上轮 8,645P：+24P 零新红。证据：`docs/ops/_regression_20261209_142308_chunked_final.txt`。
+- 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
+- 装载注意：near 固定入场＋0.6%；快速行情可能 51279 拒单（逐档 fail-open）；far 高于 2.2% 目标时仅尾仓；回滚＝revert 118dcc2 或删除 config pct 字段回旧口径。
+- 待办：B3 P3（保本/移动分层：MFE 捕获 p50 9.8%→≥40%、保本族 ≤15%）。

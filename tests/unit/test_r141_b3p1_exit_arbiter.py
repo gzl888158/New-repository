@@ -1,7 +1,7 @@
 """r141（B3-P1）单一出场仲裁器：优先级仲裁 + 60s 冷却 + 安全旁路 + 决策日志。红证先行。
 
 对 HEAD（r140 收口 fce9dcc）预期全红：
-- `core/exit_arbiter.py` 不存在（模块/语义类测试红）；
+- `kernel/exit_arbiter.py` 不存在（模块/语义类测试红）；
 - 三处闸门（handle_signal / 直排队列两条 / execute_order）与条件单成交换锚未接线（布线类测试红）。
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 try:  # 红证期容忍模块缺失：每个用例自行断言可读的失败消息
-    from core import exit_arbiter as _ea
+    from kernel import exit_arbiter as _ea
 except Exception:  # pragma: no cover - 红证路径
     _ea = None
 
@@ -24,7 +24,7 @@ from execution.order_executor._signal_handling import SignalHandlingMixin
 
 
 def _ea_mod():
-    assert _ea is not None, "core/exit_arbiter.py 未实现（B3-P1 红证）"
+    assert _ea is not None, "kernel/exit_arbiter.py 未实现（B3-P1 红证）"
     return _ea
 
 

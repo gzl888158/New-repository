@@ -5,7 +5,7 @@ r141（B3-P1 单一出场仲裁器）红证
 结果：35 failed, 0 passed（红证成立）
 
 红因分类：
-- core/exit_arbiter.py 不存在（优先级表/分类/冷却/日志/旁路语义类用例）
+- kernel/exit_arbiter.py 不存在（优先级表/分类/冷却/日志/旁路语义类用例）
 - SignalHandlingMixin._exit_arbiter_pass 未实现（闸门类用例）
 - 三处闸门未接线：handle_signal（AST）、动态止损/阶梯TP 直排队列（AST）、execute_order（AST）
 - ConditionalOrderManager.set_exit_arbiter 未实现（条件单成交换锚用例）

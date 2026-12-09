@@ -40,7 +40,7 @@
 
 ## 3 设计（纯本地协调层，不改交易所条件单结构）
 
-新增 `core/exit_arbiter.py`：
+新增 `kernel/exit_arbiter.py`（执行修复：初版误放 core/，触发 execution→core 反向依赖与包级环，按门禁指引下沉 kernel/；execution 的 fan_out 已含 kernel，零新增边）：
 
 - `EXIT_SOURCE_PRIORITY`：exchange_conditional(1) > breakeven(2) > partial(3) > trailing(4) > strategy_tp(5)；safety(0, 永久旁路)。
 - 分类 `classify_exit_signal()`：安全旁路＝strategy_name∈{risk_l3,risk_l5,system,blacklist,session_drain} 或 signal_type 含 stop_loss/stop/emergency/liquidation/margin_call/hedge，或纯 close/exit/reduce（保损平仓不仲裁）；profit_lock 按 exit_reason 映射三级；其余含 tp/take_profit/trailing → strategy_tp；未知 → 安全旁路（保守）。
@@ -81,4 +81,4 @@
 
 - 未重启/未下单/未改交易所条件单结构；行为变更仅在下次装载后生效。
 - 回滚杠杆：config `exit_arbiter.enabled:false`（零行为变化）；或 revert 本批提交。
-- 复杂度：新增 `core/exit_arbiter.py`（[A] 类）；`_signal_handling.py`/`conditional_order_manager.py`/`_config_builder.py` 小接线；c04 冻结门禁预计维持已知红，按 numstat 归因。
+- 复杂度：新增 `kernel/exit_arbiter.py`（[A] 类）；`_signal_handling.py`/`conditional_order_manager.py`/`_config_builder.py` 小接线；c04 冻结门禁预计维持已知红，按 numstat 归因。

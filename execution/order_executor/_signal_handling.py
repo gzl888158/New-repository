@@ -288,7 +288,7 @@ class SignalHandlingMixin:
         """r141（B3-P1）：懒创建单一出场仲裁器（config 缺省即关闭，零行为变化）。"""
         arbiter = getattr(self, "_exit_arbiter", None)
         if arbiter is None:
-            from core.exit_arbiter import ExitArbiter
+            from kernel.exit_arbiter import ExitArbiter
             arbiter = ExitArbiter(getattr(self, "config", None))
             self._exit_arbiter = arbiter
         return arbiter

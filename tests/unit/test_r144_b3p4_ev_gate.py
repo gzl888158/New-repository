@@ -234,8 +234,11 @@ def _validator(model):
 
 
 def _run(coro):
+    # 必须用 asyncio.run（自建并关闭事件循环）：chunk 内先跑的用例可能已关闭默认循环，
+    # get_event_loop() 会抛 RuntimeError 且留下"never awaited"协程（chunk15 红→连带
+    # r38 泄漏断言失败）。asyncio.run 与外部循环状态无关，避免跨用例顺序耦合。
     import asyncio
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return asyncio.run(coro)
 
 
 def _stub_model(action):

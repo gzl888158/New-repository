@@ -1,0 +1,67 @@
+============================= test session starts =============================
+collected 10 items
+
+tests\unit\test_r153_l4_account_snapshot.py F.FF.FF.F.                   [100%]
+
+================================== FAILURES ===================================
+_______________ test_one_order_one_account_fetch_across_stages ________________
+tests\unit\test_r153_l4_account_snapshot.py:94: in test_one_order_one_account_fetch_across_stages
+    assert h.okx_client.account_calls == 1
+E   assert 2 == 1
+E    +  where 2 = <test_r153_l4_account_snapshot._Client object at 0x000002647B7331A0>.account_calls
+E    +    where <test_r153_l4_account_snapshot._Client object at 0x000002647B7331A0> = <test_r153_l4_account_snapshot._Host object at 0x000002647B7331D0>.okx_client
+__________ test_margin_check_survives_rest_outage_within_stale_grace __________
+tests\unit\test_r153_l4_account_snapshot.py:115: in test_margin_check_survives_rest_outage_within_stale_grace
+    assert h._check_margin_sufficient(SYMBOL, QTY, PRICE, 10) is True
+E   AssertionError: assert False is True
+E    +  where False = _check_margin_sufficient('ETH-USDT-SWAP', 0.01, 1701.74, 10)
+E    +    where _check_margin_sufficient = <test_r153_l4_account_snapshot._Host object at 0x000002647CAA5010>._check_margin_sufficient
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 03:29:42.212 | ERROR    | execution.order_executor._capital_checks:_check_margin_sufficient:233 - Margin pre-check exception for ETH-USDT-SWAP: rest down, fail-closed (block order)
+_________________ test_rest_outage_one_attempt_per_ttl_window _________________
+tests\unit\test_r153_l4_account_snapshot.py:131: in test_rest_outage_one_attempt_per_ttl_window
+    assert first == ACCOUNT and second == ACCOUNT and margin is True
+E   AssertionError: assert ({'totalEq': '...eq': '1000'}]} == {'totalEq': '...eq': '1000'}]}
+E     
+E     Omitting 2 identical items, use -vv to show
+E     Use -v to get more diff and {'totalEq': '...eq': '1000'}]} == {'totalEq': '...eq': '1000'}]}
+E     
+E     Omitting 2 identical items, use -vv to show
+E     Use -v to get more diff and False is True)
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 03:29:42.219 | WARNING  | execution.order_executor._position_eviction:_get_account_info_cached:117 - Failed to fetch account info: rest down
+2026-12-10 03:29:42.219 | DEBUG    | execution.order_executor._position_eviction:_get_account_info_cached:121 - Hygiene-5: account_info cache within grace period (age=30.0s < 60s), using cached
+2026-12-10 03:29:42.219 | WARNING  | execution.order_executor._position_eviction:_get_account_info_cached:117 - Failed to fetch account info: rest down
+2026-12-10 03:29:42.219 | DEBUG    | execution.order_executor._position_eviction:_get_account_info_cached:121 - Hygiene-5: account_info cache within grace period (age=30.0s < 60s), using cached
+2026-12-10 03:29:42.230 | ERROR    | execution.order_executor._capital_checks:_check_margin_sufficient:233 - Margin pre-check exception for ETH-USDT-SWAP: rest down, fail-closed (block order)
+______________ test_first_order_balance_transfer_shares_snapshot ______________
+tests\unit\test_r153_l4_account_snapshot.py:152: in test_first_order_balance_transfer_shares_snapshot
+    assert h.okx_client.account_calls == 1
+E   assert 2 == 1
+E    +  where 2 = <test_r153_l4_account_snapshot._Client object at 0x000002647CAA6FC0>.account_calls
+E    +    where <test_r153_l4_account_snapshot._Client object at 0x000002647CAA6FC0> = <test_r153_l4_account_snapshot._Host object at 0x000002647CAA7050>.okx_client
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 03:29:42.246 | DEBUG    | execution.order_executor._capital_checks:_ensure_trading_balance:329 - Fund transfer skipped (unified account or already in trading)
+_________________ test_positions_snapshot_ttl_defaults_to_5s __________________
+tests\unit\test_r153_l4_account_snapshot.py:161: in test_positions_snapshot_ttl_defaults_to_5s
+    assert 'get("positions_cache_ttl", 5.0)' in src, (
+E   AssertionError: positions 快照 TTL 必须与 account 快照同为 5s（r133 §2.3 口径）
+E   assert 'get("positions_cache_ttl", 5.0)' in '    def __init__(self, config: Dict[str, Any], okx_client, redis_cache, sqlite_storage, account_manager=None, trade_j...c_cfg.get("clordid_cache_size", 1000)\n        self._clordid_cache_ttl = exec_cfg.get("clordid_cache_ttl_sec", 3600)\n'
+_____________ test_all_account_consumers_read_the_shared_snapshot _____________
+tests\unit\test_r153_l4_account_snapshot.py:181: in test_all_account_consumers_read_the_shared_snapshot
+    assert "self._get_account_info_cached()" in checks
+E   assert 'self._get_account_info_cached()' in '"""Position checks, capital reconciliation, margin validation, symbol blocking."""\nimport asyncio\nimport time\nfrom...e:\n            logger.debug(f"_get_leverage_safety_ratio fallback to base_ratio: {e}")\n        return base_ratio\n\n'
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\_r153_red\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r153_l4_account_snapshot.py::test_one_order_one_account_fetch_across_stages
+FAILED tests/unit/test_r153_l4_account_snapshot.py::test_margin_check_survives_rest_outage_within_stale_grace
+FAILED tests/unit/test_r153_l4_account_snapshot.py::test_rest_outage_one_attempt_per_ttl_window
+FAILED tests/unit/test_r153_l4_account_snapshot.py::test_first_order_balance_transfer_shares_snapshot
+FAILED tests/unit/test_r153_l4_account_snapshot.py::test_positions_snapshot_ttl_defaults_to_5s
+FAILED tests/unit/test_r153_l4_account_snapshot.py::test_all_account_consumers_read_the_shared_snapshot
+=================== 6 failed, 4 passed, 1 warning in 2.77s ====================

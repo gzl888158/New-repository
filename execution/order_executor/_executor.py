@@ -456,6 +456,22 @@ class OrderExecutor(
                     )
                     return False
 
+            # r141（B3-P1）：出场订单统一过单一仲裁闸门（含 execute_order 外部调用方；
+            # 安全出场旁路放行，仅保护性出场受 60s 冷却去重约束）
+            try:
+                is_close_order = bool(order_data.get("reduce_only", False))
+                if not is_close_order:
+                    sig = str(order_data.get("signal_type", "")).lower()
+                    is_close_order = any(
+                        kw in sig for kw in
+                        ("stop_loss", "stop", "take_profit", "close", "reduce",
+                         "liquidation", "margin_call", "exit", "trailing", "tp")
+                    )
+                if is_close_order and not self._exit_arbiter_pass(order_data):
+                    return False
+            except Exception as e:
+                logger.debug(f"Exit arbiter gate skipped (fail-open): {e}")
+
             order_id = await self._order_queue.add_order(order_data)
             return bool(order_id)
         except Exception as e:

@@ -49,6 +49,11 @@ class SignalHandlingMixin:
             stale_cutoff = now - self._close_signal_guard_ttl * 3
             for k in [k for k, v in self._close_signal_guard.items() if v < stale_cutoff]:
                 self._close_signal_guard.pop(k, None)
+            # r141（B3-P1）：单一出场仲裁器 — 保护性出场在 (symbol:pos_side) 上 60s 冷却
+            # 去重（交易所条件单成交 > 保本 > 分批 > 移动 > 策略TP）；止损/风控/紧急等
+            # 安全出场永久旁路。决策日志 exit_decision.v1 全量留痕，失败 fail-open。
+            if not self._exit_arbiter_pass(signal_data):
+                return False
         if reject_invalid_agi_context(self, signal_data, is_close_signal): return False
         if not is_close_signal:
             # 信号质量阈值
@@ -279,6 +284,30 @@ class SignalHandlingMixin:
             self._record_open_rejection(strategy_name, "execution_queue", "order_queue_rejected")
         return bool(order_id)
 
+    def get_exit_arbiter(self):
+        """r141（B3-P1）：懒创建单一出场仲裁器（config 缺省即关闭，零行为变化）。"""
+        arbiter = getattr(self, "_exit_arbiter", None)
+        if arbiter is None:
+            from core.exit_arbiter import ExitArbiter
+            arbiter = ExitArbiter(getattr(self, "config", None))
+            self._exit_arbiter = arbiter
+        return arbiter
+
+    def _exit_arbiter_pass(self, signal_data: Dict[str, Any]) -> bool:
+        """r141（B3-P1）：出场仲裁闸门。True=放行（安全旁路或获准）；False=60s 冷却拒绝。"""
+        try:
+            allowed, reason = self.get_exit_arbiter().check_and_record(signal_data)
+            if not allowed:
+                logger.info(
+                    f"Exit arbiter dedup: {signal_data.get('symbol', '')} "
+                    f"{signal_data.get('strategy_name', '')} "
+                    f"{signal_data.get('signal_type', '')} skipped ({reason})"
+                )
+            return bool(allowed)
+        except Exception as e:  # 仲裁器故障 fail-open：绝不因协调层阻塞出场
+            logger.debug(f"Exit arbiter gate failed open: {e}")
+            return True
+
     async def _manage_orphan_risk(self, symbol: str, position):
         """为无策略归属的持仓（orphan/sync）提供基本止损和止盈管理。
 
@@ -481,7 +510,9 @@ class SignalHandlingMixin:
                             "close_position": True,
                         }
                     }
-                    if self._order_queue:
+                    # r141（B3-P1）：直排队列的动态止损同样过单一仲裁闸门
+                    # （止损执行属安全旁路，永远放行，仅设冷却锚防止利润锁紧随重复减仓）
+                    if self._order_queue and self._exit_arbiter_pass(close_signal["data"]):
                         await self._order_queue.add_order(close_signal["data"])
                         self._stop_pending.add(stop_key)
             except Exception as e:
@@ -525,6 +556,10 @@ class SignalHandlingMixin:
                 "reason": reason
             }
 
+            # r141（B3-P1）：阶梯TP/时间止盈属保护性出场，过仲裁闸门（60s 冷却去重）；
+            # 拒绝时不再执行后续止损联动（本轮 TP 未发生）。
+            if not self._exit_arbiter_pass(tp_signal):
+                return
             if self._order_queue:
                 await self._order_queue.add_order(tp_signal)
 

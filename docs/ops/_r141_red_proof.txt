@@ -1,0 +1,46 @@
+r141（B3-P1 单一出场仲裁器）红证
+=====================================
+基线：HEAD=fce9dcc（r140 收口），测试文件 tests/unit/test_r141_b3p1_exit_arbiter.py
+命令：python -m pytest tests/unit/test_r141_b3p1_exit_arbiter.py -q
+结果：35 failed, 0 passed（红证成立）
+
+红因分类：
+- core/exit_arbiter.py 不存在（优先级表/分类/冷却/日志/旁路语义类用例）
+- SignalHandlingMixin._exit_arbiter_pass 未实现（闸门类用例）
+- 三处闸门未接线：handle_signal（AST）、动态止损/阶梯TP 直排队列（AST）、execute_order（AST）
+- ConditionalOrderManager.set_exit_arbiter 未实现（条件单成交换锚用例）
+- _config_builder 未接线、config.yaml 无 exit_arbiter 块
+- scripts/ops/exit_arbiter_audit.py 不存在（族映射/46.2% 复现/dup60/rc 用例）
+
+失败用例清单（35）：
+test_priority_table_exact
+test_classify_profit_lock_reasons
+test_classify_safety_sources[0-7]（8 个参数化）
+test_classify_profit_sources[0-3]（4 个参数化）
+test_first_allowed_second_denied_then_allowed_after_cooldown
+test_key_isolation_symbol_and_side
+test_safety_bypass_always_allowed_and_anchors
+test_exchange_fill_anchor_blocks_local_profit_exit
+test_wildcard_key_blocks_both_sides
+test_decision_log_rows_cover_all_verdicts
+test_decision_log_io_fail_open
+test_disabled_zero_change_and_no_log
+test_cooldown_zero_never_denies
+test_mixin_gate_deny_allow_fail_open
+test_mixin_lazy_creates_arbiter
+test_handle_signal_gate_after_burst_dedup_ast
+test_direct_enqueue_gates_ast
+test_execute_order_gate_ast
+test_conditional_manager_fill_anchor_runtime
+test_config_builder_wires_arbiter
+test_config_yaml_exit_arbiter_block
+test_audit_script_classify_family
+test_audit_script_reproduces_r134_baseline
+test_audit_script_dup60_detection
+test_audit_script_verify_rc
+
+勘察基线佐证（只读 trading.db）：
+- 30d n=117：保本 30（dynamic_tp1_breakeven_stop 26＋profit_lock_breakeven 4）＋分批 13＋移动 11
+  ＝54/117＝46.15% ≈ r134 §2.1 的 46.2%。
+- 全期同 symbol 60s 内连续两笔出场共 15 对，其中 14 对为 tp_tp1→tp_tp1（本地阶梯TP直排，
+  3s 突发去重完全覆盖不到）；另 1 对后笔为 take_profit（交易所条件单成交，仲裁器不可及）。

@@ -78,6 +78,8 @@ class ConditionalOrderManager:
         # algo 触发成交落库：由 scheduler 注入，未注入时降级为跳过落库（不阻塞同步）
         self._fill_quality_tracker = None
         self._trade_journal = None
+        # r141（B3-P1）：单一出场仲裁器，由 scheduler 注入；条件单触发成交设最高优先锚
+        self._exit_arbiter = None
         # P1-5: 自适应止盈止损引擎，由 scheduler 注入，未注入时降级为使用静态TP计算
         self._adaptive_tp_sl_engine = None
 
@@ -191,6 +193,10 @@ class ConditionalOrderManager:
     def set_trade_journal(self, trade_journal):
         """注入交易日志，用于 algo 触发成交落库 trade_records/trades 对齐。"""
         self._trade_journal = trade_journal
+
+    def set_exit_arbiter(self, arbiter):
+        """r141（B3-P1）：注入单一出场仲裁器——条件单触发成交作为最高优先冷却锚。"""
+        self._exit_arbiter = arbiter
 
     def set_adaptive_tp_sl_engine(self, engine):
         """P1-5: 注入自适应止盈止损引擎，用于心跳恢复时使用当前自适应TP水平"""
@@ -584,6 +590,18 @@ class ConditionalOrderManager:
             expected_px = trigger_px if trigger_px > 0 else fill_px
 
             strategy_name = self._infer_strategy_for_symbol(symbol)
+
+            # r141（B3-P1）：条件单触发成交设最高优先出场锚（交易所条件单 > 本地保护性
+            # 出场）——成交换锚后 60s 内本地保本/分批/移动/策略TP 被仲裁去重。
+            try:
+                arbiter = getattr(self, "_exit_arbiter", None)
+                if arbiter is not None:
+                    pos_side = str(algo_order.get("posSide") or order_detail.get("posSide") or "")
+                    if not pos_side:  # 净持仓模式：按平仓方向推导（sell 平多 / buy 平空）
+                        pos_side = "long" if side == "sell" else "short"
+                    arbiter.note_exchange_fill(symbol, pos_side, kind=str(actual_side or "tp"))
+            except Exception as e:
+                logger.debug(f"Exit arbiter fill anchor skipped: {e}")
 
             if self._fill_quality_tracker:
                 self._fill_quality_tracker.record_fill(

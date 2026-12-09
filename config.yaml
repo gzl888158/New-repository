@@ -1355,6 +1355,14 @@ trailing_take_profit:
   check_interval: 5
   cooldown_seconds: 60
   min_notional_usd: 1.0
+# r141（B3-P1）：单一出场仲裁器 — 保护性出场（交易所条件单成交 > 保本 > 分批 > 移动 >
+# 策略TP）按 (symbol:pos_side) 维度 60s 冷却去重；止损/风控/紧急等安全出场永久旁路。
+# 纯本地协调层，不改交易所条件单结构；决策日志 exit_decision.v1 落 data/（gitignored）。
+# enabled:false 即回滚为零行为变化。装载后验收：scripts/ops/exit_arbiter_audit.py verify。
+exit_arbiter:
+  enabled: true
+  cooldown_seconds: 60
+  decision_log: data/exit_decisions.jsonl
 profit_lock:
   enabled: true
   # r122：0.5%→0.9% 保本、0.4%→0.7% 移动——MFE p50 仅 0.37%，0.5%/0.4% 的

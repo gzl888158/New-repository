@@ -453,6 +453,8 @@ class ConfigBuilderMixin:
         self.conditional_order_manager = ConditionalOrderManager(self.config, self.okx_client, self.redis_cache)
         self.conditional_order_manager.set_fill_quality_tracker(self.fill_quality_tracker)
         self.conditional_order_manager.set_trade_journal(self.trade_journal)
+        # r141（B3-P1）：单一出场仲裁器接入——条件单触发成交设最高优先冷却锚
+        self.conditional_order_manager.set_exit_arbiter(self.order_executor.get_exit_arbiter())
         self.order_executor.set_conditional_manager(self.conditional_order_manager)
         self.stop_loss_manager.set_conditional_manager(self.conditional_order_manager)
 

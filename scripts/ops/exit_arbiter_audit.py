@@ -1,0 +1,233 @@
+"""r141（B3-P1）单一出场仲裁器验收审计：只读 trading.db 的出场族分布与 60s 重复减仓。
+
+口径对齐 r134 §2.1（30d n=117：保本 30＋分批 13＋移动 11＝54/117＝46.2%）：
+- 保本族 = profit_lock_breakeven ∪ dynamic_tp1_breakeven_stop（动态止损上移保本后的触发）
+- 分批族 = profit_lock_partial；移动族 = profit_lock_trailing
+- 保护性提前退出占比 = (保本＋分批＋移动) / 全部出场行
+- dup60 = 同 symbol 相邻两笔出场相隔 <60s 且后一笔为「本地保护性出场」的对数
+  （后一笔 exit_reason ∈ tp_tp1/tp_tp2/tp_tp3/profit_lock_*；交易所条件单成交 take_profit
+   属仲裁器不可及，不计违规——仲裁器只能通过冷却锚抑制本地后续动作）
+
+用法：
+  python scripts/ops/exit_arbiter_audit.py baseline --days 30 [--db data/trading.db] [--out data/_exit_arbiter_baseline.json]
+  python scripts/ops/exit_arbiter_audit.py verify   --days 30 [--db data/trading.db] [--baseline ...] [--target-share 0.25] [--tolerance 0.0]
+
+rc：0=达标；1=未达标/与基线口径不符；2=数据/基线缺失（fail-honest，绝不静默当空）。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+from collections import defaultdict
+from datetime import datetime
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+BASELINE_SCHEMA = "exit_arbiter_baseline.v1"
+
+FAMILY_BREAKEVEN = "breakeven"
+FAMILY_PARTIAL = "partial"
+FAMILY_TRAILING = "trailing"
+FAMILY_TP_DIRECT = "tp_direct"
+FAMILY_STOP_LOSS = "stop_loss"
+FAMILY_GRID = "grid"
+FAMILY_RISK = "risk"
+FAMILY_OTHER = "other"
+
+PROTECTIVE_FAMILIES = (FAMILY_BREAKEVEN, FAMILY_PARTIAL, FAMILY_TRAILING)
+
+# 仲裁器可抑制的「本地保护性出场」（dup60 违规判定的后一笔口径）
+LOCAL_PROFIT_EXIT_REASONS = frozenset({
+    "tp_tp1", "tp_tp2", "tp_tp3",
+    "profit_lock_breakeven", "profit_lock_partial", "profit_lock_trailing",
+})
+
+_EXACT_FAMILY = {
+    "profit_lock_breakeven": FAMILY_BREAKEVEN,
+    "dynamic_tp1_breakeven_stop": FAMILY_BREAKEVEN,
+    "dynamic_breakeven_stop": FAMILY_BREAKEVEN,
+    "dynamic_partial_breakeven_stop": FAMILY_BREAKEVEN,
+    "profit_lock_partial": FAMILY_PARTIAL,
+    "profit_lock_trailing": FAMILY_TRAILING,
+    "dynamic_trailing_stop": FAMILY_TRAILING,
+    "tp_tp1": FAMILY_TP_DIRECT,
+    "tp_tp2": FAMILY_TP_DIRECT,
+    "tp_tp3": FAMILY_TP_DIRECT,
+    "take_profit": FAMILY_TP_DIRECT,
+    "stop_loss": FAMILY_STOP_LOSS,
+    "grid_layer_exit": FAMILY_GRID,
+    "risk_reduce": FAMILY_RISK,
+}
+
+
+def classify_family(exit_reason: Any) -> str:
+    """把 exit_reason 归入 r134 §2.1 的七族＋other（未知不猜）。"""
+    er = str(exit_reason or "").strip().lower()
+    if er in _EXACT_FAMILY:
+        return _EXACT_FAMILY[er]
+    if er.startswith("tp_"):
+        return FAMILY_TP_DIRECT
+    if "stop_loss" in er:
+        return FAMILY_STOP_LOSS
+    return FAMILY_OTHER
+
+
+def _parse_time(text: str) -> Optional[datetime]:
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(str(text).strip())
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(str(text).strip(), fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def count_dup60(rows: Iterable[Tuple[str, str, Any]], window_seconds: float = 60.0) -> int:
+    """同 symbol 相邻出场 <60s 且后一笔为本地保护性出场 → 违规对数。"""
+    by_symbol: Dict[str, List[Tuple[datetime, str]]] = defaultdict(list)
+    for symbol, exit_time, exit_reason in rows:
+        ts = _parse_time(exit_time)
+        if ts is None:
+            continue
+        by_symbol[str(symbol or "")].append((ts, str(exit_reason or "").strip().lower()))
+    count = 0
+    for items in by_symbol.values():
+        items.sort(key=lambda x: x[0])
+        for prev, cur in zip(items, items[1:]):
+            if (cur[0] - prev[0]).total_seconds() < window_seconds and cur[1] in LOCAL_PROFIT_EXIT_REASONS:
+                count += 1
+    return count
+
+
+def summarize(rows: Iterable[Tuple[str, str, Any]]) -> Dict[str, Any]:
+    """rows=(symbol, exit_time, exit_reason)。返回族计数、保护性占比与 dup60。"""
+    rows = list(rows)
+    families: Dict[str, int] = {f: 0 for f in (
+        FAMILY_BREAKEVEN, FAMILY_PARTIAL, FAMILY_TRAILING, FAMILY_TP_DIRECT,
+        FAMILY_STOP_LOSS, FAMILY_GRID, FAMILY_RISK, FAMILY_OTHER)}
+    for _symbol, _t, reason in rows:
+        families[classify_family(reason)] += 1
+    total = len(rows)
+    protective = sum(families[f] for f in PROTECTIVE_FAMILIES)
+    return {
+        "total": total,
+        "families": families,
+        "protective": protective,
+        "protective_share": round(protective / total, 4) if total else 0.0,
+        "dup60": count_dup60(rows),
+    }
+
+
+def load_rows(db_path: str, days: int) -> Optional[List[Tuple[str, str, str]]]:
+    """只读窗口查询；库/表缺失返回 None（fail-honest）。"""
+    if not os.path.exists(db_path):
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            return conn.execute(
+                "SELECT symbol, exit_time, exit_reason FROM trades "
+                "WHERE exit_time IS NOT NULL AND exit_time != '' "
+                "AND exit_time >= datetime('now', ?)",
+                (f"-{int(days)} days",),
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+
+
+def load_baseline(path) -> Optional[Dict[str, Any]]:
+    if not path or not os.path.exists(str(path)):
+        return None
+    try:
+        with open(str(path), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) and data.get("schema") == BASELINE_SCHEMA else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+_MISSING = object()
+
+
+def verify_rc(summary: Dict[str, Any], baseline: Any = _MISSING,
+              target_share: float = 0.25, tolerance: float = 0.0) -> int:
+    """rc：2=基线缺失(fail-honest)；1=占比/dup60 未达标；0=达标。"""
+    if baseline is None:
+        return 2
+    if summary.get("protective_share", 1.0) > target_share + tolerance:
+        return 1
+    if int(summary.get("dup60", 0)) > 0:
+        return 1
+    return 0
+
+
+def cmd_baseline(args) -> int:
+    rows = load_rows(args.db, args.days)
+    if rows is None:
+        print(f"[rc=2] trading.db 不存在或不可读: {args.db}")
+        return 2
+    summary = summarize(rows)
+    payload = dict(summary, schema=BASELINE_SCHEMA, captured_at=datetime.now().isoformat(),
+                   window_days=args.days, source=args.db)
+    if args.out:
+        parent = os.path.dirname(args.out)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(f"[rc=0] baseline 已保存: {args.out}" if args.out else "[rc=0] baseline 完成")
+    return 0
+
+
+def cmd_verify(args) -> int:
+    baseline = load_baseline(args.baseline)
+    if baseline is None:
+        print(f"[rc=2] 基线缺失或损坏: {args.baseline}（先跑 baseline 子命令）")
+        return 2
+    rows = load_rows(args.db, args.days)
+    if rows is None:
+        print(f"[rc=2] trading.db 不存在或不可读: {args.db}")
+        return 2
+    summary = summarize(rows)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    base_share = baseline.get("protective_share")
+    print(f"基线(存放 {baseline.get('window_days')}d): protective_share={base_share} dup60={baseline.get('dup60')}")
+    rc = verify_rc(summary, baseline=baseline, target_share=args.target_share,
+                   tolerance=args.tolerance)
+    if rc == 0:
+        print(f"[rc=0] 达标：protective_share={summary['protective_share']} "
+              f"(≤{args.target_share}+{args.tolerance}) dup60={summary['dup60']}")
+    else:
+        print(f"[rc=1] 未达标：protective_share={summary['protective_share']} "
+              f"(目标≤{args.target_share}+{args.tolerance}) dup60={summary['dup60']}")
+    return rc
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="r141 B3-P1 出场仲裁器只读审计")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    for name in ("baseline", "verify"):
+        p = sub.add_parser(name)
+        p.add_argument("--db", default="data/trading.db")
+        p.add_argument("--days", type=int, default=30)
+        p.add_argument("--baseline", default="data/_exit_arbiter_baseline.json")
+        p.add_argument("--target-share", type=float, default=0.25)
+        p.add_argument("--tolerance", type=float, default=0.0)
+        if name == "baseline":
+            p.add_argument("--out", default="data/_exit_arbiter_baseline.json")
+    args = parser.parse_args(argv)
+    return cmd_baseline(args) if args.cmd == "baseline" else cmd_verify(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

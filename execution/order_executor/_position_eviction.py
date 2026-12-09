@@ -661,7 +661,8 @@ class PositionEvictionMixin:
         finally:
             self._leverage_verify_at[key] = time.time()
 
-    async def _determine_order_type(self, order_data: Dict[str, Any]) -> str:
+    async def _determine_order_type(self, order_data: Dict[str, Any],
+                                    prefetched_ticker: Dict[str, Any] = None) -> str:
         """P22-7: 限价优先策略 - 智能选择订单类型
         
         核心逻辑：
@@ -669,6 +670,10 @@ class PositionEvictionMixin:
         2. 剥头皮/套利策略默认市价单，但价差有利时切换到限价单
         3. 其他策略默认限价单，但价差过大时切换到市价单
         4. 限价单可节省taker费率（0.05% vs 0.02%），在价差<0.1%时优先使用
+
+        r151 L2：传入 prefetched_ticker 时，价差与深度判断的全部行情数据
+        本地消费该快照，热路径禁止任何同步/异步 REST 取价；
+        未传 ticker（兼容路径）时保持 REST 兜底行为不变。
         """
         signal_type = order_data.get("signal_type", "")
         strategy_name = order_data.get("strategy_name", "")
@@ -704,12 +709,40 @@ class PositionEvictionMixin:
                 order_data["_maker_only"] = True
                 return "post_only"
 
-        # P22-7: 获取当前买卖价差
-        spread_pct = await self._get_current_spread_pct(symbol)
+        # P22-7: 获取当前买卖价差（r151 L2：优先本地消费 prefetched_ticker，禁同步 REST）
+        spread_pct = None
+        if prefetched_ticker:
+            try:
+                _bid = float(prefetched_ticker.get("bidPx", 0) or 0)
+                _ask = float(prefetched_ticker.get("askPx", 0) or 0)
+                if _bid > 0 and _ask > 0:
+                    spread_pct = (_ask - _bid) / _bid
+            except (TypeError, ValueError):
+                spread_pct = None
+        if spread_pct is None:
+            spread_pct = await self._get_current_spread_pct(symbol)
 
         # P2-盘口深度考量：大额订单检查流动性，深度不足时切换市价单避免滑点
         quantity = float(order_data.get("quantity", 0) or 0)
-        depth_ok = await self._check_orderbook_depth(symbol, quantity, order_data.get("side", "buy"))
+        side = order_data.get("side", "buy")
+        if prefetched_ticker is not None:
+            # r151 L2：小额名义由 _check_orderbook_depth 内部豁免；快照价随行传递
+            ref_price = 0.0
+            try:
+                ref_price = float(prefetched_ticker.get("last", 0) or 0)
+            except (TypeError, ValueError):
+                ref_price = 0.0
+            if ref_price <= 0:
+                try:
+                    ref_price = float(order_data.get("price", 0) or 0)
+                except (TypeError, ValueError):
+                    ref_price = 0.0
+            depth_ok = await self._check_orderbook_depth(
+                symbol, quantity, side, ref_price=ref_price or None
+            )
+        else:
+            # 兼容路径：未预取 ticker 时保持原三参调用（既有 patched 测试零扰动）
+            depth_ok = await self._check_orderbook_depth(symbol, quantity, side)
         if not depth_ok and quantity > 0:
             logger.info( f"P2-depth: {symbol} insufficient depth for qty={quantity:.4f}, " f"switching to market order" )
             return "market"

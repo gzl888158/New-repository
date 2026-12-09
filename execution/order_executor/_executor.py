@@ -1942,14 +1942,17 @@ class OrderExecutor(
         """确定 order_type + 预取 ticker + 现价 + 价格新鲜度/漂移校验。
 
         返回 (rejected, order_type, prefetched_ticker, current_price)。
-        """
-        order_type = await self._determine_order_type(order_data)
 
+        r151 L2：ticker 预取先于 order_type 判定，价差/深度判断本地消费该快照
+        （热路径禁同步 REST，413s→≈0）；预取失败则各调用点按原 REST 兜底。
+        """
         prefetched_ticker = None
         try:
             prefetched_ticker = await self.okx_client.get_ticker_async(symbol)
         except Exception as e:
             logger.debug(f"Prefetch ticker failed for {symbol}, will fallback per-call: {e}")
+
+        order_type = await self._determine_order_type(order_data, prefetched_ticker=prefetched_ticker)
 
         current_price = await self._get_current_price(symbol, ticker=prefetched_ticker)
 

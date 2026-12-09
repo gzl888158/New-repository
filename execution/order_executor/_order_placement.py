@@ -29,14 +29,31 @@ class OrderPlacementMixin:
             logger.debug(f"Spread calculation failed for {symbol}: {e}")
         return 0.0  # 价差未知，保守返回0
 
-    async def _check_orderbook_depth(self, symbol: str, quantity: float, side: str) -> bool:
+    async def _check_orderbook_depth(self, symbol: str, quantity: float, side: str,
+                                     ref_price: Optional[float] = None) -> bool:
         """P2-盘口深度检查：判断盘口前 3 档流动性是否足够覆盖下单量。
-        
+
+        r151 L2（r133 §2.3）：下单前一次性快照或按名义额豁免——
+        ref_price 有效且 quantity×ref_price 低于
+        execution.orderbook_depth_exempt_notional_usd（默认 100.0）时直接放行，零 REST。
+        ref_price 缺失/0 不豁免（防误放行），维持原 REST 兜底。
+
         Returns:
             True = 深度足够，可用限价单; False = 深度不足，建议市价单
         """
         try:
             if quantity <= 0:
+                return True
+            # r151 L2：小额名义豁免盘口 REST（深盘判断对低名义订单无经济意义）
+            try:
+                exempt_usd = float(
+                    (self.config.get("execution", {}) or {}).get(
+                        "orderbook_depth_exempt_notional_usd", 100.0
+                    ) or 0.0
+                )
+            except (TypeError, ValueError, AttributeError):
+                exempt_usd = 100.0
+            if ref_price and ref_price > 0 and exempt_usd > 0 and quantity * ref_price < exempt_usd:
                 return True
             # 直接调用异步 API 获取盘口
             path = f"/api/v5/market/books?instId={symbol}&sz=5"

@@ -132,3 +132,14 @@
 - **② 验收对照**：①72h divergence=0＝装载后运行时门（同 tick 同源、测试证漂移 0）②原子写 0 撕裂读（roundtrip/无残留/revision 1→2，测试证；p99≤5s 装载后实测）③读切换未做（observe-only，W3 另行签字）④审计一致快照三码不出现（测试证）；实跑现状正确出 `equity_ledger_missing` warning、exit 1 仍由死螺旋 critical 决定。
 - **全量回归（clean stamp at 5b25122）**：run_id `20261208_184542_chunked`（22 桶 8,576 items，mutation guard CLEAN）＝ **8,572 passed / 4 failed / 0 error / 0 skip**，结果 `docs/ops/_regression_20261208_184542_chunked_final.txt`。4 红全已知：c04 复杂度冻结（[A] +2,654＝264,597→267,251＝r137 时点 2,430＋本批 numstat 精确 224：equity_ledger 143／global_risk 26／allocator 20／equity_monitor 19／capital_routes 16，不 `--update`）／c16 普查 ×2／c17 #498。对比 r137 的 8,554P：+18 全为本批新测试，零新红。
 - 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；r118 外来 WIP 不触碰；密钥红线不变。装载注意：零决策行为变化；装载后验收＝ledger 每 5s 出行且 revision 递增、missing 转消失、drift 恒 0（72h 双写窗口）；W3 读切换另行签字。
+
+## 十五、r139 E4 批次：外部流 v2（全量账单 JSONL＋水位回放＋日对账 SLA＋断流告警）
+
+- 指令：E1–E5 顺序第四项（用户口径原文：「全量账单 JSONL＋bill_id 去重＋watermark＋flows_since＋60s＋日对账 SLA max(1 USDT,0.5%×equity)＋3 日 EXTERNAL_FLOW_GAP＋10min 断流告警」）。
+- **① 实施（红证先行 20P→21P，提交 28df6e8 七文件 +1326/−4＋a4ded94 修正两文件 +42/−6）**：`kernel/external_flow.py` 新增 `ExternalFlowLedger`——月度 JSONL `data/external_flows/external_flows_YYYYMM.jsonl` 逐笔留痕（bill_id 去重跨重启、130/131 计入净流、其余 class=other 不记账）＋单调 watermark 原子写＋r122 legacy 种子迁移（零水位让位 legacy，装载首轮仍回放停机流水）＋`flows_since(ts)` 跨月重放幂等＋断流 >10min→EXTERNAL_FLOW_STALE critical（每 episode 一次）。`PeriodBaselineReanchor` 消费切换：ledger 新鲜（≤120s，显式 bool fail-closed）→ledger 净流并清空 tracker 增量防双计；过期→EXTERNAL_FLOW_STALE warning＋回退旧通道；无接口→r122 原样。AccountManager 装配＋账户 tick 60s 节流轮询。新增 `scripts/ops/external_flow_reconcile.py`：residual＝ledger_net−(Δeq−pnl)、SLA＝max(1USDT,0.5%×末日权益)、未覆盖日与今日不计、连续 3 覆盖日破约→EXTERNAL_FLOW_GAP＋exit 1；live 冒烟 7 日全 uncovered→rc0 零假警。
+- **② 验收对照（r135 §2 E4 四项）**：①bill_id 重复入账=0（重复轮询/重启回放测试）②watermark 单调＋断流>10min 告警（水位不倒退/旧单不入账/fetch_gap 恰一次）③7 日 SLA 达标率 100%＝脚本就绪、运行期指标装载后 7 覆盖日观测（三连破约/两日不告警/未覆盖排除/今日排除 4 例）④JSONL 重放重建同一净流序列（flows_since 跨月＋坏行容错＋内存 delta 同函数口径）。
+- **③ 装载面加固（live 发现）**：邻居测试经 AccountManager tick 向实盘 data/ 写零水位（会让装载首轮跳过停机流水且 reanchor 清空 tracker 增量，12-06 事故类）——修复三件套（零水位让位 legacy 种子＋删除误写文件＋测试 tmp cwd 沙箱），新增钉测试修复前必红。
+- **全量回归（clean stamp at a4ded94）**：run_id `20261209_093619_chunked`（22 桶 8,597 items，mutation guard CLEAN at a4ded94）＝8,593P/4F/0E/0S；4 红全已知——c04 复杂度冻结（[A] +3,067＝r138 末 2,654＋本批 413 numstat 精确：external_flow +402/−3／account_manager +15/−1，不 --update）／c16 普查（r74）／c17 普查（r77）＋#498（r85）；首轮 run 091409 新红 1（r231 MagicMock 冒充 ledger 被 bool() 误判新鲜），修复后复跑归零。对比 r138 的 8,572P：+21 全为本批新测试，零新红。
+- 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
+- 装载注意：账户 tick 每 60s 增加一次只读 asset/bills 拉取；reanchor 账单源由 tracker 切至 ledger（同源同口径）；日对账建议外部计划任务每日跑一次（只读、exit 1 按 alarms.jsonl 处置）。回滚＝还原两 py 文件。
+- 待办：下一项 E3（nano 显式优先级 resolver＋allocation_decision 日志＋config 漂移修正＋行为等价回归）。

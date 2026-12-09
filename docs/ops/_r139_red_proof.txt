@@ -78,3 +78,32 @@ live 冒烟（只读 DB/JSONL，仅写 data/external_flows 状态）
   $ .venv/Scripts/python.exe scripts/ops/external_flow_reconcile.py --days 7
   [external-flow reconcile] days=7 covered=0 pass=0 rate=None streak=0 gap=False
   2026-12-02..2026-12-08 全部 uncovered（v2 未装载/未采集）→ rc=0，零假 GAP 告警。
+
+red#3（全量回归 #1 新红 → 修复闭环，提交 a4ded94）
+  run_id 20261209_091409（stamp 28df6e8）＝8,591P/5F/0E/0S（guard CLEAN）。
+  相对已知 4 红多出 1 红：
+    tests/unit/test_global_risk_231_foreign_upl_isolation.py::TestExternalTransferBillDelta
+    ::test_bill_delta_reanchors_period_baselines
+  根因：该用例以 MagicMock() 冒充 account_manager——get_external_flow_ledger 自动
+  属性返回 MagicMock、is_fresh() 为真值 → 旧实现 bool() 强转把 mock 当新鲜 ledger，
+  tracker 的 8.44 增量被清空、日/时/周基线未平移。
+  修复（a4ded94）：①新鲜判定 `is_fresh() is True`（显式 bool，fail-closed，
+  MagicMock/鸭子垃圾接口不劫持）；②仅当消费到合法数值增量才清空 tracker
+  （异常/非法类型不清空，回退通道保持完整）。
+  红证（一次性 worktree @ 28df6e8，新增钉 garbage_ledger_interface_fails_closed）：
+    FAILED test_reanchor_garbage_ledger_interface_fails_closed_to_legacy
+    FAILED ...TestExternalTransferBillDelta::test_bill_delta_reanchors_period_baselines
+    2 failed, 1 passed in 1.61s
+  green（a4ded94 树）：r139(21)+r231+r122+tracker 47P；AccountManager 邻域 113P。
+  复跑全量回归的最终数字见下方 §final。
+
+§final（全量回归 #2，stamp a4ded94）
+  run_id 20261209_093619_chunked（22 桶 8,597 items）＝8,593P/4F/0E/0S
+  guard：[py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-12-09T09:36:19 commit=a4ded94）
+  BAD-CHUNKS [4,16,17]，4 红全已知：
+    c04 复杂度冻结（[A] +3,067＝264,597→267,664＝r138 末 2,654＋本批 413 numstat 精确：
+        kernel/external_flow.py +402/−3 ＋ core/account_manager.py +15/−1；scripts/tests
+        不入 [A] 口径，不 --update）
+    c16 普查（test_r74）
+    c17 普查（test_r77）＋ #498（test_r85）
+  对比 r138 终局 8,572P：+21 全为本批新测试（test_r139 21 项），零新红。

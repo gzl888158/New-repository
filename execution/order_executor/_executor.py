@@ -140,10 +140,6 @@ class OrderExecutor(
         self._leverage_verify_ttl = float(
             config.get("execution", {}).get("leverage_verify_ttl_sec", 300.0))
 
-        # P0-5: 账户权益缓存 — 避免每笔订单都调用 REST API 获取账户信息
-        self._account_equity_cache: Optional[Tuple[float, float]] = None  # (total_eq, timestamp)
-        self._account_equity_cache_ttl = 2.0  # 2秒有效期
-
         # 框架外持仓白名单（手动开单显式归属）：key = f"{symbol}:{side}"
         # 对账发现手动开单（strategy=unknown/sync）且 orphan_position_auto_close=False 时登记到此处，
         # 后续对账跳过重复告警/平仓，避免手动单被反复误判为失控仓位。
@@ -268,7 +264,7 @@ class OrderExecutor(
         # P0-9: 持仓查询短期缓存 — 同一执行路径内多次调用复用结果，避免重复 REST API
         self._positions_cache: Optional[List[Dict[str, Any]]] = None
         self._positions_cache_time: float = 0.0
-        self._positions_cache_ttl: float = config.get("execution", {}).get("positions_cache_ttl", 2.0)  # 默认2秒
+        self._positions_cache_ttl: float = config.get("execution", {}).get("positions_cache_ttl", 5.0)  # L4: 与账户快照同频5秒
         self._last_fill_reconcile_ts = 0.0  # 全量对账低频节流时间戳
         self._fill_reconcile_interval = float(
             config.get("execution", {}).get("fill_reconcile_interval_sec", 30.0)

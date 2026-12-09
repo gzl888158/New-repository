@@ -17,7 +17,7 @@ class CapitalChecksMixin(CapitalLockMixin):
         """
         cache = getattr(self, "_positions_cache", None)
         cache_time = getattr(self, "_positions_cache_time", 0.0)
-        cache_ttl = getattr(self, "_positions_cache_ttl", 2.0)
+        cache_ttl = getattr(self, "_positions_cache_ttl", 5.0)
 
         now = time.perf_counter()
         if cache is not None and (now - cache_time) < cache_ttl:
@@ -206,8 +206,8 @@ class CapitalChecksMixin(CapitalLockMixin):
             if quantity <= 0 or price <= 0 or leverage <= 0:
                 return False
             required_margin = quantity * price / leverage
-            # 一次 REST 查询同时用于最低保证金校验 + 可用余额校验
-            account_info = self.okx_client.get_account_info()
+            # L4: 读共享账户快照（每笔订单至多一次 REST，TTL 5s；断网宽限见快照）
+            account_info = self._get_account_info_cached()
             if not account_info:
                 logger.warning(f"Margin pre-check: account info unavailable for {symbol}, fail-closed (block order)")
                 return False  # fail-closed：查询失败阻塞下单，避免保证金裸奔
@@ -287,7 +287,7 @@ class CapitalChecksMixin(CapitalLockMixin):
                 # S-await: 同步 REST 阻塞调用走 to_thread + 超时保护
                 try:
                     account_info = await asyncio.wait_for(
-                        asyncio.to_thread(self.okx_client.get_account_info),
+                        asyncio.to_thread(self._get_account_info_cached),
                         timeout=self._ensure_balance_timeout,
                     )
                 except asyncio.TimeoutError:

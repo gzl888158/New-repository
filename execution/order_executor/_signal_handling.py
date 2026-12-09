@@ -117,10 +117,10 @@ class SignalHandlingMixin:
                 position_value = quantity * price
                 margin = position_value / leverage
 
-                # 一次 REST 查询，供第1层（最低保证金）和第3层（收益成本比）共用
+                # L4: 读共享账户快照（每笔订单至多一次 REST），供第1层/第3层共用
                 _shared_account_info = None
                 try:
-                    _shared_account_info = await asyncio.to_thread(self.okx_client.get_account_info)
+                    _shared_account_info = await asyncio.to_thread(self._get_account_info_cached)
                 except Exception as e:
                     logger.debug(f"Shared account info query failed in sizing check: {e}")
                     _shared_account_info = None

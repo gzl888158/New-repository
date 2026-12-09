@@ -100,13 +100,23 @@ class PositionEvictionMixin:
             return False  # 查询失败时保守返回False，不冒51169风险（与scalping strategy保持一致）
 
     def _get_account_info_cached(self) -> Optional[Dict[str, Any]]:
-        """R30: 带缓存的账户信息查询，避免高频下单时重复 REST 调用。
+        """L4: 账户快照唯一入口 —— 订单热路径每笔至多一次 account REST（TTL 5s）。
+
         卫生层-5: REST 失败时仅在宽限期内返回旧缓存，超龄则 fail-closed 返回 None，
         防止保证金/权益计算使用分钟级陈旧数据导致仓位失控。
+        L4 负缓存: 失败后 1 个 TTL 窗内不再重试（r133 §2.3：一笔订单多个消费点各付一次超时）。
         """
         now = time.time()
-        if self._account_info_cache and (now - self._account_info_cache_ts) < self._account_info_cache_ttl:
-            return self._account_info_cache
+        cache = getattr(self, "_account_info_cache", None)
+        cache_ts = float(getattr(self, "_account_info_cache_ts", 0) or 0)
+        ttl = float(getattr(self, "_account_info_cache_ttl", 5.0) or 5.0)
+        _max_stale_sec = float(getattr(self, "_account_info_cache_max_stale_sec", 60.0) or 60.0)
+        if cache and (now - cache_ts) < ttl:
+            return cache
+        last_fail = float(getattr(self, "_account_info_last_fail_ts", 0) or 0)
+        if now - last_fail < ttl:
+            # L4 负缓存：失败窗内不重试，按 60s 宽限规则给旧快照或 None
+            return cache if cache and (now - cache_ts) < _max_stale_sec else None
         try:
             account = self.okx_client.get_account_info()
             if account:
@@ -114,18 +124,18 @@ class PositionEvictionMixin:
                 self._account_info_cache_ts = now
             return account
         except Exception as e:
+            self._account_info_last_fail_ts = time.time()
             logger.warning(f"Failed to fetch account info: {e}")
             # 卫生层-5: 超龄缓存 fail-closed —— 旧数据可能误导仓位计算
-            _max_stale_sec = getattr(self, "_account_info_cache_max_stale_sec", 60.0)
-            if self._account_info_cache and (now - self._account_info_cache_ts) < _max_stale_sec:
+            if cache and (now - cache_ts) < _max_stale_sec:
                 logger.debug(
                     f"Hygiene-5: account_info cache within grace period "
-                    f"(age={now - self._account_info_cache_ts:.1f}s < {_max_stale_sec:.0f}s), using cached"
+                    f"(age={now - cache_ts:.1f}s < {_max_stale_sec:.0f}s), using cached"
                 )
-                return self._account_info_cache
+                return cache
             logger.warning(
                 f"Hygiene-5: account_info cache STALE "
-                f"(age={now - self._account_info_cache_ts:.1f}s >= {_max_stale_sec:.0f}s), "
+                f"(age={now - cache_ts:.1f}s >= {_max_stale_sec:.0f}s), "
                 f"fail-closed → returning None"
             )
             return None

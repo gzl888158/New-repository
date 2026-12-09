@@ -34,8 +34,8 @@ class OrderPersistenceMixin:
     async def _log_account_diag(self) -> None:
         """#17a: 下单前账户余额诊断（纯观测，异常静默）。仅 acct_diag_enabled 开启时调用。"""
         try:
-            # P0-C: 使用异步账户查询避免阻塞事件循环
-            acct = await self.okx_client.get_account_info_async()
+            # L4: 读共享账户快照（to_thread 卸载，与下单热路径共用一次取数）
+            acct = await asyncio.to_thread(self._get_account_info_cached)
             if acct:
                 usdt_detail = None
                 for d in acct.get("details", []):

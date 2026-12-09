@@ -1,7 +1,6 @@
 """Dependency injection setters for OrderExecutor components."""
 import asyncio
 import math
-import time
 from typing import Dict, Any, Optional
 from loguru import logger
 from kernel.capital_attrition_analyzer import CapitalAttritionAnalyzer
@@ -316,16 +315,11 @@ class DependencySetupMixin:
             safe_profit_needed = round_trip_fee * 3
             min_notional = safe_profit_needed / min_target_profit_pct
 
-            # 根据账户资金动态调整下限（P0-5: 缓存2秒，避免每笔订单REST调用）
-            now = time.time()
+            # 根据账户资金动态调整下限（L4: 读共享账户快照，每笔订单至多一次 REST）
             total_eq = 0.0
-            if self._account_equity_cache and (now - self._account_equity_cache[1]) < self._account_equity_cache_ttl:
-                total_eq = self._account_equity_cache[0]
-            else:
-                account_info = self.okx_client.get_account_info()
-                if account_info:
-                    total_eq = float(account_info.get("totalEq", 0))
-                    self._account_equity_cache = (total_eq, now)
+            account_info = self._get_account_info_cached()
+            if account_info:
+                total_eq = float(account_info.get("totalEq", 0) or 0)
 
             if total_eq > 0:
                 # 每笔交易占用不超过总资金的 25%（小资金场景放宽）

@@ -447,7 +447,7 @@ strategies:
     #   OKX 条件单 staged TP: TP1=60%目标×40%仓, TP2=100%×50%, TP3=150%×10% (hardcoded in conditional_order_manager.py)
     #   EnhancedStopLoss 本地 TP: 用 fraction 值（0~1），此前写 4.0 是错的——被当成 400% 目标距离永远不触发
     tp1_ratio: 0.5  # 原 0.4：EnhancedStopLoss TP1 仓位比例
-    tp1_pct: 0.5  # EnhancedStopLoss fraction of target distance (0~1)；OKX 条件单硬编码 0.6 不受此影响
+    tp1_pct: 0.5  # EnhancedStopLoss fraction of target distance (0~1)；OKX 条件单档位自 r142 起由 adaptive_tp_sl.staged_tp.levels 的 pct 驱动
     tp2_ratio: 0.4  # 原 0.5：EnhancedStopLoss TP2 仓位比例
     tp2_pct: 0.85  # EnhancedStopLoss fraction；OKX 条件单硬编码 1.0 不受此影响
     tp3_ratio: 0.1
@@ -1403,12 +1403,17 @@ adaptive_tp_sl:
   slippage_pct: 0.001
   precision: 4
   staged_tp:
+    # r142（B3-P2）：pct=距入场固定比例（优先于 ratio×tp_pct；缺省回退旧口径）。
+    # near 0.6%（r134 带 0.5–0.8%）/ mid 1.35%（带 1.2–1.5%）/ far 2.2%（≥2%，仅尾仓）
     levels:
     - ratio: 0.6
+      pct: 0.006
       close_ratio: 0.4
     - ratio: 1.0
+      pct: 0.0135
       close_ratio: 0.5
     - ratio: 1.5
+      pct: 0.022
       close_ratio: 0.1
 profit_sweep:
   # 已实现利润自动落袋：累计利润达阈值后按比例从交易账户划转到资金账户

@@ -4,6 +4,10 @@
 near=0.008→向下取整为 0 张被整档跳过，实际只剩 mid/far 两档（50%/50% 于 100%/150% 距离），
 近档（60% 距离）完全缺失。0 张档位由「最后一档剩余量」机制全部堆到 far。
 要求：总张数不足 3 时，按「由近到远每档 1 张」优先保证近档，而不是丢掉近档。
+
+r142（B3-P2）局部替代：2 张场景由 [1,1,0] 改为全部给近档 [2,0,0]
+（小资金退化为「单档近 TP + 尾随兜底」，见 docs/ops/_r142_b3p2_tp_ladder.md）。
+1 张场景 [1,0,0] 与 ≥3 张场景保持不变。
 """
 import pytest
 
@@ -41,9 +45,9 @@ def _lots(coins, ct_val=0.01, lot_sz=0.01):
 
 
 def test_two_lots_prioritize_near():
-    """2 张（BTC 0.02 张 / 0.0002 币）：近档 1 张 + 中档 1 张，远档 0（当前回归为 0/1/1）。"""
+    """2 张（BTC 0.02 张 / 0.0002 币）：r142 起全部给近档 [2,0,0]（原 r121 为 [1,1,0]）。"""
     coins = _mgr().allocate_staged_quantities("BTC-USDT-SWAP", 0.0002, [0.40, 0.50, 0.10])
-    assert _lots(coins) == [1, 1, 0], f"expect near-priority [1,1,0], got {_lots(coins)}"
+    assert _lots(coins) == [2, 0, 0], f"expect near-only [2,0,0] (r142), got {_lots(coins)}"
 
 
 def test_one_lot_single_nearest_tp():

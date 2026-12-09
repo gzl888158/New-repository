@@ -11,6 +11,9 @@
 用法：
   python scripts/ops/exit_arbiter_audit.py baseline --days 30 [--db data/trading.db] [--out data/_exit_arbiter_baseline.json]
   python scripts/ops/exit_arbiter_audit.py verify   --days 30 [--db data/trading.db] [--baseline ...] [--target-share 0.25] [--tolerance 0.0]
+  # r142（B3-P2）TP 口径：tp_trigger_share≥0.35 且 tp_family_share≥0.45
+  python scripts/ops/exit_arbiter_audit.py tp-baseline --days 30 [--out data/_tp_ladder_baseline.json]
+  python scripts/ops/exit_arbiter_audit.py tp-verify   --days 30 [--target-trigger 0.35] [--target-family 0.45]
 
 rc：0=达标；1=未达标/与基线口径不符；2=数据/基线缺失（fail-honest，绝不静默当空）。
 """
@@ -26,6 +29,7 @@ from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 BASELINE_SCHEMA = "exit_arbiter_baseline.v1"
+TP_BASELINE_SCHEMA = "tp_ladder_baseline.v1"
 
 FAMILY_BREAKEVEN = "breakeven"
 FAMILY_PARTIAL = "partial"
@@ -37,6 +41,8 @@ FAMILY_RISK = "risk"
 FAMILY_OTHER = "other"
 
 PROTECTIVE_FAMILIES = (FAMILY_BREAKEVEN, FAMILY_PARTIAL, FAMILY_TRAILING)
+# r142（B3-P2）验收：TP 族 = 直接触发 ∪ 分批 ∪ 移动（r134 总验收表口径）
+TP_FAMILY = (FAMILY_TP_DIRECT, FAMILY_PARTIAL, FAMILY_TRAILING)
 
 # 仲裁器可抑制的「本地保护性出场」（dup60 违规判定的后一笔口径）
 LOCAL_PROFIT_EXIT_REASONS = frozenset({
@@ -125,6 +131,24 @@ def summarize(rows: Iterable[Tuple[str, str, Any]]) -> Dict[str, Any]:
     }
 
 
+def tp_summary(rows: Iterable[Tuple[str, str, Any]]) -> Dict[str, Any]:
+    """r142（B3-P2）：TP 直接触发占比与 TP 族（直接＋分批＋移动）合计占比。"""
+    base = summarize(rows)
+    total = int(base.get("total", 0) or 0)
+    families = base.get("families", {})
+    tp_direct = int(families.get(FAMILY_TP_DIRECT, 0))
+    tp_family = sum(int(families.get(f, 0)) for f in TP_FAMILY)
+    return {
+        "total": total,
+        "families": families,
+        "tp_direct": tp_direct,
+        "tp_family": tp_family,
+        "tp_trigger_share": round(tp_direct / total, 4) if total else 0.0,
+        "tp_family_share": round(tp_family / total, 4) if total else 0.0,
+        "dup60": base.get("dup60", 0),
+    }
+
+
 def load_rows(db_path: str, days: int) -> Optional[List[Tuple[str, str, str]]]:
     """只读窗口查询；库/表缺失返回 None（fail-honest）。"""
     if not os.path.exists(db_path):
@@ -170,6 +194,30 @@ def verify_rc(summary: Dict[str, Any], baseline: Any = _MISSING,
     return 0
 
 
+def tp_verify_rc(summary: Dict[str, Any], baseline: Any = _MISSING,
+                 target_trigger: float = 0.35, target_family: float = 0.45,
+                 tolerance: float = 0.0) -> int:
+    """r142（B3-P2）rc：2=基线缺失(fail-honest)；1=触发率或 TP 族低于目标−容差；0=达标（≥ 语义）。"""
+    if baseline is None:
+        return 2
+    trigger = float(summary.get("tp_trigger_share", 0.0) or 0.0)
+    family = float(summary.get("tp_family_share", 0.0) or 0.0)
+    if trigger < target_trigger - tolerance or family < target_family - tolerance:
+        return 1
+    return 0
+
+
+def load_tp_baseline(path) -> Optional[Dict[str, Any]]:
+    if not path or not os.path.exists(str(path)):
+        return None
+    try:
+        with open(str(path), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) and data.get("schema") == TP_BASELINE_SCHEMA else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
 def cmd_baseline(args) -> int:
     rows = load_rows(args.db, args.days)
     if rows is None:
@@ -213,20 +261,73 @@ def cmd_verify(args) -> int:
     return rc
 
 
+def cmd_tp_baseline(args) -> int:
+    rows = load_rows(args.db, args.days)
+    if rows is None:
+        print(f"[rc=2] trading.db 不存在或不可读: {args.db}")
+        return 2
+    summary = tp_summary(rows)
+    payload = dict(summary, schema=TP_BASELINE_SCHEMA, captured_at=datetime.now().isoformat(),
+                   window_days=args.days, source=args.db)
+    if args.out:
+        parent = os.path.dirname(args.out)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(f"[rc=0] tp baseline 已保存: {args.out}" if args.out else "[rc=0] tp baseline 完成")
+    return 0
+
+
+def cmd_tp_verify(args) -> int:
+    baseline = load_tp_baseline(args.baseline)
+    if baseline is None:
+        print(f"[rc=2] tp 基线缺失或损坏: {args.baseline}（先跑 tp-baseline 子命令）")
+        return 2
+    rows = load_rows(args.db, args.days)
+    if rows is None:
+        print(f"[rc=2] trading.db 不存在或不可读: {args.db}")
+        return 2
+    summary = tp_summary(rows)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    print(f"基线(存放 {baseline.get('window_days')}d): tp_trigger_share={baseline.get('tp_trigger_share')} "
+          f"tp_family_share={baseline.get('tp_family_share')}")
+    rc = tp_verify_rc(summary, baseline=baseline, target_trigger=args.target_trigger,
+                      target_family=args.target_family, tolerance=args.tolerance)
+    if rc == 0:
+        print(f"[rc=0] 达标：tp_trigger_share={summary['tp_trigger_share']} "
+              f"(>={args.target_trigger}-{args.tolerance}) "
+              f"tp_family_share={summary['tp_family_share']} (>={args.target_family}-{args.tolerance})")
+    else:
+        print(f"[rc=1] 未达标：tp_trigger_share={summary['tp_trigger_share']} "
+              f"(目标>={args.target_trigger}-{args.tolerance}) "
+              f"tp_family_share={summary['tp_family_share']} (目标>={args.target_family}-{args.tolerance})")
+    return rc
+
+
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="r141 B3-P1 出场仲裁器只读审计")
+    parser = argparse.ArgumentParser(description="r141 B3-P1 出场仲裁器只读审计（r142 增 tp 口径）")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("baseline", "verify"):
+    for name in ("baseline", "verify", "tp-baseline", "tp-verify"):
         p = sub.add_parser(name)
         p.add_argument("--db", default="data/trading.db")
         p.add_argument("--days", type=int, default=30)
-        p.add_argument("--baseline", default="data/_exit_arbiter_baseline.json")
-        p.add_argument("--target-share", type=float, default=0.25)
+        if name.startswith("tp-"):
+            p.add_argument("--baseline", default="data/_tp_ladder_baseline.json")
+            p.add_argument("--target-trigger", type=float, default=0.35)
+            p.add_argument("--target-family", type=float, default=0.45)
+        else:
+            p.add_argument("--baseline", default="data/_exit_arbiter_baseline.json")
+            p.add_argument("--target-share", type=float, default=0.25)
         p.add_argument("--tolerance", type=float, default=0.0)
-        if name == "baseline":
-            p.add_argument("--out", default="data/_exit_arbiter_baseline.json")
+        if name in ("baseline", "tp-baseline"):
+            p.add_argument("--out", default=("data/_tp_ladder_baseline.json"
+                                             if name == "tp-baseline" else "data/_exit_arbiter_baseline.json"))
     args = parser.parse_args(argv)
-    return cmd_baseline(args) if args.cmd == "baseline" else cmd_verify(args)
+    dispatch = {"baseline": cmd_baseline, "verify": cmd_verify,
+                "tp-baseline": cmd_tp_baseline, "tp-verify": cmd_tp_verify}
+    return dispatch[args.cmd](args)
 
 
 if __name__ == "__main__":

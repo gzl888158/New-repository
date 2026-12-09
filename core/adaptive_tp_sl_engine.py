@@ -112,12 +112,16 @@ class AdaptiveTpSlEngine:
         self._precision = int(cfg.get("precision", 4))
 
         # ── 分段止盈（默认 TP1=60%/40%仓、TP2=100%/50%仓、TP3=150%/10%仓）──
+        # r142（B3-P2）：level 可选 pct（距入场固定比例）；仅配置时加入键，保持旧 dict 等值语义。
         staged = cfg.get("staged_tp", {}).get("levels", None)
         if staged:
-            self._staged_levels = [
-                {"ratio": _f(lv.get("ratio"), 1.0), "close_ratio": _f(lv.get("close_ratio"), 0.0)}
-                for lv in staged
-            ]
+            self._staged_levels = []
+            for lv in staged:
+                parsed = {"ratio": _f(lv.get("ratio"), 1.0), "close_ratio": _f(lv.get("close_ratio"), 0.0)}
+                pct = _f(lv.get("pct"), 0.0)
+                if pct > 0:
+                    parsed["pct"] = pct
+                self._staged_levels.append(parsed)
         else:
             self._staged_levels = [
                 {"ratio": 0.6, "close_ratio": 0.4},
@@ -502,11 +506,11 @@ class AdaptiveTpSlEngine:
         }
 
     def _staged_take_profit(self, entry_price: float, direction: str, tp_pct: float) -> List[Dict[str, Any]]:
-        """分段止盈：基于最终止盈距离按 ratio 拆出多档。"""
+        """分段止盈：pct 固定距离优先（r142），缺省回退 ratio×tp_pct。"""
         levels = []
         for lv in self._staged_levels:
             ratio = lv["ratio"]
-            level_pct = tp_pct * ratio
+            level_pct = lv.get("pct") or (tp_pct * ratio)
             if direction == "long":
                 price = entry_price * (1 + level_pct)
             else:

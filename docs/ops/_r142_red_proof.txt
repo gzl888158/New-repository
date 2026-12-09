@@ -1,0 +1,207 @@
+# r142 B3-P2 红证：HEAD 44484b3 上运行 tests/unit/test_r142_b3p2_tp_ladder.py + test_r121_staged_tp_min_lot.py
+# 生成时间：2026-12-09 14:20:25  结论：19F / 10P（红证成立，10 通过项=向后兼容保留项）
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 29 items
+tests\unit\test_r142_b3p2_tp_ladder.py FF.FF.FF.FFFF..F.FFFFFFF          [ 82%]
+tests\unit\test_r121_staged_tp_min_lot.py F....                          [100%]
+================================== FAILURES ===================================
+____________________ test_config_staged_tp_has_pct_levels _____________________
+tests\unit\test_r142_b3p2_tp_ladder.py:102: in test_config_staged_tp_has_pct_levels
+    assert "pct" in lv, f"level 缺 pct 字段：{lv}"
+E   AssertionError: level 缺 pct 字段：{'ratio': 0.6, 'close_ratio': 0.4}
+E   assert 'pct' in {'ratio': 0.6, 'close_ratio': 0.4}
+______________________ test_config_pct_within_spec_band _______________________
+tests\unit\test_r142_b3p2_tp_ladder.py:110: in test_config_pct_within_spec_band
+    assert 0.005 <= levels[0]["pct"] <= 0.008
+                    ^^^^^^^^^^^^^^^^
+E   KeyError: 'pct'
+_____________________ test_config_grid_comment_not_stale ______________________
+tests\unit\test_r142_b3p2_tp_ladder.py:123: in test_config_grid_comment_not_stale
+    assert "条件单硬编码 0.6" not in src
+E   AssertionError: assert '条件单硬编码 0.6' not in 'currencies:...idity: 0.3\n'
+E     
+E     '条件单硬编码 0.6' is contained here:
+E       (0~1)；OKX 条件单硬编码 0.6 不受此影响
+E     ?           ++++++++++
+E           tp2_ratio: 0.4  # 原 0.5：EnhancedStopLoss TP2 仓位比例
+E           tp2_pct: 0.85  # EnhancedStopLoss fraction；OKX 条件单硬编码 1.0 不受此影响
+E           tp3_ratio: 0.1...
+E     
+E     ...Full output truncated (2664 lines hidden), use '-vv' to show
+_________________________ test_engine_parses_pct_key __________________________
+tests\unit\test_r142_b3p2_tp_ladder.py:130: in test_engine_parses_pct_key
+    assert eng._staged_levels[0] == {"ratio": 0.6, "close_ratio": 0.4, "pct": 0.006}
+E   AssertionError: assert {'ratio': 0.6...e_ratio': 0.4} == {'ratio': 0.6... 'pct': 0.006}
+E     
+E     Omitting 2 identical items, use -vv to show
+E     Right contains 1 more item:
+E     {'pct': 0.006}
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 14:20:27.766 | INFO     | core.adaptive_tp_sl_engine:_load_state:561 - AdaptiveTpSlEngine state loaded: 30 protection, 0 smoothed
+______________________ test_engine_staged_long_uses_pct _______________________
+tests\unit\test_r142_b3p2_tp_ladder.py:143: in test_engine_staged_long_uses_pct
+    assert [lv["price"] for lv in levels] == pytest.approx([100.6, 101.35, 102.2])
+E   assert [103.0, 105.0, 107.5] == approx([100.6....2 ± 1.0e-04])
+E     
+E     comparison failed. Mismatched elements: 3 / 3:
+E     Max absolute difference: 5.299999999999997
+E     Max relative difference: 0.04930232558139532
+E     Index | Obtained | Expected        
+E     0     | 103.0    | 100.6 ± 1.0e-04 
+E     1     | 105.0    | 101.35 ± 1.0e-04
+E     2     | 107.5    | 102.2 ± 1.0e-04
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 14:20:27.782 | INFO     | core.adaptive_tp_sl_engine:_load_state:561 - AdaptiveTpSlEngine state loaded: 30 protection, 0 smoothed
+______________________ test_engine_staged_short_uses_pct ______________________
+tests\unit\test_r142_b3p2_tp_ladder.py:151: in test_engine_staged_short_uses_pct
+    assert [lv["price"] for lv in levels] == pytest.approx([99.4, 98.65, 97.8])
+E   assert [97.0, 95.0, 92.5] == approx([99.4 ....8 ± 9.8e-05])
+E     
+E     comparison failed. Mismatched elements: 3 / 3:
+E     Max absolute difference: 5.299999999999997
+E     Max relative difference: 0.05729729729729727
+E     Index | Obtained | Expected       
+E     0     | 97.0     | 99.4 ± 9.9e-05 
+E     1     | 95.0     | 98.65 ± 9.9e-05
+E     2     | 92.5     | 97.8 ± 9.8e-05
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 14:20:27.792 | INFO     | core.adaptive_tp_sl_engine:_load_state:561 - AdaptiveTpSlEngine state loaded: 30 protection, 0 smoothed
+___________________________ test_resolver_long_pct ____________________________
+tests\unit\test_r142_b3p2_tp_ladder.py:165: in test_resolver_long_pct
+    stages = _resolver(m)(100.0, 105.0, "long")
+             ^^^^^^^^^^^^
+tests\unit\test_r142_b3p2_tp_ladder.py:75: in _resolver
+    assert hasattr(m, "resolve_staged_tp_levels"), \
+E   AssertionError: ConditionalOrderManager.resolve_staged_tp_levels 未实现（B3-P2 红证）
+E   assert False
+E    +  where False = hasattr(<core.conditional_order_manager.ConditionalOrderManager object at 0x0000024D7F93D250>, 'resolve_staged_tp_levels')
+___________________________ test_resolver_short_pct ___________________________
+tests\unit\test_r142_b3p2_tp_ladder.py:174: in test_resolver_short_pct
+    stages = _resolver(m)(100.0, 95.0, "short")
+             ^^^^^^^^^^^^
+tests\unit\test_r142_b3p2_tp_ladder.py:75: in _resolver
+    assert hasattr(m, "resolve_staged_tp_levels"), \
+E   AssertionError: ConditionalOrderManager.resolve_staged_tp_levels 未实现（B3-P2 红证）
+E   assert False
+E    +  where False = hasattr(<core.conditional_order_manager.ConditionalOrderManager object at 0x0000024D7F93D0D0>, 'resolve_staged_tp_levels')
+________________________ test_resolver_ratio_fallback _________________________
+tests\unit\test_r142_b3p2_tp_ladder.py:181: in test_resolver_ratio_fallback
+    stages = _resolver(m)(100.0, 105.0, "long")
+             ^^^^^^^^^^^^
+tests\unit\test_r142_b3p2_tp_ladder.py:75: in _resolver
+    assert hasattr(m, "resolve_staged_tp_levels"), \
+E   AssertionError: ConditionalOrderManager.resolve_staged_tp_levels 未实现（B3-P2 红证）
+E   assert False
+E    +  where False = hasattr(<core.conditional_order_manager.ConditionalOrderManager object at 0x0000024D7F93DFD0>, 'resolve_staged_tp_levels')
+___________________ test_resolver_two_levels_generic_names ____________________
+tests\unit\test_r142_b3p2_tp_ladder.py:192: in test_resolver_two_levels_generic_names
+    stages = _resolver(m)(100.0, 110.0, "long")
+             ^^^^^^^^^^^^
+tests\unit\test_r142_b3p2_tp_ladder.py:75: in _resolver
+    assert hasattr(m, "resolve_staged_tp_levels"), \
+E   AssertionError: ConditionalOrderManager.resolve_staged_tp_levels 未实现（B3-P2 红证）
+E   assert False
+E    +  where False = hasattr(<core.conditional_order_manager.ConditionalOrderManager object at 0x0000024D7F93EEA0>, 'resolve_staged_tp_levels')
+_____________________ test_allocate_two_lots_all_to_near ______________________
+tests\unit\test_r142_b3p2_tp_ladder.py:216: in test_allocate_two_lots_all_to_near
+    assert _lots(coins) == [2, 0, 0], f"expect [2,0,0], got {_lots(coins)}"
+E   AssertionError: expect [2,0,0], got [1.0, 1.0, 0.0]
+E   assert [1.0, 1.0, 0.0] == [2, 0, 0]
+E     
+E     At index 0 diff: 1.0 != 2
+E     Use -v to get more diff
+______________ test_place_staged_long_pct_prices_and_quantities _______________
+tests\unit\test_r142_b3p2_tp_ladder.py:248: in test_place_staged_long_pct_prices_and_quantities
+    assert [round(c["trigger_price"], 4) for c in sink] == [100.6, 101.35, 102.2]
+E   assert [103.0, 105.0, 107.5] == [100.6, 101.35, 102.2]
+E     
+E     At index 0 diff: 103.0 != 100.6
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 14:20:27.887 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP near placed for BTC-USDT-SWAP: 103.0000 (40%)
+2026-12-09 14:20:27.888 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP mid placed for BTC-USDT-SWAP: 105.0000 (50%)
+2026-12-09 14:20:27.888 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP far placed for BTC-USDT-SWAP: 107.5000 (10%)
+_____________________ test_place_staged_short_pct_prices ______________________
+tests\unit\test_r142_b3p2_tp_ladder.py:260: in test_place_staged_short_pct_prices
+    assert [round(c["trigger_price"], 4) for c in sink] == [99.4, 98.65, 97.8]
+E   assert [97.0, 95.0, 92.5] == [99.4, 98.65, 97.8]
+E     
+E     At index 0 diff: 97.0 != 99.4
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 14:20:27.903 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP near placed for BTC-USDT-SWAP: 97.0000 (40%)
+2026-12-09 14:20:27.904 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP mid placed for BTC-USDT-SWAP: 95.0000 (50%)
+2026-12-09 14:20:27.905 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP far placed for BTC-USDT-SWAP: 92.5000 (10%)
+_______________ test_place_staged_small_fund_single_near_order ________________
+tests\unit\test_r142_b3p2_tp_ladder.py:271: in test_place_staged_small_fund_single_near_order
+    assert len(ids) == 1 and len(sink) == 1
+E   AssertionError: assert (2 == 1)
+E    +  where 2 = len(['oid-1', 'oid-2'])
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 14:20:27.919 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP near placed for BTC-USDT-SWAP: 103.0000 (40%)
+2026-12-09 14:20:27.920 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP mid placed for BTC-USDT-SWAP: 105.0000 (50%)
+2026-12-09 14:20:27.920 | WARNING  | core.conditional_order_manager:place_staged_take_profit:1152 - Staged TP far qty too small for BTC-USDT-SWAP, skipping
+__________________ test_place_staged_far_below_edge_skipped ___________________
+tests\unit\test_r142_b3p2_tp_ladder.py:289: in test_place_staged_far_below_edge_skipped
+    assert len(ids) == 2
+E   AssertionError: assert 3 == 2
+E    +  where 3 = len(['oid-1', 'oid-2', 'oid-3'])
+---------------------------- Captured stderr call -----------------------------
+2026-12-09 14:20:27.933 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP near placed for BTC-USDT-SWAP: 103.0000 (40%)
+2026-12-09 14:20:27.934 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP mid placed for BTC-USDT-SWAP: 105.0000 (50%)
+2026-12-09 14:20:27.934 | INFO     | core.conditional_order_manager:place_staged_take_profit:1181 - Staged TP far placed for BTC-USDT-SWAP: 107.5000 (10%)
+_______________ test_audit_tp_summary_reproduces_live_baseline ________________
+tests\unit\test_r142_b3p2_tp_ladder.py:322: in test_audit_tp_summary_reproduces_live_baseline
+    assert hasattr(mod, "tp_summary"), "tp_summary 未实现（B3-P2 红证）"
+E   AssertionError: tp_summary 未实现（B3-P2 红证）
+E   assert False
+E    +  where False = hasattr(<module 'exit_arbiter_audit_r142' from 'E:\\新建文件夹\\okx_quant_trading\\scripts\\ops\\exit_arbiter_audit.py'>, 'tp_summary')
+______________________ test_audit_tp_verify_rc_semantics ______________________
+tests\unit\test_r142_b3p2_tp_ladder.py:331: in test_audit_tp_verify_rc_semantics
+    assert hasattr(mod, "tp_verify_rc"), "tp_verify_rc 未实现（B3-P2 红证）"
+E   AssertionError: tp_verify_rc 未实现（B3-P2 红证）
+E   assert False
+E    +  where False = hasattr(<module 'exit_arbiter_audit_r142' from 'E:\\新建文件夹\\okx_quant_trading\\scripts\\ops\\exit_arbiter_audit.py'>, 'tp_verify_rc')
+________________________ test_audit_tp_baseline_schema ________________________
+tests\unit\test_r142_b3p2_tp_ladder.py:346: in test_audit_tp_baseline_schema
+    assert getattr(mod, "TP_BASELINE_SCHEMA", None) == "tp_ladder_baseline.v1"
+E   AssertionError: assert None == 'tp_ladder_baseline.v1'
+E    +  where None = getattr(<module 'exit_arbiter_audit_r142' from 'E:\\新建文件夹\\okx_quant_trading\\scripts\\ops\\exit_arbiter_audit.py'>, 'TP_BASELINE_SCHEMA', None)
+________________________ test_two_lots_prioritize_near ________________________
+tests\unit\test_r121_staged_tp_min_lot.py:50: in test_two_lots_prioritize_near
+    assert _lots(coins) == [2, 0, 0], f"expect near-only [2,0,0] (r142), got {_lots(coins)}"
+E   AssertionError: expect near-only [2,0,0] (r142), got [1.0, 1.0, 0.0]
+E   assert [1.0, 1.0, 0.0] == [2, 0, 0]
+E     
+E     At index 0 diff: 1.0 != 2
+E     Use -v to get more diff
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_config_staged_tp_has_pct_levels
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_config_pct_within_spec_band
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_config_grid_comment_not_stale
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_engine_parses_pct_key - A...
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_engine_staged_long_uses_pct
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_engine_staged_short_uses_pct
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_resolver_long_pct - Asser...
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_resolver_short_pct - Asse...
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_resolver_ratio_fallback
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_resolver_two_levels_generic_names
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_allocate_two_lots_all_to_near
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_place_staged_long_pct_prices_and_quantities
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_place_staged_short_pct_prices
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_place_staged_small_fund_single_near_order
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_place_staged_far_below_edge_skipped
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_audit_tp_summary_reproduces_live_baseline
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_audit_tp_verify_rc_semantics
+FAILED tests/unit/test_r142_b3p2_tp_ladder.py::test_audit_tp_baseline_schema
+FAILED tests/unit/test_r121_staged_tp_min_lot.py::test_two_lots_prioritize_near
+================== 19 failed, 10 passed, 1 warning in 2.14s ===================

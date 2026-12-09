@@ -251,7 +251,7 @@ class TpSlManagementMixin:
         return False
 
     async def _place_staged_take_profit(self, order_data: Dict[str, Any], base_tp_price: float, entry_price: float, ticker: dict = None) -> bool:
-        """分段止盈：25% 近端 + 50% 中端 + 25% 远端，锁定利润防止回吐。返回 True 表示至少一档成功。"""
+        """分段止盈（r142：pct 固定距离档位，配比默认 40/50/10），锁定利润防止回吐。返回 True 表示至少一档成功。"""
         symbol = order_data["symbol"]
         direction = order_data["direction"]
         total_quantity = order_data["quantity"]
@@ -302,50 +302,53 @@ class TpSlManagementMixin:
 
         close_direction = DirectionUnifier.to_side(DirectionUnifier.opposite(pos_side))
 
-        # 计算三级止盈价格
-        if DirectionUnifier.is_long(pos_side):
-            tp_range = base_tp_price - entry_price
-            tp1_price = entry_price + tp_range * 0.6   # 近端 60% 距离
-            tp2_price = base_tp_price                    # 中端 原始 TP
-            tp3_price = entry_price + tp_range * 1.5    # 远端 150% 距离
+        # r142（B3-P2）：档位价/配比统一由管理器 resolver 解析（pct 固定距离优先、ratio 回退）；
+        # 管理器不可用或解析失败时退回旧硬编码 0.6/1.0/1.5×range。
+        stages = None
+        if self._conditional_manager is not None:
+            try:
+                stages = self._conditional_manager.resolve_staged_tp_levels(
+                    entry_price, base_tp_price, pos_side
+                )
+            except Exception as e:
+                logger.debug(f"resolve_staged_tp_levels failed for {symbol}: {e}")
+        if not stages:
+            if DirectionUnifier.is_long(pos_side):
+                tp_range = base_tp_price - entry_price
+                stages = [
+                    (entry_price + tp_range * 0.6, 0.40, "near"),
+                    (base_tp_price, 0.50, "mid"),
+                    (entry_price + tp_range * 1.5, 0.10, "far"),
+                ]
+            else:
+                tp_range = entry_price - base_tp_price
+                stages = [
+                    (entry_price - tp_range * 0.6, 0.40, "near"),
+                    (base_tp_price, 0.50, "mid"),
+                    (entry_price - tp_range * 1.5, 0.10, "far"),
+                ]
 
-            # P17: 验证每个止盈价是否高于当前市价（long方向），防止sCode 51279
-            if tp1_price <= current_price:
-                tp1_price = round(current_price * 1.002, precision)
-                logger.debug(f"P17: tp1 adjusted to {tp1_price} (was below market {current_price})")
-            if tp2_price <= current_price:
-                tp2_price = round(current_price * 1.003, precision)
-            if tp3_price <= current_price:
-                tp3_price = round(max(tp2_price, current_price * 1.004), precision)
-        else:
-            tp_range = entry_price - base_tp_price
-            tp1_price = entry_price - tp_range * 0.6
-            tp2_price = base_tp_price
-            tp3_price = entry_price - tp_range * 1.5
-
-            # P17: 验证每个止盈价是否低于当前市价（short方向）
-            if tp1_price >= current_price:
-                tp1_price = round(current_price * 0.998, precision)
-                logger.debug(f"P17: tp1 adjusted to {tp1_price} (was above market {current_price})")
-            if tp2_price >= current_price:
-                tp2_price = round(current_price * 0.997, precision)
-            if tp3_price >= current_price:
-                tp3_price = round(min(tp2_price, current_price * 0.996), precision)
-
-        # 三级仓位分配: 40%, 50%, 10%（与 conditional_manager 统一口径）
-        stages = [
-            (tp1_price, 0.40, "near"),
-            (tp2_price, 0.50, "mid"),
-            (tp3_price, 0.10, "far"),
-        ]
+        # P17: 逐档验证触发价是否高于当前市价（long）/低于市价（short），防止 sCode 51279
+        guarded_stages = []
+        for idx, (tp_price, ratio, stage_name) in enumerate(stages):
+            if DirectionUnifier.is_long(pos_side):
+                if tp_price <= current_price:
+                    tp_price = round(current_price * (1.002 + 0.001 * idx), precision)
+                    logger.debug(f"P17: {stage_name} adjusted to {tp_price} (was below market {current_price})")
+            else:
+                if tp_price >= current_price:
+                    tp_price = round(current_price * (0.998 - 0.001 * idx), precision)
+                    logger.debug(f"P17: {stage_name} adjusted to {tp_price} (was above market {current_price})")
+            guarded_stages.append((tp_price, ratio, stage_name))
+        stages = guarded_stages
 
         # 企业级：精确分配各档数量（前 N-1 档向下取整、最后一档剩余量），避免 TP 超挂
         if self._conditional_manager is not None:
             stage_qtys = self._conditional_manager.allocate_staged_quantities(
-                symbol, total_quantity, [0.40, 0.50, 0.10]
+                symbol, total_quantity, [r for _, r, _ in stages]
             )
         else:
-            stage_qtys = [total_quantity * r for r in (0.40, 0.50, 0.10)]
+            stage_qtys = [total_quantity * r for _, r, _ in stages]
 
         for (tp_price, ratio, stage_name), stage_qty in zip(stages, stage_qtys):
             # 账本一致性（单位残留修复）：total_quantity 为币数，阶段仓位按币数计算，

@@ -1112,37 +1112,62 @@ class ConditionalOrderManager:
             return True
         return abs(float(tp_price) - float(entry_price)) / float(entry_price) >= min_edge
 
+    def resolve_staged_tp_levels(self, entry_price: float, base_tp_price: float,
+                                 side: str) -> List[Tuple[float, float, str]]:
+        """r142（B3-P2）：阶梯 TP 档位解析——固定 pct 距离优先，缺省回退 ratio×TP 距离。
+
+        读取 adaptive_tp_sl.staged_tp.levels（level 可带 pct/close_ratio/ratio）；
+        无配置时回落旧口径 near=0.6×range / mid=base_tp / far=1.5×range，配比 0.4/0.5/0.1。
+        返回 [(price, close_ratio, stage_name)]；3 档命名 near/mid/far，其余 stage_N。
+        """
+        try:
+            cfg = (self.config or {}).get("adaptive_tp_sl", {}) or {}
+            levels = (cfg.get("staged_tp") or {}).get("levels") or []
+        except AttributeError:
+            levels = []
+        if not levels:
+            levels = [
+                {"ratio": 0.6, "close_ratio": 0.4},
+                {"ratio": 1.0, "close_ratio": 0.5},
+                {"ratio": 1.5, "close_ratio": 0.1},
+            ]
+
+        entry = float(entry_price)
+        base = float(base_tp_price)
+        is_long = str(side).lower() in ("long", "buy")
+        tp_range = (base - entry) if is_long else (entry - base)
+
+        n = len(levels)
+        names = ["near", "mid", "far"] if n == 3 else [f"stage_{i + 1}" for i in range(n)]
+        stages: List[Tuple[float, float, str]] = []
+        for i, lv in enumerate(levels):
+            try:
+                close_ratio = float(lv.get("close_ratio", 0.0) or 0.0)
+                pct = float(lv.get("pct", 0.0) or 0.0)
+                ratio = float(lv.get("ratio", 1.0) or 1.0)
+            except (TypeError, ValueError):
+                close_ratio, pct, ratio = 0.0, 0.0, 1.0
+            dist = entry * pct if pct > 0 else tp_range * ratio
+            price = entry + dist if is_long else entry - dist
+            stages.append((price, close_ratio, names[i]))
+        return stages
+
     async def place_staged_take_profit(self, symbol: str, side: str, total_quantity: float,
                                        base_tp_price: float, entry_price: float, leverage: int) -> List[str]:
         """
-        分段止盈：优化版本
-        - TP1: 40% 仓位在 60% 目标距离处平仓
-        - TP2: 50% 仓位在目标价处平仓
-        - TP3: 10% 仓位在 150% 目标距离处平仓（激进部分）
+        分段止盈（r142 起档位由 resolve_staged_tp_levels 解析）：
+        - 默认 near=0.6% 固定距离 40%、mid=1.35% 50%、far=2.2% 仅尾仓 10%（config pct 驱动）；
+        - 无 pct 配置时回退旧口径 near=0.6×range / mid=base_tp / far=1.5×range。
         """
         placed_order_ids = []
 
         try:
-            if side == "long":
-                tp_range = base_tp_price - entry_price
-                tp1_price = entry_price + tp_range * 0.6
-                tp2_price = base_tp_price
-                tp3_price = entry_price + tp_range * 1.5
-            else:
-                tp_range = entry_price - base_tp_price
-                tp1_price = entry_price - tp_range * 0.6
-                tp2_price = base_tp_price
-                tp3_price = entry_price - tp_range * 1.5
-
-            stages = [
-                (tp1_price, 0.40, "near"),
-                (tp2_price, 0.50, "mid"),
-                (tp3_price, 0.10, "far"),
-            ]
+            stages = self.resolve_staged_tp_levels(entry_price, base_tp_price, side)
+            close_ratios = [r for _, r, _ in stages]
 
             # 企业级：分段落袋张数精确分配（前 N-1 档向下取整、最后一档用剩余量），
             # 确保各档合计 == 总持仓张数，避免每档独立 round_up 导致 TP 超挂。
-            stage_qtys = await asyncio.to_thread(self.allocate_staged_quantities, symbol, total_quantity, [0.40, 0.50, 0.10])
+            stage_qtys = await asyncio.to_thread(self.allocate_staged_quantities, symbol, total_quantity, close_ratios)
 
             for (tp_price, ratio, stage_name), stage_qty in zip(stages, stage_qtys):
                 # 账本一致性（修复4）：stage_qty 保持币数交 place_take_profit；仅用张数取整结果做最小手数判断
@@ -1216,12 +1241,11 @@ class ConditionalOrderManager:
         n = len(ratios)
         total_lots = int((total_contracts / lot_sz).to_integral_value(rounding=ROUND_DOWN)) if lot_sz > 0 else 0
 
-        # r121: 小资金最小张数优先近档。
-        # 总张数 < 档位数时，40/50/10 会把近档（0.4 档）向下取整为 0 张而被整档跳过，
-        # 剩余量又全部堆到最远档——BTC 0.02 张即 near 被跳过、实际只剩 100%/150% 两档。
-        # 小资金没有分档冗余，先保证最近档能挂出：由近到远每档 1 张，其余档为 0。
+        # r121 起小资金优先近档；r142（B3-P2）升级为：总张数 < 档位数时全部给最近档、
+        # 其余档 0（0 量档在放置时跳过）→ 实际退化为「单档近 TP」全量出。
+        # 旧 r121 的「每档 1 张」会把 2 张拆成 [1,1,0]（近档只锁一半），现改为 [2,0,0]。
         if 0 < total_lots < n:
-            stage_lots = [lot_sz if i < total_lots else Decimal("0") for i in range(n)]
+            stage_lots = [total_lots * lot_sz] + [Decimal("0")] * (n - 1)
             return [float(lots * ct_val) for lots in stage_lots]
 
         allocated = Decimal("0")

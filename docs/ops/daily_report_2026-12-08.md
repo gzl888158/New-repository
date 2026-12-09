@@ -188,3 +188,12 @@
 - 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
 - 装载注意：near 固定入场＋0.6%；快速行情可能 51279 拒单（逐档 fail-open）；far 高于 2.2% 目标时仅尾仓；回滚＝revert 118dcc2 或删除 config pct 字段回旧口径。
 - 待办：B3 P3（保本/移动分层：MFE 捕获 p50 9.8%→≥40%、保本族 ≤15%）。
+
+## 二十、r142 装载批：B3-P1＋P2 装载（HEAD 56b2b2a，最小停机窗 30s）
+
+- **预检与备份**：dirty_py 12/12 与 12:06 指纹一致零漂移；树静止；账户全空（totalEq=27.03）；暂停自锁在 force；`backup_state.py --label pre_r142_load` integrity=ok（57 JSON）。
+- **停机窗**：仅杀 main 2676 → watchdog ~30s 重拉（main 17420/worker 27280，16:48:03）；看板/watchdog 未动。
+- **boot 核验**：commit=56b2b2a＋[#368] 脏树宣告（r118 WIP，预期）；API key 7 keys passed；三策略 RUNNING；启动风控链按 #524/#502 口径重放且全空动作，16:48:45 自锁重新置位；错误扫描 9 行全部已知，零 traceback。
+- **装载激活**：P1 仲裁器四闸门随 boot 在位（干净 import 链证明新字节可导入），运行时行为待首个出场信号（暂停下零出场，exit_decisions.jsonl 未生成）；P2 pct 档位已在 disk config 且 boot 读取，应用面待解暂停后首笔开仓。
+- 装载后账户：totalEq=27.03 不变、持仓/挂单/条件单全空、新单=0。边界：暂停维持、零下单/撤单/划转、r118 WIP 不触碰、观察窗≥30min。取证 `docs/ops/_r142_load_and_window.txt`。
+- 待办：B3 P3（保本/移动分层）。

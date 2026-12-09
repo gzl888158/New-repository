@@ -1,0 +1,62 @@
+r142 装载（签字执行：用户指令「B3 序列 P1、P2 装载」）——取证与窗口观察
+====================================================================
+窗口：2026-12-09 16:47–16:50（本地）。装载树：HEAD 56b2b2a ＋既存 r118 WIP（config give_back
+hunk＋8 个 orchestration py，指纹零漂移）。装载内容：B3-P1 单一出场仲裁器（8e7de3e＋32c7926）
+＋ B3-P2 阶梯 TP fixed-pct 档位（118dcc2）。
+
+一、装载前预检（16:44–16:47）
+- 运行栈：watchdog 15732／main 2676／worker 26736／dashboard 23856（12:06:44 起，uptime 4.66h；
+  heartbeat last_update=16:46:28 推进中）。
+- 脏树一致性：data/boot_fingerprint.json（12:06 装载基线）dirty_py 12 条 sha256 与当前逐一比对
+  → 12/12 MATCH，零漂移；未跟踪面 909 项与此前同类（历史装载已在场）；config.yaml 唯一脏 hunk
+  = 外来 r118 give_back/arbitrage（保留不动）。
+- 树静止：全仓最新 .py mtime＝本会话 14:2x 提交（test_r142 等，age≥144min）；8 个 dirty py
+  mtime age≈5,520min ⇒ 无并行会话在写。
+- 账户只读（_probe_121_postboot_exchange.py，无副作用）：totalEq=27.026；POSITIONS=空；
+  PENDING=空；ALGO(条件)单=空。risk_status：is_paused=true / owner=engine:risk_drawdown /
+  repair_id=null（暂停自锁维持，本装载不动）。
+- 配置核验：HEAD config exit_arbiter.enabled=true（cooldown 60s）；磁盘 config staged_tp
+  levels pct=[0.006,0.0135,0.022] close=[0.4,0.5,0.1]；min_tp_cost_mult=3.0。
+
+二、备份（16:47:28）
+- backup_state.py --label pre_r142_load → backup/pre_r142_load_20261209_164728（rc=0）：
+  trading.db 118,362,112B integrity=ok（order_attempts 214,367／position_history 57,824／
+  equity_curve 58,929）；orders.db 20,189,184B ok（orders 16,550）；JSON 57 份；VERIFY OK。
+
+三、最小停机窗（16:47:33–16:48:03，约 30s）
+- 仅 taskkill main pid 2676；watchdog 15732 未动，16:48:03 重拉 main 17420／worker 27280；
+  dashboard 23856 全程未动（其访问日志 16:48:30 正常出数）。
+- watchdog 当日日志：16:48:03 单次 Start（PID=17420），此前 12:06:44 一条，此后零重启。
+
+四、boot 核验（16:48:20–16:49）
+- boot_fingerprint（16:48:20 重写）：commit=56b2b2a，role=engine，pid=27280，tree_clean=false，
+  dirty_count=909，config_dirty=['config.yaml']，dirty_py=12 条；launcher CRITICAL [#368]
+  脏树装载宣告已在场（预提交装载预期行，不等于未签字）。
+- 启动链：API key health passed（7 keys）→ 状态回放 14 键（2 boot/authority 键屏蔽）→
+  [#372] 磁盘暂停不被 boot 承接（#286 语义，随后由启动事件链重新判定）→ AGI assembled →
+  Redis/SQLite health passed → 三策略 prelaunch 门禁通过（donchian_breakout／ema_trend／
+  spot_grid 均 RUNNING）→ DataCleaner DB integrity passed。
+- 启动风控事件链（已知 #524/#502 口径族，同 12:06 轮）：#486 权益未可信 27.04 →
+  [r122] sanity 回撤 94.14% ≥ tier1 → TIER3 「No positions to reduce」→ Max drawdown
+  强制清算「No positions to liquidate」→ 告警 [MAX_DRAWDOWN] → 16:48:45.627 risk_drawdown
+  自锁重新置位（pause_owner=engine:risk_drawdown，repair_id=null）；FUNNEL 起
+  trading_paused 拒单（零下单）。
+- 错误扫描（16:48 起 1,424 行）：CRITICAL/ERROR 9 行全部为上述已知链＋#368＋告警桥，
+  零 traceback、零 import error。
+- 心跳：16:48:21 起推进（16:48:51 uptime 30s/17 线程，running）。
+
+五、装载后账户与激活核对（16:49–16:50）
+- 只读探针：totalEq=27.0266（与装前一致）；持仓/挂单/条件单全空；orders.db 新单=0。
+- B3-P1 激活：exit_arbiter.enabled=true 已随 boot 装载；四闸门位于 _signal_handling/executor
+  顶层 import 链（若缺失/损坏 boot 必炸，本 boot 干净 ⇒ 新字节可导入在位）；运行时行为证明
+  待首个出场信号——当前暂停下无持仓/零出场，data/exit_decisions.jsonl 未生成（零污染，符合
+  「暂停下无出场面」预期）。
+- B3-P2 激活：staged_tp pct 0.6%/1.35%/2.2% 已在磁盘 config 且在 boot 时被引擎/管理器读取；
+  应用面=新开仓的交易所条件单，暂停下无新开仓 ⇒ 运行时观察待解暂停后首笔开仓。
+- 观察窗：≥30min（心跳/日志/账户只读三指标），异常即报告并按 playbook 处置。
+
+六、边界
+- 暂停自锁维持现状（签章解除通道仍为 peak_repair 提案 pr-605a9d5a9a4e，未签字零消费）；
+- 零下单/撤单/划转；交易所手动仓状态未动（本就为空）；
+- 外来 r118 WIP 不触碰不代提交（boot 再次以脏树宣告在场，指纹与 12:06 一致）；
+- 未改任何策略/杠杆参数。

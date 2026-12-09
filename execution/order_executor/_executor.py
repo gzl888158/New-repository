@@ -1,5 +1,6 @@
 """负责订单的提交执行、限流重试、滑点控制与多策略止损管理。"""
 import asyncio
+import json
 import os
 import threading
 import time
@@ -25,6 +26,7 @@ from ..order_persistence import (
     TradingGate,
 )
 from ..order_queue import TokenBucket
+from ..latency_trace import LatencyTracer
 from ..pretrade_guard import requote_post_only, stale_drift_if_reject
 from ..shadow_mirror import load_shadow_mirror
 from ..slippage_optimizer import SlippageOptimizer
@@ -472,6 +474,7 @@ class OrderExecutor(
             except Exception as e:
                 logger.debug(f"Exit arbiter gate skipped (fail-open): {e}")
 
+            order_data["_latency_queued_at"] = time.monotonic()
             order_id = await self._order_queue.add_order(order_data)
             return bool(order_id)
         except Exception as e:
@@ -512,9 +515,36 @@ class OrderExecutor(
 
     async def _execute_order(self, order_data: Dict[str, Any]):
         upstream_trace = order_data.get("trace_id") or None
+        # r146/L8：排队时刻在入队前打点，这里取出并清掉私有键（不得进入落盘 JSON）
+        queue_t0 = order_data.pop("_latency_queued_at", None)
+        order_data.pop("latency_breakdown", None)  # 重试复用同一 dict，清除上一跳残留
+        tracer = LatencyTracer(t0=queue_t0)
+        tracer.begin("queue_wait")
         async with EventContext(f"execute_order {order_data.get('symbol', '')}", event_id=upstream_trace) as evt:
             order_data["trace_id"] = evt.id
-            await self._execute_order_impl(order_data)
+            await self._execute_order_impl(order_data, tracer=tracer)
+
+    @staticmethod
+    def _latency_mark(tracer, order_data: Dict[str, Any], stage: str) -> None:
+        """开始新分段并把已完成分段快照写入 order_data（观测异常静默）。"""
+        if tracer is None:
+            return
+        try:
+            tracer.begin(stage)
+            order_data["latency_breakdown"] = tracer.snapshot()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _latency_finish(tracer, order_data: Dict[str, Any]) -> None:
+        """关闭当前分段并冻结 total；重复调用幂等（观测异常静默）。"""
+        if tracer is None:
+            return
+        try:
+            tracer.finish()
+            order_data["latency_breakdown"] = tracer.snapshot()
+        except Exception:
+            pass
 
     @staticmethod
     def _normalize_direction_and_side(order_data: Dict[str, Any], direction: str, is_close_signal: bool):
@@ -1105,6 +1135,7 @@ class OrderExecutor(
             "reduce_only": is_close_signal,
             "trace_id": order_data.get("trace_id", ""),
             "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
+            "latency_breakdown": order_data.get("latency_breakdown") or None,  # r146/L8
         })
 
         if self._idempotency_enabled and clordid:
@@ -1170,7 +1201,8 @@ class OrderExecutor(
             timeout=15.0,
         )
 
-    async def _submit_and_finalize(self, order_data: Dict[str, Any], ctx: Dict[str, Any]):
+    async def _submit_and_finalize(self, order_data: Dict[str, Any], ctx: Dict[str, Any],
+                                   tracer=None):
         """提交订单并完成成功/失败/超时/异常的全部后续处理。"""
         symbol = ctx["symbol"]
         direction = ctx["direction"]
@@ -1202,11 +1234,15 @@ class OrderExecutor(
                 )
                 return
 
+        # r146/L8: submit 分段从真实提交前开始（shadow 抑制路径不会到此处）
+        self._latency_mark(tracer, order_data, "submit")
         try:
             result = await self._submit_order(
                 symbol, side, order_type, quantity, price, leverage, pos_side,
                 is_close_signal, clordid
             )
+            # 提交返回即冻结点位（成交回报/后置操作不计入报单延迟）
+            self._latency_finish(tracer, order_data)
 
             is_failed = isinstance(result, dict) and result.get("_failed", False)
             exchange_order_id = result.get("ordId", "") if isinstance(result, dict) and not is_failed else ""
@@ -1264,6 +1300,10 @@ class OrderExecutor(
 
         except Exception as e:
             await self._handle_execution_exception(order_data, symbol, strategy_name, order_id, e)
+
+        finally:
+            # 超时/异常兜底关闭 submit 段；成功路径已在提交返回时冻结，重复调用幂等
+            self._latency_finish(tracer, order_data)
 
     async def _run_post_trade(self, order_data: Dict[str, Any], ctx: Dict[str, Any],
                               result, exchange_order_id: str) -> None:
@@ -1436,6 +1476,7 @@ class OrderExecutor(
                 "warning": "post_order_timeout",
                 "trace_id": order_data.get("trace_id", ""),
                 "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键
+                "latency_breakdown": order_data.get("latency_breakdown") or None,  # r146/L8
             })
         except Exception as post_ord_err:
             logger.error(f"Post-order update failed (order already placed): {post_ord_err}")
@@ -2328,22 +2369,42 @@ class OrderExecutor(
             "slippage_offset_applied": slippage_offset_applied,
         }
 
-    async def _execute_order_impl(self, order_data: Dict[str, Any]):
-        # Stage 0: Gatekeeping（令牌桶/熔断/退避/生命周期）
-        fields = await self._prelude(order_data)
-        if fields is None:
-            return
-        # Stage 1a: PreTradeChecks（风控前：方向/行情/价格/数量/保证金/持仓）
-        partial_ctx = await self._run_pretrade_checks(order_data, fields)
-        if partial_ctx is None:
-            return
-        # Stage 2: RiskAdjudication（风控闸门——不可绕过；quantity 以风控前口径校验）
-        if await self._run_risk_adjudication(order_data, partial_ctx):
-            return
-        # Stage 1b: PreTradeChecks（风控后：成本/智能体/审计/余额/clOrdId/指纹/复检）
-        ctx = await self._run_post_risk_prechecks(order_data, partial_ctx)
-        if ctx is None or ctx == "placed":
-            return
-        # Stage 3+4: OrderSubmission + PostTrade
-        await self._submit_and_finalize(order_data, ctx)
+    async def _execute_order_impl(self, order_data: Dict[str, Any], tracer=None):
+        if tracer is None:  # 兼容直接调用（测试/内部重放）：自建并补 queue_wait
+            tracer = LatencyTracer()
+            tracer.begin("queue_wait")
+        try:
+            # Stage 0: Gatekeeping（令牌桶/熔断/退避/生命周期）
+            self._latency_mark(tracer, order_data, "prelude")
+            fields = await self._prelude(order_data)
+            if fields is None:
+                return
+            # Stage 1a: PreTradeChecks（风控前：方向/行情/价格/数量/保证金/持仓）
+            self._latency_mark(tracer, order_data, "pretrade")
+            partial_ctx = await self._run_pretrade_checks(order_data, fields)
+            if partial_ctx is None:
+                return
+            # Stage 2: RiskAdjudication（风控闸门——不可绕过；quantity 以风控前口径校验）
+            self._latency_mark(tracer, order_data, "risk")
+            if await self._run_risk_adjudication(order_data, partial_ctx):
+                return
+            # Stage 1b: PreTradeChecks（风控后：成本/智能体/审计/余额/clOrdId/指纹/复检）
+            self._latency_mark(tracer, order_data, "post_risk")
+            ctx = await self._run_post_risk_prechecks(order_data, partial_ctx)
+            if ctx is None or ctx == "placed":
+                return
+            # Stage 3+4: OrderSubmission + PostTrade
+            await self._submit_and_finalize(order_data, ctx, tracer=tracer)
+        finally:
+            # r146/L8：无论成功/拒绝/异常，冻结并输出一行可直接 grep 的分段延迟
+            self._latency_finish(tracer, order_data)
+            try:
+                logger.info(
+                    f"[LATENCY] trace={order_data.get('trace_id', '')} "
+                    f"symbol={order_data.get('symbol', '')} "
+                    f"strategy={order_data.get('strategy_name', '')} "
+                    f"breakdown={json.dumps(order_data.get('latency_breakdown') or {}, ensure_ascii=False, separators=(',', ':'))}"
+                )
+            except Exception:
+                pass
 

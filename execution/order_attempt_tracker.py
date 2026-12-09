@@ -13,6 +13,7 @@ grep 日志手工聚合。本跟踪器订阅事件总线，把四类关键事件
 设计纪律：纯增量观测设施——短连接写库、异常静默（总线也兜底），绝不在
 交易热路径抛错；与 fill_quality/trades 同库（data/trading.db）便于 JOIN 分析。
 """
+import json
 import os
 import sqlite3
 from datetime import datetime
@@ -43,7 +44,8 @@ CREATE TABLE IF NOT EXISTS order_attempts (
     quantity REAL,
     regime_confidence REAL,
     regime_phase TEXT,
-    created_at TEXT
+    created_at TEXT,
+    latency_breakdown TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_ts ON order_attempts(ts);
 CREATE INDEX IF NOT EXISTS idx_attempts_symbol_ts ON order_attempts(symbol, ts);
@@ -52,17 +54,19 @@ CREATE INDEX IF NOT EXISTS idx_attempts_trace ON order_attempts(trace_id);
 """
 
 # #25: 旧库迁移——追加 regime_confidence/regime_phase 列（幂等，列已存在则跳过）
+# r146/L8: 追加 latency_breakdown（分段延迟 JSON，纯观测）
 _MIGRATIONS = [
     "ALTER TABLE order_attempts ADD COLUMN regime_confidence REAL",
     "ALTER TABLE order_attempts ADD COLUMN regime_phase TEXT",
+    "ALTER TABLE order_attempts ADD COLUMN latency_breakdown TEXT",
 ]
 
 _INSERT = """
 INSERT INTO order_attempts (
     ts, event_type, trace_id, symbol, strategy, signal_type, direction, side,
     is_close, layer, reason_code, reason, order_type, price, filled_price,
-    quantity, regime_confidence, regime_phase, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    quantity, regime_confidence, regime_phase, created_at, latency_breakdown
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -75,6 +79,18 @@ def _f(value: Any) -> Optional[float]:
     if v != v:  # NaN
         return None
     return v
+
+
+def _latency_json(value: Any) -> Optional[str]:
+    """r146/L8: 分段延迟 → 紧凑 JSON 文本（None/脏值 → None，长度上限 2000）。"""
+    if not value:
+        return None
+    if isinstance(value, str):
+        return value[:2000]
+    try:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)[:2000]
+    except (TypeError, ValueError):
+        return None
 
 
 def event_to_row(event_type_value: str, data: Dict[str, Any], ts: str) -> tuple:
@@ -110,6 +126,7 @@ def event_to_row(event_type_value: str, data: Dict[str, Any], ts: str) -> tuple:
         _f(d.get("regime_confidence")),  # #25: regime 置信度（事件载荷可选携带）
         d.get("regime_phase", ""),        # #25: 趋势阶段
         datetime.now().isoformat(timespec="seconds"),
+        _latency_json(d.get("latency_breakdown")),  # r146/L8: 分段延迟（末位追加）
     )
 
 
@@ -128,6 +145,7 @@ def build_rejected_payload(order_data: Dict[str, Any], *, layer: str,
         "reason_code": reason_code,
         "reason": reason,
         "is_close": is_close,
+        "latency_breakdown": order_data.get("latency_breakdown") or None,  # r146/L8
     }
 
 
@@ -154,6 +172,7 @@ def log_regime_switch(symbol: str, regime_str: str, confidence: float,
                 "", None, None, None,
                 _f(confidence), phase,
                 now_iso,
+                None,  # r146/L8: regime 切换无订单分段延迟
             ))
             conn.commit()
         finally:

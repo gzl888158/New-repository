@@ -155,3 +155,15 @@
 - 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
 - 装载注意：装载即开始向 `data/allocation_decisions.jsonl` 追加决策行（每笔开仓信号一行，量级 ~千行/日）；判定/额度零变化。② 互证操作：装载前 `allocation_decision_audit.py snapshot` → 观察窗后 `verify`（stats flush 滞后可加 --tolerance）。回滚＝revert 3 个 py＋1 脚本。
 - 待办：E 系列完成。下一项 B3 P1（单一出场仲裁器，early exits 46.2%→≤25%）。
+
+## 十七、r141 全栈装载：签字执行 r132–r140 积压批次（commit fce9dcc 脏树装载，12:06 起）
+
+- 指令：运营者「装载」——签名解除 r132–r140 各批「装载待签字」状态，全栈按当前提交树重启装载（引擎/看板/watchdog 全量）。
+- **① 装载链（rc 全 0）**：预检确认前栈已停（无 python 进程、心跳缺失，日志止于 12-08 14:57:48，非崩溃循环）；脏树 823 项中 12 个 dirty_py 与 12-08 指纹逐一 sha256 一致（外来 r118 WIP 零漂移）→ `backup_state.py --label pre_restart_r141_load`（trading.db integrity=ok、52 JSON，`backup/pre_restart_r141_load_20261209_120630`）→ 账本轮转 2 份（`data/archive/ledger_pre_rotate_20261209_120638`）→ `start.py` 11s 就绪：watchdog 15732／main 2676／worker 26736／dashboard 23856。
+- **② 健康清单全绿**：心跳 12:07:09 起持续推进（12:09:10 uptime 140s、20 线程）；boot_fingerprint 重写 commit=fce9dcc（脏树宣告 [#368] 在场）；看板 /api/health status=ok、restart_count=0、watchdog running；orders.db init/pending=0；错误日志自启动仅预期行零 traceback；只读探针（`_probe_121_postboot_exchange.py`）totalEq=26.596，持仓/挂单/条件单三段全空、零下单。
+- **③ 启动风控事件链（已知 #524/#502 权益口径族，空动作告警级）**：#486 权益未信跳过首 tick → [r122] sanity 回撤 94.23% ≥ tier1 → TIER 3 reduce 60%（无仓可减）→ Max drawdown ≥12% 强制清算（无仓可清）→ BASELINE RESET (deposit) 按外部流重锚 → 12:07:20.697 risk_drawdown 自锁暂停（pause_owner=engine:risk_drawdown，resume=rejected:pause_not_operator_resumable）；trading_recovery 重置策略级回撤字段不动全局暂停、ema_trend 冻结 60min。暂停维持现状，唯一签章解除通道＝peak_repair 提案 `docs/ops/peak_repair_proposal_20261208.json`（repair_id pr-605a9d5a9a4e，未签字零消费）。
+- **④ 装载激活核对**：r138 equity_ledger.json 5s 双写（rev=10）；r137 pause_journal 新行 owner/subcode 正确；r139 外部流水位重建＋冷启动 STALE 告警恰一次、reanchor 走 ledger 通道；r140 分层预算 resolver 生效（allocation_decisions.jsonl 待解暂停后观测——暂停下 risk_gate 先行拒单）；AGI Orchestrator（r118 WIP give_back）assembled、learning 恢复；三策略压力测试 excellent 全过。
+- **⑤ 交易所终态**：全平（无持仓/挂单/条件单）。12-08 在册手动 ETH 空 1.73 与外部 reduce-only 挂单已不在场；12-09 上午 11:42–11:47 有两行非本轮 boot 的 pause_journal（pid 28076/33460），账户侧操作属并行会话范围，本批只记录终态。
+- 取证：`docs/ops/_r141_load_and_window.txt`（全量时间线与探针输出摘要）。
+- 边界：零下单/零撤单/零划转；未触碰交易所挂单（本无）；未代签 peak_repair；未改阈值/杠杆/config；外来 r118 WIP 不触碰不代提交。观察窗≥30min（心跳/restart_count/error 三指标）。
+- 待办：① peak_repair 签章（#524 解除自锁）待运营者决定；② B3 P1 单一出场仲裁器（r140 结转）；③ r139 日对账 SLA 连续 7 覆盖日观测。

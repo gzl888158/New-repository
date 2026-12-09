@@ -1,0 +1,98 @@
+r141 全栈装载（签字执行：用户指令「装载」）——装载取证与窗口观察
+============================================================
+窗口：2026-12-09 12:05–12:10（本地）。装载树：commit fce9dcc（脏工作树 823 项，含外来 r118 WIP）。
+性质：执行 r132–r140 以来积压的「装载待签字」批次（引擎/看板/watchdog 全部重启装载）。
+
+一、装载前预检（12:05–12:06）
+- 停栈现状：无任何 python.exe 进程；data/heartbeat.json 缺失；trading 日志止于 12-08 14:57:48。
+  停机归因（只读）：OS 无重启（LastBoot 11-30 15:21）；watchdog 日志 12-08 14:56:46 后无重启记录；
+  12-08 14:23–14:50 有过 API TimeoutError 集中段，之后静默 ⇒ 栈被外部终止后一直未拉起，
+  非崩溃循环、非计划任务（与 12-07 同类人为停栈特征一致，具体操作者无法从本机日志定位）。
+- HEAD=fce9dcc；脏树 823 项。逐项核对 boot_fingerprint(12-08 10:56) dirty_py 12 文件 sha256
+  → 12/12 与当前一致（外来 r118 WIP 未发生漂移）；config.yaml 脏 hunk = 既有 agi_orchestrator.give_back
+  与 arbitrage_opportunity 块（r118 WIP，历史多次 boot 已在场），无新增未审 diff。
+- 装载前 risk_status（磁盘遗留）：is_paused=true / pause_reason=Max drawdown exceeded（12-08 遗留）；
+  boot 语义 #286：磁盘暂停不被恢复，由本次启动后事件链重新判定（见 §四）。
+
+二、备份与轮转（12:06:30–12:06:38）
+- backup_state.py --label pre_restart_r141_load → backup/pre_restart_r141_load_20261209_120630（rc=0）：
+  trading.db 118,636,544B integrity=ok（order_attempts 213,175 行／position_history 60,050／equity_curve 58,864）；
+  orders.db 20,189,184B ok（orders 16,548）；JSON 52 份。
+- rotate_contaminated_ledgers.py（仅 pre-boot 可用；有活 pid 会拒绝）→ 轮转 2 份
+  （risk_events.jsonl、notification_log.jsonl）至 data/archive/ledger_pre_rotate_20261209_120638（rc=0）。
+  启动后两份新账本从空开始（12:06 起）。
+
+三、启动与进程（12:06:40–12:06:51，start.py rc=0，约 11s）
+- watchdog PID 15732 → main PID 2676（worker PID 26736，12:06:48 起）→ Dashboard 23856 就绪。
+- watchdog 日志（12-09）：12:06:44 单次 Start（PID=2676），此后零重启。
+- boot_fingerprint（12:06:48 重写）：commit=fce9dcc，role=engine，pid=26736，
+  tree_clean=false，tree_digest=sha256:e8c895ab96f71b9e37014c4680d451a4，dirty_count=823，
+  config_dirty=['config.yaml']；launcher CRITICAL [#368] 脏树装载宣告已在场
+  （「这份指纹不能当『== HEAD 即已签字』用」）。
+- 心跳：12:07:09 起 last_update 持续前进；12:08:10 uptime 80.2s/20 线程；12:09:10 uptime 140.3s；
+  12:09:15 复核仍 fresh。看板 /api/health（12:08:55）：status=ok，heartbeat_age=5s，
+  restart_count=0，trading_engine=healthy，watchdog_phase=running；HTTP 200。
+
+四、启动风控事件链（12:07:11–12:07:54；已知 #524/#502 权益口径族，非新缺陷）
+- 12:07:11 #486：权益未可信（26.62=config 种子），本 tick 跳过回撤处置，等首次真实同步。
+- 12:07:18 [r122] 启动 sanity：回放宽限结束/回放完成后回撤仍 94.23% ≥ tier1(10.00%)
+  ——按真实回撤处置（峰值不自动改写）。
+- 12:07:18 TIER 3：reducing 60% positions → 12:07:19 「No positions to reduce for tier3_drawdown」。
+- 12:07:19 ERROR/CRITICAL：Max drawdown 94.23% ≥ 12.00%（effective_peak=26.62、current=26.62，
+  分母仍挂 engine_peak=461.22）→ forcing full liquidation → 12:07:20 「No positions to liquidate」。
+  ⇒ 交易所侧零持仓被清算（见 §六），事件为告警级空动作。
+- 12:07:19/12:07:21 告警 [MAX_DRAWDOWN] 已发（含 webhook）。
+- 12:07:21 equity_monitor：BASELINE RESET (deposit) equity→26.62——峰值/回撤按外部流重锚，
+  不当作交易回撤（r139 external flow reanchor 生效路径）。
+- 12:07:20.697 risk_drawdown 落暂停：pause_owner=engine:risk_drawdown、
+  pause_time=2026-12-09T12:07:20.697117、tier3 triggered；pause_journal 有对应行（equity 快照
+  current=26.6174 / peak=909.497 / effective_peak=26.6174 / engine_peak=461.2169）。
+  resume_receipt_if_requested=rejected:pause_not_operator_resumable（r137 拆权语义）。
+- 12:07:33 trading_recovery：处理 drawdown_exceeded（reset 11 份 strategy_state 内策略级回撤字段；
+  日志明示「global risk pause remains unchanged」），12:07:37 复查仍 94.23% 未过 → 进入冷却；
+  12:08:34 起仅冷却期复检，无重复处置。12:07:54 FreezePolicy：ema_trend 冻结 60min（high_drawdown）。
+- 结论：暂停为 r137 owner 语义下的风控自锁，维持现状（本装载轮不解除）；唯一签章解除通道
+  ＝ r136 peak_repair（提案 docs/ops/peak_repair_proposal_20261208.json，
+  repair_id=pr-605a9d5a9a4e，未签字 → boot 零消费；risk_status.repair_id=null 正确）。
+
+五、装载激活核对（新批次特性全部在场）
+- r138 E1：data/equity_ledger.json 12:08:28 revision=10（5s 双写，writers.source=risk_global，
+  schema equity_ledger.v1；drawdowns account=0.97073/engine=0.94229，tiers.triggered.3=true）。
+- r137 E2：pause_journal.jsonl 12:07:20.697 新行（owner/subcode 正确）；boot provenance
+  dropped disk is_paused/pause_reason（receipt boot_does_not_restore_pause_286）后由 §四 事件重新置位。
+- r139 E4：data/external_flows/ 水位重建（watermark last_success_at≈12:07–12:08，monthly JSONL
+  4.2KB 在场）；冷启动断流告警按设计触发一次：[EXTERNAL_FLOW_STALE] reanchor_fallback
+  （alarms.jsonl 12:07:18，warning），随后 watermark 刷新、reanchor 走 ledger 通道成功。
+- r140 E3：Allocation shift applied（12:07:22 起）带分层预算输出；data/allocation_decisions.jsonl
+  尚未生成——全局风险暂停下开仓信号在 risk_gate 即被拒（12:08:48/12:08:49 两条
+  trading_paused 拒单），evaluate_open 未被到达；解除暂停后按设计开始落行（装载注意项兑现路径）。
+- r133 shadow_mirror：data/shadow_mirror.jsonl 未生成（本窗口零委托意图，属预期）。
+- r132/133 手动仓隔离与终态成交补量：本窗口零下单，无触发面。
+- AGI（外来 r118 WIP）：QuantAGIOrchestrator assembled（enabled=true，give_back 块在场），
+  learning memory 10 条恢复；scheduler interval 表含 agi_orchestrator=300/top_level_agi=60。
+- 策略启动：donchian_breakout/ema_trend RUNNING，spot_grid PREPARED→启动，压力测试评级 excellent
+  （prelaunch 门禁全过，hash=13aa03b4/e9f73575/e6fb5f69）。
+
+六、交易所与账本只读复核（12:09:05，_probe_121_postboot_exchange.py，无副作用）
+- totalEq=26.596360；POSITIONS=空；PENDING ORDERS=空；ALGO(条件)单=空。
+  ⇒ 12-08 记录在册的手动 ETH-USDT-SWAP 空 1.73 与外部 reduce-only 挂单当前均不在交易所
+  （12-09 上午 11:42–11:47 另有两个非本轮 boot 的 pause_journal 行 pid=28076/33460，
+  账户侧操作发生在本轮装载之前，属并行会话范围，本文件只如实记录终态：账户全平）。
+- orders.db：23:00 以来行数 0（本轮零下单）；无 init/pending 存量。
+- trading.db order_attempts：23:00 以来 9,373 行 = 12-08 14:54–14:57 历史段 + 本轮启动后
+  regime SWITCH（12:07:45 ×5）与 risk_gate 拒单（12:08:48 ema_trend BTC/ETH：
+  trading_paused:global_risk:Max drawdown exceeded）——闸门按暂停语义工作。
+- 错误日志（logs/error_2026-12-09.log，自 12:06 起动）：仅 §四 预期行（#368 脏树宣告、#486 跳 tick、
+  r122 sanity、Max drawdown ERROR/CRITICAL、告警发送）；零 traceback、零未预期异常。
+
+七、边界与后续
+- 本装载轮零下单/零撤单/零划转；未触碰交易所任何挂单/条件单（本来就无）；未代签 peak_repair；
+  未改阈值/杠杆/config；外来 r118 WIP（8 py + config hunk + 未跟踪文件）不触碰不代提交。
+- 装载已生效批次：r132（手动仓隔离门/报警档位）、r133（终态成交补量+影子镜像）、r134（MFE/MAE 回填）、
+  r135–r140（B4 只读工具、peak_repair 通道、pause 拆权、equity ledger 双写、外部流 v2、分层预算 resolver）。
+- 未决三件（均有既有待签字项，不在本轮擅自处置）：
+  ① #524/#502 权益口径自锁：engine_peak=461.22 复活 max_drawdown 暂停（本文件 §四）；
+     签章通道 = peak_repair 提案（pr-605a9d5a9a4e）。
+  ② allocation_decisions.jsonl 需解除暂停后才可观测（r140 验收项）。
+  ③ r139 日对账 SLA 需连续 7 覆盖日观测（脚本已就绪）。
+- 观察窗建议：≥30min；心跳/看板 restart_count/error 日志三项为本窗观测指标；本条由本轮回复给结论。

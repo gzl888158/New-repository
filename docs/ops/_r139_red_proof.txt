@@ -1,0 +1,80 @@
+r139（E4 外部流 v2）红证 —— 2026-12-09
+=======================================
+
+被测对象
+  · kernel/external_flow.py::ExternalFlowLedger（新增），PeriodBaselineReanchor（消费切换）
+  · core/account_manager.py（账本装配＋60s 轮询接线＋get_external_flow_ledger）
+  · scripts/ops/external_flow_reconcile.py（新增，日对账 SLA / EXTERNAL_FLOW_GAP）
+  · tests/unit/test_r139_external_flow_v2.py（红证套件）
+
+red#1（模块缺失态，-x 首跑）
+  $ .venv/Scripts/python.exe -m pytest tests/unit/test_r139_external_flow_v2.py -x -q
+  tests\unit\test_r139_external_flow_v2.py F
+  ...
+  E   ImportError: cannot import name 'ExternalFlowLedger' from 'kernel.external_flow'
+  FAILED tests/unit/test_r139_external_flow_v2.py::test_poll_appends_full_bill_jsonl_with_dedupe
+  1 failed in 0.84s
+
+red#2（全量首跑：两类红——类/脚本缺失态＋旧 reanchor 行为不满足新契约）
+  $ .venv/Scripts/python.exe -m pytest tests/unit/test_r139_external_flow_v2.py -q
+  FAILED ...::test_poll_appends_full_bill_jsonl_with_dedupe
+  FAILED ...::test_fetch_gap_over_10min_emits_stale_alarm_once
+  FAILED ...::test_reanchor_stale_ledger_alarms_and_falls_back
+  FAILED ...::test_daily_table_residual_math_and_sla
+  FAILED ...::test_three_consecutive_breach_days_emit_gap_alarm
+  FAILED ...::test_two_breach_days_no_gap_alarm
+  FAILED ...::test_pre_ledger_days_uncovered_not_counted
+  FAILED ...::test_today_partial_day_excluded
+  (共 17 failed, 2 passed)
+  其中 2 passed 为 r122 兼容路径（无 ledger 接口时旧行为原样）——
+  实现后 test_reanchor_prefers_fresh_ledger_* 的判别力已加固（ledger −90 vs
+  tracker −150，旧代码会落到 550，新代码 610，二者必然可辨）。
+
+green（实现后）
+  $ .venv/Scripts/python.exe -m pytest tests/unit/test_r139_external_flow_v2.py -q
+  19 passed in 0.90s
+  $ .venv/Scripts/python.exe -m pytest tests/unit/test_r139_external_flow_v2.py tests/unit/test_external_transfer_bills.py -q
+  24 passed in 1.41s（含装载面加固新增 1 例）
+
+测试侧修正（诚实记录）
+  · test_daily_table_residual_math_and_sla 首跑 18/19：夹具算术笔误
+    （−0.6−(1.0−0.4)=−1.2，原文误写期望 0.0）；实现公式与 r135 §2 E4 一致，
+    修正夹具 pnl=1.6 后残差 0.0。非实现缺陷。
+
+装载面加固（live 冒烟发现，实现后追加）
+  · 现象：既有邻居测试 test_external_transfer_bills 走 AccountManager._update_account_status
+    → 账本按默认目录轮询，向实盘 data/external_flows/watermark.json 写了 last_ts=0 的水位。
+  · 风险：该零水位若在装载时存在，ledger 会走「首次安装只建基线」不回放停机流水，
+    而 reanchor 又因水位新鲜消费 ledger(0) 并清空 tracker 增量 → 提现丢失（12-06 事故类）。
+  · 修复：① _ensure_state_loaded 零水位（last_ts<=0）让位 r122 legacy 种子；
+    ② 删除误写文件；③ test_external_transfer_bills 增加 tmp cwd 沙箱 fixture。
+  · 新增 test_zero_watermark_defers_to_legacy_seed（该例在修复前代码上必然红：
+    旧分支 `if not state` 在零水位存在时永不读 legacy），作为加固回归钉。
+
+关键行为断言（绿）
+  1. 全量 JSONL 逐笔 {bill_id, ts, type, subType, ccy, amount, direction, class, source}
+     月度分片、重复轮询零重复行；
+  2. 首次安装只建基线但留痕；legacy 种子回放停机期间提现（−298.95）；
+     零水位让位 legacy；
+  3. watermark 单调（旧流水只留痕不入账、水位不倒退）、原子写、无 .tmp 残留；
+  4. flows_since 跨月分片重放、坏行跳过、重启不双计；
+  5. 断流 >10min → EXTERNAL_FLOW_STALE critical 恰一次/ episode，恢复后重置；
+  6. reanchor：fresh→ledger 独家（−90 生效、tracker −150 被清空防双计）；
+     stale→EXTERNAL_FLOW_STALE(reanchor_fallback)＋回退旧通道；无接口→r122 原样；
+  7. 日对账 residual=ledger−(Δeq−pnl)、SLA=max(1,0.5%×eq)、3 连破约→
+     EXTERNAL_FLOW_GAP（rc=1，state gap_active=true）；2 日不告警；
+     未覆盖日（ledger 起始前）与今日（未完成）不计入 streak。
+
+邻居回归
+  $ pytest tests/unit/test_external_transfer_bills.py tests/unit/test_r122_withdrawal_exclusion.py \
+           tests/unit/test_r116_external_pnl_exclusion.py -q      → 28 passed in 1.72s
+  $ pytest test_account_leverage_guard / test_contribution_analyzer_fixes /
+           test_focus_blacklist_fallback / test_net_exposure_guard /
+           test_pending_margin_guard / test_r108_seed_not_verified_491 /
+           test_r117d_engine_attribution / test_r122_withdrawal_exclusion /
+           test_r116_external_pnl_exclusion -q                    → 122 passed in 5.22s
+
+live 冒烟（只读 DB/JSONL，仅写 data/external_flows 状态）
+  $ .venv/Scripts/python.exe scripts/ops/external_flow_reconcile.py --days 7
+  [external-flow reconcile] days=7 covered=0 pass=0 rate=None streak=0 gap=False
+  2026-12-02..2026-12-08 全部 uncovered（v2 未装载/未采集）→ rc=0，零假 GAP 告警。

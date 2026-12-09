@@ -15,6 +15,14 @@ import pytest
 from kernel.models import AccountInfo
 
 
+@pytest.fixture(autouse=True)
+def _sandbox_data_dir(tmp_path, monkeypatch):
+    """r139：AccountManager 装配 ExternalFlowLedger 后，账户 tick 会驱动账本轮询。
+    测试 cwd 落 tmp（建 data/），杜绝向实盘 data/external_flows 写水位。"""
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path)
+
+
 class _Cache:
     def set_account_info(self, account):
         pass

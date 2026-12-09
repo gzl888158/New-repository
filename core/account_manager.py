@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 from loguru import logger
 
-from kernel.external_flow import ExternalTransferTracker
+from kernel.external_flow import ExternalFlowLedger, ExternalTransferTracker
 from kernel.external_trade_flow import is_foreign_position
 from utils.helpers import safe_float
 from kernel.manual_override_scope import (
@@ -87,10 +87,22 @@ class AccountManager:
         _ef_cfg = (config.get("risk", {}) or {}).get("external_flow", {}) or {}
         self._external_flow_tracker = ExternalTransferTracker(
             okx_client, state_path=_ef_cfg.get("state_path") or None)
+        # r139（E4）：外部流 v2 账本（JSONL＋单调 watermark＋flows_since）。
+        # 装载后 reanchor 以本账本为独家账单通道；legacy tracker 状态作迁移种子
+        # （保证首次轮询仍回放停机期间流水，12-06 事故语义不变）。
+        self._external_flow_ledger = ExternalFlowLedger(
+            okx_client,
+            dir_path=_ef_cfg.get("dir_path") or None,
+            legacy_state_path=_ef_cfg.get("state_path") or None,
+        )
 
     def consume_external_flow_delta(self) -> float:
         """取走并清零待消费的划转权益增量（供 GlobalRisk 平移日/时/周起始权益）。"""
         return self._external_flow_tracker.consume_risk_delta()
+
+    def get_external_flow_ledger(self):
+        """r139（E4）：外部流 v2 账本（PeriodBaselineReanchor 消费切换用）。"""
+        return self._external_flow_ledger
 
     def is_external_flow_baseline_ready(self) -> bool:
         """r122：首次轮询（含跨停机流水回放）是否完成，供风控启动宽限解除。"""
@@ -226,6 +238,8 @@ class AccountManager:
 
             # ── 账户间划转流水：小额划转低于百分比阈值时的精确识别 ──
             await self._external_flow_tracker.poll()
+            # r139（E4）：v2 全量账单账本（60s 节流轮询，只读 asset/bills）
+            await self._external_flow_ledger.poll()
 
             # ── 喂入 EquityMonitor：企业级资金变动自适应检测（#491：种子不许喂，12:10:53 假提现即此来）──
             if self.equity_monitor is not None and account.total_equity > 0 and safe_float((account_info or {}).get("totalEq")) > 0:

@@ -61,6 +61,22 @@ class ScalpingEntryMixin:
                 cleaned += 1
         return cleaned
 
+    def _entry_ev_gate(self, symbol: str, strategy_name: str = "scalping"):
+        """r144（B3-P4）成本前置期望门槛：返回 EvVerdict；关闭/异常返回 None（fail-open）。
+
+        与 trend 同一门槛（core.roundtrip_cost：14d 中位净期望 vs p90 已实现成本），
+        拒绝 → 不开仓；降档 → 仓位 ×factor（在滑点降权之后叠加，双重衰减取积）。
+        """
+        try:
+            block = ((getattr(self, "config", {}) or {}).get("anti_harvest", {}) or {}).get("ev_gate", {}) or {}
+            if not block.get("enabled", False):
+                return None
+            from core.roundtrip_cost import get_roundtrip_cost_model
+            return get_roundtrip_cost_model(self.config).ev_verdict(symbol, strategy_name)
+        except Exception as e:
+            logger.debug(f"EV gate skipped for {symbol}: {e}")
+            return None
+
     async def _generate_signal(self, symbol: str, direction: str, price: float, confidence: float):
         # 企业级：参数前置校验，非法输入直接拒绝并埋点
         if not self._validate_symbol(symbol) or not self._validate_direction(direction) \
@@ -262,6 +278,23 @@ class ScalpingEntryMixin:
                         f"Scalping position downgraded for {symbol}: slippage ratio {slippage_ratio:.2f} "
                         f"-> position scaled x{self._high_slippage_downgrade_factor}"
                     )
+
+        # r144（B3-P4）：成本前置期望门槛（14d 期望 vs p90 已实现成本；与滑点降权叠加取积）
+        ev = self._entry_ev_gate(symbol, "scalping")
+        if ev is not None:
+            if ev.action == "reject":
+                logger.warning(
+                    f"Scalping signal disabled for {symbol}: 成本前置EV门槛拒绝 - 期望 {ev.edge_bps:.1f}bp "
+                    f"未覆盖成本p90 {ev.cost_bps:.1f}bp (ratio {ev.ratio:.2f}, n={ev.samples})"
+                )
+                self._record_filter(symbol, "ev_cost_gate")
+                return
+            if ev.action == "degrade":
+                base_position *= ev.degrade_factor
+                logger.info(
+                    f"Scalping position downgraded for {symbol}: EV门槛降档 - 期望 {ev.edge_bps:.1f}bp vs "
+                    f"成本p90 {ev.cost_bps:.1f}bp (ratio {ev.ratio:.2f})，仓位 ×{ev.degrade_factor}"
+                )
 
         # 单笔名义额上限对齐 L1 事前风控（risk.max_single_order_usd），
         # 否则 margin×leverage 会超过硬顶被 L1 直接拒绝（生产实据 108.12 > 100 反复拦单）

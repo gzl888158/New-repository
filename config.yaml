@@ -674,6 +674,12 @@ strategies:
     # r143（B3-P3）：trend 保本层退场（tp1_breakeven 占 30d 出场 18.8% 且 MFE 捕获≈0），
     # 剩余仓位由移动层在原保本触发点（1.2%）接管。
     breakeven_enabled: false
+    # r144（B3-P4）追价衰减档：0.6×K线阈值 或 1.0×ATR 偏离 → 仓位 ×factor（1.5×ATR/满阈值仍硬拦截）
+    chase_attenuation:
+      enabled: true
+      candle_ratio: 0.6
+      atr_ratio: 1.0
+      factor: 0.5
     max_stop_loss_pct: 0.03
     take_profit_enabled: true
     # r122：tp1 2%→1.5%、tp2 4%→3%、最终目标 6%→3%（对齐 MFE p90）
@@ -1079,6 +1085,15 @@ anti_harvest:
     daily_per_bucket: 8
     hourly_per_bucket: 4
     hourly_system: 8
+  # r144（B3-P4）成本前置期望门槛：ratio=14d 中位净期望 / p90 往返成本（含滑点+价差+资金费）
+  # ratio<reject_mult 拒绝开仓；[reject_mult,target_mult) 仓位 ×degrade_factor；≥target_mult 放行
+  ev_gate:
+    enabled: true
+    target_mult: 1.5
+    reject_mult: 0.5
+    degrade_factor: 0.5
+    window_days: 14
+    min_samples: 20
   long_hold:
     enabled: true
     apply_to_profit_lock: true

@@ -26,17 +26,29 @@ from services.trend_vote import compute_trend_vote
 class TrendPositionMixin:
     """开仓追踪/加仓/止盈止损/移动止损/退出。"""
 
-    def _detect_chase(self, symbol: str, direction: str, price: float, atr: float, tier: str, klines) -> Tuple[bool, str]:
-        """追单铁则检测（文档 5.2.3）。
+    def _detect_chase_level(self, symbol: str, direction: str, price: float, atr: float,
+                            tier: str, klines) -> Tuple[str, str]:
+        """追单分级检测（文档 5.2.3 + r144/B3-P4 衰减档）。
 
         规则：
-        1. 单根K线涨跌幅超过阈值 → 追涨/追跌拦截（大盘 tier1=3%，小盘 tier2/3=8%）
-        2. 价格偏离趋势中枢（近20根1H收盘均价）超过 1.5×ATR → 追高/追低拦截
+        1. 单根K线涨跌幅超阈值 → 追涨/追跌**硬拦截**（大盘 tier1=3%，小盘 tier2/3=8%）；
+           达到阈值的 `candle_ratio`（缺省 0.6）倍 → **衰减档**（仓位 ×factor）
+        2. 价格偏离趋势中枢（近20根1H收盘均价）超过 1.5×ATR → 硬拦截；
+           超过 `atr_ratio`（缺省 1.0）×ATR → 衰减档
 
-        返回 (is_chasing: bool, reason: str)。数据不足或异常时放行（False）。
+        r134 §4 P4：SL 族 MFE p50 仅 0.29%，追价信号先衰减再谈是否开仓。
+        返回 ("hard"|"mild"|"", reason)。数据不足/异常/衰减未启用时 mild 带不生效
+        （hard 铁则不受开关影响）。
         """
         try:
+            cfg = ((getattr(self, "config", {}) or {}).get("strategies", {}) or {}).get("trend", {}) or {}
+            att = cfg.get("chase_attenuation", {}) or {}
+            att_enabled = bool(att.get("enabled", False))
+            candle_ratio = float(att.get("candle_ratio", 0.6) or 0.6)
+            atr_ratio = float(att.get("atr_ratio", 1.0) or 1.0)
+
             candle_limit = 0.03 if tier == "tier1" else 0.08
+            level, mild_reason = "", ""
 
             if klines and len(klines) >= 2:
                 # 最近一根K线（可能未收盘），用当前价作为实时 close
@@ -44,12 +56,20 @@ class TrendPositionMixin:
                 if last_open > 0:
                     candle_change = (price - last_open) / last_open
                     if direction == "long" and candle_change >= candle_limit:
-                        return True, (
+                        return "hard", (
                             f"单根K线涨幅 {candle_change:.2%} 超过 {candle_limit:.0%}(tier={tier})，追高禁止"
                         )
                     if direction == "short" and candle_change <= -candle_limit:
-                        return True, (
+                        return "hard", (
                             f"单根K线跌幅 {candle_change:.2%} 超过 {candle_limit:.0%}(tier={tier})，追低禁止"
+                        )
+                    adverse = candle_change if direction == "long" else -candle_change
+                    if att_enabled and adverse >= candle_limit * candle_ratio:
+                        level = "mild"
+                        mild_reason = (
+                            f"单根K线{'涨' if direction == 'long' else '跌'}幅 "
+                            f"{abs(candle_change):.2%} ≥ {candle_limit * candle_ratio:.2%}"
+                            f"(={candle_ratio:g}×{candle_limit:.0%} 阈值)，追单衰减"
                         )
 
             # 1.5×ATR 偏离：近20根1H收盘均价作为趋势中枢锚点
@@ -59,14 +79,24 @@ class TrendPositionMixin:
                     anchor = sum(closes) / len(closes)
                     dev_atr = (price - anchor) / atr if direction == "long" else (anchor - price) / atr
                     if dev_atr > 1.5:
-                        return True, (
+                        return "hard", (
                             f"价格偏离趋势中枢 {dev_atr:.2f}×ATR (>1.5)，"
                             f"{'追高' if direction == 'long' else '追低'}，应等回踩/反弹"
                         )
+                    if att_enabled and level != "mild" and dev_atr > atr_ratio:
+                        level = "mild"
+                        mild_reason = (
+                            f"价格偏离趋势中枢 {dev_atr:.2f}×ATR (>{atr_ratio:g})，追单衰减"
+                        )
+            return level, mild_reason
         except Exception as e:
-            logger.debug(f"_detect_chase error for {symbol}: {e}")
+            logger.debug(f"_detect_chase_level error for {symbol}: {e}")
+        return "", ""
 
-        return False, ""
+    def _detect_chase(self, symbol: str, direction: str, price: float, atr: float, tier: str, klines) -> Tuple[bool, str]:
+        """追单铁则检测（向后兼容包装）：仅 hard 档算"追单拦截"。"""
+        level, reason = self._detect_chase_level(symbol, direction, price, atr, tier, klines)
+        return level == "hard", reason if level == "hard" else ""
 
     def _compute_pending_anchor(self, symbol: str, direction: str, price: float, klines) -> float:
         """等位挂单锚点计算（文档 5.3）。

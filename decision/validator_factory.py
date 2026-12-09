@@ -17,6 +17,7 @@ from loguru import logger
 
 from decision.churn_budget import make_churn_validator
 from decision.decision_validator import DecisionValidator
+from decision.ev_gate import make_ev_gate_validator
 
 __all__ = ["build_decision_validator"]
 
@@ -37,4 +38,9 @@ def build_decision_validator(config: Optional[Dict[str, Any]] = None,
     if (anti_harvest.get("churn_budget", {}) or {}).get("enabled", True):
         validator.add_validator(make_churn_validator(cfg))
         logger.info("DecisionValidator: anti-harvest churn budget gate registered (opens only)")
+    # r144（B3-P4）：成本前置期望门槛只拒绝，不开仓降档（降档由策略层按数量落实）。
+    # 缺省不注册——只有 config 显式开启才生效，装载前零行为变化。
+    if (anti_harvest.get("ev_gate", {}) or {}).get("enabled", False):
+        validator.add_validator(make_ev_gate_validator(cfg))
+        logger.info("DecisionValidator: cost-first EV gate registered (opens only)")
     return validator

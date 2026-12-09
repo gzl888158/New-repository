@@ -38,6 +38,22 @@ class TrendEntryMixin:
             clordid = clordid[:32]
         return clordid
 
+    def _entry_ev_gate(self, symbol: str, strategy_name: str = "trend"):
+        """r144（B3-P4）成本前置期望门槛：返回 EvVerdict；关闭/异常返回 None（fail-open）。
+
+        门槛数据与 min_tp_cost_mult 同源（core.roundtrip_cost 已实现往返成本），
+        期望窗 14d、成本取 p90 口径。只作用于开仓链路。
+        """
+        try:
+            block = ((getattr(self, "config", {}) or {}).get("anti_harvest", {}) or {}).get("ev_gate", {}) or {}
+            if not block.get("enabled", False):
+                return None
+            from core.roundtrip_cost import get_roundtrip_cost_model
+            return get_roundtrip_cost_model(self.config).ev_verdict(symbol, strategy_name)
+        except Exception as e:
+            logger.debug(f"EV gate skipped for {symbol}: {e}")
+            return None
+
     async def _generate_trend_signal(self, symbol: str, direction: str, confidence: float):
         if not self._validate_symbol(symbol) or not self._validate_direction(direction) or not self._validate_confidence(confidence):
             logger.warning(
@@ -202,17 +218,24 @@ class TrendEntryMixin:
                 return
 
         # 追单铁则硬拦截（文档 5.2.3）：1.5×ATR 偏离 + 单根K线涨跌幅超限 → 拒绝追单，等待回踩/反弹
+        # r144（B3-P4）：新增 mild 衰减档（0.6×K线阈值 / 1.0×ATR），仓位 ×factor 而非全开
         pending_price = 0.0
         try:
             klines_chase = await self.okx_client.get_kline_async(symbol, "1H", limit=30)
             # OKX history-candles 返回降序（最新在前），升序后 klines[-1] 才是最新K线
             if klines_chase:
                 klines_chase = sorted(klines_chase, key=lambda k: int(k[0]))
-            is_chasing, chase_reason = self._detect_chase(symbol, direction, price, atr, tier, klines_chase)
-            if is_chasing:
+            chase_level, chase_reason = self._detect_chase_level(symbol, direction, price, atr, tier, klines_chase)
+            if chase_level == "hard":
                 logger.warning(f"Trend {symbol}: 追单拦截 - {chase_reason}")
                 self._increment_metric("trend_chase_intercepted_total", 1.0, {"symbol": symbol, "direction": direction})
                 return
+            if chase_level == "mild":
+                att = ((self.config.get("strategies", {}) or {}).get("trend", {}) or {}).get("chase_attenuation", {}) or {}
+                chase_factor = float(att.get("factor", 0.5) or 0.5)
+                quantity *= chase_factor
+                logger.info(f"Trend {symbol}: 追单衰减 - {chase_reason}，仓位 ×{chase_factor}")
+                self._increment_metric("trend_chase_attenuated_total", 1.0, {"symbol": symbol, "direction": direction})
             # 等位挂单锚点：post_only 开启时计算支撑/压力位，作为执行层分档挂单基准
             if self._post_only:
                 pending_price = self._compute_pending_anchor(symbol, direction, price, klines_chase)
@@ -255,6 +278,24 @@ class TrendEntryMixin:
         if expected_profit <= total_fee_cost * 1.5:
             logger.debug(f"Trend {symbol}: expected profit {expected_profit:.4f} <= 1.5x fee cost {total_fee_cost*1.5:.4f}, skipping")
             return
+
+        # r144（B3-P4）：成本前置期望门槛（与 min_tp_cost_mult 同源已实现成本；14d 期望 vs p90 成本）
+        ev = self._entry_ev_gate(symbol, "trend")
+        if ev is not None:
+            if ev.action == "reject":
+                logger.warning(
+                    f"Trend {symbol}: 成本前置EV门槛拒绝 - 期望 {ev.edge_bps:.1f}bp 未覆盖成本p90 "
+                    f"{ev.cost_bps:.1f}bp (ratio {ev.ratio:.2f}, n={ev.samples})"
+                )
+                self._increment_metric("trend_ev_gate_rejected_total", 1.0, {"symbol": symbol})
+                return
+            if ev.action == "degrade":
+                quantity *= ev.degrade_factor
+                logger.info(
+                    f"Trend {symbol}: EV门槛降档 - 期望 {ev.edge_bps:.1f}bp vs 成本p90 "
+                    f"{ev.cost_bps:.1f}bp (ratio {ev.ratio:.2f})，仓位 ×{ev.degrade_factor}"
+                )
+                self._increment_metric("trend_ev_gate_degraded_total", 1.0, {"symbol": symbol})
 
         signal = Signal(
             symbol=symbol,

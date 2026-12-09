@@ -1,0 +1,43 @@
+r144（B3-P4）成本前置期望门槛 — 红证（HEAD d72ce7d，实施前）
+命令: ./.venv/Scripts/python.exe -m pytest tests/unit/test_r144_b3p4_ev_gate.py -q -p no:cacheprovider
+----
+E   assert False
+E    +  where False = hasattr(<module 'exit_arbiter_audit_r144' from 'E:\\�½��ļ���\\okx_quant_trading\\scripts\\ops\\exit_arbiter_audit.py'>, 'EV_BASELINE_SCHEMA')
+__________________ test_ev_live_30d_baseline_matches_pinned ___________________
+tests\unit\test_r144_b3p4_ev_gate.py:481: in test_ev_live_30d_baseline_matches_pinned
+    rows = mod.load_ev_rows(str(_ROOT / "data" / "trading.db"), 30)
+           ^^^^^^^^^^^^^^^^
+E   AttributeError: module 'exit_arbiter_audit_r144' has no attribute 'load_ev_rows'. Did you mean: 'load_rows'?
+============================== warnings summary ===============================
+tests/unit/test_r144_b3p4_ev_gate.py::test_chase_hard_still_blocked
+  E:\�½��ļ���\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::TestConfigPins::test_ev_gate_pins
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::TestConfigPins::test_trend_chase_attenuation_pins
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::TestConfigPins::test_cost_sample_has_p90_field
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_query_computes_cost_rate_p90
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::TestEvLadder::test_pass_when_edge_covers_1_5x_cost
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::TestEvLadder::test_degrade_between_0_5_and_1_5
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::TestEvLadder::test_reject_when_edge_below_half_cost
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::TestEvLadder::test_fail_open_without_realized_samples
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_model_ev_verdict_uses_14d_window_and_p90
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_validator_rejects_with_error
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_validator_close_signals_exempt
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_validator_passes_and_degrades_silently
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_validator_fails_open_on_exception
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_factory_registers_ev_gate_when_enabled
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_chase_hard_still_blocked - ...
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_chase_mild_candle_band - As...
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_chase_mild_atr_band - Asser...
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_chase_attenuation_disabled_reports_plain
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_trend_ev_gate_rejects_losing_bucket
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_trend_ev_gate_degrades_thin_margin
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_trend_ev_gate_disabled_returns_none
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_ev_summary_counts_cost_share_and_never_profit
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_ev_verify_rc_semantics - As...
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_ev_cli_roundtrip - Assertio...
+FAILED tests/unit/test_r144_b3p4_ev_gate.py::test_ev_live_30d_baseline_matches_pinned
+=================== 25 failed, 1 passed, 1 warning in 4.56s ===================

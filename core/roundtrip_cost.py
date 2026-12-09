@@ -32,9 +32,11 @@ from loguru import logger
 __all__ = [
     "ALL_STRATEGIES",
     "CostSample",
+    "EvVerdict",
     "ExpectancyVerdict",
     "RoundtripCostModel",
     "SpacingVerdict",
+    "ev_gate_verdict",
     "expectancy_verdict",
     "get_roundtrip_cost_model",
     "spacing_verdict",
@@ -109,6 +111,7 @@ class CostSample:
     cost_rate: float               # 中位往返成本率（占全名义比例）
     cost_rate_p75: float           # 偏悲观成本率（尾部）
     expectancy_rate: float         # 中位净期望率 = 中位(pnl - cost)/notional
+    cost_rate_p90: float = 0.0     # r144（B3-P4）：p90 成本口径（fill_quality p90 滑点语义）
     avg_hold_min: float = 0.0
     strategy: str = ALL_STRATEGIES
     from_cache: bool = False
@@ -153,6 +156,15 @@ class RoundtripCostModel:
         # 先验成本率：无足够样本时使用，缺省双边 taker + 每边 2bp 冲击
         taker = _f(trading.get("taker_fee_rate"), 0.0005)
         self.prior_cost_rate = _f(cfg.get("prior_cost_rate"), taker * 2 + 0.0004)
+        # r144（B3-P4）成本前置期望门槛参数（anti_harvest.ev_gate）
+        ev = cfg.get("ev_gate") or {}
+        if not isinstance(ev, dict):
+            ev = {}
+        self.ev_target_mult = _f(ev.get("target_mult"), 1.5)
+        self.ev_reject_mult = _f(ev.get("reject_mult"), 0.5)
+        self.ev_degrade_factor = _f(ev.get("degrade_factor"), 0.5)
+        self.ev_window_days = int(_f(ev.get("window_days"), 14))
+        self.ev_min_samples = int(_f(ev.get("min_samples"), 20))
         self._cache: Dict[str, Tuple[float, Optional[CostSample]]] = {}
         self._counts: Dict[str, Tuple[float, int]] = {}
         self._lock = threading.Lock()
@@ -271,6 +283,31 @@ class RoundtripCostModel:
             hold_median_min=cost_sample.avg_hold_min if cost_sample else 0.0,
         )
 
+    def ev_verdict(
+        self,
+        symbol: str,
+        strategy_name: str = ALL_STRATEGIES,
+        window_days: Optional[int] = None,
+        min_samples: Optional[int] = None,
+        target_mult: Optional[float] = None,
+        reject_mult: Optional[float] = None,
+        degrade_factor: Optional[float] = None,
+    ) -> "EvVerdict":
+        """r144（B3-P4）成本前置期望门槛：期望（14d 中位净期望）对比 p90 往返成本。
+
+        `期望 <1.5×成本` 拒绝或降档（缺口深 <0.5×成本 → 拒绝；[0.5,1.5) → 降档 ×0.5）。
+        样本不足/无数据 fail-open（不得因"没数据"锁死策略）。只用于开仓判定。
+        """
+        sample = self.estimate(symbol, strategy_name or ALL_STRATEGIES,
+                               window_days=int(window_days or self.ev_window_days))
+        return ev_gate_verdict(
+            sample,
+            target_mult=self.ev_target_mult if target_mult is None else target_mult,
+            reject_mult=self.ev_reject_mult if reject_mult is None else reject_mult,
+            degrade_factor=self.ev_degrade_factor if degrade_factor is None else degrade_factor,
+            min_samples=self.ev_min_samples if min_samples is None else min_samples,
+        )
+
     def _get_cached(self, key: str) -> Optional[CostSample]:
         with self._lock:
             entry = self._cache.get(key)
@@ -284,6 +321,7 @@ class RoundtripCostModel:
         return CostSample(
             symbol=sample.symbol, samples=sample.samples, cost_rate=sample.cost_rate,
             cost_rate_p75=sample.cost_rate_p75, expectancy_rate=sample.expectancy_rate,
+            cost_rate_p90=sample.cost_rate_p90,
             avg_hold_min=sample.avg_hold_min, strategy=sample.strategy,
             from_cache=True, detail=sample.detail,
         )
@@ -321,12 +359,14 @@ class RoundtripCostModel:
             return CostSample(
                 symbol=symbol, samples=len(cost_rates), cost_rate=self.prior_cost_rate,
                 cost_rate_p75=self.prior_cost_rate * 1.25, expectancy_rate=0.0,
+                cost_rate_p90=self.prior_cost_rate * 1.5,
                 avg_hold_min=_median(holds), strategy=strategy_name,
                 detail={"source": "prior", "prior_cost_rate": self.prior_cost_rate},
             )
         return CostSample(
             symbol=symbol, samples=len(cost_rates), cost_rate=_median(cost_rates),
             cost_rate_p75=_quantile(cost_rates, 0.75), expectancy_rate=_median(net_rates),
+            cost_rate_p90=_quantile(cost_rates, 0.90),
             avg_hold_min=_median(holds), strategy=strategy_name,
             detail={"source": "realized", "mean_cost_rate": _mean(cost_rates)},
         )
@@ -437,6 +477,64 @@ def expectancy_verdict(
     if sample.expectancy_bps < -abs(_f(tolerance_bps, 2.0)):
         return ExpectancyVerdict(False, "negative_net_expectancy", sample.expectancy_bps, sample.samples)
     return ExpectancyVerdict(True, "ok", sample.expectancy_bps, sample.samples)
+
+
+@dataclass(frozen=True)
+class EvVerdict:
+    """r144（B3-P4）成本前置期望门槛判定（只用于开仓；平仓/止损不消费）。"""
+
+    action: str                    # pass / degrade / reject
+    reason: str
+    ratio: float                   # 期望率 / p90 成本率
+    edge_bps: float                # 14d 中位净期望（bp）
+    cost_bps: float                # p90 往返成本率（bp）
+    samples: int
+    source: str                    # realized / prior / none
+    degrade_factor: float = 1.0    # pass=1.0；degrade=配置因子；reject=0.0
+
+
+def ev_gate_verdict(
+    sample: Optional[CostSample],
+    target_mult: float = 1.5,
+    reject_mult: float = 0.5,
+    degrade_factor: float = 0.5,
+    min_samples: int = 20,
+) -> EvVerdict:
+    """成本前置期望门槛的纯函数判定（r134 §4 P4：期望 <1.5×成本 拒绝或降档）。
+
+    判定梯（cost 取 p90 口径，含手续费+滑点+价差+资金费）：
+      ratio = 期望率 / cost_p90
+      ratio < reject_mult            → reject（缺口过深，直接不开）
+      reject_mult ≤ ratio < target   → degrade（开仓但仓位 ×degrade_factor）
+      ratio ≥ target                 → pass
+    无数据/先验/样本不足一律 pass（fail-open，与既有门禁语义一致）。
+    """
+    if sample is None:
+        return EvVerdict("pass", "no_data", 0.0, 0.0, 0.0, 0, "none", 1.0)
+    source = str((sample.detail or {}).get("source", "realized"))
+    if not sample.realized:
+        return EvVerdict("pass", "prior_data", 0.0, 0.0,
+                         sample.cost_rate_p90 * 1e4, sample.samples, source or "prior", 1.0)
+    if sample.samples < max(1, int(min_samples)):
+        return EvVerdict("pass", "insufficient_samples", 0.0, sample.expectancy_bps,
+                         sample.cost_rate_p90 * 1e4, sample.samples, source, 1.0)
+    cost = sample.cost_rate_p90 if sample.cost_rate_p90 > 0 else sample.cost_rate
+    if cost <= 0:
+        return EvVerdict("pass", "no_cost", 0.0, sample.expectancy_bps, 0.0,
+                         sample.samples, source, 1.0)
+    edge = sample.expectancy_rate
+    ratio = edge / cost
+    target = max(0.1, _f(target_mult, 1.5))
+    reject = max(0.0, _f(reject_mult, 0.5))
+    factor = _f(degrade_factor, 0.5)
+    if ratio < reject:
+        return EvVerdict("reject", "ev_below_cost", round(ratio, 4), round(edge * 1e4, 2),
+                         round(cost * 1e4, 2), sample.samples, source, 0.0)
+    if ratio < target:
+        return EvVerdict("degrade", "ev_below_target", round(ratio, 4), round(edge * 1e4, 2),
+                         round(cost * 1e4, 2), sample.samples, source, factor)
+    return EvVerdict("pass", "ok", round(ratio, 4), round(edge * 1e4, 2),
+                     round(cost * 1e4, 2), sample.samples, source, 1.0)
 
 
 _MODELS: Dict[str, RoundtripCostModel] = {}

@@ -74,6 +74,16 @@ class SignalProcessor:
         # 事件总线（开仓全链路拒单溯源：发布 SIGNAL_REJECTED），由 scheduler 注入
         self._event_bus = None
 
+        # r147 影子信号镜 Step 1：risk_gate 之前的信号→意图落账（同 OKXQT_SHADOW_MIRROR 开关，
+        # 默认 off 零开销；纯观测，失败静默降级，不触达执行器）
+        self._shadow_intents = None
+        self._shadow_intent_ctx = None
+        try:
+            from execution.shadow_intent import load_shadow_intent
+            self._shadow_intents = load_shadow_intent(config)
+        except Exception:
+            self._shadow_intents = None
+
         # L0 市场状态总门控（RegimeGate）：由 set_regime_gate 注入，默认 None 表示不启用
         self._regime_gate = None
 
@@ -430,6 +440,14 @@ class SignalProcessor:
         纯增量改造：在原有内存 dead letter 逻辑之外，补齐 traceID 贯穿 + 拒单事件落盘，
         不改变任何 return 路径与判定行为。持久化失败静默降级，不阻断主流程。
         """
+        # r147 影子信号镜：风控边界内的拒单，把拒绝词回填到对应意图的 verdict 行
+        _ctx = getattr(self, "_shadow_intent_ctx", None)
+        if _ctx is not None and not _ctx[3] and _ctx[2] is signal_dict:
+            _ctx[3] = True
+            try:
+                _ctx[0].record_verdict(_ctx[1], "blocked", reject_reason)
+            except Exception:
+                pass
         # 1) traceID 贯穿：复用 signal 既有 trace_id，缺失则生成并回写
         try:
             trace_id = signal_dict.get("trace_id")
@@ -1400,6 +1418,44 @@ class SignalProcessor:
         return perception_result, True
 
     async def _run_risk_check(
+        self, signal_dict: Dict[str, Any], is_close_sig: bool
+    ) -> bool:
+        """风控边界观测包装（r147 影子信号镜 Step 1，纯观测）。
+
+        在进入 `_run_risk_check_inner`（暂停判定/adjudicator/RiskGate）**之前**落 intent 行，
+        判定后落 verdict 行（blocked 的理由由 `_push_dead_letter` 回填，恰好一条）。
+        recorder 任何失败都静默降级；未启用时零开销直通，行为与原链路完全一致。
+        """
+        rec = getattr(self, "_shadow_intents", None)
+        intent_id = None
+        if rec is not None:
+            try:
+                intent_id = rec.record_intent(signal_dict, is_close_sig)
+            except Exception:
+                intent_id = None
+        if intent_id is None:
+            return await self._run_risk_check_inner(signal_dict, is_close_sig)
+        ctx = [rec, intent_id, signal_dict, False]  # [recorder, intent_id, signal, verdict_written]
+        self._shadow_intent_ctx = ctx
+        try:
+            passed = await self._run_risk_check_inner(signal_dict, is_close_sig)
+        except BaseException:
+            if not ctx[3]:
+                try:
+                    rec.record_verdict(intent_id, "exception", "risk_check_raised")
+                except Exception:
+                    pass
+            raise
+        finally:
+            self._shadow_intent_ctx = None
+        if not ctx[3]:
+            try:
+                rec.record_verdict(intent_id, "passed" if passed else "blocked", "")
+            except Exception:
+                pass
+        return passed
+
+    async def _run_risk_check_inner(
         self, signal_dict: Dict[str, Any], is_close_sig: bool
     ) -> bool:
         """五层风控校验子流程：RiskAdjudicator/RiskGate（timeout 保护）+ legacy 降级兜底。

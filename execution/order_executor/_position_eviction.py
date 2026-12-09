@@ -543,34 +543,123 @@ class PositionEvictionMixin:
             logger.error(f"handle_position_removal error for {symbol}: {e}")
 
     async def _set_leverage(self, symbol: str, leverage: int, pos_side: str = None) -> bool:
-        """P0-设置杠杆并验证结果。返回 True 表示成功，False 表示失败。"""
-        # R38: 缓存命中则跳过 REST 调用
+        """L1：杠杆设置完全缓存化（r133 §B2）。
+
+        - 下单前只读缓存（symbol×posSide×leverage，TTL 内命中零 REST）；
+        - 缺失才同步设一次，超时取 min(exchange_api_timeout, leverage_set_timeout_sec=2s)；
+        - REST 失败/超时**不阻塞下单**：记降级账（_leverage_degraded）后放行，
+          由交易所按订单 lever 参数裁决；仅非法入参（lev<=0/空 symbol）返回 False 中止。
+        """
+        try:
+            lev = int(leverage)
+        except (TypeError, ValueError):
+            return False
+        if not symbol or lev <= 0:
+            return False
         cache_key = f"{symbol}_{pos_side or 'any'}"
         cached = self._leverage_cache.get(cache_key)
-        if cached and cached[0] == leverage and (time.time() - cached[1]) < self._leverage_cache_ttl:
-            logger.debug(f"Leverage cache hit for {symbol}: {leverage}x (posSide={pos_side})")
+        if cached and cached[0] == lev and (time.time() - cached[1]) < self._leverage_cache_ttl:
+            logger.debug(f"Leverage cache hit for {symbol}: {lev}x (posSide={pos_side})")
             return True
+        timeout = min(float(self._exchange_api_timeout), float(self._leverage_set_timeout_sec))
         try:
             result = await asyncio.wait_for(
                 asyncio.to_thread(
-                    self.okx_client.set_leverage, symbol, leverage, pos_side=pos_side
+                    self.okx_client.set_leverage, symbol, lev, pos_side=pos_side
                 ),
-                timeout=self._exchange_api_timeout
+                timeout=timeout
             )
             if result is None:
-                logger.error(f"Failed to set leverage for {symbol}: API returned None")
-                return False
+                raise RuntimeError("set_leverage returned None")
             # 验证返回的杠杆值是否符合预期
             actual_lever = result.get("lever")
-            if actual_lever and str(actual_lever) != str(leverage):
-                logger.warning( f"Leverage mismatch for {symbol}: requested={leverage}, actual={actual_lever}" )
+            if actual_lever and str(actual_lever) != str(lev):
+                logger.warning( f"Leverage mismatch for {symbol}: requested={lev}, actual={actual_lever}" )
             # R38: 写入缓存
-            self._leverage_cache[cache_key] = (leverage, time.time())
-            logger.debug(f"Leverage verified for {symbol}: {leverage}x (posSide={pos_side})")
+            self._leverage_cache[cache_key] = (lev, time.time())
+            logger.debug(f"Leverage verified for {symbol}: {lev}x (posSide={pos_side})")
             return True
         except Exception as e:
-            logger.error(f"Exception setting leverage for {symbol}: {e}")
-            return False
+            # L1: REST 失败不阻塞（降级记账，下单继续；缓存不写入，下次再试）
+            try:
+                self._leverage_degraded[cache_key] = {
+                    "leverage": lev, "ts": time.time(), "error": str(e)[:200],
+                }
+            except Exception:
+                pass
+            logger.error(
+                f"Leverage set degraded (non-blocking) {symbol} {lev}x "
+                f"(posSide={pos_side}): {e}"
+            )
+            return True
+
+    @staticmethod
+    def _prewarm_entries(config: Dict[str, Any]) -> List[tuple]:
+        """解析 execution.leverage_prewarm 显式清单；默认空=不预热（装载期零交易所写）。"""
+        items = ((config or {}).get("execution") or {}).get("leverage_prewarm") or []
+        specs: List[tuple] = []
+        if not isinstance(items, list):
+            return specs
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            symbol = str(item.get("symbol") or "").strip()
+            try:
+                lev = int(float(item.get("leverage") or 0))
+            except (TypeError, ValueError):
+                lev = 0
+            pos_side = item.get("pos_side")
+            pos_side = pos_side if pos_side in ("long", "short") else None
+            if symbol and lev > 0:
+                specs.append((symbol, lev, pos_side))
+        return specs
+
+    def _prewarm_specs(self) -> List[tuple]:
+        return self._prewarm_entries(getattr(self, "config", None) or {})
+
+    async def _prewarm_leverage(self) -> Dict[str, int]:
+        """L1：启动预热 symbol×posSide 杠杆缓存；失败静默计数，不抛异常。"""
+        ok = failed = 0
+        for symbol, lev, pos_side in self._prewarm_specs():
+            key = f"{symbol}_{pos_side or 'any'}"
+            await self._set_leverage(symbol, lev, pos_side=pos_side)
+            if key in self._leverage_cache:
+                ok += 1
+            else:
+                failed += 1
+        if ok or failed:
+            logger.info(f"Leverage prewarm done: ok={ok} failed={failed}")
+        return {"ok": ok, "failed": failed}
+
+    def _leverage_verify_due(self, key: str) -> bool:
+        """成交后 verify 限流：同 symbol×posSide 每 verify_ttl 秒最多一次。"""
+        ttl = float(getattr(self, "_leverage_verify_ttl", 300.0))
+        last = self._leverage_verify_at.get(key)
+        return last is None or (time.time() - last) >= ttl
+
+    async def _verify_leverage_after_fill(self, symbol: str, pos_side: Optional[str],
+                                          leverage: int) -> None:
+        """L1：成交后异步 verify（幂等重设+刷新缓存）；失败仅告警，不影响交易。"""
+        try:
+            lev = int(leverage)
+        except (TypeError, ValueError):
+            return
+        if not symbol or lev <= 0:
+            return
+        key = f"{symbol}_{pos_side or 'any'}"
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self.okx_client.set_leverage, symbol, lev, pos_side=pos_side
+                ),
+                timeout=float(self._leverage_set_timeout_sec),
+            )
+            if result is not None:
+                self._leverage_cache[key] = (lev, time.time())
+        except Exception as e:
+            logger.warning(f"Leverage post-fill verify failed (non-blocking) {symbol}: {e}")
+        finally:
+            self._leverage_verify_at[key] = time.time()
 
     async def _determine_order_type(self, order_data: Dict[str, Any]) -> str:
         """P22-7: 限价优先策略 - 智能选择订单类型

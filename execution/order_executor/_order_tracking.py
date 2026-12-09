@@ -294,6 +294,20 @@ class OrderTrackingMixin:
                             # P0-9: 成交后清除持仓缓存，确保下次查询获取最新状态
                             self._invalidate_positions_cache()
 
+                            # L1: 成交后异步 verify 杠杆（仅开仓单，限流；失败不影响交易）
+                            if not _fill_reduce:
+                                try:
+                                    _lev = int(order_info.get("leverage") or 0)
+                                except (TypeError, ValueError):
+                                    _lev = 0
+                                _lev_key = f"{_fill_symbol}_{order_info.get('pos_side') or 'any'}"
+                                if _lev > 0 and self._leverage_verify_due(_lev_key):
+                                    self._spawn_background(
+                                        self._verify_leverage_after_fill(
+                                            _fill_symbol, order_info.get("pos_side"), _lev),
+                                        name=f"lev_verify_{_lev_key}",
+                                    )
+
                             # 使用 OKX 返回的真实手续费
                             actual_fee = abs(float(order_status.get("fee", "0"))) if order_status.get("fee") else filled_price * quantity * 0.0005
 

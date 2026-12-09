@@ -132,6 +132,13 @@ class OrderExecutor(
         # R38: 杠杆设置缓存 — 同 symbol+pos_side 已设相同杠杆时跳过 REST
         self._leverage_cache: Dict[str, Tuple[int, float]] = {}  # {symbol_pos_side: (leverage, timestamp)}
         self._leverage_cache_ttl = float(config.get("execution", {}).get("leverage_cache_ttl_sec", 1800.0))  # #11: 300→1800，间隔>5min必miss
+        # L1 (r133 §B2): 缺失时的同步设置限时 2s；REST 失败降级不阻塞；成交后异步 verify 限流
+        self._leverage_set_timeout_sec = float(
+            config.get("execution", {}).get("leverage_set_timeout_sec", 2.0))
+        self._leverage_degraded: Dict[str, Dict[str, Any]] = {}
+        self._leverage_verify_at: Dict[str, float] = {}
+        self._leverage_verify_ttl = float(
+            config.get("execution", {}).get("leverage_verify_ttl_sec", 300.0))
 
         # P0-5: 账户权益缓存 — 避免每笔订单都调用 REST API 获取账户信息
         self._account_equity_cache: Optional[Tuple[float, float]] = None  # (total_eq, timestamp)
@@ -405,6 +412,9 @@ class OrderExecutor(
                 asyncio.create_task(self._dynamic_stop_loss_loop(), name="sl_loop"),
             ]
             await self._lifecycle_manager.start()
+            # L1: 显式清单才预热杠杆缓存（默认空清单=不写交易所，装载暂停期零副作用）
+            if self._prewarm_specs():
+                self._spawn_background(self._prewarm_leverage(), name="leverage_prewarm")
             logger.info(f"OrderExecutor started with {num_workers} execution workers")
 
     async def stop(self):

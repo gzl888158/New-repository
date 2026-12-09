@@ -1,0 +1,29 @@
+chunk 00: rc=0 items~383 126s P=383 F=0 E=0 S=0
+chunk 01: rc=0 items~407 54s P=407 F=0 E=0 S=0
+chunk 02: rc=0 items~383 28s P=383 F=0 E=0 S=0
+chunk 03: rc=0 items~382 76s P=382 F=0 E=0 S=0
+chunk 04: rc=1 items~389 52s P=388 F=1 E=0 S=0
+chunk 05: rc=0 items~380 47s P=380 F=0 E=0 S=0
+chunk 06: rc=0 items~383 42s P=383 F=0 E=0 S=0
+chunk 07: rc=0 items~407 29s P=407 F=0 E=0 S=0
+chunk 08: rc=1 items~425 60s P=424 F=1 E=0 S=0
+chunk 09: rc=0 items~399 35s P=399 F=0 E=0 S=0
+chunk 10: rc=0 items~384 145s P=384 F=0 E=0 S=0
+chunk 11: rc=0 items~398 32s P=398 F=0 E=0 S=0
+chunk 12: rc=0 items~108 12s P=108 F=0 E=0 S=0
+chunk 13: rc=0 items~616 27s P=616 F=0 E=0 S=0
+chunk 14: rc=0 items~387 42s P=387 F=0 E=0 S=0
+chunk 15: rc=0 items~401 44s P=401 F=0 E=0 S=0
+chunk 16: rc=0 items~380 87s P=380 F=0 E=0 S=0
+chunk 17: rc=1 items~417 186s P=414 F=3 E=0 S=0
+chunk 18: rc=0 items~403 39s P=403 F=0 E=0 S=0
+chunk 19: rc=0 items~430 32s P=430 F=0 E=0 S=0
+chunk 20: rc=0 items~385 35s P=385 F=0 E=0 S=0
+chunk 21: rc=0 items~397 56s P=397 F=0 E=0 S=0
+chunk 22: rc=0 items~51 40s P=51 F=0 E=0 S=0
+
+mutation-guard check rc=0 (0=clean)
+guard-stdout: [py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-12-09T17:04:12 commit=35ab68f）
+AGGREGATE: passed=8690 failed=5 error=0 skipped=0
+BAD-CHUNKS: [4, 8, 17]
+VERDICT: FAIL

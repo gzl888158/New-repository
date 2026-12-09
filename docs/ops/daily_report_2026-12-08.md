@@ -197,3 +197,13 @@
 - **装载激活**：P1 仲裁器四闸门随 boot 在位（干净 import 链证明新字节可导入），运行时行为待首个出场信号（暂停下零出场，exit_decisions.jsonl 未生成）；P2 pct 档位已在 disk config 且 boot 读取，应用面待解暂停后首笔开仓。
 - 装载后账户：totalEq=27.03 不变、持仓/挂单/条件单全空、新单=0。边界：暂停维持、零下单/撤单/划转、r118 WIP 不触碰、观察窗≥30min。取证 `docs/ops/_r142_load_and_window.txt`。
 - 待办：B3 P3（保本/移动分层）。
+
+## 二十一、r143 B3-P3 批次：保本/移动分层（profit_lock 0.4%＋移动 0.5%＋MFE≥1% 门＋冷却 120s；trend/grid 关保本改移动接管；代码 35ab68f 待装载）
+
+- **① 红证先行**：`tests/unit/test_r143_b3p3_be_trailing.py` 22 用例；HEAD 23e36a6 上 16F/6P（6 绿＝门控前 legacy 行为守卫），证据 `docs/ops/_r143_red_proof.txt`。
+- **② 实施（提交 35ab68f 九文件 +591/−41）**：profit_lock 保本 0.009→0.004、追踪 0.007→0.005、冷却 60→120、新增 trailing_activation_mfe_pct 0.01（仅门控 trailing 全平，partial/保本不受影响）；EnhancedStopLoss 增 breakeven_enabled/trailing_min_profit_pct 族开关（四处保本上抬统一门控）；trend 两层关保本、trailing 4%→1%、min_profit 1.2%（移动层接管原保本触发点）；grid 两层关保本、触发线仅武装移动层、trailing 保持 1.0%；scalping 不动；审计增 capture-baseline/capture-verify（schema mfe_capture_baseline.v1、trailing_stop 归族）。设计：`docs/ops/_r143_b3p3_be_trailing.md`。
+- **③ 验收对照**：live 只读复算 n=117——保本族 30/117＝0.2564（dynamic_tp1_breakeven_stop 26＋profit_lock_breakeven 4）、MFE 捕获 p50 0.0982（n=26）与 r134 §4 逐位一致；基线 data/_mfe_capture_baseline.json（gitignored），装载前 capture-verify rc=1 符合预期；装载后观察窗复测目标 capture≥0.40／be_share≤0.15。
+- **④ 测试与回归**：目标绿 22P＋邻接批 142P；全量回归 `docs/ops/_regression_20261209_170412_chunked_final.txt`（23 桶 8,695 items，mutation guard CLEAN at 35ab68f）＝8,690P/5F/0E/0S，5 红全归因——c04 复杂度冻结（[A] 264,597→268,120＝+3,523，本批 +45 numstat 精确；不 --update）／c08＝#501 概率 flake（'rejected'≠'pending_validation'，单跑绿）／c17 三红＝r74 普查＋r77 普查＋r85 killswitch；对比 r142 8,669P：+21P 零新增不可归因红。
+- **⑤ r142 装载观察窗收官**（16:48–17:27，39min ≥30min）：心跳全程 ≤10s 新鲜、零出场零新单零 traceback、totalEq=27.0274（装前 27.0266）基本不变；窗口通过（证据 `docs/ops/_r142_load_and_window.txt` §七）。
+- 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
+- 待办：B3 P4（成本优先 EV 门：cost/gross 44.1%→≤30%；SL 出场从未先盈利 ≤40%）。

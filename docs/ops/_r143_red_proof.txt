@@ -1,0 +1,20 @@
+# r143（B3-P3）红证 — 测试先行，实现前的失败快照
+# HEAD=23e36a6 date=2026-12-09 16:58:54
+# file=tests/unit/test_r143_b3p3_be_trailing.py
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestConfigPins::test_profit_lock_pins
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestConfigPins::test_trend_family_be_off_trailing_handover
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestConfigPins::test_grid_family_be_off_trailing_only
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestTrailingMfeGate::test_engine_parses_gate
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestTrailingMfeGate::test_trailing_suppressed_below_mfe
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestTrailingMfeGate::test_gate_default_off_preserves_legacy
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestBreakevenAndCooldown::test_cooldown_120s_blocks_then_allows
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestEnhancedStopLossLayers::test_be_disabled_no_tp1_uplift
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestEnhancedStopLossLayers::test_trailing_gated_by_min_profit
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestEnhancedStopLossLayers::test_record_partial_close_gated
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestTrendLayerBeSwitch::test_be_off_keeps_initial_stop
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestGridLayerBeSwitch::test_be_off_trailing_only
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestCaptureAudit::test_schema_constant
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestCaptureAudit::test_trailing_stop_reason_classified
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestCaptureAudit::test_capture_summary_math
+FAILED tests/unit/test_r143_b3p3_be_trailing.py::TestCaptureAudit::test_capture_verify_rc_semantics
+================== 16 failed, 6 passed, 2 warnings in 2.77s ===================

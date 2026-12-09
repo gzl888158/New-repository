@@ -143,3 +143,15 @@
 - 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
 - 装载注意：账户 tick 每 60s 增加一次只读 asset/bills 拉取；reanchor 账单源由 tracker 切至 ledger（同源同口径）；日对账建议外部计划任务每日跑一次（只读、exit 1 按 alarms.jsonl 处置）。回滚＝还原两 py 文件。
 - 待办：下一项 E3（nano 显式优先级 resolver＋allocation_decision 日志＋config 漂移修正＋行为等价回归）。
+
+## 十六、r140 E3 批次：nano 分层预算显式优先级 resolver＋allocation_decision 100% 日志＋config 漂移修正
+
+- 指令：E 系列第五项（用户口径原文：「nano 显式优先级 resolver：focused＞tier＞portfolio＋allocation_decision 日志 100% 覆盖＋config 漂移修正＋行为等价回归」）。
+- **① 实施（红证先行 16P→17P，提交 da7bfcc 九文件 +854/−25＋f84bc3e 修正四文件 +35/−10）**：`_risk_monitor` 新增命名解析器 `resolve_dynamic_allocation()`——`ALLOCATION_LAYER_PRECEDENCE=(focused_allocation, tier_budget, portfolio_allocator)` 显式声明；删除两段静默覆盖（旧：先取组合分配器、聚焦模式再无条件覆写），聚焦层命中即胜出、组合层不再被调用；组件异常按旧语义降级（聚焦层炸→组合层→tier 默认）；sizing 拒绝日志补 `alloc_layer/alloc_reason`。`CapitalAdaptiveAllocator.evaluate_open` 拆包装——判定本体零改动＋`_record_allocation_decision` 审计旁路（schema `allocation_decision.v1`：symbol/strategy/allowed/reason/mode/layer/allocation/open_position_count/trace_id/ts），全部 return 分支逐条落 JSONL（默认 `data/allocation_decisions.jsonl`，`focused_allocation.decision_log` 可覆盖，data 域 gitignored），IO 异常 fail-open；`signal_processor` 调用透传 trace_id（与死信/拒单事件逐笔关联）。新增只读审计 `scripts/ops/allocation_decision_audit.py`：snapshot（装载前抓 funnel 基线）/verify（JSONL 拒绝计数 vs stats 增量逐理由码比对，rc 0/1/2），`REASON_LAYER_HINT` 把 `high_value_symbol_low_equity` 登记为独立 high_value_gate 层（不入 capital_focus 映射）。
+- **② config 漂移修正（③ 指标）**：`focused_allocation` 注释对齐现值 `spot_grid`——git blame 实锤：值 2026-11-25（87c814dfc）改为 spot_grid，注释停在 11-11 的 auto 语义；方向=注释对齐值（行为零改动，auto 轮换代码保留，改回 auto 即启用）。提交采用 selective staging 仅暂存本批注释 hunk，外来 r118 give_back hunk 未入提交（工作树仍保留其脏状态）。
+- **③ 验收对照（r135 §2 E3 四项）**：①allocation_decision 覆盖率 100% = `evaluate_open` 统一包装＋7 分支连调 7 行理由码一一对应＋fail-open 钉（运行时覆盖率装载后按 JSONL 行数核对）；②472/10,197 类拒绝互证 = capital_focus 域 JSONL↔stats 增量逐理由码一致（双向错配均检出；高价值门 10,197 独立登记不入本映射）；③config 漂移=0（注释门禁测试防回归，注释须提及当前值）；④行为等价 = resolver vs 旧两段式参考实现 12 例矩阵逐值相等＋AST 源门禁（`_compute_unified_position_size` 只调 resolver、不再直连两源）。
+- **④ 自查修复轮（r140a）**：CLI 冒烟发现审计脚本 `_rejections_of({})` 把「baseline 缺失」伪造成零基线（fail-safe 方向=误报错配 rc=1，不漏放但不诚实）→ `_load_json` 缺失返回 None、verify/snapshot 显式 rc=2＋钉测试（双缺失分支）。
+- **全量回归（clean stamp at f84bc3e）**：run_id `20261209_112913_chunked`（22 桶 8,610 items，mutation guard CLEAN at f84bc3e）＝8,610P/4F/0E/0S；4 红全已知——c04 复杂度冻结（[A] +3,169＝264,597→267,766＝r139 末 2,654 后 267,664＋本批 102 numstat 精确：capital_adaptive_allocator +62/−1／_risk_monitor +58/−19／signal_processor +3/−1，scripts/tests 不入 [A]，不 --update）／c16 普查（r74）／c17 普查（r77）＋#498（r85）。首轮 run 20261209_110731（stamp da7bfcc）8,609P/4F guard CLEAN，修复轮后复跑 +1 钉测试归入 closing run；对比 r139 的 8,593P：+17 全为本批新测试，零新红。
+- 边界：引擎/看板/watchdog 未重启；未下单/撤单/划转；暂停、L0、交易所手动仓未动；外来 r118 WIP 不触碰不代提交；装载待签字。
+- 装载注意：装载即开始向 `data/allocation_decisions.jsonl` 追加决策行（每笔开仓信号一行，量级 ~千行/日）；判定/额度零变化。② 互证操作：装载前 `allocation_decision_audit.py snapshot` → 观察窗后 `verify`（stats flush 滞后可加 --tolerance）。回滚＝revert 3 个 py＋1 脚本。
+- 待办：E 系列完成。下一项 B3 P1（单一出场仲裁器，early exits 46.2%→≤25%）。

@@ -1,13 +1,27 @@
 """Risk monitor mixin — position sizing, profit lock, trailing TP, risk monitoring loops."""
 import asyncio
 from datetime import datetime
-from typing import Dict, Any
+from typing import Dict, Any, NamedTuple, Optional
 from loguru import logger
 
 from core.risk_gate import RiskAction
 from ._profit_lock_guard import (
     hold_verdict, probe_sl_trailing, probe_volatility_pct, prune_core_floors,
 )
+
+
+# r140（E3）：动态资金占比分层预算——优先级显式声明（旧实现为两段静默覆盖）。
+#   focused_allocation：nano 专一模式（CapitalAdaptiveAllocator，聚焦 1.0 / 其余 0.0）
+#   tier_budget：币种档位预算（AdaptivePositionSizer currencies.{tier}_settings.position_limit）
+#   portfolio_allocator：组合分配器（AdaptiveController.get_allocation 三级池）
+ALLOCATION_LAYER_PRECEDENCE = ("focused_allocation", "tier_budget", "portfolio_allocator")
+
+
+class AllocationResolution(NamedTuple):
+    """r140（E3）：动态资金占比解析结果——层级/理由可审计。"""
+    allocation: Optional[float]
+    layer: str
+    reason: str
 
 
 class RiskMonitorMixin:
@@ -49,6 +63,42 @@ class RiskMonitorMixin:
             except Exception:
                 pass
             return 0.0
+
+        def resolve_dynamic_allocation(self, strategy_name: str, symbol: str = "") -> "AllocationResolution":
+            """r140（E3）：动态资金占比命名解析器——删除静默覆盖，优先级显式声明。
+
+            优先级：focused_allocation > tier 档位预算 > portfolio_allocator。
+              1) focused_allocation：nano 专一模式生效时，聚焦策略 1.0 / 其余 0.0；
+                 本层直接胜出，组合分配器不再被调用（旧实现「先取值再覆写」的实质删除）。
+              2) portfolio_allocator：未进入专一模式时取 AdaptiveController 动态占比
+                 （DynamicAllocator 三级池 / allocation_shift 结果）。
+              3) tier_budget：无任何动态占比来源时 allocation=None，由 AdaptivePositionSizer
+                 按 currencies.{tier}_settings.position_limit 的币种档位预算下游裁剪
+                 （与旧实现传入 None 的下游语义逐值等价）。
+            组件异常按旧语义降级（聚焦层炸→组合层；组合层炸→tier 默认）；返回值与
+            旧两段式实现行为等价（tests/unit/test_r140 等价矩阵逐例核对）。
+            """
+            try:
+                ca = getattr(self, "capital_adaptive_allocator", None)
+                if ca is not None and ca.is_focused_mode():
+                    allocation = ca.get_strategy_allocation(strategy_name)
+                    reason = "focused_strategy" if allocation == 1.0 else "focused_non_strategy"
+                    return AllocationResolution(allocation=allocation,
+                                                layer="focused_allocation", reason=reason)
+            except Exception as e:
+                logger.debug(f"resolve_dynamic_allocation focused layer error (fallback): {e}")
+            try:
+                ac = getattr(self, "adaptive_controller", None)
+                if ac is not None and hasattr(ac, "get_allocation"):
+                    allocation = ac.get_allocation(strategy_name, symbol=symbol)
+                    if allocation is not None:
+                        return AllocationResolution(allocation=allocation,
+                                                    layer="portfolio_allocator",
+                                                    reason="portfolio_dynamic")
+            except Exception as e:
+                logger.debug(f"resolve_dynamic_allocation portfolio layer error (fallback): {e}")
+            return AllocationResolution(allocation=None, layer="tier_budget",
+                                        reason="tier_position_limit_default")
 
         def _compute_unified_position_size(self, signal_dict: Dict[str, Any]):
             """统一自适应仓位计算（下单链路仓位口径收敛，供 SignalProcessor 注入调用）。
@@ -142,23 +192,11 @@ class RiskMonitorMixin:
                 except (ValueError, TypeError):
                     stop_distance = 0.0
 
-                # 动态策略资金占比（优先 AdaptiveController._dynamic_allocations，
-                # 让 DynamicAllocator 三级池 / allocation_shift 的结果真正驱动下单仓位）
-                dynamic_allocation = None
-                try:
-                    ac = getattr(self, "adaptive_controller", None)
-                    if ac is not None and hasattr(ac, "get_allocation"):
-                        dynamic_allocation = ac.get_allocation(strategy_name, symbol=symbol)
-                except Exception:
-                    dynamic_allocation = None
-
-                # 专一分配：极小额账户把策略资金占比收敛到单一策略（聚焦=1.0，其余=0.0）
-                try:
-                    ca = getattr(self, "capital_adaptive_allocator", None)
-                    if ca is not None and ca.is_focused_mode():
-                        dynamic_allocation = ca.get_strategy_allocation(strategy_name)
-                except Exception:
-                    pass
+                # r140（E3）：动态策略资金占比改经命名解析器（删除两段静默覆盖）。
+                # 显式优先级 focused_allocation > tier 档位预算 > portfolio_allocator；
+                # 旧行为（组合分配器取值→聚焦模式覆写）由解析器逐值等价承接。
+                allocation_resolution = self.resolve_dynamic_allocation(strategy_name, symbol=symbol)
+                dynamic_allocation = allocation_resolution.allocation
 
                 # 资金利用率引擎仓位放大（boost_aggressive 时 > 1.0），
                 # 解决小账户占用不足问题——把 idle-cash boost 传导进统一仓位口径。
@@ -199,7 +237,8 @@ class RiskMonitorMixin:
                 # #475：判词必须带入参，否则「零名义」无法区分焦点配额 0／余额 0／价格 0
                 logger.debug(f"Unified sizing rejected for {symbol}: {result.reject_reason} [inputs] "
                              f"strategy={strategy_name} dir={direction} px={price:.8f} bal={account_balance:.4f} "
-                             f"alloc={dynamic_allocation} boost={position_boost:.2f} "
+                             f"alloc={dynamic_allocation} alloc_layer={allocation_resolution.layer} "
+                             f"alloc_reason={allocation_resolution.reason} boost={position_boost:.2f} "
                              f"notional={result.notional:.4f} qty={result.quantity:.8f}")
                 return None
             except Exception as e:

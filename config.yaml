@@ -1142,10 +1142,11 @@ freeze_policy:
   positive_return_min_profit_factor: 2.0
   positive_return_min_trade_count: 10
 focused_allocation:
-  # 聚焦保持开启，但由 regime/实际信号驱动选策略（auto），避免此前锁定 trend
-  # 与 range_bound 行情（P32 要求 GRID+SCALP）冲突导致零成交。
-  # auto 下若某策略持续出现 slippage_cost_reversal，会由
-  # CapitalAdaptiveAllocator._rotate_slippage_blocked_strategy 自动轮换。
+  # 聚焦保持开启；focus_strategy=spot_grid 为显式锁定（2026-11-25 87c814dfc 起）。
+  # auto 模式的 regime/实际信号驱动轮换能力仍保留在代码中（含
+  # CapitalAdaptiveAllocator._rotate_slippage_blocked_strategy 滑点轮换、
+  # regime 拒绝轮换与无信号轮换，兼容 range_bound 下 GRID+SCALP，P32）；
+  # 把本值改回 auto 即启用。r140 漂移修正：注释对齐现值，行为零改动。
   enabled: true
   nano_equity_threshold: 500.0
   focus_strategy: spot_grid

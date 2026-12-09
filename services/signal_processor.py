@@ -1115,7 +1115,9 @@ class SignalProcessor:
                 open_count = int(self._account_manager.get_open_position_count() or 0)
             except Exception:
                 open_count = 0
-            allowed, reason = self._capital_allocator.evaluate_open(symbol, strategy_name, open_count)
+            # r140（E3）：trace_id 透传，allocation_decision 日志与死信/拒单事件逐笔互证
+            allowed, reason = self._capital_allocator.evaluate_open(
+                symbol, strategy_name, open_count, trace_id=signal_dict.get("trace_id", ""))
             if not allowed:
                 logger.info(f"Focused allocation blocked: {strategy_name} {symbol} ({reason})")
                 self._push_dead_letter(signal_dict, f"capital_focus_{reason}")

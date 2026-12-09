@@ -6,7 +6,17 @@
 """
 import time
 
+import pytest
+
 from core.capital_adaptive_allocator import CapitalAdaptiveAllocator
+
+
+@pytest.fixture(autouse=True)
+def _sandbox_decision_log(tmp_path, monkeypatch):
+    """r140（E3）：evaluate_open 默认把 allocation_decision 追加到 data/（相对 cwd）。
+    回归时 cwd 落 tmp，杜绝向实盘 data/allocation_decisions.jsonl 写测试行。"""
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path)
 
 
 def _make_allocator(**focus_cfg_overrides):

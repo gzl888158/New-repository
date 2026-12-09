@@ -1,0 +1,48 @@
+r140（E3）红证——nano 分层预算显式优先级 resolver ＋ allocation_decision 日志
+================================================================================
+基线：HEAD 72d1469（r139 docs）。红跑时生产工作树仅新增未跟踪测试文件
+tests/unit/test_r140_e3_allocation_resolver.py，三个将改源文件均未动
+（== HEAD 字节），故无需临时 worktree——本工作树即红态。
+
+【红跑命令】
+  python -m pytest tests/unit/test_r140_e3_allocation_resolver.py -p no:cacheprovider --tb=line -q
+【结果】15 failed, 1 passed, 2 warnings in 2.66s（2026-12-09）
+
+失败清单（15）：
+  1  test_every_evaluate_open_writes_one_decision        → evaluate_open 无 decision 日志（_decision_log_path 不存在）
+  2  test_decision_log_covers_all_rejection_paths        → 同上，0 行日志 vs 期望 7 行
+  3  test_decision_log_records_trace_id                  → evaluate_open 无 trace_id 形参（TypeError）
+  4  test_resolver_focused_beats_portfolio               → _risk_monitor 无 resolve_dynamic_allocation（AttributeError）
+  5  test_resolver_non_focused_strategy_gets_zero        → 同上
+  6  test_resolver_uses_portfolio_when_not_focused       → 同上
+  7  test_resolver_tier_budget_default_when_no_ratio_source → 同上
+  8  test_resolver_failopen_on_component_errors          → 同上
+  9  test_behavior_equivalence_with_legacy_override      → 同上（参考实现有值、resolver 缺席）
+ 10  test_resolver_layer_precedence_declared             → ALLOCATION_LAYER_PRECEDENCE 未定义
+ 11  test_unified_sizing_uses_named_resolver_ast         → _compute_unified_position_size 仍直连
+                                                          get_allocation/get_strategy_allocation
+ 12  test_focus_strategy_comment_matches_value           → config 漂移实锤：值 spot_grid（11-25 87c814dfc），
+                                                          注释仍写 auto（11-11 0f994fe5c）
+ 13  test_allocation_audit_verify_matches                → scripts/ops/allocation_decision_audit.py 不存在
+ 14  test_allocation_audit_flags_mismatch                → 同上
+ 15  test_high_value_gate_registered_as_independent_layer → docs/ops/_r140_e3_allocation_resolver.md 不存在
+
+先绿 1（按设计——防护件，红态语义为「修复后也不得回归」）：
+  · test_decision_log_failopen_on_unwritable_path —— 只断言判定返回值不受日志路径影响，
+    旧实现无日志代码故天然满足；实现后作为 fail-open 钉测试继续守护。
+
+【实现后绿跑】
+  python -m pytest tests/unit/test_r140_e3_allocation_resolver.py tests/unit/test_focus_blacklist_fallback.py \
+      -p no:cacheprovider --tb=line -q
+  → 55 passed, 2 warnings in 2.81s
+
+  邻居批（19 文件：signal_processor/risk_monitor/sizing 相关）：
+  → 299 passed, 2 warnings in 8.61s
+
+【红→绿对应】
+  · decision 日志：evaluate_open 包装拆分（_evaluate_open_core 判定 + _record_allocation_decision 旁路），
+    全部 return 分支落 schema=allocation_decision.v1 的 JSONL 行；fail-open。
+  · resolver：ALLOCATION_LAYER_PRECEDENCE=(focused_allocation, tier_budget, portfolio_allocator)；
+    AllocationResolution(allocation, layer, reason)；聚焦层命中不调用组合层（等价矩阵 12 例核对旧两段式）。
+  · config 漂移：注释对齐 spot_grid 现值（行为零改动，auto 轮换代码保留）。
+  · 审计脚本：snapshot/verify 两子命令，只读；REASON_LAYER_HINT 登记 high_value_gate 独立层。

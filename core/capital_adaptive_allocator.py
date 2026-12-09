@@ -22,11 +22,18 @@ nano tier 1.5x boost 与 tier 5x 杠杆上限，仅做「专一」结构收敛�
 """
 
 from typing import Dict, Any, List, Optional, Tuple
+import json
+import os
 import time
+from datetime import datetime
 
 from loguru import logger
 
 from kernel.focus_starvation import FocusStarvationBreaker
+
+
+DECISION_LOG_SCHEMA = "allocation_decision.v1"
+DEFAULT_DECISION_LOG = "data/allocation_decisions.jsonl"
 
 
 def _f(v, default: float = 0.0) -> float:
@@ -58,6 +65,8 @@ class CapitalAdaptiveAllocator:
         self._focus_strategy = (cfg.get("focus_strategy") or "auto").strip().lower()
         self._focus_symbol = (cfg.get("focus_symbol") or "auto").strip().upper()
         self._single_position = bool(cfg.get("single_position", True))
+        # r140（E3）：allocation_decision 审计日志路径（纯旁路，fail-open；config 可覆盖）
+        self._decision_log_path = str(cfg.get("decision_log") or DEFAULT_DECISION_LOG)
 
         # auto 时的优先级（确定性兜底，避免随机选择）
         self._strategy_priority = [str(s).strip().lower() for s in cfg.get("strategy_priority") or []]
@@ -574,12 +583,64 @@ class CapitalAdaptiveAllocator:
         return max(0.0, min(1.0, _f(alloc, 0.0)))
 
     def evaluate_open(self, symbol: str, strategy_name: str,
-                      open_position_count: int = 0) -> Tuple[bool, str]:
+                      open_position_count: int = 0, trace_id: str = "") -> Tuple[bool, str]:
         """专一模式硬门控：判断是否允许开新仓。
 
         返回 (allowed, reason)。平仓/减仓不受此门控限制（调用方自行分流）。
         非专一模式恒放行，保持既有行为不变。
+
+        r140（E3）：每笔调用（含全部拒绝分支）追加一条 allocation_decision
+        审计记录（策略/模式/额度/理由码）；日志为纯旁路 fail-open，
+        判定返回值与旧实现逐字节一致。trace_id 用于与死信/拒单事件逐笔互证。
         """
+        allowed, reason = self._evaluate_open_core(symbol, strategy_name, open_position_count)
+        self._record_allocation_decision(
+            symbol, strategy_name, open_position_count, allowed, reason, trace_id)
+        return allowed, reason
+
+    def _record_allocation_decision(self, symbol: str, strategy_name: str,
+                                    open_position_count: int, allowed: bool,
+                                    reason: str, trace_id: str) -> None:
+        """r140（E3）：allocation_decision JSONL 落一条（100% 覆盖 evaluate_open）。
+
+        任何 IO/序列化异常一律 fail-open——审计旁路不得影响开仓判定。
+        """
+        try:
+            try:
+                focused = self.is_focused_mode()
+            except Exception:
+                focused = False
+            allocation = None
+            if focused:
+                try:
+                    allocation = float(self.get_strategy_allocation(strategy_name))
+                except Exception:
+                    allocation = None
+            record = {
+                "schema": DECISION_LOG_SCHEMA,
+                "ts": datetime.now().isoformat(timespec="milliseconds"),
+                "symbol": symbol,
+                "strategy": (strategy_name or "").strip().lower(),
+                "allowed": bool(allowed),
+                "reason": reason or "allow",
+                "mode": "focused" if focused else "off",
+                "layer": "focused_allocation" if focused else "off",
+                "allocation": allocation,
+                "open_position_count": int(open_position_count or 0),
+                "trace_id": trace_id or "",
+            }
+            path = self._decision_log_path or DEFAULT_DECISION_LOG
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except Exception as e:
+            logger.debug(f"allocation_decision log fail-open: {e}")
+
+    def _evaluate_open_core(self, symbol: str, strategy_name: str,
+                            open_position_count: int = 0) -> Tuple[bool, str]:
+        """evaluate_open 的判定本体（r140 拆分：判定与审计日志分离）。"""
         if not self.is_focused_mode():
             return True, ""
 

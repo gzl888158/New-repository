@@ -1,0 +1,170 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 19 items
+
+tests\unit\test_r154_paper_matcher_v2.py FFFFFFFFFFFFFFFFFFF             [100%]
+
+================================== FAILURES ===================================
+_________ TestCapacityAndMargin.test_margin_cap_rejects_second_entry __________
+tests\unit\test_r154_paper_matcher_v2.py:73: in test_margin_cap_rejects_second_entry
+    m = _matcher(max_open=12)
+        ^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+____________________ TestCapacityAndMargin.test_slots_cap _____________________
+tests\unit\test_r154_paper_matcher_v2.py:89: in test_slots_cap
+    m = _matcher(max_open=1)
+        ^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+________ TestCapacityAndMargin.test_margin_freed_when_exit_same_minute ________
+tests\unit\test_r154_paper_matcher_v2.py:105: in test_margin_freed_when_exit_same_minute
+    m = _matcher(max_open=12)
+        ^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+_________ TestCapacityAndMargin.test_negative_upnl_triggers_bankrupt __________
+tests\unit\test_r154_paper_matcher_v2.py:128: in test_negative_upnl_triggers_bankrupt
+    m = _matcher(max_open=12,
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+____________ TestEquityDrawdown.test_open_mtm_counted_in_drawdown _____________
+tests\unit\test_r154_paper_matcher_v2.py:149: in test_open_mtm_counted_in_drawdown
+    m = _matcher(brackets={"grid": {"sl": 0.5, "tp": 0.9}})
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+________________ TestEquityDrawdown.test_no_trades_no_drawdown ________________
+tests\unit\test_r154_paper_matcher_v2.py:161: in test_no_trades_no_drawdown
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+__________________ TestAtrBracket.test_ema_trend_uses_atr_sl __________________
+tests\unit\test_r154_paper_matcher_v2.py:176: in test_ema_trend_uses_atr_sl
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+_____________ TestAtrBracket.test_ema_trend_atr_fallback_uses_cap _____________
+tests\unit\test_r154_paper_matcher_v2.py:191: in test_ema_trend_atr_fallback_uses_cap
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+___________ TestDualModes.test_market_mode_fills_where_limit_misses ___________
+tests\unit\test_r154_paper_matcher_v2.py:207: in test_market_mode_fills_where_limit_misses
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+______ TestDualModes.test_dual_mode_same_intents_market_intent_identical ______
+tests\unit\test_r154_paper_matcher_v2.py:222: in test_dual_mode_same_intents_market_intent_identical
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+________________ TestMetricsBps.test_bps_metrics_from_notional ________________
+tests\unit\test_r154_paper_matcher_v2.py:237: in test_bps_metrics_from_notional
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+_______________ TestMetricsBps.test_by_strategy_symbol_grouping _______________
+tests\unit\test_r154_paper_matcher_v2.py:251: in test_by_strategy_symbol_grouping
+    m = _matcher(max_open=12)
+        ^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+_____________ TestRefDrift.test_entry_ref_drift_vs_start_bar_open _____________
+tests\unit\test_r154_paper_matcher_v2.py:270: in test_entry_ref_drift_vs_start_bar_open
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+_________________ TestParityWithV1.test_sl_priority_same_bar __________________
+tests\unit\test_r154_paper_matcher_v2.py:283: in test_sl_priority_same_bar
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+__________________ TestParityWithV1.test_scalping_time_exit ___________________
+tests\unit\test_r154_paper_matcher_v2.py:295: in test_scalping_time_exit
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+______________ TestParityWithV1.test_eligibility_reuses_v1_rules ______________
+tests\unit\test_r154_paper_matcher_v2.py:307: in test_eligibility_reuses_v1_rules
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+______________ TestParityWithV1.test_invalid_limit_without_price ______________
+tests\unit\test_r154_paper_matcher_v2.py:315: in test_invalid_limit_without_price
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+______________________ TestParityWithV1.test_determinism ______________________
+tests\unit\test_r154_paper_matcher_v2.py:320: in test_determinism
+    m = _matcher()
+        ^^^^^^^^^^
+tests\unit\test_r154_paper_matcher_v2.py:45: in _matcher
+    from execution.paper_matcher_v2 import PaperMatcherV2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+__________ TestSourceGate.test_module_has_no_order_or_network_calls ___________
+tests\unit\test_r154_paper_matcher_v2.py:334: in test_module_has_no_order_or_network_calls
+    import execution.paper_matcher_v2 as pm2
+E   ModuleNotFoundError: No module named 'execution.paper_matcher_v2'
+============================== warnings summary ===============================
+tests/unit/test_r154_paper_matcher_v2.py::TestCapacityAndMargin::test_margin_cap_rejects_second_entry
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestCapacityAndMargin::test_margin_cap_rejects_second_entry
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestCapacityAndMargin::test_slots_cap
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestCapacityAndMargin::test_margin_freed_when_exit_same_minute
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestCapacityAndMargin::test_negative_upnl_triggers_bankrupt
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestEquityDrawdown::test_open_mtm_counted_in_drawdown
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestEquityDrawdown::test_no_trades_no_drawdown
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestAtrBracket::test_ema_trend_uses_atr_sl
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestAtrBracket::test_ema_trend_atr_fallback_uses_cap
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestDualModes::test_market_mode_fills_where_limit_misses
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestDualModes::test_dual_mode_same_intents_market_intent_identical
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestMetricsBps::test_bps_metrics_from_notional
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestMetricsBps::test_by_strategy_symbol_grouping
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestRefDrift::test_entry_ref_drift_vs_start_bar_open
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestParityWithV1::test_sl_priority_same_bar
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestParityWithV1::test_scalping_time_exit
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestParityWithV1::test_eligibility_reuses_v1_rules
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestParityWithV1::test_invalid_limit_without_price
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestParityWithV1::test_determinism
+FAILED tests/unit/test_r154_paper_matcher_v2.py::TestSourceGate::test_module_has_no_order_or_network_calls
+======================== 19 failed, 1 warning in 1.93s ========================

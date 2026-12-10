@@ -1,0 +1,45 @@
+r159 开始交易启单轮（运营者指令「开始交易」）
+====================================================================================
+窗口：2026-12-10 18:26–18:50 本地。装载树：commit 560b03d（脏工作树 988 项，config_dirty=[]）。
+现场留痕（只读；密钥类仅回显影子键模式值）：
+1) 诊断
+ - 13:45:08 EXTREME Circuit breaker 暂停：pause_journal 末两行 equity 27.4964→25.2918（引擎口径 ≈−8%）；
+   risk_events 同期 skipped:foreign_only_exposure／skipped:reduce_disabled；
+   orders.db UMA-USDT-SWAP risk_l3 rejected 行（create 1796898101.36，无 exchange id/cl_ord_id）零触达。
+ - 外部仓来源：UMA-USDT-SWAP 空 notional 126.58U（≈4.9× 权益）；13:35–13:54 equity_curve used_margin 恒定 12.44。
+ - .env（第 39 行）OKXQT_SHADOW_MIRROR=shadow → off；变更前后仅打印该键。
+ - intervention_signal.json 不存在；/api/intervention/status global_paused 由 risk_status 派生（非独立持久化）。
+2) 动作链（rc 全 0）
+ - backup_state.py --label pre_restart_start_trading_20261210_183126（VERIFY OK）
+ - stop.py（栈内 6 pids 全停）
+ - rotate_contaminated_ledgers.py --label ledger_pre_rotate_20261210_183140（轮转 risk_events.jsonl＋notification_log.jsonl，不轮转 pause_journal）
+ - start.py 约 10s；boot fingerprint 2026-12-10T18:31:50 commit=560b03d pid=25756 dirty=988 config_dirty=[]
+ - psutil 实读 worker(25756) 环境变量 OKXQT_SHADOW_MIRROR=off（仅打印该键）
+3) 启动/暂停验证
+ - 18:32:14 trading gate OPENED；startup sync local=0 exchange=0 ok=True；OrderPatrolService started
+ - #286：磁盘 is_paused/pause_reason 被 boot 丢弃；pause_journal 138 行自 boot 零新增（末两行仍 13:45:08 pause／13:45:10 escalate）
+ - sanity：effective_peak=current ⇒ dd 0.00%＜6.00% 未复锁
+ - risk_status.json：is_paused=False current_equity=30.38637 effective_peak=30.38638 engine_peak_equity=30.38640（raw peak 909.497 留审计）
+ - risk_gate_status：L4.trading_paused=False／L5.emergency_triggered=False；KillSwitch enabled=False（dashboard_web）
+4) 实盘正证（data/orders.db ＋ data/trading.db）
+ - 18:36:58 SUI-USDT spot_grid buy limit 0.5911×11.1809：clOrdId okxqtspotSUI1796899006347spot，
+   exchange id 4174057863125905409（后被引擎换挂 cancelled）
+ - 18:43 换挂 4174071558065336321（clOrdId okxqtspotSUI1796899407817spot，18:49 换挂时 cancelled）
+ - 18:49:45 再次换挂（第 3 笔 init 下单中）；non_terminal=1 属网格换挂常态
+ - attempts 累计 80：REGIME_SWITCH 23（range_bound）／order_placed 2／order_cancelled 4／
+   signal_rejected 52（capital_focus_symbol_not_focused 51＋capital_focus_strategy_not_focused 1）
+ - 全窗口零 [shadow] suppressed（pid 25756）
+5) 观察窗 18:34:02–18:48:04（15 帧×60s，monitor 任务 b8o0x79m5 输出 15 行 + OBS_DONE）
+ - 每帧 paused=False、shadow_suppressed=0；trend_ts 18:33:10→18:46:19 持续刷新；attempts 8→70；new_orders 1→2
+6) 错误面 18:31:45–18:50（logs/error_2026-12-10.log 共 75 行，零 traceback）
+ - 网络超时族 46：order_tracking 13（resolve_missing 10s，跟踪两笔 SUI 新单）／position_manager 12／
+   patrol 12／account_manager 4／reconciliation 5（REST 慢段既有族）
+ - #129 manual_override_liveness 设计发布 23
+ - 告警投递 2（#448 既知）；单发 4：boot 指纹 1、风控账户同检 1、调度发布 1、
+   spot_grid 状态保存 WinError 5 1 次瞬态（18:47 状态文件已再保存成功，自愈，留观察）
+7) 健康/终态
+ - /api/health ok（heartbeat_age≈3s、restart_count=0、watchdog running）；策略六 running；Global breaker 清零
+ - 边界：零代下单/撤单/划转；手动仓/跟单仓由操作者本人于 18:27–18:28 平仓（非本会话操作）；
+   交易所条件单未触碰；r118 WIP 不触碰不代提交
+ - 回滚预案：.env 影子键改回 shadow＋stop/start（即回影子拦截态）
+====================================================================================

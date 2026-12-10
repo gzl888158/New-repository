@@ -1,0 +1,46 @@
+{
+  "schema": "peak_repair_proposal.v1",
+  "created_at": "2026-12-10T12:06:24.353230",
+  "basis": "A2_engine_max_current_initial",
+  "values": {
+    "peak_equity": 14.1447,
+    "effective_peak": 14.1447,
+    "engine_peak_equity": 14.1447
+  },
+  "superseded": {
+    "peak_equity": 909.497,
+    "effective_peak": 14.1447,
+    "engine_peak_equity": 21.9721
+  },
+  "note": "2026-12-10 r157 signed repair (basis A2=max(engine-attributed equity,initial); external_pnl_exclusion=on): prior signed repair pr-605a9d5a9a4e (21.9721, applied 12-09 23:06 pid 28688) predates the manual OKB-USDT-SWAP short whose margin ring is excluded from engine equity (#497/r117); engine_peak 21.9721 vs engine equity 14.0744 => boot sanity 35.62% re-pauses every boot (12-10 07:41 pid 25612, no-op liquidation). The engine-attributed drop 21.97->14.13 is ring isolation, not engine trading loss (engine paused all along, zero engine positions/orders). Account caliber self-heals via peak auto-raise on first tick (equity>peak => peak:=equity, dd=0); script basis A account value 24.4124 would set engine dd 42.45% and is rejected. flow-adjusted peak kept display-only; pause is NOT auto-resumed (#354), operator resume remains separate.",
+  "evidence": "docs/ops/_r157_peak_repair_20261210.md",
+  "inputs": {
+    "current_equity": 24.4124,
+    "initial_capital": 14.1447,
+    "engine_equity": 14.0744,
+    "ring_gap_account_minus_engine": 10.338,
+    "script_basis_A_rejected": {
+      "value": 24.3835,
+      "reason": "account-based; engine dd would be 42.45% >= tier3"
+    },
+    "current_equity_sources": {
+      "risk_status": 24.4124,
+      "equity_ledger": 24.4124
+    }
+  },
+  "flow_adjusted": {
+    "peak": 160.0411,
+    "peak_ts": "2026-11-29T12:12:19.326908",
+    "peak_raw_equity": 180.8007,
+    "current_adjusted": -642.1615,
+    "net_flow": 666.5313,
+    "anchor": "2026-11-26T23:46:41.572251",
+    "flows_count": 20,
+    "flows_digest": "7741435c5876cc6b8df49137f9ea19998c50a58c36b5133f71e2174445693137"
+  },
+  "proposal_sha256": "8b29d21954422f2dba52ebd749da5eec6acb485e4899eea7e4239ab4ad72a81b",
+  "signature": {
+    "signed_by": "operator",
+    "signed_at": "2026-12-10T12:06:24.353230"
+  }
+}

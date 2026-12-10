@@ -51,3 +51,11 @@
 - 生效方式：当前引擎 pid 25612（boot=e5deb70，本日 07:40:55 起动）热内存仍为 off；**本次不重启不装载**，随下一次装载 boot 一并加载（config 既有规则：默认 off，签字改 true 后随下次引擎重启加载）。
 - 影响面：扫描器只读公开行情、纯展示，不接聚焦分配/regime_gate（r129 设计）；对风控门、sizing、下单链路零行为影响。生效后验收＝`data/trend_scan_snapshot.json` 按 60s 刷新、看板扫描器状态由「尚未运行」转运行。
 - 边界：零重启；零下单/撤单/划转；暂停/L0/手动仓/交易所条件单不动；r118 WIP 不碰。
+
+## 七、r157 peak_repair 签章（engine 基准 14.1447，随下一轮装载消费；零重启零暂停变更）
+
+- 背景：旧签章 pr-605a9d5a9a4e（21.9721×3，signature operator @12-09T23:04:48）**已于 12-09 23:06:01 装载消费**（journal＋`data/peak_repair_applied/peak_repair_pr-605a9d5a9a4e.json`，boot_pid 28688）。螺旋回归的原因是之后手动仓 OKB-USDT-SWAP 空单保证金环（≈10.3）按 #497/r117 从 engine 口径剔除，engine_equity 落到 ≈14.07–14.13 而 engine_peak 停在 21.9721 → 12-10 07:41 装载 sanity 35.62% ≥ tier3 复锁（pause_owner=engine:risk_drawdown）。
+- 签章决策：实算回撤口径为 engine 归因（external_pnl_exclusion.enabled=true）；脚本 basis A 账户口径 24.3835 签入会让 engine dd 变 ≈42.35%（更糟）→ 弃用。本轮签 **A2 = max(engine_equity, initial_capital) = 14.1447**（三 peak 同置），装载后 engine dd ≈ 0.50%；账户口径靠 peak 自动抬升自愈（24.41>14.1447 ⇒ 首 tick peak:=24.41，dd=0）；手动仓平仓后 engine equity 回升同样自动抬升，无假回撤。
+- 产物：`data/peak_repair.json`（签字载荷，data/ gitignore，待下一次装载由 `_consume_peak_repair()` 消费）＋审阅副本 `docs/ops/peak_repair_proposal_20261210.json`（sha256 8b29d219…，repair_id **pr-8b29d2195442**）＋证据 `docs/ops/_r157_peak_repair_20261210.md`。`validate_signed_repair` 本地通过（True/ok）。
+- 下一轮装载预期：三 peak→14.1447、归档 `data/peak_repair_applied/peak_repair_pr-8b29d2195442.json`、journal 追加、risk_status.repair_id=pr-8b29d2195442；**暂停不自动恢复（#354）**，解除仍需操作者单独指令。
+- 边界：零重启、未改暂停状态、零下单/撤单/划转；手动仓/跟单仓/交易所条件单未动；r118 WIP 不碰。

@@ -1,0 +1,129 @@
+r158 装载轮（运营者「装载轮签字」；装载即恢复交易——AskUserQuestion 拍板「装载即恢复交易」）
+====================================================================================
+窗口：2026-12-10 12:26–12:56 本地。装载树：commit 4816ae2（脏工作树 988→991 项，config_dirty=[]）。
+窗口内含两次 boot：12:27:14 装载 boot（worker 12460）＋12:39:21 二次 boot（worker 32892，操作者
+手动 start.py，见 §八）；两轮指纹同 commit=4816ae2、config_dirty=[]。
+本轮装载增量：r154（影子纸面撮合 v2 离线件）＋r155（v2 报告窗口过滤/测试密室）＋r156（trend_scan.enabled=true
+签字 config）＋r157（peak_repair 签章消费）。r147–r153 已随 12-10 07:40:55 上一 boot 装载（本文件不再重复）。
+
+一、装载前预检（12:26）
+- 停机前栈进程：stack_pids_to_kill=[20200, 25612, 30020, 30044, 32008, 32608]（watchdog 20200 / engine 25612 /
+  dashboard 30044,32608 等）；boot=e5deb70（07:40:55 起动）。
+- HEAD=4816ae2；增量代码 r154/r155 全量回归 _r154/_r155_regression_full.out＝4F/8,808P/3S（4 红全已知：
+  census/killswitch 族等，零新增不可归因红）；增量 py 文件 py_compile 5/5 OK。
+- orders.db：total 16,552，init/pending=0；max create 12:01:15（okxqtrisk…OKB…redu 保护性减仓尝试 rejected
+  1 条＋07:46 SOL stop 拒单 1 条，均 rejected，无敞口影响）。
+- error_2026-12-10.log：零 traceback；12:22–12:26 数条 API TimeoutError（网络抖动，非代码）。
+- pause_journal：3 行（00:50 resume／01:42 pause pid35492／07:41:17 pause pid25612）。
+- 共享树：无 tracked 修改、最近 30min 无 .py 写入、无并行回归在跑。
+
+二、备份与轮转（12:26:44–12:27:03）
+- backup_state.py --label pre_restart_r158_load → backup/pre_restart_r158_load_20261210_122644（rc=0）：
+  trading.db 120,008,704B integrity=ok（order_attempts 217,673／position_history 58,258／equity_curve 58,548）；
+  orders.db 20,189,184B ok（orders 16,552）；JSON 68 份；VERIFY OK。
+- rotate_contaminated_ledgers.py → data/archive/ledger_pre_rotate_20261210_122703（risk_events.jsonl、
+  notification_log.jsonl 各 1，rc=0；post-boot 行可归 NEW build）。
+
+三、停启（12:27:03–12:27:19，start.py rc=0，总耗时 10s）
+- 停栈前即刻复读 PIDs（与规划一致）；stop.py rc=0：全部退出、端口 8080 释放、app.lock/heartbeat/
+  startup_status 清理；kernel.process_scope 复核 remaining=[]。
+- 新栈：watchdog 24096 → main stub 3236 → worker 12460（心跳/引擎主进程）；dashboard 10564。
+  watchdog 日志 12:27:10 单次 Start（PID=3236），此后零重启（预算 10 次/滚动小时未消耗）。
+- boot_fingerprint（12:27:14）：commit=4816ae2，role=engine，pid=12460，tree_clean=false，dirty_count=988，
+  dirty_py=[]，config_dirty=[]（r156 config 已提交 → 干净装载）。
+
+四、r157 peak_repair 消费与权益口径（12:27:37–12:27:44）
+- 12:27:37 state 回放屏蔽 boot/authority 键（system.uptime/trading.paused）；12:27:38 #372 receipt：
+  boot 不承接磁盘暂停（dropped is_paused/pause_time/pause_reason，boot_does_not_restore_pause_286）。
+- 12:27:43.866 启动 sanity：账户口径回撤 97.23%（909.497 分母）≥tier2 → effective_peak 重置为当前 25.23
+  （破螺旋既有逻辑，历史峰值保留审计）。
+- 12:27:43.875 **peak_repair APPLIED id=pr-8b29d2195442**（basis=A2_engine_max_current_initial，
+  14.1447×3，superseded {909.497, 14.1447, 21.9721}），归档
+  data/peak_repair_applied/peak_repair_pr-8b29d2195442.json，journal 追加第 2 行；源文件
+  data/peak_repair.json 消费删除。
+- 次 tick 按设计 auto-raise（equity 25.2315 > 14.1447 ⇒ 三峰值=25.2315），drawdowns account=engine=0.0。
+  说明：签章值 14.1447 被 auto-raise 覆盖属设计路径（见 r157 证据「账户口径自愈」条款）；本轮不再复锁的
+  根因＝修复破除 21.9721/909.497 陈旧分母＋手动仓已平（engine=账户口径无环差）。
+- 终态 risk_status：peak=effective=engine_peak=25.231464，is_paused=false，pause_reason=None，
+  repair_id=pr-8b29d2195442。
+
+五、交易所与账本只读复核（12:29:06，零副作用探针）
+- totalEq=25.2176；POSITIONS=0；PENDING=0；ALGO=0 ⇒ 手动 OKB-USDT-SWAP 空单已在装载前由运营者平掉
+  （与 11:33 解 L0 同一波操作）；引擎 12:01 的 okxqtrisk…OKB…redu 保护性减仓尝试为 rejected，无成交。
+- equity_ledger：revision 持续前进（12:29 rev≈4416），acct=eng=25.2314，dd≈0，writers.source=risk_global。
+- L4 trading_paused=false、L5 emergency=false。
+- orders.db 12:55:15 新增 1 行 rejected（XRP-USDT-SWAP trend buy，layer=min_notional
+  micro_trade「notional 4.50 < min 5.00」，#395 族既有硬下限；无 exchange id、零成交）
+  ——CK3「new orders: 1」即此行，非暂停拒单、非敞口。
+
+六、装载激活核对
+- r156 trend_scan：config enabled=true 已加载（12:27:38 MarketTrendScanner initialized enabled=True
+  top_n=24 interval=60s）；12:27:47 首扫启动、12:28:40 完成 24/24 ok、duration≈53s、errors=0；
+  data/trend_scan_snapshot.json 60s 刷新（首份 ts=2026-12-10T12:27:47）。
+- r154/r155（离线件）：execution/paper_matcher_v2.py＋scripts/ops/shadow_paper_report_v2.py 在树；
+  v2 CLI argparse 安全（--help 实测、--since-ts 在列、纯离线只读、零交易链路）。
+- r147/148 影子：data/shadow_intents.jsonl 12:29:25 SI00000002（ema_trend BTC short，
+  phase=pre_risk_gate，verdict=passed）——解除暂停后即产出 intent/verdict 对（累计 2,088 行，07:40 以来）。
+  装载后首份 Stage 1 预检（v1 只读 CLI --fetch）：intents 1,047→纸面成交 704／平仓 668／胜率 16.02%／
+  成本毛利比 7.32%／SL 从未先盈利 26.9%／最大回撤 1,919.8%（基准 14.1354U，v1 破产钳制未拦）→
+  **stage1_ready=False**（经营性观察非闸门；v2 预注册稿口径待签字）；--fetch 五 symbol 公共 K 线
+  URL 超时降级用缓存（网络抖动）；产物 data/shadow_paper_report.json。
+- r140 E3 allocation_decisions.jsonl：解除暂停后开始落行（12:28:18/12:29:25 focused_allocation
+  symbol_not_focused 两条）——此前「解除暂停后才可观测」项兑现。
+- r146 LATENCY 埋点：[LATENCY] 行在场。策略：donchian_breakout/ema_trend/spot_grid prelaunch 门禁
+  全过（stress excellent），RUNNING；信号经 regime_gate/capital_focus 正常裁决（非暂停拒单）。
+- 看板 /api/health（12:29:36）：HTTP 200，status=ok，heartbeat_age=0s，restart_count=0，
+  trading_engine=healthy，watchdog_phase=running。
+
+七、观察窗（12:27–12:56，≥28min）
+- CK1（12:37 实测，输出延迟返回）：is_paused=False（pause_owner=unknown:no_reason 为未暂停态正常值）；
+  心跳 pid=12460 uptime 600.8s running；trend ts=12:34:42 stale=False errors=0；新单 0；
+  pause_journal 136 行（无新增）。
+- CK2（12:34 实测）：current=25.2314／peak=engine_peak=25.231464／is_paused=False；心跳 uptime 430.6s
+  running；trend_scan ts=12:31:26 stale=False errors=0（60s 刷新持续）；orders.db 自 12:27 新单 0；
+  pause_journal 总计 136 行、**12:27 后新增 0**（12:39 复核 grep 实测）。
+- CK3（12:55:53 实测，窗口覆盖 28.6min）：current=25.2314／is_paused=False／repair_id=None
+  （boot#2 无待消费签章，repair_id 为每 boot 消费字段；凭据链 journal＋archive 完整）／
+  engine_peak=25.231464／effective_peak=25.2314／raw peak_equity=909.497（boot#2 权益初始化
+  把账户历史审计峰带回 raw 字段；判定分母为 effective/engine ⇒ dd≈0，未复锁）；心跳 pid=32892
+  uptime 981.1s running；trend ts=12:53:49 stale=False errors=0；pause 自 12:27 新增 0；
+  attempts 自 12:27＝141（regime_gate/capital_focus 常规族）；orders 新行 1＝12:55:15
+  min_notional 拒单（见 §五）。
+- 错误面（CK3 12:55:53 全窗 36 行 + 12:33 首查 27 行）：#368×1（boot#2 宣告）／repair
+  APPLIED×2（boot#1 12:27）／#486×1（boot#2 首 tick 权益种子跳过）／#129 豁免放开×23
+  （boot#2 liveness：22 symbol 无持仓确认后放开＋发布摘要 1）／TimeoutError×5＋
+  order_persistence patrol 超时 3 行＋alert_manager 投递 1 行（同根：12:36–12:56 交易所
+  REST 慢段，fetch_open_orders 20s 超时，既有网络族）——零 traceback、零未预期异常。
+- 错误面（截至 12:33）：pid=12460 ERROR/CRITICAL 共 27 行，逐条归类＝#368 脏树宣告×1、repair APPLIED×2、
+  #486 权益未可信跳过×1、#129 手动仓豁免宣告×22、position_manager account risk TimeoutError×1
+  （网络抖动）；无 traceback、无未预期异常。
+
+八、窗口内二次 boot（12:39:17–12:39:22，操作者手动；已归因）
+- 事件：12:39:17.792 launcher 写出 boot 指纹（[#368] CRITICAL，commit=4816ae2、config_dirty=[]、
+  dirty=991）；12:39:18 watchdog 28476／main stub 27464；12:39:21–22 worker 32892 接管心跳
+  （app.lock=32892）；dashboard 同步重建 7024/26208。旧栈进程（watchdog 24096／stub 3236／worker
+  12460／dashboard 10564）于 12:37:55–12:39:17 间静默消失：无 stop.py 痕迹（stop_inflight 仍
+  12:26:52）、无 traceback、无 watchdog 重启记录。
+- 触发者判定：操作者控制台手动执行 start.py——旁证：launcher #368 CRITICAL 日志由运营者本人粘贴
+  给并行会话触发其只读交叉核对（其存证 `docs/ops/_r158_fingerprint_crosscheck.md`，提交 3daa9a4）；
+  本机无匹配计划任务（okx/quant/trading/python 全无）；ops 侧 watchdog 日志止于 12-06（未参与）。
+  旧栈 kill 通道本机日志不可见——按 2026-12-06 #513 教训不臆造「外部杀进程」归因；本会话零
+  taskkill/stop/start 调用（CK1/2/3 均纯只读）。
+- 影响面：①装载内容不受影响——两轮 fingerprint 同 commit=4816ae2、config_dirty=[]、tracked 代码
+  零差异（dirty 991＝989 untracked 证据＋2 docs 修改，均文档面）；②r157 repair：boot#1 已于
+  12:27:43.875 消费，boot#2 无待消费文件 ⇒ repair_id=null 属每 boot 消费字段语义（凭据链＝
+  journal 第 2 行＋archive，完整）；③权益口径：boot#2 初始化将账户历史审计峰 909.497 带回 raw
+  peak_equity，effective_peak 重锚 25.2314、engine_peak 25.231464 保持——判定分母为后两者
+  ⇒ dd≈0，未复锁；④启动链：#486 单 tick 跳过→首同步后正常；零 TIER/清算行；#129 放开 22
+  symbol（无持仓确认后，设计行为）；⑤功能活化续行：trend_scan（CK3 ts=12:53:49 持续）、
+  shadow_intents、allocation_decisions 在新 boot 保持。
+- 结论：窗口三项指标（心跳/看板 restart_count=0/错误面）与零 pause 新增、订单零成交在两次 boot
+  合并窗口下全部达标；二次 boot 为操作者动作、无安全影响，装载轮验收继续有效。
+
+九、边界
+- 「装载即恢复交易」系运营者本轮拍板（AskUserQuestion），resume 由 #286 boot 语义清除暂停达成，非运维
+  代解除；本文件即 resume 语义凭据。
+- 运维侧零下单/撤单/划转；未改阈值/杠杆/资金分配；手动仓/跟单仓/交易所条件单未触碰；L0 由运营者
+  11:33 自行解除、本轮未再武装；r118 WIP 不触碰不代提交。
+- 回滚预案（未触发）：出现不可归因异常 → stop.py → 对 r154/r155 文件 git checkout e5deb70 --
+  <paths> → start.py。

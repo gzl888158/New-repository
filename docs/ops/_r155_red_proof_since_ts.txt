@@ -1,0 +1,80 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 3 items
+
+tests\unit\test_r155_report_since_ts.py FFF                              [100%]
+
+================================== FAILURES ===================================
+_______________________ test_default_counts_full_ledger _______________________
+tests\unit\test_r155_report_since_ts.py:93: in test_default_counts_full_ledger
+    assert rep["inputs"]["since_ts"] is None
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'since_ts'
+---------------------------- Captured stdout call -----------------------------
+limit {'filled': 0, 'filled_raw': 2, 'closed': 0, 'open': 0, 'unfilled': 0, 'atr_fallback': 0} {'slots': 0, 'margin': 2, 'bankrupt': 0, 'total': 2}
+limit metrics: {'mean_net_bps': 0.0, 'weighted_bps': 0.0, 'mean_net': 0.0, 'sum_net': 0, 'cost_gross_ratio': 0.0, 'max_drawdown_pct': 0.0, 'bankrupt_ts': None}
+market {'filled': 0, 'filled_raw': 2, 'closed': 0, 'open': 0, 'unfilled': 0, 'atr_fallback': 0} {'slots': 0, 'margin': 2, 'bankrupt': 0, 'total': 2}
+market metrics: {'mean_net_bps': 0.0, 'weighted_bps': 0.0, 'mean_net': 0.0, 'sum_net': 0, 'cost_gross_ratio': 0.0, 'max_drawdown_pct': 0.0, 'bankrupt_ts': None}
+stage1_ready(v2 draft): False -> C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-4326\test_default_counts_full_ledge0\report.json
+__________________ test_since_ts_filters_pre_window_intents ___________________
+tests\unit\test_r155_report_since_ts.py:99: in test_since_ts_filters_pre_window_intents
+    rep = _run(tmp_path, ["--since-ts", _iso(4)])
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r155_report_since_ts.py:81: in _run
+    rc = cli.main([
+scripts\ops\shadow_paper_report_v2.py:268: in main
+    args = ap.parse_args(argv)
+           ^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\argparse.py:1899: in parse_args
+    self.error(msg % ' '.join(argv))
+C:\Program Files\Python312\Lib\argparse.py:2665: in error
+    self.exit(2, _('%(prog)s: error: %(message)s\n') % args)
+C:\Program Files\Python312\Lib\argparse.py:2652: in exit
+    _sys.exit(status)
+E   SystemExit: 2
+---------------------------- Captured stderr call -----------------------------
+usage: __main__.py [-h] [--intents INTENTS] [--klines KLINES]
+                   [--klines-15m KLINES_15M] [--attempts-db ATTEMPTS_DB]
+                   [--mirror MIRROR] [--base-capital BASE_CAPITAL]
+                   [--max-open MAX_OPEN] [--out OUT] [--fetch]
+__main__.py: error: unrecognized arguments: --since-ts 2026-12-10T00:04:00
+_________________ test_since_ts_bad_value_is_treated_as_none __________________
+tests\unit\test_r155_report_since_ts.py:109: in test_since_ts_bad_value_is_treated_as_none
+    rep = _run(tmp_path, ["--since-ts", "not-a-date"])
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r155_report_since_ts.py:81: in _run
+    rc = cli.main([
+scripts\ops\shadow_paper_report_v2.py:268: in main
+    args = ap.parse_args(argv)
+           ^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\argparse.py:1899: in parse_args
+    self.error(msg % ' '.join(argv))
+C:\Program Files\Python312\Lib\argparse.py:2665: in error
+    self.exit(2, _('%(prog)s: error: %(message)s\n') % args)
+C:\Program Files\Python312\Lib\argparse.py:2652: in exit
+    _sys.exit(status)
+E   SystemExit: 2
+---------------------------- Captured stderr call -----------------------------
+usage: __main__.py [-h] [--intents INTENTS] [--klines KLINES]
+                   [--klines-15m KLINES_15M] [--attempts-db ATTEMPTS_DB]
+                   [--mirror MIRROR] [--base-capital BASE_CAPITAL]
+                   [--max-open MAX_OPEN] [--out OUT] [--fetch]
+__main__.py: error: unrecognized arguments: --since-ts not-a-date
+============================== warnings summary ===============================
+tests/unit/test_r155_report_since_ts.py::test_default_counts_full_ledger
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r155_report_since_ts.py::test_default_counts_full_ledger
+FAILED tests/unit/test_r155_report_since_ts.py::test_since_ts_filters_pre_window_intents
+FAILED tests/unit/test_r155_report_since_ts.py::test_since_ts_bad_value_is_treated_as_none
+======================== 3 failed, 1 warning in 3.92s =========================

@@ -263,12 +263,22 @@ def main(argv=None):
     ap.add_argument("--base-capital", type=float, default=DEFAULT_BASE_CAPITAL)
     ap.add_argument("--max-open", type=int, default=DEFAULT_MAX_OPEN)
     ap.add_argument("--out", default="data/shadow_paper_report_v2.json")
+    ap.add_argument("--since-ts", default=None,
+                    help="ISO 时间：仅统计该时点及之后的意图（Stage 1 窗口起点；"
+                         "采纳 v2 时写入切换时点，计数/窗口均自其重起）")
     ap.add_argument("--fetch", action="store_true",
                     help="联网抓取 OKX 公共 1m/15m K 线（只读），并回写缓存文件")
     args = ap.parse_args(argv)
 
     rows = _load_jsonl(Path(args.intents))
     intents = join_intents(rows)
+    if args.since_ts:
+        since_sec = _parse_ts_sec(args.since_ts)
+        if since_sec is not None:
+            def _in_window(it, _sec=since_sec):
+                ts = _parse_ts_sec(it.get("ts"))
+                return ts is not None and ts >= _sec
+            intents = [it for it in intents if _in_window(it)]
     klines = _load_klines(Path(args.klines))
     klines_15m = _load_klines(Path(args.klines_15m))
     if args.fetch and intents:
@@ -297,10 +307,12 @@ def main(argv=None):
     drift = _drift(Path(args.attempts_db), Path(args.mirror))
     report = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "design": "v2 pre-registration draft (non-gating until signed; v1 remains judge)",
+        "design": "v2 pre-registered design (adopted 2026-12-10): "
+                  "L=limit-touch gating; M=next-open market companion",
         "inputs": {
             "intents_path": args.intents,
             "intents": len(intents),
+            "since_ts": args.since_ts,
             "klines_symbols": len(klines),
             "klines_15m_symbols": len(klines_15m),
             "base_capital": args.base_capital,
@@ -324,7 +336,7 @@ def main(argv=None):
         print(mode, "metrics:", {k: res["metrics"][k] for k in
                                  ("mean_net_bps", "weighted_bps", "mean_net", "sum_net",
                                   "cost_gross_ratio", "max_drawdown_pct", "bankrupt_ts")})
-    print("stage1_ready(v2 draft):", report["stage1"]["stage1_ready"], "->", out)
+    print("stage1_ready(v2):", report["stage1"]["stage1_ready"], "->", out)
     return 0
 
 

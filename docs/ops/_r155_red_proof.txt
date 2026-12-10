@@ -1,0 +1,365 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 21 items
+
+tests\integration\test_executor_contract.py FF.FFFFF                     [ 38%]
+tests\unit\test_r133_shadow_mirror.py ...F                               [ 57%]
+tests\unit\test_r133_terminal_filled_quantity.py FFF.                    [ 76%]
+tests\unit\test_r146_latency_instrumentation.py F....                    [100%]
+
+================================== FAILURES ===================================
+________________ test_market_open_order_reaches_fake_exchange _________________
+tests\integration\test_executor_contract.py:77: in test_market_open_order_reaches_fake_exchange
+    assert len(client._orders) >= 1, "order should be recorded on the fake exchange"
+E   AssertionError: order should be recorded on the fake exchange
+E   assert 0 >= 1
+E    +  where 0 = len({})
+E    +    where {} = <core.local_client.LocalOKXClient object at 0x0000028982DAA510>._orders
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:22.261 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:22.284 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:22.284 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:22.285 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:22.286 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:22.286 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:22.286 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:22.287 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [evt-mxgyshpr-00001] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:22.287 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:22.287 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:22.287 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:22.287 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:22.288 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:22.804 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:22.809 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:22.809 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=30000.0 type=market trace=evt-mxgyshpr-00001
+2026-12-10 10:55:22.810 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=evt-mxgyshpr-00001 symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":16.0,"risk":0.0,"post_risk":516.0,"total":532.0}
+2026-12-10 10:55:22.810 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [evt-mxgyshpr-00001] execute_order BTC-USDT-SWAP completed in 522ms
+_________________ test_duplicate_clordid_is_not_placed_twice __________________
+tests\integration\test_executor_contract.py:99: in test_duplicate_clordid_is_not_placed_twice
+    assert len(client._orders) == 1
+E   assert 0 == 1
+E    +  where 0 = len({})
+E    +    where {} = <core.local_client.LocalOKXClient object at 0x00000289830BF560>._orders
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:23.084 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:23.105 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:23.105 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:23.106 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:23.107 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:23.107 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:23.107 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:23.107 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [evt-mxgysicj-00002] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:23.108 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:23.108 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:23.108 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:23.108 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:23.108 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:23.614 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:23.616 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:23.616 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=30000.0 type=market trace=evt-mxgysicj-00002
+2026-12-10 10:55:23.616 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=evt-mxgysicj-00002 symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":0.0,"risk":0.0,"post_risk":500.0,"total":500.0}
+2026-12-10 10:55:23.616 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [evt-mxgysicj-00002] execute_order BTC-USDT-SWAP completed in 509ms
+___________________ test_reduce_only_close_reduces_position ___________________
+tests\integration\test_executor_contract.py:130: in test_reduce_only_close_reduces_position
+    assert "BTC-USDT-SWAP" in client._positions
+E   AssertionError: assert 'BTC-USDT-SWAP' in {}
+E    +  where {} = <core.local_client.LocalOKXClient object at 0x0000028983209D00>._positions
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:23.692 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:23.713 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:23.713 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:23.713 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:23.715 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:23.715 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:23.715 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:23.715 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [evt-mxgysitf-00004] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:23.715 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:23.715 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:23.715 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:23.716 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:23.716 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:24.218 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:24.223 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:24.224 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=30000.0 type=market trace=evt-mxgysitf-00004
+2026-12-10 10:55:24.224 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=evt-mxgysitf-00004 symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":0.0,"risk":0.0,"post_risk":500.0,"total":500.0}
+2026-12-10 10:55:24.224 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [evt-mxgysitf-00004] execute_order BTC-USDT-SWAP completed in 509ms
+_______________ test_filled_order_is_tracked_to_terminal_state ________________
+tests\integration\test_executor_contract.py:187: in test_filled_order_is_tracked_to_terminal_state
+    assert len(ex._active_orders) == 1
+E   assert 0 == 1
+E    +  where 0 = len({})
+E    +    where {} = <execution.order_executor._executor.OrderExecutor object at 0x0000028983219580>._active_orders
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:24.245 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:24.263 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:24.263 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:24.263 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:24.264 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:24.265 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:24.266 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:24.266 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [evt-mxgysj8q-00005] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:24.266 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:24.266 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:24.266 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:24.266 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:24.267 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:24.780 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:24.784 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:24.785 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=30000.0 type=market trace=evt-mxgysj8q-00005
+2026-12-10 10:55:24.785 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=evt-mxgysj8q-00005 symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":0.0,"risk":0.0,"post_risk":515.0,"total":515.0}
+2026-12-10 10:55:24.785 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [evt-mxgysj8q-00005] execute_order BTC-USDT-SWAP completed in 519ms
+___________________ test_live_pending_order_remains_active ____________________
+tests\integration\test_executor_contract.py:203: in test_live_pending_order_remains_active
+    assert len(ex._active_orders) == 1
+E   assert 0 == 1
+E    +  where 0 = len({})
+E    +    where {} = <execution.order_executor._executor.OrderExecutor object at 0x0000028983231850>._active_orders
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:24.829 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:24.869 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:24.869 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:24.870 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:24.871 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:24.871 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:24.871 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:24.871 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [evt-mxgysjpj-00006] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:24.871 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:24.872 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:24.872 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:24.872 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:24.873 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:25.390 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:25.394 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:25.394 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=29900.0 type=limit trace=evt-mxgysjpj-00006
+2026-12-10 10:55:25.394 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=evt-mxgysjpj-00006 symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":0.0,"risk":0.0,"post_risk":516.0,"total":516.0}
+2026-12-10 10:55:25.394 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [evt-mxgysjpj-00006] execute_order BTC-USDT-SWAP completed in 523ms
+__________________ test_exchange_cancelled_order_is_removed ___________________
+tests\integration\test_executor_contract.py:217: in test_exchange_cancelled_order_is_removed
+    exchange_order_id = next(iter(ex._active_orders))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration
+
+The above exception was the direct cause of the following exception:
+.venv\Lib\site-packages\pytest_asyncio\plugin.py:569: in runtest
+    super().runtest()
+.venv\Lib\site-packages\pytest_asyncio\plugin.py:905: in inner
+    runner.run(coro, context=context)
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+E   RuntimeError: coroutine raised StopIteration
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:25.414 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:25.433 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:25.433 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:25.434 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:25.435 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:25.435 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:25.436 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:25.436 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [evt-mxgysk58-00007] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:25.436 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:25.436 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:25.436 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:25.437 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:25.437 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:25.949 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:25.953 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:25.954 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=29900.0 type=limit trace=evt-mxgysk58-00007
+2026-12-10 10:55:25.954 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=evt-mxgysk58-00007 symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":0.0,"risk":0.0,"post_risk":515.0,"total":515.0}
+2026-12-10 10:55:25.954 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [evt-mxgysk58-00007] execute_order BTC-USDT-SWAP completed in 518ms
+__________________ test_pending_tier_timeout_triggers_cancel __________________
+tests\integration\test_executor_contract.py:233: in test_pending_tier_timeout_triggers_cancel
+    exchange_order_id = next(iter(ex._active_orders))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration
+
+The above exception was the direct cause of the following exception:
+.venv\Lib\site-packages\pytest_asyncio\plugin.py:569: in runtest
+    super().runtest()
+.venv\Lib\site-packages\pytest_asyncio\plugin.py:905: in inner
+    runner.run(coro, context=context)
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+E   RuntimeError: coroutine raised StopIteration
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:26.017 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:26.034 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:26.034 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:26.035 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:26.036 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:26.036 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:26.036 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:26.036 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [evt-mxgysklw-00008] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:26.037 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:26.037 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:26.037 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:26.038 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:26.038 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:26.544 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:26.548 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:26.548 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=29900.0 type=limit trace=evt-mxgysklw-00008
+2026-12-10 10:55:26.549 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=evt-mxgysklw-00008 symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":16.0,"risk":0.0,"post_risk":500.0,"total":516.0}
+2026-12-10 10:55:26.549 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [evt-mxgysklw-00008] execute_order BTC-USDT-SWAP completed in 513ms
+___________________ test_load_shadow_mirror_config_and_env ____________________
+tests\unit\test_r133_shadow_mirror.py:137: in test_load_shadow_mirror_config_and_env
+    assert m2.mode == "mirror"
+E   AssertionError: assert 'shadow' == 'mirror'
+E     
+E     - mirror
+E     + shadow
+____________ test_filled_terminal_persist_carries_converted_coins _____________
+tests\unit\test_r133_terminal_filled_quantity.py:125: in test_filled_terminal_persist_carries_converted_coins
+    assert len(ex._active_orders) == 1
+E   assert 0 == 1
+E    +  where 0 = len({})
+E    +    where {} = <execution.order_executor._executor.OrderExecutor object at 0x000002898320D3D0>._active_orders
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:28.357 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:28.376 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:28.377 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:28.377 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:28.378 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:28.378 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:28.378 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:28.378 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [trc_filled_conv] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:28.379 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:28.379 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:28.379 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:28.379 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:28.380 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:28.893 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:28.897 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:28.897 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=30000.0 type=market trace=trc_filled_conv
+2026-12-10 10:55:28.897 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=trc_filled_conv symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":0.0,"risk":0.0,"post_risk":516.0,"total":516.0}
+2026-12-10 10:55:28.898 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [trc_filled_conv] execute_order BTC-USDT-SWAP completed in 520ms
+_________ test_filled_without_accfillsz_falls_back_to_order_quantity __________
+tests\unit\test_r133_terminal_filled_quantity.py:150: in test_filled_without_accfillsz_falls_back_to_order_quantity
+    call = _last_call_for(store, "trc_filled_fb")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r133_terminal_filled_quantity.py:114: in _last_call_for
+    assert calls, f"no transition recorded for {trace_id}"
+E   AssertionError: no transition recorded for trc_filled_fb
+E   assert []
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:28.925 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:28.949 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:28.950 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:28.950 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:28.952 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:28.952 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:28.952 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:28.952 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [trc_filled_fb] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:28.952 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:28.952 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:28.953 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:28.953 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:28.954 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:29.464 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:29.467 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:29.467 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=30000.0 type=market trace=trc_filled_fb
+2026-12-10 10:55:29.468 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=trc_filled_fb symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":0.0,"risk":0.0,"post_risk":516.0,"total":516.0}
+2026-12-10 10:55:29.468 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [trc_filled_fb] execute_order BTC-USDT-SWAP completed in 517ms
+______________ test_cancelled_partial_fill_carries_filled_coins _______________
+tests\unit\test_r133_terminal_filled_quantity.py:163: in test_cancelled_partial_fill_carries_filled_coins
+    exchange_order_id = next(iter(ex._active_orders))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration
+
+The above exception was the direct cause of the following exception:
+.venv\Lib\site-packages\pytest_asyncio\plugin.py:569: in runtest
+    super().runtest()
+.venv\Lib\site-packages\pytest_asyncio\plugin.py:905: in inner
+    runner.run(coro, context=context)
+C:\Program Files\Python312\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\asyncio\base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+E   RuntimeError: coroutine raised StopIteration
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:29.511 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:29.538 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:29.538 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:29.538 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:29.540 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:29.540 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:29.540 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:29.540 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [trc_cx_partial] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:29.540 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:29.540 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:29.540 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:29.541 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:29.541 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:30.054 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:30.058 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:30.059 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=29900.0 type=limit trace=trc_cx_partial
+2026-12-10 10:55:30.059 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=trc_cx_partial symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":0.0,"risk":0.0,"post_risk":516.0,"total":516.0}
+2026-12-10 10:55:30.059 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [trc_cx_partial] execute_order BTC-USDT-SWAP completed in 519ms
+______ test_placed_order_carries_full_breakdown_to_event_and_order_data _______
+tests\unit\test_r146_latency_instrumentation.py:115: in test_placed_order_carries_full_breakdown_to_event_and_order_data
+    assert len(client._orders) == 1
+E   assert 0 == 1
+E    +  where 0 = len({})
+E    +    where {} = <core.local_client.LocalOKXClient object at 0x000002898316CCE0>._orders
+---------------------------- Captured stderr call -----------------------------
+2026-12-10 10:55:30.140 | INFO     | core.local_client:__init__:47 - Local OKX Client initialized
+2026-12-10 10:55:30.165 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 24 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-10 10:55:30.165 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-10 10:55:30.166 | INFO     | execution.order_lifecycle_manager:__init__:107 - OrderLifecycleManager initialized
+2026-12-10 10:55:30.167 | ERROR    | execution.order_intent:__init__:25 - OrderIntentGuard DB init failed, memory-only: unable to open database file
+2026-12-10 10:55:30.170 | INFO     | kernel.unified_layer:_register_file_sink:221 - StructuredLogger 文件 sink: C:\Users\A\AppData\Local\Temp\okq_test_logs_15228\system_{time:YYYY-MM-DD}.log
+2026-12-10 10:55:30.171 | INFO     | kernel.unified_layer:__init__:126 - StructuredLogger initialized for event_bus
+2026-12-10 10:55:30.172 | INFO     | kernel.unified_layer:__init__:600 - LocalEventBus initialized
+2026-12-10 10:55:30.172 | INFO     | kernel.unified_layer:info:247 - Subscribed to order_placed
+2026-12-10 10:55:30.172 | INFO     | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+2026-12-10 10:55:30.172 | INFO     | execution.order_queue:get_next_order:171 - Order retrieved: ORD00000000, priority: 3
+2026-12-10 10:55:30.172 | DEBUG    | kernel.event_id:__enter__:150 - EVENT_START: [trc_r146_placed] execute_order BTC-USDT-SWAP
+2026-12-10 10:55:30.173 | INFO     | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+2026-12-10 10:55:30.173 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+2026-12-10 10:55:30.173 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+2026-12-10 10:55:30.174 | INFO     | core.local_client:set_leverage:422 - Leverage set: BTC-USDT-SWAP x10
+2026-12-10 10:55:30.174 | DEBUG    | execution.order_executor._position_eviction:_set_leverage:590 - Leverage verified for BTC-USDT-SWAP: 10x (posSide=long)
+2026-12-10 10:55:30.677 | INFO     | execution.order_executor._capital_checks:_ensure_trading_balance:327 - Funds transferred: 5.0 USDT (total_eq=100000.00)
+2026-12-10 10:55:30.680 | DEBUG    | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> failed
+2026-12-10 10:55:30.681 | INFO     | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: BTC-USDT-SWAP long qty=0.01 px=30000.0 type=market trace=trc_r146_placed
+2026-12-10 10:55:30.681 | INFO     | execution.order_executor._executor:_execute_order_impl:2414 - [LATENCY] trace=trc_r146_placed symbol=BTC-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":0.0,"risk":0.0,"post_risk":516.0,"total":516.0}
+2026-12-10 10:55:30.681 | DEBUG    | kernel.event_id:__exit__:162 - EVENT_END: [trc_r146_placed] execute_order BTC-USDT-SWAP completed in 509ms
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r146_latency_instrumentation.py::test_tracker_persists_latency_column_and_migrates_old_schema
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:663: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, equity_ledger.json<-polluted_not_restored, risk_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/integration/test_executor_contract.py::test_market_open_order_reaches_fake_exchange
+FAILED tests/integration/test_executor_contract.py::test_duplicate_clordid_is_not_placed_twice
+FAILED tests/integration/test_executor_contract.py::test_reduce_only_close_reduces_position
+FAILED tests/integration/test_executor_contract.py::test_filled_order_is_tracked_to_terminal_state
+FAILED tests/integration/test_executor_contract.py::test_live_pending_order_remains_active
+FAILED tests/integration/test_executor_contract.py::test_exchange_cancelled_order_is_removed
+FAILED tests/integration/test_executor_contract.py::test_pending_tier_timeout_triggers_cancel
+FAILED tests/unit/test_r133_shadow_mirror.py::test_load_shadow_mirror_config_and_env
+FAILED tests/unit/test_r133_terminal_filled_quantity.py::test_filled_terminal_persist_carries_converted_coins
+FAILED tests/unit/test_r133_terminal_filled_quantity.py::test_filled_without_accfillsz_falls_back_to_order_quantity
+FAILED tests/unit/test_r133_terminal_filled_quantity.py::test_cancelled_partial_fill_carries_filled_coins
+FAILED tests/unit/test_r146_latency_instrumentation.py::test_placed_order_carries_full_breakdown_to_event_and_order_data
+================== 12 failed, 9 passed, 2 warnings in 12.48s ==================

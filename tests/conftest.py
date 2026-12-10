@@ -36,6 +36,13 @@ os.environ["OKQUANT_LOG_DIR"] = os.path.join(
 os.environ["OKQUANT_REGIME_CONFLICT_DIR"] = os.path.join(
     tempfile.gettempdir(), f"okq_test_conflicts_{os.getpid()}"
 )
+# #r155：`configs/settings.py` 顶部 load_dotenv() 会把仓库 .env 灌进测试进程。生产 .env
+# 自 2026-12-10 起含 OKXQT_SHADOW_MIRROR=shadow，executor 会被 [shadow] suppressed 静默
+# 拦单——契约/terminal/latency 共 12 个用例必红（r154 隔离回归首跑实证 12F，日志见
+# docs/ops/_r154_regression_full_envleak.out）。与 OKQUANT_LOG_DIR 同法：会话启动即置
+# 空串，dotenv 不覆盖已存在键，load_shadow_mirror 对空串按未设置处理；需要影子语义的
+# 用例自行 monkeypatch.setenv，不受影响。
+os.environ["OKXQT_SHADOW_MIRROR"] = ""
 
 # #209：上面两行只回答"测试日志该写哪儿"，没有回答"测试进程有没有能力打开实盘那个文件"。
 # 第45轮的 A4 用例删掉标记后调用未打桩的 StructuredLogger._register_file_sink()，loguru 就真的

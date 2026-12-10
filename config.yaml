@@ -3108,7 +3108,8 @@ okx_contract:
 trend_scan:
   # r129 B1/1a：全局趋势扫描（只读公开行情；只展示，不接聚焦分配/regime_gate）
   # 默认 off；启用需操作者签字后改 enabled: true 并随下次引擎重启加载
-  enabled: false
+  # 2026-12-10 r156：运营者签字启用（「启用 trend_scan 改 true 随下一轮装载生效」）
+  enabled: true
   top_n: 24
   interval_sec: 60
   concurrency: 3

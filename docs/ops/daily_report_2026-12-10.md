@@ -43,3 +43,11 @@
 - 装载后按日跑 `python scripts/ops/shadow_paper_report.py --fetch`，≥100 笔纸面成交出第一份 Stage 1 预检。
 - 续接 L2（滑点取价禁同步 REST）→L3（门禁期零 SQLite 阻塞）→L4（风控/账户单次快照），各批红证＋回归＋不装载。
 - 风险边界：暂停/L0/手动仓/交易所条件单不动；零下单/撤单/划转；r118 WIP 不碰；`.env`/密钥不打印不提交。
+
+## 六、r156 trend_scan 启用签字落盘（config enabled: true，随下一轮装载生效；本次零重启）
+
+- 指令：运营者原文「启用 trend_scan 改 true 随下一轮装载生效」——签名启用 r129 B1 全局趋势扫描器（此前默认 off，回放命中 52.76%＜55% 已入档）。
+- 变更：`config.yaml` `trend_scan.enabled: false→true`＋签字注释一行；top_n=24／interval_sec=60／concurrency=3／min_turnover 5,000,000／max_spread 20bp／rank_weights 等参数全部不动；YAML 解析已验证（enabled=True）。
+- 生效方式：当前引擎 pid 25612（boot=e5deb70，本日 07:40:55 起动）热内存仍为 off；**本次不重启不装载**，随下一次装载 boot 一并加载（config 既有规则：默认 off，签字改 true 后随下次引擎重启加载）。
+- 影响面：扫描器只读公开行情、纯展示，不接聚焦分配/regime_gate（r129 设计）；对风控门、sizing、下单链路零行为影响。生效后验收＝`data/trend_scan_snapshot.json` 按 60s 刷新、看板扫描器状态由「尚未运行」转运行。
+- 边界：零重启；零下单/撤单/划转；暂停/L0/手动仓/交易所条件单不动；r118 WIP 不碰。

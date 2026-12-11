@@ -2410,3 +2410,122 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **④ 终态核对（17:12–17:13 多 tick 稳定）**：`equity=21.0412`、`effective_peak=21.0452`、`engine_peak_equity=21.0452`、`current_drawdown≈0.02%`、`is_paused=false`、`kill_switch.enabled=false`、`orders` 17:11 后 **0 行**、8 进程、`/api/health` HTTP 200（`trading_engine=healthy`、`watchdog_phase=running`、heartbeat age 1–6s）。日志面 17:11 后仅 `TrendScanner 24/24 ok`、`Capital utilization 0.0% (target 48%, boost_aggressive)` 等 INFO。
 - **⑤ 遗留（不本轮改代码）**：`reset_peak` 控制动作不覆盖 `_engine_peak_equity`，与「隔离开启时回撤按引擎峰值判定」口径不一致——属可修口径缺口，建议后续以独立批次（门禁＋回归）修正，届时可让运营者免重启即重锚。
 - 边界：本轮为实盘动作（用户已确认重启）；全程零下单/零撤单/零划转；密钥、账户模式、`profit_sweep`、熔断阈值未动。
+
+## 2026-12-11 17:29 r159 21U 观察期验证（重启后 +18min，全绿；零成交）
+
+- **① 进程与健康**：4 进程（watchdog 19216／engine 30776／dashboard 23896＋venv 壳）稳定；`/api/health` HTTP 200：`trading_engine=healthy`、`watchdog_phase=running`、`heartbeat_age_seconds=4`、`restart_count=0`；heartbeat uptime 1081s、status running。
+- **② 风控状态（17:29 多 tick 稳定）**：`current_equity=21.0670`（较 17:13 的 21.041 微增 +0.026）、`peak_equity=effective_peak=engine_peak_equity=21.0670`（三值对齐，peak_repair 生效且自然随权益上移）、`current_drawdown=0.0`、`is_paused=false`、`daily_pnl=+0.0288`、连亏 0；`circuit_breakers.volatility=0.005`（远低于 0.6 阈值），全部 cooldown inactive、warmup=0；`external_pnl_exclusion` poll_count=40、last_error=null、foreign_upl=0（引擎自轮询与交易所一致，无外部持仓污染）。
+- **③ L0**：`kill_switch_state.enabled=false`，history 末两条为 r150 解除（17:06:48），**重启后无重新武装**（日志 17:11 后 `enable` 事件 0）。
+- **④ 日志面（17:11 后）**：Traceback **0**；`EXTERNAL_FLOW_STALE`/`WITHDRAWAL DETECTED` **0**（外部流误判已消除）；`risk_volatility` 触发 **0**；暂停触发 **0**（仅 boot 不承接旧暂停态的 INFO＋策略 `prelaunch_allow`）。ERROR 仅 5 条且全为瞬态网络超时（3×账户风控检查＋1×挂单更新＋1× ETH 杠杆设置降级 non-blocking）；**17:14 后 ERROR/CRITICAL=0**。17:13:26 的 13 条 `manual_override_liveness #129` CRITICAL 为**启动一次性 liveness 对账 burst**（与历次重启 09:14/13:30/17:05 同模式），17:23 起恢复每 ~10min 1 条正常心跳，非持续。
+- **⑤ 委托取证（17:11 后 orders 表 3 行，0 成交）**：3 笔全为 `ema_trend` ETH 做空、status=rejected、reject_reason=failed、exchange_order_id=None（0 资金暴露）。日志 FUNNEL 证实拦截原因：`execution_gate / below_min_notional_at_signal`（BTC 16×、ETH 16×）与 `capital_allocation / capital_focus_symbol_not_focused`（ETH 12×，focus_symbol=XRP）——**21U 下趋势族被 r160 钉住的 5.0U 下限正确 fail-closed**。无交易所 51279 拒单。
+- **⑥ 网格取证**：5 币种均已构建 3 层网格，ATR 间距 XRP 1.10%／SUI 1.13%／BTC 1.23%／ETH 1.14%／ARB 0.90%，**全部 ≥0.6% 往返成本线**（`min_grid_spacing=0.006` 被遵守）。XRP（焦点）最新区间 [0.7698, 0.7870]。**0 笔 grid 下单到交易所**：BTC/ETH 因 `vol < spacing` 主动收缩等待（_contract_grid）；XRP/SUI 受趋势过滤（`-DI <= +DI` 拒卖，23×）＋质量闸（`effective < threshold`，5×）＋信号节流约束。`futile cooldown` 重建限流生效。当前 market volatility 0.5% 极低，网格正确不进场。
+- **⑦ 结论**：观察期 **PASS**——系统稳定、闸门全部按设计生效、0 异常复发、0 资金暴露、权益与交易所一致。系统进入**阶段 1 影子取证等待态**：需市场波动率回升触达 XRP/SUI 网格层级价，方可采集成交价/费率/滑点/资金费/拒单率样本。
+- 边界：本轮为只读巡检，零下单/零撤单/零划转/零配置变更/零重启；未触碰任何风控阈值或密钥。
+
+## 2026-12-11 18:2x r161 高杠杆分钟级 scalping（用户明确接受全部风险；配置已落地，未重启）
+
+- **① 用户授权（AskUserQuestion 记录）**：用户逐项确认「清楚，接受全部风险」＋「10–20x（极端）」＋「分钟级 scalping」；不选隔离小仓位、不选模拟盘验证。计划文档 `.trae/documents/high_leverage_scalping_21u_plan.md` 经 NotifyUser 审批通过。
+- **② 关键研究结论（只读，决定改动形态）**：策略层 `leverage` 只是声明值，实际开仓杠杆被 `core/adaptive_position_sizer.py:255` 的 `tier_leverage_max` 钳制 ⇒ **必须改 tier leverage_max** 才能真正 10–20x。名义 `notional_raw = balance × risk_fraction`，杠杆**不放大单笔名义**（仍被 `max_order_usdt=6` 封顶），只降低保证金占用、拉近强平价。21U 要开出 ≥5U（过 r160 钉住的 min_notional）需 `risk_fraction ≥0.238`，前提是 `scalping_allocation >0`（allocation=0 时 risk_fraction=0，连地板都不触发）。scalping 历史 5 笔胜率 **20%**、负期望，配置无法改变，用户已知情。
+- **③ 配置改动（config.yaml，全部标注 r161）**：tier1/2/3 `leverage_max/default` 2/2 → **20/10**（含 ARB override）；`trading.max_total_leverage` 2→**20**；`scalping.enabled` false→**true**、`scalping.leverage` 声明 **20**、`max_daily_trades` 0→**30**；`trading.scalping_allocation` 0→**0.5**（grid 0.7→0.3、trend 0.3→0.2，合计仍 1.0）；`focused_allocation.strategy_priority` 首位 grid→**scalping**（去重后 5 项）；`daily_max_trades` 24→**60**、`max_daily_trades_per_symbol` 3→**12**。
+- **④ 保命护栏底线（放宽但不可移除）**：`max_drawdown` 0.10→**0.25**（触线全平+L0）；`daily_max_loss/daily_risk_limit` 0.02→**0.08**（≈1.68U/日）；`hourly_max_loss` 0.007→**0.03**；`weekly_max_loss` 0.05→**0.15**；`max_consecutive_losses` 3→**5**。**保持不变**：`max_concurrent_positions=2`、scalping `max_single_trade_loss_usdt=0.5`、`stop_loss=0.002`（0.2% 远先于 20x 强平价 4.5%）、`min_notional_usd=5.0`（r160 钉死）、`min_balance=5.0`（防穿仓倒欠）。
+- **⑤ 守卫测试（不放宽逻辑，只做显式模式切换）**：`test_small_account_growth_gate.py` 加 `_aggressive_mode()`（scalping.enabled=True 且 tier leverage_max>2），4 个 21U 保守断言（`test_trading_risk_bounds_fit_21u`／`test_enabled_strategies_respect_micro_size`／`test_negative_ev_strategies_stay_off`／`test_effective_leverage_from_tier_settings_capped`）＋`test_focus_points_at_positive_ev_family` 共 **5 项 `@pytest.mark.skipif`** 跳过（reason 注明 r161）。改前默认模式 **7P** 确认；改后 **2P/5S** 确认。回滚 scalping=false 即自动恢复严格断言。
+- **⑥ 全量回归**：**6F/8,801P/5S/442.96s**（收集 8,812，与 r150 一致）。5S 为本轮激进模式 skipif；6F 全为**既有族**：复杂度冻结（`test_complexity_freeze`，[C] 项指向 `signal_processor.py`/`profit_lock_engine.py`，非本轮改动）／`test_309_census`（566≠553）／`test_census_denominator_self_proves`／`test_only_the_kill_switch_class_writes`（`qbot/live_runner.py`）／`test_223_guard...utf8_mode`／＋1 个 flaky 时间戳 skew（`--lf` 重跑已通过）。**本轮新增可归因回归 0**（改动仅 config.yaml＋测试文件，未碰任何失败测试指向的代码文件）。
+- **⑦ 回滚点**：备份 `backups/config_pre_highleverage_*.yaml`（含 risk/killswitch 状态快照）；`git revert` 或恢复备份 → 重启即回 21U 保守方案（提交 5d0b97a 状态）。
+- 边界：本轮**未重启**、未下单/撤单/划转；密钥、账户模式、`profit_sweep`、`min_notional`、熔断阈值（circuit_breakers）未动。**待办**：用户确认后重启（stop.py→WMI 启动）→ 观察期验证 scalping 是否真开单（不再被 below_min_notional 拒）、杠杆是否真上 10–20x、护栏是否生效。
+
+## 2026-12-11 18:44 r161 重启后观察期验证：scalping 结构性无法开单（如实报告）
+
+- **① 重启与装载**：`stop.py`（0 在途、6 进程退出、8080 释放）→ WMI `Win32_Process.Create` 启动（ReturnValue=0）→ 10s 就绪。`/api/health` 200：`trading_engine=healthy`、`watchdog_phase=running`、heartbeat age 1s。引擎装载 **commit=084425a**（新配置）、`tree_digest dirty=988`（既有未跟踪 docs，代码≡HEAD）。
+- **② 新配置已生效（部分）**：`scalping` 已加载注册（`StrategyFactory created ScalpingStrategy`）；`decision_validator max_leverage=20` 已生效；`Allocation shift applied {'scalping': 0.4687}`；`Enhanced rebalance {'grid': 0.2, 'trend': 0.133, 'scalping': ...}`。风控终态：`equity=21.1009`、`drawdown=0`、`is_paused=false`、`kill_switch=false`（boot 瞬态 equity=0/drawdown=1.0 已收敛，无熔断触发）。
+- **③ 决定性发现：scalping 代码硬编码杠杆钳 8x**。`strategies/scalping/_entry.py:205` `leverage = min(tier_settings["leverage_max"], 8)` —— 即便 tier `leverage_max=20`，scalping 实际下单杠杆最多 **8x**，用户要的 10–20x **到不了**（config 无法改变，需改代码）。
+- **④ 单笔保证金被压到 0.98U**。`_entry.py:303` `base_position = min(base_position, max_single_order_usd / leverage * 0.98)`；`risk.max_single_order_usd=8`（r150 改）÷ 杠杆 8 = 1.0 × 0.98 = **0.98U**。这是「have 0.98」的来源。
+- **⑤ 三条叠加的结构性障碍（全部实测）**：
+  1. **高价币 BTC/ETH：min lot 超资金**。BTC min lot 0.01 BTC ≈ 467U 名义，8x 下保证金 `margin_needed_for_min_lot=58.39U` ≫ 单笔保证金 0.98U ⇒ `Insufficient capital ... need 58.39, have 0.98. Skipping`。
+  2. **低价币 XRP/SUI：below_min_notional**。统一仓位器 `Unified sizing rejected ... below_min_notional: 3.7986 < 5.00`；执行器 `Rejected micro-trade ... notional=1.57 < min=5.00`（`min_notional_usd=5.0` r160 钉死）。
+  3. **高频信号质量/TTL 过滤**：`signal_ttl_expired`（ticker cache age>3s）、`signal_quality 0.16<0.35`、`slippage downgrade x0.5`——低波动市场下 scalping 本就难出合格信号。
+- **⑥ 实单结果**：重启后 orders 表 12 行（10 `ema_trend` rejected + 2 `scalping` rejected）**0 成交、0 持仓、0 资金暴露**。scalping 2 笔进单被拒均为微单（1.57U < 5U）。
+- **⑦ 结论（如实，不硬破）**：**21U 本金下高杠杆 scalping 结构性不可行**。杠杆被代码钳 8x（非 20x）；单笔名义 8U 上限与 BTC/ETH 的 min lot（≈467U）矛盾；低价币又被 5U 下限拦。要真开单须同时：改 `_entry.py:205` 解除 8x 钳制 + 放宽 `min_notional_usd`（破 r160 钉死）+ 提高 `max_single_order_usd`，且即便全改，BTC/ETH 仍因 min lot ≫ 本金开不了，只有 XRP/SUI 能开——风险极高且收益存疑。**未在下单/撤单/划转之外做任何越权动作；未破 r160 下限、未改杠杆钳制代码。**
+- 待用户决策：A 回滚 21U 保守方案（推荐）；B 改代码解除 8x 钳 + 放宽 min_notional（高风险，需另行签字）；C 保持现状（scalping 启用但开不了单，等权益≥27.8U）。
+
+## 2026-12-11 20:3x r162 破四层下限 + 解除 8x 杠杆钳（用户充分知情后两次确认；未重启）
+
+- **① 用户授权**：AskUserQuestion 两轮确认——首轮「仍然改：破四层下限+解 8x 钳」；次轮在知悉「改下限收益（<1 美分/笔）远小于成本（破四层安全闸+穿仓风险+连带趋势族）」后仍确认「仍然改：破四层下限+解 8x 钳」。用户为账户所有者，风险自担。
+- **② 改动（2 代码文件 + 2 config + 1 测试）**：
+  1. `strategies/scalping/_entry.py:205`：`leverage = min(tier_leverage_max, 8)` → `leverage = tier_settings["leverage_max"]`（解除 8x 硬钳，直接取 tier max=20）。
+  2. `execution/order_executor/_dependency_setup.py` `_get_min_notional` 三处硬编码 5.0 → **3.0**（L328 `local_floor`/L330 `else` 分支/L337 except 回退）。
+  3. `config.yaml` `adaptive_position_sizing.min_notional_usd` 5.0→**3.0**（统一仓位器）+ `trading.min_notional_usd` 5.0→**3.0**（signal_handling 预检）。
+  4. `tests/unit/test_r160_unified_allocation_fallback.py::test_config_yaml_risk_bounds_pinned`：`min_notional_usd == 5.0` → **== 3.0**（唯一读真实 config 的 min_notional 断言；`test_r396`/`test_adaptive_position_sizer` 为注入测试不受影响）。
+- **③ 定向测试**：`test_r160` + `test_adaptive_position_sizer` + `test_r396` + `test_small_account_growth_gate` 合计 **57P/5S**（5S 为 r161 激进模式 skipif）。`test_small_account_growth_gate` 的 `min_notional <= 5.0` 断言在 3.0 下仍通过。
+- **④ 全量回归**：**5F/8,802P/5S/771.89s**（收集 8,812）。5F 全为 r150 基线既有族：复杂度冻结／`test_223` UTF-8 环境项／`test_309` census（566≠553）／`test_census_denominator_self_proves`／`test_killswitch`（qbot/live_runner.py）。**r162 新增可归因回归 0**（较 r161 的 6F 少 1 个，flaky 时间戳本轮通过）。
+- **⑤ 预期效果与已知边界**：解除 8x 钳后 scalping 杠杆可上 20x；min_notional 3.0 让 XRP/SUI 的 3.79U 微单可通过。**BTC/ETH 仍因 min lot（0.01 BTC ≈ 467U）≫ 21U 本金开不了**；连带 `ema_trend/trend/donchian` 也会在 3U 名义开单（打破 r150「趋势族 21U 无法开仓」结论）。单笔 3.79U 净利 <1 美分，scalping 历史胜率 20% 负期望——收益仍存疑。
+- **⑥ 回滚点**：git revert 本提交即回 r161 状态；再 revert 084425a 即回 21U 保守方案。`backups/config_pre_highleverage_*.yaml` 保留。
+- 边界：本轮**未重启**、未下单/撤单/划转；密钥、账户模式、`profit_sweep`、熔断阈值（circuit_breakers）未动。**待办**：用户确认后重启 → 观察期验证 scalping 是否真对 XRP/SUI 开出 20x 微单、杠杆是否真上 20、护栏是否生效。
+
+## 2026-12-11 21:15 r162 重启后观察期验证：结构障碍已解除，scalping 待反转信号（0 成交）
+
+- **① 重启与装载**：`stop.py`（0 在途、6 进程退出、8080 释放）→ WMI 启动（ReturnValue=0）→ 10s 就绪。`/api/health` 200（`trading_engine=healthy`、`watchdog_phase=running`、heartbeat age 7s）。引擎装载 **commit=6137d3a**（r162）。
+- **② 杠杆 20x 已生效（实测证据）**：BTC scalping `Insufficient capital need 58.44→23.36、have 0.98→0.39`——两个值都精确按 ×8/20 缩放，证明 `_entry.py:205` 解除 8x 钳制生效，杠杆实际取 tier max=20。
+- **③ min_notional 3.0 已生效**：SUI scalping 信号名义 **7.84U**（qty 13.63 × 0.5753）通过了 sizing，**不再 below_min_notional**（旧 5.0 下必被 3.79U 拒）。
+- **④ scalping 已能生成信号**：`P32 Scalping signal generated for SUI-USDT-SWAP long @ 0.5753, qty 13.6324, TP 0.5863, SL 0.5732`（pending entry `clOrdId=scalSU***`）。**结构性障碍（杠杆钳/min_notional/低价币 min lot）已全部解除**。
+- **⑤ 但仍被 regime_gate 拒**：`[FUNNEL] reject ... gate=regime_gate reason=reversal confirmation insufficient (probability=0.00, confidence=0.58)`——scalping 做反转交易，当前市场对 SUI 无反转信号（反转概率 0.00），属**正常等待态**，非结构障碍。需市场出现反转机会方可开仓。
+- **⑥ 边界仍未解**：BTC 仍 `Insufficient capital need 23.36, have 0.39`（min lot 0.01 BTC ≈ 467U 名义，20x 保证金 23.36U ≫ 单笔 0.39U）；ETH `need 1.82, have 0.98`（接近但仍不够）。**只有 XRP/SUI 能开，且需等反转信号**。
+- **⑦ 实单**：重启后 orders 表 23 行全 rejected（20 scalping + 3 grid）**0 成交、0 持仓、0 资金暴露**。
+- **⑧ 结论**：r162 目标达成——scalping 结构上已可开 20x 微单（杠杆 20/min_notional 3.0 均生效），但实际成交受制于市场反转信号（regime_gate）与 BTC/ETH 的 min lot。系统健康（equity 21.10、drawdown 0、无暂停无 L0）。
+- 边界：本轮为实盘重启（用户确认）；0 成交/0 持仓/0 资金暴露；密钥、账户模式、`profit_sweep`、熔断阈值未动。后续观察：若 SUI/XRP 出现反转信号，scalping 将开出 20x 微单（单笔名义 3.79~7.84U），届时复核护栏（单笔亏损 ≤0.5U、日亏 8%、连亏 5）是否生效。
+
+## 2026-12-11 23:3x r163 关闭 regime_gate 反转确认门控（用户授权；未重启）
+
+- **① 用户授权**：用户在知悉「`reversal_probability=0.00` 意味着市场反转检测器明确说无反转动能，把 `reversal_probability_threshold` 降到 0 等于关闭反转确认这道核心 fail-closed 门控、scalping 会变成无反转硬做反转的纯赌博」后，仍回复「执行」。
+- **② 改动（config.yaml 两处）**：`regime_gate.reversal_probability_threshold` 0.5→**0.0**（决定性：让 reversal_prob=0.00 通过）；`regime_gate.reversal_signal_confidence_threshold` 0.6→**0.55**（实测 conf=0.58 需放行）。两处为 OR 关系，须同时改才过 L378-381 的反转确认门槛。
+- **③ 验证**：配置加载 `CONFIG OK`；`test_regime_arbiter` **41P**（注入测试 `RegimeGate(engine, config={0.50/0.60})`，不读 config.yaml，不受影响——已核实 L234-240 为 MagicMock 注入）。无守护测试钉住 config 的这两阈值。
+- **④ 后果（已告知）**：关闭反转确认后，scalping 会在检测器判「无反转」时仍硬开反转单；过了本门后还有「反转方向确认」（L393-449，scalping 方向为空时 L407-408 放行）。预计 scalping 将在震荡市频繁开 20x 微单并大概率亏手续费（负期望）。
+- **⑤ 待办**：全量回归（后台运行中）确认无新增红 → 提交 → 用户确认后重启 → 观察期验证 scalping 是否真开单 + 护栏是否生效。
+- 边界：本轮未重启、未下单/撤单/划转；密钥、账户模式、`profit_sweep`、熔断阈值未动。
+
+## 2026-12-12 00:13 r163 重启后观察期验证：反转门控已关，scalping 被下一层闸门挡（0 成交）
+
+- **① 重启与装载**：`stop.py`（0 在途、进程退出、8080 释放）→ WMI 启动 → 10s 就绪。`/api/health` 200（`trading_engine=healthy`、`watchdog_phase=running`、heartbeat 0s）。引擎装载 **commit=e5a328d**（r163）。
+- **② 反转门控关闭已生效（实测）**：scalping 日志 **`reversal confirmation` 拒绝彻底消失**（r162 时必有 `reversal confirmation insufficient (probability=0.00)`，r163 后 0 条）。`reversal_probability_threshold=0.0` 生效。
+- **③ scalping 能生成信号了**：`Scalping signal generated for SUI-USDT-SWAP short`、`XRP-USDT-SWAP long`——不再被反转确认拦，进入后续闸门。
+- **④ 但被下一层闸门挡（打地鼠式 fail-closed）**：
+  1. **SUI/BTC/ETH 等非焦点符号**：`capital_allocation/capital_focus_symbol_not_focused`（focus_symbol=XRP，非 XRP 信号被资本分配闸拒）。
+  2. **BTC/ETH min lot**：`Insufficient capital need 23.36~58.44, have 0.39`（min lot 结构性无解）。
+- **⑤ 实单**：重启后 orders 表 **0 行、0 成交、0 持仓、0 资金暴露**。系统健康（equity 21.1031、drawdown 0、无暂停无 L0）。
+- **⑥ 结论**：r163 目标（关反转门控）达成，但暴露了多闸门架构的本质——scalping 信号过了反转门，又撞上「焦点符号」和「min lot」两道。要真正开单还需：XRP 出现 scalping 反转信号（XRP 是焦点，可过 focus 闸门），且名义够 min lot。当前 0 成交、0 风险暴露。
+- 边界：本轮为实盘重启（用户确认）；0 成交/0 持仓/0 资金暴露；密钥、账户模式、`profit_sweep`、熔断阈值未动。
+
+## 2026-12-12 00:38 r164 重置学习状态（用户授权「14」：清优化历史 + 清拉黑名单）
+
+- **① 用户授权**：用户回复「14」= 选项 1（清空策略优化器学习历史）+ 选项 4（清理策略拉黑名单）。已提前告知「这些不影响 scalping 开单」。
+- **② 操作**：备份（`backups/learning_state_*.json` + `intelligent_agent_state_*.json`）→ `stop.py` 停引擎 → 一次性脚本删 `learning_state.strategy_optimizer_state` + 清 `intelligent_agent_state.json` 的 `blacklist={}` → WMI 重启（10s 就绪、health 200）。
+- **③ 结果（分项）**：
+  1. **优化器学习历史 ✅ 生效**：`learning_state` 表只剩 `analysis_epoch_baseline`，`strategy_optimizer_state`（100 条优化历史）已删；optimizer 下次 `_load_learning_state` 将从空态重建。
+  2. **拉黑名单 ❌ 无效（关键真相）**：blacklist 不是可手动清除的状态，而是**从交易 DB 亏损数据自动派生的 fail-safe**——引擎启动加载时 `State loaded: 0 blacklist`（清空生效），但紧接着 `P30: Initialized blacklist from DB` + `_apply_p0_hard_blacklist`（P0 止血硬黑名单）立即从 `trading.db` 重算并重新拉黑 5 条（ETH|ema_trend、UNI|grid、AVAX|grid、IOST、MINA）。
+- **④ 对 scalping 开单无影响**：5 条黑名单均不含 scalping 的 XRP/SUI；scalping 开单卡点仍是 `capital_focus_symbol_not_focused`（焦点 XRP vs 信号 SUI）+ `min lot`（BTC/ETH）。
+- 边界：本轮为实盘重启（用户授权重置的一部分）；0 成交/0 持仓/0 资金暴露；未改代码/配置/密钥/熔断阈值。
+
+## 2026-12-12 00:5x r165 改 focus_symbol XRP→SUI（用户选 B：放弃改 _priority_map）
+
+- **① 决策**：用户要求「解决 r161 strategy_priority 没作用到信号层」。调研后确认：`signal_processor._priority_map` 硬编码（scalping/grid/trend 均为 2）是 **P2 有意设计**（防高频 scalping 阻塞正期望 grid），非 bug；且 `strategy_priority` 门（第13位）语义是「高优先阻塞低优先」，提 scalping 优先级**不会放行 scalping**（它卡在第14位 capital_focus_symbol），只会让负期望 scalping 阻塞正期望 grid。经说明后用户选 **B：改 focus_symbol XRP→SUI**（scalping 频繁对 SUI 出反转信号，这才是让 scalping 过 capital_focus_symbol 闸门的正解）。
+- **② 改动**：`config.yaml` `focused_allocation.focus_symbol` XRP→**SUI**（仅此一处；`symbol_priority` 首位不动，因 focus_symbol 明确值时 `get_focused_symbol()` 直接返回、不经过 symbol_priority 排序）。
+- **③ 验证**：配置加载 `CONFIG OK`；定向测试 `test_small_account_growth_gate`（`focus_symbol in ("XRP","SUI")` 白名单允许 SUI）+ `test_focus_blacklist_fallback` + `test_r140` + `test_r84` 合计 **74P/5S**（5S 为激进模式 skipif）。
+- **④ 待办**：全量回归（后台）确认无新增红 → 提交 → 用户确认后重启 → 观察期验证 scalping 是否对 SUI 开出 20x 微单（过 capital_focus_symbol 闸门）。
+- 边界：本轮未重启、未改代码、未下单/划转；密钥、账户模式、`profit_sweep`、熔断阈值未动。
+
+## 2026-12-12 01:34 r165 重启后观察期验证：focus 单币 vs scalping 多币种扫描，结构性矛盾（0 成交）
+
+- **① 重启与装载**：`stop.py` → WMI 启动 → 10s 就绪、health 200。引擎装载 **commit=5441193**（r165）。
+- **② focus=SUI 生效，但 scalping 这次对 XRP 出信号**：`Scalping signal generated for XRP-USDT-SWAP long @ 0.7637, qty 10.26, TP 0.7779, SL 0.7617` → `Unified sizing OK notional=3.55`（过仓位器）→ `Focused allocation blocked: XRP symbol_not_focused` → `[FUNNEL] reject gate=capital_allocation reason=capital_focus_symbol_not_focused`。
+- **③ 决定性发现（打地鼠闭环）**：scalping 出信号的币种**随市场机会动态切换**（r162/r163 时对 SUI，r165 时对 XRP），而 `focus_symbol` 是**固定单币**。无论 focus 设 XRP 还是 SUI，scalping 总会在某个时刻对「非焦点币种」出信号被 `capital_focus_symbol_not_focused` 拒。这是 `single_position=true` + 单币 focus 与「scalping 多币种反转扫描」的**结构性矛盾**，改 focus 单币无法根治。
+- **④ 实单**：orders 表 0 行、0 成交、0 持仓、0 资金暴露。系统健康（equity 21.10、drawdown 0、无暂停无 L0）。
+- **⑤ 真正的解（未执行，待用户决策）**：要让 scalping 稳定开单，需打破「单币 focus」约束——A) `single_position: false` 允许多币种；B) 将 scalping 从 `capital_focus_symbol` 单币限制中豁免（scalping 本就是多币种反转策略）；C) `focus_symbol: auto` + 缩短 `focus_switch_unproductive_sec`（但 auto 仍可能锁单币）。三者都属更深架构改动，风险更高。
+- 边界：本轮为实盘重启（用户确认）；0 成交/0 持仓/0 资金暴露；密钥、账户模式、`profit_sweep`、熔断阈值未动。
+
+## 2026-12-12 01:4x r166 回滚：高杠杆 scalping 实验全线撤回（用户决策，回到 r150 21U 保守方案）
+
+- **① 用户决策**：历经 r161~r165 逐层拆解（杠杆钳 8x→解到 20x／min_notional 5→3／反转门控关闭／focus_symbol XRP→SUI），最终结论是「21U 本金 + 单币聚焦架构下，高杠杆 scalping 结构性跑不起来」，用户选择**回滚**。
+- **② 回滚方式**：`git branch backup-highleverage-scalping 5441193`（保留实验历史）→ `git reset --hard 5d0b97a`（工作树干净回到 r150 保守方案）。台账单独从 TEMP 备份恢复（保留完整审计链，不因 reset 断档）。
+- **③ 回滚后 config 核对（全部回到 r150 保守）**：`tier leverage_max=2`、`scalping.enabled=False`、`scalping_allocation=0.0`、`aps/trading min_notional_usd=5.0`、`max_total_leverage=2.0`、`focus_symbol=XRP`、`reversal_probability_threshold=0.5`。代码 `_entry.py` 回到 8x 钳、`_dependency_setup.py` 回到 5.0 硬下限。
+- **④ 核心教训（沉淀）**：这套系统是为「聚焦单一正期望策略」设计的（single_position + focus_symbol 单币 + regime_gate 反转确认 + min_notional 5U 安全下限 + tier 杠杆 2x），而高杠杆 scalping 是「多币种高频反转」的负期望策略（历史胜率 20%），两者根本性不兼容。逐层放宽每一道闸门都只是「打地鼠」——关一道、下一道继续拦，最终卡在「单币 focus vs 多币种扫描」这个架构层矛盾。**21U 本金下，正确策略仍是 grid（30 天 +21.5U、胜率 59% 正期望）。**
+- **⑤ 待办**：重启引擎让 r150 配置生效 → 观察期验证系统回到稳定（grid 可正常开单、scalping 禁用、无 L0/暂停复发）。
+- 边界：本轮为 git 回滚 + 台账恢复，未改代码/密钥/熔断阈值；实验历史完整保留在 `backup-highleverage-scalping` 分支可随时回查。

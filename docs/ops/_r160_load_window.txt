@@ -59,4 +59,44 @@ r160 sizing 单点口径（签字方案A）装载窗口
  - 回滚预案：git revert d20ea47（代码+两键）＋stop/start 即回前口径（恢复 fail-open 行为）。
  - 后续：24h 观察（用户已定「跑 24h 再看成本/毛利」）；首笔真实委托出现时按同一证据面补记
    名义与门名；若 spot_grid 仍被 HIGH_CHURN_RATE 拦，按层归因上报（不属本批授权范围）。
+7) 首单观察收官（09:43:07 窗满；约 09:46 补记，窗口事实以本节为准）
+ - sizing 面最终：至 09:43:59 pid=27824 共 98 条「Unified sizing OK」（83×5.56U＋15×5.57U，
+   权益微漂），98 条 fallback debug 与之一一成对；微单门（<5U）窗口内零拦截；
+   名义恒 5.56–5.57U 落目标带（=余额 30.91×0.18 地板命中）。
+ - 聚焦门语义修正（§5 的「全止步」仅指旁路外常态时段）：CapitalAdaptiveAllocator 出厂带
+   饥饿旁路 FocusStarvationBreaker（kernel/focus_starvation.py：idle 900s→bypass 300s）。
+   boot 后 #1 09:27:37.95–09:32:37.95、#2 09:43:22.40 起（[FOCUS-STARVE] 行在案）；
+   旁路窗口内 evaluate_open 全部 allowed=true（data/allocation_decisions.jsonl
+   09:30:06–09:32:14 连续放行记录），交由 regime/成本/agent 等下游门裁决。
+ - 三笔真实交易所委托（全部在旁路窗口内，名义 5.00–5.48U ∈ 目标带；实盘"首单"正证）：
+   ① 09:30:44 ARB-USDT-SWAP grid short limit sz 5.0 张（50 ARB）×0.1000 掩码挂价，
+      名义 5.00U、margin 1.25@4x，exchange id 4175857258767036417；09:35:24/28
+      cancel_remaining→exchange_state_cancelled（未成交了结）。
+   ② 09:32:21 XRP-USDT-SWAP grid long 7×0.7831，名义 5.48U、margin 1.10@5x，
+      exchange id 4175860506399846401；09:32:31 成交 @0.7827（poll=1）实仓开多 7
+      （保证金 1.10、fee 0.0027），SL 0.7588（algo 4175861241577451521）＋分批 TP
+      0.7874/40%（algo 4175861878272798727）、0.7933/50%（algo 4175862202073067521）
+      均挂出并 2s 验证在案。
+   ③ 09:32:22 SUI-USDT-SWAP scalping short 9×0.5800，名义 5.22U、margin 1.04，
+      exchange id 4175860560388927489；09:36:38 cancel_remaining（pending-entry 清理，
+      未成交）。
+ - 口径链：5.56U sizing → IntelligentAgent 中风险时段降 70%（56.9057→39.8340／
+   9.6461→6.7523／7.2093→5.0465）→ 执行器 5U 微单下限回抬数量（50 ARB／9 SUI／7 XRP）
+   → 终值 5.00/5.22/5.48U；门链正证：TradeCostAnalyzer PASSED（0.14/0.09/0.14%）、
+   P30 min profit ok（notional 5.54/5.56/5.64）、FingerprintMasker 掩码、成交回执与
+   仓位核对闭环。
+ - 归因修正：首笔真实委托并非 spot_grid×SUI（SUI spot 网格 09:13:01 重建后价格未触层级，
+   窗口内无 spot_grid 信号），而是旁路窗口内的 grid（ARB/XRP）与 scalping（SUI）；
+   §5 的「7 条 sized 全止步 capital_focus」为 09:16 时点口径，仍成立但仅覆盖常态时段。
+ - 窗口内 attempts 全量（09:12:40–09:43:59）：capital_focus symbol 51＋strategy 16、
+   REGIME_SWITCH 35（range_bound）、insufficient_volatility 9、signal_conflict 8、
+   agent_rejected 5、decision_validation:ev_cost_gate 3、strategy_priority_blocked 2、
+   order_placed 3、order_cancelled 4、order_filled 1；微单门 0。
+ - 四态与错误面复查（09:45）：is_paused=False equity 30.8866 effective_peak 30.9142
+   （dd≈0.09%）；pause_journal 138 行自 boot 零新增；L0 off／shadow off／KillSwitch
+   False 未动；开仓 1（XRP long 7 持 SL/TP）；pid=27824 error 49 行零 traceback
+   （manual_override_liveness 24 设计发布＋REST 慢段/超时 23＋#368 1＋#486 1）。
+ - 观察窗结论：sizing 单点修复验收达标——实盘单笔名义重新落 5–6U 带且真实委托恢复；
+   旁路 #2（09:43:22–09:48:22）内后续信号由执行器门（agent/cost）裁决，至 09:46 无
+   新交易所委托。24h 成本/毛利观察自 09:12 起计，出现异常按停手项上报。
 ====================================================================================

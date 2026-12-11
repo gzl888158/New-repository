@@ -1,8 +1,8 @@
 currencies:
   tier1_settings:
-    leverage_min: 2
-    leverage_max: 5
-    leverage_default: 3
+    leverage_min: 1
+    leverage_max: 2
+    leverage_default: 2
     position_limit: 0.25
     grid_spacing_min: 0.0114
     grid_spacing_max: 0.012
@@ -11,9 +11,9 @@ currencies:
   - BTC
   - ETH
   tier2_settings:
-    leverage_min: 3
-    leverage_max: 5
-    leverage_default: 5
+    leverage_min: 1
+    leverage_max: 2
+    leverage_default: 2
     position_limit: 0.25
     grid_spacing_min: 0.009
     grid_spacing_max: 0.018
@@ -22,9 +22,9 @@ currencies:
   - XRP
   - ARB
   tier3_settings:
-    leverage_min: 2
-    leverage_max: 5
-    leverage_default: 3
+    leverage_min: 1
+    leverage_max: 2
+    leverage_default: 2
     position_limit: 0.25
     grid_spacing_min: 0.009
     grid_spacing_max: 0.025
@@ -35,9 +35,9 @@ currencies:
   - ARB
   symbol_overrides:
     ARB:
-      leverage_min: 3
-      leverage_max: 5
-      leverage_default: 4
+      leverage_min: 1
+      leverage_max: 2
+      leverage_default: 2
       position_limit: 0.2
       grid_spacing_min: 0.009
       grid_spacing_max: 0.016
@@ -317,8 +317,9 @@ redis:
   password: ${REDIS_PASSWORD}
   port: 6379
 risk:
-  max_single_order_usd: 100
-  max_single_order_ratio: 0.8
+  # 21U 阶段（2026-12-11）：单笔上限按权益比例收紧，防止旧 100U 口径在纳米账户放大敞口
+  max_single_order_usd: 8
+  max_single_order_ratio: 0.4
   max_api_rps: 20
   max_spread_pct: 0.005
   max_latency_ms: 5000
@@ -351,7 +352,7 @@ risk:
   full_close_threshold: 0.2
   margin_call_threshold: 0.3
   margin_warning_threshold: 0.5
-  max_symbol_position_ratio: 0.7
+  max_symbol_position_ratio: 0.3  # 21U：单币种名义 ≈ 21×0.3×0.95 ≈ 6U，与增长方案单笔名义上限一致
   network_timeout_threshold: 300
   emergency_cooldown_seconds: 300
   position_loss_threshold: 0.1
@@ -479,16 +480,18 @@ strategies:
     locked_params:
     - stop_loss_pct
     max_grid_spacing: 0.08
-    min_grid_spacing: 0.003
+    # 21U：往返综合成本约 0.165%（taker 0.05%/边 + 价差/滑点/资金费），间距 <0.5% 数学上不可行
+    min_grid_spacing: 0.006
     volatility_adaptive_spacing: true
     long_only: false
     dynamic_grid_count: true
     multi_symbol_scheduling: true
     grid_rebuild_cooldown_seconds: 120
-    max_daily_loss_usdt: 1.0
+    max_daily_loss_usdt: 0.4  # 21U：≈1.9% 权益，与 daily_max_loss 0.02 同口径
     leverage: 1.0
   scalping:
-    enabled: auto
+    # 21U：0.2% 止损被 0.165% 往返成本吃光，20/30 天账本 2 笔 0 盈亏、费用主导 → 停用
+    enabled: false
     run_hours_start: 0
     run_hours_end: 24
     min_drop: 0.008
@@ -572,7 +575,8 @@ strategies:
     bb_std: 2.0
     atr_period: 14
   spot_grid:
-    enabled: true
+    # 21U：30 天账本 spot_grid SUI −0.0437 / ETH −0.0105，且现货 taker 0.10% 为最高费率 → 停用
+    enabled: false
     max_order_usdt: 8.0
     grid_count_min: 5
     grid_count_max: 10
@@ -750,7 +754,7 @@ strategies:
     sub_momentum_top_n: 3
     sub_momentum_bottom_n: 3
     use_fill_driven_position: true
-    max_position_usdt: 15
+    max_position_usdt: 3  # 21U：名义 = 保证金 × 有效杠杆 2 ≤ 6U
     pending_ttl_seconds: 15
   ema_trend:
     # 快频 trend（15m bar, 60s 循环），与 donchian 日线级趋势形成多周期组合。
@@ -765,10 +769,10 @@ strategies:
     # r122：3.5→2.8，TP 上限 4%→3%（MFE p90≈2.5%，原 4% 目标基本不可达）
     atr_tp_mult: 2.8
     min_signal_quality: 0.35
-    leverage: 5
-    max_concurrent_positions: 2
-    capital_allocation: 0.1
-    max_position_usdt: 15
+    leverage: 1
+    max_concurrent_positions: 1
+    capital_allocation: 0.25
+    max_position_usdt: 3  # 21U：名义 = 3 × 有效杠杆 2 ≤ 6U
     max_stop_loss_pct: 0.02
     take_profit_pct: 0.03
     loop_interval_seconds: 60
@@ -783,10 +787,10 @@ strategies:
     atr_tp_multiplier: 4.5
     atr_pct_threshold: 0.002
     min_signal_quality: 0.35
-    leverage: 5
+    leverage: 1
     max_concurrent_positions: 1
-    capital_allocation: 0.1
-    max_position_usdt: 15
+    capital_allocation: 0.25
+    max_position_usdt: 3  # 21U：名义 = 3 × 有效杠杆 2 ≤ 6U
     max_stop_loss_pct: 0.02
     take_profit_pct: 0.04
     loop_interval_seconds: 3600
@@ -1165,28 +1169,29 @@ freeze_policy:
   positive_return_min_profit_factor: 2.0
   positive_return_min_trade_count: 10
 focused_allocation:
-  # 聚焦保持开启；focus_strategy=spot_grid 为显式锁定（2026-11-25 87c814dfc 起）。
-  # auto 模式的 regime/实际信号驱动轮换能力仍保留在代码中（含
-  # CapitalAdaptiveAllocator._rotate_slippage_blocked_strategy 滑点轮换、
-  # regime 拒绝轮换与无信号轮换，兼容 range_bound 下 GRID+SCALP，P32）；
-  # 把本值改回 auto 即启用。r140 漂移修正：注释对齐现值，行为零改动。
+  # 21U 阶段（2026-12-11）：聚焦对象从 spot_grid/SUI 切到 grid/XRP——30 天账本里
+  # grid XRP +0.1253（13 笔、胜率 84.6%）是唯一稳定正期望组合，spot_grid SUI −0.0437。
+  # focus_strategy=auto：策略许可集受 tests/unit/test_focus_blacklist_fallback.py 的
+  # 封闭白名单 {auto, trend, spot_grid} 约束（r84 运营签字），故用 auto + strategy_priority
+  # 首位 grid 表达「grid 优先」语义，不硬锁 grid。auto 模式的 regime/实际信号驱动轮换能力
+  # 保留在代码中（含 CapitalAdaptiveAllocator._rotate_slippage_blocked_strategy 滑点轮换、
+  # regime 拒绝轮换与无信号轮换，兼容 range_bound 下 GRID+SCALP，P32）。
   enabled: true
   nano_equity_threshold: 500.0
-  focus_strategy: spot_grid
-  focus_symbol: SUI
+  focus_strategy: auto
+  focus_symbol: XRP
   strategy_priority:
-  - spot_grid
+  - grid
   - ema_trend
   - trend
-  - grid
   - scalping
   - arbitrage
   symbol_priority:
+  - XRP
   - SUI
   - ARB
   - ETH
   - BTC
-  - XRP
   single_position: true
   focus_cache_ttl_sec: 60
   # 让聚焦标的跟随「实际有可开信号」的候选，避免焦点死锁在无法产出信号的
@@ -1317,7 +1322,7 @@ adaptive_position_sizing:
   default_risk_fraction: 0.15
   min_risk_fraction: 0.18
   max_risk_fraction: 0.3
-  min_notional_usd: 5.0
+  min_notional_usd: 5.0  # r160 签字钉住：与 max_order_usdt 6.0 构成 5–6U 有效名义带
   max_order_usdt: 6.0
   signal_strength_neutral: 0.5
   volatility_max: 0.05
@@ -1327,9 +1332,9 @@ adaptive_position_sizing:
   use_volatility_factor: true
 risk_budget:
   enabled: true
-  daily_risk_budget_pct: 0.03
-  hourly_max_loss_pct: 0.01
-  max_per_trade_risk_pct: 0.02
+  daily_risk_budget_pct: 0.02
+  hourly_max_loss_pct: 0.007
+  max_per_trade_risk_pct: 0.01
   max_position_boost: 2.0
   strategy_budgets:
     scalping: 0.2
@@ -1456,45 +1461,45 @@ trading:
   arbitrage_allocation: 0.0
   compound_enabled: true
   compound_reinvest_ratio: 0.5
-  daily_max_loss: 0.03
+  daily_max_loss: 0.02  # 21U：≈0.42U/日
   daily_max_loss_hard: null
-  daily_max_trades: 100
-  daily_risk_limit: 0.03
+  daily_max_trades: 24  # 21U：禁止高频刷单，费用必须被间距覆盖
+  daily_risk_limit: 0.02
   funding_rate_check: true
   funding_rate_min_hold: 0.0008
-  grid_allocation: 0.2
-  hourly_max_loss: 0.01
-  weekly_max_loss: 0.08
+  grid_allocation: 0.7  # 与 trend 0.3 合计 1.0；grid 是唯一稳定正期望家族
+  hourly_max_loss: 0.007  # 21U：≈0.15U/时
+  weekly_max_loss: 0.05
   idle_cash_allocation: true
   maker_fee_rate: 0.0002
-  max_concurrent_positions: 12
-  max_consecutive_losses: 5
+  max_concurrent_positions: 2  # 21U：2 仓 × 6U 名义 ≈ 57% 权益
+  max_consecutive_losses: 3
   min_pnl_for_loss: 0.005
   loss_batch_window_sec: 5
-  max_daily_trades_per_symbol: 4
-  max_drawdown: 0.12
+  max_daily_trades_per_symbol: 3
+  max_drawdown: 0.10
   max_queue_size: 500
   max_slippage_pct: 0.003
   stop_loss_slippage_buffer: 0.004
-  max_total_leverage: 5.0
+  max_total_leverage: 2.0
   min_balance: 5.0
   min_hold_minutes: 10
   min_margin_per_trade: 0.3
-  min_notional_usd: 5.0
+  min_notional_usd: 5.0  # r160 微单门口径；21U 下与 6U 上限构成 5–6U 目标带，不再下调
   min_profit_cost_ratio: 2.5
-  min_utilization: 0.75
+  min_utilization: 0.5
   profit_reserve_ratio: 0.0
-  risk_per_trade: 0.02
-  risk_reserve_ratio: 0.05
-  scalping_allocation: 0.3
-  spot_grid_allocation: 0.2
+  risk_per_trade: 0.01  # 21U：单笔风险 ≈0.21U
+  risk_reserve_ratio: 0.15  # 与 trading_capital_ratio 0.85 合计 1.0，强制留 15% 现金
+  scalping_allocation: 0.0
+  spot_grid_allocation: 0.0
   spot_martingale_allocation: 0.0
   taker_fee_rate: 0.0005
   target_return: 1.5
-  target_utilization: 0.85
-  total_capital: 52.0
+  target_utilization: 0.6
+  total_capital: 21.0  # 对齐实测 totalEq=21.0299，避免按旧本金 52U 放大仓位
   high_value_equity_threshold: 1.0  # 解除 2000 门槛；0/空会回退 2000，故用 1.0（仅保留 dust 账户守卫）
-  trading_capital_ratio: 0.95
+  trading_capital_ratio: 0.85
   trailing_profit_lock: 0.04
   trend_allocation: 0.3
 capital_management:

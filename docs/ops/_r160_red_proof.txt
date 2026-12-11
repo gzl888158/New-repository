@@ -1,0 +1,46 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 4 items
+
+tests\unit\test_r160_unified_allocation_fallback.py F..F                 [100%]
+
+================================== FAILURES ===================================
+______________ test_focused_zero_allocation_falls_back_to_config ______________
+tests\unit\test_r160_unified_allocation_fallback.py:124: in test_focused_zero_allocation_falls_back_to_config
+    _qty, notional = _qty_and_notional(host)
+                     ^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r160_unified_allocation_fallback.py:112: in _qty_and_notional
+    assert qty is not None and qty > 0, "统一仓位器不应 fail-open（回 None）"
+E   AssertionError: 统一仓位器不应 fail-open（回 None）
+E   assert (None is not None)
+---------------------------- Captured stderr call -----------------------------
+2026-12-11 08:59:41.058 | INFO     | risk.dynamic_allocator:__init__:1864 - AdaptiveKelly initialized: max=35%, default_fraction=70%
+2026-12-11 08:59:41.058 | INFO     | core.adaptive_position_sizer:__init__:179 - AdaptivePositionSizer initialized: default_risk=15.0%, max_risk=30.0%, min_notional=5.00
+2026-12-11 08:59:41.058 | DEBUG    | orchestration.scheduler._risk_monitor:_compute_unified_position_size:238 - Unified sizing rejected for ETH-USDT-SWAP: below_min_notional: 0.0000 < 5.00 [inputs] strategy=scalping dir=long px=1449.52000000 bal=30.8500 alloc=0.0 alloc_layer=focused_allocation alloc_reason=focused_non_strategy boost=1.00 notional=0.0000 qty=0.00000000
+_____________________ test_config_yaml_risk_bounds_pinned _____________________
+tests\unit\test_r160_unified_allocation_fallback.py:164: in test_config_yaml_risk_bounds_pinned
+    assert aps["min_risk_fraction"] == pytest.approx(0.18)
+E   assert 0.15 == 0.18 ± 1.8e-07
+E     
+E     comparison failed
+E     Obtained: 0.15
+E     Expected: 0.18 ± 1.8e-07
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r160_unified_allocation_fallback.py::test_focused_zero_allocation_falls_back_to_config
+FAILED tests/unit/test_r160_unified_allocation_fallback.py::test_config_yaml_risk_bounds_pinned
+================== 2 failed, 2 passed, 2 warnings in 10.32s ===================

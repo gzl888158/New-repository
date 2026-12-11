@@ -1315,10 +1315,10 @@ adaptive_kelly:
 adaptive_position_sizing:
   force_order_chain: true
   default_risk_fraction: 0.15
-  min_risk_fraction: 0.15
+  min_risk_fraction: 0.18
   max_risk_fraction: 0.3
   min_notional_usd: 5.0
-  max_order_usdt: 10.0
+  max_order_usdt: 6.0
   signal_strength_neutral: 0.5
   volatility_max: 0.05
   atr_sl_multiplier: 2.0

@@ -197,6 +197,16 @@ class RiskMonitorMixin:
                 # 旧行为（组合分配器取值→聚焦模式覆写）由解析器逐值等价承接。
                 allocation_resolution = self.resolve_dynamic_allocation(strategy_name, symbol=symbol)
                 dynamic_allocation = allocation_resolution.allocation
+                # r160：聚焦层对非聚焦策略返回 0.0 → risk_fraction=kelly×乘数×0 恒零名义，
+                # 统一仓位器恒 fail-open 回策略内部 sizing（单笔 2.9~3.2U 全被 5U 微单门拦）。
+                # 此类情形回退配置口径 trading.{strategy}_allocation，由 min_risk_fraction
+                # 地板（0.18）与 max_order_usdt（6.0）收口到 5.55~6.00U；聚焦门控不在此处改动。
+                if allocation_resolution.layer == "focused_allocation" and float(dynamic_allocation or 0.0) <= 0.0:
+                    logger.debug(
+                        f"Unified sizing allocation fallback: {strategy_name} "
+                        f"focused alloc=0.0 -> config trading.{strategy_name}_allocation"
+                    )
+                    dynamic_allocation = None
 
                 # 资金利用率引擎仓位放大（boost_aggressive 时 > 1.0），
                 # 解决小账户占用不足问题——把 idle-cash boost 传导进统一仓位口径。

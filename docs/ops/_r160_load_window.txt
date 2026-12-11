@@ -1,0 +1,62 @@
+r160 sizing 单点口径（签字方案A）装载窗口
+====================================================================================
+窗口：2026-12-11 08:58–09:43+ 本地（首单观察窗 30 分钟，09:13:07 起首证）。
+装载树：commit f0c3693（回归证据入库后 HEAD；脏工作树 988 项，config_dirty=[]、dirty_py=[]）。
+背景（一句话）：聚焦层对 5 个非聚焦策略返回 alloc=0.0 → 统一仓位器恒零名义 fail-open →
+策略内部 sizing 单笔 2.9–3.2U 全被 5U 微单门拦（24h 零成交三主因之一）。
+现场留痕（只读；密钥类仅回显影子键模式值）：
+1) 诊断与方案（签字：方案 A「统一仓位器回退＋两键」）
+ - 单点性终判：仓位器唯一入口 core/adaptive_position_sizer.py；聚焦零分配经
+   _risk_monitor._compute_unified_position_size 的 allocation 解析传入，属单点代码缺陷
+   而非配置可调；需最小代码回退——allocation_resolution.layer=="focused_allocation"
+   且 allocation<=0.0 时回退 None，由 _resolve_allocation 取 config trading.{strategy}_allocation。
+ - 两键：adaptive_position_sizing.min_risk_fraction 0.15→0.18、max_order_usdt 10.0→6.0
+   （min_notional_usd 5.0／default_risk_fraction 0.15／max_risk_fraction 0.3 不动）。
+   口径推演：balance 30.91×0.18=5.56U 地板 → 无止损单 5.56U、有止损（stop≤2%）5.56–6.00U，
+   上限 6.0U 帽收口；聚焦门/EV/冲突门零改动。
+ - 红证 docs/ops/_r160_red_proof.txt（父树 2F/2P）→ 实施 → 绿证 _r160_green_proof.txt（4P）
+ - 分支：代码+配置 d20ea47；回归证据 f0c3693（8,812P/4F/3S/655.77s，4F=complexity_freeze/
+   r74/r77/r85 已知红；worktree 纯净度 0；r49 六项门禁因证据入库由 10F→4F 净改善）
+2) 动作链（rc 全 0）
+ - backup_state.py --label r160_sizing_unified → backup/r160_sizing_unified_20261211_085823
+   （trading.db/orders.db integrity=ok，json 67 个，VERIFY OK）
+ - stop.py 全栈停（避让另一 spotgrid 会话操作窗口后执行）
+ - start.py 约 10s；boot fingerprint 2026-12-11T09:12:15 commit=f0c3693
+   tree_digest=sha256:ca5f42eab4efcbe60febca7417c16996 dirty=988 dirty_py=[] config_dirty=[]
+ - psutil 实读 worker(27824) 环境变量 OKXQT_SHADOW_MIRROR=off（仅打印该键）
+3) 启动/暂停验证
+ - 09:12:51 trading gate OPENED；startup sync local=0 exchange=0 ok=True
+ - risk_status.json：is_paused=False current_equity=30.9119（pause_journal 自 boot 零新增）
+ - risk_gate_status：L4.trading_paused=False／L5.emergency_triggered=False；
+   KillSwitch enabled=False；L0 保持 off；六策略 running（spot_grid 网格 09:13:01 重建：
+   SUI 5 层 [0.5583, 0.5975] spacing 0.0170）
+4) 实盘正证——统一仓位器回退生效（本批核心，09:13:07–09:15:59 七条）
+   共同特征：debug「Unified sizing allocation fallback: {strategy} focused alloc=0.0 ->
+   config trading.{strategy}_allocation」紧邻 info「Unified sizing OK … notional=5.56」
+   - 09:13:07 ETH-USDT-SWAP ema_trend short qty 0.003809 notional 5.56 margin 1.85
+   - 09:14:18 BTC-USDT-SWAP ema_trend short qty 0.000118 notional 5.56 margin 1.85
+   - 09:14:22 ETH-USDT-SWAP ema_trend short qty 0.003806 notional 5.56 margin 1.85
+   - 09:15:36 ARB-USDT-SWAP grid short qty 56.932394 notional 5.56 margin 1.11
+   - 09:15:36 SUI-USDT-SWAP scalping short qty（23.453569→9.632969）notional 5.56 margin 1.85
+   - 09:15:47 BTC-USDT-SWAP ema_trend short qty 0.000118 notional 5.56 margin 1.85
+   - 09:15:59 ETH-USDT-SWAP ema_trend short qty 0.003808 notional 5.56 margin 1.85
+   对照（boot 前 pid 25756）：同策略同符号行全部「Unified sizing rejected …
+   below_min_notional: 0.0000 < 5.00 alloc=0.0 alloc_layer=focused_allocation」→ 修复前后
+   口径差即为回退生效实证；名义 5.56U ∈ [5.55, 6.00] 目标带，公式=30.91×0.18 地板命中。
+5) 首笔委托归因（至 09:16 窗口进行中）
+ - 上述 7 条 sized 信号全部止步 capital_focus（设计内，本批未动该门），与
+   signal_rejected/capital_allocation 7 条一一对应：ema_trend×5＋grid×1 为
+   capital_focus_symbol_not_focused（非聚焦符号），scalping SUI 1 条为
+   capital_focus_strategy_not_focused（符号合焦但策略非 spot_grid）；微单门零拦截。
+ - 真实委托前置条件：spot_grid（聚焦策略）× SUI（聚焦符号）信号出现且通过
+   decision_validation（其 24h 残留门为 HIGH_CHURN_RATE；NOTIONAL_TOO_SMALL 已由本批解决）。
+   截至 09:16 新 pid 名下尚无 spot_grid 入场信号（网格 09:13:01 刚重建，等价格触层级）。
+ - attempts 自 boot（09:12:40 起）：REGIME_SWITCH 5（range_bound，常态）+signal_rejected 5。
+6) 错误面与边界（boot 09:12:15 后）
+ - error_2026-12-11.log：4 行、零 traceback（#368 指纹提示 1／#486 1／TimeoutError 2 既有族）
+ - 边界：零代下单/撤单/划转；手动仓 never_touch 未触碰；L0/shadow/暂停组态全程未动；
+   聚焦门/EV/冲突门零改动；r118 WIP 不触碰不代提交
+ - 回滚预案：git revert d20ea47（代码+两键）＋stop/start 即回前口径（恢复 fail-open 行为）。
+ - 后续：24h 观察（用户已定「跑 24h 再看成本/毛利」）；首笔真实委托出现时按同一证据面补记
+   名义与门名；若 spot_grid 仍被 HIGH_CHURN_RATE 拦，按层归因上报（不属本批授权范围）。
+====================================================================================

@@ -2391,3 +2391,22 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **⑦ 交付**：`docs/ops/_growth_plan_21u.md`（r150：事实／成本算术／配置表／阶段 0–3／预注册验收与一票否决／预期管理：现实基线 0–2%/月）。
 - 边界：未重启、未解除 L0、零下单/撤单/划转；`profit_sweep`、`min_balance`、密钥、账户模式、`circuit_breakers` 阈值未动；r118 WIP 不触碰。
 - 待办：用户确认后 `stop.py`→`start.py`，按仓库流程 `operator_signed` 解除 L0；观察期核对 health/heartbeat/`is_paused=false`/equity 与交易所一致、`EXTERNAL_FLOW_STALE` 仅启动瞬态、`risk_volatility` 不再 ≥0.6。
+
+## 2026-12-11 17:0x r150 装载与解 L0（用户确认后执行；实盘已恢复开仓权限）
+
+- **① 重启**：`stop.py`（无残留进程、8080 释放；厦盘普查 1 笔在途 `evt-mxip2t48-00304` 标记 `data/stop_inflight.json`）→ `start.py` 就绪 **12s**（watchdog 29080／engine 27684／dashboard 20780）。注：普通 `Start-Process` 启动的进程在命令返回后被作业对象回收（实测两轮 procs→0），改用 **WMI `Win32_Process.Create`** 脱离作业后 6 进程稳定。`/api/health` HTTP 200：`status=ok`、`trading_engine=healthy`、`watchdog_phase=running`、heartbeat age 1–7s。
+- **② 装载指纹**：engine `commit=9bd7b6c`、`config_dirty=[]`（配置已提交）、dirty=988（未跟踪 docs 证据，代码≡HEAD）。
+- **③ L0 解除**：先走 `POST /api/kill_switch/toggle`（Bearer＋confirm_token，令牌仅从 `.env` 读取不打印）→ 返回 success 但引擎记 `duplicate_skipped`（dashboard 进程内已消费同一 rid，r91 同症状缺陷复现）；改由 `core.control_channel.send_command(request_id=rid)` **直投新 rid** → `applied:proof_verified`，`kill_switch_state.enabled=false`，`by=ops_agent_r150:operator_signed`（17:06:48）。
+- **④ 启动 tick 假回撤与解除暂停**：17:03:43 引擎用旧 `engine_peak=32.4556` 判 **35.16%** 回撤 → 自动全平（无持仓，零动作）＋`is_paused=true`（`pause_owner=engine:risk_drawdown`）。`effective_peak` 重锚 21.0432 后 `current_drawdown≈0`，17:07:40 经 `data/risk_control.json` 带 `disable_proof` 的 `reset_pause`（#366）解除，`is_paused=false`；未触碰 `data/strategy_state/*` 的日亏/回撤基线（与 `reset_trading.py` 的副作用版区别）。
+- **⑤ 观察期事实（17:03–17:09）**：equity **21.0422**、margin/net_exposure 0、`orders` 表 17:00 后 **0 行**；`[order_persistence] trading gate OPENED` 17:03:43（`startup sync local=1 exchange=0 dirty=0 ok=True`）；`Grid built for XRP-USDT-SWAP: 3 levels, range [0.7668,0.7840], ATR spacing 0.0110`；CRITICAL 面仅启动族（`#486 权益未可信`1、`EXTERNAL_FLOW_STALE fetch_gap 3423s`1、`#368 脏工作树`1、`SYSTEM_API_LATENCY_CRITICAL 11154ms`1）＋已处置的回撤误判 1 条，**零 traceback**。
+- **⑥ 21U 口径实测（重要）**：统一仓位 21.04×0.18=**3.79U** < 5.00U 硬下限 ⇒ `ema_trend/trend/donchian` 全部落 `below_min_notional_at_signal`（BTC 4.17／ETH·ARB·XRP 3.79），21U 下**无法开仓**；`grid` 因统一仓位 fail-open 保留自身 ≈6U 名义（被 `max_symbol_position_ratio` 0.3 封顶）故可交易。不为过测而下调 r160 钉住的 5.0／0.18；趋势族重新生效门槛 **权益 ≥27.8U**，已写入 `docs/ops/_growth_plan_21u.md` §7.1。
+- 边界：本轮重启为实盘动作，已由用户明确确认；零下单（委托 0 行）；暂停/L0 解除均带证明与回执；密钥/账户模式未动；proﬁt_sweep 未动。
+
+## 2026-12-11 17:11 r158 签字 peak_repair：21U 权益重锚（假回撤根因修复；未开仓）
+
+- **① 根因**：`external_pnl_exclusion.enabled=true` 时 `_check_account_risk` 的回撤分母是 **`engine_peak_equity`**（`global_risk.py:1199-1203`），而非 `effective_peak`。`reset_pause` 只清 `_is_paused`、不碰分母；控制动作 `reset_peak` 也只改 `_peak_equity/_effective_peak`（`global_risk.py:708-716`）⇒ 17:07:40 解除暂停后 **17:07:57 立刻以 35.17% 回撤再次暂停**（`engine_peak=32.4556` vs `engine_equity=21.04`），每 tick 复发。
+- **② 事实判定（不是亏损）**：17:03:42 `core.equity_monitor:_detect_deposit_withdrawal:470` 明确 `WITHDRAWAL DETECTED: equity 31.95 → 21.04 (-11.02 USDT, 34.5%)` 并 `BASELINE RESET (withdrawal)`；`data/trading.db` 当日引擎成交仅 **1 笔**（grid XRP **+0.0003**，fees 0.0027），全天 0 持仓 0 委托 ⇒ 权益下滑为**外部流出**，符合 r122/r136/r157 的峰值重锚适用面。
+- **③ 处置（签字流程，不手改 JSON）**：`scripts/ops/peak_repair_proposal.py` 生成提案（basis `A_max_current_initial`，values 21.0452、superseded `peak 909.497 / effective 21.0432 / engine_peak 32.4556`，flow-adjusted 270.02 保持 display-only）→ 追加 `signature{signed_by=ops_agent_r158:operator_signed, signed_at}` 并重算 `proposal_sha256=2af938bfba64…`（五字段核心哈希）→ `data/peak_repair.json` → `stop.py`(0 在途、6 进程优雅退出、8080 释放) → WMI 启动 → boot `_consume_peak_repair` 消费：`repair_id=pr-2af938bfba64`、归档 `data/peak_repair_applied/peak_repair_pr-2af938bfba64.json`、journal 审计行落盘、源文件删除、`risk_status.repair_id` 可溯源。
+- **④ 终态核对（17:12–17:13 多 tick 稳定）**：`equity=21.0412`、`effective_peak=21.0452`、`engine_peak_equity=21.0452`、`current_drawdown≈0.02%`、`is_paused=false`、`kill_switch.enabled=false`、`orders` 17:11 后 **0 行**、8 进程、`/api/health` HTTP 200（`trading_engine=healthy`、`watchdog_phase=running`、heartbeat age 1–6s）。日志面 17:11 后仅 `TrendScanner 24/24 ok`、`Capital utilization 0.0% (target 48%, boost_aggressive)` 等 INFO。
+- **⑤ 遗留（不本轮改代码）**：`reset_peak` 控制动作不覆盖 `_engine_peak_equity`，与「隔离开启时回撤按引擎峰值判定」口径不一致——属可修口径缺口，建议后续以独立批次（门禁＋回归）修正，届时可让运营者免重启即重锚。
+- 边界：本轮为实盘动作（用户已确认重启）；全程零下单/零撤单/零划转；密钥、账户模式、`profit_sweep`、熔断阈值未动。

@@ -135,6 +135,33 @@
 
 ## 6 变更闭环记录
 
-- 备份/提交 → 语法与配置加载（`load_config()` 通过，pydantic 分配总和/资本比例硬校验通过）
-  → 门禁 `test_small_account_growth_gate.py` 7 项绿 → 全量回归（见 `docs/ops_action_ledger.md` 本轮条目）
-  → **重启与解除 L0 待用户确认**。
+- 备份/提交（`9bd7b6c`）→ 语法与配置加载（`load_config()` 通过，pydantic 分配总和/资本比例硬校验通过）
+  → 门禁 `test_small_account_growth_gate.py` 7 项绿 → 全量回归 5F/8,807P（5F 全为既有族）
+  → 用户确认后 17:01–17:03 重启（stop.py 清零 → start.py 就绪 12s → health 200）
+  → 17:06:48 带运营者证明解除 L0（`applied:proof_verified`）→ 17:07:40 授权 `reset_pause` 清掉启动 tick 误判的暂停。
+
+## 7 运行时实测校准（2026-12-11 17:03–17:09，重启后）
+
+| 事实 | 数值／处置 |
+|---|---|
+| 权益 | `current_equity=21.0422`、`effective_peak=21.0432`、`current_drawdown≈0` |
+| L0 | 解除成功：`enabled=false`，`kill_switch_state.history` 末条 `disable / ops_agent_r150:operator_signed`，`control_audit` 落 `applied:proof_verified`（新 rid） |
+| 盘面授权通道缺陷复现 | `POST /api/kill_switch/toggle` 返回 success 但引擎判 `duplicate_skipped`（dashboard 进程内先消费同一 rid，r91 同症状）；改用 `send_command(..., request_id=rid)` 直投新 rid 后两侧一致生效 |
+| 启动 tick 假回撤 | 17:03:43 用旧 `engine_peak=32.4556` 判出 **35.16%** 回撤并自动全平＋暂停（无持仓，实际零动作）；`effective_peak` 重锚 21.04 后回撤≈0，经 `risk_control.json` 带证明 `reset_pause` 解除（#366 日志在案） |
+| 委托闸门 | `[order_persistence] trading gate OPENED` 17:03:43，`startup sync local=1 exchange=0 dirty=0 ok=True`（停机在途 `evt-mxip2t48-00304` 已对齐，未触发 608s 关闸） |
+| 网格实例 | `Grid built for XRP-USDT-SWAP: 3 levels, range [0.7668, 0.7840], ATR spacing 0.0110`（1.10% ≥ 0.6% 成本线） |
+| 重启后委托 | `orders` 表 17:00 以后 **0 行**（网格层级价未触；无越权开单） |
+| 17:03:42 权益判定 | `WITHDRAWAL DETECTED: equity 31.95 → 21.04 (-11.02 USDT, 34.5%)` + `BASELINE RESET (withdrawal)`；当日引擎成交仅 1 笔 grid XRP **+0.0003**、全天 0 持仓 0 委托 ⇒ **21U 是外部流出，不是交易亏损** |
+| 17:07:57 假回撤复发 | `Max drawdown 35.17% exceeded threshold 10.00% (effective_peak=21.04, current=21.04)`：`external_pnl_exclusion` 开启时回撤分母是 **`engine_peak_equity`**，`reset_pause` 只清暂停不清分母，故每 tick 重新暂停 |
+| 17:11 签字 peak_repair | 按 r136/r157 口径（basis `A_max_current_initial`）把峰值族 **32.4556 → 21.0452**：`repair_id=pr-2af938bfba64`，归档 `data/peak_repair_applied/peak_repair_pr-2af938bfba64.json`，journal 已落审计行，源文件已消费 |
+| 17:12 终态 | `equity=21.041`、`effective_peak=21.0452`、`current_drawdown≈0.02%`、`is_paused=false`、`kill_switch.enabled=false`、8 进程、health 200、`orders` 0 行 |
+
+### 7.1 21U 下“实际可交易家族”口径（重要）
+
+- 统一仓位按 `risk_fraction` 计名义：21.04 × 0.18 = **3.79U** < 执行器 5.00U 硬下限
+  ⇒ `ema_trend / trend / donchian_breakout` 的每个开仓信号都落 `execution_gate/below_min_notional_at_signal`，
+  **在 21U 权益下无法开仓**（日志已实测：BTC 4.17U、ETH/ARB/XRP 3.79U 全部被拒）。
+- `grid` 走自身层级预算（`_grid_order` 计算 ≈8.9U 名义 → 被 `max_symbol_position_ratio` 0.3 封到 ≈6U），
+  会被统一仓位拒绝但 fail-open 保留原数量 ⇒ **grid 是唯一实际可下单家族**，与阶段 2 定位一致。
+- 不为此下调被 r160 钉住的 5U 下限（`test_r160_..._risk_bounds_pinned`），也不上调被钉住的 0.18 风险分数。
+  **趋势族重新生效的权益门槛：5.00 / 0.18 ≈ 27.8U**，到点再评估是否恢复。

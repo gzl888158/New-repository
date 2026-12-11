@@ -2529,3 +2529,11 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **④ 核心教训（沉淀）**：这套系统是为「聚焦单一正期望策略」设计的（single_position + focus_symbol 单币 + regime_gate 反转确认 + min_notional 5U 安全下限 + tier 杠杆 2x），而高杠杆 scalping 是「多币种高频反转」的负期望策略（历史胜率 20%），两者根本性不兼容。逐层放宽每一道闸门都只是「打地鼠」——关一道、下一道继续拦，最终卡在「单币 focus vs 多币种扫描」这个架构层矛盾。**21U 本金下，正确策略仍是 grid（30 天 +21.5U、胜率 59% 正期望）。**
 - **⑤ 待办**：重启引擎让 r150 配置生效 → 观察期验证系统回到稳定（grid 可正常开单、scalping 禁用、无 L0/暂停复发）。
 - 边界：本轮为 git 回滚 + 台账恢复，未改代码/密钥/熔断阈值；实验历史完整保留在 `backup-highleverage-scalping` 分支可随时回查。
+
+## 2026-12-12 01:53 r167 签字 peak_repair：充值后 effective_peak 重锚（用户确认执行）
+
+- **① 根因**：01:48:52 用户充值 `DEPOSIT DETECTED: equity 21.08 → 51.16 (+30.07 USDT, +142.6%)`，EquityMonitor 触发 `BASELINE RESET(deposit)` 把 `engine_peak` 重锚到 51.16；但 `external_pnl_exclusion` 层的 `effective_peak` 仍停在 19.09 未随流入上移，导致 drawdown 显示 −152%「假盈利」，且若权益回落将误判巨大回撤（r158 流出场景的镜像）。
+- **② 处置（签字流程，不手改 JSON）**：内联脚本读 `risk_status.json` 生成提案（basis `A_max_current_initial`，values 三峰统一 47.1136，superseded `peak 909.497 / effective 19.0876 / engine_peak 51.1666`，note 记录 DEPOSIT 因果）→ 追加 `signature{signed_by=ops_agent_r167:operator_signed, signed_at}` → `data/peak_repair.json` → 重启 boot `_consume_peak_repair` 消费。
+- **③ 消费结果（01:53:42）**：`peak_repair APPLIED id=pr-1326aee28d3a`、`r136 PEAK REPAIR APPLIED peak=47.1136 effective=47.1136 engine_peak=47.1136`；归档 `data/peak_repair_applied/peak_repair_pr-1326aee28d3a.json`、journal 审计行落盘、源文件已删除、`risk_status.repair_id=pr-1326aee28d3a` 可溯源。
+- **④ 终态**：`equity=47.91`、`effective_peak=47.91`（重锚后自然上移）、`drawdown=0.0`、`is_paused=false`、`kill_switch=false`。`engine_peak` 仍被 EquityMonitor deposit 逻辑保持在 51.13（含充值口径，比 current 高，不造成假回撤）——此为「充值后 engine_peak 持续上修」的既有行为，与 effective_peak 口径分离，display-only 差异。
+- 边界：本轮为签字 peak_repair（用户确认）+ 重启；0 下单/0 成交/0 资金暴露；未改代码/密钥/熔断阈值。

@@ -2537,3 +2537,19 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **③ 消费结果（01:53:42）**：`peak_repair APPLIED id=pr-1326aee28d3a`、`r136 PEAK REPAIR APPLIED peak=47.1136 effective=47.1136 engine_peak=47.1136`；归档 `data/peak_repair_applied/peak_repair_pr-1326aee28d3a.json`、journal 审计行落盘、源文件已删除、`risk_status.repair_id=pr-1326aee28d3a` 可溯源。
 - **④ 终态**：`equity=47.91`、`effective_peak=47.91`（重锚后自然上移）、`drawdown=0.0`、`is_paused=false`、`kill_switch=false`。`engine_peak` 仍被 EquityMonitor deposit 逻辑保持在 51.13（含充值口径，比 current 高，不造成假回撤）——此为「充值后 engine_peak 持续上修」的既有行为，与 effective_peak 口径分离，display-only 差异。
 - 边界：本轮为签字 peak_repair（用户确认）+ 重启；0 下单/0 成交/0 资金暴露；未改代码/密钥/熔断阈值。
+
+## 2026-12-12 14:40–15:05 r168 量化短板深度分析（只读，待用户决策）
+
+- **性质与边界**：应用户指令“深度分析量化短板，做强化计划”；纯只读取证，零配置变更、零重启、零下单/撤单/划转；未触碰暂停/L0/shadow/手动仓；未跑全量测试。产出 `docs/ops/_r168_quant_weakness_review.md`。
+- **一句话结论**：主要短板是「账户混用（手动仓同账户）→ 风控/账本口径污染」「五套账本不可对账」「执行链路慢 I/O」三层叠加，而非信号数量。30d 净盈亏 ≈ +0.023U（111 笔、费用 2.62U、胜率 52.3%、盈亏比 0.92）；唯一保留的正期望家族是 grid（30d +1.94U/33 笔，费/毛利约 9%）。
+- **关键取证**：
+  - 运行态：`is_paused=true`（EXTREME rapid_drawdown，02:42:17 起 manual reset required）；`risk_gate_status.trading_paused=false`（L4 只导出 daily_pnl −1.25、consecutive_losses 4），暂停双源不一致。
+  - 账户混用：02:38 手动仓保证金 ≈24.5U（≈权益 49%）；今日 CB 触发 165 次、EXTREME 11 次；`drawdown reduce FAILED: no positions to reduce` 1,435 次；手动仓跳过回执 290 条；08:44–13:34 四笔 `risk_l3` 对 AT/XPL/SOL/ETH 成交，XPL 平仓先于白名单登记 1s、AT 保护恢复先于成交 10s ⇒ “不碰手动仓”非硬保证。
+  - 账本：`trades` 30d +0.023U；`strategy_performance` +21.518U/266 笔 = trades 全表（10-14 起约 60 天）累计，非 30 天，也非当前 6U 帽口径（grid 全表 189 笔 +21.57、胜率 59.3% 即 r166 引用源）；`trade_records` −36.84、`trades_archive` −24.76、`equity_curve.realized` +19.58；`pnl_reconciliation` 14:04 缺口 **50.18U**、gap_alert=1。
+  - 收益结构：全策略费/毛利 36.7%，均赢 0.1228 < 均亏 0.134；ema_trend −0.001（SL 12 笔 −3.136 对 TP/锁盈 +3.184）；spot_grid −0.385；sync −1.831（费用 1.757）；grid 30d 分币：SUI +1.456/7、XRP +0.920/13、ETH +0.354/2、ARB **−0.791**/11。
+  - 路由：12-12 `signal_rejected` 1,122 条（Global breaker 680、capital_focus 138、risk_gate 120、min_notional 78、regime 30…）；趋势族在 <27.8U 无法过 5U 地板仍启用；focus=XRP/single_position 与 grid 多币持仓（SUI、ARB/ETH/BTC 挂单史）矛盾；策略优先级硬编码。
+  - 执行：`fetch_open_orders` 6,500 次/日，p50 1.84s、p95 7.36s、max 23.4s、>1s 占 75.7%；TimeoutError 274；reconciliation 取仓/取单失败 39/25 次。
+  - 工程：error 日志 3,642 ERROR/499 CRITICAL/0 Traceback、36.9MB/日；`risk_events` 中文乱码；白名单 30 条约 2/3 为 11 月陈旧；`trade_records` 9 组重复/13 行。
+- **强化计划（未执行）**：R1（P0，0–2 天）子账户隔离（推荐 A）／OKX bills 单一真源日对账（缺口 ≤0.1U×3 日）／暂停单源／手动仓“未 opt-in 不下单”铁律＋提交出口复核；R2（P1，3–7 天）只留 grid XRP/SUI、ARB/ETH/BTC 先停、趋势族关至 ≥27.8U、间距 0.6%→0.8%（或 maker-only）、费/毛利 ≤30%、日笔 ≤8；影子 v3 门槛（≥50 fills、cost ≤30%、SL-never ≤40%、margin 拒 <5%、净 >0、DD ≤10%）；R3（P1，1–2 周）orders WS＋REST 批量（p95 <2s、超时 <10/日）、修 `drawdown_reduce` 空转与告警去重、日志轮转、账本去重/编码/口径测试；R4（P2，2–4 周）≥27.8U 再评估趋势族，6U→9U 需最近 20 笔全部门槛达标。
+- **待用户决策**：D1 隔离方式（A 子账户推荐／B 同账户代码剔除手动仓／C 只修账本）；D2 当前暂停保持或签字 reset（建议至少先完成暂停单源+手动仓铁律）；D3 grid 裁剪与 0.8% 间距；D4 L3 是否保留对手动仓处置权（建议默认硬不触碰）。
+- **状态**：引擎维持 EXTREME 暂停（02:42 起约 12h，`pr-1326aee28d3a` 后未 reset）；本轮零变更，恢复交易与任何 R1–R4 实施均须用户另行发令。

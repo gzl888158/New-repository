@@ -47,8 +47,10 @@
 |---|---|---|---|
 | `trading.total_capital` | 21.0 | **50.0** | 仓位/收益基准；到账 36.5 期间属过渡态 |
 | `risk.max_single_order_usd` | 8 | **9** | 上限天花板 |
+| `risk.max_single_order_absolute_usd` | 缺省 0（关闭） | **6.0** | 开仓端到端绝对帽（min 语义、平仓豁免）；`ratio 0.4→0.12` 仅到 8U，不达 6U |
 | `risk.max_symbol_position_ratio` | 0.3 | **0.19** | 50×0.19×0.95≈9U |
-| `adaptive_position_sizing.max_order_usdt` | 6.0 | **6.0（首发不动）** | R4：6→9 需新账户 20 笔达标后再发令 |
+| `adaptive_position_sizing.max_order_usdt` | 6.0 | **6.0（首发不动）** | R4：6→9 需新账户 20 笔达标后再发令；仅约束统一仓位器，**不约束 grid 自身路径** |
+| `strategies.grid.max_order_notional_usdt` | 6.0（r171 缺省=adaptive 6.0） | **6.0 显式落盘** | grid 原单笔上限=`权益×0.3×0.95`，50U 时≈14.34U；绝对帽跨权益恒定，防止充值后无声放大 |
 | `strategies.trend.max_position_usdt` | 3 | **4.5** | 保证金×2x=9U 天花板；受 adaptive 6U 约束 |
 | `strategies.ema_trend.max_position_usdt` | 3 | **4.5** | 同上 |
 | `strategies.donchian_breakout.max_position_usdt` | 3 | **4.5** | 同上 |
@@ -58,6 +60,7 @@
 | `trading.max_total_leverage` / `max_concurrent_positions` | 2.0 / 2 | 不变 | 2 仓×6U=12U≈33%×36.5U |
 
 - **R4 证据（供装载发令时对照）**：最近 20 笔净 −1.59U、费用 1.82U、胜率 10/20，未达 6→9U 门槛；故首发维持 adaptive 6U 帽，仅把天花板调到 9U。
+- **口径澄清（r171）**：50U 下 `risk.max_single_order_usd 8→9` 并非实际约束——risk_gate 单笔 cap=`max(max_single_order_usd, 权益×max_single_order_ratio 0.4)`≈20U；`max_symbol_position_ratio` 在 risk_gate 是**保证金**口径，而 grid 用它做**名义**比例帽。真正把 grid 单笔守在 5–6U 的是 r171 新增的 `strategies.grid.max_order_notional_usdt`（缺省取 adaptive 6U）。**没有它，50U 权益下 grid 会按 0.3×50×0.95≈14.34U 下单**（16:03–16:32 日志实测）。
 - 到账 36.5U 与 50U 基准的过渡差：单笔 6U 占权益 16.4%（50U 时 12%），日亏 2% 按实时权益计算；补划至 ~50U 后回到设计口径。
 - 后续补划（手动单了结后 ~13.5U）：到账会触发 baseline reset；按 r167 教训，effective_peak 未必随流入上移，需走签字 peak_repair 重锚，避免回撤口径失效。
 

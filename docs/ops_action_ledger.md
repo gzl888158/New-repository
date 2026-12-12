@@ -2580,5 +2580,56 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **50U 表要点**：total_capital 21→50、risk.max_single_order_usd 8→9、max_symbol_position_ratio 0.3→0.19、三个策略 max_position_usdt 3→4.5、grid.max_daily_loss_usdt 0.4→1.0；**adaptive.max_order_usdt 首发维持 6.0**——最近 20 笔净 −1.59U，未达 R4 的 6→9U 门槛，达标后再发令放大。
 - **下一步**：用户完成网页创建/模式设置/子账户 Key（只读+交易）/划转 36.5U 后告知；代理先用主账户密钥只读核验到账与模式，再由用户编辑 `.env` 切换到子账户密钥；装载窗口与是否恢复交易均等用户发令。
 
+## 2026-12-12 16:12–16:40 r171 资金分配与利用率强化：只读诊断 + grid 单笔绝对帽（代码，未装载）
+
+- **授权与边界**：用户「资金分配及利用率强化」。本轮只读诊断 + 一项代码安全帽；未改 config/.env、未重启/装载、未下单/撤单/划转；未触碰暂停/L0/shadow/手动仓；引擎 pid 22788 维持 EXTREME 暂停。
+- **核心发现（50U 下 grid 单笔无声放大）**：grid 单笔上限=`权益×max_symbol_position_ratio 0.3×0.95`（名义）。21U 时 6.01U（r160 签字带），**50.3U 时日志实测 14.34U**（16:03–16:32 `capped qty 27.42->16.55 (nominal 21.38>14.34)`；ARB 17.10>14.34、SUI 21.35>14.34）。adaptive 6U 只约束统一仓位器，**不约束 grid 自身路径**；若未重标定就 reset 暂停，首笔网格即 2.4 倍敞口。
+- **利用率现状（引擎口径=保证金/权益）**：13:29 `utilization=2.8%, target=36%, boost=3.60`；14:26 `2.9%, target=33%, boost=2.10`。但账户 used=13.75（手动挂单 12.00+残仓 1.45）vs 策略账本 2.03 → delta −11.72，每 ~30s 报 `skipping offensive optimization`，优化器全天关闭。**目标 33–36% 按保证金口径需 ~33–36U 名义（≈5.5–6 仓×6U），与 2 仓上限差 3 倍，属结构性不可达，不是策略不愿开仓。**
+- **分配错配**：归一化基础分配 grid 0.4118、trend 0.1765、ema 0.1471、donchian 0.1471、`funding_rate_enhancer`/`volatility_breakout_filter` 各 0.0588（非交易组件合计占 11.8%）；grid 扫描仍含 30d 亏损的 ARB（−0.791/11）、ETH/BTC；trend 族 30d≈0/负。30d 仅 grid 正期望（+1.938，费/毛利≈9%）。
+- **① 代码（r171）**：`strategies/grid_strategy/_grid_order.py` 新增 `resolve_grid_order_notional_cap`（优先级：`strategies.grid.max_order_notional_usdt` > `adaptive_position_sizing.max_order_usdt` > 0 旧行为）与 `cap_quantity_to_notional`（向下取整到最小手数、绝不越帽，不足一手/最小名义则 fail-closed 跳过）；接入比例帽之后、趋势模式之前。
+- **② 测试**：新增 `tests/unit/test_r171_grid_order_notional_cap.py` **16 passed**；既有 grid 6 文件 **150 passed**（合计 166 passed / 0 failed，7.6s）。
+- **③ 产出**：`docs/ops/_r171_capital_allocation_utilization_plan.md`（五错配、S0–S3 分阶段、S1 配置表、双口径验收、5 个决策点）；同步修订 `_r169_r11_subaccount_runbook.md` 的 50U 表：新增 grid 绝对帽行，并澄清 `max_single_order_usd 8→9` 在 50U 下实际 cap=max(9,20)=20U、不构成 5–6U 约束。
+- **④ 待决策（D3 等）**：是否停 trend 族、grid 只扫 XRP/SUI、grid_allocation=1.0；S1 先 2 仓还是 3 仓（36% 名义/50U）；利用率目标是否改为“名义为主、保证金为辅、按帽钳制”；是否把 `risk.max_single_order_ratio 0.4→0.12` 作第二道 6U 锁；S2 选 2×9U 或 3×6U（R4 达标后）。
+- **⑤ 生效时点**：代码帽下次装载生效；当前暂停态无新增敞口。未提交（待用户发令入档）。R1-1 仍阻塞在用户网页步骤，装载窗口未开。
+
+## 2026-12-12 16:33–16:55 r171 现场变更：引擎/看门狗/看板已停止，启动器卡在输入提示（只读核实）
+
+- **现象**：16:33:26–16:33:53 Dashboard、watchdog、引擎（pid 22788）先后停止写日志；进程表已无 main.py/22788。`启动交易系统.bat`（cmd 29920，非代理拉起）于 16:33:49 启动两个 start.py（12660 venv 启动器 → 32508 base Python）；至 16:53 累计 CPU≈0.2s、无监听端口、未起 watchdog/main.py，特征与卡在 `input()` 一致（很可能是旧引擎未退完时命中“系统已在运行中”菜单），未到 [4/5]。
+- **只读交易所核对（16:53）**：USDT eq=53.73 / avail=39.98 / frozen=13.75；持仓仅 SUI 空 −5（upl −0.004）；挂单仅手动 SUI 卖 1022 @0.5871（clOrdId 空）；条件单 TP 2 @0.569、SL 7 @0.6005 均 live，残仓仍有止损保护。
+- **权益变动来源**：16:41–16:43 手动 EDEN-USDT-SWAP 两笔平仓 pnl +3.50U（2.025/1.472，费 0.037），非系统交易。系统对账/利用率分母仍为主账户，与 r171 M5 一致；R1-1 隔离是前置。
+- **边界**：未重启、未停止/操作该启动器，未改配置/.env，未下单/撤单/划转；旧 `risk_status.json`（16:33:39）为死进程快照。恢复/装载均等用户发令；正式装载须先处理卡住的启动器并按 r169 手册归档。
+
+## 2026-12-12 17:17 r171 决策落档（用户「按序执行」）+ risk_gate 绝对单笔帽（代码，未装载）
+
+- **执行口径**：五条决策按推荐顺序落档；①③属装载窗口配置项（R1-1 未完成，未改盘），②维持 2 仓，④以代码实现替代无效的 `0.4→0.12`，⑤R4 后定。
+- **④ 代码**：`core/risk_gate.py` 新增 `risk.max_single_order_absolute_usd`（0/缺省=关闭、开仓 `cap=min(cap, absolute_cap)`、平仓豁免）；`max_single_order_usd 8` 与 `ratio 0.4` 未动。根因：现公式 `max(8, 权益×0.4)` 在 53.7U≈21.5U，`0.12` 仅得 max(8,6.45)=8U，且单笔帽对平仓也生效。新增 `tests/unit/test_r171_risk_gate_absolute_cap.py` **7 passed**；风险链路既有回归 9 文件 **102 passed**（6.51s）。配置未写，默认不生效；S1 建议显式 6.0。
+- **现场复核（17:08 前后，只读）**：子账户列表仍 0、`qtengine21` 不存在（59510）、`.env` 默认 key 的 uid 仍为主账户 `120878257833914368`；引擎仍停机，启动器 12660/32508 仍在等待输入。S1 装载先决未满足，未重启/装载、未下单/撤单/划转。
+- **产出**：`_r171_capital_allocation_utilization_plan.md` 增补 S1 绝对帽行与“决策落档”第九节；`_r169_r11_subaccount_runbook.md` 的 50U 表增补绝对帽行。
+- **待办**：用户完成 R1-1 网页步骤后发令装载；恢复停机系统需单独发令（重启即加载 r171 grid 帽与本次 risk_gate 代码，默认关闭）。
+
+## 2026-12-12 17:2x R1-1 复核：用户称网页步骤完成，但主账户 API 仍看不到子账户（只读）
+
+- **用户输入**：「完成 R1-1 网页步骤」。
+- **只读核验（`.env` 默认 Key，主账户）**：
+  - `GET /api/v5/users/subaccount/list?limit=100` → code=0，**0 条**；`GET /api/v5/asset/subaccount/balances?subAcct=qtengine21` → **59510 Sub-account doesn't exist**。
+  - 默认 Key `account/config`：uid=`120878257833914368`（主账户）、acctLv=2、net_mode、`read_only,trade`。
+  - 7 组 `.env` Key（默认/_1/_2/_3/_6/_7/_8）全部仍属该主账户 uid——**`.env` 未切换**（网页步骤本不包含此项，符合预期，但子账户 Key 尚未入 `.env`）。
+  - 主账户 USDT eq=55.29、avail=41.53、frozen=13.76；较 17:08 增加，来源为手动交易；**未见 36.5U 划出痕迹**（若用户先入金再划转可掩盖流出，但子账户不可见仍是硬结论）。
+  - 引擎仍停机：仅 start.py 12660/32508 等待输入，`risk_status.json`/交易日志仍停在 16:33。
+- **结论**：当前 `.env` 所属主账户下没有 `qtengine21`；无法进入 `.env` 切换/装载。代理未改 `.env`/config、未重启/装载、未下单/撤单/划转。
+- **待用户确认**：① 网页登录的 OKX 账号 UID 是否为主账户 `…914368`（可能是另一个主账户/站点）；② 资产→子账户页是否确实显示 `qtengine21` 及其交易账户 36.5U；③ 若显示，提供准确子账户名，代理用主账户 Key 复核；若登录账号不同，需要按新主账户重做密钥/划转与手册。
+- **17:36–17:39 复查（用户称 UID 已确认）**：`users/subaccount/list` 仍 **0 条**；`users/subaccount/apikey`、`asset/subaccount/bills` 对 `qtengine21` 均返回 **59510**；主账户 USDT eq=55.29 / avail=41.53 / frozen=13.76 未变，交易账单与资金账单均**无 36.5U 划出**（资金账单最新为 08:46 OKSOL 入账，01:48 为旧划转）。`account/config` 的 `uid`=`mainUid`=`…914368`、`type=0`、`kycLv=3`，确认该 Key 就是主账户 Key；OS 环境无 `OKX_*` 覆盖。**结论：该主账户 API 视角下确无 `qtengine21`，须用子账户自己的 Key 或截图核对。**
+
+## 2026-12-12 17:5x r172 四层口径矛盾解（代码，未装载）+ r171 M3 更正
+
+- **授权与边界**：用户判据「利用率只有 2.8% 而目标 33–36% 的原因不是策略不想用钱，而是四层口径互相矛盾：解决」。本轮只改代码/测试/文档；**未改 config/.env、未重启/装载、未下单/撤单/划转、未碰暂停/L0/shadow/手动仓**。引擎仍停机，启动器仍在输入提示，R1-1 未完成。
+- **L1 对账（新增 `risk/pending_order_margin.py`）**：按 `clOrdId` 前缀（默认 `okxqt`）把 `/trade/orders-pending` 拆系统/外部挂单桶；`split_margin_attribution` 接受 `pending_strategy_margin`/`pending_external_margin` 计入对账。实盘公式复算 `1022×0.5871/50=12.000324` 与账户 `imr` 完全一致；缺面值/价格/杠杆 → `unknown`，不归因、继续 fail-closed。仅只读复算：`2.03+12.000324−13.7629=+0.267`（容差 5）→ **ok**；旧口径 −11.73 → fail-closed。
+- **L2 帽（`kernel/capital_utilization_engine.py`）**：新增 `capacity_target=并发×单笔帽/max_total_leverage/权益`（1%–95% 钳制），`dynamic_target=min(五因子目标, capacity_target)`，`uncapped_target` 留档；`utilization≥dynamic_target` 时 `HOLD`，不再以不可达目标 BOOST。50U 帽目标 11.9%、36.5U 16.4%、55.29U 10.85%。
+- **L3 分配更正（不改代码）**：`set_strategy_manager` 启动即按 descriptor 过滤并重归一化，`funding_rate_enhancer`/`volatility_breakout_filter` 不占预算；实盘基础分配 grid 0.4667/trend 0.2/ema_trend 0.1667/donchian 0.1667。r171 §2.4/M3 的 0.4118 + 11.8% 为未过滤理论值，已在计划文档更正；D3 仍属装载窗口配置。
+- **L4 双口径（`risk/_adaptive_capital_utilization.py`）**：状态落盘 `capacity_target`、`uncapped_target`、`max_deployable_notional`、`per_order_notional_cap`、`deployed_notional`、`deployed_notional_ratio`、`strategy_margin_ratio`、`capacity_notional_target`、`target_basis=cap_clamped_margin`；达到帽目标 90% 时状态 `at_capacity`，不再发 low 告警（warmup 优先）。引擎报告/摘要同步暴露。
+- **测试**：新增 `test_r172_pending_order_margin.py`（23）+ `test_r172_cap_aware_target.py`（18）= **41 passed**；既有定向回归 19 文件 **359 passed**（241+59+59）；合计 **400 passed / 0 failed**。测试均在引擎停机态以普通优先级定向执行。
+- **产出**：`docs/ops/_r171_capital_allocation_utilization_plan.md` 增补第十节（四层落点、实盘复算、变更文件、回归）；本台账同步。
+- **遗留**：账本 SUI 残仓 margin 2.03 vs 交易所 1.4546（qty 7 vs 5）属既有账本/去重缺口，不在 r172 范围；R1-1 仍需用户 `.env` 切换子账户 Key 或截图证明；装载/恢复仅按用户发令。未提交 git。
+
 
 

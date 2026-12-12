@@ -14,6 +14,56 @@ from utils.helpers import (
 )
 
 
+def _positive_float(value) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return parsed if parsed > 0 else 0.0
+
+
+def resolve_grid_order_notional_cap(config: Dict[str, Any]) -> float:
+    """r171: 解析网格单笔绝对名义上限（USDT）。
+
+    优先级：
+      1. `strategies.grid.max_order_notional_usdt`（显式覆盖，>0 生效）
+      2. `adaptive_position_sizing.max_order_usdt`（r160 签字的 5–6U 共享带）
+      3. 0.0 = 未配置，保持旧行为（仅受权益比例上限约束）
+
+    背景：`risk.max_symbol_position_ratio=0.3` 是权益比例上限，权益 21U 时恰好
+    得到 ~6U；充值到 50U 后同一公式会把单笔推到 ~14.3U，偏离签字带。该绝对帽
+    跨权益保持恒定，直到用户显式调高。
+    """
+    strategies = config.get("strategies", {}) or {}
+    grid_cfg = strategies.get("grid", {}) or {}
+    explicit = _positive_float(grid_cfg.get("max_order_notional_usdt"))
+    if explicit > 0:
+        return explicit
+    aps_cfg = config.get("adaptive_position_sizing", {}) or {}
+    return _positive_float(aps_cfg.get("max_order_usdt"))
+
+
+def cap_quantity_to_notional(quantity: float, price: float, min_lot_size: float,
+                             cap: float, min_notional: float):
+    """按绝对名义上限裁剪数量，向下取整到最小手数，绝不越过上限。
+
+    返回 (quantity, status)：
+      - ("no_cap"/"within_cap") quantity 原样
+      - ("capped") 向下取整后的 quantity
+      - ("below_min", 0.0) 裁剪后不足一手或不足最小名义 → 调用方应跳过
+    """
+    if cap <= 0 or quantity <= 0 or price <= 0 or min_lot_size <= 0:
+        return quantity, "no_cap"
+    if quantity * price <= cap:
+        return quantity, "within_cap"
+    capped_qty = math.floor((cap / price) / min_lot_size) * min_lot_size
+    capped_qty = round(capped_qty, 12)  # 防浮点尾差越过上限
+    capped_nominal = capped_qty * price
+    if capped_qty < min_lot_size or capped_nominal < min_notional:
+        return 0.0, "below_min"
+    return capped_qty, "capped"
+
+
 class GridOrderMixin:
     """GridOrderMixin — extracted from monolithic GridStrategy."""
 
@@ -334,6 +384,26 @@ class GridOrderMixin:
             else:
                 logger.debug(f"Grid {symbol}: capped qty {capped_qty:.4f} < min_lot {min_lot_size}, skip")
                 return
+
+        # r171: 绝对单笔名义上限（默认沿用 adaptive_position_sizing.max_order_usdt=6U）。
+        # 比例上限会随权益放大：21U 时 0.3×21×0.95≈6U，50U 时≈14.3U；本帽跨权益恒定，
+        # 避免充值后网格单笔无声放大到 2.4 倍，突破 r160 签字的 5–6U 目标带。
+        nominal_value = quantity * price
+        per_order_cap = resolve_grid_order_notional_cap(self.config)
+        capped_qty, cap_status = cap_quantity_to_notional(
+            quantity, price, min_lot_size, per_order_cap, min_notional)
+        if cap_status == "below_min":
+            logger.info(
+                f"Grid {symbol}: per-order cap {per_order_cap:.2f} below min lot/notional "
+                f"(qty {quantity:.6f}, nominal {nominal_value:.2f}), skip"
+            )
+            return
+        if cap_status == "capped":
+            logger.info(
+                f"Grid {symbol}: per-order notional cap {nominal_value:.2f}->"
+                f"{capped_qty * price:.2f} (cap {per_order_cap:.2f})"
+            )
+            quantity = capped_qty
 
         # R6: 趋势模式下只允许顺势网格（顺势方向开仓），逆势方向跳过
         if self._trend_mode.get(symbol, False):

@@ -14,6 +14,7 @@ from kernel.capital_utilization_engine import (
     UtilizationAction,
     UtilizationTier,
 )
+from kernel import contracts as coin_math
 from kernel.numeric import safe_float
 from kernel.spot_holdings import is_spot_symbol
 from risk.manual_margin_snapshot import (
@@ -21,6 +22,11 @@ from risk.manual_margin_snapshot import (
     manual_margin_snapshot_note,
 )
 from risk.margin_attribution import split_margin_attribution
+from risk.pending_order_margin import (
+    classify_pending_order_margins,
+    pending_margin_note,
+    system_cl_ord_prefix,
+)
 from utils.atomic_writer import atomic_write_json
 
 
@@ -143,6 +149,7 @@ class AdaptiveCapitalUtilizationMixin:
             (strategy_usage, strategy_used_margin,
              margin_reconciliation_delta, margin_reconciliation_ok,
              framework_external_margin) = self._compute_strategy_margin_usage(used_margin)
+            margin_split = getattr(self, "_last_margin_split", None)
 
             self._capital_utilization = {
                 "total_used": used_margin,
@@ -152,6 +159,9 @@ class AdaptiveCapitalUtilizationMixin:
                 "target_utilization": self._target_utilization,
                 "by_strategy": strategy_usage,
                 "framework_external_margin": framework_external_margin,
+                "strategy_pending_margin": getattr(margin_split, "strategy_pending_margin", 0.0),
+                "external_pending_margin": getattr(margin_split, "external_pending_margin", 0.0),
+                "strategy_notional": getattr(margin_split, "strategy_notional", 0.0),
                 "timestamp": datetime.now().isoformat(),
                 "history": self._capital_utilization.get("history", []),
                 "reset_at": self._capital_utilization.get("reset_at"),
@@ -183,13 +193,14 @@ class AdaptiveCapitalUtilizationMixin:
                 self._reset_idle_cash_optimizations()
                 logger.warning(
                     "Capital utilization reconciliation failed: account used={}, "
-                    "strategy ledger={}, framework external={}, delta={} ({}); "
-                    "skipping offensive optimization",
+                    "strategy ledger={}, framework external={}, delta={} "
+                    "({}; {}); skipping offensive optimization",
                     used_margin,
                     strategy_used_margin,
                     framework_external_margin,
                     margin_reconciliation_delta,
                     manual_margin_snapshot_note(self),
+                    pending_margin_note(getattr(self, "_pending_margin_split", None)),
                 )
                 self._persist_utilization_state()
                 return
@@ -198,6 +209,7 @@ class AdaptiveCapitalUtilizationMixin:
                 total_equity, used_margin, available, strategy_usage,
                 strategy_used_margin, margin_reconciliation_delta,
                 margin_reconciliation_ok, utilization_rate,
+                deployed_notional=getattr(margin_split, "strategy_notional", 0.0),
             )
 
             await self._apply_utilization_status(report, utilization_rate, total_equity)
@@ -208,12 +220,46 @@ class AdaptiveCapitalUtilizationMixin:
         except Exception as e:
             logger.error(f"Error checking capital utilization: {e}")
 
+    def _contracts_to_coins_for_pending(self, symbol: str, contracts: float) -> float:
+        """挂单张数→币数；面值查不到就抛错，绝不用现货缺省 1.0 猜出虚高名义。"""
+        info = self.okx_client.get_instrument_info(symbol)
+        if not info:
+            raise ValueError(f"instrument info unavailable: {symbol}")
+        return coin_math.contracts_to_coins(contracts, coin_math.parse_face_value(info))
+
+    def _fetch_pending_margin_split(self):
+        """r172：抓一轮挂单并按 clOrdId 归属拆分保证金；失败返回 None（fail-closed）。"""
+        checked = getattr(self.okx_client, "get_orders_checked", None)
+        if not callable(checked):
+            return None
+        try:
+            orders = checked("SWAP")
+        except Exception as pe:
+            logger.debug(f"Pending orders query failed: {pe}")
+            return None
+        if orders is None:
+            logger.warning(
+                "Pending orders query failed; pending margin not attributed this cycle "
+                "(reconciliation stays fail-closed if the account used_margin needs it)"
+            )
+            return None
+        try:
+            return classify_pending_order_margins(
+                orders,
+                self._contracts_to_coins_for_pending,
+                prefix=system_cl_ord_prefix(getattr(self, "config", None)),
+            )
+        except Exception as pe:
+            logger.warning(f"Pending margin classification failed: {pe}")
+            return None
+
     def _fetch_account_margin_snapshot(self):
         """优先从OKX获取实时账户数据，回退到account_manager。
         返回 (total_equity, used_margin, available)。"""
         total_equity = 0.0
         used_margin = 0.0
         available = 0.0
+        self._pending_margin_split = None
 
         try:
             account_info = self.okx_client.get_account_info()
@@ -260,6 +306,10 @@ class AdaptiveCapitalUtilizationMixin:
         except Exception:
             pass
 
+        # r172：挂单占用与账户 used_margin 同源（frozenBal）。账户查询失败也尝试抓，
+        # 因为 used_margin 可能来自 account_manager 回退；归属只由 clOrdId 前缀决定。
+        self._pending_margin_split = self._fetch_pending_margin_split()
+
         # 回退到account_manager获取已用保证金
         if used_margin <= 0 and self.account_manager:
             summary = self.account_manager.get_account_summary()
@@ -288,18 +338,33 @@ class AdaptiveCapitalUtilizationMixin:
         return total
 
     def _compute_strategy_margin_usage(self, used_margin: float):
-        """按归属拆分持仓保证金并与账户级 used_margin 对账。
+        """按归属拆分持仓+挂单保证金并与账户级 used_margin 对账。
         返回 (strategy_usage, strategy_used_margin, delta, reconciliation_ok,
-        framework_external_margin)。口径与实盘失败模式见 `risk/margin_attribution.py`。
+        framework_external_margin)，签名保持历史兼容；挂单与名义部署等 r172 字段
+        通过 `self._last_margin_split` 供本轮状态落盘读取。
+        口径与实盘失败模式见 `risk/margin_attribution.py`。
         """
-        return split_margin_attribution(
+        pending = getattr(self, "_pending_margin_split", None)
+        split = split_margin_attribution(
             self.sqlite_storage.get_trade_records_by_status("open"), used_margin,
-            manual_positions=fresh_manual_margin_snapshot(self))
+            manual_positions=fresh_manual_margin_snapshot(self),
+            pending_strategy_margin=getattr(pending, "strategy_margin", 0.0),
+            pending_external_margin=getattr(pending, "external_margin", 0.0),
+        )
+        self._last_margin_split = split
+        return (
+            split.strategy_usage,
+            split.strategy_used_margin,
+            split.delta,
+            split.ok,
+            split.framework_external_margin,
+        )
 
     def _run_utilization_engine_analysis(
         self, total_equity, used_margin, available, strategy_usage,
         strategy_used_margin, margin_reconciliation_delta,
         margin_reconciliation_ok, utilization_rate,
+        deployed_notional: float = 0.0,
     ):
         """企业级自适应资金利用率引擎分析，同步引擎输出到旧字段（兼容 dashboard / 下游）。"""
         atr_ratio = self._get_atr_ratio()
@@ -317,6 +382,7 @@ class AdaptiveCapitalUtilizationMixin:
             recent_pnl=recent_pnl,
             atr_ratio=atr_ratio,
             total_drawdown_pct=drawdown_pct,
+            deployed_notional=deployed_notional,
         )
         self._latest_utilization_report = report
         if not margin_reconciliation_ok:
@@ -336,6 +402,21 @@ class AdaptiveCapitalUtilizationMixin:
         self._capital_utilization["volatility_regime"] = report.volatility_regime
         self._capital_utilization["session"] = report.session
         self._capital_utilization["strategy_targets"] = report.strategy_targets
+        # r172：帽约束感知与双口径落盘（名义为主、保证金为辅）
+        self._capital_utilization["capacity_target"] = report.capacity_target
+        self._capital_utilization["uncapped_target"] = report.uncapped_target
+        self._capital_utilization["max_deployable_notional"] = report.max_deployable_notional
+        self._capital_utilization["per_order_notional_cap"] = report.per_order_notional_cap
+        self._capital_utilization["deployed_notional"] = report.deployed_notional
+        self._capital_utilization["deployed_notional_ratio"] = report.deployed_notional_ratio
+        self._capital_utilization["strategy_margin_ratio"] = (
+            strategy_used_margin / total_equity if total_equity > 0 else 0.0
+        )
+        self._capital_utilization["capacity_notional_target"] = (
+            report.max_deployable_notional / total_equity if total_equity > 0 else 0.0
+        )
+        self._capital_utilization["used_margin_ratio"] = utilization_rate
+        self._capital_utilization["target_basis"] = "cap_clamped_margin"
         # 用引擎建议覆盖 position_boost，并施加 risk_budget 封顶
         self._idle_cash_position_boost = self._cap_position_boost_by_risk_budget(report.position_boost)
         self._capital_utilization["position_boost"] = self._idle_cash_position_boost
@@ -343,10 +424,16 @@ class AdaptiveCapitalUtilizationMixin:
         # 接通 allocation_shift → 动态分配
         self._apply_allocation_shift(report.allocation_shift)
 
+        cap_text = (
+            f"{report.capacity_target:.0%}" if report.capacity_target is not None else "n/a"
+        )
         logger.info(
             f"Capital utilization: {utilization_rate:.1%} (target: {report.dynamic_target:.0%}, "
-            f"tier: {report.utilization_tier.value}, action: {report.recommended_action.value}, "
-            f"vol: {report.volatility_regime}, session: {report.session}, equity: {total_equity:.2f}, used: {used_margin:.2f})"
+            f"cap_target: {cap_text}, tier: {report.utilization_tier.value}, "
+            f"action: {report.recommended_action.value}, vol: {report.volatility_regime}, "
+            f"session: {report.session}, equity: {total_equity:.2f}, used: {used_margin:.2f}, "
+            f"deployed_notional: {report.deployed_notional:.2f} "
+            f"({report.deployed_notional_ratio:.1%}))"
         )
         return report
 
@@ -357,6 +444,11 @@ class AdaptiveCapitalUtilizationMixin:
 
         action = report.recommended_action
         tier = report.utilization_tier
+        capacity_target = getattr(report, "capacity_target", None)
+        at_capacity = (
+            capacity_target is not None
+            and utilization_rate >= max(0.0, float(capacity_target)) * 0.90
+        )
 
         if action == UtilizationAction.EMERGENCY_FREEZE:
             self._capital_utilization["status"] = "emergency_blocked"
@@ -384,12 +476,20 @@ class AdaptiveCapitalUtilizationMixin:
             if is_warmup:
                 logger.info(f"Capital utilization low ({utilization_rate:.1%}) - system warming up ({elapsed_minutes:.0f}/{self._warmup_minutes} min), building positions")
                 self._capital_utilization["status"] = "warming_up"
+            elif at_capacity:
+                # r172：目标按并发×单笔帽钳制；达到可达上限就不是“资金闲置”，
+                # 不再按不可达的 33–36% 目标发 low 告警。
+                logger.info(
+                    f"Capital utilization reached cap-aware target: {utilization_rate:.1%} "
+                    f">= 90% of {capacity_target:.1%}; no low-utilization alert"
+                )
+                self._capital_utilization["status"] = "at_capacity"
             else:
                 logger.warning(f"Low capital utilization: {utilization_rate:.1%} (dynamic target: {report.dynamic_target:.0%})")
                 self._capital_utilization["status"] = "low"
                 await self._trigger_utilization_alert("low", utilization_rate)
         else:
-            self._capital_utilization["status"] = "normal"
+            self._capital_utilization["status"] = "at_capacity" if at_capacity else "normal"
 
         # ── EquityMonitor 自适应参数注入 ──
         if self._equity_monitor is not None:
@@ -502,6 +602,20 @@ class AdaptiveCapitalUtilizationMixin:
                 "volatility_regime": self._capital_utilization.get("volatility_regime", "normal"),
                 "session": self._capital_utilization.get("session", "unknown"),
                 "strategy_targets": self._capital_utilization.get("strategy_targets", {}),
+                # r172：帽约束感知 + 双口径（名义为主、保证金为辅）
+                "capacity_target": self._capital_utilization.get("capacity_target"),
+                "uncapped_target": self._capital_utilization.get("uncapped_target"),
+                "max_deployable_notional": self._capital_utilization.get("max_deployable_notional", 0.0),
+                "per_order_notional_cap": self._capital_utilization.get("per_order_notional_cap", 0.0),
+                "deployed_notional": self._capital_utilization.get("deployed_notional", 0.0),
+                "deployed_notional_ratio": self._capital_utilization.get("deployed_notional_ratio", 0.0),
+                "strategy_margin_ratio": self._capital_utilization.get("strategy_margin_ratio", 0.0),
+                "capacity_notional_target": self._capital_utilization.get("capacity_notional_target", 0.0),
+                "used_margin_ratio": self._capital_utilization.get("used_margin_ratio", 0.0),
+                "target_basis": self._capital_utilization.get("target_basis", "legacy"),
+                "strategy_pending_margin": self._capital_utilization.get("strategy_pending_margin", 0.0),
+                "external_pending_margin": self._capital_utilization.get("external_pending_margin", 0.0),
+                "strategy_notional": self._capital_utilization.get("strategy_notional", 0.0),
                 # #252：读跨周期不被重建抹掉的容器（老口径 signal_threshold_adaptation 语义不变），
                 # 并附累计计数，让「24318 条拒绝」这类量级在快照里可见而不只在日志里。
                 "signal_threshold_adaptation": threshold_decisions,

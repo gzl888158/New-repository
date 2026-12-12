@@ -25,6 +25,8 @@ from typing import Any, Deque, Dict, List, Optional
 
 from loguru import logger
 
+from kernel.numeric import safe_float
+
 
 # ═══════════════════════════════════════════════════════════════
 # 数据模型
@@ -105,6 +107,13 @@ class UtilizationReport:
     volatility_regime: str
     session: str
     account_tier: str
+    # r172：帽约束感知与双口径（默认值保持旧构造兼容）
+    capacity_target: Optional[float] = None        # 当前并发/单笔帽可达的保证金目标
+    max_deployable_notional: float = 0.0          # 并发数 × 单笔名义帽
+    per_order_notional_cap: float = 0.0           # 解析出的端到端单笔名义帽
+    deployed_notional: float = 0.0                # 在管持仓名义部署
+    deployed_notional_ratio: float = 0.0          # 名义部署 / 权益（主口径）
+    uncapped_target: Optional[float] = None        # 五因子目标（未按帽钳制）
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -209,6 +218,21 @@ class CapitalUtilizationEngine:
         self._equity_mode = "normal"
         self._account_tier = "nano"
 
+        # ── r172：帽约束感知 ──
+        # 目标利用率若按“权益比例”设成 33–36%，但并发 2 × 单笔 6U / 2x 只能占到
+        # 权益的 ~11–16%，引擎就会永远 boost、日报永远“低利用率”。这里把目标钳到
+        # 当前帽真正可达的上限，并把未钳制的五因子目标单独留档（uncapped_target）。
+        self._max_concurrent_positions = int(
+            safe_float(trading_cfg.get("max_concurrent_positions"), 2.0) or 2
+        )
+        self._max_total_leverage = max(
+            1.0, safe_float(trading_cfg.get("max_total_leverage"), 2.0)
+        )
+        self._per_order_notional_cap = self._resolve_per_order_notional_cap(config or {})
+        self._capacity_target: Optional[float] = None
+        self._max_deployable_notional = 0.0
+        self._uncapped_target: Optional[float] = None
+
         # ── 迟滞（防振荡）参数 ──
         self._hysteresis_band = 0.05     # 5% 迟滞带
         self._last_action: Optional[UtilizationAction] = None
@@ -240,6 +264,41 @@ class CapitalUtilizationEngine:
         self._monitor_task = None
 
         logger.info(f"CapitalUtilizationEngine initialized (base_target={self._base_target:.0%})")
+
+    @staticmethod
+    def _resolve_per_order_notional_cap(config: Dict[str, Any]) -> float:
+        """解析端到端单笔名义帽：取所有已启用绝对帽的最小正值。
+
+        口径与 r171 一致（grid 绝对帽 > risk_gate 绝对帽 > adaptive 帽）；0/缺省表示
+        该项关闭。全为 0 时返回 0，表示“无法从配置推断可达容量”，不做目标钳制。
+        """
+        adaptive = config.get("adaptive_position_sizing", {}) or {}
+        risk = config.get("risk", {}) or {}
+        grid = ((config.get("strategies", {}) or {}).get("grid", {}) or {})
+        caps = []
+        for raw in (
+            adaptive.get("max_order_usdt"),
+            risk.get("max_single_order_absolute_usd"),
+            grid.get("max_order_notional_usdt"),
+        ):
+            cap = safe_float(raw)
+            if cap > 0:
+                caps.append(cap)
+        return min(caps) if caps else 0.0
+
+    def _compute_capacity_target(self, total_equity: float):
+        """返回 (保证金口径可达目标, 最大名义部署)；无法推断时目标为 None。
+
+        最大保证金 = 并发数 × 单笔名义帽 / max_total_leverage（用配置里的最低总杠杆，
+        得到最保守的保证金需求）。仅当权益 > 0 且帽可解析时生效。
+        """
+        if (total_equity <= 0 or self._per_order_notional_cap <= 0
+                or self._max_concurrent_positions <= 0):
+            return None, 0.0
+        max_notional = self._max_concurrent_positions * self._per_order_notional_cap
+        max_margin = max_notional / self._max_total_leverage
+        target = max(0.01, min(0.95, max_margin / total_equity))
+        return target, max_notional
 
     # ═══════════════════════════════════════════════════════════════
     # 依赖注入
@@ -289,7 +348,8 @@ class CapitalUtilizationEngine:
                 recent_pnl: Dict[str, float] = None,
                 atr_ratio: float = 1.0,
                 session: str = None,
-                total_drawdown_pct: float = 0.0) -> UtilizationReport:
+                total_drawdown_pct: float = 0.0,
+                deployed_notional: float = 0.0) -> UtilizationReport:
         """执行多维利用率分析，返回综合报告。
 
         Args:
@@ -301,20 +361,31 @@ class CapitalUtilizationEngine:
             atr_ratio: 当前ATR / 历史均值ATR
             session: 当前交易时段（可选，自动检测）
             total_drawdown_pct: 当前总回撤百分比
+            deployed_notional: 在管持仓名义部署（双口径落盘；0=未提供）
         """
         if total_equity <= 0:
             return self._empty_report()
 
         now = datetime.now()
         utilization = used_margin / total_equity if total_equity > 0 else 0
+        deployed_notional = max(0.0, safe_float(deployed_notional))
+        deployed_notional_ratio = (
+            deployed_notional / total_equity if total_equity > 0 else 0.0
+        )
 
         # ── 1. 更新上下文 ──
         self._update_context(atr_ratio, session)
 
-        # ── 2. 计算动态目标利用率 ──
-        self._dynamic_target = self._compute_dynamic_target(
+        # ── 2. 计算动态目标利用率（先五因子，再按当前帽钳制）──
+        self._uncapped_target = self._compute_dynamic_target(
             utilization, atr_ratio, total_drawdown_pct
         )
+        self._capacity_target, self._max_deployable_notional = (
+            self._compute_capacity_target(total_equity)
+        )
+        self._dynamic_target = self._uncapped_target
+        if self._capacity_target is not None:
+            self._dynamic_target = min(self._uncapped_target, self._capacity_target)
 
         # ── 3. 利用率分级 ──
         tier = self._classify_utilization(utilization)
@@ -371,6 +442,12 @@ class CapitalUtilizationEngine:
             volatility_regime=self._volatility_regime,
             session=self._current_session,
             account_tier=self._account_tier,
+            capacity_target=self._capacity_target,
+            max_deployable_notional=self._max_deployable_notional,
+            per_order_notional_cap=self._per_order_notional_cap,
+            deployed_notional=deployed_notional,
+            deployed_notional_ratio=deployed_notional_ratio,
+            uncapped_target=self._uncapped_target,
         )
 
         # ── 9. 保存快照 ──
@@ -610,6 +687,10 @@ class CapitalUtilizationEngine:
         if gap > 0.10 and utilization > 0.80:
             # 明显超目标且绝对水平高：保守降仓
             return UtilizationAction.REDUCE_CONSERVATIVE
+        if self._capacity_target is not None and utilization >= self._dynamic_target:
+            # r172：目标已按“并发 × 单笔帽”钳制；达到可达上限后不再以不可达目标
+            # 名义上持续 BOOST。极端超帽的降仓分支已在上方优先执行。
+            return UtilizationAction.HOLD
         if gap < -0.35:
             # 严重低于目标：激进加仓
             return UtilizationAction.BOOST_AGGRESSIVE
@@ -874,6 +955,12 @@ class CapitalUtilizationEngine:
             "strategy_targets": report.strategy_targets,
             "strategy_actions": {k: v.value for k, v in report.strategy_actions.items()},
             "allocation_shift": report.allocation_shift,
+            "capacity_target": report.capacity_target,
+            "uncapped_target": report.uncapped_target,
+            "max_deployable_notional": report.max_deployable_notional,
+            "per_order_notional_cap": report.per_order_notional_cap,
+            "deployed_notional": report.deployed_notional,
+            "deployed_notional_ratio": report.deployed_notional_ratio,
             "oscillation_counter": self._oscillation_counter,
             "timestamp": report.timestamp.isoformat(),
         }
@@ -958,8 +1045,11 @@ class CapitalUtilizationEngine:
         self._strategy_utilization_history.clear()
         self._strategy_pnl_history.clear()
 
-        # 3. 恢复动态目标到基础值
+        # 3. 恢复动态目标到基础值（帽约束由下一轮 analyze 重算）
         self._dynamic_target = self._base_target
+        self._capacity_target = None
+        self._max_deployable_notional = 0.0
+        self._uncapped_target = None
 
         # 4. 重置环境上下文
         self._volatility_regime = "normal"
@@ -986,6 +1076,10 @@ class CapitalUtilizationEngine:
         try:
             state = {
                 "dynamic_target": self._dynamic_target,
+                "capacity_target": self._capacity_target,
+                "uncapped_target": self._uncapped_target,
+                "per_order_notional_cap": self._per_order_notional_cap,
+                "max_deployable_notional": self._max_deployable_notional,
                 "volatility_regime": self._volatility_regime,
                 "current_session": self._current_session,
                 "equity_mode": self._equity_mode,

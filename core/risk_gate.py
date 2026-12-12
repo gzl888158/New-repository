@@ -122,6 +122,10 @@ class PreTradeRiskChecker:
         risk = self.config.get("risk", {})
 
         self._max_single_order_usd = risk.get("max_single_order_usd") or trading.get("max_single_order_usd") or 100.0
+        # r171 D4：端到端单笔绝对名义帽（0/缺省=关闭）。只作用于开仓，平仓永不因它被拦。
+        self._max_single_order_absolute_usd = max(
+            0.0, safe_float(risk.get("max_single_order_absolute_usd"), 0.0)
+        )
         self._max_symbol_position_ratio = risk.get("max_symbol_position_ratio") or 0.25
         self._max_total_leverage = trading.get("max_total_leverage") or 5.0
         self._daily_max_loss = trading.get("daily_max_loss") or 0.03
@@ -238,6 +242,10 @@ class PreTradeRiskChecker:
         # 3. 单笔最大下单金额（按权益比例缩放：原 config 注释"80%资金"，账户增长后固定值会误拦；
         #    权益未知时回退到 config 的固定上限，保持启动期行为不变）
         cap = max(self._max_single_order_usd, self._current_equity * float(self.config.get("risk", {}).get("max_single_order_ratio", 0.8)))
+        # r171 D4：绝对帽只收紧开仓（min 语义）；平仓保留原上限，避免大额平仓被误拦。
+        absolute_cap = self._max_single_order_absolute_usd
+        if absolute_cap > 0 and not is_close_signal:
+            cap = min(cap, absolute_cap)
         if order_value > cap:
             return RiskCheckResult(RiskLayer.L1_PRE_TRADE, False, RiskAction.REJECT, f"单笔下单金额超限: {order_value:.2f} > {cap:.2f}", {"order_value": round(order_value, 2), "max_single_order": round(cap, 2)})
         details["order_value"] = round(order_value, 2)

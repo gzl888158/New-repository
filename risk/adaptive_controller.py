@@ -164,6 +164,9 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
         self._utilization_engine.set_equity_monitor(equity_monitor)
         # 最近一次利用率报告（供外部获取）
         self._latest_utilization_report: Optional[UtilizationReport] = None
+        # r172：本轮挂单归属快照 + 最近一次保证金拆分（对账/双口径落盘用）
+        self._pending_margin_split = None
+        self._last_margin_split = None
 
         # 保存策略初始信号质量阈值，用于 auto-tune 回调参考
         self._initial_signal_quality = {}

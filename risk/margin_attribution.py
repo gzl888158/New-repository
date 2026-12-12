@@ -42,10 +42,19 @@ class MarginSplit(NamedTuple):
     delta: float
     ok: bool
     framework_external_margin: float
+    # r172：挂单占用与系统名义部署。挂单不在 trade_records 里，却是账户 used_margin 的
+    # 真实组成部分；不归因时混用账户恒 fail-closed（r171 M5）。
+    strategy_pending_margin: float = 0.0
+    external_pending_margin: float = 0.0
+    strategy_notional: float = 0.0
 
 
-def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: float,
-                             manual_positions: Optional[Dict[str, float]] = None) -> MarginSplit:
+def split_margin_attribution(
+    records: Iterable[Dict[str, Any]], used_margin: float,
+    manual_positions: Optional[Dict[str, float]] = None,
+    pending_strategy_margin: float = 0.0,
+    pending_external_margin: float = 0.0,
+) -> MarginSplit:
     """按归属拆分保证金，并与账户级 `used_margin` 对账。
 
     #134：现货（is_spot_symbol）名义是权益不是保证金，不进 strategy_used_margin。
@@ -56,10 +65,17 @@ def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: flo
     那几笔的 `{symbol:side → margin}`。不传＝本轮没有可靠快照 ⇒ 外部桶为 0 ⇒ 对账差抹不平
     ⇒ 照旧 fail-closed（宁可不优化，也不靠猜测放行）。同键已在策略桶或占位桶计过的，快照
     不再重复计入——双计会凭空释放可分配额度。
+
+    r172：`pending_*_margin` 来自 `/trade/orders-pending` 的按 clOrdId 归属拆分
+    （`risk/pending_order_margin.py`）。挂单保证金同样是账户 used_margin 的一部分；
+    只参与对账，不进 `strategy_usage`（挂单尚未成交，不构成策略已部署仓位）。
+    `strategy_notional` 为在管衍生品持仓的名义部署（quantity × filled_price），供双口径
+    利用率（名义为主、保证金为辅）落盘。
     """
     records = list(records or [])
     strategy_usage: Dict[str, float] = {}
     framework_external_margin = 0.0
+    strategy_notional = 0.0
     managed_keys = {
         _position_key(rec) for rec in records if _is_managed(rec)
     }
@@ -74,6 +90,9 @@ def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: flo
         if rec.get("filled_price"):
             strategy = rec.get("strategy_name") or rec.get("strategy") or "unknown"
             strategy_usage[strategy] = strategy_usage.get(strategy, 0.0) + margin
+            strategy_notional += abs(
+                safe_float(rec.get("quantity")) * safe_float(rec.get("filled_price"))
+            )
         elif placeholder and abs(safe_float(rec.get("quantity"))) > 0:
             framework_external_margin += margin
             attributed_keys.add(_position_key(rec))
@@ -86,8 +105,13 @@ def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: flo
             continue  # #134 口径对快照来源同样生效
         framework_external_margin += safe_float(margin)
 
+    strategy_pending_margin = max(0.0, safe_float(pending_strategy_margin))
+    external_pending_margin = max(0.0, safe_float(pending_external_margin))
     strategy_used_margin = sum(strategy_usage.values())
-    attributed_margin = strategy_used_margin + framework_external_margin
+    attributed_margin = (
+        strategy_used_margin + framework_external_margin
+        + strategy_pending_margin + external_pending_margin
+    )
     delta = attributed_margin - safe_float(used_margin)
     tolerance = max(
         _ABS_TOLERANCE,
@@ -100,4 +124,7 @@ def split_margin_attribution(records: Iterable[Dict[str, Any]], used_margin: flo
         delta=delta,
         ok=abs(delta) <= tolerance,
         framework_external_margin=framework_external_margin,
+        strategy_pending_margin=strategy_pending_margin,
+        external_pending_margin=external_pending_margin,
+        strategy_notional=strategy_notional,
     )

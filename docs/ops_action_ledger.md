@@ -2553,3 +2553,19 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **强化计划（未执行）**：R1（P0，0–2 天）子账户隔离（推荐 A）／OKX bills 单一真源日对账（缺口 ≤0.1U×3 日）／暂停单源／手动仓“未 opt-in 不下单”铁律＋提交出口复核；R2（P1，3–7 天）只留 grid XRP/SUI、ARB/ETH/BTC 先停、趋势族关至 ≥27.8U、间距 0.6%→0.8%（或 maker-only）、费/毛利 ≤30%、日笔 ≤8；影子 v3 门槛（≥50 fills、cost ≤30%、SL-never ≤40%、margin 拒 <5%、净 >0、DD ≤10%）；R3（P1，1–2 周）orders WS＋REST 批量（p95 <2s、超时 <10/日）、修 `drawdown_reduce` 空转与告警去重、日志轮转、账本去重/编码/口径测试；R4（P2，2–4 周）≥27.8U 再评估趋势族，6U→9U 需最近 20 笔全部门槛达标。
 - **待用户决策**：D1 隔离方式（A 子账户推荐／B 同账户代码剔除手动仓／C 只修账本）；D2 当前暂停保持或签字 reset（建议至少先完成暂停单源+手动仓铁律）；D3 grid 裁剪与 0.8% 间距；D4 L3 是否保留对手动仓处置权（建议默认硬不触碰）。
 - **状态**：引擎维持 EXTREME 暂停（02:42 起约 12h，`pr-1326aee28d3a` 后未 reset）；本轮零变更，恢复交易与任何 R1–R4 实施均须用户另行发令。
+
+## 2026-12-12 15:00–15:20 r169 执行 R1 两项前置：暂停单源 + 手动仓提交出口复核（代码/测试，未装载）
+
+- **授权与边界**：用户「按既有规程执行」→ 仅落实 R1-3（暂停单源）与 R1-4（提交出口竞态）两项不依赖外部账户操作的代码修复。未装载/未重启、未改配置、未下单/撤单/划转、未触碰暂停/L0/shadow/手动仓；引擎 pid 22788 维持 EXTREME 暂停。
+- **① R1-3 暂停单源**：
+  - `orchestration/scheduler/_monitoring.py` 新增模块级 `build_risk_gate_export(status, global_status, now)`：`risk_gate_status.json` 新增 `global` 块（`is_paused/pause_reason/pause_owner/pause_time/reset_required/resume_receipt_if_requested`）；顶层 `trading_paused` = gate∪L4∪L5∪global 并集；`pause_source` 标源；`reset_required` 仅在硬暂停回执 `RESUME_REJECTED_HARD_PAUSE` 时为真；`_export_risk_gate_status` 改为读 `global_risk.get_status()` 并经 `atomic_write_json` 落盘。
+  - 新增 `kernel/pause_state.py::derive_pause_state`：看板暂停态唯一推导入口；缺文件/读失败返回 `source=missing`，不伪造「未暂停」。
+  - `dashboard/intervention_routes.py` 的 `/api/intervention/status` 改为只读 gate 文件，新增 `pause_source`/`global_state`/`global_breaker_paused`；缺文件 fail-safe 显示暂停。消除 `risk_status` 与 gate 双源分叉（2026-12-12 02:42–15:00 看板误报口径）。
+- **② R1-4 提交出口复核**：
+  - `execution/order_executor/_executor.py` 新增 `_drop_risk_order_at_submit_exit`，prelude 与 `_submit_and_finalize`（shadow 抑制后、`_submit_order` 前）共用，覆盖 08:44 实盘 prelude→place_order 14.7s 窗口内保护集合重新登记的情形。
+  - `kernel/manual_override_scope.py::set_protected_symbols` 改为 frozenset 整集原子替换，消除 5s 同步循环 `clear/update` 之间的空集读窗。
+- **③ 红证/绿证**：detached worktree@`6b7d57d` 红证——暂停测试 `ImportError: build_risk_gate_export`，提交竞态测试 1F/3P（`place_order` 仍被调用）；修复后 17 个相关测试文件 **175 passed / 0 failed（14.28s）**。`#237` 静态扫描要求的 `Risk order dropped at submit exit` 字面量已保留；`test_r169_submit_exit_last_moment` 生命周期断言由字符串修正为 `OrderStatus.CANCELLED`（代码行为正确）。证据：`docs/ops/_r169_red_proof.txt`、`docs/ops/_r169_green_proof.txt`。
+- **④ 运行态核实（只读）**：15:11 `risk_status.is_paused=true`（EXTREME rapid_drawdown）未变；`risk_gate_status` 仍为旧进程旧格式（无 global 块）——**修复仅在下次装载后生效**；state-guard 告警的 4 个 data/*.json 差异系运行中引擎自身周期写入，非测试污染。
+- **⑤ 待办**：R1-3 生效需装载窗口（用户发令）；R1-1 子账户/资金划转、R1-2 账本单源、R1-5 白名单清理、R2/R3/R4 与 D1–D4 均维持未动。
+
+

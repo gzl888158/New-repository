@@ -11,6 +11,8 @@ import json
 import os
 import time
 
+from kernel.pause_state import derive_pause_state
+
 
 def register_routes(app):
     """Register intervention routes"""
@@ -87,33 +89,27 @@ def register_routes(app):
     def get_intervention_status():
         """获取当前干预状态"""
         try:
-            # 全局暂停状态从 risk_status.json 读取（GlobalRiskControl 导出）
-            risk_path = "./data/risk_status.json"
-            global_paused = False
-            if os.path.exists(risk_path):
-                with open(risk_path, "r", encoding="utf-8") as f:
-                    risk_data = json.load(f)
-                global_paused = bool(risk_data.get("is_paused", False))
-
-            # L4/L5 五层风控状态从 risk_gate_status.json 读取（主进程导出）
-            l4_paused = False
-            l5_triggered = False
-            l4_state = {}
-            l5_state = {}
+            # r169/R1-3：暂停态只读 risk_gate_status.json（主进程已把全局熔断并入）。
+            # 修改前这里另读 risk_status.is_paused，与 gate 的 L4/L5 各算一次；
+            # 2026-12-12 全局 true / gate false 时看板会显示可交易。
             gate_path = "./data/risk_gate_status.json"
+            gate_status = None
             if os.path.exists(gate_path):
                 try:
                     with open(gate_path, "r", encoding="utf-8") as f:
                         gate_status = json.load(f)
-                    l4_state = gate_status.get("l4", {}) or {}
-                    l5_state = gate_status.get("l5", {}) or {}
-                    l4_paused = bool(l4_state.get("trading_paused", False))
-                    l5_triggered = bool(l5_state.get("emergency_triggered", False))
-                except Exception:
-                    l4_state, l5_state = {}, {}
+                except Exception as e:
+                    logger.warning("Failed to read risk_gate_status.json: {}", e)
+                    gate_status = None
 
-            # 真实暂停 = 全局风控暂停 或 L4 单日风控暂停 或 L5 紧急熔断
-            effective_paused = global_paused or l4_paused or l5_triggered
+            state = derive_pause_state(gate_status)
+            l4_state = gate_status.get("l4", {}) if isinstance(gate_status, dict) else {}
+            l5_state = gate_status.get("l5", {}) if isinstance(gate_status, dict) else {}
+            l4_paused = state["l4_paused"]
+            l5_triggered = state["l5_triggered"]
+            # 缺文件/读失败：fail-safe 显示为暂停，绝不让看板误报「可交易」。
+            effective_paused = state["effective_paused"] or state["source"] == "missing"
+            global_paused = state["global_paused"]
 
             # 读取干预历史
             history = []
@@ -130,6 +126,9 @@ def register_routes(app):
             return jsonify({
                 "global_paused": effective_paused,
                 "risk_paused": effective_paused,  # 同义，兼容客户端
+                "global_breaker_paused": global_paused,  # 全局熔断（EXTREME/回撤/日亏）原始布尔
+                "pause_source": state["source"],  # global/l4/l5/gate/none/missing
+                "global_state": state["global"],  # pause_reason/owner/pause_time/reset_required
                 "l4_paused": l4_paused,
                 "l5_triggered": l5_triggered,
                 "l4_state": l4_state,

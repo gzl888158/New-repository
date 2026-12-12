@@ -1,0 +1,31 @@
+r169 红证（修前基线必然失败）
+================================
+基线: 6b7d57d (master)
+方式: detached worktree 检出基线，拷入新测试复跑；未触碰主工作区、未触碰实盘进程
+日期: 2026-12-12
+
+命令 1（暂停单源）
+  cd _r169_red_wt && .venv/Scripts/python.exe -m pytest tests/unit/test_r169_pause_single_source.py -q
+
+关键输出:
+  tests\unit\test_r169_pause_single_source.py:12: in <module>
+      from orchestration.scheduler._monitoring import build_risk_gate_export
+  E   ImportError: cannot import name 'build_risk_gate_export' from 'orchestration.scheduler._monitoring'
+  ========================= 1 warning, 1 error in 9.86s =========================
+  （收集期 ImportError，红成立）
+
+命令 2（提交出口最后一刻复核）
+  cd _r169_red_wt && .venv/Scripts/python.exe -m pytest tests/unit/test_r169_submit_exit_last_moment.py -q
+
+关键输出:
+  tests\unit\test_r169_submit_exit_last_moment.py F...                     [100%]
+  tests\unit\test_r169_submit_exit_last_moment.py:118: in test_last_moment_recheck_drops_risk_order_after_protection_rearmed
+      ex._submit_order.assert_not_awaited()
+  E   AssertionError: Expected mock to not have been awaited. Awaited 1 times.
+  =================== 1 failed, 3 passed, 1 warning in 1.81s ===================
+  （prelude 通过后期保护集合重新登记，基线仍调用 place_order —— 与 2026-12-12 08:44 实盘同构）
+
+结论:
+  - 暂停单源：基线 `_monitoring.py` 无 build_risk_gate_export，gate 文件不含 global 块。
+  - 提交竞态：基线 `_submit_and_finalize` 不复查归属，保护集合重新登记后仍提交。
+  两项均按预期红，进入修码。

@@ -1243,6 +1243,12 @@ class OrderExecutor(
                 )
                 return
 
+        # r169/R1-4：最后一刻复核归属。prelude 的 #124 复核到真实 place_order 之间
+        # 还有 pretrade（实盘 6.1s）；豁免集合可能在这段窗口里重新收紧（08:44 AT 事故）。
+        if await self._drop_risk_order_at_submit_exit(
+                order_data, strategy_name, symbol, order_id, stage="last-moment submit"):
+            return
+
         # r146/L8: submit 分段从真实提交前开始（shadow 抑制路径不会到此处）
         self._latency_mark(tracer, order_data, "submit")
         try:
@@ -2052,6 +2058,29 @@ class OrderExecutor(
                 side = "sell" if pos_side == "long" else "buy"
         return False, pos_side, side
 
+    async def _drop_risk_order_at_submit_exit(self, order_data: Dict[str, Any],
+                                              strategy_name: str, symbol: str,
+                                              order_id: str, stage: str = "submit exit") -> bool:
+        """#124/r169：账户级风控单在下单出口的最后一次归属复核。
+
+        原实现只在 prelude（`_prelude`）里问一次；2026-12-12 08:44 实盘 prelude+pretrade
+        合计 14.7s，AT-USDT-SWAP 在 prelude 复核之后、`place_order` 之前 5s 回到豁免集合，
+        减仓单仍然成交。本函数被 prelude 与 `_submit_and_finalize`（紧邻真实提交）共用，
+        保证决策→排队→提交整条链上每次临近交易所动作都看当前豁免集。
+        """
+        if not is_unowned_risk_order(strategy_name, symbol):
+            return False
+        # #237 回执：prelude 阶段保持原文案（既有静态扫描依赖该字面量）
+        receipt = ("Risk order dropped at submit exit (manual_override)"
+                   if stage == "submit exit"
+                   else f"Risk order dropped at {stage} (manual_override)")
+        logger.warning(f"{receipt}: {strategy_name} {symbol}")
+        if order_id:
+            await self._order_queue.update_order_status(order_id, "cancelled")
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.CANCELLED)
+        await self._persist_order_rejected_async(order_data)
+        return True
+
     async def _prelude(self, order_data: Dict[str, Any]):
         """下单前奏：令牌桶、熔断检查、字段提取、生命周期/退避校验。
 
@@ -2094,13 +2123,8 @@ class OrderExecutor(
         self._persist_order_init_async(order_data)  # r152/L3：INIT 入队即返，门禁不被 SQLite 阻塞
 
         # 账户级风控单在提交出口重问归属：决策→排队→提交实测隔 13s，豁免可能刚刚登记（#124）
-        if is_unowned_risk_order(fields["strategy_name"], fields["symbol"]):
-            logger.warning(f"Risk order dropped at submit exit (manual_override): "
-                           f"{fields['strategy_name']} {fields['symbol']} {fields['signal_type']}")
-            if fields["order_id"]:
-                await self._order_queue.update_order_status(fields["order_id"], "cancelled")
-            await self._lifecycle_manager.update_status(fields["order_id"], OrderStatus.CANCELLED)
-            await self._persist_order_rejected_async(order_data)
+        if await self._drop_risk_order_at_submit_exit(
+                order_data, fields["strategy_name"], fields["symbol"], fields["order_id"]):
             return None
 
         fields["is_close_signal"] = is_close

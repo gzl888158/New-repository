@@ -17,9 +17,12 @@ scheduler 每轮写入，所有自动处置在动作前问一句 `is_protected_s
 from loguru import logger
 import os
 import time
-from typing import Iterable, Set
+from typing import FrozenSet, Iterable, Set
 
-_protected: Set[str] = set()
+# r169/R1-4：整集替换，不 clear()+update()。实盘 08:44:27 的 risk_l3 单在提交出口
+# 复核时正好撞上 5s 同步循环的 clear/update 窗口，读到空集后放行（AT 已在 08:44:22
+# 回到保护集合）。改成不可变 frozenset 的原子引用赋值后，读侧只会看到旧集或新集。
+_protected: FrozenSet[str] = frozenset()
 _notice_ts: dict = {}
 _NOTICE_INTERVAL_SEC = 300.0
 
@@ -41,10 +44,14 @@ def manual_override_whitelist_path() -> str:
 
 
 def set_protected_symbols(symbols: Iterable[str]) -> None:
-    """全量替换豁免集合（空输入 = 清空，风控恢复正常处置）。"""
+    """全量替换豁免集合（空输入 = 清空，风控恢复正常处置）。
+
+    r169：不要改回 clear()+update()。发布点每 5s 全量重写一次，而提交出口在另一个
+    线程/task 上读；两步之间被调度就会读到空集，从而把本应豁免的账户级风控单放出去。
+    """
+    global _protected
     try:
-        _protected.clear()
-        _protected.update(str(s) for s in (symbols or ()))
+        _protected = frozenset(str(s) for s in (symbols or ()))
     except TypeError:
         logger.warning(f"[manual-override-scope] 不可迭代的豁免集合实参: {symbols!r}")
 

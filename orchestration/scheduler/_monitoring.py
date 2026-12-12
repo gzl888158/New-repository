@@ -7,7 +7,61 @@ from datetime import datetime
 from loguru import logger
 
 from utils.atomic_writer import atomic_write_json
+from utils.pause_ownership import RESUME_REJECTED_HARD_PAUSE
 from configs.settings import get_all_symbols
+
+
+def build_risk_gate_export(status: dict, global_status: dict | None,
+                           now: datetime | None = None) -> dict:
+    """r169/R1-3：把 L4/L5 与全局熔断合成唯一一份看板暂停状态。
+
+    修改前只导出 L4/L5；全局熔断（risk_status.is_paused）不在这份文件里，dashboard
+    的干预面板因此可能显示 `trading_paused=false`，而引擎实际被 EXTREME 熔断锁停
+    （2026-12-12 02:42 起 12h 的实盘口径分叉）。
+
+    约定：
+    - `global` 块是全局熔断的只读镜像；`reset_required` 只在授权解除回执为
+      `rejected:pause_not_operator_resumable` 时为真（EXTREME 属这一类）。
+    - 顶层 `trading_paused` = 任一源暂停（全局/L4/L5/风控门自身），看板只读它。
+    - `pause_source` 给出首个命中源，便于排障时不反推布尔值。
+    """
+    status = status or {}
+    global_status = global_status or {}
+    l4 = status.get("L4_daily", {}) or {}
+    l5 = status.get("L5_emergency", {}) or {}
+    global_paused = bool(global_status.get("is_paused"))
+    l4_paused = bool(l4.get("trading_paused"))
+    l5_triggered = bool(l5.get("emergency_triggered"))
+    gate_paused = bool(status.get("trading_paused"))
+    trading_paused = gate_paused or global_paused or l4_paused or l5_triggered
+
+    if global_paused:
+        pause_source = "global"
+    elif l4_paused:
+        pause_source = "l4"
+    elif l5_triggered:
+        pause_source = "l5"
+    elif gate_paused:
+        pause_source = "gate"
+    else:
+        pause_source = "none"
+
+    receipt = str(global_status.get("resume_receipt_if_requested") or "")
+    return {
+        "l4": l4,
+        "l5": l5,
+        "global": {
+            "is_paused": global_paused,
+            "pause_reason": global_status.get("pause_reason"),
+            "pause_owner": global_status.get("pause_owner"),
+            "pause_time": global_status.get("pause_time"),
+            "reset_required": bool(global_paused and receipt == RESUME_REJECTED_HARD_PAUSE),
+            "resume_receipt_if_requested": receipt or None,
+        },
+        "trading_paused": trading_paused,
+        "pause_source": pause_source,
+        "last_update": (now or datetime.now()).isoformat(),
+    }
 
 
 class MonitoringMixin:
@@ -243,27 +297,25 @@ class MonitoringMixin:
                     await asyncio.sleep(self._get_loop_interval("health_scoring", 30))
 
         def _export_risk_gate_status(self) -> None:
-            """导出 L4/L5 五层风控状态到文件，供 dashboard（独立进程）读取真实暂停状态。
+            """导出 L4/L5 + 全局熔断状态，供 dashboard（独立进程）读取唯一暂停真源。
 
-            手动平仓后 L4 连续亏损暂停会阻止开仓，但该状态此前不导出，前端无法感知，
-            导致「长时间无交易」却看不到原因。此方法每轮导出 L4/L5 状态。
+            r169/R1-3：修改前只导出 L4/L5，全局熔断只写在 risk_status；两个文件各说
+            各话时（2026-12-12：全局 true / gate false）看板会误读。现在全局块并入
+            本文件，顶层 `trading_paused` 是并集，dashboard 只读该文件。
             """
             try:
-                import os as _os
-                import json as _json
                 if self.risk_gate is None:
                     return
                 status = self.risk_gate.get_status() if hasattr(self.risk_gate, "get_status") else {}
-                export = {
-                    "l4": status.get("L4_daily", {}) or {},
-                    "l5": status.get("L5_emergency", {}) or {},
-                    "trading_paused": bool(status.get("trading_paused", False)),
-                    "last_update": datetime.now().isoformat(),
-                }
-                path = "./data/risk_gate_status.json"
-                _os.makedirs(_os.path.dirname(path) or ".", exist_ok=True)
-                with open(path, "w", encoding="utf-8") as f:
-                    _json.dump(export, f, ensure_ascii=False)
+                global_status = {}
+                try:
+                    global_risk = getattr(self, "global_risk", None)
+                    if global_risk is not None and hasattr(global_risk, "get_status"):
+                        global_status = global_risk.get_status() or {}
+                except Exception as e:
+                    logger.debug(f"Global risk status read error: {e}")
+                export = build_risk_gate_export(status, global_status)
+                atomic_write_json("./data/risk_gate_status.json", export)
             except Exception as e:
                 logger.debug(f"Risk gate status export error: {e}")
 

@@ -1,0 +1,14 @@
+core/profit_lock_engine.py::compute
+dashboard/alerts_routes.py::register_routes
+dashboard/capital_routes.py::get_capital_allocation
+dashboard/capital_routes.py::register_routes
+execution/order_executor/_executor.py::__init__
+execution/order_executor/_order_tracking.py::_track_active_orders
+execution/order_executor/_signal_handling.py::handle_signal
+execution/order_executor/_tp_sl_management.py::_place_staged_take_profit
+orchestration/scheduler/_scheduler.py::shutdown
+orchestration/scheduler/_scheduler.py::start
+risk/global_risk.py::_check_account_risk
+services/signal_processor.py::_process_signal
+strategies/scalping/_entry.py::_generate_signal
+strategies/trend/_entry.py::_generate_trend_signal

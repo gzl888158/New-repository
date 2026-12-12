@@ -1,0 +1,118 @@
+========================================================================
+r154 影子纸面撮合 v2 — 离线对照证据（零委托 / 非判据）
+commit  : 05a5c449 (feat r154)
+date    : 2026-12-10
+nature  : v2 预注册稿为"非闸门"对照（design: non-gating until signed;
+          v1 remains judge）。本文件仅记录 v2 实现后的离线跑数，
+          供签字前对比评估。全程零委托、不装载、不重启。
+========================================================================
+
+[1] 输入与取数
+- intents : data/shadow_intents.jsonl
+            v2-L/M 跑 @10:17:21 读取 818 条；v1 同窗对照跑 @10:17:30 读取
+            820 条（两跑之间影子账本又增 2 条；K 线缓存同窗，结论不受影响）
+- klines  : data/paper_klines.json    （1m，--fetch 刷新，每 symbol ≤40 页）
+            data/paper_klines_15m.json（15m，--fetch 新建，每 symbol ≤8 页）
+            5 symbols；OKX 公共行情，经本地代理 127.0.0.1:7897 + UA
+- 参数    : base_capital=14.1354 USDT；max_open=12
+            （= config.yaml position_manager.max_total_positions）
+- atr_fallback = 0（ema_trend/trend 双口径下所有被接受样本均有足量
+  15m ATR14，无回退 2% 兜底触发）
+
+[2] v1 同窗 vs v2 双口径（L=限价触价，闸门主口径；M=次根 open 市价，对照）
+
+  指标                      v1                v2-L              v2-M
+  ------------------------  ----------------  ----------------  ----------------
+  would_trade               820               818               818
+  filled（入账口径）        704               78                69
+  filled_raw（撮合原语）    —                 704               817
+  closed                    668               74                65
+  open                      36                4                 4
+  unfilled                  116               114               1
+  invalid                   0                 0                 0
+  mean_net (USDT)           -0.406247         -0.05162          -0.046243
+  mean_net_bps              （未定义）        -33.695           -28.4747
+  weighted_bps              （未定义）        -49.9324          -45.4044
+  sum_net (USDT)            -271.373          -3.819865         -3.005819
+  win_rate                  0.1602            0.1622            0.2154
+  cost_gross_ratio          0.07316           0.173745          0.260588
+  sl_trades                 558               60                48
+  sl_never_profitable_ratio 0.2688            0.5833            0.5625
+  max_drawdown_pct          1919.8113         28.7956           23.2232
+  max_drawdown_usdt         -                 4.142492          3.335116
+  首破 -10%                （无此口径）      03:06:00          03:39:00
+  bankrupt_ts               （无钳制）        null（未破产）    null（未破产）
+
+注：v1 无权益路径口径，其 dd=1919.8% 为闭仓-only 累积口径（同 r153
+报告结论：模型失真但否决方向稳健）。v2 权益路径含 open MTM 与破产钳制。
+
+[3] v2-L 容量/保证金分解（P1）
+- filled_raw 704 → accepted 78
+- capacity_rejected: margin 626 / slots 0 / bankrupt 0（合计 626）
+- 含义：名义 30–75U（r153 报告 notional p50 30.44 / p90 73.73）对
+  14.14U 本金、≤5x 杠杆，大多数信号物理上不可执行——容量约束本身
+  就是筛单器。被接受的 78 笔平均仍为负（-33.7bps），即"14U 能开单的
+  子集照样亏"，含义与 v1 归因一致（ema_trend 负期望 + 限价逆向选择），
+  并非模型失真被修正后就转正。
+
+[4] v2 Stage 1 九项 flag（L 口径；stage1_ready = false）
+  filled_ge_100              : false  （78）
+  mean_net_bps_positive      : false  （-33.695bps；sum -3.82U）
+  cost_gross_le_30pct        : true   （17.37%）
+  sl_never_le_40pct          : false  （58.33%）
+  zero_exchange_orders       : true   （结构性：纯离线模块，AST 门禁）
+  coverage_ge_99pct          : true   （99.27%，attempts 824 / matched 818）
+  drift_p50_le_10bp          : null   （无 mirror↔真实成交配对样本）
+  drift_p90_le_30bp          : null   （同上）
+  max_dd_le_10pct            : false  （28.80%）
+  stage1_ready               : false
+
+  对照 v1 九项（同窗）：filled T(704)/mean F/cost T/sl_never T(26.9%)/
+  zero T/coverage T(99.5%)/drift null×2/dd F(1919.8%)。
+  v1 的 sl_never 为 true 是口径差异（闭仓累积式），v2 精确到单笔
+  MFE≤0 占 58.3%——修正模型下 SL 质量更差，非变好。
+
+[5] 参考漂移（ref_drift，观测项、非闸门）
+  v2-L: entry n=78 p50=5.07bp p90=23.59bp；exit n=68 p50=5.15bp p90=19.88bp
+  v2-M: entry n=0（市价口径参考=成交本身）；exit n=54 p50=7.02bp p90=57.02bp
+  漂移定义：entry=|成交价−触发后首根 1m open|；exit(SL/time)=|成交价−退出根 close|
+
+[6] 分组（v2-L, sum_net USDT / n）
+  ema_trend: -1.772702 / 7（全 SL）
+  grid     : +0.307718 / 8（6 TP，唯一正组，小样本）
+  scalping : -1.271592 / 60（49 SL / 8 time）
+  trend    : -1.083285 / 3（全 SL）
+  （与 r153 报告归因一致：亏损集中 ema_trend/trend；grid 小样本正）
+
+[7] 零委托红线与冻结核算
+- execution/paper_matcher_v2.py 被 AST 测试门禁：禁 place/submit/cancel
+  order、transfer/withdraw、requests/aiohttp/urllib.request/http.client、
+  order_executor/okx_client 导入；本次报告由 CLI 离线跑出，未发任何
+  交易所请求（仅公共行情 GET 用于刷新缓存）。
+- 复杂度冻结：基线 total_loc 264,597 → 269,307（累计 +4,710，
+  含 r154 +375，全部为新文件 execution/paper_matcher_v2.py；
+  该文件最大函数 60 行，无新增 ≥150 行函数）。
+  CLI scripts/ops/shadow_paper_report_v2.py 332 行、测试 357 行不计入
+  生产冻结（scripts//tests/ 不在 PRODUCTION_DIRS）。按惯例不 --update，
+  门禁维持已知 FAIL（与 r148–r153 相同）。
+
+[8] 复现命令
+  cd E:/新建文件夹/okx_quant_trading
+  .venv/Scripts/python.exe -m pytest \
+      tests/unit/test_r154_paper_matcher_v2.py tests/unit/test_r148_paper_matcher.py -q
+      # r148 19P + r154 19P = 38P
+  .venv/Scripts/python.exe scripts/ops/shadow_paper_report_v2.py --fetch
+      # -> data/shadow_paper_report_v2.json（L 口径入 stage1；M 对照）
+  .venv/Scripts/python.exe scripts/ops/shadow_paper_report.py --fetch \
+      --out data/shadow_paper_report_v1_same_window.json
+
+[9] 边界与结论
+- v2 尚为预注册稿：签字前 v1 仍是唯一判据；v2 采纳即触发 Stage 1
+  窗口重置（100 笔计数重起、≥4 周重计）。
+- v2 修正（容量/保证金/权益路径/bps/ATR 归位/双口径/分组/参考漂移）
+  后 Stage 1 仍诚实为红：核心否决 = mean_net_bps<0、dd>10%、SL 质量差、
+  filled<100（容量筛单所致）。
+- drift 两项 null 属结构性：影子仍为 shadow 模式（零委托），无真实
+  成交可与 mirror 配对；待恢复实盘/装载后自然出样本。
+- 本证据为非判据对照，不改变现场状态：暂停 + L0 武装 + shadow 保持。
+========================================================================

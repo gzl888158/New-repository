@@ -2629,7 +2629,16 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **L4 双口径（`risk/_adaptive_capital_utilization.py`）**：状态落盘 `capacity_target`、`uncapped_target`、`max_deployable_notional`、`per_order_notional_cap`、`deployed_notional`、`deployed_notional_ratio`、`strategy_margin_ratio`、`capacity_notional_target`、`target_basis=cap_clamped_margin`；达到帽目标 90% 时状态 `at_capacity`，不再发 low 告警（warmup 优先）。引擎报告/摘要同步暴露。
 - **测试**：新增 `test_r172_pending_order_margin.py`（23）+ `test_r172_cap_aware_target.py`（18）= **41 passed**；既有定向回归 19 文件 **359 passed**（241+59+59）；合计 **400 passed / 0 failed**。测试均在引擎停机态以普通优先级定向执行。
 - **产出**：`docs/ops/_r171_capital_allocation_utilization_plan.md` 增补第十节（四层落点、实盘复算、变更文件、回归）；本台账同步。
-- **遗留**：账本 SUI 残仓 margin 2.03 vs 交易所 1.4546（qty 7 vs 5）属既有账本/去重缺口，不在 r172 范围；R1-1 仍需用户 `.env` 切换子账户 Key 或截图证明；装载/恢复仅按用户发令。未提交 git。
+- **遗留**：账本 SUI 残仓 margin 2.03 vs 交易所 1.4546（qty 7 vs 5）属既有账本/去重缺口，不在 r172 范围；R1-1 仍需用户 `.env` 切换子账户 Key 或截图证明；装载/恢复仅按用户发令。
+- **入库**：用户 17:5x 发令「提交 git」，r171+r172 以 `2ebb97a` 提交（14 文件，+1426/−17）；未 push。
+
+## 2026-12-12 17:59 docs/ops 历史遗留清理：26 份点名证据入库、962 份分块产物纳入忽略（只动仓库）
+
+- **现状**：r171/r172 提交后 `git status` 仍有 **988** 个未跟踪文件，全部在 `docs/ops`：20 个 `.out`、3 个 `.md`、3 个非分块 `.txt`、746 个分块 `.txt`、182 个 `.err`、34 个 `.mutation-marker`，合计约 4.8MB。
+- **判定边界**：以台账/证据文档是否点名引用为界。**26 份**被点名或属同批验收/恢复/红查正文（19 份被文档引用 + 7 份同批正文/比对件）**入库**；**962 份** `_regression_*` 分块日志/err/变异标记为回归驱动临时产物，结论已由整份 `.out`/`.md` 承载，按 `.gitignore` 新规则（`docs/ops` 下的 `_regression_*`）**保留磁盘、不入库**。核验：被忽略的 962 份在台账与全部 docs 中**0 引用**。
+- **安全**：26 份候选按 `api_key|secret|passphrase|private_key|password` 等模式扫描 **0 命中**（未打印任何值）；未触碰 `.env`。
+- **门禁**：`ledger_row_gate.py` 结构 213 行全部规范；`--evidence` 332 条点名证据存在∧入库∧可逐条核对。注意 `.out` 不在该门禁 `EXT` 内，属已知盲区，本批已按人工点名把 20 份 `.out` 入库补齐。
+- **边界**：仅 `.gitignore` 与 `docs/ops` 证据入库；未改 config/.env、未重启/装载、未下单/撤单/划转；引擎仍停机，R1-1 前置未变。
 
 
 

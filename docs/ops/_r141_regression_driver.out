@@ -1,0 +1,28 @@
+[driver] BelowNormal set
+[driver] collecting ...
+[driver] 521 files / 8649 items
+[driver] 23 chunks
+[driver] chunk 00: rc=0 items~383 149s P=383 F=0 E=0 S=0
+[driver] chunk 01: rc=0 items~407 52s P=407 F=0 E=0 S=0
+[driver] chunk 02: rc=0 items~383 26s P=383 F=0 E=0 S=0
+[driver] chunk 03: rc=1 items~382 86s P=381 F=1 E=0 S=0
+[driver] chunk 04: rc=1 items~389 58s P=388 F=1 E=0 S=0
+[driver] chunk 05: rc=1 items~380 47s P=379 F=1 E=0 S=0
+[driver] chunk 06: rc=0 items~383 46s P=383 F=0 E=0 S=0
+[driver] chunk 07: rc=0 items~407 24s P=407 F=0 E=0 S=0
+[driver] chunk 08: rc=1 items~425 68s P=424 F=1 E=0 S=0
+[driver] chunk 09: rc=0 items~399 35s P=399 F=0 E=0 S=0
+[driver] chunk 10: rc=0 items~384 148s P=384 F=0 E=0 S=0
+[driver] chunk 11: rc=0 items~398 29s P=398 F=0 E=0 S=0
+[driver] chunk 12: rc=0 items~108 13s P=108 F=0 E=0 S=0
+[driver] chunk 13: rc=0 items~616 22s P=616 F=0 E=0 S=0
+[driver] chunk 14: rc=0 items~387 38s P=387 F=0 E=0 S=0
+[driver] chunk 15: rc=0 items~393 37s P=393 F=0 E=0 S=0
+[driver] chunk 16: rc=1 items~406 139s P=404 F=2 E=0 S=0
+[driver] chunk 17: rc=1 items~382 128s P=380 F=2 E=0 S=0
+[driver] chunk 18: rc=0 items~427 34s P=427 F=0 E=0 S=0
+[driver] chunk 19: rc=0 items~389 28s P=389 F=0 E=0 S=0
+[driver] chunk 20: rc=0 items~403 35s P=403 F=0 E=0 S=0
+[driver] chunk 21: rc=0 items~384 52s P=384 F=0 E=0 S=0
+[driver] chunk 22: rc=0 items~34 33s P=34 F=0 E=0 S=0
+[driver] DONE FAIL -> E:\新建文件夹\okx_quant_trading\docs\ops\_regression_20261209_121434_chunked_final.txt

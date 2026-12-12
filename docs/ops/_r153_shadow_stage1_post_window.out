@@ -1,0 +1,26 @@
+r153 观察窗后 shadow_paper_report.py --fetch 重跑输出（2026-12-10 09:16，UA+代理 127.0.0.1:7897 注入；仓内脚本未改）
+==============================================================================
+generated_at: 2026-12-10T09:16:42
+inputs: {"intents_path": "data/shadow_intents.jsonl", "intents": 753, "klines_symbols": 5, "base_capital": 14.1354}
+（注：抓取时 XRP-USDT-SWAP 一次读超时被跳过后补齐；intents 文件 1,510 行，其中 753 条落在 K 线覆盖窗内）
+counts: {"would_trade": 753, "filled": 592, "closed": 326, "open": 266, "unfilled": 161, "invalid": 0, "skipped_not_eligible": 0}
+metrics: {"filled": 592, "closed": 326, "wins": 65, "win_rate": 0.1994, "sum_net": -52.314287, "mean_net": -0.160473, "gross_sum": 56.936068, "cost_sum": 5.066971, "cost_gross_ratio": 0.088994, "sl_trades": 258, "sl_never_profitable_ratio": 0.3721, "max_drawdown_usdt": 52.427738, "max_drawdown_pct": 370.8967}
+coverage: {"attempts": 759, "matched": 753, "ratio": 0.9921, "note": "paused rejects vs intents"}
+drift: {"samples": 0, "p50_bp": null, "p90_bp": null, "note": "no paired fills"}
+stage1:
+  filled_ge_100            = True
+  mean_net_positive        = False
+  cost_gross_le_30pct      = True
+  sl_never_le_40pct        = True
+  zero_exchange_orders     = True
+  coverage_ge_99pct        = True
+  drift_p50_le_10bp        = None
+  drift_p90_le_30bp        = None
+  max_dd_le_10pct          = False
+  stage1_ready             = False
+
+对比首跑（07:43）：intents 499→753、filled 426→592、mean_net −0.16485→−0.16047、
+sl_never 36.16%→37.21%、coverage 99.2%→99.21%、max_dd 310.2%→370.9%（纸面口径）。
+九项 flag 结论不变：2 假（mean_net、max_dd）+ 2 null（drift 无配对样本）+ 5 真。
+口径说明：07:46 的 risk_l3 平仓意图为本地 shadow 拒绝的 orders.db 记录，不进入
+shadow_intents 统计；zero_exchange_orders 不受影响。

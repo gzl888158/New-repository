@@ -1,0 +1,54 @@
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +4335 (264597 -> 268932)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 kernel/external_flow.py: 247 -> 646 行 (+399)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 risk/global_risk.py: 2265 -> 2448 行 (+183)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 execution/order_executor/_position_eviction.py: 652 -> 785 行 (+133)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 execution/order_executor/_executor.py: 2301 -> 2426 行 (+125)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 execution/order_executor/_dependency_setup.py: 393 -> 495 行 (+102)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 core/roundtrip_cost.py: 454 -> 552 行 (+98)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 dashboard/alerts_routes.py: 259 -> 354 行 (+95)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 core/capital_adaptive_allocator.py: 611 -> 692 行 (+81)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 services/signal_processor.py: 2340 -> 2404 行 (+64)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 services/trading_recovery.py: 799 -> 853 行 (+54)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 core/okx_client.py: 3741 -> 3793 行 (+52)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 data/trade_journal.py: 1853 -> 1903 行 (+50)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 core/conditional_order_manager.py: 3031 -> 3073 行 (+42)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 strategies/trend/_entry.py: 394 -> 435 行 (+41)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_risk_monitor.py: 796 -> 835 行 (+39)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 decision/intelligent_decision_engine.py: 1454 -> 1491 行 (+37)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 execution/order_executor/_signal_handling.py: 612 -> 647 行 (+35)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 strategies/scalping/_entry.py: 439 -> 472 行 (+33)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 strategies/trend/_positions.py: 1011 -> 1044 行 (+33)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 data/sqlite_storage.py: 1636 -> 1667 行 (+31)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_config_builder.py: 1511 -> 1542 行 (+31)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 execution/order_executor/_order_tracking.py: 959 -> 989 行 (+30)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 utils/pause_ownership.py: 122 -> 151 行 (+29)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 core/profit_lock_engine.py: 561 -> 586 行 (+25)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 execution/order_attempt_tracker.py: 224 -> 244 行 (+20)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 core/equity_monitor.py: 1184 -> 1203 行 (+19)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 dashboard/capital_routes.py: 1016 -> 1032 行 (+16)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 618 -> 633 行 (+15)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 core/account_manager.py: 773 -> 787 行 (+14)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 kernel/profit_optimizer.py: 1318 -> 1330 行 (+12)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 dashboard_api.py: 653 -> 660 行 (+7)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 decision/validator_factory.py: 40 -> 46 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 core/adaptive_tp_sl_engine.py: 579 -> 583 行 (+4)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 data/agi_trade_feedback.py: 160 -> 163 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 execution/order_executor/_tp_sl_management.py: 410 -> 413 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 strategies/grid_strategy/_grid_strategy.py: 1208 -> 1210 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 strategies/grid_strategy/_stop_loss.py: 704 -> 706 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 strategies/grid_strategy/_config_init.py: 378 -> 379 行 (+1)；存量文件已冻结，请把新逻辑放到新模块
+  [C] 超长函数继续增长 execution/order_executor/_order_tracking.py::_track_active_orders: 841 -> 871 行；请先拆分而非加长
+  [C] 超长函数继续增长 strategies/trend/_entry.py::_generate_trend_signal: 305 -> 330 行；请先拆分而非加长
+  [C] 超长函数继续增长 risk/global_risk.py::_check_account_risk: 255 -> 275 行；请先拆分而非加长
+  [C] 超长函数继续增长 dashboard/alerts_routes.py::register_routes: 245 -> 264 行；请先拆分而非加长
+  [C] 超长函数继续增长 strategies/scalping/_entry.py::_generate_signal: 376 -> 393 行；请先拆分而非加长
+  [C] 超长函数继续增长 dashboard/capital_routes.py::get_capital_allocation: 165 -> 181 行；请先拆分而非加长
+  [C] 超长函数继续增长 dashboard/capital_routes.py::register_routes: 996 -> 1012 行；请先拆分而非加长
+  [C] 超长函数继续增长 execution/order_executor/_executor.py::__init__: 298 -> 308 行；请先拆分而非加长
+  [C] 超长函数继续增长 orchestration/scheduler/_scheduler.py::shutdown: 255 -> 263 行；请先拆分而非加长
+  [C] 超长函数继续增长 orchestration/scheduler/_scheduler.py::start: 292 -> 299 行；请先拆分而非加长
+  [C] 超长函数继续增长 execution/order_executor/_signal_handling.py::handle_signal: 267 -> 272 行；请先拆分而非加长
+  [C] 超长函数继续增长 execution/order_executor/_tp_sl_management.py::_place_staged_take_profit: 157 -> 160 行；请先拆分而非加长
+  [C] 超长函数继续增长 services/signal_processor.py::_process_signal: 458 -> 460 行；请先拆分而非加长
+  [C] 新函数过长 core/profit_lock_engine.py::compute: 153 行 >= 软上限 150；请拆分为小函数（重命名存量函数等同新函数）

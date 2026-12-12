@@ -1,0 +1,112 @@
+r153 装载与观察窗记录（2026-12-10）
+==============================================================================
+对象：加载 HEAD e5deb70（代码树 7db55d1）；保持 L0 + is_paused + OKXQT_SHADOW_MIRROR=shadow
+时间：预检 07:38 → backup 07:40:10 → kill main 07:40:39 → boot 07:40:55 → 观察窗收官 08:12:14
+（31.3min ≥ 30min）；异常复查至 08:15
+
+一、装载前后（摘要）
+- backup_state.py --label pre_r153_load → backup/pre_r153_load_20261210_074010
+  trading.db 119,275,520B integrity=ok（order_attempts 216,515 / position_history 57,824 /
+  equity_curve 58,585）；orders.db 20,189,184B（orders 16,550）；61 JSON；VERIFY OK
+- 停机：仅 taskkill real main 35492（venv shim 33992 随之退出）；watchdog 不动 → 重拉
+  shim 30020 → real main 25612；dashboard 未动
+- 交易所探针（只读，装前 07:40 / 装后 07:41）：totalEq 14.1410→14.1415；
+  POSITIONS=0 / PENDING=0 / ALGO=0
+
+二、boot 六项验收（07:41，全部通过）
+1) boot 指纹：commit=e5deb70, role=engine, pid=25612, tree_clean=false,
+   dirty_count=978（untracked-only）, dirty_py=[], config_dirty=[]          → 符合预期
+2) 暂停+DD：07:41:17.824 重新置位 is_paused=true, owner=engine:risk_drawdown,
+   DD 35.62% = (21.9721−14.1447)/21.9721, threshold 12%                       → 通过
+3) 零新单（boot 时刻）：orders.db 16,550 行、mtime 12-08 16:01；无新记录      → 通过
+4) 交易所探针：POSITIONS=0 / PENDING=0 / ALGO=0（totalEq 14.1415）           → 通过
+5) 影子样本续增：shadow_intents 992 → 1,006（boot 后 30min 内 1,144）       → 通过
+6) health/heartbeat：running，heartbeat pid=25612                          → 通过
+
+三、观察窗重大事件 E1：框架外 SOL 空仓（07:45:55）
+时间线（本机时）：
+- 07:45:55 账户账单 type=2/subType=2：SOL-USDT-SWAP sz=8.28 px=62.40
+  fee=−0.2583 —— 框架外开空（order_attempts 当日新增=0、orders.db 无对应成交 ⇒ 非引擎所下）
+- 07:46:01 引擎首次检测：LIQUIDATION IMMINENT (short) mark=62.40 liq=63.7877
+  (risk/global_risk.py:1385, CRITICAL, "force closing")
+- 07:46:03 / 07:46:13 / 07:46:19 交易所出现 3 条条件单（用户侧外部挂单, algoId 4172747…, live）：
+  SL 64.39 sz=8.28 / TP 59.87 sz=4.14 / SL 63.04 sz=8.28
+- 07:46:06 L3 position-risk monitor：L3 critical: closing SOL-USDT-SWAP
+  (orchestration/scheduler/_risk_monitor.py:352)
+- 07:46:07→07:46:31 executor 生成风控止损单 okxqtriskSOLSWA1796859986543stop
+  (strategy=risk_l3) → 本地 shadow_mode 拒绝：orders.db status=rejected,
+  exchange_order_id=null, reject_reason=shadow_mode；order_attempts +0
+  ⇒ 零交易所委托保持（该 +1 行为本地被拒记录，orders 基线更新为 16,551；
+  orders.db 主文件 mtime 未变因 WAL，-wal mtime 07:46）
+- 07:46:11 _handle_orphan_positions 检测到框架外持仓 → CRITICAL risk_event
+  orphan_SOL-USDT-SWAP_…（risk_events 当日唯一新增）
+- 07:46:14 data/manual_override_positions.json 写入 SOL-USDT-SWAP:short
+  (qty=−8.28, registered_at 07:46:14.767, note 登记待人工确认) → 即时豁免生效
+- 07:46:17 position_manager sync TimeoutError（瞬时，属网络超时族）
+- 此后：L3 每 ~20s 仍打 CRITICAL LIQUIDATION 告警（窗口内共 99 条），但减仓/平仓动作
+  每 ~5min 一次被 manual_override 保护跳过（07:56:37、08:01:43 全局风控；
+  08:06:46、08:11:47 条件单心跳补挂），零动作执行
+
+E1 结论（关键）：
+a) 持仓归属：框架外/用户手动仓（账单 + orders.db/order_attempts 双证），不属于引擎策略
+b) 引擎在「开仓(07:45:55) → 白名单重登记(07:46:14)」的 ~16–19s 无保护窗口内发起过
+   1 次平仓/止损尝试，被影子模式本地拦截，未触达交易所。若为 mirror/off 实盘模式，
+   该尝试可能真实成交 ⇒ 恢复清单④「预登记」由建议升级为强烈推荐（窗口实测 ~16s，
+   远大于历史估计 0.4s；且 EngineBookReader 代码门不覆盖 L3 保护单路径）
+c) 仓现状（08:14 只读探针）：short −8.28 @62.40，mark≈62.15、upl +2.07、
+   liq=63.7863、lever 50；活动保护 SL 63.04（先于强平价触发），另有一条冗余
+   SL 64.39（高于 liq，不会先触发）；TP 59.87×4.14；PENDING=0；ALGO=3（均为外部挂单）
+d) 权益影响：totalEq 14.1415→15.94（含外部浮盈）；engine_equity=14.2152（#500 外部
+   盈亏不计入）⇒ 引擎口径 DD≈35.3%，暂停保持；展示口径 DD 随 mark 波动（~27.5%）
+e) 熔断噪声（后果类，非新故障）：drawdown_acceleration 14 次（07:51–08:11）、
+   rapid_drawdown 5 次（07:49–08:09），由外部仓带来的权益曲线波动触发，均已 cooldown；
+   Drawdown reduce FAILED: no positions to reduce ×2（07:50，引擎无仓可减，安全）
+
+四、其余错误族（可归因，无新族）
+- 网络超时族：sync failures 41 / account-risk check 46 / reconciliation 34（今日累计，
+  起始 00:07–00:37，最后 08:02–08:10）——代理链路抖动，跨日既有
+- manual_override_liveness 例行豁免发布 23 条（boot 正常例程；SOL 此前因无持仓被放开，
+  重新出现持仓后由 orphan 流程重新登记——即 E1 竞态窗口的成因）
+- boot 链已知 31 条（#368 脏树宣告 / #486 权益未可信 / r122 sanity / MAX_DRAWDOWN×2 等）
+- traceback=0；无不可归因错误族
+
+五、观察窗收官状态（08:12:14 核验 + 08:14 复查）
+- heartbeat pid=25612 running（age 6.2s）；boot 指纹未变（e5deb70/pid 25612/dirty 978）
+- is_paused=true, owner=engine:risk_drawdown, repair_id=None
+- shadow_intents 992 → 1,144（+152，续增）；交易所零委托保持
+- orders 16,551（基线 16,550 + 1 条本地 shadow 拒绝）；risk_events 新增 1 条 orphan CRITICAL
+
+六、结论
+- 装载六项验收：boot 时刻全部通过
+- 观察窗稳定性：心跳连续、无 traceback、无不可归因错误族 —— 达标
+- 观察窗唯一重大事件 E1：框架外手动仓出现 + 引擎 L3 在其无保护窗口内发起 1 次平仓意图，
+  被影子模式拦截（零交易所委托未破、用户仓位未被动）；此后保护生效、动作全部跳过
+- 观察窗期间未执行任何处置动作；暂停 / L0 / 手动仓 / 交易所条件单维持现状
+
+七、边界与待办
+- 本记录全部为只读核验；未下单/撤单/划转；未改代码/配置/阈值；.env 与密钥未打印
+- SOL-USDT-SWAP:short 白名单登记 note=登记待人工确认 —— 待操作者确认登记（或处置仓位）
+- 告警刷屏（LIQUIDATION CRITICAL ~20s/条）在仓位存续期间持续，属噪声级，不动作
+
+八、窗口后跟进（09:14–09:17 复查）
+- 09:12:06 该仓已**外部平仓**：两笔 type=2/subType=1 @61.25（7.92 + 0.36），合计
+  pnl **+9.522**、fee −0.1014；余额 13.867→23.2755。非引擎行为：orders.db 自 boot 起
+  仅 1 条（07:46 影子拒绝记录）；09:12:18 引擎以 `_ghost_bill_backfill` 从账单回填该笔
+  ghost close（pnl=9.5220, 2 bill(s)），09:12:19 RiskGate 移除陈旧仓位，09:12:21
+  EnterpriseSync stale 告警后自愈，09:14:00 #129 liveness 连续 2 次确认无持仓 ⇒ 放开
+  自动风险处置保护（白名单登记保留，未删除）。
+- 告警终止：IMMINENT 最后 08:28:58、WARNING 最后 09:12:03；09:12:10 后 SOL 告警/跳过
+  行数 = 0（刷屏随仓位消失终止，无残留循环）。
+- 全账户账单（07:40 起）共 4 条，全部 SOL 手动仓：开仓 07:45:55、资金费 08:00:01、
+  平仓 09:12:06×2；无其它品种成交 ⇒ **交易所委托零新增自装载起保持**（orders 16,551，
+  boot 后新增仅 1 条本地 shadow 拒绝）。
+- 尾噪（均可归因、已消解）：08:42:01 合规一次性告警（持仓集中度过高 SOL）；
+  drawdown_acceleration 最后 09:13:35、rapid_drawdown 最后 09:12:36（手动仓权益波动触发，
+  无执行后果）；网络超时族继续偶发（sync/对账/全量同步，最后 09:14–09:15，代理链路抖动，
+  跨日既有）。
+- Stage 1 重跑（09:16，`_r153_shadow_stage1_post_window.out`）：intents 499→753、
+  filled 426→592；九项 flag 不变（mean_net −0.16047 负、max_dd 370.9% 超限、drift null、
+  其余 5 真）⇒ stage1_ready=false 结论不变。口径说明：07:46 的 risk_l3 平仓意图为本地被拒
+  订单记录，不进入 shadow_intents 统计；zero_exchange_orders 不受影响。
+- 结论：观察窗事件闭环（外部开仓 → 影子拦截引擎干预 → 保护生效 → 外部平仓 → 保护释放），
+  全程用户仓位未被系统触碰，交易所零委托保持；观察窗收官有效。

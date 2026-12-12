@@ -60,3 +60,8 @@ orchestration/data/
 
 # Qbot 纸面引擎运行时（行情/账本/监督状态；源码在 qbot/）
 runtime/
+
+# 回归驱动的分块临时产物（docs/ops/_regression_<时间>_chunked_*.txt/.err 与
+# _regression_<时间>_chunked.mutation-marker）：逐块日志可由整份 .out 复算，
+# 结论已入台账/证据文档。保留在磁盘供复核，不逐块入库（2026-12-12 清理）。
+docs/ops/_regression_*

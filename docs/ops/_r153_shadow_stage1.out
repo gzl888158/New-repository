@@ -1,0 +1,20 @@
+r153 装载后 shadow_paper_report.py --fetch 一次性运行输出（2026-12-10 07:44，UA+代理 127.0.0.1:7897 注入；仓内脚本未改）
+==============================================================================
+generated_at: 2026-12-10T07:43:04
+inputs: {"intents_path": "data/shadow_intents.jsonl", "intents": 499, "klines_symbols": 5, "base_capital": 14.1354}
+counts: {"would_trade": 499, "filled": 426, "closed": 266, "open": 160, "unfilled": 73, "invalid": 0, "skipped_not_eligible": 0}
+metrics: {"filled": 426, "closed": 266, "wins": 39, "win_rate": 0.1466, "sum_net": -43.850191, "mean_net": -0.16485, "gross_sum": 46.359412, "cost_sum": 4.029056, "cost_gross_ratio": 0.086909, "sl_trades": 224, "sl_never_profitable_ratio": 0.3616, "max_drawdown_usdt": 43.850191, "max_drawdown_pct": 310.2154}
+coverage: {"attempts": 503, "matched": 499, "ratio": 0.992, "note": "paused rejects vs intents"}
+drift: {"samples": 0, "p50_bp": null, "p90_bp": null, "note": "no paired fills"}
+stage1:
+  filled_ge_100            = True
+  mean_net_positive        = False
+  cost_gross_le_30pct      = True
+  sl_never_le_40pct        = True
+  zero_exchange_orders     = True
+  coverage_ge_99pct        = True
+  drift_p50_le_10bp        = None
+  drift_p90_le_30bp        = None
+  max_dd_le_10pct          = False
+  stage1_ready             = False
+note: shadow 模式零交易所委托；coverage/drift 需真实 order_placed/filled 才有样本

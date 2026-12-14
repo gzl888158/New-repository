@@ -30,6 +30,7 @@ from datetime import datetime
 from loguru import logger
 
 from kernel.focus_starvation import FocusStarvationBreaker
+from kernel.focus_candidate_pool import CandidatePool
 
 
 DECISION_LOG_SCHEMA = "allocation_decision.v1"
@@ -129,6 +130,9 @@ class CapitalAdaptiveAllocator:
         self._cached_focus: Optional[Tuple[str, str]] = None
         self._cached_focus_at: float = 0.0
         self._focus_breaker = FocusStarvationBreaker(cfg)
+        # r177（T2.2）：候选池——symbol 门白名单（默认关；黑名单实时活取，fail-closed）
+        self._candidate_pool = CandidatePool.from_config(
+            cfg, provider_getter=lambda: self._blacklist_provider)
 
         logger.info(
             f"CapitalAdaptiveAllocator initialized: enabled={self._enabled}, "
@@ -660,13 +664,18 @@ class CapitalAdaptiveAllocator:
             self._strategy_signal_seen_at[strategy_name] = time.monotonic()
         focused_symbol = self.get_focused_symbol()
 
+        # r177（T2.2）：候选池——非聚焦币在池内且未被实时黑名单拦截时放行 symbol 门
+        # （策略焦点 / single_position / 死锁防御 / 下游闸门均不变）。
+        pool_pass = bool(base and base != focused_symbol
+                         and self._candidate_pool.allows(base))
+
         # 死锁防御：该币种已持仓时放行 symbol 检查（允许补仓 / 同币种策略切换），
         # 避免 focused_symbol 漂移后已有仓位被锁死无法操作（如持仓 SOL 但
         # focused_symbol 变为 ARB，SOL 的补仓信号被 symbol_not_focused 拒绝）。
         held_bases = self._held_symbol_bases()
         if base not in held_bases and base and not focused_symbol:
             return False, "no_eligible_symbol"
-        if base not in held_bases and base and base != focused_symbol:
+        if base not in held_bases and base and base != focused_symbol and not pool_pass:
             return False, "symbol_not_focused"
         if strategy_name and focused_strategy and strategy_name != focused_strategy:
             return False, "strategy_not_focused"
@@ -674,7 +683,7 @@ class CapitalAdaptiveAllocator:
             return False, "single_position_limit"
 
         self._focus_breaker.note_allow()
-        return True, ""
+        return True, ("allow_pool" if pool_pass else "")
 
     # ─────────────────────────────────────────────────────────────
     # 摘要

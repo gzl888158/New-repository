@@ -2718,5 +2718,15 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **待拍板**：① 池组成（推荐 {XRP,SUI,ARB}）；② 影子窗时长（推荐 24h，备选 12h）；③ 仅放 symbol 门（策略焦点不放开）；④ Phase 2 回滚阈值；⑤ 执行顺序（先代码+测试提交，等改 `.env` 发令再进 Phase 1）。
 - **证据**：`docs/ops/_r177_t22_candidate_pool_plan.md`、`docs/ops/_r177_pool_replay_20261214.json`。
 
+## 2026-12-14 r177 阶段 2 T2.2：多币候选池代码+测试（未装载，等 Phase 1 发令）
+
+- **授权与边界**：用户对方案五项推荐全采纳（池 {XRP,SUI,ARB} / 影子 24h / 仅放 symbol 门 / 5 条回滚阈值 / 先代码后装载）。本批交付代码+测试并提交；**未改 config/`.env`、未重启引擎（23328 继续运行）、未下单/撤单/划转**。
+- **实现**：新增 `kernel/focus_candidate_pool.py`（82 行，默认关/fail-closed/黑名单活取，提供器异常拒绝池路径）；`capital_adaptive_allocator` 692→701 行（+9 接线）：`_evaluate_open_core` 仅放宽 symbol 门，池放行 `(True, "allow_pool")`，策略焦点/single_position/死锁防御/饥饿旁路原序不变；`allocation_decisions` 不改 schema（audit 按 allowed 布尔、signal_processor 仅拒绝时消费 reason，已核对）。
+- **红→绿**：新增 `tests/unit/test_r177_candidate_pool.py` 18 项；红证（stash 回退接线）**5 failed / 13 passed**（`docs/ops/_r177_candidate_pool_red.out`）→ 绿 **18 passed（2.45s）**。
+- **定向回归**（14 文件：r177+focus/allocator+r84/r140/r160+capital_config+config_consistency+197+open_chain+r396+r147+r122+r86；BelowNormal）：**208 passed / 0 failed，40.22s**。
+- **门禁**：复杂度 [B] 违规集 **46=46 零新增**（allocator 611→701 既有条目数值平移）；[A] +6375 属已知红；架构 **PASS**（包 21、环 1，kernel fan-in 13 不变）。
+- **下一步**：Phase 1 影子窗口——等用户把 `.env` `OKXQT_SHADOW_MIRROR=off→shadow` 并发令后，最小停机窗装载（config 备份+diff、`candidate_pool_mode: true`）；24h 验收与中止条件按方案 §四；Phase 2 回滚 = 单键 false + 重启。
+- **证据**：`docs/ops/_r177_candidate_pool.md`、`docs/ops/_r177_candidate_pool_red.out`、`docs/ops/_regression_20261214_r177_{targeted,complexity,arch}.out`（`.out` 按 `.gitignore` 不入库）。
+
 
 

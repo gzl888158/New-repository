@@ -1,0 +1,72 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 18 items
+
+tests\unit\test_r177_candidate_pool.py .........F..FFF..F                [100%]
+
+================================== FAILURES ===================================
+______________ TestEvaluateOpenPoolGate.test_pool_symbol_allowed ______________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r177_candidate_pool.py:131: in test_pool_symbol_allowed
+    assert alloc.evaluate_open("XRP-USDT-SWAP", "trend", 0) == (True, "allow_pool")
+E   AssertionError: assert (False, 'symbol_not_focused') == (True, 'allow_pool')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 11:35:52.038 | INFO     | core.capital_adaptive_allocator:__init__:133 - CapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=trend, focus_symbol=ARB, single_position=False
+________ TestEvaluateOpenPoolGate.test_blacklisted_pool_symbol_blocked ________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r177_candidate_pool.py:149: in test_blacklisted_pool_symbol_blocked
+    assert alloc.evaluate_open("XRP-USDT-SWAP", "trend", 0) == (True, "allow_pool")
+E   AssertionError: assert (False, 'symbol_not_focused') == (True, 'allow_pool')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 11:35:52.470 | INFO     | core.capital_adaptive_allocator:__init__:133 - CapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=trend, focus_symbol=ARB, single_position=False
+__ TestEvaluateOpenPoolGate.test_strategy_gate_still_applies_to_pool_symbol ___
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r177_candidate_pool.py:153: in test_strategy_gate_still_applies_to_pool_symbol
+    assert alloc.evaluate_open("XRP-USDT-SWAP", "grid", 0) == (
+E   AssertionError: assert (False, 'symbol_not_focused') == (False, 'stra..._not_focused')
+E     
+E     At index 1 diff: 'symbol_not_focused' != 'strategy_not_focused'
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 11:35:52.495 | INFO     | core.capital_adaptive_allocator:__init__:133 - CapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=trend, focus_symbol=ARB, single_position=False
+_ TestEvaluateOpenPoolGate.test_single_position_still_applies_to_pool_symbol __
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r177_candidate_pool.py:158: in test_single_position_still_applies_to_pool_symbol
+    assert alloc.evaluate_open("XRP-USDT-SWAP", "trend", 1) == (
+E   AssertionError: assert (False, 'symbol_not_focused') == (False, 'sing...sition_limit')
+E     
+E     At index 1 diff: 'symbol_not_focused' != 'single_position_limit'
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 11:35:52.522 | INFO     | core.capital_adaptive_allocator:__init__:133 - CapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=trend, focus_symbol=ARB, single_position=True
+___________ TestPoolAuditTrail.test_decision_log_records_allow_pool ___________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r177_candidate_pool.py:182: in test_decision_log_records_allow_pool
+    assert alloc.evaluate_open("XRP-USDT-SWAP", "trend", 0) == (True, "allow_pool")
+E   AssertionError: assert (False, 'symbol_not_focused') == (True, 'allow_pool')
+E     
+E     At index 0 diff: False != True
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 11:35:52.571 | INFO     | core.capital_adaptive_allocator:__init__:133 - CapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=trend, focus_symbol=ARB, single_position=False
+============================== warnings summary ===============================
+tests/unit/test_r177_candidate_pool.py::TestPoolAuditTrail::test_decision_log_records_allow_pool
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: grid_adaptive_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r177_candidate_pool.py::TestEvaluateOpenPoolGate::test_pool_symbol_allowed
+FAILED tests/unit/test_r177_candidate_pool.py::TestEvaluateOpenPoolGate::test_blacklisted_pool_symbol_blocked
+FAILED tests/unit/test_r177_candidate_pool.py::TestEvaluateOpenPoolGate::test_strategy_gate_still_applies_to_pool_symbol
+FAILED tests/unit/test_r177_candidate_pool.py::TestEvaluateOpenPoolGate::test_single_position_still_applies_to_pool_symbol
+FAILED tests/unit/test_r177_candidate_pool.py::TestPoolAuditTrail::test_decision_log_records_allow_pool
+=================== 5 failed, 13 passed, 1 warning in 7.42s ===================

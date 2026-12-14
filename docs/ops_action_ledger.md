@@ -2754,3 +2754,11 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 
 
 
+
+## 2026-12-14 r177 Phase 1 里程碑：SUI SL 触发→容量释放→影子首单抑制（零委托）
+
+- **触发平仓（交易所侧）**：14:11 前后 SUI 上穿 SL 0.583，`sl sz=9` 触发、空仓 -9 整体平仓；引擎 14:11:15 `Position removed` + grid 清理 3 层 + orphan DB 回收；探针 positions=1（仅 XRP -0.14）、frozen 8.13→5.42、cashBal 14.85→17.39、totalEq≈30.52（SUI 实现亏损 ≈-0.053U 量级）。
+- **容量释放**：2/2→1/2；14:14 起 `position_capacity_full`=0；`shadow_intents`/`allocation_decisions` mtime 14:13:57 起有首批样本。
+- **影子首单全链证据**（名义 5.50U 合规，>8U=0）：14:13:57.721 intent（SUI grid short 9.4525@0.5816）→ verdict **passed** → 14:13:57.724 决策 `allowed=true reason=allow alloc=1.0`（本次聚焦放行，allow_pool 尚无样本）→ 14:13:58.428 `[shadow] suppressed live order`；orders.db 新增 **status=rejected / reject_reason=shadow_mode / exchange_order_id=NULL**（rejected 14605→14606 即该行），交易所零委托。
+- **判读**：此前 0 intents 确系容量门所致，与 shadow 开关无关（深化归因事实闭环）；窗口安全侧+信号侧证据均已开始积累。XRP SL0.07 距 +0.49%，若触发仅部分平仓不释放容量；裸口 0.06 维持原提示。
+- **证据**：`docs/ops/_r177_phase1_first_suppression.md`、`docs/ops/_r177_phase1_first_suppression.out`。

@@ -1,0 +1,27 @@
+=== r177 Phase 1 first shadow suppression evidence (2026-12-14 14:13) ===
+[orders.db] reject_reason=shadow_mode row:
+{
+ "trace_id": "evt-mxmvn9hm-00221",
+ "exchange_order_id": null,
+ "cl_ord_id": "okxqtgridSUISWA1797228838426grid",
+ "algo_id": null,
+ "symbol": "SUI-USDT-SWAP",
+ "side": "sell",
+ "pos_side": "short",
+ "order_type": "",
+ "price": "0.5816",
+ "quantity": "9.45253932",
+ "filled_quantity": "0.0",
+ "status": "rejected",
+ "strategy": "grid",
+ "create_time": "1797228837.8148863",
+ "update_time": "1797228838.4286752",
+ "raw_json": "{\"symbol\": \"SUI-USDT-SWAP\", \"direction\": \"short\", \"price\": 0.5816, \"quantity\": 9.45253932, \"leverage\": 2, \"strategy_name\": \"grid\", \"signal_type\": \"grid_trade\", \"clOrdId\": \"\", \"order_type\": \"\", \"pendin",
+ "reject_reason": "shadow_mode"
+}
+[orders.db] status counts: {'cancelled': 572, 'filled': 1994, 'rejected': 14606}
+[shadow_intents.jsonl] rows since 14:13:
+  {"ts": "2026-12-14T14:13:57.721478", "event": "intent", "seq": 1, "intent_id": "SI00000001", "mode": "shadow", "phase": "pre_risk_gate", "trace_id": "evt-mxmvn9hm-00221", "signal_id": "9213b10c-0838-4f55-8cc8-24783e8f39e6", "symbol": "SUI-USDT-SWAP", "strategy
+  {"ts": "2026-12-14T14:13:57.723492", "event": "verdict", "intent_id": "SI00000001", "mode": "shadow", "verdict": "passed", "reason": ""}
+[allocation_decisions.jsonl] rows since 14:13:
+  {"schema": "allocation_decision.v1", "ts": "2026-12-14T14:13:57.724", "symbol": "SUI-USDT-SWAP", "strategy": "grid", "allowed": true, "reason": "allow", "mode": "focused", "layer": "focused_allocation", "allocation": 1.0, "open_position_count": 1, "trace_id": 

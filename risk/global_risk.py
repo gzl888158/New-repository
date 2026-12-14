@@ -234,6 +234,8 @@ class GlobalRiskControl:
         # 超时保护
         self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0)
         self._file_io_timeout = 5.0
+        # r177.2：账户级监控循环节拍（原硬编码 5s；抽为属性便于单测）
+        self._monitor_interval = 5.0
 
     def _classify_tier_fault_scope(self, position_count: int) -> str:
         """#51：单标的故障（恰好 1 个持仓回撤）→ single；多标的/无持仓 → multi（保守）。"""
@@ -532,70 +534,92 @@ class GlobalRiskControl:
         return applied
 
     async def _monitor_loop(self):
-        # 每个检查独立兜底：单个检查异常不能杀死整个风控监控循环（fail-safe）
+        # r177.2：监督壳——迭代体内任何未捕获异常（含 IO 通道超时）都不得杀死账户级监控。
+        # 12-14 事故：三处裸 wait_for(5s) 在代理风暴/线程池饥饿时抛 TimeoutError，循环
+        # 静默死亡 6h（risk_status/equity_ledger 停更 12:08:35.9，
+        # 详见 docs/ops/_r177_account_risk_deepdive.md）。取消语义不变：CancelledError 穿透。
         while True:
-            if not self._equity_initialized and time.monotonic() >= self._equity_init_retry_at:
-                self._equity_init_retry_at = time.monotonic() + 30
-                try:
-                    if await self._initialize_equity():
-                        # #354：重试成功同样**不**自动解除暂停。这条分支正是 11-25 那次
-                        # 「鉴权一恢复就静默开仓」的入口，按运营者下令改成只提示资格。
-                        if is_equity_self_lock(self._pause_reason):
-                            logger.warning(
-                                "#354 权益基准重试成功，暂停保持：解除须运营者显式 "
-                                f"global_resume（当前原因串={self._pause_reason!r}）"
-                            )
-                        logger.info("Global risk equity baseline initialized; normal risk monitoring enabled")
-                except Exception as e:
-                    logger.error(f"Failed to retry global risk equity initialization: {e}")
             try:
-                # #497：先补框架外成交台账，再算权益口径（本轮窗口 20s 节流，见 tracker）。
-                if self._external_pnl_exclusion_enabled:
-                    await asyncio.to_thread(self._external_trade_tracker.maybe_poll)
+                await self._monitor_iteration()
             except asyncio.CancelledError:
                 raise
-            except Exception as e:
-                logger.error(f"Error in external trade flow poll: {e}")
+            except Exception as e:  # noqa: BLE001
+                logger.error(
+                    f"[r177.2] Global risk monitor iteration crashed, continuing: "
+                    f"{type(e).__name__}: {e}")
+            await asyncio.sleep(self._monitor_interval)
+
+    async def _run_io_step(self, name: str, fn) -> None:
+        """r177.2：IO 通道统一兜底——超时/异常只记日志，本轮跳过，不得杀死循环。
+
+        wait_for 超时只取消 await，不取消线程内工作（线程仍会跑完；
+        监控循环按自身节拍进入下一轮，不再被单步阻塞）。
+        """
+        try:
+            await asyncio.wait_for(asyncio.to_thread(fn), timeout=self._file_io_timeout)
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"[r177.2] {name} 超过 {self._file_io_timeout:.1f}s 未完成"
+                f"（线程仍在执行），本轮跳过")
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"[r177.2] Error in {name}: {e}")
+
+    async def _monitor_iteration(self):
+        # 每个检查独立兜底：单个检查异常不能杀死整个风控监控循环（fail-safe）
+        if not self._equity_initialized and time.monotonic() >= self._equity_init_retry_at:
+            self._equity_init_retry_at = time.monotonic() + 30
             try:
-                await self._check_account_risk()
-            except asyncio.CancelledError:
-                raise
+                if await self._initialize_equity():
+                    # #354：重试成功同样**不**自动解除暂停。这条分支正是 11-25 那次
+                    # 「鉴权一恢复就静默开仓」的入口，按运营者下令改成只提示资格。
+                    if is_equity_self_lock(self._pause_reason):
+                        logger.warning(
+                            "#354 权益基准重试成功，暂停保持：解除须运营者显式 "
+                            f"global_resume（当前原因串={self._pause_reason!r}）"
+                        )
+                    logger.info("Global risk equity baseline initialized; normal risk monitoring enabled")
             except Exception as e:
-                logger.error(f"Error in _check_account_risk: {e}")
-            try:
-                await self._check_position_risk()
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                logger.error(f"Error in _check_position_risk: {e}")
-            try:
-                await self._check_consecutive_losses()
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                logger.error(f"Error in _check_consecutive_losses: {e}")
-            try:
-                await self._check_circuit_breakers()
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                logger.error(f"Error in _check_circuit_breakers: {e}")
-            # 检查是否有手动重置指令
-            await asyncio.wait_for(
-                asyncio.to_thread(self._check_manual_controls),
-                timeout=self._file_io_timeout
-            )
-            # 消费告警引擎/dashboard 下发的干预信号（告警 → 交易动作闭环）
-            await asyncio.wait_for(
-                asyncio.to_thread(self._check_alert_intervention),
-                timeout=self._file_io_timeout
-            )
-            # 导出风控状态到JSON文件，供dashboard读取真实状态（放到线程池避免阻塞事件循环）
-            await asyncio.wait_for(
-                asyncio.to_thread(self._export_risk_status),
-                timeout=self._file_io_timeout
-            )
-            await asyncio.sleep(5)
+                logger.error(f"Failed to retry global risk equity initialization: {e}")
+        try:
+            # #497：先补框架外成交台账，再算权益口径（本轮窗口 20s 节流，见 tracker）。
+            if self._external_pnl_exclusion_enabled:
+                await asyncio.to_thread(self._external_trade_tracker.maybe_poll)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"Error in external trade flow poll: {e}")
+        try:
+            await self._check_account_risk()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"Error in _check_account_risk: {e}")
+        try:
+            await self._check_position_risk()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"Error in _check_position_risk: {e}")
+        try:
+            await self._check_consecutive_losses()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"Error in _check_consecutive_losses: {e}")
+        try:
+            await self._check_circuit_breakers()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"Error in _check_circuit_breakers: {e}")
+        # 检查是否有手动重置指令
+        await self._run_io_step("_check_manual_controls", self._check_manual_controls)
+        # 消费告警引擎/dashboard 下发的干预信号（告警 → 交易动作闭环）
+        await self._run_io_step("_check_alert_intervention", self._check_alert_intervention)
+        # 导出风控状态到JSON文件，供dashboard读取真实状态（放到线程池避免阻塞事件循环）
+        await self._run_io_step("_export_risk_status", self._export_risk_status)
 
     def _manual_journal(self, record: Dict[str, Any]) -> None:
         """#366：磁盘通道的每一次处置（含拒绝）都进台账；写失败不许吞掉结论。"""

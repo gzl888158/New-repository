@@ -233,4 +233,8 @@ def test_global_risk_wiring_ast_gate():
     pos = _called_names(funcs["_check_position_risk"])
     assert "is_foreign_position" in pos, "框架外持仓判定未接 #497"
     loop = _called_names(funcs["_monitor_loop"])
-    assert "maybe_poll" in loop, "框架外成交轮询未接 #497"
+    # r177.2：监控体抽为 _monitor_iteration（监督壳续跑），接线判据随结构下潜且更严：
+    # 壳必须接迭代体，迭代体必须接 #497 轮询。
+    assert "_monitor_iteration" in loop, "r177.2 监督壳未接迭代体"
+    body = _called_names(funcs["_monitor_iteration"])
+    assert "maybe_poll" in body, "框架外成交轮询未接 #497"

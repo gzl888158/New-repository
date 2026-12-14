@@ -2790,3 +2790,14 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **拍板项**：A（建议）维持影子窗至 12-15 12:07、窗末同窗装载 r177.1+r177.2；B 立即最短停机窗重启（打断影子窗、重注入 shadow env）。等用户发令，未自行重启/改运行态。
 - **运营提示（故障未修期间）**：紧急停手走 dashboard kill switch（命令环 L0 活）；不要依赖 `data/risk_control.json`（消费方已死）。
 - **证据**：`docs/ops/_r177_account_risk_deepdive.md`、`docs/ops/_r177_account_risk_deepdive.out`（进程/mtime/risk_status 全文/日志计数/stderr/equity_ledger 尾）。
+
+## 2026-12-14 r177.2 阶段 2 T2.2：账户级监控监督壳 + 心跳看门狗（代码+测试，未装载）
+
+- **授权与背景**：用户拍板 **A**——维持影子窗至 12-15 12:07，r177.2 先行红绿门禁、窗末与 r177.1 同窗装载。事故依据 `_r177_account_risk_deepdive.md`（`_monitor_loop` 12-14 静默死亡 6h，三处裸 wait_for 超时为疑似根因）。
+- **实现**：
+  - `risk/global_risk.py`（+82/−58，净 **+24**）：`_monitor_loop` 拆为**监督壳** + `_monitor_iteration`——迭代体任何未捕获异常记 ERROR 后下一轮继续（CancelledError 穿透，停机语义不变）；新增 `_run_io_step` 统一兜底三处 IO 通道（manual_controls / alert_intervention / export_risk_status：TimeoutError→WARNING 本轮跳过、其它异常→ERROR，均不得杀死循环）；节拍抽为 `_monitor_interval=5.0`（可测）。
+  - `orchestration/scheduler/_monitoring.py`（+46/−0）：auto_recovery 环（60s 节拍，**独立于 GlobalRisk 循环**）新增 `_risk_status_staleness_check`——`risk_status.json` 停更 >120s 且 `writer.pid==自身` → CRITICAL 日志 + `RISK_MONITOR_STALE` 告警（600s 限频；只告警不自动重启）。
+- **红→绿**：新增 `tests/unit/test_r177_2_monitor_loop.py` 11 项；修码前红证 **6 failed / 2 passed**（alert 超时杀循环、旧实现单轮即止、`_run_io_step` 缺失、两项结构闸门；2 项为既有兜底/取消语义回归锁）——`docs/ops/_r177_2_monitor_red.out`。修码后定向 14 文件 **271 passed（18.68s）**——`docs/ops/_r177_2_monitor_green.out`。`test_r116` AST 接线门禁随结构下潜并**收紧**（壳→`_monitor_iteration`→maybe_poll 双层断言）。
+- **门禁**：架构 **29 passed**；复杂度冻结**已知红（不 --update）**——[A] 264,597→271,268（本批生产码净 **+70**：global_risk +24、_monitoring +46；其余增量为仓内其他未提交 WIP，不属本批）；[B] global_risk 2,540 行（+275 为既有条目平移）、_monitoring 969 行（+98 平移）均在既有违规集；**无新增 [C]**（新函数 ≤50 行）——`docs/ops/_r177_2_monitor_gate.out`。
+- **运行态**：**未装载、未重启**（engine 20872 影子窗照常；当前进程仍跑旧循环代码，故死循环风险面与深化报告 §6.3 一致：窗口内零真实委托 + EquityMonitor/L5/kill switch/交易所 SL 仍在）。装载计划：**窗末 12-15 12:07 后与 r177.1 同一停机窗**（需 shadow env 重注入、窗口数据届时已满 24h）。
+- **遗留/注意**：看门狗与监督壳仅在装载后生效；装载后首个窗口需核对 risk_status mtime 持续刷新、`RISK_MONITOR_STALE` 不误报；`_run_io_step` 超时时线程仍会跑完（下一轮不等待它，极端下可能出现同函数两线程并行——写盘为原子替换，风险可接受并留 WARNING 痕迹）。

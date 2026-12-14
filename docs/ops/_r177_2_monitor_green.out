@@ -1,0 +1,39 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 271 items
+
+tests\unit\test_r177_2_monitor_loop.py ...........                       [  4%]
+tests\unit\test_r116_external_pnl_exclusion.py ...............           [  9%]
+tests\unit\test_r80_explicit_resume_354.py ...............               [ 15%]
+tests\unit\test_r84_manual_control_channel_366.py ....................   [ 22%]
+tests\unit\test_r138_equity_ledger.py ..................                 [ 29%]
+tests\unit\test_r72_live_state_writer_isolation_301.py ....              [ 30%]
+tests\unit\test_r72_pause_criterion_visibility_298.py .................. [ 37%]
+.                                                                        [ 37%]
+tests\unit\test_r486_equity_verified.py .........                        [ 40%]
+tests\unit\test_r177_candidate_pool.py .........................         [ 50%]
+tests\unit\test_r80_operator_kill_switch_355.py ..............           [ 55%]
+tests\unit\test_clock_skew_freshness_r86.py .......................      [ 63%]
+tests\unit\test_order_mutation_scope.py ..........                       [ 67%]
+tests\unit\test_r117_ringfenced_copy_equity.py ............              [ 71%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 81%]
+...................................................                      [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r97_blocking_reads_off_loop.py::test_startup_stop_loss_reconcile_runs_off_loop
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, global_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 271 passed, 2 warnings in 18.68s =======================

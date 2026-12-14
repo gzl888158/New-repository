@@ -1,0 +1,52 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 8 items
+
+tests\unit\test_r177_2_monitor_loop.py FF..FFFF                          [100%]
+
+================================== FAILURES ===================================
+__________ TestSupervisorSurvival.test_loop_beats_across_iterations ___________
+tests\unit\test_r177_2_monitor_loop.py:111: in test_loop_beats_across_iterations
+    assert obj.calls["export"] >= 2, f"导出心跳未持续（export={obj.calls['export']}）"
+E   AssertionError: 导出心跳未持续（export=1）
+E   assert 1 >= 2
+__ TestSupervisorSurvival.test_alert_intervention_timeout_does_not_kill_loop __
+tests\unit\test_r177_2_monitor_loop.py:127: in test_alert_intervention_timeout_does_not_kill_loop
+    assert alive, "alert_intervention 超时后循环必须存活（旧实现被 TimeoutError 杀死）"
+E   AssertionError: alert_intervention 超时后循环必须存活（旧实现被 TimeoutError 杀死）
+E   assert False
+_______________ TestIoStepGuard.test_io_step_swallows_exception _______________
+tests\unit\test_r177_2_monitor_loop.py:161: in test_io_step_swallows_exception
+    await obj._run_io_step("broken_step", _broken)  # 不得抛出
+          ^^^^^^^^^^^^^^^^
+E   AttributeError: 'GlobalRiskControl' object has no attribute '_run_io_step'
+___________ TestIoStepGuard.test_io_step_times_out_without_raising ____________
+tests\unit\test_r177_2_monitor_loop.py:172: in test_io_step_times_out_without_raising
+    await obj._run_io_step("slow_step", _slow)
+          ^^^^^^^^^^^^^^^^
+E   AttributeError: 'GlobalRiskControl' object has no attribute '_run_io_step'
+___________ TestStructuralGate.test_iteration_has_no_bare_wait_for ____________
+tests\unit\test_r177_2_monitor_loop.py:184: in test_iteration_has_no_bare_wait_for
+    assert "_monitor_iteration" in funcs, "r177.2 迭代体缺失"
+E   AssertionError: r177.2 迭代体缺失
+E   assert '_monitor_iteration' in {'_writer_identity': <ast.FunctionDef object at 0x000001D57E46AE10>, '_parse_provenance_ts': <ast.FunctionDef object a...onDef object at 0x000001D57F44F410>, '_classify_tier_fault_scope': <ast.FunctionDef object at 0x000001D57E33FF10>, ...}
+_____________ TestStructuralGate.test_three_io_steps_are_guarded ______________
+tests\unit\test_r177_2_monitor_loop.py:195: in test_three_io_steps_are_guarded
+    assert f'self._run_io_step("{name}"' in src, f"{name} 未接 _run_io_step"
+E   AssertionError: _check_manual_controls 未接 _run_io_step
+E   assert 'self._run_io_step("_check_manual_controls"' in '"""负责全局风控：回撤、亏损限额、保证金预警与阶梯式减仓。"""\nimport asyncio\nimport math\nimport time\nfrom datetime import datetime, timedelta...as e:\n            logger.error(f"Failed to check liquidation volume: {e}")\n            return {"triggered": False}\n'
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r177_2_monitor_loop.py::TestSupervisorSurvival::test_loop_beats_across_iterations
+FAILED tests/unit/test_r177_2_monitor_loop.py::TestSupervisorSurvival::test_alert_intervention_timeout_does_not_kill_loop
+FAILED tests/unit/test_r177_2_monitor_loop.py::TestIoStepGuard::test_io_step_swallows_exception
+FAILED tests/unit/test_r177_2_monitor_loop.py::TestIoStepGuard::test_io_step_times_out_without_raising
+FAILED tests/unit/test_r177_2_monitor_loop.py::TestStructuralGate::test_iteration_has_no_bare_wait_for
+FAILED tests/unit/test_r177_2_monitor_loop.py::TestStructuralGate::test_three_io_steps_are_guarded
+========================= 6 failed, 2 passed in 3.51s =========================

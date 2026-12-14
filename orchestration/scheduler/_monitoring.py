@@ -584,6 +584,46 @@ class MonitoringMixin:
             except Exception as e:
                 logger.debug(f"Kill switch auto trip check error: {e}")
 
+        async def _risk_status_staleness_check(self) -> None:
+            """r177.2：账户级监控心跳看门狗——risk_status.json 停更 >120s 即 CRITICAL 告警。
+
+            12-14 事故：GlobalRisk `_monitor_loop` 因裸 wait_for 超时静默死亡 6h，
+            导出停摆却无任何告警（本检查所在 auto_recovery 环独立于该循环，60s 节拍）。
+            只对本进程写主告警（writer.pid==自身，boot 初读到上一进程残留不算）；
+            只告警不自动重启（重启须人工）；600s 限频，避免停更期间轰炸。
+            """
+            path = "./data/risk_status.json"
+            try:
+                age = time.time() - os.path.getmtime(path)
+            except OSError:
+                return
+            if age <= 120:
+                return
+            try:
+                import json
+                with open(path, encoding="utf-8") as f:
+                    writer = json.load(f).get("writer") or {}
+                if int(writer.get("pid") or 0) != os.getpid():
+                    return
+            except (OSError, ValueError, TypeError):
+                return
+            now = time.monotonic()
+            if now - getattr(self, "_risk_status_stale_alert_ts", 0.0) < 600:
+                return
+            self._risk_status_stale_alert_ts = now
+            logger.critical(
+                f"[r177.2] risk_status.json 停更 {age:.0f}s（>120s）：账户级监控循环疑似死亡/卡死，"
+                f"回撤阶梯/日时周亏/EXTREME 熔断可能未执行——需人工检查并重启引擎")
+            am = getattr(self, "alert_manager", None)
+            if am is not None and hasattr(am, "send_alert"):
+                try:
+                    await am.send_alert(
+                        "RISK_MONITOR_STALE",
+                        f"risk_status 停更 {age:.0f}s，账户级监控疑似死亡（需人工处理）",
+                        severity="CRITICAL")
+                except Exception as e:  # noqa: BLE001
+                    logger.debug(f"[r177.2] stale alert send failed: {e}")
+
         async def _clock_skew_refresh_loop(self):
             """台账#362：本机↔交易所时钟偏移的周期刷新——新鲜度补偿的唯一数据源。
 
@@ -649,6 +689,12 @@ class MonitoringMixin:
                         self._kill_switch_auto_trip_check()
                     except Exception as e:
                         logger.debug(f"Kill switch auto trip error: {e}")
+
+                    # r177.2: 账户级监控心跳看门狗（risk_status 停更 >120s → CRITICAL）
+                    try:
+                        await self._risk_status_staleness_check()
+                    except Exception as e:
+                        logger.debug(f"Risk status staleness check error: {e}")
 
                     # P1: 定时事件溯源对账（每 15 分钟，仅发现悬单时告警）
                     if not hasattr(self, "_last_event_reconcile_ts"):

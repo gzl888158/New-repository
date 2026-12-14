@@ -1,0 +1,30 @@
+== [shadow] suppressed since boot (trading_2026-12-14.log) ==
+2026-12-14 14:13:58.428 | INFO     | engine    | pid=20872 | evt-mxmvn9hm-00221 | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: SUI-USDT-SWAP short qty=9.0 px=0.58 type=limit trace=evt-mxmvn9hm-00221
+2026-12-14 14:37:32.196 | INFO     | engine    | pid=20872 | evt-mxmwh8aw-00236 | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: SUI-USDT-SWAP short qty=9.0 px=0.5826 type=post_only trace=evt-mxmwh8aw-00236
+2026-12-14 14:48:32.543 | INFO     | engine    | pid=20872 | evt-mxmwvfoq-00246 | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: XRP-USDT-SWAP short qty=7.000000000000001 px=0.7866000000000001 type=limit trace=evt-mxmwvfoq-00246
+2026-12-14 14:51:52.885 | INFO     | engine    | pid=20872 | evt-mxmx007h-00248 | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: XRP-USDT-SWAP long qty=7.000000000000001 px=0.7866000000000001 type=limit trace=evt-mxmx007h-00248
+
+== counts ==
+suppressed_total=4
+traceback=0
+== ERROR lines since 14:13 (tail) ==
+2026-12-14 14:30:38.839 | ERROR    | engine    | pid=20872 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError: 
+2026-12-14 14:31:56.668 | ERROR    | engine    | pid=20872 | - | execution.order_synchronizer:_full_sync_orders:371 - Error in full sync orders: TimeoutError: 
+2026-12-14 14:33:22.680 | ERROR    | engine    | pid=20872 | - | core.position_manager:_check_account_risk:883 - Account risk check error: TimeoutError: 
+2026-12-14 14:40:27.584 | ERROR    | engine    | pid=20872 | - | execution.order_synchronizer:_full_sync_orders:371 - Error in full sync orders: TimeoutError: 
+2026-12-14 14:43:11.582 | ERROR    | engine    | pid=20872 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+2026-12-14 14:43:45.132 | ERROR    | engine    | pid=20872 | - | execution.order_synchronizer:_full_sync_positions:406 - Error in full sync positions: TimeoutError: 
+2026-12-14 14:53:50.341 | ERROR    | engine    | pid=20872 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+2026-12-14 14:59:14.112 | ERROR    | engine    | pid=20872 | - | core.account_manager:_update_pending_orders:377 - Failed to update pending orders: TimeoutError: 
+
+== orders.db: rows rowid>=17172 ==
+by_status: {'cancelled': 572, 'filled': 1994, 'rejected': 14614}
+{"rowid": 17172, "symbol": "SUI-USDT-SWAP", "side": "sell", "order_type": "", "price": 0.5816, "quantity": 9.45253932, "status": "rejected", "reject_reason": "shadow_mode", "exchange_order_id": null, "cl_ord_id": "okxqtgridSUISWA1797228838426grid", "trace_id": "evt-mxmvn9hm-00221"}
+{"rowid": 17173, "symbol": "SUI-USDT-SWAP", "side": "sell", "order_type": "", "price": 0.596, "quantity": 9.23057262, "status": "rejected", "reject_reason": "failed", "exchange_order_id": null, "cl_ord_id": null, "trace_id": "evt-mxmvsj24-00225"}
+{"rowid": 17174, "symbol": "ARB-USDT-SWAP", "side": "sell", "order_type": "", "price": 0.10448, "quantity": 52.68384063, "status": "rejected", "reject_reason": "rejected_by_cost", "exchange_order_id": null, "cl_ord_id": null, "trace_id": "evt-mxmwb8ad-00231"}
+{"rowid": 17175, "symbol": "SUI-USDT-SWAP", "side": "sell", "order_type": "", "price": 0.5928, "quantity": 9.37427449, "status": "rejected", "reject_reason": "", "exchange_order_id": null, "cl_ord_id": "okxqtgridSUISWA1797230027424grid", "trace_id": "evt-mxmwcqgm-00233"}
+{"rowid": 17176, "symbol": "XRP-USDT-SWAP", "side": "sell", "order_type": "", "price": 0.7836, "quantity": 7.02506181, "status": "rejected", "reject_reason": "delayed_by_agent", "exchange_order_id": null, "cl_ord_id": null, "trace_id": "evt-mxmwcok3-00232"}
+{"rowid": 17177, "symbol": "XRP-USDT-SWAP", "side": "sell", "order_type": "", "price": 0.7867, "quantity": 6.99770125, "status": "rejected", "reject_reason": "", "exchange_order_id": null, "cl_ord_id": "okxqtgridXRPSWA1797230100539grid", "trace_id": "evt-mxmwe61t-00234"}
+{"rowid": 17178, "symbol": "SUI-USDT-SWAP", "side": "sell", "order_type": "", "price": 0.5816, "quantity": 9.47156584, "status": "rejected", "reject_reason": "shadow_mode", "exchange_order_id": null, "cl_ord_id": "okxqtgridSUISWA1797230251657grid", "trace_id": "evt-mxmwh8aw-00236"}
+{"rowid": 17179, "symbol": "XRP-USDT-SWAP", "side": "sell", "order_type": "", "price": 0.7867, "quantity": 7.0105596, "status": "rejected", "reject_reason": "shadow_mode", "exchange_order_id": null, "cl_ord_id": "okxqtgridXRPSWA1797230909650grid", "trace_id": "evt-mxmwvfoq-00246"}
+{"rowid": 17180, "symbol": "XRP-USDT-SWAP", "side": "buy", "order_type": "", "price": 0.7736, "quantity": 7.13206942, "status": "rejected", "reject_reason": "shadow_mode", "exchange_order_id": null, "cl_ord_id": "okxqtgridXRPSWA1797231112880grid", "trace_id": "evt-mxmx007h-00248"}

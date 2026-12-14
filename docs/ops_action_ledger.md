@@ -2762,3 +2762,12 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **影子首单全链证据**（名义 5.50U 合规，>8U=0）：14:13:57.721 intent（SUI grid short 9.4525@0.5816）→ verdict **passed** → 14:13:57.724 决策 `allowed=true reason=allow alloc=1.0`（本次聚焦放行，allow_pool 尚无样本）→ 14:13:58.428 `[shadow] suppressed live order`；orders.db 新增 **status=rejected / reject_reason=shadow_mode / exchange_order_id=NULL**（rejected 14605→14606 即该行），交易所零委托。
 - **判读**：此前 0 intents 确系容量门所致，与 shadow 开关无关（深化归因事实闭环）；窗口安全侧+信号侧证据均已开始积累。XRP SL0.07 距 +0.49%，若触发仅部分平仓不释放容量；裸口 0.06 维持原提示。
 - **证据**：`docs/ops/_r177_phase1_first_suppression.md`、`docs/ops/_r177_phase1_first_suppression.out`。
+
+## 2026-12-14 r177 Phase 1 窗内观察 #2：持续抑制 ×3、allow_pool 标签归因
+
+- **新增影子抑制 3 笔**（全窗 4 笔）：14:37:32 SUI short 9.0@0.5826 post_only、14:48:32 XRP short 7.0@0.7866、14:51:52 XRP long 7.0@0.7866；orders.db 17178/17179/17180 均 rejected+shadow_mode+exchange_order_id=NULL，名义均≈5.5U、>8U=0。
+- **拒单族核清**：17173 failed（并发检查时持仓态不可用，代理 TimeoutError 族）／17174 rejected_by_cost／17176 delayed_by_agent／17175+17177 空串（并发上限/保证金预检旧式无标签拒单）——全部 submit 前闸门、零交易所委托；filled 1994/cancelled 572 自装载来不变。
+- **allow_pool=0 归因（非安全项）**：落盘器空串→"allow"；饥饿旁路 try_bypass 先于池标签（900s idle→300s 旁路窗，14:13/14:28/14:43 三个窗口初期 allow 全部命中）；代理超时致持仓缓存瞬时归零亦可走死锁防御空串。池门功能已由「SUI/ARB/XRP 信号→passed→allow→shadow 抑制」链路证实；窗末以功能证据判验收②，必要时窗口外立 r177.x 审计标签小项。
+- **信号侧**：14:13:57 起 intents 46 行（23 intent + 23 verdict，**23/23 passed**；SUI 11/XRP 9/ARB 3），decisions 22 行（allow 9/strategy_not_focused 8/single_position_limit 5）。
+- **异常/仓位**：ERROR 全 TimeoutError 族、零 Traceback；XRP -0.14 唯一仓，SL0.07 距 +1.06%（14:57）；监控第六轮运行中。
+- **证据**：`docs/ops/_r177_phase1_observation_2.md`、`docs/ops/_r177_phase1_observation_2.out`。

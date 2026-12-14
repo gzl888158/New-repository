@@ -2780,3 +2780,13 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **门禁**：架构 **PASS**（29 passed）；复杂度冻结**已知红（不 --update）**——[A] 264,597→270,982 累计 +6,385（本批 +13/−3 净 +10 精确计入）；[B] 违规集 46 条同集零新增（allocator 611→711 为既有条目数值平移）；[C] 存量 profit_lock_engine 1 条（`docs/ops/_r177_1_gate.out`）。
 - **运行态**：**未装载、未重启**（engine 20872 影子窗照常运行）；本修复装载前不改变运行行为。装载注意：需最小停机窗＋shadow env 重注入，且会打断当前影子窗 → 建议窗末（12-15 12:07 后）或用户指定时机。
 - **下一步**：等用户装载发令；装载后旁路窗内池币样本将产出 `allow_pool` 标签（补强验收②），非池币穿透路径从分配门即被拒绝。
+
+## 2026-12-14 r177 深化：账户级监控（回撤/日亏判定 + EXTREME 熔断触发条件）——机制梳理 + 重大发现（只读）
+
+- **授权**：用户指令「账户级监控（`_check_account_risk` 的回撤/日亏判定 + EXTREME 熔断触发条件）深化」。纯只读：未下单/撤单/划转、未改配置、未碰暂停/L0/shadow。
+- **机制结论（§二–§五）**：回撤=`(effective_peak−engine_equity)/effective_peak`（r175/T1.1，effective_peak 为分母；#486 未可信跳过、engine_equity≤0 fail-safe 0、r122 启动 90s 宽限）；阶梯 10/15/20%→减 20/40/60%（恢复 8/12/17%，冷却 1800/300s）；max_drawdown=10% 全平+暂停、emergency=20% 强制全平（风险类暂停不自动恢复）；日/时/周 −2%/−0.7%/−5% 硬暂停 + 基线翻篇/外部流重锚 + 连亏 3 笔；EXTREME 四族（rapid_drawdown 多窗 2×、BTC 10%/60s、爆仓量 3M/300s、加速 2%→全平+manual reset）、L5 闪崩 12%/300s/断数 300s、EquityMonitor 10%→禁开仓→自动 L0 kill switch。
+- **重大发现（新增，非代码笔误）**：`GlobalRiskControl._monitor_loop` 疑似自 **~12:09:45 静默死亡**——`data/risk_status.json`+`data/equity_ledger.json` 双停更 12:08:35.9（writer pid 20872 仍活），最后 `risk.global_risk` 日志 12:09:33.907；DEBUG 全开 55,631 条而 `Failed to export risk status`=0（导出从未被再调用）、`Error in _check_*`=0、stderr 无 Task exception（_monitor_task 持引用静默）；死亡点在步骤 6–8 三处**裸 `wait_for(5s)`**（L584–597 无 try/except），推定根因=代理风暴期线程池饥饿（12:09:44 `run=35.235s` 实证）致 TimeoutError 未捕获；`start()` 无监督者，死亡后不复活。影响面：账户级阶梯/max_drawdown/日时周亏/EXTREME 熔断 6h 未执行、#366 磁盘指令通道与告警干预闭环失效、risk_status/equity_ledger 停更；**仍活**：EquityMonitor（10%→自动 L0）、scheduler RealTimeRiskMonitor、risk_gate L1–L5（影子 23/23 verdict 为证）、持仓/TP-SL 环、kill switch 命令环、交易所条件单。**与 r177/r177.1 无因果**（循环代码本批未动）；影子期零委托 ⇒ 无真实资金风险，Phase 2 前必须修复。
+- **建议**：r177.2（窗口外代码批，未实施）——`_monitor_loop` 外层监督壳（异常记 ERROR 续跑）＋三处 wait_for 兜底区分超时、risk_status 停更 120s 看门狗、超时存活单测；与 r177.1 同窗末（12-15 12:07 后）一次性装载。
+- **拍板项**：A（建议）维持影子窗至 12-15 12:07、窗末同窗装载 r177.1+r177.2；B 立即最短停机窗重启（打断影子窗、重注入 shadow env）。等用户发令，未自行重启/改运行态。
+- **运营提示（故障未修期间）**：紧急停手走 dashboard kill switch（命令环 L0 活）；不要依赖 `data/risk_control.json`（消费方已死）。
+- **证据**：`docs/ops/_r177_account_risk_deepdive.md`、`docs/ops/_r177_account_risk_deepdive.out`（进程/mtime/risk_status 全文/日志计数/stderr/equity_ledger 尾）。

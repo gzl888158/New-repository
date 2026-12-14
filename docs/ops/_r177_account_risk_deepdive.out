@@ -1,0 +1,152 @@
+# r177 账户级监控深化证据（生成时间 2026-12-14 18:12:12 ）
+
+== 1. 引擎进程（writer pid 20872 是否仍活） ==
+python.exe                   20872 Console                    1    324,208 K
+
+== 2. 五个运行态文件 mtime ==
+2026-12-14 12:08:35.918320000 +0800  data/risk_status.json
+2026-12-14 12:08:35.921327600 +0800  data/equity_ledger.json
+2026-12-14 18:11:13.473869100 +0800  data/equity_monitor_state.json
+2026-12-14 18:11:55.251048800 +0800  data/risk_gate_status.json
+2026-12-11 17:06:48.305783000 +0800  data/kill_switch_state.json
+
+== 3. risk_status.json 全文（死快照：最后写入 12:08:35.9，此后 6 小时无更新） ==
+{
+  "current_equity": 30.701337608108282,
+  "peak_equity": 909.4969693027576,
+  "effective_peak": 30.707859016285717,
+  "engine_peak_equity": 55.31166848153401,
+  "repair_id": null,
+  "peak_repair": null,
+  "engine_equity": 30.68223760810828,
+  "initial_capital": 30.713045842141444,
+  "max_drawdown": 0.1,
+  "daily_max_loss": 0.02,
+  "hourly_max_loss": 0.007,
+  "weekly_max_loss": 0.05,
+  "is_paused": false,
+  "pause_reason": null,
+  "pause_owner": "unknown:no_reason",
+  "resume_receipt_if_requested": "rejected:not_paused",
+  "pause_time": null,
+  "last_resume_time": "2026-12-12T02:33:30.676573",
+  "provenance": {
+    "boot_writer_pid": 20872,
+    "carried": [
+      "last_resume_time"
+    ],
+    "dropped": []
+  },
+  "tier_triggered": {
+    "1": false,
+    "2": false,
+    "3": false
+  },
+  "tier_thresholds": {
+    "tier1": 0.1,
+    "tier2": 0.15,
+    "tier3": 0.2
+  },
+  "consecutive_losses": 0,
+  "daily_pnl": -0.02032186528160196,
+  "hourly_pnl": -0.02032186528160196,
+  "weekly_pnl": -0.02032186528160196,
+  "current_drawdown": 0.00021236935385093793,
+  "last_update": "2026-12-14T12:08:35.915325",
+  "process_running": true,
+  "circuit_breakers": {
+    "has_data": false
+  },
+  "external_pnl_exclusion": {
+    "enabled": true,
+    "realized_since_boot": 0,
+    "fills_since_boot": 0,
+    "poll_interval": 20.0,
+    "poll_count": 3,
+    "last_poll_wall": 1797221298.4280448,
+    "last_error": null,
+    "last_new_count": 0,
+    "foreign_unrealized_pnl": 0.0191,
+    "engine_equity": 30.682238,
+    "foreign_upl_source": "account_tick",
+    "ringfenced_equity": 0.0,
+    "engine_peak_equity": 55.311668,
+    "engine_book_symbols": [
+      "SUI-USDT-SWAP",
+      "XRP-USDT-SWAP"
+    ]
+  },
+  "writer": {
+    "role": "engine",
+    "pid": 20872,
+    "claimed": true,
+    "entry": "main.py"
+  },
+  "drawdown_basis": {
+    "engine_denominator": "effective_peak",
+    "engine_numerator": "current_equity",
+    "denominators": {
+      "effective_peak": 30.707859016285717,
+      "peak_equity": 909.4969693027576,
+      "initial_capital": 30.713045842141444
+    },
+    "dashboard_consumer": "denominator=this file effective_peak, numerator=dashboard own snapshot total_equity"
+  }
+}
+
+== 4. 日志活死证据（trading_2026-12-14.log，UTF-8，DEBUG 级全开） ==
+-- 最后 5 条 risk.global_risk 行（循环内最后可见日志 12:09:33.907） --
+2026-12-14 12:07:17.911 | INFO     | engine    | pid=20872 | - | risk.global_risk:_initialize_equity:500 - Initial equity: 30.71, Peak equity: 909.50, Effective: 30.71
+2026-12-14 12:07:18.573 | CRITICAL | engine    | pid=20872 | - | risk.global_risk:_check_account_risk:1112 - #486 权益未可信（30.71 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+2026-12-14 12:07:19.224 | INFO     | engine    | pid=20872 | - | risk.global_risk:_check_position_risk:1401 - [#497] 框架外持仓识别 SUI-USDT-SWAP upl=-0.0045（不计入引擎盈亏判据）
+2026-12-14 12:07:19.280 | INFO     | engine    | pid=20872 | - | risk.global_risk:_check_position_risk:1401 - [#497] 框架外持仓识别 XRP-USDT-SWAP upl=+0.0098（不计入引擎盈亏判据）
+2026-12-14 12:09:33.907 | ERROR    | engine    | pid=20872 | - | risk.global_risk:_check_liquidation_volume:2515 - Failed to check liquidation volume:
+
+-- 计数 --
+DEBUG 行数: 55631（DEBUG 管道可见）
+Failed to export risk status 行数: 0（若导出在跑且失败，必有 DEBUG；为 0 证明 _export_risk_status 从未被调用）
+Error in _check_ 行数: 0（四个主检查均有独立兜底，未触发）
+equity_ledger 双写失败 行数: 0
+
+== 5. main_stderr 尾部（Task exception 检索 + 现行活跃日志证明进程健康） ==
+Task exception was never retrieved 行数: 0（_monitor_task 持引用，任务内未捕获异常不会进 stderr——静默死亡）
+2026-12-14 18:11:58 | WARNING  | services.regime_arbiter:_log_safe:506 | - | [RegimeArbiter] conflict symbol=BTC-USDT-SWAP main=trend_bearish detector=reversal strategy=weighted resolved=trend_bearish suppressed_repeats=37 arbitrations_total=29969
+2026-12-14 18:11:58 | WARNING  | services.regime_arbiter:_log_safe:506 | - | [RegimeArbiter] conflict symbol=ARB-USDT-SWAP main=range_bound detector=trending_down strategy=weighted resolved=range_bound suppressed_repeats=1 arbitrations_total=29975
+2026-12-14 18:12:00 | WARNING  | execution.order_persistence:_timed_call:1051 | - | [order_persistence] slow patrol I/O: operation=fetch_open_orders queue=0.000s run=1.766s
+2026-12-14 18:12:06 | WARNING  | execution.order_persistence:_timed_call:1051 | - | [order_persistence] slow patrol I/O: operation=fetch_open_orders queue=0.016s run=1.281s
+2026-12-14 18:12:07 | INFO     | services.market_regime_engine:_update_regime:308 | - | [REGIME] trend_bearish | weak | strength=0.35 | confidence=0.69 | stable=True | age=6853s
+2026-12-14 18:12:07 | INFO     | services.market_regime_engine:_validate_regime_predictions:414 | - | [REGIME_ACCURACY] Validated 42 predictions, accuracy=100.00% (42/42)
+
+== 6. equity_ledger.json 尾部（死快照同源 12:08:35.9） ==
+: "equity_ledger.v1",
+  "ts": "2026-12-14T12:08:35.918320",
+  "revision": 16464,
+  "account_equity": 30.701338,
+  "engine_equity": 30.682238,
+  "peaks": {
+    "account": 909.496969,
+    "effective": 30.707859,
+    "engine": 55.311668
+  },
+  "initial_capital": 30.713046,
+  "drawdowns": {
+    "account": 0.96624361,
+    "engine": 0.44528454
+  },
+  "tiers": {
+    "tier1": 0.1,
+    "tier2": 0.15,
+    "tier3": 0.2,
+    "triggered": {
+      "1": false,
+      "2": false,
+      "3": false
+    }
+  },
+  "writers": {
+    "pid": 20872,
+    "source": "risk_global"
+  },
+  "basis": "account_equity=raw_total_eq; engine_equity=raw-ring-foreign_upl; peaks/current 同 risk_status（r138 双写期）",
+  "repair_id": null
+}

@@ -241,34 +241,38 @@ class PartialFillMixin:
                     except Exception as e:
                         logger.error(f"P1-5: Error adjusting TP order {oid} for {symbol}: {e}")
 
-                # 调整 SL 订单
-                for oid, info in sl_orders:
+                # 调整 SL 订单（r178 fail-closed：先挂新数量成功后再撤旧单；
+                # 原 cancel-first 在重挂失败时会造成裸仓。多个旧 SL 合并为一张新单，
+                # replace_existing=True 绕过 place_stop_loss 的「已存在 SL 即返回」短路）
+                if sl_orders:
                     try:
-                        trigger_price = float(info.get("trigger_price", 0) or info.get("price", 0))
-                        if trigger_price <= 0:
-                            continue
-
-                        # 取消旧单
-                        self._conditional_manager.cancel_conditional_order(symbol, oid)
-
-                        # 重挂新数量
-                        new_oid = await self._conditional_manager.place_stop_loss(
-                            symbol=symbol,
-                            side=side,
-                            quantity=new_qty,
-                            trigger_price=trigger_price,
-                            leverage=leverage,
-                            is_new_position=False,
-                        )
-                        if new_oid:
-                            logger.info(
-                                f"P1-5: SL adjusted for {symbol}: {trigger_price} qty={new_qty:.6f} "
-                                f"(was {info.get('quantity', 0):.6f})"
+                        first_info = sl_orders[0][1]
+                        trigger_price = float(first_info.get("trigger_price", 0) or first_info.get("price", 0))
+                        if trigger_price > 0:
+                            new_oid = await self._conditional_manager.place_stop_loss(
+                                symbol=symbol,
+                                side=side,
+                                quantity=new_qty,
+                                trigger_price=trigger_price,
+                                leverage=leverage,
+                                is_new_position=False,
+                                replace_existing=True,
                             )
-                        else:
-                            logger.warning(f"P1-5: Failed to re-place SL for {symbol} at {trigger_price}")
+                            if new_oid:
+                                for oid, _ in sl_orders:
+                                    if oid != new_oid:
+                                        self._conditional_manager.cancel_conditional_order(symbol, oid)
+                                logger.info(
+                                    f"P1-5: SL adjusted for {symbol}: {trigger_price} qty={new_qty:.6f} "
+                                    f"(fail-closed: new placed before old cancelled)"
+                                )
+                            else:
+                                logger.warning(
+                                    f"P1-5: Failed to re-place SL for {symbol}; "
+                                    f"keeping old SL (fail-closed)"
+                                )
                     except Exception as e:
-                        logger.error(f"P1-5: Error adjusting SL order {oid} for {symbol}: {e}")
+                        logger.error(f"P1-5: Error adjusting SL orders for {symbol}: {e}")
 
             except Exception as e:
                 logger.error(f"P1-5: TP/SL adjustment failed for {symbol}: {e}")

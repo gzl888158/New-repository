@@ -472,6 +472,12 @@ class SignalHandlingMixin:
                 # update_stop 能立即触发 tp1_breakeven / tp2_sl_uplift 联动）。
                 new_stop, stop_type = sm.update_stop(symbol, current_price, atr)
 
+                # r178: 引擎侧保本/移动止损上移 → 同步交易所兜底 SL。
+                # 只紧不松/最小步长/节流/fail-closed 均在 ConditionalOrderManager 内；
+                # 影子窗口、受保护仓、grid 仓在此跳过；异常 fail-open 不影响止损主循环。
+                if new_stop and stop_type and strategy_name != "grid":
+                    await self._sync_engine_sl_uplift(symbol, position, new_stop, stop_type)
+
                 # ==================== 止损检查（不受最小持仓周期限制） ====================
                 # P0-19 修复：原逻辑 min_hold_ok=False 时连止损检查也跳过，导致开仓后
                 # 前 min_hold 分钟内止损失效——恰是入场波动最大、最需要保护的窗口。
@@ -517,6 +523,41 @@ class SignalHandlingMixin:
                         self._stop_pending.add(stop_key)
             except Exception as e:
                 logger.error(f"Error checking dynamic stop for position: {e}")
+
+    async def _sync_engine_sl_uplift(self, symbol: str, position, new_stop: float, stop_type: str) -> None:
+        """r178: 把 EnhancedStopLoss 上移后的止损同步到交易所条件 SL（兜底防进程死亡）。
+
+        安全边界：
+        - 影子窗口（shadow）跳过，避免观测期产生新的交易所委托；
+        - 受保护仓（手动干预范围）跳过，永不触碰；
+        - 仅同步「收紧型」stop_type（保本/移动族）；其余类型由交易所初始 SL 兜底；
+        - 只紧不松/最小步长/节流/fail-closed 在 ConditionalOrderManager.tighten_stop_loss 内；
+        - 全程 fail-open：同步失败绝不阻断引擎侧止损触发链路。
+        """
+        try:
+            shadow = getattr(self, "_shadow_mirror", None)
+            if shadow is not None and shadow.is_enabled() and shadow.is_shadow():
+                return
+            conditional_manager = getattr(self, "_conditional_manager", None)
+            if not conditional_manager:
+                return
+            if is_protected_symbol(symbol, "SL上移同步"):
+                guard_skip_receipt(symbol, "SL上移同步")
+                return
+            if stop_type not in {
+                "breakeven", "trailing", "tp1_breakeven",
+                "tp2_sl_uplift", "partial_breakeven", "tp3_trailing",
+            }:
+                return
+            from utils.helpers import get_price_precision
+
+            direction = "long" if position.side == "long" else "short"
+            trigger = round(float(new_stop), get_price_precision(symbol))
+            await conditional_manager.tighten_stop_loss(
+                symbol, direction, trigger, stop_type=stop_type
+            )
+        except Exception as e:
+            logger.debug(f"[SL_SYNC] engine SL uplift sync failed for {symbol}: {e}")
 
     async def _handle_take_profit_action(self, symbol: str, strategy_name: str,
                                          position, action: Dict[str, Any]):

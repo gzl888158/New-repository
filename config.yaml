@@ -1417,6 +1417,14 @@ profit_lock:
   deepen_threshold_pct: 0.0025      # 有利推进 ≥0.25% 后开始放宽（必须低于 trailing_distance_pct，否则深化永不生效）
   deepen_step_pct: 0.0035           # 每多推进 0.35%，追踪距离再放宽 1 倍步长
   deepen_max_factor: 1.6            # 追踪距离最大放宽到 1.6x（0.4%→0.64%，给趋势空间但不放任回吐）
+sl_sync:
+  # r178：引擎侧保本/移动止损上移 → 同步交易所兜底 SL。
+  # 背景：EnhancedStopLoss 的 breakeven/trailing/tp1_breakeven/tp2_sl_uplift 等此前只进引擎内存，
+  # 进程死亡后交易所兜底 SL 停留在初始宽止损。同步口径：只紧不松、fail-closed（先挂新后撤旧）、
+  # 节流、受保护仓/网格仓跳过。enabled:false 即回滚为零行为变化。
+  enabled: true
+  min_step_pct: 0.0015        # 新止损须比现存交易所 SL 至少收紧 0.15%（兼作最小步长防抖）
+  min_interval_seconds: 60    # 同一 symbol:direction 两次同步尝试最小间隔（REST 节流）
 adaptive_tp_sl:
   enabled: true
   base_sl_pct: 0.035

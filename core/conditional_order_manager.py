@@ -141,6 +141,19 @@ class ConditionalOrderManager:
         # P2-2: TP/SL pipeline metrics
         self._placement_latencies: List[float] = []  # 最近 N 次下单耗时（秒）
         self._placement_latencies_max = 50  # 保留最近 50 次
+
+        # r178: 引擎侧止损上移 → 交易所兜底 SL 同步（只紧不松 / fail-closed / 节流）
+        # 背景：EnhancedStopLoss 的 breakeven/trailing/tp1_breakeven/tp2_sl_uplift 等
+        # 此前只存在于引擎内存，进程死亡后交易所兜底 SL 停留在初始宽止损。
+        self._sl_sync_last: Dict[str, float] = {}  # "symbol:direction" -> 上次尝试时间
+        self._sl_sync_stats: Dict[str, int] = {
+            "attempts": 0,
+            "placed": 0,
+            "skipped_step": 0,     # 收紧步长不足（含反向放宽）
+            "skipped_throttle": 0, # 节流窗口内
+            "skipped_guard": 0,    # 立即触发/无现存SL/受保护仓等守卫
+            "failed": 0,
+        }
         self._heartbeat_restore_latencies: List[float] = []  # 最近 N 次心跳恢复耗时
         self._heartbeat_restore_latencies_max = 20
         self._last_heartbeat_at: Optional[float] = None
@@ -898,11 +911,10 @@ class ConditionalOrderManager:
             logger.error(f"Failed to check immediate trigger: {e}")
             return False
 
-    async def place_stop_loss(self, symbol: str, side: str, quantity: float,
-                              trigger_price: float, leverage: int, is_new_position: bool = True) -> Optional[str]:
+    async def place_stop_loss(self, symbol: str, side: str, quantity: float, trigger_price: float,
+                              leverage: int, is_new_position: bool = True, replace_existing: bool = False) -> Optional[str]:
         """放置止损条件单；已存在等价 SL 时返回现有 algoId（成功语义，防调用方 fallback 双挂）。
-
-        is_new_position: 是否是新开仓位（用于风险控制）
+        is_new_position: 是否新开仓（风控）；replace_existing: r178 fail-closed 替换（跳过等价短路/撤旧，由调用方成功后撤旧单）。
         """
         try:
             close_side = "sell" if side == "long" else "buy"
@@ -920,7 +932,7 @@ class ConditionalOrderManager:
                 if not self._check_rate_limit(symbol):
                     logger.warning(f"Rate limit still exceeded for {symbol} after wait, skip placing SL")
                     return None
-            if self._has_active_order(symbol, side, "stop_loss"):
+            if self._has_active_order(symbol, side, "stop_loss") and not replace_existing:
                 # P2-fix: 已存在 SL 与请求价差 >1% 时，撤旧换新（防止 heartbeat 错 SL 阻塞正确 SL）
                 existing_oid = None
                 existing_price = 0.0
@@ -1491,9 +1503,169 @@ class ConditionalOrderManager:
         except Exception as e:
             logger.error(f"Failed to cancel conditional orders: {e}")
 
-    async def update_stop_loss(self, symbol: str, old_order_id: str, new_stop_price: float, is_new_position: bool = True) -> Optional[str]:
+    async def _collect_sl_orders_for_sync(self, symbol: str, direction: str) -> List[Tuple[str, Dict[str, Any]]]:
+        """r178：收集现存 SL（本地缓存优先；缺失时向交易所兜底恢复，恢复单 quantity=0 由调用方回退净仓）。"""
+        sl_orders = [
+            (oid, info) for oid, info in self._active_orders.items()
+            if info.get("symbol") == symbol and info.get("type") == "stop_loss"
+            and info.get("side") in (direction, "net", "")
+        ]
+        if sl_orders:
+            return sl_orders
+        try:
+            exchange_algos = await self._okx_client.get_algo_orders_async()
+        except Exception:
+            exchange_algos = None
+        for algo in exchange_algos or []:
+            if algo.get("instId") != symbol:
+                continue
+            algo_id = algo.get("algoId", "")
+            sl_px = _safe_float(algo.get("slTriggerPx"), 0.0) or 0.0
+            if not algo_id or sl_px <= 0 or algo_id in self._active_orders:
+                continue
+            self._active_orders[algo_id] = {
+                "symbol": symbol,
+                "side": algo.get("posSide", "net"),
+                "type": "stop_loss",
+                "price": sl_px,
+                "quantity": 0,
+                "leverage": int(_safe_float(algo.get("lever"), 1) or 1),
+                "is_algo": True,
+                "status": algo.get("state", ""),
+            }
+            if (ex_ts := self._exchange_placed_ts(algo)) is not None:
+                self._active_orders[algo_id]["placed_ts"] = ex_ts
+            sl_orders.append((algo_id, self._active_orders[algo_id]))
+        return sl_orders
+
+    def _sl_sync_step_ok(self, symbol: str, direction: str, new_trigger_price: float,
+                         tightest: float, min_step_pct: float) -> bool:
+        """r178：只紧不松 + 最小步长判定（调用方已保证 tightest>0）。"""
+        if direction == "long":
+            ok = new_trigger_price >= tightest * (1 + min_step_pct)
+        else:
+            ok = new_trigger_price <= tightest * (1 - min_step_pct)
+        if not ok:
+            self._sl_sync_stats["skipped_step"] += 1
+            logger.debug(
+                f"[SL_SYNC] {symbol} skip: new={new_trigger_price:.6f} vs tightest={tightest:.6f} "
+                f"(< min_step {min_step_pct:.2%}, {direction})"
+            )
+        return ok
+
+    async def tighten_stop_loss(self, symbol: str, direction: str, new_trigger_price: float,
+                                stop_type: str = "breakeven") -> Optional[str]:
+        """r178：引擎侧止损上移 → 交易所兜底 SL 同步。
+
+        设计约束（资金安全优先）：
+        - 只紧不松：新触发价须比现存交易所 SL 至少收紧 min_step_pct，否则跳过；
+        - fail-closed：先挂新 SL，成功后才撤旧单；挂单失败保留旧单不动；
+        - 节流：同一 symbol:direction 两次尝试最小间隔 min_interval_seconds（REST 保护）；
+        - 无现存 SL 时不在此新建（缺失 SL 由 heartbeat 恢复链路兜底）；
+        - 受保护仓（手动干预范围内）永不触碰；异常一律 fail-open。
+        配置：config.yaml `sl_sync`（enabled / min_step_pct / min_interval_seconds）。
         """
-        更新止损条件单（取消旧单 + 挂新单）
+        try:
+            if direction not in ("long", "short") or new_trigger_price <= 0:
+                return None
+
+            sync_cfg = (self.config or {}).get("sl_sync") or {}
+            if not _safe_bool(sync_cfg.get("enabled"), True):
+                return None
+            min_step_pct = _safe_float(sync_cfg.get("min_step_pct"), 0.0015) or 0.0015
+            min_interval = _safe_float(sync_cfg.get("min_interval_seconds"), 60.0) or 60.0
+
+            if is_protected_symbol(symbol, "SL上移同步"):
+                guard_skip_receipt(symbol, "SL上移同步")
+                return None
+
+            # 节流：先到先占窗口（含失败的尝试；下方交易所兜底查询同样受此保护，重试有界）
+            throttle_key = f"{symbol}:{direction}"
+            now_ts = time.time()
+            if now_ts - self._sl_sync_last.get(throttle_key, 0.0) < min_interval:
+                self._sl_sync_stats["skipped_throttle"] += 1
+                return None
+            self._sl_sync_last[throttle_key] = now_ts
+
+            # 收集现存 SL：本地缓存优先，缺失时向交易所兜底恢复（见 _collect_sl_orders_for_sync）
+            sl_orders = await self._collect_sl_orders_for_sync(symbol, direction)
+            if not sl_orders:
+                self._sl_sync_stats["skipped_guard"] += 1
+                logger.debug(f"[SL_SYNC] {symbol} no active SL to tighten, defer to heartbeat")
+                return None
+
+            triggers = [float(i.get("price", 0) or 0) for _, i in sl_orders]
+            triggers = [t for t in triggers if t > 0]
+            if not triggers:
+                self._sl_sync_stats["skipped_guard"] += 1
+                return None
+            tightest = max(triggers) if direction == "long" else min(triggers)
+
+            # 只紧不松 + 最小步长（判定与计数见 _sl_sync_step_ok）
+            if not self._sl_sync_step_ok(symbol, direction, new_trigger_price, tightest, min_step_pct):
+                return None
+
+            # 立即触发守卫（存量仓位语义）
+            if await asyncio.to_thread(self._check_immediate_trigger, symbol, direction, new_trigger_price):
+                self._sl_sync_stats["skipped_guard"] += 1
+                logger.warning(f"[SL_SYNC] {symbol} skip: new SL {new_trigger_price:.6f} would immediately trigger")
+                return None
+
+            # 数量口径：继承现存 SL 的覆盖量（bot 口径，避免把手动仓并入）；
+            # 交易所恢复单 quantity=0 时回退净仓（place_stop_loss 内部仍会 #219 净仓校正）
+            known_qtys = [float(i.get("quantity", 0) or 0) for _, i in sl_orders]
+            known_qtys = [q for q in known_qtys if q > 0]
+            if known_qtys:
+                quantity = max(known_qtys)
+            else:
+                quantity = await self._get_net_position_for_symbol(symbol, direction)
+                if not quantity or quantity <= 0:
+                    self._sl_sync_stats["skipped_guard"] += 1
+                    logger.warning(f"[SL_SYNC] {symbol} qty unknown, skip (fail-closed)")
+                    return None
+            leverage = int(sl_orders[0][1].get("leverage", 1) or 1)
+
+            self._sl_sync_stats["attempts"] += 1
+
+            # fail-closed：先挂新单（replace_existing 跳过旧单短路与 cancel-first 分支）
+            new_order_id = await self.place_stop_loss(
+                symbol=symbol,
+                side=direction,
+                quantity=quantity,
+                trigger_price=new_trigger_price,
+                leverage=leverage,
+                is_new_position=False,
+                replace_existing=True,
+            )
+
+            if new_order_id:
+                for old_id, _ in sl_orders:
+                    if old_id != new_order_id:
+                        self.cancel_conditional_order(symbol, old_id)
+                self._sl_sync_stats["placed"] += 1
+                self._add_audit_entry(
+                    "tighten_stop_loss", symbol, new_order_id,
+                    {"stop_type": stop_type, "old": tightest, "new": new_trigger_price,
+                     "quantity": quantity, "direction": direction},
+                )
+                logger.info(
+                    f"[SL_SYNC] {symbol} {stop_type}: exchange SL {tightest:.6f} -> "
+                    f"{new_trigger_price:.6f} (algoId={new_order_id})"
+                )
+                return new_order_id
+
+            self._sl_sync_stats["failed"] += 1
+            logger.warning(
+                f"[SL_SYNC] {symbol} {stop_type}: new SL placement failed, "
+                f"keeping old {tightest:.6f} (fail-closed)"
+            )
+            return None
+        except Exception as e:
+            logger.error(f"[SL_SYNC] {symbol} tighten_stop_loss error (fail-open): {e}")
+            return None
+
+    async def update_stop_loss(self, symbol: str, old_order_id: str, new_stop_price: float, is_new_position: bool = True) -> Optional[str]:
+        """更新止损条件单（r178 重写为 fail-closed：先挂新单，成功后才撤旧单）。
 
         参数：
         - is_new_position: 是否是新开仓位（存量仓位谨慎更新）
@@ -1509,23 +1681,24 @@ class ConditionalOrderManager:
                     logger.warning(f"Skip updating SL for existing position {symbol}: would immediately trigger")
                     return None
 
-            self.cancel_conditional_order(symbol, old_order_id)
-
+            # r178 fail-closed：原实现先撤旧单再挂新单，挂单失败即裸仓；现改为先挂后撤
             new_order_id = await self.place_stop_loss(
                 symbol=symbol,
                 side=order_info["side"],
                 quantity=order_info["quantity"],
                 trigger_price=new_stop_price,
                 leverage=order_info["leverage"],
-                is_new_position=is_new_position
+                is_new_position=is_new_position,
+                replace_existing=True,
             )
 
             if new_order_id:
-                logger.info(f"Stop loss updated for {symbol}: {new_stop_price:.4f}")
+                if new_order_id != old_order_id:
+                    self.cancel_conditional_order(symbol, old_order_id)
+                logger.info(f"Stop loss updated for {symbol}: {new_stop_price:.4f} (fail-closed)")
                 return new_order_id
-            else:
-                logger.warning(f"Failed to update stop loss for {symbol}")
-                return None
+            logger.warning(f"Failed to update stop loss for {symbol}, keeping old SL (fail-closed)")
+            return None
         except Exception as e:
             logger.error(f"Failed to update stop loss: {e}")
             return None

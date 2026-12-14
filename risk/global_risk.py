@@ -39,6 +39,20 @@ from risk.peak_repair import (
     PEAK_REPAIR_PATH,
     apply_signed_repair,
 )
+# r175（T1.1/T1.2/D5）：回撤分母统一、外部流/停机窗峰值自动重锚、手动仓独立告警。
+# 逻辑落在新模块，守住本文件的复杂度冻结基线（只留薄委托与装配）。
+from risk.equity_flow_guard import (
+    compute_drawdown_basis as _compute_drawdown_basis_impl,
+    maybe_reanchor_boot_gap as _maybe_reanchor_boot_gap_impl,
+    note_peak_flow as _note_peak_flow_impl,
+    peak_flow_seen as _peak_flow_seen_impl,
+    prepare_boot_reanchor as _prepare_boot_reanchor_impl,
+    read_positions_empty as _read_positions_empty,
+    reanchor_peaks_from_external_flow as _reanchor_from_flow_impl,
+)
+from risk.manual_position_alerts import (
+    maybe_alert_manual_position_risk as _manual_risk_alert_impl,
+)
 
 # #230 处置回执的封闭词汇表：只有 `submitted:` 算真动作（与 #180 缓解预算、#142 拒单归因
 # 同一把尺子），`skipped/rejected/failed` 都必须逐条留痕，不许再发明「成功」的同义词（③ 口径）。
@@ -152,6 +166,9 @@ class GlobalRiskControl:
             str(_ext_cfg.get("position_state_path", DEFAULT_POSITION_STATE_PATH)),
             ttl=30.0,
         )
+        # r175（T1.2）：上进程退出时是否有引擎持仓（停机窗缺口重锚的资格凭据）。
+        self._boot_prior_positions_empty = _read_positions_empty(
+            str(_ext_cfg.get("position_state_path", DEFAULT_POSITION_STATE_PATH)))
         self._external_trade_tracker = ExternalTradeTracker(
             okx_client,
             boot_ts=self._boot_ts,
@@ -165,6 +182,11 @@ class GlobalRiskControl:
         # 每 30s 从原始载荷解析）+ 引擎自己的权益峰值（阶梯/最大回撤判据用引擎口径）。
         self._ringfenced_strategy_equity = 0.0
         self._engine_peak_equity = 0.0
+        # r175（T1.2/D5）：停机窗重锚状态、外部流单次去重标记、手动仓告警限频表。
+        self._boot_prior_engine_equity = 0.0
+        self._boot_gap_reanchor_pending = False
+        self._peak_flow_marker = None
+        self._manual_risk_alert_ts: Dict[str, float] = {}
         # r117d（#503）：本 tick 实际采用的引擎权益与 foreign 来源（诊断/导出用）。
         self._engine_equity = 0.0
         # r136（E5）：签字 peak_repair 消费回执（repair_id/应用信息；boot 时 _initialize_equity 填充）。
@@ -246,8 +268,43 @@ class GlobalRiskControl:
 
         圈存跟单权益从账户总权益中扣除后再喂监视器，跟单暴跌不再把
         EMERGENCY→L0 反复武装；引擎自身回撤照旧触发（监管口径未放宽）。
+        r175（T1.2）：注册外部流回调，EquityMonitor 判定充值/提现后同步峰值族。
         """
         self._equity_monitor = equity_monitor
+        setter = getattr(equity_monitor, "set_external_flow_callback", None)
+        if callable(setter):
+            try:
+                setter(self.reanchor_peaks_from_external_flow)
+                logger.info("[r175] EquityMonitor external-flow callback registered")
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"[r175] Register external-flow callback failed: {e}")
+
+    # ── r175（T1.1/T1.2）：回撤分母统一与峰值自动重锚（实现在 risk/equity_flow_guard）──
+
+    def _compute_drawdown_basis(self, equity: float, engine_equity: float) -> float:
+        """T1.1：隔离开启时回撤分母统一为 effective_peak（引擎口径）。"""
+        return _compute_drawdown_basis_impl(self, equity, engine_equity)
+
+    def _maybe_reanchor_boot_gap(self, engine_equity: float) -> bool:
+        """T1.2：停机窗资金缺口一次性重锚（上进程无仓 + 当前台账为空才执行）。"""
+        return _maybe_reanchor_boot_gap_impl(self, engine_equity)
+
+    def reanchor_peaks_from_external_flow(self, amount: float, equity: float,
+                                          source: str = "equity_monitor") -> bool:
+        """T1.2：EquityMonitor 外部流回调——峰值族按资金规模同步（单次去重）。"""
+        return _reanchor_from_flow_impl(self, amount, equity, source)
+
+    def _note_peak_flow(self, amount: float) -> None:
+        _note_peak_flow_impl(self, amount)
+
+    def _peak_flow_seen(self, amount: float) -> bool:
+        return _peak_flow_seen_impl(self, amount)
+
+    # ── r175（D5/T1.3）：手动白名单持仓独立告警（只告警，不自动处置）──
+
+    def _maybe_alert_manual_position_risk(self, position, loss_ratio,
+                                          liq_distance) -> bool:
+        return _manual_risk_alert_impl(self, position, loss_ratio, liq_distance)
 
     def engine_book_symbols(self):
         """r117d（#503）：引擎持仓台账品种集（供 AccountManager 同段归属计算）。
@@ -423,6 +480,7 @@ class GlobalRiskControl:
         self._equity_initialized = True
         # r117（#500）：引擎口径峰值跨 boot 延续（写入点见 _export_risk_status）。
         # 读不到就按 0 起步，首个 tick 以当时的引擎权益为锚，不制造假回撤。
+        _prev: Dict[str, Any] = {}
         try:
             import json as _json
             with open(RISK_STATUS_PATH, "r", encoding="utf-8") as f:
@@ -434,7 +492,11 @@ class GlobalRiskControl:
             pass
         # r136（E5）：签字 peak_repair 消费（无文件/未签字 ⇒ 零变化；修复只下移分母，
         # 不解除暂停——解除仍是运营者动作 #354/#500）。
-        self._consume_peak_repair()
+        _repair = self._consume_peak_repair()
+        # r175（T1.2）：登记停机窗资金缺口（实际位移等当前引擎台账可读且为空时执行；
+        # 签字 repair 优先，二者不叠加）。
+        if _repair is None:
+            _prepare_boot_reanchor_impl(self, _prev)
         logger.info(f"Initial equity: {self._initial_equity:.2f}, Peak equity: {self._peak_equity:.2f}, Effective: {self._effective_peak:.2f}")
         return True
 
@@ -1193,16 +1255,11 @@ class GlobalRiskControl:
             self._peak_equity = equity
             self._effective_peak = equity
 
-        # 回撤计算：从effective_peak计算（注入资金后不会误触发，亏损时正确反应）
-        # r117（#500）：隔离开启时阶梯/最大回撤一律按引擎归属权益与引擎峰值判定——
-        # 否则 DB 里含跟单权益的裸峰值（727 vs 引擎 ~579）会让 TIER1 在引擎无亏时误触发减仓。
-        if getattr(self, "_external_pnl_exclusion_enabled", False):
-            if self._engine_peak_equity <= 0 or engine_equity > self._engine_peak_equity:
-                self._engine_peak_equity = max(self._engine_peak_equity, engine_equity)
-            drawdown = ((self._engine_peak_equity - engine_equity) / self._engine_peak_equity
-                        if self._engine_peak_equity > 0 else 0)
-        else:
-            drawdown = (self._effective_peak - equity) / self._effective_peak if self._effective_peak > 0 else 0
+        # 回撤计算（r175/T1.1）：隔离开启时统一用 effective_peak 当分母——该值在
+        # boot 已按 tier2 重置、外部净流出会同步下移；旧口径的 engine_peak 可能
+        # 永久停在旧账户规模上，制造两位数假回撤（12-14 09:03 事故）。
+        self._maybe_reanchor_boot_gap(engine_equity)
+        drawdown = self._compute_drawdown_basis(equity, engine_equity)
 
         # r122：回放窗口内暂缓回撤类处置（提现导致的假回撤；回放完成/超时即恢复）
         if self._defer_drawdown_actions(drawdown):
@@ -1335,7 +1392,8 @@ class GlobalRiskControl:
             margin_too_small = position.margin < 1.0
 
             # #231/#497：累计框架外持仓的未实现盈亏（手动白名单 ∪ 不在引擎台账里的品种）
-            if self._is_manual_override(position.symbol) or is_foreign_position(
+            manual_protected = self._is_manual_override(position.symbol)
+            if manual_protected or is_foreign_position(
                     position.symbol, engine_book):
                 foreign_upl += position.unrealized_pnl
                 if position.symbol not in self._foreign_symbols_logged:
@@ -1373,6 +1431,7 @@ class GlobalRiskControl:
 
             # 逐仓风险隔离：基于OKX强平价(liqPx)做距离监控，提前主动减仓避免强平费
             # isolated模式下，单仓强平不影响其他仓位，但仍要避免真的爆仓产生强平费
+            liq_distance = None
             try:
                 liq_px_str = pos_data.get("liqPx", "") or pos_data.get("liqPx", "0")
                 liq_px = float(liq_px_str) if liq_px_str else 0.0
@@ -1411,6 +1470,15 @@ class GlobalRiskControl:
                         )
             except (ValueError, TypeError):
                 pass
+
+            # r175（D5/T1.3）：手动白名单持仓只告警不处置。上面的减仓/全平分支命中
+            # 豁免后只留 skipped 回执；浮亏/强平距离达线时补一条独立 CRITICAL 通道，
+            # 明确风险自担。300s/symbol 限频，异常不外溢到 5s 持仓环。
+            if manual_protected:
+                loss_ratio = (abs(position.unrealized_pnl) / position.margin
+                              if position.unrealized_pnl < 0 else 0.0)
+                self._maybe_alert_manual_position_risk(
+                    position, loss_ratio, liq_distance)
 
         # 分品种仓位限制检查：单品种保证金不超过总权益的25%
         if total_equity > 0:

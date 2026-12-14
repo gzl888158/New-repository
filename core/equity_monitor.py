@@ -257,6 +257,8 @@ class EquityMonitor:
 
         # ── 告警回调 ──
         self._alert_callback: Optional[callable] = None
+        # r175（T1.2）：外部资金变动回调（GlobalRiskControl 注册，同步峰值族）
+        self._external_flow_callback: Optional[callable] = None
 
     # ═══════════════════════════════════════════════════════════════
     # 生命周期
@@ -312,6 +314,16 @@ class EquityMonitor:
         self._equity_adjustment = adj
         if was_active != (adj > 0.0):
             self._adjustment_boot_pending = True
+
+    def set_external_flow_callback(self, callback: Optional[callable]) -> None:
+        """r175（T1.2）：注册外部资金变动回调。
+
+        `feed()` 识别充值/提现/划转并重锚自身基准后调用
+        `callback(amount, equity, event_type_value)`；GlobalRiskControl 用它把
+        `effective_peak/engine_peak` 同步到新资金规模，避免下一 tick 拿旧峰值
+        算假回撤。回调异常只记日志，不影响 feed 的事件返回。
+        """
+        self._external_flow_callback = callback
 
     def feed(self, equity: float, available: float = 0.0,
              margin: float = 0.0, upl: float = 0.0,
@@ -379,6 +391,14 @@ class EquityMonitor:
             # 外部资金变动（充值/提现/划转）与交易盈亏分治：
             # 重建回撤基准，且不触发 EMERGENCY，避免把提现误判为交易回撤
             self._reset_baseline(equity, event.event_type.value)
+            # r175（T1.2）：把同一笔外部流同步给 GlobalRisk 的峰值族（单次标记去重）。
+            callback = self._external_flow_callback
+            if callback is not None:
+                try:
+                    callback(float(event.details.get("amount") or 0.0),
+                             equity, event.event_type.value)
+                except Exception as cb_err:  # noqa: BLE001
+                    logger.warning(f"External flow callback failed: {cb_err}")
             self._update_smas(equity)
             self._save_snapshot(now, equity, available, margin, upl)
             # 构建临时 snapshot 用于自适应参数更新

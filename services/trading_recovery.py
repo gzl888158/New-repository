@@ -119,14 +119,25 @@ class TradingRecoveryService:
                 })
 
         equity = await self._get_current_equity()
-        if equity is not None and isinstance(equity, (int, float)) and equity < self._get_min_equity_threshold():
-            problems.append({
-                "type": "low_equity",
-                "severity": "critical",
-                "value": float(equity),
-                "threshold": self._get_min_equity_threshold(),
-                "message": f"Equity {float(equity):.2f} below minimum threshold"
-            })
+        if equity is not None and isinstance(equity, (int, float)):
+            # r175（T1.1 第三处消费端）：boot 首同步前 current_equity=0.0 是瞬态，
+            # 不是真实低权益。旧路径据此触发 low_equity→close_all_positions
+            # （2026-12-14 10:21 现场实际执行；有引擎仓时 boot 即被市价全平）。
+            # 与 #486「权益未可信」同族：不可信读数一律跳过处置；真实低权益
+            # （0 < equity < 门限）仍按原语义触发。
+            if equity <= 0:
+                logger.info(
+                    f"[r175] 权益 {float(equity):.2f} 属首同步瞬态（未可信），"
+                    f"跳过低权益处置"
+                )
+            elif equity < self._get_min_equity_threshold():
+                problems.append({
+                    "type": "low_equity",
+                    "severity": "critical",
+                    "value": float(equity),
+                    "threshold": self._get_min_equity_threshold(),
+                    "message": f"Equity {float(equity):.2f} below minimum threshold"
+                })
 
         if problems:
             logger.warning(f"Detected {len(problems)} problems: {[p['type'] for p in problems]}")
@@ -751,15 +762,27 @@ class TradingRecoveryService:
             logger.warning(f"Recovery not fully verified")
 
     async def _get_current_drawdown(self) -> Optional[float]:
-        """获取当前回撤；r117d 引擎归属快照可用时只读引擎口径（#506）"""
+        """获取当前回撤；r117d 引擎归属快照可用时只读引擎口径（#506）
+
+        r175（T1.1 消费端）：分母统一为 `effective_peak`，不再用
+        `external_pnl_exclusion.engine_peak_equity`。该字段可能残留旧规模
+        （2026-12-14 09:43 现场 55.31 vs 权益 30.61），会算出 44.66% 假回撤，
+        让本服务在 boot/监控环里真实执行 50% 市价减仓与全平。引擎权益缺失
+        （<=0，日内首次同步前）⇒ 回撤报“不可用”（None），**不得**回退
+        `current_drawdown`：boot 首写瞬态该字段是 1.0（2026-12-14 09:56 现场
+        current_equity=0）回退会触发 100% 假回撤处置。
+        """
         if os.path.exists("./data/risk_status.json"):
             try:
                 with open("./data/risk_status.json", "r", encoding="utf-8") as f:
                     data = json.load(f)
                 excl = data.get("external_pnl_exclusion") or {}
-                peak, engine = float(excl.get("engine_peak_equity") or 0), float(excl.get("engine_equity") or 0)
-                if excl.get("enabled") and peak > 0 and engine > 0:
-                    return max(0.0, (peak - engine) / peak)
+                if excl.get("enabled"):
+                    peak = float(data.get("effective_peak") or 0)
+                    engine = float(excl.get("engine_equity") or 0)
+                    if peak > 0 and engine > 0:
+                        return max(0.0, (peak - engine) / peak)
+                    return None
                 return data.get("current_drawdown")
             except Exception:
                 pass

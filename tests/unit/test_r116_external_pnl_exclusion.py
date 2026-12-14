@@ -18,6 +18,7 @@ import ast
 import json
 import os
 import sys
+import time
 
 import pytest
 
@@ -121,7 +122,9 @@ class _StubClient:
 
 
 def test_tracker_throttles_polls_and_dedupes_across_pages():
-    boot = 1796451200.0
+    # 台账按墙钟保留 8 天；固定 boot_ts=2026-12-05 会在 12-14 后把成交裁掉
+    # （时间炸弹，与实现无关）。用“1 小时前”保持测试永久有效。
+    boot = time.time() - 3600.0
     f1 = _fill(bill="n1", ts_ms=str(int((boot + 10) * 1000)), pnl="3", fee="-0.3")
     f2 = _fill(bill="n2", ts_ms=str(int((boot + 20) * 1000)), pnl="1", fee="-0.1")
     cli = _StubClient([[f1], [f1, f2]])

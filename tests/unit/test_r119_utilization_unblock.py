@@ -15,6 +15,12 @@
    `_last_recovery_time` 旧代码只在 RECOVERED 分支写 ⇒ 冷却永不生效 ⇒ 今日 197 次
    recovery、68 次 50% 市价减仓、每 60s 一拍。修复：①回撤优先读引擎归属快照；
    ②进入 RECOVERING 即写冷却（无论验证结果）。
+
+   r175（T1.1）修正分母方向：r119 当时 `effective_peak` 是未重置的遗留值（883.48），
+   `engine_peak` 才新鲜；r175 起 `effective_peak` 在 boot 按 tier2 重置、外部净流会
+   自动重锚，`engine_peak_equity` 反而会残留旧规模（12-14 现场 55.31 vs 权益 30.61）。
+   恢复服务的分母必须与引擎处置同口径（effective_peak），否则会拿假回撤真下单。
+   下方测试保留原意图（不得用 10.73% 遗留值触发恢复），断言随口径更新。
 """
 import json
 import pytest
@@ -108,10 +114,16 @@ def _write_risk_status(tmp_path, payload):
 
 
 async def test_drawdown_reads_engine_caliber_when_snapshot_is_available(tmp_path, monkeypatch):
-    """10.73% 是 effective_peak 883.48 的遗留分母；引擎口径应回 1.87% 并过 6% 验证门。"""
+    """遗留的 10.73% 不得进入恢复判据（r119 意图不变，r175 换分母）。
+
+    r175 现场：`current_drawdown` 与 `effective_peak` 已是 boot 重置后的引擎口径，
+    `engine_peak_equity` 才是旧规模残留。恢复服务应按 effective_peak 重算：
+    引擎权益 ≈ 峰值 ⇒ 回撤 0，必须过 6% 验证门。
+    """
     monkeypatch.chdir(tmp_path)
     _write_risk_status(tmp_path, {
         "current_drawdown": 0.1073022146,
+        "effective_peak": 774.934708,
         "external_pnl_exclusion": {
             "enabled": True,
             "engine_peak_equity": 789.673124,
@@ -122,7 +134,8 @@ async def test_drawdown_reads_engine_caliber_when_snapshot_is_available(tmp_path
 
     drawdown = await service._get_current_drawdown()
 
-    assert drawdown == pytest.approx((789.673124 - 774.934708) / 789.673124)
+    assert drawdown == pytest.approx(0.0), \
+        "effective_peak 已重置为引擎口径，不得再用遗留 current_drawdown/engine_peak 造回撤"
     assert drawdown < service._recovery_drawdown_threshold
 
 
@@ -147,6 +160,7 @@ async def test_drawdown_never_negative_when_engine_equity_is_above_peak(tmp_path
     monkeypatch.chdir(tmp_path)
     _write_risk_status(tmp_path, {
         "current_drawdown": 0.5,
+        "effective_peak": 700.0,
         "external_pnl_exclusion": {
             "enabled": True,
             "engine_peak_equity": 700.0,

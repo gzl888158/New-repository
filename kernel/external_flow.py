@@ -627,19 +627,31 @@ class PeriodBaselineReanchor:
         # 12-06 事故：出金 298.95 后引擎峰值仍停在 727.667，重启即 15.98% 假回撤。
         # floor 到当前权益：下移幅度再大也不把峰值压到权益以下（避免制造负回撤）。
         if transfer_flow < 0:
+            # r175（T1.2）：EquityMonitor 回调可能已同步下移过同一笔；用单次标记去重，
+            # 防止两通道各下移一次（会二次压低峰值）。
+            seen = getattr(risk, "_peak_flow_seen", None)
+            already_synced = bool(seen(transfer_flow)) if callable(seen) else False
             shifted = {}
-            for attr in ("_peak_equity", "_effective_peak", "_engine_peak_equity"):
-                cur = getattr(risk, attr, None)
-                if (isinstance(cur, (int, float)) and not isinstance(cur, bool)
-                        and cur > 0):
-                    new = max(float(cur) + transfer_flow, float(equity))
-                    if abs(new - float(cur)) > 1e-9:
-                        setattr(risk, attr, new)
-                        shifted[attr] = (round(float(cur), 4), round(new, 4))
+            if not already_synced:
+                for attr in ("_peak_equity", "_effective_peak", "_engine_peak_equity"):
+                    cur = getattr(risk, attr, None)
+                    if (isinstance(cur, (int, float)) and not isinstance(cur, bool)
+                            and cur > 0):
+                        new = max(float(cur) + transfer_flow, float(equity))
+                        if abs(new - float(cur)) > 1e-9:
+                            setattr(risk, attr, new)
+                            shifted[attr] = (round(float(cur), 4), round(new, 4))
             if shifted:
+                note = getattr(risk, "_note_peak_flow", None)
+                if callable(note):
+                    note(transfer_flow)
                 logger.critical(
                     f"[r122] 外部净流出 {transfer_flow:+.2f} USDT：峰值按额下移 "
                     f"{shifted}（floor=当前权益 {equity:.2f}）——提现不计入回撤")
+            elif already_synced:
+                logger.info(
+                    f"[r175] 外部净流出 {transfer_flow:+.2f} 已由 EquityMonitor "
+                    f"回调同步峰值，跳过重复下移（防双计）")
         for attr in ("_daily_start_equity", "_hourly_start_equity", "_weekly_start_equity"):
             cur = getattr(risk, attr)
             if cur is not None:

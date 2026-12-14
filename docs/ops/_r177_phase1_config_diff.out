@@ -1,0 +1,16 @@
+--- data/config.yaml.bak.r177_phase1	2026-12-14 12:06:38.083294500 +0800
++++ config.yaml	2026-12-14 12:06:42.339518400 +0800
+@@ -1197,6 +1197,13 @@
+   # 让聚焦标的跟随「实际有可开信号」的候选，避免焦点死锁在无法产出信号的
+   # 策略+币种组合上（如 grid+XRP 在强趋势下 sell 全被拒 → 零开单）。
+   focus_switch_unproductive_sec: 300.0
++  # r177 Phase 1（2026-12-14，用户拍板）：多币候选池——仅放宽 symbol 门白名单
++  # {XRP,SUI,ARB}；影子窗口 24h 验证后进入 Phase 2；回滚 = candidate_pool_mode 改 false + 重启。
++  candidate_pool_mode: true
++  candidate_pool:
++  - XRP
++  - SUI
++  - ARB
+ symbol_allocation:
+   max_symbol_weight: 0.15
+   min_symbol_weight: 0.02

@@ -1,0 +1,33 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 150 items
+
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py ...................... [ 14%]
+.....................                                                    [ 28%]
+tests\unit\test_r178_sl_uplift_sync.py ...................               [ 41%]
+tests\unit\test_conditional_order_manager.py ........................... [ 59%]
+.............                                                            [ 68%]
+tests\unit\test_conditional_order_validation.py ........................ [ 84%]
+.............                                                            [ 92%]
+tests\unit\test_219_net_position_reduce_only.py ...........              [100%]
+
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_219_net_position_reduce_only.py::TestGetNetPositionForSymbol::test_handles_net_mode_position
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 150 passed, 3 warnings in 4.10s =======================

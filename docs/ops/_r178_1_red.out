@@ -1,0 +1,328 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 43 items
+
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py FFFFFFF..FFFFFFFFFF.FF [ 51%]
+.....FFFFFF.FFF.FFFF.                                                    [100%]
+
+================================== FAILURES ===================================
+____________ TestTightenGuardSource.test_shadow_mode_skips_tighten ____________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:130: in test_shadow_mode_skips_tighten
+    assert rid is None
+E   AssertionError: assert 'ALGO1' is None
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:08.807 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:08.810 | INFO     | core.conditional_order_manager:place_stop_loss:1030 - Stop loss placed for SUI-USDT-SWAP: 0.9600 (algoId=ALGO1)
+2026-12-14 22:54:08.810 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: OLD1 for SUI-USDT-SWAP
+2026-12-14 22:54:08.810 | INFO     | core.conditional_order_manager:tighten_stop_loss:1651 - [SL_SYNC] SUI-USDT-SWAP breakeven: exchange SL 0.950000 -> 0.960000 (algoId=ALGO1)
+_______ TestTightenGuardSource.test_shadow_attr_override_skips_tighten ________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:140: in test_shadow_attr_override_skips_tighten
+    assert rid is None and placed == []
+E   AssertionError: assert ('ALGO1' is None)
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.078 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.094 | INFO     | core.conditional_order_manager:place_stop_loss:1030 - Stop loss placed for SUI-USDT-SWAP: 0.9600 (algoId=ALGO1)
+2026-12-14 22:54:09.094 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: OLD1 for SUI-USDT-SWAP
+2026-12-14 22:54:09.094 | INFO     | core.conditional_order_manager:tighten_stop_loss:1651 - [SL_SYNC] SUI-USDT-SWAP trailing: exchange SL 0.950000 -> 0.960000 (algoId=ALGO1)
+_ TestTightenGuardSource.test_engine_and_strategy_have_independent_throttle_windows _
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:149: in test_engine_and_strategy_have_independent_throttle_windows
+    second = asyncio.run(com.tighten_stop_loss(
+E   TypeError: ConditionalOrderManager.tighten_stop_loss() got an unexpected keyword argument 'source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.113 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.144 | INFO     | core.conditional_order_manager:place_stop_loss:1030 - Stop loss placed for SUI-USDT-SWAP: 0.9600 (algoId=A1)
+2026-12-14 22:54:09.144 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: OLD1 for SUI-USDT-SWAP
+2026-12-14 22:54:09.145 | INFO     | core.conditional_order_manager:tighten_stop_loss:1651 - [SL_SYNC] SUI-USDT-SWAP breakeven: exchange SL 0.950000 -> 0.960000 (algoId=A1)
+____ TestTightenGuardSource.test_strategy_source_throttled_on_second_call _____
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:161: in test_strategy_source_throttled_on_second_call
+    first = asyncio.run(com.tighten_stop_loss(
+E   TypeError: ConditionalOrderManager.tighten_stop_loss() got an unexpected keyword argument 'source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.177 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+___________ TestTightenGuardSource.test_audit_entry_carries_source ____________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:175: in test_audit_entry_carries_source
+    asyncio.run(com.tighten_stop_loss(SYM, "long", 0.96, "breakeven", source="strategy"))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: ConditionalOrderManager.tighten_stop_loss() got an unexpected keyword argument 'source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.196 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+___________ TestReplaceClOrdId.test_replace_calls_use_fresh_clordid ___________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:196: in test_replace_calls_use_fresh_clordid
+    assert placed[0]["clOrdId"] != placed[1]["clOrdId"], (
+E   AssertionError: 红证：旧实现 replace 复用确定性 clOrdId，与在挂旧单同价即 51068
+E   assert 'stoplossSUIUSDTSWAPlong0955f63eb' != 'stoplossSUIUSDTSWAPlong0955f63eb'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.209 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.234 | INFO     | core.conditional_order_manager:place_stop_loss:1030 - Stop loss placed for SUI-USDT-SWAP: 0.9500 (algoId=A1)
+2026-12-14 22:54:09.238 | INFO     | core.conditional_order_manager:place_stop_loss:1030 - Stop loss placed for SUI-USDT-SWAP: 0.9500 (algoId=A2)
+__ TestReplaceClOrdId.test_replace_same_price_not_blocked_by_51068_duplicate __
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:218: in test_replace_same_price_not_blocked_by_51068_duplicate
+    assert rid == "NEW1", "红证：旧实现返回伪成功 duplicate_handled"
+E   AssertionError: 红证：旧实现返回伪成功 duplicate_handled
+E   assert 'duplicate_handled' == 'NEW1'
+E     
+E     - NEW1
+E     + duplicate_handled
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.255 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.258 | INFO     | core.conditional_order_manager:_handle_51068_duplicate:1912 - 51068 duplicate order for SUI-USDT-SWAP/long: duplicate clOrdId, syncing from exchange
+_ TestPlaceTakeProfitReplace.test_replace_existing_places_new_with_fresh_clordid _
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:245: in test_replace_existing_places_new_with_fresh_clordid
+    res = asyncio.run(com.place_take_profit(
+E   TypeError: ConditionalOrderManager.place_take_profit() got an unexpected keyword argument 'replace_existing'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.310 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+______ TestPartialFillTpFailClosed.test_tp_replaced_before_old_cancelled ______
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:279: in test_tp_replaced_before_old_cancelled
+    assert calls[0][0] == "place", "红证：旧实现先 cancel 后 place（裸 TP 窗口）"
+E   AssertionError: 红证：旧实现先 cancel 后 place（裸 TP 窗口）
+E   assert 'cancel' == 'place'
+E     
+E     - place
+E     + cancel
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.326 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.345 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: OLDTP for SUI-USDT-SWAP
+2026-12-14 22:54:09.345 | INFO     | core.conditional_order_manager:place_take_profit:1186 - Take profit placed for SUI-USDT-SWAP: 1.1000 (algoId=NEWTP)
+2026-12-14 22:54:09.346 | INFO     | execution.order_executor._partial_fill:_adjust_tp_sl_after_partial_fill:235 - P1-5: TP adjusted for SUI-USDT-SWAP: 1.1 qty=2.000000 (was 5.000000)
+_________ TestPartialFillTpFailClosed.test_tp_place_failure_keeps_old _________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:290: in test_tp_place_failure_keeps_old
+    assert calls == [("place", 1.10)], "重挂失败时绝不撤旧 TP"
+E   AssertionError: 重挂失败时绝不撤旧 TP
+E   assert [('cancel', '...'place', 1.1)] == [('place', 1.1)]
+E     
+E     At index 0 diff: ('cancel', 'OLDTP') != ('place', 1.1)
+E     Left contains one more item: ('place', 1.1)
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.366 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.391 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: OLDTP for SUI-USDT-SWAP
+2026-12-14 22:54:09.432 | ERROR    | core.conditional_order_manager:place_take_profit:1249 - Failed to place take profit: 'NoneType' object has no attribute 'get'
+2026-12-14 22:54:09.433 | WARNING  | core.conditional_order_manager:_queue_failed_order:2009 - take_profit placement failed (retryable), queued: SUI-USDT-SWAP sCode=exception
+2026-12-14 22:54:09.433 | WARNING  | execution.order_executor._partial_fill:_adjust_tp_sl_after_partial_fill:240 - P1-5: Failed to re-place TP for SUI-USDT-SWAP at 1.1
+_ TestPartialFillTpFailClosed.test_multi_tier_tp_all_replaced_then_cancelled __
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:301: in test_multi_tier_tp_all_replaced_then_cancelled
+    assert calls == [
+E   AssertionError: assert [('cancel', '...'place', 1.2)] == [('place', 1....ncel', 'TP2')]
+E     
+E     At index 0 diff: ('cancel', 'TP1') != ('place', 1.1)
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.453 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.455 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: TP1 for SUI-USDT-SWAP
+2026-12-14 22:54:09.455 | INFO     | core.conditional_order_manager:place_take_profit:1186 - Take profit placed for SUI-USDT-SWAP: 1.1000 (algoId=N1)
+2026-12-14 22:54:09.456 | INFO     | execution.order_executor._partial_fill:_adjust_tp_sl_after_partial_fill:235 - P1-5: TP adjusted for SUI-USDT-SWAP: 1.1 qty=2.000000 (was 3.000000)
+2026-12-14 22:54:09.456 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: TP2 for SUI-USDT-SWAP
+2026-12-14 22:54:09.456 | INFO     | core.conditional_order_manager:place_take_profit:1186 - Take profit placed for SUI-USDT-SWAP: 1.2000 (algoId=N2)
+2026-12-14 22:54:09.456 | INFO     | execution.order_executor._partial_fill:_adjust_tp_sl_after_partial_fill:235 - P1-5: TP adjusted for SUI-USDT-SWAP: 1.2 qty=2.000000 (was 2.000000)
+_ TestPartialFillTpFailClosed.test_multi_tier_second_failure_keeps_unreplaced_old _
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:314: in test_multi_tier_second_failure_keeps_unreplaced_old
+    assert calls == [("place", 1.10), ("cancel", "TP1"), ("place", 1.20)]
+E   AssertionError: assert [('cancel', '...'place', 1.2)] == [('place', 1....'place', 1.2)]
+E     
+E     At index 0 diff: ('cancel', 'TP1') != ('place', 1.1)
+E     Left contains one more item: ('place', 1.2)
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.472 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.485 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: TP1 for SUI-USDT-SWAP
+2026-12-14 22:54:09.486 | INFO     | core.conditional_order_manager:place_take_profit:1186 - Take profit placed for SUI-USDT-SWAP: 1.1000 (algoId=N1)
+2026-12-14 22:54:09.486 | INFO     | execution.order_executor._partial_fill:_adjust_tp_sl_after_partial_fill:235 - P1-5: TP adjusted for SUI-USDT-SWAP: 1.1 qty=2.000000 (was 3.000000)
+2026-12-14 22:54:09.486 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: TP2 for SUI-USDT-SWAP
+2026-12-14 22:54:09.487 | ERROR    | core.conditional_order_manager:place_take_profit:1249 - Failed to place take profit: 'NoneType' object has no attribute 'get'
+2026-12-14 22:54:09.487 | WARNING  | core.conditional_order_manager:_queue_failed_order:2009 - take_profit placement failed (retryable), queued: SUI-USDT-SWAP sCode=exception
+2026-12-14 22:54:09.487 | WARNING  | execution.order_executor._partial_fill:_adjust_tp_sl_after_partial_fill:240 - P1-5: Failed to re-place TP for SUI-USDT-SWAP at 1.2
+__ TestUpdateStopLossAfterTp.test_after_tp_inherits_bot_sl_coverage_not_net ___
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:349: in test_after_tp_inherits_bot_sl_coverage_not_net
+    assert placed[0]["quantity"] == pytest.approx(0.07), (
+E   AssertionError: 红证：旧实现按全净仓 0.14 重挂，把手动 0.06 并入 SL
+E   assert 0.14 == 0.07 ± 7.0e-08
+E     
+E     comparison failed
+E     Obtained: 0.14
+E     Expected: 0.07 ± 7.0e-08
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.506 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.532 | INFO     | core.conditional_order_manager:place_stop_loss:947 - P2: Replacing stale SL for XRP-USDT-SWAP: old=0.7953 new=0.7861 (drift=1.17%)
+2026-12-14 22:54:09.532 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: OLD1 for XRP-USDT-SWAP
+2026-12-14 22:54:09.533 | INFO     | core.conditional_order_manager:place_stop_loss:1030 - Stop loss placed for XRP-USDT-SWAP: 0.7861 (algoId=ALGO1)
+2026-12-14 22:54:09.533 | WARNING  | core.conditional_order_manager:cancel_conditional_order:1429 - Order OLD1 not found in active orders
+2026-12-14 22:54:09.533 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: OLD2 for XRP-USDT-SWAP
+2026-12-14 22:54:09.533 | INFO     | core.conditional_order_manager:update_stop_loss_after_tp:2466 - SL uplifted after tp1 for XRP-USDT-SWAP: new_sl=0.7861 (old SL cancelled after new SL confirmed)
+_ TestUpdateStopLossAfterTp.test_after_tp_small_drift_places_new_before_cancel _
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:361: in test_after_tp_small_drift_places_new_before_cancel
+    assert rid == "ALGO1", "红证：旧实现 drift≤1% 走 place_stop_loss 短路返回旧单（假成功无上移）"
+E   AssertionError: 红证：旧实现 drift≤1% 走 place_stop_loss 短路返回旧单（假成功无上移）
+E   assert 'OLD1' == 'ALGO1'
+E     
+E     - ALGO1
+E     + OLD1
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.549 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.564 | INFO     | core.conditional_order_manager:place_stop_loss:953 - SL already active for SUI-USDT-SWAP (drift=0.05%), return existing as success
+2026-12-14 22:54:09.565 | INFO     | core.conditional_order_manager:update_stop_loss_after_tp:2466 - SL uplifted after tp1 for SUI-USDT-SWAP: new_sl=1.0015 (old SL cancelled after new SL confirmed)
+________ TestUpdateStopLossAfterTp.test_after_tp_failure_keeps_old_sl _________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:377: in test_after_tp_failure_keeps_old_sl
+    assert calls == [("place", 1.0015)], "红证：旧实现 drift>1% cancel-first 先撤旧单"
+E   AssertionError: 红证：旧实现 drift>1% cancel-first 先撤旧单
+E   assert [('cancel', '...ace', 1.0015)] == [('place', 1.0015)]
+E     
+E     At index 0 diff: ('cancel', 'OLD1') != ('place', 1.0015)
+E     Left contains one more item: ('place', 1.0015)
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.589 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.611 | INFO     | core.conditional_order_manager:place_stop_loss:947 - P2: Replacing stale SL for SUI-USDT-SWAP: old=0.7700 new=1.0015 (drift=23.12%)
+2026-12-14 22:54:09.612 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: OLD1 for SUI-USDT-SWAP
+2026-12-14 22:54:09.613 | ERROR    | core.conditional_order_manager:place_stop_loss:1095 - Failed to place stop loss: 'NoneType' object has no attribute 'get'
+2026-12-14 22:54:09.613 | WARNING  | core.conditional_order_manager:_queue_failed_order:2009 - stop_loss placement failed (retryable), queued: SUI-USDT-SWAP sCode=exception
+2026-12-14 22:54:09.613 | ERROR    | core.conditional_order_manager:update_stop_loss_after_tp:2469 - New SL placement FAILED after tp1 for SUI-USDT-SWAP, keeping old SL (fail-closed)
+______ TestUpdateStopLossAfterTp.test_after_tp_protected_symbol_skipped _______
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:386: in test_after_tp_protected_symbol_skipped
+    assert rid is None and placed == []
+E   AssertionError: assert ('OLD1' is None)
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.631 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.658 | INFO     | core.conditional_order_manager:place_stop_loss:953 - SL already active for XRP-USDT-SWAP (drift=0.98%), return existing as success
+2026-12-14 22:54:09.658 | INFO     | core.conditional_order_manager:update_stop_loss_after_tp:2466 - SL uplifted after tp1 for XRP-USDT-SWAP: new_sl=0.7861 (old SL cancelled after new SL confirmed)
+_________ TestUpdateStopLossAfterTp.test_after_tp_shadow_mode_skipped _________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:394: in test_after_tp_shadow_mode_skipped
+    assert rid is None and placed == []
+E   AssertionError: assert ('OLD1' is None)
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.674 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.689 | INFO     | core.conditional_order_manager:place_stop_loss:953 - SL already active for XRP-USDT-SWAP (drift=0.98%), return existing as success
+2026-12-14 22:54:09.689 | INFO     | core.conditional_order_manager:update_stop_loss_after_tp:2466 - SL uplifted after tp1 for XRP-USDT-SWAP: new_sl=0.7861 (old SL cancelled after new SL confirmed)
+__ TestUpdateStopLossAfterTp.test_after_tp_side_filter_excludes_opposite_sl ___
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:413: in test_after_tp_side_filter_excludes_opposite_sl
+    assert rid is None and placed == []
+E   AssertionError: assert ('ALGO1' is None)
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.745 | INFO     | core.conditional_order_manager:__init__:204 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-14 22:54:09.750 | INFO     | core.conditional_order_manager:place_stop_loss:1030 - Stop loss placed for XRP-USDT-SWAP: 0.7861 (algoId=ALGO1)
+2026-12-14 22:54:09.750 | INFO     | core.conditional_order_manager:cancel_conditional_order:1441 - Canceled conditional order: SHORTSL for XRP-USDT-SWAP
+2026-12-14 22:54:09.750 | INFO     | core.conditional_order_manager:update_stop_loss_after_tp:2466 - SL uplifted after tp1 for XRP-USDT-SWAP: new_sl=0.7861 (old SL cancelled after new SL confirmed)
+___ TestUpdateStopLossAfterTp.test_after_tp_tp2_long_moves_to_tp1_estimate ____
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:417: in test_after_tp_tp2_long_moves_to_tp1_estimate
+    com, okx, calls, placed = _xrp_fixture(
+                              ^^^^^^^^^^^^
+E   NameError: name '_xrp_fixture' is not defined
+__________ TestScalpingUplink.test_breakeven_reports_tightened_stop ___________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:496: in test_breakeven_reports_tightened_stop
+    args, kwargs = cm.tighten_stop_loss.await_args
+    ^^^^^^^^^^^^
+E   TypeError: cannot unpack non-iterable NoneType object
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 22:54:09.851 | INFO     | strategies.scalping._positions:_check_breakeven_stop:414 - Breakeven stop set: SUI-USDT-SWAP, SL moved to 100.2000 (+0.20%)
+____ TestScalpingUplink.test_dynamic_trailing_reports_only_when_tightened _____
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:513: in test_dynamic_trailing_reports_only_when_tightened
+    args, kwargs = cm.tighten_stop_loss.await_args
+    ^^^^^^^^^^^^
+E   TypeError: cannot unpack non-iterable NoneType object
+_______ TestScalpingUplink.test_dynamic_trailing_no_report_when_looser ________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:528: in test_dynamic_trailing_no_report_when_looser
+    assert state["stop_loss"] == pytest.approx(99.5)
+E   assert 102.485 == 99.5 ± 9.9e-05
+E     
+E     comparison failed
+E     Obtained: 102.485
+E     Expected: 99.5 ± 9.9e-05
+________________ TestScalpingUplink.test_atr_trailing_reports _________________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:541: in test_atr_trailing_reports
+    args, kwargs = cm.tighten_stop_loss.await_args
+    ^^^^^^^^^^^^
+E   TypeError: cannot unpack non-iterable NoneType object
+________________ TestScalpingUplink.test_tp3_trailing_reports _________________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:561: in test_tp3_trailing_reports
+    args, kwargs = cm.tighten_stop_loss.await_args
+    ^^^^^^^^^^^^
+E   TypeError: cannot unpack non-iterable NoneType object
+________ TestScalpingUplink.test_manage_positions_vol_adaptive_reports ________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:585: in test_manage_positions_vol_adaptive_reports
+    args, kwargs = cm.tighten_stop_loss.await_args
+    ^^^^^^^^^^^^
+E   TypeError: cannot unpack non-iterable NoneType object
+__ TestTrendFamilyUplink.test_trend_trailing_reports_tightened_dynamic_stop ___
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:623: in test_trend_trailing_reports_tightened_dynamic_stop
+    args, kwargs = cm.tighten_stop_loss.await_args
+    ^^^^^^^^^^^^
+E   TypeError: cannot unpack non-iterable NoneType object
+___________ TestTrendFamilyUplink.test_trend_trailing_short_reports ___________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:649: in test_trend_trailing_short_reports
+    args, kwargs = cm.tighten_stop_loss.await_args
+    ^^^^^^^^^^^^
+E   TypeError: cannot unpack non-iterable NoneType object
+_____ TestTrendFamilyUplink.test_donchian_trailing_reports_tightened_stop _____
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:678: in test_donchian_trailing_reports_tightened_stop
+    args, kwargs = cm.tighten_stop_loss.await_args
+    ^^^^^^^^^^^^
+E   TypeError: cannot unpack non-iterable NoneType object
+_____________ TestTrendFamilyUplink.test_sniper_trailing_reports ______________
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:730: in test_sniper_trailing_reports
+    args, kwargs = cm.tighten_stop_loss.await_args
+    ^^^^^^^^^^^^
+E   TypeError: cannot unpack non-iterable NoneType object
+_ TestStrategyInjectionChain.test_scalping_config_mixin_has_conditional_manager_setter _
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:742: in test_scalping_config_mixin_has_conditional_manager_setter
+    obj.set_conditional_order_manager(cm)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'ScalpingConfigMixin' object has no attribute 'set_conditional_order_manager'. Did you mean: '_conditional_order_manager'?
+__ TestStrategyInjectionChain.test_trend_base_has_conditional_manager_setter __
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:747: in test_trend_base_has_conditional_manager_setter
+    obj = object.__new__(TrendStrategyBase)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: Can't instantiate abstract class TrendStrategyBase without an implementation for abstract methods '_check_signals', '_manage_positions'
+_ TestStrategyInjectionChain.test_strategy_manager_injects_into_scalping_instance _
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py:764: in test_strategy_manager_injects_into_scalping_instance
+    assert inst._conditional_order_manager is cm
+E   assert None is <object object at 0x000001FFDF3E6FA0>
+E    +  where None = <strategies.scalping_strategy.ScalpingStrategy object at 0x000001FFE19B2210>._conditional_order_manager
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestTightenGuardSource::test_shadow_mode_skips_tighten
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestTightenGuardSource::test_shadow_attr_override_skips_tighten
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestTightenGuardSource::test_engine_and_strategy_have_independent_throttle_windows
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestTightenGuardSource::test_strategy_source_throttled_on_second_call
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestTightenGuardSource::test_audit_entry_carries_source
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestReplaceClOrdId::test_replace_calls_use_fresh_clordid
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestReplaceClOrdId::test_replace_same_price_not_blocked_by_51068_duplicate
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestPlaceTakeProfitReplace::test_replace_existing_places_new_with_fresh_clordid
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestPartialFillTpFailClosed::test_tp_replaced_before_old_cancelled
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestPartialFillTpFailClosed::test_tp_place_failure_keeps_old
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestPartialFillTpFailClosed::test_multi_tier_tp_all_replaced_then_cancelled
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestPartialFillTpFailClosed::test_multi_tier_second_failure_keeps_unreplaced_old
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestUpdateStopLossAfterTp::test_after_tp_inherits_bot_sl_coverage_not_net
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestUpdateStopLossAfterTp::test_after_tp_small_drift_places_new_before_cancel
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestUpdateStopLossAfterTp::test_after_tp_failure_keeps_old_sl
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestUpdateStopLossAfterTp::test_after_tp_protected_symbol_skipped
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestUpdateStopLossAfterTp::test_after_tp_shadow_mode_skipped
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestUpdateStopLossAfterTp::test_after_tp_side_filter_excludes_opposite_sl
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestUpdateStopLossAfterTp::test_after_tp_tp2_long_moves_to_tp1_estimate
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestScalpingUplink::test_breakeven_reports_tightened_stop
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestScalpingUplink::test_dynamic_trailing_reports_only_when_tightened
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestScalpingUplink::test_dynamic_trailing_no_report_when_looser
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestScalpingUplink::test_atr_trailing_reports
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestScalpingUplink::test_tp3_trailing_reports
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestScalpingUplink::test_manage_positions_vol_adaptive_reports
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestTrendFamilyUplink::test_trend_trailing_reports_tightened_dynamic_stop
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestTrendFamilyUplink::test_trend_trailing_short_reports
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestTrendFamilyUplink::test_donchian_trailing_reports_tightened_stop
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestTrendFamilyUplink::test_sniper_trailing_reports
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestStrategyInjectionChain::test_scalping_config_mixin_has_conditional_manager_setter
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestStrategyInjectionChain::test_trend_base_has_conditional_manager_setter
+FAILED tests/unit/test_r178_1_sl_uplink_tp_failclosed.py::TestStrategyInjectionChain::test_strategy_manager_injects_into_scalping_instance
+================== 32 failed, 11 passed, 2 warnings in 3.39s ==================

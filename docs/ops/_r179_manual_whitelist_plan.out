@@ -1,0 +1,149 @@
+# r179 手动白名单盲区补强方案 —— 只读取证快照
+# 生成时间: 2026-12-14 18:35:05+0800（本文件由只读脚本采集；不含 .env/密钥内容）
+# 用途: 支撑 docs/ops/_r179_manual_whitelist_plan.md 的每条盲区证据（B1–B9）
+
+## 1. 豁免表文件 data/manual_override_positions.json
+entries=31  symbols=27
+最老 5 条：
+  AZTEC-USDT-SWAP:long         qty=503.0 strategy=manual_override registered_at=2026-11-16T17:11:59.437936 age_days=28.1
+  MMT-USDT-SWAP:long           qty=261.0 strategy=manual_override registered_at=2026-11-17T17:20:42.330703 age_days=27.1
+  UP-USDT-SWAP:long            qty=144.0 strategy=manual_override registered_at=2026-11-21T03:09:29.952981 age_days=23.6
+  HUMA-USDT-SWAP:long          qty=687.0 strategy=manual_override registered_at=2026-11-21T16:26:03.189299 age_days=23.1
+  DGAI-USDT-SWAP:long          qty=37.0 strategy=manual_override registered_at=2026-11-22T15:33:08.842787 age_days=22.1
+最新 5 条：
+  UMA-USDT-SWAP:long           qty=4852.0 strategy=manual_override registered_at=2026-12-10T22:03:15.597018 age_days=3.9
+  AT-USDT-SWAP:short           qty=-48.0 strategy=manual_override registered_at=2026-12-11T15:57:21.748552 age_days=3.1
+  XPL-USDT-SWAP:long           qty=1365.0 strategy=manual_override registered_at=2026-12-12T08:46:55.400957 age_days=2.4
+  PONS-USDT-SWAP:long          qty=329.0 strategy=manual_override registered_at=2026-12-12T12:00:11.348980 age_days=2.3
+  XRP-USDT-SWAP:short          qty=-0.07 strategy=manual_override registered_at=2026-12-14T11:14:15.570415 age_days=0.3
+
+## 2. 运行期 liveness 回执（当日日志尾 3 条；进程 pid 20872 影子窗）
+2026-12-14 18:09:11.069 | WARNING  | engine    | pid=20872 | - | kernel.manual_override_liveness:_maybe_log:237 - #129 正解A liveness 回执: changed=false enabled=True released=26 would_release=26 present=1 absent_pending=0 universe=27 asked=352 cannot_ask=0 min_absent_hits=2（enabled=false 时保护集合一个 symbol 都不放开；年龄不参与判定，见 kernel/manual_override_liveness 模块 docstring）
+2026-12-14 18:19:21.325 | WARNING  | engine    | pid=20872 | - | kernel.manual_override_liveness:_maybe_log:237 - #129 正解A liveness 回执: changed=false enabled=True released=26 would_release=26 present=1 absent_pending=0 universe=27 asked=362 cannot_ask=0 min_absent_hits=2（enabled=false 时保护集合一个 symbol 都不放开；年龄不参与判定，见 kernel/manual_override_liveness 模块 docstring）
+2026-12-14 18:29:35.227 | WARNING  | engine    | pid=20872 | - | kernel.manual_override_liveness:_maybe_log:237 - #129 正解A liveness 回执: changed=false enabled=True released=26 would_release=26 present=1 absent_pending=0 universe=27 asked=372 cannot_ask=0 min_absent_hits=2（enabled=false 时保护集合一个 symbol 都不放开；年龄不参与判定，见 kernel/manual_override_liveness 模块 docstring）
+
+## 3. 交易所侧独立审计：scripts/ops/manual_override_staleness.py（只读 GET，不删不改）
+手动豁免表 31 条 vs 交易所此刻：合约持仓 1 个 ['XRP-USDT-SWAP']；有量现货 1 种；灰尘币 74 种（不计）；totalEq=30.4760
+  仍指向真实持仓 1 条：
+    XRP-USDT-SWAP:short          登记qty=-0.07 因为=合约持仓 0.13 登记于=2026-12-14T11:14:15.570415
+  此刻不指向任何持仓（清理候选，本工具不删）30 条：
+    AZTEC-USDT-SWAP:long         登记qty=503.0 登记于=2026-11-16T17:11:59.437936 2026-11-16 停摆期外部开仓（6 笔外部成交，clOrdId 为空）。本
+    MMT-USDT-SWAP:long           登记qty=261.0 登记于=2026-11-17T17:20:42.330703 框架外持仓，自动平仓已关闭，登记待人工确认
+    UP-USDT-SWAP:long            登记qty=144.0 登记于=2026-11-21T03:09:29.952981 框架外持仓，自动平仓已关闭，登记待人工确认
+    HUMA-USDT-SWAP:long          登记qty=687.0 登记于=2026-11-21T16:26:03.189299 框架外持仓，自动平仓已关闭，登记待人工确认
+    DGAI-USDT-SWAP:long          登记qty=37.0 登记于=2026-11-22T15:33:08.842787 框架外持仓，自动平仓已关闭，登记待人工确认
+    PIEVERSE-USDT-SWAP:long      登记qty=10.0 登记于=2026-11-22T21:41:47.263806 框架外持仓，自动平仓已关闭，登记待人工确认
+    ZHIPU-USDT-SWAP:long         登记qty=0.01 登记于=2026-11-23T01:17:18.884099 框架外持仓，自动平仓已关闭，登记待人工确认
+    MSTU-USDT-SWAP:long          登记qty=1.7 登记于=2026-11-26T08:04:21.303906 框架外持仓，自动平仓已关闭，登记待人工确认
+    CASHCAT-USDT-SWAP:long       登记qty=827.0 登记于=2026-11-27T15:54:45.758146 框架外持仓，自动平仓已关闭，登记待人工确认
+    SOL-USDT-SWAP:long           登记qty=1.35 登记于=2026-11-27T22:48:17.248027 框架外持仓，自动平仓已关闭，登记待人工确认
+    SUI-USDT-SWAP:long           登记qty=3.0 登记于=2026-11-28T18:15:21.863487 框架外持仓，自动平仓已关闭，登记待人工确认
+    BARD-USDT-SWAP:long          登记qty=17.0 登记于=2026-12-02T15:34:11.775122 框架外持仓，自动平仓已关闭，登记待人工确认
+    NVDA-USDT-SWAP:short         登记qty=-22.84 登记于=2026-12-04T01:58:09.625711 框架外持仓，自动平仓已关闭，登记待人工确认
+    UP-USDT-SWAP:short           登记qty=-342.0 登记于=2026-12-04T02:13:42.999065 框架外持仓，自动平仓已关闭，登记待人工确认
+    MINIMAX-USDT-SWAP:short      登记qty=-79.1 登记于=2026-12-04T10:36:27.312845 框架外持仓，自动平仓已关闭，登记待人工确认
+    ETH-USDT-SWAP:short          登记qty=-46.73 登记于=2026-12-05T13:29:18.419791 框架外持仓，自动平仓已关闭，登记待人工确认
+    BTC-USDT-SWAP:long           登记qty=0.02 登记于=2026-12-06T23:06:00.923183 框架外持仓，自动平仓已关闭，登记待人工确认
+    JCT-USDT-SWAP:short          登记qty=203.0 登记于=2026-12-08T09:20:00 2026-12-08 操作者确认：停摆期外部开仓的手动仓位（JCT −203）。
+    CP-USDT-SWAP:short           登记qty=-227.0 登记于=2026-12-08T10:57:25.087978 框架外持仓，自动平仓已关闭，登记待人工确认
+    BTW-USDT-SWAP:short          登记qty=-24.0 登记于=2026-12-08T11:58:31.866645 框架外持仓，自动平仓已关闭，登记待人工确认
+    KAT-USDT-SWAP:long           登记qty=877.0 登记于=2026-12-09T12:22:48.927698 框架外持仓，自动平仓已关闭，登记待人工确认
+    RLS-USDT-SWAP:short          登记qty=-619.0 登记于=2026-12-09T13:29:06.347228 框架外持仓，自动平仓已关闭，登记待人工确认
+    KAT-USDT-SWAP:short          登记qty=-367.0 登记于=2026-12-09T13:30:35.904339 框架外持仓，自动平仓已关闭，登记待人工确认
+    SOL-USDT-SWAP:short          登记qty=-8.28 登记于=2026-12-10T07:46:14.767054 框架外持仓，自动平仓已关闭，登记待人工确认
+    OKB-USDT-SWAP:short          登记qty=-289.0 登记于=2026-12-10T12:01:25.292069 框架外持仓，自动平仓已关闭，登记待人工确认
+    UMA-USDT-SWAP:short          登记qty=-4027.0 登记于=2026-12-10T18:21:38.485374 框架外持仓，自动平仓已关闭，登记待人工确认
+    UMA-USDT-SWAP:long           登记qty=4852.0 登记于=2026-12-10T22:03:15.597018 框架外持仓，自动平仓已关闭，登记待人工确认
+    AT-USDT-SWAP:short           登记qty=-48.0 登记于=2026-12-11T15:57:21.748552 框架外持仓，自动平仓已关闭，登记待人工确认
+    XPL-USDT-SWAP:long           登记qty=1365.0 登记于=2026-12-12T08:46:55.400957 框架外持仓，自动平仓已关闭，登记待人工确认
+    PONS-USDT-SWAP:long          登记qty=329.0 登记于=2026-12-12T12:00:11.348980 框架外持仓，自动平仓已关闭，登记待人工确认
+标记: ['EXEMPTION_ACTS_ON_LIVE_POSITION', 'STALE_EXEMPTION_ENTRY']
+  这些条目正压在自己有合约持仓的标的上（#129 关心的失明面）：['XRP-USDT-SWAP:short']
+(exit=1)
+
+## 4. 引擎台账 vs 白名单（所有权冲突实证）
+引擎台账 open/active 且有策略归属: ['XRP-USDT-SWAP:short']
+与白名单键交集（所有权冲突键）: ['XRP-USDT-SWAP:short']
+  book[XRP-USDT-SWAP:short]: strategy=grid qty=0.13 entry_time=1797218044.463025
+  white[XRP-USDT-SWAP:short]: qty=-0.07 registered_at=2026-12-14T11:14:15.570415
+
+## 5. data/risk_status.json（12:08:35 死快照；r177.2 修复未装载）
+keys=['circuit_breakers', 'consecutive_losses', 'current_drawdown', 'current_equity', 'daily_max_loss', 'daily_pnl', 'drawdown_basis', 'effective_peak', 'engine_equity', 'engine_peak_equity', 'external_pnl_exclusion', 'hourly_max_loss', 'hourly_pnl', 'initial_capital', 'is_paused', 'last_resume_time', 'last_update', 'max_drawdown', 'pause_owner', 'pause_reason', 'pause_time', 'peak_equity', 'peak_repair', 'process_running', 'provenance', 'repair_id', 'resume_receipt_if_requested', 'tier_thresholds', 'tier_triggered', 'weekly_max_loss', 'weekly_pnl', 'writer']
+last_update=2026-12-14T12:08:35.915325 writer_pid=20872
+白名单/保护集合/裸口字段: 无（盲区 B3-可见性：风险快照不携带手动仓信息）
+
+## 6. 裸口实证（第十三轮触发距离监控 2026-12-14T18:22:30 段，_probe_trigger_distance.py）
+STATUS XRP-USDT-SWAP pos=-0.13 avgPx=0.7849 last=0.7764 liq=1.17197
+  TP sz=0.01@0.7724 | TP sz=0.01@0.7658  cum=0.02
+  SL sz=0.07@0.7938 | SL sz=0.01@0.7953  sl_cov=0.08/0.13 uncovered=0.05
+说明：白名单 symbol 的条件单心跳被设计跳过（core/conditional_order_manager.py:2510-2512），
+      引擎不补挂 SL；0.05 裸口在 D5 阈值（浮亏/保证金≥25% 或距强平<10%）触发前不可见。
+
+## 7. config.yaml 实值（只读）
+1902:   manual_override_liveness:
+1903:     # 第50轮上膛（#224/#170）。判据＝「交易所连续确认该 instId 无持仓」，与登记年龄无关。
+1904:     # 只读证据（2026-11-20 23:36:49）：universe=24 would_release=24 present=0 cannot_ask=0
+1905:     # asked=98，且 23:41:00 position_state 全平 ⇒ 24 条豁免全部指向已不存在的持仓。
+1906:     # 上膛的净效应是给引擎自有仓恢复保护（心跳不再跳过），只在「本来就无仓」的 symbol 上解除；
+1907:     # 任一持仓重新出现 ≤60s 自动回到保护集合。去抖 min_absent_hits=2 与 interval_sec=60 保持第38轮强度。
+1908:     # 代价（明记）：放开后同一 symbol 上用户新开的仓最多裸奔一个 liveness 周期；兜住它的是
+1909:     # `_reconciliation.py:365` 的即时全量发布——登记框架外持仓当下就重新入保护，方向＝多保护（#225）。
+1910:     enabled: true
+1911:     interval_sec: 60
+1912:     min_absent_hits: 2
+1913:     log_interval_sec: 600
+1914:   alerts:
+64:   reconciliation_interval: 10
+68:   orphan_position_auto_close: false  # 2026-11-16 重启窗口临时置 false（外部 AZTEC 多单未纳管），观察期结束后回 true
+
+## 8. 关键源码锚点（file:line）
+kernel/manual_override_scope.py:46  <- def set_protected_symbols
+kernel/manual_override_scope.py:72  <- def is_protected_symbol
+kernel/manual_override_scope.py:108  <- def is_unowned_risk_order
+kernel/manual_override_scope.py:93  <- ACCOUNT_RISK_STRATEGIES = frozenset
+kernel/manual_override_liveness.py:86  <- self._released: set = set()
+kernel/manual_override_liveness.py:164  <- def released_symbols
+kernel/manual_override_liveness.py:133  <- if symbol in present:
+kernel/manual_override_liveness.py:136  <- self._released.discard(symbol)
+orchestration/scheduler/_override_liveness.py:56  <- def published_symbols
+orchestration/scheduler/_override_liveness.py:105  <- await asyncio.sleep(interval)
+orchestration/scheduler/_override_liveness.py:106  <- get_positions_checked
+orchestration/scheduler/_risk_monitor.py:350  <- _sync_manual_override_to_risk_gate()
+orchestration/scheduler/_config_builder.py:441  <- self._sync_manual_override_to_risk_gate()
+orchestration/scheduler/_risk_gate_sync.py:30  <- def _sync_manual_override_to_risk_gate
+orchestration/scheduler/_risk_gate_sync.py:50  <- except Exception as e:（发布失败仅 debug 吞）
+execution/order_executor/_reconciliation.py:184  <- def _load_manual_override_positions
+execution/order_executor/_reconciliation.py:277  <- def get_manual_override_symbols
+execution/order_executor/_reconciliation.py:312  <- if key in self._manual_override_positions
+execution/order_executor/_reconciliation.py:343  <- if auto_close:
+execution/order_executor/_reconciliation.py:365  <- set_protected_symbols(self.get_manual_override_symbols())
+execution/order_executor/_executor.py:148  <- self._load_manual_override_positions()
+execution/order_executor/_executor.py:2106  <- async def _drop_risk_order_at_submit_exit
+core/conditional_order_manager.py:2510  <- 条件单心跳补挂止损/止盈
+risk/global_risk.py:1777  <- if self._is_manual_override(position.symbol):
+risk/global_risk.py:1504  <- self._maybe_alert_manual_position_risk(
+risk/global_risk.py:972  <- def _export_risk_status
+risk/manual_position_alerts.py:22  <- MANUAL_RISK_LOSS_RATIO
+risk/manual_position_alerts.py:23  <- MANUAL_RISK_LIQ_DISTANCE
+orchestration/scheduler/_task_infra.py:105  <- L5 紧急全平 close_all
+core/account_manager.py:446  <- 账户总杠杆超限减仓
+core/trading_session.py:850  <- 会话排空 close_session/drain
+
+## 9. 现行白名单守卫测试清单（tests/unit）
+  test_361_ip_whitelist_rotation.py  tests=9
+  test_global_risk_manual_override_guard.py  tests=5
+  test_l3_manual_override_race.py  tests=7
+  test_manual_override_expiry.py  tests=2
+  test_manual_override_scope_wiring.py  tests=12
+  test_manual_override_staleness.py  tests=8
+  test_manual_override_visibility.py  tests=23
+  test_manual_override_whitelist_path.py  tests=6
+  test_p7_4_manual_override_adoption.py  tests=22
+  test_r31_override_merge.py  tests=5
+  test_r38_override_liveness_129.py  tests=16
+  test_r50_override_disposition_224.py  tests=6
+  test_r51_margin_attribution_manual_snapshot_233.py  tests=9
+  test_r84_manual_control_channel_366.py  tests=15
+  test_regime_gate_range_symbol_override.py  tests=8
+  test_symbol_overrides.py  tests=7
+

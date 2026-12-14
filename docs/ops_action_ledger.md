@@ -2726,7 +2726,7 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **定向回归**（14 文件：r177+focus/allocator+r84/r140/r160+capital_config+config_consistency+197+open_chain+r396+r147+r122+r86；BelowNormal）：**208 passed / 0 failed，40.22s**。
 - **门禁**：复杂度 [B] 违规集 **46=46 零新增**（allocator 611→701 既有条目数值平移）；[A] +6375 属已知红；架构 **PASS**（包 21、环 1，kernel fan-in 13 不变）。
 - **下一步**：Phase 1 影子窗口——等用户把 `.env` `OKXQT_SHADOW_MIRROR=off→shadow` 并发令后，最小停机窗装载（config 备份+diff、`candidate_pool_mode: true`）；24h 验收与中止条件按方案 §四；Phase 2 回滚 = 单键 false + 重启。
-- **证据**：`docs/ops/_r177_candidate_pool.md`、`docs/ops/_r177_candidate_pool_red.out`、`docs/ops/_regression_20261214_r177_{targeted,complexity,arch}.out`（`.out` 按 `.gitignore` 不入库）。
+- **证据**：`docs/ops/_r177_candidate_pool.md`、`docs/ops/_r177_candidate_pool_red.out`、回归输出三份（targeted/complexity/arch）按仓库 ignore 规则未入库、本地留存（不入账为可核对证据）。
 
 ## 2026-12-14 r177 阶段 2 T2.2：Phase 1 影子装载验收（24h 窗口开启）
 
@@ -2741,7 +2741,7 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **日志**：Traceback 0；ERROR 1 条 = `#169 对账拉单超时`（代理网络瞬时，与 7 条 slow patrol 同源）；WARNING 均为已知类（guard-disposition 保护框架外持仓 ×9、RegimeArbiter 冲突 ×6、Emergency reserve 0 ×2、OOS grid ×2、启动重复注册 ×4）。
 - **风险**：① 框架外 2 仓位影子期仅交易所侧条件单保护（10 笔全部 live 已核）；② shadow 注入随进程失效；③ engine_peak 55.31 仅诊断维持原判。
 - **24h 窗口**：起点 2026-12-14 12:07:07，终点 2026-12-15 12:07:07。验收：intent 名义合规率 ≥95% 且 0 笔 >8U、allow_pool 分布 vs 重放基线、零委托零 Traceback。中止：任何真实委托/条件单丢失/异常连环 → 停手报用户；回滚 = 单键 false + ≤2 分钟停机窗重启。
-- **证据**：`docs/ops/_r177_phase1_shadow.md`、`docs/ops/_r177_phase1_{stop,config_diff,pre_probe,post_probe}.out`。
+- **证据**：`docs/ops/_r177_phase1_shadow.md`、`docs/ops/_r177_phase1_stop.out`、`docs/ops/_r177_phase1_config_diff.out`、`docs/ops/_r177_phase1_pre_probe.out`、`docs/ops/_r177_phase1_post_probe.out`。
 
 ## 2026-12-14 r177 Phase 1 窗口内深化：容量耦合与条件单保护矩阵（只读）
 
@@ -2801,3 +2801,13 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **门禁**：架构 **29 passed**；复杂度冻结**已知红（不 --update）**——[A] 264,597→271,268（本批生产码净 **+70**：global_risk +24、_monitoring +46；其余增量为仓内其他未提交 WIP，不属本批）；[B] global_risk 2,540 行（+275 为既有条目平移）、_monitoring 969 行（+98 平移）均在既有违规集；**无新增 [C]**（新函数 ≤50 行）——`docs/ops/_r177_2_monitor_gate.out`。
 - **运行态**：**未装载、未重启**（engine 20872 影子窗照常；当前进程仍跑旧循环代码，故死循环风险面与深化报告 §6.3 一致：窗口内零真实委托 + EquityMonitor/L5/kill switch/交易所 SL 仍在）。装载计划：**窗末 12-15 12:07 后与 r177.1 同一停机窗**（需 shadow env 重注入、窗口数据届时已满 24h）。
 - **遗留/注意**：看门狗与监督壳仅在装载后生效；装载后首个窗口需核对 risk_status mtime 持续刷新、`RISK_MONITOR_STALE` 不误报；`_run_io_step` 超时时线程仍会跑完（下一轮不等待它，极端下可能出现同函数两线程并行——写盘为原子替换，风险可接受并留 WARNING 痕迹）。
+
+## 2026-12-14 r179 手动白名单盲区补强方案（只读研究，代码待批准）
+
+- **授权**：用户指令「针对『手动白名单盲区』这个短板，出一个补强方案」。本批**只写方案与取证**：未改代码、未改配置值、未删任何登记、未重启/装载。编号 r179（避开他线 r178 WIP）。
+- **方法**：只读测绘手动白名单全部触点（豁免判据/发布链/liveness/可见性/9 模块 20+ 处置点/提交出口复核/D5 告警/权益口径），实跑交易所侧只读审计 `scripts/ops/manual_override_staleness.py`；证据 `docs/ops/_r179_manual_whitelist_plan.out`。
+- **结论**：豁免链已坚固（16 个守卫测试文件、反证探针可证拦单）；短板全在**登记生命周期与可见性**：B1 陈旧登记地雷化（文件 31 条/27 symbol，运行期仅 XRP 受保护、`released=26` 只在内存；重启过护约 120s；引擎在 stale symbol 上开仓即「出生即失明」——候选池 SUI/XRP 在列）；B2 XRP:short 所有权双声称实证（台账 grid 0.13 vs 白名单 manual −0.07，同键无仲裁）；B3 裸口不可见（心跳按设计跳过白名单、D5 仅 25%/10% 阈值、risk_status 无手动仓字段；实况 XRP 0.05 裸口）；B4 运行期编辑不生效（仅启动加载）；B5 `orphan_position_auto_close=true` 时将市价平未登记手动仓且 config 注释仍写「回 true」（高-if-flipped）；B6 发布失败仅 debug；B7 副本审计仅启动；B8 30 天陈旧告警 12-16 起将响（P0 后自消）；B9 L5/黑天鹅绕行＝政策项。
+- **方案**：P0 条目卫生（无代码；窗末停机窗内用户确认删 30 条 stale、保留 XRP、备份+工具复核 live=1/stale=0，注释改「保持 false」）——建议 12-15 重启前完成，同时消掉重启过护窗与池内地雷；P1 五项代码（liveness 首轮即查 120s→60s；所有权冲突巡检仅告警；裸口只读巡检+AST 无交易写门禁；auto_close 前 `is_protected_symbol` 复核；risk_status 增 `manual_protection` 段）；P2 观望（merge-only 热重载/发布失败计数/周期副本审计/L5 口子另议）。
+- **不变量**：never_touch、D5 只告警、fail-closed、释放保护仅「交易所确认无仓」或「人工删登记」两条路、`position_key`/`protected_symbols()` 口径单一。
+- **证据**：`docs/ops/_r179_manual_whitelist_plan.md`、`docs/ops/_r179_manual_whitelist_plan.out`（豁免表全量/liveness 回执/交易所侧审计 live=1 stale=30/台账冲突/risk_status 字段/裸口实况/配置实值/源码锚点/守卫测试清单）。
+- **拍板项**：①P0 清理执行方式（用户自行编辑或明确发令代删）；②XRP:short 归属裁决（决定条目去留与 grid 出场权）；③L5 强平<3% 兜底口子（默认否）；④热重载是否需要（不需要则文档明示「编辑需停机窗生效」）。

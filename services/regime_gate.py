@@ -25,7 +25,7 @@ from loguru import logger
 
 from utils.helpers import safe_finite, safe_float
 
-from services.regime_freshness import apply_symbol_freshness
+from services.regime_provenance import resolve_gate_regime
 
 # regime 字符串值（与 MarketRegime.value 一致）
 TREND_REGIMES = {"trend_bullish", "trend_bearish"}
@@ -147,38 +147,12 @@ class RegimeGate:
         return REGIME_ALIASES.get(raw, raw)
 
     def _resolve_regime_info(self, symbol: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """优先取融合后的 regiem/arbiter 输出，再回退主引擎。
+        """r176/T2.1：唯一解析链（arbiter → 引擎融合 → 检测器降级，带 regime_source）。
 
-        币种级新鲜度（D1-a）经 apply_symbol_freshness 合入：目标币种采集陈旧时置位
-        data_stale，交由 evaluate 中既有守卫拒绝开仓，避免产生下游必然否决的废信号。
+        实现见 services/regime_provenance.resolve_gate_regime；币种级新鲜度（D1-a）
+        仍在解析期合入。门控不再直接消费未归一的检测器原始词表。
         """
-        if self._regime_arbiter is not None:
-            try:
-                arbiter_result = self._regime_arbiter.arbitrate(symbol) if symbol else self._regime_arbiter.arbitrate()
-                if isinstance(arbiter_result, dict) and arbiter_result.get("regime"):
-                    return apply_symbol_freshness(arbiter_result, symbol, self._regime_engine, self._per_symbol_staleness_reject_enabled)
-            except Exception as e:
-                logger.debug(f"RegimeGate arbiter lookup failed: {e}")
-
-        if self._detector is not None:
-            try:
-                get_regime = getattr(self._detector, "get_regime", None)
-                if callable(get_regime):
-                    info = get_regime(symbol) if symbol else get_regime()
-                    if isinstance(info, dict) and info.get("regime"):
-                        return apply_symbol_freshness(info, symbol, self._regime_engine, self._per_symbol_staleness_reject_enabled)
-            except Exception as e:
-                logger.debug(f"RegimeGate detector lookup failed: {e}")
-
-        if self._regime_engine is not None:
-            try:
-                info = self._regime_engine.get_regime() or {}
-                if isinstance(info, dict) and info.get("regime"):
-                    return apply_symbol_freshness(info, symbol, self._regime_engine, self._per_symbol_staleness_reject_enabled)
-            except Exception as e:
-                logger.debug(f"RegimeGate get_regime error: {e}")
-
-        return None
+        return resolve_gate_regime(self, symbol)
 
     def _get_regime(self) -> str:
         info = self._resolve_regime_info()

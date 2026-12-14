@@ -1,0 +1,165 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 19 items
+
+tests\unit\test_r176_regime_unification.py FFFFFFFFFFFFFFFFFFF           [100%]
+
+================================== FAILURES ===================================
+________________ TestArbiterSourceFields.test_consensus_source ________________
+tests\unit\test_r176_regime_unification.py:95: in test_consensus_source
+    assert r["regime_source"] == "arbiter_consensus"
+           ^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+_________ TestArbiterSourceFields.test_weighted_detector_wins_source __________
+tests\unit\test_r176_regime_unification.py:107: in test_weighted_detector_wins_source
+    assert r["regime_source"] == "arbiter_weighted_detector"
+           ^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.838 | WARNING  | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=XRP-USDT-SWAP main=range_bound detector=trending_up strategy=weighted resolved=trend_bullish suppressed_repeats=0 arbitrations_total=1
+_________ TestArbiterSourceFields.test_weighted_main_retained_source __________
+tests\unit\test_r176_regime_unification.py:117: in test_weighted_main_retained_source
+    assert r["regime_source"] == "arbiter_weighted_main"
+           ^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.850 | WARNING  | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=XRP-USDT-SWAP main=trend_bullish detector=ranging strategy=weighted resolved=trend_bullish suppressed_repeats=0 arbitrations_total=1
+_______ TestArbiterSourceFields.test_detector_reversal_override_source ________
+tests\unit\test_r176_regime_unification.py:127: in test_detector_reversal_override_source
+    assert r["regime_source"] == "arbiter_detector_reversal"
+           ^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.860 | WARNING  | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=XRP-USDT-SWAP main=trend_bullish detector=reversal strategy=detector_reversal_override resolved=reversal suppressed_repeats=0 arbitrations_total=1
+____ TestArbiterSourceFields.test_unmapped_detector_falls_back_with_source ____
+tests\unit\test_r176_regime_unification.py:133: in test_unmapped_detector_falls_back_with_source
+    assert r["regime_source"] == "arbiter_main_fallback"
+           ^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+____________ TestArbiterSourceFields.test_main_unavailable_source _____________
+tests\unit\test_r176_regime_unification.py:143: in test_main_unavailable_source
+    assert r["regime_source"] == "arbiter_unavailable"
+           ^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.879 | WARNING  | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] main_engine.get_regime failed: down
+__________________ TestEngineSourceFields.test_native_source __________________
+tests\unit\test_r176_regime_unification.py:160: in test_native_source
+    assert eng.get_regime()["regime_source"] == "main_engine_native"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.888 | INFO     | services.market_regime_engine:__init__:186 - MarketRegimeEngine initialized, watching 0 symbols: []
+__________ TestEngineSourceFields.test_symbol_specific_native_source __________
+tests\unit\test_r176_regime_unification.py:169: in test_symbol_specific_native_source
+    assert eng.get_symbol_regime(SYMBOL)["regime_source"] == "main_engine_symbol"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.900 | INFO     | services.market_regime_engine:__init__:186 - MarketRegimeEngine initialized, watching 0 symbols: []
+_____________ TestEngineSourceFields.test_global_fallback_source ______________
+tests\unit\test_r176_regime_unification.py:174: in test_global_fallback_source
+    assert eng.get_symbol_regime("ARB-USDT-SWAP")["regime_source"] == "main_engine_global"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.907 | INFO     | services.market_regime_engine:__init__:186 - MarketRegimeEngine initialized, watching 0 symbols: []
+_____________ TestEngineSourceFields.test_detector_direct_source ______________
+tests\unit\test_r176_regime_unification.py:183: in test_detector_direct_source
+    assert out["regime_source"] == "detector_direct"
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.917 | INFO     | services.market_regime_engine:__init__:186 - MarketRegimeEngine initialized, watching 0 symbols: []
+______________ TestEngineSourceFields.test_arbiter_fused_source _______________
+tests\unit\test_r176_regime_unification.py:193: in test_arbiter_fused_source
+    assert out["regime_source"] == "arbiter_consensus"
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.928 | INFO     | services.market_regime_engine:__init__:186 - MarketRegimeEngine initialized, watching 0 symbols: []
+_________ TestSameInstantConsistency.test_three_reads_agree_consensus _________
+tests\unit\test_r176_regime_unification.py:223: in test_three_reads_agree_consensus
+    assert e["regime_source"] == g["regime_source"] == "arbiter_consensus"
+           ^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.936 | INFO     | services.market_regime_engine:__init__:186 - MarketRegimeEngine initialized, watching 0 symbols: []
+_____ TestSameInstantConsistency.test_three_reads_agree_weighted_detector _____
+tests\unit\test_r176_regime_unification.py:245: in test_three_reads_agree_weighted_detector
+    assert a["regime_source"] == e["regime_source"] == g["regime_source"] == "arbiter_weighted_detector"
+           ^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 10:52:23.945 | INFO     | services.market_regime_engine:__init__:186 - MarketRegimeEngine initialized, watching 0 symbols: []
+2026-12-14 10:52:23.947 | WARNING  | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=XRP-USDT-SWAP main=range_bound detector=trending_up strategy=weighted resolved=trend_bullish suppressed_repeats=0 arbitrations_total=1
+2026-12-14 10:52:23.948 | WARNING  | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=XRP-USDT-SWAP main=range_bound detector=trending_up strategy=weighted resolved=trend_bullish suppressed_repeats=0 arbitrations_total=2
+2026-12-14 10:52:23.953 | WARNING  | services.regime_arbiter:_log_safe:607 - [RegimeArbiter] conflict symbol=XRP-USDT-SWAP main=range_bound detector=trending_up strategy=weighted resolved=trend_bullish suppressed_repeats=0 arbitrations_total=3
+_ TestSameInstantConsistency.test_gate_prefers_engine_fused_over_raw_detector _
+tests\unit\test_r176_regime_unification.py:256: in test_gate_prefers_engine_fused_over_raw_detector
+    assert info["regime"] == "range_bound", \
+E   AssertionError: 检测器原始 high_volatility 未归一，与引擎同刻 extreme_volatility 口径矛盾
+E   assert 'high_volatility' == 'range_bound'
+E     
+E     - range_bound
+E     + high_volatility
+_____ TestSameInstantConsistency.test_gate_detector_last_resort_is_tagged _____
+tests\unit\test_r176_regime_unification.py:266: in test_gate_detector_last_resort_is_tagged
+    assert info["regime_source"] == "gate_detector_raw"
+           ^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+_________ TestSourceAuditTrail.test_log_regime_switch_records_source __________
+tests\unit\test_r176_regime_unification.py:274: in test_log_regime_switch_records_source
+    from execution.event_bus import LocalEventBus
+E   ModuleNotFoundError: No module named 'execution.event_bus'
+______ TestSourceAuditTrail.test_agent_market_fused_data_carries_source _______
+tests\unit\test_r176_regime_unification.py:306: in test_agent_market_fused_data_carries_source
+    assert fused is not None and fused["regime_source"] == "arbiter_consensus"
+                                 ^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+_______ TestSourceAuditTrail.test_agent_market_adx_synthesis_is_tagged ________
+tests\unit\test_r176_regime_unification.py:319: in test_agent_market_adx_synthesis_is_tagged
+    assert fused is not None and fused["regime_source"] == "adx_synthesized"
+                                 ^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'regime_source'
+__ TestSourceAuditTrail.test_agent_market_passes_source_to_log_regime_switch __
+tests\unit\test_r176_regime_unification.py:354: in test_agent_market_passes_source_to_log_regime_switch
+    obj._select_active_strategies_impl(SYMBOL)
+core\_agent_market.py:204: in _select_active_strategies_impl
+    is_emergency = fused is not None and fused.get("regime_str", "") in self._EMERGENCY_REGIMES
+                                                                        ^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'AgentMarketMixin' object has no attribute '_EMERGENCY_REGIMES'
+============================== warnings summary ===============================
+tests/unit/test_r176_regime_unification.py::TestSourceAuditTrail::test_log_regime_switch_records_source
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r176_regime_unification.py::TestArbiterSourceFields::test_consensus_source
+FAILED tests/unit/test_r176_regime_unification.py::TestArbiterSourceFields::test_weighted_detector_wins_source
+FAILED tests/unit/test_r176_regime_unification.py::TestArbiterSourceFields::test_weighted_main_retained_source
+FAILED tests/unit/test_r176_regime_unification.py::TestArbiterSourceFields::test_detector_reversal_override_source
+FAILED tests/unit/test_r176_regime_unification.py::TestArbiterSourceFields::test_unmapped_detector_falls_back_with_source
+FAILED tests/unit/test_r176_regime_unification.py::TestArbiterSourceFields::test_main_unavailable_source
+FAILED tests/unit/test_r176_regime_unification.py::TestEngineSourceFields::test_native_source
+FAILED tests/unit/test_r176_regime_unification.py::TestEngineSourceFields::test_symbol_specific_native_source
+FAILED tests/unit/test_r176_regime_unification.py::TestEngineSourceFields::test_global_fallback_source
+FAILED tests/unit/test_r176_regime_unification.py::TestEngineSourceFields::test_detector_direct_source
+FAILED tests/unit/test_r176_regime_unification.py::TestEngineSourceFields::test_arbiter_fused_source
+FAILED tests/unit/test_r176_regime_unification.py::TestSameInstantConsistency::test_three_reads_agree_consensus
+FAILED tests/unit/test_r176_regime_unification.py::TestSameInstantConsistency::test_three_reads_agree_weighted_detector
+FAILED tests/unit/test_r176_regime_unification.py::TestSameInstantConsistency::test_gate_prefers_engine_fused_over_raw_detector
+FAILED tests/unit/test_r176_regime_unification.py::TestSameInstantConsistency::test_gate_detector_last_resort_is_tagged
+FAILED tests/unit/test_r176_regime_unification.py::TestSourceAuditTrail::test_log_regime_switch_records_source
+FAILED tests/unit/test_r176_regime_unification.py::TestSourceAuditTrail::test_agent_market_fused_data_carries_source
+FAILED tests/unit/test_r176_regime_unification.py::TestSourceAuditTrail::test_agent_market_adx_synthesis_is_tagged
+FAILED tests/unit/test_r176_regime_unification.py::TestSourceAuditTrail::test_agent_market_passes_source_to_log_regime_switch
+======================== 19 failed, 1 warning in 3.86s ========================

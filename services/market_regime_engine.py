@@ -13,6 +13,7 @@ from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
 from services.trend_vote import compute_trend_vote
+from services.regime_provenance import resolve_fused_regime, tag
 
 
 class MarketRegime(Enum):
@@ -1191,26 +1192,7 @@ class MarketRegimeEngine:
 
     def _get_fused_regime(self, symbol: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """优先消费 arbiter / detector 的细粒度输出；若不可用再回退主引擎。"""
-        if self._regime_arbiter is not None:
-            try:
-                arbiter_result = self._regime_arbiter.arbitrate(symbol) if symbol else self._regime_arbiter.arbitrate()
-                if isinstance(arbiter_result, dict) and arbiter_result.get("regime"):
-                    return arbiter_result
-            except Exception as exc:
-                logger.debug(f"RegimeArbiter refused fused regime: {exc}")
-
-        if self._detector is not None:
-            try:
-                get_regime = getattr(self._detector, "get_regime", None)
-                if callable(get_regime):
-                    detector_result = get_regime(symbol) if symbol else get_regime()
-                    coerced = self._coerce_detector_regime(detector_result)
-                    if coerced is not None:
-                        return coerced
-            except Exception as exc:
-                logger.debug(f"Detector regime fusion failed: {exc}")
-
-        return None
+        return resolve_fused_regime(self, symbol)
 
     def get_regime(self, include_fusion: bool = True) -> Dict[str, Any]:
         """获取当前市场状态。优先融合细粒度 detector/arbiter 结果。"""
@@ -1220,7 +1202,7 @@ class MarketRegimeEngine:
             return fused
 
         regime = self._current_regime.value if self._current_regime else "unknown"
-        return {
+        return tag({
             "regime": regime,
             "normalized_regime": regime,
             "state": regime,
@@ -1231,7 +1213,7 @@ class MarketRegimeEngine:
             "factor_weights": self._factor_weights,
             "last_update": self._last_update.isoformat() if self._last_update else None,
             "data_stale": self._data_stale,
-        }
+        }, "main_engine_native")
 
     def is_symbol_data_fresh(self, symbol: str) -> bool:
         """判断指定币种的行情采集是否新鲜（供上游门控做 fail-closed 判定）。
@@ -1288,7 +1270,7 @@ class MarketRegimeEngine:
                     vol_24h = (high24 - low24) / last
                     result["volatility"] = vol_24h
                     result["volatility_percentile"] = min(vol_24h / 0.05, 1.0)
-            return result
+            return tag(result, "main_engine_symbol")
 
         # 回退：基于BTC基准 + 币种特定缓存数据
         regime = self._current_regime.value if self._current_regime else "unknown"
@@ -1316,7 +1298,7 @@ class MarketRegimeEngine:
                 vol_24h = (high24 - low24) / last
                 result["volatility"] = vol_24h
                 result["volatility_percentile"] = min(vol_24h / 0.05, 1.0)
-        return result
+        return tag(result, "main_engine_global")
 
     def get_symbol_trend_detail(self, symbol: str) -> Optional[Dict[str, Any]]:
         """返回币种 ADX/DI 趋势明细（单边检测/背离/逆势确认的统一数据源）。

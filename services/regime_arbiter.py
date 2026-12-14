@@ -22,6 +22,9 @@ from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
 from services.market_regime_engine import MarketRegime
+from services.regime_provenance import (
+    minimal_fallback, resolve_conflict, resolve_consensus, resolve_main_fallback,
+)
 
 
 # 检测器 regime 字符串 → 主引擎 MarketRegime 枚举值
@@ -224,7 +227,8 @@ class RegimeArbiter:
         if mapped is None:
             # UNKNOWN 或未识别 → fail-closed 回退主引擎
             return self._assemble_main_fallback(
-                main_out, symbol, f"detector regime '{det_regime_raw}' unmapped"
+                main_out, symbol, f"detector regime '{det_regime_raw}' unmapped",
+                det_regime_raw=det_regime_raw,
             )
 
         main_regime = str(main_out.get("regime", "unknown"))
@@ -263,131 +267,26 @@ class RegimeArbiter:
         mapped: str,
         symbol: Optional[str],
     ) -> Dict:
-        """冲突消解：reversal 强制接管 / 加权仲裁。"""
-        main_conf = _clip(_safe_float(main_out.get("confidence"), 0.5), 0.0, 1.0)
-        main_strength = _safe_float(main_out.get("strength"), 0.5)
-        det_probs = det_out.get("probabilities", {}) or {}
-        det_reversal_prob = _safe_float(det_probs.get("reversal"), 0.0)
-        det_conf = _clip(
-            _safe_float(
-                det_out.get("confidence"),
-                _safe_float(det_probs.get(det_regime_raw), max([_safe_float(v) for v in det_probs.values()] + [0.0])),
-            ),
-            0.0,
-            1.0,
-        )
-
-        resolved = dict(main_out)  # 复制主引擎输出保持兼容
-        strategy = "weighted"
-        conflict = True
-
-        # 分支 A：检测器 REVERSAL 概率超阈值 → 强制接管（止损 fail-closed）
-        if mapped == MarketRegime.REVERSAL.value and det_reversal_prob >= self._reversal_threshold:
-            resolved["regime"] = MarketRegime.REVERSAL.value
-            resolved["normalized_regime"] = MarketRegime.REVERSAL.value
-            resolved["state"] = MarketRegime.REVERSAL.value
-            resolved["subtype"] = "reversal"
-            strategy = "detector_reversal_override"
-
-        # 分支 B：加权仲裁
-        else:
-            s_main = main_conf * self._w_main
-            s_det = det_conf * self._w_detector
-            if s_det > s_main:
-                resolved["regime"] = mapped
-                resolved["normalized_regime"] = mapped
-                resolved["state"] = mapped
-            # s_main >= s_det 时保持主引擎 regime 不变
-
-        # 两路置信度均按归一化来源权重融合，避免固定共识加分。
-        blended_conf = self._blend_confidence(main_conf, det_conf)
-        if strategy == "detector_reversal_override":
-            blended_conf = self._blend_confidence(main_conf, det_reversal_prob)
-        resolved["confidence"] = blended_conf
-        resolved["strength"] = _clip(
-            main_strength * self._w_main + det_conf * self._w_detector, 0.0, 1.0
-        )
-
-        # 扩展字段
-        resolved.update(self._build_extension(
-            det_out, det_regime_raw, det_reversal_prob, conflict, strategy,
-            main_conf, det_conf, blended_conf, symbol
-        ))
-
-        # 记录历史 + 冲突日志
-        self._record(resolved, symbol, main_out.get("regime"), det_regime_raw,
-                     strategy, main_conf, det_conf, blended_conf, conflict=True)
-        return resolved
+        """冲突消解：reversal 强制接管 / 加权仲裁（r176 实现移至 regime_provenance）。"""
+        return resolve_conflict(self, main_out, det_out, det_regime_raw, mapped, symbol)
 
     def _assemble_consensus(
         self, main_out: Dict, det_out: Dict,
         det_regime_raw: str, mapped: str, symbol: Optional[str],
     ) -> Dict:
-        """一致时按两路状态置信度及归一化来源权重融合。"""
-        resolved = dict(main_out)
-        main_conf = _clip(_safe_float(main_out.get("confidence"), 0.5), 0.0, 1.0)
-        det_probs = det_out.get("probabilities", {}) or {}
-        det_reversal_prob = _safe_float(det_probs.get("reversal"), 0.0)
-        det_conf = _clip(
-            _safe_float(
-                det_out.get("confidence"),
-                _safe_float(det_probs.get(det_regime_raw), max([_safe_float(v) for v in det_probs.values()] + [0.0])),
-            ),
-            0.0,
-            1.0,
-        )
-        blended_conf = self._blend_confidence(main_conf, det_conf)
-        resolved["confidence"] = blended_conf
-
-        resolved.update(self._build_extension(
-            det_out, det_regime_raw, det_reversal_prob, False, "consensus",
-            main_conf, det_conf, blended_conf, symbol
-        ))
-        self._record(resolved, symbol, main_out.get("regime"), det_regime_raw,
-                     "consensus", main_conf, det_conf, blended_conf, conflict=False)
-        return resolved
+        """一致时按两路状态置信度及归一化来源权重融合（r176 实现移至 regime_provenance）。"""
+        return resolve_consensus(self, main_out, det_out, det_regime_raw, mapped, symbol)
 
     def _assemble_main_fallback(
         self, main_out: Dict, symbol: Optional[str], det_err: Optional[str],
+        det_regime_raw: Optional[str] = None,
     ) -> Dict:
-        """fail-closed 回退主引擎。"""
-        resolved = dict(main_out)
-        resolved.update({
-            "detector_regime": None,
-            "detector_reversal_prob": 0.0,
-            "early_warnings": [],
-            "arbiter_conflict": False,
-            "arbiter_strategy": "main_fallback",
-            "source_weights": {"main": 1.0, "detector": 0.0},
-            "detector_raw": None,
-            "arbiter_error": det_err,
-        })
-        self._record(resolved, symbol, main_out.get("regime"), None,
-                     "main_fallback", _safe_float(main_out.get("confidence"), 0.5),
-                     0.0, _safe_float(main_out.get("confidence"), 0.5), conflict=False)
-        return resolved
+        """fail-closed 回退主引擎（r176 实现移至 regime_provenance）。"""
+        return resolve_main_fallback(self, main_out, symbol, det_err, det_regime_raw)
 
     def _fallback_minimal(self, symbol: Optional[str]) -> Dict:
-        """主引擎也失败时的最小兜底。"""
-        return {
-            "regime": "unknown",
-            "normalized_regime": "unknown",
-            "state": "unknown",
-            "subtype": "unknown",
-            "strength": 0.0,
-            "confidence": 0.0,
-            "factor_scores": {},
-            "factor_weights": {},
-            "last_update": datetime.now().isoformat(),
-            "detector_regime": None,
-            "detector_reversal_prob": 0.0,
-            "early_warnings": [],
-            "arbiter_conflict": False,
-            "arbiter_strategy": "main_fallback",
-            "source_weights": {"main": 0.0, "detector": 0.0},
-            "detector_raw": None,
-            "arbiter_error": "main_engine unavailable",
-        }
+        """主引擎也失败时的最小兜底（r176 实现移至 regime_provenance）。"""
+        return minimal_fallback(symbol)
 
     # ── 辅助 ─────────────────────────────────────────────
 

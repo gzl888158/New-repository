@@ -150,11 +150,16 @@ def build_rejected_payload(order_data: Dict[str, Any], *, layer: str,
 
 
 def log_regime_switch(symbol: str, regime_str: str, confidence: float,
-                      phase: str = "", db_path: Optional[str] = None) -> None:
+                      phase: str = "", db_path: Optional[str] = None,
+                      source: str = "") -> None:
     """#25: 记录 regime 切换到 order_attempts（故障静默，纯观测设施）。
 
     便于事后将 regime 变更与开仓漏斗 JOIN 分析：
     SELECT * FROM order_attempts WHERE event_type='REGIME_SWITCH' ORDER BY ts;
+
+    r176（T2.1）：`source` 记录该次 regime 的判定来源（arbiter_consensus /
+    arbiter_weighted_detector / detector_direct / main_engine_native …），
+    写入 reason 供审计，不影响任何交易路径。
     """
     if db_path is None:
         db_path = os.path.join(
@@ -162,13 +167,16 @@ def log_regime_switch(symbol: str, regime_str: str, confidence: float,
             "data", "trading.db",
         )
     now_iso = datetime.now().isoformat(timespec="seconds")
+    reason = f"regime={regime_str} confidence={confidence:.2f} phase={phase}"
+    if source:
+        reason += f" source={source}"
     try:
         conn = sqlite3.connect(db_path, timeout=5)
         try:
             conn.execute(_INSERT, (
                 now_iso, "REGIME_SWITCH", None, symbol, "", "", "", "",
                 0, "regime", regime_str,
-                f"regime={regime_str} confidence={confidence:.2f} phase={phase}",
+                reason,
                 "", None, None, None,
                 _f(confidence), phase,
                 now_iso,

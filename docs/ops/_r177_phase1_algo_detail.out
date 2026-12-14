@@ -1,0 +1,37 @@
+[32m2026-12-14 12:26:01.706[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-14 12:26:01.708[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-14 12:26:01.710[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPI√‹‘ø≥ÿ“—≥ı ºªØ: 7∏ˆ√‹‘ø[0m
+[32m2026-12-14 12:26:01.710[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+[32m2026-12-14 12:26:05.512[0m | [34m[1mDEBUG   [0m | [36mcore.okx_client[0m:[36m_make_request[0m:[36m1282[0m - [34m[1mHTTP 400 from /api/v5/trade/orders-algo-history?ordType=conditional&limit=20&instId=SUI-USDT-SWAP: {'code': '50015', 'data': [], 'msg': 'Either parameter state or algoId is required'}[0m
+[32m2026-12-14 12:26:05.513[0m | [31m[1mERROR   [0m | [36mcore.okx_client[0m:[36mget_algo_order_history[0m:[36m2916[0m - [31m[1mFailed to get algo order history: {'code': '400', 'data': {}, 'msg': 'HTTP 400'}[0m
+[32m2026-12-14 12:26:05.632[0m | [34m[1mDEBUG   [0m | [36mcore.okx_client[0m:[36m_make_request[0m:[36m1282[0m - [34m[1mHTTP 400 from /api/v5/trade/orders-algo-history?ordType=conditional&limit=20&instId=XRP-USDT-SWAP: {'code': '50015', 'data': [], 'msg': 'Either parameter state or algoId is required'}[0m
+[32m2026-12-14 12:26:05.633[0m | [31m[1mERROR   [0m | [36mcore.okx_client[0m:[36mget_algo_order_history[0m:[36m2916[0m - [31m[1mFailed to get algo order history: {'code': '400', 'data': {}, 'msg': 'HTTP 400'}[0m
+=== algo detail (read-only) ===
+SUI-USDT-SWAP last=0.5774
+XRP-USDT-SWAP last=0.7833
+pos SUI-USDT-SWAP short pos=-9 avgPx=0.5771 liqPx=0.859532571996028 margin=2.59695
+pos XRP-USDT-SWAP short pos=-0.14 avgPx=0.7849 liqPx=1.1719756595321058 margin=5.4943
+algos=10
+SUI-USDT-SWAP side=buy sz=2 closeFrac= state=live cTime=1797221036470
+   tpTriggerPx=0.5646(-2.22%) slTriggerPx=(?) triggerPx=(?)
+SUI-USDT-SWAP side=buy sz=9 closeFrac= state=live cTime=1797221034708
+   tpTriggerPx=(?) slTriggerPx=0.583(+0.97%) triggerPx=(?)
+SUI-USDT-SWAP side=buy sz=4 closeFrac= state=live cTime=1797221032259
+   tpTriggerPx=0.5695(-1.37%) slTriggerPx=(?) triggerPx=(?)
+SUI-USDT-SWAP side=buy sz=9 closeFrac= state=live cTime=1797221022156
+   tpTriggerPx=(?) slTriggerPx=0.5958(+3.19%) triggerPx=(?)
+SUI-USDT-SWAP side=buy sz=3 closeFrac= state=live cTime=1797221022053
+   tpTriggerPx=0.5738(-0.62%) slTriggerPx=(?) triggerPx=(?)
+XRP-USDT-SWAP side=buy sz=0.01 closeFrac= state=live cTime=1797219098648
+   tpTriggerPx=0.7658(-2.23%) slTriggerPx=(?) triggerPx=(?)
+XRP-USDT-SWAP side=buy sz=0.01 closeFrac= state=live cTime=1797219078172
+   tpTriggerPx=(?) slTriggerPx=0.7953(+1.53%) triggerPx=(?)
+XRP-USDT-SWAP side=buy sz=0.01 closeFrac= state=live cTime=1797219076224
+   tpTriggerPx=0.7724(-1.39%) slTriggerPx=(?) triggerPx=(?)
+XRP-USDT-SWAP side=buy sz=0.01 closeFrac= state=live cTime=1797219071633
+   tpTriggerPx=0.7783(-0.64%) slTriggerPx=(?) triggerPx=(?)
+XRP-USDT-SWAP side=buy sz=0.07 closeFrac= state=live cTime=1797218058571
+   tpTriggerPx=(?) slTriggerPx=0.7938(+1.34%) triggerPx=(?)
+history SUI-USDT-SWAP: n=0
+history XRP-USDT-SWAP: n=0
+=== done ===

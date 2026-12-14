@@ -2743,5 +2743,14 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **24h 窗口**：起点 2026-12-14 12:07:07，终点 2026-12-15 12:07:07。验收：intent 名义合规率 ≥95% 且 0 笔 >8U、allow_pool 分布 vs 重放基线、零委托零 Traceback。中止：任何真实委托/条件单丢失/异常连环 → 停手报用户；回滚 = 单键 false + ≤2 分钟停机窗重启。
 - **证据**：`docs/ops/_r177_phase1_shadow.md`、`docs/ops/_r177_phase1_{stop,config_diff,pre_probe,post_probe}.out`。
 
+## 2026-12-14 r177 Phase 1 窗口内深化：容量耦合与条件单保护矩阵（只读）
+
+- **0 intents/0 allow_pool 归因**：非 shadow 失效。容量门（`trading.max_concurrent_positions=2`，计数源 risk_gate L1/OKX 非零仓位数）在 signal_processor 预检把 boot 以来 44 条开仓信号全部拒于 `position_capacity_full:2/2`；intent 落盘点在风控门入口（下游）。容量释放需**仓位整体平仓**（部分 TP 不减计数）→ 唯一现实路径 SUI（SL 9@0.583=+0.97% 或 3 档 TP 全梯 -2.22%）；XRP 条件单全触也不整体平仓。
+- **量级预估**：参照 12-10 影子窗 12h：1192 intents（99/h）、池内 64%（XRP 359/SUI 302/ARB 96）、verdict passed 13%；当前信号流 32 条/20min（~1.7/min）同量级 → 释放后 24h 可积累数千 intent。
+- **条件单矩阵（12:26 原始字段）**：10 笔全部 `posSide=net + reduceOnly=true`（残留单不可能反向开仓；SUI 重复全仓 SL 属无害冗余）；SUI TP 2/4/3（0.5738/0.5695/0.5646）+SL 9@0.583/9@0.5958；XRP TP 0.01×3（0.7783/0.7724/0.7658）+SL 0.01@0.7953/0.07@0.7938——**SL 覆盖 0.08/0.14，0.06 无保护**（liqPx 1.1720 距 +50%，即时风险低）；algo 历史 n=0（无触发/撤销）。
+- **影子链路代码核对**：`_executor.py` L1232–1247 record→`status=shadow_mode` 拒→return；boot 以来 `[shadow] suppressed` 0 条、orders.db 计数（572/1994/14605）三轮采样不变。
+- **判读**：SUI 距最近全平触发 <1%；若 24h 内未整体平仓，窗末二选一待拍板：延长窗口至容量释放后满 24h，或按安全侧结论进 Phase 2、信号侧并入实盘首日。XRP 0.06 补 SL 由用户决定（never_touch）。
+- **证据**：`docs/ops/_r177_phase1_deepdive.md`、`docs/ops/_r177_phase1_algo_detail.out`、`docs/ops/_r177_phase1_spot_probe_1.out`。
+
 
 

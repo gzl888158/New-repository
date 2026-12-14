@@ -1,0 +1,13 @@
+[32m2026-12-14 12:59:36.183[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-14 12:59:36.184[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-14 12:59:36.186[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPI√‹‘ø≥ÿ“—≥ı ºªØ: 7∏ˆ√‹‘ø[0m
+[32m2026-12-14 12:59:36.186[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+[32m2026-12-14 12:59:41.879[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m_mark_proxy_success[0m:[36m472[0m - [1mProxy http://127.0.0.1:7897 health restored (fail_count reset)[0m
+SUI-USDT-SWAP pos=-9 avgPx=0.5771 last=0.5794 liq=0.859533
+  TP sz=3@0.5738 -0.97% cum=3 | TP sz=4@0.5695 -1.71% cum=7 | TP sz=2@0.5646 -2.55% cum=9
+  SL sz=9@0.583 +0.62% FULL | SL sz=9@0.5958 +2.83% FULL  sl_cov=18/9 uncovered=0
+  nearest_full_close=sl_full(+0.62%) px=0.583
+XRP-USDT-SWAP pos=-0.14 avgPx=0.7849 last=0.7847 liq=1.17198
+  TP sz=0.01@0.7783 -0.82% cum=0.01 | TP sz=0.01@0.7724 -1.57% cum=0.02 | TP sz=0.01@0.7658 -2.41% cum=0.03
+  SL sz=0.07@0.7938 +1.16% | SL sz=0.01@0.7953 +1.35%  sl_cov=0.08/0.14 uncovered=0.06
+  nearest_full_close=None (capacity won't free via conditionals)

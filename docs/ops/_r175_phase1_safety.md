@@ -200,9 +200,34 @@ test_tracker_throttles_polls_and_dedupes_across_pages` 的 `boot_ts` 固定为
 - 结论：第三次装载证明前两处修复生效、假回撤未复现；同时暴露并修复
   low_equity=0 第三处消费者。**第四次数装载验收与最终全量回归数字见 6.2。**
 
-### 6.2 四次装载验收（low_equity hotfix 后）
+### 6.2 四次装载验收（low_equity hotfix 后，已提交 `06c74a9`）
 
-（待补录：见下）
+- 10:39:03 `python start.py`；boot fingerprint（`data/boot_fingerprint.json`）：
+  commit `06c74a9`、`tree_clean=true`、`dirty_count=0`、`config_dirty=[]`、
+  python 3.12.4；venv 转壳 1764 → 实际引擎 12160（`data/app.lock`、
+  `heartbeat.json.pid`、日志 `pid=` 一致；父子链 1764→12160）；Dashboard 35472，
+  8080 可访问；`OKXQT_SHADOW_MIRROR=off`、`kill_switch_state.json.enabled=false`。
+- 10:39:15 `[r175] EquityMonitor external-flow callback registered`；
+  10:39:18 停机窗重锚待执行（上进程引擎权益 30.7320、退出无引擎持仓，
+  差 0.18%<5% 不位移）。
+- **hotfix 生效证据**：10:39:34 `[r175] 权益 0.00 属首同步瞬态（未可信），
+  跳过低权益处置`；本拍仅 `no_trade_activity: 54 minutes` →
+  check_strategy_status / reset_signal_generation / clear_pending_orders
+  （Cleared 0），**无 `close_all_positions`、无 reduce、无下单、无暂停**。
+- `risk_status.json` 同步后（10:41）：`current_equity=30.7866`、
+  `effective_peak=30.7866`、`current_drawdown=0.0`、
+  `engine_denominator='effective_peak'`、`is_paused=False`、`pause_reason=None`；
+  `engine_peak_equity=55.3117` 仍为诊断遗留（不参与处置）。
+- 只读探针 10:41:50（exit 0）：总权益 30.7849、持仓 0、挂单 0、
+  `unexplained_residual=-0.0017`；SUI 手动单不存在于挂单（未触碰）。
+- **四次全量回归（17 项后、停机窗内）**：**10 failed, 8921 passed / 792.65s**；
+  4 条与 `_r146_base_known_reds.txt` 逐条一致，6 条为 r49 取证面“证据已暂存
+  未提交”窗口连带红；提交 `06c74a9` 后复跑 r49+r175 **45 passed**（28+17），
+  取证面闭合、无新增可归因红。复杂度 exit 1 已知红（条目集不变，仅
+  `[A]` 270688 与 `[B] trading_recovery 876` 数值更新）；架构 **PASS**
+  （包 21、环 1）。
+- 结论：T1.1（含三处消费端）、T1.2、T1.3 全部生效；四次装载零假处置、
+  零下单、无暂停。阶段 1 收口。
 
 ### 6.3 残余风险
 

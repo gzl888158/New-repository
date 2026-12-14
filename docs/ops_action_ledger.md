@@ -2708,5 +2708,15 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **残余风险**：① 该 XRP 仓登记手动白名单后引擎不再接管（SL 在交易所侧），去留由用户决定（D5 只告警）；② `gate_detector_raw` 末级降级仍属未归一检测器词表（已带显式来源，是否彻底拒绝待评估）；③ `annotate_conflict` 保留为公共 API 无调用方。
 - **证据**：`docs/ops/_r176_regime_unification.md`、`docs/ops/_r176_regime_unification_red.out`、`docs/ops/_regression_20261214_r176_full.out`、`docs/ops/_regression_20261214_r176_targeted.out`、`docs/ops/_regression_20261214_r176_complexity2.out`、`docs/ops/_regression_20261214_r176_arch2.out`（`.out` 按 `.gitignore` 不入库）。
 
+## 2026-12-14 r177 阶段 2 T2.2：多币候选池方案（仅方案，待拍板，未动代码/配置）
+
+- **授权与边界**：用户拍板「T2.2 多币候选池需要影子/暂停安全窗口——我先出方案再动」。本批仅产出方案文档与只读重放基线；未改代码/config/`.env`、未触碰运行态（引擎 23328 继续观察）。
+- **现场实据**：聚焦门 `_evaluate_open_core`（allocator L641–677）`symbol_not_focused` 单币硬锁（focus_symbol=XRP）；4 天重放 3019 条 = allow 899（29.8%）/ symbol_not_focused 1754（ETH 887、XRP 266、BTC 258、SUI 209、ARB 134）/ strategy_not_focused 357 / single_position_limit 9；仅放开 symbol 门的反事实增量上界：池 {XRP,SUI,ARB} +609→1508（50%），+ETH→2395，全 5 币→2653。
+- **口径可行性**：12-01 以来实盘成交保证金 XRP 22 笔均值 1.63U、SUI 10 笔 1.51U、ARB 5 笔 1.41U（均落 5–6U 名义口径）；ETH 18 笔均值 16.94U、BTC 21 笔 8.24U（超口径），同窗 below_min/micro_trade 空耗佐证 → 推荐池 {XRP,SUI,ARB}，ETH/BTC 暂不入池。
+- **方案要点**：config 新增 `candidate_pool_mode`（默认 false）/`candidate_pool`；新模块 `kernel/focus_candidate_pool.py`（fail-closed、黑名单活取）；allocator 净增 ≈3 行（[B] 数值平移、违规集 46=46）；池放行返回 `allow_pool`（不改 decisions schema，audit 脚本按 allowed 布尔、已核对无兼容风险）。**Phase 1 影子 24h**（用户改 `.env` OKXQT_SHADOW_MIRROR=shadow → 代理最小停机窗装载，零交易所委托，验收 allow_pool 分布/名义 ≤8U/零异常）；**Phase 2 实盘**（用户改回 off → 重启；回滚阈值：池内日亏 ≥1U / 连续 3 笔池内亏损 / 名义 >8U / FAST-BLOCK 后仍放行 / 任何异常 → 单键回滚）。
+- **测试计划**：`tests/unit/test_r177_candidate_pool.py` ≈10 项先红后绿；回归 focus 域+allocator+signal_processor+开仓链路+config 测试。
+- **待拍板**：① 池组成（推荐 {XRP,SUI,ARB}）；② 影子窗时长（推荐 24h，备选 12h）；③ 仅放 symbol 门（策略焦点不放开）；④ Phase 2 回滚阈值；⑤ 执行顺序（先代码+测试提交，等改 `.env` 发令再进 Phase 1）。
+- **证据**：`docs/ops/_r177_t22_candidate_pool_plan.md`、`docs/ops/_r177_pool_replay_20261214.json`。
+
 
 

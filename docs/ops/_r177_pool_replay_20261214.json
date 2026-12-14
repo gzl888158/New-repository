@@ -1,0 +1,64 @@
+{
+  "schema": "r177_pool_replay.v1",
+  "generated_at": "2026-12-14",
+  "purpose": "T2.2 多币候选池方案的 Phase 0 静态重放冻结基线（Phase 1 影子窗口对比用）",
+  "source": "data/allocation_decisions.jsonl",
+  "window": {
+    "first": "2026-12-10T12:28:18.021",
+    "last": "2026-12-14T11:26:21.346",
+    "days": 3.96,
+    "total": 3019,
+    "mode": "focused(all)"
+  },
+  "reasons": {
+    "allow": 899,
+    "symbol_not_focused": 1754,
+    "strategy_not_focused": 357,
+    "single_position_limit": 9
+  },
+  "decisions_by_symbol": {
+    "ETH": 1234,
+    "XRP": 673,
+    "SUI": 571,
+    "BTC": 363,
+    "ARB": 178
+  },
+  "symbol_not_focused_by_symbol": {
+    "ETH": 887,
+    "XRP": 266,
+    "BTC": 258,
+    "SUI": 209,
+    "ARB": 134
+  },
+  "strategy_not_focused_top": {
+    "SUI/scalping": 196,
+    "XRP/grid": 76,
+    "XRP/scalping": 36,
+    "SUI/grid": 34,
+    "SUI/trend": 9,
+    "XRP/trend": 5,
+    "BTC/ema_trend": 1
+  },
+  "counterfactual_symbol_gate_only": {
+    "note": "仅放开 symbol 门（增量上界）；未计 single_position/策略门；实际增量 <= 上界",
+    "pool_XRP_SUI_ARB": {
+      "would_allow_total": 1508,
+      "extra": 609,
+      "extra_by_symbol": {"XRP": 266, "SUI": 209, "ARB": 134},
+      "extra_by_strategy": {"scalping": 336, "grid": 243, "trend": 26, "spot_grid": 4}
+    },
+    "pool_plus_ETH": {"would_allow_total": 2395, "extra": 1496},
+    "pool_all5": {"would_allow_total": 2653, "extra": 1754}
+  },
+  "fills_since_20261201_margin_u": {
+    "XRP-USDT-SWAP": {"n": 22, "min": 0.1414, "avg": 1.6278, "max": 2.7657},
+    "SUI-USDT-SWAP": {"n": 10, "min": 0.55, "avg": 1.5096, "max": 2.61},
+    "ARB-USDT-SWAP": {"n": 5, "min": 1.0019, "avg": 1.4136, "max": 1.8722},
+    "ETH-USDT-SWAP": {"n": 18, "min": 0.8544, "avg": 16.9431, "max": 164.7233},
+    "BTC-USDT-SWAP": {"n": 21, "min": 0.8877, "avg": 8.243, "max": 139.5123}
+  },
+  "rejects_4d": {
+    "micro_trade_swap": {"XRP": 190, "ETH": 91, "SUI": 87, "ARB": 38},
+    "below_min_notional_all": {"BTC": 420, "ETH": 280, "XRP": 120, "SUI": 44, "ARB": 20}
+  }
+}

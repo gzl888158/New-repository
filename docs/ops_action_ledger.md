@@ -2771,3 +2771,12 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **信号侧**：14:13:57 起 intents 46 行（23 intent + 23 verdict，**23/23 passed**；SUI 11/XRP 9/ARB 3），decisions 22 行（allow 9/strategy_not_focused 8/single_position_limit 5）。
 - **异常/仓位**：ERROR 全 TimeoutError 族、零 Traceback；XRP -0.14 唯一仓，SL0.07 距 +1.06%（14:57）；监控第六轮运行中。
 - **证据**：`docs/ops/_r177_phase1_observation_2.md`、`docs/ops/_r177_phase1_observation_2.out`。
+
+## 2026-12-14 r177.1 阶段 2 T2.2：饥饿旁路仅放行池内符号（代码+测试，未装载）
+
+- **授权与背景**：用户拍板「旁路选①」——改 bypass 语义只放池内符号。实据（本窗影子）：ETH/BTC 非池币借 300s 饥饿旁路窗口穿透分配门至提交层（被 shadow 抑制），Phase 2 实盘将成真实委托，必须收口。
+- **实现**（`core/capital_adaptive_allocator.py::_evaluate_open_core`，+13/−3）：`try_bypass()` 结果不再直接放行——池关 → `return True, ""`（旧行为逐字节一致，向后兼容）；池开 → 旁路仅当 `pool_pass`（池内且未被实时黑名单拦截）时兑现 `(True, "allow_pool")`（审计标签不丢）；池外/在黑/黑名单不可知（fail-closed）→ 旁路不生效，落回正常 symbol 门拒绝。策略门/single_position/死锁防御顺序不变。
+- **红→绿**：`tests/unit/test_r177_candidate_pool.py` 新增 `TestBypassPoolOnly` 7 项；修码前红证 **4 failed / 3 passed**（`docs/ops/_r177_1_bypass_red.out`：池币带标签放行、池外拒、黑名单拒、异常 fail-closed 四条红）→ 修码后定向 3 文件（r177 25 项＋focus_blacklist_fallback＋r84）**80 passed（4.98s）**（`docs/ops/_r177_1_green.out`）。
+- **门禁**：架构 **PASS**（29 passed）；复杂度冻结**已知红（不 --update）**——[A] 264,597→270,982 累计 +6,385（本批 +13/−3 净 +10 精确计入）；[B] 违规集 46 条同集零新增（allocator 611→711 为既有条目数值平移）；[C] 存量 profit_lock_engine 1 条（`docs/ops/_r177_1_gate.out`）。
+- **运行态**：**未装载、未重启**（engine 20872 影子窗照常运行）；本修复装载前不改变运行行为。装载注意：需最小停机窗＋shadow env 重注入，且会打断当前影子窗 → 建议窗末（12-15 12:07 后）或用户指定时机。
+- **下一步**：等用户装载发令；装载后旁路窗内池币样本将产出 `allow_pool` 标签（补强验收②），非池币穿透路径从分配门即被拒绝。

@@ -648,12 +648,17 @@ class CapitalAdaptiveAllocator:
         if not self.is_focused_mode():
             return True, ""
 
-        # 饥饿旁路：聚焦门长期零放行 → 周期性放行，交由下游闸门裁决（避免零开单死锁）。
-        if self._focus_breaker.try_bypass():
-            return True, ""
-
         base = _base_symbol(symbol)
         strategy_name = (strategy_name or "").strip().lower()
+
+        # 饥饿旁路：聚焦门长期零放行 → 周期性放行，交由下游闸门裁决（避免零开单死锁）。
+        # r177.1：候选池开启时，旁路窗口**仅放行池内符号**（池外/黑名单币仍走正常
+        # symbol 门拒绝）——影子窗实据（12-14）：ETH/BTC 借旁路穿透至提交层，
+        # Phase 2 实盘将成真实委托。池关闭时保持旧行为逐字节一致。
+        bypass = self._focus_breaker.try_bypass()
+        if bypass and not self._candidate_pool.enabled:
+            return True, ""
+
         focused_strategy = self.get_focused_strategy()
         if not focused_strategy:
             return False, "no_eligible_strategy"
@@ -668,6 +673,11 @@ class CapitalAdaptiveAllocator:
         # （策略焦点 / single_position / 死锁防御 / 下游闸门均不变）。
         pool_pass = bool(base and base != focused_symbol
                          and self._candidate_pool.allows(base))
+
+        # r177.1：池开启时旁路窗口只兑现池放行（标签 allow_pool 可审计）；
+        # 非池币旁路不生效，继续走下方正常门直至被拒。
+        if bypass and pool_pass:
+            return True, "allow_pool"
 
         # 死锁防御：该币种已持仓时放行 symbol 检查（允许补仓 / 同币种策略切换），
         # 避免 focused_symbol 漂移后已有仓位被锁死无法操作（如持仓 SOL 但

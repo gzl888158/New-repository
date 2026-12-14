@@ -1,0 +1,60 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 25 items / 18 deselected / 7 selected
+
+tests\unit\test_r177_candidate_pool.py FFFF...                           [100%]
+
+================================== FAILURES ===================================
+________ TestBypassPoolOnly.test_bypass_admits_pool_symbol_with_label _________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r177_candidate_pool.py:194: in test_bypass_admits_pool_symbol_with_label
+    assert alloc.evaluate_open("XRP-USDT-SWAP", "grid", 0) == (
+E   AssertionError: assert (True, '') == (True, 'allow_pool')
+E     
+E     At index 1 diff: '' != 'allow_pool'
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 17:27:39.013 | INFO     | core.capital_adaptive_allocator:__init__:137 - CapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=trend, focus_symbol=ARB, single_position=False
+2026-12-14 17:27:39.013 | WARNING  | kernel.focus_starvation:try_bypass:44 - [FOCUS-STARVE] focus gate idle 60s without allow -> bypass 30s (#1)
+___________ TestBypassPoolOnly.test_bypass_rejects_non_pool_symbol ____________
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r177_candidate_pool.py:200: in test_bypass_rejects_non_pool_symbol
+    assert alloc.evaluate_open("DOGE-USDT-SWAP", "trend", 0) == (
+E   AssertionError: assert (True, '') == (False, 'symbol_not_focused')
+E     
+E     At index 0 diff: True != False
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 17:27:39.395 | INFO     | core.capital_adaptive_allocator:__init__:137 - CapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=trend, focus_symbol=ARB, single_position=False
+2026-12-14 17:27:39.396 | WARNING  | kernel.focus_starvation:try_bypass:44 - [FOCUS-STARVE] focus gate idle 60s without allow -> bypass 30s (#1)
+_______ TestBypassPoolOnly.test_bypass_blacklisted_pool_symbol_rejected _______
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r177_candidate_pool.py:207: in test_bypass_blacklisted_pool_symbol_rejected
+    assert alloc.evaluate_open("XRP-USDT-SWAP", "grid", 0) == (
+E   AssertionError: assert (True, '') == (False, 'symbol_not_focused')
+E     
+E     At index 0 diff: True != False
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 17:27:39.422 | INFO     | core.capital_adaptive_allocator:__init__:137 - CapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=trend, focus_symbol=ARB, single_position=False
+2026-12-14 17:27:39.423 | WARNING  | kernel.focus_starvation:try_bypass:44 - [FOCUS-STARVE] focus gate idle 60s without allow -> bypass 30s (#1)
+_______ TestBypassPoolOnly.test_bypass_blacklist_exception_fails_closed _______
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r177_candidate_pool.py:216: in test_bypass_blacklist_exception_fails_closed
+    assert alloc.evaluate_open("XRP-USDT-SWAP", "grid", 0) == (
+E   AssertionError: assert (True, '') == (False, 'symbol_not_focused')
+E     
+E     At index 0 diff: True != False
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-14 17:27:39.443 | INFO     | core.capital_adaptive_allocator:__init__:137 - CapitalAdaptiveAllocator initialized: enabled=True, nano_threshold=500, focus_strategy=trend, focus_symbol=ARB, single_position=False
+2026-12-14 17:27:39.443 | WARNING  | kernel.focus_starvation:try_bypass:44 - [FOCUS-STARVE] focus gate idle 60s without allow -> bypass 30s (#1)
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r177_candidate_pool.py::TestBypassPoolOnly::test_bypass_admits_pool_symbol_with_label
+FAILED tests/unit/test_r177_candidate_pool.py::TestBypassPoolOnly::test_bypass_rejects_non_pool_symbol
+FAILED tests/unit/test_r177_candidate_pool.py::TestBypassPoolOnly::test_bypass_blacklisted_pool_symbol_rejected
+FAILED tests/unit/test_r177_candidate_pool.py::TestBypassPoolOnly::test_bypass_blacklist_exception_fails_closed
+================= 4 failed, 3 passed, 18 deselected in 2.49s ==================

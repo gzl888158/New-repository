@@ -12,6 +12,7 @@ docs/ops/_r177_pool_replay_20261214.json）。
   C. 审计：`allocation_decisions.jsonl` 出现 reason=allow_pool（不改 schema）。
 """
 import json
+import time
 
 import pytest
 
@@ -172,6 +173,66 @@ class TestEvaluateOpenPoolGate:
         alloc = _make_allocator()
         alloc.config["trading"] = {"total_capital": 10000.0}
         assert alloc.evaluate_open("DOGE-USDT-SWAP", "trend", 0) == (True, "")
+
+
+# ── B2. r177.1：饥饿旁路只放池内符号 ─────────────────────────
+# 实据（12-14 影子窗）：ETH/BTC 借旁路 300s 窗口穿透至提交层（shadow 抑制）；
+# Phase 2 实盘将成真实委托。旁路开启时候选池开启 → 仅池内符号放行。
+
+class TestBypassPoolOnly:
+    @staticmethod
+    def _alloc(pool_mode=True):
+        alloc = _make_allocator(
+            candidate_pool_mode=pool_mode,
+            focus_starve_sec=60.0, focus_starve_bypass_sec=30.0)
+        alloc._focus_breaker._last_allow_at = time.monotonic() - 3600
+        return alloc
+
+    def test_bypass_admits_pool_symbol_with_label(self):
+        """旁路窗口 + 池内非聚焦币（XRP）→ 放行且审计标签为 allow_pool。"""
+        alloc = self._alloc()
+        assert alloc.evaluate_open("XRP-USDT-SWAP", "grid", 0) == (
+            True, "allow_pool")
+
+    def test_bypass_rejects_non_pool_symbol(self):
+        """旁路窗口 + 池外币（DOGE）→ 仍被 symbol 门拒绝，不得穿透。"""
+        alloc = self._alloc()
+        assert alloc.evaluate_open("DOGE-USDT-SWAP", "trend", 0) == (
+            False, "symbol_not_focused")
+
+    def test_bypass_blacklisted_pool_symbol_rejected(self):
+        """旁路窗口 + 池内但在黑（XRP）→ fail-closed 拒绝。"""
+        alloc = self._alloc()
+        alloc.set_blacklist_provider(lambda: {"XRP-USDT-SWAP"})
+        assert alloc.evaluate_open("XRP-USDT-SWAP", "grid", 0) == (
+            False, "symbol_not_focused")
+
+    def test_bypass_blacklist_exception_fails_closed(self):
+        """旁路窗口 + 黑名单不可知 → 池路径拒绝（fail-closed）。"""
+        def boom():
+            raise RuntimeError("agent unavailable")
+        alloc = self._alloc()
+        alloc.set_blacklist_provider(boom)
+        assert alloc.evaluate_open("XRP-USDT-SWAP", "grid", 0) == (
+            False, "symbol_not_focused")
+
+    def test_bypass_pool_off_keeps_legacy_behavior(self):
+        """池关闭时旁路保持旧行为（全符号限流放行，reason 空串）。"""
+        alloc = self._alloc(pool_mode=False)
+        assert alloc.evaluate_open("DOGE-USDT-SWAP", "trend", 0) == (True, "")
+
+    def test_bypass_focused_symbol_reason_unchanged(self):
+        """旁路窗口 + 聚焦币（ARB）→ 走正常门，reason 仍为空串。"""
+        alloc = self._alloc()
+        assert alloc.evaluate_open("ARB-USDT-SWAP", "trend", 0) == (True, "")
+
+    def test_bypass_expiry_restores_pool_gating(self):
+        """旁路窗口到期后池内币恢复常规门：策略门重新生效。"""
+        alloc = self._alloc()
+        assert alloc.evaluate_open("XRP-USDT-SWAP", "grid", 0)[0] is True
+        alloc._focus_breaker._bypass_until = time.monotonic() - 1
+        assert alloc.evaluate_open("XRP-USDT-SWAP", "grid", 0) == (
+            False, "strategy_not_focused")
 
 
 # ── C. 审计：池放行落盘可分辨 ─────────────────────────────────

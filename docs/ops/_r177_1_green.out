@@ -1,0 +1,23 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 80 items
+
+tests\unit\test_r177_candidate_pool.py .........................         [ 31%]
+tests\unit\test_focus_blacklist_fallback.py ............................ [ 66%]
+...........                                                              [ 80%]
+tests\unit\test_r84_focus_fail_closed_369.py ................            [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_r84_focus_fail_closed_369.py::test_the_six_veto_sites_are_each_asserted_here
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 80 passed, 1 warning in 4.98s ========================

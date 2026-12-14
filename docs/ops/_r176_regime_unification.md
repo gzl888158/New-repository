@@ -79,5 +79,28 @@ D. 审计链：REGIME_SWITCH reason 含 `source=`；Agent 融合数据透传来�
 - `resolve_gate_regime` 末级 `gate_detector_raw` 仅在仲裁器与引擎双双不可用时出现，仍属未归一
   词表——保留原降级语义，但已带显式来源可供审计；如需彻底拒绝可另立批次评估。
 - `annotate_conflict` 保留为公共 API（现由 `resolve_conflict` 内联判定来源），无调用方。
-- 全量回归与装载验收：见下节补录（停机窗内执行，完成后追加）。
+- 全量回归与装载验收：见下节补录（停机窗内执行）。
 - 下一步按序：T2.2 多币候选池影子/暂停安全窗口方案（先报方案不动代码）。
+
+## 六、补录：全量回归与装载验收（2026-12-14 11:04–11:15）
+
+- **窗口**：`stop.py` 11:04:49 停栈（port 8080 释放、`app.lock` 清除、引擎 11172 退出）→ 停机窗内全量回归 →
+  `start.py` 11:13:53 拉起（引擎 23328）。
+- **全量回归**：`pytest tests -q --ignore=tests/integration/test_capital_integration.py` →
+  **4 failed, 8932 passed, 72 warnings / 509.24s**；4 红与 `docs/ops/_r146_base_known_reds.txt` 逐条一致
+  （complexity [A]、r74/r77 普查、r85 killswitch），无新增红。输出 `docs/ops/_regression_20261214_r176_full.out`。
+- **父子链**：watchdog 32776→27132、engine 23264→23328、dashboard 26776→1652；
+  `data/app.lock`、`heartbeat.pid`、日志 `pid=` 三处均为 23328；8080 LISTENING（HTTP 200）。
+- **指纹**：`data/boot_fingerprint.json` = commit `6809e78`、`tree_clean=true`、`dirty_count=0`、`config_dirty=[]`。
+- **运行态**：`OKXQT_SHADOW_MIRROR=off`（实盘）、kill_switch off、paused=False、回撤≈0
+  （`drawdown_basis.engine_denominator='effective_peak'`）；启动至 11:15 零 Traceback、零 `order_placed`。
+- **r176 实盘证据**：boot 后 REGIME_SWITCH 4 行 reason 全部带 `source=`——SUI `arbiter_consensus`、
+  ARB `arbiter_weighted_main`、XRP/ETH `arbiter_main_fallback`（审计链生效，口径可事后证伪）。
+- **只读探针（11:14:21，exit 0）**：totalEq=30.8301；持仓 1 笔 XRP short `-0.07`（11:04:44 grid 限价开仓，
+  停栈前 5s；boot 对账识别为框架外持仓→自动登记 manual_override 白名单并跳过处置，未平仓）；
+  挂单 0；条件单 1 笔（XRP SL buy 0.07 @0.7938，交易所侧仍有效）。
+- **预期内启动日志**：`#486 权益未可信` 首 tick 跳过处置（r175 设计）；`#174 mgnRatio 量纲门禁`（既有）；
+  orphan_position ERROR/CRITICAL 为上述 XRP 停栈间隙仓，登记保护后不再动作；
+  停栈笔记「在途 2 笔，dirty_orders 关闸 ≤608s 自愈」属既有 `stop_inflight` 机制。
+- **残余风险**：① 该 XRP 仓已被登记为手动白名单，引擎不再接管（SL 在交易所侧），去留由用户决定（D5 只告警）；
+  ② `gate_detector_raw` 末级降级仍为未归一检测器词表（带显式来源，待评估是否彻底拒绝）。

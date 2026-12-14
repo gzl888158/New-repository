@@ -2694,5 +2694,19 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **残余风险**：① `effective_peak` 仍属 raw-account 概念（boot tier2 重置一次），首 tick 可能短暂按旧峰值；② 停机窗重锚依赖 `risk_status.engine_equity` 与 `position_state` 快照，三次装载发现台账空而交易所仍有 grid 仓（journal 在案）——后续需 journal/交易所双源交叉；③ 手动仓告警无 provider 时仅日志；④ 双通道去重 30s+容差，异常金额仍可能各生效一次（floor 保护）；⑤ `no_trade_activity` 静默期启动即 `clear_pending_orders`（既有语义，阶段 3/4 复核）。
 - **证据**：`docs/ops/_r175_phase1_safety.md`、`docs/ops/_r175_t0_participation_audit.md`、`docs/ops/_regression_20261214_r175_full2.out`、`docs/ops/_regression_20261214_r175_full3.out`、`docs/ops/_regression_20261214_r175_full4.out`（`.out` 按 `.gitignore` 不入库）。
 
+## 2026-12-14 11:04–11:15 r176 阶段 2 T2.1：regime 三链归一（代码+测试+文档+装载）
+
+- **授权与边界**：用户「下一步按序进入阶段 2：先做 T2.1（三套 regime 归一），T2.2 先报方案」与主任务「装载、重启已获授权」。本批完成 T2.1 并装载（提交 `6809e78`）；未改 `.env`/config、未下单/撤单/划转、未碰暂停/L0/shadow/手动仓；r118 WIP 未触碰。
+- **根因**：门控 `_resolve_regime_info` 直食未归一检测器词表（`high_volatility` 不在门控任何风险档→默认放行），与引擎同刻已归一的 `extreme_volatility` 口径矛盾；仲裁器输出无来源字段，REGIME_SWITCH/conflicts.jsonl 事后无法分辨判定出自 consensus/加权/接管/回退。
+- **修复**：新增 `services/regime_provenance.py`——唯一解析链（arbiter→引擎融合→检测器显式降级，每级 `apply_symbol_freshness`）＋`regime_source`/`regime_components` 标注；仲裁四分支（consensus/conflict/main_fallback/minimal）逐字迁入仅补标注（`_num` 保持 `_safe_float` 的 NaN/Inf 语义）。`market_regime_engine`/`regime_gate`/`regime_arbiter` 改委托（615→514、505→481、1497→1483 行）；`_agent_market` 装配迁 `core/_agent_market_regime.py`（505→447 行）并透传来源；`log_regime_switch` reason 追加 `source=`。
+- **红→绿**：新增 `tests/unit/test_r176_regime_unification.py` 19 项，先红 **19 failed**（`docs/ops/_r176_regime_unification_red.out`）→ **19 passed**；定向回归（regime 域+agent/止损+相邻消费者 60 文件，BelowNormal）**900 passed / 0 failed，73.73s**。
+- **全量回归（停机窗内）**：`pytest tests -q --ignore=tests/integration/test_capital_integration.py` → **4 failed, 8932 passed, 72 warnings / 509.24s**；4 红与 `docs/ops/_r146_base_known_reds.txt` 逐条一致（complexity [A]、r74/r77 普查、r85 killswitch），无新增红。
+- **门禁**：复杂度 exit 1 属已知红（`[A]` 264597→270881，+6284 含两个新模块）；**`[B]` 违规条目集 46=46、新增 0、消失 0**（触碰四文件均短于基线，tracker 属既有条目仅数值 +20→+28 平移）；架构 **PASS**（包 21、环 1，无新 fan-out 边）。
+- **装载验收**：stop 11:04:49 → start 11:13:53（引擎 23328；watchdog 32776→27132、dashboard 26776→1652）；`app.lock`/`heartbeat`/日志 `pid=` 三处一致；boot `6809e78`、`tree_clean=true`、`dirty=0`、`config_dirty=[]`；shadow off、L0 off、kill_switch off、paused=False、回撤≈0（effective_peak 分母）；8080 LISTENING（HTTP 200）；启动至 11:15 零 Traceback、零 `order_placed`。
+- **r176 实盘证据**：boot 后 REGIME_SWITCH 4 行 reason 全部带 `source=`（SUI `arbiter_consensus`、ARB `arbiter_weighted_main`、XRP/ETH `arbiter_main_fallback`）。
+- **只读探针（11:14:21 exit 0）**：totalEq=30.8301；持仓 XRP short `-0.07`（11:04:44 grid 限价开仓、停栈前 5s，boot 识别框架外持仓后自动登记 manual_override 并保护，未平仓）；挂单 0；条件单 1（XRP SL buy 0.07 @0.7938 交易所侧仍有效）。预期内启动日志：`#486 权益未可信`首 tick 跳过、`#174 mgnRatio 量纲门禁`、orphan_position ERROR/CRITICAL（即上述 XRP）、`stop_inflight` 在途 2 笔 ≤608s 自愈。
+- **残余风险**：① 该 XRP 仓登记手动白名单后引擎不再接管（SL 在交易所侧），去留由用户决定（D5 只告警）；② `gate_detector_raw` 末级降级仍属未归一检测器词表（已带显式来源，是否彻底拒绝待评估）；③ `annotate_conflict` 保留为公共 API 无调用方。
+- **证据**：`docs/ops/_r176_regime_unification.md`、`docs/ops/_r176_regime_unification_red.out`、`docs/ops/_regression_20261214_r176_full.out`、`docs/ops/_regression_20261214_r176_targeted.out`、`docs/ops/_regression_20261214_r176_complexity2.out`、`docs/ops/_regression_20261214_r176_arch2.out`（`.out` 按 `.gitignore` 不入库）。
+
 
 

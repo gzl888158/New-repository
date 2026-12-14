@@ -2728,5 +2728,20 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **下一步**：Phase 1 影子窗口——等用户把 `.env` `OKXQT_SHADOW_MIRROR=off→shadow` 并发令后，最小停机窗装载（config 备份+diff、`candidate_pool_mode: true`）；24h 验收与中止条件按方案 §四；Phase 2 回滚 = 单键 false + 重启。
 - **证据**：`docs/ops/_r177_candidate_pool.md`、`docs/ops/_r177_candidate_pool_red.out`、`docs/ops/_regression_20261214_r177_{targeted,complexity,arch}.out`（`.out` 按 `.gitignore` 不入库）。
 
+## 2026-12-14 r177 阶段 2 T2.2：Phase 1 影子装载验收（24h 窗口开启）
+
+- **授权与边界**：用户发令「立即按既定顺序执行：停机窗→config 备份+diff 并提交→start.py→验收→开启 24h 影子窗口」。本批完成装载与验收；未下单/撤单/划转，未碰手动仓；`.env` 未代改（仍 off）。
+- **停机窗**：`stop.py` exit 0——无残留进程、8080 释放、lock/heartbeat 清除（`_r177_phase1_stop.out`）；停机 ≈1–2 分钟。
+- **config（提交 `357d8d5`）**：备份 `data/config.yaml.bak.r177_phase1`；diff 仅 +7 行：`candidate_pool_mode: true`、`candidate_pool: [XRP, SUI, ARB]`（`focused_allocation` 段、`focus_switch_unproductive_sec` 后）；其余未动。
+- **shadow 偏离（已报用户）**：`.env` 的 `OKXQT_SHADOW_MIRROR` 仍 off（用户规则不代改），改以**进程环境变量注入**（`$env:OKXQT_SHADOW_MIRROR=shadow` + Start-Process；`start.py load_dotenv(override=False)` ⇒ OS env 优先）。生效硬证：psutil 直读 engine 20872 / shim 20860 environ 均为 shadow。限制：与本次进程链绑定，重启需重注入。
+- **boot 验收**：指纹 commit `357d8d5`/tree_clean=true/dirty=0/config_dirty=[]/pid 20872；startup main+dashboard ready；app.lock/heartbeat/日志 `pid=` 三处一致；8080 HTTP 200；risk equity 30.7013、effective_peak 30.7079（回撤分母）、dd 0.021%、paused=False；kill_switch off；heartbeat 12:08:48 鲜活。
+- **影子证据**：orders.db 三态计数自我后逐项不变（cancelled 572/filled 1994/rejected 14605）⇒ 零新委托；日志零真实下单（7 条 order_placed 匹配均为事件订阅行）；`shadow_intents` 尚无新行（信号稀疏，窗口内待积累）。
+- **池读回**：mode=True、pool=['XRP','SUI','ARB']、enabled=True、allows XRP/SUI/ARB=True、ETH=False。
+- **装载后探针 vs 基线（12:05:57→12:08:39）**：2 仓位同规模（SUI -9/XRP -0.14）；10 条件单 algoId 逐笔一致全部 live；挂单 0；cashBal 14.8527 不变；totalEq 30.7034→30.6859（MTM）；orders.db 计数相同。
+- **日志**：Traceback 0；ERROR 1 条 = `#169 对账拉单超时`（代理网络瞬时，与 7 条 slow patrol 同源）；WARNING 均为已知类（guard-disposition 保护框架外持仓 ×9、RegimeArbiter 冲突 ×6、Emergency reserve 0 ×2、OOS grid ×2、启动重复注册 ×4）。
+- **风险**：① 框架外 2 仓位影子期仅交易所侧条件单保护（10 笔全部 live 已核）；② shadow 注入随进程失效；③ engine_peak 55.31 仅诊断维持原判。
+- **24h 窗口**：起点 2026-12-14 12:07:07，终点 2026-12-15 12:07:07。验收：intent 名义合规率 ≥95% 且 0 笔 >8U、allow_pool 分布 vs 重放基线、零委托零 Traceback。中止：任何真实委托/条件单丢失/异常连环 → 停手报用户；回滚 = 单键 false + ≤2 分钟停机窗重启。
+- **证据**：`docs/ops/_r177_phase1_shadow.md`、`docs/ops/_r177_phase1_{stop,config_diff,pre_probe,post_probe}.out`。
+
 
 

@@ -1,0 +1,40 @@
+[32m2026-12-14 12:08:39.260[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-14 12:08:39.262[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-14 12:08:39.264[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPIÃÜÔ¿³ØÒÑ³õÊ¼»¯: 7¸öÃÜÔ¿[0m
+[32m2026-12-14 12:08:39.264[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+=== OKX read-only probe ===
+is_testnet=False proxy=http://127.0.0.1:7897
+
+[1] ticker BTC-USDT-SWAP last=47332.8
+
+[2] account USDT cashBal=14.85273260178774 availBal=14.85273260178774 frozenBal=8.112650000000002
+    totalEq=30.68587501973804
+
+[3] exchange positions: 2
+    SUI-USDT-SWAP      short pos=-9 upl=0.0017999999999998 margin=isolated
+    XRP-USDT-SWAP      short pos=-0.14 upl=0.019600000000001 margin=isolated
+
+[4] exchange pending orders: 0
+
+[5] exchange conditional algo orders: 10
+    SUI-USDT-SWAP      buy/conditional sz=2 state=live algoId=4184863006591266817
+    SUI-USDT-SWAP      buy/conditional sz=9 state=live algoId=4184862947468357633
+    SUI-USDT-SWAP      buy/conditional sz=4 state=live algoId=4184862865293553665
+    SUI-USDT-SWAP      buy/conditional sz=9 state=live algoId=4184862526293127169
+    SUI-USDT-SWAP      buy/conditional sz=3 state=live algoId=4184862522837020673
+    XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4184797984074739713
+    XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4184797297014190081
+    XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4184797231650156553
+    XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4184797077601759233
+    XRP-USDT-SWAP      buy/conditional sz=0.07 state=live algoId=4184763084881768449
+
+--- local state ---
+[local] active_orders: 0 rows -> []
+[local] pending_stop_losses: 0 rows -> []
+[local] profit_lock_state: 0 rows -> []
+[local] stop_loss_state: 2 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-14T12:06:22.218185'), ('grid', 'SUI-USDT-SWAP', '2026-12-14T12:08:34.856470')]
+[local] stop_loss_state is NOT exposure evidence (keeps rows for closed positions)
+[local] orders.db status counts: {'cancelled': 572, 'filled': 1994, 'rejected': 14605}
+[local] non-terminal rows: 0
+
+=== done ===

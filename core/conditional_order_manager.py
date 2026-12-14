@@ -80,6 +80,10 @@ class ConditionalOrderManager:
         self._trade_journal = None
         # r141（B3-P1）：单一出场仲裁器，由 scheduler 注入；条件单触发成交设最高优先锚
         self._exit_arbiter = None
+        # r173：algo 触发成交幂等键（tradeId:ordId）。stale 清理与下一轮同步可能
+        # 在秒级内重复投递同一成交；边界按插入顺序淘汰，避免无限增长。
+        self._processed_algo_fill_ids: Dict[str, float] = {}
+        self._processed_algo_fill_ids_max = 512
         # P1-5: 自适应止盈止损引擎，由 scheduler 注入，未注入时降级为使用静态TP计算
         self._adaptive_tp_sl_engine = None
 
@@ -555,7 +559,8 @@ class ConditionalOrderManager:
         except Exception as e:
             logger.error(f"Failed to record algo fill for {algo_id}: {e}")
 
-    def _persist_algo_fill(self, symbol: str, algo_order: Dict[str, Any], order_detail: Dict[str, Any]):
+    def _persist_algo_fill(self, symbol: str, algo_order: Dict[str, Any],
+                           order_detail: Dict[str, Any]) -> Optional[asyncio.Task]:
         """把 algo 触发产生的平仓成交落库：fill_quality + trade_records/trades 对齐。"""
         try:
             ord_id = str(order_detail.get("ordId") or "")
@@ -565,7 +570,7 @@ class ConditionalOrderManager:
 
             fill_px = float(order_detail.get("avgPx") or order_detail.get("fillPx") or 0)
             if fill_px <= 0:
-                return
+                return None
             # 张数 → 币数（fill_quality/trade_records 口径均为币数量）
             contracts = float(order_detail.get("accFillSz") or order_detail.get("fillSz") or 0)
             coin_qty = contracts
@@ -574,8 +579,31 @@ class ConditionalOrderManager:
                     coin_qty = self._okx_client.contracts_to_coins(symbol, contracts)
                 except Exception:
                     coin_qty = contracts
+            if coin_qty <= 0:
+                return None
             fee = abs(float(order_detail.get("fee") or 0))
+            pnl = float(order_detail.get("pnl") or 0)
             trade_id = str(order_detail.get("tradeId") or ord_id)
+            exit_reason = "take_profit" if actual_side == "tp" else "stop_loss"
+
+            # r173：同一成交会被 stale 清理/心跳/下一轮同步重复投递（实盘 0.9s 内
+            # 两次）。以 tradeId:ordId 为幂等键，在产生任何副作用前去重；否则
+            # journal 重复减仓会把 2+3 的平仓记成 4+6，并写出翻倍的 trades 行。
+            dedup_key = f"{trade_id}:{ord_id}"
+            processed = getattr(self, "_processed_algo_fill_ids", None)
+            if processed is None:
+                processed = {}
+                self._processed_algo_fill_ids = processed
+            if dedup_key in processed:
+                logger.info(
+                    f"Algo fill duplicate skipped: {symbol} ordId={ord_id} "
+                    f"tradeId={trade_id} reason={actual_side}"
+                )
+                return None
+            processed[dedup_key] = time.time()
+            max_seen = int(getattr(self, "_processed_algo_fill_ids_max", 512) or 512)
+            while len(processed) > max_seen:
+                processed.pop(next(iter(processed)))
 
             # 期望价用触发价（SL/TP 触发价），成交价用成交均价，统一口径计算滑点
             trigger_px = 0.0
@@ -615,8 +643,8 @@ class ConditionalOrderManager:
                     order_type=order_detail.get("ordType", "limit") or "limit",
                 )
 
+            fill_data = None
             if self._trade_journal:
-                exit_reason = "take_profit" if actual_side == "tp" else "stop_loss"
                 fill_data = {
                     "trade_id": trade_id,
                     "symbol": symbol,
@@ -630,15 +658,137 @@ class ConditionalOrderManager:
                     "exit_reason": exit_reason,
                     "trace_id": order_detail.get("trace_id", ""),
                 }
-                # 不阻塞同步主流程：落账异常由 journal 内部兜底，且失败会留待下一轮再试
-                asyncio.ensure_future(self._trade_journal.record_fill(fill_data))
 
             logger.info(
                 f"Algo fill recorded: {symbol} {side} ordId={ord_id} algoId={algo_order.get('algoId')} "
                 f"px={fill_px} qty={coin_qty} fee={fee} tradeId={trade_id} reason={actual_side}"
             )
+            # 无 journal 且无 trade_records 存储时没有可落账的去处，直接返回
+            # （同步单测/降级装配不创建后台任务，避免 unawaited coroutine）。
+            journal = getattr(self, "_trade_journal", None)
+            has_ledger = (getattr(journal, "sqlite_storage", None) is not None
+                          if journal else False)
+            if fill_data is None and not has_ledger:
+                return None
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                logger.warning(
+                    f"Algo fill not scheduled for {symbol} tradeId={trade_id}: "
+                    f"no running event loop"
+                )
+                return None
+            # 不阻塞同步主流程。必须先 journal.record_fill（以 open 行 id 作为
+            # trades 的 stable trade_id）再回写 trade_records，顺序反了会让同一
+            # 笔成交因 open 行已关闭而被写成另一条 trades。
+            return loop.create_task(self._journal_and_writeback_algo_fill(
+                fill_data, symbol, strategy_name, fill_px, coin_qty, fee, pnl,
+                exit_reason, trade_id,
+            ))
         except Exception as e:
             logger.error(f"Failed to persist algo fill for {symbol}: {e}")
+            return None
+
+    async def _journal_and_writeback_algo_fill(self, fill_data: Optional[Dict[str, Any]],
+                                               symbol: str, strategy_name: str, fill_px: float,
+                                               quantity: float, fee: float, pnl: float,
+                                               exit_reason: str, trade_id: str):
+        """先落 trades（保 stable trade_id），再把成交回写 trade_records open 行。"""
+        if fill_data is not None and self._trade_journal:
+            try:
+                await self._trade_journal.record_fill(fill_data)
+            except Exception as e:
+                logger.error(
+                    f"Algo fill journal write failed for {symbol} tradeId={trade_id}: {e}")
+        try:
+            await asyncio.to_thread(
+                self._writeback_algo_fill_to_trade_record,
+                symbol, strategy_name, fill_px, quantity, fee, pnl, exit_reason,
+            )
+        except Exception as e:
+            logger.error(
+                f"Algo fill trade_records writeback failed for {symbol} "
+                f"tradeId={trade_id}: {e}")
+
+    def _writeback_algo_fill_to_trade_record(self, symbol: str, strategy_name: str,
+                                             fill_px: float, close_qty: float, fee: float,
+                                             pnl: float, exit_reason: str) -> bool:
+        """algo TP/SL 成交回写 open 行：部分平仓保 open 并重算 margin，归零则关单。
+
+        必须在 journal.record_fill 之后执行：journal 以 open 行 id 作为 trades
+        的 stable trade_id，先关单会让同一笔成交写成另一条 trades 记录。
+        """
+        journal = getattr(self, "_trade_journal", None)
+        storage = getattr(journal, "sqlite_storage", None) if journal else None
+        if storage is None or close_qty <= 0:
+            return False
+
+        rec = None
+        try:
+            rec = storage.get_oldest_open_record(symbol, strategy_name)
+            if not rec:
+                rec = storage.get_oldest_open_record(symbol)
+        except Exception as e:
+            logger.error(f"Algo fill writeback lookup failed for {symbol}: {e}")
+            return False
+        if not rec:
+            return False
+
+        rec_id = str(rec.get("id") or "")
+        if not rec_id:
+            return False
+        open_qty = float(rec.get("quantity") or 0)
+        if open_qty <= 0:
+            return False
+
+        entry_px = float(rec.get("filled_price") or rec.get("price") or 0)
+        leverage = int(float(rec.get("leverage") or 1))
+        accumulated_pnl = float(rec.get("pnl") or 0) + float(pnl or 0)
+        accumulated_fees = float(rec.get("fees") or 0) + float(fee or 0)
+        remaining = open_qty - float(close_qty)
+
+        try:
+            if remaining > 1e-8:
+                # 部分平仓：open 行只保留剩余量；margin 必须随剩余量重算，
+                # 否则 r172 账户对账仍按旧保证金计算，delta 会持续失真。
+                updates: Dict[str, Any] = {
+                    "quantity": remaining,
+                    "pnl": accumulated_pnl,
+                    "fees": accumulated_fees,
+                }
+                if entry_px > 0 and leverage > 0:
+                    updates["margin"] = remaining * entry_px / leverage
+                storage.update_trade_record(rec_id, updates)
+                logger.info(
+                    f"Algo fill trade_records partial writeback: {symbol} id={rec_id} "
+                    f"qty {open_qty:.6f}->{remaining:.6f} margin={updates.get('margin', 'unchanged')} "
+                    f"reason={exit_reason}"
+                )
+                return True
+
+            # 全平：并入此前部分平仓累计值，末次切片不得覆盖（r120 同源口径）
+            updates = {
+                "status": "closed",
+                "close_time": datetime.now().isoformat(),
+                "exit_reason": exit_reason,
+                "pnl": accumulated_pnl,
+                "fees": accumulated_fees,
+                "filled_price": fill_px,
+            }
+            margin = float(rec.get("margin") or 0)
+            if margin > 0:
+                updates["pnl_percent"] = accumulated_pnl / margin * 100
+            storage.update_trade_record(rec_id, updates)
+            logger.info(
+                f"Algo fill trade_records full close: {symbol} id={rec_id} "
+                f"qty={open_qty:.6f} exit={fill_px} pnl={accumulated_pnl:.6f} "
+                f"reason={exit_reason}"
+            )
+            return True
+        except Exception as e:
+            logger.error(
+                f"Algo fill trade_records writeback failed for {symbol} id={rec_id}: {e}")
+            return False
 
     def _infer_strategy_for_symbol(self, symbol: str) -> str:
         """从 trade_records 推断该 symbol 的归属策略（用于 algo 触发成交落库 strategy_name）。"""
@@ -2439,6 +2589,7 @@ class ConditionalOrderManager:
 
             cleaned_count = 0
             failed_count = 0
+            protected_skipped = 0
             orphan_ids = []
 
             # 检查活跃条件单：持仓已不存在，或方向已翻转（对向遗留单不再保护当前持仓）
@@ -2446,6 +2597,12 @@ class ConditionalOrderManager:
                 symbol = order_info.get("symbol", "")
                 side = order_info.get("side", "")
                 if symbol and (symbol, side) not in active_sides:
+                    # 手动仓的保护单绝不自动撤：持仓查询缺失/解析异常时，
+                    # 交易所侧看起来“无持仓”，撤掉就是扒掉用户仓位的止盈止损。
+                    if is_protected_symbol(symbol, "孤儿条件单清理"):
+                        guard_skip_receipt(symbol, "孤儿条件单清理")
+                        protected_skipped += 1
+                        continue
                     # 该持仓已不存在或方向已变，取消条件单
                     client_id = order_info.get("algo_cl_ord_id") or order_info.get("clOrdId") or "-"
                     try:
@@ -2468,9 +2625,10 @@ class ConditionalOrderManager:
                     logger.info(f"Cleaned orphaned conditional order: {order_id} "
                                 f"clOrdId={client_id} for {symbol}/{side} (position gone or flipped)")
 
-            if orphan_ids or failed_count:
+            if orphan_ids or failed_count or protected_skipped:
                 logger.info(f"Orphan cleanup receipt: cancelled={len(orphan_ids)} "
-                            f"failed_kept_for_retry={failed_count}")
+                            f"failed_kept_for_retry={failed_count} "
+                            f"protected_skipped={protected_skipped}")
 
             # 清理失败订单列表中超过24小时的旧记录
             stale_failed_ids = []

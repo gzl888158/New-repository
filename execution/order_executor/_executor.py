@@ -1405,9 +1405,54 @@ class OrderExecutor(
         if fill_px > 0:
             order_data["entry_price"] = fill_px
         if fill_sz > 0:
-            actual_coins = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, fill_sz)
             order_qty = float(order_data.get("quantity", 0) or 0)
-            if 0 < actual_coins <= order_qty:
+            state_key = str(order_state).lower()
+            actual_coins = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, fill_sz)
+            if state_key == "filled" and 0 < actual_coins < order_qty:
+                # r173：终态 filled 但累计成交量仍小于下单量，属于回报快照滞后。
+                # 实盘 SUI 10 张分 7+1+2 成交，首轮 accFillSz=7 却已 state=filled；
+                # 若据此把 order_data["quantity"] 缩成 7，开仓保证金与 TP/SL 全部
+                # 按 7 记账，交易所实际 10，残仓永久漂移。先补查终态，仍不足则
+                # 保留下单量并告警，绝不按滞后快照缩单。
+                for _retry_delay in (0.1, 0.2):
+                    await asyncio.sleep(_retry_delay)
+                    try:
+                        _details = await asyncio.wait_for(
+                            asyncio.to_thread(
+                                self.okx_client.get_order_details, symbol, exchange_order_id),
+                            timeout=self._exchange_api_timeout,
+                        )
+                    except Exception:
+                        _details = None
+                    if not _details:
+                        continue
+                    try:
+                        _late_sz = float(
+                            _details.get("fillSz") or _details.get("accFillSz") or 0.0)
+                        _late_px = float(
+                            _details.get("avgPx") or _details.get("fillPx") or 0.0)
+                    except (TypeError, ValueError):
+                        continue
+                    if _late_sz > fill_sz:
+                        fill_sz = _late_sz
+                        if _late_px > 0:
+                            fill_px = _late_px
+                            order_data["entry_price"] = fill_px
+                    order_state = _details.get("state") or order_state
+                    actual_coins = await asyncio.to_thread(
+                        self._contracts_to_coins_checked, symbol, fill_sz)
+                    if actual_coins >= order_qty:
+                        break
+                if actual_coins < order_qty:
+                    logger.warning(
+                        f"Terminal fill snapshot for {symbol} order {exchange_order_id} "
+                        f"reports filled with {fill_sz} contracts (< requested "
+                        f"{order_qty} coins); keeping requested quantity to avoid "
+                        f"ledger undercount"
+                    )
+                state_key = str(order_state).lower()
+            if (0 < actual_coins <= order_qty
+                    and not (state_key == "filled" and actual_coins < order_qty)):
                 order_data["quantity"] = actual_coins
         return fill_px, fill_sz, order_state
 

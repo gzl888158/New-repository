@@ -532,6 +532,10 @@ class TradeJournal:
                         raw_ts = datetime.fromisoformat(raw_ts)
                     except ValueError:
                         raw_ts = None
+                # r173：open 行若已有 trades 聚合行（此前发生过部分平仓），必须
+                # 恢复已平数量/已实现盈亏/累计费用。否则重启后下一次部分平仓
+                # 会以 closed_quantity=0 起算并覆盖同一 trade_id，丢掉前半段历史。
+                existing_trade = self._trades.get(str(rec.get("id") or ""))
                 snapshot = PositionSnapshot(
                     timestamp=raw_ts or datetime.now(),
                     symbol=symbol,
@@ -545,6 +549,24 @@ class TradeJournal:
                     leverage=leverage,
                     signal_type=rec.get("signal_type", "") or "unknown",
                     trace_id=rec.get("trace_id", "") or "",
+                    closed_quantity=float(existing_trade.quantity or 0.0) if existing_trade else 0.0,
+                    realized_pnl_usdt=float(existing_trade.pnl_usdt or 0.0) if existing_trade else 0.0,
+                    total_fees=float(existing_trade.fees or 0.0) if existing_trade else 0.0,
+                    total_slippage_cost=(
+                        float(existing_trade.slippage_cost or 0.0) if existing_trade else 0.0),
+                    total_funding_cost=(
+                        float(existing_trade.funding_cost or 0.0) if existing_trade else 0.0),
+                    total_spread_cost=(
+                        float(existing_trade.spread_cost or 0.0) if existing_trade else 0.0),
+                    confidence=float(existing_trade.confidence or 0.0) if existing_trade else 0.0,
+                    signal_id=(existing_trade.signal_id or "") if existing_trade else "",
+                    decision_context=(
+                        dict(existing_trade.decision_context or {}) if existing_trade else {}),
+                    mfe_usdt=float(existing_trade.mfe_usdt or 0.0) if existing_trade else 0.0,
+                    mae_usdt=float(existing_trade.mae_usdt or 0.0) if existing_trade else 0.0,
+                    direction_gross_pnl_usdt=(
+                        float(existing_trade.direction_gross_pnl_usdt or 0.0)
+                        if existing_trade else 0.0),
                 )
                 self._open_positions[symbol] = snapshot
             if self._open_positions:
@@ -1052,7 +1074,12 @@ class TradeJournal:
             logger.error(f"Error detecting close from trade_records for {symbol}: {e}")
             return False
 
-    async def _reduce_position(self, symbol: str, exit_price: float, quantity: float, leverage: int, fees: float, exit_reason: str, trace_id: str = ""):
+    async def _reduce_position(self, symbol: str, exit_price: float, quantity: float, leverage: int,
+                               fees: float, exit_reason: str, trace_id: str = "",
+                               pnl_override: Optional[float] = None,
+                               gross_override: Optional[float] = None,
+                               pnl_pct_override: Optional[float] = None,
+                               allow_early_close: bool = False):
         snapshot = self._open_positions[symbol]
 
         # traceID 贯穿：平仓若未携带新 traceID，回退到快照开仓时的 traceID
@@ -1064,9 +1091,12 @@ class TradeJournal:
         if not exit_reason:
             exit_reason = "unknown"
 
-        # 最小持仓周期检查（除非是止损/强平信号）
-        allow_early_close = any(kw in exit_reason.lower() for kw in ["stop_loss", "take_profit", "liquidation", "margin_call", "trailing", "breakeven", "dynamic"])
-        if not allow_early_close:
+        # 最小持仓周期检查（除非是止损/强平信号，或调用方已持有权威外部成交）
+        early_ok = allow_early_close or any(
+            kw in exit_reason.lower()
+            for kw in ["stop_loss", "take_profit", "liquidation", "margin_call",
+                       "trailing", "breakeven", "dynamic"])
+        if not early_ok:
             hold_minutes = (datetime.now() - snapshot.timestamp).total_seconds() / 60
             if hold_minutes < self._min_hold_minutes:
                 logger.debug(f"Skip reduce: {symbol} held {hold_minutes:.1f}min < min {self._min_hold_minutes}min (reason: {exit_reason})")
@@ -1076,16 +1106,26 @@ class TradeJournal:
         remaining_qty = snapshot.quantity - reduce_qty
 
         pnl_per_unit = (exit_price - snapshot.avg_cost) / snapshot.avg_cost if snapshot.direction == "long" else (snapshot.avg_cost - exit_price) / snapshot.avg_cost
-        gross_pnl = pnl_per_unit * reduce_qty * snapshot.avg_cost
-        slippage_cost, funding_cost, spread_cost = self._compute_extra_costs(
-            snapshot.symbol, snapshot.direction, snapshot.avg_cost, reduce_qty,
-            snapshot.leverage, snapshot.timestamp, datetime.now()
-        )
-        pnl_usdt = gross_pnl - fees - slippage_cost - funding_cost - spread_cost
+        if pnl_override is None:
+            gross_pnl = pnl_per_unit * reduce_qty * snapshot.avg_cost
+            slippage_cost, funding_cost, spread_cost = self._compute_extra_costs(
+                snapshot.symbol, snapshot.direction, snapshot.avg_cost, reduce_qty,
+                snapshot.leverage, snapshot.timestamp, datetime.now()
+            )
+            pnl_usdt = gross_pnl - fees - slippage_cost - funding_cost - spread_cost
+        else:
+            # 外部平仓（人工/幽灵）以交易所账单净额为唯一权威口径：
+            # 账单已含成交价差与手续费，不再另算预估成本，否则会二次扣减。
+            gross_pnl = gross_override if gross_override is not None else pnl_override + fees
+            slippage_cost = funding_cost = spread_cost = 0.0
+            pnl_usdt = pnl_override
+        if pnl_pct_override is not None:
+            pnl_per_unit = pnl_pct_override
         win = pnl_usdt > 0
 
         # P0: 爆仓检测 —— 亏损超过保证金90%且exit_reason不是明确平仓信号时自动标记
-        if not win and exit_reason != "liquidation":
+        # （账单回填已有权威净额，不得再用保证金比例改写归因）
+        if pnl_override is None and not win and exit_reason != "liquidation":
             margin = snapshot.margin * (reduce_qty / snapshot.quantity)
             if margin > 0 and abs(pnl_usdt) >= margin * 0.9:
                 leveraged_loss_pct = abs(pnl_usdt) / margin if margin > 0 else 0
@@ -1155,6 +1195,43 @@ class TradeJournal:
             snapshot.margin = remaining_qty * snapshot.avg_cost / snapshot.leverage
             logger.info(f"Position partially closed: {snapshot.symbol}, reduced qty: {reduce_qty:.4f}, "
                         f"remaining: {remaining_qty:.4f}, net PnL: {pnl_usdt:.4f} USDT (fee: {fees:.4f})")
+
+    async def record_external_close(self, symbol: str, exit_price: float, quantity: float,
+                                    fees: float, pnl_usdt: float, gross_pnl_usdt: float,
+                                    exit_reason: str = "recovered_close",
+                                    trace_id: str = "") -> bool:
+        """按交易所账单的权威净额收口一笔外部平仓（人工/幽灵）。
+
+        调用方必须在本记录仍为 open 时调用：`build_reduced_trade` 依赖
+        `get_oldest_open_record` 取 stable trade_id，先关记录再调用会写出第二条
+        `trades`（同一生命周期被拆成两行）。
+
+        账单净额已包含成交价差与手续费，因此不再走 `_compute_extra_costs`；
+        历史部分平仓的累计值保留，本次只追加最后一段。
+        """
+        snapshot = self._open_positions.get(symbol)
+        if not snapshot:
+            return False
+        requested = float(quantity or 0.0)
+        # quantity<=0 表示“按当前快照剩余量全平”（幽灵清理的默认语义）。
+        close_qty = snapshot.quantity if requested <= 0 else min(requested, snapshot.quantity)
+        if close_qty <= 0:
+            return False
+        if not exit_price or exit_price <= 0:
+            exit_price = snapshot.mark_price or snapshot.avg_cost
+
+        projected_qty = (snapshot.closed_quantity or 0.0) + close_qty
+        projected_pnl = (snapshot.realized_pnl_usdt or 0.0) + pnl_usdt
+        pnl_pct = (projected_pnl / (snapshot.avg_cost * projected_qty)
+                   if snapshot.avg_cost > 0 and projected_qty > 0 else 0.0)
+
+        before_qty = snapshot.quantity
+        await self._reduce_position(
+            symbol, exit_price, close_qty, snapshot.leverage, abs(fees), exit_reason,
+            trace_id, pnl_override=pnl_usdt, gross_override=gross_pnl_usdt,
+            pnl_pct_override=pnl_pct, allow_early_close=True)
+        after = self._open_positions.get(symbol)
+        return after is None or after.quantity < before_qty
 
     def mark_position_closed(self, symbol: str, strategy_name: str = None, reason: str = "ghost_close"):
         """将 journal 内存持仓标记为已关闭（幽灵持仓清理）。

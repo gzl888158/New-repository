@@ -2640,5 +2640,45 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **门禁**：`ledger_row_gate.py` 结构 213 行全部规范；`--evidence` 332 条点名证据存在∧入库∧可逐条核对。注意 `.out` 不在该门禁 `EXT` 内，属已知盲区，本批已按人工点名把 20 份 `.out` 入库补齐。
 - **边界**：仅 `.gitignore` 与 `docs/ops` 证据入库；未改 config/.env、未重启/装载、未下单/撤单/划转；引擎仍停机，R1-1 前置未变。
 
+## 2026-12-12 18:1x r173 SUI 残仓账本去重修复（代码+数据，未装载）
+
+- **授权与边界**：用户指令「① 账本 SUI 残仓 qty 7/margin 2.03 与交易所 qty 5/1.4546 的账本去重修复；② R1-1 子账户 .env 切换与装载」。本轮只做 ①：代码/测试/文档 + 备份与单事务数据修复 + 只读交易所复核；**未改 .env/config、未重启/装载、未下单/撤单/划转、未碰暂停/L0/shadow/手动仓**。
+- **实盘事实**：入场单 `4177918681638744065` 限价卖 10 张 @0.58，三笔成交 7+1+2=10 @0.5818；交易所 SUI 空 -5、margin 1.4545734676979101；TP3 2@0.569（`4177919898423111681`）、SL 7@0.6005（`4177918869879107585`）仍 live；已触发 TP 2@0.5783、3@0.5739（tradeId 800188636/800192765）。
+- **根因 A**：`execution/order_executor/_executor.py::_resolve_fill_info` 在 `state=filled` 但 `accFillSz=7` 滞后时把下单量 10 缩成 7，账本 margin 写成 2.03。修复：终态不足先补查 0.1s/0.2s 两次，仍不足保留下单量并告警；`partially_filled`/`canceled` 仍按实际量缩单。
+- **根因 B**：`core/conditional_order_manager.py::_persist_algo_fill` 无幂等键，stale 清理与下一轮同步在 0.9s 内各投递同一成交，journal 对 TP1/TP2 双重减仓，写出 qty=10、fee=0.0028783、pnl=0.0532855 的翻倍行。修复：以 `tradeId:ordId` 为键，在任何副作用前提前去重；键集有界 512。
+- **根因 C**：algo 成交从不回写 `trade_records`。修复：journal 落 trades 后回写 open 行——部分平仓重算 `quantity/margin` 并累加 pnl/fee；剩余归零则 `status=closed`、`filled_price/close_time/exit_reason/pnl_percent` 收口。
+- **根因 D**：重启恢复 open 快照未恢复 trades 聚合，下一次部分平仓会从 0 覆盖同一 trade_id。修复：`data/trade_journal.py::_load_history` 从 `trades[trade_id]` 恢复 `closed_quantity`、已实现盈亏、费用、成本、MFE/MAE、gross pnl、置信度等。
+- **测试**：新增 `tests/unit/test_r173_ledger_dedup.py`（8 项）。修复前 4 failed/3 passed（qty 10→7、重复落账 2 次、全平不关单、无回写）；修复后 **8 passed**；定向回归 13 文件 **191 passed / 0 failed**。
+- **数据修复**：备份 `data/trading.db.bak_r173_20261212_181516`（124,743,680 bytes，quick_check=ok）；`BEGIN IMMEDIATE` 单事务、旧值条件守卫。`trade_records`：qty 7→**5**、margin 2.03→**1.4545734676979101**、pnl 0→**0.02664275**、fees 0.002909→**0.00434815**、三项成本→**0.0014545/0.0002909/0.0008727**。`trades`：qty 10→**5**、fees→**0.00143915**、pnl_usdt→**0.02664275**、三项成本同步、gross 0.0614→**0.0307**；`direction_realized` 保持 NULL。校验 `0.0307−0.00143915−0.0014545−0.0002909−0.0008727=0.02664275`；r172 对账 `1.4545734676979101+12.000324−13.7629=−0.3080025323` 在容差内。
+- **只读复核**：交易所 pos=-5/avgPx=0.5818/margin=1.4545734676979101 与账本完全一致；TP3/SL 未改。
+- **全量回归**：`pytest tests -q --ignore=tests/integration/test_capital_integration.py` → **4 failed, 8890 passed, 82 warnings / 441.24s**；4 条红与 `docs/ops/_r146_base_known_reds.txt` 长期已知红逐条一致，无新增红。复杂度违规集经 `git archive HEAD`（`736dd5c`）父提交对比：**63/63，新增 0、消失 0**。
+- **证据**：`docs/ops/_r173_ledger_dedup_repair.md`、`docs/ops/_regression_20261212_181900_full.out`。
+- **残余风险**：① SL 仍 7@0.6005（实际剩 5，reduceOnly 不会反向开仓，属过挂，改 5 需用户发令）；② 幂等键为进程内内存，跨重启强幂等需另立 DB 幂等表；③ 真实 `partially_filled` 后续补量未在本轮扩展为终态校正；④ 手动挂单 SUI 1022@0.5871 未触碰。
+- **状态**：未提交 git；截至 18:23 未装载、未重启；**18:24:02 用户从启动器自行启动引擎**（见下节，代理未操作）。R1-1 子账户 `.env` 切换仍阻塞在用户侧。取证文件与新增测试尚未入库，提交前 r49 取证门禁会按既有规则报“引用未入库证据”，属预期窗口。
+
+## 2026-12-12 18:24 用户启动引擎后的只读观察（r173 脏树已装载）
+
+- **事实**：18:24:02 `start.py` 拉起 watchdog/main.py/dashboard_api.py；`OKXQT_SHADOW_MIRROR=off`（实盘）。`boot_fingerprint` commit `736dd5c`、`dirty_count=5`，`dirty_py` 含 r173 的 `core/conditional_order_manager.py`、`data/trade_journal.py`、`execution/order_executor/_executor.py` 与新增测试；`config_dirty=[]`。代理未装载、未重启、未下单/撤单/划转。
+- **账户**：权益约 55.30U、used 13.75U、外部挂单占用 12.00U，与此前主账户口径一致；无 R1-1 子账户 36.5U 特征，`.env` 切换未完成。
+- **启动告警**：`#486 权益未可信`（首 tick，config 种子）；`EXTERNAL_FLOW_STALE fetch_gap=6662s`；`No alert providers configured`；`slow patrol I/O` 1–6s；18:25:53 一次 positions `TimeoutError`。18:25:08 对账 auto-repair 1 order/1 position，源码证实仅改内存/本地状态，不写交易所；随后恢复一致。
+- **SUI 平仓（非引擎下单）**：18:26:18 账单 `pnl=-0.0055`、fee `0.00145725`、价约 0.5829；18:26:25 本地持仓清空；无引擎下单日志，判断为人工平仓/交易所侧成交。
+- **新账本缺口（未修）**：ghost backfill（`_ghost_bill_backfill.py:59-62`）以 `{status: closed, **bill_updates}` **覆盖** `trade_records.pnl/fees`：0.02664275/0.00434815 → -0.00695725/0.00145725，未累加此前部分平仓；`trades` 仍 qty=5/pnl_usdt=0.02664275/fees=0.00143915/direction_realized=NULL。按现有口径应有合计约 pnl=0.0196855、fees=0.0058054；需另立批次修复+测试，运行时勿改库。
+- **手动仓保护缺口**：18:26:37–43 `cleanup_orphaned_orders` 对 SUI SL `4177918869879107585`、TP3 `4177919898423111681` 各发一次 `cancel-algos`，交易所返回 51400「已不存在」，无实际撤单；但撤单前未检查 manual_override 白名单，若仍 live 会撤掉手动仓保护，需修复。
+- **外部挂单**：`4179355097312768001`（SUI，clOrdId 空）在持仓归零后仍 `1 orders, margin=12.00`；引擎按 `okxqt` 前缀跳过，代理未撤/未改，需用户确认去留。
+- **未新开仓**：截至 18:27 未发现引擎新下单；18:26:21 SUI grid 信号被 `single_position_limit` 拒绝。观察窗继续只读，不改单、不重启。
+
+## 2026-12-12 18:30–18:53 r174 幽灵平仓账本累计收口 + 手动仓保护单豁免（代码+数据，未装载）
+
+- **授权与边界**：用户「先停引擎待 r174 修复后重启」。代理 18:30:15 执行 `stop.py` 停栈；完成代码/测试/文档、SUI 数据修复、备份、只读交易所复核、定向+全量回归。未改 `.env`/config、未重启/装载、未下单/撤单/划转、未碰暂停/L0/shadow/手动仓；未提交 git（r173/r174 证据文档已 `git add` 供取证门禁，未 commit）。
+- **根因**：① ghost backfill 用 `{status: closed, **bill_updates}` 覆盖 `trade_records.pnl/fees` 与 `slippage_cost`，抹掉 TP1/TP2 累计并二次扣减；② 只关 `trade_records` 不收口 journal，`trades` 停 qty=5、`direction_realized=NULL`；③ `cleanup_orphaned_orders` 撤单前不查 manual_override，会撤手动仓 TP/SL。
+- **修复**：ghost 命中账单先 `journal.record_external_close`（保持 record open 取 stable trade_id），再累加 record `pnl/fees`、按 `pnl/margin×100` 重算 `pnl_percent`，不写账单段 `slippage_cost`；无账单兜底保留已有值。journal 新增权威外部平仓入口（净额/毛额/收益率 override、跳过额外成本与爆仓改写）；`trades` 并入最后 5 张、置 `direction_realized=1`、`pnl` 改为生命周期净收益率。cleanup 对 protected symbol 跳过并保留 `_active_orders`，收据增 `protected_skipped`。实现迁至 `_ghost_bill_accumulation.py`，旧文件 8 行 shim，守住复杂度 [B]。
+- **红→绿**：`tests/unit/test_r174_ghost_close_accumulation.py` 修复前 5 failed（`-0.00695725` vs `0.0196855`；`0.0` vs `0.02`；无 `record_external_close`；`cleaned 1` vs `0`）→ 修复后含 journal 顺序锁 **6 passed**；拆分后定向 5 文件 **52 passed**（拆分前 300 tests 全绿）。
+- **数据修复**：备份 `data/trading.db.bak_r174_20261212_183730`（124,407,808 bytes，`quick_check=ok`）；单事务 `BEGIN IMMEDIATE`、旧值守卫。`trade_records`：pnl `-0.00695725→0.0196855`、fees `0.00145725→0.0058054`、slippage `0.014500000000000068→0.0014545`、pnl_percent `-0.47830172586682307→1.3533520607353977`。「trades」：qty `5→10`、fees `0.00143915→0.0028964`、pnl_usdt `0.02664275→0.0196855`、pnl `0.0135785493→0.0033835510484702654`、gross `0.0307→0.0252`、direction_realized `NULL→1`、exit_price `0.5739→0.5829`、exit_reason `take_profit→recovered_close`。校验 `0.0252−0.0028964−0.0014545−0.0002909−0.0008727=0.0196855`；全库 open 0 条。
+- **只读复核（18:40）**：无持仓、无条件单；外部挂单 `4179355097312768001` 仍 live（SUI sell 1022 @0.5871，clOrdId 空），`totalEq=55.2695554`、`frozen=12.3003321`；仍主账户口径，R1-1 `.env` 未切换。`data/stop_inflight.json` 记录该 pending 单，重启指纹会带 `expected_selfheal_s=608`，启动同步可能关闸。
+- **回归/门禁**：全量 `pytest tests -q --ignore=tests/integration/test_capital_integration.py` → **4 failed, 8896 passed, 82 warnings / 418.11s**，4 红与 `docs/ops/_r146_base_known_reds.txt` 逐条一致、无新增红；输出 `docs/ops/_regression_20261212_r174_full.out`。复杂度 exit 1 仍为 [A] 已知红（+5646），[B] 46 + [C] 16 与 r173 全量输出逐条比对 **62/62，新增 0、消失 0**，`_ghost_bill_backfill.py` 不再新增 [B]、新模块未判 [B]/[C]。架构门禁 **PASS**（包 21、环 1）。台账取证面：r173 文档未暂存曾致 `test_r49` 6 红，已 `git add` r173/r174 证据文档后 **28 passed**。
+- **残余风险**：账单去重键仍为进程内内存；journal 与 record 两次写入非原子（崩溃窗口可能重走 ghost）；保护单跳过清理后需人工处置；外部挂单未决；r173/r174 未提交，重启会记录脏树。
+- **证据**：`docs/ops/_r174_ghost_close_accumulation.md`、`docs/ops/_r173_ledger_dedup_repair.md`、`docs/ops/_regression_20261212_r174_full.out`。
+- **状态**：引擎停机（无 `data/app.lock`、8080 无监听），等待用户明确发令重启/装载。
+
 
 

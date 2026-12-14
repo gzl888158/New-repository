@@ -70,6 +70,7 @@ class TrendStrategyBase(StrategyBase):
 
         self._adaptive_controller = None
         self._stop_loss_manager = None
+        self._conditional_order_manager = None  # r178.1：本地止损档位→交易所兜底 SL 上报
         self._coordinator = None
         self._regime_engine = None
         self._position_manager = None
@@ -97,6 +98,10 @@ class TrendStrategyBase(StrategyBase):
 
     def set_stop_loss_manager(self, manager):
         self._stop_loss_manager = manager
+
+    def set_conditional_order_manager(self, manager):
+        """注入 ConditionalOrderManager（r178.1：策略层止损档位→交易所兜底 SL 上报）。"""
+        self._conditional_order_manager = manager
 
     def set_coordinator(self, coordinator):
         self._coordinator = coordinator

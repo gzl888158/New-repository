@@ -19,6 +19,7 @@ from analysis.trend_phase import TrendPhase
 from strategies._trend_base import TrendStrategyBase
 from strategies._trend_indicators import classify_entry_phase, wilder_adx
 from strategies.trend_sub_strategies import evaluate_donchian
+from strategies._sl_uplink import report_stop_to_exchange
 
 
 class DonchianBreakoutStrategy(TrendStrategyBase):
@@ -308,6 +309,7 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
             atr = self._safe_float(result.get("atr"), 0.0)
             quantity = self._safe_float(pos.get("current_quantity"), 0.0)
             entry_price = self._safe_float(pos.get("entry_price"), 0.0)
+            orig_stop = self._safe_float(pos.get("stop_loss"), 0.0)
 
             # 反向突破出场
             signal = result.get("signal")
@@ -360,22 +362,33 @@ class DonchianBreakoutStrategy(TrendStrategyBase):
             if atr <= 0:
                 continue
             cur_stop = self._safe_float(pos.get("stop_loss"), 0.0)
+            new_final_stop = cur_stop
             if direction == "long":
                 new_stop = price - atr * self._atr_sl_mult
                 if cur_stop <= 0 or new_stop > cur_stop:
                     pos["stop_loss"] = new_stop
+                    new_final_stop = new_stop
                 if cur_stop > 0 and price <= cur_stop:
                     self._record_realized_pnl(symbol, direction, entry_price, price)
                     self._record_exit_metrics(symbol, direction, entry_price, price, quantity, "stop_loss")
                     self._publish_exit_signal(symbol, direction, price, quantity, reason="stop_loss")
+                    continue
             else:
                 new_stop = price + atr * self._atr_sl_mult
                 if cur_stop <= 0 or new_stop < cur_stop:
                     pos["stop_loss"] = new_stop
+                    new_final_stop = new_stop
                 if cur_stop > 0 and price >= cur_stop:
                     self._record_realized_pnl(symbol, direction, entry_price, price)
                     self._record_exit_metrics(symbol, direction, entry_price, price, quantity, "stop_loss")
                     self._publish_exit_signal(symbol, direction, price, quantity, reason="stop_loss")
+                    continue
+            # r178.1：ATR 尾随/TP1 保本收紧后的档位上报交易所兜底 SL（只紧不松）
+            if orig_stop > 0 and (
+                (direction == "long" and new_final_stop > orig_stop)
+                or (direction == "short" and new_final_stop < orig_stop)
+            ):
+                await report_stop_to_exchange(self, symbol, direction, new_final_stop, "donchian_trailing")
 
     # ------------------------------------------------------------------
     # 校验辅助

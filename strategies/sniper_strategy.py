@@ -21,6 +21,7 @@ import numpy as np
 from loguru import logger
 
 from strategies._trend_base import TrendStrategyBase
+from strategies._sl_uplink import report_stop_to_exchange
 
 
 class SniperStrategy(TrendStrategyBase):
@@ -344,6 +345,7 @@ class SniperStrategy(TrendStrategyBase):
             if price <= 0:
                 continue
             stop_loss = self._safe_float(pos.get("stop_loss"), 0.0)
+            orig_stop = stop_loss
             take_profit = self._safe_float(pos.get("take_profit"), 0.0)
             quantity = self._safe_float(pos.get("current_quantity"), 0.0)
             entry_price = self._safe_float(pos.get("entry_price"), 0.0)
@@ -423,6 +425,12 @@ class SniperStrategy(TrendStrategyBase):
                 self._publish_exit_signal(symbol, direction, price, quantity, reason="stop_loss")
             elif hit_tp:
                 self._publish_exit_signal(symbol, direction, price, quantity, reason="take_profit")
+            elif orig_stop > 0 and (
+                (direction == "long" and stop_loss > orig_stop)
+                or (direction == "short" and stop_loss < orig_stop)
+            ):
+                # r178.1：ATR 尾随/TP1 保本收紧后的档位上报交易所兜底 SL（只紧不松）
+                await report_stop_to_exchange(self, symbol, direction, stop_loss, "sniper_trailing")
 
     # ------------------------------------------------------------------
     # 校验辅助

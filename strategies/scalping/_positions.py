@@ -16,6 +16,7 @@ from core.models import Signal
 from configs.settings import get_currency_tier
 from utils.helpers import calculate_take_profit, calculate_stop_loss, validate_tp_sl_prices, calculate_risk_reward_ratio, calculate_trailing_stop, calculate_scaled_take_profit, adjust_stop_loss_for_volatility, check_profit_protection, detect_market_state, calculate_adaptive_position_size, adjust_signal_thresholds, evaluate_signal_quality, get_price_precision, map_market_state_to_regime
 from risk.dynamic_allocator import AdaptiveKelly
+from strategies._sl_uplink import report_stop_to_exchange
 
 class ScalpingPositionMixin:
     """持仓管理与各类退出条件/部分平仓。"""
@@ -96,6 +97,10 @@ class ScalpingPositionMixin:
                             if state["stop_loss"] > max_loss_price:
                                 state["stop_loss"] = max_loss_price
 
+                # r178.1：波动率自适应收紧后的档位上报交易所兜底 SL（只紧不松/节流在 CM 侧）
+                if state["stop_loss"] != old_sl:
+                    await report_stop_to_exchange(self, symbol, direction, state["stop_loss"], "vol_adaptive")
+
             await self._run_position_check(symbol, self._check_momentum_decay, current_price)
             await self._run_position_check(symbol, self._check_scaled_take_profit, current_price)
             await self._run_position_check(symbol, self._check_multiple_take_profit, current_price)
@@ -154,9 +159,11 @@ class ScalpingPositionMixin:
             if direction == "long":
                 if new_trailing_stop > state["stop_loss"]:
                     state["stop_loss"] = new_trailing_stop
+                    await report_stop_to_exchange(self, symbol, direction, new_trailing_stop, "trailing")
             else:
                 if new_trailing_stop < state["stop_loss"]:
                     state["stop_loss"] = new_trailing_stop
+                    await report_stop_to_exchange(self, symbol, direction, new_trailing_stop, "trailing")
 
     async def _check_atr_trailing_stop(self, symbol: str, current_price: float):
         state = self._positions[symbol]
@@ -175,10 +182,12 @@ class ScalpingPositionMixin:
                 atr_stop = current_price - atr_trailing_distance
                 if atr_stop > state["stop_loss"]:
                     state["stop_loss"] = atr_stop
+                    await report_stop_to_exchange(self, symbol, direction, atr_stop, "atr_trailing")
             else:
                 atr_stop = current_price + atr_trailing_distance
                 if atr_stop < state["stop_loss"]:
                     state["stop_loss"] = atr_stop
+                    await report_stop_to_exchange(self, symbol, direction, atr_stop, "atr_trailing")
 
     async def _check_structural_level_exit(self, symbol: str, current_price: float):
         state = self._positions[symbol]
@@ -385,10 +394,12 @@ class ScalpingPositionMixin:
                     trailing_sl = current_price * (1 - self._tp3_trailing_pct)
                     if trailing_sl > state["stop_loss"]:
                         state["stop_loss"] = trailing_sl
+                        await report_stop_to_exchange(self, symbol, direction, trailing_sl, "tp3_trailing")
                 else:
                     trailing_sl = current_price * (1 + self._tp3_trailing_pct)
                     if trailing_sl < state["stop_loss"]:
                         state["stop_loss"] = trailing_sl
+                        await report_stop_to_exchange(self, symbol, direction, trailing_sl, "tp3_trailing")
 
     async def _check_breakeven_stop(self, symbol: str, current_price: float):
         """生产级保本止损：利润达到触发阈值后，止损移至成本价+安全边际"""
@@ -412,12 +423,14 @@ class ScalpingPositionMixin:
                     state["stop_loss"] = breakeven_sl
                     state["_breakeven_set"] = True
                     logger.info(f"Breakeven stop set: {symbol}, SL moved to {breakeven_sl:.4f} (+{self._breakeven_stop_pct*100:.2f}%)")
+                    await report_stop_to_exchange(self, symbol, direction, breakeven_sl, "breakeven")
             else:
                 breakeven_sl = round(entry_price * (1 - self._breakeven_stop_pct), precision)
                 if breakeven_sl < state["stop_loss"]:
                     state["stop_loss"] = breakeven_sl
                     state["_breakeven_set"] = True
                     logger.info(f"Breakeven stop set: {symbol}, SL moved to {breakeven_sl:.4f} (-{self._breakeven_stop_pct*100:.2f}%)")
+                    await report_stop_to_exchange(self, symbol, direction, breakeven_sl, "breakeven")
 
     async def _check_volatility_spike_exit(self, symbol: str, current_price: float):
         """生产级波动率尖峰退出：检测异常波动率飙升，部分平仓+锁仓"""

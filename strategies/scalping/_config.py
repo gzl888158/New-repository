@@ -224,6 +224,7 @@ class ScalpingConfigMixin:
 
         self._adaptive_controller = None  # 动态分配控制器（由scheduler注入）
         self._stop_loss_manager = None    # 统一止损管理器（由scheduler注入）
+        self._conditional_order_manager = None  # 条件单管理器（r178.1：本地止损档位上报告）
         self._regime_engine = None        # MarketRegimeEngine（由StrategyFactory注入，供统一 ADX/DI 趋势明细复用）
         self.sqlite_storage = None        # 数据库存储（由scheduler注入，用于孤儿持仓恢复与对账）
         self._orphan_recovery_last_ts = 0.0  # 孤儿持仓恢复节流时间戳
@@ -239,6 +240,10 @@ class ScalpingConfigMixin:
     def set_stop_loss_manager(self, manager):
         """注入StopLossManager实例，用于统一止损管理"""
         self._stop_loss_manager = manager
+
+    def set_conditional_order_manager(self, manager):
+        """注入ConditionalOrderManager实例（r178.1：本地止损档位→交易所兜底 SL 上报）"""
+        self._conditional_order_manager = manager
 
     def set_sqlite_storage(self, storage):
         """注入SQLiteStorage实例，用于孤儿持仓恢复与对账"""

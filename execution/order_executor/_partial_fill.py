@@ -186,7 +186,8 @@ class PartialFillMixin:
             """P1-5: 部分成交后联动调整 TP/SL 条件单数量。
 
             部分成交后，交易所侧的 TP/SL 条件单仍按原数量挂单，但实际持仓已减少。
-            取消旧条件单并按实际成交量（filled_qty）重挂，避免条件单数量与实际仓位不匹配。
+            r178/r178.1 fail-closed：TP 与 SL 均为「先挂新数量（replace_existing=True，
+            独立 clOrdId）→ 成功后才撤旧单」；重挂失败保留旧单，避免裸仓/无保护窗口。
             """
             try:
                 if not hasattr(self, "_conditional_manager") or not self._conditional_manager:
@@ -213,33 +214,38 @@ class PartialFillMixin:
                     logger.warning(f"P1-5: Invalid qty after conversion for {symbol}, skip adjustment")
                     return
 
-                # 调整 TP 订单
-                for oid, info in tp_orders:
-                    try:
-                        trigger_price = float(info.get("trigger_price", 0) or info.get("price", 0))
-                        if trigger_price <= 0:
-                            continue
+                # 调整 TP 订单（r178.1 fail-closed：先挂新数量成功后再撤旧单，逐档独立处理；
+                # 原 cancel-first 在重挂失败时会造成该档 TP 缺失）
+                if tp_orders:
+                    for oid, info in tp_orders:
+                        try:
+                            trigger_price = float(info.get("trigger_price", 0) or info.get("price", 0))
+                            if trigger_price <= 0:
+                                continue
 
-                        # 取消旧单
-                        self._conditional_manager.cancel_conditional_order(symbol, oid)
-
-                        # 重挂新数量
-                        new_oid = await self._conditional_manager.place_take_profit(
-                            symbol=symbol,
-                            side=side,
-                            quantity=new_qty,
-                            trigger_price=trigger_price,
-                            leverage=leverage,
-                        )
-                        if new_oid:
-                            logger.info(
-                                f"P1-5: TP adjusted for {symbol}: {trigger_price} qty={new_qty:.6f} "
-                                f"(was {info.get('quantity', 0):.6f})"
+                            # 先挂新数量（replace_existing=True 跳过同价防重短路）
+                            new_oid = await self._conditional_manager.place_take_profit(
+                                symbol=symbol,
+                                side=side,
+                                quantity=new_qty,
+                                trigger_price=trigger_price,
+                                leverage=leverage,
+                                replace_existing=True,
                             )
-                        else:
-                            logger.warning(f"P1-5: Failed to re-place TP for {symbol} at {trigger_price}")
-                    except Exception as e:
-                        logger.error(f"P1-5: Error adjusting TP order {oid} for {symbol}: {e}")
+                            if new_oid:
+                                if oid != new_oid:
+                                    self._conditional_manager.cancel_conditional_order(symbol, oid)
+                                logger.info(
+                                    f"P1-5: TP adjusted for {symbol}: {trigger_price} qty={new_qty:.6f} "
+                                    f"(was {info.get('quantity', 0):.6f}, fail-closed)"
+                                )
+                            else:
+                                logger.warning(
+                                    f"P1-5: Failed to re-place TP for {symbol} at {trigger_price}; "
+                                    f"keeping old TP (fail-closed)"
+                                )
+                        except Exception as e:
+                            logger.error(f"P1-5: Error adjusting TP order {oid} for {symbol}: {e}")
 
                 # 调整 SL 订单（r178 fail-closed：先挂新数量成功后再撤旧单；
                 # 原 cancel-first 在重挂失败时会造成裸仓。多个旧 SL 合并为一张新单，

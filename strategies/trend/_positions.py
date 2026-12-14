@@ -21,6 +21,7 @@ from strategies.trend_sub_strategies import (
 )
 from strategies.funding_rate_enhancer import FundingRateEnhancer
 from services.trend_vote import compute_trend_vote
+from strategies._sl_uplink import report_stop_to_exchange
 
 
 class TrendPositionMixin:
@@ -466,21 +467,28 @@ class TrendPositionMixin:
                 effective_stop = new_trailing_stop
 
             if direction == "long":
-                if effective_stop > state.get("dynamic_stop_loss", entry_price * (1 - trailing)):
+                tightened = effective_stop > state.get("dynamic_stop_loss", entry_price * (1 - trailing))
+                if tightened:
                     state["dynamic_stop_loss"] = effective_stop
                 peak_price = state["peak_price"]
                 if current_price <= state.get("dynamic_stop_loss", peak_price * (1 - trailing)):
                     state["exit_reason"] = "trailing_stop"
                     await self._close_position(symbol, force=True)
                     logger.info(f"Trend trailing stop triggered: {symbol}, SL: {state['dynamic_stop_loss']:.4f}")
+                elif tightened:
+                    # r178.1：动态止损收紧档位上报交易所兜底 SL
+                    await report_stop_to_exchange(self, symbol, direction, effective_stop, "trailing")
             else:
-                if effective_stop < state.get("dynamic_stop_loss", entry_price * (1 + trailing)):
+                tightened = effective_stop < state.get("dynamic_stop_loss", entry_price * (1 + trailing))
+                if tightened:
                     state["dynamic_stop_loss"] = effective_stop
                 trough_price = state["trough_price"]
                 if current_price >= state.get("dynamic_stop_loss", trough_price * (1 + trailing)):
                     state["exit_reason"] = "trailing_stop"
                     await self._close_position(symbol, force=True)
                     logger.info(f"Trend trailing stop triggered: {symbol}, SL: {state['dynamic_stop_loss']:.4f}")
+                elif tightened:
+                    await report_stop_to_exchange(self, symbol, direction, effective_stop, "trailing")
 
     async def _check_stop_loss(self, symbol: str, current_price: float):
         state = self._position_state[symbol]

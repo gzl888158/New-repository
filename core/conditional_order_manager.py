@@ -21,6 +21,7 @@ from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
 from core.tp_sl_monitor import TpSlMonitor
+from execution.shadow_mirror import load_shadow_mirror
 from kernel.algo_order_scope import ForeignAlgoScope, algo_client_id, own_algos
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 
@@ -65,6 +66,8 @@ class ConditionalOrderManager:
 
         # 统一止盈止损口径：保本缓冲、持仓保护视图等只读聚合
         self._tp_sl_monitor = TpSlMonitor(config)
+        # r178.1：影子窗口判定（条件单写入不经过提交层 _execute_order，须在此显式跳过）
+        self._shadow_mirror = load_shadow_mirror(config)
 
         self._orders_file = "data/conditional_orders.json"
         self._active_orders: Dict[str, Dict[str, Any]] = {}
@@ -145,13 +148,14 @@ class ConditionalOrderManager:
         # r178: 引擎侧止损上移 → 交易所兜底 SL 同步（只紧不松 / fail-closed / 节流）
         # 背景：EnhancedStopLoss 的 breakeven/trailing/tp1_breakeven/tp2_sl_uplift 等
         # 此前只存在于引擎内存，进程死亡后交易所兜底 SL 停留在初始宽止损。
-        self._sl_sync_last: Dict[str, float] = {}  # "symbol:direction" -> 上次尝试时间
+        self._sl_sync_last: Dict[str, float] = {}  # "symbol:direction:source" -> 上次尝试时间
         self._sl_sync_stats: Dict[str, int] = {
             "attempts": 0,
             "placed": 0,
             "skipped_step": 0,     # 收紧步长不足（含反向放宽）
             "skipped_throttle": 0, # 节流窗口内
             "skipped_guard": 0,    # 立即触发/无现存SL/受保护仓等守卫
+            "skipped_shadow": 0,   # r178.1：影子窗口抑制
             "failed": 0,
         }
         self._heartbeat_restore_latencies: List[float] = []  # 最近 N 次心跳恢复耗时
@@ -918,7 +922,7 @@ class ConditionalOrderManager:
         """
         try:
             close_side = "sell" if side == "long" else "buy"
-            clordid = self._gen_algo_cl_ord_id(symbol, side, "stop_loss", trigger_price)
+            clordid = self._gen_algo_cl_ord_id(symbol, side, "stop_loss", trigger_price, nonce=(uuid.uuid4().hex[:6] if replace_existing else None))
 
             # 企业级强化：熔断器（连续失败暂停下单）与防重（同一持仓方向仅一张止损）
             if not self._circuit_breaker_allows(symbol):
@@ -1098,12 +1102,12 @@ class ConditionalOrderManager:
                                      {"_failed": True, "sCode": "exception", "sMsg": str(e)})
             return None
 
-    async def place_take_profit(self, symbol: str, side: str, quantity: float,
-                                trigger_price: float, leverage: int) -> Optional[str]:
-        """放置止盈条件单"""
+    async def place_take_profit(self, symbol: str, side: str, quantity: float, trigger_price: float,
+                                leverage: int, replace_existing: bool = False) -> Optional[str]:
+        """放置止盈条件单；replace_existing=True 跳过同价防重短路（fail-closed 替换，由调用方成功后撤旧单）。"""
         try:
             close_side = "sell" if side == "long" else "buy"
-            clordid = self._gen_algo_cl_ord_id(symbol, side, "take_profit", trigger_price)
+            clordid = self._gen_algo_cl_ord_id(symbol, side, "take_profit", trigger_price, nonce=(uuid.uuid4().hex[:6] if replace_existing else None))
 
             # 企业级强化：熔断器 + 防重（分段止盈按价位去重，仅拦截完全相同的重复单）
             if not self._circuit_breaker_allows(symbol):
@@ -1117,7 +1121,7 @@ class ConditionalOrderManager:
                 if not self._check_rate_limit(symbol):
                     logger.warning(f"Rate limit still exceeded for {symbol} after wait, skip placing TP")
                     return None
-            if self._has_active_order(symbol, side, "take_profit", trigger_price):
+            if self._has_active_order(symbol, side, "take_profit", trigger_price) and not replace_existing:
                 logger.info(f"Skip placing TP for {symbol}: active take_profit at {trigger_price} already exists")
                 return None
 
@@ -1553,15 +1557,33 @@ class ConditionalOrderManager:
             )
         return ok
 
+    def _shadow_suppressed(self) -> bool:
+        """r178.1：影子窗口判定——条件单绕过提交层 _execute_order，须在此显式抑制写入。"""
+        shadow = getattr(self, "_shadow_mirror", None)
+        return bool(shadow is not None and shadow.is_shadow())
+
+    async def _inherit_sl_quantity(self, symbol: str, direction: str,
+                                   sl_orders: List[Tuple[str, Dict[str, Any]]]) -> Optional[float]:
+        """r178.1：数量继承 bot 覆盖量（max）；交易所恢复单 quantity=0 时回退净仓（fail-closed None）。"""
+        known_qtys = [float(i.get("quantity", 0) or 0) for _, i in sl_orders]
+        known_qtys = [q for q in known_qtys if q > 0]
+        if known_qtys:
+            return max(known_qtys)
+        quantity = await self._get_net_position_for_symbol(symbol, direction)
+        if not quantity or quantity <= 0:
+            return None
+        return quantity
+
     async def tighten_stop_loss(self, symbol: str, direction: str, new_trigger_price: float,
-                                stop_type: str = "breakeven") -> Optional[str]:
-        """r178：引擎侧止损上移 → 交易所兜底 SL 同步。
+                                stop_type: str = "breakeven", source: str = "engine") -> Optional[str]:
+        """r178/r178.1：引擎/策略侧止损上移 → 交易所兜底 SL 同步。
 
         设计约束（资金安全优先）：
         - 只紧不松：新触发价须比现存交易所 SL 至少收紧 min_step_pct，否则跳过；
-        - fail-closed：先挂新 SL，成功后才撤旧单；挂单失败保留旧单不动；
-        - 节流：同一 symbol:direction 两次尝试最小间隔 min_interval_seconds（REST 保护）；
-        - 无现存 SL 时不在此新建（缺失 SL 由 heartbeat 恢复链路兜底）；
+        - fail-closed：先挂新 SL（replace_existing + 一次性 clOrdId nonce），成功后才撤旧单；
+        - 节流：同一 symbol:direction:source 两次尝试最小间隔 min_interval_seconds（REST 保护）；
+          source（engine/strategy）独立窗口，策略上报不被引擎 5s tick 占满的窗口饿死；
+        - 影子窗口（shadow）零交易所写入；无现存 SL 时不在此新建（heartbeat 兜底）；
         - 受保护仓（手动干预范围内）永不触碰；异常一律 fail-open。
         配置：config.yaml `sl_sync`（enabled / min_step_pct / min_interval_seconds）。
         """
@@ -1574,13 +1596,19 @@ class ConditionalOrderManager:
                 return None
             min_step_pct = _safe_float(sync_cfg.get("min_step_pct"), 0.0015) or 0.0015
             min_interval = _safe_float(sync_cfg.get("min_interval_seconds"), 60.0) or 60.0
+            source = source if source in ("engine", "strategy") else "engine"
+
+            if self._shadow_suppressed():
+                self._sl_sync_stats["skipped_shadow"] += 1
+                logger.info(f"[SL_SYNC] {symbol} {stop_type}({source}) skipped: shadow mode (no exchange write)")
+                return None
 
             if is_protected_symbol(symbol, "SL上移同步"):
                 guard_skip_receipt(symbol, "SL上移同步")
                 return None
 
             # 节流：先到先占窗口（含失败的尝试；下方交易所兜底查询同样受此保护，重试有界）
-            throttle_key = f"{symbol}:{direction}"
+            throttle_key = f"{symbol}:{direction}:{source}"
             now_ts = time.time()
             if now_ts - self._sl_sync_last.get(throttle_key, 0.0) < min_interval:
                 self._sl_sync_stats["skipped_throttle"] += 1
@@ -1613,16 +1641,11 @@ class ConditionalOrderManager:
 
             # 数量口径：继承现存 SL 的覆盖量（bot 口径，避免把手动仓并入）；
             # 交易所恢复单 quantity=0 时回退净仓（place_stop_loss 内部仍会 #219 净仓校正）
-            known_qtys = [float(i.get("quantity", 0) or 0) for _, i in sl_orders]
-            known_qtys = [q for q in known_qtys if q > 0]
-            if known_qtys:
-                quantity = max(known_qtys)
-            else:
-                quantity = await self._get_net_position_for_symbol(symbol, direction)
-                if not quantity or quantity <= 0:
-                    self._sl_sync_stats["skipped_guard"] += 1
-                    logger.warning(f"[SL_SYNC] {symbol} qty unknown, skip (fail-closed)")
-                    return None
+            quantity = await self._inherit_sl_quantity(symbol, direction, sl_orders)
+            if not quantity:
+                self._sl_sync_stats["skipped_guard"] += 1
+                logger.warning(f"[SL_SYNC] {symbol} qty unknown, skip (fail-closed)")
+                return None
             leverage = int(sl_orders[0][1].get("leverage", 1) or 1)
 
             self._sl_sync_stats["attempts"] += 1
@@ -1646,17 +1669,17 @@ class ConditionalOrderManager:
                 self._add_audit_entry(
                     "tighten_stop_loss", symbol, new_order_id,
                     {"stop_type": stop_type, "old": tightest, "new": new_trigger_price,
-                     "quantity": quantity, "direction": direction},
+                     "quantity": quantity, "direction": direction, "source": source},
                 )
                 logger.info(
-                    f"[SL_SYNC] {symbol} {stop_type}: exchange SL {tightest:.6f} -> "
+                    f"[SL_SYNC] {symbol} {stop_type}({source}): exchange SL {tightest:.6f} -> "
                     f"{new_trigger_price:.6f} (algoId={new_order_id})"
                 )
                 return new_order_id
 
             self._sl_sync_stats["failed"] += 1
             logger.warning(
-                f"[SL_SYNC] {symbol} {stop_type}: new SL placement failed, "
+                f"[SL_SYNC] {symbol} {stop_type}({source}): new SL placement failed, "
                 f"keeping old {tightest:.6f} (fail-closed)"
             )
             return None
@@ -1861,7 +1884,8 @@ class ConditionalOrderManager:
         return False
 
     def _gen_algo_cl_ord_id(self, symbol: str, side: str, order_type: str,
-                            price: Optional[float] = None) -> str:
+                            price: Optional[float] = None,
+                            nonce: Optional[str] = None) -> str:
         """生成确定性、幂等的 algoClOrdId（过滤为字母数字，最长 32 字符）。
 
         同一 (symbol, side, type[, price]) 生成相同 ID，使交易所侧具备幂等性，
@@ -1870,9 +1894,16 @@ class ConditionalOrderManager:
         企业级强化：末尾加入会话盐 _algo_id_salt，使 ID 在同一会话内仍确定性
         （重试幂等），但跨会话/跨重启后不复用历史 ID，避免已成交/已取消订单残留
         的相同 ID 与同价位重挂单发生幂等冲突。
+
+        r178.1：替换语义（replace_existing=True，旧单尚未撤销）传入一次性 nonce 覆盖尾部，
+        保证同价换单生成新 ID，不撞 51068 伪成功（否则调用方会误撤唯一旧单）。
         """
         raw = f"{order_type}_{symbol}_{side}_{price if price is not None else ''}_{self._algo_id_salt}"
         cleaned = "".join(c for c in raw if c.isalnum())
+        if nonce:
+            n = "".join(c for c in str(nonce) if c.isalnum())
+            if n:
+                cleaned = cleaned[:max(0, 32 - len(n))] + n
         return cleaned[:32]
 
     def _is_retryable_failure(self, result: Optional[Dict[str, Any]]) -> bool:
@@ -2360,48 +2391,27 @@ class ConditionalOrderManager:
             return None
 
     async def update_stop_loss_after_tp(self, symbol: str, tp_type: str = "tp1"):
-        """
-        止盈触发后自动上移止损：
-        - TP1 触发：止损移到保本价（入场价 + 手续费缓冲）
-        - TP2 触发：止损移到 TP1 价格（锁定大部分利润）
-        
-        会取消旧的 SL 条件单并挂新的
+        """止盈触发后自动上移止损（r178.1 口径统一 + fail-closed 替换）。
+
+        - TP1：止损移到保本价（入场价 + 手续费缓冲）；TP2：移到 TP1 估算价（不破保本下界）。
+        - 数量口径：继承现存 bot SL 覆盖量 max（交易所恢复单 quantity=0 时回退净仓），
+          不再按全净仓重挂——避免把手动仓（never_touch）并入 SL。
+        - 替换语义：place_stop_loss(replace_existing=True) 先挂新（独立 clOrdId），
+          成功后撤全部旧 SL；失败保留旧单；不受 drift≤1% 短路影响。
+        - 守卫：影子窗口跳过（条件单绕过提交层抑制）；受保护仓跳过；仅处理同 side 的旧 SL。
         """
         try:
-            # 找到该币种当前的 SL 单
-            sl_orders = [
-                (oid, info) for oid, info in self._active_orders.items()
-                if info["symbol"] == symbol and info["type"] == "stop_loss"
-            ]
-            if not sl_orders:
-                # 本地缓存无 SL：可能被 sync 移除但交易所仍有。向交易所查询兜底
-                exchange_algos = await self._okx_client.get_algo_orders_async()
-                if exchange_algos:
-                    for algo in exchange_algos:
-                        if algo.get("instId") == symbol and algo.get("slTriggerPx"):
-                            algo_id = algo.get("algoId", "")
-                            if algo_id:
-                                # 同步到本地缓存并加入 sl_orders
-                                self._active_orders[algo_id] = {
-                                    "symbol": symbol,
-                                    "side": algo.get("posSide", ""),
-                                    "type": "stop_loss",
-                                    "price": float(algo.get("slTriggerPx", 0) or 0),
-                                    "quantity": 0,
-                                    "leverage": int(float(algo.get("lever", 1) or 1)),
-                                    "is_algo": True,
-                                    "status": algo.get("state", "")
-                                }
-                                if (ex_ts := self._exchange_placed_ts(algo)) is not None:
-                                    self._active_orders[algo_id]["placed_ts"] = ex_ts
-                                sl_orders.append((algo_id, self._active_orders[algo_id]))
-                                logger.info(f"Recovered SL from exchange for {symbol}: algoId={algo_id}")
-                                break
-                if not sl_orders:
-                    logger.debug(f"No SL order found for {symbol} (local + exchange) to update after TP")
-                    return None
+            if tp_type not in ("tp1", "tp2"):
+                return None
+            if self._shadow_suppressed():
+                self._sl_sync_stats["skipped_shadow"] += 1
+                logger.info(f"[SL_SYNC] {symbol} after {tp_type} skipped: shadow mode (no exchange write)")
+                return None
+            if is_protected_symbol(symbol, "止盈后止损上移"):
+                guard_skip_receipt(symbol, "止盈后止损上移")
+                return None
 
-            # 找到对应的持仓获取入场价
+            # 找到对应的持仓获取入场价与方向
             positions = await asyncio.to_thread(self._okx_client.get_positions)
             target_pos = None
             for p in positions or []:
@@ -2413,26 +2423,35 @@ class ConditionalOrderManager:
                 logger.warning(f"No position found for {symbol} when updating SL after TP")
                 return None
 
-            side = target_pos.get("posSide", "net")
-            avg_price = float(target_pos.get("avgPx", 0))
-            mark_price = float(target_pos.get("markPx", 0))
-            leverage = int(float(target_pos.get("lever", 1)))
-            # 账本一致性（修复4）：pos 是 OKX 合约张数，转币数再交 place_stop_loss
-            quantity = await asyncio.to_thread(self._okx_client.contracts_to_coins, symbol, abs(float(target_pos.get("pos", 0))))
+            raw_side = target_pos.get("posSide", "")
+            if raw_side in ("long", "short"):
+                side = raw_side
+            else:
+                side = "long" if float(target_pos.get("pos", 0) or 0) >= 0 else "short"
+            avg_price = float(target_pos.get("avgPx", 0) or 0)
+            mark_price = float(target_pos.get("markPx", 0) or 0)
+            leverage = int(float(target_pos.get("lever", 1) or 1))
 
-            if avg_price <= 0 or quantity <= 0:
+            # 现存 SL（本地缓存优先；缺失时向交易所兜底恢复；按 side 过滤反向 SL）
+            sl_orders = await self._collect_sl_orders_for_sync(symbol, side)
+            if not sl_orders:
+                logger.debug(f"No SL order found for {symbol} (local + exchange) to update after TP")
+                return None
+
+            # 数量口径：继承 bot SL 覆盖量 max（手动仓 never_touch 不并入）；恢复单回退净仓
+            quantity = await self._inherit_sl_quantity(symbol, side, sl_orders)
+            if avg_price <= 0 or not quantity or quantity <= 0:
                 return None
 
             # 计算新的止损价
             # 保本缓冲按真实往返 taker 手续费折算（含安全系数），取代硬编码 0.2%
             breakeven_buffer = self._tp_sl_monitor.breakeven_buffer()
             if tp_type == "tp1":
-                # TP1后止损移到保本（含手续费缓冲）
                 if side == "long":
                     new_sl_price = avg_price * (1 + breakeven_buffer)
                 else:
                     new_sl_price = avg_price * (1 - breakeven_buffer)
-            elif tp_type == "tp2":
+            else:
                 # TP2后止损移到TP1价格（假设TP1约为60%目标），并保证不低于保本缓冲
                 if side == "long":
                     tp1_estimate = avg_price + (mark_price - avg_price) * 0.6
@@ -2440,32 +2459,36 @@ class ConditionalOrderManager:
                 else:
                     tp1_estimate = avg_price - (avg_price - mark_price) * 0.6
                     new_sl_price = min(tp1_estimate, avg_price * (1 - breakeven_buffer))
-            else:
-                return None
 
-            # 检查新止损价是否有效（不会立即触发）
-            if await asyncio.to_thread(self._check_immediate_trigger, symbol, side, new_sl_price):
+            new_trigger = round(new_sl_price, 4)
+            if await asyncio.to_thread(self._check_immediate_trigger, symbol, side, new_trigger):
                 logger.warning(f"New SL would immediately trigger for {symbol}, skipping update")
                 return None
 
-            # fail-closed 顺序：先挂新 SL，成功后再取消旧 SL，避免取消后新挂失败导致裸仓暴露
+            # fail-closed：先挂新 SL（replace_existing=True，独立 clOrdId），成功后撤全部旧 SL
             new_order_id = await self.place_stop_loss(
                 symbol=symbol,
                 side=side,
                 quantity=quantity,
-                trigger_price=round(new_sl_price, 4),
+                trigger_price=new_trigger,
                 leverage=leverage,
-                is_new_position=False
+                is_new_position=False,
+                replace_existing=True,
             )
 
             if new_order_id:
-                # 新 SL 挂出成功，安全取消旧 SL（skip 语义返回的现存单除外）
                 for old_id, _ in sl_orders:
                     if old_id != new_order_id:
                         self.cancel_conditional_order(symbol, old_id)
-                logger.info(f"SL uplifted after {tp_type} for {symbol}: new_sl={new_sl_price:.4f} (old SL cancelled after new SL confirmed)")
+                self._add_audit_entry(
+                    "update_stop_loss_after_tp", symbol, new_order_id,
+                    {"tp_type": tp_type, "new": new_trigger, "quantity": quantity, "side": side},
+                )
+                logger.info(
+                    f"SL uplifted after {tp_type} for {symbol}: new_sl={new_trigger:.4f} "
+                    f"qty={quantity} (old SL cancelled after new confirmed)"
+                )
             else:
-                # 新 SL 挂失败，保留旧 SL 不取消（fail-closed）
                 logger.error(f"New SL placement FAILED after {tp_type} for {symbol}, keeping old SL (fail-closed)")
             return new_order_id
 

@@ -1,0 +1,197 @@
+# r179 批外② COM 持仓查询 fail-closed＋撤单未确认不摘登记 装载验收证据（HEAD 4c480d4）
+# 生成时间：2026-12-15 15:34:15（本地）；启动采样起点 SINCE=2026-12-15 15:30:35
+# 用户指令：「按正常装载流程装载 4c480d4 并重启验收。」
+
+## [A] 装载对象
+git HEAD=4c480d4；git log -1: 4c480d4 fix(r179): COM 持仓查询失败语义 fail-closed＋撤单未确认不摘登记（未装载）
+git diff --name-status 3cf9c09..HEAD（即 4c480d4 提交内容）：
+   M	core/conditional_order_manager.py
+   A	docs/ops/_r179_1424_xrp_failopen_recurrence.out
+   A	docs/ops/_r179_com_positions_failclosed_gate.out
+   A	docs/ops/_r179_com_positions_failclosed_green.out
+   A	docs/ops/_r179_com_positions_failclosed_red.out
+   M	docs/ops_action_ledger.md
+   M	tests/unit/test_219_net_position_reduce_only.py
+   M	tests/unit/test_algo_order_scope.py
+   M	tests/unit/test_manual_override_scope_wiring.py
+   M	tests/unit/test_r174_ghost_close_accumulation.py
+   M	tests/unit/test_r178_1_sl_uplink_tp_failclosed.py
+   A	tests/unit/test_r179_com_positions_failclosed.py
+   M	tests/unit/test_r44_algo_intake_ownership_205.py
+→ 生产代码仅 core/conditional_order_manager.py（3424→3426 行，≤冻结基线 3427）：
+   8 处持仓查询改 get_positions_checked（保 None=查询失败语义），cleanup_orphaned_orders／_handle_51261_overflow／
+   cancel_all_conditional_orders 仅撤单返回真值才摘本地登记，51261 持仓查询失败跳过第二优先级，
+   ensure_all_positions_have_stops 查询失败跳过，get_protection_view 修 elf.→self. NameError。
+   测试：新增 test_r179_com_positions_failclosed.py 16 例；旧 6 个 COM 测试文件 mock 迁移到 get_positions_checked 契约。
+   证据与台账：docs/ops/_r179_com_positions_failclosed_red.out、docs/ops/_r179_com_positions_failclosed_green.out、docs/ops/_r179_com_positions_failclosed_gate.out、docs/ops/_r179_1424_xrp_failopen_recurrence.out。
+   开发轮门禁（4c480d4 提交前已跑）：新增 16 passed、定向回归 224 passed、架构 17 passed、复杂度冻结无新增违规、py_compile OK。
+   本装载轮未改任何代码/测试/.env/config；仅执行正常停机→启动→只读验收。
+
+## [B] 停机（python stop.py；原文 docs/ops/_r179_com_fc_load_stop.out ）
+   ============================================================
+     OKX 量化交易系统 - 停止脚本
+     时间: 2026-12-15 15:30:36
+   ============================================================
+   
+   [0/4] 停栈前在途单普查...
+         停栈前在途单普查：0 笔（干净）
+   
+   [1/4] 请求退出（Windows 为硬终止）...
+         通知 6 个进程退出...
+         等待进程退出（最多 10 秒）...
+         全部已退出
+   
+   [2/4] 跳过（无残留进程）
+   
+   [3/4] 清理残留文件...
+         已清理: data/app.lock
+         已清理: data/heartbeat.json
+         已清理: data/startup_status.json
+   
+   [4/4] 验证端口释放...
+         端口 8080: 已释放
+   
+   ============================================================
+     系统已停止
+   ============================================================
+   
+     [OK] 无本项目残留进程，8080 端口已释放
+     [OK] 可以安全启动
+   
+   按 Enter 退出...
+
+## [C] 启动与最终栈
+启动命令：`powershell: $env:OKXQT_SHADOW_MIRROR="off"; Start-Process -FilePath '.venv\Scripts\python.exe' -ArgumentList 'start.py' -PassThru`（与 .env 一致 off；未改 .env/config）
+启动输出：launched_pid=10144
+data/boot_fingerprint.json: {"commit": "4c480d4", "role": "engine", "pid": 31544, "epoch": 1797319856.925806, "recorded_at": "2026-12-15T15:30:56", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "tree_digest": "clean", "dirty_count": 0, "dirty_py": [], "dirty_py_truncated": 0, "config_dirty": [], "tree_gaps": []}
+data/startup_status.json: {"phase": "running", "start_time": "2026-12-15T15:31:01.052499", "dashboard_url": "http://localhost:8080", "dashboard_port": 8080, "main_ready": true, "dashboard_ready": true, "startup_elapsed_seconds": 10}
+data/app.lock: 31544
+data/heartbeat.json: {"pid": 31544, "start_time": "2026-12-15T15:30:57.978630", "last_update": "2026-12-15T15:34:08.220413", "uptime_seconds": 190.2, "thread_count": 20, "status": "running"}
+GET /api/health -> 200 {"dashboard":"running","heartbeat_age_seconds":9,"restart_count":0,"status":"ok","timestamp":"2026-12-15T15:34:17.666285","trading_engine":"healthy","watchdog_phase":"running"}
+
+## [D] 进程链与 OKXQT_SHADOW_MIRROR（psutil 直读进程环境）
+pid=9800 ppid=26200 role=watchdog OKXQT_SHADOW_MIRROR='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe watchdog.py
+pid=10144 ppid=20056 role=start_wrapper OKXQT_SHADOW_MIRROR='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=12088 ppid=26200 role=dashboard OKXQT_SHADOW_MIRROR='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe dashboard_api.py
+pid=26200 ppid=10144 role=start_wrapper OKXQT_SHADOW_MIRROR='off' cmd=C:\Program Files\Python312\python.exe start.py
+pid=28120 ppid=33168 role=main(py) OKXQT_SHADOW_MIRROR='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe E:\新建文件夹\okx_quant_trading\main.py
+pid=31544 ppid=28120 role=main(py) OKXQT_SHADOW_MIRROR='off' cmd=C:\Program Files\Python312\python.exe E:\新建文件夹\okx_quant_trading\main.py
+pid=33168 ppid=9800 role=watchdog OKXQT_SHADOW_MIRROR='off' cmd=C:\Program Files\Python312\python.exe watchdog.py
+pid=35592 ppid=12088 role=dashboard OKXQT_SHADOW_MIRROR='off' cmd=C:\Program Files\Python312\python.exe dashboard_api.py
+-- 非 off 的 start.py 壳进程（pids=[26712, 28916, 31392, 32436, 32596, 35928]）：与 13:45 上一轮装载验收时并存的旧 shadow 非栈残留相同集合，未持锁未占端口，本轮未触碰。
+
+## [E] 启动后日志审计（logs/trading_2026-12-15.log，自 2026-12-15 15:30:35 起；error 日志同区间）
+-- Traceback（应 0）: 0 条
+-- 脏工作树 #368（应 0）: 0 条
+-- whitelist_loaded（豁免表加载 0 条）: 1 条
+   2026-12-15 15:31:16.167 | INFO     | engine    | pid=31544 | - | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 0 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+-- [shadow] suppressed（应 0）: 0 条
+-- #219 告警（应 0）: 0 条
+-- HTTP 403（应 0）: 0 条
+-- 持仓查询失败告警／fail-closed 记录（应 0）: 0 条
+-- 孤儿清理／撤单失败（应 0）: 0 条
+-- 心跳重挂（应 0）: 0 条
+-- #486 权益未可信（预期仅启动首 tick）: 1 条
+   2026-12-15 15:31:22.302 | CRITICAL | engine    | pid=31544 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（30.02 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+-- #497 框架外成交（启动观测）: 1 条
+   2026-12-15 15:31:22.300 | INFO     | engine    | pid=31544 | - | kernel.external_trade_flow:maybe_poll:268 - [#497] 新增框架外成交 23 笔，boot 以来累计净盈亏 +0.0000 USDT
+-- ConditionalOrderManager 载入／启动: 5 条
+   2026-12-15 15:31:16.226 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:restore_persistent_state:3126 - Restored persistent state v2 from 2026-12-15T15:30:36.893050: 6 active, 0 pending, 0 failed
+   2026-12-15 15:31:16.227 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_load_active_orders:332 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+   2026-12-15 15:31:16.227 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+   2026-12-15 15:31:35.086 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:start:353 - ConditionalOrderManager started
+   2026-12-15 15:31:35.087 | INFO     | engine    | pid=31544 | - | orchestration.scheduler._scheduler:start:145 - ConditionalOrderManager started
+-- 关键 ERROR/CRITICAL: 1 条
+   2026-12-15 15:31:22.302 | CRITICAL | engine    | pid=31544 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（30.02 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+-- 级别分布：{'DEBUG': 744, 'INFO': 740, 'WARNING': 64, 'CRITICAL': 1}
+-- logs/error_2026-12-15.log 自启动共 1 行：
+   2026-12-15 15:31:22.302 | CRITICAL | engine    | pid=31544 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（30.02 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+
+## [F] 运行时状态
+risk_status @2026-12-15 15:34:22: last_update=2026-12-15T15:34:03.559184 current_equity=30.01061528033769 effective_peak=30.023533938639897 is_paused=False process_running=True writer={'role': 'engine', 'pid': 31544, 'claimed': True, 'entry': 'main.py'} engine_denominator=effective_peak
+risk_status 采样2 @2026-12-15 15:34:28: last_update=2026-12-15T15:34:27.039836 current_equity=30.01232282364812 advanced=True
+manual_protection_status: schema=manual_protection.v1 writer={'pid': 31544} protected=None manual_override_publish={'fail_streak': 0, 'last_error': '', 'degraded': False}
+kill_switch_state: enabled=False triggered_at=None
+manual_override_positions count=0
+position_state: timestamp=2026-12-15T15:32:30.032554 positions={"XRP-USDT-SWAP:long": {"quantity": 0.07, "avg_cost": 0.7404, "status": "active", "strategy_name": "grid"}, "SUI-USDT-SWAP:long": {"quantity": 10.0, "avg_cost": 0.5383, "status": "active", "strategy_name": "grid"}}
+conditional_orders.json saved_at=2026-12-15T15:34:26.930712 active=6：
+   4188083534131081217 XRP-USDT-SWAP take_profit px=0.7699 qty=3.5000000000000004 side=long validation=None
+   4188085404589338625 XRP-USDT-SWAP stop_loss px=0.7237 qty=7.000000000000001 side=long validation=confirmed
+   4188162957001863171 SUI-USDT-SWAP stop_loss px=0.5259 qty=10.0 side=long validation=confirmed
+   4188163212619526145 SUI-USDT-SWAP take_profit px=0.5415 qty=4.0 side=long validation=None
+   4188163487832977409 SUI-USDT-SWAP take_profit px=0.5456 qty=5.0 side=long validation=None
+   4188163751101050881 SUI-USDT-SWAP take_profit px=0.5501 qty=1.0 side=long validation=None
+orders.db: status_counts={'cancelled': 572, 'filled': 1998, 'rejected': 15331} max(rowid)=17901
+
+## [G] 只读探针 post vs pre
+OKX positions: pre=[[3] exchange positions: 2]  post=[[3] exchange positions: 2]
+OKX pending orders: pre=[[4] exchange pending orders: 0]  post=[[4] exchange pending orders: 0]
+OKX conditional algo: pre=[[5] exchange conditional algo orders: 6]  post=[[5] exchange conditional algo orders: 6]
+orders.db counts: pre=[orders.db status_counts= {'cancelled': 572, 'filled': 1998, 'rejected': 15331}]  post=[orders.db status_counts= {'cancelled': 572, 'filled': 1998, 'rejected': 15331}]
+orders.db max(rowid): pre=[orders.db max(rowid)= 17901]  post=[orders.db max(rowid)= 17901]
+totalEq: pre=[totalEq=29.974377534758187]  post=[totalEq=29.99042130393023]
+条件单 algoId 集合一致: True（pre=6 条，post=6 条）
+-- pre 探针 key 行（原文 docs/ops/_r179_com_fc_load_pre_probe.out ）：
+   [1] ticker BTC-USDT-SWAP last=44182.7
+   [2] account USDT cashBal=24.747671899722253 availBal=24.747671899722253 frozenBal=5.2367
+       totalEq=29.974377534758187
+   [3] exchange positions: 2
+       SUI-USDT-SWAP      long  pos=10 upl=-0.0080000000000002 margin=isolated
+       XRP-USDT-SWAP      long  pos=0.07 upl=-0.0384999999999997 margin=isolated
+   [4] exchange pending orders: 0
+   [5] exchange conditional algo orders: 6
+       SUI-USDT-SWAP      sell/conditional sz=1 state=live algoId=4188163751101050881
+       SUI-USDT-SWAP      sell/conditional sz=5 state=live algoId=4188163487832977409
+       SUI-USDT-SWAP      sell/conditional sz=4 state=live algoId=4188163212619526145
+       SUI-USDT-SWAP      sell/conditional sz=10 state=live algoId=4188162957001863171
+       XRP-USDT-SWAP      sell/conditional sz=0.07 state=live algoId=4188085404589338625
+       XRP-USDT-SWAP      sell/conditional sz=0.03 state=live algoId=4188083534131081217
+   orders.db status_counts= {'cancelled': 572, 'filled': 1998, 'rejected': 15331}
+   orders.db max(rowid)= 17901
+   position_state positions= {'XRP-USDT-SWAP:long': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'quantity': 0.07, 'avg_cost': 0.7404, 'mark_price': 0.7351, 'unrealized_pnl': -0.0370999999999998, 'realized_pnl': 0.0, 'margin': 2.5914, 'leverage': 2, 'notional_usd': 5.140914499000001, 'liquidation_price'
+   conditional_orders active= {'4188083534131081217': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.7699, 'quantity': 3.5000000000000004, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797317017.1201067}, '4188085404589338625': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 
+   manual_override_positions= {}
+-- post 探针 key 行（原文 docs/ops/_r179_com_fc_load_post_probe.out ）：
+   [1] ticker BTC-USDT-SWAP last=44256.5
+   [2] account USDT cashBal=24.747671899722253 availBal=24.747671899722253 frozenBal=5.2528
+       totalEq=29.99042130393023
+   [3] exchange positions: 2
+       SUI-USDT-SWAP      long  pos=10 upl=-0.0070000000000003 margin=isolated
+       XRP-USDT-SWAP      long  pos=0.07 upl=-0.0230999999999998 margin=isolated
+   [4] exchange pending orders: 0
+   [5] exchange conditional algo orders: 6
+       SUI-USDT-SWAP      sell/conditional sz=1 state=live algoId=4188163751101050881
+       SUI-USDT-SWAP      sell/conditional sz=5 state=live algoId=4188163487832977409
+       SUI-USDT-SWAP      sell/conditional sz=4 state=live algoId=4188163212619526145
+       SUI-USDT-SWAP      sell/conditional sz=10 state=live algoId=4188162957001863171
+       XRP-USDT-SWAP      sell/conditional sz=0.07 state=live algoId=4188085404589338625
+       XRP-USDT-SWAP      sell/conditional sz=0.03 state=live algoId=4188083534131081217
+   orders.db status_counts= {'cancelled': 572, 'filled': 1998, 'rejected': 15331}
+   orders.db max(rowid)= 17901
+   position_state positions= {'XRP-USDT-SWAP:long': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'quantity': 0.07, 'avg_cost': 0.7404, 'mark_price': 0.7373, 'unrealized_pnl': -0.0216999999999999, 'realized_pnl': 0.0, 'margin': 2.5914, 'leverage': 2, 'notional_usd': 5.156558232, 'liquidation_price': 0.37
+   conditional_orders active= {'4188083534131081217': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.7699, 'quantity': 3.5000000000000004, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797317017.1201067}, '4188085404589338625': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 
+   manual_override_positions= {}
+
+## [H] 装载前实盘事件（旧引擎 pid 33656 跑修复前代码期间，非本装载动作触发）
+- 第三轮 Cloudflare 403 突发 14:39–14:42（按分钟 34／137／123／116，共 410 条；全天累计 1334 条），旧代码 fail-open 链再次重演：
+  · 14:41:24／14:41:31 cleanup_orphaned_orders 在 403 期间把在持 XRP SL 4188047453802250240(0.07)／TP 4188047932590440448(0.03) 判孤儿并抹本地登记（cancel 遇 403 返回 None 仍记 Cleaned；receipt cancelled=2）；
+  · 14:42:56 _sync_with_exchange 重新认领两单（posSide=net）；14:43:30 heartbeat 重挂撞 51068 duplicate 并回同步；
+  · 14:43:34.741／14:43:37.133 网络恢复后 cleanup 这次真撤旧 TP／SL（XRP-USDT-SWAP/net 被判孤儿，receipt cancelled=2）→ 14:43:37.123 心跳挂新 TP 4188083534131081217（sz 0.03，trigger 0.7699），
+    14:44:32.484 心跳挂新 SL 4188085404589338625（sz 0.07，trigger 0.7237）。旧 SL 撤销（14:43:37）至新 SL 挂出（14:44:32）约 55 秒 XRP 仅剩 TP、无 SL 保护。
+  · 装载前只读探针（15:30:04）确认 XRP 已由新 SL 4188085404589338625 sz=0.07／TP 4188083534131081217 sz=0.03 保护、均 live。
+- 观察窗内旧引擎新开仓（正常策略信号）：15:23:00–15:23:27 grid 开 SUI-USDT-SWAP long 10.0 张 @0.5383（ordId 4188162860834861057 filled，orders.db filled 1998）；
+  随即挂 SL 4188162957001863171（15:23:03，sz=10=整仓，trigger 0.5259，confirmed）＋分层 TP 4188163212619526145(4)／4188163487832977409(5)／4188163751101050881(1)（15:23:11/19/27，trigger 0.5415/0.5456/0.5501）——
+  尺寸全部与 10.0 张持仓匹配（#219 量纲修复在旧引擎 fba32a2 已生效）。
+- 观察项：15:24:18 旧引擎 grid health 对 SUI 报 degraded「Active positions without stop loss order」，为 grid 本地 `_stop_loss_orders` 账面判断；
+  交易所 SL 4188162957001863171 sz=10 live 且 COM 登记 validation=confirmed，实际保护在；装载后新引擎载入 6 条 active 无清理/重挂，后续观察该告警是否收敛。
+- orders.db 自 14:37 前（filled 1997/cancelled 572/rejected 15330/max rowid 17899）演进至装载前（filled 1998/cancelled 572/rejected 15331/max rowid 17901）：+1 filled 即 SUI 开仓单，+1 rejected 为旧引擎期间正常拒单；装载 pre→post 计数与 max rowid 均不变。
+
+## [I] 修复生效判读、边界与观察项
+- 运行中引擎 boot commit=4c480d4（tree_clean=true，dirty_count=0）；COM 已载入 6 条 active（XRP SL/TP 2 条＋SUI SL/TP 4 条）并启动；
+  自启动至证据生成日志：Traceback 0、#368 0、[shadow] suppressed 0、#219 0、HTTP 403 0、持仓查询失败告警 0、孤儿清理/撤单失败 0、心跳重挂 0；
+  仅 #486 权益未可信 CRITICAL 1 条（启动首 tick 预期）与 #497 新增框架外成交 23 笔 INFO 1 条。
+- 新引擎运行 4c480d4 后：若 403 再突发，COM 用 get_positions_checked 得 None → 清理/心跳/ensure_all 等直接跳过；
+  即便撤单调用返回 None 也不再摘本地登记，杜绝「本地登记被抹→sync 认领 net→cleanup 真撤→心跳重挂」的 fail-open 链。
+- 本轮用户授权范围：仅正常装载 4c480d4（stop.py→start.py→只读验收）；未改 .env/config、未触 r118 WIP、未下单/撤单/划转/补挂、未碰手动仓（白名单 0 条）。
+- 残余观察：① 15:24:18 SUI grid health degraded 告警（见 [H]）后续是否收敛；② 首日观察窗继续只读跟踪新开仓/重挂 sz、403 与代理族 TimeoutError、拒单流；
+  ③ 13:45 并存的旧 shadow 壳进程（6 个 pid，非本栈）保持未动；④ stop.py 停栈前在途单普查 0 笔、交易所 pending 0。

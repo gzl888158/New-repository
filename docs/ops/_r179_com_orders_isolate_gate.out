@@ -1,0 +1,46 @@
+# r179 批外门禁绿证（仅测试改动，未装载）：2026-12-15 14:05:13
+# 生产改动: 无（core/ 与全部生产模块未动，核心修复 fba32a2 仍在 HEAD 运行）
+# 测试改动: 新增 tests/unit/test_r179_com_orders_file_isolation.py（4 例）；修改 tests/unit/test_conditional_order_manager.py、
+#           tests/unit/test_conditional_read_paths_off_loop.py（_orders_file 隔离到临时目录）
+
+## [1] 架构门禁 pytest tests/unit/test_architecture_metrics.py -q（BelowNormal）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 17 items
+
+tests\unit\test_architecture_metrics.py .................                [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_architecture_metrics.py::test_collect_edges_package_level
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_architecture_metrics.py::test_live_repo_matches_committed_baseline
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，4 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 17 passed, 2 warnings in 14.06s =======================
+
+## [2] 复杂度冻结门禁 python scripts/complexity_freeze.py（不 --update；RC=1 预期，与 HEAD fba32a2 基线逐字一致）
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +564 (271393 -> 271957)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 713 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_risk_gate_sync.py: 276 -> 279 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 risk/global_risk.py: 2540 -> 2543 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+
+## [3] py_compile: tests/unit/test_r179_com_orders_file_isolation.py / test_conditional_order_manager.py / test_conditional_read_paths_off_loop.py -> rc=0 OK
+
+## [4] 结论
+- 生产代码零改动；复杂度 [A] 271393->271957 (+564) 与 [B] 5 个存量违规文件均与 HEAD fba32a2 完全一致，无新增违规；tests/ 不在复杂度冻结口径内。
+- 架构 17 passed；定向回归 10 文件 200 passed（含新增 4 例）。
+- 未改 .env/config、未改 r118 WIP、未碰实盘（无下单/撤单/划转/重启）。

@@ -16,9 +16,13 @@ check_prelaunch_gate）见 scripts/blocking_rest_guard.py 文档与任务 #57，
 进程内共享状态表，挪进线程会与循环线程上的同字典遍历竞态。
 """
 import asyncio
+import atexit
 import importlib.util
 import inspect
+import os
+import shutil
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -35,11 +39,17 @@ _READ_HELPERS = (
 )
 
 
+_ISOLATED_ORDERS_DIR = tempfile.mkdtemp(prefix="com_offloop_orders_")
+atexit.register(shutil.rmtree, _ISOLATED_ORDERS_DIR, ignore_errors=True)
+
+
 def _make_manager():
     cfg = {"conditional_order": {"sync_interval_sec": 15, "heartbeat_interval_sec": 15}}
     with patch("core.conditional_order_manager.ConditionalOrderManager._load_active_orders"):
         com = ConditionalOrderManager(cfg, Mock(), Mock())
     com._active_orders = {}
+    # r179 批外：_orders_file 默认指向实盘 data/conditional_orders.json，隔离到临时文件防未来写路径落盘
+    com._orders_file = os.path.join(_ISOLATED_ORDERS_DIR, "conditional_orders.json")
     return com
 
 

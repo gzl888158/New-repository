@@ -1,6 +1,10 @@
 """Tests for core/conditional_order_manager.py — conditional order management system."""
 import asyncio
+import atexit
+import itertools
 import json
+import os
+import shutil
 import tempfile
 import time
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -54,6 +58,14 @@ class TestSafeConversions:
         assert _safe_float(None, default=0.0) == 0.0
 
 
+# r179 批外：隔离落盘路径。_orders_file 默认 "data/conditional_orders.json"（相对 CWD＝实盘文件），
+# cancel_conditional_order / cancel_all_conditional_orders / _queue_failed_order 都会触发
+# _save_active_orders() 原子写盘；13:13/13:23 两次全量回归曾把本文件的 order_1/order_2/order_3 写进实盘。
+_ISOLATED_ORDERS_DIR = tempfile.mkdtemp(prefix="com_test_orders_")
+atexit.register(shutil.rmtree, _ISOLATED_ORDERS_DIR, ignore_errors=True)
+_ORDERS_SEQ = itertools.count(1)
+
+
 def _make_com(config=None):
     """Create ConditionalOrderManager with mocked dependencies."""
     cfg = config or {
@@ -71,7 +83,7 @@ def _make_com(config=None):
     
     with patch("core.conditional_order_manager.ConditionalOrderManager._load_active_orders"):
         com = ConditionalOrderManager(cfg, okx_client, redis_cache)
-    
+    com._orders_file = os.path.join(_ISOLATED_ORDERS_DIR, "conditional_orders_%d.json" % next(_ORDERS_SEQ))
     return com
 
 

@@ -1,0 +1,72 @@
+# r179 批外绿证：_make_com / _make_manager 隔离 _orders_file 至临时目录后 2026-12-15 14:04:0x（HEAD ea17e66 + 工作区测试改动）
+# 改动（仅测试文件，生产代码零改动）：
+#   - tests/unit/test_conditional_order_manager.py：模块级临时目录（tempfile.mkdtemp + atexit 清理），_make_com() 逐个设
+#     _orders_file=<tmp>/conditional_orders_<n>.json
+#   - tests/unit/test_conditional_read_paths_off_loop.py：_make_manager() 同样设 _orders_file=<tmp>/conditional_orders.json
+#   - 新增 tests/unit/test_r179_com_orders_file_isolation.py（4 例）：_make_com 隔离 / _make_manager 隔离 / 真跑 cancel 只写隔离文件 /
+#     静态扫描 tests/ 凡构造 ConditionalOrderManager 必须带 _orders_file 或 _save_active_orders 隔离标记
+# 命令: pytest <新增 1 文件 + 既有 9 个 COM 相关测试文件> -q --tb=short -p no:cacheprovider（BelowNormal；stderr 空 0 字节）
+#   files: test_r179_com_orders_file_isolation / test_conditional_order_manager / test_conditional_read_paths_off_loop /
+#          test_219_net_position_reduce_only / test_algo_order_scope / test_core_modules / test_r174_ghost_close_accumulation /
+#          test_r178_1_sl_uplink_tp_failclosed / test_r178_sl_uplift_sync / test_r44_algo_intake_ownership_205
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 200 items
+
+tests\unit\test_r179_com_orders_file_isolation.py ....                   [  2%]
+tests\unit\test_conditional_order_manager.py ........................... [ 15%]
+.............                                                            [ 22%]
+tests\unit\test_conditional_read_paths_off_loop.py .....                 [ 24%]
+tests\unit\test_219_net_position_reduce_only.py .................        [ 33%]
+tests\unit\test_algo_order_scope.py ...........                          [ 38%]
+tests\unit\test_core_modules.py ........................................ [ 58%]
+..                                                                       [ 59%]
+tests\unit\test_r174_ghost_close_accumulation.py ......                  [ 62%]
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py ...................... [ 73%]
+.....................                                                    [ 84%]
+tests\unit\test_r178_sl_uplift_sync.py ...................               [ 93%]
+tests\unit\test_r44_algo_intake_ownership_205.py .............           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r179_com_orders_file_isolation.py::test_make_com_orders_file_not_live_data_file
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:206: RuntimeWarning: Degrees of freedom <= 0 for slice
+    ret = _var(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_02_update_performance_and_compute_stats
+tests/unit/test_core_modules.py::TestPortfolioOptimizer::test_03_correlation_matrix
+tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_integration
+  E:\新建文件夹\okx_quant_trading\.venv\Lib\site-packages\numpy\core\_methods.py:198: RuntimeWarning: invalid value encountered in scalar divide
+    ret = ret.dtype.type(ret / rcount)
+
+tests/unit/test_r44_algo_intake_ownership_205.py::TestStructuralGate::test_foreign_skip_is_reported_on_change_not_every_cycle
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，8 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, external_flow_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, signal_flow_stats.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 200 passed, 9 warnings in 43.71s =======================
+exit=[0] priority=BelowNormal
+# 注1：200 passed in 43.71s ＝ 新增隔离 4 + test_conditional_order_manager 40 + off_loop 5 + 219 17 + algo_scope 11 +
+#      core_modules 42 + r174 6 + r178_1 43 + r178_sl_uplift 19 + r44 13。
+# 注2：绿跑期间 state-guard 告警的 data/*.json 不一致清单不含 conditional_orders.json（均为运行引擎自身周期落盘的
+#      capital_utilization_state / equity_monitor_state / external_flow_state / global_state / position_state / risk_budget_state 等）。
+# 注3：绿跑后实盘快照（只读复核）：@2026-12-15 14:05:13 engine pid=33656 status=running uptime=1151s hb=2026-12-15T14:05:05.512645 | risk_status last_update=2026-12-15T14:04:48.845120 eq=30.02319735964904 paused=False writer=33656 | conditional_orders saved_at=2026-12-15T14:05:05.997103 keys=['4187932606094618625', '4187933005090369537', '4187933101425143809', '4187933617928515585'] | pos 2026-12-15T14:05:04.522167 {'XRP-USDT-SWAP:long': (0.07, 0.7404, 'active')} | orders.db {'cancelled': 572, 'filled': 1997, 'rejected': 15330} max(rowid)=17899
+# 注4：git diff --stat（提交前工作区）：tests/unit/test_conditional_order_manager.py       | 14 +++++++++++++-
+ tests/unit/test_conditional_read_paths_off_loop.py | 10 ++++++++++
+ 2 files changed, 23 insertions(+), 1 deletion(-)

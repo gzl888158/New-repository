@@ -1,0 +1,48 @@
+# r179 P1-a 红证（先于实现）：2026-12-15 09:06:17
+# 命令: .venv/Scripts/python.exe -m pytest tests/unit/test_r179_manual_whitelist_gaps.py -q --tb=short
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 2 items
+
+tests\unit\test_r179_manual_whitelist_gaps.py FF                         [100%]
+
+================================== FAILURES ===================================
+_ TestP1aLivenessObservesFirst.test_liveness_observes_on_start_before_first_sleep _
+tests\unit\test_r179_manual_whitelist_gaps.py:96: in test_liveness_observes_on_start_before_first_sleep
+    assert calls_at_100ms >= 1, (
+E   AssertionError: 启动 0.1s 内未 observe（sleep-first 回归）：calls=0
+E   assert 0 >= 1
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 09:06:22.082 | INFO     | orchestration.scheduler._override_liveness:liveness_loop:102 - #129 正解A liveness loop started (interval=0s)
+_ TestP1aLivenessObservesFirst.test_liveness_loop_calls_observe_before_sleep __
+tests\unit\test_r179_manual_whitelist_gaps.py:114: in test_liveness_loop_calls_observe_before_sleep
+    assert seen == [(0.2, 1)], f"首次 sleep 前必须已 observe 过一轮：{seen}"
+E   AssertionError: 首次 sleep 前必须已 observe 过一轮：[(0.2, 0)]
+E   assert [(0.2, 0)] == [(0.2, 1)]
+E     
+E     At index 0 diff: (0.2, 0) != (0.2, 1)
+E     Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 09:06:22.587 | INFO     | orchestration.scheduler._override_liveness:liveness_loop:102 - #129 正解A liveness loop started (interval=0s)
+============================== warnings summary ===============================
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1aLivenessObservesFirst::test_liveness_observes_on_start_before_first_sleep
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1aLivenessObservesFirst::test_liveness_observes_on_start_before_first_sleep
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1aLivenessObservesFirst::test_liveness_observes_on_start_before_first_sleep
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1aLivenessObservesFirst::test_liveness_loop_calls_observe_before_sleep
+======================== 2 failed, 2 warnings in 4.07s ========================

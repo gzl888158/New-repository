@@ -97,27 +97,27 @@ async def liveness_loop(scheduler, *, interval: Optional[float] = None) -> None:
     """定期用交易所持仓查询推进「豁免登记对应的持仓是否还在」的判据。
 
     `interval` 是单测注入口（真机走配置 + 下限夹取），生产路径不传。
+    r179/P1-a：先查一轮再 sleep——重启后首轮 t≈0，过护窗 120s→约一个周期。
     """
     interval = float(interval) if interval is not None else loop_interval(scheduler)
     logger.info(f"#129 正解A liveness loop started (interval={interval:.0f}s)")
     while True:
         try:
-            await asyncio.sleep(interval)
             positions = await asyncio.to_thread(scheduler.okx_client.get_positions_checked)
             receipt = tracker_for(scheduler).observe(
                 positions=positions, symbols=symbols_of(scheduler))
             if receipt.get("cannot_ask"):
                 # fail-closed：本轮不推进判据，也不重发布（保护集合维持上一轮）
-                logger.warning(
-                    f"#129 正解A: 交易所持仓查询不可得（{receipt.get('reason') or 'None'}）"
-                    f"⇒ fail-closed，豁免保护不做任何放开")
-                continue
-            scheduler._sync_manual_override_to_risk_gate()
+                logger.warning(f"#129 正解A: 交易所持仓查询不可得（{receipt.get('reason') or 'None'}）"
+                               f"⇒ fail-closed，豁免保护不做任何放开")
+            else:
+                scheduler._sync_manual_override_to_risk_gate()
         except asyncio.CancelledError:
             raise
         except Exception as e:
             logger.warning(f"#129 正解A liveness cycle failed (fail-closed): "
                            f"{type(e).__name__}: {e}")
+        await asyncio.sleep(interval)
 
 
 def symbols_of(scheduler) -> set:

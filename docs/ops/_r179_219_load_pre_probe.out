@@ -1,0 +1,45 @@
+# r179 #219 量纲修复 装载前只读预检基线（只读；时间 2026-12-15 13:45:29）
+=== OKX read-only probe ===
+is_testnet=False proxy=http://127.0.0.1:7897
+
+[1] ticker BTC-USDT-SWAP last=44388.6
+
+[2] account USDT cashBal=27.441863399722255 availBal=27.441863399722255 frozenBal=2.5809000000000006
+    totalEq=30.011812579209533
+
+[3] exchange positions: 1
+    XRP-USDT-SWAP      long  pos=0.07 upl=-0.0104999999999996 margin=isolated
+
+[4] exchange pending orders: 0
+
+[5] exchange conditional algo orders: 4
+    XRP-USDT-SWAP      sell/conditional sz=0.01 state=live algoId=4187933617928515585
+    XRP-USDT-SWAP      sell/conditional sz=0.01 state=live algoId=4187933101425143809
+    XRP-USDT-SWAP      sell/conditional sz=0.01 state=live algoId=4187933005090369537
+    XRP-USDT-SWAP      sell/conditional sz=0.01 state=live algoId=4187932606094618625
+
+--- local state ---
+[local] active_orders: 0 rows -> []
+[local] pending_stop_losses: 0 rows -> []
+[local] profit_lock_state: 1 rows -> [('XRP-USDT-SWAP', 'long', '2026-12-15T13:45:28.163821')]
+[local] stop_loss_state: 1 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-15T13:45:29.637979')]
+[local] stop_loss_state is NOT exposure evidence (keeps rows for closed positions)
+[local] orders.db status counts: {'cancelled': 572, 'filled': 1997, 'rejected': 15328}
+[local] non-terminal rows: 0
+
+=== done ===
+
+[stderr]
+[32m2026-12-15 13:45:31.092[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-15 13:45:31.094[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-15 13:45:31.096[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPI密钥池已初始化: 7个密钥[0m
+[32m2026-12-15 13:45:31.096[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+
+## 本地状态与 orders.db 三态计数（只读）
+orders.db status_counts= {'cancelled': 572, 'filled': 1997, 'rejected': 15328}
+orders.db max(rowid)= 17897
+position_state positions= {'XRP-USDT-SWAP:long': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'quantity': 0.07, 'avg_cost': 0.7404, 'mark_price': 0.739, 'unrealized_pnl': -0.0097999999999997, 'realized_pnl': 0.0, 'margin': 2.5914, 'leverage': 2, 'notional_usd': 5.168137380000001, 'liquidation_price': 0.3719734304369663, 'margin_ratio': 110.90061644865432, 'strategy_name': 'grid', 'entry_time': 1797312518.182747, 'status': 'active', 'health_score': 1.0, 'tags': []}} position_count= None total_equity= 30.04003457817388 timestamp= 2026-12-15T13:45:25.234405
+conditional_orders active= {'4187932606094618625': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.7448, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797312518.6853154}, '4187933005090369537': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.7504, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797312530.5585053}, '4187933101425143809': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'type': 'stop_loss', 'price': 0.7169, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'is_new_position': True, 'placed_ts': 1797312533.456755, 'validation_state': 'confirmed'}, '4187933617928515585': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.7567, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797312548.8225546}} saved_at= 2026-12-15T13:45:31.647757
+manual_override_positions= {}
+shadow_intents_mtime= 2026-12-15 12:56:45 lines= 6780
+allocation_decisions_mtime= 2026-12-15 13:45:32 lines= 5330

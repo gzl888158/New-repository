@@ -24,6 +24,11 @@ from kernel.manual_override_scope import manual_override_whitelist_path
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LEGACY_COPY = os.path.join(REPO_ROOT, "execution", "data", "manual_override_positions.json")
+# r179 P0（2026-12-15）：实盘白名单按方案清理 31→1 条（仅留 XRP-USDT-SWAP:short），
+# 被清理的 30 条旧登记原样保存在此备份；legacy 副本里的独有条目只有能在这份备份中
+# 找到（＝P0 有意清理的历史残留）才放行，新出现的独有登记仍判红。
+P0_CLEANUP_BACKUP = os.path.join(
+    REPO_ROOT, "data", "manual_override_positions.json.bak_r179_20261215")
 
 
 def _load(path):
@@ -86,7 +91,10 @@ def test_default_path_load_yields_every_registered_symbol(tmp_path):
 
     symbols = host.get_manual_override_symbols()
     assert symbols == {entry["symbol"] for entry in registered.values() if isinstance(entry, dict)}
-    assert len(symbols) > 1, "只读出 1 个符号＝读到了 execution/ 下的旧副本"
+    # r179 P0 清理后根登记合法地只剩 1 个符号（XRP-USDT-SWAP:short），不再用 len>1 反推
+    # "没读错文件"；默认路径 vs execution/ 旧副本的区分由上面的精确集合相等断言兜底
+    # （旧副本是 AZTEC/MMT，集合不相等），路径本身由 test_whitelist_path_is_repo_root_data_file 钉住。
+    assert len(symbols) >= 1
 
 
 def test_executor_init_uses_canonical_helper():
@@ -109,8 +117,14 @@ def test_execution_dir_copy_carries_no_unique_registration():
         pytest.skip("旧副本已清理")
     root_entries = _load(manual_override_whitelist_path())
     root_symbols = {e.get("symbol") for e in root_entries.values() if isinstance(e, dict)}
+    # r179 P0 有意清理掉的 30 条旧登记（备份留证）不算"切路径丢豁免"
+    try:
+        purged_keys = set(_load(P0_CLEANUP_BACKUP).keys()) if os.path.exists(P0_CLEANUP_BACKUP) else set()
+    except (OSError, ValueError):
+        purged_keys = set()
     for key, entry in _load(LEGACY_COPY).items():
         if key in root_entries:
             continue
         symbol = entry.get("symbol") if isinstance(entry, dict) else str(key).split(":")[0]
-        assert symbol in root_symbols, f"{key} 只存在于 execution/ 副本，切回根路径会丢失该豁免"
+        assert symbol in root_symbols or key in purged_keys, (
+            f"{key} 只存在于 execution/ 副本，切回根路径会丢失该豁免")

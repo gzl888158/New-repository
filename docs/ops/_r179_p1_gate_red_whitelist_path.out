@@ -1,0 +1,49 @@
+# r179 P1 总门禁红证（既有测试对 P0 清理后数据的过期假设）：2026-12-15 09:24:33
+# 命令: pytest tests/unit/test_manual_override_whitelist_path.py -q
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 6 items
+
+tests\unit\test_manual_override_whitelist_path.py ...F.F                 [100%]
+
+================================== FAILURES ===================================
+____________ test_default_path_load_yields_every_registered_symbol ____________
+tests\unit\test_manual_override_whitelist_path.py:89: in test_default_path_load_yields_every_registered_symbol
+    assert len(symbols) > 1, "只读出 1 个符号＝读到了 execution/ 下的旧副本"
+E   AssertionError: 只读出 1 个符号＝读到了 execution/ 下的旧副本
+E   assert 1 > 1
+E    +  where 1 = len({'XRP-USDT-SWAP'})
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 09:24:38.099 | CRITICAL | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][non_authoritative_path] 豁免表读取路径不是权威路径: 实读=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-4493\test_default_path_load_yields_0\manual_override_positions.json 权威=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json（读到的表可能与操作者编辑的那份不是同一个文件）
+2026-12-15 09:24:38.099 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 1 条生效，路径=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-4493\test_default_path_load_yields_0\manual_override_positions.json
+2026-12-15 09:24:38.100 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-15 09:24:38.100 | CRITICAL | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_conflict] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json，其中 2 个 symbol 不在生效表里: ['AZTEC-USDT-SWAP', 'MMT-USDT-SWAP']（操作者可能编辑了错误的那份）
+___________ test_execution_dir_copy_carries_no_unique_registration ____________
+tests\unit\test_manual_override_whitelist_path.py:116: in test_execution_dir_copy_carries_no_unique_registration
+    assert symbol in root_symbols, f"{key} 只存在于 execution/ 副本，切回根路径会丢失该豁免"
+E   AssertionError: AZTEC-USDT-SWAP:long 只存在于 execution/ 副本，切回根路径会丢失该豁免
+E   assert 'AZTEC-USDT-SWAP' in {'XRP-USDT-SWAP'}
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_manual_override_whitelist_path.py::test_legacy_two_level_dirname_resolved_to_execution_dir
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_manual_override_whitelist_path.py::test_default_path_load_yields_every_registered_symbol
+FAILED tests/unit/test_manual_override_whitelist_path.py::test_execution_dir_copy_carries_no_unique_registration
+=================== 2 failed, 4 passed, 3 warnings in 4.50s ===================
+RC= 1

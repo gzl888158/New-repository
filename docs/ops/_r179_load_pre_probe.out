@@ -1,0 +1,39 @@
+# r179 装载 10fa1b1 前基线（只读；时间 2026-12-15 10:49:12）
+
+[32m2026-12-15 10:49:13.272[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-15 10:49:13.273[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-15 10:49:13.276[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPI密钥池已初始化: 7个密钥[0m
+[32m2026-12-15 10:49:13.276[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+=== OKX read-only probe ===
+is_testnet=False proxy=http://127.0.0.1:7897
+
+[1] ticker BTC-USDT-SWAP last=45479.5
+
+[2] account USDT cashBal=23.320007937402256 availBal=23.320007937402256 frozenBal=0
+    totalEq=30.028779698877543
+
+[3] exchange positions: 0
+
+[4] exchange pending orders: 0
+
+[5] exchange conditional algo orders: 0
+
+--- local state ---
+[local] active_orders: 0 rows -> []
+[local] pending_stop_losses: 0 rows -> []
+[local] profit_lock_state: 0 rows -> []
+[local] stop_loss_state: 1 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-14T12:06:22.218185')]
+[local] stop_loss_state is NOT exposure evidence (keeps rows for closed positions)
+[local] orders.db status counts: {'cancelled': 572, 'filled': 1994, 'rejected': 15314}
+[local] non-terminal rows: 0
+
+=== done ===
+
+## 本地状态与 orders.db 三态计数（只读）
+orders.db status_counts= {'cancelled': 572, 'filled': 1994, 'rejected': 15314}
+orders.db max(rowid)= 17880
+position_state positions= {} position_count= None total_equity= None timestamp= 2026-12-15T10:48:26.562492
+conditional_orders active= {} saved_at= 2026-12-15T10:49:14.164150
+manual_override_positions= {}
+shadow_intents_mtime= 2026-12-15 10:49:10
+allocation_decisions_mtime= 2026-12-15 10:49:10

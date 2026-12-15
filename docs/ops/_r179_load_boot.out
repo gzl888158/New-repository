@@ -1,0 +1,142 @@
+# r179 装载 10fa1b1 开机验收证据（r177.1+r177.2+r179 全部已提交未装载代码；本次以进程环境注入 OKXQT_SHADOW_MIRROR=shadow 启动，.env 保持 off 未改）
+# 生成时间：2026-12-15 10:57:24（本地）
+# 用户指令：「装载 10fa1b1」（10:48 发令；Phase 1 影子窗原定 12-15 12:07:07 截断于 10:48:56，已运行 22:41:49＝24h 的 94.57%）
+
+## [A] 装载对象
+git HEAD=10fa1b1  working_tree_at_boot=clean（boot_fingerprint.tree_clean=true）
+config: focused_allocation.candidate_pool_mode=True enabled=True candidate_pool=[XRP, SUI, ARB]; execution.orphan_position_auto_close=False
+.env OKXQT_SHADOW_MIRROR=off（仅回显该值；未改 .env）
+
+## [B] 启动过程（两次停机 + 两次启动；第一次因未跟踪证据致脏指纹被第二次替换）
+- 10:49:17→10:49:24 第一次 stop：stop_rc=0，0 在途，6 进程全退出，清 lock/heartbeat/startup_status，8080 释放（详见 docs/ops/_r179_load_stop.out）
+- 10:49:32 第一次 start（launched_pid=32596）：10:49:45 ready（11s），engine pid=19404；boot_fingerprint: commit=10fa1b1 role=engine tree_clean=false dirty_count=2 dirty_py=[] config_dirty=[] tree_digest=sha256:1887aa52a8775a16510245a7bf7b1c85；脏来源＝两份未跟踪证据 docs/ops/_r179_load_pre_probe.out / docs/ops/_r179_load_stop.out（非代码/配置）；日志 CRITICAL [#368] engine 装载的是脏工作树。其余功能已验：whitelist_loaded 0 条且无 conflict、engine/shim 环境 shadow、risk_status 恢复刷新、health 200。
+- 10:50:34 第二次 stop：stop_rc=0，0 在途，6 进程全退出，清 lock/heartbeat/startup_status，8080 释放；同时把两份未跟踪证据暂存仓库外使 git 树恢复干净（git status --short 为空，HEAD 未动仍 10fa1b1）
+- 10:50:45 第二次 start（launched_pid=32436；命令：$env:OKXQT_SHADOW_MIRROR="shadow"; Start-Process .venv\Scripts\python.exe start.py）：10:50:57 ready（startup_elapsed_seconds=10）→ 最终生效栈
+
+## [C] 最终栈 boot_fingerprint / startup_status / lock / heartbeat / health
+data/boot_fingerprint.json: {"commit": "10fa1b1", "role": "engine", "pid": 11028, "epoch": 1797303052.89016, "recorded_at": "2026-12-15T10:50:52", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "tree_digest": "clean", "dirty_count": 0, "dirty_py": [], "dirty_py_truncated": 0, "config_dirty": [], "tree_gaps": []}
+data/startup_status.json: {"phase": "running", "time": "2026-12-15 10:55:54", "pid": 33700, "restart_count": 0, "uptime_seconds": 305}
+data/app.lock: 11028
+data/heartbeat.json: {"pid": 11028, "start_time": "2026-12-15T10:50:53.865001", "last_update": "2026-12-15T10:57:24.367182", "uptime_seconds": 390.5, "thread_count": 23, "status": "running"}
+注：startup_status.json 就绪时快照（10:50:57）为 {"phase":"running","start_time":"2026-12-15T10:50:57.167330","dashboard_url":"http://localhost:8080","dashboard_port":8080,"main_ready":true,"dashboard_ready":true,"startup_elapsed_seconds":10}；上面打印的是生成时点最新内容（该文件后续由运行期周期刷新，pid=33700 为 main 入口 shim，engine 进程 pid=11028）。
+GET /api/health -> 200 {"dashboard":"running","heartbeat_age_seconds":2,"restart_count":0,"status":"ok","timestamp":"2026-12-15T10:57:26.722357","trading_engine":"healthy","watchdog_phase":"running"}
+
+## [D] 进程链与 OKXQT_SHADOW_MIRROR 注入核验（psutil 直读进程环境）
+pid=11028 ppid=33700 role=main(py) OKXQT_SHADOW_MIRROR=shadow cmd=C:\Program Files\Python312\python.exe E:\新建文件夹\okx_quant_trading\main.py
+pid=26712 ppid=31392 role=start_wrapper OKXQT_SHADOW_MIRROR=shadow cmd=C:\Program Files\Python312\python.exe start.py
+pid=27224 ppid=35928 role=watchdog OKXQT_SHADOW_MIRROR=shadow cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe watchdog.py
+pid=28916 ppid=32596 role=start_wrapper OKXQT_SHADOW_MIRROR=shadow cmd=C:\Program Files\Python312\python.exe start.py
+pid=29924 ppid=35928 role=dashboard OKXQT_SHADOW_MIRROR=shadow cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe dashboard_api.py
+pid=31392 ppid=26144 role=start_wrapper OKXQT_SHADOW_MIRROR=shadow cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=31556 ppid=29924 role=dashboard OKXQT_SHADOW_MIRROR=shadow cmd=C:\Program Files\Python312\python.exe dashboard_api.py
+pid=32436 ppid=17264 role=start_wrapper OKXQT_SHADOW_MIRROR=shadow cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=32596 ppid=4068 role=start_wrapper OKXQT_SHADOW_MIRROR=shadow cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=33700 ppid=36572 role=main(py) OKXQT_SHADOW_MIRROR=shadow cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe E:\新建文件夹\okx_quant_trading\main.py
+pid=35928 ppid=32436 role=start_wrapper OKXQT_SHADOW_MIRROR=shadow cmd=C:\Program Files\Python312\python.exe start.py
+pid=36572 ppid=27224 role=watchdog OKXQT_SHADOW_MIRROR=shadow cmd=C:\Program Files\Python312\python.exe watchdog.py
+注：入口链 32436(venv start.py 包装)→35928(base start.py)→27224/36572(watchdog)→33700(main 入口 shim)→11028(engine，data/app.lock=11028)；dashboard 29924→31556。旧 start.py 包装进程 31392→26712（装载前旧栈 launcher）与 32596→28916（第一次启动 launcher）为等待 input 的 launcher，非栈入口、不持锁不占端口，无害；全部栈进程与旧包装进程 OKXQT_SHADOW_MIRROR 均为 shadow。
+
+## [E] 启动后日志审计（logs/trading_2026-12-15.log，自 10:50:45 起；error 日志同区间）
+-- whitelist_loaded（豁免表加载）: 1 条
+   2026-12-15 10:50:59.128 | INFO     | engine    | pid=11028 | - | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 0 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+-- duplicate_whitelist_conflict/non_authoritative（应 0）: 0 条
+-- 脏工作树 #368（应 0）: 0 条
+-- Traceback（应 0）: 0 条
+-- #486 权益未可信（预期仅启动首 tick 1 次）: 1 条
+   2026-12-15 10:51:03.768 | CRITICAL | engine    | pid=11028 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（30.04 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+-- manual 告警（OWNERSHIP_CONFLICT/UNCOVERED，应 0）: 0 条
+-- RISK_MONITOR_STALE（应 0）: 0 条
+-- [shadow] suppressed live order: 1 条
+   2026-12-15 10:53:32.385 | INFO     | engine    | pid=11028 | evt-mxo3wr2o-00005 | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: SUI-USDT-SWAP long qty=10.0 px=0.54 type=limit trace=evt-mxo3wr2o-00005
+-- set_leverage（shadow 下执行器既有预检行为，非下单）: 1 条
+   2026-12-15 10:53:11.718 | DEBUG    | engine    | pid=11028 | evt-mxo3wr2o-00005 | core.okx_client:set_leverage:2940 - Leverage set: SUI-USDT-SWAP 2x isolated (posSide=long)
+-- transfer_to_trading / _transfer（划转尝试与跳过）: 2 条
+   2026-12-15 10:53:24.477 | ERROR    | engine    | pid=11028 | evt-mxo3wr2o-00005 | execution.order_executor._capital_checks:_ensure_trading_balance:319 - transfer_to_trading TIMEOUT after 8.0s (amount=5.0 USDT), skipping transfer (unified account fallback)
+   2026-12-15 10:53:26.876 | DEBUG    | engine    | pid=11028 | evt-mxo3wr2o-00005 | core.okx_client:_transfer:2235 - Skip transfer 5.0 USDT: no available balance in 6
+-- order_placed 订阅（非真实委托）: 2 条
+   2026-12-15 10:50:57.557 | INFO     | engine    | pid=11028 | - | kernel.unified_layer:info:247 - Subscribed to order_placed
+   2026-12-15 10:50:59.376 | INFO     | engine    | pid=11028 | - | kernel.unified_layer:info:247 - Subscribed to order_placed
+-- TimeoutError（OKX 接口间歇超时）: 15 条
+   2026-12-15 10:53:30.140 | ERROR    | engine    | pid=11028 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+   2026-12-15 10:53:30.143 | WARNING  | engine    | pid=11028 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+   2026-12-15 10:54:42.035 | ERROR    | engine    | pid=11028 | - | execution.order_synchronizer:_full_sync_positions:406 - Error in full sync positions: TimeoutError: 
+   2026-12-15 10:54:43.171 | DEBUG    | engine    | pid=11028 | - | core.okx_client:_async_make_request_inner:1170 - Async request failed for /api/v5/market/history-candles?instId=BTC-USDT-SWAP&bar=15m&limit=100: ServerTimeoutError: Connection timeout to host https://www.okx.com/api/v5/market/history-c
+   2026-12-15 10:54:43.269 | DEBUG    | engine    | pid=11028 | - | core.okx_client:_async_make_request_inner:1170 - Async request failed for /api/v5/market/history-candles?instId=ARB-USDT-SWAP&bar=1H&limit=100: ServerTimeoutError: Connection timeout to host https://www.okx.com/api/v5/market/history-ca
+   2026-12-15 10:54:48.765 | DEBUG    | engine    | pid=11028 | - | core.okx_client:_async_make_request_inner:1170 - Async request failed for /api/v5/market/history-candles?instId=ARB-USDT-SWAP&bar=1H&limit=100: ServerTimeoutError: Connection timeout to host https://www.okx.com/api/v5/market/history-ca
+   2026-12-15 10:54:49.425 | DEBUG    | engine    | pid=11028 | - | core.okx_client:_async_make_request_inner:1170 - Async request failed for /api/v5/market/history-candles?instId=ETH-USDT-SWAP&bar=1H&limit=4: ServerTimeoutError: Connection timeout to host https://www.okx.com/api/v5/market/history-cand
+   2026-12-15 10:54:54.943 | DEBUG    | engine    | pid=11028 | - | core.okx_client:_async_make_request_inner:1170 - Async request failed for /api/v5/market/history-candles?instId=ETH-USDT-SWAP&bar=1H&limit=4: ServerTimeoutError: Connection timeout to host https://www.okx.com/api/v5/market/history-cand
+   2026-12-15 10:54:55.039 | DEBUG    | engine    | pid=11028 | - | core.okx_client:_async_make_request_inner:1170 - Async request failed for /api/v5/account/positions: ServerTimeoutError: Connection timeout to host https://www.okx.com/api/v5/account/positions
+   2026-12-15 10:56:41.634 | ERROR    | engine    | pid=11028 | - | core.account_manager:_update_pending_orders:377 - Failed to update pending orders: TimeoutError: 
+-- logs/error_2026-12-15.log 自启动共 7 行：
+   2026-12-15 10:51:03.768 | CRITICAL | engine    | pid=11028 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（30.04 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+   2026-12-15 10:52:23.075 | ERROR    | engine    | pid=11028 | - | execution.order_synchronizer:_full_sync_orders:371 - Error in full sync orders: TimeoutError: 
+   2026-12-15 10:52:23.995 | ERROR    | engine    | pid=11028 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError: 
+   2026-12-15 10:53:24.477 | ERROR    | engine    | pid=11028 | evt-mxo3wr2o-00005 | execution.order_executor._capital_checks:_ensure_trading_balance:319 - transfer_to_trading TIMEOUT after 8.0s (amount=5.0 USDT), skipping transfer (unified account fallback)
+   2026-12-15 10:53:30.140 | ERROR    | engine    | pid=11028 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+   2026-12-15 10:54:42.035 | ERROR    | engine    | pid=11028 | - | execution.order_synchronizer:_full_sync_positions:406 - Error in full sync positions: TimeoutError: 
+   2026-12-15 10:56:41.634 | ERROR    | engine    | pid=11028 | - | core.account_manager:_update_pending_orders:377 - Failed to update pending orders: TimeoutError: 
+
+## [F] 关键状态文件（r179 P1-b/c/d/e 与 r177.2 运行时验证）
+risk_status 采样1 @2026-12-15 10:57:31: last_update=2026-12-15T10:57:24.566724 current_equity=30.052084059953888 effective_peak=30.05209717806087 engine_peak_equity=55.31166848153401 is_paused=False process_running=True manual_protection={'protected_symbols': [], 'count': 0} drawdown_basis.engine_denominator=effective_peak keys=33
+risk_status 采样2 @2026-12-15 10:57:49（轮询等待 ≤35s，实测 18s）: last_update=2026-12-15T10:57:48.341973 current_equity=30.052084059953888 manual_protection={'protected_symbols': [], 'count': 0} advanced=True
+data/manual_protection_status.json:
+   {
+     "schema": "manual_protection.v1",
+     "updated_at": "2026-12-15T10:56:44.987655",
+     "writer": {
+       "pid": 11028
+     },
+     "manual_protection": {
+       "protected_symbols": [],
+       "count": 0
+     },
+     "ownership_check_ok": true,
+     "ownership_conflicts": [],
+     "coverage_check_ok": true,
+     "coverage_gaps": []
+   }
+（_auto_recovery_loop 首轮先 sleep 60s 再 tick，故该文件于 10:52:17 首次出现＝启动后 ~85s，属预期；此后每 ~60s 刷新）
+
+## [G] alert_delivery.jsonl 自启动以来的告警
+共 5 条：
+   2026-12-15T10:51:03.769274 pid=11028 LOG_CRITICAL CRITICAL #486 权益未可信（30.04 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+   2026-12-15T10:51:53.400428 pid=11028 SYSTEM_HIGH_CPU WARNING CPU usage 100.0% exceeds threshold 80%
+   2026-12-15T10:52:23.997039 pid=11028 reconciliation_mismatch WARNING 对账发现差异: 订单0个, 持仓1个
+   2026-12-15T10:53:10.279483 pid=11028 TRADE_SIGNAL INFO 📊 **Trade Signal**
+Direction: LONG
+Symbol: SUI-USDT-SWAP
+Price: $0.5387
+Quantity: 10.04153628
+Leverage: 2x
+Strategy: gri
+   2026-12-15T10:53:36.218411 pid=11028 SYSTEM_API_LATENCY_WARNING WARNING OKX API latency avg 3143ms exceeds warning threshold 3000ms
+说明：#486=启动首 tick 权益种子未确认瞬态（10:52 起 risk_status.current_equity 已为真实同步值≈30.05，不再出现）；SYSTEM_HIGH_CPU=启动加载瞬态；reconciliation_mismatch=10:52:23 交易所持仓查询 TimeoutError 触发 #169 的 query_failed 记录（positions=1 为失败占位，不做本地写入，非真实仓位差异）；TRADE_SIGNAL=SUI 影子信号通知；SYSTEM_API_LATENCY_WARNING=OKX API 延迟 3143ms>3000ms。
+
+## [H] 只读探针 post vs pre（脚本 scripts/ops/_probe_api.py，10:52:55 执行）
+OKX positions: pre=[[3] exchange positions: 0]  post=[[3] exchange positions: 0]
+OKX pending orders: pre=[[4] exchange pending orders: 0]  post=[[4] exchange pending orders: 0]
+OKX conditional algo: pre=[[5] exchange conditional algo orders: 0]  post=[[5] exchange conditional algo orders: 0]
+orders.db counts: pre=[orders.db status_counts= {'cancelled': 572, 'filled': 1994, 'rejected': 15314}]  post=[orders.db status_counts= {'cancelled': 572, 'filled': 1994, 'rejected': 15314}]
+orders.db max(rowid): pre=[orders.db max(rowid)= 17880]  post=[orders.db max(rowid)= 17880]
+USDT 账户（[2]）：
+   pre : [2] account USDT cashBal=23.320007937402256 availBal=23.320007937402256 frozenBal=0 totalEq=30.028779698877543
+   post: [2] account USDT cashBal=30.034741449722254 availBal=30.034741449722254 frozenBal=0 totalEq=30.02416198464329
+   diff 解释（只读 OKX 全类型账单 /api/v5/account/bills?limit=15）：12-15 10:51:18 有 KITE-USDT 现货卖出 106.94 KITE、+6.7147335 USDT（type=2 subType=1，instId=KITE-USDT），使 USDT cashBal 23.3200079→30.0347414；本系统仅 SWAP（orders.db 无新增、OKX SWAP 委托 0、持仓 0），funding USDT=0，type=1 划转账单最新为 12-12 01:48:43。属账户侧手动现货成交，非本系统委托；特此留痕。
+local:
+   pre : [local] active_orders: 0 rows -> [] | [local] stop_loss_state: 1 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-14T12:06:22.218185')] | position_state positions= {} position_count= None total_equity= None timestamp= 2026-12-15T10:48:26.562492 | conditional_orders active= {} saved_at= 2026-12-15T10:49:14.164150 | manual_override_positions= {}
+   post: [local] active_orders: 0 rows -> [] | [local] stop_loss_state: 1 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-14T12:06:22.218185')] | position_state positions= {} position_count= None total_equity= None timestamp= 2026-12-15T10:52:05.835666 | conditional_orders active= None saved_at= 2026-12-15T10:52:51.516984 | manual_override_positions= {}
+
+## [I] 影子窗统计（截断口径）与其它只读核验
+data/shadow_intents.jsonl: lines=6310 modes={'shadow': 6310} allowed={} reasons_top=[('', 2114), ('trading_paused:global_risk:Max drawdown exceeded', 1027), ('risk_gate_blocked:L1_pre_trade', 12), ('risk_gate_blocked:L2_in_trade', 2)]
+   last={"ts": "2026-12-15T10:57:24.159045", "event": "verdict", "intent_id": "SI00000013", "mode": "shadow", "verdict": "passed", "reason": ""}
+data/allocation_decisions.jsonl: lines=4994 modes={'focused': 4994} allowed={False: 3369, True: 1625} reasons_top=[('symbol_not_focused', 2755), ('allow', 1622), ('strategy_not_focused', 428), ('single_position_limit', 186), ('allow_pool', 3)]
+   last={"schema": "allocation_decision.v1", "ts": "2026-12-15T10:57:24.161", "symbol": "ETH-USDT-SWAP", "strategy": "ema_trend", "allowed": false, "reason": "symbol_not_focused", "mode": "focused", "layer": "focused_allocation", "allocation": 0.0,
+截断时点（10:48:56）统计：shadow_intents 6280 行（全 shadow）、allocation_decisions 4979 行（focused；allowed True 1624/False 3355；allow_pool 2）；post 10:53:58 已续增为 6298/4988（allow_pool 3），影子链路在装载后仍正常产出。
+
+## [J] 边界与遗留观察
+- 已装载：10fa1b1（r177.1 4e6d9d6 + r177.2 9471969 + r179 P0/P1 e2f7694..fbb1e71 + 26b04a8 + 10fa1b1），干净工作树启动（tree_clean=true dirty_count=0 dirty_py=[] config_dirty=[]）。
+- 运行模式保持 shadow（进程环境注入，.env 仍 OKXQT_SHADOW_MIRROR=off 未改）；未切实现货/实盘，未改 config，未下单/撤单/划转，未触手动仓（白名单 0 条、protected_symbols=[]），未触 r118 WIP。
+- shadow 下执行器既有行为观察：10:53:11 对 SUI-USDT-SWAP 调用 set_leverage（2x isolated long）；10:53:24 _ensure_trading_balance 的 transfer_to_trading(5 USDT) 8s 超时后跳过，10:53:26 _transfer 复核 funding 无可划余额跳过（funding USDT=0，账单无划转）；10:53:32 真实委托被 [shadow] suppressed live order 拦截（orders.db 三态不变）。
+- 启动后 10:51:40–10:56:41 出现 OKX 接口间歇超时（ServerTimeoutError/TimeoutError，SYSTEM_API_LATENCY_WARNING 3143ms>3000ms；涉及 full sync orders/positions、position_manager sync streak 1/3 后未再增、账户持仓查询超时触发 #169 query_failed）；启动以来 trading 日志最后一条 TimeoutError 于 2026-12-15 10:56:41，最后一条 ERROR 于 2026-12-15 10:56:41（至本证据生成时点 2026-12-15 10:57:50 无新增）；引擎 heartbeat/risk_status/manual_protection_status 持续刷新、health 200、未暂停。
+- 待拍板（沿用）：①Phase 2 切实盘需用户显式发令（切 .env off→active 或去注入重启）；②原定 12:07:07 的 24h 对照报告按 22h41m49s 截断口径出或补足；③test_r136 污染 data/equity_ledger.json 的批外小修；④L5 强平<3% 兜底（默认否）；⑤P2-a 热重载。
+- 取证面：本证据、_r179_load_pre_probe.out、_r179_load_stop.out 与本台账同提交入库；post_probe 原文在台账 S 暂存，关键数字已摘入 [H]。

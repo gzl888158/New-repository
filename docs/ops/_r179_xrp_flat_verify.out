@@ -1,0 +1,55 @@
+# r179 复核：XRP 裸口 0.03 补 SL 指令 → 核验时仓位已外部平空（未挂单）
+# 时间：2026-12-15 10:17（本地）
+# 用户指令：自动挂 0.03@0.7938 跑一次探针核验
+
+## 1. 只读核验（10:15:36 ~ 10:16:37，OKX + 本地状态；本框架/本助手未做任何交易所写操作）
+
+[OKX /api/v5/account/positions?instType=SWAP&instId=XRP-USDT-SWAP]
+  code=0 n=1 -> {'instId': 'XRP-USDT-SWAP', 'pos': '0', 'posSide': 'net', 'avgPx': '', 'liqPx': '', 'mgnMode': 'isolated'}
+  => XRP 空仓（0 张），无持仓可保护。
+
+[OKX /api/v5/trade/orders-algo-pending instId=XRP-USDT-SWAP]
+  ordType=conditional: code=0 n=0
+  ordType=move_order_stop: code=0 n=0
+  => 当前无任何挂起条件单（0.07@0.7938 与 0.01@0.7953 均已不在 pending）。
+
+[OKX /api/v5/trade/orders-history instId=XRP-USDT-SWAP limit=20 — 最新一笔]
+  ordId=4187522074128658434  ordType=market  side=buy  posSide=net  sz=0.11
+  fillSz=0.09 + 0.02 = 0.11  fillPx=0.7486  state=filled  fee=-0.0041173 USDT
+  fillTime(ms)=1797300282858 -> 2026-12-15T10:04:42.858（本地）
+  该记录无 algoId 字段 => 直接市价买平 0.11 张，非条件单触发、非本框架发起
+  （引擎日志 10:04:42~10:04:51 仅见对外部变动的同步：
+   10:04:47 RiskGate: removed stale position XRP-USDT-SWAP (no longer on OKX)；
+   10:04:51 position_manager: Exchange returned empty positions, clearing 1 local records；
+   期间无本框架下单/撤单日志。）
+
+[OKX /api/v5/trade/orders-algo-history — 既有两张 SL 单]
+  4184763084881768449  conditional buy net sz=0.07 slTriggerPx=0.7938 slOrdPx=-1
+     state=canceled  triggerTime=''  uTime=1797300282877 -> 10:04:42.877
+  4184797297014190081  conditional buy net sz=0.01 slTriggerPx=0.7953 slOrdPx=-1
+     state=canceled  triggerTime=''  uTime=1797300282877 -> 10:04:42.877
+  => 随 0.11 平仓在 0.019s 后被撤销（未触发成交，triggerTime 为空）。
+
+[本地状态文件]
+  data/position_state.json：positions={}，account_risk.total_equity=30.155833，position_count=0，
+    used_margin=0.0，timestamp=2026-12-15T10:15:25.568202
+  data/conditional_orders.json：active_orders={}，saved_at=2026-12-15T10:15:51.928172
+  data/manual_override_positions.json：仍 1 条 XRP-USDT-SWAP:short（mtime 2026-12-15 08:50，未改动）
+    => 登记条目现无对应持仓（stale 状态），按不变量不自动删除，待用户决定是否清理。
+
+## 2. 探针单次核验（python scripts/ops/_probe_trigger_distance.py，只读，10:16:37）
+SUI-USDT-SWAP pos=-0 avgPx=0 last=0.5426 liq=0
+  TP none
+  SL none  sl_cov=0/0 uncovered=0
+  nearest_full_close=None (capacity won't free via conditionals)
+XRP-USDT-SWAP pos=-0 avgPx=0 last=0.7484 liq=0
+  TP none
+  SL none  sl_cov=0/0 uncovered=0
+  nearest_full_close=None (capacity won't free via conditionals)
+
+## 3. 结论与处置
+- 未创建 0.03@0.7938 挂单：XRP 已在 10:04:42 被外部手动市价平空 0.11 张，裸口 0.03 已不存在；
+  无空仓时挂"买入平空"条件买单有反手开多风险（或超仓被拒），按 fail-closed 不发送任何委托。
+- 本次未对交易所执行任何下单/撤单/划转，仅只读查询与单次探针。
+- 平仓收益（参考）：11 XRP × (0.7849 − 0.7486) ≈ +0.399 U（扣本次手续费 0.0041 U）。
+- 第 46 轮后台探针（bcndhvwgh，约 10:09→10:38）继续运行中。

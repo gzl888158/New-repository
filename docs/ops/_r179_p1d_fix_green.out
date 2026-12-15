@@ -1,0 +1,21 @@
+# r179 P1-d 修正绿证（P1-d 提交 5193153 后既有回归发现）：2026-12-15 09:19:45
+# 缺陷：test_manual_override_visibility.py::_LoadHost 无 config 属性，_load_manual_override_positions 直接 self.config.get 抛 AttributeError（5 failed）
+# 修正：exec_cfg = (getattr(self, 'config', None) or {}).get('execution', {}) or {}；isinstance(exec_cfg, dict) and exec_cfg.get('orphan_position_auto_close')
+# 命令: pytest test_manual_override_visibility.py test_r179_manual_whitelist_gaps.py test_r138_equity_ledger.py test_r136_peak_repair.py test_global_risk_manual_override_guard.py test_p7_4_manual_override_adoption.py test_l3_manual_override_race.py test_position_scope.py test_197_execution_config_extra_keys.py test_framework_external_no_autoclose.py -q
+====================== 121 passed, 3 warnings in 13.86s =======================
+# py_compile
+py_compile OK
+# 架构门禁
+======================= 17 passed, 2 warnings in 5.83s ========================
+# 复杂度门禁（未 --update）
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +363 (271393 -> 271756)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 713 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 risk/global_risk.py: 2540 -> 2543 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+# numstat
+2	1	execution/order_executor/_reconciliation.py
+3	0	risk/global_risk.py
+48	1	tests/unit/test_r179_manual_whitelist_gaps.py
+# 注：本绿证采集时 P1-e 的 risk/global_risk.py +3 行改动尚在工作区未提交，故 [A] +363 / 271756 含 P1-e +3；单看本修正为 +1 行（_reconciliation.py 703→713，P1-d 累计 +10）。

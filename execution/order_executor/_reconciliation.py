@@ -213,7 +213,8 @@ class ReconciliationMixin:
                 self._manual_override_positions = {}
             report_findings(audit_load(path=self._manual_override_file, raw=raw, error=error,
                                        entries=getattr(self, "_manual_override_positions", None)))
-            if bool(self.config.get("execution", {}).get("orphan_position_auto_close", False)):
+            exec_cfg = (getattr(self, "config", None) or {}).get("execution", {}) or {}
+            if isinstance(exec_cfg, dict) and exec_cfg.get("orphan_position_auto_close"):
                 logger.warning(
                     "orphan_position_auto_close=true：未登记的框架外持仓将被自动市价平仓；"
                     "手动开单白名单（is_protected_symbol）优先豁免、受保护 symbol 永不被自动平仓（r179/P1-d）")

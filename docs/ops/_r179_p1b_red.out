@@ -1,0 +1,43 @@
+# r179 P1-b 红证（先于实现）：2026-12-15 09:08:13
+# 命令: .venv/Scripts/python.exe -m pytest tests/unit/test_r179_manual_whitelist_gaps.py -q --tb=short
+
+timeout func_only: False
+collected 5 items
+
+tests\unit\test_r179_manual_whitelist_gaps.py ..FFF                      [100%]
+
+================================== FAILURES ===================================
+______ TestP1bOwnershipConflicts.test_ownership_conflicts_pure_function _______
+tests\unit\test_r179_manual_whitelist_gaps.py:167: in test_ownership_conflicts_pure_function
+    from kernel.manual_override_conflicts import ownership_conflicts
+E   ModuleNotFoundError: No module named 'kernel.manual_override_conflicts'
+________________ TestP1bOwnershipConflicts.test_conflict_alert ________________
+tests\unit\test_r179_manual_whitelist_gaps.py:197: in test_conflict_alert
+    import orchestration.scheduler._manual_protection as mp_mod
+E   ModuleNotFoundError: No module named 'orchestration.scheduler._manual_protection'
+_____ TestP1bOwnershipConflicts.test_missing_position_state_is_fail_safe ______
+tests\unit\test_r179_manual_whitelist_gaps.py:230: in test_missing_position_state_is_fail_safe
+    host = _manual_protection_host(tmp_path, state=None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\unit\test_r179_manual_whitelist_gaps.py:136: in _manual_protection_host
+    from orchestration.scheduler._manual_protection import ManualProtectionMixin
+E   ModuleNotFoundError: No module named 'orchestration.scheduler._manual_protection'
+============================== warnings summary ===============================
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1aLivenessObservesFirst::test_liveness_observes_on_start_before_first_sleep
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1aLivenessObservesFirst::test_liveness_observes_on_start_before_first_sleep
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1bOwnershipConflicts::test_missing_position_state_is_fail_safe
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，2 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: health_status.json<-polluted_not_restored, position_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1bOwnershipConflicts::test_ownership_conflicts_pure_function
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1bOwnershipConflicts::test_conflict_alert
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1bOwnershipConflicts::test_missing_position_state_is_fail_safe
+=================== 3 failed, 2 passed, 3 warnings in 6.06s ===================

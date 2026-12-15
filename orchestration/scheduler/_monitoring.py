@@ -696,6 +696,12 @@ class MonitoringMixin:
                     except Exception as e:
                         logger.debug(f"Risk status staleness check error: {e}")
 
+                    # r179 P1-b/c: 手动豁免表巡检（所有权冲突/裸口覆盖；只读只告警）
+                    try:
+                        await self._manual_protection_tick()
+                    except Exception as e:
+                        logger.debug(f"Manual protection tick error: {e}")
+
                     # P1: 定时事件溯源对账（每 15 分钟，仅发现悬单时告警）
                     if not hasattr(self, "_last_event_reconcile_ts"):
                         self._last_event_reconcile_ts = datetime.min

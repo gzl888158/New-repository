@@ -8,6 +8,7 @@ from orchestration.scheduler._signal_pipeline import SignalPipelineMixin
 from orchestration.scheduler._risk_monitor import RiskMonitorMixin
 from orchestration.scheduler._risk_gate_sync import RiskGateSyncMixin
 from orchestration.scheduler._monitoring import MonitoringMixin
+from orchestration.scheduler._manual_protection import ManualProtectionMixin
 from orchestration.scheduler._analysis import AnalysisMixin
 from orchestration.scheduler._decision_loops import DecisionLoopsMixin
 from orchestration.scheduler._agi_orchestrator import AGIOrchestratorMixin
@@ -23,6 +24,7 @@ class TradingScheduler(
     RiskMonitorMixin,
     RiskGateSyncMixin,
     MonitoringMixin,
+    ManualProtectionMixin,
     AnalysisMixin,
     DecisionLoopsMixin,
     AGIOrchestratorMixin,

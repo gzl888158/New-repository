@@ -8,6 +8,7 @@
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from loguru import logger
@@ -112,3 +113,124 @@ class TestP1aLivenessObservesFirst:
         with pytest.raises(asyncio.CancelledError):
             await liveness_mod.liveness_loop(host, interval=0.2)
         assert seen == [(0.2, 1)], f"首次 sleep 前必须已 observe 过一轮：{seen}"
+
+
+# ═══════════════════════════════════════════════════════════════
+# P1-b 所有权冲突巡检（只告警，不自动择边）
+# ═══════════════════════════════════════════════════════════════
+
+def _xrp_position_state():
+    return {
+        "positions": {
+            "XRP-USDT-SWAP:short": {
+                "symbol": "XRP-USDT-SWAP", "side": "short", "quantity": 0.11,
+                "avg_cost": 0.7849, "mark_price": 0.7474,
+                "strategy_name": "grid", "status": "active",
+            }
+        },
+        "timestamp": "2026-12-15T09:00:00",
+    }
+
+
+def _manual_protection_host(tmp_path, state=None, whitelist=None, okx_client=None):
+    from orchestration.scheduler._manual_protection import ManualProtectionMixin
+
+    class _Host(ManualProtectionMixin):
+        pass
+
+    host = _Host()
+    host.order_executor = SimpleNamespace(
+        _manual_override_positions=dict(
+            whitelist if whitelist is not None else {
+                "XRP-USDT-SWAP:short": {
+                    "symbol": "XRP-USDT-SWAP", "side": "short", "qty": -0.07,
+                    "strategy": "manual_override",
+                }
+            }
+        )
+    )
+    if state is not None:
+        p = tmp_path / "position_state.json"
+        p.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        host._position_state_path = str(p)
+    else:
+        host._position_state_path = str(tmp_path / "missing_position_state.json")
+    host._manual_protection_status_file = str(tmp_path / "manual_protection_status.json")
+    host.alert_manager = None
+    if okx_client is not None:
+        host.okx_client = okx_client
+    return host
+
+
+class TestP1bOwnershipConflicts:
+    def test_ownership_conflicts_pure_function(self):
+        from kernel.manual_override_conflicts import ownership_conflicts
+
+        rows = {
+            "XRP-USDT-SWAP:short": {
+                "symbol": "XRP-USDT-SWAP", "side": "short", "quantity": 0.11,
+                "strategy_name": "grid", "status": "active",
+            },
+            "SOL-USDT-SWAP:long": {
+                "symbol": "SOL-USDT-SWAP", "side": "long", "quantity": 1.0,
+                "strategy_name": "trend", "status": "open",
+            },
+            "SUI-USDT-SWAP:long": {
+                "symbol": "SUI-USDT-SWAP", "side": "long", "quantity": 0.0,
+                "strategy_name": "grid", "status": "closed",
+            },
+            "ETH-USDT-SWAP:short": {
+                "symbol": "ETH-USDT-SWAP", "side": "short", "quantity": 1.0,
+                "strategy_name": "", "status": "active",
+            },
+        }
+        keys = ["XRP-USDT-SWAP:short", "SOL-USDT-SWAP:long",
+                "SUI-USDT-SWAP:long", "ETH-USDT-SWAP:short"]
+        assert ownership_conflicts(keys, rows) == [
+            "SOL-USDT-SWAP:long", "XRP-USDT-SWAP:short"]
+        assert ownership_conflicts([], rows) == []
+        assert ownership_conflicts(keys, None) == []
+        assert ownership_conflicts(keys, []) == []
+
+    async def test_conflict_alert(self, tmp_path, monkeypatch):
+        """stub 文件：XRP 冲突键首轮即报出；同键集 600s 内不重发，过窗/变键集再报。"""
+        import orchestration.scheduler._manual_protection as mp_mod
+        from kernel.manual_override_scope import set_protected_symbols
+
+        clock = {"t": 1000.0}
+        monkeypatch.setattr(mp_mod, "_monotonic", lambda: clock["t"])
+        set_protected_symbols({"XRP-USDT-SWAP"})
+        host = _manual_protection_host(tmp_path, state=_xrp_position_state())
+        records, sink = _capture_critical()
+        try:
+            await host._manual_protection_tick()
+            hits = [m for m in records if "MANUAL_OVERRIDE_OWNERSHIP_CONFLICT" in m]
+            assert len(hits) == 1, f"首轮应报出冲突键一次：{records}"
+            assert "XRP-USDT-SWAP:short" in hits[0]
+            status = json.loads(open(
+                host._manual_protection_status_file, encoding="utf-8").read())
+            assert status["ownership_conflicts"] == ["XRP-USDT-SWAP:short"]
+            assert status["ownership_check_ok"] is True
+            assert status["manual_protection"] == {
+                "protected_symbols": ["XRP-USDT-SWAP"], "count": 1}
+            assert status["writer"]["pid"]
+
+            await host._manual_protection_tick()
+            hits = [m for m in records if "MANUAL_OVERRIDE_OWNERSHIP_CONFLICT" in m]
+            assert len(hits) == 1, "同键集 600s 内不得重发"
+
+            clock["t"] += 601.0
+            await host._manual_protection_tick()
+            hits = [m for m in records if "MANUAL_OVERRIDE_OWNERSHIP_CONFLICT" in m]
+            assert len(hits) == 2, "限频窗口过后应再次告警"
+        finally:
+            logger.remove(sink)
+
+    async def test_missing_position_state_is_fail_safe(self, tmp_path):
+        host = _manual_protection_host(tmp_path, state=None)
+        records, sink = _capture_critical()
+        try:
+            await host._manual_protection_tick()
+        finally:
+            logger.remove(sink)
+        assert not [m for m in records if "MANUAL_OVERRIDE_OWNERSHIP_CONFLICT" in m]

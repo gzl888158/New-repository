@@ -1,0 +1,62 @@
+# r179 白名单清理（XRP 手动平仓后 1→0 条）红证：既有测试对『非空白名单』的假设
+# 时间：2026-12-15 10:36:50（本地）
+# 清理后 data/manual_override_positions.json 内容：{}（0 条），备份 data/manual_override_positions.json.bak_r179_xrp_clean_20261215
+
+$ python -m pytest tests/unit/test_manual_override_whitelist_path.py tests/unit/test_manual_override_visibility.py -q --color=no [BelowNormal]
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 29 items
+
+tests\unit\test_manual_override_whitelist_path.py ..FF..                 [ 20%]
+tests\unit\test_manual_override_visibility.py ..................F....    [100%]
+
+================================== FAILURES ===================================
+____________ test_whitelist_file_actually_exists_where_code_points ____________
+tests\unit\test_manual_override_whitelist_path.py:72: in test_whitelist_file_actually_exists_where_code_points
+    assert _load(manual_override_whitelist_path()), "白名单为空集时所有自动处置都会放行"
+E   AssertionError: 白名单为空集时所有自动处置都会放行
+E   assert {}
+E    +  where {} = _load('E:\\新建文件夹\\okx_quant_trading\\data\\manual_override_positions.json')
+E    +    where 'E:\\新建文件夹\\okx_quant_trading\\data\\manual_override_positions.json' = manual_override_whitelist_path()
+____________ test_default_path_load_yields_every_registered_symbol ____________
+tests\unit\test_manual_override_whitelist_path.py:97: in test_default_path_load_yields_every_registered_symbol
+    assert len(symbols) >= 1
+E   assert 0 >= 1
+E    +  where 0 = len(set())
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 10:36:56.957 | CRITICAL | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][non_authoritative_path] 豁免表读取路径不是权威路径: 实读=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-4498\test_default_path_load_yields_0\manual_override_positions.json 权威=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json（读到的表可能与操作者编辑的那份不是同一个文件）
+2026-12-15 10:36:56.957 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 0 条生效，路径=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-4498\test_default_path_load_yields_0\manual_override_positions.json
+2026-12-15 10:36:56.963 | WARNING  | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）
+2026-12-15 10:36:56.964 | CRITICAL | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][duplicate_whitelist_conflict] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json，其中 2 个 symbol 不在生效表里: ['AZTEC-USDT-SWAP', 'MMT-USDT-SWAP']（操作者可能编辑了错误的那份）
+_____________ test_loader_reports_live_whitelist_without_crashing _____________
+tests\unit\test_manual_override_visibility.py:242: in test_loader_reports_live_whitelist_without_crashing
+    assert 0 < kept <= len(registered)
+E   assert 0 < 0
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 10:36:57.207 | CRITICAL | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][non_authoritative_path] 豁免表读取路径不是权威路径: 实读=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-4498\test_loader_reports_live_white0\manual_override_positions.json 权威=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json（读到的表可能与操作者编辑的那份不是同一个文件）
+2026-12-15 10:36:57.208 | INFO     | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 0 条生效，路径=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-4498\test_loader_reports_live_white0\manual_override_positions.json
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_manual_override_whitelist_path.py::test_legacy_two_level_dirname_resolved_to_execution_dir
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_manual_override_whitelist_path.py::test_whitelist_file_actually_exists_where_code_points
+FAILED tests/unit/test_manual_override_whitelist_path.py::test_default_path_load_yields_every_registered_symbol
+FAILED tests/unit/test_manual_override_visibility.py::test_loader_reports_live_whitelist_without_crashing
+================== 3 failed, 26 passed, 3 warnings in 5.35s ===================
+RC= 1

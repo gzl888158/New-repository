@@ -1,0 +1,123 @@
+# r179 白名单清理（XRP 手动平仓后 1→0 条）绿证：测试适配＋21 文件总门禁＋架构＋复杂度
+# 时间：2026-12-15 10:37:24（本地）
+# 用户确认 10:04:42 市价平空 0.11 XRP 为本人手动操作，授权清理白名单登记
+
+## 1. 清理动作（运行态文件，data/* 被 .gitignore 忽略；留备份）
+data/manual_override_positions.json: 268B 1 条(XRP-USDT-SWAP:short) -> 3B {}（0 条），sha256 before=d092fba63b044197f5207c137eacf33b37b9ec9f67963178533de34dee5843d2
+备份：data/manual_override_positions.json.bak_r179_xrp_clean_20261215（268B，字节一致，mtime 保持 12-15 08:50）
+
+## 2. 红证（适配前）：docs/ops/_r179_whitelist_clear_red.out（3 failed / 26 passed）
+FAILED test_manual_override_whitelist_path.py::test_whitelist_file_actually_exists_where_code_points（assert _load(...) 非空）
+FAILED test_manual_override_whitelist_path.py::test_default_path_load_yields_every_registered_symbol（assert len(symbols)>=1）
+FAILED test_manual_override_visibility.py::test_loader_reports_live_whitelist_without_crashing（assert 0 < kept）
+
+## 3. 适配（仅测试，不动生产代码）：空表={}是合法『无手动保护仓』状态，保留形状/精确集合/不凭空增条不变量
+
+## 4. 21 文件总门禁（BelowNormal）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 292 items
+
+tests\unit\test_global_risk_manual_override_guard.py .....               [  1%]
+tests\unit\test_l3_manual_override_race.py .......                       [  4%]
+tests\unit\test_manual_override_expiry.py ..                             [  4%]
+tests\unit\test_manual_override_scope_wiring.py ............             [  8%]
+tests\unit\test_manual_override_staleness.py ........                    [ 11%]
+tests\unit\test_manual_override_visibility.py .......................    [ 19%]
+tests\unit\test_manual_override_whitelist_path.py ......                 [ 21%]
+tests\unit\test_p7_4_manual_override_adoption.py ......................  [ 29%]
+tests\unit\test_r31_override_merge.py .....                              [ 30%]
+tests\unit\test_r38_override_liveness_129.py ................            [ 36%]
+tests\unit\test_r50_override_disposition_224.py ......                   [ 38%]
+tests\unit\test_r51_margin_attribution_manual_snapshot_233.py .........  [ 41%]
+tests\unit\test_r84_manual_control_channel_366.py ....................   [ 48%]
+tests\unit\test_position_scope.py .............                          [ 52%]
+tests\unit\test_framework_external_no_autoclose.py ..                    [ 53%]
+tests\unit\test_197_execution_config_extra_keys.py .....                 [ 55%]
+tests\unit\test_r179_manual_whitelist_gaps.py ................           [ 60%]
+tests\unit\test_r177_2_monitor_loop.py ...........                       [ 64%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 72%]
+...................................................                      [ 90%]
+tests\unit\test_r138_equity_ledger.py ..................                 [ 96%]
+tests\unit\test_r136_peak_repair.py ..........                           [100%]
+
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_global_risk_manual_override_guard.py::test_whitelisted_symbol_is_never_reduced
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_r136_peak_repair.py::test_initialize_equity_without_signed_file_keeps_existing_behavior
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，6 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, conditional_orders.json<-polluted_not_restored, equity_ledger.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 292 passed, 4 warnings in 30.90s =======================
+RC= 0
+
+## 5. 架构门禁（BelowNormal）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 17 items
+
+tests\unit\test_architecture_metrics.py .................                [100%]
+
+============================== warnings summary ===============================
+C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464
+  C:\Users\A\AppData\Roaming\Python\Python312\site-packages\_pytest\config\__init__.py:1464: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+tests/unit/test_architecture_metrics.py::test_collect_edges_package_level
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_architecture_metrics.py::test_live_repo_matches_committed_baseline
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: risk_budget_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 17 passed, 3 warnings in 13.84s =======================
+RC= 0
+
+## 6. 复杂度冻结门禁（不 --update；RC=1 为预期）
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +363 (271393 -> 271756)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 713 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 risk/global_risk.py: 2540 -> 2543 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+RC=1
+
+## 7. py_compile
+py_compile OK
+
+## 8. 只读复核：清理后白名单加载与启动可见性预演（tmp 副本，不写实盘、不落日志）
+[32m2026-12-15 10:38:19.943[0m | [41m[1mCRITICAL[0m | [36mkernel.manual_override_visibility[0m:[36mreport_findings[0m:[36m180[0m - [41m[1m[manual-override-visibility][non_authoritative_path] 豁免表读取路径不是权威路径: 实读=C:\Users\A\AppData\Local\Temp\tmp7rxqd98o\manual_override_positions.json 权威=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json（读到的表可能与操作者编辑的那份不是同一个文件）[0m
+[32m2026-12-15 10:38:19.943[0m | [1mINFO    [0m | [36mkernel.manual_override_visibility[0m:[36mreport_findings[0m:[36m180[0m - [1m[manual-override-visibility][whitelist_loaded] 豁免表已加载: 0 条生效，路径=C:\Users\A\AppData\Local\Temp\tmp7rxqd98o\manual_override_positions.json[0m
+[32m2026-12-15 10:38:19.943[0m | [33m[1mWARNING [0m | [36mkernel.manual_override_visibility[0m:[36mreport_findings[0m:[36m180[0m - [33m[1m[manual-override-visibility][duplicate_whitelist_copy] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json（内容不含额外 symbol，仍建议删除以免误编辑）[0m
+[32m2026-12-15 10:38:19.943[0m | [41m[1mCRITICAL[0m | [36mkernel.manual_override_visibility[0m:[36mreport_findings[0m:[36m180[0m - [41m[1m[manual-override-visibility][duplicate_whitelist_conflict] 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json，其中 2 个 symbol 不在生效表里: ['AZTEC-USDT-SWAP', 'MMT-USDT-SWAP']（操作者可能编辑了错误的那份）[0m
+live_file= E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json bytes= 3 raw= {}
+loaded_positions= {}
+protected_symbols= []
+self_heal_merged_groups= [] tmp_files= ['manual_override_positions.json']
+live_bytes_unchanged= True
+sibling_candidates= ['E:\\新建文件夹\\okx_quant_trading\\data\\manual_override_positions.json', 'E:\\新建文件夹\\okx_quant_trading\\execution\\data\\manual_override_positions.json']
+[INFO] whitelist_loaded: 豁免表已加载: 0 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+[CRITICAL] duplicate_whitelist_conflict: 检测到第二份豁免表 E:\新建文件夹\okx_quant_trading\execution\data\manual_override_positions.json，其中 2 个 symbol 不在生效表里: ['AZTEC-USDT-SWAP', 'MMT-USDT-SWAP']（操作者可能编辑了错误的那份）

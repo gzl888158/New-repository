@@ -66,10 +66,19 @@ def test_whitelist_path_is_repo_root_data_file():
 
 
 def test_whitelist_file_actually_exists_where_code_points():
-    """路径对但文件不存在时载入是静默空集——和读错文件的表现一模一样，必须显式钉住。"""
-    assert os.path.exists(manual_override_whitelist_path()), (
-        f"豁免表缺失：{manual_override_whitelist_path()}")
-    assert _load(manual_override_whitelist_path()), "白名单为空集时所有自动处置都会放行"
+    """路径对但文件不存在时载入是静默空集——和读错文件的表现一模一样，必须显式钉住。
+
+    r179（2026-12-15）：XRP 手动平仓后白名单清理为 0 条（`{}`）是合法状态（确实没有
+    需要保护的手动仓）；但文件缺失/不是 JSON 对象仍必须判红，且每条登记形状要合法。
+    """
+    path = manual_override_whitelist_path()
+    assert os.path.exists(path), f"豁免表缺失：{path}"
+    table = _load(path)
+    assert isinstance(table, dict), f"豁免表顶层必须是对象：{type(table).__name__}"
+    for key, entry in table.items():
+        assert isinstance(entry, dict), f"豁免条目不是对象: {key}"
+        assert entry.get("symbol") and entry.get("side"), f"豁免条目缺少 symbol/side: {key}"
+        assert str(key).startswith(f"{entry['symbol']}:"), f"豁免键与 symbol 不一致: {key}"
 
 
 def test_default_path_load_yields_every_registered_symbol(tmp_path):
@@ -91,10 +100,10 @@ def test_default_path_load_yields_every_registered_symbol(tmp_path):
 
     symbols = host.get_manual_override_symbols()
     assert symbols == {entry["symbol"] for entry in registered.values() if isinstance(entry, dict)}
-    # r179 P0 清理后根登记合法地只剩 1 个符号（XRP-USDT-SWAP:short），不再用 len>1 反推
-    # "没读错文件"；默认路径 vs execution/ 旧副本的区分由上面的精确集合相等断言兜底
-    # （旧副本是 AZTEC/MMT，集合不相等），路径本身由 test_whitelist_path_is_repo_root_data_file 钉住。
-    assert len(symbols) >= 1
+    # r179（2026-12-15）：XRP 手动平仓后根登记合法地为 0 条（{}），不再用 len>=1 反推
+    # "没读错文件"；是否读错文件的判据是上面的**精确集合相等**：根表 0 条而 execution/
+    # 旧副本是 AZTEC/MMT，默认路径若退化为旧副本集合会立刻不等而判红；路径本身由
+    # test_whitelist_path_is_repo_root_data_file 钉住。
 
 
 def test_executor_init_uses_canonical_helper():

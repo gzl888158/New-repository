@@ -239,7 +239,9 @@ def test_loader_reports_live_whitelist_without_crashing(tmp_path, logs):
     host._load_manual_override_positions()
     registered = json.loads(before.decode("utf-8"))
     kept = len(host._manual_override_positions)
-    assert 0 < kept <= len(registered)
+    # r179（2026-12-15）：XRP 手动平仓后清理登记，空表（0 条）是合法状态；
+    # 归一化仍不得凭空增加条目（0 <= kept <= len(registered)）。
+    assert 0 <= kept <= len(registered)
     with open(AUTH, "rb") as fh:
         assert fh.read() == before, "测试侧改写了实盘豁免表——自愈落盘不得从测试面触发"
     assert any("whitelist_loaded" in text for _level, text in logs) or \

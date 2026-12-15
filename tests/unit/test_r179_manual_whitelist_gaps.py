@@ -9,6 +9,7 @@ import asyncio
 import json
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from loguru import logger
@@ -461,3 +462,94 @@ class TestP1cCoverageGaps:
             src = path.read_text(encoding="utf-8")
             for token in forbidden:
                 assert token not in src, f"{path.name} 含交易写令牌 {token!r}（违反只读铁律）"
+
+
+# ═══════════════════════════════════════════════════════════════
+# P1-d auto_close 归属复核（白名单仓绝不被自动平仓）
+# ═══════════════════════════════════════════════════════════════
+
+class _OrphanHost:
+    """复用 ReconciliationMixin 的最小宿主（不触网、不写实盘）。"""
+
+    def __init__(self, auto_close=True, whitelist=None):
+        from execution.order_executor._reconciliation import ReconciliationMixin
+
+        self._base = ReconciliationMixin
+        self.config = {"execution": {"orphan_position_auto_close": auto_close}}
+        self.okx_client = SimpleNamespace(
+            close_position=Mock(return_value={"success": True}))
+        self.sqlite_storage = Mock()
+        self._alert_manager = None
+        self._manual_override_positions = dict(whitelist or {})
+        self._manual_override_file = ""
+
+    def __getattr__(self, name):
+        # 把 mixin 方法绑定到本宿主
+        attr = getattr(self._base, name)
+        return attr.__get__(self, type(self))
+
+
+class TestP1dAutoCloseGuard:
+    async def test_auto_close_never_closes_protected_symbol(self, tmp_path):
+        """auto_close=true + 白名单 symbol（发布集合优先）⇒ close_position 0 次，且不自动新增登记。"""
+        from kernel.manual_override_scope import set_protected_symbols
+
+        set_protected_symbols({"XRP-USDT-SWAP"})
+        host = _OrphanHost(auto_close=True)
+        host._manual_override_file = str(tmp_path / "manual_override_positions.json")
+        pos = SimpleNamespace(symbol="XRP-USDT-SWAP", side="short", quantity=-0.11)
+        records, sink = _capture_warning()
+        try:
+            await host._handle_orphan_positions([pos])
+        finally:
+            logger.remove(sink)
+        assert host.okx_client.close_position.call_count == 0, (
+            "受保护 symbol 被 auto_close 自动平仓（违反 never_touch）")
+        skipped = [m for m in records if "[guard-disposition]" in m
+                   and "框架外持仓自动平仓" in m and "XRP-USDT-SWAP" in m]
+        assert len(skipped) >= 1, f"跳过必须留 guard-disposition 回执：{records}"
+        assert host._manual_override_positions == {}, "受保护仓不应被自动登记进豁免表"
+        # 检测事件仍照常落库（orphan 风险提示保留），只有自动平仓动作被守卫拦下
+        assert host.sqlite_storage.save_risk_event.call_count == 1
+
+    async def test_auto_close_still_closes_unprotected_orphan(self):
+        """未受保护的框架外持仓：auto_close=true 行为不变（仍调用 close_position）。"""
+        from kernel.manual_override_scope import set_protected_symbols
+
+        set_protected_symbols(set())
+        host = _OrphanHost(auto_close=True)
+        pos = SimpleNamespace(symbol="SOL-USDT-SWAP", side="short", quantity=-5.0)
+        await host._handle_orphan_positions([pos])
+        host.okx_client.close_position.assert_called_once_with("SOL-USDT-SWAP", "short")
+        assert host.sqlite_storage.save_risk_event.call_count == 1
+
+    def test_load_manual_override_warns_when_auto_close_true(self, tmp_path):
+        """orphan_position_auto_close=true 时加载白名单须打 WARNING 说明风险语义。"""
+        path = tmp_path / "manual_override_positions.json"
+        path.write_text(json.dumps({
+            "XRP-USDT-SWAP:short": {
+                "symbol": "XRP-USDT-SWAP", "side": "short", "qty": -0.07,
+                "strategy": "manual_override"},
+        }), encoding="utf-8")
+        host = _OrphanHost(auto_close=True)
+        host._manual_override_file = str(path)
+        records, sink = _capture_warning()
+        try:
+            host._load_manual_override_positions()
+        finally:
+            logger.remove(sink)
+        hits = [m for m in records if "orphan_position_auto_close" in m]
+        assert len(hits) == 1, f"auto_close=true 须打一条风险语义 WARNING：{records}"
+        assert "XRP-USDT-SWAP:short" in host._manual_override_positions
+
+    def test_load_manual_override_silent_when_auto_close_false(self, tmp_path):
+        path = tmp_path / "manual_override_positions.json"
+        path.write_text("{}", encoding="utf-8")
+        host = _OrphanHost(auto_close=False)
+        host._manual_override_file = str(path)
+        records, sink = _capture_warning()
+        try:
+            host._load_manual_override_positions()
+        finally:
+            logger.remove(sink)
+        assert not [m for m in records if "orphan_position_auto_close" in m]

@@ -10,7 +10,8 @@ from loguru import logger
 
 from ._enums import RetryableError
 from ._fill_gate import PENDING_FILL
-from kernel.manual_override_scope import set_protected_symbols
+from kernel.manual_override_scope import (
+    guard_skip_receipt, is_protected_symbol, set_protected_symbols)
 from kernel.manual_override_visibility import audit_load, report_findings
 from kernel.position_scope import normalize_side, position_key
 
@@ -212,6 +213,10 @@ class ReconciliationMixin:
                 self._manual_override_positions = {}
             report_findings(audit_load(path=self._manual_override_file, raw=raw, error=error,
                                        entries=getattr(self, "_manual_override_positions", None)))
+            if bool(self.config.get("execution", {}).get("orphan_position_auto_close", False)):
+                logger.warning(
+                    "orphan_position_auto_close=true：未登记的框架外持仓将被自动市价平仓；"
+                    "手动开单白名单（is_protected_symbol）优先豁免、受保护 symbol 永不被自动平仓（r179/P1-d）")
 
     def _normalize_override_keys(self, raw: Dict[str, Any]) -> Dict[str, Any]:
             """载入时重键：#81 归一化未生效的窗口可能落下 `:net` 这类无方向键，
@@ -341,6 +346,10 @@ class ReconciliationMixin:
 
                 # 可选自动平仓
                 if auto_close:
+                    # r179/P1-d：白名单归属复核——受保护 symbol 绝不自动平仓（发布集合为唯一判据）
+                    if is_protected_symbol(symbol, "框架外持仓自动平仓"):
+                        guard_skip_receipt(symbol, "框架外持仓自动平仓")
+                        continue
                     try:
                         result = await asyncio.to_thread(self.okx_client.close_position, symbol, side)
                         if result and result.get("success"):

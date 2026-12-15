@@ -1,0 +1,25 @@
+# r179 P1-d 绿证（实现后）：2026-12-15 09:17:33
+# 红证说明：_r179_p1d_red.out 2 failed/2 passed（受保护 symbol 仍被 close_position；auto_close=true 无 WARNING）
+# 命令1: py_compile execution/order_executor/_reconciliation.py
+py_compile OK
+# 命令2: pytest test_r179_manual_whitelist_gaps.py test_p7_4_manual_override_adoption.py test_l3_manual_override_race.py test_position_scope.py test_197_execution_config_extra_keys.py test_framework_external_no_autoclose.py -q
+======================= 64 passed, 3 warnings in 8.12s ========================
+# 命令3: 架构门禁  09:17:43
+======================= 17 passed, 2 warnings in 7.60s ========================
+# 复杂度门禁（[C] 零新增；未 --update）
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +359 (271393 -> 271752)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 712 行 (+9)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+# numstat
+10	1	execution/order_executor/_reconciliation.py
+92	0	tests/unit/test_r179_manual_whitelist_gaps.py
+# 配置只读复核：orphan_position_auto_close 值
+orphan_position_auto_close = False
+# 定向单测摘要（P1-d 4 例）
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1dAutoCloseGuard::test_auto_close_never_closes_protected_symbol PASSED [ 25%]
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1dAutoCloseGuard::test_auto_close_still_closes_unprotected_orphan PASSED [ 50%]
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1dAutoCloseGuard::test_load_manual_override_warns_when_auto_close_true PASSED [ 75%]
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1dAutoCloseGuard::test_load_manual_override_silent_when_auto_close_false PASSED [100%]
+================ 4 passed, 11 deselected, 3 warnings in 2.46s =================

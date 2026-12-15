@@ -1,0 +1,27 @@
+# r179 P1-e 绿证（实现后）：2026-12-15 09:20:32
+# 红证：_r179_p1e_red.out（1 failed：KeyError 'manual_protection'）
+# 命令1: py_compile risk/global_risk.py
+py_compile OK
+# 命令2: pytest test_r179_manual_whitelist_gaps.py test_r138_equity_ledger.py test_r136_peak_repair.py test_global_risk_manual_override_guard.py test_manual_override_visibility.py -q
+======================= 72 passed, 3 warnings in 6.89s ========================
+# 命令3: 架构门禁  09:20:40
+======================= 17 passed, 2 warnings in 5.74s ========================
+# 复杂度门禁（[C] 零新增；未 --update）
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +363 (271393 -> 271756)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 713 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 risk/global_risk.py: 2540 -> 2543 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+# numstat（仅 P1-e 改动）
+3	0	risk/global_risk.py
+48	1	tests/unit/test_r179_manual_whitelist_gaps.py
+# 运行态核对口径：现役 data/risk_status.json 只读（旧代码未含该键，装载后由新代码写入）
+LIVE_KEYS_HAS_manual_protection: False | last_update: 2026-12-14T12:08:35.915325
+# 单测 P1-e 明细
+tests/unit/test_r179_manual_whitelist_gaps.py::test_risk_status_includes_manual_protection PASSED [100%]
+================= 1 passed, 15 deselected, 1 warning in 1.26s =================
+# 注记（09:22 只读复核）：现役 risk_status.json 停更于 2026-12-14T12:08:35.9，属 12-14 已登记事故
+# （docs/ops/_r177_account_risk_deepdive.md §六：GlobalRiskControl._monitor_loop 静默死亡；
+# 修复 r177.2=9471969 已红绿门禁、按用户决策 A 待 12-15 12:07 窗末随 r177.1 同窗装载），
+# 非 P1-e 引入；装载 r177.2 后 _export_risk_status 恢复每 tick 双写，manual_protection 字段随即写入。

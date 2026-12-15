@@ -9,7 +9,7 @@ import asyncio
 import json
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from loguru import logger
@@ -553,3 +553,50 @@ class TestP1dAutoCloseGuard:
         finally:
             logger.remove(sink)
         assert not [m for m in records if "orphan_position_auto_close" in m]
+
+
+# ═══════════════════════════════════════════════════════════════
+# P1-e 可见性收口（risk_status.manual_protection）
+# ═══════════════════════════════════════════════════════════════
+
+def test_risk_status_includes_manual_protection(tmp_path, monkeypatch):
+    """_export_risk_status 落盘的 risk_status.json 含 manual_protection（列表与计数同源）。"""
+    from kernel.manual_override_scope import set_protected_symbols
+    from risk.global_risk import GlobalRiskControl
+
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path)
+    set_protected_symbols({"XRP-USDT-SWAP", "SUI-USDT-SWAP"})
+    cfg = {
+        "trading": {"max_drawdown": 0.25, "daily_max_loss": 0.03, "hourly_max_loss": 0.025,
+                    "weekly_max_loss": 0.06, "max_consecutive_losses": 5, "total_capital": 44},
+        "risk": {"margin_call_threshold": 0.8, "margin_warning_threshold": 0.6,
+                 "position_loss_threshold": 0.5, "full_close_threshold": 0.8,
+                 "circuit_breakers": {"btc_movement_threshold": 0.08, "btc_movement_window": 300,
+                                      "liquidation_volume_threshold": 100, "liquidation_window": 300,
+                                      "api_timeout": 30, "network_timeout": 30}},
+        "sqlite": {"db_path": ":memory:"},
+    }
+    gr = GlobalRiskControl(cfg, MagicMock(), MagicMock())
+    gr._equity_initialized = True
+    gr._current_equity = 90.0
+    gr._engine_equity = 88.0
+    gr._peak_equity = 100.0
+    gr._effective_peak = 100.0
+    gr._engine_peak_equity = 95.0
+    gr._initial_equity = 100.0
+    gr._daily_start_equity = 100.0
+    gr._hourly_start_equity = 100.0
+    gr._weekly_start_equity = 100.0
+    gr._force_liquidation = AsyncMock()
+    gr._reduce_all_positions = AsyncMock()
+    gr._export_risk_status()
+
+    rs = json.loads((tmp_path / "data" / "risk_status.json").read_text(encoding="utf-8"))
+    assert rs["manual_protection"] == {
+        "protected_symbols": ["SUI-USDT-SWAP", "XRP-USDT-SWAP"], "count": 2}
+    # 空保护集合时也必须显式给字段（count=0），不能缺键
+    set_protected_symbols(set())
+    gr._export_risk_status()
+    rs = json.loads((tmp_path / "data" / "risk_status.json").read_text(encoding="utf-8"))
+    assert rs["manual_protection"] == {"protected_symbols": [], "count": 0}

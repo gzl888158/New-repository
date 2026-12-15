@@ -21,6 +21,7 @@ from kernel.manual_override_scope import (
     protected_symbols,
     set_protected_symbols,
 )
+from kernel.manual_protection_status import manual_protection_summary
 from kernel.order_ownership import build_own_clordid
 # #354：暂停所有权与解除资格是行为契约，字符串与谓词只允许一把尺子（utils 不反向依赖 risk）。
 from utils.pause_ownership import (  # noqa: E402
@@ -1027,6 +1028,8 @@ class GlobalRiskControl:
                 "circuit_breakers": cb_status,
                 # #497：跟单/框架外成交隔离的现场读数（enabled/累计/轮询/错误）。
                 "external_pnl_exclusion": self._external_pnl_diagnostics(),
+                # r179/P1-e：手动开单保护可见性（protected_symbols() 唯一发布源一次快照）。
+                "manual_protection": manual_protection_summary(),
                 # #298/#288: 写主与分母口径必须随文件落盘——`current_drawdown` 在引擎与看板两条链上
                 # 分母不同（#301 就是被 fixture 分母 100.0 顶掉后让告警环下发了 global_pause），读磁盘即可归因。
                 # #303: 本文件有按平台默认编码打开的读点（第 72 轮回归实测 cp936 崩）⇒ 磁盘只留标识符与数值。

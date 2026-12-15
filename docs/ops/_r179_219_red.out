@@ -1,0 +1,186 @@
+# r179 #219 量纲修复 红证（新/改用例先行，修复前生产代码：11 failed / 6 passed）：2026-12-15 13:15:27
+# 命令: pytest tests/unit/test_219_net_position_reduce_only.py -q -p no:cacheprovider（BelowNormal 优先级）
+# 改前（生产代码 core/conditional_order_manager.py 为 HEAD ff4db45 原版；测试为本次改后版本）：
+#   - 更新既有用例到真实口径：positions.pos=合约张数，经 contracts_to_coins（ctVal=10）换币后与层尺寸（币）比较；
+#   - 新增 TestNetPositionUnitsXrpRegression（XRP ctVal=100、lotSz=0.01）：0.07 张=7.0 币；SL 满层 7.0 币 → sz=0.07 张；
+#     TP 分层 2.8 币；_inherit_sl_quantity 回退币数；ctVal 缺失 fail-closed；contracts_to_coins 异常 fail-closed；
+#   - fixture 将 mgr._orders_file 隔离到 tmp_path（测试不写 data/conditional_orders.json）。
+# 红因（预期）：修复前 _get_net_position_for_symbol 返回 abs(pos)=张数，0.07 张 < 层尺寸 7.0（币）→ #219 分支把 quantity 置 0.07 币。
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 17 items
+
+tests\unit\test_219_net_position_reduce_only.py FF..F.F...FFFFFFF        [100%]
+
+================================== FAILURES ===================================
+_ TestNetPositionCorrection.test_place_take_profit_uses_net_position_when_smaller _
+tests\unit\test_219_net_position_reduce_only.py:84: in test_place_take_profit_uses_net_position_when_smaller
+    assert _placed_qty(mock_okx_client) == pytest.approx(1.7, rel=1e-3)
+E   assert 0.17 == 1.7 ± 0.0017
+E     
+E     comparison failed
+E     Obtained: 0.17
+E     Expected: 1.7 ± 0.0017
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:25.921 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:25.922 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:25.922 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 13:15:25.930 | WARNING  | core.conditional_order_manager:place_take_profit:1143 - #219 XRP-USDT-SWAP TP 净仓 0.17 < 层尺寸 2.3，按净仓注册（fail-loud，不静默缩量）
+2026-12-15 13:15:25.935 | INFO     | core.conditional_order_manager:place_take_profit:1190 - Take profit placed for XRP-USDT-SWAP: 0.5000 (algoId=test-order-id)
+_ TestNetPositionCorrection.test_place_take_profit_uses_layer_size_when_net_larger _
+tests\unit\test_219_net_position_reduce_only.py:104: in test_place_take_profit_uses_layer_size_when_net_larger
+    assert _placed_qty(mock_okx_client) == pytest.approx(2.3, rel=1e-3)
+E   assert 0.5 == 2.3 ± 0.0023
+E     
+E     comparison failed
+E     Obtained: 0.5
+E     Expected: 2.3 ± 0.0023
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.540 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.540 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.541 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 13:15:26.545 | WARNING  | core.conditional_order_manager:place_take_profit:1143 - #219 XRP-USDT-SWAP TP 净仓 0.5 < 层尺寸 2.3，按净仓注册（fail-loud，不静默缩量）
+2026-12-15 13:15:26.552 | INFO     | core.conditional_order_manager:place_take_profit:1190 - Take profit placed for XRP-USDT-SWAP: 0.5000 (algoId=test-order-id)
+_ TestNetPositionCorrection.test_place_stop_loss_uses_net_position_when_smaller _
+tests\unit\test_219_net_position_reduce_only.py:156: in test_place_stop_loss_uses_net_position_when_smaller
+    assert _placed_qty(mock_okx_client) == pytest.approx(1.5, rel=1e-3)
+E   assert 0.15 == 1.5 ± 0.0015
+E     
+E     comparison failed
+E     Obtained: 0.15
+E     Expected: 1.5 ± 0.0015
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.625 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.625 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.626 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 13:15:26.631 | WARNING  | core.conditional_order_manager:place_stop_loss:984 - #219 XRP-USDT-SWAP SL 净仓 0.15 < 层尺寸 2.3，按净仓注册（fail-loud，不静默缩量）
+2026-12-15 13:15:26.637 | INFO     | core.conditional_order_manager:place_stop_loss:1034 - Stop loss placed for XRP-USDT-SWAP: 0.4500 (algoId=test-order-id)
+__ TestGetNetPositionForSymbol.test_returns_net_position_for_matching_symbol __
+tests\unit\test_219_net_position_reduce_only.py:187: in test_returns_net_position_for_matching_symbol
+    assert result == pytest.approx(1.7, rel=1e-3)
+E   assert 0.17 == 1.7 ± 0.0017
+E     
+E     comparison failed
+E     Obtained: 0.17
+E     Expected: 1.7 ± 0.0017
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.669 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.669 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.669 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+_________ TestGetNetPositionForSymbol.test_handles_net_mode_position __________
+tests\unit\test_219_net_position_reduce_only.py:221: in test_handles_net_mode_position
+    assert result == pytest.approx(2.5, rel=1e-3)
+E   assert 0.25 == 2.5 ± 0.0025
+E     
+E     comparison failed
+E     Obtained: 0.25
+E     Expected: 2.5 ± 0.0025
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.723 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.723 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.723 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+_ TestNetPositionUnitsXrpRegression.test_xrp_pos_contracts_converted_to_coins _
+tests\unit\test_219_net_position_reduce_only.py:252: in test_xrp_pos_contracts_converted_to_coins
+    assert result == pytest.approx(7.0, rel=1e-6)
+E   assert 0.07 == 7.0 ± 7.0e-06
+E     
+E     comparison failed
+E     Obtained: 0.07
+E     Expected: 7.0 ± 7.0e-06
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.749 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.750 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.750 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+_ TestNetPositionUnitsXrpRegression.test_stop_loss_full_layer_quantity_for_xrp_short _
+tests\unit\test_219_net_position_reduce_only.py:273: in test_stop_loss_full_layer_quantity_for_xrp_short
+    assert qty == pytest.approx(7.0, rel=1e-6)  # 币口径，不被误缩成 0.07
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert 0.07 == 7.0 ± 7.0e-06
+E     
+E     comparison failed
+E     Obtained: 0.07
+E     Expected: 7.0 ± 7.0e-06
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.778 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.778 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.778 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 13:15:26.781 | WARNING  | core.conditional_order_manager:place_stop_loss:984 - #219 XRP-USDT-SWAP SL 净仓 0.07 < 层尺寸 7.0，按净仓注册（fail-loud，不静默缩量）
+2026-12-15 13:15:26.784 | INFO     | core.conditional_order_manager:place_stop_loss:1034 - Stop loss placed for XRP-USDT-SWAP: 0.7535 (algoId=test-order-id)
+_ TestNetPositionUnitsXrpRegression.test_take_profit_stage_quantity_for_xrp_short _
+tests\unit\test_219_net_position_reduce_only.py:294: in test_take_profit_stage_quantity_for_xrp_short
+    assert _placed_qty(mock_okx_client) == pytest.approx(2.8, rel=1e-6)
+E   assert 0.07 == 2.8 ± 2.8e-06
+E     
+E     comparison failed
+E     Obtained: 0.07
+E     Expected: 2.8 ± 2.8e-06
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.804 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.804 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.804 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 13:15:26.809 | WARNING  | core.conditional_order_manager:place_take_profit:1143 - #219 XRP-USDT-SWAP TP 净仓 0.07 < 层尺寸 2.8，按净仓注册（fail-loud，不静默缩量）
+2026-12-15 13:15:26.811 | INFO     | core.conditional_order_manager:place_take_profit:1190 - Take profit placed for XRP-USDT-SWAP: 0.7370 (algoId=test-order-id)
+_ TestNetPositionUnitsXrpRegression.test_inherit_sl_quantity_fallback_returns_coins _
+tests\unit\test_219_net_position_reduce_only.py:305: in test_inherit_sl_quantity_fallback_returns_coins
+    assert qty == pytest.approx(7.0, rel=1e-6)
+E   assert 0.07 == 7.0 ± 7.0e-06
+E     
+E     comparison failed
+E     Obtained: 0.07
+E     Expected: 7.0 ± 7.0e-06
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.831 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.831 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.831 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+______ TestNetPositionUnitsXrpRegression.test_missing_ctval_fails_closed ______
+tests\unit\test_219_net_position_reduce_only.py:316: in test_missing_ctval_fails_closed
+    assert await cond_manager._get_net_position_for_symbol("XRP-USDT-SWAP", "short") is None
+E   assert 0.07 is None
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.857 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.858 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.858 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+__ TestNetPositionUnitsXrpRegression.test_conversion_exception_fails_closed ___
+tests\unit\test_219_net_position_reduce_only.py:332: in test_conversion_exception_fails_closed
+    assert await cond_manager._get_net_position_for_symbol("XRP-USDT-SWAP", "short") is None
+E   assert 0.07 is None
+---------------------------- Captured stderr setup ----------------------------
+2026-12-15 13:15:26.874 | INFO     | core.conditional_order_manager:restore_persistent_state:3127 - Restored persistent state v2 from 2026-12-15T13:15:18.828043: 6 active, 0 pending, 0 failed
+2026-12-15 13:15:26.875 | INFO     | core.conditional_order_manager:_load_active_orders:337 - Loaded 6 active, 0 pending, 0 failed orders from data/conditional_orders.json
+2026-12-15 13:15:26.875 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_219_net_position_reduce_only.py::TestNetPositionCorrection::test_place_take_profit_uses_net_position_when_smaller
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestNetPositionCorrection::test_place_take_profit_uses_net_position_when_smaller
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestNetPositionCorrection::test_place_take_profit_uses_layer_size_when_net_larger
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestNetPositionCorrection::test_place_stop_loss_uses_net_position_when_smaller
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestGetNetPositionForSymbol::test_returns_net_position_for_matching_symbol
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestGetNetPositionForSymbol::test_handles_net_mode_position
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestNetPositionUnitsXrpRegression::test_xrp_pos_contracts_converted_to_coins
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestNetPositionUnitsXrpRegression::test_stop_loss_full_layer_quantity_for_xrp_short
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestNetPositionUnitsXrpRegression::test_take_profit_stage_quantity_for_xrp_short
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestNetPositionUnitsXrpRegression::test_inherit_sl_quantity_fallback_returns_coins
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestNetPositionUnitsXrpRegression::test_missing_ctval_fails_closed
+FAILED tests/unit/test_219_net_position_reduce_only.py::TestNetPositionUnitsXrpRegression::test_conversion_exception_fails_closed
+================== 11 failed, 6 passed, 2 warnings in 5.26s ===================

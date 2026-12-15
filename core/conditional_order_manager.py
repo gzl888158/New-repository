@@ -224,12 +224,9 @@ class ConditionalOrderManager:
         self._adaptive_tp_sl_engine = engine
 
     async def _get_net_position_for_symbol(self, symbol: str, side: str) -> Optional[float]:
-        """#219: 查询交易所净仓尺寸（币数），用于 reduceOnly 条件单量校正。
-
-        净模式下同一 symbol 只有一个方向的净仓（posSide='net' 归一化为 long/short），
-        直接取 abs(pos) 即可；双向持仓模式下按 side 过滤。
-
-        返回 None 表示查询失败（fail-closed：调用方应跳过注册，不静默用层尺寸）。
+        """#219: 查询交易所净仓尺寸（币数，量纲修复：pos 为合约张数，经 contracts_to_coins 按 ctVal 换币）。
+        净模式 posSide='net' 归一化为 long/short，双向持仓模式按 side 过滤；返回 None 表示查询或
+        换算失败（fail-closed：调用方跳过注册，不静默用层尺寸，也不把张数当币数；ctVal 缺失同 None）。
         """
         try:
             positions = await asyncio.to_thread(self._okx_client.get_positions)
@@ -243,13 +240,13 @@ class ConditionalOrderManager:
                     continue
                 pos_side = str(p.get("posSide", ""))
                 # 净模式：posSide='net'（已被 _normalize_net_positions 归一化为 long/short）
-                # 双向模式：posSide 匹配 side
                 if pos_side == side or pos_side == "net":
-                    try:
-                        pos = float(p.get("pos", 0) or 0)
-                        return abs(pos)
-                    except (TypeError, ValueError):
-                        continue
+                    pos = abs(float(p.get("pos", 0) or 0))  # 张数（contracts）
+                    info = await asyncio.to_thread(self._okx_client.get_instrument_info, symbol)
+                    if not info or not str(info.get("ctVal") or "").strip():
+                        logger.warning(f"#219 {symbol} 合约面值 ctVal 缺失，张→币换算 fail-closed 跳过注册")
+                        return None
+                    return await asyncio.to_thread(self._okx_client.contracts_to_coins, symbol, pos)
             # 无持仓＝0
             return 0.0
         except Exception as e:

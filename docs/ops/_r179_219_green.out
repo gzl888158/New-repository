@@ -1,0 +1,29 @@
+# r179 #219 量纲修复 绿证（修复后：17 passed）：2026-12-15 13:15:36
+# 命令: pytest tests/unit/test_219_net_position_reduce_only.py -q -p no:cacheprovider（BelowNormal 优先级）
+# 生产改动：core/conditional_order_manager.py::_get_net_position_for_symbol —— pos（张）× ctVal 经 contracts_to_coins 换币后返回；
+#   ctVal 缺失或换算/查询异常一律 fail-closed 返回 None；文件行数 3427→3424（-3，零增长，复杂度门禁 [B] 不新增违规）。
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 17 items
+
+tests\unit\test_219_net_position_reduce_only.py .................        [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_219_net_position_reduce_only.py::TestNetPositionCorrection::test_place_take_profit_uses_net_position_when_smaller
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 17 passed, 2 warnings in 4.11s ========================

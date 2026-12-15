@@ -1,0 +1,107 @@
+# r179 #219 量纲修复 总门禁绿证（开发轮，未装载）：2026-12-15 13:16:20
+# 生产改动: core/conditional_order_manager.py(-3 行 3427→3424，仅 _get_net_position_for_symbol)
+# 测试改动: tests/unit/test_219_net_position_reduce_only.py（原 11 例按真实张→币口径更新 + 新增 6 例 XRP 量纲回归 = 17 例；fixture 隔离 _orders_file 至 tmp_path）
+
+## [1] 架构门禁 pytest tests/unit/test_architecture_metrics.py -q（BelowNormal）
+======================= 17 passed, 2 warnings in 14.59s =======================
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 17 items
+
+tests\unit\test_architecture_metrics.py .................                [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_architecture_metrics.py::test_collect_edges_package_level
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_architecture_metrics.py::test_live_repo_matches_committed_baseline
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，3 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, health_status.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 17 passed, 2 warnings in 14.59s =======================
+
+## [2] 复杂度门禁 python scripts/complexity_freeze.py（冻结基线，不 --update）
+rc=1（既有历史累计 FAIL，非本批引入）
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +564 (271393 -> 271957)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 713 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_risk_gate_sync.py: 276 -> 279 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 risk/global_risk.py: 2540 -> 2543 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+对比 HEAD ff4db45 装载前：[A] 271393->271960 (+567) → 本批 271393->271957 (+564，-3)；
+[B] 既有 5 个违规文件不变（_reconciliation/_monitoring/_risk_gate_sync/global_risk/_scheduler）；
+core/conditional_order_manager.py 不在 [B] 违规列表（行数净减 3）；[C] 零新增。
+
+## [3] py_compile
+core/conditional_order_manager.py py_compile-ok（3.12）；tests/unit/test_219_net_position_reduce_only.py 已由 pytest 收集 17 例通过。
+
+## [4] 全量回归（分桶 21+1，BelowNormal，mutation-guard，输出在仓库外 staging）
+# run_id=20261215_r179_219；命令: .venv/Scripts/python.exe live_fix_stage/reg_runner.py 20261215_r179_219
+# chunked full regression 20261215_r179_219
+started: 2026-12-15T13:16:35
+c00: rc=0 dur=26s files=1 system='====================== 616 passed, 2 warnings in 23.89s ======================='
+c01: rc=0 dur=171s files=27 system='================= 432 passed, 8 warnings in 168.42s (0:02:48) ================='
+c02: rc=0 dur=58s files=27 system='====================== 378 passed, 25 warnings in 55.76s ======================'
+c03: rc=0 dur=48s files=27 system='====================== 472 passed, 3 warnings in 45.71s ======================='
+c04: rc=1 dur=106s files=27 system='============ 1 failed, 681 passed, 9 warnings in 103.28s (0:01:43) ============'
+c05: rc=0 dur=41s files=26 system='====================== 297 passed, 13 warnings in 38.72s ======================'
+c06: rc=0 dur=40s files=26 system='====================== 357 passed, 3 warnings in 37.87s ======================='
+c07: rc=0 dur=39s files=26 system='====================== 330 passed, 4 warnings in 37.28s ======================='
+c08: rc=0 dur=68s files=26 system='================= 486 passed, 3 warnings in 65.74s (0:01:05) =================='
+c09: rc=0 dur=31s files=26 system='================= 437 passed, 1 skipped, 3 warnings in 29.09s ================='
+c10: rc=0 dur=139s files=26 system='================= 269 passed, 3 warnings in 136.47s (0:02:16) ================='
+c11: rc=0 dur=49s files=26 system='====================== 463 passed, 10 warnings in 46.70s ======================'
+c12: rc=0 dur=38s files=26 system='====================== 391 passed, 3 warnings in 36.58s ======================='
+c13: rc=0 dur=33s files=26 system='====================== 294 passed, 3 warnings in 30.66s ======================='
+c14: rc=0 dur=38s files=26 system='====================== 330 passed, 3 warnings in 36.25s ======================='
+c15: rc=0 dur=34s files=26 system='====================== 436 passed, 3 warnings in 31.72s ======================='
+c16: rc=1 dur=228s files=26 system='============ 2 failed, 393 passed, 3 warnings in 225.58s (0:03:45) ============'
+c17: rc=1 dur=40s files=26 system='================= 2 failed, 365 passed, 3 warnings in 38.28s =================='
+c18: rc=0 dur=41s files=26 system='====================== 486 passed, 3 warnings in 38.57s ======================='
+c19: rc=0 dur=35s files=26 system='====================== 548 passed, 16 warnings in 33.34s ======================'
+c20: rc=0 dur=43s files=26 system='====================== 308 passed, 17 warnings in 40.38s ======================'
+c21: rc=0 dur=73s files=26 system='================= 302 passed, 4 warnings in 71.12s (0:01:11) =================='
+total wall: 1429s | files=551 dup=0
+mutation-guard check rc=0 (0=clean)
+AGGREGATE: passed=9071 failed=5 error=0 skipped=1
+BAD-CHUNKS: ['c04', 'c16', 'c17']
+VERDICT: FAIL
+
+## [5] 全量回归失败/错误条目（应为 0 或仅长期已知红）
+FAILED tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline
+FAILED tests/unit/test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode
+FAILED tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+FAILED tests/unit/test_r77_publish_fail_closed_324.py::test_census_denominator_self_proves
+FAILED tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+已知长期红线（docs/ops/_r146_base_known_reds.txt）：tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline; tests/unit/test_r74_census_predicate_gate_309.py; tests/unit/test_r77_publish_fail_closed_324.py; tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+
+## [5b] 伪红甄别与干净环境重跑 c16
+- 额外 1 红：`tests/unit/test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode`。
+  成因：运行器 shell 导出 PYTHONUTF8=1、PYTHONIOENCODING=utf-8，被 pytest 子进程继承；该用例用 `python -X utf-8 guard`（故意拼错）期望 guard 以 rc=5 拒绝，
+  但宿主已处于 UTF-8 模式（sys.flags.utf8_mode=1）→ guard 正常 STAMP rc=0（c16 原文: AssertionError (0, '[py-mutation-guard] STAMP ...') assert 0 == 5）。与本批改动无关。
+- 单独干净环境复跑（`env -u PYTHONUTF8 -u PYTHONIOENCODING pytest tests/unit/test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode`）：1 passed, 1 warning in 1.19s。
+- 干净环境整桶重跑 c16（同一 26 文件；子进程 env 剔除 PYTHONUTF8/PYTHONIOENCODING；BelowNormal；mutation-guard stamp+check CLEAN）：
+  ============ 1 failed, 394 passed, 3 warnings in 226.60s (0:03:46) ============；失败条目：FAILED tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+  → 校正口径：passed=9072 failed=4（全部为已知长期红：test_complexity_freeze / r74_census / r77_publish / r85_killswitch）error=0 skipped=1。
+- 原始 22 桶汇总（[4]）保持原样不改写：VERDICT FAIL 仅因 c04/c16/c17 含上述 4 条已知红 + 1 条环境伪红（c16 实测 2 failed = r74 已知红 + test_223 环境伪红）。
+
+## [6] 备注
+- state-guard 的 polluted_not_restored 为实盘运行中只留痕不回写 data/ 的已知容忍项（与历轮回归一致）。
+- 测试运行期两次实盘数据文件污染（均为既有测试未隔离 data 文件，state-guard 在实盘运行时只告警不回写；实盘引擎按其内存态重写自愈，无交易所侧影响）：
+  ① 13:13:45 基线测试（fixture 隔离 _orders_file 之前）把 test-order-id 短暂写入 data/conditional_orders.json；引擎 13:13:52 重写恢复 6 条（13:13:56 监视器 COND_CHANGE n=6）；
+  ② 13:23:06 全量回归某 chunk 的既有用例把 order_2/order_3 写入同一文件（n=2）；引擎 13:23:25 重写恢复 6 条真实条件单（saved_at=13:23:25，监视器 HB cond=6）；
+  ③ 本批 test_219 fixture 已把 _orders_file 隔离到 tmp_path；红/绿运行后该文件均无测试键。回归全程未触任何交易所订单/持仓/配置。
+- 回归期间实盘自身演进（旧代码引擎，非本批触发；只读监视记录，代理未干预）：
+  · 13:27:28 旧代码引擎 profit_lock 以市价 buy 0.07 张平掉 XRP short（rowid 17896 filled，entry 0.7414 exit 0.7405，PnL +0.0063U）；OKX 侧 6 笔 reduceOnly 旧条件单随之失效，_sync_with_exchange 13:27:41→13:27:50 逐笔清幽灵（Removed stale order 6 条），本地 active=0。
+  · 13:28:30-32 旧代码引擎 grid 重新开 XRP-USDT-SWAP long 0.07 张 @0.7407（rowid 17897 filled，avg 0.7404，strategy grid）；旧代码缺陷照旧触发：SL 0.7169（algoId 4187933101425143809 confirmed）与 3 笔 TP（0.7448/0.7504/0.7567，algoId 4187932606094618625/4187933005090369537/4187933617928515585）交易所侧 sz=0.01 张/笔，本地 quantity 记 0.07。
+  · → 装载后这 4 笔既有条件单与上批同构（_sync_with_exchange 只按 algoId 保留、heartbeat 视 has_sl/has_tp 已存在不重挂），残余风险与处置建议见装载验收证据与汇报；本批回归期间未下单/撤单/改配置。

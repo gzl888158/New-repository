@@ -1,0 +1,108 @@
+# r179 P0 白名单清理 取证快照（2026-12-15 08:50–08:52，授权：用户「P0 白名单清理授权执行」）
+
+执行约束声明：
+- 仅动 `data/manual_override_positions.json`（删除 30 条交易所已确认无仓的 stale 条目，保留 `XRP-USDT-SWAP:short` 原样）与 `config.yaml:68` 纯注释；未改任何代码/配置值/运行态，未下单/撤单/划转，未重启引擎（engine pid 20872 仍在影子窗运行）。
+- 运行期编辑不生效（r179/B4）：引擎 `_load_manual_override_positions` 只在 init 调用（`execution/order_executor/_executor.py:148`），内存白名单在重启前保持 31 条；本次清理属磁盘侧准备，重启装载后才生效。
+- 唯一运行期写盘路径 `execution/order_executor/_reconciliation.py:363`（检测到**新**框架外仓登记时 `_save_manual_override_positions` 从内存整写）；影子窗内引擎零委托、交易所当前仅 XRP 合约持仓（白名单内）且 SUI 空仓 ⇒ 无触发条件。窗末装载前须复核文件仍为 1 条。
+
+## §1 清理前只读审计（scripts/ops/manual_override_staleness.py，exit=1 属预期：存在 STALE）
+
+```
+手动豁免表 31 条 vs 交易所此刻：合约持仓 1 个 ['XRP-USDT-SWAP']；有量现货 1 种；灰尘币 74 种（不计）；totalEq=30.3169
+  仍指向真实持仓 1 条：
+    XRP-USDT-SWAP:short          登记qty=-0.07 因为=合约持仓 0.11 登记于=2026-12-14T11:14:15.570415
+  此刻不指向任何持仓（清理候选，本工具不删）30 条：
+    AZTEC-USDT-SWAP:long         登记qty=503.0 登记于=2026-11-16T17:11:59.437936 2026-11-16 停摆期外部开仓（6 笔外部成交，clOrdId 为空）。本
+    MMT-USDT-SWAP:long           登记qty=261.0 登记于=2026-11-17T17:20:42.330703 框架外持仓，自动平仓已关闭，登记待人工确认
+    UP-USDT-SWAP:long            登记qty=144.0 登记于=2026-11-21T03:09:29.952981 框架外持仓，自动平仓已关闭，登记待人工确认
+    HUMA-USDT-SWAP:long          登记qty=687.0 登记于=2026-11-21T16:26:03.189299 框架外持仓，自动平仓已关闭，登记待人工确认
+    DGAI-USDT-SWAP:long          登记qty=37.0 登记于=2026-11-22T15:33:08.842787 框架外持仓，自动平仓已关闭，登记待人工确认
+    PIEVERSE-USDT-SWAP:long      登记qty=10.0 登记于=2026-11-22T21:41:47.263806 框架外持仓，自动平仓已关闭，登记待人工确认
+    ZHIPU-USDT-SWAP:long         登记qty=0.01 登记于=2026-11-23T01:17:18.884099 框架外持仓，自动平仓已关闭，登记待人工确认
+    MSTU-USDT-SWAP:long          登记qty=1.7 登记于=2026-11-26T08:04:21.303906 框架外持仓，自动平仓已关闭，登记待人工确认
+    CASHCAT-USDT-SWAP:long       登记qty=827.0 登记于=2026-11-27T15:54:45.758146 框架外持仓，自动平仓已关闭，登记待人工确认
+    SOL-USDT-SWAP:long           登记qty=1.35 登记于=2026-11-27T22:48:17.248027 框架外持仓，自动平仓已关闭，登记待人工确认
+    SUI-USDT-SWAP:long           登记qty=3.0 登记于=2026-11-28T18:15:21.863487 框架外持仓，自动平仓已关闭，登记待人工确认
+    BARD-USDT-SWAP:long          登记qty=17.0 登记于=2026-12-02T15:34:11.775122 框架外持仓，自动平仓已关闭，登记待人工确认
+    NVDA-USDT-SWAP:short         登记qty=-22.84 登记于=2026-12-04T01:58:09.625711 框架外持仓，自动平仓已关闭，登记待人工确认
+    UP-USDT-SWAP:short           登记qty=-342.0 登记于=2026-12-04T02:13:42.999065 框架外持仓，自动平仓已关闭，登记待人工确认
+    MINIMAX-USDT-SWAP:short      登记qty=-79.1 登记于=2026-12-04T10:36:27.312845 框架外持仓，自动平仓已关闭，登记待人工确认
+    ETH-USDT-SWAP:short          登记qty=-46.73 登记于=2026-12-05T13:29:18.419791 框架外持仓，自动平仓已关闭，登记待人工确认
+    BTC-USDT-SWAP:long           登记qty=0.02 登记于=2026-12-06T23:06:00.923183 框架外持仓，自动平仓已关闭，登记待人工确认
+    JCT-USDT-SWAP:short          登记qty=203.0 登记于=2026-12-08T09:20:00 2026-12-08 操作者确认：停摆期外部开仓的手动仓位（JCT −203）。
+    CP-USDT-SWAP:short           登记qty=-227.0 登记于=2026-12-08T10:57:25.087978 框架外持仓，自动平仓已关闭，登记待人工确认
+    BTW-USDT-SWAP:short          登记qty=-24.0 登记于=2026-12-08T11:58:31.866645 框架外持仓，自动平仓已关闭，登记待人工确认
+    KAT-USDT-SWAP:long           登记qty=877.0 登记于=2026-12-09T12:22:48.927698 框架外持仓，自动平仓已关闭，登记待人工确认
+    RLS-USDT-SWAP:short          登记qty=-619.0 登记于=2026-12-09T13:29:06.347228 框架外持仓，自动平仓已关闭，登记待人工确认
+    KAT-USDT-SWAP:short          登记qty=-367.0 登记于=2026-12-09T13:30:35.904339 框架外持仓，自动平仓已关闭，登记待人工确认
+    SOL-USDT-SWAP:short          登记qty=-8.28 登记于=2026-12-10T07:46:14.767054 框架外持仓，自动平仓已关闭，登记待人工确认
+    OKB-USDT-SWAP:short          登记qty=-289.0 登记于=2026-12-10T12:01:25.292069 框架外持仓，自动平仓已关闭，登记待人工确认
+    UMA-USDT-SWAP:short          登记qty=-4027.0 登记于=2026-12-10T18:21:38.485374 框架外持仓，自动平仓已关闭，登记待人工确认
+    UMA-USDT-SWAP:long           登记qty=4852.0 登记于=2026-12-10T22:03:15.597018 框架外持仓，自动平仓已关闭，登记待人工确认
+    AT-USDT-SWAP:short           登记qty=-48.0 登记于=2026-12-11T15:57:21.748552 框架外持仓，自动平仓已关闭，登记待人工确认
+    XPL-USDT-SWAP:long           登记qty=1365.0 登记于=2026-12-12T08:46:55.400957 框架外持仓，自动平仓已关闭，登记待人工确认
+    PONS-USDT-SWAP:long          登记qty=329.0 登记于=2026-12-12T12:00:11.348980 框架外持仓，自动平仓已关闭，登记待人工确认
+标记: ['EXEMPTION_ACTS_ON_LIVE_POSITION', 'STALE_EXEMPTION_ENTRY']
+  这些条目正压在自己有合约持仓的标的上（#129 关心的失明面）：['XRP-USDT-SWAP:short']
+```
+
+## §2 备份
+
+- 文件：`data/manual_override_positions.json.bak_r179_20261215`（8800 bytes，copy2 保留原 mtime Dec 14 11:14；文件名不触发副本审计）
+- sha256：`9ab934312a85f31e5c78d06b9c2660dab53b99bb0e3ef86dbb970ec4c921934b`（与清理前原文件逐字节一致，脚本内 assert 通过）
+
+## §3 清理后文件（tmp 写入 + os.replace 原子替换；31 条/27 symbol → 1 条/1 symbol）
+
+```json
+{
+  "XRP-USDT-SWAP:short": {
+    "symbol": "XRP-USDT-SWAP",
+    "side": "short",
+    "qty": -0.07,
+    "strategy": "manual_override",
+    "registered_at": "2026-12-14T11:14:15.570415",
+    "note": "框架外持仓，自动平仓已关闭，登记待人工确认"
+  }
+}
+```
+
+- 268 bytes，sha256 `d092fba63b044197f5207c137eacf33b37b9ec9f67963178533de34dee5843d2`；脚本 assert：`XRP-USDT-SWAP:short` 条目 dict 与清理前完全一致（未改任何字段）。
+
+## §4 清理后只读复核（同一工具）
+
+- 第 1 次：exit=2 `未能判定（["交易所不可达: ProxyError ... ConnectionResetError(10054)"]）`——代理瞬时断连，工具按 CANNOT_ASK 返回，**不代表**白名单是否干净；未据此下结论。
+- 第 2 次（5s 后重试）：exit=0：
+
+```
+手动豁免表 1 条 vs 交易所此刻：合约持仓 1 个 ['XRP-USDT-SWAP']；有量现货 1 种；灰尘币 74 种（不计）；totalEq=30.3175
+  仍指向真实持仓 1 条：
+    XRP-USDT-SWAP:short          登记qty=-0.07 因为=合约持仓 0.11 登记于=2026-12-14T11:14:15.570415
+  此刻不指向任何持仓（清理候选，本工具不删）0 条：
+标记: ['EXEMPTION_ACTS_ON_LIVE_POSITION']
+  这些条目正压在自己有合约持仓的标的上（#129 关心的失明面）：['XRP-USDT-SWAP:short']
+```
+
+⇒ 验收项「交易所工具复核 live=1 stale=0」达成（exit=0，无 STALE_EXEMPTION_ENTRY）。
+
+## §5 config.yaml:68 注释纠偏（纯注释，值仍 false）
+
+```
+-  orphan_position_auto_close: false  # 2026-11-16 重启窗口临时置 false（外部 AZTEC 多单未纳管），观察期结束后回 true
++  orphan_position_auto_close: false  # 保持 false（r179/B5：auto_close 分支不问白名单，回 true 会把未登记的框架外/手动仓直接市价平）；2026-11-16 曾因外部 AZTEC 多单未纳管临时置 false，原注释「观察期结束后回 true」作废
+```
+
+- `yaml.safe_load(config.yaml)` 通过；`execution.orphan_position_auto_close = False`（未变）。编辑前 git 工作区干净（r178/r178.1 已提交，0610bb3），无他线 WIP 混入。
+
+## §6 仍待窗末（12-15 12:07 后，用户发令装载）核对
+
+- 装载前复核 `data/manual_override_positions.json` 仍为 1 条（防期间引擎新孤儿登记整写回 31 条）。
+- 重启后首个 liveness 回执应为 `universe=1 present=1 released=0`（过护窗由 27 symbol 缩到 1）；XRP 条目仍在；无 stale WARNING（B8 自消）。
+- XRP:short 所有权双声称（B2）未裁决、按原状保留（grid 0.13 vs manual −0.07），未动。
+
+## §7 校验和汇总
+
+| 对象 | 大小 | sha256 |
+|---|---|---|
+| 清理前 `data/manual_override_positions.json` | 8800 | 9ab934312a85f31e5c78d06b9c2660dab53b99bb0e3ef86dbb970ec4c921934b |
+| 备份 `.bak_r179_20261215` | 8800 | 9ab934312a85f31e5c78d06b9c2660dab53b99bb0e3ef86dbb970ec4c921934b |
+| 清理后 `data/manual_override_positions.json` | 268 | d092fba63b044197f5207c137eacf33b37b9ec9f67963178533de34dee5843d2 |

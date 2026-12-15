@@ -2813,3 +2813,11 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **不变量**：never_touch、D5 只告警、fail-closed、释放保护仅「交易所确认无仓」或「人工删登记」两条路、`position_key`/`protected_symbols()` 口径单一。
 - **证据**：`docs/ops/_r179_manual_whitelist_plan.md`、`docs/ops/_r179_manual_whitelist_plan.out`（豁免表全量/liveness 回执/交易所侧审计 live=1 stale=30/台账冲突/risk_status 字段/裸口实况/配置实值/源码锚点/守卫测试清单）。
 - **拍板项**：①P0 清理执行方式（用户自行编辑或明确发令代删）；②XRP:short 归属裁决（决定条目去留与 grid 出场权）；③L5 强平<3% 兜底口子（默认否）；④热重载是否需要（不需要则文档明示「编辑需停机窗生效」）。
+
+## 2026-12-15 r179 P0 执行：白名单陈旧条目清理（31→1 条，仅留 XRP）＋B5 注释纠偏
+
+- **授权**：用户指令「P0 白名单清理授权执行」。
+- **执行**（08:50–08:52，引擎 pid 20872 影子窗照常运行，未重启/未装载）：①只读工具复核 `scripts/ops/manual_override_staleness.py` → 31 条/27 symbol，live=1（XRP:short，交易所合约 0.11）、stale=30，exit=1；②备份 `data/manual_override_positions.json.bak_r179_20261215`（8800B，sha256 `9ab93431…1934b`，与清理前逐字节一致）；③tmp 写入 + `os.replace` 原子替换：删除 30 条、保留 `XRP-USDT-SWAP:short` 原样（dict 全等 assert）；清理后 268B、1 符号、sha256 `d092fba6…843d2`；④复核：首跑 exit=2（代理 `ConnectionResetError 10054` 不可达=CANNOT_ASK，不据此下结论），5s 后重跑 **exit=0：1 条，live=1，stale=0**，flags `['EXEMPTION_ACTS_ON_LIVE_POSITION']`；⑤`config.yaml:68` 纯注释改为「保持 false（r179/B5…）」，yaml 解析通过、值仍 `false`（编辑前 git 工作区干净，r178/r178.1 已提交 0610bb3，无他线 WIP 混入）。
+- **运行期语义**：运行期编辑不生效（B4，`_executor.py:148` 仅 init 加载），引擎内存白名单重启前仍为 31 条；唯一运行期写盘路径 `_reconciliation.py:363`（新框架外仓登记整写）在影子窗内无触发条件（引擎零委托、交易所仅 XRP 持仓在册、SUI 空仓）。**装载前须复核文件仍为 1 条**。
+- **验收**：P0 文件侧「31→1 条目、27→1 symbol、live=1 stale=0」达成；重启后首回执 `universe=1 present=1 released=0` 与无 stale WARNING 待窗末装载（12-15 12:07 后，用户发令）核对。XRP:short 所有权双声称（B2）按原状未动。
+- **证据**：`docs/ops/_r179_p0_cleanup.out`（清理前后工具输出/备份与校验和/清理后 JSON/注释 diff/待核清单；data 文件不入库，校验和留痕）。

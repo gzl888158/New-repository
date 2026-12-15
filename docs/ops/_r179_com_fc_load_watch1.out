@@ -1,0 +1,179 @@
+# r179 批外② COM fail-closed 装载后首轮只读观察证据（引擎 boot commit 4c480d4；pid 31544）
+# 生成时间：2026-12-15 16:07:28；日志采样自 2026-12-15 15:30:35 至 2026-12-15 16:07:28（logs/trading_2026-12-15.log 共 185011 行、区间 8493 行）
+# 授权：延续「按正常装载流程装载 4c480d4 并重启验收」后的首日观察窗，全程只读；未改代码/config/.env、未下单/撤单/划转/补挂/重启。
+
+## [A] 观察对象与运行时基线
+git HEAD=462e7a5；git log -1: 462e7a5 docs(r179): COM fail-closed 修复装载验收（HEAD 4c480d4 实盘生效）；git status --short: (clean)
+data/boot_fingerprint.json: commit=4c480d4 role=engine pid=31544 recorded_at=2026-12-15T15:30:56 tree_clean=True dirty_count=0 config_dirty=[]
+结构依据：HEAD 462e7a5 为装载验收 docs-only 提交；运行中引擎仍为 4c480d4（tree_clean）。
+
+## [B] 首轮心跳／孤儿清理周期对现持 6 条条件单无扰动
+COM started 2026-12-15 15:31:35；截至日志末行 2026-12-15 16:07:28 已运行约 2153s：按 config.yaml conditional_order（heartbeat_enabled=true、heartbeat_interval_sec=45、sync_interval_sec=15）推算：
+  - 心跳周期（_heartbeat_loop 延迟 45s 后循环 heartbeat_check）≥ 47 轮；
+  - 孤儿清理周期（_orphan_cleanup_loop 启动即跑，此后每 120s）≥ 18 轮；
+  - _sync_loop 每 15s 与交易所同步 algo 单并 save_active_orders（成功才刷新 saved_at）。
+代码判据（core/conditional_order_manager.py）：heartbeat_check 仅在 restored_count>0 时 warning 'Heartbeat check: restored ...'、异常 error 'Heartbeat check failed' / 'Heartbeat loop error'；查询失败 warning 'get_positions_checked() returned None ...'；_sync_with_exchange 失败 error 'Failed to sync with exchange'；cleanup_orphaned_orders 正常无孤儿无日志，仅查询失败 warning 'cleanup_orphaned_orders: get_positions_checked() returned None ...'、清理 INFO 'Cleaned orphaned conditional order' / 'Orphan cleanup receipt' / 'Orphan cleanup: removed'、异常 error 'Failed to cleanup orphaned orders'。
+-- 启动后日志（2026-12-15 15:30:35 起至 2026-12-15 16:07:28）模式计数：
+   HTTP 403:                            0
+   Traceback:                           0
+   Cleaned orphaned:                    0
+   Orphan cleanup receipt:              0
+   Orphan cleanup: removed:             0
+   Restored missing:                    0
+   Heartbeat check: restored:           0
+   Heartbeat loop error:                0
+   Orphan cleanup loop error:           0
+   Heartbeat check failed:              0
+   Failed to cleanup orphaned:          0
+   Failed to sync with exchange:        0
+   get_positions_checked() returned None: 0
+   cancel returned None:                0
+   51261:                               0
+   Synchronized order from exchange:    0
+   Removed stale order:                 0
+   非本系统条件单不认领:                          0
+   Heartbeat check error for position:  0
+   algo fill check:                     0
+   Heartbeat check: restored (全部):      0
+-- COM 启动行：
+   2026-12-15 15:30:57.978 | INFO     | engine    | pid=31544 | - | __main__:start_heartbeat:228 - Heartbeat thread started (interval=10s, independent of asyncio loop)
+   2026-12-15 15:31:16.226 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:restore_persistent_state:3126 - Restored persistent state v2 from 2026-12-15T15:30:36.893050: 6 active, 0 pending, 0 failed
+   2026-12-15 15:31:16.227 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 6 active orders loaded
+   2026-12-15 15:31:35.086 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:start:353 - ConditionalOrderManager started
+   2026-12-15 15:31:35.087 | INFO     | engine    | pid=31544 | - | orchestration.scheduler._scheduler:start:145 - ConditionalOrderManager started
+-- conditional_orders.json（截至生成时）：saved_at=2026-12-15T16:07:26.721939 active=6 pending=0 failed=0
+   4188083534131081217 XRP-USDT-SWAP take_profit side=long px=0.7699 qty(币)=3.5000000000000004 validation=None placed_ts=1797317017.1201067
+   4188085404589338625 XRP-USDT-SWAP stop_loss   side=long px=0.7237 qty(币)=7.000000000000001 validation=confirmed placed_ts=1797317072.484018
+   4188162957001863171 SUI-USDT-SWAP stop_loss   side=long px=0.5259 qty(币)=10.0 validation=confirmed placed_ts=1797319383.764156
+   4188163212619526145 SUI-USDT-SWAP take_profit side=long px=0.5415 qty(币)=4.0 validation=None placed_ts=1797319391.3875167
+   4188163487832977409 SUI-USDT-SWAP take_profit side=long px=0.5456 qty(币)=5.0 validation=None placed_ts=1797319399.5939867
+   4188163751101050881 SUI-USDT-SWAP take_profit side=long px=0.5501 qty(币)=1.0 validation=None placed_ts=1797319407.4302537
+-- 同步循环活性采样（只读轮询 saved_at，16:05:27–16:06:31）：
+   16:05:27 saved_at=2026-12-15T16:05:21.248625 active=6 pending=0 failed=0
+   16:05:43 saved_at=2026-12-15T16:05:36.609736 delta=15.36s active=6 pending=0 failed=0
+   16:05:59 saved_at=2026-12-15T16:05:58.911506 delta=22.30s active=6 pending=0 failed=0
+   16:06:15 saved_at=2026-12-15T16:06:13.114690 delta=14.20s active=6 pending=0 failed=0
+   16:06:31 saved_at=2026-12-15T16:06:29.121335 delta=16.01s active=6 pending=0 failed=0
+=> saved_at 每 14–22s 刷新一次（sync_interval_sec=15s），说明 COM 异步同步循环正常执行且 get_algo_orders 成功；active 恒 6、pending 0、failed 0，6 个 algoId 与装载时一致，无任何清理/撤单/重挂/认领新单日志。
+
+## [C] 交易所只读探针（16:00:08，原文如下）
+   # r179 批外② COM fail-closed 装载后观察窗只读探针（只读；时间 2026-12-15 16:00:08）
+   === OKX read-only probe ===
+   is_testnet=False proxy=http://127.0.0.1:7897
+   
+   [1] ticker BTC-USDT-SWAP last=44100
+   
+   [2] account USDT cashBal=24.747671899722253 availBal=24.747671899722253 frozenBal=5.218550286434235
+       totalEq=29.955853133725007
+   
+   [3] exchange positions: 2
+       SUI-USDT-SWAP      long  pos=10 upl=-0.0349999999999995 margin=isolated
+       XRP-USDT-SWAP      long  pos=0.07 upl=-0.0293999999999999 margin=isolated
+   
+   [4] exchange pending orders: 0
+   
+   [5] exchange conditional algo orders: 6
+       SUI-USDT-SWAP      sell/conditional sz=1 state=live algoId=4188163751101050881
+       SUI-USDT-SWAP      sell/conditional sz=5 state=live algoId=4188163487832977409
+       SUI-USDT-SWAP      sell/conditional sz=4 state=live algoId=4188163212619526145
+       SUI-USDT-SWAP      sell/conditional sz=10 state=live algoId=4188162957001863171
+       XRP-USDT-SWAP      sell/conditional sz=0.07 state=live algoId=4188085404589338625
+       XRP-USDT-SWAP      sell/conditional sz=0.03 state=live algoId=4188083534131081217
+   
+   --- local state ---
+   [local] active_orders: 0 rows -> []
+   [local] pending_stop_losses: 0 rows -> []
+   [local] profit_lock_state: 2 rows -> [('XRP-USDT-SWAP', 'long', '2026-12-15T16:00:10.767367'), ('SUI-USDT-SWAP', 'long', '2026-12-15T16:00:10.767367')]
+   [local] stop_loss_state: 2 rows -> [('grid', 'SUI-USDT-SWAP', '2026-12-15T16:00:08.627800'), ('grid', 'XRP-USDT-SWAP', '2026-12-15T16:00:08.636321')]
+   [local] stop_loss_state is NOT exposure evidence (keeps rows for closed positions)
+   [local] orders.db status counts: {'cancelled': 572, 'filled': 1998, 'rejected': 15331}
+   [local] non-terminal rows: 0
+   
+   === done ===
+   
+   [stderr]
+   2026-12-15 16:00:09.853 | INFO     | configs.settings:load_config:1241 - Loaded 7 API keys from environment
+   2026-12-15 16:00:09.854 | INFO     | configs.settings:load_config:1246 - Configuration loaded and validated successfully
+   2026-12-15 16:00:09.856 | INFO     | core.okx_client:__init__:101 - API密钥池已初始化: 7个密钥
+   2026-12-15 16:00:09.856 | INFO     | core.okx_client:__init__:147 - Using proxy: http://127.0.0.1:7897
+   
+   ## 本地状态与 orders.db 三态计数（只读）
+   orders.db status_counts= {'cancelled': 572, 'filled': 1998, 'rejected': 15331}
+   orders.db max(rowid)= 17901
+   position_state positions= {'XRP-USDT-SWAP:long': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'quantity': 0.07, 'avg_cost': 0.7404, 'mark_price': 0.7363, 'unrealized_pnl': -0.0287, 'realized_pnl': 0.0, 'margin': 2.5914, 'leverage': 2, 'notional_usd': 5.149255146000001, 'liquidation_price': 0.3719734304369663, 'margin_ratio': 110.49240194968836, 'strategy_name': 'grid', 'entry_time': 1797312518.182747, 'status': 'active', 'health_score': 1.0, 'tags': []}, 'SUI-USDT-SWAP:long': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'quantity': 10.0, 'avg_cost': 0.5383, 'mark_price': 0.5357, 'unrealized_pnl': -0.0260000000000005, 'realized_pnl': 0.0, 'margin': 2.6915, 'leverage': 2, 'notional_usd': 5.351964419999999, 'liquidation_price': 0.2711473313192346, 'margin_ratio': 71.08189551721381, 'strategy_name': 'grid', 'entry_time': 1797319399.3632681, 'status': 'active', 'health_score': 1.0, 'tags': []}} position_count= None total_equity= 29.989684467234934 timestamp= 2026-12-15T15:59:30.766534
+   conditional_orders active= {'4188083534131081217': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.7699, 'quantity': 3.5000000000000004, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797317017.1201067}, '4188085404589338625': {'symbol': 'XRP-USDT-SWAP', 'side': 'long', 'type': 'stop_loss', 'price': 0.7237, 'quantity': 7.000000000000001, 'leverage': 2, 'is_algo': True, 'is_new_position': False, 'placed_ts': 1797317072.484018, 'validation_state': 'confirmed'}, '4188162957001863171': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'type': 'stop_loss', 'price': 0.5259, 'quantity': 10.0, 'leverage': 2, 'is_algo': True, 'is_new_position': True, 'placed_ts': 1797319383.764156, 'validation_state': 'confirmed'}, '4188163212619526145': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.5415, 'quantity': 4.0, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797319391.3875167}, '4188163487832977409': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.5456, 'quantity': 5.0, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797319399.5939867}, '4188163751101050881': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.5501, 'quantity': 1.0, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797319407.4302537}} saved_at= 2026-12-15T16:00:10.759332
+   manual_override_positions= {}
+   shadow_intents_mtime= 2026-12-15 12:56:45 lines= 6780
+   allocation_decisions_mtime= 2026-12-15 15:22:57 lines= 5498
+
+## [D] SUI grid health 告警收敛与 ARB 健康波动
+-- 旧引擎（pid 33656）SUI health 状态变更（14:00 后）：
+   2026-12-15 14:14:14.402 | WARNING  | engine    | pid=33656 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Grid[0] retry=3 but no cooldown record']
+   2026-12-15 14:16:14.474 | WARNING  | engine    | pid=33656 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: degraded -> healthy, warnings: []
+   2026-12-15 14:28:16.033 | WARNING  | engine    | pid=33656 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Grid[0] retry=4 but no cooldown record']
+   2026-12-15 14:30:16.027 | WARNING  | engine    | pid=33656 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: degraded -> healthy, warnings: []
+   2026-12-15 14:46:18.753 | WARNING  | engine    | pid=33656 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Grid[0] retry=5 but no cooldown record']
+   2026-12-15 14:54:18.777 | WARNING  | engine    | pid=33656 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: degraded -> healthy, warnings: []
+   2026-12-15 15:24:18.947 | WARNING  | engine    | pid=33656 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Active positions without stop loss order']
+-- 新引擎（pid 31544，2026-12-15 15:30:35 起）Grid health status change 共 2 条：
+   2026-12-15 15:55:48.876 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for ARB-USDT-SWAP: healthy -> degraded, warnings: ['Grid[0] retry=3 but no cooldown record']
+   2026-12-15 16:01:48.886 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for ARB-USDT-SWAP: degraded -> healthy, warnings: []
+-- 新引擎 SUI 相关 health 告警/状态变更：0 条（含 'Active positions without stop loss order' 0 条）
+-- 2026-12-15 15:57:48.882 | INFO     | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:547 - Auto-cleaned 1 stale pending grids for ARB-USDT-SWAP: [0]
+-- 健康检查循环：strategies/grid_strategy/_coin_health.py `_coin_health_check_loop` 启动延迟 30s 后每 120s 全币检查（config.yaml coin_health_check_interval=120）；grid 15:32:44 启动，至 2026-12-15 16:07:28 约 18 轮。ARB 两次状态切换日志证明循环在跑；SUI 期间无健康告警/降级日志（旧引擎 15:24:18 'Active positions without stop loss order' 未再出现），SUI health 告警已收敛。
+-- ARB grid 信号（15:35–15:57，5 条）均被信号漏斗拦截，未发往交易所（5 条拦截记录）：
+   2026-12-15 15:35:48.831 | INFO     | engine    | pid=31544 | - | services.signal_processor:_log_funnel:432 - [FUNNEL] reject symbol=ARB-USDT-SWAP strategy=grid direction=long gate=regime_gate reason=breakout regime blocks grid mean-reversion
+   2026-12-15 15:40:08.958 | INFO     | engine    | pid=31544 | - | services.signal_processor:_log_funnel:432 - [FUNNEL] reject symbol=ARB-USDT-SWAP strategy=grid direction=long gate=regime_gate reason=breakout regime blocks grid mean-reversion
+   2026-12-15 15:46:00.409 | INFO     | engine    | pid=31544 | - | services.signal_processor:_log_funnel:432 - [FUNNEL] reject symbol=ARB-USDT-SWAP strategy=grid direction=long gate=regime_gate reason=breakout regime blocks grid mean-reversion
+   2026-12-15 15:54:31.741 | INFO     | engine    | pid=31544 | - | services.signal_processor:_log_funnel:432 - [FUNNEL] reject symbol=ARB-USDT-SWAP strategy=grid direction=long gate=regime_gate reason=breakout regime blocks grid mean-reversion
+   2026-12-15 15:57:59.565 | INFO     | engine    | pid=31544 | - | services.signal_processor:_log_funnel:432 - [FUNNEL] reject symbol=ARB-USDT-SWAP strategy=grid direction=long gate=signal_processor reason=position_capacity_full:2/2
+-- ARB grid 原始信号 5 条（均在上方漏斗被拦截，orders.db/交易所 pending 无新增）：
+   [signal] 2026-12-15 15:35:48.798 | INFO     | engine    | pid=31544 | - | strategies.grid_strategy._grid_order:_trigger_grid_order:540 - Grid signal: buy ARB-USDT-SWAP @ 0.0973, qty: 61.6000, layer: 1, SL: 0.0957, TP levels: 3
+   [signal] 2026-12-15 15:40:08.947 | INFO     | engine    | pid=31544 | - | strategies.grid_strategy._grid_order:_trigger_grid_order:540 - Grid signal: buy ARB-USDT-SWAP @ 0.0973, qty: 61.6000, layer: 1, SL: 0.0957, TP levels: 3
+   [signal] 2026-12-15 15:46:00.396 | INFO     | engine    | pid=31544 | - | strategies.grid_strategy._grid_order:_trigger_grid_order:540 - Grid signal: buy ARB-USDT-SWAP @ 0.0973, qty: 61.6000, layer: 1, SL: 0.0957, TP levels: 3
+   [signal] 2026-12-15 15:54:31.720 | INFO     | engine    | pid=31544 | - | strategies.grid_strategy._grid_order:_trigger_grid_order:540 - Grid signal: buy ARB-USDT-SWAP @ 0.0973, qty: 46.4000, layer: 1, SL: 0.0957, TP levels: 3
+   [signal] 2026-12-15 15:57:59.206 | INFO     | engine    | pid=31544 | - | strategies.grid_strategy._grid_order:_trigger_grid_order:540 - Grid signal: buy ARB-USDT-SWAP @ 0.0973, qty: 46.4000, layer: 1, SL: 0.0957, TP levels: 3
+-- 注（只读核查发现，未改代码）：data/strategy_state/grid.json 仅含 _meta（saved_at 周期刷新）；GridStrategy MRO 中 PersistentStrategy 先于 GridLifecycleMixin，collect_persistent_state 解析到 PersistentStrategy 空实现（返回 {}），故 _grids/_coin_health 等未跨重启恢复，新引擎 _coin_health 为全新基线（SUI 旧 degraded 告警不复现的部分原因）；交易侧保护不受影响：15:31:49 OrderExecutor `P2: Recovered stop loss registration` 恢复 SUI/XRP 止损登记，COM 6 条 active/confirmed，交易所 6 条 live（见 [C]）。列为残余观察/待评估项。
+   2026-12-15 15:31:49.764 | INFO     | engine    | pid=31544 | - | execution.order_executor._reconciliation:_recover_stop_losses_after_restart:440 - P2: Recovered stop loss registration for SUI-USDT-SWAP long qty=10.0000 entry=0.5383 strategy=grid
+   2026-12-15 15:31:49.929 | INFO     | engine    | pid=31544 | - | execution.order_executor._reconciliation:_recover_stop_losses_after_restart:440 - P2: Recovered stop loss registration for XRP-USDT-SWAP long qty=7.0000 entry=0.7404 strategy=grid
+
+## [E] HTTP 403 与代理族 TimeoutError
+-- 自 2026-12-15 15:30:35 至 2026-12-15 16:07:28：HTTP 403 = 0 条；Traceback = 0 条；持仓查询失败/撤单未确认/孤儿清理/重挂告警均 0 条（见 [B]）。
+-- TimeoutError 总行数：32；按分钟：{'15:36': 1, '15:37': 2, '15:39': 3, '15:40': 2, '15:41': 3, '15:42': 3, '15:43': 2, '15:46': 1, '15:49': 1, '15:50': 2, '15:56': 2, '15:57': 1, '15:58': 1, '15:59': 1, '16:00': 3, '16:02': 2, '16:07': 2}
+    8  | core.position_manager:_sync_positions:N - Failed to sync positions: TimeoutError: 
+    8  | core.position_manager:_record_sync_failure:N - Position sync failure streak N/N: TimeoutError: 
+    7  | core.position_manager:_check_account_risk:N - Account risk check error: TimeoutError: 
+    3  | execution.order_synchronizer:_perform_reconciliation:N - #N Reconciliation: failed to fetch exchange positio
+    3  | execution.order_synchronizer:_perform_reconciliation:N - #N Reconciliation: failed to fetch exchange orders:
+    1  | execution.order_synchronizer:_full_sync_positions:N - Error in full sync positions: TimeoutError: 
+    1  | execution.order_synchronizer:_full_sync_orders:N - Error in full sync orders: TimeoutError: 
+    1  | core.account_manager:_update_pending_orders:N - Failed to update pending orders: TimeoutError: 
+-- Position sync failure streak 分布：{'1': 8}（从未达到 2/3 或 3/3，未触发降级/暂停）
+-- 最后一条 TimeoutError：2026-12-15 16:07:05.948 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+-- ERROR/CRITICAL 共 25 条：
+    8  ERROR    | core.position_manager:_sync_positions:N - Failed to sync positions: TimeoutError: 
+    7  ERROR    | core.position_manager:_check_account_risk:N - Account risk check error: TimeoutError: 
+    6  ERROR    | execution.order_synchronizer:_perform_reconciliation:N - #N Reconciliation: failed to fetch ex
+    1  CRITICAL | risk.global_risk:_check_account_risk:N - #N 权益未可信（N.N 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首
+    1  ERROR    | execution.order_synchronizer:_full_sync_positions:N - Error in full sync positions: TimeoutErr
+    1  ERROR    | execution.order_synchronizer:_full_sync_orders:N - Error in full sync orders: TimeoutError: 
+    1  ERROR    | core.account_manager:_update_pending_orders:N - Failed to update pending orders: TimeoutError:
+-- 解读：403 自启动起为 0（4c480d4 fail-closed 路径尚未被 403 实际触发，仅代码就绪）；代理族 TimeoutError 零星突发（17 个分钟窗，15:36–16:07），均为单次查询超时，position sync 失败 streak 恒 1/3 后下一轮自愈，无暂停/kill switch/手动保护降级；生成时仍偶有单次超时（最后一条 16:07:05），列持续观察。
+
+## [F] 新开仓／重挂 sz 核对
+-- orders.db：status_counts={'cancelled': 572, 'filled': 1998, 'rejected': 15331} max(rowid)=17901（与装载 pre/post 完全一致，无新增订单行）
+-- position_state：timestamp=2026-12-15T16:06:30.916275 positions={"XRP-USDT-SWAP:long": {"quantity": 0.07, "avg_cost": 0.7404, "status": "active", "strategy_name": "grid"}, "SUI-USDT-SWAP:long": {"quantity": 10.0, "avg_cost": 0.5383, "status": "active", "strategy_name": "grid"}}
+-- 交易所探针（16:00:08，见 [C]）：positions=2（SUI long 10 张、XRP long 0.07 张）、pending=0、conditional=6 全 live：
+   XRP SL 4188085404589338625 sz=0.07；XRP TP 4188083534131081217 sz=0.03
+   SUI SL 4188162957001863171 sz=10；SUI TP 4188163212619526145 sz=4、4188163487832977409 sz=5、4188163751101050881 sz=1
+-- 结论：观察窗内无新开仓、无重挂、无撤单、无孤儿清理；6 条条件单 algoId/尺寸/状态与装载前（15:30:04 pre）及装载后（15:32:30 post）一致；现持 SUI 10 张（SL 10＝整仓，TP 4+5+1＝10）与 XRP 0.07 张（SL 0.07、TP 0.03）保护尺寸正确且持续 live。
+
+## [G] 运行时状态（截至生成时）
+risk_status：last_update=2026-12-15T16:06:52.062450 current_equity=29.974860488951908 is_paused=False process_running=True writer={'role': 'engine', 'pid': 31544, 'claimed': True, 'entry': 'main.py'}
+heartbeat：{"pid": 31544, "start_time": "2026-12-15T15:30:57.978630", "last_update": "2026-12-15T16:07:20.322652", "uptime_seconds": 2182.3, "thread_count": 20, "status": "running"}
+kill_switch：enabled=False；manual_override_positions count=0
+manual_protection_status：schema=manual_protection.v1 writer={'pid': 31544} override_publish={'fail_streak': 0, 'last_error': '', 'degraded': False}
+
+## [H] 边界、残余观察与下一步
+- 边界：本轮仅只读核查（日志/data JSON/orders.db 只读/交易所只读探针/看板未授权接口未采用）；未改代码、未改 .env/config、未触 r118 WIP、未下单/撤单/补挂/划转、未重启、未碰手动仓（白名单 0 条生效）。
+- 残余观察：① 首日观察窗继续只读跟踪 403 复发时 COM fail-closed 行为（本轮 403=0 未触发）与代理族 TimeoutError streak；② 后续新开仓/重挂的 sz 核对；③ ARB grid retry/regime_gate 拦截（无持仓、无下单）与 health 波动；④ 本次只读发现的 GridStrategy 持久化 MRO 遮蔽（grid.json 仅 _meta）待评估是否立项修复（本轮未改）。

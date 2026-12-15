@@ -28,7 +28,8 @@ from core.conditional_order_manager import ConditionalOrderManager
 @pytest.fixture
 def mock_okx_client():
     client = MagicMock()
-    client.get_positions = MagicMock(return_value=[])
+    # r179 批外②：COM 改用 get_positions_checked（保 None=查询失败语义；get_positions 会吞成 []）
+    client.get_positions_checked = MagicMock(return_value=[])
     client.validate_conditional_price = MagicMock(return_value={"instId": "XRP-USDT-SWAP"})
     client.place_order = MagicMock(return_value={"algoId": "test-order-id", "sCode": "0"})
     client.get_instrument_info = MagicMock(return_value={"ctVal": "10", "lotSz": "1"})
@@ -68,7 +69,7 @@ class TestNetPositionCorrection:
     async def test_place_take_profit_uses_net_position_when_smaller(self, cond_manager, mock_okx_client):
         """净仓（币） < 层尺寸时，按净仓注册（fail-loud）"""
         # 交易所 pos 为张数：-0.17 张 × ctVal 10 = 1.7 币 < 层尺寸 2.3 币
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "short", "pos": "-0.17"}
         ]
 
@@ -88,7 +89,7 @@ class TestNetPositionCorrection:
     async def test_place_take_profit_uses_layer_size_when_net_larger(self, cond_manager, mock_okx_client):
         """净仓（币） >= 层尺寸时，按层尺寸注册（正常路径）"""
         # -0.50 张 × 10 = 5.0 币 >= 层尺寸 2.3 币
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "short", "pos": "-0.50"}
         ]
 
@@ -106,7 +107,7 @@ class TestNetPositionCorrection:
     @pytest.mark.asyncio
     async def test_place_take_profit_skip_when_query_fails(self, cond_manager, mock_okx_client):
         """持仓查询失败时 fail-closed，跳过注册"""
-        mock_okx_client.get_positions.return_value = None  # 查询失败
+        mock_okx_client.get_positions_checked.return_value = None  # 查询失败
 
         result = await cond_manager.place_take_profit(
             symbol="XRP-USDT-SWAP",
@@ -123,7 +124,7 @@ class TestNetPositionCorrection:
     @pytest.mark.asyncio
     async def test_place_take_profit_skip_when_net_zero(self, cond_manager, mock_okx_client):
         """净仓为 0 时跳过注册"""
-        mock_okx_client.get_positions.return_value = []  # 无持仓
+        mock_okx_client.get_positions_checked.return_value = []  # 无持仓
 
         result = await cond_manager.place_take_profit(
             symbol="XRP-USDT-SWAP",
@@ -139,7 +140,7 @@ class TestNetPositionCorrection:
     @pytest.mark.asyncio
     async def test_place_stop_loss_uses_net_position_when_smaller(self, cond_manager, mock_okx_client):
         """止损单同样按净仓校正：0.15 张 × 10 = 1.5 币 < 层尺寸 2.3 币"""
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "long", "pos": "0.15"}
         ]
 
@@ -158,7 +159,7 @@ class TestNetPositionCorrection:
     @pytest.mark.asyncio
     async def test_place_stop_loss_skip_when_query_fails(self, cond_manager, mock_okx_client):
         """止损单查询失败时 fail-closed"""
-        mock_okx_client.get_positions.return_value = None
+        mock_okx_client.get_positions_checked.return_value = None
 
         result = await cond_manager.place_stop_loss(
             symbol="XRP-USDT-SWAP",
@@ -179,7 +180,7 @@ class TestGetNetPositionForSymbol:
     @pytest.mark.asyncio
     async def test_returns_net_position_for_matching_symbol(self, cond_manager, mock_okx_client):
         """返回匹配 symbol 和 side 的净仓（币数，pos 张数 × ctVal 10）"""
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "short", "pos": "-0.17"}
         ]
 
@@ -189,7 +190,7 @@ class TestGetNetPositionForSymbol:
     @pytest.mark.asyncio
     async def test_returns_zero_when_no_position(self, cond_manager, mock_okx_client):
         """无持仓时返回 0"""
-        mock_okx_client.get_positions.return_value = []
+        mock_okx_client.get_positions_checked.return_value = []
 
         result = await cond_manager._get_net_position_for_symbol("XRP-USDT-SWAP", "short")
         assert result == 0.0
@@ -197,7 +198,7 @@ class TestGetNetPositionForSymbol:
     @pytest.mark.asyncio
     async def test_returns_none_when_query_fails(self, cond_manager, mock_okx_client):
         """查询失败时返回 None（fail-closed）"""
-        mock_okx_client.get_positions.return_value = None
+        mock_okx_client.get_positions_checked.return_value = None
 
         result = await cond_manager._get_net_position_for_symbol("XRP-USDT-SWAP", "short")
         assert result is None
@@ -205,7 +206,7 @@ class TestGetNetPositionForSymbol:
     @pytest.mark.asyncio
     async def test_returns_none_on_exception(self, cond_manager, mock_okx_client):
         """查询异常时返回 None（fail-closed）"""
-        mock_okx_client.get_positions.side_effect = Exception("Network error")
+        mock_okx_client.get_positions_checked.side_effect = Exception("Network error")
 
         result = await cond_manager._get_net_position_for_symbol("XRP-USDT-SWAP", "short")
         assert result is None
@@ -213,7 +214,7 @@ class TestGetNetPositionForSymbol:
     @pytest.mark.asyncio
     async def test_handles_net_mode_position(self, cond_manager, mock_okx_client):
         """净模式（posSide='net'）也能正确识别（0.25 张 × 10 = 2.5 币）"""
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "net", "pos": "0.25"}
         ]
 
@@ -244,7 +245,7 @@ class TestNetPositionUnitsXrpRegression:
     async def test_xrp_pos_contracts_converted_to_coins(self, cond_manager, mock_okx_client):
         """pos=-0.07 张（XRP ctVal=100）→ 返回 7.0 币，而非 0.07"""
         self._xrp_client(mock_okx_client)
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "short", "pos": "-0.07"}
         ]
 
@@ -255,7 +256,7 @@ class TestNetPositionUnitsXrpRegression:
     async def test_stop_loss_full_layer_quantity_for_xrp_short(self, cond_manager, mock_okx_client):
         """SL：层尺寸 7.0 币，净仓 0.07 张=7.0 币 → place_order quantity=7.0 币（sz=0.07 张，不再钳 0.01）"""
         self._xrp_client(mock_okx_client)
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "short", "pos": "-0.07"}
         ]
 
@@ -278,7 +279,7 @@ class TestNetPositionUnitsXrpRegression:
     async def test_take_profit_stage_quantity_for_xrp_short(self, cond_manager, mock_okx_client):
         """TP：分层量 2.8 币（40%），净仓 0.07 张=7.0 币 → place_order quantity=2.8 币"""
         self._xrp_client(mock_okx_client)
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "short", "pos": "-0.07"}
         ]
 
@@ -297,7 +298,7 @@ class TestNetPositionUnitsXrpRegression:
     async def test_inherit_sl_quantity_fallback_returns_coins(self, cond_manager, mock_okx_client):
         """_inherit_sl_quantity 回退路径同样得到币数（7.0 币），供 tighten_stop_loss 的 SL 量使用"""
         self._xrp_client(mock_okx_client)
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "short", "pos": "-0.07"}
         ]
 
@@ -309,7 +310,7 @@ class TestNetPositionUnitsXrpRegression:
         """ctVal 缺失（instrument info 不可得）→ fail-closed None，不把张数当币数"""
         self._xrp_client(mock_okx_client)
         mock_okx_client.get_instrument_info.return_value = None
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "short", "pos": "-0.07"}
         ]
 
@@ -325,7 +326,7 @@ class TestNetPositionUnitsXrpRegression:
         """contracts_to_coins 异常 → fail-closed None"""
         self._xrp_client(mock_okx_client)
         mock_okx_client.contracts_to_coins.side_effect = RuntimeError("ctVal parse error")
-        mock_okx_client.get_positions.return_value = [
+        mock_okx_client.get_positions_checked.return_value = [
             {"instId": "XRP-USDT-SWAP", "posSide": "short", "pos": "-0.07"}
         ]
 

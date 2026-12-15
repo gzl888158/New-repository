@@ -1,0 +1,94 @@
+# r179 批外②实盘只读证据：旧引擎（pid 33656，装载于修复前代码）在第二轮 Cloudflare 403 期间再次触发 fail-open 2026-12-15 2026-12-15 14:28:32
+# 全程未由我方执行任何下单/撤单/划转/重启；以下均为日志/本地文件/交易所只读查询。
+
+## [1] Cloudflare 403 突发（日志 "HTTP 403 from" 按分钟计数）
+14:06=96 14:07=139 14:08=135 14:09=90 14:21=148 14:22=87 14:23=188 14:24=41
+# 第一轮 14:06–14:09 共 460 条；第二轮 14:21–14:24 共 464 条；14:25 起 0 条（14:24:25 代理健康恢复）。
+
+## [2] 关键日志链（14:21–14:26，来自 logs/trading_2026-12-15.log）
+2026-12-15 14:21:16.505 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2519 - heartbeat_check: exchange algo sync failed (network half-dead), skip SL/TP restoration this cycle
+2026-12-15 14:22:08.374 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2519 - heartbeat_check: exchange algo sync failed (network half-dead), skip SL/TP restoration this cycle
+2026-12-15 14:22:28.437 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:cleanup_orphaned_orders:2818 - Cleaned orphaned conditional order: 4188016823793070081 clOrdId=- for XRP-USDT-SWAP/long (position gone or flipped)
+2026-12-15 14:22:43.293 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2519 - heartbeat_check: exchange algo sync failed (network half-dead), skip SL/TP restoration this cycle
+2026-12-15 14:22:49.089 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:cleanup_orphaned_orders:2818 - Cleaned orphaned conditional order: 4188016935931981825 clOrdId=- for XRP-USDT-SWAP/long (position gone or flipped)
+2026-12-15 14:22:49.089 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Orphan cleanup receipt: cancelled=2 failed_kept_for_retry=0 protected_skipped=0
+2026-12-15 14:22:49.096 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:cleanup_orphaned_orders:2867 - Orphan cleanup: removed 2 stale/failed/orphaned orders (orphans=2, stale_failed=0, stale_pending=0)
+2026-12-15 14:23:39.905 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:_sync_with_exchange:522 - Synchronized order from exchange: 4188016935931981825 - XRP-USDT-SWAP
+2026-12-15 14:23:41.337 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:_sync_with_exchange:522 - Synchronized order from exchange: 4188016823793070081 - XRP-USDT-SWAP
+2026-12-15 14:23:55.228 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2519 - heartbeat_check: exchange algo sync failed (network half-dead), skip SL/TP restoration this cycle
+2026-12-15 14:24:40.949 | DEBUG    | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2569 - P1: Adaptive SL for XRP-USDT-SWAP: 0.7237 (entry=0.7404, mark=0.7355)
+2026-12-15 14:24:41.827 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:_handle_51068_duplicate:1940 - 51068 duplicate order for XRP-USDT-SWAP/long: stoplossXRPUSDTSWAPlong07237acdf already exists within algoClOrdId and attachAlgoClOrdId , syncing from exchange
+2026-12-15 14:24:41.828 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2589 - Restored missing SL for XRP-USDT-SWAP: 0.7237
+2026-12-15 14:24:41.830 | DEBUG    | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2626 - P1-1: Adaptive TP override for XRP-USDT-SWAP: 0.7699
+2026-12-15 14:24:44.730 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:_handle_51068_duplicate:1940 - 51068 duplicate order for XRP-USDT-SWAP/long: takeprofitXRPUSDTSWAPlong07699ac already exists within algoClOrdId and attachAlgoClOrdId , syncing from exchange
+2026-12-15 14:24:44.731 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2652 - Restored missing TP for XRP-USDT-SWAP: 0.7699
+2026-12-15 14:24:44.731 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2660 - Heartbeat check: restored 2 missing conditional orders (SL/TP)
+2026-12-15 14:24:44.732 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:_heartbeat_loop:367 - Heartbeat loop restored 2 missing conditional orders
+2026-12-15 14:24:53.919 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:cleanup_orphaned_orders:2818 - Cleaned orphaned conditional order: 4188016935931981825 clOrdId=takepr***99ac for XRP-USDT-SWAP/net (position gone or flipped)
+2026-12-15 14:24:54.377 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:cleanup_orphaned_orders:2818 - Cleaned orphaned conditional order: 4188016823793070081 clOrdId=stoplo***acdf for XRP-USDT-SWAP/net (position gone or flipped)
+2026-12-15 14:24:54.378 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Orphan cleanup receipt: cancelled=2 failed_kept_for_retry=0 protected_skipped=0
+2026-12-15 14:24:54.383 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:cleanup_orphaned_orders:2867 - Orphan cleanup: removed 2 stale/failed/orphaned orders (orphans=2, stale_failed=0, stale_pending=0)
+2026-12-15 14:24:55.264 | DEBUG    | engine    | pid=33656 | - | core.conditional_order_manager:_sync_with_exchange:464 - Removed stale order from local cache: 4188016935931981825
+2026-12-15 14:24:55.265 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:_sync_with_exchange:522 - Synchronized order from exchange: 4188016823793070081 - XRP-USDT-SWAP
+2026-12-15 14:25:12.830 | DEBUG    | engine    | pid=33656 | - | core.conditional_order_manager:_sync_with_exchange:464 - Removed stale order from local cache: 4188016823793070081
+2026-12-15 14:25:36.292 | DEBUG    | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2569 - P1: Adaptive SL for XRP-USDT-SWAP: 0.7237 (entry=0.7404, mark=0.7352)
+2026-12-15 14:25:41.446 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:place_stop_loss:1031 - Stop loss placed for XRP-USDT-SWAP: 0.7237 (algoId=4188047453802250240)
+2026-12-15 14:25:41.447 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2589 - Restored missing SL for XRP-USDT-SWAP: 0.7237
+2026-12-15 14:25:41.448 | DEBUG    | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2626 - P1-1: Adaptive TP override for XRP-USDT-SWAP: 0.7699
+2026-12-15 14:25:48.438 | DEBUG    | engine    | pid=33656 | - | core.conditional_order_manager:_validate_placement_async:2305 - P1-5: SL 4188047453802250240 for XRP-USDT-SWAP confirmed live after 2s
+2026-12-15 14:25:55.717 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:place_take_profit:1187 - Take profit placed for XRP-USDT-SWAP: 0.7699 (algoId=4188047932590440448)
+2026-12-15 14:25:55.718 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2652 - Restored missing TP for XRP-USDT-SWAP: 0.7699
+2026-12-15 14:25:55.718 | INFO     | engine    | pid=33656 | - | core.conditional_order_manager:heartbeat_check:2660 - Heartbeat check: restored 2 missing conditional orders (SL/TP)
+2026-12-15 14:25:55.719 | WARNING  | engine    | pid=33656 | - | core.conditional_order_manager:_heartbeat_loop:367 - Heartbeat loop restored 2 missing conditional orders
+2026-12-15 14:26:01.846 | DEBUG    | engine    | pid=33656 | - | core.conditional_order_manager:_validate_placement_async:2282 - P1-6: Validated take_profit 4188047932590440448 for XRP-USDT-SWAP is active on exchange
+
+## [3] 事实复原（旧代码 fail-open 链，第二轮）
+# 1) 14:21:16–14:22:49 403 期间：heartbeat_check 因 algo sync 失败跳过恢复；cleanup_orphaned_orders 于 14:22:28 / 14:22:49
+#    把 4188016823793070081（SL）与 4188016935931981825（TP）判为 XRP-USDT-SWAP/long 孤儿（get_positions() 把 403 的
+#    None 吞成 []），cancel_algo_order 遇 403 返回 None 不抛异常，仍记 Cleaned 并 pop 本地登记（实单未撤）。
+# 2) 14:23:39/41 _sync_with_exchange 从交易所重新认领同两条实单（仍 live），但按交易所 posSide=net 落成 side=net。
+# 3) 14:24:40–44 heartbeat_check 认为本地缺 SL/TP → place_stop_loss/place_take_profit 撞 51068 重复（algoClOrdId 相同）→
+#    _handle_51068_duplicate 同步回本地（side=net）。
+# 4) 14:24:53–54 cleanup_orphaned_orders 以 positions=long 对比本地 side=net → 判孤儿 → 这次网络已恢复、撤单成功：
+#    4188016935931981825(TP 0.03) 与 4188016823793070081(SL 0.07) 被真撤，receipt cancelled=2，持仓短暂无 SL/TP。
+# 5) 14:25:36–55 heartbeat_check 重新挂出：SL algoId=4188047453802250240 sz=0.07 trigger=0.7237（14:25:48 confirmed live）、
+#    TP algoId=4188047932590440448 sz=0.03 trigger=0.7699（14:26:01 validated active）。
+
+## [4] 交易所只读快照（14:27:57，xrp_algo_detail.py）
+=== xrp_algo_detail [now1428] 2026-12-15 14:27:57 ===
+[hb] pid=33656 status=running uptime=2521s last_update=2026-12-15T14:27:54.947630
+[ticker] XRP-USDT-SWAP last=0.735 bidPx=0.7349 askPx=0.735 ts=1797316076766
+[pos] XRP-USDT-SWAP posSide=long pos=0.07 avgPx=0.7404 upl=-0.0384999999999997 markPx=0.7349 lever=2 mgnMode=isolated
+[algo] total=2 xrp=2
+   algoId=4188047932590440448 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.03 state=live slTriggerPx= tpTriggerPx=0.7699 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitXRPUSDTSWAPlong07699ac cTime=1797315954662 uTime=1797315954662
+   algoId=4188047453802250240 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.07 state=live slTriggerPx=0.7237 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossXRPUSDTSWAPlong07237acdf cTime=1797315940393 uTime=1797315940393
+[local cond] saved_at=2026-12-15T14:27:47.782548 version=2
+   4188047453802250240 XRP-USDT-SWAP side=long type=stop_loss trigger=None quantity=7.000000000000001 is_algo=True validation=confirmed placed_ts=1797315941.4448383
+   4188047932590440448 XRP-USDT-SWAP side=long type=take_profit trigger=None quantity=3.5000000000000004 is_algo=True validation=None placed_ts=1797315955.7148516
+[local pos] XRP-USDT-SWAP:long qty=0.07 avg_cost=0.7404 status=active ts=2026-12-15T14:27:23.381345
+
+## [5] 本地只读快照（2026-12-15 14:28:31）
+@2026-12-15 14:28:31 engine pid=33656 status=running uptime=2551s hb=2026-12-15T14:28:24.956230 | conditional_orders saved_at=2026-12-15T14:28:22.706497 keys=['4188047453802250240', '4188047932590440448'] | pos 2026-12-15T14:28:23.401048 {'XRP-USDT-SWAP:long': (0.07, 0.7404, 'active')} | orders.db {'cancelled': 572, 'filled': 1997, 'rejected': 15330} max(rowid)=17899
+
+## [6] 后台只读监视 tail（watch_live.py 900s，仅事件行）
+[14:24:20] ERRLOG 2026-12-15 14:24:19.386 | ERROR    | engine    | pid=33656 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单失败: orders-pending API failed: {'code': '403', 'data': {}, 'msg': 'HTTP 40
+[14:24:20] ERRLOG 2026-12-15 14:24:19.446 | ERROR    | engine    | pid=33656 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+[14:24:20] LOG 2026-12-15 14:24:19.386 | ERROR    | engine    | pid=33656 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单失败: orders-pending API failed: {'code': '403', 'data': {}, 'msg': 'HTTP 40
+[14:24:30] ERRLOG 2026-12-15 14:24:25.187 | ERROR    | engine    | pid=33656 | - | core.okx_client:get_positions_checked:2020 - Error getting positions: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/account/positio
+[14:24:50] ERRLOG 2026-12-15 14:24:41.658 | ERROR    | engine    | pid=33656 | - | core.okx_client:_place_conditional_order:2596 - Failed to place conditional order: {'code': '1', 'data': [{'algoClOrdId': '', 'algoId': '', 'clOrdId': '', 'sCode': '51068', 's
+[14:24:50] ERRLOG 2026-12-15 14:24:44.728 | ERROR    | engine    | pid=33656 | - | core.okx_client:_place_conditional_order:2596 - Failed to place conditional order: {'code': '1', 'data': [{'algoClOrdId': '', 'algoId': '', 'clOrdId': '', 'sCode': '51068', 's
+[14:25:01] COND_CHANGE n=1 [["4188016823793070081", 0.7237, 7.000000000000001, "stop_loss"]]
+[14:25:21] COND_CHANGE n=0 []
+[14:25:42] COND_CHANGE n=1 [["4188047453802250240", 0.7237, 7.000000000000001, "stop_loss"]]
+[14:25:52] ERRLOG 2026-12-15 14:25:43.331 | ERROR    | engine    | pid=33656 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+[14:26:02] COND_CHANGE n=2 [["4188047453802250240", 0.7237, 7.000000000000001, "stop_loss"], ["4188047932590440448", 0.7699, 3.5000000000000004, "take_profit"]]
+[14:27:04] HB orders={'cancelled': 572, 'filled': 1997, 'rejected': 15330} max_rowid=17899 eq=30.0112230201592 paused=False cond=2
+[14:27:24] ERRLOG 2026-12-15 14:27:22.850 | ERROR    | engine    | pid=33656 | - | execution.order_synchronizer:_full_sync_positions:406 - Error in full sync positions: TimeoutError: 
+[14:28:26] ERRLOG 2026-12-15 14:28:23.791 | ERROR    | engine    | pid=33656 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+
+## [7] 结论与风险
+# - 当前（14:27:57）XRP-USDT-SWAP long 0.07 张（avg 0.7404）已由 2 条新条件单保护：SL 0.07 张=7.0 币(100% 覆盖, trigger 0.7237)、
+#   TP 0.03 张=3.0 币(3.5 币经 lotSz 0.01 floor, trigger 0.7699)、均 reduceOnly=true、state=live；orders.db 无新增成交
+#   （cancelled 572 / filled 1997 / rejected 15330，max rowid 17899 未变）。
+# - 但运行中进程 pid 33656 仍是旧代码（本批修复未装载）：若 403 再次突发，同一 fail-open 链可重演（本地登记被抹→
+#   sync 认领为 net→cleanup 真撤→心跳重挂，期间存在裸奔窗口）。建议用户发令后按装载流程装载本批修复并重启引擎。

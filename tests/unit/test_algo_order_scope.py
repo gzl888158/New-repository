@@ -90,7 +90,7 @@ async def test_51261_overflow_skips_manual_algo_order():
         {"algoId": "MANUAL1", "instId": "SOL-USDT-SWAP", "state": "live", "algoClOrdId": ""},
     ]
     com._okx_client.get_algo_orders_async = AsyncMock(return_value=exchange)
-    com._okx_client.get_positions = Mock(return_value=[])  # 无持仓 -> 第二优先级会撤全部
+    com._okx_client.get_positions_checked = Mock(return_value=[])  # 无持仓 -> 第二优先级会撤全部
     com._okx_client.cancel_algo_order = Mock(return_value={"algoId": "OWN1"})
     com._save_active_orders = Mock()
 
@@ -108,7 +108,7 @@ async def test_51261_overflow_still_cleans_own_algo_order():
     exchange = [{"algoId": "OWN1", "instId": "ETH-USDT-SWAP", "state": "live",
                  "algoClOrdId": "takeprofitETHUSDTSWAPshort173599"}]
     com._okx_client.get_algo_orders_async = AsyncMock(return_value=exchange)
-    com._okx_client.get_positions = Mock(return_value=[])
+    com._okx_client.get_positions_checked = Mock(return_value=[])
     com._okx_client.cancel_algo_order = Mock(return_value={"algoId": "OWN1"})
     com._save_active_orders = Mock()
 
@@ -125,7 +125,7 @@ async def test_51261_overflow_uses_registry_when_client_id_blank():
     com._active_orders = {"REG1": {"symbol": "BTC-USDT-SWAP", "is_algo": True}}
     exchange = [{"algoId": "REG1", "instId": "BTC-USDT-SWAP", "state": "live", "algoClOrdId": ""}]
     com._okx_client.get_algo_orders_async = AsyncMock(return_value=exchange)
-    com._okx_client.get_positions = Mock(return_value=[])
+    com._okx_client.get_positions_checked = Mock(return_value=[])
     com._okx_client.cancel_algo_order = Mock(return_value={"algoId": "REG1"})
     com._save_active_orders = Mock()
 

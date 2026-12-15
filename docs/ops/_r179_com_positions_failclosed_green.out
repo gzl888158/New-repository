@@ -1,0 +1,125 @@
+# r179 批外②绿证：COM fail-closed 修复后（HEAD 3cf9c09 + 工作区修复，未装载）2026-12-15 14:28:31
+# 生产改动（core/conditional_order_manager.py，仅此 1 个生产文件；3424 -> 3426 行，<= 冻结基线 3427）：
+#   1) 8 处 self._okx_client.get_positions → get_positions_checked（_get_net_position_for_symbol / ensure_all_positions_have_stops /
+#      _handle_51261_overflow / _find_exchange_position_qty / update_sl_after_tp / heartbeat_check / cleanup_orphaned_orders /
+#      get_protection_view；最后者同时修复 elf. → self. 的 NameError）
+#   2) _handle_51261_overflow：持仓查询失败(None/异常)时第二优先级整体跳过；两处 cancel_algo_order 仅返回真值才 pop 登记
+#   3) cleanup_orphaned_orders：cancel_algo_order/cancel_order 返回 falsy(None) 计 failed 并 continue（不 pop 登记、不落盘）
+#   4) cancel_all_conditional_orders：未获确认不摘登记、不计 success_count
+#   5) ensure_all_positions_have_stops：positions None 时 warning + return
+#   6) 顺带清理 COM 内 8 条纯空格 docstring 行（无分号/语义改动）使行数回落至 3426
+# 测试改动：新增 test_r179_com_positions_failclosed.py(16 例)；旧单测 mock 迁移到 get_positions_checked 生产契约：
+#   test_219_net_position_reduce_only.py / test_algo_order_scope.py / test_manual_override_scope_wiring.py /
+#   test_r174_ghost_close_accumulation.py / test_r44_algo_intake_ownership_205.py / test_r178_1_sl_uplink_tp_failclosed.py
+
+## [1] 新增单测（16 例）pytest tests/unit/test_r179_com_positions_failclosed.py -q --tb=short -p no:cacheprovider
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 16 items
+
+tests\unit\test_r179_com_positions_failclosed.py ................        [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r179_com_positions_failclosed.py::TestStructuralGate::test_com_has_no_lenient_get_positions_calls
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 16 passed, 2 warnings in 3.98s ========================
+
+## [2] 定向回归批1（COM 核心 5 文件：failclosed 16 + 219 17 + conditional_order_manager 40 + read_paths_off_loop 5 + orders_file 隔离 4）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 82 items
+
+tests\unit\test_r179_com_positions_failclosed.py ................        [ 19%]
+tests\unit\test_219_net_position_reduce_only.py .................        [ 40%]
+tests\unit\test_conditional_order_manager.py ........................... [ 73%]
+.............                                                            [ 89%]
+tests\unit\test_conditional_read_paths_off_loop.py .....                 [ 95%]
+tests\unit\test_r179_com_orders_file_isolation.py ....                   [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r179_com_positions_failclosed.py::TestStructuralGate::test_com_has_no_lenient_get_positions_calls
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_r179_com_orders_file_isolation.py::test_all_com_constructing_test_files_carry_isolation_marker
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，11 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, clock_skew_status.json<-polluted_not_restored, decision_audit_chain.json<-polluted_not_restored, equity_ledger.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, position_state.json<-polluted_not_restored, risk_budget_state.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 82 passed, 3 warnings in 29.06s =======================
+
+## [3] 定向回归批2（7 文件：r174 6 + r44 13 + algo_order_scope 11 + manual_override_scope_wiring 12 + r178_1 43 + r178_sl_uplift 19 + r179_manual_whitelist_gaps 22）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 126 items
+
+tests\unit\test_r174_ghost_close_accumulation.py ......                  [  4%]
+tests\unit\test_r44_algo_intake_ownership_205.py .............           [ 15%]
+tests\unit\test_algo_order_scope.py ...........                          [ 23%]
+tests\unit\test_manual_override_scope_wiring.py ............             [ 33%]
+tests\unit\test_r178_1_sl_uplink_tp_failclosed.py ...................... [ 50%]
+.....................                                                    [ 67%]
+tests\unit\test_r178_sl_uplift_sync.py ...................               [ 82%]
+tests\unit\test_r179_manual_whitelist_gaps.py ......................     [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r174_ghost_close_accumulation.py::TestGhostBillAccumulation::test_bill_backfill_accumulates_partial_close_values
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP2cCopyDriftAudit::test_copy_drift_audit_rate_limited_600s
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，1 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 126 passed, 3 warnings in 15.10s =======================
+# 汇总：16 passed + 82 passed + 126 passed = 224 passed，0 failed（三跑均 BelowNormal，stderr 0 字节）。
+# 注：绿跑 state-guard 告警的 data/*.json 不一致系实盘引擎并发周期落盘（如 conditional_orders.json 于 14:26:45 被引擎
+#     重挂后更新为 4188047453802250240/4188047932590440448），非测试写入（相关测试均不含 data/ 真路径；_orders_file 隔离门禁 4 例绿）。
+# 实盘快照（绿跑后只读复核）：@2026-12-15 14:28:31 engine pid=33656 status=running uptime=2551s hb=2026-12-15T14:28:24.956230 | conditional_orders saved_at=2026-12-15T14:28:22.706497 keys=['4188047453802250240', '4188047932590440448'] | pos 2026-12-15T14:28:23.401048 {'XRP-USDT-SWAP:long': (0.07, 0.7404, 'active')} | orders.db {'cancelled': 572, 'filled': 1997, 'rejected': 15330} max(rowid)=17899
+# git diff --stat HEAD（提交前工作区）：
+core/conditional_order_manager.py                 | 94 ++++++++++++-----------
+ tests/unit/test_219_net_position_reduce_only.py   | 37 ++++-----
+ tests/unit/test_algo_order_scope.py               |  6 +-
+ tests/unit/test_manual_override_scope_wiring.py   |  2 +-
+ tests/unit/test_r174_ghost_close_accumulation.py  |  4 +-
+ tests/unit/test_r178_1_sl_uplink_tp_failclosed.py |  1 +
+ tests/unit/test_r44_algo_intake_ownership_205.py  | 12 +--
+ 7 files changed, 80 insertions(+), 76 deletions(-)
+# 未跟踪新文件：tests/unit/test_r179_com_positions_failclosed.py

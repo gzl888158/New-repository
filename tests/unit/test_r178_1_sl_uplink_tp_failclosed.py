@@ -113,6 +113,7 @@ def _seed_tp(com, oid="OLDTP", price=1.10, qty=5.0, side="long", lev=3, symbol=S
 
 def _set_positions(okx, positions, coins_scale=1.0):
     okx.get_positions = Mock(return_value=list(positions))
+    okx.get_positions_checked = Mock(return_value=list(positions))  # r179 批外②：COM 改调 checked
     okx.contracts_to_coins = Mock(side_effect=lambda symbol, qty: qty * coins_scale)
 
 

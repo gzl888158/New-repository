@@ -133,8 +133,8 @@ class TestOrphanCleanupCannotReachManualOrders:
         com = _com()
         await _sync(com, [_algo("MANUAL1", "DOGE-USDT-SWAP", "", "long")])
 
-        com._okx_client.get_positions = Mock(return_value=[])  # 该标的确无持仓
-        com._okx_client.cancel_algo_order = Mock(return_value={})
+        com._okx_client.get_positions_checked = Mock(return_value=[])  # 该标的确无持仓
+        com._okx_client.cancel_algo_order = Mock(return_value={"success": True})
         cleaned = await com.cleanup_orphaned_orders()
 
         assert cleaned == 0
@@ -146,8 +146,8 @@ class TestOrphanCleanupCannotReachManualOrders:
         com = _com()
         await _sync(com, [_algo("OWN1", "ETH-USDT-SWAP",
                                 "stoplossETHUSDTSWAPshort18283525", "short")])
-        com._okx_client.get_positions = Mock(return_value=[])
-        com._okx_client.cancel_algo_order = Mock(return_value={})
+        com._okx_client.get_positions_checked = Mock(return_value=[])
+        com._okx_client.cancel_algo_order = Mock(return_value={"success": True})
 
         assert await com.cleanup_orphaned_orders() == 1
         com._okx_client.cancel_algo_order.assert_called_once_with("ETH-USDT-SWAP", "OWN1")
@@ -160,7 +160,7 @@ class TestOrphanCleanupCannotReachManualOrders:
         com._active_orders = {"OWN1": {"symbol": "ETH-USDT-SWAP", "side": "short",
                                        "is_algo": True,
                                        "algo_cl_ord_id": "stoplossETHUSDTSWAPshort18283525"}}
-        com._okx_client.get_positions = Mock(return_value=[])
+        com._okx_client.get_positions_checked = Mock(return_value=[])
         com._okx_client.cancel_algo_order = Mock(side_effect=RuntimeError("51199"))
         com._okx_client.cancel_order = Mock()
 
@@ -179,7 +179,7 @@ class TestOrphanCleanupCannotReachManualOrders:
         com._active_orders = {"OWN1": {"symbol": "ETH-USDT-SWAP", "side": "short",
                                        "is_algo": True,
                                        "algo_cl_ord_id": "takeprofitETHUSDTSWAPlong188353e"}}
-        com._okx_client.get_positions = Mock(return_value=[])
+        com._okx_client.get_positions_checked = Mock(return_value=[])
         com._okx_client.cancel_algo_order = Mock(side_effect=TimeoutError("10s"))
 
         with patch("core.conditional_order_manager.logger"):

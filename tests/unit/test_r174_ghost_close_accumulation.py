@@ -267,8 +267,8 @@ class TestOrphanCleanupManualGuard:
             "SL1": {"symbol": SYMBOL, "side": "short", "is_algo": True,
                     "algo_cl_ord_id": "stoplossSUIUSDTSWAPshort1"},
         }
-        com._okx_client.get_positions = Mock(return_value=[])
-        com._okx_client.cancel_algo_order = Mock(return_value={})
+        com._okx_client.get_positions_checked = Mock(return_value=[])
+        com._okx_client.cancel_algo_order = Mock(return_value={"success": True})
 
         with patch("core.conditional_order_manager.is_protected_symbol",
                    side_effect=lambda symbol, reason="": symbol == SYMBOL):

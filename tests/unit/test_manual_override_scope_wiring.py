@@ -209,7 +209,7 @@ def test_heartbeat_does_not_restore_stop_loss_for_protected_position():
     com = _com([])
     com._heartbeat_enabled = True
     com._last_heartbeat_at = 0.0
-    com._okx_client.get_positions = Mock(return_value=[
+    com._okx_client.get_positions_checked = Mock(return_value=[
         {"instId": SYMBOL, "posSide": "long", "pos": "503", "lever": "20",
          "markPx": "0.0099", "avgPx": "0.0101"},
         {"instId": OTHER, "posSide": "long", "pos": "5", "lever": "20",

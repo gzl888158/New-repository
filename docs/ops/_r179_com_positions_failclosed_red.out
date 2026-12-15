@@ -1,0 +1,128 @@
+# r179 批外②红证：COM 持仓查询失败语义 fail-closed ＋ 撤单未确认不摘登记（tests/unit/test_r179_com_positions_failclosed.py 新增 16 例）
+# 跑于 2026-12-15 14:22:41，HEAD 3cf9c09（工作区生产代码尚未修复，修复前状态）；BelowNormal；stderr 0 字节。
+# 由头（实盘两次复发，见 _r179_1424_xrp_failopen_recurrence.out）：
+#   - 2026-12-15 14:06–14:09 / 14:21–14:24 两轮 Cloudflare HTTP 403 突发（_make_request 对 HTTP>=400 返回 {"code":"403"}，
+#     get_positions_checked() 返回 None；OKXClient.get_positions() 把 None 吞成 []）。
+#   - COM 8 处 `get_positions()` 后的 `if positions is None` 守卫全是死代码：403 期间 cleanup_orphaned_orders 把查询失败
+#     当「确认无仓」→ 判 4 条在持条件单为孤儿 → cancel_algo_order 遇 403 返回 None 不抛异常 → 仍计 cleaned 并 pop 本地登记
+#     （fail-open：本地以为撤了、实单仍在，随后 _sync_with_exchange 以交易所 posSide=net 重新认领 → 下一轮清理按
+#     net≠long 判孤儿并真撤 → 持仓裸奔至心跳重挂）。
+#   - 同族：cancel_all_conditional_orders / _handle_51261_overflow 忽略撤单返回值；get_protection_view 的 `elf._okx_client`
+#     NameError（13f449b5d 引入）被 except 吞 → 保护视图恒空。
+# 命令: pytest tests/unit/test_r179_com_positions_failclosed.py -q --tb=short -p no:cacheprovider（BelowNormal；stderr 空 0 字节）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 16 items
+
+tests\unit\test_r179_com_positions_failclosed.py FFFF..FF.FFF.F.F        [100%]
+
+================================== FAILURES ===================================
+E   assert '.get_positions(' not in 'class Condi...oin(parts)\n'
+      
+      '.get_positions(' is contained here:
+        okx_client.get_positions()
+                except Exception as e:
+                    logger.debug(f"P1-5: get_positions exception for {symbol}: {e}")
+                    return None
+                if positions is None:...
+      
+      ...Full output truncated (1305 lines hidden), use '-vv' to show
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:78: assert '.get_positions(' not in 'class Condi...oin(parts)\n'
+E   assert 1 == 0
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:41.871 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-15 14:22:41.874 | INFO     | core.conditional_order_manager:cleanup_orphaned_orders:2818 - Cleaned orphaned conditional order: SL1 clOrdId=- for XRP-USDT-SWAP/long (position gone or flipped)
+2026-12-15 14:22:41.874 | INFO     | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Orphan cleanup receipt: cancelled=1 failed_kept_for_retry=0 protected_skipped=0
+2026-12-15 14:22:41.874 | INFO     | core.conditional_order_manager:cleanup_orphaned_orders:2867 - Orphan cleanup: removed 1 stale/failed/orphaned orders (orphans=1, stale_failed=0, stale_pending=0)
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:92: assert 1 == 0
+E   assert 1 == 0
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:41.907 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-15 14:22:41.909 | INFO     | core.conditional_order_manager:cleanup_orphaned_orders:2818 - Cleaned orphaned conditional order: SL1 clOrdId=- for XRP-USDT-SWAP/long (position gone or flipped)
+2026-12-15 14:22:41.910 | INFO     | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Orphan cleanup receipt: cancelled=1 failed_kept_for_retry=0 protected_skipped=0
+2026-12-15 14:22:41.910 | INFO     | core.conditional_order_manager:cleanup_orphaned_orders:2867 - Orphan cleanup: removed 1 stale/failed/orphaned orders (orphans=1, stale_failed=0, stale_pending=0)
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:108: assert 1 == 0
+E   assert 1 == 0
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:41.920 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-15 14:22:41.921 | INFO     | core.conditional_order_manager:cleanup_orphaned_orders:2818 - Cleaned orphaned conditional order: O1 clOrdId=- for BTC-USDT-SWAP/long (position gone or flipped)
+2026-12-15 14:22:41.921 | INFO     | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Orphan cleanup receipt: cancelled=1 failed_kept_for_retry=0 protected_skipped=0
+2026-12-15 14:22:41.921 | INFO     | core.conditional_order_manager:cleanup_orphaned_orders:2867 - Orphan cleanup: removed 1 stale/failed/orphaned orders (orphans=1, stale_failed=0, stale_pending=0)
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:123: assert 1 == 0
+E   assert 0.0 is None
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:42.018 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:163: assert 0.0 is None
+E   AssertionError: assert 0.0 is None
+     +  where 0.0 = _find_exchange_position_qty('XRP-USDT-SWAP', 'long')
+     +    where _find_exchange_position_qty = <core.conditional_order_manager.ConditionalOrderManager object at 0x00000275C1D82660>._find_exchange_position_qty
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:42.034 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:169: AssertionError: assert 0.0 is None
+E   AssertionError: Expected mock to not have been awaited. Awaited 1 times.
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:42.056 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+C:\Program Files\Python312\Lib\unittest\mock.py:2400: AssertionError: Expected mock to not have been awaited. Awaited 1 times.
+E   assert 1 == 0
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:42.071 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-15 14:22:42.073 | INFO     | core.conditional_order_manager:_handle_51261_overflow:1999 - 51261 cleanup: removed orphan algo order OWN1 for ETH-USDT-SWAP
+2026-12-15 14:22:42.073 | WARNING  | core.conditional_order_manager:_handle_51261_overflow:2005 - 51261 cleanup: removed 1 stale algo orders to free quota
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:202: assert 1 == 0
+E   assert 1 == 0
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:42.083 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-15 14:22:42.084 | INFO     | core.conditional_order_manager:_handle_51261_overflow:1999 - 51261 cleanup: removed orphan algo order OWN1 for ETH-USDT-SWAP
+2026-12-15 14:22:42.084 | WARNING  | core.conditional_order_manager:_handle_51261_overflow:2005 - 51261 cleanup: removed 1 stale algo orders to free quota
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:217: assert 1 == 0
+E   AssertionError: assert 'A1' in {}
+     +  where {} = <core.conditional_order_manager.ConditionalOrderManager object at 0x00000275C1D18380>._active_orders
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:42.106 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-15 14:22:42.107 | INFO     | core.conditional_order_manager:cancel_all_conditional_orders:1503 - Canceled 1/1 conditional orders for XRP-USDT-SWAP
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:244: AssertionError: assert 'A1' in {}
+E   AssertionError: assert [] == [{'instId': '...pos': '0.07'}]
+      
+      Right contains one more item: {'instId': 'XRP-USDT-SWAP', 'posSide': 'long', 'pos': '0.07'}
+      Use -v to get more diff
+---------------------------- Captured stderr call -----------------------------
+2026-12-15 14:22:42.127 | INFO     | core.conditional_order_manager:__init__:208 - ConditionalOrderManager initialized: 0 active orders loaded
+2026-12-15 14:22:42.127 | WARNING  | core.conditional_order_manager:get_protection_view:2904 - get_protection_view failed to fetch positions/orders: name 'elf' is not defined
+E:\新建文件夹\okx_quant_trading\tests\unit\test_r179_com_positions_failclosed.py:273: AssertionError: assert [] == [{'instId': '...pos': '0.07'}]
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r179_com_positions_failclosed.py::TestStructuralGate::test_com_has_no_lenient_get_positions_calls
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r179_com_positions_failclosed.py::TestStructuralGate::test_com_has_no_lenient_get_positions_calls
+FAILED tests/unit/test_r179_com_positions_failclosed.py::TestCleanupFailClosed::test_positions_query_failure_skips_cleanup
+FAILED tests/unit/test_r179_com_positions_failclosed.py::TestCleanupFailClosed::test_algo_cancel_unconfirmed_keeps_registration
+FAILED tests/unit/test_r179_com_positions_failclosed.py::TestCleanupFailClosed::test_normal_order_cancel_unconfirmed_keeps_registration
+FAILED tests/unit/test_r179_com_positions_failclosed.py::TestNetPositionFailClosed::test_query_failure_returns_none_not_zero
+FAILED tests/unit/test_r179_com_positions_failclosed.py::TestNetPositionFailClosed::test_find_exchange_position_qty_failure_returns_none
+FAILED tests/unit/test_r179_com_positions_failclosed.py::TestHeartbeatFailClosed::test_query_failure_returns_before_sync
+FAILED tests/unit/test_r179_com_positions_failclosed.py::Test51261FailClosed::test_positions_failure_skips_orphan_priority
+FAILED tests/unit/test_r179_com_positions_failclosed.py::Test51261FailClosed::test_cancel_unconfirmed_keeps_registration
+FAILED tests/unit/test_r179_com_positions_failclosed.py::TestCancelAllFailClosed::test_unconfirmed_cancel_keeps_registration
+FAILED tests/unit/test_r179_com_positions_failclosed.py::TestProtectionView::test_get_protection_view_passes_fetched_data
+================== 11 failed, 5 passed, 2 warnings in 4.39s ===================
+exit=[1] priority=BelowNormal
+# 注1：11 failed / 5 passed。failed：结构门禁（COM 源码仍含 .get_positions(）；cleanup 查询失败不跳过；algo 撤单 None 仍清；
+#      普通单撤单 None 仍清；_get_net_position_for_symbol 返回 0.0 而非 None；_find_exchange_position_qty 返回 0.0 而非 None；
+#      heartbeat_check 查询失败仍继续 _sync_with_exchange；_handle_51261_overflow 失败不跳过第二优先级/撤单 None 仍清；
+#      cancel_all 撤单 None 仍摘登记；get_protection_view NameError 返回空。
+# 注2：5 passed 为反向控制/已确认空仓用例（确认撤单摘登记、51400 幂等、确认空仓 0.0、确认撤单清理、确认撤单移除）。
+# 注3：红跑全部对 fake client（_ProdSemanticsClient）操作，_save_active_orders mock、_orders_file 指向 tmp_path，零实盘写入。

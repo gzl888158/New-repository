@@ -1,0 +1,37 @@
+# r179 批外绿证：_make_gr 包装 risk.equity_ledger.atomic_write_ledger 强制写 tmp_path/equity_ledger.json 后 2026-12-15 12:44:03
+# 命令: pytest tests/unit/test_r136_peak_repair.py tests/unit/test_r138_equity_ledger.py -q --tb=short -p no:cacheprovider（BelowNormal）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 29 items
+
+tests\unit\test_r136_peak_repair.py ...........                          [ 37%]
+tests\unit\test_r138_equity_ledger.py ..................                 [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_r136_peak_repair.py::TestProposalHash::test_proposal_idempotent_same_inputs_same_hash
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 29 passed, 1 warning in 4.67s ========================
+exit=[0] priority=BelowNormal
+# 注1：test_r136_peak_repair.py 11 passed（原 10 例 + 新增隔离用例 1 例）；test_r138_equity_ledger.py 18 passed；合计 29 passed。
+# 注2：绿跑后实盘 data/equity_ledger.json writers.pid=11028、revision 17061→17062（运行引擎连续推进）、account_equity 30.052105 —— 测试未改写实盘 ledger。
+# 注3：state-guard warning 为已知容忍项（journal_pid33020 未收口会话镜像，只留痕不回写）。
+# 注4：仅改测试文件（tests/unit/test_r136_peak_repair.py +24/-0），生产 LOC 不变；复杂度门禁（不 --update）输出与 r179 P2 gate 完全一致：
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +567 (271393 -> 271960)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 713 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_risk_gate_sync.py: 276 -> 279 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 risk/global_risk.py: 2540 -> 2543 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+RC=1（预期，未 --update）
+# py_compile: tests/unit/test_r136_peak_repair.py -> OK (pytest 已导入执行)

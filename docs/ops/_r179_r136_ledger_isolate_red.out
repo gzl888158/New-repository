@@ -1,0 +1,33 @@
+# r179 批外红证：test_r136_peak_repair.py 新增 test_export_risk_status_isolates_equity_ledger_to_tmp（先红后绿）2026-12-15 12:43:52
+# 命令: pytest tests/unit/test_r136_peak_repair.py -q --tb=short -p no:cacheprovider -k isolates_equity_ledger（BelowNormal）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 11 items / 10 deselected / 1 selected
+
+tests\unit\test_r136_peak_repair.py F                                    [100%]
+
+================================== FAILURES ===================================
+____________ test_export_risk_status_isolates_equity_ledger_to_tmp ____________
+tests\unit\test_r136_peak_repair.py:233: in test_export_risk_status_isolates_equity_ledger_to_tmp
+    assert calls[-1] == str(tmp_path / "equity_ledger.json")
+E   AssertionError: assert None == 'C:\\Users\\A\\AppData\\Local\\Temp\\pytest-of-A\\pytest-4507\\test_export_risk_status_isolat0\\equity_ledger.json'
+E    +  where 'C:\\Users\\A\\AppData\\Local\\Temp\\pytest-of-A\\pytest-4507\\test_export_risk_status_isolat0\\equity_ledger.json' = str((WindowsPath('C:/Users/A/AppData/Local/Temp/pytest-of-A/pytest-4507/test_export_risk_status_isolat0') / 'equity_ledger.json'))
+============================== warnings summary ===============================
+tests/unit/test_r136_peak_repair.py::test_export_risk_status_isolates_equity_ledger_to_tmp
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r136_peak_repair.py::test_export_risk_status_isolates_equity_ledger_to_tmp
+================= 1 failed, 10 deselected, 1 warning in 3.18s =================
+exit=[1] priority=BelowNormal
+# 注：唯一失败为新增用例预期红灯（calls[-1]=None：_make_gr 未隔离，r138 双写调用 atomic_write_ledger 未带 path）；
+#     spy 已在红跑前拦截 atomic_write_ledger，红跑零实盘写入（实盘 data/equity_ledger.json 红跑前后 writers.pid=11028、revision 17060→17061 由运行引擎连续推进、account_equity 30.0521）。

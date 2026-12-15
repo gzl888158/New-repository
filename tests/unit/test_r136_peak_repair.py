@@ -173,10 +173,17 @@ class _StubOKX:
 
 def _make_gr(monkeypatch, tmp_path):
     import risk.global_risk as gr_mod
+    import risk.equity_ledger as el_mod
 
     status_path = tmp_path / "risk_status.json"
     status_path.write_text(json.dumps({"engine_peak_equity": 461.2169}), encoding="utf-8")
     monkeypatch.setattr(gr_mod, "RISK_STATUS_PATH", str(status_path))
+    # r179 批外：r138 双写默认落 ./data/equity_ledger.json（默认参数 def 时绑定，patch 常量无效），
+    # 必须包装成显式 tmp 路径，避免测试 fixture 改写实盘 data/equity_ledger.json。
+    ledger_path = tmp_path / "equity_ledger.json"
+    orig_write = el_mod.atomic_write_ledger
+    monkeypatch.setattr(el_mod, "atomic_write_ledger",
+                        lambda payload, path=None: orig_write(payload, str(ledger_path)))
     gr = gr_mod.GlobalRiskControl(_risk_cfg(tmp_path), MagicMock(), _StubOKX(), MagicMock())
     return gr_mod, gr, status_path
 
@@ -214,3 +221,20 @@ async def test_initialize_equity_without_signed_file_keeps_existing_behavior(mon
     assert gr._engine_peak_equity == pytest.approx(461.2169)
     assert gr._peak_repair_id is None
     assert gr._peak_repair_info is None
+
+
+def test_export_risk_status_isolates_equity_ledger_to_tmp(monkeypatch, tmp_path):
+    """r179 批外：r138 双写必须隔离到 tmp_path；否则 fixture 改写实盘 data/equity_ledger.json。
+
+    spy 须在 _make_gr 之前装入：_make_gr 的隔离包装把 spy 链到 tmp 路径；
+    红灯（未隔离）时 spy 收到默认 path（None），全程不触碰实盘文件。
+    """
+    import risk.equity_ledger as el_mod
+
+    calls = []
+    monkeypatch.setattr(el_mod, "atomic_write_ledger",
+                        lambda payload, path=None: (calls.append(path), True)[1])
+    gr_mod, gr, _ = _make_gr(monkeypatch, tmp_path)
+    gr._export_risk_status()
+    assert calls, "r138 双写未被调用（口径变化需同步本用例）"
+    assert calls[-1] == str(tmp_path / "equity_ledger.json")

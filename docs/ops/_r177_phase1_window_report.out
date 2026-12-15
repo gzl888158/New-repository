@@ -1,0 +1,90 @@
+# r177 Phase 1 影子窗（截断口径 2026-12-14 12:07:07 -> 2026-12-15 10:48:56，22h41m49s = 24h 的 94.57%）验收统计原文
+# 生成：2026-12-15 12:45（只读脚本 collect_window_stats.py：只读 data/shadow_intents.jsonl、data/allocation_decisions.jsonl、data/orders.db(mode=ro)、logs/trading_2026-12-14.log.zip + trading_2026-12-15.log、data/risk_status.json、data/kill_switch_state.json、data/boot_fingerprint.json、data/manual_override_positions.json；不写任何 data/ 文件）
+# 窗口内运行 357d8d5（无 r177.1）；10:50:57 装载 10fa1b1（r177.1+r177.2+r179）；截断后数据仅作参考
+=== [A] 窗口口径 ===
+window: 2026-12-14T12:07:07 -> 2026-12-15T10:48:56  duration=22:41:49 (94.57% of 24h)
+note: 10:50:57 装载 10fa1b1（r177.1 旁路只放池内+allow_pool 标签）在截断点 10:48:56 之后；窗口内运行的是 357d8d5 旁路旧语义
+
+=== [B] shadow_intents（窗口内） ===
+intents: 1948 verdicts: 1948 paired: 1948 orphan_verdicts: 0
+modes: {'shadow': 1948} phases: {'pre_risk_gate': 1948}
+verdicts: {'passed': 1943, 'blocked': 5} blocked reasons: {'risk_gate_blocked:L1_pre_trade': 3, 'risk_gate_blocked:L2_in_trade': 2}
+opens: 1946 closes: 2
+intents by symbol: [('ETH', 917), ('BTC', 626), ('SUI', 147), ('XRP', 131), ('ARB', 127)]
+intents by strategy: [('ema_trend', 1543), ('grid', 395), ('trend', 10)]
+opens by symbol: [('ETH', 917), ('BTC', 626), ('SUI', 147), ('XRP', 129), ('ARB', 127)]
+opens by strategy: [('ema_trend', 1543), ('grid', 395), ('trend', 8)]
+opens by symbol+strategy: [(('ETH', 'ema_trend'), 917), (('BTC', 'ema_trend'), 626), (('SUI', 'grid'), 145), (('ARB', 'grid'), 125), (('XRP', 'grid'), 125), (('XRP', 'trend'), 4), (('SUI', 'trend'), 2), (('ARB', 'trend'), 2)]
+opens pool vs nonpool: 403 / 1543 (pool 20.7%)
+first/last intent: 2026-12-14T14:13:57.721478 | 2026-12-15T10:47:55.356131
+  close: 2026-12-15T00:47:44.185317 XRP-USDT-SWAP trend long notional=0.7087
+  close: 2026-12-15T06:32:48.229226 XRP-USDT-SWAP trend long notional=0.4186
+open notional: n=1946 min=5.4081 p50=5.4860 p95=6.0001 p99=6.0002 max=6.000233
+  strict in[5,6]: 1618 (83.14%)  <=6.0005: 1946 (100.00%)  >6.0: 328  >6.0005: 0  >8: 0
+  open ARB: n=127 min=5.4253 max=5.533964 in[5,6]=127 (100.0%) >6=0 >6.0005=0
+  open BTC: n=626 min=5.4081 max=6.000233 in[5,6]=505 (80.7%) >6=121 >6.0005=0
+  open ETH: n=917 min=5.4088 max=6.000007 in[5,6]=710 (77.4%) >6=207 >6.0005=0
+  open SUI: n=147 min=5.4215 max=5.579778 in[5,6]=147 (100.0%) >6=0 >6.0005=0
+  open XRP: n=129 min=5.4265 max=5.529252 in[5,6]=129 (100.0%) >6=0 >6.0005=0
+passed opens: n=1941 min=5.4081 max=6.000233 in[5,6]=1614 (83.2%) >6=327 >8=0
+
+=== [C] allocation_decisions（窗口内） ===
+total: 1939 modes: {'focused': 1939} allowed: 709 denied: 1230
+reasons: [('symbol_not_focused', 983), ('allow', 707), ('single_position_limit', 176), ('strategy_not_focused', 71), ('allow_pool', 2)]
+allow_pool rows: 2
+  allow_pool: 2026-12-15T10:08:12.663 SUI-USDT-SWAP grid alloc= 1.0 open_pos_cnt= 0
+  allow_pool: 2026-12-15T10:41:15.970 SUI-USDT-SWAP grid alloc= 1.0 open_pos_cnt= 0
+allow_pool by strategy: {'grid': 2} by symbol: {'SUI': 2}
+allow_pool by symbol: {'SUI': 2}
+allowed by symbol: [('ETH', 337), ('BTC', 219), ('XRP', 52), ('SUI', 51), ('ARB', 50)]
+allowed pool vs nonpool: 153 / 556
+allowed by reason+poolflag: [(('allow', 'nonpool'), 556), (('allow', 'pool'), 151), (('allow_pool', 'pool'), 2)]
+single_position_limit by symbol: [('SUI', 69), ('ARB', 58), ('XRP', 49)]
+symbol_not_focused by symbol: [('ETH', 578), ('BTC', 405)]
+strategy_not_focused by symbol: [('SUI', 27), ('XRP', 25), ('ARB', 19)]
+open_position_count dist: [(1, 1860), (0, 79)]
+op=0 rows: 79 span: 2026-12-15T10:06:09.626 -> 2026-12-15T10:47:55.364
+op=0 reasons: [('symbol_not_focused', 63), ('allow', 11), ('strategy_not_focused', 3), ('allow_pool', 2)] allowed by sym: [('ETH', 5), ('BTC', 5), ('SUI', 2), ('XRP', 1)]
+first/last decision ts: 2026-12-14T14:13:57.724 2026-12-15T10:47:55.364
+
+--- 截断后参考（10:48:56 -> 统计时点，运行 10fa1b1；非验收窗） ---
+decisions: 222 allowed: 11 reasons: [('symbol_not_focused', 193), ('strategy_not_focused', 18), ('allow_pool', 10), ('allow', 1)]
+allow_pool: 10 by symbol+strategy: [(('SUI', 'grid'), 8), (('ARB', 'grid'), 1), (('ARB', 'trend'), 1)]
+  first allow_pool: 2026-12-15T10:53:10.270 SUI-USDT-SWAP grid
+allowed by symbol: [('SUI', 8), ('ARB', 2), ('XRP', 1)]
+
+=== [D] orders.db（只读） ===
+total/min/max rowid: (17891, 1, 17891)
+status totals (all time): [('rejected', 15325), ('filled', 1994), ('cancelled', 572)]
+window rows: 709 | after-truncation rows(to now): 11 | all since START: 720
+window status: {'rejected': 709}
+window reject_reason: [('shadow_mode', 339), ('rejected_by_agent', 242), ('', 71), ('delayed_by_agent', 38), ('failed', 12), ('rejected_by_cost', 6), ('duplicate_intent', 1)]
+window exchange_order_id non-null: 0 | after-truncation non-null: 0
+window by symbol: [('ETH-USDT-SWAP', 337), ('BTC-USDT-SWAP', 219), ('XRP-USDT-SWAP', 52), ('SUI-USDT-SWAP', 51), ('ARB-USDT-SWAP', 50)]
+window by strategy: [('ema_trend', 556), ('grid', 152), ('trend', 1)]
+window pool vs nonpool: 153 / 556
+window pool by symbol: [('XRP-USDT-SWAP', 52), ('SUI-USDT-SWAP', 51), ('ARB-USDT-SWAP', 50)]
+window shadow_mode by symbol: [('ETH-USDT-SWAP', 150), ('BTC-USDT-SWAP', 77), ('SUI-USDT-SWAP', 39), ('XRP-USDT-SWAP', 38), ('ARB-USDT-SWAP', 35)]
+window shadow_mode pool vs nonpool: 112 / 227
+window pool reject_reason: [('shadow_mode', 112), ('', 16), ('failed', 12), ('rejected_by_cost', 6), ('delayed_by_agent', 6), ('rejected_by_agent', 1)]
+after-truncation status: {'rejected': 11} reject: [('shadow_mode', 6), ('rejected_by_cost', 2), ('failed', 2), ('rejected_by_agent', 1)]
+
+=== [E] 日志扫描（trading_2026-12-14.log.zip + trading_2026-12-15.log；窗口内 12-14 12:07:07 -> 12-15 10:48:56） ===
+levels: {'INFO': 52501, 'DEBUG': 161642, 'WARNING': 24050, 'CRITICAL': 332, 'ERROR': 565}
+Traceback: 0 | [shadow] suppressed: 339 | first suppressed: ('2026-12-14 14:13:58', '2026-12-14 14:13:58.428 | INFO     | engine    | pid=20872 | evt-mxmvn9hm-00221 | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: SUI-USDT-SWAP short qty')
+suppressed by symbol: [('ETH-USDT-SWAP', 150), ('BTC-USDT-SWAP', 77), ('SUI-USDT-SWAP', 39), ('XRP-USDT-SWAP', 38), ('ARB-USDT-SWAP', 35)]
+CRITICAL families: [('manual_override_scope:is_protected_symbol（手动白名单 never_touch 跳过，设计内）', 285), ('manual_override_liveness（交易所确认无仓后释放豁免，设计内）', 30), ('[AGENT-CRITICAL]（AGENT 拒绝率阈值告警文案）', 9), ('position sync degraded（网络超时同步失败告警）', 6), ('#486 权益未可信（启动种子瞬态）', 1), ('other: [ALERT-CRITICAL] account_unreachable: 无法获取账户信息\n', 1)]
+ERROR families: [('TimeoutError/ServerTimeoutError（网络代理族）', 285), ('HTTPS/Proxy（代理族）', 112), ('Leverage set degraded（非阻塞）', 45), ('order_persistence patrol I/O', 42), ('API latency circuit breaker OPEN', 29), ('ALERT order_api_patrol_failed', 13), ('other: Failed to get positions: None\n', 10), ('other: Failed to get account info: None\n', 5), ('other: Persist loop error: \n', 4), ("other: Strategy 'scalping' not registered for hot-reload\n", 4), ('other: Failed to connect to public WebSocket:  (retry 1, backoff 2s)\n', 3), ('other: Position reconciliation aborted: exchange position query failed; no lo', 2), ('other: Failed to connect to private WebSocket: [WinError 64] 指定的网络名不再可用。 (ret', 2), ('other: Failed to check liquidation volume: \n', 1), ('other: Failed to fetch OKX positions for reconciliation, abort ghost cleanup\n', 1), ('other: Failed to connect to private WebSocket:  (retry 1, backoff 1s)\n', 1), ('other: Position consistency check aborted: exchange position query failed\n', 1), ('other: Failed to connect to public WebSocket:  (retry 1, backoff 1s)\n', 1), ('other: Failed to connect to private WebSocket:  (retry 2, backoff 5s)\n', 1), ('other: Failed to connect to public WebSocket: [WinError 64] 指定的网络名不再可用。 (retr', 1), ('other: Failed to connect to public WebSocket:  (retry 2, backoff 4s)\n', 1), ('other: Failed to connect to public WebSocket:  (retry 3, backoff 7s)\n', 1)]
+shadow 期交易所写调用痕迹:
+  Leverage set（已确认 2x 设置）: [('ETH-USDT-SWAP', 49), ('BTC-USDT-SWAP', 36), ('ARB-USDT-SWAP', 30), ('SUI-USDT-SWAP', 29), ('XRP-USDT-SWAP', 28)] total= 172
+  Leverage set degraded: [('ETH', 13), ('BTC', 12), ('ARB', 8), ('SUI', 7), ('XRP', 5)] total= 45
+  transfer 相关: {'skip:5.0 USDT': 1}
+
+=== [F] 运行态只读快照（统计时点） ===
+kill_switch_state: enabled= False | triggered_at= None | reason= r150 21U growth plan: L0 was auto-armed at 16:03 (risk_volatility 0.8754>0.6); 0 positions, equity 21.03, 21U bounds app
+risk_status: last_update= 2026-12-15T12:42:53.332591 is_paused= False process_running= True current_equity= 30.052093437794742 effective_peak= 30.05209719409636
+  engine_denominator= effective_peak denominators= {'effective_peak': 30.05209719409636, 'peak_equity': 909.4969693027576, 'initial_capital': 30.044636287734555}
+  manual_protection= {'protected_symbols': [], 'count': 0} keys= 33
+boot_fingerprint: commit= 10fa1b1 pid= 11028 tree_clean= True recorded_at= 2026-12-15T10:50:52
+manual_override_positions (live): {} count= 0
+done at 2026-12-15T12:42:59

@@ -1,0 +1,216 @@
+# r179 P2＋Phase 2 实盘 首笔实盘委托与 SL/TP 条件单证据（只读；生成时间 2026-12-15 13:03:34）
+# 背景：12:57:01 以 OKXQT_SHADOW_MIRROR=off 启动（HEAD 2d30606，engine pid 13584）；12:59:37 分配器放行 XRP-USDT-SWAP grid，
+# 12:59:50 首笔真实委托成交；随后引擎挂出 6 笔交易所条件单（2 SL＋4 TP）。本文件记录事实、根因与风险，不改任何配置/订单。
+
+## [1] 首笔实盘委托（orders.db rowid 17893；只读 sqlite）
+   rowid = 17893
+   trace_id = 'evt-mxo8fdbf-00005'
+   exchange_order_id = '4187874635511738369'
+   cl_ord_id = 'okxqtgridXRPSWA1797310788422grid'
+   algo_id = None
+   symbol = 'XRP-USDT-SWAP'
+   side = 'sell'
+   pos_side = 'short'
+   order_type = 'limit'
+   price = 0.7413
+   quantity = 7.000000000000001
+   filled_quantity = 7.000000000000001
+   status = 'filled'
+   strategy = 'grid'
+   create_time = 1797310777.2951357
+   update_time = 1797310800.9822125
+   reject_reason = None
+   raw_json 片段：{"symbol": "XRP-USDT-SWAP", "direction": "short", "price": 0.7413, "quantity": 7.29716084, "leverage": 2, "strategy_name": "grid", "signal_type": "grid_trade", "clOrdId": "", "order_type": "", "pending_price": 0.0, "pend …
+   orders.db status counts = {'cancelled': 572, 'filled': 1995, 'rejected': 15326}（filled 1994→1995，仅 +1；cancelled 572 / rejected 15326 不变）
+   orders.db max(rowid) = 17893
+   → XRP-USDT-SWAP short（grid），limit sell @0.7413，7.0 XRP＝0.07 张（ctVal=100），成交 @0.7414，名义≈5.19U（in 5–6U，≤8U），
+     margin 2.59U，fee 0.0026U，exchange_order_id=4187874635511738369，trace evt-mxo8fdbf-00005。
+   → 分配器：data/allocation_decisions.jsonl 12:59:37.118 XRP-USDT-SWAP grid allowed=True reason=allow op=0 trace=evt-mxo8fdbf-00005（focused_symbol 正常门）。
+
+## [2] 日志关键行（logs/trading_2026-12-15.log，12:59:37–13:00:22，非 DEBUG）
+   2026-12-15 12:59:37.141 | INFO     | engine    | pid=13584 | - | execution.order_queue:add_order:136 - Order added: ORD00000000, strategy: grid, priority: 3
+   2026-12-15 12:59:37.289 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | kernel.event_id:__enter__:150 - EVENT_START: [evt-mxo8fdbf-00005] execute_order XRP-USDT-SWAP
+   2026-12-15 12:59:37.290 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_lifecycle_manager:create_order:239 - Order created: ORD00000000
+   2026-12-15 12:59:37.292 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: queued -> validation
+   2026-12-15 12:59:37.293 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: validation -> executing
+   2026-12-15 12:59:37.297 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_persistence:create_order:346 - [order_persistence] create INIT: evt-mxo8fdbf-00005 XRP-USDT-SWAP
+   2026-12-15 12:59:39.306 | ERROR    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) XRP-USDT-SWAP 2x (posSide=short): 
+   2026-12-15 12:59:39.444 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.okx_client:set_leverage:2940 - Leverage set: XRP-USDT-SWAP 2x isolated (posSide=short)
+   2026-12-15 12:59:41.426 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._executor:_adjust_order_price:621 - SlippageOptimizer: XRP-USDT-SWAP sell offset=0.0560% regime=active ref=0.7416 -> opt=0.7412
+   2026-12-15 12:59:42.730 | ERROR    | engine    | pid=13584 | - | core.position_manager:_check_account_risk:883 - Account risk check error: TimeoutError: 
+   2026-12-15 12:59:47.246 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._executor:_check_trade_cost:825 - TradeCostAnalyzer PASSED XRP-USDT-SWAP: cost=0.1400%, breakeven=0.7401
+   2026-12-15 12:59:47.247 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core._agent_signal_checks:_check_minimum_profit_threshold:297 - P30: Min profit ok XRP-USDT-SWAP grid notional=5.4085 expected_profit=0.108170 min_required=0.016226 (fee=0.005409 x3)
+   2026-12-15 12:59:47.248 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.anti_debounce_engine:_compute_adaptive_multiplier:223 - AntiDebounce: volatility=1.0000 > threshold, multiplier=1.50
+   2026-12-15 12:59:47.249 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.anti_debounce_engine:_compute_adaptive_multiplier:239 - AntiDebounce: tier=nano, multiplier=1.95
+   2026-12-15 12:59:47.251 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._executor:_run_intelligent_agent_audit:899 - IntelligentAgent REDUCED XRP-USDT-SWAP: 7.2972 -> 2.9189 (高风险时段，仓位降至40%: 2.9189)
+   2026-12-15 12:59:48.410 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.okx_client:_transfer:2235 - Skip transfer 5.0 USDT: no available balance in 6
+   2026-12-15 12:59:48.411 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._capital_checks:_ensure_trading_balance:329 - Fund transfer skipped (unified account or already in trading)
+   2026-12-15 12:59:48.424 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._executor:_apply_fingerprint_masking:1028 - FingerprintMasker: XRP-USDT-SWAP qty 2.918864->2.918864, price 0.7412->0.7413
+   2026-12-15 12:59:50.261 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.okx_client:place_order:2336 - place_order request body: {"instId": "XRP-USDT-SWAP", "side": "sell", "ordType": "limit", "sz": "0.07", "tdMode": "isolated", "lever": "2", "clOrdId": "okxqtgridXRPSWA1797310788422grid", "px": "0.7413000000000001"}
+   2026-12-15 12:59:50.980 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._executor:_record_successful_submit:1122 - Order executed: 4187874635511738369, short XRP-USDT-SWAP @ 0.7413
+   2026-12-15 12:59:50.995 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_lifecycle_manager:update_status:280 - Order ORD00000000 status: executing -> pending
+   2026-12-15 12:59:50.996 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.account_manager:notify_order_placed:639 - Order placed: grid, margin_used=2.59
+   2026-12-15 12:59:51.000 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_persistence:transition_status:389 - [order_persistence] transition: evt-mxo8fdbf-00005 init -> pending
+   2026-12-15 12:59:53.731 | DEBUG    | engine    | pid=13584 | - | execution.order_persistence:transition_status:389 - [order_persistence] transition: evt-mxo8fdbf-00005 pending -> filled
+   2026-12-15 12:59:53.899 | INFO     | engine    | pid=13584 | - | data.trade_journal:_open_position:922 - Position opened: short XRP-USDT-SWAP @ 0.7414, qty: 7.0000, margin: 2.59, fee: 0.0026, strategy: grid
+   2026-12-15 12:59:54.349 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._executor:_resolve_fill_info:1389 - Partial fill detected for XRP-USDT-SWAP: fill_px=0.7414, fill_sz=0.07, state=filled (poll=1)
+   2026-12-15 12:59:54.480 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._executor:_execute_order_impl:2483 - [LATENCY] trace=evt-mxo8fdbf-00005 symbol=XRP-USDT-SWAP strategy=grid breakdown={"queue_wait":0.0,"prelude":0.0,"pretrade":9953.0,"risk":0.0,"post_risk":3016.0,"submit":719.0,"total":136
+   2026-12-15 12:59:54.481 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | kernel.event_id:__exit__:162 - EVENT_END: [evt-mxo8fdbf-00005] execute_order XRP-USDT-SWAP completed in 17193ms
+   2026-12-15 12:59:54.487 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._tp_sl_management:_compute_adaptive_tp_sl:60 - AdaptiveTpSlEngine computed TP/SL for XRP-USDT-SWAP: SL=0.7535, TP=0.7114 (mode=trailing), signal_SL=0.7535 约束: 0.7653 -> 0.7535（只紧不宽）
+   2026-12-15 12:59:58.937 | DEBUG    | engine    | pid=13584 | - | core.okx_client:set_leverage:2940 - Leverage set: XRP-USDT-SWAP 2x isolated (posSide=short)
+   2026-12-15 12:59:59.976 | WARNING  | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_stop_loss:984 - #219 XRP-USDT-SWAP SL 净仓 0.07 < 层尺寸 7.000000000000001，按净仓注册（fail-loud，不静默缩量）
+   2026-12-15 13:00:00.466 | WARNING  | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_take_profit:1143 - #219 XRP-USDT-SWAP TP 净仓 0.07 < 层尺寸 2.0，按净仓注册（fail-loud，不静默缩量）
+   2026-12-15 13:00:00.982 | DEBUG    | engine    | pid=13584 | - | execution.order_persistence:transition_status:389 - [order_persistence] transition: evt-mxo8fdbf-00005 filled -> filled
+   2026-12-15 13:00:01.496 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "XRP-USDT-SWAP", "tdMode": "isolated", "side": "buy", "ordType": "conditional", "sz": "0.01", "lever": "2", "triggerType": "last", "tpTriggerPx": "0.737", "tpOrdPx": "-1", "reduceOn
+   2026-12-15 13:00:02.057 | WARNING  | engine    | pid=13584 | - | core.conditional_order_manager:place_stop_loss:984 - #219 XRP-USDT-SWAP SL 净仓 0.07 < 层尺寸 7.000000000000001，按净仓注册（fail-loud，不静默缩量）
+   2026-12-15 13:00:02.189 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "XRP-USDT-SWAP", "tdMode": "isolated", "side": "buy", "ordType": "conditional", "sz": "0.01", "lever": "2", "triggerType": "last", "slTriggerPx": "0.7535", "slOrdPx": "-1", "reduceO
+   2026-12-15 13:00:02.938 | DEBUG    | engine    | pid=13584 | - | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "XRP-USDT-SWAP", "tdMode": "isolated", "side": "buy", "ordType": "conditional", "sz": "0.01", "lever": "2", "triggerType": "last", "slTriggerPx": "0.7653", "slOrdPx": "-1", "reduceOnly": true, "algo
+   2026-12-15 13:00:05.678 | WARNING  | engine    | pid=13584 | - | core.conditional_order_manager:place_take_profit:1143 - #219 XRP-USDT-SWAP TP 净仓 0.07 < 层尺寸 3.5000000000000004，按净仓注册（fail-loud，不静默缩量）
+   2026-12-15 13:00:05.695 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_take_profit:1190 - Take profit placed for XRP-USDT-SWAP: 0.7370 (algoId=4187875129097433089)
+   2026-12-15 13:00:05.700 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_staged_take_profit:1372 - Staged TP near placed for XRP-USDT-SWAP: 0.7370 (40%)
+   2026-12-15 13:00:06.118 | DEBUG    | engine    | pid=13584 | - | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "XRP-USDT-SWAP", "tdMode": "isolated", "side": "buy", "ordType": "conditional", "sz": "0.01", "lever": "2", "triggerType": "last", "tpTriggerPx": "0.7114", "tpOrdPx": "-1", "reduceOnly": true, "algo
+   2026-12-15 13:00:07.658 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_stop_loss:1034 - Stop loss placed for XRP-USDT-SWAP: 0.7535 (algoId=4187875194528575489)
+   2026-12-15 13:00:07.658 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._tp_sl_management:_place_stop_loss:178 - Stop loss placed via manager for XRP-USDT-SWAP: 0.7535 (algoId=4187875194528575489)
+   2026-12-15 13:00:08.645 | WARNING  | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_take_profit:1143 - #219 XRP-USDT-SWAP TP 净仓 0.07 < 层尺寸 3.0，按净仓注册（fail-loud，不静默缩量）
+   2026-12-15 13:00:09.652 | INFO     | engine    | pid=13584 | - | core.conditional_order_manager:heartbeat_check:2663 - Heartbeat check: restored 2 missing conditional orders (SL/TP)
+   2026-12-15 13:00:09.658 | WARNING  | engine    | pid=13584 | - | core.conditional_order_manager:_heartbeat_loop:370 - Heartbeat loop restored 2 missing conditional orders
+   2026-12-15 13:00:10.233 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:_validate_placement_async:2308 - P1-5: SL 4187875194528575489 for XRP-USDT-SWAP confirmed live after 2s
+   2026-12-15 13:00:11.197 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "XRP-USDT-SWAP", "tdMode": "isolated", "side": "buy", "ordType": "conditional", "sz": "0.01", "lever": "2", "triggerType": "last", "tpTriggerPx": "0.7314", "tpOrdPx": "-1", "reduceO
+   2026-12-15 13:00:11.835 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_take_profit:1190 - Take profit placed for XRP-USDT-SWAP: 0.7314 (algoId=4187875335222308865)
+   2026-12-15 13:00:11.836 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_staged_take_profit:1372 - Staged TP mid placed for XRP-USDT-SWAP: 0.7314 (50%)
+   2026-12-15 13:00:12.743 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:_validate_placement_async:2285 - P1-6: Validated take_profit 4187875129097433089 for XRP-USDT-SWAP is active on exchange
+   2026-12-15 13:00:14.142 | WARNING  | engine    | pid=13584 | - | core.position_manager:_threshold_comparable_margin_ratio:644 - #174 量纲门禁: 交易所 mgnRatio=111.0662 超出小数阈值量纲，已跳过 margin_ratio 阈值判定（阈值 0.5/0.3）；若当小数比较会让每个持仓恒 CRITICAL——阈值语义待决策，见台账 #174
+   2026-12-15 13:00:14.316 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:_validate_placement_async:2285 - P1-6: Validated take_profit 4187875335222308865 for XRP-USDT-SWAP is active on exchange
+   2026-12-15 13:00:14.756 | WARNING  | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_take_profit:1143 - #219 XRP-USDT-SWAP TP 净仓 0.07 < 层尺寸 2.0，按净仓注册（fail-loud，不静默缩量）
+   2026-12-15 13:00:18.428 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "XRP-USDT-SWAP", "tdMode": "isolated", "side": "buy", "ordType": "conditional", "sz": "0.01", "lever": "2", "triggerType": "last", "tpTriggerPx": "0.7251", "tpOrdPx": "-1", "reduceO
+   2026-12-15 13:00:18.842 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_take_profit:1190 - Take profit placed for XRP-USDT-SWAP: 0.7251 (algoId=4187875570304659459)
+   2026-12-15 13:00:18.844 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:place_staged_take_profit:1372 - Staged TP far placed for XRP-USDT-SWAP: 0.7251 (10%)
+   2026-12-15 13:00:18.845 | INFO     | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._tp_sl_management:_place_staged_take_profit:296 - Staged TP placed via manager for XRP-USDT-SWAP: 3 stages
+   2026-12-15 13:00:19.985 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.conditional_order_manager:_validate_placement_async:2285 - P1-6: Validated take_profit 4187875570304659459 for XRP-USDT-SWAP is active on exchange
+   共 59 行。
+
+## [3] 三时点只读探针（只读，不写 data/）
+-- 3.1 12:58:39 post 探针（启动后、成交前；原文 docs/ops/_r179_p2_live_post_probe.out ）：positions 0 / pending 0 / conditional 0；orders.db max rowid 17892。
+-- 3.2 13:00:07 成交后 14s 探针（只读）：
+   [1] ticker BTC-USDT-SWAP last=44736.9
+   [2] account USDT cashBal=27.437246549722254 availBal=27.437246549722254 frozenBal=2.5927999999999995
+       totalEq=30.0192190606628
+   [3] exchange positions: 1
+       XRP-USDT-SWAP      short pos=-0.07 upl=-0.0021000000000005 margin=isolated
+   [4] exchange pending orders: 0
+   [5] exchange conditional algo orders: 5
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875335222308865
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875252107980801
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875194528575489
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875129097433089
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875047157510145
+   [local] profit_lock_state: 1 rows -> [('XRP-USDT-SWAP', 'short', '2026-12-15T13:00:13.466483')]
+   [local] stop_loss_state: 1 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-15T13:00:09.694114')]
+   orders.db status_counts= {'cancelled': 572, 'filled': 1995, 'rejected': 15326}
+   orders.db max(rowid)= 17893
+   conditional_orders active= {'4187875047157510145': {'symbol': 'XRP-USDT-SWAP', 'side': 'short', 'type': 'stop_loss', 'price': 0.7653, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'is_new_position': False, 'placed_ts': 1797310803.2496614, 'validation_state': 'confirmed'}, '4187875129097433089': 
+   shadow_intents_mtime= 2026-12-15 12:56:45 lines= 6780
+   allocation_decisions_mtime= 2026-12-15 12:59:37 lines= 5233
+-- 3.3 13:02:15 只读探针（成交 ~2min 后；原文随附本节）：
+   # r179 P2 实盘首笔成交后只读探针（持仓/SL-TP/条件单/账户）（只读；时间 2026-12-15 13:02:15）
+   [1] ticker BTC-USDT-SWAP last=44804
+   [2] account USDT cashBal=27.437246549722254 availBal=27.437246549722254 frozenBal=2.586499999999999
+       totalEq=30.013541505259283
+   [3] exchange positions: 1
+       XRP-USDT-SWAP      short pos=-0.07 upl=-0.0084000000000006 margin=isolated
+   [4] exchange pending orders: 0
+   [5] exchange conditional algo orders: 6
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875570304659459
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875335222308865
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875252107980801
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875194528575489
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875129097433089
+       XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875047157510145
+   [local] active_orders: 0 rows -> []
+   [local] pending_stop_losses: 0 rows -> []
+   [local] profit_lock_state: 1 rows -> [('XRP-USDT-SWAP', 'short', '2026-12-15T13:02:18.623000')]
+   [local] stop_loss_state: 1 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-15T13:02:15.996051')]
+   [local] stop_loss_state is NOT exposure evidence (keeps rows for closed positions)
+   [local] orders.db status counts: {'cancelled': 572, 'filled': 1995, 'rejected': 15326}
+   [local] non-terminal rows: 0
+   ## 本地状态与 orders.db 三态计数（只读）
+   orders.db status_counts= {'cancelled': 572, 'filled': 1995, 'rejected': 15326}
+   orders.db max(rowid)= 17893
+   position_state positions= {'XRP-USDT-SWAP:short': {'symbol': 'XRP-USDT-SWAP', 'side': 'short', 'quantity': 0.07, 'avg_cost': 0.7414, 'mark_price': 0.7424, 'unrealized_pnl': -0.007, 'realized_pnl': 0.0, 'margin': 2.5949, 'leverage': 2, 'notional_usd': 5.192018944, 'liquidation_price': 1.107017969138875, 'margin_ratio': 110.66211685823751, 'strategy_name': 'grid', 'entry_time': 1797310803.6288018, 'status': 'active', '
+   conditional_orders.json（saved_at 13:02:19.319226）6 条 active，本地 quantity 全记 0.07：
+      4187875047157510145 SL 0.7653 qty 0.07 confirmed | 4187875194528575489 SL 0.7535 qty 0.07 confirmed
+      4187875129097433089 TP 0.7370 qty 0.07 | 4187875252107980801 TP 0.7114 qty 0.07 | 4187875335222308865 TP 0.7314 qty 0.07 | 4187875570304659459 TP 0.7251 qty 0.07
+   → 交易所 6 笔条件单（[5]）sz 全部 = 0.01 张（state=live），持仓 = -0.07 张（short），pending 0。
+   → 本地登记每笔 0.07 张，交易所实挂每笔 0.01 张：数量不一致（SL 2 笔×0.01=0.02 张＝2 XRP，覆盖 0.07 张持仓的 28.6%；
+     TP 4 笔×0.01=0.04 张＝4 XRP；六笔全触发合计 0.06 张 < 0.07 张，仍余 0.01 张）。
+
+## [4] 根因定位（静态阅读＋日志/探针交叉核对；属既有代码，非 P2 引入）
+- core/conditional_order_manager.py L226-254 `_get_net_position_for_symbol`：返回交易所 positions 的 `abs(pos)`（L250）＝**张数（contracts）**，
+  但 docstring L227 写作「币数」；13:00 探针 [3] 的 pos=-0.07 与 12:59:50 下单 sz=0.07 张 ↔ 7.0 XRP 对应 ctVal=100。
+- place_stop_loss L977-988 与 place_take_profit L1136-1147（#219 校正）：`net_pos < quantity` 比较时，net_pos=0.07（张）与层尺寸 quantity=7.0/3.5/3.0/2.0（币，XRP）
+  不同量纲 → 0.07 < 7.0 恒真 → 日志 WARNING「#219 … 净仓 0.07 < 层尺寸 7.000000000000001，按净仓注册（fail-loud，不静默缩量）」，quantity 被置为 0.07。
+- core/okx_client.py L2502 `_place_conditional_order` 期望入参为币数：L2517 `quantity = self.coin_to_contracts(symbol, quantity)` → 0.07 币 ÷ ctVal 100 = 0.0007 张；
+  L2523 `round_quantity_to_lot(..., round_up=False)`（kernel/contracts.py L102 `min_one_lot=True`）把 0.0007 张钳到最小 1 lot＝0.01 张 → 请求体 sz="0.01"。
+- 净效果：凡触发 #219 分支且入参被当币数换算的币种（contracts 数 < 币数，如 XRP ctVal=100），交易所条件单被钳成 1 张/笔；本地 `_active_orders` 记 0.07。
+- 历史归属：`git log -S "#219"` → 13ddafb（2026-11-23，fix(conditional_order): #219）；docs/ops/daily_report_2026-12-05.md 已有「#219 条件单仍报 TP/SL 净仓<层尺寸（#399 族，未动）」
+  记录；docs/ops/_r178_tp_sl_deepening.md 列 #219 在 SL 链路位置。P2（2660bd0）未触碰 conditional_order_manager.py / okx_client.py。
+- 补偿控制：引擎进程内 profit_lock / 追踪止损循环（orchestration/scheduler/_risk_monitor.py 的 probe_sl_trailing＋profit_lock_engine）仍在运行
+  （13:02:15 探针 profit_lock_state 有 XRP-USDT-SWAP short 行、stop_loss_state 有 grid XRP 行），但这是进程内软件兜底；交易所侧独立兜底只覆盖 2/7。
+
+## [5] 风险评估与 Phase 2 回滚阈值核对
+- 当前敞口：short 0.07 张＝7 XRP @0.7414，名义≈5.19U，2x 隔离保证金 2.59U，liq≈1.107；探针时 upl≈-0.002~-0.008U。
+- 保护缺口：若引擎进程/网络失联且仅靠交易所条件单——近端 SL 0.7535（+1.6%）只平 1 XRP，远端 SL 0.7653（+3.2%）再平 1 XRP，其余 5 XRP 无交易所侧止损；
+  TP 分档（设计 40%/50%/10% 等）实挂各 1 XRP，分层比例失真。金额上风险有限（2x 隔离），但属实盘资金安全缺陷，按用户优先级如实上报。
+- 回滚阈值逐项：① 池内来源当日亏损≥1.0U 或连亏 3 笔——未触发（当前浮亏 0.002–0.008U，0 笔平仓）；② 单笔名义>8U 或保证金超限——未触发（5.19U / 2.59U）；
+  ③ FAST-BLOCK 后仍放行——无；④ paused/L0/kill_switch/回撤异常——未触发（risk_status is_paused=False、kill_switch False）；
+  ⑤ 池相关未解释 ERROR/CRITICAL——无（本节为 WARNING #219，既有 #399 族、非池特有，不构成字面触发）。
+- 处置边界：未撤单/未改单/未改配置/未停引擎/未划转；是否人工补挂交易所 SL、是否按回滚流程处理、是否授权代码修复，均请用户拍板。
+
+## [6] 附：13:00:07 首探针原文（只读；docs/ops 归档时保留本节）
+# r179 P2＋Phase 2 首笔实盘委托后只读探针（只读；时间 2026-12-15 13:00:07）
+=== OKX read-only probe ===
+is_testnet=False proxy=http://127.0.0.1:7897
+
+[1] ticker BTC-USDT-SWAP last=44736.9
+
+[2] account USDT cashBal=27.437246549722254 availBal=27.437246549722254 frozenBal=2.5927999999999995
+    totalEq=30.0192190606628
+
+[3] exchange positions: 1
+    XRP-USDT-SWAP      short pos=-0.07 upl=-0.0021000000000005 margin=isolated
+
+[4] exchange pending orders: 0
+
+[5] exchange conditional algo orders: 5
+    XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875335222308865
+    XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875252107980801
+    XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875194528575489
+    XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875129097433089
+    XRP-USDT-SWAP      buy/conditional sz=0.01 state=live algoId=4187875047157510145
+
+--- local state ---
+[local] active_orders: 0 rows -> []
+[local] pending_stop_losses: 0 rows -> []
+[local] profit_lock_state: 1 rows -> [('XRP-USDT-SWAP', 'short', '2026-12-15T13:00:13.466483')]
+[local] stop_loss_state: 1 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-15T13:00:09.694114')]
+[local] stop_loss_state is NOT exposure evidence (keeps rows for closed positions)
+[local] orders.db status counts: {'cancelled': 572, 'filled': 1995, 'rejected': 15326}
+[local] non-terminal rows: 0
+
+=== done ===
+
+[stderr]
+[32m2026-12-15 13:00:09.095[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-15 13:00:09.098[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-15 13:00:09.102[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPI密钥池已初始化: 7个密钥[0m
+[32m2026-12-15 13:00:09.102[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+[32m2026-12-15 13:00:15.152[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m_mark_proxy_success[0m:[36m472[0m - [1mProxy http://127.0.0.1:7897 health restored (fail_count reset)[0m
+
+## 本地状态与 orders.db 三态计数（只读）
+orders.db status_counts= {'cancelled': 572, 'filled': 1995, 'rejected': 15326}
+orders.db max(rowid)= 17893
+position_state positions= {} position_count= None total_equity= 30.052147754287706 timestamp= 2026-12-15T12:58:24.357876
+conditional_orders active= {'4187875047157510145': {'symbol': 'XRP-USDT-SWAP', 'side': 'short', 'type': 'stop_loss', 'price': 0.7653, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'is_new_position': False, 'placed_ts': 1797310803.2496614, 'validation_state': 'confirmed'}, '4187875129097433089': {'symbol': 'XRP-USDT-SWAP', 'side': 'short', 'type': 'take_profit', 'price': 0.737, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797310805.6911755}, '4187875194528575489': {'symbol': 'XRP-USDT-SWAP', 'side': 'short', 'type': 'stop_loss', 'price': 0.7535, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'is_new_position': True, 'placed_ts': 1797310807.6582963, 'validation_state': 'confirmed'}, '4187875252107980801': {'symbol': 'XRP-USDT-SWAP', 'side': 'short', 'type': 'take_profit', 'price': 0.7114, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797310809.6473763}, '4187875335222308865': {'symbol': 'XRP-USDT-SWAP', 'side': 'short', 'type': 'take_profit', 'price': 0.7314, 'quantity': 0.07, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797310811.8310711}} saved_at= 2026-12-15T13:00:11.831071
+manual_override_positions= {}
+shadow_intents_mtime= 2026-12-15 12:56:45 lines= 6780
+allocation_decisions_mtime= 2026-12-15 12:59:37 lines= 5233

@@ -1,0 +1,41 @@
+# r179 P2 装载＋Phase 2 实盘放开 前预检基线（只读；时间 2026-12-15 12:56:40）
+=== OKX read-only probe ===
+is_testnet=False proxy=http://127.0.0.1:7897
+
+[1] ticker BTC-USDT-SWAP last=44749.9
+
+[2] account USDT cashBal=30.034741449722254 availBal=30.034741449722254 frozenBal=0
+    totalEq=30.024212140053084
+
+[3] exchange positions: 0
+
+[4] exchange pending orders: 0
+
+[5] exchange conditional algo orders: 0
+
+--- local state ---
+[local] active_orders: 0 rows -> []
+[local] pending_stop_losses: 0 rows -> []
+[local] profit_lock_state: 0 rows -> []
+[local] stop_loss_state: 1 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-14T12:06:22.218185')]
+[local] stop_loss_state is NOT exposure evidence (keeps rows for closed positions)
+[local] orders.db status counts: {'cancelled': 572, 'filled': 1994, 'rejected': 15326}
+[local] non-terminal rows: 0
+
+=== done ===
+
+[stderr]
+[32m2026-12-15 12:56:41.447[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-15 12:56:41.448[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-15 12:56:41.450[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPI密钥池已初始化: 7个密钥[0m
+[32m2026-12-15 12:56:41.450[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+[32m2026-12-15 12:56:46.970[0m | [33m[1mWARNING [0m | [36mutils.clock_skew[0m:[36m_alert_reuse[0m:[36m298[0m - [33m[1m[CLOCK_SKEW_STALE_REUSE] 探测失败但沿用上次好 skew=424ms（连续失败 1/3 周期，该读数已老 895s）——台账#403：修复 OS 时钟或代理后此 basis 自动消失[0m
+
+## 本地状态与 orders.db 三态计数（只读）
+orders.db status_counts= {'cancelled': 572, 'filled': 1994, 'rejected': 15326}
+orders.db max(rowid)= 17892
+position_state positions= {} position_count= None total_equity= 30.052134014529294 timestamp= 2026-12-15T12:55:08.585408
+conditional_orders active= {} saved_at= 2026-12-15T12:56:46.648570
+manual_override_positions= {}
+shadow_intents_mtime= 2026-12-15 12:56:45 lines= 6780
+allocation_decisions_mtime= 2026-12-15 12:56:45 lines= 5228

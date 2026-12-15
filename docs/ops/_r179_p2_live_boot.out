@@ -1,0 +1,169 @@
+# r179 P2（2660bd0）装载＋Phase 2 实盘放开 开机验收证据（HEAD 2d30606；启动进程环境 OKXQT_SHADOW_MIRROR=off，.env 仍 off 未改）
+# 生成时间：2026-12-15 12:59:38（本地）
+# 用户指令：「Phase 2 实盘放开，P2（2660bd0）装载」（2026-12-15 12:56 发令；Phase 1 影子续观 10:50:57→12:56:27 提前收口，2.09h）
+
+## [A] 装载对象与授权
+git HEAD=2d30606（2660bd0 P2 ＋ 其后 4 个 docs/test 提交 cac1119/da3b937/b52ecf3/2d30606）
+git diff --name-status 10fa1b1..HEAD：
+   A	docs/ops/_r177_phase1_ext_baseline.out
+   A	docs/ops/_r177_phase1_ext_observation.md
+   A	docs/ops/_r177_phase1_window_report.md
+   A	docs/ops/_r177_phase1_window_report.out
+   A	docs/ops/_r179_load_boot.out
+   A	docs/ops/_r179_load_pre_probe.out
+   A	docs/ops/_r179_load_stop.out
+   A	docs/ops/_r179_p2_gate.out
+   A	docs/ops/_r179_p2_green.out
+   A	docs/ops/_r179_p2_red.out
+   A	docs/ops/_r179_r136_ledger_isolate_green.out
+   A	docs/ops/_r179_r136_ledger_isolate_red.out
+   M	docs/ops_action_ledger.md
+   A	kernel/manual_override_publish.py
+   A	kernel/manual_override_reload.py
+   M	kernel/manual_protection_status.py
+   M	orchestration/scheduler/_manual_protection.py
+   M	orchestration/scheduler/_risk_gate_sync.py
+   M	tests/unit/test_r136_peak_repair.py
+   M	tests/unit/test_r179_manual_whitelist_gaps.py
+→ 相对运行中 10fa1b1 的生产代码变更仅 P2 的 5 个文件：kernel/manual_override_reload.py（新 47 行）、kernel/manual_override_publish.py（新 61 行）、kernel/manual_protection_status.py、orchestration/scheduler/_manual_protection.py、orchestration/scheduler/_risk_gate_sync.py；其余为测试与 docs。
+config（未改）：focused_allocation.candidate_pool_mode=True enabled=True candidate_pool=['XRP', 'SUI', 'ARB'] focus_strategy=auto focus_symbol=XRP; execution.shadow_mirror=None（缺省→off）; execution.orphan_position_auto_close=False; okx.is_testnet=False proxy=http://127.0.0.1:7897
+.env OKXQT_SHADOW_MIRROR=off（仅回显该值；未改 .env、未改 config）
+启动命令（12:57:01）：`$env:OKXQT_SHADOW_MIRROR="off"; Start-Process .venv\Scripts\python.exe start.py`（不再注入 shadow；与 .env 一致）
+
+## [B] 影子续观提前收口（10:50:57→12:56:27，2.09h；原文 docs/ops/_r177_phase1_ext_final.out）
+- 用户 12:56 发令 Phase 2＋P2，原 +12h/+24h 期满复评作废；收口前运行栈 10fa1b1＋shadow 全程只读。
+- decisions 245：allowed 12 全池内（SUI 9/ARB 2/XRP 1）；reasons: symbol_not_focused 212、strategy_not_focused 21、allow_pool 11、allow 1；op 全 0。
+- shadow_intents 246（全 shadow；passed 245/blocked 1）；opens 246/closes 0；名义 min 5.4079/p50 5.9575/p95 5.9890/p99 5.9915/max 5.991552；严格 in[5,6] 246（100.00%）、>6.0 0、>8U 0；池内 opens 33 vs 非池 213。
+- orders 窗口 12 行全 rejected、exchange_order_id 非空 0（shadow_mode 7↔日志 suppressed 7，均 SUI）；总量 rejected 15326/filled 1994/cancelled 572（filled/cancelled 相对 1994/572 零增量）。
+- 日志 Traceback 0；CRITICAL 2（#486 启动瞬态 1、account_unreachable 1）；无池相关；留痕 Leverage set 8＋degraded 2、transfer_to_trading TIMEOUT/skip 1。
+
+## [C] 停机（12:56:50，python stop.py；原文 docs/ops/_r179_p2_live_stop.out）
+- stop_rc=0；停栈前在途单普查 0 笔（干净）；通知 6 个进程退出并全部退出；清理 data/app.lock、data/startup_status.json、data/heartbeat.json；端口 8080 已释放。
+- 停机前只读基线（docs/ops/_r179_p2_live_pre_probe.out，12:56:40）：OKX positions 0 / pending 0 / conditional 0；orders.db {cancelled 572, filled 1994, rejected 15326} max rowid 17892；active_orders 0；manual_override_positions {}。
+
+## [D] 启动与最终栈
+- 12:57:01 启动，launched_pid=31164；startup_status.json：phase=running, start_time=12:57:14.878633, dashboard_port=8080, main_ready=true, dashboard_ready=true, startup_elapsed_seconds=12；/api/health 200（trading_engine=healthy, restart_count=0）。
+data/boot_fingerprint.json: {"commit": "2d30606", "role": "engine", "pid": 13584, "epoch": 1797310629.018267, "recorded_at": "2026-12-15T12:57:09", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "tree_digest": "clean", "dirty_count": 0, "dirty_py": [], "dirty_py_truncated": 0, "config_dirty": [], "tree_gaps": []}
+data/startup_status.json: {"phase": "running", "start_time": "2026-12-15T12:57:14.878633", "dashboard_url": "http://localhost:8080", "dashboard_port": 8080, "main_ready": true, "dashboard_ready": true, "startup_elapsed_seconds": 12}
+data/app.lock: 13584
+data/heartbeat.json: {"pid": 13584, "start_time": "2026-12-15T12:57:10.107486", "last_update": "2026-12-15T12:59:30.389060", "uptime_seconds": 140.3, "thread_count": 23, "status": "running"}
+注：heartbeat.json 为启动初写快照（随后由运行期刷新，pid=13584）；startup_status.json 为就绪时快照。
+GET /api/health -> 200 {"dashboard":"running","heartbeat_age_seconds":9,"restart_count":0,"status":"ok","timestamp":"2026-12-15T12:59:40.194135","trading_engine":"healthy","watchdog_phase":"running"}
+
+## [E] 进程链与 OKXQT_SHADOW_MIRROR（psutil 直读进程环境）
+pid=1632 ppid=5768 role=dashboard OKXQT_SHADOW_MIRROR='off' cmd=C:\Program Files\Python312\python.exe dashboard_api.py
+pid=5768 ppid=34684 role=dashboard OKXQT_SHADOW_MIRROR='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe dashboard_api.py
+pid=13584 ppid=16536 role=main(py) OKXQT_SHADOW_MIRROR='off' cmd=C:\Program Files\Python312\python.exe E:\新建文件夹\okx_quant_trading\main.py
+pid=16536 ppid=19444 role=main(py) OKXQT_SHADOW_MIRROR='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe E:\新建文件夹\okx_quant_trading\main.py
+pid=19444 ppid=22500 role=watchdog OKXQT_SHADOW_MIRROR='off' cmd=C:\Program Files\Python312\python.exe watchdog.py
+pid=22500 ppid=34684 role=watchdog OKXQT_SHADOW_MIRROR='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe watchdog.py
+pid=26712 ppid=31392 role=start_wrapper OKXQT_SHADOW_MIRROR='shadow' cmd=C:\Program Files\Python312\python.exe start.py
+pid=28916 ppid=32596 role=start_wrapper OKXQT_SHADOW_MIRROR='shadow' cmd=C:\Program Files\Python312\python.exe start.py
+pid=31164 ppid=23780 role=start_wrapper OKXQT_SHADOW_MIRROR='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=31392 ppid=26144 role=start_wrapper OKXQT_SHADOW_MIRROR='shadow' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=32436 ppid=17264 role=start_wrapper OKXQT_SHADOW_MIRROR='shadow' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=32596 ppid=4068 role=start_wrapper OKXQT_SHADOW_MIRROR='shadow' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=34684 ppid=31164 role=start_wrapper OKXQT_SHADOW_MIRROR='off' cmd=C:\Program Files\Python312\python.exe start.py
+pid=35928 ppid=32436 role=start_wrapper OKXQT_SHADOW_MIRROR='shadow' cmd=C:\Program Files\Python312\python.exe start.py
+注：当前栈入口链 31164(venv start.py 包装)→34684(base start.py)→22500/19444(watchdog)→16536(main shim)→13584(engine，data/app.lock=13584)；dashboard 5768→1632；全部 OKXQT_SHADOW_MIRROR=off。旧 start.py 包装进程对（31392→26712、32436→35928、32596→28916，属此前 shadow 装载的 launcher，等待 Enter、非栈入口、不持锁不占端口、无害）仍带 shadow 环境变量，未参与当前栈。
+
+## [F] 启动后日志审计（logs/trading_2026-12-15.log，自 12:57:00 起；error 日志同区间）
+-- whitelist_loaded（豁免表加载）: 1 条
+   2026-12-15 12:57:18.321 | INFO     | engine    | pid=13584 | - | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 0 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+-- [shadow] suppressed（实盘模式应 0）: 0 条
+-- shadow（任一提及，应 0）: 0 条
+-- Traceback（应 0）: 0 条
+-- 脏工作树 #368（应 0）: 0 条
+-- #486 权益未可信（预期仅启动首 tick 1 次）: 1 条
+   2026-12-15 12:57:21.847 | CRITICAL | engine    | pid=13584 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（30.05 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+-- r179/P2 日志（P2-a/b/c）: 0 条
+-- manual 告警（OWNERSHIP_CONFLICT/UNCOVERED，应 0）: 0 条
+-- order_placed 订阅（非真实委托）: 2 条
+   2026-12-15 12:57:17.333 | INFO     | engine    | pid=13584 | - | kernel.unified_layer:info:247 - Subscribed to order_placed
+   2026-12-15 12:57:18.834 | INFO     | engine    | pid=13584 | - | kernel.unified_layer:info:247 - Subscribed to order_placed
+-- Leverage set / transfer（写调用留痕）: 2 条
+   2026-12-15 12:59:39.306 | ERROR    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) XRP-USDT-SWAP 2x (posSide=short): 
+   2026-12-15 12:59:39.444 | DEBUG    | engine    | pid=13584 | evt-mxo8fdbf-00005 | core.okx_client:set_leverage:2940 - Leverage set: XRP-USDT-SWAP 2x isolated (posSide=short)
+-- 下单/成交事件（order_placed 之外的委托线索）: 5 条
+   2026-12-15 12:57:17.333 | INFO     | engine    | pid=13584 | - | kernel.unified_layer:info:247 - Subscribed to order_filled
+   2026-12-15 12:57:32.086 | DEBUG    | engine    | pid=13584 | - | orchestration.scheduler._monitoring:_reconcile_event_order_state:457 - Event replay reconcile OK: 0 placed / 0 filled / 0 closed
+   2026-12-15 12:58:38.052 | DEBUG    | engine    | pid=13584 | - | orchestration.scheduler._monitoring:_reconcile_event_order_state:457 - Event replay reconcile OK: 0 placed / 0 filled / 0 closed
+   2026-12-15 12:59:11.023 | DEBUG    | engine    | pid=13584 | - | strategies.grid_strategy._grid_lifecycle:_contract_grid:293 - P13: Grid BTC-USDT-SWAP empty (0 filled), rebuilding at current price 44720.0000
+   2026-12-15 12:59:21.244 | DEBUG    | engine    | pid=13584 | - | strategies.grid_strategy._grid_lifecycle:_contract_grid:293 - P13: Grid XRP-USDT-SWAP empty (0 filled), rebuilding at current price 0.7417
+-- 级别分布：{'INFO': 744, 'DEBUG': 716, 'WARNING': 59, 'CRITICAL': 1, 'ERROR': 2}
+-- logs/error_2026-12-15.log 自启动共 3 行：
+   2026-12-15 12:57:21.847 | CRITICAL | engine    | pid=13584 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（30.05 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+   2026-12-15 12:59:39.306 | ERROR    | engine    | pid=13584 | evt-mxo8fdbf-00005 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) XRP-USDT-SWAP 2x (posSide=short): 
+   2026-12-15 12:59:42.730 | ERROR    | engine    | pid=13584 | - | core.position_manager:_check_account_risk:883 - Account risk check error: TimeoutError: 
+
+## [G] 运行时状态（P2 生效核验）
+risk_status 采样1 @2026-12-15 12:59:45: last_update=2026-12-15T12:59:36.007509 current_equity=30.052145876405664 effective_peak=30.052151009143167 engine_peak_equity=55.31166848153401 is_paused=False process_running=True writer={'role': 'engine', 'pid': 13584, 'claimed': True, 'entry': 'main.py'} manual_protection={'protected_symbols': [], 'count': 0} engine_denominator=effective_peak
+risk_status 采样2 @2026-12-15 12:59:51（轮询 ≤30s，实测 6s）: last_update=2026-12-15T12:59:49.446137 current_equity=30.052140739669575 advanced=True
+data/manual_protection_status.json（P2-b 生效核验）：
+   {
+     "schema": "manual_protection.v1",
+     "updated_at": "2026-12-15T12:59:50.757616",
+     "writer": {
+       "pid": 13584
+     },
+     "manual_protection": {
+       "protected_symbols": [],
+       "count": 0
+     },
+     "ownership_check_ok": true,
+     "ownership_conflicts": [],
+     "coverage_check_ok": true,
+     "coverage_gaps": [],
+     "manual_override_publish": {
+       "fail_streak": 0,
+       "last_error": "",
+       "degraded": false
+     }
+   }
+（_auto_recovery_loop 首轮先 sleep 60s 再 tick，该文件于 12:58:21 由新引擎 pid=13584 重写；manual_override_publish 块 {fail_streak:0,last_error:'',degraded:false} 为 P2-b 新字段。P2-a 热重载在豁免表 mtime+size 变化时触发、P2-c 副本漂移审计 600s 限频，当前豁免表 0 条且无漂移，暂无触发日志。）
+kill_switch_state: enabled=False triggered_at=None
+manual_override_positions count=0
+equity_ledger: writers={'pid': 13584, 'source': 'risk_global'} revision=17134
+
+## [H] 只读探针 post vs pre（前：docs/ops/_r179_p2_live_pre_probe.out 12:56:40；后：docs/ops/_r179_p2_live_post_probe.out 12:58:39）
+OKX positions: pre=[[3] exchange positions: 0]  post=[[3] exchange positions: 0]
+OKX pending orders: pre=[[4] exchange pending orders: 0]  post=[[4] exchange pending orders: 0]
+OKX conditional algo: pre=[[5] exchange conditional algo orders: 0]  post=[[5] exchange conditional algo orders: 0]
+orders.db counts: pre=[orders.db status_counts= {'cancelled': 572, 'filled': 1994, 'rejected': 15326}]  post=[orders.db status_counts= {'cancelled': 572, 'filled': 1994, 'rejected': 15326}]
+orders.db max(rowid): pre=[orders.db max(rowid)= 17892]  post=[orders.db max(rowid)= 17892]
+shadow_intents lines: pre=[shadow_intents_mtime= 2026-12-15 12:56:45 lines= 6780]  post=[shadow_intents_mtime= 2026-12-15 12:56:45 lines= 6780]
+allocation_decisions lines: pre=[allocation_decisions_mtime= 2026-12-15 12:56:45 lines= 5228]  post=[allocation_decisions_mtime= 2026-12-15 12:57:48 lines= 5230]
+manual_override_positions: pre=[manual_override_positions= {}]  post=[manual_override_positions= {}]
+USDT 账户：
+   pre : [2] account USDT cashBal=30.034741449722254 availBal=30.034741449722254 frozenBal=0 totalEq=30.024212140053084
+   post: [2] account USDT cashBal=30.034741449722254 availBal=30.034741449722254 frozenBal=0 totalEq=30.024511940295923
+   说明：cashBal 30.034741449722254 前后一致（无划转/无现货变动）；totalEq 随行情微幅波动；positions/pending/conditional 均 0→0；orders.db 行数与状态计数完全一致（无新增行）。
+   shadow_intents 行数 6780→6780（mtime 12:56:45 未变）→ live 模式不再追加影子意图；allocation_decisions 5228→5230（分配器继续记录决策）。
+
+## [I] 实盘模式生效与初始决策
+-- 启动以来 allocation_decisions（ts ≥ 12:57:00）：
+   共 5 行（至 2026-12-15 12:59:51）：
+   2026-12-15T12:57:46.006 BTC-USDT-SWAP ema_trend allowed=False reason=symbol_not_focused op=0 trace=evt-mxo8d33b-00001
+   2026-12-15T12:57:48.612 ETH-USDT-SWAP ema_trend allowed=False reason=symbol_not_focused op=0 trace=evt-mxo8d6ys-00002
+   2026-12-15T12:58:59.860 BTC-USDT-SWAP ema_trend allowed=False reason=symbol_not_focused op=0 trace=evt-mxo8en8l-00003
+   2026-12-15T12:59:01.818 ETH-USDT-SWAP ema_trend allowed=False reason=symbol_not_focused op=0 trace=evt-mxo8eq2n-00004
+   2026-12-15T12:59:37.118 XRP-USDT-SWAP grid allowed=True reason=allow op=0 trace=evt-mxo8fdbf-00005
+-- 判读：分配器正常记录决策（BTC/ETH ema_trend 按 symbol_not_focused 拒，池外不放行）；日志无 [shadow] suppressed、shadow_intents 不增 → shadow 闸门已解除，引擎处于实盘模式（由策略/风控自主决定后续委托）。
+-- 注：本证据初稿生成于 12:59:38（本节采样止于 12:59:51）；其后 12:59:50 首笔实盘委托成交（XRP-USDT-SWAP grid short，orders.db rowid 17893 filled，名义≈5.19U），详见 [K] 及 docs/ops/_r179_p2_live_first_order.out 。
+
+## [J] 边界与观察项
+- 已按用户发令装载 P2（随 HEAD 2d30606，含 2660bd0）并放开 Phase 2 实盘（启动环境 OKXQT_SHADOW_MIRROR=off）；未改 .env/config，未触 r118 WIP，未碰手动仓/白名单（0 条、protected_symbols=[]）。
+- P2 验收：P2-b `manual_override_publish` 块已出现在 manual_protection_status.json（fail_streak=0/degraded=false，writer.pid=13584）；P2-a 热重载与 P2-c 副本审计待在豁免表变更/周期到点时观察日志（仅只读巡检/只告警，无下单/撤单/补挂/划转路径）。
+- Phase 2 回滚阈值（_r177_t22_candidate_pool_plan.md §四，任一触发→candidate_pool_mode:false＋最小停机窗重启＋立即报告）：①池内来源当日亏≥1.0U 或连亏 3 笔；②池内单笔名义>8U 或保证金超单笔上限；③池内币种 FAST-BLOCK 后仍被放行；④paused/L0/kill_switch 触发或回撤异常；⑤未解释的池相关 ERROR/CRITICAL。代理只读观察，不擅自动配置/停止。
+- 首日观察窗：逐笔复盘池内成交（来源/名义/滑点/结果）。
+- 已知无害残留：旧 start.py 包装进程对 3 对（shadow 环境变量，等待 Enter 的 launcher，非栈入口）。
+
+## [K] 首笔实盘委托与 SL/TP 条件单（12:59:50 成交；初稿后补；原文 docs/ops/_r179_p2_live_first_order.out ）
+- 12:59:37.118 allocation_decisions：XRP-USDT-SWAP grid allowed=True reason=allow op=0 trace=evt-mxo8fdbf-00005（focused_symbol 正常门）。
+- 12:59:50.261 下单 sell limit sz=0.07 张（7 XRP）@0.7413 → 12:59:50.980 成交 4187874635511738369 → 12:59:53.899 Position opened short @0.7414 qty 7.0000 margin 2.59 fee 0.0026；
+  orders.db rowid 17893 status=filled（filled 1994→1995，仅 +1；cancelled 572 / rejected 15326 不变）；名义≈5.19U（in 5–6U、≤8U）。
+- 交易所持仓（13:02:15 探针）：XRP-USDT-SWAP short pos=-0.07 张；pending 0；conditional algo 6 笔全 sz=0.01 state=live（2 SL：0.7653/0.7535；4 TP：0.7370/0.7314/0.7251/0.7114）。
+- 异常（既有 #219/#399 族，非 P2 引入）：本地 conditional_orders.json 6 条 quantity 全记 0.07，交易所实挂每笔 sz=0.01 张（=1 XRP）：
+  `_get_net_position_for_symbol` 返回张数 0.07 被当作币数与层尺寸 7.0 比较（#219 校正置 quantity=0.07），`_place_conditional_order` 再按币数换张 0.07/100=0.0007→最小 1 lot=0.01。
+  → 交易所侧独立 SL 覆盖 2×0.01=0.02 张（2/7 XRP，28.6%），TP 4×0.01=0.04 张；引擎进程内 profit_lock/追踪止损仍在。未擅自动单/停机，已上报用户拍板。
+- 回滚阈值：①未触发（浮亏 0.002–0.008U，0 平仓）；②未触发（5.19U/2.59U）；③无；④未触发（paused False/kill_switch False）；⑤无池相关 ERROR/CRITICAL。

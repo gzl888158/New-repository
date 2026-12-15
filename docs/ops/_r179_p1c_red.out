@@ -1,0 +1,71 @@
+# r179 P1-c 红证（实现前）：2026-12-15 09:12:41
+# 命令: pytest tests/unit/test_r179_manual_whitelist_gaps.py -k P1c -q
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 11 items / 5 deselected / 6 selected
+
+tests\unit\test_r179_manual_whitelist_gaps.py FFFFFF                     [100%]
+
+================================== FAILURES ===================================
+____________ TestP1cCoverageGaps.test_coverage_gaps_pure_function _____________
+tests\unit\test_r179_manual_whitelist_gaps.py:287: in test_coverage_gaps_pure_function
+    from kernel.manual_coverage import coverage_gaps
+E   ModuleNotFoundError: No module named 'kernel.manual_coverage'
+_________ TestP1cCoverageGaps.test_move_stop_counts_and_side_fallback _________
+tests\unit\test_r179_manual_whitelist_gaps.py:324: in test_move_stop_counts_and_side_fallback
+    from kernel.manual_coverage import coverage_gaps
+E   ModuleNotFoundError: No module named 'kernel.manual_coverage'
+______ TestP1cCoverageGaps.test_uncovered_position_alerts_after_sustain _______
+tests\unit\test_r179_manual_whitelist_gaps.py:365: in test_uncovered_position_alerts_after_sustain
+    assert status["coverage_check_ok"] is True
+E   assert False is True
+___________ TestP1cCoverageGaps.test_covered_position_never_alerts ____________
+tests\unit\test_r179_manual_whitelist_gaps.py:410: in test_covered_position_never_alerts
+    assert status["coverage_check_ok"] is True
+E   assert False is True
+________ TestP1cCoverageGaps.test_coverage_query_failure_is_fail_safe _________
+tests\unit\test_r179_manual_whitelist_gaps.py:442: in test_coverage_query_failure_is_fail_safe
+    assert len(hits) == 1, "恢复后累计第 5 个可判轮应告警"
+E   AssertionError: 恢复后累计第 5 个可判轮应告警
+E   assert 0 == 1
+E    +  where 0 = len([])
+____________ TestP1cCoverageGaps.test_p1c_readonly_no_trade_tokens ____________
+tests\unit\test_r179_manual_whitelist_gaps.py:458: in test_p1c_readonly_no_trade_tokens
+    assert path.exists(), f"缺少新模块：{path}"
+E   AssertionError: 缺少新模块：E:\新建文件夹\okx_quant_trading\kernel\manual_coverage.py
+E   assert False
+E    +  where False = exists()
+E    +    where exists = WindowsPath('E:/新建文件夹/okx_quant_trading/kernel/manual_coverage.py').exists
+============================== warnings summary ===============================
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1cCoverageGaps::test_coverage_gaps_pure_function
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1cCoverageGaps::test_uncovered_position_alerts_after_sustain
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1cCoverageGaps::test_coverage_gaps_pure_function
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1cCoverageGaps::test_move_stop_counts_and_side_fallback
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1cCoverageGaps::test_uncovered_position_alerts_after_sustain
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1cCoverageGaps::test_covered_position_never_alerts
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1cCoverageGaps::test_coverage_query_failure_is_fail_safe
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP1cCoverageGaps::test_p1c_readonly_no_trade_tokens
+================= 6 failed, 5 deselected, 2 warnings in 4.25s =================
+RC=1
+# 红证后校正说明（如实留痕）：
+# 红证跑完后做只读实盘核对时发现 OKX /api/v5/trade/orders-algo-pending 对 ordType=move_stop
+# 返回 HTTP 400 / 51000 Parameter ordType error（get_algo_orders 返回 None），实际枚举为
+# move_order_stop（只读 query 返回 list，n=0）。若沿用 move_stop 查询会恒 None ⇒ 覆盖巡检永久
+# 不可判（fail-safe 永不告警）。故实现查询 move_order_stop，纯函数 _is_stop_order 同时接受
+# move_order_stop 与内部旧别名 move_stop（或 callbackRatio>0）；测试 stub 同步改为
+# ord_type == "move_order_stop"。红证阶段其余断言（缺模块/无告警/coverage_check_ok）不变。

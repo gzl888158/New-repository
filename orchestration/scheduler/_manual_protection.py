@@ -13,12 +13,15 @@ from typing import Any, Mapping
 
 from loguru import logger
 
+from kernel.manual_coverage import coverage_gaps
 from kernel.manual_override_conflicts import ownership_conflicts
 from kernel.manual_override_scope import manual_override_whitelist_path
 from kernel.manual_protection_status import build_manual_protection_status
 from utils.atomic_writer import atomic_write_json
 
 OWNERSHIP_ALERT_INTERVAL_SEC = 600.0
+COVERAGE_SUSTAIN_ROUNDS = 5
+COVERAGE_ALERT_INTERVAL_SEC = 1800.0
 
 
 def _monotonic() -> float:
@@ -58,7 +61,11 @@ class ManualProtectionMixin:
             logger.debug(f"[r179] ownership conflict check error: {e}")
         if conflicts:
             await self._alert_ownership_conflicts(conflicts)
-        self._write_manual_protection_status(conflicts, conflicts_ok)
+        gaps, gaps_ok = await self._check_manual_coverage()
+        if gaps_ok:
+            for gap in self._advance_coverage_sustain(gaps):
+                await self._alert_uncovered(gap)
+        self._write_manual_protection_status(conflicts, conflicts_ok, gaps, gaps_ok)
 
     async def _alert_ownership_conflicts(self, conflicts: list) -> None:
         """CRITICAL 告警：同一冲突键集 600s 限频；键集变化立即再报。"""
@@ -81,12 +88,76 @@ class ManualProtectionMixin:
             except Exception as e:  # noqa: BLE001
                 logger.debug(f"[r179] conflict alert send failed: {e}")
 
-    def _write_manual_protection_status(self, conflicts, conflicts_ok: bool) -> None:
+    async def _check_manual_coverage(self) -> tuple:
+        """只读查询持仓＋conditional＋move_stop；任一不可得 ⇒ ([], False) 不推进不告警。"""
+        client = getattr(self, "okx_client", None)
+        if client is None:
+            return [], False
+        try:
+            positions = await asyncio.to_thread(client.get_positions_checked)
+            cond = await client.get_algo_orders_async()
+            # OKX orders-algo-pending 的追踪止损枚举为 move_order_stop（move_stop 实测 51000）
+            move = await client.get_algo_orders_async(None, "move_order_stop")
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"[r179] coverage query failed (fail-safe): {e}")
+            return [], False
+        if not all(isinstance(x, (list, tuple)) for x in (positions, cond, move)):
+            return [], False
+        return coverage_gaps(positions, list(cond) + list(move)), True
+
+    def _advance_coverage_sustain(self, gaps: list) -> list:
+        """连续轮计数：gap 符号 +1；不再裸口的符号清零；返回达到 5 轮的 gap 行。"""
+        rounds = getattr(self, "_manual_uncovered_rounds", None)
+        if not isinstance(rounds, dict):
+            rounds = {}
+            self._manual_uncovered_rounds = rounds
+        current = {g["symbol"] for g in gaps}
+        for sym in list(rounds):
+            if sym not in current:
+                rounds.pop(sym, None)
+        due = []
+        for gap in gaps:
+            sym = gap["symbol"]
+            rounds[sym] = min(int(rounds.get(sym, 0)) + 1, COVERAGE_SUSTAIN_ROUNDS)
+            if rounds[sym] >= COVERAGE_SUSTAIN_ROUNDS:
+                due.append(gap)
+        return due
+
+    async def _alert_uncovered(self, gap: dict) -> None:
+        """CRITICAL 告警：同 symbol 1800s 限频；只读告警，不自动补挂任何保护单。"""
+        sym = gap["symbol"]
+        ts_map = getattr(self, "_manual_coverage_alert_ts", None)
+        if not isinstance(ts_map, dict):
+            ts_map = {}
+            self._manual_coverage_alert_ts = ts_map
+        now = _monotonic()
+        last = float(ts_map.get(sym) or 0.0)
+        if last and now - last < COVERAGE_ALERT_INTERVAL_SEC:
+            return
+        ts_map[sym] = now
+        msg = (
+            f"[r179] MANUAL_POSITION_UNCOVERED 手动保护仓裸口持续"
+            f"{COVERAGE_SUSTAIN_ROUNDS}轮: {sym} {gap.get('side')} "
+            f"pos={gap.get('pos_sz'):g} sl_cov={gap.get('sl_cov'):g} "
+            f"uncovered={gap.get('uncovered'):g} mark={gap.get('mark_px'):g} "
+            f"liqPx={gap.get('liq_px'):g} —— 只读告警，不自动补挂/不自动平仓")
+        logger.critical(msg)
+        am = getattr(self, "alert_manager", None)
+        if am is not None and hasattr(am, "send_alert"):
+            try:
+                await am.send_alert(
+                    "MANUAL_POSITION_UNCOVERED", msg, severity="CRITICAL", symbol=sym)
+            except Exception as e:  # noqa: BLE001
+                logger.debug(f"[r179] uncovered alert send failed: {e}")
+
+    def _write_manual_protection_status(self, conflicts, conflicts_ok: bool,
+                                        gaps=None, gaps_ok: bool = False) -> None:
         path = getattr(self, "_manual_protection_status_file",
                        "./data/manual_protection_status.json")
         try:
             payload = build_manual_protection_status(
-                ownership_conflicts=conflicts, ownership_check_ok=conflicts_ok)
+                ownership_conflicts=conflicts, ownership_check_ok=conflicts_ok,
+                coverage_gaps=gaps, coverage_check_ok=gaps_ok)
             atomic_write_json(path, payload)
         except Exception as e:  # noqa: BLE001
             logger.debug(f"[r179] manual_protection_status write failed: {e}")

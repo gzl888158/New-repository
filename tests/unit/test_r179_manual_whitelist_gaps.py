@@ -234,3 +234,230 @@ class TestP1bOwnershipConflicts:
         finally:
             logger.remove(sink)
         assert not [m for m in records if "MANUAL_OVERRIDE_OWNERSHIP_CONFLICT" in m]
+
+
+# ═══════════════════════════════════════════════════════════════
+# P1-c 裸口覆盖巡检（只读，绝不补挂/平仓）
+# ═══════════════════════════════════════════════════════════════
+
+def _xrp_pos(pos="-0.11", pos_side="short"):
+    return {
+        "instId": "XRP-USDT-SWAP", "pos": pos, "posSide": pos_side,
+        "avgPx": "0.7849", "markPx": "0.7465", "liqPx": "1.17188",
+        "instType": "SWAP",
+    }
+
+
+def _cond_sl(sz, px, pos_side="short", side="buy", inst_id="XRP-USDT-SWAP"):
+    return {
+        "instId": inst_id, "algoId": f"sl-{sz}-{px}", "ordType": "conditional",
+        "posSide": pos_side, "side": side, "sz": str(sz),
+        "slTriggerPx": str(px), "tpTriggerPx": "", "state": "live",
+    }
+
+
+def _move_stop(sz, pos_side="short", side="buy", inst_id="XRP-USDT-SWAP"):
+    return {
+        "instId": inst_id, "algoId": f"ms-{sz}", "ordType": "move_order_stop",
+        "posSide": pos_side, "side": side, "sz": str(sz),
+        "callbackRatio": "0.01", "slTriggerPx": "", "triggerPx": "0.80", "state": "live",
+    }
+
+
+class _CoverageClient:
+    def __init__(self, positions, cond, move=None):
+        self.positions = positions
+        self.cond = cond
+        self.move = move if move is not None else []
+        self.fail_move = False
+        self.fail_cond = False
+
+    def get_positions_checked(self):
+        return list(self.positions)
+
+    async def get_algo_orders_async(self, symbol=None, ord_type="conditional"):
+        if ord_type == "move_order_stop":
+            return None if self.fail_move else list(self.move)
+        return None if self.fail_cond else list(self.cond)
+
+
+class TestP1cCoverageGaps:
+    def test_coverage_gaps_pure_function(self):
+        """0.13 仓 / 0.08 SL ⇒ sl_cov=0.08, uncovered=0.05；他币与他向不计。"""
+        from kernel.manual_coverage import coverage_gaps
+        from kernel.manual_override_scope import set_protected_symbols
+
+        set_protected_symbols({"XRP-USDT-SWAP"})
+        positions = [
+            _xrp_pos("-0.13", "short"),
+            {"instId": "SUI-USDT-SWAP", "pos": "-1", "posSide": "short",
+             "markPx": "0.5", "liqPx": "1", "avgPx": "0.6"},
+        ]
+        algos = [
+            _cond_sl(0.07, 0.7938),
+            _cond_sl(0.01, 0.7953),
+            _cond_sl(0.5, 0.70, pos_side="long", side="sell"),   # 反向：不计
+            _cond_sl(0.5, 0.70, inst_id="SUI-USDT-SWAP"),        # 非保护币：不计
+            {"instId": "XRP-USDT-SWAP", "ordType": "conditional", "posSide": "short",
+             "side": "buy", "sz": "0.5", "tpTriggerPx": "0.70", "slTriggerPx": ""},
+        ]
+        gaps = coverage_gaps(positions, algos)
+        assert len(gaps) == 1
+        g = gaps[0]
+        assert g["symbol"] == "XRP-USDT-SWAP" and g["side"] == "short"
+        assert g["pos_sz"] == pytest.approx(0.13)
+        assert g["sl_cov"] == pytest.approx(0.08)
+        assert g["uncovered"] == pytest.approx(0.05)
+        assert g["mark_px"] == pytest.approx(0.7465)
+        assert g["liq_px"] == pytest.approx(1.17188)
+        assert g["avg_px"] == pytest.approx(0.7849)
+        # 无保护 symbol ⇒ 空；覆盖满 ⇒ 空；None 实参容错
+        set_protected_symbols(set())
+        assert coverage_gaps(positions, algos) == []
+        set_protected_symbols({"XRP-USDT-SWAP"})
+        assert coverage_gaps(positions[:1], [_cond_sl(0.13, 0.79)]) == []
+        assert coverage_gaps(None, algos) == []
+        assert len(coverage_gaps(positions[:1], None)) == 1
+
+    def test_move_stop_counts_and_side_fallback(self):
+        """move_stop 计入覆盖；同向判定按 posSide 优先、side 兜底、两者皆缺宽计。"""
+        from kernel.manual_coverage import coverage_gaps
+        from kernel.manual_override_scope import set_protected_symbols
+
+        set_protected_symbols({"XRP-USDT-SWAP"})
+        pos = [_xrp_pos("-0.11", "short")]
+        wrong_pos_side = _cond_sl(0.11, 0.80, pos_side="long", side="buy")
+        wrong_side = _cond_sl(0.11, 0.80, pos_side="", side="sell")
+        gaps = coverage_gaps(pos, [wrong_pos_side, wrong_side])
+        assert len(gaps) == 1 and gaps[0]["uncovered"] == pytest.approx(0.11)
+
+        assert coverage_gaps(pos, [_move_stop(0.11)]) == []
+        alias = dict(_move_stop(0.11)); alias["ordType"] = "move_stop"
+        assert coverage_gaps(pos, [alias]) == []  # 旧别名兼容
+        ms_net = _move_stop(0.06, pos_side="", side="buy")
+        g = coverage_gaps(pos, [ms_net])
+        assert len(g) == 1 and g[0]["sl_cov"] == pytest.approx(0.06)
+        assert g[0]["uncovered"] == pytest.approx(0.05)
+        legacy = {"instId": "XRP-USDT-SWAP", "ordType": "conditional",
+                  "sz": "0.04", "slTriggerPx": "0.80", "side": "", "posSide": ""}
+        g = coverage_gaps(pos, [legacy])
+        assert len(g) == 1 and g[0]["sl_cov"] == pytest.approx(0.04)
+
+    async def test_uncovered_position_alerts_after_sustain(self, tmp_path, monkeypatch):
+        """stub 0.13 仓 / 0.08 SL：前 4 轮不报，第 5 轮 CRITICAL；1800s 限频。"""
+        import orchestration.scheduler._manual_protection as mp_mod
+        from kernel.manual_override_scope import set_protected_symbols
+
+        clock = {"t": 1000.0}
+        monkeypatch.setattr(mp_mod, "_monotonic", lambda: clock["t"])
+        set_protected_symbols({"XRP-USDT-SWAP"})
+        client = _CoverageClient(
+            [_xrp_pos("-0.13", "short")],
+            [_cond_sl(0.07, 0.7938), _cond_sl(0.01, 0.7953)],
+        )
+        host = _manual_protection_host(tmp_path, state=None, okx_client=client)
+        records, sink = _capture_critical()
+        try:
+            for i in range(4):
+                await host._manual_protection_tick()
+                hits = [m for m in records if "MANUAL_POSITION_UNCOVERED" in m]
+                assert hits == [], f"第 {i + 1} 轮不应告警（需连续 5 轮）：{hits}"
+            status = json.loads(open(
+                host._manual_protection_status_file, encoding="utf-8").read())
+            assert status["coverage_check_ok"] is True
+            assert len(status["coverage_gaps"]) == 1
+            assert status["coverage_gaps"][0]["uncovered"] == pytest.approx(0.05)
+
+            await host._manual_protection_tick()  # 第 5 轮
+            hits = [m for m in records if "MANUAL_POSITION_UNCOVERED" in m]
+            assert len(hits) == 1, f"第 5 轮应告警一次：{records}"
+            msg = hits[0]
+            assert "XRP-USDT-SWAP" in msg
+            assert "pos=0.13" in msg and "sl_cov=0.08" in msg
+            assert "uncovered=0.05" in msg
+            assert "mark=0.7465" in msg and "liqPx=1.17188" in msg
+
+            await host._manual_protection_tick()  # 第 6 轮：1800s 内不重发
+            hits = [m for m in records if "MANUAL_POSITION_UNCOVERED" in m]
+            assert len(hits) == 1, "同 symbol 1800s 内不得重发"
+
+            clock["t"] += 1801.0
+            await host._manual_protection_tick()  # 第 7 轮：过窗再报
+            hits = [m for m in records if "MANUAL_POSITION_UNCOVERED" in m]
+            assert len(hits) == 2, "1800s 限频窗过后应再次告警"
+        finally:
+            logger.remove(sink)
+
+    async def test_covered_position_never_alerts(self, tmp_path, monkeypatch):
+        import orchestration.scheduler._manual_protection as mp_mod
+        from kernel.manual_override_scope import set_protected_symbols
+
+        clock = {"t": 5000.0}
+        monkeypatch.setattr(mp_mod, "_monotonic", lambda: clock["t"])
+        set_protected_symbols({"XRP-USDT-SWAP"})
+        client = _CoverageClient(
+            [_xrp_pos("-0.11", "short")],
+            [_cond_sl(0.07, 0.7938), _cond_sl(0.04, 0.7953)],
+        )
+        host = _manual_protection_host(tmp_path, state=None, okx_client=client)
+        records, sink = _capture_critical()
+        try:
+            for _ in range(6):
+                clock["t"] += 61.0
+                await host._manual_protection_tick()
+            hits = [m for m in records if "MANUAL_POSITION_UNCOVERED" in m]
+            assert hits == [], f"全覆盖仓不得告警：{hits}"
+            status = json.loads(open(
+                host._manual_protection_status_file, encoding="utf-8").read())
+            assert status["coverage_check_ok"] is True
+            assert status["coverage_gaps"] == []
+        finally:
+            logger.remove(sink)
+
+    async def test_coverage_query_failure_is_fail_safe(self, tmp_path, monkeypatch):
+        """任一查询 None ⇒ 当轮不推进/不告警（4 轮成功＋1 轮失败＋1 轮成功 ⇒ 第 5 可判轮才报）。"""
+        import orchestration.scheduler._manual_protection as mp_mod
+        from kernel.manual_override_scope import set_protected_symbols
+
+        clock = {"t": 2000.0}
+        monkeypatch.setattr(mp_mod, "_monotonic", lambda: clock["t"])
+        set_protected_symbols({"XRP-USDT-SWAP"})
+        client = _CoverageClient(
+            [_xrp_pos("-0.13", "short")],
+            [_cond_sl(0.07, 0.7938), _cond_sl(0.01, 0.7953)],
+        )
+        host = _manual_protection_host(tmp_path, state=None, okx_client=client)
+        records, sink = _capture_critical()
+        try:
+            for _ in range(4):
+                await host._manual_protection_tick()
+            client.fail_move = True  # move_stop 查询失败 ⇒ 不可判
+            await host._manual_protection_tick()
+            hits = [m for m in records if "MANUAL_POSITION_UNCOVERED" in m]
+            assert hits == [], "查询失败轮不得告警"
+            status = json.loads(open(
+                host._manual_protection_status_file, encoding="utf-8").read())
+            assert status["coverage_check_ok"] is False
+            client.fail_move = False
+            await host._manual_protection_tick()  # 第 5 个可判轮
+            hits = [m for m in records if "MANUAL_POSITION_UNCOVERED" in m]
+            assert len(hits) == 1, "恢复后累计第 5 个可判轮应告警"
+        finally:
+            logger.remove(sink)
+
+    def test_p1c_readonly_no_trade_tokens(self):
+        """只读铁律机检：新模块（含注释/docstring）不得出现任何交易写令牌。"""
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[2]
+        files = [
+            repo / "kernel" / "manual_coverage.py",
+            repo / "orchestration" / "scheduler" / "_manual_protection.py",
+        ]
+        forbidden = ("place_order", "place_reduce_market", "close_position",
+                     "place_stop_loss", "cancel_")
+        for path in files:
+            assert path.exists(), f"缺少新模块：{path}"
+            src = path.read_text(encoding="utf-8")
+            for token in forbidden:
+                assert token not in src, f"{path.name} 含交易写令牌 {token!r}（违反只读铁律）"

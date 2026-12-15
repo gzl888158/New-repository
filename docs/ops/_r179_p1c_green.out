@@ -1,0 +1,45 @@
+# r179 P1-c 绿证（实现后）：2026-12-15 09:14:47
+# 命令1: py_compile kernel/manual_coverage.py orchestration/scheduler/_manual_protection.py
+py_compile OK
+# 命令2: pytest test_r179_manual_whitelist_gaps.py test_r38_override_liveness_129.py test_r177_2_monitor_loop.py test_r97_blocking_reads_off_loop.py test_manual_override_scope_wiring.py -q
+====================== 126 passed, 2 warnings in 12.05s =======================
+# 命令3: 架构门禁  09:15:01
+======================= 17 passed, 2 warnings in 7.58s ========================
+# 复杂度门禁（[C] 零新增；未 --update）
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +350 (271393 -> 271743)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+# 行数与 numstat
+   94 kernel/manual_coverage.py
+  163 orchestration/scheduler/_manual_protection.py
+  257 total
+74	3	orchestration/scheduler/_manual_protection.py
+227	0	tests/unit/test_r179_manual_whitelist_gaps.py
+# 只读实盘核对（XRP 当前实况；coverage_gaps vs _probe_trigger_distance.py）09:15:15
+SOURCE_OK: True True True cond_n= 2 move_n= 0
+GAPS: [{"symbol": "XRP-USDT-SWAP", "side": "short", "pos_sz": 0.11, "sl_cov": 0.08, "uncovered": 0.03, "mark_px": 0.748, "liq_px": 1.1718826375876308, "avg_px": 0.7849}]
+ROUND 1 t=1060 uncovered_alerts=0
+ROUND 2 t=1120 uncovered_alerts=0
+ROUND 3 t=1180 uncovered_alerts=0
+ROUND 4 t=1240 uncovered_alerts=0
+ROUND 5 t=1300 uncovered_alerts=1
+ROUND 6 t=1360 uncovered_alerts=1
+UNCOVERED_ALERTS_TOTAL: 2
+2026-12-15 09:15:22.631 | CRITICAL | orchestration.scheduler._manual_protection:_alert_uncovered:144 - [r179] MANUAL_POSITION_UNCOVERED 手动保护仓裸口持续5轮: XRP-USDT-SWAP short pos=0.11 sl_cov=0.08 uncovered=0.03 mark=0.748 liqPx=1.17188 —— 只读告警，不自动补挂/不自动平仓
+2026-12-15 09:15:22.635 | CRITICAL | orchestration.scheduler._manual_protection:_alert_uncovered:144 - [r179] MANUAL_POSITION_UNCOVERED 手动保护仓裸口持续5轮: XRP-USDT-SWAP short pos=0.11 sl_cov=0.08 uncovered=0.03 mark=0.748 liqPx=1.17188 —— 只读告警，不自动补挂/不自动平仓
+STATUS: {"schema": "manual_protection.v1", "manual_protection": {"protected_symbols": ["XRP-USDT-SWAP"], "count": 1}, "ownership_check_ok": true, "ownership_conflicts": ["XRP-USDT-SWAP:short"], "coverage_check_ok": true, "coverage_gaps": [{"symbol": "XRP-USDT-SWAP", "side": "short", "pos_sz": 0.11, "sl_cov": 0.08, "uncovered": 0.03, "mark_px": 0.748, "liq_px": 1.1718826375876308, "avg_px": 0.7849}], "writer": {"pid": 31508}}
+# 对照：_probe_trigger_distance.py 单次快照（只读）
+SUI-USDT-SWAP pos=-0 avgPx=0 last=0.5483 liq=0
+  TP none
+  SL none  sl_cov=0/0 uncovered=0
+  nearest_full_close=None (capacity won't free via conditionals)
+XRP-USDT-SWAP pos=-0.11 avgPx=0.7849 last=0.748 liq=1.17188
+  TP none
+  SL sz=0.07@0.7938 +6.12% | SL sz=0.01@0.7953 +6.32%  sl_cov=0.08/0.11 uncovered=0.03
+  nearest_full_close=None (capacity won't free via conditionals)
+# 口径漂移说明：方案文本 §三 P1-c/§五 的 0.13 仓 / 0.08 SL / 裸口 0.05 为方案撰写时快照；
+# 当前实盘为 pos=0.11（SL 0.07@0.7938 + 0.01@0.7953 ⇒ sl_cov=0.08），裸口 uncovered=0.03，
+# 与 _probe_trigger_distance.py 同一时点输出（sl_cov=0.08/0.11 uncovered=0.03）逐位一致。
+# 红证后按实盘只读核对校正：OKX pending 接口追踪止损枚举为 move_order_stop（move_stop=51000），
+# 实现查询 move_order_stop，纯函数兼容 move_order_stop/move_stop/callbackRatio>0。

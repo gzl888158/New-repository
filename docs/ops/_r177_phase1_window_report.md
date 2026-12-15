@@ -68,7 +68,7 @@
 
 ### 5.3 运行态与口径
 
-- risk_status（12:41:26 快照）：is_paused=False、process_running=True、current_equity 30.052097、effective_peak 30.052097、engine_denominator=`effective_peak`（回撤口径未变）、manual_protection count 0。
+- risk_status（12:42:53 快照）：is_paused=False、process_running=True、current_equity 30.052093、effective_peak 30.052097、engine_denominator=`effective_peak`（回撤口径未变）、manual_protection count 0。
 - kill_switch_state：enabled=False、triggered_at=None（history 为 r150 旧事）。
 - 白名单实盘：`manual_override_positions.json`＝{}（0 条）。
 - boot_fingerprint：commit `10fa1b1`、pid 11028、tree_clean=true、recorded_at 2026-12-15T10:50:52。

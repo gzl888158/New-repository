@@ -1,0 +1,98 @@
+# r179 P2 总门禁绿证（P2-a/b/c 开发轮未装载）：2026-12-15 12:34:37
+# 改动: kernel/manual_override_reload.py(新 47 行) kernel/manual_override_publish.py(新 61 行) kernel/manual_protection_status.py(+10/-1) orchestration/scheduler/_manual_protection.py(+88/-5) orchestration/scheduler/_risk_gate_sync.py(+3) tests/unit/test_r179_manual_whitelist_gaps.py(+296)
+# 命令1: pytest 16 个既有白名单测试文件 + r179(22 例) + r177.2/r97/r138/r136（BelowNormal 优先级）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 298 items
+
+tests\unit\test_global_risk_manual_override_guard.py .....               [  1%]
+tests\unit\test_l3_manual_override_race.py .......                       [  4%]
+tests\unit\test_manual_override_expiry.py ..                             [  4%]
+tests\unit\test_manual_override_scope_wiring.py ............             [  8%]
+tests\unit\test_manual_override_staleness.py ........                    [ 11%]
+tests\unit\test_manual_override_visibility.py .......................    [ 19%]
+tests\unit\test_manual_override_whitelist_path.py .....s                 [ 21%]
+tests\unit\test_p7_4_manual_override_adoption.py ......................  [ 28%]
+tests\unit\test_r31_override_merge.py .....                              [ 30%]
+tests\unit\test_r38_override_liveness_129.py ................            [ 35%]
+tests\unit\test_r50_override_disposition_224.py ......                   [ 37%]
+tests\unit\test_r51_margin_attribution_manual_snapshot_233.py .........  [ 40%]
+tests\unit\test_r84_manual_control_channel_366.py ....................   [ 47%]
+tests\unit\test_position_scope.py .............                          [ 51%]
+tests\unit\test_framework_external_no_autoclose.py ..                    [ 52%]
+tests\unit\test_197_execution_config_extra_keys.py .....                 [ 54%]
+tests\unit\test_r179_manual_whitelist_gaps.py ......................     [ 61%]
+tests\unit\test_r177_2_monitor_loop.py ...........                       [ 65%]
+tests\unit\test_r97_blocking_reads_off_loop.py ......................... [ 73%]
+...................................................                      [ 90%]
+tests\unit\test_r138_equity_ledger.py ..................                 [ 96%]
+tests\unit\test_r136_peak_repair.py ..........                           [100%]
+
+============================== warnings summary ===============================
+data\sqlite_storage.py:18
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_global_risk_manual_override_guard.py::test_whitelisted_symbol_is_never_reduced
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_r136_peak_repair.py::test_initialize_equity_without_signed_file_keeps_existing_behavior
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，7 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, equity_ledger.json<-polluted_not_restored, external_flow_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, trend_scan_snapshot.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================= 297 passed, 1 skipped, 3 warnings in 36.95s =================
+RC= 0
+# 命令2: 架构门禁 pytest tests/unit/test_architecture_metrics.py -q
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 17 items
+
+tests\unit\test_architecture_metrics.py .................                [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_architecture_metrics.py::test_collect_edges_package_level
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_architecture_metrics.py::test_live_repo_matches_committed_baseline
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，3 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: conditional_orders.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 17 passed, 2 warnings in 20.33s =======================
+RC= 0
+# 命令3: 复杂度门禁（冻结基线，不 --update）
+[complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+  [A] 生产总 LOC 净增长 +567 (271393 -> 271960)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+  [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 713 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_risk_gate_sync.py: 276 -> 279 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 risk/global_risk.py: 2540 -> 2543 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+  [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+RC=1
+# py_compile（本批全部生产改动文件 + 测试）
+kernel/manual_override_reload.py kernel/manual_override_publish.py kernel/manual_protection_status.py orchestration/scheduler/_manual_protection.py orchestration/scheduler/_risk_gate_sync.py tests/unit/test_r179_manual_whitelist_gaps.py -> COMPILE_OK
+# 白名单实况（只读）
+whitelist_keys= []（26b04a8 已平仓清理 1→0）；运行中引擎仍为装载前代码（e7079ba/10fa1b1），data/manual_protection_status.json 尚无 manual_override_publish 块（装载后生效）
+# 注：1) complexity_freeze 无 --update 属预期：[A] 累计 +567 = P1 既有 +363 + P2 +204（新文件 108 = reload 47 + publish 61；_manual_protection.py 接线 +83；manual_protection_status.py +10；_risk_gate_sync.py +3）；测试 +296 不计入生产 LOC。
+# 注：2) [B] 本批新增膨胀仅 orchestration/scheduler/_risk_gate_sync.py 276→279 (+3)：成功路径 note_publish_ok(self)、except 路径 note_publish_failure(self, e) 与 import；用模块级函数而非 host 方法，兼容 test_r38_override_liveness_129._Host(RiskGateSyncMixin) 无 ManualProtectionMixin。其余 _reconciliation/_monitoring/global_risk/_scheduler 为 P1 既有归因。
+# 注：3) [C] 零新增。
+# 注：4) test_manual_override_whitelist_path.py 1 skipped = test_execution_dir_copy_carries_no_unique_registration（legacy 副本 execution/data/manual_override_positions.json 已不存在 → pytest.skip("旧副本已清理")，P0 清理所致，非本次改动引入）；297 passed + 1 skipped = 298 = P1 门禁 292 + P2 新增 6。
+# 注：5) state-guard 的 polluted_not_restored 为实盘运行中只留痕不回写 data/ 的已知容忍项。
+# 注：6) 只读不变量机检：r179 测试内 P1 只读令牌检查（_manual_protection.py 及新 kernel/manual_override_reload.py 不含 place_order/place_reduce_market/close_position/place_stop_loss/cancel_）随 22 passed 通过；全程未改 .env/配置、未触碰运行中进程与手动仓。

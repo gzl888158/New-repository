@@ -15,13 +15,17 @@ from loguru import logger
 
 from kernel.manual_coverage import coverage_gaps
 from kernel.manual_override_conflicts import ownership_conflicts
+from kernel.manual_override_publish import publish_health
+from kernel.manual_override_reload import file_signature, load_raw_entries, merge_new_entries
 from kernel.manual_override_scope import manual_override_whitelist_path
+from kernel.manual_override_visibility import audit_copies, report_findings
 from kernel.manual_protection_status import build_manual_protection_status
 from utils.atomic_writer import atomic_write_json
 
 OWNERSHIP_ALERT_INTERVAL_SEC = 600.0
 COVERAGE_SUSTAIN_ROUNDS = 5
 COVERAGE_ALERT_INTERVAL_SEC = 1800.0
+COPY_AUDIT_INTERVAL_SEC = 600.0
 
 
 def _monotonic() -> float:
@@ -39,16 +43,20 @@ def _read_json(path: str) -> Any:
 class ManualProtectionMixin:
     """auto_recovery 60s 节拍调用的手动保护巡检（只读、只告警）。"""
 
-    def _manual_protected_keys(self) -> set:
-        """优先取执行器内存豁免表键；执行器不可用时退到权威登记文件键。"""
+    def _manual_override_table(self) -> dict:
+        """当前生效的豁免表：执行器内存表优先；不可用时退到权威登记文件；失败返回 {}。"""
         table = getattr(getattr(self, "order_executor", None),
                         "_manual_override_positions", None)
         if isinstance(table, Mapping):
-            return {str(k) for k in table}
+            return dict(table)
         data = _read_json(manual_override_whitelist_path())
-        return {str(k) for k in data} if isinstance(data, Mapping) else set()
+        return dict(data) if isinstance(data, Mapping) else {}
+
+    def _manual_protected_keys(self) -> set:
+        return set(self._manual_override_table())
 
     async def _manual_protection_tick(self) -> None:
+        await self._manual_override_hot_reload_tick()
         conflicts, conflicts_ok = [], False
         try:
             state = await asyncio.to_thread(
@@ -66,6 +74,80 @@ class ManualProtectionMixin:
             for gap in self._advance_coverage_sustain(gaps):
                 await self._alert_uncovered(gap)
         self._write_manual_protection_status(conflicts, conflicts_ok, gaps, gaps_ok)
+        self._audit_manual_override_copies_tick()
+
+    async def _manual_override_hot_reload_tick(self) -> None:
+        """r179 P2-a: 白名单 merge-only 热重载（文件指纹变化才重读；只加不减；INFO 回执）。"""
+        ex = getattr(self, "order_executor", None)
+        path = getattr(ex, "_manual_override_file", None) or manual_override_whitelist_path()
+        normalize = getattr(ex, "_normalize_override_keys", None)
+        if (not isinstance(getattr(ex, "_manual_override_positions", None), dict)
+                or not callable(normalize)):
+            return
+        try:
+            sig = await asyncio.to_thread(file_signature, path)
+            if sig is None or sig == getattr(self, "_manual_override_reload_sig", None):
+                return
+            raw, err = await asyncio.to_thread(load_raw_entries, path)
+        except Exception as e:  # noqa: BLE001 —— fail-safe：保留原表
+            logger.debug(f"[r179][P2-a] 热重载读取异常（fail-safe 保留原表）: {e}")
+            return
+        if err or raw is None:
+            logger.debug(f"[r179][P2-a] 热重载解析失败（fail-safe，保留原表）: {err}")
+            return
+        # 以下无 await：取当前内存表并原子替换，避免覆盖并发新增的登记
+        current = getattr(ex, "_manual_override_positions", None)
+        if not isinstance(current, dict):
+            return
+        try:
+            merged, added = merge_new_entries(current, raw, normalize)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[r179][P2-a] 热重载归一化失败（本轮不计入，保留原表）: {e}")
+            return
+        prev_sig = getattr(self, "_manual_override_reload_sig", None)
+        self._manual_override_reload_sig = sig
+        if not added:
+            if prev_sig is not None:
+                logger.info(f"[r179][P2-a] manual_override 热重载: 文件变化但无新增键"
+                            f"（只加不减，内存表 {len(current)} 条不变）")
+            return
+        ex._manual_override_positions = merged
+        symbols = sorted({
+            str((merged[k] or {}).get("symbol") or str(k).split(":")[0])
+            if isinstance(merged[k], Mapping) else str(k).split(":")[0]
+            for k in added})
+        logger.info(
+            f"[r179][P2-a] manual_override 热重载（merge-only）: 新增 {len(added)} 条 {added} "
+            f"symbols={symbols}，内存表 {len(merged)} 条；只加不减（删除/修改已有键不生效，需停机窗清理）")
+        try:
+            self._sync_manual_override_to_risk_gate()
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"[r179][P2-a] 新增登记即时发布失败（5s 循环会重试）: {e}")
+
+    def _audit_manual_override_copies_tick(self) -> None:
+        """r179 P2-c: 副本漂移周期审计（600s 限频，复用 audit_copies 判据；只告警不改文件）。"""
+        now = _monotonic()
+        last = float(getattr(self, "_manual_copy_audit_ts", 0.0) or 0.0)
+        if last and now - last < COPY_AUDIT_INTERVAL_SEC:
+            return
+        self._manual_copy_audit_ts = now
+        ex = getattr(self, "order_executor", None)
+        path = getattr(ex, "_manual_override_file", None) or manual_override_whitelist_path()
+        try:
+            findings = audit_copies(path, self._manual_override_table())
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"[r179] copy drift audit error: {e}")
+            return
+        sig = tuple((f.level, f.code, f.message) for f in findings)
+        prev = getattr(self, "_manual_copy_audit_sig", None)
+        self._manual_copy_audit_sig = sig
+        if sig == prev:
+            return
+        if findings:
+            report_findings(list(findings))
+        elif prev:
+            logger.info("[manual-override-visibility][copies_clear] "
+                        "副本漂移周期巡检恢复：未发现第二份豁免表副本")
 
     async def _alert_ownership_conflicts(self, conflicts: list) -> None:
         """CRITICAL 告警：同一冲突键集 600s 限频；键集变化立即再报。"""
@@ -157,7 +239,8 @@ class ManualProtectionMixin:
         try:
             payload = build_manual_protection_status(
                 ownership_conflicts=conflicts, ownership_check_ok=conflicts_ok,
-                coverage_gaps=gaps, coverage_check_ok=gaps_ok)
+                coverage_gaps=gaps, coverage_check_ok=gaps_ok,
+                publish=publish_health(self))
             atomic_write_json(path, payload)
         except Exception as e:  # noqa: BLE001
             logger.debug(f"[r179] manual_protection_status write failed: {e}")

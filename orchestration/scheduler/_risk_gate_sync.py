@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Dict, Optional
 from loguru import logger
 
+from kernel.manual_override_publish import note_publish_failure, note_publish_ok
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol, set_protected_symbols
 from ._override_liveness import ensure_liveness_task, published_symbols
 
@@ -47,8 +48,10 @@ class RiskGateSyncMixin:
                 global_risk = getattr(self, "global_risk", None)
                 if global_risk is not None and hasattr(global_risk, "set_manual_override_symbols"):
                     global_risk.set_manual_override_symbols(symbols)
+                note_publish_ok(self)
             except Exception as e:
                 logger.debug(f"Failed to sync manual_override symbols to risk gate: {e}")
+                note_publish_failure(self, e)
 
         async def _sync_risk_gate_positions(self) -> None:
             """同步持仓状态到五层风控拦截器（L3持仓实时风控 + L1单币种仓位上限）"""

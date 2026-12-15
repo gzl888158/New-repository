@@ -1,0 +1,69 @@
+# r179 P2 红证（P2-a/b/c 新用例先行，6 failed / 16 passed；失败均为新增 P2 用例预期红灯：缺模块/缺接线）：2026-12-15 12:31:52
+# 命令: pytest tests/unit/test_r179_manual_whitelist_gaps.py -q --tb=short -p no:cacheprovider（BelowNormal 优先级；运行中引擎为装载前代码）
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 22 items
+
+tests\unit\test_r179_manual_whitelist_gaps.py ................FFFFFF     [100%]
+
+================================== FAILURES ===================================
+_ TestP2aMergeOnlyHotReload.test_merge_new_entries_only_adds_and_never_removes _
+tests\unit\test_r179_manual_whitelist_gaps.py:646: in test_merge_new_entries_only_adds_and_never_removes
+    from kernel.manual_override_reload import merge_new_entries
+E   ModuleNotFoundError: No module named 'kernel.manual_override_reload'
+__ TestP2aMergeOnlyHotReload.test_hot_reload_adds_new_key_only_and_logs_info __
+tests\unit\test_r179_manual_whitelist_gaps.py:667: in test_hot_reload_adds_new_key_only_and_logs_info
+    monkeypatch.setattr(mp_mod, "audit_copies", lambda path, entries: [])
+E   AttributeError: <module 'orchestration.scheduler._manual_protection' from 'E:\\新建文件夹\\okx_quant_trading\\orchestration\\scheduler\\_manual_protection.py'> has no attribute 'audit_copies'
+_________ TestP2aMergeOnlyHotReload.test_p2a_readonly_no_trade_tokens _________
+tests\unit\test_r179_manual_whitelist_gaps.py:726: in test_p2a_readonly_no_trade_tokens
+    src = (repo / "kernel" / "manual_override_reload.py").read_text(encoding="utf-8")
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\pathlib.py:1027: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python312\Lib\pathlib.py:1013: in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: 'E:\\新建文件夹\\okx_quant_trading\\kernel\\manual_override_reload.py'
+_ TestP2bPublishFailureStreak.test_publish_failure_streak_warns_at_three_and_recovers _
+tests\unit\test_r179_manual_whitelist_gaps.py:764: in test_publish_failure_streak_warns_at_three_and_recovers
+    import kernel.manual_override_publish as pub_mod
+E   ModuleNotFoundError: No module named 'kernel.manual_override_publish'
+____ TestP2bPublishFailureStreak.test_status_includes_publish_fail_streak _____
+tests\unit\test_r179_manual_whitelist_gaps.py:814: in test_status_includes_publish_fail_streak
+    monkeypatch.setattr(mp_mod, "audit_copies", lambda path, entries: [])
+E   AttributeError: <module 'orchestration.scheduler._manual_protection' from 'E:\\新建文件夹\\okx_quant_trading\\orchestration\\scheduler\\_manual_protection.py'> has no attribute 'audit_copies'
+________ TestP2cCopyDriftAudit.test_copy_drift_audit_rate_limited_600s ________
+tests\unit\test_r179_manual_whitelist_gaps.py:850: in test_copy_drift_audit_rate_limited_600s
+    monkeypatch.setattr(mp_mod, "audit_copies", _stub_audit)
+E   AttributeError: <module 'orchestration.scheduler._manual_protection' from 'E:\\新建文件夹\\okx_quant_trading\\orchestration\\scheduler\\_manual_protection.py'> has no attribute 'audit_copies'
+============================== warnings summary ===============================
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1aLivenessObservesFirst::test_liveness_observes_on_start_before_first_sleep
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:610: RuntimeWarning: [state-guard] 实盘在运行，1 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid33020_t1797296699042.json
+    warnings.warn(
+
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP1aLivenessObservesFirst::test_liveness_observes_on_start_before_first_sleep
+  E:\新建文件夹\okx_quant_trading\data\sqlite_storage.py:18: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+tests/unit/test_r179_manual_whitelist_gaps.py::TestP2cCopyDriftAudit::test_copy_drift_audit_rate_limited_600s
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:670: RuntimeWarning: [state-guard] 实盘在运行，11 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: capital_utilization_state.json<-polluted_not_restored, clock_skew_status.json<-polluted_not_restored, equity_monitor_state.json<-polluted_not_restored, external_flow_state.json<-polluted_not_restored, global_state.json<-polluted_not_restored, health_status.json<-polluted_not_restored, manual_protection_status.json<-polluted_not_restored, observability_stats.json<-polluted_not_restored, risk_gate_status.json<-polluted_not_restored, trend_scan_snapshot.json<-polluted_not_restored, utilization_engine_state.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP2aMergeOnlyHotReload::test_merge_new_entries_only_adds_and_never_removes
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP2aMergeOnlyHotReload::test_hot_reload_adds_new_key_only_and_logs_info
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP2aMergeOnlyHotReload::test_p2a_readonly_no_trade_tokens
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP2bPublishFailureStreak::test_publish_failure_streak_warns_at_three_and_recovers
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP2bPublishFailureStreak::test_status_includes_publish_fail_streak
+FAILED tests/unit/test_r179_manual_whitelist_gaps.py::TestP2cCopyDriftAudit::test_copy_drift_audit_rate_limited_600s
+================== 6 failed, 16 passed, 3 warnings in 28.31s ==================

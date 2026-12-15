@@ -7,6 +7,7 @@
 """
 import asyncio
 import json
+import os
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -36,6 +37,12 @@ def _capture_critical():
 def _capture_warning():
     records = []
     sink_id = logger.add(lambda m: records.append(str(m)), level="WARNING")
+    return records, sink_id
+
+
+def _capture_info():
+    records = []
+    sink_id = logger.add(lambda m: records.append(str(m)), level="INFO")
     return records, sink_id
 
 
@@ -600,3 +607,292 @@ def test_risk_status_includes_manual_protection(tmp_path, monkeypatch):
     gr._export_risk_status()
     rs = json.loads((tmp_path / "data" / "risk_status.json").read_text(encoding="utf-8"))
     assert rs["manual_protection"] == {"protected_symbols": [], "count": 0}
+
+
+# ═══════════════════════════════════════════════════════════════
+# P2-a 白名单 merge-only 热重载（mtime 节拍；只加不减；INFO 回执）
+# ═══════════════════════════════════════════════════════════════
+
+def _wkey(symbol, side, qty):
+    return {"symbol": symbol, "side": side, "qty": qty, "strategy": "manual_override"}
+
+
+def _p2_hot_reload_host(tmp_path, whitelist, disk_entries):
+    """带真实归一化器的最小宿主（executor 内存表 + 磁盘文件 + 发布记录）。"""
+    from execution.order_executor._reconciliation import ReconciliationMixin
+
+    class _ReloadExecutor(ReconciliationMixin):
+        pass
+
+    host = _manual_protection_host(tmp_path, state=None, whitelist=whitelist)
+    ex = _ReloadExecutor()
+    ex._manual_override_positions = dict(whitelist)
+    path = tmp_path / "manual_override_positions.json"
+    path.write_text(json.dumps(disk_entries, ensure_ascii=False), encoding="utf-8")
+    ex._manual_override_file = str(path)
+    host.order_executor = ex
+    sync_calls = []
+    host._sync_manual_override_to_risk_gate = lambda: sync_calls.append(1)
+    return host, path, sync_calls
+
+
+def _bump_mtime(path, delta_ns):
+    ns = time.time_ns() + delta_ns
+    os.utime(path, ns=(ns, ns))
+
+
+class TestP2aMergeOnlyHotReload:
+    def test_merge_new_entries_only_adds_and_never_removes(self):
+        from kernel.manual_override_reload import merge_new_entries
+
+        current = {"XRP-USDT-SWAP:short": {"symbol": "XRP-USDT-SWAP", "side": "short", "qty": -0.07}}
+        raw = {
+            "XRP-USDT-SWAP:short": {"symbol": "XRP-USDT-SWAP", "side": "short", "qty": -99},
+            "SOL-USDT-SWAP:long": {"symbol": "SOL-USDT-SWAP", "side": "long", "qty": 1},
+        }
+        merged, added = merge_new_entries(current, raw, lambda r: dict(r))
+        assert added == ["SOL-USDT-SWAP:long"]
+        assert merged["XRP-USDT-SWAP:short"]["qty"] == pytest.approx(-0.07), "已有键不得被磁盘覆盖"
+        assert "SOL-USDT-SWAP:long" in merged
+        # 磁盘删键：内存保留（只加不减）
+        merged2, added2 = merge_new_entries(current, {}, lambda r: dict(r))
+        assert added2 == [] and list(merged2) == ["XRP-USDT-SWAP:short"]
+        # normalize 抛异常向上传递（调用方 fail-safe 保留原表）
+        with pytest.raises(ValueError):
+            merge_new_entries(current, raw, lambda r: (_ for _ in ()).throw(ValueError("bad")))
+
+    async def test_hot_reload_adds_new_key_only_and_logs_info(self, tmp_path, monkeypatch):
+        import orchestration.scheduler._manual_protection as mp_mod
+
+        monkeypatch.setattr(mp_mod, "audit_copies", lambda path, entries: [])
+        xrp = _wkey("XRP-USDT-SWAP", "short", -0.07)
+        host, path, sync_calls = _p2_hot_reload_host(
+            tmp_path,
+            whitelist={"XRP-USDT-SWAP:short": dict(xrp)},
+            disk_entries={
+                "XRP-USDT-SWAP:short": _wkey("XRP-USDT-SWAP", "short", -5),  # 已存在：不得更新
+                "SOL-USDT-SWAP:long": _wkey("SOL-USDT-SWAP", "long", 3),
+            },
+        )
+        records, sink = _capture_info()
+        try:
+            await host._manual_protection_tick()
+            table = host.order_executor._manual_override_positions
+            assert set(table) == {"XRP-USDT-SWAP:short", "SOL-USDT-SWAP:long"}, table
+            assert table["XRP-USDT-SWAP:short"]["qty"] == pytest.approx(-0.07), "已有键保持内存值"
+            assert table["SOL-USDT-SWAP:long"]["symbol"] == "SOL-USDT-SWAP"
+            assert len(sync_calls) == 1, "新增条目须即时发布到风控闸"
+            infos = [m for m in records if "[r179][P2-a]" in m and "新增" in m]
+            assert len(infos) == 1 and "新增 1 条" in infos[0] and "SOL-USDT-SWAP" in infos[0], records
+
+            # 文件未变化 ⇒ 不重读、不重复回执、不重复发布
+            await host._manual_protection_tick()
+            assert len(sync_calls) == 1
+            infos = [m for m in records if "[r179][P2-a]" in m and "新增" in m]
+            assert len(infos) == 1
+
+            # 磁盘删 XRP、增 SUI ⇒ 只加不减：XRP/SOL 均保留，SUI 并入
+            path.write_text(json.dumps({"SUI-USDT-SWAP:long": _wkey("SUI-USDT-SWAP", "long", 10)},
+                                       ensure_ascii=False), encoding="utf-8")
+            _bump_mtime(path, 10_000_000)
+            await host._manual_protection_tick()
+            table = host.order_executor._manual_override_positions
+            assert set(table) == {"XRP-USDT-SWAP:short", "SOL-USDT-SWAP:long", "SUI-USDT-SWAP:long"}
+            assert len(sync_calls) == 2
+
+            # 文件变化但无新增键（只剩已有键）⇒ INFO 留痕、不发布
+            path.write_text(json.dumps({"SOL-USDT-SWAP:long": _wkey("SOL-USDT-SWAP", "long", 3)},
+                                       ensure_ascii=False), encoding="utf-8")
+            _bump_mtime(path, 20_000_000)
+            await host._manual_protection_tick()
+            assert len(sync_calls) == 2
+            noadd = [m for m in records if "[r179][P2-a]" in m and "无新增键" in m]
+            assert len(noadd) == 1, records
+
+            # 坏 JSON ⇒ fail-safe：内存表不变、不发布、不抛异常
+            path.write_text("{broken", encoding="utf-8")
+            _bump_mtime(path, 30_000_000)
+            await host._manual_protection_tick()
+            assert set(host.order_executor._manual_override_positions) == {
+                "XRP-USDT-SWAP:short", "SOL-USDT-SWAP:long", "SUI-USDT-SWAP:long"}
+            assert len(sync_calls) == 2
+        finally:
+            logger.remove(sink)
+
+    def test_p2a_readonly_no_trade_tokens(self):
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[2]
+        src = (repo / "kernel" / "manual_override_reload.py").read_text(encoding="utf-8")
+        for token in ("place_order", "place_reduce_market", "close_position",
+                      "place_stop_loss", "cancel_"):
+            assert token not in src, f"manual_override_reload.py 含交易写令牌 {token!r}"
+
+
+# ═══════════════════════════════════════════════════════════════
+# P2-b 发布链失败连续计数（≥3 次 WARNING，计入保护状态文件）
+# ═══════════════════════════════════════════════════════════════
+
+class _FlakyGate:
+    def __init__(self):
+        self.fail = False
+        self.seen = []
+
+    def set_manual_override_symbols(self, symbols):
+        if self.fail:
+            raise RuntimeError("gate down")
+        self.seen.append(set(symbols))
+
+
+def _publish_host(risk_gate=None):
+    from orchestration.scheduler._risk_gate_sync import RiskGateSyncMixin
+
+    class _PublishHost(RiskGateSyncMixin):
+        def __init__(self):
+            self.order_executor = SimpleNamespace(
+                get_manual_override_symbols=lambda: {"XRP-USDT-SWAP"})
+            self.config = {}
+            self.risk_gate = risk_gate or _FlakyGate()
+            self.global_risk = _FlakyGate()
+            self._override_liveness_task = object()  # 已挂载：跳过任务注册
+
+    return _PublishHost()
+
+
+class TestP2bPublishFailureStreak:
+    def test_publish_failure_streak_warns_at_three_and_recovers(self, monkeypatch):
+        import kernel.manual_override_publish as pub_mod
+        from kernel.manual_override_scope import protected_symbols
+
+        clock = {"t": 100.0}
+        monkeypatch.setattr(pub_mod, "_monotonic", lambda: clock["t"])
+        gate = _FlakyGate()
+        host = _publish_host(gate)
+        records, sink = _capture_info()
+        try:
+            gate.fail = True
+            host._sync_manual_override_to_risk_gate()
+            host._sync_manual_override_to_risk_gate()
+            hits = [m for m in records if "[r179][P2-b]" in m]
+            assert hits == [], f"前 2 次失败不告警：{hits}"
+            host._sync_manual_override_to_risk_gate()
+            hits = [m for m in records if "[r179][P2-b]" in m and "WARNING" in m]
+            assert len(hits) == 1 and "连续失败 3" in hits[0], records
+            assert host._manual_override_publish_fail_streak == 3
+            assert "gate down" in host._manual_override_publish_last_error
+
+            # 300s 内继续失败不重复 WARNING；超窗后再报（计数继续累加）
+            host._sync_manual_override_to_risk_gate()
+            hits2 = [m for m in records if "[r179][P2-b]" in m and "WARNING" in m]
+            assert len(hits2) == 1
+            clock["t"] += 301.0
+            host._sync_manual_override_to_risk_gate()
+            hits3 = [m for m in records if "[r179][P2-b]" in m and "WARNING" in m]
+            assert len(hits3) == 2 and "连续失败 5" in hits3[1]
+
+            # 恢复：streak 归零 + INFO 恢复回执；保护集合仍被发布
+            gate.fail = False
+            host._sync_manual_override_to_risk_gate()
+            assert host._manual_override_publish_fail_streak == 0
+            assert host._manual_override_publish_last_error == ""
+            infos = [m for m in records if "[r179][P2-b]" in m and "恢复" in m]
+            assert len(infos) == 1 and "5" in infos[0]
+            assert protected_symbols() == {"XRP-USDT-SWAP"}
+
+            # 再次失败从 1 重新计数：不立刻告警
+            gate.fail = True
+            host._sync_manual_override_to_risk_gate()
+            assert host._manual_override_publish_fail_streak == 1
+            hits4 = [m for m in records if "[r179][P2-b]" in m and "WARNING" in m]
+            assert len(hits4) == 2
+        finally:
+            logger.remove(sink)
+
+    async def test_status_includes_publish_fail_streak(self, tmp_path, monkeypatch):
+        import orchestration.scheduler._manual_protection as mp_mod
+
+        monkeypatch.setattr(mp_mod, "audit_copies", lambda path, entries: [])
+        host = _manual_protection_host(tmp_path, state=None)
+        host._manual_override_publish_fail_streak = 3
+        host._manual_override_publish_last_error = "RuntimeError: gate down"
+        await host._manual_protection_tick()
+        status = json.loads(open(
+            host._manual_protection_status_file, encoding="utf-8").read())
+        assert status["manual_override_publish"] == {
+            "fail_streak": 3, "last_error": "RuntimeError: gate down", "degraded": True}
+        host._manual_override_publish_fail_streak = 0
+        host._manual_override_publish_last_error = ""
+        await host._manual_protection_tick()
+        status = json.loads(open(
+            host._manual_protection_status_file, encoding="utf-8").read())
+        assert status["manual_override_publish"] == {
+            "fail_streak": 0, "last_error": "", "degraded": False}
+
+
+# ═══════════════════════════════════════════════════════════════
+# P2-c 副本漂移周期审计（600s 限频复用 audit_copies；只告警不改文件）
+# ═══════════════════════════════════════════════════════════════
+
+class TestP2cCopyDriftAudit:
+    async def test_copy_drift_audit_rate_limited_600s(self, tmp_path, monkeypatch):
+        import orchestration.scheduler._manual_protection as mp_mod
+        from kernel.manual_override_visibility import Finding
+
+        clock = {"t": 1000.0}
+        monkeypatch.setattr(mp_mod, "_monotonic", lambda: clock["t"])
+        calls = []
+        state = {"findings": [Finding("WARNING", "duplicate_whitelist_copy", "检测到第二份豁免表 X")]}
+
+        def _stub_audit(path, entries):
+            calls.append((path, dict(entries)))
+            return list(state["findings"])
+
+        monkeypatch.setattr(mp_mod, "audit_copies", _stub_audit)
+        host = _manual_protection_host(tmp_path, state=None)
+        host.order_executor._manual_override_file = str(tmp_path / "manual_override_positions.json")
+        records, sink = _capture_info()
+        try:
+            await host._manual_protection_tick()
+            assert len(calls) == 1
+            assert calls[0][0] == host.order_executor._manual_override_file
+            assert "XRP-USDT-SWAP:short" in calls[0][1]
+            warns = [m for m in records
+                     if "[manual-override-visibility][duplicate_whitelist_copy]" in m]
+            assert len(warns) == 1, records
+
+            # 600s 内不重复巡检
+            clock["t"] += 300.0
+            await host._manual_protection_tick()
+            assert len(calls) == 1
+
+            # 过窗：同一发现不重复刷屏
+            clock["t"] += 301.0
+            await host._manual_protection_tick()
+            assert len(calls) == 2
+            warns = [m for m in records
+                     if "[manual-override-visibility][duplicate_whitelist_copy]" in m]
+            assert len(warns) == 1
+
+            # 发现升级（冲突副本）⇒ 立即记录 CRITICAL
+            state["findings"] = [Finding("CRITICAL", "duplicate_whitelist_conflict", "检测到冲突副本 Y")]
+            clock["t"] += 601.0
+            await host._manual_protection_tick()
+            assert len(calls) == 3
+            crits = [m for m in records
+                     if "[manual-override-visibility][duplicate_whitelist_conflict]" in m]
+            assert len(crits) == 1 and "CRITICAL" in crits[0]
+
+            # 副本消失 ⇒ 记一条恢复 INFO，且不重复
+            state["findings"] = []
+            clock["t"] += 601.0
+            await host._manual_protection_tick()
+            assert len(calls) == 4
+            clear = [m for m in records if "[manual-override-visibility][copies_clear]" in m]
+            assert len(clear) == 1
+            clock["t"] += 601.0
+            await host._manual_protection_tick()
+            assert len(calls) == 5
+            clear = [m for m in records if "[manual-override-visibility][copies_clear]" in m]
+            assert len(clear) == 1
+        finally:
+            logger.remove(sink)

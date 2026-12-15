@@ -1,0 +1,76 @@
+# r177 Phase 1 续观（10fa1b1＋shadow）基线快照原文：窗口 2026-12-15 10:50:57 -> 12:50:38（1.99h，占 12h 检查点 16.6%）
+# 生成：2026-12-15 12:50（只读脚本 ext_snapshot.py；只读 data/shadow_intents.jsonl、data/allocation_decisions.jsonl、data/orders.db(mode=ro)、logs/trading_2026-12-15.log、data/risk_status.json、data/kill_switch_state.json、data/boot_fingerprint.json、data/manual_override_positions.json、GET /api/health；不写任何 data/ 文件）
+# 同一脚本用于 12h（2026-12-15T22:50:57）/24h（2026-12-16T10:50:57）期满复评
+=== [A] 续观窗口 ===
+window: 2026-12-15T10:50:57 -> 2026-12-15T12:50:38.732031  elapsed=1:59:41.732031 (1.99h)
+checkpoints: +12h=2026-12-15T22:50:57 (+24h=2026-12-16T10:50:57)  elapsed% of 12h=16.6%  of 24h=8.3%
+engine under observation: 10fa1b1 (r177.1+r177.2+r179 P0/P1) + OKXQT_SHADOW_MIRROR=shadow
+
+=== [B] allocation_decisions（续观窗口） ===
+total: 234 allowed: 12 denied: 222
+reasons: [('symbol_not_focused', 202), ('strategy_not_focused', 20), ('allow_pool', 11), ('allow', 1)]
+allow_pool rows: 11
+  allow_pool: 2026-12-15T10:53:10.270 SUI-USDT-SWAP grid alloc= 1.0 op= 0
+  allow_pool: 2026-12-15T10:57:52.153 SUI-USDT-SWAP grid alloc= 1.0 op= 0
+  allow_pool: 2026-12-15T11:14:16.528 ARB-USDT-SWAP grid alloc= 0.0 op= 0
+  allow_pool: 2026-12-15T11:14:35.090 SUI-USDT-SWAP grid alloc= 0.0 op= 0
+  allow_pool: 2026-12-15T11:30:12.460 SUI-USDT-SWAP grid alloc= 0.0 op= 0
+  allow_pool: 2026-12-15T11:33:39.316 SUI-USDT-SWAP grid alloc= 0.0 op= 0
+  allow_pool: 2026-12-15T11:46:48.029 ARB-USDT-SWAP trend alloc= 0.0 op= 0
+  allow_pool: 2026-12-15T12:15:20.946 SUI-USDT-SWAP grid alloc= 0.0 op= 0
+  allow_pool: 2026-12-15T12:19:34.331 SUI-USDT-SWAP grid alloc= 0.0 op= 0
+  allow_pool: 2026-12-15T12:35:00.875 SUI-USDT-SWAP grid alloc= 0.0 op= 0
+  allow_pool: 2026-12-15T12:49:54.670 SUI-USDT-SWAP grid alloc= 0.0 op= 0
+allow_pool by symbol: {'SUI': 9, 'ARB': 2} | by strategy: {'grid': 10, 'trend': 1} | by symbol+strategy: [(('SUI', 'grid'), 9), (('ARB', 'grid'), 1), (('ARB', 'trend'), 1)]
+allow_pool symbol coverage: ['ARB', 'SUI'] / 3 (XRP,SUI,ARB)
+allowed: 12 | pool: 12 | nonpool: 0
+allowed by symbol: [('SUI', 9), ('ARB', 2), ('XRP', 1)]
+allowed by reason+poolflag: [(('allow_pool', 'pool'), 11), (('allow', 'pool'), 1)]
+open_position_count dist: [(0, 234)]
+single_position_limit by symbol: []
+strategy_not_focused by symbol: [('XRP', 17), ('SUI', 3)]
+symbol_not_focused by symbol: [('BTC', 102), ('ETH', 100)]
+first/last decision ts: 2026-12-15T10:51:23.410 2026-12-15T12:49:54.670
+allow_pool hourly: [('12-15 10', 2), ('12-15 11', 5), ('12-15 12', 4)]
+
+=== [C] shadow_intents（续观窗口） ===
+intents: 235 verdicts: 235 opens: 235 closes: 0
+modes: {'shadow': 235} | verdict: {'passed': 234, 'blocked': 1} | blocked: [('risk_gate_blocked:L2_in_trade', 1)]
+opens by symbol: [('BTC', 102), ('ETH', 101), ('XRP', 18), ('SUI', 12), ('ARB', 2)]
+opens by strategy: [('ema_trend', 203), ('grid', 30), ('trend', 2)]
+opens by symbol+strategy: [(('BTC', 'ema_trend'), 102), (('ETH', 'ema_trend'), 101), (('XRP', 'grid'), 17), (('SUI', 'grid'), 12), (('ARB', 'grid'), 1), (('XRP', 'trend'), 1), (('ARB', 'trend'), 1)]
+opens pool vs nonpool: 32 / 203
+first/last intent: 2026-12-15T10:51:23.390874 | 2026-12-15T12:49:54.666032
+open notional: n=235 min=5.4079 p50=5.9573 p95=5.9885 p99=5.9901 max=5.990198
+  strict in[5,6]: 235 (100.00%)  <=6.0005: 235 (100.00%)  >6.0: 0  >6.0005: 0  >8: 0
+
+=== [D] orders.db（只读） ===
+total rows/max rowid: (17892, 17892)
+status totals (all time): {'rejected': 15326, 'filled': 1994, 'cancelled': 572} | filled delta vs boot base: 0 | cancelled delta vs boot base: 0
+orders in window: 12
+  status: {'rejected': 12}
+  reject_reason: [('shadow_mode', 7), ('rejected_by_cost', 2), ('failed', 2), ('rejected_by_agent', 1)]
+  exchange_order_id non-null: 0
+  by symbol: [('SUI-USDT-SWAP', 9), ('ARB-USDT-SWAP', 2), ('XRP-USDT-SWAP', 1)]
+  by strategy: [('grid', 11), ('trend', 1)]
+  pool vs nonpool: 12 / 0
+  shadow_mode: 7 by symbol: [('SUI-USDT-SWAP', 7)] pool: 7
+  first/last rowid: 17881 17892
+
+=== [E] 日志扫描（续观窗口） ===
+log files scanned: ['trading_2026-12-15.log']
+levels: {'INFO': 5956, 'DEBUG': 13672, 'WARNING': 1984, 'CRITICAL': 2, 'ERROR': 78}
+Traceback: 0 | [shadow] suppressed: 7 | first suppressed: ('2026-12-15 10:53:32', '2026-12-15 10:53:32.385 | INFO     | engine    | pid=11028 | evt-mxo3wr2o-00005 | execution.order_executor._executor:_submit_and_finalize:1240 - [shadow] suppressed live order: SUI-USDT-SWAP long qty=')
+suppressed by symbol: [('SUI-USDT-SWAP', 7)]
+CRITICAL families: [('#486 权益未可信（启动种子瞬态）', 1), ('other: [ALERT-CRITICAL] account_unreachable: 无法获取账户信息\n', 1)]
+ERROR families: [('TimeoutError/ServerTimeoutError（网络代理族）', 37), ('HTTPS/Proxy（代理族）', 17), ('order_persistence patrol I/O', 3), ('other: Failed to connect to public WebSocket:  (retry 2, backoff 3s)\n', 3), ('Leverage set degraded（非阻塞）', 2), ('other: Failed to connect to public WebSocket:  (retry 1, backoff 1s)\n', 2), ('other: Failed to connect to private WebSocket:  (retry 1, backoff 2s)\n', 2), ('other: Failed to connect to public WebSocket:  (retry 1, backoff 2s)\n', 2), ('transfer_to_trading TIMEOUT（仅告警跳过，未划转）', 1), ('ALERT order_api_patrol_failed', 1), ('other: Failed to get account info: None\n', 1), ('other: Failed to connect to public WebSocket:  (retry 3, backoff 7s)\n', 1), ('other: Position reconciliation aborted: exchange position query failed; no local records will be ', 1), ('other: Failed to connect to private WebSocket:  (retry 2, backoff 3s)\n', 1)]
+shadow 期交易所写调用痕迹: Leverage set confirmed: [('SUI-USDT-SWAP', 5), ('ARB-USDT-SWAP', 2), ('XRP-USDT-SWAP', 1)] total= 8 | degraded: 2 | transfer: {'transfer_to_trading_attempt': 1, 'skip': 1}
+
+=== [F] 运行态只读快照（统计时点） ===
+health: 200 {'status': 'ok', 'trading_engine': 'healthy', 'heartbeat_age_seconds': 8, 'restart_count': 0}
+kill_switch_state: enabled= False | triggered_at= None
+risk_status: last_update= 2026-12-15T12:50:38.869251 is_paused= False process_running= True current_equity= 30.052103232423992 effective_peak= 30.052113369301242 engine_denominator= effective_peak
+  manual_protection= {'protected_symbols': [], 'count': 0}
+boot_fingerprint: commit= 10fa1b1 pid= 11028 tree_clean= True recorded_at= 2026-12-15T10:50:52
+manual_override_positions count= 0
+done at 2026-12-15T12:50:41

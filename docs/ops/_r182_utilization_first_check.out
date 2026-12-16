@@ -1,0 +1,229 @@
+r182 装载后重启引擎首次 30 分钟资金利用率检查——只读观察证据
+生成时间: 2026-12-16 15:13:16 (UTC+8)；[D] 固定截止点 2026-12-16 15:10:01（与观察收口一致），截止后新增另见 [H]
+当前运行引擎: pid=28528, boot commit=c6751a5 (docs commit；生产代码同 r182 fix 99f9cdf), tree_clean=true, dirty_count=0
+本轮基线 HEAD: 3c858030bf6e048d26f3dbf0993aec8ca42cd9f2（docs-only：外部整栈重启只读复核）；本轮无代码/配置/数据写操作
+用户指令: 「继续观察 pid 28528 到 15:06 利用率检查」
+边界: 仅只读 health/日志/JSON 状态与 OKX GET 探针；未改代码/测试/.env/config/data，未下单/撤单/划转/补挂，未重启/停止服务，未碰手动仓/手动挂单/r118 WIP，未 push
+
+[A] 机制与首次检查时间推算
+- 代码 core/capital_manager.py:2139-2176 `_rebalance_loop`: 每轮先 await asyncio.sleep(symbol_allocator._rebalance_interval=300s)，utilization_check_counter += 1，>=6（6*5min=30min）调用 `_check_utilization_anomaly()`。
+- 代码 core/capital_manager.py:2236-2253: utilization = (total_used + total_locked) / self.capital_pool._total_capital；total < 0.20 时 WARNING `[CapitalUtilization] LOW utilization alert: {utilization:.1%} (used=..., locked=..., total=...)`。r182 修复前分母为陈旧 _total_capital=30.02；修复后应为真实资金基座 481.97。
+- 启动日志 2026-12-16 14:36:38.137 `core.capital_manager:start_periodic_tasks:2090 - CapitalManager periodic tasks started`；按 300s 节拍，第 6 次 tick 预期约 15:06:38–42（14:36 外部重启重置原约 14:57 的首检计时）。
+
+[B] 15:06 首次利用率检查实证（核心）
+- 首次告警命中: 2026-12-16 15:06:41.284 WARNING pid=28528 core.capital_manager:_check_utilization_anomaly:2249 `[CapitalUtilization] LOW utilization alert: 0.0% (used=0.00, locked=0.00, total=481.97). Capital is idle — consider increasing position sizes or activating more strategies.`
+- 验证点1（修复目标）: 告警内 total=481.97 为真实资金基座（启动 14:36:22.585 `CapitalManager initialized: 5 symbols, capital=481.97 USDT`、`Capital updated: 481.97 -> 481.97, pools rebalanced (used/locked preserved)`），不是 r182 前的陈旧 30.02；30min 检查真实执行并进入 LOW 告警分支（utilization 0.0% < 20%）。
+- 验证点2（口径边界，既有）: 该告警的 used/locked 来自 CapitalPoolController 池占用（get_total_used / locked_amount），当前为 0.00；SUI 仓位为手工登记持仓（trading.db open record exit_reason=manual），未经资金池 allocate/lock 路径，且生产代码中 CapitalManager.allocate 无池外调用点（仅 tests 直接 allocate）。独立利用率引擎（data/capital_utilization_state.json @2026-12-16T15:13:01.385270）统计 used=2.69、total_equity=481.94、utilization=0.56%、status=low、utilization_tier=critical_low、boost=1.0、equity_position_multiplier=1.0；两套口径均处 LOW 区间，与 r182 分母修复不矛盾。池占用口径差异为既有 P1-3 观测边界，本轮未改代码。
+- 15:06:38–15:06:45 pid=28528 原始日志:
+    2026-12-16 15:06:38.011 | WARNING  | engine    | pid=28528 | - | monitoring.alert_manager:send_alert:120 - Alert [SYSTEM_HIGH_CPU]: CPU usage 92.4% exceeds threshold 80%
+    2026-12-16 15:06:40.660 | INFO     | engine    | pid=28528 | - | execution.order_synchronizer:_full_sync_positions:400 - Full sync: 1 positions
+    2026-12-16 15:06:41.284 | WARNING  | engine    | pid=28528 | - | core.capital_manager:_check_utilization_anomaly:2249 - [CapitalUtilization] LOW utilization alert: 0.0% (used=0.00, locked=0.00, total=481.97). Capital is idle — consider increasing position sizes or activating more strategies.
+    2026-12-16 15:06:42.155 | DEBUG    | engine    | pid=28528 | - | execution.order_executor._ghost_bill_accumulation:_close_ghosts_with_bill_backfill:40 - Ghost bill backfill lookup skipped: min() iterable argument is empty
+    2026-12-16 15:06:43.743 | DEBUG    | engine    | pid=28528 | - | core.okx_client:get_kline_async:1541 - P0-118: Using cached kline for BTC-USDT-SWAP 4H (age=77s, ttl=120s)
+    2026-12-16 15:06:43.743 | DEBUG    | engine    | pid=28528 | - | core.okx_client:get_kline_async:1541 - P0-118: Using cached kline for ETH-USDT-SWAP 4H (age=77s, ttl=120s)
+    2026-12-16 15:06:43.744 | DEBUG    | engine    | pid=28528 | - | core.okx_client:get_kline_async:1541 - P0-118: Using cached kline for SOL-USDT-SWAP 4H (age=73s, ttl=120s)
+    2026-12-16 15:06:43.744 | DEBUG    | engine    | pid=28528 | - | core.okx_client:get_kline_async:1541 - P0-118: Using cached kline for XRP-USDT-SWAP 4H (age=71s, ttl=120s)
+    2026-12-16 15:06:43.745 | DEBUG    | engine    | pid=28528 | - | core.okx_client:get_kline_async:1541 - P0-118: Using cached kline for DOGE-USDT-SWAP 4H (age=71s, ttl=120s)
+    2026-12-16 15:06:43.745 | DEBUG    | engine    | pid=28528 | - | core.okx_client:get_kline_async:1541 - P0-118: Using cached kline for SUI-USDT-SWAP 4H (age=68s, ttl=120s)
+    2026-12-16 15:06:43.745 | DEBUG    | engine    | pid=28528 | - | core.okx_client:get_kline_async:1541 - P0-118: Using cached kline for ARB-USDT-SWAP 4H (age=67s, ttl=120s)
+    2026-12-16 15:06:43.768 | WARNING  | engine    | pid=28528 | - | execution.order_persistence:_timed_call:1051 - [order_persistence] slow patrol I/O: operation=fetch_open_orders queue=0.000s run=3.953s
+    2026-12-16 15:06:43.957 | DEBUG    | engine    | pid=28528 | - | kernel.enterprise_sync:_detect_gaps:1011 - EnterpriseSync gap: position_ws 3.9s (~3 missed)
+    2026-12-16 15:06:44.436 | WARNING  | engine    | pid=28528 | - | services.regime_arbiter:_log_safe:506 - [RegimeArbiter] conflict symbol=BTC-USDT-SWAP main=range_bound detector=reversal strategy=weighted resolved=range_bound suppressed_repeats=51 arbitrations_total=2534
+    2026-12-16 15:06:44.453 | WARNING  | engine    | pid=28528 | - | services.regime_arbiter:_log_safe:506 - [RegimeArbiter] conflict symbol=ARB-USDT-SWAP main=range_bound detector=trending_down strategy=weighted resolved=range_bound suppressed_repeats=1 arbitrations_total=2540
+    2026-12-16 15:06:44.723 | DEBUG    | engine    | pid=28528 | - | execution.order_executor._reconciliation:_reconcile_positions:177 - Position reconciliation completed
+
+[C] 只读观察记录（stage/r182_util_watch_1506.out，全文）
+[14:49:43] WATCH_START log_offset=30217357 target=15:06:30 deadline=15:10:15
+[14:49:43] INIT_HEALTH {"dashboard": "running", "heartbeat_age_seconds": 5, "restart_count": 0, "status": "ok", "timestamp": "2026-12-16T14:49:43.948301", "trading_engine": "healthy", "watchdog_phase": "running"}
+[14:49:43] STATUS health=ok engine=healthy wd=running hb_age=5 restart=0 hb_pid=28528 uptime=801 eq=481.9574843105419 peak=481.9745266545665 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=0 +err=0 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[14:50:09] WATCH_START log_offset=30228646 target=15:06:30 deadline=15:10:15
+[14:50:09] INIT_HEALTH {"dashboard": "running", "heartbeat_age_seconds": 0, "restart_count": 0, "status": "ok", "timestamp": "2026-12-16T14:50:09.092337", "trading_engine": "healthy", "watchdog_phase": "running"}
+[14:50:09] STATUS health=ok engine=healthy wd=running hb_age=0 restart=0 hb_pid=28528 uptime=831 eq=481.9574843105419 peak=481.9745266545665 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=0 +err=0 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[14:50:23] ERROR 2026-12-16 14:50:23.089 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_full_sync_orders:371 - Error in full sync orders: TimeoutError: 
+[14:50:45] WATCH_START log_offset=30250244 target=15:06:30 deadline=15:10:15
+[14:50:45] INIT_HEALTH {"dashboard": "running", "heartbeat_age_seconds": 7, "restart_count": 0, "status": "ok", "timestamp": "2026-12-16T14:50:45.951868", "trading_engine": "healthy", "watchdog_phase": "running"}
+[14:50:45] STATUS health=ok engine=healthy wd=running hb_age=7 restart=0 hb_pid=28528 uptime=861 eq=481.9604857218871 peak=481.9745266545665 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=0 +err=0 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[14:51:44] ERROR 2026-12-16 14:51:42.731 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+[14:51:44] EVT_RECON_MISMATCH 2026-12-16 14:51:43.738 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=1, positions=0
+[14:52:46] STATUS health=ok engine=healthy wd=running hb_age=7 restart=0 hb_pid=28528 uptime=981 eq=481.9684944536502 peak=481.9745266545665 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=281 +err=1 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[14:54:46] STATUS health=ok engine=healthy wd=running hb_age=7 restart=0 hb_pid=28528 uptime=1101 eq=481.9724965867075 peak=481.9745266545665 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=558 +err=1 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[14:56:46] STATUS health=ok engine=healthy wd=running hb_age=7 restart=0 hb_pid=28528 uptime=1221 eq=481.97049268729336 peak=481.9745266545665 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=832 +err=1 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[14:57:02] ERROR 2026-12-16 14:57:02.461 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+[14:57:02] EVT_SYNC_STREAK 2026-12-16 14:57:02.461 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+[14:58:46] STATUS health=ok engine=healthy wd=running hb_age=7 restart=0 hb_pid=28528 uptime=1342 eq=481.9795146534429 peak=481.9795146534429 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=1148 +err=2 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[14:59:06] ERROR 2026-12-16 14:59:05.154 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+[14:59:06] EVT_RECON_MISMATCH 2026-12-16 14:59:05.270 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=1, positions=0
+[15:00:47] STATUS health=ok engine=healthy wd=running hb_age=7 restart=0 hb_pid=28528 uptime=1462 eq=481.9825163420473 peak=481.98352107262787 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=1430 +err=3 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[15:02:01] ERROR 2026-12-16 15:02:00.710 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+[15:02:01] EVT_SYNC_STREAK 2026-12-16 15:02:00.711 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+[15:02:31] ERROR 2026-12-16 15:02:29.908 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_full_sync_positions:406 - Error in full sync positions: TimeoutError: 
+[15:02:47] STATUS health=ok engine=healthy wd=running hb_age=7 restart=0 hb_pid=28528 uptime=1582 eq=481.97550936808756 peak=481.98352107262787 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=1753 +err=5 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[15:04:13] ERROR 2026-12-16 15:04:13.275 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError: 
+[15:04:13] EVT_RECON_MISMATCH 2026-12-16 15:04:13.277 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=0, positions=1
+[15:04:47] STATUS health=ok engine=healthy wd=running hb_age=7 restart=0 hb_pid=28528 uptime=1702 eq=481.97150815384134 peak=481.98352107262787 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=2028 +err=6 +crit=0 util=0 tb=0 degraded=0 capsync=0
+[15:06:31] TARGET_REACHED 15:06:30；30min 首检预期约 15:06:38–42；util_hits_so_far=0 counts={"lines": 2293, "err": 6, "crit": 0, "util": 0, "traceback": 0, "degraded": 0, "capbasesync": 0}
+[15:06:41] UTIL_ALERT 2026-12-16 15:06:41.284 | WARNING  | engine    | pid=28528 | - | core.capital_manager:_check_utilization_anomaly:2249 - [CapitalUtilization] LOW utilization alert: 0.0% (used=0.00, locked=0.00, total=481.97). Capital is idle — consider increasing position sizes or activating more strategies.
+[15:06:47] STATUS health=ok engine=healthy wd=running hb_age=8 restart=0 hb_pid=28528 uptime=1822 eq=481.9695076791638 peak=481.98352107262787 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=2332 +err=6 +crit=0 util=1 tb=0 degraded=0 capsync=0
+[15:07:45] TARGET_GRACE_75S util=1 err=6 crit=0 counts={"lines": 2482, "err": 6, "crit": 0, "util": 1, "traceback": 0, "degraded": 0, "capbasesync": 0}
+[15:08:48] STATUS health=ok engine=healthy wd=running hb_age=8 restart=0 hb_pid=28528 uptime=1942 eq=481.94949195083785 peak=481.98352107262787 paused=False writer_pid=28528 cond_active=4 cond_pending=0 cond_failed=0 pm=1.0 base=481.9749973331041 prb=481.9749973331041 flows=18 | +lines=2604 +err=6 +crit=0 util=1 tb=0 degraded=0 capsync=0
+[15:08:50] ERROR 2026-12-16 15:08:49.755 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+[15:08:58] EVT_RECON_MISMATCH 2026-12-16 15:08:56.711 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=1, positions=0
+[15:09:12] WATCH_DONE util_seen at 15:06:41, 观察 150s 无异常后退出；counts={"lines": 2655, "err": 7, "crit": 0, "util": 1, "traceback": 0, "degraded": 0, "capbasesync": 0}
+
+[D] 新引擎异常面（pid=28528，SINCE=2026-12-16 14:36:13，至固定截止点 2026-12-16 15:10:01）
+- 行数=6184；等级: INFO=1741 DEBUG=3878 WARNING=539 ERROR=25 CRITICAL=1（各等级按行首匹配，未匹配等级为续行/空行）
+- 零命中模式: 全部 0
+- 零模式明细: Traceback=0, HTTP 403=0, #368=0, Equity anomaly=0, equity_mismatch=0, Restored missing=0, Cleaned orphaned=0, Qty drift=0, SL_SYNC=0, place_stop_loss=0, place_take_profit=0, Position opened=0, Position closed=0, NETWORK-DOWN=0, WebSocket not connected=0, REST fallback=0, proxy disabled=0, okx_api_down=0, [CapitalBaseSync]=0, profit_reserve_baseline stale=0, re-anchored=0, Position synchronization degraded=0, [CapitalUtilization] HIGH=0, [IntraDayLoss]=0, Order execution timeout=0
+- ERROR=25 全量:
+    - 2026-12-16 14:36:37.757 | ERROR    | engine    | pid=28528 | - | core.position_manager:_check_account_risk:883 - Account risk check error: TimeoutError: 
+    - 2026-12-16 14:37:52.900 | ERROR    | engine    | pid=28528 | - | core.account_manager:_update_pending_orders:377 - Failed to update pending orders: TimeoutError: 
+    - 2026-12-16 14:37:53.000 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+    - 2026-12-16 14:38:37.984 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+    - 2026-12-16 14:38:51.028 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+    - 2026-12-16 14:40:19.903 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_full_sync_positions:406 - Error in full sync positions: TimeoutError: 
+    - 2026-12-16 14:41:38.285 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+    - 2026-12-16 14:41:40.151 | ERROR    | engine    | pid=28528 | - | core.position_manager:_check_account_risk:883 - Account risk check error: TimeoutError: 
+    - 2026-12-16 14:42:05.161 | ERROR    | engine    | pid=28528 | - | core.position_manager:_check_account_risk:883 - Account risk check error: TimeoutError: 
+    - 2026-12-16 14:42:08.462 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+    - 2026-12-16 14:42:16.124 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+    - 2026-12-16 14:43:01.904 | ERROR    | engine    | pid=28528 | - | core.position_manager:_check_account_risk:883 - Account risk check error: TimeoutError: 
+    - 2026-12-16 14:43:15.239 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+    - 2026-12-16 14:44:55.490 | ERROR    | engine    | pid=28528 | - | core.account_manager:_update_pending_orders:377 - Failed to update pending orders: TimeoutError: 
+    - 2026-12-16 14:45:50.566 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_full_sync_orders:371 - Error in full sync orders: TimeoutError: 
+    - 2026-12-16 14:46:40.532 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+    - 2026-12-16 14:48:03.341 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+    - 2026-12-16 14:50:23.089 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_full_sync_orders:371 - Error in full sync orders: TimeoutError: 
+    - 2026-12-16 14:51:42.731 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+    - 2026-12-16 14:57:02.461 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+    - 2026-12-16 14:59:05.154 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+    - 2026-12-16 15:02:00.710 | ERROR    | engine    | pid=28528 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+    - 2026-12-16 15:02:29.908 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_full_sync_positions:406 - Error in full sync positions: TimeoutError: 
+    - 2026-12-16 15:04:13.275 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError: 
+    - 2026-12-16 15:08:49.755 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+- CRITICAL=1 全量:
+    - 2026-12-16 14:36:25.191 | CRITICAL | engine    | pid=28528 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（481.97 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+- [CapitalUtilization] 全量(1):
+    - 2026-12-16 15:06:41.284 | WARNING  | engine    | pid=28528 | - | core.capital_manager:_check_utilization_anomaly:2249 - [CapitalUtilization] LOW utilization alert: 0.0% (used=0.00, locked=0.00, total=481.97). Capital is idle — consider increasing position sizes or activating more strategies.
+- WARNING/周期统计:
+    slow patrol I/O=237; no_trade_activity=40; RegimeArbiter=100; Emergency reserve=7; Low capital utilization(自适应周期)=45
+    EnterpriseSync entities stale=17（按实际措辞 `EnterpriseSync: N entities stale for >=3 cycles` 统计：1实体=6 条、100实体=11 条、其它=0 条）; EnterpriseSync recovery=10; Position sync failure streak=8（峰值 2/3）; Position synchronization degraded=0
+    口径更正: 观察脚本 WATCH 列表的 ENTSYNC_STALE 精确子串为 "EnterpriseSync entities stale"，与实际日志措辞不匹配，故 [C] 未出现 EVT_ENTSYNC_STALE 标签；本证据按实际措辞全量重算，EnterpriseSync stale 计数以本节为准（不影响 15:06:41 UTIL_ALERT 捕获与其余统计）。
+    Reconciliation mismatch found=8; reconciliation_mismatch Alert 关联行=8; Reconciler unmatched=1; PnL 对账缺口=1
+    P13-futility=1; Event loop blocked=3; SYSTEM_API_LATENCY_WARNING=57; SYSTEM_HIGH_CPU=2
+- EnterpriseSync stale 全量(17，窗口内；按时间顺序):
+    - [1实体] 2026-12-16 14:41:44.577 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 1 entities stale for >=3 cycles: ['SUI-USDT-SWAP:long']
+    - [1实体] 2026-12-16 14:41:47.578 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 1 entities stale for >=3 cycles: ['SUI-USDT-SWAP:long']
+    - [1实体] 2026-12-16 14:42:12.106 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 1 entities stale for >=3 cycles: ['SUI-USDT-SWAP:long']
+    - [1实体] 2026-12-16 14:42:15.108 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 1 entities stale for >=3 cycles: ['SUI-USDT-SWAP:long']
+    - [1实体] 2026-12-16 14:42:18.110 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 1 entities stale for >=3 cycles: ['SUI-USDT-SWAP:long']
+    - [1实体] 2026-12-16 14:42:21.113 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 1 entities stale for >=3 cycles: ['SUI-USDT-SWAP:long']
+    - [100实体] 2026-12-16 14:59:34.492 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:00:34.045 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:00:37.047 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:05:56.486 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:05:59.486 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:06:02.488 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:06:58.965 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:07:01.966 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:07:04.968 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:08:04.273 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - [100实体] 2026-12-16 15:08:07.274 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    [SYSTEM_HIGH_CPU]:
+      - 2026-12-16 14:50:22.149 | WARNING  | engine    | pid=28528 | - | monitoring.alert_manager:send_alert:120 - Alert [SYSTEM_HIGH_CPU]: CPU usage 100.0% exceeds threshold 80%
+      - 2026-12-16 15:06:38.011 | WARNING  | engine    | pid=28528 | - | monitoring.alert_manager:send_alert:120 - Alert [SYSTEM_HIGH_CPU]: CPU usage 92.4% exceeds threshold 80%
+    [EnterpriseSync recovery]:
+      - 2026-12-16 14:56:59.409 | INFO     | engine    | pid=28528 | - | kernel.enterprise_sync:_auto_recover:1032 - EnterpriseSync recovery: position_rest recovered (17.0s gap)
+      - 2026-12-16 14:59:04.477 | INFO     | engine    | pid=28528 | - | kernel.enterprise_sync:_auto_recover:1032 - EnterpriseSync recovery: position_rest recovered (16.5s gap)
+      - 2026-12-16 15:07:46.264 | INFO     | engine    | pid=28528 | - | kernel.enterprise_sync:_auto_recover:1032 - EnterpriseSync recovery: position_rest recovered (15.7s gap)
+    [Position sync failure streak(last8)]:
+      - 2026-12-16 14:38:51.029 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+      - 2026-12-16 14:41:38.286 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+      - 2026-12-16 14:42:08.463 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+      - 2026-12-16 14:42:16.124 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+      - 2026-12-16 14:46:40.532 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+      - 2026-12-16 14:48:03.343 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+      - 2026-12-16 14:57:02.461 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+      - 2026-12-16 15:02:00.711 | WARNING  | engine    | pid=28528 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 1/3: TimeoutError: 
+    [Reconciliation mismatch found(last8)]:
+      - 2026-12-16 14:37:12.995 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=0, positions=1
+      - 2026-12-16 14:37:57.965 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=1, positions=0
+      - 2026-12-16 14:38:43.355 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=1, positions=0
+      - 2026-12-16 14:43:15.751 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=1, positions=0
+      - 2026-12-16 14:51:43.738 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=1, positions=0
+      - 2026-12-16 14:59:05.270 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=1, positions=0
+      - 2026-12-16 15:04:13.277 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=0, positions=1
+      - 2026-12-16 15:08:56.711 | WARNING  | engine    | pid=28528 | - | execution.order_synchronizer:_reconciliation_loop:440 - Reconciliation mismatch found: orders=1, positions=0
+
+[E] 15:09:20 最终只读探针（stage/r182_util_post_probe.out 全文）
+[32m2026-12-16 15:09:22.387[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1241[0m - [1mLoaded 7 API keys from environment[0m
+[32m2026-12-16 15:09:22.388[0m | [1mINFO    [0m | [36mconfigs.settings[0m:[36mload_config[0m:[36m1246[0m - [1mConfiguration loaded and validated successfully[0m
+[32m2026-12-16 15:09:22.390[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m101[0m - [1mAPI密钥池已初始化: 7个密钥[0m
+[32m2026-12-16 15:09:22.390[0m | [1mINFO    [0m | [36mcore.okx_client[0m:[36m__init__[0m:[36m147[0m - [1mUsing proxy: http://127.0.0.1:7897[0m
+=== r182 load probe [utilpost] 2026-12-16 15:09:20 ===
+[hb] pid=28528 status=running uptime=1982s last_update=2026-12-16T15:09:19.922805
+[boot] {"commit": "c6751a5", "role": "engine", "pid": 28528, "epoch": 1797402976.694452, "recorded_at": "2026-12-16T14:36:16", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "tree_digest": "clean", "dirty_count": 0, "dirty_py": [], "dirty_py_truncated": 0, "config_dirty": [], "tree_gaps": []}
+[client] is_testnet=False
+
+=== OKX read-only ===
+[ticker] BTC-USDT-SWAP last=43945 bid=43944.8 ask=43946 ts=1797404962946
+[ticker] SUI-USDT-SWAP last=0.5264 bid=0.5263 ask=0.5264 ts=1797404963169
+[account] USDT cashBal=479.3465449631907 availBal=479.3465449631907 frozenBal=2.5777062682839915 eq=481.92425123147467 totalEq=481.30050725044526 uTime=1797404964284
+[positions] count=1
+   SUI-USDT-SWAP      posSide=long pos=10 avgPx=0.5371 markPx=0.5263 upl=-0.1080000000000003 lever=2 mgnMode=isolated cTime=1797374758555
+[pending] count=0
+[algo] total=4
+   algoId=4190021506858463233 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=4 state=live slTriggerPx= tpTriggerPx=0.5403 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05403f1 cTime=1797374771758 uTime=1797374771758
+   algoId=4190022018261561345 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=5 state=live slTriggerPx= tpTriggerPx=0.5444 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05444f1 cTime=1797374786999 uTime=1797374786999
+   algoId=4190022704416141315 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=1 state=live slTriggerPx= tpTriggerPx=0.5489 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05489f1 cTime=1797374807448 uTime=1797374807448
+   algoId=4190023015230844929 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=10 state=live slTriggerPx=0.5209 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossSUIUSDTSWAPlong05209f11a cTime=1797374816711 uTime=1797374816711
+
+=== local state (read-only) ===
+[conditional_orders] saved_at=2026-12-16T15:09:14.874444 version=2 active=4 pending=0 failed=0
+   4190021506858463233 SUI-USDT-SWAP side=long type=take_profit price=0.5403 qty=4.0 is_new=None validation=None placed_ts=1797374771.8406734
+   4190022018261561345 SUI-USDT-SWAP side=long type=take_profit price=0.5444 qty=5.0 is_new=None validation=None placed_ts=1797374787.0778694
+   4190022704416141315 SUI-USDT-SWAP side=long type=take_profit price=0.5489 qty=1.0 is_new=None validation=None placed_ts=1797374807.8519998
+   4190023015230844929 SUI-USDT-SWAP side=long type=stop_loss price=0.5209 qty=10.0 is_new=True validation=confirmed placed_ts=1797374816.8001888
+[position_state] ts=2026-12-16T15:07:27.697698 keys=['SUI-USDT-SWAP:long']
+   SUI-USDT-SWAP:long qty=10.0 avg_cost=0.5371 mark=0.527 strategy=grid status=active
+[risk_status] last_update=2026-12-16T15:09:12.061509 current_equity=481.9464691689054 effective_peak=481.98352107262787 peak_equity=909.4969693027576 is_paused=False writer={'role': 'engine', 'pid': 28528, 'claimed': True, 'entry': 'main.py'}
+[kill_switch] {"enabled": false, "reason": "r150 21U growth plan: L0 was auto-armed at 16:03 (risk_volatility 0.8754>0.6); 0 positions, equity 21.03, 21U bounds applied, operator approved release", "enabled_by": "ops_agent_r150:operator_signed", "arm_class": "unknown", "triggered_at": null, "history": [{"action":
+[manual_override] count=0 keys=[]
+[manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False published_pid=28528
+[equity_monitor_state] saved_at=2026-12-16T15:08:38.829405 last_known_equity=481.94949195083785 baseline_equity=481.9749973331041 profit_reserve_baseline=481.9749973331041 position_multiplier=1.0 flows=18
+   flow {"type": "deposit", "timestamp": "2026-12-12T11:52:06.349458", "amount": 2.5104045446220002, "equity_after": 47.533026373338764}
+   flow {"type": "deposit", "timestamp": "2026-12-12T12:38:39.004936", "amount": 3.8456780181776624, "equity_after": 51.95947225510231}
+   flow {"type": "deposit", "timestamp": "2026-12-12T18:24:22.008737", "amount": 4.9784402035143245, "equity_after": 55.30470163397426}
+   flow {"type": "withdrawal", "timestamp": "2026-12-14T09:03:09.835732", "amount": -24.681780688008626, "equity_after": 30.615982781079683}
+   flow {"type": "withdrawal", "timestamp": "2026-12-15T18:36:58.472749", "amount": -7.12e-08, "equity_after": 30.101160447281977}
+   flow {"type": "deposit", "timestamp": "2026-12-16T08:55:31.500259", "amount": 451.8, "equity_after": 481.9749973331041}
+[orders.db] status_counts={'cancelled': 578, 'filled': 2018, 'rejected': 15352} max_rowid=17948
+   row (17937, 'okxqttrenARBSWA1797365932477tptp', 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, None)
+   row (17948, None, 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, 'rejected_by_cost')
+[trading.db] trade_records=860 open=1
+   open ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 0.5371, 'manual', '2026-12-16 06:46:05.760068')
+   latest ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 'open', 'manual', 0.0, None)
+   latest ('4189895285151608833', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:48:39.502323')
+   latest ('4189866715297591297', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:34:31.876029')
+
+=== done ===
+
+[F] 资金利用率落盘状态（读取时点生成时刻）
+- data/capital_utilization_state.json: {"utilization_rate": 0.005572660808967448, "total_used": 2.6857062682839916, "total_available": 479.3465449631907, "total_equity": 481.9432512314747, "target_utilization": 0.012449598546444285, "status": "low", "position_boost": 1.0, "timestamp": "2026-12-16T15:13:01.385270", "by_strategy": {"grid": 2.7}, "equity_mode": "normal", "equity_position_multiplier": 1.0, "equity_account_tier": "small", "utilization_tier": "critical_low", "recommended_action": "boost_aggressive", "strategy_used_margin": 2.7, "margin_reconciliation_ok": true, "margin_reconciliation_delta": 0.014293731716008562, "capacity_target": 0.012449598546444285, "uncapped_target": 0.5275817320963079}
+- data/utilization_engine_state.json: {"dynamic_target": 0.01244967604317867, "capacity_target": 0.01244967604317867, "uncapped_target": 0.5275817320963079, "per_order_notional_cap": 6.0, "max_deployable_notional": 12.0, "volatility_regime": "high", "current_session": "asian", "equity_mode": "normal", "account_tier": "small", "last_action": "boost_aggressive", "last_action_time": "2026-12-16T15:08:57.856919", "oscillation_counter": 24, "action_cooldown": 600, "saved_at": "2026-12-16T15:12:37.704412"}
+
+[G] 结论、验证边界与下一步
+- 结论: r182 装载后经 14:36:13 外部重启（当前 pid 28528/boot c6751a5 clean），重启后首次 30min `_check_utilization_anomaly` 于 15:06:41.284 如期执行并输出 LOW 告警，分母 total=481.97 为真实资金基座；r182 修复目标（利用率检测不再以陈旧分母阻塞、恢复 LOW 告警）在实盘得到验证。r182 跨重启幂等继续成立（profit_reserve_baseline=baseline_equity=481.9749973331041、pm=1.0、flows=18；全日志 profit_reserve_baseline stale/re-anchored=0）。
+- 保护单/DB/风控: 15:09:20 探针交易所 SUI long 10 avgPx=0.5371；algo live=4（3 TP+主 SL 0.5209@10）algoId/cTime/uTime 不变；pending=0；本地 conditional active=4/pending=0/failed=0；orders.db 三态 {cancelled:578,filled:2018,rejected:15352} max rowid=17948 不变；trading.db 860/open=1 不变；risk paused=false；kill_switch=false；manual_override=0；manual_protection coverage_ok=true/ownership_ok=true/degraded=false/published_pid=28528；health 15:09:26 200/status=ok/healthy/watchdog=running/hb_age=6/restart=0。
+- 验证边界/残余: 本轮无真实出入金，`[CapitalBaseSync]` 仍 0（待真实外流水触发）；ERROR 均为既有 REST/代理族 TimeoutError（见 [D]）；无 CRITICAL/Traceback/degraded；`SYSTEM_HIGH_CPU` 2 条为瞬态主机/系统负载告警（14:50:22 CPU 100%、15:06:38 CPU 92.4%，检查前后服务无退化）；EnterpriseSync stale 实为 17 条（窗口 14:36:13–15:10:01）：14:41:44–14:42:21 共 6 条 `1 entities stale`（SUI-USDT-SWAP:long，与旧证据 6× 一致），14:42:21–14:59:34 无新增（旧证据「14:41:44–14:42:21 后未再新增」截至 14:45:06 成立），14:59:34 起再现 11 条 `100 entities stale`（订单 ID 形态，如 4190403210030854145 等；与今日 pid 36520/32948/19100 及历史 11-16 日报所记同型 P3 观察项：旧订单实体掉出同步窗口不再 touch 后 stale 计数增长，非资金/保护单问题），另 [H] 生成时（2026-12-16 15:13:16）又新增 3 条同型（2026-12-16 15:11:27 起）；streak 峰值 2/3，未触 3/3 降级；Reconciliation mismatch found 为 #169 查询超时失败占位（非真实差异）；既有 Reconciler unmatched（1 条，unmatched=5）/PnL 对账缺口 1 条为历史既有、需人工核对；池 used/locked=0 口径边界见 [B]；静态风险帽待用户授权；12 个 start.py 残留壳未触碰；回滚目标 4930fe5 未触发。
+- 下一步: 继续只读观察 pid 28528：30min 周期后续检查（约 15:36 下一轮 LOW 是否按周期输出）、真实出入金 `[CapitalBaseSync]`、后续 TimeoutError 频率与不升级 NETWORK-DOWN/degraded、EnterpriseSync stale（100 实体形态）是否自行收敛及 streak 不再上升、SUI 4 条保护单无扰动、health/heartbeat/风控状态稳定；若出现 Traceback、新代码相关高频 ERROR/CRITICAL、Position synchronization degraded、资金基座/利用率异常、保护单异常或暂停异常，立即停手报用户并按其指令处置。
+
+[H] 生成时只读复核（2026-12-16 15:13:16，CUTOFF 之后新增，不计入 [D]）
+- health: HTTP 200 {"dashboard": "running", "heartbeat_age_seconds": 6, "restart_count": 0, "status": "ok", "timestamp": "2026-12-16T15:13:17.130099", "trading_engine": "healthy", "watchdog_phase": "running"}
+- CUTOFF 后新增 pid=28528 行数=455（INFO=119 DEBUG=282 WARNING=52 ERROR=2 CRITICAL=0）；[CapitalUtilization]=0、Traceback=0、degraded=0、entities stale=3
+  [post ERROR]:
+    - 2026-12-16 15:10:47.681 | ERROR    | engine    | pid=28528 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: 
+    - 2026-12-16 15:11:07.955 | ERROR    | engine    | pid=28528 | - | core.position_manager:_check_account_risk:883 - Account risk check error: TimeoutError: 
+  [post entities stale]:
+    - 2026-12-16 15:11:27.356 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - 2026-12-16 15:12:30.900 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040
+    - 2026-12-16 15:12:33.903 | WARNING  | engine    | pid=28528 | - | kernel.enterprise_sync:_check_cycle:960 - EnterpriseSync: 100 entities stale for >=3 cycles: ['4190403210030854145', '4190118001251168257', '4190021063839297537', '4189960870845722625', '41899040

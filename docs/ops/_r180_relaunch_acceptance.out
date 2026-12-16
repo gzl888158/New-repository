@@ -1,0 +1,192 @@
+# r180 装载后外部启动器重启与新栈复核证据（HEAD e9c2adf；当前 engine pid 32948）
+# 生成时间：2026-12-16 12:36:51（本地）
+# 背景：12:22–12:27 r180 装载验收（engine 36520）见 docs/ops/_r180_load_acceptance.out；12:30:46 出现经资源管理器启动的 `启动交易系统.bat` 二次启动事件，旧栈被重启、新栈 engine 32948；本文件留痕复核。
+
+## [A] 触发与进程时间线
+- 12:30:46 cmd.exe pid=31360（ppid=18276 explorer.exe；命令行 C:\Windows\system32\cmd.exe /c E:\新建文件夹\okx_quant_trading\启动交易系统.bat）启动；新 start.py 链 29084(venv, ppid 31360, env None) -> 22156(base, off) ct=12:30:46；watchdog 31248(venv)/23332(base) ct=12:31:01；main 26336(venv)/32948(base) ct=12:31:01；dashboard 29372(venv)/18964(base) ct=12:31:04（watchdog/main/dashboard env OKXQT_SHADOW_MIRROR=off）。
+- 旧栈（12:22:18 启动链）：engine pid=36520 最后一条日志 12:30:55.628（无优雅 shutdown/停机日志，随后进程消失）；旧 watchdog 20264/16360、main 36312/36520、dashboard 24416/34640 全部不存在；旧 start.py 壳 30080/22884（ct 12:22:18）仍存活但已无子服务、未持 app.lock、未监听 8080，属残留壳，本轮未触碰。
+- 旧栈最后窗口 12:27:36–12:30:55 统计：行数 475，ERROR/CRITICAL 1 条（2026-12-16 12:28:09.052 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_perform_reconciliation:515 - #169 Reconciliation: failed to fetch exchange orders: TimeoutError: ），Traceback=0、HTTP 403=0、Position opened=0、place_stop_loss/place_take_profit=0。
+- 路径判断：bat 将控制台交给 `start.py`（顺序执行 .venv\Scripts\python.exe start.py）；start.py 对已存活栈显示菜单，其中 [2] 重启系统调用 `hard_stop()`（多轮 Stop-Process -Force 杀栈后重启）。bat 控制台输出未落盘，故无法直接引用所选菜单；但旧引擎无优雅停机且 15s 后新 watchdog/main 创建，符合该重启路径特征。本次为外部（explorer）发起，不是本会话脚本重启；本轮未修改任何服务进程。
+
+## [B] 新栈启动与运行状态（生成时 2026-12-16 12:36:51）
+data/boot_fingerprint.json: {   "commit": "e9c2adf",   "role": "engine",   "pid": 32948,   "epoch": 1797395464.98011,   "recorded_at": "2026-12-16T12:31:04",   "python": "3.12.4",   "writer": "utils/boot_fingerprint.write_boot_fingerprint",   "tree_clean": false,   "tree_digest": "sha256:0144eca88d4a4d7b6e1087666f9523fb",   "dirty_count": 3,   "dirty_py": [],   "dirty_py_truncated": 0,   "config_dirty": [],   "tree_gaps": [] }
+data/startup_status.json: {   "phase": "running",   "time": "2026-12-16 12:36:06",   "pid": 26336,   "restart_count": 0,   "uptime_seconds": 305 }
+data/app.lock: 32948
+data/heartbeat.json: {"pid": 32948, "start_time": "2026-12-16T12:31:06.196041", "last_update": "2026-12-16T12:36:49.806576", "uptime_seconds": 343.6, "thread_count": 23, "status": "running"}
+GET http://127.0.0.1:8080/api/health -> HTTP 200 {"dashboard":"running","heartbeat_age_seconds":2,"restart_count":0,"status":"ok","timestamp":"2026-12-16T12:36:51.914920","trading_engine":"healthy","watchdog_phase":"running"}
+data/risk_status.json: last_update=2026-12-16T12:36:45.911372 current_equity=482.05362701862026 effective_peak=482.05966310940624 peak_equity=909.4969693027576 is_paused=False writer={'role': 'engine', 'pid': 32948, 'claimed': True, 'entry': 'main.py'}
+data/kill_switch_state.json: enabled=False triggered_at=None
+data/manual_override_positions.json: entries=0
+data/manual_protection_status.json: {"schema": "manual_protection.v1", "updated_at": "2026-12-16T12:36:41.224057", "writer": {"pid": 32948}, "manual_protection": {"protected_symbols": [], "count": 0}, "ownership_check_ok": true, "ownership_conflicts": [], "coverage_check_ok": true, "coverage_gaps": [], "manual_override_publish": {"fail_streak": 0, "last_error": "", "degraded": false}}
+data/conditional_orders.json: saved_at=2026-12-16T12:36:49.902352 active=4 pending=0 failed=0 ids=['4190021506858463233', '4190022018261561345', '4190022704416141315', '4190023015230844929']
+   4190021506858463233 SUI-USDT-SWAP side=long type=take_profit price=0.5403 qty=4.0 validation=None
+   4190022018261561345 SUI-USDT-SWAP side=long type=take_profit price=0.5444 qty=5.0 validation=None
+   4190022704416141315 SUI-USDT-SWAP side=long type=take_profit price=0.5489 qty=1.0 validation=None
+   4190023015230844929 SUI-USDT-SWAP side=long type=stop_loss price=0.5209 qty=10.0 validation=confirmed
+
+## [C] 新栈日志审计（logs/trading_2026-12-16.log，自 2026-12-16 12:31:01 起至生成时）
+行数=3349；级别分布={'INFO': 1072, 'CRITICAL': 3, 'WARNING': 451, 'DEBUG': 1717, 'ERROR': 106}
+-- Traceback: 0
+-- HTTP 403: 0
+-- Equity anomaly/equity_mismatch: 0
+-- Restored missing: 0
+-- Cleaned orphaned: 0
+-- Qty drift: 0
+-- SL_SYNC: 0
+-- place_stop_loss/take_profit: 0
+-- Position opened: 0
+-- #368 脏工作树: 1
+-- #486 首tick权益未可信: 1
+-- NETWORK-DOWN: 15
+-- DISCONNECT-CANCEL: 15
+-- okx_api_down: 1
+CRITICAL 共 3 条原文：
+   2026-12-16 12:31:05.060 | CRITICAL | engine    | pid=32948 | - | utils.boot_fingerprint:write_boot_fingerprint:117 - [#368] engine 装载的是**脏工作树** commit=e9c2adf tree_digest=sha256:0144eca88d4a4d7b6e1087666f9523fb dirty=3 config_dirty=[] （这份指纹不能当「== HEAD 即已签字」用）
+   2026-12-16 12:31:24.098 | CRITICAL | engine    | pid=32948 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（482.06 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+   2026-12-16 12:32:21.510 | CRITICAL | engine    | pid=32948 | - | risk.adaptive_controller:_alert:1320 - [ALERT-CRITICAL] okx_api_down: OKX API 无法访问
+   2026-12-16 12:31:19.154 | INFO     | engine    | pid=32948 | - | core.conditional_order_manager:_load_active_orders:332 - Loaded 4 active, 0 pending, 0 failed orders from data/conditional_orders.json
+   2026-12-16 12:31:19.155 | INFO     | engine    | pid=32948 | - | core.conditional_order_manager:__init__:210 - ConditionalOrderManager initialized: 4 active orders loaded
+   2026-12-16 12:31:34.146 | INFO     | engine    | pid=32948 | - | core.conditional_order_manager:start:353 - ConditionalOrderManager started
+   2026-12-16 12:31:34.147 | INFO     | engine    | pid=32948 | - | orchestration.scheduler._scheduler:start:145 - ConditionalOrderManager started
+   2026-12-16 12:31:05.060 | CRITICAL | engine    | pid=32948 | - | utils.boot_fingerprint:write_boot_fingerprint:117 - [#368] engine 装载的是**脏工作树** commit=e9c2adf tree_digest=sha256:0144eca88d4a4d7b6e1087666f9523fb dirty=3 config_dirty=[] （这份指纹不能当「== HEAD 即已签字」用）
+   2026-12-16 12:31:24.098 | CRITICAL | engine    | pid=32948 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（482.06 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+ERROR/CRITICAL 共 109 条（按 模块:函数 聚合，前 12）：
+    21  core.okx_client:get_positions_async:2072 - Failed to get positions: None
+    15  core.okx_client:_on_network_failure:491 - [NETWORK-DOWN] 连续 5 次网络断连，无法访问 OKX，无法开单/平仓，请检查网络与代理 (proxy=http://127.0.0.1:7897)。
+     8  core.okx_client:get_account_info_async:2125 - Failed to get account info: None
+     7  core.okx_client:get_positions_checked:2020 - Error getting positions: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/account/positions (Caused by SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1000)')))
+     4  core.okx_client:get_orders_checked:2734 - Error getting pending orders: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/trade/orders-pending?instType=SWAP (Caused by SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1000)')))
+     2  core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError:
+     2  core.okx_client:get_account_info:2115 - Error getting account info: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/account/balance (Caused by SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1000)')))
+     2  execution.order_executor._signal_handling:_check_dynamic_stop_loss:410 - Dynamic stop-loss scan skipped: exchange position query failed; local strategy state was preserved
+     1  utils.boot_fingerprint:write_boot_fingerprint:117 - [#368] engine 装载的是**脏工作树** commit=e9c2adf tree_digest=sha256:0144eca88d4a4d7b6e1087666f9523fb dirty=3 config_dirty=[] （这份指纹不能当「== HEAD 即已签字」用）
+     1  risk.global_risk:_check_account_risk:1139 - #486 权益未可信（482.06 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+     1  core.okx_client:_connect_public_ws:3131 - Failed to connect to public WebSocket:  (retry 1, backoff 1s)
+     1  core.okx_client:_ensure_public_subscription:2964 - Cannot subscribe to market data: WebSocket not connected
+ERROR/CRITICAL 末 10 条原文：
+   2026-12-16 12:34:10.617 | ERROR    | engine    | pid=32948 | - | core.okx_client:_on_network_failure:491 - [NETWORK-DOWN] 连续 5 次网络断连，无法访问 OKX，无法开单/平仓，请检查网络与代理 (proxy=http://127.0.0.1:7897)。
+   2026-12-16 12:34:10.937 | ERROR    | engine    | pid=32948 | - | core.okx_client:get_kline_async:1607 - Error getting kline for BTC-USDT-SWAP: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/market/history-candles?instId=BTC-USDT-SWAP&bar=1H&limit=30 (Caused
+   2026-12-16 12:34:13.970 | ERROR    | engine    | pid=32948 | - | core.okx_client:_track_latency:786 - API latency circuit breaker OPEN: EMA=59642ms, last=60000ms, consecutive_critical=30
+   2026-12-16 12:34:14.977 | ERROR    | engine    | pid=32948 | - | core.okx_client:_track_latency:786 - API latency circuit breaker OPEN: EMA=59714ms, last=60000ms, consecutive_critical=31
+   2026-12-16 12:34:20.939 | ERROR    | engine    | pid=32948 | - | core.okx_client:_track_latency:786 - API latency circuit breaker OPEN: EMA=59771ms, last=60000ms, consecutive_critical=32
+   2026-12-16 12:34:27.591 | ERROR    | engine    | pid=32948 | - | core.okx_client:_track_latency:786 - API latency circuit breaker OPEN: EMA=59817ms, last=60000ms, consecutive_critical=33
+   2026-12-16 12:34:30.027 | ERROR    | engine    | pid=32948 | - | core.okx_client:get_positions_checked:2020 - Error getting positions: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/account/positions (Caused by ProxyError('Cannot connect to proxy.', Connect
+   2026-12-16 12:34:30.131 | ERROR    | engine    | pid=32948 | - | execution.order_executor._signal_handling:_check_dynamic_stop_loss:410 - Dynamic stop-loss scan skipped: exchange position query failed; local strategy state was preserved
+   2026-12-16 12:34:32.409 | ERROR    | engine    | pid=32948 | - | core.okx_client:get_positions_checked:2020 - Error getting positions: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/account/positions (Caused by SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_
+   2026-12-16 12:34:34.540 | ERROR    | engine    | pid=32948 | - | core.okx_client:get_orders_checked:2734 - Error getting pending orders: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/trade/orders-pending?instType=SWAP (Caused by SSLError(SSLEOFError(8, '[S
+
+## [D] 网络/代理故障（外部族；~12:31:30–12:34:30 持续约 3 分钟后恢复；生成时仍观察 WS 重连）
+- 12:31:30.593 起 public/private WebSocket 连接失败（retry 1），12:31:58 kline TimeoutError，12:32:04 首次 `[NETWORK-DOWN] 连续 5 次网络断连`；12:32:21.510 CRITICAL `[ALERT-CRITICAL] okx_api_down: OKX API 无法访问`；12:32:34 代理 7897 `disabled for 60.0s (cycle=1, fail_count=3)`，REST 出现 ConnectionReset/SSL EOF/TimeoutError，API latency circuit breaker OPEN（连续 critical 最高 32）。
+-- NETWORK-DOWN: 15 条
+-- Proxy .* disabled for 60.0s: 90 条
+-- WebSocket not connected: 2 条
+-- API latency circuit breaker OPEN: 29 条
+-- TimeoutError: 56 条
+-- SSLEOFError|ProxyError: 39 条
+   2026-12-16 12:34:01.345 | ERROR    | engine    | pid=32948 | - | core.okx_client:_on_network_failure:491 - [NETWORK-DOWN] 连续 5 次网络断连，无法访问 OKX，无法开单/平仓，请检查网络与代理 (proxy=http://127.0.0.1:7897)。
+   2026-12-16 12:34:10.617 | ERROR    | engine    | pid=32948 | - | core.okx_client:_on_network_failure:491 - [NETWORK-DOWN] 连续 5 次网络断连，无法访问 OKX，无法开单/平仓，请检查网络与代理 (proxy=http://127.0.0.1:7897)。
+   2026-12-16 12:34:20.939 | ERROR    | engine    | pid=32948 | - | core.okx_client:_track_latency:786 - API latency circuit breaker OPEN: EMA=59771ms, last=60000ms, consecutive_critical=32
+   2026-12-16 12:34:27.591 | ERROR    | engine    | pid=32948 | - | core.okx_client:_track_latency:786 - API latency circuit breaker OPEN: EMA=59817ms, last=60000ms, consecutive_critical=33
+- 本地 127.0.0.1:7897 代理端口在故障期间仍 LISTENING（netstat：TCP 0.0.0.0:7897 LISTENING pid 24816，大量 TIME_WAIT），但出站 TLS/Proxy 连接被重置或 SSL EOF/Timeout；独立只读探针（stage r180_probe.py relaunch，12:32:24 起）所有 OKX GET 失败并同样触发 `[NETWORK-DOWN]`（见 [E] 原文与 r180_relaunch_probe.err）；12:33:11 二次独立只读重试仍 ticker/positions/algo=None（生成时此段为故障期记录）。
+- 恢复证据：12:34:30.205 `Proxy http://127.0.0.1:7897 health restored (fail_count reset)`；12:34:41–12:34:45 独立只读重试成功（SUI ticker last=0.5378、positions 1、pending 0、algo live=4）；12:34:49 `r180_probe.py postrelaunch` 全部 OKX GET 成功（见 [E]）；12:34:55 仍见 `Public WebSocket disconnected for 196s, REST fallback interval=40s`，12:36:25 仍见 `Public WebSocket disconnected for 286s, REST fallback interval=60s`，即 REST 已恢复、公共 WS 尚在重连（REST fallback 持续供数），需继续观察。故障期间 `DISCONNECT-CANCEL` 日志 15 条均显示撤销普通挂单 0 单且跳过 algo 条件单（保护持仓 TP/SL 不受影响）。manual_protection_status 12:34:34 故障期写入 coverage_check_ok=false（gaps=[]、protected=[]），12:35:36 下一巡检周期已恢复 coverage_check_ok=true（gaps=[]、ownership_check_ok=true）。
+- 注：`/api/health` HTTP 200 且 trading_engine=healthy 为本地 Dashboard/心跳指标，不等于交易所连通；故障期引擎日志自身已报 [NETWORK-DOWN]、okx_api_down 与 API latency circuit breaker OPEN。
+
+## [E] 重启后交易所只读探针原文
+### [E-1] 故障期探针 r180_relaunch_probe.out（12:32:24；OKX GET 全失败，仅本地只读可用）
+   === r180 load probe [relaunch] 2026-12-16 12:32:24 ===
+   [hb] pid=32948 status=running uptime=71s last_update=2026-12-16T12:32:16.977671
+   [boot] {"commit": "e9c2adf", "role": "engine", "pid": 32948, "epoch": 1797395464.98011, "recorded_at": "2026-12-16T12:31:04", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": false, "tree_digest": "sha256:0144eca88d4a4d7b6e1087666f9523fb", "dirty_count": 3
+   [client] is_testnet=False
+
+   === OKX read-only ===
+   [ticker] BTC-USDT-SWAP last=None bid=None ask=None ts=None
+   [ticker] SUI-USDT-SWAP last=None bid=None ask=None ts=None
+   [account] FAILED: None
+   [positions] FAILED: None (query failure)
+   [pending] FAILED: None (query failure)
+   [algo] FAILED: None (query failure)
+
+   === local state (read-only) ===
+   [conditional_orders] saved_at=2026-12-16T12:32:19.427708 version=2 active=4 pending=0 failed=0
+      4190021506858463233 SUI-USDT-SWAP side=long type=take_profit price=0.5403 qty=4.0 is_new=None validation=None placed_ts=1797374771.8406734
+      4190022018261561345 SUI-USDT-SWAP side=long type=take_profit price=0.5444 qty=5.0 is_new=None validation=None placed_ts=1797374787.0778694
+      4190022704416141315 SUI-USDT-SWAP side=long type=take_profit price=0.5489 qty=1.0 is_new=None validation=None placed_ts=1797374807.8519998
+      4190023015230844929 SUI-USDT-SWAP side=long type=stop_loss price=0.5209 qty=10.0 is_new=True validation=confirmed placed_ts=1797374816.8001888
+   [position_state] ts=2026-12-16T12:32:29.745113 keys=['SUI-USDT-SWAP:long']
+      SUI-USDT-SWAP:long qty=10.0 avg_cost=0.5371 mark=0.5378 strategy=grid status=active
+   [risk_status] last_update=2026-12-16T12:31:42.425150 current_equity=482.05966310940624 effective_peak=482.05966310940624 peak_equity=909.4969693027576 is_paused=False writer={'role': 'engine', 'pid': 32948, 'claimed': True, 'entry': 'main.py'}
+   [kill_switch] {"enabled": false, "reason": "r150 21U growth plan: L0 was auto-armed at 16:03 (risk_volatility 0.8754>0.6); 0 positions, equity 21.03, 21U bounds applied, operator approved release", "enabled_by": "ops_agent_r150:operator_signed", "arm_class": "unknown", "triggered_at": null, "history
+   [manual_override] count=0 keys=[]
+   [manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False published_pid=32948
+   [equity_monitor_state] saved_at=2026-12-16T12:32:41.914893 last_known_equity=482.05966310940624 flows=18
+      flow {"type": "deposit", "timestamp": "2026-12-12T11:52:06.349458", "amount": 2.5104045446220002, "equity_after": 47.533026373338764}
+      flow {"type": "deposit", "timestamp": "2026-12-12T12:38:39.004936", "amount": 3.8456780181776624, "equity_after": 51.95947225510231}
+      flow {"type": "deposit", "timestamp": "2026-12-12T18:24:22.008737", "amount": 4.9784402035143245, "equity_after": 55.30470163397426}
+      flow {"type": "withdrawal", "timestamp": "2026-12-14T09:03:09.835732", "amount": -24.681780688008626, "equity_after": 30.615982781079683}
+      flow {"type": "withdrawal", "timestamp": "2026-12-15T18:36:58.472749", "amount": -7.12e-08, "equity_after": 30.101160447281977}
+      flow {"type": "deposit", "timestamp": "2026-12-16T08:55:31.500259", "amount": 451.8, "equity_after": 481.9749973331041}
+   [orders.db] status_counts={'cancelled': 578, 'filled': 2018, 'rejected': 15352} max_rowid=17948
+      row (17937, 'okxqttrenARBSWA1797365932477tptp', 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, None)
+      row (17948, None, 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, 'rejected_by_cost')
+   [trading.db] trade_records=860 open=1
+      open ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 0.5371, 'manual', '2026-12-16 06:46:05.760068')
+      latest ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 'open', 'manual', 0.0, None)
+      latest ('4189895285151608833', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:48:39.502323')
+      latest ('4189866715297591297', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:34:31.876029')
+
+   === done ===
+### [E-2] 网络恢复后探针 r180_postrelaunch_probe.out（12:34:49 起；OKX GET 成功）
+   === r180 load probe [postrelaunch] 2026-12-16 12:34:52 ===
+   [hb] pid=32948 status=running uptime=224s last_update=2026-12-16T12:34:49.681474
+   [boot] {"commit": "e9c2adf", "role": "engine", "pid": 32948, "epoch": 1797395464.98011, "recorded_at": "2026-12-16T12:31:04", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": false, "tree_digest": "sha256:0144eca88d4a4d7b6e1087666f9523fb", "dirty_count": 3
+   [client] is_testnet=False
+
+   === OKX read-only ===
+   [ticker] BTC-USDT-SWAP last=45032.5 bid=45032.4 ask=45032.5 ts=1797395693870
+   [ticker] SUI-USDT-SWAP last=0.5378 bid=0.5378 ask=0.5379 ts=1797395693368
+   [account] USDT cashBal=479.3465449631907 availBal=479.3465449631907 frozenBal=2.692706268283991 eq=482.0392512314747 totalEq=481.39624249607925 uTime=1797395694134
+   [positions] count=1
+      SUI-USDT-SWAP      posSide=long pos=10 avgPx=0.5371 markPx=0.5378 upl=0.0069999999999992 lever=2 mgnMode=isolated cTime=1797374758555
+   [pending] count=0
+   [algo] total=4
+      algoId=4190021506858463233 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=4 state=live slTriggerPx= tpTriggerPx=0.5403 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05403f1 cTime=1797374771758 uTime=1797374771758
+      algoId=4190022018261561345 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=5 state=live slTriggerPx= tpTriggerPx=0.5444 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05444f1 cTime=1797374786999 uTime=1797374786999
+      algoId=4190022704416141315 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=1 state=live slTriggerPx= tpTriggerPx=0.5489 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05489f1 cTime=1797374807448 uTime=1797374807448
+      algoId=4190023015230844929 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=10 state=live slTriggerPx=0.5209 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossSUIUSDTSWAPlong05209f11a cTime=1797374816711 uTime=1797374816711
+
+   === local state (read-only) ===
+   [conditional_orders] saved_at=2026-12-16T12:34:50.928260 version=2 active=4 pending=0 failed=0
+      4190021506858463233 SUI-USDT-SWAP side=long type=take_profit price=0.5403 qty=4.0 is_new=None validation=None placed_ts=1797374771.8406734
+      4190022018261561345 SUI-USDT-SWAP side=long type=take_profit price=0.5444 qty=5.0 is_new=None validation=None placed_ts=1797374787.0778694
+      4190022704416141315 SUI-USDT-SWAP side=long type=take_profit price=0.5489 qty=1.0 is_new=None validation=None placed_ts=1797374807.8519998
+      4190023015230844929 SUI-USDT-SWAP side=long type=stop_loss price=0.5209 qty=10.0 is_new=True validation=confirmed placed_ts=1797374816.8001888
+   [position_state] ts=2026-12-16T12:34:30.032728 keys=['SUI-USDT-SWAP:long']
+      SUI-USDT-SWAP:long qty=10.0 avg_cost=0.5371 mark=0.5376 strategy=grid status=active
+   [risk_status] last_update=2026-12-16T12:34:51.842612 current_equity=482.05966310940624 effective_peak=482.05966310940624 peak_equity=909.4969693027576 is_paused=False writer={'role': 'engine', 'pid': 32948, 'claimed': True, 'entry': 'main.py'}
+   [kill_switch] {"enabled": false, "reason": "r150 21U growth plan: L0 was auto-armed at 16:03 (risk_volatility 0.8754>0.6); 0 positions, equity 21.03, 21U bounds applied, operator approved release", "enabled_by": "ops_agent_r150:operator_signed", "arm_class": "unknown", "triggered_at": null, "history
+   [manual_override] count=0 keys=[]
+   [manual_protection] protected=[] coverage_ok=False ownership_ok=True degraded=False published_pid=32948
+   [equity_monitor_state] saved_at=2026-12-16T12:34:49.775329 last_known_equity=482.05463606955607 flows=18
+      flow {"type": "deposit", "timestamp": "2026-12-12T11:52:06.349458", "amount": 2.5104045446220002, "equity_after": 47.533026373338764}
+      flow {"type": "deposit", "timestamp": "2026-12-12T12:38:39.004936", "amount": 3.8456780181776624, "equity_after": 51.95947225510231}
+      flow {"type": "deposit", "timestamp": "2026-12-12T18:24:22.008737", "amount": 4.9784402035143245, "equity_after": 55.30470163397426}
+      flow {"type": "withdrawal", "timestamp": "2026-12-14T09:03:09.835732", "amount": -24.681780688008626, "equity_after": 30.615982781079683}
+      flow {"type": "withdrawal", "timestamp": "2026-12-15T18:36:58.472749", "amount": -7.12e-08, "equity_after": 30.101160447281977}
+      flow {"type": "deposit", "timestamp": "2026-12-16T08:55:31.500259", "amount": 451.8, "equity_after": 481.9749973331041}
+   [orders.db] status_counts={'cancelled': 578, 'filled': 2018, 'rejected': 15352} max_rowid=17948
+      row (17937, 'okxqttrenARBSWA1797365932477tptp', 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, None)
+      row (17948, None, 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, 'rejected_by_cost')
+   [trading.db] trade_records=860 open=1
+      open ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 0.5371, 'manual', '2026-12-16 06:46:05.760068')
+      latest ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 'open', 'manual', 0.0, None)
+      latest ('4189895285151608833', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:48:39.502323')
+      latest ('4189866715297591297', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:34:31.876029')
+
+   === done ===
+
+## [F] 边界与下一步
+- 本轮只读/文档操作：未 kill 任何进程、未重启/停止服务、未改 .env/config/代码/测试、未下单/撤单/划转；新栈由外部 explorer->启动交易系统.bat 触发。
+- boot_fingerprint（pid 32948，12:31:04）: tree_clean=false, dirty_count=3, dirty_py=[], config_dirty=[]；3 个 dirty 文件即当时尚未提交的本轮 docs（_r180_load_acceptance.out、daily_report_2026-12-16.md、docs/ops_action_ledger.md），触发 #368 CRITICAL 1 条（12:31:05.060）。本批 docs 提交后工作树恢复 clean，供下次启动使用 clean 指纹；当前 boot_fingerprint 不改写。
+- 交易所侧复核结果：12:24:54（旧栈）最后一次成功只读探针确认 SUI long 10 + conditional live=4（主 SL 0.5209@10 + 3 TP）；重启后 12:32:24–12:33:11 故障期探针失败；12:34:41–12:34:45 重试成功、12:34:49 postrelaunch 探针成功，确认交易所侧 positions=1（SUI-USDT-SWAP long pos=10 avgPx=0.5371 markPx=0.5378）、普通 pending=0、conditional algo live=4：3 TP（4@0.5403／5@0.5444／1@0.5489）＋主 SL 10@0.5209，均 reduceOnly=true、无重复、无缺失。新引擎 COM 12:31:19 `Loaded 4 active`、本地 conditional_orders active=4；新引擎日志 place_stop_loss/place_take_profit=0、Restored missing=0、Cleaned orphaned=0、Qty drift=0、SL_SYNC=0、无撤单/下单；重启未扰动 SUI 保护单。
+- 风险：①外部强杀旧栈（硬终止，无优雅落盘）期间在途单状态未走优雅收尾；旧引擎 12:27:36–12:30:55 日志未见下单/新仓，最后已知交易所普通 pending=0（12:24:54），新栈重启后已复核 pending=0 且 4 条条件单完整。②代理/网络中断自 ~12:31:30 至 ~12:34:30（约 3 分钟，外部 7897 上游 TLS/Proxy 故障），12:34:30 后 REST 恢复，但公共 WebSocket 至 12:36:25 仍断流 286s（REST fallback interval=60s），12:34:32 行情质量降级告警；manual_protection_status 12:34:34 故障期曾写 coverage_check_ok=false（gaps=[]），12:35:36 已恢复 coverage_check_ok=true；WS 重连与行情质量、错误面是否持续归零需继续跟踪。③CRITICAL 共 3 条：12:31:05.060 #368 脏工作树（dirty=3 为当时待提交 docs）、12:31:24.098 #486 首 tick（设计内）、12:32:21.510 `[ALERT-CRITICAL] okx_api_down: OKX API 无法访问`（外部故障）；故障期 ERROR 主要为代理/网络族（NETWORK-DOWN、REST 失败、circuit breaker OPEN），恢复后需继续观察是否归零。
+- 下一步：不自行再次重启；继续观察 pid 32948 本地健康/日志与公共 WS 重连、manual_protection coverage_check_ok 保持 true、Equity anomaly 持续 0、SUI 4 条保护单不被扰动/不重挂；若网络再度中断或出现保护单缺失/新挂单/暂停异常，立即停手报用户并按其指令处置；如需 clean boot 指纹重启须用户另行明确发令；历史 ARB orders.db row 17937 与 trade_journal 差额仍待人工另立项核对。

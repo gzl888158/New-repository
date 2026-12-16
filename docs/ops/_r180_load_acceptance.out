@@ -1,0 +1,301 @@
+# r180 装载验收与残余处置证据（HEAD e9c2adf）
+# 生成时间：2026-12-16 12:27:36（本地）；启动采样起点 SINCE=2026-12-16 12:22:18
+# 用户指令：「解决残余风险与执行下一步」（承接 r180 开发轮报告下一步①：按正常装载流程 stop.py→start.py→只读验收→观察窗）
+
+## [A] 装载对象与前置门禁
+git HEAD=e9c2adf (e9c2adf0561305b1ff0cbb7f867243fc4ed848e7)；git log -1: e9c2adf fix(r180): 超时已成交终态回填＋写回/Qty drift 分摊＋SL 串行化＋TP/SL 净仓上限＋入金重复与权益异常收敛（未装载）
+装载前工作树 clean；r180 提交 e9c2adf 含 7 生产文件＋动单审计基线＋更新/新增测试（详见 docs/ops/_r180_fix_evidence.out 与 docs/ops/_r180_fix_regression.txt）。
+开发轮门禁/回归（提交前）：py_compile 9 文件 rc=0；IMPORT_OK 7；阻塞 REST 守卫 PASS 存量=9(基线9)；动单审计 PASS 63 点全登记有结论；架构 PASS 包=21 环=1；复杂度冻结违规集与父提交一致（生产净 -24，不 --update）；r180 新用例 40 passed；定向 10 文件 198 passed；全量回归 4 failed/9118 passed/1 skipped/74 warnings in 782.64s（4 failed＝docs/ops/_r146_base_known_reds.txt 长期已知红）；mutation guard CLEAN。
+本装载轮未改任何生产代码/测试/.env/config；仅按正常重启流程装载、只撤 1 张交易所重复 SL、写文档/证据。
+行动前记录（stage r180_run_plan.md）：装载 e9c2adf 激活 r180；新引擎稳定后只撤重复 SL 4190023355607003137（0.5198，心跳竞态）保留主 SL 4190023015230844929（0.5209）＋3 TP；历史 ARB 只记录不擅改 DB；异常回滚 4c480d4。
+
+## [B] Pre-probe 只读基线（r180_pre_probe.out 原文）
+   === r180 load probe [pre] 2026-12-16 12:21:47 ===
+   [hb] pid=31544 status=running uptime=75041s last_update=2026-12-16T12:21:38.992044
+   [boot] {"commit": "4c480d4", "role": "engine", "pid": 31544, "epoch": 1797319856.925806, "recorded_at": "2026-12-15T15:30:56", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "tree_digest": "clean", "dirty_count": 0, "dirty_py": [], "dirty_py_trunca
+   [client] is_testnet=False
+
+   === OKX read-only ===
+   [ticker] BTC-USDT-SWAP last=45127.3 bid=45127.2 ask=45127.3 ts=1797394908255
+   [ticker] SUI-USDT-SWAP last=0.538 bid=0.538 ask=0.5381 ts=1797394907670
+   [account] USDT cashBal=479.3465449631907 availBal=479.3465449631907 frozenBal=2.6947062682839915 eq=482.0412512314747 totalEq=481.4031118260576 uTime=1797394909821
+   [positions] count=1
+      SUI-USDT-SWAP      posSide=long pos=10 avgPx=0.5371 markPx=0.5381 upl=0.01 lever=2 mgnMode=isolated cTime=1797374758555
+   [pending] count=0
+   [algo] total=5
+      algoId=4190021506858463233 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=4 state=live slTriggerPx= tpTriggerPx=0.5403 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05403f1 cTime=1797374771758 uTime=1797374771758
+      algoId=4190022018261561345 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=5 state=live slTriggerPx= tpTriggerPx=0.5444 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05444f1 cTime=1797374786999 uTime=1797374786999
+      algoId=4190022704416141315 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=1 state=live slTriggerPx= tpTriggerPx=0.5489 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05489f1 cTime=1797374807448 uTime=1797374807448
+      algoId=4190023015230844929 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=10 state=live slTriggerPx=0.5209 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossSUIUSDTSWAPlong05209f11a cTime=1797374816711 uTime=1797374816711
+      algoId=4190023355607003137 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=10 state=live slTriggerPx=0.5198 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossSUIUSDTSWAPlong05198f11a cTime=1797374826855 uTime=1797374826855
+
+   === local state (read-only) ===
+   [conditional_orders] saved_at=2026-12-16T12:21:45.095344 version=2 active=5 pending=0 failed=0
+      4190021506858463233 SUI-USDT-SWAP side=long type=take_profit price=0.5403 qty=4.0 is_new=None validation=None placed_ts=1797374771.8406734
+      4190022018261561345 SUI-USDT-SWAP side=long type=take_profit price=0.5444 qty=5.0 is_new=None validation=None placed_ts=1797374787.0778694
+      4190022704416141315 SUI-USDT-SWAP side=long type=take_profit price=0.5489 qty=1.0 is_new=None validation=None placed_ts=1797374807.8519998
+      4190023015230844929 SUI-USDT-SWAP side=long type=stop_loss price=0.5209 qty=10.0 is_new=True validation=confirmed placed_ts=1797374816.8001888
+      4190023355607003137 SUI-USDT-SWAP side=long type=stop_loss price=0.5198 qty=10.0 is_new=False validation=confirmed placed_ts=1797374826.9457579
+   [position_state] ts=2026-12-16T12:21:07.482808 keys=['SUI-USDT-SWAP:long']
+      SUI-USDT-SWAP:long qty=10.0 avg_cost=0.5371 mark=0.5376 strategy=grid status=active
+   [risk_status] last_update=2026-12-16T12:21:48.107620 current_equity=482.0556865971531 effective_peak=481.9769532658443 peak_equity=909.4969614101833 is_paused=False writer={'role': 'engine', 'pid': 31544, 'claimed': True, 'entry': 'main.py'}
+   [kill_switch] {"enabled": false, "reason": "r150 21U growth plan: L0 was auto-armed at 16:03 (risk_volatility 0.8754>0.6); 0 positions, equity 21.03, 21U bounds applied, operator approved release", "enabled_by": "ops_agent_r150:operator_signed", "arm_class": "unknown", "triggered_at": null, "history
+   [manual_override] count=0 keys=[]
+   [manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False published_pid=31544
+   [equity_monitor_state] saved_at=2026-12-16T12:21:27.672617 last_known_equity=482.05268263685247 flows=20
+      flow {"type": "deposit", "timestamp": "2026-12-12T12:38:39.004936", "amount": 3.8456780181776624, "equity_after": 51.95947225510231}
+      flow {"type": "deposit", "timestamp": "2026-12-12T18:24:22.008737", "amount": 4.9784402035143245, "equity_after": 55.30470163397426}
+      flow {"type": "withdrawal", "timestamp": "2026-12-14T09:03:09.835732", "amount": -24.681780688008626, "equity_after": 30.615982781079683}
+      flow {"type": "withdrawal", "timestamp": "2026-12-15T18:36:58.472749", "amount": -7.12e-08, "equity_after": 30.101160447281977}
+      flow {"type": "deposit", "timestamp": "2026-12-16T08:54:44.191834", "amount": 451.8000078213743, "equity_after": 481.9769610872186}
+      flow {"type": "deposit", "timestamp": "2026-12-16T08:55:31.500259", "amount": 451.8, "equity_after": 481.9749973331041}
+   [orders.db] status_counts={'cancelled': 578, 'filled': 2018, 'rejected': 15352} max_rowid=17948
+      row (17937, 'okxqttrenARBSWA1797365932477tptp', 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, None)
+      row (17948, None, 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, 'rejected_by_cost')
+   [trading.db] trade_records=871 open=1
+      open ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 0.5371, 'manual', '2026-12-16 06:46:05.760068')
+      latest ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 'open', 'manual', 0.0, None)
+      latest ('4189895285151608833', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:48:39.502323')
+      latest ('4189866715297591297', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:34:31.876029')
+
+   === done ===
+
+## [C] 停机（python stop.py；r180_stop.out 原文）
+   ============================================================
+     OKX 量化交易系统 - 停止脚本
+     时间: 2026-12-16 12:21:57
+   ============================================================
+
+   [0/4] 停栈前在途单普查...
+         停栈前在途单普查：0 笔（干净）
+
+   [1/4] 请求退出（Windows 为硬终止）...
+         通知 6 个进程退出...
+         等待进程退出（最多 10 秒）...
+         全部已退出
+
+   [2/4] 跳过（无残留进程）
+
+   [3/4] 清理残留文件...
+         已清理: data/app.lock
+         已清理: data/heartbeat.json
+         已清理: data/startup_status.json
+
+   [4/4] 验证端口释放...
+         端口 8080: 已释放
+
+   ============================================================
+     系统已停止
+   ============================================================
+
+     [OK] 无本项目残留进程，8080 端口已释放
+     [OK] 可以安全启动
+
+   按 Enter 退出...
+独立复核：stop 后 data/app.lock、data/heartbeat.json、data/startup_status.json 均不存在；
+  - 8080 LISTENING=0；
+  - 停机后仍有 6 个旧 start.py 壳进程（26712/31392、28916/32596、32436/35928，环境 OKXQT_SHADOW_MIRROR=shadow，创建于 10:49／10:50／12:07，均早于本轮装载，非本次栈服务；与前轮证据记载的旧 shadow 非栈残留一致）未持 app.lock、未监听 8080、stop.py 未清理它们，本轮未触碰。新栈 6 个服务进程（watchdog/main/dashboard 各 venv 壳+base 真实解释器）已全部退出。
+停栈前在途单普查：0 笔（干净）。
+
+## [D] 启动、就绪与运行状态
+启动命令：`powershell: $env:OKXQT_SHADOW_MIRROR="off"; Start-Process -FilePath '.venv\Scripts\python.exe' -ArgumentList 'start.py' -WorkingDirectory 'E:\新建文件夹\okx_quant_trading' -WindowStyle Hidden -PassThru`
+启动输出：launched_pid=30080；SINCE=2026-12-16 12:22:18
+就绪轮询实测（启动阶段）：12:22:34 首次 GET /api/health -> HTTP 200 status=ok、trading_engine=healthy、watchdog_phase=running、heartbeat_age_seconds=7；12:22:39 data/startup_status.json phase=running、main_ready=true、dashboard_ready=true、startup_elapsed_seconds=10。（下文 startup_status.json 的 pid=36312 为 main.py venv 壳，真实引擎为 base 子进程 pid=36520；app.lock/heartbeat/boot_fingerprint 均为 36520。）
+data/boot_fingerprint.json: {   "commit": "e9c2adf",   "role": "engine",   "pid": 36520,   "epoch": 1797394945.753632,   "recorded_at": "2026-12-16T12:22:25",   "python": "3.12.4",   "writer": "utils/boot_fingerprint.write_boot_fingerprint",   "tree_clean": true,   "tree_digest": "clean",   "dirty_count": 0,   "dirty_py": [],   "dirty_py_truncated": 0,   "config_dirty": [],   "tree_gaps": [] }
+data/startup_status.json: {   "phase": "running",   "time": "2026-12-16 12:27:27",   "pid": 36312,   "restart_count": 0,   "uptime_seconds": 305 }
+data/app.lock: 36520
+data/heartbeat.json: {"pid": 36520, "status": "running", "last_update": "2026-12-16T12:27:27.738242", "uptime_seconds": 300.9, "thread_count": 23}
+GET http://127.0.0.1:8080/api/health -> HTTP 200 {"dashboard":"running","heartbeat_age_seconds":9,"restart_count":0,"status":"ok","timestamp":"2026-12-16T12:27:36.921996","trading_engine":"healthy","watchdog_phase":"running"}
+data/risk_status.json: last_update=2026-12-16T12:27:31.240269 current_equity=482.0606703087607 effective_peak=482.0606703087607 peak_equity=909.4969693027576 is_paused=False writer={'role': 'engine', 'pid': 36520, 'claimed': True, 'entry': 'main.py'}
+data/kill_switch_state.json: enabled=False triggered_at=None
+data/manual_override_positions.json: entries=0
+data/manual_protection_status.json: {"schema": "manual_protection.v1", "updated_at": "2026-12-16T12:27:14.873893", "writer": {"pid": 36520}, "manual_protection": {"protected_symbols": [], "count": 0}, "ownership_check_ok": true, "ownership_conflicts": [], "coverage_check_ok": true, "coverage_gaps": [], "manual_override_publish": {"fail_streak": 0, "last_error": "", "degraded": false}}
+
+### 进程链（psutil 直读环境；仅列 12:22 后新栈与既有旧壳）
+pid=16360 ppid=20264 ct=12:22:22 shadow='off' cmd=C:\Program Files\Python312\python.exe watchdog.py
+pid=20264 ppid=22884 ct=12:22:22 shadow='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe watchdog.py
+pid=22884 ppid=30080 ct=12:22:18 shadow='off' cmd=C:\Program Files\Python312\python.exe start.py
+pid=24416 ppid=22884 ct=12:22:25 shadow='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe dashboard_api.py
+pid=26712 ppid=31392 ct=12:07:00 shadow='shadow' cmd=C:\Program Files\Python312\python.exe start.py
+pid=28916 ppid=32596 ct=10:49:31 shadow='shadow' cmd=C:\Program Files\Python312\python.exe start.py
+pid=30080 ppid=29276 ct=12:22:18 shadow='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=31392 ppid=26144 ct=12:07:00 shadow='shadow' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=32436 ppid=17264 ct=10:50:46 shadow='shadow' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=32596 ppid=4068 ct=10:49:31 shadow='shadow' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+pid=34640 ppid=24416 ct=12:22:25 shadow='off' cmd=C:\Program Files\Python312\python.exe dashboard_api.py
+pid=35928 ppid=32436 ct=10:50:46 shadow='shadow' cmd=C:\Program Files\Python312\python.exe start.py
+pid=36312 ppid=16360 ct=12:22:22 shadow='off' cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe E:\新建文件夹\okx_quant_trading\main.py
+pid=36520 ppid=36312 ct=12:22:22 shadow='off' cmd=C:\Program Files\Python312\python.exe E:\新建文件夹\okx_quant_trading\main.py
+→ 新栈主引擎为 pid 36520（main.py base，OKXQT_SHADOW_MIRROR=off），boot commit e9c2adf、tree_clean=true、config_dirty=[]；
+  上一轮实盘引擎 pid 31544（boot 4c480d4）已停；新栈 watchdog/dashboard 均 off。
+
+## [E] 残余处置①：SUI 双 SL 中重复单受控撤销
+依据：旧引擎 06:46–06:47 竞态产生两张 SUI SL（4190023015230844929 @0.5209 is_new=True；4190023355607003137 @0.5198 is_new=False）；
+日志 06:46:05 AdaptiveTpSlEngine: SL=0.5209, signal_SL=0.5209 约束 0.5198→0.5209（只紧不宽）；r180 仅防新增重复不自动清理既有重复。
+行动：新引擎就绪稳定后，受控脚本 r180_cancel_dup_sl.py 只针对 4190023355607003137 撤单（fail-closed：查询 None/主 SL 不在/持仓缺失均中止；撤后复查 live 集合）。
+原文（r180_cancel_dup_sl.out）：
+   === r180 cancel duplicate SL 2026-12-16 12:24:16 ===
+   [position] SUI-USDT-SWAP long_positions=[('10', 'long', '0.5371')]
+   [before] live_total=5
+      algoId=4190021506858463233 SUI-USDT-SWAP side=sell posSide=net sz=4 state=live slTriggerPx= tpTriggerPx=0.5403 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05403f1
+      algoId=4190022018261561345 SUI-USDT-SWAP side=sell posSide=net sz=5 state=live slTriggerPx= tpTriggerPx=0.5444 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05444f1
+      algoId=4190022704416141315 SUI-USDT-SWAP side=sell posSide=net sz=1 state=live slTriggerPx= tpTriggerPx=0.5489 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05489f1
+      algoId=4190023015230844929 SUI-USDT-SWAP side=sell posSide=net sz=10 state=live slTriggerPx=0.5209 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossSUIUSDTSWAPlong05209f11a
+      algoId=4190023355607003137 SUI-USDT-SWAP side=sell posSide=net sz=10 state=live slTriggerPx=0.5198 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossSUIUSDTSWAPlong05198f11a
+   [action] cancel only algoId=4190023355607003137 (px=0.5198 sz=10) keep=4190023015230844929 (px=0.5209)
+   [cancel_result] {'algoClOrdId': '', 'algoId': '4190023355607003137', 'clOrdId': '', 'sCode': '0', 'sMsg': '', 'tag': ''}
+   [verify 0] live_total=4 target_present=False keep_present=True
+   [after] live_total=4
+      algoId=4190021506858463233 SUI-USDT-SWAP side=sell posSide=net sz=4 state=live slTriggerPx= tpTriggerPx=0.5403 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05403f1
+      algoId=4190022018261561345 SUI-USDT-SWAP side=sell posSide=net sz=5 state=live slTriggerPx= tpTriggerPx=0.5444 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05444f1
+      algoId=4190022704416141315 SUI-USDT-SWAP side=sell posSide=net sz=1 state=live slTriggerPx= tpTriggerPx=0.5489 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05489f1
+      algoId=4190023015230844929 SUI-USDT-SWAP side=sell posSide=net sz=10 state=live slTriggerPx=0.5209 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossSUIUSDTSWAPlong05209f11a
+   OK: only target 4190023355607003137 cancelled; keep 4190023015230844929 live
+撤单后引擎 COM 同步（日志 12:24:27.309 DEBUG）：_sync_with_exchange Removed stale order from local cache: 4190023355607003137；
+本地 data/conditional_orders.json saved_at 12:24:46 active=4（3 TP：4@0.5403/5@0.5444/1@0.5489 ＋ 主 SL 10@0.5209 confirmed）；
+撤单后日志无 Restored missing / SL_SYNC / 补挂 / 新 place_stop_loss / place_take_profit 记录；SUI 持仓 10 张保护完整。
+
+## [F] Post-probe 只读验收（r180_post_probe.out 原文）
+   === r180 load probe [post] 2026-12-16 12:24:54 ===
+   [hb] pid=36520 status=running uptime=141s last_update=2026-12-16T12:24:47.561267
+   [boot] {"commit": "e9c2adf", "role": "engine", "pid": 36520, "epoch": 1797394945.753632, "recorded_at": "2026-12-16T12:22:25", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "tree_digest": "clean", "dirty_count": 0, "dirty_py": [], "dirty_py_trunca
+   [client] is_testnet=False
+
+   === OKX read-only ===
+   [ticker] BTC-USDT-SWAP last=45072.7 bid=45072.6 ask=45072.7 ts=1797395098771
+   [ticker] SUI-USDT-SWAP last=0.5379 bid=0.5379 ask=0.538 ts=1797395098868
+   [account] USDT cashBal=479.3465449631907 availBal=479.3465449631907 frozenBal=2.693706268283992 eq=482.04025123147466 totalEq=481.40209907901004 uTime=1797395099515
+   [positions] count=1
+      SUI-USDT-SWAP      posSide=long pos=10 avgPx=0.5371 markPx=0.5379 upl=0.0080000000000002 lever=2 mgnMode=isolated cTime=1797374758555
+   [pending] count=0
+   [algo] total=4
+      algoId=4190021506858463233 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=4 state=live slTriggerPx= tpTriggerPx=0.5403 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05403f1 cTime=1797374771758 uTime=1797374771758
+      algoId=4190022018261561345 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=5 state=live slTriggerPx= tpTriggerPx=0.5444 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05444f1 cTime=1797374786999 uTime=1797374786999
+      algoId=4190022704416141315 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=1 state=live slTriggerPx= tpTriggerPx=0.5489 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitSUIUSDTSWAPlong05489f1 cTime=1797374807448 uTime=1797374807448
+      algoId=4190023015230844929 instId=SUI-USDT-SWAP side=sell posSide=net ordType=conditional sz=10 state=live slTriggerPx=0.5209 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossSUIUSDTSWAPlong05209f11a cTime=1797374816711 uTime=1797374816711
+
+   === local state (read-only) ===
+   [conditional_orders] saved_at=2026-12-16T12:24:46.747578 version=2 active=4 pending=0 failed=0
+      4190021506858463233 SUI-USDT-SWAP side=long type=take_profit price=0.5403 qty=4.0 is_new=None validation=None placed_ts=1797374771.8406734
+      4190022018261561345 SUI-USDT-SWAP side=long type=take_profit price=0.5444 qty=5.0 is_new=None validation=None placed_ts=1797374787.0778694
+      4190022704416141315 SUI-USDT-SWAP side=long type=take_profit price=0.5489 qty=1.0 is_new=None validation=None placed_ts=1797374807.8519998
+      4190023015230844929 SUI-USDT-SWAP side=long type=stop_loss price=0.5209 qty=10.0 is_new=True validation=confirmed placed_ts=1797374816.8001888
+   [position_state] ts=2026-12-16T12:24:45.747890 keys=['SUI-USDT-SWAP:long']
+      SUI-USDT-SWAP:long qty=10.0 avg_cost=0.5371 mark=0.5381 strategy=grid status=active
+   [risk_status] last_update=2026-12-16T12:24:42.277579 current_equity=482.0576820079509 effective_peak=482.0586814961822 peak_equity=909.4969693027576 is_paused=False writer={'role': 'engine', 'pid': 36520, 'claimed': True, 'entry': 'main.py'}
+   [kill_switch] {"enabled": false, "reason": "r150 21U growth plan: L0 was auto-armed at 16:03 (risk_volatility 0.8754>0.6); 0 positions, equity 21.03, 21U bounds applied, operator approved release", "enabled_by": "ops_agent_r150:operator_signed", "arm_class": "unknown", "triggered_at": null, "history
+   [manual_override] count=0 keys=[]
+   [manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False published_pid=36520
+   [equity_monitor_state] saved_at=2026-12-16T12:24:42.320724 last_known_equity=482.0576820079509 flows=18
+      flow {"type": "deposit", "timestamp": "2026-12-12T11:52:06.349458", "amount": 2.5104045446220002, "equity_after": 47.533026373338764}
+      flow {"type": "deposit", "timestamp": "2026-12-12T12:38:39.004936", "amount": 3.8456780181776624, "equity_after": 51.95947225510231}
+      flow {"type": "deposit", "timestamp": "2026-12-12T18:24:22.008737", "amount": 4.9784402035143245, "equity_after": 55.30470163397426}
+      flow {"type": "withdrawal", "timestamp": "2026-12-14T09:03:09.835732", "amount": -24.681780688008626, "equity_after": 30.615982781079683}
+      flow {"type": "withdrawal", "timestamp": "2026-12-15T18:36:58.472749", "amount": -7.12e-08, "equity_after": 30.101160447281977}
+      flow {"type": "deposit", "timestamp": "2026-12-16T08:55:31.500259", "amount": 451.8, "equity_after": 481.9749973331041}
+   [orders.db] status_counts={'cancelled': 578, 'filled': 2018, 'rejected': 15352} max_rowid=17948
+      row (17937, 'okxqttrenARBSWA1797365932477tptp', 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, None)
+      row (17948, None, 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, 'rejected_by_cost')
+   [trading.db] trade_records=860 open=1
+      open ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 0.5371, 'manual', '2026-12-16 06:46:05.760068')
+      latest ('4190021063839297537', 'SUI-USDT-SWAP', 'long', 10.0, 'open', 'manual', 0.0, None)
+      latest ('4189895285151608833', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:48:39.502323')
+      latest ('4189866715297591297', 'ARB-USDT-SWAP', 'short', 50.0, 'closed', 'cancelled', 0.0, '2026-12-16 05:34:31.876029')
+
+   === done ===
+
+## [G] 残余处置②③：入金折叠/权益异常、ARB 历史现状
+data/equity_monitor_state.json: saved_at=2026-12-16T12:26:43.171360 last_known_equity=482.0586720044509 flows=18（装载前 20 → 装载后 18，r180 _load_state 折叠重复；08:54:44 +451.8000078213743 与 08:55:31 +451.8 合并为单条）
+   {"type": "deposit", "timestamp": "2026-12-12T18:24:22.008737", "amount": 4.9784402035143245, "equity_after": 55.30470163397426}
+   {"type": "withdrawal", "timestamp": "2026-12-14T09:03:09.835732", "amount": -24.681780688008626, "equity_after": 30.615982781079683}
+   {"type": "withdrawal", "timestamp": "2026-12-15T18:36:58.472749", "amount": -7.12e-08, "equity_after": 30.101160447281977}
+   {"type": "deposit", "timestamp": "2026-12-16T08:55:31.500259", "amount": 451.8, "equity_after": 481.9749973331041}
+权益异常：自 SINCE 起 Equity anomaly / equity_mismatch 计数=0（旧引擎 09:13–12:08 同类告警 83 条，装载后不再出现）。
+ARB：交易所持仓仅 SUI long 10，无 ARB；本地 position_state 仅 SUI-USDT-SWAP:long；trade_records open 仅 4190021063839297537 SUI grid long 10（06:46:05 建仓）；
+日志自 SINCE 起无 ARB 开仓/Position opened；Qty drift=0；_reconcile_open_positions 无 ARB ghost；旧 trade_journal 内存 ghost ARB 4.0 未恢复。
+历史错记保持原样未改 DB：orders.db row 17937 cl_ord_id=okxqttrenARBSWA1797365932477tptp status=rejected filled_quantity=0 exchange_order_id=None；
+row 17948（最新）ARB buy rejected_by_cost。历史 trade_journal 差额需人工核对另立项，本轮不擅改。
+启动期数据整理（既有机制，非本轮变更）：12:22:59 archive_closed_trades 把 11 条 60 天前已平仓记录从热表迁入 trade_records_202610（热表 871→860，202610 分片 119→130），见日志 Order sharding: archived 11 closed trades into months ['202610']。
+
+## [H] 启动后日志审计（logs/trading_2026-12-16.log，自 SINCE 起；行数 1940）
+级别分布：{'INFO': 828, 'DEBUG': 991, 'WARNING': 102, 'CRITICAL': 1, 'ERROR': 3}
+-- Traceback：0
+-- HTTP 403：0
+-- 脏工作树 #368：0
+-- Equity anomaly/equity_mismatch：0
+-- Restored missing / Cleaned orphaned / Removed stale（撤单同步仅 1 条 Removed stale）：0 / 0 / 1
+-- Qty drift：0；SL_SYNC：0；51261：0；Order execution timeout：0
+-- COM 载入：
+   2026-12-16 12:22:35.906 | INFO     | engine    | pid=36520 | - | core.conditional_order_manager:_load_active_orders:332 - Loaded 5 active, 0 pending, 0 failed orders from data/conditional_orders.json
+   2026-12-16 12:22:35.906 | INFO     | engine    | pid=36520 | - | core.conditional_order_manager:__init__:210 - ConditionalOrderManager initialized: 5 active orders loaded
+   2026-12-16 12:22:49.947 | INFO     | engine    | pid=36520 | - | core.conditional_order_manager:start:353 - ConditionalOrderManager started
+   2026-12-16 12:22:49.947 | INFO     | engine    | pid=36520 | - | orchestration.scheduler._scheduler:start:145 - ConditionalOrderManager started
+-- Traceback（应 0）：0 条
+-- HTTP 403（应 0）：0 条
+-- 脏工作树 #368（应 0）：0 条
+-- Equity anomaly（应 0）：0 条
+-- Restored missing SL/TP（应 0）：0 条
+-- Cleaned orphaned（应 0）：0 条
+-- Qty drift（应 0）：0 条
+-- 撤单后新挂/下单（应 0）：0 条
+-- ERROR/CRITICAL 共 4 条（按 模块:函数 聚合）：
+     1  risk.global_risk:_check_account_risk:1139
+     1  execution.order_synchronizer:_full_sync_orders:371
+     1  core.account_manager:_update_pending_orders:377
+     1  execution.order_synchronizer:_perform_reconciliation:598
+-- ERROR/CRITICAL 末 12 条原文：
+   2026-12-16 12:22:42.889 | CRITICAL | engine    | pid=36520 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（482.06 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+   2026-12-16 12:24:05.110 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_full_sync_orders:371 - Error in full sync orders: TimeoutError:
+   2026-12-16 12:24:10.851 | ERROR    | engine    | pid=36520 | - | core.account_manager:_update_pending_orders:377 - Failed to update pending orders: TimeoutError:
+   2026-12-16 12:24:44.840 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError:
+-- logs/error_2026-12-16.log 自 SINCE 行数=4；末 6 行：
+   2026-12-16 12:22:42.889 | CRITICAL | engine    | pid=36520 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（482.06 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+   2026-12-16 12:24:05.110 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_full_sync_orders:371 - Error in full sync orders: TimeoutError:
+   2026-12-16 12:24:10.851 | ERROR    | engine    | pid=36520 | - | core.account_manager:_update_pending_orders:377 - Failed to update pending orders: TimeoutError:
+   2026-12-16 12:24:44.840 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError:
+
+## [I] 观察窗采样（r180_observation.out 原文；每 30s）
+   [sample 0] 2026-12-16 12:25:33
+     health=200 status=ok engine=healthy watchdog=running hb_age=5
+     heartbeat pid=36520 status=running last_update=2026-12-16T12:25:27.596237 uptime=180.8s threads=23
+     risk eq=482.05967829914425 eff_peak=482.05967829914425 paused=False writer=36520 last_update=2026-12-16T12:25:14.824381
+     cond active=4 ids=['4190021506858463233', '4190022018261561345', '4190022704416141315', '4190023015230844929'] saved_at=2026-12-16T12:25:22.548482
+     logs lines=1607 levels={'INFO': 763, 'DEBUG': 757, 'WARNING': 75, 'CRITICAL': 1, 'ERROR': 3} traceback=0 403=0 #368=0 anomaly=0 restored=0 qtydrift=0 r180=0
+     last_error: 2026-12-16 12:24:44.840 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError:
+   [sample 1] 2026-12-16 12:26:03
+     health=200 status=ok engine=healthy watchdog=running hb_age=5
+     heartbeat pid=36520 status=running last_update=2026-12-16T12:25:57.640973 uptime=210.8s threads=23
+     risk eq=482.059671843689 eff_peak=482.05967829914425 paused=False writer=36520 last_update=2026-12-16T12:25:57.379929
+     cond active=4 ids=['4190021506858463233', '4190022018261561345', '4190022704416141315', '4190023015230844929'] saved_at=2026-12-16T12:25:55.912127
+     logs lines=1712 levels={'INFO': 783, 'DEBUG': 833, 'WARNING': 83, 'CRITICAL': 1, 'ERROR': 3} traceback=0 403=0 #368=0 anomaly=0 restored=0 qtydrift=0 r180=0
+     last_error: 2026-12-16 12:24:44.840 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError:
+   [sample 2] 2026-12-16 12:26:33
+     health=200 status=ok engine=healthy watchdog=running hb_age=5
+     heartbeat pid=36520 status=running last_update=2026-12-16T12:26:27.680192 uptime=240.8s threads=23
+     risk eq=482.0586720044509 eff_peak=482.05967829914425 paused=False writer=36520 last_update=2026-12-16T12:26:31.292132
+     cond active=4 ids=['4190021506858463233', '4190022018261561345', '4190022704416141315', '4190023015230844929'] saved_at=2026-12-16T12:26:32.161723
+     logs lines=1787 levels={'trend': 1, 'INFO': 797, 'DEBUG': 889, 'WARNING': 88, 'CRITICAL': 1, 'ERROR': 3} traceback=0 403=0 #368=0 anomaly=0 restored=0 qtydrift=0 r180=0
+     last_error: 2026-12-16 12:24:44.840 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError:
+   [sample 3] 2026-12-16 12:27:03
+     health=200 status=ok engine=healthy watchdog=running hb_age=5
+     heartbeat pid=36520 status=running last_update=2026-12-16T12:26:57.707262 uptime=270.9s threads=23
+     risk eq=482.0586720044509 eff_peak=482.05967829914425 paused=False writer=36520 last_update=2026-12-16T12:26:50.202172
+     cond active=4 ids=['4190021506858463233', '4190022018261561345', '4190022704416141315', '4190023015230844929'] saved_at=2026-12-16T12:27:02.459758
+     logs lines=1878 levels={'INFO': 818, 'DEBUG': 950, 'WARNING': 97, 'CRITICAL': 1, 'ERROR': 3} traceback=0 403=0 #368=0 anomaly=0 restored=0 qtydrift=0 r180=0
+     last_error: 2026-12-16 12:24:44.840 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError:
+   [sample 4] 2026-12-16 12:27:33
+     health=200 status=ok engine=healthy watchdog=running hb_age=5
+     heartbeat pid=36520 status=running last_update=2026-12-16T12:27:27.738242 uptime=300.9s threads=23
+     risk eq=482.0606703087607 eff_peak=482.0606703087607 paused=False writer=36520 last_update=2026-12-16T12:27:31.240269
+     cond active=4 ids=['4190021506858463233', '4190022018261561345', '4190022704416141315', '4190023015230844929'] saved_at=2026-12-16T12:27:24.646469
+     logs lines=1932 levels={'INFO': 828, 'DEBUG': 989, 'WARNING': 102, 'CRITICAL': 1, 'ERROR': 3} traceback=0 403=0 #368=0 anomaly=0 restored=0 qtydrift=0 r180=0
+     last_error: 2026-12-16 12:24:44.840 | ERROR    | engine    | pid=36520 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError:
+   OBSERVE_DONE
+
+## [J] 边界、残余风险与下一步
+- 边界：本轮仅装载 e9c2adf、撤 1 张重复 SL、写 docs/证据；未改 .env/config/代码，未下单/划转/补挂，未碰手动仓/手动保护集合（protected=[]）/r118 WIP；未 push。
+- 残余①历史 ARB 账实：orders.db row 17937 rejected/0 与 trade_journal 历史差额不回溯；当前交易所/恢复态已无 ARB 持仓，不再触发 Qty drift；如需修正历史记录须人工核对另立项。
+- 残余②SUI 保护单：撤重复后保留主 SL 0.5209@10 张＋3 张 TP（4/5/1 张，合计 10 张）；后续观察 TP/SL 触发与写回是否按 r180 分摊。
+- 残余③代理族 TimeoutError：本轮观察窗内仍有零星 TimeoutError（见 [H] 聚合，均为既有代理/网络族）；未新增 HTTP 403/Traceback。
+- 残余④legacy timeout 无 ctx/ordId 仍保守 PENDING/executed 并告警；TP/SL 净仓上限依赖本地 _active_orders 与 15s 同步一致性；既有设计边界，继续观察。
+- 下一步：继续只读观察窗（重点：SUI 条件单不被扰动/不重挂、Equity anomaly 持续 0、首批超时或成交事件按 r180 落账、代理 TimeoutError 频率）；除非异常不回滚 4c480d4。

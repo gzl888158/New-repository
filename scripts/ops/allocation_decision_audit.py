@@ -34,6 +34,7 @@ REASON_LAYER_HINT = {
     "strategy_not_focused": "capital_allocation",
     "symbol_not_focused": "capital_allocation",
     "single_position_limit": "capital_allocation",
+    "focus_position_limit": "capital_allocation",
     "no_eligible_strategy": "capital_allocation",
     "no_eligible_symbol": "capital_allocation",
     "high_value_symbol_low_equity": "high_value_gate",

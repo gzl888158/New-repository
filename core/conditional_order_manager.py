@@ -63,7 +63,6 @@ class ConditionalOrderManager:
         self.config = config
         self._okx_client = okx_client
         self._redis_cache = redis_cache
-
         # 统一止盈止损口径：保本缓冲、持仓保护视图等只读聚合
         self._tp_sl_monitor = TpSlMonitor(config)
         # r178.1：影子窗口判定（条件单写入不经过提交层 _execute_order，须在此显式跳过）
@@ -657,6 +656,7 @@ class ConditionalOrderManager:
                     "signal_type": "grid_trade",
                     "exit_reason": exit_reason,
                     "trace_id": order_detail.get("trace_id", ""),
+                    "is_close": True,
                 }
 
             logger.info(

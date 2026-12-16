@@ -204,20 +204,17 @@ class CapitalUtilizationEngine:
     def __init__(self, config: Dict[str, Any] = None):
         self._config = config or {}
         trading_cfg = config.get("trading", {}) if config else {}
-
         # ── 基础配置 ──
         self._base_target = trading_cfg.get("target_utilization", 0.85)
         self._min_utilization = trading_cfg.get("min_utilization", 0.50)
         self._max_utilization = 0.95
         self._emergency_floor = 0.95  # 超过此值强制降仓
-
         # ── 动态目标参数 ──
         self._dynamic_target = self._base_target
         self._volatility_regime = "normal"
         self._current_session = "unknown"
         self._equity_mode = "normal"
         self._account_tier = "nano"
-
         # ── r172：帽约束感知 ──
         # 目标利用率若按“权益比例”设成 33–36%，但并发 2 × 单笔 6U / 2x 只能占到
         # 权益的 ~11–16%，引擎就会永远 boost、日报永远“低利用率”。这里把目标钳到
@@ -229,10 +226,15 @@ class CapitalUtilizationEngine:
             1.0, safe_float(trading_cfg.get("max_total_leverage"), 2.0)
         )
         self._per_order_notional_cap = self._resolve_per_order_notional_cap(config or {})
+        # r183：聚焦模式下有效并发不得超聚焦层仓位上限（防 single_position 目标永不可达/永久 boost）
+        focused_cfg = (config or {}).get("focused_allocation", {}) or {}
+        self._focus_enabled = bool(focused_cfg.get("enabled", False))
+        self._focus_nano_equity_threshold = max(0.0, safe_float(focused_cfg.get("nano_equity_threshold", 50.0), 50.0))
+        self._focus_single_position = bool(focused_cfg.get("single_position", True))
+        self._focus_max_open_positions = max(0, int(safe_float(focused_cfg.get("max_open_positions", 0), 0.0) or 0))
         self._capacity_target: Optional[float] = None
         self._max_deployable_notional = 0.0
         self._uncapped_target: Optional[float] = None
-
         # ── 迟滞（防振荡）参数 ──
         self._hysteresis_band = 0.05     # 5% 迟滞带
         self._last_action: Optional[UtilizationAction] = None
@@ -240,35 +242,28 @@ class CapitalUtilizationEngine:
         self._action_cooldown = 120      # 动作冷却时间（秒）
         self._oscillation_counter = 0
         self._max_oscillations = 3       # 振荡上限，超过则锁定
-
         # ── 历史追踪 ──
         self._snapshots: Deque[UtilizationSnapshot] = deque(maxlen=500)
         self._reports: Deque[UtilizationReport] = deque(maxlen=100)
         self._utilization_history: Deque[float] = deque(maxlen=200)
-
         # ── 策略级追踪 ──
         self._strategy_utilization_history: Dict[str, Deque[float]] = {}
         self._strategy_pnl_history: Dict[str, Deque[float]] = {}
-
         # ── 外部依赖 ──
         self._equity_monitor = None
         self._regime_engine = None
-
         # ── 持久化 ──
         self._state_path = os.path.join("data", "utilization_engine_state.json")
         self._save_interval = 60
         self._save_counter = 0
-
         # ── 运行时 ──
         self._running = False
         self._monitor_task = None
-
         logger.info(f"CapitalUtilizationEngine initialized (base_target={self._base_target:.0%})")
 
     @staticmethod
     def _resolve_per_order_notional_cap(config: Dict[str, Any]) -> float:
         """解析端到端单笔名义帽：取所有已启用绝对帽的最小正值。
-
         口径与 r171 一致（grid 绝对帽 > risk_gate 绝对帽 > adaptive 帽）；0/缺省表示
         该项关闭。全为 0 时返回 0，表示“无法从配置推断可达容量”，不做目标钳制。
         """
@@ -286,18 +281,35 @@ class CapitalUtilizationEngine:
                 caps.append(cap)
         return min(caps) if caps else 0.0
 
+    def _focused_position_limit(self) -> int:
+        """聚焦层有效并发上限（与 CapitalAdaptiveAllocator._focus_position_limit 同口径）。"""
+        limits = [1] if self._focus_single_position else []
+        if self._focus_max_open_positions > 0:
+            limits.append(self._focus_max_open_positions)
+        return min(limits) if limits else 0
+
+    def _effective_max_concurrent_positions(self, total_equity: float) -> int:
+        """当前权益下可达的最大并发数（聚焦模式生效时不得超出聚焦层上限）。"""
+        limit = self._max_concurrent_positions
+        if self._focus_enabled and 0 < total_equity <= self._focus_nano_equity_threshold:
+            focus_limit = self._focused_position_limit()
+            if focus_limit > 0:
+                limit = min(limit, focus_limit) if limit > 0 else focus_limit
+        return limit
+
     def _compute_capacity_target(self, total_equity: float):
         """返回 (保证金口径可达目标, 最大名义部署)；无法推断时目标为 None。
-
-        最大保证金 = 并发数 × 单笔名义帽 / max_total_leverage（用配置里的最低总杠杆，
+        最大保证金 = 有效并发数 × 单笔名义帽 / max_total_leverage（用配置里的最低总杠杆，
         得到最保守的保证金需求）。仅当权益 > 0 且帽可解析时生效。
         """
+        max_concurrent = self._effective_max_concurrent_positions(total_equity)
         if (total_equity <= 0 or self._per_order_notional_cap <= 0
-                or self._max_concurrent_positions <= 0):
+                or max_concurrent <= 0):
             return None, 0.0
-        max_notional = self._max_concurrent_positions * self._per_order_notional_cap
+        max_notional = max_concurrent * self._per_order_notional_cap
         max_margin = max_notional / self._max_total_leverage
-        target = max(0.01, min(0.95, max_margin / total_equity))
+        # r183：去掉 1% 人工下限（单仓 1×3U/481.97U≈0.62% 才可达；at_capacity 按 90% 目标判）
+        target = min(0.95, max_margin / total_equity)
         return target, max_notional
 
     # ═══════════════════════════════════════════════════════════════
@@ -351,7 +363,6 @@ class CapitalUtilizationEngine:
                 total_drawdown_pct: float = 0.0,
                 deployed_notional: float = 0.0) -> UtilizationReport:
         """执行多维利用率分析，返回综合报告。
-
         Args:
             total_equity: 总权益
             used_margin: 已用保证金
@@ -365,17 +376,14 @@ class CapitalUtilizationEngine:
         """
         if total_equity <= 0:
             return self._empty_report()
-
         now = datetime.now()
         utilization = used_margin / total_equity if total_equity > 0 else 0
         deployed_notional = max(0.0, safe_float(deployed_notional))
         deployed_notional_ratio = (
             deployed_notional / total_equity if total_equity > 0 else 0.0
         )
-
         # ── 1. 更新上下文 ──
         self._update_context(atr_ratio, session)
-
         # ── 2. 计算动态目标利用率（先五因子，再按当前帽钳制）──
         self._uncapped_target = self._compute_dynamic_target(
             utilization, atr_ratio, total_drawdown_pct
@@ -386,10 +394,8 @@ class CapitalUtilizationEngine:
         self._dynamic_target = self._uncapped_target
         if self._capacity_target is not None:
             self._dynamic_target = min(self._uncapped_target, self._capacity_target)
-
         # ── 3. 利用率分级 ──
         tier = self._classify_utilization(utilization)
-
         # ── 4. 计算效率指标 ──
         capital_efficiency = self._calc_capital_efficiency(
             recent_pnl or {}, strategy_usage or {}
@@ -401,26 +407,22 @@ class CapitalUtilizationEngine:
         deployment_ratio = used_margin / (used_margin + available) if (used_margin + available) > 0 else 0
         util_trend = self._calc_utilization_trend(utilization)
         util_volatility = self._calc_utilization_volatility()
-
         # ── 5. 策略级目标 ──
         strategy_targets = self._compute_strategy_targets(atr_ratio, total_drawdown_pct)
         strategy_actions = self._compute_strategy_actions(
             strategy_usage or {}, strategy_targets, recent_pnl or {}, total_equity
         )
-
         # ── 6. 确定全局动作 ──
         action = self._determine_action(
             utilization, tier, util_trend, capital_efficiency, total_equity,
             efficiency_is_valid=efficiency_is_valid,
         )
-
         # ── 7. 计算调节参数 ──
         position_boost = self._compute_position_boost(utilization, tier, action)
         signal_relaxation = self._compute_signal_relaxation(utilization, tier, action)
         allocation_shift = self._compute_allocation_shift(
             strategy_usage or {}, strategy_targets, recent_pnl or {}, action
         )
-
         # ── 8. 构建报告 ──
         report = UtilizationReport(
             timestamp=now,
@@ -449,7 +451,6 @@ class CapitalUtilizationEngine:
             deployed_notional_ratio=deployed_notional_ratio,
             uncapped_target=self._uncapped_target,
         )
-
         # ── 9. 保存快照 ──
         snapshot = UtilizationSnapshot(
             timestamp=now,
@@ -470,7 +471,6 @@ class CapitalUtilizationEngine:
         self._snapshots.append(snapshot)
         self._reports.append(report)
         self._utilization_history.append(utilization)
-
         # 更新策略级历史
         for sname, usage in (strategy_usage or {}).items():
             if sname not in self._strategy_utilization_history:

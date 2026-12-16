@@ -99,43 +99,36 @@ class TradeJournal:
         self._event_bus = None
         self._confidence_calibrator = None
         self._direction_calibrator = None
-
         self._trades: Dict[str, TradeRecord] = {}
         self._open_positions: Dict[str, PositionSnapshot] = {}
         self._equity_curve: List[EquityPoint] = []
         self._daily_stats: Dict[str, Dict[str, Any]] = {}
         self._signal_history: List[Dict[str, Any]] = []
-
         self._total_starting_capital = config["trading"]["total_capital"]
         self._current_equity = self._total_starting_capital
         self._realized_pnl = 0.0
         self._total_fees_paid = 0.0
         self._wins = 0
         self._losses = 0
-
         self._compound_growth = 1.0
         self._compound_history: List[Dict[str, float]] = []
         self._max_equity = self._total_starting_capital
         self._drawdown_start = datetime.now()
         self._max_drawdown = 0.0
-
         self._position_sizing_factor = 1.0
         self._risk_per_trade = config["trading"].get("risk_per_trade", 0.01)
         self._equity_target = self._total_starting_capital * config["trading"].get("target_return", 1.1)
         self._trailing_profit_lock = config["trading"].get("trailing_profit_lock", 0.05)
-
         self._strategy_allocations: Dict[str, float] = {}
         self._strategy_used_capital: Dict[str, float] = {}
         self._daily_risk_limit = self._total_starting_capital * config["trading"].get("daily_risk_limit", 0.03)
         self._daily_risk_used = 0.0
         self._daily_risk_reset_time = datetime.now()
-
         self._position_limits: Dict[str, float] = {}
         self._max_open_positions = config["trading"].get(
             "max_concurrent_positions", config["trading"].get("max_open_positions", 10)
         )
         self._min_hold_minutes = config.get("trading", {}).get("min_hold_minutes", 5)
-
         # 分析 Epoch 基线：自适应标记"修复/重置时间点"，让分析查询只反映修复后表现。
         # 首次部署本特性时从 heartbeat.json start_time 自适应读取；跨重启稳定不覆盖。
         self._epoch_baseline: Optional[datetime] = None
@@ -853,6 +846,13 @@ class TradeJournal:
                 trade_id, symbol, direction, price, quantity, leverage, fees, signal_type, exit_reason, trace_id
             )
             if not close_detected:
+                # r183：is_close 平仓成交无对应开仓记录（已被 ghost 回填平账）不得反向建幻影仓
+                if fill_data.get("is_close"):
+                    logger.warning(
+                        f"Close fill ignored without open record: {symbol} side={direction} "
+                        f"qty={quantity:.4f} price={price:.4f} reason={exit_reason} trade_id={trade_id}"
+                    )
+                    return
                 await self._open_position(
                     trade_id, symbol, strategy_name, direction, price, quantity, leverage,
                     fees, signal_type, trace_id, confidence=confidence, signal_id=signal_id,

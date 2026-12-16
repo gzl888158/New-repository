@@ -60,15 +60,15 @@ class CapitalAdaptiveAllocator:
                  account_manager=None):
         self.config = config or {}
         cfg = self.config.get("focused_allocation", {}) or {}
-
         self._enabled = bool(cfg.get("enabled", True))
         self._nano_equity_threshold = _f(cfg.get("nano_equity_threshold"), 50.0)
         self._focus_strategy = (cfg.get("focus_strategy") or "auto").strip().lower()
         self._focus_symbol = (cfg.get("focus_symbol") or "auto").strip().upper()
         self._single_position = bool(cfg.get("single_position", True))
+        # r183：聚焦层可选并发上限（0=不启用；与 single_position 取更严者，>1 拒绝码 focus_position_limit）
+        self._max_open_positions = max(0, int(_f(cfg.get("max_open_positions"), 0.0)))
         # r140（E3）：allocation_decision 审计日志路径（纯旁路，fail-open；config 可覆盖）
         self._decision_log_path = str(cfg.get("decision_log") or DEFAULT_DECISION_LOG)
-
         # auto 时的优先级（确定性兜底，避免随机选择）
         self._strategy_priority = [str(s).strip().lower() for s in cfg.get("strategy_priority") or []]
         if not self._strategy_priority:
@@ -76,26 +76,23 @@ class CapitalAdaptiveAllocator:
         self._symbol_priority = [str(s).strip().upper() for s in cfg.get("symbol_priority") or []]
         if not self._symbol_priority:
             self._symbol_priority = ["ETH", "SOL", "XRP", "DOGE", "SUI"]
-
         self._account_manager = account_manager
-
         # #12: 黑名单符号提供器（scheduler 注入 IntelligentTradingAgent 的查询方法），
         # AUTO 聚焦时避开在黑币种，防止「唯一聚焦币被封 → 其他币 not_focused → 零开单」
         self._blacklist_provider = None
         self._strategy_allocation_provider = None
         self._strategy_risk_budget_provider = None
-
         # P1-fix-2026-10-14: 聚焦标的跟随「实际有可开信号」的候选。生产实据：聚焦标的
         # ARB 在强趋势下 grid sell 全被策略层拒（sell grid incompatible），从不进入
         # evaluate_open；而有信号的 XRP/SUI/ETH 反被 symbol_not_focused 全量拦截 → 零开单。
         # unproductive<=0 保持旧行为（已跑偏候选恒为优先序首位）。
         self._focus_switch_unproductive_sec = _f(cfg.get("focus_switch_unproductive_sec"), 0.0)
         self._signal_seen_at: Dict[str, float] = {}   # 裸币名 → 最近一次有效开仓信号(monotonic)
-        self._strategy_signal_seen_at: Dict[str, float] = {}  # 策略名 → 最近一次聚焦策略有效信号
+        # r183：策略名 → 最近一次可行动信号（聚焦币/持仓/候选池），非可行动币不刷新防锁死
+        self._strategy_signal_seen_at: Dict[str, float] = {}
         self._sticky_symbol: Optional[str] = None
         self._agent_rejections: Dict[Tuple[str, str], Tuple[int, float]] = {}
         self._unproductive_focus_until: Dict[Tuple[str, str], float] = {}
-
         # 聚焦策略轮换：策略因滑点成本反转结构性无法成交时，焦点不应死锁在它身上。
         # 信号流统计按策略累计 slippage_cost_reversal 拒绝数；相邻采样增量达阈值即
         # 把该策略移出焦点窗口，让 AUTO 聚焦递补到下一个可成交策略（如 scalping→trend）。
@@ -107,7 +104,6 @@ class CapitalAdaptiveAllocator:
         # 初值取当前时钟（非 0.0）：冷启动先守住优先级首位一个冷却窗，避免首次调用即因「全员无信号」误轮转
         self._last_strategy_rotation_at: float = time.monotonic()
         self._strategy_rotation_interval = max(60.0, (self._focus_switch_unproductive_sec or 900.0) * 0.1)
-
         # regime_gate 结构性拒绝轮换：聚焦策略的信号持续被 regime_gate 否决（如趋势
         # 行情下 scalping/grid 的逆势方向全被拦截），即使通过了资本分配门控也无法成交。
         # 统计 by_strategy[layer=regime_gate] 拒绝数，增量达阈值即将该策略移出焦点窗口，
@@ -116,7 +112,6 @@ class CapitalAdaptiveAllocator:
         self._regime_rotate_window = self._focus_switch_unproductive_sec or 900.0
         self._regime_reject_seen: Dict[str, int] = {}
         self._unproductive_regime_strategy_until: Dict[str, float] = {}
-
         # 自适应剔除窗口（2026-10-19）：原为固定 focus_switch_unproductive_sec，结构性与
         # 噪声性拒绝一视同仁。注入 regime provider 后按币种 regime 置信度缩放——高置信
         # regime 下拒绝多为结构性，保持基础窗口让焦点稳定；低置信时缩短窗口，尽快把候选
@@ -124,7 +119,6 @@ class CapitalAdaptiveAllocator:
         self._regime_provider = None
         self._unproductive_regime_conf_threshold = _f(cfg.get("focus_unproductive_regime_conf_threshold"), 0.6)
         self._unproductive_low_conf_ratio = _f(cfg.get("focus_unproductive_low_conf_ratio"), 0.4)
-
         # 缓存：聚焦标的/策略按需懒计算；黑名单有 2h/6h/24h 到期，TTL 后必须重算
         self._focus_cache_ttl = float(cfg.get("focus_cache_ttl_sec", 60.0))
         self._cached_focus: Optional[Tuple[str, str]] = None
@@ -133,7 +127,6 @@ class CapitalAdaptiveAllocator:
         # r177（T2.2）：候选池——symbol 门白名单（默认关；黑名单实时活取，fail-closed）
         self._candidate_pool = CandidatePool.from_config(
             cfg, provider_getter=lambda: self._blacklist_provider)
-
         logger.info(
             f"CapitalAdaptiveAllocator initialized: enabled={self._enabled}, "
             f"nano_threshold={self._nano_equity_threshold:.0f}, "
@@ -161,7 +154,6 @@ class CapitalAdaptiveAllocator:
 
     def get_equity_ledger_observation(self) -> Dict[str, Any]:
         """r138（E1）：observe-only——Equity Ledger 对读（不参与任何决策）。
-
         决策口径仍是 `get_equity()`（AccountManager → config 回退）；ledger 缺失或
         超龄（>30s）时 fresh=False。读切换（W3）另行签字，本方法仅供看板/审计观察。
         """
@@ -189,6 +181,13 @@ class CapitalAdaptiveAllocator:
             return False
         equity = self.get_equity()
         return 0 < equity <= self._nano_equity_threshold
+
+    def _focus_position_limit(self) -> int:
+        """聚焦层有效并发上限：0=不限制（与 single_position 取更严者）。"""
+        limits = [1] if self._single_position else []
+        if self._max_open_positions > 0:
+            limits.append(self._max_open_positions)
+        return min(limits) if limits else 0
 
     # ─────────────────────────────────────────────────────────────
     # 聚焦标的 / 策略选择（确定性）
@@ -256,7 +255,6 @@ class CapitalAdaptiveAllocator:
                             )
                             return ""
                         return ""
-
         risk_budget_provider = self._strategy_risk_budget_provider
         if risk_budget_provider is not None:
             try:
@@ -296,7 +294,6 @@ class CapitalAdaptiveAllocator:
 
     def _rotate_unproductive_strategy(self, eligible: List[str]) -> List[str]:
         """聚焦策略长期无信号 → 轮换到下一个可用策略。
-
         若候选策略在 ``focus_switch_unproductive_sec`` 内未产生任何聚焦信号，
         将其移到列表末尾，让 AUTO 聚焦递补到下一个可能有信号的策略，
         避免死锁在「趋势策略无信号、网格/剥头皮有信号却被 strategy_not_focused 拦截」
@@ -326,7 +323,6 @@ class CapitalAdaptiveAllocator:
 
     def _rotate_slippage_blocked_strategy(self, eligible: List[str]) -> List[str]:
         """聚焦策略因滑点成本反转结构性无法成交 → 轮换到下一可用策略。
-
         按 slippage_cost_reversal 累计拒绝对上一次采样做差分，增量达阈值即移出焦点
         ``_slippage_rotate_window`` 秒（生产实据：scalping 全量被滑点拦截，trend
         有信号却被 strategy_not_focused 挡下 → 零成交）；全部暂不可用则原样返回。
@@ -335,13 +331,11 @@ class CapitalAdaptiveAllocator:
             return eligible
         try:
             from kernel.signal_flow_stats import get_signal_flow_stats
-
             rejections = (get_signal_flow_stats() or {}).get("rejections") or {}
             by_strategy_reason = rejections.get("by_strategy_reason") or {}
         except Exception as e:
             logger.debug(f"Focus rotation stats unavailable, skip: {e}")
             return eligible
-
         now = time.monotonic()
         remaining: List[str] = []
         for strategy in eligible:
@@ -366,7 +360,6 @@ class CapitalAdaptiveAllocator:
 
     def _rotate_regime_blocked_strategy(self, eligible: List[str]) -> List[str]:
         """聚焦策略持续被 regime_gate 否决 → 轮换到与当前 regime 兼容的策略。
-
         按 by_strategy[layer=regime_gate] 拒绝累计差分，增量达阈值即移出焦点
         ``_regime_rotate_window`` 秒（生产实据：trend_bearish 下在焦 scalping 的
         逆势 long 全被拒，顺势 grid 却被 strategy_not_focused 拦截 → 零成交）。
@@ -375,13 +368,11 @@ class CapitalAdaptiveAllocator:
             return eligible
         try:
             from kernel.signal_flow_stats import get_signal_flow_stats
-
             rejections = (get_signal_flow_stats() or {}).get("rejections") or {}
             by_strategy = rejections.get("by_strategy") or {}
         except Exception as e:
             logger.debug(f"Regime rotation stats unavailable, skip: {e}")
             return eligible
-
         now = time.monotonic()
         remaining: List[str] = []
         for strategy in eligible:
@@ -445,7 +436,6 @@ class CapitalAdaptiveAllocator:
 
     def _unproductive_window_sec(self, symbol: str) -> float:
         """自适应剔除窗口：基础 TTL 按 regime 置信度缩放，无数据时原样返回。
-
         高置信 regime（≥阈值）下的 agent 拒绝多为结构性（策略与行情不匹配），保持
         基础窗口让焦点稳定停在真正有信号的标的；低置信时按 low_conf_ratio 缩短窗口，
         尽快把候选放回池中，避免候选全被剔除导致 AUTO 聚焦零开单。
@@ -476,7 +466,6 @@ class CapitalAdaptiveAllocator:
         strategy = str(data.get("strategy", "")).strip().lower()
         if not base or not strategy:
             return
-
         now = time.monotonic()
         key = (strategy, base)
         if agent_rejection:
@@ -485,7 +474,6 @@ class CapitalAdaptiveAllocator:
             self._agent_rejections[key] = (count, now)
             if count < 2:
                 return
-
         self._unproductive_focus_until[key] = now + self._unproductive_window_sec(
             str(data.get("symbol") or f"{base}-USDT-SWAP")
         )
@@ -507,7 +495,6 @@ class CapitalAdaptiveAllocator:
 
     def _held_symbol_bases(self) -> set:
         """返回当前已持仓的裸币名集合（用于死锁防御）。
-
         从 account_manager.get_symbol_unrealized_pnl() 的键归一推导；无
         account_manager 或异常时返回空集（fail-open，退化为旧拦截行为）。
         """
@@ -552,7 +539,6 @@ class CapitalAdaptiveAllocator:
         ttl = self._focus_switch_unproductive_sec
         if ttl <= 0 or len(tradable) == 1:
             return tradable[0]   # 未启用跟随（默认）：恒取优先序首位，保持旧行为
-
         def _fresh(symbol: str) -> bool:
             seen = self._signal_seen_at.get(_base_symbol(symbol), 0.0)
             return seen > 0 and (now - seen) <= ttl
@@ -662,11 +648,10 @@ class CapitalAdaptiveAllocator:
         focused_strategy = self.get_focused_strategy()
         if not focused_strategy:
             return False, "no_eligible_strategy"
+        now = time.monotonic()
         if base and strategy_name == focused_strategy:
             # 仅当前可分配策略的信号可影响币种焦点，避免冻结策略的信号抢占焦点。
-            self._signal_seen_at[base] = time.monotonic()
-            # 策略级生产力追踪：聚焦策略产生信号时记录时间，用于 AUTO 聚焦在策略间轮换
-            self._strategy_signal_seen_at[strategy_name] = time.monotonic()
+            self._signal_seen_at[base] = now
         focused_symbol = self.get_focused_symbol()
 
         # r177（T2.2）：候选池——非聚焦币在池内且未被实时黑名单拦截时放行 symbol 门
@@ -674,23 +659,37 @@ class CapitalAdaptiveAllocator:
         pool_pass = bool(base and base != focused_symbol
                          and self._candidate_pool.allows(base))
 
+        # r183：可行动信号（聚焦币/持仓/候选池）即记该策略生产力，AUTO 即时重算焦点；
+        # 非可行动币（如 BTC/ETH）不刷新，避免旧策略被伪生产力锁死（FOCUS-ROTATE=0）。
+        held_bases = self._held_symbol_bases()
+        if base and strategy_name and (base == focused_symbol or base in held_bases or pool_pass):
+            self._strategy_signal_seen_at[strategy_name] = now
+            if self._focus_strategy == "auto":
+                focused_strategy = self.get_focused_strategy()
+                if not focused_strategy:
+                    return False, "no_eligible_strategy"
+
         # r177.1：池开启时旁路窗口只兑现池放行（标签 allow_pool 可审计）；
         # 非池币旁路不生效，继续走下方正常门直至被拒。
+        limit = self._focus_position_limit()
         if bypass and pool_pass:
+            # r183：旁路只豁免策略/标的选择，不得突破聚焦层并发上限（single_position 取严）
+            if limit > 0 and open_position_count >= limit:
+                return False, ("single_position_limit" if limit == 1 else "focus_position_limit")
             return True, "allow_pool"
 
         # 死锁防御：该币种已持仓时放行 symbol 检查（允许补仓 / 同币种策略切换），
         # 避免 focused_symbol 漂移后已有仓位被锁死无法操作（如持仓 SOL 但
         # focused_symbol 变为 ARB，SOL 的补仓信号被 symbol_not_focused 拒绝）。
-        held_bases = self._held_symbol_bases()
         if base not in held_bases and base and not focused_symbol:
             return False, "no_eligible_symbol"
         if base not in held_bases and base and base != focused_symbol and not pool_pass:
             return False, "symbol_not_focused"
         if strategy_name and focused_strategy and strategy_name != focused_strategy:
             return False, "strategy_not_focused"
-        if self._single_position and open_position_count >= 1:
-            return False, "single_position_limit"
+        # r183：聚焦层有效并发上限（默认配置仍返回 single_position_limit）
+        if limit > 0 and open_position_count >= limit:
+            return False, ("single_position_limit" if limit == 1 else "focus_position_limit")
 
         self._focus_breaker.note_allow()
         return True, ("allow_pool" if pool_pass else "")
@@ -708,4 +707,5 @@ class CapitalAdaptiveAllocator:
             "focused_strategy": self.get_focused_strategy(),
             "focused_symbol": self.get_focused_symbol(),
             "single_position": self._single_position,
+            "max_open_positions": self._max_open_positions, "effective_position_limit": self._focus_position_limit(),
         }

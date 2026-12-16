@@ -1,0 +1,91 @@
+# r183 大量闲置资金未被部署／自适应资金利用深化修复证据（基于 HEAD e0e2c38，未装载）
+# 生成时间：2026-12-16 17:40（本地）
+# 用户指令：「大量闲置资金未被部署，自适应资金利用深化」
+# 本 fix 提交（e0e2c38 之上的工作树变更，见 git log）包含：4 个生产文件＋1 个 ops 审计脚本、新增 20 例单测、本证据、回归日志、台账与日报。
+
+## [A] 问题与实盘只读根因取证（2026-12-16，engine pid 28528，boot c6751a5/tree_clean=true，14:36:13 外部重启）
+- 只读探针（17:23:58 r183_pre 与 17:37:02 r183_dev_end）：交易所 positions=0、pending=0、algo total=0；USDT cashBal=availBal=481.8678106169463、frozenBal=0；trading.db trade_records=860/open=0；conditional_orders active=0/pending=0/failed=0；risk_status is_paused=False；manual_override count=0；manual_protection coverage_ok=True/ownership_ok=True/degraded=False；boot_fingerprint commit=c6751a5/tree_clean=true（当时启动指纹）。账户 481.87U 全闲置，但引擎仍持续拦截所有开仓信号。
+- 根因 1（聚焦策略生产力追踪锁死）：`core/capital_adaptive_allocator.py::_evaluate_open_core` 旧逻辑只在 `strategy_name == focused_strategy` 时刷新 `_strategy_signal_seen_at[strategy]`。生产 `focus_strategy=auto` 下 ema_trend 聚焦时，BTC/ETH 信号虽被 `symbol_not_focused` 拒绝却持续刷新 ema_trend=productive；grid 的 XRP/候选池信号被 `strategy_not_focused` 拒从不计入，`_rotate_unproductive_strategy` 永不轮换，形成自锁。
+  - 日志实证（pid=28528，15:10:00–17:33:43）：`allocation_decisions.jsonl` 275 条，allowed=4（全部为 grid ARB 经饥饿旁路 `allow_pool`，下游未成交），拒绝 271 条＝`symbol_not_focused` 244（ema_trend ETH 121、ema_trend BTC 121、trend ETH 2）＋`single_position_limit` 20（grid XRP 13、grid ARB 7）＋`strategy_not_focused` 7（grid XRP 4、grid ARB 2、trend XRP 1）；日志 `Focused allocation blocked` 同窗口 271 条与 JSONL 逐条一致。
+  - `[FOCUS-STARVE] focus gate idle 900s without allow -> bypass 300s`：pid 28528 #1 14:51:45、#2 15:07:13、#3 15:22:45、#4 15:38:20、#5 15:53:58、#6 16:09:50、#7 16:25:35、#8 16:41:27、#9 16:57:13、#10 17:13:03、#11 17:28:53。
+  - `FOCUS-ROTATE`：pid 28528 仅 17:29:58 1 条 `grid regime_gate rejections +2 → out of focus for 300s`（regime 拒绝轮换），无任何基于生产力的轮换；17:31:56 仍见 grid XRP `strategy_not_focused`、17:32–17:33 仍见 ema_trend BTC/ETH `symbol_not_focused`。
+  - 引擎侧：17:33:15/17:33:50 日志 `utilization=0.0%, target=1%, cap_target=1%`、action=`boost_aggressive`、status=`low`；`capacity_target=0.012451547639835215`（2 仓 × 6U / 2.0 杠杆 / 481.97U ≈ 1.245%）。#250 的 boost 恒 1.0 不动。
+- 根因 2（single_position 与引擎 capacity_target 矛盾＋1% 人工下限）：`single_position=true` 实际最多 1 仓（≈6U 名义/3U 保证金≈权益 0.62%），但旧 `_compute_capacity_target` 用 `max_concurrent_positions=2` 得 1.245%，且 `target = max(0.01, min(0.95, max_margin/total_equity))` 的 1% 人工下限把目标再抬到 1% ⇒ 目标永不可达、引擎永久 `boost_aggressive`、at_capacity 永不成立。
+- 根因 3（旁路绕过单仓/并发上限）：`_evaluate_open_core` 中 `if bypass and pool_pass: return True, "allow_pool"` 位于 `single_position` 检查之前，饥饿旁路可绕过聚焦层并发上限。
+- 根因 4（algo 平仓成交无开仓记录被反向登记为幻影仓）：
+  - 17:18:29.354 grid SUI 浮亏加仓被拒；17:18:40.664 `Ghost close backfilled from bills: SUI-USDT-SWAP 4190021063839297... pnl=-0.1620`；17:18:40.671 `Position fully closed: SUI-USDT-SWAP ... net PnL: -0.1646 reason: recovered_close`；17:18:41.644 `RiskGate: removed stale position SUI-USDT-SWAP (no longer on OKX)`。
+  - 17:18:49.345 `Algo fill recorded: SUI-USDT-SWAP sell ordId=4191294691696422917 algoId=4190023015230844929 px=0.5209 qty=10.0 fee=0.0026045 tradeId=801050334 reason=stop_loss`；17:18:49.351 `Position opened: short SUI-USDT-SWAP @ 0.5209, qty: 10.0000, margin: 2.60, fee: 0.0026, strategy: grid`（journal 内存幻影空单，交易所/DB 实为 flat；此后日志无该仓平仓/减仓记录，`_persist_algo_fill` 传入的 fill 未带 `is_close` 标记）。
+  - 说明：allocation_decision 的 `open_position_count` 来自 `AccountManager.get_open_position_count()`（17:19:22 起为 0），不代表 TradeJournal `_open_positions`；TradeJournal 内存幻影仍随旧进程 pid 28528 存活，重启装载 r183 即清除。
+
+## [B] 代码变更（4 个生产文件＋1 个 ops 审计脚本；行数冻结达标）
+- `git diff --stat`（提交前工作树 vs HEAD e0e2c38）：
+   core/capital_adaptive_allocator.py       | 62 ++++++++++++++++----------------
+   core/conditional_order_manager.py        |  2 +-
+   data/trade_journal.py                    | 14 ++++----
+   kernel/capital_utilization_engine.py     | 56 ++++++++++++++---------------
+   scripts/ops/allocation_decision_audit.py |  1 +
+   5 files changed, 68 insertions(+), 67 deletions(-)
+- numstat：31/31 allocator；1/1 conditional_order_manager；7/7 trade_journal；28/28 utilization_engine；1/0 audit。变更净增行为 0：仅压缩本轮新增注释/代码并删除各自文件内冗余空行腾挪（r182 同约定），无功能删减、未改基线长函数与 `get_focused_strategy` 结构断言面。
+- 行数（splitlines 口径）：`core/capital_adaptive_allocator.py` 711（基线 711；父 HEAD 711）、`kernel/capital_utilization_engine.py` 1155（基线 1155；HEAD 1155）、`data/trade_journal.py` 1980（基线 1980；HEAD 1980）、`core/conditional_order_manager.py` 3426（基线 3427；HEAD 3426，新增 `"is_close": True,` +1 行并由删除 1 个冗余空行抵消）。生产总 LOC 271935 与父 HEAD 持平。
+- 变更 1 `core/capital_adaptive_allocator.py`：
+  - `__init__` 新增 `_max_open_positions = max(0, int(_f(cfg.get("max_open_positions"), 0.0)))`（默认 0=不启用旧语义）；新增 `_focus_position_limit()`（single_position→1；max_open_positions>0 亦入列；取 min；均不启用→0 交由下游 max_concurrent_positions 兜底）。
+  - `_evaluate_open_core`：策略生产力改为「仅可行动信号」——`actionable = base == focused_symbol or base in held_bases or pool_pass`，可行动即记 `_strategy_signal_seen_at[strategy_name]=now`；`focus_strategy=="auto"` 时立即 `get_focused_strategy()` 重算焦点（空→`no_eligible_strategy`），使该笔信号当即可放行而不再被旧策略锁死；非可行动币（如 BTC/ETH）不刷新。信号币种焦点 `_signal_seen_at` 仍只由当前可分配策略刷新。
+  - 并发上限：`limit = _focus_position_limit()`；饥饿旁路 `bypass and pool_pass` 放行前先判 `limit>0 and open_position_count>=limit` → 拒绝 `single_position_limit`（limit==1）或 `focus_position_limit`（>1）；底端原 `if self._single_position and open>=1` 扩展为 `if limit>0 and open_position_count>=limit` 同一理由码规则（默认配置仍返回 `single_position_limit`，理由码不变）。
+  - `get_summary` 新增 `max_open_positions`、`effective_position_limit`。
+  - 未改 `get_focused_strategy`、`_rotate_*`、`focus_starvation.py`、`_strategy_prioritized_symbols`；#250 boost 路径不动。
+- 变更 2 `kernel/capital_utilization_engine.py`：
+  - `__init__` 解析 `focused_allocation`：`enabled` 默认 False、`nano_equity_threshold` 默认 50.0、`single_position` 默认 True、`max_open_positions` 默认 0；新增 `_focused_position_limit()`（与 allocator 同口径）与 `_effective_max_concurrent_positions(total_equity)`（聚焦启用且 0<equity<=nano 阈值且 focus_limit>0 时 `limit=min(max_concurrent, focus_limit) if max_concurrent>0 else focus_limit`）。
+  - `_compute_capacity_target` 用有效并发计算 `max_notional`；去掉 `max(0.01, ...)` 人工下限，`target = min(0.95, max_margin/total_equity)`（max_margin>0 且 equity>0 恒正；单仓 6U 名义/2.0 杠杆/481.97U⇒3/481.97≈0.622%，`at_capacity` 仍按 90% 目标判定）。缺省 focused_allocation 的旧配置行为不变。
+- 变更 3 `data/trade_journal.py`：`record_fill` 在 `symbol not in _open_positions` 且 `_try_close_from_trade_records` 未检出平仓（`not close_detected`）时，若 `fill_data.get("is_close")` 为真：warning 记录 `Close fill ignored without open record` 并 `return`（不建仓、不扣费、不改权益、不占策略资金）；未带 is_close 的旧调用仍走原 `_open_position`。
+- 变更 4 `core/conditional_order_manager.py`：`_persist_algo_fill` 的 `fill_data` 新增 `"is_close": True,`（algo 条件单触发成交均为平仓成交，journal 无开仓记录时不得据此开新仓）。
+- 变更 5 `scripts/ops/allocation_decision_audit.py`：`REASON_LAYER_HINT` 增加 `"focus_position_limit": "capital_allocation"`（与 funnel by_reason `capital_focus_focus_position_limit` 逐笔互证）。
+
+## [C] 新增单测 tests/unit/test_r183_focus_utilization.py（20 例）
+- 策略生产力追踪 4 例：非可行动 BTC ema_trend 不刷新 `_strategy_signal_seen_at` 且返回 `symbol_not_focused`；聚焦币 XRP grid 信号自愈聚焦 `grid` 并放行 `(True, "")`；池内 SUI grid 记生产力并 `(True, "allow_pool")`；显式 focus_strategy="ema_trend" 不自动切换。
+- 聚焦层并发上限 5 例：single_position=True + max=2 取严 1（open=1 → `single_position_limit`）；single_position=False + max=2（open=1 放行、open=2 → `focus_position_limit`）；max=0 旧不限；旁路 open=2 被 `focus_position_limit` 拒、open=1 `allow_pool`；旁路 single_position open=1 → `single_position_limit`。
+- 审计映射 1 例：`focus_position_limit` 落盘 JSONL reason/mode=focused；`allocation_decision_audit.py` 映射 `capital_allocation` 且 `verify()==0`（baseline 顶层 by_layer/by_reason）。
+- 引擎帽感知目标 6 例：生产聚焦配置（single_position=true,max=0）notional=6.0、target=3/LIVE_EQUITY<0.01；满 1 仓（used_margin=3.0）analyze→HOLD；multi-position focus max=2→notional=12、target=6/LIVE_EQUITY；single_position=true 仍压住 max=2→6.0/3LIVE；equity=1000>nano500 不钳制→12.0/0.006；无 focused_allocation 旧配置 55.2949→12.0/6/55.2949。
+- algo 平仓幻影防护 3 例＋algo 成交标记 1 例：is_close=True 且无 open record 不建 `_open_positions`、`_trades=={}`、equity/fees/strategy_used_capital 不变；缺 is_close 保持旧行为开 short；有 open record 时仍经 `_try_close_from_trade_records` 正常平仓写 trades 并 `update_trade_record(status=closed)`；`_persist_algo_fill` 异步落 journal 的 fill 含 `is_close is True`、`exit_reason=stop_loss`、`direction=sell`。
+- autouse fixture `_sandbox_decision_log` 将 cwd 切到 tmp_path/data，杜绝测试向实盘 data/allocation_decisions.jsonl 写行。
+
+## [D] 语法与导入检查
+- `.venv/Scripts/python.exe -m py_compile` 5 个变更文件（allocator、utilization_engine、trade_journal、conditional_order_manager、allocation_decision_audit）rc=0。
+- 定向测试导入与执行正常（见 [E]）。
+
+## [E] 定向测试（BelowNormal，实盘运行中；stage r183_targeted_tests_recheck.out）
+- 14 个文件：`tests/unit/test_r183_focus_utilization.py`（20）、`test_capital_utilization_engine.py`（197）、`test_focus_blacklist_fallback.py`、`test_r140_e3_allocation_resolver.py`、`test_r172_cap_aware_target.py`、`test_r173_ledger_dedup.py`、`test_r177_candidate_pool.py`、`test_r84_focus_fail_closed_369.py`、`test_trade_journal_fill_recording.py`、`test_unproductive_window_adaptive.py`、`test_250_position_boost_disabled.py`、`test_237_guard_disposition_receipt.py`、`test_r107_evidence_face_batch.py`、`test_conditional_order_manager.py`。
+- 结果：**450 passed, 2 warnings in 20.87s**（新 20 例全过；既有 r84 focus fail-closed 结构断言、#250 boost、guard receipt 窗口等全部通过；state-guard 告警为实盘运行时 data/*.json 与测试快照不一致不回写，非失败）。
+
+## [F] 门禁（工作树基于 HEAD e0e2c38）
+- `scripts/blocking_rest_guard.py`：`[blocking-rest-guard] PASS 存量=9 (基线 9) 敏感方法=41` rc=0。
+- `scripts/ops/order_mutation_audit.py --check`：`[order-mutation-audit] PASS 63 个调用点全部登记且有结论`（有结论 63 / 待处置 0）rc=0。
+- `scripts/architecture_metrics.py`：`[architecture-metrics] PASS 包=21 环=1 (基线 环=1)` rc=0（高 fan-in 提示 utils(16)、kernel(13)、configs(8)、monitoring(8)）。
+- `scripts/complexity_freeze.py`：rc=1，违规集与父 HEAD e0e2c38 逐条一致；未执行 `--update`：
+   [A] 生产总 LOC 净增长 +542 (271393 -> 271935)
+   [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 713 行 (+10)
+   [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)
+   [B] 文件膨胀 orchestration/scheduler/_risk_gate_sync.py: 276 -> 279 行 (+3)
+   [B] 文件膨胀 risk/global_risk.py: 2540 -> 2543 行 (+3)
+   [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)
+   本次 4 个生产文件均不超基线/不平增加行数（allocator 711=711、engine 1155=1155、journal 1980=1980、conditional_order_manager 3426<=3427 且等于父 HEAD 3426）；无 [C] 违规。已用 `git archive HEAD` 提取父 HEAD 树重扫复核：HEAD 总 LOC 271935（+542）与 5 个 [B] 文件逐条一致。
+
+## [G] 全量回归（BelowNormal；docs/ops/_r183_focus_utilization_regression.txt）
+- 命令：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r183_focus_utilization_regression.txt`（.venv python -m pytest tests/ -q --ignore=tests/integration/test_capital_integration.py；STAMP 2026-12-16T17:33:46 files=1391 commit=e0e2c38，pytest 与 8 个后代进程全部降为 BelowNormal）。
+- 汇总：**4 failed, 9155 passed, 1 skipped, 74 warnings in 839.15s (0:13:59)**（r182 为 9135 passed，本轮新增 20 例全过，净增 +20）；GBK 输出已无内容改动转 UTF-8 后入库，侧车 `.err`／`.mutation-marker` 已清理。
+- 4 个失败与 `docs/ops/_r146_base_known_reds.txt` 逐条一致，零额外红：
+  - tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline
+  - tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+  - tests/unit/test_r77_publish_fail_closed_324.py::test_census_denominator_self_proves
+  - tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+- `py_mutation_guard.py check --marker ...`：`[py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-12-16T17:33:46 commit=e0e2c38）` rc=0。
+- 判定：零新增失败，回归日志与代码背书有效。
+
+## [H] 边界、残余风险、配置建议与下一步
+- 边界：本轮仅修改上述 4 个生产文件＋ops 审计脚本＋新增单测文件，写 docs 证据/回归/台账/日报；未运行 stop.py/start.py/重启脚本，未改 .env/config/data，未调用任何交易所写接口，未下单/撤单/划转/补挂，未碰手动仓/手动挂单/r118 WIP，未 push；当前实盘引擎 pid 28528 仍运行旧代码（boot c6751a5），r183 未装载。
+- 回滚目标：修复前 HEAD e0e2c38。
+- 残余风险（需用户授权处理）：
+  1. 装载/重启 r183 尚未授权：旧进程内存 TradeJournal 幻影空单（17:18:49.351 SUI short margin 2.60）及策略聚焦锁死仍在旧进程持续；交易所/DB/保护单均干净（flat，0 pending，0 algo），需用户明确发令后按正常流程装载验收清除。
+  2. 当前生产 focused_allocation 配置为 single_position=true、未设 max_open_positions；装载 r183 后目标纠正为 3U/481.97U≈0.62%（可达、不再永久 boost_aggressive），但实际部署规模仍受 6U 单笔帽/单仓与静态风险帽限制（真实利用率上限约 0.62% 保证金，非 100% 部署）。是否调参需用户决策与明确授权（r183 未改 config）。
+  3. 配置建议（仅建议，未实施）：①若希望部署 2 仓：`focused_allocation.single_position: false` + `focused_allocation.max_open_positions: 2`（与 `trading.max_concurrent_positions: 2` 同口径，目标约 6U/481.97U≈1.245%），或按 r171 并发 2 仓决策执行；②若希望把 481.97U 更多部署，需同时评估并授权调整 `adaptive_position_sizing.max_order_usdt=6.0`、`risk.max_single_order_absolute_usd=6.0`、`strategies.grid.max_order_notional_usdt=6.0`、`trading.max_concurrent_positions=2`、`trading.max_total_leverage=2.0` 等旧 21U 阶段静态帽，以及 `grid_allocation=0.7/trend_allocation=0.3` 与 strategy_priority 中 ema_trend/trend 的权重（现日志被 ema_trend BTC/ETH 大量占用）；③#250 boost 保持 1.0 不动，不因利用率放宽硬风控；④任何 config 改动仍需用户自行编辑并另走装载/验收流程。
+  4. EnterpriseSync stale 100+ 实体为既有 P3 噪声；17:19/17:26/17:28 等既有 REST/代理族 TimeoutError 未升级为 NETWORK-DOWN/degraded（既有观察项）；r183 回归与探针期间未触发新的异常。
+- 下一步：等待回归/门禁收口提交（不 push）；提交后继续只读监控 pid 28528（旧代码仍在，关注 FOCUS-STARVE/focus 锁死、SUI 信号与新幻影、TimeoutError streak、health/heartbeat/风控/保护单）；用户授权后按正常流程装载 r183 并验收（目标 capacity_target≈0.00622、at_capacity 可达、FOCUS-ROTATE 自愈与 allow_pool 并发上限生效、algo 平仓无幻影），再评估是否授权调参。

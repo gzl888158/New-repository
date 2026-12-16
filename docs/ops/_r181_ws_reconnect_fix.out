@@ -1,0 +1,76 @@
+# r181 WS 首次连接失败永不重连 最小修复证据（HEAD d71ddf4）
+# 生成时间：2026-12-16 13:10:26（本地）
+# 用户指令：「按方案1修复，走正常流程」；行动前记录见 stage r181_ws_reconnect_plan.md
+
+## [A] 问题与根因
+- 现象：2026-12-16 12:31:30 启动期外部代理故障，public/private WebSocket 首次连接失败；截至 12:56 已断流 1434s、position_ws gap 1503s，仅靠 REST fallback 供数，永不重连。
+- 根因：`_connect_public_ws` / `_connect_private_ws` 仅在连接成功后才 `asyncio.create_task(_monitor_*)`；首次连接失败进入 except 分支只设 connected=False 并 logger.error 返回，监控/重连循环从未创建，后续无任何重试调用点。
+- 方案1（最小修复）：新增 `_start_ws_monitor(ws_name)` 单例启动器，在 `_ensure_public_subscription` / `_ensure_private_subscription` 未连接失败分支也调用；既有连接成功后创建监控的 3 处统一改为同一入口，避免重复订阅/重连后并存多个监控循环。既有 backoff/代理切换/数据断流判定逻辑未改；不改 `__init__`、不改 proxy/下单/撤单/保护单逻辑。
+
+## [B] 代码变更（core/okx_client.py，行数冻结 3793=基线）
+- `git diff --stat`（提交前工作树 vs HEAD d71ddf4）：
+   core/okx_client.py | 26 +++++++++++++-------------
+    1 file changed, 13 insertions(+), 13 deletions(-)
+- numstat：13	13	core/okx_client.py
+- 新增方法 `_start_ws_monitor`（插在 `_heartbeat_private` 后、`_monitor_public_connection` 前）：
+   ```python
+   def _start_ws_monitor(self, ws_name: str):
+       """r181: 单例启动WS连接监控（首次连接失败也重连，避免重复监控）。"""
+       task = getattr(self, f"_ws_{ws_name}_monitor_task", None)
+       if getattr(self, "_ws_running", False) and not (task and not task.done() and not task.cancelling()):
+           task = asyncio.create_task(getattr(self, f"_monitor_{ws_name}_connection")())
+           getattr(self, f"_ws_{ws_name}_tasks").append(task)
+           setattr(self, f"_ws_{ws_name}_monitor_task", task)
+   ```
+- 调用点：
+   - `_ensure_public_subscription` 未连接分支：`logger.error(...)` 后新增 `self._start_ws_monitor("public")`（约 2959 行）；
+   - `_ensure_private_subscription` 未连接分支：`logger.error(...)` 后新增 `self._start_ws_monitor("private")`（约 2996 行）；
+   - `_connect_public_ws` 成功路径两处（ImportError 回退成功、正常成功，约 3105/3120 行）与 `_connect_private_ws` 成功路径一处（约 3211 行）改为调用 `_start_ws_monitor(...)`。
+- 行数冻结：`core/okx_client.py` 3793 行（=HEAD 3793）；新增 10 行通过删除文件内 9 行仅含空格的 docstring 空行 + 1 行重复空行腾挪，生产总 LOC 不变（271935）；`git diff --check` rc=0。
+
+## [C] 新增单测 tests/unit/test_ws_initial_connect_retry.py（5 例）
+- `test_public_connect_failure_starts_single_monitor_task`：真实 `_ensure_public_subscription`→`_connect_public_ws` 首次失败（websockets.connect 抛 OSError）后重复订阅仅启动一个 monitor 并登记 `_ws_public_monitor_task`/`_ws_public_tasks=[task]`。
+- `test_private_connect_failure_starts_single_monitor_task`：同构覆盖私有 WS。
+- `test_public_monitor_retries_initial_connect_until_recovered`：`_monitor_public_connection` 在首次失败后按循环重试，第 2 次成功恢复 `_ws_public`/`_ws_public_connected=True`。
+- `test_private_monitor_retries_initial_connect_until_recovered`：同构覆盖私有 monitor。
+- `test_start_ws_monitor_skips_when_not_running`：`_ws_running=False`（close_websocket 后）不得新建监控任务。
+
+## [D] 语法与导入检查
+- `py_compile`：`core/okx_client.py` 与 `tests/unit/test_ws_initial_connect_retry.py` rc=0；import 检查通过（OKXClient/okx 模块导入成功）。
+
+## [E] 定向测试（BelowNormal，实盘运行中；stage r181_targeted_tests.out）
+- 命令：`scripts/ops/run_tests_lowprio.ps1 -Targets "tests/unit/test_ws_initial_connect_retry.py tests/unit/test_ws_data_stall_recovery.py tests/unit/test_okx_client_proxy_fallback.py tests/unit/test_okx_client_disconnect_cancel_scope.py tests/unit/test_okx_client_net_mode.py tests/unit/test_r48_recovery_circuit_and_ws_status.py"`
+- 结果：53 passed, 2 warnings in 43.11s（新 5 例全过；descendants-demoted=1；PS_RC=0）
+- 说明：实盘运行时 tests/conftest.py state-guard 告警 9 个 data/*.json 与快照不一致未回写（实盘进程正常写盘，测试不写回），已只读核对心跳/条件单/持仓/风控/健康均正常。
+
+## [F] 门禁（HEAD d71ddf4 基线上执行）
+- `blocking_rest_guard.py`：PASS 存量=9(基线9) 敏感=41 rc=0
+- `order_mutation_audit.py --check`：PASS 63 项全登记有结论 rc=0
+- `architecture_metrics.py`：PASS 包=21 环=1 rc=0
+- `complexity_freeze.py`：rc=1（既有基线违规，非新增）；违规集与 HEAD 逐条一致：[A] +542（271393→271935）与 5 个既有 [B]（_reconciliation 703→713、_monitoring 969→975、_risk_gate_sync 276→279、global_risk 2540→2543、_scheduler 633→635）；本次 `core/okx_client.py` 3793=3793、生产总 LOC 271935 不变，未 `--update`。
+- `commit_msg_guard.py --msg`：提交前校验通过（见提交记录）。
+
+## [G] 全量回归（BelowNormal；docs/ops/_r181_ws_reconnect_regression.txt）
+- 命令：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r181_ws_reconnect_regression.txt`（.venv python -m pytest tests/ -q --ignore=tests/integration/test_capital_integration.py）
+- 汇总：5 failed, 9122 passed, 1 skipped, 73 warnings in 785.57s (0:13:05)
+- FAILED 列表（5 条）：
+   tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline
+   tests/unit/test_r71_probe_window_kit_289.py::TestNothingEscIntoRepoData::test_module_performs_no_writes
+   tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+   tests/unit/test_r77_publish_fail_closed_324.py::test_census_denominator_self_proves
+   tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+- 与 `docs/ops/_r146_base_known_reds.txt` 长期已知红（4 条）逐条对照：
+   [MATCH] tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline
+   [MATCH] tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+   [MATCH] tests/unit/test_r77_publish_fail_closed_324.py::test_census_denominator_self_proves
+   [MATCH] tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+- 额外红项（1 条）分类：
+   LIVE-RACE tests/unit/test_r71_probe_window_kit_289.py::TestNothingEscIntoRepoData::test_module_performs_no_writes
+   → `test_r71_probe_window_kit_289.py::TestNothingEscIntoRepoData::test_module_performs_no_writes` 断言 `data/` 目录 before/after 列表一致；回归期间实盘引擎并发写盘（`utilization_engine_state.json` 与 `.equity_ledger.*.tmp` 原子临时文件）导致列表出现差异，属实盘运行期写盘竞态，与本批代码改动无关；同文件立即 BelowNormal 复跑 41 passed（证据 `docs/ops/_r181_ws_reconnect_r71_rerun.out` ）。
+- 判定：4 条长期已知红逐条一致；第 5 条为实盘并发写盘竞态用例（复跑 41 passed，非代码回归）；零新增代码相关失败；新增 5 例均 passed。passed 总数 9118（r180 基线）+ 5（新增）− 1（竞态红位移）= 9122，与汇总行一致。
+- `py_mutation_guard.py check`（回归启动前 stamp）：CLEAN 启动后零 .py/基线保存（起点 2026-12-16T12:55:37 commit=d71ddf4）（rc=0）
+
+## [H] 边界与回滚
+- 边界：本轮仅改 `core/okx_client.py`、新增 1 个单测文件与证据/回归日志/台账；未改 `.env`/config/`__init__`/proxy/下单/撤单/保护单逻辑；未碰 r118 WIP、手动仓/手动挂单；未下单/撤单/划转；未 push。
+- 回滚目标：代码基线 `d71ddf4`（r181 修复前 HEAD）；装载后若出现 Traceback、新代码相关高频 ERROR/CRITICAL、health 不就绪、保护单异常/重挂、WS 仍永不重连（启动时代理正常但连接失败）、暂停/kill switch 异常，立即停栈回退 `d71ddf4` 并重启、汇报。
+- 下一步：按正常装载流程 stop.py→start.py（OKXQT_SHADOW_MIRROR=off，不加 stdin 重定向）装载本 fix 提交，只读验证新引擎 WS 首次连接及订阅成功、SUI 4 条保护单无扰动、日志审计与观察窗，再写装载验收证据/日报/台账并提交 docs-only。

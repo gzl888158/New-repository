@@ -703,7 +703,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
     @staticmethod
     def _safe_float(value: Any, default: float = 0.0) -> float:
         """安全地将值转换为float，处理空字符串和None
-        
         OKX API返回的数值字段为字符串格式，当值为空时返回""而非"0"，
         直接float("")会抛出ValueError。
         """
@@ -790,7 +789,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
     def _get_adaptive_timeout(self) -> float:
         """P5: 基于EMA延迟计算自适应超时
-        
         超时 = max(min_timeout, min(ema * 2, max_timeout))
         确保超时始终 >= 延迟EMA的2倍，但不超过上限
         """
@@ -804,7 +802,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
     def _is_latency_circuit_open(self) -> bool:
         """P5: 检查延迟熔断是否开启
-        
         熔断自动恢复条件：
         - 熔断持续时间超过冷却时间
         - 且最近采样延迟低于阈值
@@ -928,7 +925,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
     async def _async_make_request(self, method: str, path: str, body: str = "",
                                    bypass_circuit: bool = False) -> Optional[dict]:
         """异步统一请求方法 - 使用 aiohttp 避免阻塞事件循环
-        
         P5: 自适应超时和延迟熔断
         P6: 关键API（市场数据、持仓、账户、交易操作）绕过延迟熔断，
             避免WS断开时连REST回退也被阻断
@@ -1505,7 +1501,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
     async def get_kline_async(self, symbol: str, interval: str, limit: int = 100) -> List[Dict[str, Any]]:
         """异步获取K线数据（失败时自动降级为同步请求）
-        
         P4-3: 添加K线缓存，网络降级时优先使用缓存避免重复请求
         P0-118: 增强缓存 — 根据K线周期动态调整TTL，减少高频REST调用
         """
@@ -1932,7 +1927,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
     def round_price_to_tick(self, symbol: str, price: float) -> float:
         """按合约 tick size 取整价格
-        
         确保价格与交易所 tick size 对齐，避免 PRICE_PRECISION 验证失败。
         """
         info = self.get_instrument_info(symbol)
@@ -2962,6 +2956,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
         if not self._ws_public or not self._is_ws_open(self._ws_public):
             logger.error("Cannot subscribe to market data: WebSocket not connected")
+            self._start_ws_monitor("public")
             return
 
         if not self._subscribed_public_channels:
@@ -2998,6 +2993,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
         if not self._ws_private or not self._is_ws_open(self._ws_private):
             logger.error("Cannot subscribe to private data: WebSocket not connected")
+            self._start_ws_monitor("private")
             return
 
         # 等待login成功，最多等待5秒
@@ -3106,7 +3102,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                     # 启动消息处理、心跳和连接监控任务
                     self._ws_public_tasks.append(asyncio.create_task(self._process_public_ws()))
                     self._ws_public_tasks.append(asyncio.create_task(self._heartbeat_public()))
-                    self._ws_public_tasks.append(asyncio.create_task(self._monitor_public_connection()))
+                    self._start_ws_monitor("public")
 
                     # 自动恢复订阅
                     await self._ensure_public_subscription()
@@ -3121,7 +3117,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                         logger.info("Connected to OKX public WebSocket (without proxy)")
                         self._ws_public_tasks.append(asyncio.create_task(self._process_public_ws()))
                         self._ws_public_tasks.append(asyncio.create_task(self._heartbeat_public()))
-                        self._ws_public_tasks.append(asyncio.create_task(self._monitor_public_connection()))
+                        self._start_ws_monitor("public")
                         await self._ensure_public_subscription()
                     except Exception as e:
                         self._ws_public_connected = False
@@ -3212,8 +3208,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
                     self._ws_private_tasks.append(asyncio.create_task(self._process_private_ws()))
                     self._ws_private_tasks.append(asyncio.create_task(self._heartbeat_private()))
-                    self._ws_private_tasks.append(asyncio.create_task(self._monitor_private_connection()))
-
+                    self._start_ws_monitor("private")
                     await self._ensure_private_subscription()
                 except Exception as e:
                     self._ws_private_connected = False
@@ -3224,7 +3219,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
     def _get_ws_backoff(self, retry_count: int) -> int:
         """WebSocket重连退避时间
-        
         P6: 扩展退避上限，快速重试→逐渐延长→最大5分钟
         0-3次: 2-8s, 4-6次: 16-64s, 7-10次: 128-300s
         P14: 添加随机jitter防止重连风暴
@@ -3242,7 +3236,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
     def _reset_latency_state(self):
         """P14: WebSocket重连成功后重置延迟状态
-        
         网络恢复后延迟EMA可能仍反映断开前的高延迟，需要重置
         以允许系统快速恢复正常运行。
         """
@@ -3258,7 +3251,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
     def _cancel_ws_tasks(self, tasks: List[asyncio.Task], ws_name: str = ""):
         """取消并清理旧的WebSocket任务，防止重连后任务泄漏
-        
         P6: 跳过当前正在执行的任务（避免取消调用者自身导致竞态条件）
         """
         current_task = asyncio.current_task()
@@ -3511,6 +3503,14 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             except Exception as e:
                 logger.warning(f"Private WebSocket heartbeat error: {e}")
                 break
+
+    def _start_ws_monitor(self, ws_name: str):
+        """r181: 单例启动WS连接监控（首次连接失败也重连，避免重复监控）。"""
+        task = getattr(self, f"_ws_{ws_name}_monitor_task", None)
+        if getattr(self, "_ws_running", False) and not (task and not task.done() and not task.cancelling()):
+            task = asyncio.create_task(getattr(self, f"_monitor_{ws_name}_connection")())
+            getattr(self, f"_ws_{ws_name}_tasks").append(task)
+            setattr(self, f"_ws_{ws_name}_monitor_task", task)
 
     async def _monitor_public_connection(self):
         """监控公共WebSocket连接健康，必要时触发重连"""

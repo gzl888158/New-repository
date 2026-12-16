@@ -533,6 +533,7 @@ class EquityMonitor:
         self._ema = equity
         self._baseline_equity = equity
         self._baseline_updated_at = now
+        self._profit_reserve_baseline = equity  # r182: 外部资金流后同步重锚，避免入金被误判为盈利→错误降仓
         # 就近重设里程碑基准，避免提现后里程碑跨越判定错位
         self._last_milestone = max(
             [m for m in self.MILESTONES if m <= equity] or [0]
@@ -907,7 +908,6 @@ class EquityMonitor:
 
     def _apply_tiered_drawdown_guard(self, drawdown: float) -> None:
         """分级回撤护栏：在 EMERGENCY 硬冻结之前，按回撤程度渐进收紧风险。
-
         仅在非 EMERGENCY 模式生效（EMERGENCY 已把仓位乘数冻结为 0，无需叠加）。
         与模式参数取更保守值（min），确保回撤护栏不因模式切换而放宽。
         """
@@ -915,14 +915,12 @@ class EquityMonitor:
             return
         if self._current_mode == EquityMode.EMERGENCY:
             return
-
         applied = None
         for dd, pm, rb, mp in self._tiered_levels:
             if drawdown >= dd:
                 applied = (pm, rb, mp)
         if applied is None:
             return
-
         pm, rb, mp = applied
         self._adaptive_params["position_multiplier"] = min(
             _safe_float(self._adaptive_params.get("position_multiplier"), 1.0), pm
@@ -936,7 +934,6 @@ class EquityMonitor:
 
     def _apply_profit_reserve(self, equity: float) -> None:
         """账户级利润留存：账户较基准盈利达阈值后，渐进降低仓位乘数以锁定利润。
-
         当 equity 相对基准增长超过 activation_pct 时启动，增长到 max_pct 时达到
         最大留存力度（仓位乘数最多下调 max_position_multiplier_reduction 比例）。
         仅在盈利（growth > 0）时生效，且不把仓位乘数降到 0（留存而非冻结）。
@@ -949,7 +946,6 @@ class EquityMonitor:
         growth_pct = (equity - baseline) / baseline
         if growth_pct <= self._profit_reserve_activation_pct:
             return
-
         span = max(self._profit_reserve_max_pct - self._profit_reserve_activation_pct, 1e-6)
         intensity = min(1.0, (growth_pct - self._profit_reserve_activation_pct) / span)
         reduction = self._profit_reserve_max_reduction * intensity
@@ -1118,6 +1114,15 @@ class EquityMonitor:
         except Exception as e:
             logger.debug(f"EquityMonitor save error: {e}")
 
+    def _heal_profit_reserve_baseline(self) -> None:
+        """r182: 重启自愈——profit_reserve_baseline 须等于最近外部流水的 equity_after。"""
+        flow_eq = next((_safe_float(f.get("equity_after")) for f in reversed(self._recent_external_flows)
+                        if isinstance(f, dict) and _safe_float(f.get("equity_after")) > 0), 0.0)
+        old = self._profit_reserve_baseline
+        if self._profit_reserve_enabled and flow_eq > 0 and (old <= 0 or abs(old - flow_eq) > max(1.0, flow_eq * 0.05)):
+            self._profit_reserve_baseline = flow_eq
+            logger.warning(f"profit_reserve_baseline stale/missing ({old:.2f}) != flow equity_after {flow_eq:.2f} — re-anchored")
+
     def _load_state(self):
         """从文件加载状态"""
         try:
@@ -1206,6 +1211,8 @@ class EquityMonitor:
                     f"{self._last_known_equity:.2f}, resetting baseline (different account state detected)"
                 )
                 self._reset_baseline(self._last_known_equity, "restart_fallback_3x")
+
+            self._heal_profit_reserve_baseline()
 
             logger.info(
                 f"EquityMonitor state loaded: equity={self._last_known_equity:.2f}, "

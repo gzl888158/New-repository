@@ -165,27 +165,18 @@ class CapitalPoolController:
             )
 
     def update_total_capital(self, total_capital: float) -> None:
-        """更新总资金，按比例重新分配"""
+        """更新总资金，按比例重新分配（r182: used/locked 为真实在仓/挂单金额，不随本金缩放）"""
         with self._lock:
             old_capital = self._total_capital
             self._total_capital = total_capital
-
-            # 按当前使用比例缩放
             for pool in self._pools.values():
-                if old_capital > 0:
-                    utilization = pool.utilization
-                    pool.total_amount = total_capital * self._get_pool_ratio(pool.pool_type)
-                    pool.used_amount = pool.total_amount * utilization
-                else:
-                    pool.total_amount = total_capital * self._get_pool_ratio(pool.pool_type)
+                pool.total_amount = total_capital * self._get_pool_ratio(pool.pool_type)
                 pool.last_updated = datetime.now()
-
             today = date.today().isoformat()
             if today not in self._daily_start_equity:
                 self._daily_start_equity[today] = total_capital
-
             logger.info(f"Capital updated: {old_capital:.2f} -> {total_capital:.2f}, "
-                        f"pools rebalanced")
+                        f"pools rebalanced (used/locked preserved)")
 
     def sync_total_capital_from_pools(self) -> float:
         """从各资金池总额反算_total_capital（PnL再分配后同步）"""
@@ -1722,8 +1713,10 @@ class CapitalManager:
         logger.info("AdaptiveController linked to CapitalManager for risk budget coordination")
 
     def update_capital(self, total_equity: float) -> None:
-        """更新总权益"""
+        """更新总权益（r182: 外部资金流后同步基座，保留真实 used/locked，内存生效）"""
         self.capital_pool.update_total_capital(total_equity)
+        logger.warning(f"[CapitalBaseSync] CapitalManager capital_pool total -> {total_equity:.2f} "
+                       f"(used/locked preserved, in-memory only)")
 
     def allocate_capital(self, symbol: str, amount: float,
                          pool_type: CapitalPoolType = CapitalPoolType.BASE) -> bool:

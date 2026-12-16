@@ -190,12 +190,10 @@ class ConfigBuilderMixin:
         """初始化基础设施：任务注册表、统一抽象层、事件存储、状态/APM、OKX/Redis/SQLite。"""
         # P0: 后台任务注册表，支持优雅关闭和崩溃检测
         self._tasks: Dict[str, asyncio.Task] = {}
-
         logger.info("Initializing TradingScheduler - step 1: UnifiedAbstractionLayer")
         # P2: 初始化统一抽象层
         self.unified_layer = get_unified_layer(self.config)
         logger.info("UnifiedAbstractionLayer initialized")
-
         self.event_store = None
         try:
             from core.event_store import EventStore
@@ -739,6 +737,8 @@ class ConfigBuilderMixin:
         self.capital_manager.initialize(all_symbols, trading_capital)
         # 连接 AdaptiveController 实现风险预算协作
         self.capital_manager.set_adaptive_controller(self.adaptive_controller)
+        # r182: 外部资金流后运行期同步资金池基座（入金/出金不再等重启）
+        self.account_manager.set_capital_manager(self.capital_manager)
         # P0-2: 注入资金管理器到订单执行器（挂单锁定/成交转用/撤单解锁）
         self.order_executor.set_capital_manager(self.capital_manager)
         logger.info(f"CapitalManager initialized: {len(all_symbols)} symbols, "

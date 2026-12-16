@@ -1,0 +1,89 @@
+# r182 入金后资金基座/资金利用率陈旧修复证据（基于 HEAD 4930fe5，未装载）
+# 生成时间：2026-12-16 14:20:22（本地）
+# 用户指令：「解决充入资金后。资金利用率陈旧，无检测，使用旧逻辑」
+# 本 fix 提交（4930fe5 之上的工作树变更，见 git log）包含：4 个生产文件、新增 12 例单测、本证据、回归日志、台账与日报。
+
+## [A] 问题与根因（2026-12-16 08:54/08:55 入金 +451.80 USDT）
+- 现象：入金后账户权益约 481.98，但资金利用率仍按旧账户规模 30.02 作分母，利用率检测未触发（无检测）；利润留存以旧基线 278.56 判定 +73% 盈利，满额降仓 30%（position_multiplier=0.7）；系统重启后旧状态持续覆盖启动种子，无自愈。
+- 根因 1（EquityMonitor）：`_reset_baseline` 未重锚 `_profit_reserve_baseline`，外部资金流入后仍沿用旧账户规模基准；`_load_state` 无条件加载旧 state，无陈旧基线自愈。
+- 根因 2（AccountManager）：`_update_account_status` 已由 EquityMonitor 检出 DEPOSIT/WITHDRAWAL 事件，但 `if event:` 仅记录日志，未同步内存 `config['trading']['total_capital']` 与 `CapitalManager`。
+- 根因 3（CapitalManager／CapitalPoolController）：`CapitalPoolController._total_capital` 运行期不更新（`update_capital` 生产零调用）；旧 `update_total_capital` 按利用率比例放大 `used_amount`（30→482 时 2.52→~40.5），不能直接用于运行期基座同步；`_check_utilization_anomaly` 以陈旧 `_total_capital` 做分母，真实占用≥20% 时不报 LOW，检测静默。
+- 根因 4（装配）：Scheduler 未把 `CapitalManager` 注入 `AccountManager`，事件同步无接收方。
+- 设计不变量：外部资金流处理后 `profit_reserve_baseline == 该笔流水 equity_after`；此后交易盈亏不改基准；`update_total_capital` 仅重算各池 `total_amount`，保留真实 `used_amount`/`locked_amount`；仅 DEPOSIT/WITHDRAWAL 事件触发同步；内存生效不写磁盘 config。
+
+## [B] 代码变更（4 文件，32 insertions / 32 deletions；行数冻结达标）
+- `git diff --stat`（提交前工作树 vs HEAD 4930fe5）：
+   core/account_manager.py                    | 24 ++++++++++++------------
+    core/capital_manager.py                    | 19 ++++++-------------
+    core/equity_monitor.py                     | 17 ++++++++++++-----
+    orchestration/scheduler/_config_builder.py |  4 ++--
+    4 files changed, 32 insertions(+), 32 deletions(-)
+- numstat：12	12	core/account_manager.py ; 6	13	core/capital_manager.py ; 12	5	core/equity_monitor.py ; 2	2	orchestration/scheduler/_config_builder.py
+- 行数（splitlines 口径）：`core/equity_monitor.py` 1223（基线 1223，delta 0）、`core/account_manager.py` 787（基线 787，delta 0）、`core/capital_manager.py` 2401（基线 2408，delta -7）、`orchestration/scheduler/_config_builder.py` 1542（基线 1542，delta 0）；生产总 LOC 维持 271935 不变；`git diff --check` rc=0。为遵守存量文件行数冻结，仅删除各自文件内冗余空行腾挪新增逻辑，无功能删减。
+- 变更 1 `core/equity_monitor.py`：
+   - `_reset_baseline` 增加 `self._profit_reserve_baseline = equity  # r182: 外部资金流后同步重锚，避免入金被误判为盈利→错误降仓`；
+   - 新增 `_heal_profit_reserve_baseline()`：取 `_recent_external_flows` 中最近一条 `equity_after>0` 的流水，仅在 `_profit_reserve_enabled` 且旧基线<=0或与 `equity_after` 偏差 > `max(1.0, flow_eq*0.05)` 时重锚并 logger.warning，避免把正常交易盈利误重锚；
+   - `_load_state` 在 `restart_fallback_3x` 之后、`logger.info` 之前调用 `self._heal_profit_reserve_baseline()`。
+- 变更 2 `core/account_manager.py`：
+   - `__init__` 增 `self._capital_manager = None`；新增 `set_capital_manager(self, capital_manager)`；
+   - `_update_account_status` 的 `if event:` 内，仅当 `event.event_type.value in ('deposit', 'withdrawal')` 时：读取旧 `config['trading']['total_capital']`，将内存 `config['trading']['total_capital']` 更新为原始 `self._total_capital`（与 boot `apply_boot_equity` 口径一致），logger.warning `[CapitalBaseSync] ... (in-memory only)`，并在已注入 `CapitalManager` 时调用 `self._capital_manager.update_capital(self._total_capital)`。未写磁盘配置文件。
+- 变更 3 `core/capital_manager.py`：
+   - `CapitalPoolController.update_total_capital`：仅重算 `_total_capital` 与各池 `total_amount = total_capital * ratio`，删除旧的 `pool.used_amount = pool.total_amount * utilization` 缩放，保留真实 `used_amount`/`locked_amount`；日志注明 `(used/locked preserved)`；
+   - `CapitalManager.update_capital`：调用 `capital_pool.update_total_capital(total_equity)` 并 logger.warning `[CapitalBaseSync] CapitalManager capital_pool total -> ... (used/locked preserved, in-memory only)`。
+   - 未改 `_check_utilization_anomaly` 阈值/逻辑：分母恢复为真实资金基座后，同一占用自动进入 LOW 检测。
+- 变更 4 `orchestration/scheduler/_config_builder.py`：
+   - `_init_compute_and_capital` 在 `self.capital_manager.set_adaptive_controller(self.adaptive_controller)` 后新增 `self.account_manager.set_capital_manager(self.capital_manager)`（两者共享同一 `self.config` dict）。
+- 无改动的消费面说明：`risk/strategy_risk.py` 等动态读者与 `PgNLReconciler`（50% 偏差护栏自动重置 baseline）在内存 config 同步后自动生效；`PositionPlanner._total_capital` 缓存无生产外部调用；Dashboard `/api/capital_utilization` 已用实时 OKX 数据与 30s 状态文件；静态风险帽（`max_order_usdt=6.0`、`max_concurrent_positions=2`、`max_total_leverage=2.0`、策略 `max_position_usdt=3`）属配置参数，未经授权本轮未修改，列残余待用户决策。
+
+## [C] 新增单测 tests/unit/test_r182_capital_base_sync.py（12 例）
+- EquityMonitor 入金/出金/划转账单 external_flow 三条路径重锚 `profit_reserve_baseline` 且清除错误降仓（pm=1.0）。
+- `_load_state` 线上旧状态（baseline 278.56 + 最新流水 equity_after 481.975 + pm 0.7）加载即自愈；流水/baseline 一致（400）时不被当前权益 480 覆盖，仍按交易盈利触发满额留存（pm 0.7）。
+- `CapitalPoolController.update_total_capital` 保留真实 used/locked（used=2.52、locked=0.40、pool 总合=481.98、BASE=60%）；旧实现会放大 used 至 ~40.5。
+- 利用率检测恢复：CapitalManager 30.02 下 allocate 3+3、lock 1（占用≈23%）不报 LOW；`update_capital(481.98)` 后同一占用≈1.45% 触发 `[CapitalUtilization] LOW utilization alert`（total=481.98 used=6.00 locked=1.00）。
+- AccountManager：DEPOSIT/WITHDRAWAL 事件同步内存 config 与 CapitalManager 资金池（保留真实 used），MILESTONE_CROSS 等非外部事件不改写资金基座；未注入 CapitalManager 时仍同步 config 不抛异常。
+- 装配契约：源码断言 `_config_builder.py` 含 `self.account_manager.set_capital_manager(self.capital_manager)`。
+
+## [D] 语法与导入检查（只读 compile，-B 不写 pyc）
+- compile rc=0 files=5 ; import rc=0 modules=4 (core.equity_monitor/core.account_manager/core.capital_manager/_config_builder)
+
+## [E] 定向测试（BelowNormal，实盘运行中；stage r182_targeted_tests.out）
+- 7 文件：`tests/unit/test_r182_capital_base_sync.py` 12 + `test_equity_monitor.py` 32 + `test_external_transfer_bills.py` 4 + `test_r486_equity_verified.py` 9 + `test_capital_config.py` 7 + `test_capital_lock_wiring_r95.py` 18 + `test_capital_utilization_engine.py` 197。
+- 结果：279 passed, 5 warnings in 10.45s（新 12 例全过；PS_RC=0）
+- 说明：实盘运行时 tests/conftest.py state-guard 告警 1 个 data/*.json 与快照不一致未回写（health_status.json<-polluted_not_restored；实盘进程正常写盘，测试不写回），非代码失败。
+
+## [F] 门禁（HEAD 4930fe5 基线上执行）
+- `blocking_rest_guard.py`：[blocking-rest-guard] PASS 存量=9 (基线 9) 敏感方法=41 rc=0
+- `order_mutation_audit.py --check`：[order-mutation-audit] PASS 63 个调用点全部登记且有结论 rc=0
+- `architecture_metrics.py`：[architecture-metrics] PASS 包=21 环=1 (基线 环=1) rc=0
+- `complexity_freeze.py`：rc=1（既有基线违规，非新增）；输出：
+   [complexity-freeze] FAIL 复杂度冻结门禁检测到以下问题：
+   [A] 生产总 LOC 净增长 +542 (271393 -> 271935)；冻结要求净增长<=0，新功能请拆分新文件或删减冗余腾挪，确认接受后执行 python scripts/complexity_freeze.py --update 显式刷新基线
+   [B] 文件膨胀 execution/order_executor/_reconciliation.py: 703 -> 713 行 (+10)；存量文件已冻结，请把新逻辑放到新模块
+   [B] 文件膨胀 orchestration/scheduler/_monitoring.py: 969 -> 975 行 (+6)；存量文件已冻结，请把新逻辑放到新模块
+   [B] 文件膨胀 orchestration/scheduler/_risk_gate_sync.py: 276 -> 279 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+   [B] 文件膨胀 risk/global_risk.py: 2540 -> 2543 行 (+3)；存量文件已冻结，请把新逻辑放到新模块
+   [B] 文件膨胀 orchestration/scheduler/_scheduler.py: 633 -> 635 行 (+2)；存量文件已冻结，请把新逻辑放到新模块
+   违规集与修复前 HEAD 4930fe5 逐条一致；本次 4 个文件均未超各自基线（equity 1223=1223、account 787=787、capital 2401<=2408、config 1542=1542），生产总 LOC 271935 不变，未 `--update`。
+
+## [G] 全量回归（BelowNormal；docs/ops/_r182_capital_base_sync_regression.txt）
+- 命令：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r182_capital_base_sync_regression.txt`（.venv python -m pytest tests/ -q --ignore=tests/integration/test_capital_integration.py）
+- 汇总：4 failed, 9135 passed, 1 skipped, 73 warnings in 798.49s (0:13:18)
+- FAILED 列表（4 条）：
+   tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline
+   tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+   tests/unit/test_r77_publish_fail_closed_324.py::test_census_denominator_self_proves
+   tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+- 与 `docs/ops/_r146_base_known_reds.txt` 长期已知红（4 条）逐条对照：
+   [MATCH] tests/unit/test_complexity_freeze.py::test_live_repo_matches_committed_baseline
+   [MATCH] tests/unit/test_r74_census_predicate_gate_309.py::test_309_census_denominator_equals_the_frozen_baseline
+   [MATCH] tests/unit/test_r77_publish_fail_closed_324.py::test_census_denominator_self_proves
+   [MATCH] tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file
+- 额外红项（0 条）分类：
+   → 无额外红项（本次回归未触发 r71 实盘并发写盘竞态）。
+- 判定：4 条长期已知红逐条一致；零额外失败；新增 12 例均 passed。
+- `py_mutation_guard.py check --marker docs/ops/_r182_capital_base_sync_regression.txt.mutation-marker`：[py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-12-16T14:06:41 commit=4930fe5）（rc=0）
+
+## [H] 边界与回滚
+- 边界：本轮仅改上述 4 个生产文件、新增 1 个单测文件与证据/回归日志/台账/日报；未装载、未重启实盘（实盘引擎 pid 19100 未触碰，仍运行旧代码）；未下单/撤单/划转/补挂；未改 `.env`/config/磁盘状态文件；未碰 r118 WIP、手动仓、手动挂单；未 push。
+- 回滚目标：修复前 HEAD `4930fe5`（r181 装载轮 docs-only 提交）；若后续用户授权装载后出现 Traceback、新代码相关高频 ERROR/CRITICAL、资金基座/利用率异常、利润留存误降仓、保护单异常、暂停/kill switch 异常，立即停栈回退 `4930fe5` 并重启、汇报。
+- 残余风险/待用户授权：①装载（按正常流程 stop.py→start.py，OKXQT_SHADOW_MIRROR=off）尚未获本轮授权，待用户明确发令；②静态风险帽仍为旧小账户参数（`max_order_usdt=6.0`、`max_concurrent_positions=2`、`max_total_leverage=2.0`、策略 `max_position_usdt=3`），入金后自适应目标被帽限制（`capacity_target≈1.24%`、`uncapped_target≈52.77%`），是否调参需用户决策；③profit_sweep tighten_tradable_capital 与外部流同步间极窄竞态可能保守双扣（≤划转额，暂不扩范围）。

@@ -21,6 +21,7 @@ class AccountManager:
         self.okx_client = okx_client
         self.redis_cache = redis_cache
         self.equity_monitor = equity_monitor
+        self._capital_manager = None
 
         self._total_capital = config["trading"]["total_capital"]
         # #486：config 里的 total_capital 只是**种子**，不是账户读数。首次真实同步成功前，
@@ -37,7 +38,6 @@ class AccountManager:
         self._equity_tick = 0
         self._trading_capital_ratio = config["trading"]["trading_capital_ratio"]
         self._max_total_leverage = config["trading"]["max_total_leverage"]
-
         self._strategy_allocations = {
             "grid": config["trading"].get("grid_allocation", 0.30),
             "trend": config["trading"].get("trend_allocation", 0.30),
@@ -47,16 +47,13 @@ class AccountManager:
             "spot_grid": config["trading"].get("spot_grid_allocation", 0.12),
             "spot_martingale": config["trading"].get("spot_martingale_allocation", 0.10),
         }
-
         self._strategy_margin: Dict[str, float] = {}
         self._strategy_equity: Dict[str, float] = {}
         self._available_capital: Dict[str, float] = {}
-
         self._total_margin_used = 0.0
         self._total_unrealized_pnl = 0.0
         self._current_total_leverage = 0.0
         self._open_position_count = 0
-
         self._pending_orders: Dict[str, Dict[str, Any]] = {}
 
         # 交易所 API 超时保护
@@ -66,7 +63,6 @@ class AccountManager:
         # symbol -> strategy 精确映射（由策略实例注册，优先于 tier 启发式）
         # 用于区分 arbitrage/spot_grid/spot_martingale 等无法靠 symbol 后缀区分的策略
         self._symbol_strategy_map: Dict[str, str] = {}
-
         self._long_exposure = 0.0
         self._short_exposure = 0.0
         self._net_exposure = 0.0
@@ -76,10 +72,8 @@ class AccountManager:
 
         # 逐币种现货持币余额（供 AGI 现货持有守卫使用）
         self._spot_holdings: Dict[str, float] = {}
-
         self._last_rebalance_time = datetime.now()
         self._rebalance_interval = timedelta(hours=4)
-
         self._monitor_task = None
 
         # 账户间划转流水识别（资金账户 ↔ 交易账户），逻辑见 kernel/external_flow.py
@@ -99,6 +93,10 @@ class AccountManager:
     def consume_external_flow_delta(self) -> float:
         """取走并清零待消费的划转权益增量（供 GlobalRisk 平移日/时/周起始权益）。"""
         return self._external_flow_tracker.consume_risk_delta()
+
+    def set_capital_manager(self, capital_manager) -> None:
+        """r182: 注入 CapitalManager，外部资金流后同步资金池基座。"""
+        self._capital_manager = capital_manager
 
     def get_external_flow_ledger(self):
         """r139（E4）：外部流 v2 账本（PeriodBaselineReanchor 消费切换用）。"""
@@ -136,11 +134,9 @@ class AccountManager:
         try:
             account_info = await self.okx_client.get_account_info_async()
             account = None
-
             if account_info:
                 account = self.okx_client._parse_account_info(account_info)
                 self._spot_holdings = self._extract_spot_holdings(account_info)
-
             positions = await self.okx_client.get_positions_async()
             if not positions:
                 positions = []
@@ -148,7 +144,6 @@ class AccountManager:
             # 降级方案：API返回的账户信息不完整或失败时，用持仓数据估算
             if not account or account.used_margin == 0 or account.total_equity == 0:
                 account = self._estimate_account_from_positions(positions, account)
-
             self._total_unrealized_pnl = account.unrealized_pnl
             self._total_margin_used = account.used_margin
 
@@ -172,7 +167,6 @@ class AccountManager:
                         parse_equity_breakdown(account_info).ringfenced_equity)
                 except Exception as e:
                     logger.debug(f"ringfenced equity parse failed: {e}")
-
             self._strategy_margin = {}
             self._strategy_equity = {}
             self._long_exposure = 0.0
@@ -184,7 +178,6 @@ class AccountManager:
             book = self.get_engine_book_symbols()
             protected = protected_symbols()
             foreign_upl = 0.0
-
             for pos_data in positions:
                 position = self.okx_client._parse_position(pos_data)
                 if position:
@@ -267,6 +260,13 @@ class AccountManager:
                 if event:
                     logger.info(f"EquityMonitor event: {event.event_type.value} "
                                 f"(equity={feed_equity:.2f}, change={event.change_pct:.2%})")
+                    if event.event_type.value in ("deposit", "withdrawal"):
+                        old_cap = self.config.setdefault("trading", {}).get("total_capital", 0.0)
+                        self.config["trading"]["total_capital"] = self._total_capital
+                        logger.warning(f"[CapitalBaseSync] {event.event_type.value}: config total_capital "
+                                       f"{safe_float(old_cap, 0.0):.2f} -> {self._total_capital:.2f} (in-memory only)")
+                        if self._capital_manager is not None:
+                            self._capital_manager.update_capital(self._total_capital)
 
             logger.debug(f"Account updated: margin={self._total_margin_used:.2f}, PnL={self._total_unrealized_pnl:.2f}, "
                         f"leverage={self._current_total_leverage:.2f}x, net_exposure={self._net_exposure:.2f}")

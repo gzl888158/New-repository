@@ -114,7 +114,6 @@ class OrderExecutor(
         # P0-2: 平仓信号去重 — 防止多引擎（ProfitLock/Reversal/分级止盈）同一周期重复平仓
         self._close_signal_guard: Dict[str, float] = {}
         self._close_signal_guard_ttl: float = 3.0
-
         # 强化止损管理器：按策略名分别管理
         self._stop_managers: Dict[str, EnhancedStopLoss] = {
             "grid": EnhancedStopLoss(config, "grid"),
@@ -128,7 +127,6 @@ class OrderExecutor(
         self._position_strategy_map: Dict[str, str] = {}  # symbol -> strategy_name
         self._position_entry_time: Dict[str, datetime] = {}  # symbol -> entry_time
         self._min_hold_minutes = config.get("trading", {}).get("min_hold_minutes", 5)
-
         # R38: 杠杆设置缓存 — 同 symbol+pos_side 已设相同杠杆时跳过 REST
         self._leverage_cache: Dict[str, Tuple[int, float]] = {}  # {symbol_pos_side: (leverage, timestamp)}
         self._leverage_cache_ttl = float(config.get("execution", {}).get("leverage_cache_ttl_sec", 1800.0))  # #11: 300→1800，间隔>5min必miss
@@ -139,56 +137,41 @@ class OrderExecutor(
         self._leverage_verify_at: Dict[str, float] = {}
         self._leverage_verify_ttl = float(
             config.get("execution", {}).get("leverage_verify_ttl_sec", 300.0))
-
-        # 框架外持仓白名单（手动开单显式归属）：key = f"{symbol}:{side}"
-        # 对账发现手动开单（strategy=unknown/sync）且 orphan_position_auto_close=False 时登记到此处，
-        # 后续对账跳过重复告警/平仓，避免手动单被反复误判为失控仓位。
+        # 框架外持仓白名单（手动开单显式归属）：对账发现手动开单时跳过误判/平仓
         self._manual_override_positions: Dict[str, Dict[str, Any]] = {}
         self._manual_override_file = manual_override_whitelist_path()
         self._load_manual_override_positions()
-
         # 防重复触发：已发出止损信号但尚未成交的symbol集合
         self._stop_pending: set = set()
-
         # 最大并发持仓数
         self._max_concurrent_positions = config.get("trading", {}).get("max_concurrent_positions", 12)
         self._max_concurrent_positions_base = self._max_concurrent_positions  # P7: 保存基础值用于动态调整
 
         self._profit_optimizer: Optional[ProfitOptimizer] = None
-
         # 成交质量追踪器（由scheduler注入，可选）
         self._fill_quality_tracker = None
-
         # 执行质量监控器（由scheduler注入，可选）
         self._execution_quality_monitor = None
-
         # 滑点优化器（由scheduler注入，可选）
         self._slippage_optimizer: Optional[SlippageOptimizer] = None
-
         # P1: 订单指纹混淆器（由scheduler注入，可选；防针对量化第二层防护）
         self._fingerprint_masker: Optional[OrderFingerprintMasker] = None
-
         # P21: 撤单频率保护 - 防止频繁撤单触发交易所API封禁
         self._cancel_window_seconds = config.get("execution", {}).get("cancel_window_seconds", 60)
         self._cancel_max_per_window = config.get("execution", {}).get("cancel_max_per_window", 10)
         self._cancel_timestamps: deque = deque(maxlen=100)  # 撤单时间戳滑动窗口
         self._cancel_blocked_until: float = 0.0  # 撤单被封锁截止时间
         self._cancel_block_cooldown = config.get("execution", {}).get("cancel_block_cooldown", 300)  # 封锁5分钟
-
         # 五层风控拦截器（由scheduler注入，用于L4单日开仓次数/连续亏损跟踪）
         self._risk_gate = None
-
         # P0-2: 资金池锁定（由scheduler注入，挂单锁定/成交转用/撤单解锁）
         self._capital_manager = None
         # 跟踪每个订单的锁定金额 {exchange_order_id: {"amount": float, "symbol": str}}
         self._order_locked_amounts: Dict[str, Dict[str, Any]] = {}
-
         # P2: 独立风控裁决器（由scheduler注入，下单前最终裁决 + traceID 全链路串联）
         self._risk_adjudicator = None
-
         # S3: 风控闸门超时保护 — 防止风控计算挂起阻塞订单执行
         self._risk_gate_timeout = config.get("execution", {}).get("risk_gate_timeout", 5.0)
-
         # R30: 账户权益缓存 — 避免高频下单时重复 REST 查询
         self._account_info_cache = None
         self._account_info_cache_ts = 0
@@ -197,10 +180,8 @@ class OrderExecutor(
         self._account_info_cache_max_stale_sec = float(
             config.get("execution", {}).get("account_info_cache_max_stale_sec", 60.0)
         )
-
         # 交易所 API 调用超时 — 防止 REST 请求挂起阻塞执行循环
         self._exchange_api_timeout = config.get("execution", {}).get("exchange_api_timeout", 10.0)
-
         # S-await: 资金划转/账户查询超时保护 — 防止 _ensure_trading_balance 内
         # get_account_info/transfer_to_trading 同步 REST 调用挂起卡死下单 worker
         self._ensure_balance_timeout = config.get("execution", {}).get("ensure_balance_timeout", 8.0)
@@ -219,9 +200,7 @@ class OrderExecutor(
 
         # 统一自适应止损止盈引擎（由scheduler注入，可选；下单兜底重算时优先使用）
         self._adaptive_tp_sl_engine = None
-        # S3: AdaptiveTpSlEngine 升级为开仓 TP/SL 主计算路径的开关（默认关闭）。
-        # 开启后，_place_conditional_orders 会以引擎计算值覆盖策略传入的 TP/SL，
-        # 而非仅在 validate_tp_sl_prices 校验失败时兜底重算。
+        # S3: AdaptiveTpSlEngine 作为开仓 TP/SL 主计算路径的开关（默认关闭）
         self._adaptive_tp_sl_enabled = bool(
             config.get("adaptive_tp_sl", {}).get("enabled", False)
         )
@@ -249,9 +228,7 @@ class OrderExecutor(
         # 成交回执回调列表：订单完全成交时通知策略（ghost_close 专项 Phase 1 打通成交回执桥）
         self._fill_callbacks: list = []
 
-        # 策略主动管理持仓 symbol 提供器（由 scheduler 注入，惰性求值）
-        # 返回 set[str]：当前被策略（如 grid）主动管理的 symbol 集合。
-        # 用于重启对账时区分「框架外 orphan」与「策略管理但 DB 记录被 sync 污染」的持仓。
+        # 策略主动管理持仓 symbol 提供器（返回 set[str]，用于重启对账区分 orphan 与策略持仓）
         self._managed_position_symbols_provider = None
 
         # 方案A（fill 回执丢失根因修复）：活跃订单落盘 + 重启恢复 + 全量对账补回执。
@@ -309,10 +286,7 @@ class OrderExecutor(
         # 资金磨损分析器（由scheduler注入，可选）
         self._attrition_analyzer: Optional[CapitalAttritionAnalyzer] = None
 
-        # ═══════════════════════════════════════════════════════════════
         # 生产级执行引擎增强配置
-        # ═══════════════════════════════════════════════════════════════
-
         self._idempotency_prefix = config.get("execution", {}).get(
             "idempotency_prefix", "okxqt"
         )
@@ -328,15 +302,9 @@ class OrderExecutor(
         self._retry_jitter_pct = exec_cfg.get("retry_jitter_pct", 0.3)
         self._retry_multiplier = exec_cfg.get("retry_multiplier", 2.0)
         self._max_retry_attempts = exec_cfg.get("retry_attempts", 3)
-        # 可重试错误码映射
-        # #420：唯一判据在 `_idempotency.RETRYABLE_ERROR_CODES`（官方语义见
-        # docs/ops/_r96_okx_error_codes.md）。原先这里把 51000/51001/51006 三个
-        # **确定性业务拒绝**当限频（注释写的"频率限制/次数超限/接口限频"与官方无关），
-        # 而真正的限频 50011/50013 不在表里。本实例字典只是给旧调用点／仪表用的镜像，
-        # 分类本身不读它。
+        # 可重试错误码镜像；唯一判据在 `_idempotency.RETRYABLE_ERROR_CODES`（#420，分类不读本字典）
         self._retryable_error_codes: Dict[str, RetryableError] = dict(RETRYABLE_ERROR_CODES)
-        # #420 取证面：币种级交易所价格带（来自 51006 的 sMsg）＋告警节流时间戳。
-        # 只写不读——任何定价/下单路径消费它都算资金面改动，须另案另签（有源码门禁）。
+        # #420 取证面：币种级交易所价格带＋告警节流时间戳（只写不读，消费须另案另签）
         self._price_band_cache: Dict[str, Dict[str, Any]] = {}
         self._price_band_warned: Dict[str, float] = {}
 
@@ -1311,7 +1279,7 @@ class OrderExecutor(
                 return
 
         except asyncio.TimeoutError:
-            await self._handle_order_timeout(order_data, symbol, strategy_name, order_id)
+            await self._handle_order_timeout(order_data, symbol, strategy_name, order_id, ctx=ctx)
 
         except Exception as e:
             await self._handle_execution_exception(order_data, symbol, strategy_name, order_id, e)
@@ -1409,11 +1377,7 @@ class OrderExecutor(
             state_key = str(order_state).lower()
             actual_coins = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, fill_sz)
             if state_key == "filled" and 0 < actual_coins < order_qty:
-                # r173：终态 filled 但累计成交量仍小于下单量，属于回报快照滞后。
-                # 实盘 SUI 10 张分 7+1+2 成交，首轮 accFillSz=7 却已 state=filled；
-                # 若据此把 order_data["quantity"] 缩成 7，开仓保证金与 TP/SL 全部
-                # 按 7 记账，交易所实际 10，残仓永久漂移。先补查终态，仍不足则
-                # 保留下单量并告警，绝不按滞后快照缩单。
+                # r173：终态 filled 但回报快照滞后（首轮不足）→ 先补查终态，仍不足保留下单量不缩单
                 for _retry_delay in (0.1, 0.2):
                     await asyncio.sleep(_retry_delay)
                     try:
@@ -1451,8 +1415,10 @@ class OrderExecutor(
                         f"ledger undercount"
                     )
                 state_key = str(order_state).lower()
-            if (0 < actual_coins <= order_qty
-                    and not (state_key == "filled" and actual_coins < order_qty)):
+            # r180：reduceOnly 平仓按张向上取整，实际成交币数可超过下单量，以交易所实际为准
+            if (actual_coins > order_qty > 0
+                    or (0 < actual_coins <= order_qty
+                        and not (state_key == "filled" and actual_coins < order_qty))):
                 order_data["quantity"] = actual_coins
         return fill_px, fill_sz, order_state
 
@@ -1644,25 +1610,35 @@ class OrderExecutor(
         await self._retry_order(order_data, attempt + 1)
 
     async def _handle_order_timeout(self, order_data: Dict[str, Any], symbol: str,
-                                    strategy_name: str, order_id: str):
-        """place_order 超时：查交易所确认是否已成交（防重复下单），否则重试。"""
+                                    strategy_name: str, order_id: str,
+                                    ctx: Optional[Dict[str, Any]] = None):
+        """place_order 超时：查交易所确认是否已成交（防重复下单）；已成交走成功终态回填，否则重试。"""
         logger.error(f"Order execution timeout for {symbol} (>15s)")
         self._record_symbol_fail(symbol, "timeout", strategy_name)
         await self._circuit_breaker_record_failure(symbol, "order_execution_timeout")
-
         timeout_filled = False
+        detail = None
         try:
-            clordid = order_data.get("clOrdId", "")
+            clordid = order_data.get("clOrdId", "") or (ctx or {}).get("clordid", "")
             if clordid and self._idempotency_enabled:
-                detail = await asyncio.to_thread(self.okx_client.get_order, symbol, "", clordid)
-                state = str((detail or {}).get("state", "")).lower()
+                state = ""
+                for _attempt in range(2):
+                    if _attempt:
+                        await asyncio.sleep(1.0)
+                    try:
+                        detail = await asyncio.to_thread(self.okx_client.get_order, symbol, "", clordid)
+                    except Exception as query_err:
+                        logger.debug(f"Timeout order status query failed for {symbol}: {query_err}")
+                        continue
+                    state = str((detail or {}).get("state", "")).lower()
+                    if state:
+                        break
                 if state and state != "canceled":
                     timeout_filled = True
                     logger.warning(
                         f"Timeout order {symbol} clOrdId={clordid} exchange state={state}, "
                         f"skipping retry to prevent duplicate"
                     )
-
             if not timeout_filled:
                 exchange_positions = await asyncio.to_thread(self._get_positions_checked)
                 if exchange_positions is not None:
@@ -1679,22 +1655,50 @@ class OrderExecutor(
                             break
         except Exception as query_err:
             logger.debug(f"Timeout order status query failed for {symbol}: {query_err}")
-
         if timeout_filled:
-            await self._lifecycle_manager.record_error(
-                order_id, "TIMEOUT_BUT_FILLED", "Order timed out but appears to have filled"
-            )
-            await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING)
-            if order_id:
-                await self._order_queue.update_order_status(order_id, "executed")
+            await self._finalize_timeout_filled(
+                order_data, symbol, strategy_name, order_id, ctx, detail)
             return
-
         await self._lifecycle_manager.record_error(order_id, "TIMEOUT", "API call exceeded 15s limit")
         await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)
         if order_id:
             await self._order_queue.update_order_status(order_id, "failed")
         attempt = await self._order_queue.get_order_attempts(order_id)
         await self._retry_order(order_data, attempt + 1)
+
+    async def _finalize_timeout_filled(self, order_data: Dict[str, Any], symbol: str,
+                                       strategy_name: str, order_id: str,
+                                       ctx: Optional[Dict[str, Any]], detail) -> None:
+        """r180：超时但交易所已受理/成交 → 走成功路径补登记 pending＋终态回填＋后置记账。"""
+        await self._lifecycle_manager.record_error(
+            order_id, "TIMEOUT_BUT_FILLED", "Order timed out but appears to have filled")
+        oid = str(detail.get("ordId", "") or "") if isinstance(detail, dict) else ""
+        if ctx is None or not oid:
+            logger.warning(
+                f"Timeout order {symbol} confirmed on exchange but missing ordId/ctx "
+                f"(ordId={oid or 'none'}); legacy PENDING without finalize"
+            )
+            await self._lifecycle_manager.update_status(order_id, OrderStatus.PENDING)
+            if order_id:
+                await self._order_queue.update_order_status(order_id, "executed")
+            return
+        clordid = str(ctx.get("clordid") or order_data.get("clOrdId", "") or "")
+        if clordid:
+            order_data.setdefault("clOrdId", clordid)
+        self._record_successful_submit(
+            order_data, symbol, ctx["direction"], ctx["pos_side"], ctx["side"], ctx["order_type"],
+            ctx["signal_type"], strategy_name, float(order_data.get("quantity") or ctx["quantity"]),
+            ctx["price"], ctx["leverage"], ctx["is_close_signal"], clordid, oid,
+            ctx.get("slippage_offset_applied", 0.0),
+        )
+        logger.warning(
+            f"r180: timeout order {symbol} finalized via success path "
+            f"(ordId={oid}, state={detail.get('state', '')})"
+        )
+        try:
+            await self._run_post_trade(order_data, ctx, detail, oid)
+        except Exception as post_block_err:
+            logger.error(f"Post-execution block failed for {symbol}: {post_block_err}")
 
     async def _handle_quantity_below_lot(self, order_data: Dict[str, Any], symbol: str,
                                         direction: str, strategy_name: str, order_id: str):
@@ -2206,10 +2210,7 @@ class OrderExecutor(
         return fields
 
     async def _run_pretrade_checks(self, order_data: Dict[str, Any], fields: Dict[str, Any]):
-        """Stage 1a: PreTradeChecks（风控前）— 方向/行情/价格/数量/保证金/持仓校验。
-
-        返回 partial_ctx dict 或 None（已拒绝）。partial_ctx 携带风控闸门与后置校验所需的全部字段。
-        """
+        """Stage 1a: PreTradeChecks（风控前）；返回 partial_ctx dict 或 None（已拒绝）。"""
         symbol = fields["symbol"]
         direction = fields["direction"]
         price = fields["price"]
@@ -2391,8 +2392,7 @@ class OrderExecutor(
             if rejected:
                 return None
 
-        # 等位挂单分档（文档 5.3）：post_only + pending_price>0 时，将仓位拆分为多档 maker 挂单
-        # 在支撑/压力位附近逐档加深等回踩/反弹，避免单笔全量追行情。
+        # 等位挂单分档（文档 5.3）：post_only+pending_price 时拆多档 maker 挂单等回踩
         pending_price = float(order_data.get("pending_price", 0.0) or 0.0)
         if order_type == "post_only" and pending_price > 0 and not is_close_signal:
             await self._place_pending_tier_orders(

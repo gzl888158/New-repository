@@ -93,6 +93,8 @@ class ConditionalOrderManager:
         self._retry_interval = 5  # 重试间隔（秒）
         self._max_retries = 3     # 最大重试次数
         self._retry_lock = asyncio.Lock()
+        # r180：条件单挂单按 (symbol, side) 串行化（心跳与 OrderExecutor 并发挂 SL 防双挂）
+        self._algo_place_locks: Dict[str, asyncio.Lock] = {}
         self._save_lock = threading.Lock()  # 文件写入锁，防止并发写竞态（同步方法兼容）
         self._running = False     # 控制后台循环的运行状态
         self._heartbeat_enabled = True  # 心跳检测开关
@@ -292,14 +294,12 @@ class ConditionalOrderManager:
         """
         try:
             now = time.time()
-
             # 防抖逻辑：非强制写入时，如果距离上次写入不足 _save_debounce_sec，仅标记脏
             if not force and not self._save_dirty:
                 # 首次标记脏，记录当前时间
                 self._save_dirty = True
                 if now - self._last_save_time < self._save_debounce_sec:
                     return  # 防抖：稍后再写
-
             # 重置脏标记和上次写入时间
             self._save_dirty = False
             self._last_save_time = now
@@ -382,7 +382,6 @@ class ConditionalOrderManager:
                 for order_id, order_info in self._pending_orders.items():
                     if order_info.get("retry_count", 0) < self._max_retries:
                         orders_to_retry.append((order_id, order_info))
-
                 for order_id, order_info in orders_to_retry:
                     try:
                         self._retry_total_count += 1
@@ -430,7 +429,6 @@ class ConditionalOrderManager:
             # [] = 成功但交易所无条件单：继续执行清理，将本地过期订单全部移除
             if exchange_orders is None:
                 return False
-
             # #205 归属门禁：交易所侧枚举包含用户手动下的条件单，认领即等于把撤单权
             # 与成交记账权交给引擎。判据与 51261 清理同源（ForeignAlgoScope），不另起一套。
             scope = ForeignAlgoScope(self.config, lambda: self._active_orders)
@@ -446,7 +444,6 @@ class ConditionalOrderManager:
                 algo_id = order.get("algoId", "")
                 if algo_id:
                     exchange_order_ids.add(algo_id)
-
             # 清理已取消/已成交的订单
             local_ids_to_remove = []
             for order_id in self._active_orders:
@@ -460,7 +457,6 @@ class ConditionalOrderManager:
                 await self._record_algo_fill_if_triggered(order_id, self._active_orders.get(order_id))
                 self._active_orders.pop(order_id, None)
                 logger.debug(f"Removed stale order from local cache: {order_id}")
-
             # 同步新的交易所订单（仅限本系统下的，见上方 #205 归属门禁）
             for order in owned_orders:
                 algo_id = order.get("algoId", "")
@@ -472,17 +468,14 @@ class ConditionalOrderManager:
                         price = float(tp_px) if float(tp_px) > 0 else float(sl_px)
                     except (ValueError, TypeError):
                         price = 0.0
-
                     try:
                         sz = float(order.get("sz", "0") or "0")
                     except (ValueError, TypeError):
                         sz = 0.0
-
                     try:
                         lever = int(order.get("lever", "1") or "1")
                     except (ValueError, TypeError):
                         lever = 1
-
                     # 账本一致性：本地缓存 side 语义是「持仓方向」(long/short/net)，
                     # 交易所原始字段 posSide=持仓方向、side=买卖方向，必须用 posSide。
                     # type 依据 tpTriggerPx/slTriggerPx 是否存在（ordType 对 TP/SL 均为 conditional，不可靠）。
@@ -490,7 +483,6 @@ class ConditionalOrderManager:
                         is_tp = float(order.get("tpTriggerPx", "") or "0") > 0
                     except (ValueError, TypeError):
                         is_tp = False
-
                     symbol = order.get("instId", "")
                     if is_protected_symbol(symbol, "条件单交易所侧同步认领"):
                         guard_skip_receipt(symbol, "条件单交易所侧同步认领")
@@ -501,7 +493,6 @@ class ConditionalOrderManager:
                             coin_qty = await asyncio.to_thread(self._okx_client.contracts_to_coins, symbol, sz)
                         except Exception:
                             coin_qty = sz
-
                     order_info = {
                         "symbol": symbol,
                         "side": order.get("posSide", ""),
@@ -597,7 +588,6 @@ class ConditionalOrderManager:
             pnl = float(order_detail.get("pnl") or 0)
             trade_id = str(order_detail.get("tradeId") or ord_id)
             exit_reason = "take_profit" if actual_side == "tp" else "stop_loss"
-
             # r173：同一成交会被 stale 清理/心跳/下一轮同步重复投递（实盘 0.9s 内
             # 两次）。以 tradeId:ordId 为幂等键，在产生任何副作用前去重；否则
             # journal 重复减仓会把 2+3 的平仓记成 4+6，并写出翻倍的 trades 行。
@@ -616,7 +606,6 @@ class ConditionalOrderManager:
             max_seen = int(getattr(self, "_processed_algo_fill_ids_max", 512) or 512)
             while len(processed) > max_seen:
                 processed.pop(next(iter(processed)))
-
             # 期望价用触发价（SL/TP 触发价），成交价用成交均价，统一口径计算滑点
             trigger_px = 0.0
             for key in ("slTriggerPx", "tpTriggerPx", "actualPx"):
@@ -630,7 +619,6 @@ class ConditionalOrderManager:
             expected_px = trigger_px if trigger_px > 0 else fill_px
 
             strategy_name = self._infer_strategy_for_symbol(symbol)
-
             # r141（B3-P1）：条件单触发成交设最高优先出场锚（交易所条件单 > 本地保护性
             # 出场）——成交换锚后 60s 内本地保本/分批/移动/策略TP 被仲裁去重。
             try:
@@ -725,82 +713,86 @@ class ConditionalOrderManager:
     def _writeback_algo_fill_to_trade_record(self, symbol: str, strategy_name: str,
                                              fill_px: float, close_qty: float, fee: float,
                                              pnl: float, exit_reason: str) -> bool:
-        """algo TP/SL 成交回写 open 行：部分平仓保 open 并重算 margin，归零则关单。
+        """algo TP/SL 成交回写 open 行（r180：跨多条 open 记录 FIFO 分摊 pnl/fee）。
 
-        必须在 journal.record_fill 之后执行：journal 以 open 行 id 作为 trades
-        的 stable trade_id，先关单会让同一笔成交写成另一条 trades 记录。
+        必须在 journal.record_fill 之后执行：journal 以 open 行 id 作为 trades 的 stable
+        trade_id。分摊顺序：同策略 create_time 升序优先，其次其他策略 FIFO（跳过 manual_close）；
+        部分减记重算 margin，退完关单并写入末次切片的累计 pnl/fees。
         """
         journal = getattr(self, "_trade_journal", None)
         storage = getattr(journal, "sqlite_storage", None) if journal else None
         if storage is None or close_qty <= 0:
             return False
-
-        rec = None
         try:
-            rec = storage.get_oldest_open_record(symbol, strategy_name)
-            if not rec:
-                rec = storage.get_oldest_open_record(symbol)
+            getter = getattr(storage, "get_all_open_records", None)
+            if callable(getter):
+                recs = [r for r in (getter(symbol) or [])
+                        if str(r.get("status") or "open").lower() == "open"
+                        and float(r.get("quantity") or 0) > 0
+                        and (r.get("exit_reason") or "").strip() != "manual_close"]
+            else:
+                rec = (storage.get_oldest_open_record(symbol, strategy_name)
+                       or storage.get_oldest_open_record(symbol))
+                recs = [rec] if rec else []
         except Exception as e:
             logger.error(f"Algo fill writeback lookup failed for {symbol}: {e}")
             return False
-        if not rec:
+        if not recs:
             return False
-
-        rec_id = str(rec.get("id") or "")
-        if not rec_id:
-            return False
-        open_qty = float(rec.get("quantity") or 0)
-        if open_qty <= 0:
-            return False
-
-        entry_px = float(rec.get("filled_price") or rec.get("price") or 0)
-        leverage = int(float(rec.get("leverage") or 1))
-        accumulated_pnl = float(rec.get("pnl") or 0) + float(pnl or 0)
-        accumulated_fees = float(rec.get("fees") or 0) + float(fee or 0)
-        remaining = open_qty - float(close_qty)
-
-        try:
-            if remaining > 1e-8:
-                # 部分平仓：open 行只保留剩余量；margin 必须随剩余量重算，
-                # 否则 r172 账户对账仍按旧保证金计算，delta 会持续失真。
-                updates: Dict[str, Any] = {
-                    "quantity": remaining,
-                    "pnl": accumulated_pnl,
-                    "fees": accumulated_fees,
-                }
-                if entry_px > 0 and leverage > 0:
-                    updates["margin"] = remaining * entry_px / leverage
-                storage.update_trade_record(rec_id, updates)
-                logger.info(
-                    f"Algo fill trade_records partial writeback: {symbol} id={rec_id} "
-                    f"qty {open_qty:.6f}->{remaining:.6f} margin={updates.get('margin', 'unchanged')} "
-                    f"reason={exit_reason}"
-                )
-                return True
-
-            # 全平：并入此前部分平仓累计值，末次切片不得覆盖（r120 同源口径）
-            updates = {
-                "status": "closed",
-                "close_time": datetime.now().isoformat(),
-                "exit_reason": exit_reason,
-                "pnl": accumulated_pnl,
-                "fees": accumulated_fees,
-                "filled_price": fill_px,
-            }
-            margin = float(rec.get("margin") or 0)
-            if margin > 0:
-                updates["pnl_percent"] = accumulated_pnl / margin * 100
-            storage.update_trade_record(rec_id, updates)
-            logger.info(
-                f"Algo fill trade_records full close: {symbol} id={rec_id} "
-                f"qty={open_qty:.6f} exit={fill_px} pnl={accumulated_pnl:.6f} "
-                f"reason={exit_reason}"
+        recs.sort(key=lambda r: (0 if r.get("strategy_name") == strategy_name else 1,
+                                 str(r.get("create_time") or "")))
+        total_open = sum(float(r.get("quantity") or 0) for r in recs)
+        if total_open + 1e-8 < close_qty:
+            logger.warning(
+                f"r180 algo fill writeback overflow: {symbol} close_qty={close_qty:.6f} > "
+                f"open_total={total_open:.6f} ({len(recs)} records) reason={exit_reason}"
             )
-            return True
-        except Exception as e:
-            logger.error(
-                f"Algo fill trade_records writeback failed for {symbol} id={rec_id}: {e}")
-            return False
+        total_pnl, total_fee = float(pnl or 0), float(fee or 0)
+        rem_qty, rem_pnl, rem_fee = float(close_qty), total_pnl, total_fee
+        updated = 0
+        for rec in recs:
+            if rem_qty <= 1e-8:
+                break
+            rec_id = str(rec.get("id") or "")
+            open_qty = float(rec.get("quantity") or 0)
+            if not rec_id or open_qty <= 0:
+                continue
+            slice_qty = min(open_qty, rem_qty)
+            if rem_qty - slice_qty <= 1e-8:
+                slice_pnl, slice_fee = rem_pnl, rem_fee
+            else:
+                ratio = slice_qty / float(close_qty)
+                slice_pnl, slice_fee = total_pnl * ratio, total_fee * ratio
+            rem_qty -= slice_qty
+            rem_pnl -= slice_pnl
+            rem_fee -= slice_fee
+            acc_pnl = float(rec.get("pnl") or 0) + slice_pnl
+            acc_fee = float(rec.get("fees") or 0) + slice_fee
+            remaining = open_qty - slice_qty
+            try:
+                if remaining > 1e-8:
+                    upd: Dict[str, Any] = {"quantity": remaining, "pnl": acc_pnl, "fees": acc_fee}
+                    entry_px = float(rec.get("filled_price") or rec.get("price") or 0)
+                    leverage = int(float(rec.get("leverage") or 1) or 1)
+                    if entry_px > 0 and leverage > 0:
+                        upd["margin"] = remaining * entry_px / leverage
+                else:
+                    upd = {"status": "closed", "close_time": datetime.now().isoformat(),
+                           "exit_reason": exit_reason, "pnl": acc_pnl, "fees": acc_fee,
+                           "filled_price": fill_px}
+                    margin = float(rec.get("margin") or 0)
+                    if margin > 0:
+                        upd["pnl_percent"] = acc_pnl / margin * 100
+                storage.update_trade_record(rec_id, upd)
+                updated += 1
+                logger.info(
+                    f"Algo fill trade_records {'partial' if remaining > 1e-8 else 'full'}: "
+                    f"{symbol} id={rec_id} slice={slice_qty:.6f} remain={max(remaining, 0):.6f} "
+                    f"pnl={acc_pnl:.6f} fee={acc_fee:.6f} reason={exit_reason}"
+                )
+            except Exception as e:
+                logger.error(f"Algo fill trade_records writeback failed for {symbol} id={rec_id}: {e}")
+        return updated > 0
 
     def _infer_strategy_for_symbol(self, symbol: str) -> str:
         """从 trade_records 推断该 symbol 的归属策略（用于 algo 触发成交落库 strategy_name）。"""
@@ -910,15 +902,132 @@ class ConditionalOrderManager:
             logger.error(f"Failed to check immediate trigger: {e}")
             return False
 
+    def _get_algo_place_lock(self, key: str) -> asyncio.Lock:
+        """r180：惰性获取条件单挂单锁（__new__ 构造的测试实例亦可创建）。"""
+        locks = getattr(self, "_algo_place_locks", None)
+        if locks is None:
+            locks = {}
+            self._algo_place_locks = locks
+        lock = locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            locks[key] = lock
+        return lock
+
+    def _check_existing_sl(self, symbol: str, side: str, trigger_price: float):
+        """r180：返回 (handled, existing_oid, stale_oid)；价差 >1% 由调用方撤旧重挂，不在此发 REST。"""
+        if not self._has_active_order(symbol, side, "stop_loss"):
+            return False, None, None
+        existing_oid, existing_price = None, 0.0
+        for oid, o in self._active_orders.items():
+            if o.get("symbol") == symbol and o.get("side") == side and o.get("type") == "stop_loss":
+                existing_oid = oid
+                existing_price = float(o.get("price", 0) or 0)
+                break
+        if existing_oid and existing_price > 0 and trigger_price > 0:
+            drift = abs(existing_price - trigger_price) / trigger_price
+            if drift > 0.01:
+                logger.info(
+                    f"P2: Replacing stale SL for {symbol}: "
+                    f"old={existing_price:.4f} new={trigger_price:.4f} (drift={drift:.2%})"
+                )
+                return False, None, existing_oid
+            logger.info(f"SL already active for {symbol} (drift={drift:.2%}), return existing as success")
+            return True, existing_oid, None
+        logger.info(f"SL already active for {symbol} (unknown price), return existing as success")
+        return True, existing_oid, None
+
+    def _cap_algo_qty_to_net(self, symbol: str, side: str, order_type: str,
+                             quantity: float, net_pos: float, replace_existing: bool) -> float:
+        """r180：条件单量按净仓上限校验——min(请求量, 净仓) 后再扣同向同类在挂量防超量。"""
+        if net_pos < quantity:
+            logger.warning(
+                f"#219 {symbol} {order_type} 净仓 {net_pos} < 请求量 {quantity}，"
+                f"按净仓注册（fail-loud，不静默缩量）"
+            )
+            quantity = net_pos
+        if quantity <= 0:
+            logger.info(f"#219 {symbol} {order_type} 净仓为 0，跳过注册")
+            return 0.0
+        if replace_existing:
+            return quantity
+        used = 0.0
+        for o in self._active_orders.values():
+            if o.get("symbol") == symbol and o.get("side") == side and o.get("type") == order_type:
+                try:
+                    used += float(o.get("quantity", 0) or 0)
+                except (TypeError, ValueError):
+                    continue
+        headroom = net_pos - used
+        tol = max(1e-8, abs(net_pos) * 1e-6)
+        if headroom <= tol:
+            logger.warning(
+                f"r180 {symbol} {order_type} 净仓 {net_pos:.6f} 已被在挂量 {used:.6f} 覆盖，"
+                f"无剩余额度跳过新挂（防超量）"
+            )
+            return 0.0
+        if quantity > headroom + tol:
+            logger.warning(
+                f"r180 {symbol} {order_type} 请求量 {quantity:.6f} 超过净仓余量 "
+                f"{headroom:.6f}（net={net_pos:.6f}, active={used:.6f}），按净仓上限缩量"
+            )
+            quantity = headroom
+        return quantity
+
+    async def _retry_sl_after_51261(self, symbol: str, side: str, close_side: str, quantity: float,
+                                    trigger_price: float, leverage: int, is_new_position: bool,
+                                    clordid: str) -> Optional[str]:
+        """r180：51261 清理后单次重试 SL；成功则登记并返回 algoId。"""
+        cleaned = await self._handle_51261_overflow()
+        if cleaned <= 0:
+            return None
+        logger.info(f"51261 retry after cleaning {cleaned} orders for {symbol}")
+        retry_result = await asyncio.to_thread(
+            self._okx_client.place_order,
+            symbol=symbol, side=close_side, order_type="conditional", quantity=quantity,
+            leverage=leverage, stop_price=trigger_price, reduce_only=True,
+            pos_side=side, conditional_type="stop_loss", clOrdId=clordid
+        )
+        if not (retry_result and not retry_result.get("_failed")):
+            return None
+        order_id = retry_result.get("algoId", "") or retry_result.get("ordId", "")
+        if not order_id:
+            return None
+        self._active_orders[order_id] = {
+            "symbol": symbol, "side": side, "type": "stop_loss",
+            "price": trigger_price, "quantity": quantity,
+            "leverage": leverage, "is_algo": True,
+            "is_new_position": is_new_position, "placed_ts": time.time(),
+        }
+        self._save_active_orders()
+        self._placed_count += 1
+        self._record_placement_success(symbol)
+        self._add_audit_entry("place_stop_loss", symbol, order_id,
+                              {"price": trigger_price, "quantity": quantity, "side": side})
+        logger.info(f"Stop loss placed after 51261 cleanup for {symbol}: {trigger_price:.4f}")
+        return order_id
+
     async def place_stop_loss(self, symbol: str, side: str, quantity: float, trigger_price: float,
                               leverage: int, is_new_position: bool = True, replace_existing: bool = False) -> Optional[str]:
-        """放置止损条件单；已存在等价 SL 时返回现有 algoId（成功语义，防调用方 fallback 双挂）。
-        is_new_position: 是否新开仓（风控）；replace_existing: r178 fail-closed 替换（跳过等价短路/撤旧，由调用方成功后撤旧单）。
-        """
+        """r180：按 (symbol,side) 串行化；锁内先查等价 SL/撤旧，再挂单（防并发双挂）。"""
+        async with self._get_algo_place_lock(f"sl:{symbol}:{side}"):
+            if not replace_existing:
+                handled, existing_oid, stale_oid = self._check_existing_sl(symbol, side, trigger_price)
+                if handled:
+                    return existing_oid
+                if stale_oid:
+                    self.cancel_conditional_order(symbol, stale_oid)
+            return await self._place_stop_loss_serialized(
+                symbol, side, quantity, trigger_price, leverage, is_new_position, replace_existing)
+
+    async def _place_stop_loss_serialized(self, symbol: str, side: str, quantity: float,
+                                          trigger_price: float, leverage: int,
+                                          is_new_position: bool = True,
+                                          replace_existing: bool = False) -> Optional[str]:
+        """SL 挂单主体（须持 sl 锁；等价检查/撤旧已由 place_stop_loss 完成）。"""
         try:
             close_side = "sell" if side == "long" else "buy"
             clordid = self._gen_algo_cl_ord_id(symbol, side, "stop_loss", trigger_price, nonce=(uuid.uuid4().hex[:6] if replace_existing else None))
-
             # 企业级强化：熔断器（连续失败暂停下单）与防重（同一持仓方向仅一张止损）
             if not self._circuit_breaker_allows(symbol):
                 logger.warning(f"Circuit breaker open, skip placing SL for {symbol}")
@@ -931,30 +1040,6 @@ class ConditionalOrderManager:
                 if not self._check_rate_limit(symbol):
                     logger.warning(f"Rate limit still exceeded for {symbol} after wait, skip placing SL")
                     return None
-            if self._has_active_order(symbol, side, "stop_loss") and not replace_existing:
-                # P2-fix: 已存在 SL 与请求价差 >1% 时，撤旧换新（防止 heartbeat 错 SL 阻塞正确 SL）
-                existing_oid = None
-                existing_price = 0.0
-                for oid, o in self._active_orders.items():
-                    if o.get("symbol") == symbol and o.get("side") == side and o.get("type") == "stop_loss":
-                        existing_oid = oid
-                        existing_price = float(o.get("price", 0))
-                        break
-                if existing_oid and existing_price > 0 and trigger_price > 0:
-                    drift = abs(existing_price - trigger_price) / trigger_price
-                    if drift > 0.01:
-                        logger.info(
-                            f"P2: Replacing stale SL for {symbol}: "
-                            f"old={existing_price:.4f} new={trigger_price:.4f} (drift={drift:.2%})"
-                        )
-                        self.cancel_conditional_order(symbol, existing_oid)
-                    else:
-                        logger.info(f"SL already active for {symbol} (drift={drift:.2%}), return existing as success")
-                        return existing_oid
-                else:
-                    logger.info(f"SL already active for {symbol} (unknown price), return existing as success")
-                    return existing_oid
-
             # 校验止损价方向，避免反复提交无效止损价
             if await asyncio.to_thread(
                 self._okx_client.validate_conditional_price,
@@ -962,29 +1047,27 @@ class ConditionalOrderManager:
             ) is None:
                 logger.warning(f"Skip placing SL for {symbol}: invalid price {trigger_price} vs market")
                 return None
-
             # 风险控制：存量仓位不自动重置止损（避免瞬间平仓）
             if not is_new_position:
                 if await asyncio.to_thread(self._check_immediate_trigger, symbol, side, trigger_price):
                     logger.warning(f"Skip placing SL for existing position {symbol}: would immediately trigger")
                     return None
-
-            # #219: 净模式 reduceOnly 量校正——查询交易所净仓，用 min(层尺寸, 净仓) 注册
+            # #219: 净模式 reduceOnly 量校正 + r180 按净仓上限校验（扣减同向在挂量）
             net_pos = await self._get_net_position_for_symbol(symbol, side)
             if net_pos is None:
-                # 查询失败，fail-closed 跳过注册
                 logger.warning(f"#219 {symbol} SL 持仓查询失败，跳过注册（fail-closed）")
                 return None
-            if net_pos < quantity:
-                logger.warning(
-                    f"#219 {symbol} SL 净仓 {net_pos} < 层尺寸 {quantity}，"
-                    f"按净仓注册（fail-loud，不静默缩量）"
-                )
-                quantity = net_pos
+            quantity = self._cap_algo_qty_to_net(symbol, side, "stop_loss", quantity, net_pos, replace_existing)
             if quantity <= 0:
-                logger.info(f"#219 {symbol} SL 净仓为 0，跳过注册")
                 return None
-
+            # r180：挂前重查 has_sl（含 move_stop），并发心跳/执行器已挂则放弃重复挂单
+            if not replace_existing:
+                hit_oid = next((oid for oid, o in self._active_orders.items()
+                                if o.get("symbol") == symbol and o.get("side") == side
+                                and o.get("type") in ("stop_loss", "move_stop")), None)
+                if hit_oid:
+                    logger.warning(f"r180 {symbol} SL 挂前重查命中在挂单 {hit_oid}，放弃重复挂单")
+                    return hit_oid
             # P2-2: 记录下单耗时
             placement_start = time.time()
             result = await asyncio.to_thread(
@@ -1004,7 +1087,6 @@ class ConditionalOrderManager:
             self._placement_latencies.append(placement_latency)
             if len(self._placement_latencies) > self._placement_latencies_max:
                 self._placement_latencies.pop(0)
-
             if result and not result.get("_failed"):
                 order_id = result.get("algoId", "") or result.get("ordId", "")
                 if order_id:
@@ -1037,55 +1119,23 @@ class ConditionalOrderManager:
             else:
                 # 失败：先检查特殊错误码
                 s_code = str(result.get("sCode", "") or "")
-
                 # 51068: 重复订单 — 已存在于交易所，同步即可
                 if s_code == "51068":
                     return self._handle_51068_duplicate(symbol, side, result)
-
                 # 51261: 订单超限 — 清理后重试一次
                 if s_code == "51261":
                     logger.warning(f"51261 overflow for {symbol}, cleaning stale orders...")
-                    cleaned = await self._handle_51261_overflow()
-                    if cleaned > 0:
-                        logger.info(f"51261 retry after cleaning {cleaned} orders for {symbol}")
-                        # 重试一次
-                        retry_result = await asyncio.to_thread(
-                            self._okx_client.place_order,
-                            symbol=symbol,
-                            side=close_side,
-                            order_type="conditional",
-                            quantity=quantity,
-                            leverage=leverage,
-                            stop_price=trigger_price,
-                            reduce_only=True,
-                            pos_side=side,
-                            conditional_type="stop_loss",
-                            clOrdId=clordid
-                        )
-                        if retry_result and not retry_result.get("_failed"):
-                            order_id = retry_result.get("algoId", "") or retry_result.get("ordId", "")
-                            if order_id:
-                                self._active_orders[order_id] = {
-                                    "symbol": symbol, "side": side, "type": "stop_loss",
-                                    "price": trigger_price, "quantity": quantity,
-                                    "leverage": leverage, "is_algo": True,
-                                    "is_new_position": is_new_position, "placed_ts": time.time(),
-                                }
-                                self._save_active_orders()
-                                self._placed_count += 1
-                                self._record_placement_success(symbol)
-                                self._add_audit_entry("place_stop_loss", symbol, order_id,
-                                                      {"price": trigger_price, "quantity": quantity, "side": side})
-                                logger.info(f"Stop loss placed after 51261 cleanup for {symbol}: {trigger_price:.4f}")
-                                return order_id
-
+                    retry_oid = await self._retry_sl_after_51261(
+                        symbol, side, close_side, quantity, trigger_price, leverage,
+                        is_new_position, clordid)
+                    if retry_oid:
+                        return retry_oid
                 # 网络/限流类进重试队列，参数错误直接记 failed_orders
                 self._failed_placement_count += 1
                 self._record_placement_failure(symbol)
                 self._categorize_error(Exception(result.get("sMsg", "unknown")), s_code=s_code)  # P2-5: 传递错误码
                 self._queue_failed_order("pending_sl", symbol, side, "stop_loss",
                                          trigger_price, quantity, leverage, clordid, result)
-
             return None
         except Exception as e:
             self._categorize_error(e)
@@ -1103,7 +1153,6 @@ class ConditionalOrderManager:
         try:
             close_side = "sell" if side == "long" else "buy"
             clordid = self._gen_algo_cl_ord_id(symbol, side, "take_profit", trigger_price, nonce=(uuid.uuid4().hex[:6] if replace_existing else None))
-
             # 企业级强化：熔断器 + 防重（分段止盈按价位去重，仅拦截完全相同的重复单）
             if not self._circuit_breaker_allows(symbol):
                 logger.warning(f"Circuit breaker open, skip placing TP for {symbol}")
@@ -1119,7 +1168,6 @@ class ConditionalOrderManager:
             if self._has_active_order(symbol, side, "take_profit", trigger_price) and not replace_existing:
                 logger.info(f"Skip placing TP for {symbol}: active take_profit at {trigger_price} already exists")
                 return None
-
             # 校验止盈价方向，避免反复提交被交易所以 sCode 51277 拒绝
             if await asyncio.to_thread(
                 self._okx_client.validate_conditional_price,
@@ -1127,23 +1175,14 @@ class ConditionalOrderManager:
             ) is None:
                 logger.warning(f"Skip placing TP for {symbol}: invalid price {trigger_price} vs market")
                 return None
-
-            # #219: 净模式 reduceOnly 量校正——查询交易所净仓，用 min(层尺寸, 净仓) 注册
+            # #219: 净模式 reduceOnly 量校正 + r180 按净仓上限校验（扣减同向在挂 TP）
             net_pos = await self._get_net_position_for_symbol(symbol, side)
             if net_pos is None:
-                # 查询失败，fail-closed 跳过注册
                 logger.warning(f"#219 {symbol} TP 持仓查询失败，跳过注册（fail-closed）")
                 return None
-            if net_pos < quantity:
-                logger.warning(
-                    f"#219 {symbol} TP 净仓 {net_pos} < 层尺寸 {quantity}，"
-                    f"按净仓注册（fail-loud，不静默缩量）"
-                )
-                quantity = net_pos
+            quantity = self._cap_algo_qty_to_net(symbol, side, "take_profit", quantity, net_pos, replace_existing)
             if quantity <= 0:
-                logger.info(f"#219 {symbol} TP 净仓为 0，跳过注册")
                 return None
-
             # P2-2: 记录下单耗时
             placement_start = time.time()
             result = await asyncio.to_thread(
@@ -1193,11 +1232,9 @@ class ConditionalOrderManager:
             else:
                 # 失败：先检查特殊错误码
                 s_code = str(result.get("sCode", "") or "")
-
                 # 51068: 重复订单 — 已存在于交易所，同步即可
                 if s_code == "51068":
                     return self._handle_51068_duplicate(symbol, side, result)
-
                 # 51261: 订单超限 — 清理后重试一次
                 if s_code == "51261":
                     logger.warning(f"51261 overflow for {symbol}, cleaning stale orders...")
@@ -1232,7 +1269,6 @@ class ConditionalOrderManager:
                                                       {"price": trigger_price, "quantity": quantity, "side": side})
                                 logger.info(f"Take profit placed after 51261 cleanup for {symbol}: {trigger_price:.4f}")
                                 return order_id
-
                 # 网络/限流类进重试队列，参数错误直接记 failed_orders
                 self._failed_placement_count += 1
                 self._record_placement_failure(symbol)
@@ -1325,7 +1361,6 @@ class ConditionalOrderManager:
         try:
             stages = self.resolve_staged_tp_levels(entry_price, base_tp_price, side)
             close_ratios = [r for _, r, _ in stages]
-
             # 企业级：分段落袋张数精确分配（前 N-1 档向下取整、最后一档用剩余量），
             # 确保各档合计 == 总持仓张数，避免每档独立 round_up 导致 TP 超挂。
             stage_qtys = await asyncio.to_thread(self.allocate_staged_quantities, symbol, total_quantity, close_ratios)
@@ -1337,7 +1372,6 @@ class ConditionalOrderManager:
                 if contracts_check <= 0:
                     logger.warning(f"Staged TP {stage_name} qty too small for {symbol}, skipping")
                     continue
-
                 # 验证止盈价格合理性
                 if side == "long" and tp_price <= entry_price:
                     logger.warning(f"Staged TP {stage_name} price {tp_price:.4f} <= entry {entry_price:.4f}, skipping")
@@ -1345,7 +1379,6 @@ class ConditionalOrderManager:
                 elif side == "short" and tp_price >= entry_price:
                     logger.warning(f"Staged TP {stage_name} price {tp_price:.4f} >= entry {entry_price:.4f}, skipping")
                     continue
-
                 # r122：TP 距离 < N×往返费 → 净期望为负，不挂该档（配置 0=关闭）
                 if not self._tp_stage_edge_ok(entry_price, tp_price):
                     logger.warning(
@@ -1353,7 +1386,6 @@ class ConditionalOrderManager:
                         f"{abs(tp_price - entry_price) / entry_price:.4%} < min "
                         f"{self._min_tp_stage_edge_pct():.4%} (费用门槛), skipping")
                     continue
-
                 order_id = await self.place_take_profit(
                     symbol=symbol,
                     side=side,
@@ -1361,7 +1393,6 @@ class ConditionalOrderManager:
                     trigger_price=round(tp_price, 4),
                     leverage=leverage
                 )
-
                 if order_id:
                     placed_order_ids.append(order_id)
                     logger.info(f"Staged TP {stage_name} placed for {symbol}: {tp_price:.4f} ({ratio*100:.0f}%)")
@@ -1601,7 +1632,6 @@ class ConditionalOrderManager:
             if is_protected_symbol(symbol, "SL上移同步"):
                 guard_skip_receipt(symbol, "SL上移同步")
                 return None
-
             # 节流：先到先占窗口（含失败的尝试；下方交易所兜底查询同样受此保护，重试有界）
             throttle_key = f"{symbol}:{direction}:{source}"
             now_ts = time.time()
@@ -1609,7 +1639,6 @@ class ConditionalOrderManager:
                 self._sl_sync_stats["skipped_throttle"] += 1
                 return None
             self._sl_sync_last[throttle_key] = now_ts
-
             # 收集现存 SL：本地缓存优先，缺失时向交易所兜底恢复（见 _collect_sl_orders_for_sync）
             sl_orders = await self._collect_sl_orders_for_sync(symbol, direction)
             if not sl_orders:
@@ -1623,17 +1652,14 @@ class ConditionalOrderManager:
                 self._sl_sync_stats["skipped_guard"] += 1
                 return None
             tightest = max(triggers) if direction == "long" else min(triggers)
-
             # 只紧不松 + 最小步长（判定与计数见 _sl_sync_step_ok）
             if not self._sl_sync_step_ok(symbol, direction, new_trigger_price, tightest, min_step_pct):
                 return None
-
             # 立即触发守卫（存量仓位语义）
             if await asyncio.to_thread(self._check_immediate_trigger, symbol, direction, new_trigger_price):
                 self._sl_sync_stats["skipped_guard"] += 1
                 logger.warning(f"[SL_SYNC] {symbol} skip: new SL {new_trigger_price:.6f} would immediately trigger")
                 return None
-
             # 数量口径：继承现存 SL 的覆盖量（bot 口径，避免把手动仓并入）；
             # 交易所恢复单 quantity=0 时回退净仓（place_stop_loss 内部仍会 #219 净仓校正）
             quantity = await self._inherit_sl_quantity(symbol, direction, sl_orders)
@@ -1644,7 +1670,6 @@ class ConditionalOrderManager:
             leverage = int(sl_orders[0][1].get("leverage", 1) or 1)
 
             self._sl_sync_stats["attempts"] += 1
-
             # fail-closed：先挂新单（replace_existing 跳过旧单短路与 cancel-first 分支）
             new_order_id = await self.place_stop_loss(
                 symbol=symbol,
@@ -1698,7 +1723,6 @@ class ConditionalOrderManager:
                 if await asyncio.to_thread(self._check_immediate_trigger, symbol, order_info["side"], new_stop_price):
                     logger.warning(f"Skip updating SL for existing position {symbol}: would immediately trigger")
                     return None
-
             # r178 fail-closed：原实现先撤旧单再挂新单，挂单失败即裸仓；现改为先挂后撤
             new_order_id = await self.place_stop_loss(
                 symbol=symbol,
@@ -1744,14 +1768,14 @@ class ConditionalOrderManager:
             if side not in ("long", "short") or total_qty <= 0:
                 logger.warning(f"Skip TP tighten for {symbol}: invalid side={side} or qty={total_qty}")
                 return None
-
-            # fail-closed: 先挂新价 TP
+            # fail-closed: 先挂新价 TP（r180 replace_existing=True 避免旧 TP 占用净仓余量阻塞换单）
             new_order_id = await self.place_take_profit(
                 symbol=symbol,
                 side=side,
                 quantity=total_qty,
                 trigger_price=round(float(new_tp_price), 4),
                 leverage=leverage,
+                replace_existing=True,
             )
 
             if new_order_id:
@@ -1779,26 +1803,21 @@ class ConditionalOrderManager:
                     position = self._okx_client._parse_position(pos_data)
                     if not position:
                         continue
-
                     symbol = position.symbol
                     # 账本一致性（修复4）：position.quantity 是 OKX 合约张数，转币数再交 place_stop_loss
                     quantity = await asyncio.to_thread(self._okx_client.contracts_to_coins, symbol, abs(float(position.quantity)))
                     if quantity <= 0:
                         continue
-
                     side = position.side
                     mark_price = float(position.mark_price)
                     leverage = int(position.leverage)
-
                     has_stop = any(
                         order_info["symbol"] == symbol and order_info["type"] == "stop_loss"
                         and order_info.get("side", "") == side
                         for order_info in self._active_orders.values()
                     )
-
                     if has_stop and skip_existing:
                         continue
-
                     if not has_stop:
                         stop_price = self._calculate_stop_price(side, mark_price, leverage)
                         if stop_price:
@@ -1954,7 +1973,6 @@ class ConditionalOrderManager:
             exchange_orders = await self._okx_client.get_algo_orders_async()
             if not exchange_orders:
                 return 0
-
             # 获取当前持仓的symbol列表（None=查询失败：第二优先级整体跳过，不把失败当无仓）
             try:
                 positions = await asyncio.to_thread(self._okx_client.get_positions_checked)
@@ -1983,7 +2001,6 @@ class ConditionalOrderManager:
                             logger.info(f"51261 cleanup: removed {state} algo order {algo_id}")
                     except Exception:
                         pass
-
             # 第二优先级：取消无持仓对应的订单（持仓查询失败时跳过）
             if positions is not None and clean_count < 20:
                 for order in own_algos(exchange_orders, self.config, lambda: self._active_orders):
@@ -2325,7 +2342,6 @@ class ConditionalOrderManager:
         """
         try:
             close_side = "sell" if side == "long" else "buy"
-
             # 企业级强化：熔断器 + 防重（同一持仓方向仅一张移动止损）
             if not self._circuit_breaker_allows(symbol):
                 logger.warning(f"Circuit breaker open, skip placing move_stop for {symbol}")
@@ -2407,7 +2423,6 @@ class ConditionalOrderManager:
             if is_protected_symbol(symbol, "止盈后止损上移"):
                 guard_skip_receipt(symbol, "止盈后止损上移")
                 return None
-
             # 找到对应的持仓获取入场价与方向（None=查询失败：不按无仓继续）
             positions = await asyncio.to_thread(self._okx_client.get_positions_checked)
             target_pos = None
@@ -2428,18 +2443,15 @@ class ConditionalOrderManager:
             avg_price = float(target_pos.get("avgPx", 0) or 0)
             mark_price = float(target_pos.get("markPx", 0) or 0)
             leverage = int(float(target_pos.get("lever", 1) or 1))
-
             # 现存 SL（本地缓存优先；缺失时向交易所兜底恢复；按 side 过滤反向 SL）
             sl_orders = await self._collect_sl_orders_for_sync(symbol, side)
             if not sl_orders:
                 logger.debug(f"No SL order found for {symbol} (local + exchange) to update after TP")
                 return None
-
             # 数量口径：继承 bot SL 覆盖量 max（手动仓 never_touch 不并入）；恢复单回退净仓
             quantity = await self._inherit_sl_quantity(symbol, side, sl_orders)
             if avg_price <= 0 or not quantity or quantity <= 0:
                 return None
-
             # 计算新的止损价
             # 保本缓冲按真实往返 taker 手续费折算（含安全系数），取代硬编码 0.2%
             breakeven_buffer = self._tp_sl_monitor.breakeven_buffer()
@@ -2461,7 +2473,6 @@ class ConditionalOrderManager:
             if await asyncio.to_thread(self._check_immediate_trigger, symbol, side, new_trigger):
                 logger.warning(f"New SL would immediately trigger for {symbol}, skipping update")
                 return None
-
             # fail-closed：先挂新 SL（replace_existing=True，独立 clOrdId），成功后撤全部旧 SL
             new_order_id = await self.place_stop_loss(
                 symbol=symbol,
@@ -2512,7 +2523,6 @@ class ConditionalOrderManager:
             if positions is None:
                 logger.warning("heartbeat_check: get_positions_checked() returned None (query failed), skipping this cycle")
                 return 0
-
             # 止损恢复 fail-closed：恢复前先强制全量同步交易所 algo 单真值，
             # 避免网络半死时按本地缓存补挂重复/错误止损。同步失败则跳过本轮恢复。
             if not await self._sync_with_exchange():
@@ -2537,7 +2547,6 @@ class ConditionalOrderManager:
                         continue
 
                     leverage = int(float(pos_data.get("lever", 1)))
-
                     # --- SL 检查与补挂 ---
                     has_sl = any(
                         info["symbol"] == inst_id and info["type"] in ("stop_loss", "move_stop")
@@ -2575,7 +2584,8 @@ class ConditionalOrderManager:
                                     stop_price = None
                             if not stop_price:
                                 stop_price = self._calculate_stop_price(pos_side, mark_price, leverage)
-                            if stop_price and not await asyncio.to_thread(self._check_immediate_trigger, inst_id, pos_side, stop_price):
+                            if (stop_price and not await asyncio.to_thread(self._check_immediate_trigger, inst_id, pos_side, stop_price)
+                                    and not self._has_active_order(inst_id, pos_side, "stop_loss")):
                                 result = await self.place_stop_loss(
                                     symbol=inst_id,
                                     side=pos_side,
@@ -2587,7 +2597,6 @@ class ConditionalOrderManager:
                                 if result:
                                     restored_count += 1
                                     logger.warning(f"Restored missing SL for {inst_id}: {stop_price:.4f}")
-
                     # --- TP 检查与补挂（仅当全部 TP 丢失时才补挂，避免重复挂单） ---
                     has_tp = any(
                         info["symbol"] == inst_id and info["type"] == "take_profit"
@@ -2600,7 +2609,6 @@ class ConditionalOrderManager:
                         if avg_px > 0:
                             # P1-1: 优先使用分段止盈（_calculate_tp_prices），保持与原始挂单一致的梯度平仓粒度
                             tp_prices = self._calculate_tp_prices(pos_side, avg_px)
-
                             # 尝试用自适应引擎优化TP距离（仅调整价格水平，不改变分段结构）
                             if hasattr(self, "_adaptive_tp_sl_engine") and self._adaptive_tp_sl_engine:
                                 try:
@@ -2652,14 +2660,12 @@ class ConditionalOrderManager:
                                     logger.warning(f"Restored missing TP for {inst_id}: {tp_price:.4f}")
                 except Exception as inner_e:
                     logger.error(f"Heartbeat check error for position: {inner_e}")
-
             # 优化3: 持仓超时扫描（告警为主；强平仅在显式配置开启时执行）
             self._scan_position_age(positions)
 
             if restored_count > 0:
                 logger.info(f"Heartbeat check: restored {restored_count} missing conditional orders (SL/TP)")
             self._heartbeat_restored_count += restored_count
-
             # P2-2: 记录心跳恢复耗时（仅当有恢复操作时）
             heartbeat_duration = time.time() - heartbeat_start
             self._last_heartbeat_duration = heartbeat_duration
@@ -2712,7 +2718,6 @@ class ConditionalOrderManager:
                 age_hours = (now_ms - c_time) / 3_600_000.0
                 pos_side = str(pos_data.get("posSide", "net") or "net")
                 key = f"{inst_id}:{pos_side}"
-
                 if alert_hours > 0 and age_hours >= alert_hours:
                     last_warned = self._position_age_warned_at.get(key, 0)
                     if time.time() - last_warned >= 3600:
@@ -2721,7 +2726,6 @@ class ConditionalOrderManager:
                             f"PositionAge: {key} 持仓已 {age_hours:.1f}h（阈值 {alert_hours:.0f}h），"
                             f"疑似僵尸仓，请人工核查 SL/TP 是否丢失或策略逻辑卡死"
                         )
-
                 if force_hours > 0 and age_hours >= force_hours:
                     logger.warning( f"PositionAge: {key} 持仓 {age_hours:.1f}h 超过强平阈值 " f"{force_hours:.0f}h，执行市价撤仓" )
                     try:
@@ -2783,7 +2787,6 @@ class ConditionalOrderManager:
             failed_count = 0
             protected_skipped = 0
             orphan_ids = []
-
             # 检查活跃条件单：持仓已不存在，或方向已翻转（对向遗留单不再保护当前持仓）
             for order_id, order_info in list(self._active_orders.items()):
                 symbol = order_info.get("symbol", "")
@@ -2826,7 +2829,6 @@ class ConditionalOrderManager:
                 logger.info(f"Orphan cleanup receipt: cancelled={len(orphan_ids)} "
                             f"failed_kept_for_retry={failed_count} "
                             f"protected_skipped={protected_skipped}")
-
             # 清理失败订单列表中超过24小时的旧记录
             stale_failed_ids = []
             now = time.time()
@@ -2843,7 +2845,6 @@ class ConditionalOrderManager:
             for order_id in stale_failed_ids:
                 self._failed_orders.pop(order_id, None)
                 cleaned_count += 1
-
             # 清理待重试列表中超过1小时且重试次数已用完的
             stale_pending_ids = []
             for order_id, order_info in list(self._pending_orders.items()):
@@ -2861,7 +2862,6 @@ class ConditionalOrderManager:
                 self._failed_orders[order_id] = self._pending_orders.pop(order_id, {})
                 self._failed_orders[order_id]["failed_at"] = now
                 cleaned_count += 1
-
             # 从活跃订单中移除孤儿
             for order_id in orphan_ids:
                 self._active_orders.pop(order_id, None)

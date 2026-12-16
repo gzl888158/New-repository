@@ -135,9 +135,7 @@ class OrderTrackingMixin:
                         leverage = order_info.get("leverage", 1)
                         margin_used = quantity * price / leverage
 
-                        # 等位挂单分档超时重评（文档 5.3）：挂单超过 pending_timeout_seconds 仍未成交 → 撤单
-                        # 让行情重新触发，避免旧挂单在支撑/压力位失效后继续等待错失时机。
-                        # 扩展：单笔 post_only 挂单同样超时自动撤（治理海量拒单与僵尸挂单）。
+                        # 等位/post_only 挂单超时重评撤单（文档 5.3），避免僵尸挂单
                         is_post_only = order_info.get("pending_tier") or order_info.get("order_type") == "post_only"
                         if is_post_only and state in ("live", "partially_filled"):
                             if order_info.get("pending_tier"):
@@ -276,6 +274,8 @@ class OrderTrackingMixin:
                             filled_qty = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, _acc_fill_full) if _acc_fill_full > 0 else 0.0
                             if filled_qty <= 0:
                                 filled_qty = quantity
+                            elif filled_qty > quantity:
+                                quantity = filled_qty  # r180：reduceOnly 平仓进位超量，按实际成交币数记账
                             # #426: 币数成交量回写 order_info —— 终态落盘 _persist_order_terminal 从这里取数
                             order_info["filled_quantity"] = filled_qty
                             self._notify_fill_callbacks({
@@ -415,10 +415,7 @@ class OrderTrackingMixin:
                             symbol_order = order_info.get("symbol", "")
 
                             if is_close_order:
-                                # 平仓订单：direction 应为「被平掉的持仓方向」(long/short)，而非下单 side。
-                                # pos_side 显式指定了持仓方向（平多 pos_side=long，平空 pos_side=short）。
-                                # 若依赖 _resolve_track_direction，direction="sell"(平多) 会被误解析为 "short"，
-                                # 导致 PnL 计算反向、trade_journal 把平仓误记为加仓。
+                                # 平仓单 direction=被平持仓方向（pos_side 优先）；退化为下单 side 时取反向持仓
                                 direction = order_info.get("pos_side", "")
                                 if direction not in ("long", "short"):
                                     # 兜底：_resolve_track_direction 返回下单 side（long/short 编码），
@@ -445,14 +442,19 @@ class OrderTrackingMixin:
                                     pos = self._trade_journal._open_positions[symbol_order]
                                     entry_price = pos.avg_cost
 
-                                # 路径2: 从数据库精确查询该symbol+strategy的open记录。
-                                # open_trade_id 始终查询（用于平仓回写关联），entry_price 仅在缺失时才从 open 记录回填。
-                                # P0-3: 网格策略使用 FIFO（最早优先）匹配，避免多层网格误关最新记录导致旧记录沦为 ghost_close
+                                # 路径2: 数据库 open 记录；open_trade_id 始终查询用于回写，entry_price 缺失才回填。
+                                # 网格 FIFO（最早优先）避免多层网格误关最新记录；r180 无同策略记录时跨策略 FIFO 兜底
                                 try:
                                     if "grid" in strategy_name.lower():
                                         open_rec = self.sqlite_storage.get_oldest_open_record(symbol_order, strategy_name)
                                     else:
                                         open_rec = self.sqlite_storage.get_latest_open_record(symbol_order, strategy_name)
+                                    if not open_rec:
+                                        open_rec = self.sqlite_storage.get_oldest_open_record(symbol_order)
+                                        if open_rec:
+                                            open_trade_id = open_rec["id"]
+                                            entry_price = entry_price or open_rec.get("filled_price") or open_rec.get("price")
+                                            logger.warning(f"r180: {symbol_order} 无 {strategy_name} open 记录，回退跨策略 FIFO {open_trade_id[:16]}...")
                                     if open_rec:
                                         open_trade_id = open_rec["id"]
                                         if not entry_price:
@@ -461,7 +463,7 @@ class OrderTrackingMixin:
                                             if entry_price and entry_price > 0:
                                                 logger.debug(f"Recovered entry_price={entry_price:.4f} from DB open record {open_trade_id[:16]}...")
                                 except Exception as e:
-                                    logger.warning(f"Failed to to query open record for {symbol_order}/{strategy_name}: {e}")
+                                    logger.warning(f"Failed to query open record for {symbol_order}/{strategy_name}: {e}")
 
                                 # 路径3: 兜底从order_info获取（但区分开仓价和平仓价）
                                 if not entry_price:
@@ -559,25 +561,19 @@ class OrderTrackingMixin:
                                     orders_to_remove.append(exchange_order_id)
                                     continue
 
-                                # 计算PnL：手动计算为基准，OKX返回值做校验
-                                # 手动计算：(平仓价 - 开仓价) * 数量 - 手续费
+                                # 手动计算兜底：(平仓价 - 开仓价) * 数量 - 手续费；OKX 返回 okx_pnl 优先
                                 if direction == "long":
                                     gross_pnl = (filled_price - entry_price) * quantity
                                 else:
                                     gross_pnl = (entry_price - filled_price) * quantity
                                 manual_pnl = gross_pnl - actual_fee
 
-                                # 交易所返回的 okx_pnl 是权威值（已扣资金费/手续费），优先采用；
-                                # manual_pnl 仅在 okx_pnl 缺失或为 0 时作为兜底。
-                                # 方向解析正确后二者应接近；不再因比值差异弃用 OKX 值，
-                                # 避免方向误判时反而采用错误的手动计算值。
                                 if okx_pnl != 0:
                                     pnl = okx_pnl
                                 else:
                                     pnl = manual_pnl
 
-                                # pnl_percent 基于 margin 计算（而非 entry_price*qty）
-                                # margin = entry_price * quantity / leverage
+                                # pnl_percent 基于 margin = entry_price * quantity / leverage
                                 position_value = entry_price * quantity
                                 margin_used = position_value / leverage if leverage > 0 else position_value
                                 pnl_percent = (pnl / margin_used * 100) if margin_used > 0 else 0
@@ -652,10 +648,7 @@ class OrderTrackingMixin:
                                     except Exception as e:
                                         logger.debug(f"RL agent feedback skipped: {e}")
 
-                                # P0-2: 计算滑点/点差成本，回写到 trade_records（修复 slippage_cost/spread_cost 恒为 0）
-                                # 两项参考价不同因而互不重叠：slippage 相对「我们实际挂出的价」，spread 相对
-                                # 「SlippageOptimizer 主动让出的比例」。post_only/market 不走优化器，offset 恒 0，
-                                # 吃穿价差的成本已落在 slippage_cost（参考价≈last≈中间价，成交在买/卖一）里。
+                                # P0-2: 滑点/点差成本互不重叠：slippage 相对实际挂出价，spread 相对优化器让出比例
                                 _exp_px = float(order_info.get("price", 0) or 0)
                                 _slip_cost = abs(_exp_px - filled_price) * quantity if _exp_px > 0 else 0.0
                                 _spread_offset = float(order_info.get("slippage_offset_applied", 0) or 0)
@@ -676,8 +669,7 @@ class OrderTrackingMixin:
                                     is_partial_close = open_qty > 0 and remaining_qty > 1e-8
 
                                     if is_partial_close:
-                                        # P2-1: 部分平仓：保持 open，回写剩余数量并累加已实现盈亏
-                                        # 累加 PnL 到 open 记录的 pnl 字段，全平时最终 PnL 包含所有部分平仓盈亏
+                                        # P2-1: 部分平仓保持 open，回写剩余数量并累加已实现盈亏
                                         existing_pnl = 0.0
                                         try:
                                             existing_pnl = float(open_rec.get("pnl", 0) or 0)

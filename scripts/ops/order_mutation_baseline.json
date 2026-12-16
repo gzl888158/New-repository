@@ -54,7 +54,7 @@
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 361,
+      "line": 461,
       "verdict": "own-scoped",
       "note": "#202（第43轮）由 place_order 迁至正门：按「交易所张数」给量、正门换算币数并夹到持仓上限，超即拒发。归属＝#124 在提交出口重问 + is_unowned_risk_order 账户风控豁免；clOrdId=build_own_clordid(tag='lev')。"
     },
@@ -69,7 +69,7 @@
       "origin": "exchange-enumerated",
       "guard": "file",
       "scope": "production",
-      "line": 563,
+      "line": 709,
       "verdict": "own-scoped",
       "note": "#202（第43轮）迁至正门（张→币、超额拒发）。持仓来自交易所枚举 ⇒ 豁免门禁必查（is_unowned_risk_order）；clOrdId=build_own_clordid(tag='rebal')。"
     },
@@ -84,7 +84,7 @@
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 1451,
+      "line": 1996,
       "verdict": "own-scoped",
       "note": "#91：两个优先级循环都过 own_algos(前缀 ∪ COM._active_orders)，用户手动条件单不撤。"
     },
@@ -99,7 +99,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1693,
+      "line": 2237,
       "verdict": "own-scoped",
       "note": "调用点/所在文件已带归属边界（ForeignOrderScope / ForeignAlgoScope / only_own）。"
     },
@@ -114,9 +114,24 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1705,
+      "line": 2249,
       "verdict": "engine-issued",
       "note": "自动风控/老化路径按 symbol 强平。作用对象是持仓而非挂单；同 symbol 上用户手动仓位会被一起平掉，口径未决见 #71。"
+    },
+    {
+      "id": "core/conditional_order_manager.py::ConditionalOrderManager._place_stop_loss_serialized::place_order",
+      "file": "core/conditional_order_manager.py",
+      "sink": "place_order",
+      "sink_kind": "direct",
+      "resolve": "client-attr",
+      "via": "reference",
+      "count": 1,
+      "origin": "local-registry",
+      "guard": "file",
+      "scope": "production",
+      "line": 1074,
+      "verdict": "engine-issued",
+      "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。r180：从 place_stop_loss 拆分为串行化主体/51261 重试两条路径，语义不变。"
     },
     {
       "id": "core/conditional_order_manager.py::ConditionalOrderManager._retry_order::place_order",
@@ -129,9 +144,24 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 610,
+      "line": 841,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
+    },
+    {
+      "id": "core/conditional_order_manager.py::ConditionalOrderManager._retry_sl_after_51261::place_order",
+      "file": "core/conditional_order_manager.py",
+      "sink": "place_order",
+      "sink_kind": "direct",
+      "resolve": "client-attr",
+      "via": "reference",
+      "count": 1,
+      "origin": "local-registry",
+      "guard": "file",
+      "scope": "production",
+      "line": 986,
+      "verdict": "engine-issued",
+      "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。r180：从 place_stop_loss 拆分为串行化主体/51261 重试两条路径，语义不变。"
     },
     {
       "id": "core/conditional_order_manager.py::ConditionalOrderManager._scan_position_age::close_position",
@@ -144,7 +174,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 2207,
+      "line": 2732,
       "verdict": "engine-issued",
       "note": "自动风控/老化路径按 symbol 强平。作用对象是持仓而非挂单；同 symbol 上用户手动仓位会被一起平掉，口径未决见 #71。"
     },
@@ -159,7 +189,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 2615,
+      "line": 3161,
       "verdict": "own-scoped",
       "note": "调用点/所在文件已带归属边界（ForeignOrderScope / ForeignAlgoScope / only_own）。"
     },
@@ -174,7 +204,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 2617,
+      "line": 3163,
       "verdict": "own-scoped",
       "note": "调用点/所在文件已带归属边界（ForeignOrderScope / ForeignAlgoScope / only_own）。"
     },
@@ -189,7 +219,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1154,
+      "line": 1519,
       "verdict": "own-scoped",
       "note": "调用点/所在文件已带归属边界（ForeignOrderScope / ForeignAlgoScope / only_own）。"
     },
@@ -204,7 +234,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1156,
+      "line": 1521,
       "verdict": "own-scoped",
       "note": "调用点/所在文件已带归属边界（ForeignOrderScope / ForeignAlgoScope / only_own）。"
     },
@@ -219,7 +249,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1096,
+      "line": 1463,
       "verdict": "own-scoped",
       "note": "调用点/所在文件已带归属边界（ForeignOrderScope / ForeignAlgoScope / only_own）。"
     },
@@ -234,7 +264,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1098,
+      "line": 1465,
       "verdict": "own-scoped",
       "note": "调用点/所在文件已带归属边界（ForeignOrderScope / ForeignAlgoScope / only_own）。"
     },
@@ -247,9 +277,9 @@
       "via": "reference",
       "count": 1,
       "origin": "exchange-enumerated",
-      "guard": "file",
+      "guard": "fn",
       "scope": "production",
-      "line": 2273,
+      "line": 2805,
       "verdict": "own-scoped",
       "note": "调用点/所在文件已带归属边界（ForeignOrderScope / ForeignAlgoScope / only_own）。"
     },
@@ -262,9 +292,9 @@
       "via": "reference",
       "count": 1,
       "origin": "exchange-enumerated",
-      "guard": "file",
+      "guard": "fn",
       "scope": "production",
-      "line": 2275,
+      "line": 2807,
       "verdict": "own-scoped",
       "note": "调用点/所在文件已带归属边界（ForeignOrderScope / ForeignAlgoScope / only_own）。"
     },
@@ -279,22 +309,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1812,
-      "verdict": "engine-issued",
-      "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
-    },
-    {
-      "id": "core/conditional_order_manager.py::ConditionalOrderManager.place_stop_loss::place_order",
-      "file": "core/conditional_order_manager.py",
-      "sink": "place_order",
-      "sink_kind": "direct",
-      "resolve": "client-attr",
-      "via": "reference",
-      "count": 2,
-      "origin": "local-registry",
-      "guard": "file",
-      "scope": "production",
-      "line": 735,
+      "line": 2354,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -309,7 +324,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 878,
+      "line": 1189,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -324,7 +339,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1088,
+      "line": 1111,
       "verdict": "own-scoped",
       "note": "#202（第43轮）回撤逐档减仓迁至正门：旧写法把 PositionSnapshot.quantity（张）当币数直喂 place_order，8 张仓的 50% 减仓会下成 40 张。归属＝同文件 is_protected_symbol 豁免过滤（#96/#166 族）；clOrdId=build_own_clordid(tag='dd')；回执 _failed/None 即判未减，不再伪造 RiskEvent。"
     },
@@ -339,7 +354,7 @@
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 203,
+      "line": 202,
       "verdict": "own-scoped",
       "note": "出口本体默认 only_own=True；请求体 all_orders=true 才全账户撤单，skipped_foreign 回显给操作人。"
     },
@@ -354,7 +369,7 @@
       "origin": "exchange-enumerated",
       "guard": "file",
       "scope": "production",
-      "line": 262,
+      "line": 261,
       "verdict": "operator-ack",
       "note": "操作人显式触发的干预动作（看板/接口点了才动），风险由操作人承担并留审计。 作用对象是持仓而非挂单；同 symbol 上用户手动仓位会被一起平掉，口径未决见 #71。"
     },
@@ -474,7 +489,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1110,
+      "line": 1167,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -504,7 +519,7 @@
       "origin": "exchange-enumerated",
       "guard": "none",
       "scope": "production",
-      "line": 135,
+      "line": 158,
       "verdict": "engine-issued",
       "note": "ordId 来自本地登记/事件流（本系统自己下的单），非交易所枚举。"
     },
@@ -519,7 +534,7 @@
       "origin": "local-registry",
       "guard": "none",
       "scope": "production",
-      "line": 433,
+      "line": 443,
       "verdict": "engine-issued",
       "note": "ordId 来自本地登记/事件流（本系统自己下的单），非交易所枚举。"
     },
@@ -562,9 +577,9 @@
       "via": "reference",
       "count": 1,
       "origin": "local-registry",
-      "guard": "none",
+      "guard": "file",
       "scope": "production",
-      "line": 555,
+      "line": 565,
       "verdict": "engine-issued",
       "note": "ordId 来自本地登记/事件流（本系统自己下的单），非交易所枚举。"
     },
@@ -577,9 +592,9 @@
       "via": "reference",
       "count": 1,
       "origin": "local-registry",
-      "guard": "none",
+      "guard": "fn",
       "scope": "production",
-      "line": 345,
+      "line": 355,
       "verdict": "engine-issued",
       "note": "自动风控/老化路径按 symbol 强平。作用对象是持仓而非挂单；同 symbol 上用户手动仓位会被一起平掉，口径未决见 #71。"
     },
@@ -594,7 +609,7 @@
       "origin": "local-registry",
       "guard": "fn",
       "scope": "production",
-      "line": 325,
+      "line": 357,
       "verdict": "engine-issued",
       "note": "自动风控/老化路径按 symbol 强平。作用对象是持仓而非挂单；同 symbol 上用户手动仓位会被一起平掉，口径未决见 #71。"
     },
@@ -609,7 +624,7 @@
       "origin": "local-registry",
       "guard": "none",
       "scope": "production",
-      "line": 368,
+      "line": 371,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -684,7 +699,7 @@
       "origin": "exchange-enumerated",
       "guard": "none",
       "scope": "production",
-      "line": 363,
+      "line": 438,
       "verdict": "engine-issued",
       "note": "撤单 id 来自事件日志（只回放本系统写的事件），get_orders() 仅用于确认是否仍在交易所；#90 修好实参顺序与 sCode 判定后此路径才真正生效（激活风险见台账）。"
     },
@@ -699,7 +714,7 @@
       "origin": "exchange-enumerated",
       "guard": "none",
       "scope": "production",
-      "line": 569,
+      "line": 590,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -714,7 +729,7 @@
       "origin": "local-registry",
       "guard": "fn",
       "scope": "production",
-      "line": 511,
+      "line": 513,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -729,7 +744,7 @@
       "origin": "local-registry",
       "guard": "fn",
       "scope": "production",
-      "line": 266,
+      "line": 267,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -744,7 +759,7 @@
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 404,
+      "line": 405,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -759,7 +774,7 @@
       "origin": "local-registry",
       "guard": "fn",
       "scope": "production",
-      "line": 424,
+      "line": 425,
       "verdict": "own-scoped",
       "note": "#202（第43轮）迁至正门：executor 信号 quantity 改投币数，直发回退走正门。函数内 is_protected_symbol/is_unowned_risk_order 门禁（#71/#96）；clOrdId=build_own_clordid(tag='corr')；拒单按 failed 计数，不再当成功 break（原缺陷：一次拒单即记 reduced）。"
     },
@@ -774,7 +789,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 951,
+      "line": 1818,
       "verdict": "own-scoped",
       "note": "#202（第43轮）迁至正门（张→币），executor 信号同样改投币数。归属＝#96/#124；clOrdId=build_own_clordid(tag='close')；保留 50011/50013/50014 密钥轮换重试语义。"
     },
@@ -789,7 +804,7 @@
       "origin": "local-registry",
       "guard": "file",
       "scope": "production",
-      "line": 1018,
+      "line": 1896,
       "verdict": "own-scoped",
       "note": "#202（第43轮）迁至正门（张→币）。归属＝#96/#124；clOrdId=build_own_clordid(tag='reduce')；直发回退按回执判成败（#180/#183 词汇：拒单＝未处置，不许记 executed）。"
     },
@@ -804,7 +819,7 @@
       "origin": "exchange-enumerated",
       "guard": "none",
       "scope": "production",
-      "line": 265,
+      "line": 272,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -819,7 +834,7 @@
       "origin": "exchange-enumerated",
       "guard": "none",
       "scope": "production",
-      "line": 204,
+      "line": 211,
       "verdict": "engine-issued",
       "note": "新建订单出口：对象不是既有单，无归属问题；okxqt 前缀是后续撤单判定的依据。"
     },
@@ -909,7 +924,7 @@
       "origin": "exchange-enumerated",
       "guard": "file",
       "scope": "production",
-      "line": 563,
+      "line": 606,
       "verdict": "own-scoped",
       "note": "#93：自愈清挂单改走 own_orders，用户手动开仓单不再被静默撤；reduceOnly 仍保留。"
     },
@@ -924,7 +939,7 @@
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 608,
+      "line": 671,
       "verdict": "own-scoped",
       "note": "#190（第41轮）补豁免门禁 + 自有前缀，#202（第43轮）再迁正门：按交易所全量持仓取数 ⇒ 量纲必须是张。clOrdId=build_own_clordid(tag='close')；豁免/失败分开计数。"
     },
@@ -939,7 +954,7 @@
       "origin": "exchange-enumerated",
       "guard": "fn",
       "scope": "production",
-      "line": 411,
+      "line": 450,
       "verdict": "own-scoped",
       "note": "#190（第41轮）原 note 的前缀依据不存在（从未传 clOrdId），现已补 is_unowned_risk_order + build_own_clordid；#202（第43轮）迁正门：50% 减仓旧写法把张当币 ⇒ 10×（ETH）放大，reduceOnly 被交易所截断成整仓平掉。reduced/exempt/failed 三计数分开记账。"
     }

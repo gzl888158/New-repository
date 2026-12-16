@@ -1,17 +1,5 @@
-"""企业级资金变动自适应检测模块。
-
-= 功能概览 =
-1. 权益曲线追踪：SMA/EMA 平滑、峰值记录、回撤计算
-2. 资金变动事件检测：充值/提现、增长/衰退趋势、恢复检测、里程碑跨越
-3. 自适应响应：增长模式、衰退模式、恢复模式、紧急模式
-4. 风险参数动态输出：仓位乘数、信号质量阈值、策略权重
-
-= 设计原则 =
-- 所有检测基于统计显著性，避免单次波动误触发
-- 小账户（<100 USDT）与大账户使用不同灵敏度
-- 充值/提现检测需排除 PnL 干扰
-- 紧急模式优先级最高，覆盖所有其他模式
-"""
+"""企业级资金变动自适应检测模块：权益曲线/SMA/EMA、充值提现检测、自适应风险参数输出。
+设计原则：统计显著性避免误触发；充值/提现检测排除 PnL 干扰；紧急模式优先级最高。"""
 
 import os
 import json
@@ -36,9 +24,7 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
     return f
 
 
-# ═══════════════════════════════════════════════════════════════
 # 数据模型
-# ═══════════════════════════════════════════════════════════════
 
 class EquityMode(Enum):
     """资金变动模式"""
@@ -94,9 +80,7 @@ class EquityEvent:
     details: Dict[str, Any] = field(default_factory=dict)
 
 
-# ═══════════════════════════════════════════════════════════════
 # 核心模块
-# ═══════════════════════════════════════════════════════════════
 
 def _ledger_observation(reference_equity: float) -> Dict[str, Any]:
     """r138（E1）：observe-only——单一 Equity Ledger 对读（不参与任何判定）。
@@ -116,16 +100,7 @@ def _ledger_observation(reference_equity: float) -> Dict[str, Any]:
 
 
 class EquityMonitor:
-    """企业级资金变动自适应检测器。
-
-    用法：
-        monitor = EquityMonitor(config)
-        await monitor.start()
-        # 每 30 秒喂入一次权益数据
-        monitor.feed(equity=56.67, available=42.0, margin=14.0, upl=0.02)
-        # 获取自适应参数
-        params = monitor.get_adaptive_params()
-    """
+    """企业级资金变动自适应检测器：monitor.feed(equity=..., available=..., margin=..., upl=...)。"""
 
     # ── 里程碑阈值（USDT）──
     MILESTONES = [50, 100, 200, 500, 1000, 2000, 5000, 10000]
@@ -260,9 +235,7 @@ class EquityMonitor:
         # r175（T1.2）：外部资金变动回调（GlobalRiskControl 注册，同步峰值族）
         self._external_flow_callback: Optional[callable] = None
 
-    # ═══════════════════════════════════════════════════════════════
     # 生命周期
-    # ═══════════════════════════════════════════════════════════════
 
     async def start(self):
         """启动监控"""
@@ -295,9 +268,7 @@ class EquityMonitor:
                 logger.debug(f"EquityMonitor loop error: {e}")
             await asyncio.sleep(5)
 
-    # ═══════════════════════════════════════════════════════════════
     # 核心：数据喂入 + 事件检测
-    # ═══════════════════════════════════════════════════════════════
 
     def set_equity_adjustment(self, adjustment: float) -> None:
         """r117（#500）：推送跟单/框架外权益调整量（≥0，USDT）。
@@ -328,16 +299,7 @@ class EquityMonitor:
     def feed(self, equity: float, available: float = 0.0,
              margin: float = 0.0, upl: float = 0.0,
              external_flow: float = 0.0) -> Optional[EquityEvent]:
-        """喂入一次权益数据，返回检测到的事件（如有）。
-
-        Args:
-            equity: 总权益 (USDT)
-            available: 可用余额
-            margin: 已用保证金
-            upl: 未实现盈亏
-            external_flow: 账单流水识别的账户间划转增量（USDT）。非 0 时直接按
-                外部资金变动重锚基准，跳过百分比阈值检测——小额划转（<5%）不会漏判。
-        """
+        """喂入一次权益数据，返回检测到的事件（如有）。external_flow 非 0 时按账单流水直接重锚基准。"""
         if equity <= 0:
             return None
 
@@ -356,8 +318,8 @@ class EquityMonitor:
         now = datetime.now()
         event: Optional[EquityEvent] = None
 
-        # ── 0. 账单流水的精确外部划转（小额划转低于百分比阈值时由此兜底）──
-        if external_flow != 0:
+        # ── 0. 账单流水的精确外部划转（小额划转兜底；与近期启发式同笔则合并去重，r180）──
+        if external_flow != 0 and not self._merge_duplicate_flow(external_flow, now):
             equity_before = self._last_known_equity
             change_pct = abs(external_flow) / equity_before if equity_before > 0 else 0.0
             event_type = (EquityEventType.DEPOSIT if external_flow > 0
@@ -445,16 +407,64 @@ class EquityMonitor:
 
         return event
 
-    # ═══════════════════════════════════════════════════════════════
     # 充值/提现检测
-    # ═══════════════════════════════════════════════════════════════
+
+    def _merge_duplicate_flow(self, amount: float, now: datetime) -> bool:
+        """r180：账单划转与 300s 内同向同额（容差 max(0.1, 1%)）启发式记录视为同笔，合并金额不改基准。"""
+        flow_type = "deposit" if amount > 0 else "withdrawal"
+        tol = max(0.1, abs(amount) * 0.01)
+        for entry in reversed(self._recent_external_flows):
+            if entry.get("type") != flow_type:
+                continue
+            ts = entry.get("timestamp")
+            try:
+                dt = datetime.fromisoformat(ts) if isinstance(ts, str) else ts
+                age = (now - dt).total_seconds()
+            except (ValueError, TypeError):
+                continue
+            if 0 <= age <= 300 and abs(_safe_float(entry.get("amount")) - amount) <= tol:
+                entry["amount"] = float(amount)
+                entry["source"] = "transfer_bill"
+                logger.info(
+                    f"[r180] 账单划转 {amount:+.2f} 与 {age:.0f}s 前 {flow_type} 记录同笔，"
+                    f"合并金额并跳过重复重锚"
+                )
+                return True
+        return False
+
+    @staticmethod
+    def _collapse_duplicate_flows(flows: List[Any]) -> List[Dict[str, Any]]:
+        """r180：折叠 300s 内同向同额重复外部资金记录，保留最新一条（账单口径优先）。"""
+        kept: List[Dict[str, Any]] = []
+        for f in flows:
+            if not isinstance(f, dict):
+                continue
+            dup_idx = None
+            try:
+                ft = datetime.fromisoformat(f.get("timestamp"))
+            except (TypeError, ValueError):
+                ft = None
+            if ft is not None:
+                fa = _safe_float(f.get("amount"))
+                for i in range(len(kept) - 1, -1, -1):
+                    k = kept[i]
+                    if k.get("type") != f.get("type"):
+                        continue
+                    try:
+                        dt = (ft - datetime.fromisoformat(k.get("timestamp"))).total_seconds()
+                    except (TypeError, ValueError):
+                        continue
+                    if 0 <= dt <= 300 and abs(fa - _safe_float(k.get("amount"))) <= max(0.1, abs(fa) * 0.01):
+                        dup_idx = i
+                        break
+            if dup_idx is not None:
+                kept.pop(dup_idx)
+            kept.append(dict(f))
+        return kept
 
     def _detect_deposit_withdrawal(self, now: datetime, equity: float,
                                    upl: float) -> Optional[EquityEvent]:
-        """检测充值/提现事件。
-
-        判断逻辑：权益变化幅度 > 阈值，且变化量与 PnL 变化不匹配。
-        """
+        """检测充值/提现事件：权益变化幅度 > 阈值，且变化量与 PnL 变化不匹配。"""
         if self._last_known_equity <= 0:
             return None
 
@@ -501,9 +511,7 @@ class EquityMonitor:
                 details={"amount": non_pnl_change, "upl_change": upl_change},
             )
 
-    # ═══════════════════════════════════════════════════════════════
     # 外部资金变动基准重建
-    # ═══════════════════════════════════════════════════════════════
 
     def _reset_baseline(self, equity: float, reason: str):
         """外部资金变动（充值/提现/划转）时重建回撤基准。
@@ -547,9 +555,7 @@ class EquityMonitor:
             f"not treated as trade drawdown"
         )
 
-    # ═══════════════════════════════════════════════════════════════
     # 峰值/回撤
-    # ═══════════════════════════════════════════════════════════════
 
     def _update_peaks(self, equity: float, now: datetime):
         """更新峰值和回撤数据"""
@@ -578,9 +584,7 @@ class EquityMonitor:
                 if drawdown > 0.05:
                     logger.info(f"NEW MAX DRAWDOWN: {drawdown:.1%} from peak {self._peak_equity:.2f}")
 
-    # ═══════════════════════════════════════════════════════════════
     # SMA/EMA
-    # ═══════════════════════════════════════════════════════════════
 
     def _update_smas(self, equity: float):
         """更新短期/长期 SMA 和 EMA"""
@@ -623,9 +627,7 @@ class EquityMonitor:
         self._history.append(snapshot)
         return snapshot
 
-    # ═══════════════════════════════════════════════════════════════
     # 趋势检测
-    # ═══════════════════════════════════════════════════════════════
 
     def _detect_trend_change(self, now: datetime, equity: float) -> Optional[EquityEvent]:
         """检测趋势变化：增长/衰退/恢复"""
@@ -713,9 +715,7 @@ class EquityMonitor:
 
         return None
 
-    # ═══════════════════════════════════════════════════════════════
     # 紧急模式
-    # ═══════════════════════════════════════════════════════════════
 
     def _detect_emergency(self, now: datetime, equity: float) -> Optional[EquityEvent]:
         """检测紧急下跌和恢复"""
@@ -774,9 +774,7 @@ class EquityMonitor:
 
         return None
 
-    # ═══════════════════════════════════════════════════════════════
     # 里程碑
-    # ═══════════════════════════════════════════════════════════════
 
     def _detect_milestone(self, now: datetime, equity: float) -> Optional[EquityEvent]:
         """检测里程碑跨越"""
@@ -807,9 +805,7 @@ class EquityMonitor:
 
         return None
 
-    # ═══════════════════════════════════════════════════════════════
     # 自适应参数
-    # ═══════════════════════════════════════════════════════════════
 
     def _update_adaptive_params(self, now: datetime, equity: float,
                                 snapshot: EquitySnapshot):
@@ -1009,9 +1005,7 @@ class EquityMonitor:
             return "large"
         return "xlarge"
 
-    # ═══════════════════════════════════════════════════════════════
     # 公共接口
-    # ═══════════════════════════════════════════════════════════════
 
     def get_adaptive_params(self) -> Dict[str, Any]:
         """获取当前自适应参数，供外部模块（AdaptiveController 等）使用"""
@@ -1088,9 +1082,7 @@ class EquityMonitor:
         """设置告警回调"""
         self._alert_callback = callback
 
-    # ═══════════════════════════════════════════════════════════════
     # 持久化
-    # ═══════════════════════════════════════════════════════════════
 
     def _save_state(self):
         """保存状态到文件"""
@@ -1159,6 +1151,7 @@ class EquityMonitor:
             # 外部资金变动追踪恢复（充值/提现/划转）
             flows = state.get("recent_external_flows", [])
             if isinstance(flows, list):
+                flows = self._collapse_duplicate_flows(flows)
                 self._recent_external_flows = deque(flows[-20:], maxlen=20)
             self._baseline_equity = state.get("baseline_equity", 0.0)
             self._profit_reserve_baseline = _safe_float(

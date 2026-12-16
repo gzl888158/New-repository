@@ -531,10 +531,7 @@ class ExternalTransferTracker:
 
 class PeriodBaselineReanchor:
     """外部划转（充值/提现/账户间划转）后平移日/时/周起始权益。
-
-    双通道：①账单流水精确认领小额划转；②百分比启发式兜底。
-    同一笔划转两通道都识别到时只记一次（账单为准，启发式已平移的额度只补差额）。
-    """
+    双通道：①账单流水精确认领；②百分比启发式兜底；同笔两通道只记一次（账单为准，启发式已平移额度只补差额）。"""
 
     def __init__(self, threshold: float, dedupe_window: float = 300.0):
         self._threshold = threshold
@@ -543,9 +540,8 @@ class PeriodBaselineReanchor:
         self._heuristic_ts = 0.0
 
     def apply(self, risk, equity: float, upl: float) -> None:
-        # r139（E4）消费切换：ledger 水印新鲜（≤120s）→ 用 v2 净流并清空旧 tracker
-        # 待消费增量（同源流水，防双计）；过期 → EXTERNAL_FLOW_STALE 告警并回退旧
-        # 账单通道＋启发式；无 ledger 接口（装载前/旧装配）→ r122 行为原样。
+        # r139（E4）消费切换：ledger 新鲜（≤120s）→ 用 v2 净流并清空旧 tracker（同源防双计）；
+        # 过期 → STALE 告警回退旧账单通道＋启发式；无 ledger 接口 → r122 行为原样。
         bill_flow = 0.0
         ledger_fresh = False
         try:
@@ -560,9 +556,8 @@ class PeriodBaselineReanchor:
                         ledger = None
                 if ledger is not None:
                     try:
-                        # fail-closed：只有显式 bool True 才视为新鲜。MagicMock/
-                        # 鸭子类型垃圾接口的 is_fresh() 真值不算——否则会劫持
-                        # legacy 通道并清空未消费的 tracker 增量（r231 测试面）。
+                        # fail-closed：只有显式 bool True 新鲜；MagicMock/鸭子垃圾接口的
+                        # is_fresh() 真值不算，否则会劫持 legacy 通道并清空未消费增量。
                         ledger_fresh = ledger.is_fresh() is True
                     except Exception:
                         ledger_fresh = False
@@ -572,9 +567,8 @@ class PeriodBaselineReanchor:
                             if (isinstance(delta, (int, float))
                                     and not isinstance(delta, bool)):
                                 bill_flow = float(delta)
-                                # 防双计：数值增量已由 ledger 记账，清空 legacy
-                                # tracker 增量（同源流水）。消费异常/非法类型时
-                                # 不清空，保持回退通道完整。
+                                # 防双计：数值增量已由 ledger 记账，清空同源 legacy tracker
+                                # 增量；消费异常/非法类型时不清空，保持回退通道完整。
                                 try:
                                     am.consume_external_flow_delta()
                                 except Exception:
@@ -619,16 +613,20 @@ class PeriodBaselineReanchor:
 
         if transfer_flow == 0:
             return
+        if abs(transfer_flow) < 0.01:
+            logger.info(
+                f"[r180] 外部划转两通道差额 {transfer_flow:+.4f} USDT 低于 0.01 阈值，"
+                f"按同笔去重跳过重锚（equity {last_equity:.2f} -> {equity:.2f}）"
+            )
+            return
         logger.warning(
             f"External transfer detected: equity {last_equity:.2f} -> {equity:.2f} "
             f"(flow {transfer_flow:+.2f} USDT), re-anchoring daily/hourly/weekly baseline"
         )
-        # r122：净流出必须同步下移三处峰值，否则提现会被记成回撤。
-        # 12-06 事故：出金 298.95 后引擎峰值仍停在 727.667，重启即 15.98% 假回撤。
-        # floor 到当前权益：下移幅度再大也不把峰值压到权益以下（避免制造负回撤）。
+        # r122：净流出同步下移峰值（否则提现记成回撤，12-06 事故出金后假回撤 15.98%）；
+        # floor 到当前权益，避免峰值低于权益制造负回撤。
         if transfer_flow < 0:
-            # r175（T1.2）：EquityMonitor 回调可能已同步下移过同一笔；用单次标记去重，
-            # 防止两通道各下移一次（会二次压低峰值）。
+            # r175（T1.2）：EquityMonitor 回调可能已同步下移同一笔；单次标记去重防二次压低峰值。
             seen = getattr(risk, "_peak_flow_seen", None)
             already_synced = bool(seen(transfer_flow)) if callable(seen) else False
             shifted = {}

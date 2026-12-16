@@ -2,7 +2,8 @@
 
 口径：交易所 (symbol, side) 净持仓（张 × ctVal → 币数）为准，本地 open 记录按 (symbol, side) 聚合。
 - 交易所无该方向持仓 → 整组 ghost_close（需连续两轮确认，过滤在途订单/瞬时缺数）
-- 本地聚合量 > 交易所净量 → 超额按 create_time FIFO ghost_close，单条超过超额则跳过不误关
+- 本地聚合量 > 交易所净量 → 超额按 create_time FIFO ghost_close；单条量 > 超额则部分裁剪
+  到净仓剩余量（r180：重算 margin，保留 open），残余清空后确认计数归零
 - 本地聚合量 < 交易所净量 → 仅告警不动库（欠账方向误关会杀真实持仓）
 - manual_close 记录不入账也不清理
 - API 失败（None）→ fail-closed 不动库
@@ -90,7 +91,7 @@ async def test_first_cycle_only_records_drift_no_write():
 
 @pytest.mark.asyncio
 async def test_excess_closed_fifo_on_second_cycle():
-    """第二轮确认后：超额按 create_time FIFO 关闭，保留较新层级；pnl 留空待账单回填。"""
+    """第二轮确认后：超额按 create_time FIFO 关闭，尾部大记录部分裁剪至净仓；pnl 留空待账单回填。"""
     records = [_rec("r-old", "SUI-USDT-SWAP", "short", 10, 60),
                _rec("r-mid", "SUI-USDT-SWAP", "short", 9, 30),
                _rec("r-new", "SUI-USDT-SWAP", "short", 26, 10)]
@@ -99,20 +100,25 @@ async def test_excess_closed_fifo_on_second_cycle():
     await reconciler._reconcile_open_positions()  # 首轮：仅计数
     result = await reconciler._reconcile_open_positions()  # 次轮：清理
 
-    # local=45, exch=20, excess=25：r-old(10)、r-mid(9) 关闭后 excess=6，r-new(26)>6 跳过
+    # local=45, exch=20, excess=25：r-old(10)、r-mid(9) 关闭后 excess=6；r-new(26) 裁成 20 保留 open
     assert result["ghost_positions_cleaned"] == 2
-    assert _closed_ids(storage) == ["r-old", "r-mid"]
+    assert result["qty_trimmed"] == 1
+    assert _closed_ids(storage) == ["r-old", "r-mid", "r-new"]
     updates = storage.update_trade_record.call_args_list[0].args[1]
     assert updates["status"] == "closed"
     assert updates["exit_reason"] == "ghost_close"
     assert "pnl" not in updates  # pnl 保持 null 待 bills 回填
+    trim_updates = storage.update_trade_record.call_args_list[2].args[1]
+    assert trim_updates["quantity"] == pytest.approx(20.0)
+    assert trim_updates["margin"] == pytest.approx(20.0)  # price=1.0, leverage 缺省 1
+    assert "status" not in trim_updates
     # 清理后漂移计数已重置
     assert ("SUI-USDT-SWAP", "short") not in reconciler._qty_drift_cycles
 
 
 @pytest.mark.asyncio
-async def test_oversize_single_record_skipped_not_closed():
-    """单条记录数量超过超额 → 跳过不关（避免把真实持仓误标 closed），漂移下轮继续观察。"""
+async def test_oversize_single_record_trimmed_to_net_not_closed():
+    """单条记录数量超过超额 → 部分裁剪到交易所净量并保留 open，绝不整条误关。"""
     records = [_rec("r-big", "SUI-USDT-SWAP", "short", 60, 60)]
     reconciler, storage, _ = _make(records, [_pos("SUI-USDT-SWAP", "short", 20)])
 
@@ -120,7 +126,12 @@ async def test_oversize_single_record_skipped_not_closed():
     result = await reconciler._reconcile_open_positions()
 
     assert result["ghost_positions_cleaned"] == 0
-    storage.update_trade_record.assert_not_called()
+    assert result["qty_trimmed"] == 1
+    storage.update_trade_record.assert_called_once()
+    updates = storage.update_trade_record.call_args_list[0].args[1]
+    assert updates["quantity"] == pytest.approx(20.0)
+    assert "status" not in updates
+    assert ("SUI-USDT-SWAP", "short") not in reconciler._qty_drift_cycles
 
 
 @pytest.mark.asyncio

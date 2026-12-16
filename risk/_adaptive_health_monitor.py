@@ -1,7 +1,5 @@
-"""
-AdaptiveHealthMonitorMixin（从 risk/adaptive_controller.py 提取）
-仅依赖 self.* 状态（AdaptiveController.__init__ 初始化），不单独实例化。
-"""
+"""AdaptiveHealthMonitorMixin（从 risk/adaptive_controller.py 提取）：仅依赖 self.* 状态，
+由 AdaptiveController.__init__ 初始化，不单独实例化。"""
 import asyncio
 import uuid
 from datetime import datetime
@@ -114,10 +112,8 @@ class AdaptiveHealthMonitorMixin:
             if daily_pnl < -initial_capital * daily_max:
                 await self._alert("daily_loss_limit", f"当日亏损 {daily_pnl:.2f} 超过阈值", "warning")
 
-            # 保证金使用率检查：account.margin_rate = used_margin / total_equity
-            # 阈值对齐资金利用率逻辑：85% 是目标利用率（仅 warning）；
-            # 只有 >95%（与 _check_capital_utilization 的 high 阈值一致）才视为强平风险 CRITICAL。
-            # 注意：这是账户级使用率，单仓位的维持保证金率检查由 global_risk.py 负责
+            # 保证金使用率：85% warning；>95% 才视为强平风险 CRITICAL（单仓维持保证金率由 global_risk 负责）
+            # 注意：这是账户级使用率
             margin_rate = getattr(account, "margin_rate", None)
             try:
                 margin_rate = float(margin_rate) if margin_rate is not None else None
@@ -210,19 +206,38 @@ class AdaptiveHealthMonitorMixin:
                         if ct.timestamp() >= start_time.timestamp():
                             db_realized_pnl += (t.get("pnl") or 0.0)
 
-            # 偏差 = 实际变化 - 已实现PnL - 未实现PnL（近似）
-            # 正常情况下偏差应该很小（主要是手续费误差）
-            deviation = abs(actual_change - db_realized_pnl)
+            # r180：扣除窗口内已登记外部资金流（入金/出金，折叠去重），避免把充值算作权益异常
+            external_flow_total = 0.0
+            try:
+                mon = getattr(self, "_equity_monitor", None)
+                flows = getattr(mon, "_recent_external_flows", None) if mon is not None else None
+                if flows:
+                    collapse = getattr(mon, "_collapse_duplicate_flows", None)
+                    entries = collapse(list(flows)) if callable(collapse) else list(flows)
+                    for f in entries:
+                        ts = f.get("timestamp") if isinstance(f, dict) else None
+                        if isinstance(ts, str):
+                            ts = datetime.fromisoformat(ts)
+                        if isinstance(ts, datetime) and ts.timestamp() >= start_time.timestamp():
+                            external_flow_total += float(f.get("amount") or 0.0)
+            except (TypeError, ValueError, AttributeError) as flow_err:
+                logger.debug(f"External flow adjustment skipped: {flow_err}")
+                external_flow_total = 0.0
+            effective_change = actual_change - external_flow_total
+            # 偏差 = (实际变化 - 外部资金流) - 已实现PnL；正常仅手续费误差
+            deviation = abs(effective_change - db_realized_pnl)
             deviation_pct = deviation / first_equity if first_equity > 0 else 0
 
             if deviation_pct > 0.05:  # 偏差超过5%
                 await self._alert(
                     "equity_mismatch",
-                    f"权益偏差过大: 实际变化 {actual_change:+.2f}, 数据库已实现 {db_realized_pnl:+.2f}, "
+                    f"权益偏差过大: 实际变化 {effective_change:+.2f}（权益 {actual_change:+.2f}, "
+                    f"外部资金 {external_flow_total:+.2f}）, 数据库已实现 {db_realized_pnl:+.2f}, "
                     f"偏差 {deviation:.2f} ({deviation_pct:.1%})",
                     "warning"
                 )
-                logger.warning(f"Equity anomaly detected: actual={actual_change:+.4f}, db_pnl={db_realized_pnl:+.4f}, "
+                logger.warning(f"Equity anomaly detected: actual={effective_change:+.4f}, "
+                               f"ext_flow={external_flow_total:+.4f}, db_pnl={db_realized_pnl:+.4f}, "
                                f"deviation={deviation:.4f} ({deviation_pct:.1%})")
         except Exception as e:
             logger.error(f"Equity anomaly check failed: {e}")
@@ -292,12 +307,8 @@ class AdaptiveHealthMonitorMixin:
 
     async def _filter_spot_verified_ghosts(self, ghosts: list,
                                            db_positions: dict) -> list:
-        """按钱包现金余额复核现货幽灵仓，只保留确实没有持币的那些（fail-closed）。
-
-        /account/positions 只返回衍生品，现货 open 记录在该口径下天然"不存在"；
-        60 秒一轮的健康检查会立刻把它们写成 ghost_close+pnl=0，持久现货持仓的账本
-        因此会被静默摧毁。核验不出来（余额查询失败、记录仍在宽限期）一律不判死。
-        """
+        """按钱包现金余额复核现货幽灵仓，只保留确实无持币者（fail-closed）。
+        /account/positions 不含现货；核验不出来（余额查询失败、宽限期）一律不判死。"""
         if not any(is_spot_ghost_key(key) for key in ghosts):
             return ghosts
         holdings = await asyncio.to_thread(fetch_spot_holdings, self.okx_client)
@@ -324,11 +335,7 @@ class AdaptiveHealthMonitorMixin:
 
             db_open = self.sqlite_storage.get_trade_records_by_status("open")
 
-            # P7-4 保护：get_positions() 在异常/网络抖动/代理半死/API 限流时静默返回空列表 []，
-            # 与「账户真实空仓」无法区分。若此时 DB 仍有 open 记录，按空结果对账会把所有真实持仓
-            # 误判为 ghost_close（历史事故：2026-09-15 00:16 SOL/XRP 空单被批量误关，引发
-            # ghost_close→sync 回灌震荡循环，最终平仓关联到 sync 记录、PnL 归属错乱）。
-            # 因此「空结果 + 存在 open 记录」视为查询失败，跳过本次对账（fail-closed，宁可不清理）。
+            # P7-4 fail-closed：「空结果 + 存在 open 记录」视为查询失败跳过（历史 2026-09-15 SOL/XRP 误 ghost_close）。
             if not positions and db_open:
                 invalidate_manual_margin_snapshot(self)
                 logger.warning(
@@ -375,9 +382,7 @@ class AdaptiveHealthMonitorMixin:
                 logger.warning(f"Found {len(ghosts)} ghost positions: {ghosts}")
                 for g in ghosts:
                     rec = db_positions[g]
-                    # 幽灵持仓的 pnl 无法从本地数据准确核算（entry/quantity 可能陈旧、量纲也可能不一致），
-                    # 一律不写 pnl（留 NULL），交由 PnLReconciler 用 OKX 平仓账单的权威 pnl 精确对账，
-                    # 避免用 mark_price 估算出假数据（历史事故：单笔被算成 +71% 或真实亏损 3.7 倍）。
+                    # 幽灵仓不写 pnl（留 NULL），交 PnLReconciler 用 OKX 平仓账单权威回填
                     updates = {
                         "status": "closed",
                         "close_time": datetime.now().isoformat(),
@@ -386,8 +391,7 @@ class AdaptiveHealthMonitorMixin:
                     self.sqlite_storage.update_trade_record(rec.get("id"), updates)
                 logger.info(f"Cleaned {len(ghosts)} ghost positions")
 
-            # 归属优先于对账（#116 D5）：已登记为手动开单的仓不补 sync 行、也不进孤儿保护单
-            # 循环。判据本身在 risk/p7_4_adoption.py（纯函数，可单测）；豁免表每轮只读一次快照。
+            # 归属优先（#116 D5）：手动开单不补 sync 行、不进孤儿保护单；判据见 risk/p7_4_adoption.py
             plan = plan_unmanaged_adoption(okx_positions, db_positions,
                                            managed_symbols=read_managed_symbols(self),
                                            protected=protected_symbols())
@@ -395,9 +399,7 @@ class AdaptiveHealthMonitorMixin:
             # #233：手动仓不造 sync 行（#116 D5）但占的保证金是真钱；空计划也发布＝本轮确认无外部占用
             publish_manual_margin_snapshot(self, plan.manual_margin)
 
-            # Existing sync records represent orphan positions too; re-check their
-            # protective stop on every reconciliation cycle in case it was rejected,
-            # cancelled, or triggered while the position remains open.
+            # Re-check protective stop for existing sync orphan positions every cycle.
             for key in plan.stop_recheck:
                 record = db_positions[key]
                 await self._place_orphan_stop_loss(
@@ -425,12 +427,10 @@ class AdaptiveHealthMonitorMixin:
                             "symbol": pos.symbol,
                             "side": pos.side,
                             "price": pos.avg_cost,
-                            # 账本一致性（修复3）：pos.quantity 是 OKX 返回的合约张数，须转成币数写入，
-                            # 与 trades.quantity 及 order_executor 开仓写入的币数量口径对齐，消除量纲错乱。
+                            # 一致口径：pos.quantity 为合约张数，须转成币数写入（与 trades/order_executor 对齐）
                             "quantity": await asyncio.to_thread(self.okx_client.contracts_to_coins, pos.symbol, abs(pos.quantity)),
                             "leverage": pos.leverage,
-                            # 修复：漏写 margin 导致 _check_capital_utilization 的 strategy_usage 分母为 0，
-                            # _calc_capital_efficiency 恒返回 0.0（假中性）而掩盖真实负效率，误触发 FORCE_REBALANCE。
+                            # 漏写 margin 会使 strategy_usage 分母为 0、资金效率恒 0.0 掩盖失真
                             "margin": getattr(pos, "margin", 0.0),
                             "create_time": position_created_at,
                             "status": "open",

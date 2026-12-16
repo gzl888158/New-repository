@@ -47,9 +47,7 @@ class PnLReconciler:
         self._last_reconcile: Optional[datetime] = None
         # 数量漂移确认计数：key=(symbol,side)，连续两轮对账确认后才清理超额
         self._qty_drift_cycles = {}
-        # 跨轮次已消费的平仓账单键集合，防止同一笔 OKX 平仓账单被多轮 reconcile
-        # 重复回填到多条分层记录（XRP 8 条记录 pnl 完全相同即由此导致）。
-        # 键格式：(inst_id, dt_iso, round(pnl,8), round(fee,8))
+        # 跨轮次已消费的平仓账单键，防止同一账单重复回填到多条分层记录： (inst_id, dt_iso, round(pnl,8), round(fee,8))
         self._consumed_bill_keys: set = set()
         # 对账统计
         self._stats = {
@@ -123,11 +121,7 @@ class PnLReconciler:
         return result
 
     async def _bill_size_target(self, symbol: str, quantity: float) -> Optional[float]:
-        """该记录应认领的平仓账单张数上限。
-
-        quantity 是币数、账单 sz 是张数，须经 ctVal 换算；换算不出（instrument 缺失或
-        数量为 0）返回 None，调用方即不设上限，保持旧的「窗口内全收」行为。
-        """
+        """该记录应认领的平仓账单张数上限（quantity 币数经 ctVal 换算；换算不出返回 None 不设上限）。"""
         if quantity <= 0:
             return None
         # get_instrument_info 自带 1h 缓存，逐条换算不会再发 REST
@@ -142,11 +136,7 @@ class PnLReconciler:
 
     def _exchange_side_quantity(self, key: tuple, okx_qty: Dict[tuple, float],
                                 spot_holdings: Optional[Dict[str, float]]) -> Optional[float]:
-        """该 (symbol, side) 组在交易所侧的数量；None = 本轮不可核验，调用方不得动库。
-
-        衍生品用 /account/positions 净持仓；现货没有持仓端点，只能用钱包现金余额代表多头
-        （现货不存在做空，出现 short 组按不可核验处理，绝不据此 ghost_close）。
-        """
+        """该 (symbol, side) 组交易所侧数量；None=不可核验不动库（现货只能用钱包现金代表多头）。"""
         symbol, side = key
         if not is_spot_symbol(symbol):
             return okx_qty.get(key, 0.0)
@@ -203,16 +193,12 @@ class PnLReconciler:
             # close_time 升序 + 账单消费去重：同一账单不被多条分层记录重复入账
             records.sort(key=lambda r: str(r.get("close_time") or ""))
             consumed: set = set()
-            # 把跨轮次已消费的账单键映射为当轮 candidates 索引，避免同一账单被重复回填
-            _key_to_idx = {}
-            for _i, _c in enumerate(candidates):
-                _k = (_c[0], _c[2].isoformat(), round(_c[3], 8), round(_c[4], 8))
-                _key_to_idx[_k] = _i
+            _key_to_idx = {(_c[0], _c[2].isoformat(), round(_c[3], 8), round(_c[4], 8)): _i
+                           for _i, _c in enumerate(candidates)}
             for _k in self._consumed_bill_keys:
                 if _k in _key_to_idx:
                     consumed.add(_key_to_idx[_k])
-            # 集合上限保护：进程长期运行时防止内存无限增长
-            if len(self._consumed_bill_keys) > 50000:
+            if len(self._consumed_bill_keys) > 50000:  # 集合上限保护
                 self._consumed_bill_keys = set()
             for rec in records:
                 checked += 1
@@ -235,8 +221,7 @@ class PnLReconciler:
                         failures[reason] = failures.get(reason, 0) + 1
                         continue
                     consumed.update(idxs)
-                    # 记录跨轮次已消费账单，防止下一轮 reconcile 把同一账单再回填给其他分层记录
-                    for _idx in idxs:
+                    for _idx in idxs:  # 记录跨轮次已消费账单，防下一轮重复回填给其他分层记录
                         _c = candidates[_idx]
                         self._consumed_bill_keys.add(
                             (_c[0], _c[2].isoformat(), round(_c[3], 8), round(_c[4], 8))
@@ -270,10 +255,10 @@ class PnLReconciler:
         return {"checked": checked, "corrected": corrected, "failed": failed}
 
     async def _reconcile_open_positions(self) -> Dict[str, Any]:
-        """对账 open 记录与 OKX 持仓：以交易所 (symbol, side) 净持仓聚合数量为准。交易所无该方向→整组
-        ghost_close；本地>净量→超额按 create_time FIFO 清理；本地<净量→仅告警不动库。清理需两轮确认。"""
+        """对账 open 记录与 OKX 持仓：以交易所 (symbol, side) 净持仓聚合数量为准（两轮确认后动库）。"""
         ghost_count = 0
         recovered_count = 0
+        trimmed_count = 0
         try:
             # fail-closed：API 失败/None 时绝不动库，否则空结果会把 open 记录误判为幽灵仓
             checked_query = getattr(self.okx_client, "get_positions_checked", None)
@@ -297,8 +282,7 @@ class PnLReconciler:
                 if (rec.get("exit_reason") or "").strip() != "manual_close":
                     groups.setdefault((rec.get("symbol", ""), self._norm_side(rec.get("side"))), []).append(rec)
 
-            # 一次性拉取近期平仓账单候选；供 ghost_close 判定前的账单回填使用。
-            # 与 execution/order_executor/_ghost_bill_backfill.py 同一口径，避免两套实现漂移。
+            # 一次性拉取近期平仓账单候选供 ghost_close 回填（与 _ghost_bill_backfill.py 同一口径）
             ghost_candidates: List[Any] = []
             ghost_consumed: set = set()
             if groups:
@@ -346,18 +330,30 @@ class PnLReconciler:
                     continue
                 excess = local - exch
                 recs.sort(key=lambda r: str(r.get("create_time") or ""))
-                for rec in recs:  # FIFO 关闭超额；单条超过超额则跳过（避免把真实持仓误标 closed）
+                for rec in recs:  # FIFO 清理超额；边界单条按剩余超额裁剪 quantity/margin，不再整条跳过
                     qty = _finite(rec.get("quantity", 0), 0.0)
                     if excess <= tol:
                         break
-                    if qty > excess + tol:
+                    if qty <= 0:
                         continue
+                    if qty > excess + tol:
+                        new_qty = qty - excess
+                        upd = {"quantity": new_qty}
+                        entry_px = _finite(rec.get("filled_price") or rec.get("price") or 0, 0.0)
+                        lev = int(float(rec.get("leverage") or 1) or 1)
+                        if entry_px > 0 and lev > 0:
+                            upd["margin"] = new_qty * entry_px / lev
+                        self.sqlite_storage.update_trade_record(rec["id"], upd)
+                        trimmed_count += 1
+                        logger.warning(
+                            f"Ghost excess partially trimmed: {rec['symbol']} {key[1]} "
+                            f"qty={qty}->{new_qty} excess={excess:.4f} (id={rec['id'][:16]}...)"
+                        )
+                        excess = 0.0
+                        break
                     ghost_count += 1
                     logger.warning(f"Ghost position detected: {rec['symbol']} {key[1]} qty={qty} (id={rec['id'][:16]}...)")
-                    # 判幽灵前先尝试用真实平仓账单回填 pnl；未命中才落 pnl=0/NULL 交由
-                    # _reconcile_closed_records 兜底。修复：过去 ghost_close 只在下一个 1h
-                    # 完整对账周期才被回填，本周期内的 pnl 缺口全部漂到 unattributed 残差里
-                    # （实测 80 笔 ghost_close 中 76 笔其实有 filled_price，本可直接归因）。
+                    # 判幽灵前先尝试用真实平仓账单回填 pnl；未命中才落 pnl=0 交 _reconcile_closed_records 兜底
                     bill_updates = self._match_ghost_close_bill(
                         rec, key[1], ghost_candidates, ghost_consumed,
                         await self._bill_size_target(key[0], qty)
@@ -372,30 +368,31 @@ class PnLReconciler:
                         self.sqlite_storage.update_trade_record(rec["id"], {"status": "closed",
                             "close_time": datetime.now().isoformat(), "exit_reason": "ghost_close"})
                     excess -= qty
-                self._qty_drift_cycles.pop(key, None)
+                if excess <= tol:
+                    self._qty_drift_cycles.pop(key, None)
+                else:
+                    logger.warning(f"Qty drift {key}: 残余超额 {excess:.4f} 未清，保留确认计数待下轮")
+                    self._qty_drift_cycles[key] = 1
         except Exception as e:
             logger.error(f"Error in _reconcile_open_positions: {e}")
 
-        if ghost_count > 0:
+        if ghost_count > 0 or trimmed_count > 0:
             logger.warning(
-                f"Found and cleaned {ghost_count} ghost positions "
-                f"({recovered_count} bill-recovered as recovered_close, "
-                f"{ghost_count - recovered_count} fallback ghost_close)"
+                f"Cleaned excess positions: ghost_closed={ghost_count} "
+                f"({recovered_count} bill-recovered, {ghost_count - recovered_count} fallback), "
+                f"partially_trimmed={trimmed_count}"
             )
         return {
             "ghost_positions_cleaned": ghost_count,
             "bill_recovered": recovered_count,
+            "qty_trimmed": trimmed_count,
         }
 
     def _match_ghost_close_bill(self, rec: Dict[str, Any], norm_side: str,
                                 candidates: List[Any], consumed: set,
                                 target_sz: Optional[float] = None) -> Optional[Dict[str, Any]]:
-        """判幽灵前用近期平仓账单尝试回填。命中返回 updates（exit_reason=recovered_close），
-        未命中返回 None。同一 candidate 索引经 consumed 集合去重，避免多笔 open 记录抢同一次账单。
-
-        与 execution/order_executor/_ghost_bill_backfill.py 语义一致；此处独立实现是
-        因为 PnLReconciler 不继承 OrderExecutor mixin，跨类共享会引入不必要耦合。
-        """
+        """判幽灵前用近期平仓账单尝试回填（命中返回 updates，未命中 None）；与 _ghost_bill_backfill.py
+        语义一致，consumed 集合去重避免多条 open 记录抢同一次账单。"""
         if norm_side not in ("long", "short"):
             return None
         created = rec.get("create_time")
@@ -471,8 +468,7 @@ class PnLReconciler:
             prev = self.sqlite_storage.get_latest_pnl_reconciliation()
             baseline = (prev.get("initial_capital") if prev else None) or config_capital
 
-            # 防漂移护栏：db 口径失真时残差推断会误判出入金，baseline 曾漂到 -672（假缺口 848），
-            # 故偏离配置 total_capital 超 50% 或为负即重置。
+            # 防漂移护栏：baseline 偏离配置 total_capital 超 50% 或为负即重置（历史曾漂到 -672）
             if baseline < 0 or (config_capital > 0 and
                                 abs(baseline - config_capital) > config_capital * 0.5):
                 logger.warning(
@@ -490,9 +486,8 @@ class PnLReconciler:
                 external_flow = equity_delta - realized_delta - unrealized_delta
                 # 阈值：超过 1 USDT 且占权益 0.5% 以上才视为出入金（过滤噪声/费率残差）
                 threshold = max(1.0, okx_equity * 0.005)
-                # E3：真实出入金必与 equity_delta 同阶；db 口径修正（去重/回填）会凭空放大
-                # realized_delta 而权益不动，反推的 external_flow 是记账残差（曾把 -12.9 口径
-                # 修正当充值 +12.6，baseline 漂到 545.4）。fail-closed 拒绝。
+                # E3：真实出入金必与 equity_delta 同阶；db 口径修正会凭空放大 realized_delta，
+                # 反推的 external_flow 是记账残差（曾把 -12.9 修正当充值 +12.6）。fail-closed 拒绝。
                 if abs(external_flow) > 2 * abs(equity_delta) + threshold:
                     logger.warning(
                         f"external_flow={external_flow:+.4f} 与权益变化 equity_delta="
@@ -500,8 +495,7 @@ class PnLReconciler:
                         f"拒绝归为出入金，baseline 保持 {baseline:.4f} 不动，需人工核对。"
                     )
                     external_flow = 0.0
-                # E2：db realized 与权益变化方向相悖且量级显著 = 记账失真（幻影单/重复计数），
-                # 反推的 external_flow 是失真残差，fail-closed 拒绝调整 baseline。
+                # E2：db realized 与权益变化方向相悖且量级显著 = 记账失真（幻影单/重复计数），fail-closed
                 elif (abs(realized_delta) > threshold and abs(equity_delta) > threshold
                         and (realized_delta * equity_delta) < 0):
                     logger.warning(
@@ -535,8 +529,7 @@ class PnLReconciler:
             funding_fee = await asyncio.to_thread(self._fetch_funding_fee)
             slippage_spread = unattributed - funding_fee
 
-            # 缺口告警：残差超权益 2%(且≥1U) 视为异常缺口（db 失真或未入账成本），
-            # 显式告警而非静默吞入 slippage_spread，避免掩盖 P&L 失真。
+            # 缺口告警：残差超权益 2%(且≥1U) 显式告警而非静默吞入 slippage_spread，避免掩盖 P&L 失真
             gap_alert = False
             alert_threshold = max(1.0, okx_equity * 0.02)
             if abs(slippage_spread) > alert_threshold:

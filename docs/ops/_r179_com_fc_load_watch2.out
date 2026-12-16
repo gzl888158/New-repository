@@ -1,0 +1,686 @@
+# r179 批外② COM fail-closed 装载后跨夜第二轮只读观察证据（引擎 boot commit 4c480d4；pid 31544）
+# 生成时间：2026-12-16 09:12:56；观察窗：2026-12-15 16:07:30 → 2026-12-16 09:12:55（12-15 日志轮转 zip 区间 65595 行，last=2026-12-15 23:59:59；12-16 日志 86823 行，last=2026-12-16 09:12:55）
+# 授权：用户「继续下一轮只读观察跟踪」（延续 COM fail-closed 装载后首日观察窗，跨夜第二轮）；全程只读，未改代码/config/.env、未下单/撤单/补挂/划转/重启。
+# 说明：12-15 日志已归档 logs/trading_2026-12-15.log.zip 与 logs/error_2026-12-15.log.zip；本证据只读解压统计 16:07:30 后区间并与 12-16 当日日志分段对照。
+
+## [A] 观察对象与基线
+git HEAD=6f27670；git log -1: 6f27670 docs(r179): COM fail-closed 装载后首轮只读观察（无扰动／SUI 告警收敛／403=0）；git status --short: (clean)
+data/boot_fingerprint.json: {"commit": "4c480d4", "role": "engine", "pid": 31544, "epoch": 1797319856.925806, "recorded_at": "2026-12-15T15:30:56", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "tree_digest": "clean", "dirty_count": 0, "dirty_py": [], "dirty_py_truncated": 0, "config_dirty": [], "tree_gaps": []}
+data/app.lock=31544；startup_status: phase=running pid=28120 uptime_seconds=63606 time=2026-12-16 09:11:00 restart_count=0
+heartbeat: status=running pid=31544 start_time=2026-12-15T15:30:57.978630 last_update=2026-12-16T09:12:55.883518 uptime_seconds=63717.9 thread_count=24
+结构依据：HEAD 6f27670 为 watch1 只读观察落账提交（docs-only）；运行引擎仍为 boot commit 4c480d4 pid 31544 tree_clean。
+
+## [B] COM 心跳／孤儿清理／同步事件（跨夜分段计数）
+-- 模式计数（12-15 16:07:30–23:59:59 / 12-16 00:00:00–2026-12-16 09:12:55）：
+   HTTP 403:                                   0 /    0
+   Traceback:                                  0 /    0
+   Cleaned orphaned conditional order:         0 /    8
+   Cleaned orphaned DB record:                 0 /    3
+   Orphan cleanup receipt:                     0 /    4
+   Orphan cleanup: removed:                    0 /    5
+   Restored missing:                           0 /    3
+   Heartbeat check: restored:                  0 /    3
+   Heartbeat loop restored:                    0 /    2
+   Heartbeat loop error:                       0 /    0
+   Orphan cleanup loop error:                  0 /    0
+   Heartbeat check failed:                     0 /    0
+   Failed to cleanup orphaned:                 0 /    0
+   Failed to sync with exchange:               0 /    0
+   get_positions_checked() returned None:      0 /    0
+   cancel returned None:                       0 /    0
+   Synchronized order from exchange:           0 /    6
+   Removed stale order:                       16 /   28
+   非本系统条件单不认领:                                 0 /    0
+   Heartbeat check error for position:         0 /    0
+   P1 Adaptive SL:                             0 /    3
+   Stop loss placed:                           3 /   22
+   Stop loss placement FAILED:                 0 /    1
+   sCode 51068（重复 algoClOrdId，精确上下文）:          0 /    2
+   sCode 51278（SL trigger/参数错误，精确上下文）:         0 /    2
+   sCode 51400（撤单失败/不存在，精确上下文）:                0 /    2
+   fail-closed:                                3 /    3
+   51261 真实错误码（边界匹配 (?<![0-9.])51261(?![0-9.])）: 0 / 0（粗匹配子串 2 / 2 均为小数值片段）
+-- 12-16 COM 事件明细（孤儿清理／心跳恢复／同步；Removed stale 为本地缓存清理仅计数）：
+   2026-12-16 00:19:56.760 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Cleaned orphaned conditional order: 4189237542350729217 clOrdId=- for SUI-USDT-SWAP/long (position gone or flipped)
+   2026-12-16 00:19:58.331 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Cleaned orphaned conditional order: 4189238143109279745 clOrdId=- for SUI-USDT-SWAP/long (position gone or flipped)
+   2026-12-16 00:20:01.379 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Cleaned orphaned conditional order: 4189238394062876679 clOrdId=- for SUI-USDT-SWAP/long (position gone or flipped)
+   2026-12-16 00:20:01.379 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2826 - Orphan cleanup receipt: cancelled=3 failed_kept_for_retry=0 protected_skipped=0
+   2026-12-16 00:20:01.385 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2871 - Orphan cleanup: removed 3 stale/failed/orphaned orders (orphans=3, stale_failed=0, stale_pending=0)
+   2026-12-16 00:20:18.636 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:520 - Synchronized order from exchange: 4189244462784557057 - SUI-USDT-SWAP
+   2026-12-16 00:20:34.073 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:520 - Synchronized order from exchange: 4189244941539192833 - SUI-USDT-SWAP
+   2026-12-16 00:20:49.735 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:520 - Synchronized order from exchange: 4189245212155686913 - SUI-USDT-SWAP
+   2026-12-16 00:22:02.965 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Cleaned orphaned conditional order: 4189244462784557057 clOrdId=okxqtg***tpne for SUI-USDT-SWAP/net (position gone or flipped)
+   2026-12-16 00:22:06.342 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Cleaned orphaned conditional order: 4189244941539192833 clOrdId=okxqtg***tpmi for SUI-USDT-SWAP/net (position gone or flipped)
+   2026-12-16 00:22:06.871 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Cleaned orphaned conditional order: 4189245212155686913 clOrdId=okxqtg***tpfa for SUI-USDT-SWAP/net (position gone or flipped)
+   2026-12-16 00:22:06.872 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2826 - Orphan cleanup receipt: cancelled=3 failed_kept_for_retry=0 protected_skipped=0
+   2026-12-16 00:22:06.877 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2871 - Orphan cleanup: removed 3 stale/failed/orphaned orders (orphans=3, stale_failed=0, stale_pending=0)
+   2026-12-16 00:35:13.866 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2589 - Restored missing SL for SUI-USDT-SWAP: 0.5200
+   2026-12-16 00:35:13.867 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2660 - Heartbeat check: restored 1 missing conditional orders (SL/TP)
+   2026-12-16 00:50:55.811 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2871 - Orphan cleanup: removed 1 stale/failed/orphaned orders (orphans=0, stale_failed=1, stale_pending=0)
+   2026-12-16 00:59:20.160 | INFO     | engine    | pid=31544 | - | execution.order_executor._position_eviction:_cleanup_orphaned_position:488 - Cleaned orphaned DB record: SUI-USDT-SWAP grid (id=4189274059706183...)
+   2026-12-16 03:29:22.281 | INFO     | engine    | pid=31544 | - | execution.order_executor._position_eviction:_cleanup_orphaned_position:488 - Cleaned orphaned DB record: ARB-USDT-SWAP grid (id=4189624092595040...)
+   2026-12-16 03:30:02.013 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Cleaned orphaned conditional order: 4189625321459003393 clOrdId=- for ARB-USDT-SWAP/long (position gone or flipped)
+   2026-12-16 03:30:02.016 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2826 - Orphan cleanup receipt: cancelled=1 failed_kept_for_retry=0 protected_skipped=0
+   2026-12-16 03:30:02.017 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2871 - Orphan cleanup: removed 1 stale/failed/orphaned orders (orphans=1, stale_failed=0, stale_pending=0)
+   2026-12-16 04:18:56.582 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2589 - Restored missing SL for ARB-USDT-SWAP: 0.1017
+   2026-12-16 04:18:58.621 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2660 - Heartbeat check: restored 1 missing conditional orders (SL/TP)
+   2026-12-16 04:18:58.622 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:_heartbeat_loop:365 - Heartbeat loop restored 1 missing conditional orders
+   2026-12-16 05:13:39.981 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:520 - Synchronized order from exchange: 4189829569601843201 - SUI-USDT-SWAP
+   2026-12-16 05:13:51.334 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2822 - Cleaned orphaned conditional order: 4189829569601843201 clOrdId=stoplo***db61 for SUI-USDT-SWAP/net (position gone or flipped)
+   2026-12-16 05:13:51.335 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2826 - Orphan cleanup receipt: cancelled=1 failed_kept_for_retry=0 protected_skipped=0
+   2026-12-16 05:13:51.339 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:cleanup_orphaned_orders:2871 - Orphan cleanup: removed 1 stale/failed/orphaned orders (orphans=1, stale_failed=0, stale_pending=0)
+   2026-12-16 05:26:15.655 | INFO     | engine    | pid=31544 | - | execution.order_executor._position_eviction:_cleanup_orphaned_position:488 - Cleaned orphaned DB record: SUI-USDT-SWAP grid (id=4189559500346994...)
+   2026-12-16 06:47:06.951 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2589 - Restored missing SL for SUI-USDT-SWAP: 0.5198
+   2026-12-16 06:47:06.954 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2660 - Heartbeat check: restored 1 missing conditional orders (SL/TP)
+   2026-12-16 06:47:06.955 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:_heartbeat_loop:365 - Heartbeat loop restored 1 missing conditional orders
+   2026-12-16 08:24:15.963 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:520 - Synchronized order from exchange: 4189863128899235843 - ARB-USDT-SWAP
+   2026-12-16 08:24:15.975 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:520 - Synchronized order from exchange: 4189725190353825793 - ARB-USDT-SWAP
+   Removed stale order 12-16 共 28 条（12-15 晚 16 条）；12-15 晚无任何 COM 孤儿清理/心跳恢复/同步事件。
+-- 12-16 fail-closed 日志（均非 COM 4c480d4 持仓查询 fail-closed 路径）：
+   2026-12-16 00:50:47.118 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:tighten_stop_loss:1676 - [SL_SYNC] ARB-USDT-SWAP tp2_sl_uplift(engine): new SL placement failed, keeping old 0.101200 (fail-closed)
+   2026-12-16 02:59:59.997 | INFO     | engine    | pid=31544 | - | orchestration.scheduler._signal_pipeline:_daily_report_loop:217 - P12 Top rejection: 紧急 regime (extreme_volatility) 不放行趋势策略（fail-closed (812次)
+   2026-12-16 03:00:00.017 | INFO     | engine    | pid=31544 | - | orchestration.scheduler._signal_pipeline:_daily_report_loop:217 - P12 Top rejection: 紧急 regime (extreme_volatility) 不放行趋势策略（fail-closed (812次)
+-- 12-15 晚 fail-closed 日志：
+   2026-12-15 20:30:33.089 | WARNING  | engine    | pid=31544 | evt-mxoojazy-00561 | execution.order_executor._executor:_run_intelligent_agent_audit:886 - IntelligentAgent REJECTED ARB-USDT-SWAP: 未知 regime 不放行 trend（fail-closed）
+   2026-12-15 21:31:39.186 | WARNING  | engine    | pid=31544 | evt-mxoqpu6h-00667 | execution.order_executor._executor:_run_intelligent_agent_audit:886 - IntelligentAgent REJECTED ARB-USDT-SWAP: 未知 regime 不放行 trend（fail-closed）
+   2026-12-15 23:48:40.492 | WARNING  | engine    | pid=31544 | evt-mxovlzz0-00943 | execution.order_executor._executor:_run_intelligent_agent_audit:886 - IntelligentAgent REJECTED ARB-USDT-SWAP: 未知 regime 不放行 trend（fail-closed）
+-- conditional_orders.json（生成时）：saved_at=2026-12-16T09:12:58.656403 active=7 pending=0 failed=0
+   algoId=4189863792740118529 ARB-USDT-SWAP side=short type=take_profit px=0.0953 qty=6.0 pos_side=None validation=- placed_ts=1797370073.4342248 is_new=-
+   algoId=4190021506858463233 SUI-USDT-SWAP side=long type=take_profit px=0.5403 qty=4.0 pos_side=None validation=- placed_ts=1797374771.8406734 is_new=-
+   algoId=4190022018261561345 SUI-USDT-SWAP side=long type=take_profit px=0.5444 qty=5.0 pos_side=None validation=- placed_ts=1797374787.0778694 is_new=-
+   algoId=4190022704416141315 SUI-USDT-SWAP side=long type=take_profit px=0.5489 qty=1.0 pos_side=None validation=- placed_ts=1797374807.8519998 is_new=-
+   algoId=4190023015230844929 SUI-USDT-SWAP side=long type=stop_loss   px=0.5209 qty=10.0 pos_side=None validation=confirmed placed_ts=1797374816.8001888 is_new=True
+   algoId=4190023355607003137 SUI-USDT-SWAP side=long type=stop_loss   px=0.5198 qty=10.0 pos_side=None validation=confirmed placed_ts=1797374826.9457579 is_new=False
+   algoId=4190218824937353217 ARB-USDT-SWAP side=short type=stop_loss   px=0.0977 qty=4.0 pos_side=None validation=confirmed placed_ts=1797380652.4721034 is_new=False
+   说明：watch1 基线 6 条（XRP SL/TP、SUI SL+3TP）在隔夜平仓/换仓后全部被替换；当前 7 条＝ARB 1 SL+1 TP、SUI 2 SL+3 TP。
+
+## [C] 交易所只读探针（08:57:20，GET only；原文如下，ANSI 已剥离）
+   # r179 批外② COM fail-closed 装载后跨夜只读观察探针（12-16 08:58）（只读；时间 2026-12-16 08:57:20）
+   === OKX read-only probe ===
+   is_testnet=False proxy=http://127.0.0.1:7897
+   
+   [1] ticker BTC-USDT-SWAP last=44385
+   
+   [2] account USDT cashBal=479.1520853849307 availBal=479.1520853849307 frozenBal=2.8032012665439865
+       totalEq=481.29789975216266
+   
+   [3] exchange positions: 2
+       SUI-USDT-SWAP      long  pos=10 upl=-0.0829999999999997 margin=isolated
+       ARB-USDT-SWAP      short pos=-0.4 upl=0.0043419354838712 margin=isolated
+   
+   [4] exchange pending orders: 0
+   
+   [5] exchange conditional algo orders: 7
+       ARB-USDT-SWAP      buy/conditional sz=0.4 state=live algoId=4190218824937353217
+       SUI-USDT-SWAP      sell/conditional sz=10 state=live algoId=4190023355607003137
+       SUI-USDT-SWAP      sell/conditional sz=10 state=live algoId=4190023015230844929
+       SUI-USDT-SWAP      sell/conditional sz=1 state=live algoId=4190022704416141315
+       SUI-USDT-SWAP      sell/conditional sz=5 state=live algoId=4190022018261561345
+       SUI-USDT-SWAP      sell/conditional sz=4 state=live algoId=4190021506858463233
+       ARB-USDT-SWAP      buy/conditional sz=0.6 state=live algoId=4189863792740118529
+   
+   --- local state ---
+   [local] active_orders: 0 rows -> []
+   [local] pending_stop_losses: 0 rows -> []
+   [local] profit_lock_state: 1 rows -> [('SUI-USDT-SWAP', 'long', '2026-12-16T08:57:23.895462')]
+   [local] stop_loss_state: 3 rows -> [('grid', 'XRP-USDT-SWAP', '2026-12-15T23:14:59.063399'), ('grid', 'SUI-USDT-SWAP', '2026-12-16T08:57:13.258663'), ('grid', 'ARB-USDT-SWAP', '2026-12-16T08:57:13.266865')]
+   [local] stop_loss_state is NOT exposure evidence (keeps rows for closed positions)
+   [local] orders.db status counts: {'cancelled': 578, 'filled': 2018, 'rejected': 15350}
+   [local] non-terminal rows: 0
+   
+   === done ===
+   
+   [stderr]
+   2026-12-16 08:57:22.305 | INFO     | configs.settings:load_config:1241 - Loaded 7 API keys from environment
+   2026-12-16 08:57:22.307 | INFO     | configs.settings:load_config:1246 - Configuration loaded and validated successfully
+   2026-12-16 08:57:22.310 | INFO     | core.okx_client:__init__:101 - API密钥池已初始化: 7个密钥
+   2026-12-16 08:57:22.310 | INFO     | core.okx_client:__init__:147 - Using proxy: http://127.0.0.1:7897
+   
+   ## 本地状态与 orders.db 三态计数（只读）
+   orders.db status_counts= {'cancelled': 578, 'filled': 2018, 'rejected': 15350}
+   orders.db max(rowid)= 17946
+   position_state positions= {'ARB-USDT-SWAP:short': {'symbol': 'ARB-USDT-SWAP', 'side': 'short', 'quantity': 0.4, 'avg_cost': 0.0975854838709678, 'mark_price': 0.09663, 'unrealized_pnl': 0.0038219354838712, 'realized_pnl': 0.0, 'margin': 0.1951530627761232, 'leverage': 2, 'notional_usd': 0.3859750068, 'liquidation_price': 0.1453462557745766, 'margin_ratio': 73.5408251873843, 'strategy_name': 'grid', 'entry_time': 1797365912.0636292, 'status': 'active', 'health_score': 1.0, 'tags': []}, 'SUI-USDT-SWAP:long': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'quantity': 10.0, 'avg_cost': 0.5371, 'mark_price': 0.5293, 'unrealized_pnl': -0.0780000000000003, 'realized_pnl': 0.0, 'margin': 2.6857062682839916, 'leverage': 2, 'notional_usd': 5.28553687, 'liquidation_price': 0.2705223294779465, 'margin_ratio': 70.38153540482014, 'strategy_name': 'grid', 'entry_time': 1797374760.4981778, 'status': 'active', 'health_score': 1.0, 'tags': []}} position_count= None total_equity= 481.97611873556895 timestamp= 2026-12-16T08:56:03.917323
+   conditional_orders active= {'4189863792740118529': {'symbol': 'ARB-USDT-SWAP', 'side': 'short', 'type': 'take_profit', 'price': 0.0953, 'quantity': 6.0, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797370073.4342248}, '4190021506858463233': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.5403, 'quantity': 4.0, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797374771.8406734}, '4190022018261561345': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.5444, 'quantity': 5.0, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797374787.0778694}, '4190022704416141315': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'type': 'take_profit', 'price': 0.5489, 'quantity': 1.0, 'leverage': 2, 'is_algo': True, 'placed_ts': 1797374807.8519998}, '4190023015230844929': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'type': 'stop_loss', 'price': 0.5209, 'quantity': 10.0, 'leverage': 2, 'is_algo': True, 'is_new_position': True, 'placed_ts': 1797374816.8001888, 'validation_state': 'confirmed'}, '4190023355607003137': {'symbol': 'SUI-USDT-SWAP', 'side': 'long', 'type': 'stop_loss', 'price': 0.5198, 'quantity': 10.0, 'leverage': 2, 'is_algo': True, 'is_new_position': False, 'placed_ts': 1797374826.9457579, 'validation_state': 'confirmed'}, '4190218824937353217': {'symbol': 'ARB-USDT-SWAP', 'side': 'short', 'type': 'stop_loss', 'price': 0.0977, 'quantity': 4.0, 'leverage': 2, 'is_algo': True, 'is_new_position': False, 'placed_ts': 1797380652.4721034, 'validation_state': 'confirmed'}} saved_at= 2026-12-16T08:57:14.458188
+   manual_override_positions= {}
+   shadow_intents_mtime= 2026-12-15 12:56:45 lines= 6780
+   allocation_decisions_mtime= 2026-12-16 06:45:56 lines= 6325
+
+## [C2] 补充只读探针（09:06:57，GET /api/v5/trade/order + fills；摘录 tptp 订单与全部 12-16 成交）
+   # r179 批外② 跨夜观察补充只读探针（GET only；时间 2026-12-16 09:06:57）
+   [A] GET /api/v5/trade/order clOrdId=okxqttrenARBSWA1797365932477tptp:
+   {"ordId": "4189725532609032195", "clOrdId": "okxqttrenARBSWA1797365932477tptp", "instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "ordType": "market", "sz": "2.1", "accFillSz": "2.1", "avgPx": "0.09814", "state": "filled", "fillTime": "1797365951039", "uTime": "1797365951039", "fee": "-0.00103047", "feeCcy": "USDT", "reduceOnly": "true", "lever": "2.0", "tdMode": "isolated"}
+   [B] GET /api/v5/trade/fills limit=100 -> total=74
+        filtered ARB/SUI/XRP fills: 57
+   12-16 ARB/SUI 成交行（26 条，原文；12-14/12-15 历史行略）：
+       2026-12-16 00:16:38 {"instId": "SUI-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.538", "fillSz": "10", "fillPnl": "0", "fee": "-0.00269", "ordId": "4189237218986668033", "clOrdId": "okxqtgridSUISWA1797351399513grid", "tradeId": "800871138", "execType": "T"}
+       2026-12-16 00:19:44 {"instId": "SUI-USDT-SWAP", "side": "sell", "posSide": "net", "fillPx": "0.54", "fillSz": "10", "fillPnl": "0.02", "fee": "-0.00108", "ordId": "4189242404958351361", "clOrdId": "okxqtgridSUISWA1797351548114grid", "tradeId": "800871826", "execType": "M"}
+       2026-12-16 00:34:56 {"instId": "SUI-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.5373", "fillSz": "1", "fillPnl": "0", "fee": "-0.00026865", "ordId": "4189274059706183681", "clOrdId": "okxqtgridSUISWA1797352496096grid", "tradeId": "800875251", "execType": "T"}
+       2026-12-16 00:34:56 {"instId": "SUI-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.5373", "fillSz": "9", "fillPnl": "0", "fee": "-0.00241785", "ordId": "4189274059706183681", "clOrdId": "okxqtgridSUISWA1797352496096grid", "tradeId": "800875250", "execType": "T"}
+       2026-12-16 00:47:38 {"instId": "SUI-USDT-SWAP", "side": "sell", "posSide": "net", "fillPx": "0.5405", "fillSz": "4", "fillPnl": "0.0128", "fee": "-0.001081", "ordId": "4189299644390158338", "clOrdId": "O4189299644301652992", "tradeId": "800877948", "execType": "T"}
+       2026-12-16 00:49:46 {"instId": "ARB-USDT-SWAP", "side": "sell", "posSide": "net", "fillPx": "0.09803", "fillSz": "5.2", "fillPnl": "0", "fee": "-0.00254878", "ordId": "4189303942343798785", "clOrdId": "okxqttrenARBSWA1797353388203tren", "tradeId": "407953575", "execType": "T"}
+       2026-12-16 00:50:31 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09793", "fillSz": "0.1", "fillPnl": "0.0001", "fee": "-0.000048965", "ordId": "4189305429912432641", "clOrdId": "okxqttrenARBSWA1797353426111tptp", "tradeId": "407953741", "execType": "T"}
+       2026-12-16 00:50:31 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09793", "fillSz": "2", "fillPnl": "0.002", "fee": "-0.0009793", "ordId": "4189305429912432641", "clOrdId": "okxqttrenARBSWA1797353426111tptp", "tradeId": "407953742", "execType": "T"}
+       2026-12-16 00:56:35 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.0979", "fillSz": "1.3", "fillPnl": "0.00169", "fee": "-0.00063635", "ordId": "4189317671072542721", "clOrdId": "okxqttrenARBSWA1797353795074tptp", "tradeId": "407955324", "execType": "T"}
+       2026-12-16 00:59:17 {"instId": "SUI-USDT-SWAP", "side": "sell", "posSide": "net", "fillPx": "0.5382", "fillSz": "6", "fillPnl": "0.0054", "fee": "-0.0016146", "ordId": "4189323079711436801", "clOrdId": "okxqtprofSUISWA1797353949888take", "tradeId": "800879834", "execType": "T"}
+       2026-12-16 01:06:48 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.0974", "fillSz": "1.8", "fillPnl": "0.01134", "fee": "-0.0008766", "ordId": "4189338217122344963", "clOrdId": "O4189338217067394048", "tradeId": "407959060", "execType": "T"}
+       2026-12-16 02:56:42 {"instId": "SUI-USDT-SWAP", "side": "sell", "posSide": "net", "fillPx": "0.5424", "fillSz": "10", "fillPnl": "0", "fee": "-0.002712", "ordId": "4189559500346994689", "clOrdId": "okxqtgridSUISWA1797361004235grid", "tradeId": "800909268", "execType": "T"}
+       2026-12-16 03:28:47 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09904", "fillSz": "5.1", "fillPnl": "0", "fee": "-0.00252552", "ordId": "4189624092595040257", "clOrdId": "okxqtgridARBSWA1797362927725grid", "tradeId": "408012342", "execType": "T"}
+       2026-12-16 03:29:13 {"instId": "ARB-USDT-SWAP", "side": "sell", "posSide": "net", "fillPx": "0.09895", "fillSz": "5.1", "fillPnl": "-0.00459", "fee": "-0.002523225", "ordId": "4189624947327086593", "clOrdId": "okxqttrenARBSWA1797362942981dyna", "tradeId": "408012478", "execType": "T"}
+       2026-12-16 04:18:28 {"instId": "ARB-USDT-SWAP", "side": "sell", "posSide": "net", "fillPx": "0.09829", "fillSz": "5.1", "fillPnl": "0", "fee": "-0.001002558", "ordId": "4189724058260844545", "clOrdId": "okxqtgridARBSWA1797365904899grid", "tradeId": "408026001", "execType": "M"}
+       2026-12-16 04:19:11 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09814", "fillSz": "1", "fillPnl": "0.0015", "fee": "-0.0004907", "ordId": "4189725532609032195", "clOrdId": "okxqttrenARBSWA1797365932477tptp", "tradeId": "408026154", "execType": "T"}
+       2026-12-16 04:19:11 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09814", "fillSz": "1.1", "fillPnl": "0.00165", "fee": "-0.00053977", "ordId": "4189725532609032195", "clOrdId": "okxqttrenARBSWA1797365932477tptp", "tradeId": "408026153", "execType": "T"}
+       2026-12-16 04:57:31 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09771", "fillSz": "2", "fillPnl": "0.0116", "fee": "-0.0009771", "ordId": "4189802714144419841", "clOrdId": "O4189802714055914496", "tradeId": "408034666", "execType": "T"}
+       2026-12-16 05:14:22 {"instId": "SUI-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.5393", "fillSz": "4", "fillPnl": "0.0124", "fee": "-0.0010786", "ordId": "4189836637037637633", "clOrdId": "O4189836636982686720", "tradeId": "800932902", "execType": "T"}
+       2026-12-16 05:26:11 {"instId": "SUI-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.5417", "fillSz": "6", "fillPnl": "0.0042", "fee": "-0.0016251", "ordId": "4189860452161531905", "clOrdId": "okxqtprofSUISWA1797369963483take", "tradeId": "800934538", "execType": "T"}
+       2026-12-16 05:27:25 {"instId": "ARB-USDT-SWAP", "side": "sell", "posSide": "net", "fillPx": "0.09745", "fillSz": "5.2", "fillPnl": "0", "fee": "-0.0025337", "ordId": "4189862910426329089", "clOrdId": "okxqtgridARBSWA1797370043474grid", "tradeId": "408043071", "execType": "T"}
+       2026-12-16 05:42:36 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09699", "fillSz": "2.5", "fillPnl": "0.014887096774195", "fee": "-0.001212375", "ordId": "4189893478782316545", "clOrdId": "O4189893478727365632", "tradeId": "408046247", "execType": "T"}
+       2026-12-16 05:47:49 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.0969", "fillSz": "2", "fillPnl": "0.013709677419356", "fee": "-0.000969", "ordId": "4189904003767447553", "clOrdId": "O4189904003678942208", "tradeId": "408047205", "execType": "T"}
+       2026-12-16 06:16:04 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09735", "fillSz": "0.7", "fillPnl": "0.0016483870967746", "fee": "-0.000340725", "ordId": "4189960870845722625", "clOrdId": "okxqtprofARBSWA1797372965074take", "tradeId": "408057359", "execType": "T"}
+       2026-12-16 06:45:58 {"instId": "SUI-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.5371", "fillSz": "10", "fillPnl": "0", "fee": "-0.0026855", "ordId": "4190021063839297537", "clOrdId": "okxqtgridSUISWA1797374758519grid", "tradeId": "800945047", "execType": "T"}
+       2026-12-16 07:34:07 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09611", "fillSz": "0.6", "fillPnl": "0.0088529032258068", "fee": "-0.00028833", "ordId": "4190118001251168257", "clOrdId": "O4190118001196217344", "tradeId": "408077777", "execType": "T"}
+
+## [D] 隔夜交易、持仓与条件单对账
+-- orders.db：status_counts={'cancelled': 578, 'filled': 2018, 'rejected': 15350} max(rowid)=17946；watch1 基线 max rowid=17901 → 新增 45 行，按状态 {'cancelled': 6, 'filled': 20, 'rejected': 19}
+-- 新增订单行（rowid | symbol side pos_side | type | price | qty | filled | status | strategy | clOrdId | exchange_order_id | create_time）：
+   17902 | SUI-USDT-SWAP sell long | market | 0.5398 | 2.4000000000000004 | 3.0 | filled | profit_lock | okxqtprofSUISWA1797328474023take | 4188468007624486913 | 1797328472.1636415
+   17903 | XRP-USDT-SWAP sell long | market | 0.7485 | 3.5000000000000004 | 4.0 | filled | profit_lock | okxqtprofXRPSWA1797332467079take | 4188602160055562245 | 1797332452.9099607
+   17904 | ARB-USDT-SWAP buy long | - | 0.10074 | 53.87871585 | 0.0 | rejected | trend | - | None | 1797337829.7424536
+   17905 | XRP-USDT-SWAP sell long | market | 0.7552079999999999 | 1.5 | 0.02 | filled | grid | okxqtgridXRPSWA1797338008608tptp | 4188788200389193729 | 1797338005.8117173
+   17906 | ARB-USDT-SWAP buy long | - | 0.10012 | 54.23788698 | 0.0 | rejected | trend | - | None | 1797341498.2818356
+   17907 | SUI-USDT-SWAP buy long | - | 0.5299 | 10.24335393 | 0.0 | rejected | grid | - | None | 1797347800.0053508
+   17908 | ARB-USDT-SWAP buy long | - | 0.09709 | 55.90659378 | 0.0 | rejected | grid | okxqtgridARBSWA1797348743394grid | None | 1797348741.240895
+   17909 | SUI-USDT-SWAP buy long | limit | 0.5265 | 10.0 | 10.0 | filled | grid | okxqtgridSUISWA1797349616066grid | 4189177766774288385 | 1797349608.3952591
+   17910 | ARB-USDT-SWAP sell short | - | 0.09876 | 54.98002911 | 0.0 | rejected | trend | - | None | 1797349713.4886508
+   17911 | SUI-USDT-SWAP sell long | market | 0.5368 | 6.0 | 6.0 | filled | profit_lock | okxqtprofSUISWA1797350358716take | 4189202371232641025 | 1797350358.571567
+   17912 | SUI-USDT-SWAP buy long | - | 0.5322 | 10.20291401 | 0.0 | rejected | grid | - | None | 1797350554.4787126
+   17913 | SUI-USDT-SWAP buy long | limit | 0.5283 | 10.0 | 10.0 | filled | grid | okxqtgridSUISWA1797351399513grid | 4189237218986668033 | 1797351397.434334
+   17914 | SUI-USDT-SWAP sell short | limit | 0.5388 | 10.0 | 10.0 | filled | grid | okxqtgridSUISWA1797351548114grid | 4189242404958351361 | 1797351539.272043
+   17915 | SUI-USDT-SWAP buy long | - | 0.5333 | 10.18736103 | 0.0 | rejected | grid | - | None | 1797352302.5316179
+   17916 | SUI-USDT-SWAP buy long | limit | 0.5284 | 10.0 | 10.0 | filled | grid | okxqtgridSUISWA1797352496096grid | 4189274059706183681 | 1797352495.5105684
+   17917 | ARB-USDT-SWAP sell short | limit | 0.09801 | 52.0 | 52.0 | filled | trend | okxqttrenARBSWA1797353388203tren | 4189303942343798785 | 1797353380.3193357
+   17918 | ARB-USDT-SWAP buy short | market | 0.09798588650000001 | 20.8 | 21.0 | filled | trend | okxqttrenARBSWA1797353426111tptp | 4189305429912432641 | 1797353424.2239685
+   17919 | ARB-USDT-SWAP buy short | market | 0.09798588650000001 | 12.4 | 13.0 | filled | trend | okxqttrenARBSWA1797353795074tptp | 4189317671072542721 | 1797353791.1605363
+   17920 | SUI-USDT-SWAP sell long | market | 0.5381 | 6.0 | 6.0 | filled | profit_lock | okxqtprofSUISWA1797353949888take | 4189323079711436801 | 1797353942.6509662
+   17921 | SUI-USDT-SWAP buy long | - | 0.5299 | 10.25947172 | 0.0 | rejected | grid | - | None | 1797354272.2254097
+   17922 | ARB-USDT-SWAP sell short | - | 0.09763 | 55.69029784 | 0.0 | rejected | grid | - | None | 1797354526.9780033
+   17923 | ARB-USDT-SWAP sell short | - | 0.10095 | 53.85879089 | 0.0 | rejected | grid | - | None | 1797357276.4823587
+   17924 | SUI-USDT-SWAP buy long | - | 0.5178 | 10.50028103 | 0.0 | rejected | grid | - | None | 1797357407.0725336
+   17925 | ARB-USDT-SWAP sell short | limit | 0.09963 | 54.0 | 0.0 | cancelled | grid | okxqtgridARBSWA1797359158127grid | 4189497644731314177 | 1797359152.2145705
+   17926 | SUI-USDT-SWAP buy long | - | 0.5299 | 10.26051834 | 0.0 | rejected | grid | - | None | 1797360232.343608
+   17927 | SUI-USDT-SWAP sell short | limit | 0.5434 | 10.0 | 10.0 | filled | grid | okxqtgridSUISWA1797361004235grid | 4189559500346994689 | 1797361002.6946452
+   17928 | SUI-USDT-SWAP buy long | - | 0.535 | 10.1533959 | 0.0 | rejected | grid | okxqtgridSUISWA1797362121976grid | None | 1797362101.5545084
+   17929 | ARB-USDT-SWAP sell short | limit | 0.09816 | 53.0 | 0.0 | cancelled | grid | okxqtgridARBSWA1797362148976grid | 4189597950538395649 | 1797362146.0009384
+   17930 | ARB-USDT-SWAP buy long | limit | 0.09771 | 51.0 | 51.0 | filled | grid | okxqtgridARBSWA1797362927725grid | 4189624092595040257 | 1797362923.711679
+   17931 | ARB-USDT-SWAP sell long | market | 0.09904 | 51.0 | 51.0 | filled | trend | okxqttrenARBSWA1797362942981dyna | 4189624947327086593 | 1797362941.0737557
+   17932 | ARB-USDT-SWAP sell short | - | 0.09878 | 54.91409991 | 0.0 | rejected | grid | - | None | 1797363737.160632
+   17933 | ARB-USDT-SWAP sell short | limit | 0.09792 | 52.0 | 0.0 | cancelled | grid | okxqtgridARBSWA1797363908754grid | 4189657000131145729 | 1797363907.1290302
+   17934 | ARB-USDT-SWAP sell short | limit | 0.0979 | 50.0 | 0.0 | cancelled | grid | okxqtgridARBSWA1797365682007grid | 4189717062027554817 | 1797365676.0147948
+   17935 | ARB-USDT-SWAP sell short | - | 0.0978 | 55.54149261 | 0.0 | rejected | trend | - | None | 1797365701.0095506
+   17936 | ARB-USDT-SWAP sell short | post_only | 0.09973 | 51.0 | 51.0 | filled | grid | okxqtgridARBSWA1797365904899grid | 4189724058260844545 | 1797365894.4245667
+   17937 | ARB-USDT-SWAP buy short | - | 0.0989054725 | 20.400000000000002 | 0.0 | rejected | trend | okxqttrenARBSWA1797365932477tptp | None | 1797365920.2147741
+   17938 | SUI-USDT-SWAP buy short | market | 0.5416 | 6.0 | 6.0 | filled | profit_lock | okxqtprofSUISWA1797369963483take | 4189860452161531905 | 1797369959.9459753
+   17939 | ARB-USDT-SWAP sell short | limit | 0.09782 | 52.0 | 52.0 | filled | grid | okxqtgridARBSWA1797370043474grid | 4189862910426329089 | 1797370043.185414
+   17940 | SUI-USDT-SWAP sell short | - | 0.5393 | 10.09160201 | 0.0 | rejected | trend | - | None | 1797370129.1840618
+   17941 | ARB-USDT-SWAP sell short | limit | 0.09733 | 50.0 | 0.0 | cancelled | grid | okxqtgridARBSWA1797370157955grid | 4189866715297591297 | 1797370156.513165
+   17942 | ARB-USDT-SWAP sell short | - | 0.09815 | 55.47822971 | 0.0 | rejected | grid | - | None | 1797370958.5985703
+   17943 | ARB-USDT-SWAP sell short | limit | 0.09703 | 50.0 | 0.0 | cancelled | grid | okxqtgridARBSWA1797371011642grid | 4189895285151608833 | 1797371011.0427823
+   17944 | ARB-USDT-SWAP buy short | market | 0.09729 | 6.800000000000001 | 7.0 | filled | profit_lock | okxqtprofARBSWA1797372965074take | 4189960870845722625 | 1797372961.5166857
+   17945 | SUI-USDT-SWAP sell short | - | 0.5402 | 10.0781767 | 0.0 | rejected | trend | - | None | 1797373855.5323274
+   17946 | SUI-USDT-SWAP buy long | limit | 0.5299 | 10.0 | 10.0 | filled | grid | okxqtgridSUISWA1797374758519grid | 4190021063839297537 | 1797374756.8412154
+-- 异常订单行 rowid=17937（ARB 04:19 tptp 超时单；交易所实际 filled 2.1 张=21 币）：
+   rowid = 17937
+   trace_id = evt-mxp59fb3-01527
+   exchange_order_id = None
+   cl_ord_id = okxqttrenARBSWA1797365932477tptp
+   symbol = ARB-USDT-SWAP
+   side = buy
+   pos_side = short
+   price = 0.0989054725
+   quantity = 20.400000000000002
+   filled_quantity = 0.0
+   status = rejected
+   strategy = trend
+   create_time = 1797365920.2147741
+   update_time = 1797366523.7404122
+   raw_json = {"symbol": "ARB-USDT-SWAP", "strategy_name": "trend", "signal_type": "tp_tp1", "direction": "buy", "pos_side": "short", "price": 0.0989054725, "quantity": 20.400000000000002, "leverage": 2, "stop_loss": null, "take_profit": 0.0989054725, "confidence": 0.9, "timestamp": "2026-12-16T04:18:39.221382", "reduce_only": true, "close_position": false, "reason": "TP1 reached: 0.0989", "order_id": "ORD00000035", "trace_id": "evt-mxp59fb3-01527", "latency_breakdown": {"queue_wait": 0.0, "total": 0.0}}
+   reject_reason = None
+
+-- trading.db trade_records（status=open）：2 笔
+   id=4189862910426329089 ARB-USDT-SWAP grid short qty=46.0 price=0.0975854838709678 filled=0.0975854838709678 pnl=0.0088529032258068 exit_reason=manual create=2026-12-16 05:27:27.543552
+   id=4190021063839297537 SUI-USDT-SWAP grid long qty=10.0 price=0.54 filled=0.5371 pnl=0.0 exit_reason=manual create=2026-12-16 06:46:05.760068
+-- 窗口内已平仓 trade_records：16 笔，合计 pnl=0.232306；按 exit_reason=[('cancelled', 6, 0.0), ('recovered_close', 5, 0.173532), ('take_profit', 2, 0.033575), ('orphaned_cleanup', 2, 0.0252), ('ghost_close', 1, 0.0)]
+   4188162860834861057 SUI-USDT-SWAP long qty=6.0 pnl=0.03727205 reason=recovered_close close_time=2026-12-15 20:21:52.934000
+   4187932400271732737 XRP-USDT-SWAP long qty=5.500000000000001 pnl=0.10927165 reason=recovered_close close_time=2026-12-15 23:15:02.425000
+   4189177766774288385 SUI-USDT-SWAP long qty=10.0 pnl=-0.006622200000000048 reason=take_profit close_time=2026-12-15 23:51:20.704102
+   4189237218986668033 SUI-USDT-SWAP long qty=10.0 pnl=0.01892 reason=recovered_close close_time=2026-12-16 00:19:44.448000
+   4189242404958351361 SUI-USDT-SWAP short qty=10.0 pnl=0.0 reason=ghost_close close_time=2026-12-16 00:20:33.039767
+   4189303942343798785 ARB-USDT-SWAP short qty=0.7999999999999972 pnl=0.015181034999999999 reason=recovered_close close_time=2026-12-16 00:50:31.002000
+   4189274059706183681 SUI-USDT-SWAP long qty=6.0 pnl=0.0128 reason=orphaned_cleanup close_time=2026-12-16 00:59:20.158018
+   4189497644731314177 ARB-USDT-SWAP short qty=54.0 pnl=0.0 reason=cancelled close_time=2026-12-16 02:31:06.136868
+   4189597950538395649 ARB-USDT-SWAP short qty=53.0 pnl=0.0 reason=cancelled close_time=2026-12-16 03:20:57.727830
+   4189624092595040257 ARB-USDT-SWAP long qty=51.0 pnl=-0.007113225000000001 reason=recovered_close close_time=2026-12-16 03:29:13.364000
+   4189657000131145729 ARB-USDT-SWAP short qty=52.0 pnl=0.0 reason=cancelled close_time=2026-12-16 03:50:17.719762
+   4189717062027554817 ARB-USDT-SWAP short qty=50.0 pnl=0.0 reason=cancelled close_time=2026-12-16 04:19:43.556020
+   4189559500346994689 SUI-USDT-SWAP short qty=6.0 pnl=0.0124 reason=orphaned_cleanup close_time=2026-12-16 05:26:15.652841
+   4189866715297591297 ARB-USDT-SWAP short qty=50.0 pnl=0.0 reason=cancelled close_time=2026-12-16 05:34:31.876029
+   4189724058260844545 ARB-USDT-SWAP short qty=6.0 pnl=0.040196774193551 reason=take_profit close_time=2026-12-16 05:48:17.161874
+   4189895285151608833 ARB-USDT-SWAP short qty=50.0 pnl=0.0 reason=cancelled close_time=2026-12-16 05:48:39.502323
+
+-- pnl_reconciler Qty drift 告警：12-15 晚 14 条、12-16 10 条：
+   2026-12-15 18:08:04.789 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('SUI-USDT-SWAP', 'long'): local=6.0000 > exchange=3.0000，下轮确认后清理超额
+   2026-12-15 18:38:13.031 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('SUI-USDT-SWAP', 'long'): local=6.0000 > exchange=3.0000，下轮确认后清理超额
+   2026-12-15 19:08:49.302 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('SUI-USDT-SWAP', 'long'): local=6.0000 > exchange=3.0000，下轮确认后清理超额
+   2026-12-15 19:08:49.303 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('XRP-USDT-SWAP', 'long'): local=7.0000 > exchange=3.0000，下轮确认后清理超额
+   2026-12-15 19:38:53.702 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('SUI-USDT-SWAP', 'long'): local=6.0000 > exchange=3.0000，下轮确认后清理超额
+   2026-12-15 19:38:53.703 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('XRP-USDT-SWAP', 'long'): local=7.0000 > exchange=3.0000，下轮确认后清理超额
+   2026-12-15 20:09:33.031 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('SUI-USDT-SWAP', 'long'): local=6.0000 > exchange=3.0000，下轮确认后清理超额
+   2026-12-15 20:09:33.032 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('XRP-USDT-SWAP', 'long'): local=7.0000 > exchange=3.0000，下轮确认后清理超额
+   2026-12-15 20:39:43.201 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('XRP-USDT-SWAP', 'long'): local=5.5000 > exchange=1.0000，下轮确认后清理超额
+   2026-12-15 21:09:55.277 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('XRP-USDT-SWAP', 'long'): local=5.5000 > exchange=1.0000，下轮确认后清理超额
+   2026-12-15 21:40:08.789 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('XRP-USDT-SWAP', 'long'): local=5.5000 > exchange=1.0000，下轮确认后清理超额
+   2026-12-15 22:10:41.064 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('XRP-USDT-SWAP', 'long'): local=5.5000 > exchange=1.0000，下轮确认后清理超额
+   2026-12-15 22:40:47.719 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('XRP-USDT-SWAP', 'long'): local=5.5000 > exchange=1.0000，下轮确认后清理超额
+   2026-12-15 23:11:50.707 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('XRP-USDT-SWAP', 'long'): local=5.5000 > exchange=1.0000，下轮确认后清理超额
+   2026-12-16 00:58:09.345 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=18.8000 > exchange=18.0000，下轮确认后清理超额
+   2026-12-16 04:45:33.530 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=51.0000 > exchange=30.0000，下轮确认后清理超额
+   2026-12-16 05:15:54.725 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=31.0000 > exchange=10.0000，下轮确认后清理超额
+   2026-12-16 05:46:20.832 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=58.0000 > exchange=37.0000，下轮确认后清理超额
+   2026-12-16 06:16:46.586 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=52.0000 > exchange=10.0000，下轮确认后清理超额
+   2026-12-16 06:47:01.322 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=52.0000 > exchange=10.0000，下轮确认后清理超额
+   2026-12-16 07:17:18.705 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=52.0000 > exchange=10.0000，下轮确认后清理超额
+   2026-12-16 07:47:27.794 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=46.0000 > exchange=4.0000，下轮确认后清理超额
+   2026-12-16 08:18:04.352 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=46.0000 > exchange=4.0000，下轮确认后清理超额
+   2026-12-16 08:48:11.561 | WARNING  | engine    | pid=31544 | - | risk.pnl_reconciler:_reconcile_open_positions:345 - Qty drift ('ARB-USDT-SWAP', 'short'): local=46.0000 > exchange=4.0000，下轮确认后清理超额
+-- ghost_close-P4：12-15 晚 19 条（其中 fill lost materialized 1）、12-16 19 条（其中 fill lost materialized 3）：
+   2026-12-15 23:00:38.545 | WARNING  | engine    | pid=31544 | - | strategies.trend._lifecycle:_sync_positions_with_exchange:97 - [ghost_close-P4] trend position materialized from exchange (fill lost): XRP-USDT-SWAP long
+   2026-12-16 00:52:10.092 | WARNING  | engine    | pid=31544 | - | strategies.trend._lifecycle:_sync_positions_with_exchange:97 - [ghost_close-P4] trend position materialized from exchange (fill lost): ARB-USDT-SWAP short
+   2026-12-16 05:03:49.006 | WARNING  | engine    | pid=31544 | - | strategies.trend._lifecycle:_sync_positions_with_exchange:97 - [ghost_close-P4] trend position materialized from exchange (fill lost): SUI-USDT-SWAP short
+   2026-12-16 08:17:19.324 | WARNING  | engine    | pid=31544 | - | strategies.trend._lifecycle:_sync_positions_with_exchange:97 - [ghost_close-P4] trend position materialized from exchange (fill lost): ARB-USDT-SWAP short
+-- Ghost position detected 行：12-15 晚 0、12-16 0；Found and cleaned 行：0 / 0。
+
+### [D2] ARB 04:19 tptp 超时单：交易所已成交 2.1 张（21 币）但本地记 rejected/0 的根因链
+   [C2-A] 交易所订单终态：{"ordId": "4189725532609032195", "clOrdId": "okxqttrenARBSWA1797365932477tptp", "instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "ordType": "market", "sz": "2.1", "accFillSz": "2.1", "avgPx": "0.09814", "state": "filled", "fillTime": "1797365951039", "uTime": "1797365951039", "fee": "-0.00103047", "feeCcy": "USDT", "reduceOnly": "true", "lever": "2.0", "tdMode": "isolated"}
+   [C2-B] 交易所成交（04:19:11 两笔合计 2.1 张=21 币，ordId 4189725532609032195，clOrdId=okxqttrenARBSWA1797365932477tptp）：
+      2026-12-16 04:19:11 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09814", "fillSz": "1", "fillPnl": "0.0015", "fee": "-0.0004907", "ordId": "4189725532609032195", "clOrdId": "okxqttrenARBSWA1797365932477tptp", "tradeId": "408026154", "execType": "T"}
+      2026-12-16 04:19:11 {"instId": "ARB-USDT-SWAP", "side": "buy", "posSide": "net", "fillPx": "0.09814", "fillSz": "1.1", "fillPnl": "0.00165", "fee": "-0.00053977", "ordId": "4189725532609032195", "clOrdId": "okxqttrenARBSWA1797365932477tptp", "tradeId": "408026153", "execType": "T"}
+   -- 引擎日志（请求／超时／skipping retry／写回）：
+      2026-12-16 04:19:04.732 | DEBUG    | engine    | pid=31544 | evt-mxp59fb3-01527 | core.okx_client:place_order:2336 - place_order request body: {"instId": "ARB-USDT-SWAP", "side": "buy", "ordType": "market", "sz": "2.1", "tdMode": "isolated", "lever": "2", "clOrdId": "okxqttrenARBSWA1797365932477tptp", "px": "0.09821", "reduceOnly": true}
+      2026-12-16 04:19:07.481 | ERROR    | engine    | pid=31544 | evt-mxp59fb3-01527 | execution.order_executor._executor:_handle_order_timeout:1649 - Order execution timeout for ARB-USDT-SWAP (>15s)
+      2026-12-16 04:19:14.972 | WARNING  | engine    | pid=31544 | evt-mxp59fb3-01527 | execution.order_executor._executor:_handle_order_timeout:1661 - Timeout order ARB-USDT-SWAP clOrdId=okxqtt***tptp exchange state=filled, skipping retry to prevent duplicate
+      2026-12-16 04:18:34.101 | INFO     | engine    | pid=31544 | - | data.trade_journal:_open_position:922 - Position opened: short ARB-USDT-SWAP @ 0.0983, qty: 51.0000, margin: 2.51, fee: 0.0010, strategy: grid
+      2026-12-16 04:57:51.143 | INFO     | engine    | pid=31544 | - | data.trade_journal:_reduce_position:1196 - Position partially closed: ARB-USDT-SWAP, reduced qty: 20.0000, remaining: 31.0000, net PnL: 0.0089 USDT (fee: 0.0010)
+      2026-12-16 05:27:29.203 | INFO     | engine    | pid=31544 | - | data.trade_journal:_add_to_position:953 - Position added: short ARB-USDT-SWAP @ 0.0974, qty: 52.0000, new avg_cost: 0.0978, total qty: 83.0000
+      2026-12-16 05:42:54.127 | INFO     | engine    | pid=31544 | - | data.trade_journal:_reduce_position:1196 - Position partially closed: ARB-USDT-SWAP, reduced qty: 25.0000, remaining: 58.0000, net PnL: 0.0159 USDT (fee: 0.0012)
+      2026-12-16 05:48:11.190 | INFO     | engine    | pid=31544 | - | data.trade_journal:_reduce_position:1196 - Position partially closed: ARB-USDT-SWAP, reduced qty: 20.0000, remaining: 38.0000, net PnL: 0.0145 USDT (fee: 0.0010)
+      2026-12-16 06:16:11.180 | INFO     | engine    | pid=31544 | - | data.trade_journal:_reduce_position:1196 - Position partially closed: ARB-USDT-SWAP, reduced qty: 6.8000, remaining: 31.2000, net PnL: 0.0015 USDT (fee: 0.0003)
+      2026-12-16 07:34:13.053 | INFO     | engine    | pid=31544 | - | data.trade_journal:_reduce_position:1196 - Position partially closed: ARB-USDT-SWAP, reduced qty: 6.0000, remaining: 25.2000, net PnL: 0.0091 USDT (fee: 0.0003)
+   -- trade_records 写回（core.conditional_order_manager._writeback_algo_fill_to_trade_record）：
+      2026-12-16 04:57:54.187 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_writeback_algo_fill_to_trade_record:774 - Algo fill trade_records partial writeback: ARB-USDT-SWAP id=4189724058260844545 qty 51.000000->31.000000 margin=1.523495 reason=take_profit
+      2026-12-16 05:42:59.904 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_writeback_algo_fill_to_trade_record:774 - Algo fill trade_records partial writeback: ARB-USDT-SWAP id=4189724058260844545 qty 31.000000->6.000000 margin=0.29487 reason=take_profit
+      2026-12-16 05:48:17.164 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_writeback_algo_fill_to_trade_record:794 - Algo fill trade_records full close: ARB-USDT-SWAP id=4189724058260844545 qty=6.000000 exit=0.0969 pnl=0.040197 reason=take_profit
+      2026-12-16 07:34:13.746 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_writeback_algo_fill_to_trade_record:774 - Algo fill trade_records partial writeback: ARB-USDT-SWAP id=4189862910426329089 qty 52.000000->46.000000 margin=2.244466129032259 reason=take_profit
+   -- 独立核算（张与币：ARB ctVal=10，1 张=10 币）：
+      交易所持仓链：04:18 sell 5.1 张(-5.1)→04:19 buy 2.1 张(-3.0)→04:57 buy 2.0 张(-1.0)→05:27 sell 5.2 张(-6.2)→05:42 buy 2.5 张(-3.7)→05:47 buy 2.0 张(-1.7)→06:16 buy 0.7 张(-1.0)→07:34 buy 0.6 张 = -0.4 张（-4 币）与 08:57 探针一致。
+      trade_journal（币）：51 → -20=31 → +52=83 → -25=58 → -20=38 → -6.8=31.2 → -6=25.2（07:34 后 remaining=25.2）；与交易所 4.0 差 21.2 = 21（04:19 tptp 实际成交 2.1 张=21 币未扣减）+ 0.2（06:16 profit_lock 请求/记账 6.8 币，实际成交 0.7 张=7 币，舍入差）。
+      trade_records open 合计 46.0（record 4189862910426329089 于 05:27 建 52.0，仅 07:34 writeback 52→46）；与交易所 4.0 差 42.0 = 21（04:19 漏记）+ 14（05:48 TP 2.0 张=20 币写回旧 record 4189724058260844545 剩余 6.0 时 full close 6→0，余 14 未回写新 record）+ 7（06:16 profit_lock 0.7 张=7 币无 trade_records writeback，仅 trade_journal 扣 6.8）。
+      本地 orders.db：row 17937 status=rejected / filled_quantity=0.0 / exchange_order_id=None，与交易所 state=filled / accFillSz=2.1 / avgPx=0.09814 矛盾；日志 04:19:07 timeout(>15s) 后 04:19:14 已读到 exchange state=filled 并 skipping retry，但落库仍 rejected/0。
+   -- pnl_reconciler 循环逻辑（risk/pnl_reconciler.py L343-375 只读摘录）：
+      if self._qty_drift_cycles.get(key, 0) < 1:  # 首轮仅记录告警，下轮确认后才动库
+          self._qty_drift_cycles[key] = ... + 1; warning "Qty drift ... local > exchange，下轮确认后清理超额"; continue
+      excess = local - exch; for rec in recs:  # FIFO 关闭超额；单条超过超额则跳过（避免把真实持仓误标 closed）
+          if qty > excess + tol: continue
+      self._qty_drift_cycles.pop(key, None)  # 即使全部跳过也清计数 → 每轮重新从首轮告警开始，永不清理
+      现状：ARB 唯一 open record qty=46.0 > excess=42.0 → 永远命中 continue 跳过，drift 告警自 06:16 起每轮复现；此为设计上的非破坏性保护，但造成账面长期不一致需人工核对/代码修复（本轮未改）。
+   另：position_state 由交易所口径同步（ARB 0.4 张、SUI 10 张），risk_status/equity 以交易所权益为准；偏差集中在 orders.db/trade_records/trade_journal 记账面。
+
+### [D3] SUI 06:46–06:49 重开仓双 SL 竞态与 health 波动
+   2026-12-16 06:45:54.451 | INFO     | engine    | pid=31544 | - | strategies.grid_strategy._grid_order:_trigger_grid_order:540 - Grid signal: buy SUI-USDT-SWAP @ 0.5299, qty: 11.0000, layer: 1, SL: 0.5209, TP levels: 3
+   2026-12-16 06:45:58.523 | DEBUG    | engine    | pid=31544 | evt-mxpaisgl-01819 | core.okx_client:place_order:2336 - place_order request body: {"instId": "SUI-USDT-SWAP", "side": "buy", "ordType": "limit", "sz": "10.0", "tdMode": "isolated", "lever": "2", "clOrdId": "okxqtgridSUISWA1797374758519grid", "px": "0.54"}
+   2026-12-16 06:46:05.729 | INFO     | engine    | pid=31544 | evt-mxpaisgl-01819 | execution.order_executor._executor:_resolve_fill_info:1389 - Partial fill detected for SUI-USDT-SWAP: fill_px=0.5371, fill_sz=10.0, state=filled (poll=1)
+   2026-12-16 06:46:05.768 | INFO     | engine    | pid=31544 | evt-mxpaisgl-01819 | execution.order_executor._tp_sl_management:_compute_adaptive_tp_sl:60 - AdaptiveTpSlEngine computed TP/SL for SUI-USDT-SWAP: SL=0.5209, TP=0.5588 (mode=trailing), signal_SL=0.5209 约束: 0.5198 -> 0.5209（只紧不宽）
+   2026-12-16 06:46:16.957 | INFO     | engine    | pid=31544 | - | execution.order_executor._reconciliation:_recover_stop_losses_after_restart:440 - P2: Recovered stop loss registration for SUI-USDT-SWAP long qty=10.0000 entry=0.5371 strategy=grid
+   2026-12-16 06:46:26.122 | DEBUG    | engine    | pid=31544 | evt-mxpaisgl-01819 | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "SUI-USDT-SWAP", "tdMode": "isolated", "side": "sell", "ordType": "conditional", "sz": "10.0", "lever": "2", "triggerType": "last", "slTriggerPx": "0.5209", "slOrdPx": "-1", "reduceOnly": true, "algoClOrdId": "stoplossSUIUSDTSWAPlong05209f11a"}
+   2026-12-16 06:46:37.327 | DEBUG    | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2569 - P1: Adaptive SL for SUI-USDT-SWAP: 0.5198 (entry=0.5371, mark=0.5373)
+   2026-12-16 06:46:56.807 | INFO     | engine    | pid=31544 | evt-mxpaisgl-01819 | core.conditional_order_manager:place_stop_loss:1029 - Stop loss placed for SUI-USDT-SWAP: 0.5209 (algoId=4190023015230844929)
+   2026-12-16 06:46:56.807 | INFO     | engine    | pid=31544 | evt-mxpaisgl-01819 | execution.order_executor._tp_sl_management:_place_stop_loss:178 - Stop loss placed via manager for SUI-USDT-SWAP: 0.5209 (algoId=4190023015230844929)
+   2026-12-16 06:47:00.800 | DEBUG    | engine    | pid=31544 | evt-mxpaisgl-01819 | core.conditional_order_manager:_validate_placement_async:2306 - P1-5: SL 4190023015230844929 for SUI-USDT-SWAP confirmed live after 2s
+   2026-12-16 06:47:03.840 | DEBUG    | engine    | pid=31544 | - | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "SUI-USDT-SWAP", "tdMode": "isolated", "side": "sell", "ordType": "conditional", "sz": "10.0", "lever": "2", "triggerType": "last", "slTriggerPx": "0.5198", "slOrdPx": "-1", "reduceOnly": true, "algoClOrdId": "stoplossSUIUSDTSWAPlong05198f11a"}
+   2026-12-16 06:47:06.950 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:place_stop_loss:1029 - Stop loss placed for SUI-USDT-SWAP: 0.5198 (algoId=4190023355607003137)
+   2026-12-16 06:47:06.951 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2589 - Restored missing SL for SUI-USDT-SWAP: 0.5198
+   2026-12-16 06:47:06.954 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2660 - Heartbeat check: restored 1 missing conditional orders (SL/TP)
+   2026-12-16 06:47:06.955 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:_heartbeat_loop:365 - Heartbeat loop restored 1 missing conditional orders
+   2026-12-16 06:47:09.973 | DEBUG    | engine    | pid=31544 | - | core.conditional_order_manager:_validate_placement_async:2306 - P1-5: SL 4190023355607003137 for SUI-USDT-SWAP confirmed live after 2s
+   2026-12-16 06:47:53.650 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Active positions without stop loss order']
+   2026-12-16 06:49:53.669 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: degraded -> healthy, warnings: []
+   说明：SL1（0.5209 sz10 reduceOnly=true，algoId 4190023015230844929）由 OrderExecutor 在 06:46:26 发起、06:47:00.800 confirmed；心跳 06:46:37.327 读到缺 SL 并于 06:47:03.840 并发下 SL2（0.5198 sz10 reduceOnly=true，algoId 4190023355607003137），06:47:06.950 放置成功、06:47:09.973 confirmed；两 SL 均保留为 live（探针 [C] 与 conditional_orders 7 条）。两者均 reduceOnly=true，不会反手开空；但双触发/重复减仓与登记冗余需评估（心跳挂单前未重查 has_sl / 与 OrderExecutor 并发竞态）。health 在 06:47:53 degraded（Active positions without stop loss order）后 06:49:53 自愈 healthy。
+
+### [D4] ARB 04:18 双 SL、05:27 超量 TP、08:24 按净仓替换 SL
+   2026-12-16 04:18:33.028 | INFO     | engine    | pid=31544 | evt-mxp58txe-01526 | execution.order_executor._tp_sl_management:_compute_adaptive_tp_sl:60 - AdaptiveTpSlEngine computed TP/SL for ARB-USDT-SWAP: SL=0.1014, TP=0.093 (mode=breakeven), signal_SL=0.1014 约束: 0.1017 -> 0.1014（只紧不宽）
+   2026-12-16 04:18:39.220 | INFO     | engine    | pid=31544 | - | execution.order_executor._signal_handling:_handle_take_profit_action:580 - Take-profit action: ARB-USDT-SWAP tp1 qty=20.4000 price=0.0989 reason=TP1 reached: 0.0989
+   2026-12-16 04:18:52.946 | DEBUG    | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2569 - P1: Adaptive SL for ARB-USDT-SWAP: 0.1017 (entry=0.0983, mark=0.0982)
+   2026-12-16 04:18:56.071 | INFO     | engine    | pid=31544 | evt-mxp58txe-01526 | core.conditional_order_manager:place_take_profit:1185 - Take profit placed for ARB-USDT-SWAP: 0.0977 (algoId=4189724967887941633)
+   2026-12-16 04:18:56.582 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:place_stop_loss:1029 - Stop loss placed for ARB-USDT-SWAP: 0.1017 (algoId=4189724984363167745)
+   2026-12-16 04:18:56.582 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:heartbeat_check:2589 - Restored missing SL for ARB-USDT-SWAP: 0.1017
+   2026-12-16 04:19:03.010 | INFO     | engine    | pid=31544 | evt-mxp58txe-01526 | core.conditional_order_manager:place_stop_loss:1029 - Stop loss placed for ARB-USDT-SWAP: 0.1014 (algoId=4189725190353825793)
+   2026-12-16 04:19:04.732 | DEBUG    | engine    | pid=31544 | evt-mxp59fb3-01527 | core.okx_client:place_order:2336 - place_order request body: {"instId": "ARB-USDT-SWAP", "side": "buy", "ordType": "market", "sz": "2.1", "tdMode": "isolated", "lever": "2", "clOrdId": "okxqttrenARBSWA1797365932477tptp", "px": "0.09821", "reduceOnly": true}
+   2026-12-16 04:19:07.481 | ERROR    | engine    | pid=31544 | evt-mxp59fb3-01527 | execution.order_executor._executor:_handle_order_timeout:1649 - Order execution timeout for ARB-USDT-SWAP (>15s)
+   2026-12-16 04:19:14.972 | WARNING  | engine    | pid=31544 | evt-mxp59fb3-01527 | execution.order_executor._executor:_handle_order_timeout:1661 - Timeout order ARB-USDT-SWAP clOrdId=okxqtt***tptp exchange state=filled, skipping retry to prevent duplicate
+   2026-12-16 05:27:23.489 | DEBUG    | engine    | pid=31544 | evt-mxp7prud-01659 | core.okx_client:place_order:2336 - place_order request body: {"instId": "ARB-USDT-SWAP", "side": "sell", "ordType": "limit", "sz": "5.2", "tdMode": "isolated", "lever": "2", "clOrdId": "okxqtgridARBSWA1797370043474grid", "px": "0.09739"}
+   2026-12-16 05:27:29.203 | INFO     | engine    | pid=31544 | - | data.trade_journal:_add_to_position:953 - Position added: short ARB-USDT-SWAP @ 0.0974, qty: 52.0000, new avg_cost: 0.0978, total qty: 83.0000
+   2026-12-16 05:27:44.364 | INFO     | engine    | pid=31544 | evt-mxp7prud-01659 | core.conditional_order_manager:place_take_profit:1185 - Take profit placed for ARB-USDT-SWAP: 0.0969 (algoId=4189863488267202561)
+   2026-12-16 05:27:52.529 | DEBUG    | engine    | pid=31544 | evt-mxp7prud-01659 | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "ARB-USDT-SWAP", "tdMode": "isolated", "side": "buy", "ordType": "conditional", "sz": "0.6", "lever": "2", "triggerType": "last", "tpTriggerPx": "0.0953", "tpOrdPx": "-1", "reduceOnly": true, "algoClOrdId": "takeprofitARBUSDTSWAPshort00953f"}
+   2026-12-16 05:27:53.437 | INFO     | engine    | pid=31544 | evt-mxp7prud-01659 | core.conditional_order_manager:place_take_profit:1185 - Take profit placed for ARB-USDT-SWAP: 0.0953 (algoId=4189863792740118529)
+   2026-12-16 08:24:11.718 | WARNING  | engine    | pid=31544 | - | core.conditional_order_manager:place_stop_loss:979 - #219 ARB-USDT-SWAP SL 净仓 4.0 < 层尺寸 52.0，按净仓注册（fail-loud，不静默缩量）
+   2026-12-16 08:24:12.215 | DEBUG    | engine    | pid=31544 | - | core.okx_client:_place_conditional_order:2589 - place_conditional_order request body: {"instId": "ARB-USDT-SWAP", "tdMode": "isolated", "side": "buy", "ordType": "conditional", "sz": "0.4", "lever": "2", "triggerType": "last", "slTriggerPx": "0.0977", "slOrdPx": "-1", "reduceOnly": true, "algoClOrdId": "stoplossARBUSDTSWAPshort00a93f8f"}
+   2026-12-16 08:24:12.476 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:place_stop_loss:1029 - Stop loss placed for ARB-USDT-SWAP: 0.0977 (algoId=4190218824937353217)
+   2026-12-16 08:24:15.726 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:tighten_stop_loss:1669 - [SL_SYNC] ARB-USDT-SWAP trailing(strategy): exchange SL 0.099400 -> 0.097700 (algoId=4190218824937353217)
+   2026-12-16 08:24:15.963 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:520 - Synchronized order from exchange: 4189863128899235843 - ARB-USDT-SWAP
+   2026-12-16 08:24:15.975 | INFO     | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:520 - Synchronized order from exchange: 4189725190353825793 - ARB-USDT-SWAP
+   2026-12-16 08:24:18.627 | DEBUG    | engine    | pid=31544 | - | core.conditional_order_manager:_validate_placement_async:2306 - P1-5: SL 4190218824937353217 for ARB-USDT-SWAP confirmed live after 2s
+   2026-12-16 08:24:24.797 | DEBUG    | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:462 - Removed stale order from local cache: 4189863128899235843
+   2026-12-16 08:24:29.852 | DEBUG    | engine    | pid=31544 | - | core.conditional_order_manager:_sync_with_exchange:462 - Removed stale order from local cache: 4189725190353825793
+   现状：conditional_orders/探针显示 ARB TP 4189863792740118529 sz=0.6 张=6 币、px 0.0953（05:27 建，当时持仓 5.2 张），当前持仓仅 0.4 张=4 币 → 名义 150% 超量；下单请求 reduceOnly=true，实际可减仓上限受持仓约束，但尺寸口径错误列残余风险。ARB SL 4190218824937353217 sz=0.4 张=4 币（08:24 #219 按净仓 4.0 注册，日志明示 fail-loud 不静默缩量），尺寸正确。04:18 的双 SL（0.1017/0.1014）已在 08:24 替换清理（旧 algo 4189725190353825793/4189863128899235843 于 08:24:24.797/29.852 stale removed）。
+
+## [E] 代理族 TimeoutError、ERROR/CRITICAL、402/403/502 与网络事件
+-- 12-15 晚（TimeoutError=360，分钟窗=193，ERROR/CRITICAL=256）：
+   TimeoutError  70  | core.position_manager:_sync_positions:N - Failed to sync positions: TimeoutError: 
+   TimeoutError  70  | core.position_manager:_record_sync_failure:N - Position sync failure streak N/N: TimeoutError
+   TimeoutError  53  | execution.order_synchronizer:_perform_reconciliation:N - #N Reconciliation: failed to fetch e
+   TimeoutError  44  | core.position_manager:_check_account_risk:N - Account risk check error: TimeoutError: 
+   TimeoutError  23  | core.okx_client:_async_make_request_inner:N - Async request failed for /api/vN/market/history
+   TimeoutError  22  | core.account_manager:_update_pending_orders:N - Failed to update pending orders: TimeoutError
+   TimeoutError  20  | core.okx_client:_async_make_request_inner:N - Async request failed for /api/vN/market/candles
+   TimeoutError  18  | execution.order_synchronizer:_full_sync_orders:N - Error in full sync orders: TimeoutError: 
+   TimeoutError  11  | execution.order_synchronizer:_full_sync_positions:N - Error in full sync positions: TimeoutEr
+   TimeoutError   9  | core.okx_client:_async_make_request_inner:N - Async request failed for /api/vN/account/positi
+   ERROR     70  | core.position_manager:_sync_positions:N - Failed to sync positions: TimeoutError: 
+   ERROR     53  | execution.order_synchronizer:_perform_reconciliation:N - #N Reconciliation: failed to fe
+   ERROR     44  | core.position_manager:_check_account_risk:N - Account risk check error: TimeoutError: 
+   ERROR     22  | core.account_manager:_update_pending_orders:N - Failed to update pending orders: Timeout
+   ERROR     18  | execution.order_synchronizer:_full_sync_orders:N - Error in full sync orders: TimeoutErr
+   ERROR     11  | execution.order_synchronizer:_full_sync_positions:N - Error in full sync positions: Time
+   ERROR      7  | execution.order_persistence:_run_patrol_io:N - [order_persistence] patrol I/O timed out:
+   ERROR      7  | execution.order_persistence:_patrol_once:N - [order_persistence] patrol pull timed out a
+   ERROR      7  | execution.order_persistence:_alert:N - [order_persistence] ALERT [order_api_patrol_faile
+   ERROR      6  | monitoring.alert_manager:send_alert:N - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: N.Ns
+   ERROR      2  | core.strategy_manager:hot_reload_config:N - Strategy 'scalping' not registered for hot-r
+   CRITICAL   1  | risk.equity_flow_guard:reanchor_peaks_from_external_flow:N - [rN] 外部资金 流出 -N.N USDT （wit
+   ERROR      1  | core.okx_client:get_order_history:N - Failed to get order history: {'code': 'N', 'data':
+   ERROR      1  Leverage set degraded (non-blocking) ARB-USDT-SWAP Nx (posSide=long): 
+   Position sync failure streak 2/3：5 条；3/3：0 条（从未达到 3/3）
+      2026-12-15 17:07:05.208 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+      2026-12-15 18:05:23.173 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+      2026-12-15 20:19:13.304 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+      2026-12-15 21:07:32.252 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+      2026-12-15 21:31:06.912 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+-- 12-16（TimeoutError=301，分钟窗=170，ERROR/CRITICAL=283）：
+   TimeoutError  71  | core.position_manager:_sync_positions:N - Failed to sync positions: TimeoutError: 
+   TimeoutError  71  | core.position_manager:_record_sync_failure:N - Position sync failure streak N/N: TimeoutError
+   TimeoutError  49  | core.position_manager:_check_account_risk:N - Account risk check error: TimeoutError: 
+   TimeoutError  38  | execution.order_synchronizer:_perform_reconciliation:N - #N Reconciliation: failed to fetch e
+   TimeoutError  20  | core.account_manager:_update_pending_orders:N - Failed to update pending orders: TimeoutError
+   TimeoutError  18  | execution.order_synchronizer:_full_sync_positions:N - Error in full sync positions: TimeoutEr
+   TimeoutError  18  | execution.order_synchronizer:_full_sync_orders:N - Error in full sync orders: TimeoutError: 
+   TimeoutError  10  | core.okx_client:_async_make_request_inner:N - Async request failed for /api/vN/market/candles
+   TimeoutError   2  | core.okx_client:_async_make_request_inner:N - Async request failed for /api/vN/market/history
+   TimeoutError   2  | core.okx_client:_async_make_request_inner:N - Async request failed for /api/vN/public/funding
+   ERROR     71  | core.position_manager:_sync_positions:N - Failed to sync positions: TimeoutError: 
+   ERROR     49  | core.position_manager:_check_account_risk:N - Account risk check error: TimeoutError: 
+   ERROR     38  | execution.order_synchronizer:_perform_reconciliation:N - #N Reconciliation: failed to fe
+   ERROR     20  | core.account_manager:_update_pending_orders:N - Failed to update pending orders: Timeout
+   ERROR     18  | execution.order_synchronizer:_full_sync_positions:N - Error in full sync positions: Time
+   ERROR     18  | execution.order_synchronizer:_full_sync_orders:N - Error in full sync orders: TimeoutErr
+   ERROR     14  | execution.order_executor._order_tracking:_track_active_orders:N - Error tracking order N
+   ERROR      9  | execution.order_persistence:_run_patrol_io:N - [order_persistence] patrol I/O timed out:
+   ERROR      8  | execution.order_persistence:_patrol_once:N - [order_persistence] patrol pull timed out a
+   ERROR      8  | execution.order_persistence:_alert:N - [order_persistence] ALERT [order_api_patrol_faile
+   ERROR      7  | monitoring.alert_manager:send_alert:N - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: N.Ns
+   ERROR      5  Leverage set degraded (non-blocking) ARB-USDT-SWAP Nx (posSide=short): 
+   ERROR      3  | execution.order_executor._tp_sl_management:_place_staged_take_profit:N - Failed to place
+   ERROR      2  | core.okx_client:_place_conditional_order:N - Failed to place conditional order: {'code':
+   Position sync failure streak 2/3：5 条；3/3：0 条（从未达到 3/3）
+      2026-12-16 00:27:46.156 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+      2026-12-16 05:31:08.724 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+      2026-12-16 05:38:39.133 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+      2026-12-16 06:01:42.595 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+      2026-12-16 07:46:54.054 | WARNING  | engine    | pid=31544 | - | core.position_manager:_record_sync_failure:458 - Position sync failure streak 2/3: TimeoutError: 
+-- CRITICAL 全量：
+   2026-12-15 18:36:58.475 | CRITICAL | engine    | pid=31544 | - | risk.equity_flow_guard:reanchor_peaks_from_external_flow:240 - [r175] 外部资金 流出 -0.0000 USDT （withdrawal）：峰值自动重锚 {'_peak_equity': (909.497, 909.497), '_effective_peak': (30.1195, 30.1195), '_engine_peak_equity': (55.3117, 55.3117)}（floor=当前权益 30.1033）
+   2026-12-16 08:54:44.194 | CRITICAL | engine    | pid=31544 | - | risk.equity_flow_guard:reanchor_peaks_from_external_flow:240 - [r175] 外部资金 流入 +451.8000 USDT （deposit）：峰值自动重锚 {'_effective_peak': (30.1829, 481.977), '_engine_peak_equity': (55.3117, 481.977)}（floor=当前权益 481.9770）
+   2026-12-16 08:55:36.519 | CRITICAL | engine    | pid=31544 | - | kernel.external_flow:apply:648 - [r122] 外部净流出 -0.00 USDT：峰值按额下移 {'_peak_equity': (909.497, 909.497), '_effective_peak': (481.977, 481.977), '_engine_peak_equity': (481.977, 481.977)}（floor=当前权益 481.97）——提现不计入回撤
+-- HTTP 403 行：12-15 晚 0、12-16 0；Traceback 行：0 / 0；HTTP 502 / ProxyError / 网络事件：
+   2026-12-15 17:46:07.784 | INFO     | engine    | pid=31544 | - | services.market_data_service:_rest_fallback_loop:320 - Public WebSocket disconnected for 0s, REST fallback interval=5s
+   2026-12-15 17:46:08.358 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_public_connection:3528 - Public WebSocket disconnected, triggering reconnect
+   2026-12-15 18:15:52.974 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_private_connection:3564 - Private WebSocket disconnected, triggering reconnect
+   2026-12-15 18:18:13.789 | INFO     | engine    | pid=31544 | - | services.market_data_service:_rest_fallback_loop:320 - Public WebSocket disconnected for 0s, REST fallback interval=5s
+   2026-12-15 18:18:13.790 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_public_connection:3528 - Public WebSocket disconnected, triggering reconnect
+   2026-12-15 18:30:29.225 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_public_connection:3528 - Public WebSocket disconnected, triggering reconnect
+   2026-12-15 20:34:49.659 | DEBUG    | engine    | pid=31544 | - | core.okx_client:_make_request:1282 - HTTP 502 from /api/v5/account/positions: <html>
+   2026-12-15 20:34:49.660 | ERROR    | engine    | pid=31544 | - | core.okx_client:get_positions_checked:2017 - Failed to get positions: {'code': '502', 'data': {}, 'msg': 'HTTP 502'}
+   2026-12-15 21:07:30.852 | ERROR    | engine    | pid=31544 | - | core.okx_client:get_positions_checked:2020 - Error getting positions: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/account/positions (Caused by ProxyError('Cannot connect to proxy.', ConnectionAbortedError(1005
+   2026-12-15 21:19:39.186 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_public_connection:3528 - Public WebSocket disconnected, triggering reconnect
+   2026-12-16 02:02:53.089 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_private_connection:3564 - Private WebSocket disconnected, triggering reconnect
+   2026-12-16 03:02:43.389 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_public_connection:3528 - Public WebSocket disconnected, triggering reconnect
+   2026-12-16 03:02:43.395 | INFO     | engine    | pid=31544 | - | services.market_data_service:_rest_fallback_loop:320 - Public WebSocket disconnected for 0s, REST fallback interval=5s
+   2026-12-16 03:23:53.324 | WARNING  | engine    | pid=31544 | - | core.okx_client:_mark_proxy_failed:456 - Proxy http://127.0.0.1:7897 disabled for 60.0s (cycle=1, fail_count=3, hard_fail=False), switching to next proxy
+   2026-12-16 03:52:07.734 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_public_connection:3528 - Public WebSocket disconnected, triggering reconnect
+   2026-12-16 03:52:08.290 | INFO     | engine    | pid=31544 | - | services.market_data_service:_rest_fallback_loop:320 - Public WebSocket disconnected for 0s, REST fallback interval=5s
+   2026-12-16 08:55:33.193 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_public_connection:3528 - Public WebSocket disconnected, triggering reconnect
+   2026-12-16 08:55:33.671 | INFO     | engine    | pid=31544 | - | services.market_data_service:_rest_fallback_loop:320 - Public WebSocket disconnected for 0s, REST fallback interval=5s
+   2026-12-16 08:59:12.734 | WARNING  | engine    | pid=31544 | - | core.okx_client:_mark_proxy_failed:456 - Proxy http://127.0.0.1:7897 disabled for 60.0s (cycle=1, fail_count=3, hard_fail=False), switching to next proxy
+   2026-12-16 08:59:13.835 | ERROR    | engine    | pid=31544 | - | core.okx_client:_on_network_failure:491 - [NETWORK-DOWN] 连续 5 次网络断连，无法访问 OKX，无法开单/平仓，请检查网络与代理 (proxy=http://127.0.0.1:7897)。
+   2026-12-16 08:59:15.301 | WARNING  | engine    | pid=31544 | - | core.okx_client:_begin_disconnect_cancel:516 - [NETWORK-RECOVERED] 网络已恢复，交易系统恢复正常开单。
+   2026-12-16 08:59:15.543 | WARNING  | engine    | pid=31544 | - | core.okx_client:_cancel_all_orders_after_disconnect:577 - [DISCONNECT-CANCEL] 网络恢复后撤销普通挂单 0 单（枚举挂单 SWAP 0／SPOT 0，algo 条件单已跳过，保护持仓 TP/SL 不受影响）
+   2026-12-16 08:59:22.359 | INFO     | engine    | pid=31544 | - | core.okx_client:_probe_proxy_recovery:619 - [PROXY-RECOVERED] 代理 http://127.0.0.1:7897 恢复探测成功。
+   2026-12-16 08:59:27.847 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_private_connection:3564 - Private WebSocket disconnected, triggering reconnect
+   2026-12-16 08:59:42.911 | INFO     | engine    | pid=31544 | - | services.market_data_service:_rest_fallback_loop:320 - Public WebSocket disconnected for 0s, REST fallback interval=5s
+   2026-12-16 08:59:42.942 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_public_connection:3528 - Public WebSocket disconnected, triggering reconnect
+   2026-12-16 09:07:16.067 | WARNING  | engine    | pid=31544 | - | core.okx_client:_monitor_public_connection:3528 - Public WebSocket disconnected, triggering reconnect
+-- 全窗口 fail-closed 路径说明：HTTP 403=0 → COM 4c480d4 get_positions_checked fail-closed 分支未被 403 实际触发；fail-closed 文本均为策略/趋势闸门/旧 SL 保留逻辑（见 [B]）。
+-- NETWORK-DOWN 事件（08:59）：08:59:12.734 Proxy 7897 disabled 60s (cycle=1, fail_count=3, hard_fail=False)，08:59:13.835 [NETWORK-DOWN] 连续 5 次断连，08:59:15.301 [NETWORK-RECOVERED]，08:59:22.359 PROXY-RECOVERED，私有 WS 08:59:27.847 断→08:59:28.879 重连，公共 WS 08:59:42.942 断→08:59:44.089 重连；DISCONNECT-CANCEL 撤销普通挂单 0 单（algo 条件单已跳过，TP/SL 不受影响）；约 1.6s 后主网络恢复，无暂停/kill switch/手动保护降级。
+-- pause 字面核查：
+   12-15 晚 匹配 \bpaused?\b：2 条（样例：| core._agent_state:_save_state:108 - P12: Agent state saved (4 blackl；| core._agent_state:_save_state:108 - P12: Agent state saved (4 blackl）
+   12-16 匹配 \bpaused?\b：4 条（样例：| orchestration.scheduler._signal_pipeline:_daily_report_loop:195 - P1；| orchestration.scheduler._signal_pipeline:_daily_report_loop:195 - P1；| core._agent_state:_save_state:108 - P12: Agent state saved (4 blackl；| core._agent_state:_save_state:108 - P12: Agent state saved (4 blackl）
+-- 循环阻塞/栈快照（非异常）：
+   2026-12-16 08:24:15.409 | WARNING  | engine    | pid=31544 | - | kernel.loop_lag_monitor:_report_stall:94 - Event loop blocked: lag=2.94s threshold=2.00s stalls=3 blocked_total=8.3s
+-- error 日志（logs/error_2026-12-15.log.zip 16:07:30 后；logs/error_2026-12-16.log 至 2026-12-16 09:12:55）：
+   12-15 晚 error 行数=256（TimeoutError=218，非 TimeoutError=38）；12-16 error 行数=283（TimeoutError=214，非 TimeoutError=69）
+   -- 12-15 晚 error 非 TimeoutError 行：
+      2026-12-15 16:08:46.150 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.000s
+      2026-12-15 16:08:46.152 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-15 16:08:46.152 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 16:08:46.153 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 16:10:56.817 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=19.985s
+      2026-12-15 16:10:56.819 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-15 16:10:56.820 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 16:31:44.794 | ERROR    | engine    | pid=31544 | - | core.strategy_manager:hot_reload_config:1182 - Strategy 'scalping' not registered for hot-reload
+      2026-12-15 17:22:30.982 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.000s
+      2026-12-15 17:22:30.983 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-15 17:22:30.985 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 17:22:30.987 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 18:36:58.475 | CRITICAL | engine    | pid=31544 | - | risk.equity_flow_guard:reanchor_peaks_from_external_flow:240 - [r175] 外部资金 流出 -0.0000 USDT （withdrawal）：峰值自动重锚 {'_peak_equity': (909.497, 909.497), '_effective_peak': (30.1195, 30.1195), '_engine_peak_equity': (55.3117, 55.3117)}（floor
+      2026-12-15 18:53:51.399 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=19.985s
+      2026-12-15 18:53:51.402 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-15 18:53:51.403 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 18:53:51.405 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 18:55:43.740 | ERROR    | engine    | pid=31544 | - | core.okx_client:get_order_history:2752 - Failed to get order history: {'code': '50004', 'data': [], 'msg': 'API endpoint request timeout.'}
+      2026-12-15 20:30:31.740 | ERROR    | engine    | pid=31544 | evt-mxoojazy-00561 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) ARB-USDT-SWAP 2x (posSide=long): 
+      2026-12-15 20:34:49.660 | ERROR    | engine    | pid=31544 | - | core.okx_client:get_positions_checked:2017 - Failed to get positions: {'code': '502', 'data': {}, 'msg': 'HTTP 502'}
+      2026-12-15 21:07:30.852 | ERROR    | engine    | pid=31544 | - | core.okx_client:get_positions_checked:2020 - Error getting positions: HTTPSConnectionPool(host='www.okx.com', port=443): Max retries exceeded with url: /api/v5/account/positions (Caused by ProxyError('Cannot connect to proxy.', Connect
+      2026-12-15 21:07:36.867 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.000s
+      2026-12-15 21:07:36.869 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-15 21:07:36.870 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 21:07:36.872 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 22:03:31.040 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.015s
+      2026-12-15 22:03:31.042 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-15 22:03:31.043 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 22:03:31.045 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 22:31:50.873 | ERROR    | engine    | pid=31544 | - | core.strategy_manager:hot_reload_config:1182 - Strategy 'scalping' not registered for hot-reload
+      2026-12-15 23:16:42.026 | ERROR    | engine    | pid=31544 | evt-mxougyvz-00876 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) SUI-USDT-SWAP 2x (posSide=long): 
+      2026-12-15 23:18:57.568 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.000s
+      2026-12-15 23:18:57.568 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-15 23:18:57.570 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 23:18:57.571 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-15 23:32:25.080 | ERROR    | engine    | pid=31544 | evt-mxov186a-00909 | core.okx_client:place_order:2343 - Failed to place order: {'code': '1', 'data': [{'clOrdId': 'okxqtgridARBSWA1797348743394grid', 'ordId': '', 'sCode': '51006', 'sMsg': 'Order price is not within the price limit (max bu
+      2026-12-15 23:32:25.084 | ERROR    | engine    | pid=31544 | evt-mxov186a-00909 | execution.order_executor._executor:_submit_and_finalize:1290 - Order execution failed: long ARB-USDT-SWAP (sCode=51006, msg=Order price is not within the price limit (max buy price: 0.09981, min sell price: 0.09685) )
+      2026-12-15 23:48:35.488 | ERROR    | engine    | pid=31544 | evt-mxovlzz0-00943 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) ARB-USDT-SWAP 2x (posSide=short): 
+   -- 12-16 error 非 TimeoutError 行：
+      2026-12-16 00:19:44.036 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189242404958351361: 
+      2026-12-16 00:20:13.643 | ERROR    | engine    | pid=31544 | - | execution.order_executor._tp_sl_management:_place_staged_take_profit:401 - Failed to place staged TP near for SUI-USDT-SWAP: 
+      2026-12-16 00:20:24.191 | ERROR    | engine    | pid=31544 | - | execution.order_executor._tp_sl_management:_place_staged_take_profit:401 - Failed to place staged TP mid for SUI-USDT-SWAP: 
+      2026-12-16 00:20:35.457 | ERROR    | engine    | pid=31544 | - | execution.order_executor._tp_sl_management:_place_staged_take_profit:401 - Failed to place staged TP far for SUI-USDT-SWAP: 
+      2026-12-16 00:20:35.462 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_placement:_place_conditional_orders:402 - Stop loss placement FAILED for SUI-USDT-SWAP (order 4189242404958351361)
+      2026-12-16 00:20:35.464 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_placement:_place_conditional_orders:405 - Take profit placement FAILED for SUI-USDT-SWAP (order 4189242404958351361)
+      2026-12-16 00:20:35.465 | ERROR    | engine    | pid=31544 | - | execution.order_executor._post_order_ops:_place_conditional_orders_async:80 - Conditional order error for SUI-USDT-SWAP (order=4189242404958351361): stop_loss_failed_take_profit_failed
+      2026-12-16 00:35:13.864 | ERROR    | engine    | pid=31544 | - | core.okx_client:_place_conditional_order:2596 - Failed to place conditional order: {'code': '1', 'data': [{'algoClOrdId': '', 'algoId': '', 'clOrdId': '', 'sCode': '51068', 'sMsg': 'stoplossSUIUSDTSWAPlong052f11a6d already exists withi
+      2026-12-16 00:49:42.312 | ERROR    | engine    | pid=31544 | evt-mxoxsfk2-01073 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) ARB-USDT-SWAP 2x (posSide=short): 
+      2026-12-16 00:50:47.113 | ERROR    | engine    | pid=31544 | - | core.okx_client:_place_conditional_order:2596 - Failed to place conditional order: {'code': '1', 'data': [{'algoClOrdId': '', 'algoId': '', 'clOrdId': '', 'sCode': '51278', 'sMsg': 'SL trigger price cannot be lower than the last price 
+      2026-12-16 02:28:30.049 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189497644731314177: 
+      2026-12-16 03:00:44.674 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.016s
+      2026-12-16 03:00:44.675 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-16 03:00:44.676 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 03:00:44.678 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 03:15:03.556 | ERROR    | engine    | pid=31544 | evt-mxp2zje0-01392 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) SUI-USDT-SWAP 2x (posSide=long): 
+      2026-12-16 03:15:47.999 | ERROR    | engine    | pid=31544 | evt-mxp30dd1-01395 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) ARB-USDT-SWAP 2x (posSide=short): 
+      2026-12-16 03:16:50.081 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189597950538395649: 
+      2026-12-16 03:18:51.075 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189597950538395649: 
+      2026-12-16 03:20:57.214 | ERROR    | engine    | pid=31544 | - | core.okx_client:cancel_order:2616 - Failed to cancel order: {'code': '1', 'data': [{'clOrdId': '', 'ordId': '4189597950538395649', 'sCode': '51400', 'sMsg': 'Order cancellation failed as the order has been filled, canceled or does not 
+      2026-12-16 03:28:45.699 | ERROR    | engine    | pid=31544 | evt-mxp3h4m2-01424 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) ARB-USDT-SWAP 2x (posSide=long): 
+      2026-12-16 03:48:04.073 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189657000131145729: 
+      2026-12-16 03:49:43.396 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189657000131145729: 
+      2026-12-16 04:14:38.016 | ERROR    | engine    | pid=31544 | evt-mxp53z15-01518 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) ARB-USDT-SWAP 2x (posSide=short): 
+      2026-12-16 04:15:03.027 | ERROR    | engine    | pid=31544 | evt-mxp54n0x-01519 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) ARB-USDT-SWAP 2x (posSide=short): 
+      2026-12-16 04:18:02.819 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189717062027554817: 
+      2026-12-16 04:18:16.448 | ERROR    | engine    | pid=31544 | evt-mxp58txe-01526 | execution.order_executor._position_eviction:_set_leverage:600 - Leverage set degraded (non-blocking) ARB-USDT-SWAP 2x (posSide=short): 
+      2026-12-16 04:18:49.230 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189717062027554817: 
+      2026-12-16 04:19:07.481 | ERROR    | engine    | pid=31544 | evt-mxp59fb3-01527 | execution.order_executor._executor:_handle_order_timeout:1649 - Order execution timeout for ARB-USDT-SWAP (>15s)
+      2026-12-16 04:31:57.066 | ERROR    | engine    | pid=31544 | - | core.strategy_manager:hot_reload_config:1182 - Strategy 'scalping' not registered for hot-reload
+      2026-12-16 05:16:32.551 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.000s
+      2026-12-16 05:16:32.553 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-16 05:16:32.554 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 05:16:32.556 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 05:26:27.801 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=resolve_missing timeout=10.0s running_for>=10.016s
+      2026-12-16 05:26:27.803 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1145 - [order_persistence] resolve_missing timed out for evt-mxp7o0fo-01656 after 10.0s
+      2026-12-16 05:30:39.066 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189866715297591297: 
+      2026-12-16 05:30:59.074 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189866715297591297: 
+      2026-12-16 05:31:30.630 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189866715297591297: 
+      2026-12-16 05:32:07.980 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189866715297591297: 
+      2026-12-16 05:34:32.886 | ERROR    | engine    | pid=31544 | - | core.okx_client:cancel_order:2616 - Failed to cancel order: {'code': '1', 'data': [{'clOrdId': '', 'ordId': '4189866715297591297', 'sCode': '51400', 'sMsg': 'Order cancellation failed as the order has been filled, canceled or does not 
+      2026-12-16 05:38:43.569 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.016s
+      2026-12-16 05:38:43.571 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-16 05:38:43.573 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 05:38:43.575 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 05:45:13.474 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189895285151608833: 
+      2026-12-16 05:45:28.412 | ERROR    | engine    | pid=31544 | - | execution.order_executor._order_tracking:_track_active_orders:980 - Error tracking order 4189895285151608833: 
+      2026-12-16 06:11:15.042 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.000s
+      2026-12-16 06:11:15.043 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-16 06:11:15.044 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 06:11:15.045 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 07:07:28.398 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.000s
+      2026-12-16 07:07:28.400 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-16 07:07:28.402 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 07:07:28.403 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 08:54:44.194 | CRITICAL | engine    | pid=31544 | - | risk.equity_flow_guard:reanchor_peaks_from_external_flow:240 - [r175] 外部资金 流入 +451.8000 USDT （deposit）：峰值自动重锚 {'_effective_peak': (30.1829, 481.977), '_engine_peak_equity': (55.3117, 481.977)}（floor=当前权益 481.9770）
+      2026-12-16 08:55:36.519 | CRITICAL | engine    | pid=31544 | - | kernel.external_flow:apply:648 - [r122] 外部净流出 -0.00 USDT：峰值按额下移 {'_peak_equity': (909.497, 909.497), '_effective_peak': (481.977, 481.977), '_engine_peak_equity': (481.977, 481.977)}（floor=当前权益 481.97）——提现不计入回撤
+      2026-12-16 08:59:13.835 | ERROR    | engine    | pid=31544 | - | core.okx_client:_on_network_failure:491 - [NETWORK-DOWN] 连续 5 次网络断连，无法访问 OKX，无法开单/平仓，请检查网络与代理 (proxy=http://127.0.0.1:7897)。
+      2026-12-16 08:59:22.035 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.234s
+      2026-12-16 08:59:22.035 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-16 08:59:22.037 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 08:59:22.038 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 09:04:58.305 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.016s
+      2026-12-16 09:04:58.305 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-16 09:04:58.305 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 09:04:58.306 | ERROR    | engine    | pid=31544 | - | monitoring.alert_manager:send_alert:120 - Alert [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+      2026-12-16 09:07:41.522 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_run_patrol_io:1083 - [order_persistence] patrol I/O timed out: operation=fetch_open_orders timeout=20.0s running_for>=20.016s
+      2026-12-16 09:07:41.524 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_patrol_once:1101 - [order_persistence] patrol pull timed out after 20.0s
+      2026-12-16 09:07:41.525 | ERROR    | engine    | pid=31544 | - | execution.order_persistence:_alert:1234 - [order_persistence] ALERT [order_api_patrol_failed]: 巡检拉取挂单超时: 20.0s
+
+## [F] 外部资金入金 +451.8 与权益/峰值重锚
+-- equity_curve（12-15 16:07:30 起）：979 点；首=('2026-12-15T16:07:34.853703', 29.94629588933354, 24.747671899722253, -0.0739999999999994, 19.867655607161172, 275)；末=('2026-12-16T09:12:41.305350', 481.30266364145064, 479.1520853849307, -0.0680580645161286, 20.10055241518768, 282)
+   入金前（<08:54）：962 点，min=29.914618689107808 max=30.222608221429763（策略自身区间）
+   入金后（>=08:54）：17 点，min=481.2896982451024 max=481.3130361126208
+   跳变附近采样：
+      2026-12-16 08:52:45.325300 eq=30.121122163875093 avail=27.352085384930685 upl=-0.0860980645161288
+      2026-12-16 08:53:46.543160 eq=30.131095437748424 avail=27.352085384930685 upl=-0.0769780645161288
+      2026-12-16 08:54:48.144838 eq=481.298156608913 avail=479.1520853849307 upl=-0.0725780645161293
+      2026-12-16 08:55:49.871151 eq=481.2896982451024 avail=479.1520853849307 upl=-0.07621806451612889
+-- 日志（r175/r122/DEPOSIT/BASELINE RESET/Equity anomaly）：
+   2026-12-16 08:54:44.191 | WARNING  | engine    | pid=31544 | - | core.equity_monitor:_detect_deposit_withdrawal:476 - DEPOSIT DETECTED: equity 30.17 → 481.98 (+451.80 USDT, +1497.3%)
+   2026-12-16 08:54:44.192 | WARNING  | engine    | pid=31544 | - | core.equity_monitor:_reset_baseline:544 - BASELINE RESET (deposit): equity→481.98 — peak/trough/drawdown/sma/ema re-anchored to external flow, not treated as trade drawdown
+   2026-12-16 08:54:44.194 | CRITICAL | engine    | pid=31544 | - | risk.equity_flow_guard:reanchor_peaks_from_external_flow:240 - [r175] 外部资金 流入 +451.8000 USDT （deposit）：峰值自动重锚 {'_effective_peak': (30.1829, 481.977), '_engine_peak_equity': (55.3117, 481.977)}（floor=当前权益 481.9770）
+   2026-12-16 08:54:44.198 | INFO     | engine    | pid=31544 | - | core.account_manager:_update_account_status:268 - EquityMonitor event: deposit (equity=481.98, change=1497.35%)
+   2026-12-16 08:54:52.464 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7412, db_pnl=+0.0000, deviation=451.7412 (1494.1%)
+   2026-12-16 08:55:31.500 | WARNING  | engine    | pid=31544 | - | core.equity_monitor:_reset_baseline:544 - BASELINE RESET (deposit): equity→481.97 — peak/trough/drawdown/sma/ema re-anchored to external flow, not treated as trade drawdown
+   2026-12-16 08:55:31.502 | INFO     | engine    | pid=31544 | - | core.account_manager:_update_account_status:268 - EquityMonitor event: deposit (equity=481.97, change=93.74%)
+   2026-12-16 08:55:36.519 | CRITICAL | engine    | pid=31544 | - | kernel.external_flow:apply:648 - [r122] 外部净流出 -0.00 USDT：峰值按额下移 {'_peak_equity': (909.497, 909.497), '_effective_peak': (481.977, 481.977), '_engine_peak_equity': (481.977, 481.977)}（floor=当前权益 481.97）——提现不计入回撤
+   2026-12-16 08:56:08.973 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7422, db_pnl=+0.0000, deviation=451.7422 (1494.2%)
+   2026-12-16 08:57:31.240 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7321, db_pnl=+0.0000, deviation=451.7321 (1493.9%)
+   2026-12-16 08:58:35.290 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7331, db_pnl=+0.0000, deviation=451.7331 (1494.1%)
+   2026-12-16 08:59:44.760 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7462, db_pnl=+0.0000, deviation=451.7462 (1494.3%)
+   2026-12-16 09:00:57.360 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7449, db_pnl=+0.0000, deviation=451.7449 (1494.5%)
+   2026-12-16 09:02:17.032 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7405, db_pnl=+0.0000, deviation=451.7405 (1494.0%)
+   2026-12-16 09:03:22.295 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7326, db_pnl=+0.0000, deviation=451.7326 (1493.9%)
+   2026-12-16 09:04:40.872 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7415, db_pnl=+0.0000, deviation=451.7415 (1494.2%)
+   2026-12-16 09:05:41.364 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7455, db_pnl=+0.0000, deviation=451.7455 (1494.2%)
+   2026-12-16 09:06:44.910 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7530, db_pnl=+0.0000, deviation=451.7530 (1494.7%)
+   2026-12-16 09:07:47.256 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7486, db_pnl=+0.0000, deviation=451.7486 (1494.8%)
+   2026-12-16 09:08:54.684 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7458, db_pnl=+0.0000, deviation=451.7458 (1494.8%)
+   2026-12-16 09:09:59.895 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7504, db_pnl=+0.0000, deviation=451.7504 (1494.9%)
+   2026-12-16 09:11:04.073 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7678, db_pnl=+0.0000, deviation=451.7678 (1495.1%)
+   2026-12-16 09:12:10.774 | WARNING  | engine    | pid=31544 | - | risk._adaptive_health_monitor:_check_equity_anomaly:225 - Equity anomaly detected: actual=+451.7719, db_pnl=+0.0000, deviation=451.7719 (1495.5%)
+-- risk_status：last_update=2026-12-16T09:12:51.604644 current_equity=481.9797084743428 peak_equity=909.4969614101833 effective_peak=481.9769532658443 initial_capital=30.023739639497663 is_paused=False process_running=True validated=None poll_count=None
+   external_pnl_exclusion={"enabled": true, "realized_since_boot": 0.078353, "fills_since_boot": 7, "poll_interval": 20.0, "poll_count": 2246, "last_poll_wall": 1797383542.3816006, "last_error": null, "last_new_count": 0, "foreign_unrealized_pnl": 0.0, "engine_equity": 481.901355, "foreign_upl_source": "account_tick", "ringfenced_equity": 0.0, "engine_peak_equity": 481.976953, "engine_book_symbols": ["ARB-USDT-SWAP", "SUI-USDT-SWAP"]} writer={"role": "engine", "pid": 31544, "claimed": true, "entry": "main.py"} last_error=None
+-- equity_ledger：ts=2026-12-16T09:12:51.605185 revision=21813 account_equity=481.979708 engine_equity=481.901355 peaks={"account": 909.496961, "effective": 481.976953, "engine": 481.976953} drawdowns={"account": 0.47005902, "engine": 0.00015685} tiers_triggered={"tier1": 0.1, "tier2": 0.15, "tier3": 0.2, "triggered": {"1": false, "2": false, "3": false}}
+-- equity_monitor_state：updated=None saved_at=2026-12-16T09:12:36.962767 last_known_equity=481.9797084743428 last_known_upl=-0.0705780645161294 peak_equity=481.9823926457644 baseline_equity=481.9749973331041 current_mode=normal account_tier=small position_multiplier=0.7 max_leverage=5 max_positions=10
+   recent_external_flows 共 20 条，末 3 条：
+      {"type": "withdrawal", "timestamp": "2026-12-15T18:36:58.472749", "amount": -7.12e-08, "equity_after": 30.101160447281977}
+      {"type": "deposit", "timestamp": "2026-12-16T08:54:44.191834", "amount": 451.8000078213743, "equity_after": 481.9769610872186}
+      {"type": "deposit", "timestamp": "2026-12-16T08:55:31.500259", "amount": 451.8, "equity_after": 481.9749973331041}
+-- external_flow_state：updated_at=2026-12-16T09:12:53 last_bill_ts=1797382470000 recent_ids_n=68
+-- 归因：08:54:44 检测到 DEPOSIT +451.80 USDT（30.17→481.98），权益 30.131→481.298 为外部入金；r175 自动重锚 effective_peak 30.1829→481.977、engine_peak 55.3117→481.977；r122 08:55:36 外部净流出 -0.00（peak 909.497 为既有历史峰值）；Equity anomaly actual=+451.7x db_pnl=0 每分钟重复（16 条）为入金 vs 账面 PnL 对账提示，非交易亏损/盈利。策略窗口已实现 PnL 仅 +0.2323（trade_records 16 笔已平），当前 totalEq≈481.30 主体来自入金。
+   观察项：equity_monitor_state.recent_external_flows 末两条均为 +451.8 deposit（08:54:44.191834 amount=451.8000078213743 equity_after=481.9769610872186；08:55:31.500259 amount=451.8 equity_after=481.9749973331041），权益未二次跳升，疑为同一笔入金被重复登记；列观察项（本轮未改）。
+
+## [G] Grid health 状态变化（12-15 晚 / 12-16）
+-- 变化次数：12-15 晚 41、12-16 63；'Active positions without stop loss' 告警：12-15 晚 1、12-16 3
+   按币种：12-15 晚 {'ARB': 31, 'SUI': 10}；12-16 {'ARB': 31, 'SUI': 8, 'XRP': 22, 'BTC': 2}
+   12-16 warnings 分布（前 10）：{'[]': 32, "['Grid[1] retry=4 but no cooldown record']": 8, "['Grid[1] retry=3 but no cooldown record']": 8, "['Grid[1] retry=5 but no cooldown record']": 6, "['Active positions without stop loss order']": 3, "['no_grids', 'No grids and not in trend mode']": 3, "['Grid[1] retry=5 but no cooldown record', 'Grid[0] retry=3 but no cooldown record']": 1, "['Grid[0] retry=3 but no cooldown record']": 1, "['Grid[1] retry=6 but no cooldown record']": 1}
+-- 全部 'Active positions without stop loss' 行：
+   2026-12-15 23:47:52.244 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Active positions without stop loss order']
+   2026-12-16 00:17:52.321 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Active positions without stop loss order']
+   2026-12-16 00:35:52.484 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Active positions without stop loss order']
+   2026-12-16 06:47:53.650 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Active positions without stop loss order']
+-- 12-16 最后 8 条 health 变化：
+   2026-12-16 06:25:55.279 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for ARB-USDT-SWAP: healthy -> degraded, warnings: ['Grid[1] retry=6 but no cooldown record']
+   2026-12-16 06:27:55.281 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for ARB-USDT-SWAP: degraded -> healthy, warnings: []
+   2026-12-16 06:39:53.606 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for XRP-USDT-SWAP: healthy -> degraded, warnings: ['Grid[1] retry=3 but no cooldown record']
+   2026-12-16 06:45:53.637 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for XRP-USDT-SWAP: degraded -> healthy, warnings: []
+   2026-12-16 06:47:53.650 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Active positions without stop loss order']
+   2026-12-16 06:49:53.669 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: degraded -> healthy, warnings: []
+   2026-12-16 07:01:53.695 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for XRP-USDT-SWAP: healthy -> degraded, warnings: ['Grid[1] retry=4 but no cooldown record']
+   2026-12-16 07:05:54.098 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for XRP-USDT-SWAP: degraded -> healthy, warnings: []
+-- 12-15 晚最后 4 条 health 变化：
+   2026-12-15 23:31:51.655 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for ARB-USDT-SWAP: degraded -> healthy, warnings: []
+   2026-12-15 23:47:52.244 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: healthy -> degraded, warnings: ['Active positions without stop loss order']
+   2026-12-15 23:51:52.319 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for SUI-USDT-SWAP: degraded -> healthy, warnings: []
+   2026-12-15 23:59:52.318 | WARNING  | engine    | pid=31544 | - | strategies.grid_strategy._coin_health:_check_coin_health:599 - Grid health status change for ARB-USDT-SWAP: healthy -> degraded, warnings: ['Grid[1] retry=3 but no cooldown record']
+-- data/strategy_state/grid.json keys=['_meta']（仍仅 _meta；GridStrategy 持久化 MRO 遮蔽残余未改）
+
+## [H] 运行时状态快照与边界
+risk_status：last_update=2026-12-16T09:12:51.604644 current_equity=481.9797084743428 is_paused=False process_running=True writer={"role": "engine", "pid": 31544, "claimed": true, "entry": "main.py"}
+heartbeat：status=running pid=31544 last_update=2026-12-16T09:12:55.883518 uptime_seconds=63717.9
+kill_switch：enabled=False triggered_at=None；manual_override_positions=0 条
+manual_protection_status：schema=manual_protection.v1 updated_at=2026-12-16T09:12:52.030120 ownership_check_ok=True coverage_check_ok=True coverage_gaps=[] manual_override_publish={"fail_streak": 0, "last_error": "", "degraded": false}
+position_state：timestamp=2026-12-16T09:11:04.289109 positions={"ARB-USDT-SWAP:short": {"quantity": 0.4, "avg_cost": 0.0975854838709678, "mark_price": 0.09653, "unrealized_pnl": 0.0042219354838712, "strategy_name": "grid", "status": "active"}, "SUI-USDT-SWAP:long": {"quantity": 10.0, "avg_cost": 0.5371, "mark_price": 0.5297, "unrealized_pnl": -0.0740000000000007, "strategy_name": "grid", "status": "active"}}
+conditional_orders：saved_at=2026-12-16T09:12:58.656403 active=7 pending=0 failed=0（明细见 [B]）
+- 边界：本轮仅只读核查（logs／data JSON／orders.db·trading.db mode=ro／OKX GET 只读探针两次／git 只读）；未改代码、未改 .env/config、未触 r118 WIP、未下单/撤单/补挂/划转、未重启、未碰手动仓（白名单 0 条生效）、未采用看板接口。
+
+## [I] 异常清单、残余观察与下一步（本轮均未改代码／未处置）
+- P1 记账/对账：ARB 04:19 tptp 交易所已成交 2.1 张=21 币（ordId 4189725532609032195，avgPx 0.09814，reduceOnly）但 orders.db row 17937 记 rejected/filled 0/exchange_order_id None；trade_journal 25.2 vs 交易所 4.0（差 21.2=21 漏记+0.2 舍入）；trade_records open 46 vs 4（差 42=21+14+7）；pnl_reconciler Qty drift 告警 04:45 起 9 条为 ARB 网格仓账实偏差累积（06:16 起 local=52/46 > exchange=10/4 反复），因单 record 46>excess 42 被跳过且清计数，永不自动修复；00:58 1 条为早前 trend 仓（18.8>18）；另 12-15 晚 14 条 XRP/SUI drift（local 6/7.0>exchange 3 等）随后续平仓消失未再复现。
+- P1 保护单竞态：SUI 06:46–06:47 双 SL（4190023015230844929 px 0.5209 sz10；4190023355607003137 px 0.5198 sz10）均由心跳与 OrderExecutor 并发挂出且 live，均 reduceOnly=true（不反手），双触发/重复减仓与登记冗余风险；SUI health 06:47:53 degraded→06:49:53 healthy。
+- P2 条件单尺寸：ARB TP 4189863792740118529 sz=0.6 张（6 币）vs 持仓 0.4 张（4 币）150% 超量（reduceOnly=true）；ARB SL 0.4 张正确（#219）。
+- P2 条件单挂单失败/异常：00:20 SUI staged TP 3 条失败＋SL/TP placement FAILED（stop_loss_failed_take_profit_failed）；00:35:13 sCode 51068 重复 algoClOrdId；00:50:47 sCode 51278 SL trigger 低于 last；03:20:57/05:34:32 cancel 51400 已成交/已撤；00:19/02:28/03:16/03:48/04:18/05:30/05:45 Error tracking order 14 次；04:19:07 Order execution timeout (>15s)。
+- P2 网络/代理：08:59:12–08:59:44 代理 7897 短暂失败（NETWORK-DOWN 连续 5 次断连→1.6s 后 NETWORK-RECOVERED，DISCONNECT-CANCEL 0 单，TP/SL 未受影响，WS 自愈）；无暂停/kill switch/手动保护降级；TimeoutError 12-15 晚 360、12-16 301，streak 2/3 共 10 次、3/3=0；patrol I/O timeout 多组、loop_lag 08:24 栈快照（非异常）。
+- P3 入金重锚：08:54:44 +451.8 deposit 正确重锚（effective/engine peak→481.977，equity 30.13→481.30）；recent_external_flows 两条同额 deposit 记录与 Equity anomaly 每分钟告警（16 条）列观察；peak 909.497 为既有历史峰值。
+- P3 Grid health：12-15 晚 41 次、12-16 63 次变化（ARB/XRP retry no cooldown record 与 no_grids 为主；SUI 'Active positions without stop loss' 4 条全窗口）；07:05:54 后无新变化；GridStrategy 持久化 MRO 遮蔽（grid.json 仅 _meta）仍待评估。
+- 403=0、Traceback=0：COM 4c480d4 fail-closed 路径仍未被 403 实测触发，仅代码就绪。
+- 下一步建议（需用户发令后实施，本轮只读）：① 立项修复 04:19 超时但交易所 filled 订单的终态落库（timeout 后按 order state=filled 回填 filled_quantity/exchange_order_id 并补记 trade_records/trade_journal）；② 修复 trade_records 写回按层/按 record 剩余量分摊，避免旧 record 吞并超量 fill 与新 record 不减；③ 评估 pnl_reconciler Qty drift 的多 record 分摊/人工修复路径（当前 ARB 46 vs 4 永不自动收敛）；④ COM 心跳挂 SL 前重查 has_sl 或串行化 OrderExecutor/Heartbeat 止损挂单，避免双 SL；⑤ TP/SL 尺寸以净仓为上限校验（ARB TP 0.6>0.4）；⑥ 观察入金后 equity_monitor_state 重复 deposit 记录与 Equity anomaly 收敛；⑦ 继续只读跟踪 403 复发（fail-closed 实测）、TimeoutError streak 与网络/代理稳定性、新开仓/重挂 sz。

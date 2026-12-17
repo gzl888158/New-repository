@@ -11,7 +11,10 @@ import time
 from decision.intelligent_decision_engine import DecisionUrgency, MetaDecisionVerdict
 from kernel.unified_layer import Event, EventType
 from kernel.event_id import EventIDGenerator
-from kernel.independent_lane import capacity_gate, is_independent_lane_strategy
+from kernel.independent_lane import (
+    capacity_gate, is_independent_lane_strategy, lane_max_positions, lane_open_position_count,
+)
+from kernel.open_intent_registry import get_open_intent_registry, release_signal_intent
 from services.agi_signal_processor_bridge import build_agi_context, finalize_agi_context
 from services.regime_gate import (
     GateAuthorization,
@@ -1131,7 +1134,7 @@ class SignalProcessor:
         # 仅拦截开仓；平仓/减仓/止损止盈不受限。
         if not is_close_sig and self._capital_allocator is not None:
             try:
-                open_count = int(self._account_manager.get_open_position_count() or 0)
+                open_count = int(self._account_manager.get_open_position_count() or 0) + get_open_intent_registry().global_in_flight_count(self.config)
             except Exception:
                 open_count = 0
             # r140（E3）：trace_id 透传，allocation_decision 日志与死信/拒单事件逐笔互证
@@ -1318,7 +1321,7 @@ class SignalProcessor:
         if total_latency_ms > 500:
             logger.warning( f"E2E latency {total_latency_ms:.0f}ms exceeds 500ms SLA for {symbol} {strategy_name}" )
 
-        routed = await self._route_signal(adjusted_signal)
+        routed = await self._route_signal(adjusted_signal, position_count=position_count)
         self._log_funnel(adjusted_signal, "pass" if routed else "route_failed")
 
         if self._alert_manager:
@@ -1877,8 +1880,10 @@ class SignalProcessor:
 
         # 4. 不发起任何下单请求（直接 return，不下发至 order_executor）
 
-    async def _route_signal(self, signal_data: Dict[str, Any]) -> bool:
-        """智能路由：根据信号特性选择最优处理路径"""
+    async def _route_signal(self, signal_data: Dict[str, Any], position_count: Optional[int] = None) -> bool:
+        """智能路由：根据信号特性选择最优处理路径（r187：开仓信号先做原子「判定＋预留」在途意图）"""
+        if not await self._reserve_open_intent(signal_data, position_count):
+            return False
         strategy_name = signal_data.get("strategy_name", "")
         signal_type = signal_data.get("signal_type", "")
         symbol = signal_data.get("symbol", "")
@@ -1896,8 +1901,11 @@ class SignalProcessor:
                     "executor_queued",
                     strategy=str(signal_data.get("strategy_name", "") or ""),
                 )
+            else:
+                release_signal_intent(signal_data, "queue_rejected")
             return routed is not False
         except Exception as e:
+            release_signal_intent(signal_data, "route_error")
             logger.error(f"Order execution failed for {symbol} {strategy_name}: {e}")
             # 接入企业级自愈（RecoveryHandler）：订单执行失败触发恢复处理
             if self._recovery_handler is not None:
@@ -1911,6 +1919,62 @@ class SignalProcessor:
                     })
                 except Exception as re:
                     logger.error(f"RecoveryHandler failed for {symbol}: {re}")
+            return False
+
+    async def _reserve_open_intent(self, signal_data: Dict[str, Any], position_count: Optional[int] = None) -> bool:
+        """r187 A：开仓意图原子「判定＋预留」（消除容量/并发门 TOCTOU；平仓/减仓信号直接放行）。
+
+        在 `_route_signal` 进入执行器前调用；有效开仓数 = 已成交持仓数（settled）＋ 在途意图数（in-flight）：
+        - 独立通道：通道自有持仓＋通道在途 对 通道自有并发上限（scope=strategy）；
+        - 其余策略：全局已持仓＋非通道在途 对 trading.max_concurrent_positions（scope=global）。
+        同一 trace_id/signal_id 幂等；无稳定意图 ID 时保持旧行为；registry 异常按 fail-closed 拒绝开仓。
+        """
+        try:
+            sig = signal_data if isinstance(signal_data, dict) else {}
+            sig_type = str(sig.get("signal_type", "") or "").lower()
+            direction = str(sig.get("direction", "") or "").lower()
+            if (bool(sig.get("reduce_only")) or bool(sig.get("close_position"))
+                    or direction in ("close", "reduce", "reduce_only")
+                    or any(k in sig_type for k in ("close", "stop_loss", "take_profit", "reduce", "exit", "liquidation"))):
+                return True
+            intent_id = str(sig.get("trace_id") or sig.get("signal_id") or "")
+            if not intent_id:
+                return True  # 无稳定意图 ID 时不预留（无法安全释放），保持旧行为
+            strategy_name = str(sig.get("strategy_name", "") or "")
+            symbol = str(sig.get("symbol", "") or "")
+            registry = get_open_intent_registry()
+            if is_independent_lane_strategy(self.config, strategy_name):
+                settled = lane_open_position_count(getattr(self._trade_journal, "_open_positions", None), strategy_name)
+                limit = lane_max_positions(self.config, strategy_name)
+                allowed, inflight, _ = registry.reserve_within_limit(
+                    intent_id, strategy_name, symbol, settled_count=settled, limit=limit, scope="strategy")
+                if not allowed:
+                    self._push_dead_letter(sig, f"position_capacity_full:{settled + inflight}/{limit}")
+                    return False
+                return True
+            settled = position_count
+            if settled is None:
+                try:
+                    settled = int(self._account_manager.get_open_position_count() or 0)
+                except Exception:
+                    settled = 0
+            try:
+                limit = int(self.config.get("trading", {}).get("max_concurrent_positions", 12) or 12)
+            except (TypeError, ValueError):
+                limit = 12
+            allowed, inflight, _ = registry.reserve_within_limit(
+                intent_id, strategy_name, symbol, settled_count=int(settled or 0), limit=limit,
+                scope="global", config=self.config)
+            if not allowed:
+                self._push_dead_letter(sig, f"position_capacity_full:{int(settled or 0) + inflight}/{limit}")
+                return False
+            return True
+        except Exception as e:
+            logger.warning(f"r187 open intent reserve error (fail-closed reject): {e}")
+            try:
+                self._push_dead_letter(signal_data, "open_intent_reserve_error")
+            except Exception:
+                pass
             return False
 
     def _get_signal_priority(self, signal_data: Dict[str, Any]) -> int:

@@ -293,6 +293,12 @@ class DependencySetupMixin:
         """
         if order_id:
             await self._order_queue.update_order_status(order_id, status)
+        # r187 A：拒单/失败终态立即释放在途开仓意图（队列缓存可能在 executed 后已 pop，按 order_data 再通知一次）
+        try:
+            from kernel.open_intent_registry import notify_order_status
+            notify_order_status(order_data, status or "rejected")
+        except Exception:
+            pass
         # #142：status 即拒因（rejected_by_cost/agent/auditor/duplicate_intent 等），一并落库
         await self._persist_order_rejected_async(order_data, status)
         await self._lifecycle_manager.update_status(order_id, OrderStatus.FAILED)

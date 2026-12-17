@@ -742,6 +742,25 @@ def _process_identity_is_not_shared_between_tests():
         setattr(StructuredLogger, key, value)
 
 
+@pytest.fixture(autouse=True)
+def _reset_r187_inflight_registries():
+    """r187：在途开仓意图 / 止损在途登记表是进程级单例，用例间必须清空——
+    否则某用例 `_route_signal` 留下的意图会让后续用例的容量/并发门多算在途数（判据随执行顺序漂移）。"""
+    try:
+        from kernel.open_intent_registry import get_open_intent_registry
+        from kernel.sl_inflight_registry import get_sl_inflight_registry
+    except Exception:
+        yield
+        return
+    get_open_intent_registry().clear()
+    get_sl_inflight_registry().clear()
+    try:
+        yield
+    finally:
+        get_open_intent_registry().clear()
+        get_sl_inflight_registry().clear()
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _no_test_write_to_live_notification_ledger(request):
     """#148：`data/notification_log.jsonl` 在生产侧没有任何写入者，所以它可以当硬门禁。

@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List
 from loguru import logger
 
+from kernel.open_intent_registry import notify_order_status  # r187：订单终态释放在途开仓意图
+
 
 class TokenBucket:
     def __init__(self, rate: float, capacity: int = 10):
@@ -150,6 +152,7 @@ class OrderQueue:
                 removed_count += 1
                 if oid in self._order_cache:
                     self._order_cache[oid]["status"] = "stale_removed"
+                    notify_order_status(dict(self._order_cache[oid]), "stale_removed")
             else:
                 new_queue.append(item)
         if removed_count > 0:
@@ -184,6 +187,7 @@ class OrderQueue:
 
                     if oid in self._order_cache:
                         self._order_cache[oid]["status"] = "cancelled"
+                        notify_order_status(dict(self._order_cache[oid]), "cancelled")
 
                     logger.info(f"Order cancelled: {order_id}")
                     return True
@@ -191,8 +195,10 @@ class OrderQueue:
 
     async def update_order_status(self, order_id: str, status: str):
         moved_to_dead_letter = False
+        _intent_order = None
         async with self._lock:
             if order_id in self._order_cache:
+                _intent_order = dict(self._order_cache[order_id])  # r187：终态释放在途开仓意图（须在 pop 前留快照）
                 self._order_cache[order_id]["status"] = status
                 self._order_cache[order_id]["update_time"] = datetime.now()
                 # 失败订单：超过最大重试次数自动进入死信队列，避免静默丢失
@@ -206,6 +212,8 @@ class OrderQueue:
                 if status in ("executed", "failed", "cancelled", "stale_removed"):
                     self._order_cache.pop(order_id, None)
         # 落盘在锁外执行（同步 I/O 不阻塞其它协程；单线程事件循环内读 _dead_letter 是原子的）
+        if _intent_order is not None:
+            notify_order_status(_intent_order, status)
         if moved_to_dead_letter:
             self._save_dead_letter()
 

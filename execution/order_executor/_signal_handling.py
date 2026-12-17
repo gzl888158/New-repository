@@ -323,6 +323,16 @@ class SignalHandlingMixin:
         if is_protected_symbol(symbol, "孤儿持仓止损/止盈循环"):
             guard_skip_receipt(symbol, "孤儿持仓止损/止盈循环")
             return
+        # r187 B：已有在挂/在途保护性止损（COM 管理/孤儿路径）时不重复处置，交由保护单/统一路径
+        try:
+            from kernel.sl_inflight_registry import get_sl_inflight_registry
+            _cm = getattr(self, "_conditional_manager", None)
+            _has_com_sl = (_cm is not None and callable(getattr(_cm, "has_active_stop_loss", None))
+                           and _cm.has_active_stop_loss(symbol, getattr(position, "side", "")))
+            if get_sl_inflight_registry().has_inflight(symbol) or _has_com_sl:
+                return
+        except Exception:
+            pass
 
         sl_pct = float(exec_cfg.get("orphan_stop_loss_pct", 0.015))
         tp_pct = float(exec_cfg.get("orphan_take_profit_pct", sl_pct * 1.5))

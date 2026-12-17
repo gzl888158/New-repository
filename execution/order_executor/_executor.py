@@ -16,6 +16,7 @@ from kernel.event_id import EventContext
 from kernel.order_fingerprint_masker import OrderFingerprintMasker
 from kernel.unified_layer import EventType
 from kernel.independent_lane import is_independent_lane_strategy, lane_max_positions
+from kernel.open_intent_registry import get_open_intent_registry
 from kernel.profit_optimizer import EnhancedStopLoss, ProfitOptimizer
 from utils.helpers import get_price_precision, safe_float
 from utils import clock_skew
@@ -1855,6 +1856,10 @@ class OrderExecutor(
             return True
 
         active_count = self._count_active_positions(current_positions)
+        # r187 A：在途开仓意图计入有效并发（排除本单自身意图，避免自计；在途占额时不驱逐既有持仓）
+        _registry = get_open_intent_registry()
+        _intent_id = str(order_data.get("open_intent_id") or order_data.get("trace_id") or "")
+        _own_inflight = 1 if _registry.is_active(_intent_id) else 0
         if is_independent_lane_strategy(getattr(self, "config", None), strategy_name):
             # r186：独立高杠杆短线通道按自有并发上限裁决（按 _position_strategy_map 归属计数），
             # 不占用既有策略的全局并发名额，也不驱逐既有持仓
@@ -1864,17 +1869,26 @@ class OrderExecutor(
                 if abs(safe_float(p.get("pos", p.get("position")) or 0, 0.0)) > 0
                 and self._position_strategy_map.get(p.get("instId", "")) == strategy_name
             )
-            if lane_active < lane_max:
+            lane_inflight = max(0, _registry.in_flight_count(strategy_name) - _own_inflight)
+            if lane_active + lane_inflight < lane_max:
                 return False
             logger.warning(
-                f"Independent lane concurrent limit reached ({lane_active}/{lane_max}), "
-                f"rejecting {symbol} {signal_type} from {strategy_name}"
+                f"Independent lane concurrent limit reached ({lane_active + lane_inflight}/{lane_max}, "
+                f"inflight={lane_inflight}), rejecting {symbol} {signal_type} from {strategy_name}"
             )
             await self._reject_order_async(order_id, order_data)
             return True
         dynamic_max = await asyncio.to_thread(self._get_dynamic_max_positions, current_positions)
-        if active_count < dynamic_max:
+        _other_inflight = max(0, _registry.global_in_flight_count(getattr(self, "config", None)) - _own_inflight)
+        if active_count + _other_inflight < dynamic_max:
             return False
+        if _other_inflight > 0:
+            logger.warning(
+                f"Max concurrent positions reserved by in-flight open intents "
+                f"({active_count}+{_other_inflight}/{dynamic_max}), rejecting {symbol} {signal_type} from {strategy_name}"
+            )
+            await self._reject_order_async(order_id, order_data)
+            return True
 
         raw_priority = order_data.get("priority")
         raw_confidence = order_data.get("confidence")

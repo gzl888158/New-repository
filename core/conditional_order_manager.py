@@ -25,6 +25,7 @@ from execution.shadow_mirror import load_shadow_mirror
 from kernel.algo_order_scope import ForeignAlgoScope, algo_client_id, own_algos
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 from kernel.external_trade_flow import is_foreign_position
+from kernel.sl_inflight_registry import get_sl_inflight_registry
 
 
 def _safe_int(value: Any, default: Any = None) -> Any:
@@ -1044,8 +1045,11 @@ class ConditionalOrderManager:
         return order_id
 
     async def place_stop_loss(self, symbol: str, side: str, quantity: float, trigger_price: float,
-                              leverage: int, is_new_position: bool = True, replace_existing: bool = False) -> Optional[str]:
-        """r180：按 (symbol,side) 串行化；锁内先查等价 SL/撤旧，再挂单（防并发双挂）。"""
+                              leverage: int, is_new_position: bool = True, replace_existing: bool = False,
+                              stop_client_id: Optional[str] = None) -> Optional[str]:
+        """r180：按 (symbol,side) 串行化；锁内先查等价 SL/撤旧，再挂单（防并发双挂）。
+        r187 B：提交全程登记共享 per-(symbol,side) 在途表（孤儿路径/兜底路径同表判重）；
+        `stop_client_id` 可由调用方指定幂等号（孤儿路径沿用 ORPHAN 幂等号，默认不变）。"""
         async with self._get_algo_place_lock(f"sl:{symbol}:{side}"):
             if not replace_existing:
                 handled, existing_oid, stale_oid = self._check_existing_sl(symbol, side, trigger_price)
@@ -1053,17 +1057,76 @@ class ConditionalOrderManager:
                     return existing_oid
                 if stale_oid:
                     self.cancel_conditional_order(symbol, stale_oid)
-            return await self._place_stop_loss_serialized(
-                symbol, side, quantity, trigger_price, leverage, is_new_position, replace_existing)
+            _sl_registry = get_sl_inflight_registry()
+            _sl_token = await _sl_registry.abegin(symbol, side, "conditional_order_manager",
+                                                  ttl_sec=60.0, wait_sec=2.0)
+            try:
+                return await self._place_stop_loss_serialized(
+                    symbol, side, quantity, trigger_price, leverage, is_new_position, replace_existing,
+                    stop_client_id=stop_client_id)
+            finally:
+                if _sl_token:
+                    _sl_registry.end(_sl_token)
+
+    def has_active_stop_loss(self, symbol: str, side: str) -> bool:
+        """r187 B：是否已有在挂/在途的止损保护（stop_loss/move_stop，含共享在途登记）。"""
+        try:
+            if get_sl_inflight_registry().has_inflight(symbol, side):
+                return True
+        except Exception:
+            pass
+        for o in getattr(self, "_active_orders", {}).values():
+            if (o.get("symbol") == symbol and o.get("side") == side
+                    and o.get("type") in ("stop_loss", "move_stop")):
+                return True
+        return False
+
+    def _existing_stop_loss_oid(self, symbol: str, side: str) -> Optional[str]:
+        for oid, o in getattr(self, "_active_orders", {}).items():
+            if (o.get("symbol") == symbol and o.get("side") == side
+                    and o.get("type") in ("stop_loss", "move_stop")):
+                return str(oid)
+        return None
+
+    async def place_orphan_stop_loss(self, symbol: str, side: str, quantity: float, trigger_price: float,
+                                     leverage: int, stop_client_id: Optional[str] = None,
+                                     is_new_position: bool = True) -> Optional[str]:
+        """r187 B：孤儿仓保护性止损——与引擎 SL 共享 per-(symbol,side) 锁与在途登记。
+
+        锁内已有在挂/在途 SL → 放弃新挂并返回既有 id（覆盖 r183「引擎 SL 慢响应期间孤儿路径重复挂」）；
+        否则经 `_place_stop_loss_serialized` 提交并登记 `_active_orders`（ForeignAlgoScope 按 algoId 认领，
+        消除 `#205 非本系统条件单不认领` 与交易所/本地计数不一致）。手动白名单仓仍不触碰。
+        """
+        if is_protected_symbol(symbol, "孤儿持仓保护性止损"):
+            guard_skip_receipt(symbol, "孤儿持仓保护性止损")
+            return None
+        async with self._get_algo_place_lock(f"sl:{symbol}:{side}"):
+            existing = self._existing_stop_loss_oid(symbol, side)
+            if existing:
+                logger.info(f"orphan stop loss skipped for {symbol} {side}: active SL {existing} already tracked")
+                return existing
+            _sl_registry = get_sl_inflight_registry()
+            _sl_token = await _sl_registry.abegin(symbol, side, "orphan_stop_loss", ttl_sec=60.0, wait_sec=0.5)
+            if _sl_token is None:
+                logger.info(f"orphan stop loss skipped for {symbol} {side}: in-flight SL held by other owner")
+                return None
+            try:
+                return await self._place_stop_loss_serialized(
+                    symbol, side, quantity, trigger_price, leverage, is_new_position, False,
+                    stop_client_id=stop_client_id)
+            finally:
+                if _sl_token:
+                    _sl_registry.end(_sl_token)
 
     async def _place_stop_loss_serialized(self, symbol: str, side: str, quantity: float,
                                           trigger_price: float, leverage: int,
                                           is_new_position: bool = True,
-                                          replace_existing: bool = False) -> Optional[str]:
+                                          replace_existing: bool = False,
+                                          stop_client_id: Optional[str] = None) -> Optional[str]:
         """SL 挂单主体（须持 sl 锁；等价检查/撤旧已由 place_stop_loss 完成）。"""
         try:
             close_side = "sell" if side == "long" else "buy"
-            clordid = self._gen_algo_cl_ord_id(symbol, side, "stop_loss", trigger_price, nonce=(uuid.uuid4().hex[:6] if replace_existing else None))
+            clordid = stop_client_id or self._gen_algo_cl_ord_id(symbol, side, "stop_loss", trigger_price, nonce=(uuid.uuid4().hex[:6] if replace_existing else None))
             # 企业级强化：熔断器（连续失败暂停下单）与防重（同一持仓方向仅一张止损）
             if not self._circuit_breaker_allows(symbol):
                 logger.warning(f"Circuit breaker open, skip placing SL for {symbol}")

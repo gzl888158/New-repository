@@ -459,6 +459,8 @@ class ConfigBuilderMixin:
         self.conditional_order_manager.set_exit_arbiter(self.order_executor.get_exit_arbiter())
         self.order_executor.set_conditional_manager(self.conditional_order_manager)
         self.stop_loss_manager.set_conditional_manager(self.conditional_order_manager)
+        # r187 B：孤儿仓保护性止损经 COM 共享 per-(symbol,side) 锁/在途登记提交与认领（消重复 SL/#205 不认领）
+        self.adaptive_controller.set_conditional_order_manager(self.conditional_order_manager)
 
         # 行情反转智能计算落袋自适应引擎（HMM 为主 + 指标兜底，动态止盈 + 反转落袋）
         self.reversal_take_profit_engine = ReversalTakeProfitEngine(self.config)

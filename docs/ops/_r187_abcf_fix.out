@@ -1,0 +1,97 @@
+# r187 A＋B 修复（A 在途开仓意图原子判定＋预留消除容量/并发门 TOCTOU；B 孤儿保护性止损与引擎 SL 共享 per-(symbol,side) 锁/在途登记）开发轮证据（基于 HEAD fb7d882，未装载）
+# 生成时间：2026-12-17 17:12（本地）
+# 用户指令：「r187（A＋B）开工」（立项书 `docs/ops/_r187_abcf_project_initiation.out` 的 r187 批：A P1＋B P1）
+# 本提交（fb7d882 之上工作树变更）包含：新增 `kernel/open_intent_registry.py`（239 行）、`kernel/sl_inflight_registry.py`（154 行）、`tests/unit/test_r187_inflight_concurrency.py`（462 行/22 例）、`tests/unit/test_r187_orphan_sl_inflight.py`（441 行/15 例）；10 个既有生产文件窄钩子＋`tests/conftest.py` 注册表隔离夹具；刷新 `scripts/complexity_baseline.json`；本证据、回归日志、日报与台账。
+
+## [A] 现场与根因（两项均源自 r183 12-17 事故复盘；立项书已载）
+### A（在途并发 TOCTOU，P1）
+- 现场（r183 17:54）：两个开仓信号 17:54:17.634／17:54:19.821 均以 `open_position_count=0` 通过容量门，实际成交 17:54:23.782／17:54:52.469，实开 2 仓（`single_position=true` 有效上限 1）。
+- 根因：全部容量/并发门仅认「已成交持仓」——`signal_processor.py` 容量预检（`capacity_gate` 基于 `risk_gate.get_active_position_count()`，交易所持仓）、聚焦分配门 `account_manager.get_open_position_count()`（约 30s 同步重算）、`capital_adaptive_allocator._evaluate_open_core`、`order_executor._enforce_concurrent_limit`；`account_manager._pending_orders_margin` 只计挂单保证金，**无在途开仓单计数**。信号从过门到订单成交之间存在在途窗口，多个信号同见「0 仓」并发通过。
+
+### B（ORPHAN 误判与重复 SL，P1）
+- 现场（r183 17:55）：17:55:02.283 引擎经 ConditionalOrderManager 发起 XRP SL 0.7187 sz=0.08，交易所慢至 17:55:06.647 才返回 algoId `4191368185834614787`；17:55:03.333 孤儿路径（`risk/_adaptive_orphan_positions.py`）判无 SL → 17:55:04.344 直连 `okx_client.place_order` 挂出 ORPHAN SL `4191368108491649027` @0.729234；17:55:04.709 COM `_sync_with_exchange` 打印 `#205 非本系统条件单不认领 1 张`，交易所 algo 9 vs 本地 8 → `reconciliation_mismatch`。
+- 根因：孤儿路径去重仅查交易所现存 conditional/trigger 单（`_get_conditional_orders_fail_closed`），**看不到** COM `_place_stop_loss_serialized` 在途提交与本地 `conditional_orders.json`/`_active_orders` 登记；两条 SL 提交路径无共享 per-(symbol,side) 串行化/在途登记；ORPHAN 直连单不登记 COM `_active_orders`，`ForeignAlgoScope` 只认 `okxqt`/`stoploss`/`takeprofit`/`movestop` 前缀与 `_active_orders` algoId → 外部单不认领。旧路径 `execution/order_executor/_signal_handling.py::_manage_orphan_risk`（配置 `execution.orphan_stop_loss_enabled: true`，与自适应路径同键）也直接对孤儿仓做市价处置，无共享判据。
+
+## [B] 修复设计与代码变更（提交前工作树 vs HEAD fb7d882）
+
+### A 修复
+1. 新增 `kernel/open_intent_registry.py`（239 行，纯内存线程安全、无 IO）：
+   - `OpenIntentRegistry.reserve_within_limit(intent_id, strategy_name, symbol, settled_count=, limit=, scope=, config=, ttl_sec=)`：**同一把锁内完成「判定＋预留」**，`有效开仓数 = settled_count + in_flight`；`limit<=0` 不限额；同一 `intent_id` 幂等放行（不重复计数）；被拒时不登记并计 `rejected_limit`。`scope="strategy"` 只数该策略在途（r186 独立通道自有额度）；`scope="global"` 只数**非独立通道**策略在途（通道自有额度单列，互不占额）。
+   - `release(intent_id, outcome)` 立即释放；`mark_filled(intent_id, grace_sec=10)` 成交结转（到期时间缩为 now+10s 覆盖持仓计数刷新滞后；随后 TTL 自动释放）；`DEFAULT_TTL_SEC=120s` 兜底防泄漏；`in_flight_count`／`global_in_flight_count`／`is_active`／`snapshot`／`clear`。
+   - 模块级 helper：`notify_order_status(order, status)`（仅开仓单；`executed`=已受理/提交**保守不释放**；`failed`/`cancelled`/`rejected*`/`stale_removed` 等终态释放；平仓/减仓单不占额不误释）、`release_signal_intent(signal, outcome)`、`is_open_order`、`signal_intent_id`（优先 trace_id，其次 signal_id）。
+2. `services/signal_processor.py`（2408→2472，+64）：
+   - 新增 `async _reserve_open_intent(signal_data, position_count)`：在 `_route_signal` 进入执行器前做**权威原子判定＋预留**（平仓/减仓/`close_position`/close 类 signal_type 直接放行不占额；无 trace_id/signal_id 保持旧行为；独立通道按 `lane_open_position_count(settled)+in_flight(strategy)` 对 `lane_max_positions`，其余按 `position_count(settled)+global_in_flight` 对 `trading.max_concurrent_positions`；拒绝写死信 `position_capacity_full:{settled+inflight}/{limit}`，保留原原因格式；registry 异常 fail-closed 写 `open_intent_reserve_error`）。
+   - `_route_signal(signal_data, position_count=None)`：入口先 `_reserve_open_intent`；`handle_signal` 返回 False → `release_signal_intent("queue_rejected")`；异常 → `release_signal_intent("route_error")`。
+   - `_process_signal`（459 行冻结函数，**行数不变**）：聚焦分配门 `open_count = account_manager.get_open_position_count() + global_in_flight_count(config)`（同行改写）；`_route_signal(adjusted_signal, position_count=position_count)`（同行传参，复用容量预检已取的 settled 计数，不新增 REST）。
+   - 容量预检 `capacity_gate(...)`（见下）同时计入在途 → 早期即拦截重复。
+3. `kernel/independent_lane.py`（211→216，+5）：`capacity_gate` 计入在途——通道：`lane_open_position_count + registry.in_flight_count(strategy)` 对通道上限；其余：`current_positions + registry.global_in_flight_count(config)` 对 `trading.max_concurrent_positions`（局部导入 registry 避免循环依赖；r186 既有口径在空表时逐值不变）。
+4. `execution/order_queue.py`（347→355，+8）：`update_order_status`（pop 前留快照→锁外 `notify_order_status`，覆盖 `failed`/`cancelled`/`stale_removed`/各类 `rejected_*` 终态；`executed` 保守不释放）、`cancel_order`、`_cleanup_stale_orders_locked` 三处终态通知。
+5. `execution/order_executor/_dependency_setup.py`（489→495，+6）：`_reject_order_async` 在队列更新后按 `order_data` 再 `notify_order_status`（覆盖 executed 后队列缓存已 pop 的后续拒单/失败终态）。
+6. `execution/order_executor/_executor.py`（2509→2523，+14）：`_enforce_concurrent_limit` 计入在途——排除本单自身意图（`order_data.trace_id`，`agi_order_context` 既有透传）；通道 `lane_active + lane_inflight(other) < lane_max`；全局 `active_count + other_inflight < dynamic_max`；**在途占额（非已成交持仓）时直接拒绝且不触发优先级驱逐/强驱逐**（避免为在途单误平既有仓）。
+7. `tests/conftest.py`（1084→1103，+19）：新增 autouse 夹具 `_reset_r187_inflight_registries`——每个用例前后清空两个新注册表单例，防跨用例在途数泄漏导致判据随执行顺序漂移（#302 同族做法）。
+
+### B 修复
+1. 新增 `kernel/sl_inflight_registry.py`（154 行，纯内存线程安全、无 IO）：per-(symbol, side) 止损提交在途登记——`begin(symbol, side, owner, ttl_sec=60)` 非阻塞互斥、`async abegin(..., wait_sec)` 轮询等待、`end(token)`、`has_inflight(symbol, side=None)`（side 空=任一方向）、`holder`、`snapshot`、`clear`；TTL 兜底防泄漏；单例 `get_sl_inflight_registry()`。
+2. `core/conditional_order_manager.py`（3478→3541，+63）：
+   - `place_stop_loss(..., stop_client_id=None)`：入 `sl:{symbol}:{side}` 锁并完成既有等价检查/撤旧后，`await abegin(symbol, side, "conditional_order_manager", ttl_sec=60, wait_sec=2.0)` 持有在途登记覆盖整个 `_place_stop_loss_serialized`（含慢 REST、51068/51261 重试），`finally end`。新增参数 `stop_client_id`（缺省 None ⇒ 原 `_gen_algo_cl_ord_id` 不变；孤儿路径传 ORPHAN 幂等号）。
+   - `_place_stop_loss_serialized(..., stop_client_id=None)`：`clordid = stop_client_id or self._gen_algo_cl_ord_id(...)`（其余逻辑不变）。
+   - 新增 `has_active_stop_loss(symbol, side)`（共享在途登记 ∪ `_active_orders` 中 `stop_loss`/`move_stop`）、`_existing_stop_loss_oid(symbol, side)`。
+   - 新增 `place_orphan_stop_loss(symbol, side, quantity, trigger_price, leverage, stop_client_id=None, is_new_position=True)`：先 `is_protected_symbol`（手动仓 `guard_skip_receipt` 返回 None 不触碰）→ 取同一把 `sl:{symbol}:{side}` 锁（**与引擎 SL 串行**：引擎慢 REST 期间孤儿等待，完成后必见已登记 SL）→ 锁内 `_existing_stop_loss_oid` 命中即放弃新挂并返回既有 id → 否则 `abegin(owner="orphan_stop_loss", wait_sec=0.5)`（另一 owner 在途则跳过）→ `_place_stop_loss_serialized(...)` 提交并登记 `_active_orders`（algoId 进入 `ForeignAlgoScope` 自有集 → 不再 `#205 不认领`，交易所/本地计数一致）。
+3. `risk/_adaptive_orphan_positions.py`（566→621，+55）：
+   - `_place_orphan_stop_loss`：在 `_orphan_close_order_pending` 之后、查交易所条件单之前插入 `_orphan_sl_protected_locally(symbol, side)`（共享在途登记 ∪ COM `has_active_stop_loss`）→ 命中直接 skip（r183 慢响应窗口即在此拦下，连查询都省）。
+   - `_submit_orphan_stop_order`：提交前再次 `_orphan_sl_protected_locally` 复检（封死查询→提交窗口）；**优先经 COM `place_orphan_stop_loss(...)` 提交**（传 `stop_client_id`/`is_new_position=True`；返回 oid → 记「placed/confirmed via COM」并告警；None → warning 不重试）；COM 未注入（单测/旧装配）走原直连 `okx_client.place_order`，但以 `get_sl_inflight_registry().begin(..., "orphan_stop_loss")` 互斥、`finally end`（与他方在途并发则跳过）。
+4. `risk/adaptive_controller.py`（1695→1699，+4）：新增 `set_conditional_order_manager(manager)`（放 `__init__` 之外，`__init__` 227 行冻结不动；孤儿 mixin 以 `getattr(self, "_conditional_order_manager", None)` 取，缺省 None 保持 legacy）。
+5. `orchestration/scheduler/_config_builder.py`（1551→1553，+2）：`_init_order_safety_components` 中 `self.adaptive_controller.set_conditional_order_manager(self.conditional_order_manager)`（自适应控制器先于 COM 创建，顺序已核）。
+6. `execution/order_executor/_signal_handling.py`（688→698，+10）：`_manage_orphan_risk`（`orphan_stop_loss_enabled: true` 时启用）在手动白名单守卫后新增：共享在途登记命中或 COM `has_active_stop_loss(symbol, position.side)` 为真 → 直接返回，不再与 COM/孤儿路径重复处置（try/except fail-open 保持既有）。
+
+### 净增行数（供基线刷新审计）
+| 文件 | 行数 | 变更 |
+|---|---|---|
+| kernel/open_intent_registry.py（新） | 0→239 | +239 |
+| kernel/sl_inflight_registry.py（新） | 0→154 | +154 |
+| services/signal_processor.py | 2408→2472 | +64（`_process_signal` 459 行持平；新方法 `_reserve_open_intent` 独立） |
+| core/conditional_order_manager.py | 3478→3541 | +63（`heartbeat_check` 161 行未触；`_place_stop_loss_serialized` 未达 150 行软上限） |
+| risk/_adaptive_orphan_positions.py | 566→621 | +55 |
+| execution/order_executor/_executor.py | 2509→2523 | +14（`__init__` 272 行未触） |
+| execution/order_executor/_signal_handling.py | 688→698 | +10（`handle_signal` 272 行未触） |
+| execution/order_queue.py | 347→355 | +8 |
+| execution/order_executor/_dependency_setup.py | 489→495 | +6 |
+| kernel/independent_lane.py | 211→216 | +5 |
+| risk/adaptive_controller.py | 1695→1699 | +4（`__init__` 227 行未触） |
+| orchestration/scheduler/_config_builder.py | 1551→1553 | +2 |
+| **生产合计** | 总 LOC 273247→273871 | **+624**（无 [C] 违规） |
+| tests/conftest.py | 1084→1103 | +19（测试夹具） |
+| tests/unit/test_r187_inflight_concurrency.py（新） | 462 行（22 例） | 不计生产 LOC |
+| tests/unit/test_r187_orphan_sl_inflight.py（新） | 441 行（15 例） | 不计生产 LOC |
+
+未改：`config.yaml`（两项修复零新配置项，行为只收紧不放宽）、`.env`、`data/`、`risk/global_risk.py`、`core/account_manager.py`、`decision/*`、`strategies/*`。既有契约保持：r185 心跳闸门（`heartbeat_check` 未触）、r186 通道（`capacity_gate` 空表口径逐值等价）、`#205` 归属门禁（`ForeignAlgoScope` 判据未改，仅 ORPHAN 单经 COM 登记获得 algoId 认领）、手动白名单不触碰（COM `place_orphan_stop_loss` 与孤儿 mixin 双守卫）。
+
+## [C] 新增单测（37 例）与定向验证
+- `tests/unit/test_r187_inflight_concurrency.py`（462 行／22 例）全过：登记表原子判定/幂等/拒绝不计/in-flight 与 settled 叠加/拒绝理由/limit=0/释放/TTL（假时钟）/`mark_filled` 结转 grace 后到期/`global` scope 排除独立通道（通道不外占全局、全局不占通道）/order helper（`executed` 保守不释放、平仓单不误释、终态拒单释放）；`capacity_gate` 通道与全局计入在途；`_route_signal` **r183 回放**（两信号并发仅 1 单入执行器且死信 `position_capacity_full:1/1`）；通道自有额度隔离；平仓穿透不占额；入队失败/异常释放；settled 已满拦截；无 trace_id 保持旧行为；`position_count=None` 回退 account_manager；registry 不可用 fail-closed（`open_intent_reserve_error`）；`OrderQueue` executed 保守/终态释放/平仓单忽略/cancel 释放/死信 pop 前释放；`_enforce_concurrent_limit` 他方在途拒且不驱逐/自身意图排除可执行/通道自身与他方在途；源码门禁（`_process_signal` ≤459 行、钩子与夹具在位）。
+- `tests/unit/test_r187_orphan_sl_inflight.py`（441 行／15 例）全过：SL 在途表互斥/方向独立/TTL/`abegin` 等待与超时；COM `place_stop_loss` 提交瞬间在途=True 结束即释放、`stop_client_id` 透传；**r183 回放**（引擎 SL 慢 REST 阻塞期间 `_active_orders` 未登记、孤儿 `place_orphan_stop_loss` 未完成等待同锁，放行后复用 `ENG-SL-1` 不新挂——`place_calls==1` 无 ORPHAN 重复单）；孤儿单经 COM 登记 `_active_orders` 后 `ForeignAlgoScope` 认领（未登记时 ORPHAN 前缀被 skip、登记后 own=1 skipped=0）；已有在挂 SL skip / 手动白名单 COM 与孤儿路径均不触碰；`has_active_stop_loss`（stop_loss/move_stop/在途/方向敏感）；孤儿 mixin：注册表在途入口即跳过（零查询）、COM 在挂跳过、COM 委托（不再直连，参数/ORPHAN 幂等号断言）、无 COM 直连兜底仍持共享在途表（提交瞬间 inflight=True 结束 False）、查询→提交间被抢占则提交前复检拦下、手动白名单不挂单、`_manage_orphan_risk` 在 COM 保护/在途时直接返回；`AdaptiveController.set_conditional_order_manager` 与 `_config_builder`/`_signal_handling`/conftest 接线源码门禁。
+- 定向批次：与改动模块相关的 121 个测试文件（signal_processor/order_queue/executor/COM/adaptive/orphan/r185/r186/各 r1xx 等）＋新测试：**2187 passed／1 skipped／0 failed**（86.60s；首跑 1 failed 系 `test_r74_census_predicate_gate_309` 普查面 586 ≠ 复杂度基线 584 的预期瞬态，`complexity_freeze --update` 刷新 586 后复跑通过）；另先行 218 例相关既有批次全过。
+- 首跑自纠（如实记录）：①`mark_filled` 初版用 `max(expires_at, now+grace)` 导致 120s TTL 不被缩短→ 改 `expires_at = now + grace`；②`OrderQueue.update_order_status(executed)` 会 pop 缓存，后续拒单无法再释放 → `_reject_order_async` 按 `order_data` 兜底 `notify_order_status`（并按只对开仓单生效的 `notify_order_status` 取代直接 `release_signal_intent`，避免平仓单误释）；③r187-B 测试构造 COM 时加载了真实 `data/conditional_orders.json`（4 张 SUI 单）→ 测试隔离 `_orders_file` 指向 temp 并清空内存登记（不读不写实盘状态）。
+
+## [D] 门禁与复杂度基线刷新
+- `complexity_freeze.py --update` → 基线 `generated_at=2026-12-17T17:09:20`、`file_count=586`、`total_loc=273871`、超长函数=100；复核 `PASS 文件=586 LOC=273871 (基线 273871)`。
+- 刷新理由（显式留痕）：基线原为 r186（2026-12-17T15:35:36，584 文件/273247 LOC）。本轮新增 2 个生产文件（`kernel/open_intent_registry.py` 239 行、`kernel/sl_inflight_registry.py` 154 行）＋ 10 个既有文件窄钩子（+231 行：signal_processor +64、conditional_order_manager +63、_adaptive_orphan_positions +55、_executor +14、_signal_handling +10、order_queue +8、_dependency_setup +6、independent_lane +5、adaptive_controller +4、_config_builder +2），总 LOC 273247→273871（+624）。可抽逻辑全部放入 2 个新 kernel 模块；钩子必须落在既有判定/提交点；所有冻结超长函数零增长（`_process_signal` 459 持平、`heartbeat_check` 161 未触、`handle_signal` 272 未触、`_init` 系未触），**无 [C] 违规**；scope audit clean。
+- 其余门禁 PASS：`architecture_metrics.py` 包=21 环=1（基线 1；新 kernel 模块零项目内依赖）；`blocking_rest_guard.py` 存量=9（基线 9）敏感方法=41；`scripts/ops/order_mutation_audit.py --check` 63 调用点全部登记（unguarded 0，本轮零新增交易所写调用点——B 的孤儿单改经 COM 既有 `place_order` 调用点提交）；`scripts/dependency_guard.py` 反向边=0（基线 0）；`scripts/init_residue_guard.py` 违规=0。
+
+## [E] 全量回归与 mutation guard
+- 命令：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r187_abcf_regression.txt`（整棵进程树 BelowNormal；启动前 `py_mutation_guard stamp` 写 marker：2026-12-17T17:10:14 commit=fb7d882 file_count=1398）。
+- 结果：`===== 1 failed, 9279 passed, 1 skipped, 74 warnings in 818.56s (0:13:38) =====`（仅 1 条既有失败，零新增失败；对比 r186 基线 9242 passed／1 skipped 多出的 37 passed 即本轮新增 `test_r187_inflight_concurrency.py` 22 例＋`test_r187_orphan_sl_inflight.py` 15 例全部通过）
+- 失败清单：`tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file`（1 条，r184／r185／r186 同款既有失败，非本轮引入、本轮未触碰该文件；无 ERROR）
+- Mutation guard：`[py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-12-17T17:10:14 commit=fb7d882）`（rc=0；因回归含既有 1 failed，脚本按约定输出 `REGRESSION-FAILED` 且未自动执行 guard，随后手动补跑 `py_mutation_guard.py check --marker docs/ops/_r187_abcf_regression.txt.mutation-marker` 确认）
+- 编码说明：回归输出原文为本地 GBK 编码（pytest 警告含中文路径），已无损转码为 UTF-8（CRLF 保留，816 行不变，汇总行与失败清单未变）后入库；侧车 `.err`（0 字节）／`.mutation-marker` 已核对并清理（不提交）。
+
+
+## [F] 只读边界、实盘未触碰与残余风险
+- **未装载**：本轮仅开发轮修复＋提交；实盘引擎（pid 4988，boot 31ba9da）全程未重启/未运行 stop.py／start.py；未改 `.env`／`config.yaml`／`data/` 交易状态；未调用交易所写接口；未下单/撤单/划转/补挂；未触碰手动仓（TRUTH／JELLYJELLY 等）与 r118 WIP；未 push。
+- **残余风险**：
+  1. A：在途意图为进程内内存表，**重启清零**（重启窗口无并发信号且 settled 由交易所现查；不在本轮做 orders.db 重建）；成交后的释放依赖 `executed` 提交语义 + TTL 120s 兜底（`OrderQueue` 的 "executed" 表示已受理不保证成交，故**不**在 executed 释放——极端长挂单可能占用在途额度至 TTL 到期，方向偏保守）；在途占额时 executor 不驱逐既有持仓而直接拒单（可能比旧行为多拒一单在途窗口，偏保守）；registry 异常 fail-closed 拒开仓。
+  2. B：孤儿单经 COM 提交后由 COM 统一管理/同步（`_active_orders` 登记）；**历史遗留 ORPHAN 外部单**（非本轮后新挂）仍按 ForeignAlgoScope 视为外部不认领（少处置方向，不变）；COM 未注入的旧装配/单测仍走直连兜底（有共享在途表防并发，但无 `_active_orders` 认领）；`_manage_orphan_risk` 在已有 COM/在途 SL 时跳过处置（避免与保护单重复处置，若将来需要其独立市价兜底须重新评审）；`place_orphan_stop_loss` 走 COM 的 `validate_conditional_price`/净仓量校正/限流/熔断，比原直连更严（若交易所校验拒单会返回 None 并 warning，不再直连重试）。
+  3. 未纳入 r187：C（Grid 内部止损状态同步，拟 r188）、F（启动器加固，拟 r189）。
+
+## [G] 装载后验收要点与回滚
+- 装载后（须用户另发令按正常流程 stop→start）：①A：对同一 symbol/策略两个并发开仓信号仅 1 单入 executor（`[FUNNEL] reject ... position_capacity_full:{n}/{m}`），订单终态/拒单/撤单后额度即时释放；无「有效上限 1 却开 2 仓」；现有网格/趋势正常开平不受影响（除在途窗口偏保守）；②B：引擎 SL 慢响应期间不再出现 ORPHAN 重复 SL；孤儿保护单经 COM 提交并出现在 `data/conditional_orders.json` active / 日志 `[algo-scope]` 不再报该单为「非本系统条件单不认领」；reconciliation_mismatch 计数下降；`#129` 正解A / 手动白名单不触碰契约保持；③无关回归：健康 200、无新 ERROR/CRITICAL 族、既有保护单/持仓原样。
+- 回滚：`git revert` 本提交或回滚至 `fb7d882`（r187 立项 docs）；本轮未装载，回滚无实盘切换成本。

@@ -269,6 +269,10 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
         """#120：注入 PositionManager，供 P7-4 判「策略在管 symbol」集合。"""
         self._position_manager = position_manager
 
+    def set_conditional_order_manager(self, manager):
+        """r187 B：注入 ConditionalOrderManager——孤儿保护性止损经 COM 共享锁/在途登记提交与认领。"""
+        self._conditional_order_manager = manager
+
     def _get_managed_position_symbols(self):
         """#120：返回策略在管的 symbol 集合（PositionManager 中 strategy_name 非空的持仓）。
 

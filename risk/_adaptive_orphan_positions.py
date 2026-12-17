@@ -10,6 +10,7 @@ from typing import Any, Dict
 from loguru import logger
 
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
+from kernel.sl_inflight_registry import get_sl_inflight_registry
 
 
 class AdaptiveOrphanPositionMixin:
@@ -64,6 +65,11 @@ class AdaptiveOrphanPositionMixin:
             if await self._orphan_close_order_pending(pos, side, position_key, lifecycle_key):
                 return
 
+            # r187 B：引擎 SL 在途/本地已登记（COM 慢响应窗口）→ 不再走孤儿兜底，防重复挂 SL（r183 17:55 现场）
+            if self._orphan_sl_protected_locally(pos.symbol, side):
+                logger.info(f"orphan {pos.symbol} {side} SL in-flight/local (COM/registry), skip placing")
+                return
+
             stop_client_id = self._orphan_stop_client_id(
                 pos.symbol, side, position_token
             )
@@ -90,6 +96,21 @@ class AdaptiveOrphanPositionMixin:
             await self._submit_orphan_stop_order(pos, side, pct, stop_client_id)
         except Exception as e:
             logger.error(f"orphan stop loss error for {getattr(pos, 'symbol', '?')}: {e}")
+
+    def _orphan_sl_protected_locally(self, symbol: str, side: str) -> bool:
+        """r187 B：本地是否已有在途/在挂的止损保护（共享在途登记 ∪ COM `_active_orders`）。"""
+        try:
+            if get_sl_inflight_registry().has_inflight(symbol, side):
+                return True
+        except Exception:
+            pass
+        com = getattr(self, "_conditional_order_manager", None)
+        if com is not None and callable(getattr(com, "has_active_stop_loss", None)):
+            try:
+                return bool(com.has_active_stop_loss(symbol, side))
+            except Exception:
+                return False
+        return False
 
     async def _orphan_close_order_pending(self, pos, side, position_key, lifecycle_key) -> bool:
         """已跟踪的孤儿平仓单仍在途/无法核实 → True（中止挂止损，防重复平仓）。"""
@@ -263,19 +284,53 @@ class AdaptiveOrphanPositionMixin:
             logger.warning(f"orphan stop loss skipped: zero quantity for {pos.symbol}")
             return
 
-        result = await asyncio.to_thread(
-            self.okx_client.place_order,
-            symbol=pos.symbol,
-            side=close_side,
-            order_type="conditional",
-            quantity=qty_coins,
-            leverage=int(getattr(pos, "leverage", 1) or 1),
-            stop_price=trigger,
-            reduce_only=True,
-            pos_side=side,
-            conditional_type="stop_loss",
-            clOrdId=stop_client_id,
-        )
+        # r187 B：提交前复核本地在途/在挂保护（封死查询后到提交前的窗口）
+        if self._orphan_sl_protected_locally(pos.symbol, side):
+            logger.info(f"orphan {pos.symbol} {side} SL in-flight/local (COM/registry), skip submit")
+            return
+
+        # r187 B：优先经 COM 提交——与引擎 SL 共享 per-(symbol,side) 锁/在途登记，并登记 _active_orders
+        # （ForeignAlgoScope 按 algoId 认领，消除「#205 非本系统条件单不认领」与对账计数差）
+        com = getattr(self, "_conditional_order_manager", None)
+        if com is not None and callable(getattr(com, "place_orphan_stop_loss", None)):
+            try:
+                oid = await com.place_orphan_stop_loss(
+                    pos.symbol, side, qty_coins, trigger, int(getattr(pos, "leverage", 1) or 1),
+                    stop_client_id=stop_client_id, is_new_position=True,
+                )
+            except Exception as exc:
+                logger.error(f"orphan stop loss via COM error for {pos.symbol} {side}: {exc}")
+                oid = None
+            if oid:
+                logger.info(f"orphan stop loss placed/confirmed via COM for {pos.symbol} {side} @ {trigger:.6f} (algoId={oid})")
+                await self._alert("orphan_stop_loss_placed",
+                                  f"孤儿仓 {pos.symbol} {side} 已挂保护性止损 {trigger:.6f}", "warning")
+            else:
+                logger.warning(f"orphan stop loss via COM failed/skipped for {pos.symbol} {side}")
+            return
+
+        # 兼容路径（COM 未注入：单测/旧装配）：直连提交，仍以共享在途登记防与其它路径并发
+        _sl_registry = get_sl_inflight_registry()
+        _sl_token = _sl_registry.begin(pos.symbol, side, "orphan_stop_loss", ttl_sec=60.0)
+        if _sl_token is None:
+            logger.info(f"orphan stop loss skipped for {pos.symbol} {side}: in-flight SL held by other owner")
+            return
+        try:
+            result = await asyncio.to_thread(
+                self.okx_client.place_order,
+                symbol=pos.symbol,
+                side=close_side,
+                order_type="conditional",
+                quantity=qty_coins,
+                leverage=int(getattr(pos, "leverage", 1) or 1),
+                stop_price=trigger,
+                reduce_only=True,
+                pos_side=side,
+                conditional_type="stop_loss",
+                clOrdId=stop_client_id,
+            )
+        finally:
+            _sl_registry.end(_sl_token)
 
         if (
             isinstance(result, dict)

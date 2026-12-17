@@ -155,16 +155,21 @@ def capacity_gate(config: Optional[Mapping[str, Any]], strategy_name: str, curre
     独立通道 → ``(通道自有持仓数, 通道并发上限)``（不占既有策略全局并发额度）；
     其余策略 → ``(current_positions, trading.max_concurrent_positions 默认 12)``（原口径）。
     ``trade_journal_or_positions`` 可传 trade_journal（取其 ``_open_positions``）或持仓快照本身。
+    r187：计数含在途开仓意图（`kernel.open_intent_registry`，平仓/拒单/超时/TTL 释放），
+    消除「已成交持仓」快照与在途订单之间的 TOCTOU。
     """
+    from kernel.open_intent_registry import get_open_intent_registry  # 局部导入避免循环依赖
+    registry = get_open_intent_registry()
     if is_independent_lane_strategy(config, strategy_name):
         opened = _open_positions_of(trade_journal_or_positions)
-        return lane_open_position_count(opened, strategy_name), lane_max_positions(config, strategy_name)
+        settled = lane_open_position_count(opened, strategy_name)
+        return settled + registry.in_flight_count(strategy_name), lane_max_positions(config, strategy_name)
     trading = _as_mapping(_as_mapping(config).get("trading"))
     try:
         default_max = int(trading.get("max_concurrent_positions", 12))
     except (TypeError, ValueError):
         default_max = 12
-    return int(current_positions), default_max
+    return int(current_positions) + registry.global_in_flight_count(config), default_max
 
 
 def lane_total_position_value(config: Optional[Mapping[str, Any]], strategy_name: str,

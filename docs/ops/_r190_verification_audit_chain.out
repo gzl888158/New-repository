@@ -1,0 +1,54 @@
+# r190：开单验证审计链聚合补全（六阶段 stage_status＋缺失阶段显式提示＋时间归一化＋trades 全量聚合）开发轮证据（基于 HEAD 43292ca，未装载）
+# 生成时间：2026-12-17 19:14（本地）
+# 用户需求：「聚合审计链决策、order_attempts、orders、fill_quality、trades 与 events 事件流；缺失阶段显式提示」（对应看板「开单验证」页签单笔轨迹时间线面板 note）
+# 本提交包含：新增 dashboard/verification_trace_support.py（264 行）、tests/unit/test_r190_verification_audit_chain.py（299 行/13 例）；修改 dashboard/verification_routes.py（424→436，+12：单行 import＋build_trace_timeline 重写）、static/dashboard_v2.html（+23 行 JS：missing_text＋六阶段中文标签/原因映射）、scripts/complexity_baseline.json（588/274348→589/274624，generated_at 2026-12-17T18:58:14）；docs：docs/ops/_r190_verification_audit_chain.out、docs/ops/_r190_verification_audit_chain_regression.txt、docs/ops/daily_report_2026-12-17.md、docs/ops_action_ledger.md
+
+## [A] 授权、性质与边界
+- 用户指令「聚合审计链决策、order_attempts、orders、fill_quality、trades 与 events 事件流；缺失阶段显式提示」。本轮为 r190 开发轮（只读聚合增强）：未重启实盘 engine/watchdog（pid 33420／boot 0853e4d 全程未触碰）、未重启看板进程、未改 .env／config.yaml／data 交易状态、未调用交易所写接口、未下单/撤单/划转/补挂、未触碰手动仓/r118 WIP、未 push；仅 SELECT/读 JSONL 与静态页 JS 改动。
+
+## [B] 现状与缺口（r129 已有实现只读审计）
+- 现有 `dashboard/verification_routes.py::build_trace_timeline` 已聚合 decision/attempts/orders/fills/trade/events，但存在缺口：
+  1. `missing` 仅 5 阶段（decision/attempts/orders/fills/trade），**漏 events**；`found` 亦不含 events ⇒ 仅命中 events 的 trace 被误判 found=False；
+  2. `missing` 值一律 `no_match`，不区分「源可用但无记录」与「文件/库/表不存在」或「损坏/查询失败」；
+  3. timeline 直接按 `str(ts)` 排序：orders.create_time 是 epoch 浮点（实盘样本 evt-mxrfzzjt-00016: `1797504887.875844`），字典序排在 ISO 事件（`2026-12-17T18:54:47…`）之前 ⇒ 单笔轨迹时序错乱；
+  4. `trades` 仅取 `trades[0]`，同一 trace 多条成交只展示 1 条（stages 无 trades 列表）；
+  5. decision 候选 ID 只取 trade.signal_id 与 attempts.signal_id（实盘 order_attempts 表无 signal_id 列），未利用 orders.raw_json 的 signal_id/decision_id；
+  6. 看板 JS 的缺失提示仅 `missingKeys.join('、')`（英文键、无原因、无 events）。
+- 实盘只读样本（18:55 前后，函数级）：evt-mxrfzzjt-00016（events 8／attempts 2／orders 1／fills 1）旧 timeline 首条为订单 epoch 字符串；evt-mxrg09gt-00017（attempts 1／events 1）missing 无 events 键。
+
+## [C] 实现（只读六阶段聚合＋显式缺失提示）
+1. 新增 `dashboard/verification_trace_support.py`（264 行，纯只读标准库＋loguru）：
+   - 常量：`STAGE_ORDER=("decision","attempts","orders","fills","trade","events")`；`STAGE_LABELS`（审计链决策／order_attempts／orders／fill_quality／trades／events 事件流）；`MISSING_REASON_TEXT`（no_match→无匹配记录／source_missing→数据源不存在／source_unreadable→数据源不可读/查询失败）。
+   - `to_epoch(value)`：epoch 秒/毫秒（数值或数值字符串）与 ISO 字符串（含 Z/时区）→ epoch 秒，失败 None；`normalize_ts(value)`：epoch → 本地 ISO（T 分隔），ISO 原样返回。
+   - `query_with_status(db_path, sql, params=())`：返回 (rows, status)；文件不存在→source_missing；连接/查询异常（损坏、非 SQLite、缺表）→source_unreadable；正常→None。`probe_sqlite_source(db_path, table)` 同口径探测源/表。
+   - `load_audit_entries(audit_json)`：缺失→source_missing；坏 JSON/非列表→source_unreadable；正常→(entries,None)。`find_decision(entries, trace_id, extra_ids)`：倒序匹配 context.trace_id 或 decision_id∈extra_ids。
+   - `events_with_status(trace_id, events_dir, days=7)`：目录不存在/无 events_*.jsonl→source_missing；列目录失败或全部文件读失败→source_unreadable；否则扫描最近 days 个文件按 data.trace_id 精确匹配。
+   - `extra_decision_ids(attempts, trade, trades, orders)`：收集 attempts/trades 的 signal_id/decision_id 及 orders.raw_json（含 decision_context）内 signal_id/decision_id。
+   - `build_stage_status(present, counts, source_status)`：生成六阶段 stage_status=[{stage,label,present,count,reason}]（原因 ok 或缺失原因）与 missing（含全部六阶段）；`build_missing_text(missing)`：按六阶段顺序输出 `缺失阶段：审计链决策（无匹配记录）、…`。
+2. `dashboard/verification_routes.py`（424→436，+12：仅单行 `from . import verification_trace_support as _trace_support`＋build_trace_timeline 重写；recent/summary 不动）：
+   - 六源查询全部带状态（query_with_status/events_with_status/load_audit_entries）；无订单时 fills 用 probe_sqlite_source(trading_db,"fill_quality") 判源状态；extra_decision_ids 加入 raw_json；
+   - timeline 全量聚合（全部 trades、attempts、orders、fills、events、decision），按 to_epoch 真实时刻排序（无法解析 epoch 的置尾，稳定排序），订单 epoch 时间经 normalize_ts 归一为 ISO；
+   - 返回新增：`stage_status`（六项有序）、`missing_text`（中文显式提示），`missing` 覆盖六阶段且原因区分三态；`found=any(六阶段 present)`（events 纳入）；`stages` 增 `trades`/`events` 列表（保留 trade=trades[0] 最新，兼容旧字段/测试）。
+3. `static/dashboard_v2.html`（JS +23 行）：`loadVerificationTrace` 缺失提示优先渲染 `body.missing_text`；无则按六阶段中文标签＋原因映射兜底拼接；面板 query-note 保持「聚合审计链决策、order_attempts、orders、fill_quality、trades 与 events 事件流；缺失阶段显式提示。只读。」。
+
+## [D] 新增单测（tests/unit/test_r190_verification_audit_chain.py，13 例）
+- 六阶段齐全（stage_status 顺序/标签/计数、missing={}、missing_text="")；全缺六阶段（missing 六键 no_match、missing_text 含六阶段中文标签「（无匹配记录）」且顺序固定）；源缺失六阶段 source_missing（文件/库/目录不存在）；audit 坏 JSON→decision source_unreadable；trading.db 损坏→attempts/fills/trade 三阶段 source_unreadable（decision/orders/events 仍命中）；events-only trace→found=True、events present、其余五阶段 no_match；epoch 订单时间归一为 ISO 并按真实时刻排序（decision→attempt→order→fill→trade）；orders.raw_json signal_id 匹配 decision_id；多条 trades 全聚合（stages.trades=2、timeline 2 条 trade、trade 取最新 tr2）；to_epoch/normalize_ts/build_missing_text helpers；GET /api/verification/trace 返回 stage_status/missing_text（含未知 trace）；UI 静态门禁（body.missing_text、六中文标签、三类原因映射、原 query-note 原文）。
+- 首跑红 12 failed／1 passed（新模块缺失/旧行为）→ 实现后 13 passed；与 r129 既有 20 例同跑 33 passed（4.99s）。
+
+## [E] 实盘数据只读抽检（函数级，不改 data、不重启看板）
+- evt-mxrfwi9a-00010：found=True、events=5、attempts=1、orders=1、decision 命中；missing={'fills':'no_match','trade':'no_match'}；missing_text「缺失阶段：fill_quality（无匹配记录）、trades（无匹配记录）」；timeline 8 条按时刻排序；耗时约 290ms。
+- evt-mxrfzzjt-00016：found=True、events=8、attempts=2、orders=1、fills=1；missing={'decision':'no_match','trade':'no_match'}；missing_text「缺失阶段：审计链决策（无匹配记录）、trades（无匹配记录）」；timeline 首条变为 18:54:47.781454 事件（订单 epoch 已归一）；耗时约 247ms。
+- 未知 trace：found=False；missing 六阶段全 no_match；missing_text 依次列审计链决策/order_attempts/orders/fill_quality/trades/events 事件流；耗时约 193ms。
+
+## [F] 门禁与复杂度基线显式刷新
+- complexity_freeze 首检：[A] 生产总 LOC 净增长 +276（274348→274624：新模块 264＋routes +12）；[B] verification_routes.py 424→436（+12）。显式 `--update`（审计理由：新增只读支撑模块 264 行；存量仅单行 import＋build_trace_timeline 重写 +12 行；无冻结超长函数增长）→ 基线 589 文件／274624 LOC／超长函数 100／generated_at 2026-12-17T18:58:14 → 复核 PASS。
+- architecture_metrics PASS（包=21 环=1）；blocking_rest_guard PASS（存量=9 敏感=41）；order_mutation_audit --check PASS（63 调用点有结论 unguarded 0）；dependency_guard PASS（反向边=0）；init_residue_guard PASS（违规=0）。
+
+## [G] BelowNormal 全量回归与 mutation guard
+- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r190_verification_audit_chain_regression.txt`（整棵进程树 BelowNormal）。
+- 结果：1 failed／9352 passed／1 skipped／891.27s（0:14:51；唯一失败为既存 tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file，与 r190 无关；零新增失败）；唯一失败＝既有 r85 killswitch 磁盘证明 1 条（与 r190 无关；新增 13 例与 r129 20 例同跑 33 passed）；py_mutation_guard CLEAN（启动后零 .py/基线保存；起点 2026-12-17T18:58:20 commit=43292ca）。
+- 回归原文 GBK→UTF-8（CRLF 保留）入 docs/ops/_r190_verification_audit_chain_regression.txt，侧车清理。
+
+## [H] 残余与下一步
+- ① 运行中的看板进程（dashboard_api.py）仍加载旧版 `dashboard/verification_routes.py`：新返回字段（stage_status/missing_text）需重启看板进程（不影响交易引擎）或下次整体装载后生效；静态 HTML 由磁盘读取，刷新页面即见 JS 更新（后端未生效前走兜底映射，建议重启看板后复核）。② 只读聚合每次解析 data/decision_audit_chain.json（约 10.8MB，190–290ms/次），若后续变慢可加 mtime 缓存（本轮不加，保持每次一致读）。③ events 仅扫最近 days 个 events_*.jsonl（默认 7、上限 30 天）。④ recent/summary 维持原口径未改。⑤ 回滚目标 43292ca（未触发）；如需只重启看板请另行发令。
+=== done ===

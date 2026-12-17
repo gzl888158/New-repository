@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-17T18:33:20",
+  "generated_at": "2026-12-17T18:58:14",
   "func_soft_limit": 150,
-  "file_count": 588,
-  "total_loc": 274348,
+  "file_count": 589,
+  "total_loc": 274624,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -235,7 +235,8 @@
     "dashboard/tp_sl_routes.py": 555,
     "dashboard/tradfi_routes.py": 120,
     "dashboard/trend_scan_routes.py": 73,
-    "dashboard/verification_routes.py": 424,
+    "dashboard/verification_routes.py": 436,
+    "dashboard/verification_trace_support.py": 264,
     "dashboard_api.py": 660,
     "data/__init__.py": 7,
     "data/agi_trade_feedback.py": 163,

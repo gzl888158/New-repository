@@ -4733,13 +4733,28 @@ async function loadVerificationTrace(traceId) {
         const badge = document.getElementById('verifTraceBadge');
         if (badge) badge.textContent = body.found ? '已找到' : '未找到';
         const missingEl = document.getElementById('verifTraceMissing');
-        const missingKeys = Object.keys(body.missing || {});
+        // r190：六阶段缺失显式提示（后端 missing_text 优先；无则按 stage_status/原因映射兜底）
+        const verifStageLabels = {
+            decision: '审计链决策', attempts: 'order_attempts', orders: 'orders',
+            fills: 'fill_quality', trade: 'trades', events: 'events 事件流',
+        };
+        const verifReasonText = {
+            no_match: '无匹配记录', source_missing: '数据源不存在', source_unreadable: '数据源不可读/查询失败',
+        };
         if (missingEl) {
-            if (missingKeys.length) {
+            if (body.missing_text) {
                 missingEl.style.display = 'block';
-                missingEl.textContent = `缺失阶段：${missingKeys.join('、')}`;
+                missingEl.textContent = body.missing_text;
             } else {
-                missingEl.style.display = 'none';
+                const missingKeys = Object.keys(body.missing || {});
+                if (missingKeys.length) {
+                    missingEl.style.display = 'block';
+                    missingEl.textContent = '缺失阶段：' + missingKeys.map(k =>
+                        `${verifStageLabels[k] || k}（${verifReasonText[body.missing[k]] || body.missing[k]}）`
+                    ).join('、');
+                } else {
+                    missingEl.style.display = 'none';
+                }
             }
         }
         const stageLabel = {

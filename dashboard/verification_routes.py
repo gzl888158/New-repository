@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional
 from flask import jsonify, request
 from loguru import logger
 
+from . import verification_trace_support as _trace_support
+
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -125,55 +127,55 @@ def build_trace_timeline(trace_id: str, events_dir: Optional[str] = None,
                          orders_db: Optional[str] = None,
                          audit_json: Optional[str] = None,
                          days: int = 7) -> Dict[str, Any]:
-    """按 trace_id 聚合全链路：决策 → 尝试/拒因 → 订单 → 成交 → 交易结果。"""
+    """按 trace_id 聚合六阶段：审计链决策 → order_attempts → orders → fill_quality → trades → events 事件流。
+
+    r190：所有阶段显式给出可用性/命中状态（stage_status）；缺失阶段写入 missing（含原因）并渲染
+    missing_text 中文提示；events 纳入 found；epoch 订单时间归一后按真实时刻排序；trades 多条全聚合。
+    """
     events_dir = events_dir or _default_events_dir()
     trading_db = trading_db or _default_trading_db()
     orders_db = orders_db or _default_orders_db()
     audit_json = audit_json or _default_audit_json()
 
-    attempts = _query(
+    events, ev_status = _trace_support.events_with_status(trace_id, events_dir, days=days)
+    attempts, att_status = _trace_support.query_with_status(
         trading_db,
         "SELECT * FROM order_attempts WHERE trace_id = ? ORDER BY ts ASC, id ASC",
         (trace_id,),
     )
-    orders = _query(
+    orders, ord_status = _trace_support.query_with_status(
         orders_db,
         "SELECT * FROM orders WHERE trace_id = ? ORDER BY create_time ASC",
         (trace_id,),
     )
-    trades = _query(
+    trades, trd_status = _trace_support.query_with_status(
         trading_db,
         "SELECT * FROM trades WHERE trace_id = ? ORDER BY exit_time DESC",
         (trace_id,),
     )
     trade = trades[0] if trades else None
 
-    exchange_ids = [str(o.get("exchange_order_id")) for o in orders
-                    if o.get("exchange_order_id")]
-    fills: List[Dict[str, Any]] = []
+    exchange_ids = [str(o.get("exchange_order_id")) for o in orders if o.get("exchange_order_id")]
     if exchange_ids:
         placeholders = ",".join("?" for _ in exchange_ids)
-        fills = _query(
+        fills, fil_status = _trace_support.query_with_status(
             trading_db,
-            f"SELECT * FROM fill_quality WHERE order_id IN ({placeholders}) "
-            f"ORDER BY timestamp ASC",
+            f"SELECT * FROM fill_quality WHERE order_id IN ({placeholders}) ORDER BY timestamp ASC",
             tuple(exchange_ids),
         )
+    else:
+        fills, fil_status = [], _trace_support.probe_sqlite_source(trading_db, "fill_quality")
 
-    extra_ids = [str(trade.get("signal_id"))] if trade and trade.get("signal_id") else []
-    for a in attempts:
-        if a.get("signal_id"):
-            extra_ids.append(str(a["signal_id"]))
-    decision = _decision_for_trace(trace_id, audit_json, extra_ids)
+    entries, audit_status = _trace_support.load_audit_entries(audit_json)
+    extra_ids = _trace_support.extra_decision_ids(attempts, trade, trades, orders)
+    decision = _trace_support.find_decision(entries, trace_id, extra_ids) if entries else None
 
-    events = _events_for_trace(trace_id, events_dir, days=days)
-
-    timeline: List[Dict[str, Any]] = []
+    raw_timeline: List[tuple] = []
 
     def _add(ts: Any, stage: str, summary: str, **extra: Any) -> None:
-        item = {"ts": str(ts or ""), "stage": stage, "summary": summary}
+        item = {"ts": _trace_support.normalize_ts(ts), "stage": stage, "summary": summary}
         item.update({k: v for k, v in extra.items() if v is not None})
-        timeline.append(item)
+        raw_timeline.append((_trace_support.to_epoch(ts), item))
 
     if decision:
         _add(decision.get("timestamp"), "decision",
@@ -198,39 +200,49 @@ def build_trace_timeline(trace_id: str, events_dir: Optional[str] = None,
         _add(fl.get("timestamp"), "fill",
              f"filled {fl.get('filled_price')} (expected {fl.get('expected_price')})",
              exchange_order_id=fl.get("order_id"))
-    if trade:
-        _add(trade.get("exit_time"), "trade",
-             f"pnl={trade.get('pnl_usdt')} exit={trade.get('exit_reason')}",
-             trade_id=trade.get("trade_id"))
+    for tr in trades:
+        _add(tr.get("exit_time"), "trade",
+             f"pnl={tr.get('pnl_usdt')} exit={tr.get('exit_reason')}",
+             trade_id=tr.get("trade_id"))
 
-    timeline.sort(key=lambda x: x["ts"])
+    raw_timeline.sort(key=lambda pair: (pair[0] is None, pair[0] if pair[0] is not None else 0.0))
+    timeline = [item for _epoch, item in raw_timeline]
 
-    stages: Dict[str, Any] = {
-        "decision": decision,
-        "attempts": attempts,
-        "orders": orders,
-        "fills": fills,
-        "trade": trade,
+    counts = {
+        "decision": 1 if decision else 0,
+        "attempts": len(attempts),
+        "orders": len(orders),
+        "fills": len(fills),
+        "trade": len(trades),
+        "events": len(events),
     }
-    missing: Dict[str, str] = {}
-    if not decision:
-        missing["decision"] = "no_match"
-    if not attempts:
-        missing["attempts"] = "no_match"
-    if not orders:
-        missing["orders"] = "no_match"
-    if not fills:
-        missing["fills"] = "no_match"
-    if not trade:
-        missing["trade"] = "no_match"
+    present = {k: v > 0 for k, v in counts.items()}
+    source_status = {
+        "decision": audit_status,
+        "attempts": att_status,
+        "orders": ord_status,
+        "fills": fil_status,
+        "trade": trd_status,
+        "events": ev_status,
+    }
+    stage_status, missing = _trace_support.build_stage_status(present, counts, source_status)
 
-    found = bool(decision or attempts or orders or fills or trade)
     return {
         "trace_id": trace_id,
-        "found": found,
-        "stages": stages,
+        "found": any(present.values()),
+        "stages": {
+            "decision": decision,
+            "attempts": attempts,
+            "orders": orders,
+            "fills": fills,
+            "trade": trade,
+            "trades": trades,
+            "events": events,
+        },
         "timeline": timeline,
         "missing": missing,
+        "missing_text": _trace_support.build_missing_text(missing),
+        "stage_status": stage_status,
         "events_count": len(events),
     }
 

@@ -1,0 +1,76 @@
+=== r188 C ＋ r189 F ＋ HLS 切 live（方案A 调参）正常流程装载验收（HEAD 0853e4d；engine pid 33420；boot 0853e4d／tree_clean=true）===
+时间窗：2026-12-17 18:31:25（config 调参）→ 18:48:31（start）→ 18:48:39（boot）→ 18:48:55–18:52:36（240s 观察窗 8 样本）→ 18:53:13（final verify）；文档整理 18:56
+授权：用户「r188（C）、r189（F）待发令开工」→「先 r188(C) 再 r189(F)」；HLS 切 live「仍切 live 但先调参数」→ AskUserQuestion 选择「方案A 降噪保本（推荐）」＋「改 config 后一并装载（推荐）」。
+范围声明：本轮仅改 config.yaml（HLS 调参＋mode live，提交 117cf57）与对应单测断言；按正常流程 stop.py→start.py（既有环境变量 OKXQT_SHADOW_MIRROR=off，Hidden ps1，无 stdin 重定向）；未人工下单/撤单/划转/补挂；未触碰手动仓/r118 WIP；未打印/提交密钥；未 push；回滚目标 385d476（未触发）。
+
+[A] 装载对象与提交链（HEAD 0853e4d）
+- 385d476 docs(r187 台账引用修正) → 8d8ca9a fix(r188): C Grid 内部止损状态同步假 degraded（只读保护真源＋fail-safe） → 9a6acce fix(r189): F 启动器加固 → 117cf57 feat(hls): 切 mode: live 并调参（方案A） → 0853e4d fix(r189): launcher 壳清理仅限 start.py 进程（防预清理连带终止 watchdog/main/dashboard）。
+- r188 证据：docs/ops/_r188_grid_sl_health.out；BelowNormal 全量回归 1 failed（既有 r85）／9304 passed／1 skipped／836.94s；py_mutation_guard CLEAN。
+- r189 证据：docs/ops/_r189_launcher_hardening.out（含 [H] 自纠）；全量回归（9a6acce）1 failed（r85）／9338 passed／1 skipped／829.92s；（0853e4d）1 failed（r85）／9339 passed／1 skipped／859.24s（docs/ops/_r189_launcher_cleanup_fix_regression.txt）；py_mutation_guard CLEAN（起点 18:33:24 commit=117cf57）。
+- 调参后定向测试：tests/unit/test_r186_high_leverage_scalp.py＋test_capital_config.py＋test_small_account_growth_gate.py＋test_r188_grid_sl_health.py＋test_r189_launcher_hardening.py＝109 passed（8.27s）；load_config 校验通过。
+
+[B] HLS 方案A 调参明细（config.yaml，mtime 2026-12-17 18:31:25，size 98634；提交 117cf57）
+- mode: shadow → live；post_exit_cooldown 60→180；min_signal_quality 0.60→0.75；volume_ratio_floor 1.3→1.6；
+  atr_sl_mult 1.2→1.8；atr_tp_mult 2.0→2.4；min_sl_pct 0.0018→0.0035；min_tp_pct 0.0040→0.0065；min_reward_risk 1.5→2.0；breakeven_trigger_r 1.0→1.3；stagnation_minutes 10→15。
+- 未改：enabled true、independent_lane true、symbols [SUI, ARB, XRP]、leverage 20、max_concurrent_positions 1、margin_pct 0.015、risk_pct 0.001、max_notional_usdt 160、min_notional_usdt 5、max_sl_pct 0.0045、max_tp_pct 0.0090、trail_atr_mult 1.0、max_hold_minutes 30、stagnation_r 0.3、min_atr_pct 0.0006、max_atr_pct 0.01、target_atr_pct 0.0015、EMA/RSI/Donchian 参数。
+- 决策依据：影子模式截至 18:16 实测 15 笔 0 胜 15 负（净 −6.14 USDT：stop_loss 10／breakeven_stop 2／dynamic_stagnation_exit 3；XRP 7 笔 −2.92／ARB 6 笔 −2.67／SUI 2 笔 −0.55），SL 多贴 0.18% 下限、TP≈0.40% 下限，被 1m 噪音反复扫损且收益不敌手续费；方案A 抬 SL/TP/RR/保本触发/质量门/量比/冷却，降噪保本。
+- 测试同步：tests/unit/test_r186_high_leverage_scalp.py 配置断言更新（mode live／min_signal_quality 0.75／min_sl_pct 0.0035／min_tp_pct 0.0065／min_reward_risk 2.0／post_exit_cooldown 180；config 正则 mode: live）。
+
+[C] pre-probe 只读要点（stage: r188_load_pre_probe.out，18:32:03；.err 649 字节仅加载 INFO）
+- [hb] pid=14224 status=running uptime=3404s；[boot] commit=b46a4cf pid=14224 rec=2026-12-17T17:35:11 tree_clean=true dirty_count=0 config_dirty=[]。
+- 账户已清仓：OKX [positions] count=0；[pending] count=0；[algo] total=0；cashBal/availBal=495.75744179072694 frozenBal=0 eq=495.75744179072694（SUI 手动短仓在 18:31:30 前后由交易所侧 SL algo 4193795465697538049 触发 buy 10@0.56 平仓，引擎记录 Algo fill reason=sl、ghost close backfill −0.1730、Position fully closed net −0.1758 reason=recovered_close；随后对账移除 TP 残留与本地记录）。
+- [conditional_orders] active=0 pending=0 failed=0；[position_state] ts=18:31:27.577975 keys=[]；[risk_status] writer=14224 eq=495.77501073515106 paused=False；[kill_switch] enabled=false（维持 r187 授权解除，receipt applied:proof_verified）；[manual_override] 4 条不变（TRUTH/JELLYJELLY/NOT×2）；[manual_protection] protected=[] ok pid=14224；[equity_monitor] flows=18 baseline 481.9749973331041。
+- [orders.db] {'cancelled': 578, 'filled': 2027, 'rejected': 15353} max_rowid=17958；[trading.db] trade_records=858 open=0（SUI 已 closed recovered_close）。
+
+[D] stop.py 与 r189 F 自纠披露（18:32:08）
+- 18:32:08 stop.py rc=0（.err 0 字节）：新版 F 预清理 `cleanup_launcher_shells` 在 main() 前运行，因选择闭包 bug 把 start.py 根的全部后代一并硬杀，输出 `launcher 壳已清理: [2936, 12148, 14224, 14932, 26276, 27084, 34388, 34420]`（含 engine 14224、watchdog、dashboard、旧 start 壳），随后 [0/4] 在途单普查 0 笔、[1/4] 通知「无运行中进程，跳过」、[3/4] 清理 app.lock/heartbeat/startup_status、[4/4] 8080 已释放 → 系统已停止。
+- 披露：该预清理误杀等同于 stop.py 硬杀语义（在途单 0 笔、无数据损失），但时序应在 [0/4] 普查之后；根因＝select_launcher_shell_pids 对 start.py 根做全后代闭包。
+- 修复（提交 0853e4d，见 docs/ops/_r189_launcher_hardening.out [H]）：utils/launcher_cli.py 315→322（+7），仅对 cmdline 亦为 start.py 的子进程入队；新增回归单测（34→35 例）；全量回归 9339 passed／1 failed（既有 r85）；18:48:20 独立 postcheck：data/app.lock / heartbeat.json / startup_status.json 均 exists=False；port8080_connect_ex=TimeoutError；project_python_procs=0。
+
+[E] 启动、boot、进程树与 launcher 留痕（stage: r188_start_launch.out / r188_wait_ready.out / r188_load_verify_early/final.out；.err 0 字节）
+- 18:48:31 经 r187_start.ps1（Hidden）拉起 `.venv/Scripts/python.exe start.py`，launched_pid=16724（stub）→ base start.py pid=35616（role=launcher 先写 boot_fingerprint commit 0853e4d rec=18:48:35；随后 engine 覆盖 rec=18:48:39）。wait_ready 原文：
+  t=18:48:33 pid=14224 commit=b46a4cf tree_clean=True rec=17:35:11 health=None（旧指纹残留）
+  t=18:48:38 pid=35616 commit=0853e4d tree_clean=True rec=18:48:35 health=None（launcher 指纹）
+  t=18:48:42 pid=33420 commit=0853e4d tree_clean=True rec=18:48:39 health=ok/healthy/running restart=0 → READY
+- 最终 boot：{"commit": "0853e4d", "pid": 33420, "recorded_at": "2026-12-17T18:48:39", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "dirty_count": 0, "config_dirty": [], "tree_gaps": []}。
+- 进程树：start.py stub 16724→base 35616（idle launcher 壳，Hidden 控制台 TTY 使其停在末行提示）、watchdog.py 33840→36720、main.py 36468→33420（engine created 18:48:36）、dashboard_api.py 24028→27476；app.lock=33420。
+- startup_status.json（18:53:13）：keys=['argv','dashboard_port','dashboard_ready','dashboard_url','dirty_tree','launcher_pid','main_ready','parent_pid','phase','python','start_time','started_at','startup_elapsed_seconds']；launcher_pid=35616、parent_pid=16724、argv=['start.py']、started_at=2026-12-17T18:48:35.813339、python=…\okx_quant_trading\.venv\Scripts\python.exe、dirty_tree={"clean": true, "dirty_count": 0, "dirty_files": [], "config_dirty": [], "digest": "clean", "git_error": null}——r189 调用方留痕与脏树摘要落盘生效。
+
+[F] 目标验收
+① r188 C（Grid 假 degraded 修复）：[code] sl_health_truth evaluate/warning/warning_for 在位、GridStrategy._check_coin_health 钩子 True；25 例单测随全量回归通过；观察窗内无 grid 假 degraded 告警族（opened/closed=0，无持仓）。
+② r189 F（启动器加固）：`start.py --status`（stdin=/dev/null）rc=0 只读输出「运行状态: 运行中／交易引擎 PID／Dashboard 8080 可访问／栈/项目进程」；`start.py` 无参数（stdin=/dev/null，栈存活）rc=0 打印状态＋菜单后立即退出（非 TTY safe_input 回落 "0"，未等输入、未动栈）；源码 AST 无裸 input() 调用；对 live 进程行调用 select_launcher_shell_pids 选出 [16724, 35616]（仅 start.py stub＋base，watchdog/main/dashboard 不在内）；startup_status 留痕保留；--restart 为唯一显式重启入口（单测覆盖）；stop.py 清理入口在位（本轮未再触发 stop）。
+③ HLS live（方案A）：cfg hls mode=live、9 项调参生效（load_config 复核）；18:48:53.298 初始化完成→18:48:53.305 loaded successfully（65.6ms）→18:48:53.465 Registered signal source（weight 1.0）→18:49:13.626 AUDIT [prelaunch_allow]（门禁通过 opening_blocked=False）→18:49:13.629 Strategy 'high_leverage_scalp' started -> RUNNING；240s 观察窗内 live_entry_sig=0／live_exit_sig=0／FUNNEL high_leverage_scalp=0（无信号触发；调高 min_signal_quality 0.75＋volume_ratio_floor 1.6 后 1m 突破条件未满足）；无 HLS 相关订单（orders.db 新增 2 行均为 grid 拒单，见 [G]/[H]）。
+
+[G] 240s 观察窗 8 样本压缩表（stage: r188_load_observation.out，18:48:55–18:52:32 每 30s；.err 0 字节；raw 146 行）
+| 样本 | 时刻 | health | hb_age/restart | risk paused/eq/writer | cond(a/p/f) | kill_switch | orders(counts/max) | log lines/WARN/ERR/CRIT | hls init/loaded/started/live_sig |
+| 0 | 18:48:55 | 200 ok/healthy/running | 4/0 | False/495.7750/14224(旧快照) | 0/0/0 | False(applied:proof_verified) | 578/2027/15353 m17958 | 478/12/0/0 | 1/1/0/0 |
+| 1 | 18:49:25 | 同上 | 5/0 | False/495.7750/33420 | 0/0/0 | 同上 | 15353 m17958 | 1274/33/0/2 | 1/1/1/0 |
+| 2 | 18:49:57 | 同上 | 6/0 | False/495.7750/33420 | 0/0/0 | 同上 | m17958 | 1325/36/0/2 | 1/1/1/0 |
+| 3 | 18:50:28 | 同上 | 7/0 | False/495.7750/33420 | 0/0/0 | 同上 | m17958 | 1397/46/0/6 | 1/1/1/0 |
+| 4 | 18:50:59 | 同上 | 8/0 | False/495.7750/33420 | 0/0/0 | 同上 | m17958 | 1518/51/0/6 | 1/1/1/0 |
+| 5 | 18:51:30 | 同上 | 9/0 | False/495.7750/33420 | 0/0/0 | 同上 | +init1 m17959 | 1644/61/1/6 | 1/1/1/0 |
+| 6 | 18:52:01 | 同上 | 0/0 | False/495.7750/33420 | 0/0/0 | 同上 | rejected15354 m17959 | 1728/66/3/6 | 1/1/1/0 |
+| 7 | 18:52:32 | 同上 | 1/0 | False/495.7750/33420 | 0/0/0 | 同上 | rejected15355 m17960 | 1802/77/3/6 | 1/1/1/0 |
+- 样本 1 起 risk writer=33420（新引擎接管）；positions 恒为 0（账户空仓，本地 position_state positions={}）；manual_protection protected=[] coverage_ok/ownership_ok/degraded=False（pid 33420）；traceback=0、#486=1、opened=0、closed=0 全程；ERR 0→3、CRIT 0→6（见 [G2]）。
+- [G2] 窗口 ERR 3／CRIT 6 逐条：
+  · CRITICAL ×1：18:48:58.988 #486 权益未可信（495.78 为 config 种子，未经账户确认）——既有启动首 tick 守卫；
+  · CRITICAL ×1：18:49:00.868 [EXTERNAL_FLOW_STALE] fetch_gap: 外部流采集断流 1032s (>10min)——停栈＋修复回归期间未采集形成的既有告警，重启后重新采集；
+  · CRITICAL ×4：18:49:58.477/.480/.483/#129 正解A 豁免 JELLYJELLY/NOT/TRUTH 无持仓（登记保留）＋.486 published_symbols 摘除 3 symbol 保护——既有 manual_override_liveness 族；
+  · ERROR ×1：18:51:28.655 core.position_manager:_check_account_risk:883 Account risk check error: TimeoutError——既有 REST 超时族；
+  · ERROR ×2（同一单）：18:51:33.758 place_order:2337 Failed to place order（okxqtgridARBSWA1797504682218grid，sCode 51006 Order price is not within the price limit: max buy 0.1034 / min sell 0.10033）＋18:51:33.760 _submit_and_finalize:1260 Order execution failed: short ARB-USDT-SWAP（51006 非重试，orders.db 17959 rejected=failed）；属 grid 信号 ARB sell @0.1018 触发即超交易所价格带（既有 PRICE_BAND 告警族）。
+  · 另 1 条非 ERROR 的拒单：SUI grid sell @0.5643（FUNNEL pass 18:52:06.986，E2E latency 2137ms>500ms SLA）→ 18:52:10.996 `_check_no_trade_volatility`：SUI 24h volatility 10.1% > threshold 10%，本地 blocked（orders.db 17960 rejected=failed）；1500 行量级 WARN 主要为既有 slow patrol I/O、RegimeArbiter conflict、PRICE_BAND、E2E latency SLA、allocation reclaim 等族。
+
+[H] final probe / final check / final verify（stage: r188_load_final_probe.out 18:52:56；r188_final_check.out 18:52:59；r188_load_verify_final.out 18:53:13）
+- OKX 只读：[positions] count=0；[pending] count=0；[algo] total=0；cashBal=availBal=495.75744179072694 frozenBal=0 eq=495.75744179072694（pre↔final 资金账户零成交扰动）。
+- 本地：[conditional_orders] active=0 pending=0 failed=0（空仓无需保护，与交易所 algo 0 一致）；[position_state] keys=[]；[risk_status] last_update=18:53:09 writer=33420 paused=False eq=495.7750178031948；[kill_switch] enabled=False receipt=applied:proof_verified saved_at=17:40:51.337834；[manual_override] 4 条不变；[manual_protection] pid=33420 protected=[] ok；[equity_monitor] flows=18 baseline 481.9749973331041。
+- [orders.db] {'cancelled': 578, 'filled': 2027, 'rejected': 15355} max_rowid=17960（pre 17958 → +2：17959 ARB sell rejected failed=51006 价格带；17960 SUI sell rejected failed=因 24h 波动率 10.1%>10% 本地拦截）；[trading.db] trade_records=858 open=0 与 pre 完全一致（无新开平）。
+- final_check：health 200 ok/healthy/running hb_age=8 restart_count=0；engine pid=33420 cmd main.py created 18:48:36 descendants=[33420]；project start.py shells now [16724, 35616]（当前活动栈 idle launcher 壳，选择器实测只选这两只）；log_file size=34581452 lines(pidsince)=1873 first=18:48:39 last=18:53:00；counts: WARN=81 ERR=3 CRIT=6 traceback=0 403=0 #368=0 #486=1 anomaly=0 qtydrift=0 SL_SYNC=0 opened=0 closed=0 close_ignored=0 ghost_close=0 netdown=0 degraded_sync=0；hls: init=1 loaded=1 registered=2 started=1 shadow_entry=0 shadow_exit=0 prelaunch_allow=1。
+- verify：git HEAD=0853e4d36bd8，9a6acce ancestor=True，status=''；health 200 hb_age=2 restart=0；boot commit=0853e4d pid=33420 rec=18:48:39 tree_clean=true dirty_count=0 config_dirty=[]；config.yaml mtime 18:31:25 size 98634；startup_status 留痕字段齐全；r188/r189 源码钩子全 True；HLS cfg mode=live 且 9 项调参如下（与 [B] 一致）。
+
+[I] 残余、风险与下一步
+- HLS live：240s 窗口无信号（调参后门槛提高，0 触发，无订单）；后续自然触发时只读观察 `[high_leverage_scalp] 开仓信号`／平仓信号、FUNNEL pass/reject、orders.db 新行、20x isolated 下单档位与执行器 TP/SL 挂单（r186 live 未实证项），并按 r187 A/B、r188 C 判据观察首笔实盘链路（死信/容量、[r188][grid_sl_truth]、[algo-scope]）。若出现异常按回滚目标 385d476（未触发）。
+- r188 C：grid 假 degraded 反例由单测覆盖；实盘触发型待下次 grid 持仓窗口观察 health 不误报 degraded 及 `[r188][grid_sl_truth]` 留痕。
+- r189 F：Hidden 控制台 TTY 下 start.py 末行提示仍会驻留（16724/35616），下次 stop.py 将按新逻辑只清这两只并保留主栈；完全无壳可用非 TTY 调用（stdin=DEVNULL，已实证）或 `--status` 只读；dirty_tree 仅告警不阻断。
+- 既有项：grid ARB 51006 价格带、SUI 24h 波动率 10.1%>10% 拦截（均为既有闸门正常行为）；外部流断流告警为停栈/回归期所致；TimeoutError 周期族续观；SUI 手动短仓已于 18:31 由交易所 SL 自行平仓（非本轮操作）。
+- 边界：仅改 config（117cf57）与测试断言；未人工下单/撤单/划转/补挂；未触碰手动仓/r118 WIP；未打印/提交密钥；未 push；本轮收口为 docs-only 提交。
+=== done ===

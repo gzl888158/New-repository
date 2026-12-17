@@ -1,0 +1,91 @@
+# r185 手动开单三连异常修复（#1 引擎权益 ext 配对／#2 心跳补挂 SL·TP 引擎台账归属闸门／#3 降杠杆按持仓实际 mgnMode 下发）开发轮证据（基于 HEAD 702e885，未装载）
+# 生成时间：2026-12-17 15:10（本地）
+# 用户指令：「r185 继续，第1、2、3条都修」（承接 12-17 两笔手动开单 TRUTH／JELLYJELLY 事件分析的前三条异常；第 4–7 条未在本轮范围）
+# 本提交（702e885 之上工作树变更）包含：`risk/global_risk.py`、`core/account_manager.py`、`core/conditional_order_manager.py`、`core/okx_client.py`、`orchestration/scheduler/_signal_pipeline.py`、`orchestration/scheduler/_config_builder.py`、新增 `tests/unit/test_r185_fix_batch.py`（25 例）、刷新 `scripts/complexity_baseline.json`、本证据、回归日志、日报 `docs/ops/daily_report_2026-12-17.md` 与台账。
+
+## [A] 现场与根因（三条异常，均来自 12-17 两笔手动开单事件分析）
+
+### #1 盈利反而触发小时风控暂停（+ EquityMonitor 幻影新高 486.86）
+- 现场：13:10 手动平仓盈利（/trade/fills 框架外成交 ext=+3.0244 于 13:10:13.384 入库 tracker）；13:10:10.810 的 AccountManager（AM）30s 快照 raw=484.3448、foreign_upl=1.4999（NOT 手动空单浮盈）、ring=0 → engine=482.8449（快照采集时 ext=0）。GlobalRisk `_check_account_risk` 用「旧 am 快照 482.8449 − 本 tick 新 tracker ext 3.0244 = 479.8205」，对比小时起始 483.8372 → −0.83% ≤ −0.70% 阈值 ⇒ **盈利平仓反而触发小时风控暂停**。
+- 根因：AM 侧 `_update_account_status` 的 engine_equity = raw − ring − foreign_upl 不含 ext；GlobalRisk 跨源跨时配对（旧 am 快照 × 新 tracker ext）把新 ext 从旧快照上又扣一次（双扣）。
+- 次生：13:10:47 下一 AM tick raw=486.86（已含手动已实现利润）、foreign=0、engine 旧口径 486.86 → EquityMonitor 记为**幻影 NEW PEAK 486.86**（引擎真实口径 486.86−3.0244=483.8356）。
+
+### #2 白名单持仓仍被挂 SL/TP（登记前窗口 + 登记后循环中窗口）
+- 现场：JELLYJELLY-USDT-SWAP 手动仓于 21:41:49.851 登记 manual_override 白名单，随后 21:41:53.239 被挂 SL、21:41:57.697 被挂 TP；NOT-USDT-SWAP 13:10:08.562 被挂 SL，早于白名单登记 13:10:08.813（0.25s）。
+- 根因：`ConditionalOrderManager.heartbeat_check` 在循环顶部做守卫时，手动仓尚未在白名单（或正处于循环处理中途被登记）；guard 只在循环入口查一次，挂单前不再复核；且校验只看 manual_override 白名单，不看引擎持仓台账归属（position_state.json 仅含归因策略仓，如 SUI grid；手动仓天然不在台账）。
+- 结果：登记前 0.25s 的 NOT、登记后循环中途的 JELLY 都穿过了守卫。
+
+### #3 「降低杠杆 10x→5x isolated」对 cross 仓位是空操作
+- 现场：风险动作日志「降低杠杆 10x→5x」对 cross 持仓下发后交易所无变化。
+- 根因：`OKXClient.set_leverage` 硬编码 `mgnMode: "isolated"`；`_on_risk_adjust_leverage` 调 `set_leverage(symbol, 5)` 不传 mgnMode/posSide。对 cross 持仓下发 isolated 设置并不改变该 cross 仓位的杠杆（空操作）；也未读持仓实际 lever（已 ≤5 仍反复下发）、未处理双向 posSide / 净仓 net、未做手动白名单保护。
+
+## [B] 修复设计与代码变更（提交前工作树 vs HEAD 702e885）
+
+### #1 引擎权益 ext 同段配对（AM + GlobalRisk）
+- `core/account_manager.py`（787→826，+39）：
+  - `__init__` 新增 `_external_realized_provider=None`、`_external_realized_at_snapshot=0.0`、`_engine_snapshot_includes_ext=False`；
+  - `_update_account_status` 提交块内（与 raw/ring/foreign_upl 同一无 await 段）调 `_read_external_realized()` 读 ext 并同段扣除：`engine_equity = max(0, total_capital − ring − foreign_upl − ext)`，写 `_external_realized_at_snapshot`／`_engine_snapshot_includes_ext`（即 EquityMonitor 的 feed 同口径，幻影新高消失）；
+  - 新增 `set_external_realized_provider(provider)`；`_read_external_realized()`：provider 缺失/不可调用/异常/非有限数 ⇒ `(0.0, False)`（不丢旧隔离，回退旧公式并打 WARN 日志）；`get_external_realized_at_snapshot()`；`engine_equity_includes_external()`。
+- `risk/global_risk.py`（2543→2579，+36）：
+  - `__init__` 新增 `_am_engine_includes_ext=False`；新增 `external_realized_since_boot()`（只读读 ExternalTradeTracker，开关关闭/tracker 缺失/异常/NaN ⇒ 0.0）与 `_am_engine_ext_paired(am, am_engine_equity)`（am 为空/无该 getter 的旧桩/异常 ⇒ False）；
+  - `_check_account_risk`（270 行不变）：`am` 提升到 `if exclusion_enabled` 之外初始化（避免排除开关关闭时 UnboundLocalError，见 [C]）；`ext_extra = 0.0 if am_engine_has_ext else external_realized`；`total_adjustment = (equity − am_engine) + ext_extra`；`engine_equity = max(0, am_engine − ext_extra)`（配对快照原样使用，不再叠减本 tick 新 ext；未配对/旧 AM 桩仍按旧公式 `am_engine − ext`，fail-safe 不丢隔离）；
+  - `_external_pnl_diagnostics` 新增 `account_engine_includes_external` 诊断字段。
+- `orchestration/scheduler/_config_builder.py`（1542→1547，+5）：紧随既有 `self.account_manager.set_engine_book_provider(self.global_risk.engine_book_symbols)` 之后注入 `self.account_manager.set_external_realized_provider(self.global_risk.external_realized_since_boot)`。
+- 口径：raw/ring/foreign_upl/ext 由同一 REST 快照段（/account/positions 与 tracker 同 tick 读数）产出并配对；配对标记由 AM 暴露，GlobalRisk 只认同段扣除的读数。
+
+### #2 心跳补挂 SL/TP 统一闸门（白名单 + 引擎台账归属）
+- `core/conditional_order_manager.py`（3426→3478，+52）：
+  - 新增 `set_engine_book_provider(provider)`（不写入 `__init__`，heartbeat 内用 getattr 取，缺省 None ⇒ legacy 行为）；`_heartbeat_engine_book_snapshot()`：provider 不可调用 ⇒ `(False, None)`；provider 返回 None/抛异常 ⇒ `(True, None)` + WARN（fail-closed）；
+  - 新增 `_heartbeat_restore_blocked(inst_id, book_symbols, ownership_enforced)`：先 `is_protected_symbol(inst_id, "条件单心跳补挂止损/止盈")`（命中 ⇒ `guard_skip_receipt` + True），再 `ownership_enforced and (book_symbols is None or is_foreign_position(inst_id, book_symbols))` ⇒ WARN `[guard-disposition] ... skipped ... 非引擎台账持仓（手动/框架外）` + True；
+  - `heartbeat_check`（177→161 行，降 16 行）：循环入口按 `_heartbeat_restore_blocked` 跳过手动/框架外仓；台账不可读（book None）整轮 fail-closed 返回 0；**SL 挂单前与 TP 挂单前各自再次调用 `_heartbeat_restore_blocked` 复核**（封死循环中途登记）；自适应 SL 价格计算抽为 `_heartbeat_resolve_stop_price()`，判据不变（引擎优先、异常/无入场价回退 `_calculate_stop_price`）。
+- `orchestration/scheduler/_config_builder.py`（+5 同文件内）：`_init_smart_decision_engines` 中 `set_adaptive_tp_sl_engine(...)` 之后注入 `self.conditional_order_manager.set_engine_book_provider(self.global_risk.engine_book_symbols)`（`_scheduler.py` 调用序 `_init_risk_controls`→`_init_order_safety_components`→`_init_smart_decision_engines` 保证 provider 可用）。
+
+### #3 降杠杆按持仓实际 mgnMode／posSide／lever 下发
+- `core/okx_client.py`（3793→3798，+5）：`set_leverage(symbol, leverage, pos_side=None, mgn_mode="isolated")`；mgnMode 归一化只接受 isolated/cross（未知/空回退 isolated，老调用方默认不变）；`posSide` 仅当传入且 `not self._is_net_mode()` 时写入 body（OKX v5：双向模式必需，净仓模式禁传）；保留非法 symbol 过滤。
+- `orchestration/scheduler/_signal_pipeline.py`（499→542，+43）：`_on_risk_adjust_leverage` 重写——非法 symbol 早退；`is_protected_symbol(symbol, "合约风险调整杠杆")` 命中 ⇒ `guard_skip_receipt` 早退（手动仓不碰，与缩仓 30% 共用回执口径）；`await asyncio.to_thread(self.okx_client.get_positions)` 查实际持仓，仅取 `instId==symbol` 且 `abs(pos)>0` 的目标；无持仓 ⇒ 记 WARN 跳过；逐仓读实际 `mgnMode`（归一化 unknown→isolated）、`posSide`（net→None）、`lever`：`cur_lever <= 5` ⇒ INFO 跳过（已达标不重复下发）；否则 `await asyncio.to_thread(self.okx_client.set_leverage, symbol, 5, pos_side=pos_side, mgn_mode=mgn_mode)`；返回 None ⇒ ERROR；回执 `lever` 与目标不一致 ⇒ WARN；成功打 WARN 回执日志（`cur→5x mgnMode=... posSide=... lever回执=...`）。
+
+### 净增行数（供基线刷新审计）
+| 文件 | 行数 | 净增 |
+|---|---|---|
+| core/account_manager.py | 787→826 | +39 |
+| core/conditional_order_manager.py | 3426→3478 | +52（heartbeat_check 177→161，抽出 helper） |
+| core/okx_client.py | 3793→3798 | +5 |
+| orchestration/scheduler/_config_builder.py | 1542→1547 | +5 |
+| orchestration/scheduler/_signal_pipeline.py | 499→542 | +43 |
+| risk/global_risk.py | 2543→2579 | +36（_check_account_risk 270 行持平） |
+| **合计** | 总 LOC 272195→272375 | **+180**（无新生产文件，无 [C] 超长函数违规） |
+| 新增测试 tests/unit/test_r185_fix_batch.py | 715 行（25 例） | 不计生产 LOC |
+
+## [C] 新增单测（tests/unit/test_r185_fix_batch.py，25 例）与定向验证
+- #1（6 例）：AM 同段扣 ext（568.58 配对：engine=575.5556、monitor feed 同口径、adjustment=0）；provider 缺失/抛异常/NaN ⇒ paired=False 且旧公式（578.58）；**13:10 现场回放**（tick1 484.3448−1.4999=482.8449、tracker ext→3.0244 后 GlobalRisk 不再叠减：`_engine_equity=482.8449`、`_hourly_pnl=−0.9923`、`_is_paused=False`、adjustment=1.4999、`_am_engine_includes_ext=True`；tick2 raw 486.86/foreign 0/ext 3.0244 ⇒ AM engine=483.8356、monitor feeds[-1]=483.8356 无 486.86 幻影、GlobalRisk 仍不暂停）；旧 AM 桩（无 paired getter）保守回退 `am_engine−ext=479.8205` 并暂停（fail-safe 保留）；`external_realized_since_boot` 守卫（关闭/None/异常/NaN→0，正常返回值）；builder 接线源码门禁。
+- #2（8 例）：台账归属过滤（book={BTC} 时 JELLY(NOT) 不挂、BTC 照挂 1 张 SL）；循环中途登记白名单（`_check_immediate_trigger` 回调里 `set_protected_symbols`）⇒ 挂单前重查拦下、place_stop_loss 未调用；无 provider ⇒ legacy 仅白名单（3 张 SL 照旧）；provider 返回 None ⇒ fail-closed 返回 0 且不挂单；provider 抛异常 ⇒ fail-closed 返回 0；foreign 仓已有 SL 进入 TP 分支 ⇒ TP 挂单前同样拦下；引擎自有仓已有 SL ⇒ TP 正常补挂（不误伤）；`_heartbeat_resolve_stop_price` 自适应优先/引擎异常回退/无入场价回退。
+- #3（10 例）：`set_leverage` 默认 isolated 且 body 为 `{instId,lever,mgnMode}` 无 posSide（老调用方不变）；cross+posSide（long_short_mode body 含 `posSide`；net_mode 禁传 posSide）；未知/空 mgn_mode 回退 isolated；非法 symbol（""、"ALL"、"BTCUSDT"、None）⇒ None 且不发请求；`_on_risk_adjust_leverage` cross 空仓 10x⇒5x（`pos_side="short"`、`mgn_mode="cross"`）；isolated 仓保持 isolated；lever 5/3 已 ≤5 跳过；无持仓/数量 0/其他品种跳过；白名单保护（不查持仓不下发）与非法 symbol 跳过；posSide "net"→None；set_leverage 返回 None/抛异常不向上抛且只下发一次。
+- 静态检查：6 个生产文件 + 测试文件 `py_compile` rc=0。
+- 定向回归（42 个相关测试文件，含 test_r117d_engine_attribution / test_global_risk_231_foreign_upl_isolation / test_237_guard_disposition_receipt / test_manual_override_scope_wiring / test_r180_fix_batch / test_r179_* / test_okx_client_net_mode / test_emergency_close_all_166 / test_risk / test_r185_fix_batch 等）：**621 passed／1 skipped／0 failed**（35.54s）。
+- 首跑自纠（如实记录）：首轮定向暴露 `_check_account_risk` 在 `external_pnl_exclusion` 关闭时 `am` 未定义（UnboundLocalError，8 例红：test_global_risk_231 5 例、test_r486 1 例、test_risk 2 例，均为排除开关关闭路径）；修正＝把 `am = getattr(self, "_account_manager", None)` 提到 `if exclusion_enabled` 之外（行数净零，270 行不变），复跑 65 passed，全量定向 621 passed／0 failed。
+- 兼容契约未破：test_237 静态扫描（GUARD_SITES 窗口含 guard_skip_receipt）、test_manual_override_scope_wiring（object.__new__ 无 provider ⇒ legacy）、test_r179 heartbeat fail-closed、test_r117d 配对快照旧口径、test_okx_client_net_mode 均通过。
+
+## [D] 门禁与复杂度基线刷新
+- `complexity_freeze.py --update` → 基线 `generated_at=2026-12-17T14:56:04`、`file_count=582`、`total_loc=272375`、超长函数=100；复核 `PASS 文件=582 LOC=272375 (基线 272375)`。
+- 刷新理由（显式留痕）：基线原为 r184（2026-12-17T11:32:56，582 文件/272195 LOC）。本轮 r185 三条实盘缺陷修复净增 +180 LOC，分布在 6 个既有文件（见 [B] 表：account_manager +39、conditional_order_manager +52、okx_client +5、_config_builder +5、_signal_pipeline +43、global_risk +36），新增 10 个短 helper 均 <150 行，`heartbeat_check` 177→161（-16）、`_check_account_risk` 270 行持平，**无 [C] 违规**；修复必须落在现有 AM/GlobalRisk/COM/OKXClient/风控派发/装配点（新增文件反而破坏既有注入与测试契约），逻辑已尽量抽成小函数并复用既有 guard/receipt 口径，`--update` 前置 scope audit clean。
+- 其余门禁：`architecture_metrics.py` PASS 包=21 环=1（基线 1）；`blocking_rest_guard.py` PASS 存量=9（基线 9）敏感方法=41；`scripts/ops/order_mutation_audit.py --check` PASS 63 调用点全部登记（unguarded 0，本轮零新增交易所写调用点）；`scripts/dependency_guard.py` PASS 反向边=0（基线 0）；`ledger_row_gate.py` 台账整本体检＋新行 `--check-file` 于提交前执行、`commit_msg_guard.py --check-last` 于提交后校验（均通过，见提交回执）。
+
+## [E] 全量回归与 mutation guard
+- 命令：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r185_fix_regression.txt`（整棵进程树 BelowNormal；启动前 `py_mutation_guard stamp` 写 marker：2026-12-17T14:56:47 commit=702e885 file_count=1394）。
+- 结果：`===== 1 failed, 9206 passed, 1 skipped, 74 warnings in 807.80s (0:13:27) =====`（仅 1 条既有失败，零新增失败；对比 r184 基线 1 failed／9181 passed／1 skipped，多出的 25 passed 即本轮 `test_r185_fix_batch.py` 全部通过）
+- 失败清单：`tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file`（1 条，r184 同款既有失败，非本轮引入、本轮未触碰该文件；无 ERROR）
+- Mutation guard：`[py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-12-17T14:56:47 commit=702e885）`（rc=0；因回归含既有 1 failed，脚本按约定输出 `REGRESSION-FAILED` 且未自动执行 guard，随后手动补跑 `py_mutation_guard.py check --marker docs/ops/_r185_fix_regression.txt.mutation-marker` 确认）
+- 编码说明：回归输出原文为本地 GBK 编码（pytest 警告含中文路径），已无损转码为 UTF-8（CRLF 保留，812 行不变，汇总行与失败清单未变）后入库；侧车 `.err`（0 字节）／`.mutation-marker` 已核对并清理（不提交）。
+
+
+## [F] 只读边界、实盘未触碰与残余风险
+- **未装载**：本轮仅开发轮修复 + 提交；实盘 engine pid 36084（boot 6b76165）全程存活、未运行 stop.py／start.py、未改 `.env`／`config.yaml`／`data/` 任何实盘文件、未调用交易所写接口、未下单／撤单／划转／补挂、未触碰手动仓（TRUTH／JELLYJELLY 白名单与手动挂单）及 r118 WIP；未 push。
+- 定向/回归测试期间 conftest state-guard 告警「若干 data/*.json 与快照不一致但未回写/未清理（实盘在运行，测试不触碰 data/）」属既有现象（与 r183/r184 同），非本轮变更所致。
+- **#1 残余（已记录接受）**：配对快照消除双扣与盈利侧伪暂停；但若手动**亏损**平仓恰发生在 AM 快照（30s）之前且 tracker（轮询 ≥5s／20s）尚未入库，该 tick engine 仍会短暂偏高（少扣一小段 ext）；属 /trade/fills 与 /account/positions 两个独立 REST 端点的固有边界，影响幅度受 tracker 轮询间隔约束，下一 AM tick 配对吸收后恢复，本轮不做更大改造。
+- **#2 残余**：provider 未注入（如仅用 object.__new__ 的单测/旧装配）时只靠白名单重查（挂单前复核对循环中途登记仍有效），不按台账过滤；生产装配 `_config_builder` 已注入 `global_risk.engine_book_symbols`。台账不可读 fail-closed 跳过该轮补挂（宁可少挂，不误挂手动仓）。
+- **#3 残余**：目标杠杆固定 5x（沿用原逻辑）；若同一品种多仓（双向 long+short）逐个按各自 posSide 下发；`set_leverage` 回执缺 lever 字段时只打 `lever回执=?` 不判失败；降杠杆仍是全局风险动作，手动白名单品种跳过并留 `guard_skip_receipt`（与手动仓不碰口径一致）。
+- **未纳入本轮（前次分析第 4–7 条，用户未要求）**：TRUTH DB pnl 口径、残留登记等保持原状。
+
+## [G] 装载后验收要点与回滚
+- 装载后：①手动仓盈利平仓后小时/日风控不再因 ext 与旧快照错配触发暂停，EquityMonitor 不出现「raw 含手动已实现」的幻影新高；`_external_pnl_diagnostics.account_engine_includes_external` 为 True；②心跳日志不再出现 `[guard-disposition] 条件单心跳补挂止损/止盈 ... 非引擎台账持仓（手动/框架外）` 对白名单手动仓的挂单（如仍出现仅应为 WARN 跳过不回写）；③风险「降低杠杆」日志应为 `降低杠杆已生效 {sym}: {cur}→5x mgnMode=cross/isolated posSide=... lever回执=5`，cross 仓不再空操作；白名单品种出现 `guard_skip_receipt` 跳过。
+- 回滚：`git revert` 本提交或回滚至 702e885（r184 验收）；本轮未装载，回滚无实盘切换成本。

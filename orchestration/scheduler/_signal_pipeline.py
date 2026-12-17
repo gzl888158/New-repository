@@ -300,20 +300,63 @@ class SignalPipelineMixin:
                     logger.error(f"Risk reduce_size error: {e}")
 
         async def _on_risk_adjust_leverage(self, alert) -> None:
-            """风险响应：降低杠杆"""
+            """风险响应：降低杠杆（r185：按交易所持仓实际 mgnMode/posSide 下发）"""
             symbol = alert.symbol
             logger.warning(f"[RiskAction] 降低杠杆: {symbol} - {alert.message}")
             # 安全检查：过滤无效的交易对名称（如"ALL"、空字符串等）
             if not symbol or symbol == "ALL" or "-" not in symbol:
                 logger.warning(f"[RiskAction] 跳过无效交易对: {symbol}")
                 return
-            if self.okx_client:
-                try:
-                    # 将杠杆降到5x
-                    if hasattr(self.okx_client, 'set_leverage'):
-                        await asyncio.to_thread(self.okx_client.set_leverage, symbol, leverage=5)
-                except Exception as e:
-                    logger.error(f"Risk adjust_leverage error: {e}")
+            # r185：手动仓不碰（降杠杆会改交易所持仓设置）；与缩仓30%共用 guard-disposition 回执
+            if is_protected_symbol(symbol, "合约风险调整杠杆"):
+                guard_skip_receipt(symbol, "合约风险调整杠杆")
+                return
+            if not self.okx_client or not hasattr(self.okx_client, 'set_leverage'):
+                return
+            try:
+                target_leverage = 5
+                positions = await asyncio.to_thread(self.okx_client.get_positions) or []
+                targets = []
+                for pos_data in positions:
+                    if pos_data.get("instId") != symbol:
+                        continue
+                    try:
+                        if abs(float(pos_data.get("pos", 0) or 0)) <= 0:
+                            continue
+                    except (TypeError, ValueError):
+                        continue
+                    targets.append(pos_data)
+                if not targets:
+                    logger.warning(f"[RiskAction] 降低杠杆跳过 {symbol}: 交易所无持仓（可能已平仓）")
+                    return
+                for pos_data in targets:
+                    mgn_mode = str(pos_data.get("mgnMode") or "").strip().lower()
+                    if mgn_mode not in ("cross", "isolated"):
+                        mgn_mode = "isolated"
+                    pos_side = pos_data.get("posSide")
+                    if pos_side == "net":
+                        pos_side = None
+                    try:
+                        cur_lever = float(pos_data.get("lever") or 0)
+                    except (TypeError, ValueError):
+                        cur_lever = 0.0
+                    if cur_lever and cur_lever <= target_leverage:
+                        logger.info(f"[RiskAction] 降低杠杆跳过 {symbol}: 当前 {cur_lever:.0f}x ({mgn_mode}) 已 ≤ {target_leverage}x")
+                        continue
+                    result = await asyncio.to_thread(
+                        self.okx_client.set_leverage, symbol, target_leverage,
+                        pos_side=pos_side, mgn_mode=mgn_mode)
+                    if result is None:
+                        logger.error(f"[RiskAction] 降低杠杆失败 {symbol}: set_leverage 返回 None (mgnMode={mgn_mode}, posSide={pos_side})")
+                    else:
+                        got = str((result or {}).get("lever") or "")
+                        if got and got != str(target_leverage):
+                            logger.warning(f"[RiskAction] 降低杠杆回执不一致 {symbol}: 目标 {target_leverage}x，回执 {got}x")
+                        logger.warning(
+                            f"[RiskAction] 降低杠杆已生效 {symbol}: {cur_lever:.0f}x→{target_leverage}x "
+                            f"mgnMode={mgn_mode} posSide={pos_side} lever回执={got or '?'}")
+            except Exception as e:
+                logger.error(f"Risk adjust_leverage error: {e}")
 
         async def _contract_risk_scan_loop(self) -> None:
             """

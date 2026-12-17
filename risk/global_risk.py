@@ -194,6 +194,8 @@ class GlobalRiskControl:
         self._peak_repair_id = None
         self._peak_repair_info = None
         self._foreign_upl_source = "position_loop"
+        # r185（#503 配对）：本 tick 的 am 快照是否已含 ext 扣除（AM 同段配对时为 True）。
+        self._am_engine_includes_ext = False
         self._equity_monitor = None
 
         self._consecutive_losses = 0
@@ -322,6 +324,37 @@ class GlobalRiskControl:
             return reader.symbols()
         except Exception:  # noqa: BLE001
             return None
+
+    def external_realized_since_boot(self) -> float:
+        """r185（#503 配对）：本 boot 框架外已实现盈亏（ExternalTradeTracker 只读读数）。
+
+        由 AccountManager 在同一 30s 快照段内调用（经 set_external_realized_provider
+        注入），使 raw/ring/foreign_upl/ext 四项同段提交；GlobalRisk 读取该配对快照后
+        不再用「旧 am_engine − 新 ext」跨时刻混搭（13:10 手动平仓 +3.02 利润被扣两次
+        → 伪 −0.83% 时亏暂停）。轨道关闭 / 无 tracker / 异常 / 非有限数 ⇒ 0.0。
+        """
+        if not getattr(self, "_external_pnl_exclusion_enabled", False):
+            return 0.0
+        tracker = getattr(self, "_external_trade_tracker", None)
+        if tracker is None:
+            return 0.0
+        try:
+            val = float(tracker.external_realized_since_boot() or 0.0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+        return val if math.isfinite(val) else 0.0
+
+    def _am_engine_ext_paired(self, am, am_engine_equity: float) -> bool:
+        """r185（#503 配对）：am 快照是否已同段扣除 ext（缺该 getter 的桩/旧 AM ⇒ False）。"""
+        if am is None or am_engine_equity <= 0:
+            return False
+        getter = getattr(am, "engine_equity_includes_external", None)
+        if not callable(getter):
+            return False
+        try:
+            return bool(getter())
+        except Exception:  # noqa: BLE001
+            return False
 
     def set_breaker_linker(self, breaker_linker):
         """注入 CircuitBreakerLinker，统一熔断写路径（P1-⑥）。
@@ -957,6 +990,9 @@ class GlobalRiskControl:
         # account_tick = 30s 同段快照（r117d 主口径）；position_loop = 5s 环回退口径。
         diag["engine_equity"] = round(getattr(self, "_engine_equity", 0.0), 6)
         diag["foreign_upl_source"] = getattr(self, "_foreign_upl_source", "position_loop")
+        # r185（#503 配对）：本 tick 的 am 快照是否已同段扣除 ext（True=无双扣）。
+        diag["account_engine_includes_external"] = bool(
+            getattr(self, "_am_engine_includes_ext", False))
         # r117（#500）：圈存跟单权益（smtSyncEq）= 跟单盈亏的权威通道读数。
         diag["ringfenced_equity"] = round(
             getattr(self, "_ringfenced_strategy_equity", 0.0), 6)
@@ -1185,11 +1221,8 @@ class GlobalRiskControl:
         # 不是引擎的钱）。周期起始权益也锚在该口径上，故时/日/周盈亏自动只反映
         # 引擎自己的成交；两项调整均失败封闭（拿不到就当 0，维持旧行为）。
         # getattr 兜底：测试夹具用 object.__new__ 造半成品对象，缺新属性时退回旧行为。
-        external_realized = 0.0
-        if getattr(self, "_external_pnl_exclusion_enabled", False):
-            tracker = getattr(self, "_external_trade_tracker", None)
-            if tracker is not None:
-                external_realized = tracker.external_realized_since_boot()
+        # r185：ext 两用——回退旧口径参与 engine 公式；未配对 am 快照回退旧公式（配对快照不再减新 ext）。
+        external_realized = self.external_realized_since_boot()
         # r117（#500）：圈存跟单权益（smtSyncEq）——跟单盈亏的权威通道。
         # 交易所把跟单策略权益按市价重估并圈存（frozenBal==smtSyncEq），它不进
         # /trade/fills 也不出现在 /account/positions，#497 的 fills/book 归因
@@ -1203,8 +1236,8 @@ class GlobalRiskControl:
         ringfenced = 0.0
         am_engine_equity = 0.0
         account_tick_foreign = None
+        am = getattr(self, "_account_manager", None)
         if getattr(self, "_external_pnl_exclusion_enabled", False):
-            am = getattr(self, "_account_manager", None)
             getter = getattr(am, "get_ringfenced_strategy_equity", None) if am is not None else None
             if callable(getter):
                 try:
@@ -1228,6 +1261,7 @@ class GlobalRiskControl:
                         account_tick_foreign = float(_tick_foreign)
                 except (TypeError, ValueError):
                     account_tick_foreign = None
+        am_engine_has_ext = self._am_engine_includes_ext = self._am_engine_ext_paired(am, am_engine_equity)
         self._ringfenced_strategy_equity = ringfenced
         if am_engine_equity > 0:
             # 引擎口径：am 快照 − 本 boot 框架外已实现。调整量 = raw − am_engine + ext，
@@ -1237,8 +1271,10 @@ class GlobalRiskControl:
                                   else self._foreign_unrealized_pnl)
             self._foreign_unrealized_pnl = equity_foreign_upl
             self._foreign_upl_source = "account_tick"
-            total_adjustment = (equity - am_engine_equity) + external_realized
-            engine_equity = max(0.0, am_engine_equity - external_realized)
+            # r185：ext 已同段扣除（配对）时不再叠减本 tick 新 ext（防「旧快照 − 新 ext」双扣）。
+            ext_extra = 0.0 if am_engine_has_ext else external_realized
+            total_adjustment = (equity - am_engine_equity) + ext_extra
+            engine_equity = max(0.0, am_engine_equity - ext_extra)
         else:
             equity_foreign_upl = self._foreign_unrealized_pnl
             self._foreign_upl_source = "position_loop"

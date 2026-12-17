@@ -1,5 +1,6 @@
 """账户与保证金管理模块，负责账户信息查询、策略资金分配、杠杆与风险敞口的实时监控和再平衡。"""
 import asyncio
+import math
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 from loguru import logger
@@ -35,6 +36,13 @@ class AccountManager:
         self._engine_book_provider = None
         self._foreign_unrealized_pnl = 0.0
         self._engine_equity = 0.0
+        # r185（#503 配对）：ext 提供者（GlobalRisk.external_realized_since_boot）。
+        # 注入后 ext 与 raw/ring/foreign_upl 在同一个 30s 快照段内一并扣除（配对）；
+        # GlobalRisk 见 engine_equity_includes_external()=True 就不再减新 ext
+        # （13:10 手动平仓 +3.02 被「旧快照 − 新 ext」扣两次 → 伪 −0.83% 时亏暂停）。
+        self._external_realized_provider = None
+        self._external_realized_at_snapshot = 0.0
+        self._engine_snapshot_includes_ext = False
         self._equity_tick = 0
         self._trading_capital_ratio = config["trading"]["trading_capital_ratio"]
         self._max_total_leverage = config["trading"]["max_total_leverage"]
@@ -209,11 +217,16 @@ class AccountManager:
 
             # r117d（#503）：引擎归属权益快照与 raw/ring 同段提交（无 await）。
             # 5s 持仓环的 foreign 只做诊断与回退，不再混入本快照的算术。
+            # r185：ext（框架外已实现）也在此同段读取并扣除——四项同段配对提交。
             if equity_write_ok:
                 self._foreign_unrealized_pnl = foreign_upl
+                ext_at_snapshot, ext_applied = self._read_external_realized()
+                self._external_realized_at_snapshot = ext_at_snapshot
+                self._engine_snapshot_includes_ext = ext_applied
                 self._engine_equity = max(
                     0.0,
-                    self._total_capital - self._ringfenced_strategy_equity - foreign_upl,
+                    self._total_capital - self._ringfenced_strategy_equity
+                    - foreign_upl - ext_at_snapshot,
                 )
                 self._equity_tick += 1
 
@@ -601,9 +614,35 @@ class AccountManager:
     def get_engine_equity(self) -> float:
         """r117d：引擎归属权益（raw − ring − foreign_upl，30s 同段快照）。
 
-        0 = 尚无有效快照（首次 tick 前/账户读取失败），调用方回退旧口径。
+        r185：已注入 ext provider 时再 − ext（同段读取，配对快照，见
+        engine_equity_includes_external()）。0 = 尚无有效快照（首次 tick 前/
+        账户读取失败），调用方回退旧口径。
         """
         return float(getattr(self, "_engine_equity", 0.0) or 0.0)
+
+    def set_external_realized_provider(self, provider) -> None:
+        """r185（#503 配对）：注入框架外已实现盈亏读数（无参可调用，返回 float）。"""
+        self._external_realized_provider = provider
+
+    def _read_external_realized(self):
+        """r185：同段读 ext（provider 缺失/异常/非有限数 ⇒ (0.0, False)，不丢旧隔离）。"""
+        provider = getattr(self, "_external_realized_provider", None)
+        if not callable(provider):
+            return 0.0, False
+        try:
+            val = float(provider() or 0.0)
+            return (val, True) if math.isfinite(val) else (0.0, False)
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"external realized provider failed: {e}")
+            return 0.0, False
+
+    def get_external_realized_at_snapshot(self) -> float:
+        """r185：最近一次账户 tick 内与 raw/ring/foreign_upl 同段扣除的 ext。"""
+        return float(getattr(self, "_external_realized_at_snapshot", 0.0) or 0.0)
+
+    def engine_equity_includes_external(self) -> bool:
+        """r185：当前 get_engine_equity() 是否已在同段扣除 ext（False=未配对，旧口径）。"""
+        return bool(getattr(self, "_engine_snapshot_includes_ext", False))
 
     def get_equity_tick(self) -> int:
         """r117d：权益快照序号（每次 raw/ring/foreign 同段提交 +1），供跨源校验。"""

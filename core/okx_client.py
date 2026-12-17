@@ -2913,17 +2913,22 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             logger.error(f"Error getting algo order history: {e}")
             return None
 
-    def set_leverage(self, symbol: str, leverage: int, pos_side: str = None) -> Optional[Dict[str, Any]]:
+    def set_leverage(self, symbol: str, leverage: int, pos_side: str = None,
+                     mgn_mode: str = "isolated") -> Optional[Dict[str, Any]]:
         # 安全检查：过滤无效交易对名称
         if not symbol or symbol == "ALL" or "-" not in symbol:
             logger.warning(f"set_leverage rejected invalid symbol: '{symbol}'")
             return None
+        # r185：按持仓实际保证金模式下发；未知值回退 isolated（老调用方默认值不变）
+        norm_mode = str(mgn_mode or "").strip().lower()
+        if norm_mode not in ("isolated", "cross"):
+            norm_mode = "isolated"
         try:
             path = "/api/v5/account/set-leverage"
             body = {
                 "instId": symbol,
                 "lever": str(leverage),
-                "mgnMode": "isolated"
+                "mgnMode": norm_mode
             }
             # 双向模式下 set-leverage 必须指定 posSide；net_mode 禁传（v5）
             if pos_side and not self._is_net_mode():
@@ -2931,7 +2936,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             body_str = json.dumps(body)
             data = self._make_request("POST", path, body_str)
             if data and data["code"] == "0":
-                logger.debug(f"Leverage set: {symbol} {leverage}x isolated (posSide={pos_side})")
+                logger.debug(f"Leverage set: {symbol} {leverage}x {norm_mode} (posSide={pos_side})")
                 return data["data"][0]
             logger.error(f"Failed to set leverage for {symbol}: {data}")
             return None

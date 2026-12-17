@@ -336,6 +336,9 @@ class ConfigBuilderMixin:
         # r117d（#503）：账户 tick 内的引擎归属计算与风控共用同一本持仓台账
         # （EngineBookReader，30s TTL）——foreign_upl/raw/ring 必须同段同源。
         self.account_manager.set_engine_book_provider(self.global_risk.engine_book_symbols)
+        # r185（#503 配对）：ext（框架外已实现）与 raw/ring/foreign 同段提交，
+        # 杜绝「旧 am 快照 − 新 ext」双扣导致的伪时亏暂停。
+        self.account_manager.set_external_realized_provider(self.global_risk.external_realized_since_boot)
         # r117（#500）：EquityMonitor 与风控同一权益口径（圈存跟单权益扣除后判定），
         # 否则跟单暴跌仍会把 EMERGENCY→L0 自动武装（15:37 现场）。
         self.global_risk.set_equity_monitor(self.equity_monitor)
@@ -1321,6 +1324,8 @@ class ConfigBuilderMixin:
         self.order_executor.set_adaptive_tp_sl_engine(self.adaptive_tp_sl_engine)
         # P1-5: 注入自适应TP/SL引擎到条件单管理器，用于心跳恢复时使用当前自适应TP水平
         self.conditional_order_manager.set_adaptive_tp_sl_engine(self.adaptive_tp_sl_engine)
+        # r185：心跳补挂 SL/TP 只对引擎台账自有仓生效（手动/框架外仓不替它挂单）
+        self.conditional_order_manager.set_engine_book_provider(self.global_risk.engine_book_symbols)
         logger.info("AdaptiveTpSlEngine initialized and injected into AdaptiveController + OrderExecutor")
 
         # P0: 统一自适应仓位引擎（融合 Kelly + 权益模式 + 信号 + 波动率 + 策略资金占比 + tier + 杠杆）

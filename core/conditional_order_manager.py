@@ -24,6 +24,7 @@ from core.tp_sl_monitor import TpSlMonitor
 from execution.shadow_mirror import load_shadow_mirror
 from kernel.algo_order_scope import ForeignAlgoScope, algo_client_id, own_algos
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
+from kernel.external_trade_flow import is_foreign_position
 
 
 def _safe_int(value: Any, default: Any = None) -> Any:
@@ -223,6 +224,41 @@ class ConditionalOrderManager:
     def set_adaptive_tp_sl_engine(self, engine):
         """P1-5: 注入自适应止盈止损引擎，用于心跳恢复时使用当前自适应TP水平"""
         self._adaptive_tp_sl_engine = engine
+
+    def set_engine_book_provider(self, provider):
+        """r185：注入引擎持仓台账读取器（GlobalRisk.engine_book_symbols）。
+
+        注入后心跳补挂 SL/TP 只对引擎台账里的自有仓生效：手动仓在
+        manual_override 白名单登记前后（JELLY 注册后 3.4s 仍被挂 SL/TP；
+        NOT 的 SL 早于白名单登记 0.25s 挂出）都不会被本系统挂单。
+        未注入 ⇒ 旧行为（仅白名单守卫）；台账不可读 ⇒ fail-closed 跳过本轮补挂。
+        注：不在 __init__ 预置属性（getattr 兜底），避免 __init__ 触碰 150 行软上限。
+        """
+        self._engine_book_provider = provider
+
+    def _heartbeat_engine_book_snapshot(self):
+        """r185：返回 (是否启用归属校验, 引擎台账品种集或 None)。"""
+        provider = getattr(self, "_engine_book_provider", None)
+        if not callable(provider):
+            return False, None
+        try:
+            return True, provider()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"heartbeat_check: engine book provider failed: {e}")
+            return True, None
+
+    def _heartbeat_restore_blocked(self, inst_id, book_symbols, ownership_enforced) -> bool:
+        """r185：心跳补挂 SL/TP 前的统一闸门（manual_override 白名单 + 引擎台账归属）。"""
+        if is_protected_symbol(inst_id, "条件单心跳补挂止损/止盈"):
+            guard_skip_receipt(inst_id, "条件单心跳补挂止损/止盈")
+            return True
+        if ownership_enforced and (book_symbols is None or is_foreign_position(inst_id, book_symbols)):
+            logger.warning(
+                f"[guard-disposition] 条件单心跳补挂止损/止盈 skipped {inst_id}: "
+                f"非引擎台账持仓（手动/框架外），本系统不替它挂 SL/TP"
+            )
+            return True
+        return False
 
     async def _get_net_position_for_symbol(self, symbol: str, side: str) -> Optional[float]:
         """#219: 查询交易所净仓尺寸（币数，量纲修复：pos 为合约张数，经 contracts_to_coins 按 ctVal 换币）。
@@ -2504,6 +2540,38 @@ class ConditionalOrderManager:
             logger.error(f"Failed to update SL after TP for {symbol}: {e}")
             return None
 
+    def _heartbeat_resolve_stop_price(self, inst_id, pos_side, mark_price, avg_px, leverage):
+        """r185：心跳补挂 SL 的价格解析（从 heartbeat_check 原样抽出以压行数，判据不变）。
+
+        P1-fix: 优先使用 AdaptiveTpSlEngine 计算止损（基于入场价+ATR），
+        而非 _calculate_stop_price 的 mark_price×8% 粗粒度默认值。
+        """
+        stop_price = None
+        engine = getattr(self, "_adaptive_tp_sl_engine", None)
+        if engine and avg_px > 0:
+            try:
+                ctx = engine.build_context(inst_id)
+                comp = engine.compute(
+                    symbol=inst_id,
+                    entry_price=avg_px,
+                    direction=pos_side,
+                    current_price=mark_price,
+                    apply_smoothing=False,
+                    **{k: v for k, v in ctx.items() if k != "symbol"},
+                )
+                stop_price = comp.get("stop_loss")
+                if stop_price:
+                    logger.debug(
+                        f"P1: Adaptive SL for {inst_id}: {stop_price:.4f} "
+                        f"(entry={avg_px:.4f}, mark={mark_price:.4f})"
+                    )
+            except Exception as e:
+                logger.debug(f"P1: Adaptive SL failed for {inst_id}, using fallback: {e}")
+                stop_price = None
+        if not stop_price:
+            stop_price = self._calculate_stop_price(pos_side, mark_price, leverage)
+        return stop_price
+
     async def heartbeat_check(self):
         """
         条件单心跳检测：确保所有持仓都有对应的止损和止盈条件单，
@@ -2533,13 +2601,17 @@ class ConditionalOrderManager:
                 return 0
 
             restored_count = 0
+            # r185：引擎台账归属校验（注入 provider 后生效；台账不可读 ⇒ fail-closed 跳过本轮）
+            ownership_enforced, book_symbols = self._heartbeat_engine_book_snapshot()
+            if ownership_enforced and book_symbols is None:
+                logger.warning("heartbeat_check: engine book unavailable (fail-closed), skip SL/TP restoration this cycle")
+                return 0
 
             for pos_data in positions:
                 try:
                     inst_id = pos_data.get("instId", "")
-                    if is_protected_symbol(inst_id, "条件单心跳补挂止损/止盈"):
-                        guard_skip_receipt(inst_id, "条件单心跳补挂止损/止盈")
-                        continue  # 手动开单仓：本系统不替它挂 SL/TP，交易所侧触发就是替用户平仓
+                    if self._heartbeat_restore_blocked(inst_id, book_symbols, ownership_enforced):
+                        continue  # 手动/框架外仓：本系统不替它挂 SL/TP，交易所侧触发就是替用户平仓
                     pos_side = pos_data.get("posSide", "net")
                     # 账本一致性（修复4）：pos 是 OKX 合约张数，转币数再交 place_stop_loss
                     pos_qty = await asyncio.to_thread(self._okx_client.contracts_to_coins, inst_id, abs(float(pos_data.get("pos", 0))))
@@ -2558,34 +2630,12 @@ class ConditionalOrderManager:
                         mark_price = float(pos_data.get("markPx", 0))
                         avg_px = float(pos_data.get("avgPx", 0))
                         if mark_price > 0:
-                            stop_price = None
-                            # P1-fix: 优先使用 AdaptiveTpSlEngine 计算止损（基于入场价+ATR），
-                            # 而非 _calculate_stop_price 的 mark_price×8% 粗粒度默认值
-                            engine = getattr(self, "_adaptive_tp_sl_engine", None)
-                            if engine and avg_px > 0:
-                                try:
-                                    ctx = engine.build_context(inst_id)
-                                    comp = engine.compute(
-                                        symbol=inst_id,
-                                        entry_price=avg_px,
-                                        direction=pos_side,
-                                        current_price=mark_price,
-                                        apply_smoothing=False,
-                                        **{k: v for k, v in ctx.items() if k != "symbol"},
-                                    )
-                                    stop_price = comp.get("stop_loss")
-                                    if stop_price:
-                                        logger.debug(
-                                            f"P1: Adaptive SL for {inst_id}: {stop_price:.4f} "
-                                            f"(entry={avg_px:.4f}, mark={mark_price:.4f})"
-                                        )
-                                except Exception as e:
-                                    logger.debug(f"P1: Adaptive SL failed for {inst_id}, using fallback: {e}")
-                                    stop_price = None
-                            if not stop_price:
-                                stop_price = self._calculate_stop_price(pos_side, mark_price, leverage)
+                            stop_price = self._heartbeat_resolve_stop_price(
+                                inst_id, pos_side, mark_price, avg_px, leverage)
                             if (stop_price and not await asyncio.to_thread(self._check_immediate_trigger, inst_id, pos_side, stop_price)
                                     and not self._has_active_order(inst_id, pos_side, "stop_loss")):
+                                if self._heartbeat_restore_blocked(inst_id, book_symbols, ownership_enforced):
+                                    continue  # r185：挂单前重查（循环期间可能刚进白名单/台账刷新）
                                 result = await self.place_stop_loss(
                                     symbol=inst_id,
                                     side=pos_side,
@@ -2648,6 +2698,8 @@ class ConditionalOrderManager:
                                 if await asyncio.to_thread(self._check_immediate_trigger, inst_id, pos_side, tp_price, order_type="take_profit"):
                                     logger.warning(f"Skip restoring TP for {inst_id}: price {tp_price} would immediately trigger")
                                     continue
+                                if self._heartbeat_restore_blocked(inst_id, book_symbols, ownership_enforced):
+                                    break  # r185：挂单前重查（循环期间可能刚进白名单/台账刷新）
                                 result = await self.place_take_profit(
                                     symbol=inst_id,
                                     side=pos_side,

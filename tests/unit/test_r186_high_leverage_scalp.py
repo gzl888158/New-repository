@@ -788,11 +788,15 @@ class TestConfigLanding:
         cfg = load_config()
         hls = cfg["strategies"]["high_leverage_scalp"]
         assert hls["enabled"] is True
-        assert hls["mode"] == "shadow"          # 首版 shadow：零交易所写，切 live 须用户单独确认
+        assert hls["mode"] == "live"            # 2026-12-17 调参后经用户确认切 live（方案A 降噪保本）
         assert hls["independent_lane"] is True
         assert hls["leverage"] == 20
         assert hls["max_concurrent_positions"] == 1
-        assert hls["min_signal_quality"] == pytest.approx(0.60)
+        assert hls["min_signal_quality"] == pytest.approx(0.75)
+        assert hls["min_sl_pct"] == pytest.approx(0.0035)
+        assert hls["min_tp_pct"] == pytest.approx(0.0065)
+        assert hls["min_reward_risk"] == pytest.approx(2.0)
+        assert hls["post_exit_cooldown"] == 180
         assert 5 <= hls["max_hold_minutes"] <= 30
         assert hls["stagnation_minutes"] >= 5
         assert abs(hls["margin_pct"] * hls["leverage"] - 0.30) < 1e-9   # ≤ 单笔帽 0.40×权益
@@ -813,6 +817,6 @@ class TestConfigLanding:
         raw = (ROOT / "config.yaml").read_text(encoding="utf-8")
         block = raw.split("  high_leverage_scalp:", 1)[1].split("  momentum_rotation:", 1)[0]
         assert re.search(r"^\s+enabled: true\s*$", block, re.M)
-        assert re.search(r"^\s+mode: shadow\s*$", block, re.M)
+        assert re.search(r"^\s+mode: live\s*$", block, re.M)
         assert re.search(r"^\s+independent_lane: true\s*$", block, re.M)
         assert re.search(r"^\s+leverage: 20\s*$", block, re.M)

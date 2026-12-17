@@ -1,0 +1,77 @@
+# A/B/C/F 待决项立项书（r183 事故复盘遗留四项；用户「A/B/C/F 待决项立项」批准；docs-only，未开工编码）
+# 生成时间：2026-12-17 16:58（本地）
+# 依据：r184 待决项决议（`docs/ops/_r184_swap_gainers_load_acceptance.out` [J1]–[J6]）、r183 事故日志复盘（12-17 17:54–17:58）、r185/r186 装载验收证据（`docs/ops/_r186_high_leverage_scalp_load_acceptance.out` [H] 清理 4 个陈旧 start.py 壳、[J1] 15:41:47 外部 start.py 脏树重启）
+# 拟排期：r187＝A（P1）＋B（P1）同批；r188＝C（P2）；r189＝F（P3）。四项均按「独立开发轮」流程实施（只读取证→红测→修→定向→complexity/四门禁→BelowNormal 全量回归→docs→本地提交；不装载、不 push；装载验收另发令）。本文件仅立项，不改任何代码/配置。
+
+## [0] 总览
+| 项 | 优先级 | 拟轮次 | 主题 | 主要落点（新文件优先） | config 影响 |
+|---|---|---|---|---|---|
+| A | P1 | r187 | 在途并发 TOCTOU（有效上限 1 却开 2 仓） | 新 `kernel/open_intent_registry.py`＋`signal_processor`／`capital_adaptive_allocator`／`order_executor` 窄钩子 | 预计不改（默认同口径启用） |
+| B | P1 | r187 | ORPHAN 误判与重复 SL（延迟响应并发） | 新共享 per-symbol SL 串行化/在途登记（新模块或 COM 导出）＋`risk/_adaptive_orphan_positions.py`／`risk/_adaptive_health_monitor.py`／COM `_sync_with_exchange` 窄改 | 预计不改 |
+| C | P2 | r188 | Grid 内部止损状态同步（假 degraded） | `strategies/grid_strategy/_coin_health.py` 判据改用共享保护真相＋新只读 provider | 不改 |
+| F | P3 | r189 | 启动器加固（非 TTY／显式参数／调用方留痕） | `start.py`（逻辑外置新模块避免加长 `main`）＋`stop.py` launcher PID 清理 | 不改 |
+
+通用基线（r186 收口时点）：HEAD `b77061e`；运行引擎 pid 4988（boot `31ba9da`，tree_clean=true）；BelowNormal 全量回归基线 1 failed（既有 r85 磁盘证明）／9242 passed／1 skipped；复杂度基线 584 文件／273247 LOC／超长函数 100（新函数须 <150 行，存量文件冻结，需 `--update` 必须显式留痕理由）。
+
+## [A] A｜在途并发 TOCTOU（P1；拟 r187，与 B 同批）
+- 事故证据（r183，12-17 17:54）：两个开仓信号 17:54:17.634／17:54:19.821 均以 `open_position_count=0` 通过容量门，实际成交 17:54:23.782／17:54:52.469，实开 2 仓超过有效上限 1（`single_position=true`）。
+- 根因（代码事实，当前 HEAD）：
+  - `services/signal_processor.py:1032` 容量预检（r186 起经 `capacity_gate(...)`）
+  - `services/signal_processor.py:1134` 聚焦分配门取 `open_count = int(self._account_manager.get_open_position_count() or 0)`；`core/account_manager.py:651` `_open_position_count` 由 ~30s 持仓同步重算
+  - `core/capital_adaptive_allocator.py:632` `_evaluate_open_core`（L683／L697 `open_position_count >= limit`）
+  - `execution/order_executor/_executor.py:1848` `_enforce_concurrent_limit` 仅按已成交持仓 `active_count` 裁决
+  - `core/account_manager.py:69／347／385` `_pending_orders_margin` 只计挂单保证金，**无在途开仓单计数**
+  - ⇒ 同一 30s 同步窗口内多个开仓信号都看到「0 仓」而同时放行。
+- 修复设计（草案，r187 评审定稿）：
+  1. 新增 `kernel/open_intent_registry.py`（纯内存＋线程安全；进程重启以 `orders.db` 未终态开仓单重建或空集 fail-closed）：`reserve_or_reject(strategy, symbol, intent_id, limit, ttl_sec)` 原子完成「计数+预留」；`release(intent_id, outcome)`；`in_flight_count(strategy?)`；TTL 兜底（默认 120s 可配）防泄漏；`snapshot()` 供诊断/日志。
+  2. 统一判据 `effective_open = settled_open + in_flight`：接入 `capacity_gate`（`kernel/independent_lane.py`，全局与通道两分支同时计入）、`signal_processor` 容量预检与聚焦分配门传入的 `open_count`、`capital_adaptive_allocator._evaluate_open_core`、`order_executor._enforce_concurrent_limit`。判定与预留同锁原子（reserve-or-reject），消除判定与下单之间的窗口。
+  3. 释放矩阵：order_executor 拒单/撤单/失败/超时（含 `_reject_order_async` 路径）`release(outcome=rejected|timeout)`；成交（filled）后由持仓同步接管（release(filled)＋settled 计数在下次同步前允许短暂双计——宁可保守拒新单，不误放行）；平仓/减仓信号不占额、不受限（穿透不变）。
+  4. fail-closed：registry 不可用/异常 → 开仓按未知拒绝（与容量查询失败一致）；不改平仓路径；手动仓/手动挂单不触碰。
+  5. config：预计不改 config.yaml（默认同口径启用，语义只收紧不放宽）；若需开关由 r187 设计评审确认后走授权。
+- 验收标准：并发注入两个开仓信号（barrier 同步）→ 仅 1 个获准、另一个死于容量/聚焦门；成交/拒单/撤单/超时/异常各自正确释放；TTL 泄漏兜底；重启重建；通道（`high_leverage_scalp`，自有上限 1）与既有策略全局并发均生效；平仓穿透不变；既有用例零新增红。
+- 测试计划：新 `tests/unit/test_r187_inflight_concurrency.py`（≥12 例：单仓限额并发、通道独立额度并发、全局并发上限、释放矩阵、TTL、fail-closed、平仓穿透、r183 时间线回放、源码门禁）；定向 r183 相关＋signal_processor／capital_adaptive_allocator／order_executor／r186／r185 相关；complexity/四门禁＋BelowNormal 全量回归。
+- 风险：开仓热路径加锁（锁粒度须只覆盖计数与预留，禁止跨 await/REST 持锁；压测延迟）；重建口径与 `orders.db` 状态映射需列全；不得改变既有「容量查询失败 fail-closed」语义。
+
+## [B] B｜ORPHAN 误判与重复 SL（P1；拟 r187，与 A 同批）
+- 事故证据（r183，12-17 17:55）：17:55:02.283 引擎经 COM 发起 XRP SL 0.7187 sz 0.08，交易所响应慢至 17:55:06.647 才返回 algoId `4191368185834614787`；17:55:03.333 孤儿路径判无 SL → 17:55:04.344 直连挂出 ORPHAN SL `4191368108491649027` @0.729234；17:55:04.709 COM `_sync_with_exchange` 打 `#205 非本系统条件单不认领 1 张`，交易所 algo 9 vs 本地 8 → `reconciliation_mismatch`。
+- 根因（代码事实）：
+  - 孤儿路径 `risk/_adaptive_orphan_positions.py:41` `_place_orphan_stop_loss` 去重仅查交易所现存 conditional/trigger 单（L71–86：`algoClOrdId == stop_client_id` 或 `slTriggerPx` 非零；`_get_conditional_orders_fail_closed` L124 合并 conditional/trigger 两类），查不到 `ConditionalOrderManager._place_stop_loss_serialized`（`core/conditional_order_manager.py:1059`）的在途提交与本地 `conditional_orders.json` active 登记；
+  - COM `_sync_with_exchange`（`core/conditional_order_manager.py:459`）按 `ForeignAlgoScope`（`kernel/algo_order_scope.py:37`）不认领外部 ORPHAN 单（#205 L467–474）；
+  - 两条 SL 提交路径无共享 per-symbol 串行化/在途登记；另有旧孤儿路径 `execution/order_executor/_signal_handling.py:311` `_manage_orphan_risk`（5s 循环，`execution.orphan_stop_loss_enabled` 默认 False）需一并审计去重。
+- 修复设计（草案，r187 评审定稿）：
+  1. 新共享原语（新模块 `kernel/sl_inflight_registry.py`，或由 COM 导出并供孤儿路径调用）：`sl_attempt(symbol, side, owner)` 原子声明在途凭据 + `release()`；`has_protective_sl(symbol, side)` 合并 COM 在途＋本地 conditional_orders active（stop_loss 类）＋交易所 conditional/trigger 查询（沿用 fail-closed 查询口径）。
+  2. 孤儿路径（`_adaptive_orphan_positions._place_orphan_stop_loss` 与 `_adaptive_health_monitor.py:402–405／449` 调用点）先持同一 per-symbol 锁并查 `has_protective_sl`（含在途）→ 命中即跳过；新开仓宽限期（默认 30–60s，可配）内不判「无 SL」；COM `_place_stop_loss_serialized` 同样登记/持锁。
+  3. 归属与认领：#205 归属门禁不放宽（手动单仍不认领、不触碰）；ORPHAN 兜底单优先经 COM 提交（带自有 ownership 标记）或由 COM 同步按登记认领，避免「交易所 9 vs 本地 8」的 mismatch；若保留外部标记须在 reconciliation 白名单解释，不误报。
+  4. `_manage_orphan_risk` 审计：启用时复用同一锁/判据，不得与 COM/孤儿路径并发重复挂；默认仍关闭。
+  5. 兼守 r185 契约：白名单手动仓不挂 SL/TP、台账归属闸门（`_heartbeat_restore_blocked`／`test_237`／`test_manual_override_scope_wiring`）不可破。
+- 验收标准：r183 时间线回放（延迟响应并发）只挂 1 张 SL；ORPHAN 不重复提交；COM sync 认领/不误报；健康循环无误报；孤儿路径关闭时零行为变化；手动仓/白名单零触碰。
+- 测试计划：新 `tests/unit/test_r187_orphan_sl_inflight.py`（≥10 例：延迟响应并发回放、conditional/trigger 去重、本地 active/in-flight 去重、宽限期、fail-closed 查询失败、认领与不认领、`_manage_orphan_risk` 复用判据、#205 归属契约、r185 闸门契约）；定向 r185 COM／手动白名单／r179／health monitor／orphan 相关；全量回归。
+- 风险：误认领/误撤手动单（必须以 #205 归属＋白名单为硬边界）；在途登记泄漏（TTL＋终态释放）；与 r185 心跳闸门语义交叉需契约测试；改动须落在新模块＋窄钩子以过复杂度门禁。
+
+## [C] C｜Grid 内部止损状态同步（假 degraded，P2；拟 r188）
+- 事故证据（r183，12-17 17:56:16.994／995 XRP／SUI 报 degraded，17:58:16.990 自愈；r184 后未复现）。
+- 根因（代码事实）：`strategies/grid_strategy/_coin_health.py:555` `if has_position and symbol not in self._stop_loss_orders: warnings.append("Active positions without stop loss order")`；`self._stop_loss_orders` 只由 `_add_stop_loss_order`（`strategies/grid_strategy/_stop_loss.py:257`）写入，而全仓零调用点；实际 SL 由执行器 `ConditionalOrderManager` 管理（交易所条件单＋本地 `conditional_orders.json`）——grid 的健康判据看的是永不填充的本地字典 ⇒ 有真实 SL 也报假 degraded。
+- 方案（r188 评审定稿，选项）：
+  - ①（推荐）健康判据改用共享保护真相：注入只读 provider（COM 本地 active stop_loss／统一条件单注册表或交易所查询结果缓存，异步预取、禁止在事件循环上同步 REST——遵守 `blocking_rest_guard`）；有保护→不告警，真无保护→仍 degraded；provider 不可用 → 保持保守告警并留痕（fail-safe，不静默清零）。
+  - ②事件同步：COM/执行器在 SL 挂/撤/同步时向 grid 写 `_stop_loss_orders`（改动面更大、跨模块耦合，次选）。
+- 验收标准：有 executor/COM SL 时不再假 degraded（含持仓有 SL 无本地字典场景）；真无保护仍真实 degraded；provider 缺失/异常不误放行；不新增 async 循环内同步 REST；零新增红。
+- 测试计划：新 `tests/unit/test_r188_grid_sl_health.py`（假 degraded 不报、真缺报、provider 缺失回退、fail-closed 语义、事件循环不阻塞门禁）。
+- 风险：只读判据若过松可能掩盖真缺 SL → 必须以「真实保护存在」为正面证据，查询失败方向偏保守。
+
+## [F] F｜启动器加固（P3；拟 r189）
+- 证据：r184 清理 14 个历史 start.py 壳；r186 装载验收 [H] 又清理 4 个陈旧壳（9884／24028 自 12:02:49、30628／32904 自 15:41:47）；r186 [J1]：15:41:47 外部 `start.py` 调用（pid 30628→32904，父 15712 已消失）在首轮全量回归进行中、工作树脏（dirty=18，config_dirty=`config.yaml`）时重启了运行中栈（并导致新一轮引擎以脏树启动）；当前 `start.py` 仍以 `input()` 交互（L304 `请选择 [1/2/3/0]`、L324／342／431／436／529／545 `按 Enter 退出...`），非 TTY 时落 EOF→`choice="0"` 直接退出（L305–306），栈存活时无显式 `--restart/--stop` 语义、无调用方/父进程留痕，陈旧壳无统一清理归属。
+- 方案（草案，r189 评审定稿）：
+  1. `sys.stdin.isatty()` 守卫：非 TTY 永不等输入——`start.py`（无参数）打印当前栈状态后 `exit(0)`；全部 `input(...)` 调用点 TTY 化（含 `按 Enter 退出...`）。
+  2. 显式参数：`--status`（默认行为：只汇报，不动进程）、`--restart`（唯一允许终止并重启运行中栈的入口）、`--stop`（委托 `stop.py`）、`--open`（打开 Dashboard）；参数解析与落点逻辑外置新模块（如 `launcher_cli.py`），避免加长 `start.py::main`（复杂度冻结 [C]）。
+  3. 调用方/父进程留痕：每次启动在 `data/startup_status.json` 追加 `launcher_pid／parent_pid／argv／started_at／python`；`stop.py` 清理时同步终止该 launcher 的 venv stub＋base 壳对，杜绝陈旧壳堆积（r186 [H] 的 4 个壳场景）。
+  4. 脏工作树提示：`start.py` 启动前比对 git（只读）输出 dirty 摘要到日志/`startup_status`；默认仅告警不阻断（是否加 `--allow-dirty` 硬门由 r189 评审与用户确认，避免影响现有 watchdog 以 DEVNULL stdin 拉起 start.py 的自愈路径）。
+  5. 保留既有行为：#439 子进程日志落盘、进程树（start→watchdog→main→engine、dashboard）、`OKXQT_SHADOW_MIRROR` 等环境变量透传、`data/startup_status.json` 字段向后兼容。
+- 验收标准：非 TTY 下运行 `python start.py`（栈存活）立即打印状态并退出、不改变任何进程；`--restart` 是唯一重启入口；`stop.py` 之后 launcher 壳归零；参数矩阵与 EOF 行为单测覆盖；watchdog 以 DEVNULL stdin 拉起仍正常自愈。
+- 测试计划：新 `tests/unit/test_r189_launcher_hardening.py`（≥10 例：非 TTY 无参数、`--status/--restart/--stop/--open` 矩阵、EOF、`isatty=False` 下无 input 调用、`startup_status` 留痕字段、`stop.py` launcher 清理、源码门禁 `input(` 均在 TTY 守卫内）。
+- 风险：启动器路径改动影响自愈链（watchdog→start.py）⇒ 必须保留非交互默认可用；不得引入新的阻塞等待；改动外置新模块过门禁。
+
+## [R] 通用流程、门禁与风险
+- 每轮流程（与 r185/r186 同）：只读取证（日志/代码/测试红证）→ 新逻辑进新文件＋既有文件窄钩子 → 单测＋定向 → `complexity_freeze.py`（新函数 <150 行；存量文件冻结，`--update` 必须显式留痕理由）＋ architecture_metrics／blocking_rest_guard（async 循环禁止新增同步 REST）／order_mutation_audit --check（零新增交易所写调用点）／dependency_guard／init_residue_guard → BelowNormal 全量回归（基线 1 failed[r85]／9242 passed／1 skipped，零新增红；mutation guard CLEAN）→ 回归原文 GBK→UTF-8 → docs（证据 `.out`＋回归 `.txt`＋日报＋台账）→ 本地提交（不 push、不装载；装载验收另发令）。
+- 风险与边界：四项均不触碰手动仓/手动挂单/r118 WIP、不调用交易所写接口、不改 `.env`/data 交易状态（除非用户另行授权）；A/B 触及开仓与保护单热路径，须并发/回放测试与全量回归双保险；C 判据只读且方向保守；F 涉及启动链须保留既有自愈路径。
+- 排期与依赖（拟）：r187＝A＋B（同批，主题「在途/串行化共享登记」，共享 `kernel` 新模块范式；如范围膨胀再拆 r187a／r187b）；r188＝C；r189＝F。各轮独立提交、独立证据与台账行；开工顺序默认按上表，如需调整请告知。
+- 状态：**已立项（待开发）**——本文件仅立项与排期，尚未改任何代码/config；r187 开发轮待用户发令或按上表顺序开工。

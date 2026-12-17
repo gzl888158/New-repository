@@ -1,0 +1,435 @@
+# r184 装载验收证据（HEAD 6b76165；USDT 永续 24h 涨幅榜只读参考）
+# 生成时间：2026-12-17 12:16（本地；数据固定截止 2026-12-17 12:10:29）
+# 用户指令：「r184 装载，处理r183 既有待决项（在途并发 TOCTOU／orphan 误判重复 SL／Grid 内部止损状态同步是否立项、config 调参、12 个残留 start.py 壳清理、避免栈存活时重复运行启动器）」
+# 本文件为 docs-only 验收证据；fix 提交 6b76165d9670cd38345b33b0a486684d111f2cca，回滚目标 eb28a735ac286e02efcff1dd45ea33ac6d73b333；开发轮证据见 `docs/ops/_r184_swap_gainers_fix.out` 与 `docs/ops/_r184_swap_gainers_regression.txt` 。
+# 流程：只读 pre-probe → stop.py → OKXQT_SHADOW_MIRROR=off start.py（未加 stdin 重定向、未改 .env/config）→ 240s 观察窗 8 样本 + API/HTML 只读检查 + final probe → 清理非活动陈旧 start.py 壳 + final check → 本证据 + 日报 + 台账。r183 既有待决项仅做根因复核与立项建议，不改代码/配置/数据；手动仓、手动挂单、r118 WIP 未触碰。
+
+## [A] 装载对象与前置门禁（沿用开发轮，已入库）
+- HEAD：`6b76165d9670cd38345b33b0a486684d111f2cca` `feat(r184): USDT 永续 24h 涨幅榜只读参考（复用趋势扫描快照，未装载）`；10 files changed, 1885 insertions(+), 41 deletions(-)（4 个生产文件＋新测试 23 例＋复杂度基线刷新＋fix 证据/回归/日报/台账）。
+- 生产改动边界：新增纯函数只读模块 `services/swap_gainers.py`（212 行）；`services/market_trend_scanner.py` 554→572（每轮复用已拉取 SWAP tickers/instruments，把 `gainers` 段随既有快照原子落盘，零额外 API、零新增定时任务）；`dashboard/trend_scan_routes.py` 43→73（新增 GET-only `/api/trend/gainers`；`/api/trend/scan` 响应结构不变）；`static/dashboard_v2.html` +119（趋势页签涨幅榜 panel、筛选、候选池参考标记、只读声明、旧快照/旧后端降级）。不接聚焦分配／候选池判定／下单路径，未新增交易动词，未改 config/risk 参数。
+- 开发轮门禁/回归（6b76165 已入库，本轮 docs-only 不重跑）：`py_compile`/导入 rc=0；BelowNormal 定向 `tests/unit/test_r184_swap_gainers.py` 23 passed（6.85s）；BelowNormal 全量回归 1 failed／9181 passed／1 skipped／74 warnings in 821.88s（唯一失败为既有 r85 killswitch 写点问题，与本轮无关；3 条旧已知红随基线刷新转绿，零新增红）；`py_mutation_guard` CLEAN；`complexity_freeze` check PASS（582 文件／272195 LOC／超长函数 100／scope clean）；`architecture_metrics` PASS（包=21 环=1）；`blocking_rest_guard` PASS（存量=9 敏感=41）；`order_mutation_audit --check` PASS（63 调用点全登记）；`dependency_guard` PASS（反向边=0）；`git diff --check` rc=0。
+- 本轮范围：仅按正常流程 stop→start 装载 6b76165 并做只读验收＋清理历史陈旧 start.py 壳＋待决项决议；未改代码/测试/.env/config，未调用交易所写接口，未人工下单/撤单/划转/补挂，未碰手动仓（D5 只告警）／手动挂单（never_touch）／r118 WIP，未 push。回滚目标 eb28a73。
+
+## [B] 装载前只读 pre-probe（live_fix_stage/r184_load_pre_probe.out 原文）
+```
+=== r182 load probe [r184_load_pre] 2026-12-17 12:01:54 ===
+[hb] pid=32984 status=running uptime=65383s last_update=2026-12-17T12:01:49.624147
+[boot] {"commit": "796793d", "role": "engine", "pid": 32984, "epoch": 1797414725.42415, "recorded_at": "2026-12-16T17:52:05", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "tree_digest": "clean", "dirty_count": 0, "dirty_py": [], "dirty_py_truncated": 0, "config_dirty": [], "tree_gaps": []}
+[client] is_testnet=False
+
+=== OKX read-only ===
+[ticker] BTC-USDT-SWAP last=45110.9 bid=45110.7 ask=45110.8 ts=1797480116080
+[ticker] SUI-USDT-SWAP last=0.5362 bid=0.5362 ask=0.5363 ts=1797480116464
+[account] USDT cashBal=482.6904179807986 availBal=482.6904179807986 frozenBal=1.1255146223113741 eq=483.81593260310996 totalEq=483.19941429452393 uTime=1797480117212
+[positions] count=1
+   XRP-USDT-SWAP      posSide=long pos=0.03 avgPx=0.738 markPx=0.7442 upl=0.0186 lever=2 mgnMode=isolated cTime=1797417180095
+[pending] count=0
+[algo] total=4
+   algoId=4191444942235348993 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.08 state=live slTriggerPx=0.7144 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossXRPUSDTSWAPlong07144e4da cTime=1797417193438 uTime=1797417193438
+   algoId=4191445357941207042 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.04 state=live slTriggerPx= tpTriggerPx=0.748 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitXRPUSDTSWAPlong0748e4d cTime=1797417205827 uTime=1797417205827
+   algoId=4191445593828864001 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.01 state=live slTriggerPx= tpTriggerPx=0.7542 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitXRPUSDTSWAPlong07542e4 cTime=1797417212857 uTime=1797417212857
+   algoId=4191445627819503617 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.04 state=live slTriggerPx= tpTriggerPx=0.7679 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitXRPUSDTSWAPlong07679e4 cTime=1797417213870 uTime=1797417213870
+
+=== local state (read-only) ===
+[conditional_orders] saved_at=2026-12-17T12:01:48.755881 version=2 active=4 pending=0 failed=0
+   4191444942235348993 XRP-USDT-SWAP side=long type=stop_loss price=0.7144 qty=8.0 is_new=True validation=confirmed placed_ts=1797417194.2041159
+   4191445357941207042 XRP-USDT-SWAP side=long type=take_profit price=0.748 qty=4.0 is_new=None validation=None placed_ts=1797417206.5841453
+   4191445593828864001 XRP-USDT-SWAP side=long type=take_profit price=0.7542 qty=1.0 is_new=None validation=None placed_ts=1797417213.61717
+   4191445627819503617 XRP-USDT-SWAP side=long type=take_profit price=0.7679 qty=4.0 is_new=None validation=None placed_ts=1797417215.033677
+[position_state] ts=2026-12-17T12:01:42.418821 keys=['XRP-USDT-SWAP:long']
+   XRP-USDT-SWAP:long qty=0.03 avg_cost=0.738 mark=0.7438 strategy=grid status=active
+[risk_status] last_update=2026-12-17T12:01:55.693834 current_equity=483.8320117441488 effective_peak=482.3423096487121 peak_equity=909.4969693027576 is_paused=False writer={'role': 'engine', 'pid': 32984, 'claimed': True, 'entry': 'main.py'}
+[kill_switch] {"enabled": false, "reason": "r150 21U growth plan: L0 was auto-armed at 16:03 (risk_volatility 0.8754>0.6); 0 positions, equity 21.03, 21U bounds applied, operator approved release", "enabled_by": "ops_agent_r150:operator_signed", "arm_class": "unknown", "triggered_at": null, "history": [{"action":
+[manual_override] count=2 keys=['TRUTH-USDT-SWAP:long', 'JELLYJELLY-USDT-SWAP:short']
+[manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False published_pid=32984
+[equity_monitor_state] saved_at=2026-12-17T12:01:45.767168 last_known_equity=483.8320117441488 baseline_equity=481.9749973331041 profit_reserve_baseline=481.9749973331041 position_multiplier=1.0 flows=18
+   flow {"type": "deposit", "timestamp": "2026-12-12T11:52:06.349458", "amount": 2.5104045446220002, "equity_after": 47.533026373338764}
+   flow {"type": "deposit", "timestamp": "2026-12-12T12:38:39.004936", "amount": 3.8456780181776624, "equity_after": 51.95947225510231}
+   flow {"type": "deposit", "timestamp": "2026-12-12T18:24:22.008737", "amount": 4.9784402035143245, "equity_after": 55.30470163397426}
+   flow {"type": "withdrawal", "timestamp": "2026-12-14T09:03:09.835732", "amount": -24.681780688008626, "equity_after": 30.615982781079683}
+   flow {"type": "withdrawal", "timestamp": "2026-12-15T18:36:58.472749", "amount": -7.12e-08, "equity_after": 30.101160447281977}
+   flow {"type": "deposit", "timestamp": "2026-12-16T08:55:31.500259", "amount": 451.8, "equity_after": 481.9749973331041}
+[orders.db] status_counts={'cancelled': 578, 'filled': 2024, 'rejected': 15352} max_rowid=17954
+   row (17937, 'okxqttrenARBSWA1797365932477tptp', 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, None)
+   row (17954, 'okxqtprofXRPSWA1797472147731take', 'XRP-USDT-SWAP', 'sell', 'filled', 2.0, '4193289057042411521', None)
+[trading.db] trade_records=865 open=1
+   open ('4191444494485008385', 'XRP-USDT-SWAP', 'long', 3.0, 0.738, 'manual', '2026-12-16 18:33:01.949092')
+   latest ('1a745366-79fe-497c-befa-63f8098827d4', 'TRUTH-USDT-SWAP', 'long', 67800.0, 'closed', 'orphaned_cleanup', 0.5776560000000001, '2026-12-16 20:39:13.171000')
+   latest ('4191444494485008385', 'XRP-USDT-SWAP', 'long', 3.0, 'open', 'manual', 0.0164, None)
+   latest ('02de9ae4-add8-42a9-80fa-716489790b07', 'XRP-USDT-SWAP', 'long', 8.0, 'closed', 'superseded_sync_placeholder', 0.0, '2026-12-16 17:56:12.103665')
+
+=== done ===
+```
+- 要点：旧引擎 pid 32984（boot 796793d／tree_clean=true）运行旧代码；is_testnet=False；交易所 positions=1（XRP-USDT-SWAP long 0.03 @0.738，mark 0.7442，upl +0.0186，2x isolated）、pending=0、algo=4（旧 SL `4191444942235348993` sz 0.08@0.7144＋3 TP 0.04@0.748／0.01@0.7542／0.04@0.7679，均 reduceOnly）；本地 conditional active=4 pending=0 failed=0（同 algoId）；position_state XRP long qty 0.03 strategy=grid active；risk_status eq=483.8320117441488 effective_peak=482.3423096487121 paused=False writer=engine/32984；kill_switch enabled=false；manual_override count=2（TRUTH / JELLYJELLY，未触碰）；manual_protection protected=[] coverage_ok=True ownership_ok=True degraded=False；equity_monitor baseline=481.9749973331041 pm=1.0 flows=18；USDT cashBal=availBal=482.6904179807986 frozenBal=1.1255146223113741 eq=483.81593260310996 totalEq=483.19941429452393；orders.db `{'cancelled': 578, 'filled': 2024, 'rejected': 15352}` max rowid=17954；trading.db trade_records=865 open=1（open `4191444494485008385` XRP long 3.0 @0.738 manual，12-16 18:33:01）；工作树 clean。
+
+## [C] 停机（stop.py）与独立 postcheck
+- 停机时刻：2026-12-17 12:02:05（r184_stop.out 原文，rc=0；r184_stop.err 为空）：
+```
+============================================================
+  OKX 量化交易系统 - 停止脚本
+  时间: 2026-12-17 12:02:05
+============================================================
+
+[0/4] 停栈前在途单普查...
+      停栈前在途单普查：0 笔（干净）
+
+[1/4] 请求退出（Windows 为硬终止）...
+      通知 6 个进程退出...
+      等待进程退出（最多 10 秒）...
+      全部已退出
+
+[2/4] 跳过（无残留进程）
+
+[3/4] 清理残留文件...
+      已清理: data/app.lock
+      已清理: data/heartbeat.json
+      已清理: data/startup_status.json
+
+[4/4] 验证端口释放...
+      端口 8080: 已释放
+
+============================================================
+  系统已停止
+============================================================
+
+  [OK] 无本项目残留进程，8080 端口已释放
+  [OK] 可以安全启动
+
+按 Enter 退出...
+```
+- 独立 postcheck（12:02:16，r184_stop_postcheck.out）：`data/app.lock`／`data/heartbeat.json`／`data/startup_status.json` 均 exists=False；port8080_connect_ex=ConnectionRefused；project_python_procs=14 **全部为历史遗留 start.py 壳**（7 对：venv stub＋base python，创建于 12-14 12:07、12-15 10:49/10:50、12-16 12:22/13:11/14:27/17:51；不持端口、无监听），非活动服务；这 14 个壳在本次装载后由 [H] 清理脚本终止。
+```
+=== r184 stop independent postcheck 2026-12-17 12:02:16 ===
+data/app.lock exists=False
+data/heartbeat.json exists=False
+data/startup_status.json exists=False
+port8080_connect_ex=ConnectionRefused
+project_python_procs=14
+  pid=31392 ppid=26144 ct=12-14 12:07:00 cmd="E:\�½��ļ���\okx_quant_trading\.venv\Scripts\python.exe" start.py 
+  pid=26712 ppid=31392 ct=12-14 12:07:00 cmd="C:\Program Files\Python312\python.exe" start.py 
+  pid=32596 ppid=4068 ct=12-15 10:49:31 cmd="E:\�½��ļ���\okx_quant_trading\.venv\Scripts\python.exe" start.py 
+  pid=28916 ppid=32596 ct=12-15 10:49:31 cmd="C:\Program Files\Python312\python.exe" start.py 
+  pid=32436 ppid=17264 ct=12-15 10:50:46 cmd="E:\�½��ļ���\okx_quant_trading\.venv\Scripts\python.exe" start.py 
+  pid=35928 ppid=32436 ct=12-15 10:50:46 cmd="C:\Program Files\Python312\python.exe" start.py 
+  pid=30080 ppid=29276 ct=12-16 12:22:18 cmd="E:\�½��ļ���\okx_quant_trading\.venv\Scripts\python.exe" start.py 
+  pid=22884 ppid=30080 ct=12-16 12:22:18 cmd="C:\Program Files\Python312\python.exe" start.py 
+  pid=25504 ppid=35232 ct=12-16 13:11:20 cmd="E:\�½��ļ���\okx_quant_trading\.venv\Scripts\python.exe" start.py 
+  pid=26596 ppid=25504 ct=12-16 13:11:20 cmd="C:\Program Files\Python312\python.exe" start.py 
+  pid=8108 ppid=25972 ct=12-16 14:27:06 cmd="E:\�½��ļ���\okx_quant_trading\.venv\Scripts\python.exe" start.py 
+  pid=26844 ppid=8108 ct=12-16 14:27:06 cmd="C:\Program Files\Python312\python.exe" start.py 
+  pid=34184 ppid=20272 ct=12-16 17:51:58 cmd="E:\�½��ļ���\okx_quant_trading\.venv\Scripts\python.exe" start.py 
+  pid=27508 ppid=34184 ct=12-16 17:51:58 cmd="C:\Program Files\Python312\python.exe" start.py 
+```
+- 要点：停栈前在途单普查 0 笔（干净）；通知 6 个活动进程退出并全部退出；app.lock／heartbeat／startup_status 清理；8080 已释放。stop.py 不触碰交易所持仓与条件单。
+
+## [D] 启动与就绪（OKXQT_SHADOW_MIRROR=off；engine pid 36084；boot 6b76165/tree_clean=true）
+- 启动：12:02:49 以 `OKXQT_SHADOW_MIRROR=off` 执行 `start.py`（r184_start.ps1：WorkingDirectory=项目根，WindowStyle Hidden，未加 stdin 重定向，未改 .env/config）；launched_pid=`9884`（r184_start_launch.out）。
+- 新活动栈（psutil 实测，2026-12-17 12:13）：start venv stub 9884 → base start.py 24028 → ①watchdog venv 18916 → base watchdog 10344 → main venv 10820 → engine base main.py **36084**；②dashboard venv 14540 → base dashboard_api.py 32280；另有 4 个 conhost 子进程（26880/29508/34820/6248）；`data/app.lock`=36084。
+- `data/boot_fingerprint.json`：`commit=6b76165 / role=engine / pid=36084 / recorded_at=2026-12-17T12:02:56 / python=3.12.4 / tree_clean=true / dirty_count=0 / dirty_py=[] / config_dirty=[] / tree_gaps=[]`。
+- 就绪与健康：首条引擎日志 12:03:03；`/api/health` 12:03:59（sample0）即 HTTP 200 `status=ok / trading_engine=healthy / watchdog_phase=running / heartbeat_age_seconds=1 / restart_count=0`；8 个观察样本（12:03:59–12:07:30）与 final check（12:10:28）全部 200/ok/healthy/running/restart_count=0；heartbeat status=running 持续推进（12:03:58 uptime 60s → 12:08:28 uptime 331s）；risk_status writer=engine/36084、is_paused=False（全程）；manual_protection published_pid=36084 自 12:04:52 起。
+- TrendScanner：12:03:20.603 启动（top_n=24, interval=60s）；首轮 12:04:35.289 完成 24/24 ok（74.51s），其后 12:05:22.291／12:06:27.487／12:07:12.833／12:08:23.432／12:09:15.299／12:10:24.502 共 8 轮全部 `24/24 ok, errors=0`（duration 36.52–74.51s）。
+
+## [E] r184 修复目标只读验收（核心）
+### E1 快照 `gainers` 段（`data/trend_scan_snapshot.json`）
+- sample0（12:03:59）与 sample1（12:04:30）读到旧快照 `ts=2026-12-17T11:58:59`，keys 无 `gainers`（新引擎首轮扫描尚未完成，属正常过渡）。
+- sample2（12:05:00）起读到新快照 `ts=12:03:20`：keys 含 `gainers`，`rows=20 stale=False errors=[] eligible=118 up=78 down=40 focus_rows=[] pool_rows=[]`；之后 12:04:36（sample3/4）、12:05:36（sample5/6）、12:06:36（sample7）、12:08:36（API 检查）持续含 `gainers` 且 `stale=False errors=[] rows=20`。
+- 12:08:36 快照：`gainers.summary={'down': 39, 'eligible': 119, 'flat': 0, 'returned': 20, 'total_tickers': 574, 'up': 80}`；`gainers.readonly=True`；`source=okx_public:/api/v5/market/tickers?instType=SWAP`；`focus_reference={'candidate_pool': ['XRP','SUI','ARB'], 'candidate_pool_mode': True, 'enabled': True, 'focus_symbol': 'XRP', 'note': '只读快照，仅用于观察榜单与候选池的关系，不参与交易判定', 'single_position': True}`。
+- 当前 Top-20 内无候选池币（XRP/SUI/ARB）也无聚焦币，因此 `pool_rows=[]`、`focus_rows=[]`：是榜单事实而非标注缺失（行 schema 含 `in_candidate_pool`／`is_focus`，`row_keys` 共 13 字段：base/change_24h_pct/high_24h/in_candidate_pool/is_focus/last/liquidity_tier/low_24h/open_24h/rank/spread_bp/symbol/turnover_24h）。
+### E2 只读 API 检查（live_fix_stage/r184_api_check.py，12:10:20 运行，不打印 token）
+```
+unauth /api/trend/gainers -> 401
+auth /api/trend/gainers -> 200 bytes= 6014
+  keys= ['available', 'gainers', 'path', 'snapshot_ts'] available= True path= data/trend_scan_snapshot.json snapshot_ts= 2026-12-17T12:08:36
+  gainers: ts= 2026-12-17T12:08:36 stale= False errors= [] readonly= True source= okx_public:/api/v5/market/tickers?instType=SWAP
+  summary= {'down': 39, 'eligible': 119, 'flat': 0, 'returned': 20, 'total_tickers': 574, 'up': 80}
+  focus_reference= {'candidate_pool': ['XRP', 'SUI', 'ARB'], 'candidate_pool_mode': True, 'enabled': True, 'focus_symbol': 'XRP', 'note': '只读快照，仅用于观察榜单与候选池的关系，不参与交易判定', 'single_position': True}
+  rows= 20 top3= [(1, 'NOT-USDT-SWAP', 94.71), (2, 'AEON-USDT-SWAP', 36.03), (3, 'SNXX-USDT-SWAP', 23.22)]
+  any_nonpositive= False
+  pool_rows= []
+  focus_rows= []
+  row_keys= ['base', 'change_24h_pct', 'high_24h', 'in_candidate_pool', 'is_focus', 'last', 'liquidity_tier', 'low_24h', 'open_24h', 'rank', 'spread_bp', 'symbol', 'turnover_24h']
+auth /api/trend/scan -> 200 bytes= 14015
+  keys= ['available', 'snapshot'] available= True
+  snapshot keys= ['duration_sec', 'error_count', 'gainers', 'params', 'rows', 'schema_version', 'stale', 'ts', 'universe']
+  snapshot ts=2026-12-17T12:08:36 stale=False error_count=0 rows=24 universe={'coverage_pct': 100.0, 'meta': {'eligible': 119, 'eligible_symbols': ['BTC-USDT-SWAP', 'ETH-USDT-SWAP', 'SOXL-USDT-SWAP', 'ZEC-USDT-SWAP', 'SNDK-USDT-SWAP', 'SOL-USDT-SWAP', 'NVDA-USDT-SWAP', 'ANTHROPIC-USDT-SWAP', 'XAU-USDT-SWAP', 'HYPE-USDT-SWAP', 'MU-USDT-SWAP', 'DOGE-USDT-SWAP', 'XRP-USDT-SWAP', 'SKHYNIX-USDT-SWAP', 'PEPE-USDT-SWAP', 'SOXS-USDT-SWAP', 'BTW-USDT-SWAP', 'TRUMP-USDT-SWAP', 'STRK-USDT-SWAP', 'EDEN-USDT-SWAP', 'O-USDT-SWAP', 'SPCX-USDT-SWAP', 'KORU-USDT-SWAP', 'XAG-USDT-SWAP', 'WLD-USDT-SWAP', 'NEAR-USDT-SWAP', 'SKHY-USDT-SWAP', 'QQQ-USDT-SWAP', 'SNXX-USDT-SWAP', 'PIEVERSE-USDT-SWAP', 'LTC-USDT-SWAP', 'BASED-USDT-SWAP', 'RIVER-USDT-SWAP', 'CL-USDT-SWAP', 'ENA-USDT-SWAP', 'MSTR-USDT-SWAP', 'BNB-USDT-SWAP', 'PUMP-USDT-SWAP', 'SUI-USDT-SWAP', 'GRVT-USDT-SWAP', 'UNI-USDT-SWAP', 'LIT-USDT-SWAP', 'BARD-USDT-SWAP', 'LINK-USDT-SWAP', 'FIL-USDT-SWAP', 'ADA-USDT-SWAP', 'CRCL-USDT-SWAP', 'BCH-USDT-SWAP', 'TQQQ-USDT-SWAP', 'GOOGL-USDT-SWAP', 'CFX-USDT-SWAP', 'JELLYJELLY-USDT-SWAP', 'UNITREE-USDT-SWAP', 'AAVE-USDT-SWAP', 'ZHONGJI-USDT-SWAP', 'INIT-USDT-SWAP', 'INTC-USDT-SWAP', 'NOT-USDT-SWAP', 'ORCL-USDT-SWAP', 'OKB-USDT-SWAP', 'TAO-USDT-SWAP', 'AMD-USDT-SWAP', 'MINIMAX-USDT-SWAP', 'TSLA-USDT-SWAP', 'AVAX-USDT-SWAP', 'ARB-USDT-SWAP', 'VVV-USDT-SWAP', 'PONS-USDT-SWAP', 'ZHIPU-USDT-SWAP', 'NBIS-USDT-SWAP', 'EWY-USDT-SWAP', 'CRWV-USDT-SWAP', 'TRX-USDT-SWAP', 'XPL-USDT-SWAP', 'TRUTH-USDT-SWAP', 'ALGO-USDT-SWAP', 'DOT-USDT-SWAP', 'ONDO-USDT-SWAP', 'AAPL-USDT-SWAP', 'NG-USDT-SWAP', 'BZ-USDT-SWAP', 'SPY-USDT-SWAP', 'WLFI-USDT-SWAP', 'SQQQ-USDT-SWAP', 'MON-USDT-SWAP', 'DRAM-USDT-SWAP', 'STRN-USDT-SWAP', 'META-USDT-SWAP', 'UVXY-USDT-SWAP', 'INJ-USDT-SWAP', 'USELESS-USDT-SWAP', 'GRAM-USDT-SWAP', 'OP-USDT-SWAP', 'CBRS-USDT-SWAP', 'CAP-USDT-SWAP', 'MRVL-USDT-SWAP', 'APT-USDT-SWAP', 'XLM-USDT-SWAP', 'WOO-USDT-SWAP', 'AEON-USDT-SWAP', 'FARTCOIN-USDT-SWAP', 'PENGU-USDT-SWAP', 'ETC-USDT-SWAP', 'LITE-USDT-SWAP', 'ICP-USDT-SWAP', 'SENT-USDT-SWAP', 'AAOI-USDT-SWAP', 'MUU-USDT-SWAP', 'EDGE-USDT-SWAP', 'AVGO-USDT-SWAP', 'HBAR-USDT-SWAP', 'NES-USDT-SWAP', 'SHIB-USDT-SWAP', 'RAVE-USDT-SWAP', 'TIA-USDT-SWAP', 'MEME-USDT-SWAP', 'ZRO-USDT-SWAP', 'SAMSUNG-USDT-SWAP', 'SKDD-USDT-SWAP'], 'filters': {'inst_suffix': '-USDT-SWAP', 'max_spread_bp': 20.0, 'min_turnover': 5000000.0, 'state': 'live', 'top_n': 24}, 'total_tickers': 574}, 'selected': 24} duration_sec=38.98 schema_version=1
+  snapshot.gainers keys= ['errors', 'filters', 'focus_reference', 'note', 'params', 'readonly', 'rows', 'schema_version', 'source', 'stale', 'summary', 'ts']
+  snapshot.gainers ts=2026-12-17T12:08:36 stale=False readonly=True source=okx_public:/api/v5/market/tickers?instType=SWAP errors=[] rows=20 summary={'down': 39, 'eligible': 119, 'flat': 0, 'returned': 20, 'total_tickers': 574, 'up': 80}
+  snapshot.params= {'adx_floor': 15.0, 'adx_saturation': 60.0, 'interval_sec': 60, 'max_spread_bp': 20.0, 'min_turnover_usdt': 5000000.0, 'rank_weights': {'liquidity': 0.3, 'momentum': 0.2, 'trend': 0.5}, 'top_n': 24}
+auth /api/trend/gainers repeat -> 200 Cache-Control= no-store, no-cache, must-revalidate, private
+GET / -> 200 bytes= 253348
+  html has '24h 涨幅榜': True
+  html has 'gainersTable': True
+  html has 'gainersFilter': True
+  html has 'loadGainersTab': True
+  html has '/api/trend/gainers': True
+  html has '不参与聚焦分配': True
+```
+- 要点：未认证 `/api/trend/gainers` → 401（鉴权中间件有效）；带 `.env` DASHBOARD_TOKEN 认证 → 200，bytes=6014，`available=True`，`snapshot_ts=2026-12-17T12:08:36`，`path=data/trend_scan_snapshot.json`；`gainers` 中 `stale=False errors=[] readonly=True`，Top-3 为 NOT +94.71%／AEON +36.03%／SNXX +23.22%，20 行全部正涨幅（`any_nonpositive=False`）；重复请求 200，`Cache-Control: no-store, no-cache, must-revalidate, private`。
+- `/api/trend/scan` → 200，`available=True`，`snapshot` 结构与旧版一致并新增 `gainers` 子段（snapshot ts=12:08:36, stale=False, error_count=0, rows=24, universe coverage_pct=100.0；params: top_n 24, interval_sec 60, min_turnover_usdt 5,000,000.0, max_spread_bp 20.0）；`gainers` 内另含 params/filters/schema_version/note。旧响应顶层结构保持 `{available, snapshot}`，未破坏既有调用方。
+### E3 看板静态资源与只读声明
+- `GET /` → 200，bytes=253348；HTML 标记逐一命中：`'24h 涨幅榜' True`、`'gainersTable' True`、`'gainersFilter' True`、`'loadGainersTab' True`、`'/api/trend/gainers' True`、`'不参与聚焦分配' True`。
+- 验证缺口（如实记录）：本环境无可用无头浏览器/Node，未在真实浏览器中点击筛选按钮做交互渲染实测；已通过 GET / HTML 标记＋接口返回 schema/数据实测验证；浏览器视觉/interaction 由用户打开看板或后续浏览器会话复核。
+### E4 只读边界与交易路径影响
+- 整个观察窗（12:03:59–12:07:30）`alloc_decisions total=0`（无新开仓决策产生），日志 `Position opened=0`、`Position fully closed=0`、`close_ignored=0`、`ghost_close=0`；`pending=0`；未出现任何由新模块触发的下单/撤单/改单调用（新增模块为纯函数，路由 GET-only，HTML 仅展示）。
+- 既有持仓/保护单未因 r184 改变；唯一变化是引擎自身 `ConditionalOrderManager.tighten_stop_loss` 的 trailing 更新（见 [F]）。TrendScanner 8 轮 24/24 ok、零 403、零 Traceback。
+
+## [F] 末次只读探针（12:08:35，live_fix_stage/r184_load_final_probe.out 原文；.err 仅 4 行 ANSI 色 import 日志，略去）
+```
+=== r182 load probe [r184_load_final] 2026-12-17 12:08:35 ===
+[hb] pid=36084 status=running uptime=331s last_update=2026-12-17T12:08:28.475418
+[boot] {"commit": "6b76165", "role": "engine", "pid": 36084, "epoch": 1797480176.819403, "recorded_at": "2026-12-17T12:02:56", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "tree_digest": "clean", "dirty_count": 0, "dirty_py": [], "dirty_py_truncated": 0, "config_dirty": [], "tree_gaps": []}
+[client] is_testnet=False
+
+=== OKX read-only ===
+[ticker] BTC-USDT-SWAP last=45105.6 bid=45105.5 ask=45105.6 ts=1797480516775
+[ticker] SUI-USDT-SWAP last=0.5359 bid=0.5359 ask=0.536 ts=1797480516712
+[account] USDT cashBal=482.6904179807986 availBal=482.6904179807986 frozenBal=1.1252146223113741 eq=483.81563260311 totalEq=483.20395331070904 uTime=1797480517490
+[positions] count=1
+   XRP-USDT-SWAP      posSide=long pos=0.03 avgPx=0.738 markPx=0.7441 upl=0.0183 lever=2 mgnMode=isolated cTime=1797417180095
+[pending] count=0
+[algo] total=4
+   algoId=4191445357941207042 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.04 state=live slTriggerPx= tpTriggerPx=0.748 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitXRPUSDTSWAPlong0748e4d cTime=1797417205827 uTime=1797417205827
+   algoId=4191445593828864001 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.01 state=live slTriggerPx= tpTriggerPx=0.7542 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitXRPUSDTSWAPlong07542e4 cTime=1797417212857 uTime=1797417212857
+   algoId=4191445627819503617 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.04 state=live slTriggerPx= tpTriggerPx=0.7679 slOrdPx= tpOrdPx=-1 reduceOnly=true algoClOrdId=takeprofitXRPUSDTSWAPlong07679e4 cTime=1797417213870 uTime=1797417213870
+   algoId=4193564052222095363 instId=XRP-USDT-SWAP side=sell posSide=net ordType=conditional sz=0.03 state=live slTriggerPx=0.7328 tpTriggerPx= slOrdPx=-1 tpOrdPx= reduceOnly=true algoClOrdId=stoplossXRPUSDTSWAPlong073659c09 cTime=1797480347837 uTime=1797480347837
+
+=== local state (read-only) ===
+[conditional_orders] saved_at=2026-12-17T12:08:33.945664 version=2 active=4 pending=0 failed=0
+   4191445357941207042 XRP-USDT-SWAP side=long type=take_profit price=0.748 qty=4.0 is_new=None validation=None placed_ts=1797417206.5841453
+   4191445593828864001 XRP-USDT-SWAP side=long type=take_profit price=0.7542 qty=1.0 is_new=None validation=None placed_ts=1797417213.61717
+   4191445627819503617 XRP-USDT-SWAP side=long type=take_profit price=0.7679 qty=4.0 is_new=None validation=None placed_ts=1797417215.033677
+   4193564052222095363 XRP-USDT-SWAP side=long type=stop_loss price=0.7328 qty=3.0 is_new=False validation=confirmed placed_ts=1797480348.226763
+[position_state] ts=2026-12-17T12:07:20.779797 keys=['XRP-USDT-SWAP:long']
+   XRP-USDT-SWAP:long qty=0.03 avg_cost=0.738 mark=0.7445 strategy=grid status=active
+[risk_status] last_update=2026-12-17T12:08:27.644502 current_equity=483.8320142985676 effective_peak=483.83411551403424 peak_equity=909.4969693027576 is_paused=False writer={'role': 'engine', 'pid': 36084, 'claimed': True, 'entry': 'main.py'}
+[kill_switch] {"enabled": false, "reason": "r150 21U growth plan: L0 was auto-armed at 16:03 (risk_volatility 0.8754>0.6); 0 positions, equity 21.03, 21U bounds applied, operator approved release", "enabled_by": "ops_agent_r150:operator_signed", "arm_class": "unknown", "triggered_at": null, "history": [{"action":
+[manual_override] count=2 keys=['TRUTH-USDT-SWAP:long', 'JELLYJELLY-USDT-SWAP:short']
+[manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False published_pid=36084
+[equity_monitor_state] saved_at=2026-12-17T12:08:20.272528 last_known_equity=483.8320142985676 baseline_equity=481.9749973331041 profit_reserve_baseline=481.9749973331041 position_multiplier=1.0 flows=18
+   flow {"type": "deposit", "timestamp": "2026-12-12T11:52:06.349458", "amount": 2.5104045446220002, "equity_after": 47.533026373338764}
+   flow {"type": "deposit", "timestamp": "2026-12-12T12:38:39.004936", "amount": 3.8456780181776624, "equity_after": 51.95947225510231}
+   flow {"type": "deposit", "timestamp": "2026-12-12T18:24:22.008737", "amount": 4.9784402035143245, "equity_after": 55.30470163397426}
+   flow {"type": "withdrawal", "timestamp": "2026-12-14T09:03:09.835732", "amount": -24.681780688008626, "equity_after": 30.615982781079683}
+   flow {"type": "withdrawal", "timestamp": "2026-12-15T18:36:58.472749", "amount": -7.12e-08, "equity_after": 30.101160447281977}
+   flow {"type": "deposit", "timestamp": "2026-12-16T08:55:31.500259", "amount": 451.8, "equity_after": 481.9749973331041}
+[orders.db] status_counts={'cancelled': 578, 'filled': 2024, 'rejected': 15352} max_rowid=17954
+   row (17937, 'okxqttrenARBSWA1797365932477tptp', 'ARB-USDT-SWAP', 'buy', 'rejected', 0.0, None, None)
+   row (17954, 'okxqtprofXRPSWA1797472147731take', 'XRP-USDT-SWAP', 'sell', 'filled', 2.0, '4193289057042411521', None)
+[trading.db] trade_records=857 open=1
+   open ('4191444494485008385', 'XRP-USDT-SWAP', 'long', 3.0, 0.738, 'manual', '2026-12-16 18:33:01.949092')
+   latest ('1a745366-79fe-497c-befa-63f8098827d4', 'TRUTH-USDT-SWAP', 'long', 67800.0, 'closed', 'orphaned_cleanup', 0.5776560000000001, '2026-12-16 20:39:13.171000')
+   latest ('4191444494485008385', 'XRP-USDT-SWAP', 'long', 3.0, 'open', 'manual', 0.0164, None)
+   latest ('02de9ae4-add8-42a9-80fa-716489790b07', 'XRP-USDT-SWAP', 'long', 8.0, 'closed', 'superseded_sync_placeholder', 0.0, '2026-12-16 17:56:12.103665')
+
+=== done ===
+```
+- 与 pre-probe 对照：engine pid 32984（796793d）→ **36084（6b76165/tree_clean=true）**；is_testnet=False；positions 1→1（XRP-USDT-SWAP long pos=0.03 avgPx=0.738，mark 0.7441，upl +0.0183，2x isolated，cTime 1797417180095 不变）；pending 0→0；USDT cashBal=availBal=482.6904179807986（不变）、frozenBal 1.1255146223113741→1.1252146223113741、eq 483.81593260310996→483.81563260311、totalEq 483.19941429452393→483.20395331070904。
+- algo 4→4（全部 XRP reduceOnly，条件单）：
+  - TP `4191445357941207042` sz 0.04 @0.748（不变）
+  - TP `4191445593828864001` sz 0.01 @0.7542（不变）
+  - TP `4191445627819503617` sz 0.04 @0.7679（不变）
+  - SL 旧 `4191444942235348993` sz 0.08 @0.7144 → 新 **`4193564052222095363` sz 0.03 @0.7328** reduceOnly=true，algoClOrdId `stoplossXRPUSDTSWAPlong073659c09`，cTime 1797480347837。来源：日志 12:05:48.377 `core.conditional_order_manager:tighten_stop_loss:1694 - [SL_SYNC] XRP-USDT-SWAP trailing(strategy): exchange SL 0.714400 -> 0.732800 (algoId=4193564052222095363)`；17:07:05.394 另有 `skip: new=0.733400 vs tightest=0.732800 (< min_step 0.15%)`（SL_SYNC 共 2 条）。旧 SL 已不在 live 列表；新 SL 数量 0.03 与当前持仓 0.03 一致；3 张 TP 名义 sz 合计 0.09 仍大于持仓 0.03（均 reduceOnly，触发时最多减至 0、不会反向开空；此为既有披露项，本轮未动）。r183 时点未认领 ORPHAN SL `4191368108491649027` 在本轮 pre/final 探针均不在 live 列表，非本会话操作，去向未核对。
+- 本地 `conditional_orders.json`：pre saved_at 12:01:48 active=4 pending=0 failed=0（4 条同 algoId）→ final saved_at 12:08:33.945664 active=4 pending=0 failed=0：3 TP 不变＋SL `4193564052222095363` price=0.7328 qty=3.0 validation=confirmed placed_ts=1797480348.226763（4 条 XRP long 条件单，本地与交易所 4 张一一对应）。
+- `position_state.json` 12:07:20.779797：XRP-USDT-SWAP:long qty=0.03 avg_cost=0.738 mark=0.7445 strategy=grid status=active；`risk_status.json` 12:08:27.644502：current_equity=483.8320142985676、effective_peak=483.83411551403424、peak_equity=909.4969693027576、is_paused=False、writer=engine/36084；`kill_switch_state.json` enabled=false；`equity_monitor_state.json` 12:08:20.272528：last_known_equity=483.8320142985676、baseline=profit_reserve_baseline=481.9749973331041、position_multiplier=1.0、flows=18（无新增出入金）。
+- 手动覆盖/保护：`manual_override_positions.json` count=2（TRUTH-USDT-SWAP:long、JELLYJELLY-USDT-SWAP:short，记录保留未删）；`manual_protection_status.json` 12:08:33：protected=[]、coverage_ok=True、ownership_ok=True、degraded=False、writer/pid=36084。日志 12:04:17.312/.313/.315 共 3 条 CRITICAL 为 `#129 正解A`：TRUTH/JELLYJELLY 连续 2 次经交易所确认无持仓 ⇒ 从本次豁免发布的保护集合中摘除（登记仍留在文件里；若重新出现持仓立即恢复保护），属设计内行为。
+- `orders.db`：pre 与 final 完全一致 `{'cancelled': 578, 'filled': 2024, 'rejected': 15352}`，max rowid=17954（无新增订单）。
+- `trading.db`：trade_records 865→857、open 1→1，**非删除**：启动时 DataCleaner `Order sharding: archived 8 closed trades into months ['202610']`（12:03:48.532/533），只读复核 `trade_records_202610` 130→138 行；865+130=995 与 857+138=995 持平。启动备份 `backups/trading_20261217_120257.db` 存在（132,096,000 字节，mtime 12:02:57）。唯一 open 记录不变（`4191444494485008385` XRP long 3.0 @0.738 manual）。
+
+## [G] 启动后日志审计（只读；SINCE=2026-12-17 12:03:00，CUTOFF=12:10:29，pid=36084；live_fix_stage/r184_final_check.out）
+```
+=== r184 final check 2026-12-17 12:10:28 ===
+health: http=200 status=ok trading_engine=healthy watchdog=running heartbeat_age=9 restart_count=0
+engine pid=36084 name=python.exe cmd=C:\Program Files\Python312\python.exe E:\新建文件夹\okx_quant_trading\main.py
+engine descendants(1)=[36084]
+project start.py shells now: [9884, 24028]
+log_file=trading_2026-12-17.log size=22284950 lines(pidsince)=2197 first=2026-12-17 12:03:03 last=2026-12-17 12:10:29
+counts: WARN=114 ERR=6 CRIT=4 traceback=0 403=0 #368=0 #486=1 anomaly=0 qtydrift=0 SL_SYNC=2 opened=0 closed=0 close_ignored=0 ghost_close=0 netdown=0 degraded_sync=0
+more: grid_health_lines=0 grid_degraded=0 grid_healed=0 recon_mismatch=5 recon_unmatched=1 pnl_gap=2 auto_repaired=1 startup_sl_reconcile=1 sharding=1 ema_removed=6
+--- ERROR/CRITICAL lines ---
+2026-12-17 12:03:18.037 | CRITICAL | engine    | pid=36084 | - | risk.global_risk:_check_account_risk:1139 - #486 权益未可信（483.83 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步
+2026-12-17 12:03:40.920 | ERROR    | engine    | pid=36084 | - | core.position_manager:_sync_positions:598 - Failed to sync positions: TimeoutError: 
+2026-12-17 12:04:17.312 | CRITICAL | engine    | pid=36084 | - | kernel.manual_override_liveness:observe:144 - #129 正解A: 豁免 JELLYJELLY-USDT-SWAP 连续 2 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；该 symbol 若重新出现持仓会立即恢复保护）
+2026-12-17 12:04:17.313 | CRITICAL | engine    | pid=36084 | - | kernel.manual_override_liveness:observe:144 - #129 正解A: 豁免 TRUTH-USDT-SWAP 连续 2 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；该 symbol 若重新出现持仓会立即恢复保护）
+2026-12-17 12:04:17.315 | CRITICAL | engine    | pid=36084 | - | orchestration.scheduler._override_liveness:published_symbols:64 - #129 正解A: 本次豁免发布摘除 2 个 symbol 的保护 ['JELLYJELLY-USDT-SWAP', 'TRUTH-USDT-SWAP']（判据＝交易所连续确认无持仓，与登记年龄无关；同一集合只报一次，变化才报——#149/#210）
+2026-12-17 12:05:03.052 | ERROR    | engine    | pid=36084 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError: 
+2026-12-17 12:05:47.987 | ERROR    | engine    | pid=36084 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError: 
+2026-12-17 12:06:00.386 | ERROR    | engine    | pid=36084 | - | core.position_manager:_check_account_risk:883 - Account risk check error: TimeoutError: 
+2026-12-17 12:06:28.387 | ERROR    | engine    | pid=36084 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError: 
+2026-12-17 12:08:48.281 | ERROR    | engine    | pid=36084 | - | execution.order_synchronizer:_perform_reconciliation:598 - #169 Reconciliation: failed to fetch exchange positions: TimeoutError: 
+--- selected key lines ---
+2026-12-17 12:03:12.029 | INFO     | engine    | pid=36084 | - | kernel.manual_override_visibility:report_findings:180 - [manual-override-visibility][whitelist_loaded] 豁免表已加载: 2 条生效，路径=E:\新建文件夹\okx_quant_trading\data\manual_override_positions.json
+2026-12-17 12:03:12.094 | INFO     | engine    | pid=36084 | - | core.data_cleaner:__init__:182 - DataCleaner v2.0 initialized: T1=15min, T2=30min, T3=60min, T4=24h, budget=30s, archive=True
+2026-12-17 12:03:12.094 | INFO     | engine    | pid=36084 | - | orchestration.scheduler._config_builder:_init_order_safety_components:484 - DataCleaner initialized
+2026-12-17 12:03:12.155 | INFO     | engine    | pid=36084 | - | orchestration.scheduler._config_builder:_init_analysis_components:540 - MarketTrendScanner initialized (enabled=True, top_n=24, interval=60s)
+2026-12-17 12:03:17.270 | WARNING  | engine    | pid=36084 | - | risk.global_risk:_initialize_equity:474 - Startup drawdown 46.80% >= tier2 15.00% (peak=909.50, current=483.83). Effective peak reset to current equity to break drawdown death spiral. Historical peak preserved for audit.
+2026-12-17 12:03:20.603 | INFO     | engine    | pid=36084 | - | services.market_trend_scanner:start:397 - TrendScanner started (top_n=24, interval=60s)
+2026-12-17 12:03:28.059 | INFO     | engine    | pid=36084 | - | execution.order_persistence:run:888 - [order_persistence] startup sync: local=0 exchange=0 aligned=0 inserted=0 dirty=0 ok=True
+2026-12-17 12:03:28.065 | INFO     | engine    | pid=36084 | - | core.data_cleaner:start:245 - DataCleaner v2.0: 4-tier cleanup loops started
+2026-12-17 12:03:28.066 | INFO     | engine    | pid=36084 | - | orchestration.scheduler._scheduler:start:153 - DataCleaner started
+2026-12-17 12:03:28.073 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_tier_loop:258 - DataCleaner Tier1 loop started (interval=15min)
+2026-12-17 12:03:28.107 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_cleanup_trade_journal:1064 - DataCleaner Memory: trade_journal cleaned 50991 entries
+2026-12-17 12:03:28.108 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_tier_loop:258 - DataCleaner Tier2 loop started (interval=30min)
+2026-12-17 12:03:28.109 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_cleanup_db_light:323 - DataCleaner: DB size 126.0MB > threshold 50MB, intensifying cleanup
+2026-12-17 12:03:28.256 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_tier_loop:258 - DataCleaner Tier3 loop started (interval=60min)
+2026-12-17 12:03:28.566 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_cleanup_db_full:416 - DataCleaner T3 DB: cleaned equity_curve(11)
+2026-12-17 12:03:28.662 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_refresh_strategy_performance:681 - DataCleaner: strategy_performance refreshed (15 rows)
+2026-12-17 12:03:28.663 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_tier_loop:258 - DataCleaner Tier4 loop started (interval=24h)
+2026-12-17 12:03:28.664 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_maybe_vacuum:1165 - DataCleaner: starting VACUUM (db size: 126.0 MB)...
+2026-12-17 12:03:45.332 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_maybe_vacuum:1177 - DataCleaner: VACUUM completed, 126.0MB → 126.0MB (freed 0.0 KB)
+2026-12-17 12:03:48.482 | DEBUG    | engine    | pid=36084 | - | core.data_cleaner:_run_integrity_check:704 - DataCleaner: DB integrity check passed
+2026-12-17 12:03:48.532 | INFO     | engine    | pid=36084 | - | data.sqlite_storage:archive_closed_trades:1159 - Order sharding: archived 8 closed trades into months ['202610']
+2026-12-17 12:03:48.533 | INFO     | engine    | pid=36084 | - | core.data_cleaner:_run_order_sharding:610 - DataCleaner: order sharding archived 8 closed trades into months ['202610']
+2026-12-17 12:03:48.547 | DEBUG    | engine    | pid=36084 | - | core.data_cleaner:_run_wal_checkpoint:621 - DataCleaner: WAL checkpoint (TRUNCATE) completed
+2026-12-17 12:03:48.562 | INFO     | engine    | pid=36084 | - | orchestration.scheduler._monitoring:_start_monitoring_components:122 - Event order state reconcile completed at startup
+2026-12-17 12:03:48.748 | INFO     | engine    | pid=36084 | - | orchestration.scheduler._monitoring:_reconcile_stop_loss_states:167 - Startup stop-loss reconcile: active=['XRP-USDT-SWAP'], cleaned=0
+2026-12-17 12:04:15.679 | INFO     | engine    | pid=36084 | - | execution.order_synchronizer:_perform_reconciliation:660 - Reconciliation auto-repaired 0 orders, 1 positions
+2026-12-17 12:04:15.680 | WARNING  | engine    | pid=36084 | - | monitoring.alert_manager:send_alert:120 - Alert [reconciliation_mismatch]: 对账发现差异: 订单0个, 持仓1个
+2026-12-17 12:04:17.312 | CRITICAL | engine    | pid=36084 | - | kernel.manual_override_liveness:observe:144 - #129 正解A: 豁免 JELLYJELLY-USDT-SWAP 连续 2 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；该 symbol 若重新出现持仓会立即恢复保护）
+2026-12-17 12:04:17.313 | CRITICAL | engine    | pid=36084 | - | kernel.manual_override_liveness:observe:144 - #129 正解A: 豁免 TRUTH-USDT-SWAP 连续 2 次经交易所确认无持仓 ⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；该 symbol 若重新出现持仓会立即恢复保护）
+2026-12-17 12:04:17.315 | CRITICAL | engine    | pid=36084 | - | orchestration.scheduler._override_liveness:published_symbols:64 - #129 正解A: 本次豁免发布摘除 2 个 symbol 的保护 ['JELLYJELLY-USDT-SWAP', 'TRUTH-USDT-SWAP']（判据＝交易所连续确认无持仓，与登记年龄无关；同一集合只报一次，变化才报——#149/#210）
+2026-12-17 12:04:35.289 | DEBUG    | engine    | pid=36084 | - | services.market_trend_scanner:scan_once:555 - TrendScanner scan done: 24/24 ok, duration=74.51s, errors=0
+2026-12-17 12:05:03.053 | DEBUG    | engine    | pid=36084 | - | monitoring.alert_manager:send_alert:101 - Alert content dedup: reconciliation_mismatch:对账发现差异: 订单#个, 持仓#个
+2026-12-17 12:05:22.291 | DEBUG    | engine    | pid=36084 | - | services.market_trend_scanner:scan_once:555 - TrendScanner scan done: 24/24 ok, duration=45.97s, errors=0
+2026-12-17 12:05:47.988 | DEBUG    | engine    | pid=36084 | - | monitoring.alert_manager:send_alert:101 - Alert content dedup: reconciliation_mismatch:对账发现差异: 订单#个, 持仓#个
+2026-12-17 12:05:48.377 | INFO     | engine    | pid=36084 | - | core.conditional_order_manager:tighten_stop_loss:1694 - [SL_SYNC] XRP-USDT-SWAP trailing(strategy): exchange SL 0.714400 -> 0.732800 (algoId=4193564052222095363)
+2026-12-17 12:06:27.487 | DEBUG    | engine    | pid=36084 | - | services.market_trend_scanner:scan_once:555 - TrendScanner scan done: 24/24 ok, duration=51.17s, errors=0
+2026-12-17 12:06:28.388 | DEBUG    | engine    | pid=36084 | - | monitoring.alert_manager:send_alert:101 - Alert content dedup: reconciliation_mismatch:对账发现差异: 订单#个, 持仓#个
+2026-12-17 12:07:05.394 | DEBUG    | engine    | pid=36084 | - | core.conditional_order_manager:_sl_sync_step_ok:1580 - [SL_SYNC] XRP-USDT-SWAP skip: new=0.733400 vs tightest=0.732800 (< min_step 0.15%, long)
+2026-12-17 12:07:12.833 | DEBUG    | engine    | pid=36084 | - | services.market_trend_scanner:scan_once:555 - TrendScanner scan done: 24/24 ok, duration=36.52s, errors=0
+2026-12-17 12:08:23.432 | DEBUG    | engine    | pid=36084 | - | services.market_trend_scanner:scan_once:555 - TrendScanner scan done: 24/24 ok, duration=47.12s, errors=0
+2026-12-17 12:08:24.807 | WARNING  | engine    | pid=36084 | - | risk.pnl_reconciler:_reconcile_closed_records:252 - Reconciler unmatched 5 records: bill_size_mismatch=1, direction_mismatch=2, no_bill_in_window=2
+2026-12-17 12:08:45.207 | WARNING  | engine    | pid=36084 | - | risk.pnl_reconciler:_reconcile_account_pnl:537 - PnL 对账缺口异常: slippage_spread=+47.4427 超过阈值9.66 (DB realized=-46.9346 vs OKX total=+1.1572, funding_fee=+0.6306, unrealized=+0.0186)。缺口疑为 db 记账失真或未入账成本，禁止静默归因，需人工核对 trades/trade_records 与 
+2026-12-17 12:08:45.209 | INFO     | engine    | pid=36084 | - | risk.pnl_reconciler:_reconcile_account_pnl:560 - Account PnL reconciliation: DB=-46.9346, OKX=1.1572, unrealized=0.0186, discrepancy=48.0919, unattributed=48.0733 (funding_fee=0.6306, slippage_spread=47.4427)
+2026-12-17 12:08:48.282 | DEBUG    | engine    | pid=36084 | - | monitoring.alert_manager:send_alert:101 - Alert content dedup: reconciliation_mismatch:对账发现差异: 订单#个, 持仓#个
+2026-12-17 12:09:15.299 | DEBUG    | engine    | pid=36084 | - | services.market_trend_scanner:scan_once:555 - TrendScanner scan done: 24/24 ok, duration=38.98s, errors=0
+2026-12-17 12:10:24.502 | DEBUG    | engine    | pid=36084 | - | services.market_trend_scanner:scan_once:555 - TrendScanner scan done: 24/24 ok, duration=48.18s, errors=0
+=== done ===
+```
+- 统计口径：`trading_2026-12-17.log` 中 pid=36084 且时间戳 ≥12:03:00 的行共 2197 行（12:03:03–12:10:29）：WARNING 114／ERROR 6／CRITICAL 4；`Traceback=0`、`HTTP 403=0`、`#368=0`、`Equity anomaly=0`、`Qty drift=0`、`NETWORK-DOWN=0`、`Position synchronization degraded=0`、`Grid health status change=0`（本轮未复现 Grid degraded）。`SL_SYNC=2`（1 条 tighten 0.7144→0.7328＋1 条 skip），`Position opened=0`、`closed=0`、`close_ignored=0`、`ghost_close=0`。
+- **ERROR 6 条全部为 TimeoutError（既有 REST/代理超时族，非 r184 代码）**：12:03:40.920 `core.position_manager:_sync_positions` Failed to sync positions（1）；12:05:03.052／12:05:47.987／12:06:28.387／12:08:48.281 `execution.order_synchronizer:_perform_reconciliation` #169 failed to fetch exchange positions（4）；12:06:00.386 `core.position_manager:_check_account_risk` Account risk check error（1）。无新落点类型；r183 验收同有 REST/代理 TimeoutError 族。
+- **CRITICAL 4 条均可解释**：12:03:18.037 #486 权益未可信（启动首 tick，等首次真实同步；设计内，1 条）；12:04:17.312／.313／.315 #129 正解A 手动豁免 liveness 释放（2 条 observe＋1 条 published_symbols，见 [F]；设计内）。
+- **对账/状态告警（既有，需观察/核对）**：
+  - 12:03:48.748 `Startup stop-loss reconcile: active=['XRP-USDT-SWAP'], cleaned=0`；12:03:42.819 `P2: 本轮对账补注册止损 1 个持仓`。
+  - `reconciliation_mismatch` 5 次（12:04:15.679 auto-repaired 0 orders, 1 positions＋mismatch orders=0,positions=1；12:05:03／12:05:47／12:06:28／12:08:48 每次均紧随 #169 拉取超时，orders=0,positions=1，告警去重）；属既有对账瞬态（本地 open 记录为 manual/strategy=grid 的归属差异与超时叠加），未影响持仓及保护单。
+  - 12:08:24.807 `Reconciler unmatched 5 records: bill_size_mismatch=1, direction_mismatch=2, no_bill_in_window=2`；12:08:45.207 WARNING `PnL 对账缺口异常: slippage_spread=+47.4427 超过阈值9.66 (DB realized=-46.9346 vs OKX total=+1.1572, funding_fee=+0.6306, unrealized=+0.0186)`＋12:08:45.209 INFO `Account PnL reconciliation: ... discrepancy=48.0919, unattributed=48.0733`。既有监控告警（r183 残项已列 pnl_gap_anomaly），**非 r184 引起，需人工核对账本/账单归因，本轮未擅自处理**。
+- **启动期 DataCleaner/维护事件（引擎既有行为）**：12:03:28.107 trade_journal cleaned 50991 entries；12:03:28.109 DB 126.0MB > threshold 50MB intensifying cleanup；12:03:28.566 T3 cleaned equity_curve(11)；12:03:45.332 VACUUM 126.0→126.0MB freed 0；12:03:48.482 DB integrity check passed；12:03:48.532/533 Order sharding archived 8 closed trades → 202610；12:03:48.547 WAL checkpoint(TRUNCATE)。12:03:17.270 WARNING Startup drawdown 46.80% ≥ tier2 15% → effective peak 重置为 current（设计内防回撤死亡螺旋，历史 peak 保留）；12:03:49.051 起每轮 `[ema_trend] removed 2 stale positions: ['BTC-USDT-SWAP','ETH-USDT-SWAP']` 共 6 条（INFO，循环清理）。
+- **WARNING 114 条的主要既有族（非 r184）**：no_trade_activity 检测/处置 8 条（925 minutes）；reconciliation_mismatch 5；slow patrol I/O（fetch_open_orders 1.0–8.4s 等）若干；EnterpriseSync 100 entities stale 周期 3；Low capital utilization 0.2% (dynamic target 1%) 3；copy position analysis no_leaders 2；OOS validation FAILED grid 2；Event loop blocked ≥2s（4 次 stall，累计 9.3s）；Connectivity check WARN 1；#174 量纲门禁 1；QuantAGI assembly degraded 1；regime/strategy 注册类 1 条级若干；以及其余启动期周期告警（均既有族，未见新代码相关高频告警）。
+
+## [H] 残留 start.py 壳清理与 final check（12:08:2x–12:10:29）
+- 由头：r183 装载验收列出 14 个历史残留 start.py 壳（7 对 venv stub＋base shell，创建 12-14～12-16），用户本轮要求清理。清理脚本 `live_fix_stage/r184_cleanup_shells.py`（只读判定＋终止；只针对 cwd=项目目录、cmdline 含 start.py 的 python 进程，排除活动栈根 9884 的后代集合，且断言无监听端口；不触交易所/不写 data）。
+- 清理输出（r184_shells_cleanup.out 原文）：
+```
+active stack pids (root 9884 descendants): [6248, 9884, 10344, 10820, 14540, 18916, 24028, 26880, 29508, 32280, 34820, 36084]
+app.lock = 36084
+candidate stale start.py shell processes: 14
+  target pid=8108 ppid=25972 start=12-16 14:27:06 kids=[17264, 26844] listen=0 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+  target pid=22884 ppid=30080 start=12-16 12:22:18 kids=[] listen=0 cmd=C:\Program Files\Python312\python.exe start.py
+  target pid=25504 ppid=35232 start=12-16 13:11:20 kids=[12988, 26596] listen=0 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+  target pid=26596 ppid=25504 start=12-16 13:11:20 kids=[] listen=0 cmd=C:\Program Files\Python312\python.exe start.py
+  target pid=26712 ppid=31392 start=12-14 12:07:00 kids=[] listen=0 cmd=C:\Program Files\Python312\python.exe start.py
+  target pid=26844 ppid=8108 start=12-16 14:27:06 kids=[] listen=0 cmd=C:\Program Files\Python312\python.exe start.py
+  target pid=27508 ppid=34184 start=12-16 17:51:58 kids=[] listen=0 cmd=C:\Program Files\Python312\python.exe start.py
+  target pid=28916 ppid=32596 start=12-15 10:49:31 kids=[] listen=0 cmd=C:\Program Files\Python312\python.exe start.py
+  target pid=30080 ppid=29276 start=12-16 12:22:18 kids=[24524, 22884] listen=0 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+  target pid=31392 ppid=26144 start=12-14 12:07:00 kids=[12736, 26712] listen=0 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+  target pid=32436 ppid=17264 start=12-15 10:50:46 kids=[30964, 35928] listen=0 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+  target pid=32596 ppid=4068 start=12-15 10:49:31 kids=[21488, 28916] listen=0 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+  target pid=34184 ppid=20272 start=12-16 17:51:58 kids=[24124, 27508] listen=0 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+  target pid=35928 ppid=32436 start=12-15 10:50:46 kids=[] listen=0 cmd=C:\Program Files\Python312\python.exe start.py
+cleanup result:
+  pid=26844 -> terminated
+  pid=26596 -> terminated
+  pid=22884 -> terminated
+  pid=26712 -> terminated
+  pid=35928 -> terminated
+  pid=28916 -> terminated
+  pid=27508 -> terminated
+  pid=8108 -> terminated
+  pid=22884 -> terminated
+  pid=25504 -> terminated
+  pid=26596 -> terminated
+  pid=26712 -> terminated
+  pid=26844 -> terminated
+  pid=27508 -> terminated
+  pid=28916 -> terminated
+  pid=30080 -> terminated
+  pid=31392 -> terminated
+  pid=32436 -> terminated
+  pid=32596 -> terminated
+  pid=34184 -> terminated
+  pid=35928 -> terminated
+post-check active stack:
+  pid=6248 alive=True name=conhost.exe cmd=\??\C:\Windows\system32\conhost.exe 0x4
+  pid=9884 alive=True name=python.exe cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+  pid=10344 alive=True name=python.exe cmd=C:\Program Files\Python312\python.exe watchdog.py
+  pid=10820 alive=True name=python.exe cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe E:\新建文件夹\okx_quant_trading\main.py
+  pid=14540 alive=True name=python.exe cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe dashboard_api.py
+  pid=18916 alive=True name=python.exe cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe watchdog.py
+  pid=24028 alive=True name=python.exe cmd=C:\Program Files\Python312\python.exe start.py
+  pid=26880 alive=True name=conhost.exe cmd=\??\C:\Windows\system32\conhost.exe 0x4
+  pid=29508 alive=True name=conhost.exe cmd=\??\C:\Windows\system32\conhost.exe 0x4
+  pid=32280 alive=True name=python.exe cmd=C:\Program Files\Python312\python.exe dashboard_api.py
+  pid=34820 alive=True name=conhost.exe cmd=\??\C:\Windows\system32\conhost.exe 0x4
+  pid=36084 alive=True name=python.exe cmd=C:\Program Files\Python312\python.exe E:\新建文件夹\okx_quant_trading\main.py
+remaining stale start.py shells: []
+active_stack_alive=True app.lock=36084
+```
+- 要点：目标 14 个（8108, 22884, 25504, 26596, 26712, 26844, 27508, 28916, 30080, 31392, 32436, 32596, 34184, 35928）全部 `terminated`；活动栈 12 个进程（含 4 conhost）全部 alive；`remaining stale start.py shells: []`；`active_stack_alive=True app.lock=36084`。清理后 final check（12:10:28）`/api/health` 200 ok/healthy/running/heartbeat_age=9/restart_count=0；当前项目内 start.py 壳仅剩活动栈自身 `[9884, 24028]`（正常活动 launcher，随栈运行）。
+- 工作树/数据边界：清理未写任何 data 文件，未动活动栈，`app.lock` 仍 36084；未产生任何订单或状态变更。
+
+## [I] 观察窗采样（240s／8 样本，12:03:59–12:07:30；live_fix_stage/r184_load_observation.out 压缩表，原文件保留于会话 stage）
+| 样本 | 本地时间 | health | risk | util（ts 为时:分:秒） | cond | 快照（trend_snapshot） | 日志计数（pid=36084，SINCE 12:03:00） | alloc_decisions |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 2026-12-17 12:03:59 | 200 status=ok engine=healthy watchdog=running hb_age=1 restart_count=0 | eq=483.8326121953592 paused=False | ts=12:03:40 warming_up/boost_aggressive used=1.1249146223113742 target=0.006200712953553709 uncapped=0.657955438226791 cap=6.0 maxdep=6.0 tier=critical_low | active=4 pending=0 failed=0 | ts=2026-12-17T11:58:59 keys无gainers | lines=1265 WARN=39 ERR=1 CRIT=1 SL_SYNC=0 | total=0 allowed=0 |
+| 1 | 2026-12-17 12:04:30 | 200 status=ok engine=healthy watchdog=running hb_age=1 restart_count=0 | eq=483.83231649998226 paused=False | ts=12:04:15 warming_up/boost_aggressive used=1.1234146223113743 target=0.006200732178033878 uncapped=0.5263643505814328 cap=6.0 maxdep=6.0 tier=critical_low | active=4 pending=0 failed=0 | ts=2026-12-17T11:58:59 keys无gainers | lines=1309 WARN=43 ERR=1 CRIT=4 SL_SYNC=0 | total=0 allowed=0 |
+| 2 | 2026-12-17 12:05:00 | 200 status=ok engine=healthy watchdog=running hb_age=1 restart_count=0 | eq=483.8317107629539 paused=False | ts=12:04:15 warming_up/boost_aggressive used=1.1234146223113743 target=0.006200732178033878 uncapped=0.5263643505814328 cap=6.0 maxdep=6.0 tier=critical_low | active=4 pending=0 failed=0 | ts=2026-12-17T12:03:20 stale=False rows=20 eligible=118 up=78 down=40 focus=[] pool=[] errors=[] | lines=1363 WARN=47 ERR=1 CRIT=4 SL_SYNC=0 | total=0 allowed=0 |
+| 3 | 2026-12-17 12:05:30 | 200 status=ok engine=healthy watchdog=running hb_age=1 restart_count=0 | eq=483.83109618263984 paused=False | ts=12:05:04 warming_up/boost_aggressive used=1.1237146223113743 target=0.006200728333128308 uncapped=0.5263643505814328 cap=6.0 maxdep=6.0 tier=critical_low | active=4 pending=0 failed=0 | ts=2026-12-17T12:04:36 stale=False rows=20 eligible=118 up=78 down=40 focus=[] pool=[] errors=[] | lines=1476 WARN=55 ERR=2 CRIT=4 SL_SYNC=0 | total=0 allowed=0 |
+| 4 | 2026-12-17 12:06:00 | 200 status=ok engine=healthy watchdog=running hb_age=2 restart_count=0 | eq=483.83109618263984 paused=False | ts=12:05:46 warming_up/boost_aggressive used=1.1249146223113742 target=0.006200712953553709 uncapped=0.5263643505814328 cap=6.0 maxdep=6.0 tier=critical_low | active=4 pending=0 failed=0 | ts=2026-12-17T12:04:36 stale=False rows=20 eligible=118 up=78 down=40 focus=[] pool=[] errors=[] | lines=1564 WARN=62 ERR=3 CRIT=4 SL_SYNC=1 | total=0 allowed=0 |
+| 5 | 2026-12-17 12:06:30 | 200 status=ok engine=healthy watchdog=running hb_age=2 restart_count=0 | eq=483.8323027630435 paused=False | ts=12:06:29 warming_up/boost_aggressive used=1.1246146223113742 target=0.0062007167984402065 uncapped=0.5263643505814328 cap=6.0 maxdep=6.0 tier=critical_low | active=4 pending=0 failed=0 | ts=2026-12-17T12:05:36 stale=False rows=20 eligible=119 up=79 down=40 focus=[] pool=[] errors=[] | lines=1633 WARN=67 ERR=5 CRIT=4 SL_SYNC=1 | total=0 allowed=0 |
+| 6 | 2026-12-17 12:07:00 | 200 status=ok engine=healthy watchdog=running hb_age=2 restart_count=0 | eq=483.832605303816 paused=False | ts=12:06:29 warming_up/boost_aggressive used=1.1246146223113742 target=0.0062007167984402065 uncapped=0.5263643505814328 cap=6.0 maxdep=6.0 tier=critical_low | active=4 pending=0 failed=0 | ts=2026-12-17T12:05:36 stale=False rows=20 eligible=119 up=79 down=40 focus=[] pool=[] errors=[] | lines=1675 WARN=73 ERR=5 CRIT=4 SL_SYNC=1 | total=0 allowed=0 |
+| 7 | 2026-12-17 12:07:30 | 200 status=ok engine=healthy watchdog=running hb_age=2 restart_count=0 | eq=483.83411551403424 paused=False | ts=12:07:07 warming_up/boost_aggressive used=1.1264146223113745 target=0.006200693729192745 uncapped=0.5263643505814328 cap=6.0 maxdep=6.0 tier=critical_low | active=4 pending=0 failed=0 | ts=2026-12-17T12:06:36 stale=False rows=20 eligible=117 up=78 down=38 focus=[] pool=[] errors=[] | lines=1771 WARN=78 ERR=5 CRIT=4 SL_SYNC=2 | total=0 allowed=0 |
+- 要点：8 样本 health 全 `200 status=ok engine=healthy watchdog=running restart_count=0`，heartbeat pid=36084 status=running uptime 60→270s threads 20→22；risk eq 483.8311–483.8341 paused=False writer=36084；util 全程 `status=warming_up / action=boost_aggressive / tier=critical_low / boost=1.0 / mult=1.0 / recon_ok=True`，used 1.1234–1.1264，target≈0.00620，uncapped 0.5264（sample0 首次 0.6579 后稳定），per_order_cap=6.0，max_dep_notional=6.0；positions keys 恒为 `['XRP-USDT-SWAP:long']`；cond 恒 `active=4 pending=0 failed=0`；manual_protection 自 sample2（12:05:00）起 published pid=36084、protected=[]、coverage_ok/ownership_ok=True、degraded=False；snapshot 从 sample2 起含 gainers（详见 [E1]）；日志 ERR 1→5 在观察窗结束前已出现（第 6 条 12:08:48 在 final check 补全），CRIT 4 稳定；`alloc_decisions total=0` 全程。
+
+## [J] r183 既有待决项处理决议（根因复核只读，不改代码/配置）
+### J1 A｜在途并发 TOCTOU（有效上限 1 却开 2 仓）→ **建议立项（P1，r185 优先）**
+- 根因（代码实证）：`services/signal_processor.py:1133` 开仓门仅读 `open_count = int(self._account_manager.get_open_position_count() or 0)`；`core/account_manager.py:207` 的 `_open_position_count` 由账户同步（周期约 30s）按交易所 positions 重算，`get_open_position_count()`（612-614）只是缓存读取；`core/account_manager.py:61/334/372` 已有 `_pending_orders_margin` 仅跟踪挂单保证金、不提供在途开仓单计数；`core/capital_adaptive_allocator.py:674-686`（`_evaluate_open_core`）用 `limit=self._focus_position_limit()`（185-190；`single_position=True`→1，r183 新增 `max_open_positions` 默认 0）判 `open_position_count >= limit`。在途买单/已成交但缓存未刷新时计数为 0，两个信号可同时通过；其他账户/组合门同样不含在途开仓单。r183 实据：SUI/XRP 两信号 17:54:17.634/17:54:19.821 均以 `open_position_count=0` 通过，实际开仓 17:54:23.782/17:54:52.469（相隔 28.7s，跨 30s 同步缓存窗口）。
+- 修复提案范围：在执行器/信号层引入「在途开仓预留（pending open reservations）＋开仓段串行化」：提交开仓前登记预留（symbol/direction/qty/order_id/时间），成交/拒单/撤单/超时后释放；`effective_open_count = 已持仓数 + 在途开仓单/预留数`，供 allocator 与其他并发上限门共用；拒单/异常保守 fail-closed（预留未确认释放前不放行新开仓）；平仓/减仓路径不改变；加并发双信号、成交/拒单/撤单/超时释放、single_position/max_open_positions 取严单测。
+- 验收：复现脚本/单测证明两个同时到达的开仓信号在 limit=1 时至多 1 个获准；成交前/成交后缓存刷新前也不会超限；超时释放不泄漏；回归无新增红。
+
+### J2 B｜ORPHAN 误判与重复 SL → **建议立项（P1，r185 同批）**
+- 根因（r183 日志时间线＋代码实证）：`risk/_adaptive_health_monitor.py:403-409/449` 的 P7-4 孤儿保护调用 `risk/_adaptive_orphan_positions.py:41` `_place_orphan_stop_loss`；其去重在 71-86 行仅查询交易所 conditional/trigger 现有条件单（`_get_conditional_orders_fail_closed`）并按 `has_active_stop`（algoClOrdId 等于 ORPHAN 客户单号或 `slTriggerPx` 非零）判定；而引擎主 SL 由 `core/conditional_order_manager.py` 的 `_place_stop_loss_serialized`（1023 行）串行化提交。12-16 17:55:02.283 引擎已发起 XRP SL（0.7187 sz 0.08），交易所 API 拥塞直到 17:55:06.647 才返回 algoId `4191368185834614787`；17:55:03.333 孤儿路径查询时该 SL 尚未挂出→`has_active_stop=False`→17:55:04.344 直连 okx_client 提交 ORPHAN SL（algoId `4191368108491649027` @0.729234，0.08 reduceOnly，algoClOrdId `ORPHAN...`）；17:55:04.709 `ConditionalOrderManager._sync_with_exchange`（423-445，`ForeignAlgoScope` 归属门）打印 `#205 非本系统条件单不认领: 1 张 ['4191368108491649027']`，交易所 algo 9 vs 本地 8，并触发 P7-4 placeholder 17:55:00.241 建、17:56:12.103665 superseded、17:55:16 auto-repair 与 reconciliation_mismatch。
+- 另一潜在重叠：`execution/order_executor/_signal_handling.py:311` `_manage_orphan_risk`（5s 循环，配置 `orphan_stop_loss_enabled` 默认 False 在 321 行，会直连市价平仓/挂保护）；须在立项时一并审计其与 P7-4 孤儿路径、主 SL 路径的边界。
+- 现状（本轮只读）：ORPHAN SL `4191368108491649027` 已不在当前 live algo 列表；当前 XRP SL 为本系统 `4193564052222095363` @0.7328 sz 0.03（trailing 更新后）；本轮未做任何撤销/补挂。
+- 修复提案范围：把孤儿 SL 纳入同一保护登记/串行化机制（共享每 symbol SL 锁或 in-flight 登记，查询不到交易所条件单时也检查本地 conditional_orders 与在途预留）；去重查询覆盖 conditional/oco/trigger/move_order_stop 及本地订单/在途；为 ORPHAN 单定义归属/认领（或统一由 ConditionalOrderManager 提交）；新开仓保护宽限期，避免慢 API 窗口内自动修复误判；复用 `ForeignAlgoScope` 规则与单测（延迟交易所响应并发复现、双 SL 不产生、对账无未认领）。审计旧 `_manage_orphan_risk` 是否保留/收口。
+
+### J3 C｜Grid 内部止损状态同步（health degraded 假告警）→ **建议立项（P2，可并 r185 或独立小批）**
+- 根因（代码实证）：`strategies/grid_strategy/_coin_health.py:555` 以 `has_position and symbol not in self._stop_loss_orders` 判 `Active positions without stop loss order`；`_stop_loss_orders`（`_grid_strategy.py:226`）只由策略内部 `_add_stop_loss_order`（`_stop_loss.py:257`）写入，全仓 grep 该函数**零调用点**（仅定义）；实际止损由执行器 `ConditionalOrderManager` 管理。r183 17:56:16.994/995 XRP/SUI 因 grid `filled=True` 且内部字典为空报 degraded，17:58:16.990 两条自愈是因为 grid filled 状态被清理/重置（`_check_coin_health` 检查 filled/Rebalance 等在 498-575 行；本轮启动后至 12:10:29 `Grid health status change=0`。该假告警虽未触发自动暂停（r183 grid_auto_paused=0），但污染健康判据。
+- 修复提案范围：健康检查改用共享保护源（交易所实存 SL/conditional manager 登记的 SL 或统一下发的保护状态）作为判据，或同步维护 `_stop_loss_orders`（由 ConditionalOrderManager 事件驱动）；清理死代码/旧字典语义；增加单测：有 executor SL 时不 degraded、真正无 SL 时 degraded、filled 状态重置不误报、不误触发自动暂停。
+
+### J4 D｜config 调参 → **本轮不改，待用户选择**
+- 当前配置（`config.yaml` focused_allocation 1171-1206 等）：`enabled=true`、`nano_equity_threshold=500.0`、`focus_strategy=auto`、`focus_symbol=XRP`、`strategy_priority=[grid, ema_trend, trend, scalping, arbitrage]`、`symbol_priority=[XRP,SUI,ARB,ETH,BTC]`、`single_position=true`（无 `max_open_positions` 键，默认 0 不启用）、`focus_cache_ttl_sec=60`、`focus_switch_unproductive_sec=300.0`、`candidate_pool_mode=true`、`candidate_pool=[XRP,SUI,ARB]`。
+- 当前实盘参数（12:10:02 util 状态）：权益≈483.8U ≤ nano 阈值 500 → 聚焦模式、有效并发上限 1、`per_order_notional_cap=6.0`、`max_deployable_notional=6.0`、帽感知目标 `target_utilization≈0.00620`（0.62%）、used≈1.13U（当前单仓 XRP 保证金），uncapped=0.5264、tier=critical_low、position_multiplier=1.0。单笔名义帽 6.0U 来自 `kernel/capital_utilization_engine.py:265-282` 取 `adaptive_position_sizing.max_order_usdt`、`risk.max_single_order_absolute_usd`、`strategies.grid.max_order_notional_usdt` 最小正值（另有 risk 单笔 8U 等既有约束；以代码口径为准）。当前低利用率（0.2% vs 目标 0.62%）是配置与单仓帽的结构性结果，不是 r184 缺陷。
+- 可选方案（供用户拍板，均需用户自行/授权编辑 config 后另走装载验收，本轮未改 config）：①（推荐先做）保持 `single_position=true` 与风险帽不变，先修 A 使上限 1 可靠；②若希望有意 2 仓：`single_position=false` 且 `max_open_positions=2`（注意容量目标/最大名义将随之变为 2 仓×6U，需评估 1.24% 目标与 2 倍风险敞口）；③若希望放大单笔：调高绑定单笔帽（如 `adaptive_position_sizing.max_order_usdt` / `risk.max_single_order_absolute_usd` / `strategies.grid.max_order_notional_usdt` 的最小正值，及相应 `risk.max_single_order_usd`）并复核保证金/回撤；④不建议以放宽 `single_position=false` 来掩盖 A 的竞态。`nano_equity_threshold` 调整会改变聚焦模式边界，风险较大，不建议本轮动。
+
+### J5 E｜残留 start.py 壳清理 → **已执行完成**
+- 14 个历史残留壳（7 对，见 [H]）全部终止；活动栈 12 进程全存活，stale=0，app.lock=36084，`/api/health` 200；当前仅余活动栈自身 launcher 壳 9884→24028（随栈退出/由 stop.py 处理）。
+
+### J6 F｜避免栈存活时重复运行启动器 → **操作纪律已遵守；代码加固建议并入 r185（P3）**
+- 本轮仅在 stop.py 确认全退（在途 0 笔、8080 释放）后启动一次 start.py，未在栈存活时重复运行；后续只读检查一律用 `/api/health`＋psutil/文件探针，不运行 start.py。
+- 代码加固提案（低优先，可并入 r185）：`start.py:257-304` `live_stack_pids` 已能识别活栈，但存活分支仍无条件 `input("请选择 [1/2/3/0]: ")`（304 行），在隐藏窗口/无 TTY 下会阻塞形成悬挂壳，若 stdin 被重定向为 `2`/`3` 则可能误重启/误停；末尾多处 `input("按 Enter 退出...")`（324/342/431/436/529/545）同类。建议：存活且非 TTY 时直接打印状态并退出或要求显式 `--restart`/`--stop` 参数；交互 `input` 前检测 `sys.stdin.isatty()`；把 launcher PID 写入 lock/pid 文件并由 stop.py 清理；补单测。
+
+## [K] 边界、残余风险、回滚与下一步
+- **边界**：未改任何代码/测试/.env/config（仅以既有环境变量 `OKXQT_SHADOW_MIRROR=off` 启动；未打印/提交密钥；DASHBOARD_TOKEN 仅由脚本从 .env 读取用于 Bearer 头）；未人工下单/撤单/划转/补挂（SL trailing 更新为引擎自身策略保护行为）；未碰手动仓（D5 只告警；manual_override 记录保留，保护集合 release 为 #129 设计行为）；未碰 r118 WIP；只读探针/统计/清理不写 data；清理只终止活动栈以外的 14 个历史 start.py 壳；未 push。
+- **回滚**：回滚目标 `eb28a73` 未触发（r184 只读路径目标面全部正面实证、无 Traceback/无保护单缺失/未暂停/未重启）。如需回滚按 stop→checkout eb28a73→start 并需用户发令。
+- **结论**：r184（HEAD 6b76165）已按正常流程装载并重启验收通过：boot 6b76165/tree_clean=true、engine pid 36084、watchdog/dashboard 正常、restart_count=0；`gainers` 段随 60s 趋势扫描写入快照（sample2 12:05:00 起可见，12:08:36 快照 Top-20 正涨幅/574 tickers/119 eligible/stale=False/errors=[]/readonly=True）；`GET /api/trend/gainers` 未认证 401、认证 200 且数据/schema/缓存头正确；`/api/trend/scan` 保持结构并附带 `gainers`；`GET /` 含 panel/筛选/候选池标记/只读声明；8 轮 TrendScanner 24/24 ok；持仓 XRP long 0.03 与 4 张保护单延续（SL trailing 0.7144→0.7328、sz 0.08→0.03，本地/交易所一致）；orders.db 不变；trading.db 差 8 行为启动归档（总行数守恒）非删除；14 个陈旧 start.py 壳已清理且活动栈无扰动。本文件为 docs-only 收口（提交 hash 见 `git log`，不 push）。
+- **残余风险/待办（按优先级）**：
+  1. **A/B 建议立项 P1（r185）**：在途并发 counted（TOCTOU）与 ORPHAN 重复 SL 均为真实资金安全/保护单一致性缺陷，建议用户批准后走独立开发轮（红证→修→定向+全量回归→四门禁→提交；实盘运行中不直接改生产代码，回归 BelowNormal，装载另发令）。
+  2. **C 建议立项 P2**：Grid `_stop_loss_orders` 假告警/死代码，可并入 r185 或独立小批。
+  3. **TimeoutError 族（既有）**：本次 6 条全 TimeoutError（#169 对账拉取 4 次、position sync 1 次、account risk 1 次）＋reconciliation_mismatch 5 次；继续观察频率/新落点，未触发暂停/重启；如恶化再评估代理/REST 超时治理。
+  4. **PnL 对账缺口 WARNING（既有，需人工核对）**：slippage_spread=+47.4427>阈值 9.66（DB realized=-46.9346 vs OKX total=+1.1572）＋Reconciler unmatched 5 条（bill_size_mismatch 1/direction_mismatch 2/no_bill_in_window 2）；建议用户/后续核查账单归因或 DB 记账，不静默归因。
+  5. **看板交互未实测**：仅 HTML 标记＋接口实测，无浏览器点击/渲染；请用户打开看板复核涨幅榜 panel（筛选/候选池标记/只读声明）效果。
+  6. **保护单数量口径**：SL 现已 0.03 对齐持仓 0.03；TP 名义合计 0.09 仍大于 pos 0.03（reduceOnly，不会反向开仓），原因未变，建议用户知悉；ORPHAN SL 消失去向未核对（非本会话操作）。
+  7. **config 调参未做**：见 J4，待用户选择方案后由用户/授权编辑并另走装载验收。
+  8. **其他既有周期项**：Startup drawdown 46.80% reset 设计内；no_trade_activity 8、slow patrol I/O、EnterpriseSync 100 entities stale、Low capital utilization 0.2% vs 1%、OOS failed 2、copy_position no_leaders 2、Event loop blocked 4 stalls、QuantAGI degraded 1、#174 1、Connectivity 1 等均为既有周期告警；复杂度和 r85 写点问题为既有 P3。
+- **下一步（待用户指令后执行）**：①授权 r185 立项范围（建议 A＋B 同批，C 并入或下批，F 加固顺带）；②config 调参拍板（J4 ①/②/③）；③是否人工核对 PnL 对账缺口/Reconciliation unmatched；④只读续观 engine pid 36084（boot 6b76165）健康、SL/trailing 与 snapshot 60s 更新；异常即停手报告。收口 docs-only 提交（本证据＋日报＋台账）不重跑全量回归/四门禁（无代码变更），提交前跑台账行门禁/commit-msg guard、提交后跑 `ledger_row_gate.py --evidence` 取证面门禁；HEAD 可核对，不 push。
+=== END ===

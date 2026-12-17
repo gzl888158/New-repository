@@ -1,0 +1,201 @@
+=== r187 正常流程装载验收 ＋ L0 Kill Switch 解除（HEAD b46a4cf；engine pid 14224；boot b46a4cf／tree_clean=true）===
+时间窗：2026-12-17 17:34:37（pre-probe）→ 17:43:40（解除后只读观察收尾）；文档整理 17:44
+授权：用户「处理残留及下一步」→ AskUserQuestion 选择「下一步」=「装载 r187（stop→start，只读验收）」；「L0 Kill Switch」=「授权解除」
+范围声明：①正常流程 stop.py→start.py（仅以既有环境变量 OKXQT_SHADOW_MIRROR=off 启动，无 stdin 重定向、无 .env/config 改动）；
+②仅解除 kill switch（走既有看板授权出口 POST /api/kill_switch/toggle）；未人工下单/撤单/划转/补挂；未触碰手动仓/手动挂单/r118 WIP；
+③不打印/不提交密钥（DASHBOARD_TOKEN、KILLSWITCH_DISABLE_TOKEN 仅由 stage 脚本从 .env 读入内存，不打印不落盘；日志/响应只含单向指纹）；
+④本轮收口为 docs-only 提交，不重跑回归/四门禁；未 push；回滚目标 fb7d882。
+
+[A] 装载对象与前置门禁
+- HEAD = b46a4cf9edd4（fix(r187): A 在途开仓意图原子判定+预留／B 孤儿 SL 共享锁与在途登记（未装载））
+- 祖先链：f14e880(r185 fix) → 702e885(docs r184) → 31ba9da(feat r186 HLS) → adaddcc(docs r186 load) → b77061e(docs r185 load) → fb7d882(docs r187 立项) → b46a4cf(r187 A+B)
+  `git merge-base --is-ancestor b46a4cf HEAD` = True ⇒ 本次装载一次性包含 r185 三连修复、r186 高杠杆短线通道（shadow）、r187 A＋B。
+- 开发轮证据：docs/ops/_r187_abcf_fix.out（37 新测全过；121 文件相关定向 2187 passed／1 skipped／0 failed；BelowNormal 全量回归 1 failed[既有 r85]／9279 passed／1 skipped／818.56s；complexity_freeze --update 586／273871／超长函数 100 后复核 PASS、无 [C]；四门禁＋order_mutation_audit PASS；零 config 改动）。
+- 工作树：装载前 git status clean（dirty_count=0）；config.yaml mtime=2026-12-17 15:30:12 size=98493（装载前后及解除后均未变）。
+
+[B] pre-probe 只读原文要点（stage: r187_load_pre_probe.out，17:34:37；.err 仅 4 行 pydantic 加载 INFO，649 字节）
+=== r187 load probe [r187_load_pre] 2026-12-17 17:34:37 ===
+[hb] pid=4988 status=running uptime=3374s last_update=2026-12-17T17:34:36.139392
+[boot] {"commit": "31ba9da", "role": "engine", "pid": 4988, "recorded_at": "2026-12-17T16:38:21", ..., "tree_clean": true, "dirty_count": 0, "config_dirty": []}
+[client] is_testnet=False
+[account] USDT cashBal=493.2199180424183 availBal=493.2199180424183 frozenBal=2.610323748308633 eq=495.830241790727 totalEq=495.25271936676586 uTime=1797500078646
+[positions] count=1
+   SUI-USDT-SWAP      posSide=short pos=-10 avgPx=0.5427 markPx=0.553 upl=-0.1030000000000009 lever=2 mgnMode=isolated cTime=1797487228655
+[pending] count=0
+[algo] total=4（全部 SUI-USDT-SWAP conditional reduceOnly=true）
+   4193795119684235265 side=buy sz=4  tpTriggerPx=0.5394 algoClOrdId=takeprofitSUIUSDTSWAPshort053943 cTime=1797487234184
+   4193795465697538049 side=buy sz=10 slTriggerPx=0.5601 algoClOrdId=stoplossSUIUSDTSWAPshort05601306 cTime=1797487244496
+   4193795600586354689 side=buy sz=5  tpTriggerPx=0.5354 algoClOrdId=takeprofitSUIUSDTSWAPshort053543 cTime=1797487248516
+   4193795961162280961 side=buy sz=1  tpTriggerPx=0.5308 algoClOrdId=takeprofitSUIUSDTSWAPshort053083 cTime=1797487259262
+[conditional_orders] saved_at=2026-12-17T17:34:38.055888 active=4 pending=0 failed=0（与交易所 algo 4 一一对应）
+[position_state] ts=2026-12-17T17:32:46.199500 keys=['SUI-USDT-SWAP:short'] qty=10.0 avg_cost=0.5427 mark=0.5543 strategy=grid status=active
+[risk_status] last_update=17:34:36.437805 current_equity=495.84672049866685 effective_peak=495.88769111958123 is_paused=False writer={'role': 'engine', 'pid': 4988, 'claimed': True, 'entry': 'main.py'}
+[kill_switch] enabled=true reason="realtime_risk risk_volatility value=0.8607 threshold=0.6000 level=emergency" enabled_by=risk_monitor:volatility triggered_at=2026-12-17T15:52:46.030234 arm_class=unknown
+[manual_override] count=4 keys=['TRUTH-USDT-SWAP:long', 'JELLYJELLY-USDT-SWAP:short', 'NOT-USDT-SWAP:short', 'NOT-USDT-SWAP:long']
+[manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False published_pid=4988
+[equity_monitor_state] saved_at=17:33:50.396248 last_known_equity=495.8427192401849 baseline_equity=481.9749973331041 position_multiplier=1.0 flows=18
+[orders.db] status_counts={'cancelled': 578, 'filled': 2027, 'rejected': 15353} max_rowid=17958（row 17958 = 'okxqtriskNOTSWA1797493668081redu' NOT-USDT-SWAP sell filled 39300.0）
+[trading.db] trade_records=858 open=1；open=('4193794934161780737', 'SUI-USDT-SWAP', 'short', 10.0, 0.5427, 'manual', '2026-12-17 14:00:30.578812')
+
+[C] stop.py 与独立 postcheck（stage: r187_stop.out / r187_stop_postcheck.out；均 .err 0 字节）
+- 17:34:44 stop.py rc=0，原文要点：
+  [0/4] 停栈前在途单普查：0 笔（干净）
+  [1/4] 请求退出（Windows 为硬终止）：通知 6 个进程退出 → 等待进程退出（最多 10 秒）→ 全部已退出
+  [2/4] 跳过（无残留进程）；[3/4] 清理残留文件：已清理 data/app.lock、data/heartbeat.json、data/startup_status.json
+  [4/4] 验证端口释放：端口 8080: 已释放 → [OK] 无本项目残留进程，8080 端口已释放 → [OK] 可以安全启动
+- 17:34:51 独立 postcheck：data/app.lock / heartbeat.json / startup_status.json 均 exists=False；port8080_connect_ex=TimeoutError；
+  project_python_procs=2，仅 2 个历史遗留 start.py 壳（非活动栈）：
+    pid=4652 ppid=12448 ct=12-17 16:38:13 cmd=C:\Program Files\Python312\python.exe start.py
+    pid=12448 ppid=3088 ct=12-17 16:38:13 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+  （另有 34388 为本轮新启动 start.py 根，见 [D]；4652/12448 属 16:38:13 历史残留，不影响本次启动，在 [H] 清理。）
+
+[D] 启动、进程树、boot 与健康（stage: r187_start_launch.out / r187_wait_ready.out；.err 均 0 字节）
+- 17:35:02 经 r187_start.ps1（Hidden 启动，不追加 stdin 重定向）拉起 `.venv/Scripts/python.exe start.py`，launched_pid=34388。
+- wait_ready 原文：
+  t=17:35:05 pid=4988 commit=31ba9da tree_clean=True rec=2026-12-17T16:38:21 health=None restart=None   （旧 boot_fingerprint 尚未被覆盖）
+  t=17:35:10 pid=12148 commit=b46a4cf tree_clean=True rec=2026-12-17T17:35:07 health=None restart=None   （base start.py 引导期短暂写入，非最终引擎）
+  t=17:35:15 pid=14224 commit=b46a4cf tree_clean=True rec=2026-12-17T17:35:11 health=ok/healthy/running restart=0
+  READY pid=14224 commit=b46a4cf recorded_at=2026-12-17T17:35:11
+- 活动栈（清理脚本 root 34388 后代普查）：12 个进程 [2936, 8796, 8892, 12148, 14224, 14932, 26276, 27084, 27172, 32224, 34388, 34420]；
+  角色：start.py 壳（34388 venv → 12148 base）、watchdog.py（26276 venv → 14932 base）、main.py（27084 venv → 14224 base 为 engine）、dashboard_api.py（34420 venv → 2936 base）、conhost 4 个；app.lock=14224。
+- final probe（17:39:11）boot 原文：[boot] {"commit": "b46a4cf", "pid": 14224, "epoch": 1797500111.262999, "recorded_at": "2026-12-17T17:35:11", "python": "3.12.4", "writer": "utils/boot_fingerprint.write_boot_fingerprint", "tree_clean": true, "dirty_count": 0, "dirty_py": [], "config_dirty": [], "tree_gaps": []}
+- 引擎进程：pid=14224 cmd=`C:\Program Files\Python312\python.exe E:\新建文件夹\okx_quant_trading\main.py` created=2026-12-17 17:35:07，无其他 main.py 后代。
+
+[E] r187 A/B 只读核对（stage: r187_inflight_verify_pre.out 17:39:33 / r187_inflight_verify_post.out 17:43:4x；均 .err 0 字节）
+- [git] HEAD=b46a4cf9edd4；b46a4cf ancestor of HEAD=True
+- [health] http=200 status=ok engine=healthy watchdog=running hb_age=1 restart_count=0
+- [boot] commit=b46a4cf pid=14224 recorded_at=2026-12-17T17:35:11 tree_clean=true dirty_count=0 config_dirty=[]
+- A 面（在途开仓意图原子判定＋预留）：
+  [code] OpenIntentRegistry methods ok; reserve_within_limit=True mark_filled=True
+  [code] SignalProcessor._reserve_open_intent=True _route_signal(position_count)=True capacity_gate(+inflight)=True
+  [code] OrderQueue notify hook=True executor inflight gate=True dep reject hook=True
+  [diag] probe-process registry snapshot={"reserved": 0, "released": 0, "filled": 0, "expired": 0, "rejected_limit": 0}（探测子进程本地空表，非引擎内存）
+- B 面（孤儿 SL 共享锁与在途登记）：
+  [code] SlInflightRegistry abegin=True has_inflight=True
+  [code] COM place_orphan_stop_loss=True has_active_stop_loss=True _existing_stop_loss_oid=True stop_client_id=True registry_abegin=True
+  [code] AdaptiveController.set_conditional_order_manager=True orphan mixin local guard calls=3
+  [code] _config_builder wiring: adaptive->COM=True
+- 运行态说明：观察窗 17:35:11–17:39:14 期间 L0 kill switch 仍 armed（无新开仓信号放行；仅 grid/ema_trend 信号被 L0 拦截入待授权队列），
+  因此 A（并发开仓 TOCTOU）与 B（ORPHAN 重复 SL）在本窗口无触发型现场事件；验收判据＝①全部新模块/方法/钩子/接线只读核对在位（上述全 True）
+  ②37 例单测含 r183 两条事故回放（A：两并发信号仅 1 单入执行器；B：慢引擎 SL 下孤儿等待同锁复用 ENG-SL-1）③240s 观察窗零新增错误族、零新开/平仓、保护单/持仓零扰动。
+
+[F] HLS（r186 独立高杠杆短线通道）装载与 shadow 运行
+- 17:35:18.417 [high_leverage_scalp] 初始化完成，标的=['SUI-USDT-SWAP', 'ARB-USDT-SWAP', 'XRP-USDT-SWAP'], bar=1m, enabled=True
+- 17:35:18.420 Strategy 'high_leverage_scalp' loaded successfully (46.5ms)；17:35:18.494 Registered signal source: high_leverage_scalp, weight: 1.0
+- 17:35:28.718 AUDIT [prelaunch_allow] strategy=high_leverage_scalp reason=门禁通过 opening_blocked=False {...}
+- 17:35:28.745 Strategy 'high_leverage_scalp' started -> RUNNING
+- 17:37:06.867 [high_leverage_scalp][SHADOW] exit long XRP-USDT-SWAP @ 0.756800 net=-0.3384 reason=dynamic_stagnation_exit
+  ——该虚拟持仓系 pid 4988 于 17:27:04.705 在 shadow 模式建立的虚拟多单（entry long XRP 195.0@0.7574 lev=20 SL=0.756 TP=0.7604 conf=0.8015 reason=breakout_atr=0.83），
+  持久化在 data/strategy_state/high_leverage_scalp.json（_position_state/_shadow_events），新引擎 pid 14224 启动后恢复并持续评估，
+  17:37:06 持有 10.04 分钟触发 dynamic_stagnation_exit 虚拟平仓（gross −0.117，fees 0.221364，pnl_net −0.338364）；全程 shadow=虚拟，零 Redis 信号、零真实订单（orders.db 恒 17958）。
+- 解除 L0 后：17:43:12.115 [high_leverage_scalp][SHADOW] entry long XRP-USDT-SWAP @ 0.759000 qty=194.0 lev=20x SL=0.7576 TP=0.762 conf=0.79（再次为虚拟 shadow 入场，仍零真实订单）。
+
+[G] final probe 原文要点与 pre↔final 对照（stage: r187_load_final_probe.out，17:39:11；.err 同 pre 649 字节）
+- [account] eq=495.831241790727（pre 495.830241790727，差 +0.0010 为 mark/upl 波动；cashBal/availBal/frozenBal 完全一致）
+- [positions] count=1：SUI-USDT-SWAP short −10 avgPx=0.5427 markPx=0.5529 upl=-0.102 lever=2 isolated cTime=1797487228655（与 pre 同仓同 cTime 仅 mark 变）
+- [algo] total=4：4 个 algoId 与 pre 完全一致（4193795119684235265/4193795465697538049/4193795600586354689/4193795961162280961，cTime/uTime 未变）
+- [conditional_orders] saved_at=17:39:04.225981 active=4 pending=0 failed=0（4 条 placed_ts 与 pre 相同）
+- [position_state] ts=2026-12-17T17:37:24.979968 SUI-USDT-SWAP:short qty=10.0 avg_cost=0.5427 mark=0.5522 strategy=grid status=active
+- [risk_status] writer pid 14224 last_update=17:39:07.195467 current_equity=495.85070415078644 is_paused=False（pre writer 4988）
+- [manual_override] count=4 同 pre；[manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False published_pid=14224
+- [equity_monitor_state] saved_at=17:38:19.186526 last_known_equity=495.85270894758764 baseline 481.9749973331041 flows=18（同 pre）
+- [orders.db] 同 pre：{'cancelled': 578, 'filled': 2027, 'rejected': 15353} max_rowid=17958（pre↔final 逐计数相同）
+- [trading.db] trade_records=858 open=1 同 pre（open 行 id/时间/stg 不变；无新开平）
+- [kill_switch] 此时仍 enabled=true（15:52:46 既有，[K] 段解除）
+结论：pre↔final 账户/持仓/订单/保护单/手动白名单/手动保护/数据库行数与最大 rowid 全同；仅 writer pid 由 4988→14224、mark/upl 随行情微动、position_state mark 缓存更新。
+
+[H] 日志审计（final_check pre-cleanup 17:39:14 与 post-cleanup 17:39:32；stage: r187_final_check_precleanup.out / r187_final_check.out）
+- 17:39:14（清理前）：health 200 ok/healthy/running hb_age=1 restart_count=0；engine pid=14224 created 17:35:07；start.py shells now: [4652, 12148, 12448, 34388]；
+  log_file=trading_2026-12-17.log size=32582060 lines(pidsince)=1830 first=17:35:11 last=17:39:14；
+  counts: WARN=111 ERR=6 CRIT=5 traceback=0 403=0 #368=0 #486=1 anomaly=0 qtydrift=0 SL_SYNC=0 opened=0 closed=0 close_ignored=0 ghost_close=0 netdown=0 degraded_sync=0
+  hls: init=1 loaded=1 registered=2 started=1 shadow_entry=0 shadow_exit=1 prelaunch_allow=1
+- 17:39:32（清理后）：health 200 ok/healthy/running hb_age=9 restart_count=0；engine pid=14224；start.py shells now: [12148, 34388]；
+  log_file size=32590234 lines(pidsince)=1873 first=17:35:11 last=17:39:32；
+  counts: WARN=116 ERR=6 CRIT=5 traceback=0 403=0 #368=0 #486=1 anomaly=0 qtydrift=0 SL_SYNC=0 opened=0 closed=0 close_ignored=0 ghost_close=0 netdown=0 degraded_sync=0
+  hls: init=1 loaded=1 registered=2 started=1 shadow_entry=0 shadow_exit=1 prelaunch_allow=1
+- ERROR/CRITICAL 逐条（6 ERR / 5 CRIT，全部既有周期族，本轮窗口无新增族）：
+  · CRITICAL ×1：17:35:21.292 risk.global_risk:_check_account_risk:1175 — #486 权益未可信（495.85 是 config 种子，未经账户确认），本 tick 跳过回撤/亏损类处置，等首次真实同步（既有启动守卫，启动首 tick 偶发）
+  · CRITICAL ×4：17:36:21.020/.025/.029/#129 正解A 豁免 JELLYJELLY-USDT-SWAP／NOT-USDT-SWAP／TRUTH-USDT-SWAP 连续 2 次经交易所确认无持仓 ⇒ 放开自动风险处置保护（登记保留）＋17:36:21.034 published_symbols 摘除 3 symbol 保护（既有 manual_override_liveness 周期族）
+  · ERROR ×1：17:35:29.168 Alert [deferred_signals_waiting]: 待授权队列有 2 条信号在等，其中新鲜（≤120.0s）2 条、陈旧 0 条，L0 仍在阻断开仓（L0 armed 既有周期告警；解除后不再出现新告警）
+  · ERROR ×5：TimeoutError 周期族 —— 17:35:58.578 core.position_manager:_sync_positions（Failed to sync positions）；17:36:45.199 execution.order_synchronizer:_perform_reconciliation（#169 failed to fetch exchange positions）；17:37:53.633 _full_sync_orders（Error in full sync orders）；17:37:54.396 _sync_positions；17:37:57.168 #169 failed to fetch exchange orders（既有 REST 超时族）
+  · WARN 主要族：reconciliation_mismatch（17:36:02.912 auto-repaired 0 orders, 1 positions；既有 SUI 手动仓对账差）、order_persistence slow patrol I/O fetch_open_orders（1–3.8s 既有）、RegimeArbiter conflict（既有）、PnL 对账缺口异常（17:40:55.974 slippage_spread=+46.745>9.90，既有）、FnG/trading_recovery no_trade_activity（既有）。
+- 注：17:39:14 的 trade 观察员在窗内 PID since 统计仅 1830→1873 行；`opened=0 closed=0` 与 orders.db/trading.db 不变一致。
+
+[I] start.py 壳清理（stage: r187_shells_cleanup.out，17:39:2x；.err 0 字节）
+- active stack pids (root 34388 descendants): [2936, 8796, 8892, 12148, 14224, 14932, 26276, 27084, 27172, 32224, 34388, 34420]；app.lock = 14224
+- candidate stale start.py shell processes: 2
+    pid=4652 ppid=12448 start=12-17 16:38:13 kids=[] listen=0 cmd=C:\Program Files\Python312\python.exe start.py
+    pid=12448 ppid=3088 start=12-17 16:38:13 kids=[24652, 4652] listen=0 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe start.py
+- cleanup result: pid=4652 -> terminated（重复打印 1 次）；pid=12448 -> terminated
+- post-check：活动栈 12 个 pid 全部 alive=True；remaining stale start.py shells: []；active_stack_alive=True app.lock=14224
+- 清理后 final check（17:39:32，见 [H]）：start.py shells now [12148, 34388]（均为当前活动栈自身壳），health 200 ok/healthy/running，log 计数无新增 ERROR/CRITICAL 族。
+
+[J] 240s 观察窗 8 样本压缩表（stage: r187_load_observation.out；17:35:31–17:39:03，每 30s；.err 0 字节）
+| 样本 | 时刻 | health | restart | heartbeat | positions keys | cond(a/p/f) | kill_switch | risk paused | risk writer | log lines/WARN/ERR/CRIT | hls init/started/entry/exit | alloc_decisions |
+| 0 | 17:35:31 | 200 ok/healthy/running | 0 | pid=14224 running uptime=10s | ['SUI-USDT-SWAP:short'] | 4/0/0 | True | False | 14224 | 689/25/1/1 | 1/1/0/0 | 0 |
+| 1 | 17:36:01 | 200 ok/healthy/running | 0 | uptime=40s threads=20 | 同上 | 4/0/0 | True | False | 14224 | 1309/42/2/1 | 1/1/0/0 | 0 |
+| 2 | 17:36:32 | 200 ok/healthy/running | 0 | uptime=80s threads=20 | 同上 | 4/0/0 | True | False | 14224 | 1357/53/2/5 | 1/1/0/0 | 0 |
+| 3 | 17:37:03 | 200 ok/healthy/running | 0 | uptime=110s threads=20 | 同上 | 4/0/0 | True | False | 14224 | 1449/67/3/5 | 1/1/0/0 | 0 |
+| 4 | 17:37:33 | 200 ok/healthy/running | 0 | uptime=140s threads=20 | 同上 | 4/0/0 | True | False | 14224 | 1564/77/3/5 | 1/1/0/1 | 0 |
+| 5 | 17:38:03 | 200 ok/healthy/running | 0 | uptime=170s threads=20 | 同上 | 4/0/0 | True | False | 14224 | 1666/89/6/5 | 1/1/0/1 | 0 |
+| 6 | 17:38:33 | 200 ok/healthy/running | 0 | uptime=200s threads=20 | 同上 | 4/0/0 | True | False | 14224 | 1738/100/6/5 | 1/1/0/1 | 0 |
+| 7 | 17:39:03 | 200 ok/healthy/running | 0 | uptime=230s threads=20 | 同上 | 4/0/0 | True | False | 14224 | 1790/107/6/5 | 1/1/0/1 | 0 |
+- 样本 2 起 CRIT 5（#129 ×4 与 #486 ×1 在 17:35:21–17:36:21 集中出现）；样本 4 起 hls shadow_exit=1（17:37:06 虚拟平仓）。
+- 样本内 manual_protection：样本 0–1 updated 17:34:15.485318 pid=4988（旧进程末次发布），样本 2 仍 4988，样本 3 起 pid=14224 updated 17:36:35.190783 → 17:38:45.804631（引擎接管刷新）；protected=[] coverage_ok=True ownership_ok=True degraded=False 全程。
+- trend_snapshot 每样本 stale=False errors=[] rows=20；equity_monitor flows=18 baseline 481.9749973331041 pm=1.0 全程。
+- OBSERVE_DONE samples=8；.out 26112 字节，.err 0 字节。
+
+[K] L0 Kill Switch 授权解除（用户「授权解除」；stage: r187_ks_disarm.py → r187_ks_disarm.out，17:40:30；.err 0 字节）
+- 走既有看板授权出口：GET /api/kill_switch/status → 200 {"arm_class":"unknown","enabled":true,"enabled_by":"risk_monitor:volatility","pending_signal":null,"reason":"realtime_risk risk_volatility value=0.8607 threshold=0.6000 level=emergency","success":true,"triggered_at":"2026-12-17T15:52:46.030234"}
+- POST /api/kill_switch/toggle（Authorization: Bearer DASHBOARD_TOKEN；payload enable=false, reason="r187 load acceptance: user-authorized L0 disarm（用户「处理残留及下一步」→「授权解除」；仅解除 kill switch，不人工下单/不改手动仓）", by="ops_agent_r187", confirm_token=KILLSWITCH_DISABLE_TOKEN, request_id="r187ksa6de1342a7"）→ 200
+  response: {"success": true, "immediate": false, "enabled": false, "reason": "r187 load acceptance: user-authorized L0 disarm（…）", "request_id": "r187ksa6de1342a7", "message": "切换命令已下发，主进程将在下个轮询周期（≤60s）执行", "denied": null, "error": null}
+- 状态轮询：17:40:31 enabled=True receipt=not_required:enable auth_pid=30556（旧 arm 记录）→ 17:40:51 enabled=False receipt=applied:proof_verified auth_pid=14224 saved_at=2026-12-17T17:40:51.337834
+  DISARM_CONFIRMED rid=r187ksa6de1342a7 enabled=False auth_receipt=applied:proof_verified auth_pid=14224
+- after /api/kill_switch/status → 200 {"arm_class":"unknown","enabled":false,"enabled_by":"ops_agent_r187:sha256:306ca828","pending_signal":null,"reason":"r187 load acceptance: user-authorized L0 disarm…","success":true,"triggered_at":null}
+- data/kill_switch_state.json（只读核验）：enabled=False enabled_by=ops_agent_r187:sha256:306ca828 triggered_at=None saved_at=2026-12-17T17:40:51.337834；
+  authorization keys=['actor','at','pid','proof','receipt','request_id']：receipt=applied:proof_verified pid=14224 request_id=r187ksa6de1342a7；actor={actor_token_fp: sha256:306ca828, actor_receipt: applied:operator_token, actor_ua: Python-urllib/3.12}（不打印 proof/token）。
+- 引擎日志（pid=14224）：
+  17:40:44.264 WARNING services.signal_processor:_handle_risk_block — ⛔ RiskGate BLOCKED signal layer=L0_kill_switch strategy=ema_trend symbol=BTC-USDT-SWAP（解除前最后一条 L0 拦截）
+  17:40:51.340 WARNING core.kill_switch:disable:262 — ⚠️ Global KillSwitch DISABLED (开仓恢复，须运营者授权): r187 load acceptance: user-authorized L0 disarm（…） by=ops_agent_r187:sha256:306ca828 receipt=applied:proof_verified
+  17:40:51.342 CRITICAL orchestration.scheduler._monitoring:_handle_kill_switch_toggle:539 — [KILL_SWITCH] DISABLED（运营者令牌核验通过）: by=ops_agent_r187:sha256:306ca828 reason=r187 load acceptance: user-authorized L0 disarm（…）
+  17:40:51.361 CRITICAL monitoring.alert_manager:send_alert:120 — Alert [kill_switch_disabled]: ⚠️ KillSwitch 已解除 — 开仓恢复｜…，操作者: ops_agent_r187:sha256:306ca828
+  17:40:53.890 INFO monitoring.alert_manager:_send_webhook:351 — Webhook alert sent: kill_switch_disabled
+- data/control_audit.jsonl（total=13215，rid_hits=2，仅打印安全字段）：
+  {"ts": 1797500431.8243382, "action": "kill_switch_toggle", "request_id": "r187ksa6de1342a7", "result": "queued:control_channel:applied:operator_token"}
+  {"ts": 1797500451.3470278, "action": "kill_switch_toggle", "request_id": "r187ksa6de1342a7", "result": "applied:proof_verified"}
+
+[L] 解除后只读观察（stage: r187_post_disarm_observe.out，17:42:30–17:43:32 5 样本 × 15s；.err 0 字节；节选前段 17:41:01–17:42:18 亦同）
+| 时刻 | health | ks enabled/receipt | risk paused/eq | cond(a/p/f) | orders n/max | since 17:40:51: L0_block | funnel_reject | capital_reject | grid_signal | order_created | hls entry | ERR/CRIT |
+| 17:42:30 | 200 ok/healthy/running restart=0 | False/applied:proof_verified | False/495.84 | 4/0/0 | 17958/17958 | 0 | 4 | 3 | 1 | 0 | 0 | 1/0 |
+| 17:42:45 | 同上 | 同上 | False/495.84 | 4/0/0 | 17958/17958 | 0 | 5 | 3 | 2 | 0 | 0 | 1/0 |
+| 17:43:01 | 同上 | 同上 | False/495.84 | 4/0/0 | 17958/17958 | 0 | 5 | 3 | 2 | 0 | 0 | 1/0 |
+| 17:43:16 | 同上 | 同上 | False/495.84 | 4/0/0 | 17958/17958 | 0 | 7 | 5 | 2 | 0 | 1 | 1/0 |
+| 17:43:32 | 同上 | False/applied:proof_verified auth_pid=14224 | False/495.84 wpid=14224 | 4/0/0 | 17958/17958 | 0 | 8 | 5 | 3 | 0 | 1 | 2/0 |
+- 解除后行为（正常交易评估恢复，未被人工干预）：
+  · L0 拦截计数=0（新信号不再被 L0 拦）；ema_trend BTC/ETH 信号按正常聚焦资金规则被拒：[FUNNEL] reject ... gate=capital_allocation reason=capital_focus_symbol_not_focused（17:40:52.464 ETH、17:41:55.434 ETH、17:41:58.043 BTC、17:43:10.600 BTC、17:43:14.729 ETH）
+  · grid 信号：17:42:18.747 Grid signal: sell SUI-USDT-SWAP @ 0.5526 qty 10.0 layer 0 SL 0.5620；17:42:42.057 sell ARB-USDT-SWAP @ 0.1019 qty 58.8 SL 0.1036；17:43:18.186 sell XRP-USDT-SWAP @ 0.7568 qty 7.92 SL 0.7693；
+    ARB/XRP 被 [FUNNEL] reject ... strategy=grid direction=short gate=capital_allocation reason=capital_focus_single_position_limit（17:42:44.613、17:43:19.240）——正常聚焦单仓限制，零新订单（orders.db 17958 不变）。
+  · HLS 于 17:43:12.115 以 shadow 模式新增虚拟多单 XRP-USDT-SWAP @ 0.7590 qty=194.0 lev=20x SL=0.7576 TP=0.762 conf=0.79（virtual only）。
+  · 17:41:33.337 仍有 1 条 ERROR Alert [deferred_signals_waiting]（3 条新鲜信号、最旧 119.8s，"L0 仍在阻断开仓"）——系 17:40:51 解除前已入队信号的滞后告警（此前 17:40:44 仍有 L0 拦截），此后未再出现；17:43:17.096 ERROR 为 TimeoutError（_full_sync_orders，既有周期族）；CRIT 0 条。
+  · health 200 ok/healthy/running restart_count=0 全程；risk paused=False eq≈495.84 writer=14224；cond 4/0/0；positions 恒 SUI 手动短仓 −10@0.5427（cTime 1797487228655 未变）。
+- 解除后 inflight_verify（17:43:4x，stage: r187_inflight_verify_post.out）：HEAD=b46a4cf；health 200 ok/healthy/running hb_age=8 restart_count=0；boot b46a4cf pid 14224 rec 17:35:11 tree_clean=true dirty_count=0 config_dirty=[]；
+  A/B 全部 [code] 仍 True；[kill_switch] enabled=False … saved_at=2026-12-17T17:40:51.337834 auth_receipt=applied:proof_verified；
+  [risk_status] last_update=17:43:22.376129 writer_pid=14224 paused=False current_equity=495.83972317552315 engine_book_symbols=['SUI-USDT-SWAP']；
+  [conditional_orders] saved_at=17:43:40.613435 active=4 pending=0 failed=0 symbols=['SUI-USDT-SWAP']；[manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False pid=14224 updated=17:43:14.398995；[config.yaml] mtime=2026-12-17 15:30:12 size=98493（未变）。
+- 认证复核（17:44 前）：GET /api/kill_switch/status（Bearer）→ {'success': True, 'enabled': False, 'enabled_by': 'ops_agent_r187:sha256:306ca828', 'triggered_at': None, 'pending_signal': None}；GET /api/health → status ok/healthy/running hb_age=4 restart_count=0。
+
+[M] 结论、r187 [F] 残留逐项处置、边界与下一步
+- 结论：r187 A＋B（b46a4cf，含 f14e880 r185 与 31ba9da r186）已按正常流程装载生效；engine pid 14224／boot b46a4cf／tree_clean=true／dirty_count=0／config_dirty=[]；
+  240s 观察窗 8 样本健康稳定、零新开平、orders.db/trading.db/持仓/保护单/手动白名单零扰动；HLS shadow 正常运行；L0 kill switch 经用户授权通过看板令牌出口解除（applied:proof_verified，pid 14224），解除后 3 分钟只读观察 L0_block=0、新信号按正常聚焦规则评估拒绝、零新订单、健康稳定。
+- r187 [F] 残留逐项处置（可接受项留痕，不改代码）：
+  1) A 在途登记表为进程内存态，重启清零 → 接受：重启窗口无并发信号且 settled 由交易所/本地持仓现查；残余窗口极窄，留观。
+  2) `executed` 状态保守不释放，长挂单可占额至 TTL 120s（mark_filled 10s 结转）→ 接受：偏保守（宁可少开不多开），以 TTL 兜底，留观是否出现额度被长挂单占用。
+  3) 在途占额不驱逐既有持仓、直接拒绝 → 设计接受：避免为在途意图误撤/误放行，容量判据仍以原子预留为准。
+  4) B 历史遗留 ORPHAN 保护单（非本系统 algoClOrdId）仍不认领、不取消 → 接受（少处置方向）：不误撤交易所侧既有保护单；本系统新挂 SL 均登记 `_active_orders` 由 ForeignAlgoScope 按 algoId 认领。
+  5) COM 未注入时（旧装配/单测）孤儿 SL 走直连兜底，仍持共享在途但无认领 → 接受：仅旧装配路径；本栈 `_config_builder` 已显式注入 adaptive→COM（[E] 核对 True）。
+  6) 孤儿单经 COM 提交走完整验证/登记（更严）→ 设计接受。
+  7) `_manage_orphan_risk` 在 COM 保护/在途时直接跳过不重复处置 → 设计接受（避免双挂）。
+  8) 触发型验收残余（A/B 实盘触发事件）：因观察窗 L0 armed 且解除后新信号按聚焦规则被拒，窗内无新开仓/无引擎 SL 慢响应事件 → 以“代码/接线在位＋37 例单测含 r183 两回放＋窗内零异常”验收；后续自然开仓/SL 事件按 [E] 指标只读续观（死信 `position_capacity_full`、ORPHAN 重复、[algo-scope]、reconciliation_mismatch）。
+- 边界复核：未改任何代码/测试/.env/config.yaml；未打印/提交密钥；未人工下单/撤单/划转/补挂；未触碰手动仓（SUI 手动短仓原样）与 r118 WIP；data 写入仅引擎/看板正常状态文件（kill_switch_state.json、control_audit.jsonl、risk_status、conditional_orders、manual_protection、strategy_state/high_leverage_scalp.json、日志）；未 push；docs-only 提交。
+- 回滚目标：fb7d882（未触发）。下一步：r188＝C（Grid 内部止损状态同步假 degraded）、r189＝F（启动器非 TTY/显式参数＋launcher PID 留痕）待用户发令开工；HLS 切 `mode: live` 须用户单独确认并另发令加载；触发型残余（A/B 实盘事件、r185 三指标、r186 shadow 续观）只读跟踪。
+=== done ===

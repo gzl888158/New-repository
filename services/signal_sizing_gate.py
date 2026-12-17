@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict
 
 from loguru import logger
 
+from kernel.independent_lane import is_independent_lane_strategy
 from utils.helpers import safe_float
 
 
@@ -67,15 +68,17 @@ async def enforce_strategy_cap(signal_dict: Dict[str, Any], *, executor,
 
 
 async def apply_signal_sizing(signal_dict: Dict[str, Any], *, is_close_sig: bool,
-                              provider, executor, reject: Callable[..., Any]) -> bool:
+                              provider, executor, reject: Callable[..., Any], config=None) -> bool:
     """统一自适应仓位计算（开仓信号）＋策略帽＋信号阶段最小名义额预检（#396）。
 
     统一仓位必须在 RiskGate 之前执行：让风控基于收敛后的仓位判断，否则 trend 等原始大
     qty 信号会被「单币种仓位超限/可用保证金不足」误拦。仅开仓信号参与；平仓/减仓/止损
     止盈保持策略原 quantity。fail-open：provider 未注入/计算失败/返回 None 时保持原 quantity。
+    r186：独立高杠杆短线通道（config 判据）走模式自有 sizing，跳过统一仓位器保持原 quantity。
     返回 False＝已被策略帽或最小名义额预检拒绝（#396）。
     """
-    if not is_close_sig and provider is not None:
+    lane_owned = is_independent_lane_strategy(config, signal_dict.get("strategy_name", ""))
+    if not is_close_sig and provider is not None and not lane_owned:
         try:
             unified_qty = provider(signal_dict)
             if unified_qty is not None and safe_float(unified_qty, 0.0) > 0:

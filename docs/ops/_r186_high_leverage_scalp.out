@@ -1,0 +1,88 @@
+# r186 独立高杠杆短线通道（high_leverage_scalp：20x 封顶／5–30 分钟短持仓／shadow 首版）开发轮证据（基于 HEAD f14e880，未装载）
+# 生成时间：2026-12-17 16:05（本地；首轮全量回归暴露门禁新增红并修正后重跑，见 [C]）
+# 用户指令：「增强高杠杆、短持仓能力」＋四项选择：新建独立高杠杆短线模式／杠杆上限 20x／授权改 config.yaml／短持仓 5–30 分钟
+# 本提交（f14e880 之上工作树变更）包含：新增 `kernel/independent_lane.py`、新增 `strategies/high_leverage_scalp_strategy.py`、新增 `tests/unit/test_r186_high_leverage_scalp.py`（36 例）；配置 `config.yaml`（策略段＋leverage_tiers＋regime_gate）；9 个既有生产文件窄钩子（`services/regime_gate.py`、`core/capital_adaptive_allocator.py`、`core/risk_gate.py`、`services/signal_processor.py`、`services/signal_sizing_gate.py`、`orchestration/scheduler/_config_builder.py`、`orchestration/scheduler/_signal_pipeline.py`、`risk/contract_risk_analyzer.py`、`execution/order_executor/_executor.py`）；既有测试 2 个同步（`tests/unit/test_capital_config.py` absolute_max 断言 10→20；`tests/unit/test_small_account_growth_gate.py` 21U 配置漂移门禁为授权通道显式开口并单列 20x/并发≤1/margin×lev≤0.40 三重钉子）；刷新 `scripts/complexity_baseline.json`；本证据、回归日志、日报与台账。
+
+## [A] 由头、设计决策与边界
+
+- 用户选定：「新建独立高杠杆短线模式」＋「20x」＋「授权改 config.yaml」＋「5–30 分钟」。
+- 现状瓶颈（上轮只读梳理结论，决定必须独立成道）：currencies tier leverage_max/default=2；`adaptive_position_sizing.max_order_usdt=6.0`（统一仓位器把开仓名义钳到 ≤6U）；`trading.max_total_leverage=2.0`→risk_gate 有效 3.2x（equity<500×1.6）；聚焦分配（equity 486.83≤500 → 专一模式：单一策略+单一标的+单持仓）；全局并发 `trading.max_concurrent_positions=2`；`risk/contract_risk_analyzer.py` ≥15x 触发 ADJUST_LEVERAGE 且 r185 后对非白名单仓真实降到 5x；`trading.min_hold_minutes=10`；`anti_harvest.churn_budget` 8/日·4/时·系统 8/时；regime 门对「未知策略」在趋势 regime 拒绝、高风险 regime 拒绝。
+- 方案：策略键 `high_leverage_scalp`（`StrategyDiscovery` 自动发现，类路径 `strategies.high_leverage_scalp_strategy.HighLeverageScalpStrategy`），全部共享闸门变更集中在新增 `kernel/independent_lane.py` 的配置判据 `is_independent_lane_strategy(config, name)`（仅当 `strategies.<name>.enabled` 为真且 `strategies.<name>.independent_lane` 为真时为 True）；各门控只加「配置判据 + 对通道放行/换口径」的窄钩子，既有策略（grid/trend/scalping/arbitrage/spot_*）在判据为 False 时逐行保持原行为。
+- **首版默认 `mode: shadow`**：策略只维护虚拟仓位与虚拟成交日志（不发 Redis 信号、零交易所写、零订单），`enabled: true` 使下次按令重启即可装载运行 shadow；切 `mode: live`（真实 20x 下单）须用户单独确认后另发令装载。理由：全新 20x 策略在 486U 实盘首次上线先以虚拟撮合验收（与 `atr_trend_runner` 的 shadow 先例一致）。
+- 边界：本轮为开发轮——未运行 stop.py／start.py、未重启实盘（engine pid 36084 仍运行 6b76165 旧代码；无 config watcher／`hot_reload_config` 仅按策略名由调度触发，改 config.yaml 不影响运行中进程）、未改 `.env`／`data/`（仅 load_config 的既有旁路写 `data/.config_guard_baseline.json` 派生文件，非实盘交易状态）、未调用交易所写接口、未下单/撤单/划转/补挂、未触碰手动仓（TRUTH／JELLYJELLY）与 r118 WIP、未打印/提交密钥、未 push。`config.yaml` 改动已获用户明确授权。
+
+## [B] 设计、代码变更与配置改动（工作树 vs HEAD f14e880）
+
+### B1 策略本体 `strategies/high_leverage_scalp_strategy.py`（新，573 行）
+- 纯函数（决策核，全部仅用已收盘 K 线、无 IO）：
+  - `_closed_rows`（升序、confirm=1、六列有限）、`_ema`、`_rsi`（Wilder）、`_atr`（Wilder）、`_atr_from_rows`；
+  - `evaluate_scalp_setup(klines, params)`：EMA(9/21) 同向 + 近 `lookback=20` 根唐奇安突破 + RSI 区间（多 50–80／空 20–50）+ 量比≥1.3 + ATR% 上下限；SL/TP 由 ATR 定并 clamp（SL 0.18%–0.45%，TP 0.40%–0.90%，且 TP ≥ 1.5×SL，否则拒绝）；confidence=0.55+量比/突破/RSI/ATR 加权（0.50–0.92，弱信号落 0.60 门槛之下被过滤）；返回 accepted/direction/price/stop_loss/take_profit/atr/confidence 等；
+  - `update_scalp_protection(position, price, atr, ...)`：达 1R 后止损移到 入场±成本缓冲（2×taker+0.5‱=0.15%）（`breakeven_stop`），并 1×ATR 跟踪（`trailing_stop`），只收紧不放宽，浮点边界留容差；
+  - `scalp_exit_reason(position, price, now, max_hold_minutes=30, stagnation_minutes=10, stagnation_r=0.3)`：止损（`stop_loss`／`breakeven_stop`／`trailing_stop`）→ 止盈（`take_profit`）→ 时间退出（`dynamic_time_exit`，30 分钟）→ 停滞退出（`dynamic_stagnation_exit`，≥10 分钟且推进 <0.3R）；退出原因词全部命中 trade_journal 早平豁免关键词（stop_loss/take_profit/breakeven/trailing/dynamic）；
+  - `compute_scalp_quantity(equity, price, stop_loss, leverage, margin_pct=0.015, risk_pct=0.001, max_notional=160, min_notional=5)`：保证金帽（权益×1.5%×杠杆）与止损风险帽（权益×0.10%/止损距离×价）取小，再受 max_notional/min_notional 约束（486.83U、20x、SL 0.25% → 名义 146.05U／保证金 7.30U／止损亏损 ≈0.365U+费 ≈0.15U；权益×1.5%×20=0.30×权益 恒 ≤ risk_gate 单笔帽 max(8, 0.40×权益)）。
+- 策略类 `HighLeverageScalpStrategy(TrendStrategyBase)`：`STRATEGY_KEY="high_leverage_scalp"`、`ENTRY_SIGNAL_TYPE="high_leverage_scalp_entry"`、`DEFAULT_BAR="1m"`；`_build_symbols` 取 `strategies.high_leverage_scalp.symbols`（SUI/ARB/XRP 三个永续，均已在 currencies 白名单与 market_regime.watched_symbols）；`_get_leverage` 返回 `lane_leverage_cap`（≤absolute_max=20）；`_size_position`（to_thread，同步 okx_client：权益/可用权益 fail-closed → compute_scalp_quantity → lot 向下取整 → min_notional 复核）；`_check_signals`（5s 循环：并发上限／同币已持／退出冷却 → `_fetch_klines`（async）→ evaluate → confidence≥0.60 → 跨策略冲突检查 → `_size_position` → `_profit_covers_costs`（期望盈利 ≥ 2× 往返成本=0.15% 名义）→ 发布；同轮循环内重算开仓数并在达到上限时 break）；`_manage_positions`（ticker 最新价 + 30 根已收盘 K 线 ATR → `scalp_exit_reason` → 追踪/保本更新）；`_publish_entry_signal`／`_publish_exit_signal`：shadow 模式写虚拟仓位与 `_shadow_events`（含 entry/exit/pnl_net/reason/hold_minutes，持久化上限 200 条），**不调用 redis_cache.publish_signal**；live 模式走基类发布（开仓 dict 含 stop_loss/take_profit/leverage=20/trace_id；平仓 reduce_only+close_position+方向反转）；`_sync_positions_with_exchange` shadow 跳过；`get_health` 附 mode/leverage_cap/max_hold_minutes/shadow_events。
+- 自动发现：`StrategyDiscovery.discover_from_package("strategies")` 推断名 `high_leverage_scalp`（类名 CamelCase→snake）；`StrategyFactory.create(class_path, okx_client=..., redis_cache=...)` 以真实 config 实测可实例化（symbols 3 个、lev 20、mode shadow、loop 5.0s）；discovery 磁盘缓存按 strategies 包文件哈希失效（新文件自动触发重扫）。
+
+### B2 配置闸门真源 `kernel/independent_lane.py`（新，211 行，纯函数无 IO）
+- `lane_config`／`is_independent_lane_strategy`（enabled 且 independent_lane 才 True）／`enabled_lane_strategies`／`absolute_leverage_max`／`lane_leverage_cap`（strategies.<name>.leverage 与 absolute_max 取小，默认 20）／`lane_max_positions`（默认 1）／`lane_open_position_count`／`lane_position_margin`／`lane_position_ceilings`／`lane_symbol_ceiling`／`capacity_gate`（通道→(通道持仓数, 通道上限)；其余→(current_positions, trading.max_concurrent_positions 默认 12)）／`lane_total_position_value`（非通道既有保证金×3x 基线 + 通道自有保证金×通道封顶 + 新单名义）。
+- 配置缺省／未启用／未声明 independent_lane 时全部返回关闭口径 ⇒ 既有策略与旧行为逐字节不变（单测逐一钉住）。
+
+### B3 既有文件窄钩子（9 个，均配置判据驱动）
+| 文件 | 行数 | 钩子 |
+|---|---|---|
+| services/regime_gate.py | 479→486 | `__init__` 读 `extra_trend_strategies` 名单（缺省空集）；`evaluate` 趋势 regime 分支条件改为 `in TREND_FOLLOWING_STRATEGIES or in _extra_trend_strategies`（零新增行；高风险 regime/反转/区间/突破判定原样，通道仅在趋势与 range/breakout 放行、高风险仍拒） |
+| core/capital_adaptive_allocator.py | 711→717 | `_evaluate_open_core` 聚焦模式内：通道策略早退 `(True, "independent_lane")`（不受单一策略/单一标的/单持仓门控；仍写 allocation_decision 审计行） |
+| core/risk_gate.py | 2146→2152 | `PreTradeRiskChecker.check` 总杠杆：通道新单改 `lane_total_position_value`（既有保证金 3x 基线，不再把新单 20x 乘到既有仓位；旧式 80U 既有保证金×20+146=3.59x>3.2x 会误拒，通道口径 0.79x 放行）；其余检查（单笔帽/单币帽/可用保证金/日亏）原样 |
+| services/signal_processor.py | 2404→2408 | ①`_priority_map` 增 `"high_leverage_scalp": 2`；②容量预检改 `capacity_gate(self.config, strategy_name, current_positions, self._trade_journal)`（通道只数通道自有持仓、上限=通道 max_concurrent_positions=1）；③`_apply_dynamic_sizing` 通道早退原量（不叠乘 0.5–5 倍）；④`apply_signal_sizing(... config=self.config)` 传判据配置（行长不变） |
+| services/signal_sizing_gate.py | 92→95 | `apply_signal_sizing(..., config=None)`：`lane_owned` 时跳过统一仓位器（保持策略自算 quantity、不置 position_sizing；config 缺省=旧行为） |
+| orchestration/scheduler/_config_builder.py | 1547→1551 | `contract_risk_analyzer.set_independent_lane_provider(lambda: lane_position_ceilings(self.config, trade_journal._open_positions))` |
+| orchestration/scheduler/_signal_pipeline.py | 542→550 | `_on_risk_adjust_leverage`：读 `lane_symbol_ceiling`，通道自有持仓且 cur_lever ≤ 通道封顶（20x）→ 跳过降杠杆（记录 INFO）；超封顶或非通道归属照 r185 降到 5x |
+| risk/contract_risk_analyzer.py | 949→981 | 新增 `set_independent_lane_provider`／`_lane_ceilings`（未注入/异常/空⇒不豁免）；`scan_strategy_risks` 对通道持仓且 lever ≤ ceiling 的仓位不触发高杠杆重仓/极高杠杆告警（超 ceiling 或非通道照旧；provider 缺失时零变化） |
+| execution/order_executor/_executor.py | 2491→2509 | `_enforce_concurrent_limit`：通道策略按 `_position_strategy_map` 归属数通道持仓 vs 通道上限=1（未满放行、不驱逐既有持仓；满则拒绝）；既有策略仍走全局并发上限＋优先级/驱逐原路径 |
+| tests/unit/test_capital_config.py | 283→285 | `absolute_max` 断言 10→20（r186 注释说明仅通道承载，tier leverage_max 仍 2） |
+| tests/unit/test_small_account_growth_gate.py | 111→128 | 21U 配置漂移门禁：`independent_lane: true` 的启用策略走显式授权分支（leverage ≤ 20 且必须明确 >2 以防借道；通道并发 ≤1；margin_pct×leverage ≤ 0.40×权益），其余启用策略仍 ≤2x（全量回归首跑暴露后显式更新，见 [C]）。 |
+
+未改动：`orchestration/scheduler/_risk_monitor.py`（统一仓位器钩子改放 `services/signal_sizing_gate.py`，避免加长已冻结的 154 行函数 `_compute_unified_position_size`）；`decision/*`（decision_validator 默认 max_leverage=20 恰好容纳 20x；ev_gate 新策略样本不足 fail-open；churn_budget 通道继承 8/日·4/时·系统 8/时）；`strategies/_trend_base.py`、`core/strategy_loader.py`、`execution/order_executor/` 其它文件、`risk/global_risk.py`、`core/account_manager.py` 等均未触碰。
+
+### B4 config.yaml 改动（用户授权；3 处）
+- `strategies.high_leverage_scalp:` 新增（42 键）：`enabled: true`、`mode: shadow`、`independent_lane: true`、`timeframe: 1m`、`symbols: [SUI-USDT-SWAP, ARB-USDT-SWAP, XRP-USDT-SWAP]`、`leverage: 20`、`max_concurrent_positions: 1`、`margin_pct: 0.015`、`risk_pct: 0.001`、`max_notional_usdt: 160`、`min_notional_usdt: 5`、`expected_hold_hours: 0.5`、`post_exit_cooldown: 60`、`loop_interval_seconds: 5`、`min_signal_quality: 0.60`、入场/退出参数（见 B1 默认值）；注释明确「首版默认 shadow；切 live 须用户单独确认」。
+- `leverage_tiers`: `main_max: 10→20`、`absolute_max: 10→20`（`light_max` 仍 5；校验器 light_min≤light_max≤main_max≤absolute_max 通过）。既有策略杠杆来自 `currencies.tierN_settings.leverage_max=2`（未变），`strategies/trend/_entry.py` 亦取 tier 值再由 absolute_max 封顶，故不改变任何既有策略杠杆；`risk/dynamic_allocator._max_total_leverage` 仅赋值未消费。
+- `regime_gate.extra_trend_strategies: [high_leverage_scalp]`（缺省空集语义不变）。
+- 未改动：`trading.*`（total_capital/分配总和/capital 比例/单笔帽/并发/费率/回撤阈值全部原值）、`risk.*`、`anti_harvest.*`、`focused_allocation.*`、`adaptive_position_sizing.*`、`currencies.*`。
+- 验证：`load_config()` 加载通过（Pydantic 校验 OK；ConfigConsistencyGuard 无 error/warning：分发总和=1.0、capital 比例=1.0、daily_max_loss≤max_drawdown、tier min≤max、无 position_limit×max_positions 超总资本；回归规则未触达未改参数）。
+
+## [C] 新增单测（tests/unit/test_r186_high_leverage_scalp.py，818 行／36 例）与定向验证
+- 36 例全过（3.67s）：①kernel 闸门 6 例（仅 enabled+flag 为 True；未声明 flag 即使同名亦关闭；leverage_cap 受 absolute_max 夹紧/非法值回退；dict 与 PositionSnapshot 两种快照的持仓数/保证金/封顶映射；capacity_gate 通道 vs 既有口径；总名义公式含通道自有保证金按封顶计）；②纯函数 11 例（EMA/RSI/ATR 及 NaN/非法；已收盘过滤与排序；多头突破 accepted 且 SL/TP 落在 clamp 区间；空头镜像；拒绝路径：bar 不足/无突破/量比不足/RSI 越界或未确认 K 线/非有限；confidence 随量比与突破递增；多头 1R 保本→1×ATR 跟踪只紧不放宽；空头镜像；退出原因优先级与 30 分钟/10 分钟停滞；仓位三帽（保证金帽 146.05U、风险帽、max_notional 160U、min_notional 拒））；③策略类 9 例（身份/符号/20x/1m；leverage 受 absolute_max 夹紧；shadow 开平仓零 Redis 发布且 PnL 记账；live 发布字段 leverage=20/stop_loss/take_profit/trace_id 与 close 信号 direction 反转；_size_position lot 对齐与权益/可用不足拒绝；profit_covers_costs 门槛；_check_signals shadow 同轮只开 1 仓；_manage_positions TP/SL 退出；自动发现名 high_leverage_scalp）；④门控钩子 9 例（聚焦分配通道放行且 grid/trend 仍被原口径拦；总杠杆通道 0.79x 放行／换 trend 名 3.59x 拒／开关关闭恢复拒；`_apply_dynamic_sizing` 通道原量；`apply_signal_sizing` 通道跳过 provider 且 trend 仍被覆盖、config 缺省旧行为；合约风控 20x 豁免／21x 仍告警／未注入 provider 照旧告警；降杠杆通道 20x 跳过／25x 降到 5x／grid 归属 cross 仓照旧；executor 并发通道 0 仓放行不驱逐／满仓拒／trend 满载走原路径拒；RegimeGate 趋势 regime 定向放行／未配置名单仍拒／extreme_volatility 仍拒／range 放行；signal_processor 源码门禁与 builder 接线）；⑤config 落点 2 例（load_config 实测 HLS 键值、leverage_tiers 20、extra 名单、既有 tier leverage 2 与 max_total_leverage 2.0 未变、分配总和 1.0；YAML 文本断言 enabled/mode shadow/independent_lane/leverage 20）。
+- 定向批次：与本次改动模块相关的 42+ 个既有测试文件（risk_gate/signal_processor/regime_gate/allocator/contract_risk/executor/loader/r185 等）＋新测试：**739 passed／0 failed／28.91s**；另 `tests/unit/test_capital_config.py` 含在批次内通过（absolute_max=20 断言同步）。
+- 首跑自纠（如实记录）：①`_check_signals` 同轮循环在 `max_concurrent_positions=1` 下开了 2 个虚拟仓（顶部只判一次）→ 发布后重算开仓数并在达上限时 break；②`update_scalp_protection` 1R 边界 `100.3−100.0=0.29999999999999716` 浮点误差导致保本未触发 → 阈值加 `1e-9×max(1, entry)` 容差；③首版钩子改 `_risk_monitor._compute_unified_position_size`（冻结 154 行超长函数 +4 行触发 [C]）与 `signal_processor._process_signal`（冻结 460 行 +6 行触发 [C]）、`regime_gate.evaluate`（219 行 +3 行触发 [C]）→ 分别改为 `signal_sizing_gate` 注入 config、`capacity_gate` 单行调用（净减行）、`evaluate` 条件内联（零新增行），[C] 违规清零。
+- 首轮全量回归（15:36 起，853.76s）暴露 1 条新增红并作废重跑：`tests/unit/test_small_account_growth_gate.py::test_enabled_strategies_respect_micro_size`（2 failed／9241 passed／1 skipped：既有 r85 磁盘证明＋本条）——21U 小账户配置漂移门禁逐条断言「所有 enabled 策略 `leverage ≤ 2`」，新启用的通道 `leverage: 20` 触发。处置（显式而非绕过）：更新该门禁为 `independent_lane: true` 策略单列授权分支——leverage ≤ 20 且须明确声明 >2（防止未声明通道借道）、通道并发 ≤1、`margin_pct×leverage ≤ 0.40×权益`（与 risk_gate 单笔帽同口径），其余启用策略仍 2x 硬边界；`test_small_account_growth_gate.py` 7 例通过；随后重跑全量回归（本 [E] 为重跑结果）。
+
+## [D] 门禁与复杂度基线刷新
+- `complexity_freeze.py --update` → 基线 `generated_at=2026-12-17T15:35:36`、`file_count=584`、`total_loc=273247`、超长函数=100；复核 `PASS 文件=584 LOC=273247 (基线 273247)`。
+- 刷新理由（显式留痕）：基线原为 r185（2026-12-17T14:56:04，582 文件/272375 LOC）。本轮新增 2 个生产文件（`kernel/independent_lane.py` 211 行、`strategies/high_leverage_scalp_strategy.py` 573 行）＋ 9 个既有文件窄钩子（+88 行：contract_risk_analyzer +32、_executor +18、_signal_pipeline +8、regime_gate +7、capital_adaptive_allocator +6、risk_gate +6、_config_builder +4、signal_processor +4、signal_sizing_gate +3；其中 `_process_signal` 净减 3 行、`evaluate` 净增 0 行），总 LOC 272375→273247（+872）。[A]（总 LOC 增长）与 [B]（存量文件增长）均因「新策略本体＋共享门控窄钩子」必需——钩子必须落在既有闸门/装配点（新增独立模块无法替代既有类的判定分支），且已把可抽逻辑全部放进 2 个新文件（784 行），新函数全部 <150 行，无 [C] 违规；scope audit clean。
+- 其余门禁 PASS：`architecture_metrics.py` 包=21 环=1（基线 1）；`blocking_rest_guard.py` 存量=9（基线 9）敏感方法=41（策略内同步 okx 读取全部走 `asyncio.to_thread`）；`scripts/ops/order_mutation_audit.py --check` 63 调用点全部登记（unguarded 0，本轮零新增交易所写调用点；shadow 零写盘/零下单）；`scripts/dependency_guard.py` 反向边=0（基线 0；新模块在 kernel，仅依赖 stdlib/typing）；`scripts/init_residue_guard.py` 违规=0；`git diff --check` rc=0。
+
+## [E] 全量回归与 mutation guard
+- 命令：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r186_high_leverage_scalp_regression.txt`（整棵进程树 BelowNormal；启动前 `py_mutation_guard stamp` 写 marker：2026-12-17T15:51:43 commit=f14e880 file_count=1395）。
+- 结果：`===== 1 failed, 9242 passed, 1 skipped, 74 warnings in 845.75s (0:14:05) =====`（仅 1 条既有失败，零新增失败；对比 r185 基线 9206 passed／1 skipped 多出的 36 passed 即本轮 `test_r186_high_leverage_scalp.py` 36 例全部通过；`test_small_account_growth_gate.py` 更新后 7 例通过）
+- 失败清单：`tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file`（1 条，r184／r185 同款既有失败，非本轮引入、本轮未触碰该文件；无 ERROR）
+- Mutation guard：`[py-mutation-guard] CLEAN 启动后零 .py/基线保存（起点 2026-12-17T15:51:43 commit=f14e880）`（rc=0；因回归含既有 1 failed，脚本按约定输出 `REGRESSION-FAILED` 且未自动执行 guard，随后手动补跑 `py_mutation_guard.py check --marker docs/ops/_r186_high_leverage_scalp_regression.txt.mutation-marker` 确认）
+- 编码说明：回归输出原文为本地 GBK 编码（pytest 警告含中文路径），已无损转码为 UTF-8（CRLF 保留，814 行不变，汇总行与失败清单未变）后入库；侧车 `.err`（0 字节）／`.mutation-marker` 已核对并清理（不提交）。
+
+
+## [F] 只读边界、实盘未触碰与残余风险
+- **未装载**：本轮仅开发轮改动＋提交；实盘 engine pid 36084（boot 6b76165）全程存活、未运行 stop.py／start.py、未改 `.env`／`data/` 交易状态、未调用交易所写接口、未下单／撤单／划转／补挂、未触碰手动仓（TRUTH／JELLYJELLY）与 r118 WIP；未 push。`config.yaml` 已按用户授权修改（`strategies.high_leverage_scalp`／`leverage_tiers`／`regime_gate.extra_trend_strategies`）；仓库无 config.yaml watcher，运行中进程不感知（`hot_reload_config` 仅由调度按策略名触发，新策略不在运行期实例集合内）。
+- **首版 shadow**：下次按用户令 stop→start 装载后，HLS 以 shadow 启动——只做 1m 公开 K 线/ticker 读取（loop 5s：空仓期每轮 3 次 kline≈0.6 rps；持虚拟仓期每轮 1 ticker+1 kline≈0.4 rps）与虚拟仓位记账，不发 Redis 信号、经执行器零下单、零交易所写；验收看 `/api/health`、策略健康（mode=shadow／shadow_events）与日志 `[high_leverage_scalp][SHADOW]`。切 `mode: live` 须用户单独确认。
+- **live 模式残余风险（未实盘验证，须 shadow 观察后另令切 live）**：
+  1. 20x isolated 下单路径（`_set_leverage 20` 在 leverage_tiers.absolute_max=20 内；`OKXClient.set_leverage` 默认 isolated、posSide 仅非 net_mode 写）未在实盘验证过 20x 档位；
+  2. 执行器自适应 TP/SL（`adaptive_tp_sl.enabled=true`）只收紧 SL（信号 SL 锚定 0.18%–0.45%），TP 由引擎侧重算更宽（≥1%）且交易所分段止盈按固定 0.6%/1.35%/2.2% 档挂单——引擎侧 5s 循环按计划 TP(0.40%–0.90%) 市价止盈为主，交易所条件单仅为兜底（进程死亡保护）；
+  3. `_check_trade_cost` 震荡磨损事前防护（horizon 0.5h 由 `expected_hold_hours` 推导）仍在开仓路径生效：24h 振幅不足（required ≈ TP%+0.19%）时 live 开仓会被成本层拒绝——属设计内「低波动不交易」，非缺陷；
+  4. 执行器其余在途门（intelligent_agent 审核/trade_auditor/churn_budget 8 日·4 时·系统 8 时/ev_gate 样本不足 fail-open/IDE meta_decide+CBA 需 take_profit_price 键[normalizer 只保留标准键→CBA 不触发, 同既有趋势策略]/margin_utilization_cap 0.30/symbol_margin_cap 0.40/correlation_risk）未逐条在 live 实测；`SignalNormalizer` 仅保留标准键，故 `max_notional_usdt` 等自定义键不会到达下游（策略自算仓位已含全部帽）；
+  5. P27 保护单兜底：若下单瞬间价格已越过 SL，`_place_stop_loss` 会把 SL 调到现价 ±2%（对 20x 极宽），但引擎侧 5s 循环按计划 SL 先市价退出，交易所 SL 仅兜底；
+  6. 同币冲突：通道与既有策略同币反向/同向仍受 signal_processor `_check_signal_conflict`、coordinator `SAME_DIRECTION_OVERLAP`、PositionManager `would_create_cross_strategy_duplicate` 与执行器 `_check_duplicate_position` 约束（net 模式下不叠加净仓），通道只在未被其他策略持有的符号上开仓；
+  7. `risk_gate` 总杠杆通道口径按「非通道既有保证金×3x 基线 + 新单名义」；通道自有并发=1 由上游容量/执行器并发闸门保证（同轮循环 break + 冷却 60s + 同币去重）。
+- 未纳入本轮：`decision/churn_budget` 按策略覆盖、`trading.min_hold_minutes=10` 全局配置（通道退出原因全部命中早平豁免，引擎侧 5–30 分钟退出不受其限；但若将来出现非豁免原因且持有 <10 分钟，trade_journal 会跳过记账）、A/B/C/F 等 r185 之前既有待决项。
+
+## [G] 装载后验收要点与回滚
+- 装载（须用户另发令，按正常流程 stop.py→start.py）：①启动日志出现 `[high_leverage_scalp] 初始化完成，标的=['SUI-USDT-SWAP','ARB-USDT-SWAP','XRP-USDT-SWAP'], bar=1m, enabled=True` 与 `StrategyManager … 'high_leverage_scalp' started -> RUNNING`；②`/api/health` 200、restart_count=0、is_paused=False、既有保护单/持仓不变；③shadow 运行期日志 `[high_leverage_scalp][SHADOW] entry/exit …` 仅在满足 EMA+突破+RSI+量比 时出现（可能长时间无信号，属正常）；零新订单（orders.db 行数不变）、零交易所写；④既有策略（grid/trend/ema_trend/donchian_breakout）行为与日志不变（聚焦分配/总杠杆/并发/regime 拒因原样）；⑤观察窗口后评估 shadow 虚拟 PnL/胜率/平均持仓分钟与信号频率，再由用户确认是否切 `mode: live`（改 config.yaml `strategies.high_leverage_scalp.mode: live` 后另发令加载）。
+- 回滚：`git revert` 本提交或回滚至 f14e880（r185）；本轮未装载，回滚无实盘切换成本；若已装载 shadow 后需撤回则回滚 config 中 `high_leverage_scalp` 段（enabled: false 即不再加载/启动）并按令重启。

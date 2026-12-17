@@ -37,7 +37,9 @@ def test_config_loading():
     assert aa.get('enabled') == True, f"enabled mismatch"
     
     lt = config.get('leverage_tiers', {})
-    assert lt.get('absolute_max') == 10, f"absolute_max mismatch"
+    # r186：absolute_max 10→20，仅承载独立高杠杆短线通道（high_leverage_scalp 20x 封顶）；
+    # 既有策略杠杆取自 currencies.tierN_settings.leverage_max=2，不受影响
+    assert lt.get('absolute_max') == 20, f"absolute_max mismatch"
     
     vt = config.get('volatility_targeting', {})
     assert vt.get('target_volatility') == 0.20, f"target_volatility mismatch"

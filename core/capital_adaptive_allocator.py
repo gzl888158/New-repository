@@ -31,6 +31,7 @@ from loguru import logger
 
 from kernel.focus_starvation import FocusStarvationBreaker
 from kernel.focus_candidate_pool import CandidatePool
+from kernel.independent_lane import is_independent_lane_strategy
 
 
 DECISION_LOG_SCHEMA = "allocation_decision.v1"
@@ -633,6 +634,11 @@ class CapitalAdaptiveAllocator:
         """evaluate_open 的判定本体（r140 拆分：判定与审计日志分离）。"""
         if not self.is_focused_mode():
             return True, ""
+
+        # r186：独立高杠杆短线通道——自有配额/并发上限由通道与下游闸门约束，不受聚焦层
+        # 「单一策略+单一标的+单持仓」门控限制；仅对显式 independent_lane+enabled 的策略生效。
+        if is_independent_lane_strategy(self.config, strategy_name):
+            return True, "independent_lane"
 
         base = _base_symbol(symbol)
         strategy_name = (strategy_name or "").strip().lower()

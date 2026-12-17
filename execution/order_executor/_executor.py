@@ -15,8 +15,9 @@ from kernel.direction_unifier import DirectionUnifier
 from kernel.event_id import EventContext
 from kernel.order_fingerprint_masker import OrderFingerprintMasker
 from kernel.unified_layer import EventType
+from kernel.independent_lane import is_independent_lane_strategy, lane_max_positions
 from kernel.profit_optimizer import EnhancedStopLoss, ProfitOptimizer
-from utils.helpers import get_price_precision
+from utils.helpers import get_price_precision, safe_float
 from utils import clock_skew
 
 from ..order_intent import OrderIntentGuard, build_intent_key
@@ -1854,6 +1855,23 @@ class OrderExecutor(
             return True
 
         active_count = self._count_active_positions(current_positions)
+        if is_independent_lane_strategy(getattr(self, "config", None), strategy_name):
+            # r186：独立高杠杆短线通道按自有并发上限裁决（按 _position_strategy_map 归属计数），
+            # 不占用既有策略的全局并发名额，也不驱逐既有持仓
+            lane_max = lane_max_positions(self.config, strategy_name)
+            lane_active = sum(
+                1 for p in current_positions
+                if abs(safe_float(p.get("pos", p.get("position")) or 0, 0.0)) > 0
+                and self._position_strategy_map.get(p.get("instId", "")) == strategy_name
+            )
+            if lane_active < lane_max:
+                return False
+            logger.warning(
+                f"Independent lane concurrent limit reached ({lane_active}/{lane_max}), "
+                f"rejecting {symbol} {signal_type} from {strategy_name}"
+            )
+            await self._reject_order_async(order_id, order_data)
+            return True
         dynamic_max = await asyncio.to_thread(self._get_dynamic_max_positions, current_positions)
         if active_count < dynamic_max:
             return False

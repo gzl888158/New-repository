@@ -716,6 +716,33 @@ class ContractRiskAnalyzer:
         self._on_reduce_size = on_reduce_size
         self._on_adjust_leverage = on_adjust_leverage
 
+    def set_independent_lane_provider(self, provider) -> None:
+        """r186：注入独立高杠杆短线通道持仓的杠杆豁免提供者（callable -> {symbol: ceiling}）。
+
+        未注入 / 异常 / 返回空 ⇒ 不豁免（零行为变化）；命中且实际 lever ≤ ceiling 的仓位
+        视为通道设计内杠杆（如 20x 封顶），不触发高杠杆重仓/极高杠杆告警与降杠杆动作。
+        """
+        self._independent_lane_provider = provider
+
+    def _lane_ceilings(self) -> Dict[str, int]:
+        provider = getattr(self, "_independent_lane_provider", None)
+        if not callable(provider):
+            return {}
+        try:
+            raw = provider() or {}
+            out: Dict[str, int] = {}
+            for symbol, ceiling in dict(raw).items():
+                try:
+                    value = int(ceiling)
+                except (TypeError, ValueError):
+                    continue
+                if str(symbol) and value > 0:
+                    out[str(symbol)] = value
+            return out
+        except Exception as e:
+            logger.debug(f"Independent lane ceilings unavailable (no exemption): {e}")
+            return {}
+
     async def scan_market_risks(self, positions: List[Dict] = None) -> List[RiskAlert]:
         """扫描市场行情风险"""
         alerts = []
@@ -802,6 +829,7 @@ class ContractRiskAnalyzer:
             for p in positions:
                 total_position_value += abs(_finite(p.get("notionalUsd"), 0.0))
             position_count = len(positions)
+            lane_ceilings = self._lane_ceilings()
 
             for pos in positions:
                 symbol = pos.get("instId", "")
@@ -810,6 +838,10 @@ class ContractRiskAnalyzer:
                     leverage = 1
                 notional = abs(_finite(pos.get("notionalUsd"), 0.0))
                 position_ratio = notional / total_position_value if total_position_value > 0 else 0
+                # r186：独立高杠杆短线通道自有持仓在其杠杆封顶内不触发高杠杆重仓/极高杠杆告警
+                lane_ceiling = lane_ceilings.get(symbol, 0)
+                if lane_ceiling and leverage <= lane_ceiling:
+                    continue
 
                 # 高杠杆重仓检测（传入持仓数，单持仓时跳过集中度判定）
                 alert = self._strategy.check_high_leverage_concentration(

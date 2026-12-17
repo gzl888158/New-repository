@@ -11,6 +11,7 @@ import time
 from decision.intelligent_decision_engine import DecisionUrgency, MetaDecisionVerdict
 from kernel.unified_layer import Event, EventType
 from kernel.event_id import EventIDGenerator
+from kernel.independent_lane import capacity_gate, is_independent_lane_strategy
 from services.agi_signal_processor_bridge import build_agi_context, finalize_agi_context
 from services.regime_gate import (
     GateAuthorization,
@@ -122,6 +123,7 @@ class SignalProcessor:
             "grid": 2,       # P2: 1→2，提升到与trend/scalping同级
             "spot_grid": 2,
             "spot_martingale": 2,
+            "high_leverage_scalp": 2,   # r186 独立高杠杆短线通道（与 grid/trend 同级）
         }
 
         # P2: 防饥饿计数器 - 记录每个策略被连续阻塞的次数
@@ -1027,12 +1029,11 @@ class SignalProcessor:
                     )
                     self._push_dead_letter(signal_dict, "position_capacity_unknown")
                     return
-                # P29: 小账户提升默认并发上限至12，与order_executor保持一致
-                max_positions = self.config.get("trading", {}).get("max_concurrent_positions", 12)
-                if current_positions >= max_positions:
+                capacity_count, max_positions = capacity_gate(self.config, strategy_name, current_positions, self._trade_journal)
+                if capacity_count >= max_positions:
                     self._push_dead_letter(
                         signal_dict,
-                        f"position_capacity_full:{current_positions}/{max_positions}",
+                        f"position_capacity_full:{capacity_count}/{max_positions}",
                     )
                     return
             except Exception as e:
@@ -1069,7 +1070,7 @@ class SignalProcessor:
         #    实现与口径见 services/signal_sizing_gate
         if not await apply_signal_sizing(
                 signal_dict, is_close_sig=is_close_sig,
-                provider=self._position_sizing_provider, executor=self._order_executor,
+                provider=self._position_sizing_provider, executor=self._order_executor, config=self.config,
                 reject=self._push_dead_letter):
             return
         _pipe_ctx.end_stage("quality_assessment")
@@ -2250,6 +2251,9 @@ class SignalProcessor:
         return str(info.get("regime", "unknown"))
 
     def _apply_dynamic_sizing(self, signal_data: Dict[str, Any]) -> Dict[str, Any]:
+        # r186：独立高杠杆短线通道仓位由策略按通道口径自算，不叠乘通用动态倍率（保持原量）
+        if is_independent_lane_strategy(self.config, signal_data.get("strategy_name", "")):
+            return dict(signal_data)
         # 去重保护：统一仓位引擎已收敛仓位口径时，跳过旧 sizing，避免重复放大。
         if signal_data.get("position_sizing") == "unified":
             return dict(signal_data)

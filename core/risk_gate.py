@@ -27,6 +27,7 @@ from core.direction_unifier import DirectionUnifier
 from core.kill_switch import KillSwitch
 from core.risk_gate_l0_chain import RiskGateAuthorizationMixin
 from utils.helpers import safe_float, safe_finite, safe_div
+from kernel.independent_lane import is_independent_lane_strategy, lane_total_position_value
 
 
 # ============================================================================
@@ -319,7 +320,12 @@ class PreTradeRiskChecker:
             existing_margin = sum(self._symbol_positions.values())
             # 统一使用5x杠杆估算（大部分策略使用5x）
             avg_leverage = max(leverage, 3)  # 至少3x
-            total_position_value = existing_margin * avg_leverage + order_value
+            if is_independent_lane_strategy(self.config, signal.get("strategy_name", "")):
+                # r186：独立高杠杆短线通道——既有保证金沿用 3x 基线，不把新单 20x 乘到既有仓位上
+                total_position_value = lane_total_position_value(
+                    self.config, signal.get("strategy_name", ""), existing_margin, order_value)
+            else:
+                total_position_value = existing_margin * avg_leverage + order_value
             total_leverage = safe_div(total_position_value, equity, 0.0) if equity > 0 else 0
 
             # R9: 按账户规模动态调整杠杆上限 — 小账户允许更高杠杆使仓位有意义

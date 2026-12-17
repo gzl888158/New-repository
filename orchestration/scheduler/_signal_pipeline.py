@@ -8,6 +8,7 @@ from loguru import logger
 from core.event_id import EventIDGenerator
 from utils.atomic_writer import atomic_write_json
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
+from kernel.independent_lane import lane_symbol_ceiling
 from risk.contract_risk_analyzer import RiskLevel
 
 
@@ -340,6 +341,13 @@ class SignalPipelineMixin:
                         cur_lever = float(pos_data.get("lever") or 0)
                     except (TypeError, ValueError):
                         cur_lever = 0.0
+                    # r186：独立高杠杆短线通道自有持仓在其杠杆封顶内不被降杠杆（20x 是通道设计上限）
+                    _lane_ceiling = lane_symbol_ceiling(
+                        getattr(self, "config", None),
+                        getattr(getattr(self, "trade_journal", None), "_open_positions", None), symbol)
+                    if _lane_ceiling and cur_lever and cur_lever <= _lane_ceiling:
+                        logger.info(f"[RiskAction] 降低杠杆跳过 {symbol}: 独立通道持仓 {cur_lever:.0f}x ≤ 通道封顶 {_lane_ceiling}x")
+                        continue
                     if cur_lever and cur_lever <= target_leverage:
                         logger.info(f"[RiskAction] 降低杠杆跳过 {symbol}: 当前 {cur_lever:.0f}x ({mgn_mode}) 已 ≤ {target_leverage}x")
                         continue

@@ -24,6 +24,7 @@ from risk.strategy_risk import StrategyRiskControl
 from risk.global_risk import GlobalRiskControl
 from risk.notebook_fallback import NotebookFallbackControl
 from kernel.profit_optimizer import ProfitOptimizer
+from kernel.independent_lane import lane_position_ceilings
 from risk.adaptive_controller import AdaptiveController
 from risk.pnl_reconciler import PnLReconciler
 from risk.correlation_risk import CorrelationRiskControl
@@ -881,6 +882,9 @@ class ConfigBuilderMixin:
             on_reduce_size=self._on_risk_reduce_size,
             on_adjust_leverage=self._on_risk_adjust_leverage,
         )
+        # r186：独立高杠杆短线通道自有持仓（≤通道封顶 20x）不触发合约风控高杠杆/降杠杆告警
+        self.contract_risk_analyzer.set_independent_lane_provider(
+            lambda: lane_position_ceilings(self.config, getattr(self.trade_journal, "_open_positions", None)))
         logger.info("ContractRiskAnalyzer initialized: 3-dimension risk scan (market/technical/strategy)")
 
         # 策略贡献度分析引擎（多窗口PnL拆解+健康度+生命周期+资金重分配）

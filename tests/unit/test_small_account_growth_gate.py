@@ -17,6 +17,12 @@ EQUITY_USDT = 21.0
 
 # 21U 阶段硬边界（与 docs/ops/_growth_plan_21u.md 预注册一致）
 MAX_LEVERAGE = 2
+# r186：用户授权新增「独立高杠杆短线通道」（strategies.<name>.independent_lane: true，
+# 首版 mode: shadow）；仅该显式声明的通道允许越过 21U 阶段 2x 硬边界，且单列 20x 封顶、
+# 通道并发 ≤1、保证金帽×杠杆 ≤ 单笔帽 0.40×权益 三重钉子。其余启用策略仍 2x。
+INDEPENDENT_LANE_MAX_LEVERAGE = 20
+INDEPENDENT_LANE_MAX_CONCURRENCY = 1
+INDEPENDENT_LANE_MAX_ORDER_EQUITY_RATIO = 0.40
 MAX_RISK_PER_TRADE = 0.01
 MAX_DAILY_LOSS = 0.02
 MAX_HOURLY_LOSS = 0.007
@@ -69,7 +75,18 @@ def test_enabled_strategies_respect_micro_size():
         if not isinstance(strat, dict) or not _enabled(name, strat):
             continue
         leverage = strat.get("leverage")
-        assert leverage is None or leverage <= MAX_LEVERAGE, f"{name} 杠杆超限"
+        if strat.get("independent_lane") is True:
+            # r186 独立高杠杆短线通道：显式授权例外＋三重钉子（不改其它策略 2x 边界）
+            assert leverage is None or leverage <= INDEPENDENT_LANE_MAX_LEVERAGE, f"{name} 通道杠杆超限"
+            assert isinstance(strat.get("leverage"), int) and strat["leverage"] > MAX_LEVERAGE, \
+                f"{name} 通道杠杆须明确声明（不得借道绕过 2x 边界）"
+            max_conc = strat.get("max_concurrent_positions")
+            assert max_conc is None or max_conc <= INDEPENDENT_LANE_MAX_CONCURRENCY, f"{name} 通道并发超限"
+            margin_pct = float(strat.get("margin_pct") or 0.0)
+            assert 0.0 < margin_pct * strat["leverage"] <= INDEPENDENT_LANE_MAX_ORDER_EQUITY_RATIO, \
+                f"{name} 通道单笔名义（margin_pct×leverage）须 ≤ {INDEPENDENT_LANE_MAX_ORDER_EQUITY_RATIO}×权益"
+        else:
+            assert leverage is None or leverage <= MAX_LEVERAGE, f"{name} 杠杆超限"
         max_pos = strat.get("max_position_usdt")
         assert max_pos is None or max_pos <= MAX_ORDER_NOTIONAL, f"{name} 单仓名义超限"
         max_conc = strat.get("max_concurrent_positions")

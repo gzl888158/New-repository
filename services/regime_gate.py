@@ -126,6 +126,13 @@ class RegimeGate:
         self._per_symbol_staleness_reject_enabled = bool(
             self._config.get("per_symbol_staleness_reject_enabled", True)
         )
+        # r186：独立高杠杆短线通道（独立成道，不属于趋势/均值回归任一类）在趋势 regime 的
+        # 定向放行名单；缺省 [] ⇒ 未知策略在趋势 regime 的既有拒绝口径逐字不变。高风险 regime
+        # 仍拒绝（不放行），range/breakout 走未知策略默认放行。
+        self._extra_trend_strategies = {
+            str(s).strip().lower() for s in (self._config.get("extra_trend_strategies") or [])
+            if str(s).strip()
+        }
 
     def _get_whitelist(self) -> Set[str]:
         if self._whitelist_provider is None:
@@ -290,7 +297,7 @@ class RegimeGate:
         direction_key = (direction or "").lower()
 
         if regime in TREND_REGIMES:
-            if strategy_key in TREND_FOLLOWING_STRATEGIES:
+            if strategy_key in TREND_FOLLOWING_STRATEGIES or strategy_key in getattr(self, "_extra_trend_strategies", ()):
                 if strategy_key == "trend" and direction_key in ("long", "short"):
                     sym_regime, sym_strength = self._get_symbol_regime_info(symbol)
                     if sym_strength >= self._trend_counter_direction_strength:

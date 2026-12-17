@@ -1,0 +1,103 @@
+# r185 三连修复装载验收证据（r185 fix 提交 f14e880；运行引擎 boot 31ba9da＝f14e880 之后继，engine pid 4988；docs-only，无二次重启）
+# 生成时间：2026-12-17 16:54（本地；数据固定截止 2026-12-17 16:52:2x）
+# 用户指令：「r185 三连修复装载验收，A/B/C/F 待决项立项」
+# 先行说明（装载事实）：r185 提交 `f14e880` 已于 16:38:13–16:38:21 的 r186 正常流程装载（`stop.py`→`OKXQT_SHADOW_MIRROR=off start.py`，boot `31ba9da`，`tree_clean=true`）中一并装载生效——`f14e880` 是 `31ba9da` 的直接父提交（`git merge-base --is-ancestor f14e880 HEAD` = True）。启动指纹记录的永远是启动时 HEAD（不可能为 f14e880），再次 stop→start 只会重启到同一份生产代码（HEAD `adaddcc` 为 r186 装载验收 docs-only），徒增停机与风险；故本轮对**运行中的 engine pid 4988** 做 r185 三连修复的正式只读装载验收（pre 核对 16:48:27 → 240s 观察窗 8 样本 16:48:48–16:52:19 → 窗后复验 16:52:2x），零重启、零写入。开发轮证据见 `docs/ops/_r185_fix.out` 与 `docs/ops/_r185_fix_regression.txt`；r186 装载验收见 `docs/ops/_r186_high_leverage_scalp_load_acceptance.out`。
+
+## [A] 装载事实与提交关系
+- HEAD：`adaddcccff2c8327ac56bbf981fc3453d70f192a`（`docs(r186): r186 正常流程装载验收（engine 4988，boot 31ba9da，shadow）`，docs-only）；其父 `31ba9da`（`feat(r186): 独立高杠杆短线通道 high_leverage_scalp（20x/5–30min/shadow 首版）未装载`）；再父 `f14e880`（`fix(r185): 手动开单三连异常修复（ext 配对/心跳台账闸门/降杠杆按持仓 mgnMode）未装载`）。
+- 运行引擎：pid 4988；`data/boot_fingerprint.json`：`commit=31ba9da / role=engine / pid=4988 / recorded_at=2026-12-17T16:38:21 / tree_clean=true / dirty_count=0 / dirty_py=[] / config_dirty=[] / tree_gaps=[]`（16:38:13 stop→start 装载的完整记录见 r186 装载验收证据 [C]–[D]）；启动后引擎持续存活（restart_count=0，无二次重启）。
+- `git diff --stat f14e880..HEAD`：21 files changed, 3068 insertions(+), 28 deletions(-)（全部为 r186 开发轮＋r186 装载验收 docs）。r185 的 6 个生产落点中：`core/account_manager.py`、`risk/global_risk.py`、`core/conditional_order_manager.py`、`core/okx_client.py` 自 f14e880 起**无任何改动**；仅 `orchestration/scheduler/_config_builder.py`（+4 行：r186 注入 `contract_risk_analyzer.set_independent_lane_provider`）与 `orchestration/scheduler/_signal_pipeline.py`（+8 行：r186 在 `_on_risk_adjust_leverage` 内叠加「通道封顶内持仓跳过降杠杆」）在 r186 叠加了窄钩子，r185 逻辑原样保留（见 [B] 源码核对）。r185 新增 25 例 `tests/unit/test_r185_fix_batch.py` 在 r186 开发轮全量回归（31ba9da，1 failed／9242 passed／1 skipped，唯一失败为既有 r85）中全部通过。
+
+## [B] r185 三连修复代码/接线在位核对（16:48:27，r185_load_verify.py；live_fix_stage/r185_load_verify_pre.out 原文）
+```
+=== r185 load verify 2026-12-17 16:48:27 ===
+[git] HEAD=adaddcccff2c8327ac56bbf981fc3453d70f192a (docs(r186): r186 正常流程装载验收（engine 4988，boot 31ba9da，shadow）)
+[git] f14e880 is ancestor of HEAD: True (rc=0)
+[git] diff f14e880..HEAD stat (tail):
+     services/signal_sizing_gate.py                     |   7 +-
+     strategies/high_leverage_scalp_strategy.py         | 573 +++++++++++++++
+     tests/unit/test_capital_config.py                  |   4 +-
+     tests/unit/test_r186_high_leverage_scalp.py        | 818 +++++++++++++++++++++
+     tests/unit/test_small_account_growth_gate.py       |  19 +-
+     21 files changed, 3068 insertions(+), 28 deletions(-)
+
+=== running engine ===
+[health] http=200 status=ok engine=healthy watchdog=running hb_age=4 restart_count=0
+[boot] {"commit": "31ba9da", "pid": 4988, "recorded_at": "2026-12-17T16:38:21", "tree_clean": true, "dirty_count": 0, "config_dirty": []}
+
+=== r185 fix #1: ext 配对（代码/诊断在位） ===
+[code] AccountManager.engine_equity_includes_external=True set_external_realized_provider=True _read_external_realized=True
+[code] GlobalRisk.external_realized_since_boot=True _am_engine_ext_paired=True _external_pnl_diagnostics=True
+[code] account_manager src has same-snapshot deduct: True
+[code] global_risk src has paired ext_extra: True
+[live] risk_status last_update=2026-12-17T16:48:18.335570 writer_pid=4988
+[live] external_pnl_exclusion: enabled=True account_engine_includes_external=True engine_equity=495.866713 foreign_upl=0.0 realized_since_boot=0 fills_since_boot=0 poll_count=21 last_error=None engine_book_symbols=['SUI-USDT-SWAP']
+
+=== r185 fix #2: 心跳补挂闸门（代码/现场） ===
+[code] COM set_engine_book_provider=True _heartbeat_engine_book_snapshot=True _heartbeat_restore_blocked=True _heartbeat_resolve_stop_price=True
+[code] heartbeat_check lines=161 重查次数=3 台账归属=True
+[live] conditional_orders saved_at=2026-12-17T16:48:29.374786 active=4 pending=0 failed=0 symbols=['SUI-USDT-SWAP']
+    4193795119684235265 SUI-USDT-SWAP type=take_profit price=0.5394 qty=4.0 side=short
+    4193795465697538049 SUI-USDT-SWAP type=stop_loss price=0.5601 qty=10.0 side=short
+    4193795600586354689 SUI-USDT-SWAP type=take_profit price=0.5354 qty=5.0 side=short
+    4193795961162280961 SUI-USDT-SWAP type=take_profit price=0.5308 qty=1.0 side=short
+[log] pid=4988 lines=2675 guard-disposition=0 心跳补挂SL/TP日志=0 降低杠杆=0 调整杠杆=0
+
+=== r185 fix #3: set_leverage mgn_mode / _on_risk_adjust_leverage ===
+[code] OKXClient.set_leverage signature: (self, symbol: str, leverage: int, pos_side: str = None, mgn_mode: str = 'isolated') -> Optional[Dict[str, Any]]
+[code] _on_risk_adjust_leverage: mgn_mode=True pos_side=True target_5x=True guard_receipt=True
+[code] _config_builder wiring: set_external_realized_provider=True set_engine_book_provider(am)=True set_engine_book_provider(com)=True
+
+=== manual/positions/cond snapshot (read-only) ===
+[position_state] keys=['SUI-USDT-SWAP:short'] ts=2026-12-17T16:47:37.966854
+[manual_override] type=dict keys=['JELLYJELLY-USDT-SWAP:short', 'NOT-USDT-SWAP:long', 'NOT-USDT-SWAP:short', 'TRUTH-USDT-SWAP:long']
+[manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False pid=4988 updated=2026-12-17T16:47:32.373487
+=== done ===
+```
+
+## [C] r185 [G] 验收要点逐条映射（只读现场实证）
+### #1 引擎权益 ext 配对（手动盈利平仓不再误暂停 / EquityMonitor 不记幻影新高）
+- 代码在位：`AccountManager.engine_equity_includes_external()`／`set_external_realized_provider()`／`_read_external_realized()` 与 `GlobalRisk.external_realized_since_boot()`／`_am_engine_ext_paired()`／`_external_pnl_diagnostics()` 全部存在；源码含同快照段扣除与配对标记（[B] 输出 True）；`_config_builder` 注入 `account_manager.set_external_realized_provider(global_risk.external_realized_since_boot)` 在位。
+- **现场正面读数**：`data/risk_status.json`（16:48:18，writer engine/4988；窗后 16:52:2x 复验一致）`external_pnl_exclusion`：`enabled=true`、**`account_engine_includes_external=true`**、`engine_equity=495.866713`、`foreign_unrealized_pnl=0.0`、`realized_since_boot=0`、`fills_since_boot=0`、`poll_count=21`（窗内 22→30，AM 30s 快照与 20s 轮询正常推进）、`last_error=null`、`engine_book_symbols=['SUI-USDT-SWAP']`、`ringfenced_equity=0.0`、`engine_peak_equity=495.868721`（与 `engine_equity` 同口径，无 raw 含外部已实现利润的幻影新高）。
+- 观察窗 8 样本 `incl_ext=True` 恒成立、`last_error=None` 恒成立；`is_paused=False` 全程（无小时/日风控误暂停）；窗口日志 `Equity anomaly|equity_mismatch` = 0。
+- 触发面说明：观察窗内无手动盈利平仓/框架外成交（`realized_since_boot=0`、`fills_since_boot=0`），故配对扣除的「触发态」由 r185 单测 13:10 现场回放（tick1 482.8449 不暂停；tick2 483.8356 无 486.86 幻影）＋旧 AM 桩 fail-safe 覆盖；现场以 `account_engine_includes_external=true`＋engine 口径 peak/equity 一致作正面实证。
+
+### #2 心跳补挂 SL/TP 统一闸门（白名单＋引擎台账归属，挂单前重查）
+- 代码在位：`ConditionalOrderManager.set_engine_book_provider`／`_heartbeat_engine_book_snapshot`／`_heartbeat_restore_blocked`（含 `is_foreign_position` 台账归属）／`_heartbeat_resolve_stop_price` 全部存在；`heartbeat_check` 161 行、`_heartbeat_restore_blocked` 3 处调用（循环入口＋SL 挂出前＋TP 挂出前）；`_config_builder` 同时注入 AM 与 COM 两处台账 provider（[B] 输出 True）。
+- **现场读数**：`data/conditional_orders.json`（16:48:29；窗后 16:52:19 一致）`active=4 pending=0 failed=0`，4 张全部为 `SUI-USDT-SWAP`（引擎台账归属仓，position_state 唯一 key `SUI-USDT-SWAP:short`）：1 张 SL `4193795465697538049` sz=10 price=0.5601＋3 张 TP `4193795119684235265` sz=4@0.5394／`4193795600586354689` sz=5@0.5354／`4193795961162280961` sz=1@0.5308；无任何非引擎/手动品种被心跳补挂。
+- 观察窗内 pid=4988 日志：`guard-disposition=0`、`心跳补挂SL/TP日志=0`（窗后累计 3267 行仍为 0）；`manual_override` 登记 4 条（TRUTH／JELLYJELLY／NOT short／NOT long），但交易所均无持仓（16:39:32 已按 `#129 正解A` 设计放开自动处置保护、登记保留），故窗口内不存在「白名单手动仓被挂单」的触发对象；白名单命中 `guard_skip_receipt` 与台账不可读 fail-closed 路径由 `test_r185_fix_batch.py`（#2 8 例）＋test_237/test_manual_override_scope_wiring/test_r179 覆盖（r186 全量回归通过）。
+
+### #3 降杠杆按持仓实际 mgnMode/posSide/lever 下发
+- 代码在位：`OKXClient.set_leverage(self, symbol: str, leverage: int, pos_side: str = None, mgn_mode: str = 'isolated') -> Optional[Dict[str, Any]]`（默认 isolated 不变）；`_on_risk_adjust_leverage` 源码含 `mgn_mode=mgn_mode`／`pos_side=pos_side`／`target_leverage = 5`／`guard_skip_receipt`（[B] 输出 True；r186 仅在其间叠加 `lane_symbol_ceiling` 跳过通道封顶内持仓的窄钩子）。
+- **现场读数**：观察窗及窗后日志 `降低杠杆=0`、`调整杠杆=0`（当前仅 1 仓 SUI short 2x isolated，未触达合约风控 `high_leverage_threshold*1.5` ≥15x，无 ADJUST_LEVERAGE 告警产生）；本项为「未触发、接线在位」验收，下发行为（cross+posSide 实参、已 ≤5x／无持仓／白名单／非法品种跳过、回执校验）由 `test_r185_fix_batch.py`（#3 10 例）覆盖。
+
+## [D] 240s 只读观察窗 8 样本（2026-12-17 16:48:48–16:52:19；live_fix_stage/r185_load_observation.out 压缩表）
+| # | 时刻 | health | riskext(enabled/incl_ext/engine_eq/poll/err) | positions keys | cond a/p/f | cond symbols | r185_log(gd/lev/hb, err/crit) | alloc |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 16:48:48 | 200 ok/healthy/running restart=0 | en=True incl=True eq=495.867717 poll=22 err=None | ['SUI-USDT-SWAP:short'] | 4/0/0 | ['SUI-USDT-SWAP'] | gd/lev/hb=0/0/0 err=0 crit=0 | 0 |
+| 1 | 16:49:18 | 200 ok/healthy/running restart=0 | en=True incl=True eq=495.869717 poll=23 err=None | ['SUI-USDT-SWAP:short'] | 4/0/0 | ['SUI-USDT-SWAP'] | gd/lev/hb=0/0/0 err=0 crit=0 | 0 |
+| 2 | 16:49:49 | 200 ok/healthy/running restart=0 | en=True incl=True eq=495.866715 poll=24 err=None | ['SUI-USDT-SWAP:short'] | 4/0/0 | ['SUI-USDT-SWAP'] | gd/lev/hb=0/0/0 err=0 crit=0 | 0 |
+| 3 | 16:50:19 | 200 ok/healthy/running restart=0 | en=True incl=True eq=495.866715 poll=24 err=None | ['SUI-USDT-SWAP:short'] | 4/0/0 | ['SUI-USDT-SWAP'] | gd/lev/hb=0/0/0 err=2 crit=0 | 0 |
+| 4 | 16:50:49 | 200 ok/healthy/running restart=0 | en=True incl=True eq=495.864717 poll=26 err=None | ['SUI-USDT-SWAP:short'] | 4/0/0 | ['SUI-USDT-SWAP'] | gd/lev/hb=0/0/0 err=2 crit=0 | 0 |
+| 5 | 16:51:19 | 200 ok/healthy/running restart=0 | en=True incl=True eq=495.868713 poll=27 err=None | ['SUI-USDT-SWAP:short'] | 4/0/0 | ['SUI-USDT-SWAP'] | gd/lev/hb=0/0/0 err=2 crit=0 | 0 |
+| 6 | 16:51:49 | 200 ok/healthy/running restart=0 | en=True incl=True eq=495.868713 poll=28 err=None | ['SUI-USDT-SWAP:short'] | 4/0/0 | ['SUI-USDT-SWAP'] | gd/lev/hb=0/0/0 err=2 crit=0 | 0 |
+| 7 | 16:52:19 | 200 ok/healthy/running restart=0 | en=True incl=True eq=495.866714 poll=29 err=None | ['SUI-USDT-SWAP:short'] | 4/0/0 | ['SUI-USDT-SWAP'] | gd/lev/hb=0/0/0 err=4 crit=0 | 0 |
+- 8 样本全部：`/api/health` 200 ok/healthy/running／restart_count=0（heartbeat_age 5–6s）；riskext `enabled=True incl_ext=True err=None` 恒成立（engine_eq 495.8647–495.8697，poll 22→29 正常推进）；positions keys 恒 `['SUI-USDT-SWAP:short']`；cond active=4 pending=0 failed=0、symbols 恒 `['SUI-USDT-SWAP']`；r185_log `guard_disposition=0／leverage_adjust=0／heartbeat_sltp=0` 恒成立；alloc_decisions total=0；hls_log shadow_entry=0／shadow_exit=0（r186 通道仍 shadow 无信号）；.err 0 字节。
+- 窗口日志审计（pid=4988，≥2026-12-17 16:48:48）：lines=527，WARN=49，ERR=4，CRIT=0；4 条 ERR 全部为既有周期族：16:50:15.020 `Failed to sync positions: TimeoutError`、16:50:15.922 `Failed to update pending orders: TimeoutError`、16:52:05.964 `Alert [deferred_signals_waiting]`（L0 kill switch 既有 armed，grid 信号待授权）、16:52:14.697 `#169 Reconciliation: failed to fetch exchange orders: TimeoutError`；无 r185 路径报错、无 CRITICAL。
+
+## [E] 窗后复验（16:52:2x，r185_load_verify.py；live_fix_stage/r185_load_verify_final.out 原文节选）
+```
+[health] http=200 status=ok engine=healthy watchdog=running hb_age=3 restart_count=0
+[boot] {"commit": "31ba9da", "role": "engine", "pid": 4988, "recorded_at": "2026-12-17T16:38:21", "tree_clean": true, "dirty_count": 0, "config_dirty": []}
+[live] external_pnl_exclusion: enabled=True account_engine_includes_external=True engine_equity=495.862718 foreign_upl=0.0 realized_since_boot=0 fills_since_boot=0 poll_count=30 last_error=None engine_book_symbols=['SUI-USDT-SWAP']
+[live] conditional_orders saved_at=2026-12-17T16:52:19.704759 active=4 pending=0 failed=0 symbols=['SUI-USDT-SWAP']
+[log] pid=4988 lines=3267 guard-disposition=0 心跳补挂SL/TP日志=0 降低杠杆=0 调整杠杆=0
+[manual_protection] protected=[] coverage_ok=True ownership_ok=True degraded=False pid=4988 updated=2026-12-17T16:51:52.622202
+```
+
+## [F] 边界、残余风险与下一步
+- 边界：本轮 **docs-only**（证据＋日报＋台账）；无二次 stop→start（r185 已随 16:38 r186 装载生效，见文首）；未改代码/测试/`.env`/`config.yaml`/`data/` 交易状态；未调用交易所写接口；未人工下单/撤单/划转/补挂；未触碰手动仓/手动挂单/r118 WIP；未 push；探针脚本内部读取 `.env` API key 仅作只读 GET，本文件不含密钥。
+- 结论：r185 三连修复（`f14e880`）在运行引擎 pid 4988（boot `31ba9da`，`tree_clean=true`，`f14e880` 为其直接父提交）中确认装载在位；#1 有现场正面诊断（`account_engine_includes_external=true`、engine 口径 equity/peak 一致、无幻影新高、无 ext 误暂停、无 anomaly）；#2 现场 cond 仅 4 张引擎台账 SUI 保护单、零 guard-disposition／零心跳补挂日志；#3 接线在位、窗口内未触发降杠杆（无 ADJUST_LEVERAGE 告警）。三项行为级覆盖由 r185 25 例单测＋r186 全量回归保证。
+- 触发型残余（如实记录）：本轮窗口内无手动盈利平仓（#1 触发态）、无白名单手动持仓（#2 挂单触发态）、无 ADJUST_LEVERAGE 告警（#3 触发态）；后续自然触发时按 `docs/ops/_r185_fix.out` [G] 核对日志（`account_engine_includes_external=True`；不再出现对白名单手动仓的 `[guard-disposition] … 非引擎台账持仓` 挂单；`降低杠杆已生效 … mgnMode=cross/isolated posSide=… lever回执=5`）。
+- 既有环境提醒（同 r186 装载验收 [J]）：L0 kill switch 仍 armed（15:52:46 既有）；SUI short −10@0.5427 与 4 张保护单原样；既有周期族 TimeoutError／order_persistence patrol／deferred_signals_waiting 持续（r184 同款）。
+- 下一步：r185 装载验收收口完成；r186 shadow 续观；A/B/C/F 待决项已按用户指令立项（见 `docs/ops/_r187_abcf_project_initiation.out`）；回滚目标 f14e880（含于当前 HEAD，未触发）。

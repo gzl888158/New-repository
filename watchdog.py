@@ -12,6 +12,7 @@ import signal
 import subprocess
 from datetime import datetime, timedelta
 from loguru import logger
+from utils.launcher_cli import merge_launcher_fields
 
 
 class TradingWatchdog:
@@ -293,6 +294,7 @@ class TradingWatchdog:
             }
             if extra:
                 status.update(extra)
+            status = merge_launcher_fields(status_path, status)
             os.makedirs(os.path.dirname(status_path), exist_ok=True)
             with open(status_path, "w", encoding="utf-8") as f:
                 json.dump(status, f, ensure_ascii=False, indent=2)

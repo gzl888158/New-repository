@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-17T18:00:36",
+  "generated_at": "2026-12-17T18:16:12",
   "func_soft_limit": 150,
-  "file_count": 587,
-  "total_loc": 274030,
+  "file_count": 588,
+  "total_loc": 274341,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -496,8 +496,8 @@
     "services/trade_queue_manager.py": 344,
     "services/trading_recovery.py": 876,
     "services/trend_vote.py": 197,
-    "start.py": 547,
-    "stop.py": 245,
+    "start.py": 539,
+    "stop.py": 247,
     "strategies/__init__.py": 24,
     "strategies/_sl_uplink.py": 42,
     "strategies/_trend_base.py": 668,
@@ -575,6 +575,7 @@
     "utils/deploy_utils.py": 126,
     "utils/exchange_reachability.py": 298,
     "utils/helpers.py": 1091,
+    "utils/launcher_cli.py": 315,
     "utils/log_rotation.py": 29,
     "utils/manual_control_gate.py": 108,
     "utils/margin_floor.py": 80,
@@ -591,7 +592,7 @@
     "visualize/_base.py": 189,
     "visualize/charts.py": 436,
     "visualize/report.py": 217,
-    "watchdog.py": 432
+    "watchdog.py": 434
   },
   "functions": {
     "analysis/contribution_analyzer.py::_aggregate_by_strategy": 161,
@@ -681,7 +682,7 @@
     "services/regime_gate.py::evaluate": 219,
     "services/signal_processor.py::_evaluate_signal_quality": 155,
     "services/signal_processor.py::_process_signal": 459,
-    "start.py::main": 264,
+    "start.py::main": 256,
     "strategies/arbitrage/_signals.py::_generate_arbitrage_signal": 181,
     "strategies/arbitrage/_signals.py::_generate_correlation_signal": 176,
     "strategies/grid_strategy/_grid_lifecycle.py::_contract_grid": 182,

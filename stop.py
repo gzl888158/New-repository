@@ -15,6 +15,7 @@ os.chdir(BASE_DIR)
 # 台账#395：停栈前的在途单普查——判据与落盘都在 utils/stop_inflight_census.py，
 # 存量文件冻结，这里只留一条入口调用。
 from utils.stop_inflight_census import note_inflight_before_stop
+from utils.launcher_cli import cleanup_launcher_shells
 
 # ── 工具函数 ──
 
@@ -231,6 +232,7 @@ def main():
 
 if __name__ == "__main__":
     try:
+        cleanup_launcher_shells(BASE_DIR, status_path=os.path.join(BASE_DIR, "data", "startup_status.json"))
         main()
     except KeyboardInterrupt:
         print("\n用户中断")

@@ -11,6 +11,9 @@ import socket
 import subprocess
 import webbrowser
 from datetime import datetime
+from utils.launcher_cli import (
+    safe_input, run_cli, write_startup_status, collect_launcher_trace, log_dirty_tree,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 os.chdir(BASE_DIR)
@@ -265,7 +268,7 @@ def live_stack_pids(running_pids, engine_pid, dashboard_alive):
     return list(running_pids)
 
 
-def main():
+def main(force_restart: bool = False):
     t_start = time.time()
     print("=" * 60)
     print("  OKX 量化交易系统 - 启动编排器 v7")
@@ -287,7 +290,11 @@ def main():
         print(f"  [INFO] 检测到 {len(running_pids)} 个本项目 Python 进程，"
               f"但交易引擎与 Dashboard 均未存活 -> 视为测试/运维脚本，按正常启动继续")
     running_pids = live_pids
-    if running_pids:
+    if running_pids and force_restart:
+        print("  重启系统 (--restart，唯一重启入口)...")
+        hard_stop()
+        skip_cleanup = True
+    elif running_pids:
         print("  系统已在运行中!")
         print(f"  进程 PID: {running_pids}")
         if dash_accessible:
@@ -300,10 +307,7 @@ def main():
         print("  [3] 停止系统")
         print("  [0] 退出")
         print()
-        try:
-            choice = input("请选择 [1/2/3/0]: ").strip()
-        except (EOFError, OSError):
-            choice = "0"
+        choice = safe_input("请选择 [1/2/3/0]: ", default="0").strip()
         if choice == "1":
             try: webbrowser.open("http://localhost:8080")
             except Exception: pass
@@ -321,8 +325,7 @@ def main():
             hard_stop()
             print()
             print("  系统已停止")
-            try: input("按 Enter 退出...")
-            except (EOFError, OSError): pass
+            safe_input("按 Enter 退出...")
             sys.exit(0)
         else:
             sys.exit(0)
@@ -330,6 +333,7 @@ def main():
 
     # ── [0/5] 环境预检 ──
     log("[0/5] 环境预检")
+    _dirty_summary = log_dirty_tree(log, BASE_DIR)
     checks = {
         ".venv/Scripts/python.exe": "虚拟环境",
         "config.yaml": "配置文件",
@@ -339,8 +343,7 @@ def main():
     for path, name in checks.items():
         if not os.path.exists(os.path.join(BASE_DIR, path)):
             log(f"  [FAIL] {name} 不存在: {path}")
-            try: input("\n按 Enter 退出...")
-            except (EOFError, OSError): pass
+            safe_input("\n按 Enter 退出...")
             sys.exit(1)
     log("  文件检查: OK")
 
@@ -428,13 +431,11 @@ def main():
                 log(f"  [WARN] 装载指纹落盘失败（不影响启动）: {type(fp_err).__name__}: {fp_err}")
         else:
             log(f"  [FAIL] 配置验证失败:\n{r.stderr}")
-            try: input("\n按 Enter 退出...")
-            except (EOFError, OSError): pass
+            safe_input("\n按 Enter 退出...")
             sys.exit(1)
     except Exception as e:
         log(f"  [FAIL] 配置验证异常: {e}")
-        try: input("\n按 Enter 退出...")
-        except (EOFError, OSError): pass
+        safe_input("\n按 Enter 退出...")
         sys.exit(1)
     log()
 
@@ -443,12 +444,10 @@ def main():
     os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
     os.makedirs(os.path.join(BASE_DIR, "data"), exist_ok=True)
 
-    # 写启动状态
-    try:
-        with open(os.path.join(BASE_DIR, "data", "startup_status.json"), "w", encoding="utf-8") as f:
-            json.dump({"phase": "watchdog_start", "time": datetime.now().isoformat()}, f)
-    except Exception:
-        pass
+    # 写启动状态（r189 F：记录 launcher 留痕；后续相位/write 保留该字段）
+    write_startup_status(os.path.join(BASE_DIR, "data", "startup_status.json"),
+                         {"phase": "watchdog_start", "time": datetime.now().isoformat()},
+                         collect_launcher_trace(dirty_tree=_dirty_summary))
 
     # 启动 watchdog
     log("  启动 Watchdog...")
@@ -492,8 +491,7 @@ def main():
             "dashboard_ready": dash_ok,
             "startup_elapsed_seconds": int(time.time() - t_start),
         }
-        with open(os.path.join(BASE_DIR, "data", "startup_status.json"), "w", encoding="utf-8") as f:
-            json.dump(status, f, ensure_ascii=False, indent=2)
+        write_startup_status(os.path.join(BASE_DIR, "data", "startup_status.json"), status, indent=2)
     except Exception:
         pass
 
@@ -525,14 +523,11 @@ def main():
         print("  [!!] Dashboard  无响应（稍后手动访问或运行 health_check.bat）")
 
     print()
-    try:
-        input("按 Enter 关闭此窗口（系统将在后台继续运行）...")
-    except (EOFError, OSError):
-        pass
+    safe_input("按 Enter 关闭此窗口（系统将在后台继续运行）...")
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(run_cli(sys.argv[1:], globals()))
     except KeyboardInterrupt:
         log("\n用户中断")
     except EOFError:
@@ -541,7 +536,4 @@ if __name__ == "__main__":
         log(f"\n[FATAL] {type(e).__name__}: {e}")
         import traceback
         traceback.print_exc()
-        try:
-            input("\n按 Enter 退出...")
-        except (EOFError, OSError):
-            pass
+        safe_input("\n按 Enter 退出...")

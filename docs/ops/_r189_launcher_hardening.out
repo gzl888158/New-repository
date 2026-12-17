@@ -1,0 +1,61 @@
+# r189 F：启动器加固（非 TTY 守卫／显式参数／调用方留痕／stop 清理 launcher 壳／脏树告警）开发轮证据（基于 HEAD 8d8ca9a，未装载）
+# 生成时间：2026-12-17 18:31（本地）
+# 用户指令：「r188（C）、r189（F）待发令开工」→ AskUserQuestion 选择「先 r188(C) 再 r189(F)（推荐）」；立项书 docs/ops/_r187_abcf_project_initiation.out [F]
+# 本提交包含：新增 utils/launcher_cli.py（315 行）、tests/unit/test_r189_launcher_hardening.py（385 行/34 例）；修改 start.py（547→539，-8；main 264→256）、stop.py（245→247，+2）、watchdog.py（432→434，+2）、scripts/complexity_baseline.json（587/274030→588/274341，generated_at 2026-12-17T18:16:12）；docs：docs/ops/_r189_launcher_hardening.out、docs/ops/_r189_launcher_hardening_regression.txt、docs/ops/daily_report_2026-12-17.md、docs/ops_action_ledger.md
+
+## [A] 授权、性质与边界
+- 用户「r188（C）、r189（F）待发令开工」→ AskUserQuestion 选「先 r188(C) 再 r189(F)（推荐）」。本轮为 r189 F 开发轮（承接已提交的 r188 C 8d8ca9a）：未运行 stop.py／start.py、未重启实盘（engine pid 14224 全程未触碰，boot b46a4cf 仍运行）、未改 .env／config.yaml／data 交易状态、未调用交易所写接口、未下单/撤单/划转/补挂、未触碰手动仓/r118 WIP、未 push。
+- 所有测试基于 importlib 加载根 start.py 于临时 monkeypatch（不启动真实子进程、不触碰真实 data）；单测与沙箱演练（stage sandbox_r189，34 passed 0.22s）先行验证后再落仓。
+
+## [B] 现场与根因（立项书 [F]）
+- r184 清理 14 个历史 start.py 壳；r186 装载验收又清 4 个陈旧壳（9884／24028 自 12:02:49、30628／32904 自 15:41:47）；r186 [J1] 15:41:47 外部 start.py（30628→32904，父 15712 已消失）在全量回归进行中、工作树脏（dirty=18，config_dirty=config.yaml）时重启运行中栈（新引擎以脏树启动）；r187 装载验收又清 2 个（4652/12448 自 16:38:13）。
+- 代码事实（HEAD 8d8ca9a）：`start.py` 547 行、`main()` 264 行（复杂度冻结），仍以 `input()` 交互（运行中菜单 L304、`按 Enter 退出...` 多处），非 TTY 时 EOF→choice="0" 直接退出；无 `--status/--restart/--stop/--open`；无调用方/父进程留痕；`stop.py` 的 process_scope 只停 main/watchdog/dashboard/run_live，不清 start.py venv stub＋base 壳对；启动前无脏树提示。
+
+## [C] 修复设计与代码变更
+1. 新增 `utils/launcher_cli.py`（315 行；纯逻辑＋标准库＋utils.working_tree；不导入 start.py，由 start.py 反向调用）：
+   - `parse_launcher_args(argv)`：[]→default；`--status/--restart/--stop/--open` 单动作；未知参数/冲突动作返回 error。
+   - `safe_input(prompt, default, stream=None)`：`isatty()` 守卫——非 TTY 直接返回 default（绝不阻塞、绝不落 EOF 分支）；TTY 下 EOFError/OSError 回落 default。
+   - `dirty_tree_summary(base_dir)`／`log_dirty_tree(log_fn, base_dir)`：只读 `utils.working_tree.working_tree_state`（git status --porcelain -z＋哈希；零写入），脏树/不可读仅 WARN 不阻断启动，返回 `{clean, dirty_count, dirty_files, config_dirty, digest, git_error}`。
+   - `collect_launcher_trace(argv, pid, ppid, python, now, dirty_tree)`：`launcher_pid／parent_pid／argv／started_at／python`（＋`dirty_tree`）；`merge_launcher_fields(path, status)`／`write_startup_status(path, payload, launcher_trace=None, indent=None)`：写入时保留既有 launcher 留痕、本次 trace 优先、异常静默不影响启动、兼容损坏文件。
+   - `run_cli(argv, ns)`（ns=start.py 模块 globals）：`--status` 只读汇报（运行中/未运行、引擎 PID、Dashboard 8080、栈/项目进程）不动任何进程；`--open` 打开 http://localhost:8080；`--stop` 以 `sys.executable stop.py`（cwd=BASE_DIR）委托并透传退出码；`--restart` 调用 `main(force_restart=True)`（唯一重启入口）；无参数调用 `main()`；未知参数打印用法并返回 2。
+   - `select_launcher_shell_pids(rows, project_dir, exclude_pid, launcher_pid)`：从 `kernel.process_scope.python_process_rows` 的 (pid,ppid,cmdline) 选本项目 start.py 壳——cmdline 含项目路径/okx_quant_trading 的 start.py 根及其后代；`startup_status.json` 留痕的 `launcher_pid` 即使父 stub 已消失也认回；`scripts/start.py`、非本项目 start.py、当前进程不碰。
+   - `cleanup_launcher_shells(project_dir, launcher_pid, my_pid, rows, status_path, kill_fn, log_fn)`：枚举→选择→`Stop-Process -Force`；失败不抛；返回被清理 PID 列表。
+2. `start.py`（547→539，-8；`main()` 264→256，-8）：
+   - 顶部导入 `safe_input, run_cli, write_startup_status, collect_launcher_trace, log_dirty_tree`；`def main(force_restart: bool = False)`。
+   - 新增 `if running_pids and force_restart: print("  重启系统 (--restart，唯一重启入口)..."); hard_stop(); skip_cleanup = True` / `elif running_pids:` 原菜单分支保留（TTY）；菜单 `choice = safe_input("请选择 [1/2/3/0]: ", default="0").strip()`（非 TTY 栈存活：打印状态后退出 0，不动任何进程）。
+   - 全部 `input(...)` 落点（[0/5] 缺失文件、[3/5] 配置失败/异常、[3] 系统已停止、启动完成等待、FATAL 分支）改 `safe_input(...)`；AST 门禁 start.py 零 `input()` Call。
+   - `[0/5] 环境预检` 增加 `_dirty_summary = log_dirty_tree(log, BASE_DIR)`（脏树摘要同时进 startup_status.dirty_tree）。
+   - 启动状态首写 `write_startup_status(path, {"phase": "watchdog_start", ...}, collect_launcher_trace(dirty_tree=_dirty_summary))`；末次 `write_startup_status(path, status, indent=2)`（保留 launcher 留痕）。
+   - `__main__`：`sys.exit(run_cli(sys.argv[1:], globals()))`；非 TTY 且栈未运行时无参数仍走正常启动（external_watchdog 以 stdin=DEVNULL 拉起 start.py 的自愈路径保持可用，已单测）。
+3. `stop.py`（245→247，+2）：顶部 `from utils.launcher_cli import cleanup_launcher_shells`；`__main__` 在 `main()` 前调用 `cleanup_launcher_shells(BASE_DIR, status_path=<data/startup_status.json>)`（先读 launcher_pid 留痕再停栈清文件），杜绝陈旧 start.py venv stub＋base 壳对堆积。
+4. `watchdog.py`（432→434，+2）：顶部导入 `merge_launcher_fields`；`_write_status` 在 `status.update(extra)` 后 `status = merge_launcher_fields(status_path, status)`——watchdog 运行期覆盖 startup_status.json 时保留 launcher 留痕。
+
+### 净增行数（供基线刷新审计）
+| 文件 | 行数 | 变更 |
+|---|---|---|
+| utils/launcher_cli.py（新） | 0→315 | +315 |
+| start.py | 547→539 | -8（main 264→256；菜单/输入/状态写入重构） |
+| stop.py | 245→247 | +2（import＋__main__ 入口行） |
+| watchdog.py | 432→434 | +2（import＋_write_status 合并行） |
+| 合计 | | +311（274030→274341，+311） |
+
+## [D] 新增单测（tests/unit/test_r189_launcher_hardening.py，385 行／34 例全过）
+- 参数与 safe_input：五动作矩阵、未知参数 error、冲突动作拒绝、非 TTY 绝不调 input、TTY 读值、TTY EOF/OSError 回落 default。
+- run_cli：--status 运行中只读汇报（不调 main/hard_stop）、--status 未运行提示、--restart 调 main(force_restart=True)、默认调 main() 无参、--open 打开 localhost:8080、--stop 委托 stop.py（cwd=BASE_DIR）、未知参数返回 2。
+- 留痕/脏树：collect_launcher_trace 五字段＋dirty_tree；write_startup_status 跨相位保留 trace（含 indent）；损坏旧文件可覆盖；merge_launcher_fields（watchdog）；脏树 WARN 不阻断/dirty_count/config_dirty；git 不可读报 WARN 不塌成干净；clean OK。
+- launcher 壳清理：venv stub＋base 子对选中；排除自身/scripts/start.py/他项目；startup_status.launcher_pid 孤立 base 认回；cleanup 调 kill 并返回列表；空表零 kill。
+- start.py 端到端与源码门禁：非 TTY 栈存活打印状态并 SystemExit(0)（不 input、不 hard_stop）；非 TTY 栈未运行越过菜单进入 [0/5] 环境预检（不阻塞）；AST 零 `input()` Call；hooks 在位（start/watchdog/stop）；force_restart 分支与唯一重启入口语义。
+- 首跑（仓内）：34 passed（2.99s）；相关 10 文件（含 r189 新增＋r188 test＋process_scope/start_liveness/stop_scope/stop_inflight_census/r78_load_proof/r84_dirty/r99_dashboard_probe/r109/r45）134 passed（10.77s）。
+
+## [E] 门禁与复杂度基线显式刷新
+- complexity_freeze 首检：[A] 生产总 LOC 净增长 +311（274030→274341）；[B] stop.py +2、watchdog.py +2。显式 `--update`（审计理由：新模块 utils/launcher_cli.py 315 行；start.py 净 -8 行且 main 264→256 未增长；stop/watchdog 各仅 +2 行 import/入口/merge 钩子）→ 基线 588 文件／274341 LOC／超长函数 100／generated_at 2026-12-17T18:16:12 → 复核 PASS。
+- architecture_metrics PASS（包=21 环=1）；blocking_rest_guard PASS（存量=9 敏感=41）；order_mutation_audit --check PASS（63 调用点全部有结论，unguarded 0）；dependency_guard PASS（反向边=0）；init_residue_guard PASS（违规=0）。
+
+## [F] BelowNormal 全量回归与 mutation guard
+- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r189_launcher_hardening_regression.txt`（整棵进程树 BelowNormal）。
+- 结果：1 failed／9338 passed／1 skipped／829.92s（0:13:49；唯一失败为既存 tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file，与 r189 无关；零新增失败）；唯一失败＝既有 r85 killswitch 磁盘证明 1 条（与 r189 无关；新增 34 例与相关 134 例全过）；py_mutation_guard CLEAN（启动后零 .py/基线保存；起点 2026-12-17T18:16:19 commit=8d8ca9a）。
+- 回归原文 GBK→UTF-8（CRLF 保留）入 `docs/ops/_r189_launcher_hardening_regression.txt`，侧车（.err/.mutation-marker）清理。
+
+## [G] 残余风险与下一步
+- ① 非 TTY 栈存活无参数：打印状态后 exit 0（不重启、不等输入，保持既有「空转不重启」安全语义）；`--restart` 是唯一显式重启入口，外部脚本/自愈需重启时须显式传参；② 栈未运行无参数仍正常启动（external_watchdog DEVNULL stdin 自愈路径保留，有单测）；③ launcher 壳清理范围＝本项目路径/okx_quant_trading 的 start.py 根及后代＋startup_status.launcher_pid 留痕；非本项目 start.py、scripts/start.py、当前进程不碰；既无项目路径又无 launcher_pid 留痕的孤立 base 壳可能残留（保守不误杀）；④ 脏树摘要只读 working_tree_state，仅 WARN 不阻断（未启用 --allow-dirty 硬门，按立项默认保留 watchdog 自愈）；⑤ 原有 TTY 菜单交互保留；⑥ 实机生效待下次 stop→start 装载验收（本轮未重启，engine pid 14224 仍运行 boot b46a4cf）；HLS 切 live 决策「仍切 live 但先调参数」另行请示；回滚目标 8d8ca9a（未触发）。
+=== done ===

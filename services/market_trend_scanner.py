@@ -4,7 +4,8 @@
 （data/trend_scan_snapshot.json）供看板展示。纯观测设施：
 - 不含任何下单/撤单/划转调用（tests/unit/test_r129_trend_scan.py 源码只读证明）；
 - 默认 enabled=False 时不启动任务、不写快照；
-- 单个币种失败只标记该行 stale/error，不中断整轮。
+- 单个币种失败只标记该行 stale/error，不中断整轮；
+- r184：同轮复用 tickers/instruments 产出 USDT 永续 24h 涨幅榜只读参考（快照 `gainers` 段）。
 
 指标（全部自实现纯函数，便于 30 天回放验证复用）：
 EMA20/50/200、Wilder ADX14(+DI/-DI)、ATR14、24h 动量、spread bp、
@@ -21,6 +22,10 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
+
+from services.swap_gainers import (
+    DEFAULT_TOP_N, build_gainers_reference, degraded_gainers, liquidity_tier,
+)
 
 SCHEMA_VERSION = 1
 
@@ -165,15 +170,6 @@ def score_trend(adx: float, mtf_agreement: float,
     adx_norm = min(max((adx - adx_floor) / span, 0.0), 1.0)
     mtf = min(max(mtf_agreement, 0.0), 1.0)
     return 0.7 * adx_norm + 0.3 * mtf
-
-
-def liquidity_tier(turnover_24h: float, spread_bp: float) -> str:
-    """流动性分层：A（≥20M 且点差≤5bp）、B（≥5M 且点差≤15bp）、其余 C。"""
-    if turnover_24h >= 20_000_000 and spread_bp <= 5:
-        return "A"
-    if turnover_24h >= 5_000_000 and spread_bp <= 15:
-        return "B"
-    return "C"
 
 
 def _squash_momentum(momentum_24h: float) -> float:
@@ -376,6 +372,11 @@ class MarketTrendScanner:
         self._rank_weights = cfg.get("rank_weights") or dict(DEFAULT_RANK_WEIGHTS)
         self._adx_floor = _f(cfg.get("adx_floor"), 15.0)
         self._adx_saturation = _f(cfg.get("adx_saturation"), 60.0)
+        # r184：涨幅榜只读参考（复用同轮 tickers/instruments；候选池仅作标注不参与判定）
+        self._focus_cfg = (config or {}).get("focused_allocation") or {}
+        self._gainers_top_n = max(1, int(_f(cfg.get("gainers_top_n"), float(DEFAULT_TOP_N))))
+        self._gainers_min_turnover = _f(cfg.get("gainers_min_turnover_usdt"), self._min_turnover)
+        self._gainers_max_spread_bp = _f(cfg.get("gainers_max_spread_bp"), self._max_spread_bp)
         self._snapshot_path = snapshot_path or str(
             cfg.get("snapshot_path")
             or os.path.join("data", "trend_scan_snapshot.json")
@@ -425,6 +426,18 @@ class MarketTrendScanner:
             return await fetch(symbol, interval, limit) or []
         return await self._client.get_kline_async(symbol, interval, limit) or []
 
+    def _build_gainers(self, tickers: Any, instruments: Any, ts: str,
+                       error: Optional[str] = None) -> Dict[str, Any]:
+        """r184：生成涨幅榜参考段；任何异常降级为空榜，不影响趋势快照。"""
+        kw = dict(top_n=self._gainers_top_n, min_turnover=self._gainers_min_turnover,
+                  max_spread_bp=self._gainers_max_spread_bp,
+                  focus_cfg=self._focus_cfg, ts=ts, error=error)
+        try:
+            return build_gainers_reference(tickers, instruments, **kw)
+        except Exception as e:  # noqa: BLE001 - 榜单失败不拖垮趋势快照
+            kw.pop("error", None)
+            return degraded_gainers(error=f"gainers:{e}", **kw)
+
     # —— 单轮扫描 ——
     async def scan_once(self) -> Dict[str, Any]:
         """执行一轮扫描：选币 → 并发取K线计算 → 原子写快照。返回快照 dict。"""
@@ -438,15 +451,17 @@ class MarketTrendScanner:
             "min_turnover_usdt": self._min_turnover,
             "max_spread_bp": self._max_spread_bp,
         }
+        ts = datetime.now().isoformat(timespec="seconds")
         snapshot: Dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
-            "ts": datetime.now().isoformat(timespec="seconds"),
+            "ts": ts,
             "duration_sec": 0.0,
             "universe": {"selected": 0, "coverage_pct": 0.0},
             "params": params,
             "stale": False,
             "error_count": 0,
             "rows": [],
+            "gainers": self._build_gainers([], [], ts),
         }
 
         try:
@@ -455,15 +470,18 @@ class MarketTrendScanner:
         except Exception as e:
             snapshot["stale"] = True
             snapshot["errors"] = [f"market_data:{e}"]
+            snapshot["gainers"] = self._build_gainers([], [], ts, error=f"market_data:{e}")
             snapshot["duration_sec"] = round(time.time() - t0, 2)
             self._write_snapshot(snapshot)
             return snapshot
         if not tickers:
             snapshot["stale"] = True
             snapshot["errors"] = ["market_data:empty_tickers"]
+            snapshot["gainers"] = self._build_gainers([], [], ts, error="market_data:empty_tickers")
             snapshot["duration_sec"] = round(time.time() - t0, 2)
             self._write_snapshot(snapshot)
             return snapshot
+        snapshot["gainers"] = self._build_gainers(tickers, instruments, ts)
 
         selected, universe_meta = select_universe(
             tickers, instruments,

@@ -1128,6 +1128,31 @@
                     <div class="query-note">扫描器默认关闭（config: trend_scan.enabled）；只读展示 Top-24 USDT 永续趋势，<b>不接聚焦分配与 regime_gate、不下单</b>。</div>
                 </div>
             </div>
+            <!-- r184: USDT 永续 24h 涨幅榜（只读参考） -->
+            <div class="panel">
+                <div class="panel-header">
+                    <span class="panel-title">🔥 24h 涨幅榜 · USDT 永续（只读参考）</span>
+                    <span class="panel-badge blue" id="gainersBadge">--</span>
+                </div>
+                <div class="panel-body">
+                    <div class="query-controls" style="margin-bottom:8px;">
+                        <button class="top-btn" onclick="loadGainersTab(true)">刷新榜单</button>
+                        <select class="query-select" id="gainersFilter" onchange="renderGainersTable()">
+                            <option value="">全部榜单</option>
+                            <option value="pool">仅候选池 / 聚焦</option>
+                            <option value="tierA">仅 A 级流动性</option>
+                        </select>
+                    </div>
+                    <div class="stats-grid cols-5" id="gainersSummary"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                    <div class="table-wrapper" style="margin-top:8px; max-height:420px;">
+                        <table class="data-table">
+                            <thead><tr><th>#</th><th>币种</th><th>最新价</th><th>24h涨幅</th><th>开盘(24h前)</th><th>24h高/低</th><th>24h成交额</th><th>点差(bp)</th><th>流动性</th><th>参考标记</th></tr></thead>
+                            <tbody id="gainersTable"><tr><td colspan="10" class="empty-state">加载中…</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="query-note">数据源：OKX 公开行情 SWAP tickers（与趋势扫描同轮复用、随快照原子落盘）；按 24h 涨幅降序、默认仅正涨幅 Top-N。<b>只读参考：不参与聚焦分配、候选池判定与下单</b>。</div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -4450,6 +4475,7 @@ document.addEventListener('keydown', function(e) {
 let trendSnapshotCache = null;
 
 async function loadTrendTab(force) {
+    loadGainersTab(force);
     try {
         const resp = await fetch('/api/trend/scan');
         const body = await resp.json();
@@ -4538,6 +4564,99 @@ function renderTrendTable() {
             <td>${escHtml(r.liquidity_tier || '--')}</td>
             <td>${fmtNum(Number(r.rank_score), 3)}</td>
             <td>${stale}</td>
+        </tr>`;
+    }).join('');
+}
+
+// ─── r184: USDT 永续 24h 涨幅榜（只读参考） ───
+let gainersCache = null;
+
+async function loadGainersTab(force) {
+    const badge = document.getElementById('gainersBadge');
+    try {
+        const resp = await fetch('/api/trend/gainers');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const body = await resp.json();
+        if (!body.available) {
+            gainersCache = null;
+            const reason = body.reason || 'unavailable';
+            if (badge) badge.textContent = reason === 'gainers_not_available' ? '待装载' : '未生成';
+            const sum = document.getElementById('gainersSummary');
+            if (sum) sum.innerHTML = reason === 'gainers_not_available'
+                ? '<div class="empty-state" style="grid-column:1/-1;">当前快照无涨幅榜段（需装载新版本后由趋势扫描生成）</div>'
+                : `<div class="empty-state" style="grid-column:1/-1;">涨幅榜尚未生成（${escHtml(reason)}）</div>`;
+            const tb = document.getElementById('gainersTable');
+            if (tb) tb.innerHTML = '<tr><td colspan="10" class="empty-state">暂无涨幅榜</td></tr>';
+            return;
+        }
+        gainersCache = body.gainers || null;
+        renderGainersTab();
+    } catch (e) {
+        console.error('loadGainersTab failed', e);
+        gainersCache = null;
+        if (badge) badge.textContent = '待装载';
+        const sum = document.getElementById('gainersSummary');
+        if (sum) sum.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">涨幅榜接口尚未加载（需装载新版本后生效）</div>';
+        const tb = document.getElementById('gainersTable');
+        if (tb) tb.innerHTML = '<tr><td colspan="10" class="empty-state">暂不可用</td></tr>';
+    }
+}
+
+function renderGainersTab() {
+    const g = gainersCache;
+    if (!g) return;
+    const s = g.summary || {};
+    const fr = g.focus_reference || {};
+    const badge = document.getElementById('gainersBadge');
+    if (badge) badge.textContent = `${g.ts || '--'}${g.stale ? ' · stale' : ''}`;
+    const sum = document.getElementById('gainersSummary');
+    if (sum) {
+        sum.innerHTML =
+            `<div class="stat-card"><div class="stat-label">合格永续</div><div class="stat-value">${s.eligible ?? '--'}</div></div>` +
+            `<div class="stat-card"><div class="stat-label">上涨 / 下跌</div><div class="stat-value"><span class="green">${s.up ?? '--'}</span> / <span class="red">${s.down ?? '--'}</span></div></div>` +
+            `<div class="stat-card"><div class="stat-label">榜单数量</div><div class="stat-value blue">${s.returned ?? (g.rows || []).length}</div></div>` +
+            `<div class="stat-card"><div class="stat-label">聚焦标的</div><div class="stat-value">${escHtml(fr.focus_symbol || '--')}</div></div>` +
+            `<div class="stat-card"><div class="stat-label">候选池参考</div><div class="stat-value">${escHtml((fr.candidate_pool || []).join(', ') || '--')}</div></div>`;
+        if (g.stale && (g.errors || []).length) {
+            sum.innerHTML += `<div class="empty-state" style="grid-column:1/-1;">stale: ${escHtml(g.errors.join('; '))}</div>`;
+        }
+    }
+    renderGainersTable();
+}
+
+function renderGainersTable() {
+    const g = gainersCache;
+    const tbody = document.getElementById('gainersTable');
+    if (!tbody) return;
+    const allRows = (g && g.rows) || [];
+    if (!allRows.length) {
+        tbody.innerHTML = '<tr><td colspan="10" class="empty-state">暂无数据</td></tr>';
+        return;
+    }
+    const filter = document.getElementById('gainersFilter')?.value || '';
+    let rows = allRows;
+    if (filter === 'pool') rows = rows.filter(r => r.in_candidate_pool || r.is_focus);
+    if (filter === 'tierA') rows = rows.filter(r => r.liquidity_tier === 'A');
+    if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="10" class="empty-state">无匹配标的</td></tr>';
+        return;
+    }
+    tbody.innerHTML = rows.map((r) => {
+        const chg = Number(r.change_24h_pct) || 0;
+        const color = chg >= 0 ? 'var(--green)' : 'var(--red)';
+        const marks = (r.is_focus ? spotChip('聚焦', 'blue') : '') +
+            (r.in_candidate_pool ? spotChip('候选池参考', 'purple') : '');
+        return `<tr>
+            <td>${r.rank ?? '--'}</td>
+            <td><b>${escHtml(r.base || r.symbol || '')}</b><div style="font-size:10px;color:var(--text-muted);">${escHtml(r.symbol || '')}</div></td>
+            <td>${spotNum(r.last)}</td>
+            <td style="color:${color};">${spotPct(chg)}</td>
+            <td>${spotNum(r.open_24h)}</td>
+            <td>${spotNum(r.high_24h)} / ${spotNum(r.low_24h)}</td>
+            <td>${_fmtTurnover(r.turnover_24h)}</td>
+            <td>${spotBp(r.spread_bp)}</td>
+            <td>${escHtml(r.liquidity_tier || '--')}</td>
+            <td>${marks || '—'}</td>
         </tr>`;
     }).join('');
 }

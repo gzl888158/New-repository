@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-17T18:16:12",
+  "generated_at": "2026-12-17T18:33:20",
   "func_soft_limit": 150,
   "file_count": 588,
-  "total_loc": 274341,
+  "total_loc": 274348,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -575,7 +575,7 @@
     "utils/deploy_utils.py": 126,
     "utils/exchange_reachability.py": 298,
     "utils/helpers.py": 1091,
-    "utils/launcher_cli.py": 315,
+    "utils/launcher_cli.py": 322,
     "utils/log_rotation.py": 29,
     "utils/manual_control_gate.py": 108,
     "utils/margin_floor.py": 80,

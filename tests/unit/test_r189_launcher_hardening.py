@@ -282,6 +282,21 @@ class TestLauncherShellCleanup:
         pids = select_launcher_shell_pids(rows, project_dir=str(REPO))
         assert pids == [12148, 34388]
 
+    def test_select_does_not_swallow_watchdog_main_dashboard_descendants(self):
+        """回归 2026-12-17 18:32 现场：start.py 的子进程 watchdog/main/dashboard 不得被当成 launcher 壳。"""
+        from utils.launcher_cli import select_launcher_shell_pids
+        rows = [
+            (34388, 3088, f'"{VENV}" start.py'),
+            (12148, 34388, f"{BASE_PY} start.py"),
+            (26276, 34388, f'"{VENV}" watchdog.py'),
+            (14932, 26276, f"{BASE_PY} watchdog.py"),
+            (27084, 14932, f'"{VENV}" main.py'),
+            (14224, 27084, f"{BASE_PY} E:\\新建文件夹\\okx_quant_trading\\main.py"),
+            (34420, 34388, f'"{VENV}" dashboard_api.py'),
+            (2936, 34420, f"{BASE_PY} dashboard_api.py"),
+        ]
+        assert select_launcher_shell_pids(rows, project_dir=str(REPO)) == [12148, 34388]
+
     def test_select_excludes_self_and_non_start_scripts(self):
         from utils.launcher_cli import select_launcher_shell_pids
         rows = [

@@ -246,8 +246,13 @@ def select_launcher_shell_pids(rows: Iterable[Any], project_dir: str = "",
         except (TypeError, ValueError, IndexError):
             continue
     children: Dict[int, List[int]] = {}
-    for pid, ppid, _cmd in norm_rows:
+    cmd_by_pid: Dict[int, str] = {}
+    for pid, ppid, cmd in norm_rows:
         children.setdefault(ppid, []).append(pid)
+        cmd_by_pid[pid] = cmd
+    # 只沿 start.py 进程链闭包（venv stub start.py → base python start.py）；
+    # 不得把 start.py 的子进程 watchdog/main/dashboard 卷进来（2026-12-17 现场：stop.py 预清理若做全后代闭包
+    # 会在 [0/4] 在途单普查之前连带硬杀运行中的引擎/watchdog/看板）。
     want = (project_dir or "").replace("\\", "/").lower().rstrip("/")
     roots: List[int] = []
     for pid, _ppid, cmd in norm_rows:
@@ -267,7 +272,9 @@ def select_launcher_shell_pids(rows: Iterable[Any], project_dir: str = "",
         if pid in picked:
             continue
         picked.add(pid)
-        queue.extend(children.get(pid, ()))
+        for child in children.get(pid, ()):
+            if _is_start_script_cmd(cmd_by_pid.get(child, "")):
+                queue.append(child)
     if exclude_pid is not None:
         picked.discard(int(exclude_pid))
     return sorted(picked)

@@ -1,0 +1,49 @@
+# r188 C：Grid 内部止损状态同步（假 degraded）修复开发轮证据（基于 HEAD 385d476，未装载）
+# 生成时间：2026-12-17 18:16（本地）
+# 用户指令：「r188（C）、r189（F）待发令开工」→ AskUserQuestion 选择「先 r188(C) 再 r189(F)（推荐）」；立项书 docs/ops/_r187_abcf_project_initiation.out [C]
+# 本提交包含：新增 strategies/grid_strategy/_sl_health_truth.py（158 行）、strategies/grid_strategy/_coin_health.py（627→628，+1 仅 import；两处 2↔2 行钩子）、tests/unit/test_r188_grid_sl_health.py（25 例）、scripts/complexity_baseline.json（586/273871→587/274030，generated_at 2026-12-17T18:00:36）；docs：docs/ops/_r188_grid_sl_health.out、docs/ops/_r188_grid_sl_health_regression.txt、docs/ops/daily_report_2026-12-17.md、docs/ops_action_ledger.md
+
+## [A] 授权、性质与边界
+- 用户「r188（C）、r189（F）待发令开工」→ AskUserQuestion：r188/r189 选「先 r188(C) 再 r189(F)（推荐）」；HLS 切 live 选「仍切 live 但先调参数」（参数调整与装载另议，本轮不改 config.yaml）。
+- 本轮为 r188 开发轮：未运行 stop.py／start.py、未重启实盘（engine pid 14224 全程未触碰，boot b46a4cf 仍运行）、未改 .env／config.yaml／data 交易状态、未调用交易所写接口、未下单/撤单/划转/补挂、未触碰手动仓/r118 WIP、未 push；只读探针与单测均由 pytest 夹在临时状态，不写实盘数据（conftest state-guard 持续报告「polluted_not_restored」为既有保护语义）。
+
+## [B] 现场与根因（r183 12-17 17:56 假 degraded）
+- 现场：r183 12-17 17:56:16.994／995 XRP／SUI 报 degraded（warning `Active positions without stop loss order`），17:58:16.990 自愈；r184 后未复现。
+- 代码事实（HEAD 385d476）：`strategies/grid_strategy/_coin_health.py:555`（旧）`if has_position and symbol not in self._stop_loss_orders: warnings.append("Active positions without stop loss order")`；`self._stop_loss_orders` 只由 `_add_stop_loss_order`（`strategies/grid_strategy/_stop_loss.py:257`）写入，全仓零调用点；真实 SL 由执行器 ConditionalOrderManager（COM）管理（交易所条件单＋本地 data/conditional_orders.json＋r187 B 共享在途登记）——gold 健康判据看永不填充的本地字典 ⇒ 有真实 SL 也报假 degraded。
+- 组装事实：grid 实例已由 `core/strategy_manager._inject_to_instance` 注入 COM（`set_conditional_order_manager`，`strategies/grid_strategy/_config_init.py:35`）；实盘日志 17:35:18.419／427 `Injected conditional_order_manager via set_conditional_order_manager`。COM `has_active_stop_loss(symbol, pos_side)`（r187 B，core/conditional_order_manager.py:1071）只读内存（在途登记 ∪ `_active_orders` 的 stop_loss/move_stop），无 REST/无 IO、事件循环内安全。
+
+## [C] 修复设计（立项方案①推荐：共享保护真相＋只读 provider；fail-safe）
+1. 新增 `strategies/grid_strategy/_sl_health_truth.py`（158 行；纯内存只读，零 REST/零 IO/零 await）：
+   - `normalize_pos_side(side)`：buy/long→long、sell/short→short，未知 None。
+   - `held_position_sides(grids, position_side=None)`：仅取已成交网格（`filled is True`）自身的 side（buy→long／sell→short）；若已成交网格均缺 side，回退策略 `_position_side`（单币单方向）。
+   - `evaluate_grid_sl_protection(symbol, grids, local_stop_loss_orders, conditional_manager, position_side)` → `{protected, source, sides, missing_sides, detail}`：
+     ① 本地 `_stop_loss_orders[symbol]` status ∈ (None, "active") → protected=True / local_active（保留旧本地口径）；
+     ② 无已成交网格 → no_position（不告警）；③ 有持仓但方向不可判定 → side_unknown（保守告警，不向 COM 两端盲目放行）；
+     ④ `conditional_manager.has_active_stop_loss` 缺失/不可调用 → provider_unavailable（保守告警＋留痕）；
+     ⑤ 对每个持仓方向调用 `has_active_stop_loss(symbol, side)`：任意异常 → provider_error（fail-safe，保守告警＋留痕）；全部 True → conditional_manager；任一 False → missing_stop_loss（missing_sides 标出）。
+   - `grid_sl_missing_warning(...)`：受保护/无持仓 → None；否则返回原告警文本 `"Active positions without stop loss order"`；provider_unavailable/provider_error/side_unknown 走 loguru WARNING `[r188][grid_sl_truth] <symbol> 保护真相不可判定（<source>: <detail>; sides=<...>）→ fail-safe 保持保守告警`（留痕、不静默清零），真缺失走 DEBUG。
+   - `grid_sl_missing_warning_for(owner, symbol, grids)`：从 grid 实例取依赖（`_stop_loss_orders`／`_conditional_order_manager`／`_position_side`）的窄适配器。
+2. `strategies/grid_strategy/_coin_health.py`（627→628；+1 行仅 `from ._sl_health_truth import grid_sl_missing_warning_for`）：
+   - `_check_coin_health`（函数行数 116 不变）：旧 `if has_position and symbol not in self._stop_loss_orders: warnings.append("Active positions without stop loss order")` → `if has_position and (_sl_warning := grid_sl_missing_warning_for(self, symbol, grids)): warnings.append(_sl_warning)`（2↔2 行）。
+   - `get_coin_health_report`（函数行数 60 不变）：recommendations 的旧 `if grid_summary["filled"] > 0 and not self._stop_loss_orders.get(symbol):` → `if (_sl_report := grid_sl_missing_warning_for(self, symbol, grids)):`（2↔2 行），消除健康状态与报告建议口径分叉。
+3. 事件循环/只读纪律：判定只读内存台账，不调用 okx_client；有 COM 保护时 `_check_coin_health` 不走 ticker 路径（单测以空 okx_client 证明不触 REST）；新模块无 requests/httpx/urlopen/aiohttp/open(/place_order/cancel_ 字样（源码门禁）。
+
+## [D] 新增单测（tests/unit/test_r188_grid_sl_health.py，25 例全过，3.22s）
+- 纯函数（13 例）：COM 保护已成交 buy→long／sell→short；方向错配（多单只有 short SL）不算保护；本地 active 保护（无 COM 亦可）；cancelled 不保护；无持仓不告警；真缺 SL 报原文；provider=None 保守告警＋loguru 留痕；provider 无方法保守告警；provider 抛异常 provider_error 留痕；多已成交方向须全部受保护；缺 side 且无 _position_side 保守（不询问 COM）；缺 side 回退 _position_side。
+- 端到端 `_check_coin_health`／`get_coin_health_report`（7 例）：filled grid＋COM SL → healthy 且无旧告警（复现 r183 假 degraded 反例）；无任何 SL → degraded；COM 缺失 → degraded；provider 异常 → degraded；move_stop 计保护；健康报告无误报建议且仍 healthy；真缺时报告仍给风险建议。
+- 事件循环与源码门禁（5 例）：有 COM 保护时 okx_client 为空对象仍 healthy（零 REST）；旧假判据字符串已从 _coin_health.py 移除且新钩子接线；新模块只读静态门禁；_coin_health.py 行数 ≤628；`_check_coin_health` 行数 ≤117（实测 116）。
+- 首跑：先红 19 failed／6 passed（新模块不存在/旧判据），实现后 25 passed；一处自纠：loguru 占位符 `%s`→`{}` 小修（首轮 provider 留痕未插值）。
+
+## [E] 定向、门禁与复杂度基线显式刷新
+- 定向：`tests/unit/test_r188_grid_sl_health.py` 25 passed；grid 相关 9 文件＋r187 孤儿 SL 15 例共 214 passed（7.01s）。
+- complexity_freeze 首检：[A] 生产总 LOC 净增长 +159（273871→274030：新模块 158＋import 1）；[B] _coin_health.py 627→628（+1）。显式 `--update`（审计理由：新只读真源模块 158 行＋既有文件仅 1 行 import 钩子、两处旧判据 2↔2 行零膨胀、`_check_coin_health`/`get_coin_health_report` 行数不变）→ 基线 587 文件／274030 LOC／超长函数 100／generated_at 2026-12-17T18:00:36 → 复核 PASS。
+- architecture_metrics PASS（包=21 环=1，基线 环=1）；blocking_rest_guard PASS（存量=9，基线 9；敏感方法=41）；order_mutation_audit --check PASS（63 调用点全部登记且有结论，unguarded 0）；dependency_guard PASS（反向边=0，基线 0）；init_residue_guard PASS（违规=0，基线 0）。
+
+## [F] BelowNormal 全量回归与 mutation guard
+- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r188_grid_sl_health_regression.txt`（整棵进程树 BelowNormal）。
+- 结果：1 failed／9304 passed／1 skipped／836.94s（0:13:56；唯一失败为既存 tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file，与 r188 无关；零新增失败）；唯一失败＝既有 r85 killswitch 磁盘证明 1 条（与 r188 无关；新增 25 例与定向 214 例全过）；py_mutation_guard CLEAN（启动后零 .py/基线保存；起点 2026-12-17T18:00:44 commit=385d476；marker files=1402）。
+- 回归原文 GBK→UTF-8（CRLF 保留）入 `docs/ops/_r188_grid_sl_health_regression.txt`，侧车（.err/.mutation-marker）清理。
+
+## [G] 残余风险与下一步
+- ① 判据依赖 COM 注入：旧装配/测试未注入 COM 且无本地 SL 时，有已成交网格仍保守 degraded 并留痕 `provider_unavailable`（不静默放行）；② COM `_active_orders` 为进程内台账（启动加载 data/conditional_orders.json＋运行期维护），极端台账漂移时可能把真缺 SL 判为有保护——属 r187 B 同一口径，另有执行器心跳/对账兜底；③ grid 其余读本地 `_stop_loss_orders` 的位置（get_coin_grid_state sl_info、_performance has_sl、validate 方向一致性）本轮未改写，仅健康判据与健康报告 recommendations 改真源（避免范围膨胀）；④ 实盘触发型验证待下次 grid 持仓窗口只读观察 `[r188][grid_sl_truth]` 日志与 health 状态；⑤ r189 F（启动器加固）按用户顺序下一轮开工（另提交）；HLS 切 live 决策「仍切 live 但先调参数」需先定参数再改 config 并另发令装载；回滚目标 385d476（未触发）。
+=== done ===

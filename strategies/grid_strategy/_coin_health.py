@@ -4,6 +4,7 @@ import time
 from datetime import datetime
 from typing import Dict, Any, Optional
 from loguru import logger
+from ._sl_health_truth import grid_sl_missing_warning_for
 
 
 
@@ -411,7 +412,7 @@ class CoinHealthMixin:
             recommendations.append("Low integrity score: validation recommended")
         if self._coin_paused.get(symbol, False):
             recommendations.append("Coin is paused: call resume_coin() to resume trading")
-        if grid_summary["filled"] > 0 and not self._stop_loss_orders.get(symbol):
+        if (_sl_report := grid_sl_missing_warning_for(self, symbol, grids)):
             recommendations.append("Active positions without stop loss: risk exposure")
         if grid_summary["pending"] > 2:
             recommendations.append(f"High pending grid count ({grid_summary['pending']}): check order status")
@@ -552,8 +553,8 @@ class CoinHealthMixin:
                 if g.get("filled") is True:
                     has_position = True
                     break
-            if has_position and symbol not in self._stop_loss_orders:
-                warnings.append("Active positions without stop loss order")
+            if has_position and (_sl_warning := grid_sl_missing_warning_for(self, symbol, grids)):
+                warnings.append(_sl_warning)
 
             # 5. 检查止损价是否合理
             sl_order = self._stop_loss_orders.get(symbol)

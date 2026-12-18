@@ -1,0 +1,62 @@
+=== r190 开单验证审计链聚合补全：装载验收（只读；运行栈已由 08:41:07 start.py 装载 HEAD 6503bbb；engine pid 21660；boot 6503bbb／tree_clean=true）===
+时间窗：2026-12-18 08:41:07（外部/操作者 start.py 启动）→ 08:41:11（boot）→ 08:43:38（首探针）→ 08:43:44–08:47:17（240s 观察窗 8 样本）→ 08:47:30（final probe）→ 08:47:33（final check）→ 08:47:46（final verify）；文档整理 08:50
+授权：用户「装载」（承接 r190 开发轮提交 6503bbb；r190 证据 docs/ops/_r190_verification_audit_chain.out：13 例单测＋r129 20 例全过、全量回归 1 failed 既有 r85／9352 passed／1 skipped／891.27s、四门禁＋order_mutation_audit PASS、complexity 589／274624）
+
+[A] 装载事实（未二次重启，沿用既有栈；只读验收）
+- 检查发现运行栈已在 2026-12-18 08:41:07 由 start.py 重启装载：data/startup_status.json（start.py 终写 08:41:15）phase=running、start_time=2026-12-18T08:41:15.374512、dashboard_url=http://localhost:8080、main_ready=true、dashboard_ready=true、startup_elapsed_seconds=18、launcher_pid=3992、parent_pid=22596、argv=['start.py']、started_at=2026-12-18T08:41:07.820321、dirty_tree={"clean": true, "dirty_count": 0, "config_dirty": [], "digest": "clean"}（r189 F 调用方留痕/脏树摘要实机生效）。
+- 新引擎 pid=21660 boot commit=6503bbb recorded_at=2026-12-18T08:41:11 tree_clean=true dirty_count=0 config_dirty=[] tree_gaps=[]（engine created 08:41:08）；旧引擎 pid=33420（boot 0853e4d）末条日志 08:41:01.825 后由新启动替代。
+- git 状态：HEAD=6503bbbf8505（fix(r190): 开单验证审计链六阶段聚合与缺失阶段显式提示），43292ca ancestor=True，git status 干净（''）。
+- 因栈已运行精确目标提交 6503bbb（含 r190 看板新代码）且健康，本轮不做二次 stop→start（沿用 r185 先例：不重复重启，对运行栈做正式只读装载验收）。
+
+[B] 启动、进程树与 launcher 留痕
+- 08:41:07 start.py（venv stub 22596 → base 3992）启动；watchdog.py 36064→34980；main.py 31164→21660（engine）；dashboard_api.py 30028→27580；start.py 启动器 22596/3992 启动完成后已正常退出（非 TTY 下 safe_input 不阻塞，符合 r189 F 设计）。
+- 旧 idle launcher 壳 16724→35616（自 2026-12-17 18:48:31 遗留）仍存活；r189 F 选择器口径仅选 start.py 进程，不触碰 watchdog/main/dashboard；下次 stop.py 会按新逻辑清理。
+- 08:47:46 快照 startup_status.json keys=['argv','dirty_tree','launcher_pid','parent_pid','phase','pid','python','restart_count','started_at','time','uptime_seconds']——watchdog 周期覆盖写后 launcher_pid=3992/parent_pid=22596/argv=['start.py']/started_at/python/dirty_tree 仍完整保留（r189 F merge_launcher_fields 实机验证）。
+- 进程快照（08:47:46）：16724(→22484) start.py stub、35616(→16724) base start.py（旧 idle）；36064(→3992) watchdog venv、34980(→36064) base watchdog；31164(→34980) main venv、21660(→31164) base main（engine）；30028(→3992) dashboard venv、27580(→30028) base dashboard_api。
+
+[C] r190 目标验收（实机只读，dashboard 新路由已生效）
+- GET /api/health（无鉴权）→ 200（24ms）：status=ok、trading_engine=healthy、watchdog_phase=running、heartbeat_age_seconds=3、restart_count=0。
+- GET /api/verification/recent?limit=3&days=7（Bearer）→ 200（48ms）：count=3，首条 trace_id=evt-mxs9q995-00013。
+- GET /api/verification/trace/evt-mxs9q995-00013（Bearer）→ 200（237ms）：keys=['events_count','found','missing','missing_text','stage_status','stages','timeline','trace_id']；found=True、events_count=1；missing={"decision":"no_match","fills":"no_match","orders":"no_match","trade":"no_match"}；missing_text=「缺失阶段：审计链决策（无匹配记录）、orders（无匹配记录）、fill_quality（无匹配记录）、trades（无匹配记录）」；stage_status=[('decision',False,0,'no_match'),('attempts',True,1,'ok'),('orders',False,0,'no_match'),('fills',False,0,'no_match'),('trade',False,0,'no_match'),('events',True,1,'ok')]；timeline_n=2、first_ts=2026-12-18T08:47:01。
+- GET /api/verification/trace/zzz-none-probe（Bearer）→ 200（241ms）：found=False；missing 六阶段全 no_match；missing_text=「缺失阶段：审计链决策（无匹配记录）、order_attempts（无匹配记录）、orders（无匹配记录）、fill_quality（无匹配记录）、trades（无匹配记录）、events 事件流（无匹配记录）」；stage_status 六项 present=False。
+- GET /（静态页）→ 200（4ms，254121 bytes）：含 `body.missing_text`（JS 新渲染）与面板 query-note 原文「聚合审计链决策、order_attempts、orders、fill_quality、trades 与 events 事件流；缺失阶段显式提示。只读。」。
+- 结论：r190 六阶段聚合＋缺失阶段显式提示（含 events/三态原因）在运行看板实机生效；只读 GET，无写操作。
+
+[D] 240s 观察窗 8 样本（stage: r190_load_observation.out，08:43:44–08:47:17 每 30s；.err 0 字节；raw 162 行）
+| 样本 | 时刻 | health | hb_age/restart | risk paused/eq/writer | position_state positions | cond(a/p/f) | kill_switch | orders.db counts/max | log lines/WARN/ERR/CRIT |
+| 0 | 08:43:44 | 200 ok/healthy/running | 1/0 | False/495.2888/21660 | {} | 0/0/0 | False(applied:proof_verified) | 589/2055/15460 m18104 | 1581/62/1/5 |
+| 1 | 08:44:15 | 同上 | 2/0 | False/495.2888/21660 | {} | 0/0/0 | 同上 | m18104 | 1654/73/1/5 |
+| 2 | 08:44:45 | 同上 | 2/0 | False/495.2888/21660 | {} | 0/0/0 | 同上 | m18104 | 1718/77/1/5 |
+| 3 | 08:45:15 | 同上 | 2/0 | False/495.2888/21660 | {} | 0/0/0 | 同上 | m18104 | 1821/87/2/5 |
+| 4 | 08:45:46 | 同上 | 2/0 | False/495.2888/21660 | {} | 0/0/0 | 同上 | m18104 | 1875/94/3/5 |
+| 5 | 08:46:16 | 同上 | 3/0 | False/495.2888/21660 | {} | 0/0/0 | 同上 | m18104 | 1969/113/4/7 |
+| 6 | 08:46:47 | 同上 | 3/0 | False/495.2888/21660 | ['MMT-USDT-SWAP:short'] | 0/0/0 | 同上 | m18104 | 2107/129/4/7 |
+| 7 | 08:47:17 | 同上 | 4/0 | False/491.3825/21660 | ['MMT-USDT-SWAP:short'] | 0/0/0 | 同上 | m18104 | 2214/139/4/7 |
+- 全程 traceback=0、#486=1、opened=0、closed=0；orders.db 窗口零新订单（max_rowid 恒 18104）；HLS init=1 loaded=1 started=1 prelaunch=1 live_entry_sig=0 live_exit_sig=0（窗口内无 HLS 信号）。
+- 样本 6–7 出现 position_state keys=['MMT-USDT-SWAP:short'] 为**外部手动仓**（见 [E1]），非本系统策略/非窗口内引擎开单。
+
+[E1] 窗口内外部事件：MMT-USDT-SWAP 手动仓（非本系统；未触碰）
+- 08:45:57 外部开仓（cTime=1797554757274）；08:45:58.922 引擎首次解析到 MMT-USDT-SWAP notional=1211.12 margin=121.11 leverage=10；08:45:59.169 ERROR `_handle_orphan_positions`：检测到框架外持仓 MMT-USDT-SWAP short qty=-902.0，不属于任何已注册策略(strategy=unknown)，存在失控风险；08:45:59.171 CRITICAL Alert [orphan_position]。
+- 08:46:00.515 WARNING：框架外持仓 MMT-USDT-SWAP short 未自动平仓，已登记为手动开单白名单（manual_override），待人工确认；08:46:03.238 CRITICAL `[manual-override-scope]` 全局风控减仓/平仓 已跳过 MMT-USDT-SWAP（手动白名单，本系统不撤/不改/不碰）；08:46:03.239 INFO #497 框架外持仓识别 upl=+1.804（不计入引擎盈亏判据）；08:46:08/35/57 `[guard-disposition]` 条件单心跳补挂止损/止盈 skipped MMT（白名单）；08:46:29.681 P7-4 已登记手动开单，不补 sync 行、不挂保护性止损；08:46:35/52 止损注册跳过（白名单）；08:46:15.447 `[order-scope]` 非本系统挂单不处置（前缀 okxqt）MMT ordId=4196061260863483905。
+- 08:46:18 起 WARNING：Single symbol MMT-USDT-SWAP margin ratio 25.05% / 25.14% / 25.20% > 25.00%（margin≈123.1–123.5，equity≈489.6–491.5）；#497 明确外部仓 upl 不计入引擎盈亏。
+- 结论：系统按既有纪律将 MMT 外部仓自动登记手动白名单并完全跳过（不补 SL/不撤单/不平仓）；该仓（short −915，10x cross，保证金≈123.7U）由操作者自行管理，本轮未触碰。
+
+[E2] 窗口 ERR 4／CRIT 7 逐条（final_check 08:47:33：lines(pidsince)=2277，first 08:41:11，last 08:47:34）
+- CRITICAL ×7：08:41:20.317 #486 权益未可信（495.29 为 config 种子，未经账户确认）1 条；08:42:20.066/.068/.070/.073 #129 正解A 豁免 JELLYJELLY/NOT/TRUTH 无持仓（登记保留）＋published_symbols 摘除 3 symbol 4 条；08:45:59.171 Alert [orphan_position] MMT 1 条；08:46:03.238 manual-override-scope 跳过 MMT 全局风控减仓/平仓 1 条。
+- ERROR ×4：08:43:13.474 `_sync_positions` Failed to sync positions: TimeoutError；08:44:54.108 #169 Reconciliation: failed to fetch exchange positions: TimeoutError；08:45:38.652 `_check_account_risk` Account risk check error: TimeoutError（均既有 TimeoutError 族）；08:45:59.169 `_handle_orphan_positions` 检测到框架外持仓 MMT（见 [E1]）。
+- 其余计数：WARN=150、403=0、#368=0、#486=1、anomaly=0、qtydrift=0、SL_SYNC=0、opened=0、closed=0、close_ignored=0、ghost_close=0、netdown=0、degraded_sync=0；hls init=1 loaded=1 registered=2 started=1 shadow_entry=0 shadow_exit=0 prelaunch_allow=1。
+
+[F] final probe（stage: r190_load_final_probe.out，08:47:30；.err 649 字节仅加载 INFO）
+- [hb] pid=21660 status=running uptime=370s；[boot] commit=6503bbb pid=21660 rec=2026-12-18T08:41:11 tree_clean=true dirty_count=0 config_dirty=[] tree_gaps=[]。
+- OKX 只读：[account] cashBal=495.02430700072694 availBal=365.82630700072707 frozenBal=123.708 eq=489.53430700072704 totalEq=488.72517890376525；[positions] count=1：MMT-USDT-SWAP short pos=-915 avgPx=0.1346 markPx=0.1352 upl=-5.49 lever=10 mgnMode=cross cTime=1797554757274；[pending] count=1：外部 buy 915 @0.134 limit ordId=4196061260863483905 clOrdId 空；[algo] total=0。
+- 本地：[conditional_orders] active=0 pending=0 failed=0；[position_state] ts=08:46:21 keys=['MMT-USDT-SWAP:short'] qty=915 avg_cost=0.1346 mark=0.1349 strategy= status=active；[risk_status] last=08:47:28 writer=21660 paused=False current_equity=491.3824918446871 engine_equity=495.28880984468714 effective_peak=495.28881685977177 peak_equity=909.4969693027576；[kill_switch] enabled=false（r187 授权解除态保持，receipt applied:proof_verified saved 2026-12-17T17:40:51.337834）；[manual_override] count=5 keys=['TRUTH-USDT-SWAP:long','JELLYJELLY-USDT-SWAP:short','NOT-USDT-SWAP:short','NOT-USDT-SWAP:long','MMT-USDT-SWAP:short']；[manual_protection] protected=['MMT-USDT-SWAP'] coverage_ok=True ownership_ok=True degraded=False pid=21660；[equity_monitor_state] saved_at=08:47:20 last_known_equity=495.28880984468714 baseline=481.9749973331041 pm=1.0 flows=18。
+- [orders.db] {'cancelled': 589, 'filled': 2055, 'rejected': 15460} max_rowid=18104（相对 r190 前 12-17 18:56 的 578/2027/15353 m17960：隔夜旧引擎 boot 0853e4d/HLS live 运行产生，非本轮窗口）；[trading.db] trade_records=876 open=0（隔夜 858→876；trades 表各策略：grid 214 笔 +21.7752、high_leverage_scalp 7 笔 −0.2139（XRP，多为 stop_loss，20x）、ema_trend 36 笔 −0.001、trend 32 笔 +0.1011、scalping 5 笔 +0.2428、spot_grid 5 笔 −0.3854、sync 4 笔 −1.9373）。order_strategy 行情：隔夜新增 high_leverage_scalp filled 11/rejected 43/cancelled 3、grid filled 7/rejected 62/cancelled 8、risk_l3 filled 7、profit_lock filled 3、trend rejected 1。
+- 08:47:33 final check：health 200 ok/healthy/running hb_age=0 restart_count=0；engine pid=21660 cmd main.py created 08:41:08 descendants [21660]；project start.py shells now [16724, 35616]（旧 idle 壳；新 launcher 22596/3992 已退出）；log size=17534065 bytes，lines(pidsince)=2277；counts 见 [E2]。
+- 08:47:46 final verify（stage: r190_load_verify.out）：HEAD=6503bbbf8505、43292ca ancestor=True、status=''；boot==HEAD 前缀 True；health 200（24ms）；risk engine_equity=495.28880984468714 current_equity=491.3824918446871 engine_book=[] incl_ext=True；orders.db/trading.db 同上；startup_status 留痕保留（[B]）。
+
+[G] 残余、风险与边界
+- 外部手动仓 MMT-USDT-SWAP short −915（10x cross，08:45:57 出现，非本系统开单）占用保证金≈123.7U（frozenBal 123.708）、可用资金 365.83U、单币 margin ratio 25.05–25.20% >25% WARN；账户 eq 489.53、totalEq 488.73、risk current_equity 491.38（engine_equity 495.29 不含外部仓）；系统已按纪律登记手动白名单、不补 SL/不撤单/不平仓，风险由操作者自担；**若非你本人开仓请立即核对**。
+- r190 装载验收通过：运行看板 30028/27580 已加载 r190（stage_status 六项＋missing_text 三态缺失提示＋timeline 实机返回），静态页 `body.missing_text` 与 query-note 在位；引擎 pid 21660 boot 6503bbb tree_clean=true。
+- 隔夜既有运行事实（非本轮窗口）：HLS live 于 03:02–05:32 产生 7 笔 XRP 实盘平仓（净 −0.2139 USDT，多为 stop_loss）、orders.db 增 144 行、trading.db 增 18 行；旧 idle start.py 壳 [16724,35616] 留意下次 stop.py 清理；TimeoutError 周期族续观。
+- 边界：本轮未二次 stop→start（08:41:07 start.py 已装载 HEAD 6503bbb，健康运行；看板同步加载 r190）；未改代码/config/.env/data；未下单/撤单/划转/补挂；未触碰 MMT 手动仓；未 push；回滚目标 43292ca（未触发）。
+=== done ===

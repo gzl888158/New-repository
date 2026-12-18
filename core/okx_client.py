@@ -1840,6 +1840,16 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             logger.error(f"Error getting instrument info: {e}")
             return None
 
+    def get_price_limit(self, symbol: str, use_cache: bool = True) -> Optional[Dict[str, float]]:
+        """r191：只读获取交易所价格带（buyLmt/sellLmt；逻辑与缓存见 core.price_limit_cache）。"""
+        from core import price_limit_cache
+        return price_limit_cache.get_price_limit(self, symbol, use_cache=use_cache)
+
+    async def get_price_limit_async(self, symbol: str, use_cache: bool = True) -> Optional[Dict[str, float]]:
+        """r191：异步只读获取交易所价格带（fail-open 返回 None）。"""
+        from core import price_limit_cache
+        return await price_limit_cache.get_price_limit_async(self, symbol, use_cache=use_cache)
+
     def coin_to_contracts(self, symbol: str, coin_qty: float) -> float:
         """将策略的币数转换为合约张数（换算数学统一委托 kernel.contracts）"""
         return contract_math.coins_to_contracts(

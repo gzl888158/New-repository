@@ -25,7 +25,7 @@ from loguru import logger
 
 from utils.helpers import safe_finite, safe_float
 
-from services.regime_provenance import resolve_gate_regime
+from services.regime_provenance import main_reversal_direction, resolve_gate_regime
 
 # regime 字符串值（与 MarketRegime.value 一致）
 TREND_REGIMES = {"trend_bullish", "trend_bearish"}
@@ -52,6 +52,11 @@ REGIME_ALIASES = {
 TREND_FOLLOWING_STRATEGIES = {"trend", "ema_trend", "donchian_breakout", "momentum_rotation", "arbitrage"}
 # 均值回归类策略：仅在震荡 regime 且符号在白名单内放行
 MEAN_REVERSION_STRATEGIES = {"grid", "scalping", "spot_grid", "spot_martingale", "bollinger_mean_reversion", "oscillation_harvest"}
+# r191：主引擎反转被仲裁保留/主引擎直出时的 regime_source（检测器 prob 为 0 时改用主引擎反转置信度）
+_MAIN_REVERSAL_SOURCES = {
+    "arbiter_weighted_main", "arbiter_consensus", "arbiter_main_fallback",
+    "main_engine", "main_engine_native", "main_engine_symbol", "main_engine_global",
+}
 
 # 平仓/降仓信号关键词
 _CLOSE_KEYWORDS = (
@@ -265,6 +270,101 @@ class RegimeGate:
                 return GateResult(True, f"{regime} regime allows {strategy_name} via {reason}", regime=regime)
         return None
 
+    def _reversal_probability(self, regime_info: Dict[str, Any]) -> float:
+        """r191：反转证据强度。检测器反转概率为主；若 resolved reversal 来自主引擎
+        （arbiter_weighted_main/consensus/main_fallback 或主引擎直出），取其反转置信度
+        main_confidence（缺省 resolved confidence）与检测器概率的较大者——否则主引擎
+        symbol=reversal 而 detector_reversal_prob=0.00 时概率门恒拒（ETH/XRP/SUI/ARB 424 次）。
+        """
+        probabilities = regime_info.get("probabilities", {})
+        if not isinstance(probabilities, dict):
+            probabilities = {}
+        detector_prob = safe_float(
+            regime_info.get("detector_reversal_prob", probabilities.get("reversal", 0.0)), 0.0
+        )
+        source = str(regime_info.get("regime_source") or "").strip().lower()
+        if source not in _MAIN_REVERSAL_SOURCES:
+            return detector_prob
+        main_conf = safe_float(
+            regime_info.get("main_confidence", regime_info.get("confidence", 0.0)), 0.0
+        )
+        return max(detector_prob, main_conf)
+
+    def _evaluate_reversal(self, symbol: str, strategy_name: str, strategy_key: str,
+                           direction_key: str, confidence: float, regime_info: Dict[str, Any],
+                           authorization: Optional[GateAuthorization]) -> GateResult:
+        """r191：reversal 档门控（从 evaluate 抽出；主引擎反转置信度/动量方向 + HLS 放行）。"""
+        regime = "reversal"
+        reversal_probability = self._reversal_probability(regime_info)
+        if (
+            reversal_probability < self._reversal_probability_threshold
+            or confidence < self._reversal_signal_confidence_threshold
+        ):
+            return GateResult(
+                False,
+                "reversal confirmation insufficient "
+                f"(probability={reversal_probability:.2f}, confidence={confidence:.2f})",
+                regime=regime,
+                action="reject",
+            )
+        detector_raw = regime_info.get("detector_raw", {})
+        if not isinstance(detector_raw, dict):
+            detector_raw = {}
+        reversal_direction = str(
+            regime_info.get("reversal_direction")
+            or detector_raw.get("reversal_direction")
+            or ""
+        ).strip().lower()
+        if not reversal_direction:
+            source = str(regime_info.get("regime_source") or "").strip().lower()
+            if source in _MAIN_REVERSAL_SOURCES:
+                reversal_direction = main_reversal_direction(regime_info) or ""
+        if reversal_direction in ("bullish", "buy"):
+            reversal_direction = "long"
+        elif reversal_direction in ("bearish", "sell"):
+            reversal_direction = "short"
+        if not reversal_direction:
+            # 反转方向不可判定≠方向性否决：均值回归类按 range_bound 语义放行，
+            # 趋势跟随类需方向确认，自适应类需 AGI 确认。
+            if strategy_key in MEAN_REVERSION_STRATEGIES:
+                return GateResult(True, f"reversal without confirmable direction allows {strategy_name}", regime=regime)
+            override_reason = None
+            if strategy_key not in TREND_FOLLOWING_STRATEGIES:
+                override_reason = self._adaptive_agi_override_reason(
+                    regime_info, direction_key, direction_key, authorization,
+                )
+            if override_reason:
+                return GateResult(True, f"reversal regime allows adaptive strategy {strategy_name}: {override_reason}", regime=regime)
+            return GateResult(False, "reversal direction unconfirmed; mean-reversion or adaptive+AGI confirmed opens allowed", regime=regime, action="reject")
+        if direction_key != reversal_direction:
+            scope = self._agi_scope_pass(regime, strategy_name, regime_info, direction_key, authorization)
+            if scope:
+                return scope
+            return GateResult(False, "reversal open requires explicit matching direction confirmation", regime=regime, action="reject")
+        allowed_family = (TREND_FOLLOWING_STRATEGIES | MEAN_REVERSION_STRATEGIES
+                          | getattr(self, "_extra_trend_strategies", set()))
+        if strategy_key in allowed_family:
+            return GateResult(
+                True,
+                f"reversal regime allows direction-confirmed {strategy_name} {direction_key}",
+                regime=regime,
+            )
+        override_reason = self._adaptive_agi_override_reason(
+            regime_info, direction_key, reversal_direction, authorization,
+        )
+        if override_reason:
+            return GateResult(
+                True,
+                f"reversal regime allows adaptive strategy {strategy_name}: {override_reason}",
+                regime=regime,
+            )
+        return GateResult(
+            False,
+            "reversal requires an approved strategy or adaptive+AGI direction confirmation",
+            regime=regime,
+            action="reject",
+        )
+
     def evaluate(
         self,
         symbol: str,
@@ -346,88 +446,10 @@ class RegimeGate:
 
         if regime in BREAKOUT_REGIMES:
             if regime == "reversal":
-                probabilities = regime_info.get("probabilities", {})
-                if not isinstance(probabilities, dict):
-                    probabilities = {}
-                reversal_probability = safe_float(
-                    regime_info.get(
-                        "detector_reversal_prob",
-                        probabilities.get("reversal", 0.0),
-                    ),
-                    0.0,
+                return self._evaluate_reversal(
+                    symbol, strategy_name, strategy_key, direction_key, confidence,
+                    regime_info, authorization,
                 )
-                if (
-                    reversal_probability < self._reversal_probability_threshold
-                    or confidence < self._reversal_signal_confidence_threshold
-                ):
-                    return GateResult(
-                        False,
-                        "reversal confirmation insufficient "
-                        f"(probability={reversal_probability:.2f}, confidence={confidence:.2f})",
-                        regime=regime,
-                        action="reject",
-                    )
-
-                detector_raw = regime_info.get("detector_raw", {})
-                if not isinstance(detector_raw, dict):
-                    detector_raw = {}
-                reversal_direction = str(
-                    regime_info.get("reversal_direction")
-                    or detector_raw.get("reversal_direction")
-                    or ""
-                ).strip().lower()
-                if reversal_direction in ("bullish", "buy"):
-                    reversal_direction = "long"
-                elif reversal_direction in ("bearish", "sell"):
-                    reversal_direction = "short"
-
-                if not reversal_direction:
-                    # 反转方向不可判定时方向比对恒不成立（direction_key != "" 恒真），
-                    # 会把该币种全部开仓信号永久否决。方向不可判定≠方向性否决：均值回归
-                    # 类按 range_bound 语义放行，趋势跟随类需方向确认，自适应类需 AGI 确认。
-                    if strategy_key in MEAN_REVERSION_STRATEGIES:
-                        return GateResult(True, f"reversal without confirmable direction allows {strategy_name}", regime=regime)
-                    override_reason = None
-                    if strategy_key not in TREND_FOLLOWING_STRATEGIES:
-                        override_reason = self._adaptive_agi_override_reason(
-                            regime_info, direction_key, direction_key, authorization,
-                        )
-                    if override_reason:
-                        return GateResult(True, f"reversal regime allows adaptive strategy {strategy_name}: {override_reason}", regime=regime)
-                    return GateResult(False, "reversal direction unconfirmed; mean-reversion or adaptive+AGI confirmed opens allowed", regime=regime, action="reject")
-
-                if direction_key != reversal_direction:
-                    scope = self._agi_scope_pass(regime, strategy_name, regime_info, direction_key, authorization)
-                    if scope:
-                        return scope
-                    return GateResult(False, "reversal open requires explicit matching direction confirmation", regime=regime, action="reject")
-
-                if strategy_key in MEAN_REVERSION_STRATEGIES:
-                    return GateResult(
-                        True,
-                        f"reversal regime allows direction-confirmed {strategy_name} {direction_key}",
-                        regime=regime,
-                    )
-
-                if strategy_key not in TREND_FOLLOWING_STRATEGIES | MEAN_REVERSION_STRATEGIES:
-                    override_reason = self._adaptive_agi_override_reason(
-                        regime_info,
-                        direction_key,
-                        reversal_direction,
-                        authorization,
-                    )
-                    if override_reason:
-                        return GateResult(
-                            True,
-                            f"reversal regime allows adaptive strategy {strategy_name}: {override_reason}",
-                            regime=regime,
-                        )
-                    return GateResult(
-                        False,
-                        "reversal requires an approved strategy or adaptive+AGI direction confirmation",
-                        regime=regime,
-                        action="reject",
-                    )
 
             if strategy_key in TREND_FOLLOWING_STRATEGIES:
                 if regime == "breakout" and direction_key == "long":

@@ -982,13 +982,15 @@ class OrderExecutor(
         return False, clordid
 
     def _apply_fingerprint_masking(self, symbol: str, side: str, order_type: str,
-                                   price: float, quantity: float, is_close_signal: bool) -> Tuple[float, float]:
+                                   price: float, quantity: float, is_close_signal: bool,
+                                   context: Optional[Dict[str, Any]] = None) -> Tuple[float, float]:
         """订单指纹混淆（仅开仓，fail-open）；返回 (quantity, price)。"""
         if is_close_signal or self._fingerprint_masker is None or not self._fingerprint_masker.enabled:
             return quantity, price
         try:
             masked_orders = self._fingerprint_masker.mask_order(
                 symbol=symbol, side=side, order_type=order_type, price=price, quantity=quantity,
+                context=context,
             )
             if masked_orders:
                 masked = masked_orders[0]
@@ -1002,6 +1004,25 @@ class OrderExecutor(
         except Exception as e:
             logger.debug(f"FingerprintMasker skipped for {symbol} (fail-open): {e}")
         return quantity, price
+
+    async def _load_mask_context(self, symbol: str, order_type: str) -> Optional[Dict[str, Any]]:
+        """r191：指纹混淆上下文——交易所精度（tickSz/lotSz/ctVal）与价格带（只读，fail-open）。"""
+        ctx: Dict[str, Any] = {}
+        try:
+            info = await self.okx_client.get_instrument_info_async(symbol)
+            if isinstance(info, dict) and info:
+                ctx["instrument_info"] = info
+        except Exception as e:
+            logger.debug(f"mask context instrument skipped for {symbol}: {e}")
+        if str(order_type or "").lower() in ("limit", "post_only", "ioc", "fok"):
+            try:
+                get_band = getattr(self.okx_client, "get_price_limit_async", None)
+                band = await get_band(symbol) if callable(get_band) else None
+                if isinstance(band, dict) and band:
+                    ctx["price_band"] = band
+            except Exception as e:
+                logger.debug(f"mask context price band skipped for {symbol}: {e}")
+        return ctx or None
 
     async def _refresh_pre_placement_price(self, order_data: Dict[str, Any], symbol: str,
                                            direction: str, pos_side_for_leverage: str,
@@ -2451,8 +2472,11 @@ class OrderExecutor(
 
         # P1: 订单指纹混淆 —— 仅开仓信号参与（平仓/止损/减仓不混淆，保证执行速度）
         # 混淆后更新 quantity 和 price，保证下单参数与混淆结果一致
+        mask_ctx = None
+        if not is_close_signal and self._fingerprint_masker is not None and self._fingerprint_masker.enabled:
+            mask_ctx = await self._load_mask_context(symbol, order_type)
         quantity, price = self._apply_fingerprint_masking(
-            symbol, side, order_type, price, quantity, is_close_signal
+            symbol, side, order_type, price, quantity, is_close_signal, context=mask_ctx
         )
 
         # P0-二次价格新鲜度校验：验证链过长（风控/成本/智能体/审计等8+层）可能导致价格过期

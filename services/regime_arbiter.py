@@ -312,6 +312,7 @@ class RegimeArbiter:
         return {
             "detector_regime": det_regime_raw,
             "detector_reversal_prob": det_reversal_prob,
+            "main_confidence": main_conf,
             "early_warnings": det_out.get("early_warnings", []) or [],
             "arbiter_conflict": conflict,
             "arbiter_strategy": strategy,

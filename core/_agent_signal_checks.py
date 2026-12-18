@@ -186,6 +186,7 @@ class AgentSignalChecksMixin:
         self, strategy_name: str, regime: MarketRegime, direction: str,
         symbol: str = "",
         trend_emergency_allowance: bool = False,
+        signal_confidence: Optional[float] = None,
     ) -> Tuple[bool, str]:
         """检查策略与市场状态的兼容性
 
@@ -204,6 +205,12 @@ class AgentSignalChecksMixin:
         # P2-fix-2026-10-12-deep: UNKNOWN regime fail-closed 兜底
         if regime == MarketRegime.UNKNOWN:
             if "grid" in strategy_lower or "trend" in strategy_lower:
+                # r191：reversal/breakout/breakdown 无本地枚举（映射 UNKNOWN）但并非无数据；
+                # 上游 RegimeGate 已按反转概率/方向/信号置信度裁决放行，此处不得再以 UNKNOWN 硬拒。
+                fused = self._get_fused_regime_data(symbol) if symbol else None
+                fused_str = str((fused or {}).get("regime_str") or "").strip().lower()
+                if fused_str in ("reversal", "breakout", "breakdown"):
+                    return True, f"上游 regime_gate 已裁决 {fused_str}（r191 尊重上游放行）"
                 return False, f"未知 regime 不放行 {strategy_name}（fail-closed）"
             # 剥头皮/套利小仓位可放行
             return True, "未知 regime 允许低风险策略"
@@ -228,14 +235,10 @@ class AgentSignalChecksMixin:
                         )
                         return True, f"紧急 regime ({fused['regime_str']}) 趋势签字放行（r115）"
                     return False, f"紧急 regime ({fused['regime_str']}) 不放行趋势策略（fail-closed）"
-            # SIDEWAYS/LOW_VOLATILITY 统一高置信度放行（阈值可配，默认 0.60 对齐 RegimeGate）
+            # SIDEWAYS/LOW_VOLATILITY 统一高置信度放行（r191：与 RegimeGate RANGE 分支同口径，
+            # 同一信号 confidence 优先；缺省回退融合 regime confidence 兼容旧调用）
             if regime in (MarketRegime.SIDEWAYS, MarketRegime.LOW_VOLATILITY):
-                fused = self._get_fused_regime_data(symbol) if symbol else None
-                conf = fused.get("confidence", 0.0) if fused else 0.0
-                min_conf = _safe_float((getattr(self, "_config", None) or {}).get("range_bound_trend_confidence_threshold", 0.60), 0.60)
-                if conf >= min_conf:
-                    return True, f"趋势高置信度放行 (conf={conf:.2f})"
-                return False, f"{regime.value} 趋势需 conf>={min_conf:.2f} (now {conf:.2f})"
+                return self._check_range_bound_trend(symbol, direction, signal_confidence)
 
         if "scalping" in strategy_lower:
             if regime == MarketRegime.LOW_VOLATILITY:
@@ -246,6 +249,50 @@ class AgentSignalChecksMixin:
                 return False, f"套利策略在高波动市场风险过大"
 
         return True, "OK"
+
+    def _symbol_native_trend(self, symbol: str) -> Tuple[str, float]:
+        """r191：读取币种原生 regime（与 RegimeGate RANGE 分支同源：engine.get_symbol_regime）。"""
+        engine = getattr(self, "_regime_engine", None)
+        if engine is None or not symbol:
+            return "unknown", 0.0
+        try:
+            sd = engine.get_symbol_regime(symbol) or {}
+        except Exception:
+            return "unknown", 0.0
+        if not isinstance(sd, dict):
+            return "unknown", 0.0
+        return str(sd.get("regime") or "unknown").strip().lower(), _safe_float(sd.get("strength"), 0.0)
+
+    def _check_range_bound_trend(
+        self, symbol: str, direction: str, signal_confidence: Optional[float] = None
+    ) -> Tuple[bool, str]:
+        """r191：range_bound 下趋势策略的放行口径，与 services/regime_gate.py RANGE 分支逐条对齐。
+
+        1) 方向对齐的币种原生趋势（trend_bearish+short / trend_bullish+long 且强度≥阈值）→ 放行；
+        2) 高置信度：优先用与上游同一信号的 signal_confidence（缺省回退融合 regime confidence）
+           >= range_bound_trend_confidence_threshold → 放行；
+        3) 否则拒绝（保留 conf>=X.XX 原因文本）。
+        """
+        cfg = getattr(self, "_config", None) or {}
+        min_conf = _safe_float(cfg.get("range_bound_trend_confidence_threshold", 0.60), 0.60)
+        min_strength = _safe_float(cfg.get("trend_counter_direction_strength", 0.60), 0.60)
+        dir_key = str(direction or "").strip().lower()
+        sym_regime, sym_strength = self._symbol_native_trend(symbol)
+        if sym_strength >= min_strength and (
+            (sym_regime == "trend_bearish" and dir_key == "short")
+            or (sym_regime == "trend_bullish" and dir_key == "long")
+        ):
+            return True, f"方向对齐趋势放行 (sym={sym_regime}@{sym_strength:.2f})"
+        if signal_confidence is not None:
+            conf = _safe_float(signal_confidence, 0.0)
+            src = "signal"
+        else:
+            fused = self._get_fused_regime_data(symbol) if symbol else None
+            conf = _safe_float(fused.get("confidence", 0.0), 0.0) if fused else 0.0
+            src = "fused"
+        if conf >= min_conf:
+            return True, f"趋势高置信度放行 (conf={conf:.2f}, src={src})"
+        return False, f"{dir_key} range_bound 趋势需 conf>={min_conf:.2f} (now {conf:.2f}, src={src})"
 
     def _check_minimum_profit_threshold(
         self, symbol: str, strategy_name: str, price: float,

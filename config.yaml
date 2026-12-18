@@ -1087,6 +1087,7 @@ anti_targeting:
     quantity_jitter_max_pct: 0.08
     price_jitter_enabled: true
     price_jitter_pct: 0.0005
+    price_max_deviation_pct: 0.005  # r191: jitter+舍入后相对原价偏离上限（超限回退原价）+ 交易所价格带守卫
     split_enabled: true
     split_min_notional: 500.0
     split_min_parts: 2

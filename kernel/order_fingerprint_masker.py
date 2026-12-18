@@ -23,7 +23,7 @@ import threading
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from loguru import logger
 
 
@@ -72,6 +72,35 @@ class MaskingRecord:
     timestamp: float
 
 
+def _clean_float(value: float) -> float:
+    """消除浮点乘除噪声（0.01*1000=10.0 / 1e-05 保持原值）。"""
+    return float(f"{float(value):.12g}")
+
+
+def precision_from_instrument(info: Optional[Dict[str, Any]]) -> Optional[Dict[str, float]]:
+    """r191：从 OKX instrument（tickSz/lotSz/minSz/ctVal）推导币本位精度。
+
+    返回 {"qty_step", "price_step", "min_qty"}；字段缺失/非法返回 None（调用方回退静态表）。
+    """
+    if not isinstance(info, dict):
+        return None
+    get = lambda *keys: next((info[k] for k in keys if info.get(k) not in (None, "")), None)  # noqa: E731
+    try:
+        tick = float(get("tickSz", "tick_sz"))
+        lot = float(get("lotSz", "lot_sz"))
+        min_sz = float(get("minSz", "min_sz", "lotSz", "lot_sz") or lot)
+        ct_val = float(get("ctVal", "ct_val", "ct_mult") or 1.0)
+    except (TypeError, ValueError):
+        return None
+    if not (tick > 0 and lot > 0 and ct_val > 0):
+        return None
+    inst_type = str(get("instType", "inst_type", "instId", "inst_id") or "").upper()
+    mult = ct_val if ("SWAP" in inst_type or ct_val != 1.0) else 1.0
+    qty_step = _clean_float(lot * mult)
+    min_qty = _clean_float((min_sz if min_sz > 0 else lot) * mult)
+    return {"qty_step": qty_step, "price_step": _clean_float(tick), "min_qty": min_qty}
+
+
 class OrderFingerprintMasker:
     """
     生产级订单指纹掩盖器
@@ -84,7 +113,8 @@ class OrderFingerprintMasker:
         masked_orders = masker.mask_order(order_params)
     """
 
-    # 币种精度配置（最小数量和价格精度）
+    # 币种精度配置（最小数量和价格精度；price_step=交易所 tickSz，qty_step/min_qty 为币本位：
+    # 合约 lotSz/minSz × ctVal。数值取自 data/contracts/instruments.json 只读快照）
     SYMBOL_PRECISION = {
         "BTC-USDT-SWAP": {"qty_step": 0.001, "price_step": 0.1, "min_qty": 0.001},
         "ETH-USDT-SWAP": {"qty_step": 0.01, "price_step": 0.01, "min_qty": 0.01},
@@ -98,6 +128,19 @@ class OrderFingerprintMasker:
         "POL-USDT-SWAP": {"qty_step": 0.1, "price_step": 0.0001, "min_qty": 0.1},
         "UNI-USDT-SWAP": {"qty_step": 0.01, "price_step": 0.001, "min_qty": 0.01},
         "ATOM-USDT-SWAP": {"qty_step": 0.01, "price_step": 0.001, "min_qty": 0.01},
+        # r191：低单价币补齐（旧表缺失落 DEFAULT price_step=0.01：ARB 0.1056→0.1100 越过 51006 价格带）
+        "ARB-USDT-SWAP": {"qty_step": 1.0, "price_step": 0.00001, "min_qty": 1.0},
+        "SUI-USDT-SWAP": {"qty_step": 1.0, "price_step": 0.0001, "min_qty": 1.0},
+        "OP-USDT-SWAP": {"qty_step": 1.0, "price_step": 0.00001, "min_qty": 1.0},
+        "APT-USDT-SWAP": {"qty_step": 1.0, "price_step": 0.0001, "min_qty": 1.0},
+        "NEAR-USDT-SWAP": {"qty_step": 1.0, "price_step": 0.001, "min_qty": 1.0},
+        "FIL-USDT-SWAP": {"qty_step": 0.1, "price_step": 0.0001, "min_qty": 0.1},
+        "WLD-USDT-SWAP": {"qty_step": 1.0, "price_step": 0.0001, "min_qty": 1.0},
+        "LTC-USDT-SWAP": {"qty_step": 0.1, "price_step": 0.01, "min_qty": 0.1},
+        "BCH-USDT-SWAP": {"qty_step": 0.01, "price_step": 0.01, "min_qty": 0.01},
+        "TRX-USDT-SWAP": {"qty_step": 10.0, "price_step": 0.00001, "min_qty": 10.0},
+        "PEPE-USDT-SWAP": {"qty_step": 1000000.0, "price_step": 1e-10, "min_qty": 1000000.0},
+        "SHIB-USDT-SWAP": {"qty_step": 100000.0, "price_step": 1e-09, "min_qty": 100000.0},
     }
 
     DEFAULT_PRECISION = {"qty_step": 0.01, "price_step": 0.01, "min_qty": 0.01}
@@ -118,6 +161,9 @@ class OrderFingerprintMasker:
         # ── 价格随机化 ──
         self._price_jitter_enabled = msk_cfg.get("price_jitter_enabled", True)
         self._price_jitter_pct = msk_cfg.get("price_jitter_pct", 0.0005)  # ±0.05%
+        # r191：jitter+舍入后相对原价的最大偏离守卫；超限回退原价（防 DEFAULT 步长把 0.1056
+        # 舍成 0.1100 式抬价），并叠加 context.price_band（交易所 buyLmt/sellLmt）校验。
+        self._price_max_deviation_pct = msk_cfg.get("price_max_deviation_pct", 0.005)
 
         # ── 订单拆分 ──
         self._split_enabled = msk_cfg.get("split_enabled", True)
@@ -176,6 +222,7 @@ class OrderFingerprintMasker:
 
             self._price_jitter_enabled = msk_cfg.get("price_jitter_enabled", self._price_jitter_enabled)
             self._price_jitter_pct = msk_cfg.get("price_jitter_pct", self._price_jitter_pct)
+            self._price_max_deviation_pct = msk_cfg.get("price_max_deviation_pct", self._price_max_deviation_pct)
 
             self._split_enabled = msk_cfg.get("split_enabled", self._split_enabled)
             self._split_min_notional = msk_cfg.get("split_min_notional", self._split_min_notional)
@@ -217,13 +264,13 @@ class OrderFingerprintMasker:
             return [self._create_order(symbol, side, order_type, price, quantity)]
 
         with self._lock:
-            # 获取精度
-            precision = self.SYMBOL_PRECISION.get(symbol, self.DEFAULT_PRECISION)
+            # 获取精度（r191：优先动态 instrument 精度，回退静态表/默认）
+            precision = self._resolve_precision(symbol, context)
 
             # 1. 价格随机化（仅限价单）
             masked_price = price
             if self._price_jitter_enabled and order_type.lower() == "limit":
-                masked_price = self._jitter_price(price, side, precision)
+                masked_price = self._jitter_price(price, side, precision, context)
 
             # 2. 订单类型轮换
             final_order_type = order_type
@@ -234,7 +281,7 @@ class OrderFingerprintMasker:
             notional = masked_price * quantity
             if self._split_enabled and not is_risk_order and notional >= self._split_min_notional:
                 split_orders = self._split_order(
-                    symbol, side, final_order_type, masked_price, quantity, precision
+                    symbol, side, final_order_type, masked_price, quantity, precision, context
                 )
                 self._total_split += 1
                 self._split_orders_created += len(split_orders)
@@ -284,7 +331,39 @@ class OrderFingerprintMasker:
             return quantity
         return aligned
 
-    def _jitter_price(self, price: float, side: str, precision: Dict[str, float]) -> float:
+    def _resolve_precision(self, symbol: str, context: Dict[str, Any] = None) -> Dict[str, float]:
+        """r191：动态 instrument 精度（tickSz/lotSz/minSz/ctVal）优先，缺失回退静态表。"""
+        info = context.get("instrument_info") if isinstance(context, dict) else None
+        dynamic = precision_from_instrument(info) if info else None
+        if dynamic:
+            return dynamic
+        return self.SYMBOL_PRECISION.get(symbol, self.DEFAULT_PRECISION)
+
+    def _guard_price(self, original: float, side: str, candidate: float, precision: Dict[str, float],
+                     context: Dict[str, Any] = None) -> float:
+        """r191：价格守卫——jitter 后偏离原价超限或越过交易所价格带一律回退原价（不抬价）。"""
+        if candidate <= 0 or original <= 0:
+            return original
+        max_dev = float(getattr(self, "_price_max_deviation_pct", 0.005) or 0.0)
+        if max_dev > 0 and abs(candidate - original) / original > max_dev + 1e-12:
+            return original
+        band = context.get("price_band") if isinstance(context, dict) else None
+        if isinstance(band, dict):
+            try:
+                if side == "buy":
+                    buy_max = float(band.get("buy_max") or 0.0)
+                    if buy_max > 0 and candidate > buy_max:
+                        return original
+                else:
+                    sell_min = float(band.get("sell_min") or 0.0)
+                    if sell_min > 0 and candidate < sell_min:
+                        return original
+            except (TypeError, ValueError):
+                pass
+        return candidate
+
+    def _jitter_price(self, price: float, side: str, precision: Dict[str, float],
+                      context: Dict[str, Any] = None) -> float:
         """对价格进行随机抖动"""
         if not self._price_jitter_enabled:
             return price
@@ -300,12 +379,12 @@ class OrderFingerprintMasker:
 
         new_price = price * (1.0 + jitter)
 
-        # 精度对齐
+        # 精度对齐（r191：舍入后必须通过偏离/价格带守卫，越界回退原价）
         step = precision["price_step"]
-        new_price = round(new_price / step) * step
+        new_price = _clean_float(round(new_price / step) * step)
         new_price = max(step, new_price)
 
-        return new_price
+        return self._guard_price(price, side, new_price, precision, context)
 
     def _rotate_order_type(self, order_type: str, symbol: str) -> str:
         """轮换订单类型"""
@@ -332,6 +411,7 @@ class OrderFingerprintMasker:
         price: float,
         quantity: float,
         precision: Dict[str, float],
+        context: Dict[str, Any] = None,
     ) -> List[MaskedOrder]:
         """将大单拆分为随机数量的小单"""
         intensity = self._get_intensity()
@@ -368,12 +448,13 @@ class OrderFingerprintMasker:
 
             allocated += sub_qty
 
-            # 每个子订单价格微调
+            # 每个子订单价格微调（r191：同样过偏离/价格带守卫）
             sub_price = price
             if self._price_jitter_enabled and order_type == "limit":
                 price_jitter = random.uniform(-self._price_jitter_pct, self._price_jitter_pct)
-                sub_price = round(price * (1.0 + price_jitter) / precision["price_step"]) * precision["price_step"]
+                sub_price = _clean_float(round(price * (1.0 + price_jitter) / precision["price_step"]) * precision["price_step"])
                 sub_price = max(precision["price_step"], sub_price)
+                sub_price = self._guard_price(price, side, sub_price, precision, context)
 
             # 时间切片延迟
             time_slice_ms = 0

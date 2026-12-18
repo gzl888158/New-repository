@@ -197,6 +197,7 @@ class AgentSignalAuditMixin:
             regime_ok, regime_reason = self._check_regime_compatibility(
                 strategy_name, regime, direction, symbol,
                 trend_emergency_allowance=trend_emergency_allowance,
+                signal_confidence=confidence,
             )
             if not regime_ok:
                 decision = AgentDecision(
@@ -440,7 +441,7 @@ class AgentSignalAuditMixin:
         )
         state = self._build_pre_filter_state(
             symbol, strategy_name, signal_type, direction, price, quantity, is_close,
-            trend_emergency_allowance=trend_emergency_allowance,
+            trend_emergency_allowance=trend_emergency_allowance, signal_confidence=confidence,
         )
         result = self._signal_pre_filter_chain.evaluate(ctx, state)
         decision = self._chain_result_to_decision(decision_id, symbol, strategy_name, confidence, result)
@@ -465,7 +466,8 @@ class AgentSignalAuditMixin:
         return decision
 
     def _build_pre_filter_state(self, symbol, strategy_name, signal_type, direction, price, quantity, is_close,
-                                trend_emergency_allowance: bool = False) -> Dict[str, Any]:
+                                trend_emergency_allowance: bool = False,
+                                signal_confidence: Optional[float] = None) -> Dict[str, Any]:
         """把智能体内部状态组装为过滤链所需 state（重字段惰性求值，保持短路性能）。"""
         state: Dict[str, Any] = {}
 
@@ -488,6 +490,7 @@ class AgentSignalAuditMixin:
             ok, reason = self._check_regime_compatibility(
                 strategy_name, regime, direction, symbol,
                 trend_emergency_allowance=trend_emergency_allowance,
+                signal_confidence=signal_confidence,
             )
             state["regime_ok"] = ok
             state["regime_reason"] = reason

@@ -2166,6 +2166,11 @@ class CircuitBreakers:
         # #497：权益调整量（= 框架外未实现 + 本 boot 框架外已实现），由 GlobalRisk 每轮下发；
         # 断路器与亏损判据看同一口径，跟单摆动不再改写回撤历史。
         self._equity_adjustment = 0.0
+        # r191：外部仓盈亏（未实现/已实现）漂移使 adjustment 实质变化时重锚回撤历史窗口，
+        # 防旧口径残留高点（如外部手动仓浮盈虚高 504.44）每 10 分钟 minor 冷却到期反复暂停。
+        self._equity_reanchor_epsilon = float(
+            config["risk"]["circuit_breakers"].get("equity_adjustment_reanchor_epsilon", 0.05))
+        self._equity_reanchor_count = 0
         self._last_api_check = datetime.now()
         self._last_network_check = datetime.now()
         self._last_equity_check = datetime.now()
@@ -2178,8 +2183,26 @@ class CircuitBreakers:
         self._account_manager = account_manager
 
     def set_equity_adjustment(self, adjustment: float) -> None:
-        """#497：从权益基准里扣除的框架外部分（非引擎的浮盈亏 + 已实现盈亏）。"""
-        self._equity_adjustment = float(adjustment or 0.0)
+        """#497：从权益基准里扣除的框架外部分（非引擎的浮盈亏 + 已实现盈亏）。
+
+        r191：adjustment 实质漂移（>= epsilon）意味着外部手动仓已实现/未实现盈亏发生变化，
+        旧 `_equity_history`（按旧调整量口径记录的权益）不可比：清空回撤窗口并重置回撤水平，
+        从新口径重新锚定；微小漂移（< epsilon）保持窗口连续性。
+        """
+        new_adjustment = float(adjustment or 0.0)
+        old_adjustment = float(getattr(self, "_equity_adjustment", 0.0) or 0.0)
+        self._equity_adjustment = new_adjustment
+        epsilon = float(getattr(self, "_equity_reanchor_epsilon", 0.05) or 0.0)
+        history = getattr(self, "_equity_history", None)
+        if epsilon > 0 and history and abs(new_adjustment - old_adjustment) >= epsilon:
+            history.clear()
+            self._last_drawdown_level = 0.0
+            self._last_drawdown_time = None
+            self._equity_reanchor_count = int(getattr(self, "_equity_reanchor_count", 0)) + 1
+            logger.info(
+                f"CircuitBreakers equity history re-anchored: adjustment "
+                f"{old_adjustment:.4f} -> {new_adjustment:.4f} (eps={epsilon:.4f})"
+            )
 
     def _current_equity_source(self) -> float:
         """单一权益基准源（P1-⑤）：优先 AccountManager 当前权益，回退 okx_client。

@@ -159,6 +159,48 @@ def _clip01(value: float) -> float:
     return max(0.0, min(1.0, value))
 
 
+def main_reversal_direction(info: Dict[str, Any]) -> Optional[str]:
+    """r191：主引擎反转方向由动量符号决定（momentum<0→short，>0→long）。
+
+    主引擎 reversal 判据 = |raw_trend - raw_momentum| > 阈值 且 |raw_trend| < 0.35：
+    趋势微弱而动量方向明确，动量方向即反转方向。优先顶层 momentum，回退 factor_scores.momentum。
+    """
+    if not isinstance(info, dict):
+        return None
+    mom = _num(info.get("momentum"), 0.0)
+    if abs(mom) <= 1e-12:
+        fs = info.get("factor_scores")
+        if isinstance(fs, dict):
+            mom = _num(fs.get("momentum"), 0.0)
+    if mom > 0:
+        return "long"
+    if mom < 0:
+        return "short"
+    return None
+
+
+def _apply_main_reversal_fields(resolved: Dict[str, Any], main_out: Dict[str, Any],
+                                det_out: Optional[Dict[str, Any]], strategy: str) -> None:
+    """r191：主引擎反转被仲裁保留时补 reversal_direction（检测器自带方向优先，不覆盖）。"""
+    if strategy == "detector_reversal_override":
+        return
+    if str(main_out.get("regime") or "").strip().lower() != "reversal":
+        return
+    if str(resolved.get("regime") or "").strip().lower() != "reversal":
+        return
+    if resolved.get("reversal_direction"):
+        return
+    det_dir = ""
+    if isinstance(det_out, dict):
+        raw = det_out.get("detector_raw") if isinstance(det_out.get("detector_raw"), dict) else {}
+        det_dir = str(raw.get("reversal_direction") or det_out.get("reversal_direction") or "").strip().lower()
+    if det_dir:
+        return
+    direction = main_reversal_direction(main_out)
+    if direction:
+        resolved["reversal_direction"] = direction
+
+
 def resolve_conflict(arbiter, main_out: Dict, det_out: Dict, det_regime_raw: str,
                      mapped: str, symbol: Optional[str]) -> Dict[str, Any]:
     """冲突消解：reversal 强制接管 / 加权仲裁（判据与 regime_arbiter 改前逐字一致）。"""
@@ -212,6 +254,7 @@ def resolve_conflict(arbiter, main_out: Dict, det_out: Dict, det_regime_raw: str
         det_out, det_regime_raw, det_reversal_prob, conflict, strategy,
         main_conf, det_conf, blended_conf, symbol
     ))
+    _apply_main_reversal_fields(resolved, main_out, det_out, strategy)
 
     if strategy == "detector_reversal_override":
         source = "arbiter_detector_reversal"
@@ -251,6 +294,7 @@ def resolve_consensus(arbiter, main_out: Dict, det_out: Dict, det_regime_raw: st
         det_out, det_regime_raw, det_reversal_prob, False, "consensus",
         main_conf, det_conf, blended_conf, symbol
     ))
+    _apply_main_reversal_fields(resolved, main_out, det_out, "consensus")
     arbiter._record(resolved, symbol, main_out.get("regime"), det_regime_raw,
                     "consensus", main_conf, det_conf, blended_conf, conflict=False)
     return resolved
@@ -261,9 +305,11 @@ def resolve_main_fallback(arbiter, main_out: Dict, symbol: Optional[str],
                           det_regime_raw: Optional[str] = None) -> Dict[str, Any]:
     """fail-closed 回退主引擎（主引擎不可用时由 annotate 标为 unavailable）。"""
     resolved = dict(main_out)
+    main_conf = _clip01(_num(main_out.get("confidence"), 0.5))
     resolved.update({
         "detector_regime": None,
         "detector_reversal_prob": 0.0,
+        "main_confidence": main_conf,
         "early_warnings": [],
         "arbiter_conflict": False,
         "arbiter_strategy": "main_fallback",
@@ -271,10 +317,11 @@ def resolve_main_fallback(arbiter, main_out: Dict, symbol: Optional[str],
         "detector_raw": None,
         "arbiter_error": det_err,
     })
+    _apply_main_reversal_fields(resolved, main_out, None, "main_fallback")
     resolved = annotate_fallback(resolved, main_out.get("regime"), det_regime_raw)
     arbiter._record(resolved, symbol, main_out.get("regime"), None,
-                   "main_fallback", _num(main_out.get("confidence"), 0.5),
-                   0.0, _num(main_out.get("confidence"), 0.5), conflict=False)
+                   "main_fallback", main_conf,
+                   0.0, main_conf, conflict=False)
     return resolved
 
 
@@ -293,6 +340,7 @@ def minimal_fallback(symbol: Optional[str]) -> Dict[str, Any]:
         "last_update": _dt.now().isoformat(),
         "detector_regime": None,
         "detector_reversal_prob": 0.0,
+        "main_confidence": 0.0,
         "early_warnings": [],
         "arbiter_conflict": False,
         "arbiter_strategy": "main_fallback",

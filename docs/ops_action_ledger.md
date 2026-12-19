@@ -3543,3 +3543,19 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **⑥ 新发现（非 r194，建议单列）**：45 天 grid 出场 `grid_layer_exit` 14 笔净 **-4.007**、`profit_lock_partial` 10 笔净 **-2.474**、`profit_lock_trailing` 4 笔净 **-1.173**，合计 -7.65，靠 take_profit(+1.709)/tp_tp1(+0.978) 回补；与 30 天 grid 净 +1.033 对比显示近期 grid 盈利结构恶化（3 天窗 PF 0.16）。建议后续单独立项深挖 `grid_layer_exit` 与 `profit_lock_partial` 的分层亏损归因。
 - **⑦ 残余与下一步**：r194 未装载，engine pid 34420 仍跑 r193；需用户授权 stop→start 装载（同 r193 流程，须用 WMI 启动避免作业对象回收）；trend per-strategy staged_tp 与 grid 出场恶化两项待用户定夺。回滚目标 944f607（未触发）。
 
+## 2026-12-19 r194 装载验收（stop→start；engine pid 38640／boot d5438b0／tree_clean；用户按序授权「先重启装载 r194→再深挖 grid→最后 trend per-strategy」）
+
+- **① 停止链**：`"" | stop.py` rc=0，输出「无本项目残留进程，8080 端口已释放」，独立复核 count=0、8080 无 LISTENING。
+- **② 启动链**：`Invoke-CimMethod Win32_Process Create`（CurrentDirectory=仓库根、直调 venv python start.py，规避 cmd /c 拦截与 Start-Process 作业对象回收），WMI pid=34584 rc=0。
+- **③ 装载事实**：6 进程；`/api/health` HTTP 200；heartbeat pid=38640 uptime 30s/19 线程/status=running；boot_fingerprint commit=d5438b0 tree_clean=true dirty_count=0 config_dirty=[]（r194 ema_trend.min_signal_quality=0.55 已装载）。
+- **④ 观察窗（19:51–19:53）**：ERROR=0、Traceback=0；CRITICAL=3 全为已知启动噪音（alert-receipt 日志桥×2、#486 权益待首次真实同步×1）。
+- **⑤ 下一步**：按用户指定顺序，先做 grid 出场恶化深挖（`grid_layer_exit` 14笔/-4.007、`profit_lock_partial` 10笔/-2.474、`profit_lock_trailing` 4笔/-1.173），再评估 trend per-strategy staged_tp 代码改动。回滚目标 d5438b0 前一版 944f607（未触发）。
+
+## 2026-12-19 r195 grid「恶化」深挖结论（只读复核，纠正 r194 误判；无代码/配置改动）
+
+- **① 纠错**：r194 台账把 45 天 grid 出场 `grid_layer_exit -4.007`／`profit_lock_partial -2.474`／`profit_lock_trailing -1.173` 判为「近期盈利结构恶化」，**该判断不成立**。按窗口复核：grid 近 7 天 n=26 净 **+0.241**、近 14 天 n=28 净 **+0.255**、近 30 天 n=50 净 **+1.381**，均为正；45 天负值全部来自单一历史事件。
+- **② 真相（2026-11-05 单晚事故）**：当晚 02:03–09:06 XRP-USDT-SWAP 连续 7 笔 **5x short** 全部亏损：-0.655/-0.879/-1.117/-1.253/-1.391/-1.449/-1.508，**合计 -8.252U**（当时本金约 21U 的 39%），成因是 XRP 单边急涨下网格逆势加空、逐格止损。全部 45 天负值（-4.007/-2.474/-1.173）均由这批单构成，与近期无关。
+- **③ 现有防护（已核代码消费）**：`grid.max_daily_loss_usdt=0.4`（≈1.9% 权益）日亏熔断——`strategies/grid_strategy/_performance.py:261-262` 超限即 `pausing new entries`，`_track_daily_pnl` 跨天重置、`_grid_lifecycle.py:93-98` 持久化恢复（P1-32）；`trading.max_daily_trades_per_symbol=3` 单币日限 3 笔；`consecutive_loss_freeze=5`。⇒ 11-05 的 7 笔连亏在当前配置下**不会重演**（第 1 笔 -0.655 即已击穿 0.4U 阈值）。
+- **④ 残余风险（真实、但非「恶化」）**：(a) `grid.leverage: 1.0` 仅为声明值，实际取 tier 杠杆（11-05 实测 5x），存在「以为 1x、实际 5x」的认知偏差，需显式对齐或下调 tier；(b) `max_daily_loss_usdt` 为 **grid 策略级**（整策略），非**单币级**，单币拖累会暂停全局 grid，缺乏「单币日亏」粒度（全库仅有 `_diagnostic_account_plugins.py:809 _symbol_loss_threshold` 浮亏降杠杆，无已实现单币日亏熔断）。
+- **⑤ 下一步**：按用户顺序进入 ③ trend per-strategy staged_tp 代码改动（3–4 文件，中风险，需全量回归＋重启）；④(a)(b) 两项作为后续可选增强。回滚目标 d5438b0（未触发）。
+

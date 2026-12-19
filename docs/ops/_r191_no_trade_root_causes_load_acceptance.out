@@ -39,12 +39,20 @@
 - final verify：HEAD=edb77eb、3975df1 ancestor=True、status=''；boot commit=edb77eb pid=6912 tree_clean=true dirty_count=0 config_dirty=[]；health 200 ok/healthy/running hb_age≈0–9 restart=0。
 
 ## [F] 重大发现（非 r191 引入；需操作者复核）
-- **engine 现处于 Weekly max loss 暂停**：2026-12-19 00:00:02 触发 `Weekly max loss exceeded, stopping trading for 24h`（pause_owner=engine:risk_drawdown；weekly_pnl=-108.2015、weekly_max_loss=0.05；resume_receipt_if_requested=rejected:pause_not_operator_resumable）。即引擎当前停止开仓 24h（预计 12-20 00:00 前后自动恢复，或由操作者手动恢复）。
+- **engine 现处于 Weekly max loss 暂停**：2026-12-19 00:00:02 触发 `Weekly max loss exceeded, stopping trading for 24h`（pause_owner=engine:risk_drawdown；weekly_pnl=-108.2015、weekly_max_loss=0.05；resume_receipt_if_requested=rejected:pause_not_operator_resumable）。日志原文「stopping trading for 24h」中的「24h」是文案误称——实际释放仅两条路：① 引擎重启（#286 boot 不恢复 pause，重启即清并重锚周基线）；② 周翻篇 `_release_loss_pause("Weekly max loss")`（下周一 2026-12-22 00:00）；常规 resume 通道拒绝（`rejected:pause_not_operator_resumable`）。
 - **口径背离**：trades 表 2026-12-15（周初）以来仅 38 笔、净 +0.1165 USDT（fees 0.3192），与 weekly_pnl=-108.20 严重不符 → 该周损疑似由 weekly 基线/外部资金流（MMT 平仓已实现 106.49 已隔离、或账户划转）污染或基线锚定过高所致，属既有 equity/外部流归属口径问题（Fix3 仅覆盖 4h 回撤历史重锚，未改 weekly 基线与 weekly_max_loss 判据）。**本轮不触碰、不擅自恢复**，建议操作者复核周基线并决定是否人工恢复/放行。
 - 备注：12-18 11:54 装载 edb77eb 后引擎当日开单恢复正常并达到 L4 单日 26 次上限（[B]2），说明 r191 四修确已解除「零开单」；周损暂停为独立于 r191 的既有风控事件。
 
 ## [G] 残余、风险与边界
 - r191 四修装载验收通过：运行栈已加载 edb77eb（boot tree_clean、config_dirty=[]）；Fix1（0 真实 51006）、Fix2+Fix4（装载后恢复开单、无 probability=0.00 拒单）、Fix3（4h 回撤 0.0、minor 冷却解除）实机生效；观察窗 8 样本健康稳定、窗口零新订单/零 HLS 信号。
-- 当前 paused（Weekly max loss，24h 停止交易）为既有风控事件（非 r191），本轮回滚目标 3975df1（未触发）；如需恢复交易请操作者按周基线口径复核后处置。
+- 当前 paused（Weekly max loss）为既有风控事件（非 r191 引入，且经复核为**幻影周损**，见 [H]），本轮回滚目标 3975df1（未触发）；如需恢复交易请操作者复核后重启（清暂停并重锚基线）或等周一 12-22 00:00 周翻篇。
 - 边界：本轮未二次 stop→start（栈已于 11:54 装载 edb77eb 且健康，沿用 r185/r190 先例）；未改代码/config/.env/data；未下单/撤单/划转/补挂；未触碰手动仓/r118 WIP；未 push。
+
+## [H] 复核周基线（操作者要求；只读取证，未恢复未重启未改码）
+- **周基线值**：`_weekly_start_equity = engine_equity − weekly_pnl = 500.35 − (−108.20) = 608.55`；与日志互证——`Weekly loss -17.78% exceeded threshold 5.00%`（−108.20/608.55 = −17.78%）。
+- **矛盾一（608.55 高于引擎真实峰值）**：EquityMonitor/risk_status 的 `engine_peak_equity`=506.9545（峰值时刻 2026-12-18T20:06:45）、trough=481.7895、max_drawdown_pct=4.41%——引擎口径权益本周**从未达到 608.55**，其峰值仅 506.95。周基线比引擎真实峰值还高 ≈101.6，物理上不可能来自「周初引擎权益」，只能是某次 boot 首 tick 把瞬态 engine_equity（被外部 MMT 手动仓 foreign_upl 污染抬高）锚成了周基线。
+- **矛盾二（实盘成交与 −108 完全不符）**：`trade_records`（closed）12-15 以来 71 笔合计 −9.0056（单笔最低 MMT `sync` −9.9296）；`trades` 表 12-15 以来 38 笔净 +0.1165；`equity_curve.realized_pnl` 全生命周期 +19.6272。无论哪张表，引擎本周真实已实现盈亏都在个位数，绝无 −108.20 的亏损。
+- **机制定位（与 Fix3 同族，但落在「周期基线」层）**：`GlobalRisk._check_account_risk` 每次 tick 调 `_roll_period_baselines(engine_equity, …)`（global_risk.py:1308），而 `engine_equity = raw − foreign_upl − external_realized`（#497 隔离口径）。boot 后 `_last_weekly_reset_isoweek=None` → 首个 tick 无条件 `_weekly_start_equity = engine_equity`。外部 MMT 手动仓（12-18 08:45 开、当日上午在册）的 `foreign_upl` 在 boot 瞬间若为负（MMT 浮亏），会使 engine_equity 虚高，该虚高值被锚成周基线；随后 MMT 平仓（external_realized +106.4862 已隔离）使 engine_equity 回落到 ~500，相对虚高基线即「假亏 −108」。Fix3 只清 4h `_equity_history`，未重锚 `_daily/_hourly/_weekly_start_equity`。
+- **结论**：`Weekly max loss` 暂停为**幻影周损**（真实引擎盈亏本周 ≈ −9~+0.1 USDT，非 −108.20）；非 r191 引入。释放通道见 [F]（重启即清并重锚基线／周翻篇 12-22 00:00；常规 resume 拒绝）。
+- **建议（需操作者决策，本轮未执行）**：① 若急于恢复：授权 stop→start（重启即丢暂停并重锚周基线）；② 或等周一 12-22 00:00 自动释放；③ 若要根治：立项新轮修「周期基线在外部流 adjustment 实质变化时重锚」＋「boot 首 tick 不吞瞬态 engine_equity」（镜像 Fix3 语义，覆盖 daily/hourly/weekly 三基线），本轮未动。
 === done ===

@@ -129,6 +129,28 @@ class AdaptiveTpSlEngine:
                 {"ratio": 1.5, "close_ratio": 0.1},
             ]
 
+        # r197：按策略覆盖分段止盈（趋势策略留更远尾仓跑趋势；缺省回退全局 levels，行为不变）
+        self._staged_levels_by_strategy: Dict[str, List[Dict[str, Any]]] = {}
+        by_strategy = cfg.get("staged_tp", {}).get("by_strategy", None)
+        if isinstance(by_strategy, dict):
+            for sname, lv_list in by_strategy.items():
+                if not isinstance(lv_list, (list, tuple)) or not lv_list:
+                    continue
+                parsed_levels = []
+                for lv in lv_list:
+                    if not isinstance(lv, dict):
+                        continue
+                    parsed = {
+                        "ratio": _f(lv.get("ratio"), 1.0),
+                        "close_ratio": _f(lv.get("close_ratio"), 0.0),
+                    }
+                    pct = _f(lv.get("pct"), 0.0)
+                    if pct > 0:
+                        parsed["pct"] = pct
+                    parsed_levels.append(parsed)
+                if parsed_levels:
+                    self._staged_levels_by_strategy[str(sname).strip().lower()] = parsed_levels
+
         # 单向棘轮：保护态只升不降（key: f"{symbol}:{direction}"）
         self._protection_state: Dict[str, str] = {}
         # 平滑状态（key: f"{symbol}:{direction}" → {"sl_pct", "tp_pct"}）
@@ -160,6 +182,7 @@ class AdaptiveTpSlEngine:
         unrealized_pnl: float = 0.0,
         current_price: Optional[float] = None,
         apply_smoothing: bool = True,
+        strategy_name: str = "",
     ) -> Dict[str, Any]:
         """计算自适应止损止盈（纯函数，同步）。
 
@@ -229,7 +252,7 @@ class AdaptiveTpSlEngine:
         trailing = self._trailing_config(entry_price, direction, protection_mode)
 
         # 6. 分段止盈
-        staged = self._staged_take_profit(entry_price, direction, tp_pct)
+        staged = self._staged_take_profit(entry_price, direction, tp_pct, strategy_name)
 
         # 7. 风险回报比
         rr = self._risk_reward_ratio(entry_price, take_profit, stop_loss, direction)
@@ -505,10 +528,14 @@ class AdaptiveTpSlEngine:
             "callback_ratio": round(self._trailing_distance_pct, 6),
         }
 
-    def _staged_take_profit(self, entry_price: float, direction: str, tp_pct: float) -> List[Dict[str, Any]]:
-        """分段止盈：pct 固定距离优先（r142），缺省回退 ratio×tp_pct。"""
+    def _staged_take_profit(self, entry_price: float, direction: str, tp_pct: float,
+                            strategy_name: str = "") -> List[Dict[str, Any]]:
+        """分段止盈：pct 固定距离优先（r142），缺省回退 ratio×tp_pct。
+        r197：命中 staged_tp.by_strategy 时使用该策略专属档位（趋势策略留远尾仓）。"""
+        key = str(strategy_name or "").strip().lower()
+        levels_cfg = (self._staged_levels_by_strategy.get(key) if key else None) or self._staged_levels
         levels = []
-        for lv in self._staged_levels:
+        for lv in levels_cfg:
             ratio = lv["ratio"]
             level_pct = lv.get("pct") or (tp_pct * ratio)
             if direction == "long":

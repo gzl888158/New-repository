@@ -1529,6 +1529,29 @@ adaptive_tp_sl:
     - ratio: 1.5
       pct: 0.022
       close_ratio: 0.1
+    # r197：趋势策略专属分段止盈 —— 留 40% 尾仓跑 ATR 趋势（全局 far 2.2% 即全平，
+    # 致 trend 45天捕获率仅 11.1%、22 笔在 TP1 后保本平出）。grid 等其余策略仍用上面 levels。
+    by_strategy:
+      trend:
+      - ratio: 0.3
+        pct: 0.010
+        close_ratio: 0.3
+      - ratio: 0.6
+        pct: 0.025
+        close_ratio: 0.3
+      - ratio: 1.2
+        pct: 0.050
+        close_ratio: 0.4
+      ema_trend:
+      - ratio: 0.3
+        pct: 0.010
+        close_ratio: 0.3
+      - ratio: 0.6
+        pct: 0.025
+        close_ratio: 0.3
+      - ratio: 1.2
+        pct: 0.050
+        close_ratio: 0.4
 profit_sweep:
   # 已实现利润自动落袋：累计利润达阈值后按比例从交易账户划转到资金账户
   enabled: true

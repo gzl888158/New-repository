@@ -255,6 +255,7 @@ class OrderPlacementMixin:
                 computed = self._compute_adaptive_tp_sl(
                     symbol, entry_price, adaptive_direction,
                     signal_stop_loss=stop_loss,
+                    strategy_name=strategy_name,
                 )
                 if computed is not None:
                     stop_loss, take_profit = computed
@@ -312,7 +313,7 @@ class OrderPlacementMixin:
             if not validation["valid"]:
                 logger.warning(f"TP/SL validation failed for {symbol} (dir={verified_direction}): {validation['errors']}")
                 # P18-3: 传入current_price，确保调整后的TP/SL不低于/高于当前市价
-                stop_loss, take_profit = self._adjust_tp_sl(symbol, entry_price, verified_direction, stop_loss, take_profit, current_price)
+                stop_loss, take_profit = self._adjust_tp_sl(symbol, entry_price, verified_direction, stop_loss, take_profit, current_price, strategy_name=strategy_name)
                 if stop_loss is None or take_profit is None:
                     logger.error(f"TP/SL recalculation failed for {symbol} (invalid direction), using fallback SL")
                     if self._alert_manager:

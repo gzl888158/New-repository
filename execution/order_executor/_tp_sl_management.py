@@ -11,7 +11,8 @@ class TpSlManagementMixin:
     """Adaptive TP/SL computation, stop loss placement, staged take profit."""
 
     def _compute_adaptive_tp_sl(self, symbol: str, entry_price: float, direction: str,
-                                current_price: float = None, signal_stop_loss: float = None):
+                                current_price: float = None, signal_stop_loss: float = None,
+                                strategy_name: str = ""):
         """S3: 使用 AdaptiveTpSlEngine 计算开仓 TP/SL，返回 (sl, tp) 或 None。
 
         作为「主计算路径」与「_adjust_tp_sl 兜底」共用的单一计算入口，消除两处重复逻辑。
@@ -32,6 +33,7 @@ class TpSlManagementMixin:
                 direction=direction,
                 current_price=current_price,
                 apply_smoothing=False,
+                strategy_name=strategy_name,
                 **{k: v for k, v in ctx.items() if k != "symbol"},
             )
             if adaptive.get("stop_loss") and adaptive.get("take_profit"):
@@ -67,7 +69,7 @@ class TpSlManagementMixin:
             logger.warning(f"AdaptiveTpSlEngine compute failed for {symbol}: {e}")
         return None
 
-    def _adjust_tp_sl(self, symbol: str, entry_price: float, direction: str, stop_loss: float, take_profit: float, current_price: float = None) -> tuple:
+    def _adjust_tp_sl(self, symbol: str, entry_price: float, direction: str, stop_loss: float, take_profit: float, current_price: float = None, strategy_name: str = "") -> tuple:
         """P27: 完全重新计算TP/SL，不再依赖传入的旧值（可能来自错误方向）"""
         # P28: 归一化方向，避免 direction='buy'/'sell' 被 else 分支误判为 short
         try:
@@ -77,7 +79,7 @@ class TpSlManagementMixin:
             return None, None
 
         # 企业级：统一自适应止损止盈引擎兜底（注入后优先使用，融合波动率/市场状态/策略表现/盈亏）
-        computed = self._compute_adaptive_tp_sl(symbol, entry_price, direction, current_price)
+        computed = self._compute_adaptive_tp_sl(symbol, entry_price, direction, current_price, strategy_name=strategy_name)
         if computed is not None:
             return computed
 

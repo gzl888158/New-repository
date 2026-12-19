@@ -1,0 +1,43 @@
+# r192 周期基线重锚：装载验收（stop→start；engine pid 36692／boot f505e7c／tree_clean=true）
+# 时间窗：2026-12-19 12:41:47（stop.py，清理遗留 idle 壳＋确认干净停止）→ 12:42:32（start.py，OKXQT_SHADOW_MIRROR=off，Hidden）→ 12:42:52（boot）→ 12:44:21–12:47:53（240s 观察窗 8 样本）→ 12:48+（final probe）；文档整理 12:55
+# 授权：用户「继续」（承接「是否授权 stop→start 装载 r192（顺带解除暂停并实机验收重锚）请发令」）。
+# 本轮只读验收 + 一次 stop→start 正常流程：未人工下单/撤单/划转/补挂、未触碰手动仓（SOL/NIGHT）、未打印/提交密钥、未 push；回滚目标 ae81c10（未触发）。
+
+## [A] 装载对象与前置状态
+- HEAD=f505e7c（fix(r192): 周期基线在外部流 adjustment 实质变化时重锚），git status 干净。
+- 发现运行栈已在 2026-12-19 ~10:07 被外部/操作者停止（trading 日志末条 10:06:45、watchdog 心跳末条 10:04:07；无优雅退出日志＝硬杀；app.lock/heartbeat/startup_status 已清、端口 8080 已释放），仅遗留 idle start.py 壳 [16724, 35616]。故本轮先跑 stop.py 清理壳并复核干净停止，再 start.py 装载。
+- pre-probe（12:38，只读）：OKX cash 609.34／avail 260.11／frozen 234.24／totalEq 493.89；positions=1＝SOL-USDT-SWAP short pos=-195.98 upl=-114.997 cross（**操作者手动仓**，10:06 后由操作者在停栈后继续加空）；pending=5 条 SOL buy limit（58.5/58.7/59.1/59.5/59，clOrdId 空）；algo=0。本地 position_state（10:06 陈旧）：SOL short qty 125.76 strategy_name="" status=active、NIGHT short qty 460 strategy_name=""（NIGHT 已于停栈后由操作者平仓，交易所仅剩 SOL）；account_risk risk_level=critical、margin_ratio 50.86%、upl -138.60。manual_override 5 条（TRUTH/JELLYJELLY/NOT×2/MMT，不含 SOL/NIGHT）。risk_status（10:06 陈旧）：is_paused=True（Weekly max loss）、weekly_pnl=-112.25。
+
+## [B] 装载事实（stop→start 正常流程）
+- 12:41:47 stop.py rc=0：`launcher 壳已清理: [16724, 35616]`；停栈前在途单普查 0 笔（干净）；无运行中进程；端口 8080 已释放 → [OK] 可以安全启动。
+- 12:42:32 start.py（OKXQT_SHADOW_MIRROR=off，Hidden ps1，launched_pid=26536）→ 12:42:35 launcher 指纹 f505e7c tree_clean → 12:42:52 engine 指纹 f505e7c pid=36692 recorded 12:42:52 tree_clean=true dirty_count=0 config_dirty=[] tree_gaps=[] → 12:42:54 health 200 ok/healthy/running restart=0。
+
+## [C] r192 目标验收（实机生效）
+1. **暂停解除（#286 boot 不承接暂停）**：12:43:01 `[#372] 上一进程的暂停态未被本次 boot 承接（#286 未授权恢复交易权限）：['is_paused','pause_time','pause_reason']`；12:43:27 risk_status is_paused=False、pause_reason=None、pause_owner=unknown:no_reason——12-19 00:00:02 的 Weekly max loss 幻影暂停已随重启清除。
+2. **周期基线重锚（r192 核心）**：观察窗 240s 内 `GlobalRisk period baselines re-anchored` INFO 触发 3 次（12:45:21/12:47:22/12:47:53），随操作者 SOL 手动仓 upl 漂移（foreign_upl 变化 → adjustment 实质漂移 → 三基线重锚到当前 engine_equity）实机生效；engine_equity 于 609.36↔611.32 间随 SOL upl 变化（raw 494.37→512.00），weekly_pnl/daily_pnl 恒 0（不再产生幻影周期亏）。
+3. **手动仓正确隔离（未触碰）**：`[manual-override-scope] 全局风控减仓/平仓 已跳过 SOL-USDT-SWAP：手动开单白名单持仓`；`[#497] 框架外持仓识别 SOL-USDT-SWAP upl=-114.9970（不计入引擎盈亏判据）`；`DISPOSITION[close/reduce] SOL-USDT-SWAP verdict=skipped:manual_override`；`[guard-disposition] 回撤逐档减仓 skipped SOL-USDT-SWAP`；orders.db 把 5 条 SOL 挂单记作 strategy=exchange_orphan（trace_id exch_4199…，非引擎下单、不处置）。final probe：SOL short 仍 pos=-195.98（未平未减）、5 条 buy limit 原样、algo=0——**引擎未触碰操作者手动仓**。
+4. **手动仓风险告警（只告警不处置）**：12:43:09 `CRITICAL [MANUAL_POSITION_RISK] 手动持仓风险 SOL-USDT-SWAP short: 浮亏/保证金 49%，距强平 3.8%（mark=59.76）`＋webhook 已发；引擎对 SOL 的 close/reduce 均 `skipped:manual_override`（ERROR 级日志「Full close threshold reached／LIQUIDATION WARNING」为豁免前的承诺行，权威回执是 skipped）。
+5. **#497 外部流**：12:43:08 `[#497] 新增框架外成交 45 笔，boot 以来累计净盈亏 +0.0000 USDT`；12:43:10 `[r175] 外部资金 流入 +109.0123 USDT（deposit）：峰值自动重锚`。
+
+## [D] 240s 观察窗 8 样本（12:44:21–12:47:53 每 30s；只读）
+| 样本 | 时刻 | health ok/hb/rst | risk paused/eq/eng | cb 4h | orders(c/f/r/m) | reanchor累计 | ERR/CRIT |
+| 0 | 12:44:21 | ok/7/0 | False/506.12/609.36 | — | 590/2086/15621 m18302 | 0 | 635/83 |
+| 1 | 12:44:51 | ok/7/0 | False/508.08/609.36 | — | 同上 m18302 | 0 | 642/83 |
+| 2 | 12:45:21 | ok/7/0 | False/506.12/607.40 | — | 同上 m18302 | 1 | 650/83 |
+| 3 | 12:45:51 | ok/7/0 | False/508.08/607.40 | — | 同上 m18302 | 1 | 661/83 |
+| 4 | 12:46:22 | ok/7/0 | False/508.08/607.40 | — | 同上 m18302 | 1 | 669/83 |
+| 5 | 12:46:52 | ok/8/0 | False/508.08/609.36 | — | 同上 m18302 | 1 | 677/83 |
+| 6 | 12:47:22 | ok/8/0 | False/508.08/609.36 | — | 同上 m18302 | 2 | 685/83 |
+| 7 | 12:47:53 | ok/9/0 | False/512.00/611.32 | — | 同上 m18302 | 3 | 696/83 |
+- 全程 health 200 ok/healthy/running restart=0；is_paused 恒 False；writer pid 36692；orders.db 恒 {cancelled 590, filled 2086, pending 5, rejected 15621} m18302（窗口零新订单）；cb 4h 尚无足够样本（has_data 早期）；ERR 635→696 主要＝既有 TimeoutError 族＋SOL 手动仓「Full close threshold reached／LIQUIDATION WARNING」豁免前承诺行（权威回执 skipped:manual_override，非真处置）；CRIT 恒 83；traceback 0。
+
+## [E] final probe / final verify（12:48+）
+- OKX 只读：positions=1 SOL short pos=-195.98 upl=-105.198（较 pre 的 -114.997 略回升，操作者仓未动）；pending=5 SOL buy limit 原样；algo=0；cash 609.34 avail 270.11 frozen 234.04 totalEq 503.69。
+- 本地：risk_status is_paused=False、current_equity≈512、engine_equity≈611.32（＝raw + |SOL 手动仓 upl|，#497 隔离口径）、weekly_pnl=0、effective_peak 609.36；manual_override 10 条（新增 SOL/NIGHT 等 exchange_orphan 收编条目）；manual_protection protected_symbols 含 SOL/NIGHT；orders.db m18302（含 5 条 exchange_orphan pending）；trading.db 无新开平。
+- final verify：HEAD=f505e7c、boot f505e7c pid=36692 tree_clean=true config_dirty=[]；health 200 ok/healthy/running restart=0；git status 干净。
+
+## [F] 残余、风险与边界
+- **操作者手动仓 SOL-USDT-SWAP short -195.98（cross，浮亏/保证金 ≈49%，距强平 3.8%）仍在册且未挂保护性止损**：引擎按 #497/r117d 纪律将其判为框架外持仓、登记 manual_override、只告警（MANUAL_POSITION_RISK）不撤/不补/不平；该仓风险由操作者自担，请操作者自行管理（平仓/补保证金/补止损）。
+- r192 周期基线重锚实机生效：重启解除幻影 Weekly max loss 暂停；观察窗内 3 次重锚随 SOL upl 漂移、weekly/daily pnl 恒 0；真实引擎盈亏仍由 adjustment 不变时保留基线可见（单测锁定）。
+- 边界：本轮一次 stop→start 正常流程＋只读验收；未人工下单/撤单/划转/补挂；未触碰手动仓；未打印/提交密钥；未 push；回滚目标 ae81c10（未触发）。
+=== done ===

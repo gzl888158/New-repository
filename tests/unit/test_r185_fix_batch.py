@@ -156,7 +156,7 @@ def _make_gr(tmp_path, am, engine_baseline, hourly_max_loss=0.007):
     now = datetime.now()
     gr._last_daily_reset_date = now.date()
     gr._last_hourly_reset = now.replace(minute=0, second=0, microsecond=0)
-    gr._last_weekly_reset_isoweek = now.isocalendar()[1]
+    gr._last_weekly_reset_isoweek = now.isocalendar()[:2]  # (year, week) 与 _roll_period_baselines 口径一致
     gr._is_paused = False
     gr._alert_manager = None  # 告警协程不在本组断言范围
     return gr

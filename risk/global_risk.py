@@ -162,6 +162,10 @@ class GlobalRiskControl:
         # 口径与 fail-safe 方向见 kernel/external_trade_flow.py 模块头。
         _ext_cfg = config.get("risk", {}).get("external_pnl_exclusion", {}) or {}
         self._external_pnl_exclusion_enabled = bool(_ext_cfg.get("enabled", False))
+        # r192：外部流 adjustment 实质变化时重锚日/时/周三基线（镜像 r191 Fix3 语义）。
+        self._period_reanchor_epsilon = float(_ext_cfg.get("period_reanchor_epsilon", 0.05) or 0.0)
+        self._period_anchor_adjustment = None
+        self._period_reanchor_count = 0
         self._boot_ts = time.time()
         self._engine_book = EngineBookReader(
             str(_ext_cfg.get("position_state_path", DEFAULT_POSITION_STATE_PATH)),
@@ -1305,7 +1309,7 @@ class GlobalRiskControl:
                 logger.debug(f"EquityMonitor adjustment push failed: {e}")
 
         current_time = datetime.now()
-        self._roll_period_baselines(engine_equity, current_time)
+        self._roll_period_baselines(engine_equity, current_time, total_adjustment)
 
         self._daily_pnl = engine_equity - self._daily_start_equity
         self._hourly_pnl = engine_equity - self._hourly_start_equity
@@ -1602,11 +1606,18 @@ class GlobalRiskControl:
             logger.error(f"Consecutive losses {self._consecutive_losses} exceeded threshold {self._max_consecutive_losses}")
             await self._handle_consecutive_losses()
 
-    def _roll_period_baselines(self, equity: float, current_time: datetime) -> None:
-        """检测日/小时/周翻篇：重建起始权益基准，并解除对应亏损限额暂停。
+    def _roll_period_baselines(self, equity: float, current_time: datetime, adjustment: float = 0.0) -> None:
+        """检测日/小时/周翻篇 与 外部流 adjustment 实质变化：重建起始权益基准，并解除对应亏损限额暂停。
 
         用日期/整点/ISO周比较，避免 5 秒监控循环错过 00:00 边界。
+
+        r192：外部流 adjustment（foreign_upl＋ringfenced＋external_realized）实质漂移
+        （≥epsilon）时同样重锚三基线到当前 engine_equity——镜像 r191 Fix3 对
+        `_equity_history` 的重锚，避免外部手动仓盈亏漂移/瞬态 foreign_upl 把
+        engine_equity 抬/压后锚成基线，制造幻影日/时/周亏（12-19 00:00:02 的
+        Weekly max loss -108.20 即此因：周基线 608.55 高于引擎真实峰值 506.95）。
         """
+        self._maybe_reanchor_period_baselines(equity, adjustment)
         current_date = current_time.date()
         if self._last_daily_reset_date != current_date:
             self._daily_start_equity = equity
@@ -1622,6 +1633,37 @@ class GlobalRiskControl:
             self._weekly_start_equity = equity
             self._last_weekly_reset_isoweek = current_isoweek
             self._release_loss_pause("Weekly max loss")
+
+    def _maybe_reanchor_period_baselines(self, equity: float, adjustment: float) -> None:
+        """r192：外部流 adjustment 实质变化时重锚日/时/周三基线（镜像 r191 Fix3 语义）。
+
+        `_period_anchor_adjustment` 记录上次锚定时的 adjustment；与当前差值 ≥ epsilon
+        即重锚。额外加「基线已实质陈旧」守卫：仅当 engine_equity 与周基线偏离 ≥ epsilon
+        才重锚——已配对快照（r185）下正常外部平仓（ext 已隔离、engine_equity 仅真实微动）
+        不会被误重锚，真实引擎盈亏也不会被误吸收。
+        """
+        epsilon = float(getattr(self, "_period_reanchor_epsilon", 0.05) or 0.0)
+        if epsilon <= 0:
+            return
+        cur = float(adjustment or 0.0)
+        prev = getattr(self, "_period_anchor_adjustment", None)
+        if prev is None:
+            self._period_anchor_adjustment = cur
+            return
+        if abs(cur - prev) < epsilon:
+            return
+        weekly = getattr(self, "_weekly_start_equity", None)
+        if weekly is not None and abs(float(equity) - float(weekly)) < epsilon:
+            return
+        self._daily_start_equity = equity
+        self._hourly_start_equity = equity
+        self._weekly_start_equity = equity
+        self._period_anchor_adjustment = cur
+        self._period_reanchor_count = int(getattr(self, "_period_reanchor_count", 0)) + 1
+        logger.info(
+            f"GlobalRisk period baselines re-anchored: adjustment {prev:.4f} -> {cur:.4f} "
+            f"(eps={epsilon:.4f}, engine_equity={equity:.4f})"
+        )
 
     def _release_loss_pause(self, reason_prefix: str) -> None:
         """统计周期翻篇：解除对应亏损限额的暂停（此类暂停已禁止 60s 自动复活）。"""

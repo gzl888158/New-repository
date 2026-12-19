@@ -146,7 +146,7 @@ def _make_risk(account_manager):
     obj._equity_init_retry_at = 0.0
     obj._manual_seen_request_ids = set
     obj._export_risk_status = lambda: None
-    obj._roll_period_baselines = lambda equity, now: None
+    obj._roll_period_baselines = lambda equity, now, adjustment=0.0: None
     obj._reduce_calls = []
     obj._liquidate_calls = 0
 

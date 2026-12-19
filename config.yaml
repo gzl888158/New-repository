@@ -364,6 +364,9 @@ risk:
     enabled: true
     poll_interval: 20.0
     retention_days: 8
+    # r192：外部流 adjustment（foreign_upl＋ringfenced＋external_realized）实质漂移（≥epsilon，USDT 绝对值）
+    # 时重锚日/时/周三基线（镜像 r191 Fix3 的 _equity_history 重锚），防瞬态 engine_equity 锚成基线制造幻影周期亏。
+    period_reanchor_epsilon: 0.05
   # r122：提现不计入（防止封控）——划转水位落盘跨停机回放 + 净流出按额下移峰值 +
   # 启动回放上限（回放未完成时高回撤处置暂缓，完成即解除）。
   external_flow:

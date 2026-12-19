@@ -1,0 +1,45 @@
+# r192：周期基线在外部流 adjustment 实质变化时重锚（镜像 r191 Fix3，覆盖 daily/hourly/weekly 三基线）＋ boot 首 tick 不吞瞬态 engine_equity（开发轮，未装载）
+# 生成时间：2026-12-19（本地）
+# 用户指令：「立项新轮修「周期基线在外部流 adjustment 实质变化时重锚」＋「boot 首 tick 不吞瞬态 engine_equity」，镜像 Fix3 语义覆盖 daily/hourly/weekly 三基线（本轮未动）」
+# 本提交包含：修改 risk/global_risk.py（2602→2644，+42：_roll_period_baselines 增第三参 adjustment＋新增 _maybe_reanchor_period_baselines，含「基线已实质陈旧」守卫；_check_account_risk 270 行冻结未增、仅单行改传 total_adjustment）、config.yaml（external_pnl_exclusion 增 period_reanchor_epsilon: 0.05）、tests/unit/test_r486_equity_verified.py（stub 增 adjustment=0.0 参数）、tests/unit/test_r185_fix_batch.py（_last_weekly_reset_isoweek 口径修正为 isocalendar()[:2] 元组，与生产 _roll_period_baselines 一致）；新增 tests/unit/test_r192_period_baseline_reanchor.py（10 例）；scripts/complexity_baseline.json（590/275021/99）；docs：本文件、docs/ops/_r192_period_baseline_reanchor_regression.txt、docs/ops/daily_report_2026-12-19.md、docs/ops_action_ledger.md
+
+## [A] 授权、性质与边界
+- 用户指令见首部。本轮为 r192 开发轮：未重启实盘 engine（pid 6912／boot edb77eb 未触碰）、未改 .env／data 交易状态、未调用交易所写接口、未触手动仓/r118 WIP、未 push。允许改动：代码/测试/config.yaml（+1 键）/docs。
+- 背景：2026-12-19 00:00:02 engine 触发 `Weekly max loss exceeded` 幻影暂停（weekly_pnl=-108.20、周基线 608.55 高于引擎真实峰值 506.95；详见 docs/ops/_r191_no_trade_root_causes_load_acceptance.out [F]/[H]）。
+
+## [B] 现状与根因
+- `GlobalRisk._check_account_risk`（270 行冻结）每 tick 调 `_roll_period_baselines(engine_equity, now)` 锚定日/时/周三基线；`engine_equity = raw − foreign_upl − ringfenced − external_realized`（#497 隔离口径）。
+- boot 后 `_last_*_reset = None` ⇒ 首 tick 无条件把 `engine_equity` 锚成基线；此时外部手动仓的 `foreign_upl` 与 raw 若跨 tick 错位，会把 `engine_equity` 瞬态抬/压后锚成基线。
+- 外部仓盈亏漂移/平仓时 `total_adjustment = foreign_upl + ringfenced + external_realized` 随之漂移，但三基线不跟随 ⇒ 相对瞬态基线产生幻影日/时/周亏。r191 Fix3 只清 4h `_equity_history`，未重锚三基线。
+
+## [C] 实现（镜像 Fix3 语义）
+- `risk/global_risk.py`（2602→2644，+42）：
+  1. `_roll_period_baselines(self, equity, current_time, adjustment: float = 0.0)` 增第三参（默认 0 兼容既有 2 参调用），在翻篇检测前调用新 `_maybe_reanchor_period_baselines(equity, adjustment)`；
+  2. 新增 `_maybe_reanchor_period_baselines(self, equity, adjustment)`：`_period_anchor_adjustment` 记录上次锚定时的 adjustment；首 tick 仅记录；`|cur − prev| ≥ epsilon` 且「基线已实质陈旧」（`|engine_equity − 周基线| ≥ epsilon`）时把 `_daily/_hourly/_weekly_start_equity` 全部重置为当前 engine_equity、计数+1、INFO 留痕。**「基线已实质陈旧」守卫**是防误重锚的关键：已配对快照（r185）下正常外部平仓（ext 已隔离、engine_equity 仅真实微动 −0.0016）不会被重锚，真实引擎盈亏也不会被误吸收；`epsilon ≤ 0` 关闭；
+  3. `_check_account_risk` 单行改 `self._roll_period_baselines(engine_equity, current_time, total_adjustment)`（270 行冻结长度未增）；`__init__` 增 `_period_reanchor_epsilon/_period_anchor_adjustment/_period_reanchor_count`（148 行，<150 未触发 [C]）。
+- `config.yaml`：`risk.external_pnl_exclusion` 增 `period_reanchor_epsilon: 0.05`（USDT 绝对值）。
+- 关键不变量：真实引擎盈亏**不改变** `total_adjustment`（它只含外部量 foreign_upl/ringfenced/external_realized），故重锚只在外部流实质漂移时触发，不会掩盖引擎自己的亏损。
+
+## [D] 新增单测（tests/unit/test_r192_period_baseline_reanchor.py，10 例）
+- first tick 记录 anchor 不重锚；material adjustment change（|Δ|≥0.05 且基线陈旧）重锚三基线；small drift（0.02<0.05）保持；epsilon=0 关闭；2 参调用默认 adjustment=0 兼容；boot 瞬态 608.55 锚定后 adjustment 实质变化 → 三基线重锚 500.35、weekly_pnl=0（实盘事故复现）；真实引擎亏损（adjustment 不变）基线不重锚、亏损可见；**paired snapshot 外部平仓（adjustment 实质变化但 engine_equity 仅 −0.0016 微动）不重锚、真实小时盈亏保持**；AST 门禁（_check_account_risk 以第三参 total_adjustment 调 _roll_period_baselines）；config 读 period_reanchor_epsilon=0.05。
+- 相关契约同跑 110 passed：test_r192（10）、test_r185_fix_batch、test_daily_loss_pause_sticky、test_global_risk_231、test_r122_withdrawal_exclusion、test_r139_external_flow_v2、test_r486_equity_verified、test_r116_external_pnl_exclusion。附带修正两处测试桩：test_r486 的 `_roll_period_baselines` stub 增 `adjustment=0.0` 参数；test_r185 的 `_last_weekly_reset_isoweek` 由 `isocalendar()[1]`（int）改为 `isocalendar()[:2]`（tuple，与生产口径一致，原 int 会让周基线在 tick1 被误翻篇）。
+
+## [E] 门禁与复杂度基线显式刷新
+- complexity_freeze 首检：[A] +42（274979→275021）；[B] risk/global_risk.py 2602→2644（+42）；[C] 0（_check_account_risk 270 未增、__init__ 148<150、新函数均 <150）。显式 `--update`（审计理由：周期基线重锚逻辑内聚于 GlobalRisk 内部状态，42 行落在单一存量文件；零 [C]）→ 基线 590 文件／275021 LOC／超长函数 99／generated_at 2026-12-19 → 复核 PASS。
+- architecture_metrics PASS（包=21 环=1）；blocking_rest_guard PASS（存量=9 敏感=41）；dependency_guard PASS（反向边=0）；init_residue_guard PASS（违规=0）；order_mutation_audit --check PASS（63 调用点 unguarded 0）。
+
+## [F] BelowNormal 全量回归与 mutation guard
+- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ops/run_regression_lowprio.ps1 -Out docs/ops/_r192_period_baseline_reanchor_regression.txt`（整棵进程树 BelowNormal；首轮曾在运行中补改代码被主动中止清理，最终代码态定稿后重跑）。
+- 结果：**2 failed／9396 passed／1 skipped／856.81s（0:14:16）**：
+  · 唯一与 r192 无关的既存失败 tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file（历轮已知红）；
+  · tests/unit/test_ops_drift_and_backup_coverage.py::test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir——**环境态偶发**（单独跑 3/3 通过；全量并发下运行中引擎周期写 data/clock_skew_status.json 与该用例的前后字节/mtime 快照赛跑所致；与 r192 无关：r192 不触 clock_skew/ops_drift，且运行栈仍跑旧 r191 代码 edb77eb）。
+  · 较 r191 回归总用例恰 +10（= test_r192 10 例）；passed +9 是因 test_338 本轮由绿翻红（环境态）。
+  · r185 `test_incident_1310_replay_no_false_hourly_pause` 已由「重锚守卫」修复转绿（首轮曾红）。
+- 回归原文 GBK→UTF-8（CRLF 保留 845 行）入 `docs/ops/_r192_period_baseline_reanchor_regression.txt`，侧车 .err／.mutation-marker 已清理。
+- `py_mutation_guard.py check --marker docs/ops/_r192_period_baseline_reanchor_regression.txt.mutation-marker` → **CLEAN** 启动后零 .py/基线保存（起点 2026-12-19T09:40:33 commit=ae81c10，file_count=1410）。
+
+## [G] 残余与下一步
+- 本轮为开发轮，未装载：运行中 engine pid 6912 仍 boot edb77eb（r191 代码），r192 与 config.yaml 新键（period_reanchor_epsilon）需用户授权 stop→start 装载后生效。装载本身亦会**顺带解除**当前 Weekly max loss 幻影暂停（#286 boot 不恢复暂停，重启即清并重锚三基线）。
+- 装载后只读观察：外部流 adjustment 实质漂移且基线陈旧时 `GlobalRisk period baselines re-anchored` INFO 出现、日/时/周盈亏不再被幻影击穿；真实引擎盈亏仍正常触发亏损熔断。
+- 边界：未重启任何进程、未改 .env/data、未下单/撤单/划转/补挂、未触碰手动仓/r118 WIP、未 push；回滚目标 ae81c10（未触发）。
+=== done ===

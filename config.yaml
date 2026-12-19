@@ -898,7 +898,9 @@ strategies:
     min_tp_pct: 0.0065
     max_tp_pct: 0.0090
     min_reward_risk: 2.0
-    breakeven_trigger_r: 1.3
+    # r193 盈利深化：1.3→1.6。20x 下 1.3R 即保本过早，易被 1×ATR trailing 震出，
+    # 掐掉通往 2.4R TP 的空间（HLS 12-18 九笔 8 亏 1 盈，胜率 11%）。
+    breakeven_trigger_r: 1.6
     trail_atr_mult: 1.0
     max_hold_minutes: 30
     stagnation_minutes: 15
@@ -1462,7 +1464,9 @@ profit_lock:
   # 38%）后激活、冷却 60→120s——r134 §4：保本族占出场 25.6%、MFE 捕获 p50 仅 9.8%，
   # 小峰值噪声被提前落袋网络洗出；r122 的 0.9%/0.7% 为历史口径。
   breakeven_pct: 0.004
-  breakeven_exit_pct: 0.0
+  # r193 盈利深化：0.0→0.001。保本平仓锁 0.1% 利润（≈taker 双边费），消除 8 笔
+  # profit_lock_breakeven 扣费后微亏（合计净 -0.018，胜率 38%）。
+  breakeven_exit_pct: 0.001
   partial_pct: 0.012
   partial_ratio: 0.5
   trailing_distance_pct: 0.005
@@ -1497,8 +1501,10 @@ adaptive_tp_sl:
   max_tp_pct: 0.15
   # r122：单档 TP 距离 < 3×taker 往返费（≈0.3%）不发单（0=关闭）
   min_tp_cost_mult: 3.0
-  breakeven_safety_mult: 1.5
-  breakeven_min_buffer: 0.001
+  # r193 盈利深化：1.5→1.8（保本缓冲 0.15%→0.18%，覆盖滑点），对应 14 笔
+  # dynamic_tp1_breakeven_stop 净 -0.031（胜率 36%）；min_buffer 同步 0.001→0.0012。
+  breakeven_safety_mult: 1.8
+  breakeven_min_buffer: 0.0012
   trailing_activation_pct: 0.015
   trailing_distance_pct: 0.008
   smoothing_alpha: 0.5
@@ -2161,7 +2167,9 @@ intelligent_agent:
   confidence_gate: 0.45
   # 震荡/sideways 下 trend 的执行前置信度门（原硬编码 0.60，实际信号 0.51~0.57 全被拒）
   # 下调到 0.55；仍低于 RegimeGate 的 range_bound 门（0.60，仅方向错配时触发）。
-  range_bound_trend_confidence_threshold: 0.55
+  # r193 开单深化：0.55→0.52。近6日 194 笔 rejected_by_agent 中 193 笔(99.5%)为该门拦截，
+  # ema_trend 置信度天然落 0.50~0.55（历史胜率66.7%/PF1.71），0.55 使边界单全被逐笔拦死。
+  range_bound_trend_confidence_threshold: 0.52
   symbol_blacklist_min_trades: 20
   symbol_blacklist_small_account_loss_pct: 0.02
   symbol_blacklist_tier_hours:
@@ -2210,9 +2218,9 @@ market_data:
   max_kline_gap_intervals: 1.5
 regime_gate:
   range_bound_trend_allow_high_confidence: true
-  # 与 intelligent_agent.range_bound_trend_confidence_threshold 对齐（0.55）
+  # 与 intelligent_agent.range_bound_trend_confidence_threshold 对齐（r193: 0.55→0.52）
   # 此前 0.60 导致 sideways 下 trend 真实 conf 0.51~0.57 全被 RegimeGate + Agent 双重拦截
-  range_bound_trend_confidence_threshold: 0.55
+  range_bound_trend_confidence_threshold: 0.52
   trend_regime_mean_reversion_allow_with_trend: true
   trend_counter_direction_strength: 0.6
   reversal_probability_threshold: 0.5

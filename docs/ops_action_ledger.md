@@ -3559,3 +3559,19 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **④ 残余风险（真实、但非「恶化」）**：(a) `grid.leverage: 1.0` 仅为声明值，实际取 tier 杠杆（11-05 实测 5x），存在「以为 1x、实际 5x」的认知偏差，需显式对齐或下调 tier；(b) `max_daily_loss_usdt` 为 **grid 策略级**（整策略），非**单币级**，单币拖累会暂停全局 grid，缺乏「单币日亏」粒度（全库仅有 `_diagnostic_account_plugins.py:809 _symbol_loss_threshold` 浮亏降杠杆，无已实现单币日亏熔断）。
 - **⑤ 下一步**：按用户顺序进入 ③ trend per-strategy staged_tp 代码改动（3–4 文件，中风险，需全量回归＋重启）；④(a)(b) 两项作为后续可选增强。回滚目标 d5438b0（未触发）。
 
+## 2026-12-19 r196 grid 杠杆声明对齐（config 注释，零逻辑改动；commit d74d371）
+
+- **① 授权**：用户选「③ 前先修 ②(a)」。grep 验证 `strategies.*.leverage` **无任何代码读取点**，`grid.leverage` 为纯声明值。
+- **② 改动**：`strategies.grid.leverage` 上方加 3 行警示注释（值保持 1.0 不变）：实际杠杆取 `currencies.tierN_settings.leverage_max`（当前全 tier=2x），2026-11-05 事故当时为 5x，勿据本值判断风险敞口。
+- **③ 验证**：CONFIG OK（grid.leverage=1.0、tier1_max=2）；全量回归 2F/9396P/1S（871s）与基线一致；提交 d74d371，guard PASS。
+
+## 2026-12-19 r197 趋势专属分段止盈（代码改动 8 处；commit 9ef3ade；用户授权 A 刷新 LOC 基线）
+
+- **① 授权与备份**：用户「执行」③。备份 `backups/config_pre_r197_trend_tp_*.yaml`，回滚点 d74d371。
+- **② 改动（8 处 + config）**：`core/adaptive_tp_sl_engine.py`——`__init__` 解析 `staged_tp.by_strategy` 到 `_staged_levels_by_strategy`、`compute()` 增 `strategy_name=""`、L232 透传、`_staged_take_profit()` 增 `strategy_name` 且优先取 by_strategy 档位（缺省回退全局）；`execution/order_executor/_tp_sl_management.py`——`_compute_adaptive_tp_sl()`／`_adjust_tp_sl()` 增 `strategy_name` 并向下透传；`execution/order_executor/_order_placement.py:255/315`——两处调用点传 `strategy_name=strategy_name`（该函数签名 L83 已有此参数，作用域可用）。`config.yaml` 增 `adaptive_tp_sl.staged_tp.by_strategy.trend/ema_trend` = `[{pct:0.010,ratio:0.3,close:0.3},{pct:0.025,ratio:0.6,close:0.3},{pct:0.050,ratio:1.2,close:0.4}]`（留 40% 尾仓跑趋势）。全局 `levels`（0.006/0.0135/0.022）与 grid 完全不变。
+- **③ 功能验证（直测引擎）**：grid=`[0.006,0.0135,0.022]`（不变）、trend/ema_trend=`[0.01,0.025,0.05]`（专属）、缺省=`[0.006,0.0135,0.022]`（回退）。首测因误传子节点 `c['adaptive_tp_sl']` 得默认值，已确认为探针传参错误（引擎内部取 `self.config.get("adaptive_tp_sl")`），生产 `_config_builder` 传完整 config 不受影响。
+- **④ 测试与门禁**：IMPORT OK／CONFIG OK（by_strategy keys=trend,ema_trend）；定向 `-k "tp_ladder or adaptive_tp_sl or profit_lock or r142 or r197 or order_placement or tp_sl"` **157 passed**；order_executor 相关 **188 passed**。
+- **⑤ 复杂度门禁（用户授权 A）**：首轮全量 4F——新增 2 项同为 LOC 基线（`test_complexity_freeze` 5 项明细＋`test_r74_census_predicate_gate_309` 275051≠275021）。明细：生产总 LOC **+30（275021→275051）**、`adaptive_tp_sl_engine.py` 583→610(+27)、`_tp_sl_management.py` 413→415(+2)、`_order_placement.py` 408→409(+1)、`_place_conditional_orders` 175→176(+1)。**用户明确选 A 授权** 执行 `scripts/complexity_freeze.py --update`（文件数 590／总 LOC 275051／超长函数 99），仅刷新 LOC 基线、未改任何断言逻辑；刷新后两项门禁 **50 passed**。
+- **⑥ 复跑全量**：**2 failed／9396 passed／1 skipped（873s）**，与 r193-r196 基线完全一致（仅 py-mutation-guard UTF-8 test_223、r85 killswitch 多 `qbot/live_runner.py` 两项既有），新增可归因 **0**。提交 9ef3ade（5 files, +67/-14），guard PASS。
+- **⑦ 预期效果与残余**：trend 45 天捕获率 11.1%（22 笔 TP1 后保本平出）应随 far 档 2.2%→5.0%、尾仓 40% 而上升；grid 行为零变化。**未装载**——engine pid 38640 仍跑 r194（boot d5438b0），需用户授权 stop→start 装载（WMI 启动）。回滚目标 d74d371（未触发）。
+

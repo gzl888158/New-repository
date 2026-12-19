@@ -1,0 +1,50 @@
+# r191 不开单根因四修：装载验收（只读；运行栈已由外部/操作者 start.py 于 2026-12-18 11:54:00 装载 HEAD edb77eb；engine pid 6912；boot edb77eb／tree_clean=true）
+# 时间窗：2026-12-18 11:54:00（外部/操作者 start.py 启动）→ 11:54:04（boot）→ 2026-12-19 08:52:58（pre-probe）→ 08:54:58–08:58:31（240s 观察窗 8 样本）→ 08:58+（final check/verify）；文档整理 09:00
+# 授权：用户「继续」→ AskUserQuestion「授权装载验收」。检查发现运行栈已于 2026-12-18 11:54:04 由外部 start.py 装载 HEAD edb77eb（r191 四修目标提交，tree_clean）；按 r185/r190 先例不重复 stop→start，对运行栈做正式只读装载验收。
+# 本轮只读：未重启任何进程、未改代码/config/.env/data、未调用交易所写接口、未触碰手动仓/r118 WIP、未 push。
+
+## [A] 装载事实（未二次重启，沿用既有栈；只读验收）
+- startup_status.json：phase=running、start_time=2026-12-19 08:49:06（watchdog 周期覆盖写）、pid=9220、restart_count=0、uptime_seconds=75306（≈20.9h）、launcher_pid=34736、parent_pid=1996、argv=['start.py']、started_at=2026-12-18T11:54:00.067846、python=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe、dirty_tree={clean:true, dirty_count:0, dirty_files:[], config_dirty:[], digest:clean}。
+- boot_fingerprint.json：commit=edb77eb、role=engine、pid=6912、recorded_at=2026-12-18T11:54:04、tree_clean=true、dirty_count=0、dirty_py=[]、config_dirty=[]、tree_gaps=[]（engine created 11:54:04）。
+- 进程树（08:5x）：start.py stub 16724（parent 22484）、base start.py 34736（launcher，watchdog/dashboard 之父）、watchdog.py 25624（parent 34736）、main.py venv stub 9220（parent 30436）→ base 6912（engine，cmd "C:\Program Files\Python312\python.exe" main.py）、dashboard_api.py 34048（parent 34736）。
+- git 状态：HEAD=edb77eb（fix(r191): 不开单根因四修…），3975df1 ancestor=True，git status 干净（''）。
+- 结论：运行栈已运行精确目标提交 edb77eb（含 r191 四修代码＋config.yaml price_max_deviation_pct）且健康（health 200 ok/healthy/running hb_age≈0–9 restart=0 全程），本轮不做二次 stop→start。
+
+## [B] 四修实机生效证据（只读）
+1. **Fix1 指纹掩盖低价精度/价格带**：12-19 日志真实 51006 价格带错误 0 条（grep "Order price is not within the price limit"=0、"error_51006"=0；"51006" 子串 10 次均为浮点 "0.36056510065555264" 之类假命中）；对比 12-18 上午（6503bbb）曾有 19 行 51006、ARB HLS 3 连败 60s block（09:25:09）。boot config_dirty=[] 表明装载的 config.yaml 含 r191 新键 price_max_deviation_pct: 0.005；ARB/SUI 实际限价单 jitter 的逐笔验证待后续自然信号（当前 paused 无新开单），单测 10 例已锁定。
+2. **Fix2 range 口径统一 + Fix4 reversal 解封**：12-18 11:54 装载 edb77eb 后引擎恢复开单——12-18 22:28–22:29 出现多条 `[L4_daily] 单日开仓次数超限: 26 >= 24`（SUI/BTC/ETH，risk_interception WARN），即当日开单数已达 L4 上限；trades 表 12-18 后新增 ema_trend（BTC/ETH 4 笔 +0.146、recovered_close/take_profit）、trend（ARB 1 笔）、HLS（SUI/XRP）等；对比 12-18 上午 reversal 概率门 `probability=0.00` 封死 ETH/SUI/XRP/ARB 428 条、零开单。12-19 日志 `reversal confirmation insufficient` = 0 条。
+3. **Fix3 回撤历史重锚**：circuit_breakers 4hour drawdown=0.0、last_drawdown_level_pct=0.0、cooldown.minor.active=False、data_points=1281（对比 12-18 08:47 4h=1.83%、last_level=2.54、minor remaining=122s、points=729）；外部 MMT 手动仓已由操作者平仓（账户已清仓），外部已实现盈亏 106.4862 计入 external_pnl_exclusion.realized_since_boot（fills=23）、foreign_unrealized_pnl=0、ringfenced=0；engine_equity=500.3499（含外部隔离口径）。残影高点 504.44 不再进入回撤历史。
+4. **Fix4 reversal 主引擎置信度/动量方向**：代码钩子（regime_gate._MAIN_REVERSAL_SOURCES/_reversal_probability/_evaluate_reversal、provenance.main_reversal_direction/_apply_main_reversal_fields、arbiter main_confidence）随 boot edb77eb 生效（单测 11 例已过；12-19 无 probability=0.00 拒单）。
+
+## [C] 240s 观察窗 8 样本（08:54:58–08:58:31 每 30s；只读）
+| 样本 | 时刻 | health ok/hb/rst | risk paused/eq/eng/writer | cb 4h/minor | cond(a/p/f) | orders(c/f/r/max) | log lines/WARN/ERR/CRIT | hls entry/exit |
+| 0 | 08:54:58 | ok/7/0 | True/606.8361/500.3499/pid6912 | 0.0/False | 0/0/0 | 590/2086/15620 m18296 | 83416/10594/88/2 | 0/0 |
+| 1 | 08:55:28 | ok/8/0 | 同上 | 0.0/False | 0/0/0 | 同上 m18296 | 83475/10601/88/2 | 0/0 |
+| 2 | 08:55:59 | ok/8/0 | 同上 | 0.0/False | 0/0/0 | 同上 m18296 | 83544/10609/88/2 | 0/0 |
+| 3 | 08:56:29 | ok/8/0 | 同上 | 0.0/False | 0/0/0 | 同上 m18296 | 83645/10619/89/2 | 0/0 |
+| 4 | 08:57:00 | ok/9/0 | 同上 | 0.0/False | 0/0/0 | 同上 m18296 | 83704/10626/89/2 | 0/0 |
+| 5 | 08:57:30 | ok/9/0 | 同上 | 0.0/False | 0/0/0 | 同上 m18296 | 83766/10635/89/2 | 0/0 |
+| 6 | 08:58:01 | ok/0/0 | 同上 | 0.0/False | 0/0/0 | 同上 m18296 | 83842/10640/89/2 | 0/0 |
+| 7 | 08:58:31 | ok/0/0 | 同上 | 0.0/False | 0/0/0 | 同上 m18296 | 83907/10648/89/2 | 0/0 |
+- 全程 health 200 ok/healthy/running、restart=0；risk paused=True（Weekly max loss，见 [F]，非本轮引入）eq 606.836 eng 500.3499 writer=pid 6912；cb 4h 恒 0.0、minor 冷却恒 False；cond 0/0/0；orders.db 恒 {cancelled 590, filled 2086, rejected 15620} max_rowid 18296（窗口零新订单）；log lines 83416→83907、WARN 10594→10648、ERR 88→89、CRIT 恒 2；HLS live_entry_sig/live_exit_sig 0/0（窗口无 HLS 信号）；traceback=0。
+
+## [D] 当日 CRIT 2／ERR 89 逐条（final_check）
+- CRITICAL ×2：12-19 00:00:02.796 `risk.global_risk:_handle_weekly_loss:1683 Weekly max loss exceeded, stopping trading for 24h`；00:00:02.801 `Alert [WEEKLY_LOSS_LIMIT]`（同一事件；见 [F]）。
+- ERROR ×89：全部为既有 TimeoutError 族——`_sync_positions Failed to sync positions: TimeoutError`、`#169 Reconciliation: failed to fetch exchange positions: TimeoutError`、`_check_account_risk Account risk check error: TimeoutError`（周期续观）。无 51006、无 traceback、无 orphan_position、无 #486、无 #129 正解A 新增。
+
+## [E] final probe / final check / final verify（08:52:58 probe／08:58+ check）
+- OKX 只读：positions count=0；pending count=0；conditional algo count=0；cashBal=availBal=606.8175150332597 frozenBal=0 eq(totalEq)=606.2960360822732（账户已清仓；MMT 手动仓已由操作者平仓，非本轮操作）。
+- 本地：[conditional_orders] active=0 pending=0 failed=0；[position_state] positions={}、risk_level=normal、position_count=0；[risk_status] is_paused=True（Weekly max loss）、pause_owner=engine:risk_drawdown、pause_time=2026-12-19T00:00:02.799109、resume_receipt_if_requested=rejected:pause_not_operator_resumable、current_equity=606.8361、engine_equity=500.3499、effective_peak=506.9545、peak_equity=909.4970、weekly_pnl=-108.2015；[kill_switch] enabled=false（维持 r187 解除，reason 同前）；[manual_override_positions] 3 条（TRUTH:long/JELLYJELLY:short/NOT:short；MMT 已移除）；[manual_protection] protected_symbols=[] count=0 coverage_ok/ownership_ok、writer pid 6912；[equity_monitor_state] peak_equity=506.9545（12-18 20:06）、last_known=500.3499。
+- [orders.db] {cancelled 590, filled 2086, rejected 15620} max_rowid=18296（12-18 08:47 为 589/2055/15460 m18104：隔夜+当日既有增量，非本轮窗口）；[trading.db] trade_records=894 open=0（12-18 08:47 876→894 +18）；trades 表 12-15 以来 38 笔净 +0.1165、fees 0.3192。
+- final verify：HEAD=edb77eb、3975df1 ancestor=True、status=''；boot commit=edb77eb pid=6912 tree_clean=true dirty_count=0 config_dirty=[]；health 200 ok/healthy/running hb_age≈0–9 restart=0。
+
+## [F] 重大发现（非 r191 引入；需操作者复核）
+- **engine 现处于 Weekly max loss 暂停**：2026-12-19 00:00:02 触发 `Weekly max loss exceeded, stopping trading for 24h`（pause_owner=engine:risk_drawdown；weekly_pnl=-108.2015、weekly_max_loss=0.05；resume_receipt_if_requested=rejected:pause_not_operator_resumable）。即引擎当前停止开仓 24h（预计 12-20 00:00 前后自动恢复，或由操作者手动恢复）。
+- **口径背离**：trades 表 2026-12-15（周初）以来仅 38 笔、净 +0.1165 USDT（fees 0.3192），与 weekly_pnl=-108.20 严重不符 → 该周损疑似由 weekly 基线/外部资金流（MMT 平仓已实现 106.49 已隔离、或账户划转）污染或基线锚定过高所致，属既有 equity/外部流归属口径问题（Fix3 仅覆盖 4h 回撤历史重锚，未改 weekly 基线与 weekly_max_loss 判据）。**本轮不触碰、不擅自恢复**，建议操作者复核周基线并决定是否人工恢复/放行。
+- 备注：12-18 11:54 装载 edb77eb 后引擎当日开单恢复正常并达到 L4 单日 26 次上限（[B]2），说明 r191 四修确已解除「零开单」；周损暂停为独立于 r191 的既有风控事件。
+
+## [G] 残余、风险与边界
+- r191 四修装载验收通过：运行栈已加载 edb77eb（boot tree_clean、config_dirty=[]）；Fix1（0 真实 51006）、Fix2+Fix4（装载后恢复开单、无 probability=0.00 拒单）、Fix3（4h 回撤 0.0、minor 冷却解除）实机生效；观察窗 8 样本健康稳定、窗口零新订单/零 HLS 信号。
+- 当前 paused（Weekly max loss，24h 停止交易）为既有风控事件（非 r191），本轮回滚目标 3975df1（未触发）；如需恢复交易请操作者按周基线口径复核后处置。
+- 边界：本轮未二次 stop→start（栈已于 11:54 装载 edb77eb 且健康，沿用 r185/r190 先例）；未改代码/config/.env/data；未下单/撤单/划转/补挂；未触碰手动仓/r118 WIP；未 push。
+=== done ===

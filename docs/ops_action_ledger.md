@@ -3533,3 +3533,13 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **⑤ 观察窗（约 5 分钟，17:12–17:17）**：ERROR=0、Traceback=0；CRITICAL=12 全为已知启动噪音（alert-receipt 日志桥×2、#486 权益待首次真实同步×1、#129 豁免 8 个已平仓手动 symbol×8+汇总×1）；`#129 豁免 SOL-USDT-SWAP 确认无持仓` ⇒ 操作者 SOL 手动空仓已平（r192 遗留风险解除）；重启后 orders.db 新增 grid filled 1 笔（开单链路正常）；`range_bound 趋势需 conf>=0.52` 与旧 0.55 口径拒单均 0（窗口内无 ema_trend 边界信号，门槛放行待自然信号观察）。
 - **⑥ 残余与下一步**：r193 三项目标（0.52 门槛放行、保本缓冲 0.18%、HLS 1.6R）代码链路已确认生效（config 值经 load_config 核对、消费点 L277/L108/L366 均已读、boot 已重载）；实盘行为验证待后续自然信号：观察 `conf>=0.52` 放行量、ema_trend 开单数、`profit_lock_breakeven`/`dynamic_tp1_breakeven_stop` 出场净 PnL 转正、HLS 保本类出场占比。当前 0 资金暴露风险、paused=False。回滚目标 f505e7c（未触发）；/api/config 需鉴权未读取（未打印密钥）。
 
+## 2026-12-19 r194 趋势深化（config-only，未装载；基于 944f607）
+
+- **① 授权与边界**：用户「继续深化」承接 r193 的 ③ 趋势深化。本轮仅改 config.yaml 1 处，未改代码、未重启（engine pid 34420 跑 r193 未触碰）、未 push。
+- **② 数据根因（60天 trades 交叉分析）**：`ema_trend` 41 笔按 confidence 分桶——conf~0.5 桶 n=10 胜率仅 **30%**、净 **-0.609**（唯一负贡献桶）；conf~0.7 桶 n=5 胜率80%净+0.190、conf~0.8 桶 n=23 胜率65%净+0.615，0.7+ 全正。`ema_trend` 最大亏损源为 stop_loss 12 笔累计 **-3.136**（其 45 天总净利仅约 +0.6）。`trend`（donchian 系）各 confidence 桶均无明显负期望，其问题在**出场**：捕获率仅 11.1%（22 笔 `dynamic_tp1_breakeven_stop` 全在 TP1 后保本平出，总落袋 +0.033／总 MFE +0.298）。
+- **③ 实现（config 1 处）**：`strategies.ema_trend.min_signal_quality` **0.35→0.55**，砍掉 conf~0.5 低质量负期望入场。消费路径核实：`strategies/_trend_base.py:52/163`（下限 0.20，0.55 可稳定生效），无运行时自适应覆盖。
+- **④ 测试与门禁**：CONFIG OK（ema_trend.min_signal_quality=0.55）；定向 `-k "trend or ema"` **719 passed**；全量回归 **2 failed／9396 passed／1 skipped（524.05s）**，与 r193 基线完全一致（同两项既有失败：py-mutation-guard UTF-8 test_223＋r85 killswitch 多 `qbot/live_runner.py`），新增可归因 **0**。提交 9239222，guard PASS。
+- **⑤ 未做（需用户确认的代码级项）**：`trend` 捕获率 11% 源于全局 `adaptive_tp_sl.staged_tp`（near 0.6%/mid 1.35%/far 2.2%，far 仅平 0.1）在 2.2% 即 100% 平仓，而趋势行情可走 10%+；因 `compute()` 无 strategy 参数、全局 staged_tp 同时服务 grid（grid 正期望），直接放宽会伤 grid。修法需按策略分档：`adaptive_tp_sl_engine.compute()` 增 `strategy_name` 可选参 → `_staged_take_profit` 优先用 `staged_tp.by_strategy.<strategy>` → `_tp_sl_management._compute_adaptive_tp_sl` 及 2 个调用点（`_order_placement.py:255`、`_tp_sl_management.py:80`）透传 strategy_name，涉及 3–4 文件，中等风险，待授权。
+- **⑥ 新发现（非 r194，建议单列）**：45 天 grid 出场 `grid_layer_exit` 14 笔净 **-4.007**、`profit_lock_partial` 10 笔净 **-2.474**、`profit_lock_trailing` 4 笔净 **-1.173**，合计 -7.65，靠 take_profit(+1.709)/tp_tp1(+0.978) 回补；与 30 天 grid 净 +1.033 对比显示近期 grid 盈利结构恶化（3 天窗 PF 0.16）。建议后续单独立项深挖 `grid_layer_exit` 与 `profit_lock_partial` 的分层亏损归因。
+- **⑦ 残余与下一步**：r194 未装载，engine pid 34420 仍跑 r193；需用户授权 stop→start 装载（同 r193 流程，须用 WMI 启动避免作业对象回收）；trend per-strategy staged_tp 与 grid 出场恶化两项待用户定夺。回滚目标 944f607（未触发）。
+

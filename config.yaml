@@ -771,7 +771,9 @@ strategies:
     atr_sl_mult: 2.0
     # r122：3.5→2.8，TP 上限 4%→3%（MFE p90≈2.5%，原 4% 目标基本不可达）
     atr_tp_mult: 2.8
-    min_signal_quality: 0.35
+    # r194 趋势深化：0.35→0.55。60天 41 笔中 conf~0.5 桶 n=10 胜率仅 30%、净 -0.609（唯一负桶），
+    # conf 0.7+ 全部正贡献；ema_trend 止损 12 笔累计 -3.136，提高质量门砍低质量入场。
+    min_signal_quality: 0.55
     leverage: 1
     max_concurrent_positions: 1
     capital_allocation: 0.25

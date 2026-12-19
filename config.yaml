@@ -491,6 +491,9 @@ strategies:
     multi_symbol_scheduling: true
     grid_rebuild_cooldown_seconds: 120
     max_daily_loss_usdt: 0.4  # 21U：≈1.9% 权益，与 daily_max_loss 0.02 同口径
+    # ⚠️ r196：本 leverage 仅为声明值，不被任何代码消费（已 grep 验证 strategies.*.leverage 无读取点）。
+    # 实际杠杆取 currencies.tierN_settings.leverage_max（当前全 tier=2x，r166 回滚后）；
+    # 2026-11-05 XRP 单晚事故当时为 5x（7 笔 short 累计 -8.25U）。勿据本值判断真实风险敞口。
     leverage: 1.0
   scalping:
     # 21U：0.2% 止损被 0.165% 往返成本吃光，20/30 天账本 2 笔 0 盈亏、费用主导 → 停用

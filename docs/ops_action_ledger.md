@@ -3575,3 +3575,12 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **⑥ 复跑全量**：**2 failed／9396 passed／1 skipped（873s）**，与 r193-r196 基线完全一致（仅 py-mutation-guard UTF-8 test_223、r85 killswitch 多 `qbot/live_runner.py` 两项既有），新增可归因 **0**。提交 9ef3ade（5 files, +67/-14），guard PASS。
 - **⑦ 预期效果与残余**：trend 45 天捕获率 11.1%（22 笔 TP1 后保本平出）应随 far 档 2.2%→5.0%、尾仓 40% 而上升；grid 行为零变化。**未装载**——engine pid 38640 仍跑 r194（boot d5438b0），需用户授权 stop→start 装载（WMI 启动）。回滚目标 d74d371（未触发）。
 
+## 2026-12-20 r197 装载验收（stop→start；engine pid 24336／boot 8bb6dd2／tree_clean；用户「重启」授权）
+
+- **① 停止链**：`"" | stop.py` rc=0，输出「无本项目残留进程，8080 端口已释放／可以安全启动」；独立复核 count=0。
+- **② 启动链**：`Invoke-CimMethod Win32_Process Create`（CurrentDirectory=仓库根、直调 venv python start.py），WMI pid=36492 rc=0。
+- **③ 装载事实**：6 进程；`/api/health` HTTP 200 `status=ok trading_engine=healthy watchdog_phase=running heartbeat_age=7`；heartbeat pid=24336 uptime 30s/20 线程/status=running；boot_fingerprint commit=**8bb6dd2** tree_clean=true dirty_count=0 config_dirty=[]（r197 per-strategy staged_tp 已装载）。
+- **④ 观察窗（20:16–20:18）**：ERROR=0、Traceback=0；CRITICAL=3 全为已知启动噪音（alert-receipt 日志桥×2、#486 权益待首次真实同步×1）。
+- **⑤ 生效依据**：装载前已直测引擎分档（grid `[0.006,0.0135,0.022]` 不变／trend·ema_trend `[0.01,0.025,0.05]`／缺省回退全局），boot 已重载 8bb6dd2；实盘 TP 距离验证待后续 trend/ema_trend 自然开仓（观察捕获率由 11.1% 是否上升）。
+- **⑥ 残余**：grid 止盈行为零变化已由直测确认；回滚目标 d74d371（未触发）。
+

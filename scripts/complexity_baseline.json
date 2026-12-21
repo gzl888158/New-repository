@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-21T13:37:14",
+  "generated_at": "2026-12-21T15:41:13",
   "func_soft_limit": 150,
   "file_count": 592,
-  "total_loc": 275336,
+  "total_loc": 275362,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -343,7 +343,7 @@
     "kernel/event_id.py": 208,
     "kernel/exit_arbiter.py": 207,
     "kernel/external_flow.py": 656,
-    "kernel/external_trade_flow.py": 287,
+    "kernel/external_trade_flow.py": 313,
     "kernel/focus_candidate_pool.py": 82,
     "kernel/focus_starvation.py": 59,
     "kernel/ghost_close_guard.py": 117,

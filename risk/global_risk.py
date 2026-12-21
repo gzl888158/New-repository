@@ -320,8 +320,8 @@ class GlobalRiskControl:
         """r117d（#503）：引擎持仓台账品种集（供 AccountManager 同段归属计算）。
 
         与 `_check_position_risk` 用的是同一个 EngineBookReader（30s TTL），
-        并合并 OrderExecutor 的引擎归属快照（已受理开仓单 + 成交流水 + 180s
-        宽限尾，r199）：position_state.json 每 60s 才落盘，仅靠它会把刚开的
+        并合并 OrderExecutor 的引擎归属快照（已受理开仓单 + 成交流水 + 默认600s
+        宽限尾，r199 引入、r202 延长）：position_state.json 每 60s 才落盘，仅靠它会把刚开的
         引擎仓误判成跟单外部仓。reader 不可读仍返回 None（fail-safe 不隔离）。
         """
         reader = getattr(self, "_engine_book", None)

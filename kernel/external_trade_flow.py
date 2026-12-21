@@ -27,6 +27,7 @@
 import json
 import os
 import time
+from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from loguru import logger
@@ -215,7 +216,8 @@ class ExternalTradeTracker:
                  poll_interval: float = 20.0,
                  retention_days: int = 8,
                  enabled: bool = True,
-                 limit: int = 100):
+                 limit: int = 100,
+                 max_observed_ids: int = 5000):
         self.client = client
         self._boot_ts = float(boot_ts)
         self._book_provider = book_provider
@@ -223,6 +225,11 @@ class ExternalTradeTracker:
         self._enabled = bool(enabled)
         self._limit = int(limit)
         self._ledger = ExternalTradeLedger(retention_days=retention_days)
+        # r202：/trade/fills 每轮返回最近一页（同一批成交会反复出现）。一笔成交的归属
+        # 必须在首次观测时定案并记住，不能等引擎品种离开宽限尾后把旧成交重新判成外部。
+        self._observed_fill_ids: Set[str] = set()
+        self._observed_order: deque = deque()
+        self._max_observed_ids = max(100, int(max_observed_ids))
         self._last_poll_mono: Optional[float] = None
         self.last_error: Optional[str] = None
         self.last_new_count = 0
@@ -262,7 +269,26 @@ class ExternalTradeTracker:
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"[#497] 持仓台账读取异常，按 fail-safe 不隔离: {e}")
                 book = None
-        added = self._ledger.ingest_fills(page, book)
+        fresh: List[Dict[str, Any]] = []
+        fresh_ids: List[str] = []
+        for fill in page or []:
+            if not isinstance(fill, dict):
+                continue
+            key = str(fill.get("billId") or fill.get("tradeId") or "")
+            if key and key in self._observed_fill_ids:
+                continue
+            fresh.append(fill)
+            if key:
+                fresh_ids.append(key)
+        added = self._ledger.ingest_fills(fresh, book)
+        for key in fresh_ids:
+            if key in self._observed_fill_ids:
+                continue
+            self._observed_fill_ids.add(key)
+            self._observed_order.append(key)
+        while len(self._observed_order) > self._max_observed_ids:
+            expired = self._observed_order.popleft()
+            self._observed_fill_ids.discard(expired)
         self.last_new_count = added
         if added:
             logger.info(

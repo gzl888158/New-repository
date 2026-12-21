@@ -133,7 +133,7 @@ class OrderExecutor(
         # 以及条件单平仓成交以空 clOrdId 被轮询到之前，不能被当作跟单外部仓。
         self._engine_ownership_recent: Dict[str, float] = {}
         self._engine_ownership_grace_sec = max(0.0, float(
-            config.get("execution", {}).get("engine_ownership_grace_sec", 180.0) or 0.0))
+            config.get("execution", {}).get("engine_ownership_grace_sec", 600.0) or 0.0))
         self._min_hold_minutes = config.get("trading", {}).get("min_hold_minutes", 5)
         # R38: 杠杆设置缓存 — 同 symbol+pos_side 已设相同杠杆时跳过 REST
         self._leverage_cache: Dict[str, Tuple[int, float]] = {}  # {symbol_pos_side: (leverage, timestamp)}
@@ -368,7 +368,7 @@ class OrderExecutor(
         self._clordid_cache_ttl = exec_cfg.get("clordid_cache_ttl_sec", 3600)
 
     def engine_ownership_symbols(self, now: Optional[float] = None) -> Set[str]:
-        """r199（#497）：实时引擎归属品种集（含 180s 宽限尾）。
+        """r199（#497）：实时引擎归属品种集（含默认 600s 宽限尾，r202 由 180s 延长）。
 
         仅凭 position_state.json 判断归属有两个缺口：
         1. PositionManager 每 60s 才落盘，新开引擎仓在 GlobalRisk/AccountManager 眼中
@@ -395,7 +395,7 @@ class OrderExecutor(
                 strategy = str(getattr(snapshot, "strategy_name", "") or "").strip().lower()
                 if symbol and strategy not in NON_ENGINE_STRATEGIES:
                     owned.add(str(symbol))
-        grace = max(0.0, float(getattr(self, "_engine_ownership_grace_sec", 180.0) or 0.0))
+        grace = max(0.0, float(getattr(self, "_engine_ownership_grace_sec", 600.0) or 0.0))
         if grace <= 0:
             return owned
         recent = getattr(self, "_engine_ownership_recent", None)

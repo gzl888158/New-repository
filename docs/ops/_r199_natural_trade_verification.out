@@ -1,0 +1,35 @@
+【r199 装载后自然交易验证（来自运行中 engine pid=7492，只读）】
+时间：2026-12-21 13:16:18 ～ 13:24+（Asia/Shanghai；下文为当时证据，最终平仓见文末追加）
+实盘环境：OKX is_testnet=False；代码运行 boot e553474（包含 r199 代码 bcb147a）。
+
+一、自然信号与开仓
+- 13:16:16.719 strategies._trend_base._publish_entry_signal：[high_leverage_scalp] 开仓信号 short SUI-USDT-SWAP @0.5827 qty=209.0 conf=0.77。
+- 13:16:18.860 [FUNNEL] pass symbol=SUI-USDT-SWAP strategy=high_leverage_scalp direction=short。
+- 13:16:29.397 OrderExecutor._record_successful_submit：Order executed: 4205302724579536897, short SUI-USDT-SWAP @0.5826。
+- 13:16:31.134 TradeJournal._open_position：Position opened: short SUI-USDT-SWAP @0.5826, qty 83.0000, margin 2.42, fee 0.0242, strategy high_leverage_scalp。
+- orders.db：trace evt-mxwto2iy-00066，4205302724579536897，sell/short limit @0.5827，quantity83，filled83，status=filled，strategy=high_leverage_scalp，create_time≈13:16:18。
+
+二、r199 修复①：条件单主链实际挂出（旧 r197 路径此处必 NameError）
+- 13:16:35.585 AdaptiveTpSlEngine computed TP/SL for SUI-USDT-SWAP：SL=0.5847，TP=0.5589（mode=breakeven，signal_SL=0.5847，只紧不宽）。
+- 13:16:43.716 Take profit placed for SUI-USDT-SWAP：0.5791（near，40%，algoId=4205303204911230977），随后 _validate_placement_async 确认 active on exchange。
+- 13:16:45.859 Stop loss placed for SUI-USDT-SWAP：0.5847（algoId=4205303275878854657）；13:16:48.240 确认 SL confirmed live after 2s。
+- 13:16:47.827 Take profit placed for SUI-USDT-SWAP：0.5747（mid，50%，algoId=4205303342719283201），随后确认 active。
+- 13:17:03.057 Take profit placed for SUI-USDT-SWAP：0.5698（far，10%，algoId=4205303853283520513），随后确认 active。
+- 交易所只读探测（13:23+）：positions=1 ['SUI-USDT-SWAP']；algo_conditional=4（1 SL＋3 TP）；pending_orders=0；PROBE_OK。
+- 新 pid7492 截至13:24统计：name 'strategy_name' is not defined=0；tp_sl_error=0；Unexpected error in _place_conditional_orders_async=0；Traceback=0。
+
+三、r199 修复③：20x 自然强平缓冲不再被误杀
+- position_state.json（13:23+）：SUI-USDT-SWAP:short，qty83，avg_cost0.5826，mark0.5817～0.5819，leverage20，liqPx0.6073776564，unrealized_pnl为正约+0.058～+0.075，strategy_name=high_leverage_scalp，status=active。
+- 自然 liqDist=|0.5818-0.607378|/0.5818≈4.40%（旧固定阈值下应已经 L3<5%全平并被 GlobalRisk<6%减仓50%）。
+- 新 pid7492 该时点后：L3 Position Risk=0；L3 critical=0；LIQUIDATION WARNING=0；LIQUIDATION IMMINENT=0；risk_l3 平仓单=0；仓位仍持有且已挂完整SL＋三档TP。符合 r199 动态阈值设计（20x全平1.6%／减仓2.4%／告警3.2%），普通杠杆阈值不变。
+
+四、r199 修复②：引擎实时归属
+- 13:24查阅 risk_status.external_pnl_exclusion：enabled=true，realized_since_boot=0，fills_since_boot=0，foreign_unrealized_pnl=0.0，engine_book_symbols=['SUI-USDT-SWAP']，last_error=null。
+- 新 pid7492 该时点后：[#497] 框架外持仓识别=0；skipped:foreign_position=0；DISPOSITION foreign_position skip=0。
+- risk_status（13:24）：engine_equity≈419.23998，daily_pnl≈+0.05877U，effective_peak≈419.24828，is_paused=false；position_state position_count=1、used_margin≈2.48419、available_balance≈416.72。
+
+五、结论
+r199 的三条修复均获得装载后的自然实盘正面证据：①原本必现 NameError 的条件单主链成功挂出1张SL＋3档TP并获交易所确认；②实时归属把引擎自己的 SUI 仓包含在 engine_book_symbols 且未被记为 foreign/external；③20x HLS 仓在自然约4.40%强平距离下持续持有、没有被 L3/GlobalRisk 误杀。是否最终盈利/按何种止盈止损退出以最终平仓回执为准（下文追加）；本证据不构成收益保证。
+
+【最终平仓追加】
+（待该自然仓退出后，由运行日志/DB回执追加；r200 装载严格等待本地/交易所均确认空仓后执行，不在持仓中硬停栈。）

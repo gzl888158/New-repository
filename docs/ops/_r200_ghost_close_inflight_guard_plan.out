@@ -1,0 +1,65 @@
+【r200 执行前方案留痕】2026-12-21（承接 r199「按计划执行」；开发轮 → 全量回归 → 装载验收）
+
+一、授权、基线与回退
+- 用户 r199 日报后指令：「按计划执行」。r199 日报第六节第2项明确把
+  「ghost_close/平仓成交回执竞态（P2，影响策略学习与PnL统计）」列为下轮优先自主闭环候选。
+- 当前实盘基线：r199 boot e553474（代码bcb147a）／engine pid7492／health200／无暂停无持仓；
+  13:09复核 uptime1732s、engine_equity419.181171、ext realized0/fills0、目标错误0，
+  12:51:47后仍无自然成交（仅1笔趋势信号被rejected_by_agent，无交易所订单）。
+- 候选代码提交：c793290（fix(r200): 在途引擎平仓单禁止被ghost_close抢跑）。
+  回退点：39a3f56（r199 最终文档索引，运行代码=boot e553474 包含 bcb147a）。
+- 不改 config.yaml/.env/密钥/资金口径/策略参数；不人工下单/撤单/划转/补挂；不 push。
+
+二、问题证据（2026-12-21 11:50 XRP 实盘）
+- 11:50:09.665 TradeJournal 记 XRP-USDT-SWAP short 7 @0.7648 开仓（订单4205128581573750793）。
+- 11:50:21.189 动态止损触发（tp2_sl_uplift，交易所SL当时缺失）；11:50:21.345 平仓单入队，
+  11:50:27.048 OrderExecutor 记录平仓 buy 单已执行。
+- 11:50:28.629 TradeJournal `_reduce_position` 被 ghost 路径以 ghost_close 平仓，
+  gross=0/fee=0/net=0；11:50:28.634 `_close_ghosts_with_bill_backfill` 报
+  `Reconciliation: cleaned 1 ghost positions`，并发 ghost_close WARNING。
+- 11:50:30.614 订单跟踪才处理平仓单成交，报 `update_trade_record: trade_id=... not found`
+  与 `Position closed (no open record)`；最终 trades 营业口径为 ghost_close 0/费用0，
+  trade_records 同笔 PnL/费用/退出原因口径不一致。证据来自旧 pid33508 的 trading 日志
+  与 trading.db/orders.db 历史；不是推测。
+
+三、根因与修复设计
+- 根因：`_cleanup_ghost_positions` 只跳过两类 open 记录：rec_id 在 `_active_orders`（开仓单ID）
+  或 rec_id 出现在交易所 get_orders() 的 ordId/clOrdId 中。平仓单是另一张单、另一个ordId；
+  成交后交易所 pending 已无它，但它仍在 `_active_orders` 等待成交跟踪处理。此窗口内
+  对账把“交易所无仓”误当“幽灵”，抢在真实回执前写0。
+- 新增纯函数模块 `kernel/ghost_close_guard.py`：
+  closing_order_target(info, exchange_pending=False/True) → (symbol, 被平持仓方向或None)；
+  collect_closing_targets(_active_orders, pending_orders) 汇总在途真实平仓目标；
+  has_inflight_close(open_record, targets) 按 symbol+side 匹配。内部reduce_only或
+  close类signal_type认平仓；交易所pending仅认reduceOnly（兼容字符串true）。
+  内部direction=buy/sell按“下单动作→平空/平多”映射，direction=long/short按被平腿；
+  有pos_side/posSide优先；无法判断方向时wildcard只延后、不误放行。
+- `execution/order_executor/_ghost_cleanup.py` 仅薄接线：pending_orders变量复用，
+  算 closing_targets；命中 has_inflight_close 的DB open 记录 `continue` 跳过本轮，
+  其余既有二次确认、spot holdings复核、O3账单回填、告警逻辑逐行不变。
+- 安全性：只“延后”不“取消”幽灵清理；平仓单终态/从_active_orders移除后的下一轮，
+  若交易所仍无对应持仓照常 ghost_close；反向腿/纯开仓挂单/无在途单路径不受影响；
+  fail方向为宁可延迟账务收口，也不把真实平仓抢写成0。
+
+四、验证计划（已完成项将更新到台账/验收）
+- py_compile 通过；新增 `tests/unit/test_r200_ghost_close_inflight_guard.py` 16例：
+  内部动态止损/全局风控/TP/HLS平仓形状；buy/sell→短/长的映射；交易所pending字段；
+  开仓/reduceOnly=false不误判；wildcard；按side精确匹配；内存在途延后→移除后正常清理；
+  交易所pending兜底；反向腿仍可清理；仅无关闭仓单仍可清理。
+- 首轮定向：r200 16 passed；与既有ghost/账单测试共47 passed；
+  更广 ghost/reconcile/active_order/order_tracking/pnl_bill/position_scope 选择集 238 passed。
+- complexity_freeze 基线更新：文件591→592、LOC275197→275326（+129；新kernel模块117行＋
+  冻结_ghost_cleanup.py接线12行，按授权刷新）；architecture_metrics、blocking_rest_guard、
+  dependency_guard、init_residue_guard、order_mutation_audit --check 均 PASS。
+- 待完成：全量pytest（契约命令）结果落盘；用户确认后正常 stop→start；boot/health/观察窗；
+  若回归有新归因失败或装载异常立即回退39a3f56（r199运行基线）。
+
+五、装载后目标观察与回滚触发
+- 先复核新boot/tree_clean/pid/heartbeat/health、权益、暂停、持仓与外部流读数。
+- 自然成交观察：新 pid 的 NameError/tp_sl_error/LIQUIDATION WARNING/skipped:foreign_position
+  应为0；若出现平仓：核对日志中不得在真实回执前出现 `Reconciliation: cleaned ... ghost`
+  或 `ghost_close` 把该笔写成0；tracking 应正常 `Position closed...`/trade_records closed，
+  trades 与 trade_records 的退出原因/费用/PnL 口径应可对账，无重复 trades。
+- 若新代码引起对账异常（持续不清理幽灵/重复平仓/正常回执丢失/异常账务/启动或健康失败），
+  立即回退39a3f56并stop→start，保留证据并汇报。观察窗内若无自然平仓，如实写“未触发”，
+  继续由后续巡检首次自然平仓验证，不以单测冒充实盘自然证据。

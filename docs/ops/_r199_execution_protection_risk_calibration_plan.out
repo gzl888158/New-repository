@@ -1,0 +1,57 @@
+【r199 执行前方案留痕】2026-12-21（开发轮 → 全量回归 → 经用户明确授权装载）
+
+一、授权与回退
+- 用户初始指令：「深度检查本地量化，完善优化」。
+- r199 修复与验证完成后，通过确认问答取得明确授权：「授权装载（推荐）」——
+  回归通过后立即 stop.py → start.py，并做观察期验收。
+- 回退点：5190be2（r198 docs，装载前实盘运行版本，boot 5190be2 / engine pid 33508）。
+- 候选代码提交：bcb147a（fix(r199): 修复TP/SL主链NameError并校准引擎归属与20x强平阈值）。
+- 只做正常全栈 stop→start；不改 .env / API 密钥 / 资金划转口径 / 手动仓；不 push。
+
+二、只读巡检发现（均来自本机现行日志 / DB / 源码，不输出任何密钥）
+1. P0/P1：r197 在 _place_conditional_orders 主路径新增 strategy_name=strategy_name，
+   但该函数没有此局部变量。r197 装载后日志
+   「Unexpected error in _place_conditional_orders_async ... name 'strategy_name' is not defined」
+   的 ERROR 行：12-20 压缩日志 10 条（旧 pid 24336 九条＋pid 36840 一条）、
+   12-21 15 条（旧 pid 24336 十二条＋新 pid 33508 三条），合计 25 条 ERROR；
+   当前 pid 33508 自 11:27 起命中 3 个开仓：11:31 XRP/trend、11:50 XRP/trend、
+   12:01 ARB/high_leverage_scalp，均未挂出任何条件单并只发 tp_sl_error 告警。
+   其中 11:50 XRP 动态止损无 SL 可收紧，11:50:28 被 ghost_close 按 0 盈亏平账；
+   主因修复后另把「异常路径」接入已有紧急止损＋后台重试兜底。
+2. P1：#497 引擎归属只读 position_state.json（PositionManager 60s 落盘），
+   EngineBookReader 再缓存 30s；新开引擎仓在下单/成交初期不在书里，被误判
+   foreign_position：当前 pid 日志 11:31:13 XRP、12:01:26 ARB 各一次
+   「[#497] 框架外持仓识别」；12:01:26 GlobalRisk 对 ARB 的减仓回执
+   skipped:foreign_position，11:50:12 COM 心跳补挂被 guard-disposition 拒绝。
+   11:38:06 外部成交轮询还把 11:36 引擎自己的 XRP 平仓（净 −0.0003U）记为
+   external，boot 累计 realized_since_boot=fills_since_boot 1 笔 −0.000333。
+   修复：GlobalRisk.engine_book_symbols 合并 OrderExecutor.engine_ownership_symbols：
+   非 reduce-only 活跃引擎单＋TradeJournal 策略归属有效未平仓快照＋180s 宽限尾；
+   AccountManager / COM / ExternalTradeTracker 共用该动态读法；reader 不可读仍 None。
+3. P1：20x isolated 的名义强平缓冲≈1/20−1%=4%，实际 OKX liqPx 给 ARB 约 4.31%。
+   旧固定阈值 GlobalRisk <3%全平/<6%减仓50%/<10%告警，L3 <5%全平/<10%减仓50%，
+   高杠杆仓位一开仓就必命中：12-19 日志 L3 closing ARB 7 次、12-20 ARB 8 次、
+   12-21 12:01:29 ARB 1 次（risk_l3 市价强平 17.6 张，trades 误记为 stop_loss）；
+   当前 pid 12:01:26 同时出现 LIQUIDATION WARNING distance=4.31% reducing 50%。
+   修复：新增 kernel/leverage_risk.py::leverage_liquidation_thresholds：
+   按名义缓冲 40%/60%/80% 生成动态阈值并与原基线取 min；20x 为
+   1.6%全平/2.4%减仓/3.2%告警，L3 用前两条；≤5x 及非法杠杆逐值保持原阈值；
+   普通杠杆不变严格度，20x 跌破 1.6% 仍强平、1.6%~2.4% 仍减仓。
+
+三、执行计划与验收
+- 已执行：py_compile 通过；新增 19 例 r199 测试全过；335 个风险/执行相关测试全过；
+  complexity_freeze（按授权刷新：文件 590→591、LOC 275051→275197，+146＝新
+  kernel/leverage_risk.py 58 行＋执行归属/阈值/异常兜底与注释，测试不计生产）、
+  architecture_metrics、blocking_rest_guard、dependency_guard、init_residue_guard、
+  order_mutation_audit --check 全 PASS。
+- 待完成：全量 pytest（contract 命令，排除 test_capital_integration.py）→ 结果落盘入库 →
+  正常 stop→确认零遗留/8080释放 → start.py（隐藏、WMI 启动）→ 复核 boot commit/tree_clean
+  → health 200 → 观察就绪、心跳、权益/回撤、持仓、目标日志。
+- 目标功能观察：新 pid 不再出现 strategy_name NameError / tp_sl_error 条件单异常；
+  有引擎开仓时 risk_status.engine_book_symbols 含该品种、不再误报框架外；
+  新 HLS 20x 仓在自然 4.3% 强平距离下不被 L3/GlobalRisk 立即减平，仅当距离
+  进入动态阈值时才处置；框架外跟单隔离仍有效（fail-safe 不回归）。
+- 回滚触发：启动失败/健康不通过；出现由 r199 引入的新 HIGH/CRITICAL 或条件单错误；
+  归属误判导致手动仓被处置；动态阈值阶段出现异常处置/未保护的 HLS 仓；
+  权益/回撤异常扩大。立即 git reset --hard 5190be2（保留证据文件另存）→ stop/start →
+  复核恢复；过程中不覆盖用户手动仓，不调整任何实盘密钥。

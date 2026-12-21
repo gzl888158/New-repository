@@ -1,0 +1,74 @@
+【r199 装载验收证据（stop.py → 独立复核 → WMI start.py → 观察期）】
+生成时间：2026-12-21T12:51:01
+授权：用户初始「深度检查本地量化，完善优化」；r199完成后问答明确选择「授权装载（推荐）」。
+代码提交：bcb147a（fix(r199)）；装载前 HEAD：e553474（含 r199 代码与回归/探测证据）。回退点：5190be2。
+
+一、停止与独立复核
+============================================================
+  OKX 量化交易系统 - 停止脚本
+  时间: 2026-12-21 12:39:46
+============================================================
+
+[0/4] 停栈前在途单普查...
+      停栈前在途单普查：0 笔（干净）
+
+[1/4] 请求退出（Windows 为硬终止）...
+      通知 6 个进程退出...
+      等待进程退出（最多 10 秒）...
+      全部已退出
+
+[2/4] 跳过（无残留进程）
+
+[3/4] 清理残留文件...
+      已清理: data/app.lock
+      已清理: data/heartbeat.json
+      已清理: data/startup_status.json
+
+[4/4] 验证端口释放...
+      端口 8080: 已释放
+
+============================================================
+  系统已停止
+============================================================
+
+  [OK] 无本项目残留进程，8080 端口已释放
+  [OK] 可以安全启动
+
+按 Enter 退出...
+独立复核：CONFIRMED zero stack python processes；port8080_listeners=0；data/app.lock、data/heartbeat.json、data/startup_status.json 均不存在；git tree clean。
+
+二、启动与装载指纹
+启动方式：Invoke-CimMethod Win32_Process Create，ReturnValue=0，launched_pid=29832，CommandLine=venv python start.py，CurrentDirectory=仓库根；未改 .env/密钥/资金口径，未 push。
+新栈 8 个 python 进程成对：start 29832↔19128；watchdog 27372↔24180；main 29248↔7492(engine)；dashboard 25076↔27492。
+boot_fingerprint：{"commit": "e553474", "config_dirty": [], "dirty_count": 0, "dirty_py": [], "dirty_py_truncated": 0, "epoch": 1797828009.974028, "pid": 7492, "python": "3.12.4", "recorded_at": "2026-12-21T12:40:09", "role": "engine", "tree_clean": true, "tree_digest": "clean", "tree_gaps": [], "writer": "utils/boot_fingerprint.write_boot_fingerprint"}
+startup_status（启动完成快照 12:40:17）：phase=running，main_ready=true，dashboard_ready=true，startup_elapsed_seconds=10，started_at=2026-12-21T12:40:05.757336，launcher_pid=19128，parent_pid=29832，argv=["start.py"]，dirty_tree.clean=true。观察窗前10个样本（12:40:21–12:45:21）phase=running/main_ready=true/dashboard_ready=true 全部成立；其后 watchdog 周期覆盖写 startup_status（12:51 读到 phase=running、pid=29248、uptime=605、restart_count=0、dirty_tree.clean=true）不再携带 main_ready/dashboard_ready 字段（既有可观测性口径，不影响运行；health 仍为200）。
+
+三、观察期快照
+观察窗：2026-12-21T12:40:21 → 2026-12-21T12:50:21，共 21 样本（30s）；健康/端点/风险均为只读采样。
+全部样本：HTTP status={'ok': 21}，trading_engine={'healthy': 21}，watchdog={'running': 21}，restart_count=[0]。
+排除首样本(12:40:21，旧进程残留 external 文件尚未被新写者覆盖)：后 20 样本 pid=[7492]、status=['running']、heartbeat_age∈[0,9]s、is_paused=[False]、positions=[0]、engine_equity∈[419.18120797,419.18122166]、external_realized=[0]、external_fills=[0]、engine_book_symbols=[()]。
+最新 heartbeat：{"last_update": "2026-12-21T12:50:51.952597", "pid": 7492, "start_time": "2026-12-21T12:40:11.150810", "status": "running", "thread_count": 23, "uptime_seconds": 640.8}
+最新 risk_status：{"circuit_breakers": {"cooldown": {"extreme": {"active": false, "remaining_seconds": 0}, "major": {"active": false, "remaining_seconds": 0}, "minor": {"active": false, "remaining_seconds": 0}}, "current_equity": 419.18121926233886, "data_points": 27, "has_data": true, "last_drawdown_level_pct": 0.0, "volatility": 0.0, "warmup_remaining": 0, "window_drawdowns_pct": {"15min": 0.0, "1hour": 0.0, "4hour": 0.0, "5min": 0.0}}, "consecutive_losses": 0, "current_drawdown": 5.708398202854707e-09, "current_equity": 419.18121926233886, "daily_pnl": 1.0153208336305397e-05, "effective_peak": 419.1812216551922, "engine_equity": 419.18121926233886, "hourly_pnl": 1.0153208336305397e-05, "is_paused": false, "last_update": "2026-12-21T12:50:48.158174", "pause_reason": null, "weekly_pnl": 1.0153208336305397e-05, "writer": {"claimed": true, "entry": "main.py", "pid": 7492, "role": "engine"}}
+external_pnl_exclusion：{"account_engine_includes_external": true, "enabled": true, "engine_book_symbols": [], "engine_equity": 419.181219, "fills_since_boot": 0, "foreign_unrealized_pnl": 0.0, "foreign_upl_source": "account_tick", "last_error": null, "realized_since_boot": 0}
+最新 position_state.account_risk：{"available_balance": 419.16255706326575, "drawdown_pct": 0.023655206551559494, "margin_ratio": 0.0, "position_count": 0, "risk_level": "normal", "total_equity": 419.1812191040389, "unrealized_pnl": 0.0, "used_margin": 0.0}
+最新 monitor_status（节选）：{"api_latency_avg_ms": 3066.772413253784, "api_latency_ms": 10747.1, "cpu": {"cores": 8, "process": 100.8, "system": 38.3}, "memory": {"available": 16.272537231445312, "process": 1.0427644877521485, "system": 49.0}, "redis": {"available": false, "configured": false, "degraded_to_memory": true, "memory_cache_size": 6}, "timestamp": "2026-12-21T12:50:55.168374"}
+kill_switch_state.enabled=False（本轮未触碰；无人工下单/撤单/划转/补挂）
+
+四、目标日志与数据库核对（新 engine pid=7492，截至本次取证）
+trading log pid=7492：行数=2856，首=2026-12-21 12:40:09.907，末=2026-12-21 12:51:01.181，级别={'INFO': 1021, 'DEBUG': 1658, 'WARNING': 161, 'CRITICAL': 13, 'ERROR': 3}。
+目标关键词计数：{}。
+ERROR/CRITICAL 分类：[{"level": "CRITICAL", "source": "engine", "signature": "| risk.global_risk:_check_account_risk:N - #N 权益未可信（N 是 config 种子，未经账户", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 ARB-USDT-SWAP", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 JELLYJELLY-US", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 MMT-USDT-SWAP", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 NIGHT-USDT-SW", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 NOT-USDT-SWAP", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 OKB-USDT-SWAP", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 OL-USDT-SWAP ", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 RESOLV-USDT-S", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 SOL-USDT-SWAP", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 TRUTH-USDT-SW", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| kernel.manual_override_liveness:observe:N - #N 正解A: 豁免 USELESS-USDT-", "count": 1}, {"level": "CRITICAL", "source": "engine", "signature": "| orchestration.scheduler._override_liveness:published_symbols:N - #N ", "count": 1}, {"level": "ERROR", "source": "engine", "signature": "| execution.order_synchronizer:_perform_reconciliation:N - #N Reconcil", "count": 1}, {"level": "ERROR", "source": "engine", "signature": "| core.position_manager:_check_account_risk:N - Account risk check err", "count": 1}, {"level": "ERROR", "source": "engine", "signature": "| core.position_manager:_sync_positions:N - Failed to sync positions: ", "count": 1}]。
+说明：#486启动种子权益守卫1条、#129正解A手动豁免无持仓放开11个symbol+发布汇总1条、网络TimeoutError 3条（12:45:42 对账取持仓、12:50:16 账户风控检查、12:50:46 持仓同步）均为既有启动/网络噪音；无 r199 目标回归错误，无 Traceback。
+数据库（只读）：r199 boot 后 orders 0；trade_records 0；trades 0；order_attempts 为信号拒单/REGIME_SWITCH，无订单成交。
+结论：窗口内未出现自然开仓/平仓，故条件单挂单、归属宽限、HLS 自然缓冲实盘路径未被真实成交触发；这些路径由 19 个新增单测（含故障复现与边界）验证，待后续自然成交/下轮巡检继续观察。
+
+五、装载后交易所只读探测
+is_testnet= False
+positions= 0 []
+pending_orders= 0
+algo_conditional= 0 algo_oco= 0 algo_trigger= 0
+totalEq= 418.85008435916694
+PROBE_OK
+
+六、验收结论
+PASS（稳定装载）：boot e553474 包含 r199 代码 bcb147a；tree_clean true；就绪 elapsed=10s；health 200；10分钟21样本全部 status=ok/trading_engine=healthy/watchdog=running/restart=0；新pid7492心跳持续运行；权益稳定、无暂停、无持仓、无外部误计；无 r199 回归错误/Traceback。失败回滚未触发。残余：窗口无自然成交，目标路径实盘触发证据待后续。

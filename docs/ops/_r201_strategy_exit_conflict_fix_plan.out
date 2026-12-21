@@ -1,0 +1,57 @@
+【r201 执行前方案留痕】2026-12-21（r199自然实盘巡检新发现 → 修复 → 验证 → 与r200同批获授权装载）
+
+一、发现经过与授权
+- 用户指令「按计划执行」后，先只读复核 r199 新栈，13:16 出现 r199 装载后的首笔自然实盘仓：
+  high_leverage_scalp 开 SUI-USDT-SWAP short 83 @0.5826，20x isolated，order 4205302724579536897。
+- r199 三修均获正面证据（详见 docs/ops/_r199_natural_trade_verification.out）：
+  条件单主链实际挂出并确认 1 SL 0.5847＋3 TP 0.5791/0.5747/0.5698（algo_conditional=4）；
+  engine_book_symbols=['SUI-USDT-SWAP']、external realized0/fills0/foreign_upl0、无foreign skip；
+  自然liqDist≈4.40%，L3 critical／LIQUIDATION WARNING／risk_l3=0，仓持续持有且为正浮盈。
+- 13:31:47.624 HLS 策略自身发现持仓满15分钟停滞：`[high_leverage_scalp] 平仓信号:
+  short→long SUI-USDT-SWAP @0.5822 qty=209.0 reason=dynamic_stagnation_exit`；
+  13:31:47.627 紧接着 `Signal conflict: high_leverage_scalp long SUI-USDT-SWAP conflicts
+  with existing short position`，FUNNEL reject gate=signal_conflict，真实交易所仓未被平。
+- r200 部署已经用户明确授权，但资金安全优先：原计划等该自然仓退出再停栈。等待期间发现此
+  r201 新问题，属于同一自然仓的退出管理缺陷，按“巡检后自主闭环”直接立项修复，与 r200 同批装载。
+
+二、根因（源码逐行）
+- `strategies/_trend_base.py::_publish_exit_signal` 的 signal_type=f"{strategy}_{reason}"；
+  HLS reason=dynamic_stagnation_exit 或 dynamic_time_exit → 类型字符串不含 close/stop_loss/take_profit；
+  direction=DirectionUnifier.opposite(持仓方向)=long（short→long 平空），并显式带 reduce_only=True、close_position=True；
+  发布成功即 pop 本地策略仓、写 _last_exit_time 冷却（策略以为已退出，不再管理该仓）。
+- `services/signal_processor.py::_process_signal` 已用完整口径识别 is_close_sig：signal_type 含
+  close/stop_loss/take_profit/reduce/exit/liquidation，或 direction∈close/reduce/reduce_only，或 reduce_only=True；
+  因此平仓穿过前面开仓专属闸门到达冲突检查。
+- 同文件 `_check_signal_conflict` 却只用窄判据：`"close" in signal_type or "take_profit" in signal_type or "stop_loss" in signal_type`；
+  dynamic_stagnation_exit/dynamic_time_exit 漏判为非平仓；方向是平仓动作 long，与台账现有 short 持仓方向相反，
+  被当成“反向开多”返回False，调用方丢进 signal_conflict 死信。该缺陷影响 HLS 与共用 _trend_base 的 trend/ema_trend 等动态退出。
+
+三、修复设计（服务层单一小修，不碰策略/执行/风控参数）
+- `_check_signal_conflict` 的 is_close_signal 与 `_process_signal` 对齐：
+  1) bool(signal_data.get("reduce_only")) 为True即平仓语义；
+  2) signal_type 含 close/stop_loss/take_profit/reduce/exit/liquidation；
+  3) raw direction∈{close,reduce,reduce_only}。
+  平仓直接 return True（与既有 is_close_signal 早退一致）；真实反向开仓（无平仓语义）仍按原逻辑拒绝，
+  同向开仓与 grid 豁免仍保持原样。不改 config、不改 _publish_exit_signal、不自动逆转真实持仓。
+
+四、测试计划
+- 新增 `tests/unit/test_r201_strategy_exit_conflict.py` 10例：
+  HLS stagnation/time exit、trend/ema_trend 动态退出、带exit关键词无reduce_only兼容、
+  仅reduce_only标记的自定义reason；真实反向开仓仍False；同向开仓仍True；grid反向仍豁免；
+  stop_loss/take_profit/close/reduce/liquidation 等旧平仓类型回归；用真实 HighLeverageScalpStrategy
+  _publish_exit_signal（live模式、假Redis）捕获精确payload，再由真实 SignalProcessor._check_signal_conflict验证True，
+  含trace_id透传、reduce_only/close_position=True断言。
+- 2026-12-21 13:37 定向：r201 10 passed；signal/HLS相关7文件100 passed。
+- 复杂度：signal_processor.py +10 LOC（2472→2482），生产总LOC 275326→275336，按授权刷新基线；
+  architecture_metrics、blocking_rest_guard、dependency_guard、init_residue_guard、order_mutation_audit --check PASS。
+- 全量回归（r200+r201 HEAD）进行中；预期既存r85唯一失败、passed=r200的9432+新增10=9442。
+
+五、装载与观察／回滚计划
+- r201 代码提交 0c7d8b0；与 r200 c793290 合并装载。回退点：39a3f56（r199运行基线）。
+- 当前自然 SUI 仓仍未退：旧进程 HLS 本地状态已因策略误判 pop，且 _last_exit_time/Dynamic stop冷却已推进；
+  不修改其状态、不人工下单。等待交易所SL/TP了结→两轮本地空仓＋交易所探测0仓0挂单0算法单→已授权stop→start。
+- 装载后 boot应包含r200+r201；观察new pid health/heartbeat/risk/持仓/external流转；
+  后续自然HLS/trend动态退出应不再出现 signal_conflict 拒单，执行器收到平仓并正常回执；
+  若自然仓由交易所条件单先触发，则重点观察平仓回执/账务是否一致（r200/r199归属），r201由单测验证等待下一次策略主动退出。
+- 回滚触发：启动/就绪/健康失败、出现由本轮引入的新HIGH/CRITICAL或对账/账务异常、正常exit仍被误拒/被反向开仓（禁止）；
+  立即回退39a3f56并stop→start，保留证据并汇报。

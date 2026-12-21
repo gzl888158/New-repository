@@ -1,0 +1,41 @@
+﻿【r200+r201+r202 装载前只读探测】2026-12-21 16:06:56
+--- exchange probe (read-only; no keys printed) ---
+is_testnet= False
+positions= 1 ['XRP-USDT-SWAP']
+pending_orders= 0
+algo_conditional= 4 algo_oco= 0 algo_trigger= 0
+totalEq= 418.15692524267666
+PROBE_OK
+probe_exit_code=0
+--- old live snapshot pid7492 (r199) ---
+HTTP=200 {"dashboard":"running","heartbeat_age_seconds":8,"restart_count":0,"status":"ok","timestamp":"2026-12-21T16:07:03.461072","trading_engine":"healthy","watchdog_phase":"running"}
+
+heartbeat: {"pid":7492,"start_time":"2026-12-21T12:40:11.150810","last_update":"2026-12-21T16:06:54.854191","uptime_seconds":12403.7,"thread_count":23,"status":"running"}
+risk: current_equity(raw)=418.529393710051 engine_equity=419.109170310051 effective_peak=419.24828097429486 current_drawdown=0.001714705335399869 daily_pnl=-0.016311849994565364 is_paused=False consecutive_losses=0 last_update=2026-12-21T16:06:55.677876
+external: {"enabled":true,"realized_since_boot":-0.579777,"fills_since_boot":18,"poll_interval":20.0,"poll_count":450,"last_poll_wall":1797840410.7826164,"last_error":null,"last_new_count":0,"foreign_unrealized_pnl":0.0,"engine_equity":419.10917,"foreign_upl_source":"account_tick","account_engine_includes_external":true,"ringfenced_equity":0.0,"engine_peak_equity":426.104847,"engine_book_symbols":["XRP-USDT-SWAP"]}
+position_state: position_count=1 used_margin=2.692549999999983 available_balance=415.81818172326575 positions={"XRP-USDT-SWAP:short":{"symbol":"XRP-USDT-SWAP","side":"short","quantity":0.07,"avg_cost":0.7691,"mark_price":0.769,"unrealized_pnl":0.0006999999999999,"realized_pnl":0.0,"margin":2.69185,"leverage":2,"notional_usd":5.378209130000001,"liquidation_price":1.148381831757093,"margin_ratio":111.1544574483456,"strategy_name":"trend","entry_time":1797840298.2071939,"status":"active","health_score":1.0,"tags":[]}}
+kill_switch.enabled=False
+--- boot fingerprint (old) ---
+{
+  "commit": "e553474",
+  "role": "engine",
+  "pid": 7492,
+  "epoch": 1797828009.974028,
+  "recorded_at": "2026-12-21T12:40:09",
+  "python": "3.12.4",
+  "writer": "utils/boot_fingerprint.write_boot_fingerprint",
+  "tree_clean": true,
+  "tree_digest": "clean",
+  "dirty_count": 0,
+  "dirty_py": [],
+  "dirty_py_truncated": 0,
+  "config_dirty": [],
+  "tree_gaps": []
+}
+--- python stack processes (old) ---
+pid=7492 ppid=29248 cmd="C:\Program Files\Python312\python.exe" E:\新建文件夹\okx_quant_trading\main.py
+pid=24180 ppid=27372 cmd="C:\Program Files\Python312\python.exe" watchdog.py
+pid=25076 ppid=19128 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe dashboard_api.py
+pid=27372 ppid=19128 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe watchdog.py
+pid=27492 ppid=25076 cmd="C:\Program Files\Python312\python.exe" dashboard_api.py
+pid=29248 ppid=24180 cmd=E:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe E:\新建文件夹\okx_quant_trading\main.py

@@ -1,0 +1,30 @@
+【r202 执行前方案留痕】2026-12-21（r199自然仓延迟结算暴露归属残留 → 修复 → 与r200/r201同批装载）
+
+一、授权与背景
+- 用户「按计划执行」；r200/r201装载已获「授权装载」；带仓装载也已获用户批准，但自然仓已于13:50:05本地两轮空仓确认，最终可平仓状态正常部署。
+- 15:39 只读复核 r199 pid7492 发现：实际账户权益418.52972，而 risk engine_equity419.10950，external_pnl_exclusion.realized_since_boot=-0.579777、fills_since_boot=18，引擎自身亏损被当作跟单外部盈亏加回，风控权益虚增约0.58 USDT。
+- 候选代码提交46045da（fix(r202)）；回退点39a3f56（r199运行基线）。
+
+二、实盘根因（不是推测）
+- 13:49第一笔SUI 20x空单由交易所条件SL触发（trades net -0.250389U）；13:53第二笔HLS多单、14:41平仓（recovered_close net -0.173619U）；15:07第三笔HLS空单、15:35平仓（stop_loss net -0.241048U）。三笔均为引擎 high_leverage_scalp，均已实现亏损，合计约-0.665056U。
+- r199修复②让 engine_book_symbols 在持仓期间包含SUI（正面），并为消失品种保留180s宽限尾。
+- 但 ExternalTradeTracker 每20s重读 OKX `/trade/fills` 最近页，同一批历史成交反复返回。r199只按“当前book”对每次返回重新分类，且 Ledger._seen 只记external、不记engine结论。
+- 日志：14:44:36.475 `[#497] 新增框架外成交 2 笔，boot以来累计净盈亏 -0.3805 USDT`；15:38:13.362 `[#497] 新增框架外成交 16 笔，累计 -0.5798 USDT`。两者都是宽限尾过期后，旧引擎条件SL成交（clOrdId空）被重新判为 external 补记。15:39 risk ext=-0.579777/18fills，engine_equity=raw-(-.579777)。
+- 结论：r199修复②在持仓期间有效但不完整；隐藏引擎亏损是P1资金安全口径缺陷，必须在应用r199之上的新版本中修复后再装载。
+
+三、修复设计
+- `kernel/external_trade_flow.py::ExternalTradeTracker`：新增有界 `_observed_fill_ids`（set，最多 max_observed_ids=5000）与 `_observed_order`（deque FIFO 逐出）；每轮先把 page 的 billId（缺失退 tradeId）与已观测集合比对，只将未见过的 fill 交给 ledger.ingest_fills；ingest 成功后将本轮 key 记入已观测。每笔成交首次观测即定案：engine/ignore/fail-safe 永不因后续 book 变化重判；真 external 仍由 ledger 去重+保留窗口统计，不受影响。
+- `execution/order_executor/_executor.py`：归属宽限尾默认180→600s（getattr fallback同步），覆盖更久 fills polling 中断；普通持仓归属/风控阈值/策略逻辑均不变。
+- `risk/global_risk.py`：仅更新 engine_book_symbols docstring（180→默认600，r202）。
+- 不改 config/.env/密钥/资金口径/策略参数；不触手动仓；不人工下单撤单划转；不push。
+
+四、测试与门禁
+- 新增 tests/unit/test_r202_external_fill_first_seen.py 6例：①引擎条件单成交首次在owned book看到，之后book空且同页重复多次仍external0；②引擎旧成交后新真外部成交仍隔离且只计一次；③纯外部成交跨重复页只计一次；④首次book=None fail-safe永不被追溯重判；⑤billId缺失用tradeId、观测集合/队列有界且ledger仍去重；⑥OrderExecutor宽限默认600s边界599保留/600.1过期。
+- 定向：r202 6 passed；与r116/r117d/r199/global_risk231合并61 passed（修测试属性名后）；更广 external/ownership/engine_book/r202/attribution 选择集 **276 passed**。
+- 复杂度：external_trade_flow.py 287→313(+26)，生产总LOC275336→275362，按授权刷新；其余六门禁见最终台账/验收。
+- 全量回归（HEAD 46045da = r200 c793290 + r201 0c7d8b0 + r202 46045da）进行中，预期仅既存r85失败、passed=9442+6=9448。
+
+五、装载验收与回滚
+- 待全量完成并落盘、提交本轮证据后，正常 stop.py（在途0、独立zero、端口释放）→ WMI start → 新engine pid/boot=提交HEAD tree_clean → health/心跳。
+- 观察窗重点：external realized/fills应为0或不含引擎自己成交；若自然平仓或条件单触发，核对risk raw与engine_equity口径、trades/trade_records净额一致；r201动态exit若自然出现不再signal_conflict拒绝；r200在途平仓防抢跑路径由单测+后续自然平仓观察。
+- 若出现归属仍漂移、真实外部隔离失效、异常账务、启动/健康失败：立即回退39a3f56并stop→start，保留证据汇报。

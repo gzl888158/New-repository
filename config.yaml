@@ -444,7 +444,9 @@ strategies:
     # r143（B3-P3）：关闭保本（不再把 SL 抬到成本+0.3%），触发线只负责武装移动层；
     # 剩余仓位由 trailing_stop_pct 1.0%（0.8–1.0% 带内）保护。
     breakeven_enabled: false
-    min_signal_quality: 0.45
+    # r198 交易恢复：0.45→0.35。实测 grid 信号质量仅 0.42–0.48，而卖侧门槛=0.45+short_premium 0.10=0.55，
+    # 致今日 10085 次 quality 拒单、grid 长时间零成交；0.45 为买侧基准，0.35 让买侧 0.42 可通过（卖侧降为 0.45）。
+    min_signal_quality: 0.35
     extreme_volatility_pause_minutes: 5
     max_stop_loss_pct: 0.035
     min_signal_interval: 30

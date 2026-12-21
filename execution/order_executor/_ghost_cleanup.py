@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Set
 
 from loguru import logger
 
+from kernel.ghost_close_guard import collect_closing_targets, has_inflight_close
 from kernel.position_scope import position_key
 from kernel.spot_holdings import (
     fetch_spot_holdings,
@@ -24,11 +25,16 @@ class GhostCleanupMixin:
     async def _cleanup_ghost_positions(self, positions: List[Any], okx_pos_keys: Set[str]) -> None:
         try:
             # O2: 交易所未完结挂单 → 对应 open 记录不得判幽灵
+            pending_orders = await asyncio.to_thread(self.okx_client.get_orders) or []
             live_order_ids = {
                 str(o.get(k))
-                for o in (await asyncio.to_thread(self.okx_client.get_orders) or [])
+                for o in pending_orders
                 for k in ("ordId", "orderId", "clOrdId") if o.get(k)
             }
+            # r200：引擎自己的 reduce-only 平仓单在途（成交回报尚未处理完）时，
+            # 交易所持仓先消失不是幽灵仓，必须等真实回执平账，禁止抢跑 ghost_close。
+            closing_targets = collect_closing_targets(
+                getattr(self, "_active_orders", {}), pending_orders)
             db_open = self.sqlite_storage.get_trade_records_by_status("open")
             # P-复盘修复：按 symbol:side 分组，避免同一 symbol 多条 open 记录被写入同一个 pnl（均摊/同值 bug）
             ghost_groups: Dict[str, List[Dict[str, Any]]] = {}
@@ -40,6 +46,12 @@ class GhostCleanupMixin:
                 if rec_id and rec_id in live_order_ids:
                     continue
                 symbol = rec.get("symbol", "")
+                if has_inflight_close(rec, closing_targets):
+                    logger.debug(
+                        f"Ghost close deferred: in-flight closing order for {symbol} "
+                        f"side={rec.get('side')} id={rec_id}"
+                    )
+                    continue
                 # 键口径与查询侧共用 position_key（#81）：净持仓未归一时方向由数量符号还原，
                 # 否则 DB 侧 `SYMBOL:long` 对不上交易所侧 `SYMBOL:net`，真实持仓会被判 ghost_close
                 key = position_key(symbol, rec.get("side", ""), rec.get("quantity", 0))

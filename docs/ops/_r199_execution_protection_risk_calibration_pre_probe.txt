@@ -1,0 +1,47 @@
+﻿【r199 装载前只读探测】2026-12-21 12:39:04
+--- exchange probe (read-only; no keys printed) ---
+is_testnet= False
+positions= 0 []
+pending_orders= 0
+algo_conditional= 0 algo_oco= 0 algo_trigger= 0
+totalEq= 418.8542585309012
+PROBE_OK
+probe_exit_code=0
+--- stack processes (python.exe with project command line) ---
+pid=35120 ppid=37496 cmd=e:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe watchdog.py
+pid=5052 ppid=31044 cmd=e:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe e:\新建文件夹\okx_quant_trading\main.py
+pid=33508 ppid=5052 cmd="C:\Program Files\Python312\python.exe" e:\新建文件夹\okx_quant_trading\main.py
+pid=9824 ppid=37496 cmd=e:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe dashboard_api.py
+--- health ---
+HTTP=200 {"dashboard":"running","heartbeat_age_seconds":5,"restart_count":0,"status":"ok","timestamp":"2026-12-21T12:39:14.049286","trading_engine":"healthy","watchdog_phase":"running"}
+
+--- boot fingerprint ---
+{
+  "commit": "5190be2",
+  "role": "engine",
+  "pid": 33508,
+  "epoch": 1797823661.857491,
+  "recorded_at": "2026-12-21T11:27:41",
+  "python": "3.12.4",
+  "writer": "utils/boot_fingerprint.write_boot_fingerprint",
+  "tree_clean": true,
+  "tree_digest": "clean",
+  "dirty_count": 0,
+  "dirty_py": [],
+  "dirty_py_truncated": 0,
+  "config_dirty": [],
+  "tree_gaps": []
+}
+--- risk snapshot ---
+equity=419.1811997175888 engine_equity=419.1815329175888 effective_peak=419.2697580648058 is_paused=False daily_pnl=-0.08644327466231516 last_update=2026-12-21T12:39:12.521097
+external: {"enabled":true,"realized_since_boot":-0.000333,"fills_since_boot":1,"poll_interval":20.0,"poll_count":164,"last_poll_wall":1797827933.9150338,"last_error":null,"last_new_count":0,"foreign_unrealized_pnl":0.0,"engine_equity":419.181533,"foreign_upl_source":"account_tick","account_engine_includes_external":true,"ringfenced_equity":0.0,"engine_peak_equity":426.104847,"engine_book_symbols":[]}
+manual_protection: {"protected_symbols":[],"count":0}
+--- all python.exe (complete pair structure) ---
+pid=5052 ppid=31044 cmd=e:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe e:\新建文件夹\okx_quant_trading\main.py
+pid=9824 ppid=37496 cmd=e:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe dashboard_api.py
+pid=27916 ppid=9824 cmd="C:\Program Files\Python312\python.exe" dashboard_api.py
+pid=31044 ppid=35120 cmd="C:\Program Files\Python312\python.exe" watchdog.py
+pid=33508 ppid=5052 cmd="C:\Program Files\Python312\python.exe" e:\新建文件夹\okx_quant_trading\main.py
+pid=35120 ppid=37496 cmd=e:\新建文件夹\okx_quant_trading\.venv\Scripts\python.exe watchdog.py
+--- git HEAD ---
+5ffc33f07065b19bd32f04638c436b92c8a55a54 docs(r199): 修复方案与首轮全量回归留痕（9410 passed，6条仅因证据未入库，1条既存r85）

@@ -94,3 +94,83 @@
 1. **已完成并生效**：r199 三项 P0/P1 修复已装载至 boot `e553474`/engine pid **7492**，进入日常巡检。后续每轮优先查新 pid 日志：`strategy_name`/`tp_sl_error` 应为0；若自然开仓，核对交易所条件单确实挂出并检查 `risk_status.engine_book_symbols` 在持仓期间包含该品种、`external_pnl_exclusion` 不把引擎平仓成交计入 external；若 HLS 20x 开仓，核对自然4.3%距离不触发 L3/GlobalRisk，进入约2.4%/1.6%才减/平。发现回归立即回退 `5190be2` 并 stop→start。
 2. **下轮自主闭环候选（按收益/风险）**：优先 `ghost_close`/平仓成交回执竞态（P2，影响策略学习与PnL统计）；复核 r198 grid 0.35 门槛是否真能带来正期望成交，必要时回退0.45；专项跟踪 API 延迟/TimeoutError/slow patrol；评估 append 文件有界轮转与 `startup_status` 字段保留。
 3. **待人工决策**：无紧急事项；实盘/密钥/资金划转口径本轮未变更，如后续需要调整实盘环境或密钥，另行单独告警并请求确认。
+
+---
+
+# 【每日巡检日报·续作】2026-12-21 13:09～16:24（r200＋r201＋r202 按计划执行与带保护仓滚动装载）
+
+> 生成时间：2026-12-21 16:25（Asia/Shanghai）  
+> 授权：「按计划执行」；r200 装载确认选「授权装载（推荐）」；带仓滚动重启选「批准带仓装载（推荐）」。  
+> 代码提交：r200 `c793290`、r201 `0c7d8b0`、r202 `46045da`；装载前 HEAD/boot `fb4e9d3`（包含三者）；回退点 `39a3f56`（未触发）。  
+> 证据：[总装载验收](/E:/新建文件夹/okx_quant_trading/docs/ops/_r200_r201_r202_bundle_load_acceptance.out)、[r199自然交易最终结算](/E:/新建文件夹/okx_quant_trading/docs/ops/_r199_natural_trade_verification.out)、[r200全量](/E:/新建文件夹/okx_quant_trading/docs/ops/_r200_ghost_close_inflight_guard_regression.txt)、[r201全量](/E:/新建文件夹/okx_quant_trading/docs/ops/_r201_strategy_exit_conflict_regression.txt)、[r202最终全量](/E:/新建文件夹/okx_quant_trading/docs/ops/_r202_external_fill_first_seen_regression_final.txt)、[装载前探测](/E:/新建文件夹/okx_quant_trading/docs/ops/_r202_bundle_pre_probe.txt)。
+
+## 一、结论摘要
+
+按计划执行期间，r199 的首笔自然实盘仓给出了正面与反证两类结果：条件单主链①与20x强平阈值③获自然实盘正面证明；实时归属②只在持仓/宽限窗内有效，宽限尾过期后旧条件单成交被 ExternalTradeTracker 重判 external，**15:39 把约0.58U引擎亏损排除在风控权益之外，engine_equity 虚高**。同一自然仓还暴露 r201：HLS `dynamic_stagnation_exit` 平仓信号被 `signal_conflict` 误当反向开仓，三次拒单。
+
+本轮完成并提交三项修复：**r200** 在途平仓单延后 ghost_close、**r201** 策略动态退出冲突口径对齐、**r202** 外部成交首次观测定案＋宽限180→600s。最终全量 **1 failed（仅既存r85）/9448 passed/1 skipped/73 warnings，911.70s**，新增可归因失败0；六门禁通过。经用户明确授权，16:07 在新增 XRP 趋势仓有交易所1 SL＋3 TP完整保护下完成 `stop.py → start.py` **带保护仓滚动装载**：新 boot **fb4e9d3**、engine **pid27320**、tree_clean=true；15分钟31样本全部 ok/healthy/running/restart0。稳定30样本 raw==engine_equity 418.52924242～418.53399681、external realized=0/fills=0、无暂停；r200 与 r202 均获装载后自然实盘正面证据；r201 已装载并由10例单测/100相关测试验证，等待下一次策略主动动态退出的自然样本。**当前无人工紧急处置事项。**
+
+## 二、运行状态
+
+| 项目 | r199旧栈（pid7492，已停） | r200–r202新栈（当前） |
+|---|---|---|
+| 代码/boot | boot `e553474`（代码bcb147a）；运行至16:07，uptime≈3h27m | boot **fb4e9d3**（包含 r200 c793290、r201 0c7d8b0、r202 46045da）；engine **pid27320**；boot recorded `16:07:47`，`tree_clean=true / dirty_count=0 / config_dirty=[]` |
+| 环境 | OKX实盘 `is_testnet=False`，数据只读探测不输出密钥 | 同上；未改 `.env`/密钥/资金口径/策略参数 |
+| 停栈/启动 | 16:07:17 stop.py rc0：通知6进程全退、8080释放、app.lock/heartbeat/startup_status清理；停前在途普查捕获1笔**本地init** `evt-mxwzs09g-00258` XRP buy short qty2.8（无exchange_order_id/clOrdId，未到交易所）；停后独立复核 stack_python_count=0 / listeners=0 | 用户批准带仓后 WMI `Win32_Process.Create` 返回0、launched_pid7124；8个python成对：start7124→17532、watchdog2832→29744、main22360→**27320**、dashboard28528→10908；就绪 `phase=running/main_ready=true/dashboard_ready=true/elapsed=10s/dirty_tree.clean=true` |
+| 健康/心跳 | 停前 health 200、pid7492 心跳正常，最后一刻仍有新XRP仓与在途init | HTTP200稳定；新pid heartbeat `status=running, uptime≈931s, thread_count=23`；15分钟观察31/31样本 HTTP status=ok、trading_engine=healthy、watchdog_phase=running、restart_count=0；稳定30样本 heartbeat_age 5～7s、pid恒27320 |
+| 持仓 | 停前探测 positions=1 [XRP-USDT-SWAP]（16:05开的trend short0.07@0.7691，2x，margin≈2.69U），pending=0，algo_conditional=4；另有本地init未到交易所 | 新栈恢复并管理该XRP仓：16:08:56部分平仓3、remaining4、累计PnL0.0021；16:10:28三账单回填后全部平仓 net≈+0.0006 recovered_close；16:11:26起 positions=0；终止交易所只读 positions=0/pending=0/algo=0/PROBE_OK |
+| 资金/外部流 | 15:39错误现场：raw current_equity≈418.52972、engine_equity≈419.10950、ext realized_since_boot=-0.579777/fills18；风险权益被虚增 | 稳定30样本 raw==engine_equity∈[418.52924242,418.53399681]；16:20:57 book=[]宽限尾过期后至16:23 ext仍 realized=0/fills=0/last_new_count=0/foreign_upl=0；最终risk raw=engine≈418.529244、effective_peak418.533997、drawdown≈1.14e-5、daily≈−0.001534U、is_paused=false、consecutive_losses=0；position_state positions{} count0/used_margin0/available≈418.510642 |
+| 日志/自愈 | 旧pid7492后段误记external两条日志；r201三次signal_conflict | 新pid至16:23:02共3212行：INFO1149/DEBUG1770/WARNING271/CRITICAL16/ERROR6。ERROR6均既有TimeoutError（对账取orders、账户风控3、全量持仓同步、持仓同步）；CRIT16＝启动#486权益1＋停栈init残留dirty相关3＋#129手动豁免无持仓liveness11＋发布汇总1。停栈本地init按预期 fail-closed：16:17:23.924 `init→rejected`、16:17:28.585 `[order_persistence] trading gate OPENED` 自愈，未人工干预；之后新信号正常进入门槛。无 `NameError/tp_sl_error/LIQUIDATION误报/foreign skip/Traceback` |
+
+## 三、风控与资金
+
+- **权益口径恢复**：旧pid7492把 external 累计到−0.579777/18笔后，engine_equity=raw−(−0.579777)比raw高约0.58U，掩盖了引擎已实现亏损；新boot重算后 raw==engine≈418.529244，external realized/fills=0。自16:08:26首个稳定样本至16:22:55全部保持，即使16:20:57 `engine_book_symbols` 已由[XRP]变空（600s宽限尾过期）也未重判。
+- **风控状态**：is_paused=false、pause_reason=null、daily/hourly/weekly pnl≈−0.001534U、consecutive_losses=0；kill_switch.enabled=false（本轮未触碰）；无人工下单/撤单/划转/补挂，未触碰手动仓。交易所最终 positions0/pending0/algo0，无孤儿保护单。
+- **杠杆阈值/r199①③**：自然仓实际验证：SUI 20x short83@0.5826，挂SL0.5847＋3TP0.5791/0.5747/0.5698并获交易所active确认；自然liqDist≈4.40%，旧阈值必被L3/GlobalRisk误杀，新动态阈值保持持有，最终按策略SL正常退出（净−0.250389U），无20x误杀。条件单保护真实生效，但r201使时间/停滞止盈退出失效，仓最终靠SL退出；不将盘中浮盈当已实现收益。
+- **残余真实结果**：旧boot后三笔HLS自然仓均亏损：short83 −0.250389U、long83 −0.173619U、short80 −0.241048U，合计约−0.665056U；账户权益约从419.18降至418.53U。该结果说明r199修复解决的是保护/误杀机制，并不保证策略盈利，HLS参数本身仍应继续做期望评估。
+
+## 四、异常与问题清单（P0→P3）
+
+### P1（已修复、已装载并获自然正面证据）r199修复②残留：旧引擎条件单成交在宽限尾后被重判为 external
+- **证据**：ExternalTradeTracker每20s重读OKX最近成交页，r199只按当前book分类且只记external已见ID。r199自然SUI仓在13:49/14:41/15:35由交易所条件SL等退出，clOrdId为空；宽限180s过期后，旧成交仍在页内被重判：14:44:36新增external2笔累计−0.3805；15:38:13新增16笔累计−0.5798；15:39 ext=−0.579777/fills18，raw418.52972 vs engine419.10950。
+- **影响**：引擎自身亏损被排除，engine_equity虚增，回撤/日亏/时亏判据被软化，属资金安全口径P1。
+- **处置（r202 `46045da`）**：ExternalTradeTracker新增有界 `_observed_fill_ids/_observed_order`（默认5000，billId缺失退tradeId），每笔只在首次可见时交ledger定案并记住；engine/fail-safe旧成交永不追溯重判；真external仍由ledger去重统计；OrderExecutor归属宽限默认180→600s，提高API短时中断容忍。新增6例测试，相关合并61 passed、更广276 passed。
+- **装载后自然验证**：16:07:58首个poll读到25笔boot前历史成交，日志口径“新增25笔，boot累计+0.0000”，统一记入observed，fills_since_boot=0；随后自然XRP平仓的新成交在book含XRP时归engine；16:20:57 book=[]后到16:23 ext realized/fills仍0、last_new_count0、foreign_upl0，**旧病未再出现**。
+
+### P1（已修复、已装载，自然主动退出待后续）r201：HLS/共用趋势策略动态时间/停滞退出被 signal_conflict 误拒
+- **证据**：13:31:47、14:07:57、15:22:44 三次HLS `dynamic_stagnation_exit`；信号direction为平仓动作（short→long/long→short），payload显式reduce_only=True/close_position=True；`_process_signal`已认作平仓，`_check_signal_conflict`仅认close/take_profit/stop_loss，漏exit/reduce_only，误报 `Signal conflict ... conflicts with existing position` 并拒单。策略发布成功即pop本地仓并设冷却，真实仓仍靠交易所SL/TP保护。
+- **影响**：设计中的15分钟停滞/30分钟时间退出对HLS及共用_trend_base的策略失效，仓可能持有过久或延后离场；自然窗内三次被拒即实盘影响。
+- **处置（r201 `0c7d8b0`）**：冲突闸门与`_process_signal`同口径：reduce_only=True或signal_type含close/stop_loss/take_profit/reduce/exit/liquidation或direction∈close/reduce/reduce_only即平仓早退；真实反向开仓仍拒、同向/grid豁免保持。新增10例（含真实HLS发布payload→真实冲突闸门），signal/HLS相关7文件100 passed。
+- **装载后**：新pid27320至16:23 `Signal conflict`0、`平仓信号`0；窗口无自然动态退出，自然正面验证留待下一笔策略主动退出；代码与单测已验证，不冒充实盘自然已验证。
+
+### P2（已修复、已装载并获自然正面证据）r200：在途平仓单被 ghost_close 抢跑的竞态
+- **根因/证据**：旧11:50 XRP平仓单27.048成交、tracker30.614才处理，ghost清理28.6把记录写0；旧守卫只比开仓单rec_id与pending ID，忽略仍在`_active_orders`或交易所pending的reduce-only平仓单。
+- **处置（r200 `c793290`）**：新增`kernel/ghost_close_guard.py`纯函数，从活跃单/挂单按(symbol,被平持仓方向)汇总目标，命中open记录本轮延后；平仓单终态后下一轮照常清理；方向未知wildcard保守；反向腿/纯开仓不受影响。`_ghost_cleanup.py`仅薄接线。新增16例，相关47、更广238 passed。
+- **装载后自然验证**：16:08:54.479 新pid DEBUG `Ghost close deferred: in-flight closing order for XRP-USDT-SWAP side=short id=4205638834493042689`；16:08:56.799部分平仓3.0 remaining4.0 PnL0.0021正确入账；16:10:28三账单回填全仓 gross0.0033 fee0.0027 net+0.0006 reason=recovered_close，累计pnl0.0027/fees0.0049，trades与trade_records同id闭合。**没有在真实平仓前写0；交易所最终0仓。** 残余：最终仍由O3账单回填路径收口，非完全直连tracker；但金额/费用已真实回填，后续可继续观察是否统一。
+
+### P2/P3（登记）
+- **停栈瞬间本地init残留**：`evt-mxwzs09g-00258` XRP buy2.8在16:07:18恰好处于init，未到交易所；stop.py正确登记stop_inflight并fail-closed，新栈3条CRITICAL为预期保护，约608s内16:17:23自动rejected并16:17:28开闸，未形成实际挂单/成交。属正常兜底，不判故障；后续重要部署尽量避开信号处理窗。
+- **r199条件单/阈值的残余实盘结果**：保护已生效，但HLS三笔自然仓合计亏约0.665U，建议下轮以新栈自然样本继续评估HLS止损/止盈/持仓与质量门，不因r199修复而放宽收益预期。
+- **既有网络与监控债**：新pid ERROR6条TimeoutError；WARNING271含慢巡逻I/O等；`data/metrics_pipeline.jsonl`等append文件仍大；`startup_status`后续watchdog写不带上限就绪字段；均非本轮引入、不阻断放行。
+- **既存r85测试**：仍唯一失败，来自`qbot/live_runner.py`额外写L0状态文件；本轮未触qbot，新增可归因失败0。
+
+## 五、改动与验证结果
+
+| 项 | r200 | r201 | r202 |
+|---|---|---|---|
+| 提交 | `c793290` | `0c7d8b0` | `46045da` |
+| 改动 | 新`kernel/ghost_close_guard.py`117行；`_ghost_cleanup.py`接线12行 | `services/signal_processor.py`冲突判据+10 LOC | `kernel/external_trade_flow.py`+26 LOC；`_executor.py`宽限180→600；`global_risk.py`注释同步 |
+| 新增测试 | 16例 | 10例 | 6例 |
+| 定向 | 合并47 passed；更广 ghost/reconcile/tracking 238 passed | r201 10 passed；signal/HLS 7文件100 passed | r2026 passed；相关合并61 passed；更广 external/ownership276 passed |
+| 全量 | 1 failed（仅既有r85）/9432 passed/1 skipped/779.76s | 1 failed（仅既有r85）/9442 passed/1 skipped/916.20s | 首跑7 failed（6条r49证据未入库，staged后28 passed；1条既有r85）/9442 passed；复核最终 **1 failed（仅既有r85）/9448 passed/1 skipped/73 warnings，911.70s** |
+| 复杂度 | 592文件/275326 LOC；基线按授权刷新 | 592文件/275336 LOC；基线刷新 | 592文件/275362 LOC；基线刷新 |
+
+- 全量命令按契约：`.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/integration/test_capital_integration.py`。r200/r201/r202最终HEAD测试数逐轮精确增加16/10/6；唯一失败始终是既有r85（`writers=['core/kill_switch.py','qbot/live_runner.py']`），本轮无归因新增失败。
+- 六项门禁最终均PASS：complexity_freeze（592/275362）、architecture_metrics（包21/环1）、blocking_rest_guard（存量9/敏感41）、dependency_guard（反向边0）、init_residue_guard（违规0）、order_mutation_audit --check（63调用点/unguarded0）；commit-msg-guard与ledger_row_gate结构/证据闭合均PASS。
+- **部署实证**：`fb4e9d3` 为装载前最终文档提交，包含全部三代码提交。旧栈停前新增XRP保护仓及停栈init残留如第二节；因用户已明确批准并确认交易所SL＋3TP完整，执行带保护仓滚动重启。boot指纹 `commit=fb4e9d3 role=engine pid=27320 recorded_at=16:07:47 tree_clean=true dirty_count=0 config_dirty=[] stop_inflight_count=1`；观察31样本全绿，gate自愈，r200/r202自然确认，r201待续；回滚未触发、未push。
+
+## 六、今日计划
+
+1. **继续观察新栈 pid27320 / boot fb4e9d3**：下一笔自然开仓确认r199条件单保护持续正常；下一次策略动态时间/停滞退出核对是否不再出现`Signal conflict`且执行器收到reduce-only平仓并准确入账（r201自然验证）；每次条件SL/TP或本地平仓后核对 external realized/fills保持0，尤其book宽限尾过期后（r202）；若本地平仓单在途，核对`Ghost close deferred`与最终账务无0计（r200）。
+2. **残余优化候选**：若r201下一次自然退出仍失败，按P1回退/修复；评估r200后的O3账单回填路径与`trades/trade_records`费用/PnL口径统一；继续评估HLS在修复后自然样本的盈亏期望与参数；排查既有API TimeoutError/慢I/O；评估append文件有界轮转、startup_status就绪字段保留、归属历史持久化以覆盖>600s首次可见前断流。
+3. **人工决策**：无紧急事项；需要再改实盘环境、密钥或大额资金口径时单独告警确认。本轮未修改策略参数/config，仅执行已授权的软件开发、验证与带保护仓滚动装载。

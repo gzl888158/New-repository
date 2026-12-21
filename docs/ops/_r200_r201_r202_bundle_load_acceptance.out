@@ -1,0 +1,80 @@
+【r200+r201+r202 装载验收证据（stop.py → 独立复核 → WMI start.py → 15分钟观察期）】
+生成时间：2026-12-21T16:23:29
+授权：用户「按计划执行」；r200提问明确选「授权装载（推荐）」；r201期间对带仓滚动重启明确选「批准带仓装载（推荐）」。
+代码提交：r200 c793290、r201 0c7d8b0、r202 46045da；装载前 HEAD/ boot commit fb4e9d3（含三者）；回退点39a3f56。
+
+一、停止与独立复核
+============================================================
+  OKX 量化交易系统 - 停止脚本
+  时间: 2026-12-21 16:07:17
+============================================================
+
+[0/4] 停栈前在途单普查...
+      [CRITICAL] 停栈时账本有 1 笔在途（无回执 1），最可能成为残留: evt-mxwzs09g-00258 status=init age=0.6s
+                 新栈启动同步会 fail-closed 关闸，预计 608s 后才重开 → 期间不出单属预期，标记见 E:\新建文件夹\okx_quant_trading\data\stop_inflight.json
+
+[1/4] 请求退出（Windows 为硬终止）...
+      通知 6 个进程退出...
+      等待进程退出（最多 10 秒）...
+      全部已退出
+
+[2/4] 跳过（无残留进程）
+
+[3/4] 清理残留文件...
+      已清理: data/app.lock
+      已清理: data/heartbeat.json
+      已清理: data/startup_status.json
+
+[4/4] 验证端口释放...
+      端口 8080: 已释放
+
+============================================================
+  系统已停止
+============================================================
+
+  [OK] 无本项目残留进程，8080 端口已释放
+  [OK] 可以安全启动
+
+按 Enter 退出...
+独立复核：stack_python_count=0；port8080_listeners=0；data/app.lock、heartbeat.json、startup_status.json均不存在；stop_inflight.json存在：停栈16:07:18捕获1笔本地init evt-mxwzs09g-00258 XRP buy pos_side short qty2.8（无exchange_order_id/clOrdId），expected_selfheal608s。
+停后交易所只读：is_testnet=False；positions=1 [XRP-USDT-SWAP]；pending_orders=0；algo_conditional=4；PROBE_OK。该仓为16:05:00 trend short XRP 0.07@0.7691（margin2.69U，2x），SL0.7938＋TP0.7643/0.7585/0.7520均已挂出（algo IDs 4205642268151623681/4205642405255032833/4205642902900813825/4205643088423268353），交易所保护单不随引擎停止撤销；用户事先已批准带保护仓滚动重启。
+
+二、启动与指纹
+启动：Invoke-CimMethod Win32_Process Create ReturnValue=0，launched_pid=7124，venv python start.py，cwd仓库根。
+boot_fingerprint：{"commit": "fb4e9d3", "config_dirty": [], "dirty_count": 0, "dirty_py": [], "dirty_py_truncated": 0, "epoch": 1797840467.599357, "pid": 27320, "python": "3.12.4", "recorded_at": "2026-12-21T16:07:47", "role": "engine", "stop_inflight_count": 1, "stop_inflight_expected_selfheal_s": 608.0, "stop_inflight_residue_count": 1, "stop_inflight_worst_trace": "evt-mxwzs09g-00258", "stopped_at": "2026-12-21T16:07:18", "tree_clean": true, "tree_digest": "clean", "tree_gaps": [], "writer": "utils/boot_fingerprint.write_boot_fingerprint"}
+启动就绪快照：phase=running, main_ready=true, dashboard_ready=true, startup_elapsed_seconds=10, started_at=2026-12-21T16:07:42.800842, launcher_pid=17532, parent_pid=7124, dirty_tree.clean=true。 watchdog后续周期写保持phase=running/restart_count=0/dirty_tree.clean=true。
+新栈8个python角色：start wrapper7124→real17532；watchdog wrapper2832→real29744；main wrapper22360→real engine27320；dashboard wrapper28528→real10908。
+
+三、15分钟观察期（16:07:55～16:22:55，30s，共31样本）
+全部样本：HTTP status={'ok': 31}；trading_engine={'healthy': 31}；watchdog={'running': 31}；restart_count=[0]。
+首样本16:07:55为新旧writer切换过渡：heartbeat pid27320但risk仍是旧pid7492文件值(engine_equity=419.109170310051, external=-0.579777/18)；不作为新栈读数。
+稳定样本16:08:26～16:22:55共30个：pid=[27320]，status=['running']，heartbeat_age∈[5,7]s，is_paused=[False]，raw==engine_equity∈[418.52924242,418.53399681]，external_realized=[0]，external_fills=[0]，last_error=[None]。
+持仓/归属时间线：16:07:55～16:10:56 positions=1、book=[XRP-USDT-SWAP]；16:11:26起 positions=0；16:20:57起 book=[]（600s宽限尾过期）；稳定期（16:08:26起）全程 ext realized/fills=0。宽限尾过期后旧成交仍在最近页而 external仍0，是r202的自然实盘正面证据。
+
+四、自然实盘功能验收（r200/r201/r202）
+- r200（在途平仓守卫）：16:08:54.479 新pid27320 DEBUG `Ghost close deferred: in-flight closing order for XRP-USDT-SWAP side=short id=4205638834493042689`；16:08:56.799 `Position partially closed: XRP ... closed 3.0000, remaining 4.0000, PnL:0.0021`；16:10:28.252 `Ghost close backfilled from bills ... pnl=0.0033 (3 bill(s))`，16:10:28.263 `Position fully closed ... gross0.0033 fee0.0027 net0.0006 reason=recovered_close`，16:10:28.267累计pnl0.0021+0.0006=0.0027 fees0.0049。trades trade_id4205638834493042689 short XRP entry16:03:30 exit16:10:28 net0.00061 reason recovered_close；trade_records同id closed pnl0.00271 fees0.00492。r200明确延后抢跑、真实部分/全部成交得以回填；之后交易所positions0。
+- r202（首次观测定案）：16:07:58.723 启动首次poll读取OKX最近页25笔全部为boot前历史（`新增框架外成交25笔，boot以来累计净盈亏+0.0000`）；之后扫描old25被标记observed，新增external日志不再出现。natural XRP close产生的新fill在XRP仍book/宽限窗时首次被见→归engine；16:20:57 book已空（600s尾过期）之后持续到16:23 ext realized0/fills0/last_new_count0/foreign_upl0/last_errornull，旧引擎成交未被重判external。旧pid7492同boot曾错为-0.579777/18而raw418.52939 vs engine419.10917；新栈raw==engine418.52924，权益口径恢复。
+- r201（动态exit冲突）：新pid至16:23:02统计 `Signal conflict`=0、`平仓信号`=0；观察窗无策略动态时间/停滞退出自然事件，因此r201仅完成10例单测与同批装载（前序自然旧pid发生3次被拒），自然策略主动退出实盘确认留待后续巡检。
+
+五、最新风控/资金与日志统计（16:23快照）
+risk：{"consecutive_losses": 0, "current_drawdown": 1.135590773909437e-05, "current_equity": 418.52924398057564, "daily_pnl": -0.0015342427747668808, "effective_peak": 418.53399681402914, "engine_equity": 418.52924398057564, "hourly_pnl": -0.0015342427747668808, "is_paused": false, "last_update": "2026-12-21T16:23:24.823919", "pause_reason": null, "weekly_pnl": -0.0015342427747668808}
+external：{"account_engine_includes_external": true, "enabled": true, "engine_book_symbols": [], "engine_equity": 418.529244, "engine_peak_equity": 426.104847, "fills_since_boot": 0, "foreign_unrealized_pnl": 0.0, "foreign_upl_source": "account_tick", "last_error": null, "last_new_count": 0, "last_poll_wall": 1797841400.9364307, "poll_count": 34, "poll_interval": 20.0, "realized_since_boot": 0, "ringfenced_equity": 0.0}
+position_state.account_risk：{"available_balance": 418.51064152326575, "drawdown_pct": 0.02517375496238417, "margin_ratio": 0.0, "position_count": 0, "risk_level": "normal", "total_equity": 418.5292496580098, "unrealized_pnl": 0.0, "used_margin": 0.0} positions={}
+heartbeat：{"last_update": "2026-12-21T16:23:19.984634", "pid": 27320, "start_time": "2026-12-21T16:07:48.786753", "status": "running", "thread_count": 23, "uptime_seconds": 931.2}
+kill_switch_state.enabled=False（未触碰）
+
+新pid27320日志（至16:23:02）：行数3212；级别 INFO1149/DEBUG1770/WARNING271/CRITICAL16/ERROR6。
+ERROR 6条均为既有网络 TimeoutError（对账取orders、账户风控检查3次、全量持仓同步、持仓同步）；CRITICAL 16＝#486启动种子权益1＋停栈init residue dirty相关3（order_dirty告警/alert_manager/启动同步暂停新委托）＋#129手动豁免无持仓liveness 11 symbol＋发布汇总1。
+init residue自愈证据：16:17:23.924 transition evt-mxwzs09g-00258 init→rejected；16:17:23.928 init residue→rejected；16:17:28.585 `[order_persistence] trading gate OPENED`（无人工干预）。之后新信号正常进入门槛（ARB HLS cooldown/decision reject），未见异常委托。
+r200/r201/r202目标错误：name strategy_name is not defined=0、tp_sl_error=0、LIQUIDATION WARNING/IMMINENT=0、skipped:foreign_position/[#497]误识别=0、Traceback=0。
+
+六、装载后交易所只读探测（16:23）
+is_testnet= False
+positions= 0 []
+pending_orders= 0
+algo_conditional= 0 algo_oco= 0 algo_trigger= 0
+totalEq= 418.16513962933266
+PROBE_OK
+
+七、结论
+PASS（带保护仓滚动装载稳定）：boot fb4e9d3包含r200/r201/r202代码；tree_clean=true；ready elapsed10s；15分钟31样本全部 ok/healthy/running/restart0。旧风险文件在新栈首个稳定样本起被新writer覆盖：raw==engine、external realized/fills=0、无暂停；已持仓XRP部分/全部平仓期间r200守卫实际延后抢跑并最终按真实账单回填，r202旧成交在宽限尾过期后未被重判external；init residue按预期fail-closed后608s内自愈开闸。回滚未触发。残余：r201待自然策略主动退出实盘验证；既有网络超时与慢I/O仍存在；本次未人工下单/撤单/划转/补挂、未触碰密钥/手动仓、未push。

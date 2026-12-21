@@ -125,6 +125,25 @@ class PostOrderOpsMixin:
                     )
                 except Exception as e:
                     logger.debug(f"TP/SL error alert failed: {e}")
+            # r199：异常路径也必须进入保护恢复。旧行为只告警就返回，r197 NameError 期间
+            # 新仓完全没有 TP/SL、也没有重试/紧急止损；与部分失败路径共用同一兜底。
+            failed_sl = bool(order_data.get("stop_loss"))
+            failed_tp = bool(order_data.get("take_profit"))
+            if failed_sl or failed_tp:
+                try:
+                    if failed_sl:
+                        await self._place_emergency_stop_loss(order_data, symbol)
+                    task = asyncio.create_task(
+                        self._retry_conditional_orders_background(
+                            order_data, exchange_order_id, symbol, failed_sl, failed_tp
+                        )
+                    )
+                    self._tp_sl_background_tasks.add(task)
+                    task.add_done_callback(self._on_tp_sl_task_done)
+                except Exception as recovery_error:
+                    logger.error(
+                        f"Conditional-order exception recovery failed for {symbol}: {recovery_error}"
+                    )
 
     def _on_tp_sl_task_done(self, task: asyncio.Task):
         """P0-2: TP/SL 后台任务完成回调 — 记录异常并从追踪集合中移除"""
@@ -246,4 +265,3 @@ class PostOrderOpsMixin:
                 )
         except Exception as e:
             logger.debug(f"Emergency SL placement skipped for {symbol}: {e}")
-

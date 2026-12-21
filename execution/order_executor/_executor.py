@@ -13,6 +13,7 @@ from loguru import logger
 from kernel.capital_attrition_analyzer import CapitalAttritionAnalyzer
 from kernel.direction_unifier import DirectionUnifier
 from kernel.event_id import EventContext
+from kernel.external_trade_flow import NON_ENGINE_STRATEGIES
 from kernel.order_fingerprint_masker import OrderFingerprintMasker
 from kernel.unified_layer import EventType
 from kernel.independent_lane import is_independent_lane_strategy, lane_max_positions
@@ -128,6 +129,11 @@ class OrderExecutor(
         }
         self._position_strategy_map: Dict[str, str] = {}  # symbol -> strategy_name
         self._position_entry_time: Dict[str, datetime] = {}  # symbol -> entry_time
+        # r199（#497）：引擎归属的短时记忆——引擎仓在 position_state.json 落盘前
+        # 以及条件单平仓成交以空 clOrdId 被轮询到之前，不能被当作跟单外部仓。
+        self._engine_ownership_recent: Dict[str, float] = {}
+        self._engine_ownership_grace_sec = max(0.0, float(
+            config.get("execution", {}).get("engine_ownership_grace_sec", 180.0) or 0.0))
         self._min_hold_minutes = config.get("trading", {}).get("min_hold_minutes", 5)
         # R38: 杠杆设置缓存 — 同 symbol+pos_side 已设相同杠杆时跳过 REST
         self._leverage_cache: Dict[str, Tuple[int, float]] = {}  # {symbol_pos_side: (leverage, timestamp)}
@@ -360,6 +366,49 @@ class OrderExecutor(
         self._sent_clordids_lock = threading.Lock()  # P3: 保护幂等键缓存跨 worker 并发访问
         self._clordid_cache_max = exec_cfg.get("clordid_cache_size", 1000)
         self._clordid_cache_ttl = exec_cfg.get("clordid_cache_ttl_sec", 3600)
+
+    def engine_ownership_symbols(self, now: Optional[float] = None) -> Set[str]:
+        """r199（#497）：实时引擎归属品种集（含 180s 宽限尾）。
+
+        仅凭 position_state.json 判断归属有两个缺口：
+        1. PositionManager 每 60s 才落盘，新开引擎仓在 GlobalRisk/AccountManager 眼中
+           会短暂“不存在”，被误判 foreign_position → 该减仓时不减、条件单心跳不补挂；
+        2. OKX 条件单触发后的成交 clOrdId 为空，成交轮询晚于本地平账时也会被误归外部，
+           导致引擎自己的亏损从风控权益里被扣掉。
+
+        这里用 OrderExecutor 已知的实时证据补齐：非 reduce-only 的活跃引擎单（下单即
+        归属）＋ TradeJournal 的引擎未平仓快照（成交即归属），并对刚消失的品种保留
+        与外部成交轮询周期匹配的宽限尾。可疑时宁可算引擎（模块头“单向保守”）。
+        """
+        now = time.monotonic() if now is None else float(now)
+        owned: Set[str] = set()
+        for info in list(getattr(self, "_active_orders", {}).values()):
+            if info.get("reduce_only"):
+                continue
+            symbol = str(info.get("symbol") or "")
+            if symbol:
+                owned.add(symbol)
+        journal = getattr(self, "_trade_journal", None)
+        open_positions = getattr(journal, "_open_positions", {}) if journal is not None else {}
+        if isinstance(open_positions, dict):
+            for symbol, snapshot in list(open_positions.items()):
+                strategy = str(getattr(snapshot, "strategy_name", "") or "").strip().lower()
+                if symbol and strategy not in NON_ENGINE_STRATEGIES:
+                    owned.add(str(symbol))
+        grace = max(0.0, float(getattr(self, "_engine_ownership_grace_sec", 180.0) or 0.0))
+        if grace <= 0:
+            return owned
+        recent = getattr(self, "_engine_ownership_recent", None)
+        if not isinstance(recent, dict):
+            recent = {}
+        for symbol in owned:
+            recent[symbol] = now
+        cutoff = now - grace
+        for symbol, seen_at in list(recent.items()):
+            if float(seen_at) < cutoff:
+                recent.pop(symbol, None)
+        self._engine_ownership_recent = recent
+        return set(recent)
 
 
     async def start(self):
@@ -2544,4 +2593,3 @@ class OrderExecutor(
                 )
             except Exception:
                 pass
-

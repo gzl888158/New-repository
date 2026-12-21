@@ -28,6 +28,7 @@ from core.kill_switch import KillSwitch
 from core.risk_gate_l0_chain import RiskGateAuthorizationMixin
 from utils.helpers import safe_float, safe_finite, safe_div
 from kernel.independent_lane import is_independent_lane_strategy, lane_total_position_value
+from kernel.leverage_risk import leverage_liquidation_thresholds
 
 
 # ============================================================================
@@ -583,7 +584,13 @@ class PositionRiskChecker:
 
             # 1. 爆仓价格预警
             liq_dist = pos["liq_distance"]
-            if liq_dist < self._liquidation_critical_pct:
+            # r199：20x 的名义强平缓冲只有 ~4%，固定 5%/10% 会把它一开仓就判死刑。
+            # 高杠杆按名义缓冲缩窄；普通杠杆取原基线（逐值不变）。
+            _liq_crit, _liq_warn, _ = leverage_liquidation_thresholds(
+                pos.get("leverage"), self._liquidation_critical_pct,
+                self._liquidation_warning_pct,
+            )
+            if liq_dist < _liq_crit:
                 results.append(RiskCheckResult(
                     RiskLayer.L3_POSITION, False, RiskAction.CLOSE_ALL,
                     f"危急: {symbol} 距强平仅{liq_dist*100:.2f}%，立即平仓",
@@ -591,7 +598,7 @@ class PositionRiskChecker:
                      "action": "close_all"}
                 ))
                 continue
-            elif liq_dist < self._liquidation_warning_pct:
+            elif liq_dist < _liq_warn:
                 results.append(RiskCheckResult(
                     RiskLayer.L3_POSITION, False, RiskAction.REDUCE,
                     f"警告: {symbol} 距强平{liq_dist*100:.2f}%，减仓50%",

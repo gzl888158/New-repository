@@ -22,6 +22,7 @@ from kernel.manual_override_scope import (
     set_protected_symbols,
 )
 from kernel.manual_protection_status import manual_protection_summary
+from kernel.leverage_risk import leverage_liquidation_thresholds
 from kernel.order_ownership import build_own_clordid
 # #354：暂停所有权与解除资格是行为契约，字符串与谓词只允许一把尺子（utils 不反向依赖 risk）。
 from utils.pause_ownership import (  # noqa: E402
@@ -177,7 +178,7 @@ class GlobalRiskControl:
         self._external_trade_tracker = ExternalTradeTracker(
             okx_client,
             boot_ts=self._boot_ts,
-            book_provider=self._engine_book.symbols,
+            book_provider=self.engine_book_symbols,
             poll_interval=float(_ext_cfg.get("poll_interval", 20.0)),
             retention_days=int(_ext_cfg.get("retention_days", 8)),
             enabled=self._external_pnl_exclusion_enabled,
@@ -319,15 +320,28 @@ class GlobalRiskControl:
         """r117d（#503）：引擎持仓台账品种集（供 AccountManager 同段归属计算）。
 
         与 `_check_position_risk` 用的是同一个 EngineBookReader（30s TTL），
-        保证账户 tick 与 5s 持仓环看到的是同一本台账。
+        并合并 OrderExecutor 的引擎归属快照（已受理开仓单 + 成交流水 + 180s
+        宽限尾，r199）：position_state.json 每 60s 才落盘，仅靠它会把刚开的
+        引擎仓误判成跟单外部仓。reader 不可读仍返回 None（fail-safe 不隔离）。
         """
         reader = getattr(self, "_engine_book", None)
         if reader is None:
             return None
         try:
-            return reader.symbols()
+            book = reader.symbols()
         except Exception:  # noqa: BLE001
             return None
+        if book is None:
+            return None
+        executor = getattr(self, "_order_executor", None)
+        provider = getattr(executor, "engine_ownership_symbols", None)
+        if not callable(provider):
+            return book
+        try:
+            provisional = provider() or set()
+        except Exception:  # noqa: BLE001
+            return book
+        return set(book) | set(provisional)
 
     def external_realized_since_boot(self) -> float:
         """r185（#503 配对）：本 boot 框架外已实现盈亏（ExternalTradeTracker 只读读数）。
@@ -395,10 +409,9 @@ class GlobalRiskControl:
         # 归属隔离关闭时台账不具权威性（#497 开关语义）：维持旧行为，不新增跳过类别。
         if not getattr(self, "_external_pnl_exclusion_enabled", False):
             return False
-        reader = getattr(self, "_engine_book", None)
-        if reader is None:
+        if getattr(self, "_engine_book", None) is None:
             return False
-        book = reader.symbols()
+        book = self.engine_book_symbols()
         if book is None:
             return False
         return is_foreign_position(symbol, book)
@@ -1003,9 +1016,8 @@ class GlobalRiskControl:
         diag["engine_peak_equity"] = round(
             getattr(self, "_engine_peak_equity", 0.0), 6)
         try:
-            reader = getattr(self, "_engine_book", None)
-            diag["engine_book_symbols"] = sorted(reader.symbols() or []) \
-                if (enabled and reader is not None) else []
+            diag["engine_book_symbols"] = sorted(self.engine_book_symbols() or []) \
+                if enabled else []
         except Exception:  # noqa: BLE001
             diag["engine_book_symbols"] = []
         return diag
@@ -1442,9 +1454,7 @@ class GlobalRiskControl:
         # #497：引擎自己的持仓台账（跟单仓不在里面）；台账不可读 ⇒ None ⇒ fail-safe
         engine_book = None
         if getattr(self, "_external_pnl_exclusion_enabled", False):
-            _reader = getattr(self, "_engine_book", None)
-            if _reader is not None:
-                engine_book = _reader.symbols()
+            engine_book = self.engine_book_symbols()
 
         for pos_data in positions:
             position = self.okx_client._parse_position(pos_data)
@@ -1506,22 +1516,25 @@ class GlobalRiskControl:
                 if liq_px > 0 and mark_px > 0:
                     # 强平距离 = |mark - liq| / mark
                     liq_distance = abs(mark_px - liq_px) / mark_px
-                    # 距离<3%：极危险，立即全平该仓位（隔离爆仓，不影响其他）
-                    if liq_distance < 0.03:
+                    # r199：高杠杆按名义强平缓冲缩窄阈值；普通杠杆沿用 3%/6%/10%。
+                    _liq_crit, _liq_reduce, _liq_alert = leverage_liquidation_thresholds(
+                        getattr(position, "leverage", 0), 0.03, 0.06, 0.10)
+                    # 低于动态全平线（普通杠杆仍为 <3%）：极危险，立即全平该仓位
+                    if liq_distance < _liq_crit:
                         logger.critical(
                             f"LIQUIDATION IMMINENT: {position.symbol} ({position.side}) "
                             f"mark={mark_px:.4f} liq={liq_px:.4f} distance={liq_distance:.2%}, force closing"
                         )
                         await self._close_position(position)
-                    # 距离<6%：危险，减仓50%降低风险
-                    elif liq_distance < 0.06:
+                    # 低于动态减仓线（普通杠杆仍为 <6%）：危险，减仓50%降低风险
+                    elif liq_distance < _liq_reduce:
                         logger.error(
                             f"LIQUIDATION WARNING: {position.symbol} ({position.side}) "
                             f"mark={mark_px:.4f} liq={liq_px:.4f} distance={liq_distance:.2%}, reducing 50%"
                         )
                         await self._reduce_position(position, 0.50)
-                    # 距离<10%：警告
-                    elif liq_distance < 0.10:
+                    # 低于动态告警线（普通杠杆仍为 <10%）：警告
+                    elif liq_distance < _liq_alert:
                         if self._alert_manager:
                             asyncio.create_task(
                                 self._alert_manager.send_alert(

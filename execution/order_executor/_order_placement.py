@@ -240,6 +240,9 @@ class OrderPlacementMixin:
         entry_price = order_data.get("entry_price") or order_data.get("price")
         direction = order_data.get("direction")
         symbol = order_data.get("symbol")
+        # r199：r197 的 by_strategy 分段止盈需要策略名；此前主路径直接引用未定义局部变量，
+        # 每次开仓后异步 TP/SL 都抛 NameError 并跳过全部条件单。唯一真源＝订单自带归属。
+        strategy_name = str(order_data.get("strategy_name") or "")
 
         # S3: AdaptiveTpSlEngine 主计算路径（开关默认关闭）。
         # 开启后，引擎以 entry_price/direction + 市场状态上下文计算 TP/SL 并覆盖策略传入值，
@@ -406,4 +409,3 @@ class OrderPlacementMixin:
             logger.error(f"Take profit placement FAILED for {symbol} (order {order_id})")
 
         return result
-

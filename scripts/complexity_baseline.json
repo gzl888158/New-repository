@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-21T13:11:19",
+  "generated_at": "2026-12-21T13:37:14",
   "func_soft_limit": 150,
   "file_count": 592,
-  "total_loc": 275326,
+  "total_loc": 275336,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -489,7 +489,7 @@
     "services/regime_provenance.py": 351,
     "services/signal_normalizer.py": 305,
     "services/signal_opening_block.py": 64,
-    "services/signal_processor.py": 2472,
+    "services/signal_processor.py": 2482,
     "services/signal_quality_engine.py": 1427,
     "services/signal_sizing_gate.py": 96,
     "services/spot_carry_cache.py": 116,

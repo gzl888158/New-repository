@@ -2443,10 +2443,20 @@ class SignalProcessor:
 
     async def _check_signal_conflict(self, signal_data: Dict[str, Any]) -> bool:
         symbol = signal_data.get("symbol", "")
-        direction = self._normalize_direction(signal_data.get("direction", ""))
+        raw_direction = str(signal_data.get("direction", "") or "").lower()
+        direction = self._normalize_direction(raw_direction)
         strategy_name = signal_data.get("strategy_name", "")
         signal_type = signal_data.get("signal_type", "").lower()
-        is_close_signal = "close" in signal_type or "take_profit" in signal_type or "stop_loss" in signal_type
+        # r201：与 _process_signal 的平仓口径对齐。策略动态退出是
+        # `*_dynamic_stagnation_exit`/`*_dynamic_time_exit` 并显式带 reduce_only=True；
+        # 旧判据只看 close/take_profit/stop_loss，导致 HLS/trend 的平仓方向恰好与
+        # 自己持仓相反，被这里误判成“反向开仓 signal_conflict”而永久拒绝。
+        is_close_signal = (
+            bool(signal_data.get("reduce_only"))
+            or any(kw in signal_type for kw in (
+                "close", "stop_loss", "take_profit", "reduce", "exit", "liquidation"))
+            or raw_direction in {"close", "reduce", "reduce_only"}
+        )
 
         if not symbol or not direction:
             return True

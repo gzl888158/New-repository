@@ -3584,3 +3584,11 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **⑤ 生效依据**：装载前已直测引擎分档（grid `[0.006,0.0135,0.022]` 不变／trend·ema_trend `[0.01,0.025,0.05]`／缺省回退全局），boot 已重载 8bb6dd2；实盘 TP 距离验证待后续 trend/ema_trend 自然开仓（观察捕获率由 11.1% 是否上升）。
 - **⑥ 残余**：grid 止盈行为零变化已由直测确认；回滚目标 d74d371（未触发）。
 
+## 2026-12-21 r198 grid 信号质量门 0.45→0.35（config-only；commit 7efa51c；用户「长时间没有交易」→选方案 A）
+
+- **① 用户诉求与诊断**：用户报「长时间没有交易」。实测**并非零成交**——最近 6 笔含 HLS/ARB ×3（-0.0028/-0.0098/-0.0104）、trend/SUI +0.0015、sync/USELESS **-13.59**（外部/手动仓同步亏损，非策略）。真因三重叠加：市场低波动（`Low volatility detected`）、grid 信号质量 0.42–0.48 系统低于门槛、`Grid rebuild suppressed` 限流。今日 21 万行日志拒单：`quality` **10085**、`cooldown` 4537、`risk_gate` 1118、`regime_gate` 58（r193 的 0.52 已使 regime_gate 从数百降至 58）。
+- **② 门槛公式（代码核实）**：`_grid_strategy.py:973-983` `_effective_sell_threshold = min_signal_quality(0.45) + short_premium(0.10) + high_risk_margin - relaxation = 0.55`，卖（做空）侧天生多 0.10 溢价；grid 实测 effective_quality 0.42–0.47，故卖侧永拒、买侧多在 0.45 线下。
+- **③ 改动（config 1 处）**：`strategies.grid.min_signal_quality` **0.45→0.35**（买侧基准下调，卖侧随之 0.55→0.45）。备份 `backups/config_pre_r198_grid_quality_20261221_111645.yaml`，回滚点 a334267。
+- **④ 验证**：CONFIG OK（grid.min_signal_quality=0.35；ConfigConsistencyGuard 报「较基线下降 22.2%」为预期漂移 WARNING）；grid 相关单测 **409 passed**；全量回归 **2 failed／9396 passed／1 skipped（504s）** 与基线完全一致（仅 py-mutation-guard UTF-8、r85 killswitch 两项既有），新增可归因 **0**；提交 7efa51c，guard PASS。
+- **⑤ 预期与风险**：买侧门槛 0.35、卖侧 0.45，grid 当前质量 0.42–0.48 可部分通过，交易频率应回升；grid 30 天胜率 60%/PF1.89 为正期望，但低波动下单笔利润可能 < 手续费，需观察「成交数 vs 净 PnL」是否同向改善。未装载——engine pid 24336 仍跑 r197（boot 8bb6dd2），需用户授权 stop→start。若恢复过度（滥开低质量单），回滚至 0.45。
+

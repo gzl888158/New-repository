@@ -1,0 +1,56 @@
+【r203 最近十笔自动开单深度审计证据（只读；实际成交口径）】
+生成时间：2026-12-21 16:44（Asia/Shanghai）
+口径：最近十笔“真实有成交的引擎自动开仓”，按OKX /api/v5/trade/fills实际成交时间倒序；排除外部/手动成交、reduce-only平仓/TP/SL/risk_l3、rejected/canceled零成交尝试（如13:50:31 HLS SUI long81 canceled、12:51:47/15:38:49趋势拒单等）。实际净盈亏=全部开平仓fillPnl之和+全部fee之和（fee为负=成本）；持仓秒=首笔开仓fill到末笔平仓fill。对账使用只读OKX fills共273笔，不打印密钥。
+数据源：data/orders.db（成交开仓订单）、data/trading.db trades/trade_records（对照）、OKX /api/v5/trade/fills（实际成交/费用权威对账）。
+
+一、逐笔实际成交对账（最新→较早）
+序号 | 开仓成交时刻 | 策略 | 标的 | 方向 | 开仓均价 | 平仓均价 | 数量(币) | 名义USDT | 保证金USDT | 持有s | 毛PnL | 实际费用 | 实际净PnL | 名义ROI | 保证金ROI | 引擎exit_reason
+01 | 16:04:55 | trend | XRP-USDT-SWAP | short | 0.7691 | 0.76862857 | 7 | 5.3837 | 2.6919 | 311.4 | +0.003300 | -0.003767 | -0.000467 | -0.0087% | -0.017% | recovered_close
+02 | 15:07:51 | high_leverage_scalp | SUI-USDT-SWAP | short | 0.58 | 0.5822 | 80 | 46.4000 | 2.3200 | 1635.2 | -0.176000 | -0.046488 | -0.222488 | -0.4795% | -9.590% | stop_loss(交易所条件SL)
+03 | 13:52:57 | high_leverage_scalp | SUI-USDT-SWAP | long | 0.5854 | 0.5836 | 83 | 48.5882 | 2.4294 | 2910.5 | -0.149400 | -0.048514 | -0.197914 | -0.4073% | -8.147% | recovered_close(交易所条件SL)
+04 | 13:16:27 | high_leverage_scalp | SUI-USDT-SWAP | short | 0.5826 | 0.5848 | 83 | 48.3558 | 2.4178 | 1967.1 | -0.182600 | -0.048447 | -0.231047 | -0.4778% | -9.556% | stop_loss(交易所条件SL)
+05 | 12:29:47 | high_leverage_scalp | SUI-USDT-SWAP | long | 0.5853 | 0.5851 | 33 | 19.3149 | 0.9657 | 23.9 | -0.006600 | -0.019312 | -0.025912 | -0.1342% | -2.683% | stop_loss(risk_l3)
+06 | 12:25:23 | high_leverage_scalp | ARB-USDT-SWAP | long | 0.10939 | 0.10932 | 176 | 19.2526 | 0.9626 | 15.6 | -0.012320 | -0.019246 | -0.031566 | -0.1640% | -3.279% | stop_loss(risk_l3)
+07 | 12:01:23 | high_leverage_scalp | ARB-USDT-SWAP | long | 0.10895 | 0.10893 | 176 | 19.1752 | 0.9588 | 8.1 | -0.003520 | -0.019173 | -0.022693 | -0.1183% | -2.367% | stop_loss(risk_l3)
+08 | 11:50:06 | trend | XRP-USDT-SWAP | short | 0.7648 | 0.7648 | 7 | 5.3536 | 2.6768 | 18.2 | +0.000000 | -0.003748 | -0.003748 | -0.0700% | -0.140% | ghost_close(平仓单实际成交)
+09 | 11:30:57 | trend | XRP-USDT-SWAP | short | 0.7669 | 0.76655714 | 7 | 5.3683 | 2.6842 | 304.5 | +0.002400 | -0.005367 | -0.002967 | -0.0553% | -0.111% | recovered_close(部分TP+余仓条件SL)
+10 | 07:31:15 | trend | XRP-USDT-SWAP | short | 0.7758 | 0.7757 | 7 | 5.4306 | 2.7153 | 27.5 | +0.000700 | -0.005430 | -0.004730 | -0.0871% | -0.174% | dynamic_tp2_sl_uplift_stop
+
+二、按策略/标的汇总（实际口径）
+HLS 6笔：毛PnL -0.530440U，实际费用 -0.201180U，实际净 -0.731620U，实际胜率 0/6；平均持有 1093.4s。
+trend 4笔：毛PnL +0.006400U，实际费用 -0.018312U，实际净 -0.011912U，实际胜率 0/4；平均持有 165.4s。
+SUI-USDT-SWAP 4笔：毛 -0.514600U，费 -0.162760U，净 -0.677360U
+ARB-USDT-SWAP 2笔：毛 -0.015840U，费 -0.038420U，净 -0.054260U
+XRP-USDT-SWAP 4笔：毛 +0.006400U，费 -0.018312U，净 -0.011912U
+合计10笔：毛PnL -0.524040U，实际费用 -0.219492U，实际净 -0.743532U；实际盈利0/10。费用占净亏损 29.5%，毛亏占 70.5%；HLS净亏占全部 98.4%，SUI四笔净亏 -0.677360U 占 91.1%。
+
+三、引擎库与交易所实际对账（同一组10个开仓订单）
+trades.pnl_usdt合计=-0.770233U（与实际差-0.026701U）；trades.win标记=1笔（标赢的是T1 4205638834493042689，实际净-0.000467U为负）；trade_records.pnl-fees合计=-0.802329U（与实际差-0.058797U）；trade_records.fees合计=0.219123U，交易所实际费用=0.219492U；trades.fees合计=0.109502U仅约实际一半。
+逐笔差异：
+ 01 XRP-USDT-SWAP 实际-0.000467 | trades.pnl_usdt +0.000610 | trades.win 1 | trade_records.pnl +0.002710 fees 0.004920 pnl-fees -0.002210 | exit recovered_close
+ 02 SUI-USDT-SWAP 实际-0.222488 | trades.pnl_usdt -0.241048 | trades.win 0 | trade_records.pnl -0.199288 fees 0.046488 pnl-fees -0.245776 | exit stop_loss(交易所条件SL)
+ 03 SUI-USDT-SWAP 实际-0.197914 | trades.pnl_usdt -0.173619 | trades.win 0 | trade_records.pnl -0.173619 fees 0.048514 pnl-fees -0.222133 | exit recovered_close(交易所条件SL)
+ 04 SUI-USDT-SWAP 实际-0.231047 | trades.pnl_usdt -0.250389 | trades.win 0 | trade_records.pnl -0.182600 fees 0.048447 pnl-fees -0.231047 | exit stop_loss(交易所条件SL)
+ 05 SUI-USDT-SWAP 实际-0.025912 | trades.pnl_usdt -0.033638 | trades.win 0 | trade_records.pnl -0.006600 fees 0.019313 pnl-fees -0.025913 | exit stop_loss(risk_l3)
+ 06 ARB-USDT-SWAP 实际-0.031566 | trades.pnl_usdt -0.037508 | trades.win 0 | trade_records.pnl -0.012320 fees 0.019246 pnl-fees -0.031566 | exit stop_loss(risk_l3)
+ 07 ARB-USDT-SWAP 实际-0.022693 | trades.pnl_usdt -0.028604 | trades.win 0 | trade_records.pnl -0.013106 fees 0.019177 pnl-fees -0.032283 | exit stop_loss(risk_l3)
+ 08 XRP-USDT-SWAP 实际-0.003748 | trades.pnl_usdt +0.000000 | trades.win 0 | trade_records.pnl +0.000000 fees 0.001071 pnl-fees -0.001071 | exit ghost_close(平仓单实际成交)
+ 09 XRP-USDT-SWAP 实际-0.002967 | trades.pnl_usdt -0.000283 | trades.win 0 | trade_records.pnl +0.000917 fees 0.006517 pnl-fees -0.005600 | exit recovered_close(部分TP+余仓条件SL)
+ 10 XRP-USDT-SWAP 实际-0.004730 | trades.pnl_usdt -0.005755 | trades.win 0 | trade_records.pnl +0.000700 fees 0.005430 pnl-fees -0.004730 | exit dynamic_tp2_sl_uplift_stop
+补充：07:20:21的前一笔XRP开仓（4204585811222179841，不属于本十笔）在trades表被拆成420458...与420460...两条同entry_time记录；后者trade_id与07:31实际开仓order id重叠，qty9/entry0.776175混合了前仓，显示FIFO/聚合污染。DB的pnl字段有的为毛值、有的已扣平仓费，语义混用。
+
+四、入场质量/成本结构/退出观察
+- 最近十笔全部为限价开仓实际成交；HLS六笔全部亏损：先3笔（H6 12:01、H5 12:25、H4 12:29）在旧L3阈值时代8.1–23.9秒被risk_l3强平，价格只逆向约0.018%–0.064%，毛亏合计仅-.02244U，但实际双边费用-.057732U占净亏-.080172U的72.0%；随后3笔（H3/H2/H1）在r199阈值生效后持有27–48.5分钟，均触及策略止损，毛亏-.176/-.1494/-.1826，实际净-.231047/-.197914/-.222488。
+- H1/H2/H3引擎MFE分别约+0.064/+0.1328/+0.0996U，对应最大有利价格仅约0.14%/0.27%/0.21%（按名义），连首档近端TP约0.6%的距离都没有走到，之后全部回吐并打到约0.31%–0.36%的止损；1.6R保本/追踪未武装，MR/回归预期未兑现。HLS盈亏平衡约需覆盖≈0.10%名义的双边手续费，实际每笔净亏0.118%–0.480%名义（20x保证金口径约2.37%–9.59%）。
+- trend四笔毛利合计+0.0064U本可为正，但实际费用-0.018312U使净-0.011912U；每笔名义仅5.35–5.43U、2x，费用约占名义0.07%–0.10%，大于实现的有利波动。最后一笔16:04趋势XRP开仓后由新引擎恢复并分批TP reduce-only与余仓交易所条件单退出，实际汇总净-0.000467U，但trades库标win=1/+0.000610U，属假阳性。
+- AGI决策上下文：六个HLS的decision_context均为 requested_direction与入场一致但 direction="neutral", direction_accepted=false, reasons含weak_adx:1H/weak_direction/timeframe_conflict, risk_flags=["path_evidence_insufficient"], regime=range_bound, calibration_status=insufficient_samples, calibration_sample_count=0, net_ev_usdt=null；仍按HLS策略本地门槛开仓。库内近80笔HLS：accepted=false 21笔合计pnl_usdt -1.4551U仅1胜，accepted=true 3笔合计-0.0229U 0胜；旧missing3笔+0.7187U为无上下文早期样本。样本小、为描述性相关，但方向未获确认与HLS亏损高度同向。trend的neutral/false不应直接类推（其近80笔accepted=false仍微正）。
+
+五、系统状态（分析时）
+- 2026-12-21 16:36:12后engine pid27320、watchdog、dashboard全部不在；data/app.lock、heartbeat.json、startup_status.json被清理；端口8080无监听；trading日志与main_stderr在16:36:12同一秒硬截断、无Python traceback/关机日志；符合外部执行stop.py清理特征，无法从日志确定操作者。交易所只读 positions=0/pending=0/algo=0，无资金暴露。最后risk writer27320 last_update16:35:59：engine_equity=raw418.52923134、effective_peak418.53399681、daily_pnl=-0.00154688、pausedfalse、external0/0；停机后不再更新。本审计只读，未重启/改配置/下单。
+
+六、建议优先级
+1) 最高：暂停HLS实盘或至少对HLS硬门控 direction_accepted=true，直到用新样本/dry-run证明费后正期望；最近6/6 HLS净亏-.73162U且全部direction未确认，当前HLS参数/信号在range_bound呈现明显负期望特征。不要因修复了风控误杀就重启HLS照常跑。
+2) 在恢复交易前先修/重算PnL归因：以OKX fills的fillPnl+fee为权威基准重建trades.pnl_usdt/trade_records.pnl/fees/win；当前三套口径偏差分别是实际-.743532U vs trades-.770233U vs records pnl-fees-.802329U，且trades.win有1个假阳性，直接喂给自适应学习/参数优化会误训。
+3) 降低HLS费用/换手：双边费≈0.10%名义，20x下每笔~0.02–0.05U，几乎吃掉全部微小波动；若继续HLS，应提高入场选择性、减少超短线反复进出、重新校准TP/时间退出使目标与可实现MFE匹配。
+4) trend仍是“毛利微正、费后微亏”，小名义下费用主导；建议提高最小期望边际/减少频繁小单，保留大趋势仓，不以降费用之名降保护标准。
+5) 系统当前离线：若并非操作者有意停止，请确认后按start.py恢复并观察；在是否停用HLS/改参数决策前不建议自动重启实盘。

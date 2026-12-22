@@ -1,0 +1,28 @@
+【r206 通用账户FIFO只读诊断：量化r205十笔之外的剩余历史PnL偏差】
+执行：2026-12-22 09:23～09:35 Asia/Shanghai；全栈仍离线0进程；只读OKX fills快照+只读trading.db，未写数据库/未启动。
+提交：ed6e547（scripts/ops/audit_fills_fifo.py + 4例测试）。证据：docs/ops/_r206_fills_fifo_readonly_audit.out、docs/ops/_r206_fills_fifo_audit_regression.txt。
+
+一、目的/方法
+- r205仅回填r203人工核验十笔；本轮为评估“其余历史是否也有账实偏差”，新增通用只读诊断，不做自动回填。
+- 输入为r203取得的只读OKX /api/v5/trade/fills快照273笔（成交时间2026-12-18 17:15:33～2026-12-21 16:10:07 Asia/Shanghai）。
+- 按ts升序、账户net-mode从0仓做FIFO开仓lot：每笔fill实际fillPnl、fee按成交数量比例分摊给被平仓lot，开仓fee归对应entry order；同一order多次fill聚合。完全平仓(fully_closed)才参与真值比较；未平剩余、无entry lot的orphan、unlocal均显式报告，不猜策略、不把外部/手动成交归给本地策略。
+- 不写DB、不自动修复。用途是残余量化与后续通用归属设计，不能用本诊断直接覆盖旧行。
+
+二、实际结果（273fills快照）
+- 识别entry orders57个；fully_closed56个；1个BTC-USDT-SWAP 0.02张仍open（4199969322171084801，未纳入闭环真值）；orphan closings0。窗口内净仓最终只剩该BTC0.02。
+- 全部56个fully closed账户FIFO实际净=-76.39077770U（gross=-55.15136000U、fee_cost=21.23941770U）；其中24个entry order在本地trades无对应行，合计净-75.46639894U，这些包含外部/手动/同步UUID/窗口外等，**不归因本机策略**。
+- 本地trade_id匹配到entry order的32个：实际FIFO净合计 **-0.92437876U**，本地trades.pnl_usdt合计 **-0.42654507U**；本地比实际少亏/高估 **+0.49783369U**。
+- 32个中仅 **10个相等**（正是r205回填的十笔，实际=本地=-0.74353193U）；其余 **22个不相等（差>5e-7）**：这些22笔实际FIFO净合计 **-0.18084683U**，本地合计 **+0.31698686U**，本地高估 **+0.49783369U**。
+- 22笔偏差按本地strategy标签分组（仅描述性，旧归属可能也混）：HLS12笔本地+0.318137U vs实际-0.114140U，高估+0.432277U；trend4笔本地+0.052482U vs实际-0.008485U，高估+0.060968U；grid6笔本地-0.053633U vs实际-0.058222U，高估+0.004589U。
+- 例：XRP grid entry4199984772611289089本地+0.00211575 vs实际-0.00067095；trend SUI entry4204432726306828289本地+0.050324 vs实际-0.0034695；HLS SUI entry4204487423956856833本地+0.500135 vs实际+0.1479232；07:20 XRP entry4204585811222179841本地-0.00217476 vs实际-0.00293565。22笔完整清单见审计输出。
+
+三、解释/结论
+- r205修正十笔是真实正确的，但**旧trades.pnl_usdt并非仅那十笔有偏差**；在FIFO/本地匹配子集中，旧账把22笔合计实际小幅亏损-0.18085U记成了盈利+0.31699U。历史策略绩效/参数学习使用旧行可能显著过度乐观，尤其是旧HLS/trend正收益纪录。
+- 该FIFO结果是**账户级经济真值诊断**；历史行可能跨策略/并发/外部单，不能直接断言每笔策略意图归属。24个unlocal净-75.4664U不自动归因。故本轮不把这22笔自动写库，不宣称全库已修复；r205白名单十笔仍唯一已回填行。
+- 后续通用修复应把“交易所账户FIFO/资金费账单权威经济真值”与“策略意图归因”分账存储，影子对账、经人工/规则审核后才回填，并修改在线writer保证future fees/net/win一致。
+
+四、验证
+- py_compile PASS；新增4例纯函数测试通过（多fill聚合/开仓fee分摊、FIFO最老lot优先且未平lot不入真值、flat开始首卖是开空非orphan、mismatch/unlocal不自动归因）。
+- 六门禁全PASS：complexity592文件/275362 LOC（诊断脚本在scripts，不计生产LOC）、architecture21包/环1、blocking9/41、dependency0、init_residue0、order_mutation63/unguarded0。
+- 最终全量：**1 failed（仅既有r85）/9462 passed/1 skipped/96 warnings，766.06s（12:46）**；较r2059458精确+4新例，无新增归因失败。
+- 仍全栈离线、未启动实盘/未改config或密钥/未交易；隔夜外部ONDO净亏196.8268U重大告警与启动确认仍待用户。目标保持active，不宣称通用在线PnL已完全修复或r204已实盘装载。

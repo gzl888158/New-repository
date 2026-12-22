@@ -1,0 +1,32 @@
+﻿READ_ONLY_FIFO_AUDIT entry_orders=57 closed_entries=56
+orphan_closings=0 remaining_open={"BTC-USDT-SWAP": 0.019999999999999574}
+fully_closed_actual_net=-76.39077770 gross=-55.15136000 fee_cost=21.23941770
+local_matched=32 reconciled_equal=10 mismatches_gt_5e_7=22 unlocal_closed=24
+matched_actual_net=-0.92437876 local_pnl_usdt=-0.42654507 local_minus_actual=+0.49783369
+
+MISMATCHES (true FIFO net vs local trades.pnl_usdt):
+2026-12-19 17:15:00 -> 2026-12-19 18:21:38 XRP-USDT-SWAP 4199984772611289089 grid short contracts=0.07 actual_net=-0.00067095 local=+0.00211575 local_minus_actual=+0.00278670 recovered_close
+2026-12-19 18:50:48 -> 2026-12-19 18:51:29 ARB-USDT-SWAP 4200177665699459075 high_leverage_scalp short contracts=38.2 actual_net=-0.06923177 local=-0.08240313 local_minus_actual=-0.01317136 stop_loss
+2026-12-19 18:52:33 -> 2026-12-19 18:53:17 ARB-USDT-SWAP 4200173158903033857 high_leverage_scalp short contracts=36.9 actual_net=-0.03245613 local=-0.05753042 local_minus_actual=-0.02507429 stop_loss
+2026-12-19 19:13:37 -> 2026-12-19 19:13:59 ARB-USDT-SWAP 4200223594368446465 high_leverage_scalp short contracts=15.3 actual_net=-0.01699677 local=-0.02226548 local_minus_actual=-0.00526871 stop_loss
+2026-12-19 19:23:47 -> 2026-12-19 19:24:09 ARB-USDT-SWAP 4200244045190770689 high_leverage_scalp short contracts=14.8 actual_net=-0.01344876 local=-0.02001286 local_minus_actual=-0.00656410 stop_loss
+2026-12-19 20:01:56 -> 2026-12-19 20:02:28 ARB-USDT-SWAP 4200320861687492609 high_leverage_scalp short contracts=37.1 actual_net=-0.08139437 local=-0.09781206 local_minus_actual=-0.01641768 stop_loss
+2026-12-20 20:01:43 -> 2026-12-20 20:11:05 SUI-USDT-SWAP 4203219539343421441 trend long contracts=9 actual_net=+0.00005670 local=+0.00150870 local_minus_actual=+0.00145200 recovered_close
+2026-12-20 21:24:49 -> 2026-12-20 21:25:01 ARB-USDT-SWAP 4203386845600133121 high_leverage_scalp long contracts=12.7 actual_net=-0.00832294 local=-0.01038085 local_minus_actual=-0.00205791 stop_loss
+2026-12-20 21:31:44 -> 2026-12-20 21:32:01 ARB-USDT-SWAP 4203400751060070401 high_leverage_scalp long contracts=11.8 actual_net=-0.00425754 local=-0.00975066 local_minus_actual=-0.00549312 stop_loss
+2026-12-20 21:37:28 -> 2026-12-20 21:37:54 ARB-USDT-SWAP 4203412287677771777 high_leverage_scalp long contracts=11.6 actual_net=+0.00263204 local=-0.00280790 local_minus_actual=-0.00543994 stop_loss
+2026-12-20 22:01:45 -> 2026-12-20 22:01:56 ARB-USDT-SWAP 4203461197725151233 high_leverage_scalp short contracts=19.4 actual_net=-0.00278972 local=+0.00830999 local_minus_actual=+0.01109971 recovered_close
+2026-12-20 22:18:43 -> 2026-12-20 22:21:57 ARB-USDT-SWAP 4203495350063575041 trend long contracts=5.2 actual_net=-0.00213674 local=+0.00282448 local_minus_actual=+0.00496122 recovered_close
+2026-12-20 23:11:04 -> 2026-12-21 00:09:34 SUI-USDT-SWAP 4203600746681970689 grid short contracts=9 actual_net=-0.01433970 local=-0.01647378 local_minus_actual=-0.00213408 stop_loss
+2026-12-21 00:12:09 -> 2026-12-21 00:55:26 SUI-USDT-SWAP 4203723729815711745 grid short contracts=9 actual_net=-0.00174330 local=+0.00092925 local_minus_actual=+0.00267255 recovered_close
+2026-12-21 00:56:07 -> 2026-12-21 01:37:03 SUI-USDT-SWAP 4203812251339829249 grid short contracts=9 actual_net=-0.04315410 local=-0.04048650 local_minus_actual=+0.00266760 recovered_close
+2026-12-21 01:40:24 -> 2026-12-21 02:46:26 SUI-USDT-SWAP 4203900989256478721 grid short contracts=9 actual_net=-0.00105912 local=-0.00031959 local_minus_actual=+0.00073953 profit_lock_breakeven
+2026-12-21 02:49:12 -> 2026-12-21 03:26:41 SUI-USDT-SWAP 4204039895847251969 grid short contracts=9 actual_net=+0.00274545 local=+0.00060201 local_minus_actual=-0.00214344 profit_lock_breakeven
+2026-12-21 06:04:19 -> 2026-12-21 06:12:05 SUI-USDT-SWAP 4204432726306828289 trend short contracts=9 actual_net=-0.00346950 local=+0.05032407 local_minus_actual=+0.05379357 stop_loss
+2026-12-21 06:29:57 -> 2026-12-21 06:30:12 SUI-USDT-SWAP 4204484327251881985 high_leverage_scalp short contracts=32 actual_net=-0.01222080 local=+0.14762128 local_minus_actual=+0.15984208 stop_loss
+2026-12-21 06:31:29 -> 2026-12-21 06:32:56 SUI-USDT-SWAP 4204487423956856833 high_leverage_scalp short contracts=32 actual_net=+0.14792320 local=+0.50013523 local_minus_actual=+0.35221203 recovered_close
+2026-12-21 07:01:34 -> 2026-12-21 07:02:04 SUI-USDT-SWAP 4204547971218124801 high_leverage_scalp long contracts=49 actual_net=-0.02357635 local=-0.03496591 local_minus_actual=-0.01138956 stop_loss
+2026-12-21 07:20:21 -> 2026-12-21 07:24:35 XRP-USDT-SWAP 4204585811222179841 trend short contracts=0.07 actual_net=-0.00293565 local=-0.00217476 local_minus_actual=+0.00076089 stop_loss
+
+NO_DATABASE_CHANGES: read-only diagnostic; uncertain/unlocal entries are not auto-attributed.
+[exit_code=0]

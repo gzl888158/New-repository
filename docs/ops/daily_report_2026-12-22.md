@@ -110,3 +110,18 @@
 - 系统仍离线，HLS暂停/AGI严格闸门提交6fb140d尚未装载生效；本轮没有启动、没有新pid/健康观察、没有下单撤单划转或改密钥。
 - 用户仍需确认：①隔夜外部ONDO 30x五笔净亏196.8268U是否为本人/已知终端，若不是请立即账户/API安全处置；②是否以当前约221.68 USDT权益启动已暂停HLS的r204栈。确认前不自动启动。
 - 下一轮候选：以新样本/影子对账设计通用真实PnL归属（费用/资金费/分批/FIFO、trades/trade_records/trade journal单源），并继续HLS费后正期望校准；在用户确认后完成r204/r205装载观察。
+
+---
+
+# 【同日后继·r206】通用只读FIFO对账：r205之外仍有22笔旧账偏差，历史绩效不能直接信
+
+> 时间：2026-12-22 09:23～09:36；全栈仍离线、只读诊断，未写DB/未启动/未交易。提交 **ed6e547**。  
+> 证据：[r206计划与验证](/E:/新建文件夹/okx_quant_trading/docs/ops/_r206_fifo_diagnostic_plan.out)、[273笔fills FIFO审计输出](/E:/新建文件夹/okx_quant_trading/docs/ops/_r206_fills_fifo_readonly_audit.out)、[最终全量](/E:/新建文件夹/okx_quant_trading/docs/ops/_r206_fills_fifo_audit_regression.txt)。
+
+- 新增 [audit_fills_fifo.py](/E:/新建文件夹/okx_quant_trading/scripts/ops/audit_fills_fifo.py)＋4例测试：按OKX fills时间升序、账户net-mode从0仓FIFO分摊真实fillPnl/fee/开仓fee；仅fully_closed参与比较，对orphan/unlocal/仍未平仓显式报告，不猜策略、不写库、不自动回填。
+- 只读fills273笔（12-18 17:15～12-21 16:10）识别57个entry order，56个fully_closed，1个BTC0.02仍open；orphan0。全部56个账户FIFO实际净−76.39077770U（其中24个本地无对应行的unlocal净−75.46639894U，含外部/手动等，**不归因本机策略**）。
+- 本地能按trade_id匹配32个entry：实际FIFO合计−0.92437876U，本地trades.pnl_usdt合计−0.42654507U，旧账高估 **+0.49783369U**（少记亏损）。其中仅r205十笔相等（−0.74353193U）；另 **22笔不相等**：实际−0.18084683U vs 本地+0.31698686U，高估+0.49783369U。分组：HLS12笔高估+0.432277U、trend4笔高估+0.060968U、grid6笔高估+0.004589U（旧策略标签仅描述）。
+- 示例：trend SUI entry4204432726306828289本地+0.050324U，FIFO实际−0.0034695U；HLS SUI entry4204487423956856833本地+0.500135U，实际+0.1479232U。**结论：r205十笔修复正确，但旧trades.pnl_usdt/历史HLS、trend正收益记录不能用于策略学习/参数优化；偏差范围远超r203的十笔。**
+- **未自动回填22笔**：FIFO是账户级经济真值，旧记录可能跨策略/并发/外部手动，策略意图归属不能直接推断；24个unlocal不归因。后续应分账“账户FIFO真值”与“策略意图”、影子对账审核后回填，并修在线writer；本轮仍只有r205白名单十笔已修正。
+- 验证：py_compile PASS；r2064例通过；六门禁全PASS（生产LOC不变592/275362）；最终全量 **1 failed（仅既有r85）/9462 passed/1 skipped/96 warnings，766.06s**，比r205+4新例无新增归因失败。
+- 状态未变：实盘栈仍0进程/未启动，r204 HLS暂停待授权生效；隔夜外部ONDO30x净亏196.8268U及是否启动仍待用户确认。未改密钥/config/未交易。

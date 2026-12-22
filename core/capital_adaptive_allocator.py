@@ -113,6 +113,11 @@ class CapitalAdaptiveAllocator:
         self._regime_rotate_window = self._focus_switch_unproductive_sec or 900.0
         self._regime_reject_seen: Dict[str, int] = {}
         self._unproductive_regime_strategy_until: Dict[str, float] = {}
+        # r216：聚焦策略持续被确定性EV成本门否决，应让位给有可行动信号的下一策略。
+        self._ev_gate_rotate_min = int(cfg.get("focus_ev_gate_rotate_min", 3))
+        self._ev_gate_rotate_window = self._focus_switch_unproductive_sec or 300.0
+        self._ev_gate_reject_seen: Dict[str, int] = {}
+        self._unproductive_ev_strategy_until: Dict[str, float] = {}
         # 自适应剔除窗口（2026-10-19）：原为固定 focus_switch_unproductive_sec，结构性与
         # 噪声性拒绝一视同仁。注入 regime provider 后按币种 regime 置信度缩放——高置信
         # regime 下拒绝多为结构性，保持基础窗口让焦点稳定；低置信时缩短窗口，尽快把候选
@@ -288,6 +293,7 @@ class CapitalAdaptiveAllocator:
         if eligible:
             rotated = self._rotate_slippage_blocked_strategy(eligible)
             rotated = self._rotate_regime_blocked_strategy(rotated)
+            rotated = self._rotate_ev_blocked_strategy(rotated)
             return self._rotate_unproductive_strategy(rotated)[0]
         if explicitly_focused:
             return self._focus_strategy
@@ -395,6 +401,39 @@ class CapitalAdaptiveAllocator:
                     f"→ out of focus for {self._regime_rotate_window:.0f}s"
                 )
             if self._unproductive_regime_strategy_until.get(strategy, 0.0) > now:
+                continue
+            remaining.append(strategy)
+        return remaining or eligible
+
+    def _rotate_ev_blocked_strategy(self, eligible: List[str]) -> List[str]:
+        """r216：聚焦策略连续被EV成本门否决时让位，避免grid占焦点但零成交锁死trend。"""
+        if not eligible:
+            return eligible
+        try:
+            from kernel.signal_flow_stats import get_signal_flow_stats
+            rejections = (get_signal_flow_stats() or {}).get("rejections") or {}
+            by_strategy_reason = rejections.get("by_strategy_reason") or {}
+        except Exception as e:
+            logger.debug(f"EV focus rotation stats unavailable, skip: {e}")
+            return eligible
+        now = time.monotonic()
+        remaining: List[str] = []
+        for strategy in eligible:
+            reasons = by_strategy_reason.get(strategy) or {}
+            count = sum(int(v or 0) for reason, v in reasons.items()
+                        if "ev_cost_gate" in str(reason))
+            baseline = self._ev_gate_reject_seen.get(strategy)
+            if baseline is None:
+                self._ev_gate_reject_seen[strategy] = count
+            if baseline is not None and count - baseline >= self._ev_gate_rotate_min:
+                self._unproductive_ev_strategy_until[strategy] = now + self._ev_gate_rotate_window
+                self._sticky_symbol = None
+                self._ev_gate_reject_seen[strategy] = count
+                logger.info(
+                    f"[FOCUS-ROTATE] {strategy} ev_cost_gate +{count - baseline} "
+                    f"→ out of focus for {self._ev_gate_rotate_window:.0f}s"
+                )
+            if self._unproductive_ev_strategy_until.get(strategy, 0.0) > now:
                 continue
             remaining.append(strategy)
         return remaining or eligible

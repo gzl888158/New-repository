@@ -158,3 +158,15 @@
 2. 新pid日志3193行：INFO1102/DEBUG1799/WARNING270/CRITICAL16/ERROR6。CRITICAL16全部为启动#486种子1、external-flow stale断流1、equity-flow隔夜权益缺口/停机窗重锚2、#129无持仓liveness11+汇总1。两笔equity-flow把本人手动ONDO亏损归为withdrawal/外部资金流出，语义不准确但重锚peak到当前221.70避免旧高水位误熔断。
 3. ERROR6：原有scalping未注册1；本次disabled HLS被learned_params热更新尝试产生1条 `hot_reload_config 'high_leverage_scalp' not registered`（无交易影响，P3噪音；未在运行中热修）；网络/持仓同步TimeoutError2；自然快速退出触发 `get_algo_order_history HTTP400 code50015 Either parameter state or algoId is required`2，并有`Staged TP mid/far failed` WARNING。后者是快速退出的既有分段TP/历史查询缺陷，需r207排查，不是r204引入；当时平仓已真实成交。无NameError/tp_sl_error/LIQUIDATION误报/Traceback。
 4. HLS保持暂停，未授权恢复；没有下单/撤单/划转/改密钥/push。**r204保护装载目标PASS并保持运行**；通用PnL记账与上述P2/P3留待后续，仍不宣称“全库/未来自动记账已完全修好”。
+
+---
+
+## 2026-12-22 12:05 续查更正：运行稳定；PnL口径的“虚增”定性过重，须撤回/降级
+
+用户「继续」后12:03只读复核：r204栈自10:07已运行≈1h56，health200/pid27384/restart0；raw=engine≈221.696529U、ext0/0、book[]、position_state count0、OKX positions0/pending0/algo0、totalEq≈221.437167U/PROBE_OK；全天仅一笔trend自然往返，无HLS信号/订单。实时ERROR/CRITICAL仍为已知噪音/超时/快速TP HTTP400，无新增资金暴露。
+
+**关键更正**：[r207复核与订正证据](/E:/新建文件夹/okx_quant_trading/docs/ops/_r207_runtime_review_pnl_convention_erratum.out)。审阅TradeJournal源码确认 `trades.pnl_usdt`/`trade_records.pnl` 是**平仓腿增量估算**=毛盈亏−平仓费−模型额外成本，开仓手续费已在开仓时从权益扣，不包含在该增量。因此：
+- 前两轮把`trade_records.pnl−fees`当全往返净并据此称“假盈利/账本失真”，以及r206用全往返FIFO净直接比本地增量字段、把差额+.4978U全部称“高估盈利”，**包含口径差/开仓费，定性过重，现撤回/降级**；不能再说1个win是假盈利。
+- 新trend：真实全往返净−0.00525910U=开仓费−0.00262955＋平仓腿真实增量−0.00262955；`trade_records.pnl=−0.00262955`与平仓腿增量吻合。`trades.pnl_usdt=−0.00596274`多扣模型成本约−0.00333319，且exit_price.7511非实际fill.7513，是估算成本/非实际成交价问题，不是漏开仓费。
+- **r205却把历史十笔两个表都改成全往返净并清零模型成本，虽等于OKX往返净，但偏离在线TradeJournal增量口径，造成十笔与未来记录口径不一致**。这是上轮整改的副作用，须在后续离线修订：拆分entry fee/exit fee/成交价/平仓腿增量/全往返净/模型估算影子；恢复或重算十笔为统一约定后再用于学习。
+- 本轮只读，不改DB/代码/config、不重启；系统保持运行。后续r207应优先真实fill/费用的明确口径与在线writer修复，需用户确认维护/重启窗口后装载。

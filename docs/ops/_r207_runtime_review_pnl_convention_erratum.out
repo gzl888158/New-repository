@@ -1,0 +1,15 @@
+【r207 运行复核＋重要更正：TradeJournal为“平仓腿增量估算”口径，r205/r206把部分口径差误判为虚增】
+时间：2026-12-22 12:03～12:05 Asia/Shanghai；系统运行中只读复核；未改代码/DB/config/未重启。
+一、实盘自r204装载后运行稳定
+- 12:03:39 health200 statusok trading_enginehealthy watchdogrunning restart0；engine pid27384 running uptime6988s，原8进程剩6（start wrapper等已退出，实际main/watchdog/dashboard尚在）。
+- risk raw=engine221.69652907U、peak221.70169856、pausedfalse、external realized0/fills0 poll270/last_errorNone/book[]；position_state timestamp12:02:16 count0/used0；OKX只读 positions0/pending0/algo0 totalEq≈221.43716721U PROBE_OK。
+- 自boot仅2条orders/1 roundtrip（trend XRP，10:10～10:11），之后约1小时无新交易；无任何HLS信号/订单。日志10:07:01～12:03:54共16311行：INFO4459/DEBUG10011/WARNING1799/CRITICAL16/ERROR26。除启动/liveness/timeout等既有项外：HLS热更新噪音1条；快速trend退出时algo-history HTTP4002条、Staged TP mid/far失败；其余多为网络/同步Timeout。live flat无资金暴露。
+二、重要更正（前两轮叙述需修订）
+- 审阅 data/trade_journal.py:1000-1006、1110-1115及scripts/archive/_fix_api3_attribution.py 记录：本地trades.pnl_usdt是“平仓腿增量估算”：
+  gross_pnl - 平仓fees - 模型化slippage/funding/spread；开仓手续费在开仓时已从账户权益扣除，不计入该trade增量。trade_records.pnl同步该增量；trade_records.fees可为双边总费。因此“trades.pnl_usdt vs trade_records.pnl−fees”本来不是同一语义，不能直接把后者减fees当净收益，也不应据win标记称假盈利（win是该增量口径）。r203/r205/r206把部分口径差/开仓费差当成账实虚增，结论过重，特此更正。
+- 新trend实例：OKX roundtrip gross0，开仓fee−.00262955、平仓fee−.00262955，全往返真实净−.00525910U。开仓后权益已扣开仓费；平仓腿真实增量应为−.00262955U。trade_records.pnl=−.00262955与该增量吻合。trades.pnl_usdt=−.00596274则仍不准：除平仓fee真实−.00262955外多扣了模型额外成本约−.00333319U，且本地exit_price.7511与真实fill.7513不同导致gross.0014而非0。故在线writer的剩余问题主要是**用估算/非实际fill替代真实成交腿费用与成本**，不是开仓费漏算。
+- r205把已核验10笔两个表都改为全往返净（含开仓费）并清零模型成本，虽与OKX全往返经济真值相等，但**偏离TradeJournal平仓腿增量口径**；这10笔现与未来在线writer口径不一致，r206用全往返FIFO净直接比本地增量字段的“高估+.4978U”也包含开仓费/口径差，不能全部称为虚增盈利，须重做同口径比较。r205/r206的“假盈利/严重高估”表述应降级/撤回，保留“旧字段语义混杂、含估算成本、不能直接混用”的结论。
+三、正确整改方向（待实施，不在运行中改库）
+- 明确定义并分开存：开仓费（entry legs）、平仓费（exit legs）、真实成交价、真实平仓腿增量（gross+fee_exit）、全往返净（gross+fee_entry+fee_exit）、模型估算仅作影子分析；以OKX fills为权威回填/对账，win用明确所选口径。
+- 在线TradeJournal应优先用实际成交均价/实际手续费，不以估算额外成本写入真实pnl_usdt；如保留估算，另列字段不改权威净额。
+- 在r207决策前不继续把r205后的十笔与在线新交易作同一绩效口径；基准/学习暂停使用混口径字段。可考虑用备份恢复十笔原值或新增明确列并重算同口径，但需离线审批/测试，不能运行中盲改。

@@ -217,3 +217,16 @@ async def test_r209_non_authoritative_path_still_applies_model_costs():
     assert rec.pnl_usdt == pytest.approx(-0.00262955 - 0.03)
     assert rec.slippage_cost == 0.01 and rec.funding_cost == 0.01 and rec.spread_cost == 0.01
 
+
+@pytest.mark.asyncio
+async def test_r213_authoritative_fill_syncs_trade_records_incremental_values():
+    journal, storage = _make_journal(trend_allocation=1.0)
+    await journal.record_fill({"trade_id":"r213-in2","symbol":"XRP-USDT-SWAP","strategy_name":"trend","direction":"short","price":0.7513,"quantity":7.0,"leverage":2,"fees":0.00262955,"signal_type":"trend_entry"})
+    await journal.record_fill({"trade_id":"r213-out2","symbol":"XRP-USDT-SWAP","strategy_name":"trend","direction":"buy","price":0.7513,"quantity":7.0,"leverage":2,"fees":0.00262955,"signal_type":"dynamic_tp2_sl_uplift_stop","exit_reason":"dynamic_tp2_sl_uplift_stop","authoritative_fill":True})
+    upd = [c.args[1] for c in storage.update_trade_record.call_args_list if len(c.args)>1 and isinstance(c.args[1],dict) and c.args[1].get("status")=="closed"]
+    assert len(upd)==1
+    assert upd[0]["pnl"] == pytest.approx(-0.00262955)
+    assert upd[0]["fees"] == pytest.approx(0.00262955)
+    assert upd[0]["slippage_cost"] == upd[0]["funding_cost"] == upd[0]["spread_cost"] == 0.0
+    assert upd[0]["filled_price"] == pytest.approx(0.7513)
+    assert upd[0]["exit_reason"] == "dynamic_tp2_sl_uplift_stop"

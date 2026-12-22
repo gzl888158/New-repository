@@ -1,4 +1,4 @@
-"""P1-fix 回归：journal 必须登记已成交订单。
+﻿"""P1-fix 回归：journal 必须登记已成交订单。
 
 根因链（2026-10-20 复盘，trend 交易 trades 表 0 记录）：
 trend_allocation=0 -> _strategy_allocations 无 "trend" 键 -> reserve_capital_for_strategy 恒失败
@@ -170,3 +170,50 @@ async def test_restored_legacy_position_can_close_but_never_enters_agi_calibrati
     assert journal._trades
     direction_calibrator.add_sample.assert_not_awaited()
     assert journal.get_agi_decision_samples() == []
+
+@pytest.mark.asyncio
+async def test_r209_authoritative_fill_uses_actual_price_and_no_model_costs():
+    """r209：交易所实际fill路径不得扣模型成本；平仓腿增量=gross-实际平仓费。"""
+    journal, _ = _make_journal(trend_allocation=1.0)
+    journal._compute_extra_costs = MagicMock(return_value=(9.0, 8.0, 7.0))
+    await journal.record_fill({
+        "trade_id": "entry-open", "symbol": "XRP-USDT-SWAP", "strategy_name": "trend",
+        "direction": "short", "price": 0.7513, "quantity": 7.0, "leverage": 2,
+        "fees": 0.00262955, "signal_type": "trend_entry", "trace_id": "trace-open",
+    })
+    await journal.record_fill({
+        "trade_id": "exit-close", "symbol": "XRP-USDT-SWAP", "strategy_name": "trend",
+        "direction": "buy", "price": 0.7513, "quantity": 7.0, "leverage": 2,
+        "fees": 0.00262955, "signal_type": "dynamic_tp2_sl_uplift_stop",
+        "exit_reason": "dynamic_tp2_sl_uplift_stop", "authoritative_fill": True, "trace_id": "trace-close",
+    })
+    assert "XRP-USDT-SWAP" not in journal._open_positions
+    rec = next(r for r in journal._trades.values() if r.symbol == "XRP-USDT-SWAP")
+    assert rec.exit_price == pytest.approx(0.7513)
+    assert rec.direction_gross_pnl_usdt == pytest.approx(0.0)
+    assert rec.pnl_usdt == pytest.approx(-0.00262955)
+    assert rec.fees == pytest.approx(0.00262955)
+    assert rec.slippage_cost == rec.funding_cost == rec.spread_cost == 0.0
+    assert rec.win is False
+
+
+@pytest.mark.asyncio
+async def test_r209_non_authoritative_path_still_applies_model_costs():
+    """非权威旧路径保持兼容，避免改变账单/幽灵/未迁移调用方行为。"""
+    journal, _ = _make_journal(trend_allocation=1.0)
+    journal._compute_extra_costs = MagicMock(return_value=(0.01, 0.01, 0.01))
+    await journal.record_fill({
+        "trade_id": "entry-open2", "symbol": "XRP-USDT-SWAP", "strategy_name": "trend",
+        "direction": "short", "price": 0.7513, "quantity": 7.0, "leverage": 2,
+        "fees": 0.00262955, "signal_type": "trend_entry",
+    })
+    await journal.record_fill({
+        "trade_id": "exit-close2", "symbol": "XRP-USDT-SWAP", "strategy_name": "trend",
+        "direction": "buy", "price": 0.7513, "quantity": 7.0, "leverage": 2,
+        "fees": 0.00262955, "signal_type": "dynamic_tp2_sl_uplift_stop",
+        "exit_reason": "dynamic_tp2_sl_uplift_stop",
+    })
+    rec = next(r for r in journal._trades.values() if r.symbol == "XRP-USDT-SWAP")
+    assert rec.pnl_usdt == pytest.approx(-0.00262955 - 0.03)
+    assert rec.slippage_cost == 0.01 and rec.funding_cost == 0.01 and rec.spread_cost == 0.01
+

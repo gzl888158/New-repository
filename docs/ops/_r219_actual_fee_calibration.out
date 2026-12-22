@@ -1,0 +1,7 @@
+【r219 P2真实费用校准（只读OKX fills）——更正上一版单位换算：maker约2bp，taker约5bp，勿把0.02%/0.05%误当20/50bp】
+数据：backups/r220_verified_okx_fills_merged_20261222.json的OKX原始fill（execType/fee/fillSz）。ARB ctVal10：交易所fillSz是合约张数，名义需×contract_value，上版按张数直接乘px使费率被高估10倍，特此更正撤回“70–100bp”说法。
+- 旧ARB entry4208908299091554305：execType=M，5 contracts@.10199，名义5*10*.10199=5.0995U，fee−.0010199 → .0010199/5.0995=0.0002=**0.02%=2bp**。
+- 同仓exit正常/TP fills：execType=T，fee/名义约0.0005=**0.05%=5bp**（buy2@.10189 notional2.0378 fee.0010189；buy2@.10143 notional2.0286 fee.0010143；buy.9@.10058 fee.00045261等）。
+- 旧ARB全往返实际手续费=.003556/entry notional5.0995=6.97bp，其中entry2bp+exit约5bp；r220真值14笔（含HLS/trend）费用拖累min7bp、max10bp、median10bp。
+- r218新ARB entry4209064051584249857：两笔fill execType=T，名义55*.10099=5.55445U，fee合计.002777225→**5bp**。post-only/limit最终taker仍可能，但费率是5bp非50bp。
+结论更正：原离线反事实用20bps统一成本相较实际手续费7–10bp偏保守，并非偏乐观；净@10bp（含额外缓冲）平均+3.34bp，净@20bp−6.66bp，真实总成本还含点差/滑点/资金费，需实测总slippage。15m gross edge仅约13bp、安全垫薄，不改变“不能无证据放宽focus/高频磨损”的谨慎结论；但不夸张为费用必然吞噬几十bp。任何策略参数以实际execType、contract_value、总滑点校准后费后期望为准。

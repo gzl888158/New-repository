@@ -87,6 +87,13 @@ class SignalProcessor:
             self._shadow_intents = load_shadow_intent(config)
         except Exception:
             self._shadow_intents = None
+        # r219: read-only shadow admission recorder; default off, failure never blocks.
+        self._shadow_admissions = None
+        try:
+            from execution.shadow_admission import load_shadow_admission
+            self._shadow_admissions = load_shadow_admission(config)
+        except Exception:
+            self._shadow_admissions = None
 
         # L0 市场状态总门控（RegimeGate）：由 set_regime_gate 注入，默认 None 表示不启用
         self._regime_gate = None
@@ -446,6 +453,12 @@ class SignalProcessor:
         不改变任何 return 路径与判定行为。持久化失败静默降级，不阻断主流程。
         """
         # r147 影子信号镜：风控边界内的拒单，把拒绝词回填到对应意图的 verdict 行
+        try:
+            recorder = getattr(self, "_shadow_admissions", None)
+            if recorder is not None:
+                recorder.record(signal_dict, reject_reason)
+        except Exception:
+            pass
         _ctx = getattr(self, "_shadow_intent_ctx", None)
         if _ctx is not None and not _ctx[3] and _ctx[2] is signal_dict:
             _ctx[3] = True

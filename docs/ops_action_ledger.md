@@ -3753,3 +3753,7 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 ## 2026-12-22 20:17 r218授权维护最终执行PASS：等ARB自然全平flat后ffb0fceeb；全量9490passed仅r85；boot245cfa0/pid15876空仓5分钟稳定；自然algo fill待观察
 - 用户确认r218；19:30–20:00仓在拒绝停栈，持续读等待；20:00:43 flat/OKXprobeOK后stop在途0/6全退。r217真实ARB仓位19:09/19:23 TP部分止盈、19:58/20:00自然全平；旧路径末账trades exit.10058 qty50 gross+.0253 pnl+.02194698 fees.0015172含model costs；records pnl.0267971 fees.003556 modelcost非零，r218前错账线索后续离线修复。
 - main b506426→ffb0fceeb；compile/定向106passed/六门禁PASS592/275502；全量1 failed仅r85/9490passed/1skipped/521.42s。证据提交245cfa0后启动launched37544；boot245cfa0/pid15876/treecleantrue dirty0 ready10s；5分钟11样本全ok/healthy/running/restart0，eq221.713796–221.713809/ext0/0/pausedfalse/pos0；终态20:16:31 health200 hb15876 uptime330.3s/raw=engine221.71379613/peak221.71380859/poll10/writer15876。自boot orders0/closedtrades0，r218自然algo fill验证仍需下一笔；系统空仓运行未回滚，回退b506426，HLS暂停。证据_r218_load_acceptance.out。
+
+
+## 2026-12-22 20:59 r218运行期自然TP1部分止盈：普通order_tracking路径两表与OKX真实fill完全一致（−.00021044U，模型成本0）；conditional algo路径仍待自然实证
+- 20:43:32本地策略tp_tp1触发市价reduceOnly order4209102106907095041 buy22coins；OKX fills gross+.0009 exitfee.00111044加权exit.10094909。trades/records两表pnl−.00021044、fees.00111044平仓腿、slippage/funding/spread0、win0、exit_reason tp_tp1，开仓费.002777225已开仓扣权益。records余33coins open、position qty3.3/OKXpos1/algo4。r209/r213b普通路径自然部分止盈PASS；r218专用conditional路径未被该笔触发，仍只有回归证据待下一笔。证据_r218_natural_partial_acceptance.out。

@@ -1,0 +1,24 @@
+【r211 交易核心全链路深化审计（只读；r209运行中pid17744；主树clean，不改config/代码/DB，不重启）】
+窗口：2026-12-22 13:44:32～14:58（Asia/Shanghai），健康证据：14:58 health200、pid17744 running/restart0/uptime~4400s、risk raw=engine≈221.69850U、pausedfalse、ext0/0 poll168、position_state count0/used0；此前OKX只读flat/PROBE_OK。
+一、信号→AGI/策略优先级→资金聚焦（154次allocation决策）
+- trading日志[FUNNEL]154次：ema_trend BTC short 65次被capital_focus_symbol_not_focused、ETH short65次同样；trend ARB/ETH/SUI/XRP共4次被symbol/strategy_not_focused；grid XRP short20次通过capital allocation。
+- allocation_decisions.jsonl一致：154条中130 ema_trend BTC/ETH denied symbol_not_focused；trend4 denied（ARB/SUI/XRP strategy_not_focused，ETH symbol_not_focused）；grid XRP20 allowed。
+- 配置focused_allocation.enabled=true，nano_equity_threshold500>当前221.7，focus_strategy=auto、focus_symbol固定XRP、single_position=true、candidate_pool_mode=true、candidate_pool=[XRP,SUI,ARB]。因此大量ema_trend BTC/ETH信号处于候选池外，按规则被拒；当前焦点策略偏向有allowed信号的grid，trend被判strategy_not_focused。不是异常报错，而是小资金聚焦策略的强选择性，已出现零开单/闲置；是否放宽属策略风险决策，不能仅因无交易就放松。
+- grid XRP20次虽过聚焦，但全部被decision_validation ev_cost_gate否决；trading警告[EVGATE]期望为负、成本p90过高（n=20）。即执行链未坏，而是当前可用信号的费后期望不达标。
+- RegimeArbiter冲突日志多：range_bound与reversal/trending检测冲突（BTC/ARB等），与EV否决共同表明市场状态不明。
+二、风控/仓位/委托/保护单
+- risk按新权益221.70运行：raw==engine，peak221.6986087、daily微负−.000158U、pausedfalse/losses0；risk_budget_state enabled，总权益221.68，日均总预算4.4336U、每笔最大风险2.2168U，consumed0/remaining完整；资金无暴露。
+- 自r209boot后orders0、trades/records新增0；因此无新委托/挂单/保护单可查；此前OKX探测flat/0挂单/0算法单。不能将r209真实fill路径凭单测标为自然闭环，亦无HLS信号/订单。
+- 低利用率警告106次、动态reclaim/reserve动作、no_trade_activity65次：资金保护成功但也长期闲置。是否调整候选池/阈值需影子回测，不建议实盘盲放宽。
+三、执行/网络I/O（最高运行风险）
+- 新pid17744日志至14:58共约9千行，ERROR18全部TimeoutError：account risk check5、reconciliation持仓4、full sync orders4、pending update2、sync positions2、reconciliation取orders1（另个位数可能随14:58最后日志增长）；无HTTP400/Traceback/HLS热更新ERROR。
+- order_persistence slow patrol fetch_open_orders：515次记录，run总计1234.9秒、中位1.657s、p90 5.437s、最大19.297s、65次>5s。占观察窗大量时间，是核心执行/对账可靠性风险；可能拖慢订单确认、保护单/退出确认并诱发Timeout。需r212专项查看客户端HTTP timeout/重试/backoff/轮询并发与OKX延迟，不在此运行窗口盲改。
+- r207 algoId修复无自然快速退出样本，无HTTP400并不等于机制实盘验证；r209同样待自然成交。
+四、退出/账本/学习反馈
+- r208历史十笔已按真实增量口径回填：total incremental−.63544165U、wins1(T1+.0006098)，trades.fees exit费、records.fees双边，全往返仅诊断；r209在线平仓改真实成交均价/不扣模型成本已实装但0新成交，专用测试20 passed/主树9467 passed仅r85。
+- 其余历史trades仍含模型估算（slippage/funding/spread非零），不可与权威fills往返净混比；r206“高估+.4978U”过强结论已撤回/降级。在线真实fill、实际费用、增量PnL/win一致性仍待自然样本；HLS校准样本不足且暂停，历史旧P&L不能作恢复依据。
+五、优先级建议
+P1 r212网络/轮询专项：量化OKX API延迟来源、HTTP timeout/retry/backoff/并发，512+次fetch_open_orders慢导致Timeout18；保障确认/保护单/退出优先，考虑读端节流缓存/分页、限流统一；需测试与维护窗口。
+P2 信号供给/聚焦饥饿评审：134/154被focus拒、剩下20全被EV veto、无交易/低利用率；建议影子模式评估候选池增补/策略焦点轮换/阈值，而不是直接放宽。对ema BTC/ETH拒绝是否合理需按策略分别看历史净期望（旧数据先修正口径）。
+P3 r209自然实证继续等下一笔成交，记录exit_price=OKX fill、pnl=gross−实际平仓费、模型成本0、trades/records一致、win；异常回退5239807。
+P4 继续审计开仓fee/权益、保护单挂单时序、退出幂等、学习反馈单源；本轮仅审计，不声称已完成全链闭环。

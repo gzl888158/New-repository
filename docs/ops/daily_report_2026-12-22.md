@@ -197,3 +197,9 @@
 14:48只读：health200、pid17744 running/restart0/uptime3824s；risk raw=engine221.69844986U/peak221.69860872/dd7.17e-7/daily−0.0001580U/pausedfalse/ext0/0 poll146/writer17744；position_state14:46:51 count0/used0/totalEq221.69844834；OKX只读positions0/pending0/algo0/totalEq≈221.43908496U PROBE_OK。自r209 boot13:44:27后orders0、trades/trade_records新增0，唯一13:25 SUI往返在boot前不算r209实证。
 
 新pid日志13:44:32–14:48:39共8851行INFO2880/WARNING1007/DEBUG4934/CRIT14/ERROR16；ERROR16全部既有TimeoutError（pending更新2、reconciliation取仓3、full sync orders3、账户风控5、sync positions2、reconciliation取orders1），无HTTP400/NameError/tp_sl_error/Traceback。HLS仍仅4条descriptor/order/disabled/allocation0，无信号订单；learned_params热更ERROR消失。结论：运行稳定、无HLS，网络Timeout仍是主线稳定性风险；r209真实fill价/实际费用/不扣模型成本的在线路径尚无自然成交证据，不可标为实盘验证完成。下一步继续等自然成交并核对实际fill、增量PnL/win与模型成本零，若异常回退5239807；网络超时另作专项。
+
+---
+
+## 2026-12-22 14:58 r211交易核心全链路深化审计（只读）
+
+用户「交易核心，全链路深化」。13:44–14:58实盘pid17744健康/flat/raw=engine≈221.6985U。154次资金分配决策：130次ema_trend BTC/ETH被symbol_not_focused、4次trend被strategy_not_focused/symbol、20次grid XRP allowed后**全部被EV成本门否决**，0新订单/0自然成交。聚焦配置nano<500、focus XRP、候选池[XRP,SUI,ARB]、single_position=true，属强选择但已现零开单/低利用率警告106/no_trade_activity65；不可为追交易盲放宽。新pid ERROR18全Timeout；order_persistence fetch_open_orders慢515次、总计1234.9s、中位1.657s、p90 5.437s、最大19.297s、65次>5s，是当前最高P1执行可靠性风险。HLS无信号订单；r209真实fill路径仍待自然成交。详见.docs/ops/_r211_trading_core_full_chain_audit.out（实际文件名 docs/ops/_r211_trading_core_full_chain_audit.out）。本轮只读不改代码/DB/未重启。

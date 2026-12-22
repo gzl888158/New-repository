@@ -176,3 +176,10 @@
 ## 2026-12-22 12:51 r207维护窗口：授权停栈→合入→主树全量→干净重启→10分钟观察PASS
 
 用户明确确认维护窗口。12:29重试只读OKX flat/PROBE_OK后stop rc0（在途0、6进程全退、端口释放）；仅fast-forward合入r207分支已提交代码`371d224`（不夹带隔离夹具脏改动）。主树六门禁PASS，完整数据全量**1 failed仅既有r85/9465 passed/1 skipped/72 warnings，479.16s**（证据`_r207_main_final_regression.txt`）。首次启动发现仅未跟踪回归证据使boot tree_clean=false，即提交`e9fc6dc`并在同授权窗口再次stop/start；最终boot commit`e9fc6dc`/engine**pid17708**/tree_clean=true/dirty0/ready10s。10分钟21样本全health ok/healthy/running/restart0；稳定20样本raw==engine∈[221.69642106,221.69645507]U、ext0/0、pausedfalse、pos0；最终OKX positions0/pending0/algo0 totalEq≈221.45260061 PROBE_OK。新pid日志无HLS热更新ERROR、无algo history HTTP400；HLS仅disabled/allocation0，无信号订单；ERROR5全为网络Timeout。**r207两项边界修复已实装观察PASS保持运行未回滚**。但核心在线真实PnL/fee口径与r205十笔往返净副作用尚未修，不宣称完成；HLS继续暂停。详见`_r207_load_acceptance.out`。
+
+
+---
+
+## 2026-12-22 13:27 r208申请→授权维护窗口：十笔真实增量口径已应用，主树全量通过，boot160abdc/pid12556观察PASS保持运行
+
+用户确认维护窗口应用r208。13:10只读flat/PROBE_OK后stop rc0在途0/6进程全退；ff合入46e5099。工具备份`backups/trading_pre_r208_incremental_20261222.db`134856704bytes并APPLY成功：两表十笔按TradeJournal平仓腿增量口径，合计−.63544165U、真实盈利1笔(T1+.0006098)、trades.fees平仓费.11140165、records.fees双边.21949193，全往返净−.74353193仅独立诊断；主库/备份integrity ok。4例通过、六门禁PASS、主树全量1 failed仅既有r85/9465 passed/1 skipped/459.12s。提交160abdc后启动：首两次仅start wrappers未就绪，stop清理后同窗口重试成功；boot commit160abdc/engine pid12556/tree_cleantrue dirty0/ready10s；5分钟11样本全绿，raw==engine范围221.69642420–221.69965144U、ext0/0、pausedfalse、pos0、hb age4–5s；新orders2条均trend，ext0保持，HLS无信号订单。最终13:27 health200/hb running uptime320s/raw=engine221.69867614/peak221.69965144/daily+.00219683/ext0/0 poll12/writer12556；系统运行未回滚。在线writer估算口径仍未改，不宣称全目标完成。证据`_r208_load_acceptance.out`。

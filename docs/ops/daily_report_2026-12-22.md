@@ -72,3 +72,41 @@
 - **启动后观察要点**：boot commit含6fb140d/tree_clean；日志显示HLS策略未启用/无HLS信号；若人为误开开关，AGI enforce对HLS的dead_letter/decision_context_error出现且无HLS委托；其他策略正常；health200、心跳稳定、新risk writer pid与权益≈221.68、external不误判；异常回退7cc8188并恢复备份config。
 - **后续优先级**：①用户确认外部交易/账户安全，必要时暂停任何其他客户端交易；②确认后装载r204并观察；③再实施OKX fills权威PnL重建（r205候选）与HLS重校准/dry-run，未证明费后正期望前不恢复HLS。
 - 本轮未人工下单/撤单/划转/改密钥/恢复HLS，未push；回退基线7cc8188（r204前）。
+
+---
+
+# 【同日后继·r205】以OKX fills为权威回填真实已实现PnL与归因（离线，实盘栈仍未启动）
+
+> 执行时间：2026-12-22 09:06～09:22；用户「继续」/goal自动续轮；系统整段停机0栈进程。  
+> 提交：**04e050f**（r205工具与测试）；证据：[计划与验证](/E:/新建文件夹/okx_quant_trading/docs/ops/_r205_pnl_truth_backfill_plan.out)、[首次正式回填输出](/E:/新建文件夹/okx_quant_trading/docs/ops/_r205_pnl_backfill_apply.out)、[归因修正应用输出](/E:/新建文件夹/okx_quant_trading/docs/ops/_r205_pnl_trace_attribution_apply.out)、[最终只读验证](/E:/新建文件夹/okx_quant_trading/docs/ops/_r205_pnl_backfill_verify.out)、[最终全量](/E:/新建文件夹/okx_quant_trading/docs/ops/_r205_pnl_fill_backfill_regression.txt)。
+
+## 一、完成了什么
+
+- r203证明最近十笔的本地trades/trade_records收益账与实际成交不符。本轮新增 [backfill_verified_pnl_from_fills.py](/E:/新建文件夹/okx_quant_trading/scripts/ops/backfill_verified_pnl_from_fills.py)：**只对r203人工核验的十个开仓order和显式平仓orders**汇总OKX真实 `fillPnl+fee`，不猜任意历史归属、不拉行情、不改生产策略/风控。
+- **Fail-closed与可回滚**：任何entry/exit order缺失、symbol/方向错、数量不守恒或时间倒置即整批拒绝；默认只读AUDIT_ONLY；`--apply`必须指定尚不存在备份路径，先SQLite backup API一致性备份，再单事务只更新白名单10行，任一rowcount≠1回滚。非白名单行不动。
+- **两次实际应用**：①原始备份`backups/trading_pre_r205_pnl_truth_20261222.db`（135667712 bytes），回填真实PnL/fees/win/价格/数量/时间；②检查发现T4 `trades.trace_id`仍指向平仓事件而非开仓事件，扩展工具ENTRY_TRACES并amend，二次备份`backups/trading_pre_r205_trace_fix_20261222.db`后幂等回填十笔开仓trace。三次DB（主库/两备份）`integrity_check=ok`。
+
+## 二、回填后的真实结果（两表统一，与交易所闭合）
+
+| 指标（同一组最近十笔） | 回填前trades | 回填前trade_records | **回填后两表一致** | OKX fills真值 |
+|---|---:|---:|---:|---:|
+| 净PnL U | −0.77023320 | pnl合计−0.58320639（毛/净混用） | **−0.74353193** | **−0.74353193** |
+| 费用U | 0.10950155（约半） | 0.21912265 | **0.21949193** | **0.21949193** |
+| 正PnL/胜标记 | 1（T1假盈利） | pnl>0 3行（口径混杂） | **0** | **0/10** |
+
+- 典型逐笔修正：T1 `trades.pnl_usdt` +0.00060980→**−0.00046694**、win1→0，entry/exit改真实fill时刻16:04:55.629/16:10:07.056；T2 pnl0→**−0.00374752**、fees0.00107072→**0.00374752**（ghost_close实际有费用）；T3→**−0.00296710**；T4 quantity9→7、entry0.776175→0.7758、exit0.7756→0.7757、entry_time07:20:24→07:31:15.840、exit_time07:31:50→07:31:43.362、pnl→**−0.00473025**、win0，清除前一仓聚合污染。
+- T4 `trades.trace_id` evt-mxwhcsro-01107（平仓）→**evt-mxwhby8p-01106**（开仓order trace，与trade_records、orders.db一致）；十笔均统一到开仓trace。`exit_reason/status/created_at/策略参数`保留，不篡改因果标签或交易历史。
+- 两表目标10行汇总均为 `sum(pnl)=−0.74353193U, sum(fees)=0.21949193U, wins=0, n=10`；trades总行数仍344、trade_records仍872；与原始备份/归因前备份比较，**非目标行全行双向EXCEPT差均0/0**。原始备份仍保留旧值（trades−.7702332/1win、records−.58320639）。
+
+## 三、验证与边界
+
+- 单测4例：真实fill汇总（双边entry fee+exit fee+fillPnl）、缺单/数量不守恒/错symbol fail-closed、显式10笔映射与唯一trace、临时DB审计只读/备份/白名单更新/备份旧值不覆盖/重复备份拒绝。`py_compile` PASS；r205 4 passed。
+- 六门禁全PASS：complexity_freeze 592文件/275362 LOC（工具在scripts，不计生产LOC，基线未变）；architecture21包/环1；blocking9/41；dependency0；init_residue0；order_mutation63/unguarded0。
+- 最终全量：**1 failed（仅既有r85）/9458 passed/1 skipped/96 warnings，470.65s**；较r204 9454精确+4新例，无新增归因失败。曾发现T4 trace残留后取消首跑、amend重跑，最终结果覆盖不计中断。
+- **范围诚实的边界**：本轮是“已人工核验十笔”的权威历史回填，不是全库344/872行普适修复；没有修改生产在线TradeJournal/PnLReconciler写入逻辑，未来成交仍须通用归属/费用口径改造或逐批核准。07:20前一仓4204585811222179841及其它历史行可能仍失真，不应把这次修复外推为“全部账本已自动正确”。
+
+## 四、当前状态与待确认
+
+- 系统仍离线，HLS暂停/AGI严格闸门提交6fb140d尚未装载生效；本轮没有启动、没有新pid/健康观察、没有下单撤单划转或改密钥。
+- 用户仍需确认：①隔夜外部ONDO 30x五笔净亏196.8268U是否为本人/已知终端，若不是请立即账户/API安全处置；②是否以当前约221.68 USDT权益启动已暂停HLS的r204栈。确认前不自动启动。
+- 下一轮候选：以新样本/影子对账设计通用真实PnL归属（费用/资金费/分批/FIFO、trades/trade_records/trade journal单源），并继续HLS费后正期望校准；在用户确认后完成r204/r205装载观察。

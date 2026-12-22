@@ -45,6 +45,29 @@ class TrendLifecycleMixin:
         # P0-4: 启动周期性状态保存协程
         asyncio.create_task(self.periodic_save_loop())
 
+    async def _release_cooldown_if_unsubmitted(self, symbol: str, clordid: str) -> bool:
+        """r217：pending过期后仅在交易所明确无单/终端未成交时释放冷却，查询失败保持原冷却。"""
+        maker = getattr(self.okx_client, "_make_request", None)
+        if not clordid or not callable(maker):
+            return False
+        try:
+            raw = await asyncio.to_thread(
+                maker, "GET", f"/api/v5/trade/order?instId={symbol}&clOrdId={clordid}")
+        except Exception:
+            return False
+        if not isinstance(raw, dict):
+            return False
+        code = str(raw.get("code", ""))
+        if code == "51603":
+            return True
+        if code != "0":
+            return False
+        data = raw.get("data") or []
+        if not data or not isinstance(data[0], dict):
+            return False
+        return str(data[0].get("state", "")).lower() in {
+            "canceled", "mmp_canceled", "rejected", "failed"}
+
     async def _sync_positions_with_exchange(self):
         """P7-1: 同步交易所实际持仓，清理已不存在的恢复仓位"""
         if not self._position_state and not self._pending_entries:
@@ -104,9 +127,17 @@ class TrendLifecycleMixin:
             for sym in list(self._pending_entries.keys()):
                 entry = self._pending_entries[sym]
                 if now_ts - entry.get("timestamp", 0) > pending_ttl:
+                    release = await self._release_cooldown_if_unsubmitted(
+                        sym, str(entry.get("clOrdId") or ""))
                     del self._pending_entries[sym]
                     logger.warning(f"[ghost_close-P4] trend pending expired: {sym}")
                     self._pending_timeout_cleaned += 1
+                    if release:
+                        # 未被受理/终端未成交：60分钟冷却缩短为可配置的失败退避(默认5分钟)。
+                        trend_cfg = (self.config.get("strategies", {}) or {}).get("trend", {}) or {}
+                        backoff = max(0.0, float(trend_cfg.get("rejected_signal_backoff_seconds", 300.0)))
+                        self._last_signal_time[sym] = datetime.now() - timedelta(seconds=max(0.0, 3600.0 - backoff))
+                        logger.info(f"[r217] released unsubmitted trend cooldown: {sym} backoff={backoff:.0f}s")
         except Exception as e:
             logger.warning(f"Trend _sync_positions_with_exchange failed: {e}")
 

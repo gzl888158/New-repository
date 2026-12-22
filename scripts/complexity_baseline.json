@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-22T18:17:36",
+  "generated_at": "2026-12-22T18:44:57",
   "func_soft_limit": 150,
   "file_count": 592,
-  "total_loc": 275464,
+  "total_loc": 275495,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -562,7 +562,7 @@
     "strategies/trend/_config.py": 357,
     "strategies/trend/_entry.py": 435,
     "strategies/trend/_indicators.py": 367,
-    "strategies/trend/_lifecycle.py": 308,
+    "strategies/trend/_lifecycle.py": 339,
     "strategies/trend/_positions.py": 1052,
     "strategies/trend/_signals.py": 653,
     "strategies/trend_strategy.py": 46,

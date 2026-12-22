@@ -211,3 +211,9 @@
 用户确认维护窗口应用r212；flat后stop在途0/6进程全退；main r211 docs导致分支不可ff，改cherry-pick6c7760b→a706a39无冲突。定向32passed、六门禁PASS、全量1 failed仅r85/9473 passed/1 skipped/487.59s；boot b5305e6/pid26772/treeclean/ready10s。5分钟11样本HTTP ok/healthy/running/restart0，风险同步正常，r212退避加载，HLS暂停。
 
 自然trend SUI short于15:39:36两笔fill卖8+2@.5498费−.002749，15:39:53.967买10@.5501实现−.003费−.0027505；本地trades exit_price.5501、pnl_usdt−.0057505、fees.0027505(平仓腿)、win0、模型成本全0，**与OKX fills及增量口径完全一致，r209核心修复自然正面通过**。但同笔trade_records仍pnl−.003(gross非增量)、fees.00549815(双边)、slippage_cost.002→r213须统一记录表，不可将records当净PnL。r212退避调用间隔需更长观察量化；系统运行未回滚，回退46c0b22+备份。详见_r212_load_acceptance.out。
+
+---
+
+## 2026-12-22 16:41 r213b授权维护装载PASS：r180兼容修复后主树全量9474 passed仅既有r85，干净boot9154aa7/pid12968，5分钟11样本稳定
+
+用户「确认维护窗口应用r213b」。flat/PROBE_OK后stop在途0/6进程全退；ff f357b32→a9de771。compile、定向61passed、六门禁PASS；主树全量1 failed仅既有r85/9474 passed/1 skipped/458.07s，原新增失败的r180跨策略FIFO已通过。提交证据9154aa7后WMI启动launched19256；boot commit9154aa7/engine pid12968/treecleantrue ready10s。11样本全ok/healthy/running/restart0；raw==engine≈221.69005–221.69008U、ext0/0、pos0、pausedfalse；终态health200/hb12968 uptime320s/poll11/writer12968。自boot orders0，故**records同步在线路径待自然成交实证**；trades真实fill已由自然SUI样本验证。系统保持运行未回滚，回退f357b32，HLS暂停。证据_r213b_load_acceptance.out。

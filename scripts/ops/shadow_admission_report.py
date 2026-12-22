@@ -9,6 +9,9 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# r222: 直接 `python scripts/ops/...py` 时sys.path[0]是scripts/ops，补repo root以导入scripts.*。
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 def load_rows(path):

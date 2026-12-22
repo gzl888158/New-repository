@@ -66,6 +66,20 @@ def test_r219_insufficient_window_unready_not_counted():
     assert rep["strategy_reason|ema_trend|capital_focus_symbol_not_focused"]["ready"] == 0
 
 
+def test_r222_shadow_report_cli_direct_script_execution(tmp_path):
+    """直接python scripts/ops文件时必须能导入scripts.*并输出报告。"""
+    import subprocess, sys
+    from pathlib import Path
+    script = Path(__file__).resolve().parents[2] / "scripts" / "ops" / "shadow_admission_report.py"
+    inp = tmp_path / "rows.jsonl"; ks = tmp_path / "ks.json"; out = tmp_path / "out.json"
+    inp.write_text(json.dumps({**_row(), "schema": "shadow_admission.v1"}) + "\n", encoding="utf-8")
+    ks.write_text(json.dumps({"BTC-USDT-SWAP": _candles()}), encoding="utf-8")
+    r = subprocess.run([sys.executable, str(script), "--input", str(inp), "--klines-json", str(ks),
+                        "--out", str(out), "--horizon", "5"], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(out.read_text(encoding="utf-8"))["evaluated"] == 1
+
+
 @pytest.mark.asyncio
 async def test_r219_execution_trade_cost_block_is_also_shadow_recorded():
     """r209/r217后新暴露的TradeCostAnalyzer block必须进同一影子样本池，但仍是纯观测。"""

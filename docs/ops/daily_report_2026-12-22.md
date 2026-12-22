@@ -189,3 +189,11 @@
 ## 2026-12-22 13:55 r209授权维护装载PASS：在线真实fill记账补丁入库、主树9467 passed仅r85、boot63cf1e5/pid17744、10分钟观察稳定
 
 用户确认维护窗口。flat/probe后stop在途0/6进程全退；仅ff合入d5535e1+0ddc47d；定向20 passed、六门禁PASS，主树全量1 failed仅r85/9467 passed/1 skipped/521.67s；提交63cf1e5后WMI启动，boot pid17744 tree_cleantrue ready10s。21样本全部ok/healthy/running/restart0（样本1 eq0 seed过渡，样本2起raw==engine∈221.69854120–221.69860787U），ext0/0 pos0；最终health200/hb uptime621s/raw=engine221.69854120。新orders0，**窗口无自然成交，真实fill/实际费用在线路径未获自然验证，仅定向6例**；待自然成交核对。系统保持运行未回滚，回退5239807；HLS暂停。证据\_r209_load_acceptance.out\。
+
+---
+
+## 2026-12-22 14:48 r210深化观察：r209运行≈64分钟稳定但自然成交仍为0，真实fill记账待实盘实证
+
+14:48只读：health200、pid17744 running/restart0/uptime3824s；risk raw=engine221.69844986U/peak221.69860872/dd7.17e-7/daily−0.0001580U/pausedfalse/ext0/0 poll146/writer17744；position_state14:46:51 count0/used0/totalEq221.69844834；OKX只读positions0/pending0/algo0/totalEq≈221.43908496U PROBE_OK。自r209 boot13:44:27后orders0、trades/trade_records新增0，唯一13:25 SUI往返在boot前不算r209实证。
+
+新pid日志13:44:32–14:48:39共8851行INFO2880/WARNING1007/DEBUG4934/CRIT14/ERROR16；ERROR16全部既有TimeoutError（pending更新2、reconciliation取仓3、full sync orders3、账户风控5、sync positions2、reconciliation取orders1），无HTTP400/NameError/tp_sl_error/Traceback。HLS仍仅4条descriptor/order/disabled/allocation0，无信号订单；learned_params热更ERROR消失。结论：运行稳定、无HLS，网络Timeout仍是主线稳定性风险；r209真实fill价/实际费用/不扣模型成本的在线路径尚无自然成交证据，不可标为实盘验证完成。下一步继续等自然成交并核对实际fill、增量PnL/win与模型成本零，若异常回退5239807；网络超时另作专项。

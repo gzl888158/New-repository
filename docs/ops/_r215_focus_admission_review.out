@@ -1,0 +1,18 @@
+【r215 聚焦饥饿/策略准入评审（只读，基于最新r214窗口＋当日漏斗＋13笔真实fill实证）】
+一、实盘漏斗（2026-12-22全日 allocation_decisions.jsonl，735条决策）
+- ema_trend ETH：322次denied symbol_not_focused；BTC：299次denied symbol_not_focused；合计621/735=84.5%决策被候选池外拒绝。
+- grid XRP：88次allowed后，FUNNEL今日decision_validation:ev_cost_gate计88条（EVGATE veto日志87条，另1条计数差需留意），均被EV门阻断；EV样本期望−1.0bp、成本p90 27.9bp、ratio−0.04(n=20)，明确负期望。grid XRP0笔成交，拒绝是费后保护，不能当“错失盈利”。
+- trend：ETH7次symbol_not_focused；ARB6+SUI5+XRP2=13次strategy_not_focused；ARB/SUI/XRP各1次single_position_limit；另外SUI2次allow_pool、XRP1次allow；实际当日3笔自动trend成交（XRP10:10、SUI13:24、SUI15:39）。故系统并非完全死锁，trend在符合焦点/候选池窗口时获准；但机会稀缺且高度集中于trend。
+- 最新r214窗17:21:52后41次决策：ema BTC18+ETH18全symbol_not_focused，grid XRP5次allowed后EV仍阻断，orders0；与r214装载后wind0自然成交一致。
+- 其它拒绝少量：开盘容量已满（position_capacity_full:2/2），regime stale（market regime data stale）；不是主要饥饿源。前期日志WARN低利用率/no_trade_activity多。
+二、当前配置制度性原因（不把设计说成bug）
+focused_allocation.enabled=true，nano_equity_threshold=500U>权益221.69→nano聚焦。focus_symbol固定XRP，focus_strategy=auto，single_position=true，candidate_pool_mode=true，candidate_pool=[XRP,SUI,ARB]，优先级grid>ema_trend>trend>scalping>arbitrage，symbol优先XRP>SUI>ARB>ETH>BTC。nano资金意图是单一焦点和风险隔离；ema BTC/ETH不在池中，即便方向信号连续出现也无资格进入EV门。trend优先低于grid且常被策略焦点拒。当前并非执行故障，而是超保守准入造成信号供给集中于XRP grid，而该格期望负→零单。
+三、真实经济性证据（仅13笔有逐order OKX fills真值，旧估算不可混比）
+- 13笔incremental合计−.6387878U；全往返net−.75502663U；按增量wins2/13。HLS6笔incremental−.63107675U、全往返−.73162012U、wins0→继续暂停有强证据，不能为增加交易恢复HLS。
+- trend7笔（含今日3笔验证）：incremental合计−.00771105U、全往返−.02340651U、wins2/7（T1/D2），单笔最大真实正增量D2+.0050339；仍是净负、样本小，不足以证明放宽高杠杆/放大风险能赚钱。
+- grid无fills核验盈利样本；当前EV 88次否决与负期望一致。BTC/ETH ema的621次拒绝没有对应已成交反事实收益数据，不能声称拒绝造成盈利损失或ema无效；也不能凭信号多就立即放开。旧347 trades/872records统计受模型估算、口径演进影响，不能直接拿来做准入放宽依据。
+四、建议（分阶段、先证据后放宽）
+P0维持：EV成本门、单仓位/风险预算、HLS暂停、模型HALT边界不变。禁止为消除零交易直接关闭EV/focus。
+P1影子反事实评估：在不下单前提下记录被focus拒的ema BTC/ETH信号的假想entry/exit、成本p90、费后净、MFE/MAE、每方向样本数与最大回撤；至少覆盖多日/不同regime并与真实trend7笔一致代码口径。重点评估candidate_pool增BTC/ETH、ema_trend策略焦点轮换/更小仓位是否正期望；当前621条只是信号候选，非已实现盈亏。
+P2准入实验建议先隔离回测/模拟：变体A只允许ema_trend BTC/ETH按现有风险门槛进入EV验证（不绕过EV）；变体B保持nano只专注trend/SUI/XRP；变体C候选池加BTC/ETH但single_position和总风险预算不变。比较净值、回撤、费率、成交率、尾部亏损；只有稳定正费后期望且最坏回撤可承受才小仓位上线观察，且用户维护窗口确认。
+r214已装独立退避只是异步轮询效率，不解决信号饥饿，不可用其变化代替策略准入结论。

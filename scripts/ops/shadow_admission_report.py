@@ -35,8 +35,9 @@ def outcome(row, candles, horizon_min, cost_bps):
     ref = float(row.get("price") or 0)
     start = _ts_ms(row)
     end = start + horizon_min * 60_000
-    window = [c for c in candles if start < int(c[0]) <= end]
-    if ref <= 0 or len(window) < max(1, horizon_min // 2):
+    # 只使用在horizon内已收盘的1m bar，未成熟信号不计ready，防止短窗/后视偏差。
+    window = [c for c in candles if start < int(c[0]) and int(c[0]) + 60_000 <= end]
+    if ref <= 0 or not window or int(window[-1][0]) < end - 120_000:
         return {"ready": False, "horizon_min": horizon_min}
     sign = 1.0 if row["direction"] == "long" else -1.0
     highs = [float(c[2]) for c in window]

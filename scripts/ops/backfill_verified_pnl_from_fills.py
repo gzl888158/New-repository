@@ -57,6 +57,16 @@ VERIFIED_ROUNDTRIPS: Dict[str, Dict[str, Any]] = {
     "4204607755418054657": {
         "label": "T4 trend XRP short", "symbol": "XRP-USDT-SWAP", "contract_value": 100.0,
         "leverage": 2, "exit_orders": ["4204608678903132161"]},
+    # r215：r212实盘保存的OKX fills（2026-12-22）逐order核验的三笔，只扩白名单。
+    "4207827395711578113": {
+        "label": "r215 D1 trend XRP short", "symbol": "XRP-USDT-SWAP", "contract_value": 100.0,
+        "leverage": 2, "exit_orders": ["4207828451803770881"]},
+    "4208218871478071297": {
+        "label": "r215 D2 trend SUI short", "symbol": "SUI-USDT-SWAP", "contract_value": 1.0,
+        "leverage": 2, "exit_orders": ["4208220198589411329", "4208221469664849921"]},
+    "4208490016219574273": {
+        "label": "r215 D3 trend SUI short", "symbol": "SUI-USDT-SWAP", "contract_value": 1.0,
+        "leverage": 2, "exit_orders": ["4208490611441643521"]},
 }
 
 # r205：这十笔的真实归因事件＝交易所开仓order在orders.db登记的trace（不是后续平仓事件）。
@@ -72,6 +82,9 @@ ENTRY_TRACES: Dict[str, str] = {
     "4205128581573750793": "evt-mxwqktge-00047",
     "4205090333782683649": "evt-mxwpwda5-00007",
     "4204607755418054657": "evt-mxwhby8p-01106",
+    "4207827395711578113": "evt-mxy2gjrf-00002",
+    "4208218871478071297": "evt-mxy9e9m1-00006",
+    "4208490016219574273": "evt-mxye7mot-00006",
 }
 
 

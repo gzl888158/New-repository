@@ -82,15 +82,15 @@ def test_r205_roundtrip_fails_closed_on_missing_or_unbalanced_fills():
 
 def test_r205_verified_mapping_is_explicit_ten_unique_entries():
     mapping = mod.VERIFIED_ROUNDTRIPS
-    assert len(mapping) == 10
-    assert len(set(mapping)) == 10
+    assert len(mapping) == 13
+    assert len(set(mapping)) == 13
     exits = [o for spec in mapping.values() for o in spec["exit_orders"]]
     assert not (set(mapping) & set(exits))
     assert len(exits) == len(set(exits))
     assert sum(spec["leverage"] == 20 for spec in mapping.values()) == 6
-    assert sum(spec["leverage"] == 2 for spec in mapping.values()) == 4
+    assert sum(spec["leverage"] == 2 for spec in mapping.values()) == 7
     assert set(mod.ENTRY_TRACES) == set(mapping)
-    assert len(set(mod.ENTRY_TRACES.values())) == 10
+    assert len(set(mod.ENTRY_TRACES.values())) == 13
 
 
 def test_r205_audit_is_read_only_and_apply_updates_only_whitelist(tmp_path):

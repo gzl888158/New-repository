@@ -39,12 +39,13 @@ def _schema(con):
         funding_cost REAL, spread_cost REAL, trace_id TEXT)""")
     con.execute("""CREATE TABLE trade_records (id TEXT PRIMARY KEY, quantity REAL, pnl REAL, fees REAL,
         pnl_percent REAL, margin REAL, leverage INTEGER, create_time TEXT, close_time TEXT,
+        filled_price REAL, exit_reason TEXT,
         slippage_cost REAL, funding_cost REAL, spread_cost REAL, trace_id TEXT)""")
     for key, wrong in (("entry", 9.0), ("other", -1.0)):
         con.execute("INSERT INTO trades VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (key, 1.0, 1.0, 9.0, "old", "old", wrong, 0.1, 0.1, 0, 0.1, 0, 0.1, 0.1, 0.1, "old-trace"))
-        con.execute("INSERT INTO trade_records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (key, 9.0, wrong, 0.1, 1.0, 1.0, 1, "old", "old", 0.1, 0.1, 0.1, "old-trace"))
+        con.execute("INSERT INTO trade_records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (key, 9.0, wrong, 0.1, 1.0, 1.0, 1, "old", "old", 0.1, 0.1, 0.1, "old-trace", 1.0, "old"))
     con.commit()
 
 
@@ -82,15 +83,15 @@ def test_r205_roundtrip_fails_closed_on_missing_or_unbalanced_fills():
 
 def test_r205_verified_mapping_is_explicit_ten_unique_entries():
     mapping = mod.VERIFIED_ROUNDTRIPS
-    assert len(mapping) == 13
-    assert len(set(mapping)) == 13
+    assert len(mapping) == 14
+    assert len(set(mapping)) == 14
     exits = [o for spec in mapping.values() for o in spec["exit_orders"]]
     assert not (set(mapping) & set(exits))
     assert len(exits) == len(set(exits))
     assert sum(spec["leverage"] == 20 for spec in mapping.values()) == 6
-    assert sum(spec["leverage"] == 2 for spec in mapping.values()) == 7
+    assert sum(spec["leverage"] == 2 for spec in mapping.values()) == 8
     assert set(mod.ENTRY_TRACES) == set(mapping)
-    assert len(set(mod.ENTRY_TRACES.values())) == 13
+    assert len(set(mod.ENTRY_TRACES.values())) == 14
 
 
 def test_r205_audit_is_read_only_and_apply_updates_only_whitelist(tmp_path):
@@ -120,6 +121,7 @@ def test_r205_audit_is_read_only_and_apply_updates_only_whitelist(tmp_path):
     assert t["slippage_cost"] == t["funding_cost"] == t["spread_cost"] == 0.0
     assert t["quantity"] == pytest.approx(2.0) and t["entry_price"] == pytest.approx(101.0)
     assert r["pnl"] == pytest.approx(-0.1) and r["fees"] == pytest.approx(0.302)
+    assert r["filled_price"] == pytest.approx(100.0)
     assert r["pnl_percent"] == pytest.approx(-0.1 / 20.2 * 100.0)
     assert r["quantity"] == pytest.approx(2.0) and r["margin"] == pytest.approx(20.2)
     assert r["slippage_cost"] == r["funding_cost"] == r["spread_cost"] == 0.0

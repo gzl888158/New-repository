@@ -67,6 +67,11 @@ VERIFIED_ROUNDTRIPS: Dict[str, Dict[str, Any]] = {
     "4208490016219574273": {
         "label": "r215 D3 trend SUI short", "symbol": "SUI-USDT-SWAP", "contract_value": 1.0,
         "leverage": 2, "exit_orders": ["4208490611441643521"]},
+    # r220：r217自然ARB趋势仓（部分TP+最终TP），OKX fills逐order核验的真实成交。
+    "4208908299091554305": {
+        "label": "r220 ARB trend short partial TP", "symbol": "ARB-USDT-SWAP", "contract_value": 10.0,
+        "leverage": 2,
+        "exit_orders": ["4208911851834814465", "4208941555526643713", "4209010298088828929"]},
 }
 
 # r205：这十笔的真实归因事件＝交易所开仓order在orders.db登记的trace（不是后续平仓事件）。
@@ -85,6 +90,7 @@ ENTRY_TRACES: Dict[str, str] = {
     "4207827395711578113": "evt-mxy2gjrf-00002",
     "4208218871478071297": "evt-mxy9e9m1-00006",
     "4208490016219574273": "evt-mxye7mot-00006",
+    "4208908299091554305": "evt-mxyln19s-00007",
 }
 
 
@@ -220,6 +226,7 @@ def _trades_update(truth: Dict[str, Any]) -> Dict[str, Any]:
 def _records_update(truth: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "quantity": truth["quantity"], "pnl": truth["incremental_pnl"], "fees": truth["fee_cost"],
+        "filled_price": truth["exit_price"],
         "pnl_percent": truth["pnl_percent"], "margin": truth["margin"],
         "leverage": truth["leverage"], "create_time": truth["entry_time"].replace("T", " "),
         "close_time": truth["exit_time"].replace("T", " "),
@@ -268,6 +275,7 @@ def reconcile_database(db_path: str | os.PathLike[str], truth: List[Dict[str, An
                 UPDATE trade_records SET quantity=:quantity, pnl=:pnl, fees=:fees,
                     pnl_percent=:pnl_percent, margin=:margin, leverage=:leverage,
                     create_time=:create_time, close_time=:close_time,
+                    filled_price=:filled_price,
                     slippage_cost=:slippage_cost, funding_cost=:funding_cost, spread_cost=:spread_cost,
                     trace_id=:trace_id
                 WHERE id=:id

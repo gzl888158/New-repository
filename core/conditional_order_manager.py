@@ -2211,7 +2211,7 @@ class ConditionalOrderManager:
                 # 交易所认这张单：live 即有效；其余状态（处理中等）也说明单未丢失
                 return "live" if order.get("state") == "live" else "settled"
         try:
-            history = self._okx_client.get_algo_order_history(symbol, limit=100)
+            history = self._okx_client.get_algo_order_history(symbol, limit=100, algo_id=order_id)
         except Exception as e:
             logger.debug(f"P1-5: get_algo_order_history exception for {symbol}: {e}")
             return "unknown"

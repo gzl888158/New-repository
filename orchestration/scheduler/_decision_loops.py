@@ -311,9 +311,11 @@ class DecisionLoopsMixin:
             for n in (getattr(self, "config", {}) or {}).get("strategies", {}):
                 names.add(str(n))
             mgr = getattr(self, "strategy_manager", None)
+            enabled_names = None
             if mgr is not None:
                 try:
-                    names.update(str(n) for n in (mgr.get_enabled_strategy_names() or []))
+                    enabled_names = {str(n) for n in (mgr.get_enabled_strategy_names() or [])}
+                    names.update(enabled_names)
                 except Exception:
                     pass
             grouped: dict = {}
@@ -328,6 +330,10 @@ class DecisionLoopsMixin:
 
             for strategy_name, params in grouped.items():
                 if mgr is not None:
+                    # r207: disabled策略未注册（如暂停的HLS）不尝试热更新，避免每次学习回放打印ERROR噪音。
+                    if enabled_names is not None and strategy_name not in enabled_names:
+                        logger.debug(f"Skip learned params for disabled strategy: {strategy_name}")
+                        continue
                     try:
                         ok = await mgr.hot_reload_config(
                             strategy_name, params, reason="learned_params",

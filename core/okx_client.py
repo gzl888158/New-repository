@@ -2902,7 +2902,8 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             return None
 
     def get_algo_order_history(self, symbol: str = None, ord_type: str = "conditional",
-                               state: str = None, limit: int = 100) -> Optional[List[Dict[str, Any]]]:
+                               state: str = None, limit: int = 100,
+                               algo_id: str = None) -> Optional[List[Dict[str, Any]]]:
         """获取条件单历史（与 pending 互补；判断消失的单是「已触发」还是「已取消」）。
         必须携带 ordType 否则返回 51000。None=查询失败，[]=成功但无记录，语义同 get_algo_orders。
         """
@@ -2913,6 +2914,9 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                 params["instId"] = symbol
             if state:
                 params["state"] = state
+            if algo_id:
+                # r207: OKX orders-algo-history 要求 state 或 algoId 至少一个；按已知algoId精确查询终态。
+                params["algoId"] = str(algo_id)
             params_str = "&".join([f"{k}={v}" for k, v in params.items()])
             data = self._make_request("GET", f"{path}?{params_str}")
             if data and data["code"] == "0":

@@ -1,0 +1,35 @@
+【r204 资金安全整改：暂停 HLS 实盘并仅对 HLS 启用 AGI 严格闸门】
+日期：2026-12-22（承接 r203 最近十笔自动开单审计；用户「继续」）
+状态：代码/配置已提交并通过静态门禁与最终全量；实盘栈仍为操作者停机后的离线状态，尚未装载/启动，启动须用户确认。
+
+一、依据（r203，只读OKX fills 273笔对账）
+- 最近十笔真实自动开仓实际0/10盈利，实际净亏−0.743532U；HLS6笔净亏−0.731620U占98.4%且0/6，SUI四笔占91.1%。
+- 六个HLS的decision_context均为direction=neutral、direction_accepted=false，含weak_adx:1H/timeframe_conflict、risk_flags=[path_evidence_insufficient]、regime=range_bound、calibration insufficient_samples/样本0、net_ev_usdt=null，仍被本地HLS门槛放行。
+- 因此不能把“r199/r201修复了风控误杀/平仓拒单”误当作HLS可继续实盘；先暂停并启用已有但未使用的AGI逐策略enforce保护。
+
+二、备份与改动（仅配置+测试；无生产Python逻辑改动）
+- 备份：backups/config_pre_r204_hls_guard_20261222.yaml（改动前原样101448 bytes）。
+- config.yaml：
+  1) strategies.high_leverage_scalp.enabled: true → false；mode: live保持不变（便于回测/证据复现，但enabled=false不启动实盘通道）。注释写明r203证据及恢复须用户确认。
+  2) agi_signal.mode: shadow → enforce；enforce_strategies: [] → [high_leverage_scalp]。全局mode=enforce但只对该名单内HLS强制；trend/grid/ema_trend等仍不enforce，关闭信号永不拦。
+  3) 检查position_manager.dynamic_adjust.enabled仍为true，未误伤其他配置；生产load_config()实测 hls.enabled=False、agi mode=enforce、enforce=[high_leverage_scalp]、dynamic_adjust=True。
+- 新 tests/unit/test_r204_hls_loss_guard.py 6例：锁定仓库配置范围；enforce_for仅HLS；未确认HLS fail-closed包含DIRECTION_NOT_ACCEPTED/RISK_FLAG:path_evidence_insufficient/CALIBRATION_REQUIRED/CALIBRATED_PROBABILITY_REQUIRED/NET_EV_REQUIRED；已校准且方向接受/正净EV未来可通过；其他策略仍shadow；HLS平仓reduce_only不受开仓闸门影响。
+- 更新 tests/unit/test_r186_high_leverage_scalp.py 两条配置合同断言：HLS enabled由true改为false，其余live/参数/独立通道不变。修正首次全量前发现的旧合同预期；旧回归起步任务已取消，证据文件被最终全量覆盖，不将中断跑计为验收。
+- 提交：6fb140d fix(r204): 暂停HLS实盘并仅对HLS启用AGI严格闸门（r203十笔净亏0.7316U后的资金安全整改）。
+
+三、预期运行语义（待启动观察）
+- 第一层：enabled=false使HLS策略不产出信号/不下单/不分配保证金，其他策略正常启动（仍有用户停机意图/外部事件确认待办）。
+- 第二层：即使后续有人简单把enabled改回true，只要agi_signal仍enforce且HLS在名单，finalize_agi_context遇direction未接受/风险旗标/校准非calibrated/概率缺失/净EV非正即写decision_context_error并dead_letter拒单；执行器side同样有agi_signal_guard纵深。当前校准样本0<min100，HLS必被阻断直到足够真实样本、校准已就绪且净EV>0；这是“证明费后正期望前不重启HLS”的硬前置。
+- 不改变：HLS策略源码、参数数值、20x/2x、风险阈值、其他策略、资金分配、止损/平仓通路、.env/密钥。无人工下单/撤单/划转。
+
+四、验证（最终提交6fb140d）
+- py_compile r204测试/AGI模块通过。
+- 目标测试：r204 6例 + r186 36例 =42 passed；更早 r2046+AGI服务10+signal context37项+r20110 =63 passed（前序结果，最终集合由全量复核）。
+- 六门禁：complexity_freeze PASS 592文件/275362 LOC（测试不计生产LOC，基线未膨胀）；architecture_metrics PASS 21包/环1；blocking_rest_guard PASS 9/41；dependency_guard PASS 0；init_residue_guard PASS 0；order_mutation_audit --check PASS 63调用点/unguarded0。
+- 最终全量（证据 docs/ops/_r204_hls_loss_guard_regression.txt）：
+  `1 failed, 9454 passed, 1 skipped, 72 warnings in 463.84s (0:07:43)`；唯一失败仍为既有 r85 killswitch disk proof（qbot/live_runner.py额外写L0），本轮无新增可归因失败。通过数在r202 9448基础上精确+6（新r204例）；r186旧例数量不变仅修正合同断言。
+
+五、未完成/需用户确认
+- 实盘栈自12-21约16:36:12已离线，本轮修改配置不会自行启动/装载。重启须用户确认；未经确认未执行start.py，故尚无装载后健康/无HLS信号实盘观察。启动验证要点：boot hash含6fb140d、开始日志加载config、HLS策略未启动/无HLS信号、其他策略正常、health200/心跳稳定、risk写者新pid；若启动失败回退git到7cc8188并用备份config恢复。
+- 附加重大告警：隔夜离线期间外部/手动ONDO 30x交易净亏196.826804U，详情另见 _r204_overnight_external_ondo_loss.out；与HLS暂停/r204无关。启动任何实盘前需用户先确认该外部交易来源及停机意图。
+- PnL全账重建仍待实施：r203已证明trades/trade_records/fees/win三套口径不一致；本轮未擅自改写历史trading.db或生产记账代码。后续需以OKX fills建权威对账并回归。

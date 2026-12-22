@@ -1,0 +1,74 @@
+# 【每日巡检日报】2026-12-22
+
+> 生成时间：2026-12-22 09:05（Asia/Shanghai）  
+> 任务：用户「继续」——承接 r203 最近十笔自动开单审计，执行最高优先级资金安全整改。  
+> 本轮性质：配置/测试整改 + 只读资金核查；**未启动实盘栈、未下单/撤单/划转、未改密钥、未push**。  
+> 证据：[r204整改计划与验证](/E:/新建文件夹/okx_quant_trading/docs/ops/_r204_hls_loss_guard_plan.out)、[最终全量回归](/E:/新建文件夹/okx_quant_trading/docs/ops/_r204_hls_loss_guard_regression.txt)、[隔夜外部ONDO损失取证](/E:/新建文件夹/okx_quant_trading/docs/ops/_r204_overnight_external_ondo_loss.out)、[r203十笔审计](/E:/新建文件夹/okx_quant_trading/docs/ops/_r203_last10_auto_opens_audit.out)、[运维台账](/E:/新建文件夹/okx_quant_trading/docs/ops_action_ledger.md)。
+
+## 一、结论摘要
+
+1. **最高优先级安全整改已完成代码/配置闭环，但尚未装载运行**：已暂停 `high_leverage_scalp`（HLS）实盘通道，并仅对 HLS 开启已有 AGI 逐策略严格闸门，作为“误把开关改回 true 也不会立刻放行”的第二层防线。提交 **6fb140d**，最终全量 **1 failed（仅既有r85）/9454 passed/1 skipped/72 warnings，463.84s**，六门禁PASS。
+2. **🚨 隔夜发生重大外部资金异常，必须优先告知用户**：本机全栈自12-21约16:36:12停机至今；OKX账单显示停机期间有 **5笔无本系统clOrdId的ONDO-USDT-SWAP 30x交易**，两次买入开多后分三次减仓卖出，全部平仓，实际实现亏损 **−195.41U**＋费用 **−1.4168036U**＝**净亏196.8268036U**。USDT余额从 **418.5106415U降至221.6838379U（−47.0%）**；当前交易所0持仓/0挂单/0条件单，totalEq≈221.4556U。**不是本机r204修改或本地引擎所为；是否为用户手动/其他客户端操作待确认。**
+3. **系统仍处于停机状态**：今日08:51及09:03独立检查均stack_python_count=0、8080无监听、heartbeat/startup_status/app.lock不存在，本地risk_status停留在12-21 16:35:59。配置修改在离线状态尚未生效，必须用户确认后才可启动。
+4. **PnL账本重建尚未实施**：r203已证明本地trades/trade_records/fees/win与交易所fills不一致；本轮优先完成HLS资金保护和外部损失取证，未在未确认情况下改写历史交易库或大改记账代码。后续需以OKX fills建权威对账并回归。
+
+## 二、运行状态与资金（只读实测）
+
+| 项目 | 当前证据 |
+|---|---|
+| 本机栈 | engine pid27320/watchdog/dashboard从12-21约16:36:12起全部不在；08:51及09:03检查stack python=0、8080监听0；app.lock/heartbeat.json/startup_status.json缺失。日志硬截断无Traceback，符合外部stop.py正常停栈，无法确认操作者。 |
+| 当前离线时长 | 约16.5小时（12-21 16:36→12-22 09:03）；此间没有本地引擎运行/心跳/风控更新。 |
+| 本地陈旧快照 | risk_status最后writer27320，12-21 16:35:59：raw=engine418.529231U、paused=false、external0/0；**不能代表隔夜真实余额**。 |
+| OKX持仓 | 09:03只读：is_testnet=False、positions=0、pending_orders=0、algo_conditional=0、algo_oco/trigger=0、PROBE_OK。无资金暴露、无孤儿挂单。 |
+| OKX账户 | `/account/balance`：USDT eq=cashBal=availBal=221.68383792326517，frozenBal0、upl0；totalEq≈221.455595U（含极小额赠币）。 |
+| 隔夜余额变化 | USDT 418.5106415233→221.6838379233，减少196.8268036U（−47.0%）；全部可由24条ONDO交易/费用账单解释。 |
+
+## 三、重大异常清单（按资金影响）
+
+### 🔴 CRITICAL/外部事件：隔夜离线期间ONDO 30x外部/手动交易净亏196.8268U
+
+- **时间线（OKX orders-history，Asia/Shanghai）**：
+  - 12-21 16:42:06 下单、16:55:23成交：**buy limit 1267张 @0.183**，30x，filled1267，fee−0.463722U；
+  - 16:59:22下单、17:53:39成交：**buy limit 167张 @0.18**，30x，filled167，fee−0.06012U；
+  - 21:51:14下单、21:51:34成交：sell reduceOnly 358张 @0.17，filled358，pnl−45.28924686U，fee−0.12172U；
+  - 21:53:41下单、21:54:30成交：sell reduceOnly 1076张 @0.1696，部分成交268后canceled（cancelSource22），pnl−34.97568201U，fee−0.0909056U；
+  - 21:55:50：sell reduceOnly 808张 @0.1684，filled808，pnl−115.14507113U，fee−0.680336U。
+- **合计**：买入开多1267＋167＝1434张，卖出成交358＋268＋808＝1434张，全部平仓；实现Pnl **−195.41000000U**，手续费 **−1.4168036U**，净balChg **−196.8268036U**（另19条平仓fee−0.8929616、5条开仓fee−0.523842；无入出金/资金费差额）。
+- **归属证据**：5单 `clOrdId=""`、`tag=""`、`source=""`、`posSide=net`、`lever=30.0`、`attachAlgoOrds`为空；本地orders.db/trading.db无任何ONDO记录，本机进程当时和现在都不存在。本引擎订单均带 `okxqt...` clOrdId 并写本地账；因此**不是本机引擎、也不是r204配置改动造成**。仅凭OKX字段无法确认具体是谁（用户本人手动、网页/手机、其他客户端或未授权访问均待确认）。
+- **风险含义**：30x杠杆且未见附带保护单，从开仓到最终平仓跨约5小时；该亏损是r203本机最近十笔净亏0.743532U的约264.7倍，是当前最大资金事件。**本机暂停HLS不会约束其他客户端/手动交易**。
+- **本轮采取**：只读取证、立即告警、不擅自追认或改动外部订单；当前已无持仓。请用户确认这几笔是否本人操作；若不知情，应立即检查OKX登录设备/授权应用/API密钥并考虑账户安全处置。未改密钥或资金。
+
+### 🟠 P1（已配置修复，待启动生效）：HLS负期望实盘通道
+
+- r203实际对账：最近6笔HLS全部亏损，实际净亏−0.731620U（占十笔98.4%），0/6胜；全部 `direction=neutral`、`direction_accepted=false`，含weak_adx/timeframe_conflict、path_evidence_insufficient、range_bound、校准样本0、净EV null。费用/震荡止损双重损耗，不是单靠修r199/r201即可转正。
+- 本轮在config.yaml设置 `strategies.high_leverage_scalp.enabled: false`，保留mode=live和全部参数供审计/回测，但实盘策略不应启动；恢复需新样本证据与用户确认。
+- 同步将 `agi_signal.mode: shadow→enforce`、`enforce_strategies: []→[high_leverage_scalp]`。这是仓库既有逐策略强制机制：只对HLS开仓要求方向接受、无risk flags、校准calibrated/概率有效、净EV>0；当前校准样本0<100必fail-closed。其他策略保持shadow不拦，HLS reduce-only平仓豁免。
+
+### 🟡 P2（未完成，后续）：真实PnL账本仍未重建
+
+- r203已经以OKX fills权威对账证明：同十笔实际−0.743532U，`trades.pnl_usdt`合计−0.770233U（多算亏损0.026701U）、`trade_records.pnl−fees`−0.802329U（多算0.058797U）、trades.fees仅为实际约一半，且trades.win把实际亏0.000467U的T1标为盈利；T2 ghost_close漏费、T4数量/价格混入前仓。
+- 本轮未改写历史trading.db或两套记账生产逻辑。原因是修复须先设计逐fill/round-trip归属与费用/win口径，直接盲改风险高；已列后续，不宣称完成。
+
+## 四、r204改动、备份与验证
+
+| 项目 | 结果 |
+|---|---|
+| 备份 | `backups/config_pre_r204_hls_guard_20261222.yaml`（改前原样101448 bytes）。 |
+| 提交 | **6fb140d** `fix(r204): 暂停HLS实盘并仅对HLS启用AGI严格闸门…` |
+| 生产代码 | 仅config.yaml生效值变更；未改策略/执行器/风控源码。 |
+| 新测试 | tests/unit/test_r204_hls_loss_guard.py 6例：配置范围/其他策略不误伤、无法future-proof绕过、close不受限等。 |
+| 既有测试合同 | r186两条断言由enabled true更新为false，并保留mode live/参数/独立通道锁定；不删测试，不放松其他参数。 |
+| 语法/加载 | py_compile PASS；生产load_config实测 `hls.enabled=False, mode=live, agi.mode=enforce, enforce=[high_leverage_scalp], dynamic_adjust=True`。 |
+| 目标测试 | r2046+r18636=42 passed；另较早 r2046+AGI10+signal decision37+r20110=63 passed。 |
+| 六门禁 | complexity_freeze PASS 592文件/275362 LOC；architecture_metrics PASS 21包/环1；blocking_rest_guard PASS 9/41；dependency_guard PASS0；init_residue_guard PASS0；order_mutation_audit --check PASS63调用点/unguarded0。 |
+| 最终全量 | **1 failed（仅既有r85）/9454 passed/1 skipped/72 warnings，463.84s（7m43s）**；比r202 9448 passed精确+6（r204新例），唯一失败仍qbot/live_runner额外写L0的既有r85，新增可归因失败0。 |
+
+> 过程注记：首次全量前发现r186旧配置合同断言硬编码HLS enabled=true，已更新为false/保留参数；中途起步任务主动取消，最终全量完整重跑覆盖证据，未把中断跑当验收。首次目标测试中trend.enabled是"auto"不是true，已按真实config修正测试断言。
+
+## 五、装载状态、回退与下一步
+
+- **尚未启动**：HLS暂停和AGI硬闸门只在配置/测试/提交层，当前没有新boot/新pid/实盘观察。按约定重启须用户确认，且现在存在隔夜外部巨额亏损待用户确认，绝不自动启动。
+- **用户确认要点**：（1）隔夜ONDO 30x 5笔是否为本人/已知其他终端操作；若否则优先账户安全/API授权处置。（2）是否确认以当前约221.68 USDT的较小资金规模启动已暂停HLS的r204栈；启动前还需对资金比例/最小名义/风险阈值在新权益下做加载观察，不能假设仍适用旧418U规模。
+- **启动后观察要点**：boot commit含6fb140d/tree_clean；日志显示HLS策略未启用/无HLS信号；若人为误开开关，AGI enforce对HLS的dead_letter/decision_context_error出现且无HLS委托；其他策略正常；health200、心跳稳定、新risk writer pid与权益≈221.68、external不误判；异常回退7cc8188并恢复备份config。
+- **后续优先级**：①用户确认外部交易/账户安全，必要时暂停任何其他客户端交易；②确认后装载r204并观察；③再实施OKX fills权威PnL重建（r205候选）与HLS重校准/dry-run，未证明费后正期望前不恢复HLS。
+- 本轮未人工下单/撤单/划转/改密钥/恢复HLS，未push；回退基线7cc8188（r204前）。

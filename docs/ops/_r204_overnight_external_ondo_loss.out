@@ -1,0 +1,17 @@
+【r204 附加重大告警：隔夜本机停机期间外部/手动 ONDO 30x 交易造成约196.83U净亏】
+取证时间：2026-12-22 08:57～09:04 Asia/Shanghai；只读OKX account/balance、account/bills、trade/orders-history；不输出密钥。
+
+一、本机状态：自2026-12-21约16:36:12起全栈engine pid27320/watchdog/dashboard全部退出，app.lock/heartbeat/startup_status不存在，8080无监听；截至本次取证仍为0个stack python。本地risk_status为12-21 16:35:59陈旧418.529231，不能代表隔夜交易。
+二、当前OKX状态：is_testnet=False; positions=0; pending_orders=0; algo_conditional=0; totalEq≈221.4556。account/balance USDT eq=cashBal=availBal=221.68383792326517（frozen0，upl0），另有极小额赠币；无杠杆持仓。
+三、隔夜账单：/api/v5/account/bills begin=12-21 16:36:13 end=now 共24条，全部ONDO-USDT-SWAP、USDT、tag为空；19条subType2平仓实现pnl -195.41 + fee -0.8929616 = -196.3029616；5条subType1开仓/费用 fee -0.523842、pnl0。合计balChg=-196.8268036U、pnl=-195.4100000U、fee=-1.4168036U，无入出金/资金费差额。USDT余额418.5106415233→221.6838379233，差额=-196.8268036U。
+四、交易订单（/trade/orders-history ONDO-USDT-SWAP，5单全部clOrdId="", tag="", source="", posSide=net, lever30.0, attachAlgoOrds空；与引擎okxqt前缀及本地日志/订单无对应）：
+ 2026-12-21 16:42:06 cTime→2026-12-21 16:55:23 fill: 4205716760567721985 buy reduceOnly=false ordType=limit 1267/1267张 avgPx=0.183 state=filled pnl=+0.00000000 fee=-0.46372200 cancelSource=''
+ 2026-12-21 16:59:22 cTime→2026-12-21 17:53:39 fill: 4205751503631921155 buy reduceOnly=false ordType=limit 167/167张 avgPx=0.18 state=filled pnl=+0.00000000 fee=-0.06012000 cancelSource=''
+ 2026-12-21 21:51:14 cTime→2026-12-21 21:51:34 fill: 4206339128407339009 sell reduceOnly=true ordType=limit 358/358张 avgPx=0.17 state=filled pnl=-45.28924686 fee=-0.12172000 cancelSource=''
+ 2026-12-21 21:53:41 cTime→2026-12-21 21:54:30 fill: 4206344065505800193 sell reduceOnly=true ordType=limit 268/1076张 avgPx=0.1696 state=canceled pnl=-34.97568201 fee=-0.09090560 cancelSource='22'
+ 2026-12-21 21:55:50 cTime→2026-12-21 21:55:50 fill: 4206348390370095109 sell reduceOnly=true ordType=limit 808/808张 avgPx=0.1684 state=filled pnl=-115.14507113 fee=-0.68033600 cancelSource=''
+ 汇总：买入开多1267@0.183（16:42:06下单，16:55:23成交；fee-.463722）＋167@0.18（16:59:22下单，17:53:39成交；fee-.06012）；随后只减仓卖出358@0.17、268/1076@0.1696（部分成交后canceled）、808@0.1684，平仓均于21:51:14～21:55:50。买入合计1434张，卖出成交合计358+268+808=1434张；平仓实现pnl=-45.28924686-34.97568201-115.14507113=-195.41000000U。
+五、归因与操作：订单不带本系统clOrdId（引擎全部使用okxqt前缀）、不入本地orders/trades，发生在本机所有进程退出后；因此不是本机引擎/r204配置造成，无法从OKX历史字段确定具体操作者或是否其他客户端/人工网页下单。请用户确认是否为本人手动/其他账户操作；若不知情应立即核查账户登录/API密钥/授权设备。当前已平仓无暴露，本轮只读未撤单/下单/划转/改密钥。
+六、影响：该外部已实现净亏约为r203本机最近十笔实际净亏0.743532U的264.7倍；将显著缩小可用风险资金（418.51→221.68USDT，约-47.0%余额）。任何r204实盘启动前需用户确认资金规模/停机意图和此交易来源；本机HLS暂停不覆盖其他客户端/手动30x交易。
+本地orders.db含ONDO-USDT-SWAP记录：无
+本地trading.db含ONDO-USDT-SWAP记录：无

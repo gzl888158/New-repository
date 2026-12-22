@@ -787,8 +787,9 @@ class TestConfigLanding:
         from configs.settings import load_config
         cfg = load_config()
         hls = cfg["strategies"]["high_leverage_scalp"]
-        assert hls["enabled"] is True
-        assert hls["mode"] == "live"            # 2026-12-17 调参后经用户确认切 live（方案A 降噪保本）
+        # r204：r203 十笔审计后暂停实盘；保留 live 参数供审计/回测，恢复须用户确认。
+        assert hls["enabled"] is False
+        assert hls["mode"] == "live"            # 2026-12-17 调参后经用户确认切 live；r204 仅暂停 enabled
         assert hls["independent_lane"] is True
         assert hls["leverage"] == 20
         assert hls["max_concurrent_positions"] == 1
@@ -816,7 +817,7 @@ class TestConfigLanding:
     def test_lane_flag_source_is_config_driven(self):
         raw = (ROOT / "config.yaml").read_text(encoding="utf-8")
         block = raw.split("  high_leverage_scalp:", 1)[1].split("  momentum_rotation:", 1)[0]
-        assert re.search(r"^\s+enabled: true\s*$", block, re.M)
+        assert re.search(r"^\s+enabled: false\s*$", block, re.M)  # r204暂停实盘，参数/源码仍锁定
         assert re.search(r"^\s+mode: live\s*$", block, re.M)
         assert re.search(r"^\s+independent_lane: true\s*$", block, re.M)
         assert re.search(r"^\s+leverage: 20\s*$", block, re.M)

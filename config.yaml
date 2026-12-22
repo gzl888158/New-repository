@@ -863,7 +863,10 @@ strategies:
     # 实现 strategies/high_leverage_scalp_strategy.py；共享闸门真源 kernel/independent_lane.py。
     # 2026-12-17 用户确认切 live 并先调参（方案A 降噪保本：SL/TP/RR/质量门/冷却；见 docs/ops/_r188_r189_hls_live_load_acceptance.out）。
     # shadow 模式只维护虚拟仓位与虚拟成交日志（不发 Redis 信号、零交易所写）；live 经执行器正常下单。
-    enabled: true
+    # r204（2026-12-22，用户「继续」r203整改）：暂停 HLS 实盘。r203 用 OKX fills
+    # 对账最近六笔 HLS：实际净亏 -0.731620U、0/6 胜，且六笔方向均 neutral/未确认；
+    # 这不是执行/风控单点故障，需重新校准信号与费后期望。恢复须先有新证据与用户确认。
+    enabled: false
     mode: live
     independent_lane: true
     timeframe: 1m
@@ -2267,11 +2270,13 @@ regime_gate:
   - high_leverage_scalp
 regime_arbiter:
   reversal_threshold: 0.55
-# 逐信号 AGI 决策证据：默认 shadow 只记录，不拦截；enforce 须逐策略另行确认。
+# 逐信号 AGI 决策证据：默认 shadow 只记录；r204 起仅对 HLS 强制，其余策略仍 shadow。
+# HLS 复核闸门：方向须被独立证据接受、无风险旗标、校准已就绪且净 EV>0；
+# 校准样本不足（当前 0<100）会 fail-closed，与 strategies.high_leverage_scalp.enabled=false 双重暂停。
 agi_signal:
   enabled: true
-  mode: shadow
-  enforce_strategies: []
+  mode: enforce
+  enforce_strategies: [high_leverage_scalp]
   required_timeframes: [1H, 4H]
   min_direction_score: 0.35
   min_adx: 25.0

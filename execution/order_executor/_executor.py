@@ -345,6 +345,13 @@ class OrderExecutor(
         self._partial_fill_tracker_lock = threading.Lock()  # P3: 保护部分成交跟踪器跨 worker 并发访问
         # 部分成交跟踪记录的过期清理阈值（秒）：避免长期挂单/孤儿跟踪记录内存泄漏
         self._partial_fill_tracker_ttl = exec_cfg.get("partial_fill_tracker_ttl_sec", 300.0)
+        # r219: 执行层成本门拒绝也进入只读影子样本（默认off，失败不影响执行）。
+        self._shadow_admissions = None
+        try:
+            from execution.shadow_admission import load_shadow_admission
+            self._shadow_admissions = load_shadow_admission(config)
+        except Exception:
+            self._shadow_admissions = None
 
         # ── 执行统计 ──
         self._execution_stats = {
@@ -827,6 +834,18 @@ class OrderExecutor(
             )
             if not should_open:
                 logger.warning(f"TradeCostAnalyzer BLOCKED {symbol}: {cost_reason}")
+                try:
+                    recorder = getattr(self, "_shadow_admissions", None)
+                    if recorder is not None:
+                        shadow_signal = dict(order_data or {})
+                        shadow_signal.update({
+                            "symbol": symbol, "strategy_name": strategy_name,
+                            "direction": direction, "price": price, "quantity": quantity,
+                            "leverage": leverage, "signal_type": signal_type,
+                        })
+                        recorder.record(shadow_signal, "trade_cost:" + str(self._classify_cost_reason(cost_reason)))
+                except Exception:
+                    pass
                 self._publish_event(EventType.ORDER_REJECTED, {
                     "trace_id": order_data.get("trace_id", ""),
                     "signal_id": order_data.get("signal_id", ""),  # r129: 决策链回写关联键

@@ -4,6 +4,9 @@ import pytest
 from types import SimpleNamespace
 from execution.shadow_admission import ShadowAdmissionRecorder
 from scripts.ops.shadow_admission_report import outcome, summarize, _ts_ms
+from unittest.mock import AsyncMock
+from execution.order_executor._executor import OrderExecutor
+from types import SimpleNamespace
 
 
 def _signal(**kw):
@@ -61,3 +64,26 @@ def test_r219_insufficient_window_unready_not_counted():
     assert out["ready"] is False
     rep = summarize([(_row(), out)])
     assert rep["strategy_reason|ema_trend|capital_focus_symbol_not_focused"]["ready"] == 0
+
+
+@pytest.mark.asyncio
+async def test_r219_execution_trade_cost_block_is_also_shadow_recorded():
+    """r209/r217后新暴露的TradeCostAnalyzer block必须进同一影子样本池，但仍是纯观测。"""
+    ex = OrderExecutor.__new__(OrderExecutor)
+    ex._trade_cost_analyzer = SimpleNamespace(should_open_position=lambda **kw: (False, "vol gap low", None))
+    ex._derive_expected_profit_pct = lambda *_: 0.044
+    ex._derive_expected_hold_hours = lambda *_: 2
+    ex._get_market_volatility = lambda *_: .03
+    ex._classify_cost_reason = lambda *_: "insufficient_volatility"
+    ex._publish_event = lambda *a, **k: None
+    ex._reject_order_async = AsyncMock()
+    seen = []
+    ex._shadow_admissions = SimpleNamespace(record=lambda sig, reason: seen.append((sig, reason)) or True)
+    blocked, _ = await ex._check_trade_cost({"trace_id": "tr1", "signal_id": "s1"}, "XRP-USDT-SWAP", "sell",
+        0.744, 8.0, 2, "short", "trend", "trend_entry", "short", False, "ORD1")
+    assert blocked is True
+    assert len(seen) == 1
+    sig, reason = seen[0]
+    assert sig["symbol"] == "XRP-USDT-SWAP" and sig["direction"] == "short" and sig["price"] == 0.744
+    assert reason == "trade_cost:insufficient_volatility"
+    ex._reject_order_async.assert_awaited_once()

@@ -253,3 +253,9 @@
 ## 2026-12-22 20:59 r218自然部分止盈对账PASS：本地TP1市价reduceOnly buy22 coins order4209102106907095041，trades/records与OKX fills完全一致；r218 conditional algo路径仍待自然触发
 
 20:43:32策略tp_tp1触发，OKX两fill买2@.10095 pnl+.0008费−.0010095 + 买.2@.10094 pnl+.0001费−.00010094；ctVal10→22coins，加权exit.100949090909，gross+.0009 exitfee.00111044。TradeJournal20:43:41、order_tracking20:43:47：两表pnl均−.00021044=gross−exitfee，模型成本全0，exit_price同实际加权，exit_reason tp_tp1，win0；trades.fees/records.fees均.00111044平仓腿（开仓费.002777225已开仓扣权益）。records open余33coins、position_state qty3.3 margin1.6663 mark约.10107 unrealized−.00264；OKX pos1/algo4。**r209/r213b普通路径自然部分止盈闭环PASS；r218专用conditional algo TP/SL尚未自然触发，仅回归通过**。证据_r218_natural_partial_acceptance.out。
+
+---
+
+## 2026-12-22 22:29 r218自然conditional-algo TP对账PASS：21:14 algoId4209064484537085953买平22coins@.10029，r218阻止legacy覆盖；两表累计pnl+.01408637/fees.00221363/模型0完全一致；ARB仍余11coins在手
+
+20:43普通本地tp1已平22coins；21:14:33真实Algo fill recorded buy ordId4209163786127126530 algoId4209064484537085953 px.10029 qty22coins fee.00110319 reason=tp。OKX fillPnl+.0154/exitfee.00110319，该slice增量+.01429681，累计第一slice−.00021044→+.01408637。TradeJournal之后无legacy Algo fill trade_records覆盖，r218 authoritative同步成功。trades exit.10029/qty44/gross.0163/pnl_usdt+.014086369999997704/fees.00221363/win1/exit take_profit/modelcost0；records open qty11/filled_price.10099/pnl同+.01408637/fees同.00221363/modelcost0。经济closed44全往返净≈+.01186459（entryfee分摊.00222178）；TradeJournal增量只扣exit。剩余position_state qty1.1contracts avg.10099 mark.10031 unreal+.00748/margin.555445；OKXpos1/pending0/algo3。22:29 risk raw221.73189412/engine221.72496412 daily+.01115553 ext0/0 pausedfalse hb15876 uptime8298s。**r217→r216→自然开仓→普通TP1及conditional TP两种自然记账均PASS；剩余11coins及最终全平继续观察**。证据_r218_natural_algo_acceptance.out。

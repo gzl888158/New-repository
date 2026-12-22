@@ -839,7 +839,9 @@ class TradeJournal:
             if existing_direction == direction:
                 await self._add_to_position(symbol, price, quantity, leverage, fees, signal_type, trace_id)
             else:
-                await self._reduce_position(symbol, price, quantity, leverage, fees, exit_reason, trace_id)
+                await self._reduce_position(
+                    symbol, price, quantity, leverage, fees, exit_reason, trace_id,
+                    authoritative_fill=bool(fill_data.get("authoritative_fill")))
         else:
             # 检测是否为平仓（_open_positions 中无记录但 trade_records 中有开仓记录）
             close_detected = await self._try_close_from_trade_records(
@@ -1079,7 +1081,7 @@ class TradeJournal:
                                pnl_override: Optional[float] = None,
                                gross_override: Optional[float] = None,
                                pnl_pct_override: Optional[float] = None,
-                               allow_early_close: bool = False):
+                               allow_early_close: bool = False, authoritative_fill: bool = False):
         snapshot = self._open_positions[symbol]
 
         # traceID 贯穿：平仓若未携带新 traceID，回退到快照开仓时的 traceID
@@ -1108,11 +1110,16 @@ class TradeJournal:
         pnl_per_unit = (exit_price - snapshot.avg_cost) / snapshot.avg_cost if snapshot.direction == "long" else (snapshot.avg_cost - exit_price) / snapshot.avg_cost
         if pnl_override is None:
             gross_pnl = pnl_per_unit * reduce_qty * snapshot.avg_cost
-            slippage_cost, funding_cost, spread_cost = self._compute_extra_costs(
-                snapshot.symbol, snapshot.direction, snapshot.avg_cost, reduce_qty,
-                snapshot.leverage, snapshot.timestamp, datetime.now()
-            )
-            pnl_usdt = gross_pnl - fees - slippage_cost - funding_cost - spread_cost
+            if authoritative_fill:
+                # r209: 交易所实际成交价/手续费结算；模型估算仅能作影子分析，不得再扣。
+                slippage_cost = funding_cost = spread_cost = 0.0
+                pnl_usdt = gross_pnl - fees
+            else:
+                slippage_cost, funding_cost, spread_cost = self._compute_extra_costs(
+                    snapshot.symbol, snapshot.direction, snapshot.avg_cost, reduce_qty,
+                    snapshot.leverage, snapshot.timestamp, datetime.now()
+                )
+                pnl_usdt = gross_pnl - fees - slippage_cost - funding_cost - spread_cost
         else:
             # 外部平仓（人工/幽灵）以交易所账单净额为唯一权威口径：
             # 账单已含成交价差与手续费，不再另算预估成本，否则会二次扣减。

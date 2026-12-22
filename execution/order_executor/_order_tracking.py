@@ -589,15 +589,8 @@ class OrderTrackingMixin:
 
                                 # 记录到 trade_journal
                                 if self._trade_journal and symbol_order in self._trade_journal._open_positions:
-                                    if self._trade_journal._okx_client:
-                                        try:
-                                            ticker = await self._trade_journal._okx_client.get_ticker_async(symbol_order)
-                                            exit_price = float(ticker["last"]) if ticker else filled_price
-                                        except Exception as e:
-                                            logger.debug(f"Ticker query failed for trade journal fill recording ({symbol_order}): {e}")
-                                            exit_price = filled_price
-                                    else:
-                                        exit_price = filled_price
+                                    # r209: filled_price来自交易所订单实际成交均价；禁止再用ticker.last覆盖。
+                                    exit_price = filled_price
 
                                     fill_data = {
                                         "trade_id": exchange_order_id,
@@ -608,6 +601,7 @@ class OrderTrackingMixin:
                                         "quantity": quantity,
                                         "leverage": leverage,
                                         "fees": actual_fee,
+                                        "authoritative_fill": True,
                                         "signal_type": order_info.get("signal_type", "unknown"),
                                         "exit_reason": order_info.get("exit_reason", sig_type_lower),
                                         **agi_order_context(order_info),

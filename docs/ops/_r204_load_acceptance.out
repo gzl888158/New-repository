@@ -1,0 +1,35 @@
+【r204 HLS暂停＋仅HLS AGI严格闸门：用户授权后装载与15分钟观察验收】
+时间：2026-12-22 10:06～10:22 Asia/Shanghai；当前实盘栈保持运行，未回滚。
+授权：用户先确认「ONDO是本人操作」（隔夜ONDO 5笔30x为本人手动，非未授权/非本机引擎）；随后明确回复「确认以当前权益启动r204」。此前重启阻塞解除，goal resume。
+
+一、装载前只读核验（10:06:40）
+- git HEAD cfbcc16（含 r204代码/配置6fb140d、r205回填04e050f、r206诊断ed6e547及事件确认文档）；tree clean ahead246。
+- 本机stack_python_count=0，port8080监听0，app.lock/heartbeat/startup_status均不存在；旧stop_inflight.json仍为12-21 16:07:18 marker。
+- OKX只读：is_testnet=False positions0/pending0/algo0 totalEq≈221.431243U PROBE_OK。
+- config：high_leverage_scalp.enabled=False、agi_signal.mode=enforce、enforce_strategies=[high_leverage_scalp]、position_manager.dynamic_adjust.enabled=True。
+
+二、启动/指纹/进程
+- Invoke-CimMethod Win32_Process.Create启动 `"…\.venv\Scripts\python.exe" start.py` ReturnValue=0、launched_pid=35372。
+- 就绪：phase=running/main_ready=true/dashboard_ready=true/startup_elapsed_seconds=10/restart_count=0；稍后startup_status.raw的dirty_tree.clean=true/dirty_count0/config_dirty[]/digest clean（首两个极早快照仍显示旧dirty=True，为过渡值，稳定后true）。
+- boot_fingerprint：commit **cfbcc16**，role engine，pid **27384**，recorded_at 2026-12-22T10:07:01，tree_clean=true dirty_count0 config_dirty[]；无旧stop_inflight残留字段，未再次触发dirty failclosed。
+- 8个python成对：start wrapper35372→real34180；watchdog wrapper1724→real14936；main wrapper38884→real engine27384；dashboard wrapper26696→real17232。
+- health HTTP200；最终10:22:14 `status=ok/trading_engine=healthy/watchdog_phase=running/restart_count0/heartbeat_age0s`；heartbeat pid27384 statusrunning uptime911.0s thread23。
+
+三、15分钟观察（10:07:08～10:22:08，30s，31样本）
+- 全部31样本HTTP status=ok、trading_engine=healthy、watchdog_phase=running、restart_count=0。
+- 首样本10:07:08：heartbeat已新pid27384，但risk仍为旧seed/前writer的engine_equity418.529231；仅过渡值。稳定样本10:07:39～10:22:08共30个：pid恒27384、statusrunning、heartbeat_age4～6s、is_paused全false；raw==engine_equity范围 **221.69643397～221.70169856U**（无旧418/外部污染）；external realized_since_boot全0、fills_since_boot全0、last_error全None。
+- 最终10:22:14：risk raw=engine=221.69645931U、effective_peak221.70169856、current_drawdown≈2.36e-5、daily_pnl≈−0.00523925U、pausedfalse/consecutive_losses0；position_state timestamp10:22:14 count0 totalEq221.69646140/avail221.67857882/used0；heartbeat running。
+- 最终OKX只读：is_testnet=False positions0/pending0/algo0/oco0/trigger0 totalEq≈221.43268730U PROBE_OK。
+- external：poll35，首个poll读到历史53笔（boot前）记observed但since_boot realized0/fills0；后续last_new_count0、last_errorNone、foreign_upl0；engine_book_symbols []（XRP宽限窗10:21:09起已空）而ext仍0。自然再次证明r202首次定案在宽限尾后不重判旧成交。
+
+四、HLS保护实际生效（自然观察）
+- 10:07:08.591 新engine日志：`Strategy 'high_leverage_scalp' disabled, skipped`；初始allocation weights high_leverage_scalp=0.0。全日志涉及HLS只有descriptor/start_order/disabled/allocation0/一次learned params hot-reload错误（见残余），**无HLS入场/平仓/挂单/信号**。
+- 启动后新orders共2条，均strategy=trend、symbol=XRP-USDT-SWAP、posSide short：entry order4207827395711578113 `trend_entry` sell limit，exit order4207828451803770881 `dynamic_tp2_sl_uplift_stop` buy market reduce-only；无任何HLS订单。AGI enforce仅HLS的第二层未在实盘自然触发，因为第一层enabled=false已阻止HLS策略启动；单测已验证未确认HLS fail-closed。
+- 其他策略正常：首个自然trend仓10:10:28.598 OKX成交sell0.07张@0.7513，10:11:00.072 buy0.07张@0.7513平仓；实际fillPnl均0、fee各−0.00262955，真实净 **−0.00525910U**（纯手续费亏损）。position timeline pos1于10:11:39/10:12:09样本，10:12:39已0；book[XRP]直到10:20:39，10:21:09起[]。风险/权益口径未失真，但本地PnL记账仍有已知P2残留（见下）。
+
+五、日志统计与残余（不阻断运行，但须后续整改）
+- 新pid27384至10:22:26：3193行，INFO1102/DEBUG1799/WARNING270/CRITICAL16/ERROR6。无NameError/tp_sl_error/LIQUIDATION误报/Traceback；HLS零信号零委托。
+- CRITICAL16全部为启动/既有治理：启动#486种子权益1、external flow stale断流63075s1、equity_flow_guard识别隔夜权益缺口−196.8275并重锚峰值1、停机窗资金缺口重锚1、#129无持仓liveness 11symbol+发布汇总1=12。两笔equity_flow把本人手动ONDO亏损归类为withdrawal/外部资金流出，但结果将peak由旧426等重锚到当前221.70，避免用旧高水位立即误熔断；语义分类可后续优化，不当作提现事实。
+- ERROR6：①原有`hot_reload_config 'scalping' not registered`1；②本次暂停HLS新增同类日志`hot_reload_config 'high_leverage_scalp' not registered for hot-reload`1——disabled策略仍被learned_params热更新尝试，返回False/无交易影响，属本轮可归因P3日志噪音，未热修以免在运行中改码/再次重启；③网络/同步TimeoutError2（reconciliation取exchange、position sync）；④自然trend快速止盈过程中 `Failed to get algo order history HTTP400 code50015 Either parameter state or algoId is required`2，同时WARNING显示Staged TP mid/far placement failed，反映快速退出后条件单历史查询/分段TP失败路径的既有缺陷，需后续r207排查，不是r204引入，不影响当时平仓已真实成交。
+- **PnL在线writer仍失真（自然再证）**：上述新trend真实OKX净−0.00525910U（gross0、双边fee各−.00262955），本地`trades.pnl_usdt=−0.00596274U`（多报亏−0.00070364、exit price.7511/实际.7513、fees仅.00262955为单边），`trade_records.pnl=−0.00262955/fees=.0052591`（pnl仅扣一边费）仍混口径。r205只白名单回填历史十笔，本轮未在运行中改库；证明r206结论“通用在线记账尚需修复”且不能把旧/新writer字段直接当交易所真值。
+- 结论：**r204装载与观察PASS**。授权范围资金/策略安全目标达到：HLS已停、其他策略自然运行一笔、栈稳定、risk raw==engine、ext0、当前交易所0仓；未触发回滚。后续P1候选=通用在线真实PnL/fees/win写入统一＋快速分段TP/HTTP400；P3=disabled策略learned params日志噪音、equity-flow手动交易分类。系统继续保持运行待后续观察/整改。

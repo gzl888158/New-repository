@@ -131,3 +131,30 @@
 ## 用户确认更新（2026-12-22 10:05）
 
 用户明确回复：**「ONDO是本人操作」**。据此，隔夜5笔ONDO-USDT-SWAP 30x交易定性为**本人手动交易**，不再按疑似未授权访问处理；净亏196.8268U及客观取证保留（无本机clOrdId、本地无记录、30x、两次买入1434张后分三次平仓）。本确认只说明交易来源，**不等于授权启动r204实盘栈**。10:05恢复只读OKX探针成功：is_testnet=False、positions0/pending0/algo0、totalEq≈221.426812U、PROBE_OK；本机仍0栈进程、health离线、heartbeat/startup不存在。启动r204仍待用户明确确认。
+
+---
+
+# 【r204 装载验收】用户「确认以当前权益启动r204」→ 10:07启动、15分钟观察PASS、当前保持运行
+
+> 时间：2026-12-22 10:06:40～10:22:26 Asia/Shanghai。用户先确认ONDO为本人，再明确授权启动。  
+> 证据：[装载验收原件](/E:/新建文件夹/okx_quant_trading/docs/ops/_r204_load_acceptance.out)；boot commit **cfbcc16**；engine **pid27384**；tree_clean=true；当前运行未回滚。
+
+## 一、加载与稳定结果：PASS
+
+- 启动前：0栈进程、8080空闲；OKX只读is_testnet=False/positions0/pending0/algo0/totalEq≈221.431243U/PROBE_OK；config HLS enabled=False、AGI mode=enforce仅[high_leverage_scalp]、dynamic_adjust=True。WMI启动start.py ReturnValue0/launched_pid35372；8个python成对（start35372→34180、watchdog1724→14936、main38884→27384、dashboard26696→17232）。
+- boot：commit **cfbcc16**、role engine、pid **27384**、recorded_at10:07:01、tree_clean=true/dirty_count0/config_dirty[]；未再受旧stop_inflight影响。就绪phase=running/main_ready=true/dashboard_ready=true/elapsed10s；稳定后startup_status dirty_tree.clean=true（极早两个快照dirty=True只是旧状态过渡）。health最终HTTP200/heartbeat_age0s/restart_count0。
+- 15分钟观察10:07:08～10:22:08共31样本：**31/31** HTTP ok、trading_engine healthy、watchdog running、restart_count0。首样本risk仍旧值418.529231为过渡；稳定30样本（10:07:39～10:22:08）pid恒27384、heartbeat_age4～6s、paused全false、raw==engine_equity∈**[221.69643397,221.70169856]U**、ext realized/fills全0/last_errorNone。
+- 最终10:22:14：raw=engine=221.69645931U、effective_peak221.70169856、drawdown≈2.36e-5、daily_pnl≈−0.00523925U、consecutive_losses0；position_state timestamp10:22:14 count0/totalEq221.69646140/avail221.67857882/used0；heartbeat running uptime911s/thread23。OKX只读positions0/pending0/algo0/totalEq≈221.43268730U/PROBE_OK。**系统当前保持运行。**
+
+## 二、HLS保护真实生效＋其他策略自然运行
+
+- 新engine日志10:07:08.591明确：**`Strategy 'high_leverage_scalp' disabled, skipped`**，初始allocation high_leverage_scalp=0.0。全日志与HLS相关只有descriptor/start order/disabled/allocation0/1条热更新ERROR，**无任何HLS信号、挂单、成交**。
+- 启动后新orders共2条，**都属trend**：entry4207827395711578113（sell limit trend_entry），exit4207828451803770881（buy market reduce_only dynamic_tp2_sl_uplift_stop）；无HLS订单。第二层AGI enforce仅HLS未自然触发（第一层已阻止HLS启动），单测验证其fail-closed语义保持。
+- 自然trend仓：OKX10:10:28.598 sell0.07 XRP@0.7513，10:11:00.072 buy0.07@0.7513平仓；实际fillPnl均0，双边fee各−0.00262955，真实净**−0.00525910U**。风险状态pos1在10:11:39/10:12:09样本，10:12:39回到0；book[XRP]到10:20:39，10:21:09起[]，ext仍全0（r202宽限尾后不重判再获自然验证）。
+
+## 三、残余（不阻断PASS，后续r207候选）
+
+1. **在线PnL writer仍未修好，自然再次证明**：新trend真实OKX净−0.00525910U，但本地trades.pnl_usdt=−0.00596274U（多报亏−0.00070364；exit price.7511/实际fill.7513；fees仅单边.00262955），trade_records.pnl=−.00262955/fees=.0052591仍只扣一边。r205只回填历史十笔，本轮未在运行中改库；未来字段不能直接当交易所真值，通用在线记账需后续。
+2. 新pid日志3193行：INFO1102/DEBUG1799/WARNING270/CRITICAL16/ERROR6。CRITICAL16全部为启动#486种子1、external-flow stale断流1、equity-flow隔夜权益缺口/停机窗重锚2、#129无持仓liveness11+汇总1。两笔equity-flow把本人手动ONDO亏损归为withdrawal/外部资金流出，语义不准确但重锚peak到当前221.70避免旧高水位误熔断。
+3. ERROR6：原有scalping未注册1；本次disabled HLS被learned_params热更新尝试产生1条 `hot_reload_config 'high_leverage_scalp' not registered`（无交易影响，P3噪音；未在运行中热修）；网络/持仓同步TimeoutError2；自然快速退出触发 `get_algo_order_history HTTP400 code50015 Either parameter state or algoId is required`2，并有`Staged TP mid/far failed` WARNING。后者是快速退出的既有分段TP/历史查询缺陷，需r207排查，不是r204引入；当时平仓已真实成交。无NameError/tp_sl_error/LIQUIDATION误报/Traceback。
+4. HLS保持暂停，未授权恢复；没有下单/撤单/划转/改密钥/push。**r204保护装载目标PASS并保持运行**；通用PnL记账与上述P2/P3留待后续，仍不宣称“全库/未来自动记账已完全修好”。

@@ -48,6 +48,10 @@ trade_cost:
   default_level: Lv1
   fee_schedule: {}
 execution:
+  # r212：order_persistence巡检仅在“成功且本地无在途挂单”时自适应空闲退避；
+  # 有挂单/失败/未知保持patrol_interval基础周期，不改变委托确认或保护单路径。
+  patrol_idle_backoff_enabled: true
+  patrol_idle_max_interval: 12.0
   asyncio_workers: 4
   batch_processing_size: 10
   concurrent_strategies: 8

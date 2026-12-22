@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-22T13:28:17",
+  "generated_at": "2026-12-22T15:25:41",
   "func_soft_limit": 150,
   "file_count": 592,
-  "total_loc": 275373,
+  "total_loc": 275391,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -317,7 +317,7 @@
     "execution/order_executor/_tp_sl_management.py": 415,
     "execution/order_intent.py": 49,
     "execution/order_lifecycle_manager.py": 760,
-    "execution/order_persistence.py": 1257,
+    "execution/order_persistence.py": 1275,
     "execution/order_queue.py": 356,
     "execution/order_selfheal.py": 138,
     "execution/order_synchronizer.py": 822,

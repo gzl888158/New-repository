@@ -993,6 +993,10 @@ class OrderPatrolService(OrderSelfHealMixin):
         self.okx_client = okx_client
         self.alert_manager = alert_manager
         self._interval = float((config or {}).get("patrol_interval", 4.0))
+        _exec_cfg = ((config or {}).get("execution") or {})
+        self._idle_backoff_enabled = bool(_exec_cfg.get("patrol_idle_backoff_enabled", False))
+        self._idle_max_interval = max(self._interval, float(_exec_cfg.get("patrol_idle_max_interval", 12.0)))
+        self._last_patrol_had_open_orders: Optional[bool] = None
         self._reopen_successes = max(1, int((config or {}).get("patrol_reopen_successes", 2)))
         self._successful_clean_patrols = 0
         self._running = False
@@ -1004,12 +1008,24 @@ class OrderPatrolService(OrderSelfHealMixin):
         """#212: 将交易所返回的成交张数转换为币数，使 filled_quantity 与 quantity 口径一致。"""
         return _contracts_to_coins_helper(self.okx_client, symbol, contracts)
 
+    def _next_patrol_sleep(self, elapsed_seconds: float) -> float:
+        """r212 空闲退避决策：有在途、失败或未知时绝不退避。"""
+        if (self._idle_backoff_enabled and self._successful_clean_patrols > 0
+                and self._last_patrol_had_open_orders is False):
+            return self._idle_max_interval if elapsed_seconds >= 1.0 else min(
+                self._idle_max_interval, self._interval * 2.0)
+        return self._interval
+
     async def run_loop(self):
         self._running = True
         while self._running:
+            sleep_for = self._interval
             try:
-                await asyncio.sleep(self._interval)
+                await asyncio.sleep(sleep_for)
+                started_at = time.monotonic()
                 await self._patrol_once()
+                # r212: 仅在“巡检成功 + 本地无在途挂单”时空闲退避；有单/失败/未知保持基础周期。
+                sleep_for = self._next_patrol_sleep(time.monotonic() - started_at)
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -1087,6 +1103,7 @@ class OrderPatrolService(OrderSelfHealMixin):
             raise
 
     async def _patrol_once(self):
+        self._last_patrol_had_open_orders = None
         try:
             exchange_orders = await self._run_patrol_io(
                 "fetch_open_orders",
@@ -1117,6 +1134,7 @@ class OrderPatrolService(OrderSelfHealMixin):
             self._successful_clean_patrols = 0
             self.gate.close("patrol_reconciliation_failed", by_patrol=True)
             return
+        self._last_patrol_had_open_orders = bool(local_open)
         mismatches: List[Dict[str, Any]] = []
         in_flight = 0
         for lo in local_open:

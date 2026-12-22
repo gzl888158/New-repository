@@ -1,0 +1,68 @@
+{
+  "schema": "shadow_admission_report.v1",
+  "rows": 18,
+  "evaluated": 18,
+  "horizon_min": 5,
+  "cost_bps": 10.0,
+  "research_only": true,
+  "groups": {
+    "strategy_reason|ema_trend|capital_focus_symbol_not_focused": {
+      "n": 16,
+      "ready": 10,
+      "net_mean_bps": -18.309936458042344,
+      "net_median_bps": -15.976905113189712,
+      "net_win_rate": 0.0,
+      "mfe_mean_bps": 4.366579789902181,
+      "mae_mean_bps": -11.161331870201186,
+      "horizon_min": 5
+    },
+    "strategy_symbol|ema_trend|BTC-USDT-SWAP": {
+      "n": 8,
+      "ready": 5,
+      "net_mean_bps": -14.226362849993892,
+      "net_median_bps": -14.666971927722585,
+      "net_win_rate": 0.0,
+      "mfe_mean_bps": 5.908645118203104,
+      "mae_mean_bps": -7.0222755758424515,
+      "horizon_min": 5
+    },
+    "strategy_symbol|ema_trend|ETH-USDT-SWAP": {
+      "n": 8,
+      "ready": 5,
+      "net_mean_bps": -22.393510066090798,
+      "net_median_bps": -18.350588954140203,
+      "net_win_rate": 0.0,
+      "mfe_mean_bps": 2.8245144616012574,
+      "mae_mean_bps": -15.30038816455992,
+      "horizon_min": 5
+    },
+    "strategy_reason|trend|capital_focus_symbol_not_focused": {
+      "n": 1,
+      "ready": 1,
+      "net_mean_bps": 11.105636765882394,
+      "net_median_bps": 11.105636765882394,
+      "net_win_rate": 1.0,
+      "mfe_mean_bps": 21.150275769672433,
+      "mae_mean_bps": 0.9501832496261464,
+      "horizon_min": 5
+    },
+    "strategy_symbol|trend|ETH-USDT-SWAP": {
+      "n": 1,
+      "ready": 1,
+      "net_mean_bps": 11.105636765882394,
+      "net_median_bps": 11.105636765882394,
+      "net_win_rate": 1.0,
+      "mfe_mean_bps": 21.150275769672433,
+      "mae_mean_bps": 0.9501832496261464,
+      "horizon_min": 5
+    },
+    "strategy_reason|grid|decision_validation:ev_cost_gate": {
+      "n": 1,
+      "ready": 0
+    },
+    "strategy_symbol|grid|XRP-USDT-SWAP": {
+      "n": 1,
+      "ready": 0
+    }
+  }
+}

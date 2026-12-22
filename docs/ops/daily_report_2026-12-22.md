@@ -235,3 +235,9 @@
 ## 2026-12-22 18:36 r216授权装载PASS：EV否决反馈聚焦让位代码入库，主树全量仅既有r85/9478 passed，bootd3921e2/pid24428，5分钟11样本稳定；自然触发待观察
 
 用户确认维护窗口应用r216；18:21 flat/PROBE后stop在途0/6全退；ffb7a60dc→dfd31b8。compile、定向103passed、六门禁PASScomplexity592/275464；主树全量1 failed仅r85/9478passed/1skipped/457.67s。提交证据d3921e2后WMI启动launched35952；bootd3921e2/pid24428/treecleantrue dirty0 ready10s。5分钟11样本全ok/healthy/running/restart0；样本1eq0 seed过渡，样本2起raw==engine≈221.690103–221.690121U/ext0/0/pausedfalse/pos0；终态raw=engine221.69012072U/poll13/writer24428/uptime320s。窗内Trend signal0、grid EV veto仅1未达阈值、FOCUS-ROTATE0、orders0；r216装载稳定但自然触发无证据，勿称盈利改善。回退b7a60dc，HLS暂停。证据_r216_load_acceptance.out。
+
+---
+
+## 2026-12-22 19:15 r217授权装载PASS＋自然验证：SUI/ETH未受理pending释放冷却生效；出现ARB真实趋势空仓(部分已平/余仓带SLTP)，同时暴露records部分平残余线索
+
+用户确认维护窗口应用r217。18:52flat/PROBE→stop在途0/6全退；ffc168645→8289a32。compile、定向145passed、六门禁PASS592/275495；全量1 failed仅r85/9487passed/1skipped/644.31s。提交6043558后启动；boot6043558/pid39644/treecleantrue ready10s。21样本19:04:31–19:14:31全ok/healthy/running/restart0。r217自然日志：SUI pending过期19:07:11释放backoff300s，ETH19:08:59释放；ARB19:07:03 trend short conf.71在19:07:08 allow_pool获准，entry4208908299091554305 limit.10199 filled50；SL.1053/TP多档4 algo live；随后buy20 reduce部分平仓records open quantity30 pnl.002 fees.0020388 slippage.001082非零→部分平/TP路径可能未走权威结算，r213b自然全面通过不能宣称；trades暂无closed。终态health200 hb39644 uptime620.7s risk raw221.69490053/engine221.69010053 ext0/0 poll22 writer39644 pausedfalse daily−.00005434；position_state count1 ARB short avg.10199 mark.10187 unreal+.0036 used1.53435；OKX pos1 pending0 algo4 PROBE_OK。系统带实仓运行持续观察，回退c168645+DB备份，HLS暂停。证据_r217_load_acceptance.out。

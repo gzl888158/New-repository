@@ -3742,3 +3742,9 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 
 ## 2026-12-22 18:36 r216授权维护装载PASS：EV成本门否决反馈焦点让位；全量9478passed仅r85；bootd3921e2/pid24428，5分钟稳定但自然触发待观察
 - 用户确认维护；flat/PROBE后stop在途0/6全退→ffb7a60dc→dfd31b8。compile/定向103passed/六门禁PASS592/275464；主树全量1 failed仅r85/9478passed/1skipped/457.67s。证据提交d3921e2后WMI启动launched35952；bootd3921e2/pid24428/treecleantrue dirty0 ready10s；5分钟11样本全ok/healthy/running/restart0；样本1eq0过渡，后raw==engine221.690103–221.690121U/ext0/0/pausedfalse/pos0；终态18:35:51 hb24428 running uptime320.4s/raw=engine221.69012072/peak同/poll13/writer24428。窗内Trend signal0、grid EV veto1未达阈值3、FOCUS-ROTATE0、orders0，故装载稳定但自然触发/盈利改善未证。系统保持运行未回滚，回退b7a60dc，HLS暂停。证据_r216_load_acceptance.out。
+
+
+## 2026-12-22 19:15 r217授权维护PASS：冷却释放自然验证SUI/ETH；ARB trend allow_pool真实开仓带保护，部分平records slippage非零待专项；HLS暂停
+- 用户确认；18:52flat后stop→ffc168645→8289a32。定向145/六门禁PASS592/275495/全量9487passed仅r85/644.31s。提交6043558启动；boot6043558/pid39644/treecleantrue ready10s，21样本全ok/healthy/running/restart0。
+- r217自然证据：SUI pending过期19:07:11→[r217] released...backoff300s，ETH19:08:59同；均交易所确认未受理。
+- ARB19:07:03 short conf.71，19:07:08 allow_pool（trend）获准，entry4208908299091554305 limit.10199 filled50，19:07:29 journal short ARB fee.0010 margin2.55；SL.1053 algo4208908605074419713、TP .1014/.1006/.0997等4 algo active；随后buy20 order4208911851834814465部分平仓。records仍open quantity30 pnl.002 fees.0020388 slippage.001082非零，r213b是否覆盖部分平/TP路径待专项；trades暂无closed。position_state19:13:21 count1 ARB short qty3 avg.10199 mark.10187 unreal+.0036 margin1.52985；OKX pos1/pending0/algo4/totalEq221.43631652 PROBE_OK。终态19:14:37 health200/hb39644 running/uptime620.7s/raw221.69490053 engine221.69010053 ext0/0 poll22 writer39644 pausedfalse daily−.00005434。系统带实仓运行，不可视作空仓；回退c168645，HLS暂停。证据_r217_load_acceptance.out。

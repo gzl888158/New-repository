@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-22T16:25:43",
+  "generated_at": "2026-12-22T16:44:45",
   "func_soft_limit": 150,
   "file_count": 592,
-  "total_loc": 275422,
+  "total_loc": 275425,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -317,9 +317,9 @@
     "execution/order_executor/_tp_sl_management.py": 415,
     "execution/order_intent.py": 49,
     "execution/order_lifecycle_manager.py": 760,
-    "execution/order_persistence.py": 1275,
+    "execution/order_persistence.py": 1276,
     "execution/order_queue.py": 356,
-    "execution/order_selfheal.py": 138,
+    "execution/order_selfheal.py": 140,
     "execution/order_synchronizer.py": 822,
     "execution/paper_matcher.py": 343,
     "execution/paper_matcher_v2.py": 375,

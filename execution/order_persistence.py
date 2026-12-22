@@ -997,6 +997,7 @@ class OrderPatrolService(OrderSelfHealMixin):
         self._idle_backoff_enabled = bool(_exec_cfg.get("patrol_idle_backoff_enabled", False))
         self._idle_max_interval = max(self._interval, float(_exec_cfg.get("patrol_idle_max_interval", 12.0)))
         self._last_patrol_had_open_orders: Optional[bool] = None
+        self._last_patrol_clean = False
         self._reopen_successes = max(1, int((config or {}).get("patrol_reopen_successes", 2)))
         self._successful_clean_patrols = 0
         self._running = False
@@ -1010,7 +1011,7 @@ class OrderPatrolService(OrderSelfHealMixin):
 
     def _next_patrol_sleep(self, elapsed_seconds: float) -> float:
         """r212 空闲退避决策：有在途、失败或未知时绝不退避。"""
-        if (self._idle_backoff_enabled and self._successful_clean_patrols > 0
+        if (self._idle_backoff_enabled and self._last_patrol_clean
                 and self._last_patrol_had_open_orders is False):
             return self._idle_max_interval if elapsed_seconds >= 1.0 else min(
                 self._idle_max_interval, self._interval * 2.0)

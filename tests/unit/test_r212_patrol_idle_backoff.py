@@ -9,6 +9,7 @@ def _svc(enabled=True, clean=1, had_open=False):
     svc._idle_backoff_enabled = enabled
     svc._successful_clean_patrols = clean
     svc._last_patrol_had_open_orders = had_open
+    svc._last_patrol_clean = bool(clean > 0 and had_open is False)
     return svc
 
 
@@ -49,3 +50,10 @@ def test_r212_repo_config_enables_bounded_idle_backoff():
     assert ex["patrol_idle_backoff_enabled"] is True
     assert ex["patrol_idle_max_interval"] == 12.0
     assert float(ex.get("patrol_interval", 4.0)) == 4.0
+
+
+def test_r214_clean_streak_survives_gate_reopen_counter_reset():
+    """r214：successful_clean_patrols在开闸后归零，不得因此让下一次空闲退避失效。"""
+    svc = _svc(clean=0, had_open=False)
+    svc._last_patrol_clean = True
+    assert svc._next_patrol_sleep(2.0) == 12.0

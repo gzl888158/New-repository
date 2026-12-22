@@ -109,6 +109,7 @@ class OrderSelfHealMixin:
 
     async def apply_patrol_gate(self, mismatches: List[Dict[str, Any]], in_flight: int) -> None:
         """巡检收尾裁决：不一致即关闸告警，连续干净才重开（含启动同步留下的 dirty_orders）。"""
+        self._last_patrol_clean = False
         if mismatches:
             self._successful_clean_patrols = 0
             logger.warning(f"[order_persistence] patrol mismatch: {mismatches}")
@@ -129,6 +130,7 @@ class OrderSelfHealMixin:
             self._successful_clean_patrols = 0
             return
         self._successful_clean_patrols += 1
+        self._last_patrol_clean = True
         if self._successful_clean_patrols >= self._reopen_successes:
             self._successful_clean_patrols = 0
             self.gate.open()

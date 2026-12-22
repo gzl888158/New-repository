@@ -203,3 +203,11 @@
 ## 2026-12-22 14:58 r211交易核心全链路深化审计（只读）
 
 用户「交易核心，全链路深化」。13:44–14:58实盘pid17744健康/flat/raw=engine≈221.6985U。154次资金分配决策：130次ema_trend BTC/ETH被symbol_not_focused、4次trend被strategy_not_focused/symbol、20次grid XRP allowed后**全部被EV成本门否决**，0新订单/0自然成交。聚焦配置nano<500、focus XRP、候选池[XRP,SUI,ARB]、single_position=true，属强选择但已现零开单/低利用率警告106/no_trade_activity65；不可为追交易盲放宽。新pid ERROR18全Timeout；order_persistence fetch_open_orders慢515次、总计1234.9s、中位1.657s、p90 5.437s、最大19.297s、65次>5s，是当前最高P1执行可靠性风险。HLS无信号订单；r209真实fill路径仍待自然成交。详见.docs/ops/_r211_trading_core_full_chain_audit.out（实际文件名 docs/ops/_r211_trading_core_full_chain_audit.out）。本轮只读不改代码/DB/未重启。
+
+---
+
+## 2026-12-22 15:43 r212授权装载＋首个自然成交实证：r209在线fill记账	rades与OKX完全一致；发现	rade_records残余不一致
+
+用户确认维护窗口应用r212；flat后stop在途0/6进程全退；main r211 docs导致分支不可ff，改cherry-pick6c7760b→a706a39无冲突。定向32passed、六门禁PASS、全量1 failed仅r85/9473 passed/1 skipped/487.59s；boot b5305e6/pid26772/treeclean/ready10s。5分钟11样本HTTP ok/healthy/running/restart0，风险同步正常，r212退避加载，HLS暂停。
+
+自然trend SUI short于15:39:36两笔fill卖8+2@.5498费−.002749，15:39:53.967买10@.5501实现−.003费−.0027505；本地trades exit_price.5501、pnl_usdt−.0057505、fees.0027505(平仓腿)、win0、模型成本全0，**与OKX fills及增量口径完全一致，r209核心修复自然正面通过**。但同笔trade_records仍pnl−.003(gross非增量)、fees.00549815(双边)、slippage_cost.002→r213须统一记录表，不可将records当净PnL。r212退避调用间隔需更长观察量化；系统运行未回滚，回退46c0b22+备份。详见_r212_load_acceptance.out。

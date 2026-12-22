@@ -3719,3 +3719,9 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 
 ## 2026-12-22 14:58 r211交易核心全链路深化审计：0新单因134/154聚焦拒绝＋20/20 EV成本否决；P1慢I/O fetch_open_orders515次/p90 5.437s max19.297s/ERROR18Timeout
 - 用户「交易核心，全链路深化」；只读不改码配置DB未重启。14:58 health200/pid17744 running/restart0/raw=engine≈221.69850U/pausedfalse/ext0/0 poll168/pos0，flat。154 alloc decisions：130 ema_trend BTC/ETH symbol_not_focused；trend ARB/SUI/XRP strategy_not_focused+ETH symbol；grid XRP20 allowed后全部EV_COST_GATE否决，0 orders/0自然成交。配置nano<500/focus XRP/candidate pool[XRP,SUI,ARB]/single_position，属强选择性，有低利用/no_trade_activity警告，不放宽未验证风险门。ERROR18全Timeout；fetch_open_orders slow515次 sum1234.9s median1.657 p905.437 max19.297 >5s65次→r212 P1专项。HLS无单；r209自然实证待成交，历史旧账估算不可混比。证据docs/ops/_r211_trading_core_full_chain_audit.out。
+
+
+## 2026-12-22 15:43 r212授权装载观察＋自然成交实证：	rades实际fill记账r209验证PASS，	rade_records.pnl仍gross/成本非零待r213修
+- 用户确认维护；flat后stop在途0/6全退；r212分支基于旧docs不能ff，cherry-pick6c7760b→a706a39，仅config/patrol/tests/baseline改动；定向32passed、六门禁PASS、全量1 failed仅r85/9473 passed/1 skipped/487.59s；boot b5305e6/pid26772/treeclean/ready10s。5分钟11样本全ok/healthy/running/restart0，风险raw==engine≈221.69844→221.68995/pausedfalse/ext0/0，HLS仅disabled无订单。
+- **自然成交** trend SUI short：OKX entry4208490016219574273 fills sell8+2@.5498 fee−.002749；exit4208490611441643521 buy10@.5501 fillPnl−.003 fee−.0027505，全往返净−.0057505U。本地trades entry.5498/exit.5501/gross−.003/fees.0027505/pnl_usdt−.0057505/win0/modelcost all0 → **与OKX一致，r209核心修复自然正面通过**。
+- **残余** trade_records同id pnl−.003(gross，不是平仓腿增量−.0057505)、fees.00549815双边总费、slippage_cost.002非零；_reduce_position权威路径主要修trades聚合，records由其它更新路径写未同步。r213优先统一trade_records增量pnl/明示fee分项/零模型成本；r212退避调用间隔初始5–15s波动，需更长对照量化改善，未宣称Timeout根因消除。系统保持运行未回滚，回退46c0b22+备份。证据_r212_load_acceptance.out。

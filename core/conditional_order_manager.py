@@ -694,6 +694,8 @@ class ConditionalOrderManager:
                     "exit_reason": exit_reason,
                     "trace_id": order_detail.get("trace_id", ""),
                     "is_close": True,
+                    # r218: 条件单TP/SL回执的fillPx/fee是交易所真实值，走权威增量口径。
+                    "authoritative_fill": True,
                 }
 
             logger.info(
@@ -731,12 +733,17 @@ class ConditionalOrderManager:
                                                quantity: float, fee: float, pnl: float,
                                                exit_reason: str, trade_id: str):
         """先落 trades（保 stable trade_id），再把成交回写 trade_records open 行。"""
+        authoritative_synced = False
         if fill_data is not None and self._trade_journal:
             try:
                 await self._trade_journal.record_fill(fill_data)
+                authoritative_synced = bool(fill_data.get("authoritative_record_synced"))
             except Exception as e:
                 logger.error(
                     f"Algo fill journal write failed for {symbol} tradeId={trade_id}: {e}")
+        # r218: TradeJournal已按真实fill同步records才跳过legacy估算回写；未同步/失败保留兜底。
+        if authoritative_synced:
+            return
         try:
             await asyncio.to_thread(
                 self._writeback_algo_fill_to_trade_record,

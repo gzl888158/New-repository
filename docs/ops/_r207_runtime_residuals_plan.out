@@ -1,0 +1,21 @@
+【r207 在线残余修复——隔离开发分支r207-fixes，未装载到运行中主工作树】
+时间：2026-12-22 12:06～；用户「继续」/goal自动轮；实盘main/pid27384保持运行、工作树clean，不作热改。
+基线：main HEAD 0544180（含r207口径更正）；隔离worktree E:\新建文件夹\okx_quant_r207_dev branch r207-fixes两处生产修复提交 aaec1a1。
+
+一、修复1：快速退出后algo历史HTTP400（code50015 state or algoId required）
+- 根因：ConditionalOrderManager._query_algo_state在pending未找到单后调用get_algo_order_history(symbol,limit=100)无state/algoId；OKX /orders-algo-history强制state或algoId，于是每次快速退出查询历史恒定HTTP400，日志ERROR并在快速分段TP场景出现mid/far失败WARN。
+- 修复：core/okx_client.py get_algo_order_history新增可选algo_id参数，传入时增加algoId; ConditionalOrderManager传已知order_id。保持原symbol/ordType/limit与None/[]语义；只精确查该单历史，不再裸symbol查询。 
+
+二、修复2：disabled策略learned_params热更新ERROR噪音
+- 根因：scheduler._decision_loops._apply_learned_params对所有配置策略尝试mgr.hot_reload_config；HLS r204暂停后未注册，learned_params仍热更新→ERROR not registered（原有disabled scalping也同类）。
+- 修复：读取mgr.get_enabled_strategy_names()，仅对enabled策略热更新；disabled策略debug跳过。若manager无该方法/异常则保留原行为，fail-open不扩大影响。
+
+三、测试/验证
+- 新tests/unit/test_r207_runtime_residuals.py 3例：disabled HLS不热更新、仅trend；algo历史查询带algoId=order_id且不裸查；_query_algo_state实际向client传algo_id。
+- 定向 r2073 + orphan_stop_loss_safety11 + r187_orphan_sl_inflight15 + pseudo_sources4 =33 passed。
+- py_compile PASS。complexity基线授权刷新：592文件275372LOC（原275362，+10：_decision_loops+6/okx_client+4/conditional caller行）；其它architecture21包环1/blocking9-41/dependency0/init0/order_mutation63全部PASS。
+- 隔离worktree全量尝试（docs/ops/_r207_runtime_residuals_regression.txt）：13 failed/9450 passed/4 skipped/793.47s。新增3例通过；失败集中于kill_switch 10例、manual_override_whitelist3例等——worktree不含主工作树gitignored运行数据/白名单文件，属环境缺件，不能当通过，也不能当生产代码回归。**未宣称全量绿**；最终全量须在确认维护窗口后主工作树（含完整运行数据）或补全等价fixture的环境重跑。不将运行中main作为测试夹具。
+
+四、尚待
+- r207只完成两个边界清楚的残余修复；核心在线真实PnL/fee口径与r205十笔修订仍需独立设计/审批，本提交未宣称全部PnL已修好。
+- 未装载、未重启、未合入main；合入/装载须用户确认维护窗口。当前main/pid27384仍运行、HLS暂停、无暴露；部署时应先stop再fast-forward/merge aaec1a1、start、观察algo历史ERROR消失/disabled热更新噪音消失/health风控正常，异常回退0544180。

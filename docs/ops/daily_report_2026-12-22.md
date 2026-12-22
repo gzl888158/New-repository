@@ -223,3 +223,9 @@
 ## 2026-12-22 17:27 r214授权装载PASS：独立clean标志退避初筛生效，主树全量仅既有r85/9475 passed，boot68a890a/pid12108，5分钟11样本稳定
 
 用户确认维护窗口应用r214。flat/PROBE后stop在途0/6进程全退；ff79189af→2acba79。定向33passed、六门禁PASS、主树全量1 failed仅既有r85/9475 passed/1 skipped/460.55s。提交证据68a890a后WMI启动launched20740；boot68a890a/pid12108/treecleantrue ready10s。5分钟11样本全ok/healthy/running/restart0；样本1eq0 seed过渡，样本2起raw==engine约221.69018–221.69020579U/ext0/0/pausedfalse/pos0；终态17:27:20 risk raw=engine221.69018714 poll12 writer12108，pos0。自boot orders0。初筛对照：r213b7.19次/min vs r2146.14次/min（约−15%），gaps中位6.581→8.89s，gaps>=8s41.7%→63.3%，ERROR9/36.8min vs2/5min；仍短窗且不是每轮退避，不称Timeout根因消除。r213b/r214自然成交实证仍待。系统保持运行未回滚，回退79189af，HLS暂停。证据_r214_load_acceptance.out。
+
+---
+
+## 2026-12-22 17:54 r215授权维护完成：生产DB白名单修复3笔trades/3笔records，主树全量仅既有r85/9475 passed，boot fd3ddce/pid18444健康
+
+用户「确认维护窗口应用r215」。17:44 flat/PROBE后stop在途0/6进程全退；main aeaa22f→ff688759c。compile、r205回归4passed、六门禁PASS；主树全量1 failed仅r85/9475 passed/1 skipped/483.97s；证据提交fd3ddce后停栈apply。备份\	rading_pre_r215_apply_20261222_1753.db\；工具仅13笔白名单，rc0 APPLY。生产核验integrity ok；trades仅D1/D2/D3三行变，records仅同三id变，其余行及29其他表hash全同、0 False。13笔两表pnl合计−.6387878U，trades fees.1195478U，records fees.23578663U，两表modelcost非零0。D1增量−.00262955/net−.0052591 win0；D2+.00503390/net+.0022639 win1；D3−.0057505/net−.0084995 win0。未验证旧行保持。启动WMI0 launched11228；boot fd3ddce/pid18444 recorded17:53:51 dirty_py[]/config_dirty[]，dirty_count3仅当时未提交的3份apply/verify证据docs，随后已提交；health200。17:54:42 hb pid18444 running uptime50.1s/risk raw=engine221.69013308U/pausedfalse/ext0/0 poll2 writer18444；post-repair选中records pnl/fees/modelcost正确、DB integrity ok。回退pre_r215备份+aeaa22f。HLS暂停。

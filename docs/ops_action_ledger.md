@@ -3766,3 +3766,6 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 ## 2026-12-23 00:40 r218自然全生命周期PASS（增量+.028718515/经济净+.02594129）；r219+r220授权维护：全量9496passed仅r85；r220生产仅白名单trades1+records2修复，records closed quantity残余r221
 - r218 final 23:20 algoId4209064708680691713 ordId4209416950692687873 buy11coins@.09961 gross+.01518 fee.000547855；累计gross+.03148 entryfee.002777225 exitfee.002761485 inc+.028718515 economy+.02594129；trades pnl+.028718515/fees.002761485/qty55/exit.09961/win1/model0；records同pnl/fees/filled_price.09961/closed/take_profit/model0但quantity11残余。
 - 用户确认r219+r220；至00:23flat→stop rc0。r219 merge17cbf06；r2200c459ad cherry+基线aeec1dc+证据8a9eac6；定向25/六门禁593/275612；全量1failed仅r85/9496passed/1skipped/96warn/766.91s；6062de0后停栈r220 apply rc0 rows14 backed up trading_pre_r220_apply_20261223_0040.db。verify integrity ok；trades仅旧ARB1行；records2行旧ARB+D2 filled_price真值.55322；29其他表hashsame。旧ARB pnl+.0247639/exit.101444/exitfees.0025361/records fees.003556/model0；r218 final trade未变。证据_r219_r220_load_acceptance.out。待boot/shadow验证。
+
+
+## 2026-12-23 00:41 r219+r220启动PASS：bootfc7efdf/pid15164/treecleantrue，r219真实shadow记录已落盘（BTC/ETH ema_trend long focus拒2条）；r220生产白名单回填已验；risk≈221.739435U flat健康

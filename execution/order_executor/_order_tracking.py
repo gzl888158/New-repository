@@ -690,16 +690,19 @@ class OrderTrackingMixin:
                                         except Exception:
                                             pass
 
-                                        self.sqlite_storage.update_trade_record(
-                                            open_trade_id,
-                                            {
-                                                "quantity": remaining_qty,
-                                                "pnl": accumulated_pnl,
-                                                "fees": accumulated_fees,
-                                                "slippage_cost": existing_slip + _slip_cost,
-                                                "spread_cost": existing_spread + _spread_cost,
-                                            }
-                                        )
+                                        # r213: 权威fill已由TradeJournal按实际fill/费用同步trade_records；
+                                        # 旧估算路径不得再覆盖其增量PnL/费用。
+                                        if not fill_data.get("authoritative_fill"):
+                                            self.sqlite_storage.update_trade_record(
+                                                open_trade_id,
+                                                {
+                                                    "quantity": remaining_qty,
+                                                    "pnl": accumulated_pnl,
+                                                    "fees": accumulated_fees,
+                                                    "slippage_cost": existing_slip + _slip_cost,
+                                                    "spread_cost": existing_spread + _spread_cost,
+                                                }
+                                            )
                                         logger.info(f"Position partially closed: {symbol_order} closed {close_qty:.4f}, remaining {remaining_qty:.4f}, PnL: {pnl:.4f} (accumulated: {accumulated_pnl:.4f})")
                                     else:
                                         # 全平：并入此前部分平仓的累计值，末次切片不得覆盖（r120）
@@ -709,20 +712,21 @@ class OrderTrackingMixin:
                                         final_percent = (final_pnl / rec_margin * 100
                                                          if rec_margin > 0 else pnl_percent)
                                         # 全平：更新开仓记录为 closed 状态（保留entry_price在price字段）
-                                        self.sqlite_storage.update_trade_record(
-                                            open_trade_id,
-                                            {
-                                                "filled_price": filled_price,
-                                                "status": "closed",
-                                                "pnl": final_pnl,
-                                                "pnl_percent": final_percent,
-                                                "fees": final_fees,
-                                                "close_time": datetime.now().isoformat(),
-                                                "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close",
-                                                "slippage_cost": final_slip,
-                                                "spread_cost": final_spread,
-                                            }
-                                        )
+                                        if not fill_data.get("authoritative_fill"):
+                                            self.sqlite_storage.update_trade_record(
+                                                open_trade_id,
+                                                {
+                                                    "filled_price": filled_price,
+                                                    "status": "closed",
+                                                    "pnl": final_pnl,
+                                                    "pnl_percent": final_percent,
+                                                    "fees": final_fees,
+                                                    "close_time": datetime.now().isoformat(),
+                                                    "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close",
+                                                    "slippage_cost": final_slip,
+                                                    "spread_cost": final_spread,
+                                                }
+                                            )
                                         logger.info(f"Position closed: {symbol_order} entry={entry_price:.4f} exit={filled_price:.4f}, PnL: {final_pnl:.4f}, fee: {final_fees:.4f} (updated open record {open_trade_id[:16]}...)")
                                     # 通过路径：记录平仓盈亏到五层风控（L4连续亏损降杠杆/暂停跟踪）
                                     if self._risk_gate is not None:

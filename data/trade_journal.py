@@ -1172,6 +1172,26 @@ class TradeJournal:
 
         await self._save_trade(trade_record)
 
+        # r213: 权威fill由TradeJournal统一回写 trade_records，旧order_tracking估算路径不再覆盖。
+        if authoritative_fill:
+            try:
+                updates = {
+                    "pnl": snapshot.realized_pnl_usdt,
+                    "fees": snapshot.total_fees,
+                    "slippage_cost": 0.0, "funding_cost": 0.0, "spread_cost": 0.0,
+                }
+                if remaining_qty <= 0:
+                    updates.update({
+                        "status": "closed", "filled_price": exit_price,
+                        "pnl_percent": (pnl_usdt / snapshot.margin * 100.0) if snapshot.margin > 0 else 0.0,
+                        "close_time": datetime.now().isoformat(), "exit_reason": exit_reason,
+                    })
+                else:
+                    updates["quantity"] = remaining_qty
+                self.sqlite_storage.update_trade_record(trade_record.trade_id, updates)
+            except Exception as exc:
+                logger.warning(f"r213 authoritative trade_records sync failed for {symbol}: {exc}")
+
         if remaining_qty <= 0:
             # 胜率统计：整个持仓平完时按聚合结果计一次（避免部分平仓被计为多笔盈亏）
             if trade_record.win:

@@ -1,0 +1,17 @@
+【r207 授权维护窗口：合并→主树全量→干净重启→10分钟观察PASS】
+授权：用户「确认维护窗口：允许停栈，将r207-fixes已提交代码合入主树，完成全量回归后启动观察；异常回退0544180」。
+一、停栈/合并/验证
+- 12:29维护前首探针SSL失败一次，重试成功：OKX is_testnet=False positions0/pending0/algo0 totalEq≈221.441532U PROBE_OK；本机position_state12:28:17 count0/used0，risk raw=engine≈221.69649U。
+- stop.py rc0：停栈前在途0笔（干净），通知6进程全退，app.lock/heartbeat/startup_status清理，8080释放，独立stack_python_count0/listeners0。
+- 仅git merge --ff-only 371d224合入已提交aaec1a1+371d224；主树未夹带隔离worktree测试夹具改动。合并后HEAD371d224，后续全量证据提交e9fc6dc。
+- 主树六门禁全PASS：complexity592/275372、architecture21包环1、blocking9/41、dependency0、init_residue0、order_mutation63/unguarded0；py_compile PASS。
+- 主树完整运行数据最终全量（docs/ops/_r207_main_final_regression.txt）：**1 failed（仅既有r85）/9465 passed/1 skipped/72 warnings，479.16s**；新增3例通过，无新增归因失败。
+二、两次启动与干净boot
+- 首次WMI启动launched23328，engine pid32588/commit371d224，但启动暴露未跟踪回归证据使boot tree_clean=false（dirty_count1=dirty_py[]、config_dirty[]的纯文档）。立即提交回归证据e9fc6dc，同一维护窗口再stop（在途0/6进程全退）→WMI启动launched34520。
+- 最终boot：commit **e9fc6dc**、engine **pid17708**、recorded12:39:45、tree_clean=true/dirty_count0/config_dirty[]/dirty_py[]；就绪running/main_readytrue/dashboardreadytrue/elapsed10s。
+- 新pid日志：12:39:45～12:50:47共2650行 INFO1050/WARNING192/DEBUG1390/CRITICAL13/ERROR5。CRIT13＝启动种子权益#4861＋#129无持仓liveness11symbol＋发布汇总1；ERROR5全部网络TimeoutError（pending update1、reconciliation positions1、position sync2、account risk check1）。**原有HLS learned_params hot_reload ERROR消失；原先快速退出algo-history HTTP400未重现（本轮无自然成交，故属于启动/循环check无复现，机理单测验证）。**
+- HLS仅4条日志：descriptor/启动顺序/disabled skipped/allocation0，无任何HLS信号/订单/成交；无HTTP400/Traceback/NameError/tp_sl_error。
+三、10分钟观察（12:40:33～12:50:33，30s，21样本）
+- 21/21 health ok、trading_engine healthy、watchdog running、restart_count0；稳定20样本pid恒17708、heartbeat age6～7s、paused全false、raw==engine_equity∈[221.69642106,221.69645507]U、external realized0/fills0/last_errorNone、positions0。首样本risk seed/过渡但已是221.6964，不再旧值污染。
+- 12:50:37最终health200/heartbeat_age0s/restart0；heartbeat pid17708 running uptime650.7s；risk raw=engine221.69644579U、peak221.69645507、daily+0.00001998U、pausedfalse、ext0/0、poll26/writer17708。position_state12:49:59 count0/totalEq221.69644662。OKX只读positions0/pending0/algo0 totalEq≈221.45260061U/PROBE_OK。自boot新orders0，无人工交易。
+- 结论：**r207边界修复装载/观察PASS，系统保持运行未回滚**。回退点0544180；HLS继续暂停。残余：核心在线真实PnL/fee口径与r205十笔往返净副作用尚未修（本轮未改，不能宣称已修）；自然快速退出algoId路径待下次成交实证；网络Timeout仍存在。日报/台账更新。

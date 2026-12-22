@@ -170,3 +170,9 @@
 - 新trend：真实全往返净−0.00525910U=开仓费−0.00262955＋平仓腿真实增量−0.00262955；`trade_records.pnl=−0.00262955`与平仓腿增量吻合。`trades.pnl_usdt=−0.00596274`多扣模型成本约−0.00333319，且exit_price.7511非实际fill.7513，是估算成本/非实际成交价问题，不是漏开仓费。
 - **r205却把历史十笔两个表都改成全往返净并清零模型成本，虽等于OKX往返净，但偏离在线TradeJournal增量口径，造成十笔与未来记录口径不一致**。这是上轮整改的副作用，须在后续离线修订：拆分entry fee/exit fee/成交价/平仓腿增量/全往返净/模型估算影子；恢复或重算十笔为统一约定后再用于学习。
 - 本轮只读，不改DB/代码/config、不重启；系统保持运行。后续r207应优先真实fill/费用的明确口径与在线writer修复，需用户确认维护/重启窗口后装载。
+
+---
+
+## 2026-12-22 12:51 r207维护窗口：授权停栈→合入→主树全量→干净重启→10分钟观察PASS
+
+用户明确确认维护窗口。12:29重试只读OKX flat/PROBE_OK后stop rc0（在途0、6进程全退、端口释放）；仅fast-forward合入r207分支已提交代码`371d224`（不夹带隔离夹具脏改动）。主树六门禁PASS，完整数据全量**1 failed仅既有r85/9465 passed/1 skipped/72 warnings，479.16s**（证据`_r207_main_final_regression.txt`）。首次启动发现仅未跟踪回归证据使boot tree_clean=false，即提交`e9fc6dc`并在同授权窗口再次stop/start；最终boot commit`e9fc6dc`/engine**pid17708**/tree_clean=true/dirty0/ready10s。10分钟21样本全health ok/healthy/running/restart0；稳定20样本raw==engine∈[221.69642106,221.69645507]U、ext0/0、pausedfalse、pos0；最终OKX positions0/pending0/algo0 totalEq≈221.45260061 PROBE_OK。新pid日志无HLS热更新ERROR、无algo history HTTP400；HLS仅disabled/allocation0，无信号订单；ERROR5全为网络Timeout。**r207两项边界修复已实装观察PASS保持运行未回滚**。但核心在线真实PnL/fee口径与r205十笔往返净副作用尚未修，不宣称完成；HLS继续暂停。详见`_r207_load_acceptance.out`。

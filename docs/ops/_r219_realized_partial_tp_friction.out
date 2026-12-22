@@ -1,0 +1,6 @@
+【r219 P2 真实自然部分止盈摩擦证据：r218新ARB仓TP1毛利约4.05bp不足覆盖总成本约10bp，费后全往返税后微亏】
+来源：2026-12-22 20:43自然趋势仓ARB short entry4209064051584249857→本地策略TP1 market reduce order4209102106907095041（非conditional algo，r218专用路径另待验证）。
+真实OKX fills：entry原仓55coins@.10099，entry fee.002777225（5bp taker）；TP1卖出平掉22/55=40%：buy2 contracts@.10095 fillPnl+.0008 fee−.0010095；buy.2@.10094 fillPnl+.0001 fee−.00010094；exit gross+.0009U，exitfee.00111044U，加权exit.10094909，exit费约5bp。
+按开仓费分摊40%：slice entryfee=.002777225*.4=.00111089U，slice全往返费=.00222133U，slice economic net=gross.0009−total fees.00222133=**−.00132133U**（约−5.95bp/开仓名义2.22178U）。TradeJournal增量口径只扣exitfee：两表pnl=−.00021044U（约−0.947bp/同名义），win0；开仓费已在开仓权益扣，不能将incremental与全往返混比。
+含义：TP1实现gross约4.05bp（.0009U/该slice开仓名义2.22178U），连开平手续费合计约10bp（.00222133U）都不够覆盖，更未计滑点/资金费；说明当前trailing/TP1触发距离过紧，易把浮盈切成费后亏损。需评估提高TP1门槛/减少partial TP层数/让winner跑覆盖成本，但须用r219真实影子+样本外回测，且不因单笔直接调实盘参数。
+当前剩余仓：33coins，position_state qty3.3 avg.10099 margin1.666335；21:00:13 mark.10125 unrealized−.00858U，仍有保护单。全平后再核对r218 conditional路径与生命周期总net。

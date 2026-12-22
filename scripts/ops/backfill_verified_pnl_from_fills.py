@@ -148,8 +148,14 @@ def summarize_roundtrip(by_order: Dict[str, List[Dict[str, Any]]], trade_id: str
         "margin": margin, "leverage": int(leverage), "entry_fills": ei["count"],
         "exit_fills": ex["count"], "entry_fee": ei["fee"], "exit_fee": ex["fee"],
         "gross_pnl": ei["gross"] + ex["gross"], "fee_cost": abs(fee_signed),
-        "net_pnl": net, "win": int(net > 0), "pnl_ratio": net / notional,
-        "pnl_percent": net / margin * 100.0,
+        "net_pnl": net,
+        "entry_fee_cost": abs(ei["fee"]), "exit_fee_cost": abs(ex["fee"]),
+        # r208: TradeJournal口径为平仓腿增量（开仓费开仓时已扣权益）。权威fill口径下
+        # 增量=gross+exit_fee_signed；全往返净仍单独保留在net_pnl，不能混写进增量字段。
+        "incremental_pnl": ei["gross"] + ex["gross"] + ex["fee"],
+        "win": int(ei["gross"] + ex["gross"] + ex["fee"] > 0),
+        "pnl_ratio": (ei["gross"] + ex["gross"] + ex["fee"]) / notional,
+        "pnl_percent": (ei["gross"] + ex["gross"] + ex["fee"]) / margin * 100.0,
         "entry_time": _ts(ei["first_ts"]), "exit_time": _ts(ex["last_ts"]),
     }
 
@@ -189,8 +195,8 @@ def _trades_update(truth: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "entry_price": truth["entry_price"], "exit_price": truth["exit_price"],
         "quantity": truth["quantity"], "entry_time": truth["entry_time"],
-        "exit_time": truth["exit_time"], "pnl_usdt": truth["net_pnl"],
-        "fees": truth["fee_cost"], "pnl": truth["pnl_ratio"], "win": truth["win"],
+        "exit_time": truth["exit_time"], "pnl_usdt": truth["incremental_pnl"],
+        "fees": truth["exit_fee_cost"], "pnl": truth["pnl_ratio"], "win": truth["win"],
         "direction_gross_pnl_usdt": truth["gross_pnl"], "direction_realized": 1,
         "slippage_cost": 0.0, "funding_cost": 0.0, "spread_cost": 0.0,
         "trace_id": truth["entry_trace_id"],
@@ -200,7 +206,7 @@ def _trades_update(truth: Dict[str, Any]) -> Dict[str, Any]:
 
 def _records_update(truth: Dict[str, Any]) -> Dict[str, Any]:
     return {
-        "quantity": truth["quantity"], "pnl": truth["net_pnl"], "fees": truth["fee_cost"],
+        "quantity": truth["quantity"], "pnl": truth["incremental_pnl"], "fees": truth["fee_cost"],
         "pnl_percent": truth["pnl_percent"], "margin": truth["margin"],
         "leverage": truth["leverage"], "create_time": truth["entry_time"].replace("T", " "),
         "close_time": truth["exit_time"].replace("T", " "),

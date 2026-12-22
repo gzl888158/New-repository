@@ -58,9 +58,12 @@ def test_r205_roundtrip_uses_all_entry_and_exit_fills():
     assert truth["exit_fee"] == pytest.approx(-0.1)
     assert truth["fee_cost"] == pytest.approx(0.302)
     assert truth["net_pnl"] == pytest.approx(-0.302)
+    assert truth["entry_fee_cost"] == pytest.approx(0.202)
+    assert truth["exit_fee_cost"] == pytest.approx(0.1)
+    assert truth["incremental_pnl"] == pytest.approx(-0.1)
     assert truth["win"] == 0
-    assert truth["pnl_ratio"] == pytest.approx(-0.302 / 202.0)
-    assert truth["pnl_percent"] == pytest.approx(-0.302 / 20.2 * 100.0)
+    assert truth["pnl_ratio"] == pytest.approx(-0.1 / 202.0)
+    assert truth["pnl_percent"] == pytest.approx(-0.1 / 20.2 * 100.0)
     assert truth["entry_time"] == "2026-12-21T16:00:00.000000"
     assert truth["exit_time"] == "2026-12-21T16:02:00.000000"
     assert truth["entry_fills"] == 2 and truth["exit_fills"] == 2
@@ -110,14 +113,14 @@ def test_r205_audit_is_read_only_and_apply_updates_only_whitelist(tmp_path):
     con.row_factory = sqlite3.Row
     t = dict(con.execute("SELECT * FROM trades WHERE trade_id='entry'").fetchone())
     r = dict(con.execute("SELECT * FROM trade_records WHERE id='entry'").fetchone())
-    assert t["pnl_usdt"] == pytest.approx(-0.302)
-    assert t["fees"] == pytest.approx(0.302)
-    assert t["win"] == 0 and t["pnl"] == pytest.approx(-0.302 / 202.0)
+    assert t["pnl_usdt"] == pytest.approx(-0.1)
+    assert t["fees"] == pytest.approx(0.1)
+    assert t["win"] == 0 and t["pnl"] == pytest.approx(-0.1 / 202.0)
     assert t["direction_gross_pnl_usdt"] == pytest.approx(0.0)
     assert t["slippage_cost"] == t["funding_cost"] == t["spread_cost"] == 0.0
     assert t["quantity"] == pytest.approx(2.0) and t["entry_price"] == pytest.approx(101.0)
-    assert r["pnl"] == pytest.approx(-0.302) and r["fees"] == pytest.approx(0.302)
-    assert r["pnl_percent"] == pytest.approx(-0.302 / 20.2 * 100.0)
+    assert r["pnl"] == pytest.approx(-0.1) and r["fees"] == pytest.approx(0.302)
+    assert r["pnl_percent"] == pytest.approx(-0.1 / 20.2 * 100.0)
     assert r["quantity"] == pytest.approx(2.0) and r["margin"] == pytest.approx(20.2)
     assert r["slippage_cost"] == r["funding_cost"] == r["spread_cost"] == 0.0
     assert t["trace_id"] == r["trace_id"] == "trace-entry-r205"

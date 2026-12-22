@@ -229,3 +229,9 @@
 ## 2026-12-22 17:54 r215授权维护完成：生产DB白名单修复3笔trades/3笔records，主树全量仅既有r85/9475 passed，boot fd3ddce/pid18444健康
 
 用户「确认维护窗口应用r215」。17:44 flat/PROBE后stop在途0/6进程全退；main aeaa22f→ff688759c。compile、r205回归4passed、六门禁PASS；主树全量1 failed仅r85/9475 passed/1 skipped/483.97s；证据提交fd3ddce后停栈apply。备份\	rading_pre_r215_apply_20261222_1753.db\；工具仅13笔白名单，rc0 APPLY。生产核验integrity ok；trades仅D1/D2/D3三行变，records仅同三id变，其余行及29其他表hash全同、0 False。13笔两表pnl合计−.6387878U，trades fees.1195478U，records fees.23578663U，两表modelcost非零0。D1增量−.00262955/net−.0052591 win0；D2+.00503390/net+.0022639 win1；D3−.0057505/net−.0084995 win0。未验证旧行保持。启动WMI0 launched11228；boot fd3ddce/pid18444 recorded17:53:51 dirty_py[]/config_dirty[]，dirty_count3仅当时未提交的3份apply/verify证据docs，随后已提交；health200。17:54:42 hb pid18444 running uptime50.1s/risk raw=engine221.69013308U/pausedfalse/ext0/0 poll2 writer18444；post-repair选中records pnl/fees/modelcost正确、DB integrity ok。回退pre_r215备份+aeaa22f。HLS暂停。
+
+---
+
+## 2026-12-22 18:36 r216授权装载PASS：EV否决反馈聚焦让位代码入库，主树全量仅既有r85/9478 passed，bootd3921e2/pid24428，5分钟11样本稳定；自然触发待观察
+
+用户确认维护窗口应用r216；18:21 flat/PROBE后stop在途0/6全退；ffb7a60dc→dfd31b8。compile、定向103passed、六门禁PASScomplexity592/275464；主树全量1 failed仅r85/9478passed/1skipped/457.67s。提交证据d3921e2后WMI启动launched35952；bootd3921e2/pid24428/treecleantrue dirty0 ready10s。5分钟11样本全ok/healthy/running/restart0；样本1eq0 seed过渡，样本2起raw==engine≈221.690103–221.690121U/ext0/0/pausedfalse/pos0；终态raw=engine221.69012072U/poll13/writer24428/uptime320s。窗内Trend signal0、grid EV veto仅1未达阈值、FOCUS-ROTATE0、orders0；r216装载稳定但自然触发无证据，勿称盈利改善。回退b7a60dc，HLS暂停。证据_r216_load_acceptance.out。

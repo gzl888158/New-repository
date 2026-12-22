@@ -1,0 +1,5 @@
+【r216授权维护：EV否决驱动聚焦策略让位装载验收】
+授权：用户「确认维护窗口应用r216」。18:21只读health200/position_state0/flat PROBE_OK（OKX positions0 pending0 algo0 totalEq≈221.43516261U）后stop rc0：在途0/6进程全退/端口释放。
+合并/验证：main b7a60dc→ff dfd31b8，仅core/capital_adaptive_allocator.py新增EV rotate反馈、3个新测试、baseline。py_compile PASS；定向新3+focus现有4套件=103passed；六门禁全PASS（complexity592/275464等）；主树完整全量`_r216_main_final_regression.txt`: **1 failed仅既有r85/9478 passed/1 skipped/73 warnings/457.67s**；比r2159475+3新测试，无新增归因失败。提交回归证据d3921e2后WMI启动。
+启动：WMI返回0 launched35952；boot commit **d3921e2**、engine **pid24428**、recorded18:30:24、tree_cleantrue/dirty0/config_dirty[]、ready10s、health200。5分钟观察18:30:48–18:35:48共11样本全HTTPok/healthy/running/restart0；样本1 eq0启动seed过渡，样本2起raw==engine约221.690103–221.690121U、pausedfalse/ext0/0/pos0/hb age2–5s。终态18:35:51 hb24428 running uptime320.4s/raw=engine221.69012072U/peak同/ext0/0/poll13/writer24428；position_state18:34:37 count0。
+实盘自然触发：5分钟窗内Trend signal0；grid XRP仅1条EV veto（未达默认阈值3），[FOCUS-ROTATE]日志0；自boot orders0/trades0。故装载与基础稳定PASS，r216焦点让位逻辑已装但**未获自然触发证据**，需后续grid EV拒绝累计≥3且trend有可行动信号时观察是否让位、是否进入EV/风控/开单及成交质量。不能把定向103passed当生产触发成功或盈利能力改善。系统保持运行未回滚，回退b7a60dc；HLS暂停。

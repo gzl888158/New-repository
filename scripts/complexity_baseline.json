@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-23T08:15:40",
+  "generated_at": "2026-12-23T09:18:04",
   "func_soft_limit": 150,
   "file_count": 593,
-  "total_loc": 275612,
+  "total_loc": 275614,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -245,7 +245,7 @@
     "data/redis_cache.py": 815,
     "data/sharding.py": 76,
     "data/sqlite_storage.py": 1667,
-    "data/trade_journal.py": 2012,
+    "data/trade_journal.py": 2014,
     "decision/__init__.py": 76,
     "decision/audit_writeback.py": 58,
     "decision/calibration_metadata.py": 39,
@@ -652,6 +652,7 @@
     "dashboard/strategy_manager_routes.py::register_routes": 331,
     "dashboard/system_routes.py::register_routes": 282,
     "dashboard/tp_sl_routes.py::register_routes": 539,
+    "data/trade_journal.py::_reduce_position": 151,
     "decision/rl_agent.py::_train_step_dueling": 151,
     "decision/rule_based_engine.py::load_default_templates": 208,
     "execution/algo_orders/iceberg_executor.py::execute": 188,

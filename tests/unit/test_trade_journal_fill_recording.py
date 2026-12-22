@@ -1,4 +1,4 @@
-﻿"""P1-fix 回归：journal 必须登记已成交订单。
+"""P1-fix 回归：journal 必须登记已成交订单。
 
 根因链（2026-10-20 复盘，trend 交易 trades 表 0 记录）：
 trend_allocation=0 -> _strategy_allocations 无 "trend" 键 -> reserve_capital_for_strategy 恒失败
@@ -229,4 +229,23 @@ async def test_r213_authoritative_fill_syncs_trade_records_incremental_values():
     assert upd[0]["fees"] == pytest.approx(0.00262955)
     assert upd[0]["slippage_cost"] == upd[0]["funding_cost"] == upd[0]["spread_cost"] == 0.0
     assert upd[0]["filled_price"] == pytest.approx(0.7513)
+    assert upd[0]["quantity"] == pytest.approx(7.0)
     assert upd[0]["exit_reason"] == "dynamic_tp2_sl_uplift_stop"
+
+
+@pytest.mark.asyncio
+async def test_r221_closed_record_quantity_is_total_closed_after_partial_slices():
+    """自然ARB三次TP暴露：closed record quantity必须是累计已平总量，不是最后剩余片。"""
+    journal, storage = _make_journal(trend_allocation=1.0)
+    base = {"trade_id": "r221-entry", "symbol": "ARB-USDT-SWAP", "strategy_name": "trend", "direction": "short",
+            "price": 1.0, "leverage": 2, "signal_type": "trend_entry"}
+    await journal.record_fill({**base, "quantity": 7.0, "fees": 0.01})
+    await journal.record_fill({**base, "direction": "buy", "quantity": 3.0, "fees": 0.01,
+        "signal_type": "take_profit", "exit_reason": "tp_tp1", "authoritative_fill": True})
+    await journal.record_fill({**base, "direction": "buy", "quantity": 4.0, "fees": 0.01,
+        "signal_type": "take_profit", "exit_reason": "take_profit", "authoritative_fill": True})
+    closed = [c.args[1] for c in storage.update_trade_record.call_args_list
+              if len(c.args) > 1 and isinstance(c.args[1], dict) and c.args[1].get("status") == "closed"]
+    assert len(closed) == 1
+    assert closed[0]["quantity"] == pytest.approx(7.0)
+    assert closed[0]["pnl"] == pytest.approx(-0.02)

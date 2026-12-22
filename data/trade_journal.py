@@ -1186,6 +1186,8 @@ class TradeJournal:
                 if remaining_qty <= 0:
                     updates.update({
                         "status": "closed", "filled_price": exit_price,
+                        # r221: closed record展示累计已平数量，不再保留最后一片前的剩余量。
+                        "quantity": snapshot.closed_quantity,
                         "pnl_percent": (pnl_usdt / snapshot.margin * 100.0) if snapshot.margin > 0 else 0.0,
                         "close_time": datetime.now().isoformat(), "exit_reason": exit_reason,
                     })

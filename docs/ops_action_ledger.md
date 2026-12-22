@@ -3706,3 +3706,7 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 ## 2026-12-22 13:27 r208授权应用：十笔重算为TradeJournal增量口径，主树9465 passed仅r85，boot160abdc/pid12556观察PASS保持运行
 - 用户确认维护窗口应用r208。13:10 flat/probe OK→stop rc0在途0/6进程全退→ff46e5099；备份`backups/trading_pre_r208_incremental_20261222.db`134856704bytes integrity ok。APPLY十笔：两表增量净合计−.63544165U、真实wins1(T1+.0006098)、trades.fees平仓.11140165、records.fees双边.21949193，全往返−.74353193仅诊断；主库integrity ok。4例通过、六门禁PASS(592/275372)、主树全量1 failed仅r85/9465 passed/1 skipped/459.12s。提交160abdc。
 - 同窗口重试启动后boot commit160abdc/pid12556/treecleantrue dirty0/ready10s；5分钟11样本全ok/healthy/running/restart0，raw==engine221.69642420–221.69965144U/ext0/0/pausedfalse/pos0/hb age4–5s；新orders2均trend，HLS无信号订单，ext宽限全0。最终13:27 health200/hb12556 running uptime320s/raw=engine221.69867614/daily+.00219683 writing12556；系统保持运行未回滚；回退e5bdc22+备份。在线writer真实fill口径未改，不宣称目标全完成。证据`_r208_load_acceptance.out`。
+
+
+## 2026-12-22 13:55 r209授权维护装载：在线真实fill记账代码合入，主树9467 passed仅r85，boot63cf1e5/pid17744，10分钟稳定，无自然成交待实证
+- 用户确认维护窗口；flat/PROBE_OK→stop在途0/6进程全退；ff合入d5535e1+0ddc47d（实际均价不再ticker.last覆盖；权威fill不扣模型成本）。定向20 passed、六门禁PASS(complexity592/275373)、主树全量1 failed仅r85/9467 passed/1 skipped/521.67s；提交63cf1e5后启动，boot pid17744 treecleantrue dirty0 ready10s。21样本全ok/healthy/running/restart0，样本1risk0为seed过渡，稳定20样本raw==engine221.69854120–221.69860787U/ext0/0/pausedfalse/pos0；最终health200/hb17744 uptime621s/raw=engine221.69854120 poll23 writer17744。自boot新orders0，观察窗无自然成交，**在线真实fill记账仍待自然成交实证**；系统保持运行未回滚，回退5239807，HLS暂停。证据\_r209_load_acceptance.out\。

@@ -183,3 +183,9 @@
 ## 2026-12-22 13:27 r208申请→授权维护窗口：十笔真实增量口径已应用，主树全量通过，boot160abdc/pid12556观察PASS保持运行
 
 用户确认维护窗口应用r208。13:10只读flat/PROBE_OK后stop rc0在途0/6进程全退；ff合入46e5099。工具备份`backups/trading_pre_r208_incremental_20261222.db`134856704bytes并APPLY成功：两表十笔按TradeJournal平仓腿增量口径，合计−.63544165U、真实盈利1笔(T1+.0006098)、trades.fees平仓费.11140165、records.fees双边.21949193，全往返净−.74353193仅独立诊断；主库/备份integrity ok。4例通过、六门禁PASS、主树全量1 failed仅既有r85/9465 passed/1 skipped/459.12s。提交160abdc后启动：首两次仅start wrappers未就绪，stop清理后同窗口重试成功；boot commit160abdc/engine pid12556/tree_cleantrue dirty0/ready10s；5分钟11样本全绿，raw==engine范围221.69642420–221.69965144U、ext0/0、pausedfalse、pos0、hb age4–5s；新orders2条均trend，ext0保持，HLS无信号订单。最终13:27 health200/hb running uptime320s/raw=engine221.69867614/peak221.69965144/daily+.00219683/ext0/0 poll12/writer12556；系统运行未回滚。在线writer估算口径仍未改，不宣称全目标完成。证据`_r208_load_acceptance.out`。
+
+---
+
+## 2026-12-22 13:55 r209授权维护装载PASS：在线真实fill记账补丁入库、主树9467 passed仅r85、boot63cf1e5/pid17744、10分钟观察稳定
+
+用户确认维护窗口。flat/probe后stop在途0/6进程全退；仅ff合入d5535e1+0ddc47d；定向20 passed、六门禁PASS，主树全量1 failed仅r85/9467 passed/1 skipped/521.67s；提交63cf1e5后WMI启动，boot pid17744 tree_cleantrue ready10s。21样本全部ok/healthy/running/restart0（样本1 eq0 seed过渡，样本2起raw==engine∈221.69854120–221.69860787U），ext0/0 pos0；最终health200/hb uptime621s/raw=engine221.69854120。新orders0，**窗口无自然成交，真实fill/实际费用在线路径未获自然验证，仅定向6例**；待自然成交核对。系统保持运行未回滚，回退5239807；HLS暂停。证据\_r209_load_acceptance.out\。

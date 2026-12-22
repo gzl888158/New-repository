@@ -1,0 +1,6 @@
+【r219 P2费用校准（只读实际OKX fills）：20bps假设偏乐观，必须按实际maker/taker/滑点重估】
+数据：backups/r220_verified_okx_fills_merged_20261222.json今日ARB fills（OKX原始fill含execType/fee）。
+- 旧ARB entry4208908299091554305：execType=M，成交5 contracts@.10199，名义5.0995U，fee−.0010199=**20.0bp**。
+- 同仓exit TP/reduce：execType=T，fee率均约**50.0bp**（e.g buy2@.10189 notional2.0378 fee.0010189=50bp；buy2@.10143 fee.0010143=50bp；buy.9@.10058 fee.00045261=50bp）。该往返实际手续费=entry20bp+exit50bp≈**70bp notional**，未再计滑点/点差。
+- r218新ARB entry4209064051584249857今日20:24:43：execType=T（两笔fill5.4+.1合约），fee合计.002777225，按名义5.55445U=**50.0bp**。说明post-only/limit并非必然maker；此笔实际付taker50bp。
+含义：前轮离线反事实用统一20bps已偏乐观，实际手续费常见70–100bp往返以上，另加点差/滑点；gross+13.34bp的15m平均远不能覆盖真实成本，净@20已−6.66bp，净@70约−56.66bp、净@100约−86.66bp（线性示意，仅说明成本量级）。因此更不支持放宽focus追单量/做高频微利；优先减少换手、尽量maker成交、避免小名义高频磨损，或寻找gross显著更高的信号/持有期。仅在真实成本下仍正期望的子组才可能考虑，需更多r219实时样本。

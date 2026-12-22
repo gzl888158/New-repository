@@ -7,5 +7,5 @@
 - 15m：策略焦点拒19条 mean−4.10bp win47.4%；标的焦点拒9条 mean−0.74bp win33.3%；单仓限额3ready mean−45.37bp win0%；regime stale1条+40.35；reversal拒1条−39.58。按symbol：SUI9ready−18.55/33.3%，ARB9−2.99/55.6%，ETH9−0.74/33.3%，XRP6ready−3.23/33.3%。
 - 30m：策略焦点拒16ready mean−10.07bp win43.8%；标的焦点拒9条 mean+2.99bp win44.4%（中位−25.82bp）；单仓限额3ready mean−83.13bp win0%；按symbol SUI8ready mean−23.54bp，ARB8ready−26.12bp，ETH9 +2.99bp，XRP5ready−1.70bp。
 - 60m：策略焦点拒16ready mean−11.52bp win31.2%；标的焦点拒9条 mean−17.68bp win44.4%；单仓限额3ready mean−98.49bp win0%；按symbol SUI8ready mean−49.38bp，ARB8ready−2.07bp，ETH9−17.68bp，XRP5ready−28.69bp。
-研究判断：在统一20bps费用假设与信号价基准下，被聚焦拒绝的Trend信号整体没有显示正费后优势；多个主要组horizon越长净均值越差，部分组MFE正但MAE/胜率不足。**没有任何证据支持直接关闭聚焦门来增加订单数量**；那样更可能把负期望机会变成真实亏损。全样本仅35条、单日、日志回填、以signal价非实际fill、样本可能重叠/单日regime偏差，不能外推为策略定论，且20bps是保守情景应做成本敏感性。
+研究判断：在统一20bps费用假设与信号价基准下，被聚焦拒绝的Trend信号整体没有显示正费后优势；多个主要组horizon越长净均值越差，部分组MFE正但MAE/胜率不足。**没有任何证据支持直接关闭聚焦门来增加订单数量**；那样更可能把负期望机会变成真实亏损。全样本仅35条、单日、日志回填、以signal价非实际fill、样本可能重叠/单日regime偏差，不能外推为策略定论。且后续真实OKX fills显示旧ARB maker entry20bp、taker exit50bp，20bps假设偏乐观而非保守；见`_r219_actual_fee_calibration.out`，不能把20bps下的正子组外推实盘。
 下一步：待r219获授权装载后用真实ShadowAdmissionRecorder样本复核（含成交时延/真实费用分位），并按confidence、ATR/波动、symbol、regime、ref信号后短时延迟分层；重点研究提升信号选择性、减少低质量信号成本、以及真正正期望的候选（若存在），而非简单放宽focus/降低EV。r219代码在隔离分支，未合入main、未改实盘/DB、未重启。

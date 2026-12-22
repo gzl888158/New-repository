@@ -1,0 +1,7 @@
+【r220：r217旧ARB趋势仓历史错账离线白名单修复候选；生产DB未改】
+证据：OKX fills三份保存快照合并去重314条，保存backups/r220_verified_okx_fills_merged_20261222.json。entry order4208908299091554305 sell5 contracts@.10199 fee−.0010199；exits normal/TP buy2@.10189 pnl+.002 fee−.0010189；buy2@.10143 pnl+.0112 fee−.0010143；buy.9+.1@.10058 pnl+.01269+.00141 fee−.00045261−.00005029。合计entry/exit contracts5=5，ARB ctVal10→50 coins。
+真实口径：gross+.02730，entryfee.0010199，exitfee.0025361，双边fee.003556，平仓腿增量=+.0247639U，全往返净=+.023744U，win1，加权exit=.101444（非最后成交价.10058）。
+旧生产错误：trades exit.10058/quantity50/fees.0015172(仅最后TP费?)/pnl_usdt+.02194698/模型费用非零；records qty10/pnl+.0267971(非增量)/fees.003556/模型slip非零。两表均错且不一致；r218只修未来algo fill，未回填该历史。
+r220工具：扩展VERIFIED_ROUNDTRIPS/ENTRY_TRACES至14笔；_records_update同时写filled_price=truth exit_price（之前漏字段，r215历史records或旧值不变；新验证要求一致）。真实ARB truth：trades exit.101444/fees.0025361/pnl+.0247639/gross+.0273/modelcost0；records filled_price.101444/qty50/pnl+.0247639/fees.003556/modelcost0。
+离线候选：从r218 boot备份trading_20261222_201100.db复制，apply到backups/trading_r220_candidate_v2_20261222.db；preapply备份...candidate_v2_preapply_20261222.db。只旧ARB同id的trades1行和records1行变化，其余行/其他表hash不变，integrity ok；两表pnl相等+.0247639、trades费用exit腿/records费用双边、模型成本0、exit价格一致。旧v1 candidate/preapply（未写filled_price）仅保留不用于apply，v2为候选权威。
+相关回归4passed、compile PASS、分支complexity592/275502。main/实盘DB未写；需后续维护窗口将r220候选修复应用到live（备份+同白名单）并核验观察。r219影子装载与r220生产回填均可另请授权。

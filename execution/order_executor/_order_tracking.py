@@ -588,6 +588,7 @@ class OrderTrackingMixin:
                                 self._stop_pending.discard(f"{symbol_order}:short")
 
                                 # 记录到 trade_journal
+                                authoritative_record_synced = False
                                 if self._trade_journal and symbol_order in self._trade_journal._open_positions:
                                     # r209: filled_price来自交易所订单实际成交均价；禁止再用ticker.last覆盖。
                                     exit_price = filled_price
@@ -607,6 +608,7 @@ class OrderTrackingMixin:
                                         **agi_order_context(order_info),
                                     }
                                     await self._trade_journal.record_fill(fill_data)
+                                    authoritative_record_synced = bool(fill_data.get("authoritative_record_synced"))
 
                                 # P1: 回传平仓盈亏到策略（grid 日内亏损熔断等）
                                 self._notify_strategy_pnl_callbacks(strategy_name, symbol_order, float(pnl))
@@ -692,7 +694,7 @@ class OrderTrackingMixin:
 
                                         # r213: 权威fill已由TradeJournal按实际fill/费用同步trade_records；
                                         # 旧估算路径不得再覆盖其增量PnL/费用。
-                                        if not fill_data.get("authoritative_fill"):
+                                        if not authoritative_record_synced:
                                             self.sqlite_storage.update_trade_record(
                                                 open_trade_id,
                                                 {
@@ -712,7 +714,7 @@ class OrderTrackingMixin:
                                         final_percent = (final_pnl / rec_margin * 100
                                                          if rec_margin > 0 else pnl_percent)
                                         # 全平：更新开仓记录为 closed 状态（保留entry_price在price字段）
-                                        if not fill_data.get("authoritative_fill"):
+                                        if not authoritative_record_synced:
                                             self.sqlite_storage.update_trade_record(
                                                 open_trade_id,
                                                 {

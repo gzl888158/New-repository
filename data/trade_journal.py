@@ -839,9 +839,11 @@ class TradeJournal:
             if existing_direction == direction:
                 await self._add_to_position(symbol, price, quantity, leverage, fees, signal_type, trace_id)
             else:
-                await self._reduce_position(
+                record_synced = await self._reduce_position(
                     symbol, price, quantity, leverage, fees, exit_reason, trace_id,
                     authoritative_fill=bool(fill_data.get("authoritative_fill")))
+                if record_synced:
+                    fill_data["authoritative_record_synced"] = True
         else:
             # 检测是否为平仓（_open_positions 中无记录但 trade_records 中有开仓记录）
             close_detected = await self._try_close_from_trade_records(
@@ -1173,6 +1175,7 @@ class TradeJournal:
         await self._save_trade(trade_record)
 
         # r213: 权威fill由TradeJournal统一回写 trade_records，旧order_tracking估算路径不再覆盖。
+        record_sync_ok = False
         if authoritative_fill:
             try:
                 updates = {
@@ -1189,6 +1192,7 @@ class TradeJournal:
                 else:
                     updates["quantity"] = remaining_qty
                 self.sqlite_storage.update_trade_record(trade_record.trade_id, updates)
+                record_sync_ok = True
             except Exception as exc:
                 logger.warning(f"r213 authoritative trade_records sync failed for {symbol}: {exc}")
 
@@ -1222,6 +1226,7 @@ class TradeJournal:
             snapshot.margin = remaining_qty * snapshot.avg_cost / snapshot.leverage
             logger.info(f"Position partially closed: {snapshot.symbol}, reduced qty: {reduce_qty:.4f}, "
                         f"remaining: {remaining_qty:.4f}, net PnL: {pnl_usdt:.4f} USDT (fee: {fees:.4f})")
+        return record_sync_ok
 
     async def record_external_close(self, symbol: str, exit_price: float, quantity: float,
                                     fees: float, pnl_usdt: float, gross_pnl_usdt: float,

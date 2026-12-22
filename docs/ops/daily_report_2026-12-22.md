@@ -217,3 +217,9 @@
 ## 2026-12-22 16:41 r213b授权维护装载PASS：r180兼容修复后主树全量9474 passed仅既有r85，干净boot9154aa7/pid12968，5分钟11样本稳定
 
 用户「确认维护窗口应用r213b」。flat/PROBE_OK后stop在途0/6进程全退；ff f357b32→a9de771。compile、定向61passed、六门禁PASS；主树全量1 failed仅既有r85/9474 passed/1 skipped/458.07s，原新增失败的r180跨策略FIFO已通过。提交证据9154aa7后WMI启动launched19256；boot commit9154aa7/engine pid12968/treecleantrue ready10s。11样本全ok/healthy/running/restart0；raw==engine≈221.69005–221.69008U、ext0/0、pos0、pausedfalse；终态health200/hb12968 uptime320s/poll11/writer12968。自boot orders0，故**records同步在线路径待自然成交实证**；trades真实fill已由自然SUI样本验证。系统保持运行未回滚，回退f357b32，HLS暂停。证据_r213b_load_acceptance.out。
+
+---
+
+## 2026-12-22 17:27 r214授权装载PASS：独立clean标志退避初筛生效，主树全量仅既有r85/9475 passed，boot68a890a/pid12108，5分钟11样本稳定
+
+用户确认维护窗口应用r214。flat/PROBE后stop在途0/6进程全退；ff79189af→2acba79。定向33passed、六门禁PASS、主树全量1 failed仅既有r85/9475 passed/1 skipped/460.55s。提交证据68a890a后WMI启动launched20740；boot68a890a/pid12108/treecleantrue ready10s。5分钟11样本全ok/healthy/running/restart0；样本1eq0 seed过渡，样本2起raw==engine约221.69018–221.69020579U/ext0/0/pausedfalse/pos0；终态17:27:20 risk raw=engine221.69018714 poll12 writer12108，pos0。自boot orders0。初筛对照：r213b7.19次/min vs r2146.14次/min（约−15%），gaps中位6.581→8.89s，gaps>=8s41.7%→63.3%，ERROR9/36.8min vs2/5min；仍短窗且不是每轮退避，不称Timeout根因消除。r213b/r214自然成交实证仍待。系统保持运行未回滚，回退79189af，HLS暂停。证据_r214_load_acceptance.out。

@@ -3729,3 +3729,8 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 
 ## 2026-12-22 16:41 r213b授权维护装载PASS：a9de771成功感知legacy让权修r180；主树全量9474 passed仅r85，boot9154aa7/pid12968，5分钟稳定，自然成交实证待
 - 用户确认维护窗口应用r213b；flat/PROBE后stop在途0/6进程全退；main ff f357b32→a9de771（含b99d63e/fe02b39/6ca2280+a9de771）。py_compile、定向61passed、六门禁PASS592/275422；主树全量_r213b_main_final_regression.txt:1 failed仅r85/9474 passed/1 skipped/458.07s；r180新增失败已消。证据提交9154aa7后WMI启动launched19256；boot9154aa7/pid12968/treecleantrue dirty0 ready10s。11样本全ok/healthy/running/restart0；raw==engine范围221.69005135–221.69008430U/ext0/0/pausedfalse/pos0/hb age2–3s；终态16:40:45 health200/hb12968 uptime320.4s/raw=engine221.69008330/peak221.69008430/ext0/0 poll11 writer12968。自boot orders0，**自然成交待下一笔验证records/trades两表一致**。系统保持运行未回滚，回退f357b32，HLS暂停。证据_r213b_load_acceptance.out。
+
+
+## 2026-12-22 17:27 r214授权维护PASS：独立last_patrol_clean让退避初筛生效；主树全量9475passed仅r85，boot68a890a/pid12108，5分钟稳定，自然实证待
+- 用户确认维护窗口应用r214；flat/PROBE后stop在途0/6全退；ff79189af→2acba79。compile/定向33passed/六门禁PASS592/275425；主树全量1 failed仅r85/9475passed/1skipped/460.55s。提交证据68a890a后WMI启动launched20740；boot68a890a/pid12108/treecleantrue dirty0 ready10s。5分钟11样本全ok/healthy/running/restart0；样本1eq0过渡，后raw==engine≈221.69018–221.69020579U/ext0/0/pausedfalse/pos0；终态17:27:20 raw=engine221.69018714/poll12/writer12108/pos0，自boot orders0。
+- 初筛：r213b窗7.19次/min、gap中位6.581s、gap>=8s41.7%、ERROR9/36.84min → r214 6.14次/min（−14.6%）、gap中位8.89s（+35%）、gap>=8s63.3%、ERROR2/5.05min；慢fetch中位2.047/p904.156/max8.343。方向符合但窗口短且仍有<8s gap，需更长对照，不称根因消除。r213b/r214仍然0自然成交待实证。系统保持运行未回滚，回退79189af，HLS暂停。证据_r214_load_acceptance.out。

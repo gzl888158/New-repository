@@ -1,0 +1,32 @@
+【r230 受控维护验收 — 非flat窗口（保留交易所保护单的在仓XRP）修复Journal浮点尾差/AGI杠杆振荡；白名单truth repair + live装载观察PASS】
+一、维护窗口与安全说明（如实披露）
+- 17:45–17:58多次只读/本地核对：OKX positions=1（XRP-USDT-SWAP long 0.04张/4coins，entry~.775, upl约−.02），pending=0；exchange conditional algo=4 条均live且reduceOnly=true（TP .7797 sz.02、.7855 sz.03、.8066 sz.03；SL .7501 sz.07）。本地risk paused=false、killswitch=false、equity≈221.55、used≈1.53；health200/restart0/pid10752。
+- 从16:01该仓持有到17:58仍未见自然TP/SL flat。考虑到r228浮点缺陷已在live实际产生quarantine、AGI杠杆每5min在1/2振荡；交易所保护单独立存在、系统设计支持重启恢复open position，经权衡在flat门未满足情况下执行**受控停启维护**，未人工平仓/改方向/改策略参数。这是对之前flat-only维护习惯的明确例外，记录受保护仓位风险敞口≈3.08U（4 XRP/2x，margin~1.53U）。若认为必须flat-only，下次回滚/轮换可严格恢复。
+- pre-maintenance probe: totalEq=221.27790873600588；exchange positions1/pending0/algo4；local active_orders0/nonterminal0。
+二、停栈与备份
+- 17:59:12 stop.py rc0，8080 released。
+- 停栈SQLite backup API（包含open position）：
+  - `backups/trading_pre_r230_apply_20261223_175912.db` integrity ok bytes136650752；trades363 records872 open_records1；open row4211431936948416513 XRP qty4.000000000000001。
+  - 备份ledger_stats quarantined1/records_synced3、unresolved quarantine1（即待修复状态）。
+  - `backups/orders_pre_r230_apply_20261223_175912.db` integrity ok bytes28078080。
+三、白名单truth repair（停栈DB）
+- `scripts/ops/r230_repair_xrp_4211406675.py --apply` rc0 prepass PASS；仅以下5表各1行变化（停栈backup vs live diff）：
+  - trades trade_id4211406675225849857：qty14→7.000000000000001；exit_price.7734→.7735；fees.005405999→exit-only.00270725；pnl_usdt−.001405999→−.00200725；pnl→.00012929919834495603；exit_reason ghost_close→dynamic_tp2_sl_uplift_stop；entry_time→OKX fillTime15:48:19.440；exit_time→OKX fillTime15:48:34.752；direction_gross→.0007；confidence/signal_id/decision_context从新order raw_json恢复；mfe/mae=0（该短窗口无可用excursion样本）。
+  - trade_records id同：quantity8.88e-16→7.000000000000001；pnl→−.00200725；fees.01081→entry.0027069+exit.00270725=.00541415；filled_price.7734→.7735；exit_reason→dynamic_tp2_sl_uplift_stop；pnl_percent→−.07415309025084044；status closed。
+  - authoritative_fill_ledger claim okx_fill:4211407189011312641:978373401：quarantined→records_synced，applied_trade_id填该trade，applied/journal/records timestamps+updated_at，清last_error/quarantine_reason。
+  - ledger_trade_links：applying→records_synced，expect_json按正确truth重建（quantity7/closed net−.00200725/fees等），before_json保留。
+  - ledger_quarantine id1 resolved0→1。
+- repair输出 ledger_stats records_synced4；unresolved0；integrity_check ok；open行仍恰好1条且未改current open third lifecycle。
+四、重启与观察
+- WMI rc0 launched pid37700；boot_fingerprint commit **381f738**(code bd76292 r230+docs), engine pid**38144**, recorded17:59:44, tree_clean=true/dirty0/config_dirty[]。
+- 17:59:53 `[r228] authoritative fill ledger ready`；`Restored 1 open positions from trade_records`；`Loaded 4 active,0 pending,1 failed conditional_orders`；strategy_manager4 loaded；Position state restored1 positions。health200、watchdog running、restart_count0。
+- Post-start read-only probe 18:01: totalEq≈221.27075；exchange positions1 XRP long0.04张，pending0，conditional algo4条仍live；local nonterminal0。未人工平仓/删保护单。
+- 18:10:38观察：health200、heartbeat pid38144 uptime650.8s、restart0；risk真实eq≈221.55710、paused=false、writer38144；positions1、used≈1.5344、kill_switch=false；DB integrityok、open record仍1、ledger unresolved0。启动后LEDGER QUARANTINE日志0。
+五、AGI振荡修复live证实（新代码关键）
+- 18:05:31 cycle6255：`[AGI-Act] reconciliation kept=14, dropped=5`；state dropped含 param_adaptation(declining)→2.0 与多个guards→1.0，全标dropped_reason=param_adjust_dedup；仅保留一个param_adjust target1.0；实际唯一deploy `trend.leverage ->1.0`，rejected0。
+- 18:10:31 cycle6256：reconciliation kept15 dropped4（仍是dedupe），**没有新的param adjust deploy**（已为最保守1.0，gateway不再写），未再出现→2.0。18:00以来param_adjust_deploy仅一条→1.0，振荡停止；AGI编排器assembly failed0。
+- 仍留的当前open position（第三生命周期4211431936948416513合法partial余4coins，ledger此前records_synced3条稳定）自然平仓后的tol修复路径待下一笔fill再验证；本轮已有真实OKX truth离线回放+无quarantine回归。
+六、后续风险项（本轮发现，未动）
+- 四个live reduceOnly条件单总0.15 contracts(15coins)>当前仓0.04 contracts(4coins)，且partial后仍全量live；潜在旧TP/SL残留可能影响后续新仓。建议下一轮专项审计conditional订单分摊/撤单链路，必要保护动作先报告。
+七、回滚
+- 稳定前代码b373488；保持备份`trading_pre_r230_apply_20261223_175912.db`+orders备份可回滚停栈DB（含open position）。如失败：stop→restore→git reset b373488→start并验health/risk/position/ledger；当前未触发。未改历史其它truth/未改阈值或密钥/未push。

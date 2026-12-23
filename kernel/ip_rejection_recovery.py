@@ -32,8 +32,22 @@ IP_REJECT_ALL_SEC = 300.0
 IP_REJECT_TTL_SEC = 120.0
 #: 归因重试前的固定小睡：够让代理重新选路，又不至于把下单延迟拖成秒级
 RETRY_BACKOFF_SEC = 0.25
+#: r233：同一出口确认「全池被拒」后，整条私网签名通道的熔断基础/上限冷却（秒）。
+#: 全拒期间每次探针仍失败则指数退避，避免 5 小时持续轮询 7 把 key 的 401 风暴。
+AUTH_CIRCUIT_BASE_SEC = 30.0
+AUTH_CIRCUIT_MAX_SEC = 300.0
+#: 需要签名的私网 REST 前缀。公共行情（/api/v5/market、/api/v5/public）永不受此熔断影响。
+_PRIVATE_AUTH_PREFIXES = (
+    "/api/v5/account/", "/api/v5/asset/", "/api/v5/trade/", "/api/v5/users/",
+    "/api/v5/finance/", "/api/v5/subaccount/", "/api/v5/copytrading/", "/api/v5/broker/",
+)
 
 _IP_IN_MSG = re.compile(r"Your IP ([0-9a-fA-F:.]+)")
+
+
+def is_private_auth_path(path: Any) -> bool:
+    """是否是需要 API-key 签名的私网 REST 路径（纯函数，供熔断与单测共用）。"""
+    return isinstance(path, str) and path.startswith(_PRIVATE_AUTH_PREFIXES)
 
 
 def detect(status: Any, body: Any) -> str:
@@ -84,11 +98,28 @@ class IpRejectionLedger:
         self._logged_exits: Dict[str, float] = {}
         self._pruned_at = 0.0
         self._all_alerted_at = 0.0
+        # r233：同一出口的全池拒绝熔断状态。_all_rejected 是闩锁，仅成功或出口变化时清。
+        self._blocked_until = 0.0
+        self._blocked_ip = ""
+        self._all_rejected = False
+        self._block_streak = 0
+
+    def _reset_all_rejected(self, now: float) -> None:
+        self._rejected_keys.clear()
+        self._all_rejected = False
+        self._blocked_ip = ""
+        self._block_streak = 0
+        self._blocked_until = 0.0
+        self._pruned_at = now
+        self._all_alerted_at = 0.0
 
     def note(self, rejected_ip: str, path: str, api_key: Optional[str]) -> int:
         """记一笔、切一把密钥、按需落归因行；返回窗口内已被拒的密钥数。"""
         now = self._clock()
-        if now - self._pruned_at > IP_REJECT_TTL_SEC:
+        if self._all_rejected and rejected_ip != self._blocked_ip:
+            # 代理/出口已换：旧出口的「全拒」结论不能带给新出口，重新逐把发现。
+            self._reset_all_rejected(now)
+        if not self._all_rejected and now - self._pruned_at > IP_REJECT_TTL_SEC:
             self._rejected_keys.clear()
             self._pruned_at = now
         self._rejected_keys[api_key or ""] = now
@@ -99,16 +130,57 @@ class IpRejectionLedger:
                 f"[OKX-50110] 出口 {rejected_ip} 不在密钥指纹 {key_fingerprint(api_key)} 的"
                 f"白名单内（{path}）：已丢弃钉死的长连接并切换密钥（#361）")
         pool_n = max(1, int(self._pool_size() or 1))
-        if (len(self._rejected_keys) >= pool_n
-                and now - self._all_alerted_at > IP_REJECT_ALL_SEC):
-            self._all_alerted_at = now
-            self._log.critical(
-                f"[OKX-50110] {pool_n} 把密钥在出口 {rejected_ip} 上全部无可用白名单（{path}）："
-                f"整条签名通道不可用，需运营者加白该出口或钉死代理节点（#357）")
-        return len(self._rejected_keys)
+        count = len(self._rejected_keys)
+        if count >= pool_n:
+            if not self._all_rejected:
+                self._all_rejected = True
+                self._blocked_ip = rejected_ip
+                self._block_streak = 1
+                self._blocked_until = now + AUTH_CIRCUIT_BASE_SEC
+            elif now >= self._blocked_until:
+                # 冷却结束后的探针仍被同一出口拒绝：指数退避，封顶 AUTH_CIRCUIT_MAX_SEC。
+                self._block_streak += 1
+                cooldown = min(AUTH_CIRCUIT_MAX_SEC,
+                               AUTH_CIRCUIT_BASE_SEC * (2 ** (self._block_streak - 1)))
+                self._blocked_until = now + cooldown
+            # 同一故障窗内的并发拒绝不重复加倍冷却/延长计时。
+            if now - self._all_alerted_at > IP_REJECT_ALL_SEC:
+                self._all_alerted_at = now
+                self._log.critical(
+                    f"[OKX-50110] {pool_n} 把密钥在出口 {rejected_ip} 上全部无可用白名单（{path}）："
+                    f"整条签名通道不可用，需运营者加白该出口或钉死代理节点（#357）")
+        return count
 
     def rejected_count(self) -> int:
         return len(self._rejected_keys)
+
+    def is_blocked(self) -> bool:
+        """当前是否处于私网全拒熔断（冷却期内）。"""
+        return self._clock() < self._blocked_until
+
+    def retry_after(self) -> float:
+        return max(0.0, self._blocked_until - self._clock())
+
+    @property
+    def blocked_ip(self) -> str:
+        return self._blocked_ip if self.is_blocked() else ""
+
+    def allow_request(self, path: Any) -> bool:
+        """公共行情始终放行；私网仅在冷却窗口内短路，到期只允许新一轮发现/探针。"""
+        if not is_private_auth_path(path):
+            return True
+        return not self.is_blocked()
+
+    def note_success(self, path: Any) -> bool:
+        """已签名私网请求成功才解除全拒闩锁；公共接口成功绝不代清零。"""
+        if not is_private_auth_path(path):
+            return False
+        now = self._clock()
+        changed = bool(self._rejected_keys) or self._blocked_until > 0
+        self._reset_all_rejected(now)
+        if changed:
+            self._log.info(f"[OKX-50110] 私网签名通道恢复（{path}）：清零全拒熔断状态")
+        return changed
 
 
 def new_ledger(client: Any) -> IpRejectionLedger:
@@ -131,6 +203,23 @@ class IpRejectionRecoveryMixin:
             return response.json()
         except Exception:
             return response.text[:200]
+
+    def _auth_gate_allows(self, path: str) -> bool:
+        ledger = getattr(self, "_ip_ledger", None)
+        return ledger is None or ledger.allow_request(path)
+
+    def _auth_gate_blocked_response(self, path: str) -> Dict[str, Any]:
+        ledger = getattr(self, "_ip_ledger", None)
+        wait = ledger.retry_after() if ledger is not None else 0.0
+        exit_ip = ledger.blocked_ip if ledger is not None else ""
+        logger.debug(f"[OKX-auth-circuit] skip signed request {path}: exit {exit_ip or 'unknown'}, retry in {wait:.1f}s")
+        return {"code": "auth_circuit_open", "data": {},
+                "msg": "private API auth circuit open; retry after cooldown"}
+
+    def _auth_gate_success(self, path: str) -> None:
+        ledger = getattr(self, "_ip_ledger", None)
+        if ledger is not None:
+            ledger.note_success(path)
 
     def _warn_proxy_blocked(self, status: int, current_proxy: Optional[str],
                             use_direct: bool, path: str) -> None:
@@ -201,12 +290,13 @@ class IpRejectionRecoveryMixin:
         attr = "_session_direct" if use_direct else "_session"
         setattr(self, attr, drop_pinned_connection(getattr(self, attr), factory))
         self._ip_ledger.note(rejected_ip, path, self.api_key)
-        return True
+        return self._ip_ledger.allow_request(path)
 
     async def _ip_reject_recover_async(self, status: Any, body: Any, path: str,
                                        use_direct: bool) -> bool:
         """异步通道：除同步侧的换连接/切密钥，还要丢弃被钉死的 ClientSession。"""
-        if not self._ip_reject_recover(status, body, path, use_direct):
+        if not detect(status, body):
             return False
+        retry = self._ip_reject_recover(status, body, path, use_direct)
         await self._drop_async_session()
-        return True
+        return retry

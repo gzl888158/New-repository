@@ -936,14 +936,13 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
     async def _async_make_request_inner(self, method: str, path: str, body: str = "",
                                    bypass_circuit: bool = False) -> Optional[dict]:
         """内部实际HTTP请求执行（信号量已获取）"""
+        if not self._auth_gate_allows(path): return self._auth_gate_blocked_response(path)
         # P6: 检查是否为关键API路径，自动绕过熔断
         is_critical = bypass_circuit or any(path.startswith(prefix) for prefix in self._CRITICAL_API_PREFIXES)
-
         # P5: 延迟熔断检查（非关键API才受熔断影响）
         if not is_critical and self._is_latency_circuit_open():
             logger.debug(f"Latency circuit breaker open, skipping non-critical request to {path}")
             return {"code": "circuit_open", "data": {}, "msg": "Latency circuit breaker open"}
-
         # P14: WS断开期间降低非关键REST调用频率
         # 当公/私WS都断开时，网络可能不稳定，非关键API调用应降级
         if not is_critical and not self._ws_public_connected and not self._ws_private_connected:
@@ -1028,9 +1027,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             try:
                 headers = self._get_headers(method, path, body)
                 url = f"{self.rest_url}{path}"
-
                 _req_start = time.time()
-
                 if method == "GET":
                     async with session.get(url, headers=headers, proxy=current_proxy) as resp:
                         _latency_ms = (time.time() - _req_start) * 1000
@@ -1103,6 +1100,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                 # 代理成功：重置该代理的失败计数
                 if current_proxy:
                     self._mark_proxy_success(current_proxy)
+                if str(data.get("code")) == "0": self._auth_gate_success(path)
                 await asyncio.to_thread(self._on_network_success)
                 return data
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
@@ -1133,6 +1131,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                                 if resp.status < 400:
                                     data = await resp.json()
                                     if data.get("code") == "0":
+                                        self._auth_gate_success(path)
                                         await asyncio.to_thread(self._on_network_success)
                                         return data
                         else:
@@ -1140,6 +1139,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                                 if resp.status < 400:
                                     data = await resp.json()
                                     if data.get("code") == "0":
+                                        self._auth_gate_success(path)
                                         await asyncio.to_thread(self._on_network_success)
                                         return data
                         logger.warning(f"Async direct connection also failed for {path}")
@@ -1198,6 +1198,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
         require_proxy: bool = False,
     ) -> Optional[dict]:
         """同步统一请求方法 - 兼容旧代码，新异步代码请使用 _async_make_request"""
+        if not self._auth_gate_allows(path): return self._auth_gate_blocked_response(path)
         # 全局请求频率控制：滑动窗口限流
         while True:
             wait_s = 0
@@ -1212,7 +1213,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                 wait_s = min(0.5, self._rest_rate_limit_window - (now - oldest) + 0.05)
             if wait_s > 0:
                 time.sleep(wait_s)
-
         max_attempts, api_attempts = self._get_request_attempt_limits()
         for attempt in range(max_attempts):
             # ── 多代理源自动切换：获取当前活跃代理（自动跳过被禁用的代理）──
@@ -1230,11 +1230,9 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                         use_direct = current_proxy is None
             session = self._session_direct if use_direct else self._session
             _proxies = {"http": current_proxy, "https": current_proxy} if current_proxy else None
-
             try:
                 headers = self._get_headers(method, path, body)
                 url = f"{self.rest_url}{path}"
-
                 _req_start = time.time()
 
                 if method == "GET":
@@ -1296,6 +1294,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                         logger.warning(f"所有API密钥均触发限流: {path}")
                         return data
 
+                if str(data.get("code")) == "0": self._auth_gate_success(path)
                 self._on_network_success()
                 return data
             except (requests.exceptions.ProxyError, requests.exceptions.ConnectTimeout,
@@ -1320,6 +1319,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                         if response.status_code < 400:
                             data = response.json()
                             if data.get("code") == "0":
+                                self._auth_gate_success(path)
                                 return data
                         logger.warning(f"Direct connection also failed for {path}")
                     except Exception as direct_e:
@@ -3217,7 +3217,6 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
 
                     self._ws_private_connected = True
                     self._ws_private_last_pong = time.time()
-                    self._ws_private_retry_count = 0
                     self._ws_private_logged_in = False
 
                     # P14: 网络恢复后重置延迟状态
@@ -3454,6 +3453,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                     if data.get("event") == "login":
                         if data.get("code") == "0":
                             self._ws_private_logged_in = True
+                            self._ws_private_retry_count = 0
                             logger.info("Private WebSocket login successful")
                         else:
                             logger.error(f"Private WebSocket login failed: {data}")

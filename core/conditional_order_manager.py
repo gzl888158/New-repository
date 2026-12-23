@@ -1323,9 +1323,10 @@ class ConditionalOrderManager:
         order_id = retry_result.get("algoId", "") or retry_result.get("ordId", "")
         if not order_id:
             return None
+        stored_quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
         self._active_orders[order_id] = {
             "symbol": symbol, "side": side, "type": "stop_loss",
-            "price": trigger_price, "quantity": quantity,
+            "price": trigger_price, "quantity": stored_quantity,
             "leverage": leverage, "is_algo": True,
             "is_new_position": is_new_position, "placed_ts": time.time(),
         }
@@ -1449,10 +1450,12 @@ class ConditionalOrderManager:
             if net_pos is None:
                 logger.warning(f"#219 {symbol} SL 持仓查询失败，跳过注册（fail-closed）")
                 return None
-            quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
             quantity = self._cap_algo_qty_to_net(symbol, side, "stop_loss", quantity, net_pos, replace_existing)
-            quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
             if quantity <= 0:
+                return None
+            stored_quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
+            if stored_quantity <= 0:
+                logger.warning(f"#219 {symbol} stop_loss normalized lot qty is zero, skip registration")
                 return None
             # r180：挂前重查 has_sl（含 move_stop），并发心跳/执行器已挂则放弃重复挂单
             if not replace_existing:
@@ -1489,7 +1492,7 @@ class ConditionalOrderManager:
                         "side": side,
                         "type": "stop_loss",
                         "price": trigger_price,
-                        "quantity": quantity,
+                        "quantity": stored_quantity,
                         "leverage": leverage,
                         "is_algo": True,
                         "is_new_position": is_new_position,
@@ -1574,10 +1577,12 @@ class ConditionalOrderManager:
             if net_pos is None:
                 logger.warning(f"#219 {symbol} TP 持仓查询失败，跳过注册（fail-closed）")
                 return None
-            quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
             quantity = self._cap_algo_qty_to_net(symbol, side, "take_profit", quantity, net_pos, replace_existing)
-            quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
             if quantity <= 0:
+                return None
+            stored_quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
+            if stored_quantity <= 0:
+                logger.warning(f"#219 {symbol} take_profit normalized lot qty is zero, skip registration")
                 return None
             # P2-2: 记录下单耗时
             placement_start = time.time()
@@ -1607,7 +1612,7 @@ class ConditionalOrderManager:
                         "side": side,
                         "type": "take_profit",
                         "price": trigger_price,
-                        "quantity": quantity,
+                        "quantity": stored_quantity,
                         "leverage": leverage,
                         "is_algo": True, "placed_ts": time.time(),   # #476: 与 SL 同口径
                     }
@@ -1653,9 +1658,11 @@ class ConditionalOrderManager:
                         if retry_result and not retry_result.get("_failed"):
                             order_id = retry_result.get("algoId", "") or retry_result.get("ordId", "")
                             if order_id:
+                                stored_quantity = await asyncio.to_thread(
+                                    self._normalize_algo_quantity, symbol, quantity)
                                 self._active_orders[order_id] = {
                                     "symbol": symbol, "side": side, "type": "take_profit",
-                                    "price": trigger_price, "quantity": quantity,
+                                    "price": trigger_price, "quantity": stored_quantity,
                                     "leverage": leverage, "is_algo": True, "placed_ts": time.time(),
                                 }
                                 self._save_active_orders()

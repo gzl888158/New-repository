@@ -96,7 +96,7 @@ async def test_r231_place_take_profit_stores_executable_rounded_quantity():
     await asyncio.sleep(0)
     assert oid == "TP-NEW"
     sent = okx.place_order.call_args.kwargs
-    assert sent["quantity"] == pytest.approx(3.0), "OKX request is lot-rounded to 0.03ct=3 coins"
+    assert sent["quantity"] == pytest.approx(3.5), "request path keeps legacy qty; OKX rounds the lot itself"
     assert com._active_orders[oid]["quantity"] == pytest.approx(3.0), "cache must store actual, not requested 3.5"
     assert com._normalize_algo_quantity(SYM, 3.5) == pytest.approx(3.0)
 

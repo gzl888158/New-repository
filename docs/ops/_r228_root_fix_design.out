@@ -1,0 +1,16 @@
+【r228 A线完整ghost/algo根治设计启动：以交易所fill/bill为唯一事实，跨路径持久化幂等账本】
+真实故障回顾：ARB420968真实TP21+algoSL30均已入账，r218记录部分平后ghost又匹配SL bills重复计；r224并发guard只在fresh record相对旧快照变化时保护，若ghost起点已是最新open仍会重复。需从根上建账本幂等而非再多条件。
+建议数据模型（交易DB独立表，启动/首次使用ensure schema）：
+1 authoritative_fill_ledger：exchange_fill_id/bill_id或组合唯一键(symbol,ordId,tradeId,billTs,pnl,fee,fillSz)，side,posSide,px,pnl,fee,size,source(algo|ghost_bill|normal),accounting_state,applied_trade_id,applied_at。唯一索引防重复；仅记账器可写，不用于交易/风控放行。
+2 ledger_trade_links：trade_id ↔ ledger_keys，保存已记入trades/records的增量pnl/exit_fee/gross/qty；用于对账/回放，不改交易核心分数。
+写入流程：
+- r218 conditional algo权威收到ordId/fill详情：先以ordId+fill key幂等INSERT OR IGNORE ledger；TradeJournal仅在成功认领ledger项后应用增量并持久records/trades链接（同事务或可恢复outbox状态：pending→journal_applied→records_synced）。重复投递已applied则silent skip。
+- 普通order_tracking真实fill同走ledger，进入r209/r213b权威路径；旧模型估算不得覆盖已ledger同步行。
+- ghost_bill回填：每个候选bill先查ledger唯一key或等价(symbol,bill_dt,pnl,fee)；已applied→只做状态收口/无增量，不计金额；未applied→按最新DB记录+Journal剩余量原子认领并应用；账单同时覆盖已applied与未applied时只追加未入账差额，无法唯一匹配则quarantine只告警不写金额。
+Journal/两表口径：
+- snapshot quantity/remaining/closed全部统一为币数（contracts*ctVal）；每次close只减真实数量，超额认领拒绝并隔离。
+- ledger保存增量；trades/records关闭累计=pior实际已记+新增量；trades.fees只exit腿，records.fees=entry+已exit总费（或明确统一为exit口径，但必须跨路径一个约定，当前历史按r220/r225/r226约定记录）。
+- 最终用OKX fills/bills按trade生命周期聚合重建truth，与ledger、trades、records三方对账；差异仅报告，不自动猜改。
+迁移/回滚：表仅新增，不改交易规则；先shadow双跑只记录不改变legacy写入与新旧对账差异，再在flat维护窗口切换ghost/algo authoritative记账到ledger，保留旧路径kill-switch与备份回滚；历史6笔已白名单修复保留，其余逐笔truth候选授权apply。
+测试：单测(重复algo投递/TP21+SL30后ghost不重计/反序ghost先到algo后到/最新open起点/账单组合/非法超额/quarantine/崩溃恢复)；SQLite事务幂等/并发；真实快照回放ARB420968与SUI421045两故障应得到truth incremental−.096095025与−.071854；六门禁+全量；主树/影子观察后再申请装载。
+当前状态：r228 worktree从main4562c07建立，仅设计记录；未改运行中引擎/DB。实盘boot4562c07/pid31416健康空仓，r219 shadow920行继续。

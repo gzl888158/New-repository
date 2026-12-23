@@ -152,19 +152,9 @@ def backup_database():
             src.close()
         logger.info(f"Database backed up to {backup_path}")
 
-        # 3. 清理超过7天的备份（backups/ + data/backups/）
-        cutoff = datetime.now().timestamp() - 7 * 86400
-        for scan_dir in ["./backups", "./data/backups"]:
-            if not os.path.isdir(scan_dir):
-                continue
-            for fname in os.listdir(scan_dir):
-                fpath = os.path.join(scan_dir, fname)
-                if os.path.isfile(fpath) and (
-                    fname.startswith("trading_") or fname.startswith("order_store_")
-                ) and fname.endswith(".db"):
-                    if os.path.getmtime(fpath) < cutoff:
-                        os.remove(fpath)
-                        logger.debug(f"Removed old backup: {fname}")
+        # 3. 清理超过7天的备份，并给自动滚动副本加份数/总字节上界（逻辑在新模块）。
+        from scripts.ops.backup_retention import maintain_rolling_backup_stores
+        maintain_rolling_backup_stores(".", logger_obj=logger)
     except Exception as e:
         logger.error(f"Database backup failed: {e}")
 

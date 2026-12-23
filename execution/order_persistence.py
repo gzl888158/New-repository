@@ -1,10 +1,8 @@
 """
 订单持久化与重启同步模块
 ========================
-
 解决「程序重启后，内存挂单状态清空，交易所挂单还在，本地状态不同步」导致的
 重复下单 / 风控失效问题。
-
 模块组成：
 1. PersistedOrderStatus + 固定状态机   : INIT → PENDING → PARTIAL_FILLED → FILLED/CANCELLED/REJECTED
 2. OrderStore                          : SQLite WAL 持久化，订单每次状态变动立即落盘
@@ -589,6 +587,8 @@ class OrderStore:
                 finally:
                     dst.close()
             logger.info(f"[order_persistence] backup created: {dest}")
+            from scripts.ops.backup_retention import maintain_backup_directory
+            maintain_backup_directory(backup_dir, logger_obj=logger)
             return dest
         except Exception as e:
             logger.warning(f"[order_persistence] backup failed: {e}")

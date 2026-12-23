@@ -125,6 +125,28 @@ def run(label, dest=None, only_db=False, dry_run=False):
     if problems:
         print("VERIFY FAILED: " + " | ".join(problems))
         return 1
+    # 只有刚生成并校验通过的默认位置快照才触发保留策略；显式 --dest 的
+    # 临时/测试备份不触碰其兄弟目录。清理异常只告警，不改写已校验备份的结果。
+    if dest is None:
+        try:
+            try:
+                from scripts.ops.backup_retention import maintain_rolling_backup_stores, prune_snapshot_dirs
+            except ModuleNotFoundError:
+                from backup_retention import maintain_rolling_backup_stores, prune_snapshot_dirs
+            retention = prune_snapshot_dirs(out.parent, apply=True)
+            if retention["pruned"]:
+                print(f"RETENTION kept={len(retention['kept'])} pruned={len(retention['pruned'])} "
+                      f"reclaimed={retention['pruned_bytes']}B")
+            if retention["errors"]:
+                print("RETENTION WARNING: " + " | ".join(retention["errors"]))
+            for report in maintain_rolling_backup_stores(ROOT, apply=True):
+                if report.get("pruned") and report["kind"] == "rolling_db_backups":
+                    print(f"RETENTION {report['directory']}: pruned={len(report['pruned'])} "
+                          f"reclaimed={report['pruned_bytes']}B kept={len(report['kept'])}")
+                if report.get("errors"):
+                    print(f"RETENTION WARNING {report['directory']}: {report['errors']}")
+        except Exception as exc:  # noqa: BLE001 - 保留策略不能使已成功的备份变成失败
+            print(f"RETENTION WARNING: {type(exc).__name__}: {exc}")
     print("VERIFY OK")
     return 0
 

@@ -26,3 +26,7 @@ r221→4346e53、r224并发guard→a6fdabf、测试encoding修复→fbe5190；�
 
 ## 09:37 r226继续错账审计：再核验4笔recovered_close，离线候选trades4+records4行待授权apply
 按OKX fills逐笔重建：XRP long421007... gross+.0073 exitfee.0026801 inc+.0046199 qty7 exit.765742857；ARB long421010... gross+.00579 exitfee.00252016 inc+.00326984 qty48；ARB long421012... gross+.01989 exitfee.002553225 inc+.017336775 qty48；SUI long421040... gross−.0002 exitfee.0028884 inc−.0030884 qty10 exit.57768。模型成本slippage/funding/spread全应0，records总费=entry+exit实际、trades费=exit腿。sqlite backup API建ackups/trading_r226_more_candidate_20261223.db，integrityok，相对live仅whitelist trades4行+records4行变化；**未写live**，等用户确认后flat窗口apply。验证_r226_more_candidate_verify.out。
+
+
+## 09:40 用户确认后r226四笔白名单离线候选正式应用到live；重启待确认
+flat/PROBE_OK→stop rc0→SQLite backup API备份	rading_pre_r226_apply_20261223_0940.db integrityok trades355/records866。apply rc0 live integrityok；相对fresh backup仅trades4行+records4行变化，其他SQL未涉及。XRP421007 truth增量+.0046199/exitfee.0026801/totalfee.00535655/qty7/exit.7657428571；ARB421010 +.00326984/.00252016/.005037425/qty48/exit.1050066667；ARB421012 +.017336775/.002553225/.005096505/qty48/exit.106384375；SUI421040 −.0030884/.0028884/.0057769/qty10/exit.57768。模型成本全0、win按正负、direction_realized1、两表pnl一致。证据_r226_production_verify.out。

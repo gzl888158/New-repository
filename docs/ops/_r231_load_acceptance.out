@@ -24,3 +24,4 @@
 五、边界/回滚
 - 本轮同样非flat（XRP long4coins延续），受控停启保留交易所原生条件单；r231只在线调整条件单，不改策略阈值/仓位方向。成功依据：交易所以及本地条件单总量均=实际净仓4，旧过量单实际取消，TP近档保留、mid缩量、far撤销，SL先新后旧且errors0。剩余自然观察：后续部分/全平/新开仓时新安全门（新仓90s宽限、sync实量刷新、reconcile）持续生效；当前仓位仍待自然退出。
 - 若异常回滚：stop→restore `trading_pre_r231_apply_20261223_185231.db`+orders backup+conditional旧JSON（当前不建议，因旧JSON超量）→代码git reset dcbd5a0（r230）→start并验。当前未触发，未push。
+- 并行变更备忘：19:03:04另一会话把`d543054 fix(ops): cap full database backups...` fast-forward到main（未触碰条件单代码）；随后本验收docs提交e5af79f在其上。当前live boot仍是315e223（r231代码a0acdb0），未装载d543054；main最终ahead339。该并行提交非本轮改动/未由本轮全量验证。

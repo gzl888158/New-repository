@@ -14,3 +14,7 @@
 ## 08:21 r224隔离候选与实时风险
 - worktree `okx_quant_r224_dev` branch`r224-ghost-authoritative-race`提交e2e42d8：ghost匹配bills后回读同id最新DB；已closed跳过；发现相对快照pnl/fees/qty/filled_price改变则保留最新权威累计，journal零增量收口、record只closed，不再重复加bills。仅覆盖已观察并发窗口；候选17相关测试＋compile＋六门禁PASS（complexity593/275660），**未合入/未装载/未热改**。若候选扫描时已是最新open仍须持久化账单去重+quantity口径+集成truth验证。
 - 08:20:58 health200/pid15164、risk raw=engine221.62020487U、daily−.11923208U、pausedfalse、ext0/0；仍持SUI trend long qty6coins avg.5777 mark.5724 unrealized约−.0318U/margin1.73275U（07:57开仓、08:01 partial remaining6），保护在手，继续自然监控不人工干预。r219 shadow已795行。
+
+
+## 09:29 授权维护r221+r224已装载（flat窗口）
+r221→4346e53、r224并发guard→a6fdabf、测试encoding修复→fbe5190；备份trading_pre_r221_r224_apply_20261223_0920.db integrityok。主树全量9500passed仅既有r85+测试自身encoding后已修；定向39/25passed、六门禁PASS。boot fbe5190/pid18772/treecleantrue，09:29:15 health200 risk raw=engine221.57757357U pausedfalse ext0/0 poll2 positioncount0 shadow900行。r224仅部分缓解并发旧快照，根治仍未完成；历史recovered_close白名单离线修复未执行、未热改。详见_r221_r224_load_acceptance.out。

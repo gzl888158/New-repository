@@ -1,0 +1,20 @@
+﻿【r228 代码已验证/合并；装载验收未闭合：发生在故障网络窗口中的意外自动装载，严格flat/备份门未满足】
+一、已完成并验证的代码
+- 隔离分支`okx_quant_r228_dev`提交a0ab378；fast-forward入main`okx_quant_trading`（HEAD a0ab378，ahead origin 326，未push）。
+- 五项实现：algo/order_tracking/ghost接ledger；pending→journal_applied→records_synced outbox+before/expected崩溃恢复；ghost混合账单差额+不唯一/超额quarantine；Journal币数口径+权威成交绕过min_hold+records.fees=entry+exit/trades.fees=exit-only；ARB420968/SUI421045真实故障回放+PASS。
+- 新增17单测（runtime13+基础ledger4）通过；main定向35 passed。六门禁+order_mutation_audit均PASS（complexity基线596文件/277300 LOC显式刷新）。
+- 离线影子双跑：旧稳定4562c07与r228同输入ARB/SUI，旧结果错（ARB−.0969408/fee.0015408/qty21；SUI−.1413972/fee.0033972/qty4），r228与OKX fills truth一致（ARB−.096095025/.002585025 exit/.005123295 record fees/qty51；SUI−.071854/.002854/.0057425/qty10）；ledger records_synced=2 quarantine=0。
+- 主树完整全量结果：见`_r228_main_full_regression.txt`**1 failed, 9518 passed, 1 skipped, 82 warnings in 867.46s**；唯一失败为既有r85(killswitch writer census额外qbot/live_runner.py，非r228新增；与装载前基线一致)。
+
+二、装载/运行状态（必须如实记录）
+- 原live：稳定4562c07/pid31416。但会话开始前该进程已自**12:24:39**起出现OKX-50110：7把API key在出口45.67.201.48全部无白名单，签名通道已不可用；因此**无法从OKX独立确认实际flat**。本地只读证据：trade_records open0、最后一笔trades exit 12:04:18、position_state count0（可能缓存）。
+- 13:09:43 本轮在探查启动脚本时误触`python stop.py --help`（stop.py不接受--help会实际停栈），live被停；13:10:49用start.py恢复稳定4562c07/pid20260。随后重载/全量测试期间CPU+代理故障使watchdog多次startup sync超时重启。
+- 13:21:48 watchdog曾以合并后a0ab378自动启动（pid15808），全量测试CPU压力下startup sync超时崩溃；13:26:56起当前engine pid20624，boot_fingerprint commit=a0ab378、tree_clean=true/dirty0/config_dirty[]、recorded13:26:56。新代码负责装配日志：`[r228] authoritative fill ledger ready: data/trading.db`。当前health200/status ok（后期watchdog_phase running），heartbeat运行中。
+- 该装载**不是按计划在“实际flat+停栈备份安全门”后执行**：是watchdog在故障窗口自动重启落在已合并a0ab378上。未执行预装载停栈备份。13:53:35才用SQLite backup API创建`backups/trading_pre_r228_apply_20261223_135335.db`（integrity ok；trades360/records869/open_records0；ledger表已存在但全空）与`backups/orders_pre_r228_apply_20261223_135335.db`（integrity ok）；这是**装载后**备份，只能作当前状态回滚点，不满足原“pre-apply”门。
+- 新ledger在live：表已建，authoritative_fill_ledger行0、quarantine0（API认证不可用期间自然无新fill），Journal/交易参数未改，未盲改历史行。
+
+三、外部阻塞与恢复
+- OKX API keys白名单失效是会话开始前已存在的网络/密钥配置阻塞；本轮对Vortex helper 102个当前节点×7把key逐一做只读OKX balance探测，全部50110（出口IP均不在各自白名单）。无法以现有代理节点恢复签名API。
+- 已将Vortex core恢复运行（controller127.0.0.1:39798，mixed-port7897），并钉在可达节点`🇭🇰|香港-IEPL 03`，当前出口IP **109.105.193.131**；需要运营者在OKX给7把API key白名单加入该出口IP（或恢复一个此前被允许的代理节点），然后重启交易栈并重新验收flat/risk/ledger；引擎当前对私有API fail-closed，不能开单/平仓。
+- 回滚备选：稳定代码提交4562c07；有r226应用前备份`backups/trading_pre_r226_apply_20261223_0940.db`（及现装载后备份）。若白名单恢复后新路径有异常，可stop→reset main到4562c07→SQLite backup API还原pre-r226/或按需备份→start稳定并验health/boot。当前未擅自篡改历史truth行或keys白名单。
+

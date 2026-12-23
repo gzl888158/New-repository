@@ -1156,6 +1156,14 @@ class TradeJournal:
                 f"(closed={snapshot.closed_quantity:.8f})")
         reduce_qty = min(quantity, snapshot.quantity)
         remaining_qty = snapshot.quantity - reduce_qty
+        # r230: live XRP 4211406675225849857 first leg left 8.88e-16 coins
+        # (7.000000000000001 - 3 - 4). `remaining_qty <= 0` then took the partial
+        # branch: the open record stayed `open` with a sub-nanocoin qty and the
+        # snapshot was not deleted. The zombie snapshot later leaked old
+        # closed_quantity/fees/PnL into the next entry. Treat float dust within
+        # the same tolerance as runtime.expected_after as a full close.
+        if remaining_qty <= _overclaim_tol:
+            remaining_qty = 0.0
 
         pnl_per_unit = (exit_price - snapshot.avg_cost) / snapshot.avg_cost if snapshot.direction == "long" else (snapshot.avg_cost - exit_price) / snapshot.avg_cost
         if pnl_override is None:

@@ -476,6 +476,10 @@ class ActionDispatchMixin:
              idle_cash_deploy）一律被抑制。
           2. 同策略 reallocate 去重：保留目标权重最小（最保守）的一条；当
              increase 与 decrease 并存时 decrease 优先。
+          2b. r230: 同目标 param_adjust 去重：保留数值最小（最保守）的一条。
+              实盘15:14-16:44同时生成 param_adaptation(leverage→2.0) 与多个
+              guard(leverage→1.0)动作，gateway按首个写入/冷却导致最终值在1/2间
+              每5min振荡。策略/币种/参数相同则先取最小目标；被丢弃动作记审计。
           3. 账户级/通知型动作（alert / self_heal / profit_take_close / allocation_*）
              不参与冲突，原样保留。
         被抑制的动作记入 self._last_reconciliation，供报告与决策溯源审计。
@@ -520,6 +524,7 @@ class ActionDispatchMixin:
         kept: List[Dict[str, Any]] = []
         dropped: List[Dict[str, Any]] = []
         best_realloc: Dict[str, Dict[str, Any]] = {}
+        best_param: Dict[tuple, Dict[str, Any]] = {}
 
         for a in actions:
             atype = a.get("type")
@@ -553,10 +558,33 @@ class ActionDispatchMixin:
                 best_realloc[key] = a
                 continue
 
+            # 4. 同目标 param_adjust 去重：保留最保守（数值最小）目标。
+            #    scheduler 的 ParamGateway 对同策略首个写入生效并带冷却，若同周期
+            #    同时保留 2.0 与 1.0，动作顺序决定下一值 → 1/2 周期振荡。
+            if atype == "param_adjust":
+                target = str(strat or a.get("symbol") or "").strip()
+                if target:
+                    pkey = (target, str(a.get("symbol") or "").strip(),
+                            str(a.get("param") or "leverage").strip())
+                    existing = best_param.get(pkey)
+                    if existing is None:
+                        best_param[pkey] = a
+                    else:
+                        new_v = safe_finite(a.get("value"), float("inf"))
+                        old_v = safe_finite(existing.get("value"), float("inf"))
+                        if new_v < old_v:
+                            dropped.append({**existing, "dropped_reason": "param_adjust_dedup"})
+                            best_param[pkey] = a
+                        else:
+                            dropped.append({**a, "dropped_reason": "param_adjust_dedup"})
+                    continue
+
             kept.append(a)
 
         # 合并去重后的 reallocate 动作
         kept.extend(best_realloc.values())
+        # 合并去重后的 param_adjust 动作
+        kept.extend(best_param.values())
 
         self._last_reconciliation = {
             "kept_count": len(kept),
@@ -1128,4 +1156,3 @@ class ActionDispatchMixin:
     # ─────────────────────────────────────────────────────────────
     # 5. 反馈 Reflect
     # ─────────────────────────────────────────────────────────────
-

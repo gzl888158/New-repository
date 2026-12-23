@@ -3,7 +3,7 @@ import json
 import pytest
 from types import SimpleNamespace
 from execution.shadow_admission import ShadowAdmissionRecorder
-from scripts.ops.shadow_admission_report import outcome, summarize, _ts_ms
+from scripts.ops.shadow_admission_report import outcome, summarize, _ts_ms, dedupe_episodes
 from unittest.mock import AsyncMock
 from execution.order_executor._executor import OrderExecutor
 from types import SimpleNamespace
@@ -64,6 +64,24 @@ def test_r219_insufficient_window_unready_not_counted():
     assert out["ready"] is False
     rep = summarize([(_row(), out)])
     assert rep["strategy_reason|ema_trend|capital_focus_symbol_not_focused"]["ready"] == 0
+
+
+def test_r223_dedupe_repeated_signals_keeps_first_of_each_episode():
+    base = _row()
+    def at(minute, **kw):
+        r = {**base, "ts": f"2026-12-22T12:{minute:02d}:00+08:00", **kw}
+        return r
+    rows = [at(0), at(4), at(10), at(11, direction="short"), at(20)]
+    kept = dedupe_episodes(rows, 300)
+    assert [r["ts"][14:16] for r in kept] == ["00", "10", "11", "20"]
+    assert len(dedupe_episodes(rows, 0)) == 5
+
+
+def test_r223_stale_grid_anchor_rejected_by_deviation():
+    row = {**_row(), "price": 100.6}
+    candles = [[_ts_ms(row), 100.0, 100.0, 100.0, 100.0]] + _candles()
+    assert outcome(row, candles, 5, 10.0, max_deviation_bps=50.0)["ready"] is False
+    assert outcome(_row(), candles, 5, 10.0, max_deviation_bps=50.0)["ready"] is True
 
 
 def test_r222_shadow_report_cli_direct_script_execution(tmp_path):

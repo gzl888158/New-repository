@@ -1,0 +1,22 @@
+【r229装载验收：r228五项后深化链路修复（AGI编排器恢复/RuleEngine统计/趋势心跳/空ghost）— flat/备份/重启/首三周期AGI观察PASS】
+一、维护前flat与备份
+- 15:07只读OKX `_probe_api.py`：totalEq=221.30723674538874；exchange positions=0、pending=0、conditional algo=0；local active_orders=0、non-terminal=0。position_state0/used0；risk paused=false writer22212；kill_switch=false。
+- `stop.py` rc0，8080释放；停栈SQLite backup API生成（备份脚本临时名已改）：
+  - `backups/trading_pre_r229_apply_20261223_150810.db` integrity ok bytes136343552 trades360/records869/open_records0/ledger表存在但空
+  - `backups/orders_pre_r229_apply_20261223_150810.db` integrity ok
+二、启动
+- WMI rc0 launched pid39016；boot_fingerprint commit **b949952**(代码8c6fa67 r229 + docs commit), engine pid**10752**, recorded15:08:28, tree_clean=true/dirty0/config_dirty[]。
+- 15:08:40 `[r228] authoritative fill ledger ready`；15:08:42 QuantAGIOrchestrator initialized + `assembled (agi_orchestrator.enabled=true)`；AGI bear-case gate injected；TopLevelAGICoordinator assembled；health200/watchdog running/restart0；risk真实equity≈221.58419、paused=false、positions0、kill_switch=false。
+三、修复在live的实证（15:08后日志）
+- QuantAGIOrchestrator assembly failed =0（此前每次boot 1次）；AGI循环启动。
+- RuleEngine stats error 'matches'=0（此前每维护周期）；RuleEngine 15:14/15:24正常输出17 rules/17 enabled等。
+- Strategy `_last_signal_time dict is empty`=0（此前15分钟内23次）；真实告警出现：15:10:35 trend heartbeat timeout 3667s、15:13/15:14/15:15/15:16/…（说明datetime dict现在被解析，仅告警不改仓位）。
+- Ghost bill backfill lookup skipped min empty=0（此前14:35后54次）。
+四、AGI恢复后前三周期（配置本来enabled=true/autonomous=true；首次真实闭环）
+- cycle6222 15:14:10 status=ok critical_alerts=1 routed22 queued0 notified19 deployed3 rejected0：strategy pause trend；param adjust trend.leverage 3→2.0（ParameterRollbackGuard开始1800s验证）；reallocate trend target0（被 `Allocation shift suppressed for trend (grace 900s)` 抑制）。反映health=25/D、trend Sharpe−.11、profit factor.38。既有StrategyManager健康循环随后在同一窗口自动恢复trend（15:14:35 Trend state restored + prelaunch_allow；`data/strategy_manager/state.json` lifecycle=trend running）；实际allocation仍trend0.2。
+- cycle6223 15:19:12 status=ok health=D routed17 queued0 notified15 deployed2 rejected0：param adjust trend.leverage→1.0；reallocate target0.1被grace900s抑制；trend仍running/alloc0.2。
+- cycle6224 15:24:14 status=ok health=D routed17 queued0 notified16 deployed1 rejected0：仅reallocate trend target0.1（grace抑制）；无进一步leverage变更。TopLevelAGI cycles运行，cycle6 linkage_actions=1仅提示未自动执行，其余无linkage。
+- 观察至15:26+：health200/heartbeat running/restart0，risk paused=false eq≈221.58427 writer10752，killswitch=false；positions0/ledger0/quarantine0/open0。15:24:52新趋势信号ARB因24h volatility12.4%>10%被执行器blocked，未下单；无新ledger fill（自然成交首笔尚待观察）。
+- 解释：AGI动作属配置已启用的自治闭环，均为降风险方向（暂停/降杠杆/减配）；reallocate请求均被adaptive_signal_relaxation grace抑制，未改config.yaml（git clean），leverage调整为策略实例runtime hot-reload，可由停机重启/回滚恢复。已知待深化：AGI paused_strategies与健康循环60s auto-resume存在意图冲突（trend被AGI暂停后又被健康循环恢复，AGI状态仍记paused）；本轮如实记录，后续宜将AGI有意pause纳入持久且可审计的恢复协议，不掩盖。
+五、回滚
+- 稳定前提交b979a8e/11f168d；本次停栈备份可回滚DB；若AGI动作需撤销：stop→`git reset --hard b979a8e`（或后续小回退commit只回退orchestrator参数）→restore backup→start稳定并验health/risk。当前未触发；未改历史truth/参数阈值/密钥白名单/未push。

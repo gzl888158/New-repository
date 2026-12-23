@@ -16,11 +16,13 @@ from loguru import logger
 from kernel.pnl_bill_matching import (
     TIME_BUFFER,
     build_bill_candidates,
+    build_bill_candidates_with_raw,
     build_updates,
     contracts_per_coin,
     finite as _finite,
     match_bills,
 )
+from data.ghost_bill_ledger import apply_ghost_bills_with_ledger
 
 BILL_CACHE_TTL_SEC = 120
 BILL_MAX_PAGES = 3
@@ -47,18 +49,49 @@ class GhostBillBackfillMixin:
             consumed_persistent = set()
             self._consumed_ghost_bill_keys = consumed_persistent
         consumed: set = set()
-        ghost_closed = recovered = 0
+        ghost_closed = recovered = quarantined = 0
+        ledger = self._get_ghost_fill_ledger()
         for key, recs in ghost_groups.items():
             for rec in recs:
                 matched = None
+                if ledger is not None:
+                    fresh = self._fresh_ghost_record(rec)
+                    if fresh is None:
+                        continue
+                    rec = fresh
+                target_sz = await self._bill_size_target(
+                    rec.get("symbol", ""), _finite(rec.get("quantity", 0), 0.0))
                 if candidates:
                     matched = self._match_ghost_bill(
                         rec, key.rsplit(":", 1)[-1], candidates, consumed, consumed_persistent,
-                        target_sz=await self._bill_size_target(
-                            rec.get("symbol", ""), _finite(rec.get("quantity", 0), 0.0)),
+                        target_sz=target_sz,
                     )
                 if matched:
-                    bill_updates, bill_gross, bill_fee, bill_px, _n_bills = matched
+                    bill_updates, bill_gross, bill_fee, bill_px, _n_bills, matched_indices = matched
+                    if ledger is not None:
+                        _qty = _finite(rec.get("quantity", 0), 0.0)
+                        rate = (target_sz / _qty) if target_sz and _qty > 0 else 0.0
+                        try:
+                            _res = await apply_ghost_bills_with_ledger(
+                                ledger=ledger, journal=getattr(self, "_trade_journal", None),
+                                storage=self.sqlite_storage, rec=rec, candidates=candidates,
+                                indices=matched_indices, rate=rate)
+                        except Exception as _ledger_err:
+                            logger.error(f"r228 ghost ledger apply exception: {type(_ledger_err).__name__}: {_ledger_err}")
+                            _res = {"status": "quarantine", "reason": "ghost_ledger_exception",
+                                    "detail": str(_ledger_err)}
+                        if _res.get("status") in ("applied", "covered"):
+                            recovered += 1
+                            logger.info(
+                                f"r228 ghost ledger {'zero' if _res.get('status') == 'covered' else 'delta'}: "
+                                f"{rec.get('symbol')} {str(rec.get('id', ''))[:16]}... "
+                                f"delta_pnl={_res.get('delta_pnl', 0.0):.8f} "
+                                f"delta_fee={_res.get('delta_fee', 0.0):.8f} "
+                                f"delta_qty={_res.get('delta_qty', 0.0):.8f}")
+                        elif _res.get("status") == "quarantine":
+                            quarantined += 1
+                            await self._notify_ghost_quarantine(rec, _res)
+                        continue
                     bill_net = _finite(bill_updates.get("pnl"), 0.0)
                     exit_reason = str(bill_updates.get("exit_reason") or "recovered_close")
                     # r224: ghost候选来自扫描开始时的open快照。若期间r218/algo权威部分平已经
@@ -157,6 +190,8 @@ class GhostBillBackfillMixin:
                 ghost_closed += 1
         if recovered:
             logger.info(f"Reconciliation: {recovered} ghost record(s) backfilled from close bills (O3)")
+        if quarantined:
+            logger.warning(f"r228 ghost ledger quarantined {quarantined} record(s); no amounts written")
         if ghost_closed > 0:
             logger.info(f"Reconciliation: cleaned {ghost_closed} ghost positions")
             # P1-11: 对账漂移事件化——幽灵持仓清理必须可观测（告警+可追溯），不能只写日志
@@ -184,7 +219,8 @@ class GhostBillBackfillMixin:
             earliest_ts_ms=str(int(lower_dt.timestamp() * 1000)),
             max_pages=BILL_MAX_PAGES,
         )
-        candidates = build_bill_candidates(bills or [])
+        # r228: 保留原始 bill 在候选尾部，供 ledger 唯一键/ordId 跨路径去重；前 7 项口径不变。
+        candidates = build_bill_candidates_with_raw(bills or [])
         self._ghost_bill_cache = (now, lower_dt, candidates)
         return candidates
 
@@ -202,7 +238,7 @@ class GhostBillBackfillMixin:
                           candidates: Sequence[Any], consumed: set,
                           consumed_persistent: set,
                           target_sz: Optional[float] = None
-                          ) -> Optional[Tuple[Dict[str, Any], float, float, float, int]]:
+                          ) -> Optional[Tuple[Dict[str, Any], float, float, float, int, List[int]]]:
         """匹配该 open 记录对应的真实平仓账单；命中返回回填字段（exit_reason=recovered_close）。
 
         同时维护 consumed_persistent：以 (inst_id, dt, pnl, fee) 作为 bill 唯一键，
@@ -241,7 +277,51 @@ class GhostBillBackfillMixin:
             f"Ghost close backfilled from bills: {rec.get('symbol')} "
             f"{str(rec.get('id', ''))[:16]}... pnl={total_pnl:.4f} ({n_bills} bill(s))"
         )
-        return updates, total_pnl, total_fee, px, n_bills
+        return updates, total_pnl, total_fee, px, n_bills, real_indices
+
+    def _get_ghost_fill_ledger(self):
+        ledger = getattr(self, "_fill_ledger", None)
+        if ledger is not None:
+            return ledger
+        journal = getattr(self, "_trade_journal", None)
+        runtime = getattr(journal, "_fill_runtime", None) if journal is not None else None
+        return getattr(runtime, "ledger", None) or getattr(journal, "_fill_ledger", None)
+
+    def _fresh_ghost_record(self, rec: Dict[str, Any]):
+        """ledger 路径只按最新 DB open 行做计划；读失败/已关单 fail-closed 跳过。"""
+        checked = getattr(self.sqlite_storage, "get_trade_records_checked", None)
+        if not callable(checked):
+            return rec
+        try:
+            records, err = checked(symbol=rec.get("symbol", ""), limit=200)
+        except Exception as read_exc:
+            logger.warning(f"r228 ghost fresh record read failed: {read_exc}")
+            return None
+        if err:
+            logger.warning(f"r228 ghost fresh record read failed: {err}")
+            return None
+        fresh = next((r for r in (records or []) if str(r.get("id")) == str(rec.get("id"))), None)
+        if fresh is None:
+            logger.warning(f"r228 ghost fresh record missing: {rec.get('symbol')} {rec.get('id')}")
+            return None
+        if fresh.get("status") == "closed":
+            logger.info(f"r228 ghost skipped already-closed {fresh.get('symbol')} {fresh.get('id')}")
+            return None
+        return fresh
+
+    async def _notify_ghost_quarantine(self, rec: Dict[str, Any], result: Dict[str, Any]) -> None:
+        logger.warning(
+            f"r228 ghost ledger quarantine {rec.get('symbol')} {rec.get('id')}: "
+            f"{result.get('reason')} {str(result.get('detail') or '')[:300]}")
+        alert_manager = getattr(self, "_alert_manager", None)
+        if alert_manager is not None:
+            try:
+                await alert_manager.send_alert(
+                    "ledger_quarantine",
+                    f"r228 ghost账本隔离 {rec.get('symbol')} {result.get('reason')}；未写任何金额",
+                    severity="WARNING", symbol=str(rec.get("symbol") or "SYSTEM"))
+            except Exception as alert_err:
+                logger.debug(f"r228 ghost quarantine alert failed: {alert_err}")
 
     async def _writeback_ghost_journal(self, rec: Dict[str, Any], exit_price: float,
                                        fees: float, pnl_usdt: float, gross_pnl_usdt: float,

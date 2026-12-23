@@ -26,6 +26,7 @@ from kernel.algo_order_scope import ForeignAlgoScope, algo_client_id, own_algos
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
 from kernel.external_trade_flow import is_foreign_position
 from kernel.sl_inflight_registry import get_sl_inflight_registry
+from data.fill_ledger import okx_fill_key
 
 
 def _safe_int(value: Any, default: Any = None) -> Any:
@@ -624,6 +625,15 @@ class ConditionalOrderManager:
             pnl = float(order_detail.get("pnl") or 0)
             trade_id = str(order_detail.get("tradeId") or ord_id)
             exit_reason = "take_profit" if actual_side == "tp" else "stop_loss"
+            strategy_name = self._infer_strategy_for_symbol(symbol)
+            # r228: 生产装配注入 runtime 后，先持久认领 ledger 再产生任何权威记账副作用；
+            # 未注入时保留 r173/r218 旧路径（隔离单测兼容）。
+            runtime = getattr(self, "_fill_runtime", None)
+            if runtime is not None:
+                return self._persist_algo_fill_via_ledger(
+                    runtime, symbol, algo_order, order_detail, ord_id, side, actual_side,
+                    fill_px, contracts, coin_qty, fee, pnl, trade_id, exit_reason,
+                    strategy_name)
             # r173：同一成交会被 stale 清理/心跳/下一轮同步重复投递（实盘 0.9s 内
             # 两次）。以 tradeId:ordId 为幂等键，在产生任何副作用前去重；否则
             # journal 重复减仓会把 2+3 的平仓记成 4+6，并写出翻倍的 trades 行。
@@ -727,6 +737,88 @@ class ConditionalOrderManager:
         except Exception as e:
             logger.error(f"Failed to persist algo fill for {symbol}: {e}")
             return None
+
+    def _persist_algo_fill_via_ledger(self, runtime, symbol, algo_order, order_detail,
+                                      ord_id, side, actual_side, fill_px, contracts,
+                                      coin_qty, fee, pnl, trade_id, exit_reason,
+                                      strategy_name):
+        """r228：ledger 先认领；重复/终态静默跳过，pending 只做幂等恢复重放。"""
+        try:
+            journal = getattr(self, "_trade_journal", None)
+            fill_data = {
+                "trade_id": trade_id, "symbol": symbol, "strategy_name": strategy_name,
+                "direction": side, "price": fill_px, "quantity": coin_qty,
+                "leverage": int(float(order_detail.get("lever") or algo_order.get("lever") or 1)),
+                "fees": fee, "signal_type": "grid_trade", "exit_reason": exit_reason,
+                "trace_id": order_detail.get("trace_id", ""), "is_close": True,
+                "authoritative_fill": True,
+            } if journal is not None else {}
+            key = okx_fill_key({"ordId": ord_id, "tradeId": trade_id})
+            burst_ts = int(order_detail.get("fillTime") or order_detail.get("uTime")
+                           or order_detail.get("cTime") or algo_order.get("uTime") or 0)
+            created, row = runtime.ledger.enqueue_claim(
+                key, symbol=symbol, source="algo", gross=float(pnl or 0),
+                fee=abs(float(fee or 0)), size=float(contracts or 0), px=float(fill_px or 0),
+                ord_id=ord_id, trade_id=trade_id, bill_ts_ms=burst_ts,
+                coin_qty=float(coin_qty or 0),
+                payload={"op": "fill", "fill_data": fill_data},
+                strategy_name=strategy_name, direction=str(side or ""), exit_reason=exit_reason)
+            if not created:
+                status = str(row.get("status") or "")
+                if status in ("pending", "journal_applied") and not row.get("group_id"):
+                    logger.info(f"r228 algo fill duplicate -> resume outbox: {row.get('claim_key')} status={status}")
+                    try:
+                        return asyncio.get_running_loop().create_task(runtime.resume(row["claim_key"]))
+                    except RuntimeError:
+                        return None
+                logger.info(
+                    f"r228 algo fill duplicate skipped: {symbol} ordId={ord_id} tradeId={trade_id} "
+                    f"reason={actual_side} status={status or 'duplicate'}")
+                return None
+            self._record_algo_fill_observability(
+                symbol, algo_order, order_detail, side, actual_side, ord_id,
+                strategy_name, fill_px, coin_qty, fee, trade_id)
+            try:
+                return asyncio.get_running_loop().create_task(runtime.resume(key))
+            except RuntimeError:
+                logger.warning(f"r228 algo fill claimed without running loop: {key} (outbox will recover)")
+                return None
+        except Exception as e:
+            logger.error(f"Failed to claim algo fill via ledger for {symbol}: {e}")
+            return None
+
+    def _record_algo_fill_observability(self, symbol, algo_order, order_detail, side,
+                                        actual_side, ord_id, strategy_name, fill_px,
+                                        coin_qty, fee, trade_id):
+        """与 r218 旧路径同口径的非金融观测（成交质量/出场仲裁锚）。"""
+        trigger_px = 0.0
+        for key in ("slTriggerPx", "tpTriggerPx", "actualPx"):
+            try:
+                v = float(algo_order.get(key) or 0)
+            except (TypeError, ValueError):
+                v = 0.0
+            if v > 0:
+                trigger_px = v
+                break
+        expected_px = trigger_px if trigger_px > 0 else fill_px
+        try:
+            arbiter = getattr(self, "_exit_arbiter", None)
+            if arbiter is not None:
+                pos_side = str(algo_order.get("posSide") or order_detail.get("posSide") or "")
+                if not pos_side:
+                    pos_side = "long" if side == "sell" else "short"
+                arbiter.note_exchange_fill(symbol, pos_side, kind=str(actual_side or "tp"))
+        except Exception as e:
+            logger.debug(f"Exit arbiter fill anchor skipped: {e}")
+        if self._fill_quality_tracker:
+            self._fill_quality_tracker.record_fill(
+                order_id=ord_id, symbol=symbol, strategy_name=strategy_name, side=side,
+                expected_price=expected_px, filled_price=fill_px, quantity=coin_qty,
+                order_type=order_detail.get("ordType", "limit") or "limit")
+        logger.info(
+            f"Algo fill recorded[r228]: {symbol} {side} ordId={ord_id} "
+            f"algoId={algo_order.get('algoId')} px={fill_px} qty={coin_qty} fee={fee} "
+            f"tradeId={trade_id} reason={actual_side}")
 
     async def _journal_and_writeback_algo_fill(self, fill_data: Optional[Dict[str, Any]],
                                                symbol: str, strategy_name: str, fill_px: float,

@@ -68,9 +68,10 @@ def _parse_ts(ts: Any) -> Optional[datetime]:
         return None
 
 
-def build_bill_candidates(okx_bills: Sequence[Dict[str, Any]]) -> List[Candidate]:
-    """把交易账单转成平仓候选；pnl=fee=0（无入账价值）或方向不明的账单丢弃。"""
-    out: List[Candidate] = []
+def build_bill_candidates_with_raw(okx_bills: Sequence[Dict[str, Any]]) -> List[Any]:
+    """r228：与 build_bill_candidates 同口径，但候选尾部携带原始 bill（供 ledger 唯一键/
+    ordId 跨路径去重）。前 7 项与原 Candidate 完全一致，旧调用方按下标读取不受影响。"""
+    out: List[Any] = []
     for bill in okx_bills or []:
         if not isinstance(bill, dict):
             continue
@@ -82,8 +83,13 @@ def build_bill_candidates(okx_bills: Sequence[Dict[str, Any]]) -> List[Candidate
             continue
         out.append((bill.get("instId", ""), close_side, dt, pnl, fee,
                     finite(bill.get("px", "0") or 0, 0.0),
-                    abs(finite(bill.get("sz", "0") or 0, 0.0))))
+                    abs(finite(bill.get("sz", "0") or 0, 0.0)), bill))
     return out
+
+
+def build_bill_candidates(okx_bills: Sequence[Dict[str, Any]]) -> List[Candidate]:
+    """把交易账单转成平仓候选；pnl=fee=0（无入账价值）或方向不明的账单丢弃。"""
+    return [c[:7] for c in build_bill_candidates_with_raw(okx_bills)]
 
 
 def contracts_per_coin(okx_client: Any, symbol: str) -> float:

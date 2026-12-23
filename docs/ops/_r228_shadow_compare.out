@@ -1,0 +1,9 @@
+【r228离线影子双跑：同一真实故障输入，旧稳定代码 vs r228隔离runtime，均对照OKX fills truth】
+方法：`scripts/ops/r228_shadow_replay.py` 在旧稳定 checkout（okx_quant_trading 4562c07）与r228 checkout分别用独立临时SQLite，同一ARB420968/SUI421045真实fill/bill、同一entry时间（距TP约1min，复现min_hold跳过）、同一fake OKX读取面，真实 OrderExecutor._track_active_orders 和 ConditionalOrderManager._persist_algo_fill + ghost mixin 走完整路径；无网络写、不碰live DB。
+- ARB420968（truth 增量−.096095025 / exitfee .002585025 / records总费.005123295 / qty51）：
+  旧：TP后snapshot remaining=51（Journal Skip reduce 1.0min<10）；ghost后records pnl−.0969408 fees.0015408 qty21 closed，trades pnl−.0969408 fees.0015408 → 错。
+  r228：TP后snapshot remaining=30；ghost后records pnl−.096095025 fees.005123295 qty51 closed；trades pnl−.096095025 fees.002585025 qty51；ledger records_synced=2/quarantine0 → 与truth一致。
+- SUI421045（truth 增量−.071854 / exitfee .002854 / records总费.0057425 / qty10）：
+  旧：records/trades pnl−.1413972 fees .0033972 qty4/10，错（TP4 min_hold被跳过后又重复计SL账单）。
+  r228：records pnl−.071854 fees.0057425 qty10 closed；trades pnl−.071854 fees.002854 qty10；ledger records_synced=2/quarantine0 → 与truth一致。
+结论：旧代码同输入可复现两类错账；r228在隔离影子中修复并且未重复计已入账账单。影子为离线双跑，不等同于live长期观察；装载后仍需观察ledger/quarantine/无异常。

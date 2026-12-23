@@ -325,6 +325,21 @@ class ConfigBuilderMixin:
         self.trade_journal = TradeJournal(self.config, self.sqlite_storage, self.redis_cache, self.okx_client)
         # P0-2 记账事件化：注入事件总线到 TradeJournal（开仓/平仓落账发布 POSITION_OPENED/TRADE_RECORDED）
         self.trade_journal.set_event_bus(self.unified_layer.event_bus)
+        # r228: 权威 fill/bill 持久账本 + outbox runtime（只参与记账幂等，不改交易/风控放行）
+        self.fill_ledger = None
+        self.fill_runtime = None
+        if (self.config.get("fill_ledger") or {}).get("enabled", True):
+            try:
+                from data.fill_ledger import AuthoritativeFillLedger
+                from data.fill_ledger_runtime import FillLedgerRuntime
+                self.fill_ledger = AuthoritativeFillLedger(self.sqlite_storage._db_path)
+                self.fill_runtime = FillLedgerRuntime(self.fill_ledger, self.trade_journal)
+                self.trade_journal.set_fill_runtime(self.fill_runtime)
+                logger.info(f"[r228] authoritative fill ledger ready: {self.sqlite_storage._db_path}")
+            except Exception as e:
+                logger.error(f"[r228] fill ledger init failed; runtime wiring disabled: {e}")
+        else:
+            logger.info("[r228] fill ledger disabled by config (legacy accounting path)")
 
     def _init_risk_controls(self, account_info=None):
         """初始化风控拦截器、利润优化器、自适应控制器、PnL对账、相关性风控 + 权益同步。
@@ -355,6 +370,8 @@ class ConfigBuilderMixin:
         from core.signal_flow_stats import get_signal_flow_stats
         self.adaptive_controller.set_signal_rejection_snapshot_provider(get_signal_flow_stats)
         self.pnl_reconciler = PnLReconciler(self.config, self.okx_client, self.sqlite_storage)
+        if getattr(self, "fill_ledger", None) is not None:
+            self.pnl_reconciler._fill_ledger = self.fill_ledger
         self.correlation_risk = CorrelationRiskControl(self.config, self.okx_client, self.redis_cache)
 
         # 初始化权益同步（#477：注入优先，未注入才由 resolver 就地取数）
@@ -374,6 +391,8 @@ class ConfigBuilderMixin:
         """初始化订单执行链：队列/执行器、黑天鹅、订单同步、持久化、成交质量、滑点/指纹、风控注入。"""
         self.order_queue = OrderQueue(self.config)
         self.order_executor = OrderExecutor(self.config, self.okx_client, self.redis_cache, self.sqlite_storage, self.account_manager, self.trade_journal)
+        if getattr(self, "fill_runtime", None) is not None:
+            self.order_executor._fill_runtime = self.fill_runtime
         self.order_executor.set_order_queue(self.order_queue)
         self.order_executor.set_profit_optimizer(self.profit_optimizer)
         self.order_executor.set_alert_manager(self.alert_manager)
@@ -455,6 +474,8 @@ class ConfigBuilderMixin:
         self.conditional_order_manager = ConditionalOrderManager(self.config, self.okx_client, self.redis_cache)
         self.conditional_order_manager.set_fill_quality_tracker(self.fill_quality_tracker)
         self.conditional_order_manager.set_trade_journal(self.trade_journal)
+        if getattr(self, "fill_runtime", None) is not None:
+            self.conditional_order_manager._fill_runtime = self.fill_runtime
         # r141（B3-P1）：单一出场仲裁器接入——条件单触发成交设最高优先冷却锚
         self.conditional_order_manager.set_exit_arbiter(self.order_executor.get_exit_arbiter())
         self.order_executor.set_conditional_manager(self.conditional_order_manager)

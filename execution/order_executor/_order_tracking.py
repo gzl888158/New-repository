@@ -116,6 +116,43 @@ class OrderTrackingMixin:
             logger.debug(f"Cannot resolve track direction from order_info: direction={direction}, pos_side={pos_side}, defaulting to long")
             return "long"
 
+    async def _order_fill_via_ledger(self, runtime, exchange_order_id: str,
+                                     order_status: Dict[str, Any],
+                                     fill_data: Dict[str, Any]) -> str:
+        """r228: 普通 order_tracking 的已成交平仓单先认领持久 ledger，再交 Journal。"""
+        from data.fill_ledger import okx_fill_key
+
+        symbol = str(fill_data.get("symbol") or "")
+        trade_id = str(order_status.get("tradeId") or order_status.get("ordId")
+                       or order_status.get("uTime") or exchange_order_id)
+        key = okx_fill_key({"ordId": exchange_order_id, "tradeId": trade_id})
+        try:
+            created, row = runtime.ledger.enqueue_claim(
+                key, symbol=symbol, source="order_tracking",
+                gross=float(order_status.get("pnl") or 0),
+                fee=abs(float(fill_data.get("fees") or 0)),
+                size=float(order_status.get("accFillSz") or 0),
+                px=float(fill_data.get("price") or 0),
+                ord_id=exchange_order_id, trade_id=trade_id,
+                bill_ts_ms=int(order_status.get("uTime") or order_status.get("cTime") or 0),
+                coin_qty=float(fill_data.get("quantity") or 0),
+                payload={"op": "fill", "fill_data": fill_data},
+                strategy_name=str(fill_data.get("strategy_name") or ""),
+                direction=str(fill_data.get("direction") or ""),
+                exit_reason=str(fill_data.get("exit_reason") or ""))
+            if not created:
+                status = str(row.get("status") or "")
+                if status in ("pending", "journal_applied") and not row.get("group_id"):
+                    return await runtime.resume(row["claim_key"])
+                logger.info(
+                    f"r228 order_tracking fill duplicate skipped: {symbol} ordId={exchange_order_id} "
+                    f"status={status or 'duplicate'}")
+                return status or "duplicate"
+            return await runtime.resume(key)
+        except Exception as e:
+            logger.error(f"r228 order_tracking fill ledger claim failed {symbol} {exchange_order_id}: {e}")
+            return "error"
+
     async def _track_active_orders(self):
             orders_to_remove = []
 
@@ -589,7 +626,14 @@ class OrderTrackingMixin:
 
                                 # 记录到 trade_journal
                                 authoritative_record_synced = False
-                                if self._trade_journal and symbol_order in self._trade_journal._open_positions:
+                                ledger_claimed = False
+                                runtime = getattr(self, "_fill_runtime", None)
+                                if runtime is None and self._trade_journal is not None:
+                                    runtime = getattr(self._trade_journal, "_fill_runtime", None)
+                                _need_journal = runtime is not None or bool(
+                                    self._trade_journal
+                                    and symbol_order in self._trade_journal._open_positions)
+                                if _need_journal:
                                     # r209: filled_price来自交易所订单实际成交均价；禁止再用ticker.last覆盖。
                                     exit_price = filled_price
 
@@ -607,8 +651,16 @@ class OrderTrackingMixin:
                                         "exit_reason": order_info.get("exit_reason", sig_type_lower),
                                         **agi_order_context(order_info),
                                     }
-                                    await self._trade_journal.record_fill(fill_data)
-                                    authoritative_record_synced = bool(fill_data.get("authoritative_record_synced"))
+                                    if runtime is not None:
+                                        ledger_claimed = True
+                                        _ledger_status = await self._order_fill_via_ledger(
+                                            runtime, exchange_order_id, order_status, fill_data)
+                                        authoritative_record_synced = _ledger_status in (
+                                            "records_synced", "applied")
+                                    else:
+                                        await self._trade_journal.record_fill(fill_data)
+                                        authoritative_record_synced = bool(
+                                            fill_data.get("authoritative_record_synced"))
 
                                 # P1: 回传平仓盈亏到策略（grid 日内亏损熔断等）
                                 self._notify_strategy_pnl_callbacks(strategy_name, symbol_order, float(pnl))
@@ -694,7 +746,7 @@ class OrderTrackingMixin:
 
                                         # r213: 权威fill已由TradeJournal按实际fill/费用同步trade_records；
                                         # 旧估算路径不得再覆盖其增量PnL/费用。
-                                        if not authoritative_record_synced:
+                                        if not authoritative_record_synced and not ledger_claimed:
                                             self.sqlite_storage.update_trade_record(
                                                 open_trade_id,
                                                 {
@@ -714,7 +766,7 @@ class OrderTrackingMixin:
                                         final_percent = (final_pnl / rec_margin * 100
                                                          if rec_margin > 0 else pnl_percent)
                                         # 全平：更新开仓记录为 closed 状态（保留entry_price在price字段）
-                                        if not authoritative_record_synced:
+                                        if not authoritative_record_synced and not ledger_claimed:
                                             self.sqlite_storage.update_trade_record(
                                                 open_trade_id,
                                                 {
@@ -759,20 +811,21 @@ class OrderTrackingMixin:
                                         logger.debug(f"MiniBacktester add_trade error: {_mb_err}")
                                 else:
                                     # 找不到开仓记录：用平仓订单ID创建closed记录（记录entry_price便于后续对账）
-                                    self.sqlite_storage.update_trade_record(
-                                        exchange_order_id,
-                                        {
-                                            "filled_price": filled_price,
-                                            "status": "closed",
-                                            "pnl": pnl,
-                                            "pnl_percent": pnl_percent,
-                                            "fees": actual_fee,
-                                            "close_time": datetime.now().isoformat(),
-                                            "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close",
-                                            "slippage_cost": _slip_cost,
-                                            "spread_cost": _spread_cost,
-                                        }
-                                    )
+                                    if not ledger_claimed:
+                                        self.sqlite_storage.update_trade_record(
+                                            exchange_order_id,
+                                            {
+                                                "filled_price": filled_price,
+                                                "status": "closed",
+                                                "pnl": pnl,
+                                                "pnl_percent": pnl_percent,
+                                                "fees": actual_fee,
+                                                "close_time": datetime.now().isoformat(),
+                                                "exit_reason": order_info.get("exit_reason") or sig_type_lower or "close",
+                                                "slippage_cost": _slip_cost,
+                                                "spread_cost": _spread_cost,
+                                            }
+                                        )
                                     logger.warning(f"Position closed (no open record): {symbol_order} entry={entry_price:.4f} exit={filled_price:.4f}, PnL: {pnl:.4f}")
                                     # P1: 回传平仓盈亏到策略（grid 日内亏损熔断等）
                                     self._notify_strategy_pnl_callbacks(strategy_name, symbol_order, float(pnl))

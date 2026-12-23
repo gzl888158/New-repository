@@ -1,0 +1,40 @@
+【r228 A线完整ghost/algo根治实现：持久幂等fill/bill账本 + 可恢复outbox + 数量/费用统一口径】
+状态：隔离分支 `okx_quant_r228_dev`（r228-ghost-bill-ledger）实现完成；生产装载与启动验收见 `_r228_load_acceptance.out`。
+核心：不再靠ghost局部条件补丁，而是以OKX fill/bill唯一键先持久认领、再记账；同一成交跨algo/order_tracking/ghost只允许应用一次。
+
+一、ledger/outbox数据模型（data/fill_ledger.py）
+- `authoritative_fill_ledger`：claim_key唯一；保存symbol/source/ordId/tradeId/ts/gross/fee/size/px/coin_qty/payload/策略/方向/退出原因/trade_record_id；状态机 pending→journal_applied→records_synced，终态 `applied`兼容旧接口；另有 `quarantined`（只告警，不写金额）。
+- `ledger_trade_links`：每个claim的before/expected DB快照、applied_qty/gross/fee/pnl与link状态，供崩溃恢复/对账；`ledger_quarantine`：去重告警隔离清单。
+- `enqueue_claim`：BEGIN IMMEDIATE + 唯一键/同ordId冲突检查 + 持久payload，原子认领；`enqueue_ghost_group`：一组账单要么全部首次认领，要么整组不落。
+- `claim_okx_fill/claim_okx_bill`保持原签名；新增OKX原始fill/bill字段适配。ledger不参与交易/风控放行。
+
+二、运行时接线
+- r218 algo：`core/conditional_order_manager.py::_persist_algo_fill` 在生产装配注入runtime时先 `enqueue_claim(okx_fill:ordId:tradeId)`，认领成功后才做fill_quality/arbiter观测并调度runtime；重复终态静默跳过，pending/journal_applied只恢复重放；旧非ledger路径保留供隔离单测兼容。
+- 普通order_tracking：`execution/order_executor/_order_tracking.py` 的filled平仓路径（即便Journal snapshot因已全平而消失）先走 `_order_fill_via_ledger`；认领/终态后 `ledger_claimed` 为真，旧估算 records 回写（partial/full/no-open三处）全部抑制；r209实际均价/r213b权威回写不变。
+- ghost-bill：`execution/order_executor/_ghost_bill_accumulation.py` 使用 `build_bill_candidates_with_raw` 保留原始bill；ledger激活时先回读最新DB open记录（已closed/读失败则跳过），每个匹配账单按 `data/ghost_bill_ledger.py` 分类：applied_for_this / applied_for_other / pending / quarantined / unapplied / duplicate。已入账+未入账混合组只把 unapplied 部分送入Journal；全部已入账只做零增量状态收口。
+- PnLReconciler：`risk/pnl_reconciler.py` 对已出现在ledger的候选账单不再DB-only回填；ledger激活时把完整ghost close留给10s周期的OrderExecutor ledger路径，避免绕开账本。
+- 装配：`orchestration/scheduler/_config_builder.py` 启动时创建 `AuthoritativeFillLedger` + `FillLedgerRuntime`，注入TradeJournal/OrderExecutor/ConditionalOrderManager/PnLReconciler；配置 `fill_ledger.enabled`（默认true）为旧路径kill-switch；初始化失败只告警并保留旧路径。
+
+三、outbox/原子推进与崩溃恢复（data/fill_ledger_runtime.py）
+- 认领后 `pending`：先把before/expected（trades+records）与applied增量写 `ledger_trade_links`（status=applying），再调用Journal；journal_applied后校验records并标records_synced；每步幂等。
+- 崩溃恢复 `resume/recover_all`：重读DB状态，精确区分「仍是before→安全重放」「已到expected→只推进状态，不二次Journal」「trades已到expected但records仍旧→补齐records」「既非before也非expected→quarantine」。对交易records的补齐为同一expected幂等update；恢复循环由 `TradeJournal.start()` 每30s重放 pending/journal_applied。
+- 运行异常：若写前失败恢复内存快照并保持pending可重试；写后已到expected按已应用推进；否则隔离告警。ghost group若进程在应用中断超60s仍pending，recover_all只quarantine告警不猜金额。
+- 单测覆盖：崩溃在Journal已提交/ledger未标、崩溃在trades已写/records未写、崩溃在Journal前（重放一次）、journal_applied断点续推、6并发resume只应用一次、瞬时异常pending后重试一次；test_r228_ledger_runtime.py 13例+基础test_r228_fill_ledger.py 4例（含16线程仅1 winner）。
+
+四、ghost混合账单/超额/不唯一隔离
+- 差额：混合组只按unapplied账单的 gross/fee/sz 求和与加权px调用 `record_external_close(quantity=delta_coins)`；已入账账单不加金额；零增量收口只写状态/累计字段（pnl增量0/fee增量0）。
+- 超额：`TradeJournal._reduce_position` 对authoritative_fill/strict_quantity严格检查请求币数>snapshot剩余+相对容差，抛 `QuantityOverclaimError`，不修改内存/DB；ghost先按rate换算校验再认领，超限直接quarantine；record_fill捕获并标记`quantity_overclaim`供runtime隔离。
+- 不唯一/歧义：同ordId有pending/journal_applied的fill行、账单已记到别的trade、候选重复、已quarantined、Journal snapshot缺失、record与Journal quantity/pnl/fees不一致、合约换算不可用、group认领竞争冲突，一律quarantine只告警，不改任何金额。
+- ghost匹配先按最新DB重读（r224旧guard保留兼容），已closed直接跳过；混合测试证明只追加第二笔delta、不重计第一笔。
+
+五、Journal币数口径与两表费用约定（data/trade_journal.py）
+- 权威成交/账单不再被min_hold拦截：`early_ok = allow_early_close or authoritative_fill or strict_quantity or ...`。修复ARB/SUI旧故障根因：TP21/TP4在持仓<10min时旧代码Skip reduce导致snapshot剩余与交易所/records脱节。
+- snapshot quantity/closed_quantity/remaining全部币数；每次close严格减真实币数；超额拒绝隔离；`record_external_close(quantity>0)`仅减该delta，`quantity=0`仍是全平语义。
+- 新增 `PositionSnapshot.entry_fee`：开仓/加仓累计entry费，重启从 `records.fees - trades.fees(exit-only)`恢复；`trades.fees`始终只exit腿（=snapshot.total_fees），`trades.pnl_usdt`=累计gross−exit fees；`records.fees`=entry+已exit总费（与r220/r225/r226 truth一致）；records.pnl=trades.pnl_usdt累计；平仓records.quantity=r221口径累计已平总量。
+- 旧的权威records.fees=exit-only断言同步更新为entry+exit；其余legacy/非权威路径兼容。
+
+六、验证结果（本文件为2026-12-23实现后记录；完整测试/门禁/装载证据见后续输出与 `_r228_load_acceptance.out`）
+- r228隔离：test_r228_fill_ledger.py 4 passed + test_r228_ledger_runtime.py 13 passed（真实SQLite/无网络；含ARB/SUI故障回放、完整OrderExecutor _track_active_orders与ghost mixin集成）。
+- ARB420968回放：truth增量 −0.096095025U，exit_fee .002585025，records总费 .005123295，qty51；新路径逐项匹配（旧r224稳定代码同输入：snapshot TP后仍51、最终pnl −.0969408/fee .0015408/qty21 wrong）。
+- SUI421045回放：truth增量 −.071854U，exit_fee .002854，records总费 .0057425，qty10；新路径匹配（旧代码同输入：pnl −.1413972/fee .0033972/qty4 wrong）。影子对比详见 `_r228_shadow_compare.out`。
+- 未改任何live历史行（r225/r226六笔truth白名单修复保持）；ledger表仅新增；实盘参数未改；未push。

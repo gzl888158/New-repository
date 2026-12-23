@@ -226,7 +226,9 @@ async def test_r213_authoritative_fill_syncs_trade_records_incremental_values():
     upd = [c.args[1] for c in storage.update_trade_record.call_args_list if len(c.args)>1 and isinstance(c.args[1],dict) and c.args[1].get("status")=="closed"]
     assert len(upd)==1
     assert upd[0]["pnl"] == pytest.approx(-0.00262955)
-    assert upd[0]["fees"] == pytest.approx(0.00262955)
+    # r228：records.fees 统一为 entry+已exit总费（与 r220/r225/r226 truth 一致）；
+    # trades.fees 仍是 exit-only（见 test_r209_authoritative_fill_uses_actual_price...）。
+    assert upd[0]["fees"] == pytest.approx(0.00262955 + 0.00262955)
     assert upd[0]["slippage_cost"] == upd[0]["funding_cost"] == upd[0]["spread_cost"] == 0.0
     assert upd[0]["filled_price"] == pytest.approx(0.7513)
     assert upd[0]["quantity"] == pytest.approx(7.0)

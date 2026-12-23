@@ -16,6 +16,11 @@ from data.agi_trade_feedback import (
 )
 from kernel.unified_layer import Event, EventType
 
+
+class QuantityOverclaimError(ValueError):
+    """r228: 成交/账单认领数量超过 Journal 真实剩余币数（fail-closed 隔离）。"""
+
+
 @dataclass
 class TradeRecord:
     trade_id: str
@@ -64,6 +69,8 @@ class PositionSnapshot:
     allow_sl_reset: bool = True
     closed_quantity: float = 0.0
     realized_pnl_usdt: float = 0.0
+    # r228 口径：entry_fee 单独保存；total_fees 始终只累计 exit 腿（trades.fees）。
+    entry_fee: float = 0.0
     total_fees: float = 0.0
     total_slippage_cost: float = 0.0
     total_funding_cost: float = 0.0
@@ -142,6 +149,28 @@ class TradeJournal:
         asyncio.create_task(self._mark_price_update_loop())
         # 定期同步权益曲线（即使无交易也更新，确保 equity_curve 反映 OKX 真实权益）
         asyncio.create_task(self._equity_sync_loop())
+        if getattr(self, "_fill_runtime", None) is not None:
+            asyncio.create_task(self._fill_outbox_loop())
+
+    async def _fill_outbox_loop(self):
+        """r228: 重放 pending/journal_applied 的权威成交 outbox（幂等，不改交易放行）。"""
+        runtime = getattr(self, "_fill_runtime", None)
+        if runtime is None:
+            return
+        while True:
+            try:
+                result = await runtime.recover_all()
+                if result.get("processed"):
+                    logger.info(f"r228 fill ledger outbox recovered: {result}")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"r228 fill ledger outbox loop error: {e}")
+            await asyncio.sleep(30)
+
+    def set_fill_runtime(self, runtime):
+        """注入 r228 ledger runtime；不注入时保持旧路径兼容。"""
+        self._fill_runtime = runtime
 
     def set_trade_cost_analyzer(self, analyzer):
         """注入交易成本分析器，用于将资金费率/滑点/点差成本入账（平仓时回填）。"""
@@ -529,6 +558,9 @@ class TradeJournal:
                 # 恢复已平数量/已实现盈亏/累计费用。否则重启后下一次部分平仓
                 # 会以 closed_quantity=0 起算并覆盖同一 trade_id，丢掉前半段历史。
                 existing_trade = self._trades.get(str(rec.get("id") or ""))
+                _pre_trade_fees = float(existing_trade.fees or 0.0) if existing_trade else 0.0
+                _record_fees = float(rec.get("fees") or 0.0)
+                _entry_fee = max(0.0, _record_fees - _pre_trade_fees)
                 snapshot = PositionSnapshot(
                     timestamp=raw_ts or datetime.now(),
                     symbol=symbol,
@@ -544,6 +576,7 @@ class TradeJournal:
                     trace_id=rec.get("trace_id", "") or "",
                     closed_quantity=float(existing_trade.quantity or 0.0) if existing_trade else 0.0,
                     realized_pnl_usdt=float(existing_trade.pnl_usdt or 0.0) if existing_trade else 0.0,
+                    entry_fee=_entry_fee,
                     total_fees=float(existing_trade.fees or 0.0) if existing_trade else 0.0,
                     total_slippage_cost=(
                         float(existing_trade.slippage_cost or 0.0) if existing_trade else 0.0),
@@ -839,9 +872,15 @@ class TradeJournal:
             if existing_direction == direction:
                 await self._add_to_position(symbol, price, quantity, leverage, fees, signal_type, trace_id)
             else:
-                record_synced = await self._reduce_position(
-                    symbol, price, quantity, leverage, fees, exit_reason, trace_id,
-                    authoritative_fill=bool(fill_data.get("authoritative_fill")))
+                try:
+                    record_synced = await self._reduce_position(
+                        symbol, price, quantity, leverage, fees, exit_reason, trace_id,
+                        authoritative_fill=bool(fill_data.get("authoritative_fill")))
+                except QuantityOverclaimError as exc:
+                    fill_data["quantity_overclaim"] = True
+                    fill_data["quantity_overclaim_detail"] = str(exc)
+                    logger.error(f"r228 quantity overclaim quarantined: {exc}")
+                    return
                 if record_synced:
                     fill_data["authoritative_record_synced"] = True
         else:
@@ -900,6 +939,7 @@ class TradeJournal:
             confidence=confidence,
             signal_id=signal_id,
             decision_context=dict(decision_context or {}),
+            entry_fee=fees,
         )
 
         self._open_positions[symbol] = snapshot
@@ -951,6 +991,7 @@ class TradeJournal:
         snapshot.quantity = new_total_qty
         snapshot.avg_cost = new_avg_cost
         snapshot.margin = new_margin
+        snapshot.entry_fee = (snapshot.entry_fee or 0.0) + fees
 
         self._current_equity -= fees
 
@@ -1083,7 +1124,8 @@ class TradeJournal:
                                pnl_override: Optional[float] = None,
                                gross_override: Optional[float] = None,
                                pnl_pct_override: Optional[float] = None,
-                               allow_early_close: bool = False, authoritative_fill: bool = False):
+                               allow_early_close: bool = False, authoritative_fill: bool = False,
+                               strict_quantity: bool = False):
         snapshot = self._open_positions[symbol]
 
         # traceID 贯穿：平仓若未携带新 traceID，回退到快照开仓时的 traceID
@@ -1096,7 +1138,7 @@ class TradeJournal:
             exit_reason = "unknown"
 
         # 最小持仓周期检查（除非是止损/强平信号，或调用方已持有权威外部成交）
-        early_ok = allow_early_close or any(
+        early_ok = allow_early_close or authoritative_fill or strict_quantity or any(
             kw in exit_reason.lower()
             for kw in ["stop_loss", "take_profit", "liquidation", "margin_call",
                        "trailing", "breakeven", "dynamic"])
@@ -1106,6 +1148,12 @@ class TradeJournal:
                 logger.debug(f"Skip reduce: {symbol} held {hold_minutes:.1f}min < min {self._min_hold_minutes}min (reason: {exit_reason})")
                 return
 
+        # r228: 权威成交/账单必须严格按真实剩余币数扣减；超额不得 min() 吞掉或继续记账。
+        _overclaim_tol = max(1e-8, abs(float(snapshot.quantity or 0.0)) * 1e-6)
+        if (authoritative_fill or strict_quantity) and quantity > snapshot.quantity + _overclaim_tol:
+            raise QuantityOverclaimError(
+                f"{symbol} claim_qty={quantity:.8f} > remaining={snapshot.quantity:.8f} "
+                f"(closed={snapshot.closed_quantity:.8f})")
         reduce_qty = min(quantity, snapshot.quantity)
         remaining_qty = snapshot.quantity - reduce_qty
 
@@ -1180,7 +1228,8 @@ class TradeJournal:
             try:
                 updates = {
                     "pnl": snapshot.realized_pnl_usdt,
-                    "fees": snapshot.total_fees,
+                    # r220/r225/r226 约定：records.fees=entry+已exit总费；trades.fees 只 exit 腿。
+                    "fees": (snapshot.entry_fee or 0.0) + snapshot.total_fees,
                     "slippage_cost": 0.0, "funding_cost": 0.0, "spread_cost": 0.0,
                 }
                 if remaining_qty <= 0:
@@ -1263,7 +1312,7 @@ class TradeJournal:
         await self._reduce_position(
             symbol, exit_price, close_qty, snapshot.leverage, abs(fees), exit_reason,
             trace_id, pnl_override=pnl_usdt, gross_override=gross_pnl_usdt,
-            pnl_pct_override=pnl_pct, allow_early_close=True)
+            pnl_pct_override=pnl_pct, allow_early_close=True, strict_quantity=True)
         after = self._open_positions.get(symbol)
         return after is None or after.quantity < before_qty
 

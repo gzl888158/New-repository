@@ -1,14 +1,19 @@
 """r228: 交易所真实成交/账单的持久化幂等认领账本（不参与交易放行）。
 
 先落唯一键再记账；同一 fill 被 algo/order_tracking/ghost 重复看到时只认领一次。
-本模块只提供存储/状态机，尚未接入运行时写入路径。
+表只做持久化/状态机/outbox，不改变交易/风控放行。运行时接入由
+``data.fill_ledger_runtime.FillLedgerRuntime`` 完成。
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+
+_ACTIVE_STATES = ("pending", "journal_applied")
+_DONE_STATES = ("applied", "records_synced")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS authoritative_fill_ledger (
@@ -25,9 +30,75 @@ CREATE TABLE IF NOT EXISTS authoritative_fill_ledger (
     status TEXT NOT NULL DEFAULT 'pending',
     applied_trade_id TEXT DEFAULT '',
     created_at REAL NOT NULL,
-    applied_at REAL
-)
+    applied_at REAL,
+    payload TEXT DEFAULT '{}',
+    coin_qty REAL DEFAULT 0,
+    contracts REAL DEFAULT 0,
+    strategy_name TEXT DEFAULT '',
+    direction TEXT DEFAULT '',
+    exit_reason TEXT DEFAULT '',
+    trade_record_id TEXT DEFAULT '',
+    journal_applied_at REAL,
+    records_synced_at REAL,
+    last_error TEXT DEFAULT '',
+    attempts INTEGER DEFAULT 0,
+    updated_at REAL,
+    quarantine_reason TEXT DEFAULT '',
+    group_id TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_fill_ledger_ord
+    ON authoritative_fill_ledger(symbol, ord_id);
+CREATE INDEX IF NOT EXISTS idx_fill_ledger_status
+    ON authoritative_fill_ledger(status);
+CREATE TABLE IF NOT EXISTS ledger_trade_links (
+    claim_key TEXT PRIMARY KEY,
+    trade_id TEXT NOT NULL DEFAULT '',
+    symbol TEXT NOT NULL DEFAULT '',
+    applied_qty REAL NOT NULL DEFAULT 0,
+    applied_gross REAL NOT NULL DEFAULT 0,
+    applied_fee REAL NOT NULL DEFAULT 0,
+    applied_pnl REAL NOT NULL DEFAULT 0,
+    before_json TEXT NOT NULL DEFAULT '{}',
+    expect_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'applying',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_link_trade
+    ON ledger_trade_links(trade_id);
+CREATE TABLE IF NOT EXISTS ledger_quarantine (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    quarantine_key TEXT NOT NULL UNIQUE,
+    symbol TEXT DEFAULT '',
+    source TEXT DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    detail TEXT DEFAULT '',
+    claim_key TEXT DEFAULT '',
+    created_at REAL NOT NULL,
+    resolved INTEGER NOT NULL DEFAULT 0
+);
 """
+
+_LEDGER_EXTRA_COLUMNS = (
+    ("payload", "TEXT DEFAULT '{}'"),
+    ("coin_qty", "REAL DEFAULT 0"),
+    ("contracts", "REAL DEFAULT 0"),
+    ("strategy_name", "TEXT DEFAULT ''"),
+    ("direction", "TEXT DEFAULT ''"),
+    ("exit_reason", "TEXT DEFAULT ''"),
+    ("trade_record_id", "TEXT DEFAULT ''"),
+    ("journal_applied_at", "REAL"),
+    ("records_synced_at", "REAL"),
+    ("last_error", "TEXT DEFAULT ''"),
+    ("attempts", "INTEGER DEFAULT 0"),
+    ("updated_at", "REAL"),
+    ("quarantine_reason", "TEXT DEFAULT ''"),
+    ("group_id", "TEXT DEFAULT ''"),
+)
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value or {}, ensure_ascii=False, default=str, sort_keys=True)
 
 
 def okx_fill_key(fill: Dict[str, Any]) -> str:
@@ -48,6 +119,14 @@ def okx_bill_key(bill: Dict[str, Any]) -> str:
                                   ("instId", "ts", "pnl", "fee", "sz", "ordId"))
 
 
+def _fee_abs(bill: Dict[str, Any]) -> float:
+    fee = bill.get("fee")
+    try:
+        return abs(float(fee))
+    except (TypeError, ValueError):
+        return abs(float(str(fee or "0").split(" ")[0]))
+
+
 class AuthoritativeFillLedger:
     """单事务幂等认领；API fail-closed，未认领不得进入权威财务写入。"""
 
@@ -55,8 +134,8 @@ class AuthoritativeFillLedger:
         self.path = path
         con = self._connect()
         try:
-            con.execute(_SCHEMA)
-            con.commit()
+            con.executescript(_SCHEMA)
+            self._migrate(con)
         finally:
             con.close()
 
@@ -66,6 +145,18 @@ class AuthoritativeFillLedger:
         con.execute("PRAGMA busy_timeout=10000")
         return con
 
+    @staticmethod
+    def _migrate(con: sqlite3.Connection) -> None:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(authoritative_fill_ledger)")}
+        for name, decl in _LEDGER_EXTRA_COLUMNS:
+            if name not in cols:
+                try:
+                    con.execute(f"ALTER TABLE authoritative_fill_ledger ADD COLUMN {name} {decl}")
+                except sqlite3.OperationalError:
+                    # 并发启动另一个进程已完成同一 ALTER；列存在即可。
+                    pass
+
+    # ── 基础 claim（保留 r228 初版 API，供旧单测/兼容调用） ───────────────
     def claim(self, key: str, *, symbol: str, source: str, gross: float = 0.0,
               fee: float = 0.0, size: float = 0.0, px: float = 0.0,
               ord_id: str = "", trade_id: str = "", bill_ts_ms: int = 0) -> bool:
@@ -75,10 +166,10 @@ class AuthoritativeFillLedger:
             con.execute("BEGIN IMMEDIATE")
             cur = con.execute(
                 "INSERT OR IGNORE INTO authoritative_fill_ledger"
-                "(claim_key,symbol,source,ord_id,trade_id,bill_ts_ms,gross_pnl,fee,size,px,status,created_at)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?)",
+                "(claim_key,symbol,source,ord_id,trade_id,bill_ts_ms,gross_pnl,fee,size,px,status,"
+                "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?)",
                 (key, symbol, source, ord_id, trade_id, int(bill_ts_ms or 0),
-                 float(gross), float(fee), float(size), float(px), time.time()))
+                 float(gross), float(fee), float(size), float(px), time.time(), time.time()))
             con.execute("COMMIT")
             return cur.rowcount == 1
         except Exception:
@@ -87,12 +178,140 @@ class AuthoritativeFillLedger:
         finally:
             con.close()
 
-    def mark_applied(self, key: str, trade_id: str) -> None:
+    # ── r228 outbox 入口：原子认领 + 持久 payload ─────────────────────────
+    def enqueue_claim(self, key: str, *, symbol: str, source: str, gross: float = 0.0,
+                      fee: float = 0.0, size: float = 0.0, px: float = 0.0,
+                      ord_id: str = "", trade_id: str = "", bill_ts_ms: int = 0,
+                      coin_qty: float = 0.0, payload: Optional[Dict[str, Any]] = None,
+                      strategy_name: str = "", direction: str = "", exit_reason: str = "",
+                      trade_record_id: str = "", group_id: str = "") -> Tuple[bool, Dict[str, Any]]:
+        """先持久认领再记账。同一 ordId 的既有行（任何来源/状态）也视为重复。
+
+        返回 (created, row)。created=False 时 row 可能是精确 key 的既有行，也可能是
+        同 ordId 已覆盖该订单的其他 key 行（``_duplicate_of`` 指向它的 claim_key）。
+        """
+        if not key or not symbol:
+            raise ValueError("claim key and symbol are required")
+        now = time.time()
         con = self._connect()
         try:
             con.execute("BEGIN IMMEDIATE")
-            con.execute("UPDATE authoritative_fill_ledger SET status='applied',applied_trade_id=?,applied_at=?"
-                        " WHERE claim_key=? AND status='pending'", (str(trade_id), time.time(), key))
+            row = con.execute("SELECT * FROM authoritative_fill_ledger WHERE claim_key=?",
+                              (key,)).fetchone()
+            if row:
+                con.execute("COMMIT")
+                return False, dict(row)
+            if ord_id:
+                dup = con.execute(
+                    "SELECT * FROM authoritative_fill_ledger WHERE symbol=? AND ord_id=? "
+                    "AND claim_key<>? ORDER BY created_at LIMIT 1",
+                    (symbol, ord_id, key)).fetchone()
+                if dup:
+                    con.execute("COMMIT")
+                    out = dict(dup)
+                    out["_duplicate_of"] = dup["claim_key"]
+                    return False, out
+            con.execute(
+                "INSERT INTO authoritative_fill_ledger"
+                "(claim_key,symbol,source,ord_id,trade_id,bill_ts_ms,gross_pnl,fee,size,px,status,"
+                "created_at,payload,coin_qty,contracts,strategy_name,direction,exit_reason,"
+                "trade_record_id,updated_at,group_id) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,?,?,?,?,?,?)",
+                (key, symbol, source, ord_id, trade_id, int(bill_ts_ms or 0), float(gross),
+                 float(fee), float(size), float(px), now, _dump(payload), float(coin_qty or 0),
+                 float(size or 0), strategy_name, direction, exit_reason, trade_record_id,
+                 now, group_id))
+            con.execute("COMMIT")
+            return True, self.get(key) or {}
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+
+    def enqueue_ghost_group(self, entries: Sequence[Dict[str, Any]], *, group_id: str,
+                            source: str = "ghost_bill"
+                            ) -> Tuple[bool, List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """原子认领一组 ghost 账单；任一 key/ordId 冲突则整组不落（避免半组入账）。"""
+        if not entries or not group_id:
+            return False, [], {"reason": "empty_group"}
+        now = time.time()
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            seen: set = set()
+            keys = []
+            for e in entries:
+                key = str(e.get("claim_key") or "")
+                if not key or not e.get("symbol"):
+                    con.execute("ROLLBACK")
+                    return False, [], {"reason": "missing_key", "claim_key": key}
+                if key in seen:
+                    con.execute("ROLLBACK")
+                    return False, [], {"reason": "duplicate_in_group", "claim_key": key}
+                seen.add(key)
+                row = con.execute("SELECT * FROM authoritative_fill_ledger WHERE claim_key=?",
+                                  (key,)).fetchone()
+                if row:
+                    con.execute("ROLLBACK")
+                    return False, [], dict(row)
+                if e.get("ord_id"):
+                    dup = con.execute(
+                        "SELECT * FROM authoritative_fill_ledger WHERE symbol=? AND ord_id=? "
+                        "AND claim_key<>?", (e["symbol"], e["ord_id"], key)).fetchone()
+                    if dup:
+                        con.execute("ROLLBACK")
+                        return False, [], dict(dup)
+                keys.append(key)
+            for e in entries:
+                con.execute(
+                    "INSERT INTO authoritative_fill_ledger"
+                    "(claim_key,symbol,source,ord_id,trade_id,bill_ts_ms,gross_pnl,fee,size,px,"
+                    "status,created_at,payload,coin_qty,contracts,strategy_name,direction,"
+                    "exit_reason,trade_record_id,updated_at,group_id)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,?,?,?,?,?,?)",
+                    (e["claim_key"], e["symbol"], source, e.get("ord_id", ""),
+                     e.get("trade_id", ""), int(e.get("bill_ts_ms") or 0),
+                     float(e.get("gross", 0) or 0), float(e.get("fee", 0) or 0),
+                     float(e.get("size", 0) or 0), float(e.get("px", 0) or 0), now,
+                     _dump(e.get("payload")), float(e.get("coin_qty", 0) or 0),
+                     float(e.get("size", 0) or 0), e.get("strategy_name", ""),
+                     e.get("direction", ""), e.get("exit_reason", ""), e.get("trade_record_id", ""),
+                     now, group_id))
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+        rows = [self.get(k) or {} for k in keys]
+        return True, rows, None
+
+    # ── 状态机与 outbox link ─────────────────────────────────────────────
+    def prepare_link(self, key: str, *, trade_id: str, symbol: str,
+                     before: Optional[Dict[str, Any]] = None,
+                     expected: Optional[Dict[str, Any]] = None,
+                     applied_qty: float = 0.0, applied_gross: float = 0.0,
+                     applied_fee: float = 0.0, applied_pnl: float = 0.0) -> None:
+        """在副作用前持久化 before/expected，供崩溃后判定“已应用还是可重试”。"""
+        now = time.time()
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(
+                "INSERT INTO ledger_trade_links"
+                "(claim_key,trade_id,symbol,applied_qty,applied_gross,applied_fee,applied_pnl,"
+                "before_json,expect_json,status,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,'applying',?,?) "
+                "ON CONFLICT(claim_key) DO UPDATE SET trade_id=excluded.trade_id,"
+                "symbol=excluded.symbol,applied_qty=excluded.applied_qty,"
+                "applied_gross=excluded.applied_gross,applied_fee=excluded.applied_fee,"
+                "applied_pnl=excluded.applied_pnl,before_json=excluded.before_json,"
+                "expect_json=excluded.expect_json,updated_at=excluded.updated_at",
+                (key, trade_id, symbol, float(applied_qty), float(applied_gross),
+                 float(applied_fee), float(applied_pnl), _dump(before), _dump(expected),
+                 now, now))
+            con.execute("UPDATE authoritative_fill_ledger SET updated_at=?,trade_record_id=? "
+                        "WHERE claim_key=? AND status='pending'", (now, trade_id, key))
             con.execute("COMMIT")
         except Exception:
             con.execute("ROLLBACK")
@@ -100,14 +319,220 @@ class AuthoritativeFillLedger:
         finally:
             con.close()
 
+    def mark_journal_applied(self, key: str, trade_id: str, *, applied_qty: float = 0.0,
+                             applied_gross: float = 0.0, applied_fee: float = 0.0,
+                             applied_pnl: float = 0.0) -> bool:
+        """pending→journal_applied；重复调用幂等。返回是否前进到中间态。"""
+        now = time.time()
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT status FROM authoritative_fill_ledger WHERE claim_key=?",
+                              (key,)).fetchone()
+            if not row:
+                con.execute("ROLLBACK")
+                return False
+            status = row["status"]
+            if status in ("journal_applied", "applied", "records_synced"):
+                con.execute("COMMIT")
+                return status == "journal_applied"
+            con.execute(
+                "UPDATE authoritative_fill_ledger SET status='journal_applied',"
+                "applied_trade_id=CASE WHEN applied_trade_id='' THEN ? ELSE applied_trade_id END,"
+                "journal_applied_at=COALESCE(journal_applied_at,?),applied_at=COALESCE(applied_at,?),"
+                "updated_at=?,last_error='' WHERE claim_key=? AND status='pending'",
+                (str(trade_id), now, now, now, key))
+            con.execute(
+                "UPDATE ledger_trade_links SET status='journal_applied',trade_id=?,"
+                "applied_qty=?,applied_gross=?,applied_fee=?,applied_pnl=?,updated_at=? "
+                "WHERE claim_key=?", (str(trade_id), float(applied_qty), float(applied_gross),
+                                      float(applied_fee), float(applied_pnl), now, key))
+            con.execute("COMMIT")
+            return True
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+
+    def mark_records_synced(self, key: str) -> bool:
+        """journal_applied→records_synced（终态）；缺 link 时也允许，表示无 trade 行的纯状态收口。"""
+        now = time.time()
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT status FROM authoritative_fill_ledger WHERE claim_key=?",
+                              (key,)).fetchone()
+            if not row:
+                con.execute("ROLLBACK")
+                return False
+            if row["status"] == "records_synced":
+                con.execute("COMMIT")
+                return True
+            if row["status"] not in ("journal_applied", "pending", "applied"):
+                con.execute("COMMIT")
+                return False
+            con.execute(
+                "UPDATE authoritative_fill_ledger SET status='records_synced',"
+                "records_synced_at=COALESCE(records_synced_at,?),applied_at=COALESCE(applied_at,?),"
+                "updated_at=?,last_error='' WHERE claim_key=?",
+                (now, now, now, key))
+            con.execute("UPDATE ledger_trade_links SET status='records_synced',updated_at=? "
+                        "WHERE claim_key=?", (now, key))
+            con.execute("COMMIT")
+            return True
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+
+    def quarantine(self, quarantine_key: str, *, symbol: str = "", source: str = "",
+                   reason: str, detail: str = "", claim_key: str = "") -> bool:
+        """只告警隔离，绝不改任何金融金额。返回是否首次插入。"""
+        now = time.time()
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            cur = con.execute(
+                "INSERT OR IGNORE INTO ledger_quarantine"
+                "(quarantine_key,symbol,source,reason,detail,claim_key,created_at,resolved) "
+                "VALUES(?,?,?,?,?,?,?,0)",
+                (quarantine_key, symbol, source, reason, detail[:4000], claim_key, now))
+            if claim_key:
+                con.execute("UPDATE authoritative_fill_ledger SET status='quarantined',"
+                            "quarantine_reason=?,last_error=?,updated_at=? "
+                            "WHERE claim_key=? AND status IN ('pending','journal_applied')",
+                            (reason, detail[:4000], now, claim_key))
+            con.execute("COMMIT")
+            return cur.rowcount == 1
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+
+    def record_error(self, key: str, error: str) -> None:
+        con = self._connect()
+        try:
+            con.execute("UPDATE authoritative_fill_ledger SET attempts=attempts+1,"
+                        "last_error=?,updated_at=? WHERE claim_key=?",
+                        (str(error)[:2000], time.time(), key))
+        finally:
+            con.close()
+
+    # ── 查询 ─────────────────────────────────────────────────────────────
     def get(self, key: str) -> Optional[Dict[str, Any]]:
         con = self._connect()
         try:
-            row = con.execute("SELECT * FROM authoritative_fill_ledger WHERE claim_key=?", (key,)).fetchone()
+            row = con.execute("SELECT * FROM authoritative_fill_ledger WHERE claim_key=?",
+                              (key,)).fetchone()
             return dict(row) if row else None
         finally:
             con.close()
 
+    def get_rows_by_ord(self, symbol: str, ord_id: str) -> List[Dict[str, Any]]:
+        if not ord_id:
+            return []
+        con = self._connect()
+        try:
+            rows = con.execute(
+                "SELECT * FROM authoritative_fill_ledger WHERE symbol=? AND ord_id=? "
+                "ORDER BY created_at", (symbol, ord_id)).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            con.close()
+
+    def bill_candidate_covered(self, candidate: Sequence[Any]) -> bool:
+        """r228：账单候选是否已在 ledger（唯一 key 或同 ordId，任何状态都算覆盖）。
+
+        供 risk/PnLReconciler 在无 data 包依赖的情况下复用同一去重口径。
+        """
+        raw = candidate[7] if len(candidate) > 7 and isinstance(candidate[7], dict) else None
+        if raw is not None:
+            key = okx_bill_key(raw)
+            ord_id = str(raw.get("ordId") or raw.get("ord_id") or "")
+        else:
+            inst, _side, dt, pnl, fee, _px, sz = candidate[:7]
+            ts = int(dt.timestamp() * 1000) if hasattr(dt, "timestamp") else 0
+            key = f"ghost_tuple:{inst}:{ts}:{float(pnl or 0):.12g}:{float(fee or 0):.12g}:{float(sz or 0):.12g}"
+            ord_id = ""
+        if self.get(key) is not None:
+            return True
+        if ord_id:
+            return bool(self.get_rows_by_ord(str(candidate[0]), ord_id))
+        return False
+    def get_rows_by_group(self, group_id: str) -> List[Dict[str, Any]]:
+        if not group_id:
+            return []
+        con = self._connect()
+        try:
+            rows = con.execute(
+                "SELECT * FROM authoritative_fill_ledger WHERE group_id=? ORDER BY created_at",
+                (group_id,)).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            con.close()
+
+    def list_outbox(self, statuses: Sequence[str] = _ACTIVE_STATES,
+                    limit: int = 500) -> List[Dict[str, Any]]:
+        marks = ",".join("?" for _ in statuses)
+        con = self._connect()
+        try:
+            rows = con.execute(
+                f"SELECT * FROM authoritative_fill_ledger WHERE status IN ({marks}) "
+                "ORDER BY created_at LIMIT ?", (*statuses, int(limit))).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            con.close()
+
+    def link_get(self, key: str) -> Optional[Dict[str, Any]]:
+        con = self._connect()
+        try:
+            row = con.execute("SELECT * FROM ledger_trade_links WHERE claim_key=?",
+                              (key,)).fetchone()
+            return dict(row) if row else None
+        finally:
+            con.close()
+
+    def list_quarantine(self, limit: int = 100) -> List[Dict[str, Any]]:
+        con = self._connect()
+        try:
+            rows = con.execute(
+                "SELECT * FROM ledger_quarantine WHERE resolved=0 ORDER BY id DESC LIMIT ?",
+                (int(limit),)).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            con.close()
+
+    def stats(self) -> Dict[str, int]:
+        con = self._connect()
+        try:
+            out = {str(r[0]): int(r[1]) for r in con.execute(
+                "SELECT status,COUNT(*) FROM authoritative_fill_ledger GROUP BY status")}
+            out["quarantine"] = int(con.execute(
+                "SELECT COUNT(*) FROM ledger_quarantine WHERE resolved=0").fetchone()[0])
+            return out
+        finally:
+            con.close()
+
+    # ── 兼容 r228 初版：直接 applied 状态（旧单测/诊断用） ────────────────
+    def mark_applied(self, key: str, trade_id: str) -> None:
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("UPDATE authoritative_fill_ledger SET status='applied',applied_trade_id=?,"
+                        "applied_at=COALESCE(applied_at,?),updated_at=? "
+                        "WHERE claim_key=? AND status='pending'",
+                        (str(trade_id), time.time(), time.time(), key))
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+
+    # ── OKX 原始记录认领适配（保留原签名与行为） ─────────────────────────
     def claim_okx_fill(self, fill: Dict[str, Any], source: str = "algo") -> bool:
         """认领OKX fills原始记录；调用方仅在True时允许进入权威财务写入。"""
         key = okx_fill_key(fill)
@@ -122,14 +547,8 @@ class AuthoritativeFillLedger:
     def claim_okx_bill(self, bill: Dict[str, Any], source: str = "ghost_bill") -> bool:
         """认领平仓账单候选；重复返回False，ghost不得追加金额。"""
         key = okx_bill_key(bill)
-        fee = bill.get("fee")
-        try:
-            fee_abs = abs(float(fee))
-        except (TypeError, ValueError):
-            fee_abs = abs(float(str(fee or "0").split(" ")[0]))
         return self.claim(
             key, symbol=str(bill.get("instId") or bill.get("symbol") or ""), source=source,
-            gross=float(bill.get("pnl") or 0), fee=fee_abs, size=float(bill.get("sz") or 0),
-            px=float(bill.get("px") or 0), ord_id=str(bill.get("ordId") or ""),
-            bill_ts_ms=int(bill.get("ts") or 0),
-        )
+            gross=float(bill.get("pnl") or 0), fee=_fee_abs(bill),
+            size=float(bill.get("sz") or 0), px=float(bill.get("px") or 0),
+            ord_id=str(bill.get("ordId") or ""), bill_ts_ms=int(bill.get("ts") or 0))

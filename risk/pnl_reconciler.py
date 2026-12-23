@@ -12,6 +12,7 @@ from loguru import logger
 from kernel.pnl_bill_matching import (
     TIME_BUFFER,
     build_bill_candidates,
+    build_bill_candidates_with_raw,
     build_updates,
     contracts_per_coin,
     match_bills,
@@ -37,6 +38,7 @@ class PnLReconciler:
         self.config = config
         self.okx_client = okx_client
         self.sqlite_storage = sqlite_storage
+        self._fill_ledger = None
 
         # 对账周期：持仓对账15分钟，完整对账1小时（P2: 6h→1h，缩短手动平仓后 pnl 显示 0 的窗口）
         self._position_reconcile_interval = 15 * 60  # 15 min
@@ -187,7 +189,13 @@ class PnLReconciler:
             if not okx_bills:
                 logger.warning("No bills returned from OKX")
                 return {"checked": len(records), "corrected": 0, "failed": len(records)}
-            candidates = build_bill_candidates(okx_bills)
+            _ledger = getattr(self, "_fill_ledger", None)
+            if _ledger is not None:
+                # r228: 已在持久ledger 出现过的账单（任意状态）不得由旧 DB-only 回填再记一次。
+                candidates = [c for c in build_bill_candidates_with_raw(okx_bills)
+                              if not _ledger.bill_candidate_covered(c)]
+            else:
+                candidates = build_bill_candidates(okx_bills)
             logger.info(f"Filtered {len(candidates)} close bills from {len(okx_bills)} trade bills")
 
             # close_time 升序 + 账单消费去重：同一账单不被多条分层记录重复入账
@@ -350,6 +358,11 @@ class PnLReconciler:
                             f"qty={qty}->{new_qty} excess={excess:.4f} (id={rec['id'][:16]}...)"
                         )
                         excess = 0.0
+                        break
+                    if getattr(self, "_fill_ledger", None) is not None:
+                        logger.info(
+                            f"r228 ledger active: defer full ghost close {rec['symbol']} "
+                            f"{str(rec.get('id', ''))[:16]}... to OrderExecutor ledger path")
                         break
                     ghost_count += 1
                     logger.warning(f"Ghost position detected: {rec['symbol']} {key[1]} qty={qty} (id={rec['id'][:16]}...)")

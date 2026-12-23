@@ -1,0 +1,58 @@
+【r232 深化优化实施与验证】2026-12-23
+
+一、选定问题（P1，已观察实害）
+2026-12-23 19:54:53 起 OKX 私有 API 在出口 109.105.193.139 上 50110，20:23:24/36 的
+`cancel-algos` 明确失败（HTTP 401/50110），但 `GridStrategy._rebuild_stale_grid` 仍：
+1) 把旧 `_get_symbol_net_position -> get_positions()` 的失败（None 被映射成 []，再被 helper
+   返回 None）当成无仓；2) 忽略 cancel_algo_order/cancel_order 的失败或异常，逐笔 pop
+   `_active_orders` 并写盘；3) 清 _grids/_stop_loss_orders/VP 缓存等并继续重建。
+实盘结果：conditional_orders.json 从 3 张 XRP SL/TP 登记变为 active_orders={}；
+20:23:39 记录 Grid rebuilt，随后 20:27/20:30 继续重建；交易所端保护单未确认撤销。
+
+二、代码修复（提交 23d76df7b9e6e584c7bc1a210e02cd855ef357bb）
+- strategies/grid_strategy/_grid_strategy.py
+  * `_confirm_symbol_flat_for_rebuild`: 通过 `get_positions_checked()` 做重建前的严格确认；
+    None=未知、异常、畸形行一律中止；同 symbol 任一 qty>0 则跳过重建；仅显式空/零仓放行。
+    保留原 `_get_symbol_net_position` 首次 to_thread 调用（r97 #415 的卸载契约不破坏）。
+  * `_cancel_symbol_protection_for_rebuild`: 只针对 ConditionalOrderManager 本地登记中同 symbol
+    的 SL/TP/move_stop；网络撤单在 to_thread 中执行；仅在 cancel_* 明确返回成功后 pop 登记，
+    并 `_save_active_orders(force=True)`；任一失败/异常立即 return False，不删 _stop_loss_orders、
+    _grids、VP 缓存等，交给下一轮同步/重试。全部确认后才让重建继续。
+  * `_rebuild_stale_grid` 接入上述两个 fail-closed 闸门。
+- 新测试 tests/unit/test_r232_grid_rebuild_failclosed.py（8 例）：
+  positions None / 仍有仓 / 畸形 / 零仓+他币；撤单 False、异常、部分成功；全部成功才清态重建。
+  修复前红证 8 failed；修复后 8 passed。
+- scripts/complexity_baseline.json：按门禁要求显式刷新，597 文件 / 277685 LOC（净 +44 LOC，
+  全部用于 fail-closed 两个 helper 及接入；无功能删减）。复核 PASS。
+- scripts/ops/order_mutation_baseline.json：新增 2 个撤单调用点均登记 own-scoped 并说明
+  “本地登记同 symbol 保护单、确认成功才摘除”的边界；--check PASS，65 个调用点全部有结论。
+
+三、验证结果
+- py_compile PASS；GridStrategy/helper import PASS；git diff --check PASS。
+- 定向：test_r232 8 passed；r97 卸载守卫 76 passed；r231/r230/r188/grid_strategy_core/
+  conditional_order_manager/validation + r232/r97 联合 230 passed（13.31s）。
+- 门禁（r232 worktree，23d76df）：complexity 基线复核 PASS；architecture_metrics PASS
+  （包=21 环=1）；blocking_rest_guard PASS（存量=9 敏感=41）；order_mutation_audit --check
+  PASS（65）；dependency_guard PASS（反向边=0）；init_residue_guard PASS（违规=0）。
+- 开发 worktree 首次全量（未计入最终背书）：566.26s，14 failed / 9533 passed / 4 skipped；
+  失败为隔离 worktree 缺主树未跟踪实盘夹具（manual_override_positions.json/risk_status 等）
+  或单测假定 live 文件存在，另有 r85 既有失败；不是 r232 新红，未用作最终背书。
+- 主树（ff 到 23d76df，运行中引擎仍是旧 315e223 未重启）全量：
+  * 首次 `_r232_main_full_regression.txt` 在命令壳中设了 `PYTHONUTF8=1`，得 2 failed /
+    9548 passed / 1 skipped / 579.57s：除 r85 既有失败外，多出
+    `test_223_guard_refuses_to_conclude_without_utf8_mode`；该测试验证“未强制 UTF-8 时应拒绝”，
+    被命令壳的环境变量污染。不设该变量单独重跑该用例 1 passed（1.57s），确认非代码回归。
+  * 默认环境重跑最终 `_r232_main_final_regression.txt`：**1 failed, 9549 passed, 1 skipped,
+    74 warnings in 585.92s (0:09:45)**；唯一失败仍为既有 r85 killswitch writer census
+    （`qbot/live_runner.py` 多写者，r231 基线既有）；零新增红。最终背书采用本次。
+- py_mutation_guard：全量启动前写 marker（20:49:05 commit=23d76df），结尾 check
+  **CLEAN 启动后零 .py/基线保存**（rc=0）。
+
+四、装载状态与边界
+- 主树 master 已 fast-forward 到 23d76df（代码+测试+基线），但本轮因 OKX 私有 API 不可用
+  无法独立确认交易所仓位/保护单（且 20:23 旧进程内网格状态已被污染），未 stop/start、未热改；
+  boot_fingerprint.json 仍为 315e223 / pid 7260，确认 r232 尚未装载到运行进程。
+- 未人工下单/撤单/划转/平仓；未改 .env/密钥/代理、config.yaml、交易 DB 或 truth。
+- 待私有 API 恢复后：只读确认交易所真实持仓/条件单 -> 记录窗口 -> stop.py -> 备份 -> 正常
+  流程启动（装载 23d76df）-> 观察期；L0 当前 armed，解除需在恢复真实通道后按运营者 token
+  流程，不在本轮擅自解除。

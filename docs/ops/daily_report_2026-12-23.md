@@ -69,3 +69,40 @@ flat/PROBE_OK→stop rc0→SQLite backup API备份	rading_pre_r226_apply_2026122
 - r231 f02b96f：_plan_tp_quantity_trim预算从近到远；_normalize_algo_quantity按lot round_down实量只写追踪缓存（保留发送请求量，a0acdb0修正r219期望，全量9534passed仅既有r85/858.34s；首轮曾误改发送致r219 short失败，已修并重跑）；_sync_with_exchange对existing刷新exchange qty/price/side(net按sell→long/buy→short)/lever缺失保留；heartbeat新仓cTime90s宽限避让post-fill；之后按实际net调用reconcile：TP能容纳近档留、mid超预算先挂新缩量成功再撤旧、far撤；SL qty≠net先挂同trigger新net-size成功再撤旧fail-closed。新6回放测试；r231/r219/r180/r185/r178等190passed，更广221passed；六门禁PASS，complexity597/277651。
 - 18:52:31受控在仓维护（XRP仍4coins，exchange4条原生保护单在）stop rc0；备份`trading_pre_r231_apply_20261223_185231.db` integrityok/trades363/records871/open1/ledger records_synced4/unresolved0+orders备份+conditional_orders_pre_r231_20261223.json。boot **315e223**/pid**7260** treeclean；logs ledger ready/Restored1open/Loaded4active/AGI assembled。
 - 18:53:52–56 live自动实效：新TP.7855 algo4211780190512852993(qty2)成功→撤旧mid4211432890028503041（3→2）；撤过量far4211432658100269057；新SL.7501 algo4211780326576074753(qty4)成功→撤旧SL4211432203437715457（7→4）；stats tp_replaced1/tp_cancelled1/sl_replaced1/sl_cancelled1/errors0。18:54 post probe：exchange pos1 long0.04张、conditional仅3条：SLsz.04、TP.7855 sz.02、TP.7797 sz.02；localJSON同3条。18:56/19:03后续heartbeat无重复churn；health200/restart0/risk eq≈221.539 pausedfalse。r230 AGI 18:58 cycle6265只一次deploy1.0，19:03 cycle6266无deploy（kept16 dropped5），无翻转；ledger无新quarantine。未push/未改阈值/未动truth；回滚可dcbd5a0+r231停栈备份。详见`_r231_load_acceptance.out`。
+
+
+## 21:09 r232 深化优化与巡检：私网认证中断暴露网格陈旧重建 fail-open，离线修复+全量验证（未装载）
+
+### 【每日巡检日报】2026-12-23（r232 阶段）
+
+#### 一、结论摘要
+实盘**不安全可用**：OKX 私有 API 自 19:54:53 起在出口 IP 上全部 50110，本轮仍不能认证查询交易所真实持仓/保护单；进程存活与 health=healthy 不等于交易链路可用。L0 kill switch 已于 20:01:36 因风控数据不可达按上限保守自武装，新开仓冻结；本地账仍显示 XRP 多仓、最后已知交易所侧有仓且有三张保护单，**不能宣称 flat**。深化审计发现并离线修复一个 P1 fail-open：私网 401 时网格重建把“持仓未知”当无仓，撤保护单失败仍清空本地保护登记和网格状态（20:23 已实际发生 3 张）；r232 修复已过 8 新测试和全量（唯一失败为既有 r85），**尚未装载到运行进程**。需运营者先恢复 API 白名单，再受控装载与验收。
+
+#### 二、运行状态（20:59 只读快照）
+- 进程/健康：engine pid 7260、launcher 7268；`/api/health` HTTP 200、status=ok、trading_engine=healthy、watchdog=running、heartbeat_age=9s、restart_count=0；heartbeat uptime≈7572s。`boot_fingerprint.json`：commit=**315e223**、pid=7260、recorded_at=18:52:45。主树 HEAD 已是 **23d76df**（r232），但运行进程未重启，仍为旧代码。
+- 私网：trading 日志 19:54:53 首次 OKX-50110（出口 109.105.193.139 不在密钥白名单），19:50 后累计 2446 条 HTTP 401 debug、1519 条 50110 注记（截取时点）；当前代理组 `日本自动`、实测出口 **103.76.86.13**，7 把密钥均未获授权。前序扫描 102 节点 `NO_WORKING_NODE`（`_r232_proxy_scan.log`），本轮未再扫、未改代理/密钥。WS 登录 4001、私有 GET/POST 持续失败；公共 ticker 可用（20:49:39 XRP last=0.768）。
+- 本地状态：conditional_orders.json saved_at=20:23:36、active_orders/pending_orders 均空；position_state 20:58:07 仍 `XRP-USDT-SWAP:long active qty=0.04`；trade_records 1 条 open（trade_id 4211431936948416513，qty≈4.0），但 trades 表无 exit_time IS NULL，本地两套账不一致。最后已知交易所侧：19:54:01 full sync 1 position；18:54 验收 SL 4@0.7501、TP 2@0.7797、TP 2@0.7855 三张 live。20:59 私有真值仍未知；公开价 .768 位于最后已知 SL/TP 之间，只能作为弱旁证。
+
+#### 三、风控与资金
+- `kill_switch_state.json`：enabled=true，enabled_by=risk_monitor:margin，triggered_at=20:01:36.652，reason 明示 `risk_margin value=1.0000 [UNKNOWN: 数据不可达、按上限保守处理，非实测值]`；保护性冻结新开仓，平仓通道按设计不被该开关禁止（但私网不可认证，实际也无法本机发单）。
+- risk_status 20:58:45：equity≈221.53741058U、effective_peak≈221.54378886U、daily_pnl≈−0.00598247U、is_paused=false；该值沿用断链前快照口径，不能当交易所最新权益。`is_paused=false` 与 L0 enabled=true 属两个口径，后者单独生效。本轮无成交、无人工下单/撤单/划转/平仓。
+
+#### 四、异常与问题清单（P0→P3）
+- **P1 实盘私网认证全阻断（未解除，外部阻塞）**：出口切换后白名单失效，OKX-50110 覆盖 REST+私有 WS；进程心跳正常但无法管理/确认仓位与保护。最后已知小仓 XRP 约 4 coins 在交易所侧有原生三张保护单，风险边界有限但未确认。**需运营者把当前出口 103.76.86.13 加入 7 把 API key 白名单，或恢复此前允许的 109.105.193.131 出口**；恢复前不重启、不擅改密钥/代理。
+- **P1 r232 已发现并离线修复：网格陈旧重建 fail-open**：20:23:24/36 `/api/v5/trade/cancel-algos` 明确 401/50110，旧代码仍记录 “Cancelled 3 SL/TP orders for XRP…(sl=True,tp=True)”，pop 三张登记并保存空 conditional_orders.json，20:23:39 继续 Grid rebuilt；20:27/20:30 又重复重建。根因是 `_get_symbol_net_position→get_positions()` 把 `get_positions_checked()` 的 None（失败）映射为 [] 再返回 None，与真空仓不可分，重建处把 falsy 放行；随后撤单忽略返回/异常直接摘登记并清 `_grids/_stop_loss_orders/VP`。已修：重建前用 `get_positions_checked()` 严格确认，None/异常/畸形/仍有仓即中止；撤保护单仅在同 symbol 本地登记范围内，仅 cancel_* 明确成功才 pop+持久化，任一未确认即中止且不清策略状态。交易所端保护单是否仍 live 本轮无法认证；恢复后必须先对账，旧进程内已被污染的状态需重启清掉。
+- **P2 认证失败放大/日志风暴（未修，r233 候选）**：每笔请求轮流尝试 7 把 key，海量 401/50110 占满延迟，并拖累公共行情出现 429；应加入按出口/私网鉴权状态的共享熔断与低频只读探测，避免每请求全池轮转。
+- **P2 陈旧数据仍驱动本地自适应（未修，r233 候选）**：私网不可达时 dynamic allocator/adaptive controller 等仍基于缓存 equity/利用率改写内存 allocation（无实际新开仓，L0 兜底）；需把 auth-circuit/数据新鲜度作为自适应循环硬门。
+- **P2 账务口径/可观测性缺口（未修）**：trade_records open 与 trades closed 不一致、health 显示 healthy 但私网全断、risk_status is_paused=false 而 L0 armed；应补 auth-degraded/数据新鲜度健康位并对账，不在断网窗口修改 truth DB。
+- P3：无新增。
+
+#### 五、本轮改动与验证结果
+- 改动提交 **23d76df**（r232-grid-rebuild-failclosed 分支已 ff 到主树 master，未重启未装载）：`strategies/grid_strategy/_grid_strategy.py` 新增 `_confirm_symbol_flat_for_rebuild`、`_cancel_symbol_protection_for_rebuild` 并接入重建；新增 8 例单测；complexity 基线显式刷新为 597 文件/277685 LOC（净 +44 LOC，全部 fail-closed 逻辑；复核 PASS）；order_mutation 基线新增 2 个 own-scoped 边界说明（--check 65/65 PASS）。
+- 红绿：修复前 8 failed；修复后 8 passed；r232/r97/r231/r230/r188/grid_core/conditional 联合 **230 passed**。architecture_metrics PASS（包21/环1）、blocking_rest_guard PASS、dependency_guard PASS、init_residue_guard PASS、order_mutation PASS。
+- 全量：r232 worktree 首跑因缺主树未跟踪实盘夹具 14 failed（不计）；主树强制 `PYTHONUTF8=1` 首跑 2 failed（r85+测试自身要求未强制 UTF-8 的 r71 用例，单跑默认环境 1 passed，确认环境伪红）；**默认环境最终主树全量 `_r232_main_final_regression.txt`：1 failed, 9549 passed, 1 skipped, 74 warnings in 585.92s**，唯一失败 `test_r85_killswitch_disk_proof_375::test_only_the_kill_switch_class_writes_the_state_file` 为既有基线（qbot/live_runner.py 多写者），零新增红。py_mutation_guard 20:49:05 起 marker，收尾 CLEAN（零 .py/基线保存）。这些仅证明离线候选，不宣称实盘修复已生效。
+- 证据：`docs/ops/_r232_incident_evidence.out`、`_r232_implementation.out`、`_r232_main_final_regression.txt`；未改 .env/密钥/代理、config.yaml、data 交易状态/DB/truth、未人工动单、未 push。
+
+#### 六、今日计划 / 待办
+1. **运营者动作**：给 7 把 OKX API key 的白名单加入当前出口 `103.76.86.13`，或恢复此前被允许的出口 `109.105.193.131`。
+2. 恢复后先只读 probe：确认 exchange positions/pending/algo、totalEq、最后一笔成交；核对本地 position_state/trade_records/trades/conditional 差异，不先改 truth。
+3. 确认可安全维护后：记录窗口→stop.py→SQLite API 备份→按正常流程启动装载 23d76df→观察就绪/心跳/权益/回撤/开平仓/网格重建与保护订单；失败回滚 315e223+停栈备份。L0 解除需真实通道恢复后按运营者 token 流程，不在本轮擅自解除。
+4. r233 深化：私网 auth 共享熔断/退避降低 401 风暴与 429，数据陈旧时冻结自适应与策略状态改写，并补健康状态告警语义与本地账对账。

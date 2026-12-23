@@ -1,0 +1,52 @@
+【r232 只读取证】2026-12-23 20:30–21:00（Asia/Shanghai）
+
+一、实盘连通性（外部阻塞，非本轮造成）
+- health：HTTP 200 / status=ok，engine pid 7260，watchdog restart_count=0，heartbeat age≈4s；
+  进程/心跳存活不等于私有交易链路可用。
+- 19:54:01.784 最后一条成功 `Full sync: 1 positions`；19:54:53.783 首次出现
+  `[OKX-50110] 出口 109.105.193.139 不在密钥指纹 ... 白名单内 (/api/v5/account/positions)`。
+- 19:50 以后 trading 日志出现 2446 条 `HTTP 401` debug、1519 条 OKX-50110 注记（截取时点），
+  私有 GET/POST/WS 登录持续失败；当前代理控制器 group=`日本自动`，实测出口 103.76.86.13。
+- 前序 `_r232_proxy_scan.log`（20:13）102 节点对 7 把密钥只读探测结果 NO_WORKING_NODE；
+  `_r232_proxy_try*.out` 尝试的自动/香港节点全部 50110 或连接错误。本轮未再全量扫节点、未改密钥。
+- kill_switch_state.json：20:01:36 risk_monitor:margin 以
+  `[UNKNOWN: 数据不可达、按上限保守处理，非实测值] value=1.0000` 自武装 L0，enabled=true。
+  新开仓已冻结；is_paused=false 不代表可交易（L0 是独立开关）。
+
+二、暴露与保护（不能宣称 flat）
+- 最后已知交易所真值：19:54:01 full sync 1 positions（XRP long，承接 19:03 报告 4 coins 仓）；
+  最后已知保护：19:03 实盘验收 SL 4@0.7501、TP 2@0.7797、TP 2@0.7855 共 3 张 live。
+- 当前本地 position_state.json（20:30:10）：XRP-USDT-SWAP:long status=active quantity=0.04；
+  trading.db trade_records 仍有 1 条 `status=open`（trade_id 4211431936948416513，qty≈4.0）。
+  trades 表无 exit_time IS NULL 记录，两套本地账口径不一致。
+- 19:54 后私有查询失败，无法独立确认交易所持仓/条件单现状；故只可说“本地账仍有仓、
+  最后已知交易所侧有仓且有 3 张保护单”，不可宣称已平仓，也不可断言保护单已被撤。
+- 20:49:39 只读公共 ticker（OKX public）XRP-USDT-SWAP last=0.768，位于最后已知 SL 0.7501
+  与最近 TP 0.7797 之间；没有公开价格证据表明保护单已触发，但仍不是账户真值，不改变未确认结论。
+- 20:59:09 续查：health 200/ok/healthy、heartbeat_age=9s、restart_count=0，boot_fingerprint.json
+  仍为 commit=315e223/pid=7260/recorded_at=18:52:45；risk_status 更新到 20:58:45（equity≈221.5374U、
+  is_paused=false），position_state 更新到 20:58:07 仍 active XRP long 0.04；
+  conditional_orders.json 仍是 20:23:36 的空 active/pending（active=0,pending=0）。
+  说明进程/心跳存活与本地账持续更新，但私有交易链路仍未恢复、r232 尚未装载到运行进程。
+
+三、r232 直接根因证据（20:23 保护追踪被误清）
+- 20:23:24.211/20:23:36.184 两次 `/api/v5/trade/cancel-algos` 均 401/50110，
+  紧邻 okx_client 记录 `ERROR Failed to cancel algo order: {'code':'401',...}`。
+- 20:23:36.208 却记录：
+  `strategies.grid_strategy._grid_strategy:_rebuild_stale_grid:751 - P0: Cancelled 3 SL/TP orders for XRP-USDT-SWAP (sl=True, tp=True) before rebuild`
+- 20:23:39.034 记录 `Grid rebuilt for XRP-USDT-SWAP`。
+- data/conditional_orders.json（mtime 20:23:36.208）：active_orders={}、pending_orders={}；
+  仅在 failed_orders 留一条较早的 SUI 失败单。即 3 张 XRP 保护单的本地登记被清空。
+- 20:27:49/20:30:57 又出现 XRP stale-grid rebuild，并在 20:27:50/20:30:59 记录 rebuilt；
+  20:23 之后由于本地登记已空，不再有 Cancelled 3 的日志，但策略状态仍被反复重建。
+- 代码根因（运行中 boot 提交 315e223、审计时 HEAD d38f509 同存在）：`_get_symbol_net_position` 调 `get_positions()`，后者把
+  `get_positions_checked()` 的 None（401/网络失败）映射成 []，helper 再把 [] 返回 None；
+  `_rebuild_stale_grid` 把 falsy 当“无仓”继续。随后旧代码不检查 cancel_algo_order 返回值
+  或异常，直接 `_active_orders.pop(oid)`、保存并清网格状态，形成 fail-open。
+
+四、状态处置
+- 本轮未停栈/重启/改代理/改密钥/改实盘 config/data/数据库；未人工下单撤单。
+- 保持实盘进程与 L0，避免在交易所真值未知时做不可逆动作；恢复白名单后需补做交易所
+  独立核对、受控重启装载 r232（清掉已被旧逻辑污染的进程内网格状态）。
+- 需运营者处理：把当前出口 103.76.86.13 加入 7 把 API key 白名单，或恢复此前允许的
+  109.105.193.131 出口；恢复后先只读确认真实仓位/保护单，再决定装载窗口。

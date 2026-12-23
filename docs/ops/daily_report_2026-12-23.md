@@ -22,3 +22,7 @@ r221→4346e53、r224并发guard→a6fdabf、测试encoding修复→fbe5190；�
 
 ## 09:32 r225 recovered_close白名单truth正式应用到live（已授权）
 停栈flat在途0备份ackups/trading_pre_r225_apply_20261223_0931.db; SQLite integrityok。仅SQL更新两笔白名单trades各1行+records各1行：ARB420968 truth pnl_usdt−.096095025/fees exit.002585025/exit.1013735294/records pnl同/fees总.005123295/qty51；SUI421045 pnl_usdt−.071854/fees exit.002854/exit.5708/records fees总.0057425/qty10；模型成本0、direction_realized1、win0、recovered_close。apply失败前两次为只读precheck列序错，事务无写；修正后rc0 integrityok。核对pre副本与live：trades2行/records2行变；另account_history/equity_curve/learning_state/order_attempts差异来自停栈复制主文件未用SQLite backup API携带WAL恢复/启动写入，不是本次SQL目标。下次备份用sqlite backup API。核验_r225_production_verify.out。重启结果另记。
+
+
+## 09:37 r226继续错账审计：再核验4笔recovered_close，离线候选trades4+records4行待授权apply
+按OKX fills逐笔重建：XRP long421007... gross+.0073 exitfee.0026801 inc+.0046199 qty7 exit.765742857；ARB long421010... gross+.00579 exitfee.00252016 inc+.00326984 qty48；ARB long421012... gross+.01989 exitfee.002553225 inc+.017336775 qty48；SUI long421040... gross−.0002 exitfee.0028884 inc−.0030884 qty10 exit.57768。模型成本slippage/funding/spread全应0，records总费=entry+exit实际、trades费=exit腿。sqlite backup API建ackups/trading_r226_more_candidate_20261223.db，integrityok，相对live仅whitelist trades4行+records4行变化；**未写live**，等用户确认后flat窗口apply。验证_r226_more_candidate_verify.out。

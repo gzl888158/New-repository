@@ -95,7 +95,8 @@ def test_r222_shadow_report_cli_direct_script_execution(tmp_path):
     inp.write_text(json.dumps({**_row(), "schema": "shadow_admission.v1"}) + "\n", encoding="utf-8")
     ks.write_text(json.dumps({"BTC-USDT-SWAP": _candles()}), encoding="utf-8")
     r = subprocess.run([sys.executable, str(script), "--input", str(inp), "--klines-json", str(ks),
-                        "--out", str(out), "--horizon", "5"], capture_output=True, text=True, timeout=30)
+                        "--out", str(out), "--horizon", "5"], capture_output=True, text=True,
+                       encoding="utf-8", timeout=30)
     assert r.returncode == 0, r.stderr
     assert json.loads(out.read_text(encoding="utf-8"))["evaluated"] == 1
 

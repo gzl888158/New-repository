@@ -1,4 +1,4 @@
-﻿"""Grid strategy package — main module.
+"""Grid strategy package — main module.
 
 Decomposed from the original monolithic strategies/grid_strategy.py.
 """
@@ -711,6 +711,75 @@ class GridStrategy(
                 self._futile_rebuild_count[symbol] = 0
 
 
+    async def _confirm_symbol_flat_for_rebuild(self, symbol: str) -> bool:
+        """r232: 只有交易所明确返回该 symbol 无仓位才允许破坏性重建。
+
+        旧 `_get_symbol_net_position` 把查询失败/403/401 吞成 None，与真实空仓不可区分。
+        这里使用保留“失败=None、真空仓=[]”语义的 get_positions_checked；未知或畸形
+        响应一律中止，保护仓位与本地网格状态原样留给下一轮对账。
+        """
+        try:
+            positions = await asyncio.to_thread(self.okx_client.get_positions_checked)
+        except Exception as e:
+            logger.warning(f"P0-r232: Abort stale-grid rebuild for {symbol}: position truth query failed: {type(e).__name__}: {e}")
+            return False
+        if positions is None:
+            logger.warning(f"P0-r232: Abort stale-grid rebuild for {symbol}: positions_checked=None (unknown != flat)")
+            return False
+        for pos in positions:
+            if pos.get("instId") != symbol:
+                continue
+            try:
+                qty = abs(float(pos.get("pos", 0) or 0))
+            except (TypeError, ValueError):
+                logger.warning(f"P0-r232: Abort stale-grid rebuild for {symbol}: malformed position row {pos!r}")
+                return False
+            if qty > 0:
+                logger.info(f"P0-r232: Skip stale-grid rebuild for {symbol}: exchange still reports position qty={qty}")
+                return False
+        return True
+
+    async def _cancel_symbol_protection_for_rebuild(self, symbol: str) -> bool:
+        """r232: 重建前仅撤销本 symbol 的 SL/TP；未获交易所确认立即中止。
+
+        仅当 cancel_* 明确返回成功才从管理器缓存摘除并持久化。失败/异常时保留登记、
+        _stop_loss_orders、_grids 等全部本地状态，下一轮同步可按交易所真值恢复。
+        """
+        com = getattr(self, "_conditional_order_manager", None)
+        if com is None:
+            return True
+        orders_to_cancel = [
+            (oid, oinfo) for oid, oinfo in com.get_active_orders().items()
+            if oinfo.get("symbol") == symbol and oinfo.get("type") in ("stop_loss", "take_profit", "move_stop")
+        ]
+        if not orders_to_cancel:
+            return True
+        confirmed = {"stop_loss": 0, "take_profit": 0, "move_stop": 0}
+        for oid, oinfo in orders_to_cancel:
+            kind = oinfo.get("type")
+            try:
+                client = com._okx_client
+                if oinfo.get("is_algo"):
+                    ok = await asyncio.to_thread(client.cancel_algo_order, symbol, oid)
+                else:
+                    ok = await asyncio.to_thread(client.cancel_order, symbol, oid)
+            except Exception as e:
+                logger.warning(f"P0-r232: Protection cancel exception for {symbol} {kind} {oid}: {type(e).__name__}: {e}")
+                ok = False
+            if not ok:
+                if any(confirmed.values()):
+                    com._save_active_orders(force=True)
+                logger.warning(f"P0-r232: Abort stale-grid rebuild for {symbol}: {kind} {oid} cancel unconfirmed; "
+                               f"local grid/protection state preserved for next sync")
+                return False
+            com._active_orders.pop(oid, None)
+            if kind in confirmed:
+                confirmed[kind] += 1
+        com._save_active_orders(force=True)
+        logger.info(f"P0-r232: Confirmed cancelled {len(orders_to_cancel)} protection orders for {symbol} "
+                    f"before rebuild: {confirmed}")
+        return True
+
     async def _rebuild_stale_grid(self, symbol: str, current_price: float = None):
         """P10: 重建失效网格 - 当网格价格持续偏离当前价格超过阈值时触发
         
@@ -720,40 +789,16 @@ class GridStrategy(
         try:
             if await asyncio.to_thread(self._get_symbol_net_position, symbol):  # #415 内含 time.sleep(0.1) 重试，整段曾冻结循环
                 return  # 管辖权(复盘): 有持仓不得重建——清态丢弃已成交层与在途单(ETH重建十余次、orphan之源), 仓位交网格自身SL/TP
+            # r232: 旧 helper 把 API 失败吞成 None（与真空仓同形）；重建前必须再做严格确认，
+            # 否则 401/50110 期间会误判无仓，撤保护单并清掉本地网格状态。
+            if not await self._confirm_symbol_flat_for_rebuild(symbol):
+                return
             logger.info(f"P10: Rebuilding stale grid for {symbol}")
 
-            # P0-fix: 重建前撤销交易所侧该 symbol 所有 SL/TP 条件单
-            # 防止旧 SL/TP 在交易所持续堆积（昨夜 74 次 P10 Rebuild → SL/TP 全部残留）
-            com = getattr(self, "_conditional_order_manager", None)
-            if com is not None:
-                try:
-                    cancelled_sl = False
-                    cancelled_tp = False
-                    orders_to_cancel = [
-                        (oid, oinfo) for oid, oinfo in com._active_orders.items()
-                        if oinfo.get("symbol") == symbol and oinfo.get("type") in ("stop_loss", "take_profit", "move_stop")
-                    ]
-                    for oid, oinfo in orders_to_cancel:
-                        try:
-                            if oinfo.get("is_algo"):
-                                await asyncio.to_thread(com._okx_client.cancel_algo_order, symbol, oid)
-                            else:
-                                await asyncio.to_thread(com._okx_client.cancel_order, symbol, oid)
-                            com._active_orders.pop(oid, None)
-                            if oinfo.get("type") == "stop_loss":
-                                cancelled_sl = True
-                            elif oinfo.get("type") == "take_profit":
-                                cancelled_tp = True
-                        except Exception as e:
-                            logger.warning(f"P0: Failed to cancel {oinfo.get('type')} {oid} for {symbol}: {e}")
-                    if orders_to_cancel:
-                        com._save_active_orders()
-                        logger.info(
-                            f"P0: Cancelled {len(orders_to_cancel)} SL/TP orders for {symbol} "
-                            f"(sl={cancelled_sl}, tp={cancelled_tp}) before rebuild"
-                        )
-                except Exception as e:
-                    logger.warning(f"P0: SL/TP cleanup failed for {symbol}: {e}")
+            # P0-r232: 只有每笔撤单均获交易所确认才允许清态重建；未确认的登记与网格
+            # 状态必须留给同步/重试，不能把“撤单失败”当成“已不存在”。
+            if not await self._cancel_symbol_protection_for_rebuild(symbol):
+                return
 
             # 同步清理本地 _stop_loss_orders 记录
             if symbol in self._stop_loss_orders:
@@ -1206,5 +1251,4 @@ class GridStrategy(
         elif atr_ratio > 0.02:
             return max(1, self._martingale_layers - 1)
         return self._martingale_layers
-
 

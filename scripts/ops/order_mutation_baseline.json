@@ -957,6 +957,36 @@
       "line": 450,
       "verdict": "own-scoped",
       "note": "#190（第41轮）原 note 的前缀依据不存在（从未传 clOrdId），现已补 is_unowned_risk_order + build_own_clordid；#202（第43轮）迁正门：50% 减仓旧写法把张当币 ⇒ 10×（ETH）放大，reduceOnly 被交易所截断成整仓平掉。reduced/exempt/failed 三计数分开记账。"
+    },
+    {
+      "id": "strategies/grid_strategy/_grid_strategy.py::GridStrategy._cancel_symbol_protection_for_rebuild::cancel_algo_order",
+      "file": "strategies/grid_strategy/_grid_strategy.py",
+      "sink": "cancel_algo_order",
+      "sink_kind": "direct",
+      "resolve": "client-attr",
+      "via": "reference",
+      "count": 1,
+      "origin": "local-registry",
+      "guard": "none",
+      "scope": "production",
+      "line": 763,
+      "verdict": "own-scoped",
+      "note": "r232: 仅撤 com.get_active_orders() 本地登记且限定同 symbol 的 stop_loss/take_profit/move_stop 算法保护单，OID 非交易所枚举；cancel 未确认/异常即中止重建并保留登记，仅确认成功才 pop+持久化，网格状态在全部确认后才清理。"
+    },
+    {
+      "id": "strategies/grid_strategy/_grid_strategy.py::GridStrategy._cancel_symbol_protection_for_rebuild::cancel_order",
+      "file": "strategies/grid_strategy/_grid_strategy.py",
+      "sink": "cancel_order",
+      "sink_kind": "direct",
+      "resolve": "client-attr",
+      "via": "reference",
+      "count": 1,
+      "origin": "local-registry",
+      "guard": "none",
+      "scope": "production",
+      "line": 765,
+      "verdict": "own-scoped",
+      "note": "r232: 同本地登记保护单边界；非 algo 分支同样只在交易所确认成功后摘登记并持久化，失败/异常立即中止重建并保留网格与保护追踪，不把撤单失败当已不存在。"
     }
   ]
 }

@@ -38,3 +38,10 @@ flat/PROBE_OK→stop rc0→SQLite backup API备份	rading_pre_r226_apply_2026122
 - **严格flat/装载门未闭合**：会话开始前原pid31416已自12:24:39起OKX-50110（7把key在出口45.67.201.48全部无白名单），OKX私有API不可用，无法独立确认交易所实际flat；本地只读open_records0、最后trades exit 12:04:18、position_state count0（可能缓存）。13:09:43排查时误触`stop.py --help`实际停栈，13:10:49恢复稳定4562c07/pid20260；随后watchdog在重载/全量测试启动窗口多次startup sync超时。13:21:48起自动以合并后a0ab378启动，13:26:56当前engine pid20624，boot_fingerprint commit=a0ab378/tree_clean=true/recorded13:26:56，日志`[r228] authoritative fill ledger ready: data/trading.db`；health200、heartbeat运行；ledger表已建但行0/quarantine0（无认证无新fill）。
 - 该live落到r228是**故障窗口中的watchdog自动装载，不是按计划在flat+停栈备份门后执行**；未做预装载停栈备份。13:53:35用SQLite backup API补建装载后备份`backups/trading_pre_r228_apply_20261223_135335.db` integrityok/trades360/records869/open0/ledger空，及orders备份，仅可作当前回滚点。稳定代码提交4562c07与r226前备份仍在；未盲改历史truth/未改密钥白名单/未push。
 - 外部阻塞：OKX API key IP白名单失效（会话前已存在）；已对Vortex当前102节点×7key只读探测全部50110。已恢复Vortex core并钉可达节点`🇭🇰|香港-IEPL 03`，当前出口IP **109.105.193.131**。需运营者在OKX把该IP加入7把API key白名单（或恢复原先被允许的代理节点），然后重启交易栈并重新验收flat/risk/ledger；当前引擎对私有API fail-closed。详见`_r228_load_acceptance.out`。
+
+
+## 14:42 r228装载验收最终完成：OKX白名单恢复→实际flat→停栈备份→b979a8e/pid22212健康；L0误武装已授权解除
+- 用户恢复白名单后，14:35签名OKX balance返回code0（出口109.105.193.131/香港-IEPL03）；只读probe确认exchange positions0/pending0/algo0、local active0/nonterminal0；14:42复验仍positions0/pending0/algo0。
+- 14:35 stop.py rc0、端口释放；SQLite backup API停栈备份`backups/trading_pre_r228_apply_20261223_143529.db` integrity ok/trades360/records869/open0（ledger表存在但空）及orders备份integrity ok。
+- WMI启动rc0；boot commit **b979a8e**/engine pid**22212**/recorded14:35:43/treeclean true/config_dirty[]；14:35:51 `[r228] authoritative fill ledger ready`；health200/watchdog running/restart0；risk真实equity≈221.584157、paused=false，positions0；持续观察至14:42+无重启、无401/50110、无r228异常；ledger0/quarantine0/open0（无新自然fill）。
+- 12:30因API不可达UNKNOWN自武装的L0（kill_switch enabled=true）在flat/真实权益复原后，经DASHBOARD_TOKEN+KILLSWITCH_DISABLE_TOKEN既有运营者门于14:39:21成功解除：request_id `r228-load-release-cd634ef2d3e1`，by ops_agent_r228:sha256:306ca828，risk paused=false；已留审计/告警。未改阈值/密钥白名单/历史truth；未push。回滚备选4562c07+r226前备份+本次备份仍保留且未触发。最终验收见`_r228_load_acceptance.out`。

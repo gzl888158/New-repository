@@ -61,6 +61,54 @@ class GhostBillBackfillMixin:
                     bill_updates, bill_gross, bill_fee, bill_px, _n_bills = matched
                     bill_net = _finite(bill_updates.get("pnl"), 0.0)
                     exit_reason = str(bill_updates.get("exit_reason") or "recovered_close")
+                    # r224: ghost候选来自扫描开始时的open快照。若期间r218/algo权威部分平已经
+                    # 更新了同id记录，绝不能用旧快照的pnl/fees再加整组bills（会把已入账的SL
+                    # 再计一次）。请求的账单已在本轮由_match_ghost_bill标记消费，故只无增量收口
+                    # journal剩余并把最新DB累计原样保留，不重写金额。
+                    fresh = None
+                    try:
+                        checked = getattr(self.sqlite_storage, "get_trade_records_checked", None)
+                        if checked is not None:
+                            records, read_err = checked(symbol=rec.get("symbol", ""), limit=200)
+                            if read_err:
+                                logger.warning(f"r224 ghost fresh record read failed: {read_err}")
+                            else:
+                                fresh = next((r for r in (records or [])
+                                              if str(r.get("id")) == str(rec.get("id"))), None)
+                    except Exception as read_exc:
+                        logger.warning(f"r224 ghost fresh record read failed: {read_exc}")
+                    if fresh is not None and fresh.get("status") == "closed":
+                        logger.info(f"r224 ghost skipped already-closed {rec.get('symbol')} {rec.get('id')}")
+                        continue
+                    if fresh is not None:
+                        changed = any(
+                            abs(_finite(fresh.get(k, 0), 0.0) - _finite(rec.get(k, 0), 0.0)) > 1e-9
+                            for k in ("pnl", "fees", "quantity", "filled_price")
+                        )
+                        if changed:
+                            logger.warning(
+                                f"r224 ghost stale snapshot detected {rec.get('symbol')} {rec.get('id')}: "
+                                f"keep latest DB pnl={_finite(fresh.get('pnl', 0), 0.0):.6f} "
+                                f"fees={_finite(fresh.get('fees', 0), 0.0):.6f}; skip bill accumulation"
+                            )
+                            # 关闭journal剩余量，但本段增量全部为零；金额沿用最新权威record。
+                            await self._writeback_ghost_journal(
+                                rec, bill_px, 0.0, 0.0, 0.0, exit_reason)
+                            fresh_pnl = _finite(fresh.get("pnl", 0), 0.0)
+                            margin = _finite(fresh.get("margin", 0), 0.0)
+                            updates = {
+                                "status": "closed", "pnl": fresh_pnl,
+                                "fees": _finite(fresh.get("fees", 0), 0.0),
+                                "close_time": datetime.now().isoformat(),
+                                "exit_reason": exit_reason,
+                            }
+                            if margin > 0:
+                                updates["pnl_percent"] = fresh_pnl / margin * 100.0
+                            if fresh.get("filled_price"):
+                                updates["filled_price"] = fresh["filled_price"]
+                            self.sqlite_storage.update_trade_record(rec.get("id"), updates)
+                            recovered += 1
+                            continue
                     # 先收口 journal（此时 trade_records 必须仍是 open，stable trade_id
                     # 才取得到），再累加写回 trade_records；顺序反了会写出第二条 trades。
                     await self._writeback_ghost_journal(

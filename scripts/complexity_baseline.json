@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-23T09:18:04",
+  "generated_at": "2026-12-23T09:18:31",
   "func_soft_limit": 150,
   "file_count": 593,
-  "total_loc": 275614,
+  "total_loc": 275662,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -299,7 +299,7 @@
     "execution/order_executor/_execution_stats.py": 232,
     "execution/order_executor/_executor.py": 2614,
     "execution/order_executor/_fill_gate.py": 55,
-    "execution/order_executor/_ghost_bill_accumulation.py": 214,
+    "execution/order_executor/_ghost_bill_accumulation.py": 262,
     "execution/order_executor/_ghost_bill_backfill.py": 8,
     "execution/order_executor/_ghost_cleanup.py": 112,
     "execution/order_executor/_idempotency.py": 355,

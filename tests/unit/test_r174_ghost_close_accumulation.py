@@ -175,6 +175,31 @@ class TestGhostBillAccumulation:
         assert update["fees"] == pytest.approx(0.003), \
             "无账单兜底不得把已有费用清零"
 
+    def test_r224_stale_ghost_snapshot_never_overwrites_newer_authoritative_partial(self):
+        """r218 algo权威部分平更新DB后，ghost旧候选账单只能无增量收口，不得再加一次SL亏损。"""
+        class _FreshStorage(_GhostStorage):
+            def get_trade_records_checked(self, symbol=None, strategy_name=None, limit=100):
+                return [dict(fresh)], None
+
+        stale = _open_record(pnl=0.0019, fees=0.0036, quantity=51.0)
+        fresh = _open_record(pnl=-.0950508, fees=.002585025, quantity=21.0,
+                             filled_price=.10272, status="open")
+        executor = OrderExecutor.__new__(OrderExecutor)
+        executor.okx_client = _BillClient([_bill()])
+        executor.sqlite_storage = _FreshStorage([stale])
+        executor._consumed_ghost_bill_keys = set()
+        journal = _OrderingJournal(executor.sqlite_storage.events)
+        executor._trade_journal = journal
+
+        _run_ghost_close(executor, stale)
+
+        _, update = executor.sqlite_storage.updates[0]
+        assert update["status"] == "closed"
+        assert update["pnl"] == pytest.approx(fresh["pnl"]), "必须保留r218权威累计，不得旧值+账单重复计损"
+        assert update["fees"] == pytest.approx(fresh["fees"])
+        _args, kwargs = journal.calls[0]
+        assert kwargs["pnl_usdt"] == kwargs["gross_pnl_usdt"] == kwargs["fees"] == 0.0
+
 
 class TestJournalAggregateClosure:
     def _journal(self):

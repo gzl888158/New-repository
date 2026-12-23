@@ -10,3 +10,7 @@
 - 08:18:38仍持SUI long qty6coins avg.5777 mark.5751 unrealized约−.0156U；risk raw=engine≈221.62983109U、daily≈−.10960587U、pausedfalse。
 - ARB short 4209680791607422977 truth：开仓51coins@.09954 fee.00253827；TP21coins@.09945 fillPnl+.00189 fee.001044225；SL30coins@.10272 fillPnl−.0954 fee.0015408。总gross−.09351、exitfees.002585025、平仓腿增量−.096095025、全生命周期净−.098633295、加权exit.1013735294、win0。
 - 生产trades写gross−.1908/pnl−.1938816重复计损，records写pnl−.0950508/fees.005123295/qty21——两表均非truth。根因是04:28 r218已处理algo SL30coins后，ghost bill回填用旧open rec(.0019)加4bills(−.0954)再次关闭/累计，Journal剩余量口径也不符交易所flat。详见`_r224_recovered_close_mismatch_investigation.out`。修复须统一algo已记账去重+ghost最新DB回读+数量口径；未隔离验证前不热改生产。
+
+## 08:21 r224隔离候选与实时风险
+- worktree `okx_quant_r224_dev` branch`r224-ghost-authoritative-race`提交e2e42d8：ghost匹配bills后回读同id最新DB；已closed跳过；发现相对快照pnl/fees/qty/filled_price改变则保留最新权威累计，journal零增量收口、record只closed，不再重复加bills。仅覆盖已观察并发窗口；候选17相关测试＋compile＋六门禁PASS（complexity593/275660），**未合入/未装载/未热改**。若候选扫描时已是最新open仍须持久化账单去重+quantity口径+集成truth验证。
+- 08:20:58 health200/pid15164、risk raw=engine221.62020487U、daily−.11923208U、pausedfalse、ext0/0；仍持SUI trend long qty6coins avg.5777 mark.5724 unrealized约−.0318U/margin1.73275U（07:57开仓、08:01 partial remaining6），保护在手，继续自然监控不人工干预。r219 shadow已795行。

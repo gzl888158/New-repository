@@ -47,7 +47,7 @@ def dedupe_episodes(rows, gap_seconds):
             stamp = _ts_ms(row)
             if last is None or stamp - last > gap_seconds * 1000:
                 kept.append(row)
-                last = stamp
+            last = stamp
     kept.sort(key=_ts_ms)
     return kept
 

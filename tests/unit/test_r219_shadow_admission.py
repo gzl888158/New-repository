@@ -74,6 +74,8 @@ def test_r223_dedupe_repeated_signals_keeps_first_of_each_episode():
     rows = [at(0), at(4), at(10), at(11, direction="short"), at(20)]
     kept = dedupe_episodes(rows, 300)
     assert [r["ts"][14:16] for r in kept] == ["00", "10", "11", "20"]
+    chained = [at(0), at(4), at(8), at(12)]
+    assert [r["ts"][14:16] for r in dedupe_episodes(chained, 300)] == ["00"]
     assert len(dedupe_episodes(rows, 0)) == 5
 
 

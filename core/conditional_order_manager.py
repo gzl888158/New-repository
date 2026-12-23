@@ -59,6 +59,46 @@ def _safe_float(value: Any, default: Any = None) -> Any:
         return default
 
 
+def _plan_tp_quantity_trim(tp_orders: List[Tuple[str, Dict[str, Any]]],
+                           net_qty: float,
+                           entry_price: float) -> Dict[str, float]:
+    """r231: plan fail-closed TP right-sizing for a reduced position.
+
+    Keep TP triggers closest to entry first and allocate the remaining position
+    budget across them. A returned value of 0 means cancel that order; a positive
+    value smaller than its current quantity means replace-before-cancel.
+    Net <= 0 cancels every TP (TP is profit-taking, not protective SL).
+    This is the pure planning half; API side effects stay in the manager.
+    """
+    if not tp_orders:
+        return {}
+    budget = max(0.0, _safe_float(net_qty, 0.0) or 0.0)
+    tol = max(1e-8, budget * 1e-6)
+    if budget <= tol:
+        return {str(oid): 0.0 for oid, _ in tp_orders}
+    anchor = _safe_float(entry_price, 0.0) or 0.0
+
+    def _key(item):
+        oid, info = item
+        price = _safe_float(info.get("price"), 0.0) or 0.0
+        distance = abs(price - anchor) if anchor > 0 else price
+        return (distance, oid)
+
+    plan: Dict[str, float] = {}
+    for oid, info in sorted(tp_orders, key=_key):
+        qty = max(0.0, _safe_float(info.get("quantity"), 0.0) or 0.0)
+        if qty <= tol or budget <= tol:
+            plan[str(oid)] = 0.0
+            continue
+        if qty <= budget + tol:
+            budget = max(0.0, budget - qty)
+            continue
+        # Too large for the remaining budget: shrink this tier to the budget.
+        plan[str(oid)] = budget
+        budget = 0.0
+    return plan
+
+
 class ConditionalOrderManager:
     """条件单管理器"""
 
@@ -106,6 +146,14 @@ class ConditionalOrderManager:
         self._sync_interval_sec = int(cond_cfg.get("sync_interval_sec", 15))
         # P1-2: 心跳间隔从 45s 缩短到 15s，减少条件单丢失的检测延迟
         self._heartbeat_interval_sec = int(cond_cfg.get("heartbeat_interval_sec", 15))
+        # r231: after a fill, normal post-order TP/SL placement can take tens of
+        # seconds. Heartbeat must not race it and "restore" a second TP/SL set.
+        try:
+            self._heartbeat_post_fill_grace_sec = max(
+                0.0, float(cond_cfg.get("heartbeat_post_fill_grace_sec", 90) or 0.0)
+            )
+        except (TypeError, ValueError):
+            self._heartbeat_post_fill_grace_sec = 90.0
 
         # P2-3: 批量保存优化 — 脏标记 + 延迟写入，减少高频 I/O
         self._save_dirty = False
@@ -458,6 +506,108 @@ class ConditionalOrderManager:
             return None
         return c_time if 0 < c_time <= time.time() + 1.0 else None
 
+    async def reconcile_protection_for_position(self, symbol: str, side: str,
+                                                net_qty: float, entry_price: float) -> Dict[str, int]:
+        """r231: right-size existing bot TP/SL orders to the ACTUAL position qty.
+
+        Observed live XRP: after partial TP3 the net was 4 coins, but SL stayed
+        7 and three TPs totalled 8.5 local (8.0 exchange). This routine:
+        - TP: keep nearest-to-entry tiers first under a strict qty budget; shrink
+          an oversized tier using replace-before-cancel; cancel zero-budget
+          far tiers. TP is profit-taking, not the protective SL.
+        - SL: if its qty != net, place a net-sized replacement at the SAME
+          trigger first, only then cancel old SL(s). Failure keeps the old SL.
+        It only receives already-refreshed local orders and a successful position
+        truth; API failures never blindly cancel protective SL.
+        """
+        stats = {"tp_replaced": 0, "tp_cancelled": 0,
+                 "sl_replaced": 0, "sl_cancelled": 0, "errors": 0}
+        net = max(0.0, _safe_float(net_qty, 0.0) or 0.0)
+        tol = max(1e-8, net * 1e-6)
+        tps = [(oid, info) for oid, info in list(self._active_orders.items())
+               if info.get("symbol") == symbol and info.get("side") == side
+               and info.get("type") == "take_profit"]
+        plan = _plan_tp_quantity_trim(tps, net, entry_price)
+        for oid, desired in plan.items():
+            info = self._active_orders.get(oid)
+            if not info:
+                continue
+            old_qty = max(0.0, _safe_float(info.get("quantity"), 0.0) or 0.0)
+            price = _safe_float(info.get("price"), 0.0) or 0.0
+            lev = int(_safe_float(info.get("leverage"), 1.0) or 1.0)
+            try:
+                if desired <= tol:
+                    ok = await asyncio.to_thread(self.cancel_conditional_order, symbol, oid)
+                    if ok:
+                        stats["tp_cancelled"] += 1
+                        logger.info(f"[r231] TP cancel overhang {symbol} {oid} qty={old_qty:.6f} net={net:.6f}")
+                    else:
+                        stats["errors"] += 1
+                elif desired < old_qty - tol and price > 0:
+                    new_id = await self.place_take_profit(
+                        symbol=symbol, side=side, quantity=desired,
+                        trigger_price=price, leverage=lev, replace_existing=True)
+                    if new_id:
+                        if new_id != oid:
+                            await asyncio.to_thread(self.cancel_conditional_order, symbol, oid)
+                        stats["tp_replaced"] += 1
+                        logger.info(f"[r231] TP right-sized {symbol} {oid}->{new_id} "
+                                    f"qty {old_qty:.6f}->{desired:.6f} net={net:.6f}")
+                    else:
+                        stats["errors"] += 1
+                        logger.warning(f"[r231] TP right-size failed {symbol} @ {price}; "
+                                       f"old {oid} kept (fail-closed)")
+            except Exception as exc:
+                stats["errors"] += 1
+                logger.warning(f"[r231] TP reconcile error {symbol} {oid}: {exc}")
+
+        sls = [(oid, info) for oid, info in list(self._active_orders.items())
+               if info.get("symbol") == symbol and info.get("side") == side
+               and info.get("type") in ("stop_loss", "move_stop")]
+        if not sls:
+            return stats
+        total_sl = sum(max(0.0, _safe_float(info.get("quantity"), 0.0) or 0.0)
+                       for _, info in sls)
+        if abs(total_sl - net) <= tol:
+            return stats
+        if net <= tol:
+            # No position left: stale reduceOnly SL cannot protect anything.
+            for oid, _ in sls:
+                try:
+                    ok = await asyncio.to_thread(self.cancel_conditional_order, symbol, oid)
+                    if ok:
+                        stats["sl_cancelled"] += 1
+                except Exception as exc:
+                    stats["errors"] += 1
+                    logger.warning(f"[r231] SL cancel-on-flat error {symbol} {oid}: {exc}")
+            return stats
+        primary_id, primary = sls[0]
+        price = _safe_float(primary.get("price"), 0.0) or 0.0
+        lev = int(_safe_float(primary.get("leverage"), 1.0) or 1.0)
+        if price <= 0:
+            stats["errors"] += 1
+            return stats
+        try:
+            new_id = await self.place_stop_loss(
+                symbol=symbol, side=side, quantity=net, trigger_price=price,
+                leverage=lev, is_new_position=False, replace_existing=True)
+            if new_id:
+                for oid, _ in sls:
+                    if oid != new_id:
+                        ok = await asyncio.to_thread(self.cancel_conditional_order, symbol, oid)
+                        if ok:
+                            stats["sl_cancelled"] += 1
+                stats["sl_replaced"] += 1
+                logger.info(f"[r231] SL right-sized {symbol} {primary_id}->{new_id} "
+                            f"qty {total_sl:.6f}->{net:.6f} @ {price:.4f}")
+            else:
+                stats["errors"] += 1
+                logger.warning(f"[r231] SL right-size failed {symbol}; old SL kept (fail-closed)")
+        except Exception as exc:
+            stats["errors"] += 1
+            logger.warning(f"[r231] SL right-size error {symbol}: {exc}")
+        return stats
+
     async def _sync_with_exchange(self):
         """与交易所同步条件单状态"""
         try:
@@ -494,56 +644,72 @@ class ConditionalOrderManager:
                 await self._record_algo_fill_if_triggered(order_id, self._active_orders.get(order_id))
                 self._active_orders.pop(order_id, None)
                 logger.debug(f"Removed stale order from local cache: {order_id}")
-            # 同步新的交易所订单（仅限本系统下的，见上方 #205 归属门禁）
+            # 同步交易所订单（仅本系统；r231：已存在的同 algoId 也要刷新数量/价格，
+            # 否则停机期间/成交后的交易所真值永远覆盖不了旧本地缓存）。
             for order in owned_orders:
                 algo_id = order.get("algoId", "")
-                if algo_id and algo_id not in self._active_orders:
-                    # 安全价格转换：OKX可能返回空字符串
-                    tp_px = order.get("tpTriggerPx", "") or "0"
-                    sl_px = order.get("slTriggerPx", "") or "0"
+                if not algo_id:
+                    continue
+                existing = self._active_orders.get(algo_id)
+                # 安全价格转换：OKX可能返回空字符串
+                tp_px = order.get("tpTriggerPx", "") or "0"
+                sl_px = order.get("slTriggerPx", "") or "0"
+                try:
+                    price = float(tp_px) if float(tp_px) > 0 else float(sl_px)
+                except (ValueError, TypeError):
+                    price = 0.0
+                try:
+                    sz = float(order.get("sz", "0") or "0")
+                except (ValueError, TypeError):
+                    sz = 0.0
+                # 条件单响应常不带 lever；缺失时保留本地已有值，避免把 2x 刷成 1x。
+                raw_lever = order.get("lever")
+                try:
+                    lever = (int(float(raw_lever)) if raw_lever not in (None, "")
+                             else int(float((existing or {}).get("leverage", 1) or 1)))
+                except (ValueError, TypeError):
+                    lever = 1
+                # 本地 side 语义=持仓方向。OKX algo 的条件单 posSide 实测为
+                # 'net'（不是 long/short）；此时由 reduceOnly 的 side 反推：
+                # sell=平多/保护long，buy=平空/保护short。旧代码直接存 posSide，
+                # 会让重启同步后的单永远匹配不上持仓侧，心跳再次补挂。
+                raw_pos_side = str(order.get("posSide", "") or "")
+                if raw_pos_side in ("long", "short"):
+                    local_side = raw_pos_side
+                else:
+                    local_side = "long" if str(order.get("side", "")).lower() == "sell" else "short"
+                # type 依据 tpTriggerPx/slTriggerPx 是否存在（ordType 对 TP/SL 均为 conditional，不可靠）。
+                try:
+                    is_tp = float(order.get("tpTriggerPx", "") or "0") > 0
+                except (ValueError, TypeError):
+                    is_tp = False
+                symbol = order.get("instId", "")
+                if is_protected_symbol(symbol, "条件单交易所侧同步认领"):
+                    guard_skip_receipt(symbol, "条件单交易所侧同步认领")
+                    continue  # 手动开单仓上的条件单属于用户：不认领，后续 51261 清理/裸仓撤仓就不会碰到它
+                coin_qty = sz
+                if symbol:
                     try:
-                        price = float(tp_px) if float(tp_px) > 0 else float(sl_px)
-                    except (ValueError, TypeError):
-                        price = 0.0
-                    try:
-                        sz = float(order.get("sz", "0") or "0")
-                    except (ValueError, TypeError):
-                        sz = 0.0
-                    try:
-                        lever = int(order.get("lever", "1") or "1")
-                    except (ValueError, TypeError):
-                        lever = 1
-                    # 账本一致性：本地缓存 side 语义是「持仓方向」(long/short/net)，
-                    # 交易所原始字段 posSide=持仓方向、side=买卖方向，必须用 posSide。
-                    # type 依据 tpTriggerPx/slTriggerPx 是否存在（ordType 对 TP/SL 均为 conditional，不可靠）。
-                    try:
-                        is_tp = float(order.get("tpTriggerPx", "") or "0") > 0
-                    except (ValueError, TypeError):
-                        is_tp = False
-                    symbol = order.get("instId", "")
-                    if is_protected_symbol(symbol, "条件单交易所侧同步认领"):
-                        guard_skip_receipt(symbol, "条件单交易所侧同步认领")
-                        continue  # 手动开单仓上的条件单属于用户：不认领，后续 51261 清理/裸仓撤仓就不会碰到它
-                    coin_qty = sz
-                    if symbol:
-                        try:
-                            coin_qty = await asyncio.to_thread(self._okx_client.contracts_to_coins, symbol, sz)
-                        except Exception:
-                            coin_qty = sz
-                    order_info = {
-                        "symbol": symbol,
-                        "side": order.get("posSide", ""),
-                        "type": "take_profit" if is_tp else "stop_loss",
-                        "price": price,
-                        "quantity": coin_qty,
-                        "leverage": lever,
-                        "is_algo": True,
-                        "status": order.get("state", ""),
-                        # 归属留痕：引擎条件单的 clOrdId 是空串，客户端标识在 algoClOrdId 上
-                        "algo_cl_ord_id": algo_client_id(order),
-                    }
-                    if (ex_ts := self._exchange_placed_ts(order)) is not None:
-                        order_info["placed_ts"] = ex_ts
+                        coin_qty = await asyncio.to_thread(self._okx_client.contracts_to_coins, symbol, sz)
+                    except Exception:
+                        coin_qty = sz
+                order_info = {
+                    "symbol": symbol,
+                    "side": local_side,
+                    "type": "take_profit" if is_tp else "stop_loss",
+                    "price": price,
+                    "quantity": coin_qty if coin_qty > 0 else (existing or {}).get("quantity", 0.0),
+                    "leverage": lever,
+                    "is_algo": True,
+                    "status": order.get("state", ""),
+                    # 归属留痕：引擎条件单的 clOrdId 是空串，客户端标识在 algoClOrdId 上
+                    "algo_cl_ord_id": algo_client_id(order),
+                }
+                if (ex_ts := self._exchange_placed_ts(order)) is not None:
+                    order_info["placed_ts"] = ex_ts
+                if existing is not None:
+                    existing.update(order_info)
+                else:
                     self._active_orders[algo_id] = order_info
                     logger.info(f"Synchronized order from exchange: {algo_id} - {order_info['symbol']}")
 
@@ -1073,6 +1239,34 @@ class ConditionalOrderManager:
         logger.info(f"SL already active for {symbol} (unknown price), return existing as success")
         return True, existing_oid, None
 
+    def _normalize_algo_quantity(self, symbol: str, quantity: float) -> float:
+        """r231: store the executable lot-rounded coin qty, not the requested float.
+
+        Live XRP heartbeat TP requested 3.5 coins, OKX placed 0.03 contracts
+        (=3.0 coins), but local cache kept 3.5. That made active TP headroom
+        wrong (8.5 vs exchange 8.0). If the client has no real contract helpers
+        (simple unit mocks), keep legacy behaviour instead of failing placement.
+        """
+        try:
+            raw = float(quantity)
+        except (TypeError, ValueError):
+            return 0.0
+        if raw <= 0:
+            return 0.0
+        try:
+            contracts = self._okx_client.coin_to_contracts(symbol, raw)
+            rounded = self._okx_client.round_quantity_to_lot(symbol, contracts, round_up=False)
+            rounded_f = float(rounded)
+            if rounded_f <= 0:
+                return 0.0
+            coins = self._okx_client.contracts_to_coins(symbol, rounded_f)
+            result = float(coins)
+            if result > 0 and math.isfinite(result):
+                return result
+        except Exception:
+            pass
+        return raw
+
     def _cap_algo_qty_to_net(self, symbol: str, side: str, order_type: str,
                              quantity: float, net_pos: float, replace_existing: bool) -> float:
         """r180：条件单量按净仓上限校验——min(请求量, 净仓) 后再扣同向同类在挂量防超量。"""
@@ -1255,7 +1449,9 @@ class ConditionalOrderManager:
             if net_pos is None:
                 logger.warning(f"#219 {symbol} SL 持仓查询失败，跳过注册（fail-closed）")
                 return None
+            quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
             quantity = self._cap_algo_qty_to_net(symbol, side, "stop_loss", quantity, net_pos, replace_existing)
+            quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
             if quantity <= 0:
                 return None
             # r180：挂前重查 has_sl（含 move_stop），并发心跳/执行器已挂则放弃重复挂单
@@ -1378,7 +1574,9 @@ class ConditionalOrderManager:
             if net_pos is None:
                 logger.warning(f"#219 {symbol} TP 持仓查询失败，跳过注册（fail-closed）")
                 return None
+            quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
             quantity = self._cap_algo_qty_to_net(symbol, side, "take_profit", quantity, net_pos, replace_existing)
+            quantity = await asyncio.to_thread(self._normalize_algo_quantity, symbol, quantity)
             if quantity <= 0:
                 return None
             # P2-2: 记录下单耗时
@@ -2774,13 +2972,39 @@ class ConditionalOrderManager:
                     inst_id = pos_data.get("instId", "")
                     if self._heartbeat_restore_blocked(inst_id, book_symbols, ownership_enforced):
                         continue  # 手动/框架外仓：本系统不替它挂 SL/TP，交易所侧触发就是替用户平仓
-                    pos_side = pos_data.get("posSide", "net")
+                    pos_side = str(pos_data.get("posSide", "net") or "net")
+                    if pos_side not in ("long", "short"):
+                        pos_side = "long" if float(pos_data.get("pos", 0) or 0) >= 0 else "short"
                     # 账本一致性（修复4）：pos 是 OKX 合约张数，转币数再交 place_stop_loss
                     pos_qty = await asyncio.to_thread(self._okx_client.contracts_to_coins, inst_id, abs(float(pos_data.get("pos", 0))))
                     if pos_qty <= 0:
                         continue
 
-                    leverage = int(float(pos_data.get("lever", 1)))
+                    leverage = int(float(pos_data.get("lever", 1) or 1))
+                    # r231: post-fill TP/SL placement can take tens of seconds.
+                    # Do not let heartbeat race it and add a second TP/SL ladder.
+                    try:
+                        c_time = float(pos_data.get("cTime", 0) or 0) / 1000.0
+                    except (TypeError, ValueError):
+                        c_time = 0.0
+                    age = (time.time() - c_time) if c_time > 0 else None
+                    grace = float(getattr(self, "_heartbeat_post_fill_grace_sec", 90.0) or 0.0)
+                    if age is not None and 0 <= age < grace:
+                        logger.debug(
+                            f"heartbeat: skip fresh {inst_id} {pos_side} for "
+                            f"{grace:.0f}s post-fill placement grace (age={age:.1f}s)")
+                        continue
+                    # r231: after a partial close (or after restart) right-size any
+                    # overhanging TPs and the SL to the actual net position before
+                    # the missing-order checks below.
+                    try:
+                        _rec = await self.reconcile_protection_for_position(
+                            inst_id, pos_side, pos_qty, float(pos_data.get("avgPx", 0) or 0))
+                        if any(_rec.get(k, 0) for k in
+                               ("tp_replaced", "tp_cancelled", "sl_replaced", "sl_cancelled")):
+                            logger.info(f"[r231] protection reconciled {inst_id} {pos_side} net={pos_qty}: {_rec}")
+                    except Exception as _re:
+                        logger.warning(f"[r231] protection reconcile failed {inst_id}: {_re}")
                     # --- SL 检查与补挂 ---
                     has_sl = any(
                         info["symbol"] == inst_id and info["type"] in ("stop_loss", "move_stop")

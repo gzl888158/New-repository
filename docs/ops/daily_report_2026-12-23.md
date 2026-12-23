@@ -18,3 +18,7 @@
 
 ## 09:29 授权维护r221+r224已装载（flat窗口）
 r221→4346e53、r224并发guard→a6fdabf、测试encoding修复→fbe5190；备份trading_pre_r221_r224_apply_20261223_0920.db integrityok。主树全量9500passed仅既有r85+测试自身encoding后已修；定向39/25passed、六门禁PASS。boot fbe5190/pid18772/treecleantrue，09:29:15 health200 risk raw=engine221.57757357U pausedfalse ext0/0 poll2 positioncount0 shadow900行。r224仅部分缓解并发旧快照，根治仍未完成；历史recovered_close白名单离线修复未执行、未热改。详见_r221_r224_load_acceptance.out。
+
+
+## 09:32 r225 recovered_close白名单truth正式应用到live（已授权）
+停栈flat在途0备份ackups/trading_pre_r225_apply_20261223_0931.db; SQLite integrityok。仅SQL更新两笔白名单trades各1行+records各1行：ARB420968 truth pnl_usdt−.096095025/fees exit.002585025/exit.1013735294/records pnl同/fees总.005123295/qty51；SUI421045 pnl_usdt−.071854/fees exit.002854/exit.5708/records fees总.0057425/qty10；模型成本0、direction_realized1、win0、recovered_close。apply失败前两次为只读precheck列序错，事务无写；修正后rc0 integrityok。核对pre副本与live：trades2行/records2行变；另account_history/equity_curve/learning_state/order_attempts差异来自停栈复制主文件未用SQLite backup API携带WAL恢复/启动写入，不是本次SQL目标。下次备份用sqlite backup API。核验_r225_production_verify.out。重启结果另记。

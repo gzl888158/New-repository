@@ -1,0 +1,11 @@
+【r224 隔夜ARB最大亏损账本核验：trades与records均偏离OKX truth，ghost回填与r218部分成交重叠；修复待隔离，不盲改生产】
+对象：ARB-USDT-SWAP short trade_id/order 4209680791607422977，r218以后真实仓（非人工交易）。OKX fills来自只读get_fills最新页；ctVal10，fillSz为合约张数。
+开仓01:31:04 sell5.1contracts=51coins@.09954 fee−.00253827。
+初次止盈01:35:59 order4209690694191394819 buy2.1contracts=21coins@.09945 fillPnl+.00189 fee−.001044225。
+条件SL 04:28:07 order4210037261544960001 algo4209681287810363393 buy四笔2.7+.1+.1+.1=3contracts=30coins@.10272 fillPnl−.08586−.00318×3=**−.09540** fees−.00138672−.00005136×3=**−.00154080**。
+Truth合计：gross=.00189−.09540=**−.09351U**；exit fees=.001044225+.0015408=**−.002585025U**；TradeJournal平仓腿增量=gross−exitfee=**−.096095025U**；entryfee=.00253827；全生命周期经济净=**−.098633295U**；加权exit=(.208845+.30816)/5.1=**.1013735294**；win0；exit fees只扣平仓腿。
+生产当前：trades gross−.1908、pnl_usdt−.1938816、fees.0030816、exit.10272、qty51、win0——把亏损重复计近一倍；records pnl−.0950508、fees.005123295、qty21、filled_price.10272、closed recovered_close——费用/数量/价均非truth。两者不一致，均不能作为最终学习真值。
+现场日志：04:28:15.902 `_persist_algo_fill` Algo fill recorded qty30 fee.0015408 reasonsl；04:28:15.917 TradeJournal partial reduced30 remaining21 net−.0969。04:28:19.018 `_ghost_bill_accumulation:_match_ghost_bill` matched4bills pnl−.0954；04:28:19.027 TradeJournal fully closed gross−.0954 net−.0969 reasonrecovered_close；04:28:19.033 Ghost close accumulated existing_pnl.0019+−.0969=−.0951 fees.0036+.0015=.0051。
+根因判断：algo SL真实成交量与journal剩余量口径不匹配（21coins前期TP未从snapshot quantity正确反映、SL日志remaining21而交易所已flat），ghost bills又把已由r218识别的SL fills/30coins账单作为另一次全平回填；records用调用前旧open rec的pnl/fees做基线覆盖，trades经record_external_close再次累计，导致重复计损。需同时统一持仓剩余量、algo成交已消费账单去重、ghost只结算未记账部分。
+修复约束（r224待开发）：(1)ghost处理前回读最新DB record与Journal剩余；(2)对algo ordId/fillId/billId已入账段不得再累计；(3)TradeJournal snapshot数量应按币数一致扣减；(4)两表最终以OKX真实fills聚合为单一真值；(5)回归覆盖TP21→algo SL30→ghost扫描不二次计损及r218/r221正常路径；(6)历史错账按白名单离线修正并备份，不热改live DB。
+同时观察其他overnight recovered_close如ARB long4210122802697318401等有模型slippage/funding/spread非零，说明legacy模型费用仍可能混入，待同样按路径与truth核对。

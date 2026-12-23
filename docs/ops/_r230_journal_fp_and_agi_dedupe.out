@@ -1,0 +1,18 @@
+【r230 深化链路：修复r228首次真实成交暴露的Journal浮点尾差跨生命周期污染 + AGI杠杆振荡；白名单truth修复】
+隔离分支`r230-ledger-fp-and-agi-dedupe`；代码提交bd76292已fast-forward入main。r229装载后（pid10752）真实成交终于验证r228：3笔closed +1个open partial，ledger出现4条claim/1条quarantine。
+一、Journal浮点尾差（根因/证据）
+- OKX truth fills：第一生命周期 entry421136415(0.07张=7coins @.7706) → TP3 @.7713(fee.00115695,gross.0021) → ghost bill补4 @.7709(fee.0015418,gross.0012)。7.000000000000001-3-4=8.88e-16。`_reduce_position`旧代码只判`remaining_qty<=0`，8.88e-16走partial分支：trade_records虽由ghost helper封闭，但`journal._open_positions['XRP-USDT-SWAP']`残留quantity≈0的僵尸snapshot（closed_quantity7、realized_pnl.00060125、total_fees.00269875、direction_gross.0033）。
+- 15:48新entry order4211406675真实7coins（不是14）@.7734 fee.0027069，因symbol仍在_open_positions，record_fill走`_add_to_position`叠加僵尸snapshot，旧累计字段/置信度signal元数据被带入；旧snapshot margin/closed_quantity未重置。
+- 15:48:35 close order4211407189真实7coins @.7735 gross.0007 fee.00270725。Journal最终却算closed_quantity14、PnL-.001406、trades费用.005406；runtime按正常模型(expected qty14/closed)比对发现record仍open且quantity8.88e-16、filled_price.7734/manual，15:48:42记`r228 LEDGER QUARANTINE [post_apply_state_mismatch]`（ledger.status=quarantined, link.status=applying, ledger_quarantine resolved0）；15:48:48 ghost清理又以0增量改record/trade exit_reason=ghost_close（record qty仍8.88e-16、fees.01081、pnl-.001406）。trade/record当前均非truth。
+- 正确truth（ledger claim已记录applied_qty7.000000000000001/gross.000699999999999923/exit_fee.00270725/net-.002007250000000077，entry_fee.0027069）：trade qty7/fees exit-only.00270725/pnl_usdt-.00200725/exit_price.7735/exit_reason dynamic_tp2_sl_uplift_stop；record qty7/fees entry+exit.00541415/pnl-.00200725/filled_price.7735/exit_reason dynamic...; 新order raw_json的新confidence.5948484/signal_id90a89190.../decision_context恢复；新entry/exit OKX fillTime15:48:19.440/15:48:34.752；无可用持仓区间excursion样本，mfe/mae=0。
+二、修复
+1) `data/trade_journal.py::_reduce_position`：remaining_qty<=同一 `_overclaim_tol=max(1e-8, abs(snapshot.quantity)*1e-6)` 时归零；之后三处 `remaining_qty<=0` 全平分支、records closed/quantity/fees/filled_price、删snapshot、统计/资金释放全部一致。与fill_ledger_runtime.expected_after的tolerance对齐，避免“runtime认为closed、Journal认为partial”。
+2) AGI杠杆振荡：实盘15:14–16:44 `trend.leverage`在1.0/2.0间每5min交替且每次reset ParameterRollbackGuard验证。最新state actions同时含`param_adaptation:strategy_declining→2.0`和Sharpe/win_loss/profit_factor/per_trade guards→1.0；`_reconcile_actions`仅对reallocate去重，未对param_adjust去重；scheduler ParamGateway首个写入获准→顺序/冷却造成交替。r230在`_action_dispatch._reconcile_actions`新增同(strategy,symbol,param) param_adjust去重，保留数值最小(最保守)并记dropped_reason=param_adjust_dedup；不改变guard阈值/计算公式/AGI开关。
+3) 新增幂等白名单离线修复脚本`scripts/ops/r230_repair_xrp_4211406675.py`：默认dry-run只读；严格逐字段precondition；--apply单事务仅改此claim对应的trades1行+trade_records1行+ledger1行+link1行+quarantine resolved1，更新link.expect_json为truth；不修改其它trade/历史truth。候选DB apply：integrityok，ledger_stats records_synced4/ unresolved0，trades/records truth如上报。正式live apply须flat/停栈/备份后执行。
+三、测试/门禁
+- 新增`tests/unit/test_r230_journal_tolerance_and_agi_dedupe.py`3例：真实OKX truth数值回放7.000000000000001-3-4→snapshot必须删且后续新entry closed_quantity=0，无旧fees/PnL/quantity泄漏；param_adjust混合目标dedupe取最小、顺序无关。
+- 定向r230+r228 ledger/runtime+journal+AGI suites：693 passed。
+- 六门禁+order-mutation PASS；complexity baseline 597文件/277420LOC。
+- main全量：`_r230_main_final_regression.txt` **1 failed, 9528 passed, 1 skipped, 83 warnings in 856.29s**；唯一失败仍是既有r85 killswitch writer census（与r228/r229同基线，非r230回归）。
+四、当前live边界（待部署）
+- 在flat安全门满足前，live仍pid10752/r229 b373488未热改；当前1个XRP open（第三人生命周期4211431936合法partial余4coins，ledger record_synced已更新），且原quarantine行保留。须等实际flat→stop→SQLite backup→r230 repair apply live→start r230→观察健康/AGI不再振荡/ledger quarantine resolved0→日报记录、失败回滚b373488+备份。
